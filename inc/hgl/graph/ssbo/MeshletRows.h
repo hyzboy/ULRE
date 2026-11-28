@@ -14,6 +14,8 @@ namespace hgl::graph::ssbo
         uint32_t vertex_offset = 0;
         uint32_t triangle_offset = 0;
         uint32_t bounds_index = 0;
+        // low 8: vertex count; next 8: triangle count.
+        // bits 16..23: future geometry format; bits 24..31: future Meshlet flags.
         uint32_t packed_counts = 0;
     };
 

@@ -119,6 +119,9 @@ namespace
             || alignof(ssbo::MeshletWorkItem) != 16
             || offsetof(ssbo::MeshletWorkItem, meshlet_first) != 12
             || offsetof(ssbo::MeshletWorkItem, meshlet_count) != 16
+            || offsetof(ssbo::MeshletWorkItem, material_variant) != 20
+            || offsetof(ssbo::MeshletWorkItem, meshlet_flags) != 24
+            || offsetof(ssbo::MeshletWorkItem, reserved) != 28
             || sizeof(GlobalAddresses) != 120
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;
@@ -610,7 +613,7 @@ namespace
               "MeshletVertexData 镜像必须与 4B C++ 行匹配" },
             { &meshlet_triangle_src, "MeshletTriangleData", uint32_t(sizeof(ssbo::MeshletTriangleRow)), 1u,
               "MeshletTriangleData 镜像必须与 4B C++ 行匹配" },
-            { &meshlet_work_item_src, "MeshletWorkItemData", uint32_t(sizeof(ssbo::MeshletWorkItem)), 6u,
+            { &meshlet_work_item_src, "MeshletWorkItemData", uint32_t(sizeof(ssbo::MeshletWorkItem)), 8u,
               "MeshletWorkItemData 镜像必须与 32B C++ 行匹配" },
         };
 

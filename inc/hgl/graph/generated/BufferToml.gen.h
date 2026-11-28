@@ -835,6 +835,14 @@ namespace hgl::graph::generated
         {
             if (!detail::AsUnsigned(*v, out.meshlet_count)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "material_variant"))
+        {
+            if (!detail::AsUnsigned(*v, out.material_variant)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "meshlet_flags"))
+        {
+            if (!detail::AsUnsigned(*v, out.meshlet_flags)) return false;
+        }
         return true;
     }
 
@@ -1084,6 +1092,8 @@ namespace hgl::graph::generated
         t["geometry_id"] = detail::FromInteger(in.geometry_id);
         t["meshlet_first"] = detail::FromInteger(in.meshlet_first);
         t["meshlet_count"] = detail::FromInteger(in.meshlet_count);
+        t["material_variant"] = detail::FromInteger(in.material_variant);
+        t["meshlet_flags"] = detail::FromInteger(in.meshlet_flags);
         return toml::value(std::move(t));
     }
 

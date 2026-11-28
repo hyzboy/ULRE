@@ -137,6 +137,7 @@ namespace hgl::ecs
         static constexpr uint32_t kArenaRowsPerPass   = kMaxVisibleEntities;
         static constexpr uint32_t kArenaRows          = kArenaPasses * kArenaRowsPerPass;
         static constexpr uint32_t kMeshletWorkItemCapacity = 65536u;
+        static constexpr uint32_t kMeshletWorkItemCountSlotBytes = 16u;
 
         // T3.1：桶组基址表的行空间必须与竞技场扇区**同形**（同一下标算法
         // `pass * kArenaRowsPerPass + 实体下标`），否则展开侧读到的基址错位。

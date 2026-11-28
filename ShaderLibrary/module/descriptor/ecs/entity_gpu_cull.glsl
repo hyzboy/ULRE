@@ -56,7 +56,7 @@ layout(push_constant) uniform PushConstants
     uint64_t batch_info_addr;        // T3i：批分区表（{row_base, capacity} × batch_count）
     uint64_t batch_counter_addr;     // T3i：每批计数（[b] = 本批幸存数；[batch_count] = overflow）
     uint64_t meshlet_work_item_addr; // 按帧槽切片的 MeshletWorkItem 表
-    uint64_t meshlet_work_item_count_addr; // 按帧槽切片的 u32[2]（count, overflow）
+    uint64_t meshlet_work_item_count_addr; // 按帧槽切片的 u32[4]（count, overflow, reserved, reserved）
     uint   entity_count;             // 实体总数
     uint   max_visible_count;        // 幸存表容量上限
     uint   camera_row;               // 本 pass 活跃相机行号（与 pc_root.camera_row 同式）
@@ -280,7 +280,7 @@ layout(buffer_reference, scalar, buffer_reference_align=4) buffer BatchCountersR
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
 {
-    uint values[2];
+    uint values[4]; // [count, overflow, reserved, reserved]
 };
 
 layout(local_size_x = 64) in;
@@ -630,9 +630,9 @@ void expand_template_entity(const uint blk,
                 work_items.rows[item].geometry_id = part.geometry_id;
                 work_items.rows[item].meshlet_first = part.meshlet_offset + m;
                 work_items.rows[item].meshlet_count = 1u;
-                work_items.rows[item].reserved[0] = 0u;
-                work_items.rows[item].reserved[1] = 0u;
-                work_items.rows[item].reserved[2] = 0u;
+                work_items.rows[item].material_variant = 0u;
+                work_items.rows[item].meshlet_flags = 0u;
+                work_items.rows[item].reserved = 0u;
             }
         }
 

@@ -282,5 +282,7 @@ table MeshletWorkItem
   geometry_id: uint;
   meshlet_first: uint;
   meshlet_count: uint;
+  material_variant: uint;
+  meshlet_flags: uint;
 }
 

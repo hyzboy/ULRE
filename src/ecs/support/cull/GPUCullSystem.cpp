@@ -383,8 +383,8 @@ namespace hgl::ecs
                 "GPUCullSystem.MeshletWorkItemCount",
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                sizeof(uint32_t) * 2u * HGL_FRAME_SLOT_TOTAL,
-                sizeof(uint32_t) * 2u * HGL_FRAME_SLOT_TOTAL,
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
                 nullptr,
                 graph::BufferAllocPolicy::Auto,
                 graph::SharingMode::Exclusive);
@@ -917,7 +917,7 @@ namespace hgl::ecs
             * sizeof(graph::ssbo::MeshletWorkItem);
         pc.meshlet_work_item_count_addr =
             meshlet_work_item_count_addr_
-            + VkDeviceSize(batch_slot) * 2u * sizeof(uint32_t);
+            + VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes);
 
         // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：派发当帧用的槽 —— 与接管侧（绘制读的槽）对照，
         // 定位"派发写的槽 ≠ 绘制读的槽"（帧内切 RT 时槽会变，而派发每帧只跑一次）。
@@ -960,8 +960,8 @@ namespace hgl::ecs
         if (meshlet_work_item_count_buffer_)
         {
             cmd->FillBuffer(meshlet_work_item_count_buffer_->GetBuffer(),
-                            VkDeviceSize(batch_slot) * 2u * sizeof(uint32_t),
-                            2u * sizeof(uint32_t), 0);
+                            VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes),
+                            VkDeviceSize(kMeshletWorkItemCountSlotBytes), 0);
             cmd->BufferMemoryBarrier2(meshlet_work_item_count_buffer_->GetBuffer(),
                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,

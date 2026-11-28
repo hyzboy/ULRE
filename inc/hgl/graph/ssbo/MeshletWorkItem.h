@@ -15,11 +15,16 @@ namespace hgl::graph::ssbo
         uint32_t geometry_id = 0;
         uint32_t meshlet_first = 0;    // absolute MeshletDescriptorPool row
         uint32_t meshlet_count = 0;
-        uint32_t reserved[3] = { 0, 0, 0 };
+        uint32_t material_variant = 0; // 0 inherits the Part material
+        uint32_t meshlet_flags = 0;    // reserved future format/visibility override bits
+        uint32_t reserved = 0;
     };
 
     static_assert(sizeof(MeshletWorkItem) == 32);
     static_assert(alignof(MeshletWorkItem) == 16);
     static_assert(offsetof(MeshletWorkItem, meshlet_first) == 12);
     static_assert(offsetof(MeshletWorkItem, meshlet_count) == 16);
+    static_assert(offsetof(MeshletWorkItem, material_variant) == 20);
+    static_assert(offsetof(MeshletWorkItem, meshlet_flags) == 24);
+    static_assert(offsetof(MeshletWorkItem, reserved) == 28);
 }
