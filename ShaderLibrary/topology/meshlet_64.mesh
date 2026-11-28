@@ -1,0 +1,86 @@
+#version 460
+// ShaderLibrary/topology/meshlet_64.mesh
+//
+// Temporary CPU-dispatchable standard-Meshlet master.  It is not selected by
+// the normal material assembler yet.  A future GPU WorkItem/Task stage supplies
+// the meshlet descriptor range in place of the temporary draw-ID source.
+
+#define ULRE_MESH_MAX_VERTS 64u
+#define ULRE_MESH_MAX_PRIMITIVES 124u
+#define ULRE_MESH_INVOCATIONS 64u
+#define HGL_MESH_OUTPUT_VARYINGS
+
+#extension GL_EXT_mesh_shader : require
+#extension GL_GOOGLE_include_directive : enable
+
+#include "module/stage/stage_common_head.glsl"
+
+layout(local_size_x = 64) in;
+layout(triangles, max_vertices = 64, max_primitives = 124) out;
+#include "module/stage/stage_common.glsl"
+#include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
+#include "module/descriptor/ssbo/meshlet_vertex_row.glsl"
+#include "module/descriptor/ssbo/meshlet_triangle_row.glsl"
+#include "module/meshlet/decode_meshlet_standard.glsl"
+
+#include "generated/common_options.glsl"
+#include "module/stage/interstage_varying.glsl"
+#include "generated/mesh_options.glsl"
+#include "module/stage/interstage_varying_writer.glsl"
+
+void main()
+{
+    const uint geometry_id =
+        MeshDrawCommandsRef(pc_root.addr_batch_mesh_draw_params)
+            .cmds[gl_DrawID].geometry_id;
+    draw_params =
+        MeshDrawParamsRef(global_addresses.addr_mesh_draw_params_pool)
+            .rows[geometry_id];
+    draw_params.first_instance =
+        MeshDrawCommandsRef(pc_root.addr_batch_mesh_draw_params)
+            .cmds[gl_DrawID].first_instance;
+
+    // Temporary source: workgroup X is the absolute MeshletDescriptorPool row.
+    // Replace by one WorkItem descriptor after GPU work-item expansion.
+    const uint descriptor_row = gl_WorkGroupID.x;
+    MeshletDescriptorBufferRef descriptor_pool =
+        MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
+    MeshletVertexBufferRef vertex_pool =
+        MeshletVertexBufferRef(global_addresses.addr_meshlet_vertex_pool);
+    MeshletTriangleBufferRef triangle_pool =
+        MeshletTriangleBufferRef(global_addresses.addr_meshlet_triangle_pool);
+
+    MeshletDecodeResult meshlet =
+        DecodeMeshletStandard(descriptor_pool, descriptor_row);
+
+    SetMeshOutputsEXT(meshlet.vertex_count, meshlet.triangle_count);
+    if (meshlet.vertex_count == 0u || meshlet.triangle_count == 0u)
+        return;
+
+    for (uint lid = gl_LocalInvocationIndex; lid < meshlet.vertex_count;
+         lid += ULRE_MESH_INVOCATIONS)
+    {
+        MeshletVertexData vertex =
+            vertex_pool.rows[meshlet.vertex_offset + lid];
+        MeshVertexIndex = draw_params.vertex_base + vertex.vertex_index;
+        if (draw_params.is_indexed != 0u)
+            MeshVertexIndex =
+                sbo_vertex_index.data[draw_params.index_base + MeshVertexIndex];
+
+        LoadVertexData();
+        WriteMeshVertexOutputs(lid);
+        gl_MeshVerticesEXT[lid].gl_Position =
+            GetClipPos(GetLocalPos());
+    }
+
+    for (uint lid = gl_LocalInvocationIndex; lid < meshlet.triangle_count;
+         lid += ULRE_MESH_INVOCATIONS)
+    {
+        MeshletTriangleData triangle =
+            triangle_pool.rows[meshlet.triangle_offset + lid];
+        const uint a = triangle.packed_indices & 255u;
+        const uint b = (triangle.packed_indices >> 8) & 255u;
+        const uint c = (triangle.packed_indices >> 16) & 255u;
+        gl_PrimitiveTriangleIndicesEXT[lid] = uvec3(a, b, c);
+    }
+}
