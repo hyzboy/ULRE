@@ -3,6 +3,9 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/graph/module/GeometryManager.h>
 #include<hgl/graph/module/BufferManager.h>
+#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/graph/ssbo/MeshletRows.h>
+#include<hgl/log/Log.h>
 #include<hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include<hgl/graph/ssbo/MaterialDataRows.h>
 #include<hgl/graph/mesh/StaticMesh.h>
@@ -33,6 +36,7 @@
 //   LS_DUMP_FRAME=N  改回读帧号（默认 8）
 //   LS_SYNC=1        走同步装载通路（默认异步流送）
 //   LS_TRACE=1       每 20 帧打印场景句柄的装配计数（确认流送收敛，不卡在 Assembling）
+//   LS_MESHLET_TRACE=1  输出已注册 Meshlet 全局池行，供转换链路核验
 
 // ECS headers
 #include<hgl/ecs/core/Context.h>
@@ -144,6 +148,7 @@ private:
     // PBR 模式：按 material_index 索引的自装配材质集
     SelfContainedModelMaterials chess_materials_;
     bool pbr_mode_ = true;
+    bool meshlet_trace_done_ = false;
 
     // ── 流送（异步）通路（默认；LS_SYNC=1 回到同步）────────────────────
     // 同步通路（TryLoadModel）把「读盘 ⇒ 解析 ⇒ 建 GPU 资源 ⇒ 实例化」全挤在
@@ -695,6 +700,85 @@ public:
 
     void OnTick(double delta_time) override
     {
+        if (async_mode_ && !meshlet_trace_done_ && getenv("LS_MESHLET_TRACE")
+            && (GetCurrentFrame() % 20) == 0)
+        {
+            const graph::ModelAsset *scene = async_ref_ ? async_ref_->asset : nullptr;
+            auto *registry = GetManager<graph::GlobalSSBOBufferRegistry>();
+            if (scene && scene->IsReady() && registry)
+            {
+                bool ready = !scene->GetContent().assets.empty();
+                for (const auto &asset : scene->GetContent().assets)
+                {
+                    const graph::Geometry *geometry = asset.GetGeometry();
+                    if (!geometry || !geometry->GetMeshletCount())
+                        ready = false;
+                }
+                if (ready)
+                {
+                    for (const auto &asset : scene->GetContent().assets)
+                    {
+                        const graph::Geometry *geometry = asset.GetGeometry();
+                        const uint32_t first = geometry->GetMeshletOffset();
+                        const uint32_t count = geometry->GetMeshletCount();
+                        GLogInfo(u8"[LSMESHLET] geometry first=%u count=%u", first, count);
+                        for (uint32_t i = 0; i < count; ++i)
+                        {
+                            const auto *descriptor = registry->GetTypedRow<graph::ssbo::MeshletDescriptorRow>(
+                                graph::GlobalSSBOType::MeshletDescriptorPool, first + i);
+                            if (!descriptor)
+                            {
+                                GLogError(u8"[LSMESHLET] invalid descriptor row");
+                                return;
+                            }
+                            const auto *bound = registry->GetTypedRow<graph::ssbo::MeshletBoundsRow>(
+                                graph::GlobalSSBOType::MeshletBoundsPool, descriptor->bounds_index);
+                            if (!bound)
+                            {
+                                GLogError(u8"[LSMESHLET] invalid bounds row");
+                                return;
+                            }
+                            const uint32_t vertex_count = descriptor->packed_counts & 255u;
+                            const uint32_t triangle_count = (descriptor->packed_counts >> 8) & 255u;
+                            GLogInfo(u8"[LSMESHLET] descriptor=%u vertex=%u triangle=%u bounds=%u vertices=%u triangles=%u",
+                                     first + i, descriptor->vertex_offset, descriptor->triangle_offset,
+                                     descriptor->bounds_index, vertex_count, triangle_count);
+                            GLogInfo(u8"[LSMESHLET] bound=%u center=%.9g,%.9g,%.9g radius=%.9g apex=%.9g,%.9g,%.9g cone=%u",
+                                     descriptor->bounds_index, bound->center_radius.x, bound->center_radius.y,
+                                     bound->center_radius.z, bound->center_radius.w, bound->cone_apex[0],
+                                     bound->cone_apex[1], bound->cone_apex[2], bound->cone_axis_cutoff_packed);
+                            for (uint32_t v = 0; v < vertex_count; ++v)
+                            {
+                                const uint32_t index = descriptor->vertex_offset + v;
+                                const auto *row = registry->GetTypedRow<graph::ssbo::MeshletVertexRow>(
+                                    graph::GlobalSSBOType::MeshletVertexPool, index);
+                                if (!row)
+                                {
+                                    GLogError(u8"[LSMESHLET] invalid vertex row");
+                                    return;
+                                }
+                                GLogInfo(u8"[LSMESHLET] vertex=%u value=%u", index, row->vertex_index);
+                            }
+                            for (uint32_t t = 0; t < triangle_count; ++t)
+                            {
+                                const uint32_t index = descriptor->triangle_offset + t;
+                                const auto *row = registry->GetTypedRow<graph::ssbo::MeshletTriangleRow>(
+                                    graph::GlobalSSBOType::MeshletTrianglePool, index);
+                                if (!row)
+                                {
+                                    GLogError(u8"[LSMESHLET] invalid triangle row");
+                                    return;
+                                }
+                                GLogInfo(u8"[LSMESHLET] triangle=%u value=%u", index, row->packed_indices);
+                            }
+                        }
+                    }
+                    GLogInfo(u8"[LSMESHLET] complete");
+                    meshlet_trace_done_ = true;
+                }
+            }
+        }
+
         // LS_TRACE：借组件观察句柄打印装配计数（异步通路专属；装配本身在系统⑦段）
         if (async_mode_ && getenv("LS_TRACE") && (GetCurrentFrame() % 20) == 0)
         {
