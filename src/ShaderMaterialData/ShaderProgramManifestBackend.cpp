@@ -185,16 +185,19 @@ namespace hgl::graph::mtl
                 ShaderBuildContext *ctx = new ShaderBuildContext(
                     request.primitive_type,
                     static_cast<uint32_t>(ShaderStage::Mesh)
-                        | static_cast<uint32_t>(ShaderStage::Fragment));
+                        | static_cast<uint32_t>(ShaderStage::Fragment)
+                        | (link.has_task_stage ? static_cast<uint32_t>(ShaderStage::Task) : 0u));
 
-                const ShaderStage stages[] = { ShaderStage::Mesh, ShaderStage::Fragment };
+                const ShaderStage stages[] = { ShaderStage::Mesh, ShaderStage::Fragment, ShaderStage::Task };
                 const ShaderStageKey *stage_keys[] =
                 {
                     &link.mesh_stage,
-                    &link.fragment_stage
+                    &link.fragment_stage,
+                    &link.task_stage
                 };
 
-                for (uint32 i = 0; i < 2; ++i)
+                const uint32 stage_count = link.has_task_stage ? 3u : 2u;
+                for (uint32 i = 0; i < stage_count; ++i)
                 {
                     ShaderCreateInfo *stage_info = ctx->GetStageShader(stages[i]);
                     if (!stage_info)
@@ -220,7 +223,7 @@ namespace hgl::graph::mtl
                 ctx->SetProgramLink(link);
                 ctx->SetProgramArtifactMetadata(metadata);
                 ctx->SetArtifactStore(store);
-                ctx->SetUsedCachedStages(true, true);
+                ctx->SetUsedCachedStages(true, true, link.has_task_stage);
                 ctx->SetRequiresRecipeRuntimeRows(entry->requires_recipe_runtime_rows);
                 ctx->SetRequiresRecipePayloadRow(entry->requires_recipe_payload_row);
                 return ctx;
@@ -232,10 +235,14 @@ namespace hgl::graph::mtl
                 if (!ctx || !ctx->HasProgramLink() || !ctx->HasProgramArtifactMetadata())
                     return false;
 
-                const ShaderStage stages[] = { ShaderStage::Mesh, ShaderStage::Fragment };
-                for (const ShaderStage stage : stages)
+                const bool has_task = ctx->GetProgramLink().has_task_stage;
+                if (ctx->has_task() != has_task)
+                    return false;
+                const ShaderStage stages[] = { ShaderStage::Mesh, ShaderStage::Fragment, ShaderStage::Task };
+                const uint32 stage_count = has_task ? 3u : 2u;
+                for (uint32 i = 0; i < stage_count; ++i)
                 {
-                    const ShaderCreateInfo *info = ctx->GetStageShader(stage);
+                    const ShaderCreateInfo *info = ctx->GetStageShader(stages[i]);
                     if (!info || !info->HasSPVData() || info->GetSPVSize() == 0)
                         return false;
                 }

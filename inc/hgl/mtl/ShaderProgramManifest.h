@@ -62,6 +62,8 @@ namespace hgl::graph::mtl
                 && requires_recipe_payload_row == rhs.requires_recipe_payload_row
                 && program_link.mesh_stage == rhs.program_link.mesh_stage
                 && program_link.fragment_stage == rhs.program_link.fragment_stage
+                && program_link.has_task_stage == rhs.program_link.has_task_stage
+                && (!program_link.has_task_stage || program_link.task_stage == rhs.program_link.task_stage)
                 && program_link.link_contract_hash == rhs.program_link.link_contract_hash;
         }
 

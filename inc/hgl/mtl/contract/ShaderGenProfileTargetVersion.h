@@ -99,7 +99,8 @@ namespace hgl::graph::mtl::contract
     //     `glsl_module_graph_hash` 吃 `@ulre name`、`#include` 路径又进模块图，
     //     所有 stage/program 键值全变；当前缓存身份由领域契约与配方数据确定，
     //     不再依赖 Definition 资产 ID。
-    constexpr uint32_t MATERIAL_CODEGEN_GENERATION = 16;
+    // 17：program key 和 manifest link 新增可选 Task stage 身份。
+    constexpr uint32_t MATERIAL_CODEGEN_GENERATION = 17;
 
     // 物理设备量（vendor/device/api_version/limits/features）**不得**折进任何
     // SPV 缓存键：SPIR-V 是平台中立字节码，设备量只影响 glslang 的校验门槛，

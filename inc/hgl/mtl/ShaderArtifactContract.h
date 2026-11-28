@@ -84,7 +84,8 @@ namespace hgl::graph::mtl
     ///     4 个 link 哈希收成 1 个 `link_contract_hash`。
     /// v3：载荷从「小端定长记录手写编解码」换成生成反射表驱动的 FlatBuffers ——
     ///     字段真源回到结构体本身，不再有第二份布局描述。旧版整份拒收、重烘焙。
-    constexpr uint32 ShaderProgramManifestFormatVersion = 3;
+    // v4：program link 包含可选 Task stage。
+    constexpr uint32 ShaderProgramManifestFormatVersion = 4;
 
     /// compute manifest payload：同 v3，FlatBuffers 生成的
     /// `ShaderComputeProgramManifestPayload`（真源见

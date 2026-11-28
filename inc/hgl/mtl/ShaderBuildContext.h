@@ -62,6 +62,7 @@ namespace hgl::graph::mtl
             /// 两个 stage 是否各自实际采纳了缓存 SPV。
             bool used_cached_mesh_stage = false;
             bool used_cached_fragment_stage = false;
+            bool used_cached_task_stage = false;
 
         public:
 
@@ -116,13 +117,15 @@ namespace hgl::graph::mtl
             {
                 return has_program_metadata;
             }
-            void SetUsedCachedStages(const bool mesh, const bool fragment) noexcept
+            void SetUsedCachedStages(const bool mesh, const bool fragment, const bool task = false) noexcept
             {
                 used_cached_mesh_stage = mesh;
                 used_cached_fragment_stage = fragment;
+                used_cached_task_stage = task;
             }
             bool UsedCachedMeshStage() const noexcept { return used_cached_mesh_stage; }
             bool UsedCachedFragmentStage() const noexcept { return used_cached_fragment_stage; }
+            bool UsedCachedTaskStage() const noexcept { return used_cached_task_stage; }
             const ShaderProgramArtifactMetadata &
                 GetProgramArtifactMetadata() const noexcept
             {

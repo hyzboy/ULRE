@@ -44,6 +44,8 @@ namespace hgl::serialize
             ar.Field(1, "mesh_stage", v.mesh_stage);
             ar.Field(2, "fragment_stage", v.fragment_stage);
             ar.Field(3, "link_contract_hash", v.link_contract_hash);
+            ar.Field(4, "task_stage", v.task_stage);
+            ar.Field(5, "has_task_stage", v.has_task_stage);
         }
         static const hgl::asset::ClassMetaInfo *Meta()
         { return &hgl::asset::generated::Class_ShaderLinkSpec; }

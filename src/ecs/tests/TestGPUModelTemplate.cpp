@@ -70,6 +70,28 @@ namespace
         if (!owned.IsEmpty() || owned[ShaderStage::Task])
             return false;
 
+        ShaderLinkSpec link{};
+        link.mesh_stage.stage = ShaderStage::Mesh;
+        link.fragment_stage.stage = ShaderStage::Fragment;
+        const ShaderProgramKey without_task = link.BuildKey();
+        link.has_task_stage = true;
+        if (link.IsValid())
+            return false;
+        link.task_stage.stage = ShaderStage::Task;
+        link.task_stage.definition_hash = 1;
+        const ShaderProgramKey with_task = link.BuildKey();
+        if (!link.IsValid() || with_task == without_task
+            || with_task.GetDigest() == without_task.GetDigest())
+            return false;
+        link.task_stage.definition_hash = 2;
+        if (link.BuildKey() == with_task || link.BuildKey().GetDigest() == with_task.GetDigest())
+            return false;
+        ShaderProgramKey zero_digest_task = without_task;
+        zero_digest_task.has_task_stage = true;
+        if (zero_digest_task == without_task
+            || zero_digest_task.GetDigest() == without_task.GetDigest())
+            return false;
+
         return context.has_task()
             && map.GetCount() == 3
             && map[ShaderStage::Task]

@@ -24,6 +24,8 @@ namespace hgl::graph::mtl
         uint64 mesh_stage_digest = 0;       // mesh shader 顶点处理 stage（VS 已彻底废弃）
         uint64 fragment_stage_digest = 0;
         uint64 link_contract_hash = 0;
+        uint64 task_stage_digest = 0;
+        bool has_task_stage = false;
 
         uint64 GetDigest() const noexcept
         {
@@ -32,6 +34,8 @@ namespace hgl::graph::mtl
             h << mesh_stage_digest
               << fragment_stage_digest
               << link_contract_hash;
+            if (has_task_stage)
+                h << task_stage_digest;
 
             return h;
         }
@@ -45,7 +49,9 @@ namespace hgl::graph::mtl
         {
             return mesh_stage_digest == rhs.mesh_stage_digest
                 && fragment_stage_digest == rhs.fragment_stage_digest
-                && link_contract_hash == rhs.link_contract_hash;
+                && link_contract_hash == rhs.link_contract_hash
+                && has_task_stage == rhs.has_task_stage
+                && task_stage_digest == rhs.task_stage_digest;
         }
 
         bool operator<(const ShaderProgramKey &rhs) const noexcept
@@ -54,6 +60,10 @@ namespace hgl::graph::mtl
                 return mesh_stage_digest < rhs.mesh_stage_digest;
             if (fragment_stage_digest != rhs.fragment_stage_digest)
                 return fragment_stage_digest < rhs.fragment_stage_digest;
+            if (has_task_stage != rhs.has_task_stage)
+                return has_task_stage < rhs.has_task_stage;
+            if (task_stage_digest != rhs.task_stage_digest)
+                return task_stage_digest < rhs.task_stage_digest;
             return link_contract_hash < rhs.link_contract_hash;
         }
     };

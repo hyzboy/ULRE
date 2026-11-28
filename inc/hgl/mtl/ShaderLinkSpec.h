@@ -24,11 +24,14 @@ namespace hgl::graph::mtl
         // compile_inputs_hash，输出契约到 link 期才确定），因此在这里单独汇总一份，
         // 而不是在 program key 里再摊成三个独立字段。
         uint64 link_contract_hash = 0;
+        ShaderStageKey task_stage;
+        bool has_task_stage = false;
 
         bool IsValid() const noexcept
         {
             return mesh_stage.stage == ShaderStage::Mesh
-                && fragment_stage.stage == ShaderStage::Fragment;
+                && fragment_stage.stage == ShaderStage::Fragment
+                && (!has_task_stage || task_stage.stage == ShaderStage::Task);
         }
 
         ShaderProgramKey BuildKey() const noexcept
@@ -37,6 +40,9 @@ namespace hgl::graph::mtl
             key.mesh_stage_digest = mesh_stage.GetDigest();
             key.fragment_stage_digest = fragment_stage.GetDigest();
             key.link_contract_hash = link_contract_hash;
+            key.has_task_stage = has_task_stage;
+            if (has_task_stage)
+                key.task_stage_digest = task_stage.GetDigest();
             return key;
         }
     };

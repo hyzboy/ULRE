@@ -854,6 +854,15 @@ namespace gate
             entry.program_link.fragment_stage.interface_hash = 0x88ull * i;
             entry.program_link.fragment_stage.compiler_hash = 0xAAull * i;
             entry.program_link.link_contract_hash = 0xDDull * i;
+            if (i == 4)
+            {
+                entry.program_link.has_task_stage = true;
+                entry.program_link.task_stage.stage = ShaderStage::Task;
+                entry.program_link.task_stage.definition_hash = 0x101ull;
+                entry.program_link.task_stage.compile_inputs_hash = 0x102ull;
+                entry.program_link.task_stage.interface_hash = 0x103ull;
+                entry.program_link.task_stage.compiler_hash = 0x104ull;
+            }
             // 行需求的两个信号必须能各自独立往返：三个合法组合来自
             // 「payload ⊂ rows」这条不变量 ——
             //   (rows=F,payload=F) 无行无 payload（VertexColor 一类）
@@ -1492,6 +1501,52 @@ namespace gate
                         != link.BuildKey().GetDigest())
                     result.diagnostics.emplace_back(
                         "second instance of the same variant misses the baked manifest");
+            }
+        }
+
+        if (!keep_artifacts && result.diagnostics.empty())
+        {
+            ShaderProgramManifestEntry task_entry = entry;
+            task_entry.program_link.has_task_stage = true;
+            task_entry.program_link.task_stage = link.mesh_stage;
+            task_entry.program_link.task_stage.stage = ShaderStage::Task;
+            ShaderProgramArtifactMetadata task_metadata = metadata;
+            task_metadata.program_key_digest = task_entry.program_link.BuildKey().GetDigest();
+            const uint32_t fake_task_spv[] =
+                {ShaderArtifactSPVMagic, 0x4301u, 0x4302u, 0x4303u};
+
+            if (!store.SaveProgramMetadata(task_entry.program_link, task_metadata)
+             || !RecordShaderProgramManifestEntry(&store, nullptr, task_entry))
+                result.diagnostics.emplace_back("failed to record Task manifest entry");
+            else
+            {
+                UninstallShaderProgramManifestBackend();
+                if (!EnsureShaderProgramManifestBackend(&store))
+                    result.diagnostics.emplace_back("failed to reload Task manifest");
+                else
+                {
+                    ShaderProgramBuildBackend *backend = GetShaderProgramBuildBackend();
+                    hgl::AutoDelete<ShaderBuildContext> missing(
+                        backend->CreateBuildContext(nullptr, definition, request));
+                    if (missing)
+                        result.diagnostics.emplace_back("missing Task SPV must be rejected");
+
+                    if (!store.SaveStageSPV(task_entry.program_link.task_stage,
+                                            fake_task_spv, sizeof(fake_task_spv), 0))
+                        result.diagnostics.emplace_back("failed to save Task SPV");
+                    else
+                    {
+                        hgl::AutoDelete<ShaderBuildContext> loaded(
+                            backend->CreateBuildContext(nullptr, definition, request));
+                        const ShaderCreateInfo *task = loaded
+                            ? loaded->GetStageShader(ShaderStage::Task) : nullptr;
+                        if (!loaded || !loaded->UsedCachedTaskStage()
+                         || !backend->FinalizeBuildContext(loaded)
+                         || !task || task->GetSPVSize() != sizeof(fake_task_spv)
+                         || std::memcmp(task->GetSPVData(), fake_task_spv, sizeof(fake_task_spv)) != 0)
+                            result.diagnostics.emplace_back("Task manifest failed to restore its SPV");
+                    }
+                }
             }
         }
 
