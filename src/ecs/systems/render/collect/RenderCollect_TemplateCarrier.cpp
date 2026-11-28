@@ -96,9 +96,20 @@ namespace hgl::ecs
             const graph::GeometryVertexFormat *vertex_format = grp_desc.vertex_format;
             if (!vertex_format)
                 GetPrimitiveProgramBuildInputs(entity, primitive_type, vertex_format);
-            // Task + Mesh remains opt-in only after its WorkItem/Payload consumer
-            // contract is complete; Stage B2 will re-enable supported groups.
-            const bool use_meshlet_task_pipeline = false;
+            bool use_meshlet_task_pipeline = false;
+            if (!shadow_pass
+                && grp_desc.primitive_type == graph::PrimitiveType::Triangles)
+            {
+                if (const GeometryData *geometry = FindGeometryOf(entity))
+                {
+                    if (const auto *asset = geometry->GetPrimitiveAsset())
+                    {
+                        if (const auto *asset_geometry = asset->GetGeometry())
+                            use_meshlet_task_pipeline =
+                                asset_geometry->GetMeshletCount() != 0u;
+                    }
+                }
+            }
             graph::ShaderProgram *program = EnsureTemplateGroupProgram(
                 world, variant_table, runtime_table, row_id, shadow_pass,
                 grp_desc.primitive_type, vertex_format,

@@ -165,6 +165,8 @@ namespace hgl::ecs
         static constexpr uint32_t kBatchTopologyLines     = BatchLayoutStaging::kTopologyLines;  ///< 段→quad（LineQuad；每线程 1 段）
         static constexpr uint32_t kBatchDispatchDirect   = BatchLayoutStaging::kDispatchDirect;
         static constexpr uint32_t kBatchDispatchMeshlet = BatchLayoutStaging::kDispatchMeshlet;
+        static constexpr uint32_t kBatchDispatchFlagAllowBackfaceConeCull =
+            BatchLayoutStaging::kDispatchFlagAllowBackfaceConeCull;
 
         /// 批装配期写标签：返回**当前帧槽**标签数组的 CPU 映射（进入时整表清成
         /// `kInvalidBatchTag`）。用法：`tag = BeginBatchTagWrite(pass); tag[entity_index] = b;`
@@ -174,7 +176,8 @@ namespace hgl::ecs
 
         /// 写一条批分区（CPU 侧暂存，`EndBatchLayout` 时落设备）
         void SetBatchLayout(uint32_t pass_index, uint32_t batch_index, uint32_t row_base, uint32_t capacity,
-                            uint32_t topology, uint32_t group_size, uint32_t dispatch_mode);
+                            uint32_t topology, uint32_t group_size, uint32_t dispatch_mode,
+                            uint32_t dispatch_flags = 0u);
 
         /// 收尾：unmap 标签 + 写当前帧槽的分区表；失败时不得接管绘制。
         bool EndBatchLayout(uint32_t pass_index, uint32_t batch_count);

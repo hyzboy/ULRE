@@ -6,15 +6,15 @@
 
 namespace hgl::graph::ssbo
 {
-    // Scoped to one frame slot, view and batch. instance_row addresses the
-    // batch's existing transform, material and custom-data instance tables.
+    // One row per meshlet-bearing part instance, keyed by instance_row. The
+    // descriptor range is contiguous and chunked by Task workgroups.
     struct alignas(16) HGL_SSBO_ROW MeshletWorkItem
     {
         uint32_t instance_row = 0;
         uint32_t part_row = 0;          // 0 for standalone geometry
         uint32_t geometry_id = 0;
         uint32_t meshlet_first = 0;    // absolute MeshletDescriptorPool row
-        uint32_t meshlet_count = 0;
+        uint32_t meshlet_count = 0;    // descriptor count for this part instance
         uint32_t material_variant = 0; // 0 inherits the Part material
         uint32_t meshlet_flags = 0;    // reserved future format/visibility override bits
         uint32_t reserved = 0;

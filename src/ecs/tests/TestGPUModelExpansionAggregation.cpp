@@ -307,7 +307,10 @@ namespace
                                  const uint32_t meshlet_count)
     {
         return dispatch_mode == BatchLayoutStaging::kDispatchMeshlet
-            ? meshlet_count
+            ? GroupCountX(
+                meshlet_count,
+                static_cast<uint32_t>(
+                    hgl::shader::contract::MeshletTaskPayloadCapacity::MaxSurvivors))
             : GroupCountX(element_count, group_size);
     }
 
@@ -334,7 +337,9 @@ namespace
         Check(DispatchGroupCountX(300u, 192u, BatchLayoutStaging::kDispatchDirect, 1u) == 2u,
               "direct batch with 300 elements must dispatch 2 groups even if meshlets exist");
         Check(DispatchGroupCountX(300u, 192u, BatchLayoutStaging::kDispatchMeshlet, 1u) == 1u,
-              "meshlet batch must dispatch one group per meshlet");
+              "one meshlet must fit in one task group");
+        Check(DispatchGroupCountX(300u, 192u, BatchLayoutStaging::kDispatchMeshlet, 33u) == 2u,
+              "meshlet task groups must cover at most 32 descriptors each");
 
         struct
         {
@@ -420,12 +425,14 @@ namespace
 
     bool TestSourceContracts()
     {
-        AnsiString cull_src, batch_src, payload_src;
+        AnsiString cull_src, batch_src, payload_src, task_src, meshlet_src;
 
         if (!ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"), cull_src)
             || !ReadSource(OS_TEXT("src/ecs/support/pipeline/RenderBatchPipeline.cpp"), batch_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/meshlet/meshlet_task_payload.glsl"),
-                           payload_src))
+                           payload_src)
+            || !ReadSource(OS_TEXT("ShaderLibrary/topology/meshlet.task"), task_src)
+            || !ReadSource(OS_TEXT("ShaderLibrary/topology/meshlet_64.mesh"), meshlet_src))
         {
             GLogError(u8"TestGPUModelExpansionAggregation: 无法读取源文件（需在仓库根目录运行）");
             return false;
@@ -451,9 +458,17 @@ namespace
             { "uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;",
               "direct 模式组数必须是 ceil(元素数 / 下发组大小)，组大小不得硬编码" },
             { "if (binfo.dispatch_mode == BATCH_DISPATCH_MESHLET)",
-              "只有 Meshlet 派发批次才能按 meshlet_count 覆写组数" },
-            { "group_count_x = meshlet_count;",
-              "Meshlet 派发组数必须按 Meshlet WorkItem 数量计算" },
+              "只有 Meshlet 派发批次才能按 meshlet_count 计算组数" },
+            { "(meshlet_count + MESHLET_TASK_MAX_SURVIVORS - 1u)",
+              "Meshlet 任务组数必须按 payload 容量向上取整" },
+            { "MESHLET_TASK_MAX_SURVIVORS",
+              "Task 派发必须按 payload 容量分组 Meshlet" },
+            { "work_items.rows[inst_row].meshlet_count = meshlet_count;",
+              "WorkItem 必须按实例行索引并保存完整 Meshlet 区间" },
+            { "work_items.rows[inst_row].meshlet_first = meshlet_first;",
+              "WorkItem Meshlet 区间必须直接对应 geometry part 行" },
+            { "work_items.rows[inst_row].meshlet_flags = binfo.dispatch_flags;",
+              "Task WorkItem 必须继承批次的保守 cone-culling eligibility" },
             { "if (slot >= binfo.capacity || (expansion && slot >= l2w_capacity))",
               "槽号越界必须丢实例并计入溢出（容量算少的硬判据）" },
             { "const uint slot = atomicAdd(counters.counters[block_base + bucket], 1u);",
@@ -484,6 +499,8 @@ namespace
               "CPU 必须用 MeshDispatchGroupSize 单一真源下发组大小" },
             { "const uint32_t dispatch_mode = GetBatchDispatchMode(b->key.shader_program);",
               "CPU 必须从实际 Task stage 标记批派发模式" },
+            { "GetBatchDispatchFlags(b)",
+              "CPU 必须按材质 cull mode 下发 cone-culling eligibility" },
             { "gpu_cull->SetBatchLayout(pass_index, next_index, row_cursor, capacity,",
               "布局行 = 一个桶，容量随行下发" },
             { "row_cursor = (row_cursor + capacity + 3u) & ~3u;",
@@ -521,6 +538,39 @@ namespace
 
             ok = false;
             GLogError(u8"TestGPUModelExpansionAggregation 失败: Task payload ABI 缺少 %s", token);
+        }
+
+        const char *const kTaskChecks[] =
+        {
+            "layout(local_size_x = MESHLET_TASK_MAX_SURVIVORS) in;",
+            "MeshDrawCommandsRef(pc_root.addr_batch_mesh_draw_params).cmds[gl_DrawID]",
+            "work_items.rows[instance_row]",
+            "gl_WorkGroupID.x * MESHLET_TASK_MAX_SURVIVORS",
+            "(transform_matrix * vec4(local_center, 1.0)).xyz",
+            "MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING",
+            "dot(view, cone_axis) >= cone_cutoff",
+        };
+        for (const char *token : kTaskChecks)
+        {
+            if (ContainsToken(task_src, token))
+                continue;
+
+            ok = false;
+            GLogError(u8"TestGPUModelExpansionAggregation 失败: Task shader contract 缺少 %s", token);
+        }
+
+        if (ContainsToken(meshlet_src, "gl_DrawID")
+            || ContainsToken(meshlet_src, "for (uint item_index"))
+        {
+            ok = false;
+            GLogError(u8"TestGPUModelExpansionAggregation 失败: Mesh shader 不得依赖 DrawID 或全局 WorkItem 扫描");
+        }
+        const char *set_outputs = strstr(meshlet_src.c_str(), "SetMeshOutputsEXT(");
+        if (!set_outputs
+            || strstr(set_outputs + strlen("SetMeshOutputsEXT("), "SetMeshOutputsEXT("))
+        {
+            ok = false;
+            GLogError(u8"TestGPUModelExpansionAggregation 失败: Mesh shader 必须在统一控制流中设置一次输出计数");
         }
 
         return ok;

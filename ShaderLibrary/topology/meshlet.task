@@ -1,141 +1,193 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
 #extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable
 
-layout(local_size_x = 32) in;
+#include "contract/engine_constants.glsl"
+
+layout(local_size_x = MESHLET_TASK_MAX_SURVIVORS) in;
 
 #include "module/stage/stage_common_head.glsl"
-#include "module/descriptor/ubo/scene_ubo.glsl"
+#include "module/stage/stage_common.glsl"
 #include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
 #include "module/descriptor/ssbo/meshlet_bounds_row.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
-#include "module/descriptor/l2w_ssbo.glsl"
+#include "module/meshlet/meshlet_task_payload.glsl"
+
+taskPayloadSharedEXT MeshletTaskPayload payload;
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
 {
     uint values[4];
 };
 
+shared uint meshlet_visible[MESHLET_TASK_MAX_SURVIVORS];
+
 void main()
 {
-    if (gl_LocalInvocationIndex != 0u)
-        return;
+    const MeshDrawCommand draw_command =
+        MeshDrawCommandsRef(pc_root.addr_batch_mesh_draw_params).cmds[gl_DrawID];
+    draw_params.first_instance = draw_command.first_instance;
+    const uint instance_row = gl_InstanceIndex;
 
-    if (pc_root.addr_world_addresses == 0ul)
+    uint64_t work_item_address = 0ul;
+    uint64_t work_item_count_address = 0ul;
+    uint64_t model_expansion_address = 0ul;
+    uint64_t camera_info_address = 0ul;
+    if (pc_root.addr_world_addresses != 0ul)
     {
-        EmitMeshTasksEXT(0u, 1u, 1u);
-        return;
+        WorldAddressesRef world =
+            WorldAddressesRef(pc_root.addr_world_addresses);
+        work_item_address = world.addr_meshlet_work_items;
+        work_item_count_address = world.addr_meshlet_work_item_count;
+        model_expansion_address = world.addr_model_expansion;
+        camera_info_address = world.addr_camera_info;
     }
 
-    WorldAddressesRef world = WorldAddressesRef(pc_root.addr_world_addresses);
-    if (world.addr_meshlet_work_items == 0ul ||
-        world.addr_meshlet_work_item_count == 0ul ||
-        world.addr_camera_info == 0ul)
+    MeshletWorkItemData item =
+        MeshletWorkItemData(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    bool item_valid = false;
+    if (work_item_address != 0ul && work_item_count_address != 0ul)
     {
-        EmitMeshTasksEXT(0u, 1u, 1u);
-        return;
-    }
-
-    MeshletWorkItemCountRef counters =
-        MeshletWorkItemCountRef(world.addr_meshlet_work_item_count);
-    const uint work_item_count = counters.values[0];
-    const uint work_item_id = gl_WorkGroupID.x;
-    if (work_item_id >= work_item_count)
-    {
-        EmitMeshTasksEXT(0u, 1u, 1u);
-        return;
-    }
-
-    MeshletWorkItemBufferRef work_items =
-        MeshletWorkItemBufferRef(world.addr_meshlet_work_items);
-    MeshletDescriptorBufferRef descriptors =
-        MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
-    MeshletBoundsBufferRef bounds =
-        MeshletBoundsBufferRef(global_addresses.addr_meshlet_bounds_pool);
-
-    MeshletWorkItemData item = work_items.rows[work_item_id];
-    MeshletDescriptorData descriptor =
-        descriptors.rows[item.meshlet_first];
-    MeshletBoundsData bound =
-        bounds.rows[descriptor.bounds_index];
-
-    bool visible = true;
-    if (camera.frustum_planes[0].w >= 0.0)
-    {
-        for (uint plane_index = 0u; plane_index < 6u; ++plane_index)
+        MeshletWorkItemCountRef counters =
+            MeshletWorkItemCountRef(work_item_count_address);
+        if (instance_row < counters.values[2])
         {
-            const vec4 plane = camera.frustum_planes[plane_index];
-            if (dot(plane.xyz, bound.center_radius.xyz) + plane.w
-                <= -bound.center_radius.w)
-            {
-                visible = false;
-                break;
-            }
+            MeshletWorkItemBufferRef work_items =
+                MeshletWorkItemBufferRef(work_item_address);
+            item = work_items.rows[instance_row];
+            item_valid = item.instance_row == instance_row
+                      && item.geometry_id == draw_command.geometry_id
+                      && item.meshlet_count != 0u;
         }
     }
 
+    const uint meshlet_local =
+        gl_WorkGroupID.x * MESHLET_TASK_MAX_SURVIVORS
+        + gl_LocalInvocationIndex;
+    bool visible = item_valid && meshlet_local < item.meshlet_count;
     if (visible)
     {
-        bool cone_safe = false;
-        if (world.addr_model_expansion != 0ul &&
-            pc_root.addr_l2w != 0ul)
+        const uint descriptor_row = item.meshlet_first + meshlet_local;
+        MeshletDescriptorBufferRef descriptors =
+            MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
+        MeshletBoundsBufferRef bounds =
+            MeshletBoundsBufferRef(global_addresses.addr_meshlet_bounds_pool);
+        const MeshletDescriptorData descriptor = descriptors.rows[descriptor_row];
+        const MeshletBoundsData bound = bounds.rows[descriptor.bounds_index];
+        const float local_radius = bound.center_radius.w;
+        bool transform_available = false;
+        mat4 transform_matrix = mat4(1.0);
+        if (model_expansion_address != 0ul && pc_root.addr_l2w != 0ul)
         {
-            ModelExpansionArenaRef arena_ref =
-                ModelExpansionArenaRef(world.addr_model_expansion);
-            ModelExpansionArenaData arena = arena_ref.arena;
-            if (item.instance_row < arena.l2w_row_capacity)
+            const ModelExpansionArenaData arena =
+                ModelExpansionArenaRef(model_expansion_address).arena;
+            if (instance_row < arena.l2w_row_capacity)
             {
-                const uint l2w_row = arena.l2w_base_row + item.instance_row;
-                mat4 transform_matrix =
-                    LocalToWorldDataRef(pc_root.addr_l2w).mats[l2w_row];
-                const vec3 column0 = transform_matrix[0].xyz;
-                const vec3 column1 = transform_matrix[1].xyz;
-                const vec3 column2 = transform_matrix[2].xyz;
-                const float scale0 = length(column0);
-                const float scale1 = length(column1);
-                const float scale2 = length(column2);
-                const float scale_limit = 1e-3;
-                if (scale0 > scale_limit &&
-                    scale1 > scale_limit &&
-                    scale2 > scale_limit &&
-                    abs(scale0 - scale1) <= scale_limit * max(scale0, 1.0) &&
-                    abs(scale0 - scale2) <= scale_limit * max(scale0, 1.0))
-                {
-                    const float determinant =
-                        dot(column0, cross(column1, column2));
-                    if (determinant > 0.0)
-                        cone_safe = true;
-                }
-
-                if (cone_safe)
-                {
-                    const uint packed = bound.cone_axis_cutoff_packed;
-                    vec3 cone_axis;
-                    cone_axis.x = float(int(int8_t((packed >> 0) & 255u))) / 127.0;
-                    cone_axis.y = float(int(int8_t((packed >> 8) & 255u))) / 127.0;
-                    cone_axis.z = float(int(int8_t((packed >> 16) & 255u))) / 127.0;
-                    const int cutoff_s8 = int(int8_t((packed >> 24) & 255u));
-                    const float cone_cutoff = float(cutoff_s8) / 127.0;
-                    const vec3 local_apex = vec3(bound.cone_apex[0],
-                                                  bound.cone_apex[1],
-                                                  bound.cone_apex[2]);
-                    const vec3 apex =
-                        (transform_matrix * vec4(local_apex, 1.0)).xyz;
-                    cone_axis =
-                        normalize(mat3(transform_matrix) * cone_axis);
-                    const vec3 view = normalize(apex - camera.camera_world_pos);
-                    if (dot(view, cone_axis) >= cone_cutoff)
-                        visible = false;
-                }
+                transform_matrix = LocalToWorldDataRef(pc_root.addr_l2w)
+                    .mats[arena.l2w_base_row + instance_row];
+                transform_available = true;
             }
         }
 
-        if (visible)
+        if (local_radius >= 0.0 &&
+            camera_info_address != 0ul &&
+            transform_available &&
+            camera.frustum_planes[0].w >= 0.0)
         {
-            EmitMeshTasksEXT(1u, 1u, 1u);
-            return;
+                const vec3 local_center = bound.center_radius.xyz;
+                const vec3 world_center =
+                    (transform_matrix * vec4(local_center, 1.0)).xyz;
+                const float matrix_norm = sqrt(
+                    dot(transform_matrix[0].xyz, transform_matrix[0].xyz)
+                    + dot(transform_matrix[1].xyz, transform_matrix[1].xyz)
+                    + dot(transform_matrix[2].xyz, transform_matrix[2].xyz));
+                const float world_radius = local_radius * matrix_norm;
+
+                for (uint plane_index = 0u; plane_index < 6u; ++plane_index)
+                {
+                    const vec4 plane = camera.frustum_planes[plane_index];
+                    if (dot(plane.xyz, world_center) + plane.w <= -world_radius)
+                    {
+                        visible = false;
+                        break;
+                    }
+                }
+        }
+
+        if (visible &&
+            transform_available &&
+            camera_info_address != 0ul &&
+            bound.cone_axis_cutoff_packed != 0u &&
+            (item.meshlet_flags
+                & MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING) != 0u)
+        {
+            const vec3 column0 = transform_matrix[0].xyz;
+            const vec3 column1 = transform_matrix[1].xyz;
+            const vec3 column2 = transform_matrix[2].xyz;
+            const float scale0 = length(column0);
+            const float scale1 = length(column1);
+            const float scale2 = length(column2);
+            const float scale_limit = 1e-3;
+            const float scale_reference = max(scale0, 1.0);
+            const bool uniform_scale =
+                scale0 > scale_limit &&
+                scale1 > scale_limit &&
+                scale2 > scale_limit &&
+                abs(scale0 - scale1) <= scale_limit * scale_reference &&
+                abs(scale0 - scale2) <= scale_limit * scale_reference;
+            const bool orthogonal =
+                abs(dot(column0, column1)) <= scale0 * scale1 * scale_limit &&
+                abs(dot(column0, column2)) <= scale0 * scale2 * scale_limit &&
+                abs(dot(column1, column2)) <= scale1 * scale2 * scale_limit;
+            const float determinant =
+                dot(column0, cross(column1, column2));
+
+            if (uniform_scale && orthogonal && determinant > 0.0)
+            {
+                const uint packed = bound.cone_axis_cutoff_packed;
+                vec3 cone_axis;
+                cone_axis.x = float(int(int8_t((packed >> 0) & 255u))) / 127.0;
+                cone_axis.y = float(int(int8_t((packed >> 8) & 255u))) / 127.0;
+                cone_axis.z = float(int(int8_t((packed >> 16) & 255u))) / 127.0;
+                const int cutoff_s8 = int(int8_t((packed >> 24) & 255u));
+                const float cone_cutoff = float(cutoff_s8) / 127.0;
+                const vec3 local_apex = vec3(bound.cone_apex[0],
+                                              bound.cone_apex[1],
+                                              bound.cone_apex[2]);
+                const vec3 apex =
+                    (transform_matrix * vec4(local_apex, 1.0)).xyz;
+                cone_axis =
+                    normalize(mat3(transform_matrix) * cone_axis);
+                const vec3 view = normalize(apex - camera.camera_world_pos);
+                if (dot(view, cone_axis) >= cone_cutoff)
+                    visible = false;
+            }
         }
     }
 
-    EmitMeshTasksEXT(0u, 1u, 1u);
+    meshlet_visible[gl_LocalInvocationIndex] = visible ? 1u : 0u;
+    barrier();
+
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        payload.base_work_item_id = instance_row;
+        payload.survivor_count = 0u;
+        payload.material_override_mask = 0u;
+
+        for (uint lane = 0u; lane < MESHLET_TASK_MAX_SURVIVORS; ++lane)
+        {
+            if (meshlet_visible[lane] == 0u)
+                continue;
+
+            const uint survivor = payload.survivor_count++;
+            payload.survivor_meshlet_indices[survivor] =
+                gl_WorkGroupID.x * MESHLET_TASK_MAX_SURVIVORS + lane;
+            payload.material_variants[survivor] = item.material_variant;
+            payload.meshlet_flags[survivor] = item.meshlet_flags;
+            if (item.material_variant != 0u)
+                payload.material_override_mask |= 1u << survivor;
+        }
+        EmitMeshTasksEXT(payload.survivor_count, 1u, 1u);
+    }
 }

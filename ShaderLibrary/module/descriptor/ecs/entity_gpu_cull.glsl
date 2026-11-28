@@ -56,7 +56,7 @@ layout(push_constant) uniform PushConstants
     uint64_t batch_info_addr;        // T3i：批分区表（BatchInfoRow × batch_count）
     uint64_t batch_counter_addr;     // T3i：每批计数（[b] = 本批幸存数；[batch_count] = overflow）
     uint64_t meshlet_work_item_addr; // 按帧槽切片的 MeshletWorkItem 表
-    uint64_t meshlet_work_item_count_addr; // 按帧槽切片的 u32[4]（count, overflow, reserved, reserved）
+    uint64_t meshlet_work_item_count_addr; // 按帧槽切片的 u32[4]（count, overflow, capacity, reserved）
     uint   entity_count;             // 实体总数
     uint   max_visible_count;        // 幸存表容量上限
     uint   camera_row;               // 本 pass 活跃相机行号（与 pc_root.camera_row 同式）
@@ -266,6 +266,7 @@ struct BatchInfoRow
     uint topology;    // TOPOLOGY_*（dispatch 档）
     uint group_size;  // 本批组大小（CPU 单源下发；不在 GLSL 硬编码）
     uint dispatch_mode; // BATCH_DISPATCH_*（direct 或 meshlet）
+    uint dispatch_flags; // MESHLET_FLAG_* passed to each WorkItem
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer BatchInfoRef
@@ -336,7 +337,9 @@ uint emit_bucket_instance(const uint blk,
                           const uint l2w_base_row,
                           const uint l2w_capacity,
                           const uint64_t custom_data_addr,
-                          const uint meshlet_count)
+                          const uint meshlet_count,
+                          const uint part_row,
+                          const uint meshlet_first)
 {
     const uint block_base = blk * pc.batch_block_stride;
     const BatchInfoRow binfo = BatchInfoRef(pc.batch_info_addr).rows[block_base + bucket];
@@ -365,7 +368,9 @@ uint emit_bucket_instance(const uint blk,
         element_count >>= 1u;   // 线：元素数 = **段数**（每线程 1 段；CPU 侧组数同式，组大小见 MeshDispatchGroupSize）
     uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;
     if (binfo.dispatch_mode == BATCH_DISPATCH_MESHLET)
-        group_count_x = meshlet_count;
+        group_count_x =
+            (meshlet_count + MESHLET_TASK_MAX_SURVIVORS - 1u)
+            / MESHLET_TASK_MAX_SURVIVORS;
 
     {
         DrawIndirectCommandsRef icb = DrawIndirectCommandsRef(pc.indirect_commands_addr);
@@ -377,6 +382,32 @@ uint emit_bucket_instance(const uint blk,
 
     BatchCmdsOutRef(pc.cmds_out_addr).cmds[cmd_index] =
         BatchCmdRow(geometry_id, binfo.row_base);
+
+    if (blk == 0u
+        && binfo.dispatch_mode == BATCH_DISPATCH_MESHLET
+        && meshlet_count != 0u)
+    {
+        MeshletWorkItemCountRef work_item_counts =
+            MeshletWorkItemCountRef(pc.meshlet_work_item_count_addr);
+        if (inst_row >= work_item_counts.values[2])
+        {
+            atomicAdd(work_item_counts.values[1], 1u);
+        }
+        else
+        {
+            MeshletWorkItemBufferRef work_items =
+                MeshletWorkItemBufferRef(pc.meshlet_work_item_addr);
+            work_items.rows[inst_row].instance_row = inst_row;
+            work_items.rows[inst_row].part_row = part_row;
+            work_items.rows[inst_row].geometry_id = geometry_id;
+            work_items.rows[inst_row].meshlet_first = meshlet_first;
+            work_items.rows[inst_row].meshlet_count = meshlet_count;
+            work_items.rows[inst_row].material_variant = 0u;
+            work_items.rows[inst_row].meshlet_flags = binfo.dispatch_flags;
+            work_items.rows[inst_row].reserved = 0u;
+            atomicAdd(work_item_counts.values[0], 1u);
+        }
+    }
 
     if (expansion)
     {
@@ -615,51 +646,23 @@ void expand_template_entity(const uint blk,
         const uint material_id = group_route.w != 0u ? group_route.y : (has_part_mtl ? part.material_id : ids_blk.material_id);
         const uint texture_id  = group_route.w != 0u ? group_route.z : (has_part_mtl ? part.texture_id : ids_blk.texture_id);
 
-        const uint instance_row =
-            emit_bucket_instance(blk,
-                                bucket,
-                                cur_batch_count,
-                                part.geometry_id,
-                                transform_id,
-                                entity,
-                                material_id,
-                                texture_id,
-                                true,
-                                part_l2w,
-                                prev_part_l2w,
-                                arena.l2w_base_row,
-                                arena.l2w_row_capacity,
-                                arena.custom_data_addr,
-                                part.meshlet_count);
-
-        if (instance_row != 0xFFFFFFFFu &&
-            blk == 0u &&
-            part.meshlet_count != 0u)
-        {
-            MeshletWorkItemBufferRef work_items =
-                MeshletWorkItemBufferRef(pc.meshlet_work_item_addr);
-            MeshletWorkItemCountRef counters =
-                MeshletWorkItemCountRef(pc.meshlet_work_item_count_addr);
-
-            for (uint m = 0u; m < part.meshlet_count; ++m)
-            {
-                const uint item = atomicAdd(counters.values[0], 1u);
-                if (item >= counters.values[2])
-                {
-                    atomicAdd(counters.values[1], 1u);
-                    continue;
-                }
-
-                work_items.rows[item].instance_row = instance_row;
-                work_items.rows[item].part_row = part_row;
-                work_items.rows[item].geometry_id = part.geometry_id;
-                work_items.rows[item].meshlet_first = part.meshlet_offset + m;
-                work_items.rows[item].meshlet_count = 1u;
-                work_items.rows[item].material_variant = 0u;
-                work_items.rows[item].meshlet_flags = 0u;
-                work_items.rows[item].reserved = 0u;
-            }
-        }
+        emit_bucket_instance(blk,
+                             bucket,
+                             cur_batch_count,
+                             part.geometry_id,
+                             transform_id,
+                             entity,
+                             material_id,
+                             texture_id,
+                             true,
+                             part_l2w,
+                             prev_part_l2w,
+                             arena.l2w_base_row,
+                             arena.l2w_row_capacity,
+                             arena.custom_data_addr,
+                             part.meshlet_count,
+                             part_row,
+                             part.meshlet_offset);
     }
 }
 
@@ -898,7 +901,8 @@ void main()
 
         emit_bucket_instance(blk, batch, cur_batch_count, geometry_id, transform_id,
                              entity, ids_blk.material_id, ids_blk.texture_id,
-                             false, mat4(1.0), mat4(1.0), 0u, 0u, custom_data_addr, 0u);
+                             false, mat4(1.0), mat4(1.0), 0u, 0u, custom_data_addr,
+                             0u, 0u, 0u);
 
     }
 }

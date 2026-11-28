@@ -208,7 +208,7 @@ glsl_struct = "MeshletWorkItemData"
 glsl_ref = "MeshletWorkItemBufferRef"
 ref_member = "rows"
 ref_array = 1
-note = "逐帧槽、视图及批次独立的 Part 实例工作项；meshlet_first 是 MeshletDescriptorPool 的绝对行号。"
+note = "以 instance_row 为行号的 Part 实例工作项；meshlet_first/count 描述连续 MeshletDescriptorPool 行范围。"
 
 # ── CPU-only（位于独占目录但不上 GPU；不产出任何派生物） ──────────────────────
 [[struct]]

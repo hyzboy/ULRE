@@ -1167,7 +1167,7 @@ namespace gate
     }
 
     /// 机制层契约（A6-b）：**批信息行** + **批的 dispatch 档**两端同序同型同值。
-    /// · `BatchInfoRow`（20 B：row_base / capacity / topology / group_size / dispatch_mode）是 gather 逐批读的
+    /// · `BatchInfoRow`（24 B：row_base / capacity / topology / group_size / dispatch_mode / dispatch_flags）是 gather 逐批读的
     ///   切片描述 —— 漂移 = 按错偏移读切片（静默错位/错画）；
     /// · 档号（`kBatchTopologyTriangles/Lines` ↔ GLSL `#define TOPOLOGY_*`）**两处各写一遍**
     ///   ⇒ 漂移 = 线的 X 公式选错档（按顶点数而非段数）⇒ 整批线段少画/错画。
@@ -1253,6 +1253,8 @@ namespace gate
             { "kTopologyLines",     "#define TOPOLOGY_LINES"     },
             { "kDispatchDirect",    "#define BATCH_DISPATCH_DIRECT" },
             { "kDispatchMeshlet",  "#define BATCH_DISPATCH_MESHLET" },
+            { "kDispatchFlagAllowBackfaceConeCull",
+              "#define MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING" },
             // T4c2：批行/计数按 pass 分块 ⇒ 遍数两端各写一遍（漂移 = 阴影块永不被写或被越界写）
             // ⚠ C++ 端令牌必须带类型+声明符：`kArenaPasses` 的**首次出现**是
             //   GetBatchLayout 的越界判断（同一行无数字）⇒ 只用标识符会提取失败误报。

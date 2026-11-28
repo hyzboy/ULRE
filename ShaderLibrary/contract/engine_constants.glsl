@@ -70,6 +70,14 @@
 #define MESHLET_TASK_MAX_SURVIVORS 32u
 #endif
 
+// ── Meshlet WorkItem 与 Task payload 标志位 ──
+// 真源：hgl::shader::contract::MeshletWorkItemFlag
+
+// 材质单面且变换安全时允许保守法线锥剔除
+#ifndef MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING
+#define MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING 1u
+#endif
+
 // ── GPU 侧句柄哨兵（CPU 的同名常量 = UINT32_MAX） ──
 // 真源：hgl::shader::contract::GpuHandleSentinel
 

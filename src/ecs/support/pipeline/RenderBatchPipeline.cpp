@@ -322,12 +322,25 @@ namespace hgl::ecs
             return GPUCullSystem::kBatchDispatchDirect;
         }
 
+        uint32_t GetBatchDispatchFlags(const MaterialBatch *batch)
+        {
+            if (!batch
+                || GetBatchDispatchMode(batch->key.shader_program)
+                    != GPUCullSystem::kBatchDispatchMeshlet)
+                return 0u;
+
+            return batch->pipeline_config.cull_mode == VK_CULL_MODE_BACK_BIT
+                ? GPUCullSystem::kBatchDispatchFlagAllowBackfaceConeCull
+                : 0u;
+        }
+
         void WriteBucketLayout(GPUCullSystem *gpu_cull,
                                uint32_t pass_index,
                                const BatchLayoutDraft &draft,
                                uint32_t topology,
                                uint32_t group_size,
                                uint32_t dispatch_mode,
+                               uint32_t dispatch_flags,
                                uint32_t &next_index,
                                uint32_t &row_cursor,
                                uint32_t &total_items)
@@ -336,7 +349,8 @@ namespace hgl::ecs
             {
                 const uint32_t capacity = draft.buckets[bucket_index].capacity;
                 gpu_cull->SetBatchLayout(pass_index, next_index, row_cursor, capacity,
-                                         topology, group_size, dispatch_mode);
+                                         topology, group_size, dispatch_mode,
+                                         dispatch_flags);
                 ++next_index;
 
                 // T3i: 4-row alignment keeps all pushed row addresses 16-byte aligned.
@@ -967,9 +981,10 @@ namespace hgl::ecs
                 : GPUCullSystem::kBatchTopologyTriangles;
             const uint32_t group_size = MeshDispatchGroupSize(batch_is_lines);
             const uint32_t dispatch_mode = GetBatchDispatchMode(b->key.shader_program);
+            const uint32_t dispatch_flags = GetBatchDispatchFlags(b);
 
             WriteBucketLayout(gpu_cull.get(), pass_index, batch_plan, topology, group_size,
-                              dispatch_mode,
+                              dispatch_mode, dispatch_flags,
                               next_index, row_cursor, total_items);
             CommitTemplateGroupRoutes(world, gpu_cull.get(), pass_index, b, batch_plan, bucket_first);
 

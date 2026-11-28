@@ -63,6 +63,12 @@ namespace hgl::shader::contract
         MaxSurvivors = 32,
     };
 
+    /// Meshlet WorkItem flags; only safe for the matching material/transform contract.
+    enum class HGL_SHADER_ENUM MeshletWorkItemFlag : uint32_t
+    {
+        AllowBackfaceConeCulling = 1u,
+    };
+
     /// GPU 侧句柄哨兵（GLSL 宏 `INVALID_HANDLE`）。
     ///
     /// `TransformDataStorage` / `BoundingBoxDataStorage` 的 `INVALID_HANDLE = UINT32_MAX`，

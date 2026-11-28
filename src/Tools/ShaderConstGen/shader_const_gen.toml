@@ -163,6 +163,17 @@ cpp_name = "MaxSurvivors"
 comment = "每个 Task workgroup 压缩的 Meshlet 上限"
 
 [[file.enum]]
+cpp = "hgl::shader::contract::MeshletWorkItemFlag"
+name_style = "upper_snake"
+prefix = "MESHLET_FLAG_"
+value_suffix = "u"
+section = ["── Meshlet WorkItem 与 Task payload 标志位 ──"]
+
+[[file.enum.item]]
+cpp_name = "AllowBackfaceConeCulling"
+comment = "材质单面且变换安全时允许保守法线锥剔除"
+
+[[file.enum]]
 cpp = "hgl::shader::contract::GpuHandleSentinel"
 name_style = "upper_snake"  # InvalidHandle → INVALID_HANDLE
 prefix = ""
@@ -416,6 +427,11 @@ message = "BATCH_DISPATCH_DIRECT 与 kBatchDispatchDirect 漂移"
 contract = "hgl::shader::contract::BatchDispatchMode::Meshlet"
 legacy = "hgl::ecs::GPUCullSystem::kBatchDispatchMeshlet"
 message = "BATCH_DISPATCH_MESHLET 与 kBatchDispatchMeshlet 漂移"
+
+[[assert]]
+contract = "hgl::shader::contract::MeshletWorkItemFlag::AllowBackfaceConeCulling"
+legacy = "hgl::ecs::GPUCullSystem::kBatchDispatchFlagAllowBackfaceConeCull"
+message = "MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING 与 C++ WorkItem 标志漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::GpuHandleSentinel::InvalidHandle"

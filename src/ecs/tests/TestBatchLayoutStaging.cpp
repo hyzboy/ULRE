@@ -4,8 +4,8 @@
 using namespace hgl;
 using namespace hgl::ecs;
 
-static_assert(sizeof(BatchLayoutStaging::Row) == 20,
-              "BatchLayoutStaging::Row must match the 20-byte GLSL BatchInfoRow");
+static_assert(sizeof(BatchLayoutStaging::Row) == 24,
+              "BatchLayoutStaging::Row must match the 24-byte GLSL BatchInfoRow");
 
 int main()
 {
@@ -49,7 +49,8 @@ int main()
         if (!r0 || !r1
             || r0->row_base != 0u || r0->capacity != 12u
             || r0->topology != BatchLayoutStaging::kTopologyTriangles || r0->group_size != 192u
-            || r0->dispatch_mode != BatchLayoutStaging::kDispatchDirect)
+            || r0->dispatch_mode != BatchLayoutStaging::kDispatchDirect
+            || r0->dispatch_flags != 0u)
         {
             GLogError(u8"BatchLayoutStaging: 第 0 行字段未按序写入");
             return 4;
@@ -57,7 +58,8 @@ int main()
 
         if (r1->row_base != 16u || r1->capacity != 7u
             || r1->topology != BatchLayoutStaging::kTopologyLines || r1->group_size != 64u
-            || r1->dispatch_mode != BatchLayoutStaging::kDispatchDirect)
+            || r1->dispatch_mode != BatchLayoutStaging::kDispatchDirect
+            || r1->dispatch_flags != 0u)
         {
             GLogError(u8"BatchLayoutStaging: 第 1 行字段未按序写入");
             return 5;
@@ -80,7 +82,8 @@ int main()
         s.ResetPass(0);
         s.ResetPass(1);
         s.SetLayout(0, 0, 0u, 3u, BatchLayoutStaging::kTopologyTriangles, 192u,
-                    BatchLayoutStaging::kDispatchMeshlet);
+                    BatchLayoutStaging::kDispatchMeshlet,
+                    BatchLayoutStaging::kDispatchFlagAllowBackfaceConeCull);
         s.SetLayout(1, 0, 32u, 9u, BatchLayoutStaging::kTopologyLines, 64u,
                     BatchLayoutStaging::kDispatchDirect);
         s.Commit(0, 1u);
@@ -88,9 +91,12 @@ int main()
 
         if (s.RowAt(0, 0)->capacity != 3u || s.RowAt(1, 0)->capacity != 9u
             || s.RowAt(0, 0)->dispatch_mode != BatchLayoutStaging::kDispatchMeshlet
-            || s.RowAt(1, 0)->dispatch_mode != BatchLayoutStaging::kDispatchDirect)
+            || s.RowAt(0, 0)->dispatch_flags
+                != BatchLayoutStaging::kDispatchFlagAllowBackfaceConeCull
+            || s.RowAt(1, 0)->dispatch_mode != BatchLayoutStaging::kDispatchDirect
+            || s.RowAt(1, 0)->dispatch_flags != 0u)
         {
-            GLogError(u8"BatchLayoutStaging: pass 与派发模式必须各自独立");
+            GLogError(u8"BatchLayoutStaging: pass 与派发模式标志必须各自独立");
             return 7;
         }
 

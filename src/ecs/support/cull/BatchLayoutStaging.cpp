@@ -15,7 +15,8 @@ namespace hgl::ecs
     void BatchLayoutStaging::SetLayout(const uint32_t pass_index, const uint32_t batch_index,
                                        const uint32_t row_base, const uint32_t capacity,
                                        const uint32_t topology, const uint32_t group_size,
-                                       const uint32_t dispatch_mode)
+                                       const uint32_t dispatch_mode,
+                                       const uint32_t dispatch_flags)
     {
         if (pass_index >= kPasses)
         {
@@ -44,6 +45,7 @@ namespace hgl::ecs
         row.topology   = topology;
         row.group_size = group_size;
         row.dispatch_mode = dispatch_mode;
+        row.dispatch_flags = dispatch_flags;
     }
 
     bool BatchLayoutStaging::Commit(const uint32_t pass_index, const uint32_t batch_count)

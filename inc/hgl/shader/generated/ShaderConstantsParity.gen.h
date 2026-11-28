@@ -34,6 +34,8 @@ static_assert(static_cast<int64_t>(hgl::shader::contract::BatchDispatchMode::Dir
               "BATCH_DISPATCH_DIRECT 与 kBatchDispatchDirect 漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::BatchDispatchMode::Meshlet) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchDispatchMeshlet),
               "BATCH_DISPATCH_MESHLET 与 kBatchDispatchMeshlet 漂移");
+static_assert(static_cast<int64_t>(hgl::shader::contract::MeshletWorkItemFlag::AllowBackfaceConeCulling) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchDispatchFlagAllowBackfaceConeCull),
+              "MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING 与 C++ WorkItem 标志漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::GpuHandleSentinel::InvalidHandle) == static_cast<int64_t>(hgl::ecs::TransformDataStorage::INVALID_HANDLE),
               "INVALID_HANDLE 与 TransformDataStorage::INVALID_HANDLE 漂移（父子链遍历读到错行）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::LightTypeId::Direction) == static_cast<int64_t>(hgl::graph::LightType::Direction),
