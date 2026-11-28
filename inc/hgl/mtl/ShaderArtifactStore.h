@@ -59,12 +59,13 @@ namespace hgl::graph::mtl
             const ShaderLinkSpec &link,
             const ShaderProgramArtifactMetadata &metadata);
 
-        /// Compatibility helper for callers that still require an all-stage program load.
+        /// Load all program stages; Task programs require out_task_spv.
         bool LoadProgramArtifacts(
             const ShaderLinkSpec &link,
             const ShaderProgramArtifactMetadata &expected_metadata,
             ValueArray<uint8> &out_vertex_spv,
             ValueArray<uint8> &out_fragment_spv,
-            uint64 *out_stored_source_digest = nullptr) const;
+            uint64 *out_stored_source_digest = nullptr,
+            ValueArray<uint8> *out_task_spv = nullptr) const;
     };
 }

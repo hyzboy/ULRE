@@ -77,6 +77,28 @@ namespace gate
               || !rebuilt.UsedCachedMeshStage()
               || !rebuilt.UsedCachedFragmentStage())
             result.diagnostics.emplace_back("changed Task source must rebuild only the Task stage");
+        else
+        {
+            hgl::ValueArray<hgl::uint8> mesh_spv;
+            hgl::ValueArray<hgl::uint8> fragment_spv;
+            hgl::ValueArray<hgl::uint8> task_spv;
+            if (store.LoadProgramArtifacts(link, rebuilt.GetProgramArtifactMetadata(),
+                                           mesh_spv, fragment_spv)
+             || !store.LoadProgramArtifacts(link, rebuilt.GetProgramArtifactMetadata(),
+                                            mesh_spv, fragment_spv, nullptr, &task_spv)
+             || task_spv.IsEmpty())
+                result.diagnostics.emplace_back("Task program artifact load must return every stage");
+
+            ShaderLinkSpec missing_link = link;
+            missing_link.task_stage.compile_inputs_hash = 0x7461736b1004ull;
+            ShaderProgramArtifactMetadata missing_metadata = rebuilt.GetProgramArtifactMetadata();
+            missing_metadata.program_key_digest = missing_link.BuildKey().GetDigest();
+            if (!store.SaveProgramMetadata(missing_link, missing_metadata)
+             || store.LoadProgramArtifacts(missing_link, missing_metadata,
+                                           mesh_spv, fragment_spv, nullptr, &task_spv)
+             || !mesh_spv.IsEmpty() || !fragment_spv.IsEmpty() || !task_spv.IsEmpty())
+                result.diagnostics.emplace_back("missing Task artifact must reject the entire program");
+        }
 
         result.passed = result.diagnostics.empty();
         return result;

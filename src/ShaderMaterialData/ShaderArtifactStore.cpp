@@ -378,21 +378,28 @@ namespace hgl::graph::mtl
         const ShaderProgramArtifactMetadata &expected_metadata,
         ValueArray<uint8> &out_vertex_spv,
         ValueArray<uint8> &out_fragment_spv,
-        uint64 *out_stored_source_digest) const
+        uint64 *out_stored_source_digest,
+        ValueArray<uint8> *out_task_spv) const
     {
         out_vertex_spv.Clear();
         out_fragment_spv.Clear();
+        if (out_task_spv)
+            out_task_spv->Clear();
         if (out_stored_source_digest)
             *out_stored_source_digest = 0;
 
         ShaderProgramArtifactMetadata stored_metadata{};
-        if (!LoadProgramMetadata(link, stored_metadata)
+        if ((link.has_task_stage && !out_task_spv)
+         || !LoadProgramMetadata(link, stored_metadata)
          || !(stored_metadata == expected_metadata)
          || !LoadStageSPV(GetMeshStageKey(link), out_vertex_spv)
-         || !LoadStageSPV(link.fragment_stage, out_fragment_spv))
+         || !LoadStageSPV(link.fragment_stage, out_fragment_spv)
+         || (link.has_task_stage && !LoadStageSPV(link.task_stage, *out_task_spv)))
         {
             out_vertex_spv.Clear();
             out_fragment_spv.Clear();
+            if (out_task_spv)
+                out_task_spv->Clear();
             return false;
         }
 
