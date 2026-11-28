@@ -112,13 +112,14 @@ namespace
         if (sci_map.GetCount() < 2)
             return false;
 
-        for (auto [stage, sci_ptr] : sci_map)
+        for (int i=0;i<sci_map.GetCount();++i)
         {
-            (void)stage;
+            const mtl::ShaderCreateInfo *sci_ptr = sci_map.GetAt(i);
 
             if (!sci_ptr)
                 return false;
 
+            const ShaderStage stage = sci_ptr->GetShaderStage();
             const ShaderModule *module = nullptr;
             mtl::ShaderArtifactStore *artifact_store =
                 build_spec ? build_spec->GetArtifactStore() : nullptr;
@@ -656,6 +657,12 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
      || !ctx->HasProgramLink()
      || !(ctx->GetProgramLink().BuildKey() == program_key))
         return(nullptr);
+
+    if(ctx->has_task())
+    {
+        GLogError(u8"[ShaderProgramManager] Task stage is not yet supported by the program pipeline");
+        return nullptr;
+    }
 
     // B9：program 级缓存先查——此前只 Add 不查（TryGetCachedShaderProgram
     // 无调用者，缓存从不命中，同 key 每次全新构建）。命中返回共享实例

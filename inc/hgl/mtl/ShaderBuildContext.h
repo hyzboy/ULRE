@@ -73,6 +73,8 @@ namespace hgl::graph::mtl
 
                     bool        has_mesh        ()const{return has_shader(ShaderStage::Mesh);}
 
+                    bool        has_task        ()const{return has_shader(ShaderStage::Task);}
+
                     bool        has_fragment    ()const{return has_shader(ShaderStage::Fragment);}
 
             ShaderCreateInfo *         GetStageShader(const ShaderStage ss){return shader_map[ss];}
@@ -131,21 +133,23 @@ namespace hgl::graph::mtl
             ShaderBuildContext(const PrimitiveType primitive_type_value, const uint32_t shader_stage_bits)
                 : primitive_type(primitive_type_value), shader_stage_flag_bits(shader_stage_bits)
             {
+                if (has_task())
+                    shader_map.Create(ShaderStage::Task);
                 if (has_mesh())
-                    shader_map.Add(new ShaderCreateInfo(ShaderStage::Mesh));
+                    shader_map.Create(ShaderStage::Mesh);
                 if (has_fragment())
-                    shader_map.Add(new ShaderCreateInfo(ShaderStage::Fragment));
+                    shader_map.Create(ShaderStage::Fragment);
             }
-            ~ShaderBuildContext() = default;        ///< `shader_map` 由 `SharedPtr` 自动归还，无需手写析构
+            ~ShaderBuildContext() = default;
 
             bool CreateShaderDirect()                ///< 直接编译各阶段的 FinalGLSL 到 SPV
             {
                 if (shader_map.IsEmpty())
                     return(false);
 
-                for (auto &kv : shader_map)
+                for (int i=0;i<shader_map.GetCount();++i)
                 {
-                    ShaderCreateInfo *sc = kv.second.get();
+                    ShaderCreateInfo *sc = shader_map.GetAt(i);
 
                     if (!sc->HasSPVData() && !sc->CompileFinalGLSLToSPV())
                         return(false);

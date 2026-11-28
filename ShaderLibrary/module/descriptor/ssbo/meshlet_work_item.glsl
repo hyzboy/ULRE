@@ -1,0 +1,27 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// @ulre-codegen begin
+//   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
+//   源：inc/hgl/graph/ssbo/MeshletWorkItem.h → MeshletWorkItem
+//   布局：kind=ssbo bda=1 access=readwrite size=32 align=16 ref_align=16
+//   说明：逐帧槽、视图及批次独立的 Part 实例工作项；meshlet_first 是 MeshletDescriptorPool 的绝对行号。
+// @ulre-codegen end
+// ─────────────────────────────────────────────────────────────────────────────
+#ifndef HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_MESHLET_WORK_ITEM_GLSL
+#define HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_MESHLET_WORK_ITEM_GLSL
+
+struct MeshletWorkItemData
+{
+    uint instance_row;
+    uint part_row;
+    uint geometry_id;
+    uint meshlet_first;
+    uint meshlet_count;
+    uint reserved[3];
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemBufferRef
+{
+    MeshletWorkItemData rows[];
+};
+
+#endif // HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_MESHLET_WORK_ITEM_GLSL

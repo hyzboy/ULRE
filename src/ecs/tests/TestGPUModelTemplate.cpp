@@ -22,11 +22,14 @@
 
 #include <hgl/graph/ssbo/InstanceCustomData.h>
 #include <hgl/graph/ssbo/MeshletRows.h>
+#include <hgl/graph/ssbo/MeshletWorkItem.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/geo/MeshletGeometryData.h>
 #include <hgl/graph/ssbo/SSBOTypes.h>
 #include <hgl/graph/ubo/GlobalAddresses.h>
 #include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/mtl/ShaderBuildContext.h>
+#include <hgl/mtl/ShaderArtifactContract.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -50,6 +53,32 @@ namespace
 
     // ── A 层：行布局 ────────────────────────────────────────────────────────
 
+    bool TestTaskStageContext()
+    {
+        using namespace hgl::graph::mtl;
+        const uint32_t stages = uint32_t(ShaderStage::Task)
+                              | uint32_t(ShaderStage::Mesh)
+                              | uint32_t(ShaderStage::Fragment);
+        ShaderBuildContext context(PrimitiveType::Triangles, stages);
+        const ShaderCreateInfoMap &map = context.GetShaderMap();
+        ShaderCreateInfoMap owned;
+        if (!owned.IsEmpty() || !owned.Create(ShaderStage::Task)
+            || owned.Create(ShaderStage::Task) || owned.GetCount() != 1
+            || !owned.GetAt(0) || owned.GetAt(0)->GetShaderStage() != ShaderStage::Task)
+            return false;
+        owned.Clear();
+        if (!owned.IsEmpty() || owned[ShaderStage::Task])
+            return false;
+
+        return context.has_task()
+            && map.GetCount() == 3
+            && map[ShaderStage::Task]
+            && map[ShaderStage::Mesh]
+            && map[ShaderStage::Fragment]
+            && !map[ShaderStage::Compute]
+            && AnsiString(GetShaderArtifactStageSourceExtension(ShaderStage::Task)) == ".task";
+    }
+
     bool TestRowLayout()
     {
         // 两步长必须均一（行号 × 128 = 字节偏移）—— 是"行号即地址"的全部前提。
@@ -64,6 +93,10 @@ namespace
             || offsetof(ssbo::MeshletBoundsRow, cone_axis_cutoff_packed) != 28
             || sizeof(ssbo::MeshletVertexRow) != 4
             || sizeof(ssbo::MeshletTriangleRow) != 4
+            || sizeof(ssbo::MeshletWorkItem) != 32
+            || alignof(ssbo::MeshletWorkItem) != 16
+            || offsetof(ssbo::MeshletWorkItem, meshlet_first) != 12
+            || offsetof(ssbo::MeshletWorkItem, meshlet_count) != 16
             || sizeof(GlobalAddresses) != 120
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;
@@ -517,6 +550,7 @@ namespace
         AnsiString tpl_src, part_src, arena_src;
         AnsiString meshlet_desc_src, meshlet_bounds_src;
         AnsiString meshlet_vertex_src, meshlet_triangle_src;
+        AnsiString meshlet_work_item_src;
 
         if (!ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ssbo/model_template_row.glsl"), tpl_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ssbo/model_part_row.glsl"), part_src)
@@ -524,7 +558,8 @@ namespace
             || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ssbo/meshlet_descriptor_row.glsl"), meshlet_desc_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ssbo/meshlet_bounds_row.glsl"), meshlet_bounds_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ssbo/meshlet_vertex_row.glsl"), meshlet_vertex_src)
-            || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ssbo/meshlet_triangle_row.glsl"), meshlet_triangle_src))
+            || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ssbo/meshlet_triangle_row.glsl"), meshlet_triangle_src)
+            || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ssbo/meshlet_work_item.glsl"), meshlet_work_item_src))
         {
             GLogError(u8"TestGPUModelTemplate: 无法读取 GLSL 镜像（需在仓库根目录运行）");
             return false;
@@ -553,6 +588,8 @@ namespace
               "MeshletVertexData 镜像必须与 4B C++ 行匹配" },
             { &meshlet_triangle_src, "MeshletTriangleData", uint32_t(sizeof(ssbo::MeshletTriangleRow)), 1u,
               "MeshletTriangleData 镜像必须与 4B C++ 行匹配" },
+            { &meshlet_work_item_src, "MeshletWorkItemData", uint32_t(sizeof(ssbo::MeshletWorkItem)), 6u,
+              "MeshletWorkItemData 镜像必须与 32B C++ 行匹配" },
         };
 
         bool ok = true;
@@ -796,6 +833,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestGPUModelTemplate"));
 
     Check(TestRowLayout(), "行布局（宽/对齐/字段偏移）");
+    Check(TestTaskStageContext(), "Task stage context");
     Check(TestMeshletGeometryDataBuild(), "meshoptimizer Meshlet 构建与打包");
     Check(TestDefaultsAndConstants(), "默认值与常量口径");
     Check(TestCustomColorModulation(), "自定义颜色与透明度调制");

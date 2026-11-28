@@ -44,6 +44,7 @@ namespace hgl::graph::mtl
 
     constexpr ShaderArtifactStageSourceExtensionEntry kShaderArtifactStageSourceExtensionTable[] =
     {
+        { ShaderStage::Task,     ".task" },
         { ShaderStage::Mesh,     ".mesh" },
         { ShaderStage::Fragment, ".frag" },
         { ShaderStage::Compute,  ".comp" },    ///< compute 程序（GPU cull）走 compute_manifest 预烘焙 SPV，生成源暂不落盘；行先备好

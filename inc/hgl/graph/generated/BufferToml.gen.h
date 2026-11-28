@@ -12,6 +12,7 @@
 #include <hgl/graph/ssbo/InstanceCustomData.h>
 #include <hgl/graph/ssbo/MaterialDataRows.h>
 #include <hgl/graph/ssbo/MeshletRows.h>
+#include <hgl/graph/ssbo/MeshletWorkItem.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/ubo/AmbientEnvInfo.h>
 #include <hgl/graph/ubo/ColorPalette.h>
@@ -195,6 +196,7 @@ namespace hgl::graph::generated
     inline bool ReadMeshletBoundsRow(const toml::value &table, hgl::graph::ssbo::MeshletBoundsRow &out);
     inline bool ReadMeshletVertexRow(const toml::value &table, hgl::graph::ssbo::MeshletVertexRow &out);
     inline bool ReadMeshletTriangleRow(const toml::value &table, hgl::graph::ssbo::MeshletTriangleRow &out);
+    inline bool ReadMeshletWorkItem(const toml::value &table, hgl::graph::ssbo::MeshletWorkItem &out);
     inline toml::value WriteAmbientEnvInfo(const hgl::graph::AmbientEnvInfo &in);
     inline toml::value WriteViewportInfo(const hgl::graph::ViewportInfo &in);
     inline toml::value WriteColorPalette(const hgl::graph::ColorPalette &in);
@@ -215,6 +217,7 @@ namespace hgl::graph::generated
     inline toml::value WriteMeshletBoundsRow(const hgl::graph::ssbo::MeshletBoundsRow &in);
     inline toml::value WriteMeshletVertexRow(const hgl::graph::ssbo::MeshletVertexRow &in);
     inline toml::value WriteMeshletTriangleRow(const hgl::graph::ssbo::MeshletTriangleRow &in);
+    inline toml::value WriteMeshletWorkItem(const hgl::graph::ssbo::MeshletWorkItem &in);
 
     inline bool ReadAmbientEnvInfo(const toml::value &table, hgl::graph::AmbientEnvInfo &out)
     {
@@ -804,6 +807,33 @@ namespace hgl::graph::generated
         return true;
     }
 
+    inline bool ReadMeshletWorkItem(const toml::value &table, hgl::graph::ssbo::MeshletWorkItem &out)
+    {
+        if (!table.is_table())
+            return false;
+        if (const toml::value *v = detail::Find(table, "instance_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.instance_row)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "part_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.part_row)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "geometry_id"))
+        {
+            if (!detail::AsUnsigned(*v, out.geometry_id)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "meshlet_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.meshlet_first)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "meshlet_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.meshlet_count)) return false;
+        }
+        return true;
+    }
+
     inline toml::value WriteAmbientEnvInfo(const hgl::graph::AmbientEnvInfo &in)
     {
         toml::table t;
@@ -1038,6 +1068,17 @@ namespace hgl::graph::generated
     {
         toml::table t;
         t["packed_indices"] = detail::FromInteger(in.packed_indices);
+        return toml::value(std::move(t));
+    }
+
+    inline toml::value WriteMeshletWorkItem(const hgl::graph::ssbo::MeshletWorkItem &in)
+    {
+        toml::table t;
+        t["instance_row"] = detail::FromInteger(in.instance_row);
+        t["part_row"] = detail::FromInteger(in.part_row);
+        t["geometry_id"] = detail::FromInteger(in.geometry_id);
+        t["meshlet_first"] = detail::FromInteger(in.meshlet_first);
+        t["meshlet_count"] = detail::FromInteger(in.meshlet_count);
         return toml::value(std::move(t));
     }
 

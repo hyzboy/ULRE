@@ -8,13 +8,14 @@ namespace hgl::graph
     {
         Fragment                    = VK_SHADER_STAGE_FRAGMENT_BIT,
         Compute                     = VK_SHADER_STAGE_COMPUTE_BIT,
+        Task                        = VK_SHADER_STAGE_TASK_BIT_EXT,
         Mesh                        = VK_SHADER_STAGE_MESH_BIT_EXT,
 
         MeshFragment                = Mesh | Fragment
     };
 
-    // 所有实际存在的图形 stage 位（mesh shader 唯一顶点路径，VS/Tess/Geometry 已彻底废弃；
-    // 引擎无 Task stage，descriptor / push constant 只声明 Mesh + Fragment）。
+    // 当前已接通的图形 stage 位（mesh shader 唯一顶点路径，VS/Tess/Geometry 已彻底废弃；
+    // Task 程序尚未接通，descriptor / push constant 仍只声明 Mesh + Fragment）。
     // 注意：descriptor/push constant 的 stageFlags 只需包含实际访问的 stage；
     // 声明不存在的 stage 位虽合法（Vulkan 允许超集），但零兼容原则下不保留。
     constexpr uint32_t kMeshFragment =

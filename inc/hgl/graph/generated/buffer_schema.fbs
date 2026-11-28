@@ -273,3 +273,13 @@ table MeshletTriangleRow
   packed_indices: uint;
 }
 
+// inc/hgl/graph/ssbo/MeshletWorkItem.h → MeshletWorkItem
+table MeshletWorkItem
+{
+  instance_row: uint;
+  part_row: uint;
+  geometry_id: uint;
+  meshlet_first: uint;
+  meshlet_count: uint;
+}
+

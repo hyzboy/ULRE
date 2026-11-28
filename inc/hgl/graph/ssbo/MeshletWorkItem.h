@@ -1,0 +1,25 @@
+#pragma once
+
+#include <hgl/graph/BufferAnnotation.h>
+#include <cstddef>
+#include <cstdint>
+
+namespace hgl::graph::ssbo
+{
+    // Scoped to one frame slot, view and batch. instance_row addresses the
+    // batch's existing transform, material and custom-data instance tables.
+    struct alignas(16) HGL_SSBO_ROW MeshletWorkItem
+    {
+        uint32_t instance_row = 0;
+        uint32_t part_row = 0;          // 0 for standalone geometry
+        uint32_t geometry_id = 0;
+        uint32_t meshlet_first = 0;    // absolute MeshletDescriptorPool row
+        uint32_t meshlet_count = 0;
+        uint32_t reserved[3] = { 0, 0, 0 };
+    };
+
+    static_assert(sizeof(MeshletWorkItem) == 32);
+    static_assert(alignof(MeshletWorkItem) == 16);
+    static_assert(offsetof(MeshletWorkItem, meshlet_first) == 12);
+    static_assert(offsetof(MeshletWorkItem, meshlet_count) == 16);
+}

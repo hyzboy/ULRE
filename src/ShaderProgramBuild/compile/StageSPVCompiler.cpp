@@ -152,6 +152,12 @@ bool FinalizeShaderBuildContext(
     if (!build_spec)
         return false;
 
+    if (build_spec->has_task())
+    {
+        GLogError(u8"[StageSPVCompiler] Task stage is not yet supported by the program cache");
+        return false;
+    }
+
     ShaderArtifactStore *artifact_store =
         build_spec->GetArtifactStore();
     if (artifact_store
