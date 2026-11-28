@@ -56,6 +56,7 @@ struct StageSPVCompileConfig
     const char *fixed_fragment_source = nullptr;
     // 完整 mesh stage GLSL 直通（ShaderLibrary/topology/<shape_name>.mesh）。硬前置。
     const char *fixed_mesh_source = nullptr;
+    const char *fixed_task_source = nullptr;
 };
 
 class ShaderBuildContext;

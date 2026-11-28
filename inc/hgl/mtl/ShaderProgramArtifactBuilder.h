@@ -28,7 +28,9 @@ namespace hgl::graph::mtl
         const char *mesh_glsl,
         const size_t mesh_size,
         const char *fragment_glsl,
-        const size_t fragment_size) noexcept;
+        const size_t fragment_size,
+        const char *task_glsl = nullptr,
+        const size_t task_size = 0) noexcept;
 
     uint64 ComputeGeneratedStageSourceDigest(
         const char *glsl,
@@ -44,5 +46,7 @@ namespace hgl::graph::mtl
         const size_t mesh_size,
         const char *fragment_glsl,
         const size_t fragment_size,
-        const uint64 stored_source_digest) noexcept;
+        const uint64 stored_source_digest,
+        const char *task_glsl = nullptr,
+        const size_t task_size = 0) noexcept;
 }

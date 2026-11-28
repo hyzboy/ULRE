@@ -152,12 +152,6 @@ bool FinalizeShaderBuildContext(
     if (!build_spec)
         return false;
 
-    if (build_spec->has_task())
-    {
-        GLogError(u8"[StageSPVCompiler] Task stage is not yet supported by the program cache");
-        return false;
-    }
-
     ShaderArtifactStore *artifact_store =
         build_spec->GetArtifactStore();
     if (artifact_store
@@ -167,11 +161,16 @@ bool FinalizeShaderBuildContext(
 
     bool mesh_cache_hit = false;
     bool fragment_cache_hit = false;
+    bool task_cache_hit = false;
+    ShaderCreateInfo *task = build_spec->GetStageShader(ShaderStage::Task);
     ShaderCreateInfo *mesh =
         build_spec->GetStageShader(ShaderStage::Mesh);
     ShaderCreateInfo *fragment =
         build_spec->GetStageShader(ShaderStage::Fragment);
     if (!mesh || !fragment)
+        return false;
+    if (build_spec->HasProgramLink()
+     && build_spec->GetProgramLink().has_task_stage != (task != nullptr))
         return false;
 
     if (artifact_store)
@@ -179,6 +178,11 @@ bool FinalizeShaderBuildContext(
         const auto &link = build_spec->GetProgramLink();
         ValueArray<hgl::uint8> cached_vertex;
         ValueArray<hgl::uint8> cached_fragment;
+        ValueArray<hgl::uint8> cached_task;
+        if (task)
+            task_cache_hit = LoadCachedStage(
+                artifact_store, link.task_stage, task, cached_task)
+                && task->SetCachedSPVData(cached_task.GetData(), cached_task.GetCount());
         mesh_cache_hit = LoadCachedStage(
             artifact_store, link.mesh_stage, mesh, cached_vertex)
             && mesh->SetCachedSPVData(
@@ -188,7 +192,7 @@ bool FinalizeShaderBuildContext(
             && fragment->SetCachedSPVData(
                 cached_fragment.GetData(), cached_fragment.GetCount());
     }
-    build_spec->SetUsedCachedStages(mesh_cache_hit, fragment_cache_hit);
+    build_spec->SetUsedCachedStages(mesh_cache_hit, fragment_cache_hit, task_cache_hit);
 
     // ULRE_DEBUG.toml 的 channels.shadergen = true：落盘每次材质构建的最终 GLSL（mesh+fs）。
     // 输出目录由 DumpStageGLSL 解析（<ShaderCacheRoot>/glsldump，不绑定机器路径）。
@@ -200,7 +204,9 @@ bool FinalizeShaderBuildContext(
     if (const ShaderCreateInfo *frag_si =
             build_spec->GetStageShader(ShaderStage::Fragment))
         DumpStageGLSL("fs", frag_si->GetFinalGLSL());
-    if ((!mesh_cache_hit || !fragment_cache_hit)
+    if (task)
+        DumpStageGLSL("task", task->GetFinalGLSL());
+    if ((!mesh_cache_hit || !fragment_cache_hit || (task && !task_cache_hit))
      && artifact_store
      && artifact_store->GetCacheMode() == ShaderCacheMode::ReadOnly)
         return false;
@@ -236,7 +242,11 @@ bool FinalizeShaderBuildContext(
             ComputeGeneratedStageSourceDigest(
                 fragment->GetFinalGLSL().data(),
                 fragment->GetFinalGLSL().size());
-        if ((!mesh_cache_hit && !artifact_store->SaveStageSPV(
+        if ((task && !task_cache_hit && !artifact_store->SaveStageSPV(
+                link.task_stage, task->GetSPVData(), task->GetSPVSize(),
+                ComputeGeneratedStageSourceDigest(
+                    task->GetFinalGLSL().data(), task->GetFinalGLSL().size())))
+         || (!mesh_cache_hit && !artifact_store->SaveStageSPV(
                 link.mesh_stage,
                 mesh->GetSPVData(),
                 mesh->GetSPVSize(),
@@ -259,6 +269,12 @@ bool FinalizeShaderBuildContext(
         // 同样的主文件名（同目录，扩展名按 stage 定——.mesh/.frag），
         // 便于日后对照分析。Best-effort：失败只记日志，不阻断 shader 缓存。
         const std::string &mesh_glsl = mesh->GetFinalGLSL();
+        if (task && artifact_store->GetCacheMode() != ShaderCacheMode::ReadOnly
+         && !artifact_store->SaveStageGLSL(link.task_stage,
+                                          task->GetFinalGLSL().data(),
+                                          task->GetFinalGLSL().size()))
+            GLogWarning(u8"[ShaderArtifactStore] failed to save Task GLSL source: %s",
+                        ToU8String(link.task_stage.ToString()).c_str());
         if (!mesh_glsl.empty())
             artifact_store->SaveStageGLSL(link.mesh_stage,
                                           mesh_glsl.data(),
@@ -444,6 +460,16 @@ ShaderBuildContext *CompileMaterialStages(
     const uint32_t shader_stage_bits = config.shader_stage_flag_bits != 0
         ? config.shader_stage_flag_bits
         : uint32_t(ShaderStage::MeshFragment);
+    const bool has_task = (shader_stage_bits & uint32_t(ShaderStage::Task)) != 0;
+    const bool has_task_source = config.fixed_task_source && config.fixed_task_source[0];
+    if (has_task != has_task_source
+     || (config.program_link
+      && (!config.program_link->IsValid()
+       || config.program_link->has_task_stage != has_task)))
+    {
+        c.Fail("Task stage, source and program link must agree");
+        return FailCompile(c);
+    }
 
     // ── Step 2: Create ShaderBuildContext ─────────────────────────
     if (!CreateBuildContext(config, shader_stage_bits, c))
@@ -461,6 +487,16 @@ ShaderBuildContext *CompileMaterialStages(
     // 前缀会写出重复指令。
     ShaderCreateInfo *mesh = ctx->GetStageShader(ShaderStage::Mesh);
     ShaderCreateInfo *frag = ctx->GetStageShader(ShaderStage::Fragment);
+    ShaderCreateInfo *task = ctx->GetStageShader(ShaderStage::Task);
+    if (task)
+    {
+        if (!config.fixed_task_source || !config.fixed_task_source[0])
+        {
+            c.Fail("Task stage requires a fixed source");
+            return FailCompile(c);
+        }
+        task->SetFinalGLSL(config.fixed_task_source);
+    }
     if (mesh)
         mesh->SetFinalGLSL(std::string(config.fixed_mesh_source));
     if (frag)

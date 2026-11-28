@@ -53,6 +53,7 @@ namespace hgl::graph::mtl
         /// 非空 = 覆盖网格阶段源（离线/回归通道）；调用方保证文本与已解析的
         /// mode / ABI / stage interface 相符。
         const char *mesh_source = nullptr;
+        const char *task_source = nullptr;
     };
 
     struct MaterialProgramBuildCapture

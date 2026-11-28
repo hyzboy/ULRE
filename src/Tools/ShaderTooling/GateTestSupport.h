@@ -2550,6 +2550,7 @@ namespace gate
     GateResult RunProviderResourceManifestCase();
     GateResult RunResolvedMaterialRenderStateCase();
     GateResult RunResolvedStageCacheIdentityCase();
+    GateResult RunTaskStageCompilationCacheCase();
     GateResult RunSPVBufferReferenceReflectionCase();
     GateResult RunSPVReflectionCase();
     GateResult RunSamplerPresetLibraryCase();

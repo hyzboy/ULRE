@@ -1157,6 +1157,23 @@ namespace hgl::graph::mtl
             const uint64 injected_source_hash =
                 ComputeInjectedSourceHash(definition);
 
+            if (fixed.task_source && fixed.task_source[0])
+            {
+                const size_t task_size = hgl::strlen(fixed.task_source);
+                const uint64 task_definition_hash =
+                    HashFinalShaderSource(fixed.task_source, task_size);
+                hgl::hash::FNV1aHasher64 task_inputs_hasher;
+                task_inputs_hasher << injected_source_hash
+                    << ComputeShaderLibraryDependencyHash(fixed.task_source, task_size)
+                    << plan.mesh_options_digest
+                    << plan.interstage_varying_options_digest
+                    << resource_contract_hash;
+                plan.program_link.task_stage = BuildShaderStageKey(
+                    ShaderStage::Task, task_definition_hash, task_inputs_hasher,
+                    task_definition_hash, compiler_hash);
+                plan.program_link.has_task_stage = true;
+            }
+
             const uint64 mesh_definition_hash =
                 HashFinalShaderSource(
                     plan.ms.c_str(), static_cast<size_t>(plan.ms.Length()));
@@ -1273,6 +1290,8 @@ namespace hgl::graph::mtl
             config.primitive_type = request.primitive_type;
             config.shader_stage_flag_bits =
                 uint32(ShaderStage::MeshFragment);
+            if (fixed.task_source && fixed.task_source[0])
+                config.shader_stage_flag_bits |= uint32(ShaderStage::Task);
             plan.contract_definition = definition;
             plan.contract_definition.vertex_varying =
                 plan.effective_vertex_varying;
@@ -1299,6 +1318,7 @@ namespace hgl::graph::mtl
             config.material_private_data = definition.material_private_data;
             config.defer_finalize = request.defer_finalize;
             config.fixed_fragment_source = fixed.fragment_source;
+            config.fixed_task_source = fixed.task_source;
             config.fixed_mesh_source = plan.mesh_source_was_fixed
                 ? plan.ms.c_str() : nullptr;
             return true;

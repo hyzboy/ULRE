@@ -4,6 +4,84 @@
 namespace gate
 {
 
+    GateResult RunTaskStageCompilationCacheCase()
+    {
+        GateResult result;
+        result.name = "task-stage-compilation-cache";
+        const char mesh_source[] =
+            "#version 460\n"
+            "#extension GL_EXT_mesh_shader : require\n"
+            "layout(local_size_x=1) in;\n"
+            "layout(triangles, max_vertices=3, max_primitives=1) out;\n"
+            "void main(){ SetMeshOutputsEXT(0,0); }\n";
+        const char fragment_source[] =
+            "#version 460\n"
+            "layout(location=0) out vec4 color;\n"
+            "void main(){ color=vec4(1); }\n";
+        const hgl::AnsiString task_source =
+            hgl::AnsiString("#version 460\n"
+                "#extension GL_EXT_mesh_shader : require\n"
+                "layout(local_size_x=1) in;\n"
+                "void main(){ EmitMeshTasksEXT(0,1,1); }\n// ")
+            + hgl::AnsiString::numberOf(hgl::GetTimeUs());
+        const hgl::AnsiString changed_task = task_source + hgl::AnsiString(" changed");
+        ShaderLinkSpec link{};
+        link.mesh_stage.stage = ShaderStage::Mesh;
+        link.fragment_stage.stage = ShaderStage::Fragment;
+        link.task_stage.stage = ShaderStage::Task;
+        link.mesh_stage.compile_inputs_hash = 0x7461736b1001ull;
+        link.fragment_stage.compile_inputs_hash = 0x7461736b1002ull;
+        link.task_stage.compile_inputs_hash = 0x7461736b1003ull;
+        link.mesh_stage.compiler_hash = contract::GetShaderCompilerProfileHash(nullptr);
+        link.task_stage.compiler_hash = link.mesh_stage.compiler_hash;
+        link.has_task_stage = true;
+        ShaderArtifactStore store(RepoRootOSPath("build"), ShaderCacheMode::BuildIfMissing);
+        ShaderArtifactStore read_only(RepoRootOSPath("build"), ShaderCacheMode::ReadOnly);
+
+        const auto prepare = [&](ShaderBuildContext &ctx, ShaderArtifactStore &target,
+                                 const char *task) {
+            ctx.SetProgramLink(link);
+            ctx.SetArtifactStore(&target);
+            ctx.GetStageShader(ShaderStage::Mesh)->SetFinalGLSL(mesh_source);
+            ctx.GetStageShader(ShaderStage::Fragment)->SetFinalGLSL(fragment_source);
+            ctx.GetStageShader(ShaderStage::Task)->SetFinalGLSL(task);
+            ShaderProgramArtifactMetadata metadata{};
+            if (!BuildShaderProgramArtifactMetadata(nullptr, ctx, metadata))
+                return false;
+            ctx.SetProgramArtifactMetadata(metadata);
+            return true;
+        };
+        const hgl::uint32 stage_bits =
+            hgl::uint32(ShaderStage::MeshFragment) | hgl::uint32(ShaderStage::Task);
+        ShaderBuildContext cold(PrimitiveType::Triangles, stage_bits);
+        ShaderBuildContext warm(PrimitiveType::Triangles, stage_bits);
+        ShaderBuildContext stale(PrimitiveType::Triangles, stage_bits);
+        ShaderBuildContext rebuilt(PrimitiveType::Triangles, stage_bits);
+        if (!prepare(cold, store, task_source.c_str())
+         || !FinalizeShaderBuildContext(&cold)
+         || cold.UsedCachedTaskStage()
+         || !cold.GetStageShader(ShaderStage::Task)->HasSPVData())
+            result.diagnostics.emplace_back("fresh Task shader compilation failed");
+        else if (!prepare(warm, read_only, task_source.c_str())
+              || !FinalizeShaderBuildContext(&warm)
+              || !warm.UsedCachedTaskStage())
+            result.diagnostics.emplace_back("read-only Task shader cache hit failed");
+        else if (!prepare(stale, read_only, changed_task.c_str())
+              || FinalizeShaderBuildContext(&stale)
+              || stale.GetProgramArtifactMetadata().generated_source_digest
+                 == warm.GetProgramArtifactMetadata().generated_source_digest)
+            result.diagnostics.emplace_back("changed Task source must invalidate cached source");
+        else if (!prepare(rebuilt, store, changed_task.c_str())
+              || !FinalizeShaderBuildContext(&rebuilt)
+              || rebuilt.UsedCachedTaskStage()
+              || !rebuilt.UsedCachedMeshStage()
+              || !rebuilt.UsedCachedFragmentStage())
+            result.diagnostics.emplace_back("changed Task source must rebuild only the Task stage");
+
+        result.passed = result.diagnostics.empty();
+        return result;
+    }
+
     GateResult RunComposedStageInterfaceCase()
     {
         GateResult result;
