@@ -54,6 +54,8 @@ namespace hgl::ecs
             uint64_t batch_tag_addr;      // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 无批）
             uint64_t batch_info_addr;     // T3i：批分区表（{row_base, capacity} × batch_count）
             uint64_t batch_counter_addr;  // T3i：每批计数（末位 = overflow 计数）
+            uint64_t meshlet_work_item_addr;
+            uint64_t meshlet_work_item_count_addr;
             uint32_t entity_count;
             uint32_t max_visible_count;
             uint32_t camera_row;          // ECSContext::GetActiveCameraRow()
@@ -62,12 +64,12 @@ namespace hgl::ecs
             uint32_t batch_count_shadow;  // 本帧阴影批数（0 = 无阴影接管批）
         };
 
-        // 11×u64(88) + 6×u32(24) = 112（对齐 8）
-        static_assert(sizeof(CullPushConstants) == 112, "CullPushConstants layout mismatch");
+        // 13×u64(104) + 6×u32(24) = 128
+        static_assert(sizeof(CullPushConstants) == 128, "CullPushConstants layout mismatch");
         static_assert(offsetof(CullPushConstants, batch_tag_addr) == 64, "T3i pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_count) == 100, "T3i pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_block_stride) == 104, "T4c2 pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_count_shadow) == 108, "batch_count_shadow pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_count) == 116, "T3i pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_block_stride) == 120, "T4c2 pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_count_shadow) == 124, "batch_count_shadow pc 段偏移");
 
     }
 
@@ -116,7 +118,9 @@ namespace hgl::ecs
         SAFE_CLEAR(mtl_out_buffer_);
         SAFE_CLEAR(custom_data_out_buffer_);
         SAFE_CLEAR(meshlet_work_item_buffer_);
+        SAFE_CLEAR(meshlet_work_item_count_buffer_);
         meshlet_work_item_addr_ = 0;
+        meshlet_work_item_count_addr_ = 0;
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
         SAFE_CLEAR(batch_tag_buffer_);
@@ -374,6 +378,20 @@ namespace hgl::ecs
                 return false;
             meshlet_work_item_addr_ =
                 device_->GetBufferDeviceAddressAligned16(meshlet_work_item_buffer_->GetBuffer());
+
+            meshlet_work_item_count_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.MeshletWorkItemCount",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                sizeof(uint32_t) * 2u * HGL_FRAME_SLOT_TOTAL,
+                sizeof(uint32_t) * 2u * HGL_FRAME_SLOT_TOTAL,
+                nullptr,
+                graph::BufferAllocPolicy::Auto,
+                graph::SharingMode::Exclusive);
+            if (!meshlet_work_item_count_buffer_)
+                return false;
+            meshlet_work_item_count_addr_ =
+                device_->GetBufferDeviceAddressAligned16(meshlet_work_item_count_buffer_->GetBuffer());
         }
 
         // ── T3i（③ 多批）：批标签 / 分区 / 每批计数（按帧槽分份；CPU 只写当前份）──
@@ -893,6 +911,13 @@ namespace hgl::ecs
         pc.batch_count        = batch_layout.BatchCount(0);
         pc.batch_block_stride = kBatchBlockStride;
         pc.batch_count_shadow = batch_layout.BatchCount(1);
+        pc.meshlet_work_item_addr =
+            meshlet_work_item_addr_
+            + VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCapacity)
+            * sizeof(graph::ssbo::MeshletWorkItem);
+        pc.meshlet_work_item_count_addr =
+            meshlet_work_item_count_addr_
+            + VkDeviceSize(batch_slot) * 2u * sizeof(uint32_t);
 
         // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：派发当帧用的槽 —— 与接管侧（绘制读的槽）对照，
         // 定位"派发写的槽 ≠ 绘制读的槽"（帧内切 RT 时槽会变，而派发每帧只跑一次）。
@@ -931,6 +956,18 @@ namespace hgl::ecs
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                   VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if (meshlet_work_item_count_buffer_)
+        {
+            cmd->FillBuffer(meshlet_work_item_count_buffer_->GetBuffer(),
+                            VkDeviceSize(batch_slot) * 2u * sizeof(uint32_t),
+                            2u * sizeof(uint32_t), 0);
+            cmd->BufferMemoryBarrier2(meshlet_work_item_count_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+        }
 
         // T3i：每批计数（含 overflow 末位槽）同 cmd 内清零——同一 FillBuffer 纪律
         // （TRANSFER→COMPUTE barrier，批内无隐式序）。只清**本帧槽**那一份。

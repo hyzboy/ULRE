@@ -416,6 +416,8 @@ namespace hgl::ecs
         graph::DeviceBuffer *custom_data_out_buffer_ = nullptr;
         graph::DeviceBuffer *meshlet_work_item_buffer_ = nullptr;
         uint64_t meshlet_work_item_addr_ = 0;
+        graph::DeviceBuffer *meshlet_work_item_count_buffer_ = nullptr;
+        uint64_t meshlet_work_item_count_addr_ = 0;
         /// 逐实例自定义色输出的**一次性白充填**闩。缓冲建出来是零（Vulkan 保证），
         /// 而零 = 「加色乘子 0」= 纯黑。着色器侧 `ResolveInstanceCustomColor()`
         /// 的语义默认是 `vec4(1.0)`（无逐实例色 = 不做调制），但那只覆盖

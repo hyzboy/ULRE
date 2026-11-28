@@ -37,6 +37,7 @@
 #include "contract/engine_constants.glsl"   // ULRE_ARENA_PASSES / TOPOLOGY_*（契约头生成物）
 #include "module/descriptor/ubo/scene_ubo.glsl"
 #include "module/descriptor/ecs/entity_gpu.glsl"
+#include "module/descriptor/ssbo/meshlet_work_item.glsl"
 
 // Push constants（per-dispatch，由引擎设置）
 // ⚠ 与 C++ `CullPushConstants` **逐字段同序同型**（u64 全部前置，u32 收尾）：
@@ -54,12 +55,15 @@ layout(push_constant) uniform PushConstants
     uint64_t batch_tag_addr;         // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 不属任何接管批）
     uint64_t batch_info_addr;        // T3i：批分区表（{row_base, capacity} × batch_count）
     uint64_t batch_counter_addr;     // T3i：每批计数（[b] = 本批幸存数；[batch_count] = overflow）
+    uint64_t meshlet_work_item_addr; // 按帧槽切片的 MeshletWorkItem 表
+    uint64_t meshlet_work_item_count_addr; // 按帧槽切片的 u32[2]（count, overflow）
     uint   entity_count;             // 实体总数
     uint   max_visible_count;        // 幸存表容量上限
     uint   camera_row;               // 本 pass 活跃相机行号（与 pc_root.camera_row 同式）
     uint   batch_count;              // T3i：本帧主帧批数（0 = 无接管批）
     uint   batch_block_stride;       // T4c2：批行/计数每 pass 块的行数（= C++ kBatchBlockStride）
     uint   batch_count_shadow;       // 本帧阴影批数（0 = 无阴影接管批）
+
 } pc;
 
 // 世界地址表（通过 push constant 访问，覆盖 scene_ubo.glsl 里的定义）
@@ -272,6 +276,11 @@ layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer Batch
 layout(buffer_reference, scalar, buffer_reference_align=4) buffer BatchCountersRef
 {
     uint counters[];  // [b] = 本批幸存数（= 绘制计数）；[batch_count] = overflow 计数
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
+{
+    uint values[2];
 };
 
 layout(local_size_x = 64) in;
@@ -597,6 +606,34 @@ void expand_template_entity(const uint blk,
 
             if (!sphere_visible(part_center, part.aabb_center_radius.w * part_scale))
                 continue;
+        }
+
+        // Expand this visible Part into a Meshlet work-item interval.
+        if (blk == 0u && part.meshlet_count != 0u)
+        {
+            MeshletWorkItemBufferRef work_items =
+                MeshletWorkItemBufferRef(pc.meshlet_work_item_addr);
+            MeshletWorkItemCountRef counters =
+                MeshletWorkItemCountRef(pc.meshlet_work_item_count_addr);
+
+            for (uint m = 0u; m < part.meshlet_count; ++m)
+            {
+                const uint item = atomicAdd(counters.values[0], 1u);
+                if (item >= 65536u)
+                {
+                    atomicAdd(counters.values[1], 1u);
+                    continue;
+                }
+
+                work_items.rows[item].instance_row = entity_slot;
+                work_items.rows[item].part_row = part_row;
+                work_items.rows[item].geometry_id = part.geometry_id;
+                work_items.rows[item].meshlet_first = part.meshlet_offset + m;
+                work_items.rows[item].meshlet_count = 1u;
+                work_items.rows[item].reserved[0] = 0u;
+                work_items.rows[item].reserved[1] = 0u;
+                work_items.rows[item].reserved[2] = 0u;
+            }
         }
 
         const bool has_part_mtl = (part.part_flags & MODEL_PART_FLAG_HAS_MATERIAL) != 0u;

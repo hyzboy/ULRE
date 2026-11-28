@@ -1718,9 +1718,9 @@ namespace gate
             : "PM.compute-release-cache";
 
         const char *kProgramName = "GPUCullSystem.Pipeline";
-        // 与 GPUCullSystem.cpp 的 CullPushConstants 同值：那边 static_assert 锁死 112B，
+        // 与 GPUCullSystem.cpp 的 CullPushConstants 同值：那边 static_assert 锁死 128B，
         // 这里用字面量是刻意的——门要独立断言这个数，而不是把被测代码的常量抄一遍。
-        const uint32_t kPushConstantSize = 112;
+        const uint32_t kPushConstantSize = 128;
 
         std::string glsl_source;
         const std::filesystem::path glsl_path =
@@ -1762,7 +1762,9 @@ namespace gate
         if (reflected_push_constant_size != kPushConstantSize)
         {
             result.diagnostics.emplace_back(
-                "reflected compute push-constant extent differs from CullPushConstants");
+                "reflected compute push-constant extent differs from CullPushConstants: "
+                + std::to_string(reflected_push_constant_size)
+                + " vs " + std::to_string(kPushConstantSize));
             result.passed = false;
             return result;
         }
