@@ -197,10 +197,13 @@ int main(int argc, char **argv)
         }
         json_out << "      },\n";
         json_out << "      \"features\": {\n";
+        const auto &mesh_features = pd->GetMeshShaderFeatures();
         json_out << "        \"geometryShader\": " << (f10.geometryShader ? "true" : "false") << ",\n";
         json_out << "        \"tessellationShader\": " << (f10.tessellationShader ? "true" : "false") << ",\n";
         json_out << "        \"wideLines\": " << (f10.wideLines ? "true" : "false") << ",\n";
-        json_out << "        \"samplerAnisotropy\": " << (f10.samplerAnisotropy ? "true" : "false") << "\n";
+        json_out << "        \"samplerAnisotropy\": " << (f10.samplerAnisotropy ? "true" : "false") << ",\n";
+        json_out << "        \"taskShader\": " << (mesh_features.taskShader ? "true" : "false") << ",\n";
+        json_out << "        \"meshShader\": " << (mesh_features.meshShader ? "true" : "false") << "\n";
         json_out << "      },\n";
 
         WriteQueueFamilies(json_out, *pd);

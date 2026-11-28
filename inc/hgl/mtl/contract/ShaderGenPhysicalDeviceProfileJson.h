@@ -161,6 +161,8 @@ namespace hgl::graph::mtl::contract
         detail::ReadJsonBool(json, "tessellationShader", out_profile.features.tessellation_shader);
         detail::ReadJsonBool(json, "wideLines", out_profile.features.wide_lines);
         detail::ReadJsonBool(json, "samplerAnisotropy", out_profile.features.sampler_anisotropy);
+        detail::ReadJsonBool(json, "taskShader", out_profile.features.task_shader);
+        detail::ReadJsonBool(json, "meshShader", out_profile.features.mesh_shader);
 
         return true;
     }

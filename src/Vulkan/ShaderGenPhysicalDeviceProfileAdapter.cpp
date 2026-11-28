@@ -83,6 +83,8 @@ namespace hgl::graph::mtl::contract
         profile.features.tessellation_shader = f10.tessellationShader;
         profile.features.wide_lines = f10.wideLines;
         profile.features.sampler_anisotropy = f10.samplerAnisotropy;
+        profile.features.task_shader = pd.GetMeshShaderFeatures().taskShader != VK_FALSE;
+        profile.features.mesh_shader = pd.GetMeshShaderFeatures().meshShader != VK_FALSE;
 
         return profile;
     }

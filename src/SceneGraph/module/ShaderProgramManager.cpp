@@ -130,7 +130,8 @@ namespace
                 const auto &link = build_spec->GetProgramLink();
                 cache_key = stage == ShaderStage::Mesh
                     ? &link.mesh_stage : stage == ShaderStage::Fragment
-                        ? &link.fragment_stage : nullptr;
+                        ? &link.fragment_stage : stage == ShaderStage::Task
+                            ? &link.task_stage : nullptr;
             }
 
             if (artifact_store && cache_key)
@@ -625,11 +626,11 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
 
     // RootAddresses 是 SceneGraph/ECS 的 push constant 契约（全局地址表基址 + 本批表地址）。
     // 布局由本层声明并传入：Vulkan 只按给定范围创建 layout，不反向包含上层布局头。
-    // stage=Mesh|Fragment|Compute——mesh 读 MeshDrawParams/L2W/L2WIndex/文本表，
+    // stage=Task|Mesh|Fragment|Compute——mesh/task 读工作项与地址表，
     // FS 读 mtl_data_addrs，compute 管线复用同一全局 layout 时按需读全局表地址。
     const VkPushConstantRange root_address_range =
     {
-        VkShaderStageFlags(hgl::graph::kMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),
+        VkShaderStageFlags(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),
         0,
         uint32_t(sizeof(hgl::graph::mtl::RootAddresses))
     };

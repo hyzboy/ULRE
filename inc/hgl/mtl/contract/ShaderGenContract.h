@@ -35,6 +35,8 @@ namespace hgl::graph::mtl::contract
         bool tessellation_shader = false;
         bool wide_lines = false;
         bool sampler_anisotropy = false;
+        bool task_shader = false;
+        bool mesh_shader = false;
     };
 
     struct PhysicalDeviceProfileLite
