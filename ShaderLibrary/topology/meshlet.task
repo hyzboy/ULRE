@@ -9,6 +9,7 @@ layout(local_size_x = 32) in;
 #include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
 #include "module/descriptor/ssbo/meshlet_bounds_row.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
+#include "module/descriptor/l2w_ssbo.glsl"
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
 {
@@ -75,8 +76,65 @@ void main()
 
     if (visible)
     {
-        EmitMeshTasksEXT(1u, 1u, 1u);
-        return;
+        bool cone_safe = false;
+        if (world.addr_model_expansion != 0ul &&
+            pc_root.addr_l2w != 0ul)
+        {
+            ModelExpansionArenaRef arena_ref =
+                ModelExpansionArenaRef(world.addr_model_expansion);
+            ModelExpansionArenaData arena = arena_ref.arena;
+            if (item.instance_row < arena.l2w_row_capacity)
+            {
+                const uint l2w_row = arena.l2w_base_row + item.instance_row;
+                mat4 transform_matrix =
+                    LocalToWorldDataRef(pc_root.addr_l2w).mats[l2w_row];
+                const vec3 column0 = transform_matrix[0].xyz;
+                const vec3 column1 = transform_matrix[1].xyz;
+                const vec3 column2 = transform_matrix[2].xyz;
+                const float scale0 = length(column0);
+                const float scale1 = length(column1);
+                const float scale2 = length(column2);
+                const float scale_limit = 1e-3;
+                if (scale0 > scale_limit &&
+                    scale1 > scale_limit &&
+                    scale2 > scale_limit &&
+                    abs(scale0 - scale1) <= scale_limit * max(scale0, 1.0) &&
+                    abs(scale0 - scale2) <= scale_limit * max(scale0, 1.0))
+                {
+                    const float determinant =
+                        dot(column0, cross(column1, column2));
+                    if (determinant > 0.0)
+                        cone_safe = true;
+                }
+
+                if (cone_safe)
+                {
+                    const uint packed = bound.cone_axis_cutoff_packed;
+                    vec3 cone_axis;
+                    cone_axis.x = float(int(int8_t((packed >> 0) & 255u))) / 127.0;
+                    cone_axis.y = float(int(int8_t((packed >> 8) & 255u))) / 127.0;
+                    cone_axis.z = float(int(int8_t((packed >> 16) & 255u))) / 127.0;
+                    const int cutoff_s8 = int(int8_t((packed >> 24) & 255u));
+                    const float cone_cutoff = float(cutoff_s8) / 127.0;
+                    const vec3 local_apex = vec3(bound.cone_apex[0],
+                                                  bound.cone_apex[1],
+                                                  bound.cone_apex[2]);
+                    const vec3 apex =
+                        (transform_matrix * vec4(local_apex, 1.0)).xyz;
+                    cone_axis =
+                        normalize(mat3(transform_matrix) * cone_axis);
+                    const vec3 view = normalize(apex - camera.camera_world_pos);
+                    if (dot(view, cone_axis) >= cone_cutoff)
+                        visible = false;
+                }
+            }
+        }
+
+        if (visible)
+        {
+            EmitMeshTasksEXT(1u, 1u, 1u);
+            return;
+        }
     }
 
     EmitMeshTasksEXT(0u, 1u, 1u);
