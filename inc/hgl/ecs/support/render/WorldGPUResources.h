@@ -89,7 +89,8 @@ namespace hgl::ecs
         bool SyncWorldAddresses(const uint32_t frame_index,
                                 uint64_t transform_address = 0,
                                 uint64_t model_expansion_address = 0,
-                                uint64_t meshlet_work_item_address = 0);
+                                uint64_t meshlet_work_item_address = 0,
+                                uint64_t meshlet_work_item_count_address = 0);
 
         uint64_t GetWorldAddressesAddress(const uint32_t frame_slot) const;
 

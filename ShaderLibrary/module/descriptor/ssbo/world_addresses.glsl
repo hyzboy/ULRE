@@ -2,7 +2,7 @@
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
 //   源：inc/hgl/graph/ubo/WorldAddresses.h → WorldAddresses
-//   布局：kind=ssbo bda=1 access=readonly size=72 align=8 ref_align=16
+//   布局：kind=ssbo bda=1 access=readonly size=80 align=8 ref_align=16
 //   说明：字段是 64 位 BDA 地址 ⇒ 扩展要求同 GlobalAddresses。表按 HGL_FRAME_SLOT_TOTAL 多份，pc_root 指向本帧那一槽。
 // @ulre-codegen end
 // ─────────────────────────────────────────────────────────────────────────────
@@ -20,6 +20,7 @@ struct WorldAddressesData
     uint64_t addr_ambient_env;
     uint64_t addr_model_expansion;
     uint64_t addr_meshlet_work_items;
+    uint64_t addr_meshlet_work_item_count;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer WorldAddressesRef
@@ -33,6 +34,7 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Worl
     uint64_t addr_ambient_env;
     uint64_t addr_model_expansion;
     uint64_t addr_meshlet_work_items;
+    uint64_t addr_meshlet_work_item_count;
 };
 
 #endif // HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_WORLD_ADDRESSES_GLSL

@@ -143,6 +143,7 @@ table WorldAddresses
   addr_ambient_env: ulong;
   addr_model_expansion: ulong;
   addr_meshlet_work_items: ulong;
+  addr_meshlet_work_item_count: ulong;
 }
 
 // inc/hgl/graph/ubo/LightRow.h → LightRow

@@ -764,6 +764,19 @@ namespace hgl::graph::mtl
                 fixed_stage.fragment_source = fixed.source.c_str();
                 fixed_stage.fragment_interface_hash = fixed.interface_hash;
                 fixed_stage.fragment_options_digest = fixed.options_digest;
+                if (request.use_meshlet_task_pipeline)
+                {
+                    AnsiString task_source;
+                    if (!ReadShaderLibraryModuleText(
+                            AnsiString("topology/meshlet.task"),
+                            task_source)
+                     || task_source.IsEmpty())
+                    {
+                        DomainBuildFailed(u8"[DomainBackend] Meshlet Task固定源不可读");
+                        return nullptr;
+                    }
+                    fixed_stage.task_source = task_source.c_str();
+                }
 
                 // 网格阶段：主着色器按形状固定，顶点解码/位置映射/投影由
                 // `generated/mesh_options.glsl` 注入。构建器只交出 options 文本，
@@ -799,6 +812,15 @@ namespace hgl::graph::mtl
                 {
                     delete ctx;
                     return nullptr;
+                }
+                if (fixed_stage.task_source)
+                {
+                    if (!CompileFixedStage(ShaderStage::Task,
+                            options_root, fixed.domain, fixed.purpose, *ctx))
+                    {
+                        delete ctx;
+                        return nullptr;
+                    }
                 }
                 if (!CompileFixedStage(ShaderStage::Fragment,
                         options_root, fixed.domain, fixed.purpose, *ctx))

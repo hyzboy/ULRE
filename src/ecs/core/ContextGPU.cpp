@@ -54,11 +54,27 @@ namespace hgl::ecs
             return 0;
         }
 
+        uint64_t ECSContext::ResolveMeshletWorkItemCountAddress() const
+        {
+            if (auto cull = GetSystem<GPUCullSystem>())
+            {
+                const uint64_t base = cull->GetMeshletWorkItemCountAddress();
+                if (!base)
+                    return 0;
+                const uint32_t slot =
+                    Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+                return base + uint64_t(slot)
+                    * uint64_t(GPUCullSystem::kMeshletWorkItemCountSlotBytes);
+            }
+            return 0;
+        }
+
         bool ECSContext::SyncGPUResourceAddresses()
         {
             return gpu_resources.SyncWorldAddresses(
                 Runner().GetFrameIndex(), ResolveTransformDeviceAddress(),
-                ResolveModelExpansionAddress(), ResolveMeshletWorkItemAddress());
+                ResolveModelExpansionAddress(), ResolveMeshletWorkItemAddress(),
+                ResolveMeshletWorkItemCountAddress());
         }
 
         void ECSContext::SetEnvProfileID(graph::EnvProfileID id, bool take_ownership)

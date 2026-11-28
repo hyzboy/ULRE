@@ -260,6 +260,7 @@ namespace hgl::ecs
         uint64_t GetCustomDataOutAddress() const { return custom_data_out_addr_; }
         graph::DeviceBuffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
         uint64_t GetMeshletWorkItemAddress() const { return meshlet_work_item_addr_; }
+        uint64_t GetMeshletWorkItemCountAddress() const { return meshlet_work_item_count_addr_; }
 
         /// 读回可见计数（**仅限对拍台架**，T3g）：生产路径零 CPU 同步 ⇒ 本函数
         /// **不等 GPU**，读到的可能是上一已定帧的值。调用方（CPUCullReferenceSystem）

@@ -1,9 +1,83 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
+#extension GL_GOOGLE_include_directive : enable
 
-layout(local_size_x = 1) in;
+layout(local_size_x = 32) in;
+
+#include "module/stage/stage_common_head.glsl"
+#include "module/descriptor/ubo/scene_ubo.glsl"
+#include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
+#include "module/descriptor/ssbo/meshlet_bounds_row.glsl"
+#include "module/descriptor/ssbo/meshlet_work_item.glsl"
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
+{
+    uint values[4];
+};
 
 void main()
 {
-    EmitMeshTasksEXT(1u, 1u, 1u);
+    if (gl_LocalInvocationIndex != 0u)
+        return;
+
+    if (pc_root.addr_world_addresses == 0ul)
+    {
+        EmitMeshTasksEXT(0u, 1u, 1u);
+        return;
+    }
+
+    WorldAddressesRef world = WorldAddressesRef(pc_root.addr_world_addresses);
+    if (world.addr_meshlet_work_items == 0ul ||
+        world.addr_meshlet_work_item_count == 0ul ||
+        world.addr_camera_info == 0ul)
+    {
+        EmitMeshTasksEXT(0u, 1u, 1u);
+        return;
+    }
+
+    MeshletWorkItemCountRef counters =
+        MeshletWorkItemCountRef(world.addr_meshlet_work_item_count);
+    const uint work_item_count = counters.values[0];
+    const uint work_item_id = gl_WorkGroupID.x;
+    if (work_item_id >= work_item_count)
+    {
+        EmitMeshTasksEXT(0u, 1u, 1u);
+        return;
+    }
+
+    MeshletWorkItemBufferRef work_items =
+        MeshletWorkItemBufferRef(world.addr_meshlet_work_items);
+    MeshletDescriptorBufferRef descriptors =
+        MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
+    MeshletBoundsBufferRef bounds =
+        MeshletBoundsBufferRef(global_addresses.addr_meshlet_bounds_pool);
+
+    MeshletWorkItemData item = work_items.rows[work_item_id];
+    MeshletDescriptorData descriptor =
+        descriptors.rows[item.meshlet_first];
+    MeshletBoundsData bound =
+        bounds.rows[descriptor.bounds_index];
+
+    bool visible = true;
+    if (camera.frustum_planes[0].w >= 0.0)
+    {
+        for (uint plane_index = 0u; plane_index < 6u; ++plane_index)
+        {
+            const vec4 plane = camera.frustum_planes[plane_index];
+            if (dot(plane.xyz, bound.center_radius.xyz) + plane.w
+                <= -bound.center_radius.w)
+            {
+                visible = false;
+                break;
+            }
+        }
+    }
+
+    if (visible)
+    {
+        EmitMeshTasksEXT(1u, 1u, 1u);
+        return;
+    }
+
+    EmitMeshTasksEXT(0u, 1u, 1u);
 }

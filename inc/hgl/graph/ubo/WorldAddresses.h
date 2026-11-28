@@ -48,6 +48,7 @@ namespace hgl::graph
                                                 // 命令 / 行号 / 材质 / 部件行映射四张表。展开产出**进既有独立 ICB 多画**，
                                                 // 不需要 CPU 知道部件数（与 "一桶一画" 契约的桥接点）。
         uint64_t addr_meshlet_work_items = 0;   // 逐帧槽 MeshletWorkItem 表；Task/Mesh 读取工作项和绝对 Meshlet 范围。
+        uint64_t addr_meshlet_work_item_count = 0; // 逐帧槽 [count, overflow, capacity, reserved]。
     };
 
     /// 表槽数 = per-frame 槽总数（每帧写自己那一槽）。

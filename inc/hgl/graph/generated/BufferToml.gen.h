@@ -461,6 +461,10 @@ namespace hgl::graph::generated
         {
             if (!detail::AsUnsigned(*v, out.addr_meshlet_work_items)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "addr_meshlet_work_item_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_meshlet_work_item_count)) return false;
+        }
         return true;
     }
 
@@ -939,6 +943,7 @@ namespace hgl::graph::generated
         t["addr_ambient_env"] = detail::FromInteger(in.addr_ambient_env);
         t["addr_model_expansion"] = detail::FromInteger(in.addr_model_expansion);
         t["addr_meshlet_work_items"] = detail::FromInteger(in.addr_meshlet_work_items);
+        t["addr_meshlet_work_item_count"] = detail::FromInteger(in.addr_meshlet_work_item_count);
         return toml::value(std::move(t));
     }
 

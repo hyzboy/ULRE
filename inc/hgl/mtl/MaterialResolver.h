@@ -54,6 +54,8 @@ struct MaterialBuildRequest
     bool defer_finalize = false;  // 生成 GLSL 与契约后延迟 SPV 编译（生产主路径：先查缓存）
     mtl::ShaderProgramPurpose shader_program_purpose =
         mtl::ShaderProgramPurpose::ForwardColor;
+    /// Meshlet专用显式管线开关。默认false，保证现有材质不意外绑定Task stage。
+    bool use_meshlet_task_pipeline = false;
     // ambient provider 模块名（引擎/环境层决定，见 EnvironmentSystem::SetAmbientProvider）。
     // nullptr / 空串 = 用场景渲染模板默认 provider。
     // 与 recipe（材质数据）分开放：材质不再声明 ambient 算法。
