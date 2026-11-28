@@ -63,7 +63,8 @@ namespace hgl::ecs
                 ECSContext *world, MaterialVariantTable *variant_table,
                 MaterialRuntimeTable *runtime_table, MaterialRuntimeRowID row_id,
                 bool shadow_pass, graph::PrimitiveType primitive_type,
-                const graph::GeometryVertexFormat *vertex_format);
+                const graph::GeometryVertexFormat *vertex_format,
+                bool use_meshlet_task_pipeline);
 
             bool ResolveResolvedMaterial(const graph::mtl::MaterialRecipe &recipe,
                                          graph::mtl::ResolvedMaterial &definition);

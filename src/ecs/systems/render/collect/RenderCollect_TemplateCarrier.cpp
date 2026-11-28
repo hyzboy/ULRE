@@ -96,9 +96,23 @@ namespace hgl::ecs
             const graph::GeometryVertexFormat *vertex_format = grp_desc.vertex_format;
             if (!vertex_format)
                 GetPrimitiveProgramBuildInputs(entity, primitive_type, vertex_format);
+            bool use_meshlet_task_pipeline = false;
+            if (grp_desc.primitive_type == graph::PrimitiveType::Triangles)
+            {
+                if (const GeometryData *geometry = FindGeometryOf(entity))
+                {
+                    if (const auto *asset = geometry->GetPrimitiveAsset())
+                    {
+                        if (const auto *asset_geometry = asset->GetGeometry())
+                            use_meshlet_task_pipeline =
+                                asset_geometry->GetMeshletCount() != 0u;
+                    }
+                }
+            }
             graph::ShaderProgram *program = EnsureTemplateGroupProgram(
                 world, variant_table, runtime_table, row_id, shadow_pass,
-                grp_desc.primitive_type, vertex_format);
+                grp_desc.primitive_type, vertex_format,
+                use_meshlet_task_pipeline);
             if (!program || !render_pass)
             {
                 drop_group(g, "TemplateProgramUnavailable", "Template group program or render pass is unavailable");

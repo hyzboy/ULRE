@@ -563,6 +563,38 @@ namespace hgl::graph::mtl
             const AnsiString &source,
             const MaterialProgramAssemblyPlan &plan)
         {
+            if (source.FindString(AnsiString("meshlet_64.mesh")) >= 0
+             || source.FindString(AnsiString("MeshletDescriptor")) >= 0)
+            {
+                const char *prefixes[3] =
+                {
+                    "local_size_x = ",
+                    ", max_vertices = ",
+                    ", max_primitives = ",
+                };
+                const uint32_t expected[3] = { 64u, 64u, 124u };
+                for (uint32_t i = 0; i < 3u; ++i)
+                {
+                    const int at = source.FindString(AnsiString(prefixes[i]));
+                    if (at < 0)
+                        return false;
+                    int cursor = at + static_cast<int>(std::strlen(prefixes[i]));
+                    uint64_t actual = 0;
+                    size_t digits = 0;
+                    while (cursor < source.Length()
+                        && source[cursor] >= '0'
+                        && source[cursor] <= '9')
+                    {
+                        actual = actual * 10u
+                               + static_cast<uint64_t>(source[cursor] - '0');
+                        ++cursor;
+                        ++digits;
+                    }
+                    if (digits == 0 || actual != expected[i])
+                        return false;
+                }
+                return true;
+            }
             const MeshModeCapacity capacity = ResolveMeshModeTopology(
                 plan.mesh_shader_mode, plan.mesh_max_invocations);
 

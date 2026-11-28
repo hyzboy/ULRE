@@ -767,6 +767,7 @@ namespace hgl::graph::mtl
                 if (request.use_meshlet_task_pipeline)
                 {
                     AnsiString task_source;
+                    AnsiString mesh_source;
                     if (!ReadShaderLibraryModuleText(
                             AnsiString("topology/meshlet.task"),
                             task_source)
@@ -775,7 +776,16 @@ namespace hgl::graph::mtl
                         DomainBuildFailed(u8"[DomainBackend] Meshlet Task固定源不可读");
                         return nullptr;
                     }
+                    if (!ReadShaderLibraryModuleText(
+                            AnsiString("topology/meshlet_64.mesh"),
+                            mesh_source)
+                     || mesh_source.IsEmpty())
+                    {
+                        DomainBuildFailed(u8"[DomainBackend] Meshlet Mesh固定源不可读");
+                        return nullptr;
+                    }
                     fixed_stage.task_source = task_source.c_str();
+                    fixed_stage.mesh_source = mesh_source.c_str();
                 }
 
                 // 网格阶段：主着色器按形状固定，顶点解码/位置映射/投影由

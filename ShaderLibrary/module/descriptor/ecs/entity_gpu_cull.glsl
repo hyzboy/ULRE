@@ -335,7 +335,8 @@ uint emit_bucket_instance(const uint blk,
                           const mat4 prev_part_l2w,
                           const uint l2w_base_row,
                           const uint l2w_capacity,
-                          const uint64_t custom_data_addr)
+                          const uint64_t custom_data_addr,
+                          const uint meshlet_count)
 {
     const uint block_base = blk * pc.batch_block_stride;
     const BatchInfoRow binfo = BatchInfoRef(pc.batch_info_addr).rows[block_base + bucket];
@@ -362,7 +363,10 @@ uint emit_bucket_instance(const uint blk,
     uint element_count = mdph.is_indexed != 0u ? mdph.index_count : mdph.vertex_count;
     if (binfo.topology == TOPOLOGY_LINES)
         element_count >>= 1u;   // 线：元素数 = **段数**（每线程 1 段；CPU 侧组数同式，组大小见 MeshDispatchGroupSize）
-    const uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;
+    const uint group_count_x =
+        meshlet_count != 0u
+            ? meshlet_count
+            : (element_count + binfo.group_size - 1u) / binfo.group_size;
 
     {
         DrawIndirectCommandsRef icb = DrawIndirectCommandsRef(pc.indirect_commands_addr);
@@ -626,7 +630,8 @@ void expand_template_entity(const uint blk,
                                 prev_part_l2w,
                                 arena.l2w_base_row,
                                 arena.l2w_row_capacity,
-                                arena.custom_data_addr);
+                                arena.custom_data_addr,
+                                part.meshlet_count);
 
         if (instance_row != 0xFFFFFFFFu &&
             blk == 0u &&
@@ -894,7 +899,7 @@ void main()
 
         emit_bucket_instance(blk, batch, cur_batch_count, geometry_id, transform_id,
                              entity, ids_blk.material_id, ids_blk.texture_id,
-                             false, mat4(1.0), mat4(1.0), 0u, 0u, custom_data_addr);
+                             false, mat4(1.0), mat4(1.0), 0u, 0u, custom_data_addr, 0u);
 
     }
 }

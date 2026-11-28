@@ -35,6 +35,7 @@ namespace hgl::graph::mtl
                 profile,
                 request.shader_program_purpose,
                 request.ambient_module_name);
+        h << static_cast<uint32>(request.use_meshlet_task_pipeline ? 1u : 0u);
 
         // 材质源贴图的**投影表示**（2D / cubemap / 八面体展开图）也是变体维度：
         // 它改的是 frag_options 末尾那行 include，即选中的 `SampleMaterialProjected`

@@ -599,7 +599,8 @@ namespace hgl::ecs
         MaterialRuntimeRowID row_id,
         bool shadow_pass,
         graph::PrimitiveType primitive_type,
-        const graph::GeometryVertexFormat *vertex_format)
+        const graph::GeometryVertexFormat *vertex_format,
+        bool use_meshlet_task_pipeline)
     {
         if (!world || !variant_table || !runtime_table || row_id == INVALID_MATERIAL_RUNTIME_ROW_ID)
             return nullptr;
@@ -647,6 +648,9 @@ namespace hgl::ecs
         mtl_request.geometry_vertex_format = vertex_format;
         mtl_request.shader_program_purpose = purpose;
         mtl_request.ambient_module_name = ambient_provider.c_str();
+        mtl_request.use_meshlet_task_pipeline =
+            primitive_type == graph::PrimitiveType::Triangles
+            && use_meshlet_task_pipeline;
 
         graph::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
@@ -809,6 +813,18 @@ namespace hgl::ecs
         mtl_request.geometry_vertex_format = geometry_vertex_format;
         mtl_request.shader_program_purpose =
             graph::mtl::ShaderProgramPurpose::ShadowDepth;
+        if (primitive_type == graph::PrimitiveType::Triangles)
+        {
+            if (const GeometryData *geometry = FindGeometryOf(primitive_comp))
+            {
+                if (const auto *asset = geometry->GetPrimitiveAsset())
+                {
+                    if (const auto *asset_geometry = asset->GetGeometry())
+                        mtl_request.use_meshlet_task_pipeline =
+                            asset_geometry->GetMeshletCount() != 0u;
+                }
+            }
+        }
         graph::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
         {

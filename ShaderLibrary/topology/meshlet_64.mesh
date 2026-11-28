@@ -8,6 +8,7 @@
 #define ULRE_MESH_MAX_VERTS 64u
 #define ULRE_MESH_MAX_PRIMITIVES 124u
 #define ULRE_MESH_INVOCATIONS 64u
+#define ULRE_MESH_MAX_WORK_ITEMS 65536u
 #define HGL_MESH_OUTPUT_VARYINGS
 
 #extension GL_EXT_mesh_shader : require
@@ -21,7 +22,13 @@ layout(triangles, max_vertices = 64, max_primitives = 124) out;
 #include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
 #include "module/descriptor/ssbo/meshlet_vertex_row.glsl"
 #include "module/descriptor/ssbo/meshlet_triangle_row.glsl"
+#include "module/descriptor/ssbo/meshlet_work_item.glsl"
 #include "module/meshlet/decode_meshlet_standard.glsl"
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
+{
+    uint values[4];
+};
 
 #include "generated/common_options.glsl"
 #include "module/stage/interstage_varying.glsl"
@@ -40,9 +47,49 @@ void main()
         MeshDrawCommandsRef(pc_root.addr_batch_mesh_draw_params)
             .cmds[gl_DrawID].first_instance;
 
-    // Temporary source: workgroup X is the absolute MeshletDescriptorPool row.
-    // Replace by one WorkItem descriptor after GPU work-item expansion.
-    const uint descriptor_row = gl_WorkGroupID.x;
+    // WorkItem source: workgroup X selects the Meshlet within the
+    // instance/geometry bucket; workgroup Y selects the batch instance row.
+    uint descriptor_row = 0u;
+    bool descriptor_found = false;
+    uint meshlet_match = 0u;
+    if (pc_root.addr_world_addresses != 0ul)
+    {
+        WorldAddressesRef world =
+            WorldAddressesRef(pc_root.addr_world_addresses);
+        if (world.addr_meshlet_work_items != 0ul)
+        {
+            MeshletWorkItemBufferRef work_items =
+                MeshletWorkItemBufferRef(world.addr_meshlet_work_items);
+            uint work_item_count = ULRE_MESH_MAX_WORK_ITEMS;
+            if (world.addr_meshlet_work_item_count != 0ul)
+            {
+                MeshletWorkItemCountRef counters =
+                    MeshletWorkItemCountRef(world.addr_meshlet_work_item_count);
+                work_item_count = min(counters.values[0],
+                                      ULRE_MESH_MAX_WORK_ITEMS);
+            }
+            for (uint item_index = 0u;
+                 item_index < work_item_count;
+                 ++item_index)
+            {
+                MeshletWorkItemData item = work_items.rows[item_index];
+                if (item.geometry_id == geometry_id &&
+                    item.instance_row == gl_InstanceIndex &&
+                    item.meshlet_count != 0u)
+                {
+                    if (meshlet_match == gl_WorkGroupID.x)
+                    {
+                        descriptor_row = item.meshlet_first;
+                        descriptor_found = true;
+                        break;
+                    }
+                    ++meshlet_match;
+                }
+            }
+        }
+    }
+    if (!descriptor_found)
+        return;
     MeshletDescriptorBufferRef descriptor_pool =
         MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
     MeshletVertexBufferRef vertex_pool =
@@ -84,3 +131,4 @@ void main()
         gl_PrimitiveTriangleIndicesEXT[lid] = uvec3(a, b, c);
     }
 }
+
