@@ -321,8 +321,8 @@ bool sphere_visible(const vec3 center, const float radius)
 // `expansion == false`：l2w_out 写 `transform_id`（legacy 语义，逐字节不变）。
 // `expansion == true` ：l2w_out 写**展开段行号**并把 `part_l2w` 写进该行 ——
 //   legacy 行号空间只有 32 bit 且指向实体变换，装不下 per-part 矩阵。
-// 返回 true = 该实例已落桶；false = 桶未接管 / 溢出（调用方无需区分）。
-bool emit_bucket_instance(const uint blk,
+// 返回分配的批次实例行；0xFFFFFFFF = 桶未接管 / 溢出。
+uint emit_bucket_instance(const uint blk,
                           const uint bucket,
                           const uint cur_batch_count,
                           const uint geometry_id,
@@ -341,7 +341,7 @@ bool emit_bucket_instance(const uint blk,
     const BatchInfoRow binfo = BatchInfoRef(pc.batch_info_addr).rows[block_base + bucket];
 
     if (binfo.capacity == 0u)
-        return false;    // 本 pass 未接管该批（布局行未写）
+        return 0xFFFFFFFFu; // 本 pass 未接管该批（布局行未写）
 
     BatchCountersRef counters = BatchCountersRef(pc.batch_counter_addr);
     const uint slot = atomicAdd(counters.counters[block_base + bucket], 1u);
@@ -352,7 +352,7 @@ bool emit_bucket_instance(const uint blk,
     if (slot >= binfo.capacity || (expansion && slot >= l2w_capacity))
     {
         atomicAdd(counters.counters[block_base + cur_batch_count], 1u);
-        return false;
+        return 0xFFFFFFFFu;
     }
 
     const uint cmd_index = block_base + bucket;
@@ -412,7 +412,7 @@ bool emit_bucket_instance(const uint blk,
         InstanceCustomDataBufferRef(custom_data_addr).rows[inst_row].custom_color = custom_color;
     }
 
-    return true;
+    return inst_row;
 }
 
 // ── T4.1 空壳：LOD / HLOD 代理选择 ──────────────────────────────────────────
@@ -608,8 +608,29 @@ void expand_template_entity(const uint blk,
                 continue;
         }
 
-        // Expand this visible Part into a Meshlet work-item interval.
-        if (blk == 0u && part.meshlet_count != 0u)
+        const bool has_part_mtl = (part.part_flags & MODEL_PART_FLAG_HAS_MATERIAL) != 0u;
+        const uint material_id = group_route.w != 0u ? group_route.y : (has_part_mtl ? part.material_id : ids_blk.material_id);
+        const uint texture_id  = group_route.w != 0u ? group_route.z : (has_part_mtl ? part.texture_id : ids_blk.texture_id);
+
+        const uint instance_row =
+            emit_bucket_instance(blk,
+                                bucket,
+                                cur_batch_count,
+                                part.geometry_id,
+                                transform_id,
+                                entity,
+                                material_id,
+                                texture_id,
+                                true,
+                                part_l2w,
+                                prev_part_l2w,
+                                arena.l2w_base_row,
+                                arena.l2w_row_capacity,
+                                arena.custom_data_addr);
+
+        if (instance_row != 0xFFFFFFFFu &&
+            blk == 0u &&
+            part.meshlet_count != 0u)
         {
             MeshletWorkItemBufferRef work_items =
                 MeshletWorkItemBufferRef(pc.meshlet_work_item_addr);
@@ -625,7 +646,7 @@ void expand_template_entity(const uint blk,
                     continue;
                 }
 
-                work_items.rows[item].instance_row = entity_slot;
+                work_items.rows[item].instance_row = instance_row;
                 work_items.rows[item].part_row = part_row;
                 work_items.rows[item].geometry_id = part.geometry_id;
                 work_items.rows[item].meshlet_first = part.meshlet_offset + m;
@@ -635,25 +656,6 @@ void expand_template_entity(const uint blk,
                 work_items.rows[item].reserved = 0u;
             }
         }
-
-        const bool has_part_mtl = (part.part_flags & MODEL_PART_FLAG_HAS_MATERIAL) != 0u;
-        const uint material_id = group_route.w != 0u ? group_route.y : (has_part_mtl ? part.material_id : ids_blk.material_id);
-        const uint texture_id  = group_route.w != 0u ? group_route.z : (has_part_mtl ? part.texture_id : ids_blk.texture_id);
-
-        emit_bucket_instance(blk,
-                             bucket,
-                             cur_batch_count,
-                             part.geometry_id,
-                             transform_id,
-                             entity,
-                             material_id,
-                             texture_id,
-                             true,
-                             part_l2w,
-                             prev_part_l2w,
-                             arena.l2w_base_row,
-                             arena.l2w_row_capacity,
-                             arena.custom_data_addr);
     }
 }
 
