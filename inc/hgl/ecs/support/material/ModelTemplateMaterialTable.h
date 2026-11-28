@@ -53,9 +53,33 @@ namespace hgl::ecs
         MaterialRuntimeRowID runtime_row = INVALID_MATERIAL_RUNTIME_ROW_ID; ///< 该组代表运行期材质行
         ValueArray<uint32_t> slot_geometry; ///< 组内各 bucket_slot 对应的 geometry_id
         ValueArray<uint32_t> slot_count;    ///< 组内各 bucket_slot 在单实例中出现的部件次数
+        ValueArray<uint32_t> slot_meshlet_counts; ///< 各 bucket_slot 几何体的 Meshlet 数量
         bool casts_shadow = true;           ///< 组内是否存在 CanCastShadow 部件
         const graph::GeometryVertexFormat *vertex_format = nullptr; ///< Borrowed from the retained geometry asset.
         graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
+
+        bool HasCompleteMeshletData() const
+        {
+            const int slot_total = slot_geometry.GetCount();
+            if (slot_total == 0
+                || slot_count.GetCount() != slot_total
+                || slot_meshlet_counts.GetCount() != slot_total)
+                return false;
+
+            bool has_geometry = false;
+            for (int i = 0; i < slot_total; ++i)
+            {
+                if (slot_count[i] == 0u)
+                    continue;
+
+                if (slot_geometry[i] == 0u || slot_meshlet_counts[i] == 0u)
+                    return false;
+
+                has_geometry = true;
+            }
+
+            return has_geometry;
+        }
     };
 
     /**

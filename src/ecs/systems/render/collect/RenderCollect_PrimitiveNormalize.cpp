@@ -199,14 +199,17 @@ namespace hgl::ecs
 
                 ValueArray<uint32_t> slot_geo;
                 ValueArray<uint32_t> slot_cnt;
+                ValueArray<uint32_t> slot_meshlet_counts;
                 if (b_count > 0)
                 {
                     slot_geo.Resize(static_cast<int>(b_count));
                     slot_cnt.Resize(static_cast<int>(b_count));
+                    slot_meshlet_counts.Resize(static_cast<int>(b_count));
                     for (uint32_t b = 0; b < b_count; ++b)
                     {
                         slot_geo[b] = 0u;
                         slot_cnt[b] = 0u;
+                        slot_meshlet_counts[b] = 0u;
                     }
 
                     for (uint32_t p = 0; p < tpl_row->part_count; ++p)
@@ -220,11 +223,13 @@ namespace hgl::ecs
 
                         slot_geo[part->bucket_slot] = part->geometry_id;
                         slot_cnt[part->bucket_slot]++;
+                        slot_meshlet_counts[part->bucket_slot] = part->meshlet_count;
                     }
                 }
 
                 grp.slot_geometry = slot_geo;
                 grp.slot_count = slot_cnt;
+                grp.slot_meshlet_counts = slot_meshlet_counts;
                 binding.groups.Add(grp);
             }
 

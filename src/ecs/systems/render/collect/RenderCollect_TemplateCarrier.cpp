@@ -99,17 +99,7 @@ namespace hgl::ecs
             bool use_meshlet_task_pipeline = false;
             if (!shadow_pass
                 && grp_desc.primitive_type == graph::PrimitiveType::Triangles)
-            {
-                if (const GeometryData *geometry = FindGeometryOf(entity))
-                {
-                    if (const auto *asset = geometry->GetPrimitiveAsset())
-                    {
-                        if (const auto *asset_geometry = asset->GetGeometry())
-                            use_meshlet_task_pipeline =
-                                asset_geometry->GetMeshletCount() != 0u;
-                    }
-                }
-            }
+                use_meshlet_task_pipeline = grp_desc.HasCompleteMeshletData();
             graph::ShaderProgram *program = EnsureTemplateGroupProgram(
                 world, variant_table, runtime_table, row_id, shadow_pass,
                 grp_desc.primitive_type, vertex_format,

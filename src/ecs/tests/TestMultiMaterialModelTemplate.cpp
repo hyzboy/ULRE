@@ -181,6 +181,28 @@ namespace
         return true;
     }
 
+    bool TestTemplateGroupMeshletReadiness()
+    {
+        TemplateShadingGroupDesc group;
+        group.slot_geometry.Add(1001u);
+        group.slot_count.Add(2u);
+        group.slot_meshlet_counts.Add(3u);
+        if (!group.HasCompleteMeshletData())
+            return false;
+
+        group.slot_geometry.Add(1002u);
+        group.slot_count.Add(1u);
+        group.slot_meshlet_counts.Add(0u);
+        if (group.HasCompleteMeshletData())
+            return false;
+
+        group.slot_meshlet_counts.Resize(1);
+        if (group.HasCompleteMeshletData())
+            return false;
+
+        return true;
+    }
+
     // ── 1b. 单图元模板缓存与注销级联清理测试 ────────────────────────
 
     bool TestSinglePrimitiveModelTemplateCache()
@@ -671,6 +693,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestMultiMaterialModelTemplate"));
 
     Check(TestMaterialTableLifecycle(), "1. ModelTemplateMaterialTable 生命周期与引用计数");
+    Check(TestTemplateGroupMeshletReadiness(), "1a. 模板组 Meshlet 数据完整性");
     Check(TestSinglePrimitiveModelTemplateCache(), "1b. 单图元模板缓存与注销级联清理");
     Check(TestBindingReplacement(), "Binding replacement preserves overlapping rows and rejects invalid input atomically");
     Check(TestInstanceMaterialBinding(), "Instance-material bindings do not retain runtime rows");

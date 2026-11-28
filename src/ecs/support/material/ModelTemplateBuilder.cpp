@@ -26,6 +26,7 @@ namespace hgl::ecs
             MaterialRuntimeRowID runtime_row = INVALID_MATERIAL_RUNTIME_ROW_ID;
             ValueArray<uint32_t> slot_geometries;
             ValueArray<uint32_t> slot_counts;
+            ValueArray<uint32_t> slot_meshlet_counts;
             bool casts_shadow = false;
             const graph::GeometryVertexFormat *vertex_format = nullptr;
             graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
@@ -252,6 +253,7 @@ namespace hgl::ecs
                         slot = static_cast<uint32_t>(target_grp.slot_geometries.GetCount());
                         target_grp.slot_geometries.Add(geo_id);
                         target_grp.slot_counts.Add(1);
+                        target_grp.slot_meshlet_counts.Add(geo->GetMeshletCount());
                     }
                 }
 
@@ -369,6 +371,7 @@ namespace hgl::ecs
             gdesc.runtime_row = grp.runtime_row;
             gdesc.slot_geometry = grp.slot_geometries;
             gdesc.slot_count = grp.slot_counts;
+            gdesc.slot_meshlet_counts = grp.slot_meshlet_counts;
             gdesc.casts_shadow = grp.casts_shadow;
             gdesc.vertex_format = grp.vertex_format;
             gdesc.primitive_type = grp.primitive_type;
@@ -514,6 +517,7 @@ namespace hgl::ecs
         grp.primitive_type = desc.primitive_type;
         grp.slot_geometry.Add(geometry_id);
         grp.slot_count.Add(1);
+        grp.slot_meshlet_counts.Add(meshlet_count);
         binding.groups.Add(grp);
 
         if (!mat_table->RegisterBinding(binding))
