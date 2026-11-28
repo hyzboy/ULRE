@@ -159,10 +159,12 @@ namespace hgl::ecs
         static constexpr uint32_t kBatchBlockStride = BatchLayoutStaging::kBlockStride;
         static constexpr uint32_t BatchBlockBase(uint32_t pass_index) { return BatchLayoutStaging::BlockBase(pass_index); }
 
-        /// 批的 dispatch 档（随 `BatchInfoRow.topology` 下发；**与 `entity_gpu_cull.glsl`
-        /// 的 `TOPOLOGY_*` 同步**）：决定 gather 的 X 公式（线按段数，组大小也不同）。
+        /// 批拓扑（`BatchInfoRow.topology`）与派发单位（`dispatch_mode`）分别决定
+        /// direct 的元素单位以及是否按 Meshlet 数派发。
         static constexpr uint32_t kBatchTopologyTriangles = BatchLayoutStaging::kTopologyTriangles;  ///< 顶点组→三角形（VertexPassthrough）
         static constexpr uint32_t kBatchTopologyLines     = BatchLayoutStaging::kTopologyLines;  ///< 段→quad（LineQuad；每线程 1 段）
+        static constexpr uint32_t kBatchDispatchDirect   = BatchLayoutStaging::kDispatchDirect;
+        static constexpr uint32_t kBatchDispatchMeshlet = BatchLayoutStaging::kDispatchMeshlet;
 
         /// 批装配期写标签：返回**当前帧槽**标签数组的 CPU 映射（进入时整表清成
         /// `kInvalidBatchTag`）。用法：`tag = BeginBatchTagWrite(pass); tag[entity_index] = b;`
@@ -172,7 +174,7 @@ namespace hgl::ecs
 
         /// 写一条批分区（CPU 侧暂存，`EndBatchLayout` 时落设备）
         void SetBatchLayout(uint32_t pass_index, uint32_t batch_index, uint32_t row_base, uint32_t capacity,
-                            uint32_t topology, uint32_t group_size);
+                            uint32_t topology, uint32_t group_size, uint32_t dispatch_mode);
 
         /// 收尾：unmap 标签 + 写当前帧槽的分区表；失败时不得接管绘制。
         bool EndBatchLayout(uint32_t pass_index, uint32_t batch_count);

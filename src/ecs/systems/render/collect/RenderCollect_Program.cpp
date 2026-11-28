@@ -622,9 +622,14 @@ namespace hgl::ecs
         const AnsiString &ambient_provider = ResolveAmbientProviderModule(world);
         const auto purpose = shadow_pass ? graph::mtl::ShaderProgramPurpose::ShadowDepth
                                          : graph::mtl::ShaderProgramPurpose::ForwardColor;
+        const bool build_meshlet_task_pipeline =
+            !shadow_pass
+            && primitive_type == graph::PrimitiveType::Triangles
+            && use_meshlet_task_pipeline;
         const auto build_hash = graph::mtl::HashMaterialProgramBuildContext(
             primitive_type, vertex_format,
-            graphics->GetPhysicalDeviceProfile(), purpose, ambient_provider.c_str());
+            graphics->GetPhysicalDeviceProfile(), purpose, ambient_provider.c_str(),
+            build_meshlet_task_pipeline);
         const auto variant_id = variant_table->Intern(MaterialVariantKey{
             build_hash, graph::mtl::HashMaterialRecipe(effective_recipe)});
         auto *record = variant_table->GetMutable(variant_id);
@@ -648,9 +653,7 @@ namespace hgl::ecs
         mtl_request.geometry_vertex_format = vertex_format;
         mtl_request.shader_program_purpose = purpose;
         mtl_request.ambient_module_name = ambient_provider.c_str();
-        mtl_request.use_meshlet_task_pipeline =
-            primitive_type == graph::PrimitiveType::Triangles
-            && use_meshlet_task_pipeline;
+        mtl_request.use_meshlet_task_pipeline = build_meshlet_task_pipeline;
 
         graph::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))

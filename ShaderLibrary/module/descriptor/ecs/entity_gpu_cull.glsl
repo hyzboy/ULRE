@@ -53,7 +53,7 @@ layout(push_constant) uniform PushConstants
     uint64_t mtl_out_addr;           // per-batch 材质行表（MaterialInstanceAddresses 16B/行）
     uint64_t draw_count_addr;        // 幸存计数
     uint64_t batch_tag_addr;         // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 不属任何接管批）
-    uint64_t batch_info_addr;        // T3i：批分区表（{row_base, capacity} × batch_count）
+    uint64_t batch_info_addr;        // T3i：批分区表（BatchInfoRow × batch_count）
     uint64_t batch_counter_addr;     // T3i：每批计数（[b] = 本批幸存数；[batch_count] = overflow）
     uint64_t meshlet_work_item_addr; // 按帧槽切片的 MeshletWorkItem 表
     uint64_t meshlet_work_item_count_addr; // 按帧槽切片的 u32[4]（count, overflow, reserved, reserved）
@@ -257,8 +257,7 @@ layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer Batch
     uint tags[];      // [entity_index] = 批号；0xFFFFFFFF = 不属任何接管批（跳过）
 };
 
-// 批的 dispatch 档（真源 GpuCullContract.h → contract/engine_constants.glsl）：
-// 决定本批的 X 公式。宏名 TOPOLOGY_TRIANGLES / TOPOLOGY_LINES 由生成物提供。
+// 批的 dispatch 拓扑与派发单位（真源 GpuCullContract.h → engine_constants.glsl）。
 
 struct BatchInfoRow
 {
@@ -266,6 +265,7 @@ struct BatchInfoRow
     uint capacity;    // 切片容量（= 本批 item 数；绘制侧 maxDrawCount）
     uint topology;    // TOPOLOGY_*（dispatch 档）
     uint group_size;  // 本批组大小（CPU 单源下发；不在 GLSL 硬编码）
+    uint dispatch_mode; // BATCH_DISPATCH_*（direct 或 meshlet）
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer BatchInfoRef
@@ -364,9 +364,8 @@ uint emit_bucket_instance(const uint blk,
     if (binfo.topology == TOPOLOGY_LINES)
         element_count >>= 1u;   // 线：元素数 = **段数**（每线程 1 段；CPU 侧组数同式，组大小见 MeshDispatchGroupSize）
     uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;
-    if (meshlet_count != 0u)
+    if (binfo.dispatch_mode == BATCH_DISPATCH_MESHLET)
         group_count_x = meshlet_count;
-    // const uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;
 
     {
         DrawIndirectCommandsRef icb = DrawIndirectCommandsRef(pc.indirect_commands_addr);

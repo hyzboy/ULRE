@@ -43,6 +43,13 @@ namespace hgl::shader::contract
         Lines     = 1,   ///< 段 → quad（LineQuad）
     };
 
+    /// 批的 Mesh Shader 派发单位（随 BatchInfoRow.dispatch_mode 下发）。
+    enum class HGL_SHADER_ENUM BatchDispatchMode : uint32_t
+    {
+        Direct  = 0,     ///< VertexPassthrough：按顶点组数派发
+        Meshlet = 1,     ///< Task + Mesh：按 Meshlet WorkItem 数派发
+    };
+
     /// GPU 侧句柄哨兵（GLSL 宏 `INVALID_HANDLE`）。
     ///
     /// `TransformDataStorage` / `BoundingBoxDataStorage` 的 `INVALID_HANDLE = UINT32_MAX`，

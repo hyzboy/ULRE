@@ -28,12 +28,15 @@ int main()
         GPUCullSystem world_b;      // 世界 B 的 cull 系统
 
         // 未 4 行对齐的切片起点（契约 §9 M4 违反）——两个实例各触发一次
-        world_a.SetBatchLayout(0u, 0u, 1u, 8u, 0u, 64u);
-        world_b.SetBatchLayout(0u, 0u, 1u, 8u, 0u, 64u);
+        world_a.SetBatchLayout(0u, 0u, 1u, 8u, 0u, 64u,
+                               GPUCullSystem::kBatchDispatchDirect);
+        world_b.SetBatchLayout(0u, 0u, 1u, 8u, 0u, 64u,
+                               GPUCullSystem::kBatchDispatchDirect);
 
         // 同一实例再触发（换批号、同样未对齐）：闩仍是"每实例只报一次"——
         // 这一条**不增加**行数，用来确认"每实例"没有退化成"每次调用都报"。
-        world_a.SetBatchLayout(0u, 1u, 3u, 8u, 0u, 64u);
+        world_a.SetBatchLayout(0u, 1u, 3u, 8u, 0u, 64u,
+                               GPUCullSystem::kBatchDispatchDirect);
     }
 
     // 摘要行**故意不复述告警原文**：判据是 grep 那句话的行数，摘要若含同串会把计数污染成 3。

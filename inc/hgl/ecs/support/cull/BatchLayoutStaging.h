@@ -1,6 +1,7 @@
 #pragma once
 
 #include<cstdint>
+#include <hgl/shader/contract/GpuCullContract.h>
 
 namespace hgl::ecs
 {
@@ -13,7 +14,7 @@ namespace hgl::ecs
      * 分区与偏移的唯一权威在本类：块基址 `pass * kBlockStride`、行字段顺序、批数按 pass
      * 分开存放（共用一份会让一帧内后一次装配的批数作用到两个 pass —— 主帧批被整批丢弃）。
      *
-     * 行布局 `Row` 与 `entity_gpu_cull.glsl` 的 `BatchInfoRow` **逐字段同序同型**（16 B/行）。
+     * 行布局 `Row` 与 `entity_gpu_cull.glsl` 的 `BatchInfoRow` **逐字段同序同型**（20 B/行）。
      */
     class BatchLayoutStaging
     {
@@ -37,13 +38,17 @@ namespace hgl::ecs
         static constexpr uint32_t kTopologyTriangles = 0;  ///< 顶点组→三角形
         static constexpr uint32_t kTopologyLines     = 1;  ///< 段→quad（每线程 1 段）
 
-        /// 批信息行（与 `entity_gpu_cull.glsl` 的 `BatchInfoRow` 逐字段同序同型；16 B/行）
+        static constexpr uint32_t kDispatchDirect = 0u;
+        static constexpr uint32_t kDispatchMeshlet = 1u;
+
+        /// 批信息行（与 `entity_gpu_cull.glsl` 的 `BatchInfoRow` 逐字段同序同型；20 B/行）
         struct Row
         {
             uint32_t row_base;    ///< 本批切片在共享竞技场里的起始行
             uint32_t capacity;    ///< 切片容量（= 本批 item 数；绘制侧 maxDrawCount）
             uint32_t topology;    ///< kTopology*
             uint32_t group_size;  ///< MeshDispatchGroupSize(is_lines)（CPU 单源下发）
+            uint32_t dispatch_mode; ///< kDispatch*（按图元组或 Meshlet WorkItem 派发）
         };
 
         /// 块基址：块 0 = 主帧 pass、块 1 = 阴影 pass
@@ -72,7 +77,8 @@ namespace hgl::ecs
         /// 写一条批分区（CPU 暂存）。批号越界 fail-fast；`row_base` 违对齐只报一次。
         void SetLayout(uint32_t pass_index, uint32_t batch_index,
                        uint32_t row_base, uint32_t capacity,
-                       uint32_t topology, uint32_t group_size);
+                       uint32_t topology, uint32_t group_size,
+                       uint32_t dispatch_mode);
 
         /// 落批数。`batch_count` 超上限 ⇒ 返回 false 并把本 pass 批数清零（调用方不得接管）。
         bool Commit(uint32_t pass_index, uint32_t batch_count);

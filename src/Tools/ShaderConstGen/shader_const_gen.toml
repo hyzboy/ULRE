@@ -122,6 +122,21 @@ cpp_name = "Lines"
 comment = "段 → quad（LineQuad；每线程 1 段 ⇒ 元素数按段数）"
 
 [[file.enum]]
+cpp = "hgl::shader::contract::BatchDispatchMode"
+name_style = "upper_snake"
+prefix = "BATCH_DISPATCH_"
+value_suffix = "u"
+section = ["── 批的 Mesh Shader 派发单位（随 BatchInfoRow.dispatch_mode 下发） ──"]
+
+[[file.enum.item]]
+cpp_name = "Direct"
+comment = "VertexPassthrough：按顶点组数派发"
+
+[[file.enum.item]]
+cpp_name = "Meshlet"
+comment = "Task + Mesh：按 Meshlet WorkItem 数派发"
+
+[[file.enum]]
 cpp = "hgl::shader::contract::GpuHandleSentinel"
 name_style = "upper_snake"  # InvalidHandle → INVALID_HANDLE
 prefix = ""
@@ -365,6 +380,16 @@ message = "TOPOLOGY_TRIANGLES 与 kBatchTopologyTriangles 漂移（gather 线程
 contract = "hgl::shader::contract::BatchTopology::Lines"
 legacy = "hgl::ecs::GPUCullSystem::kBatchTopologyLines"
 message = "TOPOLOGY_LINES 与 kBatchTopologyLines 漂移（线 gather 线程数公式错）"
+
+[[assert]]
+contract = "hgl::shader::contract::BatchDispatchMode::Direct"
+legacy = "hgl::ecs::GPUCullSystem::kBatchDispatchDirect"
+message = "BATCH_DISPATCH_DIRECT 与 kBatchDispatchDirect 漂移"
+
+[[assert]]
+contract = "hgl::shader::contract::BatchDispatchMode::Meshlet"
+legacy = "hgl::ecs::GPUCullSystem::kBatchDispatchMeshlet"
+message = "BATCH_DISPATCH_MESHLET 与 kBatchDispatchMeshlet 漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::GpuHandleSentinel::InvalidHandle"

@@ -4,6 +4,9 @@
 using namespace hgl;
 using namespace hgl::ecs;
 
+static_assert(sizeof(BatchLayoutStaging::Row) == 20,
+              "BatchLayoutStaging::Row must match the 20-byte GLSL BatchInfoRow");
+
 int main()
 {
     {
@@ -29,8 +32,10 @@ int main()
         BatchLayoutStaging s;
 
         s.ResetPass(0);
-        s.SetLayout(0, 0, 0u, 12u, BatchLayoutStaging::kTopologyTriangles, 64u);
-        s.SetLayout(0, 1, 16u, 7u, BatchLayoutStaging::kTopologyLines, 1u);
+        s.SetLayout(0, 0, 0u, 12u, BatchLayoutStaging::kTopologyTriangles, 192u,
+                    BatchLayoutStaging::kDispatchDirect);
+        s.SetLayout(0, 1, 16u, 7u, BatchLayoutStaging::kTopologyLines, 64u,
+                    BatchLayoutStaging::kDispatchDirect);
 
         if (!s.Commit(0, 2u))
         {
@@ -43,14 +48,16 @@ int main()
 
         if (!r0 || !r1
             || r0->row_base != 0u || r0->capacity != 12u
-            || r0->topology != BatchLayoutStaging::kTopologyTriangles || r0->group_size != 64u)
+            || r0->topology != BatchLayoutStaging::kTopologyTriangles || r0->group_size != 192u
+            || r0->dispatch_mode != BatchLayoutStaging::kDispatchDirect)
         {
             GLogError(u8"BatchLayoutStaging: 第 0 行字段未按序写入");
             return 4;
         }
 
         if (r1->row_base != 16u || r1->capacity != 7u
-            || r1->topology != BatchLayoutStaging::kTopologyLines || r1->group_size != 1u)
+            || r1->topology != BatchLayoutStaging::kTopologyLines || r1->group_size != 64u
+            || r1->dispatch_mode != BatchLayoutStaging::kDispatchDirect)
         {
             GLogError(u8"BatchLayoutStaging: 第 1 行字段未按序写入");
             return 5;
@@ -72,14 +79,18 @@ int main()
         // pass 隔离：块下标 = pass * kBlockStride，同批号在两个 pass 不互相覆盖
         s.ResetPass(0);
         s.ResetPass(1);
-        s.SetLayout(0, 0, 0u, 3u, BatchLayoutStaging::kTopologyTriangles, 64u);
-        s.SetLayout(1, 0, 32u, 9u, BatchLayoutStaging::kTopologyLines, 1u);
+        s.SetLayout(0, 0, 0u, 3u, BatchLayoutStaging::kTopologyTriangles, 192u,
+                    BatchLayoutStaging::kDispatchMeshlet);
+        s.SetLayout(1, 0, 32u, 9u, BatchLayoutStaging::kTopologyLines, 64u,
+                    BatchLayoutStaging::kDispatchDirect);
         s.Commit(0, 1u);
         s.Commit(1, 1u);
 
-        if (s.RowAt(0, 0)->capacity != 3u || s.RowAt(1, 0)->capacity != 9u)
+        if (s.RowAt(0, 0)->capacity != 3u || s.RowAt(1, 0)->capacity != 9u
+            || s.RowAt(0, 0)->dispatch_mode != BatchLayoutStaging::kDispatchMeshlet
+            || s.RowAt(1, 0)->dispatch_mode != BatchLayoutStaging::kDispatchDirect)
         {
-            GLogError(u8"BatchLayoutStaging: 两个 pass 的同批号必须各自独立");
+            GLogError(u8"BatchLayoutStaging: pass 与派发模式必须各自独立");
             return 7;
         }
 
@@ -145,7 +156,8 @@ int main()
 
         // 批号越界：静默拒绝，不得越界写（写进去会让别的 pass 的行被污染）
         s.ResetPass(0);
-        s.SetLayout(0, BatchLayoutStaging::kMaxBatches, 0u, 1u, 0u, 1u);
+        s.SetLayout(0, BatchLayoutStaging::kMaxBatches, 0u, 1u, 0u, 1u,
+                    BatchLayoutStaging::kDispatchDirect);
 
         if (!s.Commit(0, 1u))
         {

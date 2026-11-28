@@ -228,7 +228,8 @@ uint64 HashMaterialProgramBuildContext(
     const GeometryVertexFormat *geometry_vertex_format,
     const contract::PhysicalDeviceProfileLite *profile,
     const mtl::ShaderProgramPurpose purpose,
-    const char *ambient_module_name) noexcept
+    const char *ambient_module_name,
+    const bool use_meshlet_task_pipeline) noexcept
 {
     hgl::hash::FNV1aHasher64 h;
 
@@ -249,6 +250,11 @@ uint64 HashMaterialProgramBuildContext(
      || purpose == mtl::ShaderProgramPurpose::ShadowDepth;
     if (!depth_purpose && ambient_module_name && ambient_module_name[0])
         h << ambient_module_name;
+
+    // Keep the legacy direct-path hash unchanged; append a mode marker only for
+    // the distinct Task + Mesh program variant.
+    if (use_meshlet_task_pipeline)
+        h << static_cast<uint32>(0x4D4C5450u);
 
     return h;
 }

@@ -840,12 +840,21 @@ namespace gate
                     PrimitiveType::Triangles,
                     &lit_geometry_a,
                     &profile);
+            const uint64_t context_meshlet_task =
+                HashMaterialProgramBuildContext(
+                    PrimitiveType::Triangles,
+                    &lit_geometry_a,
+                    nullptr,
+                    ShaderProgramPurpose::ForwardColor,
+                    nullptr,
+                    true);
             if (context_a == 0
              || context_a == context_b
-             || context_a != context_targeted)
+             || context_a != context_targeted
+             || context_a == context_meshlet_task)
             {
                 result.diagnostics.emplace_back(
-                    "program build context must include geometry but not physical device");
+                    "program build context must include geometry and distinguish Task + Mesh mode");
             }
 
             // ambient provider 是**前向着色**的 program 身份维度（环境层选模块，

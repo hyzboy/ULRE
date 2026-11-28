@@ -38,6 +38,18 @@
 #define TOPOLOGY_LINES 1u
 #endif
 
+// ── 批的 Mesh Shader 派发单位（随 BatchInfoRow.dispatch_mode 下发） ──
+// 真源：hgl::shader::contract::BatchDispatchMode
+
+// VertexPassthrough：按顶点组数派发
+#ifndef BATCH_DISPATCH_DIRECT
+#define BATCH_DISPATCH_DIRECT 0u
+#endif
+// Task + Mesh：按 Meshlet WorkItem 数派发
+#ifndef BATCH_DISPATCH_MESHLET
+#define BATCH_DISPATCH_MESHLET 1u
+#endif
+
 // ── GPU 侧句柄哨兵（CPU 的同名常量 = UINT32_MAX） ──
 // 真源：hgl::shader::contract::GpuHandleSentinel
 

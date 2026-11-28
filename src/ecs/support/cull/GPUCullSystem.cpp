@@ -653,10 +653,12 @@ namespace hgl::ecs
     }
 
     void GPUCullSystem::SetBatchLayout(uint32_t pass_index, uint32_t batch_index, uint32_t row_base,
-                                       uint32_t capacity, uint32_t topology, uint32_t group_size)
+                                       uint32_t capacity, uint32_t topology, uint32_t group_size,
+                                       uint32_t dispatch_mode)
     {
         // 越界 fail-fast、切片 4 行对齐契约、行字段写法全部在 BatchLayoutStaging（分区唯一权威）
-        batch_layout.SetLayout(pass_index, batch_index, row_base, capacity, topology, group_size);
+        batch_layout.SetLayout(pass_index, batch_index, row_base, capacity, topology,
+                               group_size, dispatch_mode);
     }
 
     bool GPUCullSystem::EndBatchLayout(uint32_t pass_index, uint32_t batch_count)
@@ -1257,8 +1259,9 @@ namespace hgl::ecs
                     for (uint32_t b = 0; b < batch_layout.BatchCount(p); ++b)
                     {
                         const auto &row = infos[blk_base + b];
-                        GLogInfo(u8"  [BatchInfo] Slot %u Pass %u Batch %u: row_base=%u, capacity=%u, topology=%u, group_size=%u",
-                                 current_slot, p, b, row.row_base, row.capacity, row.topology, row.group_size);
+                        GLogInfo(u8"  [BatchInfo] Slot %u Pass %u Batch %u: row_base=%u, capacity=%u, topology=%u, group_size=%u, dispatch_mode=%u",
+                                 current_slot, p, b, row.row_base, row.capacity, row.topology,
+                                 row.group_size, row.dispatch_mode);
                     }
                 }
             }

@@ -30,6 +30,10 @@ static_assert(static_cast<int64_t>(hgl::shader::contract::BatchTopology::Triangl
               "TOPOLOGY_TRIANGLES 与 kBatchTopologyTriangles 漂移（gather 线程数公式错）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::BatchTopology::Lines) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchTopologyLines),
               "TOPOLOGY_LINES 与 kBatchTopologyLines 漂移（线 gather 线程数公式错）");
+static_assert(static_cast<int64_t>(hgl::shader::contract::BatchDispatchMode::Direct) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchDispatchDirect),
+              "BATCH_DISPATCH_DIRECT 与 kBatchDispatchDirect 漂移");
+static_assert(static_cast<int64_t>(hgl::shader::contract::BatchDispatchMode::Meshlet) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchDispatchMeshlet),
+              "BATCH_DISPATCH_MESHLET 与 kBatchDispatchMeshlet 漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::GpuHandleSentinel::InvalidHandle) == static_cast<int64_t>(hgl::ecs::TransformDataStorage::INVALID_HANDLE),
               "INVALID_HANDLE 与 TransformDataStorage::INVALID_HANDLE 漂移（父子链遍历读到错行）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::LightTypeId::Direction) == static_cast<int64_t>(hgl::graph::LightType::Direction),

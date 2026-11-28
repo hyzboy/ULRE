@@ -119,7 +119,8 @@ int main()
     GPUCullSystem gpu_cull;
     for (uint32_t pass = 0; pass < GPUCullSystem::kArenaPasses; ++pass)
     {
-        gpu_cull.SetBatchLayout(pass, GPUCullSystem::kMaxBatches - 1, 16u + pass * 4u, 32u + pass, 0, 0);
+        gpu_cull.SetBatchLayout(pass, GPUCullSystem::kMaxBatches - 1, 16u + pass * 4u,
+                                32u + pass, 0, 0, GPUCullSystem::kBatchDispatchDirect);
         GPUCullBatchLayoutTestAccess::SetCount(gpu_cull, pass, GPUCullSystem::kMaxBatches);
         uint32_t row = 0;
         uint32_t capacity = 0;

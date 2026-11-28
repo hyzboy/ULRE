@@ -18,6 +18,7 @@
  */
 
 #include <hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>   // MeshDispatchGroupSize（组大小单一真源）
+#include <hgl/ecs/support/cull/BatchLayoutStaging.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -300,6 +301,16 @@ namespace
         return (element_count + group_size - 1u) / group_size;
     }
 
+    uint32_t DispatchGroupCountX(const uint32_t element_count,
+                                 const uint32_t group_size,
+                                 const uint32_t dispatch_mode,
+                                 const uint32_t meshlet_count)
+    {
+        return dispatch_mode == BatchLayoutStaging::kDispatchMeshlet
+            ? meshlet_count
+            : GroupCountX(element_count, group_size);
+    }
+
     bool TestIndirectCommandSemantics()
     {
         bool ok = true;
@@ -319,6 +330,11 @@ namespace
             GLogError(u8"TestGPUModelExpansionAggregation 失败: 组大小 (%u,%u) 期望 (192,64)",
                       MeshDispatchGroupSize(false), MeshDispatchGroupSize(true));
         }
+
+        Check(DispatchGroupCountX(300u, 192u, BatchLayoutStaging::kDispatchDirect, 1u) == 2u,
+              "direct batch with 300 elements must dispatch 2 groups even if meshlets exist");
+        Check(DispatchGroupCountX(300u, 192u, BatchLayoutStaging::kDispatchMeshlet, 1u) == 1u,
+              "meshlet batch must dispatch one group per meshlet");
 
         struct
         {
@@ -430,8 +446,12 @@ namespace
               "Z 轴恒 1" },
             { "atomicAdd(IndirectCmdU32Ref(pc.indirect_commands_addr).words[cmd_index * 3u + 1u], 1u);",
               "Y 轴（实例数）只能原子累加，且必须按 cmd×3+1 定位" },
-            { "const uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;",
-              "组数必须是 ceil(元素数 / 下发组大小)，组大小不得硬编码" },
+            { "uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;",
+              "direct 模式组数必须是 ceil(元素数 / 下发组大小)，组大小不得硬编码" },
+            { "if (binfo.dispatch_mode == BATCH_DISPATCH_MESHLET)",
+              "只有 Meshlet 派发批次才能按 meshlet_count 覆写组数" },
+            { "group_count_x = meshlet_count;",
+              "Meshlet 派发组数必须按 Meshlet WorkItem 数量计算" },
             { "if (slot >= binfo.capacity || (expansion && slot >= l2w_capacity))",
               "槽号越界必须丢实例并计入溢出（容量算少的硬判据）" },
             { "const uint slot = atomicAdd(counters.counters[block_base + bucket], 1u);",
@@ -460,6 +480,8 @@ namespace
               "容量必须逐实例累加到**模板组**的槽上（聚合而非每实例一组桶）" },
             { "const uint32_t group_size = MeshDispatchGroupSize(batch_is_lines);",
               "CPU 必须用 MeshDispatchGroupSize 单一真源下发组大小" },
+            { "const uint32_t dispatch_mode = GetBatchDispatchMode(b->key.shader_program);",
+              "CPU 必须从实际 Task stage 标记批派发模式" },
             { "gpu_cull->SetBatchLayout(pass_index, next_index, row_cursor, capacity,",
               "布局行 = 一个桶，容量随行下发" },
             { "row_cursor = (row_cursor + capacity + 3u) & ~3u;",

@@ -117,7 +117,9 @@ uint64 HashMaterialProgramBuildContext(
     // 同一配方配不同 ambient 模块 ⇒ 不同 fragment 源码 ⇒ 必须落不同 program 身份。
     // depth purpose 不消费它（模板无该槽）⇒ 直接忽略，不白白分裂阴影变体。
     // nullptr / 空串 = 模板默认 provider，哈希取值与引入本维度之前**逐位相同**。
-    const char *ambient_module_name = nullptr) noexcept;
+    const char *ambient_module_name = nullptr,
+    // Task + Mesh 与 VertexPassthrough 使用不同拓扑与派发单位，必须隔离缓存键。
+    bool use_meshlet_task_pipeline = false) noexcept;
 
 VkFormat ResolveMaterialVertexSemanticFormat(const GeometryVertexFormat *gvf, VertexSemantic semantic, VkFormat fallback_format);
 inline VkFormat ResolveMaterialPositionFormat(const GeometryVertexFormat *gvf, VkFormat fallback_format)
