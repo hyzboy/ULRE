@@ -539,9 +539,11 @@ namespace hgl::graph::mtl
                 {
                     const ShaderLinkSpec &link = ctx.GetProgramLink();
                     const ShaderStageKey &stage_key =
-                        stage == ShaderStage::Mesh
-                            ? link.mesh_stage
-                            : link.fragment_stage;
+                        stage == ShaderStage::Task
+                            ? link.task_stage
+                            : stage == ShaderStage::Mesh
+                                ? link.mesh_stage
+                                : link.fragment_stage;
 
                     const uint64 expected_digest =
                         ComputeGeneratedStageSourceDigest(
@@ -763,6 +765,15 @@ namespace hgl::graph::mtl
                 fixed_stage.fragment_interface_hash = fixed.interface_hash;
                 fixed_stage.fragment_options_digest = fixed.options_digest;
 
+                AnsiString task_source;
+                if (ReadShaderLibraryModuleText(
+                        AnsiString("topology/meshlet.task"),
+                        task_source)
+                 && !task_source.IsEmpty())
+                {
+                    fixed_stage.task_source = task_source.c_str();
+                }
+
                 // 网格阶段：主着色器按形状固定，顶点解码/位置映射/投影由
                 // `generated/mesh_options.glsl` 注入。构建器只交出 options 文本，
                 // 落盘由本后端负责——两份文本落到**同一个** `generated/` 里，
@@ -797,6 +808,15 @@ namespace hgl::graph::mtl
                 {
                     delete ctx;
                     return nullptr;
+                }
+                if (ctx->has_task())
+                {
+                    if (!CompileFixedStage(ShaderStage::Task,
+                            options_root, fixed.domain, fixed.purpose, *ctx))
+                    {
+                        delete ctx;
+                        return nullptr;
+                    }
                 }
 
                 if (!CompileFixedStage(ShaderStage::Fragment,
