@@ -136,6 +136,7 @@ namespace hgl::ecs
                       "kArenaPasses 与 RenderPassSlot::Count 漂移（分份遍数必须单源）");
         static constexpr uint32_t kArenaRowsPerPass   = kMaxVisibleEntities;
         static constexpr uint32_t kArenaRows          = kArenaPasses * kArenaRowsPerPass;
+        static constexpr uint32_t kMeshletWorkItemCapacity = 65536u;
 
         // T3.1：桶组基址表的行空间必须与竞技场扇区**同形**（同一下标算法
         // `pass * kArenaRowsPerPass + 实体下标`），否则展开侧读到的基址错位。
@@ -256,6 +257,8 @@ namespace hgl::ecs
         /// T6.3：实例自定义数据输出缓冲及 GPU 基址（容量 = kArenaRows，16 B/行）
         graph::DeviceBuffer *GetCustomDataOutBuffer() const { return custom_data_out_buffer_; }
         uint64_t GetCustomDataOutAddress() const { return custom_data_out_addr_; }
+        graph::DeviceBuffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
+        uint64_t GetMeshletWorkItemAddress() const { return meshlet_work_item_addr_; }
 
         /// 读回可见计数（**仅限对拍台架**，T3g）：生产路径零 CPU 同步 ⇒ 本函数
         /// **不等 GPU**，读到的可能是上一已定帧的值。调用方（CPUCullReferenceSystem）
@@ -411,6 +414,8 @@ namespace hgl::ecs
         graph::DeviceBuffer *cmds_out_buffer_ = nullptr;
         graph::DeviceBuffer *mtl_out_buffer_ = nullptr;
         graph::DeviceBuffer *custom_data_out_buffer_ = nullptr;
+        graph::DeviceBuffer *meshlet_work_item_buffer_ = nullptr;
+        uint64_t meshlet_work_item_addr_ = 0;
         /// 逐实例自定义色输出的**一次性白充填**闩。缓冲建出来是零（Vulkan 保证），
         /// 而零 = 「加色乘子 0」= 纯黑。着色器侧 `ResolveInstanceCustomColor()`
         /// 的语义默认是 `vec4(1.0)`（无逐实例色 = 不做调制），但那只覆盖

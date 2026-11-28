@@ -135,6 +135,7 @@ namespace hgl
             void RunSystemUpdate(System *system, float deltaTime) override;
             uint64_t ResolveTransformDeviceAddress() const;
             uint64_t ResolveModelExpansionAddress() const;
+            uint64_t ResolveMeshletWorkItemAddress() const;
             bool SyncGPUResourceAddresses();
 
             /// 组件行增/删 ⇒ 系统组计数（A2/P-4 的挂卸驱动路径；组归属取自类型表）

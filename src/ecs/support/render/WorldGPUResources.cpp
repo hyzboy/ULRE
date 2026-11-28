@@ -473,7 +473,8 @@ namespace hgl::ecs
 
     bool WorldGPUResources::SyncWorldAddresses(const uint32_t frame_index,
                                                const uint64_t transform_address,
-                                               const uint64_t model_expansion_address)
+                                               const uint64_t model_expansion_address,
+                                               const uint64_t meshlet_work_item_address)
     {
         if (!world_addresses_table || !environment || !entity_render_state || !render_data)
             return false;
@@ -532,6 +533,8 @@ namespace hgl::ecs
 
         {
             want.addr_model_expansion = pick(model_expansion_address, dst->addr_model_expansion);
+            want.addr_meshlet_work_items =
+                pick(meshlet_work_item_address, dst->addr_meshlet_work_items);
         }
 
         want.addr_shadow = pick(

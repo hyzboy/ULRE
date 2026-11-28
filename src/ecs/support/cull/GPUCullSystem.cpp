@@ -11,6 +11,8 @@
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/graph/ssbo/MeshletWorkItem.h>
+#include <hgl/type/MemoryUtil.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/mtl/MeshShaderLimits.h>
 #include <hgl/mtl/ShaderLibraryPack.h>
@@ -113,6 +115,8 @@ namespace hgl::ecs
         SAFE_CLEAR(cmds_out_buffer_);
         SAFE_CLEAR(mtl_out_buffer_);
         SAFE_CLEAR(custom_data_out_buffer_);
+        SAFE_CLEAR(meshlet_work_item_buffer_);
+        meshlet_work_item_addr_ = 0;
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
         SAFE_CLEAR(batch_tag_buffer_);
@@ -346,6 +350,31 @@ namespace hgl::ecs
             graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
         if (!custom_data_out_buffer_) return false;
         custom_data_out_addr_ = device_->GetBufferDeviceAddressAligned16(custom_data_out_buffer_->GetBuffer());
+
+        // Meshlet work-item pool（每帧槽一份，32 B/项，初值全零）。
+        // Capacity is fixed by kMeshletWorkItemCapacity; overflow must be diagnosed and fail the batch,
+        // never silently truncate.
+        {
+            const VkDeviceSize item_bytes =
+                VkDeviceSize(kMeshletWorkItemCapacity) * sizeof(graph::ssbo::MeshletWorkItem);
+            const VkDeviceSize work_item_bytes =
+                item_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+            hgl::ValueArray<hgl::uint8> work_item_init;
+            if (!work_item_init.Resize(static_cast<int>(work_item_bytes)))
+                return false;
+            hgl::mem_fill(work_item_init.GetData(), hgl::uint8(0),
+                          static_cast<size_t>(work_item_init.GetCount()));
+            meshlet_work_item_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.MeshletWorkItems",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                work_item_bytes, work_item_bytes, work_item_init.GetData(),
+                graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            if (!meshlet_work_item_buffer_)
+                return false;
+            meshlet_work_item_addr_ =
+                device_->GetBufferDeviceAddressAligned16(meshlet_work_item_buffer_->GetBuffer());
+        }
 
         // ── T3i（③ 多批）：批标签 / 分区 / 每批计数（按帧槽分份；CPU 只写当前份）──
         // tag = kSlots × kMaxVisibleEntities × u32；info = kSlots × kArenaPasses × kBatchBlockStride × 8 B；

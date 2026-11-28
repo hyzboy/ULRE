@@ -8,6 +8,7 @@
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/module/EnvironmentManager.h>
 #include <hgl/graph/ubo/WorldAddresses.h>
+#include <hgl/graph/ssbo/MeshletWorkItem.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/buffer/StructView.h>
@@ -37,10 +38,27 @@ namespace hgl::ecs
             return 0;
         }
 
+        uint64_t ECSContext::ResolveMeshletWorkItemAddress() const
+        {
+            if (auto cull = GetSystem<GPUCullSystem>())
+            {
+                const uint64_t base = cull->GetMeshletWorkItemAddress();
+                if (!base)
+                    return 0;
+                const uint32_t slot =
+                    Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+                return base + uint64_t(slot)
+                    * uint64_t(GPUCullSystem::kMeshletWorkItemCapacity)
+                    * sizeof(graph::ssbo::MeshletWorkItem);
+            }
+            return 0;
+        }
+
         bool ECSContext::SyncGPUResourceAddresses()
         {
             return gpu_resources.SyncWorldAddresses(
-                Runner().GetFrameIndex(), ResolveTransformDeviceAddress(), ResolveModelExpansionAddress());
+                Runner().GetFrameIndex(), ResolveTransformDeviceAddress(),
+                ResolveModelExpansionAddress(), ResolveMeshletWorkItemAddress());
         }
 
         void ECSContext::SetEnvProfileID(graph::EnvProfileID id, bool take_ownership)
