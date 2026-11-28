@@ -326,7 +326,19 @@ namespace
         const ssbo::MeshletDescriptorRow &descriptor = data.descriptors[0];
         if ((descriptor.packed_counts & 0xFFu) != 4u
             || ((descriptor.packed_counts >> 8) & 0xFFu) != 2u
-            || descriptor.bounds_index != 0u)
+            || descriptor.bounds_index != 0u
+            || ssbo::GetMeshletGeometryFormat(descriptor)
+                != hgl::shader::contract::MeshletGeometryFormat::Standard)
+            return false;
+
+        ssbo::MeshletDescriptorRow dgf_descriptor;
+        dgf_descriptor.packed_counts = 0xA5000204u;
+        ssbo::SetMeshletGeometryFormat(
+            dgf_descriptor, hgl::shader::contract::MeshletGeometryFormat::DGF);
+        if (ssbo::GetMeshletGeometryFormat(dgf_descriptor)
+                != hgl::shader::contract::MeshletGeometryFormat::DGF
+            || (dgf_descriptor.packed_counts & 0xFFFFu) != 0x0204u
+            || (dgf_descriptor.packed_counts >> 24) != 0xA5u)
             return false;
 
         for (int i = 0; i < data.triangles.GetCount(); ++i)

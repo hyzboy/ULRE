@@ -2,6 +2,7 @@
 
 #include <hgl/graph/BufferAnnotation.h>
 #include <hgl/math/Vector.h>
+#include <hgl/shader/contract/GpuCullContract.h>
 #include <cstddef>
 #include <cstdint>
 
@@ -14,10 +15,32 @@ namespace hgl::graph::ssbo
         uint32_t vertex_offset = 0;
         uint32_t triangle_offset = 0;
         uint32_t bounds_index = 0;
-        // low 8: vertex count; next 8: triangle count.
-        // bits 16..23: future geometry format; bits 24..31: future Meshlet flags.
+        // low 8: vertex count; next 8: triangle count; bits 16..23: geometry format;
+        // bits 24..31: descriptor flags.
         uint32_t packed_counts = 0;
     };
+
+    inline constexpr uint32_t kMeshletGeometryFormatShift = 16u;
+    inline constexpr uint32_t kMeshletGeometryFormatMask = 0xFFu;
+
+    inline hgl::shader::contract::MeshletGeometryFormat GetMeshletGeometryFormat(
+        const MeshletDescriptorRow &descriptor)
+    {
+        return static_cast<hgl::shader::contract::MeshletGeometryFormat>(
+            (descriptor.packed_counts >> kMeshletGeometryFormatShift)
+                & kMeshletGeometryFormatMask);
+    }
+
+    inline void SetMeshletGeometryFormat(
+        MeshletDescriptorRow &descriptor,
+        const hgl::shader::contract::MeshletGeometryFormat format)
+    {
+        constexpr uint32_t kFormatFieldMask =
+            kMeshletGeometryFormatMask << kMeshletGeometryFormatShift;
+        descriptor.packed_counts =
+            (descriptor.packed_counts & ~kFormatFieldMask)
+            | (static_cast<uint32_t>(format) << kMeshletGeometryFormatShift);
+    }
 
     struct alignas(16) HGL_SSBO_BDA MeshletBoundsRow
     {

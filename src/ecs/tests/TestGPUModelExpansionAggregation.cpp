@@ -420,10 +420,12 @@ namespace
 
     bool TestSourceContracts()
     {
-        AnsiString cull_src, batch_src;
+        AnsiString cull_src, batch_src, payload_src;
 
         if (!ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"), cull_src)
-            || !ReadSource(OS_TEXT("src/ecs/support/pipeline/RenderBatchPipeline.cpp"), batch_src))
+            || !ReadSource(OS_TEXT("src/ecs/support/pipeline/RenderBatchPipeline.cpp"), batch_src)
+            || !ReadSource(OS_TEXT("ShaderLibrary/module/meshlet/meshlet_task_payload.glsl"),
+                           payload_src))
         {
             GLogError(u8"TestGPUModelExpansionAggregation: 无法读取源文件（需在仓库根目录运行）");
             return false;
@@ -501,6 +503,24 @@ namespace
 
             ok = false;
             GLogError(u8"TestGPUModelExpansionAggregation 失败: %s", c.why);
+        }
+
+        const char *const kPayloadChecks[] =
+        {
+            "struct MeshletTaskPayload",
+            "uint base_work_item_id;",
+            "uint survivor_count;",
+            "survivor_meshlet_indices[MESHLET_TASK_MAX_SURVIVORS]",
+            "material_variants[MESHLET_TASK_MAX_SURVIVORS]",
+            "meshlet_flags[MESHLET_TASK_MAX_SURVIVORS]",
+        };
+        for (const char *token : kPayloadChecks)
+        {
+            if (ContainsToken(payload_src, token))
+                continue;
+
+            ok = false;
+            GLogError(u8"TestGPUModelExpansionAggregation 失败: Task payload ABI 缺少 %s", token);
         }
 
         return ok;

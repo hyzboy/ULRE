@@ -137,6 +137,32 @@ cpp_name = "Meshlet"
 comment = "Task + Mesh：按 Meshlet WorkItem 数派发"
 
 [[file.enum]]
+cpp = "hgl::shader::contract::MeshletGeometryFormat"
+name_style = "upper_snake"
+prefix = "MESHLET_FORMAT_"
+value_suffix = "u"
+section = ["── Meshlet 描述符几何编码（packed_counts bits 16..23） ──"]
+
+[[file.enum.item]]
+cpp_name = "Standard"
+comment = "meshoptimizer 标准顶点/三角形表"
+
+[[file.enum.item]]
+cpp_name = "DGF"
+comment = "AMD Dense Geometry Format 解码插槽"
+
+[[file.enum]]
+cpp = "hgl::shader::contract::MeshletTaskPayloadCapacity"
+name_style = "upper_snake"
+prefix = "MESHLET_TASK_"
+value_suffix = "u"
+section = ["── Task → Mesh Payload 容量 ──"]
+
+[[file.enum.item]]
+cpp_name = "MaxSurvivors"
+comment = "每个 Task workgroup 压缩的 Meshlet 上限"
+
+[[file.enum]]
 cpp = "hgl::shader::contract::GpuHandleSentinel"
 name_style = "upper_snake"  # InvalidHandle → INVALID_HANDLE
 prefix = ""

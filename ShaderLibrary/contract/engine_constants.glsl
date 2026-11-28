@@ -50,6 +50,26 @@
 #define BATCH_DISPATCH_MESHLET 1u
 #endif
 
+// ── Meshlet 描述符几何编码（packed_counts bits 16..23） ──
+// 真源：hgl::shader::contract::MeshletGeometryFormat
+
+// meshoptimizer 标准顶点/三角形表
+#ifndef MESHLET_FORMAT_STANDARD
+#define MESHLET_FORMAT_STANDARD 0u
+#endif
+// AMD Dense Geometry Format 解码插槽
+#ifndef MESHLET_FORMAT_DGF
+#define MESHLET_FORMAT_DGF 1u
+#endif
+
+// ── Task → Mesh Payload 容量 ──
+// 真源：hgl::shader::contract::MeshletTaskPayloadCapacity
+
+// 每个 Task workgroup 压缩的 Meshlet 上限
+#ifndef MESHLET_TASK_MAX_SURVIVORS
+#define MESHLET_TASK_MAX_SURVIVORS 32u
+#endif
+
 // ── GPU 侧句柄哨兵（CPU 的同名常量 = UINT32_MAX） ──
 // 真源：hgl::shader::contract::GpuHandleSentinel
 

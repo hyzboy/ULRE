@@ -50,6 +50,19 @@ namespace hgl::shader::contract
         Meshlet = 1,     ///< Task + Mesh：按 Meshlet WorkItem 数派发
     };
 
+    /// MeshletDescriptorRow::packed_counts bits 16..23 select the geometry decoder.
+    enum class HGL_SHADER_ENUM MeshletGeometryFormat : uint32_t
+    {
+        Standard = 0,    ///< meshoptimizer vertex/triangle tables
+        DGF      = 1,    ///< AMD Dense Geometry Format decoder slot
+    };
+
+    /// Maximum survivors compacted by one Task workgroup into its shared payload.
+    enum class HGL_SHADER_ENUM MeshletTaskPayloadCapacity : uint32_t
+    {
+        MaxSurvivors = 32,
+    };
+
     /// GPU 侧句柄哨兵（GLSL 宏 `INVALID_HANDLE`）。
     ///
     /// `TransformDataStorage` / `BoundingBoxDataStorage` 的 `INVALID_HANDLE = UINT32_MAX`，
