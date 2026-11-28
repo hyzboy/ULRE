@@ -363,10 +363,10 @@ uint emit_bucket_instance(const uint blk,
     uint element_count = mdph.is_indexed != 0u ? mdph.index_count : mdph.vertex_count;
     if (binfo.topology == TOPOLOGY_LINES)
         element_count >>= 1u;   // 线：元素数 = **段数**（每线程 1 段；CPU 侧组数同式，组大小见 MeshDispatchGroupSize）
-    const uint group_count_x =
-        meshlet_count != 0u
-            ? meshlet_count
-            : (element_count + binfo.group_size - 1u) / binfo.group_size;
+    uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;
+    if (meshlet_count != 0u)
+        group_count_x = meshlet_count;
+    // const uint group_count_x = (element_count + binfo.group_size - 1u) / binfo.group_size;
 
     {
         DrawIndirectCommandsRef icb = DrawIndirectCommandsRef(pc.indirect_commands_addr);

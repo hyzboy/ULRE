@@ -109,10 +109,7 @@ void main()
     {
         MeshletVertexData vertex =
             vertex_pool.rows[meshlet.vertex_offset + lid];
-        MeshVertexIndex = draw_params.vertex_base + vertex.vertex_index;
-        if (draw_params.is_indexed != 0u)
-            MeshVertexIndex =
-                sbo_vertex_index.data[draw_params.index_base + MeshVertexIndex];
+        MeshVertexIndex = vertex.vertex_index;
 
         LoadVertexData();
         WriteMeshVertexOutputs(lid);
@@ -129,6 +126,12 @@ void main()
         const uint b = (triangle.packed_indices >> 8) & 255u;
         const uint c = (triangle.packed_indices >> 16) & 255u;
         gl_PrimitiveTriangleIndicesEXT[lid] = uvec3(a, b, c);
+#if defined(HGL_VARYING_DATA_INDEX_ID)
+        fragDataIndexID[lid] = gl_InstanceIndex;
+#endif
+#if defined(HGL_VARYING_STYLE_ID)
+        fragStyleID[lid] = 0u;
+#endif
     }
 }
 
