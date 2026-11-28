@@ -659,10 +659,26 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
      || !(ctx->GetProgramLink().BuildKey() == program_key))
         return(nullptr);
 
-    if(ctx->has_task())
+    if (ctx->has_task())
     {
-        GLogError(u8"[ShaderProgramManager] Task stage is not yet supported by the program pipeline");
-        return nullptr;
+        VulkanDevice *device = GetDevice();
+        const VulkanPhyDevice *physical_device =
+            device ? device->GetPhyDevice() : nullptr;
+        if (!physical_device)
+        {
+            GLogError(u8"[ShaderProgramManager] Task program requires a Vulkan physical device");
+            return nullptr;
+        }
+        const auto &mesh_features = physical_device->GetMeshShaderFeatures();
+        if (!mesh_features.taskShader || !mesh_features.meshShader)
+        {
+            GLogError(
+                u8"[ShaderProgramManager] Task/Mesh program rejected: "
+                u8"taskShader=%u meshShader=%u",
+                static_cast<uint32>(mesh_features.taskShader),
+                static_cast<uint32>(mesh_features.meshShader));
+            return nullptr;
+        }
     }
 
     // B9：program 级缓存先查——此前只 Add 不查（TryGetCachedShaderProgram
