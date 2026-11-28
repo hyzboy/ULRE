@@ -28,6 +28,7 @@
 #include <hgl/graph/ssbo/SSBOTypes.h>
 #include <hgl/graph/ubo/GlobalAddresses.h>
 #include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/mtl/ShaderBuildContext.h>
 #include <hgl/mtl/ShaderArtifactContract.h>
 #include <hgl/io/FileInputStream.h>
@@ -122,6 +123,8 @@ namespace
             || offsetof(ssbo::MeshletWorkItem, material_variant) != 20
             || offsetof(ssbo::MeshletWorkItem, meshlet_flags) != 24
             || offsetof(ssbo::MeshletWorkItem, reserved) != 28
+            || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
+            || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity != 65536u
             || sizeof(GlobalAddresses) != 120
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;

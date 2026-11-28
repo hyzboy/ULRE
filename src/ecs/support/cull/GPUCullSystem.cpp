@@ -379,13 +379,27 @@ namespace hgl::ecs
             meshlet_work_item_addr_ =
                 device_->GetBufferDeviceAddressAligned16(meshlet_work_item_buffer_->GetBuffer());
 
+            hgl::ValueArray<uint32_t> meshlet_work_item_count_init;
+            if (!meshlet_work_item_count_init.Resize(
+                    static_cast<int>(4u * HGL_FRAME_SLOT_TOTAL)))
+                return false;
+            uint32_t *count_init =
+                meshlet_work_item_count_init.GetData();
+            hgl::mem_fill(count_init, uint32_t(0),
+                          static_cast<size_t>(meshlet_work_item_count_init.GetCount()));
+            for (uint32_t slot = 0; slot < HGL_FRAME_SLOT_TOTAL; ++slot)
+            {
+                const int base = static_cast<int>(slot * 4u);
+                count_init[base + 2] = kMeshletWorkItemCapacity;
+            }
+
             meshlet_work_item_count_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.MeshletWorkItemCount",
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
                 VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
-                nullptr,
+                count_init,
                 graph::BufferAllocPolicy::Auto,
                 graph::SharingMode::Exclusive);
             if (!meshlet_work_item_count_buffer_)
@@ -961,7 +975,7 @@ namespace hgl::ecs
         {
             cmd->FillBuffer(meshlet_work_item_count_buffer_->GetBuffer(),
                             VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes),
-                            VkDeviceSize(kMeshletWorkItemCountSlotBytes), 0);
+                            sizeof(uint32_t) * 2u, 0);
             cmd->BufferMemoryBarrier2(meshlet_work_item_count_buffer_->GetBuffer(),
                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,

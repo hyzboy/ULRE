@@ -280,7 +280,7 @@ layout(buffer_reference, scalar, buffer_reference_align=4) buffer BatchCountersR
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
 {
-    uint values[4]; // [count, overflow, reserved, reserved]
+    uint values[4]; // [count, overflow, capacity, reserved]
 };
 
 layout(local_size_x = 64) in;
@@ -619,7 +619,7 @@ void expand_template_entity(const uint blk,
             for (uint m = 0u; m < part.meshlet_count; ++m)
             {
                 const uint item = atomicAdd(counters.values[0], 1u);
-                if (item >= 65536u)
+                if (item >= counters.values[2])
                 {
                     atomicAdd(counters.values[1], 1u);
                     continue;
