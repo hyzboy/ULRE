@@ -83,7 +83,6 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     bool core_only = false;
     bool reverse_creation = false;
     uint64_t placeholder_hash = 0;
-    uint32_t placeholder_texture = 0;
     uint32_t warmup = 0;
     uint32_t lit_templates[2]{};
     uint64_t lit_hash = 0, shadow_hash = 0;
@@ -164,10 +163,6 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             models[2]->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(template_id);
             const auto *row = world->RenderData().RuntimeMaterials()->Get(EntityRow(lit_seeds[0]));
             placeholder_hash = row->material_texture_configuration_hash;
-            const auto *model = registry->GetTypedRow<ssbo::ModelTemplateRow>(
-                GlobalSSBOType::ModelTemplatePool, lit_templates[0]);
-            placeholder_texture = registry->GetTypedRow<ssbo::ModelPartRow>(
-                GlobalSSBOType::ModelPartPool, model->part_offset)->texture_id;
             if (lit_recipes[0].textures[0].asset->IsReady())
                 Fail("streaming fixture must start with an unresolved texture");
             GLogInfo(u8"[GMM] TEXTURE placeholder template=%u row=%u", lit_templates[0], EntityRow(lit_seeds[0]));
@@ -523,7 +518,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             const auto *part = registry->GetTypedRow<ssbo::ModelPartRow>(
                 GlobalSSBOType::ModelPartPool, model->part_offset);
             ok &= lit_row && lit_row->material_texture_configuration_hash != placeholder_hash
-               && part->texture_id == placeholder_texture;
+               && part->texture_id == lit_row->material_texture_configuration.row_index;
         }
         if (phase == 13u)
         {

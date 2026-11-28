@@ -139,7 +139,7 @@ namespace hgl::ecs
                     if (old_hash != row->material_texture_configuration_hash)
                         world->MarkTopologyChanged(TopologyChange::MaterialBinding);
                 }
-                for (int g = 0; g < binding->groups.GetCount(); ++g)
+                for (int g = 0; binding->owns_gpu_rows && g < binding->groups.GetCount(); ++g)
                 {
                     const MaterialRuntimeRow *row =
                         runtime ? runtime->Get(binding->groups[g].runtime_row) : nullptr;
