@@ -18,6 +18,7 @@
 #include <hgl/graph/geo/GeometryCreater.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/render/shadow/CascadedShadowController.h>
+#include <hgl/type/ValueArray.h>
 #include <hgl/color/Color.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/MaterialRecipe.h>
@@ -40,7 +41,6 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <vector>
 #include <cmath>
 
 #include "../Shared/FrameDigest.h"   // 帧摘要自检（A6-d 判据重建共用件）
@@ -83,14 +83,12 @@ namespace
     // ── D3 契约：接收侧旋钮（receive_shadow / bias_multiplier）──────────────
     // 判定方式是**逐像素对比**三帧颜色（相机/场景静止，除旋钮外逐帧一致；
     // ATS_D3_NOKNOB=1 的对照组实测三帧逐像素完全相同 = 噪声底 0）。
-    // 注意本场景地面是饱和红(R≈198,G≈1,B≈31)、影子压在其上呈灰蓝——
-    // 所以用"是否变红"判"是否还在受影"，而不是用亮度（红的 RGB 均值反而
-    // 比灰影低，用亮度会得出反方向结论）。
-    constexpr int kColorDeltaChan = 40;   // 单通道变化阈值（0..255）
-    constexpr int kRedGap = 60;           // 判为"红地面"的 R-G / R-B 下限
+    // 地面使用浅灰白材质，关闭 receive_shadow 后原阴影区应整体变亮。
+    constexpr int kColorDeltaChan = 16;   // 单通道变化阈值（解码后 0..255）
+    constexpr int kBrightnessDelta = 24;  // RGB 通道和的最小亮度增量
 
-    // 接收开关：关掉后原影子区域应大面积变红（实测 ~1.9 万像素外观变化）
-    constexpr uint32_t kD3ReceiveMinRedPixels = 3000;
+    // 接收开关：关掉后原阴影区域应有大面积像素变亮。
+    constexpr uint32_t kD3ReceiveMinBrightenedPixels = 3000;
     // 偏差倍率：用极端倍率证明它真的进入偏差计算（地面不自投影、本场景无 acne，
     // 故只能用"外观是否随倍率改变"作判据；死旋钮会是 0 —— 对照组即 0）
     constexpr uint32_t kD3BiasMinChangedPixels = 3000;
@@ -177,7 +175,7 @@ private:
     // T2-c：组件住世界的类型化对象池（实体只持行号）⇒ 这里持**行内裸指针**（池行地址稳定，
     // 与全仓持 `Entity*` 同纪律；行的生存期 ⊂ 实体生存期）。
     ShadowProxy *ground_shadow = nullptr;             // 地面（接收面）的阴影组件
-    hgl::ValueArray<uint8_t> d3_lum[3];               // A/B/C 三帧亮度图
+    hgl::ValueArray<uint8_t> d3_rgb8[3];              // A/B/C 三帧解码后的 RGB8
     int  d3_frame = 0;                                // 深度判读之后的相对帧号
     bool d3_done = false;
     bool d3_noknob = false;                           // ATS_D3_NOKNOB=1 → 对照组（只读回不改旋钮）
@@ -285,7 +283,8 @@ private:
         const uint32_t h = info.height;
         const float *depth = reinterpret_cast<const float *>(pixels.GetData());
 
-        std::vector<uint8> gray(static_cast<size_t>(w) * h, 0);
+        hgl::ValueArray<uint8> gray;
+        gray.Resize(static_cast<int>(static_cast<size_t>(w) * h));
 
         // reversed-Z：clear=0、几何=近处亮。
         uint32_t min_x = w, max_x = 0, filled = 0;
@@ -324,7 +323,7 @@ private:
         if (!SaveRaw(raw_name.c_str(), depth, static_cast<size_t>(w) * h * sizeof(float)))
             return false;
 
-        if (!SaveGrayTga(tga_name.c_str(), gray.data(), w, h))
+        if (!SaveGrayTga(tga_name.c_str(), gray.GetData(), w, h))
             return false;
 
         GLogInfo("[DepthDump] %s saved: %s (F32 全精度) + %s (8bit 灰度可视化)",
@@ -336,16 +335,9 @@ private:
     // 与 DumpCascadeDepth 同构，换成颜色附件；交换链颜色图的真实布局（PRESENT_SRC_KHR）
     // 由引擎在渲染结束时同步进纹理跟踪布局，示例不再硬编码布局。
     // 调用点唯一：帧内读回窗口（RequestColorDump 装的钩子）——帧外调会被引擎直接拒绝。
-    // 亮度图取 3 个低字节的均值：与 RGBA/BGRA 通道顺序无关（alpha 恒在第 4 字节），
-    // 因此"变亮/变暗"的判定不需要知道具体格式；TGA 按低字节顺序写出，纯作人工看图。
-    //
-    // 注意口径：本管线颜色附件是 A2B10G10R10 打包，低 3 字节**不是真实亮度**——
-    // 每个 32 位字含 3 个 10 位通道 + 2 位 alpha，低字节混的是两个半通道的分位。
-    // 这只是一个单调代理：判定"变亮/变暗"与统计外观变化像素数够用，
-    // 但像素计数不与真实亮度成比例（暗部与高位被丢）。若将来要把 D3 升级成可量化指标，
-    // 须改成按位解包 R=(v>>0)&0x3FF / G=(v>>10)&0x3FF / B=(v>>20)&0x3FF（会改基线数字）。
+    // 解码 A2B10G10R10 打包通道，再量化为 RGB8 供 D3 逐像素比较与 TGA 可视化。
     bool DumpColorTarget(graph::IRenderTarget *rt, const char *filename,
-                         hgl::ValueArray<uint8_t> *out_lum)
+                         hgl::ValueArray<uint8_t> *out_rgb8)
     {
         if (!rt)
             return false;
@@ -362,56 +354,72 @@ private:
         const uint32_t w = info.width;
         const uint32_t h = info.height;
 
-        if (w == 0 || h == 0 || info.pixel_size < 4)
+        if (w == 0 || h == 0 || info.pixel_size != sizeof(uint32_t))
             return false;
 
-        std::vector<uint8> rgb(static_cast<size_t>(w) * h * 3, 0);
+        if (info.format != PF_A2BGR10UN)
+        {
+            const char *format_name = GetVulkanFormatName(info.format);
+            GLogError("[ColorDump] %s unsupported color format for D3 decode: %s",
+                      filename, format_name ? format_name : "unknown");
+            return false;
+        }
 
-        if (out_lum)
-            out_lum->Resize(static_cast<int>(static_cast<size_t>(w) * h * 3));
+        hgl::ValueArray<uint8> rgb;
+        rgb.Resize(static_cast<int>(static_cast<size_t>(w) * h * 3));
+
+        if (out_rgb8)
+            out_rgb8->Resize(static_cast<int>(static_cast<size_t>(w) * h * 3));
 
         uint64_t lum_sum = 0;
+        const uint32_t *packed_pixels =
+            reinterpret_cast<const uint32_t *>(pixels.GetData());
 
         for (uint32_t y = 0; y < h; ++y)
         {
             for (uint32_t x = 0; x < w; ++x)
             {
-                const uint8 *p = pixels.GetData() + (static_cast<size_t>(y) * w + x) * info.pixel_size;
-                const uint8 lum = uint8((uint32(p[0]) + uint32(p[1]) + uint32(p[2])) / 3);
+                const size_t pixel_index = static_cast<size_t>(y) * w + x;
+                const uint32_t packed = packed_pixels[pixel_index];
+                const uint32_t r10 = (packed >> 0) & 0x3FFu;
+                const uint32_t g10 = (packed >> 10) & 0x3FFu;
+                const uint32_t b10 = (packed >> 20) & 0x3FFu;
+                const uint8 r = static_cast<uint8>((r10 * 255u + 511u) / 1023u);
+                const uint8 g = static_cast<uint8>((g10 * 255u + 511u) / 1023u);
+                const uint8 b = static_cast<uint8>((b10 * 255u + 511u) / 1023u);
+                const uint8 lum = uint8((uint32(r) + uint32(g) + uint32(b)) / 3u);
                 lum_sum += lum;
 
-                if (out_lum)
+                if (out_rgb8)
                 {
-                    const size_t m = (static_cast<size_t>(y) * w + x) * 3;
-                    (*out_lum)[m + 0] = p[2];   // R
-                    (*out_lum)[m + 1] = p[1];   // G
-                    (*out_lum)[m + 2] = p[0];   // B
+                    const size_t rgb_index = pixel_index * 3;
+                    (*out_rgb8)[rgb_index + 0] = r;
+                    (*out_rgb8)[rgb_index + 1] = g;
+                    (*out_rgb8)[rgb_index + 2] = b;
                 }
 
-                uint8 *o = rgb.data() + (static_cast<size_t>(y) * w + x) * 3;
-                o[0] = p[0];
-                o[1] = p[1];
-                o[2] = p[2];
+                const size_t rgb_index = pixel_index * 3;
+                rgb[rgb_index + 0] = r;
+                rgb[rgb_index + 1] = g;
+                rgb[rgb_index + 2] = b;
             }
         }
 
-        // 颜色附件的真实格式由引擎回传：本管线是 A2BGR10UN（10bit/通道打包进 32bit）
-        // ⇒ 8bit 图像只是**截断视图**，所以要另存裸包（零转换，保住 10bit）。文件名同时
-        // 标注源格式与截断方式，避免把截断图当成精确数据。
+        // 另存原始 10-bit 打包数据和解码后的 RGB8 可视化副本。
         const VulkanFormat *vf = GetVulkanFormat(info.format);
         const char *fmt_tag = vf ? vf->name : "unknown";
 
         const AnsiString raw_name = MakeDumpName(filename, w, h, fmt_tag, "raw");
-        const AnsiString trunc_tag = AnsiString(fmt_tag) + "_low8x3";
-        const AnsiString tga_name = MakeDumpName(filename, w, h, trunc_tag.c_str(), "tga");
+        const AnsiString decoded_tag = AnsiString(fmt_tag) + "_rgb8";
+        const AnsiString tga_name = MakeDumpName(filename, w, h, decoded_tag.c_str(), "tga");
 
         if (!SaveRaw(raw_name.c_str(), pixels.GetData(), pixels.size()))
             return false;
 
-        if (!SaveRgbTga(tga_name.c_str(), rgb.data(), w, h))
+        if (!SaveRgbTga(tga_name.c_str(), rgb.GetData(), w, h))
             return false;
 
-        GLogInfo("[ColorDump] %s saved: %s (原生 %s 打包) + %s (%ux%u 低 3 字节截断视图) mean_lum=%.1f",
+        GLogInfo("[ColorDump] %s saved: %s (原生 %s 打包) + %s (%ux%u 解码 RGB8) mean_lum=%.1f",
                  filename, raw_name.c_str(), fmt_tag, tga_name.c_str(), w, h,
                  float(double(lum_sum) / double(static_cast<size_t>(w) * h)));
 
@@ -425,7 +433,7 @@ private:
     // 注意帧号口径：钩子在**本帧**提交窗口内执行，请求发生在 Tick（本帧渲染之前）⇒ 读到的是
     // 本帧渲染结果（旧实现读的是上一帧结果——因为它发生在 Tick，那时本帧还没渲染）。
     bool RequestColorDump(graph::IRenderTarget *rt, const char *filename,
-                          hgl::ValueArray<uint8_t> *out_lum)
+                          hgl::ValueArray<uint8_t> *out_rgb8)
     {
         auto *sc_rt = dynamic_cast<graph::SwapchainRenderTarget *>(rt);
         if (!sc_rt)
@@ -434,31 +442,27 @@ private:
             return false;
         }
 
-        sc_rt->SetInFrameReadbackHook([this, sc_rt, filename, out_lum]
+        sc_rt->SetInFrameReadbackHook([this, sc_rt, filename, out_rgb8]
         {
-            if (!DumpColorTarget(sc_rt, filename, out_lum))
+            if (!DumpColorTarget(sc_rt, filename, out_rgb8))
                 GLogError(u8"[ColorDump] %s 帧内回读失败（见上一行引擎日志）", filename);
         });
 
         return true;
     }
 
-    // 逐像素对比两帧的**三通道外观**：
-    //   changed     = 任一通道变化 >= kColorDeltaChan 的像素数（位置证据）
-    //   grey_to_red = "受影(非红) → 未受影(红)"的像素数（方向证据）
-    //   red_to_grey = 反向
-    // 本场景地面是饱和红、影子压在其上呈灰蓝 → "变红"即"该像素不再受影"。
+    // 逐像素对比解码后的 RGB8 外观：统计显著变化，以及关闭阴影接收后的变亮/变暗方向。
     // 相机与场景静止，除被改动的旋钮外逐帧一致（对照组实测逐像素相同），
     // 故差值只可能来自该旋钮。
     static void CompareAppearance(const hgl::ValueArray<uint8_t> &a,
                                   const hgl::ValueArray<uint8_t> &b,
                                   uint32_t &out_changed,
-                                  uint32_t &out_grey_to_red,
-                                  uint32_t &out_red_to_grey)
+                                  uint32_t &out_brightened,
+                                  uint32_t &out_darkened)
     {
         out_changed = 0;
-        out_grey_to_red = 0;
-        out_red_to_grey = 0;
+        out_brightened = 0;
+        out_darkened = 0;
 
         if (a.size() != b.size() || a.size() % 3 != 0)
             return;
@@ -473,13 +477,12 @@ private:
                 std::abs(bb - ab) >= kColorDeltaChan)
                 ++out_changed;
 
-            const bool a_red = (ar - ag) >= kRedGap && (ar - ab) >= kRedGap;
-            const bool b_red = (br - bg) >= kRedGap && (br - bb) >= kRedGap;
-
-            if (!a_red && b_red)
-                ++out_grey_to_red;
-            else if (a_red && !b_red)
-                ++out_red_to_grey;
+            const int a_brightness = ar + ag + ab;
+            const int b_brightness = br + bg + bb;
+            if (b_brightness - a_brightness >= kBrightnessDelta)
+                ++out_brightened;
+            else if (a_brightness - b_brightness >= kBrightnessDelta)
+                ++out_darkened;
         }
     }
 
@@ -786,7 +789,7 @@ public:
 
             if (d3_frame == 1)
             {
-                RequestColorDump(main_rt, "ats_d3_A_receive_on", &d3_lum[0]);
+                RequestColorDump(main_rt, "ats_d3_A_receive_on", &d3_rgb8[0]);
             }
             else if (d3_frame == 2)
             {
@@ -804,7 +807,7 @@ public:
             }
             else if (d3_frame == 3)
             {
-                RequestColorDump(main_rt, "ats_d3_B_receive_off", &d3_lum[1]);
+                RequestColorDump(main_rt, "ats_d3_B_receive_off", &d3_rgb8[1]);
             }
             else if (d3_frame == 5)
             {
@@ -824,7 +827,7 @@ public:
             }
             else if (d3_frame == 7)
             {
-                RequestColorDump(main_rt, "ats_d3_C_bias_x1000", &d3_lum[2]);
+                RequestColorDump(main_rt, "ats_d3_C_bias_x1000", &d3_rgb8[2]);
             }
             else if (d3_frame == 8)
             {
@@ -832,24 +835,24 @@ public:
 
                 // 帧内读回是否**真的发生**：钩子只在提交成功的帧执行，任何一侧缺失都必须显式判负
                 // ——三个空缓冲逐像素对比会算出 0 差异，把"读回没发生"伪装成 PASS。
-                const bool d3_dumped = !d3_lum[0].empty()
-                                    && !d3_lum[1].empty()
-                                    && !d3_lum[2].empty();
+                const bool d3_dumped = !d3_rgb8[0].empty()
+                                    && !d3_rgb8[1].empty()
+                                    && !d3_rgb8[2].empty();
 
                 if (!d3_dumped)
                     GLogError(u8"[D3-CONTRACT] 帧内读回不完整（A/B/C 有效大小 %zu/%zu/%zu）"
                               u8"——交换链颜色读回未发生，本相位结论无效",
-                              d3_lum[0].size(), d3_lum[1].size(), d3_lum[2].size());
+                              d3_rgb8[0].size(), d3_rgb8[1].size(), d3_rgb8[2].size());
 
                 // 对照组（ATS_D3_NOKNOB=1）：三帧都读回、但一个旋钮都不拨。
                 // 它自己也是断言：外观变化必须为 0——否则"读回+对比"这条链有噪声，
                 // 后面任何旋钮差异都不能单独归因给旋钮。此处退出码 0 = 工具可信。
                 if (d3_noknob)
                 {
-                    uint32_t c_ab = 0, g_ab = 0, r_ab = 0;
-                    uint32_t c_ac = 0, g_ac = 0, r_ac = 0;
-                    CompareAppearance(d3_lum[0], d3_lum[1], c_ab, g_ab, r_ab);
-                    CompareAppearance(d3_lum[0], d3_lum[2], c_ac, g_ac, r_ac);
+                    uint32_t c_ab = 0, bright_ab = 0, dark_ab = 0;
+                    uint32_t c_ac = 0, bright_ac = 0, dark_ac = 0;
+                    CompareAppearance(d3_rgb8[0], d3_rgb8[1], c_ab, bright_ab, dark_ab);
+                    CompareAppearance(d3_rgb8[0], d3_rgb8[2], c_ac, bright_ac, dark_ac);
                     const bool clean = d3_dumped && (c_ab + c_ac) == 0;
                     GLogInfo(u8"[D3-CONTRACT] 对照组(ATS_D3_NOKNOB=1) 噪声底 %s: "
                              u8"逐像素外观变化 %u px（A→B %u / A→C %u，期望 0）",
@@ -860,13 +863,13 @@ public:
                     std::exit(ok ? 0 : 1);
                 }
 
-                uint32_t changed = 0, g2r = 0, r2g = 0;
-                CompareAppearance(d3_lum[0], d3_lum[1], changed, g2r, r2g);
-                d3_receive_ok = (g2r >= kD3ReceiveMinRedPixels)
-                             && (r2g <= g2r / 4);
+                uint32_t changed = 0, brightened = 0, darkened = 0;
+                CompareAppearance(d3_rgb8[0], d3_rgb8[1], changed, brightened, darkened);
+                d3_receive_ok = (brightened >= kD3ReceiveMinBrightenedPixels)
+                             && (darkened <= brightened / 4);
 
-                uint32_t bias_changed = 0, bias_g2r = 0, bias_r2g = 0;
-                CompareAppearance(d3_lum[0], d3_lum[2], bias_changed, bias_g2r, bias_r2g);
+                uint32_t bias_changed = 0, bias_brightened = 0, bias_darkened = 0;
+                CompareAppearance(d3_rgb8[0], d3_rgb8[2], bias_changed, bias_brightened, bias_darkened);
                 d3_bias_ok = (bias_changed >= kD3BiasMinChangedPixels);
 
                 // 三次读回两两完全一致 ⇒ 更可能是读回本身失败（布局/同步），
@@ -876,13 +879,13 @@ public:
                               u8"（帧内窗口 + PRESENT_SRC→TRANSFER_SRC）是否真的取到了画面，再看旋钮；"
                               u8"若本来就是对照组(ATS_D3_NOKNOB=1)，0 变化正是预期");
 
-                GLogInfo(u8"[D3-CONTRACT] receive_shadow %s: 关掉后 受影→未受影(变红) %u px / "
-                         u8"未受影→受影 %u px（同帧外观变化共 %u px；期望变红 >= %u 且反向 <= 变红/4）",
-                         d3_receive_ok ? "PASS" : "FAIL", g2r, r2g, changed,
-                         kD3ReceiveMinRedPixels);
+                GLogInfo(u8"[D3-CONTRACT] receive_shadow %s: 关掉后变亮 %u px / 变暗 %u px"
+                         u8"（同帧外观变化共 %u px；期望变亮 >= %u 且反向 <= 变亮/4）",
+                         d3_receive_ok ? "PASS" : "FAIL", brightened, darkened, changed,
+                         kD3ReceiveMinBrightenedPixels);
                 GLogInfo(u8"[D3-CONTRACT] bias_multiplier %s: 倍率×1000 后外观变化 %u px"
-                         u8"（变红 %u / 变灰 %u；期望 >= %u，方向随 bias 符号而定）",
-                         d3_bias_ok ? "PASS" : "FAIL", bias_changed, bias_g2r, bias_r2g,
+                         u8"（变亮 %u / 变暗 %u；期望 >= %u，方向随 bias 符号而定）",
+                         d3_bias_ok ? "PASS" : "FAIL", bias_changed, bias_brightened, bias_darkened,
                          kD3BiasMinChangedPixels);
 
                 // 行池写入契约：任何 CommitRow 被拒都说明「写入没到 GPU」。
