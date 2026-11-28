@@ -532,7 +532,8 @@ namespace gate
             const ResolvedMaterial &definition,
             const GeometryVertexFormat &geometry,
             const PassProfileID profile_id,
-            const ScenePassProfile &scene_profile)
+            const ScenePassProfile &scene_profile,
+            const char *task_source = nullptr)
         {
             MaterialBuildRequest request{};
             request.recipe.domain = definition.domain;
@@ -561,6 +562,7 @@ namespace gate
             fixed_stage.fragment_source = fixed.source.c_str();
             fixed_stage.fragment_interface_hash = fixed.interface_hash;
             fixed_stage.fragment_options_digest = fixed.options_digest;
+            fixed_stage.task_source = task_source;
             std::unique_ptr<ShaderBuildContext> context(
                 AssembleMaterialProgram(
                     profile, request, definition, nullptr, fixed_stage));
@@ -576,6 +578,14 @@ namespace gate
             nullptr, lit, lit_geometry_a,
             PassProfileID::ForwardLitShadowedAO,
             MakeIdentityForwardLitProfile());
+        const auto lit_task = build(
+            nullptr, lit, lit_geometry_a,
+            PassProfileID::ForwardLitShadowedAO,
+            MakeIdentityForwardLitProfile(), "task source A");
+        const auto lit_task_changed = build(
+            nullptr, lit, lit_geometry_a,
+            PassProfileID::ForwardLitShadowedAO,
+            MakeIdentityForwardLitProfile(), "task source B");
         const auto lit_b = build(
             nullptr, lit, lit_geometry_b,
             PassProfileID::ForwardLitShadowedAO,
@@ -593,7 +603,7 @@ namespace gate
             PassProfileID::ForwardLitShadowedAO,
             MakeIdentityForwardLitProfile());
 
-        if (!lit_a || !lit_b || !color || !lit_targeted
+        if (!lit_a || !lit_task || !lit_task_changed || !lit_b || !color || !lit_targeted
          || !lit_a->HasProgramLink()
          || !lit_b->HasProgramLink()
          || !color->HasProgramLink()
@@ -615,6 +625,14 @@ namespace gate
             const ShaderLinkSpec &c = color->GetProgramLink();
             const ShaderLinkSpec &targeted =
                 lit_targeted->GetProgramLink();
+            if (!lit_task->has_task()
+             || !lit_task->GetProgramLink().has_task_stage
+             || lit_a->GetProgramLink().has_task_stage
+             || lit_task->GetProgramLink().BuildKey() == a.BuildKey()
+             || lit_task->GetProgramLink().BuildKey() == lit_task_changed->GetProgramLink().BuildKey()
+             || lit_task->GetProgramArtifactMetadata().generated_source_digest
+                == lit_task_changed->GetProgramArtifactMetadata().generated_source_digest)
+                result.diagnostics.emplace_back("Task assembly identity must include its source");
             if (lit_a->GetProgramArtifactMetadata().
                     program_key_digest
                     != a.BuildKey().GetDigest())
