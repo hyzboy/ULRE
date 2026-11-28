@@ -28,6 +28,7 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
+#include<hgl/ecs/systems/render/RenderSystem.h>
 
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKCommandBuffer.h>
@@ -78,13 +79,13 @@ namespace
     }
 
     // ECS 渲染阶段系统：在 RenderFrameSync 阶段为每个活动 MaterialBatch 挂载 GPU count_buffer
-    class GPUIndirectCountHookSystem : public System
+    class GPUIndirectCountHookSystem : public RenderSystem
     {
         DeviceBuffer *count_buffer = nullptr;
 
     public:
         explicit GPUIndirectCountHookSystem(DeviceBuffer *cb)
-            : System("GPUIndirectCountHookSystem")
+            : RenderSystem("GPUIndirectCountHookSystem")
             , count_buffer(cb)
         {
             SetExecutionPhase(ExecutionPhase::RenderFrameSync);
