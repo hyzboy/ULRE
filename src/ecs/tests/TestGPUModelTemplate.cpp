@@ -827,7 +827,7 @@ namespace
             { meshlet_pools, "四个 Meshlet 全局池必须按 ABI 行宽和容量登记" },
             { meshlet_addresses, "四个 Meshlet 池 BDA 必须回填全局地址表" },
             { meshlet_uploads, "Geometry 注册时必须申请并写入四类 Meshlet 池区间" },
-            { loader_meshlet_support, "GeometryLoader 必须读取预烘焙 Meshlet 并支持缺失时构建" },
+            { loader_meshlet_support, "GeometryLoader 必须读取预烘焙 Meshlet，缺失时保留传统几何" },
             { model_template_meshlet_link, "ModelPartRow 必须直接链接 Geometry 的 Meshlet 连续区间" },
             { bucket_formula, "展开侧桶号必须 = 组基址 + part.bucket_slot" },
             { group_table,    "展开侧必须经二级组表按 part.shading_group 取组基址" },
