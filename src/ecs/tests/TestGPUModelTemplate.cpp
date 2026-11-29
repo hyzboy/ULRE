@@ -35,6 +35,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/type/ValueArray.h>
+#include "../systems/render/collect/RenderCollectInternal.h"
 
 namespace
 {
@@ -53,6 +54,22 @@ namespace
     }
 
     // ── A 层：行布局 ────────────────────────────────────────────────────────
+
+    bool TestTemplateGroupFormatFallback()
+    {
+        graph::GeometryVertexFormat format;
+        const graph::GeometryVertexFormat *resolved = &format;
+        ValueArray<uint32_t> slots;
+        slots.Add(123u);
+
+        if (!ecs::detail::render_collect::ResolveTemplateGroupBuildInputs(nullptr, slots, resolved)
+            || resolved != &format)
+            return false;
+
+        resolved = nullptr;
+        return !ecs::detail::render_collect::ResolveTemplateGroupBuildInputs(nullptr, slots, resolved)
+            && resolved == nullptr;
+    }
 
     bool TestTaskStageContext()
     {
@@ -925,6 +942,7 @@ int main()
 
     Check(TestRowLayout(), "行布局（宽/对齐/字段偏移）");
     Check(TestTaskStageContext(), "Task stage context");
+    Check(TestTemplateGroupFormatFallback(), "模板组已有顶点格式不受注册表查找失败影响");
     Check(TestMeshletGeometryDataBuild(), "meshoptimizer Meshlet 构建与打包");
     Check(TestMeshletInvalidIndices(), "Meshlet rejects out-of-range indices and clears output");
     Check(TestMeshletCaptureOffsets(), "Meshlet capture respects VDM suballocation offsets");

@@ -257,19 +257,13 @@ namespace hgl::ecs
                 grp.slot_count = slot_cnt;
                 grp.slot_meshlet_counts = slot_meshlet_counts;
 
-                graph::PrimitiveType resolved_primitive_type = grp.primitive_type;
+                GetPrimitiveProgramBuildInputs(
+                    entity, grp.primitive_type, grp.vertex_format);
                 const graph::GeometryVertexFormat *resolved_vertex_format = nullptr;
                 if (ResolveTemplateGroupBuildInputs(
-                        world, grp.slot_geometry,
-                        resolved_primitive_type, resolved_vertex_format))
+                        world, grp.slot_geometry, resolved_vertex_format))
                 {
-                    grp.primitive_type = resolved_primitive_type;
                     grp.vertex_format = resolved_vertex_format;
-                }
-                else
-                {
-                    GetPrimitiveProgramBuildInputs(
-                        entity, grp.primitive_type, grp.vertex_format);
                 }
                 binding.groups.Add(grp);
             }

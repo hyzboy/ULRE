@@ -96,11 +96,10 @@ namespace hgl::ecs
             bool ResolveTemplateGroupBuildInputs(
                 ECSContext *world,
                 const ValueArray<uint32_t> &slot_geometry,
-                graph::PrimitiveType &out_primitive_type,
                 const graph::GeometryVertexFormat *&out_geometry_vertex_format)
             {
-                out_primitive_type = graph::PrimitiveType::Triangles;
-                out_geometry_vertex_format = nullptr;
+                if (out_geometry_vertex_format)
+                    return true;
 
                 if (!world)
                     return false;

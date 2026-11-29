@@ -79,12 +79,10 @@ namespace hgl::ecs
                 graph::PrimitiveType &out_primitive_type,
                 const graph::GeometryVertexFormat *&out_geometry_vertex_format);
 
-            /// 模板 Shading Group 的几何格式必须按部件 slot_geometry 中的
-            /// geometry_id 解析；根实体可能没有 GeometryData。
+            /// 优先保留组已有格式，否则按部件 geometry_id 查找；失败不修改输出。
             bool ResolveTemplateGroupBuildInputs(
                 ECSContext *world,
                 const ValueArray<uint32_t> &slot_geometry,
-                graph::PrimitiveType &out_primitive_type,
                 const graph::GeometryVertexFormat *&out_geometry_vertex_format);
         }//namespace render_collect
     }//namespace detail
