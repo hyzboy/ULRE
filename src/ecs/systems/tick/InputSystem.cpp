@@ -96,6 +96,7 @@ namespace hgl::ecs
             {
                 case io::KeyboardEventID::Pressed:
                     key_states[ked->key] = true;
+                    key_pressed_this_frame[ked->key] = true;
                     break;
 
                 case io::KeyboardEventID::Released:
@@ -147,6 +148,12 @@ namespace hgl::ecs
         return false;
     }
 
+    bool InputSystem::WasKeyPressedThisFrame(io::KeyboardButton key) const
+    {
+        auto value = key_pressed_this_frame.GetValuePointer((uint32_t)key);
+        return value && *value;
+    }
+
     bool InputSystem::IsActionActive(io::ActionID action) const
     {
         auto value = action_active.GetValuePointer(action);
@@ -173,6 +180,7 @@ namespace hgl::ecs
     {
         // 重置帧间状态 / Reset per-frame state
         wheel_delta = 0;
+        key_pressed_this_frame.Clear();
         ResetActionFrameState();
     }
 

@@ -31,9 +31,15 @@ namespace hgl::ecs
 
         const bool alt_down =
             input_system->IsKeyDown(io::KeyboardButton::LeftAlt)
-            || input_system->IsKeyDown(io::KeyboardButton::RightAlt);
-        const bool alt1_chord = alt_down && input_system->IsKeyDown(io::KeyboardButton::_1);
-        const bool alt2_chord = alt_down && input_system->IsKeyDown(io::KeyboardButton::_2);
+            || input_system->IsKeyDown(io::KeyboardButton::RightAlt)
+            || input_system->WasKeyPressedThisFrame(io::KeyboardButton::LeftAlt)
+            || input_system->WasKeyPressedThisFrame(io::KeyboardButton::RightAlt);
+        const bool alt1_chord = alt_down
+            && (input_system->IsKeyDown(io::KeyboardButton::_1)
+                || input_system->WasKeyPressedThisFrame(io::KeyboardButton::_1));
+        const bool alt2_chord = alt_down
+            && (input_system->IsKeyDown(io::KeyboardButton::_2)
+                || input_system->WasKeyPressedThisFrame(io::KeyboardButton::_2));
         const bool alt1_pressed = alt1_chord && !alt1_chord_prev;
         const bool alt2_pressed = alt2_chord && !alt2_chord_prev;
 

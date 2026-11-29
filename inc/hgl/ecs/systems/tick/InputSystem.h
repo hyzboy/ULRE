@@ -20,6 +20,7 @@ namespace hgl::ecs
         int wheel_delta;                ///< 滚轮增量（每帧重置）
 
         hgl::UnorderedMap<uint32_t, bool> key_states;  ///< 键盘状态映射
+        hgl::UnorderedMap<uint32_t, bool> key_pressed_this_frame;
 
         io::InputMapper input_mapper;
         double current_time;
@@ -65,12 +66,17 @@ namespace hgl::ecs
         /// 查询键盘按键状态 / Query key state
         /// @param key 键盘按键枚举值
         bool IsKeyDown(io::KeyboardButton key) const;
+        bool WasKeyPressedThisFrame(io::KeyboardButton key) const;
 
         // 禁用隐式类型转换 / Disable implicit type conversions
         bool IsKeyDown(int) const = delete;
         bool IsKeyDown(unsigned int) const = delete;
         bool IsKeyDown(char) const = delete;
         bool IsKeyDown(unsigned char) const = delete;
+        bool WasKeyPressedThisFrame(int) const = delete;
+        bool WasKeyPressedThisFrame(unsigned int) const = delete;
+        bool WasKeyPressedThisFrame(char) const = delete;
+        bool WasKeyPressedThisFrame(unsigned char) const = delete;
 
         /// 查询动作是否处于激活状态 / Check if action is active
         bool IsActionActive(io::ActionID action) const;

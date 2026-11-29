@@ -109,6 +109,8 @@ int main()
 
         send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Pressed);
         send_key(hgl::io::KeyboardButton::_1,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::_1,hgl::io::KeyboardEventID::Released);
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
         input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::Off)
             return 18;
@@ -118,9 +120,10 @@ int main()
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::WorldPosition)
             return 19;
 
-        send_key(hgl::io::KeyboardButton::_1,hgl::io::KeyboardEventID::Released);
-        input_world.Tick(0.0f);
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Pressed);
         send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
         input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
             return 20;
@@ -129,16 +132,13 @@ int main()
         input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::WorldNormal)
             return 21;
-        send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
-        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
-        input_world.Tick(0.0f);
         send_key(hgl::io::KeyboardButton::RightAlt,hgl::io::KeyboardEventID::Pressed);
         send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
+        send_key(hgl::io::KeyboardButton::RightAlt,hgl::io::KeyboardEventID::Released);
         input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
             return 22;
-        send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
-        send_key(hgl::io::KeyboardButton::RightAlt,hgl::io::KeyboardEventID::Released);
     }
 
     ECSContext world("DebugViewOwner");
