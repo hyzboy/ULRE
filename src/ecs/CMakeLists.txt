@@ -738,6 +738,9 @@ add_ecs_test(TestGPUModelComponents tests/TestGPUModelComponents.cpp)
 # 落地T5.1判据：模板/部件行布局、常量口径、GLSL 镜像逐字段对拍（不碰设备）
 add_ecs_test(TestGPUModelTemplate tests/TestGPUModelTemplate.cpp)
 
+# 双层 Hi-Z 诊断契约：阶段/捕获点枚举、稳定候选身份、模式与状态的纯数据口径。
+add_ecs_test(TestCullDiagnosticContract tests/TestCullDiagnosticContract.cpp)
+
 # 落地T5.2判据：逐部件展开的 CPU 参考实现 vs 着色器口径（矩阵顺序/LOD 选级/阴影代理，不碰设备）
 add_ecs_test(TestGPUModelExpansionParity tests/TestGPUModelExpansionParity.cpp)
 
@@ -760,6 +763,14 @@ add_ecs_test(TestPhysicsScenarios tests/TestPhysicsScenarios.cpp
     LIBS Jolt::Jolt)
 
 if(BUILD_TESTING)
+    add_test(
+        NAME TestCullDiagnosticContract
+        COMMAND TestCullDiagnosticContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCullDiagnosticContract
+        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+
     add_test(NAME TestFrameDebugger COMMAND TestFrameDebugger
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestFrameDebugger PROPERTIES LABELS "debug;capture")

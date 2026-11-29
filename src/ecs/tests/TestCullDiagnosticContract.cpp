@@ -1,0 +1,132 @@
+#include <hgl/ecs/support/cull/CullDiagnosticContract.h>
+#include <hgl/log/Log.h>
+
+using namespace hgl;
+using namespace hgl::ecs;
+
+int main()
+{
+    uint32_t failed = 0;
+
+    const CullDiagnosticIdentity valid_identity{
+        17u, 3u, 2u, 14u, 81u, 5u, 6u, 22u
+    };
+    if (!valid_identity.IsValid())
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic valid identity rejected");
+    }
+
+    CullDiagnosticIdentity invalid_identity = valid_identity;
+    invalid_identity.entity_generation = 0u;
+    if (invalid_identity.IsValid())
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic must reject an identity with zero generation");
+    }
+    invalid_identity = valid_identity;
+    invalid_identity.geometry_id = 0u;
+    if (invalid_identity.IsValid())
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic must reject an identity with zero geometry");
+    }
+
+    CullDiagnosticIdentity same_identity = valid_identity;
+    CullDiagnosticIdentity other_identity = valid_identity;
+    other_identity.meshlet_row = 82u;
+    if (!(valid_identity == same_identity)
+        || valid_identity != same_identity
+        || !(valid_identity != other_identity))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic identity equality contract failed");
+    }
+
+    CullDiagnosticRequest request;
+    request.execution = CullDiagnosticExecution::Isolated;
+    request.mode = CullDiagnosticMode::TwoPhase;
+    request.temporal_phase = CullDiagnosticTemporalPhase::Late;
+    request.EnableStage(CullDiagnosticFilterStage::S5PartHiZ);
+    request.EnableStage(CullDiagnosticFilterStage::S8MeshletHiZ);
+    request.EnableCapturePoint(CullDiagnosticCapturePoint::T1EarlyDepth);
+    request.EnableCapturePoint(CullDiagnosticCapturePoint::T7HistoryPublish);
+
+    if (!request.IsStageEnabled(CullDiagnosticFilterStage::S5PartHiZ)
+        || !request.IsStageEnabled(CullDiagnosticFilterStage::S8MeshletHiZ)
+        || request.IsStageEnabled(CullDiagnosticFilterStage::S4PartFrustum))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic filter-stage mask failed");
+    }
+    if (!request.IsCapturePointEnabled(CullDiagnosticCapturePoint::T1EarlyDepth)
+        || !request.IsCapturePointEnabled(CullDiagnosticCapturePoint::T7HistoryPublish)
+        || request.IsCapturePointEnabled(CullDiagnosticCapturePoint::T2EarlyHZB))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic capture-point mask failed");
+    }
+
+    const uint32_t all_stages = CullDiagnosticAllFilterStagesMask();
+    for (uint32_t stage = 0u;
+         stage <= static_cast<uint32_t>(CullDiagnosticFilterStage::S9Accumulated);
+         ++stage)
+    {
+        if ((all_stages & (1u << stage)) == 0u)
+        {
+            ++failed;
+            GLogError(u8"Cull diagnostic all-stages mask missing stage=%u", stage);
+        }
+    }
+
+    const uint32_t all_capture_points =
+        CullDiagnosticAllCapturePointsMask();
+    for (uint32_t point = 0u;
+         point <= static_cast<uint32_t>(CullDiagnosticCapturePoint::T7HistoryPublish);
+         ++point)
+    {
+        if ((all_capture_points & (1u << point)) == 0u)
+        {
+            ++failed;
+            GLogError(u8"Cull diagnostic all-capture mask missing point=%u", point);
+        }
+    }
+
+    const CullDiagnosticDecision decision{
+        valid_identity,
+        CullDiagnosticTemporalPhase::Late,
+        CullDiagnosticFilterStage::S8MeshletHiZ,
+        CullDiagnosticOutcome::Rejected,
+        static_cast<uint32_t>(CullDiagnosticFilterStage::S8MeshletHiZ),
+        3u,
+        10u,
+        20u,
+        40u,
+        50u,
+        0.75f,
+        0.82f
+    };
+    if (decision.temporal_phase != CullDiagnosticTemporalPhase::Late
+        || decision.filter_stage != CullDiagnosticFilterStage::S8MeshletHiZ
+        || decision.outcome != CullDiagnosticOutcome::Rejected
+        || decision.identity != valid_identity)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic decision record contract failed");
+    }
+
+    CullDiagnosticSnapshot snapshot;
+    if (snapshot.status != CullDiagnosticStatus::Queued
+        || snapshot.error != CullDiagnosticError::None
+        || snapshot.run_id != 0u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic snapshot default contract failed");
+    }
+
+    if (failed != 0u)
+        return 1;
+
+    GLogInfo(u8"TestCullDiagnosticContract: all contracts passed");
+    return 0;
+}

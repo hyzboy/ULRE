@@ -1,0 +1,227 @@
+#pragma once
+
+#include <cstdint>
+
+namespace hgl::ecs
+{
+    enum class CullDiagnosticExecution : uint8_t
+    {
+        Baseline,
+        Cumulative,
+        Isolated
+    };
+
+    enum class CullDiagnosticMode : uint8_t
+    {
+        Reference,
+        TwoPhase
+    };
+
+    enum class CullDiagnosticTemporalPhase : uint8_t
+    {
+        Reference,
+        Early,
+        Late,
+        Final
+    };
+
+    enum class CullDiagnosticFilterStage : uint8_t
+    {
+        S0Reference,
+        S1HZBMip0,
+        S2HZBReduce,
+        S3EntityFrustum,
+        S4PartFrustum,
+        S5PartHiZ,
+        S6MeshletFrustum,
+        S7MeshletCone,
+        S8MeshletHiZ,
+        S9Accumulated
+    };
+
+    enum class CullDiagnosticCapturePoint : uint8_t
+    {
+        T0HistoryPartition,
+        T1EarlyDepth,
+        T2EarlyHZB,
+        T3PartResidual,
+        T4MeshletResidual,
+        T5LateDepth,
+        T6FinalUnion,
+        T7HistoryPublish
+    };
+
+    enum class CullDiagnosticStatus : uint8_t
+    {
+        Queued,
+        Waiting,
+        Running,
+        Ready,
+        Failed,
+        Cancelled
+    };
+
+    enum class CullDiagnosticOutcome : uint8_t
+    {
+        NotEvaluated,
+        Passed,
+        Rejected,
+        Bypassed,
+        Invalid
+    };
+
+    enum class CullDiagnosticError : uint8_t
+    {
+        None,
+        InvalidStage,
+        InvalidSnapshot,
+        UnsupportedFormat,
+        Overflow,
+        HistoryInvalid,
+        GPUIncomplete,
+        Cancelled
+    };
+
+    struct CullDiagnosticIdentity
+    {
+        uint32_t entity_index = 0;
+        uint32_t entity_generation = 0;
+        uint32_t template_id = 0;
+        uint32_t part_row = 0;
+        uint32_t meshlet_row = 0;
+        uint32_t instance_row = 0;
+        uint32_t bucket_slot = 0;
+        uint32_t geometry_id = 0;
+
+        bool IsValid() const
+        {
+            return entity_generation != 0u
+                && geometry_id != 0u;
+        }
+
+        bool operator==(const CullDiagnosticIdentity &rhs) const
+        {
+            return entity_index == rhs.entity_index
+                && entity_generation == rhs.entity_generation
+                && template_id == rhs.template_id
+                && part_row == rhs.part_row
+                && meshlet_row == rhs.meshlet_row
+                && instance_row == rhs.instance_row
+                && bucket_slot == rhs.bucket_slot
+                && geometry_id == rhs.geometry_id;
+        }
+
+        bool operator!=(const CullDiagnosticIdentity &rhs) const
+        {
+            return !(*this == rhs);
+        }
+    };
+
+    struct CullDiagnosticDecision
+    {
+        CullDiagnosticIdentity identity;
+        CullDiagnosticTemporalPhase temporal_phase =
+            CullDiagnosticTemporalPhase::Reference;
+        CullDiagnosticFilterStage filter_stage =
+            CullDiagnosticFilterStage::S0Reference;
+        CullDiagnosticOutcome outcome =
+            CullDiagnosticOutcome::NotEvaluated;
+        uint32_t first_reject_stage = 0;
+        uint32_t hzb_mip = 0;
+        uint32_t screen_texel_min_x = 0;
+        uint32_t screen_texel_min_y = 0;
+        uint32_t screen_texel_max_x = 0;
+        uint32_t screen_texel_max_y = 0;
+        float nearest_depth = 1.0f;
+        float hzb_max_depth = 0.0f;
+    };
+
+    struct CullDiagnosticRequest
+    {
+        CullDiagnosticExecution execution =
+            CullDiagnosticExecution::Cumulative;
+        CullDiagnosticMode mode =
+            CullDiagnosticMode::Reference;
+        CullDiagnosticTemporalPhase temporal_phase =
+            CullDiagnosticTemporalPhase::Reference;
+        uint32_t stage_mask = 0u;
+        uint32_t capture_point_mask = 0u;
+        uint32_t snapshot_world_id = 0;
+        uint32_t snapshot_frame_serial = 0;
+        uint32_t history_frame_serial = 0;
+        uint32_t frame_limit = 0;
+        uint32_t max_records = 0;
+
+        void EnableStage(CullDiagnosticFilterStage stage)
+        {
+            stage_mask |= 1u << static_cast<uint32_t>(stage);
+        }
+
+        void EnableCapturePoint(CullDiagnosticCapturePoint point)
+        {
+            capture_point_mask |= 1u << static_cast<uint32_t>(point);
+        }
+
+        bool IsStageEnabled(CullDiagnosticFilterStage stage) const
+        {
+            return (stage_mask & (1u << static_cast<uint32_t>(stage))) != 0u;
+        }
+
+        bool IsCapturePointEnabled(CullDiagnosticCapturePoint point) const
+        {
+            return (capture_point_mask & (1u << static_cast<uint32_t>(point))) != 0u;
+        }
+    };
+
+    struct CullDiagnosticSnapshot
+    {
+        CullDiagnosticStatus status =
+            CullDiagnosticStatus::Queued;
+        CullDiagnosticError error =
+            CullDiagnosticError::None;
+        uint64_t run_id = 0;
+        uint32_t source_world_id = 0;
+        uint32_t source_frame_serial = 0;
+        uint32_t history_frame_serial = 0;
+        uint32_t candidate_count = 0;
+        uint32_t early_count = 0;
+        uint32_t residual_count = 0;
+        uint32_t late_count = 0;
+        uint32_t rejected_count = 0;
+        uint32_t final_count = 0;
+    };
+
+    inline constexpr uint32_t CullDiagnosticStageMask(CullDiagnosticFilterStage stage)
+    {
+        return 1u << static_cast<uint32_t>(stage);
+    }
+
+    inline constexpr uint32_t CullDiagnosticCaptureMask(CullDiagnosticCapturePoint point)
+    {
+        return 1u << static_cast<uint32_t>(point);
+    }
+
+    inline constexpr uint32_t CullDiagnosticAllFilterStagesMask()
+    {
+        uint32_t result = 0u;
+        for (uint32_t stage = 0u;
+             stage <= static_cast<uint32_t>(CullDiagnosticFilterStage::S9Accumulated);
+             ++stage)
+        {
+            result |= 1u << stage;
+        }
+        return result;
+    }
+
+    inline constexpr uint32_t CullDiagnosticAllCapturePointsMask()
+    {
+        uint32_t result = 0u;
+        for (uint32_t point = 0u;
+             point <= static_cast<uint32_t>(CullDiagnosticCapturePoint::T7HistoryPublish);
+             ++point)
+        {
+            result |= 1u << point;
+        }
+        return result;
+    }
+}
