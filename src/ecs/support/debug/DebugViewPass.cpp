@@ -2,7 +2,9 @@
 #include<hgl/ecs/core/render/MaterialBatch.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
+#include<hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/geo/VKGeometry.h>
@@ -178,10 +180,35 @@ namespace hgl::ecs
             {
                 const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(item);
                 const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
-                const GeometryData *geometry=primitive?world->GetGeometryData(primitive->GetEntityID()):nullptr;
-                const PrimitiveAsset *asset=geometry?geometry->GetPrimitiveAsset():nullptr;
-                const auto *asset_geometry=asset?asset->GetGeometry():nullptr;
-                if(!row || !asset_geometry) return false;
+                const GeometryVertexFormat *item_format=nullptr;
+                const VAB *color_vab=nullptr;
+                PrimitiveType item_type=PrimitiveType::Triangles;
+                const auto *template_item=dynamic_cast<const ModelTemplateRenderItem *>(item);
+                if(template_item)
+                {
+                    const ModelTemplateMaterialTable *table=world->RenderData().TemplateMaterials();
+                    const TemplateRenderBinding *binding=table
+                        ?table->FindBinding(template_item->GetTemplateID()):nullptr;
+                    const uint32_t group_index=template_item->GetShadingGroup();
+                    if(!binding || group_index>=static_cast<uint32_t>(binding->groups.GetCount()))
+                        return false;
+                    const TemplateShadingGroupDesc &group=binding->groups[group_index];
+                    item_format=group.vertex_format;
+                    item_type=group.primitive_type;
+                }
+                else
+                {
+                    const GeometryData *geometry=primitive?world->GetGeometryData(primitive->GetEntityID()):nullptr;
+                    const PrimitiveAsset *asset=geometry?geometry->GetPrimitiveAsset():nullptr;
+                    const auto *asset_geometry=asset?asset->GetGeometry():nullptr;
+                    if(asset_geometry)
+                    {
+                        item_format=&asset_geometry->GetGeometryVertexFormat();
+                        item_type=asset->GetPrimitiveType();
+                        color_vab=asset_geometry->GetVAB(VertexSemantic::Color);
+                    }
+                }
+                if(!row || !item_format) return false;
                 const MaterialRecipe &recipe=row->cached_normalized_recipe;
                 if(recipe.domain!=MaterialDomain::StandardOpaque) return false;
                 const auto &binding=row->cached_effective_recipe.material_ssbo_binding;
@@ -195,18 +222,17 @@ namespace hgl::ecs
                    || (recipe.has_compile_defines && !recipe.compile_defines.empty())
                    || recipe.has_sampler_names || !IsDefault3DNodeConfig(recipe.vertex_node_config))
                     return false;
-                const GeometryVertexFormat *item_format=&asset_geometry->GetGeometryVertexFormat();
                 if(!item_format->Find(VertexSemantic::Normal)
                    || !item_format->Find(VertexSemantic::TexCoord)) return false;
                 const auto *color=item_format->Find(VertexSemantic::Color);
                 if(color)
                 {
-                    const VAB *vab=asset_geometry->GetVAB(VertexSemantic::Color);
                     if(color->format!=VF_V4F || color->vec_size!=4 || color->stride!=16
-                       || !vab || vab->GetFormat()!=VF_V4F || vab->GetStride()!=16)
+                       || (!template_item && (!color_vab
+                           || color_vab->GetFormat()!=VF_V4F
+                           || color_vab->GetStride()!=16)))
                         return false;
                 }
-                const PrimitiveType item_type=asset->GetPrimitiveType();
                 if(item_type!=PrimitiveType::Triangles)
                     return false;
                 if(base && (primitive_type!=item_type || !SameVertexFormat(*format,*item_format)
