@@ -1,10 +1,14 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/debug/DebugViewController.h>
+#include<hgl/ecs/support/debug/ViewModeSystem.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
+#include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/mtl/MaterialDomain.h>
+#include<hgl/mtl/DebugViewMode.h>
 #include<hgl/mtl/MaterialResolver.h>
+#include<hgl/io/event/KeyboardEvent.h>
 
 int main()
 {
@@ -17,6 +21,17 @@ int main()
     using hgl::graph::mtl::ResolveMaterialFromRecipe;
     using hgl::graph::mtl::ResolveMaterialRenderState;
     using hgl::graph::mtl::BuildDebugViewRecipe;
+    using hgl::graph::mtl::GetDebugViewCompileDefine;
+    using hgl::graph::mtl::GetDebugViewModeName;
+    using hgl::graph::mtl::ParseDebugViewMode;
+
+    DebugViewMode parsed_mode=DebugViewMode::Off;
+    if(hgl::strcmp(GetDebugViewModeName(DebugViewMode::MeshletID),"meshlet")!=0
+       || hgl::strcmp(GetDebugViewCompileDefine(DebugViewMode::MeshletID),
+                      "HGL_DEBUG_VIEW_MESHLET")!=0
+       || !ParseDebugViewMode("meshlet",parsed_mode)
+       || parsed_mode!=DebugViewMode::MeshletID)
+        return 15;
 
     int owner=0,other_owner=0;
     hgl::graph::DebugViewState::RequestMode(DebugViewMode::WorldPosition);
@@ -65,6 +80,64 @@ int main()
     coverage.render_state_overrides.pipeline_config.alpha_blend=true;
     if(BuildDebugViewRecipe(DebugViewMode::ShadingNormal,&coverage,debug))
         return 12;
+    MaterialRecipe meshlet_base;
+    meshlet_base.domain=MaterialDomain::StandardOpaque;
+    if(!BuildDebugViewRecipe(DebugViewMode::MeshletID,&meshlet_base,debug))
+        return 16;
+    if(debug.domain!=MaterialDomain::DebugAttribute
+       || debug.compile_defines.size()!=1
+       || hgl::strcmp(debug.compile_defines[0].c_str(),"HGL_DEBUG_VIEW_MESHLET")!=0)
+        return 23;
+
+    {
+        ECSContext input_world("ViewModeShortcuts");
+        auto input=input_world.RegisterSystem<hgl::ecs::InputSystem>();
+        auto view_mode=input_world.RegisterSystem<hgl::ecs::ViewModeSystem>();
+        if(!input || !view_mode)
+            return 17;
+
+        auto send_key=[&](hgl::io::KeyboardButton key,hgl::io::KeyboardEventID event_id)
+        {
+            hgl::io::EventHeader header{};
+            header.type=hgl::io::InputEventSource::Keyboard;
+            header.id=static_cast<uint16_t>(event_id);
+            hgl::io::KeyboardEventData data{};
+            data.key=static_cast<uint32_t>(key);
+            input->GetEventDispatcher()->OnEvent(header,data.data);
+        };
+
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::_1,hgl::io::KeyboardEventID::Pressed);
+        view_mode->Update(0.0f);
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::Off)
+            return 18;
+
+        DebugViewController::RequestMode(DebugViewMode::WorldPosition);
+        view_mode->Update(0.0f);
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::WorldPosition)
+            return 19;
+
+        send_key(hgl::io::KeyboardButton::_1,hgl::io::KeyboardEventID::Released);
+        view_mode->Update(0.0f);
+        send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Pressed);
+        view_mode->Update(0.0f);
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
+            return 20;
+
+        DebugViewController::RequestMode(DebugViewMode::WorldNormal);
+        view_mode->Update(0.0f);
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::WorldNormal)
+            return 21;
+        send_key(hgl::io::KeyboardButton::RightAlt,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
+        view_mode->Update(0.0f);
+        send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Pressed);
+        view_mode->Update(0.0f);
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
+            return 22;
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
+        send_key(hgl::io::KeyboardButton::RightAlt,hgl::io::KeyboardEventID::Released);
+    }
 
     ECSContext world("DebugViewOwner");
     auto *entity=world.CreateEntity<hgl::ecs::Entity>("original");
