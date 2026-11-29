@@ -63,6 +63,7 @@ private:
     uint32_t swapchain_image_index = 0;
     bool frame_begun = false;
     bool render_pass_begun = false;
+    bool scheduled_pass_completed = false;
     bool capture_pass_safe = false;
     float capture_clear_depth = 0.0f;
 
@@ -122,6 +123,9 @@ public:
     /// End an intermediate Dynamic Rendering pass without presenting.
     /// The caller may begin another pass on the same frame command buffer.
     bool EndRenderPass();
+
+    /// 标记由 FramePassScheduler 录制并结束的帧末 Graphics Pass。
+    bool CompleteScheduledRenderPass(const hgl::graph::RenderPassOptions *options = nullptr);
 
     /**
      * 结束一帧的渲染

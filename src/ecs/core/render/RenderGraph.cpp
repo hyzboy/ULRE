@@ -16,6 +16,48 @@ namespace hgl
 {
     namespace ecs
     {
+        namespace
+        {
+            struct RenderGraphRecordContext
+            {
+                ECSContext *context = nullptr;
+                const RenderGraph *graph = nullptr;
+                float delta_time = 0.0f;
+            };
+
+            bool RecordRenderGraph(graph::RenderCmdBuffer *,void *user_data)
+            {
+                auto *record = static_cast<RenderGraphRecordContext *>(user_data);
+                if(!record || !record->context || !record->graph)
+                    return false;
+
+                for(size_t pass_idx=0;pass_idx<record->graph->passes.size();++pass_idx)
+                {
+                    const auto &pass = record->graph->passes[pass_idx];
+                    const ExecutionPhase update_min =
+                        std::max(pass.startPhase,ExecutionPhase::RenderDrawSubmit);
+                    if(update_min<=pass.endPhase)
+                    {
+                        record->context->Runner().RunRenderPhaseUpdates(update_min,
+                                                                        pass.endPhase,
+                                                                        record->delta_time);
+                    }
+
+                    record->context->Runner().RecordPreparedRenderPhaseRange(
+                        pass.startPhase,
+                        pass.endPhase,
+                        record->delta_time,
+                        false,
+                        "[ECS RENDER] Render");
+
+                    if(ULRE_DEBUG_ON(RenderGraph))
+                        MLogInfo(RenderGraph,"[ECS RENDER] Completed pass %zu",pass_idx);
+                }
+
+                return true;
+            }
+        }
+
         // ========== SystemGroup Registration ==========
 
         void EnsureSystemGroupsRegistered(ECSContext* context)
@@ -125,44 +167,12 @@ namespace hgl
             if (pre_render)
                 pre_render(deltaTime);
 
-            // 槽口径：只包「pass 循环」——录制绘制命令（RunRenderPhaseUpdates 的
-            // RenderDrawSubmit.. 段 + RecordPreparedRenderPhaseRange）。pre_render 回调
-            // 属应用侧，已在上方先执行，不计入本槽。
+            // 应用回调先于 Graphics Pass；调度器只包住实际的主帧绘制录制区间。
             FrameProfileSpan draw_span(FrameProfileSlot::DrawRecord);
-
-            for (size_t pass_idx = 0; pass_idx < graph.passes.size(); ++pass_idx)
+            RenderGraphRecordContext record{this,&graph,deltaTime};
+            if(!Runner().ExecuteScheduledGraphicsPass("ForwardPass",RecordRenderGraph,&record))
             {
-                const auto& pass = graph.passes[pass_idx];
-
-                // A3 结案（2026-10-07）：pass 级跨 RT 切换已删。多 RT 走 ECSContext::RenderTo()。
-                // 2026-10-10（§1.1）：六个 pass 配置字段无赋值点 ⇒ 删除，此处恢复**无条件执行**
-                // （与恒 true / 恒空逐字等价；原 `else if (submitTransforms)` 分支因 runRender 恒 true
-                //  而永不可达，一并删除）。
-
-                {
-                    // §3-③（2026-10-11 定案）：抬高下界 = **避免重跑**，不是漏执行。
-                    // 帧首 `BeginManagedRenderFrame` 已跑完 Collect/Batch/Commit/Upload/FrameSync
-                    // （`ContextRender.cpp:838-862`）⇒ 本 pass 只从 `RenderDrawSubmit` 起补跑。
-                    // 详见 `RenderGraph.h` 的 `Pass::startPhase` 头注（契约口径在那里）。
-                    const ExecutionPhase update_min =
-                        std::max(pass.startPhase, ExecutionPhase::RenderDrawSubmit);
-                    if (update_min <= pass.endPhase)
-                    {
-                        render_runner.RunRenderPhaseUpdates(update_min, pass.endPhase, deltaTime);
-                    }
-                }
-
-                // W5（2026-02）：submit_transforms=false —— 变换提交在**帧入口**做一次
-                // （PrepareRenderPassSetup，M8-needle 钉住其必须在 collect/派发之前）。
-                // 历史上这里每 pass 各调一次 SubmitTransformUpdates，而动态场景下它并非
-                // no-op（dynamic_force_full ⇒ 每次 ~2ms 全量重写本帧 ring 段），5 pass
-                // ≈ 10ms 全落在 DrawRecord 槽。即便有调用方误传 true，W5 epoch 守卫
-                // （TransformSystem）也会把同帧重复调用退化为版本增量路径。
-                render_runner.RecordPreparedRenderPhaseRange(pass.startPhase,pass.endPhase,deltaTime,false,"[ECS RENDER] Render");
-
-                // rendergraph 通道：pass 级执行明细（原为注释掉的 LogDebug，且 ECSContext 无 OBJECT_LOGGER）
-                if (ULRE_DEBUG_ON(RenderGraph))
-                    MLogInfo(RenderGraph, "[ECS RENDER] Completed pass %zu", pass_idx);
+                GLogError("[ECS RENDER] FramePassScheduler failed to record ForwardPass");
             }
         }
 

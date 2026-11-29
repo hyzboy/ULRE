@@ -80,6 +80,7 @@ bool RenderSystemCore::BeginFrame() {
 
     frame_begun = true;
     render_pass_begun = false;
+    scheduled_pass_completed = false;
     return true;
 }
 
@@ -106,6 +107,7 @@ bool RenderSystemCore::BeginRenderPass(const hgl::graph::RenderPassOptions *opti
     if(!render_cmd->BeginRendering(render_target, options))
         return false;
     render_pass_begun = true;
+    scheduled_pass_completed = false;
     capture_pass_safe = !options || (!options->load_color && !options->load_depth
                                      && !options->use_scissor && !options->clear_scissor_depth);
     capture_clear_depth = options ? options->clear_depth_value : 0.0f;
@@ -119,6 +121,18 @@ bool RenderSystemCore::EndRenderPass()
 
     render_cmd->EndRendering();
     render_pass_begun = false;
+    return true;
+}
+
+bool RenderSystemCore::CompleteScheduledRenderPass(const hgl::graph::RenderPassOptions *options)
+{
+    if(!frame_begun || render_pass_begun || !render_cmd)
+        return false;
+
+    scheduled_pass_completed = true;
+    capture_pass_safe = !options || (!options->load_color && !options->load_depth
+                                     && !options->use_scissor && !options->clear_scissor_depth);
+    capture_clear_depth = options ? options->clear_depth_value : 0.0f;
     return true;
 }
 
@@ -137,25 +151,32 @@ bool RenderSystemCore::EndFrame() {
         LogError("RenderSystemCore::EndFrame: render_target is null");
         frame_begun = false;
         render_pass_begun = false;
+        scheduled_pass_completed = false;
         return false;
     }
 
+    const bool pass_completed = render_pass_begun || scheduled_pass_completed;
     if (render_cmd && render_pass_begun)
     {
         render_cmd->EndRenderingPresent(render_target);   // Dynamic Rendering（EndRendering + color→PRESENT_SRC 布局转换）
         render_target->MarkManagedCapturePass(capture_pass_safe,capture_clear_depth);
     }
+    else if(render_cmd && scheduled_pass_completed)
+    {
+        render_target->MarkManagedCapturePass(capture_pass_safe,capture_clear_depth);
+    }
 
-    if(render_cmd && render_pass_begun && render_target->IsSwapchain())
+    if(render_cmd && pass_completed && render_target->IsSwapchain())
         DebugViewPass::Record(world,render_cmd,render_target);
 
     render_target->EndRender();
-    const bool valid=render_pass_begun && render_target->IsRenderRecordingValid();
+    const bool valid=pass_completed && render_target->IsRenderRecordingValid();
 
     ++render_submission_serial;
     render_cmd = nullptr;
     frame_begun = false;
     render_pass_begun = false;
+    scheduled_pass_completed = false;
     capture_pass_safe = false;
     return valid;
 }

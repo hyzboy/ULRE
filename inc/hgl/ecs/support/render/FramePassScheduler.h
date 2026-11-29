@@ -101,7 +101,9 @@ namespace hgl::ecs
         FramePassResourceState InitialTextureState(VkImageLayout layout) const;
         int FindBufferState(VkBuffer buffer) const;
         bool AddPass(ScheduledPass &pass);
-        bool ExecutePass(graph::RenderCmdBuffer *cmd, const ScheduledPass &pass);
+        bool ExecutePass(graph::RenderCmdBuffer *cmd,
+                         const ScheduledPass &pass,
+                         bool finalize_target);
         bool ApplyPassResources(graph::RenderCmdBuffer *cmd, const ScheduledPass &pass);
 
     public:
@@ -111,6 +113,8 @@ namespace hgl::ecs
         void ClearTrackedResources();
 
         FramePassTextureHandle TrackTexture(graph::Texture2D *texture);
+        FramePassTextureHandle TrackTexture(graph::Texture2D *texture,
+                                            VkImageLayout initial_layout);
         FramePassBufferGroupHandle TrackBufferGroup(uint32_t group_key);
 
         bool UseTexture(FramePassTextureHandle texture,

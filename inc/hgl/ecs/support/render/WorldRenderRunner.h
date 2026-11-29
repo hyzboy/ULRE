@@ -8,6 +8,7 @@
 #include <hgl/ecs/core/RenderPassScopeState.h>
 #include <hgl/ecs/core/MainFrameTopologyState.h>
 #include <hgl/ecs/core/AdaptiveRenderGraphCache.h>
+#include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
 
@@ -49,6 +50,8 @@ namespace hgl::ecs
         uint64_t render_diagnostic_world_id = 0;
         uint64_t render_submission_serial = 0;
         graph::RenderCmdBuffer *current_render_cmd = nullptr;
+        FramePassScheduler frame_pass_scheduler;
+        graph::RenderPassOptions frame_render_options;
 
         MainFrameTopologyState main_frame_topology;
         RenderPassScopeState pass_scope;
@@ -118,6 +121,9 @@ namespace hgl::ecs
 
         void RecordPreparedRenderPhaseRange(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime, bool submit_transforms = true, const char *log_prefix = nullptr);
         void RenderDrawOnly(graph::RenderCmdBuffer *cmd, float deltaTime);
+        bool ExecuteScheduledGraphicsPass(const char *name,
+                                          FramePassScheduler::GraphicsRecordFn record,
+                                          void *user_data);
 
         // ── 离屏渲染与主渲染入口 ──
         bool RenderTo(const RenderPassRequest &req);

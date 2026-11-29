@@ -37,6 +37,100 @@ namespace hgl::ecs
 {
     namespace
     {
+        struct ScheduledTargetSetup
+        {
+            graph::IRenderTarget *target = nullptr;
+            graph::RenderPassOptions options;
+            FramePassScheduler::GraphicsRecordFn record = nullptr;
+            void *record_user_data = nullptr;
+        };
+
+        struct RenderDrawOnlyContext
+        {
+            WorldRenderRunner *runner = nullptr;
+            float delta_time = 0.0f;
+        };
+
+        bool SetupScheduledTarget(FramePassScheduler &scheduler,void *user_data)
+        {
+            auto *setup = static_cast<ScheduledTargetSetup *>(user_data);
+            if(!setup || !setup->target)
+                return false;
+
+            if(setup->options.bind_color)
+            {
+                for(uint32_t i=0;i<setup->target->GetColorCount();++i)
+                {
+                    graph::Texture2D *texture = setup->target->GetColorTexture(i);
+                    const VkImageLayout initial_layout = setup->target->IsSwapchain()
+                                                       ? VK_IMAGE_LAYOUT_UNDEFINED
+                                                       : (texture ? texture->GetImageLayout()
+                                                                  : VK_IMAGE_LAYOUT_UNDEFINED);
+                    const FramePassTextureHandle handle = scheduler.TrackTexture(texture,initial_layout);
+                    if(!handle.IsValid())
+                        return false;
+
+                    VkAccessFlags2 access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                    if(setup->options.load_color)
+                        access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+
+                    if(!scheduler.UseTexture(handle,
+                                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                             access,
+                                             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL))
+                        return false;
+                }
+            }
+
+            if(setup->options.bind_depth && setup->target->hasDepth())
+            {
+                graph::Texture2D *texture = setup->target->GetDepthTexture();
+                const VkImageLayout initial_layout = setup->target->IsSwapchain()
+                                                   ? VK_IMAGE_LAYOUT_UNDEFINED
+                                                   : (texture ? texture->GetImageLayout()
+                                                              : VK_IMAGE_LAYOUT_UNDEFINED);
+                const FramePassTextureHandle handle = scheduler.TrackTexture(texture,initial_layout);
+                if(!handle.IsValid())
+                    return false;
+
+                const VkImageLayout layout = setup->options.depth_read_only
+                                           ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                           : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                VkAccessFlags2 access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+                if(!setup->options.depth_read_only)
+                    access |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+                if(!scheduler.UseTexture(handle,
+                                         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                                             | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                         access,
+                                         layout))
+                    return false;
+            }
+
+            return true;
+        }
+
+        bool RecordScheduledTarget(graph::RenderCmdBuffer *cmd,void *user_data)
+        {
+            auto *setup = static_cast<ScheduledTargetSetup *>(user_data);
+            return setup && setup->record && setup->record(cmd,setup->record_user_data);
+        }
+
+        bool RecordDrawOnlyPass(graph::RenderCmdBuffer *,void *user_data)
+        {
+            auto *draw = static_cast<RenderDrawOnlyContext *>(user_data);
+            if(!draw || !draw->runner)
+                return false;
+
+            draw->runner->RecordPreparedRenderPhaseRange(ExecutionPhase::RenderCollect,
+                                                         ExecutionPhase::RenderStat,
+                                                         draw->delta_time,
+                                                         false,
+                                                         "[WorldRenderRunner::RenderDrawOnly]");
+            return true;
+        }
+
         struct PrepassTimingAccum
         {
             bool     enabled            = false;
@@ -191,6 +285,7 @@ namespace hgl::ecs
 
     void WorldRenderRunner::OnSwapchainTargetChanged(graph::IRenderTarget *target)
     {
+        frame_pass_scheduler.ClearTrackedResources();
         if (context)
             context->Environment().SetRenderTarget(target);
     }
@@ -198,8 +293,11 @@ namespace hgl::ecs
     void WorldRenderRunner::OnRenderTargetResized(graph::IRenderTarget *target, uint32 width, uint32 height)
     {
         if (context && target && context->Environment().GetRenderTarget() == target)
+        {
+            frame_pass_scheduler.ClearTrackedResources();
             if (auto system = context->GetSystem<RenderSceneUBOSystem>())
                 system->SetViewportExtent(width, height);
+        }
     }
 
     bool WorldRenderRunner::EnsureRenderCoreInitialized()
@@ -339,17 +437,7 @@ namespace hgl::ecs
         SetCurrentRenderCmd(render_core->GetRenderCmd());
         auto *target = context->Environment().GetRenderTarget();
         PrepareRenderPassSetup(target ? target->GetCurrentFrameIndex() : 0u, deltaTime);
-
-        {
-            FrameProfileSpan pass_begin_span(FrameProfileSlot::BeginRenderPass);
-            if (!render_core->BeginRenderPass(options))
-            {
-                GLogWarning("[WorldRenderRunner] BeginRenderPass FAILED");
-                render_core->EndFrame();
-                SetCurrentRenderCmd(nullptr);
-                return false;
-            }
-        }
+        frame_render_options = options ? *options : graph::RenderPassOptions{};
 
         return true;
     }
@@ -484,14 +572,54 @@ namespace hgl::ecs
         if (!current_render_cmd && cmd)
             current_render_cmd = cmd;
 
-        RecordPreparedRenderPhaseRange(ExecutionPhase::RenderCollect,
-                                       ExecutionPhase::RenderStat,
-                                       deltaTime,
-                                       false,
-                                       "[WorldRenderRunner::RenderDrawOnly]");
+        RenderDrawOnlyContext draw_context{this,deltaTime};
+        if(!ExecuteScheduledGraphicsPass("ForwardPass",RecordDrawOnlyPass,&draw_context))
+            GLogError("[WorldRenderRunner::RenderDrawOnly] scheduled ForwardPass failed");
 
         if (current_render_cmd == cmd)
             current_render_cmd = nullptr;
+    }
+
+    bool WorldRenderRunner::ExecuteScheduledGraphicsPass(const char *name,
+                                                          FramePassScheduler::GraphicsRecordFn record,
+                                                          void *user_data)
+    {
+        if(!context || !context->IsActive() || !render_core || !name || !record)
+            return false;
+
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        graph::RenderCmdBuffer *cmd = current_render_cmd
+                                    ? current_render_cmd
+                                    : render_core->GetRenderCmd();
+        if(!target || !cmd)
+        {
+            GLogError("[WorldRenderRunner] Cannot record scheduled pass without a target and command buffer");
+            return false;
+        }
+
+        if(frame_render_options.bind_color && target->GetColorCount()>0)
+            cmd->SetClearColor(0,target->GetClearColor());
+
+        frame_pass_scheduler.ResetFrame();
+        ScheduledTargetSetup setup{target,frame_render_options,record,user_data};
+        bool pass_ok = false;
+        {
+            FrameProfileSpan pass_begin_span(FrameProfileSlot::BeginRenderPass);
+            pass_ok = frame_pass_scheduler.AddGraphicsPass(name,
+                                                           target,
+                                                           frame_render_options,
+                                                           SetupScheduledTarget,
+                                                           RecordScheduledTarget,
+                                                           &setup)
+                   && frame_pass_scheduler.Execute(cmd);
+        }
+        if(!pass_ok || !render_core->CompleteScheduledRenderPass(&frame_render_options))
+        {
+            GLogError("[WorldRenderRunner] FramePassScheduler failed for pass '%s'",name);
+            return false;
+        }
+
+        return true;
     }
 
     bool WorldRenderRunner::RenderTo(const RenderPassRequest &req)
@@ -732,6 +860,7 @@ namespace hgl::ecs
         if (!context || !context->IsActive())
             return;
 
+        frame_pass_scheduler.ClearTrackedResources();
         GLogInfo("[WorldRenderRunner] OnResize: %s %ux%u", context->GetName().c_str(), extent.width, extent.height);
 
         main_frame_topology.MarkTopology(TopologyChange::PassAndTarget);

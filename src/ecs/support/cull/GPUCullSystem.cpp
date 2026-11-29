@@ -27,6 +27,7 @@
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/vk/VKTexture.h>
 #include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKQueryProfiler.h>
 #include <hgl/vk/DebugCaptureQueue.h>
 #include <hgl/vk/DebugViewState.h>
 #include <hgl/mtl/DebugViewMode.h>
@@ -1881,6 +1882,10 @@ namespace hgl::ecs
             custom_data_out_seeded_ = true;
         }
 
+        graph::GpuQueryProfiler *query_profiler = graph::GpuQueryProfiler::GetActive();
+        if(query_profiler)
+            query_profiler->PassBegin(*cmd,"MainCull",0,0);
+
         cmd->BindPipeline(compute_pipeline_);
         cmd->PushConstants(compute_pipeline_->GetPipelineLayout(), &pc, sizeof(pc));
 
@@ -1895,6 +1900,9 @@ namespace hgl::ecs
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
                 | VK_ACCESS_2_SHADER_READ_BIT
                 | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if(query_profiler)
+            query_profiler->PassEnd(*cmd);
 
         // ── HZB 压缩派发 ────────────────
         const bool is_main_pass = context_
@@ -1912,7 +1920,11 @@ namespace hgl::ecs
             }
             else
             {
+                if(query_profiler)
+                    query_profiler->PassBegin(*cmd,"HZBBuild",0,0);
                 const bool dispatched = DispatchHZB(cmd, frame_slot);
+                if(query_profiler)
+                    query_profiler->PassEnd(*cmd);
                 if (has_capture_req)
                 {
                     if (dispatched)

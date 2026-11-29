@@ -1,5 +1,6 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VKQueryProfiler.h>
 
 namespace hgl::ecs
 {
@@ -97,6 +98,12 @@ namespace hgl::ecs
 
     FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)
     {
+        return TrackTexture(texture,texture ? texture->GetImageLayout() : VK_IMAGE_LAYOUT_UNDEFINED);
+    }
+
+    FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture,
+                                                             const VkImageLayout initial_layout)
+    {
         if(!texture || !texture->GetImage())
         {
             GLogError("[FramePassScheduler] Cannot track a null or uninitialized texture");
@@ -109,7 +116,7 @@ namespace hgl::ecs
 
         TextureRecord record;
         record.texture = texture;
-        record.state = InitialTextureState(texture->GetImageLayout());
+        record.state = InitialTextureState(initial_layout);
         return {static_cast<uint32_t>(textures.Add(record))};
     }
 
@@ -414,7 +421,9 @@ namespace hgl::ecs
         return true;
     }
 
-    bool FramePassScheduler::ExecutePass(graph::RenderCmdBuffer *cmd,const ScheduledPass &pass)
+    bool FramePassScheduler::ExecutePass(graph::RenderCmdBuffer *cmd,
+                                         const ScheduledPass &pass,
+                                         const bool finalize_target)
     {
         if(!ApplyPassResources(cmd,pass))
         {
@@ -424,7 +433,15 @@ namespace hgl::ecs
 
         if(pass.type==PassType::Compute)
         {
+            graph::GpuQueryProfiler *profiler = graph::GpuQueryProfiler::GetActive();
+            if(profiler)
+                profiler->PassBegin(*cmd,pass.name,0,0);
+
             const bool record_ok = pass.compute_record && pass.compute_record(cmd,pass.user_data);
+
+            if(profiler)
+                profiler->PassEnd(*cmd);
+
             if(!record_ok)
                 GLogError("[FramePassScheduler] Compute recording failed for pass '%s'",pass.name);
             return record_ok;
@@ -439,7 +456,31 @@ namespace hgl::ecs
         }
 
         const bool record_ok = pass.graphics_record && pass.graphics_record(cmd,pass.user_data);
-        cmd->EndRendering();
+        if(finalize_target)
+            cmd->EndRenderingPresent(pass.render_target);
+        else
+            cmd->EndRendering();
+
+        if(finalize_target)
+        {
+            const uint32_t color_count = pass.render_target->GetColorCount();
+            for(uint32_t color=0;color<color_count;++color)
+            {
+                graph::Texture2D *texture = pass.render_target->GetColorTexture(color);
+                for(int i=0;i<textures.GetCount();++i)
+                    if(textures[i].texture==texture)
+                        textures[i].state = InitialTextureState(texture->GetImageLayout());
+            }
+
+            graph::Texture2D *depth = pass.render_target->hasDepth()
+                                    ? pass.render_target->GetDepthTexture()
+                                    : nullptr;
+            if(depth)
+                for(int i=0;i<textures.GetCount();++i)
+                    if(textures[i].texture==depth)
+                        textures[i].state = InitialTextureState(depth->GetImageLayout());
+        }
+
         if(!record_ok)
             GLogError("[FramePassScheduler] Graphics recording failed for pass '%s'",pass.name);
         return record_ok;
@@ -454,7 +495,8 @@ namespace hgl::ecs
         }
 
         for(int i=0;i<passes.GetCount();++i)
-            if(!ExecutePass(cmd,passes[i]))
+            if(!ExecutePass(cmd,passes[i],i==passes.GetCount()-1
+                                          &&passes[i].type==PassType::Graphics))
                 return false;
 
         return true;
