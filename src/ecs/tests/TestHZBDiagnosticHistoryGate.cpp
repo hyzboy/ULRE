@@ -58,6 +58,30 @@ int main()
         return 8;
     }
 
+    HZBProductionEvidence evidence;
+    if (gate.IsProductionEnableAllowed())
+    {
+        GLogError(u8"HZB production gate accepted empty evidence");
+        return 9;
+    }
+    evidence.hzb_mip_match = true;
+    evidence.reference_identity_match = true;
+    evidence.zero_misculled = true;
+    evidence.dynamic_recovery_valid = true;
+    if (gate.IsProductionEnableAllowed())
+    {
+        GLogError(u8"HZB production gate accepted incomplete evidence");
+        return 10;
+    }
+    evidence.performance_gain_valid = true;
+    gate.SetProductionEvidence(evidence);
+    if (!gate.IsProductionEnableAllowed()
+        || !gate.GetProductionEvidence().IsComplete())
+    {
+        GLogError(u8"HZB production gate rejected complete evidence");
+        return 11;
+    }
+
     GLogInfo(u8"TestHZBDiagnosticHistoryGate: all checks passed");
     return 0;
 }

@@ -4,6 +4,24 @@
 
 namespace hgl::ecs
 {
+    struct HZBProductionEvidence
+    {
+        bool hzb_mip_match = false;
+        bool reference_identity_match = false;
+        bool zero_misculled = false;
+        bool dynamic_recovery_valid = false;
+        bool performance_gain_valid = false;
+
+        bool IsComplete() const
+        {
+            return hzb_mip_match
+                && reference_identity_match
+                && zero_misculled
+                && dynamic_recovery_valid
+                && performance_gain_valid;
+        }
+    };
+
     class HZBDiagnosticHistoryGate
     {
     public:
@@ -26,6 +44,18 @@ namespace hgl::ecs
 
         uint32_t GetHistoryWorld() const { return history_world_; }
         uint32_t GetHistoryFrame() const { return history_frame_; }
+        void SetProductionEvidence(const HZBProductionEvidence &evidence)
+        {
+            production_evidence_ = evidence;
+        }
+        bool IsProductionEnableAllowed() const
+        {
+            return production_evidence_.IsComplete();
+        }
+        const HZBProductionEvidence &GetProductionEvidence() const
+        {
+            return production_evidence_;
+        }
 
     private:
         bool completed_ = false;
@@ -34,5 +64,6 @@ namespace hgl::ecs
         uint32_t completed_frame_ = 0u;
         uint32_t history_world_ = 0u;
         uint32_t history_frame_ = 0u;
+        HZBProductionEvidence production_evidence_;
     };
 }
