@@ -5,6 +5,7 @@
 #include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/mtl/DebugViewMode.h>
+#include<hgl/ecs/support/cull/CullDiagnosticController.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
@@ -75,6 +76,67 @@ static nlohmann::json SetDebugViewFromRequest(const char *mode_name)
 
     DebugViewState::RequestMode(mode);
     return MakeDebugViewJSON();
+}
+
+static hgl::ecs::CullDiagnosticController &GetCullDiagnosticController()
+{
+    return hgl::ecs::CullDiagnosticController::GetActive();
+}
+
+static const char *CullDiagnosticStatusName(hgl::ecs::CullDiagnosticStatus status)
+{
+    switch(status)
+    {
+        case hgl::ecs::CullDiagnosticStatus::Queued: return "queued";
+        case hgl::ecs::CullDiagnosticStatus::Waiting: return "waiting";
+        case hgl::ecs::CullDiagnosticStatus::Running: return "running";
+        case hgl::ecs::CullDiagnosticStatus::Ready: return "ready";
+        case hgl::ecs::CullDiagnosticStatus::Failed: return "failed";
+        case hgl::ecs::CullDiagnosticStatus::Cancelled: return "cancelled";
+        default: return "unknown";
+    }
+}
+
+static const char *CullDiagnosticErrorName(hgl::ecs::CullDiagnosticError error)
+{
+    switch(error)
+    {
+        case hgl::ecs::CullDiagnosticError::InvalidStage: return "invalid_stage";
+        case hgl::ecs::CullDiagnosticError::InvalidSnapshot: return "invalid_snapshot";
+        case hgl::ecs::CullDiagnosticError::UnsupportedFormat: return "unsupported_format";
+        case hgl::ecs::CullDiagnosticError::Overflow: return "overflow";
+        case hgl::ecs::CullDiagnosticError::HistoryInvalid: return "history_invalid";
+        case hgl::ecs::CullDiagnosticError::GPUIncomplete: return "gpu_incomplete";
+        case hgl::ecs::CullDiagnosticError::Cancelled: return "cancelled";
+        default: return "none";
+    }
+}
+
+static nlohmann::json MakeCullDiagnosticSnapshotJSON(uint64_t run_id)
+{
+    hgl::ecs::CullDiagnosticSnapshot snapshot;
+    hgl::ecs::CullDiagnosticController &controller=GetCullDiagnosticController();
+    controller.TickTimeout(hgl::GetUptimeUs());
+    if(!controller.GetSnapshot(run_id,snapshot))
+        return nlohmann::json{{"valid",false},{"error","unknown_run"}};
+
+    nlohmann::json result={
+        {"valid",true},
+        {"available",snapshot.status==hgl::ecs::CullDiagnosticStatus::Ready},
+        {"run_id",snapshot.run_id},
+        {"status",CullDiagnosticStatusName(snapshot.status)},
+        {"error",CullDiagnosticErrorName(snapshot.error)},
+        {"source_world_id",snapshot.source_world_id},
+        {"source_frame_serial",snapshot.source_frame_serial},
+        {"history_frame_serial",snapshot.history_frame_serial},
+        {"candidate_count",snapshot.candidate_count},
+        {"early_count",snapshot.early_count},
+        {"residual_count",snapshot.residual_count},
+        {"late_count",snapshot.late_count},
+        {"rejected_count",snapshot.rejected_count},
+        {"final_count",snapshot.final_count}
+    };
+    return result;
 }
 
 static bool WaitPipeOperation(HANDLE pipe,HANDLE stop_event,OVERLAPPED &operation,
@@ -330,9 +392,11 @@ bool DebugBridgeServer::Execute()
         const AnsiString mode=parsed.GetParamString("mode");
         const AnsiString attachment=parsed.GetParamString("attachment");
         uint64_t target_id=0,request_id=0,resource_id=0,offset=0,size=0;
+        uint64_t cull_run_id=0;
         uint64_t query_world_id=0,query_frame_serial=0;
         const bool has_target_id=parsed.GetParamUInt64("target_id",target_id);
         const bool has_request_id=parsed.GetParamUInt64("request_id",request_id);
+        const bool has_cull_run_id=parsed.GetParamUInt64("run_id",cull_run_id);
         const bool has_resource_id=parsed.GetParamUInt64("resource_id",resource_id);
         const bool has_offset=parsed.GetParamUInt64("offset",offset);
         const bool has_size=parsed.GetParamUInt64("size",size);
@@ -426,16 +490,111 @@ bool DebugBridgeServer::Execute()
             result=has_request_id && DebugCaptureQueue::Release(request_id)
                   ?nlohmann::json{{"valid",true}}
                   :nlohmann::json{{"valid",false},{"error","request_not_terminal_or_unknown"}};
-        else if(method=="start_cull_diagnostic"
-                || method=="get_cull_diagnostic"
-                || method=="capture_cull_diagnostic"
-                || method=="compare_cull_diagnostic"
-                || method=="cancel_cull_diagnostic"
-                || method=="release_cull_diagnostic")
+        else if(method=="start_cull_diagnostic")
+        {
+            hgl::ecs::CullDiagnosticRequest request;
+            const hgl::AnsiString execution=parsed.GetParamString("execution","cumulative");
+            if(execution=="baseline")
+                request.execution=hgl::ecs::CullDiagnosticExecution::Baseline;
+            else if(execution=="isolated")
+                request.execution=hgl::ecs::CullDiagnosticExecution::Isolated;
+            else if(execution=="cumulative")
+                request.execution=hgl::ecs::CullDiagnosticExecution::Cumulative;
+            else
+                result=nlohmann::json{{"valid",false},{"error","invalid_execution"}};
+
+            const hgl::AnsiString cull_mode=parsed.GetParamString("cull_mode","reference");
+            if(cull_mode=="two_phase")
+                request.mode=hgl::ecs::CullDiagnosticMode::TwoPhase;
+            else if(cull_mode=="reference")
+                request.mode=hgl::ecs::CullDiagnosticMode::Reference;
+            else
+                result=nlohmann::json{{"valid",false},{"error","invalid_cull_mode"}};
+
+            uint64_t value=0u;
+            if(parsed.GetParamUInt64("world_id",value))
+                request.snapshot_world_id=static_cast<uint32_t>(value);
+            value=0u;
+            if(parsed.GetParamUInt64("frame_serial",value))
+                request.snapshot_frame_serial=static_cast<uint32_t>(value);
+            value=0u;
+            if(parsed.GetParamUInt64("history_frame_serial",value))
+                request.history_frame_serial=static_cast<uint32_t>(value);
+            value=0u;
+            if(parsed.GetParamUInt64("stage_mask",value))
+                request.stage_mask=static_cast<uint32_t>(value);
+            value=0u;
+            if(parsed.GetParamUInt64("capture_point_mask",value))
+                request.capture_point_mask=static_cast<uint32_t>(value);
+            value=0u;
+            if(parsed.GetParamUInt64("frame_limit",value))
+                request.frame_limit=static_cast<uint32_t>(value);
+            value=0u;
+            if(parsed.GetParamUInt64("max_records",value))
+                request.max_records=static_cast<uint32_t>(value);
+
+            if(request.snapshot_world_id==0u)
+                result=nlohmann::json{{"valid",false},{"error","missing_world_id"}};
+            else if(execution!="baseline" && execution!="cumulative" && execution!="isolated")
+                result=nlohmann::json{{"valid",false},{"error","invalid_execution"}};
+            else if(cull_mode!="reference" && cull_mode!="two_phase")
+                result=nlohmann::json{{"valid",false},{"error","invalid_cull_mode"}};
+            else
+            {
+                hgl::ecs::CullDiagnosticController &controller=GetCullDiagnosticController();
+                const uint64_t run_id=controller.Start(request);
+                if(run_id==0u)
+                    result=nlohmann::json{{"valid",false},{"error","invalid_diagnostic_request"}};
+                else
+                {
+                    controller.MarkWaiting(run_id);
+                    result=MakeCullDiagnosticSnapshotJSON(run_id);
+                }
+            }
+        }
+        else if(method=="get_cull_diagnostic")
+        {
+            if(!has_cull_run_id)
+                result=nlohmann::json{{"valid",false},{"error","missing_run_id"}};
+            else
+                result=MakeCullDiagnosticSnapshotJSON(cull_run_id);
+        }
+        else if(method=="capture_cull_diagnostic")
+        {
             result=nlohmann::json{
                 {"valid",false},
                 {"available",false},
-                {"error","cull_diagnostic_runner_not_wired"}};
+                {"error","cull_diagnostic_capture_not_wired"}};
+        }
+        else if(method=="compare_cull_diagnostic")
+        {
+            result=nlohmann::json{
+                {"valid",false},
+                {"available",false},
+                {"error","cull_diagnostic_comparator_not_wired"}};
+        }
+        else if(method=="cancel_cull_diagnostic")
+        {
+            hgl::ecs::CullDiagnosticController &controller=GetCullDiagnosticController();
+            if(!has_cull_run_id
+               || !controller.Cancel(cull_run_id))
+                result=nlohmann::json{{"valid",false},{"error","unknown_or_terminal_run"}};
+            else
+                result=MakeCullDiagnosticSnapshotJSON(cull_run_id);
+        }
+        else if(method=="release_cull_diagnostic")
+        {
+            hgl::ecs::CullDiagnosticController &controller=GetCullDiagnosticController();
+            hgl::ecs::CullDiagnosticSnapshot snapshot;
+            if(!has_cull_run_id
+               || !controller.GetSnapshot(cull_run_id,snapshot))
+                result=nlohmann::json{{"valid",false},{"error","unknown_run"}};
+            else
+            {
+                controller.Reset();
+                result=nlohmann::json{{"valid",true},{"released",true},{"run_id",cull_run_id}};
+            }
+        }
         else if(method=="cancel_capture")
             result=has_request_id && DebugCaptureQueue::Cancel(request_id)
                   ?nlohmann::json{{"valid",true}}

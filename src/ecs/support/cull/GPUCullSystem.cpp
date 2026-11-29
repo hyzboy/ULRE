@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
+#include <hgl/ecs/support/cull/CullDiagnosticController.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/PerfTimer.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>
@@ -1239,6 +1240,48 @@ namespace hgl::ecs
                      context_->Runner().GetFrameIndex(), batch_slot, batch_layout.BatchCount(0), batch_layout.BatchCount(1), context_->GetActiveCameraRow());
 
         // ── T3.1：写本帧槽的展开竞技场（CPU 侧，Q 之前完成）──
+        ClearCullDiagnosticFlags();
+        CullDiagnosticController &diagnostic = CullDiagnosticController::GetActive();
+        const uint64_t diagnostic_run_id = diagnostic.GetActiveRunId();
+        if (diagnostic_run_id != 0u)
+        {
+            const CullDiagnosticRequest *diagnostic_request =
+                diagnostic.GetRequest(diagnostic_run_id);
+            CullDiagnosticSnapshot diagnostic_snapshot;
+            if (diagnostic_request
+                && diagnostic.GetSnapshot(diagnostic_run_id, diagnostic_snapshot)
+                && (diagnostic_snapshot.status == CullDiagnosticStatus::Waiting
+                    || diagnostic_snapshot.status == CullDiagnosticStatus::Running))
+            {
+                uint32_t target_stage = 0u;
+                for (uint32_t stage =
+                         static_cast<uint32_t>(CullDiagnosticFilterStage::S3EntityFrustum);
+                     stage <= static_cast<uint32_t>(CullDiagnosticFilterStage::S8MeshletHiZ);
+                     ++stage)
+                {
+                    if ((diagnostic_request->stage_mask
+                         & (1u << stage)) != 0u)
+                        target_stage = stage;
+                }
+
+                uint32_t diagnostic_flags = 0u;
+                if (diagnostic_request->execution == CullDiagnosticExecution::Baseline)
+                    diagnostic_flags = graph::kModelExpansionFlagCullBypass;
+                else if (target_stage != 0u)
+                {
+                    diagnostic_flags =
+                        (diagnostic_request->execution == CullDiagnosticExecution::Isolated
+                         ? graph::kModelExpansionFlagDiagnosticIsolated
+                         : graph::kModelExpansionFlagDiagnosticCumulative);
+                    diagnostic_flags |= target_stage
+                        << graph::kModelExpansionDiagnosticStageShift;
+                }
+
+                if (diagnostic_flags != 0u)
+                    SetCullDiagnosticFlags(diagnostic_flags);
+                diagnostic.MarkRunning(diagnostic_run_id);
+            }
+        }
         WriteModelExpansionArena(batch_slot);
 
         if(!cmd->Begin())

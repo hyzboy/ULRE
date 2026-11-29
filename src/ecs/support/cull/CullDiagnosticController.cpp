@@ -3,6 +3,12 @@
 
 namespace hgl::ecs
 {
+    CullDiagnosticController &CullDiagnosticController::GetActive()
+    {
+        static CullDiagnosticController controller;
+        return controller;
+    }
+
     uint64_t CullDiagnosticController::Start(
         const CullDiagnosticRequest &request)
     {

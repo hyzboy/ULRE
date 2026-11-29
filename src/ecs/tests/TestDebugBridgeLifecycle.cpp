@@ -156,19 +156,76 @@ int main()
        || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::graph::mtl::DebugViewMode::CullIdentity)
         return 32;
     CloseHandle(pipe);
-    const char *cull_diagnostic_requests[]={
-        "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"start_cull_diagnostic\"}",
-        "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"get_cull_diagnostic\",\"params\":{\"run_id\":1}}",
-        "{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"capture_cull_diagnostic\",\"params\":{\"run_id\":1,\"capture_point\":\"t0\"}}",
-        "{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"compare_cull_diagnostic\",\"params\":{\"run_id\":1}}",
-        "{\"jsonrpc\":\"2.0\",\"id\":34,\"method\":\"cancel_cull_diagnostic\",\"params\":{\"run_id\":1}}",
-        "{\"jsonrpc\":\"2.0\",\"id\":35,\"method\":\"release_cull_diagnostic\",\"params\":{\"run_id\":1}}"
+    const char cull_diagnostic_start[]=
+        "{\"jsonrpc\":\"2.0\",\"id\":29,\"method\":\"start_cull_diagnostic\","
+        "\"params\":{\"world_id\":1,\"frame_serial\":42,\"history_frame_serial\":41,"
+        "\"execution\":\"cumulative\",\"cull_mode\":\"reference\","
+        "\"stage_mask\":992,\"capture_point_mask\":3,\"frame_limit\":60,\"max_records\":4096}}";
+    pipe=Connect(name);
+    if(pipe==INVALID_HANDLE_VALUE)
+        return 33;
+    const DWORD start_size=static_cast<DWORD>(::strlen(cull_diagnostic_start));
+    if(!WriteFile(pipe,cull_diagnostic_start,start_size,&written,nullptr)
+       || written!=start_size)
+        return 34;
+    ::memset(response,0,sizeof(response));
+    if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
+       || !::strstr(response,"\"valid\":true")
+       || !::strstr(response,"\"status\":\"waiting\"")
+       || !::strstr(response,"\"run_id\":1"))
+        return 35;
+    CloseHandle(pipe);
+    const char cull_diagnostic_get[]=
+        "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"get_cull_diagnostic\","
+        "\"params\":{\"run_id\":1}}";
+    pipe=Connect(name);
+    if(pipe==INVALID_HANDLE_VALUE)
+        return 36;
+    const DWORD get_size=static_cast<DWORD>(::strlen(cull_diagnostic_get));
+    if(!WriteFile(pipe,cull_diagnostic_get,get_size,&written,nullptr)
+       || written!=get_size)
+        return 37;
+    ::memset(response,0,sizeof(response));
+    if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
+       || !::strstr(response,"\"valid\":true")
+       || !::strstr(response,"\"status\":\"waiting\""))
+        return 38;
+    CloseHandle(pipe);
+    const char cull_diagnostic_release[]=
+        "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"release_cull_diagnostic\","
+        "\"params\":{\"run_id\":1}}";
+    pipe=Connect(name);
+    if(pipe==INVALID_HANDLE_VALUE)
+        return 39;
+    const DWORD release_size=static_cast<DWORD>(::strlen(cull_diagnostic_release));
+    if(!WriteFile(pipe,cull_diagnostic_release,release_size,&written,nullptr)
+       || written!=release_size)
+        return 40;
+    ::memset(response,0,sizeof(response));
+    if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
+       || !::strstr(response,"\"valid\":true")
+       || !::strstr(response,"\"released\":true"))
+        return 41;
+    CloseHandle(pipe);
+    struct DiagnosticRequestExpectation
+    {
+        const char *request;
+        const char *error;
     };
-    for(const char *diagnostic_request:cull_diagnostic_requests)
+    const DiagnosticRequestExpectation cull_diagnostic_requests[]={
+        {"{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"start_cull_diagnostic\"}","missing_world_id"},
+        {"{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"get_cull_diagnostic\",\"params\":{\"run_id\":1}}","unknown_run"},
+        {"{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"capture_cull_diagnostic\",\"params\":{\"run_id\":1,\"capture_point\":\"t0\"}}","cull_diagnostic_capture_not_wired"},
+        {"{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"compare_cull_diagnostic\",\"params\":{\"run_id\":1}}","cull_diagnostic_comparator_not_wired"},
+        {"{\"jsonrpc\":\"2.0\",\"id\":34,\"method\":\"cancel_cull_diagnostic\",\"params\":{\"run_id\":1}}","unknown_or_terminal_run"},
+        {"{\"jsonrpc\":\"2.0\",\"id\":35,\"method\":\"release_cull_diagnostic\",\"params\":{\"run_id\":1}}","unknown_run"}
+    };
+    for(const DiagnosticRequestExpectation &expectation:cull_diagnostic_requests)
     {
         pipe=Connect(name);
         if(pipe==INVALID_HANDLE_VALUE)
             return 27;
+        const char *diagnostic_request=expectation.request;
         const DWORD request_size=static_cast<DWORD>(::strlen(diagnostic_request));
         if(!WriteFile(pipe,diagnostic_request,request_size,&written,nullptr)
            || written!=request_size)
@@ -176,8 +233,7 @@ int main()
         ::memset(response,0,sizeof(response));
         if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
            || !::strstr(response,"\"valid\":false")
-           || !::strstr(response,"\"available\":false")
-           || !::strstr(response,"cull_diagnostic_runner_not_wired")
+           || !::strstr(response,expectation.error)
            || ::strstr(response,"\"status\":\"running\"")
            || ::strstr(response,"\"status\":\"ready\""))
             return 29;

@@ -9,6 +9,8 @@ namespace hgl::ecs
     class CullDiagnosticController
     {
     public:
+        static CullDiagnosticController &GetActive();
+
         static constexpr uint32_t kDefaultFrameLimit = 60u;
         static constexpr uint32_t kDefaultMaxRecords = 4096u;
         static constexpr uint32_t kMaximumFrameLimit = 300u;
@@ -40,6 +42,7 @@ namespace hgl::ecs
                                     CullDiagnosticCapturePoint point) const;
         const hgl::ValueArray<CullDiagnosticDecision> &GetDecisions(
             uint64_t run_id) const;
+        uint64_t GetActiveRunId() const { return active_run_id_; }
 
         void Reset();
 
