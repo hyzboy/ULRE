@@ -253,14 +253,6 @@ namespace hgl::ecs
                     release_acquired_rows();
                     return false;
                 }
-                if (asset->GetPrimitiveType() == graph::PrimitiveType::Triangles
-                    && geometry->GetMeshletCount() == 0u)
-                {
-                    FLogError(u8"BuildTemplate: 三角形 Geometry 缺少 Meshlet 数据（index=%d）",
-                              primitive_index);
-                    release_acquired_rows();
-                    return false;
-                }
                 if (geometry->GetMeshletCount() != 0u)
                 {
                     ++meshlet_geometry_count;
