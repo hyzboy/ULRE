@@ -64,6 +64,31 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
     if(has_depth && (!rt->GetDepthTexture() || !rt->GetDepthAttachment().IsValid()))
         return false;
 
+    const bool resources_prepared = options && options->resources_prepared;
+    if(resources_prepared)
+    {
+        for(uint32_t i=0;i<color_count;++i)
+        {
+            if(rt->GetColorTexture(i)->GetImageLayout()!=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+            {
+                LogError("[CMD] managed rendering pass received an unprepared color attachment");
+                return false;
+            }
+        }
+
+        if(has_depth)
+        {
+            const VkImageLayout expected_depth_layout = options && options->depth_read_only
+                                                      ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                      : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            if(rt->GetDepthTexture()->GetImageLayout()!=expected_depth_layout)
+            {
+                LogError("[CMD] managed rendering pass received an unprepared depth attachment");
+                return false;
+            }
+        }
+    }
+
     const char *pass_name = options && options->pass_name
                           ? options->pass_name
                           : (rt->IsSwapchain() ? "pass:swapchain" : "pass:offscreen");
@@ -81,6 +106,9 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
 
     for(uint32_t i=0;i<color_count;i++)
     {
+        if(resources_prepared)
+            continue;
+
         Texture2D *tex=rt->GetColorTexture(i);
         if(!tex)continue;
 
@@ -110,7 +138,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
         tex->SetImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);   // 布局跟踪同步
     }
 
-    if(has_depth)
+    if(has_depth && !resources_prepared)
     {
         Texture2D *depth_tex=rt->GetDepthTexture();
         if(depth_tex)
@@ -129,19 +157,10 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
                              : (options && options->depth_read_only
                                 ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                                 : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                if(old_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                if(old_layout != VK_IMAGE_LAYOUT_UNDEFINED)
                 {
-                    src_stage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
-                              | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-                    src_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
-                               | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-                }
-                else
-                {
-                    src_stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
-                              | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-                    src_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
-                               | VK_ACCESS_2_SHADER_READ_BIT;
+                    src_stage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                    src_access = VK_ACCESS_2_MEMORY_READ_BIT|VK_ACCESS_2_MEMORY_WRITE_BIT;
                 }
             }
 
@@ -173,10 +192,11 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
 
     VkDependencyInfo dep_info{};
     dep_info.sType                    =VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    dep_info.imageMemoryBarrierCount =color_count+has_depth;
+    dep_info.imageMemoryBarrierCount =resources_prepared?0:color_count+has_depth;
     dep_info.pImageMemoryBarriers    =barriers;
 
-    PipelineBarrier2(&dep_info);
+    if(dep_info.imageMemoryBarrierCount>0)
+        PipelineBarrier2(&dep_info);
 
     EndRegion();    // layout transition
 

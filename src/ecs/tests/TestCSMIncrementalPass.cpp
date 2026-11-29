@@ -349,7 +349,7 @@ int main(int argc, char** argv)
     {
         RenderPassOptions opts;
         if (opts.bind_color != true || opts.bind_depth != true || opts.load_depth != false
-         || opts.depth_read_only != false || opts.pass_name != nullptr
+         || opts.depth_read_only != false || opts.resources_prepared != false || opts.pass_name != nullptr
          || opts.use_scissor != false || opts.clear_scissor_depth != false)
         {
             GLogError(u8"Test 2 Failed: RenderPassOptions defaults incorrect");
@@ -365,7 +365,7 @@ int main(int argc, char** argv)
         opts.cull_mode = static_cast<int>(CullMode::Front);
 
         if (!opts.bind_color || !opts.bind_depth || !opts.load_depth || opts.depth_read_only
-         || opts.pass_name != nullptr || !opts.use_scissor || !opts.clear_scissor_depth
+         || opts.resources_prepared || opts.pass_name != nullptr || !opts.use_scissor || !opts.clear_scissor_depth
          || opts.clear_depth_value != 0.0f)
         {
             GLogError(u8"Test 2 Failed: RenderPassOptions values not preserved");

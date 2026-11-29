@@ -1,0 +1,462 @@
+#include<hgl/ecs/support/render/FramePassScheduler.h>
+#include<hgl/log/Log.h>
+
+namespace hgl::ecs
+{
+    namespace
+    {
+        bool HasWriteAccess(VkAccessFlags2 access)
+        {
+            const VkAccessFlags2 write_access =
+                VK_ACCESS_2_SHADER_WRITE_BIT
+                | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                | VK_ACCESS_2_HOST_WRITE_BIT
+                | VK_ACCESS_2_MEMORY_WRITE_BIT;
+
+            return (access & write_access) != 0;
+        }
+    }
+
+    FramePassResourceState FramePassScheduler::InitialTextureState(const VkImageLayout layout) const
+    {
+        FramePassResourceState state;
+        state.layout = layout;
+
+        switch(layout)
+        {
+            case VK_IMAGE_LAYOUT_UNDEFINED:
+            case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
+                break;
+            case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+                state.stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                state.access = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+                             | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                break;
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+                state.stage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                            | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+                state.access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                             | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                break;
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+            case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+                state.stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                            | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+                state.access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+                break;
+            case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+                state.stage = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                state.access = VK_ACCESS_2_TRANSFER_READ_BIT;
+                break;
+            case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+                state.stage = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                state.access = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                break;
+            case VK_IMAGE_LAYOUT_GENERAL:
+                state.stage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                state.access = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                break;
+            default:
+                state.stage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                state.access = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                break;
+        }
+
+        return state;
+    }
+
+    int FramePassScheduler::FindBufferState(const VkBuffer buffer) const
+    {
+        for(int i=0;i<buffer_states.GetCount();++i)
+            if(buffer_states[i].buffer==buffer)
+                return i;
+
+        return -1;
+    }
+
+    void FramePassScheduler::ResetFrame()
+    {
+        passes.Clear();
+        texture_uses.Clear();
+        buffer_uses.Clear();
+        collecting_setup = false;
+        active_texture_use_begin = 0;
+        active_buffer_use_begin = 0;
+    }
+
+    void FramePassScheduler::ClearTrackedResources()
+    {
+        ResetFrame();
+        textures.Clear();
+        buffer_groups.Clear();
+        buffer_states.Clear();
+    }
+
+    FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)
+    {
+        if(!texture || !texture->GetImage())
+        {
+            GLogError("[FramePassScheduler] Cannot track a null or uninitialized texture");
+            return {};
+        }
+
+        for(uint32_t i=0;i<static_cast<uint32_t>(textures.GetCount());++i)
+            if(textures[i].texture==texture)
+                return {i};
+
+        TextureRecord record;
+        record.texture = texture;
+        record.state = InitialTextureState(texture->GetImageLayout());
+        return {static_cast<uint32_t>(textures.Add(record))};
+    }
+
+    FramePassBufferGroupHandle FramePassScheduler::TrackBufferGroup(const uint32_t group_key)
+    {
+        for(uint32_t i=0;i<static_cast<uint32_t>(buffer_groups.GetCount());++i)
+            if(buffer_groups[i].key==group_key)
+                return {i};
+
+        BufferGroupRecord record;
+        record.key = group_key;
+        return {static_cast<uint32_t>(buffer_groups.Add(record))};
+    }
+
+    bool FramePassScheduler::UseTexture(const FramePassTextureHandle texture,
+                                        const VkPipelineStageFlags2 stage,
+                                        const VkAccessFlags2 access,
+                                        const VkImageLayout layout)
+    {
+        if(!collecting_setup || !texture.IsValid()
+         || texture.index>=static_cast<uint32_t>(textures.GetCount())
+         || stage==VK_PIPELINE_STAGE_2_NONE
+         || layout==VK_IMAGE_LAYOUT_UNDEFINED)
+        {
+            GLogError("[FramePassScheduler] Invalid texture use declaration");
+            return false;
+        }
+
+        for(int i=static_cast<int>(active_texture_use_begin);i<texture_uses.GetCount();++i)
+        {
+            TextureUse &existing = texture_uses[i];
+            if(existing.texture_index!=texture.index)
+                continue;
+            if(existing.state.layout!=layout)
+            {
+                GLogError("[FramePassScheduler] One pass declares incompatible layouts for a texture");
+                return false;
+            }
+
+            existing.state.stage |= stage;
+            existing.state.access |= access;
+            return true;
+        }
+
+        TextureUse use;
+        use.texture_index = texture.index;
+        use.state.stage = stage;
+        use.state.access = access;
+        use.state.layout = layout;
+        texture_uses.Add(use);
+        return true;
+    }
+
+    bool FramePassScheduler::UseBufferGroup(const FramePassBufferGroupHandle group,
+                                            const VkBuffer buffer,
+                                            const VkPipelineStageFlags2 stage,
+                                            const VkAccessFlags2 access)
+    {
+        if(!collecting_setup || !group.IsValid()
+         || group.index>=static_cast<uint32_t>(buffer_groups.GetCount())
+         || buffer==VK_NULL_HANDLE
+         || stage==VK_PIPELINE_STAGE_2_NONE)
+        {
+            GLogError("[FramePassScheduler] Invalid buffer group use declaration");
+            return false;
+        }
+
+        for(int i=static_cast<int>(active_buffer_use_begin);i<buffer_uses.GetCount();++i)
+        {
+            BufferUse &existing = buffer_uses[i];
+            if(existing.buffer!=buffer)
+                continue;
+
+            existing.stage |= stage;
+            existing.access |= access;
+            return true;
+        }
+
+        BufferUse use;
+        use.group_index = group.index;
+        use.buffer = buffer;
+        use.stage = stage;
+        use.access = access;
+        buffer_uses.Add(use);
+        return true;
+    }
+
+    bool FramePassScheduler::AddPass(ScheduledPass &pass)
+    {
+        if(collecting_setup || !pass.name)
+        {
+            GLogError("[FramePassScheduler] Cannot add a nested pass or a pass without a name");
+            return false;
+        }
+
+        pass.texture_use_begin = static_cast<uint32_t>(texture_uses.GetCount());
+        pass.buffer_use_begin = static_cast<uint32_t>(buffer_uses.GetCount());
+        active_texture_use_begin = pass.texture_use_begin;
+        active_buffer_use_begin = pass.buffer_use_begin;
+        collecting_setup = true;
+
+        const bool setup_ok = !pass.setup || pass.setup(*this,pass.user_data);
+        collecting_setup = false;
+
+        if(!setup_ok)
+        {
+            texture_uses.Resize(static_cast<int>(pass.texture_use_begin));
+            buffer_uses.Resize(static_cast<int>(pass.buffer_use_begin));
+            GLogError("[FramePassScheduler] Resource setup failed for pass '%s'",pass.name);
+            return false;
+        }
+
+        pass.texture_use_count = static_cast<uint32_t>(texture_uses.GetCount()) - pass.texture_use_begin;
+        pass.buffer_use_count = static_cast<uint32_t>(buffer_uses.GetCount()) - pass.buffer_use_begin;
+        passes.Add(pass);
+        return true;
+    }
+
+    bool FramePassScheduler::AddComputePass(const char *name,
+                                            PassSetupFn setup,
+                                            ComputeRecordFn record,
+                                            void *user_data)
+    {
+        if(!name || !record)
+        {
+            GLogError("[FramePassScheduler] Compute pass requires a name and a record callback");
+            return false;
+        }
+
+        ScheduledPass pass;
+        pass.name = name;
+        pass.type = PassType::Compute;
+        pass.setup = setup;
+        pass.compute_record = record;
+        pass.user_data = user_data;
+        return AddPass(pass);
+    }
+
+    bool FramePassScheduler::AddGraphicsPass(const char *name,
+                                             graph::IRenderTarget *render_target,
+                                             const graph::RenderPassOptions &options,
+                                             PassSetupFn setup,
+                                             GraphicsRecordFn record,
+                                             void *user_data)
+    {
+        if(!name || !render_target || !record)
+        {
+            GLogError("[FramePassScheduler] Graphics pass requires a name, target, and record callback");
+            return false;
+        }
+
+        ScheduledPass pass;
+        pass.name = name;
+        pass.type = PassType::Graphics;
+        pass.render_target = render_target;
+        pass.render_options = options;
+        pass.render_options.pass_name = name;
+        pass.setup = setup;
+        pass.graphics_record = record;
+        pass.user_data = user_data;
+        return AddPass(pass);
+    }
+
+    bool FramePassScheduler::BuildTextureBarrier(const VkImage image,
+                                                  const FramePassResourceState &before,
+                                                  const FramePassResourceState &after,
+                                                  const VkImageSubresourceRange &range,
+                                                  VkImageMemoryBarrier2 &barrier)
+    {
+        if(image==VK_NULL_HANDLE)
+            return false;
+
+        const bool layout_change = before.layout!=after.layout;
+        const bool memory_dependency = before.stage!=VK_PIPELINE_STAGE_2_NONE
+                                   && (HasWriteAccess(before.access)||HasWriteAccess(after.access));
+        if(!layout_change && !memory_dependency)
+            return false;
+
+        barrier = {};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        barrier.srcStageMask = before.stage;
+        barrier.srcAccessMask = before.access;
+        barrier.dstStageMask = after.stage;
+        barrier.dstAccessMask = after.access;
+        barrier.oldLayout = before.layout;
+        barrier.newLayout = after.layout;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = range;
+        return true;
+    }
+
+    bool FramePassScheduler::BuildBufferBarrier(const VkBuffer buffer,
+                                                 const FramePassResourceState &before,
+                                                 const VkPipelineStageFlags2 dst_stage,
+                                                 const VkAccessFlags2 dst_access,
+                                                 VkBufferMemoryBarrier2 &barrier)
+    {
+        if(buffer==VK_NULL_HANDLE)
+            return false;
+
+        if(before.stage==VK_PIPELINE_STAGE_2_NONE
+         || (!HasWriteAccess(before.access)&&!HasWriteAccess(dst_access)))
+            return false;
+
+        barrier = {};
+        barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+        barrier.srcStageMask = before.stage;
+        barrier.srcAccessMask = before.access;
+        barrier.dstStageMask = dst_stage;
+        barrier.dstAccessMask = dst_access;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = buffer;
+        barrier.offset = 0;
+        barrier.size = VK_WHOLE_SIZE;
+        return true;
+    }
+
+    bool FramePassScheduler::ApplyPassResources(graph::RenderCmdBuffer *cmd,
+                                                const ScheduledPass &pass)
+    {
+        ValueArray<VkImageMemoryBarrier2> image_barriers;
+        ValueArray<VkBufferMemoryBarrier2> buffer_barriers;
+
+        for(uint32_t i=0;i<pass.texture_use_count;++i)
+        {
+            const TextureUse &use = texture_uses[pass.texture_use_begin+i];
+            if(use.texture_index>=static_cast<uint32_t>(textures.GetCount()))
+                return false;
+
+            TextureRecord &record = textures[use.texture_index];
+            if(!record.texture || !record.texture->GetImage())
+                return false;
+
+            VkImageSubresourceRange range{};
+            range.aspectMask = record.texture->GetAspect();
+            range.baseMipLevel = 0;
+            range.levelCount = record.texture->GetMipLevel();
+            if(range.levelCount==0)
+                range.levelCount=1;
+            range.baseArrayLayer = 0;
+            range.layerCount = 1;
+
+            VkImageMemoryBarrier2 barrier{};
+            if(BuildTextureBarrier(record.texture->GetImage(),record.state,use.state,range,barrier))
+                image_barriers.Add(barrier);
+        }
+
+        for(uint32_t i=0;i<pass.buffer_use_count;++i)
+        {
+            const BufferUse &use = buffer_uses[pass.buffer_use_begin+i];
+            if(use.group_index>=static_cast<uint32_t>(buffer_groups.GetCount()))
+                return false;
+
+            int state_index = FindBufferState(use.buffer);
+            if(state_index<0)
+            {
+                BufferStateRecord record;
+                record.buffer = use.buffer;
+                state_index = buffer_states.Add(record);
+            }
+
+            VkBufferMemoryBarrier2 barrier{};
+            const FramePassResourceState &before = buffer_states[state_index].state;
+            if(BuildBufferBarrier(use.buffer,before,use.stage,use.access,barrier))
+                buffer_barriers.Add(barrier);
+        }
+
+        if(image_barriers.GetCount() || buffer_barriers.GetCount())
+        {
+            VkDependencyInfo dependency{};
+            dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dependency.imageMemoryBarrierCount = static_cast<uint32_t>(image_barriers.GetCount());
+            dependency.pImageMemoryBarriers = image_barriers.GetData();
+            dependency.bufferMemoryBarrierCount = static_cast<uint32_t>(buffer_barriers.GetCount());
+            dependency.pBufferMemoryBarriers = buffer_barriers.GetData();
+            cmd->PipelineBarrier2(dependency);
+        }
+
+        for(uint32_t i=0;i<pass.texture_use_count;++i)
+        {
+            const TextureUse &use = texture_uses[pass.texture_use_begin+i];
+            TextureRecord &record = textures[use.texture_index];
+            record.state = use.state;
+            record.texture->SetImageLayout(use.state.layout);
+        }
+
+        for(uint32_t i=0;i<pass.buffer_use_count;++i)
+        {
+            const BufferUse &use = buffer_uses[pass.buffer_use_begin+i];
+            const int state_index = FindBufferState(use.buffer);
+            if(state_index<0)
+                return false;
+
+            FramePassResourceState &state = buffer_states[state_index].state;
+            state.stage = use.stage;
+            state.access = use.access;
+        }
+
+        return true;
+    }
+
+    bool FramePassScheduler::ExecutePass(graph::RenderCmdBuffer *cmd,const ScheduledPass &pass)
+    {
+        if(!ApplyPassResources(cmd,pass))
+        {
+            GLogError("[FramePassScheduler] Resource transition failed for pass '%s'",pass.name);
+            return false;
+        }
+
+        if(pass.type==PassType::Compute)
+        {
+            const bool record_ok = pass.compute_record && pass.compute_record(cmd,pass.user_data);
+            if(!record_ok)
+                GLogError("[FramePassScheduler] Compute recording failed for pass '%s'",pass.name);
+            return record_ok;
+        }
+
+        graph::RenderPassOptions options = pass.render_options;
+        options.resources_prepared = true;
+        if(!cmd->BeginRendering(pass.render_target,&options))
+        {
+            GLogError("[FramePassScheduler] Could not begin graphics pass '%s'",pass.name);
+            return false;
+        }
+
+        const bool record_ok = pass.graphics_record && pass.graphics_record(cmd,pass.user_data);
+        cmd->EndRendering();
+        if(!record_ok)
+            GLogError("[FramePassScheduler] Graphics recording failed for pass '%s'",pass.name);
+        return record_ok;
+    }
+
+    bool FramePassScheduler::Execute(graph::RenderCmdBuffer *cmd)
+    {
+        if(!cmd || !cmd->IsBegin() || collecting_setup)
+        {
+            GLogError("[FramePassScheduler] Execute requires a recording command buffer and a closed setup phase");
+            return false;
+        }
+
+        for(int i=0;i<passes.GetCount();++i)
+            if(!ExecutePass(cmd,passes[i]))
+                return false;
+
+        return true;
+    }
+}

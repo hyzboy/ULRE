@@ -1,0 +1,149 @@
+#pragma once
+
+#include<hgl/type/ValueArray.h>
+#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKTexture.h>
+
+namespace hgl::ecs
+{
+    struct FramePassResourceState
+    {
+        VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
+        VkAccessFlags2 access = VK_ACCESS_2_NONE;
+        VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    };
+
+    struct FramePassTextureHandle
+    {
+        uint32_t index = 0xFFFFFFFFu;
+        bool IsValid() const { return index != 0xFFFFFFFFu; }
+    };
+
+    struct FramePassBufferGroupHandle
+    {
+        uint32_t index = 0xFFFFFFFFu;
+        bool IsValid() const { return index != 0xFFFFFFFFu; }
+    };
+
+    class FramePassScheduler
+    {
+    public:
+        using PassSetupFn = bool (*)(FramePassScheduler &, void *);
+        using ComputeRecordFn = bool (*)(graph::RenderCmdBuffer *, void *);
+        using GraphicsRecordFn = bool (*)(graph::RenderCmdBuffer *, void *);
+
+    private:
+        enum class PassType : uint8_t
+        {
+            Compute,
+            Graphics
+        };
+
+        struct TextureRecord
+        {
+            graph::Texture2D *texture = nullptr;
+            FramePassResourceState state;
+        };
+
+        struct BufferGroupRecord
+        {
+            uint32_t key = 0;
+        };
+
+        struct BufferStateRecord
+        {
+            VkBuffer buffer = VK_NULL_HANDLE;
+            FramePassResourceState state;
+        };
+
+        struct TextureUse
+        {
+            uint32_t texture_index = 0;
+            FramePassResourceState state;
+        };
+
+        struct BufferUse
+        {
+            uint32_t group_index = 0;
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
+            VkAccessFlags2 access = VK_ACCESS_2_NONE;
+        };
+
+        struct ScheduledPass
+        {
+            const char *name = nullptr;
+            PassType type = PassType::Compute;
+            graph::IRenderTarget *render_target = nullptr;
+            graph::RenderPassOptions render_options;
+            PassSetupFn setup = nullptr;
+            ComputeRecordFn compute_record = nullptr;
+            GraphicsRecordFn graphics_record = nullptr;
+            void *user_data = nullptr;
+            uint32_t texture_use_begin = 0;
+            uint32_t texture_use_count = 0;
+            uint32_t buffer_use_begin = 0;
+            uint32_t buffer_use_count = 0;
+        };
+
+        ValueArray<TextureRecord> textures;
+        ValueArray<BufferGroupRecord> buffer_groups;
+        ValueArray<BufferStateRecord> buffer_states;
+        ValueArray<ScheduledPass> passes;
+        ValueArray<TextureUse> texture_uses;
+        ValueArray<BufferUse> buffer_uses;
+
+        bool collecting_setup = false;
+        uint32_t active_texture_use_begin = 0;
+        uint32_t active_buffer_use_begin = 0;
+
+        FramePassResourceState InitialTextureState(VkImageLayout layout) const;
+        int FindBufferState(VkBuffer buffer) const;
+        bool AddPass(ScheduledPass &pass);
+        bool ExecutePass(graph::RenderCmdBuffer *cmd, const ScheduledPass &pass);
+        bool ApplyPassResources(graph::RenderCmdBuffer *cmd, const ScheduledPass &pass);
+
+    public:
+        FramePassScheduler() = default;
+
+        void ResetFrame();
+        void ClearTrackedResources();
+
+        FramePassTextureHandle TrackTexture(graph::Texture2D *texture);
+        FramePassBufferGroupHandle TrackBufferGroup(uint32_t group_key);
+
+        bool UseTexture(FramePassTextureHandle texture,
+                        VkPipelineStageFlags2 stage,
+                        VkAccessFlags2 access,
+                        VkImageLayout layout);
+        bool UseBufferGroup(FramePassBufferGroupHandle group,
+                            VkBuffer buffer,
+                            VkPipelineStageFlags2 stage,
+                            VkAccessFlags2 access);
+
+        bool AddComputePass(const char *name,
+                            PassSetupFn setup,
+                            ComputeRecordFn record,
+                            void *user_data = nullptr);
+        bool AddGraphicsPass(const char *name,
+                             graph::IRenderTarget *render_target,
+                             const graph::RenderPassOptions &options,
+                             PassSetupFn setup,
+                             GraphicsRecordFn record,
+                             void *user_data = nullptr);
+
+        bool Execute(graph::RenderCmdBuffer *cmd);
+
+        static bool BuildTextureBarrier(VkImage image,
+                                        const FramePassResourceState &before,
+                                        const FramePassResourceState &after,
+                                        const VkImageSubresourceRange &range,
+                                        VkImageMemoryBarrier2 &barrier);
+        static bool BuildBufferBarrier(VkBuffer buffer,
+                                       const FramePassResourceState &before,
+                                       VkPipelineStageFlags2 dst_stage,
+                                       VkAccessFlags2 dst_access,
+                                       VkBufferMemoryBarrier2 &barrier);
+    };
+}

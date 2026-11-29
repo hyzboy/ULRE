@@ -301,6 +301,7 @@ set(ECS_RENDER_SOURCES
     "support/render/WorldEntityRenderState.cpp"
     "support/render/WorldGPUResources.cpp"
     "support/render/WorldRenderRunner.cpp"
+    "support/render/FramePassScheduler.cpp"
     "support/render/WorldRenderPipelineRegistry.cpp"
     "support/render/WorldRenderEnvironment.cpp"
     "support/primitive/PrimitiveBuildSystem.cpp"
@@ -406,6 +407,7 @@ set(ECS_RENDER_HEADERS
     "support/render/WorldEntityRenderState.h"
     "support/render/WorldGPUResources.h"
     "support/render/WorldRenderRunner.h"
+    "support/render/FramePassScheduler.h"
     "support/render/WorldRenderPipelineRegistry.h"
     "support/render/WorldRenderEnvironment.h"
     "support/storage/CameraInfoStorage.h"
@@ -567,6 +569,7 @@ target_link_libraries(TestDebugBridgeLifecycle PRIVATE nlohmann_json::nlohmann_j
 add_ecs_test(TestDebugViewLifecycle tests/TestDebugViewLifecycle.cpp)
 
 add_ecs_test(TestCSMIncrementalPass tests/TestCSMIncrementalPass.cpp)
+add_ecs_test(TestFramePassScheduler tests/TestFramePassScheduler.cpp)
 add_ecs_test(TestGraphicsContextShutdownCallbacks tests/TestGraphicsContextShutdownCallbacks.cpp)
 
 # 包围盒 SoA 存储 + 值类型句柄（组件 → BoundingBoxDataStorage/BoundingBoxAccessor 改造）
@@ -895,6 +898,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestCSMIncrementalPass
         PROPERTIES LABELS "csm;pass")
+
+    add_test(
+        NAME TestFramePassScheduler
+        COMMAND TestFramePassScheduler
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestFramePassScheduler
+        PROPERTIES LABELS "ecs;render;synchronization" TIMEOUT 30)
 
     add_test(
         NAME TestGraphicsContextShutdownCallbacks

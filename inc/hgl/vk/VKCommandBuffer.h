@@ -154,6 +154,7 @@ struct RenderPassOptions
     bool load_color = false;
     bool load_depth = false;
     bool depth_read_only = false;
+    bool resources_prepared = false;
     const char *pass_name = nullptr;
     VkImageLayout color_old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageLayout depth_old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
