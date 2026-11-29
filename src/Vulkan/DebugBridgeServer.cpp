@@ -423,11 +423,24 @@ bool DebugBridgeServer::Execute()
 {
 #ifdef _WIN32
     constexpr DWORD kMaxRequestBytes=1024u*1024u;
-    pipe_handle=CreateNamedPipeA(
-        pipe_name.c_str(),
-        PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED,
-        PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_WAIT,
-        1,kMaxRequestBytes,kMaxRequestBytes,0,nullptr);
+    for(uint32_t attempt=0u;attempt<40u;++attempt)
+    {
+        pipe_handle=CreateNamedPipeA(
+            pipe_name.c_str(),
+            PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_WAIT,
+            1,kMaxRequestBytes,kMaxRequestBytes,0,nullptr);
+        if(pipe_handle!=INVALID_HANDLE_VALUE)
+            break;
+
+        const DWORD error=GetLastError();
+        if(error!=ERROR_PIPE_BUSY)
+        {
+            GLogError(u8"[DebugBridge] CreateNamedPipe failed: %u",static_cast<unsigned>(error));
+            return false;
+        }
+        hgl::SleepSecond(0.025);
+    }
 
     if(pipe_handle==INVALID_HANDLE_VALUE)
     {
