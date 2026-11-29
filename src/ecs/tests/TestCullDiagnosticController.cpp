@@ -118,6 +118,22 @@ int main()
         GLogError(u8"Cull diagnostic decision append failed");
     }
 
+    CullDiagnosticDecision entity_decision;
+    entity_decision.identity.entity_index = 13u;
+    entity_decision.identity.entity_generation = 2u;
+    entity_decision.identity.template_id = 4u;
+    entity_decision.identity.part_row = kCullDiagnosticInvalidRow;
+    entity_decision.identity.meshlet_row = kCullDiagnosticInvalidRow;
+    entity_decision.outcome = CullDiagnosticOutcome::Rejected;
+    entity_decision.first_reject_stage =
+        static_cast<uint32_t>(CullDiagnosticFilterStage::S3EntityFrustum);
+    if (!controller.AddDecision(run_id, entity_decision)
+        || controller.GetDecisions(run_id).GetCount() != 2)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic entity-level rejection decision was rejected");
+    }
+
     if (!controller.MarkCapturePointCaptured(
             run_id, CullDiagnosticCapturePoint::T7HistoryPublish)
         || !controller.MarkReady(run_id)

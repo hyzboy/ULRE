@@ -1026,6 +1026,77 @@ namespace hgl::ecs
                 diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
                 return;
             }
+
+            hgl::ValueArray<CullDiagnosticGPURecord> gpu_records;
+            if (!gpu_records.Resize(static_cast<int>(header.count)))
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
+                return;
+            }
+            const VkDeviceSize record_bytes =
+                VkDeviceSize(header.count) * sizeof(CullDiagnosticGPURecord);
+            if (record_bytes != 0u
+                && !graph::ReadbackBuffer(
+                    cull_diagnostic_buffer_,
+                    capture.buffer_offset + sizeof(header),
+                    record_bytes,
+                    gpu_records.GetData()))
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::GPUIncomplete);
+                return;
+            }
+
+            const CullDiagnosticRequest *request =
+                diagnostic.GetRequest(run_id);
+            for (uint32_t i = 0u; i < header.count; ++i)
+            {
+                const CullDiagnosticGPURecord &gpu = gpu_records[i];
+                CullDiagnosticDecision decision;
+                decision.identity.entity_index = gpu.entity_index;
+                decision.identity.entity_generation = gpu.entity_generation;
+                decision.identity.template_id = gpu.template_id;
+                decision.identity.part_row = gpu.part_row;
+                decision.identity.meshlet_row = gpu.meshlet_row;
+                decision.identity.geometry_id = gpu.geometry_id;
+                decision.temporal_phase = request
+                    ? request->temporal_phase
+                    : CullDiagnosticTemporalPhase::Reference;
+                decision.hzb_mip = gpu.hzb_mip;
+                decision.screen_texel_min_x = gpu.screen_texel_min_x;
+                decision.screen_texel_min_y = gpu.screen_texel_min_y;
+                decision.screen_texel_max_x = gpu.screen_texel_max_x;
+                decision.screen_texel_max_y = gpu.screen_texel_max_y;
+                decision.nearest_depth = gpu.nearest_depth;
+                decision.hzb_max_depth = gpu.hzb_extreme_depth;
+
+                for (uint32_t stage = static_cast<uint32_t>(
+                         CullDiagnosticFilterStage::S3EntityFrustum);
+                     stage <= static_cast<uint32_t>(
+                         CullDiagnosticFilterStage::S8MeshletHiZ);
+                     ++stage)
+                {
+                    if ((gpu.rejected_stage_mask & (1u << stage)) != 0u)
+                    {
+                        decision.first_reject_stage = stage;
+                        decision.filter_stage =
+                            static_cast<CullDiagnosticFilterStage>(stage);
+                        decision.outcome = CullDiagnosticOutcome::Rejected;
+                        break;
+                    }
+                    if ((gpu.evaluated_stage_mask & (1u << stage)) != 0u)
+                    {
+                        decision.filter_stage =
+                            static_cast<CullDiagnosticFilterStage>(stage);
+                        decision.outcome = CullDiagnosticOutcome::Passed;
+                    }
+                }
+
+                if (!diagnostic.AddDecision(run_id, decision))
+                {
+                    diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
+                    return;
+                }
+            }
         }
 
         const uint64_t capture_world_id =

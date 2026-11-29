@@ -214,7 +214,7 @@ namespace hgl::ecs
         if (decisions_.GetCount()
             >= static_cast<int>(active_request_.max_records))
             return false;
-        if (!decision.identity.IsValid())
+        if (!decision.identity.IsRejectionSelectorValid())
             return false;
 
         decisions_.Add(decision);
