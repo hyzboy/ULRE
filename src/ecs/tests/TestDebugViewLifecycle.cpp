@@ -91,6 +91,7 @@ int main()
 
     {
         ECSContext input_world("ViewModeShortcuts");
+        input_world.SetActive(true);
         auto input=input_world.RegisterSystem<hgl::ecs::InputSystem>();
         auto view_mode=input_world.RegisterSystem<hgl::ecs::ViewModeSystem>();
         if(!input || !view_mode)
@@ -108,32 +109,32 @@ int main()
 
         send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Pressed);
         send_key(hgl::io::KeyboardButton::_1,hgl::io::KeyboardEventID::Pressed);
-        view_mode->Update(0.0f);
+        input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::Off)
             return 18;
 
         DebugViewController::RequestMode(DebugViewMode::WorldPosition);
-        view_mode->Update(0.0f);
+        input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::WorldPosition)
             return 19;
 
         send_key(hgl::io::KeyboardButton::_1,hgl::io::KeyboardEventID::Released);
-        view_mode->Update(0.0f);
+        input_world.Tick(0.0f);
         send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Pressed);
-        view_mode->Update(0.0f);
+        input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
             return 20;
 
         DebugViewController::RequestMode(DebugViewMode::WorldNormal);
-        view_mode->Update(0.0f);
+        input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::WorldNormal)
             return 21;
         send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
         send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
-        view_mode->Update(0.0f);
+        input_world.Tick(0.0f);
         send_key(hgl::io::KeyboardButton::RightAlt,hgl::io::KeyboardEventID::Pressed);
         send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Pressed);
-        view_mode->Update(0.0f);
+        input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
             return 22;
         send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
