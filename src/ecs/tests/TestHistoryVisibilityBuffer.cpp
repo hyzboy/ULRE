@@ -48,6 +48,19 @@ int main()
         return 3;
     }
 
+    if (!history.Publish(7u, 18u, published, true, 0u))
+    {
+        GLogError(u8"HistoryVisibilityBuffer ring wrap publication failed");
+        return 6;
+    }
+    ValueArray<CullDiagnosticIdentity> wrapped_seed;
+    if (!history.GetSeedSet(7u, 19u, wrapped_seed)
+        || wrapped_seed.GetCount() != published.GetCount())
+    {
+        GLogError(u8"HistoryVisibilityBuffer ring wrap seed reuse failed");
+        return 7;
+    }
+
     ValueArray<CullDiagnosticIdentity> duplicate_candidates;
     duplicate_candidates.Add(visible_a);
     duplicate_candidates.Add(visible_a);
