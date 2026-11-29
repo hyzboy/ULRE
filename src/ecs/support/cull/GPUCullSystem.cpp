@@ -1026,6 +1026,15 @@ namespace hgl::ecs
                 || header.overflow != 0u
                 || header.count > header.capacity)
             {
+                GLogWarning(u8"[GPUCullSystem] Cull diagnostic capture invalid: "
+                            u8"frame=%llu header_frame=%u count=%u overflow=%u "
+                            u8"header_capacity=%u capture_capacity=%u",
+                            static_cast<unsigned long long>(frame_serial),
+                            header.frame_serial,
+                            header.count,
+                            header.overflow,
+                            header.capacity,
+                            capture.record_capacity);
                 diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
                 return;
             }
