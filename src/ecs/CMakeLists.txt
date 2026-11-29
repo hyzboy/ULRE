@@ -129,6 +129,7 @@ set(ECS_CORE_SOURCES
     "core/system/SystemRegistry.cpp"
     "support/cull/BatchLayoutStaging.cpp"
     "support/cull/CullDiagnosticController.cpp"
+    "support/cull/CullDiagnosticIdentityMap.cpp"
     "support/cull/VisibilityDataStorage.cpp"
     "support/material/MaterialVariantTable.cpp"
     "support/pipeline/RenderStrategyParity.cpp"
@@ -368,6 +369,7 @@ set(ECS_RENDER_HEADERS
     "support/cull/CPUCullReferenceSystem.h"
     "support/cull/CullDiagnosticContract.h"
     "support/cull/CullDiagnosticController.h"
+    "support/cull/CullDiagnosticIdentityMap.h"
     "support/cull/GPUCullSystem.h"
     "support/cull/ModelGroupRoutingTables.h"
     "support/debug/DebugViewController.h"
@@ -748,6 +750,9 @@ add_ecs_test(TestCullDiagnosticContract tests/TestCullDiagnosticContract.cpp)
 # 双层 Hi-Z 冻结运行器：单次快照、状态机、Early/Late 集合闭合与记录上限。
 add_ecs_test(TestCullDiagnosticController tests/TestCullDiagnosticController.cpp)
 
+# 双层 Hi-Z 稳定整数候选身份映射与去重。
+add_ecs_test(TestCullDiagnosticIdentityMap tests/TestCullDiagnosticIdentityMap.cpp)
+
 # 落地T5.2判据：逐部件展开的 CPU 参考实现 vs 着色器口径（矩阵顺序/LOD 选级/阴影代理，不碰设备）
 add_ecs_test(TestGPUModelExpansionParity tests/TestGPUModelExpansionParity.cpp)
 
@@ -783,6 +788,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestCullDiagnosticController
+        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    add_test(
+        NAME TestCullDiagnosticIdentityMap
+        COMMAND TestCullDiagnosticIdentityMap
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCullDiagnosticIdentityMap
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
 
     add_test(NAME TestFrameDebugger COMMAND TestFrameDebugger
