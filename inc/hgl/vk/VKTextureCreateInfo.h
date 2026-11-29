@@ -349,7 +349,9 @@ struct SwapchainDepthTextureCreateInfo:public TextureCreateInfo
         :TextureCreateInfo( VK_IMAGE_ASPECT_DEPTH_BIT,
                             fmt,
                             ext,
-                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|(transfer_src?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
+                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                                |VK_IMAGE_USAGE_SAMPLED_BIT
+                                |(transfer_src?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
                             ImageTiling::Optimal,
                             VK_IMAGE_LAYOUT_UNDEFINED,
                             n){}

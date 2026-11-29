@@ -408,9 +408,6 @@ namespace hgl::ecs
         {
             hzb_initialized_ = true;
         }
-        // 深度纹理 bindless descriptor 在当前 descriptor-buffer 模式下仍需
-        // 完成视图类型/格式的回归；未完成前不派发，世界地址保持 0。
-        return false;
 
         auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         auto *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
@@ -428,7 +425,7 @@ namespace hgl::ecs
         if (depth_image != VK_NULL_HANDLE)
         {
             VkImageSubresourceRange range{};
-            range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
             range.baseMipLevel = 0;
             range.levelCount = 1;
             range.baseArrayLayer = 0;
@@ -461,7 +458,7 @@ namespace hgl::ecs
 
         bindless->BindToCmd(static_cast<VkCommandBuffer>(*cmd),
                             hzb_compute_pipeline_->GetPipelineLayout(),
-                            1,
+                            0,
                             VK_PIPELINE_BIND_POINT_COMPUTE);
         cmd->BindPipeline(hzb_compute_pipeline_);
 
@@ -507,27 +504,6 @@ namespace hgl::ecs
             src_width = dst_width;
             src_height = dst_height;
             dst_offset += dst_width * dst_height;
-        }
-
-        if (depth_image != VK_NULL_HANDLE)
-        {
-            VkImageSubresourceRange range{};
-            range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            range.baseMipLevel = 0;
-            range.levelCount = 1;
-            range.baseArrayLayer = 0;
-            range.layerCount = 1;
-            cmd->ImageMemoryBarrier2(depth_image,
-                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
-                                         | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                                     VK_ACCESS_2_SHADER_READ_BIT,
-                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
-                                         | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                     old_depth_layout,
-                                     range);
-            depth->SetImageLayout(old_depth_layout);
         }
 
         return true;

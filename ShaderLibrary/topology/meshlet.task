@@ -95,8 +95,10 @@ void main()
 
         if (transform_available)
         {
-            hzb_world_center =
-                (transform_matrix * vec4(bound.center_radius.xyz, 1.0)).xyz;
+            const vec3 local_center = bound.center_radius.xyz;
+            const vec3 world_center =
+                (transform_matrix * vec4(local_center, 1.0)).xyz;
+            hzb_world_center = world_center;
             const float matrix_norm = sqrt(
                 dot(transform_matrix[0].xyz, transform_matrix[0].xyz)
                 + dot(transform_matrix[1].xyz, transform_matrix[1].xyz)
