@@ -128,6 +128,7 @@ static bool ReadUInt32Member(const nlohmann::json &object,
     return true;
 }
 
+
 static bool ReadUInt32Param(const debug_bridge::Request &request,
                            const char *name,
                            uint32_t &out_value)
@@ -190,6 +191,7 @@ static nlohmann::json MakeCullDiagnosticSnapshotJSON(uint64_t run_id)
         {"valid",true},
         {"available",snapshot.status==hgl::ecs::CullDiagnosticStatus::Ready},
         {"run_id",snapshot.run_id},
+        {"snapshot_id",snapshot.snapshot_id},
         {"status",CullDiagnosticStatusName(snapshot.status)},
         {"error",CullDiagnosticErrorName(snapshot.error)},
         {"source_world_id",snapshot.source_world_id},
@@ -736,6 +738,20 @@ bool DebugBridgeServer::Execute()
         else if(method=="compare_cull_diagnostic")
         {
             const nlohmann::json &params=parsed.GetParams();
+            uint64_t snapshot_id=0u;
+            const auto snapshot_it=params.find("snapshot_id");
+            const bool has_snapshot_id=snapshot_it!=params.end();
+            bool valid_snapshot_id=true;
+            if(has_snapshot_id)
+            {
+                if(!snapshot_it->is_number_unsigned())
+                    valid_snapshot_id=false;
+                else
+                {
+                    snapshot_id=snapshot_it->get<uint64_t>();
+                    valid_snapshot_id=snapshot_id!=0u;
+                }
+            }
             hgl::ValueArray<hgl::ecs::CullDiagnosticIdentity> baseline_visible;
             hgl::ValueArray<hgl::ecs::CullDiagnosticIdentity> rejected;
             uint32_t candidate_count=0u;
@@ -774,6 +790,10 @@ bool DebugBridgeServer::Execute()
                     cull_run_id,snapshot);
             if(!has_run)
                 result=nlohmann::json{{"valid",false},{"error","unknown_run"}};
+            else if(!valid_snapshot_id
+                    || (has_snapshot_id
+                        && snapshot.snapshot_id!=snapshot_id))
+                result=nlohmann::json{{"valid",false},{"error","invalid_snapshot"}};
             else if(!valid_inputs)
                 result=nlohmann::json{{"valid",false},{"error","invalid_comparison_evidence"}};
             else

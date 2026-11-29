@@ -44,6 +44,7 @@ int main()
     CullDiagnosticSnapshot snapshot;
     if (!controller.GetSnapshot(run_id, snapshot)
         || snapshot.status != CullDiagnosticStatus::Queued
+        || snapshot.snapshot_id != run_id
         || snapshot.source_world_id != 7u
         || snapshot.source_frame_serial != 41u
         || snapshot.history_frame_serial != 40u)

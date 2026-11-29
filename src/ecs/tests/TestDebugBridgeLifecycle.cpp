@@ -212,6 +212,7 @@ int main()
     const char cull_diagnostic_compare[]=
         "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"compare_cull_diagnostic\","
         "\"params\":{\"run_id\":1,\"baseline_world_id\":1,\"rejected_world_id\":1,"
+        "\"snapshot_id\":1,"
         "\"baseline_frame_serial\":42,\"rejected_frame_serial\":42,"
         "\"candidate_count\":1,\"passed_count\":0,\"rejected_count\":1,"
         "\"not_evaluated_count\":0,\"overflow_count\":0,"

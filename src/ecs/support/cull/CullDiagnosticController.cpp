@@ -41,6 +41,7 @@ namespace hgl::ecs
         active_snapshot_ = CullDiagnosticSnapshot{};
         active_snapshot_.status = CullDiagnosticStatus::Queued;
         active_snapshot_.run_id = active_run_id_;
+        active_snapshot_.snapshot_id = active_run_id_;
         active_snapshot_.source_world_id = normalized.snapshot_world_id;
         active_snapshot_.source_frame_serial = normalized.snapshot_frame_serial;
         active_snapshot_.history_frame_serial = normalized.history_frame_serial;

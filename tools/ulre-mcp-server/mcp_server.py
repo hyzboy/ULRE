@@ -242,6 +242,7 @@ TOOLS = [
         "description": "Compare baseline visible identities against GPU rejection evidence.",
         "inputSchema": {"type": "object", "properties": {
             "run_id": {"type": "integer", "minimum": 1},
+            "snapshot_id": {"type": "integer", "minimum": 1},
             "baseline_world_id": {"type": "integer", "minimum": 1},
             "rejected_world_id": {"type": "integer", "minimum": 1},
             "baseline_frame_serial": {"type": "integer", "minimum": 1},

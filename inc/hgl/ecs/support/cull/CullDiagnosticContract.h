@@ -228,6 +228,7 @@ namespace hgl::ecs
         CullDiagnosticError error =
             CullDiagnosticError::None;
         uint64_t run_id = 0;
+        uint64_t snapshot_id = 0;
         uint32_t source_world_id = 0;
         uint32_t source_frame_serial = 0;
         uint32_t history_frame_serial = 0;
