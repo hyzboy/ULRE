@@ -1,9 +1,49 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace hgl::ecs
 {
+    struct alignas(16) CullDiagnosticGPUBufferHeader
+    {
+        uint32_t count = 0;
+        uint32_t overflow = 0;
+        uint32_t capacity = 0;
+        uint32_t frame_serial = 0;
+    };
+
+    struct alignas(16) CullDiagnosticGPURecord
+    {
+        uint32_t entity_index = 0;
+        uint32_t entity_generation = 0;
+        uint32_t template_id = 0;
+        uint32_t part_row = 0xFFFFFFFFu; // Entity-level decision sentinel.
+        uint32_t geometry_id = 0;
+        uint32_t evaluated_stage_mask = 0;
+        uint32_t rejected_stage_mask = 0;
+        uint32_t instance_row = 0xFFFFFFFFu; // Not assigned until a part is emitted.
+        uint32_t hzb_mip = 0;
+        uint32_t screen_texel_min_x = 0;
+        uint32_t screen_texel_min_y = 0;
+        uint32_t screen_texel_max_x = 0;
+        uint32_t screen_texel_max_y = 0;
+        float nearest_depth = 1.0f;
+        float hzb_extreme_depth = 0.0f;
+        uint32_t hzb_sampled = 0;
+    };
+
+    static_assert(sizeof(CullDiagnosticGPUBufferHeader) == 16,
+                  "Cull diagnostic GPU header must remain 16 bytes");
+    static_assert(sizeof(CullDiagnosticGPURecord) == 64,
+                  "Cull diagnostic GPU record must remain 64 bytes");
+    static_assert(offsetof(CullDiagnosticGPURecord, hzb_mip) == 32,
+                  "Cull diagnostic HZB fields must follow identity fields");
+    static_assert(offsetof(CullDiagnosticGPURecord, nearest_depth) == 52,
+                  "Cull diagnostic HZB depth field offset changed");
+    static_assert(offsetof(CullDiagnosticGPURecord, hzb_sampled) == 60,
+                  "Cull diagnostic HZB sample flag offset changed");
+
     enum class CullDiagnosticExecution : uint8_t
     {
         Baseline,

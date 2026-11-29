@@ -41,6 +41,7 @@ namespace hgl::shader::contract
         CullBypass  = 2u,
         DiagnosticCumulative = 4u,
         DiagnosticIsolated = 8u,
+        DiagnosticRecords = 256u,
         DiagnosticStageShift = 4u,
         DiagnosticStageMask = 15u,
     };

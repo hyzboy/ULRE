@@ -134,9 +134,11 @@ namespace hgl::ecs
         SAFE_CLEAR(custom_data_out_buffer_);
         SAFE_CLEAR(meshlet_work_item_buffer_);
         SAFE_CLEAR(meshlet_work_item_count_buffer_);
+        SAFE_CLEAR(cull_diagnostic_buffer_);
         SAFE_CLEAR(hzb_depth_buffer_);
         meshlet_work_item_addr_ = 0;
         meshlet_work_item_count_addr_ = 0;
+        cull_diagnostic_addr_ = 0;
         hzb_depth_addr_ = 0;
         hzb_width_ = 0;
         hzb_height_ = 0;
@@ -760,6 +762,24 @@ namespace hgl::ecs
                 device_->GetBufferDeviceAddressAligned16(meshlet_work_item_count_buffer_->GetBuffer());
         }
 
+        {
+            const VkDeviceSize diagnostic_bytes =
+                kCullDiagnosticSlotBytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+            cull_diagnostic_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.CullDiagnostic",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                diagnostic_bytes, diagnostic_bytes, nullptr,
+                graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            if (!cull_diagnostic_buffer_)
+                return false;
+            cull_diagnostic_addr_ =
+                device_->GetBufferDeviceAddressAligned16(
+                    cull_diagnostic_buffer_->GetBuffer());
+        }
+
         // ── T3i（③ 多批）：批标签 / 分区 / 每批计数（按帧槽分份；CPU 只写当前份）──
         // tag = kSlots × kMaxVisibleEntities × u32；info = kSlots × kArenaPasses × kBatchBlockStride × 8 B；
         // counter = kSlots × kArenaPasses × kBatchBlockStride × u32（每块末位 = 该块 overflow 槽）。
@@ -879,6 +899,46 @@ namespace hgl::ecs
         // 所以写表侧（ECSContext::SyncWorldAddresses）不需要知道槽步长。
         const uint32_t slot = context_ ? (context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL) : 0u;
         return expansion_arena_addr_ + uint64_t(slot) * uint64_t(kExpansionSlotBytes);
+    }
+
+    uint64_t GPUCullSystem::GetCullDiagnosticAddress() const
+    {
+        if (!cull_diagnostic_addr_)
+            return 0u;
+
+        const uint32_t slot = context_
+            ? context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL
+            : 0u;
+        return cull_diagnostic_addr_
+            + uint64_t(slot) * uint64_t(kCullDiagnosticSlotBytes);
+    }
+
+    uint32_t GPUCullSystem::GetCullDiagnosticRecordCapacity() const
+    {
+        const CullDiagnosticController &diagnostic =
+            CullDiagnosticController::GetActive();
+        const uint64_t run_id = diagnostic.GetActiveRunId();
+        if (run_id == 0u)
+            return 0u;
+
+        CullDiagnosticSnapshot snapshot;
+        const CullDiagnosticRequest *request = diagnostic.GetRequest(run_id);
+        if (!request
+            || !diagnostic.GetSnapshot(run_id, snapshot)
+            || (snapshot.status != CullDiagnosticStatus::Waiting
+                && snapshot.status != CullDiagnosticStatus::Running))
+            return 0u;
+
+        const uint32_t part_stages =
+            CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S4PartFrustum)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ);
+        if ((request->stage_mask & part_stages) == 0u)
+            return 0u;
+
+        return request->max_records < kCullDiagnosticRecordCapacity
+            ? request->max_records
+            : kCullDiagnosticRecordCapacity;
     }
 
     void GPUCullSystem::WriteModelExpansionArena(const uint32_t slot)    {
@@ -1335,6 +1395,13 @@ namespace hgl::ecs
                         << graph::kModelExpansionDiagnosticStageShift;
                 }
 
+                const uint32_t part_diagnostic_stages =
+                    CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S4PartFrustum)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ);
+                if ((diagnostic_request->stage_mask & part_diagnostic_stages) != 0u)
+                    diagnostic_flags |= graph::kModelExpansionFlagDiagnosticRecords;
+
                 if (diagnostic_flags != 0u)
                     SetCullDiagnosticFlags(diagnostic_flags);
                 diagnostic.MarkRunning(diagnostic_run_id);
@@ -1373,6 +1440,30 @@ namespace hgl::ecs
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                   VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        const uint32_t diagnostic_capacity = GetCullDiagnosticRecordCapacity();
+        if (diagnostic_capacity != 0u && cull_diagnostic_buffer_)
+        {
+            const VkDeviceSize diagnostic_offset =
+                VkDeviceSize(batch_slot) * kCullDiagnosticSlotBytes;
+            cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
+                            diagnostic_offset,
+                            sizeof(CullDiagnosticGPUBufferHeader), 0u);
+            cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
+                            diagnostic_offset
+                                + offsetof(CullDiagnosticGPUBufferHeader, capacity),
+                            sizeof(uint32_t), diagnostic_capacity);
+            cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
+                            diagnostic_offset
+                                + offsetof(CullDiagnosticGPUBufferHeader, frame_serial),
+                            sizeof(uint32_t), frame_slot);
+            cmd->BufferMemoryBarrier2(cull_diagnostic_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT
+                                          | VK_ACCESS_2_SHADER_WRITE_BIT);
+        }
 
         if (meshlet_work_item_count_buffer_)
         {

@@ -22,16 +22,30 @@ uint HZBGetMipOffset(uint mip, uint width, uint height)
     return offset;
 }
 
-bool HZBTestSphere(uint64_t hzb_addr,
-                   uint hzb_width,
-                   uint hzb_height,
-                   uint hzb_mip_count,
-                   mat4 view_projection,
-                   vec3 world_center,
-                   float world_radius,
-                   vec2 viewport_size,
-                   bool reversed_z)
+struct HZBSphereTestDetails
 {
+    uint mip;
+    uvec4 screen_texel_bounds;
+    float nearest_depth;
+    float extreme_depth;
+    uint sampled;
+};
+
+bool HZBTestSphereDetailed(uint64_t hzb_addr,
+                           uint hzb_width,
+                           uint hzb_height,
+                           uint hzb_mip_count,
+                           mat4 view_projection,
+                           vec3 world_center,
+                           float world_radius,
+                           vec2 viewport_size,
+                           bool reversed_z,
+                           out HZBSphereTestDetails details)
+{
+    const float conservative_depth = reversed_z ? 0.0 : 1.0;
+    details = HZBSphereTestDetails(
+        0u, uvec4(0u), conservative_depth, conservative_depth, 0u);
+
     if (hzb_addr == 0ul || hzb_width == 0u || hzb_height == 0u
         || hzb_mip_count == 0u || world_radius < 0.0)
         return true;
@@ -105,6 +119,12 @@ bool HZBTestSphere(uint64_t hzb_addr,
     texel_min = clamp(texel_min, ivec2(0), ivec2(mip_width - 1u, mip_height - 1u));
     texel_max = clamp(texel_max, ivec2(0), ivec2(mip_width - 1u, mip_height - 1u));
 
+    details.mip = mip;
+    details.screen_texel_bounds = uvec4(
+        uint(texel_min.x), uint(texel_min.y),
+        uint(texel_max.x), uint(texel_max.y));
+    details.nearest_depth = near_depth;
+
     if (reversed_z)
     {
         float hzb_min_depth = 1.0;
@@ -114,6 +134,8 @@ bool HZBTestSphere(uint64_t hzb_addr,
             hzb_min_depth = min(hzb_min_depth,
                                 hzb.values[mip_offset + uint(y) * mip_width + uint(x)]);
         }
+        details.extreme_depth = hzb_min_depth;
+        details.sampled = 1u;
         return near_depth >= hzb_min_depth - 1e-5;
     }
     else
@@ -125,8 +147,27 @@ bool HZBTestSphere(uint64_t hzb_addr,
             hzb_max_depth = max(hzb_max_depth,
                                 hzb.values[mip_offset + uint(y) * mip_width + uint(x)]);
         }
+        details.extreme_depth = hzb_max_depth;
+        details.sampled = 1u;
         return near_depth <= hzb_max_depth + 1e-5;
     }
+}
+
+bool HZBTestSphere(uint64_t hzb_addr,
+                   uint hzb_width,
+                   uint hzb_height,
+                   uint hzb_mip_count,
+                   mat4 view_projection,
+                   vec3 world_center,
+                   float world_radius,
+                   vec2 viewport_size,
+                   bool reversed_z)
+{
+    HZBSphereTestDetails details;
+    return HZBTestSphereDetailed(hzb_addr, hzb_width, hzb_height,
+                                 hzb_mip_count, view_projection, world_center,
+                                 world_radius, viewport_size, reversed_z,
+                                 details);
 }
 
 #endif

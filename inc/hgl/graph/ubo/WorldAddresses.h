@@ -54,6 +54,9 @@ namespace hgl::graph
         uint32_t hzb_height = 0;                // HZB Mip0 高度。
         uint32_t hzb_mip_count = 0;             // HZB Mip 链层级数。
         uint32_t hzb_reserved = 0;              // 保留字段，保持 16B 对齐。
+        uint64_t addr_cull_diagnostic = 0;        // 当前帧槽的 GPU 剔除诊断记录缓冲。
+        uint32_t cull_diagnostic_capacity = 0;    // 当前诊断请求允许写入的记录数；0 = 禁用记录。
+        uint32_t cull_diagnostic_reserved = 0;
     };
 
     /// 表槽数 = per-frame 槽总数（每帧写自己那一槽）。

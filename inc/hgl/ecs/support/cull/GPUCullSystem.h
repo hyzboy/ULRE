@@ -13,6 +13,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
 #include <hgl/ecs/support/cull/BatchLayoutStaging.h>
+#include <hgl/ecs/support/cull/CullDiagnosticContract.h>
 #include <hgl/graph/ubo/ModelExpansionArena.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
@@ -139,8 +140,17 @@ namespace hgl::ecs
         static constexpr uint32_t kArenaRows          = kArenaPasses * kArenaRowsPerPass;
         static constexpr uint32_t kMeshletWorkItemCapacity = kArenaRows;
         static constexpr uint32_t kMeshletWorkItemCountSlotBytes = 16u;
+        static constexpr uint32_t kCullDiagnosticRecordCapacity = 65520u;
+        static constexpr VkDeviceSize kCullDiagnosticSlotBytes =
+            sizeof(CullDiagnosticGPUBufferHeader)
+            + VkDeviceSize(kCullDiagnosticRecordCapacity)
+                * sizeof(CullDiagnosticGPURecord);
         static_assert(kMeshletWorkItemCapacity >= kArenaRows,
                       "kMeshletWorkItemCapacity 必须覆盖完整 ModelExpansion Arena");
+        static_assert(kCullDiagnosticSlotBytes % 16u == 0u,
+                      "Cull diagnostic slot must preserve 16-byte address alignment");
+        static_assert(kCullDiagnosticSlotBytes <= VkDeviceSize(4u * 1024u * 1024u),
+                      "Cull diagnostic slot must fit one bounded buffer capture");
 
         // T3.1：桶组基址表的行空间必须与竞技场扇区**同形**（同一下标算法
         // `pass * kArenaRowsPerPass + 实体下标`），否则展开侧读到的基址错位。
@@ -269,6 +279,9 @@ namespace hgl::ecs
         graph::DeviceBuffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
         uint64_t GetMeshletWorkItemAddress() const { return meshlet_work_item_addr_; }
         uint64_t GetMeshletWorkItemCountAddress() const { return meshlet_work_item_count_addr_; }
+        graph::DeviceBuffer *GetCullDiagnosticBuffer() const { return cull_diagnostic_buffer_; }
+        uint64_t GetCullDiagnosticAddress() const;
+        uint32_t GetCullDiagnosticRecordCapacity() const;
         uint64_t GetHZBDepthAddress() const { return (hzb_culling_enabled_ && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_depth_addr_ : 0; }
         uint32_t GetHZBWidth() const { return hzb_width_; }
         uint32_t GetHZBHeight() const { return hzb_height_; }
@@ -451,6 +464,8 @@ namespace hgl::ecs
         uint64_t meshlet_work_item_addr_ = 0;
         graph::DeviceBuffer *meshlet_work_item_count_buffer_ = nullptr;
         uint64_t meshlet_work_item_count_addr_ = 0;
+        graph::DeviceBuffer *cull_diagnostic_buffer_ = nullptr;
+        uint64_t cull_diagnostic_addr_ = 0;
         graph::DeviceBuffer *hzb_depth_buffer_ = nullptr;
         uint64_t hzb_depth_addr_ = 0;
         uint32_t hzb_width_ = 0;

@@ -479,7 +479,9 @@ namespace hgl::ecs
                                                const uint64_t hzb_depth_address,
                                                const uint32_t hzb_width,
                                                const uint32_t hzb_height,
-                                               const uint32_t hzb_mip_count)
+                                               const uint32_t hzb_mip_count,
+                                               const uint64_t cull_diagnostic_address,
+                                               const uint32_t cull_diagnostic_capacity)
     {
         if (!world_addresses_table || !environment || !entity_render_state || !render_data)
             return false;
@@ -547,6 +549,9 @@ namespace hgl::ecs
             want.hzb_height = hzb_height;
             want.hzb_mip_count = hzb_mip_count;
             want.hzb_reserved = dst->hzb_reserved;
+            want.addr_cull_diagnostic = cull_diagnostic_address;
+            want.cull_diagnostic_capacity = cull_diagnostic_capacity;
+            want.cull_diagnostic_reserved = 0u;
         }
 
         want.addr_shadow = pick(

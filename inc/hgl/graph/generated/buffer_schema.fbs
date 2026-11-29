@@ -149,6 +149,9 @@ table WorldAddresses
   hzb_height: uint;
   hzb_mip_count: uint;
   hzb_reserved: uint;
+  addr_cull_diagnostic: ulong;
+  cull_diagnostic_capacity: uint;
+  cull_diagnostic_reserved: uint;
 }
 
 // inc/hgl/graph/ubo/LightRow.h → LightRow

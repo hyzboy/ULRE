@@ -41,11 +41,12 @@ namespace hgl::graph
      * `l2w_out` 就指向段内行号。段内行号与剔除实例行号**一一对应**（`l2w_base_row + inst_row`）
      * ⇒ 无需第二张映射表。
      *
-     * `flags` 位定义：位 0 = 展开分支启用；位 1 = 仅诊断身份图模式绕过空间剔除。
+     * `flags` 位定义见 `ModelExpansionFlag`：展开/剔除旁路/诊断模式与阶段编码；
+     * bit 8 仅在 Part 诊断请求期间启用有界 GPU 判定记录。
      */
     struct alignas(16) HGL_SSBO_ROW ModelExpansionArena
     {
-        uint32_t flags = 0;                     ///< 位 0 = 展开启用（其余位保留 = 0）
+        uint32_t flags = 0;                     ///< 展开、剔除旁路与分阶段诊断控制位
         uint32_t l2w_base_row = 0;              ///< 本帧槽展开矩阵段起始行号（L2W 池绝对行）
         uint32_t l2w_row_capacity = 0;          ///< 段行数；`inst_row >= capacity` ⇒ 该实例不写（防越界）
         uint32_t bucket_base_count = 0;         ///< 桶组基址表行数（= kModelExpansionMaxBucketBaseRows）
@@ -72,6 +73,8 @@ namespace hgl::graph
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticCumulative);
     inline constexpr uint32_t kModelExpansionFlagDiagnosticIsolated =
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticIsolated);
+    inline constexpr uint32_t kModelExpansionFlagDiagnosticRecords =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticRecords);
     inline constexpr uint32_t kModelExpansionDiagnosticStageShift =
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticStageShift);
     inline constexpr uint32_t kModelExpansionDiagnosticStageMask =

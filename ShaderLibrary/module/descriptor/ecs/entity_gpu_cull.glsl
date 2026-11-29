@@ -78,6 +78,101 @@ layout(push_constant) uniform PushConstants
 // 由 CPU `ECSContext::GetActiveCameraRow()` 算好下发）。写死 0 会读到别的相机的视锥。
 #define camera CameraInfoBufferRef(world_addresses.addr_camera_info).cameras[pc.camera_row]
 
+struct CullDiagnosticGPURecordData
+{
+    uint entity_index;
+    uint entity_generation;
+    uint template_id;
+    uint part_row;
+    uint geometry_id;
+    uint evaluated_stage_mask;
+    uint rejected_stage_mask;
+    uint instance_row;
+    uint hzb_mip;
+    uint screen_texel_min_x;
+    uint screen_texel_min_y;
+    uint screen_texel_max_x;
+    uint screen_texel_max_y;
+    float nearest_depth;
+    float hzb_extreme_depth;
+    uint hzb_sampled;
+};
+
+struct CullDiagnosticHZBData
+{
+    uint mip;
+    uvec4 screen_texel_bounds;
+    float nearest_depth;
+    float extreme_depth;
+    uint sampled;
+};
+
+CullDiagnosticHZBData empty_cull_diagnostic_hzb_data()
+{
+    return CullDiagnosticHZBData(0u, uvec4(0u), 1.0, 0.0, 0u);
+}
+
+CullDiagnosticGPURecordData make_cull_diagnostic_record(
+    const uint entity_index,
+    const uint entity_generation,
+    const uint template_id,
+    const uint part_row,
+    const uint geometry_id,
+    const uint evaluated_stage_mask,
+    const uint rejected_stage_mask,
+    const uint instance_row,
+    const CullDiagnosticHZBData hzb_data)
+{
+    return CullDiagnosticGPURecordData(
+        entity_index,
+        entity_generation,
+        template_id,
+        part_row,
+        geometry_id,
+        evaluated_stage_mask,
+        rejected_stage_mask,
+        instance_row,
+        hzb_data.mip,
+        hzb_data.screen_texel_bounds.x,
+        hzb_data.screen_texel_bounds.y,
+        hzb_data.screen_texel_bounds.z,
+        hzb_data.screen_texel_bounds.w,
+        hzb_data.nearest_depth,
+        hzb_data.extreme_depth,
+        hzb_data.sampled);
+}
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer CullDiagnosticBufferRef
+{
+    uint count;
+    uint overflow;
+    uint capacity;
+    uint frame_serial;
+    CullDiagnosticGPURecordData records[];
+};
+
+void record_cull_diagnostic(const uint arena_flags,
+                            const CullDiagnosticGPURecordData decision)
+{
+    if ((arena_flags & MODEL_EXPANSION_FLAG_DIAGNOSTIC_RECORDS) == 0u
+        || world_addresses.addr_cull_diagnostic == uint64_t(0)
+        || world_addresses.cull_diagnostic_capacity == 0u)
+        return;
+
+    CullDiagnosticBufferRef diagnostic_buffer =
+        CullDiagnosticBufferRef(world_addresses.addr_cull_diagnostic);
+    const uint record_index = atomicAdd(diagnostic_buffer.count, 1u);
+    const uint record_capacity =
+        min(diagnostic_buffer.capacity, world_addresses.cull_diagnostic_capacity);
+    if (record_index >= record_capacity)
+    {
+        atomicAdd(diagnostic_buffer.overflow, 1u);
+        return;
+    }
+
+    diagnostic_buffer.records[record_index] = decision;
+}
+
 // 实体 4-ID 表的行镜像（T3d-3a）：**复用** RenderItemResolve.glsl 的 `RenderItemDescriptor`
 // struct + `RenderItemBufferRef`（16 B uvec4 形状的唯一真源，不另造同类结构/镜像）。
 // （2026-10-14：该模块只余形状定义，不再有引用 `world_addresses` 宏的函数体 ⇒
@@ -522,7 +617,9 @@ void expand_template_entity(const uint blk,
                             const mat4 root_l2w,
                             const uint transform_id,
                             const uint64_t group_bucket_addr,
-                            const uint arena_flags)
+                            const uint arena_flags,
+                            const uint entity_evaluated_stage_mask,
+                            const uint entity_rejected_stage_mask)
 {
     const ModelExpansionArenaData arena = model_expansion_arena;
 
@@ -601,7 +698,26 @@ void expand_template_entity(const uint blk,
         // 取两者较大者：代理包围体可能小于本体，粗剔除不能因此漏删/误删
         if (!sphere_visible(cull_center, max(cull_radius, bound_radius),
                             arena_flags, CULL_DIAGNOSTIC_STAGE_S3_ENTITY_FRUSTUM))
+        {
+            if (blk == 0u)
+            {
+                const uint stage_bit =
+                    1u << CULL_DIAGNOSTIC_STAGE_S3_ENTITY_FRUSTUM;
+                record_cull_diagnostic(
+                    arena_flags,
+                    make_cull_diagnostic_record(
+                        entity_slot,
+                        entity.entity_generation,
+                        entity.model_template_id,
+                        0xFFFFFFFFu,
+                        0u,
+                        entity_evaluated_stage_mask | stage_bit,
+                        entity_rejected_stage_mask | stage_bit,
+                        0xFFFFFFFFu,
+                        empty_cull_diagnostic_hzb_data()));
+            }
             return;
+        }
     }
 
     for (uint p = 0u; p < tpl.part_count; ++p)
@@ -646,6 +762,11 @@ void expand_template_entity(const uint blk,
         const mat4 part_l2w = root_l2w * part.local_matrix;
         const mat4 prev_part_l2w = prev_root_l2w * part.local_matrix;
 
+        uint evaluated_stage_mask = entity_evaluated_stage_mask;
+        uint rejected_stage_mask = entity_rejected_stage_mask;
+        CullDiagnosticHZBData hzb_diagnostic_data =
+            empty_cull_diagnostic_hzb_data();
+
         // 部件级细剔除（仅主帧 pass）：球测。`w < 0` = 始终可见哨兵
         if (blk == 0u && part.aabb_center_radius.w >= 0.0)
         {
@@ -653,25 +774,102 @@ void expand_template_entity(const uint blk,
             const float part_scale = max(length(part_l2w[0].xyz),
                                          max(length(part_l2w[1].xyz), length(part_l2w[2].xyz)));
 
-            if (!sphere_visible(part_center, part.aabb_center_radius.w * part_scale,
-                                arena_flags, CULL_DIAGNOSTIC_STAGE_S4_PART_FRUSTUM))
-                continue;
+            const uint part_frustum_stage =
+                CULL_DIAGNOSTIC_STAGE_S4_PART_FRUSTUM;
+            if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
+                && cull_diagnostic_stage_active(arena_flags, part_frustum_stage))
+            {
+                evaluated_stage_mask |= 1u << part_frustum_stage;
+                if (!sphere_visible(part_center,
+                                    part.aabb_center_radius.w * part_scale,
+                                    arena_flags,
+                                    part_frustum_stage))
+                {
+                    rejected_stage_mask |= 1u << part_frustum_stage;
+                    if (blk == 0u)
+                    {
+                        record_cull_diagnostic(
+                            arena_flags,
+                            make_cull_diagnostic_record(
+                                entity_slot,
+                                entity.entity_generation,
+                                entity.model_template_id,
+                                part_row,
+                                part.geometry_id,
+                                evaluated_stage_mask,
+                                rejected_stage_mask,
+                                0xFFFFFFFFu,
+                                empty_cull_diagnostic_hzb_data()));
+                    }
+                    continue;
+                }
+            }
 
             if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
                 && cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S5_PART_HIZ)
                 && world_addresses.addr_hzb_depth != 0ul
                 && world_addresses.hzb_mip_count != 0u
-                && !HZBTestSphere(world_addresses.addr_hzb_depth,
-                                  world_addresses.hzb_width,
-                                  world_addresses.hzb_height,
-                                  world_addresses.hzb_mip_count,
-                                  camera.vp,
-                                  part_center,
-                                  part.aabb_center_radius.w * part_scale,
-                                  vec2(world_addresses.hzb_width,
-                                       world_addresses.hzb_height),
-                                  camera.use_reversed_z != 0u))
-                continue;
+                )
+            {
+                evaluated_stage_mask |=
+                    1u << CULL_DIAGNOSTIC_STAGE_S5_PART_HIZ;
+                HZBSphereTestDetails hzb_test_details;
+                const bool part_visible = HZBTestSphereDetailed(
+                    world_addresses.addr_hzb_depth,
+                    world_addresses.hzb_width,
+                    world_addresses.hzb_height,
+                    world_addresses.hzb_mip_count,
+                    camera.vp,
+                    part_center,
+                    part.aabb_center_radius.w * part_scale,
+                    vec2(world_addresses.hzb_width,
+                         world_addresses.hzb_height),
+                    camera.use_reversed_z != 0u,
+                    hzb_test_details);
+                hzb_diagnostic_data = CullDiagnosticHZBData(
+                    hzb_test_details.mip,
+                    hzb_test_details.screen_texel_bounds,
+                    hzb_test_details.nearest_depth,
+                    hzb_test_details.extreme_depth,
+                    hzb_test_details.sampled);
+                if (!part_visible)
+                {
+                    rejected_stage_mask |=
+                        1u << CULL_DIAGNOSTIC_STAGE_S5_PART_HIZ;
+                    if (blk == 0u)
+                    {
+                        record_cull_diagnostic(
+                            arena_flags,
+                            make_cull_diagnostic_record(
+                                entity_slot,
+                                entity.entity_generation,
+                                entity.model_template_id,
+                                part_row,
+                                part.geometry_id,
+                                evaluated_stage_mask,
+                                rejected_stage_mask,
+                                0xFFFFFFFFu,
+                                hzb_diagnostic_data));
+                    }
+                    continue;
+                }
+            }
+        }
+
+        if (blk == 0u)
+        {
+            record_cull_diagnostic(
+                arena_flags,
+                make_cull_diagnostic_record(
+                    entity_slot,
+                    entity.entity_generation,
+                    entity.model_template_id,
+                    part_row,
+                    part.geometry_id,
+                    evaluated_stage_mask,
+                    rejected_stage_mask,
+                    0xFFFFFFFFu,
+                    hzb_diagnostic_data));
         }
 
         const bool has_part_mtl = (part.part_flags & MODEL_PART_FLAG_HAS_MATERIAL) != 0u;
@@ -820,10 +1018,19 @@ void main()
     //   半径只被哨兵判定消费：extents 才是投影半径的来源（与 CPU 参考逐字同式）。
     //   模板实体同式：`local_bound_center_radius.w < 0` ⇒ 不做外层剔除。
     bool visible = true;
+    uint entity_evaluated_stage_mask = 0u;
+    uint entity_rejected_stage_mask = 0u;
+    const uint entity_frustum_stage =
+        CULL_DIAGNOSTIC_STAGE_S3_ENTITY_FRUSTUM;
+    const bool entity_frustum_stage_active =
+        bound_test
+        && (arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
+        && cull_diagnostic_stage_active(arena_flags, entity_frustum_stage);
+    if (entity_frustum_stage_active)
+        entity_evaluated_stage_mask |= 1u << entity_frustum_stage;
+
     for (int i = 0;
-         bound_test
-             && (arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
-             && cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S3_ENTITY_FRUSTUM)
+         entity_frustum_stage_active
              && (i < 6);
          ++i)
     {
@@ -843,8 +1050,25 @@ void main()
         if (center_distance < -radius)
         {
             visible = false;
+            entity_rejected_stage_mask |= 1u << entity_frustum_stage;
             break;
         }
+    }
+
+    if (!expansion_on || !visible)
+    {
+        record_cull_diagnostic(
+            arena_flags,
+            make_cull_diagnostic_record(
+                entity_index,
+                entity.entity_generation,
+                entity.model_template_id,
+                0xFFFFFFFFu,
+                geometry_id,
+                entity_evaluated_stage_mask,
+                entity_rejected_stage_mask,
+                0xFFFFFFFFu,
+                empty_cull_diagnostic_hzb_data()));
     }
 
     // ── 块 0（主帧 pass）的可见表：口径与单块时代**逐字一致**（不以标签为条件）──
@@ -931,7 +1155,9 @@ void main()
 
             expand_template_entity(blk, cur_batch_count, entity_index, entity, ids_blk,
                                    l2w_matrix, transform_id, group_bucket_base_addr,
-                                   arena_flags);
+                                   arena_flags,
+                                   entity_evaluated_stage_mask,
+                                   entity_rejected_stage_mask);
             continue;
         }
 

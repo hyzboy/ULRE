@@ -9,6 +9,46 @@ int main()
 {
     uint32_t failed = 0;
 
+    const uint32_t diagnostic_records =
+        hgl::graph::kModelExpansionFlagDiagnosticRecords;
+    const uint32_t diagnostic_stage_bits =
+        hgl::graph::kModelExpansionDiagnosticStageMask
+        << hgl::graph::kModelExpansionDiagnosticStageShift;
+    if ((diagnostic_records & diagnostic_stage_bits) != 0u
+        || (diagnostic_records
+            & (hgl::graph::kModelExpansionFlagCullBypass
+               | hgl::graph::kModelExpansionFlagDiagnosticCumulative
+               | hgl::graph::kModelExpansionFlagDiagnosticIsolated)) != 0u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic record flag overlaps control or stage bits");
+    }
+
+    CullDiagnosticGPURecord gpu_record{
+        17u, 3u, 2u, 14u, 22u,
+        CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ),
+        CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ),
+        0xFFFFFFFFu,
+        3u, 10u, 20u, 40u, 50u, 0.75f, 0.82f, 1u
+    };
+    if (gpu_record.entity_index != 17u
+        || gpu_record.evaluated_stage_mask
+            != (CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
+                | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ))
+        || gpu_record.rejected_stage_mask
+            != CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ)
+        || gpu_record.hzb_mip != 3u
+        || gpu_record.screen_texel_min_x != 10u
+        || gpu_record.screen_texel_max_y != 50u
+        || gpu_record.nearest_depth != 0.75f
+        || gpu_record.hzb_extreme_depth != 0.82f
+        || gpu_record.hzb_sampled != 1u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic GPU record stage masks failed");
+    }
+
     const uint32_t cumulative =
         hgl::graph::kModelExpansionFlagDiagnosticCumulative
         | (static_cast<uint32_t>(CullDiagnosticFilterStage::S5PartHiZ)

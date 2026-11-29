@@ -485,6 +485,18 @@ namespace hgl::graph::generated
         {
             if (!detail::AsUnsigned(*v, out.hzb_reserved)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "addr_cull_diagnostic"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_cull_diagnostic)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "cull_diagnostic_capacity"))
+        {
+            if (!detail::AsUnsigned(*v, out.cull_diagnostic_capacity)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "cull_diagnostic_reserved"))
+        {
+            if (!detail::AsUnsigned(*v, out.cull_diagnostic_reserved)) return false;
+        }
         return true;
     }
 
@@ -973,6 +985,9 @@ namespace hgl::graph::generated
         t["hzb_height"] = detail::FromInteger(in.hzb_height);
         t["hzb_mip_count"] = detail::FromInteger(in.hzb_mip_count);
         t["hzb_reserved"] = detail::FromInteger(in.hzb_reserved);
+        t["addr_cull_diagnostic"] = detail::FromInteger(in.addr_cull_diagnostic);
+        t["cull_diagnostic_capacity"] = detail::FromInteger(in.cull_diagnostic_capacity);
+        t["cull_diagnostic_reserved"] = detail::FromInteger(in.cull_diagnostic_reserved);
         return toml::value(std::move(t));
     }
 
