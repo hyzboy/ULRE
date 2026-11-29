@@ -765,7 +765,7 @@ namespace
             sizeof(kMeshletUploadTokens) / sizeof(kMeshletUploadTokens[0]));
         const bool loader_meshlet_support =
             ContainsToken(loader_src, "ReadMeshletData")
-            && ContainsToken(loader_src, "BuildMeshletGeometryData");
+            && !ContainsToken(loader_src, "BuildMeshletGeometryData");
         const bool model_template_meshlet_link =
             ContainsToken(mgr_src, "row.meshlet_offset = geometry->GetMeshletOffset();")
             && ContainsToken(mgr_src, "row.meshlet_count = geometry->GetMeshletCount();")
