@@ -2,6 +2,7 @@
 
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/type/String.h>
 #include <cstdint>
 
 namespace hgl::ecs
@@ -30,6 +31,10 @@ namespace hgl::ecs
     class CullDiagnosticComparator
     {
     public:
+        static bool ParseFaultName(const hgl::AnsiString &name,
+                                   uint32_t &out_fault_mask);
+        static bool ValidateFaultMask(uint32_t fault_mask);
+
         static bool ExtractVisibleIdentitiesFromRefID(
             const uint32_t *raw_rgba32u,
             uint32_t pixel_count,

@@ -604,6 +604,13 @@ bool DebugBridgeServer::Execute()
             else
                 result=nlohmann::json{{"valid",false},{"error","invalid_cull_mode"}};
 
+            const hgl::AnsiString fault_name=
+                parsed.GetParamString("fault","none");
+            uint32_t fault_name_mask=0u;
+            const bool valid_fault_name=
+                hgl::ecs::CullDiagnosticComparator::ParseFaultName(
+                    fault_name,fault_name_mask);
+
             const bool valid_numeric_params=
                 ReadUInt32Param(parsed,"world_id",request.snapshot_world_id)
                 && ReadUInt32Param(parsed,"frame_serial",request.snapshot_frame_serial)
@@ -616,6 +623,8 @@ bool DebugBridgeServer::Execute()
 
             if(!valid_numeric_params)
                 result=nlohmann::json{{"valid",false},{"error","diagnostic_parameter_out_of_range"}};
+            else if(!valid_fault_name)
+                result=nlohmann::json{{"valid",false},{"error","invalid_fault"}};
             else if(request.snapshot_world_id==0u)
                 result=nlohmann::json{{"valid",false},{"error","missing_world_id"}};
             else if(execution!="baseline" && execution!="cumulative" && execution!="isolated")
@@ -624,14 +633,23 @@ bool DebugBridgeServer::Execute()
                 result=nlohmann::json{{"valid",false},{"error","invalid_cull_mode"}};
             else
             {
-                hgl::ecs::CullDiagnosticController &controller=GetCullDiagnosticController();
-                const uint64_t run_id=controller.Start(request);
-                if(run_id==0u)
-                    result=nlohmann::json{{"valid",false},{"error","invalid_diagnostic_request"}};
+                request.fault_mask |= fault_name_mask;
+                if(!hgl::ecs::CullDiagnosticComparator::ValidateFaultMask(
+                    request.fault_mask))
+                {
+                    result=nlohmann::json{{"valid",false},{"error","invalid_fault_mask"}};
+                }
                 else
                 {
-                    controller.MarkWaiting(run_id);
-                    result=MakeCullDiagnosticSnapshotJSON(run_id);
+                    hgl::ecs::CullDiagnosticController &controller=GetCullDiagnosticController();
+                    const uint64_t run_id=controller.Start(request);
+                    if(run_id==0u)
+                        result=nlohmann::json{{"valid",false},{"error","invalid_diagnostic_request"}};
+                    else
+                    {
+                        controller.MarkWaiting(run_id);
+                        result=MakeCullDiagnosticSnapshotJSON(run_id);
+                    }
                 }
             }
         }

@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/cull/CullDiagnosticComparator.h>
+#include <hgl/graph/ubo/ModelExpansionArena.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/ValueArray.h>
 
@@ -7,6 +8,19 @@ using namespace hgl::ecs;
 
 int main()
 {
+    uint32_t parsed_mask = 0u;
+    if (!CullDiagnosticComparator::ParseFaultName(
+            hgl::AnsiString("wrong_z_comparison"), parsed_mask)
+        || parsed_mask
+            != hgl::graph::kModelExpansionFlagFaultWrongZComparison
+        || !CullDiagnosticComparator::ValidateFaultMask(parsed_mask)
+        || CullDiagnosticComparator::ParseFaultName(
+            hgl::AnsiString("unknown_fault"), parsed_mask))
+    {
+        GLogError(u8"Cull diagnostic fault-name mask parsing failed");
+        return 11;
+    }
+
     const uint32_t reference_pixels[]{
         1u, 1u, 1u, 20u,
         1u, 1u, 1u, 20u,
