@@ -133,6 +133,7 @@ namespace hgl
 
                 row->flags |= uint32_t(EntityGPUFlags::Active)
                             | uint32_t(EntityGPUFlags::Visible);
+                row->entity_generation = id.generation;
 
                 // 槽位复用（T2-a 块池 + generation）：本行可能还留着**上一个占用者**的
                 // `type[]/row[]`（`Deactivate` 按诊断口径刻意不清）。新实体在挂第一个组件之前

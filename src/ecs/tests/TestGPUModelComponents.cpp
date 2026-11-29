@@ -305,6 +305,7 @@ namespace
 
         EntityGPU *row = table.Row(id);
         EXPECT(row != nullptr);
+        EXPECT(row && row->entity_generation == id.generation);
         EXPECT(row->prev_transform_id == 0u);
 
         // 静态实体行号：前后帧恒等（row == prev_row）
@@ -326,6 +327,12 @@ namespace
         // 显式传入非零 override 时覆盖
         table.SetModelFacts(id, 42u, 0xFFFFFFFFull, 5u, 999u);
         EXPECT(row->prev_transform_id == 999u);
+
+        table.Deactivate(id);
+        const EntityID replacement{id.index, 3u};
+        table.Activate(replacement);
+        EXPECT(row->entity_generation == replacement.generation);
+        EXPECT(EntityGPUTable::IsActive(*row));
     }
 
     void TestComponentRefreshPreservesTransformRow()

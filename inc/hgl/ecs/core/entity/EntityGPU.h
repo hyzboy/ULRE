@@ -102,15 +102,19 @@ namespace hgl
             uint64_t model_part_mask   = ~0ull;     ///< 部件可见位掩码（默认全 1；64 位上限）
 
             // ── T6.1：实例自定义数据与上一帧变换索引事实 ──────────────────────────
-            // 原 _pad 区划出 8 B：128 B 步长与 alignas(64) 不变（填充剩 8 B）。
             // custom_data_index: 实例自定义数据行号（0 = 无微调/默认白色无自发光）
             // prev_transform_id: 上一帧世界变换行号（0 = 当帧兜底 / 刚生成无前帧位姿）
             uint32_t custom_data_index = 0;         ///< 实例自定义数据行号（0 = 默认/无微调）
             uint32_t prev_transform_id = 0;         ///< 上一帧世界变换行号（0 = 当帧兜底）
+
+            // ── Hi-Z 诊断稳定身份 ────────────────────────────────────────────
+            // 实体槽位复用时由 EntityID.generation 区分新旧实体；落在原有尾部填充，
+            // 不改变 128 B 行步长。Instance/work-item 行号不是稳定实体身份。
+            uint32_t entity_generation = 0;         ///< EntityID generation（0 = 未发布）
         };
 
         static_assert(sizeof(EntityGPU) == 128,
-                      "EntityGPU 必须 128 B：88 B 载荷（4+16+64+4）+ 40 B 填充 = alignas(64) 的必然结果");
+                      "EntityGPU 必须 128 B：字段载荷 + 尾部对齐填充");
         static_assert(alignof(EntityGPU) == 64, "EntityGPU 必须 64 B 对齐（单实体命中缓存行）");
         static_assert(offsetof(EntityGPU, flags)      ==  0, "字段顺序/偏移被改动（GPU 侧镜像会错位）");
         static_assert(offsetof(EntityGPU, type)       ==  4, "字段顺序/偏移被改动");
@@ -128,5 +132,7 @@ namespace hgl
                       "T6.1 自定义数据索引偏移被改动");
         static_assert(offsetof(EntityGPU, prev_transform_id) == 116,
                       "T6.1 上一帧变换索引偏移被改动");
+        static_assert(offsetof(EntityGPU, entity_generation) == 120,
+                      "诊断实体世代偏移被改动");
     }//namespace ecs
 }//namespace hgl
