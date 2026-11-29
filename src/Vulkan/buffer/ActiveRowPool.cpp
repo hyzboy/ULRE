@@ -132,32 +132,18 @@ bool ActiveRowPool::ActivateAllRows()
         return false;
     }
 
-    constexpr uint32_t kBatchSize = 512;    // 分块创建，避免大容量占栈
-
-    for (uint32_t start = 0; start < row_capacity; start += kBatchSize)
+    if (ids.GetHistoryMaxId() != 0)
     {
-        const uint32_t remaining = row_capacity - start;
-        const uint32_t count = (remaining > kBatchSize) ? kBatchSize : remaining;
-        int created[kBatchSize];
+        GLogError("[ActiveRowPool] ActivateAllRows: 行号空间非空 (ssbo_id=%u watermark=%d)",
+                  ssbo_id, ids.GetHistoryMaxId());
+        return false;
+    }
 
-        if (ids.CreateActive(created, int(count)) != int(count))
-        {
-            GLogError("[ActiveRowPool] ActivateAllRows failed: CreateActive(start=%u count=%u ssbo_id=%u)",
-                      start, count, ssbo_id);
-            return false;
-        }
-
-        // 行号必须恰好是 [start, start+count)：本方法用于行空间静态划分的池，
-        // 要求调用时行号空间为空。出现偏移说明该池已被分配过 ⇒ 前提不成立，fail-fast。
-        for (uint32_t i = 0; i < count; i++)
-        {
-            if (created[i] != int(start + i))
-            {
-                GLogError("[ActiveRowPool] ActivateAllRows: 行号偏移 created[%u]=%d 期望=%u (ssbo_id=%u)",
-                          i, created[i], start + i, ssbo_id);
-                return false;
-            }
-        }
+    if (ids.CreateActive(static_cast<int>(row_capacity)) != static_cast<int>(row_capacity))
+    {
+        GLogError("[ActiveRowPool] ActivateAllRows failed: CreateActive(count=%u ssbo_id=%u)",
+                  row_capacity, ssbo_id);
+        return false;
     }
 
     ++layout_version;
@@ -300,36 +286,12 @@ ActiveRowPool::RowID ActiveRowPool::AcquireRun(const uint32_t count)
     }
 
     const RowID first = static_cast<RowID>(watermark);
-    constexpr uint32_t kBatchSize = 512;
 
-    for (uint32_t done = 0; done < count; )
+    if (ids.CreateActive(static_cast<int>(count)) != static_cast<int>(count))
     {
-        const uint32_t remaining = count - done;
-        const uint32_t batch = (remaining > kBatchSize) ? kBatchSize : remaining;
-        int created[kBatchSize];
-
-        if (ids.CreateActive(created, static_cast<int>(batch)) != static_cast<int>(batch))
-        {
-            ReleaseRun(first, done);
-            GLogError("[ActiveRowPool] AcquireRun failed: CreateActive(ssbo_id=%u first=%u batch=%u)",
-                      ssbo_id, static_cast<uint32_t>(first), batch);
-            return InvalidRowID;
-        }
-
-        // 编号必须恰好是 [first+done, first+done+batch)：漂移说明行号空间已被他人动过，
-        // 「块内下标 = 行号 - first」的前提不成立 ⇒ 整段回滚，不交付半截区间。
-        for (uint32_t i = 0; i < batch; ++i)
-        {
-            if (created[i] != static_cast<int>(first + done + i))
-            {
-                ReleaseRun(first, done + batch);
-                GLogError("[ActiveRowPool] AcquireRun: 行号不连续 created[%u]=%d 期望=%u (ssbo_id=%u)",
-                          i, created[i], static_cast<uint32_t>(first + done + i), ssbo_id);
-                return InvalidRowID;
-            }
-        }
-
-        done += batch;
+        GLogError("[ActiveRowPool] AcquireRun failed: CreateActive(ssbo_id=%u first=%u count=%u)",
+                  ssbo_id, static_cast<uint32_t>(first), count);
+        return InvalidRowID;
     }
 
     ++layout_version;   // 整段新行号进入占用
@@ -380,16 +342,40 @@ bool ActiveRowPool::CommitRun(const RowID first, const uint32_t count)
         return false;
     }
 
-    for (uint32_t i = 0; i < count; ++i)
+    bool all_active = true;
+    if (ids.GetIdleCount() == 0)
     {
-        if (!IsActive(first + i))
+        all_active = (static_cast<int64_t>(first) + count <= static_cast<int64_t>(ids.GetHistoryMaxId()));
+    }
+    else
+    {
+        const auto &active_set = ids.GetActiveSet();
+        auto it = active_set.find(static_cast<int>(first));
+        if (it == active_set.end())
         {
-            ++commit_reject_count;
-
-            GLogError("[ActiveRowPool] CommitRun rejected inactive row: ssbo_id=%u id=%u (first=%u count=%u)",
-                      ssbo_id, static_cast<uint32_t>(first + i), static_cast<uint32_t>(first), count);
-            return false;
+            all_active = false;
         }
+        else
+        {
+            int expected = static_cast<int>(first);
+            for (uint32_t i = 0; i < count; ++i, ++it, ++expected)
+            {
+                if (it == active_set.end() || *it != expected)
+                {
+                    all_active = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!all_active)
+    {
+        ++commit_reject_count;
+
+        GLogError("[ActiveRowPool] CommitRun rejected inactive row: ssbo_id=%u (first=%u count=%u)",
+                  ssbo_id, static_cast<uint32_t>(first), count);
+        return false;
     }
 
     gpu_buffer->MarkDirty(VkDeviceSize(first) * row_bytes, VkDeviceSize(count) * row_bytes);
