@@ -40,9 +40,10 @@ void main()
 
     if (mip_index == 0u)
     {
-        const vec2 inv_size = vec2(1.0) / vec2(src_width, src_height);
-        const vec2 uv = (vec2(pixel.xy) + vec2(0.5)) * inv_size;
-        conservative_depth = Sample2D(depth_handle, sampler_index, uv).r;
+        conservative_depth = texelFetch(
+            sampler2DArray(bindless_tex[nonuniformEXT(depth_handle - 1u)],
+                           bindless_samp[nonuniformEXT(sampler_index)]),
+            ivec3(pixel.xy, 0), 0).r;
     }
     else
     {

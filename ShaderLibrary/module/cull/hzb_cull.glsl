@@ -15,9 +15,9 @@ uint HZBGetMipOffset(uint mip, uint width, uint height)
     {
         offset += mip_width * mip_height;
         if (mip_width > 1u)
-            mip_width >>= 1u;
+            mip_width = (mip_width >> 1u) + (mip_width & 1u);
         if (mip_height > 1u)
-            mip_height >>= 1u;
+            mip_height = (mip_height >> 1u) + (mip_height & 1u);
     }
     return offset;
 }
@@ -89,9 +89,9 @@ bool HZBTestSphere(uint64_t hzb_addr,
     for (uint m = 0u; m < mip; ++m)
     {
         if (mip_width > 1u)
-            mip_width >>= 1u;
+            mip_width = (mip_width >> 1u) + (mip_width & 1u);
         if (mip_height > 1u)
-            mip_height >>= 1u;
+            mip_height = (mip_height >> 1u) + (mip_height & 1u);
     }
 
     const uint mip_offset = HZBGetMipOffset(mip, hzb_width, hzb_height);

@@ -350,8 +350,8 @@ namespace hgl::ecs
         uint32_t mip_count = 1;
         while (mip_width > 1 || mip_height > 1)
         {
-            mip_width = mip_width > 1 ? mip_width >> 1 : 1;
-            mip_height = mip_height > 1 ? mip_height >> 1 : 1;
+            mip_width = mip_width > 1 ? (mip_width >> 1) + (mip_width & 1u) : 1;
+            mip_height = mip_height > 1 ? (mip_height >> 1) + (mip_height & 1u) : 1;
             ++mip_count;
         }
 
@@ -361,8 +361,8 @@ namespace hgl::ecs
         for (uint32_t mip = 0; mip < mip_count; ++mip)
         {
             total_floats += VkDeviceSize(mip_width) * VkDeviceSize(mip_height);
-            if (mip_width > 1) mip_width >>= 1;
-            if (mip_height > 1) mip_height >>= 1;
+            if (mip_width > 1) mip_width = (mip_width >> 1) + (mip_width & 1u);
+            if (mip_height > 1) mip_height = (mip_height >> 1) + (mip_height & 1u);
         }
 
         hgl::ValueArray<hgl::uint8> init;
@@ -464,9 +464,11 @@ namespace hgl::ecs
         for (uint32_t mip = 0; mip < hzb_mip_count_; ++mip)
         {
             const uint32_t dst_width =
-                mip == 0 ? src_width : (src_width > 1 ? src_width >> 1 : 1);
+                mip == 0 ? src_width
+                         : (src_width > 1 ? (src_width >> 1) + (src_width & 1u) : 1);
             const uint32_t dst_height =
-                mip == 0 ? src_height : (src_height > 1 ? src_height >> 1 : 1);
+                mip == 0 ? src_height
+                         : (src_height > 1 ? (src_height >> 1) + (src_height & 1u) : 1);
 
             HZBPushConstants pc{};
             pc.hzb_addr = hzb_depth_addr_;
