@@ -119,6 +119,10 @@ public:
      */
     bool BeginRenderPass(const hgl::graph::RenderPassOptions *options = nullptr);
 
+    /// End an intermediate Dynamic Rendering pass without presenting.
+    /// The caller may begin another pass on the same frame command buffer.
+    bool EndRenderPass();
+
     /**
      * 结束一帧的渲染
      *

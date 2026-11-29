@@ -112,6 +112,16 @@ bool RenderSystemCore::BeginRenderPass(const hgl::graph::RenderPassOptions *opti
     return true;
 }
 
+bool RenderSystemCore::EndRenderPass()
+{
+    if (!frame_begun || !render_pass_begun || !render_cmd)
+        return false;
+
+    render_cmd->EndRendering();
+    render_pass_begun = false;
+    return true;
+}
+
 bool RenderSystemCore::EndFrame() {
     if (!frame_begun) {
         LogWarning("RenderSystemCore::EndFrame: frame not begun");
