@@ -131,6 +131,7 @@ set(ECS_CORE_SOURCES
     "support/cull/CullDiagnosticController.cpp"
     "support/cull/CullDiagnosticIdentityMap.cpp"
     "support/cull/HZBDiagnosticOracle.cpp"
+    "support/cull/CullDiagnosticPartition.cpp"
     "support/cull/VisibilityDataStorage.cpp"
     "support/material/MaterialVariantTable.cpp"
     "support/pipeline/RenderStrategyParity.cpp"
@@ -372,6 +373,7 @@ set(ECS_RENDER_HEADERS
     "support/cull/CullDiagnosticController.h"
     "support/cull/CullDiagnosticIdentityMap.h"
     "support/cull/HZBDiagnosticOracle.h"
+    "support/cull/CullDiagnosticPartition.h"
     "support/cull/GPUCullSystem.h"
     "support/cull/ModelGroupRoutingTables.h"
     "support/debug/DebugViewController.h"
@@ -758,6 +760,9 @@ add_ecs_test(TestCullDiagnosticIdentityMap tests/TestCullDiagnosticIdentityMap.c
 # HZB mip CPU 对拍器：odd 尺寸、offset、普通/反转 Z 极值与非有限深度。
 add_ecs_test(TestHZBDiagnosticOracle tests/TestHZBDiagnosticOracle.cpp)
 
+# Early/Late 与剩余集合闭合、累积阶段单调性。
+add_ecs_test(TestCullDiagnosticPartition tests/TestCullDiagnosticPartition.cpp)
+
 # 落地T5.2判据：逐部件展开的 CPU 参考实现 vs 着色器口径（矩阵顺序/LOD 选级/阴影代理，不碰设备）
 add_ecs_test(TestGPUModelExpansionParity tests/TestGPUModelExpansionParity.cpp)
 
@@ -807,6 +812,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestHZBDiagnosticOracle
+        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    add_test(
+        NAME TestCullDiagnosticPartition
+        COMMAND TestCullDiagnosticPartition
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCullDiagnosticPartition
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
 
     add_test(NAME TestFrameDebugger COMMAND TestFrameDebugger
