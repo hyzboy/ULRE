@@ -11,6 +11,34 @@ MCP 客户端配置、工具参考与故障排查见
 `tools/ulre-mcp-server` 提供桥接与图像分析。当前实现仍是诊断原型，不能视为完整、
 可靠的端到端抓帧系统：
 
+## GPU 剔除诊断与故障注入
+
+`start_cull_diagnostic` 支持 `fault` 命名参数：
+
+- `none`
+- `wrong_z_comparison`
+- `shrink_bounds`
+- `reverse_cone`
+- `force_hzb_miss`
+- `force_mip0`
+- `wrong_identity`
+- `wrong_world_transform`
+
+裸 `fault_mask` 仍保留为兼容/底层接口；未知掩码不会启动诊断。故障只作用于
+隔离诊断运行，不改变正常生产剔除。世界、帧和诊断记录必须来自同一个快照；
+`header.capacity`、`header.overflow`、记录数量和身份覆盖不完整时不允许 PASS。
+
+实机验证结果（GLTF_FlightHelmet，AMD Radeon RX 6700 XT）：
+
+- wrong-Z：帧 516，诊断记录 20 条，拒绝 6 条、通过 14 条，无溢出。
+- `compare_cull_diagnostic` 返回 `pass=false`、`status="mis_cull"`、
+  `misculled_count=6`、`same_snapshot=true`、`identity_coverage_complete=true`。
+- wrong-world-transform 和单纯世界变换偏移并未在该场景触发拒绝，因此不能把它
+  视为通用正例；只有实际返回拒绝记录且参考可见身份包含该对象时才构成误剔除证据。
+
+诊断捕获已使用真实二进制 4 MiB 缓冲读回；`capture_cull_diagnostic` 后续仍需
+外部 MCP wrapper 将原始记录解码为身份数组并调用 `compare_cull_diagnostic`。
+
 ## 主场景 primitive 管线自省
 
 `inspect_render_pipeline` 返回 schema v2 的主场景 primitive 帧快照。可选
