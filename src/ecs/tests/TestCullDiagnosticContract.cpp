@@ -33,6 +33,8 @@ int main()
     }
 
     CullDiagnosticIdentity same_identity = valid_identity;
+    same_identity.instance_row += 1u;
+    same_identity.bucket_slot += 1u;
     CullDiagnosticIdentity other_identity = valid_identity;
     other_identity.meshlet_row = 82u;
     if (!(valid_identity == same_identity)

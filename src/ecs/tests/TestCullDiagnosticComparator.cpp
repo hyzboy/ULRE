@@ -16,6 +16,8 @@ int main()
     CullDiagnosticIdentity rejected{
         1u, 1u, 1u, 3u, 12u, 1u, 2u, 20u
     };
+    rejected.instance_row = 99u;
+    rejected.bucket_slot = 101u;
 
     ValueArray<CullDiagnosticIdentity> baseline;
     baseline.Add(visible_a);

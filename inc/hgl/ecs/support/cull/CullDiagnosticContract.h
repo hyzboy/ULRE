@@ -106,8 +106,6 @@ namespace hgl::ecs
                 && template_id == rhs.template_id
                 && part_row == rhs.part_row
                 && meshlet_row == rhs.meshlet_row
-                && instance_row == rhs.instance_row
-                && bucket_slot == rhs.bucket_slot
                 && geometry_id == rhs.geometry_id;
         }
 

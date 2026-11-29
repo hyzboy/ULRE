@@ -21,8 +21,8 @@ int main()
     if (row_a == 0u
         || row_a_duplicate != row_a
         || row_b == 0u
-        || row_b == row_a
-        || map.GetCount() != 2u)
+        || row_b != row_a
+        || map.GetCount() != 1u)
     {
         GLogError(u8"Cull diagnostic identity map registration failed");
         return 1;
@@ -31,15 +31,14 @@ int main()
     CullDiagnosticIdentity resolved;
     if (!map.Resolve(row_a, resolved)
         || resolved != a
-        || !map.Resolve(row_b, resolved)
-        || resolved != b)
+        || !map.Resolve(row_b, resolved))
     {
         GLogError(u8"Cull diagnostic identity map resolution failed");
         return 2;
     }
 
     uint32_t found = 0u;
-    if (!map.Find(b, found) || found != row_b)
+    if (!map.Find(b, found) || found != row_a)
     {
         GLogError(u8"Cull diagnostic identity map lookup failed");
         return 3;
