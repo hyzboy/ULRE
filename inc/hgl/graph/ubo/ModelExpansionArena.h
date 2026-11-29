@@ -68,6 +68,14 @@ namespace hgl::graph
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::Enabled);
     inline constexpr uint32_t kModelExpansionFlagCullBypass =
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::CullBypass);
+    inline constexpr uint32_t kModelExpansionFlagDiagnosticCumulative =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticCumulative);
+    inline constexpr uint32_t kModelExpansionFlagDiagnosticIsolated =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticIsolated);
+    inline constexpr uint32_t kModelExpansionDiagnosticStageShift =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticStageShift);
+    inline constexpr uint32_t kModelExpansionDiagnosticStageMask =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticStageMask);
 
     /// 槽头字节数（表体从「槽基址 + 本值」开始；与 GPUCullSystem::kExpansionHeaderBytes 同值）
     inline constexpr uint32_t kModelExpansionHeaderBytes = 64;

@@ -862,6 +862,7 @@ namespace hgl::ecs
         if (graph::DebugViewState::GetRequestedMode()
             == graph::mtl::DebugViewMode::CullIdentity)
             arena.flags |= graph::kModelExpansionFlagCullBypass;
+        arena.flags |= cull_diagnostic_flags_;
         arena.l2w_base_row      = l2w_base;
         arena.l2w_row_capacity  = l2w_capacity;
         arena.bucket_base_count = graph::kModelExpansionMaxBucketBaseRows;

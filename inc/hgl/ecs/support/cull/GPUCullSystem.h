@@ -273,6 +273,8 @@ namespace hgl::ecs
         uint32_t GetHZBWidth() const { return hzb_width_; }
         uint32_t GetHZBHeight() const { return hzb_height_; }
         uint32_t GetHZBMipCount() const { return hzb_culling_enabled_ ? hzb_mip_count_ : 0; }
+        void SetCullDiagnosticFlags(uint32_t flags) { cull_diagnostic_flags_ = flags & 0xFFu; }
+        void ClearCullDiagnosticFlags() { cull_diagnostic_flags_ = 0u; }
 
         /// 读回可见计数（**仅限对拍台架**，T3g）：生产路径零 CPU 同步 ⇒ 本函数
         /// **不等 GPU**，读到的可能是上一已定帧的值。调用方（CPUCullReferenceSystem）
@@ -483,6 +485,7 @@ namespace hgl::ecs
         /// 发布进 `WorldAddresses` —— 否则未经验证的 HZB 会被剔除着色器直接消费，
         /// 表现为全场景误剔除/黑屏（缓冲初值全 0，反向 Z 下等于"遮挡一切"）。
         bool hzb_culling_enabled_ = false;
+        uint32_t cull_diagnostic_flags_ = 0u;
 
         /// 批 1.3 C5：一次性告警闩改**每实例**（每个世界一个 GPUCullSystem 实例 ⇒ 实例级 = 世界级）。
         /// 原 `static bool` 是**进程级** ⇒ 第一个世界报过之后，第二个世界（如离屏世界）

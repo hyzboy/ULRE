@@ -39,6 +39,10 @@ namespace hgl::shader::contract
     {
         Enabled     = 1u,
         CullBypass  = 2u,
+        DiagnosticCumulative = 4u,
+        DiagnosticIsolated = 8u,
+        DiagnosticStageShift = 4u,
+        DiagnosticStageMask = 15u,
     };
 
     /// 批的 dispatch 档（随 `BatchInfoRow.topology` 下发，GLSL 宏 `TOPOLOGY_*`）。

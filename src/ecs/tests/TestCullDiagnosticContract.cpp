@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
+#include <hgl/graph/ubo/ModelExpansionArena.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl;
@@ -7,6 +8,32 @@ using namespace hgl::ecs;
 int main()
 {
     uint32_t failed = 0;
+
+    const uint32_t cumulative =
+        hgl::graph::kModelExpansionFlagDiagnosticCumulative
+        | (static_cast<uint32_t>(CullDiagnosticFilterStage::S5PartHiZ)
+           << hgl::graph::kModelExpansionDiagnosticStageShift);
+    if ((cumulative & hgl::graph::kModelExpansionFlagDiagnosticCumulative) == 0u
+        || ((cumulative >> hgl::graph::kModelExpansionDiagnosticStageShift)
+            & hgl::graph::kModelExpansionDiagnosticStageMask)
+           != static_cast<uint32_t>(CullDiagnosticFilterStage::S5PartHiZ))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic cumulative arena flag encoding failed");
+    }
+
+    const uint32_t isolated =
+        hgl::graph::kModelExpansionFlagDiagnosticIsolated
+        | (static_cast<uint32_t>(CullDiagnosticFilterStage::S8MeshletHiZ)
+           << hgl::graph::kModelExpansionDiagnosticStageShift);
+    if ((isolated & hgl::graph::kModelExpansionFlagDiagnosticIsolated) == 0u
+        || ((isolated >> hgl::graph::kModelExpansionDiagnosticStageShift)
+            & hgl::graph::kModelExpansionDiagnosticStageMask)
+           != static_cast<uint32_t>(CullDiagnosticFilterStage::S8MeshletHiZ))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic isolated arena flag encoding failed");
+    }
 
     const CullDiagnosticIdentity valid_identity{
         17u, 3u, 2u, 14u, 81u, 5u, 6u, 22u

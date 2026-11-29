@@ -4,6 +4,7 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable
 
 #include "contract/engine_constants.glsl"
+#include "module/cull/cull_diagnostic_stage.glsl"
 
 layout(local_size_x = MESHLET_TASK_MAX_SURVIVORS) in;
 
@@ -81,11 +82,13 @@ void main()
         float hzb_world_radius = local_radius;
         bool transform_available = false;
         bool cull_bypass = false;
+        uint arena_flags = 0u;
         mat4 transform_matrix = mat4(1.0);
         if (model_expansion_address != 0ul)
         {
             const ModelExpansionArenaData arena =
                 ModelExpansionArenaRef(model_expansion_address).arena;
+            arena_flags = arena.flags;
             cull_bypass =
                 (arena.flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) != 0u;
             if (pc_root.addr_l2w != 0ul
@@ -111,6 +114,7 @@ void main()
         }
 
         if (!cull_bypass &&
+            cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S6_MESHLET_FRUSTUM) &&
             local_radius >= 0.0 &&
             camera_info_address != 0ul &&
             transform_available &&
@@ -129,6 +133,7 @@ void main()
 
         if (visible &&
             !cull_bypass &&
+            cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S7_MESHLET_CONE) &&
             transform_available &&
             camera_info_address != 0ul &&
             bound.cone_axis_cutoff_packed != 0u &&
@@ -180,6 +185,7 @@ void main()
 
         if (visible
                 && !cull_bypass
+                && cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S8_MESHLET_HIZ)
                 && world_addresses.addr_hzb_depth != 0ul
                 && world_addresses.hzb_mip_count != 0u
                 && !HZBTestSphere(world_addresses.addr_hzb_depth,

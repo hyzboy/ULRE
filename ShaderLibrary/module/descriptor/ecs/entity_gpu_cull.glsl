@@ -35,6 +35,7 @@
 
 #include "contract/descriptor_macros.glsl"
 #include "contract/engine_constants.glsl"   // ULRE_ARENA_PASSES / TOPOLOGY_*（契约头生成物）
+#include "module/cull/cull_diagnostic_stage.glsl"
 #include "module/descriptor/ubo/scene_ubo.glsl"
 #include "module/descriptor/ecs/entity_gpu.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
@@ -289,9 +290,12 @@ layout(local_size_x = 64) in;
 
 // ── 球 vs 视锥（6 平面，保守不放大）────────────────────────────────────────
 // 部件级细剔除与模板合并包围体粗剔除共用；平面口径与 main 里的 AABB 剔除同源。
-bool sphere_visible(const vec3 center, const float radius, const uint arena_flags)
+bool sphere_visible(const vec3 center, const float radius,
+                    const uint arena_flags, const uint diagnostic_stage)
 {
     if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) != 0u)
+        return true;
+    if (!cull_diagnostic_stage_active(arena_flags, diagnostic_stage))
         return true;
 
     const CameraInfoData cam = camera;
@@ -595,7 +599,8 @@ void expand_template_entity(const uint blk,
         }
 
         // 取两者较大者：代理包围体可能小于本体，粗剔除不能因此漏删/误删
-        if (!sphere_visible(cull_center, max(cull_radius, bound_radius), arena_flags))
+        if (!sphere_visible(cull_center, max(cull_radius, bound_radius),
+                            arena_flags, CULL_DIAGNOSTIC_STAGE_S3_ENTITY_FRUSTUM))
             return;
     }
 
@@ -649,10 +654,11 @@ void expand_template_entity(const uint blk,
                                          max(length(part_l2w[1].xyz), length(part_l2w[2].xyz)));
 
             if (!sphere_visible(part_center, part.aabb_center_radius.w * part_scale,
-                                arena_flags))
+                                arena_flags, CULL_DIAGNOSTIC_STAGE_S4_PART_FRUSTUM))
                 continue;
 
             if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
+                && cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S5_PART_HIZ)
                 && world_addresses.addr_hzb_depth != 0ul
                 && world_addresses.hzb_mip_count != 0u
                 && !HZBTestSphere(world_addresses.addr_hzb_depth,
@@ -816,6 +822,7 @@ void main()
     for (int i = 0;
          bound_test
              && (arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
+             && cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S3_ENTITY_FRUSTUM)
              && (i < 6);
          ++i)
     {
