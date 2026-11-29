@@ -13,6 +13,8 @@ int main()
     CullDiagnosticIdentity visible_b{
         2u, 1u, 1u, 4u, 13u, 1u, 2u, 20u
     };
+    CullDiagnosticIdentity visible_a_meshlet2 = visible_a;
+    visible_a_meshlet2.meshlet_row = 13u;
     CullDiagnosticIdentity rejected{
         1u, 1u, 1u, 3u, 12u, 1u, 2u, 20u
     };
@@ -21,6 +23,7 @@ int main()
 
     ValueArray<CullDiagnosticIdentity> baseline;
     baseline.Add(visible_a);
+    baseline.Add(visible_a_meshlet2);
     baseline.Add(visible_b);
     ValueArray<CullDiagnosticIdentity> reject;
     reject.Add(rejected);
@@ -35,6 +38,47 @@ int main()
         return 1;
     }
 
+    CullDiagnosticIdentity rejected_part = rejected;
+    rejected_part.meshlet_row = kCullDiagnosticInvalidRow;
+    reject.Clear();
+    reject.Add(rejected_part);
+    misculled.Clear();
+    if (CullDiagnosticComparator::CompareVisibleToRejected(
+            baseline, reject, misculled)
+        || misculled.GetCount() != 2)
+    {
+        GLogError(u8"Cull diagnostic Part-level rejection did not match all Meshlets");
+        return 2;
+    }
+
+    CullDiagnosticIdentity rejected_entity = rejected;
+    rejected_entity.part_row = kCullDiagnosticInvalidRow;
+    rejected_entity.meshlet_row = kCullDiagnosticInvalidRow;
+    rejected_entity.geometry_id = 0u;
+    reject.Clear();
+    reject.Add(rejected_entity);
+    misculled.Clear();
+    if (CullDiagnosticComparator::CompareVisibleToRejected(
+            baseline, reject, misculled)
+        || misculled.GetCount() != 2)
+    {
+        GLogError(u8"Cull diagnostic Entity-level rejection did not match Parts");
+        return 3;
+    }
+
+    CullDiagnosticIdentity invalid_rejection = rejected;
+    invalid_rejection.entity_generation = 0u;
+    reject.Clear();
+    reject.Add(invalid_rejection);
+    misculled.Clear();
+    if (CullDiagnosticComparator::CompareVisibleToRejected(
+            baseline, reject, misculled)
+        || misculled.GetCount() != 0)
+    {
+        GLogError(u8"Cull diagnostic invalid rejection evidence was accepted");
+        return 4;
+    }
+
     ValueArray<CullDiagnosticIdentity> safe_reject;
     CullDiagnosticIdentity not_visible{
         9u, 1u, 1u, 8u, 80u, 1u, 2u, 20u
@@ -46,7 +90,7 @@ int main()
         || misculled.GetCount() != 0)
     {
         GLogError(u8"Cull diagnostic valid rejection comparator failed");
-        return 2;
+        return 5;
     }
 
     const CullDiagnosticFault faults[] = {
@@ -61,25 +105,40 @@ int main()
          i < static_cast<uint32_t>(6u);
          ++i)
     {
+        CullDiagnosticFaultEvidence evidence;
+        const bool injected =
+            CullDiagnosticComparator::InjectFault(faults[i], evidence);
+        const CullDiagnosticFault detected =
+            CullDiagnosticComparator::DetectFault(evidence);
         if (!CullDiagnosticComparator::ValidateFaultInjected(
-                faults[i], true, true))
+                faults[i], injected, detected))
         {
-            GLogError(u8"Cull diagnostic known fault validation failed: %u", i);
-            return 3;
+            GLogError(u8"Cull diagnostic fault evidence classification failed: %u", i);
+            return 6;
         }
         if (CullDiagnosticComparator::ValidateFaultInjected(
-                faults[i], true, false))
+                faults[i], injected, CullDiagnosticFault::None))
         {
             GLogError(u8"Cull diagnostic undetected fault accepted: %u", i);
-            return 4;
+            return 7;
         }
     }
 
     if (!CullDiagnosticComparator::ValidateClosure(100u, 70u, 20u, 10u)
-        || CullDiagnosticComparator::ValidateClosure(100u, 70u, 20u, 11u))
+        || CullDiagnosticComparator::ValidateClosure(100u, 70u, 20u, 11u)
+        || !CullDiagnosticComparator::CanReportPass(
+            100u, 70u, 20u, 10u, 0u, 0u, true, true)
+        || CullDiagnosticComparator::CanReportPass(
+            100u, 70u, 20u, 10u, 1u, 0u, true, true)
+        || CullDiagnosticComparator::CanReportPass(
+            100u, 70u, 20u, 10u, 0u, 1u, true, true)
+        || CullDiagnosticComparator::CanReportPass(
+            100u, 70u, 20u, 10u, 0u, 0u, false, true)
+        || CullDiagnosticComparator::CanReportPass(
+            100u, 70u, 20u, 10u, 0u, 0u, true, false))
     {
         GLogError(u8"Cull diagnostic closure validation failed");
-        return 5;
+        return 8;
     }
 
     GLogInfo(u8"TestCullDiagnosticComparator: all checks passed");

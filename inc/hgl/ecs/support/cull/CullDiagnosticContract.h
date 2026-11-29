@@ -5,6 +5,8 @@
 
 namespace hgl::ecs
 {
+    inline constexpr uint32_t kCullDiagnosticInvalidRow = 0xFFFFFFFFu;
+
     struct alignas(16) CullDiagnosticGPUBufferHeader
     {
         uint32_t count = 0;
@@ -18,11 +20,11 @@ namespace hgl::ecs
         uint32_t entity_index = 0;
         uint32_t entity_generation = 0;
         uint32_t template_id = 0;
-        uint32_t part_row = 0xFFFFFFFFu; // Entity-level decision sentinel.
+        uint32_t part_row = kCullDiagnosticInvalidRow; // Entity-level decision sentinel.
         uint32_t geometry_id = 0;
         uint32_t evaluated_stage_mask = 0;
         uint32_t rejected_stage_mask = 0;
-        uint32_t meshlet_row = 0xFFFFFFFFu; // Entity/Part decisions use the invalid sentinel.
+        uint32_t meshlet_row = kCullDiagnosticInvalidRow; // Entity/Part decisions use the invalid sentinel.
         uint32_t hzb_mip = 0;
         uint32_t screen_texel_min_x = 0;
         uint32_t screen_texel_min_y = 0;
@@ -137,6 +139,16 @@ namespace hgl::ecs
         {
             return entity_generation != 0u
                 && geometry_id != 0u;
+        }
+
+        bool IsRejectionSelectorValid() const
+        {
+            if (entity_generation == 0u)
+                return false;
+            if (part_row == kCullDiagnosticInvalidRow)
+                return meshlet_row == kCullDiagnosticInvalidRow
+                    && (template_id != 0u || geometry_id != 0u);
+            return geometry_id != 0u;
         }
 
         bool operator==(const CullDiagnosticIdentity &rhs) const

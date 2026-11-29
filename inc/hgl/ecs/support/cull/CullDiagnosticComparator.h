@@ -8,12 +8,23 @@ namespace hgl::ecs
 {
     enum class CullDiagnosticFault : uint8_t
     {
+        None,
         ZeroHZB,
         StaleHZB,
         WrongZComparison,
         MissingOddMipEdge,
         WrongWorldTransform,
         WrongIdentityMapping
+    };
+
+    struct CullDiagnosticFaultEvidence
+    {
+        bool zero_hzb = false;
+        bool stale_hzb = false;
+        bool wrong_z_comparison = false;
+        bool missing_odd_mip_edge = false;
+        bool wrong_world_transform = false;
+        bool wrong_identity_mapping = false;
     };
 
     class CullDiagnosticComparator
@@ -27,13 +38,25 @@ namespace hgl::ecs
         static bool ValidateFaultInjected(
             CullDiagnosticFault fault,
             bool injector_applied,
-            bool evidence_detected);
+            CullDiagnosticFault detected_fault);
 
+        static bool InjectFault(CullDiagnosticFault fault,
+                                CullDiagnosticFaultEvidence &evidence);
+        static CullDiagnosticFault DetectFault(
+            const CullDiagnosticFaultEvidence &evidence);
         static bool IsKnownFault(CullDiagnosticFault fault);
         static bool ValidateClosure(
             uint32_t candidate_count,
             uint32_t passed_count,
             uint32_t rejected_count,
             uint32_t not_evaluated_count);
+        static bool CanReportPass(uint32_t candidate_count,
+                                  uint32_t passed_count,
+                                  uint32_t rejected_count,
+                                  uint32_t not_evaluated_count,
+                                  uint32_t overflow_count,
+                                  uint32_t misculled_count,
+                                  bool same_snapshot,
+                                  bool identity_coverage_complete);
     };
 }
