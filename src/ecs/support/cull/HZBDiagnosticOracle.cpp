@@ -84,7 +84,7 @@ namespace hgl::ecs
     {
         if (IsFiniteDepth(depth))
             return depth;
-        return reversed_z ? 1.0f : 0.0f;
+        return reversed_z ? 0.0f : 1.0f;
     }
 
     bool HZBDiagnosticOracle::Build(
@@ -136,13 +136,10 @@ namespace hgl::ecs
                 pyramid[index] = depth;
                 if (!IsFiniteDepth(source[index]))
                     ++mips[0].invalid_count;
-                if (IsFiniteDepth(source[index]))
-                {
-                    if (depth < mips[0].minimum)
-                        mips[0].minimum = depth;
-                    if (depth > mips[0].maximum)
-                        mips[0].maximum = depth;
-                }
+                if (depth < mips[0].minimum)
+                    mips[0].minimum = depth;
+                if (depth > mips[0].maximum)
+                    mips[0].maximum = depth;
             }
         }
 

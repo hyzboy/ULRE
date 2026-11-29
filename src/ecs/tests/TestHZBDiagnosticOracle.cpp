@@ -100,12 +100,60 @@ int main()
                                        invalid_source,
                                        invalid_pyramid,
                                        invalid_mips)
-        || !Approx(HZBDiagnosticOracle::SanitizeDepth(nan.f, false), 0.0f)
-        || !Approx(HZBDiagnosticOracle::SanitizeDepth(nan.f, true), 1.0f)
+        || !Approx(HZBDiagnosticOracle::SanitizeDepth(nan.f, false), 1.0f)
+        || !Approx(HZBDiagnosticOracle::SanitizeDepth(nan.f, true), 0.0f)
+        || !Approx(invalid_pyramid[0], 1.0f)
+        || !Approx(invalid_mips[0].minimum, 1.0f)
+        || !Approx(invalid_mips[0].maximum, 1.0f)
         || invalid_mips[0].invalid_count != 1u)
     {
         GLogError(u8"HZB diagnostic non-finite depth contract failed");
         return 8;
+    }
+
+    union
+    {
+        float f;
+        uint32_t u;
+    } positive_infinity;
+    positive_infinity.u = 0x7f800000u;
+
+    invalid_source[0] = positive_infinity.f;
+    if (!HZBDiagnosticOracle::Build(1u, 1u, false,
+                                   invalid_source,
+                                   invalid_pyramid,
+                                   invalid_mips)
+        || !Approx(invalid_pyramid[0], 1.0f)
+        || invalid_mips[0].invalid_count != 1u
+        || !HZBDiagnosticOracle::Build(1u, 1u, true,
+                                       invalid_source,
+                                       invalid_pyramid,
+                                       invalid_mips)
+        || !Approx(invalid_pyramid[0], 0.0f)
+        || !Approx(invalid_mips[0].minimum, 0.0f)
+        || !Approx(invalid_mips[0].maximum, 0.0f)
+        || invalid_mips[0].invalid_count != 1u)
+    {
+        GLogError(u8"HZB diagnostic infinite depth contract failed");
+        return 9;
+    }
+
+    ValueArray<float> invalid_pyramid_source;
+    invalid_pyramid_source.Resize(15);
+    for (uint32_t i = 0u; i < 15u; ++i)
+        invalid_pyramid_source[i] = 0.5f;
+    invalid_pyramid_source[14] = nan.f;
+
+    if (!HZBDiagnosticOracle::Build(5u, 3u, false,
+                                   invalid_pyramid_source,
+                                   invalid_pyramid,
+                                   invalid_mips)
+        || !Approx(invalid_pyramid[
+                       HZBDiagnosticOracle::CalcMipOffset(2u, 5u, 3u) + 1u],
+                   1.0f))
+    {
+        GLogError(u8"HZB diagnostic sanitized edge depth was not propagated");
+        return 10;
     }
 
     GLogInfo(u8"TestHZBDiagnosticOracle: all checks passed");
