@@ -2,6 +2,8 @@
 
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/CoreType.h>
+#include <hgl/common/RenderOptions.h>
 #include <cstdint>
 
 namespace hgl::ecs
@@ -38,8 +40,15 @@ namespace hgl::ecs
 
     private:
         bool Contains(const CullDiagnosticIdentity &identity) const;
+        bool ContainsInRing(const uint32_t slot,
+                            const CullDiagnosticIdentity &identity) const;
+        uint32_t GetRingSlot(uint32_t frame_serial) const;
 
         hgl::ValueArray<CullDiagnosticIdentity> visible_;
+        hgl::ValueArray<CullDiagnosticIdentity> ring_[HGL_FRAME_SLOT_TOTAL];
+        uint32_t ring_world_[HGL_FRAME_SLOT_TOTAL] = {};
+        uint32_t ring_frame_[HGL_FRAME_SLOT_TOTAL] = {};
+        bool ring_valid_[HGL_FRAME_SLOT_TOTAL] = {};
         uint32_t world_id_ = 0u;
         uint32_t frame_serial_ = 0u;
         bool valid_ = false;

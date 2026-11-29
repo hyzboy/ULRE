@@ -28,6 +28,13 @@ namespace hgl::ecs
         world_id_ = world_id;
         frame_serial_ = frame_serial;
         valid_ = true;
+        const uint32_t slot = GetRingSlot(frame_serial);
+        ring_[slot].Clear();
+        ring_world_[slot] = world_id;
+        ring_frame_[slot] = frame_serial;
+        ring_valid_[slot] = true;
+        for (int i = 0; i < visible_.GetCount(); ++i)
+            ring_[slot].Add(visible_[i]);
         return true;
     }
 
@@ -42,8 +49,14 @@ namespace hgl::ecs
             || current_frame_serial != frame_serial_ + 1u)
             return false;
 
-        for (int i = 0; i < visible_.GetCount(); ++i)
-            out_seed.Add(visible_[i]);
+        const uint32_t slot = GetRingSlot(frame_serial_);
+        if (!ring_valid_[slot]
+            || ring_world_[slot] != world_id
+            || ring_frame_[slot] != frame_serial_)
+            return false;
+
+        for (int i = 0; i < ring_[slot].GetCount(); ++i)
+            out_seed.Add(ring_[slot][i]);
         return true;
     }
 
@@ -95,6 +108,13 @@ namespace hgl::ecs
         world_id_ = 0u;
         frame_serial_ = 0u;
         valid_ = false;
+        for (uint32_t slot = 0u; slot < HGL_FRAME_SLOT_TOTAL; ++slot)
+        {
+            ring_[slot].Clear();
+            ring_world_[slot] = 0u;
+            ring_frame_[slot] = 0u;
+            ring_valid_[slot] = false;
+        }
     }
 
     bool HistoryVisibilityBuffer::Contains(
@@ -104,5 +124,23 @@ namespace hgl::ecs
             if (visible_[i] == identity)
                 return true;
         return false;
+    }
+
+    bool HistoryVisibilityBuffer::ContainsInRing(
+        const uint32_t slot,
+        const CullDiagnosticIdentity &identity) const
+    {
+        if (slot >= HGL_FRAME_SLOT_TOTAL || !ring_valid_[slot])
+            return false;
+        for (int i = 0; i < ring_[slot].GetCount(); ++i)
+            if (ring_[slot][i] == identity)
+                return true;
+        return false;
+    }
+
+    uint32_t HistoryVisibilityBuffer::GetRingSlot(
+        const uint32_t frame_serial) const
+    {
+        return frame_serial % HGL_FRAME_SLOT_TOTAL;
     }
 }
