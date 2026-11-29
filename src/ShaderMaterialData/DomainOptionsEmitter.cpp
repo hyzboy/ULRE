@@ -381,6 +381,20 @@ namespace hgl::graph::mtl
         if (has_stage3)
             AppendInclude(text_buffer, input.stage3_module);
 
+        for (uint32 index = 0; index < input.mesh_compile_define_count; ++index)
+        {
+            const char *name = input.mesh_compile_defines
+                ? input.mesh_compile_defines[index] : nullptr;
+            if (!name || !name[0])
+                continue;
+            if (!IsValidMacroNameBody(name))
+                return false;
+
+            text_buffer += "#define ";
+            text_buffer += name;
+            text_buffer += " 1\n";
+        }
+
         out_mesh_options_glsl = text_buffer;
         return true;
     }

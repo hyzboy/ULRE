@@ -182,6 +182,7 @@ namespace hgl::graph::mtl
     //      各流模块的空对象实现（空对象模式见 `stream_defaults.glsl`），所以
     //      其它 s1 模块必须先于它被 include；而 `s2_*` 的 `GetLocalPos()` 依赖
     //      Stage 1 声明的 `Position`，`s3_*` 的 `GetClipPos()` 依赖 Stage 2。
+    //      阶段专属编译宏在全部 include 之后发射。
     //   2. **`s2` 与 `s3` 必须成对出现**。Stage 2 给出 `GetLocalPos()`、Stage 3 给出
     //      `GetClipPos()`/`GetWorldPos()`，主着色器的 `GetClipPos(GetLocalPos())`
     //      少了任一半都编不过。两者皆空是合法的唯一特例：CharQuad 一类自持全部
@@ -208,11 +209,16 @@ namespace hgl::graph::mtl
         /// Stage 3：投影/视口变换模块（`module/vertex/transform_*.glsl`），由
         /// `VertexNodeConfigResolver::GetStage3ModulePath` 产出。CharQuad 自持路径为 nullptr。
         const char *stage3_module = nullptr;
+
+        /// 仅供网格阶段的材质宏。默认片段宏仍由 frag_options 发射；
+        /// Meshlet 调色板视图等确需网格阶段参与的模式须显式列在这里。
+        const char *const *mesh_compile_defines = nullptr;
+        uint32 mesh_compile_define_count = 0;
     };
 
     /// 发射 mesh_options.glsl 文本。
     /// 成功时**整体覆盖** `out_mesh_options_glsl`；返回 false 时保持调用前的原值。
-    /// 返回 false = 输入不自洽（全空 / s2 与 s3 只给了一半 / 路径非法 /
+    /// 返回 false = 输入不自洽（全空 / s2 与 s3 只给了一半 / 路径或网格宏名非法 /
     /// 解码块里有非 `#include` 行）。
     bool EmitMeshOptions(
         const MeshOptionsInput &input,

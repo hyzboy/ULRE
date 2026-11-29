@@ -664,6 +664,27 @@ namespace
             Check(IsPureMeshOptionsText(first),
                   "meshopts: only #include lines, no blank lines, LF endings");
         }
+        {
+            MeshOptionsInput input;
+            input.vertex_decode_includes =
+                "#include \"module/vertex/stream_ntb.glsl\"\n"
+                "#include \"module/vertex/stream_uv.glsl\"\n"
+                "#include \"module/vertex/stream_position_vec3.glsl\"\n";
+            input.position_mapping_module = "module/vertex/position_passthrough3d.glsl";
+            input.stage3_module = "module/vertex/transform_world_camera_vp.glsl";
+            const char *mesh_defines[] = {"HGL_DEBUG_VIEW_MESHLET"};
+            input.mesh_compile_defines = mesh_defines;
+            input.mesh_compile_define_count = 1;
+
+            CheckMeshText("meshopts: Meshlet debug define reaches mesh stage",
+                          "#include \"module/vertex/stream_ntb.glsl\"\n"
+                          "#include \"module/vertex/stream_uv.glsl\"\n"
+                          "#include \"module/vertex/stream_position_vec3.glsl\"\n"
+                          "#include \"module/vertex/position_passthrough3d.glsl\"\n"
+                          "#include \"module/vertex/transform_world_camera_vp.glsl\"\n"
+                          "#define HGL_DEBUG_VIEW_MESHLET 1\n",
+                          input);
+        }
 
         // ── 负例 ─────────────────────────────────────────────────────────────
         {
@@ -743,6 +764,14 @@ namespace
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
             input.stage3_module = "module/vertex/transform_l2w_only.glsl";
             CheckMeshRejected("meshopts: reject CR in decode block", input);
+        }
+        {
+            MeshOptionsInput input;
+            input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"\n";
+            const char *mesh_defines[] = {"HGL_DEBUG-VIEW-MESHLET"};
+            input.mesh_compile_defines = mesh_defines;
+            input.mesh_compile_define_count = 1;
+            CheckMeshRejected("meshopts: reject invalid stage define", input);
         }
     }
 

@@ -255,6 +255,7 @@ namespace hgl::ecs
             request.recipe=debug_recipe;
             request.primitive_type=primitive_type;
             request.geometry_vertex_format=format;
+            request.use_meshlet_task_pipeline=true;
             ResolvedMaterial definition{};
             if(!ResolveMaterialFromRecipe(debug_recipe,definition)
                || !SelectCurrentScenePassProfileRequest(definition,request,request.render_template_request))

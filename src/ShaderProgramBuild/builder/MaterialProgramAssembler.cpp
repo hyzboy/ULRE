@@ -789,6 +789,17 @@ namespace hgl::graph::mtl
                     mesh_options_input.stage3_module =
                         VertexNodeConfigResolver::GetStage3ModulePath(
                             plan.vertex_node_config);
+                    const char *mesh_compile_defines[1] = {};
+                    for (const auto &define : definition.compile_defines)
+                    {
+                        if (define == "HGL_DEBUG_VIEW_MESHLET")
+                        {
+                            mesh_compile_defines[0] = define.c_str();
+                            mesh_options_input.mesh_compile_defines = mesh_compile_defines;
+                            mesh_options_input.mesh_compile_define_count = 1;
+                            break;
+                        }
+                    }
 
                     AnsiString mesh_options_glsl;
                     if (!mtl::EmitMeshOptions(mesh_options_input, mesh_options_glsl))

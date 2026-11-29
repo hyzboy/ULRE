@@ -2101,8 +2101,9 @@ AtmosphereSky 的日志中，`SkyMinimal` 配方没有贴图行（`planned_textu
 
 ### 二、为什么"预设化"收益为零
 
-1. **文本本身就极小**。整个 options 是 4～7 行 `#include`，最长 232 字节。`EmitMeshOptions`
-   的全部工作就是查一次表 + 3～7 次 `AnsiString` 追加（≈1 次分配），量级子微秒；而它前后
+1. **文本本身就极小**。常规 mesh options 是 4～7 行 `#include`，最长 232 字节；
+   Meshlet 调试视图另追加一行网格阶段 `#define`，并随 options 摘要进入 program 身份。
+   常规 `EmitMeshOptions` 路径的工作就是查一次表 + 3～7 次 `AnsiString` 追加（≈1 次分配），量级子微秒；而它前后
    紧邻的是 FNV 遍历整棵 ShaderLibrary 闭包与 glslang 编译，量级毫秒。比值 ~1e-4。
    预设只能省掉这子微秒，属于测不出来的优化。
 2. **磁盘 I/O 不可消除**。`generated/mesh_options.glsl` 必须**落在 options 根下**——glslang

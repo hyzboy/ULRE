@@ -300,8 +300,11 @@ MCP 层标记 `isError: true`。参数表中 **粗体** 为必填。
 
 | 工具 | 参数 | 说明 |
 | --- | --- | --- |
-| `set_debug_view` | **mode**：`off`/`world_normal`/`shading_normal`/`base_color`/`surface`/`emissive`/`uv0`/`world_position` | 请求独立离屏属性视图。`world_normal` 是插值顶点法线；`shading_normal` 含法线贴图/TBN；`world_position` 为按需 RGBA32F。不支持 dither/混合/自定义材质路径，失败显式报错 |
+| `set_debug_view` | **mode**：`off`/`world_normal`/`shading_normal`/`base_color`/`surface`/`emissive`/`uv0`/`world_position`/`meshlet` | 请求独立离屏属性视图。`meshlet` 按 Meshlet descriptor row 对 256 色调色板着色，模型须由 `GLTFConvert --meshlet` 离线烘焙；`world_normal` 是插值顶点法线；`shading_normal` 含法线贴图/TBN；`world_position` 为按需 RGBA32F。不支持 dither/混合/自定义材质路径，失败显式报错 |
 | `get_debug_view` | 无 | 轮询直到 `mode` 等于请求值且 `target_id` 非零；`error` 表示 pass 未成功。进程级状态只反映最近处理的世界 |
+
+`DebugBridgeServer` 通过 `ParseDebugViewMode` 动态解析模式；提供 `set_debug_view` 的 MCP wrapper
+也必须将 `meshlet` 纳入其 mode 枚举，避免桥接协议已支持而工具参数校验拒绝该值。
 
 调试视图开启期间每帧复用附件前等待设备空闲：**适合查 BUG，不适合性能基准**。
 用完 `set_debug_view({"mode":"off"})` 关闭。
