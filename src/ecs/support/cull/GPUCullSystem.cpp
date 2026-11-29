@@ -194,12 +194,6 @@ namespace hgl::ecs
             return false;
         }
 
-        if (!CreateHZBComputePipeline())
-        {
-            GLogError(u8"[GPUCullSystem] Failed to create HZB compute pipeline");
-            return false;
-        }
-
         if (!CreateOutputBuffers())
         {
             GLogError(u8"[GPUCullSystem] Failed to create output buffers");
@@ -1207,8 +1201,8 @@ namespace hgl::ecs
             VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
             VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
 
-        if (EnsureHZBResources())
-            DispatchHZB(cmd, batch_slot);
+        // HZB stays disabled until depth history, synchronization and conservative
+        // reduction are validated. Frustum culling must not consume stale depth.
 
         // ── 计数 GPU 侧清零（T3g：旧版 CPU `Write(&zero)` 是同步上传，去掉）──
         // ⚠ 防坑 1：FillBuffer 属 TRANSFER 阶段（`vkCmdFillBuffer` size=4/offset=0

@@ -542,10 +542,10 @@ namespace hgl::ecs
                 pick(meshlet_work_item_address, dst->addr_meshlet_work_items);
             want.addr_meshlet_work_item_count =
                 pick(meshlet_work_item_count_address, dst->addr_meshlet_work_item_count);
-            want.addr_hzb_depth = pick(hzb_depth_address, dst->addr_hzb_depth);
-            want.hzb_width = hzb_width != 0 ? hzb_width : dst->hzb_width;
-            want.hzb_height = hzb_height != 0 ? hzb_height : dst->hzb_height;
-            want.hzb_mip_count = hzb_mip_count != 0 ? hzb_mip_count : dst->hzb_mip_count;
+            want.addr_hzb_depth = hzb_depth_address;
+            want.hzb_width = hzb_width;
+            want.hzb_height = hzb_height;
+            want.hzb_mip_count = hzb_mip_count;
             want.hzb_reserved = dst->hzb_reserved;
         }
 
