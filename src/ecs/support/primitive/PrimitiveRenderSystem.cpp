@@ -38,7 +38,10 @@ namespace hgl::ecs
         return context->PipelineRegistry().Get("Primitive");
     }
 
-    void PrimitiveRenderSystem::RenderBatches(ECSContext* context, hgl::graph::RenderCmdBuffer* cmdBuffer, hgl::graph::mtl::RenderLayer layer)
+    void PrimitiveRenderSystem::RenderBatches(ECSContext* context,
+                                              hgl::graph::RenderCmdBuffer* cmdBuffer,
+                                              hgl::graph::mtl::RenderLayer layer,
+                                              CullOutputStreamMask output_stream_mask)
     {
         if (!context || !cmdBuffer)
             return;
@@ -89,7 +92,8 @@ namespace hgl::ecs
                              batch,
                              context->Environment().GetRenderContext(),
                              context->GetActiveCameraRow(),
-                             context->Runner().PassScope().IsShadowPass() ? RenderPassSlot::Shadow : RenderPassSlot::Main);
+                             context->Runner().PassScope().IsShadowPass() ? RenderPassSlot::Shadow : RenderPassSlot::Main,
+                             output_stream_mask);
         }
     }
 

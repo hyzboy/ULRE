@@ -17,6 +17,7 @@
 #include <hgl/ecs/core/render/RenderItem.h>
 #include<hgl/mtl/MeshShaderLimits.h>
 #include<hgl/graph/geo/VKGeometry.h>
+#include <hgl/shader/contract/GpuCullContract.h>
 
 namespace hgl
 {
@@ -37,6 +38,13 @@ namespace hgl
 namespace hgl::ecs
 {
     struct MaterialBatch;
+
+    enum class CullOutputStreamMask : uint32_t
+    {
+        EarlyOnly = 1u,
+        LateOnly = 2u,
+        EarlyAndLate = 3u
+    };
 
     /// 本批 dispatch 档的**组大小**（唯一真源）：线（LineQuad）1 线程 1 段 ⇒ 64 段/组；
     /// 其余（VertexPassthrough）跨步协作 ⇒ 192 顶点/组。**GPU gather 侧不吃硬编码**：
@@ -66,12 +74,13 @@ namespace hgl::ecs
         bool material_is_mesh = false;                      ///<材质是否含 mesh stage（间接 flush 分派）
         const MaterialBatch *cur_owner_batch = nullptr;     ///<当前材质批（间接 flush 取 icb_mesh_tasks）
         uint32_t cur_pass_index = RenderPassSlot::Main;     ///<T4c3c：当前 render pass（切片按 pass 取）
+        CullOutputStreamMask cur_output_stream_mask = CullOutputStreamMask::EarlyOnly;
         bool engaged_logged_ = false;                       ///<批 1.3 C5：一次性「间接 flush 已启用」日志闩（每实例，非进程级）
 
         /**
          * 处理间接渲染（mesh：一条 vkCmdDrawMeshTasksIndirectEXT multi-draw）
          */
-        void ProcIndirectRender();
+        void ProcIndirectRender(hgl::shader::contract::CullOutputStream stream);
 
 
     public:
@@ -90,6 +99,7 @@ namespace hgl::ecs
                     const MaterialBatch *owner_batch,
                     graph::RenderContext *render_context,
                     uint32_t camera_row,
-                    uint32_t pass_index);   ///<T4c3c：本帧本 pass（切片/计数按 pass 取）
+                    uint32_t pass_index,
+                    CullOutputStreamMask output_stream_mask = CullOutputStreamMask::EarlyOnly);
     };
 }//namespace hgl::ecs

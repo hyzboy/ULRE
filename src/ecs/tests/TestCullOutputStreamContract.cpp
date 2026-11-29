@@ -1,5 +1,6 @@
 #include<hgl/ecs/support/pipeline/RenderPassSlot.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
+#include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include<hgl/graph/ShaderBufferSources.h>
 #include<hgl/graph/ubo/ModelExpansionArena.h>
 #include<hgl/shader/contract/GpuCullContract.h>
@@ -21,6 +22,7 @@ int main()
 {
     using hgl::ecs::RenderPassSlot;
     using hgl::ecs::GPUCullSystem;
+    using hgl::ecs::CullOutputStreamMask;
     using hgl::graph::kModelExpansionHeaderBytes;
     using hgl::graph::ModelExpansionArena;
     using hgl::graph::mtl::RootAddresses;
@@ -40,11 +42,20 @@ int main()
                     == GPUCullSystem::kCullOutputStreamCount * GPUCullSystem::kMaxVisibleEntities
             && GPUCullSystem::kCullOutputCommandCount
                     == GPUCullSystem::kCullOutputStreamCount * GPUCullSystem::kBatchBlockStride
+            && GPUCullSystem::OutputStreamCommandBase(CullOutputStream::MainEarly,3u)==3u
+            && GPUCullSystem::OutputStreamCommandBase(CullOutputStream::Shadow,3u)
+                    == GPUCullSystem::kBatchBlockStride+3u
+            && GPUCullSystem::OutputStreamCommandBase(CullOutputStream::MainLate,3u)
+                    == 2u*GPUCullSystem::kBatchBlockStride+3u
             && GPUCullSystem::kLateInstanceSectorOffset
                     == 2u * GPUCullSystem::kMaxVisibleEntities
             && GPUCullSystem::kLateMeshletWorkItemCapacity
                     == GPUCullSystem::kMaxVisibleEntities,
                "three-stream instance, command, and late-work-item capacities must stay isolated")
+     || !Check(static_cast<uint32_t>(CullOutputStreamMask::EarlyOnly)==1u
+            && static_cast<uint32_t>(CullOutputStreamMask::LateOnly)==2u
+            && static_cast<uint32_t>(CullOutputStreamMask::EarlyAndLate)==3u,
+               "main draw stream masks must support early, late, and combined routing")
      || !Check(static_cast<uint32_t>(CullPhaseMode::SinglePhase)==0u
             && static_cast<uint32_t>(CullPhaseMode::TwoPhaseEarly)==1u
             && static_cast<uint32_t>(CullPhaseMode::TwoPhaseLate)==2u,

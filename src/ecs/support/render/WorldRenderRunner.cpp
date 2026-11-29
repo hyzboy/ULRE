@@ -45,6 +45,12 @@ namespace hgl::ecs
             void *record_user_data = nullptr;
         };
 
+        struct ScheduledCullSetup
+        {
+            GPUCullSystem *system = nullptr;
+            CullPhaseMode phase_mode = CullPhaseMode::TwoPhaseEarly;
+        };
+
         struct RenderDrawOnlyContext
         {
             WorldRenderRunner *runner = nullptr;
@@ -109,6 +115,13 @@ namespace hgl::ecs
             }
 
             return true;
+        }
+
+        bool RecordScheduledCull(graph::RenderCmdBuffer *cmd, void *user_data)
+        {
+            auto *setup = static_cast<ScheduledCullSetup *>(user_data);
+            return setup && setup->system
+                && setup->system->RecordInlineMainCull(cmd,setup->phase_mode);
         }
 
         bool RecordScheduledTarget(graph::RenderCmdBuffer *cmd,void *user_data)
@@ -605,7 +618,20 @@ namespace hgl::ecs
         bool pass_ok = false;
         {
             FrameProfileSpan pass_begin_span(FrameProfileSlot::BeginRenderPass);
-            pass_ok = frame_pass_scheduler.AddGraphicsPass(name,
+            pass_ok = true;
+            if(!PassScope().IsShadowPass())
+            {
+                if(auto cull_system = context->GetSystem<GPUCullSystem>())
+                {
+                    ScheduledCullSetup cull_setup{
+                        cull_system.get(), CullPhaseMode::TwoPhaseEarly};
+                    pass_ok = frame_pass_scheduler.AddComputePass(
+                        "MainCull", nullptr, RecordScheduledCull, &cull_setup);
+                }
+            }
+
+            pass_ok = pass_ok
+                   && frame_pass_scheduler.AddGraphicsPass(name,
                                                            target,
                                                            frame_render_options,
                                                            SetupScheduledTarget,

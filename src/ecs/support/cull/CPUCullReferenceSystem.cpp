@@ -8,10 +8,12 @@
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/ecs/support/cull/BoundingVolumeCull.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
+#include <hgl/ecs/systems/render/frame/SwapchainSubmitSystem.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/ShaderBufferSources.h>
+#include <hgl/vk/VKRenderTarget.h>
 #include <hgl/common/DebugChannel.h>
 #include <hgl/log/Log.h>
 #include <cmath>
@@ -23,11 +25,11 @@ namespace hgl::ecs
     CPUCullReferenceSystem::CPUCullReferenceSystem()
         : System("CPUCullReferenceSystem")
     {
-        // T3i（1A + 2β）：cull 相位迁到 RenderFrameSync（本帧批装配之后、绘制之前）
-        // ⇒ 台架必须同相位且**显式排在 cull 之后**（旧版靠 RenderCollect 同相位 +
-        // 注册顺序的隐式依赖）。对拍关系不变：读的仍是"本帧 cull 提交 + Sync 后的真值"。
-        SetExecutionPhase(ExecutionPhase::RenderFrameSync);
+        // MainCull is recorded in the frame command buffer, so parity must read
+        // after that command buffer has been submitted.
+        SetExecutionPhase(ExecutionPhase::RenderSubmit);
         AddDependency<GPUCullSystem>();
+        AddDependency<SwapchainSubmitSystem>();
     }
 
     bool CPUCullReferenceSystem::Initialize(ECSContext* context)
@@ -47,6 +49,10 @@ namespace hgl::ecs
             return;
 
         if (!context_)
+            return;
+
+        auto *render_target = context_->Environment().GetRenderTarget();
+        if (!render_target || !render_target->IsSwapchain())
             return;
 
         // opt-in 门：GPU 剔除管线未启用 ⇒ 对拍没有对照物，整段跳过
@@ -76,7 +82,7 @@ namespace hgl::ecs
         // 1. 执行 CPU 剔除（产 cpu 位图）
         PerformCPUCulling();
 
-        // 2. 同步读回 GPU 结果（等本帧 dispatch 完成 → 产 gpu 位图）
+        // 2. 同步读回 GPU 结果（RenderSubmit 已提交内联 MainCull → 产 gpu 位图）
         ReadGPUVisibleIndices();
 
         // 3. 位图对拍 + 打印统计
@@ -476,9 +482,8 @@ namespace hgl::ecs
         auto gpu_cull_system = context_->GetSystem<GPUCullSystem>();
         if (!gpu_cull_system) return;
 
-        // T3g 同步点（**只在采样窗口付出**）：派发是异步提交 ⇒ 不等就 Map 读回
-        // 的可能是上一已定帧的残影。Host Coherent ≠ 已执行（FIFO 只保证序，
-        // 不保证到）⇒ 先等本帧 dispatch 的 fence，再读。
+        // 同步点（**只在采样窗口付出**）：MainCull 与主帧绘制同命令提交；
+        // Host Coherent ≠ 已执行 ⇒ 先等主帧队列 fence，再读。
         if (!gpu_cull_system->SyncForParityReadback())
             return;
 

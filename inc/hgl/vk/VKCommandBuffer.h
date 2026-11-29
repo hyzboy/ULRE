@@ -313,6 +313,15 @@ public:
         vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlagBits)shader_stage_bit,offset,size,pValues);
     }
 
+    void PushConstants(VkPipelineLayout layout,
+                       VkShaderStageFlags stage_flags,
+                       uint32_t offset,
+                       uint32_t size,
+                       const void *pValues)
+    {
+        vkCmdPushConstants(cmd_buf,layout,stage_flags,offset,size,pValues);
+    }
+
     // 显式 layout 版（pipeline_layout 成员可能未设置——owner_batch 单集绑定分支）
     void PushConstants(VkPipelineLayout layout,const void *data,const uint32_t size)
     {

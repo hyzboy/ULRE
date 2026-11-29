@@ -28,15 +28,13 @@ namespace hgl::ecs
      * GPU 剔除系统（T3d-1b）
      * 
      * 职责：
-     * - 每帧 dispatch entity_gpu_cull.glsl 计算着色器
+     * - 在主帧图形命令缓冲中内联 dispatch MainEarly；RenderFrameSync 更新 Shadow 流
      * - 管理剔除输出 buffer（visible_indices, indirect_commands, draw_count）
      * - 将 draw_count buffer 挂到 MaterialBatch.icb_count_buffer
      * 
      * 设计：
-     * - 执行阶段：**RenderFrameSync**（T3i/2β 起：必须晚于 RenderBatch 的批装配——
-     *   批标签/分区是本帧产物，cull 必须与本帧分区、本帧绘制三者同源；此前在
-     *   RenderCollect 会读到上一帧的批归属 ⇒ 切片错位。钉在 RenderSceneUBOSystem
-     *   之后（依赖见 DefaultSystems 注册））
+     * - 执行阶段：Shadow 输出在 **RenderFrameSync** 更新；主帧 MainEarly 由
+     *   `FramePassScheduler` 在 ForwardPass 前内联录制，保证与本帧 graphics 使用同一条命令流。
      * - 输入：EntityGPU 表（世界私有）、L2W 矩阵池、GeometryAABB 池
      * - 输出：可见实体索引表、间接绘制命令表（VkDrawMeshTasksIndirectCommandEXT 格式）、可见计数
      */
@@ -56,6 +54,9 @@ namespace hgl::ecs
         void Shutdown() override;
 
         void Update(float delta_time) override;
+
+        /// Record one main-view cull phase into the scheduler's active graphics command buffer.
+        bool RecordInlineMainCull(graph::RenderCmdBuffer *cmd, CullPhaseMode phase_mode);
 
         // 初始化：创建 compute pipeline 和输出 buffer
         bool Initialize(ECSContext* context);
@@ -157,6 +158,11 @@ namespace hgl::ecs
         static constexpr uint32_t OutputStreamInstanceBase(CullOutputStream stream)
         {
             return static_cast<uint32_t>(stream) * kMaxVisibleEntities;
+        }
+        static constexpr uint32_t OutputStreamCommandBase(CullOutputStream stream,
+                                                          uint32_t local_bucket)
+        {
+            return static_cast<uint32_t>(stream) * kBatchBlockStride + local_bucket;
         }
         static constexpr uint32_t kMeshletWorkItemCapacity = kArenaRows;
         static constexpr uint32_t kLateMeshletWorkItemCapacity = kMaxVisibleEntities;

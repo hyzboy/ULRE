@@ -495,8 +495,8 @@ uint emit_bucket_instance(const uint blk,
     {
         const uint local_instance_row =
             output_stream==CULL_OUTPUT_STREAM_MAIN_LATE
-                ? inst_row-pc.max_visible_count*CULL_OUTPUT_STREAM_MAIN_LATE
-                : inst_row;
+                ? inst_row-model_expansion_arena.late_instance_sector_offset
+                : inst_row-output_sector_base;
         const uint l2w_row = l2w_base_row + local_instance_row;
 
         L2WIndexOutRef(pc.l2w_out_addr).values[inst_row] = l2w_row;
@@ -1135,8 +1135,12 @@ void main()
     const uint block_count = pc.cull_phase_mode==CULL_PHASE_SINGLE_PHASE
                            ? ULRE_ARENA_PASSES
                            : 1u;
-    for (uint blk = 0u; blk < block_count; ++blk)
+    for (uint pass_index = 0u; pass_index < block_count; ++pass_index)
     {
+        const uint blk =
+            pc.cull_phase_mode==CULL_PHASE_SINGLE_PHASE
+                ? pass_index
+                : (pc.active_output_stream==CULL_OUTPUT_STREAM_SHADOW ? 1u : 0u);
         if (blk == 0u && !cull_ok)
             continue;
 

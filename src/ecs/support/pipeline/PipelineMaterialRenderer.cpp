@@ -5,6 +5,7 @@
  */
 
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include<hgl/ecs/core/render/MaterialBatch.h>
 #include<hgl/graph/core/GraphicsContext.h>
@@ -33,7 +34,8 @@ namespace hgl::ecs
     {
     }
 
-    void PipelineMaterialRenderer::ProcIndirectRender()
+    void PipelineMaterialRenderer::ProcIndirectRender(
+        const hgl::shader::contract::CullOutputStream stream)
     {
         // 提交累积的 mesh 间接绘制命令：一条 multi-draw（每命令 {X=组数, Y=实例数, Z=1}）
         //——per-draw 段偏移经 mesh_draw_params 参数表查表（rows[gl_DrawID]）
@@ -45,13 +47,23 @@ namespace hgl::ecs
             // 因此**不再需要 GPU 动态 countBuffer**（旧的 `IndirectCount` 口径退役）。
             // T4c3c：切片**按当前 pass** 取（批对象跨 pass 共享，两 pass 各有自己的块/扇区）。
             const MaterialBatch::GpuSlice &slice = cur_owner_batch->GetGpuSlice(cur_pass_index);
-            const int32_t  first     = static_cast<int32_t>(slice.cmd_base);
+            const uint32_t pass_block_base = GPUCullSystem::BatchBlockBase(cur_pass_index);
+            if(slice.cmd_base < pass_block_base)
+            {
+                GLogError("[PipelineMaterialRenderer] invalid command slice base=%u pass_base=%u",
+                          slice.cmd_base,pass_block_base);
+                return;
+            }
+            const uint32_t local_bucket_base = slice.cmd_base - pass_block_base;
+            const uint32_t first =
+                GPUCullSystem::OutputStreamCommandBase(stream,local_bucket_base);
             const uint32_t cmd_count = slice.cmd_count;
 
             // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：绘制侧读的槽/切片 —— 与派发侧对照
             if (ULRE_DEBUG_ON(Batch))
-                GLogInfo("[T5][TRACE] flush cmd_base=%d cmds=%u gpu_driven=%d inst_base=%u inst_rows=%u pass=%u",
-                         first, cmd_count, cur_owner_batch->gpu_driven_override ? 1 : 0,
+                GLogInfo("[T5][TRACE] flush stream=%u cmd_base=%u cmds=%u gpu_driven=%d inst_base=%u inst_rows=%u pass=%u",
+                         static_cast<uint32_t>(stream), first, cmd_count,
+                         cur_owner_batch->gpu_driven_override ? 1 : 0,
                          slice.inst_base, slice.inst_rows, cur_pass_index);
 
             if (!engaged_logged_)                       // 批 1.3 C5：每实例闩（原 static 是进程级）
@@ -59,9 +71,9 @@ namespace hgl::ecs
                 engaged_logged_ = true;
 
                 if (ULRE_DEBUG_ON(Batch))
-                    GLogInfo(u8"[IndirectMeshDraw] mesh indirect flush engaged: cmd_base=%d cmds=%u"
+                    GLogInfo(u8"[IndirectMeshDraw] mesh indirect flush engaged: stream=%u cmd_base=%u cmds=%u"
                              u8"（gpu_driven=%d inst_base=%u inst_rows=%u）",
-                             first, cmd_count,
+                             static_cast<uint32_t>(stream), first, cmd_count,
                              cur_owner_batch->gpu_driven_override ? 1 : 0,
                              slice.inst_base, slice.inst_rows);
             }
@@ -83,12 +95,23 @@ namespace hgl::ecs
                                           const MaterialBatch *owner_batch,
                                           graph::RenderContext *render_context,
                                           uint32_t camera_row,
-                                          uint32_t pass_index)
+                                          uint32_t pass_index,
+                                          const CullOutputStreamMask output_stream_mask)
     {
         // 前置条件检查
         if (!rcb)
         {
             GLogError("[PipelineMaterialRenderer::Render] No render command buffer");
+            return;
+        }
+
+        if(pass_index != RenderPassSlot::Shadow
+           && output_stream_mask != CullOutputStreamMask::EarlyOnly
+           && output_stream_mask != CullOutputStreamMask::LateOnly
+           && output_stream_mask != CullOutputStreamMask::EarlyAndLate)
+        {
+            GLogError("[PipelineMaterialRenderer::Render] Invalid cull output stream mask=%u",
+                      static_cast<uint32_t>(output_stream_mask));
             return;
         }
 
@@ -117,6 +140,7 @@ namespace hgl::ecs
         // 重置间接命令状态（每批次从 0 开始；本批所有 DrawBatch 累积后一次 flush）
         cur_owner_batch = owner_batch;
         cur_pass_index = pass_index;   // T4c3c：切片/计数按本 pass 取
+        cur_output_stream_mask = output_stream_mask;
 
         // mesh stage 判定（批级一次——push constant 与间接 flush 分派共用）
         material_is_mesh = false;
@@ -129,69 +153,84 @@ namespace hgl::ecs
             }
         }
 
-        // RootAddresses push constant：每 MaterialBatch 渲染前一次（draw 之前）。A3-1：
-        // mesh shader 经 pc_root.addr_batch_mesh_draw_params buffer_reference 解引用参数表行
-        //（rows[gl_DrawID]）；L2W/L2WIndex/mtl_data_addrs 地址一并下发（A3-2/3 起 shader
-        // 消费——行表 buffer 已带 SHADER_DEVICE_ADDRESS usage，地址可取即填）。
-        if (material_is_mesh && owner_batch && owner_batch->device)
-        {
-            // 2026-10-14（批 D）：原先可显式指定的 L2W 矩阵缓冲（全仓无赋值点）已删 ⇒
-            // 只剩 transform_buffer 这一条来源。
-            graph::IGPUBuffer *l2w_gpu = nullptr;
-            if (transform_buffer)
-            {
-                auto *l2w_buf = transform_buffer->GetTransformDataBuffer();
-                if (l2w_buf)
-                    l2w_gpu = l2w_buf->GetGPUBuffer();
-            }
-
-            // 全局地址表基址 = 本次 push 的根入口（其余全局地址都在表内，不再逐个 push）
-            graph::GraphicsContext *addr_gc =
-                render_context ? render_context->GetGraphicsContext() : nullptr;
-            // 表按帧槽多份：本批次属于哪一帧槽由相机行号决定（行号 = 槽号 * 槽总数 + 帧槽）。
-            const uint64_t addr_global_addresses =
-                addr_gc ? addr_gc->GetGlobalAddressesAddress(
-                              graph::GlobalAddressesSlotFromCameraRow(camera_row)) : 0;
-
-            graph::PushRootAddresses(
-                cmd_buf,
-                owner_batch->device,
-                material->GetPipelineLayout(),
-                addr_global_addresses,
-                owner_batch->world_addresses_address,
-                owner_batch->mesh_draw_params_buffer
-                    ? owner_batch->mesh_draw_params_buffer->GetGPUBuffer() : nullptr,
-                l2w_gpu,
-                owner_batch->l2w_index_buffer
-                    ? owner_batch->l2w_index_buffer->GetGPUBuffer() : nullptr,
-                owner_batch->material_data_index_rows_buffer
-                    ? owner_batch->material_data_index_rows_buffer->GetGPUBuffer() : nullptr,
-                owner_batch->texture_reference_base_addr,
-                nullptr, nullptr, nullptr,
-                camera_row,
-                // T3i（③ 多批）：本批切片起点 ⇒ 三表 push 地址各加 `row_base × 行字节`
-                //（cmds 8B / l2w_index 4B / mtl 16B；row_base % 4 == 0 ⇒ 三者皆 16B 对齐，
-                //  与 shader 侧 buffer_reference_align 声明相符）。非托管批 row_base=0。
-                // T4c3c：切片按当前 pass 取。
-                // T5（实例化）：cmds 用**命令空间**（`cmd_base`，pass 块内绝对桶号，
-                //   对应 `gl_DrawID` 的基准）；l2w_index / mtl 用**实例空间**（arena
-                //   绝对行号）⇒ 那两个偏移恒为 0，着色器里 `gl_InstanceIndex` 即行号。
-                VkDeviceSize(owner_batch->GetGpuSlice(cur_pass_index).cmd_base) * 8u,
-                0,
-                0);
-        }
-
         // 批次级描述符覆盖（batch_descriptor_mp）与材质级绑定（BindDescriptorSets(material)）
         // 已随 desc_manager/MP 机制整体退役删除（2026-09-08）：Scene/Bindless 由设备级
         // 全局绑定（VKBindlessTextureManager，唯一集合），材质侧不再绑任何集。
 
-        // 遍历绘制批次：全部累积命令（BDA 后无 per-draw descriptor/set——BDA 化前
-        // 的 per-draw 独立 PerObject MP 池机制已随 7 表全 BDA 退场）
-        //
-        // T4c4-3：CPU 绘制批已删 ⇒ 这里只剩接管批的 flush（间接命令与条数都由 GPU gather 写）。
-        if (owner_batch && owner_batch->gpu_driven_override)
+        hgl::shader::contract::CullOutputStream streams[2] = {};
+        uint32_t stream_count = 0;
+        if (cur_pass_index == RenderPassSlot::Shadow)
         {
-            ProcIndirectRender();
+            streams[stream_count++] = hgl::shader::contract::CullOutputStream::Shadow;
+        }
+        else
+        {
+            if (cur_output_stream_mask == CullOutputStreamMask::EarlyOnly
+                || cur_output_stream_mask == CullOutputStreamMask::EarlyAndLate)
+                streams[stream_count++] = hgl::shader::contract::CullOutputStream::MainEarly;
+            if (cur_output_stream_mask == CullOutputStreamMask::LateOnly
+                || cur_output_stream_mask == CullOutputStreamMask::EarlyAndLate)
+                streams[stream_count++] = hgl::shader::contract::CullOutputStream::MainLate;
+        }
+
+        for (uint32_t stream_index = 0; stream_index < stream_count; ++stream_index)
+        {
+            const hgl::shader::contract::CullOutputStream stream = streams[stream_index];
+
+            if (material_is_mesh && owner_batch && owner_batch->device)
+            {
+                graph::IGPUBuffer *l2w_gpu = nullptr;
+                if (transform_buffer)
+                {
+                    auto *l2w_buf = transform_buffer->GetTransformDataBuffer();
+                    if (l2w_buf)
+                        l2w_gpu = l2w_buf->GetGPUBuffer();
+                }
+
+                graph::GraphicsContext *addr_gc =
+                    render_context ? render_context->GetGraphicsContext() : nullptr;
+                const uint64_t addr_global_addresses =
+                    addr_gc ? addr_gc->GetGlobalAddressesAddress(
+                                  graph::GlobalAddressesSlotFromCameraRow(camera_row)) : 0;
+
+                const MaterialBatch::GpuSlice &slice =
+                    owner_batch->GetGpuSlice(cur_pass_index);
+                const uint32_t local_bucket_base =
+                    slice.cmd_base - GPUCullSystem::BatchBlockBase(cur_pass_index);
+                const uint32_t stream_cmd_base =
+                    GPUCullSystem::OutputStreamCommandBase(stream,local_bucket_base);
+                uint32_t draw_pass_flags = 0;
+                if (stream == hgl::shader::contract::CullOutputStream::MainLate)
+                    draw_pass_flags =
+                        static_cast<uint32_t>(hgl::shader::contract::DrawPassFlag::EnableMeshletHiz)
+                        | static_cast<uint32_t>(hgl::shader::contract::DrawPassFlag::LateStream);
+
+                graph::PushRootAddresses(
+                    cmd_buf,
+                    owner_batch->device,
+                    material->GetPipelineLayout(),
+                    addr_global_addresses,
+                    owner_batch->world_addresses_address,
+                    owner_batch->mesh_draw_params_buffer
+                        ? owner_batch->mesh_draw_params_buffer->GetGPUBuffer() : nullptr,
+                    l2w_gpu,
+                    owner_batch->l2w_index_buffer
+                        ? owner_batch->l2w_index_buffer->GetGPUBuffer() : nullptr,
+                    owner_batch->material_data_index_rows_buffer
+                        ? owner_batch->material_data_index_rows_buffer->GetGPUBuffer() : nullptr,
+                    owner_batch->texture_reference_base_addr,
+                    nullptr, nullptr, nullptr,
+                    camera_row,
+                    VkDeviceSize(stream_cmd_base) * 8u,
+                    0,
+                    0,
+                    draw_pass_flags);
+            }
+
+            // T4c4-3: CPU draw batches are retired; each selected output stream is
+            // submitted with the same bound pipeline and its own ICB block.
+            if (owner_batch && owner_batch->gpu_driven_override)
+                ProcIndirectRender(stream);
         }
     }
 }//namespace hgl::ecs
