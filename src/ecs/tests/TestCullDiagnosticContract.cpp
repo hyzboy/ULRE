@@ -123,6 +123,16 @@ int main()
     request.EnableCapturePoint(CullDiagnosticCapturePoint::T7HistoryPublish);
     request.fault_mask = 512u;
 
+    if (static_cast<uint32_t>(CullDiagnosticCullPhase::Candidate) != 0u
+        || static_cast<uint32_t>(CullDiagnosticCullPhase::Early) != 1u
+        || static_cast<uint32_t>(CullDiagnosticCullPhase::Residual) != 2u
+        || static_cast<uint32_t>(CullDiagnosticCullPhase::Late) != 3u
+        || static_cast<uint32_t>(CullDiagnosticCullPhase::Final) != 4u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic phase numbering failed");
+    }
+
     if (!request.IsStageEnabled(CullDiagnosticFilterStage::S5PartHiZ)
         || !request.IsStageEnabled(CullDiagnosticFilterStage::S8MeshletHiZ)
         || request.IsStageEnabled(CullDiagnosticFilterStage::S4PartFrustum))

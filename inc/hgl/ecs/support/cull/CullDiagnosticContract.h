@@ -67,6 +67,15 @@ namespace hgl::ecs
         Final
     };
 
+    enum class CullDiagnosticCullPhase : uint8_t
+    {
+        Candidate,
+        Early,
+        Residual,
+        Late,
+        Final
+    };
+
     enum class CullDiagnosticFilterStage : uint8_t
     {
         S0Reference,
