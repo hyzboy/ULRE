@@ -31,6 +31,17 @@ RenderCmdBuffer::~RenderCmdBuffer()
         hgl_free(clear_values);
 }
 
+bool RenderCmdBuffer::CanRecordCompute(const char *operation)
+{
+    if(!is_rendering_active_)
+        return true;
+
+    LogError("[CMD] %s rejected while dynamic rendering is active cmd=%p",
+             operation,(void*)cmd_buf);
+    assert(!is_rendering_active_ && "Compute commands are invalid inside dynamic rendering");
+    return false;
+}
+
 bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions *options)
 {
     if(!rt)return(false);
@@ -223,6 +234,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
         gp->PassBegin(cmd_buf,rt->IsSwapchain()?"pass:swapchain":"pass:offscreen",ext.width,ext.height);
 
     vkCmdBeginRendering(cmd_buf,&ri);
+    is_rendering_active_ = true;
     if(has_depth && rt->IsSwapchain())
     {
         auto *swapchain=dynamic_cast<SwapchainRenderTarget *>(rt);
@@ -286,6 +298,7 @@ void RenderCmdBuffer::EndRenderingPresent(IRenderTarget *rt)
 {
     EndRegion();                    // 关闭 BeginRendering 打开的 pass 作用域
     vkCmdEndRendering(cmd_buf);
+    is_rendering_active_ = false;
 
     ProfilerPassEnd();
 

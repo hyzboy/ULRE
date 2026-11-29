@@ -1,6 +1,7 @@
 ﻿#include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKDeviceAttribute.h>
+#include<assert.h>
 #include<cstdio>
 
 namespace hgl::graph{
@@ -21,6 +22,31 @@ VulkanCmdBuffer::~VulkanCmdBuffer()
 
     if(cmd_pool)
         vkFreeCommandBuffers(dev_attr->device,cmd_pool,1,&cmd_buf);
+}
+
+bool VulkanCmdBuffer::BindPipeline(ComputePipeline *p)
+{
+    if(!p || !CanRecordCompute("BindPipeline"))
+        return false;
+
+    vkCmdBindPipeline(cmd_buf,VK_PIPELINE_BIND_POINT_COMPUTE,*p);
+    return true;
+}
+
+void VulkanCmdBuffer::Dispatch(uint32_t group_count_x,uint32_t group_count_y,uint32_t group_count_z)
+{
+    if(!CanRecordCompute("Dispatch"))
+        return;
+
+    vkCmdDispatch(cmd_buf,group_count_x,group_count_y,group_count_z);
+}
+
+void VulkanCmdBuffer::DispatchIndirect(VkBuffer buf,VkDeviceSize offset)
+{
+    if(!CanRecordCompute("DispatchIndirect"))
+        return;
+
+    vkCmdDispatchIndirect(cmd_buf,buf,offset);
 }
 
 bool VulkanCmdBuffer::Begin()

@@ -27,6 +27,8 @@ protected:
 
     bool cmd_begin;
 
+    virtual bool CanRecordCompute(const char *) { return true; }
+
 public:
 
     VulkanCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE);
@@ -39,6 +41,10 @@ public:
     const bool IsBegin()const{return cmd_begin;}
 
     bool global_sets_bound=false; ///< 本 cmd 已绑全局 Bindless 集（唯一集合）（GraphicsContext::BindGlobalDescriptorSets 守卫，每次 Begin 复位）
+
+    virtual bool BindPipeline(ComputePipeline *p);
+    virtual void Dispatch(uint32_t group_count_x,uint32_t group_count_y=1,uint32_t group_count_z=1);
+    virtual void DispatchIndirect(VkBuffer buf,VkDeviceSize offset=0);
 
     virtual bool Begin();
     virtual bool End()
@@ -169,6 +175,10 @@ private:
 
     VkPipelineLayout pipeline_layout;
 
+    bool is_rendering_active_ = false;
+
+    bool CanRecordCompute(const char *operation) override;
+
     /// 本 pass 生效的剔除模式（-1 = 沿用材质配置）；由 BeginRendering 从
     /// RenderPassOptions 解析，绘制时在 ApplyPipelineState 里应用
     int cull_mode;
@@ -182,6 +192,8 @@ private:
     */
 
 public:
+
+    using VulkanCmdBuffer::BindPipeline;
 
     RenderCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb);
     ~RenderCmdBuffer();
@@ -248,6 +260,7 @@ public:
         BeginPassRegion("pass",ri->renderArea.extent.width,ri->renderArea.extent.height);
 
         vkCmdBeginRendering(cmd_buf,ri);
+        is_rendering_active_ = true;
     }
 
     using RenderPassOptions = hgl::graph::RenderPassOptions;
@@ -261,6 +274,7 @@ public:
     {
         EndRegion();        // 关闭 BeginRendering 打开的 pass 作用域
         vkCmdEndRendering(cmd_buf);
+        is_rendering_active_ = false;
 
         ProfilerPassEnd();  // GPU 查询 pass 结束（未配对 Begin 时安全空转）
     }
@@ -345,14 +359,6 @@ public:
     {
     }
 
-    bool BindPipeline(ComputePipeline *p)
-    {
-        if(!p)return(false);
-
-        vkCmdBindPipeline(cmd_buf,VK_PIPELINE_BIND_POINT_COMPUTE,*p);
-        return(true);
-    }
-
     void PushConstants(VkPipelineLayout pipeline_layout,const void *data,const uint32_t size)
     {
         vkCmdPushConstants(cmd_buf,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,size,data);
@@ -363,18 +369,6 @@ public:
         vkCmdPushConstants(cmd_buf,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,offset,size,data);
     }
 
-public: //dispatch
-
-    void Dispatch(const uint32_t group_count_x,const uint32_t group_count_y=1,const uint32_t group_count_z=1)
-    {
-        vkCmdDispatch(cmd_buf,group_count_x,group_count_y,group_count_z);
-    }
-
-    // buffer 须带 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT（IndirectDispatchBuffer::GetVkBuffer 可取）
-    void DispatchIndirect(VkBuffer buf,VkDeviceSize offset=0)
-    {
-        vkCmdDispatchIndirect(cmd_buf,buf,offset);
-    }
 };//class ComputeCmdBuffer:public VulkanCmdBuffer
 
 class TextureCmdBuffer:public VulkanCmdBuffer
