@@ -149,6 +149,7 @@ namespace hgl::ecs
         hzb_height_ = 0;
         hzb_mip_count_ = 0;
         hzb_initialized_ = false;
+        history_visibility_buffer_.Invalidate();
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
         SAFE_CLEAR(batch_tag_buffer_);
@@ -364,6 +365,7 @@ namespace hgl::ecs
         hzb_mip_count_ = 0;
         hzb_initialized_ = false;
         depth_rendered_frames_ = 0;
+        history_visibility_buffer_.Invalidate();
     }
 
     bool GPUCullSystem::EnsureHZBResources()
@@ -411,6 +413,7 @@ namespace hgl::ecs
         hzb_depth_addr_ = 0;
         hzb_initialized_ = false;
         depth_rendered_frames_ = 0;
+        history_visibility_buffer_.Invalidate();
 
         uint32_t mip_width = width;
         uint32_t mip_height = height;
@@ -1048,6 +1051,7 @@ namespace hgl::ecs
 
             const CullDiagnosticRequest *request =
                 diagnostic.GetRequest(run_id);
+            hgl::ValueArray<CullDiagnosticIdentity> history_visible;
             for (uint32_t i = 0u; i < header.count; ++i)
             {
                 const CullDiagnosticGPURecord &gpu = gpu_records[i];
@@ -1096,6 +1100,62 @@ namespace hgl::ecs
                     diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
                     return;
                 }
+
+                if (gpu.rejected_stage_mask == 0u
+                    && decision.identity.IsValid())
+                    history_visible.Add(decision.identity);
+            }
+
+            if (request
+                && request->mode == CullDiagnosticMode::TwoPhase
+                && request->temporal_phase
+                    == CullDiagnosticTemporalPhase::Final
+                && request->IsCapturePointEnabled(
+                    CullDiagnosticCapturePoint::T7HistoryPublish)
+                && !history_visibility_buffer_.Publish(
+                    snapshot.source_world_id,
+                    capture.frame_serial,
+                    history_visible,
+                    true,
+                    header.overflow))
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::HistoryInvalid);
+                return;
+            }
+
+            if (request
+                && request->mode == CullDiagnosticMode::TwoPhase
+                && request->temporal_phase
+                    == CullDiagnosticTemporalPhase::Final
+                && request->IsCapturePointEnabled(
+                    CullDiagnosticCapturePoint::T7HistoryPublish))
+            {
+                hgl::ValueArray<CullDiagnosticIdentity> visible_history;
+                for (uint32_t i = 0u; i < header.count; ++i)
+                {
+                    if (gpu_records[i].rejected_stage_mask != 0u)
+                        continue;
+
+                    CullDiagnosticIdentity identity;
+                    identity.entity_index = gpu_records[i].entity_index;
+                    identity.entity_generation =
+                        gpu_records[i].entity_generation;
+                    identity.template_id = gpu_records[i].template_id;
+                    identity.part_row = gpu_records[i].part_row;
+                    identity.meshlet_row = gpu_records[i].meshlet_row;
+                    identity.geometry_id = gpu_records[i].geometry_id;
+                    if (identity.IsValid())
+                        visible_history.Add(identity);
+                }
+
+                if (!history_visibility_buffer_.Publish(
+                        snapshot.source_world_id,
+                        capture.frame_serial,
+                        visible_history,
+                        true,
+                        header.overflow))
+                    diagnostic.Fail(
+                        run_id, CullDiagnosticError::HistoryInvalid);
             }
         }
 

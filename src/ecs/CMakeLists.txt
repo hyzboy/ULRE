@@ -268,6 +268,7 @@ set(ECS_RENDER_SOURCES
     "support/assembly/StaticMeshModelInstance.cpp"
     "support/cull/CPUCullReferenceSystem.cpp"
     "support/cull/GPUCullSystem.cpp"
+    "support/cull/HistoryVisibilityBuffer.cpp"
     "support/cull/ModelGroupRoutingTables.cpp"
     "support/cull/VisibilityDataStorage.cpp"
     "support/debug/DebugViewController.cpp"
@@ -379,6 +380,7 @@ set(ECS_RENDER_HEADERS
     "support/cull/CullDiagnosticPartition.h"
     "support/cull/CullDiagnosticMeshletLane.h"
     "support/cull/CullDiagnosticComparator.h"
+    "support/cull/HistoryVisibilityBuffer.h"
     "support/cull/HZBDiagnosticHistoryGate.h"
     "support/cull/GPUCullSystem.h"
     "support/cull/ModelGroupRoutingTables.h"
@@ -775,6 +777,9 @@ add_ecs_test(TestCullDiagnosticMeshletLane tests/TestCullDiagnosticMeshletLane.c
 # 基准可见身份与拒绝集合对拍、故障注入证据门。
 add_ecs_test(TestCullDiagnosticComparator tests/TestCullDiagnosticComparator.cpp)
 
+# D9a history seeds require a complete, adjacent-frame candidate snapshot and exact residual partition.
+add_ecs_test(TestHistoryVisibilityBuffer tests/TestHistoryVisibilityBuffer.cpp)
+
 # HZB 两阶段历史发布闸门：仅已完成且集合闭合的相邻帧可作下一帧历史。
 add_ecs_test(TestHZBDiagnosticHistoryGate tests/TestHZBDiagnosticHistoryGate.cpp)
 
@@ -848,6 +853,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestCullDiagnosticComparator
+        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    add_test(
+        NAME TestHistoryVisibilityBuffer
+        COMMAND TestHistoryVisibilityBuffer
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestHistoryVisibilityBuffer
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
     add_test(
         NAME TestHZBDiagnosticHistoryGate

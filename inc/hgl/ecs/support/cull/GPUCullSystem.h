@@ -14,6 +14,7 @@
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
 #include <hgl/ecs/support/cull/BatchLayoutStaging.h>
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
+#include <hgl/ecs/support/cull/HistoryVisibilityBuffer.h>
 #include <hgl/graph/ubo/ModelExpansionArena.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
@@ -371,6 +372,10 @@ namespace hgl::ecs
         {
             return hzb_history_gate_;
         }
+        const HistoryVisibilityBuffer &GetHistoryVisibilityBuffer() const
+        {
+            return history_visibility_buffer_;
+        }
 
     private:
         // 创建 compute pipeline
@@ -483,6 +488,7 @@ namespace hgl::ecs
         bool hzb_initialized_ = false;
         uint32_t depth_rendered_frames_ = 0;
         HZBDiagnosticHistoryGate hzb_history_gate_;
+        HistoryVisibilityBuffer history_visibility_buffer_;
         /// 逐实例自定义色输出的**一次性白充填**闩。缓冲建出来是零（Vulkan 保证），
         /// 而零 = 「加色乘子 0」= 纯黑。着色器侧 `ResolveInstanceCustomColor()`
         /// 的语义默认是 `vec4(1.0)`（无逐实例色 = 不做调制），但那只覆盖
