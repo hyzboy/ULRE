@@ -27,6 +27,7 @@ layout(push_constant) uniform HZBPush
     uint src_height;
     uint dst_width;
     uint dst_height;
+    uint reversed_z;
 };
 
 void main()
@@ -58,6 +59,14 @@ void main()
                                      src.values[src_offset + sy * src_width + sx1]),
                                  max(src.values[src_offset + sy1 * src_width + sx],
                                      src.values[src_offset + sy1 * src_width + sx1]));
+
+        // Reversed-Z：1.0=近、0.0=远，保守（不误剔）归约取**最小**深度；
+        // 普通 Z 反之取最大。两种约定混用会让遮挡判定整体反向（历史黑屏根因之一）。
+        if (reversed_z != 0u)
+            conservative_depth = min(min(src.values[src_offset + sy * src_width + sx],
+                                         src.values[src_offset + sy * src_width + sx1]),
+                                     min(src.values[src_offset + sy1 * src_width + sx],
+                                         src.values[src_offset + sy1 * src_width + sx1]));
     }
 
     hzb.values[dst_offset + pixel.y * dst_width + pixel.x] = conservative_depth;

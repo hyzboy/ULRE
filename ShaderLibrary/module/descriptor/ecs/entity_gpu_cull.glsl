@@ -688,7 +688,7 @@ void expand_template_entity(const uint blk,
                              part.meshlet_count,
                              part_row,
                              part.meshlet_offset,
-                             entity_index);
+                             entity_slot);
     }
 }
 

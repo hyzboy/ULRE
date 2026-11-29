@@ -119,6 +119,8 @@ namespace hgl::ecs
         SAFE_CLEAR(draw_count_buffer_);
         draw_count_capture_id_ = 0;
         draw_count_capture_serial_ = 0;
+        hzb_capture_id_ = 0;
+        hzb_capture_serial_ = 0;
         SAFE_CLEAR(l2w_out_buffer_);
         SAFE_CLEAR(cmds_out_buffer_);
         SAFE_CLEAR(mtl_out_buffer_);
@@ -212,6 +214,8 @@ namespace hgl::ecs
             draw_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
                 draw_count_buffer_, "GPUCullSystem.DrawCount");
 
+        // P2-2 诊断台架：HZB 缓冲由 Update 首帧惰性创建并注册（此处渲染目标可能尚未就位）。
+
         initialized_ = true;
         GLogInfo(u8"[GPUCullSystem] Initialized: max_visible=%u, work_group=%u",
                  kMaxVisibleEntities, kWorkGroupSize);
@@ -295,10 +299,11 @@ namespace hgl::ecs
             uint32_t src_height;
             uint32_t dst_width;
             uint32_t dst_height;
+            uint32_t reversed_z;
         };
         static_assert(sizeof(HZBPushConstants) == 48,
                       "HZBPushConstants layout mismatch");
-        constexpr uint32_t kHZBPushConstantSize = 44;
+        constexpr uint32_t kHZBPushConstantSize = 48;
 
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
         const OSString shader_rel(OS_TEXT("module/cull/hzb_reduce.comp"));
@@ -344,6 +349,13 @@ namespace hgl::ecs
         if (hzb_depth_buffer_ && hzb_width_ == width && hzb_height_ == height)
             return true;
 
+        // 重建前先注销旧的读回目标：注册表里留着指向已销毁缓冲的条目会让捕获读野指针。
+        if (hzb_capture_id_)
+        {
+            graph::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
+            hzb_capture_id_ = 0;
+        }
+
         SAFE_CLEAR(hzb_depth_buffer_);
         hzb_depth_addr_ = 0;
 
@@ -367,22 +379,23 @@ namespace hgl::ecs
             if (mip_height > 1) mip_height = (mip_height >> 1) + (mip_height & 1u);
         }
 
-        hgl::ValueArray<hgl::uint8> init;
         const VkDeviceSize bytes = total_floats * sizeof(float);
-        if (!init.Resize(static_cast<int>(bytes)))
-            return false;
-        hgl::mem_fill(init.GetData(), hgl::uint8(0),
-                      static_cast<size_t>(init.GetCount()));
 
+        // 整条 Mip 链由 HZB reduce 逐层全量写出 ⇒ 不需要初始内容（省一次 4.7 MB 上传）。
         hzb_depth_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.HZBDepth",
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-                | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            bytes, bytes, init.GetData(),
-            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+                | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            bytes, bytes, nullptr,
+            graph::BufferAllocPolicy::GPUOnly, graph::SharingMode::Exclusive);
         if (!hzb_depth_buffer_)
             return false;
 
+        // P2-2 诊断台架：整条 Mip 链是普通 SSBO，按区间读回即可与 CPU Oracle 逐层对拍。
+        // 只在 DebugBridge 打开时注册（生产路径不产生额外注册表项）。
+        if (ULRE_DEBUG_ON(DebugBridge) && !hzb_capture_id_)
+            hzb_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                hzb_depth_buffer_, "GPUCullSystem.HZBDepth");
         hzb_depth_addr_ =
             device_->GetBufferDeviceAddressAligned16(hzb_depth_buffer_->GetBuffer());
         hzb_width_ = width;
@@ -450,6 +463,7 @@ namespace hgl::ecs
             uint32_t src_height;
             uint32_t dst_width;
             uint32_t dst_height;
+            uint32_t reversed_z;
         };
 
         bindless->BindToCmd(static_cast<VkCommandBuffer>(*cmd),
@@ -457,6 +471,11 @@ namespace hgl::ecs
                             0,
                             VK_PIPELINE_BIND_POINT_COMPUTE);
         cmd->BindPipeline(hzb_compute_pipeline_);
+
+        // 归约极值方向必须跟随相机深度约定（reversed-Z 取 min，普通 Z 取 max）。
+        const auto *hzb_camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
+        const uint32_t hzb_reversed_z =
+            (hzb_camera && hzb_camera->use_reversed_z) ? 1u : 0u;
 
         uint32_t src_width = hzb_width_;
         uint32_t src_height = hzb_height_;
@@ -483,9 +502,10 @@ namespace hgl::ecs
             pc.src_height = src_height;
             pc.dst_width = dst_width;
             pc.dst_height = dst_height;
+            pc.reversed_z = hzb_reversed_z;
 
             cmd->PushConstants(hzb_compute_pipeline_->GetPipelineLayout(),
-                               &pc, 44);
+                               &pc, sizeof(pc));
             cmd->Dispatch((dst_width + 7u) >> 3,
                           (dst_height + 7u) >> 3, 1);
 
@@ -502,6 +522,29 @@ namespace hgl::ecs
             src_width = dst_width;
             src_height = dst_height;
             dst_offset += dst_width * dst_height;
+        }
+
+        // 诊断调用点可能位于帧中任意位置（当前：cull 派发批内）。把主深度布局恢复成
+        // 调用前的状态，避免污染后续附件绑定的布局假设。
+        if (depth_image != VK_NULL_HANDLE
+            && old_depth_layout != VK_IMAGE_LAYOUT_UNDEFINED
+            && old_depth_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        {
+            VkImageSubresourceRange restore_range{};
+            restore_range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+            restore_range.baseMipLevel = 0;
+            restore_range.levelCount = 1;
+            restore_range.baseArrayLayer = 0;
+            restore_range.layerCount = 1;
+            cmd->ImageMemoryBarrier2(depth_image,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                     VK_ACCESS_2_SHADER_READ_BIT,
+                                     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     old_depth_layout,
+                                     restore_range);
+            depth->SetImageLayout(old_depth_layout);
         }
 
         return true;
@@ -1303,6 +1346,27 @@ namespace hgl::ecs
             VK_ACCESS_2_SHADER_WRITE_BIT,
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
 
+        // ── P2-2 诊断台架：只在存在 HZB 读回请求的帧上压缩主深度 ────────────────
+        // 该分支在 DebugBridge 关闭时整体不存在，生产帧不会因此多一次 compute pass。
+        bool hzb_diagnostic_dispatch = false;
+        if (ULRE_DEBUG_ON(DebugBridge))
+        {
+            if (hzb_capture_id_
+                && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_)
+                && EnsureHZBResources())
+            {
+                // HZB compute pipeline 只在真正有读回请求时创建（生产路径不建）。
+                if (!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
+                    graph::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_pipeline_unavailable");
+                else
+                {
+                    hzb_diagnostic_dispatch = DispatchHZB(cmd, frame_slot);
+                    if (!hzb_diagnostic_dispatch)
+                        graph::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_dispatch_unavailable");
+                }
+            }
+        }
+
         if(!cmd->End())
         {
             GLogError(u8"[GPUCullSystem] command buffer end failed frame=%u slot=%u cmd=%p",
@@ -1327,6 +1391,17 @@ namespace hgl::ecs
         cull_cmd_fence_slots_[batch_slot]=submit_fence_slot;
         cull_cmd_submitted_[batch_slot]=true;
         ++dispatch_count_;
+        if (hzb_diagnostic_dispatch)
+            graph::DebugCaptureQueue::ProcessBuffer(hzb_capture_id_, hzb_depth_buffer_,
+                                                    ++hzb_capture_serial_,
+                                                    static_cast<VkQueue>(*cull_queue_), true,
+                                                    context_->Runner().GetRenderDiagnosticWorldID(),
+                                                    context_->Runner().FrameCache().frame_serial);
+
+        // 缓冲只在**本帧命令缓冲提交之后**创建/注册：此处 `cmd` 已 End/Submit。
+        // 创建失败（渲染目标尚未就绪）静默重试下一帧。
+        if (ULRE_DEBUG_ON(DebugBridge) && !hzb_capture_id_)
+            EnsureHZBResources();
         if(draw_count_capture_id_)
             graph::DebugCaptureQueue::ProcessBuffer(draw_count_capture_id_,draw_count_buffer_,
                                                      ++draw_count_capture_serial_,

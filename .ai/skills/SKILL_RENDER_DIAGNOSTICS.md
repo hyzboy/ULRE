@@ -73,6 +73,11 @@ Use fixed numeric tools before looking at any image attachment.
    - `analyze_depth` for cleared/invalid coverage and depth histogram;
    - `reconstruct_world_pos` for sampled world-position bounds.
    `cull_identity` color captures use `rgba32u` (four little-endian uint32 channels) and no color-space or alpha-mask semantics; decode its `channel_semantics` from the manifest rather than running color analyzers.
+6. HZB mip-chain (P2-2) validation:
+   - `list_capture_buffers` must show `GPUCullSystem.HZBDepth` (registered only when DebugBridge is on).
+   - The chain is a plain `float` SSBO laid out mip0..mipN with `ceil-half` sizes; at 1280×720 it is 4,915,376 bytes, so read it in chunks with `capture_buffer` (limit is 4 MiB per request, 4-byte aligned).
+   - The dispatch runs **only** on frames that have a queued readback request, using the last completed main depth texture. Capture the main-view depth in the same window and compare per mip against `HZBDiagnosticOracle` (engine convention is reversed-Z ⇒ conservative reduction is `min`).
+   - Production Hi-Z occlusion culling stays off: `GPUCullSystem::hzb_culling_enabled_` is `false`, which keeps `addr_hzb_depth`/`hzb_mip_count` out of `WorldAddresses` even when the diagnostic buffer exists.
 6. Call `compare_captures` for repeated captures or shader regression. It requires compatible
    formats, dimensions, viewport and camera; because scene identity is missing and device
    identity is not checked, set `allow_unverified_context: true` only when that limitation is acceptable.
