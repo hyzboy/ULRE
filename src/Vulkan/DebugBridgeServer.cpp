@@ -610,6 +610,7 @@ bool DebugBridgeServer::Execute()
                 && ReadUInt32Param(parsed,"history_frame_serial",request.history_frame_serial)
                 && ReadUInt32Param(parsed,"stage_mask",request.stage_mask)
                 && ReadUInt32Param(parsed,"capture_point_mask",request.capture_point_mask)
+                && ReadUInt32Param(parsed,"fault_mask",request.fault_mask)
                 && ReadUInt32Param(parsed,"frame_limit",request.frame_limit)
                 && ReadUInt32Param(parsed,"max_records",request.max_records);
 

@@ -121,6 +121,7 @@ int main()
     request.EnableStage(CullDiagnosticFilterStage::S8MeshletHiZ);
     request.EnableCapturePoint(CullDiagnosticCapturePoint::T1EarlyDepth);
     request.EnableCapturePoint(CullDiagnosticCapturePoint::T7HistoryPublish);
+    request.fault_mask = 512u;
 
     if (!request.IsStageEnabled(CullDiagnosticFilterStage::S5PartHiZ)
         || !request.IsStageEnabled(CullDiagnosticFilterStage::S8MeshletHiZ)

@@ -44,6 +44,12 @@ namespace hgl::shader::contract
         DiagnosticRecords = 256u,
         DiagnosticStageShift = 4u,
         DiagnosticStageMask = 15u,
+        FaultWrongZComparison = 512u,
+        FaultShrinkBounds = 1024u,
+        FaultReverseCone = 2048u,
+        FaultForceHZBMiss = 4096u,
+        FaultForceMip0 = 8192u,
+        FaultWrongIdentity = 16384u,
     };
 
     /// 批的 dispatch 档（随 `BatchInfoRow.topology` 下发，GLSL 宏 `TOPOLOGY_*`）。

@@ -298,7 +298,7 @@ namespace hgl::ecs
         void NotifyDepthRendered() { ++depth_rendered_frames_; }
         void SetHZBCullingEnabled(bool enabled) { hzb_culling_enabled_ = enabled; }
         bool IsHZBCullingEnabled() const { return hzb_culling_enabled_; }
-        void SetCullDiagnosticFlags(uint32_t flags) { cull_diagnostic_flags_ = flags & 0xFFu; }
+        void SetCullDiagnosticFlags(uint32_t flags) { cull_diagnostic_flags_ = flags & 0xFFFFu; }
         void ClearCullDiagnosticFlags() { cull_diagnostic_flags_ = 0u; }
 
         /// 读回可见计数（**仅限对拍台架**，T3g）：生产路径零 CPU 同步 ⇒ 本函数

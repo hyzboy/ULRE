@@ -196,6 +196,7 @@ namespace hgl::ecs
             CullDiagnosticTemporalPhase::Reference;
         uint32_t stage_mask = 0u;
         uint32_t capture_point_mask = 0u;
+        uint32_t fault_mask = 0u;
         uint32_t snapshot_world_id = 0;
         uint32_t snapshot_frame_serial = 0;
         uint32_t history_frame_serial = 0;

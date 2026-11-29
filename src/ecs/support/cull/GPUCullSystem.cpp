@@ -1681,6 +1681,14 @@ namespace hgl::ecs
                      & recorded_diagnostic_stages) != 0u)
                     diagnostic_flags |= graph::kModelExpansionFlagDiagnosticRecords;
 
+                diagnostic_flags |= diagnostic_request->fault_mask
+                    & (graph::kModelExpansionFlagFaultWrongZComparison
+                        | graph::kModelExpansionFlagFaultShrinkBounds
+                        | graph::kModelExpansionFlagFaultReverseCone
+                        | graph::kModelExpansionFlagFaultForceHZBMiss
+                        | graph::kModelExpansionFlagFaultForceMip0
+                        | graph::kModelExpansionFlagFaultWrongIdentity);
+
                 if ((diagnostic_flags
                      & graph::kModelExpansionFlagDiagnosticRecords) != 0u
                     && cull_diagnostic_capture_id_ == 0u)

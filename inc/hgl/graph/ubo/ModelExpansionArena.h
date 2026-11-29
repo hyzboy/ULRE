@@ -75,6 +75,18 @@ namespace hgl::graph
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticIsolated);
     inline constexpr uint32_t kModelExpansionFlagDiagnosticRecords =
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticRecords);
+    inline constexpr uint32_t kModelExpansionFlagFaultWrongZComparison =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultWrongZComparison);
+    inline constexpr uint32_t kModelExpansionFlagFaultShrinkBounds =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultShrinkBounds);
+    inline constexpr uint32_t kModelExpansionFlagFaultReverseCone =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultReverseCone);
+    inline constexpr uint32_t kModelExpansionFlagFaultForceHZBMiss =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultForceHZBMiss);
+    inline constexpr uint32_t kModelExpansionFlagFaultForceMip0 =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultForceMip0);
+    inline constexpr uint32_t kModelExpansionFlagFaultWrongIdentity =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultWrongIdentity);
     inline constexpr uint32_t kModelExpansionDiagnosticStageShift =
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticStageShift);
     inline constexpr uint32_t kModelExpansionDiagnosticStageMask =
