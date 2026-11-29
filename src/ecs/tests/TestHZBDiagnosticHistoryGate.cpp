@@ -51,6 +51,20 @@ int main()
     }
 
     gate.Invalidate();
+    if (!gate.MarkGPUComplete(1u, 12u)
+        || !gate.PublishFinal(1u, 12u, 100u, 30u, 70u, 60u, 10u, 90u)
+        || !gate.IsValidFor(1u, 13u))
+    {
+        GLogError(u8"HZB diagnostic closed final publication failed");
+        return 12;
+    }
+    if (gate.PublishFinal(1u, 12u, 100u, 30u, 70u, 60u, 11u, 90u))
+    {
+        GLogError(u8"HZB diagnostic final publication accepted a leak");
+        return 13;
+    }
+
+    gate.Invalidate();
     if (gate.HasHistory()
         || gate.IsValidFor(1u, 12u))
     {

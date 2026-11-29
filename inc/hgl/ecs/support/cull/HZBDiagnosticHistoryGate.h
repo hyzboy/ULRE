@@ -40,6 +40,15 @@ namespace hgl::ecs
             uint32_t late_count,
             uint32_t rejected_count,
             uint32_t final_count);
+        bool PublishFinal(
+            uint32_t world_id,
+            uint32_t frame_serial,
+            uint32_t candidate_count,
+            uint32_t early_count,
+            uint32_t residual_count,
+            uint32_t late_count,
+            uint32_t rejected_count,
+            uint32_t final_count);
         void Invalidate();
 
         uint32_t GetHistoryWorld() const { return history_world_; }

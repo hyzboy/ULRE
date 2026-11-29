@@ -63,6 +63,25 @@ namespace hgl::ecs
         return true;
     }
 
+    bool HZBDiagnosticHistoryGate::PublishFinal(
+        const uint32_t world_id,
+        const uint32_t frame_serial,
+        const uint32_t candidate_count,
+        const uint32_t early_count,
+        const uint32_t residual_count,
+        const uint32_t late_count,
+        const uint32_t rejected_count,
+        const uint32_t final_count)
+    {
+        if (early_count + residual_count != candidate_count
+            || late_count + rejected_count != residual_count
+            || early_count + late_count != final_count)
+            return false;
+        return Publish(world_id, frame_serial, candidate_count,
+                       early_count, residual_count, late_count,
+                       rejected_count, final_count);
+    }
+
     void HZBDiagnosticHistoryGate::Invalidate()
     {
         completed_ = false;
