@@ -18,6 +18,7 @@
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
 #include<hgl/vk/VKRenderbufferInfo.h>
+#include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
@@ -287,6 +288,92 @@ namespace hgl::ecs
 
             return true;
         }
+
+        bool BlitToSwapchain(RenderCmdBuffer *cmd,Texture2D *src_tex,SwapchainRenderTarget *swapchain)
+        {
+            if(!cmd || !src_tex || !swapchain) return false;
+            Texture2D *dst_tex=swapchain->GetColorTexture(0);
+            if(!dst_tex) return false;
+
+            const VkExtent2D &extent=swapchain->GetExtent();
+            if(!extent.width || !extent.height) return false;
+
+            VkImageMemoryBarrier2 barriers[2]{};
+
+            barriers[0].sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            barriers[0].srcStageMask        =VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            barriers[0].srcAccessMask       =VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barriers[0].dstStageMask        =VK_PIPELINE_STAGE_2_BLIT_BIT;
+            barriers[0].dstAccessMask       =VK_ACCESS_2_TRANSFER_READ_BIT;
+            barriers[0].oldLayout           =src_tex->GetImageLayout();
+            barriers[0].newLayout           =VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            barriers[0].srcQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+            barriers[0].dstQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+            barriers[0].image               =src_tex->GetImage();
+            barriers[0].subresourceRange    ={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+
+            barriers[1].sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            barriers[1].srcStageMask        =VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            barriers[1].srcAccessMask       =VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barriers[1].dstStageMask        =VK_PIPELINE_STAGE_2_BLIT_BIT;
+            barriers[1].dstAccessMask       =VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            barriers[1].oldLayout           =dst_tex->GetImageLayout();
+            barriers[1].newLayout           =VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            barriers[1].srcQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+            barriers[1].dstQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+            barriers[1].image               =dst_tex->GetImage();
+            barriers[1].subresourceRange    ={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+
+            VkDependencyInfo dep_info{};
+            dep_info.sType                   =VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dep_info.imageMemoryBarrierCount=2;
+            dep_info.pImageMemoryBarriers   =barriers;
+
+            cmd->PipelineBarrier2(&dep_info);
+            src_tex->SetImageLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            dst_tex->SetImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+            VkImageBlit blit{};
+            blit.srcSubresource.aspectMask    =VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.srcSubresource.mipLevel      =0;
+            blit.srcSubresource.baseArrayLayer=0;
+            blit.srcSubresource.layerCount    =1;
+            blit.srcOffsets[0]                ={0,0,0};
+            blit.srcOffsets[1]                ={static_cast<int32_t>(extent.width),static_cast<int32_t>(extent.height),1};
+
+            blit.dstSubresource.aspectMask    =VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.dstSubresource.mipLevel      =0;
+            blit.dstSubresource.baseArrayLayer=0;
+            blit.dstSubresource.layerCount    =1;
+            blit.dstOffsets[0]                ={0,0,0};
+            blit.dstOffsets[1]                ={static_cast<int32_t>(extent.width),static_cast<int32_t>(extent.height),1};
+
+            vkCmdBlitImage(*cmd,
+                           src_tex->GetImage(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           dst_tex->GetImage(),VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           1,&blit,
+                           VK_FILTER_NEAREST);
+
+            barriers[0].srcStageMask =VK_PIPELINE_STAGE_2_BLIT_BIT;
+            barriers[0].srcAccessMask=VK_ACCESS_2_TRANSFER_READ_BIT;
+            barriers[0].dstStageMask =VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            barriers[0].dstAccessMask=VK_ACCESS_2_SHADER_READ_BIT;
+            barriers[0].oldLayout    =VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            barriers[0].newLayout    =VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+            barriers[1].srcStageMask =VK_PIPELINE_STAGE_2_BLIT_BIT;
+            barriers[1].srcAccessMask=VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            barriers[1].dstStageMask =VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+            barriers[1].dstAccessMask=VK_ACCESS_2_NONE;
+            barriers[1].oldLayout    =VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            barriers[1].newLayout    =VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+            cmd->PipelineBarrier2(&dep_info);
+            src_tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            dst_tex->SetImageLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+
+            return true;
+        }
     }
 
     bool DebugViewPass::RequestMode(DebugViewMode mode)
@@ -339,17 +426,9 @@ namespace hgl::ecs
             return;
         }
         const uint64_t frame=swapchain->GetDebugCaptureFrameID();
-        if(!frame || !swapchain->GetDebugCaptureTargetID())
-        {
-            if(WorldState *state=Worlds().GetValuePointer(world))
-            {
-                state->recorded_frame=0;
-                state->recorded_main=nullptr;
-                DebugCaptureQueue::FailQueued(state->target_id,"debug_bridge_required");
-            }
-            SetStatus(world,DebugViewMode::Off,0,0,"debug_bridge_required");
-            return;
-        }
+        const uint64_t capture_target_id=swapchain->GetDebugCaptureTargetID();
+        const bool capture_requested=(frame && capture_target_id);
+
         WorldState *state=Worlds().GetValuePointer(world);
         const VkFormat requested_format=mode==DebugViewMode::WorldPosition
             ?VK_FORMAT_R32G32B32A32_SFLOAT:VK_FORMAT_R8G8B8A8_UNORM;
@@ -359,7 +438,8 @@ namespace hgl::ecs
         {
             if(!DropWorld(world))
             {
-                DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+                if(capture_requested)
+                    DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
                 SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
             }
@@ -407,23 +487,28 @@ namespace hgl::ecs
             error="device_wait_failed";
         if(error)
         {
-            DebugCaptureQueue::FailQueued(state->target_id,error);
+            if(capture_requested)
+                DebugCaptureQueue::FailQueued(state->target_id,error);
             SetStatus(world,DebugViewMode::Off,state->target_id,0,error);
             return;
         }
-        DebugCaptureQueue::BeginFrame(state->target_id,frame,static_cast<uint32_t>(mode));
-        if(!DebugCaptureQueue::CopyCamera(swapchain->GetDebugCaptureTargetID(),state->target_id,frame))
+        if(capture_requested)
         {
-            DebugCaptureQueue::FailQueued(state->target_id,"camera_snapshot_unavailable");
-            SetStatus(world,DebugViewMode::Off,state->target_id,0,"camera_snapshot_unavailable");
-            return;
+            DebugCaptureQueue::BeginFrame(state->target_id,frame,static_cast<uint32_t>(mode));
+            if(!DebugCaptureQueue::CopyCamera(capture_target_id,state->target_id,frame))
+            {
+                DebugCaptureQueue::FailQueued(state->target_id,"camera_snapshot_unavailable");
+                SetStatus(world,DebugViewMode::Off,state->target_id,0,"camera_snapshot_unavailable");
+                return;
+            }
         }
         cmd->SetClearColor(0,state->target->GetClearColor());
         RenderPassOptions render_options;
         render_options.clear_depth_value=camera->use_reversed_z?0.0f:1.0f;
         if(!cmd->BeginRendering(state->target,&render_options))
         {
-            DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
+            if(capture_requested)
+                DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
             SetStatus(world,DebugViewMode::Off,state->target_id,0,"begin_render_failed");
             return;
         }
@@ -435,15 +520,28 @@ namespace hgl::ecs
                             RenderPassSlot::Main);
         }
         cmd->EndRenderingPresent(state->target);
+
+        BlitToSwapchain(cmd,state->target->GetColorTexture(0),swapchain);
+
+        uint32_t total_entities=0;
+        for(const PreparedBatch &entry:prepared)
+            total_entities+=static_cast<uint32_t>(entry.batch->items.size());
+
         state->recorded_frame=frame;
         state->recorded_main=main;
         state->recorded_mode=mode;
         state->recorded_batches=prepared.GetCount();
-        state->recorded_entities=0;
-        for(const PreparedBatch &entry:prepared)
-            state->recorded_entities+=static_cast<uint32_t>(entry.batch->items.size());
-        swapchain->SetFrameNotifications(&DebugViewPass::ProcessSubmitted,
-                                         &DebugViewPass::SubmissionFailed);
+        state->recorded_entities=total_entities;
+
+        if(capture_requested)
+        {
+            swapchain->SetFrameNotifications(&DebugViewPass::ProcessSubmitted,
+                                             &DebugViewPass::SubmissionFailed);
+        }
+        else
+        {
+            SetStatus(world,mode,state->target_id,prepared.GetCount(),nullptr,total_entities);
+        }
     }
 
     void DebugViewPass::ProcessSubmitted(IRenderTarget *main,uint64_t frame_id)
