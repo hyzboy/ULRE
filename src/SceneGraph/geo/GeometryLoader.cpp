@@ -381,8 +381,7 @@ namespace
     bool ReadIndicesData(hgl::io::minipack::MiniPackReader *mpr,
                          GeometryData *geo_data,
                          const GeometryHeader &header,
-                         const OSString &filename,
-                         ValueArray<uint32_t> *meshlet_indices)
+                         const OSString &filename)
     {
         if(header.indexStride!=1 && header.indexStride!=2 && header.indexStride!=4)
         {
@@ -443,20 +442,13 @@ namespace
             return false;
         }
 
-        if (meshlet_indices)
-        {
-            meshlet_indices->Clear();
-            meshlet_indices->Add(idx.data(), static_cast<int>(header.indexCount));
-        }
-
         return true;
     }
 
     bool ReadMeshletData(hgl::io::minipack::MiniPackReader *mpr,
                          const OSString &filename,
                          const uint32_t geometry_vertex_count,
-                         MeshletGeometryData &out,
-                         bool &has_meshlets)
+                         MeshletGeometryData &out)
     {
         constexpr uint32_t kFileDescriptorBytes = 16;
         constexpr uint32_t kFileBoundsBytes = 48;
@@ -489,8 +481,8 @@ namespace
         const int32_t vertex_file = mpr->FindFile(AnsiStringView("meshlet_vertices"));
         const int32_t triangle_file = mpr->FindFile(AnsiStringView("meshlet_triangles"));
         const int32_t bounds_file = mpr->FindFile(AnsiStringView("meshlet_bounds"));
-        has_meshlets = descriptor_file >= 0 || vertex_file >= 0
-                    || triangle_file >= 0 || bounds_file >= 0;
+        const bool has_meshlets = descriptor_file >= 0 || vertex_file >= 0
+                               || triangle_file >= 0 || bounds_file >= 0;
         if (!has_meshlets)
             return true;
 
@@ -637,9 +629,7 @@ namespace
                           GeometryData *geo_data,
                           const GeometryVertexFormat &geometry_vertex_format,
                           const GeometryHeader &header,
-                          const OSString &filename,
-                          ValueArray<float> &meshlet_positions,
-                          ValueArray<uint32_t> &meshlet_indices)
+                          const OSString &filename)
     {
         if(!geo_data)
         {
@@ -655,42 +645,11 @@ namespace
 
             if(!ReadAttributesVBO(mpr, geo_data, geometry_vertex_format, header, file_attributes, filename))
                 return false;
-
-            for (int i = 0; i < file_attributes.GetCount(); ++i)
-            {
-                const FileAttribute &attribute = file_attributes[i];
-                if (attribute.semantic != VertexSemantic::Position
-                    || attribute.entry_index < 0)
-                    continue;
-
-                if (attribute.format == VK_FORMAT_R32G32B32_SFLOAT)
-                {
-                    AutoDeleteArray<float> source(header.vertexCount * 3u);
-                    const uint32_t bytes = header.vertexCount * 3u * sizeof(float);
-                    if (mpr->ReadFile(attribute.entry_index, source.data(), 0, bytes) != bytes)
-                        return false;
-                    meshlet_positions.Add(source.data(), static_cast<int>(header.vertexCount * 3u));
-                }
-                else if (attribute.format == VK_FORMAT_R32G32B32A32_SFLOAT)
-                {
-                    AutoDeleteArray<float> source(header.vertexCount * 4u);
-                    const uint32_t bytes = header.vertexCount * 4u * sizeof(float);
-                    if (mpr->ReadFile(attribute.entry_index, source.data(), 0, bytes) != bytes)
-                        return false;
-                    for (uint32_t vertex = 0; vertex < header.vertexCount; ++vertex)
-                    {
-                        meshlet_positions.Add(source[vertex * 4u]);
-                        meshlet_positions.Add(source[vertex * 4u + 1u]);
-                        meshlet_positions.Add(source[vertex * 4u + 2u]);
-                    }
-                }
-                break;
-            }
         }
 
         if(header.indexCount>0)
         {
-            if(!ReadIndicesData(mpr, geo_data, header, filename, &meshlet_indices))
+            if(!ReadIndicesData(mpr, geo_data, header, filename))
                 return false;
         }
 
@@ -706,10 +665,9 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
         return nullptr;
 
     MeshletGeometryData meshlet_data;
-    bool has_prebuilt_meshlets = false;
     if (header.primitiveType == static_cast<uint8_t>(PrimitiveType::Triangles)
         && !ReadMeshletData(mpr, debug_name, header.vertexCount,
-                            meshlet_data, has_prebuilt_meshlets))
+                            meshlet_data))
         return nullptr;
 
     // 2) Read BoundingVolumes
@@ -735,50 +693,10 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
     }
 
     // 4) Read attributes and indices into GeometryData
-    ValueArray<float> meshlet_positions;
-    ValueArray<uint32_t> meshlet_indices;
-    if(!ReadGeometryData(mpr, geo_data, geometry_vertex_format, header, debug_name,
-                         meshlet_positions, meshlet_indices))
+    if(!ReadGeometryData(mpr, geo_data, geometry_vertex_format, header, debug_name))
     {
         delete geo_data;
         return nullptr;
-    }
-
-    if (header.primitiveType == static_cast<uint8_t>(PrimitiveType::Triangles)
-        && !has_prebuilt_meshlets)
-    {
-        if (meshlet_positions.GetCount() != static_cast<int>(header.vertexCount * 3u))
-        {
-            MLogError(LoadGeometry, OS_TEXT("三角形几何缺少可构建 Meshlet 的 3D POSITION：") + debug_name);
-            delete geo_data;
-            return nullptr;
-        }
-
-        ValueArray<uint32_t> generated_indices;
-        if (header.indexCount == 0)
-        {
-            if (header.vertexCount == 0 || header.vertexCount % 3u != 0)
-            {
-                MLogError(LoadGeometry, OS_TEXT("非索引三角形几何顶点数无效：") + debug_name);
-                delete geo_data;
-                return nullptr;
-            }
-            generated_indices.Resize(static_cast<int>(header.vertexCount));
-            for (uint32_t i = 0; i < header.vertexCount; ++i)
-                generated_indices[static_cast<int>(i)] = i;
-            meshlet_indices = generated_indices;
-        }
-
-        if (!BuildMeshletGeometryData(meshlet_positions.GetData(),
-                                      header.vertexCount,
-                                      meshlet_indices.GetData(),
-                                      static_cast<uint32_t>(meshlet_indices.GetCount()),
-                                      meshlet_data))
-        {
-            MLogError(LoadGeometry, OS_TEXT("无法为三角形几何构建 Meshlet：") + debug_name);
-            delete geo_data;
-            return nullptr;
-        }
     }
 
     const U8String geo_name=ToU8String(debug_name);
