@@ -11,6 +11,48 @@ import mcp_server
 
 
 class MCPReviewFixTests(unittest.TestCase):
+    def test_cull_diagnostic_tools_are_registered(self):
+        response = mcp_server.handle({"id": 1, "method": "tools/list"})
+        names = {tool["name"] for tool in response["result"]["tools"]}
+        for name in (
+            "start_cull_diagnostic",
+            "get_cull_diagnostic",
+            "capture_cull_diagnostic",
+            "release_cull_diagnostic",
+            "decode_cull_diagnostic",
+            "compare_cull_diagnostic",
+        ):
+            self.assertIn(name, names)
+
+    def test_decode_cull_diagnostic_rejects_overflow_and_truncation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            overflow_path = str(Path(directory) / "overflow.raw")
+            Path(overflow_path).write_bytes(struct.pack("<IIII", 1, 1, 4096, 42))
+            overflow = mcp_server.decode_cull_diagnostic(overflow_path)
+            self.assertFalse(overflow["valid"])
+            self.assertEqual(overflow["error"], "overflow")
+
+            truncated_path = str(Path(directory) / "truncated.raw")
+            Path(truncated_path).write_bytes(struct.pack("<IIII", 1, 0, 4096, 43) + b"\0" * 63)
+            truncated = mcp_server.decode_cull_diagnostic(truncated_path)
+            self.assertFalse(truncated["valid"])
+            self.assertEqual(truncated["error"], "truncated_records")
+
+    def test_decode_cull_diagnostic_reads_rejected_record(self):
+        record = struct.pack(
+            "<13IffI",
+            3, 2, 7, 4, 20, 0, 32, 4294967295,
+            2, 10, 20, 40, 50, 0.75, 0.82, 1,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "diagnostic.raw")
+            Path(path).write_bytes(struct.pack("<IIII", 1, 0, 4096, 44) + record)
+            decoded = mcp_server.decode_cull_diagnostic(path)
+            self.assertTrue(decoded["valid"])
+            self.assertEqual(decoded["count"], 1)
+            self.assertEqual(decoded["rejected_count"], 1)
+            self.assertEqual(decoded["records"][0]["first_reject_stage"], 5)
+
     def test_deprecated_dump_tools_do_not_call_engine(self):
         for tool_name in ("dump_buffer", "dump_render_target"):
             response = mcp_server.handle({

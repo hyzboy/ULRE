@@ -4,6 +4,7 @@ import sys
 import queue
 import time
 import threading
+import struct
 
 import analyzer
 import capture_manifest
@@ -145,7 +146,7 @@ TOOLS = [
             "properties": {
                 "mode": {
                     "type": "string",
-                    "enum": ["off", "world_normal", "shading_normal", "base_color", "surface", "emissive", "uv0",
+                    "enum": ["off", "world_normal", "shading_normal", "base_color", "surface", "emissive", "uv0", "cull_identity",
                              "world_position"],
                 },
             },
@@ -190,6 +191,70 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {
             "request_id": {"type": "integer", "minimum": 1},
         }, "required": ["request_id"]},
+    },
+    {
+        "name": "start_cull_diagnostic",
+        "description": "Start a bounded GPU cull diagnostic run.",
+        "inputSchema": {"type": "object", "properties": {
+            "execution": {"type": "string", "enum": ["baseline", "cumulative", "isolated"], "default": "cumulative"},
+            "cull_mode": {"type": "string", "enum": ["reference", "two_phase"], "default": "reference"},
+            "fault": {"type": "string", "enum": ["none", "wrong_z_comparison", "shrink_bounds", "reverse_cone", "force_hzb_miss", "force_mip0", "wrong_identity", "wrong_world_transform"], "default": "none"},
+            "world_id": {"type": "integer", "minimum": 1},
+            "frame_serial": {"type": "integer", "minimum": 0},
+            "history_frame_serial": {"type": "integer", "minimum": 0},
+            "stage_mask": {"type": "integer", "minimum": 0},
+            "capture_point_mask": {"type": "integer", "minimum": 0},
+            "fault_mask": {"type": "integer", "minimum": 0},
+            "frame_limit": {"type": "integer", "minimum": 1, "maximum": 300},
+            "max_records": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        }, "required": ["world_id"]},
+    },
+    {
+        "name": "get_cull_diagnostic",
+        "description": "Get the status and snapshot of a GPU cull diagnostic run.",
+        "inputSchema": {"type": "object", "properties": {
+            "run_id": {"type": "integer", "minimum": 1},
+        }, "required": ["run_id"]},
+    },
+    {
+        "name": "capture_cull_diagnostic",
+        "description": "Capture the bounded GPU cull diagnostic record buffer.",
+        "inputSchema": {"type": "object", "properties": {
+            "run_id": {"type": "integer", "minimum": 1},
+        }, "required": ["run_id"]},
+    },
+    {
+        "name": "release_cull_diagnostic",
+        "description": "Release a terminal GPU cull diagnostic capture and reset the run.",
+        "inputSchema": {"type": "object", "properties": {
+            "run_id": {"type": "integer", "minimum": 1},
+        }, "required": ["run_id"]},
+    },
+    {
+        "name": "decode_cull_diagnostic",
+        "description": "Decode and validate a successful cull-diagnostic raw buffer capture.",
+        "inputSchema": {"type": "object", "properties": {
+            "path": {"type": "string"},
+        }, "required": ["path"]},
+    },
+    {
+        "name": "compare_cull_diagnostic",
+        "description": "Compare baseline visible identities against GPU rejection evidence.",
+        "inputSchema": {"type": "object", "properties": {
+            "run_id": {"type": "integer", "minimum": 1},
+            "baseline_world_id": {"type": "integer", "minimum": 1},
+            "rejected_world_id": {"type": "integer", "minimum": 1},
+            "baseline_frame_serial": {"type": "integer", "minimum": 1},
+            "rejected_frame_serial": {"type": "integer", "minimum": 1},
+            "candidate_count": {"type": "integer", "minimum": 0},
+            "passed_count": {"type": "integer", "minimum": 0},
+            "rejected_count": {"type": "integer", "minimum": 0},
+            "not_evaluated_count": {"type": "integer", "minimum": 0},
+            "overflow_count": {"type": "integer", "minimum": 0},
+            "identity_coverage_complete": {"type": "boolean"},
+            "baseline_visible": {"type": "array", "items": {"type": "object"}},
+            "rejected": {"type": "array", "items": {"type": "object"}},
+        }, "required": ["run_id", "baseline_world_id", "rejected_world_id", "baseline_frame_serial", "rejected_frame_serial", "candidate_count", "passed_count", "rejected_count", "not_evaluated_count", "overflow_count", "identity_coverage_complete", "baseline_visible", "rejected"]},
     },
     {
         "name": "cancel_capture",
@@ -365,6 +430,87 @@ def call_engine(method, params=None):
         return result_queue.get_nowait()
     except queue.Empty:
         return {"valid": False, "error": "ULRE bridge call failed"}
+
+
+def decode_cull_diagnostic(path):
+    try:
+        with open(path, "rb") as capture_file:
+            data = capture_file.read()
+    except OSError as exc:
+        return {"valid": False, "error": "capture_read_failed", "detail": str(exc)}
+
+    if len(data) < 16:
+        return {"valid": False, "error": "incomplete_header"}
+
+    count, overflow, capacity, frame_serial = struct.unpack_from("<IIII", data, 0)
+    if capacity == 0:
+        return {"valid": False, "error": "invalid_capacity", "frame_serial": frame_serial}
+    if overflow != 0:
+        return {"valid": False, "error": "overflow", "count": count,
+                "overflow": overflow, "capacity": capacity, "frame_serial": frame_serial}
+    if count > capacity:
+        return {"valid": False, "error": "count_exceeds_capacity", "count": count,
+                "capacity": capacity, "frame_serial": frame_serial}
+
+    record_count = 16 + count * 64
+    if len(data) < record_count:
+        return {"valid": False, "error": "truncated_records",
+                "required_bytes": record_count, "actual_bytes": len(data)}
+
+    records = []
+    rejected_count = 0
+    passed_count = 0
+    for index in range(count):
+        offset = 16 + index * 64
+        values = struct.unpack_from("<13IffI", data, offset)
+        (entity_index, entity_generation, template_id, part_row, geometry_id,
+         evaluated_stage_mask, rejected_stage_mask, meshlet_row,
+         hzb_mip, screen_texel_min_x, screen_texel_min_y,
+         screen_texel_max_x, screen_texel_max_y,
+         nearest_depth, hzb_extreme_depth, hzb_sampled) = values
+
+        first_reject_stage = None
+        for stage in range(3, 9):
+            if (rejected_stage_mask & (1 << stage)) != 0:
+                first_reject_stage = stage
+                break
+        if rejected_stage_mask:
+            rejected_count += 1
+        else:
+            passed_count += 1
+
+        records.append({
+            "entity_index": entity_index,
+            "entity_generation": entity_generation,
+            "template_id": template_id,
+            "part_row": part_row,
+            "geometry_id": geometry_id,
+            "meshlet_row": meshlet_row,
+            "evaluated_stage_mask": evaluated_stage_mask,
+            "rejected_stage_mask": rejected_stage_mask,
+            "first_reject_stage": first_reject_stage,
+            "hzb": {
+                "mip": hzb_mip,
+                "screen_texel_min_x": screen_texel_min_x,
+                "screen_texel_min_y": screen_texel_min_y,
+                "screen_texel_max_x": screen_texel_max_x,
+                "screen_texel_max_y": screen_texel_max_y,
+                "nearest_depth": nearest_depth,
+                "extreme_depth": hzb_extreme_depth,
+                "sampled": hzb_sampled,
+            },
+        })
+
+    return {
+        "valid": True,
+        "frame_serial": frame_serial,
+        "count": count,
+        "capacity": capacity,
+        "overflow": overflow,
+        "passed_count": passed_count,
+        "rejected_count": rejected_count,
+        "records": records,
+    }
 
 
 def result_response(request_id, result):
@@ -706,6 +852,17 @@ def handle(request):
                                if tool_name == "dump_buffer"
                                else "Use list_capture_targets and capture_frame"),
                 }
+            elif tool_name == "decode_cull_diagnostic":
+                value = decode_cull_diagnostic(arguments["path"])
+            elif tool_name in (
+                "start_cull_diagnostic",
+                "get_cull_diagnostic",
+                "capture_cull_diagnostic",
+                "release_cull_diagnostic",
+                "compare_cull_diagnostic",
+            ):
+                method = tool_name
+                value = call_engine(method, arguments)
             else:
                 value = call_engine(tool_name, arguments)
         except (KeyError, ValueError, TypeError, OSError, OverflowError) as exc:
