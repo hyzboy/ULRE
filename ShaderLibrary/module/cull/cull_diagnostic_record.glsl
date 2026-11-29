@@ -37,6 +37,8 @@ void record_cull_diagnostic(const uint arena_flags,
         || world_addresses.addr_cull_diagnostic == uint64_t(0)
         || world_addresses.cull_diagnostic_capacity == 0u)
         return;
+    if (decision.entity_generation == 0u)
+        return;
 
     CullDiagnosticBufferRef diagnostic_buffer =
         CullDiagnosticBufferRef(world_addresses.addr_cull_diagnostic);

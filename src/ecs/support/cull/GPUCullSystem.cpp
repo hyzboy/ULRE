@@ -1106,7 +1106,23 @@ namespace hgl::ecs
 
                 if (!diagnostic.AddDecision(run_id, decision))
                 {
-                    diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
+                    GLogWarning(u8"[GPUCullSystem] Cull diagnostic record rejected "
+                                u8"entity=%u generation=%u template=%u part=%u "
+                                u8"meshlet=%u geometry=%u evaluated=0x%X rejected=0x%X "
+                                u8"decisions=%u max_records=%u",
+                                gpu.entity_index,
+                                gpu.entity_generation,
+                                gpu.template_id,
+                                gpu.part_row,
+                                gpu.meshlet_row,
+                                gpu.geometry_id,
+                                gpu.evaluated_stage_mask,
+                                gpu.rejected_stage_mask,
+                                static_cast<uint32_t>(
+                                    diagnostic.GetDecisions(run_id).GetCount()),
+                                request ? request->max_records : 0u);
+                    diagnostic.Fail(run_id,
+                                    CullDiagnosticError::GPUIncomplete);
                     return;
                 }
 
