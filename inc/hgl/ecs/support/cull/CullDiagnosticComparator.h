@@ -30,5 +30,10 @@ namespace hgl::ecs
             bool evidence_detected);
 
         static bool IsKnownFault(CullDiagnosticFault fault);
+        static bool ValidateClosure(
+            uint32_t candidate_count,
+            uint32_t passed_count,
+            uint32_t rejected_count,
+            uint32_t not_evaluated_count);
     };
 }

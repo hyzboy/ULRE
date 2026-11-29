@@ -54,4 +54,15 @@ namespace hgl::ecs
         }
         return false;
     }
+
+    bool CullDiagnosticComparator::ValidateClosure(
+        uint32_t candidate_count,
+        uint32_t passed_count,
+        uint32_t rejected_count,
+        uint32_t not_evaluated_count)
+    {
+        if (candidate_count != passed_count + rejected_count + not_evaluated_count)
+            return false;
+        return true;
+    }
 }

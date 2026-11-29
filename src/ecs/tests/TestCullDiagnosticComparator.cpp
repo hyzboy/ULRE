@@ -75,6 +75,13 @@ int main()
         }
     }
 
+    if (!CullDiagnosticComparator::ValidateClosure(100u, 70u, 20u, 10u)
+        || CullDiagnosticComparator::ValidateClosure(100u, 70u, 20u, 11u))
+    {
+        GLogError(u8"Cull diagnostic closure validation failed");
+        return 5;
+    }
+
     GLogInfo(u8"TestCullDiagnosticComparator: all checks passed");
     return 0;
 }
