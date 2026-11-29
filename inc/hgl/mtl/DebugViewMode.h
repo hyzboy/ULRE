@@ -41,8 +41,9 @@ namespace hgl::graph::mtl
         UV0,            ///< fract(uv0) 映射到 RGB
         WorldPosition,  ///< fragment world position，RGBA32F，alpha 为有效 mask
         ShadingNormal,  ///< StandardOpaque 的法线贴图扰动后世界空间法线
+        MeshletID,      ///< Meshlet 全局 descriptor row 通过颜色调色板着色
 
-        ENUM_CLASS_RANGE(Off, ShadingNormal)
+        ENUM_CLASS_RANGE(Off, MeshletID)
     };
 
     constexpr uint32 DebugViewModeCount = static_cast<uint32>(DebugViewMode::RANGE_SIZE);

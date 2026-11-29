@@ -18,6 +18,7 @@ namespace hgl::graph::mtl
             case DebugViewMode::UV0:         return "uv0";
             case DebugViewMode::WorldPosition:return "world_position";
             case DebugViewMode::ShadingNormal:return "shading_normal";
+            case DebugViewMode::MeshletID:    return "meshlet";
             default:                         return "unknown";
         }
     }
@@ -52,6 +53,7 @@ namespace hgl::graph::mtl
             case DebugViewMode::UV0:         return "HGL_DEBUG_VIEW_UV0";
             case DebugViewMode::WorldPosition:return "HGL_DEBUG_VIEW_WORLD_POSITION";
             case DebugViewMode::ShadingNormal:return "HGL_DEBUG_VIEW_SHADING_NORMAL";
+            case DebugViewMode::MeshletID:    return "HGL_DEBUG_VIEW_MESHLET";
             default:                         return nullptr;
         }
     }

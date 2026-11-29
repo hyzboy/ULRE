@@ -565,7 +565,8 @@ namespace hgl::graph::mtl
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition)
                     | VarSem(InterStageSemantic::WorldNormal)
-                    | VarSem(InterStageSemantic::UV0),
+                    | VarSem(InterStageSemantic::UV0)
+                    | VarSem(InterStageSemantic::Color),
                 PbrSurfaceSamplers,
                 static_cast<int>(sizeof(PbrSurfaceSamplers)
                                  / sizeof(PbrSurfaceSamplers[0])),
