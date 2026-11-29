@@ -78,25 +78,7 @@ layout(push_constant) uniform PushConstants
 // 由 CPU `ECSContext::GetActiveCameraRow()` 算好下发）。写死 0 会读到别的相机的视锥。
 #define camera CameraInfoBufferRef(world_addresses.addr_camera_info).cameras[pc.camera_row]
 
-struct CullDiagnosticGPURecordData
-{
-    uint entity_index;
-    uint entity_generation;
-    uint template_id;
-    uint part_row;
-    uint geometry_id;
-    uint evaluated_stage_mask;
-    uint rejected_stage_mask;
-    uint instance_row;
-    uint hzb_mip;
-    uint screen_texel_min_x;
-    uint screen_texel_min_y;
-    uint screen_texel_max_x;
-    uint screen_texel_max_y;
-    float nearest_depth;
-    float hzb_extreme_depth;
-    uint hzb_sampled;
-};
+#include "module/cull/cull_diagnostic_record.glsl"
 
 struct CullDiagnosticHZBData
 {
@@ -120,7 +102,7 @@ CullDiagnosticGPURecordData make_cull_diagnostic_record(
     const uint geometry_id,
     const uint evaluated_stage_mask,
     const uint rejected_stage_mask,
-    const uint instance_row,
+    const uint meshlet_row,
     const CullDiagnosticHZBData hzb_data)
 {
     return CullDiagnosticGPURecordData(
@@ -131,7 +113,7 @@ CullDiagnosticGPURecordData make_cull_diagnostic_record(
         geometry_id,
         evaluated_stage_mask,
         rejected_stage_mask,
-        instance_row,
+        meshlet_row,
         hzb_data.mip,
         hzb_data.screen_texel_bounds.x,
         hzb_data.screen_texel_bounds.y,
@@ -140,37 +122,6 @@ CullDiagnosticGPURecordData make_cull_diagnostic_record(
         hzb_data.nearest_depth,
         hzb_data.extreme_depth,
         hzb_data.sampled);
-}
-
-layout(buffer_reference, scalar, buffer_reference_align=16) buffer CullDiagnosticBufferRef
-{
-    uint count;
-    uint overflow;
-    uint capacity;
-    uint frame_serial;
-    CullDiagnosticGPURecordData records[];
-};
-
-void record_cull_diagnostic(const uint arena_flags,
-                            const CullDiagnosticGPURecordData decision)
-{
-    if ((arena_flags & MODEL_EXPANSION_FLAG_DIAGNOSTIC_RECORDS) == 0u
-        || world_addresses.addr_cull_diagnostic == uint64_t(0)
-        || world_addresses.cull_diagnostic_capacity == 0u)
-        return;
-
-    CullDiagnosticBufferRef diagnostic_buffer =
-        CullDiagnosticBufferRef(world_addresses.addr_cull_diagnostic);
-    const uint record_index = atomicAdd(diagnostic_buffer.count, 1u);
-    const uint record_capacity =
-        min(diagnostic_buffer.capacity, world_addresses.cull_diagnostic_capacity);
-    if (record_index >= record_capacity)
-    {
-        atomicAdd(diagnostic_buffer.overflow, 1u);
-        return;
-    }
-
-    diagnostic_buffer.records[record_index] = decision;
 }
 
 // 实体 4-ID 表的行镜像（T3d-3a）：**复用** RenderItemResolve.glsl 的 `RenderItemDescriptor`

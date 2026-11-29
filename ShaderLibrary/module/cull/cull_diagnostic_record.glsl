@@ -1,0 +1,55 @@
+#ifndef HGL_SHADERLIB_MODULE_CULL_CULL_DIAGNOSTIC_RECORD_GLSL
+#define HGL_SHADERLIB_MODULE_CULL_CULL_DIAGNOSTIC_RECORD_GLSL
+
+struct CullDiagnosticGPURecordData
+{
+    uint entity_index;
+    uint entity_generation;
+    uint template_id;
+    uint part_row;
+    uint geometry_id;
+    uint evaluated_stage_mask;
+    uint rejected_stage_mask;
+    uint meshlet_row;
+    uint hzb_mip;
+    uint screen_texel_min_x;
+    uint screen_texel_min_y;
+    uint screen_texel_max_x;
+    uint screen_texel_max_y;
+    float nearest_depth;
+    float hzb_extreme_depth;
+    uint hzb_sampled;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer CullDiagnosticBufferRef
+{
+    uint count;
+    uint overflow;
+    uint capacity;
+    uint frame_serial;
+    CullDiagnosticGPURecordData records[];
+};
+
+void record_cull_diagnostic(const uint arena_flags,
+                            const CullDiagnosticGPURecordData decision)
+{
+    if ((arena_flags & MODEL_EXPANSION_FLAG_DIAGNOSTIC_RECORDS) == 0u
+        || world_addresses.addr_cull_diagnostic == uint64_t(0)
+        || world_addresses.cull_diagnostic_capacity == 0u)
+        return;
+
+    CullDiagnosticBufferRef diagnostic_buffer =
+        CullDiagnosticBufferRef(world_addresses.addr_cull_diagnostic);
+    const uint record_index = atomicAdd(diagnostic_buffer.count, 1u);
+    const uint record_capacity =
+        min(diagnostic_buffer.capacity, world_addresses.cull_diagnostic_capacity);
+    if (record_index >= record_capacity)
+    {
+        atomicAdd(diagnostic_buffer.overflow, 1u);
+        return;
+    }
+
+    diagnostic_buffer.records[record_index] = decision;
+}
+
+#endif

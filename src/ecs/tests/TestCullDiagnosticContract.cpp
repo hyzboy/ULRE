@@ -29,7 +29,7 @@ int main()
         CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
             | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ),
         CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ),
-        0xFFFFFFFFu,
+        81u,
         3u, 10u, 20u, 40u, 50u, 0.75f, 0.82f, 1u
     };
     if (gpu_record.entity_index != 17u
@@ -39,6 +39,7 @@ int main()
         || gpu_record.rejected_stage_mask
             != CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ)
         || gpu_record.hzb_mip != 3u
+        || gpu_record.meshlet_row != 81u
         || gpu_record.screen_texel_min_x != 10u
         || gpu_record.screen_texel_max_y != 50u
         || gpu_record.nearest_depth != 0.75f

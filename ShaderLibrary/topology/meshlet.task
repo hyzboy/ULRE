@@ -6,16 +6,17 @@
 #include "contract/engine_constants.glsl"
 #include "module/cull/cull_diagnostic_stage.glsl"
 
-layout(local_size_x = MESHLET_TASK_MAX_SURVIVORS) in;
-
 #include "module/stage/stage_common_head.glsl"
 #include "module/stage/stage_common.glsl"
+#include "module/descriptor/ecs/entity_gpu.glsl"
 #include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
 #include "module/descriptor/ssbo/meshlet_bounds_row.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
 #include "module/meshlet/meshlet_task_payload.glsl"
 #include "module/cull/hzb_cull.glsl"
+#include "module/cull/cull_diagnostic_record.glsl"
 
+layout(local_size_x = MESHLET_TASK_MAX_SURVIVORS) in;
 taskPayloadSharedEXT MeshletTaskPayload payload;
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
@@ -68,6 +69,10 @@ void main()
         gl_WorkGroupID.x * MESHLET_TASK_MAX_SURVIVORS
         + gl_LocalInvocationIndex;
     bool visible = item_valid && meshlet_local < item.meshlet_count;
+    uint evaluated_stage_mask = 0u;
+    uint rejected_stage_mask = 0u;
+    HZBSphereTestDetails hzb_details =
+        HZBSphereTestDetails(0u, uvec4(0u), 1.0, 0.0, 0u);
     if (visible)
     {
         const uint descriptor_row = item.meshlet_first + meshlet_local;
@@ -113,27 +118,31 @@ void main()
             hzb_world_radius = local_radius * matrix_norm;
         }
 
+        const uint frustum_stage = CULL_DIAGNOSTIC_STAGE_S6_MESHLET_FRUSTUM;
         if (!cull_bypass &&
-            cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S6_MESHLET_FRUSTUM) &&
+            cull_diagnostic_stage_active(arena_flags, frustum_stage) &&
             local_radius >= 0.0 &&
             camera_info_address != 0ul &&
             transform_available &&
             camera.frustum_planes[0].w >= 0.0)
         {
-                for (uint plane_index = 0u; plane_index < 6u; ++plane_index)
+            evaluated_stage_mask |= 1u << frustum_stage;
+            for (uint plane_index = 0u; plane_index < 6u; ++plane_index)
+            {
+                const vec4 plane = camera.frustum_planes[plane_index];
+                if (dot(plane.xyz, hzb_world_center) + plane.w <= -hzb_world_radius)
                 {
-                    const vec4 plane = camera.frustum_planes[plane_index];
-                    if (dot(plane.xyz, hzb_world_center) + plane.w <= -hzb_world_radius)
-                    {
-                        visible = false;
-                        break;
-                    }
+                    visible = false;
+                    rejected_stage_mask |= 1u << frustum_stage;
+                    break;
                 }
+            }
         }
 
+        const uint cone_stage = CULL_DIAGNOSTIC_STAGE_S7_MESHLET_CONE;
         if (visible &&
             !cull_bypass &&
-            cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S7_MESHLET_CONE) &&
+            cull_diagnostic_stage_active(arena_flags, cone_stage) &&
             transform_available &&
             camera_info_address != 0ul &&
             bound.cone_axis_cutoff_packed != 0u &&
@@ -163,6 +172,7 @@ void main()
 
             if (uniform_scale && orthogonal && determinant > 0.0)
             {
+                evaluated_stage_mask |= 1u << cone_stage;
                 const uint packed = bound.cone_axis_cutoff_packed;
                 vec3 cone_axis;
                 cone_axis.x = float(int(int8_t((packed >> 0) & 255u))) / 127.0;
@@ -179,26 +189,64 @@ void main()
                     normalize(mat3(transform_matrix) * cone_axis);
                 const vec3 view = normalize(apex - camera.camera_world_pos);
                 if (dot(view, cone_axis) >= cone_cutoff)
+                {
                     visible = false;
+                    rejected_stage_mask |= 1u << cone_stage;
+                }
             }
         }
 
+        const uint hiz_stage = CULL_DIAGNOSTIC_STAGE_S8_MESHLET_HIZ;
         if (visible
-                && !cull_bypass
-                && cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S8_MESHLET_HIZ)
-                && world_addresses.addr_hzb_depth != 0ul
-                && world_addresses.hzb_mip_count != 0u
-                && !HZBTestSphere(world_addresses.addr_hzb_depth,
-                                  world_addresses.hzb_width,
-                                  world_addresses.hzb_height,
-                                  world_addresses.hzb_mip_count,
-                                  camera.vp,
-                                  hzb_world_center,
-                                  hzb_world_radius,
-                                  vec2(world_addresses.hzb_width,
-                                       world_addresses.hzb_height),
-                                  camera.use_reversed_z != 0u))
+            && !cull_bypass
+            && cull_diagnostic_stage_active(arena_flags, hiz_stage)
+            && world_addresses.addr_hzb_depth != 0ul
+            && world_addresses.hzb_mip_count != 0u)
+        {
+            evaluated_stage_mask |= 1u << hiz_stage;
+            if (!HZBTestSphereDetailed(
+                    world_addresses.addr_hzb_depth,
+                    world_addresses.hzb_width,
+                    world_addresses.hzb_height,
+                    world_addresses.hzb_mip_count,
+                    camera.vp,
+                    hzb_world_center,
+                    hzb_world_radius,
+                    vec2(world_addresses.hzb_width,
+                         world_addresses.hzb_height),
+                    camera.use_reversed_z != 0u,
+                    hzb_details))
+            {
                 visible = false;
+                rejected_stage_mask |= 1u << hiz_stage;
+            }
+        }
+
+        if (item_valid && meshlet_local < item.meshlet_count
+            && world_addresses.addr_entity_gpu != 0ul)
+        {
+            const EntityGPUData entity =
+                entity_gpu_rows[item.entity_index];
+            record_cull_diagnostic(
+                arena_flags,
+                CullDiagnosticGPURecordData(
+                    item.entity_index,
+                    entity.entity_generation,
+                    entity.model_template_id,
+                    item.part_row,
+                    item.geometry_id,
+                    evaluated_stage_mask,
+                    rejected_stage_mask,
+                    descriptor_row,
+                    hzb_details.mip,
+                    hzb_details.screen_texel_bounds.x,
+                    hzb_details.screen_texel_bounds.y,
+                    hzb_details.screen_texel_bounds.z,
+                    hzb_details.screen_texel_bounds.w,
+                    hzb_details.nearest_depth,
+                    hzb_details.extreme_depth,
+                    hzb_details.sampled));
+        }
     }
 
     meshlet_visible[gl_LocalInvocationIndex] = visible ? 1u : 0u;

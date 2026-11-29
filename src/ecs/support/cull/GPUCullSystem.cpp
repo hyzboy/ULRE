@@ -929,11 +929,14 @@ namespace hgl::ecs
                 && snapshot.status != CullDiagnosticStatus::Running))
             return 0u;
 
-        const uint32_t part_stages =
+        const uint32_t recorded_stages =
             CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
             | CullDiagnosticStageMask(CullDiagnosticFilterStage::S4PartFrustum)
-            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ);
-        if ((request->stage_mask & part_stages) == 0u)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S6MeshletFrustum)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S7MeshletCone)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S8MeshletHiZ);
+        if ((request->stage_mask & recorded_stages) == 0u)
             return 0u;
 
         return request->max_records < kCullDiagnosticRecordCapacity
@@ -1395,11 +1398,15 @@ namespace hgl::ecs
                         << graph::kModelExpansionDiagnosticStageShift;
                 }
 
-                const uint32_t part_diagnostic_stages =
+                const uint32_t recorded_diagnostic_stages =
                     CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
                     | CullDiagnosticStageMask(CullDiagnosticFilterStage::S4PartFrustum)
-                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ);
-                if ((diagnostic_request->stage_mask & part_diagnostic_stages) != 0u)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S6MeshletFrustum)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S7MeshletCone)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S8MeshletHiZ);
+                if ((diagnostic_request->stage_mask
+                     & recorded_diagnostic_stages) != 0u)
                     diagnostic_flags |= graph::kModelExpansionFlagDiagnosticRecords;
 
                 if (diagnostic_flags != 0u)
@@ -1543,7 +1550,9 @@ namespace hgl::ecs
             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
             VK_ACCESS_2_SHADER_WRITE_BIT,
-            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
+            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
+                | VK_ACCESS_2_SHADER_READ_BIT
+                | VK_ACCESS_2_SHADER_WRITE_BIT);
 
         // ── HZB 压缩派发 ────────────────
         const bool is_main_pass = context_

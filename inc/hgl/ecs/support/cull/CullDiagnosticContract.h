@@ -22,7 +22,7 @@ namespace hgl::ecs
         uint32_t geometry_id = 0;
         uint32_t evaluated_stage_mask = 0;
         uint32_t rejected_stage_mask = 0;
-        uint32_t instance_row = 0xFFFFFFFFu; // Not assigned until a part is emitted.
+        uint32_t meshlet_row = 0xFFFFFFFFu; // Entity/Part decisions use the invalid sentinel.
         uint32_t hzb_mip = 0;
         uint32_t screen_texel_min_x = 0;
         uint32_t screen_texel_min_y = 0;
