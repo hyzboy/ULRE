@@ -40,6 +40,8 @@ void record_cull_diagnostic(const uint arena_flags,
 
     CullDiagnosticBufferRef diagnostic_buffer =
         CullDiagnosticBufferRef(world_addresses.addr_cull_diagnostic);
+    if (diagnostic_buffer.capacity == 0u)
+        diagnostic_buffer.capacity = world_addresses.cull_diagnostic_capacity;
     const uint record_index = atomicAdd(diagnostic_buffer.count, 1u);
     const uint record_capacity =
         min(diagnostic_buffer.capacity, world_addresses.cull_diagnostic_capacity);
