@@ -95,7 +95,9 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   PBRSurface 行 alpha、opacity_mask、顶点/实例颜色 alpha、阈值及采样路径。
   不支持 dither、混合、非三角形、自定义顶点配置/表面模块/采样器/宏和不兼容批次，
   遇到这些场景批次时整次视图失败（`unsupported_scene_batch`）。非 Scene 层不会被绘制，
-  因而 mask 不代表天空、UI 或所有场景内容。`world_normal` 是变换并插值后的顶点
+  纯 `Sky` 域批次会被有意排除，使天空背景不阻止对场景模型的诊断；其他不支持的
+  Scene 批次仍会使整次视图失败。因而 mask 不代表天空、UI 或所有场景内容。
+  `world_normal` 是变换并插值后的顶点
   世界法线（不含法线贴图，并非必然等于三角形面法线）；`shading_normal` 使用
   StandardOpaque 主着色器相同的 normal 纹理、normal_scale、UV 导数切线基与解码，
   无法线贴图时等于未扰动法线。它仅支持三角形。两者以 RGB 的 [0,1] 编码 [-1,1]，

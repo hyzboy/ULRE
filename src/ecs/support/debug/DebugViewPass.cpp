@@ -270,6 +270,22 @@ namespace hgl::ecs
             prepared={batch,program,pipeline};
             return true;
         }
+
+        bool IsSkyBatch(ECSContext *world,MaterialBatch *batch)
+        {
+            if(!world || !batch || batch->items.empty())
+                return false;
+
+            for(RenderItem *item:batch->items)
+            {
+                const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(item);
+                const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
+                if(!row || row->cached_normalized_recipe.domain!=MaterialDomain::Sky)
+                    return false;
+            }
+
+            return true;
+        }
     }
 
     bool DebugViewPass::RequestMode(DebugViewMode mode)
@@ -377,6 +393,7 @@ namespace hgl::ecs
                 MaterialBatch *batch=pair.second.get();
                 if(!batch || batch->items.empty()
                    || batch->pipeline_config.render_layer!=RenderLayer::Scene) continue;
+                if(IsSkyBatch(world,batch)) continue;
                 PreparedBatch entry;
                 if(!PrepareBatch(world,graphics,pass,batch,mode,entry))
                 {
