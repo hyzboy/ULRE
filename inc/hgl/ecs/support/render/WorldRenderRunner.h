@@ -92,6 +92,7 @@ namespace hgl::ecs
 
         AdaptiveRenderGraphCache &GetAdaptiveGraphCache() const { return adaptive_graph_cache; }
         void MarkSceneStructureDirty() const { adaptive_graph_cache.MarkDirty(); }
+        void InvalidateCullHistory();
 
         void SetScenePipelineMode(ScenePipelineMode mode);
         ScenePipelineMode GetScenePipelineMode() const { return scene_pipeline_mode; }

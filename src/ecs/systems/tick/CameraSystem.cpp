@@ -1,5 +1,6 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/core/Context.h>
+#include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/graph/render/RenderContext.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
@@ -407,6 +408,18 @@ namespace hgl::ecs
 
         // 三级解析：本世界**必有**相机（必要时是常驻 fallback 相机，见 SelectMainCamera ①..④）
         CameraComponent* main_camera = SelectMainCamera(cameras);
+        const float main_camera_fov = main_camera ? main_camera->fov : 0.0f;
+        if(!history_camera_snapshot_valid
+           || main_camera != history_main_camera
+           || main_camera_fov != history_main_camera_fov)
+        {
+            if(auto cull_system = world->GetSystem<GPUCullSystem>())
+                cull_system->InvalidateHistory();
+
+            history_main_camera = main_camera;
+            history_main_camera_fov = main_camera_fov;
+            history_camera_snapshot_valid = true;
+        }
 
         // 解析结果可能是**不在组件表**里的常驻 fallback（世界内一个相机组件都没有）：
         // 它同样要绑槽 / 解算 / 发布，否则主帧没有合法相机数据。

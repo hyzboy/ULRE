@@ -128,6 +128,7 @@ namespace hgl::ecs
         if (!render_runner)
             return;
 
+        render_runner->InvalidateCullHistory();
         render_runner->GetMainFrameTopology().MarkTopology(TopologyChange::ModelTemplate);
         render_runner->MarkSceneStructureDirty();
     }

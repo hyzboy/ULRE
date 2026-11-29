@@ -154,6 +154,7 @@ namespace hgl::ecs
         hzb_height_ = 0;
         hzb_mip_count_ = 0;
         hzb_initialized_ = false;
+        part_history_buffer_.Shutdown();
         history_visibility_buffer_.Invalidate();
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
@@ -370,7 +371,23 @@ namespace hgl::ecs
         hzb_mip_count_ = 0;
         hzb_initialized_ = false;
         depth_rendered_frames_ = 0;
+        InvalidateHistory();
+    }
+
+    void GPUCullSystem::InvalidateHistory()
+    {
         history_visibility_buffer_.Invalidate();
+        part_history_buffer_.Invalidate();
+    }
+
+    bool GPUCullSystem::CommitPartHistoryFrame(const bool submission_succeeded)
+    {
+        return part_history_buffer_.CommitFrame(submission_succeeded);
+    }
+
+    bool GPUCullSystem::MarkPartHistoryWriteContentsProduced()
+    {
+        return part_history_buffer_.MarkWriteContentsProduced();
     }
 
     bool GPUCullSystem::EnsureHZBResources()
@@ -418,7 +435,7 @@ namespace hgl::ecs
         hzb_depth_addr_ = 0;
         hzb_initialized_ = false;
         depth_rendered_frames_ = 0;
-        history_visibility_buffer_.Invalidate();
+        InvalidateHistory();
 
         uint32_t mip_width = width;
         uint32_t mip_height = height;
@@ -949,6 +966,27 @@ namespace hgl::ecs
                      graph::kModelExpansionMaxGroupBucketSlots);
         }
 
+        auto *graphics_context = context_
+                               ? context_->Environment().GetGraphicsContext()
+                               : nullptr;
+        auto *global_registry = graphics_context
+                              ? graphics_context->GetGlobalSSBOBufferRegistry()
+                              : nullptr;
+        const auto *model_part_pool = global_registry
+                                    ? global_registry->GetPool(graph::GlobalSSBOType::ModelPartPool)
+                                    : nullptr;
+        if(!model_part_pool)
+        {
+            GLogError(u8"[GPUCullSystem] ModelPartPool unavailable for part-history allocation");
+            return false;
+        }
+
+        const uint32_t entity_capacity =
+            context_->EntityRenderState().EntityGPU().kCapacity;
+        if(!part_history_buffer_.Initialize(device_,entity_capacity,
+                                             model_part_pool->GetRowCapacity()))
+            return false;
+
         GLogInfo(u8"[GPUCullSystem] Output buffers created: visible_indices=%p, indirect_commands=%p, draw_count=%p, gather_l2w=%p cmds=%p mtl=%p",
                  (void*)visible_indices_addr_, (void*)indirect_commands_addr_, (void*)draw_count_addr_,
                  (void*)l2w_out_addr_, (void*)cmds_out_addr_, (void*)mtl_out_addr_);
@@ -1328,6 +1366,11 @@ namespace hgl::ecs
         arena.group_bucket_base_addr = expansion_arena_addr_
                                 + uint64_t(slot) * uint64_t(kExpansionSlotBytes)
                                 + uint64_t(kExpansionGroupBucketOffset);
+        arena.part_history_read_addr = part_history_buffer_.GetReadAddress();
+        arena.part_history_write_addr = part_history_buffer_.GetWriteAddress();
+        arena.history_flags = part_history_buffer_.IsHistoryValid()
+                                ? graph::kModelExpansionHistoryFlagValid
+                                : 0u;
         arena.late_l2w_base_row = late_l2w_base;
         arena.late_instance_sector_offset = kLateInstanceSectorOffset;
         if(late_meshlet_work_item_addr_)
@@ -1705,6 +1748,10 @@ namespace hgl::ecs
             VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
             VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT
                 | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if(phase_mode == CullPhaseMode::TwoPhaseEarly
+           && !part_history_buffer_.RecordClearWriteBuffer(cmd))
+            return false;
 
         const VkDeviceSize draw_count_offset =
             VkDeviceSize(output_stream) * sizeof(uint32_t);

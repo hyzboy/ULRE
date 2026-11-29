@@ -1,0 +1,132 @@
+#pragma once
+
+#include <hgl/vk/VK.h>
+#include <cstddef>
+#include <cstdint>
+
+namespace hgl::graph
+{
+    class DeviceBuffer;
+    class RenderCmdBuffer;
+    class VulkanDevice;
+}
+
+namespace hgl::ecs
+{
+    struct alignas(16) PartHistoryVisibilityHeader
+    {
+        uint32_t entity_capacity = 0;
+        uint32_t part_row_capacity = 0;
+        uint32_t fast_words_offset = 0;
+        uint32_t overflow_words_offset = 0;
+        uint32_t generation_offset = 0;
+        uint32_t total_bytes = 0;
+        uint32_t overflow_words_per_entity = 0;
+        uint32_t reserved = 0;
+    };
+
+    static_assert(sizeof(PartHistoryVisibilityHeader) == 32u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,fast_words_offset) == 8u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,overflow_words_offset) == 12u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,generation_offset) == 16u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,overflow_words_per_entity) == 24u);
+
+    struct PartHistoryVisibilityLayout
+    {
+        static constexpr uint32_t kHeaderBytes = sizeof(PartHistoryVisibilityHeader);
+        static constexpr uint32_t kFastPartCount = 64u;
+        static constexpr uint32_t kFastWordsPerEntity = 2u;
+
+        uint32_t entity_capacity = 0;
+        uint32_t part_row_capacity = 0;
+        uint32_t fast_word_count = 0;
+        uint32_t overflow_words_per_entity = 0;
+        uint32_t overflow_word_count = 0;
+        uint32_t fast_words_offset = 0;
+        uint32_t overflow_words_offset = 0;
+        uint32_t generation_offset = 0;
+        uint32_t total_bytes = 0;
+
+        static bool Calculate(uint32_t entity_capacity,
+                              uint32_t part_row_capacity,
+                              PartHistoryVisibilityLayout &out);
+    };
+
+    struct PartHistoryFrameState
+    {
+        uint32_t read_index = 0;
+        bool valid = false;
+
+        uint32_t GetWriteIndex() const { return read_index ^ 1u; }
+        bool Commit(bool submission_succeeded, bool write_contents_produced);
+        void Invalidate();
+    };
+
+    class PartHistoryVisibilityBuffer
+    {
+    public:
+        bool Initialize(graph::VulkanDevice *device,
+                        uint32_t entity_capacity,
+                        uint32_t part_row_capacity);
+        void Shutdown();
+
+        bool RecordClearWriteBuffer(graph::RenderCmdBuffer *cmd);
+        bool MarkWriteContentsProduced();
+        bool CommitFrame(bool submission_succeeded);
+        void Invalidate();
+
+        bool IsInitialized() const { return initialized_; }
+        bool IsHistoryValid() const { return frame_state_.valid; }
+        uint32_t GetReadIndex() const { return frame_state_.read_index; }
+        uint32_t GetWriteIndex() const { return frame_state_.GetWriteIndex(); }
+        uint64_t GetReadAddress() const { return addresses_[GetReadIndex()]; }
+        uint64_t GetWriteAddress() const { return addresses_[GetWriteIndex()]; }
+        const PartHistoryVisibilityLayout &GetLayout() const { return layout_; }
+        const PartHistoryFrameState &GetFrameState() const { return frame_state_; }
+
+        static constexpr bool IsFastPartIndex(uint32_t part_index)
+        {
+            return part_index < PartHistoryVisibilityLayout::kFastPartCount;
+        }
+
+        static constexpr uint32_t FastWordIndex(uint32_t entity_slot,
+                                                uint32_t part_index)
+        {
+            return entity_slot * PartHistoryVisibilityLayout::kFastWordsPerEntity
+                 + part_index / 32u;
+        }
+
+        static constexpr uint32_t FastBitMask(uint32_t part_index)
+        {
+            return 1u << (part_index & 31u);
+        }
+
+        static constexpr uint32_t OverflowWordIndex(uint32_t entity_slot,
+                                                    uint32_t part_row,
+                                                    uint32_t overflow_words_per_entity)
+        {
+            return entity_slot * overflow_words_per_entity + part_row / 32u;
+        }
+
+        static constexpr uint32_t OverflowBitMask(uint32_t part_row)
+        {
+            return 1u << (part_row & 31u);
+        }
+
+        static constexpr bool GenerationMatches(uint32_t recorded,
+                                                uint32_t current)
+        {
+            return current != 0u && recorded == current;
+        }
+
+    private:
+        graph::VulkanDevice *device_ = nullptr;
+        graph::DeviceBuffer *buffers_[2] = {};
+        uint64_t addresses_[2] = {};
+        PartHistoryVisibilityLayout layout_;
+        PartHistoryFrameState frame_state_;
+        bool initialized_ = false;
+        bool write_buffer_cleared_ = false;
+        bool write_contents_produced_ = false;
+    };
+}

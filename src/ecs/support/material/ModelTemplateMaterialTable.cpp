@@ -223,5 +223,7 @@ namespace hgl::ecs
         single_primitive_cache.Clear();
         template_to_single_key.Clear();
         CollectRetiredTemplates();
+        if (render_data)
+            render_data->NotifyModelTemplateChanged();
     }
 }

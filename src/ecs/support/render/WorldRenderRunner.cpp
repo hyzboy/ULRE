@@ -478,17 +478,16 @@ namespace hgl::ecs
             {
                 GLogError("[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
             }
-            else
-            {
-                if (auto cull_system = context->GetSystem<GPUCullSystem>())
-                    cull_system->NotifyDepthRendered();
-            }
-
             if (auto cull_system = context->GetSystem<GPUCullSystem>())
+            {
+                if(submitted)
+                    cull_system->NotifyDepthRendered();
+
                 cull_system->ProcessCullDiagnosticCapture(
                     render_frame_cache.frame_serial,
                     GetRenderDiagnosticWorldID(),
                     submitted);
+            }
         }
 
         if (IsMainFrameTopologyPass())
@@ -920,6 +919,12 @@ namespace hgl::ecs
         }
     }
 
+    void WorldRenderRunner::InvalidateCullHistory()
+    {
+        if(auto cull_system = context ? context->GetSystem<GPUCullSystem>() : nullptr)
+            cull_system->InvalidateHistory();
+    }
+
     void WorldRenderRunner::RenderPreBeginFrame(float deltaTime)
     {
         if (!context || !context->IsActive())
@@ -1096,6 +1101,17 @@ namespace hgl::ecs
         {
             if (auto* target = context->Environment().GetRenderTarget())
                 submit_ok = target->Submit();
+        }
+
+        if(!PassScope().IsShadowPass())
+        {
+            if(auto cull_system = context->GetSystem<GPUCullSystem>())
+            {
+                const bool history_commit_ok =
+                    cull_system->CommitPartHistoryFrame(submit_ok);
+                if(submit_ok && !history_commit_ok)
+                    GLogError("[WorldRenderRunner] Failed to commit part-history buffers");
+            }
         }
 
         const bool recreated = RecreateSwapchainIfNeeded();

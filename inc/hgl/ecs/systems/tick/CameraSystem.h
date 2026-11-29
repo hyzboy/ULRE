@@ -97,6 +97,9 @@ namespace hgl
             bool first_update_pending = true;
             uint cached_viewport_width = 0;
             uint cached_viewport_height = 0;
+            CameraComponent *history_main_camera = nullptr;
+            float history_main_camera_fov = 0.0f;
+            bool history_camera_snapshot_valid = false;
 
             /// PublishCamera 遇到"相机没认领到槽"时的一次性告警闸（逐帧刷屏没有意义）
             bool warned_publish_without_slot = false;
