@@ -63,6 +63,24 @@ int main()
         GLogError(u8"Cull diagnostic state/capture transition failed");
     }
 
+    CullDiagnosticCaptureInfo capture_info;
+    capture_info.resource_id = 17u;
+    capture_info.buffer_offset = 128u;
+    capture_info.byte_count = 4096u;
+    capture_info.frame_serial = 41u;
+    capture_info.record_capacity = 4096u;
+    CullDiagnosticCaptureInfo observed_capture;
+    if (!controller.SetCaptureInfo(run_id, capture_info)
+        || !controller.GetCaptureInfo(run_id, observed_capture)
+        || observed_capture.resource_id != capture_info.resource_id
+        || observed_capture.buffer_offset != capture_info.buffer_offset
+        || observed_capture.frame_serial != capture_info.frame_serial
+        || !controller.SetRecordCounts(run_id, 3u, 0u))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic capture descriptor/record counts failed");
+    }
+
     if (!controller.UpdatePartitionCounts(run_id, 100u, 30u, 70u, 60u, 10u, 90u))
     {
         ++failed;
@@ -75,7 +93,9 @@ int main()
         || snapshot.residual_count != 70u
         || snapshot.late_count != 60u
         || snapshot.rejected_count != 10u
-        || snapshot.final_count != 90u)
+        || snapshot.final_count != 90u
+        || snapshot.diagnostic_record_count != 3u
+        || snapshot.diagnostic_overflow_count != 0u)
     {
         ++failed;
         GLogError(u8"Cull diagnostic partition snapshot is incorrect");
@@ -143,6 +163,23 @@ int main()
             ++failed;
             GLogError(u8"Cull diagnostic cancelled snapshot failed");
         }
+
+        capture_info.frame_serial = 42u;
+        if (!controller.SetCaptureInfo(second_run_id, capture_info)
+            || !controller.SetCaptureRequestId(second_run_id, 91u)
+            || controller.Start(request) != 0u)
+        {
+            ++failed;
+            GLogError(u8"Cull diagnostic retained capture request was not guarded");
+        }
+
+        controller.Reset();
+        if (controller.Start(request) == 0u)
+        {
+            ++failed;
+            GLogError(u8"Cull diagnostic controller did not restart after release");
+        }
+        controller.Reset();
 
         const uint64_t now = GetUptimeUs();
         if (controller.TickTimeout(now + 40000000u))

@@ -282,6 +282,13 @@ namespace hgl::ecs
         graph::DeviceBuffer *GetCullDiagnosticBuffer() const { return cull_diagnostic_buffer_; }
         uint64_t GetCullDiagnosticAddress() const;
         uint32_t GetCullDiagnosticRecordCapacity() const;
+        uint64_t GetCullDiagnosticCaptureResourceId() const
+        {
+            return cull_diagnostic_capture_id_;
+        }
+        void ProcessCullDiagnosticCapture(uint64_t frame_serial,
+                                          uint64_t world_id,
+                                          bool submission_succeeded);
         uint64_t GetHZBDepthAddress() const { return (hzb_culling_enabled_ && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_depth_addr_ : 0; }
         uint32_t GetHZBWidth() const { return hzb_width_; }
         uint32_t GetHZBHeight() const { return hzb_height_; }
@@ -466,6 +473,8 @@ namespace hgl::ecs
         uint64_t meshlet_work_item_count_addr_ = 0;
         graph::DeviceBuffer *cull_diagnostic_buffer_ = nullptr;
         uint64_t cull_diagnostic_addr_ = 0;
+        uint64_t cull_diagnostic_capture_id_ = 0;
+        uint64_t cull_diagnostic_capture_serial_ = 0;
         graph::DeviceBuffer *hzb_depth_buffer_ = nullptr;
         uint64_t hzb_depth_addr_ = 0;
         uint32_t hzb_width_ = 0;

@@ -382,6 +382,12 @@ namespace hgl::ecs
                 if (auto cull_system = context->GetSystem<GPUCullSystem>())
                     cull_system->NotifyDepthRendered();
             }
+
+            if (auto cull_system = context->GetSystem<GPUCullSystem>())
+                cull_system->ProcessCullDiagnosticCapture(
+                    render_frame_cache.frame_serial,
+                    GetRenderDiagnosticWorldID(),
+                    submitted);
         }
 
         if (IsMainFrameTopologyPass())

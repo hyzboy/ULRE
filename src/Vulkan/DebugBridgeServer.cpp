@@ -6,9 +6,11 @@
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/ecs/support/cull/CullDiagnosticController.h>
+#include<hgl/ecs/support/cull/CullDiagnosticComparator.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
+#include<hgl/type/ValueArray.h>
 #include "DebugBridgeProtocol.h"
 #include "DebugBridgeJson.h"
 
@@ -112,6 +114,70 @@ static const char *CullDiagnosticErrorName(hgl::ecs::CullDiagnosticError error)
     }
 }
 
+static bool ReadUInt32Member(const nlohmann::json &object,
+                             const char *name,
+                             uint32_t &out_value)
+{
+    const auto it=object.find(name);
+    if(it==object.end() || !it->is_number_unsigned())
+        return false;
+    const uint64_t value=it->get<uint64_t>();
+    if(value>UINT32_MAX)
+        return false;
+    out_value=static_cast<uint32_t>(value);
+    return true;
+}
+
+static bool ReadUInt32Param(const debug_bridge::Request &request,
+                           const char *name,
+                           uint32_t &out_value)
+{
+    if(!request.HasParam(name))
+        return true;
+
+    uint64_t value=0u;
+    if(!request.GetParamUInt64(name,value) || value>UINT32_MAX)
+        return false;
+    out_value=static_cast<uint32_t>(value);
+    return true;
+}
+
+static bool ParseCullDiagnosticIdentities(
+    const nlohmann::json &params,
+    const char *name,
+    hgl::ValueArray<hgl::ecs::CullDiagnosticIdentity> &out_identities,
+    bool rejection_selectors)
+{
+    constexpr size_t kMaxIdentities=8192u;
+    const auto it=params.find(name);
+    if(it==params.end() || !it->is_array() || it->size()>kMaxIdentities)
+        return false;
+
+    out_identities.Clear();
+    for(const nlohmann::json &value:*it)
+    {
+        if(!value.is_object())
+            return false;
+
+        hgl::ecs::CullDiagnosticIdentity identity;
+        if(!ReadUInt32Member(value,"entity_index",identity.entity_index)
+           || !ReadUInt32Member(value,"entity_generation",identity.entity_generation)
+           || !ReadUInt32Member(value,"template_id",identity.template_id)
+           || !ReadUInt32Member(value,"part_row",identity.part_row)
+           || !ReadUInt32Member(value,"meshlet_row",identity.meshlet_row)
+           || !ReadUInt32Member(value,"geometry_id",identity.geometry_id))
+            return false;
+
+        if(rejection_selectors
+               ? !identity.IsRejectionSelectorValid()
+               : !identity.IsValid())
+            return false;
+        out_identities.Add(identity);
+    }
+
+    return true;
+}
+
 static nlohmann::json MakeCullDiagnosticSnapshotJSON(uint64_t run_id)
 {
     hgl::ecs::CullDiagnosticSnapshot snapshot;
@@ -134,8 +200,25 @@ static nlohmann::json MakeCullDiagnosticSnapshotJSON(uint64_t run_id)
         {"residual_count",snapshot.residual_count},
         {"late_count",snapshot.late_count},
         {"rejected_count",snapshot.rejected_count},
-        {"final_count",snapshot.final_count}
+        {"final_count",snapshot.final_count},
+        {"diagnostic_record_count",snapshot.diagnostic_record_count},
+        {"diagnostic_overflow_count",snapshot.diagnostic_overflow_count}
     };
+
+    hgl::ecs::CullDiagnosticCaptureInfo capture;
+    if(controller.GetCaptureInfo(run_id,capture))
+    {
+        result["capture_buffer"]={
+            {"resource_id",capture.resource_id},
+            {"request_id",capture.request_id},
+            {"buffer_offset",capture.buffer_offset},
+            {"byte_count",capture.byte_count},
+            {"frame_serial",capture.frame_serial},
+            {"record_capacity",capture.record_capacity},
+            {"header_bytes",sizeof(hgl::ecs::CullDiagnosticGPUBufferHeader)},
+            {"record_bytes",sizeof(hgl::ecs::CullDiagnosticGPURecord)}
+        };
+    }
     return result;
 }
 
@@ -339,11 +422,12 @@ void DebugBridgeServer::StopActive()
 bool DebugBridgeServer::Execute()
 {
 #ifdef _WIN32
+    constexpr DWORD kMaxRequestBytes=1024u*1024u;
     pipe_handle=CreateNamedPipeA(
         pipe_name.c_str(),
         PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED,
         PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_WAIT,
-        1,4096,4096,0,nullptr);
+        1,kMaxRequestBytes,kMaxRequestBytes,0,nullptr);
 
     if(pipe_handle==INVALID_HANDLE_VALUE)
     {
@@ -361,10 +445,19 @@ bool DebugBridgeServer::Execute()
         return !IsStopRequested();
     }
 
-    char request[4096]={};
+    hgl::ValueArray<char> request_buffer;
+    if(!request_buffer.Resize(static_cast<int>(kMaxRequestBytes)))
+    {
+        GLogError(u8"[DebugBridge] Request buffer allocation failed");
+        DisconnectNamedPipe(pipe_handle);
+        CloseHandle(pipe_handle);
+        pipe_handle=INVALID_HANDLE_VALUE;
+        return false;
+    }
+    char *request=request_buffer.GetData();
     DWORD bytes_read=0;
     DWORD read_error=0;
-    if(!TransferPipe(pipe_handle,stop_event,request,nullptr,sizeof(request)-1,
+    if(!TransferPipe(pipe_handle,stop_event,request,nullptr,kMaxRequestBytes-1,
                      bytes_read,5000,&read_error) || bytes_read==0)
     {
         if(read_error==ERROR_MORE_DATA)
@@ -511,29 +604,18 @@ bool DebugBridgeServer::Execute()
             else
                 result=nlohmann::json{{"valid",false},{"error","invalid_cull_mode"}};
 
-            uint64_t value=0u;
-            if(parsed.GetParamUInt64("world_id",value))
-                request.snapshot_world_id=static_cast<uint32_t>(value);
-            value=0u;
-            if(parsed.GetParamUInt64("frame_serial",value))
-                request.snapshot_frame_serial=static_cast<uint32_t>(value);
-            value=0u;
-            if(parsed.GetParamUInt64("history_frame_serial",value))
-                request.history_frame_serial=static_cast<uint32_t>(value);
-            value=0u;
-            if(parsed.GetParamUInt64("stage_mask",value))
-                request.stage_mask=static_cast<uint32_t>(value);
-            value=0u;
-            if(parsed.GetParamUInt64("capture_point_mask",value))
-                request.capture_point_mask=static_cast<uint32_t>(value);
-            value=0u;
-            if(parsed.GetParamUInt64("frame_limit",value))
-                request.frame_limit=static_cast<uint32_t>(value);
-            value=0u;
-            if(parsed.GetParamUInt64("max_records",value))
-                request.max_records=static_cast<uint32_t>(value);
+            const bool valid_numeric_params=
+                ReadUInt32Param(parsed,"world_id",request.snapshot_world_id)
+                && ReadUInt32Param(parsed,"frame_serial",request.snapshot_frame_serial)
+                && ReadUInt32Param(parsed,"history_frame_serial",request.history_frame_serial)
+                && ReadUInt32Param(parsed,"stage_mask",request.stage_mask)
+                && ReadUInt32Param(parsed,"capture_point_mask",request.capture_point_mask)
+                && ReadUInt32Param(parsed,"frame_limit",request.frame_limit)
+                && ReadUInt32Param(parsed,"max_records",request.max_records);
 
-            if(request.snapshot_world_id==0u)
+            if(!valid_numeric_params)
+                result=nlohmann::json{{"valid",false},{"error","diagnostic_parameter_out_of_range"}};
+            else if(request.snapshot_world_id==0u)
                 result=nlohmann::json{{"valid",false},{"error","missing_world_id"}};
             else if(execution!="baseline" && execution!="cumulative" && execution!="isolated")
                 result=nlohmann::json{{"valid",false},{"error","invalid_execution"}};
@@ -561,26 +643,179 @@ bool DebugBridgeServer::Execute()
         }
         else if(method=="capture_cull_diagnostic")
         {
-            result=nlohmann::json{
-                {"valid",false},
-                {"available",false},
-                {"error","cull_diagnostic_capture_not_wired"}};
+            hgl::ecs::CullDiagnosticController &controller=
+                GetCullDiagnosticController();
+            hgl::ecs::CullDiagnosticSnapshot snapshot;
+            hgl::ecs::CullDiagnosticCaptureInfo capture;
+            if(!has_cull_run_id
+               || !controller.GetSnapshot(cull_run_id,snapshot))
+                result=nlohmann::json{{"valid",false},{"error","unknown_run"}};
+            else if(!controller.GetCaptureInfo(cull_run_id,capture))
+                result=nlohmann::json{{"valid",false},{"error","capture_buffer_not_ready"}};
+            else
+            {
+                uint64_t capture_request_id=capture.request_id;
+                const char *error=nullptr;
+                if(capture_request_id==0u)
+                {
+                    capture_request_id=DebugCaptureQueue::RequestBuffer(
+                        capture.resource_id,
+                        capture.buffer_offset,
+                        capture.byte_count,
+                        &error);
+                    if(!capture_request_id)
+                        result=nlohmann::json{{"valid",false},{"error",error}};
+                    else if(!controller.SetCaptureRequestId(
+                                cull_run_id,capture_request_id))
+                    {
+                        DebugCaptureQueue::Cancel(capture_request_id);
+                        result=nlohmann::json{
+                            {"valid",false},
+                            {"error","capture_request_state_changed"}};
+                    }
+                }
+
+                if(result.is_null())
+                {
+                    DebugCaptureQueue::Result capture_result;
+                    const bool capture_ready=
+                        DebugCaptureQueue::GetResult(
+                            capture_request_id,capture_result)
+                        && capture_result.state
+                            == DebugCaptureQueue::State::Succeeded;
+                    result={
+                        {"valid",true},
+                        {"available",capture_ready},
+                        {"run_id",cull_run_id},
+                        {"capture_request_id",capture_request_id},
+                        {"resource_id",capture.resource_id},
+                        {"buffer_offset",capture.buffer_offset},
+                        {"byte_count",capture.byte_count},
+                        {"frame_serial",capture.frame_serial},
+                        {"record_capacity",capture.record_capacity},
+                        {"header_bytes",sizeof(hgl::ecs::CullDiagnosticGPUBufferHeader)},
+                        {"record_bytes",sizeof(hgl::ecs::CullDiagnosticGPURecord)},
+                        {"capture",debug_bridge::DebugJsonFromText(
+                            DebugCaptureQueue::GetResultJSON(capture_request_id))}
+                    };
+                }
+            }
         }
         else if(method=="compare_cull_diagnostic")
         {
-            result=nlohmann::json{
-                {"valid",false},
-                {"available",false},
-                {"error","cull_diagnostic_comparator_not_wired"}};
+            const nlohmann::json &params=parsed.GetParams();
+            hgl::ValueArray<hgl::ecs::CullDiagnosticIdentity> baseline_visible;
+            hgl::ValueArray<hgl::ecs::CullDiagnosticIdentity> rejected;
+            uint32_t candidate_count=0u;
+            uint32_t passed_count=0u;
+            uint32_t rejected_count=0u;
+            uint32_t not_evaluated_count=0u;
+            uint32_t overflow_count=0u;
+            uint32_t baseline_world_id=0u;
+            uint32_t rejected_world_id=0u;
+            uint32_t baseline_frame_serial=0u;
+            uint32_t rejected_frame_serial=0u;
+            const auto coverage_it=params.find("identity_coverage_complete");
+            const bool coverage_complete=coverage_it!=params.end()
+                && coverage_it->is_boolean()
+                && coverage_it->get<bool>();
+            const bool valid_inputs=
+                ReadUInt32Member(params,"candidate_count",candidate_count)
+                && ReadUInt32Member(params,"passed_count",passed_count)
+                && ReadUInt32Member(params,"rejected_count",rejected_count)
+                && ReadUInt32Member(params,"not_evaluated_count",not_evaluated_count)
+                && ReadUInt32Member(params,"overflow_count",overflow_count)
+                && ReadUInt32Member(params,"baseline_world_id",baseline_world_id)
+                && ReadUInt32Member(params,"rejected_world_id",rejected_world_id)
+                && ReadUInt32Member(params,"baseline_frame_serial",baseline_frame_serial)
+                && ReadUInt32Member(params,"rejected_frame_serial",rejected_frame_serial)
+                && coverage_it!=params.end()
+                && coverage_it->is_boolean()
+                && ParseCullDiagnosticIdentities(
+                    params,"baseline_visible",baseline_visible,false)
+                && ParseCullDiagnosticIdentities(
+                    params,"rejected",rejected,true);
+
+            hgl::ecs::CullDiagnosticSnapshot snapshot;
+            const bool has_run=has_cull_run_id
+                && GetCullDiagnosticController().GetSnapshot(
+                    cull_run_id,snapshot);
+            if(!has_run)
+                result=nlohmann::json{{"valid",false},{"error","unknown_run"}};
+            else if(!valid_inputs)
+                result=nlohmann::json{{"valid",false},{"error","invalid_comparison_evidence"}};
+            else
+            {
+                hgl::ValueArray<hgl::ecs::CullDiagnosticIdentity> misculled;
+                const bool no_misculled=
+                    hgl::ecs::CullDiagnosticComparator::CompareVisibleToRejected(
+                        baseline_visible,rejected,misculled);
+                const bool same_snapshot=
+                    baseline_world_id!=0u
+                    && baseline_world_id==rejected_world_id
+                    && baseline_frame_serial==rejected_frame_serial
+                    && snapshot.source_world_id==rejected_world_id
+                    && snapshot.source_frame_serial!=0u
+                    && snapshot.source_frame_serial==rejected_frame_serial;
+                const bool pass=
+                    no_misculled
+                    && candidate_count
+                        == static_cast<uint32_t>(baseline_visible.GetCount())
+                    && rejected_count
+                        == static_cast<uint32_t>(rejected.GetCount())
+                    && hgl::ecs::CullDiagnosticComparator::CanReportPass(
+                        candidate_count,passed_count,rejected_count,
+                        not_evaluated_count,overflow_count,
+                        static_cast<uint32_t>(misculled.GetCount()),
+                        same_snapshot,coverage_complete);
+
+                nlohmann::json misculled_ids=nlohmann::json::array();
+                const int report_count=misculled.GetCount()<256
+                    ?misculled.GetCount():256;
+                for(int i=0;i<report_count;++i)
+                {
+                    const auto &identity=misculled[i];
+                    misculled_ids.push_back({
+                        {"entity_index",identity.entity_index},
+                        {"entity_generation",identity.entity_generation},
+                        {"template_id",identity.template_id},
+                        {"part_row",identity.part_row},
+                        {"meshlet_row",identity.meshlet_row},
+                        {"geometry_id",identity.geometry_id}});
+                }
+
+                result={
+                    {"valid",true},
+                    {"pass",pass},
+                    {"status",pass?"pass":(misculled.GetCount()?"mis_cull":"incomplete")},
+                    {"same_snapshot",same_snapshot},
+                    {"identity_coverage_complete",coverage_complete},
+                    {"overflow_count",overflow_count},
+                    {"candidate_count",candidate_count},
+                    {"passed_count",passed_count},
+                    {"rejected_count",rejected_count},
+                    {"not_evaluated_count",not_evaluated_count},
+                    {"misculled_count",misculled.GetCount()},
+                    {"misculled_ids",misculled_ids},
+                    {"misculled_ids_truncated",misculled.GetCount()>report_count}
+                };
+            }
         }
         else if(method=="cancel_cull_diagnostic")
         {
             hgl::ecs::CullDiagnosticController &controller=GetCullDiagnosticController();
+            hgl::ecs::CullDiagnosticCaptureInfo capture;
+            const bool has_capture=has_cull_run_id
+                && controller.GetCaptureInfo(cull_run_id,capture);
             if(!has_cull_run_id
                || !controller.Cancel(cull_run_id))
                 result=nlohmann::json{{"valid",false},{"error","unknown_or_terminal_run"}};
             else
+            {
+                if(has_capture && capture.request_id)
+                    DebugCaptureQueue::Cancel(capture.request_id);
                 result=MakeCullDiagnosticSnapshotJSON(cull_run_id);
+            }
         }
         else if(method=="release_cull_diagnostic")
         {
@@ -591,8 +826,33 @@ bool DebugBridgeServer::Execute()
                 result=nlohmann::json{{"valid",false},{"error","unknown_run"}};
             else
             {
-                controller.Reset();
-                result=nlohmann::json{{"valid",true},{"released",true},{"run_id",cull_run_id}};
+                hgl::ecs::CullDiagnosticCaptureInfo capture;
+                bool released=true;
+                if(controller.GetCaptureInfo(cull_run_id,capture)
+                   && capture.request_id)
+                {
+                    DebugCaptureQueue::Result capture_result;
+                    if(!DebugCaptureQueue::GetResult(
+                            capture.request_id,capture_result)
+                       || capture_result.state==DebugCaptureQueue::State::Queued
+                       || capture_result.state==DebugCaptureQueue::State::Capturing)
+                        released=false;
+                    else
+                        released=DebugCaptureQueue::Release(capture.request_id);
+                }
+
+                if(!released)
+                    result=nlohmann::json{
+                        {"valid",false},
+                        {"error","capture_not_terminal_or_release_failed"}};
+                else
+                {
+                    controller.Reset();
+                    result=nlohmann::json{
+                        {"valid",true},
+                        {"released",true},
+                        {"run_id",cull_run_id}};
+                }
             }
         }
         else if(method=="cancel_capture")

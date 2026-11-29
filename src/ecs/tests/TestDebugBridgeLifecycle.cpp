@@ -3,6 +3,7 @@
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
+#include<hgl/type/ValueArray.h>
 #include<cstring>
 #include "../../Vulkan/DebugBridgeProtocol.h"
 
@@ -191,6 +192,47 @@ int main()
        || !::strstr(response,"\"status\":\"waiting\""))
         return 38;
     CloseHandle(pipe);
+    const char cull_diagnostic_capture_early[]=
+        "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"capture_cull_diagnostic\","
+        "\"params\":{\"run_id\":1}}";
+    pipe=Connect(name);
+    if(pipe==INVALID_HANDLE_VALUE)
+        return 45;
+    const DWORD capture_early_size=
+        static_cast<DWORD>(::strlen(cull_diagnostic_capture_early));
+    if(!WriteFile(pipe,cull_diagnostic_capture_early,capture_early_size,
+                  &written,nullptr)
+       || written!=capture_early_size)
+        return 46;
+    ::memset(response,0,sizeof(response));
+    if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
+       || !::strstr(response,"capture_buffer_not_ready"))
+        return 47;
+    CloseHandle(pipe);
+    const char cull_diagnostic_compare[]=
+        "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"compare_cull_diagnostic\","
+        "\"params\":{\"run_id\":1,\"baseline_world_id\":1,\"rejected_world_id\":1,"
+        "\"baseline_frame_serial\":42,\"rejected_frame_serial\":42,"
+        "\"candidate_count\":1,\"passed_count\":0,\"rejected_count\":1,"
+        "\"not_evaluated_count\":0,\"overflow_count\":0,"
+        "\"identity_coverage_complete\":true,"
+        "\"baseline_visible\":[{\"entity_index\":3,\"entity_generation\":1,"
+        "\"template_id\":2,\"part_row\":4,\"meshlet_row\":9,\"geometry_id\":7}],"
+        "\"rejected\":[{\"entity_index\":3,\"entity_generation\":1,"
+        "\"template_id\":2,\"part_row\":4,\"meshlet_row\":9,\"geometry_id\":7}]}}";
+    pipe=Connect(name);
+    if(pipe==INVALID_HANDLE_VALUE)
+        return 42;
+    const DWORD compare_size=static_cast<DWORD>(::strlen(cull_diagnostic_compare));
+    if(!WriteFile(pipe,cull_diagnostic_compare,compare_size,&written,nullptr)
+       || written!=compare_size)
+        return 43;
+    ::memset(response,0,sizeof(response));
+    if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
+       || !::strstr(response,"\"status\":\"mis_cull\"")
+       || !::strstr(response,"\"misculled_count\":1"))
+        return 44;
+    CloseHandle(pipe);
     const char cull_diagnostic_release[]=
         "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"release_cull_diagnostic\","
         "\"params\":{\"run_id\":1}}";
@@ -215,8 +257,8 @@ int main()
     const DiagnosticRequestExpectation cull_diagnostic_requests[]={
         {"{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"start_cull_diagnostic\"}","missing_world_id"},
         {"{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"get_cull_diagnostic\",\"params\":{\"run_id\":1}}","unknown_run"},
-        {"{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"capture_cull_diagnostic\",\"params\":{\"run_id\":1,\"capture_point\":\"t0\"}}","cull_diagnostic_capture_not_wired"},
-        {"{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"compare_cull_diagnostic\",\"params\":{\"run_id\":1}}","cull_diagnostic_comparator_not_wired"},
+        {"{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"capture_cull_diagnostic\",\"params\":{\"run_id\":1,\"capture_point\":\"t0\"}}","unknown_run"},
+        {"{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"compare_cull_diagnostic\",\"params\":{\"run_id\":1}}","unknown_run"},
         {"{\"jsonrpc\":\"2.0\",\"id\":34,\"method\":\"cancel_cull_diagnostic\",\"params\":{\"run_id\":1}}","unknown_or_terminal_run"},
         {"{\"jsonrpc\":\"2.0\",\"id\":35,\"method\":\"release_cull_diagnostic\",\"params\":{\"run_id\":1}}","unknown_run"}
     };
@@ -273,9 +315,13 @@ int main()
     pipe=Connect(name);
     if(pipe==INVALID_HANDLE_VALUE)
         return 15;
-    char large[5000];
-    ::memset(large,' ',sizeof(large));
-    if(!WriteFile(pipe,large,sizeof(large),&written,nullptr) || written!=sizeof(large))
+    constexpr uint32_t oversized_request_bytes=1024u*1024u+1u;
+    hgl::ValueArray<char> large;
+    if(!large.Resize(static_cast<int>(oversized_request_bytes)))
+        return 16;
+    ::memset(large.GetData(),' ',oversized_request_bytes);
+    if(!WriteFile(pipe,large.GetData(),oversized_request_bytes,&written,nullptr)
+       || written!=oversized_request_bytes)
         return 16;
     ::memset(response,0,sizeof(response));
     if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)

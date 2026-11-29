@@ -239,6 +239,18 @@ namespace hgl::ecs
         uint32_t late_count = 0;
         uint32_t rejected_count = 0;
         uint32_t final_count = 0;
+        uint32_t diagnostic_record_count = 0;
+        uint32_t diagnostic_overflow_count = 0;
+    };
+
+    struct CullDiagnosticCaptureInfo
+    {
+        uint64_t resource_id = 0u;
+        uint64_t request_id = 0u;
+        uint64_t buffer_offset = 0u;
+        uint64_t byte_count = 0u;
+        uint32_t frame_serial = 0u;
+        uint32_t record_capacity = 0u;
     };
 
     inline constexpr uint32_t CullDiagnosticStageMask(CullDiagnosticFilterStage stage)

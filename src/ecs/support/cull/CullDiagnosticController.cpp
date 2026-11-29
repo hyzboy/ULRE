@@ -17,6 +17,8 @@ namespace hgl::ecs
             && active_snapshot_.status != CullDiagnosticStatus::Failed
             && active_snapshot_.status != CullDiagnosticStatus::Cancelled)
             return 0u;
+        if (capture_info_.request_id != 0u)
+            return 0u;
 
         if (request.stage_mask == 0u
             || request.snapshot_world_id == 0u
@@ -43,6 +45,7 @@ namespace hgl::ecs
         active_snapshot_.source_frame_serial = normalized.snapshot_frame_serial;
         active_snapshot_.history_frame_serial = normalized.history_frame_serial;
         captured_point_mask_ = 0u;
+        capture_info_ = CullDiagnosticCaptureInfo{};
         decisions_.Clear();
         timeout_us_ = hgl::GetUptimeUs() + 30000000u;
         return active_run_id_;
@@ -129,6 +132,52 @@ namespace hgl::ecs
         return true;
     }
 
+    bool CullDiagnosticController::SetCaptureInfo(
+        uint64_t run_id,
+        const CullDiagnosticCaptureInfo &info)
+    {
+        if (run_id != active_run_id_
+            || info.resource_id == 0u
+            || info.byte_count == 0u)
+            return false;
+
+        capture_info_.resource_id = info.resource_id;
+        capture_info_.buffer_offset = info.buffer_offset;
+        capture_info_.byte_count = info.byte_count;
+        capture_info_.frame_serial = info.frame_serial;
+        capture_info_.record_capacity = info.record_capacity;
+        if (active_snapshot_.source_frame_serial == 0u)
+            active_snapshot_.source_frame_serial = info.frame_serial;
+        return true;
+    }
+
+    bool CullDiagnosticController::SetCaptureRequestId(
+        uint64_t run_id,
+        uint64_t request_id)
+    {
+        if (run_id != active_run_id_
+            || request_id == 0u
+            || capture_info_.resource_id == 0u
+            || capture_info_.request_id != 0u)
+            return false;
+
+        capture_info_.request_id = request_id;
+        return true;
+    }
+
+    bool CullDiagnosticController::SetRecordCounts(
+        uint64_t run_id,
+        uint32_t record_count,
+        uint32_t overflow_count)
+    {
+        if (run_id != active_run_id_)
+            return false;
+
+        active_snapshot_.diagnostic_record_count = record_count;
+        active_snapshot_.diagnostic_overflow_count = overflow_count;
+        return true;
+    }
+
     bool CullDiagnosticController::UpdatePartitionCounts(
         uint64_t run_id,
         uint32_t candidate_count,
@@ -198,6 +247,17 @@ namespace hgl::ecs
         return true;
     }
 
+    bool CullDiagnosticController::GetCaptureInfo(
+        uint64_t run_id,
+        CullDiagnosticCaptureInfo &out_info) const
+    {
+        if (run_id != active_run_id_
+            || capture_info_.resource_id == 0u)
+            return false;
+        out_info = capture_info_;
+        return true;
+    }
+
     const CullDiagnosticRequest *CullDiagnosticController::GetRequest(
         uint64_t run_id) const
     {
@@ -232,6 +292,7 @@ namespace hgl::ecs
         active_snapshot_ = CullDiagnosticSnapshot{};
         timeout_us_ = 0u;
         captured_point_mask_ = 0u;
+        capture_info_ = CullDiagnosticCaptureInfo{};
         decisions_.Clear();
     }
 }

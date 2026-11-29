@@ -76,7 +76,11 @@ namespace hgl::graph::debug_bridge
                 static const char *unsigned_keys[]=
                     {"target_id","request_id","resource_id","offset","size",
                      "run_id","world_id","frame_serial","history_frame_serial",
-                     "stage_mask","capture_point_mask","frame_limit","max_records"};
+                     "stage_mask","capture_point_mask","frame_limit","max_records",
+                     "baseline_world_id","baseline_frame_serial",
+                     "rejected_world_id","rejected_frame_serial",
+                     "candidate_count","passed_count","rejected_count",
+                     "not_evaluated_count","overflow_count"};
                 for(const char *key:unsigned_keys)
                 {
                     const auto it=params->find(key);
@@ -172,6 +176,11 @@ namespace hgl::graph::debug_bridge
 
         const AnsiString &GetMethod()const { return method_name; }
         const nlohmann::json &GetId()const { return request_id; }
+        const nlohmann::json &GetParams()const
+        {
+            static const nlohmann::json empty=nlohmann::json::object();
+            return params?*params:empty;
+        }
 
         AnsiString GetParamString(const char *key,const char *fallback="")const
         {

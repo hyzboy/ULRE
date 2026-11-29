@@ -128,6 +128,11 @@ namespace hgl::ecs
         draw_count_capture_serial_ = 0;
         hzb_capture_id_ = 0;
         hzb_capture_serial_ = 0;
+        if (cull_diagnostic_capture_id_)
+            graph::DebugCaptureQueue::UnregisterTarget(
+                cull_diagnostic_capture_id_);
+        cull_diagnostic_capture_id_ = 0;
+        cull_diagnostic_capture_serial_ = 0;
         SAFE_CLEAR(l2w_out_buffer_);
         SAFE_CLEAR(cmds_out_buffer_);
         SAFE_CLEAR(mtl_out_buffer_);
@@ -778,6 +783,15 @@ namespace hgl::ecs
             cull_diagnostic_addr_ =
                 device_->GetBufferDeviceAddressAligned16(
                     cull_diagnostic_buffer_->GetBuffer());
+            if (ULRE_DEBUG_ON(DebugBridge))
+            {
+                cull_diagnostic_capture_id_ =
+                    graph::DebugCaptureQueue::RegisterBuffer(
+                        cull_diagnostic_buffer_,
+                        "GPUCullSystem.CullDiagnostic");
+                if (!cull_diagnostic_capture_id_)
+                    GLogError(u8"[GPUCullSystem] Failed to register diagnostic buffer capture");
+            }
         }
 
         // ── T3i（③ 多批）：批标签 / 分区 / 每批计数（按帧槽分份；CPU 只写当前份）──
@@ -915,6 +929,9 @@ namespace hgl::ecs
 
     uint32_t GPUCullSystem::GetCullDiagnosticRecordCapacity() const
     {
+        if (!cull_diagnostic_capture_id_)
+            return 0u;
+
         const CullDiagnosticController &diagnostic =
             CullDiagnosticController::GetActive();
         const uint64_t run_id = diagnostic.GetActiveRunId();
@@ -942,6 +959,111 @@ namespace hgl::ecs
         return request->max_records < kCullDiagnosticRecordCapacity
             ? request->max_records
             : kCullDiagnosticRecordCapacity;
+    }
+
+    void GPUCullSystem::ProcessCullDiagnosticCapture(
+        const uint64_t frame_serial,
+        const uint64_t world_id,
+        const bool submission_succeeded)
+    {
+        if (!device_ || !cull_diagnostic_buffer_
+            || !cull_diagnostic_capture_id_)
+            return;
+
+        CullDiagnosticController &diagnostic =
+            CullDiagnosticController::GetActive();
+        const uint64_t run_id = diagnostic.GetActiveRunId();
+        CullDiagnosticSnapshot snapshot;
+        CullDiagnosticCaptureInfo capture;
+        const bool has_run = run_id != 0u
+            && diagnostic.GetSnapshot(run_id, snapshot)
+            && diagnostic.GetCaptureInfo(run_id, capture);
+
+        if (!submission_succeeded)
+        {
+            graph::DebugCaptureQueue::FailQueued(
+                cull_diagnostic_capture_id_, "submission_failed");
+            if (has_run
+                && (snapshot.status == CullDiagnosticStatus::Running
+                    || snapshot.status == CullDiagnosticStatus::Waiting))
+                diagnostic.Fail(run_id, CullDiagnosticError::GPUIncomplete);
+            return;
+        }
+
+        if (has_run
+            && (snapshot.status == CullDiagnosticStatus::Running
+                || snapshot.status == CullDiagnosticStatus::Waiting))
+        {
+            if (frame_serial != capture.frame_serial
+                || world_id != snapshot.source_world_id)
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::InvalidSnapshot);
+                return;
+            }
+
+            device_->WaitIdle();
+            CullDiagnosticGPUBufferHeader header;
+            if (!graph::ReadbackBuffer(
+                    cull_diagnostic_buffer_,
+                    capture.buffer_offset,
+                    sizeof(header),
+                    &header))
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::GPUIncomplete);
+                return;
+            }
+
+            diagnostic.SetRecordCounts(run_id, header.count, header.overflow);
+            if (header.frame_serial != capture.frame_serial)
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::InvalidSnapshot);
+                return;
+            }
+            if (header.capacity != capture.record_capacity
+                || header.overflow != 0u
+                || header.count > header.capacity)
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
+                return;
+            }
+        }
+
+        const uint64_t capture_world_id =
+            has_run && capture.resource_id != 0u
+                ? snapshot.source_world_id
+                : world_id;
+        const uint64_t capture_frame_serial =
+            has_run && capture.resource_id != 0u
+                ? capture.frame_serial
+                : frame_serial;
+        graph::DebugCaptureQueue::ProcessBuffer(
+            cull_diagnostic_capture_id_,
+            cull_diagnostic_buffer_,
+            ++cull_diagnostic_capture_serial_,
+            device_->GetGraphicsQueue(),
+            true,
+            capture_world_id,
+            capture_frame_serial);
+
+        if (has_run
+            && (snapshot.status == CullDiagnosticStatus::Running
+                || snapshot.status == CullDiagnosticStatus::Waiting))
+        {
+            if (capture.request_id != 0u)
+            {
+                graph::DebugCaptureQueue::Result capture_result;
+                if (!graph::DebugCaptureQueue::GetResult(
+                        capture.request_id, capture_result)
+                    || capture_result.state
+                        != graph::DebugCaptureQueue::State::Succeeded)
+                {
+                    diagnostic.Fail(
+                        run_id, CullDiagnosticError::GPUIncomplete);
+                    return;
+                }
+            }
+            diagnostic.MarkReady(run_id);
+        }
     }
 
     void GPUCullSystem::WriteModelExpansionArena(const uint32_t slot)    {
@@ -1374,6 +1496,25 @@ namespace hgl::ecs
                 && (diagnostic_snapshot.status == CullDiagnosticStatus::Waiting
                     || diagnostic_snapshot.status == CullDiagnosticStatus::Running))
             {
+                const uint32_t current_frame_serial =
+                    static_cast<uint32_t>(
+                        context_->Runner().FrameCache().frame_serial);
+                const uint64_t current_world_id =
+                    context_->Runner().GetRenderDiagnosticWorldID();
+                if (diagnostic_request->snapshot_world_id != current_world_id)
+                {
+                    diagnostic.Fail(
+                        diagnostic_run_id,
+                        CullDiagnosticError::InvalidSnapshot);
+                }
+                else if (diagnostic_request->snapshot_frame_serial != 0u
+                         && diagnostic_request->snapshot_frame_serial
+                             != current_frame_serial)
+                {
+                    diagnostic.MarkWaiting(diagnostic_run_id);
+                }
+                else
+                {
                 uint32_t target_stage = 0u;
                 for (uint32_t stage =
                          static_cast<uint32_t>(CullDiagnosticFilterStage::S3EntityFrustum);
@@ -1409,9 +1550,42 @@ namespace hgl::ecs
                      & recorded_diagnostic_stages) != 0u)
                     diagnostic_flags |= graph::kModelExpansionFlagDiagnosticRecords;
 
+                if ((diagnostic_flags
+                     & graph::kModelExpansionFlagDiagnosticRecords) != 0u
+                    && cull_diagnostic_capture_id_ == 0u)
+                {
+                    diagnostic.Fail(
+                        diagnostic_run_id,
+                        CullDiagnosticError::UnsupportedFormat);
+                    diagnostic_flags = 0u;
+                }
+
                 if (diagnostic_flags != 0u)
                     SetCullDiagnosticFlags(diagnostic_flags);
                 diagnostic.MarkRunning(diagnostic_run_id);
+
+                const uint32_t record_capacity =
+                    GetCullDiagnosticRecordCapacity();
+                if (record_capacity != 0u
+                    && cull_diagnostic_capture_id_ != 0u)
+                {
+                    CullDiagnosticCaptureInfo capture;
+                    capture.resource_id = cull_diagnostic_capture_id_;
+                    capture.buffer_offset =
+                        VkDeviceSize(batch_slot) * kCullDiagnosticSlotBytes;
+                    capture.byte_count = kCullDiagnosticSlotBytes;
+                    capture.frame_serial = static_cast<uint32_t>(
+                        context_->Runner().FrameCache().frame_serial);
+                    capture.record_capacity = record_capacity;
+                    if (!diagnostic.SetCaptureInfo(
+                            diagnostic_run_id, capture))
+                    {
+                        diagnostic.Fail(
+                            diagnostic_run_id,
+                            CullDiagnosticError::GPUIncomplete);
+                    }
+                }
+                }
             }
         }
         WriteModelExpansionArena(batch_slot);
@@ -1460,10 +1634,13 @@ namespace hgl::ecs
                             diagnostic_offset
                                 + offsetof(CullDiagnosticGPUBufferHeader, capacity),
                             sizeof(uint32_t), diagnostic_capacity);
-            cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
-                            diagnostic_offset
-                                + offsetof(CullDiagnosticGPUBufferHeader, frame_serial),
-                            sizeof(uint32_t), frame_slot);
+            cmd->FillBuffer(
+                cull_diagnostic_buffer_->GetBuffer(),
+                diagnostic_offset
+                    + offsetof(CullDiagnosticGPUBufferHeader, frame_serial),
+                sizeof(uint32_t),
+                static_cast<uint32_t>(
+                    context_->Runner().FrameCache().frame_serial));
             cmd->BufferMemoryBarrier2(cull_diagnostic_buffer_->GetBuffer(),
                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
