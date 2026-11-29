@@ -5,6 +5,7 @@
 // @ulre slot material_source_provider
 // @ulre require ProducedSemantic WorldNormal
 // @ulre require ProducedSemantic UV0
+// @ulre require ProducedSemantic Color
 // @ulre require Resource MaterialData
 // @ulre texture_reference base_color Fragment optional fallback
 // @ulre texture_reference roughness Fragment optional fallback
@@ -96,6 +97,8 @@ MaterialSourceOutput EvalMaterialSource(MaterialSourceInput sourceInput)
     channel = emissive;
 #elif defined(HGL_DEBUG_VIEW_UV0)
     channel = vec3(fract(material_uv), 0.0);
+#elif defined(HGL_DEBUG_VIEW_MESHLET)
+    channel = sourceInput.surface.vertexColor.rgb;
 #else
     // 默认（含 HGL_DEBUG_VIEW_WORLD_NORMAL）：世界法线编码到 [0,1]。
     // 8bit 量化下每分量误差 <= 1/255，模长误差上限约 0.014 ⇒ 分析侧判据取 0.05。

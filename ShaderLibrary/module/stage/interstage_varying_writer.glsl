@@ -58,4 +58,11 @@ void WriteMeshVertexOutputs(uint vid)
 #endif
 }
 
+void WriteMeshletDebugColor(uint vid, uint meshlet_id)
+{
+#if defined(HGL_DEBUG_VIEW_MESHLET) && defined(HGL_VARYING_VERTEX_COLOR)
+    fragVertexColor[vid] = unpackUnorm4x8(color_palette.color[meshlet_id % 256u]);
+#endif
+}
+
 #endif // HGL_INTERSTAGE_VARYING_WRITER_GLSL
