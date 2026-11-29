@@ -51,6 +51,7 @@ namespace hgl::graph::mtl
                 case InterStageSemantic::Color:
                 case InterStageSemantic::FragDirection:
                 case InterStageSemantic::Luminance:
+                case InterStageSemantic::CullIdentity:
                     return true;
                 default:
                     // WorldTangent / WorldBinormal 已登记 location 8/9，但既没有

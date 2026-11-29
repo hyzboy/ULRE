@@ -81,6 +81,9 @@ layout(location=HGL_LOCATION_UV0) out vec2 fragUV0[ULRE_MESH_MAX_VERTS];
 #if defined(HGL_VARYING_STYLE_ID)
 layout(location=HGL_LOCATION_STYLE_ID) perprimitiveEXT out uint fragStyleID[ULRE_MESH_MAX_PRIMITIVES];
 #endif
+#if defined(HGL_VARYING_CULL_IDENTITY)
+layout(location=HGL_LOCATION_CULL_IDENTITY) perprimitiveEXT out uvec4 fragCullIdentity[ULRE_MESH_MAX_PRIMITIVES];
+#endif
 #if defined(HGL_VARYING_VERTEX_COLOR)
 layout(location=HGL_LOCATION_VERTEX_COLOR) out vec4 fragVertexColor[ULRE_MESH_MAX_VERTS];
 #endif
@@ -121,6 +124,9 @@ layout(location=HGL_LOCATION_UV0) in vec2 fragUV0;
 #endif
 #if defined(HGL_VARYING_STYLE_ID)
 layout(location=HGL_LOCATION_STYLE_ID) flat perprimitiveEXT in  uint fragStyleID;
+#endif
+#if defined(HGL_VARYING_CULL_IDENTITY)
+layout(location=HGL_LOCATION_CULL_IDENTITY) flat perprimitiveEXT in uvec4 fragCullIdentity;
 #endif
 #if defined(HGL_VARYING_FRAG_DIRECTION)
 layout(location=HGL_LOCATION_FRAG_DIRECTION) in vec3 fragDirection;

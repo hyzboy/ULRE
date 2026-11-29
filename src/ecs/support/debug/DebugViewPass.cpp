@@ -62,6 +62,9 @@ namespace hgl::ecs
         void SetStatus(ECSContext *world,DebugViewMode mode,uint64_t target_id,
                        uint32_t batches,const char *error,uint32_t entities=0)
         {
+            if(mode==DebugViewMode::Off && error
+               && DebugViewState::GetRequestedMode()==DebugViewMode::CullIdentity)
+                DebugViewState::RequestMode(DebugViewMode::Off);
             DebugViewState::SetStatus(world,mode,target_id,batches,error,entities);
         }
 
@@ -97,15 +100,20 @@ namespace hgl::ecs
             }
 
             const VkFormat color_format=mode==DebugViewMode::WorldPosition
-                ?VK_FORMAT_R32G32B32A32_SFLOAT:VK_FORMAT_R8G8B8A8_UNORM;
-            if(mode==DebugViewMode::WorldPosition)
+                ?VK_FORMAT_R32G32B32A32_SFLOAT
+                :mode==DebugViewMode::CullIdentity
+                    ?VK_FORMAT_R32G32B32A32_UINT
+                    :VK_FORMAT_R8G8B8A8_UNORM;
+            if(mode==DebugViewMode::WorldPosition
+               || mode==DebugViewMode::CullIdentity)
             {
                 const VulkanPhyDevice *physical=graphics->GetPhyDevice();
                 const VkFormatFeatureFlags required=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
                                                      |VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
                 if(!physical || !physical->OptimalSupport(color_format,required))
                 {
-                    error="position_format_unavailable";
+                    error=mode==DebugViewMode::WorldPosition
+                        ?"position_format_unavailable":"identity_format_unavailable";
                     return false;
                 }
             }
@@ -114,7 +122,9 @@ namespace hgl::ecs
                || !info.SetDepth(main->GetDepthTexture()->GetFormat()))
             {
                 error=mode==DebugViewMode::WorldPosition
-                    ?"position_format_unavailable":"target_creation_failed";
+                    ?"position_format_unavailable"
+                    :mode==DebugViewMode::CullIdentity
+                        ?"identity_target_creation_failed":"target_creation_failed";
                 return false;
             }
             const VkExtent2D extent=main->GetExtent();
@@ -125,7 +135,9 @@ namespace hgl::ecs
             if(!target)
             {
                 error=mode==DebugViewMode::WorldPosition
-                    ?"position_target_creation_failed":"target_creation_failed";
+                    ?"position_target_creation_failed"
+                    :mode==DebugViewMode::CullIdentity
+                        ?"identity_target_creation_failed":"target_creation_failed";
                 return false;
             }
             const uint64_t id=DebugCaptureQueue::RegisterTarget(
@@ -219,6 +231,8 @@ namespace hgl::ecs
                 if(!ResolveMaterialFromRecipe(recipe,definition)) return false;
                 const ResolvedMaterialRenderState state=ResolveMaterialRenderState(definition,recipe);
                 if(state.dither || !(state.pipeline_config==batch->pipeline_config)) return false;
+                if(mode==DebugViewMode::CullIdentity && state.alpha_test)
+                    return false;
                 if(!recipe.surface_module_name.empty()
                    || (recipe.has_compile_defines && !recipe.compile_defines.empty())
                    || recipe.has_sampler_names || !IsDefault3DNodeConfig(recipe.vertex_node_config))
@@ -431,7 +445,10 @@ namespace hgl::ecs
 
         WorldState *state=Worlds().GetValuePointer(world);
         const VkFormat requested_format=mode==DebugViewMode::WorldPosition
-            ?VK_FORMAT_R32G32B32A32_SFLOAT:VK_FORMAT_R8G8B8A8_UNORM;
+            ?VK_FORMAT_R32G32B32A32_SFLOAT
+            :mode==DebugViewMode::CullIdentity
+                ?VK_FORMAT_R32G32B32A32_UINT
+                :VK_FORMAT_R8G8B8A8_UNORM;
         if(state && (state->color_format!=requested_format
                      || state->target->GetExtent().width!=main->GetExtent().width
                      || state->target->GetExtent().height!=main->GetExtent().height))
@@ -503,6 +520,8 @@ namespace hgl::ecs
             }
         }
         cmd->SetClearColor(0,state->target->GetClearColor());
+        if(mode==DebugViewMode::CullIdentity)
+            cmd->SetClearColorUint(0,UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX);
         RenderPassOptions render_options;
         render_options.clear_depth_value=camera->use_reversed_z?0.0f:1.0f;
         if(!cmd->BeginRendering(state->target,&render_options))
@@ -521,7 +540,8 @@ namespace hgl::ecs
         }
         cmd->EndRenderingPresent(state->target);
 
-        BlitToSwapchain(cmd,state->target->GetColorTexture(0),swapchain);
+        if(mode!=DebugViewMode::CullIdentity)
+            BlitToSwapchain(cmd,state->target->GetColorTexture(0),swapchain);
 
         uint32_t total_entities=0;
         for(const PreparedBatch &entry:prepared)

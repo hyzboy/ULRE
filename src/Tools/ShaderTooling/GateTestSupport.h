@@ -272,6 +272,9 @@ namespace gate
             const std::string prefix = root.filename().string() + "/";
             for (auto &entry : LoadTextTree(root))
             {
+                if (entry.first.size() < 5
+                    || entry.first.compare(entry.first.size() - 5, 5, ".mesh") != 0)
+                    continue;
                 entry.first = prefix + entry.first;
                 masters.emplace_back(std::move(entry));
             }
@@ -1822,6 +1825,7 @@ namespace gate
         /// （`sky_minimal.frag`）——两条用例其实是同一条，`sky_cube` 那条
         /// 等于没有覆盖。
         const char *surface_module_name = nullptr;
+        bool cull_identity = false;
     };
 
     /// 快照矩阵：四条发射路径（ForwardLit / ForwardUnlit / ShadowCaster / Sky）
@@ -1903,6 +1907,10 @@ namespace gate
           ShaderProgramPurpose::ForwardColor,
           PassProfileID::ForwardUnlit, true, false,
           PrimitiveType::Lines, false },
+        { MaterialDomain::DebugAttribute, "debug-cull-identity",
+          ShaderProgramPurpose::ForwardColor,
+          PassProfileID::ForwardUnlit, true, false,
+          PrimitiveType::Triangles, false, nullptr, true },
     };
 
     /// 采样器预设表是进程级单例，`BuildSamplerMacros` 靠它把 `Trilinear`
@@ -1957,6 +1965,8 @@ namespace gate
                 + GetMaterialDomainName(variant.domain);
             return nullptr;
         }
+        if (variant.cull_identity)
+            definition.vertex_varying.emit_cull_identity = true;
 
         // 必须在解析 template request 之前生效：coverage 契约（是否需要求 alpha、
         // 需要哪些 interstage 语义）由 `ResolveMaterialRenderState` 从这里读。
@@ -1973,6 +1983,12 @@ namespace gate
 
         MaterialBuildRequest request{};
         request.recipe.domain = definition.domain;
+        if (variant.cull_identity)
+        {
+            request.recipe.has_compile_defines = true;
+            request.recipe.compile_defines.emplace_back(
+                "HGL_DEBUG_VIEW_CULL_IDENTITY");
+        }
         request.primitive_type = variant.primitive_type;
         request.geometry_vertex_format =
             variant.has_geometry

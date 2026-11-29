@@ -117,6 +117,7 @@ namespace hgl::graph
                 case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return "a2bgr10";
                 case VK_FORMAT_A2R10G10B10_UNORM_PACK32: return "a2r10g10b10";
                 case VK_FORMAT_R32G32B32A32_SFLOAT: return "rgba32f";
+                case VK_FORMAT_R32G32B32A32_UINT: return "rgba32u";
                 default: return "unknown";
             }
         }
@@ -298,8 +299,12 @@ namespace hgl::graph
             json+=AnsiString::numberOf(static_cast<int>(result.format));
             json+=",\"encoding\":\"";
             json+=Encoding(result);
-            json+="\",\"color_space\":\"";
-            json+=result.source==DebugCaptureQueue::Source::DebugView
+            json+="\"";
+            if(result.format==VK_FORMAT_R32G32B32A32_UINT)
+                json+=",\"channel_semantics\":[\"entity_index\",\"entity_generation\",\"part_row\",\"meshlet_descriptor_row\"]";
+            json+=",\"color_space\":\"";
+            json+=result.format==VK_FORMAT_R32G32B32A32_UINT?"unknown":
+                  result.source==DebugCaptureQueue::Source::DebugView
                   && result.attachment==DebugCaptureQueue::Attachment::Color?"linear":
                   (result.format==VK_FORMAT_R8G8B8A8_SRGB || result.format==VK_FORMAT_B8G8R8A8_SRGB)
                   ?"srgb":"unknown";
@@ -310,7 +315,8 @@ namespace hgl::graph
             json+=",\"byte_count\":";
             json+=AnsiString::numberOf(result.byte_count);
             json+=",\"mask\":\"";
-            json+=result.source==DebugCaptureQueue::Source::DebugView
+            json+=result.format==VK_FORMAT_R32G32B32A32_UINT?"unavailable":
+                  result.source==DebugCaptureQueue::Source::DebugView
                   && result.attachment==DebugCaptureQueue::Attachment::Color?"alpha_nonzero":"unavailable";
             if(result.source==DebugCaptureQueue::Source::Offscreen)
                 json+="\",\"viewport\":null";

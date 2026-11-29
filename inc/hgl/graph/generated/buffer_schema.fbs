@@ -144,6 +144,11 @@ table WorldAddresses
   addr_model_expansion: ulong;
   addr_meshlet_work_items: ulong;
   addr_meshlet_work_item_count: ulong;
+  addr_hzb_depth: ulong;
+  hzb_width: uint;
+  hzb_height: uint;
+  hzb_mip_count: uint;
+  hzb_reserved: uint;
 }
 
 // inc/hgl/graph/ubo/LightRow.h → LightRow
@@ -285,5 +290,6 @@ table MeshletWorkItem
   meshlet_count: uint;
   material_variant: uint;
   meshlet_flags: uint;
+  entity_index: uint;
 }
 

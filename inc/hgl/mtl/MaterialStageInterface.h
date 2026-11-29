@@ -77,6 +77,8 @@ namespace hgl::graph::mtl
           InterStageSemantic::Luminance },
         { &mtl::MaterialVertexVaryingConfig::emit_style_id,
           InterStageSemantic::StyleID },
+        { &mtl::MaterialVertexVaryingConfig::emit_cull_identity,
+          InterStageSemantic::CullIdentity },
     };
 
     inline InterStageSemanticMask BuildMaterialInterStageSemanticMaskFromVarying(

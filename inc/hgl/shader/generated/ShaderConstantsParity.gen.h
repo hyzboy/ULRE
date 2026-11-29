@@ -26,6 +26,10 @@ static_assert(static_cast<int64_t>(hgl::shader::contract::EntityGpuSlotCount::Co
               "ENTITY_GPU_SLOT_COUNT 与 kEntityGPUSlotCount 漂移（EntityGPU 定长行错位）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::ArenaPassCount::Passes) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kArenaPasses),
               "ULRE_ARENA_PASSES 与 GPUCullSystem::kArenaPasses 漂移（竞技场扇区与 shader 循环次数不一致）");
+static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionFlag::Enabled) == static_cast<int64_t>(hgl::graph::kModelExpansionFlagEnabled),
+              "MODEL_EXPANSION_FLAG_ENABLED 与 C++ 展开开关漂移");
+static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionFlag::CullBypass) == static_cast<int64_t>(hgl::graph::kModelExpansionFlagCullBypass),
+              "MODEL_EXPANSION_FLAG_CULL_BYPASS 与 C++ 诊断开关漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::BatchTopology::Triangles) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchTopologyTriangles),
               "TOPOLOGY_TRIANGLES 与 kBatchTopologyTriangles 漂移（gather 线程数公式错）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::BatchTopology::Lines) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchTopologyLines),

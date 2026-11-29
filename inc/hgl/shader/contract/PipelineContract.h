@@ -50,5 +50,6 @@ namespace hgl::shader::contract
         Luminance      = 7,   ///< 亮度（vertex_luminance 域）
         WorldTangent   = 8,   ///< 世界切线（法线贴图）
         WorldBinormal  = 9,   ///< 世界副切线
+        CullIdentity   = 10,  ///< Hi-Z 基准 Pass 的实体/部件/Meshlet 稳定身份
     };
 }//namespace hgl::shader::contract

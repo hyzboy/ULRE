@@ -41,8 +41,7 @@ namespace hgl::graph
      * `l2w_out` 就指向段内行号。段内行号与剔除实例行号**一一对应**（`l2w_base_row + inst_row`）
      * ⇒ 无需第二张映射表。
      *
-     * `flags` 位定义：位 0 = 展开分支启用（0 ⇒ `entity_gpu_cull.glsl` 走**逐字节不变**的
-     * 传统单实体路径，模板事实字段被忽略 ⇒ 零回归面）。
+     * `flags` 位定义：位 0 = 展开分支启用；位 1 = 仅诊断身份图模式绕过空间剔除。
      */
     struct alignas(16) HGL_SSBO_ROW ModelExpansionArena
     {
@@ -65,7 +64,10 @@ namespace hgl::graph
     static_assert(sizeof(ModelExpansionArena) == 48, "ModelExpansionArena 必须恰为 48 字节");
 
     /// 展开启用位（`flags`）
-    inline constexpr uint32_t kModelExpansionFlagEnabled = 1u << 0;
+    inline constexpr uint32_t kModelExpansionFlagEnabled =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::Enabled);
+    inline constexpr uint32_t kModelExpansionFlagCullBypass =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::CullBypass);
 
     /// 槽头字节数（表体从「槽基址 + 本值」开始；与 GPUCullSystem::kExpansionHeaderBytes 同值）
     inline constexpr uint32_t kModelExpansionHeaderBytes = 64;

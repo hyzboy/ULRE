@@ -18,7 +18,7 @@ struct MeshletWorkItemData
     uint meshlet_count;
     uint material_variant;
     uint meshlet_flags;
-    uint reserved;
+    uint entity_index;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemBufferRef

@@ -414,6 +414,16 @@ bool ResolveMaterialFromRecipe(const MaterialRecipe &recipe,
         for (int i = 0; i < entry_count; ++i)
             out_definition.compile_defines.emplace_back(defines[i]);
 
+    for (const std::string &define : out_definition.compile_defines)
+    {
+        if (define == "HGL_DEBUG_VIEW_CULL_IDENTITY")
+        {
+            // Only the integer identity view needs the additional per-primitive ABI.
+            out_definition.vertex_varying.emit_cull_identity = true;
+            break;
+        }
+    }
+
     // 渲染状态默认值来自契约；配方的覆盖项由 NormalizeRecipe 落定，这里不预合并。
     out_definition.default_render_state = contract->default_render_state;
     return true;

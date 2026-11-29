@@ -465,6 +465,26 @@ namespace hgl::graph::generated
         {
             if (!detail::AsUnsigned(*v, out.addr_meshlet_work_item_count)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "addr_hzb_depth"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_hzb_depth)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "hzb_width"))
+        {
+            if (!detail::AsUnsigned(*v, out.hzb_width)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "hzb_height"))
+        {
+            if (!detail::AsUnsigned(*v, out.hzb_height)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "hzb_mip_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.hzb_mip_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "hzb_reserved"))
+        {
+            if (!detail::AsUnsigned(*v, out.hzb_reserved)) return false;
+        }
         return true;
     }
 
@@ -847,6 +867,10 @@ namespace hgl::graph::generated
         {
             if (!detail::AsUnsigned(*v, out.meshlet_flags)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "entity_index"))
+        {
+            if (!detail::AsUnsigned(*v, out.entity_index)) return false;
+        }
         return true;
     }
 
@@ -944,6 +968,11 @@ namespace hgl::graph::generated
         t["addr_model_expansion"] = detail::FromInteger(in.addr_model_expansion);
         t["addr_meshlet_work_items"] = detail::FromInteger(in.addr_meshlet_work_items);
         t["addr_meshlet_work_item_count"] = detail::FromInteger(in.addr_meshlet_work_item_count);
+        t["addr_hzb_depth"] = detail::FromInteger(in.addr_hzb_depth);
+        t["hzb_width"] = detail::FromInteger(in.hzb_width);
+        t["hzb_height"] = detail::FromInteger(in.hzb_height);
+        t["hzb_mip_count"] = detail::FromInteger(in.hzb_mip_count);
+        t["hzb_reserved"] = detail::FromInteger(in.hzb_reserved);
         return toml::value(std::move(t));
     }
 
@@ -1099,6 +1128,7 @@ namespace hgl::graph::generated
         t["meshlet_count"] = detail::FromInteger(in.meshlet_count);
         t["material_variant"] = detail::FromInteger(in.material_variant);
         t["meshlet_flags"] = detail::FromInteger(in.meshlet_flags);
+        t["entity_index"] = detail::FromInteger(in.entity_index);
         return toml::value(std::move(t));
     }
 

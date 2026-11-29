@@ -83,6 +83,7 @@ int main()
     }
     using hgl::graph::DebugCaptureQueue;
     if(!DebugCaptureQueue::SupportsFormat(VK_FORMAT_R8G8B8A8_UNORM,DebugCaptureQueue::Attachment::Color)
+       || !DebugCaptureQueue::SupportsFormat(VK_FORMAT_R32G32B32A32_UINT,DebugCaptureQueue::Attachment::Color)
        || !DebugCaptureQueue::SupportsFormat(VK_FORMAT_D32_SFLOAT,DebugCaptureQueue::Attachment::Depth)
        || DebugCaptureQueue::SupportsFormat(VK_FORMAT_S8_UINT,DebugCaptureQueue::Attachment::Depth)
        || DebugCaptureQueue::SupportsFormat(VK_FORMAT_UNDEFINED,DebugCaptureQueue::Attachment::Color))

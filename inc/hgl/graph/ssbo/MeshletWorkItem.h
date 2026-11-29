@@ -6,7 +6,8 @@
 
 namespace hgl::graph::ssbo
 {
-    // One row per meshlet-bearing part instance, keyed by instance_row. The
+    // One row per meshlet-bearing part instance, keyed for dispatch by instance_row.
+    // entity_index links diagnostics back to the stable EntityGPU slot; the
     // descriptor range is contiguous and chunked by Task workgroups.
     struct alignas(16) HGL_SSBO_ROW MeshletWorkItem
     {
@@ -17,7 +18,7 @@ namespace hgl::graph::ssbo
         uint32_t meshlet_count = 0;    // descriptor count for this part instance
         uint32_t material_variant = 0; // 0 inherits the Part material
         uint32_t meshlet_flags = 0;    // reserved future format/visibility override bits
-        uint32_t reserved = 0;
+        uint32_t entity_index = 0;      // EntityGPU row, used to resolve stable generation in diagnostic shaders
     };
 
     static_assert(sizeof(MeshletWorkItem) == 32);
@@ -26,5 +27,5 @@ namespace hgl::graph::ssbo
     static_assert(offsetof(MeshletWorkItem, meshlet_count) == 16);
     static_assert(offsetof(MeshletWorkItem, material_variant) == 20);
     static_assert(offsetof(MeshletWorkItem, meshlet_flags) == 24);
-    static_assert(offsetof(MeshletWorkItem, reserved) == 28);
+    static_assert(offsetof(MeshletWorkItem, entity_index) == 28);
 }

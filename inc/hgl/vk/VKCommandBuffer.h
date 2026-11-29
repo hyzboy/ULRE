@@ -207,6 +207,21 @@ public:
         mem_copy<float>(clear_values[index].color.float32,(const float *)&cc,4);
     }
 
+    void SetClearColorUint(uint32_t index,uint32_t r,uint32_t g,uint32_t b,uint32_t a)
+    {
+        if(index>=cv_count)
+        {
+            if(index>=16)return;
+            clear_values=hgl_align_realloc<VkClearValue>(clear_values,index+1);
+            cv_count=index+1;
+        }
+
+        clear_values[index].color.uint32[0]=r;
+        clear_values[index].color.uint32[1]=g;
+        clear_values[index].color.uint32[2]=b;
+        clear_values[index].color.uint32[3]=a;
+    }
+
     void SetClearDepthStencil(uint32_t index,float d=0.0f,float s=0)
     {
         if(index>=cv_count)return;

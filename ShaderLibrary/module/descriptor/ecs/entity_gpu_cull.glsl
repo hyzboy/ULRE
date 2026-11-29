@@ -289,8 +289,11 @@ layout(local_size_x = 64) in;
 
 // ── 球 vs 视锥（6 平面，保守不放大）────────────────────────────────────────
 // 部件级细剔除与模板合并包围体粗剔除共用；平面口径与 main 里的 AABB 剔除同源。
-bool sphere_visible(const vec3 center, const float radius)
+bool sphere_visible(const vec3 center, const float radius, const uint arena_flags)
 {
+    if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) != 0u)
+        return true;
+
     const CameraInfoData cam = camera;
 
     for (int i = 0; i < 6; ++i)
@@ -340,7 +343,8 @@ uint emit_bucket_instance(const uint blk,
                           const uint64_t custom_data_addr,
                           const uint meshlet_count,
                           const uint part_row,
-                          const uint meshlet_first)
+                          const uint meshlet_first,
+                          const uint entity_index)
 {
     const uint block_base = blk * pc.batch_block_stride;
     const BatchInfoRow binfo = BatchInfoRef(pc.batch_info_addr).rows[block_base + bucket];
@@ -405,7 +409,7 @@ uint emit_bucket_instance(const uint blk,
             work_items.rows[inst_row].meshlet_count = meshlet_count;
             work_items.rows[inst_row].material_variant = 0u;
             work_items.rows[inst_row].meshlet_flags = binfo.dispatch_flags;
-            work_items.rows[inst_row].reserved = 0u;
+            work_items.rows[inst_row].entity_index = entity_index;
             atomicAdd(work_item_counts.values[0], 1u);
         }
     }
@@ -464,8 +468,11 @@ uint emit_bucket_instance(const uint blk,
 uint select_lod_template_id(const uint base_template_id,
                             const ModelTemplateRowData base_tpl,
                             const vec3 world_center,
-                            const float world_radius)
+                            const float world_radius,
+                            const uint arena_flags)
 {
+    if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) != 0u)
+        return base_template_id;
     if ((base_tpl.flags & uint(MODEL_TEMPLATE_FLAG_LOD_ENABLED)) == 0u)
         return base_template_id;
 
@@ -510,7 +517,8 @@ void expand_template_entity(const uint blk,
                             const RenderItemDescriptor ids_blk,
                             const mat4 root_l2w,
                             const uint transform_id,
-                            const uint64_t group_bucket_addr)
+                            const uint64_t group_bucket_addr,
+                            const uint arena_flags)
 {
     const ModelExpansionArenaData arena = model_expansion_arena;
 
@@ -551,7 +559,8 @@ void expand_template_entity(const uint blk,
     // 只在**直接渲染** pass（块 0）换级；阴影 pass 走自己的代理（见下）。
     if (blk == 0u && has_bound)
     {
-        const uint lod_id = select_lod_template_id(entity.model_template_id, tpl, bound_center, bound_radius);
+        const uint lod_id = select_lod_template_id(
+            entity.model_template_id, tpl, bound_center, bound_radius, arena_flags);
 
         if (lod_id != entity.model_template_id)
             tpl = model_templates[lod_id];
@@ -586,7 +595,7 @@ void expand_template_entity(const uint blk,
         }
 
         // 取两者较大者：代理包围体可能小于本体，粗剔除不能因此漏删/误删
-        if (!sphere_visible(cull_center, max(cull_radius, bound_radius)))
+        if (!sphere_visible(cull_center, max(cull_radius, bound_radius), arena_flags))
             return;
     }
 
@@ -639,10 +648,12 @@ void expand_template_entity(const uint blk,
             const float part_scale = max(length(part_l2w[0].xyz),
                                          max(length(part_l2w[1].xyz), length(part_l2w[2].xyz)));
 
-            if (!sphere_visible(part_center, part.aabb_center_radius.w * part_scale))
+            if (!sphere_visible(part_center, part.aabb_center_radius.w * part_scale,
+                                arena_flags))
                 continue;
 
-            if (world_addresses.addr_hzb_depth != 0ul
+            if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
+                && world_addresses.addr_hzb_depth != 0ul
                 && world_addresses.hzb_mip_count != 0u
                 && !HZBTestSphere(world_addresses.addr_hzb_depth,
                                   world_addresses.hzb_width,
@@ -676,7 +687,8 @@ void expand_template_entity(const uint blk,
                              arena.custom_data_addr,
                              part.meshlet_count,
                              part_row,
-                             part.meshlet_offset);
+                             part.meshlet_offset,
+                             entity_index);
     }
 }
 
@@ -744,7 +756,7 @@ void main()
         group_bucket_base_addr = model_expansion_arena.group_bucket_base_addr;
     }
     const bool expansion_on = (entity.model_template_id != 0u)
-                           && ((arena_flags & 1u) != 0u);
+                           && ((arena_flags & MODEL_EXPANSION_FLAG_ENABLED) != 0u);
 
     // ── 外层 6 平面视锥测试：模板实体用**模板包围体**，传统实体用几何 AABB ──────
     //
@@ -801,7 +813,11 @@ void main()
     //   半径只被哨兵判定消费：extents 才是投影半径的来源（与 CPU 参考逐字同式）。
     //   模板实体同式：`local_bound_center_radius.w < 0` ⇒ 不做外层剔除。
     bool visible = true;
-    for (int i = 0; bound_test && (i < 6); ++i)
+    for (int i = 0;
+         bound_test
+             && (arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
+             && (i < 6);
+         ++i)
     {
         vec4 plane = cam.frustum_planes[i];
         vec3 normal = plane.xyz;
@@ -906,7 +922,8 @@ void main()
                 continue;
 
             expand_template_entity(blk, cur_batch_count, entity_index, entity, ids_blk,
-                                   l2w_matrix, transform_id, group_bucket_base_addr);
+                                   l2w_matrix, transform_id, group_bucket_base_addr,
+                                   arena_flags);
             continue;
         }
 
@@ -916,7 +933,7 @@ void main()
         emit_bucket_instance(blk, batch, cur_batch_count, geometry_id, transform_id,
                              entity, ids_blk.material_id, ids_blk.texture_id,
                              false, mat4(1.0), mat4(1.0), 0u, 0u, custom_data_addr,
-                             0u, 0u, 0u);
+                             0u, 0u, 0u, entity_index);
 
     }
 }

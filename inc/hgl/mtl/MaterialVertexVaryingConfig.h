@@ -14,5 +14,6 @@ namespace hgl::graph::mtl
         bool use_transform_id_attr = false;
         bool emit_vertex_color_from_palette = false;
         bool emit_style_id = false;
+        bool emit_cull_identity = false;
     };
 }

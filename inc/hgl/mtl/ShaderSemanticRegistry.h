@@ -42,8 +42,9 @@ namespace hgl::graph::mtl
         WorldTangent,
         WorldBinormal,
         StyleID,
+        CullIdentity,
 
-        ENUM_CLASS_RANGE(Unknown,StyleID)
+        ENUM_CLASS_RANGE(Unknown,CullIdentity)
     };
 
     enum class InterStageInterpolation : uint8

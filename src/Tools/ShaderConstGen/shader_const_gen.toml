@@ -107,6 +107,13 @@ value_suffix = "u"
 section = ["── GPU 剔除竞技场：按 pass 分扇区 ──", "扇区 0 = 主帧 pass；扇区 1 = 阴影 pass。"]
 
 [[file.enum]]
+cpp = "hgl::shader::contract::ModelExpansionFlag"
+name_style = "upper_snake"
+prefix = "MODEL_EXPANSION_FLAG_"
+value_suffix = "u"
+section = ["── ModelExpansionArena 标志位 ──"]
+
+[[file.enum]]
 cpp = "hgl::shader::contract::BatchTopology"
 name_style = "upper_snake"
 prefix = "TOPOLOGY_"
@@ -407,6 +414,16 @@ message = "ENTITY_GPU_SLOT_COUNT 与 kEntityGPUSlotCount 漂移（EntityGPU 定�
 contract = "hgl::shader::contract::ArenaPassCount::Passes"
 legacy = "hgl::ecs::GPUCullSystem::kArenaPasses"
 message = "ULRE_ARENA_PASSES 与 GPUCullSystem::kArenaPasses 漂移（竞技场扇区与 shader 循环次数不一致）"
+
+[[assert]]
+contract = "hgl::shader::contract::ModelExpansionFlag::Enabled"
+legacy = "hgl::graph::kModelExpansionFlagEnabled"
+message = "MODEL_EXPANSION_FLAG_ENABLED 与 C++ 展开开关漂移"
+
+[[assert]]
+contract = "hgl::shader::contract::ModelExpansionFlag::CullBypass"
+legacy = "hgl::graph::kModelExpansionFlagCullBypass"
+message = "MODEL_EXPANSION_FLAG_CULL_BYPASS 与 C++ 诊断开关漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::BatchTopology::Triangles"

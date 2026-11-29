@@ -61,8 +61,8 @@ If the MCP reports `ULRE bridge unavailable`, verify:
 
 Use fixed numeric tools before looking at any image attachment.
 
-1. Call `set_debug_view` to request `world_normal`, `shading_normal`, `base_color`, `surface`, `emissive`, `uv0`, `meshlet`, or the optional `world_position` RGBA32F view. `meshlet` uses the 256-color palette and requires offline `GLTFConvert --meshlet` assets.
-2. Poll `get_debug_view` until `mode` equals the request; an `error` means the pass did not succeed. Capture its `target_id`, then set `off` when finished. The process-wide status is for the most recently handled world, not a world selector.
+1. Call `set_debug_view` to request `world_normal`, `shading_normal`, `base_color`, `surface`, `emissive`, `uv0`, `meshlet`, `cull_identity`, or the optional `world_position` RGBA32F view. `meshlet` uses the 256-color palette and requires offline `GLTFConvert --meshlet` assets. `cull_identity` captures an unculled opaque-meshlet baseline as raw `rgba32u`: channels are entity index, entity generation, absolute Part row, and absolute Meshlet descriptor row; alpha-test/transparent batches and unsupported integer attachment formats are unavailable.
+2. Poll `get_debug_view` until `mode` equals the request; an `error` means the pass did not succeed. For `cull_identity`, this applied state also arms the next frame's gather bypass; request the capture after it is applied. Capture its `target_id`, then set `off` when finished. The process-wide status is for the most recently handled world, not a world selector.
 3. `get_camera_matrices` returns the latest snapshot, not necessarily the capture's camera or frame; do not use it to reconstruct an older capture.
 4. Prefer `analyze_capture` with the capture's `metadata_path` so format, row pitch,
    color space, frame/camera context and Debug View alpha mask come from the manifest:
@@ -72,6 +72,7 @@ Use fixed numeric tools before looking at any image attachment.
 5. If the raw capture is a depth RT:
    - `analyze_depth` for cleared/invalid coverage and depth histogram;
    - `reconstruct_world_pos` for sampled world-position bounds.
+   `cull_identity` color captures use `rgba32u` (four little-endian uint32 channels) and no color-space or alpha-mask semantics; decode its `channel_semantics` from the manifest rather than running color analyzers.
 6. Call `compare_captures` for repeated captures or shader regression. It requires compatible
    formats, dimensions, viewport and camera; because scene identity is missing and device
    identity is not checked, set `allow_unverified_context: true` only when that limitation is acceptable.

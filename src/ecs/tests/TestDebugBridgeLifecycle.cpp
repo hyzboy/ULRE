@@ -142,6 +142,20 @@ int main()
        || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::graph::mtl::DebugViewMode::WorldNormal)
         return 25;
     CloseHandle(pipe);
+    pipe=Connect(name);
+    if(pipe==INVALID_HANDLE_VALUE)
+        return 30;
+    const char cull_identity_view[]="{\"jsonrpc\":\"2.0\",\"id\":26,\"method\":\"set_debug_view\","
+                                   "\"params\":{\"mode\":\"cull_identity\"}}";
+    if(!WriteFile(pipe,cull_identity_view,sizeof(cull_identity_view)-1,&written,nullptr)
+       || written!=sizeof(cull_identity_view)-1)
+        return 31;
+    ::memset(response,0,sizeof(response));
+    if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
+       || !::strstr(response,"\"requested_mode\":\"cull_identity\"")
+       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::graph::mtl::DebugViewMode::CullIdentity)
+        return 32;
+    CloseHandle(pipe);
     const char *cull_diagnostic_requests[]={
         "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"start_cull_diagnostic\"}",
         "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"get_cull_diagnostic\",\"params\":{\"run_id\":1}}",

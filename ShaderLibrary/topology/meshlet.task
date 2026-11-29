@@ -80,12 +80,16 @@ void main()
         vec3 hzb_world_center = bound.center_radius.xyz;
         float hzb_world_radius = local_radius;
         bool transform_available = false;
+        bool cull_bypass = false;
         mat4 transform_matrix = mat4(1.0);
-        if (model_expansion_address != 0ul && pc_root.addr_l2w != 0ul)
+        if (model_expansion_address != 0ul)
         {
             const ModelExpansionArenaData arena =
                 ModelExpansionArenaRef(model_expansion_address).arena;
-            if (instance_row < arena.l2w_row_capacity)
+            cull_bypass =
+                (arena.flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) != 0u;
+            if (pc_root.addr_l2w != 0ul
+                && instance_row < arena.l2w_row_capacity)
             {
                 transform_matrix = LocalToWorldDataRef(pc_root.addr_l2w)
                     .mats[arena.l2w_base_row + instance_row];
@@ -106,7 +110,8 @@ void main()
             hzb_world_radius = local_radius * matrix_norm;
         }
 
-        if (local_radius >= 0.0 &&
+        if (!cull_bypass &&
+            local_radius >= 0.0 &&
             camera_info_address != 0ul &&
             transform_available &&
             camera.frustum_planes[0].w >= 0.0)
@@ -123,6 +128,7 @@ void main()
         }
 
         if (visible &&
+            !cull_bypass &&
             transform_available &&
             camera_info_address != 0ul &&
             bound.cone_axis_cutoff_packed != 0u &&
@@ -173,6 +179,7 @@ void main()
         }
 
         if (visible
+                && !cull_bypass
                 && world_addresses.addr_hzb_depth != 0ul
                 && world_addresses.hzb_mip_count != 0u
                 && !HZBTestSphere(world_addresses.addr_hzb_depth,

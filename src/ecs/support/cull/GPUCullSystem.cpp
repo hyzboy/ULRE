@@ -27,6 +27,8 @@
 #include <hgl/vk/VKTexture.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/DebugCaptureQueue.h>
+#include <hgl/vk/DebugViewState.h>
+#include <hgl/mtl/DebugViewMode.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/type/Smart.h>
 #include <hgl/common/DebugChannel.h>
@@ -808,6 +810,9 @@ namespace hgl::ecs
         // 无 L2W 展开段 ⇒ 关掉展开（否则 shader 会往段外写矩阵 = 越界写）。
         arena.flags = (model_expansion_enabled_ && l2w_capacity > 0)
                           ? graph::kModelExpansionFlagEnabled : 0u;
+        if (graph::DebugViewState::GetRequestedMode()
+            == graph::mtl::DebugViewMode::CullIdentity)
+            arena.flags |= graph::kModelExpansionFlagCullBypass;
         arena.l2w_base_row      = l2w_base;
         arena.l2w_row_capacity  = l2w_capacity;
         arena.bucket_base_count = graph::kModelExpansionMaxBucketBaseRows;

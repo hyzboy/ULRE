@@ -32,6 +32,12 @@ int main()
        || !ParseDebugViewMode("meshlet",parsed_mode)
        || parsed_mode!=DebugViewMode::MeshletID)
         return 15;
+    if(hgl::strcmp(GetDebugViewModeName(DebugViewMode::CullIdentity),"cull_identity")!=0
+       || hgl::strcmp(GetDebugViewCompileDefine(DebugViewMode::CullIdentity),
+                      "HGL_DEBUG_VIEW_CULL_IDENTITY")!=0
+       || !ParseDebugViewMode("cull_identity",parsed_mode)
+       || parsed_mode!=DebugViewMode::CullIdentity)
+        return 24;
 
     int owner=0,other_owner=0;
     hgl::graph::DebugViewState::RequestMode(DebugViewMode::WorldPosition);
@@ -63,6 +69,8 @@ int main()
     ResolvedMaterial resolved{};
     if(!ResolveMaterialFromRecipe(debug,resolved))
         return 8;
+    if(resolved.vertex_varying.emit_cull_identity)
+        return 27;
     const auto state=ResolveMaterialRenderState(resolved,debug);
     if(!state.alpha_test || state.dither || state.alpha_cutoff!=0.37f
        || !coverage.render_state_overrides.alpha_test)
@@ -88,6 +96,14 @@ int main()
        || debug.compile_defines.size()!=1
        || hgl::strcmp(debug.compile_defines[0].c_str(),"HGL_DEBUG_VIEW_MESHLET")!=0)
         return 23;
+    if(!BuildDebugViewRecipe(DebugViewMode::CullIdentity,&meshlet_base,debug)
+       || debug.compile_defines.size()!=1
+       || hgl::strcmp(debug.compile_defines[0].c_str(),
+                      "HGL_DEBUG_VIEW_CULL_IDENTITY")!=0)
+        return 25;
+    if(!ResolveMaterialFromRecipe(debug,resolved)
+       || !resolved.vertex_varying.emit_cull_identity)
+        return 26;
 
     {
         ECSContext input_world("ViewModeShortcuts");

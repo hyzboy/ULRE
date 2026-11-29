@@ -58,6 +58,13 @@ void WriteMeshVertexOutputs(uint vid)
 #endif
 }
 
+void WriteCullIdentityOutput(uint primitive, uvec4 identity)
+{
+#if defined(HGL_VARYING_CULL_IDENTITY)
+    fragCullIdentity[primitive] = identity;
+#endif
+}
+
 void WriteMeshletDebugColor(uint vid, uint meshlet_id)
 {
 #if defined(HGL_DEBUG_VIEW_MESHLET) && defined(HGL_VARYING_VERTEX_COLOR)

@@ -12,8 +12,8 @@ namespace hgl
          * EntityGPU —— 实体的 **GPU 派生视图**（128 B 定长行）。
          *
          * 设计输入（不可擅改，见 `doc/future/entitygpu-and-ulrescene-design.md` §0.1）：
-         *   · 形状 = `flags(4) + type[16](16) + row[16](64) + work_flags(4)` = **88 B 载荷**
-         *     ⇒ `alignas(64)` ⇒ **128 B**（40 B 填充是该对齐的必然结果，不是随手留的）；
+         *   · 基础形状 `flags(4) + type[16](16) + row[16](64) + work_flags(4)` = 88 B；
+         *     `alignas(64)` 令行步长为 128 B，后续 GPU 派生事实只可占用尾部保留区；
          *   · 槽位语义 = **`ComponentType` 值**、**每类型最多一行**（P-3 拍板：与 `Entity::component_rows[16]` 1:1；
          *     A1(b) 2026-10-14 起实体侧的**掩码缓存字段已删** ⇒ 这里对应的是行表本身）；
          *   · `row[i] == 0` = 无（全仓「行 0 哨兵」惯例）；
@@ -23,8 +23,8 @@ namespace hgl
          * 落到设备级全局池会在多世界同帧互相覆盖同一批行（相机行当年踩过的同型坑）。
          * 派生表本体与 GLSL 镜像**等第一个真消费者**（GPU-Driven 读实体行 / GPGPU 场景查询）随设计稿的 T3 一起做。
          *
-         * 本期状态（T1）：**只有结构与断言 —— 不接线、无字段读写者**。
-         * 「0 消费者 = 投机 API」纪律下，这里刻意不提供 Has/Set/Get 一类便捷函数：谁读谁写，随消费者一起加。
+         * 写入者由实体生命周期/collect 按字段负责，GPU cull 与 meshlet 诊断按明确 ABI 读取；
+         * 不提供通用 Has/Set/Get 包装，新增字段必须同时补齐发布点、GLSL 镜像和 parity 测试。
          */
 
         /// 实体级标志位（`flags`）；工作期派生位另见 `work_flags`
@@ -78,7 +78,7 @@ namespace hgl
             uint32_t work_flags = 0;                ///< 预留工作期派生标志位（原 Bit 0 实例级材质覆盖已废除）
 
             // ── T3h：阴影接收事实（形态 B 接管的 GPU 通路，第一个真消费者）──────
-            // 原 `_pad` 区划出 8 B：128 B 步长与 alignas(64) 不变（填充是契约、
+            // 原尾部保留区划出 8 B：128 B 步长与 alignas(64) 不变（保留区
             // 划用不破坏契约）。写者 = collect 在「本项进批」判据点与 4-ID 表同行
             // 写入（ShadowProxy 是 CPU-only 组件，T2-c；这里放**事实**不放行号——
             // 组件行号对 GPU 无用，值进行才算接线）。
@@ -90,7 +90,7 @@ namespace hgl
             uint32_t shadow_receive       = 0;      ///< 1 = 接收阴影（CanReceiveShadow 事实位）
 
             // ── T3.1：GPU 模型模板引用事实（GPU 展开的入口判据）─────────────
-            // 原 `_pad` 区再划出 12 B：**不新增字段承载组件行号**，只放事实
+            // 原尾部保留区再划出 12 B：**不新增字段承载组件行号**，只放事实
             //（与阴影事实同纪律——组件行号对 GPU 无用，值进行才算接线）。
             // 写者 = collect 的「本项进批」判据点（`EntityGPUTable::SetModelFacts`），
             // 消费者 = `entity_gpu_cull.glsl` 的展开分支（`template_id != 0` 才进入）。
@@ -108,8 +108,8 @@ namespace hgl
             uint32_t prev_transform_id = 0;         ///< 上一帧世界变换行号（0 = 当帧兜底）
 
             // ── Hi-Z 诊断稳定身份 ────────────────────────────────────────────
-            // 实体槽位复用时由 EntityID.generation 区分新旧实体；落在原有尾部填充，
-            // 不改变 128 B 行步长。Instance/work-item 行号不是稳定实体身份。
+            // 实体槽位复用时由 EntityID.generation 区分新旧实体；使用尾部 4 B，
+            // 留下 4 B 对齐填充，不改变 128 B 行步长。
             uint32_t entity_generation = 0;         ///< EntityID generation（0 = 未发布）
         };
 

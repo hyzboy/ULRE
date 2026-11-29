@@ -34,6 +34,13 @@ namespace hgl::shader::contract
         Passes = 2,
     };
 
+    /// ModelExpansionArena::flags bits shared by ECS culling and mesh/task shaders.
+    enum class HGL_SHADER_ENUM ModelExpansionFlag : uint32_t
+    {
+        Enabled     = 1u,
+        CullBypass  = 2u,
+    };
+
     /// 批的 dispatch 档（随 `BatchInfoRow.topology` 下发，GLSL 宏 `TOPOLOGY_*`）。
     ///
     /// 决定 gather 阶段的线程数公式：三角形按顶点组，线按段数（每线程 1 段）。

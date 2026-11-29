@@ -16,6 +16,7 @@
 layout(local_size_x = 64) in;
 layout(triangles, max_vertices = 64, max_primitives = 124) out;
 #include "module/stage/stage_common.glsl"
+#include "module/descriptor/ecs/entity_gpu.glsl"
 #include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
 #include "module/descriptor/ssbo/meshlet_vertex_row.glsl"
 #include "module/descriptor/ssbo/meshlet_triangle_row.glsl"
@@ -112,6 +113,12 @@ void main()
         const uint b = (triangle.packed_indices >> 8) & 255u;
         const uint c = (triangle.packed_indices >> 16) & 255u;
         gl_PrimitiveTriangleIndicesEXT[lid] = uvec3(a, b, c);
+        const uint entity_generation =
+            entity_gpu_rows[item.entity_index].entity_generation;
+        WriteCullIdentityOutput(
+            lid,
+            uvec4(item.entity_index, entity_generation, item.part_row,
+                  descriptor_row));
 #if defined(HGL_VARYING_DATA_INDEX_ID)
         fragDataIndexID[lid] = item.instance_row;
 #endif

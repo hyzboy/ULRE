@@ -34,11 +34,18 @@
 // 阶段读的是同一个宏集合，两端口径不可能分叉。
 #define HGL_FRAGMENT_INPUT_VARYINGS
 #include "module/stage/interstage_varying.glsl"
+#ifdef HGL_DEBUG_VIEW_CULL_IDENTITY
+layout(location=0) out uvec4 outCullIdentity;
+#else
 layout(location=0) out vec4 outColor;
 void WriteMaterialOutput(vec4 value) { outColor = value; }
+#endif
 
 void main()
 {
+#ifdef HGL_DEBUG_VIEW_CULL_IDENTITY
+    outCullIdentity = fragCullIdentity;
+#else
     SurfaceInput si;
     si.worldPos = vec3(0.0);
     si.worldNormal = vec3(0.0, 0.0, 1.0);
@@ -90,5 +97,6 @@ void main()
     WriteMaterialOutput(vec4(finalColor.rgb, 1.0));
 #else
     WriteMaterialOutput(HGLComposeColor(vec4(finalColor.rgb, 1.0)));
+#endif
 #endif
 }

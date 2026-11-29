@@ -26,6 +26,16 @@
 #define ULRE_ARENA_PASSES 2u
 #endif
 
+// ── ModelExpansionArena 标志位 ──
+// 真源：hgl::shader::contract::ModelExpansionFlag
+
+#ifndef MODEL_EXPANSION_FLAG_ENABLED
+#define MODEL_EXPANSION_FLAG_ENABLED 1u
+#endif
+#ifndef MODEL_EXPANSION_FLAG_CULL_BYPASS
+#define MODEL_EXPANSION_FLAG_CULL_BYPASS 2u
+#endif
+
 // ── 批的 dispatch 档（随 BatchInfoRow.topology 下发） ──
 // 真源：hgl::shader::contract::BatchTopology
 

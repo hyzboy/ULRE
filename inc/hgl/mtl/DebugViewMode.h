@@ -18,13 +18,15 @@
 //
 // ## 实现口径（改这里之前请先读 doc/debug-analysis-and-view-modes.md）
 //
-// 调试视图复用主帧的 GPU 剔除结果，在独立离屏目标上绘制：
+// 调试视图在独立离屏目标上绘制：
 //
 //   · 成像由 `MaterialDomain::DebugAttribute` 领域承担（一份固定的
 //     `ShaderLibrary/domain/debug_attribute/debug_attribute.frag`）；
 //   · 通道选择走配方的 `compile_defines`（`HGL_DEBUG_VIEW_*`），因此不同通道
 //     天然是不同的 program 身份 —— 切回原通道不会串味；
 //   · 世界级调度见 `hgl/ecs/support/debug/DebugViewPass.h`，不修改作者配方。
+//   · 常规通道复用主帧 GPU 剔除结果；`CullIdentity` 特例在主帧 GPU gather 阶段
+//     临时旁路 Entity/Part/Meshlet 空间剔除与 LOD，输出稳定整数身份到 RGBA32_UINT。
 //
 // 世界坐标默认由同帧深度与 inverse_vp 反投影。`WorldPosition` 是可选的
 // RGBA32F 输出，用于按需直接采样和与深度反投影交叉验证；其实际误差取决于
@@ -42,8 +44,9 @@ namespace hgl::graph::mtl
         WorldPosition,  ///< fragment world position，RGBA32F，alpha 为有效 mask
         ShadingNormal,  ///< StandardOpaque 的法线贴图扰动后世界空间法线
         MeshletID,      ///< Meshlet 全局 descriptor row 通过颜色调色板着色
+        CullIdentity,   ///< Entity/generation/Part/Meshlet 的无空间剔除整数身份图
 
-        ENUM_CLASS_RANGE(Off, MeshletID)
+        ENUM_CLASS_RANGE(Off, CullIdentity)
     };
 
     constexpr uint32 DebugViewModeCount = static_cast<uint32>(DebugViewMode::RANGE_SIZE);

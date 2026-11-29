@@ -45,7 +45,8 @@ namespace hgl::graph::mtl
             {InterStageSemantic::Luminance,      "fragLuminance",      FloatShape(1), InterStageInterpolation::Smooth, 1, LocationOf(shader_contract::ShaderStageLocationId::Luminance),     "HGL_LOCATION_LUMINANCE"},
             {InterStageSemantic::WorldTangent,   "fragWorldTangent",   FloatShape(3), InterStageInterpolation::Smooth, 1, LocationOf(shader_contract::ShaderStageLocationId::WorldTangent),  "HGL_LOCATION_WORLD_TANGENT"},
             {InterStageSemantic::WorldBinormal,  "fragWorldBinormal",  FloatShape(3), InterStageInterpolation::Smooth, 1, LocationOf(shader_contract::ShaderStageLocationId::WorldBinormal), "HGL_LOCATION_WORLD_BINORMAL"},
-            {InterStageSemantic::StyleID,        "fragStyleID",        UIntShape(1),  InterStageInterpolation::Flat,   1, LocationOf(shader_contract::ShaderStageLocationId::StyleID),       "HGL_LOCATION_STYLE_ID"}
+            {InterStageSemantic::StyleID,        "fragStyleID",        UIntShape(1),  InterStageInterpolation::Flat,   1, LocationOf(shader_contract::ShaderStageLocationId::StyleID),       "HGL_LOCATION_STYLE_ID"},
+            {InterStageSemantic::CullIdentity,   "fragCullIdentity",   UIntShape(4),  InterStageInterpolation::Flat,   1, LocationOf(shader_contract::ShaderStageLocationId::CullIdentity),  "HGL_LOCATION_CULL_IDENTITY"}
         };
 
         constexpr uint32 InterStageSemanticRegistryCount =
