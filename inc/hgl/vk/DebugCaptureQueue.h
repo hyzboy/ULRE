@@ -69,6 +69,10 @@ namespace hgl::graph
             uint64_t byte_count=0;
             uint64_t buffer_offset=0;
             VkBufferUsageFlags buffer_usage=0;
+            uint32_t buffer_width=0;
+            uint32_t buffer_height=0;
+            uint32_t buffer_mip_count=0;
+            bool buffer_reversed_z=false;
             char path[1024]{};
             char metadata_path[1024]{};
             const char *error=nullptr;
@@ -84,7 +88,9 @@ namespace hgl::graph
         // Registration, processing and unregistration must run on the resource owner/render thread.
         // The owner guarantees that all GPU access is ordered on the graphics queue and that
         // the buffer remains alive and unchanged until ProcessBuffer returns.
-        static uint64_t RegisterBuffer(DeviceBuffer *buffer,const char *name);
+        static uint64_t RegisterBuffer(DeviceBuffer *buffer,const char *name,
+                                       uint32_t buffer_width=0,uint32_t buffer_height=0,
+                                       uint32_t buffer_mip_count=0,bool buffer_reversed_z=false);
         static AnsiString GetBuffersJSON();
         static uint64_t RequestBuffer(uint64_t resource_id,uint64_t offset,uint64_t size,
                                       const char **error=nullptr,uint32_t timeout_ms=30000);

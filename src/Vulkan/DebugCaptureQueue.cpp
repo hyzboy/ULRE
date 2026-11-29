@@ -37,6 +37,10 @@ namespace hgl::graph
             DeviceBuffer *buffer=nullptr;
             uint64_t buffer_size=0;
             VkBufferUsageFlags buffer_usage=0;
+            uint32_t buffer_width=0;
+            uint32_t buffer_height=0;
+            uint32_t buffer_mip_count=0;
+            bool buffer_reversed_z=false;
             AnsiString name;
             uint32_t color_count=0;
             VkFormat color_formats[8]{};
@@ -227,6 +231,22 @@ namespace hgl::graph
                 json+=AnsiString::numberOf(result.source_frame_serial);
                 json+=",\"offset\":";
                 json+=AnsiString::numberOf(result.buffer_offset);
+                if(result.buffer_width && result.buffer_height)
+                {
+                    json+=",\"width\":";
+                    json+=AnsiString::numberOf(result.buffer_width);
+                    json+=",\"height\":";
+                    json+=AnsiString::numberOf(result.buffer_height);
+                }
+                if(result.buffer_mip_count)
+                {
+                    json+=",\"mip_count\":";
+                    json+=AnsiString::numberOf(result.buffer_mip_count);
+                    json+=",\"data_format\":\"r32f_ssbo\"";
+                    json+=",\"layout\":\"ceil_half_mip_chain\"";
+                    json+=",\"reversed_z\":";
+                    json+=result.buffer_reversed_z?"true":"false";
+                }
                 json+=",\"byte_count\":";
                 json+=AnsiString::numberOf(result.byte_count);
                 json+=",\"buffer_usage\":";
@@ -623,7 +643,9 @@ namespace hgl::graph
         return 0;
     }
 
-    uint64_t DebugCaptureQueue::RegisterBuffer(DeviceBuffer *buffer,const char *name)
+    uint64_t DebugCaptureQueue::RegisterBuffer(DeviceBuffer *buffer,const char *name,
+                                               uint32_t buffer_width,uint32_t buffer_height,
+                                               uint32_t buffer_mip_count,bool buffer_reversed_z)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return 0;
@@ -648,6 +670,10 @@ namespace hgl::graph
                 target.buffer=buffer;
                 target.buffer_size=buffer->GetBufferSize();
                 target.buffer_usage=buffer->GetUsage();
+                target.buffer_width=buffer_width;
+                target.buffer_height=buffer_height;
+                target.buffer_mip_count=buffer_mip_count;
+                target.buffer_reversed_z=buffer_reversed_z;
                 if(name) target.name=name;
                 buffer->debug_capture_id=target.id;
                 return target.id;
@@ -675,6 +701,22 @@ namespace hgl::graph
                 json+=AnsiString::numberOf(target.buffer_size);
                 json+=",\"usage\":";
                 json+=AnsiString::numberOf(target.buffer_usage);
+                if(target.buffer_width && target.buffer_height)
+                {
+                    json+=",\"width\":";
+                    json+=AnsiString::numberOf(target.buffer_width);
+                    json+=",\"height\":";
+                    json+=AnsiString::numberOf(target.buffer_height);
+                }
+                if(target.buffer_mip_count)
+                {
+                    json+=",\"mip_count\":";
+                    json+=AnsiString::numberOf(target.buffer_mip_count);
+                    json+=",\"data_format\":\"r32f_ssbo\"";
+                    json+=",\"layout\":\"ceil_half_mip_chain\"";
+                    json+=",\"reversed_z\":";
+                    json+=target.buffer_reversed_z?"true":"false";
+                }
                 json+=",\"available\":";
                 const VkBufferUsageFlags required=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
                 json+=(target.buffer_size && (target.buffer_usage&required)==required)?"true}":"false}";
@@ -966,6 +1008,22 @@ namespace hgl::graph
             json+=AnsiString::numberOf(result.source_frame_serial);
             json+=",\"offset\":";
             json+=AnsiString::numberOf(result.buffer_offset);
+            if(result.buffer_width && result.buffer_height)
+            {
+                json+=",\"width\":";
+                json+=AnsiString::numberOf(result.buffer_width);
+                json+=",\"height\":";
+                json+=AnsiString::numberOf(result.buffer_height);
+            }
+            if(result.buffer_mip_count)
+            {
+                json+=",\"mip_count\":";
+                json+=AnsiString::numberOf(result.buffer_mip_count);
+                json+=",\"data_format\":\"r32f_ssbo\"";
+                json+=",\"layout\":\"ceil_half_mip_chain\"";
+                json+=",\"reversed_z\":";
+                json+=result.buffer_reversed_z?"true":"false";
+            }
         }
         json+=",\"state\":\"";
         json+=StateName(result.state);
@@ -1157,6 +1215,10 @@ namespace hgl::graph
                     entry.state=State::Capturing;
                     entry.source_world_id=source_world_id;
                     entry.source_frame_serial=source_frame_serial;
+                    entry.buffer_width=target->buffer_width;
+                    entry.buffer_height=target->buffer_height;
+                    entry.buffer_mip_count=target->buffer_mip_count;
+                    entry.buffer_reversed_z=target->buffer_reversed_z;
                     pending[pending_count++]=entry;
                 }
         }

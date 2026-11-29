@@ -394,8 +394,14 @@ namespace hgl::ecs
         // P2-2 诊断台架：整条 Mip 链是普通 SSBO，按区间读回即可与 CPU Oracle 逐层对拍。
         // 只在 DebugBridge 打开时注册（生产路径不产生额外注册表项）。
         if (ULRE_DEBUG_ON(DebugBridge) && !hzb_capture_id_)
+        {
+            const auto *hzb_camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
+            const bool hzb_reversed_z =
+                hzb_camera ? hzb_camera->use_reversed_z : false;
             hzb_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
-                hzb_depth_buffer_, "GPUCullSystem.HZBDepth");
+                hzb_depth_buffer_, "GPUCullSystem.HZBDepth",
+                width, height, mip_count, hzb_reversed_z);
+        }
         hzb_depth_addr_ =
             device_->GetBufferDeviceAddressAligned16(hzb_depth_buffer_->GetBuffer());
         hzb_width_ = width;
