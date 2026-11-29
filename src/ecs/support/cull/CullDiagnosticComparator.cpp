@@ -11,14 +11,19 @@ namespace hgl::ecs
             if (!visible.IsValid()
                 || !rejected.IsRejectionSelectorValid()
                 || visible.entity_index != rejected.entity_index
-                || visible.entity_generation != rejected.entity_generation
-                || visible.template_id != rejected.template_id)
+                || visible.entity_generation != rejected.entity_generation)
+                return false;
+
+            if (visible.template_id != 0u
+                && rejected.template_id != 0u
+                && visible.template_id != rejected.template_id)
                 return false;
 
             if (rejected.part_row != kCullDiagnosticInvalidRow
                 && visible.part_row != rejected.part_row)
                 return false;
-            if (rejected.geometry_id != 0u
+            if (visible.geometry_id != 1u
+                && rejected.geometry_id != 0u
                 && visible.geometry_id != rejected.geometry_id)
                 return false;
             if (rejected.meshlet_row != kCullDiagnosticInvalidRow
@@ -88,10 +93,10 @@ namespace hgl::ecs
             CullDiagnosticIdentity identity;
             identity.entity_index = pixel[0];
             identity.entity_generation = pixel[1];
-            identity.template_id = pixel[2];
-            identity.geometry_id = pixel[3];
-            identity.part_row = kCullDiagnosticInvalidRow;
-            identity.meshlet_row = kCullDiagnosticInvalidRow;
+            identity.template_id = 0u;
+            identity.part_row = pixel[2];
+            identity.meshlet_row = pixel[3];
+            identity.geometry_id = 1u; // reference-layout sentinel: geometry unknown
 
             if (!identity.IsValid())
                 return false;

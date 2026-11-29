@@ -22,15 +22,20 @@ int main()
     }
 
     const uint32_t reference_pixels[]{
-        1u, 1u, 1u, 20u,
-        1u, 1u, 1u, 20u,
-        2u, 1u, 1u, 21u,
+        1u, 1u, 3u, 12u,
+        1u, 1u, 3u, 12u,
+        2u, 1u, 4u, 13u,
         0u, 0u, 0u, 0u
     };
     ValueArray<CullDiagnosticIdentity> reference_visible;
     if (!CullDiagnosticComparator::ExtractVisibleIdentitiesFromRefID(
             reference_pixels, 4u, reference_visible)
-        || reference_visible.GetCount() != 2)
+        || reference_visible.GetCount() != 2
+        || reference_visible[0].entity_index != 1u
+        || reference_visible[0].entity_generation != 1u
+        || reference_visible[0].part_row != 3u
+        || reference_visible[0].meshlet_row != 12u
+        || reference_visible[1].entity_index != 2u)
     {
         GLogError(u8"Cull diagnostic reference-ID pixel extraction failed");
         return 9;
