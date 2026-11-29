@@ -27,6 +27,50 @@ namespace hgl::ecs
         }
     }
 
+    bool CullDiagnosticComparator::ExtractVisibleIdentitiesFromRefID(
+        const uint32_t *raw_rgba32u,
+        const uint32_t pixel_count,
+        hgl::ValueArray<CullDiagnosticIdentity> &out_visible)
+    {
+        out_visible.Clear();
+        if (!raw_rgba32u)
+            return false;
+
+        for (uint32_t i = 0u; i < pixel_count; ++i)
+        {
+            const uint32_t *pixel = raw_rgba32u + i * 4u;
+            if (pixel[0] == 0u
+                && pixel[1] == 0u
+                && pixel[2] == 0u
+                && pixel[3] == 0u)
+                continue;
+
+            CullDiagnosticIdentity identity;
+            identity.entity_index = pixel[0];
+            identity.entity_generation = pixel[1];
+            identity.template_id = pixel[2];
+            identity.geometry_id = pixel[3];
+            identity.part_row = kCullDiagnosticInvalidRow;
+            identity.meshlet_row = kCullDiagnosticInvalidRow;
+
+            if (!identity.IsValid())
+                return false;
+
+            bool duplicate = false;
+            for (int j = 0; j < out_visible.GetCount(); ++j)
+            {
+                if (out_visible[j] == identity)
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate)
+                out_visible.Add(identity);
+        }
+        return true;
+    }
+
     bool CullDiagnosticComparator::CompareVisibleToRejected(
         const hgl::ValueArray<CullDiagnosticIdentity> &baseline_visible,
         const hgl::ValueArray<CullDiagnosticIdentity> &rejected,

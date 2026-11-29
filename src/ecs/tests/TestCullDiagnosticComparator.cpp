@@ -7,6 +7,21 @@ using namespace hgl::ecs;
 
 int main()
 {
+    const uint32_t reference_pixels[]{
+        1u, 1u, 1u, 20u,
+        1u, 1u, 1u, 20u,
+        2u, 1u, 1u, 21u,
+        0u, 0u, 0u, 0u
+    };
+    ValueArray<CullDiagnosticIdentity> reference_visible;
+    if (!CullDiagnosticComparator::ExtractVisibleIdentitiesFromRefID(
+            reference_pixels, 4u, reference_visible)
+        || reference_visible.GetCount() != 2)
+    {
+        GLogError(u8"Cull diagnostic reference-ID pixel extraction failed");
+        return 9;
+    }
+
     CullDiagnosticIdentity visible_a{
         1u, 1u, 1u, 3u, 12u, 1u, 2u, 20u
     };
@@ -121,6 +136,19 @@ int main()
         {
             GLogError(u8"Cull diagnostic undetected fault accepted: %u", i);
             return 7;
+        }
+
+        reject.Clear();
+        rejected.meshlet_row = kCullDiagnosticInvalidRow;
+        rejected.part_row = kCullDiagnosticInvalidRow;
+        reject.Add(rejected);
+        misculled.Clear();
+        if (CullDiagnosticComparator::CompareVisibleToRejected(
+                baseline, reject, misculled)
+            || misculled.GetCount() == 0)
+        {
+            GLogError(u8"Cull diagnostic fault case produced no detected mis-cull: %u", i);
+            return 10;
         }
     }
 

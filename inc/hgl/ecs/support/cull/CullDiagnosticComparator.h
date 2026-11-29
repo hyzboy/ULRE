@@ -30,6 +30,11 @@ namespace hgl::ecs
     class CullDiagnosticComparator
     {
     public:
+        static bool ExtractVisibleIdentitiesFromRefID(
+            const uint32_t *raw_rgba32u,
+            uint32_t pixel_count,
+            hgl::ValueArray<CullDiagnosticIdentity> &out_visible);
+
         static bool CompareVisibleToRejected(
             const hgl::ValueArray<CullDiagnosticIdentity> &baseline_visible,
             const hgl::ValueArray<CullDiagnosticIdentity> &rejected,
