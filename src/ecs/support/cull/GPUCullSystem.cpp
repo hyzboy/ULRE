@@ -337,13 +337,45 @@ namespace hgl::ecs
         return true;
     }
 
+    void GPUCullSystem::OnResize(const VkExtent2D &extent)
+    {
+        if (hzb_capture_id_)
+        {
+            graph::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
+            hzb_capture_id_ = 0;
+        }
+
+        if (cull_queue_)
+            cull_queue_->WaitLastSubmitFence();
+        if (device_)
+            device_->WaitIdle();
+
+        SAFE_CLEAR(hzb_depth_buffer_);
+        hzb_depth_addr_ = 0;
+        hzb_width_ = extent.width;
+        hzb_height_ = extent.height;
+        hzb_mip_count_ = 0;
+        hzb_initialized_ = false;
+        depth_rendered_frames_ = 0;
+    }
+
     bool GPUCullSystem::EnsureHZBResources()
     {
-        if (!device_)
+        if (!device_ || !context_)
             return false;
 
-        auto *render_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
-        auto *depth = render_target ? render_target->GetDepthTexture() : nullptr;
+        // HZB 遮挡剔除专为主相机交换链主帧设计，绝不为离屏/阴影 Pass 创建或重建
+        if (context_->Runner().PassScope().IsShadowPass()
+            || context_->Runner().GetFrameIndex() >= HGL_FRAME_SLOT_MAIN)
+        {
+            return false;
+        }
+
+        auto *render_target = context_->Environment().GetRenderTarget();
+        if (!render_target || !render_target->IsSwapchain())
+            return false;
+
+        auto *depth = render_target->GetDepthTexture();
         if (!depth)
             return false;
 
@@ -363,8 +395,15 @@ namespace hgl::ecs
             hzb_capture_id_ = 0;
         }
 
+        if (cull_queue_)
+            cull_queue_->WaitLastSubmitFence();
+        if (device_)
+            device_->WaitIdle();
+
         SAFE_CLEAR(hzb_depth_buffer_);
         hzb_depth_addr_ = 0;
+        hzb_initialized_ = false;
+        depth_rendered_frames_ = 0;
 
         uint32_t mip_width = width;
         uint32_t mip_height = height;
@@ -423,31 +462,43 @@ namespace hgl::ecs
 
     bool GPUCullSystem::DispatchHZB(graph::ComputeCmdBuffer *cmd, uint32_t)
     {
+        if (depth_rendered_frames_ < 1)
+            return false;
+
         if (!cmd || !hzb_compute_pipeline_ || !hzb_depth_buffer_)
             return false;
 
-        if (!hzb_initialized_)
+        if (!context_
+            || context_->Runner().PassScope().IsShadowPass()
+            || context_->Runner().GetFrameIndex() >= HGL_FRAME_SLOT_MAIN)
         {
-            hzb_initialized_ = true;
+            return false;
         }
 
-        auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        auto *render_target = context_->Environment().GetRenderTarget();
+        if (!render_target || !render_target->IsSwapchain())
+            return false;
+
+        auto *gc = context_->Environment().GetGraphicsContext();
         auto *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
-        auto *render_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
-        auto *depth = render_target ? render_target->GetDepthTexture() : nullptr;
+        auto *depth = render_target->GetDepthTexture();
         if (!bindless || !bindless->IsValid() || !depth)
+            return false;
+
+        const VkImage depth_image = depth->GetImage();
+        const VkImageLayout old_depth_layout = depth->GetImageLayout();
+        if (depth_image == VK_NULL_HANDLE || old_depth_layout == VK_IMAGE_LAYOUT_UNDEFINED)
             return false;
 
         const uint32_t depth_handle = bindless->RegisterTexture(depth);
         if (depth_handle == 0)
             return false;
 
-        const VkImage depth_image = depth->GetImage();
-        const VkImageLayout old_depth_layout = depth->GetImageLayout();
+        const VkImageAspectFlags aspect_mask = depth->GetAspect();
         if (depth_image != VK_NULL_HANDLE)
         {
             VkImageSubresourceRange range{};
-            range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+            range.aspectMask = aspect_mask;
             range.baseMipLevel = 0;
             range.levelCount = 1;
             range.baseArrayLayer = 0;
@@ -544,7 +595,7 @@ namespace hgl::ecs
             && old_depth_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
         {
             VkImageSubresourceRange restore_range{};
-            restore_range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+            restore_range.aspectMask = aspect_mask;
             restore_range.baseMipLevel = 0;
             restore_range.levelCount = 1;
             restore_range.baseArrayLayer = 0;
@@ -560,6 +611,7 @@ namespace hgl::ecs
             depth->SetImageLayout(old_depth_layout);
         }
 
+        hzb_initialized_ = true;
         return true;
     }
 
@@ -1403,9 +1455,12 @@ namespace hgl::ecs
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
 
         // ── HZB 压缩派发 ────────────────
+        const bool is_main_pass = context_
+                               && !context_->Runner().PassScope().IsShadowPass()
+                               && (frame_slot < HGL_FRAME_SLOT_MAIN);
         bool hzb_diagnostic_dispatch = false;
-        const bool has_capture_req = ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_);
-        const bool need_hzb = hzb_culling_enabled_ || has_capture_req;
+        const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_);
+        const bool need_hzb = is_main_pass && (hzb_culling_enabled_ || has_capture_req);
         if (need_hzb && EnsureHZBResources())
         {
             if (!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
@@ -1459,7 +1514,7 @@ namespace hgl::ecs
 
         // 缓冲只在**本帧命令缓冲提交之后**创建/注册：此处 `cmd` 已 End/Submit。
         // 创建失败（渲染目标尚未就绪）静默重试下一帧。
-        if ((hzb_culling_enabled_ || ULRE_DEBUG_ON(DebugBridge)) && !hzb_depth_buffer_)
+        if (is_main_pass && (hzb_culling_enabled_ || ULRE_DEBUG_ON(DebugBridge)) && !hzb_depth_buffer_)
             EnsureHZBResources();
         if(draw_count_capture_id_)
             graph::DebugCaptureQueue::ProcessBuffer(draw_count_capture_id_,draw_count_buffer_,

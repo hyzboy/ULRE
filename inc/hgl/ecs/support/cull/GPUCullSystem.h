@@ -269,10 +269,12 @@ namespace hgl::ecs
         graph::DeviceBuffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
         uint64_t GetMeshletWorkItemAddress() const { return meshlet_work_item_addr_; }
         uint64_t GetMeshletWorkItemCountAddress() const { return meshlet_work_item_count_addr_; }
-        uint64_t GetHZBDepthAddress() const { return hzb_culling_enabled_ ? hzb_depth_addr_ : 0; }
+        uint64_t GetHZBDepthAddress() const { return (hzb_culling_enabled_ && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_depth_addr_ : 0; }
         uint32_t GetHZBWidth() const { return hzb_width_; }
         uint32_t GetHZBHeight() const { return hzb_height_; }
-        uint32_t GetHZBMipCount() const { return hzb_culling_enabled_ ? hzb_mip_count_ : 0; }
+        uint32_t GetHZBMipCount() const { return (hzb_culling_enabled_ && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_mip_count_ : 0; }
+        void OnResize(const VkExtent2D &extent);
+        void NotifyDepthRendered() { ++depth_rendered_frames_; }
         void SetHZBCullingEnabled(bool enabled) { hzb_culling_enabled_ = enabled; }
         bool IsHZBCullingEnabled() const { return hzb_culling_enabled_; }
         void SetCullDiagnosticFlags(uint32_t flags) { cull_diagnostic_flags_ = flags & 0xFFu; }
@@ -455,6 +457,7 @@ namespace hgl::ecs
         uint32_t hzb_height_ = 0;
         uint32_t hzb_mip_count_ = 0;
         bool hzb_initialized_ = false;
+        uint32_t depth_rendered_frames_ = 0;
         HZBDiagnosticHistoryGate hzb_history_gate_;
         /// 逐实例自定义色输出的**一次性白充填**闩。缓冲建出来是零（Vulkan 保证），
         /// 而零 = 「加色乘子 0」= 纯黑。着色器侧 `ResolveInstanceCustomColor()`

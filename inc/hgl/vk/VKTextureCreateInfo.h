@@ -257,7 +257,7 @@ struct ColorAttachmentTextureCreateInfo:public AttachmentTextureCreateInfo
                                         |VK_IMAGE_USAGE_TRANSFER_DST_BIT
                                         |VK_IMAGE_USAGE_SAMPLED_BIT,
 
-                                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                        VK_IMAGE_LAYOUT_UNDEFINED,
                                         U8String((const u8char*)u8"ColorAttachment")){}
 
     ColorAttachmentTextureCreateInfo(const VkFormat fmt,const VkExtent3D &ext,const U8String &n=U8String((const u8char*)u8"ColorAttachment")):ColorAttachmentTextureCreateInfo()
@@ -287,7 +287,7 @@ struct DepthAttachmentTextureCreateInfo:public AttachmentTextureCreateInfo
                                         |VK_IMAGE_USAGE_TRANSFER_DST_BIT
                                         |VK_IMAGE_USAGE_SAMPLED_BIT,
 
-                                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                        VK_IMAGE_LAYOUT_UNDEFINED,
                                         U8String((const u8char*)u8"DepthAttachment")){}
 
     DepthAttachmentTextureCreateInfo(const VkFormat fmt,const VkExtent3D &ext,const U8String &n=U8String((const u8char*)u8"DepthAttachment")):DepthAttachmentTextureCreateInfo()
@@ -317,7 +317,7 @@ struct DepthStencilAttachmentTextureCreateInfo:public AttachmentTextureCreateInf
                                         |VK_IMAGE_USAGE_TRANSFER_DST_BIT
                                         |VK_IMAGE_USAGE_SAMPLED_BIT,
 
-                                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                        VK_IMAGE_LAYOUT_UNDEFINED,
                                         n){}
 
     DepthStencilAttachmentTextureCreateInfo(const VkFormat fmt,const VkExtent3D &ext,const U8String &n):DepthStencilAttachmentTextureCreateInfo(n)

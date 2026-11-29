@@ -10,6 +10,7 @@
 #include <hgl/ecs/systems/render/frame/SwapchainSubmitSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
+#include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/FrameProfiler.h>
 #include <hgl/ecs/support/pipeline/PrimitiveState.h>
@@ -376,6 +377,11 @@ namespace hgl::ecs
             {
                 GLogError("[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
             }
+            else
+            {
+                if (auto cull_system = context->GetSystem<GPUCullSystem>())
+                    cull_system->NotifyDepthRendered();
+            }
         }
 
         if (IsMainFrameTopologyPass())
@@ -728,6 +734,10 @@ namespace hgl::ecs
         auto *target = context->Environment().GetRenderTarget();
         if (target)
             target->OnResize(extent);
+
+        auto cull_system = context->GetSystem<GPUCullSystem>();
+        if (cull_system)
+            cull_system->OnResize(extent);
 
         auto render_target_system = context->GetSystem<RenderTargetSystem>();
         if (render_target_system)
