@@ -377,6 +377,7 @@ bool sphere_visible(const vec3 center, const float radius,
 //   legacy 行号空间只有 32 bit 且指向实体变换，装不下 per-part 矩阵。
 // 返回分配的批次实例行；0xFFFFFFFF = 桶未接管 / 溢出。
 uint emit_bucket_instance(const uint blk,
+                          const uint output_stream,
                           const uint bucket,
                           const uint cur_batch_count,
                           const uint geometry_id,
@@ -395,26 +396,37 @@ uint emit_bucket_instance(const uint blk,
                           const uint meshlet_first,
                           const uint entity_index)
 {
-    const uint block_base = blk * pc.batch_block_stride;
-    const BatchInfoRow binfo = BatchInfoRef(pc.batch_info_addr).rows[block_base + bucket];
+    const uint input_block_base = blk * pc.batch_block_stride;
+    const uint output_block_base = output_stream * pc.batch_block_stride;
+    const BatchInfoRow binfo =
+        BatchInfoRef(pc.batch_info_addr).rows[input_block_base + bucket];
 
     if (binfo.capacity == 0u)
         return 0xFFFFFFFFu; // 本 pass 未接管该批（布局行未写）
 
     BatchCountersRef counters = BatchCountersRef(pc.batch_counter_addr);
-    const uint slot = atomicAdd(counters.counters[block_base + bucket], 1u);
+    const uint slot = atomicAdd(counters.counters[output_block_base + bucket], 1u);
 
     // 3A：溢出 = 批归属/部件桶与容量不同源（布局错配/越界）⇒ 跳过 + 计入**本块**
     // 溢出槽；台架把该计数当**硬判据**（非零即红）。
     // `expansion` 追加一条：展开段行也必须够（段容量按实例行计，与 arena 行 1:1）。
     if (slot >= binfo.capacity || (expansion && slot >= l2w_capacity))
     {
-        atomicAdd(counters.counters[block_base + cur_batch_count], 1u);
+        atomicAdd(counters.counters[output_block_base + cur_batch_count], 1u);
         return 0xFFFFFFFFu;
     }
 
-    const uint cmd_index = block_base + bucket;
-    const uint inst_row  = binfo.row_base + slot;
+    const uint input_sector_base = blk * pc.max_visible_count;
+    if(binfo.row_base<input_sector_base)
+    {
+        atomicAdd(counters.counters[output_block_base + cur_batch_count],1u);
+        return 0xFFFFFFFFu;
+    }
+
+    const uint output_sector_base = output_stream * pc.max_visible_count;
+    const uint local_row_base = binfo.row_base - input_sector_base;
+    const uint cmd_index = output_block_base + bucket;
+    const uint inst_row = output_sector_base + local_row_base + slot;
 
     const MeshDrawParamsHeadData mdph = mesh_draw_params_pool[geometry_id];
     uint element_count = mdph.is_indexed != 0u ? mdph.index_count : mdph.vertex_count;
@@ -435,44 +447,65 @@ uint emit_bucket_instance(const uint blk,
     }
 
     BatchCmdsOutRef(pc.cmds_out_addr).cmds[cmd_index] =
-        BatchCmdRow(geometry_id, binfo.row_base);
+        BatchCmdRow(geometry_id, output_sector_base + local_row_base);
 
     if (blk == 0u
         && binfo.dispatch_mode == BATCH_DISPATCH_MESHLET
         && meshlet_count != 0u)
     {
-        MeshletWorkItemCountRef work_item_counts =
-            MeshletWorkItemCountRef(world_addresses.addr_meshlet_work_item_count);
-        if (inst_row >= work_item_counts.values[2])
+        uint64_t work_item_address = world_addresses.addr_meshlet_work_items;
+        uint64_t work_item_count_address = world_addresses.addr_meshlet_work_item_count;
+        uint work_item_row = inst_row;
+        if(output_stream==CULL_OUTPUT_STREAM_MAIN_LATE
+           &&world_addresses.addr_model_expansion!=0ul)
         {
-            atomicAdd(work_item_counts.values[1], 1u);
+            const ModelExpansionArenaData late_arena =
+                ModelExpansionArenaRef(world_addresses.addr_model_expansion).arena;
+            work_item_address = late_arena.late_meshlet_work_items_addr;
+            work_item_count_address = late_arena.late_meshlet_work_item_count_addr;
+            work_item_row = inst_row-late_arena.late_instance_sector_offset;
         }
-        else
+
+        if(work_item_address!=0ul&&work_item_count_address!=0ul)
         {
-            MeshletWorkItemBufferRef work_items =
-                MeshletWorkItemBufferRef(world_addresses.addr_meshlet_work_items);
-            work_items.rows[inst_row].instance_row = inst_row;
-            work_items.rows[inst_row].part_row = part_row;
-            work_items.rows[inst_row].geometry_id = geometry_id;
-            work_items.rows[inst_row].meshlet_first = meshlet_first;
-            work_items.rows[inst_row].meshlet_count = meshlet_count;
-            work_items.rows[inst_row].material_variant = 0u;
-            work_items.rows[inst_row].meshlet_flags = binfo.dispatch_flags;
-            work_items.rows[inst_row].entity_index = entity_index;
-            atomicAdd(work_item_counts.values[0], 1u);
+            MeshletWorkItemCountRef work_item_counts =
+                MeshletWorkItemCountRef(work_item_count_address);
+            if(work_item_row>=work_item_counts.values[2])
+            {
+                atomicAdd(work_item_counts.values[1],1u);
+            }
+            else
+            {
+                MeshletWorkItemBufferRef work_items =
+                    MeshletWorkItemBufferRef(work_item_address);
+                work_items.rows[work_item_row].instance_row = inst_row;
+                work_items.rows[work_item_row].part_row = part_row;
+                work_items.rows[work_item_row].geometry_id = geometry_id;
+                work_items.rows[work_item_row].meshlet_first = meshlet_first;
+                work_items.rows[work_item_row].meshlet_count = meshlet_count;
+                work_items.rows[work_item_row].material_variant = 0u;
+                work_items.rows[work_item_row].meshlet_flags = binfo.dispatch_flags;
+                work_items.rows[work_item_row].entity_index = entity_index;
+                atomicAdd(work_item_counts.values[0],1u);
+            }
         }
     }
 
     if (expansion)
     {
-        const uint l2w_row = l2w_base_row + inst_row;
+        const uint local_instance_row =
+            output_stream==CULL_OUTPUT_STREAM_MAIN_LATE
+                ? inst_row-pc.max_visible_count*CULL_OUTPUT_STREAM_MAIN_LATE
+                : inst_row;
+        const uint l2w_row = l2w_base_row + local_instance_row;
 
         L2WIndexOutRef(pc.l2w_out_addr).values[inst_row] = l2w_row;
         l2w_world_write.mats[l2w_row] = part_l2w;
 
         if (model_expansion_arena.prev_l2w_base_row != uint64_t(0))
         {
-            const uint prev_l2w_row = uint(model_expansion_arena.prev_l2w_base_row) + inst_row;
+            const uint prev_l2w_row =
+                uint(model_expansion_arena.prev_l2w_base_row)+local_instance_row;
             l2w_world_write.mats[prev_l2w_row] = prev_part_l2w;
         }
     }
@@ -560,6 +593,7 @@ uint select_lod_template_id(const uint base_template_id,
 // 组基址写进槽表的 `blk * kArenaRowsPerPass + 实体索引` 行；展开侧
 // `桶号 = 组基址 + part.bucket_slot`。同模板多实例共享同一组桶 ⇒ 实例化成立。
 void expand_template_entity(const uint blk,
+                            const uint output_stream,
                             const uint cur_batch_count,
                             const uint entity_slot,
                             const EntityGPUData entity,
@@ -572,6 +606,10 @@ void expand_template_entity(const uint blk,
                             const uint entity_rejected_stage_mask)
 {
     const ModelExpansionArenaData arena = model_expansion_arena;
+    const uint output_l2w_base_row =
+        output_stream==CULL_OUTPUT_STREAM_MAIN_LATE
+            ? arena.late_l2w_base_row
+            : arena.l2w_base_row;
 
     // 一级表保存的是包含 pass 分区起点的二级组表绝对偏移。
     const uint tag_bucket_base = model_bucket_bases[blk * pc.max_visible_count + entity_slot];
@@ -836,6 +874,7 @@ void expand_template_entity(const uint blk,
         const uint texture_id  = group_route.w != 0u ? group_route.z : (has_part_mtl ? part.texture_id : ids_blk.texture_id);
 
         emit_bucket_instance(blk,
+                             output_stream,
                              bucket,
                              cur_batch_count,
                              part.geometry_id,
@@ -846,7 +885,7 @@ void expand_template_entity(const uint blk,
                              true,
                              part_l2w,
                              prev_part_l2w,
-                             arena.l2w_base_row,
+                             output_l2w_base_row,
                              arena.l2w_row_capacity,
                              arena.custom_data_addr,
                              part.meshlet_count,
@@ -1093,11 +1132,20 @@ void main()
     //  块 1 = 阴影 pass：**直通档**（不判可见性）⇒ 该批全部项写行。阴影图只看深度、
     //  绘制序无关，故不必搬"批内序号"上 GPU（省一层数据）。
     //  某 pass 未接管该批 ⇒ 该块 `capacity == 0` ⇒ 跳过（块由 CPU 每帧清零）。
-    for (uint blk = 0u; blk < ULRE_ARENA_PASSES; ++blk)
+    const uint block_count = pc.cull_phase_mode==CULL_PHASE_SINGLE_PHASE
+                           ? ULRE_ARENA_PASSES
+                           : 1u;
+    for (uint blk = 0u; blk < block_count; ++blk)
     {
         if (blk == 0u && !cull_ok)
             continue;
 
+        const uint output_stream =
+            pc.cull_phase_mode==CULL_PHASE_SINGLE_PHASE
+                ? (blk==0u
+                    ? CULL_OUTPUT_STREAM_MAIN_EARLY
+                    : CULL_OUTPUT_STREAM_SHADOW)
+                : pc.active_output_stream;
         const uint cur_batch_count = (blk == 0u) ? pc.batch_count : pc.batch_count_shadow;
         const uint batch = (blk == 0u) ? batch0 : batch1;
 
@@ -1112,7 +1160,7 @@ void main()
             if ((blk == 0u ? tpl_group_off0 : tpl_group_off1) == MODEL_BUCKET_BASE_INVALID)
                 continue;
 
-            expand_template_entity(blk, cur_batch_count, entity_index, entity, ids_blk,
+            expand_template_entity(blk, output_stream, cur_batch_count, entity_index, entity, ids_blk,
                                    l2w_matrix, transform_id, group_bucket_base_addr,
                                    arena_flags,
                                    entity_evaluated_stage_mask,
@@ -1123,7 +1171,7 @@ void main()
         if (batch == 0xFFFFFFFFu || batch >= cur_batch_count)
             continue;
 
-        emit_bucket_instance(blk, batch, cur_batch_count, geometry_id, transform_id,
+        emit_bucket_instance(blk, output_stream, batch, cur_batch_count, geometry_id, transform_id,
                              entity, ids_blk.material_id, ids_blk.texture_id,
                              false, mat4(1.0), mat4(1.0), 0u, 0u, custom_data_addr,
                              0u, 0u, 0u, entity_index);

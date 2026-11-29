@@ -25,6 +25,7 @@ struct ModelExpansionArenaData
     uint64_t late_meshlet_work_item_count_addr;
     uint late_l2w_base_row;
     uint history_flags;
+    uint late_instance_sector_offset;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelExpansionArenaRef

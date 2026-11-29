@@ -21,6 +21,9 @@
 
 namespace hgl::ecs
 {
+    using CullOutputStream = hgl::shader::contract::CullOutputStream;
+    using CullPhaseMode = hgl::shader::contract::CullPhaseMode;
+
     /**
      * GPU 剔除系统（T3d-1b）
      * 
@@ -76,6 +79,8 @@ namespace hgl::ecs
         uint64_t GetVisibleIndicesAddress() const { return visible_indices_addr_; }
         uint64_t GetIndirectCommandsAddress() const { return indirect_commands_addr_; }
         uint64_t GetDrawCountAddress() const { return draw_count_addr_; }
+        uint64_t GetDrawCountAddress(CullOutputStream stream) const
+        { return draw_count_addr_ + static_cast<uint64_t>(stream) * sizeof(uint32_t); }
 
         // 形态 B（T3f-2）gather 输出四表（icb 复用上面的 indirect_commands_buffer_）
         graph::DeviceBuffer* GetL2WOutBuffer() const { return l2w_out_buffer_; }
@@ -139,7 +144,22 @@ namespace hgl::ecs
                       "kArenaPasses 与 RenderPassSlot::Count 漂移（分份遍数必须单源）");
         static constexpr uint32_t kArenaRowsPerPass   = kMaxVisibleEntities;
         static constexpr uint32_t kArenaRows          = kArenaPasses * kArenaRowsPerPass;
+        static constexpr uint32_t kCullOutputStreamCount =
+            static_cast<uint32_t>(CullOutputStream::Count);
+        static_assert(kCullOutputStreamCount == 3u,
+                      "CullOutputStream count is a physical arena layout contract");
+        static constexpr uint32_t kCullOutputRows =
+            kCullOutputStreamCount * kMaxVisibleEntities;
+        static constexpr VkDeviceSize kDrawCountBufferBytes =
+            ((VkDeviceSize(kCullOutputStreamCount) * sizeof(uint32_t) + 15u) / 16u) * 16u;
+        static constexpr uint32_t kLateInstanceSectorOffset =
+            static_cast<uint32_t>(CullOutputStream::MainLate) * kMaxVisibleEntities;
+        static constexpr uint32_t OutputStreamInstanceBase(CullOutputStream stream)
+        {
+            return static_cast<uint32_t>(stream) * kMaxVisibleEntities;
+        }
         static constexpr uint32_t kMeshletWorkItemCapacity = kArenaRows;
+        static constexpr uint32_t kLateMeshletWorkItemCapacity = kMaxVisibleEntities;
         static constexpr uint32_t kMeshletWorkItemCountSlotBytes = 16u;
         static constexpr uint32_t kCullDiagnosticRecordCapacity = 65520u;
         static constexpr VkDeviceSize kCullDiagnosticSlotBytes =
@@ -165,12 +185,20 @@ namespace hgl::ecs
         {
             return (pass_index < kArenaPasses ? pass_index : 0u) * kArenaRowsPerPass;
         }
+        static_assert(static_cast<uint32_t>(CullOutputStream::MainEarly)
+                      == RenderPassSlot::Main,
+                      "MainEarly instance rows must preserve the main pass sector");
+        static_assert(static_cast<uint32_t>(CullOutputStream::Shadow)
+                      == RenderPassSlot::Shadow,
+                      "Shadow instance rows must preserve the shadow pass sector");
 
         /// T4c2：批行（`BatchInfoRow`）与每批计数**按 pass 分块**，块内 = `kMaxBatches` 行 +
         /// 1 个溢出槽 ⇒ 两块共 `kArenaPasses * kBatchBlockStride` 行（块 0 = 主帧 pass、
         /// 块 1 = 阴影 pass）。块的**行空间**与竞技场扇区（`ArenaSectorBase`）是两回事：
         /// 前者是"每批的切片起点表"，后者是切片所在的行区。
         static constexpr uint32_t kBatchBlockStride = BatchLayoutStaging::kBlockStride;
+        static constexpr uint32_t kCullOutputCommandCount =
+            kCullOutputStreamCount * kBatchBlockStride;
         static constexpr uint32_t BatchBlockBase(uint32_t pass_index) { return BatchLayoutStaging::BlockBase(pass_index); }
 
         /// 批拓扑（`BatchInfoRow.topology`）与派发单位（`dispatch_mode`）分别决定
@@ -274,12 +302,14 @@ namespace hgl::ecs
         void ResetModelGroupBucketSlots() { model_group_routes.ResetAllGroupRoutes(); }
         void ResetModelGroupBucketSlots(uint32_t pass_index) { model_group_routes.ResetPassGroupRoutes(pass_index); }
 
-        /// T6.3：实例自定义数据输出缓冲及 GPU 基址（容量 = kArenaRows，16 B/行）
+        /// T6.3：实例自定义数据输出缓冲及 GPU 基址（容量 = kCullOutputRows，16 B/行）
         graph::DeviceBuffer *GetCustomDataOutBuffer() const { return custom_data_out_buffer_; }
         uint64_t GetCustomDataOutAddress() const { return custom_data_out_addr_; }
         graph::DeviceBuffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
         uint64_t GetMeshletWorkItemAddress() const { return meshlet_work_item_addr_; }
         uint64_t GetMeshletWorkItemCountAddress() const { return meshlet_work_item_count_addr_; }
+        graph::DeviceBuffer *GetLateMeshletWorkItemBuffer() const { return late_meshlet_work_item_buffer_; }
+        graph::DeviceBuffer *GetLateMeshletWorkItemCountBuffer() const { return late_meshlet_work_item_count_buffer_; }
         graph::DeviceBuffer *GetCullDiagnosticBuffer() const { return cull_diagnostic_buffer_; }
         uint64_t GetCullDiagnosticAddress() const;
         uint32_t GetCullDiagnosticRecordCapacity() const;
@@ -435,7 +465,7 @@ namespace hgl::ecs
         // ── T3i：批标签 / 分区 / 计数（按帧槽分份；CPU 只写当前份）──
         graph::DeviceBuffer *batch_tag_buffer_ = nullptr;      // kSlots × kMaxVisibleEntities × u32
         graph::DeviceBuffer *batch_info_buffer_ = nullptr;     // kSlots × kMaxBatches × 8 B
-        graph::DeviceBuffer *batch_counter_buffer_ = nullptr;  // kSlots × (kMaxBatches+1) × u32
+        graph::DeviceBuffer *batch_counter_buffer_ = nullptr;  // kSlots × output streams × kBatchBlockStride × u32
         uint64_t batch_tag_addr_ = 0;
         uint64_t batch_info_addr_ = 0;
         uint64_t batch_counter_addr_ = 0;
@@ -476,6 +506,10 @@ namespace hgl::ecs
         uint64_t meshlet_work_item_addr_ = 0;
         graph::DeviceBuffer *meshlet_work_item_count_buffer_ = nullptr;
         uint64_t meshlet_work_item_count_addr_ = 0;
+        graph::DeviceBuffer *late_meshlet_work_item_buffer_ = nullptr;
+        uint64_t late_meshlet_work_item_addr_ = 0;
+        graph::DeviceBuffer *late_meshlet_work_item_count_buffer_ = nullptr;
+        uint64_t late_meshlet_work_item_count_addr_ = 0;
         graph::DeviceBuffer *cull_diagnostic_buffer_ = nullptr;
         uint64_t cull_diagnostic_addr_ = 0;
         uint64_t cull_diagnostic_capture_id_ = 0;

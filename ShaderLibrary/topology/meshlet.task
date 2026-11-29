@@ -37,6 +37,7 @@ void main()
     uint64_t work_item_count_address = 0ul;
     uint64_t model_expansion_address = 0ul;
     uint64_t camera_info_address = 0ul;
+    uint late_instance_sector_offset = 0u;
     const bool late_stream =
         (pc_root.draw_pass_flags & DRAW_PASS_FLAG_LATE_STREAM) != 0u;
     if (pc_root.addr_world_addresses != 0ul)
@@ -54,20 +55,24 @@ void main()
             ModelExpansionArenaRef(model_expansion_address).arena;
         work_item_address = arena.late_meshlet_work_items_addr;
         work_item_count_address = arena.late_meshlet_work_item_count_addr;
+        late_instance_sector_offset = arena.late_instance_sector_offset;
     }
 
     MeshletWorkItemData item =
         MeshletWorkItemData(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
     bool item_valid = false;
+    const uint work_item_row = late_stream
+                             ? instance_row - late_instance_sector_offset
+                             : instance_row;
     if (work_item_address != 0ul && work_item_count_address != 0ul)
     {
         MeshletWorkItemCountRef counters =
             MeshletWorkItemCountRef(work_item_count_address);
-        if (instance_row < counters.values[2])
+        if (work_item_row < counters.values[2])
         {
             MeshletWorkItemBufferRef work_items =
                 MeshletWorkItemBufferRef(work_item_address);
-            item = work_items.rows[instance_row];
+            item = work_items.rows[work_item_row];
             item_valid = item.instance_row == instance_row
                       && item.geometry_id == draw_command.geometry_id
                       && item.meshlet_count != 0u;
@@ -103,15 +108,19 @@ void main()
             const ModelExpansionArenaData arena =
                 ModelExpansionArenaRef(model_expansion_address).arena;
             arena_flags = arena.flags;
+            const uint transform_instance_row =
+                late_stream
+                    ? instance_row - arena.late_instance_sector_offset
+                    : instance_row;
             const uint transform_base_row =
                 late_stream ? arena.late_l2w_base_row : arena.l2w_base_row;
             cull_bypass =
                 (arena.flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) != 0u;
             if (pc_root.addr_l2w != 0ul
-                && instance_row < arena.l2w_row_capacity)
+                && transform_instance_row < arena.l2w_row_capacity)
             {
                 transform_matrix = LocalToWorldDataRef(pc_root.addr_l2w)
-                    .mats[transform_base_row + instance_row];
+                    .mats[transform_base_row + transform_instance_row];
                 transform_available = true;
             }
         }

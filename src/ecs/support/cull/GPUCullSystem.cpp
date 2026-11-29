@@ -142,10 +142,14 @@ namespace hgl::ecs
         SAFE_CLEAR(custom_data_out_buffer_);
         SAFE_CLEAR(meshlet_work_item_buffer_);
         SAFE_CLEAR(meshlet_work_item_count_buffer_);
+        SAFE_CLEAR(late_meshlet_work_item_buffer_);
+        SAFE_CLEAR(late_meshlet_work_item_count_buffer_);
         SAFE_CLEAR(cull_diagnostic_buffer_);
         SAFE_CLEAR(hzb_depth_buffer_);
         meshlet_work_item_addr_ = 0;
         meshlet_work_item_count_addr_ = 0;
+        late_meshlet_work_item_addr_ = 0;
+        late_meshlet_work_item_count_addr_ = 0;
         cull_diagnostic_addr_ = 0;
         hzb_depth_addr_ = 0;
         hzb_width_ = 0;
@@ -647,11 +651,9 @@ namespace hgl::ecs
 
         // 间接绘制命令表（IndirectMeshTaskBuffer）
         // VkDrawMeshTasksIndirectCommandEXT = { groupCountX, groupCountY, groupCountZ }
-        // ⚠ T4c1 漏改：ICB 必须与 gather 三表同域 —— 按 **kArenaRows** 分配。
-        //   阴影扇区切片从 kArenaRowsPerPass 行起，绘制偏移 = row_base × 12 ⇒ 只按单扇区分配会触发
-        //   VUID-vkCmdDrawMeshTasksIndirectCountEXT 越界读（实测 AMDVLK ⇒ VK_ERROR_DEVICE_LOST）。
+        // 每个物理输出流都有独立的 batch-command block；MainLate 不得覆盖 MainEarly。
         indirect_commands_buffer_ = device_->CreateIndirectMeshTaskBuffer(
-            kArenaRows,
+            kCullOutputCommandCount,
             graph::BufferAllocPolicy::Auto,
             "GPUCullSystem.IndirectCommands",
             // T5：ICB 现在**每桶一条命令、每帧先清零再原子累加实例数** ⇒ 必须带
@@ -662,15 +664,15 @@ namespace hgl::ecs
         if (!indirect_commands_buffer_) return false;
         indirect_commands_addr_ = device_->GetBufferDeviceAddressAligned16(indirect_commands_buffer_->GetBuffer());
 
-        // 可见计数（uint32_t）
+        // 可见计数（每个 CullOutputStream 一个 u32，末尾填充到 16B 对齐）
         // ⚠ usage 必带 TRANSFER_DST：T3g 起计数清零走 `vkCmdFillBuffer`
         //（VUID-vkCmdFillBuffer-dstBuffer-00031：dst 必须建缓冲时就带该位）
         draw_count_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.DrawCount",
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                 | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
-            sizeof(uint32_t),
-            sizeof(uint32_t),
+            kDrawCountBufferBytes,
+            kDrawCountBufferBytes,
             nullptr,
             graph::BufferAllocPolicy::Auto,
             graph::SharingMode::Exclusive
@@ -678,16 +680,16 @@ namespace hgl::ecs
         if (!draw_count_buffer_) return false;
         draw_count_addr_ = device_->GetBufferDeviceAddressAligned16(draw_count_buffer_->GetBuffer());
 
-        // ── 形态 B（T3f-2）gather 输出三表（容量 = kArenaRows = 每 pass kMaxVisibleEntities × 2 扇区；icb 复用上面）──
+        // ── 形态 B（T3f-2）gather 输出表：输入 pass 两块 + MainLate 独立第三扇区 ──
         // 行距契约（与着色器镜像逐字段一致，§8.2d 的"读真源零复制"口径）：
         //   l2w_out  = uint32 × 4 B/行；cmds_out = MeshDrawCommand 8 B/行；
         //   mtl_out  = MaterialInstanceAddresses 16 B/行。
         // usage：STORAGE（CS 写）+ INDIRECT（icb/count 已有；三张行表被 mesh shader
         // 经 BDA 解引用 ⇒ SHADER_DEVICE_ADDRESS 必带，与 §7.6 设备地址纪律一致）。
-        const VkDeviceSize l2w_bytes  = VkDeviceSize(kArenaRows) * sizeof(uint32_t);
-        const VkDeviceSize cmds_bytes = VkDeviceSize(kArenaRows) * 8;    // MeshDrawCommand
-        const VkDeviceSize mtl_bytes  = VkDeviceSize(kArenaRows) * 16;   // MaterialInstanceAddresses
-        const VkDeviceSize custom_data_bytes = VkDeviceSize(kArenaRows) * 16; // InstanceCustomData (16 B)
+        const VkDeviceSize l2w_bytes  = VkDeviceSize(kCullOutputRows) * sizeof(uint32_t);
+        const VkDeviceSize cmds_bytes = VkDeviceSize(kCullOutputCommandCount) * 8; // MeshDrawCommand
+        const VkDeviceSize mtl_bytes  = VkDeviceSize(kCullOutputRows) * 16;   // MaterialInstanceAddresses
+        const VkDeviceSize custom_data_bytes = VkDeviceSize(kCullOutputRows) * 16; // InstanceCustomData (16 B)
 
         const VkBufferUsageFlags gather_usage =
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -774,6 +776,54 @@ namespace hgl::ecs
         }
 
         {
+            const VkDeviceSize item_bytes =
+                VkDeviceSize(kLateMeshletWorkItemCapacity)
+                * sizeof(graph::ssbo::MeshletWorkItem);
+            const VkDeviceSize work_item_bytes =
+                item_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+            hgl::ValueArray<hgl::uint8> work_item_init;
+            if(!work_item_init.Resize(static_cast<int>(work_item_bytes)))
+                return false;
+            hgl::mem_fill(work_item_init.GetData(),hgl::uint8(0),
+                          static_cast<size_t>(work_item_init.GetCount()));
+
+            late_meshlet_work_item_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.LateMeshletWorkItems",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                work_item_bytes,work_item_bytes,work_item_init.GetData(),
+                graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
+            if(!late_meshlet_work_item_buffer_)
+                return false;
+            late_meshlet_work_item_addr_ =
+                device_->GetBufferDeviceAddressAligned16(late_meshlet_work_item_buffer_->GetBuffer());
+
+            hgl::ValueArray<uint32_t> count_init;
+            if(!count_init.Resize(static_cast<int>(4u * HGL_FRAME_SLOT_TOTAL)))
+                return false;
+            hgl::mem_fill(count_init.GetData(),uint32_t(0),
+                          static_cast<size_t>(count_init.GetCount()));
+            for(uint32_t slot=0;slot<HGL_FRAME_SLOT_TOTAL;++slot)
+                count_init[static_cast<int>(slot*4u+2u)] = kLateMeshletWorkItemCapacity;
+
+            const VkDeviceSize count_bytes =
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL;
+            late_meshlet_work_item_count_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.LateMeshletWorkItemCount",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                count_bytes,count_bytes,count_init.GetData(),
+                graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
+            if(!late_meshlet_work_item_count_buffer_)
+                return false;
+            late_meshlet_work_item_count_addr_ =
+                device_->GetBufferDeviceAddressAligned16(
+                    late_meshlet_work_item_count_buffer_->GetBuffer());
+        }
+
+        {
             const VkDeviceSize diagnostic_bytes =
                 kCullDiagnosticSlotBytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
             cull_diagnostic_buffer_ = device_->CreateBuffer(
@@ -812,7 +862,8 @@ namespace hgl::ecs
         //（实测 AlphaTestShadow/CascadeShadowMap 每图一帧地面消失；见计划 §11.9）。
         const VkDeviceSize tag_slot_bytes     = VkDeviceSize(kArenaPasses * kMaxVisibleEntities) * sizeof(uint32_t);
         const VkDeviceSize info_slot_bytes    = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row);
-        const VkDeviceSize counter_slot_bytes = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(uint32_t);
+        const VkDeviceSize counter_slot_bytes =
+            VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
         const VkDeviceSize batch_slots        = VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
 
         const VkBufferUsageFlags batch_usage =
@@ -1248,6 +1299,7 @@ namespace hgl::ecs
 
         uint32_t l2w_base = 0;
         uint32_t prev_l2w_base = 0;
+        uint32_t late_l2w_base = 0;
         uint32_t l2w_capacity = 0;
         if (auto ts = context_ ? context_->GetSystem<TransformSystem>() : nullptr)
         {
@@ -1255,7 +1307,8 @@ namespace hgl::ecs
             {
                 l2w_base      = tb->GetModelExpansionBaseIndex();
                 prev_l2w_base = tb->GetModelExpansionPrevBaseIndex();
-                l2w_capacity  = TransformAssignmentBuffer::kModelExpansionRowsPerSlot / 2;
+                late_l2w_base = tb->GetModelExpansionLateBaseIndex();
+                l2w_capacity  = kMaxVisibleEntities;
             }
         }
 
@@ -1277,6 +1330,21 @@ namespace hgl::ecs
         arena.group_bucket_base_addr = expansion_arena_addr_
                                 + uint64_t(slot) * uint64_t(kExpansionSlotBytes)
                                 + uint64_t(kExpansionGroupBucketOffset);
+        arena.late_l2w_base_row = late_l2w_base;
+        arena.late_instance_sector_offset = kLateInstanceSectorOffset;
+        if(late_meshlet_work_item_addr_)
+        {
+            arena.late_meshlet_work_items_addr =
+                late_meshlet_work_item_addr_
+                + VkDeviceSize(slot) * VkDeviceSize(kLateMeshletWorkItemCapacity)
+                    * sizeof(graph::ssbo::MeshletWorkItem);
+        }
+        if(late_meshlet_work_item_count_addr_)
+        {
+            arena.late_meshlet_work_item_count_addr =
+                late_meshlet_work_item_count_addr_
+                + VkDeviceSize(slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes);
+        }
 
         std::memcpy(base, &arena, sizeof(arena));
 
@@ -1420,7 +1488,8 @@ namespace hgl::ecs
     uint32_t GPUCullSystem::GetBatchCounterByteOffset(uint32_t pass_index, uint32_t batch_index) const
     {
         const uint32_t slot = context_ ? (context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL) : 0u;
-        const VkDeviceSize slot_bytes = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(uint32_t);
+        const VkDeviceSize slot_bytes =
+            VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
 
         return uint32_t(VkDeviceSize(slot) * slot_bytes
                       + VkDeviceSize(BatchBlockBase(pass_index) + batch_index) * sizeof(uint32_t));
@@ -1455,7 +1524,8 @@ namespace hgl::ecs
         }
 
         const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
-        const VkDeviceSize slot_bytes = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(uint32_t);
+        const VkDeviceSize slot_bytes =
+            VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
         const VkDeviceSize block_off  = VkDeviceSize(BatchBlockBase(pass_index)) * sizeof(uint32_t);
 
         // 返回**该 pass 块的起点**：调用方按 `counters[b]`（b < batch_count）+ `counters[batch_count]`
@@ -1610,7 +1680,6 @@ namespace hgl::ecs
         pc.l2w_out_addr = l2w_out_addr_;
         pc.cmds_out_addr = cmds_out_addr_;
         pc.mtl_out_addr = mtl_out_addr_;
-        pc.draw_count_addr = draw_count_addr_;
         pc.entity_count = entity_count;
         pc.max_visible_count = kMaxVisibleEntities;
         pc.camera_row = context_->GetActiveCameraRow();   // 与材质侧 pc_root.camera_row 同式
@@ -1623,16 +1692,19 @@ namespace hgl::ecs
         pc.batch_info_addr    = batch_info_addr_ + VkDeviceSize(batch_slot)
                                 * VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row);
         pc.batch_counter_addr = batch_counter_addr_ + VkDeviceSize(batch_slot)
-                                * VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(uint32_t);
+                                * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
         pc.batch_count        = batch_layout.BatchCount(0);
         pc.batch_block_stride = kBatchBlockStride;
         pc.batch_count_shadow = batch_layout.BatchCount(1);
         pc.cull_phase_mode = static_cast<uint32_t>(
             hgl::shader::contract::CullPhaseMode::SinglePhase);
-        pc.active_output_stream = static_cast<uint32_t>(
+        const CullOutputStream active_output_stream =
             context_->Runner().PassScope().IsShadowPass()
-                ? hgl::shader::contract::CullOutputStream::Shadow
-                : hgl::shader::contract::CullOutputStream::MainEarly);
+                ? CullOutputStream::Shadow
+                : CullOutputStream::MainEarly;
+        pc.active_output_stream = static_cast<uint32_t>(active_output_stream);
+        pc.draw_count_addr = draw_count_addr_
+                           + static_cast<uint64_t>(active_output_stream) * sizeof(uint32_t);
 
         // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：派发当帧用的槽 —— 与接管侧（绘制读的槽）对照，
         // 定位"派发写的槽 ≠ 绘制读的槽"（帧内切 RT 时槽会变，而派发每帧只跑一次）。
@@ -1782,12 +1854,19 @@ namespace hgl::ecs
         // 满足 4B 对齐规范）；同一 cmd 内紧随其后的 compute 原子自增是 SHADER 读写
         // ——**批内无隐式序**（跨批才有 submission-order 保证，Vulkan 同步章）⇒
         // 必须显式 TRANSFER→COMPUTE barrier，否则 RAW 冒险 = 计数可能被清零覆盖。
-        cmd->FillBuffer(draw_count_buffer_->GetBuffer(), 0, sizeof(uint32_t), 0);
+        const VkDeviceSize draw_count_offset =
+            VkDeviceSize(active_output_stream) * sizeof(uint32_t);
+        cmd->FillBuffer(draw_count_buffer_->GetBuffer(),
+                        draw_count_offset,
+                        sizeof(uint32_t),
+                        0);
         cmd->BufferMemoryBarrier2(draw_count_buffer_->GetBuffer(),
                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                   VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  draw_count_offset,
+                                  sizeof(uint32_t));
 
         const uint32_t diagnostic_capacity = GetCullDiagnosticRecordCapacity();
         if (diagnostic_capacity != 0u && cull_diagnostic_buffer_)
@@ -1828,13 +1907,25 @@ namespace hgl::ecs
                                       VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
         }
 
+        if (late_meshlet_work_item_count_buffer_)
+        {
+            cmd->FillBuffer(late_meshlet_work_item_count_buffer_->GetBuffer(),
+                            VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes),
+                            sizeof(uint32_t) * 2u, 0);
+            cmd->BufferMemoryBarrier2(late_meshlet_work_item_count_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+        }
+
         // T3i：每批计数（含 overflow 末位槽）同 cmd 内清零——同一 FillBuffer 纪律
         // （TRANSFER→COMPUTE barrier，批内无隐式序）。只清**本帧槽**那一份。
-        // ⚠ T4c2 起按 pass **两块**：偏移与长度都必须用整槽尺寸，否则只清块 0
-        //   ⇒ 块 1（阴影）计数逐帧累加 ⇒ 阴影超画（实测：ATS 契约破 + Cascade 挂）。
+        // 每个物理输出流各有独立计数块；清零范围必须覆盖整个三流帧槽。
         cmd->FillBuffer(batch_counter_buffer_->GetBuffer(),
-                        VkDeviceSize(batch_slot) * VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(uint32_t),
-                        VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(uint32_t), 0);
+                        VkDeviceSize(batch_slot)
+                            * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t),
+                        VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t), 0);
         cmd->BufferMemoryBarrier2(batch_counter_buffer_->GetBuffer(),
                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -1844,12 +1935,13 @@ namespace hgl::ecs
         // ── T5（实例化）：ICB 命令区同 cmd 内清零 ────────────────────────────────
         // 实例化后 gather **不再按实例整条覆写**命令：`groupCountX/Z` 由同桶线程同值
         // 幂等写，`groupCountY`（实例数）走 `atomicAdd` ⇒ 上一帧的 Y 若不清零会被累加
-        // 到本帧（多画）。清的是**两个 pass 块的桶区**（`kArenaPasses × kMaxBatches` 条），
+        // 到本帧（多画）。清的是**三个输出流的桶区**（`kCullOutputStreamCount × kMaxBatches` 条），
         // 实例行区不在 ICB 里（那是 l2w/mtl/cmds 的地址空间）。
         // 同一 FillBuffer 纪律：清完必须 TRANSFER→COMPUTE 屏障（批内无隐式序）。
         {
             const VkDeviceSize icb_clear_bytes =
-                VkDeviceSize(kArenaPasses) * VkDeviceSize(kMaxBatches) * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+                VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride)
+                * sizeof(VkDrawMeshTasksIndirectCommandEXT);
 
             if (icb_clear_bytes > 0)
             {
@@ -1871,7 +1963,7 @@ namespace hgl::ecs
         // 所以只充填一次，之后各行由剔除着色器按实体覆盖，未覆盖的保持中性色。
         if (!custom_data_out_seeded_ && custom_data_out_buffer_)
         {
-            const VkDeviceSize custom_rows_bytes = VkDeviceSize(kArenaRows) * 16;
+            const VkDeviceSize custom_rows_bytes = VkDeviceSize(kCullOutputRows) * 16;
             // 0x3F800000 = float 1.0f 的位模式；FillBuffer 按 4B 重复 ⇒ 每行 (1,1,1,1)。
             cmd->FillBuffer(custom_data_out_buffer_->GetBuffer(), 0, custom_rows_bytes, 0x3F800000u);
             cmd->BufferMemoryBarrier2(custom_data_out_buffer_->GetBuffer(),
@@ -2098,7 +2190,8 @@ namespace hgl::ecs
         // 2. 批计数缓冲 batch_counter_buffer_
         if (batch_counter_buffer_)
         {
-            const VkDeviceSize slot_bytes = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(uint32_t);
+            const VkDeviceSize slot_bytes =
+                VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
             const VkDeviceSize total_counter_bytes = slot_bytes * HGL_FRAME_SLOT_TOTAL;
             ValueArray<uint32_t> counters;
             counters.Resize(static_cast<int>(total_counter_bytes / sizeof(uint32_t)));
@@ -2109,7 +2202,7 @@ namespace hgl::ecs
                 {
                     AnsiString main_info = "Main: [";
                     AnsiString shadow_info = "Shadow: [";
-                    const uint32_t slot_u32_base = s * (kArenaPasses * kBatchBlockStride);
+                    const uint32_t slot_u32_base = s * (kCullOutputStreamCount * kBatchBlockStride);
 
                     // 主帧 pass
                     for (uint32_t b = 0; b < batch_layout.BatchCount(0) && b < 10; ++b)

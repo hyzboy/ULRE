@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/pipeline/RenderPassSlot.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/graph/ShaderBufferSources.h>
 #include<hgl/graph/ubo/ModelExpansionArena.h>
 #include<hgl/shader/contract/GpuCullContract.h>
@@ -19,6 +20,7 @@ namespace
 int main()
 {
     using hgl::ecs::RenderPassSlot;
+    using hgl::ecs::GPUCullSystem;
     using hgl::graph::kModelExpansionHeaderBytes;
     using hgl::graph::ModelExpansionArena;
     using hgl::graph::mtl::RootAddresses;
@@ -34,6 +36,15 @@ int main()
             && static_cast<uint32_t>(CullOutputStream::MainLate)==2u
             && static_cast<uint32_t>(CullOutputStream::Count)==3u,
                "physical cull output streams must be three independent values")
+     || !Check(GPUCullSystem::kCullOutputRows
+                    == GPUCullSystem::kCullOutputStreamCount * GPUCullSystem::kMaxVisibleEntities
+            && GPUCullSystem::kCullOutputCommandCount
+                    == GPUCullSystem::kCullOutputStreamCount * GPUCullSystem::kBatchBlockStride
+            && GPUCullSystem::kLateInstanceSectorOffset
+                    == 2u * GPUCullSystem::kMaxVisibleEntities
+            && GPUCullSystem::kLateMeshletWorkItemCapacity
+                    == GPUCullSystem::kMaxVisibleEntities,
+               "three-stream instance, command, and late-work-item capacities must stay isolated")
      || !Check(static_cast<uint32_t>(CullPhaseMode::SinglePhase)==0u
             && static_cast<uint32_t>(CullPhaseMode::TwoPhaseEarly)==1u
             && static_cast<uint32_t>(CullPhaseMode::TwoPhaseLate)==2u,
@@ -49,7 +60,8 @@ int main()
             && alignof(ModelExpansionArena)==16u
             && kModelExpansionHeaderBytes==96u
             && offsetof(ModelExpansionArena,part_history_read_addr)==48u
-            && offsetof(ModelExpansionArena,late_l2w_base_row)==80u,
+            && offsetof(ModelExpansionArena,late_l2w_base_row)==80u
+            && offsetof(ModelExpansionArena,late_instance_sector_offset)==88u,
                "ModelExpansionArena extended fields must fit the aligned frame-slot header"))
         return 1;
 

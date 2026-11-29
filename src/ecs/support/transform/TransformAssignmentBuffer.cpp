@@ -181,8 +181,13 @@ namespace hgl::ecs
 
     uint32_t TransformAssignmentBuffer::GetModelExpansionPrevBaseIndex() const
     {
-        // T7.2：双帧展开矩阵，紧随本帧槽当前矩阵段之后（容量为 kModelExpansionRowsPerSlot / 2 = 单 pass 剔除容量）
-        return GetModelExpansionBaseIndex() + (kModelExpansionRowsPerSlot / 2);
+        // 双帧展开矩阵，紧随 MainEarly 当前矩阵段之后。
+        return GetModelExpansionBaseIndex() + ULRE_MAX_VISIBLE_ENTITIES;
+    }
+
+    uint32_t TransformAssignmentBuffer::GetModelExpansionLateBaseIndex() const
+    {
+        return GetModelExpansionBaseIndex() + 2u * ULRE_MAX_VISIBLE_ENTITIES;
     }
 
 

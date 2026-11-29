@@ -52,6 +52,13 @@ uint ResolvePrevTransformID(uint iid)
     if (addr_arena == 0ul) return curr_id;
     ModelExpansionArenaData arena = ModelExpansionArenaRef(addr_arena).arena;
     if (arena.prev_l2w_base_row == 0ul || arena.l2w_row_capacity == 0u) return curr_id;
+    if ((pc_root.draw_pass_flags & DRAW_PASS_FLAG_LATE_STREAM) != 0u
+        && curr_id >= arena.late_l2w_base_row
+        && curr_id < arena.late_l2w_base_row + arena.l2w_row_capacity)
+    {
+        uint late_inst_row = curr_id - arena.late_l2w_base_row;
+        return uint(arena.prev_l2w_base_row) + late_inst_row;
+    }
     if (curr_id >= arena.l2w_base_row && curr_id < arena.l2w_base_row + arena.l2w_row_capacity)
     {
         uint inst_row = curr_id - arena.l2w_base_row;
