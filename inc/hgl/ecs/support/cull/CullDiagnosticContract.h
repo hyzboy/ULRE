@@ -137,14 +137,11 @@ namespace hgl::ecs
 
         bool IsValid() const
         {
-            return entity_generation != 0u
-                && geometry_id != 0u;
+            return geometry_id != 0u;
         }
 
         bool IsRejectionSelectorValid() const
         {
-            if (entity_generation == 0u)
-                return false;
             if (part_row == kCullDiagnosticInvalidRow)
                 return meshlet_row == kCullDiagnosticInvalidRow
                     && (template_id != 0u || geometry_id != 0u);

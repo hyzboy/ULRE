@@ -114,11 +114,28 @@ int main()
 
     CullDiagnosticIdentity invalid_rejection = rejected;
     invalid_rejection.entity_generation = 0u;
+    ValueArray<CullDiagnosticIdentity> zero_generation_baseline;
+    CullDiagnosticIdentity zero_visible = visible_a;
+    zero_visible.entity_generation = 0u;
+    zero_generation_baseline.Add(zero_visible);
     reject.Clear();
     reject.Add(invalid_rejection);
     misculled.Clear();
     if (CullDiagnosticComparator::CompareVisibleToRejected(
-            baseline, reject, misculled)
+            zero_generation_baseline, reject, misculled)
+        || misculled.GetCount() != 1)
+    {
+        GLogError(u8"Cull diagnostic zero-generation snapshot mismatch count=%d",
+                  misculled.GetCount());
+        return 4;
+    }
+
+    invalid_rejection.geometry_id = 0u;
+    reject.Clear();
+    reject.Add(invalid_rejection);
+    misculled.Clear();
+    if (CullDiagnosticComparator::CompareVisibleToRejected(
+            zero_generation_baseline, reject, misculled)
         || misculled.GetCount() != 0)
     {
         GLogError(u8"Cull diagnostic invalid rejection evidence was accepted");

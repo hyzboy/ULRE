@@ -87,10 +87,10 @@ int main()
 
     CullDiagnosticIdentity invalid_identity = valid_identity;
     invalid_identity.entity_generation = 0u;
-    if (invalid_identity.IsValid())
+    if (!invalid_identity.IsValid())
     {
         ++failed;
-        GLogError(u8"Cull diagnostic must reject an identity with zero generation");
+        GLogError(u8"Cull diagnostic must preserve a same-frame zero-generation identity");
     }
     invalid_identity = valid_identity;
     invalid_identity.geometry_id = 0u;
