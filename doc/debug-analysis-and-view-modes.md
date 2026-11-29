@@ -101,6 +101,13 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   无法线贴图时等于未扰动法线。它仅支持三角形。两者以 RGB 的 [0,1] 编码 [-1,1]，
   捕获清单 `normal.source` 分别为 `interpolated_vertex` 和 `standard_opaque_shading`。
   顶点色流仅支持已绑定的 `VF_V4F`；其他格式或缺失缓冲的声明会被拒绝。
+  `meshlet`（`DebugViewMode::MeshletID`）按网格阶段的 Meshlet descriptor row 对
+  256 色调色板取模着色；ID 是跨几何体的 descriptor row，而非模型局部编号。
+  此模式要求模型已由 `GLTFConvert --meshlet` 离线烘焙，不会在运行时生成 Meshlet。
+  GPU 模型模板的每个 Shading Group 复用其材质运行行和顶点格式参与调试绘制；
+  该视图仍是独立离屏目标，不替换主场景颜色。
+  `Alt+1` 请求关闭调试视图，`Alt+2` 请求 `meshlet`；两者均按组合键上升沿触发，
+  其他数字键暂未绑定。查看离屏结果仍需通过 DebugBridge 的抓帧接口。
   dither 不使用时间或随机帧种子，主帧和调试帧复用同一批次、相机及帧槽。
   Intel Arc 140T（驱动 101.9175）的同帧探针发现 519 个深度像素不同；
   2364 个双方共同覆盖像素的量化 alpha 全部相同，其中 261 个量化阈值不同。
