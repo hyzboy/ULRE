@@ -139,6 +139,22 @@ int main()
         input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
             return 22;
+
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::Num1,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::Num1,hgl::io::KeyboardEventID::Released);
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
+        input_world.Tick(0.0f);
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::Off)
+            return 24;
+
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::Num2,hgl::io::KeyboardEventID::Pressed);
+        send_key(hgl::io::KeyboardButton::Num2,hgl::io::KeyboardEventID::Released);
+        send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
+        input_world.Tick(0.0f);
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
+            return 25;
     }
 
     ECSContext world("DebugViewOwner");

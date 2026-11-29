@@ -34,12 +34,19 @@ namespace hgl::ecs
             || input_system->IsKeyDown(io::KeyboardButton::RightAlt)
             || input_system->WasKeyPressedThisFrame(io::KeyboardButton::LeftAlt)
             || input_system->WasKeyPressedThisFrame(io::KeyboardButton::RightAlt);
-        const bool alt1_chord = alt_down
-            && (input_system->IsKeyDown(io::KeyboardButton::_1)
-                || input_system->WasKeyPressedThisFrame(io::KeyboardButton::_1));
-        const bool alt2_chord = alt_down
-            && (input_system->IsKeyDown(io::KeyboardButton::_2)
-                || input_system->WasKeyPressedThisFrame(io::KeyboardButton::_2));
+        const bool key1_down =
+            input_system->IsKeyDown(io::KeyboardButton::_1)
+            || input_system->WasKeyPressedThisFrame(io::KeyboardButton::_1)
+            || input_system->IsKeyDown(io::KeyboardButton::Num1)
+            || input_system->WasKeyPressedThisFrame(io::KeyboardButton::Num1);
+        const bool key2_down =
+            input_system->IsKeyDown(io::KeyboardButton::_2)
+            || input_system->WasKeyPressedThisFrame(io::KeyboardButton::_2)
+            || input_system->IsKeyDown(io::KeyboardButton::Num2)
+            || input_system->WasKeyPressedThisFrame(io::KeyboardButton::Num2);
+
+        const bool alt1_chord = alt_down && key1_down;
+        const bool alt2_chord = alt_down && key2_down;
         const bool alt1_pressed = alt1_chord && !alt1_chord_prev;
         const bool alt2_pressed = alt2_chord && !alt2_chord_prev;
 
@@ -49,12 +56,24 @@ namespace hgl::ecs
         if (alt1_pressed)
         {
             if (!DebugViewController::RequestMode(graph::mtl::DebugViewMode::Off))
+            {
                 LogWarning(u8"Alt+1 ViewMode request was rejected");
+            }
+            else
+            {
+                LogInfo(u8"Alt+1 pressed: Switched ViewMode to Off (Default)");
+            }
         }
         else if (alt2_pressed)
         {
             if (!DebugViewController::RequestMode(graph::mtl::DebugViewMode::MeshletID))
+            {
                 LogWarning(u8"Alt+2 Meshlet ViewMode request was rejected");
+            }
+            else
+            {
+                LogInfo(u8"Alt+2 pressed: Switched ViewMode to MeshletID (Palette)");
+            }
         }
     }
 }
