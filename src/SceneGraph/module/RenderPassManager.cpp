@@ -3,6 +3,7 @@
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKRenderbufferInfo.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<cstdint>
 
@@ -316,5 +317,14 @@ RenderPass *RenderPassManager::AcquireRenderPass(const RenderbufferInfo *rbi,con
     }
 
     return rp;
+}
+
+RenderPass *RenderPassManager::AcquireDepthOnlyRenderPass(const VkFormat depth_format)
+{
+    RenderbufferInfo rbi;
+    if(!rbi.SetDepth(depth_format))
+        return nullptr;
+
+    return AcquireRenderPass(&rbi);
 }
 }//namespace hgl::graph

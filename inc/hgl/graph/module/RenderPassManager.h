@@ -2,7 +2,6 @@
 
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/type/UnorderedMap.h>
-#include<iostream>
 
 namespace hgl::graph{
 
@@ -31,6 +30,7 @@ private:
 public:
 
     RenderPass *    AcquireRenderPass(   const RenderbufferInfo *,const uint subpass_count=2);
+    RenderPass *    AcquireDepthOnlyRenderPass(VkFormat depth_format);
 
     void Release() override;
 };//class RenderPassManager

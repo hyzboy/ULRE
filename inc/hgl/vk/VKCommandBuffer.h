@@ -149,8 +149,12 @@ public:
 
 struct RenderPassOptions
 {
+    bool bind_color = true;
+    bool bind_depth = true;
     bool load_color = false;
     bool load_depth = false;
+    bool depth_read_only = false;
+    const char *pass_name = nullptr;
     VkImageLayout color_old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageLayout depth_old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     bool use_scissor = false;
@@ -176,6 +180,8 @@ private:
     VkPipelineLayout pipeline_layout;
 
     bool is_rendering_active_ = false;
+    uint32_t active_color_attachment_count_ = 0;
+    bool active_depth_read_only_ = false;
 
     bool CanRecordCompute(const char *operation) override;
 
@@ -261,6 +267,9 @@ public:
 
         vkCmdBeginRendering(cmd_buf,ri);
         is_rendering_active_ = true;
+        active_color_attachment_count_ = ri->colorAttachmentCount;
+        active_depth_read_only_ = ri->pDepthAttachment
+                               && ri->pDepthAttachment->imageLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     }
 
     using RenderPassOptions = hgl::graph::RenderPassOptions;
@@ -275,6 +284,8 @@ public:
         EndRegion();        // 关闭 BeginRendering 打开的 pass 作用域
         vkCmdEndRendering(cmd_buf);
         is_rendering_active_ = false;
+        active_color_attachment_count_ = 0;
+        active_depth_read_only_ = false;
 
         ProfilerPassEnd();  // GPU 查询 pass 结束（未配对 Begin 时安全空转）
     }

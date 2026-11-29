@@ -348,7 +348,9 @@ int main(int argc, char** argv)
     // ─────────────────────────────────────────────────────────────
     {
         RenderPassOptions opts;
-        if (opts.load_depth != false || opts.use_scissor != false || opts.clear_scissor_depth != false)
+        if (opts.bind_color != true || opts.bind_depth != true || opts.load_depth != false
+         || opts.depth_read_only != false || opts.pass_name != nullptr
+         || opts.use_scissor != false || opts.clear_scissor_depth != false)
         {
             GLogError(u8"Test 2 Failed: RenderPassOptions defaults incorrect");
             return 2;
@@ -362,7 +364,9 @@ int main(int argc, char** argv)
         opts.clear_depth_value = 0.0f; // Reversed-Z far plane
         opts.cull_mode = static_cast<int>(CullMode::Front);
 
-        if (!opts.load_depth || !opts.use_scissor || !opts.clear_scissor_depth || opts.clear_depth_value != 0.0f)
+        if (!opts.bind_color || !opts.bind_depth || !opts.load_depth || opts.depth_read_only
+         || opts.pass_name != nullptr || !opts.use_scissor || !opts.clear_scissor_depth
+         || opts.clear_depth_value != 0.0f)
         {
             GLogError(u8"Test 2 Failed: RenderPassOptions values not preserved");
             return 2;
@@ -370,6 +374,20 @@ int main(int argc, char** argv)
         if (opts.cull_mode != static_cast<int>(CullMode::Front))
         {
             GLogError(u8"Test 2 Failed: RenderPassOptions cull mode not preserved");
+            return 2;
+        }
+
+        const char *depth_pass_name = "EarlyDepth";
+        RenderPassOptions depth_only_opts;
+        depth_only_opts.bind_color = false;
+        depth_only_opts.load_depth = true;
+        depth_only_opts.depth_read_only = true;
+        depth_only_opts.pass_name = depth_pass_name;
+        if (depth_only_opts.bind_color || !depth_only_opts.bind_depth
+         || !depth_only_opts.load_depth || !depth_only_opts.depth_read_only
+         || depth_only_opts.pass_name != depth_pass_name)
+        {
+            GLogError(u8"Test 2 Failed: depth-only RenderPassOptions values not preserved");
             return 2;
         }
 

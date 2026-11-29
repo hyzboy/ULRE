@@ -46,22 +46,32 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
 {
     if(!rt)return(false);
 
-    const uint32_t color_count=rt->GetColorCount();
-    const uint32_t has_depth=rt->hasDepth()?1:0;
+    const uint32_t color_count=options && !options->bind_color ? 0 : rt->GetColorCount();
+    const uint32_t has_depth=options && !options->bind_depth ? 0 : (rt->hasDepth()?1:0);
 
     const VkExtent2D &ext=rt->GetExtent();
-    if(color_count+has_depth>8 || !ext.width || !ext.height)
+    if(color_count+has_depth==0 || color_count+has_depth>8 || !ext.width || !ext.height)
         return false;
+    if(options && options->depth_read_only
+        && (!has_depth || !options->load_depth || options->clear_scissor_depth))
+    {
+        LogError("[CMD] read-only depth rendering requires a loaded depth attachment without scissored clear");
+        return false;
+    }
     for(uint32_t i=0;i<color_count;++i)
         if(!rt->GetColorTexture(i) || !rt->GetColorAttachment(i).IsValid())
             return false;
     if(has_depth && (!rt->GetDepthTexture() || !rt->GetDepthAttachment().IsValid()))
         return false;
 
+    const char *pass_name = options && options->pass_name
+                          ? options->pass_name
+                          : (rt->IsSwapchain() ? "pass:swapchain" : "pass:offscreen");
+
     // pass 作用域：在 vkCmdBeginRendering 前打开，由 EndRendering() /
     // EndRenderingPresent() 关闭。抓帧工具里本 pass 的全部屏障、清屏、绘制
     // 都挂在这一层下面；下面两个短作用域是它的子区域。
-    BeginPassRegion(rt->IsSwapchain()?"pass:swapchain":"pass:offscreen",ext.width,ext.height);
+    BeginPassRegion(pass_name,ext.width,ext.height);
 
     // Dynamic Rendering：无 render pass 的自动布局转换——必须先手动把附件
     // 从 UNDEFINED 转换到 attachment 布局（VUID-vkCmdBeginRendering-pRenderingInfo-09592/09588）
@@ -116,18 +126,36 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
             {
                 old_layout = (options && options->depth_old_layout != VK_IMAGE_LAYOUT_UNDEFINED)
                              ? options->depth_old_layout
-                             : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                src_stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-                src_access = VK_ACCESS_2_SHADER_READ_BIT;
+                             : (options && options->depth_read_only
+                                ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                if(old_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                {
+                    src_stage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                              | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+                    src_access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                               | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                }
+                else
+                {
+                    src_stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                              | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+                    src_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                               | VK_ACCESS_2_SHADER_READ_BIT;
+                }
             }
 
             db.sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
             db.srcStageMask        =src_stage;
             db.srcAccessMask       =src_access;
             db.dstStageMask        =VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-            db.dstAccessMask       =VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            db.dstAccessMask       =options && options->depth_read_only
+                                   ?VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                   :VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
             db.oldLayout           =old_layout;
-            db.newLayout           =VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            db.newLayout           =options && options->depth_read_only
+                                   ?VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                   :VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             db.srcQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
             db.dstQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
             db.image               =depth_tex->GetImage();
@@ -139,7 +167,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
                                          :static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_DEPTH_BIT),
                                     0,1,0,1};
 
-            depth_tex->SetImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);   // 布局跟踪同步
+            depth_tex->SetImageLayout(db.newLayout);   // 布局跟踪同步
         }
     }
 
@@ -182,7 +210,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
     // 因此深度附件必须清 **0.0f**（远平面）。清 1.0f 会让 GREATER_OR_EQUAL 拒绝
     // 所有片元——整个场景只剩清屏色，表现为「示例什么都看不到」。
     // 也与 SetClearDepthStencil() 的既有默认值一致。
-    if(has_depth)
+    if(has_depth && !(options && options->depth_read_only))
         SetClearDepthStencil(color_count,options?options->clear_depth_value:0.0f,0.0f);
 
     VkRenderingAttachmentInfo color_atts[8]{};
@@ -204,18 +232,23 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
 
     VkRenderingAttachmentInfo depth_att{};
 
-    if(rt->hasDepth())
+    if(has_depth)
     {
         const RenderingAttachment att=rt->GetDepthAttachment();
 
         if(att.IsValid())
         {
             const bool load_depth = options && options->load_depth;
+            const bool depth_read_only = options && options->depth_read_only;
 
             depth_att.sType         =VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             depth_att.imageView     =att.image_view;
-            depth_att.imageLayout   =VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-            depth_att.loadOp        =load_depth ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+            depth_att.imageLayout   =depth_read_only
+                                     ?VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                     :VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            depth_att.loadOp        =load_depth || depth_read_only
+                                     ?VK_ATTACHMENT_LOAD_OP_LOAD
+                                     :VK_ATTACHMENT_LOAD_OP_CLEAR;
             depth_att.storeOp       =VK_ATTACHMENT_STORE_OP_STORE;
             depth_att.clearValue    =(color_count<cv_count)?clear_values[color_count]:VkClearValue{};
         }
@@ -226,15 +259,17 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
     ri.renderArea           =render_area;
     ri.layerCount           =1;
     ri.colorAttachmentCount =color_count;
-    ri.pColorAttachments    =color_atts;
+    ri.pColorAttachments    =color_count ? color_atts : nullptr;
     ri.pDepthAttachment     =depth_att.imageView?&depth_att:nullptr;
 
     // GPU 查询：pass 边界采样（统计查询的 begin/end 必须在 renderpass 实例之外）
     if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
-        gp->PassBegin(cmd_buf,rt->IsSwapchain()?"pass:swapchain":"pass:offscreen",ext.width,ext.height);
+        gp->PassBegin(cmd_buf,pass_name,ext.width,ext.height);
 
     vkCmdBeginRendering(cmd_buf,&ri);
     is_rendering_active_ = true;
+    active_color_attachment_count_ = color_count;
+    active_depth_read_only_ = options && options->depth_read_only;
     if(has_depth && rt->IsSwapchain())
     {
         auto *swapchain=dynamic_cast<SwapchainRenderTarget *>(rt);
@@ -254,7 +289,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
         vkCmdSetScissor(cmd_buf,0,1,&render_area);
     }
 
-    if (options && options->clear_scissor_depth && rt->hasDepth())
+    if (options && options->clear_scissor_depth && has_depth)
     {
         BeginRegion("depth clear",Color4f(0.90f,0.35f,0.35f,1.0f));
 
@@ -299,6 +334,8 @@ void RenderCmdBuffer::EndRenderingPresent(IRenderTarget *rt)
     EndRegion();                    // 关闭 BeginRendering 打开的 pass 作用域
     vkCmdEndRendering(cmd_buf);
     is_rendering_active_ = false;
+    active_color_attachment_count_ = 0;
+    active_depth_read_only_ = false;
 
     ProfilerPassEnd();
 
@@ -450,7 +487,7 @@ void RenderCmdBuffer::ApplyPipelineState(const mtl::MaterialPipelineConfig &conf
     if(dev_attr->cmd_set_depth_test_enable)
         dev_attr->cmd_set_depth_test_enable(cmd_buf, config.depth_test ? VK_TRUE : VK_FALSE);
     if(dev_attr->cmd_set_depth_write_enable)
-        dev_attr->cmd_set_depth_write_enable(cmd_buf, config.depth_write ? VK_TRUE : VK_FALSE);
+        dev_attr->cmd_set_depth_write_enable(cmd_buf, config.depth_write && !active_depth_read_only_ ? VK_TRUE : VK_FALSE);
     if(dev_attr->cmd_set_depth_compare_op)
         dev_attr->cmd_set_depth_compare_op(cmd_buf, config.depth_compare_op);
 
@@ -458,10 +495,10 @@ void RenderCmdBuffer::ApplyPipelineState(const mtl::MaterialPipelineConfig &conf
     // 与旧 pipeline 烘焙路径的 SetAlphaBlend 一致）
     const VkBool32 blend_enable = config.alpha_blend ? VK_TRUE : VK_FALSE;
 
-    if(dev_attr->cmd_set_color_blend_enable)
+    if(active_color_attachment_count_ > 0 && dev_attr->cmd_set_color_blend_enable)
         dev_attr->cmd_set_color_blend_enable(cmd_buf, 0u, 1u, &blend_enable);
 
-    if(dev_attr->cmd_set_color_blend_equation)
+    if(active_color_attachment_count_ > 0 && dev_attr->cmd_set_color_blend_equation)
     {
         VkColorBlendEquationEXT blend_equation{};
         blend_equation.srcColorBlendFactor = config.blend_src;
@@ -473,7 +510,7 @@ void RenderCmdBuffer::ApplyPipelineState(const mtl::MaterialPipelineConfig &conf
         dev_attr->cmd_set_color_blend_equation(cmd_buf, 0u, 1u, &blend_equation);
     }
 
-    if(dev_attr->cmd_set_color_write_mask)
+    if(active_color_attachment_count_ > 0 && dev_attr->cmd_set_color_write_mask)
     {
         const VkColorComponentFlags write_mask =
             VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
