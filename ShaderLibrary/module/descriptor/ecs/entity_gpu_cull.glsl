@@ -772,10 +772,15 @@ void expand_template_entity(const uint blk,
                     world_addresses.hzb_mip_count,
                     camera.vp,
                     part_center,
-                    part.aabb_center_radius.w * part_scale,
+                    ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_SHRINK_BOUNDS) != 0u)
+                        ? part.aabb_center_radius.w * part_scale * 0.5
+                        : part.aabb_center_radius.w * part_scale,
                     vec2(world_addresses.hzb_width,
                          world_addresses.hzb_height),
                     camera.use_reversed_z != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_Z_COMPARISON) != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_HZB_MISS) != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_MIP0) != 0u,
                     hzb_test_details);
                 hzb_diagnostic_data = CullDiagnosticHZBData(
                     hzb_test_details.mip,

@@ -117,6 +117,8 @@ void main()
                 + dot(transform_matrix[2].xyz, transform_matrix[2].xyz));
             hzb_world_radius = local_radius * matrix_norm;
         }
+        if ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_SHRINK_BOUNDS) != 0u)
+            hzb_world_radius *= 0.5;
 
         const uint frustum_stage = CULL_DIAGNOSTIC_STAGE_S6_MESHLET_FRUSTUM;
         if (!cull_bypass &&
@@ -188,7 +190,11 @@ void main()
                 cone_axis =
                     normalize(mat3(transform_matrix) * cone_axis);
                 const vec3 view = normalize(apex - camera.camera_world_pos);
-                if (dot(view, cone_axis) >= cone_cutoff)
+                const bool cone_visible =
+                    ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_REVERSE_CONE) != 0u)
+                        ? dot(view, cone_axis) < cone_cutoff
+                        : dot(view, cone_axis) >= cone_cutoff;
+                if (cone_visible)
                 {
                     visible = false;
                     rejected_stage_mask |= 1u << cone_stage;
@@ -215,6 +221,9 @@ void main()
                     vec2(world_addresses.hzb_width,
                          world_addresses.hzb_height),
                     camera.use_reversed_z != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_Z_COMPARISON) != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_HZB_MISS) != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_MIP0) != 0u,
                     hzb_details))
             {
                 visible = false;

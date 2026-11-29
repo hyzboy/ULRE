@@ -40,6 +40,9 @@ bool HZBTestSphereDetailed(uint64_t hzb_addr,
                            float world_radius,
                            vec2 viewport_size,
                            bool reversed_z,
+                           bool wrong_z_comparison,
+                           bool force_hzb_miss,
+                           bool force_mip0,
                            out HZBSphereTestDetails details)
 {
     const float conservative_depth = reversed_z ? 0.0 : 1.0;
@@ -92,11 +95,14 @@ bool HZBTestSphereDetailed(uint64_t hzb_addr,
     vec2 screen_extent = max(pixel_max - pixel_min, vec2(1.0));
 
     uint mip = 0u;
-    float span = max(screen_extent.x, screen_extent.y);
-    while (span > 2.0 && mip + 1u < hzb_mip_count)
+    if (!force_mip0)
     {
-        span *= 0.5;
-        ++mip;
+        float span = max(screen_extent.x, screen_extent.y);
+        while (span > 2.0 && mip + 1u < hzb_mip_count)
+        {
+            span *= 0.5;
+            ++mip;
+        }
     }
 
     uint mip_width = hzb_width;
@@ -136,6 +142,10 @@ bool HZBTestSphereDetailed(uint64_t hzb_addr,
         }
         details.extreme_depth = hzb_min_depth;
         details.sampled = 1u;
+        if (force_hzb_miss)
+            return false;
+        if (wrong_z_comparison)
+            return near_depth < hzb_min_depth - 1e-5;
         return near_depth >= hzb_min_depth - 1e-5;
     }
     else
@@ -149,6 +159,10 @@ bool HZBTestSphereDetailed(uint64_t hzb_addr,
         }
         details.extreme_depth = hzb_max_depth;
         details.sampled = 1u;
+        if (force_hzb_miss)
+            return false;
+        if (wrong_z_comparison)
+            return near_depth >= hzb_max_depth + 1e-5;
         return near_depth <= hzb_max_depth + 1e-5;
     }
 }
@@ -167,6 +181,7 @@ bool HZBTestSphere(uint64_t hzb_addr,
     return HZBTestSphereDetailed(hzb_addr, hzb_width, hzb_height,
                                  hzb_mip_count, view_projection, world_center,
                                  world_radius, viewport_size, reversed_z,
+                                 false, false, false,
                                  details);
 }
 
