@@ -18,6 +18,7 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable
 
 #include "contract/interstage_locations.glsl"
+#include "contract/engine_constants.glsl"
 #include "module/descriptor/ssbo/world_addresses.glsl"
 #include "module/descriptor/ssbo/model_expansion_arena.glsl"
 #include "module/descriptor/ssbo/instance_custom_data.glsl"
@@ -35,7 +36,7 @@ layout(push_constant) uniform RootAddresses
     uint64_t addr_text_char_style;
     uint64_t addr_text_char_instance;
     uint camera_row;
-    uint _pad_camera;
+    uint draw_pass_flags;
 } pc_root;
 
 #define gl_InstanceIndex (draw_params.first_instance + gl_WorkGroupID.y)

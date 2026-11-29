@@ -139,7 +139,7 @@ namespace
             || offsetof(ssbo::MeshletWorkItem, meshlet_count) != 16
             || offsetof(ssbo::MeshletWorkItem, material_variant) != 20
             || offsetof(ssbo::MeshletWorkItem, meshlet_flags) != 24
-            || offsetof(ssbo::MeshletWorkItem, reserved) != 28
+            || offsetof(ssbo::MeshletWorkItem, entity_index) != 28
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity
                 != hgl::ecs::GPUCullSystem::kArenaRows
@@ -280,8 +280,8 @@ namespace
         ok = ok && (part.shading_group == 0u);
         ok = ok && (part.meshlet_offset == 0u && part.meshlet_count == 0u);
 
-        // 展开竞技场：48 B 头 + 64 B 对齐段首（矩阵段/桶基址段按 16B 引用对齐）。
-        ok = ok && (sizeof(ModelExpansionArena) == 48);
+        // 展开竞技场：96 B 头部已满足 16B 对齐，后续表体从该偏移开始。
+        ok = ok && (sizeof(ModelExpansionArena) == 96);
         ok = ok && (alignof(ModelExpansionArena) == 16);
         ok = ok && (kModelExpansionHeaderBytes >= sizeof(ModelExpansionArena));
         ok = ok && ((kModelExpansionHeaderBytes % 16u) == 0u);
@@ -293,6 +293,12 @@ namespace
         ok = ok && (offsetof(ModelExpansionArena, prev_l2w_base_row) == 24);
         ok = ok && (offsetof(ModelExpansionArena, custom_data_addr) == 32);
         ok = ok && (offsetof(ModelExpansionArena, group_bucket_base_addr) == 40);
+        ok = ok && (offsetof(ModelExpansionArena, part_history_read_addr) == 48);
+        ok = ok && (offsetof(ModelExpansionArena, part_history_write_addr) == 56);
+        ok = ok && (offsetof(ModelExpansionArena, late_meshlet_work_items_addr) == 64);
+        ok = ok && (offsetof(ModelExpansionArena, late_meshlet_work_item_count_addr) == 72);
+        ok = ok && (offsetof(ModelExpansionArena, late_l2w_base_row) == 80);
+        ok = ok && (offsetof(ModelExpansionArena, history_flags) == 84);
 
         // 二级组基址表容量（阶段 1：每 pass 固定 4096 槽；总槽数 = pass 数 × 单 pass）。
         ok = ok && (kModelExpansionGroupBucketSlotsPerPass == 4096u);
@@ -675,25 +681,26 @@ namespace
             const AnsiString *src;
             const char       *struct_name;
             uint32_t          expect_bytes;
+            uint32_t          struct_align;
             uint32_t          expect_fields;
             const char       *why;
         } kCases[] =
         {
-            { &tpl_src,   "ModelTemplateRowData",    uint32_t(sizeof(ssbo::ModelTemplateRow)), 11u,
+            { &tpl_src,   "ModelTemplateRowData",    uint32_t(sizeof(ssbo::ModelTemplateRow)), 16u, 11u,
               "ModelTemplateRowData 镜像字段总宽必须 == 128B 且字段数不变" },
-            { &part_src,  "ModelPartRowData",        uint32_t(sizeof(ssbo::ModelPartRow)),     11u,
+            { &part_src,  "ModelPartRowData",        uint32_t(sizeof(ssbo::ModelPartRow)),    16u, 11u,
               "ModelPartRowData 镜像字段总宽必须 == 128B 且 meshlet_offset/count 取代尾部填充" },
-            { &arena_src, "ModelExpansionArenaData", uint32_t(sizeof(ModelExpansionArena)),    8u,
-              "ModelExpansionArenaData 镜像字段总宽必须 == 48B 且字段数不变" },
-            { &meshlet_desc_src, "MeshletDescriptorData", uint32_t(sizeof(ssbo::MeshletDescriptorRow)), 4u,
+            { &arena_src, "ModelExpansionArenaData", uint32_t(sizeof(ModelExpansionArena)),   16u, 14u,
+              "ModelExpansionArenaData 镜像字段总宽必须 == 96B 且字段数不变" },
+            { &meshlet_desc_src, "MeshletDescriptorData", uint32_t(sizeof(ssbo::MeshletDescriptorRow)), 16u, 4u,
               "MeshletDescriptorData 镜像必须与 16B C++ 行匹配" },
-            { &meshlet_bounds_src, "MeshletBoundsData", uint32_t(sizeof(ssbo::MeshletBoundsRow)), 3u,
+            { &meshlet_bounds_src, "MeshletBoundsData", uint32_t(sizeof(ssbo::MeshletBoundsRow)), 16u, 3u,
               "MeshletBoundsData 镜像必须与 32B C++ 行匹配" },
-            { &meshlet_vertex_src, "MeshletVertexData", uint32_t(sizeof(ssbo::MeshletVertexRow)), 1u,
+            { &meshlet_vertex_src, "MeshletVertexData", uint32_t(sizeof(ssbo::MeshletVertexRow)), 4u, 1u,
               "MeshletVertexData 镜像必须与 4B C++ 行匹配" },
-            { &meshlet_triangle_src, "MeshletTriangleData", uint32_t(sizeof(ssbo::MeshletTriangleRow)), 1u,
+            { &meshlet_triangle_src, "MeshletTriangleData", uint32_t(sizeof(ssbo::MeshletTriangleRow)), 4u, 1u,
               "MeshletTriangleData 镜像必须与 4B C++ 行匹配" },
-            { &meshlet_work_item_src, "MeshletWorkItemData", uint32_t(sizeof(ssbo::MeshletWorkItem)), 8u,
+            { &meshlet_work_item_src, "MeshletWorkItemData", uint32_t(sizeof(ssbo::MeshletWorkItem)), 16u, 8u,
               "MeshletWorkItemData 镜像必须与 32B C++ 行匹配" },
         };
 
@@ -710,11 +717,13 @@ namespace
                 continue;
             }
 
-            if (bytes != c.expect_bytes || fields != c.expect_fields)
+            const uint32_t stride_bytes =
+                ((bytes + c.struct_align - 1u) / c.struct_align) * c.struct_align;
+            if (stride_bytes != c.expect_bytes || fields != c.expect_fields)
             {
                 ok = false;
                 GLogError(u8"TestGPUModelTemplate 失败: %s（镜像 %uB/%u 字段，期望 %uB/%u 字段）",
-                          c.why, bytes, fields, c.expect_bytes, c.expect_fields);
+                          c.why, stride_bytes, fields, c.expect_bytes, c.expect_fields);
             }
         }
 

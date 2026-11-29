@@ -107,6 +107,56 @@ value_suffix = "u"
 section = ["── GPU 剔除竞技场：按 pass 分扇区 ──", "扇区 0 = 主帧 pass；扇区 1 = 阴影 pass。"]
 
 [[file.enum]]
+cpp = "hgl::shader::contract::CullOutputStream"
+name_style = "upper_snake"
+prefix = "CULL_OUTPUT_STREAM_"
+value_suffix = "u"
+section = ["── GPU 剔除物理输出流（与 RenderPassSlot 正交） ──"]
+
+[[file.enum.item]]
+cpp_name = "MainEarly"
+
+[[file.enum.item]]
+cpp_name = "Shadow"
+
+[[file.enum.item]]
+cpp_name = "MainLate"
+
+[[file.enum.item]]
+cpp_name = "Count"
+
+[[file.enum]]
+cpp = "hgl::shader::contract::CullPhaseMode"
+name_style = "upper_snake"
+prefix = "CULL_PHASE_"
+value_suffix = "u"
+section = ["── GPU 剔除派发阶段 ──"]
+
+[[file.enum.item]]
+cpp_name = "SinglePhase"
+
+[[file.enum.item]]
+cpp_name = "TwoPhaseEarly"
+
+[[file.enum.item]]
+cpp_name = "TwoPhaseLate"
+
+[[file.enum]]
+cpp = "hgl::shader::contract::DrawPassFlag"
+name_style = "upper_snake"
+prefix = "DRAW_PASS_FLAG_"
+value_suffix = "u"
+section = ["── Mesh/Task 绘制阶段标志 ──"]
+
+[[file.enum.item]]
+cpp_name = "EnableMeshletHiz"
+comment = "在当前绘制阶段启用 Meshlet S8 Hi-Z 测试"
+
+[[file.enum.item]]
+cpp_name = "LateStream"
+comment = "从 MainLate 工作项流读取 MeshletWorkItem 与变换行"
+
+[[file.enum]]
 cpp = "hgl::shader::contract::ModelExpansionFlag"
 name_style = "upper_snake"
 prefix = "MODEL_EXPANSION_FLAG_"

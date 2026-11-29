@@ -34,6 +34,30 @@ namespace hgl::shader::contract
         Passes = 2,
     };
 
+    /// Physical output streams are independent from the material/view pass slots.
+    enum class HGL_SHADER_ENUM CullOutputStream : uint32_t
+    {
+        MainEarly = 0,
+        Shadow = 1,
+        MainLate = 2,
+        Count = 3,
+    };
+
+    /// Cull phase selected for a single GPU dispatch.
+    enum class HGL_SHADER_ENUM CullPhaseMode : uint32_t
+    {
+        SinglePhase = 0,
+        TwoPhaseEarly = 1,
+        TwoPhaseLate = 2,
+    };
+
+    /// Per-draw switches consumed by mesh/task shaders.
+    enum class HGL_SHADER_ENUM DrawPassFlag : uint32_t
+    {
+        EnableMeshletHiz = 1u,
+        LateStream = 2u,
+    };
+
     /// ModelExpansionArena::flags bits shared by ECS culling and mesh/task shaders.
     enum class HGL_SHADER_ENUM ModelExpansionFlag : uint32_t
     {

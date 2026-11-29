@@ -395,10 +395,10 @@ namespace hgl::ecs
         /// 只写本帧槽那一份；调用点在 Update 的 `WaitForCullSlot` 之后（此时该槽不在飞）。
         void WriteModelExpansionArena(uint32_t slot);
 
-        /// T3.1：展开竞技场每帧槽字节数 = 64 B 头部（`ModelExpansionArena` 48 B + 对齐余量）
+        /// T3.1：展开竞技场每帧槽字节数 = 16B 对齐头部（含模型展开与 Early/Late 地址契约）
         /// + 实体桶组基址表（`u32 × kModelExpansionMaxBucketBaseRows`）
         /// + 二级组路由表（uvec4: 桶基址、有效材质、有效纹理、覆盖有效位）。
-        /// 两张表都紧跟头部 ⇒ `bucket_base_addr = 槽基址 + 64`，
+        /// 两张表都紧跟头部 ⇒ `bucket_base_addr = 槽基址 + kExpansionHeaderBytes`，
         /// `group_bucket_base_addr = 槽基址 + kExpansionGroupBucketOffset`（16 B 对齐）。
         static constexpr VkDeviceSize kExpansionHeaderBytes = graph::kModelExpansionHeaderBytes;
         static constexpr VkDeviceSize kExpansionGroupBucketOffset =

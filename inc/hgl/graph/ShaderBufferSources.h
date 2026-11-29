@@ -268,7 +268,7 @@ namespace hgl::graph::mtl
     //     长期有效的表与池地址都从那张表里取，表内寻址，不再逐个 push；
     //   · 其余 8 个 = **本批 / 本材质 / 本字体**的表地址（同帧内逐批不同，故无法集中于
     //     一张表；它们本来就是每批重推的「本批 buffer 指针」）。
-    // 渲染路径每 MaterialBatch 渲染前一次 PushConstants 下发（80B）。
+    // 渲染路径每 MaterialBatch 渲染前一次 PushConstants 下发（88B）。
     // 单一真源（X 列表）：CPU struct / GLSL 字段名 / GLSL 字段类型从这一份生成，
     // A3 发射 push_constant block 时遍历名字+类型表——改字段只改这里。
     #define HGL_ROOT_ADDRESSES_FIELD_LIST(M)  \
@@ -283,7 +283,7 @@ namespace hgl::graph::mtl
         M(addr_text_char_style,    "uint64_t", uint64_t)  \
         M(addr_text_char_instance, "uint64_t", uint64_t)  \
         M(camera_row,              "uint",     uint32_t)  \
-        M(_pad_camera,             "uint",     uint32_t)
+        M(draw_pass_flags,          "uint",     uint32_t)
 
     struct RootAddresses
     {

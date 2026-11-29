@@ -4,6 +4,7 @@
 #include <hgl/graph/BufferAnnotation.h>        // HGL_SSBO_ROW（BufferGen 整结构注解）
 #include <hgl/common/RenderOptions.h>          // §1b ULRE_MAX_VISIBLE_ENTITIES（容量单源）
 #include <hgl/shader/contract/GpuCullContract.h> // ArenaPassCount（pass 数单源）
+#include <cstddef>
 #include <cstdint>
 
 namespace hgl::graph
@@ -12,9 +13,9 @@ namespace hgl::graph
      * GPU 模型展开竞技场（**世界私有**，地址经 WorldAddresses.addr_model_expansion 下发；
      * GLSL：#define model_expansion_arena ModelExpansionArenaRef(world_addresses.addr_model_expansion).arena）。
      *
-     * 为什么独立成表而不是塞进 push constants：剔除的 push constant 已用到 112 B（设备保证
-     * 下界 128 B），再塞就贴着上限走；而本表**按帧槽切份**，天然随帧滚动（展开矩阵段就是
-     * 逐帧重写的），并且后续 LOD / 实例自定义数据只需追加列，无需再动管线布局。
+     * 为什么扩展地址放在此表而不是 push constants：剔除 push block 必须守住 Vulkan
+     * 128 B 最小保证；相位/输出流字段加入后当前为 120 B。该表**按帧槽切份**，天然随帧滚动，
+     * 并且后续历史/LOD/实例数据只需追加列，无需再扩大管线布局。
      *
      * ## 部件 → 素材桶：为什么是 per-实体表而不是 per-部件表
      *
@@ -60,9 +61,21 @@ namespace hgl::graph
                                                 ///<   `pass * kModelExpansionGroupBucketSlotsPerPass + 组表偏移`，
                                                 ///<   值 = (桶基址, 有效材质ID, 有效纹理ID, 材质有效位)；
                                                 ///<   0 = 未启用 ⇒ 展开侧退回一级表 `bucket_base_addr`（单组兼容）
+        uint64_t part_history_read_addr = 0;    ///< 部件历史可见性读表（GPU 常驻双缓冲）。
+        uint64_t part_history_write_addr = 0;   ///< 部件历史可见性写表（当前帧）。
+        uint64_t late_meshlet_work_items_addr = 0; ///< MainLate 独立 MeshletWorkItem 流。
+        uint64_t late_meshlet_work_item_count_addr = 0; ///< MainLate 工作项计数槽。
+        uint32_t late_l2w_base_row = 0;         ///< MainLate 实例行对应的 L2W 展开段起点。
+        uint32_t history_flags = 0;             ///< 历史表有效性与布局标志。
     };
 
-    static_assert(sizeof(ModelExpansionArena) == 48, "ModelExpansionArena 必须恰为 48 字节");
+    static_assert(sizeof(ModelExpansionArena) == 96, "ModelExpansionArena 必须恰为 96 字节");
+    static_assert(offsetof(ModelExpansionArena, part_history_read_addr) == 48);
+    static_assert(offsetof(ModelExpansionArena, part_history_write_addr) == 56);
+    static_assert(offsetof(ModelExpansionArena, late_meshlet_work_items_addr) == 64);
+    static_assert(offsetof(ModelExpansionArena, late_meshlet_work_item_count_addr) == 72);
+    static_assert(offsetof(ModelExpansionArena, late_l2w_base_row) == 80);
+    static_assert(offsetof(ModelExpansionArena, history_flags) == 84);
 
     /// 展开启用位（`flags`）
     inline constexpr uint32_t kModelExpansionFlagEnabled =
@@ -95,7 +108,8 @@ namespace hgl::graph
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticStageMask);
 
     /// 槽头字节数（表体从「槽基址 + 本值」开始；与 GPUCullSystem::kExpansionHeaderBytes 同值）
-    inline constexpr uint32_t kModelExpansionHeaderBytes = 64;
+    inline constexpr uint32_t kModelExpansionHeaderBytes =
+        static_cast<uint32_t>((sizeof(ModelExpansionArena) + 15u) / 16u * 16u);
 
     /// 单个 pass 的桶组基址表容量（**单源**：`RenderOptions.h` §1b
     /// `ULRE_MAX_VISIBLE_ENTITIES`；与 GPUCullSystem::kArenaRowsPerPass 同值，

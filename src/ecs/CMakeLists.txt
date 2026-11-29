@@ -570,6 +570,7 @@ add_ecs_test(TestDebugViewLifecycle tests/TestDebugViewLifecycle.cpp)
 
 add_ecs_test(TestCSMIncrementalPass tests/TestCSMIncrementalPass.cpp)
 add_ecs_test(TestFramePassScheduler tests/TestFramePassScheduler.cpp)
+add_ecs_test(TestCullOutputStreamContract tests/TestCullOutputStreamContract.cpp)
 add_ecs_test(TestGraphicsContextShutdownCallbacks tests/TestGraphicsContextShutdownCallbacks.cpp)
 
 # 包围盒 SoA 存储 + 值类型句柄（组件 → BoundingBoxDataStorage/BoundingBoxAccessor 改造）
@@ -906,6 +907,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestFramePassScheduler
         PROPERTIES LABELS "ecs;render;synchronization" TIMEOUT 30)
+
+    add_test(
+        NAME TestCullOutputStreamContract
+        COMMAND TestCullOutputStreamContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCullOutputStreamContract
+        PROPERTIES LABELS "ecs;cull;contract" TIMEOUT 30)
 
     add_test(
         NAME TestGraphicsContextShutdownCallbacks

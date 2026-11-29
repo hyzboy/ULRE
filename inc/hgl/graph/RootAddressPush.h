@@ -6,7 +6,7 @@
 //   · **全局 / 长期有效**：全部收在全局地址表（GlobalAddresses SSBO）里，push 只带该表
 //     的基址（addr_global_addresses，表内寻址）；
 //   · **每批 / 每材质 / 本字体**：同帧内逐批不同，只能随 push 走（本批的 8 个表地址）。
-// 二者合成一个 80B push constant block（RootAddresses，ShaderBufferSources.h X 列表），渲染路径
+// 二者合成一个 88B push constant block（RootAddresses，ShaderBufferSources.h X 列表），渲染路径
 // 每 MaterialBatch/每绘制路径渲染前 PushConstants 一次（每材质一次的开销可忽略——
 // push 的是当批表地址，不是 per-draw 数据；一次 vkCmdDrawMeshTasksIndirectEXT 内
 // N 命令共享同一份，gl_DrawID 仍查行表，不违反间接合批）。
@@ -25,6 +25,7 @@
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/shader/contract/GpuCullContract.h>
 
 namespace hgl::graph
 {
@@ -47,7 +48,9 @@ namespace hgl::graph
                                   // 地址仍满足各引用声明的对齐（row_base % 4 == 0）。
                                   VkDeviceSize mesh_draw_params_offset = 0,
                                   VkDeviceSize l2w_index_offset        = 0,
-                                  VkDeviceSize mtl_data_addrs_offset   = 0)
+                                  VkDeviceSize mtl_data_addrs_offset   = 0,
+                                  uint32_t draw_pass_flags = static_cast<uint32_t>(
+                                      hgl::shader::contract::DrawPassFlag::EnableMeshletHiz))
     {
         if (!cmd || !dev || !layout)
             return;
@@ -84,7 +87,7 @@ namespace hgl::graph
         fill(ra.addr_text_char_style,     text_char_style);
         fill(ra.addr_text_char_instance,  text_char_inst);
         ra.camera_row   = camera_row;
-        ra._pad_camera  = 0;
+        ra.draw_pass_flags = draw_pass_flags;
 
         cmd->PushConstants(layout, &ra, sizeof(ra));
     }

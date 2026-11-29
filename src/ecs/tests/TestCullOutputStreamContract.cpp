@@ -1,0 +1,58 @@
+#include<hgl/ecs/support/pipeline/RenderPassSlot.h>
+#include<hgl/graph/ShaderBufferSources.h>
+#include<hgl/graph/ubo/ModelExpansionArena.h>
+#include<hgl/shader/contract/GpuCullContract.h>
+#include<hgl/log/Log.h>
+
+namespace
+{
+    bool Check(const bool condition,const char *message)
+    {
+        if(condition)
+            return true;
+
+        GLogError("[TestCullOutputStreamContract] %s",message);
+        return false;
+    }
+}
+
+int main()
+{
+    using hgl::ecs::RenderPassSlot;
+    using hgl::graph::kModelExpansionHeaderBytes;
+    using hgl::graph::ModelExpansionArena;
+    using hgl::graph::mtl::RootAddresses;
+    using hgl::shader::contract::CullOutputStream;
+    using hgl::shader::contract::CullPhaseMode;
+    using hgl::shader::contract::DrawPassFlag;
+
+    if(!Check(RenderPassSlot::Main==0u && RenderPassSlot::Shadow==1u
+           && RenderPassSlot::Count==2u,
+              "view/material pass slots must remain Main=0, Shadow=1")
+     || !Check(static_cast<uint32_t>(CullOutputStream::MainEarly)==0u
+            && static_cast<uint32_t>(CullOutputStream::Shadow)==1u
+            && static_cast<uint32_t>(CullOutputStream::MainLate)==2u
+            && static_cast<uint32_t>(CullOutputStream::Count)==3u,
+               "physical cull output streams must be three independent values")
+     || !Check(static_cast<uint32_t>(CullPhaseMode::SinglePhase)==0u
+            && static_cast<uint32_t>(CullPhaseMode::TwoPhaseEarly)==1u
+            && static_cast<uint32_t>(CullPhaseMode::TwoPhaseLate)==2u,
+               "cull phase modes must have stable shader contract values")
+     || !Check(static_cast<uint32_t>(DrawPassFlag::EnableMeshletHiz)==1u
+            && static_cast<uint32_t>(DrawPassFlag::LateStream)==2u,
+               "draw pass flags must remain independent bit values")
+     || !Check(sizeof(RootAddresses)==88u
+            && offsetof(RootAddresses,camera_row)==80u
+            && offsetof(RootAddresses,draw_pass_flags)==84u,
+               "RootAddresses must preserve its 88-byte push-constant layout")
+     || !Check(sizeof(ModelExpansionArena)==96u
+            && alignof(ModelExpansionArena)==16u
+            && kModelExpansionHeaderBytes==96u
+            && offsetof(ModelExpansionArena,part_history_read_addr)==48u
+            && offsetof(ModelExpansionArena,late_l2w_base_row)==80u,
+               "ModelExpansionArena extended fields must fit the aligned frame-slot header"))
+        return 1;
+
+    GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");
+    return 0;
+}

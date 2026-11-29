@@ -769,6 +769,30 @@ namespace hgl::graph::generated
         {
             if (!detail::AsUnsigned(*v, out.group_bucket_base_addr)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "part_history_read_addr"))
+        {
+            if (!detail::AsUnsigned(*v, out.part_history_read_addr)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "part_history_write_addr"))
+        {
+            if (!detail::AsUnsigned(*v, out.part_history_write_addr)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "late_meshlet_work_items_addr"))
+        {
+            if (!detail::AsUnsigned(*v, out.late_meshlet_work_items_addr)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "late_meshlet_work_item_count_addr"))
+        {
+            if (!detail::AsUnsigned(*v, out.late_meshlet_work_item_count_addr)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "late_l2w_base_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.late_l2w_base_row)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "history_flags"))
+        {
+            if (!detail::AsUnsigned(*v, out.history_flags)) return false;
+        }
         return true;
     }
 
@@ -1090,6 +1114,12 @@ namespace hgl::graph::generated
         t["prev_l2w_base_row"] = detail::FromInteger(in.prev_l2w_base_row);
         t["custom_data_addr"] = detail::FromInteger(in.custom_data_addr);
         t["group_bucket_base_addr"] = detail::FromInteger(in.group_bucket_base_addr);
+        t["part_history_read_addr"] = detail::FromInteger(in.part_history_read_addr);
+        t["part_history_write_addr"] = detail::FromInteger(in.part_history_write_addr);
+        t["late_meshlet_work_items_addr"] = detail::FromInteger(in.late_meshlet_work_items_addr);
+        t["late_meshlet_work_item_count_addr"] = detail::FromInteger(in.late_meshlet_work_item_count_addr);
+        t["late_l2w_base_row"] = detail::FromInteger(in.late_l2w_base_row);
+        t["history_flags"] = detail::FromInteger(in.history_flags);
         return toml::value(std::move(t));
     }
 

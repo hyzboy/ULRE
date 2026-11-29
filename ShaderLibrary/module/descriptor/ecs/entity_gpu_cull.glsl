@@ -57,15 +57,14 @@ layout(push_constant) uniform PushConstants
     uint64_t batch_tag_addr;         // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 不属任何接管批）
     uint64_t batch_info_addr;        // T3i：批分区表（BatchInfoRow × batch_count）
     uint64_t batch_counter_addr;     // T3i：每批计数（[b] = 本批幸存数；[batch_count] = overflow）
-    uint64_t meshlet_work_item_addr; // 按帧槽切片的 MeshletWorkItem 表
-    uint64_t meshlet_work_item_count_addr; // 按帧槽切片的 u32[4]（count, overflow, capacity, reserved）
     uint   entity_count;             // 实体总数
     uint   max_visible_count;        // 幸存表容量上限
     uint   camera_row;               // 本 pass 活跃相机行号（与 pc_root.camera_row 同式）
     uint   batch_count;              // T3i：本帧主帧批数（0 = 无接管批）
     uint   batch_block_stride;       // T4c2：批行/计数每 pass 块的行数（= C++ kBatchBlockStride）
     uint   batch_count_shadow;       // 本帧阴影批数（0 = 无阴影接管批）
-
+    uint   cull_phase_mode;           // SinglePhase / TwoPhaseEarly / TwoPhaseLate
+    uint   active_output_stream;      // MainEarly / Shadow / MainLate
 } pc;
 
 // 世界地址表（通过 push constant 访问，覆盖 scene_ubo.glsl 里的定义）
@@ -202,7 +201,7 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Mesh
 // 实体桶组基址表（T3.1）：下标 = blk * kArenaRowsPerPass + 实体索引（与竞技场扇区同形），
 // 值 = **块内相对**的该实体模板素材桶组首桶号。展开侧落桶号 = 基址 + part.bucket_slot
 // ⇒ 同一模板跨批 / 跨 pass / 跨帧都能得到正确桶号，同模板多实例共享同一组桶（实例化前提）。
-// 槽头 64 B 之后紧跟本表，地址由 arena.bucket_base_addr 给出。
+// 对齐后的 arena 头部之后紧跟本表，地址由 arena.bucket_base_addr 给出。
 layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer ModelBucketBaseRef
 {
     uint values[];
@@ -443,7 +442,7 @@ uint emit_bucket_instance(const uint blk,
         && meshlet_count != 0u)
     {
         MeshletWorkItemCountRef work_item_counts =
-            MeshletWorkItemCountRef(pc.meshlet_work_item_count_addr);
+            MeshletWorkItemCountRef(world_addresses.addr_meshlet_work_item_count);
         if (inst_row >= work_item_counts.values[2])
         {
             atomicAdd(work_item_counts.values[1], 1u);
@@ -451,7 +450,7 @@ uint emit_bucket_instance(const uint blk,
         else
         {
             MeshletWorkItemBufferRef work_items =
-                MeshletWorkItemBufferRef(pc.meshlet_work_item_addr);
+                MeshletWorkItemBufferRef(world_addresses.addr_meshlet_work_items);
             work_items.rows[inst_row].instance_row = inst_row;
             work_items.rows[inst_row].part_row = part_row;
             work_items.rows[inst_row].geometry_id = geometry_id;

@@ -26,6 +26,47 @@
 #define ULRE_ARENA_PASSES 2u
 #endif
 
+// ── GPU 剔除物理输出流（与 RenderPassSlot 正交） ──
+// 真源：hgl::shader::contract::CullOutputStream
+
+#ifndef CULL_OUTPUT_STREAM_MAIN_EARLY
+#define CULL_OUTPUT_STREAM_MAIN_EARLY 0u
+#endif
+#ifndef CULL_OUTPUT_STREAM_SHADOW
+#define CULL_OUTPUT_STREAM_SHADOW 1u
+#endif
+#ifndef CULL_OUTPUT_STREAM_MAIN_LATE
+#define CULL_OUTPUT_STREAM_MAIN_LATE 2u
+#endif
+#ifndef CULL_OUTPUT_STREAM_COUNT
+#define CULL_OUTPUT_STREAM_COUNT 3u
+#endif
+
+// ── GPU 剔除派发阶段 ──
+// 真源：hgl::shader::contract::CullPhaseMode
+
+#ifndef CULL_PHASE_SINGLE_PHASE
+#define CULL_PHASE_SINGLE_PHASE 0u
+#endif
+#ifndef CULL_PHASE_TWO_PHASE_EARLY
+#define CULL_PHASE_TWO_PHASE_EARLY 1u
+#endif
+#ifndef CULL_PHASE_TWO_PHASE_LATE
+#define CULL_PHASE_TWO_PHASE_LATE 2u
+#endif
+
+// ── Mesh/Task 绘制阶段标志 ──
+// 真源：hgl::shader::contract::DrawPassFlag
+
+// 在当前绘制阶段启用 Meshlet S8 Hi-Z 测试
+#ifndef DRAW_PASS_FLAG_ENABLE_MESHLET_HIZ
+#define DRAW_PASS_FLAG_ENABLE_MESHLET_HIZ 1u
+#endif
+// 从 MainLate 工作项流读取 MeshletWorkItem 与变换行
+#ifndef DRAW_PASS_FLAG_LATE_STREAM
+#define DRAW_PASS_FLAG_LATE_STREAM 2u
+#endif
+
 // ── ModelExpansionArena 标志位 ──
 // 真源：hgl::shader::contract::ModelExpansionFlag
 

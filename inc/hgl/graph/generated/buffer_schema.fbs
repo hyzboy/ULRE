@@ -246,6 +246,12 @@ table ModelExpansionArena
   prev_l2w_base_row: ulong;
   custom_data_addr: ulong;
   group_bucket_base_addr: ulong;
+  part_history_read_addr: ulong;
+  part_history_write_addr: ulong;
+  late_meshlet_work_items_addr: ulong;
+  late_meshlet_work_item_count_addr: ulong;
+  late_l2w_base_row: uint;
+  history_flags: uint;
 }
 
 // inc/hgl/graph/ssbo/InstanceCustomData.h → InstanceCustomData

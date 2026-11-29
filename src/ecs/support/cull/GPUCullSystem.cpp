@@ -61,22 +61,24 @@ namespace hgl::ecs
             uint64_t batch_tag_addr;      // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 无批）
             uint64_t batch_info_addr;     // T3i：批分区表（{row_base, capacity} × batch_count）
             uint64_t batch_counter_addr;  // T3i：每批计数（末位 = overflow 计数）
-            uint64_t meshlet_work_item_addr;
-            uint64_t meshlet_work_item_count_addr;
             uint32_t entity_count;
             uint32_t max_visible_count;
             uint32_t camera_row;          // ECSContext::GetActiveCameraRow()
             uint32_t batch_count;         // T3i：本帧主帧批数（0 = 无接管批）
             uint32_t batch_block_stride;  // T4c2：批行/计数每 pass 块的行数（= kBatchBlockStride）
             uint32_t batch_count_shadow;  // 本帧阴影批数（0 = 无阴影接管批）
+            uint32_t cull_phase_mode;
+            uint32_t active_output_stream;
         };
 
-        // 13×u64(104) + 6×u32(24) = 128
-        static_assert(sizeof(CullPushConstants) == 128, "CullPushConstants layout mismatch");
+        // 11×u64(88) + 8×u32(32) = 120; leave room under Vulkan's 128-byte minimum.
+        static_assert(sizeof(CullPushConstants) <= 128, "CullPushConstants exceeds Vulkan's minimum limit");
         static_assert(offsetof(CullPushConstants, batch_tag_addr) == 64, "T3i pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_count) == 116, "T3i pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_block_stride) == 120, "T4c2 pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_count_shadow) == 124, "batch_count_shadow pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_count) == 100, "T3i pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_block_stride) == 104, "T4c2 pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_count_shadow) == 108, "shadow batch count pc offset");
+        static_assert(offsetof(CullPushConstants, cull_phase_mode) == 112, "cull phase pc 段偏移");
+        static_assert(offsetof(CullPushConstants, active_output_stream) == 116, "output stream pc 段偏移");
 
     }
 
@@ -1625,13 +1627,12 @@ namespace hgl::ecs
         pc.batch_count        = batch_layout.BatchCount(0);
         pc.batch_block_stride = kBatchBlockStride;
         pc.batch_count_shadow = batch_layout.BatchCount(1);
-        pc.meshlet_work_item_addr =
-            meshlet_work_item_addr_
-            + VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCapacity)
-            * sizeof(graph::ssbo::MeshletWorkItem);
-        pc.meshlet_work_item_count_addr =
-            meshlet_work_item_count_addr_
-            + VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes);
+        pc.cull_phase_mode = static_cast<uint32_t>(
+            hgl::shader::contract::CullPhaseMode::SinglePhase);
+        pc.active_output_stream = static_cast<uint32_t>(
+            context_->Runner().PassScope().IsShadowPass()
+                ? hgl::shader::contract::CullOutputStream::Shadow
+                : hgl::shader::contract::CullOutputStream::MainEarly);
 
         // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：派发当帧用的槽 —— 与接管侧（绘制读的槽）对照，
         // 定位"派发写的槽 ≠ 绘制读的槽"（帧内切 RT 时槽会变，而派发每帧只跑一次）。
