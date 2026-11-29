@@ -137,6 +137,12 @@ namespace hgl::ecs
         return ptr ? *ptr : nullptr;
     }
 
+    TemplateRenderBinding *ModelTemplateMaterialTable::FindBinding(uint32_t template_id)
+    {
+        TemplateRenderBinding **ptr = bindings.GetValuePointer(template_id);
+        return ptr ? *ptr : nullptr;
+    }
+
     bool ModelTemplateMaterialTable::HasBinding(uint32_t template_id) const
     {
         return bindings.ContainsKey(template_id);

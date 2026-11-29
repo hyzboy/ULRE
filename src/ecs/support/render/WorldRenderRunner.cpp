@@ -26,6 +26,7 @@
 #include <hgl/graph/module/TextureManager.h>
 #include <hgl/graph/module/SwapchainModule.h>
 #include <hgl/graph/CameraInfo.h>
+#include <hgl/vk/FrameDebugger.h>
 #include <hgl/time/Time.h>
 #include <hgl/common/DebugChannel.h>
 #include <hgl/log/Log.h>
@@ -166,6 +167,10 @@ namespace hgl::ecs
         render_frame_cache.renderItems.clear();
         render_frame_cache.cameraInfo = nullptr;
         render_frame_cache.renderableCount = 0;
+        render_frame_cache.vram_readback_count = 0;
+        render_frame_cache.vram_readback_collect = 0;
+        render_frame_cache.vram_readback_batch = 0;
+        render_frame_cache.vram_readback_other = 0;
     }
 
     void WorldRenderRunner::ClearMaterialBatches()
@@ -372,6 +377,64 @@ namespace hgl::ecs
                 GLogError("[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
             }
         }
+
+        if (IsMainFrameTopologyPass())
+        {
+            hgl::graph::FrameDebugger::PipelineInspectionSnapshot timings{};
+            timings.scene_prepass_us = FrameProfiler::GetUs(FrameProfileSlot::ScenePrePass);
+            timings.pre_begin_frame_us = FrameProfiler::GetUs(FrameProfileSlot::PreBeginFrame);
+            timings.transform_submit_us = FrameProfiler::GetUs(FrameProfileSlot::TransformSubmit);
+            timings.camera_publish_us = FrameProfiler::GetUs(FrameProfileSlot::CameraPublish);
+            timings.collect_phase_us = FrameProfiler::GetUs(FrameProfileSlot::CollectPhase);
+            timings.collect_cache_replay_us = FrameProfiler::GetUs(FrameProfileSlot::CollectCacheReplay);
+            timings.sync_world_addresses_us = FrameProfiler::GetUs(FrameProfileSlot::SyncWorldAddresses);
+            timings.batch_phase_us = FrameProfiler::GetUs(FrameProfileSlot::BatchPhase);
+            timings.buffer_commit_us = FrameProfiler::GetUs(FrameProfileSlot::BufferCommit);
+            timings.buffer_upload_us = FrameProfiler::GetUs(FrameProfileSlot::BufferUpload);
+            timings.frame_sync_us = FrameProfiler::GetUs(FrameProfileSlot::FrameSync);
+            timings.draw_record_us = FrameProfiler::GetUs(FrameProfileSlot::DrawRecord);
+            timings.submit_present_us = FrameProfiler::GetUs(FrameProfileSlot::SubmitPresent);
+            timings.vram_readback_count = render_frame_cache.vram_readback_count;
+            timings.vram_readback_collect = render_frame_cache.vram_readback_collect;
+            timings.vram_readback_batch = render_frame_cache.vram_readback_batch;
+            timings.vram_readback_other = render_frame_cache.vram_readback_other;
+
+            hgl::graph::FrameDebugger::UpdatePipelineInspectionTimings(
+                GetRenderDiagnosticWorldID(),
+                render_frame_cache.frame_serial,
+                timings);
+
+            hgl::graph::FrameDebugger::CpuProfileSnapshot cpu_profile;
+            cpu_profile.valid = true;
+            cpu_profile.frame_time_us = FrameProfiler::SumUs();
+            cpu_profile.scene_prepass_us = timings.scene_prepass_us;
+            cpu_profile.acquire_swapchain_us = FrameProfiler::GetUs(FrameProfileSlot::AcquireSwapchain);
+            cpu_profile.pre_begin_frame_us = timings.pre_begin_frame_us;
+            cpu_profile.render_core_begin_us = FrameProfiler::GetUs(FrameProfileSlot::RenderCoreBegin);
+            cpu_profile.transform_submit_us = timings.transform_submit_us;
+            cpu_profile.camera_publish_us = timings.camera_publish_us;
+            cpu_profile.collect_phase_us = timings.collect_phase_us;
+            cpu_profile.collect_cache_replay_us = timings.collect_cache_replay_us;
+            cpu_profile.collect_main_loop_us = FrameProfiler::GetUs(FrameProfileSlot::CollectMainLoop);
+            cpu_profile.sync_world_addresses_us = timings.sync_world_addresses_us;
+            cpu_profile.batch_phase_us = timings.batch_phase_us;
+            cpu_profile.buffer_commit_us = timings.buffer_commit_us;
+            cpu_profile.buffer_upload_us = timings.buffer_upload_us;
+            cpu_profile.frame_sync_us = timings.frame_sync_us;
+            cpu_profile.begin_render_pass_us = FrameProfiler::GetUs(FrameProfileSlot::BeginRenderPass);
+            cpu_profile.draw_record_us = timings.draw_record_us;
+            cpu_profile.end_frame_us = FrameProfiler::GetUs(FrameProfileSlot::EndFrame);
+            cpu_profile.submit_present_us = timings.submit_present_us;
+            cpu_profile.app_tick_us = FrameProfiler::GetUs(FrameProfileSlot::AppTick);
+            cpu_profile.collect_items = render_frame_cache.collected_items;
+            cpu_profile.vram_readback_count = render_frame_cache.vram_readback_count;
+            cpu_profile.vram_readback_collect = render_frame_cache.vram_readback_collect;
+            cpu_profile.vram_readback_batch = render_frame_cache.vram_readback_batch;
+            cpu_profile.vram_readback_other = render_frame_cache.vram_readback_other;
+
+            hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
+        }
+
         return submitted;
     }
 

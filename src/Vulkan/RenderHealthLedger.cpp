@@ -93,6 +93,15 @@ void RenderHealthLedger::ReportPipelineFailure(const char *pipeline,const char *
     Add(RenderHealthSeverity::Error,"Pipeline",text);
 }
 
+void RenderHealthLedger::ReportVRAMReadback(const char *subsystem,uint32_t read_count,const char *detail)
+{
+    if(read_count==0) return;
+    char text[256];
+    snprintf(text,sizeof(text),"VRAM readback penalty: %u reads in %s (%s)",
+             read_count,subsystem?subsystem:"<unknown>",detail?detail:"host visible device local read");
+    Add(RenderHealthSeverity::Warning,subsystem?subsystem:"VRAM",text);
+}
+
 uint32_t RenderHealthLedger::GetCount()
 {
     hgl::MutexLock lock(&AlertMutex());

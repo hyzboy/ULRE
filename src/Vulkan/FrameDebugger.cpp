@@ -28,6 +28,8 @@ uint8_t *BufferScratch(){ static uint8_t bytes[FrameDebugger::kMaxBufferBytes]; 
 hgl::ValueArray<uint8_t> &PixelScratch(){ static hgl::ValueArray<uint8_t> bytes; return bytes; }
 FrameDebugger::CameraSnapshot &CameraSnapshotState(){ static FrameDebugger::CameraSnapshot snapshot; return snapshot; }
 hgl::Mutex &CameraSnapshotMutex(){ static hgl::Mutex mutex; return mutex; }
+FrameDebugger::CpuProfileSnapshot &CpuProfileState(){ static FrameDebugger::CpuProfileSnapshot profile; return profile; }
+hgl::Mutex &CpuProfileMutex(){ static hgl::Mutex mutex; return mutex; }
 static constexpr uint32_t kPipelineSnapshotHistory=8;
 FrameDebugger::PipelineInspectionSnapshot *PipelineInspectionHistory()
 {
@@ -355,6 +357,53 @@ AnsiString FrameDebugger::GetCameraSnapshotJSON()
         {"inverse_projection",matrix(snapshot.inverse_projection)}});
 }
 
+void FrameDebugger::SetCpuProfile(const CpuProfileSnapshot &profile)
+{
+    hgl::MutexLock lock(&CpuProfileMutex());
+    CpuProfileState()=profile;
+}
+
+FrameDebugger::CpuProfileSnapshot FrameDebugger::GetCpuProfile()
+{
+    hgl::MutexLock lock(&CpuProfileMutex());
+    return CpuProfileState();
+}
+
+AnsiString FrameDebugger::GetCpuProfileJSON()
+{
+    const CpuProfileSnapshot p=GetCpuProfile();
+    if(!p.valid)
+        return debug_bridge::DebugJsonToText(nlohmann::json{{"valid",false}});
+
+    return debug_bridge::DebugJsonToText(nlohmann::json{
+        {"valid",true},
+        {"frame_time_ms",static_cast<double>(p.frame_time_us)*1e-3},
+        {"scene_prepass_ms",static_cast<double>(p.scene_prepass_us)*1e-3},
+        {"acquire_swapchain_ms",static_cast<double>(p.acquire_swapchain_us)*1e-3},
+        {"pre_begin_frame_ms",static_cast<double>(p.pre_begin_frame_us)*1e-3},
+        {"render_core_begin_ms",static_cast<double>(p.render_core_begin_us)*1e-3},
+        {"transform_submit_ms",static_cast<double>(p.transform_submit_us)*1e-3},
+        {"camera_publish_ms",static_cast<double>(p.camera_publish_us)*1e-3},
+        {"collect_phase_ms",static_cast<double>(p.collect_phase_us)*1e-3},
+        {"collect_cache_replay_ms",static_cast<double>(p.collect_cache_replay_us)*1e-3},
+        {"collect_main_loop_ms",static_cast<double>(p.collect_main_loop_us)*1e-3},
+        {"sync_world_addresses_ms",static_cast<double>(p.sync_world_addresses_us)*1e-3},
+        {"batch_phase_ms",static_cast<double>(p.batch_phase_us)*1e-3},
+        {"buffer_commit_ms",static_cast<double>(p.buffer_commit_us)*1e-3},
+        {"buffer_upload_ms",static_cast<double>(p.buffer_upload_us)*1e-3},
+        {"frame_sync_ms",static_cast<double>(p.frame_sync_us)*1e-3},
+        {"begin_render_pass_ms",static_cast<double>(p.begin_render_pass_us)*1e-3},
+        {"draw_record_ms",static_cast<double>(p.draw_record_us)*1e-3},
+        {"end_frame_ms",static_cast<double>(p.end_frame_us)*1e-3},
+        {"submit_present_ms",static_cast<double>(p.submit_present_us)*1e-3},
+        {"app_tick_ms",static_cast<double>(p.app_tick_us)*1e-3},
+        {"collect_items",p.collect_items},
+        {"vram_readback_count",p.vram_readback_count},
+        {"vram_readback_collect",p.vram_readback_collect},
+        {"vram_readback_batch",p.vram_readback_batch},
+        {"vram_readback_other",p.vram_readback_other}});
+}
+
 void FrameDebugger::SetPipelineInspection(const PipelineInspectionSnapshot &snapshot)
 {
     hgl::MutexLock lock(&PipelineInspectionMutex());
@@ -370,6 +419,40 @@ void FrameDebugger::SetPipelineInspection(const PipelineInspectionSnapshot &snap
     PipelineInspectionHead()=(PipelineInspectionHead()+1)%kPipelineSnapshotHistory;
     if(PipelineInspectionCount()<kPipelineSnapshotHistory)
         ++PipelineInspectionCount();
+}
+
+void FrameDebugger::UpdatePipelineInspectionTimings(uint64_t world_id, uint32_t frame_serial, const PipelineInspectionSnapshot &timings)
+{
+    hgl::MutexLock lock(&PipelineInspectionMutex());
+    const uint32_t count=PipelineInspectionCount();
+    for(uint32_t offset=0;offset<count;++offset)
+    {
+        const uint32_t index=(PipelineInspectionHead()+kPipelineSnapshotHistory-1-offset)
+                             %kPipelineSnapshotHistory;
+        PipelineInspectionSnapshot &candidate=PipelineInspectionHistory()[index];
+        if((!world_id||candidate.world_id==world_id)
+           &&(!frame_serial||candidate.frame_serial==frame_serial))
+        {
+            candidate.scene_prepass_us = timings.scene_prepass_us;
+            candidate.pre_begin_frame_us = timings.pre_begin_frame_us;
+            candidate.transform_submit_us = timings.transform_submit_us;
+            candidate.camera_publish_us = timings.camera_publish_us;
+            candidate.collect_phase_us = timings.collect_phase_us;
+            candidate.collect_cache_replay_us = timings.collect_cache_replay_us;
+            candidate.sync_world_addresses_us = timings.sync_world_addresses_us;
+            candidate.batch_phase_us = timings.batch_phase_us;
+            candidate.buffer_commit_us = timings.buffer_commit_us;
+            candidate.buffer_upload_us = timings.buffer_upload_us;
+            candidate.frame_sync_us = timings.frame_sync_us;
+            candidate.draw_record_us = timings.draw_record_us;
+            candidate.submit_present_us = timings.submit_present_us;
+            candidate.vram_readback_count = timings.vram_readback_count;
+            candidate.vram_readback_collect = timings.vram_readback_collect;
+            candidate.vram_readback_batch = timings.vram_readback_batch;
+            candidate.vram_readback_other = timings.vram_readback_other;
+            break;
+        }
+    }
 }
 
 FrameDebugger::PipelineInspectionSnapshot FrameDebugger::GetPipelineInspection()
@@ -516,7 +599,27 @@ AnsiString FrameDebugger::GetPipelineInspectionJSON(const uint64_t world_id,
                         {"snapshot_ready",snap.snapshot_ready},
                         {"snapshot_topology_rev",snap.snapshot_topology_rev},
                         {"world_topology_rev",snap.world_topology_rev},
-                        {"snapshot_item_count",snap.snapshot_item_count}}},
+                        {"snapshot_item_count",snap.snapshot_item_count},
+                        {"collect_phase_us",snap.collect_phase_us},
+                        {"collect_cache_replay_us",snap.collect_cache_replay_us},
+                        {"batch_phase_us",snap.batch_phase_us},
+                        {"vram_readback_count",snap.vram_readback_count},
+                        {"vram_readback_collect",snap.vram_readback_collect},
+                        {"vram_readback_batch",snap.vram_readback_batch},
+                        {"vram_readback_other",snap.vram_readback_other}}},
+        {"timings",{{"scene_prepass_ms",static_cast<double>(snap.scene_prepass_us)*1e-3},
+                    {"pre_begin_frame_ms",static_cast<double>(snap.pre_begin_frame_us)*1e-3},
+                    {"transform_submit_ms",static_cast<double>(snap.transform_submit_us)*1e-3},
+                    {"camera_publish_ms",static_cast<double>(snap.camera_publish_us)*1e-3},
+                    {"collect_phase_ms",static_cast<double>(snap.collect_phase_us)*1e-3},
+                    {"collect_cache_replay_ms",static_cast<double>(snap.collect_cache_replay_us)*1e-3},
+                    {"sync_world_addresses_ms",static_cast<double>(snap.sync_world_addresses_us)*1e-3},
+                    {"batch_phase_ms",static_cast<double>(snap.batch_phase_us)*1e-3},
+                    {"buffer_commit_ms",static_cast<double>(snap.buffer_commit_us)*1e-3},
+                    {"buffer_upload_ms",static_cast<double>(snap.buffer_upload_us)*1e-3},
+                    {"frame_sync_ms",static_cast<double>(snap.frame_sync_us)*1e-3},
+                    {"draw_record_ms",static_cast<double>(snap.draw_record_us)*1e-3},
+                    {"submit_present_ms",static_cast<double>(snap.submit_present_us)*1e-3}}},
         {"drops",{{"invisible",snap.dropped_invisible},
                   {"no_owner",snap.dropped_no_owner},
                   {"no_transform",snap.dropped_no_transform},

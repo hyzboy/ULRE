@@ -57,6 +57,8 @@ namespace hgl::ecs
         bool casts_shadow = true;           ///< 组内是否存在 CanCastShadow 部件
         const graph::GeometryVertexFormat *vertex_format = nullptr; ///< Borrowed from the retained geometry asset.
         graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
+        uint32_t synced_material_id = uint32_t(-1); ///< 上次同步至 GPU 部件行的 material_id
+        uint32_t synced_texture_id = uint32_t(-1);  ///< 上次同步至 GPU 部件行的 texture_id
 
         bool HasCompleteMeshletData() const
         {
@@ -127,6 +129,7 @@ namespace hgl::ecs
         bool UnregisterBinding(uint32_t template_id);
 
         const TemplateRenderBinding *FindBinding(uint32_t template_id) const;
+        TemplateRenderBinding *FindBinding(uint32_t template_id);
         bool HasBinding(uint32_t template_id) const;
 
         uint32_t FindSinglePrimitiveTemplate(const SinglePrimitiveTemplateKey &key) const;

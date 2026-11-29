@@ -78,6 +78,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "get_cpu_metrics",
+        "description": "Read the latest CPU profiling metrics including collect/batch phases and VRAM readback counts.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "dump_render_target",
         "description": "Deprecated compatibility tool. Use list_capture_targets and capture_frame instead.",
         "inputSchema": {
@@ -519,6 +524,12 @@ def handle(request):
                                 type_errors.append(f"coverage.collect.{key}")
                         if type(funnel["gpu_draw_count_available"]) is not bool:
                             type_errors.append("funnel.gpu_draw_count_available")
+                        if "vram_readback_count" in cache_state:
+                            if type(cache_state["vram_readback_count"]) is not int or cache_state["vram_readback_count"] < 0:
+                                type_errors.append("cache_state.vram_readback_count")
+                        if "collect_cache_replay_us" in cache_state:
+                            if not isinstance(cache_state["collect_cache_replay_us"], (int, float)) or cache_state["collect_cache_replay_us"] < 0:
+                                type_errors.append("cache_state.collect_cache_replay_us")
 
                         if type_errors:
                             value = {
@@ -592,6 +603,83 @@ def handle(request):
                                     collect_coverage.get("reason") or "collect_stage_incomplete",
                                     {key: funnel[key] for key in required_funnel[:-1]})
 
+                            if "vram_readback_count" in cache_state:
+                                readback_count = cache_state["vram_readback_count"]
+                                evidence = {"vram_readback_count": readback_count}
+                                if "vram_readback_collect" in cache_state:
+                                    evidence["collect"] = cache_state["vram_readback_collect"]
+                                if "vram_readback_batch" in cache_state:
+                                    evidence["batch"] = cache_state["vram_readback_batch"]
+                                if "vram_readback_other" in cache_state:
+                                    evidence["other"] = cache_state["vram_readback_other"]
+                                add_rule(
+                                    "VramReadbackViolation",
+                                    "FAIL" if readback_count > 0 else "PASS",
+                                    "vram_readback_detected_during_render"
+                                    if readback_count > 0 else None,
+                                    evidence)
+                            else:
+                                add_rule(
+                                    "VramReadbackViolation", "UNKNOWN",
+                                    "vram_readback_data_not_available", {})
+
+                            if "collect_cache_replay_us" in cache_state:
+                                replay_us = cache_state["collect_cache_replay_us"]
+                                if cache_state["fast_path_engaged"]:
+                                    too_slow = replay_us > 5000
+                                    add_rule(
+                                        "CollectCacheReplayLatency",
+                                        "FAIL" if too_slow else "PASS",
+                                        "collect_cache_replay_latency_too_high"
+                                        if too_slow else None,
+                                        {"collect_cache_replay_us": replay_us,
+                                         "fast_path_engaged": True,
+                                         "threshold_us": 5000})
+                                else:
+                                    add_rule(
+                                        "CollectCacheReplayLatency", "PASS",
+                                        "fast_path_not_engaged",
+                                        {"collect_cache_replay_us": replay_us,
+                                         "fast_path_engaged": False})
+                            else:
+                                add_rule(
+                                    "CollectCacheReplayLatency", "UNKNOWN",
+                                    "collect_cache_replay_timing_not_available", {})
+
+                            timings = pipe_data.get("timings", {})
+                            if "pre_begin_frame_ms" in timings:
+                                pre_ms = timings["pre_begin_frame_ms"]
+                                too_slow = pre_ms > 30.0
+                                add_rule(
+                                    "PreBeginFrameLatency",
+                                    "FAIL" if too_slow else "PASS",
+                                    "pre_begin_frame_latency_too_high"
+                                    if too_slow else None,
+                                    {"pre_begin_frame_ms": pre_ms,
+                                     "threshold_ms": 30.0})
+
+                            if "batch_phase_ms" in timings:
+                                batch_ms = timings["batch_phase_ms"]
+                                too_slow = batch_ms > 20.0
+                                add_rule(
+                                    "BatchPhaseLatency",
+                                    "FAIL" if too_slow else "PASS",
+                                    "batch_phase_latency_too_high"
+                                    if too_slow else None,
+                                    {"batch_phase_ms": batch_ms,
+                                     "threshold_ms": 20.0})
+
+                            if "frame_sync_ms" in timings:
+                                sync_ms = timings["frame_sync_ms"]
+                                too_slow = sync_ms > 15.0
+                                add_rule(
+                                    "FrameSyncLatency",
+                                    "FAIL" if too_slow else "PASS",
+                                    "frame_sync_latency_too_high"
+                                    if too_slow else None,
+                                    {"frame_sync_ms": sync_ms,
+                                     "threshold_ms": 15.0})
+
                             statuses = [rule["status"] for rule in rules]
                             overall = ("FAIL" if "FAIL" in statuses else
                                        "PASS" if statuses and all(status == "PASS" for status in statuses)
@@ -606,6 +694,7 @@ def handle(request):
                                     "coverage": coverage,
                                     "funnel": funnel,
                                     "cache_state": cache_state,
+                                    "timings": timings,
                                     "drops": drops,
                                 },
                             }

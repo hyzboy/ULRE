@@ -207,7 +207,7 @@ static void CaptureMeshletSources(GeometryData *geometry_data,
     if (positions.GetCount() != static_cast<int>(vertex_count * 3u))
     {
         VAB *position_vab = geometry_data->GetVAB(VertexSemantic::Position);
-        void *mapped = position_vab ? position_vab->Map(0, vertex_count) : nullptr;
+        void *mapped = position_vab ? position_vab->Map(geometry_data->GetVertexOffset(), vertex_count) : nullptr;
         if (mapped)
         {
             positions.Clear();
@@ -243,7 +243,7 @@ static void CaptureMeshletSources(GeometryData *geometry_data,
     if (indices.GetCount() != static_cast<int>(index_count))
     {
         IndexBuffer *ibo = geometry_data->GetIBO();
-        void *mapped = ibo ? ibo->Map(0, index_count) : nullptr;
+        void *mapped = ibo ? ibo->Map(geometry_data->GetFirstIndex(), index_count) : nullptr;
         if (!mapped)
             return;
 

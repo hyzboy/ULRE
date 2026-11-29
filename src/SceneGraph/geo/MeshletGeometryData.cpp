@@ -1,4 +1,5 @@
 #include <hgl/graph/geo/MeshletGeometryData.h>
+#include <hgl/log/Log.h>
 #include <meshoptimizer.h>
 
 namespace hgl::graph
@@ -13,7 +14,21 @@ namespace hgl::graph
         if (!positions || vertex_count == 0 || !indices
             || index_count < 3 || index_count % 3 != 0
             || index_count > 0x7fffffffu)
+        {
+            GLogError("[BuildMeshletGeometryData] Invalid source buffers or counts: vertices=%u indices=%u",
+                      vertex_count, index_count);
             return false;
+        }
+
+        for (uint32_t i = 0; i < index_count; ++i)
+        {
+            if (indices[i] >= vertex_count)
+            {
+                GLogError("[BuildMeshletGeometryData] Index out of range: indices[%u]=%u vertex_count=%u",
+                          i, indices[i], vertex_count);
+                return false;
+            }
+        }
 
         constexpr size_t kMaxVertices = 64;
         constexpr size_t kMaxTriangles = 124;

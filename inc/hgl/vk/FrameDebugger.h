@@ -111,6 +111,24 @@ public:
         uint32_t pending_material_resources = 0;
         uint32_t pending_geometry_resources = 0;
 
+        uint64_t scene_prepass_us = 0;
+        uint64_t pre_begin_frame_us = 0;
+        uint64_t transform_submit_us = 0;
+        uint64_t camera_publish_us = 0;
+        uint64_t collect_phase_us = 0;
+        uint64_t collect_cache_replay_us = 0;
+        uint64_t sync_world_addresses_us = 0;
+        uint64_t batch_phase_us = 0;
+        uint64_t buffer_commit_us = 0;
+        uint64_t buffer_upload_us = 0;
+        uint64_t frame_sync_us = 0;
+        uint64_t draw_record_us = 0;
+        uint64_t submit_present_us = 0;
+        uint32_t vram_readback_count = 0;
+        uint32_t vram_readback_collect = 0;
+        uint32_t vram_readback_batch = 0;
+        uint32_t vram_readback_other = 0;
+
         static constexpr uint32_t kMaxSampleDrops = 16;
         struct DropSample
         {
@@ -143,6 +161,37 @@ public:
         TraceSample trace_samples[kMaxTraceSamples];
     };
 
+    struct CpuProfileSnapshot
+    {
+        bool valid = false;
+        uint64_t frame_time_us = 0;
+        uint64_t scene_prepass_us = 0;
+        uint64_t acquire_swapchain_us = 0;
+        uint64_t pre_begin_frame_us = 0;
+        uint64_t render_core_begin_us = 0;
+        uint64_t transform_submit_us = 0;
+        uint64_t camera_publish_us = 0;
+        uint64_t collect_phase_us = 0;
+        uint64_t collect_cache_replay_us = 0;
+        uint64_t collect_main_loop_us = 0;
+        uint64_t sync_world_addresses_us = 0;
+        uint64_t batch_phase_us = 0;
+        uint64_t buffer_commit_us = 0;
+        uint64_t buffer_upload_us = 0;
+        uint64_t frame_sync_us = 0;
+        uint64_t begin_render_pass_us = 0;
+        uint64_t draw_record_us = 0;
+        uint64_t end_frame_us = 0;
+        uint64_t submit_present_us = 0;
+        uint64_t app_tick_us = 0;
+
+        uint32_t collect_items = 0;
+        uint32_t vram_readback_count = 0;
+        uint32_t vram_readback_collect = 0;
+        uint32_t vram_readback_batch = 0;
+        uint32_t vram_readback_other = 0;
+    };
+
     static uint32_t RequestColor(IRenderTarget *target,const char *name,uint32_t color_index=0);
     static uint32_t RequestDepth(IRenderTarget *target,const char *name);
     static uint32_t RequestBuffer(DeviceBuffer *buffer,const char *name,uint32_t offset=0,uint32_t size=0);
@@ -156,7 +205,11 @@ public:
     static void SetCameraSnapshot(const CameraInfo *camera);
     static CameraSnapshot GetCameraSnapshot();
     static AnsiString GetCameraSnapshotJSON();
+    static void SetCpuProfile(const CpuProfileSnapshot &profile);
+    static CpuProfileSnapshot GetCpuProfile();
+    static AnsiString GetCpuProfileJSON();
     static void SetPipelineInspection(const PipelineInspectionSnapshot &snapshot);
+    static void UpdatePipelineInspectionTimings(uint64_t world_id, uint32_t frame_serial, const PipelineInspectionSnapshot &timings);
     static PipelineInspectionSnapshot GetPipelineInspection();
     static bool GetPipelineInspection(uint64_t world_id,uint32_t frame_serial,
                                       PipelineInspectionSnapshot &snapshot);

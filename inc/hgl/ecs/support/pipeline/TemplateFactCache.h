@@ -66,7 +66,8 @@ namespace hgl::ecs
         /// 查缓存，未命中则从池行建表并记忆化；失败返回 nullptr 并置 result
         const Facts *Resolve(graph::GlobalSSBOBufferRegistry *pool,
                              uint32_t template_id,
-                             Result &result);
+                             Result &result,
+                             uint32_t *out_vram_reads = nullptr);
 
         uint64_t Hits()   const { return hits; }
         uint64_t Misses() const { return misses; }

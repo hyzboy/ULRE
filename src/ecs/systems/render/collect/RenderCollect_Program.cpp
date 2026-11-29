@@ -816,18 +816,8 @@ namespace hgl::ecs
         mtl_request.geometry_vertex_format = geometry_vertex_format;
         mtl_request.shader_program_purpose =
             graph::mtl::ShaderProgramPurpose::ShadowDepth;
-        if (primitive_type == graph::PrimitiveType::Triangles)
-        {
-            if (const GeometryData *geometry = FindGeometryOf(primitive_comp))
-            {
-                if (const auto *asset = geometry->GetPrimitiveAsset())
-                {
-                    if (const auto *asset_geometry = asset->GetGeometry())
-                        mtl_request.use_meshlet_task_pipeline =
-                            asset_geometry->GetMeshletCount() != 0u;
-                }
-            }
-        }
+        // 阴影 Pass 暂不开启 meshlet task 管线（GPU Cull 阴影 Pass 暂未发射 WorkItem 且避免 VUID-09631）
+        mtl_request.use_meshlet_task_pipeline = false;
         graph::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
         {

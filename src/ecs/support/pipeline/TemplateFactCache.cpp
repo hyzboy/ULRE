@@ -1,6 +1,7 @@
 #include <hgl/ecs/support/pipeline/TemplateFactCache.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/vk/RenderHealthLedger.h>
 
 namespace hgl::ecs
 {
@@ -24,7 +25,8 @@ namespace hgl::ecs
     const TemplateFactCache::Facts *
     TemplateFactCache::Resolve(graph::GlobalSSBOBufferRegistry *pool,
                                const uint32_t template_id,
-                               Result &result)
+                               Result &result,
+                               uint32_t *out_vram_reads)
     {
         result = Result::Ok;
 
@@ -79,6 +81,11 @@ namespace hgl::ecs
             ++built.slot_count[part->bucket_slot];
             built.slot_geometry[part->bucket_slot] = part->geometry_id;
         }
+
+        const uint32_t reads = 1 + built.part_count;
+        if (out_vram_reads)
+            *out_vram_reads += reads;
+        graph::RenderHealthLedger::ReportVRAMReadback("BatchPhase", reads, "TemplateFactCache ModelPartRow PCIe read");
 
         Facts &slot = facts[template_id];
         slot = std::move(built);

@@ -764,10 +764,10 @@ namespace hgl::graph::mtl
                 fixed_stage.fragment_source = fixed.source.c_str();
                 fixed_stage.fragment_interface_hash = fixed.interface_hash;
                 fixed_stage.fragment_options_digest = fixed.options_digest;
+                AnsiString task_source;
+                AnsiString mesh_source;
                 if (request.use_meshlet_task_pipeline)
                 {
-                    AnsiString task_source;
-                    AnsiString mesh_source;
                     if (!ReadShaderLibraryModuleText(
                             AnsiString("topology/meshlet.task"),
                             task_source)

@@ -134,22 +134,6 @@ namespace hgl::ecs
                     break;
                 }
 
-                if (!material_row->cached_effective_recipe.textures.empty())
-                {
-                    if (!EnsurePrimitiveModelTemplate(entity)
-                     || snapshot.GetTopologyRevision() != ledger.GetTopologyRevision())
-                    {
-                        ok = false;
-                        break;
-                    }
-                    material_row = runtime_table->Get(record.material_row);
-                    if (!material_row)
-                    {
-                        ok = false;
-                        break;
-                    }
-                }
-
                 const uint32_t transform_id = transform.GetID();
                 const uint32_t geometry_id  = record.draw_geometry_id;
                 const auto *model_ref = entity->GetComponent<GPUModelRefComponent>();

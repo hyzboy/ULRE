@@ -28,11 +28,29 @@ static nlohmann::json MakeMetricsJSON()
         const GpuQueryProfiler::PassMetric &pass=frame.passes[i];
         passes.push_back({{"name",pass.name.c_str()},{"gpu_time_ms",pass.gpu_ms}});
     }
+
+    const FrameDebugger::CpuProfileSnapshot cpu=FrameDebugger::GetCpuProfile();
+    nlohmann::json cpu_profile=nlohmann::json{{"valid",false}};
+    if(cpu.valid)
+    {
+        cpu_profile={
+            {"valid",true},
+            {"frame_time_ms",static_cast<double>(cpu.frame_time_us)*1e-3},
+            {"collect_phase_ms",static_cast<double>(cpu.collect_phase_us)*1e-3},
+            {"collect_cache_replay_ms",static_cast<double>(cpu.collect_cache_replay_us)*1e-3},
+            {"collect_main_loop_ms",static_cast<double>(cpu.collect_main_loop_us)*1e-3},
+            {"pre_begin_frame_ms",static_cast<double>(cpu.pre_begin_frame_us)*1e-3},
+            {"batch_phase_ms",static_cast<double>(cpu.batch_phase_us)*1e-3},
+            {"collect_items",cpu.collect_items},
+            {"vram_readback_count",cpu.vram_readback_count}};
+    }
+
     return nlohmann::json{
         {"valid",true},
         {"frame_id",frame.frame_id},
         {"gpu_total_time_ms",frame.total_gpu_ms},
-        {"passes",passes}};
+        {"passes",passes},
+        {"cpu_profile",cpu_profile}};
 }
 
 static nlohmann::json MakeDebugViewJSON()
@@ -329,6 +347,8 @@ bool DebugBridgeServer::Execute()
             result=debug_bridge::DebugJsonFromText(RenderHealthLedger::GetStatusJSON());
         else if(method=="get_pass_metrics")
             result=MakeMetricsJSON();
+        else if(method=="get_cpu_metrics")
+            result=debug_bridge::DebugJsonFromText(FrameDebugger::GetCpuProfileJSON());
         else if(method=="get_camera_matrices")
             result=debug_bridge::DebugJsonFromText(FrameDebugger::GetCameraSnapshotJSON());
         else if(method=="inspect_render_pipeline" || method=="get_pipeline_inspection")

@@ -241,6 +241,185 @@ class MCPReviewFixTests(unittest.TestCase):
         self.assertEqual(result["error"], "ULRE bridge call timeout")
         self.assertLess(time.monotonic() - started, 3.5)
 
+    def test_audit_vram_readback_violation(self):
+        snapshot = {
+            "valid": True,
+            "schema_version": 2,
+            "world_id": 1,
+            "frame_serial": 12,
+            "coverage": {"collect": {"available": True, "complete": True, "reason": None}},
+            "funnel": {"passed_can_render": 10, "collect_candidates": 10,
+                       "collected_items": 10, "gpu_draw_count_available": False},
+            "cache_state": {
+                "fast_path_engaged": True, "last_collect_steady": True,
+                "has_pending_resources": False, "snapshot_ready": True,
+                "snapshot_topology_rev": 1, "world_topology_rev": 1,
+                "vram_readback_count": 5,
+                "collect_cache_replay_us": 120,
+            },
+            "drops": {},
+        }
+        original = mcp_server.call_engine
+        mcp_server.call_engine = lambda method, params=None: snapshot
+        try:
+            response = mcp_server.handle({
+                "id": 10,
+                "method": "tools/call",
+                "params": {"name": "audit_cache_invariants", "arguments": {}},
+            })
+        finally:
+            mcp_server.call_engine = original
+
+        result = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual(result["status"], "FAIL")
+        rule = next(r for r in result["rules"] if r["rule"] == "VramReadbackViolation")
+        self.assertEqual(rule["status"], "FAIL")
+        self.assertEqual(rule["reason"], "vram_readback_detected_during_render")
+        self.assertEqual(rule["evidence"]["vram_readback_count"], 5)
+
+    def test_audit_collect_cache_replay_latency_violation(self):
+        snapshot = {
+            "valid": True,
+            "schema_version": 2,
+            "world_id": 1,
+            "frame_serial": 13,
+            "coverage": {"collect": {"available": True, "complete": True, "reason": None}},
+            "funnel": {"passed_can_render": 10, "collect_candidates": 10,
+                       "collected_items": 10, "gpu_draw_count_available": False},
+            "cache_state": {
+                "fast_path_engaged": True, "last_collect_steady": True,
+                "has_pending_resources": False, "snapshot_ready": True,
+                "snapshot_topology_rev": 1, "world_topology_rev": 1,
+                "vram_readback_count": 0,
+                "collect_cache_replay_us": 15000,
+            },
+            "drops": {},
+        }
+        original = mcp_server.call_engine
+        mcp_server.call_engine = lambda method, params=None: snapshot
+        try:
+            response = mcp_server.handle({
+                "id": 11,
+                "method": "tools/call",
+                "params": {"name": "audit_cache_invariants", "arguments": {}},
+            })
+        finally:
+            mcp_server.call_engine = original
+
+        result = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual(result["status"], "FAIL")
+        rule = next(r for r in result["rules"] if r["rule"] == "CollectCacheReplayLatency")
+        self.assertEqual(rule["status"], "FAIL")
+        self.assertEqual(rule["reason"], "collect_cache_replay_latency_too_high")
+
+    def test_get_cpu_metrics_tool_forwarding(self):
+        original = mcp_server.call_engine
+        captured = {}
+
+        def fake_call(method, params=None):
+            captured["method"] = method
+            captured["params"] = params
+            return {"valid": True, "collect_phase_us": 40, "batch_phase_us": 80}
+
+        mcp_server.call_engine = fake_call
+        try:
+            response = mcp_server.handle({
+                "id": 12,
+                "method": "tools/call",
+                "params": {"name": "get_cpu_metrics", "arguments": {}},
+            })
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertEqual(captured["method"], "get_cpu_metrics")
+        result = json.loads(response["result"]["content"][0]["text"])
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["collect_phase_us"], 40)
+
+    def test_audit_vram_readback_phase_details(self):
+        snapshot = {
+            "valid": True,
+            "schema_version": 2,
+            "world_id": 1,
+            "frame_serial": 14,
+            "coverage": {"collect": {"available": True, "complete": True, "reason": None}},
+            "funnel": {"passed_can_render": 10, "collect_candidates": 10,
+                       "collected_items": 10, "gpu_draw_count_available": False},
+            "cache_state": {
+                "fast_path_engaged": True, "last_collect_steady": True,
+                "has_pending_resources": False, "snapshot_ready": True,
+                "snapshot_topology_rev": 1, "world_topology_rev": 1,
+                "vram_readback_count": 8,
+                "vram_readback_collect": 6,
+                "vram_readback_batch": 2,
+                "vram_readback_other": 0,
+            },
+            "drops": {},
+        }
+        original = mcp_server.call_engine
+        mcp_server.call_engine = lambda method, params=None: snapshot
+        try:
+            response = mcp_server.handle({
+                "id": 13,
+                "method": "tools/call",
+                "params": {"name": "audit_cache_invariants", "arguments": {}},
+            })
+        finally:
+            mcp_server.call_engine = original
+
+        result = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual(result["status"], "FAIL")
+        rule = next(r for r in result["rules"] if r["rule"] == "VramReadbackViolation")
+        self.assertEqual(rule["status"], "FAIL")
+        self.assertEqual(rule["evidence"]["vram_readback_count"], 8)
+        self.assertEqual(rule["evidence"]["collect"], 6)
+        self.assertEqual(rule["evidence"]["batch"], 2)
+
+    def test_audit_multi_phase_latency_rules(self):
+        snapshot = {
+            "valid": True,
+            "schema_version": 2,
+            "world_id": 1,
+            "frame_serial": 15,
+            "coverage": {"collect": {"available": True, "complete": True, "reason": None}},
+            "funnel": {"passed_can_render": 10, "collect_candidates": 10,
+                       "collected_items": 10, "gpu_draw_count_available": False},
+            "cache_state": {
+                "fast_path_engaged": False, "last_collect_steady": True,
+                "has_pending_resources": False, "snapshot_ready": True,
+                "snapshot_topology_rev": 1, "world_topology_rev": 1,
+                "vram_readback_count": 0,
+            },
+            "timings": {
+                "pre_begin_frame_ms": 35.5,
+                "batch_phase_ms": 25.0,
+                "frame_sync_ms": 1.2,
+            },
+            "drops": {},
+        }
+        original = mcp_server.call_engine
+        mcp_server.call_engine = lambda method, params=None: snapshot
+        try:
+            response = mcp_server.handle({
+                "id": 14,
+                "method": "tools/call",
+                "params": {"name": "audit_cache_invariants", "arguments": {}},
+            })
+        finally:
+            mcp_server.call_engine = original
+
+        result = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual(result["status"], "FAIL")
+        pre_rule = next(r for r in result["rules"] if r["rule"] == "PreBeginFrameLatency")
+        self.assertEqual(pre_rule["status"], "FAIL")
+        self.assertEqual(pre_rule["evidence"]["pre_begin_frame_ms"], 35.5)
+
+        batch_rule = next(r for r in result["rules"] if r["rule"] == "BatchPhaseLatency")
+        self.assertEqual(batch_rule["status"], "FAIL")
+
+        sync_rule = next(r for r in result["rules"] if r["rule"] == "FrameSyncLatency")
+        self.assertEqual(sync_rule["status"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

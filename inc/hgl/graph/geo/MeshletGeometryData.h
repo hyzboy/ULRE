@@ -30,6 +30,7 @@ namespace hgl::graph
         }
     };
 
+    // Indices are geometry-local, not shared-buffer offsets. Invalid input clears out and returns false.
     bool BuildMeshletGeometryData(const float *positions,
                                   uint32_t vertex_count,
                                   const uint32_t *indices,

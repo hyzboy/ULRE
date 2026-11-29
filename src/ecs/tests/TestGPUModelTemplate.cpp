@@ -355,6 +355,40 @@ namespace
             && bounds.cone_axis_cutoff_packed != 0u;
     }
 
+    bool TestMeshletInvalidIndices()
+    {
+        const float positions[] = { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+        uint32_t indices[] = { 0u, 1u, 2u };
+        MeshletGeometryData data;
+        const uint32_t invalid_indices[] = { 3u, 4u, 0xFFFFFFFFu };
+        for (uint32_t invalid : invalid_indices)
+        {
+            for (int slot = 0; slot < 3; ++slot)
+            {
+                indices[0] = 0u;
+                indices[1] = 1u;
+                indices[2] = 2u;
+                if (!BuildMeshletGeometryData(positions, 3, indices, 3, data))
+                    return false;
+
+                indices[slot] = invalid;
+                if (BuildMeshletGeometryData(positions, 3, indices, 3, data)
+                    || data.descriptors.GetCount() != 0 || data.bounds.GetCount() != 0
+                    || data.vertices.GetCount() != 0 || data.triangles.GetCount() != 0)
+                    return false;
+            }
+        }
+
+        // Reproduce the failing CascadeShadowMap input shape and late invalid index.
+        const float sphere_positions[642 * 3] = {};
+        uint32_t sphere_indices[3840] = {};
+        sphere_indices[3408] = 576u;
+        sphere_indices[3409] = 642u;
+        sphere_indices[3410] = 641u;
+        return !BuildMeshletGeometryData(sphere_positions, 642, sphere_indices, 3840, data)
+            && !data.IsValid();
+    }
+
     bool TestCustomColorModulation()
     {
         // 模拟材质基础颜色与透明度调制逻辑（与 surface_material.glsl 完全等价）：
@@ -474,6 +508,19 @@ namespace
             out_text.Strcat(chunk, static_cast<int>(got));
 
         return !out_text.IsEmpty();
+    }
+
+    bool TestMeshletCaptureOffsets()
+    {
+        AnsiString source;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/GeometryCreater.cpp"), source))
+            return false;
+
+        // Device-free contract: source capture must use the same suballocation as the accessors.
+        return source.Contains("position_vab->Map(geometry_data->GetVertexOffset(), vertex_count)")
+            && source.Contains("ibo->Map(geometry_data->GetFirstIndex(), index_count)")
+            && !source.Contains("position_vab->Map(0, vertex_count)")
+            && !source.Contains("ibo->Map(0, index_count)");
     }
 
     /// GLSL 基本类型 → 字节数（`scalar` 布局：无隐式填充，宽度即尺寸）。
@@ -714,7 +761,6 @@ namespace
             return false;
         }
 
-        // 池：stride = 行宽（行号 × 行宽 = 字节偏移的全部前提），且保留行 0 作哨兵。
         if (!ContainsToken(loader_src, "ReadMeshletData")
             || ContainsToken(loader_src, "BuildMeshletGeometryData"))
         {
@@ -722,6 +768,7 @@ namespace
             return false;
         }
 
+        // 池：stride = 行宽（行号 × 行宽 = 字节偏移的全部前提），且保留行 0 作哨兵。
         static const char *const kTplPoolTokens[] =
             { "ModelTemplatePool", "sizeof(ssbo::ModelTemplateRow)", "4096u", "1u" };
         static const char *const kPartPoolTokens[] =
@@ -878,6 +925,8 @@ int main()
     Check(TestRowLayout(), "行布局（宽/对齐/字段偏移）");
     Check(TestTaskStageContext(), "Task stage context");
     Check(TestMeshletGeometryDataBuild(), "meshoptimizer Meshlet 构建与打包");
+    Check(TestMeshletInvalidIndices(), "Meshlet rejects out-of-range indices and clears output");
+    Check(TestMeshletCaptureOffsets(), "Meshlet capture respects VDM suballocation offsets");
     Check(TestDefaultsAndConstants(), "默认值与常量口径");
     Check(TestCustomColorModulation(), "自定义颜色与透明度调制");
     Check(TestPrevTransformResolution(), "上一帧矩阵寻址与运动差分");

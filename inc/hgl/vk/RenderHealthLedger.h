@@ -29,6 +29,7 @@ public:
     static void ReportProjection(uint32_t camera_id,float m00,float m11,float near_plane,float far_plane);
     static void ReportTextureFallback(const char *material,uint32_t slot,const char *missing_resource);
     static void ReportPipelineFailure(const char *pipeline,const char *detail);
+    static void ReportVRAMReadback(const char *subsystem,uint32_t read_count,const char *detail);
 
     static uint32_t GetCount();
     static const RenderHealthAlert *Get(uint32_t index);

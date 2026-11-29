@@ -526,9 +526,7 @@ namespace hgl::graph::mtl
             const MeshShaderMode mode,
             const uint32 max_vertices)
         {
-            const char *prefix = "meshlet_";
-            if (mode == MeshShaderMode::VertexPassthrough)
-                return AnsiString("meshlet_64");
+            const char *prefix = "tri_";
             if (IsCharQuadMode(mode))
                 prefix = "charquad_";
             else if (mode == MeshShaderMode::LineQuad)

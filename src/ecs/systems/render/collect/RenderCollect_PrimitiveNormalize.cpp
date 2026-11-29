@@ -23,6 +23,7 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/render/RenderContext.h>
+#include <hgl/vk/RenderHealthLedger.h>
 #include <hgl/log/Log.h>
 
 namespace hgl::ecs
@@ -61,6 +62,7 @@ namespace hgl::ecs
                     ? runtime_row->material_texture_configuration.row_index
                     : 0u;
 
+            uint32_t reads = 0;
             for (uint32_t part_index = 0;
                  part_index < template_row->part_count;
                  ++part_index)
@@ -69,6 +71,7 @@ namespace hgl::ecs
                     registry->GetTypedRow<graph::ssbo::ModelPartRow>(
                         graph::GlobalSSBOType::ModelPartPool,
                         template_row->part_offset + part_index);
+                ++reads;
                 if (!part
                     || part->shading_group != group_index
                     || (part->part_flags & graph::ssbo::kModelPartFlagHasMaterial) == 0u
@@ -90,6 +93,13 @@ namespace hgl::ecs
                 }
             }
 
+            if (reads > 0)
+            {
+                world->Runner().FrameCache().vram_readback_count += reads;
+                world->Runner().FrameCache().vram_readback_collect += reads;
+                graph::RenderHealthLedger::ReportVRAMReadback("CollectPhase", reads, "ModelPartRow PCIe read");
+            }
+
             return true;
         }
     }
@@ -108,7 +118,7 @@ namespace hgl::ecs
         if (ref && !ref->IsAutomaticallyNormalized()
          && ref->GetTemplateID() != graph::ssbo::kInvalidModelTemplateID)
         {
-            if (const auto *binding = mat_table ? mat_table->FindBinding(ref->GetTemplateID()) : nullptr)
+            if (auto *binding = mat_table ? mat_table->FindBinding(ref->GetTemplateID()) : nullptr)
             {
                 auto *runtime = GetRuntimeTable(world);
                 for (int g = 0; g < binding->groups.GetCount(); ++g)
@@ -141,12 +151,31 @@ namespace hgl::ecs
                 }
                 for (int g = 0; binding->owns_gpu_rows && g < binding->groups.GetCount(); ++g)
                 {
+                    auto &grp = binding->groups[g];
                     const MaterialRuntimeRow *row =
-                        runtime ? runtime->Get(binding->groups[g].runtime_row) : nullptr;
-                    if (row && !SyncTemplatePartMaterialFacts(
-                                   world, ref->GetTemplateID(),
-                                   static_cast<uint32_t>(g), row))
+                        runtime ? runtime->Get(grp.runtime_row) : nullptr;
+                    if (!row)
+                        continue;
+
+                    const uint32_t target_material_id =
+                        row->data_index_row == uint32_t(-1)
+                            ? 0u : row->data_index_row;
+                    const uint32_t target_texture_id =
+                        row->material_texture_configuration.IsValid()
+                            ? row->material_texture_configuration.row_index
+                            : 0u;
+
+                    if (grp.synced_material_id == target_material_id
+                     && grp.synced_texture_id == target_texture_id)
+                        continue;
+
+                    if (!SyncTemplatePartMaterialFacts(
+                            world, ref->GetTemplateID(),
+                            static_cast<uint32_t>(g), row))
                         return false;
+
+                    grp.synced_material_id = target_material_id;
+                    grp.synced_texture_id = target_texture_id;
                 }
                 return true;
             }
@@ -232,6 +261,10 @@ namespace hgl::ecs
                 grp.slot_meshlet_counts = slot_meshlet_counts;
                 binding.groups.Add(grp);
             }
+
+            world->Runner().FrameCache().vram_readback_count += (1 + tpl_row->part_count);
+            world->Runner().FrameCache().vram_readback_collect += (1 + tpl_row->part_count);
+            graph::RenderHealthLedger::ReportVRAMReadback("CollectPhase", 1 + tpl_row->part_count, "EnsurePrimitiveModelTemplate ModelPartRow PCIe read");
 
             return mat_table->RegisterBinding(binding);
         }

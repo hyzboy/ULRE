@@ -41,6 +41,10 @@ namespace hgl::ecs
         bool has_pending_resources = false;
         bool is_collect_steady     = false;
         bool fast_path_engaged     = false;
+        uint32_t vram_readback_count = 0;
+        uint32_t vram_readback_collect = 0;
+        uint32_t vram_readback_batch = 0;
+        uint32_t vram_readback_other = 0;
 
         uint32_t scene_primitives  = 0;
         uint32_t passed_can_render = 0;

@@ -204,8 +204,15 @@ namespace hgl::ecs
                 }
 
                 TemplateFactCache::Result fact_result = TemplateFactCache::Result::Ok;
+                uint32_t fact_vram_reads = 0;
                 const TemplateFactCache::Facts *facts =
-                    template_facts.Resolve(pool, ref->GetTemplateID(), fact_result);
+                    template_facts.Resolve(pool, ref->GetTemplateID(), fact_result, &fact_vram_reads);
+                if (fact_vram_reads > 0)
+                {
+                    auto& frame_cache = world->Runner().FrameCache();
+                    frame_cache.vram_readback_batch += fact_vram_reads;
+                    frame_cache.vram_readback_count += fact_vram_reads;
+                }
 
                 if (!facts)
                 {
@@ -1245,7 +1252,54 @@ namespace hgl::ecs
                 }
             }
 
+            snapshot.scene_prepass_us = FrameProfiler::GetUs(FrameProfileSlot::ScenePrePass);
+            snapshot.pre_begin_frame_us = FrameProfiler::GetUs(FrameProfileSlot::PreBeginFrame);
+            snapshot.transform_submit_us = FrameProfiler::GetUs(FrameProfileSlot::TransformSubmit);
+            snapshot.camera_publish_us = FrameProfiler::GetUs(FrameProfileSlot::CameraPublish);
+            snapshot.collect_phase_us = FrameProfiler::GetUs(FrameProfileSlot::CollectPhase);
+            snapshot.collect_cache_replay_us = FrameProfiler::GetUs(FrameProfileSlot::CollectCacheReplay);
+            snapshot.sync_world_addresses_us = FrameProfiler::GetUs(FrameProfileSlot::SyncWorldAddresses);
+            snapshot.batch_phase_us = FrameProfiler::GetUs(FrameProfileSlot::BatchPhase);
+            snapshot.buffer_commit_us = FrameProfiler::GetUs(FrameProfileSlot::BufferCommit);
+            snapshot.buffer_upload_us = FrameProfiler::GetUs(FrameProfileSlot::BufferUpload);
+            snapshot.frame_sync_us = FrameProfiler::GetUs(FrameProfileSlot::FrameSync);
+            snapshot.draw_record_us = FrameProfiler::GetUs(FrameProfileSlot::DrawRecord);
+            snapshot.submit_present_us = FrameProfiler::GetUs(FrameProfileSlot::SubmitPresent);
+            snapshot.vram_readback_count = cache.vram_readback_count;
+            snapshot.vram_readback_collect = cache.vram_readback_collect;
+            snapshot.vram_readback_batch = cache.vram_readback_batch;
+            snapshot.vram_readback_other = cache.vram_readback_other;
+
             hgl::graph::FrameDebugger::SetPipelineInspection(snapshot);
+
+            hgl::graph::FrameDebugger::CpuProfileSnapshot cpu_profile;
+            cpu_profile.valid = true;
+            cpu_profile.frame_time_us = FrameProfiler::SumUs();
+            cpu_profile.scene_prepass_us = snapshot.scene_prepass_us;
+            cpu_profile.acquire_swapchain_us = FrameProfiler::GetUs(FrameProfileSlot::AcquireSwapchain);
+            cpu_profile.pre_begin_frame_us = snapshot.pre_begin_frame_us;
+            cpu_profile.render_core_begin_us = FrameProfiler::GetUs(FrameProfileSlot::RenderCoreBegin);
+            cpu_profile.transform_submit_us = snapshot.transform_submit_us;
+            cpu_profile.camera_publish_us = snapshot.camera_publish_us;
+            cpu_profile.collect_phase_us = snapshot.collect_phase_us;
+            cpu_profile.collect_cache_replay_us = snapshot.collect_cache_replay_us;
+            cpu_profile.collect_main_loop_us = FrameProfiler::GetUs(FrameProfileSlot::CollectMainLoop);
+            cpu_profile.sync_world_addresses_us = snapshot.sync_world_addresses_us;
+            cpu_profile.batch_phase_us = snapshot.batch_phase_us;
+            cpu_profile.buffer_commit_us = snapshot.buffer_commit_us;
+            cpu_profile.buffer_upload_us = snapshot.buffer_upload_us;
+            cpu_profile.frame_sync_us = snapshot.frame_sync_us;
+            cpu_profile.begin_render_pass_us = FrameProfiler::GetUs(FrameProfileSlot::BeginRenderPass);
+            cpu_profile.draw_record_us = snapshot.draw_record_us;
+            cpu_profile.end_frame_us = FrameProfiler::GetUs(FrameProfileSlot::EndFrame);
+            cpu_profile.submit_present_us = snapshot.submit_present_us;
+            cpu_profile.app_tick_us = FrameProfiler::GetUs(FrameProfileSlot::AppTick);
+            cpu_profile.collect_items = cache.collected_items;
+            cpu_profile.vram_readback_count = cache.vram_readback_count;
+            cpu_profile.vram_readback_collect = cache.vram_readback_collect;
+            cpu_profile.vram_readback_batch = cache.vram_readback_batch;
+            cpu_profile.vram_readback_other = cache.vram_readback_other;
+            hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
         }
 
         // 桶组（几何批）数已在上方逐批用 `FrameProfiler::Count` 累加。此处不再重复统计。
