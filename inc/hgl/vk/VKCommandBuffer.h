@@ -145,6 +145,7 @@ struct RenderPassOptions
 {
     bool load_color = false;
     bool load_depth = false;
+    VkImageLayout color_old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageLayout depth_old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     bool use_scissor = false;
     VkRect2D scissor{};

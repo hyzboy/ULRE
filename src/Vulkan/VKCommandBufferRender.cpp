@@ -65,13 +65,21 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
 
         barriers[i].sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
         // The layout transition must be ordered after the acquire semaphore wait.
-        barriers[i].srcStageMask        =rt->IsSwapchain()
-                                         ?SemaphoreSubmit::SwapchainAcquireStage
-                                         :VK_PIPELINE_STAGE_2_NONE;
-        barriers[i].srcAccessMask       =VK_ACCESS_2_NONE;
+        const bool load_color = options && options->load_color;
+        barriers[i].srcStageMask        =load_color
+                                         ?VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                                         : (rt->IsSwapchain()
+                                             ?SemaphoreSubmit::SwapchainAcquireStage
+                                             :VK_PIPELINE_STAGE_2_NONE);
+        barriers[i].srcAccessMask       =load_color
+                                         ?VK_ACCESS_2_SHADER_READ_BIT
+                                         :VK_ACCESS_2_NONE;
         barriers[i].dstStageMask        =VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         barriers[i].dstAccessMask       =VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-        barriers[i].oldLayout           =VK_IMAGE_LAYOUT_UNDEFINED;
+        barriers[i].oldLayout           =(load_color
+                                         && options->color_old_layout!=VK_IMAGE_LAYOUT_UNDEFINED)
+                                         ?options->color_old_layout
+                                         :VK_IMAGE_LAYOUT_UNDEFINED;
         barriers[i].newLayout           =VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         barriers[i].srcQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
         barriers[i].dstQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
