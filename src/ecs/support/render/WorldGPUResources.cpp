@@ -475,7 +475,11 @@ namespace hgl::ecs
                                                const uint64_t transform_address,
                                                const uint64_t model_expansion_address,
                                                const uint64_t meshlet_work_item_address,
-                                               const uint64_t meshlet_work_item_count_address)
+                                               const uint64_t meshlet_work_item_count_address,
+                                               const uint64_t hzb_depth_address,
+                                               const uint32_t hzb_width,
+                                               const uint32_t hzb_height,
+                                               const uint32_t hzb_mip_count)
     {
         if (!world_addresses_table || !environment || !entity_render_state || !render_data)
             return false;
@@ -538,6 +542,11 @@ namespace hgl::ecs
                 pick(meshlet_work_item_address, dst->addr_meshlet_work_items);
             want.addr_meshlet_work_item_count =
                 pick(meshlet_work_item_count_address, dst->addr_meshlet_work_item_count);
+            want.addr_hzb_depth = pick(hzb_depth_address, dst->addr_hzb_depth);
+            want.hzb_width = hzb_width != 0 ? hzb_width : dst->hzb_width;
+            want.hzb_height = hzb_height != 0 ? hzb_height : dst->hzb_height;
+            want.hzb_mip_count = hzb_mip_count != 0 ? hzb_mip_count : dst->hzb_mip_count;
+            want.hzb_reserved = dst->hzb_reserved;
         }
 
         want.addr_shadow = pick(

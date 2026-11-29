@@ -49,6 +49,11 @@ namespace hgl::graph
                                                 // 不需要 CPU 知道部件数（与 "一桶一画" 契约的桥接点）。
         uint64_t addr_meshlet_work_items = 0;   // 逐帧槽 MeshletWorkItem 表；Task/Mesh 读取工作项和绝对 Meshlet 范围。
         uint64_t addr_meshlet_work_item_count = 0; // 逐帧槽 [count, overflow, capacity, reserved]。
+        uint64_t addr_hzb_depth = 0;            // 世界私有 HZB 保守深度缓冲；按 Mip 链连续存放。
+        uint32_t hzb_width = 0;                 // HZB Mip0 宽度。
+        uint32_t hzb_height = 0;                // HZB Mip0 高度。
+        uint32_t hzb_mip_count = 0;             // HZB Mip 链层级数。
+        uint32_t hzb_reserved = 0;              // 保留字段，保持 16B 对齐。
     };
 
     /// 表槽数 = per-frame 槽总数（每帧写自己那一槽）。

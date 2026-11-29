@@ -1534,6 +1534,9 @@ namespace gate
         { "addr_lights",               true  },   // T6b：光源行表（世界私有 LightRowTable；行 0 = 主方向光，按帧槽切份）
         { "addr_ambient_env",          true  },   // T1：环境光 provider 参数块（世界私有；单份 ⇒ 全帧槽同址）
         { "addr_model_expansion",      true  },   // T3.1：GPU 模型展开竞技场（世界私有；按帧槽切份，槽偏移在 GPUCullSystem 内部算好）
+        { "addr_meshlet_work_items",    true  },   // Meshlet WorkItem（世界私有；按帧槽切份）
+        { "addr_meshlet_work_item_count", true },   // Meshlet WorkItem 计数槽（世界私有；按帧槽切份）
+        { "addr_hzb_depth",             true  },   // HZB 保守深度缓冲（世界私有）
         // ── 设备级全局（跨世界共享的资源池 + 每帧槽字段）──
         { "addr_mesh_draw_params_pool", false },
         { "addr_geometry_aabb",         false },   // B3-i：GeometryAABB 池（设备级全局；与 MeshDrawParams 同 ID 索引）

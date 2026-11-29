@@ -23,6 +23,9 @@
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/buffer/BufferPolicy.h>
 #include <hgl/vk/VKBufferReadback.h>
+#include <hgl/vk/VKBindlessTextureManager.h>
+#include <hgl/vk/VKTexture.h>
+#include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/DebugCaptureQueue.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/type/Smart.h>
@@ -95,6 +98,7 @@ namespace hgl::ecs
         // VkPipelineLayout 双双泄漏（旧注释「由 MaterialManager 管理」是错的）。
         const bool had_pipeline = (compute_pipeline_ != nullptr);
         SAFE_CLEAR(compute_pipeline_);
+        SAFE_CLEAR(hzb_compute_pipeline_);
 
         // 派发资源显式释放（T3g 泄漏修复的另一半：与 CreateDispatchResources 一次
         // new 对应；fence/cmd 的最终归属由 DeviceQueue/DeviceBuffer 析构链处理）
@@ -119,8 +123,13 @@ namespace hgl::ecs
         SAFE_CLEAR(custom_data_out_buffer_);
         SAFE_CLEAR(meshlet_work_item_buffer_);
         SAFE_CLEAR(meshlet_work_item_count_buffer_);
+        SAFE_CLEAR(hzb_depth_buffer_);
         meshlet_work_item_addr_ = 0;
         meshlet_work_item_count_addr_ = 0;
+        hzb_depth_addr_ = 0;
+        hzb_width_ = 0;
+        hzb_height_ = 0;
+        hzb_mip_count_ = 0;
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
         SAFE_CLEAR(batch_tag_buffer_);
@@ -181,6 +190,12 @@ namespace hgl::ecs
         if (!CreateComputePipeline())
         {
             GLogError(u8"[GPUCullSystem] Failed to create compute pipeline");
+            return false;
+        }
+
+        if (!CreateHZBComputePipeline())
+        {
+            GLogError(u8"[GPUCullSystem] Failed to create HZB compute pipeline");
             return false;
         }
 
@@ -260,6 +275,248 @@ namespace hgl::ecs
         }
 
         GLogInfo(u8"[GPUCullSystem] Compute pipeline created successfully");
+        return true;
+    }
+
+    bool GPUCullSystem::CreateHZBComputePipeline()
+    {
+        auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        auto *shader_manager = gc ? gc->GetMaterialManager() : nullptr;
+        if (!shader_manager)
+            return false;
+
+        const AnsiString kProgramName("GPUCullSystem.HZBReduce");
+        struct HZBPushConstants
+        {
+            uint64_t hzb_addr;
+            uint32_t depth_handle;
+            uint32_t sampler_index;
+            uint32_t mip_index;
+            uint32_t src_offset;
+            uint32_t dst_offset;
+            uint32_t src_width;
+            uint32_t src_height;
+            uint32_t dst_width;
+            uint32_t dst_height;
+        };
+        static_assert(sizeof(HZBPushConstants) == 48,
+                      "HZBPushConstants layout mismatch");
+
+    #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
+        const OSString shader_rel(OS_TEXT("module/cull/hzb_reduce.comp"));
+        AnsiString shader_source;
+        if (!graph::mtl::ReadShaderLibraryText(shader_rel, shader_source)
+            || shader_source.IsEmpty())
+        {
+            GLogError(u8"[GPUCullSystem] Failed to load HZB shader: %ls",
+                      shader_rel.c_str());
+            return false;
+        }
+        hzb_compute_pipeline_ = shader_manager->CreateComputePipeline(
+            kProgramName, shader_source, sizeof(HZBPushConstants));
+    #else
+        hzb_compute_pipeline_ = shader_manager->CreateComputePipelineFromCache(
+            kProgramName, sizeof(HZBPushConstants));
+    #endif
+
+        if (!hzb_compute_pipeline_)
+        {
+            GLogError(u8"[GPUCullSystem] HZB compute pipeline is null");
+            return false;
+        }
+        return true;
+    }
+
+    bool GPUCullSystem::EnsureHZBResources()
+    {
+        if (!device_)
+            return false;
+
+        auto *render_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
+        auto *depth = render_target ? render_target->GetDepthTexture() : nullptr;
+        if (!depth)
+            return false;
+
+        const VkExtent3D *extent = depth->GetExtent();
+        if (!extent || extent->width == 0 || extent->height == 0)
+            return false;
+
+        const uint32_t width = extent->width;
+        const uint32_t height = extent->height;
+        if (hzb_depth_buffer_ && hzb_width_ == width && hzb_height_ == height)
+            return true;
+
+        SAFE_CLEAR(hzb_depth_buffer_);
+        hzb_depth_addr_ = 0;
+
+        uint32_t mip_width = width;
+        uint32_t mip_height = height;
+        uint32_t mip_count = 1;
+        while (mip_width > 1 || mip_height > 1)
+        {
+            mip_width = mip_width > 1 ? mip_width >> 1 : 1;
+            mip_height = mip_height > 1 ? mip_height >> 1 : 1;
+            ++mip_count;
+        }
+
+        VkDeviceSize total_floats = 0;
+        mip_width = width;
+        mip_height = height;
+        for (uint32_t mip = 0; mip < mip_count; ++mip)
+        {
+            total_floats += VkDeviceSize(mip_width) * VkDeviceSize(mip_height);
+            if (mip_width > 1) mip_width >>= 1;
+            if (mip_height > 1) mip_height >>= 1;
+        }
+
+        hgl::ValueArray<hgl::uint8> init;
+        const VkDeviceSize bytes = total_floats * sizeof(float);
+        if (!init.Resize(static_cast<int>(bytes)))
+            return false;
+        hgl::mem_fill(init.GetData(), hgl::uint8(0),
+                      static_cast<size_t>(init.GetCount()));
+
+        hzb_depth_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.HZBDepth",
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            bytes, bytes, init.GetData(),
+            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+        if (!hzb_depth_buffer_)
+            return false;
+
+        hzb_depth_addr_ =
+            device_->GetBufferDeviceAddressAligned16(hzb_depth_buffer_->GetBuffer());
+        hzb_width_ = width;
+        hzb_height_ = height;
+        hzb_mip_count_ = mip_count;
+
+        GLogInfo(u8"[GPUCullSystem] HZB resources: %ux%u, mip=%u, bytes=%llu",
+                 width, height, mip_count,
+                 static_cast<unsigned long long>(bytes));
+        return true;
+    }
+
+    bool GPUCullSystem::DispatchHZB(graph::ComputeCmdBuffer *cmd, uint32_t)
+    {
+        if (!cmd || !hzb_compute_pipeline_ || !hzb_depth_buffer_)
+            return false;
+
+        auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        auto *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
+        auto *render_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
+        auto *depth = render_target ? render_target->GetDepthTexture() : nullptr;
+        if (!bindless || !bindless->IsValid() || !depth)
+            return false;
+
+        const uint32_t depth_handle = bindless->RegisterTexture(depth);
+        if (depth_handle == 0)
+            return false;
+
+        const VkImage depth_image = depth->GetImage();
+        if (depth_image != VK_NULL_HANDLE)
+        {
+            VkImageSubresourceRange range{};
+            range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            range.baseMipLevel = 0;
+            range.levelCount = 1;
+            range.baseArrayLayer = 0;
+            range.layerCount = 1;
+            cmd->ImageMemoryBarrier2(depth_image,
+                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                                         | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                     VK_ACCESS_2_SHADER_READ_BIT,
+                                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     range);
+        }
+
+        struct HZBPushConstants
+        {
+            uint64_t hzb_addr;
+            uint32_t depth_handle;
+            uint32_t sampler_index;
+            uint32_t mip_index;
+            uint32_t src_offset;
+            uint32_t dst_offset;
+            uint32_t src_width;
+            uint32_t src_height;
+            uint32_t dst_width;
+            uint32_t dst_height;
+        };
+
+        bindless->BindToCmd(static_cast<VkCommandBuffer>(*cmd),
+                            hzb_compute_pipeline_->GetPipelineLayout(),
+                            1,
+                            VK_PIPELINE_BIND_POINT_COMPUTE);
+        cmd->BindPipeline(hzb_compute_pipeline_);
+
+        uint32_t src_width = hzb_width_;
+        uint32_t src_height = hzb_height_;
+        uint32_t src_offset = 0;
+        uint32_t dst_offset = 0;
+
+        for (uint32_t mip = 0; mip < hzb_mip_count_; ++mip)
+        {
+            const uint32_t dst_width =
+                mip == 0 ? src_width : (src_width > 1 ? src_width >> 1 : 1);
+            const uint32_t dst_height =
+                mip == 0 ? src_height : (src_height > 1 ? src_height >> 1 : 1);
+
+            HZBPushConstants pc{};
+            pc.hzb_addr = hzb_depth_addr_;
+            pc.depth_handle = depth_handle;
+            pc.sampler_index = 7u;
+            pc.mip_index = mip;
+            pc.src_offset = src_offset;
+            pc.dst_offset = dst_offset;
+            pc.src_width = src_width;
+            pc.src_height = src_height;
+            pc.dst_width = dst_width;
+            pc.dst_height = dst_height;
+
+            cmd->PushConstants(hzb_compute_pipeline_->GetPipelineLayout(),
+                               &pc, sizeof(pc));
+            cmd->Dispatch((dst_width + 7u) >> 3,
+                          (dst_height + 7u) >> 3, 1);
+
+            if (mip + 1u < hzb_mip_count_)
+            {
+                cmd->BufferMemoryBarrier2(hzb_depth_buffer_->GetBuffer(),
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_ACCESS_2_SHADER_WRITE_BIT,
+                                          VK_ACCESS_2_SHADER_READ_BIT);
+            }
+
+            src_offset = dst_offset;
+            src_width = dst_width;
+            src_height = dst_height;
+            dst_offset += dst_width * dst_height;
+        }
+
+        if (depth_image != VK_NULL_HANDLE)
+        {
+            VkImageSubresourceRange range{};
+            range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            range.baseMipLevel = 0;
+            range.levelCount = 1;
+            range.baseArrayLayer = 0;
+            range.layerCount = 1;
+            cmd->ImageMemoryBarrier2(depth_image,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                                         | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                     VK_ACCESS_2_SHADER_READ_BIT,
+                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                         | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                     range);
+        }
+
         return true;
     }
 
@@ -960,6 +1217,9 @@ namespace hgl::ecs
             VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
             VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if (EnsureHZBResources())
+            DispatchHZB(cmd, batch_slot);
 
         // ── 计数 GPU 侧清零（T3g：旧版 CPU `Write(&zero)` 是同步上传，去掉）──
         // ⚠ 防坑 1：FillBuffer 属 TRANSFER 阶段（`vkCmdFillBuffer` size=4/offset=0

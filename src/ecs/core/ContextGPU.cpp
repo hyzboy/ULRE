@@ -71,10 +71,23 @@ namespace hgl::ecs
 
         bool ECSContext::SyncGPUResourceAddresses()
         {
+            uint64_t hzb_depth_address = 0;
+            uint32_t hzb_width = 0;
+            uint32_t hzb_height = 0;
+            uint32_t hzb_mip_count = 0;
+            if (auto cull = GetSystem<GPUCullSystem>())
+            {
+                hzb_depth_address = cull->GetHZBDepthAddress();
+                hzb_width = cull->GetHZBWidth();
+                hzb_height = cull->GetHZBHeight();
+                hzb_mip_count = cull->GetHZBMipCount();
+            }
+
             return gpu_resources.SyncWorldAddresses(
                 Runner().GetFrameIndex(), ResolveTransformDeviceAddress(),
                 ResolveModelExpansionAddress(), ResolveMeshletWorkItemAddress(),
-                ResolveMeshletWorkItemCountAddress());
+                ResolveMeshletWorkItemCountAddress(),
+                hzb_depth_address, hzb_width, hzb_height, hzb_mip_count);
         }
 
         void ECSContext::SetEnvProfileID(graph::EnvProfileID id, bool take_ownership)

@@ -21,6 +21,11 @@ struct WorldAddressesData
     uint64_t addr_model_expansion;
     uint64_t addr_meshlet_work_items;
     uint64_t addr_meshlet_work_item_count;
+    uint64_t addr_hzb_depth;
+    uint hzb_width;
+    uint hzb_height;
+    uint hzb_mip_count;
+    uint hzb_reserved;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer WorldAddressesRef
@@ -35,6 +40,11 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Worl
     uint64_t addr_model_expansion;
     uint64_t addr_meshlet_work_items;
     uint64_t addr_meshlet_work_item_count;
+    uint64_t addr_hzb_depth;
+    uint hzb_width;
+    uint hzb_height;
+    uint hzb_mip_count;
+    uint hzb_reserved;
 };
 
 #endif // HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_WORLD_ADDRESSES_GLSL

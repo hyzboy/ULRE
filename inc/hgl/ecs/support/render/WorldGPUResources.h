@@ -90,7 +90,11 @@ namespace hgl::ecs
                                 uint64_t transform_address = 0,
                                 uint64_t model_expansion_address = 0,
                                 uint64_t meshlet_work_item_address = 0,
-                                uint64_t meshlet_work_item_count_address = 0);
+                                uint64_t meshlet_work_item_count_address = 0,
+                                uint64_t hzb_depth_address = 0,
+                                uint32_t hzb_width = 0,
+                                uint32_t hzb_height = 0,
+                                uint32_t hzb_mip_count = 0);
 
         uint64_t GetWorldAddressesAddress(const uint32_t frame_slot) const;
 

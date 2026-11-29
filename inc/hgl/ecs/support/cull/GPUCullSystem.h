@@ -268,6 +268,10 @@ namespace hgl::ecs
         graph::DeviceBuffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
         uint64_t GetMeshletWorkItemAddress() const { return meshlet_work_item_addr_; }
         uint64_t GetMeshletWorkItemCountAddress() const { return meshlet_work_item_count_addr_; }
+        uint64_t GetHZBDepthAddress() const { return hzb_depth_addr_; }
+        uint32_t GetHZBWidth() const { return hzb_width_; }
+        uint32_t GetHZBHeight() const { return hzb_height_; }
+        uint32_t GetHZBMipCount() const { return hzb_mip_count_; }
 
         /// 读回可见计数（**仅限对拍台架**，T3g）：生产路径零 CPU 同步 ⇒ 本函数
         /// **不等 GPU**，读到的可能是上一已定帧的值。调用方（CPUCullReferenceSystem）
@@ -339,6 +343,13 @@ namespace hgl::ecs
     private:
         // 创建 compute pipeline
         bool CreateComputePipeline();
+        bool CreateHZBComputePipeline();
+
+        /// 重建本世界 HZB 缓冲：宽高随主渲染目标变化；按 HZB Mip 链连续分配。
+        bool EnsureHZBResources();
+
+        /// 将上一帧主深度压缩为 HZB Mip 链（本帧设备地址写入 WorldAddresses）。
+        bool DispatchHZB(graph::ComputeCmdBuffer *cmd, uint32_t frame_slot);
 
         // 创建输出 buffer
         bool CreateOutputBuffers();
@@ -377,6 +388,7 @@ namespace hgl::ecs
 
         // Compute pipeline
         graph::ComputePipeline* compute_pipeline_ = nullptr;
+        graph::ComputePipeline* hzb_compute_pipeline_ = nullptr;
 
         // 输出 buffer
         graph::DeviceBuffer *visible_indices_buffer_ = nullptr;
@@ -427,6 +439,11 @@ namespace hgl::ecs
         uint64_t meshlet_work_item_addr_ = 0;
         graph::DeviceBuffer *meshlet_work_item_count_buffer_ = nullptr;
         uint64_t meshlet_work_item_count_addr_ = 0;
+        graph::DeviceBuffer *hzb_depth_buffer_ = nullptr;
+        uint64_t hzb_depth_addr_ = 0;
+        uint32_t hzb_width_ = 0;
+        uint32_t hzb_height_ = 0;
+        uint32_t hzb_mip_count_ = 0;
         /// 逐实例自定义色输出的**一次性白充填**闩。缓冲建出来是零（Vulkan 保证），
         /// 而零 = 「加色乘子 0」= 纯黑。着色器侧 `ResolveInstanceCustomColor()`
         /// 的语义默认是 `vec4(1.0)`（无逐实例色 = 不做调制），但那只覆盖
