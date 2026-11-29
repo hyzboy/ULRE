@@ -444,6 +444,7 @@ namespace hgl::ecs
         uint32_t hzb_width_ = 0;
         uint32_t hzb_height_ = 0;
         uint32_t hzb_mip_count_ = 0;
+        bool hzb_initialized_ = false;
         /// 逐实例自定义色输出的**一次性白充填**闩。缓冲建出来是零（Vulkan 保证），
         /// 而零 = 「加色乘子 0」= 纯黑。着色器侧 `ResolveInstanceCustomColor()`
         /// 的语义默认是 `vec4(1.0)`（无逐实例色 = 不做调制），但那只覆盖

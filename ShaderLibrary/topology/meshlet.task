@@ -13,6 +13,7 @@ layout(local_size_x = MESHLET_TASK_MAX_SURVIVORS) in;
 #include "module/descriptor/ssbo/meshlet_bounds_row.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
 #include "module/meshlet/meshlet_task_payload.glsl"
+#include "module/cull/hzb_cull.glsl"
 
 taskPayloadSharedEXT MeshletTaskPayload payload;
 
@@ -76,6 +77,8 @@ void main()
         const MeshletDescriptorData descriptor = descriptors.rows[descriptor_row];
         const MeshletBoundsData bound = bounds.rows[descriptor.bounds_index];
         const float local_radius = bound.center_radius.w;
+        vec3 hzb_world_center = bound.center_radius.xyz;
+        float hzb_world_radius = local_radius;
         bool transform_available = false;
         mat4 transform_matrix = mat4(1.0);
         if (model_expansion_address != 0ul && pc_root.addr_l2w != 0ul)
@@ -90,24 +93,26 @@ void main()
             }
         }
 
+        if (transform_available)
+        {
+            hzb_world_center =
+                (transform_matrix * vec4(bound.center_radius.xyz, 1.0)).xyz;
+            const float matrix_norm = sqrt(
+                dot(transform_matrix[0].xyz, transform_matrix[0].xyz)
+                + dot(transform_matrix[1].xyz, transform_matrix[1].xyz)
+                + dot(transform_matrix[2].xyz, transform_matrix[2].xyz));
+            hzb_world_radius = local_radius * matrix_norm;
+        }
+
         if (local_radius >= 0.0 &&
             camera_info_address != 0ul &&
             transform_available &&
             camera.frustum_planes[0].w >= 0.0)
         {
-                const vec3 local_center = bound.center_radius.xyz;
-                const vec3 world_center =
-                    (transform_matrix * vec4(local_center, 1.0)).xyz;
-                const float matrix_norm = sqrt(
-                    dot(transform_matrix[0].xyz, transform_matrix[0].xyz)
-                    + dot(transform_matrix[1].xyz, transform_matrix[1].xyz)
-                    + dot(transform_matrix[2].xyz, transform_matrix[2].xyz));
-                const float world_radius = local_radius * matrix_norm;
-
                 for (uint plane_index = 0u; plane_index < 6u; ++plane_index)
                 {
                     const vec4 plane = camera.frustum_planes[plane_index];
-                    if (dot(plane.xyz, world_center) + plane.w <= -world_radius)
+                    if (dot(plane.xyz, hzb_world_center) + plane.w <= -hzb_world_radius)
                     {
                         visible = false;
                         break;
@@ -164,6 +169,20 @@ void main()
                     visible = false;
             }
         }
+
+        if (visible
+                && world_addresses.addr_hzb_depth != 0ul
+                && world_addresses.hzb_mip_count != 0u
+                && !HZBTestSphere(world_addresses.addr_hzb_depth,
+                                  world_addresses.hzb_width,
+                                  world_addresses.hzb_height,
+                                  world_addresses.hzb_mip_count,
+                                  camera.vp,
+                                  hzb_world_center,
+                                  hzb_world_radius,
+                                  vec2(world_addresses.hzb_width,
+                                       world_addresses.hzb_height)))
+                visible = false;
     }
 
     meshlet_visible[gl_LocalInvocationIndex] = visible ? 1u : 0u;

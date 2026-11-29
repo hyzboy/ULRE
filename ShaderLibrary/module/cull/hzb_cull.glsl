@@ -1,0 +1,118 @@
+#ifndef HGL_SHADERLIB_MODULE_CULL_HZB_CULL_GLSL
+#define HGL_SHADERLIB_MODULE_CULL_HZB_CULL_GLSL
+
+layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer HZBDepthBufferRef
+{
+    float values[];
+};
+
+uint HZBGetMipOffset(uint mip, uint width, uint height)
+{
+    uint offset = 0u;
+    uint mip_width = width;
+    uint mip_height = height;
+    for (uint m = 0u; m < mip; ++m)
+    {
+        offset += mip_width * mip_height;
+        if (mip_width > 1u)
+            mip_width >>= 1u;
+        if (mip_height > 1u)
+            mip_height >>= 1u;
+    }
+    return offset;
+}
+
+bool HZBTestSphere(uint64_t hzb_addr,
+                   uint hzb_width,
+                   uint hzb_height,
+                   uint hzb_mip_count,
+                   mat4 view_projection,
+                   vec3 world_center,
+                   float world_radius,
+                   vec2 viewport_size)
+{
+    if (hzb_addr == 0ul || hzb_width == 0u || hzb_height == 0u
+        || hzb_mip_count == 0u || world_radius < 0.0)
+        return true;
+
+    vec3 min_p = world_center - vec3(world_radius);
+    vec3 max_p = world_center + vec3(world_radius);
+    vec2 ndc_min = vec2(1.0);
+    vec2 ndc_max = vec2(-1.0);
+    float near_depth = 1.0;
+    bool clipped_or_invalid = false;
+
+    for (uint axis_x = 0u; axis_x < 2u; ++axis_x)
+    for (uint axis_y = 0u; axis_y < 2u; ++axis_y)
+    for (uint axis_z = 0u; axis_z < 2u; ++axis_z)
+    {
+        vec3 corner = vec3(
+            axis_x == 0u ? min_p.x : max_p.x,
+            axis_y == 0u ? min_p.y : max_p.y,
+            axis_z == 0u ? min_p.z : max_p.z);
+        vec4 clip = view_projection * vec4(corner, 1.0);
+        if (clip.w <= 1e-5)
+        {
+            clipped_or_invalid = true;
+            continue;
+        }
+        vec3 ndc = clip.xyz / clip.w;
+        if (ndc.x < -1.0 || ndc.x > 1.0
+            || ndc.y < -1.0 || ndc.y > 1.0
+            || ndc.z < 0.0 || ndc.z > 1.0)
+            clipped_or_invalid = true;
+
+        ndc_min = min(ndc_min, ndc.xy);
+        ndc_max = max(ndc_max, ndc.xy);
+        near_depth = min(near_depth, ndc.z);
+    }
+
+    if (clipped_or_invalid)
+        return true;
+
+    vec2 uv_min = ndc_min * 0.5 + vec2(0.5);
+    vec2 uv_max = ndc_max * 0.5 + vec2(0.5);
+    vec2 pixel_min = uv_min * viewport_size;
+    vec2 pixel_max = uv_max * viewport_size;
+    vec2 screen_extent = max(pixel_max - pixel_min, vec2(1.0));
+
+    uint mip = 0u;
+    float span = max(screen_extent.x, screen_extent.y);
+    while (span > 2.0 && mip + 1u < hzb_mip_count)
+    {
+        span *= 0.5;
+        ++mip;
+    }
+
+    uint mip_width = hzb_width;
+    uint mip_height = hzb_height;
+    for (uint m = 0u; m < mip; ++m)
+    {
+        if (mip_width > 1u)
+            mip_width >>= 1u;
+        if (mip_height > 1u)
+            mip_height >>= 1u;
+    }
+
+    const uint mip_offset = HZBGetMipOffset(mip, hzb_width, hzb_height);
+    HZBDepthBufferRef hzb = HZBDepthBufferRef(hzb_addr);
+
+    vec2 mip_uv_min = clamp(uv_min, vec2(0.0), vec2(1.0));
+    vec2 mip_uv_max = clamp(uv_max, vec2(0.0), vec2(1.0));
+    ivec2 texel_min = ivec2(floor(mip_uv_min * vec2(mip_width, mip_height)));
+    ivec2 texel_max = ivec2(ceil(mip_uv_max * vec2(mip_width, mip_height)));
+    texel_min = clamp(texel_min, ivec2(0), ivec2(mip_width - 1u, mip_height - 1u));
+    texel_max = clamp(texel_max, ivec2(0), ivec2(mip_width - 1u, mip_height - 1u));
+
+    float hzb_max_depth = 0.0;
+    for (int y = texel_min.y; y <= texel_max.y; ++y)
+    for (int x = texel_min.x; x <= texel_max.x; ++x)
+    {
+        hzb_max_depth = max(hzb_max_depth,
+                            hzb.values[mip_offset + uint(y) * mip_width + uint(x)]);
+    }
+
+    return near_depth <= hzb_max_depth + 1e-5;
+}
+
+#endif

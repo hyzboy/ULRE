@@ -38,6 +38,7 @@
 #include "module/descriptor/ubo/scene_ubo.glsl"
 #include "module/descriptor/ecs/entity_gpu.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
+#include "module/cull/hzb_cull.glsl"
 
 // Push constants（per-dispatch，由引擎设置）
 // ⚠ 与 C++ `CullPushConstants` **逐字段同序同型**（u64 全部前置，u32 收尾）：
@@ -639,6 +640,19 @@ void expand_template_entity(const uint blk,
                                          max(length(part_l2w[1].xyz), length(part_l2w[2].xyz)));
 
             if (!sphere_visible(part_center, part.aabb_center_radius.w * part_scale))
+                continue;
+
+            if (world_addresses.addr_hzb_depth != 0ul
+                && world_addresses.hzb_mip_count != 0u
+                && !HZBTestSphere(world_addresses.addr_hzb_depth,
+                                  world_addresses.hzb_width,
+                                  world_addresses.hzb_height,
+                                  world_addresses.hzb_mip_count,
+                                  camera.vp,
+                                  part_center,
+                                  part.aabb_center_radius.w * part_scale,
+                                  vec2(world_addresses.hzb_width,
+                                       world_addresses.hzb_height)))
                 continue;
         }
 

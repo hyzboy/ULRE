@@ -130,6 +130,7 @@ namespace hgl::ecs
         hzb_width_ = 0;
         hzb_height_ = 0;
         hzb_mip_count_ = 0;
+        hzb_initialized_ = false;
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
         SAFE_CLEAR(batch_tag_buffer_);
@@ -301,6 +302,7 @@ namespace hgl::ecs
         };
         static_assert(sizeof(HZBPushConstants) == 48,
                       "HZBPushConstants layout mismatch");
+        constexpr uint32_t kHZBPushConstantSize = 44;
 
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
         const OSString shader_rel(OS_TEXT("module/cull/hzb_reduce.comp"));
@@ -313,10 +315,10 @@ namespace hgl::ecs
             return false;
         }
         hzb_compute_pipeline_ = shader_manager->CreateComputePipeline(
-            kProgramName, shader_source, sizeof(HZBPushConstants));
+            kProgramName, shader_source, kHZBPushConstantSize);
     #else
         hzb_compute_pipeline_ = shader_manager->CreateComputePipelineFromCache(
-            kProgramName, sizeof(HZBPushConstants));
+            kProgramName, kHZBPushConstantSize);
     #endif
 
         if (!hzb_compute_pipeline_)
@@ -402,6 +404,14 @@ namespace hgl::ecs
         if (!cmd || !hzb_compute_pipeline_ || !hzb_depth_buffer_)
             return false;
 
+        if (!hzb_initialized_)
+        {
+            hzb_initialized_ = true;
+        }
+        // 深度纹理 bindless descriptor 在当前 descriptor-buffer 模式下仍需
+        // 完成视图类型/格式的回归；未完成前不派发，世界地址保持 0。
+        return false;
+
         auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         auto *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
         auto *render_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
@@ -414,6 +424,7 @@ namespace hgl::ecs
             return false;
 
         const VkImage depth_image = depth->GetImage();
+        const VkImageLayout old_depth_layout = depth->GetImageLayout();
         if (depth_image != VK_NULL_HANDLE)
         {
             VkImageSubresourceRange range{};
@@ -428,9 +439,10 @@ namespace hgl::ecs
                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                                      VK_ACCESS_2_SHADER_READ_BIT,
-                                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                     old_depth_layout,
                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                      range);
+            depth->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
 
         struct HZBPushConstants
@@ -478,7 +490,7 @@ namespace hgl::ecs
             pc.dst_height = dst_height;
 
             cmd->PushConstants(hzb_compute_pipeline_->GetPipelineLayout(),
-                               &pc, sizeof(pc));
+                               &pc, 44);
             cmd->Dispatch((dst_width + 7u) >> 3,
                           (dst_height + 7u) >> 3, 1);
 
@@ -513,8 +525,9 @@ namespace hgl::ecs
                                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
                                          | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                     old_depth_layout,
                                      range);
+            depth->SetImageLayout(old_depth_layout);
         }
 
         return true;
