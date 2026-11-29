@@ -82,6 +82,12 @@ namespace hgl::ecs
     GPUCullSystem::GPUCullSystem()
         : System("GPUCullSystem")
     {
+        const char *env_hzb = getenv("ULRE_HZB_CULL");
+        if (env_hzb)
+        {
+            hzb_culling_enabled_ = (atoi(env_hzb) != 0);
+        }
+
         // T3i/2β：**必须晚于 RenderBatch 的批装配**——批标签/分区是本帧产物，
         // cull 要与本帧分区、本帧绘制三者同源（在 RenderCollect 会读到上一帧批归属
         // ⇒ 切片错位）。RenderFrameSync 位于"render pass 外、上传之后、绘制之前"，
@@ -1396,22 +1402,25 @@ namespace hgl::ecs
             VK_ACCESS_2_SHADER_WRITE_BIT,
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
 
-        // ── P2-2 诊断台架：只在存在 HZB 读回请求的帧上压缩主深度 ────────────────
-        // 该分支在 DebugBridge 关闭时整体不存在，生产帧不会因此多一次 compute pass。
+        // ── HZB 压缩派发 ────────────────
         bool hzb_diagnostic_dispatch = false;
-        if (ULRE_DEBUG_ON(DebugBridge))
+        const bool has_capture_req = ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_);
+        const bool need_hzb = hzb_culling_enabled_ || has_capture_req;
+        if (need_hzb && EnsureHZBResources())
         {
-            if (hzb_capture_id_
-                && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_)
-                && EnsureHZBResources())
+            if (!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
             {
-                // HZB compute pipeline 只在真正有读回请求时创建（生产路径不建）。
-                if (!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
+                if (has_capture_req)
                     graph::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_pipeline_unavailable");
-                else
+            }
+            else
+            {
+                const bool dispatched = DispatchHZB(cmd, frame_slot);
+                if (has_capture_req)
                 {
-                    hzb_diagnostic_dispatch = DispatchHZB(cmd, frame_slot);
-                    if (!hzb_diagnostic_dispatch)
+                    if (dispatched)
+                        hzb_diagnostic_dispatch = true;
+                    else
                         graph::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_dispatch_unavailable");
                 }
             }
@@ -1450,7 +1459,7 @@ namespace hgl::ecs
 
         // 缓冲只在**本帧命令缓冲提交之后**创建/注册：此处 `cmd` 已 End/Submit。
         // 创建失败（渲染目标尚未就绪）静默重试下一帧。
-        if (ULRE_DEBUG_ON(DebugBridge) && !hzb_capture_id_)
+        if ((hzb_culling_enabled_ || ULRE_DEBUG_ON(DebugBridge)) && !hzb_depth_buffer_)
             EnsureHZBResources();
         if(draw_count_capture_id_)
             graph::DebugCaptureQueue::ProcessBuffer(draw_count_capture_id_,draw_count_buffer_,

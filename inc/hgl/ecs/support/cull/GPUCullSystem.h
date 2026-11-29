@@ -273,6 +273,8 @@ namespace hgl::ecs
         uint32_t GetHZBWidth() const { return hzb_width_; }
         uint32_t GetHZBHeight() const { return hzb_height_; }
         uint32_t GetHZBMipCount() const { return hzb_culling_enabled_ ? hzb_mip_count_ : 0; }
+        void SetHZBCullingEnabled(bool enabled) { hzb_culling_enabled_ = enabled; }
+        bool IsHZBCullingEnabled() const { return hzb_culling_enabled_; }
         void SetCullDiagnosticFlags(uint32_t flags) { cull_diagnostic_flags_ = flags & 0xFFu; }
         void ClearCullDiagnosticFlags() { cull_diagnostic_flags_ = 0u; }
 
@@ -480,11 +482,8 @@ namespace hgl::ecs
         uint64_t hzb_capture_id_ = 0;
         uint64_t hzb_capture_serial_ = 0;
 
-        /// 生产 Hi-Z 遮挡剔除开关：P2–P4 验收通过前**恒为 false**。
-        /// 关闭时即使诊断缓冲已经存在（P2-2 需要它做对拍），也绝不把 HZB 地址/层数
-        /// 发布进 `WorldAddresses` —— 否则未经验证的 HZB 会被剔除着色器直接消费，
-        /// 表现为全场景误剔除/黑屏（缓冲初值全 0，反向 Z 下等于"遮挡一切"）。
-        bool hzb_culling_enabled_ = false;
+        /// 生产 Hi-Z 遮挡剔除开关。
+        bool hzb_culling_enabled_ = true;
         uint32_t cull_diagnostic_flags_ = 0u;
 
         /// 批 1.3 C5：一次性告警闩改**每实例**（每个世界一个 GPUCullSystem 实例 ⇒ 实例级 = 世界级）。

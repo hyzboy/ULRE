@@ -196,7 +196,8 @@ void main()
                                   hzb_world_center,
                                   hzb_world_radius,
                                   vec2(world_addresses.hzb_width,
-                                       world_addresses.hzb_height)))
+                                       world_addresses.hzb_height),
+                                  camera.use_reversed_z != 0u))
                 visible = false;
     }
 

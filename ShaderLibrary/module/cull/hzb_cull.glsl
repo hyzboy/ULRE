@@ -29,7 +29,8 @@ bool HZBTestSphere(uint64_t hzb_addr,
                    mat4 view_projection,
                    vec3 world_center,
                    float world_radius,
-                   vec2 viewport_size)
+                   vec2 viewport_size,
+                   bool reversed_z)
 {
     if (hzb_addr == 0ul || hzb_width == 0u || hzb_height == 0u
         || hzb_mip_count == 0u || world_radius < 0.0)
@@ -39,7 +40,7 @@ bool HZBTestSphere(uint64_t hzb_addr,
     vec3 max_p = world_center + vec3(world_radius);
     vec2 ndc_min = vec2(1.0);
     vec2 ndc_max = vec2(-1.0);
-    float near_depth = 1.0;
+    float near_depth = reversed_z ? 0.0 : 1.0;
     bool clipped_or_invalid = false;
 
     for (uint axis_x = 0u; axis_x < 2u; ++axis_x)
@@ -64,7 +65,7 @@ bool HZBTestSphere(uint64_t hzb_addr,
 
         ndc_min = min(ndc_min, ndc.xy);
         ndc_max = max(ndc_max, ndc.xy);
-        near_depth = min(near_depth, ndc.z);
+        near_depth = reversed_z ? max(near_depth, ndc.z) : min(near_depth, ndc.z);
     }
 
     if (clipped_or_invalid)
@@ -104,15 +105,28 @@ bool HZBTestSphere(uint64_t hzb_addr,
     texel_min = clamp(texel_min, ivec2(0), ivec2(mip_width - 1u, mip_height - 1u));
     texel_max = clamp(texel_max, ivec2(0), ivec2(mip_width - 1u, mip_height - 1u));
 
-    float hzb_max_depth = 0.0;
-    for (int y = texel_min.y; y <= texel_max.y; ++y)
-    for (int x = texel_min.x; x <= texel_max.x; ++x)
+    if (reversed_z)
     {
-        hzb_max_depth = max(hzb_max_depth,
-                            hzb.values[mip_offset + uint(y) * mip_width + uint(x)]);
+        float hzb_min_depth = 1.0;
+        for (int y = texel_min.y; y <= texel_max.y; ++y)
+        for (int x = texel_min.x; x <= texel_max.x; ++x)
+        {
+            hzb_min_depth = min(hzb_min_depth,
+                                hzb.values[mip_offset + uint(y) * mip_width + uint(x)]);
+        }
+        return near_depth >= hzb_min_depth - 1e-5;
     }
-
-    return near_depth <= hzb_max_depth + 1e-5;
+    else
+    {
+        float hzb_max_depth = 0.0;
+        for (int y = texel_min.y; y <= texel_max.y; ++y)
+        for (int x = texel_min.x; x <= texel_max.x; ++x)
+        {
+            hzb_max_depth = max(hzb_max_depth,
+                                hzb.values[mip_offset + uint(y) * mip_width + uint(x)]);
+        }
+        return near_depth <= hzb_max_depth + 1e-5;
+    }
 }
 
 #endif

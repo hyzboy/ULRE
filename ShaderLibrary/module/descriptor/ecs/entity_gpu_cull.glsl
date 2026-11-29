@@ -669,7 +669,8 @@ void expand_template_entity(const uint blk,
                                   part_center,
                                   part.aabb_center_radius.w * part_scale,
                                   vec2(world_addresses.hzb_width,
-                                       world_addresses.hzb_height)))
+                                       world_addresses.hzb_height),
+                                  camera.use_reversed_z != 0u))
                 continue;
         }
 
