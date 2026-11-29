@@ -68,6 +68,9 @@
 #ifndef MODEL_EXPANSION_FLAG_FAULT_WRONG_IDENTITY
 #define MODEL_EXPANSION_FLAG_FAULT_WRONG_IDENTITY 16384u
 #endif
+#ifndef MODEL_EXPANSION_FLAG_FAULT_WRONG_WORLD_TRANSFORM
+#define MODEL_EXPANSION_FLAG_FAULT_WRONG_WORLD_TRANSFORM 32768u
+#endif
 
 // ── 批的 dispatch 档（随 BatchInfoRow.topology 下发） ──
 // 真源：hgl::shader::contract::BatchTopology

@@ -20,6 +20,18 @@ int main()
         GLogError(u8"Cull diagnostic fault-name mask parsing failed");
         return 11;
     }
+    if (!CullDiagnosticComparator::ParseFaultName(
+            hgl::AnsiString("wrong_world_transform"), parsed_mask)
+        || parsed_mask
+            != hgl::graph::kModelExpansionFlagFaultWrongWorldTransform
+        || !CullDiagnosticComparator::ParseFaultName(
+            hgl::AnsiString("wrong_identity"), parsed_mask)
+        || parsed_mask
+            != hgl::graph::kModelExpansionFlagFaultWrongIdentity)
+    {
+        GLogError(u8"Cull diagnostic transform/identity fault parsing failed");
+        return 12;
+    }
 
     const uint32_t reference_pixels[]{
         1u, 1u, 3u, 12u,

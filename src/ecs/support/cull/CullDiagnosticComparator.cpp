@@ -50,6 +50,8 @@ namespace hgl::ecs
             out_fault_mask = graph::kModelExpansionFlagFaultForceMip0;
         else if (name == "wrong_identity")
             out_fault_mask = graph::kModelExpansionFlagFaultWrongIdentity;
+        else if (name == "wrong_world_transform")
+            out_fault_mask = graph::kModelExpansionFlagFaultWrongWorldTransform;
         else if (name == "none")
             return true;
         else
@@ -66,7 +68,8 @@ namespace hgl::ecs
             | graph::kModelExpansionFlagFaultReverseCone
             | graph::kModelExpansionFlagFaultForceHZBMiss
             | graph::kModelExpansionFlagFaultForceMip0
-            | graph::kModelExpansionFlagFaultWrongIdentity;
+            | graph::kModelExpansionFlagFaultWrongIdentity
+            | graph::kModelExpansionFlagFaultWrongWorldTransform;
         if ((fault_mask & ~known_mask) != 0u)
             return false;
         return true;

@@ -50,6 +50,7 @@ namespace hgl::shader::contract
         FaultForceHZBMiss = 4096u,
         FaultForceMip0 = 8192u,
         FaultWrongIdentity = 16384u,
+        FaultWrongWorldTransform = 32768u,
     };
 
     /// 批的 dispatch 档（随 `BatchInfoRow.topology` 下发，GLSL 宏 `TOPOLOGY_*`）。

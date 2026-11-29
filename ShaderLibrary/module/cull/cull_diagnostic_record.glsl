@@ -49,7 +49,10 @@ void record_cull_diagnostic(const uint arena_flags,
         return;
     }
 
-    diagnostic_buffer.records[record_index] = decision;
+    CullDiagnosticGPURecordData corrupted = decision;
+    if ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_IDENTITY) != 0u)
+        corrupted.entity_index += 1u;
+    diagnostic_buffer.records[record_index] = corrupted;
 }
 
 #endif

@@ -87,6 +87,8 @@ namespace hgl::graph
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultForceMip0);
     inline constexpr uint32_t kModelExpansionFlagFaultWrongIdentity =
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultWrongIdentity);
+    inline constexpr uint32_t kModelExpansionFlagFaultWrongWorldTransform =
+        static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::FaultWrongWorldTransform);
     inline constexpr uint32_t kModelExpansionDiagnosticStageShift =
         static_cast<uint32_t>(hgl::shader::contract::ModelExpansionFlag::DiagnosticStageShift);
     inline constexpr uint32_t kModelExpansionDiagnosticStageMask =

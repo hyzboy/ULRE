@@ -1687,7 +1687,8 @@ namespace hgl::ecs
                         | graph::kModelExpansionFlagFaultReverseCone
                         | graph::kModelExpansionFlagFaultForceHZBMiss
                         | graph::kModelExpansionFlagFaultForceMip0
-                        | graph::kModelExpansionFlagFaultWrongIdentity);
+                        | graph::kModelExpansionFlagFaultWrongIdentity
+                        | graph::kModelExpansionFlagFaultWrongWorldTransform);
 
                 if ((diagnostic_flags
                      & graph::kModelExpansionFlagDiagnosticRecords) != 0u

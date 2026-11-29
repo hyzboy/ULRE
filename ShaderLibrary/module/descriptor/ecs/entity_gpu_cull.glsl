@@ -721,9 +721,13 @@ void expand_template_entity(const uint blk,
         // 部件级细剔除（仅主帧 pass）：球测。`w < 0` = 始终可见哨兵
         if (blk == 0u && part.aabb_center_radius.w >= 0.0)
         {
-            const vec3 part_center = (part_l2w * vec4(part.aabb_center_radius.xyz, 1.0)).xyz;
+            vec3 part_center =
+                (part_l2w * vec4(part.aabb_center_radius.xyz, 1.0)).xyz;
+            const float part_radius = part.aabb_center_radius.w;
             const float part_scale = max(length(part_l2w[0].xyz),
                                          max(length(part_l2w[1].xyz), length(part_l2w[2].xyz)));
+            if ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_WORLD_TRANSFORM) != 0u)
+                part_center += vec3(part_radius * part_scale * 0.5, 0.0, 0.0);
 
             const uint part_frustum_stage =
                 CULL_DIAGNOSTIC_STAGE_S4_PART_FRUSTUM;

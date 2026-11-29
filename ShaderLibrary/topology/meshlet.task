@@ -111,6 +111,8 @@ void main()
             const vec3 world_center =
                 (transform_matrix * vec4(local_center, 1.0)).xyz;
             hzb_world_center = world_center;
+            if ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_WORLD_TRANSFORM) != 0u)
+                hzb_world_center += vec3(hzb_world_radius * 0.5, 0.0, 0.0);
             const float matrix_norm = sqrt(
                 dot(transform_matrix[0].xyz, transform_matrix[0].xyz)
                 + dot(transform_matrix[1].xyz, transform_matrix[1].xyz)
