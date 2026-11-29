@@ -388,10 +388,8 @@ public:
         usage       =tci->usage;
         owns_image  =tci->owns_image;
 
-        if(!tci->buffer&&!tci->pixels&&tci->image_layout==VK_IMAGE_LAYOUT_UNDEFINED)
-            image_layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        else
-            image_layout=tci->image_layout;
+        // Creating a VkImage does not transition it; keep the actual initial layout.
+        image_layout=tci->image_layout;
     }
 };//struct TextureData
 }//namespace hgl::graph
