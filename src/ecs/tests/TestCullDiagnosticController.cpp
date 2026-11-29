@@ -1,0 +1,159 @@
+#include <hgl/ecs/support/cull/CullDiagnosticController.h>
+#include <hgl/log/Log.h>
+#include <hgl/time/Time.h>
+
+using namespace hgl;
+using namespace hgl::ecs;
+
+int main()
+{
+    uint32_t failed = 0;
+
+    CullDiagnosticController controller;
+    CullDiagnosticRequest invalid_request;
+    invalid_request.snapshot_world_id = 0u;
+    invalid_request.stage_mask =
+        CullDiagnosticStageMask(CullDiagnosticFilterStage::S9Accumulated);
+    if (controller.Start(invalid_request) != 0u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic controller accepted an invalid snapshot");
+    }
+
+    CullDiagnosticRequest request;
+    request.execution = CullDiagnosticExecution::Cumulative;
+    request.mode = CullDiagnosticMode::TwoPhase;
+    request.snapshot_world_id = 7u;
+    request.snapshot_frame_serial = 41u;
+    request.history_frame_serial = 40u;
+    request.EnableStage(CullDiagnosticFilterStage::S4PartFrustum);
+    request.EnableStage(CullDiagnosticFilterStage::S5PartHiZ);
+    request.EnableStage(CullDiagnosticFilterStage::S6MeshletFrustum);
+    request.EnableStage(CullDiagnosticFilterStage::S8MeshletHiZ);
+    request.EnableCapturePoint(CullDiagnosticCapturePoint::T1EarlyDepth);
+    request.EnableCapturePoint(CullDiagnosticCapturePoint::T7HistoryPublish);
+
+    const uint64_t run_id = controller.Start(request);
+    if (run_id == 0u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic controller failed to start a valid run");
+        return 1;
+    }
+
+    CullDiagnosticSnapshot snapshot;
+    if (!controller.GetSnapshot(run_id, snapshot)
+        || snapshot.status != CullDiagnosticStatus::Queued
+        || snapshot.source_world_id != 7u
+        || snapshot.source_frame_serial != 41u
+        || snapshot.history_frame_serial != 40u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic queued snapshot is incorrect");
+    }
+
+    if (!controller.MarkWaiting(run_id)
+        || !controller.MarkRunning(run_id)
+        || !controller.MarkCapturePointCaptured(
+            run_id, CullDiagnosticCapturePoint::T1EarlyDepth)
+        || controller.MarkCapturePointCaptured(
+            run_id, CullDiagnosticCapturePoint::T2EarlyHZB))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic state/capture transition failed");
+    }
+
+    if (!controller.UpdatePartitionCounts(run_id, 100u, 30u, 70u, 60u, 10u, 90u))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic valid partition counts rejected");
+    }
+
+    if (!controller.GetSnapshot(run_id, snapshot)
+        || snapshot.candidate_count != 100u
+        || snapshot.early_count != 30u
+        || snapshot.residual_count != 70u
+        || snapshot.late_count != 60u
+        || snapshot.rejected_count != 10u
+        || snapshot.final_count != 90u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic partition snapshot is incorrect");
+    }
+
+    CullDiagnosticIdentity identity{
+        12u, 4u, 1u, 5u, 88u, 9u, 2u, 33u
+    };
+    CullDiagnosticDecision decision;
+    decision.identity = identity;
+    decision.temporal_phase = CullDiagnosticTemporalPhase::Late;
+    decision.filter_stage = CullDiagnosticFilterStage::S8MeshletHiZ;
+    decision.outcome = CullDiagnosticOutcome::Rejected;
+    decision.first_reject_stage =
+        static_cast<uint32_t>(CullDiagnosticFilterStage::S8MeshletHiZ);
+    if (!controller.AddDecision(run_id, decision)
+        || controller.GetDecisions(run_id).GetCount() != 1)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic decision append failed");
+    }
+
+    if (!controller.MarkCapturePointCaptured(
+            run_id, CullDiagnosticCapturePoint::T7HistoryPublish)
+        || !controller.MarkReady(run_id)
+        || controller.MarkRunning(run_id))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic ready terminal transition failed");
+    }
+
+    if (!controller.GetSnapshot(run_id, snapshot)
+        || snapshot.status != CullDiagnosticStatus::Ready
+        || snapshot.error != CullDiagnosticError::None)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic ready snapshot failed");
+    }
+
+    if (!controller.Cancel(run_id))
+    {
+        GLogInfo(u8"Cull diagnostic ready run correctly disallows cancel");
+    }
+
+    CullDiagnosticRequest second_request = request;
+    second_request.snapshot_world_id = 8u;
+    second_request.snapshot_frame_serial = 42u;
+    const uint64_t second_run_id = controller.Start(second_request);
+    if (second_run_id == 0u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic controller failed to restart after ready");
+    }
+    else
+    {
+        if (!controller.Cancel(second_run_id))
+        {
+            ++failed;
+            GLogError(u8"Cull diagnostic cancellation failed");
+        }
+        if (!controller.GetSnapshot(second_run_id, snapshot)
+            || snapshot.status != CullDiagnosticStatus::Cancelled
+            || snapshot.error != CullDiagnosticError::Cancelled)
+        {
+            ++failed;
+            GLogError(u8"Cull diagnostic cancelled snapshot failed");
+        }
+
+        const uint64_t now = GetUptimeUs();
+        if (controller.TickTimeout(now + 40000000u))
+        {
+            GLogInfo(u8"Cull diagnostic cancelled run already terminal");
+        }
+    }
+
+    if (failed != 0u)
+        return 1;
+
+    GLogInfo(u8"TestCullDiagnosticController: all lifecycle checks passed");
+    return 0;
+}

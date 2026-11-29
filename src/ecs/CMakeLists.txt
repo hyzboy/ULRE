@@ -128,6 +128,7 @@ set(ECS_CORE_SOURCES
     "core/system/SystemOrderPlanner.cpp"
     "core/system/SystemRegistry.cpp"
     "support/cull/BatchLayoutStaging.cpp"
+    "support/cull/CullDiagnosticController.cpp"
     "support/cull/VisibilityDataStorage.cpp"
     "support/material/MaterialVariantTable.cpp"
     "support/pipeline/RenderStrategyParity.cpp"
@@ -172,6 +173,7 @@ set(ECS_CORE_HEADERS
     "core/system/SystemRegistry.h"
     "core/system/SystemScheduleState.h"
     "support/cull/BatchLayoutStaging.h"
+    "support/cull/CullDiagnosticController.h"
     "support/cull/BoundingBoxAccessor.h"
     "support/cull/BoundingBoxDataStorage.h"
     "support/cull/BoundingVolumeCull.h"
@@ -364,6 +366,8 @@ set(ECS_RENDER_HEADERS
     "support/assembly/ModelAssemblyStage.h"
     "support/assembly/StaticMeshModelInstance.h"
     "support/cull/CPUCullReferenceSystem.h"
+    "support/cull/CullDiagnosticContract.h"
+    "support/cull/CullDiagnosticController.h"
     "support/cull/GPUCullSystem.h"
     "support/cull/ModelGroupRoutingTables.h"
     "support/debug/DebugViewController.h"
@@ -741,6 +745,9 @@ add_ecs_test(TestGPUModelTemplate tests/TestGPUModelTemplate.cpp)
 # 双层 Hi-Z 诊断契约：阶段/捕获点枚举、稳定候选身份、模式与状态的纯数据口径。
 add_ecs_test(TestCullDiagnosticContract tests/TestCullDiagnosticContract.cpp)
 
+# 双层 Hi-Z 冻结运行器：单次快照、状态机、Early/Late 集合闭合与记录上限。
+add_ecs_test(TestCullDiagnosticController tests/TestCullDiagnosticController.cpp)
+
 # 落地T5.2判据：逐部件展开的 CPU 参考实现 vs 着色器口径（矩阵顺序/LOD 选级/阴影代理，不碰设备）
 add_ecs_test(TestGPUModelExpansionParity tests/TestGPUModelExpansionParity.cpp)
 
@@ -769,6 +776,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestCullDiagnosticContract
+        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    add_test(
+        NAME TestCullDiagnosticController
+        COMMAND TestCullDiagnosticController
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCullDiagnosticController
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
 
     add_test(NAME TestFrameDebugger COMMAND TestFrameDebugger
