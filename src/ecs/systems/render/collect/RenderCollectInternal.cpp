@@ -5,6 +5,9 @@
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/geo/VKGeometry.h>
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/asset/GeometryAssetRegistry.h>
+#include <hgl/graph/asset/GeometryAsset.h>
 
 namespace hgl::ecs
 {
@@ -88,6 +91,49 @@ namespace hgl::ecs
                             &asset_geometry->GetGeometryVertexFormat();
                     out_primitive_type = asset->GetPrimitiveType();
                 }
+            }
+
+            bool ResolveTemplateGroupBuildInputs(
+                ECSContext *world,
+                const ValueArray<uint32_t> &slot_geometry,
+                graph::PrimitiveType &out_primitive_type,
+                const graph::GeometryVertexFormat *&out_geometry_vertex_format)
+            {
+                out_primitive_type = graph::PrimitiveType::Triangles;
+                out_geometry_vertex_format = nullptr;
+
+                if (!world)
+                    return false;
+
+                auto *graphics = world->Environment().GetGraphicsContext();
+                if (!graphics)
+                    return false;
+
+                auto *geometry_registry = graphics->GetGeometryAssetRegistry();
+                if (!geometry_registry)
+                    return false;
+
+                for (int slot = 0; slot < slot_geometry.GetCount(); ++slot)
+                {
+                    const uint32_t geometry_id = slot_geometry[slot];
+                    if (geometry_id == 0u)
+                        continue;
+
+                    const auto &assets = geometry_registry->GetAssets();
+                    for (int asset_index = 0; asset_index < assets.GetCount(); ++asset_index)
+                    {
+                        auto *asset = assets[asset_index];
+                        auto *geometry = asset ? asset->GetGeometry() : nullptr;
+                        if (geometry && geometry->GetGeometryID() == geometry_id)
+                        {
+                            out_geometry_vertex_format =
+                                &geometry->GetGeometryVertexFormat();
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
             }
         }//namespace render_collect
     }//namespace detail

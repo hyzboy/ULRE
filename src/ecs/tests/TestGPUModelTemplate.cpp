@@ -124,7 +124,8 @@ namespace
             || offsetof(ssbo::MeshletWorkItem, meshlet_flags) != 24
             || offsetof(ssbo::MeshletWorkItem, reserved) != 28
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
-            || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity != 65536u
+            || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity
+                != hgl::ecs::GPUCullSystem::kArenaRows
             || sizeof(GlobalAddresses) != 120
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;

@@ -214,17 +214,14 @@ namespace hgl::ecs
 
             const uint32_t shading_group_count = (tpl_row->shading_group_count != 0) ? tpl_row->shading_group_count : 1u;
             const uint32_t b_count = tpl_row->part_bucket_count;
-            graph::PrimitiveType primitive_type;
-            const graph::GeometryVertexFormat *vertex_format = nullptr;
-            GetPrimitiveProgramBuildInputs(entity, primitive_type, vertex_format);
 
             for (uint32_t g = 0; g < shading_group_count; ++g)
             {
                 TemplateShadingGroupDesc grp;
                 grp.runtime_row = material_slot.row;
                 grp.casts_shadow = CanCastShadow(entity);
-                grp.primitive_type = primitive_type;
-                grp.vertex_format = vertex_format;
+                grp.primitive_type = graph::PrimitiveType::Triangles;
+                grp.vertex_format = nullptr;
 
                 ValueArray<uint32_t> slot_geo;
                 ValueArray<uint32_t> slot_cnt;
@@ -259,6 +256,21 @@ namespace hgl::ecs
                 grp.slot_geometry = slot_geo;
                 grp.slot_count = slot_cnt;
                 grp.slot_meshlet_counts = slot_meshlet_counts;
+
+                graph::PrimitiveType resolved_primitive_type = grp.primitive_type;
+                const graph::GeometryVertexFormat *resolved_vertex_format = nullptr;
+                if (ResolveTemplateGroupBuildInputs(
+                        world, grp.slot_geometry,
+                        resolved_primitive_type, resolved_vertex_format))
+                {
+                    grp.primitive_type = resolved_primitive_type;
+                    grp.vertex_format = resolved_vertex_format;
+                }
+                else
+                {
+                    GetPrimitiveProgramBuildInputs(
+                        entity, grp.primitive_type, grp.vertex_format);
+                }
                 binding.groups.Add(grp);
             }
 

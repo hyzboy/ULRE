@@ -94,7 +94,10 @@ namespace hgl::ecs
 
             graph::PrimitiveType primitive_type;
             const graph::GeometryVertexFormat *vertex_format = grp_desc.vertex_format;
-            if (!vertex_format)
+            if (!ResolveTemplateGroupBuildInputs(
+                    world, grp_desc.slot_geometry,
+                    primitive_type, vertex_format)
+                && !vertex_format)
                 GetPrimitiveProgramBuildInputs(entity, primitive_type, vertex_format);
             bool use_meshlet_task_pipeline = false;
             if (!shadow_pass
