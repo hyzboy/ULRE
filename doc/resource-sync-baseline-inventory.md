@@ -211,7 +211,7 @@ S1 已收敛：`VKBufferReadback.cpp` 改走 `cmd->PipelineBarrier2(&dependency)
 | U8 | part_history 的 ping-pong（两块、`write = read ^ 1`）是否足以承担"帧 N 读 A → 帧 N+1 写 A"这条 1 帧间隔的 WAR，而计划对该写声明的是 `discard = true`（不产生 WAR） | submit 与下一帧录制之间的实际等待点；同队列执行顺序是否覆盖该窗口 | 当前只能报"由双缓冲 + 同队列顺序承担"，不能报"已被计划保证"；不得据此删除 part_history 的清零屏障。S7：回退帧现在也回写真实收尾状态（§10），但 PLAN 对该写仍是 `discard`，WAR 窗口仍未由计划承担 |
 | U9 | GPU 查询为何"前三个 pass 就绪、后五个不就绪"（表 7.1）。与 `vksyncauto` 开关无关，已排除同步迁移 | 查询池重置时机与提交完成点的对应关系 | 只能报现象与分段；不得归因到 AMD 驱动，不得当成同步缺陷 |
 | U10 | ~~HZB bench 的 `no_gpu_history` 成因~~ | 已解决：查询未就绪 ⇒ `VKQueryProfiler` 成帧在 `PushHistory` 之前 `return false`（`:295`/`:335`/`:346`）⇒ 历史恒空 ⇒ 基准读不到历史。**上游仍待查**（见 U9） | 只能报 `no_gpu_history` 的机制；HZB 性能收益仍记 UNKNOWN，不得写成"无收益"或"有收益" |
-| U11 | D7 门禁的可执行台架（表 7.2）：`CullAcceptanceFixture` 已注册但当前树未构建 | 构建该目标并跑有限帧 | D7 只能记 UNKNOWN；不得当成同步修复的证据。S7 未改变这一状态 |
+| U11 | D7 门禁的 `cull_identity` 目标（表 7.2）。**T4 已查明**：台架可构建、可运行、桥接正常、fixture 请求视图成功，但 `get_debug_view` 随后报 `requested_mode=off` / `target_id=0` ⇒ `run_d7.py` 全部 25 项 `no_cull_identity_target` | `RequestMode` 成功后是谁把 `requested` 复位成 `Off`（`ClearStatus(world,false)` 按设计不动它） | D7 只能记 UNKNOWN；不得当成同步修复的证据。**已从"台架不可用"精化为"请求丢失"**，是独立缺陷 |
 
 ---
 
@@ -356,19 +356,25 @@ pass[7]=UnifiedOpaquePass single_r=1 avail=0
 
 **帧采纳策略未改**：未就绪仍然不采纳本帧，`hzb_bench` 依旧 `no_gpu_history`。因此这一步只消除误导性日志，**不**解决 U9/U10。
 
-### 7.2 D7 零误剔除门禁：没有可执行台架
+### 7.2 D7 零误剔除门禁：台架能跑，但 cull_identity 目标从不出现
 
-`tools/hzb-acceptance/run_d7.py` 的判定链第 1 步就要启动 `CullAcceptanceFixture`（`CAF_DEBUG_VIEW=cull_identity`）。本轮核对：
+`tools/hzb-acceptance/run_d7.py` 的判定链第 1 步就要启动 `CullAcceptanceFixture`（`CAF_DEBUG_VIEW=cull_identity`）。
 
-| 事实 | 结论 |
-|---|---|
-| 目标已注册（`example/Cull/CMakeLists.txt:8`，`CreateProject(CullAcceptanceFixture …)`，无 option 门控） | 源码与构建规则都在 |
-| `build/out/Windows_64_Release/` 下**没有** `CullAcceptanceFixture.exe` | 当前树未构建该目标 ⇒ D7 无法启动 |
-| `run_d7.py` 退出码 2 = 证据不足（UNKNOWN），不是 FAIL | 不得记成 PASS，也不得记成"同步有问题" |
+**T4 已把台架建起来并跑通**，结论比之前精确一层：
 
-因此 D7 的现状有两层缺口：**台架没构建**（工程问题）与**此前的 Debug View 失败**（缺陷，未定位）。两者都是独立缺陷，不能变成同步修复的证明。
+| 事实 | 证据 | 结论 |
+|---|---|---|
+| 目标可构建 | `cmake --build ... --target CullAcceptanceFixture` → `CullAcceptanceFixture.vcxproj -> ...exe` | 之前的"未构建"只是输出被清，不是不可用 |
+| 台架可运行并开桥 | `CAF_FRAMES=3000000` 启动后 `\\.\pipe\ulre_render_debug` 存在，`get_debug_view` 返回 `valid:true` | 桥接链路正常 |
+| fixture 确实请求了视图 | 日志 `[#41] [CAF] CAF_DEBUG_VIEW=cull_identity`（该行只在 `DebugViewController::RequestMode` 成功后打印，`CullAcceptanceFixture.cpp:407-412`） | 请求**成功**发出 |
+| 但状态里没有它 | `get_debug_view` → `{"mode":"off","requested_mode":"off","target_id":0,"batches":0}` | **请求在应用到 pass 之前丢失**，因此没有离屏目标 |
+| `run_d7.py` 结果 | 25 × `UNKNOWN` / `reason: no_cull_identity_target`，`gate: UNKNOWN`，退出码 2 | 证据不足，**不是** PASS，也不是 FAIL |
 
-不构建、不运行的理由：本轮深度是"查明+文档化"。构建该目标并跑 400 帧属于独立排查线，需要单独的时间与外部超时管理。
+**这一层定位是本轮的真实收获**：D7 不是"台架不存在"，而是"fixture 请求了 `cull_identity`，但共享状态随后显示 `requested_mode=off`，于是 `DebugViewPass` 每帧走 `mode==Off` 分支 `DropWorld` + `ClearStatus`（`DebugViewPass.cpp:429-440`），永远不建离屏目标"。
+
+**未定位的部分**：`RequestMode` 成功后是谁把 `requested` 复位成 `Off` 的。`ClearStatus(world,false)` 按设计**不**动 `requested`（`DebugViewState.cpp:116-122`），只有 `shutdown=true` 才复位；因此"请求丢失"发生在别处，原因未知。记为独立缺陷，不与同步迁移关联。
+
+`run_d7.py` 退出码 2 = 证据不足（UNKNOWN），不得记成 PASS，也不得记成"同步有问题"。
 
 ### 7.3 HZB 性能 `no_gpu_history`
 
