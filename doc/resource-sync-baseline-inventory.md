@@ -2,7 +2,7 @@
 
 依据：`doc/resource-sync-debugbridge-migration-plan.md` §S0。
 本文件只记录**实测事实**与**缺口**，不含建议改动，也不把未验证现象定性。
-状态：静态清点已完成；运行基线（第 6 张表）待 `scripts/ci/sync-baseline.ps1` 回传。
+状态：静态清点已完成；S1 的开关等价证据见第 6 表（`single` / `off` 两种模式待补）。
 
 ---
 
@@ -199,20 +199,30 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 
 ---
 
-## 表 6　运行基线（待回传）
+## 表 6　运行基线（S1 实测）
 
-执行：
+执行（`scripts/ci/sync-baseline.ps1`；产物在 gitignore 的 `.ulre-analysis/` 下，仅本机证据）：
 
 ```powershell
-pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre-analysis\sync-baseline
+pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre-analysis\sync-s1-off
 ```
 
-| 用例 | 退出码 | 帧数 | validation | 产物目录 | 结论 |
-|---|---|---|---|---|---|
-| two_phase | 待填 | 待填 | 待填 | 待填 | 待填 |
-| single | 待填 | 待填 | 待填 | 待填 | 待填 |
-| off | 待填 | 待填 | 待填 | 待填 | 待填 |
+| 用例 | 退出码 | 追踪通道 | stdout 行数 | `SYNC-HAZARD-*` | `HZB_BENCH` | 产物目录 |
+|---|---|---|---|---|---|---|
+| two_phase（诊断关） | 0 | `vksync=false` | 767 | **20** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-off\20261130-190422-two_phase-60` |
+| two_phase（诊断开） | 0 | `vksync=true` | 1260 | **20** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-on2\20261130-190514-two_phase-60` |
 
-回传后由本文件补充：barrier 总数、wrapper 计数、`[QUEUE][SYNC]` 行、`no_gpu_history` / `VK_NOT_READY` 原样记录（**不改写成 PASS**）。
+诊断开态末行：
+
+```text
+[SYNC-TRACE] enabled=1 frames=59 events=2890 publish_skipped=0 latest_capture=59
+```
+
+结论口径：
+
+- **开关前后 `SYNC-HAZARD-*` 数量相同（20 → 20）**，说明 S1 的观测层没有改变同步行为；但 20 条 hazard 是**既有**问题，本表不把它们改写成 PASS，也不归因到本次改动或驱动。
+- `no_gpu_history` 与文档 §6 一致：HZB bench 在该场景无 GPU 历史证据，保持 `unavailable`。
+- `publish_skipped=0`：60 帧内没有出现"读取租约冲突导致丢弃发布"，但帧数（59）说明有一帧未经过 `BeginManagedRenderFrame`/`EndManagedRenderFrame` 的收支（首帧或 bench 提前退出），因此 `covered_frames < requested_frames` 必须如实保留。
+- 该场景未触发 4096 事件上限；上限与丢弃计数由 `TestSyncTrace` 的纯 CPU 用例覆盖。
 
 
