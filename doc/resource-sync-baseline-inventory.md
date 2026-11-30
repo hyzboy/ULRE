@@ -204,6 +204,7 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 | U5 | `Update` 与 `RecordInlineMainCull` 两条 cull 路径的实际启用条件。**已查明**：两条路径是**不同视图**而非重复——`Update`（`:2522`）硬编码 `CullPhaseMode::TwoPhaseEarly` + `CullOutputStream::Shadow`（阴影视图），`RecordInlineMainCull`（`:2244`）接受调用方传入的 `phase_mode`（主视图 `MainEarly`/`MainLate`/`Single`）；屏障构成逐项对应（`:2465` 对 `:2868`、`:2339` 对 `:2757`、`:2376` 对 `:2828`），都带 `discard` 清零。**未查明**：`Update` 的调用时机（`DefaultSystems.cpp:124` 只做注册，`System::Update` 由哪个执行阶段驱动） | 运行时 phase 证据 | 不能只改一条就宣称覆盖；两条都要迁移才算"cull 全覆盖" |
 | U6 | 第三方 `GLTFConvert` 的屏障 | 是否参与主帧 | 标 `external`，不统计 |
 | U7 | ~~`VKBufferReadback.cpp:59` 的 barrier 是否与调度器同一 cmdbuffer~~ | 已解决：S1-4 改走 `cmd->PipelineBarrier2`，归入唯一提交点 | 可计入 wrapper 覆盖 |
+| U8 | part_history 的 ping-pong（两块、`write = read ^ 1`）是否足以承担"帧 N 读 A → 帧 N+1 写 A"这条 1 帧间隔的 WAR，而计划对该写声明的是 `discard = true`（不产生 WAR） | submit 与下一帧录制之间的实际等待点；同队列执行顺序是否覆盖该窗口 | 当前只能报"由双缓冲 + 同队列顺序承担"，不能报"已被计划保证"；不得据此删除 part_history 的清零屏障 |
 
 ---
 

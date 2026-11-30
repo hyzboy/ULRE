@@ -203,9 +203,31 @@ GPUCullSystem.cpp:2868  （Update 路径）
 
 结论上限：这条边**不计入**"无人管辖"，而是计入"手动表达、未进计划"。在盘点表里应标 `manual-observed`，不是 `manual-unobserved`。
 
-#### 7.5.2 其余
+#### 7.5.2 part_history：双缓冲 ping-pong，边是单向的
 
-- part_history 的跨帧依赖仍由其自身的 clear/commit 路径管理。
+part_history 不是"无人管辖"，而是**由它自己的 ping-pong 状态机管辖**。时序如下（全部已核对）：
+
+| 环节 | 位置 | 事实 |
+|---|---|---|
+| 缓冲数量 | `PartHistoryVisibilityBuffer.cpp:134`（`for i<2`） | **两块**，`GPUCullSystem.PartHistory[0]` / `[1]`，均带 `SHADER_DEVICE_ADDRESS` |
+| 索引翻转 | `PartHistoryVisibilityBuffer.h:64`（`GetWriteIndex`）、`.cpp:70`（`Commit` 里 `read_index ^= 1u`） | `write = read ^ 1`；只有 `write_contents_produced` 时才翻转 |
+| 每帧清零写 | `GPUCullSystem.cpp:2333` → `RecordClearWriteBuffer`（`:185`） | 仅 `TwoPhaseEarly`；`FillBuffer` 整块除 header + `TRANSFER_WRITE → COMPUTE_SHADER_READ\|WRITE` |
+| 清零后产出 | `GPUCullSystem.cpp:2476` → `MarkWriteContentsProduced`（`:209`） | 仅 `TwoPhaseLate`；标记"内容已写出" |
+| 读侧地址 | `GPUCullSystem.cpp:1947` | `arena.part_history_read_addr`（BDA，隐式读），配 `:1949` 的 `history_flags` |
+| 帧末提交 | `WorldRenderRunner.cpp:1455` → `CommitPartHistoryFrame`（`GPUCullSystem.cpp:475`） | 用 `submit_ok`；失败则不翻转（`.cpp:223` 早退） |
+| 失效 | `GPUCullSystem.cpp:462`（`InvalidateHistory`） | `DebugViewMode::CullIdentity` 时不发布，直接失效 |
+
+**依赖方向**：帧 N 读 A、写 B，提交后 `read=B / write=A`；帧 N+1 读 B、写 A。因此"被写的块"正是"上一帧被读的块"——WAR 间隔只有 **1 帧**，而 ping-pong 深度是 2。
+
+**计划里只有一半**：S3 声明的是**写侧**（`GPUCullSystem.cpp:847` 取 `GetWriteBuffer()`，`discard = true`）。读侧是 BDA 隐式读，没有声明。所以规划器看到的是"每帧对某一块做 discard 写"，看不到"上一帧读过它"。
+
+**为什么现在不接管**（记录，不硬修）：
+
+1. `discard = true` 在这里是正确的语义（内容要被整块重写），但它同时意味着**不产生 WAR**。WAR 间隔只有 1 帧，而这个"1 帧够不够"取决于 submit 与下一帧录制之间的实际等待点。
+2. 读侧是 BDA，声明它需要与 `history_flags` 的门控保持一致（历史无效的帧不读），否则会出现"声明了不存在的读"。
+3. 属于 S7「逐域扩大覆盖」：先补 ping-pong 时序用例（含提交失败、视图切换失效），再迁移。
+
+结论上限：当前危险区由**双缓冲 + 同队列执行顺序**承担，不由计划承担；这一点**未经运行时证明**，记为 UNKNOWN（见盘点表 U8）。在盘点表里标 `manual-observed`。
 
 ### 7.6 S5 结论：HZB 后置屏障保留
 
