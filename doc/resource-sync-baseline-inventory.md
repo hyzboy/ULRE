@@ -205,6 +205,9 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 | U6 | 第三方 `GLTFConvert` 的屏障 | 是否参与主帧 | 标 `external`，不统计 |
 | U7 | ~~`VKBufferReadback.cpp:59` 的 barrier 是否与调度器同一 cmdbuffer~~ | 已解决：S1-4 改走 `cmd->PipelineBarrier2`，归入唯一提交点 | 可计入 wrapper 覆盖 |
 | U8 | part_history 的 ping-pong（两块、`write = read ^ 1`）是否足以承担"帧 N 读 A → 帧 N+1 写 A"这条 1 帧间隔的 WAR，而计划对该写声明的是 `discard = true`（不产生 WAR） | submit 与下一帧录制之间的实际等待点；同队列执行顺序是否覆盖该窗口 | 当前只能报"由双缓冲 + 同队列顺序承担"，不能报"已被计划保证"；不得据此删除 part_history 的清零屏障 |
+| U9 | GPU 查询为何"前三个 pass 就绪、后五个不就绪"（表 7.1）。与 `vksyncauto` 开关无关，已排除同步迁移 | 查询池重置时机与提交完成点的对应关系 | 只能报现象与分段；不得归因到 AMD 驱动，不得当成同步缺陷 |
+| U10 | HZB bench 的 `no_gpu_history` 成因，以及它与 U9 是否同源（表 7.3） | bench 内部判定路径与 profiler 读取路径的对照 | HZB 性能收益记为 UNKNOWN；不得写成"无收益"或"有收益" |
+| U11 | D7 门禁的可执行台架（表 7.2）：`CullAcceptanceFixture` 已注册但当前树未构建 | 构建该目标并跑有限帧 | D7 只能记 UNKNOWN；不得当成同步修复的证据 |
 
 ---
 
@@ -306,3 +309,69 @@ single   : [SYNC-TRACE] enabled=1 frames=59 events=1533 publish_skipped=0 latest
 - 该场景未触发 4096 事件上限；上限与丢弃计数由 `TestSyncTrace` 的纯 CPU 用例覆盖。
 
 
+
+---
+
+## 表 7　已查明现象登记（S0–S5 收尾）
+
+这三项此前只有"已知现象"一句话，没有定位。本轮把能查清的查清，查不清的写明缺什么。**三项都不属于 S2–S5 同步迁移的产物**，也不构成迁移的证明。
+
+### 7.1 GPU 查询 `VK_NOT_READY`：不是错误，是"还没好"
+
+| 事实 | 位置 |
+|---|---|
+| 读取用 `VK_QUERY_RESULT_WITH_AVAILABILITY_BIT` | `VKQueryProfiler.cpp:294`、`:307`、`:320` |
+| 批量读按下标算 `pass_count*2`（timestamp）/ `pass_count`（stats） | `:291`、`:304` |
+| 单 pass 回退读，日志打 `single_r` 与 `avail` | `:317`、`:321` |
+
+在该标志下，`VK_NOT_READY` 是**合法返回**（表示范围内还有查询没完成），`availability == 0` 是它的伴生信号。但代码把 `!= VK_SUCCESS` 一律当错误，日志写成 `GpuQueryProfiler: ts_r=1` / `st_r=1`，看起来像故障。
+
+实测形态（`two_phase` 60 帧，`vksyncauto` 开与关**完全相同**）：
+
+```text
+pass[0]=ShadowCull      single_r=0 avail=1
+pass[1]=MainEarlyCull   single_r=0 avail=1
+pass[2]=EarlyDepthPrepass single_r=0 avail=1
+pass[3]=HZBearlyBuild   single_r=1 avail=0
+pass[4]=MainLateCull    single_r=1 avail=0
+pass[5]=LateDepthPrepass single_r=1 avail=0
+pass[6]=HZBFinalBuild   single_r=1 avail=0
+pass[7]=UnifiedOpaquePass single_r=1 avail=0
+```
+
+读法：**前三个 pass 已就绪、后五个没就绪**，而整批读返回 `VK_NOT_READY`（范围内有任一未就绪即如此）。日志里 `pass_count=9`，只打印了 8 条，因为打印被 `limit_str++ < 10` 限制在 10 次。
+
+可下的结论：
+- 查询池本身可用（前三个 pass 就绪）。
+- 就绪状态**按 pass 分段**，不是全有或全无。
+- 与 `vksyncauto` 开关**无关**（开关前后逐条相同），因此不是同步迁移引入。
+
+不能下的结论：为什么后五个没就绪。一个与日志形态相容的假设是"查询槽在上一份结果被消费前就被重置重录"，但**没有证据**，记为 UNKNOWN（U9）。禁止据此归因到 AMD 驱动。
+
+### 7.2 D7 零误剔除门禁：没有可执行台架
+
+`tools/hzb-acceptance/run_d7.py` 的判定链第 1 步就要启动 `CullAcceptanceFixture`（`CAF_DEBUG_VIEW=cull_identity`）。本轮核对：
+
+| 事实 | 结论 |
+|---|---|
+| 目标已注册（`example/Cull/CMakeLists.txt:8`，`CreateProject(CullAcceptanceFixture …)`，无 option 门控） | 源码与构建规则都在 |
+| `build/out/Windows_64_Release/` 下**没有** `CullAcceptanceFixture.exe` | 当前树未构建该目标 ⇒ D7 无法启动 |
+| `run_d7.py` 退出码 2 = 证据不足（UNKNOWN），不是 FAIL | 不得记成 PASS，也不得记成"同步有问题" |
+
+因此 D7 的现状有两层缺口：**台架没构建**（工程问题）与**此前的 Debug View 失败**（缺陷，未定位）。两者都是独立缺陷，不能变成同步修复的证明。
+
+不构建、不运行的理由：本轮深度是"查明+文档化"。构建该目标并跑 400 帧属于独立排查线，需要单独的时间与外部超时管理。
+
+### 7.3 HZB 性能 `no_gpu_history`
+
+`tools/hzb-acceptance/bench.py` 在 `single` / `two_phase` 两模式持续报 `no_gpu_history`，自 S1 至 S5 从未变过：
+
+```text
+[HZB_BENCH] unavailable mode=two_phase reason=no_gpu_history
+```
+
+`bench.py` 的判定口径是"任一模式 unavailable ⇒ `valid=false`、`evidence_complete=false`"，退出码 2。退出码 2 在此**只表示证据不足**，不表示同步失败，也不表示性能回归。
+
+与 7.1 的关系：两者都可能指向"GPU 侧统计在读取时未就绪"，但**因果关系未证明**——`no_gpu_history` 是 bench 自己的判定字符串，7.1 是 profiler 的查询读取，代码路径不同。记为 UNKNOWN（U10）。
+
+结论上限：**HZB 双 phase 相对 single 的性能收益从未被验证**。这支分支的名字指向该收益，但收益本身没有证据。
