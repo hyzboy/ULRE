@@ -41,6 +41,8 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
+#include<hgl/ecs/support/debug/DebugViewController.h>
+#include<hgl/mtl/DebugViewMode.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/transform/TransformID.h>
 
@@ -395,6 +397,21 @@ public:
         if (!CreateGeometries())   return false;
         if (!BuildScene())         return false;
         if (!InitCamera())         return false;
+
+        // D7 基线身份来自 `cull_identity` 独立离屏视图：定帧自动运行时只能由
+        // 应用侧请求一次（桥接侧的 RequestMode 会被逐帧状态机复位）。
+        if (const char * debug_view = getenv("CAF_DEBUG_VIEW"))
+        {
+            graph::mtl::DebugViewMode mode = graph::mtl::DebugViewMode::Off;
+            if (!graph::mtl::ParseDebugViewMode(debug_view, mode)
+                || !DebugViewController::RequestMode(mode))
+            {
+                GLogError(u8"[CAF] Invalid CAF_DEBUG_VIEW='%s'", debug_view);
+                return false;
+            }
+            GLogInfo(u8"[CAF] CAF_DEBUG_VIEW=%s",
+                     graph::mtl::GetDebugViewModeName(mode));
+        }
 
         GLogInfo(u8"[CAF] scenario=E%u static=%d dynamic_frame=%u",
                  static_cast<uint32_t>(scenario), static_camera ? 1 : 0,
