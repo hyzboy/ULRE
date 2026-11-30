@@ -1,4 +1,4 @@
-﻿SET(ECS_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/ecs)
+SET(ECS_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/ecs)
 
 # ECS 调试/校验面（对拍器 + 诊断打印）。**开关与默认值的唯一台帐 = inc/hgl/common/RenderOptions.h §2**：
 # 本 option 只表达「在所有构建配置里**强制打开**」；默认 OFF = 不下发宏 ⇒ 由台帐按配置决定（Debug 开 / Release 关）。
@@ -553,6 +553,7 @@ add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 add_ulre_unit_test(TestSyncShadowContrast tests/TestSyncShadowContrast.cpp LIBS ULRE.Vulkan)
 add_ulre_unit_test(TestSyncAutomatic tests/TestSyncAutomatic.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestSyncHZBDependency tests/TestSyncHZBDependency.cpp LIBS ULRE.Vulkan)
 
 # Core 层边界闸门：**只**链接 ULRE.ECS.Core（不链接 ULRE::Engine）。
 # Core 头一旦重新引入 hgl/graph、hgl/vk 或 vulkan 头，本目标编不过；
@@ -963,6 +964,14 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestSyncAutomatic
+        PROPERTIES LABELS "render;synchronization;plan" TIMEOUT 60)
+
+    add_test(
+        NAME TestSyncHZBDependency
+        COMMAND TestSyncHZBDependency
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSyncHZBDependency
         PROPERTIES LABELS "render;synchronization;plan" TIMEOUT 60)
 
     add_test(

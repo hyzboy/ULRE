@@ -338,7 +338,9 @@ namespace hgl::graph
         if(state.external)
             return SyncPlanStatus::UnknownInitialState;
 
-        if(!state.initial.provided && !use.discard)
+        // 只有"尚无任何段"时才需要全局初态；一旦段建立，状态就由段本身表达。
+        // 否则一次 discard 写入之后再出现普通读，会错误地要求全局初态。
+        if(state.seg_count==0 && !state.initial.provided && !use.discard)
             return SyncPlanStatus::UnknownInitialState;
 
         if(desc.kind == SyncResourceKind::Image)
@@ -639,6 +641,16 @@ namespace hgl::graph
             Segment overlap = seg;
             overlap.offset = o_begin;
             overlap.size   = o_end - o_begin;
+
+            // discard：旧内容允许丢弃，历史依赖（WAR/WAW）不再成立。
+            if(use.discard)
+            {
+                overlap.writer_stage  = VK_PIPELINE_STAGE_2_NONE;
+                overlap.writer_access = VK_ACCESS_2_NONE;
+                overlap.writer_use    = 0xFFFFFFFFu;
+                overlap.reader_stage  = VK_PIPELINE_STAGE_2_NONE;
+                overlap.reader_access = VK_ACCESS_2_NONE;
+            }
 
             const bool reads  = Reads(use.intent);
             const bool writes = Writes(use.intent);
