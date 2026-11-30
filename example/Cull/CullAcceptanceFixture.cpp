@@ -492,7 +492,15 @@ public:
 
 int os_main(int argc, os_char ** argv)
 {
+    // D4：分辨率钩子。HZB 整条 mip 链须 ≤4MiB（引擎单次 buffer 抓帧上限）才能
+    // 一帧原子读回；默认 1280×720 链约 4.9MB 会被迫分块而跨帧。台架用小分辨率
+    // （含奇数）即可单次抓全链，同时覆盖 ceil-half 奇数末级 clamp。
+    int width = 1280, height = 720;
+    if (const char * v = getenv("CAF_WIDTH"))  width = atoi(v);
+    if (const char * v = getenv("CAF_HEIGHT")) height = atoi(v);
+    if (width < 16)  width = 16;
+    if (height < 16) height = 16;
     return RunFramework<CullAcceptanceFixtureApp>(
         OS_TEXT("Cull Acceptance Fixture: E1-E5 scenes for the D7 zero-miscull gate"),
-        argc, argv, 1280, 720);
+        argc, argv, width, height);
 }

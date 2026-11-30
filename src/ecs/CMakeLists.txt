@@ -780,6 +780,9 @@ add_ecs_test(TestCullDiagnosticIdentityMap tests/TestCullDiagnosticIdentityMap.c
 # HZB mip CPU 对拍器：odd 尺寸、offset、普通/反转 Z 极值与非有限深度。
 add_ecs_test(TestHZBDiagnosticOracle tests/TestHZBDiagnosticOracle.cpp)
 
+# D4 双时机 HZB 真实深度对拍：读回 GPU 整条 Mip 链，复用 oracle 逐位对拍 + 合成负例自检。
+add_ecs_test(HZBOracleCompare tests/HZBOracleCompare.cpp)
+
 # Early/Late 与剩余集合闭合、累积阶段单调性。
 add_ecs_test(TestCullDiagnosticPartition tests/TestCullDiagnosticPartition.cpp)
 
