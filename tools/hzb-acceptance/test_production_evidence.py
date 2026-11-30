@@ -10,15 +10,52 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import update_production_evidence as upe
 
 
-def _d4(gate="PASS", match=True):
-    return {"gate": gate, "timings": [
-        {"compare": {"match": match, "mismatch_count": 0 if match else 3}}]}
+def _d4_timing(stage, match=True, independent=True, status="PASS"):
+    return {"stage": stage, "scenario": f"{stage}_normal",
+            "depth_source": "independent" if independent else "hzb_mip0",
+            "oracle_independent": independent,
+            "same_frame": True, "frame_serial": 7, "world_id": 1,
+            "resource_generation": 3, "status": status,
+            "compare": {"match": match, "mismatch_count": 0 if match else 3}}
 
 
-def _d7(status="PASS", reason=None):
-    return {"gate": status, "results": [
-        {"scenario": s, "status": status, "reason": reason}
-        for s in ("E1", "E2", "E3", "E4", "E5")]}
+def _d4(gate="PASS", match=True, contract_version=2, independent=True,
+        stages=("early", "final"), selftest="PASS"):
+    return {"contract_version": contract_version, "gate": gate,
+            "selftest": {"status": selftest},
+            "timings": [_d4_timing(s, match, independent) for s in stages]}
+
+
+def _d7_entry(scenario, fault, status="PASS", reason=None):
+    e = {"scenario": scenario, "fault": fault,
+         "kind": "normal" if fault == "none" else "fault",
+         "status": status,
+         "reason": reason or ("ok" if status == "PASS" else "defect"),
+         "reference_scenario": scenario,
+         "baseline_frame_serial": 1, "rejected_frame_serial": 2}
+    if fault != "none":
+        detected = status == "PASS"
+        e["detected"] = detected
+        e["injection_applied"] = detected
+        e["coverage_complete"] = detected
+        e["runner_status"] = "FAIL" if detected else status
+        e["runner_reason"] = reason or ("misculled" if detected else "ok")
+        e["misculled_count"] = 4 if detected else 0
+    else:
+        e["runner_status"] = status
+        e["runner_reason"] = reason or "ok"
+        e["misculled_count"] = 0
+    return e
+
+
+def _d7(status="PASS", reason=None, **over):
+    results = [_d7_entry(s, f, status, reason)
+               for s in upe.D7_SCENARIOS for f in upe.D7_FAULTS]
+    d = {"contract_version": 2, "skip_faults": False, "matrix_complete": True,
+         "gate": status, "results": results,
+         "counts": {"pass": len(results), "fail": 0, "unknown": 0}}
+    d.update(over)
+    return d
 
 
 def _bench(gain=True, gate="PASS"):
@@ -102,6 +139,104 @@ class ProductionEvidenceGate(unittest.TestCase):
         text = upe.render_header(r, "abc1234")
         body = text.split("kMeasuredEvidence = {")[1]
         self.assertEqual(body.count("true,"), 5)
+
+
+class FailClosedCounterexamples(unittest.TestCase):
+    """第 3 项反例：任何不完整/不合格证据都不能开门（旧实现会伪 OPEN）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _eval(self, d4, d7, bench):
+        def w(name, obj):
+            p = self.dir / name
+            if obj is not None:
+                p.write_text(json.dumps(obj), encoding="utf-8")
+            return str(p)
+        return upe.evaluate(w("d4.json", d4), w("d7.json", d7), w("bench.json", bench))
+
+    def _closed(self, r):
+        self.assertNotEqual(r["gate"], "OPEN")
+        self.assertFalse(r["gate_open"])
+        self.assertEqual(r["default_hzb_mode"], "Single")
+        self.assertFalse(any(r["values"].values()))
+
+    def test_top_gate_fail_with_full_pass_matrix_does_not_open(self):
+        d = _d7()
+        d["gate"] = "FAIL"          # 顶层 FAIL，即便 25 条都 PASS 也不能开门
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_partial_matrix_only_e1_e3_does_not_open(self):
+        d = _d7()
+        d["results"] = [_d7_entry("E1", "none"), _d7_entry("E3", "none")]
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_missing_fault_dimension_does_not_open(self):
+        d = _d7()
+        d["results"] = [_d7_entry(s, "none") for s in upe.D7_SCENARIOS]
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_duplicate_entry_does_not_open(self):
+        d = _d7()
+        d["results"].append(_d7_entry("E1", "none"))
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_skip_faults_does_not_open(self):
+        self._closed(self._eval(_d4(), _d7(skip_faults=True), _bench()))
+
+    def test_matrix_complete_false_does_not_open(self):
+        self._closed(self._eval(_d4(), _d7(matrix_complete=False), _bench()))
+
+    def test_unknown_extra_item_does_not_open(self):
+        d = _d7()
+        d["results"].append(_d7_entry("E9", "none"))
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_d7_contract_version_mismatch_does_not_open(self):
+        self._closed(self._eval(_d4(), _d7(contract_version=1), _bench()))
+
+    def test_fault_not_detected_flag_closes(self):
+        d = _d7()
+        for r in d["results"]:
+            if r["fault"] == "wrong_z_comparison":
+                r["detected"] = False     # status 仍 PASS 但检出证据不足
+        r = self._eval(_d4(), d, _bench())
+        self._closed(r)
+        self.assertEqual(r["fields"]["zero_misculled"]["status"], "FAIL")
+
+    def test_normal_misculled_closes(self):
+        d = _d7()
+        for r in d["results"]:
+            if r["scenario"] == "E2" and r["fault"] == "none":
+                r["misculled_count"] = 2  # 正常场景有误剔却标 PASS
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_old_d4_chain_self_consistent_does_not_open(self):
+        old_d4 = {"gate": "PASS", "timings": [
+            {"compare": {"match": True, "mismatch_count": 0}}]}
+        r = self._eval(old_d4, _d7(), _bench())
+        self._closed(r)
+        self.assertEqual(r["fields"]["hzb_mip_match"]["status"], "UNKNOWN")
+
+    def test_d4_single_stage_does_not_open(self):
+        self._closed(self._eval(_d4(stages=("early",)), _d7(), _bench()))
+
+    def test_d4_non_independent_source_does_not_open(self):
+        r = self._eval(_d4(independent=False), _d7(), _bench())
+        self._closed(r)
+        self.assertEqual(r["fields"]["hzb_mip_match"]["status"], "UNKNOWN")
+
+    def test_d4_selftest_missing_does_not_open(self):
+        self._closed(self._eval(_d4(selftest="UNKNOWN"), _d7(), _bench()))
+
+    def test_complete_qualified_evidence_opens(self):
+        r = self._eval(_d4(), _d7(), _bench())
+        self.assertEqual(r["gate"], "OPEN")
+        self.assertTrue(all(r["values"].values()))
 
 
 if __name__ == "__main__":

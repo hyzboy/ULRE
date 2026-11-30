@@ -7,14 +7,14 @@
 （门禁关 ⇒ 保持 `Single`），并在头注释与报告里逐项输出原因。杜绝手改：
 该头文件由本脚本独占生成。
 
-五字段 → 证据映射：
-  hzb_mip_match            ← out/d4.json   D4 位精确 HZB oracle（gate=PASS 且全部比对 match）
-  reference_identity_match ← out/d7.json   D7 E1/E2 身份场景全 PASS
-  zero_misculled           ← out/d7.json   D7 E1–E5 全场景全 PASS（无误剔）
-  dynamic_recovery_valid   ← out/d7.json   D7 E3 动态恢复场景全 PASS
+五字段 → 证据映射（均按 v2 严格合同消费，子项 PASS 不能替代总证据）：
+  hzb_mip_match            ← out/d4.json   D4 early/final 双时机独立源深度逐位 match（contract_version=2 + selftest）
+  reference_identity_match ← out/d7.json   D7 完整 25 键矩阵合格（E1/E2 身份含于其中）
+  zero_misculled           ← out/d7.json   D7 完整 25 键矩阵合格（E1–E5 正常零误剔）
+  dynamic_recovery_valid   ← out/d7.json   D7 完整 25 键矩阵合格（E3 动态恢复含于其中）
   performance_gain_valid   ← out/bench.json bench metrics.performance_gain_valid 且 gate=PASS
 
-保守口径：D4 单独绿不足以开门——只要 D7/bench 任一 UNKNOWN/FAIL，五项一律 false。
+保守口径：D4/D7 任一不满足完整合同（缺项/重复/跳过故障/旧链内自洽/顶层非 PASS）即五项全 false。
 退出码：0 = 门禁开（全绿）；2 = 门禁关（含 UNKNOWN）；1 = 门禁关（含 FAIL）。
 
 用法：
@@ -48,6 +48,16 @@ FIELD_SOURCE = {
     "performance_gain_valid": "bench",
 }
 
+# D7 v2 生产合同：E1–E5 × {正常 + 四类故障} = 25 唯一键，缺一/重复/跳过均不开门。
+D7_CONTRACT_VERSION = 2
+D7_SCENARIOS = ("E1", "E2", "E3", "E4", "E5")
+D7_FAULTS = ("none", "wrong_z_comparison", "shrink_bounds",
+             "reverse_cone", "force_hzb_miss")
+D7_EXPECTED_KEYS = {(s, f) for s in D7_SCENARIOS for f in D7_FAULTS}
+# D4 v2 生产合同：early/final 双时机 + 独立真实源深度（非被测 HZB mip0）。
+D4_CONTRACT_VERSION = 2
+D4_REQUIRED_STAGES = ("early", "final")
+
 
 def _load(path):
     try:
@@ -59,33 +69,103 @@ def _load(path):
 
 
 def _d4_field(d4):
+    """D4 v2 合同：early/final 双时机均以独立真实源深度构造 oracle 并逐位 match。
+
+    旧「链内自洽」证据（无 contract_version=2 / 无独立源 / 单时机）一律 UNKNOWN，
+    不得冒充源正确性开门。缺任何关联（serial/世界/代际/同帧）亦 UNKNOWN。
+    """
     if d4 is None:
         return False, "UNKNOWN", "D4 证据缺失/不可读"
+    if d4.get("contract_version") != D4_CONTRACT_VERSION:
+        return False, "UNKNOWN", "D4 合同版本≠2（旧链内自洽证据不具备生产证明）"
     gate = d4.get("gate")
     if gate != "PASS":
         return False, gate or "UNKNOWN", f"D4 gate={gate}"
-    compared = [t for t in (d4.get("timings") or [])
-                if isinstance(t.get("compare"), dict)]
-    if compared and all(t["compare"].get("match") is True
-                        and t["compare"].get("mismatch_count", 1) == 0
-                        for t in compared):
-        return True, "PASS", "D4 gate=PASS 且全部位精确比对 match/mismatch=0"
-    return False, "UNKNOWN", "D4 gate=PASS 但缺位精确比对明细"
+    selftest = d4.get("selftest") or {}
+    if selftest.get("status") != "PASS":
+        return False, "UNKNOWN", "D4 合成负例 selftest 未通过/缺失"
+    timings = [t for t in (d4.get("timings") or []) if isinstance(t, dict)]
+    covered = {}
+    for t in timings:
+        stage = t.get("stage")
+        if stage not in D4_REQUIRED_STAGES:
+            continue
+        if t.get("depth_source") != "independent" or t.get("oracle_independent") is not True:
+            return False, "UNKNOWN", f"D4 {stage} 时机非独立源深度（仅链内自洽）"
+        if t.get("same_frame") is not True or not isinstance(t.get("frame_serial"), int):
+            return False, "UNKNOWN", f"D4 {stage} 时机缺同帧/真实 frame serial 绑定"
+        if not isinstance(t.get("world_id"), int) or not isinstance(t.get("resource_generation"), int):
+            return False, "UNKNOWN", f"D4 {stage} 时机缺 world/资源代际绑定"
+        cmp = t.get("compare")
+        if not isinstance(cmp, dict) or cmp.get("match") is not True or cmp.get("mismatch_count", 1) != 0:
+            return False, "UNKNOWN", f"D4 {stage} 时机缺位精确比对明细"
+        if t.get("status") != "PASS":
+            return False, t.get("status") or "UNKNOWN", f"D4 {stage} 时机 status={t.get('status')}"
+        covered[stage] = True
+    missing = [s for s in D4_REQUIRED_STAGES if s not in covered]
+    if missing:
+        return False, "UNKNOWN", f"D4 缺独立源时机: {','.join(missing)}"
+    return True, "PASS", "D4 early/final 双时机独立源深度逐位 match（含 selftest）"
+
+
+def _validate_d7_matrix(d7):
+    """校验 D7 v2 完整生产矩阵，返回 (ok, status, reason)。
+
+    fail-closed：合同版本、顶层 gate、skip_faults、matrix_complete、25 唯一键
+    完整性、每条状态、故障检出三标志、正常零误剔——任一不满足即不开门。
+    """
+    if d7 is None:
+        return False, "UNKNOWN", "D7 证据缺失/不可读"
+    if d7.get("contract_version") != D7_CONTRACT_VERSION:
+        return False, "UNKNOWN", "D7 合同版本≠2（旧证据不具备生产证明）"
+    if d7.get("skip_faults"):
+        return False, "UNKNOWN", "D7 --skip-faults 非完整生产矩阵"
+    if d7.get("matrix_complete") is not True:
+        return False, "UNKNOWN", "D7 矩阵不完整（matrix_complete≠true）"
+    gate = d7.get("gate")
+    if gate != "PASS":
+        return False, gate or "UNKNOWN", f"D7 顶层 gate={gate}"
+    results = d7.get("results") or []
+    keys = [(r.get("scenario"), r.get("fault", "none")) for r in results
+            if isinstance(r, dict)]
+    seen = {}
+    dups = sorted({k for k in keys if keys.count(k) > 1})
+    if dups:
+        return False, "UNKNOWN", f"D7 重复项: {dups}"
+    keyset = set(keys)
+    missing = sorted(D7_EXPECTED_KEYS - keyset)
+    if missing:
+        return False, "UNKNOWN", f"D7 缺项({len(missing)}): {missing[:6]}"
+    extra = sorted(keyset - D7_EXPECTED_KEYS)
+    if extra:
+        return False, "UNKNOWN", f"D7 未知项: {extra[:6]}"
+    bad_status, bad_flags = [], []
+    for r in results:
+        if r.get("status") != "PASS":
+            bad_status.append(str(r.get("reason") or r.get("status")))
+            continue
+        fault = r.get("fault", "none")
+        if fault != "none":
+            if not (r.get("detected") is True and r.get("injection_applied") is True
+                    and r.get("coverage_complete") is True):
+                bad_flags.append(f"{r.get('scenario')}/{fault}:负例检出证据不足")
+        else:
+            if r.get("runner_status") != "PASS" or r.get("misculled_count", 1) != 0:
+                bad_flags.append(f"{r.get('scenario')}/none:正常零误剔未证明")
+    if bad_status:
+        status = "FAIL" if any(r.get("status") == "FAIL" for r in results) else "UNKNOWN"
+        return False, status, f"D7 未全绿: {','.join(sorted(set(bad_status))[:6])}"
+    if bad_flags:
+        return False, "FAIL", f"D7 标志不合格: {','.join(bad_flags[:6])}"
+    return True, "PASS", "D7 完整 25 键矩阵全 PASS（正常零误剔 + 负例有效检出）"
 
 
 def _d7_field(d7, scenarios, label):
-    if d7 is None:
-        return False, "UNKNOWN", "D7 证据缺失/不可读"
-    sel = [r for r in (d7.get("results") or [])
-           if r.get("scenario") in scenarios]
-    if not sel:
-        return False, "UNKNOWN", f"D7 无 {label} 场景结果"
-    if all(r.get("status") == "PASS" for r in sel):
-        return True, "PASS", f"D7 {label} 全 PASS（{len(sel)} 项）"
-    bad = [r for r in sel if r.get("status") != "PASS"]
-    status = "FAIL" if any(r.get("status") == "FAIL" for r in bad) else "UNKNOWN"
-    reasons = sorted({str(r.get("reason") or r.get("status")) for r in bad})
-    return False, status, f"D7 {label} 未全绿（{len(bad)}/{len(sel)}）: {','.join(reasons)}"
+    """三个 D7 字段共享完整矩阵裁决：矩阵不合格则一律 false，不能用子集 PASS 开门。"""
+    ok, status, reason = _validate_d7_matrix(d7)
+    if not ok:
+        return False, status, reason
+    return True, "PASS", f"D7 {label} 全 PASS（完整 25 键矩阵已校验）"
 
 
 def _bench_field(bench):
