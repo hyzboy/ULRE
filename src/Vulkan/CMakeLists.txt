@@ -1,4 +1,4 @@
-﻿set(VK_INCLUDE_PATH     ${ROOT_INCLUDE_PATH}/hgl/vk)
+set(VK_INCLUDE_PATH     ${ROOT_INCLUDE_PATH}/hgl/vk)
 set(COMMON_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/common)
 # ============================================================================
 # Vulkan Backend - 纯 Vulkan API 层实现
@@ -280,6 +280,12 @@ SET(VK_SYNC_TRACE_FILES        ${VK_INCLUDE_PATH}/VKSyncTrace.h
 
 SOURCE_GROUP("SyncTrace" FILES ${VK_SYNC_TRACE_FILES})
 
+# --- 18.0.1 Sync resource registry (pure CPU: identity and generations) ---
+SET(VK_SYNC_RESOURCE_FILES     ${VK_INCLUDE_PATH}/SyncResourceRegistry.h
+                                SyncResourceRegistry.cpp)
+
+SOURCE_GROUP("SyncResources" FILES ${VK_SYNC_RESOURCE_FILES})
+
 # --- 18.1 Debug Bridge (named pipe) ---
 SET(VK_DEBUG_BRIDGE_FILES       ${VK_INCLUDE_PATH}/DebugBridgeServer.h
                                 ${VK_INCLUDE_PATH}/DebugViewState.h
@@ -321,6 +327,7 @@ SET(VULKAN_ALL_FILES    ${VK_DEVICE_INSTANCE_FILES}
                         ${VK_QUERY_PROFILER_FILES}
                         ${VK_RENDER_DIAGNOSTICS_FILES}
                         ${VK_SYNC_TRACE_FILES}
+                        ${VK_SYNC_RESOURCE_FILES}
                         ${VK_DEBUG_BRIDGE_FILES})
 
 # ============================================================================
