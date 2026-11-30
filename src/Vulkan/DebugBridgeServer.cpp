@@ -7,6 +7,7 @@
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/ecs/support/cull/CullDiagnosticController.h>
 #include<hgl/ecs/support/cull/CullDiagnosticComparator.h>
+#include<hgl/ecs/support/cull/CullAcceptanceRunner.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
@@ -174,6 +175,62 @@ static bool ParseCullDiagnosticIdentities(
                : !identity.IsValid())
             return false;
         out_identities.Add(identity);
+    }
+
+    return true;
+}
+
+/// 解析 MCP `run_cull_acceptance` 的相位化决策数组：
+/// `{entity_*, template_id, part_row, meshlet_row, geometry_id,
+///   cull_phase: single|early|late|final|reference, rejected: bool}`。
+static bool ParseCullDiagnosticDecisions(
+    const nlohmann::json &params,
+    hgl::ValueArray<hgl::ecs::CullDiagnosticDecision> &out_decisions)
+{
+    constexpr size_t kMaxDecisions=65536u;
+    const auto it=params.find("decisions");
+    if(it==params.end() || !it->is_array() || it->size()>kMaxDecisions)
+        return false;
+
+    out_decisions.Clear();
+    for(const nlohmann::json &value:*it)
+    {
+        if(!value.is_object())
+            return false;
+
+        hgl::ecs::CullDiagnosticDecision decision;
+        if(!ReadUInt32Member(value,"entity_index",decision.identity.entity_index)
+           || !ReadUInt32Member(value,"entity_generation",decision.identity.entity_generation)
+           || !ReadUInt32Member(value,"template_id",decision.identity.template_id)
+           || !ReadUInt32Member(value,"part_row",decision.identity.part_row)
+           || !ReadUInt32Member(value,"meshlet_row",decision.identity.meshlet_row)
+           || !ReadUInt32Member(value,"geometry_id",decision.identity.geometry_id)
+           || !decision.identity.IsRejectionSelectorValid())
+            return false;
+
+        const auto phase_it=value.find("cull_phase");
+        if(phase_it==value.end() || !phase_it->is_string())
+            return false;
+        const std::string phase=phase_it->get<std::string>();
+        if(phase=="early")
+            decision.temporal_phase=hgl::ecs::CullDiagnosticTemporalPhase::Early;
+        else if(phase=="late")
+            decision.temporal_phase=hgl::ecs::CullDiagnosticTemporalPhase::Late;
+        else if(phase=="final")
+            decision.temporal_phase=hgl::ecs::CullDiagnosticTemporalPhase::Final;
+        else if(phase=="single" || phase=="reference")
+            decision.temporal_phase=hgl::ecs::CullDiagnosticTemporalPhase::Reference;
+        else
+            return false;
+
+        const auto rejected_it=value.find("rejected");
+        if(rejected_it==value.end() || !rejected_it->is_boolean())
+            return false;
+        decision.outcome=rejected_it->get<bool>()
+            ? hgl::ecs::CullDiagnosticOutcome::Rejected
+            : hgl::ecs::CullDiagnosticOutcome::Passed;
+
+        out_decisions.Add(decision);
     }
 
     return true;
@@ -850,6 +907,71 @@ bool DebugBridgeServer::Execute()
                     {"misculled_count",misculled.GetCount()},
                     {"misculled_ids",misculled_ids},
                     {"misculled_ids_truncated",misculled.GetCount()>report_count}
+                };
+            }
+        }
+        else if(method=="run_cull_acceptance")
+        {
+            const nlohmann::json &params=parsed.GetParams();
+            hgl::ecs::CullAcceptanceInput input;
+            const auto coverage_it=params.find("identity_coverage_complete");
+            const bool valid_inputs=
+                ReadUInt32Member(params,"candidate_count",input.candidate_count)
+                && ReadUInt32Member(params,"passed_count",input.passed_count)
+                && ReadUInt32Member(params,"rejected_count",input.rejected_count)
+                && ReadUInt32Member(params,"not_evaluated_count",
+                                    input.not_evaluated_count)
+                && ReadUInt32Member(params,"overflow_count",input.overflow_count)
+                && ReadUInt32Member(params,"baseline_frame_serial",
+                                    input.baseline_frame_serial)
+                && ReadUInt32Member(params,"rejected_frame_serial",
+                                    input.rejected_frame_serial)
+                && coverage_it!=params.end()
+                && coverage_it->is_boolean()
+                && ParseCullDiagnosticIdentities(
+                    params,"baseline_visible",input.baseline_visible,false)
+                && ParseCullDiagnosticDecisions(params,input.decisions);
+
+            if(!valid_inputs)
+                result=nlohmann::json{
+                    {"valid",false},{"error","invalid_acceptance_evidence"}};
+            else
+            {
+                input.identity_coverage_complete=coverage_it->get<bool>();
+
+                const hgl::ecs::CullAcceptanceResult acceptance=
+                    hgl::ecs::CullAcceptanceRunner::Evaluate(input);
+
+                nlohmann::json samples=nlohmann::json::array();
+                for(int i=0;i<acceptance.samples.GetCount();++i)
+                {
+                    const hgl::ecs::CullDiagnosticIdentity &identity=
+                        acceptance.samples[i];
+                    samples.push_back({
+                        {"entity_index",identity.entity_index},
+                        {"entity_generation",identity.entity_generation},
+                        {"template_id",identity.template_id},
+                        {"part_row",identity.part_row},
+                        {"meshlet_row",identity.meshlet_row},
+                        {"geometry_id",identity.geometry_id}});
+                }
+
+                result={
+                    {"valid",true},
+                    {"pass",acceptance.status
+                        ==hgl::ecs::CullAcceptanceStatus::Pass},
+                    {"status",hgl::ecs::CullAcceptanceRunner::StatusName(
+                        acceptance.status)},
+                    {"reason",acceptance.reason},
+                    {"frame_serial",acceptance.frame_serial},
+                    {"candidate_count",acceptance.candidate_count},
+                    {"early_rejected_count",acceptance.early_rejected_count},
+                    {"late_rejected_count",acceptance.late_rejected_count},
+                    {"misculled_count",acceptance.misculled_count},
+                    {"overflow_count",acceptance.overflow_count},
+                    {"samples",samples},
+                    {"samples_truncated",
+                        acceptance.misculled_count>acceptance.samples.GetCount()}
                 };
             }
         }

@@ -258,6 +258,23 @@ TOOLS = [
         }, "required": ["run_id", "baseline_world_id", "rejected_world_id", "baseline_frame_serial", "rejected_frame_serial", "candidate_count", "passed_count", "rejected_count", "not_evaluated_count", "overflow_count", "identity_coverage_complete", "baseline_visible", "rejected"]},
     },
     {
+        "name": "run_cull_acceptance",
+        "description": "D7 zero-miscull gate over two-phase evidence: PASS/FAIL/UNKNOWN (UNKNOWN is never PASS).",
+        "inputSchema": {"type": "object", "properties": {
+            "baseline_frame_serial": {"type": "integer", "minimum": 1},
+            "rejected_frame_serial": {"type": "integer", "minimum": 1},
+            "candidate_count": {"type": "integer", "minimum": 0},
+            "passed_count": {"type": "integer", "minimum": 0},
+            "rejected_count": {"type": "integer", "minimum": 0},
+            "not_evaluated_count": {"type": "integer", "minimum": 0},
+            "overflow_count": {"type": "integer", "minimum": 0},
+            "identity_coverage_complete": {"type": "boolean"},
+            "baseline_visible": {"type": "array", "items": {"type": "object"}},
+            "decisions": {"type": "array", "items": {"type": "object"}},
+            "capture_path": {"type": "string"},
+        }, "required": ["baseline_frame_serial", "rejected_frame_serial", "candidate_count", "passed_count", "rejected_count", "not_evaluated_count", "overflow_count", "identity_coverage_complete", "baseline_visible"]},
+    },
+    {
         "name": "cancel_capture",
         "description": "Cancel a queued capture request; in-progress readbacks cannot be cancelled.",
         "inputSchema": {"type": "object", "properties": {
@@ -431,6 +448,42 @@ def call_engine(method, params=None):
         return result_queue.get_nowait()
     except queue.Empty:
         return {"valid": False, "error": "ULRE bridge call failed"}
+
+
+def build_acceptance_decisions(decoded):
+    """把 `decode_cull_diagnostic()` 的记录转成 `run_cull_acceptance` 的决策数组。
+
+    未知相位一律判为证据无效：引擎侧会拒绝，若在这里静默归到 single，
+    两阶段门禁会被单阶段口径悄悄顶替。
+    """
+    if not isinstance(decoded, dict) or not decoded.get("valid"):
+        return {"valid": False, "error": "diagnostic_decode_invalid",
+                "detail": None if not isinstance(decoded, dict)
+                          else decoded.get("error")}
+    records = decoded.get("records")
+    if not isinstance(records, list) or not records:
+        return {"valid": False, "error": "no_diagnostic_decisions"}
+
+    decisions = []
+    for record in records:
+        phase = record.get("cull_phase")
+        if phase not in ("single", "early", "late"):
+            return {"valid": False, "error": "unknown_cull_phase",
+                    "detail": phase}
+        identity = {
+            key: record.get(key)
+            for key in ("entity_index", "entity_generation", "template_id",
+                        "part_row", "meshlet_row", "geometry_id")
+        }
+        if any(not isinstance(value, int) for value in identity.values()):
+            return {"valid": False, "error": "incomplete_decision_identity"}
+        identity["cull_phase"] = phase
+        identity["rejected"] = bool(record.get("rejected_stage_mask", 0))
+        decisions.append(identity)
+
+    return {"valid": True, "decisions": decisions,
+            "rejected_count": sum(1 for item in decisions if item["rejected"]),
+            "frame_serial": decoded.get("frame_serial")}
 
 
 def decode_cull_diagnostic(path):
@@ -964,6 +1017,21 @@ def handle(request):
                 }
             elif tool_name == "decode_cull_diagnostic":
                 value = decode_cull_diagnostic(arguments["path"])
+            elif tool_name == "run_cull_acceptance":
+                args = dict(arguments)
+                if "decisions" in args:
+                    value = call_engine("run_cull_acceptance", args)
+                elif "capture_path" in args:
+                    built = build_acceptance_decisions(
+                        decode_cull_diagnostic(args.pop("capture_path")))
+                    if not built.get("valid"):
+                        value = built
+                    else:
+                        args["decisions"] = built["decisions"]
+                        value = call_engine("run_cull_acceptance", args)
+                else:
+                    value = {"valid": False,
+                             "error": "missing_decisions_or_capture_path"}
             elif tool_name in (
                 "start_cull_diagnostic",
                 "get_cull_diagnostic",

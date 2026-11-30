@@ -782,6 +782,9 @@ add_ecs_test(TestCullDiagnosticMeshletLane tests/TestCullDiagnosticMeshletLane.c
 # 基准可见身份与拒绝集合对拍、故障注入证据门。
 add_ecs_test(TestCullDiagnosticComparator tests/TestCullDiagnosticComparator.cpp)
 
+# D7 零误剔除门禁：两阶段联合判定的三态（UNKNOWN 绝不等于 PASS）。
+add_ecs_test(TestCullAcceptanceRunner tests/TestCullAcceptanceRunner.cpp)
+
 # D9a history seeds require a complete, adjacent-frame candidate snapshot and exact residual partition.
 add_ecs_test(TestHistoryVisibilityBuffer tests/TestHistoryVisibilityBuffer.cpp)
 add_ecs_test(TestPartHistoryVisibilityBuffer tests/TestPartHistoryVisibilityBuffer.cpp)
@@ -859,6 +862,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestCullDiagnosticComparator
+        PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    add_test(
+        NAME TestCullAcceptanceRunner
+        COMMAND TestCullAcceptanceRunner
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCullAcceptanceRunner
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
     add_test(
         NAME TestHistoryVisibilityBuffer

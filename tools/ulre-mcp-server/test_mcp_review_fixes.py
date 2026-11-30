@@ -21,6 +21,7 @@ class MCPReviewFixTests(unittest.TestCase):
             "release_cull_diagnostic",
             "decode_cull_diagnostic",
             "compare_cull_diagnostic",
+            "run_cull_acceptance",
         ):
             self.assertIn(name, names)
 
@@ -70,6 +71,51 @@ class MCPReviewFixTests(unittest.TestCase):
             self.assertEqual(decoded["records"][0]["cull_phase"], name)
             self.assertEqual(decoded["records"][0]["phase_code"], phase)
             self.assertEqual(decoded["records"][0]["hzb"]["sampled"], 1)
+
+    def test_build_acceptance_decisions_maps_phase_and_rejection(self):
+        decoded = {"valid": True, "frame_serial": 45, "records": [
+            {"entity_index": 3, "entity_generation": 2, "template_id": 7,
+             "part_row": 4, "meshlet_row": 9, "geometry_id": 20,
+             "cull_phase": "early", "rejected_stage_mask": 32},
+            {"entity_index": 3, "entity_generation": 2, "template_id": 7,
+             "part_row": 4, "meshlet_row": 9, "geometry_id": 20,
+             "cull_phase": "late", "rejected_stage_mask": 0},
+        ]}
+        built = mcp_server.build_acceptance_decisions(decoded)
+        self.assertTrue(built["valid"])
+        self.assertEqual(built["frame_serial"], 45)
+        self.assertEqual(len(built["decisions"]), 2)
+        self.assertEqual(built["decisions"][0]["cull_phase"], "early")
+        self.assertTrue(built["decisions"][0]["rejected"])
+        self.assertFalse(built["decisions"][1]["rejected"])
+        self.assertEqual(built["rejected_count"], 1)
+
+    def test_build_acceptance_decisions_rejects_missing_phase(self):
+        decoded = {"valid": True, "frame_serial": 45, "records": [
+            {"entity_index": 3, "entity_generation": 2, "template_id": 7,
+             "part_row": 4, "meshlet_row": 9, "geometry_id": 20,
+             "cull_phase": "unknown", "rejected_stage_mask": 32},
+        ]}
+        built = mcp_server.build_acceptance_decisions(decoded)
+        self.assertFalse(built["valid"])
+        self.assertEqual(built["error"], "unknown_cull_phase")
+        self.assertFalse(
+            mcp_server.build_acceptance_decisions({"valid": True, "records": []})["valid"])
+
+    def test_run_cull_acceptance_requires_decisions_or_capture(self):
+        response = mcp_server.handle({
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "run_cull_acceptance", "arguments": {
+                "baseline_frame_serial": 45, "rejected_frame_serial": 45,
+                "candidate_count": 1, "passed_count": 0, "rejected_count": 1,
+                "not_evaluated_count": 0, "overflow_count": 0,
+                "identity_coverage_complete": True, "baseline_visible": [],
+            }},
+        })
+        text = response["result"]["content"][0]["text"]
+        self.assertEqual(json.loads(text)["error"],
+                         "missing_decisions_or_capture_path")
 
     def test_deprecated_dump_tools_do_not_call_engine(self):
         for tool_name in ("dump_buffer", "dump_render_target"):
