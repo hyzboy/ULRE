@@ -4,21 +4,17 @@
 
 namespace hgl::ecs::hzb_evidence
 {
-    /// P5-C 实测证据基线（由 `tools/hzb-acceptance/bench.py` 与 D7 报告复跑核对）。
-    ///
-    /// **为什么五项全 false**：本机尚未取得任何一项可复现的生产证据 ⇒
-    /// `SelectDefaultHZBMode` 保持 `Single`。只有五项全部实测为 true 才允许改这里。
-    ///
-    /// 实测（1280×720，AMD RX 6700 XT）：
-    /// - `CB_HZB_BENCH=1` 在 `single` / `two_phase` 下输出
-    ///   `[HZB_BENCH] unavailable mode=... reason=no_gpu_history`
-    ///   （`GpuQueryProfiler` 历史未填充）⇒ `performance_gain_valid = false`；
-    /// - D7 门禁因缺 `cull_identity` 真值全 UNKNOWN ⇒ `zero_misculled = false`；
-    /// - 因此其余三项同样没有对照证据。
-    ///
-    /// 详见 `doc/phase5-performance-report.md` 与 `doc/phase5-d7-acceptance-report.md`。
+    /// 本文件由 `tools/hzb-acceptance/update_production_evidence.py` 自动生成，禁止手改。
+    /// 门禁：五项证据全绿才允许 `SelectDefaultHZBMode` 切两阶段；否则全 false ⇒ Single。
+    /// 生成时 HEAD：c8f2b57ec。逐项证据（值 ← 来源文件：状态/原因）：
+    /// - hzb_mip_match = false ← out/d4.json（PASS：D4 gate=PASS 且全部位精确比对 match/mismatch=0）
+    /// - reference_identity_match = false ← out/d7.json（UNKNOWN：D7 E1/E2 身份 未全绿（10/10）: diagnostic_capture_unavailable,frame_serial_mismatch）
+    /// - zero_misculled = false ← out/d7.json（UNKNOWN：D7 E1–E5 未全绿（25/25）: diagnostic_capture_unavailable,frame_serial_mismatch）
+    /// - dynamic_recovery_valid = false ← out/d7.json（UNKNOWN：D7 E3 动态恢复 未全绿（5/5）: frame_serial_mismatch）
+    /// - performance_gain_valid = false ← out/bench.json（UNKNOWN：bench gate=UNKNOWN performance_gain_valid=False errors=insufficient_complete_samples）
+    /// 门禁结论：CLOSED（UNKNOWN）—— 保持 Single；任一 UNKNOWN/FAIL 即五项全 false（保守口径）。
     inline constexpr HZBProductionEvidence kMeasuredEvidence = {
-        /* hzb_mip_match             */ false,
+        /* hzb_mip_match            */ false,
         /* reference_identity_match */ false,
         /* zero_misculled           */ false,
         /* dynamic_recovery_valid   */ false,
