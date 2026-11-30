@@ -1169,6 +1169,12 @@ namespace hgl::ecs
             }
         }
 
+        // 后置屏障保留（S5 结论）：本 HZB 的两个消费者中，
+        //  · cull shader 经 device-address 采样 → 已由 S5 的 per-buffer 计划边
+        //    （COMPUTE WRITE → COMPUTE READ）覆盖；
+        //  · DebugCaptureQueue::ProcessBuffer 用独立 transfer 命令读回（诊断捕获），
+        //    计划器不覆盖 transfer 读，只有这里的 ALL_COMMANDS 能表达。
+        // 因此按"未覆盖消费者保留旧屏障"的规则，这条屏障不删；重复覆盖无害。
         cmd->BufferMemoryBarrier2(hzb_depth_buffer_->GetBuffer(),
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,

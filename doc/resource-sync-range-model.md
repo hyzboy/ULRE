@@ -171,6 +171,19 @@ HZB 是**单 buffer**（`hzb_depth_buffer_`，`SHADER_DEVICE_ADDRESS_BIT`），c
 - cull 的 compute → graphics indirect（`DrawMeshTasksIndirect` 读命令缓冲）仍由全局 `VkMemoryBarrier2` 覆盖。
 - part_history 的跨帧依赖仍由其自身的 clear/commit 路径管理。
 
+### 7.6 S5 结论：HZB 后置屏障保留
+
+S5 把 cull 的 HZB 读纳入计划后，同帧/跨帧两条 HZB 边都由 per-buffer barrier 表达（`COMPUTE WRITE → COMPUTE READ`）。但 HZB 还有第二个消费者：
+
+| 消费者 | 通道 | 是否被计划覆盖 |
+|---|---|---|
+| cull shader（device address） | compute | ✅ `COMPUTE → COMPUTE` |
+| `DebugCaptureQueue::ProcessBuffer`（诊断捕获） | **transfer 读回** | ❌ 计划不覆盖 transfer |
+
+因此 `RecordHZBReduction` 的 HZB 后置屏障（`COMPUTE → ALL_COMMANDS`）**保留**：它是唯一能同时表达 transfer 读回的屏障。删除它会破坏诊断捕获路径。重复覆盖（计划边 + 后置屏障）对 cull 无害。
+
+这条结论按迁移计划的原则得出："未查明的消费者保留旧屏障 + 标注"，不是遗漏。
+
 ## 8. 接入点与阶段状态
 
 S3/S4 需要做、而本模型**不**做的事（S4 已接管附件 image，buffer 仍待 S5）：
