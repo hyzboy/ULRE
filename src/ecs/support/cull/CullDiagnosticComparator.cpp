@@ -160,6 +160,167 @@ namespace hgl::ecs
         return evidence_complete && out_misculled.GetCount() == 0;
     }
 
+    bool CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+        const hgl::ValueArray<CullDiagnosticIdentity> &baseline_visible,
+        const hgl::ValueArray<CullDiagnosticDecision> &decisions,
+        hgl::ValueArray<CullDiagnosticIdentity> &out_misculled)
+    {
+        out_misculled.Clear();
+        if (baseline_visible.GetCount() == 0)
+            return true;
+        if (decisions.GetCount() == 0)
+            return false;
+
+        struct PhaseAggregate
+        {
+            CullDiagnosticIdentity identity;
+            bool early_rejected = false;
+            bool late_rejected = false;
+            bool single_rejected = false;
+            bool accepted = false;
+            int next = -1;
+        };
+
+        bool evidence_complete = true;
+        bool two_phase = false;
+        uint32_t max_entity_index = 0u;
+
+        for (int i = 0; i < decisions.GetCount(); ++i)
+        {
+            const CullDiagnosticDecision &decision = decisions[i];
+            if (!decision.identity.IsRejectionSelectorValid())
+            {
+                evidence_complete = false;
+                continue;
+            }
+            const uint32_t entity_index = decision.identity.entity_index;
+            if (entity_index == kCullDiagnosticInvalidRow)
+            {
+                evidence_complete = false;
+                continue;
+            }
+            if (entity_index > max_entity_index)
+                max_entity_index = entity_index;
+        }
+
+        hgl::ValueArray<PhaseAggregate> aggregates;
+        hgl::ValueArray<int> entity_head;
+        if (!entity_head.Resize(static_cast<int>(max_entity_index + 1u)))
+            return false;
+        for (int i = 0; i < entity_head.GetCount(); ++i)
+            entity_head[i] = -1;
+
+        for (int i = 0; i < decisions.GetCount(); ++i)
+        {
+            const CullDiagnosticDecision &decision = decisions[i];
+            if (!decision.identity.IsRejectionSelectorValid())
+                continue;
+
+            int aggregate_index = -1;
+            for (int cursor = entity_head[decision.identity.entity_index];
+                 cursor >= 0;
+                 cursor = aggregates[cursor].next)
+            {
+                const CullDiagnosticIdentity &existing =
+                    aggregates[cursor].identity;
+                if (existing.entity_index == decision.identity.entity_index
+                    && existing.entity_generation
+                        == decision.identity.entity_generation
+                    && existing.template_id == decision.identity.template_id
+                    && existing.part_row == decision.identity.part_row
+                    && existing.meshlet_row == decision.identity.meshlet_row
+                    && existing.geometry_id == decision.identity.geometry_id)
+                {
+                    aggregate_index = cursor;
+                    break;
+                }
+            }
+
+            if (aggregate_index < 0)
+            {
+                PhaseAggregate aggregate;
+                aggregate.identity = decision.identity;
+                aggregate_index = aggregates.Add(aggregate);
+                aggregates[aggregate_index].next =
+                    entity_head[decision.identity.entity_index];
+                entity_head[decision.identity.entity_index] = aggregate_index;
+            }
+
+            PhaseAggregate &aggregate = aggregates[aggregate_index];
+            if (decision.temporal_phase == CullDiagnosticTemporalPhase::Early)
+            {
+                two_phase = true;
+                if (decision.outcome == CullDiagnosticOutcome::Rejected)
+                    aggregate.early_rejected = true;
+                else
+                    aggregate.accepted = true;
+            }
+            else if (decision.temporal_phase == CullDiagnosticTemporalPhase::Late
+                     || decision.temporal_phase == CullDiagnosticTemporalPhase::Final)
+            {
+                two_phase = true;
+                if (decision.outcome == CullDiagnosticOutcome::Rejected)
+                    aggregate.late_rejected = true;
+                else
+                    aggregate.accepted = true;
+            }
+            else
+            {
+                if (decision.outcome == CullDiagnosticOutcome::Rejected)
+                    aggregate.single_rejected = true;
+                else
+                    aggregate.accepted = true;
+            }
+        }
+
+        for (int b = 0; b < baseline_visible.GetCount(); ++b)
+        {
+            const CullDiagnosticIdentity &visible = baseline_visible[b];
+            if (!visible.IsValid())
+            {
+                evidence_complete = false;
+                continue;
+            }
+            if (visible.entity_index == kCullDiagnosticInvalidRow
+                || visible.entity_index > max_entity_index)
+                continue;
+
+            const PhaseAggregate *match = nullptr;
+            for (int cursor = entity_head[visible.entity_index];
+                 cursor >= 0;
+                 cursor = aggregates[cursor].next)
+            {
+                if (MatchesRejection(visible, aggregates[cursor].identity))
+                {
+                    match = &aggregates[cursor];
+                    break;
+                }
+            }
+            if (!match)
+                continue;
+
+            bool misculled = false;
+            if (two_phase)
+            {
+                if (match->accepted)
+                    misculled = false;
+                else if (match->early_rejected && match->late_rejected)
+                    misculled = true;   // 双拒绝：Late 未补画
+                else if (match->single_rejected)
+                    misculled = true;
+            }
+            else
+            {
+                misculled = match->single_rejected && !match->accepted;
+            }
+
+            if (misculled)
+                out_misculled.Add(visible);
+        }
+
+        return evidence_complete && out_misculled.GetCount() == 0;
+    }
+
     bool CullDiagnosticComparator::ValidateFaultInjected(
         CullDiagnosticFault fault,
         bool injector_applied,

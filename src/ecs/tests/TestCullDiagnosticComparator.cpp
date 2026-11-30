@@ -156,6 +156,101 @@ int main()
         return 5;
     }
 
+    ValueArray<CullDiagnosticDecision> union_decisions;
+    ValueArray<CullDiagnosticIdentity> union_misculled;
+
+    auto add_union_decision = [&](const CullDiagnosticIdentity &identity,
+                                  CullDiagnosticTemporalPhase phase,
+                                  CullDiagnosticOutcome outcome)
+    {
+        CullDiagnosticDecision decision;
+        decision.identity = identity;
+        decision.temporal_phase = phase;
+        decision.outcome = outcome;
+        union_decisions.Add(decision);
+    };
+
+    // A：Early 拒绝 + Late 补画 ⇒ 联合接受，0 误剔除。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Early,
+                       CullDiagnosticOutcome::Rejected);
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Late,
+                       CullDiagnosticOutcome::Passed);
+    union_misculled.Clear();
+    if (!CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled)
+        || union_misculled.GetCount() != 0)
+    {
+        GLogError(u8"Two-phase union accepted Early-rejected/Late-passed item");
+        return 20;
+    }
+
+    // B：Early 通过、Late 未评估 ⇒ 0 误剔除。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Early,
+                       CullDiagnosticOutcome::Passed);
+    union_misculled.Clear();
+    if (!CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled)
+        || union_misculled.GetCount() != 0)
+    {
+        GLogError(u8"Two-phase union accepted Early-passed item");
+        return 21;
+    }
+
+    // C：Early + Late 双拒绝且 Baseline 可见 ⇒ 真误剔除。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Early,
+                       CullDiagnosticOutcome::Rejected);
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Late,
+                       CullDiagnosticOutcome::Rejected);
+    union_misculled.Clear();
+    if (CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled)
+        || union_misculled.GetCount() != 1
+        || union_misculled[0] != visible_a)
+    {
+        GLogError(u8"Two-phase union missed Early+Late rejection");
+        return 22;
+    }
+
+    // D：仅 Late 拒绝（Early 已通过）⇒ 不属于误剔除。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Late,
+                       CullDiagnosticOutcome::Rejected);
+    union_misculled.Clear();
+    if (!CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled)
+        || union_misculled.GetCount() != 0)
+    {
+        GLogError(u8"Two-phase union accepted Late-only rejection");
+        return 23;
+    }
+
+    // E：单阶段 Reference 拒绝 ⇒ 仍按旧口径检出。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Reference,
+                       CullDiagnosticOutcome::Rejected);
+    union_misculled.Clear();
+    if (CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled)
+        || union_misculled.GetCount() != 1)
+    {
+        GLogError(u8"Single-phase union rejected item was not misculled");
+        return 24;
+    }
+
+    // F：无决策证据 ⇒ 不得宣称零误剔除。
+    union_decisions.Clear();
+    union_misculled.Clear();
+    if (CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled)
+        || union_misculled.GetCount() != 0)
+    {
+        GLogError(u8"Two-phase union accepted empty decision evidence");
+        return 25;
+    }
+
     const CullDiagnosticFault faults[] = {
         CullDiagnosticFault::ZeroHZB,
         CullDiagnosticFault::StaleHZB,

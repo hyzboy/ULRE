@@ -45,6 +45,13 @@ namespace hgl::ecs
             const hgl::ValueArray<CullDiagnosticIdentity> &rejected,
             hgl::ValueArray<CullDiagnosticIdentity> &out_misculled);
 
+        /// 两阶段联合判定：Early 拒绝但 Late 补画不算误剔除；
+        /// 只有 Baseline 可见且最终仍被拒绝（Early+Late 双拒绝，或单阶段拒绝）才计入。
+        static bool CompareTwoPhaseVisibleToRejected(
+            const hgl::ValueArray<CullDiagnosticIdentity> &baseline_visible,
+            const hgl::ValueArray<CullDiagnosticDecision> &decisions,
+            hgl::ValueArray<CullDiagnosticIdentity> &out_misculled);
+
         static bool ValidateFaultInjected(
             CullDiagnosticFault fault,
             bool injector_applied,
