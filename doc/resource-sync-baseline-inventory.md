@@ -231,7 +231,7 @@ S5 行说明：HZB buffer 的写/读被纳入计划后，`two_phase` 与 `single
 
 `single` 的规避口径：S5 之前 `single` 就是 0 条 hazard，因此 `single` 上的"0"不能单独证明接管有效。S5 的可判据是三条：
 
-1. **计划没有整帧回退**。`FramePassScheduler` 在自动计划失败时会打 `automatic plan failed status=…; falling back to legacy` 并退回旧路径——两种模式各 60 帧、4 次运行里该告警出现 **0** 次。S5-B 的门控缺陷（用 `depth_rendered_frames_>=1` 提前一帧声明 HZB 读）正是被这一条捕获的：HZB 的写者还没出现，每帧计划都失败，日志里全是回退告警。
+1. **计划没有整帧回退**。`FramePassScheduler` 在自动计划失败时会打 `automatic plan failed status=…; falling back to legacy` 并退回旧路径——`two_phase` / `single` 各 60 帧、共 2 轮 automatic 运行里该告警出现 **0** 次。S5-B 的门控缺陷（用 `depth_rendered_frames_>=1` 提前一帧声明 HZB 读）正是被这一条捕获的：HZB 的写者还没出现，每帧计划都失败，日志里全是回退告警。
 2. **没有新增 hazard**。`two_phase` 从 20 条降到 0 是 S4 附件接管的既有效果；S5 新增的是 buffer 边，若 HZB 边的 stage/access 写错，synchronization validation 会新增告警，实际为 0。
 3. **边级形状由单元测试钉住**。`TestSyncHZBDependency` 断言 HZB 的首帧 discard（0 条 barrier）、同帧与跨帧 RAW、各读者各取一条 RAW、不重叠区间不序列化——这些是日志无法区分的细节。
 
