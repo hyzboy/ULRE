@@ -56,7 +56,7 @@ namespace hgl::graph
             dependency.sType=VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
             dependency.bufferMemoryBarrierCount=1;
             dependency.pBufferMemoryBarriers=&barrier;
-            vkCmdPipelineBarrier2(*cmd,&dependency);
+            cmd->PipelineBarrier2(&dependency);
 
             VkBufferCopy region{};
             region.srcOffset = offset;

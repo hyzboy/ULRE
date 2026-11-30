@@ -48,7 +48,7 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 
 ## 表 2　屏障调用点（`src` + `inc`，排除 `src/Tools/**`）
 
-**结论（静态）**：生产代码里同步2 屏障的提交口只有两处 —— `VulkanCmdBuffer::PipelineBarrier2`（`VKCommandBuffer.cpp:85`）与 `VKBufferReadback.cpp:59` 的原生调用。
+**结论（静态，S0 时点）**：生产代码里同步2 屏障原有两处提交口 —— `VulkanCmdBuffer::PipelineBarrier2`（`VKCommandBuffer.cpp:85`）与 `VKBufferReadback.cpp:59` 的原生调用。S1 已把后者收敛进前者。
 但 `MemoryBarrier2` / `BufferMemoryBarrier2` / `ImageMemoryBarrier2` 三个便利 wrapper **各自直接调用** `dev_attr->cmd_pipeline_barrier2`（116 / 149 / 184 行），绕过 `PipelineBarrier2`。因此"单一提交点"目前**不成立**，S1-1 要收敛。
 
 ### 2.1 提交口
@@ -59,7 +59,7 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 | `src\Vulkan\VKCommandBuffer.cpp:116` | `VkMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
 | `src\Vulkan\VKCommandBuffer.cpp:149` | `VkBufferMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
 | `src\Vulkan\VKCommandBuffer.cpp:184` | `VkImageMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
-| `src\Vulkan\VKBufferReadback.cpp:59` | buffer（readback staging） | 原生 `vkCmdPipelineBarrier2(*cmd,...)`，`TRANSFER_WRITE→` 拷贝前 |
+| `src\Vulkan\VKBufferReadback.cpp:59` | buffer（readback staging） | **已收敛**：改走 `cmd->PipelineBarrier2(&dependency)`（S1-4），不再直连 |
 
 ### 2.2 主帧 / 引擎内自动路径
 
@@ -195,7 +195,7 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 | U4 | swapchain image 与 frame slot 的对应 | acquire 返回的实际 index（日志已有但未结构化） | `resource_id` 不得用 frame slot 伪造 |
 | U5 | `Update` 与 `RecordInlineMainCull` 两条 cull 路径的实际启用条件 | 运行时 mode 与配置证据 | 不能只改一条就宣称覆盖 |
 | U6 | 第三方 `GLTFConvert` 的屏障 | 是否参与主帧 | 标 `external`，不统计 |
-| U7 | `VKBufferReadback.cpp:59` 的 barrier 是否与调度器同一 cmdbuffer | 调用栈 | S1 前标 `manual-unobserved` |
+| U7 | ~~`VKBufferReadback.cpp:59` 的 barrier 是否与调度器同一 cmdbuffer~~ | 已解决：S1-4 改走 `cmd->PipelineBarrier2`，归入唯一提交点 | 可计入 wrapper 覆盖 |
 
 ---
 
@@ -214,3 +214,5 @@ pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre
 | off | 待填 | 待填 | 待填 | 待填 | 待填 |
 
 回传后由本文件补充：barrier 总数、wrapper 计数、`[QUEUE][SYNC]` 行、`no_gpu_history` / `VK_NOT_READY` 原样记录（**不改写成 PASS**）。
+
+
