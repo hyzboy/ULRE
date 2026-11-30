@@ -819,15 +819,144 @@ def _sync_hazard_kinds(producer, consumer):
     return kinds
 
 
-def _audit_dependency_association(add, uses, barriers, meta):
-    """schema 3：把 declared use 两两配对，与同期 barrier 如实关联。
+_SYNC_NO_PASS = 0xFFFFFFFF      # 清身份后的 pass_index 哨兵
 
-    判定口径：
-      - automatic barrier（身份可归属、区间覆盖两次访问的交集、同队列）=> PASS；
-      - 只有 manual/external barrier 覆盖 => UNKNOWN（成因不可验证）；
-      - 中间有 barrier 但身份 / 区间 / pnext / 跨队列不可判定 => UNKNOWN；
-      - 两次访问之间没有任何 barrier 且证据完整 => FAIL；
-      - whole_size 访问、同 pass 配对、dropped 事件、超出上限 => UNKNOWN。
+
+def _sync_pass_id(entry):
+    """有效 pass 身份；哨兵 / 缺字段 / 非法 => None（不可参与执行顺序建模）。"""
+    pid = entry.get("pass_id")
+    if isinstance(pid, int) and 0 <= pid < _SYNC_NO_PASS:
+        return pid
+    return None
+
+
+def _sync_scope_cover(need, have):
+    """掩码覆盖三态：1=need⊆have；0=完全不相交；None=部分重叠或不可解析。"""
+    if need is None or have is None:
+        return None
+    if need & ~have == 0:
+        return 1
+    if need & have == 0:
+        return 0
+    return None
+
+
+def _sync_side_cover(use, stage_have, access_have, need_access):
+    """barrier 某一侧（src/dst）对 use 声明的执行/内存作用域覆盖。"""
+    results = [_sync_scope_cover(_mask_hex(use.get("stage")), stage_have)]
+    if need_access:
+        results.append(_sync_scope_cover(_mask_hex(use.get("access")), access_have))
+    if all(r == 1 for r in results):
+        return 1
+    if any(r == 0 for r in results):
+        return 0
+    return None
+
+
+def _sync_barrier_scope(kinds, producer, consumer, barrier):
+    """barrier 的 stage/access 是否覆盖该危险对：1=全覆盖，0=全不相关，None=不定。
+
+    RAW/WAW 需两侧内存作用域（access）覆盖；WAR 只需执行依赖（stage）。
+    任一危险类型不可判定 => 整体不定（fail-closed，不猜跨 barrier 链）。
+    """
+    src_stage = _mask_hex(barrier.get("src_stage"))
+    dst_stage = _mask_hex(barrier.get("dst_stage"))
+    src_access = _mask_hex(barrier.get("src_access"))
+    dst_access = _mask_hex(barrier.get("dst_access"))
+    results = []
+    for kind in kinds:
+        need_access = kind != "WAR"
+        src = _sync_side_cover(producer, src_stage, src_access, need_access)
+        dst = _sync_side_cover(consumer, dst_stage, dst_access, need_access)
+        if src == 1 and dst == 1:
+            results.append(1)
+        elif src == 0 and dst == 0:
+            results.append(0)
+        else:
+            results.append(None)
+    if all(r == 1 for r in results):
+        return 1
+    if all(r == 0 for r in results):
+        return 0
+    return None
+
+
+def _sync_barrier_target(barrier, identity, lo, hi):
+    """barrier 与依赖的身份/队列/区间相关性：global/match/mismatch/indeterminate。"""
+    if barrier.get("resource_kind") == _SYNC_K_MEMORY:
+        return "global"
+    if (barrier.get("identity_unknown")
+            or barrier.get("pnext_unsupported")
+            or barrier.get("truncated")):
+        return "indeterminate"
+    if (str(barrier.get("resource_id")) != identity[0]
+            or str(barrier.get("generation")) != identity[1]):
+        return "mismatch"
+    src_q = barrier.get("src_queue_family")
+    dst_q = barrier.get("dst_queue_family")
+    if src_q is None or dst_q is None or src_q != dst_q:
+        # 队列族缺失或不同（含 IGNORED 端）：所有权移交/跨队列，覆盖证据不足
+        return "indeterminate"
+    if not barrier.get("whole_size"):
+        brange = _sync_byte_range(barrier)
+        if brange is None:
+            return "indeterminate"
+        if lo is not None and (brange[0] > lo or brange[1] < hi):
+            return "mismatch"
+    return "match"
+
+
+def _producer_prebarrier_ok(barriers, p_pass, identity, producer, prange):
+    """生产者自身前置 barrier 的 dst 作用域必须覆盖其声明访问。
+
+    前置 barrier 先于本 pass 访问执行，不能作为本 pass 写出依赖的覆盖证据；
+    若它与声明的作用域错配（零/部分覆盖、跨队列、pnext/截断），说明存在
+    未建模的前序依赖，整体降级 UNKNOWN 而非伪 PASS/FAIL。
+    """
+    p_stage = _mask_hex(producer.get("stage"))
+    p_access = _mask_hex(producer.get("access"))
+    for barrier in barriers:
+        if _sync_pass_id(barrier) != p_pass \
+                or barrier.get("origin") != "automatic":
+            continue
+        if (barrier.get("identity_unknown")
+                or str(barrier.get("resource_id")) != identity[0]
+                or str(barrier.get("generation")) != identity[1]):
+            continue
+        if not barrier.get("whole_size"):
+            brange = _sync_byte_range(barrier)
+            if brange is None:
+                return False
+            if brange[1] <= prange[0] or brange[0] >= prange[1]:
+                continue          # 不相交区域的前置 barrier 与本访问无关
+            if brange[0] > prange[0] or brange[1] < prange[1]:
+                return False      # 只覆盖生产者区间的一部分
+        if barrier.get("pnext_unsupported") or barrier.get("truncated"):
+            return False
+        src_q = barrier.get("src_queue_family")
+        dst_q = barrier.get("dst_queue_family")
+        if src_q is None or dst_q is None or src_q != dst_q:
+            return False
+        if _sync_scope_cover(p_stage, _mask_hex(barrier.get("dst_stage"))) != 1:
+            return False
+        if _sync_scope_cover(p_access, _mask_hex(barrier.get("dst_access"))) != 1:
+            return False
+    return True
+
+
+def _audit_dependency_association(add, uses, barriers, meta):
+    """schema 3：按真实 recorder 执行语义把 declared use 与 barrier 关联。
+
+    真实录制顺序（FramePassScheduler::ExecutePass）：
+      SetPassIdentity → RecordPassUses → automatic 前置 barrier → pass 执行。
+    因此消费者的 use 声明先于其前置 barrier；覆盖 P→C 依赖的 barrier 在
+    P 的访问之后、C 的访问之前执行，即落在 (pre_end[P], pre_end[C]] 窗口，
+    其中 pre_end 是该 pass 最后一条 use / 前置 barrier 的 event_id。
+    覆盖必须由 stage/access 作用域证明，绝不因 origin=automatic 而 PASS。
+
+    三态（fail-closed）：可证覆盖 => PASS；可证缺失 => FAIL；
+    模型无法完整解释（跨 barrier 链、全局 memory barrier、manual、跨队列、
+    image 子资源、同 pass、丢事件、旧 schema、缺字段等）=> UNKNOWN。
     """
     dropped = (int(meta.get("dropped_event_count") or 0)
                + int(meta.get("dropped_use_count") or 0))
@@ -836,13 +965,51 @@ def _audit_dependency_association(add, uses, barriers, meta):
         (b for b in barriers if _sync_event_id(b) is not None),
         key=_sync_event_id)
 
+    # 按真实录制顺序建立 pass 的 use 块跨度与前置 barrier 末尾
+    pass_spans = {}
+    interleaved = False
+    last_pid = None
+    for use in sorted((u for u in uses
+                       if u.get("declaration_source") == "declared"
+                       and not u.get("identity_unknown")
+                       and _sync_event_id(u) is not None
+                       and _sync_pass_id(u) is not None),
+                      key=_sync_event_id):
+        pid = _sync_pass_id(use)
+        eid = _sync_event_id(use)
+        if pid != last_pid and pid in pass_spans:
+            interleaved = True      # 同一 pass 的 use 块被拆散：录制异常
+        span = pass_spans.setdefault(pid, [eid, eid])
+        span[0] = min(span[0], eid)
+        span[1] = max(span[1], eid)
+        last_pid = pid
+
+    pre_end = {pid: span[1] for pid, span in pass_spans.items()}
+    for barrier in ordered_barriers:
+        pid = _sync_pass_id(barrier)
+        if pid is not None and barrier.get("origin") == "automatic":
+            eid = _sync_event_id(barrier)
+            if pid in pre_end:
+                pre_end[pid] = max(pre_end[pid], eid)
+            else:
+                pre_end[pid] = eid
+
     groups = {}
     unmodeled_identities = set()
+    image_groups = {}
     for use in uses:
         identity = (str(use.get("resource_id")), str(use.get("generation")))
-        if use.get("resource_kind") != _SYNC_K_BUFFER or use.get("identity_unknown"):
+        kind = use.get("resource_kind")
+        declared = (use.get("declaration_source") == "declared"
+                    and not use.get("identity_unknown")
+                    and _sync_event_id(use) is not None)
+        if kind == _SYNC_K_IMAGE:
+            if declared:
+                image_groups.setdefault(identity, []).append(use)
             continue
-        if use.get("declaration_source") != "declared" or _sync_event_id(use) is None:
+        if kind != _SYNC_K_BUFFER or use.get("identity_unknown"):
+            continue
+        if not declared or _sync_pass_id(use) is None:
             unmodeled_identities.add(identity)
             continue
         groups.setdefault(identity, []).append(use)
@@ -854,6 +1021,32 @@ def _audit_dependency_association(add, uses, barriers, meta):
 
     def bump(reason):
         unknowns[reason] = unknowns.get(reason, 0) + 1
+
+    # 身份上存在未建模 use 且无法形成危险对时也要挡 PASS
+    for identity in unmodeled_identities:
+        if identity in groups and len(groups[identity]) < 2:
+            bump("undeclared_use_on_identity")
+
+    # image 子资源危险对：当前模型不解释 image 内存依赖 => UNKNOWN
+    for identity, items in image_groups.items():
+        if len(items) < 2:
+            continue
+        flagged = False
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                if not _sync_hazard_kinds(items[i], items[j]):
+                    continue
+                sa = _sync_image_sub(items[i])
+                sb = _sync_image_sub(items[j])
+                if sa is not None and sb is not None \
+                        and not _sync_sub_intersects(sa, sb):
+                    continue
+                flagged = True
+                break
+            if flagged:
+                break
+        if flagged:
+            bump("image_subresource_unmodeled")
 
     for identity in sorted(groups):
         items = sorted(groups[identity], key=_sync_event_id)
@@ -876,62 +1069,66 @@ def _audit_dependency_association(add, uses, barriers, meta):
                 if pairs > _SYNC_MAX_PAIRS:
                     capped = True
                     break
+                p_pass = _sync_pass_id(producer)
+                c_pass = _sync_pass_id(consumer)
                 if identity in unmodeled_identities:
                     bump("undeclared_use_on_identity")
                 elif dropped:
                     bump("dropped_events")
+                elif interleaved:
+                    bump("pass_use_interleaved")
                 elif (producer.get("read_write") not in _SYNC_RW_KNOWN
                       or consumer.get("read_write") not in _SYNC_RW_KNOWN):
                     bump("access_intent_unknown")
                 elif lo is None:
                     bump("unknown_access_range")
-                elif producer.get("pass_id") == consumer.get("pass_id"):
+                elif p_pass == c_pass:
                     bump("same_pass_unmodeled")
+                elif (_mask_hex(producer.get("stage")) in (None, 0)
+                      or _mask_hex(producer.get("access")) in (None, 0)
+                      or _mask_hex(consumer.get("stage")) in (None, 0)
+                      or _mask_hex(consumer.get("access")) in (None, 0)):
+                    bump("use_scope_unresolved")
+                elif pre_end.get(p_pass, 0) >= pass_spans[c_pass][0]:
+                    bump("pass_block_overlap")
+                elif not _producer_prebarrier_ok(
+                        ordered_barriers, p_pass, identity, producer, prange):
+                    bump("producer_prebarrier_scope_mismatch")
                 else:
                     p_id = _sync_event_id(producer)
                     c_id = _sync_event_id(consumer)
+                    window_lo = pre_end[p_pass]
+                    window_hi = pre_end[c_pass]
                     auto_cover = manual_cover = indeterminate = False
                     for barrier in ordered_barriers:
                         b_id = _sync_event_id(barrier)
-                        if b_id <= p_id:
+                        if b_id <= window_lo:
                             continue
-                        if b_id >= c_id:
+                        if b_id > window_hi:
                             break
-                        if barrier.get("resource_kind") == _SYNC_K_MEMORY:
-                            # 全局 Memory barrier：automatic 即覆盖任意区间
-                            if (barrier.get("origin") == "automatic"
-                                    and not barrier.get("pnext_unsupported")
-                                    and not barrier.get("truncated")):
-                                auto_cover = True
-                            else:
-                                indeterminate = True
+                        target = _sync_barrier_target(barrier, identity, lo, hi)
+                        if target == "mismatch":
                             continue
-                        if (barrier.get("identity_unknown")
-                                or str(barrier.get("resource_id")) != identity[0]
-                                or str(barrier.get("generation")) != identity[1]
-                                or barrier.get("pnext_unsupported")
-                                or barrier.get("truncated")):
-                            indeterminate = True
-                            continue
-                        src_q = barrier.get("src_queue_family")
-                        dst_q = barrier.get("dst_queue_family")
-                        if (src_q is not None and dst_q is not None
-                                and src_q != dst_q):
-                            # 队列族不同（含 IGNORED 特殊端）：这是所有权移交
-                            # 或跨队列屏障，内存危险覆盖证据不足，不猜测
-                            indeterminate = True
-                            continue
-                        if not barrier.get("whole_size"):
-                            brange = _sync_byte_range(barrier)
-                            if brange is None:
-                                indeterminate = True
-                                continue
-                            if brange[0] > lo or brange[1] < hi:
-                                continue  # 未覆盖交集，看下一条
-                        if barrier.get("origin") == "automatic":
-                            auto_cover = True
-                        else:
+                        if barrier.get("origin") != "automatic":
+                            # manual/external：位置或意图不可验证，只挡 FAIL
                             manual_cover = True
+                            continue
+                        if target in ("global", "indeterminate"):
+                            indeterminate = True
+                            continue
+                        b_pid = _sync_pass_id(barrier)
+                        definite = b_pid is not None and b_pid != p_pass
+                        scope = _sync_barrier_scope(
+                            kinds, producer, consumer, barrier)
+                        if not definite:
+                            if scope != 0:
+                                indeterminate = True
+                            continue
+                        if scope == 1:
+                            auto_cover = True
+                        elif scope is None:
+                            indeterminate = True
+                        # scope == 0：可证不相关，忽略
                     if auto_cover:
                         passed += 1
                     elif manual_cover:
@@ -946,7 +1143,7 @@ def _audit_dependency_association(add, uses, barriers, meta):
     if failing:
         add("dependency_direction", "FAIL",
             "%d declared buffer access pair(s) have no qualifying barrier "
-            "between them: %s" % (len(failing), "; ".join(
+            "in their execution window: %s" % (len(failing), "; ".join(
                 "%s ev%s->ev%s" % ("/".join(k), a, b)
                 for a, b, k in failing[:4])),
             [x for pair in failing[:8] for x in pair[:2]])
@@ -959,7 +1156,8 @@ def _audit_dependency_association(add, uses, barriers, meta):
             % (passed, pairs, ", ".join(bits)))
     elif pairs:
         add("dependency_direction", "PASS",
-            "%d buffer hazard pair(s) covered by automatic barriers" % passed)
+            "%d buffer hazard pair(s) covered by scope-verified automatic "
+            "barriers" % passed)
     else:
         add("dependency_direction", "PASS",
             "no buffer hazard pairs among declared uses to associate")

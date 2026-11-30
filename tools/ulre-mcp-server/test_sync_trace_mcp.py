@@ -18,7 +18,7 @@ def _stage_mask(bit):
 
 def _use(event_id="1", resource_id="10", generation="1", read_write="read",
          pass_id=0, offset="0", size="64", whole_size=False,
-         declaration_source="declared"):
+         declaration_source="declared", stage_bit=1 << 1, access_bit=1 << 1):
     return {
         "entry": "use",
         "event_id": event_id,
@@ -28,8 +28,8 @@ def _use(event_id="1", resource_id="10", generation="1", read_write="read",
         "resource_id": resource_id,
         "generation": generation,
         "resource_kind": 1,
-        "stage": _stage_mask(1 << 1),
-        "access": {"hex": "0x%016x" % (1 << 1), "names": ["SHADER_READ"]},
+        "stage": _stage_mask(stage_bit),
+        "access": {"hex": "0x%016x" % access_bit, "names": ["SHADER_READ"]},
         "read_write": read_write,
         "declaration_source": declaration_source,
         "identity_unknown": False,
@@ -41,19 +41,19 @@ def _use(event_id="1", resource_id="10", generation="1", read_write="read",
 
 
 def _barrier(event_id="2", resource_kind=1, src_stage=1 << 1, dst_stage=1 << 1,
-             src_access=1 << 1, old_layout=None, new_layout=None,
+             src_access=1 << 1, dst_access=1 << 1, old_layout=None, new_layout=None,
              origin="automatic", native_handle="100",
              resource_id="10", generation="1",
              src_queue_family=0, dst_queue_family=0,
              whole_size=False, offset="0", size="64",
              pnext_unsupported=False, truncated=False, identity_unknown=False,
              aspect_mask=1, base_mip=0, level_count=1,
-             base_layer=0, layer_count=1):
+             base_layer=0, layer_count=1, pass_id=0):
     is_image = resource_kind == 2
     return {
         "entry": "barrier",
         "event_id": event_id,
-        "pass_id": 0,
+        "pass_id": pass_id,
         "pass_name": "MainEarlyCull",
         "resource_kind": resource_kind,
         "native_handle": native_handle,
@@ -64,7 +64,7 @@ def _barrier(event_id="2", resource_kind=1, src_stage=1 << 1, dst_stage=1 << 1,
         "src_stage": {"hex": "0x%016x" % src_stage, "names": []},
         "dst_stage": {"hex": "0x%016x" % dst_stage, "names": []},
         "src_access": {"hex": "0x%016x" % src_access, "names": []},
-        "dst_access": {"hex": "0x%016x" % (1 << 1), "names": []},
+        "dst_access": {"hex": "0x%016x" % dst_access, "names": []},
         "origin": origin,
         "identity_unknown": identity_unknown,
         "pnext_unsupported": pnext_unsupported,
@@ -486,27 +486,28 @@ class DependencyAssociationTests(unittest.TestCase):
     def test_covered_raw_pair_passes(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2"),
-            _use("3", read_write="read", pass_id=1),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1),   # 消费者前置 barrier 在 use 声明之后
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
 
     def test_write_read_write_chain_covered(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2"),
-            _use("3", read_write="read", pass_id=1),
-            _barrier("4"),
-            _use("5", read_write="write", pass_id=2),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1),
+            _use("4", read_write="write", pass_id=2),
+            _barrier("5", pass_id=2),
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
 
     def test_multiple_readers_single_writer_barrier_passes(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2"),
-            _use("3", read_write="read", pass_id=1),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1),
             _use("4", read_write="read", pass_id=2),
+            _barrier("5", pass_id=2),   # 每个 reader pass 都有自己的前置 barrier
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
 
@@ -514,7 +515,7 @@ class DependencyAssociationTests(unittest.TestCase):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
             _use("2", read_write="read", pass_id=1),
-            _barrier("3"),   # 危险对之后的 barrier 不算覆盖
+            _barrier("3", pass_id=2),   # 后续 pass 的前置 barrier 不算覆盖
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "FAIL")
         self.assertEqual(by_rule["dependency_direction"]["event_ids"], [1, 2])
@@ -532,32 +533,32 @@ class DependencyAssociationTests(unittest.TestCase):
     def test_partial_range_barrier_does_not_cover(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0, offset="0", size="64"),
-            _barrier("2", offset="0", size="40"),   # 交集是 [32,64)
-            _use("3", read_write="read", pass_id=1, offset="32", size="64"),
+            _use("2", read_write="read", pass_id=1, offset="32", size="64"),
+            _barrier("3", pass_id=1, offset="0", size="40"),   # 交集是 [32,64)
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "FAIL")
 
     def test_full_range_barrier_covers_offset_intersection(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0, offset="0", size="64"),
-            _barrier("2", offset="0", size="96"),
-            _use("3", read_write="read", pass_id=1, offset="32", size="64"),
+            _use("2", read_write="read", pass_id=1, offset="32", size="64"),
+            _barrier("3", pass_id=1, offset="0", size="96"),
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
 
     def test_whole_size_barrier_covers_any_range(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0, offset="0", size="64"),
-            _barrier("2", whole_size=True),
-            _use("3", read_write="read", pass_id=1, offset="16", size="16"),
+            _use("2", read_write="read", pass_id=1, offset="16", size="16"),
+            _barrier("3", pass_id=1, whole_size=True),
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
 
     def test_whole_size_use_range_is_unknown(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0, whole_size=True),
-            _barrier("2"),
-            _use("3", read_write="read", pass_id=1),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1),
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
         self.assertIn("unknown_access_range",
@@ -591,20 +592,21 @@ class DependencyAssociationTests(unittest.TestCase):
         self.assertIn("no buffer hazard pairs",
                       by_rule["dependency_direction"]["detail"])
 
-    def test_global_memory_barrier_covers_any_identity(self):
+    def test_global_memory_barrier_is_indeterminate(self):
+        # 全局 memory barrier 的作用域无法按资源身份/区间完整解释 => UNKNOWN
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2", resource_kind=0, native_handle="0",
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, resource_kind=0, native_handle="0",
                      resource_id="0", generation="0"),
-            _use("3", read_write="read", pass_id=1),
         ])
-        self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
 
     def test_pnext_unsupported_barrier_is_indeterminate(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2", pnext_unsupported=True),
-            _use("3", read_write="read", pass_id=1),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, pnext_unsupported=True),
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
         self.assertIn("indeterminate_barrier",
@@ -613,16 +615,16 @@ class DependencyAssociationTests(unittest.TestCase):
     def test_truncated_barrier_is_indeterminate(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2", truncated=True),
-            _use("3", read_write="read", pass_id=1),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, truncated=True),
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
 
     def test_cross_queue_barrier_is_indeterminate(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2", src_queue_family=0, dst_queue_family=1),
-            _use("3", read_write="read", pass_id=1),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, src_queue_family=0, dst_queue_family=1),
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
 
@@ -630,8 +632,9 @@ class DependencyAssociationTests(unittest.TestCase):
         # IGNORED 一端说明它是所有权的移交而非内存依赖，同样不可判定
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2", src_queue_family=0, dst_queue_family=0xFFFFFFFF),
-            _use("3", read_write="read", pass_id=1),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, src_queue_family=0,
+                     dst_queue_family=0xFFFFFFFF),
         ])
         # src==0 != dst，但 dst==IGNORED => 按规划视作移交、不算覆盖证据
         self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
@@ -639,8 +642,8 @@ class DependencyAssociationTests(unittest.TestCase):
     def test_identity_unknown_barrier_is_indeterminate(self):
         by_rule = self._audit([
             _use("1", read_write="write", pass_id=0),
-            _barrier("2", identity_unknown=True),
-            _use("3", read_write="read", pass_id=1),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, identity_unknown=True),
         ])
         self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
 
@@ -829,6 +832,185 @@ class CaptureCompletenessTests(unittest.TestCase):
         finding = self.rule(result, "dependency_direction")
         self.assertEqual("UNKNOWN", finding["status"])
         self.assertIn("access_intent_unknown", finding["detail"])
+
+
+class RecorderOrderSemanticsTests(unittest.TestCase):
+    """真实录制顺序：SetPassIdentity → RecordPassUses → 前置 barrier → 执行。
+
+    消费者的 use 声明先于其前置 barrier 被记录；审计必须按 GPU 执行语义
+    关联，而不是「barrier 夹在两条 use 之间」的录制窗口，也不能把
+    origin=automatic 当作覆盖证明——必须核对 stage/access 作用域。
+    """
+
+    def _audit(self, entries, **meta_overrides):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(**meta_overrides), entries)
+        return {f["rule"]: f for f in result["findings"]}
+
+    def test_consumer_use_before_prebarrier_associates(self):
+        # producer-use → consumer-use → consumer-pre-barrier（真实顺序）
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
+
+    def test_top_of_pipe_zero_access_between_uses_never_passes(self):
+        # 旧实现伪 PASS 反例：TOP→TOP、src/dst access 全 0 的 automatic barrier
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _barrier("2", pass_id=0, src_stage=1, dst_stage=1,
+                     src_access=0, dst_access=0),
+            _use("3", read_write="read", pass_id=1),
+        ])
+        self.assertNotEqual(by_rule["dependency_direction"]["status"], "PASS")
+
+    def test_top_of_pipe_zero_access_prebarrier_fails(self):
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, src_stage=1, dst_stage=1,
+                     src_access=0, dst_access=0),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "FAIL")
+
+    def test_producer_prebarrier_does_not_cover_raw(self):
+        # 生产者自身前置 barrier 先于其写入执行，不能覆盖 RAW；
+        # 消费者没有前置 barrier => 真实可判定的同步缺失 FAIL
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _barrier("2", pass_id=0),
+            _use("3", read_write="read", pass_id=1),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "FAIL")
+
+    def test_producer_prebarrier_scope_mismatch_is_unknown(self):
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _barrier("2", pass_id=0, dst_stage=1, dst_access=0),
+            _use("3", read_write="read", pass_id=1),
+            _barrier("4", pass_id=1),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
+        self.assertIn("producer_prebarrier",
+                      by_rule["dependency_direction"]["detail"])
+
+    def test_wrong_src_access_is_not_pass(self):
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, src_access=0),
+        ])
+        self.assertNotEqual(by_rule["dependency_direction"]["status"], "PASS")
+
+    def test_wrong_dst_stage_is_not_pass(self):
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, dst_stage=1),
+        ])
+        self.assertNotEqual(by_rule["dependency_direction"]["status"], "PASS")
+
+    def test_partial_access_overlap_is_unknown(self):
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0, access_bit=0b110),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, src_access=0b010),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
+
+    def test_multi_barrier_chain_is_unknown_not_pass(self):
+        # W→R1→R2 三个不同 stage：没有单条 barrier 覆盖 W→R2，
+        # 跨 barrier 链未建模 => UNKNOWN（不得伪 PASS 也不得伪 FAIL）
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0, stage_bit=2, access_bit=2),
+            _use("2", read_write="read", pass_id=1, stage_bit=4, access_bit=4),
+            _barrier("3", pass_id=1, src_stage=2, dst_stage=4,
+                     src_access=2, dst_access=4),
+            _use("4", read_write="read", pass_id=2, stage_bit=8, access_bit=8),
+            _barrier("5", pass_id=2, src_stage=4, dst_stage=8,
+                     src_access=4, dst_access=8),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
+
+    def test_global_memory_barrier_is_indeterminate(self):
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _use("2", read_write="read", pass_id=1),
+            _barrier("3", pass_id=1, resource_kind=0, native_handle="0",
+                     resource_id="0", generation="0"),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
+
+    def test_image_hazard_pairs_are_unmodeled_unknown(self):
+        writer = _use_image("1", layout=8)
+        writer["read_write"] = "write"
+        reader = _use_image("2", layout=8)
+        by_rule = self._audit([
+            writer, reader,
+            _barrier("3", pass_id=1, resource_kind=2,
+                     old_layout=8, new_layout=8),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
+        self.assertIn("image", by_rule["dependency_direction"]["detail"])
+
+    def test_missing_pass_identity_is_unknown(self):
+        consumer = _use("2", read_write="read", pass_id=1)
+        consumer["pass_id"] = None
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            consumer,
+            _barrier("3", pass_id=1),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
+
+    def test_interleaved_pass_blocks_are_unknown(self):
+        # pass 的 use 块互相交错：录制异常，执行顺序不可证明
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _use("2", read_write="read", pass_id=1),
+            _use("3", read_write="write", pass_id=0),
+            _barrier("4", pass_id=1),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
+
+    def test_manual_barrier_inside_producer_pass_blocks_fail(self):
+        # producer pass 执行期间的 manual barrier：相对声明访问的位置不可证
+        by_rule = self._audit([
+            _use("1", read_write="write", pass_id=0),
+            _barrier("2", pass_id=0, origin="manual"),
+            _use("3", read_write="read", pass_id=1),
+        ])
+        self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
+
+    def test_real_order_across_pages_audits_pass(self):
+        original = mcp_server.call_engine
+        calls = {"n": 0}
+
+        def two_pages(method, params=None):
+            page = _meta()
+            calls["n"] += 1
+            if calls["n"] == 1:
+                page["events"] = [_use("1", read_write="write", pass_id=0),
+                                  _use("2", read_write="read", pass_id=1)]
+                page["next_cursor"] = "7:2"
+            else:
+                page["events"] = [_barrier("3", pass_id=1)]
+                page["next_cursor"] = None
+            return page
+
+        try:
+            mcp_server.call_engine = two_pages
+            meta, entries, error = mcp_server.fetch_sync_trace_pages(
+                {"capture_id": 7})
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertIsNone(error)
+        result = mcp_server.audit_sync_trace_entries(meta, entries)
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
 
 
 if __name__ == "__main__":
