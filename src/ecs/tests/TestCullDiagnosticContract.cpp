@@ -1,5 +1,6 @@
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
 #include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl;
@@ -60,6 +61,22 @@ int main()
     {
         ++failed;
         GLogError(u8"Cull diagnostic sampled/phase packing contract failed");
+    }
+
+    using hgl::shader::contract::CullOutputStream;
+    using hgl::shader::contract::CullPhaseMode;
+    using hgl::shader::contract::ShouldResetCullDiagnosticHeader;
+    if (!ShouldResetCullDiagnosticHeader(
+            CullPhaseMode::SinglePhase, CullOutputStream::MainEarly)
+        || !ShouldResetCullDiagnosticHeader(
+            CullPhaseMode::TwoPhaseEarly, CullOutputStream::MainEarly)
+        || ShouldResetCullDiagnosticHeader(
+            CullPhaseMode::TwoPhaseLate, CullOutputStream::MainLate)
+        || ShouldResetCullDiagnosticHeader(
+            CullPhaseMode::TwoPhaseLate, CullOutputStream::Shadow))
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic header reset policy failed");
     }
 
     const uint32_t cumulative =

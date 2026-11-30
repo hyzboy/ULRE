@@ -1975,7 +1975,8 @@ namespace hgl::ecs
                 ? CullOutputStream::MainLate
                 : CullOutputStream::MainEarly;
 
-        ClearCullDiagnosticFlags();
+        // 诊断 flags 由 RenderFrameSync 的 `Update()` 每帧先清零并按活动 run 设置；
+        // 主 cull 在之后录制 ⇒ 此处保留 flags，让主 dispatch 的 arena 看到诊断/故障位。
         WriteModelExpansionArena(batch_slot);
 
         CullPushConstants pc{};
@@ -2109,6 +2110,49 @@ namespace hgl::ecs
                                       VK_ACCESS_2_SHADER_READ_BIT,
                                       0, custom_rows_bytes);
             custom_data_out_seeded_ = true;
+        }
+
+        const uint32_t diagnostic_capacity = GetCullDiagnosticRecordCapacity();
+        if (diagnostic_capacity != 0u && cull_diagnostic_buffer_)
+        {
+            const VkDeviceSize diagnostic_offset =
+                VkDeviceSize(batch_slot) * kCullDiagnosticSlotBytes;
+            if (hgl::shader::contract::ShouldResetCullDiagnosticHeader(
+                    phase_mode, output_stream))
+            {
+                cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
+                                diagnostic_offset,
+                                sizeof(CullDiagnosticGPUBufferHeader), 0u);
+                cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
+                                diagnostic_offset
+                                    + offsetof(CullDiagnosticGPUBufferHeader, capacity),
+                                sizeof(uint32_t), diagnostic_capacity);
+                cmd->FillBuffer(
+                    cull_diagnostic_buffer_->GetBuffer(),
+                    diagnostic_offset
+                        + offsetof(CullDiagnosticGPUBufferHeader, frame_serial),
+                    sizeof(uint32_t),
+                    static_cast<uint32_t>(
+                        context_->Runner().FrameCache().frame_serial));
+                cmd->BufferMemoryBarrier2(cull_diagnostic_buffer_->GetBuffer(),
+                                          VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                          VK_ACCESS_2_SHADER_READ_BIT
+                                              | VK_ACCESS_2_SHADER_WRITE_BIT);
+            }
+            else
+            {
+                // TwoPhaseLate append：保留 Early 写入的 count/overflow，只发布
+                // compute→compute 依赖，确保 Early 的记录与头计数对 Late 可见。
+                cmd->BufferMemoryBarrier2(cull_diagnostic_buffer_->GetBuffer(),
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_ACCESS_2_SHADER_WRITE_BIT
+                                              | VK_ACCESS_2_SHADER_READ_BIT,
+                                          VK_ACCESS_2_SHADER_WRITE_BIT
+                                              | VK_ACCESS_2_SHADER_READ_BIT);
+            }
         }
 
         cmd->BindPipeline(compute_pipeline_);
@@ -2416,33 +2460,6 @@ namespace hgl::ecs
                                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                                   draw_count_offset,
                                   sizeof(uint32_t));
-
-        const uint32_t diagnostic_capacity = GetCullDiagnosticRecordCapacity();
-        if (diagnostic_capacity != 0u && cull_diagnostic_buffer_)
-        {
-            const VkDeviceSize diagnostic_offset =
-                VkDeviceSize(batch_slot) * kCullDiagnosticSlotBytes;
-            cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
-                            diagnostic_offset,
-                            sizeof(CullDiagnosticGPUBufferHeader), 0u);
-            cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
-                            diagnostic_offset
-                                + offsetof(CullDiagnosticGPUBufferHeader, capacity),
-                            sizeof(uint32_t), diagnostic_capacity);
-            cmd->FillBuffer(
-                cull_diagnostic_buffer_->GetBuffer(),
-                diagnostic_offset
-                    + offsetof(CullDiagnosticGPUBufferHeader, frame_serial),
-                sizeof(uint32_t),
-                static_cast<uint32_t>(
-                    context_->Runner().FrameCache().frame_serial));
-            cmd->BufferMemoryBarrier2(cull_diagnostic_buffer_->GetBuffer(),
-                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                      VK_ACCESS_2_SHADER_READ_BIT
-                                          | VK_ACCESS_2_SHADER_WRITE_BIT);
-        }
 
         if (active_output_stream != CullOutputStream::Shadow
             && meshlet_work_item_count_buffer_)

@@ -51,6 +51,16 @@ namespace hgl::shader::contract
         TwoPhaseLate = 2,
     };
 
+    /// 诊断缓冲头清零策略（P5-A）：单阶段或 Early 起始一次采集；Late 必须
+    /// **保留** Early 的 count/overflow 并以 atomicAdd 追加，否则会覆盖前序记录。
+    inline constexpr bool ShouldResetCullDiagnosticHeader(
+        const CullPhaseMode phase,
+        const CullOutputStream stream)
+    {
+        return phase == CullPhaseMode::SinglePhase
+            || stream == CullOutputStream::MainEarly;
+    }
+
     /// Material's participation class for the opaque depth prepass.
     enum class HGL_SHADER_ENUM MaterialDepthPrepassRole : uint32_t
     {
