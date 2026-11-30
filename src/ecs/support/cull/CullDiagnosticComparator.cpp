@@ -226,7 +226,6 @@ namespace hgl::ecs
         };
 
         bool evidence_complete = true;
-        bool two_phase = false;
         uint32_t max_entity_index = 0u;
 
         for (int i = 0; i < decisions.GetCount(); ++i)
@@ -291,28 +290,32 @@ namespace hgl::ecs
             }
 
             PhaseAggregate &aggregate = aggregates[aggregate_index];
+            // 只有明确 Passed 才是可信接受；NotEvaluated/Invalid/Bypassed 既非
+            // 接受也非拒绝，不能据此闭合判定（缺观测 ⇒ UNKNOWN，不得伪通过）。
+            const bool accepted_outcome =
+                decision.outcome == CullDiagnosticOutcome::Passed;
+            const bool rejected_outcome =
+                decision.outcome == CullDiagnosticOutcome::Rejected;
             if (decision.temporal_phase == CullDiagnosticTemporalPhase::Early)
             {
-                two_phase = true;
-                if (decision.outcome == CullDiagnosticOutcome::Rejected)
+                if (rejected_outcome)
                     aggregate.early_rejected = true;
-                else
+                else if (accepted_outcome)
                     aggregate.accepted = true;
             }
             else if (decision.temporal_phase == CullDiagnosticTemporalPhase::Late
                      || decision.temporal_phase == CullDiagnosticTemporalPhase::Final)
             {
-                two_phase = true;
-                if (decision.outcome == CullDiagnosticOutcome::Rejected)
+                if (rejected_outcome)
                     aggregate.late_rejected = true;
-                else
+                else if (accepted_outcome)
                     aggregate.accepted = true;
             }
             else
             {
-                if (decision.outcome == CullDiagnosticOutcome::Rejected)
+                if (rejected_outcome)
                     aggregate.single_rejected = true;
-                else
+                else if (accepted_outcome)
                     aggregate.accepted = true;
             }
         }
@@ -352,23 +355,23 @@ namespace hgl::ecs
                 continue;
             }
 
-            bool misculled = false;
-            if (two_phase)
+            // 阶段观测真值表（缺必需阶段不得伪通过）：
+            //  - 任一可信接受（同帧同身份）⇒ 该身份无误剔；不据此填补其他身份缺失。
+            //  - Early+Late 双拒绝且覆盖完整，或单阶段合同明确拒绝 ⇒ 误剔 FAIL。
+            //  - 仅一个两阶段拒绝缺另一阶段，或无任何可信接受/拒绝 ⇒ 缺观测 UNKNOWN。
+            if (match->accepted)
+                continue;
+            if (match->early_rejected && match->late_rejected)
             {
-                if (match->accepted)
-                    misculled = false;
-                else if (match->early_rejected && match->late_rejected)
-                    misculled = true;   // 双拒绝：Late 未补画
-                else if (match->single_rejected)
-                    misculled = true;
+                out_misculled.Add(visible);   // 双拒绝：Late 未补画
+                continue;
             }
-            else
+            if (match->single_rejected)
             {
-                misculled = match->single_rejected && !match->accepted;
+                out_misculled.Add(visible);   // 单阶段合同明确拒绝
+                continue;
             }
-
-            if (misculled)
-                out_misculled.Add(visible);
+            ++missing;   // 仅早/仅晚拒绝缺另一阶段，或完全无可信观测
         }
 
         if (out_missing_observations)

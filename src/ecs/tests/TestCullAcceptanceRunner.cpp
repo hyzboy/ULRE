@@ -190,5 +190,72 @@ int main()
         }
     }
 
+    // 8（第2项）：两阶段上下文仅 Early 拒绝、缺 Late ⇒ UNKNOWN，绝不 PASS。
+    {
+        CullAcceptanceInput input = MakeInput();
+        input.decisions.Add(MakeDecision(
+            visible, CullDiagnosticTemporalPhase::Early,
+            CullDiagnosticOutcome::Rejected));
+        const CullAcceptanceResult result = CullAcceptanceRunner::Evaluate(input);
+        if (result.status != CullAcceptanceStatus::Unknown
+            || result.misculled_count != 0u
+            || result.missing_observation_count != 1u
+            || !(AnsiString(result.reason) == "missing_observations"))
+        {
+            GLogError(u8"acceptance: Early-only reject must be UNKNOWN");
+            return 8;
+        }
+    }
+
+    // 9（第2项）：仅 Late 拒绝、缺 Early ⇒ UNKNOWN。
+    {
+        CullAcceptanceInput input = MakeInput();
+        input.decisions.Add(MakeDecision(
+            visible, CullDiagnosticTemporalPhase::Late,
+            CullDiagnosticOutcome::Rejected));
+        const CullAcceptanceResult result = CullAcceptanceRunner::Evaluate(input);
+        if (result.status != CullAcceptanceStatus::Unknown
+            || result.missing_observation_count != 1u)
+        {
+            GLogError(u8"acceptance: Late-only reject must be UNKNOWN");
+            return 9;
+        }
+    }
+
+    // 10（第2项）：NotEvaluated 非可信接受 ⇒ UNKNOWN。
+    {
+        CullAcceptanceInput input = MakeInput();
+        input.decisions.Add(MakeDecision(
+            visible, CullDiagnosticTemporalPhase::Early,
+            CullDiagnosticOutcome::NotEvaluated));
+        const CullAcceptanceResult result = CullAcceptanceRunner::Evaluate(input);
+        if (result.status != CullAcceptanceStatus::Unknown
+            || result.missing_observation_count != 1u)
+        {
+            GLogError(u8"acceptance: NotEvaluated must be UNKNOWN");
+            return 10;
+        }
+    }
+
+    // 11（第2项）：已证实误剔与缺观测并存 ⇒ 优先 FAIL，且缺观测计数保留。
+    {
+        CullAcceptanceInput input = MakeInput();
+        input.baseline_visible.Add(MakeIdentity(2u, 44u));
+        input.decisions.Add(MakeDecision(
+            visible, CullDiagnosticTemporalPhase::Early,
+            CullDiagnosticOutcome::Rejected));
+        input.decisions.Add(MakeDecision(
+            visible, CullDiagnosticTemporalPhase::Late,
+            CullDiagnosticOutcome::Rejected));
+        const CullAcceptanceResult result = CullAcceptanceRunner::Evaluate(input);
+        if (result.status != CullAcceptanceStatus::Fail
+            || result.misculled_count != 1u
+            || result.missing_observation_count != 1u)
+        {
+            GLogError(u8"acceptance: misculled must outrank missing, keep both");
+            return 11;
+        }
+    }
+
     return 0;
 }

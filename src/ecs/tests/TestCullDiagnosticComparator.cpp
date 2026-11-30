@@ -364,6 +364,72 @@ int main()
         return 32;
     }
 
+    // J（第2项反例）：两阶段上下文里仅 Early 拒绝、缺 Late ⇒ 缺观测 UNKNOWN，
+    // 不得落入默认 misculled=false 而伪通过。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Early,
+                       CullDiagnosticOutcome::Rejected);
+    cover_others();
+    union_misculled.Clear();
+    if (CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled, &missing_obs)
+        || union_misculled.GetCount() != 0
+        || missing_obs != 1u)
+    {
+        GLogError(u8"Two-phase Early-only reject was silently passed");
+        return 33;
+    }
+
+    // K（第2项反例）：仅 Late 拒绝、缺 Early ⇒ 缺观测 UNKNOWN。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Late,
+                       CullDiagnosticOutcome::Rejected);
+    cover_others();
+    union_misculled.Clear();
+    if (CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled, &missing_obs)
+        || union_misculled.GetCount() != 0
+        || missing_obs != 1u)
+    {
+        GLogError(u8"Two-phase Late-only reject was silently passed");
+        return 34;
+    }
+
+    // L（第2项反例）：NotEvaluated 不是可信接受 ⇒ 缺观测，不得当通过。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Early,
+                       CullDiagnosticOutcome::NotEvaluated);
+    cover_others();
+    union_misculled.Clear();
+    if (CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled, &missing_obs)
+        || union_misculled.GetCount() != 0
+        || missing_obs != 1u)
+    {
+        GLogError(u8"Two-phase NotEvaluated outcome was treated as accept");
+        return 35;
+    }
+
+    // M（第2项）：已证实误剔（visible_a 双拒绝）与缺观测（visible_b 无记录）
+    // 并存 ⇒ 返回 false，误剔=1 且缺观测=1 同时保留（runner 据此优先 FAIL）。
+    union_decisions.Clear();
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Early,
+                       CullDiagnosticOutcome::Rejected);
+    add_union_decision(visible_a, CullDiagnosticTemporalPhase::Late,
+                       CullDiagnosticOutcome::Rejected);
+    add_union_decision(visible_a_meshlet2, CullDiagnosticTemporalPhase::Early,
+                       CullDiagnosticOutcome::Passed);
+    union_misculled.Clear();
+    if (CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
+            baseline, union_decisions, union_misculled, &missing_obs)
+        || union_misculled.GetCount() != 1
+        || union_misculled[0] != visible_a
+        || missing_obs != 1u)
+    {
+        GLogError(u8"Two-phase mixed misculled+missing lost a count");
+        return 36;
+    }
+
     const CullDiagnosticFault faults[] = {
         CullDiagnosticFault::ZeroHZB,
         CullDiagnosticFault::StaleHZB,
