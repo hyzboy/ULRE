@@ -1,0 +1,307 @@
+"""S6：get_sync_trace 的 MCP 层——透传、分页与离线审计。
+
+判定口径跟 `audit_sync_trace` 一致：只有证据齐全才 PASS，明确冲突才 FAIL，
+其余一律 UNKNOWN。这里重点钉住三件容易写错的事：
+
+  1. "查不到"必须是 UNKNOWN，不能变成 PASS 或 FAIL；
+  2. 分页必须有界（页数 + 事件数），超限即 UNKNOWN；
+  3. 同一资源出现两个代际、layout 链断开、dst 为空，都是 FAIL 而不是"忽略"。
+"""
+import unittest
+
+import mcp_server
+
+
+def _stage_mask(bit):
+    return {"hex": "0x%016x" % bit, "names": ["COMPUTE_SHADER"]}
+
+
+def _use(event_id="1", resource_id="10", generation="1", read_write="read"):
+    return {
+        "entry": "use",
+        "event_id": event_id,
+        "order": event_id,
+        "pass_id": 0,
+        "pass_name": "MainEarlyCull",
+        "resource_id": resource_id,
+        "generation": generation,
+        "resource_kind": 1,
+        "stage": _stage_mask(1 << 1),
+        "access": {"hex": "0x%016x" % (1 << 1), "names": ["SHADER_READ"]},
+        "read_write": read_write,
+        "declaration_source": "declared",
+        "identity_unknown": False,
+        "offset": "0",
+        "size": "64",
+        "whole_size": False,
+        "layout": None,
+    }
+
+
+def _barrier(event_id="2", resource_kind=1, src_stage=1 << 1, dst_stage=1 << 1,
+             src_access=1 << 1, old_layout=None, new_layout=None,
+             origin="automatic", native_handle="100"):
+    return {
+        "entry": "barrier",
+        "event_id": event_id,
+        "pass_id": 0,
+        "pass_name": "MainEarlyCull",
+        "resource_kind": resource_kind,
+        "native_handle": native_handle,
+        "src_stage": {"hex": "0x%016x" % src_stage, "names": []},
+        "dst_stage": {"hex": "0x%016x" % dst_stage, "names": []},
+        "src_access": {"hex": "0x%016x" % src_access, "names": []},
+        "dst_access": {"hex": "0x%016x" % (1 << 1), "names": []},
+        "origin": origin,
+        "identity_unknown": False,
+        "dependency_reasons": [] if origin == "automatic" else ["reason_unknown"],
+        "offset": "0" if resource_kind == 1 else None,
+        "size": "64" if resource_kind == 1 else None,
+        "whole_size": False,
+        "old_layout": old_layout,
+        "new_layout": new_layout,
+    }
+
+
+def _meta(**overrides):
+    meta = {
+        "valid": True,
+        "schema_version": 2,
+        "capture_id": "7",
+        "world_id": "1",
+        "frame_serial": 100,
+        "record_status": "recorded",
+        "submit_status": "submitted",
+        "gpu_completion": "unknown",
+        "coverage": {"names": ["wrapper", "declared_use", "boundary"], "missing": []},
+        "dropped_event_count": 0,
+        "dropped_use_count": 0,
+        "use_count": 1,
+        "event_count": 1,
+        "boundary_count": 3,
+        "boundaries": [
+            {"kind": "acquire", "success": True, "sequence": "1"},
+            {"kind": "submit", "success": True, "sequence": "2"},
+            {"kind": "present", "success": True, "sequence": "3"},
+        ],
+        "events": [],
+        "next_cursor": None,
+    }
+    meta.update(overrides)
+    return meta
+
+
+class SyncTraceMCPTests(unittest.TestCase):
+    def test_tools_are_registered(self):
+        response = mcp_server.handle({"id": 1, "method": "tools/list"})
+        names = {tool["name"] for tool in response["result"]["tools"]}
+        self.assertIn("inspect_sync_trace", names)
+        self.assertIn("audit_sync_trace", names)
+
+    def test_inspect_schema_exposes_paging_inputs(self):
+        response = mcp_server.handle({"id": 1, "method": "tools/list"})
+        tools = {tool["name"]: tool for tool in response["result"]["tools"]}
+        properties = tools["inspect_sync_trace"]["inputSchema"]["properties"]
+        for key in ("world_id", "frame_serial", "capture_id", "cursor", "limit"):
+            self.assertIn(key, properties)
+        self.assertEqual(properties["limit"]["maximum"], 256)
+
+    # ── 审计规则 ──────────────────────────────────────────────────────
+
+    def test_clean_capture_is_unknown_not_pass(self):
+        """提交成功不等于 GPU 执行过：整体不能报 PASS。"""
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(), [_use(), _barrier()])
+
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["status"], "UNKNOWN")
+
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["declared_use_present"]["status"], "PASS")
+        self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
+        self.assertEqual(by_rule["generation_consistency"]["status"], "PASS")
+        self.assertEqual(by_rule["boundary_order"]["status"], "PASS")
+        self.assertEqual(by_rule["submit_state"]["status"], "UNKNOWN")
+
+    def test_submit_failure_is_fail(self):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(submit_status="failed"), [_use(), _barrier()])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["submit_state"]["status"], "FAIL")
+        self.assertEqual(result["status"], "FAIL")
+
+    def test_manual_barrier_reason_is_unknown(self):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(), [_use(), _barrier(origin="manual")])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["manual_barrier_reasons"]["status"], "UNKNOWN")
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_dropped_events_degrade_to_unknown(self):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(dropped_event_count=3), [_use(), _barrier()])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["capture_completeness"]["status"], "UNKNOWN")
+
+    def test_missing_declared_use_is_unknown(self):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(coverage={"names": ["wrapper"], "missing": ["no_declared_use"]}),
+            [_barrier()])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["declared_use_present"]["status"], "UNKNOWN")
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    def test_empty_destination_stage_is_fail(self):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(), [_use(), _barrier(dst_stage=0)])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["dependency_direction"]["status"], "FAIL")
+        self.assertEqual(result["status"], "FAIL")
+
+    def test_layout_chain_breakage_is_fail(self):
+        first = _barrier("2", resource_kind=2, old_layout=0, new_layout=8)
+        second = _barrier("3", resource_kind=2, old_layout=5, new_layout=4)
+        result = mcp_server.audit_sync_trace_entries(_meta(), [_use(), first, second])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["layout_continuity"]["status"], "FAIL")
+        self.assertEqual(result["status"], "FAIL")
+
+    def test_layout_chain_with_undefined_restart_passes(self):
+        first = _barrier("2", resource_kind=2, old_layout=0, new_layout=8)
+        second = _barrier("3", resource_kind=2, old_layout=8, new_layout=4)
+        result = mcp_server.audit_sync_trace_entries(_meta(), [_use(), first, second])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["layout_continuity"]["status"], "PASS")
+
+    def test_duplicate_generation_is_fail(self):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(),
+            [_use("1", "10", "1"), _use("4", "10", "2"), _barrier()])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["generation_consistency"]["status"], "FAIL")
+
+    def test_missing_boundaries_is_unknown(self):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(boundaries=[], boundary_count=0), [_use(), _barrier()])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["boundary_order"]["status"], "UNKNOWN")
+
+    def test_out_of_order_boundaries_is_fail(self):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(boundaries=[
+                {"kind": "present", "success": True, "sequence": "3"},
+                {"kind": "acquire", "success": True, "sequence": "1"},
+            ]), [_use(), _barrier()])
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["boundary_order"]["status"], "FAIL")
+
+    # ── Bridge 兼容与错误映射 ────────────────────────────────────────
+
+    def test_method_not_found_maps_to_unknown(self):
+        mapped = mcp_server._sync_trace_bridge_result_error(
+            {"valid": False, "error": "ULRE bridge RPC error",
+             "detail": {"code": -32601}})
+        self.assertTrue(mapped["valid"])
+        self.assertEqual(mapped["status"], "UNKNOWN")
+        self.assertEqual(mapped["reason"], "bridge_method_unavailable")
+
+    def test_disabled_and_expired_map_to_unknown(self):
+        for status, reason in (("disabled", "sync_trace_channel_disabled"),
+                               ("capture_expired", "capture_expired")):
+            mapped = mcp_server._sync_trace_bridge_result_error(
+                {"valid": False, "status": status})
+            self.assertEqual(mapped["status"], "UNKNOWN")
+            self.assertEqual(mapped["reason"], reason)
+
+    def test_invalid_argument_stays_an_error(self):
+        mapped = mcp_server._sync_trace_bridge_result_error(
+            {"valid": False, "status": "invalid_argument", "reason": "invalid_limit"})
+        self.assertFalse(mapped["valid"])
+        self.assertEqual(mapped["error"], "invalid_limit")
+
+    # ── 分页有界 ─────────────────────────────────────────────────────
+
+    def test_unsupported_schema_is_unknown(self):
+        original = mcp_server.call_engine
+        try:
+            mcp_server.call_engine = lambda method, params=None: _meta(schema_version=99)
+            meta, entries, error = mcp_server.fetch_sync_trace_pages({})
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertIsNone(meta)
+        self.assertEqual(error["status"], "UNKNOWN")
+        self.assertEqual(error["reason"], "unsupported_schema")
+
+    def test_page_limit_reached_is_unknown(self):
+        original = mcp_server.call_engine
+
+        def endless(method, params=None):
+            page = _meta()
+            page["events"] = []
+            page["next_cursor"] = "7:1"
+            return page
+
+        try:
+            mcp_server.call_engine = endless
+            meta, entries, error = mcp_server.fetch_sync_trace_pages({}, max_pages=3)
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertEqual(error["status"], "UNKNOWN")
+        self.assertEqual(error["reason"], "page_limit_reached")
+
+    def test_event_limit_reached_is_unknown(self):
+        original = mcp_server.call_engine
+        original_limit = mcp_server.SYNC_TRACE_MAX_AUDIT_EVENTS
+
+        def flooding(method, params=None):
+            page = _meta()
+            page["events"] = [_use(str(i), str(i), "1") for i in range(4)]
+            page["next_cursor"] = "7:4"
+            return page
+
+        try:
+            mcp_server.call_engine = flooding
+            mcp_server.SYNC_TRACE_MAX_AUDIT_EVENTS = 5
+            meta, entries, error = mcp_server.fetch_sync_trace_pages({}, max_pages=4)
+        finally:
+            mcp_server.call_engine = original
+            mcp_server.SYNC_TRACE_MAX_AUDIT_EVENTS = original_limit
+
+        self.assertEqual(error["status"], "UNKNOWN")
+        self.assertEqual(error["reason"], "event_limit_reached")
+
+    def test_paging_accumulates_until_cursor_is_null(self):
+        original = mcp_server.call_engine
+        calls = {"n": 0}
+
+        def two_pages(method, params=None):
+            page = _meta()
+            calls["n"] += 1
+            if calls["n"] == 1:
+                page["events"] = [_use("1", "10", "1")]
+                page["next_cursor"] = "7:1"
+            else:
+                page["events"] = [_barrier("2")]
+                page["next_cursor"] = None
+            return page
+
+        try:
+            mcp_server.call_engine = two_pages
+            meta, entries, error = mcp_server.fetch_sync_trace_pages({})
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertIsNone(error)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual([e["entry"] for e in entries], ["use", "barrier"])
+
+        result = mcp_server.audit_sync_trace_entries(meta, entries)
+        by_rule = {f["rule"]: f for f in result["findings"]}
+        self.assertEqual(by_rule["declared_use_present"]["status"], "PASS")
+        self.assertEqual(by_rule["dependency_direction"]["status"], "PASS")
+
+
+if __name__ == "__main__":
+    unittest.main()
