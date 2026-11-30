@@ -177,13 +177,17 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 
 ---
 
-## 表 4　未提交实验登记（`experimental/unverified`）
+## 表 4　已提交但未验证的实验登记（`experimental/unverified`）
 
-| 改动 | 位置 | 目的 | 现状 | 允许的结论 |
+这三处改动**已经提交**（不是未提交的工作区改动），但仍**没有验证**其目标效果。放在这里是为了让后续读者不要误以为"已提交 = 已验证"。
+
+| 改动 | 位置 | 目的 | 提交 | 允许的结论 |
 |---|---|---|---|---|
-| `TransitionSwapchainToPresent` | `VKCommandBuffer.h:303`、`VKCommandBufferRender.cpp:352` | 把 present 转换从 `EndRenderingPresent` 拆出，延后到所有 pass 之后 | 未提交、未验证 | 只能说"已改动"，不能说"修复了查询不 retire" |
-| `finalize_target` / `defer_swapchain_present` | `FramePassScheduler.cpp`（`ExecutePass` / `Execute`） | 最后一个 graphics pass 若为 swapchain 则延后转换 | 同上 | 同上 |
-| `VKQueryProfiler` 改动 | `VKQueryProfiler.cpp` | 配合上述时序 | 同上 | 同上 |
+| `TransitionSwapchainToPresent` | `VKCommandBuffer.h:306`、`VKCommandBufferRender.cpp:352` | 把 present 转换从 `EndRenderingPresent` 拆出，延后到所有 pass 之后 | `eec92349b` | 只能说"已改动"，不能说"修复了查询不 retire" |
+| `finalize_target` / `defer_swapchain_present` | `FramePassScheduler.cpp`（`ExecutePass` / `Execute`） | 最后一个 graphics pass 若为 swapchain 则延后转换 | `eec92349b` | 同上 |
+| `VKQueryProfiler` 可用性诊断 | `VKQueryProfiler.cpp` | 配合上述时序，报告查询可用性 | `1e37c7b7f` | 同上 |
+
+三条改动都在 `feat/two-phase-hiz-pass-scheduler` 分支上，未合入 `main`。它们与同步迁移（S2–S5）是两条独立的线：同步迁移的 38 个提交**不依赖**这三处改动成立。
 
 已知现象（**只记录，不定性**）：HZB 统计查询出现 `VK_NOT_READY`；Forward 之后仍有计算在录制。二者与 present 转换的因果关系**未证明**，禁止写成 AMD 驱动缺陷。
 
