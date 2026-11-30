@@ -551,6 +551,7 @@ add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp
 
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestSyncShadowContrast tests/TestSyncShadowContrast.cpp LIBS ULRE.Vulkan)
 
 # Core 层边界闸门：**只**链接 ULRE.ECS.Core（不链接 ULRE::Engine）。
 # Core 头一旦重新引入 hgl/graph、hgl/vk 或 vulkan 头，本目标编不过；
@@ -946,6 +947,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSyncPlan
         PROPERTIES LABELS "render;synchronization;plan" TIMEOUT 60)
+
+    add_test(
+        NAME TestSyncShadowContrast
+        COMMAND TestSyncShadowContrast
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSyncShadowContrast
+        PROPERTIES LABELS "render;synchronization;plan;diagnostic" TIMEOUT 60)
 
     add_test(
         NAME TestCullOutputStreamContract

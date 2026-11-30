@@ -284,7 +284,9 @@ SOURCE_GROUP("SyncTrace" FILES ${VK_SYNC_TRACE_FILES})
 SET(VK_SYNC_PLAN_FILES         ${VK_INCLUDE_PATH}/SyncResourceRegistry.h
                                 SyncResourceRegistry.cpp
                                 ${VK_INCLUDE_PATH}/SyncPlan.h
-                                SyncPlan.cpp)
+                                SyncPlan.cpp
+                                ${VK_INCLUDE_PATH}/SyncShadowContrast.h
+                                SyncShadowContrast.cpp)
 
 SOURCE_GROUP("SyncPlan" FILES ${VK_SYNC_PLAN_FILES})
 
