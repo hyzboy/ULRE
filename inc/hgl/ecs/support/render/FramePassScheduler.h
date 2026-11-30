@@ -1,10 +1,12 @@
 #pragma once
 
 #include<hgl/type/ValueArray.h>
+#include<hgl/type/UnorderedMap.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/SyncPlan.h>
+#include<hgl/vk/SyncResourceRegistry.h>
 
 namespace hgl::graph { class DeviceBuffer; }
 
@@ -103,6 +105,12 @@ namespace hgl::ecs
         ValueArray<TextureUse> texture_uses;
         ValueArray<BufferUse> buffer_uses;
 
+        // S3：原生句柄 → 规划器身份。键用句柄数值，仅作查表；身份由 registry 决定。
+        graph::SyncResourceRegistry sync_registry;
+        UnorderedMap<uint64_t, graph::SyncResourceHandle> texture_handles;
+        UnorderedMap<uint64_t, graph::SyncResourceHandle> buffer_handles;
+        UnorderedMap<uint64_t, uint64_t> buffer_sizes;
+
         bool collecting_setup = false;
         uint32_t active_texture_use_begin = 0;
         uint32_t active_buffer_use_begin = 0;
@@ -110,6 +118,11 @@ namespace hgl::ecs
         FramePassResourceState InitialTextureState(VkImageLayout layout) const;
         graph::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
         int FindBufferState(VkBuffer buffer) const;
+
+        /// S3：登记/复用图片身份；失败返回无效 handle。
+        graph::SyncResourceHandle EnsureTextureHandle(uint32_t texture_index);
+        /// S3：登记/复用 buffer 身份。size 不一致时重建该身份（代际递增）。
+        graph::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size);
         bool AddPass(ScheduledPass &pass);
         bool ExecutePass(graph::RenderCmdBuffer *cmd,
                          const ScheduledPass &pass,
@@ -122,6 +135,10 @@ namespace hgl::ecs
 
         void ResetFrame();
         void ClearTrackedResources();
+        /// 设备重建：作废全部已登记身份（代际提升），并清空映射。
+        void NotifyDeviceRecreated();
+        /// 只读访问器，供诊断与测试；不参与同步决策。
+        const graph::SyncResourceRegistry &GetSyncRegistry() const { return sync_registry; }
 
         FramePassTextureHandle TrackTexture(graph::Texture2D *texture);
         FramePassTextureHandle TrackTexture(graph::Texture2D *texture,

@@ -93,9 +93,120 @@ namespace hgl::ecs
     void FramePassScheduler::ClearTrackedResources()
     {
         ResetFrame();
+
+        for(int i=0;i<textures.GetCount();++i)
+        {
+            graph::Texture2D *texture = textures[i].texture;
+
+            if(!texture)
+                continue;
+
+            graph::SyncResourceHandle handle;
+            if(texture_handles.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture)),handle))
+                sync_registry.Destroy(handle);
+        }
+
+        for(int i=0;i<buffer_states.GetCount();++i)
+        {
+            graph::SyncResourceHandle handle;
+            if(buffer_handles.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer_states[i].buffer)),handle))
+                sync_registry.Destroy(handle);
+        }
+
+        texture_handles.Clear();
+        buffer_handles.Clear();
+        buffer_sizes.Clear();
+
         textures.Clear();
         buffer_groups.Clear();
         buffer_states.Clear();
+    }
+
+    void FramePassScheduler::NotifyDeviceRecreated()
+    {
+        // 代际提升让所有旧身份失效；映射与跟踪表一并清空。
+        sync_registry.SetDeviceGeneration(sync_registry.GetDeviceGeneration()+1);
+        texture_handles.Clear();
+        buffer_handles.Clear();
+        buffer_sizes.Clear();
+
+        ResetFrame();
+
+        textures.Clear();
+        buffer_groups.Clear();
+        buffer_states.Clear();
+    }
+
+    graph::SyncResourceHandle FramePassScheduler::EnsureTextureHandle(const uint32_t texture_index)
+    {
+        if(texture_index>=static_cast<uint32_t>(textures.GetCount()))
+            return {};
+
+        graph::Texture2D *texture = textures[texture_index].texture;
+
+        if(!texture || !texture->GetImage())
+            return {};
+
+        const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture));
+
+        graph::SyncResourceHandle handle;
+        if(texture_handles.Get(key,handle))
+        {
+            if(sync_registry.IsValid(handle))
+                return handle;
+
+            // 已作废：重新登记（旧代际保留在 registry 中，不复活）。
+        }
+
+        const uint32_t mip_count = texture->GetMipLevel() > 0 ? texture->GetMipLevel() : 1u;
+
+        handle = sync_registry.RegisterImage(
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(texture->GetImage())),
+            texture->GetFormat(),
+            texture->GetAspect(),
+            mip_count,
+            1u);
+
+        if(!handle.IsValid())
+            return {};
+
+        texture_handles.Add(key,handle);
+        return handle;
+    }
+
+    graph::SyncResourceHandle FramePassScheduler::EnsureBufferHandle(const VkBuffer buffer,
+                                                                     const uint64_t byte_size)
+    {
+        if(buffer==VK_NULL_HANDLE)
+            return {};
+
+        const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer));
+
+        graph::SyncResourceHandle handle;
+        uint64_t known_size = 0;
+
+        if(buffer_handles.Get(key,handle))
+        {
+            buffer_sizes.Get(key,known_size);
+
+            if(sync_registry.IsValid(handle) && known_size==byte_size)
+                return handle;
+
+            // 尺寸变化或身份已作废：重建身份，避免用旧范围做校验。
+            if(sync_registry.IsValid(handle))
+                sync_registry.Destroy(handle);
+        }
+
+        handle = sync_registry.RegisterBuffer(
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer)),
+            byte_size);
+
+        if(!handle.IsValid())
+            return {};
+
+        buffer_handles.Add(key,handle);
+        buffer_sizes.Add(key,byte_size);
+        return handle;
     }
 
     FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)
@@ -119,7 +230,11 @@ namespace hgl::ecs
         TextureRecord record;
         record.texture = texture;
         record.state = InitialTextureState(initial_layout);
-        return {static_cast<uint32_t>(textures.Add(record))};
+
+        const uint32_t index = static_cast<uint32_t>(textures.Add(record));
+        EnsureTextureHandle(index);
+
+        return {index};
     }
 
     FramePassBufferGroupHandle FramePassScheduler::TrackBufferGroup(const uint32_t group_key)
@@ -287,7 +402,13 @@ namespace hgl::ecs
             return false;
         }
 
-        return UseBufferGroup(group,buffer->GetBuffer(),offset,size,stage,access);
+        // 从 DeviceBuffer 拿到真实容量：登记身份与归一化 size 都要用它。
+        const VkBuffer native = buffer->GetBuffer();
+        const uint64_t byte_size = static_cast<uint64_t>(buffer->GetBufferSize());
+
+        EnsureBufferHandle(native,byte_size);
+
+        return UseBufferGroup(group,native,offset,size,stage,access);
     }
 
     bool FramePassScheduler::UseBufferGroup(const FramePassBufferGroupHandle group,
