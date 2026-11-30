@@ -427,3 +427,70 @@ cd tools\ulre-mcp-server && python test_sync_trace_mcp.py
 | `TestSyncTrace`（+6） | use 字段保真/顺序、录制中止、`Unknown` 不被改写、64 位 world 选择、use 溢出 |
 | `TestDebugBridgeLifecycle`（+20） | 关闭态、无帧、全部参数拒绝路径、十六进制 mask、`declaration_source`、`limit=1` 两页、末页 `null`、9 帧后 `capture_expired` |
 | `test_sync_trace_mcp.py`（20） | 8 条规则三态、兼容映射、页数/事件数上限、两页拼接 |
+---
+
+## 表 9　四态覆盖分类（S7）
+
+表 2 回答"屏障在哪里"，本表回答"每一处归谁管"。四态口径：
+
+| 态 | 含义 | 判据 |
+|---|---|---|
+| `auto` | 由 `SyncPlanBuilder` 按声明生成 barrier | 该边在计划里，`vksyncauto` 打开时由规划器发出 |
+| `manual-observed` | 手动 barrier，消费点已查明 | 能指名谁读/写、在哪个阶段 |
+| `manual-unobserved` | 手动 barrier，消费点未完全查明 | 只知道"覆盖了一片"，不知道具体有哪些 |
+| `external` | 第三方或不参与主帧 | 不在主帧事务内 |
+
+### 9.1 提交口（不是同步决策点，不参与四态）
+
+`VKCommandBuffer.cpp` 的 4 个出口（`PipelineBarrier2` + 三个 wrapper）是**通道**，不是屏障的归属；它们把一切屏障收敛到一个可观测点。四态只标注"谁决定发这条屏障"。
+
+### 9.2 分类
+
+| 调用点 | 资源 / 边 | 四态 | 原因 |
+|---|---|---|---|
+| `FramePassScheduler.cpp:1406`（`ApplyAutomaticBarriers`） | 附件 image + HZB buffer | **auto** | S4/S5 接管；计划生成 |
+| `FramePassScheduler.cpp:838`（`ApplyPassResources`） | 本 pass 其余声明的 image/buffer | **manual-observed** | legacy 单状态模型；`vksyncauto` 打开时附件/HZB 由上面那条接管，其余仍走这里 |
+| `VKCommandBufferRender.cpp:199` | 附件 color/depth（`BeginRendering` 前） | **manual-observed** | `resources_prepared` 为假时的兜底转换 |
+| `VKCommandBufferRender.cpp:391` | swapchain color → present | **manual-observed** | `TransitionSwapchainToPresent`；WSI 边界 |
+| `VKCommandBufferRender.cpp:486` | 附件 → SHADER_READ / ALL | **manual-observed** | `EndRenderingPresent` 的 sampled 转换 |
+| `GPUCullSystem.cpp:1078` / `:1197` | 主 depth image（HZB 采样前 / 恢复） | **manual-observed** | HZB 构建的外部边界（§7.3） |
+| `GPUCullSystem.cpp:1118` | HZB SSBO 首 mip 前置 | **manual-observed** | pass 内前置，U3 |
+| `GPUCullSystem.cpp:1164` | HZB SSBO 逐 mip | **manual-observed** | pass 内链，外层计划不得吞并（§7.3） |
+| `GPUCullSystem.cpp:1178` | HZB SSBO 收尾 | **manual-observed** | 保留：诊断捕获走 transfer 读回（§7.6） |
+| `GPUCullSystem.cpp:2325`（`RecordInlineMainCull`） | 全局 memory（`ALL_COMMANDS` → `ALL_TRANSFER\|COMPUTE`） | **manual-unobserved** | 粗屏障，覆盖的 device-address 访问未逐项枚举（U2） |
+| `GPUCullSystem.cpp:2339` / `:2366` / `:2376` / `:2393` / `:2406` | draw_count / batch_counter / indirect / work_item / custom_data | **manual-observed** | 与 `DeclareCullBufferRanges` 声明对应；`FillBuffer` 清零后的 transfer→compute |
+| `GPUCullSystem.cpp:2438` / `:2449` | cull_diagnostic（整 buffer） | **manual-observed** | 诊断捕获写/读 |
+| `GPUCullSystem.cpp:2465` | `COMPUTE WRITE → DRAW_INDIRECT\|ALL_GRAPHICS` | **manual-observed**（indirect 部分）/ **manual-unobserved**（BDA 部分） | indirect 读已定位到 `PipelineMaterialRenderer.cpp:110`；`ALL_GRAPHICS` 侧的 BDA 读未枚举（U2） |
+| `GPUCullSystem.cpp:2737`（`Update`） | 全局 memory（共享输出 arena） | **manual-unobserved** | 同 U2 |
+| `GPUCullSystem.cpp:2757` / `:2771` / `:2784` / `:2803` / `:2828` / `:2848` | shadow 视图的 cull buffer | **manual-observed** | `Update` 路径，与主视图逐项对应（U5） |
+| `GPUCullSystem.cpp:2868` | `COMPUTE WRITE → DRAW_INDIRECT\|ALL_GRAPHICS`（shadow 视图） | **manual-observed** / **manual-unobserved** | 同 `:2465` |
+| `DebugViewPass.cpp:346` / `:385` | Debug View src/dst image | **manual-observed** | 一次性成对转换（§9.3） |
+| `PartHistoryVisibilityBuffer.cpp:198` | part-history buffer 清零后 | **manual-observed** | ping-pong 自管（U8）；计划对该写声明 `discard` |
+| `RenderBufferUploadSystem.cpp:83` | 全局 memory（上传后） | **manual-unobserved** | 覆盖所有图形阶段，消费点未逐项枚举 |
+| `VKTextureReadback.cpp:181` / `:194` | 读回目标 image | **manual-observed** | 跨队列 staging（§9.6） |
+| `VKBufferReadback.cpp:59` | buffer 读回 | **manual-observed** | S1-4 已收敛到唯一提交点（U7） |
+| `GenMipmaps.cpp:41` / `:56` / `:68` | mip 级 image | **manual-observed** | 逐层 blit 链（§9.5） |
+| `TextureManager2DArray.cpp:225` | array layer image | **manual-observed** | 上传→blit |
+| `TextureManagerTransfer.cpp:35` / `:57` | 上传入口 image | **manual-observed** | 跨队列（§9.4） |
+| `GpuUploadQueue.cpp:692` / `:750` | transfer queue image | **manual-observed** | 专用 transfer DMA |
+| `GpuUploadQueue.cpp:912` / `:993` | graphics queue image | **manual-observed** | 回落后端 |
+| `GpuUploadQueue.cpp:1162` / `:1179` | 上传 buffer（`WHOLE_SIZE`） | **manual-observed** | 两条后端各一套 |
+| `src/Tools/GLTFConvert/**`、`src/Tools/TexConv/**` | — | **external** | 第三方，不参与主帧 |
+
+### 9.3 覆盖率口径（重要）
+
+本表的覆盖率**只按已盘点的调用点**统计，回答"这些调用点各有归属吗"，**不**回答"引擎里所有同步都合规吗"：
+
+| 指标 | 值 | 含义 |
+|---|---|---|
+| `auto` 边数 | 附件 image + HZB buffer（S4/S5） | 计划生成 |
+| 已分类调用点 | 上表全部行 | 每个都有四态与原因 |
+| 未枚举消费点 | U1（shader 实际访问）、U2（BDA/间接读）、U3（HZB mip 区间） | **不在覆盖率内**，见下 |
+
+**不得**从"所有调用点都有归属"推出"全仓零硬编码 barrier"或"同步已完整"。真正的上限仍是表 5：
+
+- U1：不知道所有 shader 实际声明的 stage/access。
+- U2：`ALL_GRAPHICS` / 全局 memory barrier 覆盖了哪些 BDA 读未枚举。
+- U3：HZB 逐 mip 的区间语义仍是 `WHOLE_SIZE`。
+
+这三项决定了"已声明范围"与"真实访问集合"之间的差集**是未知的**，因此本表只能证明"已盘点者有着落"，不能证明"无遗漏"。
