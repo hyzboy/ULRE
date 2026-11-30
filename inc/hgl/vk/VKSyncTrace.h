@@ -296,6 +296,14 @@ namespace hgl::graph
         static bool AcquireFrame(uint64_t world_id, uint64_t frame_serial,
                                  SyncTraceReadLease &out);
 
+        /**
+         * 按 `capture_id` 精确定位一帧。
+         *
+         * 分页必须用它：`AcquireFrame(0,0)` 只给最新一帧，拿它去校验旧 capture 会把
+         * 仍在历史里的帧误判成"已淘汰"。找不到（含已被淘汰）返回 false。
+         */
+        static bool AcquireCapture(uint64_t capture_id, SyncTraceReadLease &out);
+
         static uint32_t PublishedFrameCount();
         static uint64_t LatestCaptureId();
 

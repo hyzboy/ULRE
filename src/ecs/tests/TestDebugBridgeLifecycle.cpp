@@ -6,6 +6,7 @@
 #include<hgl/type/ValueArray.h>
 #include<cstring>
 #include "../../Vulkan/DebugBridgeProtocol.h"
+#include<hgl/vk/VKSyncTrace.h>
 
 #ifdef _WIN32
 namespace
@@ -284,7 +285,206 @@ int main()
     }
     if(!hgl::ecs::DebugViewController::RequestMode(hgl::graph::mtl::DebugViewMode::Off))
         return 26;
-    pipe=Connect(name);
+
+    // ── get_sync_trace：关闭态 / 参数校验 / 分页 / 过期 ────────────────
+    {
+        using hgl::graph::SyncTrace;
+        using hgl::graph::SyncUseAccess;
+        using hgl::graph::SyncUseRecord;
+        using hgl::graph::SyncResourceKind;
+        using hgl::graph::SyncDeclarationSource;
+        using hgl::graph::SyncSubmitStatus;
+
+        auto ask = [&](const char *text, char *out, size_t out_size) -> bool
+        {
+            HANDLE p=Connect(name);
+            if(p==INVALID_HANDLE_VALUE)
+                return false;
+
+            DWORD w=0,r=0;
+            const DWORD n=static_cast<DWORD>(::strlen(text));
+            bool ok=WriteFile(p,text,n,&w,nullptr) && w==n;
+            if(ok)
+            {
+                ::memset(out,0,out_size);
+                ok=ReadFile(p,out,static_cast<DWORD>(out_size)-1,&r,nullptr);
+            }
+            CloseHandle(p);
+            return ok;
+        };
+
+        // 1) 关闭态必须报 disabled，不能用空数组冒充完整捕获。
+        SyncTrace::SetEnabled(false);
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":50,\"method\":\"get_sync_trace\"}",
+                response,sizeof(response))
+           || !::strstr(response,"\"status\":\"disabled\"")
+           || ::strstr(response,"\"valid\":true"))
+            return 50;
+
+        // 2) 打开但还没有帧：unavailable，不是 valid。
+        SyncTrace::SetEnabled(true);
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":51,\"method\":\"get_sync_trace\"}",
+                response,sizeof(response))
+           || !::strstr(response,"no_published_capture"))
+            return 51;
+
+        // 3) 参数校验：limit 越界、cursor 配对、非法 cursor。
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":52,\"method\":\"get_sync_trace\","
+                "\"params\":{\"limit\":0}}",response,sizeof(response))
+           || !::strstr(response,"invalid_limit"))
+            return 52;
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":53,\"method\":\"get_sync_trace\","
+                "\"params\":{\"limit\":999}}",response,sizeof(response))
+           || !::strstr(response,"invalid_limit"))
+            return 53;
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":54,\"method\":\"get_sync_trace\","
+                "\"params\":{\"cursor\":\"1:0\"}}",response,sizeof(response))
+           || !::strstr(response,"cursor_requires_capture_id_only"))
+            return 54;
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":55,\"method\":\"get_sync_trace\","
+                "\"params\":{\"capture_id\":1}}",response,sizeof(response))
+           || !::strstr(response,"capture_id_requires_cursor"))
+            return 55;
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":56,\"method\":\"get_sync_trace\","
+                "\"params\":{\"capture_id\":1,\"cursor\":\"abc\"}}",response,sizeof(response))
+           || !::strstr(response,"invalid_cursor"))
+            return 56;
+
+        // 4) 发布一帧：1 条 use + 1 条 barrier。
+        const uint64_t trace_world=5u;
+        SyncTrace::SetDeviceGeneration(1u);
+        SyncTrace::BeginFrame(trace_world,1u);
+        SyncTrace::SetPassIdentity(1,"SyncBridgePass");
+        {
+            SyncUseRecord use;
+            use.resource_id        = 41u;
+            use.generation         = 2u;
+            use.resource_kind      = static_cast<uint32_t>(SyncResourceKind::Buffer);
+            use.offset             = 0u;
+            use.size               = 256u;
+            use.stage_mask         = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            use.access_mask        = VK_ACCESS_2_SHADER_WRITE_BIT;
+            use.read_write         = static_cast<uint32_t>(SyncUseAccess::Write);
+            use.declaration_source = static_cast<uint32_t>(SyncDeclarationSource::Declared);
+            SyncTrace::RecordUse(use);
+        }
+        SyncTrace::ClearPassIdentity();
+        {
+            VkMemoryBarrier2 barrier{};
+            barrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+            barrier.srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+            barrier.dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            barrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+
+            VkDependencyInfo dependency{};
+            dependency.sType              = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dependency.memoryBarrierCount = 1;
+            dependency.pMemoryBarriers    = &barrier;
+            SyncTrace::RecordDependency(dependency);
+        }
+        SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
+
+        char first_page[16384]{};
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":57,\"method\":\"get_sync_trace\","
+                "\"params\":{\"limit\":256}}",first_page,sizeof(first_page)))
+            return 57;
+        if(!::strstr(first_page,"\"valid\":true")
+           || !::strstr(first_page,"\"schema_version\":2")
+           || !::strstr(first_page,"\"submit_status\":\"submitted\"")
+           || !::strstr(first_page,"\"gpu_completion\":\"unknown\"")
+           || !::strstr(first_page,"\"entry\":\"use\"")
+           || !::strstr(first_page,"\"entry\":\"barrier\"")
+           || !::strstr(first_page,"\"declaration_source\":\"declared\"")
+           || !::strstr(first_page,"\"read_write\":\"write\"")
+           || !::strstr(first_page,"SyncBridgePass"))
+            return 58;
+
+        // 十六进制 mask 与名称数组必须同时出现，且不接受 JSON number 形式。
+        if(!::strstr(first_page,"\"hex\":\"0x")
+           || !::strstr(first_page,"COMPUTE_SHADER")
+           || !::strstr(first_page,"SHADER_WRITE"))
+            return 59;
+
+        // 5) 分页：limit=1 必须给出 next_cursor，且第二页能接着读。
+        char page1[8192]{};
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":58,\"method\":\"get_sync_trace\","
+                "\"params\":{\"limit\":1}}",page1,sizeof(page1)))
+            return 60;
+        if(!::strstr(page1,"\"next_cursor\":\""))
+            return 61;
+
+        char capture_text[32]{};
+        {
+            const char *key="\"capture_id\":\"";
+            const char *found=::strstr(page1,key);
+            if(!found)
+                return 62;
+            found+=::strlen(key);
+            size_t n=0;
+            while(found[n]>='0' && found[n]<='9' && n<sizeof(capture_text)-1)
+            {
+                capture_text[n]=found[n];
+                ++n;
+            }
+            capture_text[n]=0;
+            if(n==0)
+                return 62;
+        }
+
+        char cursor_text[64]{};
+        {
+            const char *key="\"next_cursor\":\"";
+            const char *found=::strstr(page1,key);
+            if(!found)
+                return 63;
+            found+=::strlen(key);
+            size_t n=0;
+            while(found[n] && found[n]!='\"' && n<sizeof(cursor_text)-1)
+            {
+                cursor_text[n]=found[n];
+                ++n;
+            }
+            cursor_text[n]=0;
+            if(n==0)
+                return 63;
+        }
+
+        char page2_request[512];
+        ::snprintf(page2_request,sizeof(page2_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":59,\"method\":\"get_sync_trace\","
+                   "\"params\":{\"capture_id\":%s,\"cursor\":\"%s\",\"limit\":1}}",
+                   capture_text,cursor_text);
+        char page2[8192]{};
+        if(!ask(page2_request,page2,sizeof(page2)))
+            return 64;
+        if(!::strstr(page2,"\"valid\":true")
+           || ::strstr(page2,"\"entry\":\"use\""))     // 第二页不该重复第一条
+            return 65;
+
+        // 6) 共两条事件：第二页读完后 next_cursor 必须为 null（历史结束）。
+        if(!::strstr(page2,"\"next_cursor\":null"))
+            return 66;
+
+        // 7) 过期：翻过 8 帧历史后按旧 capture 分页必须报 capture_expired。
+        for(uint32_t i=0;i<=hgl::graph::kMaxSyncFrames;++i)
+        {
+            SyncTrace::BeginFrame(trace_world,100u+i);
+            SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
+        }
+
+        char expired_request[512];
+        ::snprintf(expired_request,sizeof(expired_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":61,\"method\":\"get_sync_trace\","
+                   "\"params\":{\"capture_id\":%s,\"cursor\":\"%s:0\",\"limit\":8}}",
+                   capture_text,capture_text);
+        if(!ask(expired_request,response,sizeof(response))
+           || !::strstr(response,"capture_expired")
+           || ::strstr(response,"\"valid\":true"))
+            return 69;
+
+        SyncTrace::SetEnabled(false);
+    }        pipe=Connect(name);
     if(pipe==INVALID_HANDLE_VALUE)
         return 12;
     const char deceptive[]="{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"unknown\","

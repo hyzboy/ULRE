@@ -3,6 +3,7 @@
 #include<hgl/vk/FrameDebugger.h>
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/VKQueryProfiler.h>
+#include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/ecs/support/cull/CullDiagnosticController.h>
@@ -86,7 +87,457 @@ static hgl::ecs::CullDiagnosticController &GetCullDiagnosticController()
     return hgl::ecs::CullDiagnosticController::GetActive();
 }
 
-static const char *CullDiagnosticStatusName(hgl::ecs::CullDiagnosticStatus status)
+// ── get_sync_trace：序列化与分页 ─────────────────────────────────────────
+//
+// 三条硬约束（§4.2）：
+//  - stage/access 用十六进制字符串 + 名称数组，绝不用 JSON number（64 位精度）；
+//  - 一页按**实际编码字节**截断，不超 256 KiB；单条放不下就明确报错；
+//  - 分页只对不可变 capture 有效，被淘汰返回 capture_expired，不静默换帧。
+
+static constexpr uint32_t kSyncTracePageDefaultLimit = 128;
+static constexpr uint32_t kSyncTracePageMaxLimit     = 256;
+static constexpr size_t   kSyncTracePageMaxBytes     = 256u*1024u;
+
+static const char *SyncStageBitName(const uint32_t bit)
+{
+    switch(static_cast<VkPipelineStageFlagBits2>(1ull<<bit))
+    {
+        case VK_PIPELINE_STAGE_2_NONE:                        return "NONE";
+        case VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT:             return "TOP_OF_PIPE";
+        case VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT:           return "DRAW_INDIRECT";
+        case VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT:            return "VERTEX_INPUT";
+        case VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT:           return "VERTEX_SHADER";
+        case VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT:    return "EARLY_FRAGMENT_TESTS";
+        case VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT:     return "LATE_FRAGMENT_TESTS";
+        case VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT:         return "FRAGMENT_SHADER";
+        case VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT: return "COLOR_ATTACHMENT_OUTPUT";
+        case VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT:          return "COMPUTE_SHADER";
+        case VK_PIPELINE_STAGE_2_TRANSFER_BIT:                return "TRANSFER";
+        case VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT:            return "ALL_GRAPHICS";
+        case VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT:            return "ALL_COMMANDS";
+        case VK_PIPELINE_STAGE_2_HOST_BIT:                    return "HOST";
+        case VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT:         return "TASK_SHADER";
+        case VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT:         return "MESH_SHADER";
+        default:                                              return nullptr;
+    }
+}
+
+static const char *SyncAccessBitName(const uint32_t bit)
+{
+    switch(static_cast<VkAccessFlagBits2>(1ull<<bit))
+    {
+        case VK_ACCESS_2_NONE:                          return "NONE";
+        case VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT:     return "INDIRECT_COMMAND_READ";
+        case VK_ACCESS_2_SHADER_SAMPLED_READ_BIT:       return "SHADER_SAMPLED_READ";
+        case VK_ACCESS_2_SHADER_READ_BIT:               return "SHADER_READ";
+        case VK_ACCESS_2_SHADER_WRITE_BIT:              return "SHADER_WRITE";
+        case VK_ACCESS_2_SHADER_STORAGE_READ_BIT:       return "SHADER_STORAGE_READ";
+        case VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT:      return "SHADER_STORAGE_WRITE";
+        case VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT:     return "COLOR_ATTACHMENT_READ";
+        case VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT:    return "COLOR_ATTACHMENT_WRITE";
+        case VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT:  return "DEPTH_STENCIL_ATTACHMENT_READ";
+        case VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: return "DEPTH_STENCIL_ATTACHMENT_WRITE";
+        case VK_ACCESS_2_TRANSFER_READ_BIT:             return "TRANSFER_READ";
+        case VK_ACCESS_2_TRANSFER_WRITE_BIT:            return "TRANSFER_WRITE";
+        case VK_ACCESS_2_HOST_READ_BIT:                 return "HOST_READ";
+        case VK_ACCESS_2_HOST_WRITE_BIT:                return "HOST_WRITE";
+        case VK_ACCESS_2_MEMORY_READ_BIT:               return "MEMORY_READ";
+        case VK_ACCESS_2_MEMORY_WRITE_BIT:              return "MEMORY_WRITE";
+        default:                                        return nullptr;
+    }
+}
+
+/// `{"hex":"0x0000...","names":[...]}`。名称未知的位用 `"0x<bit>"` 保留，绝不丢位。
+static nlohmann::json SyncMaskJSON(const uint64_t mask,
+                                   const char *(*name_of)(uint32_t))
+{
+    char hex[19];
+    std::snprintf(hex,sizeof(hex),"0x%016llx",static_cast<unsigned long long>(mask));
+
+    nlohmann::json names=nlohmann::json::array();
+    for(uint32_t bit=0;bit<64;++bit)
+    {
+        if((mask&(1ull<<bit))==0u)
+            continue;
+
+        const char *name=name_of(bit);
+        if(name)
+            names.push_back(name);
+        else
+        {
+            char raw[16];
+            std::snprintf(raw,sizeof(raw),"0x%x",bit);
+            names.push_back(raw);
+        }
+    }
+
+    return nlohmann::json{{"hex",hex},{"names",names}};
+}
+
+static const char *SyncRecordStatusName(const uint32_t status)
+{
+    switch(static_cast<SyncRecordStatus>(status))
+    {
+        case SyncRecordStatus::None:      return "none";
+        case SyncRecordStatus::Recording: return "recording";
+        case SyncRecordStatus::Recorded:  return "recorded";
+        case SyncRecordStatus::Aborted:   return "aborted";
+    }
+    return "unknown";
+}
+
+static const char *SyncSubmitStatusName(const uint32_t status)
+{
+    switch(static_cast<SyncSubmitStatus>(status))
+    {
+        case SyncSubmitStatus::NotSubmitted: return "not_submitted";
+        case SyncSubmitStatus::Submitted:    return "submitted";
+        case SyncSubmitStatus::Failed:       return "failed";
+        case SyncSubmitStatus::Unknown:      return "unknown";
+    }
+    return "unknown";
+}
+
+static nlohmann::json SyncCoverageJSON(const uint32_t coverage)
+{
+    nlohmann::json names=nlohmann::json::array();
+    if(coverage&kSyncCoverageWrapper)     names.push_back("wrapper");
+    if(coverage&kSyncCoverageManual)      names.push_back("manual");
+    if(coverage&kSyncCoverageBoundary)    names.push_back("boundary");
+    if(coverage&kSyncCoveragePartial)     names.push_back("partial");
+    if(coverage&kSyncCoverageExternal)    names.push_back("external");
+    if(coverage&kSyncCoverageDeclaredUse) names.push_back("declared_use");
+
+    // 未声明的区域在这里显式列出，避免把"零丢失"读成"全覆盖"。
+    nlohmann::json missing=nlohmann::json::array();
+    if((coverage&kSyncCoverageDeclaredUse)==0u)
+        missing.push_back("no_declared_use");
+    if((coverage&kSyncCoverageBoundary)==0u)
+        missing.push_back("no_boundary_observed");
+
+    return nlohmann::json{{"names",names},{"missing",missing}};
+}
+
+static nlohmann::json SyncPassNameJSON(const SyncTraceFrame &frame,const uint32_t name_index)
+{
+    if(name_index>=frame.name_count || name_index>=kMaxSyncPassNames)
+        return nlohmann::json(nullptr);
+    return nlohmann::json(frame.names[name_index]);
+}
+
+static nlohmann::json SyncUseEntryJSON(const SyncTraceFrame &frame,const SyncTraceUse &use)
+{
+    const SyncUseRecord &r=use.use;
+
+    nlohmann::json entry{
+        {"entry","use"},
+        {"event_id",std::to_string(use.event_id)},
+        {"order",std::to_string(use.order)},
+        {"pass_id",use.pass_index},
+        {"pass_name",SyncPassNameJSON(frame,use.name_index)},
+        {"resource_id",std::to_string(r.resource_id)},
+        {"generation",std::to_string(r.generation)},
+        {"resource_kind",static_cast<uint32_t>(r.resource_kind)},
+        {"stage",SyncMaskJSON(r.stage_mask,SyncStageBitName)},
+        {"access",SyncMaskJSON(r.access_mask,SyncAccessBitName)},
+        {"read_write",r.read_write==static_cast<uint32_t>(SyncUseAccess::Write)?"write"
+                     :r.read_write==static_cast<uint32_t>(SyncUseAccess::ReadWrite)?"read_write"
+                     :"read"},
+        {"declaration_source",r.declaration_source==static_cast<uint32_t>(SyncDeclarationSource::Declared)?"declared"
+                             :r.declaration_source==static_cast<uint32_t>(SyncDeclarationSource::External)?"external"
+                             :"unknown"},
+        {"identity_unknown",(r.flags&kSyncEventIdentityUnknown)!=0u},
+    };
+
+    if(r.resource_kind==static_cast<uint32_t>(SyncResourceKind::Buffer))
+    {
+        entry["offset"]=std::to_string(r.offset);
+        entry["size"]=std::to_string(r.size);
+        entry["whole_size"]=(r.flags&kSyncEventWholeSize)!=0u;
+        entry["layout"]=nullptr;
+    }
+    else
+    {
+        entry["aspect_mask"]=r.aspect_mask;
+        entry["base_mip"]=r.base_mip;
+        entry["level_count"]=r.level_count;
+        entry["base_layer"]=r.base_layer;
+        entry["layer_count"]=r.layer_count;
+        entry["layout"]=r.layout;
+    }
+
+    return entry;
+}
+
+static nlohmann::json SyncBarrierEntryJSON(const SyncTraceFrame &frame,const SyncTraceEvent &event)
+{
+    nlohmann::json entry{
+        {"entry","barrier"},
+        {"event_id",std::to_string(event.event_id)},
+        {"pass_id",event.pass_index},
+        {"pass_name",SyncPassNameJSON(frame,event.name_index)},
+        {"resource_kind",event.resource_kind},
+        {"native_handle",std::to_string(event.resource_handle)},
+        {"src_stage",SyncMaskJSON(event.src_stage,SyncStageBitName)},
+        {"dst_stage",SyncMaskJSON(event.dst_stage,SyncStageBitName)},
+        {"src_access",SyncMaskJSON(event.src_access,SyncAccessBitName)},
+        {"dst_access",SyncMaskJSON(event.dst_access,SyncAccessBitName)},
+        {"origin",event.origin==static_cast<uint32_t>(SyncBarrierOrigin::Automatic)?"automatic"
+                 :event.origin==static_cast<uint32_t>(SyncBarrierOrigin::Manual)?"manual"
+                 :"external"},
+        {"identity_unknown",(event.flags&kSyncEventIdentityUnknown)!=0u},
+        // 手工屏障没有因果数据：只能是 unknown，禁止编造依赖原因。
+        {"dependency_reasons",(event.origin==static_cast<uint32_t>(SyncBarrierOrigin::Manual))
+                              ?nlohmann::json::array({"reason_unknown"})
+                              :nlohmann::json::array()},
+    };
+
+    if(event.resource_kind==static_cast<uint32_t>(SyncResourceKind::Buffer))
+    {
+        entry["offset"]=std::to_string(event.offset);
+        entry["size"]=std::to_string(event.size);
+        entry["whole_size"]=(event.flags&kSyncEventWholeSize)!=0u;
+        entry["old_layout"]=nullptr;
+        entry["new_layout"]=nullptr;
+    }
+    else
+    {
+        entry["offset"]=nullptr;
+        entry["size"]=nullptr;
+        entry["old_layout"]=event.old_layout;
+        entry["new_layout"]=event.new_layout;
+        entry["aspect_mask"]=event.aspect_mask;
+        entry["base_mip"]=event.base_mip;
+        entry["level_count"]=event.level_count;
+        entry["base_layer"]=event.base_layer;
+        entry["layer_count"]=event.layer_count;
+    }
+
+    return entry;
+}
+
+static nlohmann::json SyncBoundaryEntryJSON(const SyncTraceBoundary &boundary)
+{
+    const char *kind="unknown";
+    switch(static_cast<SyncBoundaryKind>(boundary.kind))
+    {
+        case SyncBoundaryKind::Acquire:      kind="acquire"; break;
+        case SyncBoundaryKind::Submit:       kind="submit"; break;
+        case SyncBoundaryKind::Present:      kind="present"; break;
+        case SyncBoundaryKind::CommandReset: kind="command_reset"; break;
+        case SyncBoundaryKind::DeviceLost:   kind="device_lost"; break;
+    }
+
+    return nlohmann::json{
+        {"kind",kind},
+        {"success",boundary.success!=0u},
+        {"sequence",std::to_string(boundary.sequence)}};
+}
+
+/**
+ * 一页的游标（不透明字符串）：`<capture_id>:<offset>`。
+ *
+ * `offset` 走的是"use 在前、barrier 在后"的合并序号——两类事件字段不同，
+ * 但对外必须是**一条有序序列**，否则客户端无法判断自己读到哪了。
+ */
+static bool ParseSyncTraceCursor(const AnsiString &text,uint64_t &capture_id,uint64_t &offset)
+{
+    const char *raw=text.c_str();
+    if(!raw || !raw[0])
+        return false;
+
+    uint64_t values[2]={0,0};
+    uint32_t field=0;
+    bool has_digit=false;
+
+    for(const char *p=raw;;++p)
+    {
+        if(*p>='0' && *p<='9')
+        {
+            if(field>=2)
+                return false;
+            if(values[field]>UINT64_MAX/10u)
+                return false;
+            values[field]=values[field]*10u+static_cast<uint64_t>(*p-'0');
+            has_digit=true;
+            continue;
+        }
+
+        if(*p==':')
+        {
+            if(!has_digit || field!=0)
+                return false;
+            ++field;
+            has_digit=false;
+            continue;
+        }
+
+        if(*p==0)
+            break;
+
+        return false;
+    }
+
+    if(field!=1 || !has_digit)
+        return false;
+
+    capture_id=values[0];
+    offset=values[1];
+    return true;
+}
+
+static AnsiString MakeSyncTraceCursor(const uint64_t capture_id,const uint64_t offset)
+{
+    AnsiString text=AnsiString::numberOf(capture_id);
+    text+=":";
+    text+=AnsiString::numberOf(offset);
+    return text;
+}
+
+static nlohmann::json MakeSyncTraceJSON(const debug_bridge::Request &request)
+{
+    constexpr const char *kUnavailable="sync_trace_unavailable";
+
+    if(!SyncTrace::IsEnabled())
+        return nlohmann::json{{"valid",false},{"status","disabled"},{"reason",kUnavailable}};
+
+    uint64_t world_id=0;
+    uint64_t frame_serial=0;
+    uint64_t capture_id=0;
+    uint64_t limit=kSyncTracePageDefaultLimit;
+
+    const bool has_world    =request.GetParamUInt64("world_id",world_id);
+    const bool has_serial   =request.GetParamUInt64("frame_serial",frame_serial);
+    const bool has_capture  =request.GetParamUInt64("capture_id",capture_id);
+    const bool has_cursor   =request.HasParam("cursor");
+    const bool has_limit    =request.GetParamUInt64("limit",limit);
+
+    if(has_limit)
+    {
+        if(limit==0u || limit>kSyncTracePageMaxLimit)
+            return nlohmann::json{{"valid",false},{"status","invalid_argument"},
+                                  {"reason","invalid_limit"}};
+    }
+
+    // 分页必须 capture_id + cursor 成对，且不得再带选择器（§4.2）。
+    uint64_t cursor_offset=0;
+    if(has_cursor)
+    {
+        if(!has_capture || has_world || has_serial)
+            return nlohmann::json{{"valid",false},{"status","invalid_argument"},
+                                  {"reason","cursor_requires_capture_id_only"}};
+
+        if(!ParseSyncTraceCursor(request.GetParamString("cursor"),capture_id,cursor_offset))
+            return nlohmann::json{{"valid",false},{"status","invalid_argument"},
+                                  {"reason","invalid_cursor"}};
+    }
+    else if(has_capture)
+    {
+        return nlohmann::json{{"valid",false},{"status","invalid_argument"},
+                              {"reason","capture_id_requires_cursor"}};
+    }
+
+    SyncTraceReadLease lease;
+
+    if(has_cursor)
+    {
+        // 分页必须按 capture_id 精确定位；被淘汰则明确报错，绝不静默换帧。
+        if(!SyncTrace::AcquireCapture(capture_id,lease))
+            return nlohmann::json{{"valid",false},{"status","capture_expired"},
+                                  {"reason","capture_expired"},
+                                  {"requested_capture_id",std::to_string(capture_id)}};
+    }
+    else if(!SyncTrace::AcquireFrame(world_id,frame_serial,lease))
+        return nlohmann::json{{"valid",false},{"status","unavailable"},
+                              {"reason","no_published_capture"}};
+
+    const SyncTraceFrame *frame=lease.Get();
+    if(!frame)
+        return nlohmann::json{{"valid",false},{"status","unavailable"},
+                              {"reason","no_published_capture"}};
+
+    const uint64_t total=static_cast<uint64_t>(frame->use_count)+frame->event_count;
+    if(cursor_offset>total)
+        return nlohmann::json{{"valid",false},{"status","invalid_argument"},
+                              {"reason","cursor_out_of_range"}};
+
+    nlohmann::json entries=nlohmann::json::array();
+    uint64_t emitted=0;
+    uint64_t index=cursor_offset;
+
+    auto push_bounded=[&](nlohmann::json &&entry)->bool
+    {
+        entries.push_back(std::move(entry));
+
+        if(entries.dump().size()>kSyncTracePageMaxBytes)
+        {
+            entries.erase(entries.size()-1u);
+            return false;
+        }
+        return true;
+    };
+
+    bool overflow_single=false;
+    while(index<total && emitted<limit)
+    {
+        nlohmann::json entry;
+        if(index<frame->use_count)
+            entry=SyncUseEntryJSON(*frame,frame->uses[index]);
+        else
+            entry=SyncBarrierEntryJSON(*frame,frame->events[index-frame->use_count]);
+
+        const size_t before=entries.size();
+        if(!push_bounded(std::move(entry)))
+        {
+            // 数组已空 ⇒ 单条本身就超限：明确报错，不静默丢掉。
+            if(entries.size()==before && entries.empty())
+                overflow_single=true;
+            break;
+        }
+
+        ++index;
+        ++emitted;
+    }
+
+    if(overflow_single)
+        return nlohmann::json{{"valid",false},{"status","invalid_argument"},
+                              {"reason","entry_exceeds_page_byte_limit"},
+                              {"limit_bytes",kSyncTracePageMaxBytes}};
+
+    nlohmann::json boundaries=nlohmann::json::array();
+    for(uint32_t i=0;i<frame->boundary_count;++i)
+        boundaries.push_back(SyncBoundaryEntryJSON(frame->boundaries[i]));
+
+    nlohmann::json result{
+        {"valid",true},
+        {"schema_version",frame->schema_version},
+        {"capture_id",std::to_string(frame->capture_id)},
+        {"world_id",std::to_string(frame->world_id)},
+        {"frame_serial",frame->frame_serial},
+        {"device_generation",std::to_string(frame->device_generation)},
+        {"submission_id",std::to_string(frame->submission_id)},
+        {"record_status",SyncRecordStatusName(frame->record_status)},
+        {"submit_status",SyncSubmitStatusName(frame->submit_status)},
+        {"gpu_completion","unknown"},    // 不引入 fence/读回，永远只能报 unknown
+        {"coverage",SyncCoverageJSON(frame->coverage)},
+        {"dropped_event_count",frame->dropped_event_count},
+        {"dropped_use_count",frame->dropped_use_count},
+        {"pnext_unsupported_count",frame->pnext_unsupported_count},
+        {"truncated_barrier_count",frame->truncated_barrier_count},
+        {"use_count",frame->use_count},
+        {"event_count",frame->event_count},
+        {"boundary_count",frame->boundary_count},
+        {"boundaries",boundaries},
+        {"events",entries},
+    };
+
+    if(index<total)
+        result["next_cursor"]=MakeSyncTraceCursor(frame->capture_id,index).c_str();
+    else
+        result["next_cursor"]=nullptr;
+
+    return result;
+}static const char *CullDiagnosticStatusName(hgl::ecs::CullDiagnosticStatus status)
 {
     switch(status)
     {
@@ -1040,6 +1491,8 @@ bool DebugBridgeServer::Execute()
                 {"reason","Use list_capture_targets/list_capture_buffers plus capture_frame/capture_buffer"}};
         else if(method=="inspect_camera_viewport")
             result=MakeCameraViewportJSON();
+        else if(method=="get_sync_trace")
+            result=MakeSyncTraceJSON(parsed);
         else
         {
             protocol_error=true;

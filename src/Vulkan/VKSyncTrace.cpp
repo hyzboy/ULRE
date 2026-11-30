@@ -670,8 +670,39 @@ namespace hgl::graph
         return false;
     }
 
-    uint32_t SyncTrace::PublishedFrameCount()
+    bool SyncTrace::AcquireCapture(const uint64_t capture_id,SyncTraceReadLease &out)
     {
+        out.Release();
+
+        if(capture_id==0u)
+            return false;
+
+        SyncTraceState &state = State();
+        SyncTraceSlot  *slots = Slots();
+
+        MutexLock lock(&state.mutex);
+
+        // 只有已发布的帧才在 history 里；逐个比 capture_id，命中即租用。
+        for(uint32_t index=0;index<kMaxSyncFrames;++index)
+        {
+            SyncTraceFrame *frame = &slots[index].frame;
+
+            if(!frame->published || frame->capture_id!=capture_id)
+                continue;
+            if(slots[index].writing.load(std::memory_order_acquire))
+                continue;
+
+            slots[index].readers.fetch_add(1,std::memory_order_acq_rel);
+            out.slot  = index;
+            out.frame = frame;
+            out.held  = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    uint32_t SyncTrace::PublishedFrameCount()    {
         SyncTraceState &state = State();
         MutexLock lock(&state.mutex);
         return state.published_count < kMaxSyncFrames

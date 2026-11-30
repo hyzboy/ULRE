@@ -76,6 +76,7 @@ namespace hgl::graph::debug_bridge
                 static const char *unsigned_keys[]=
                     {"target_id","request_id","resource_id","offset","size",
                      "run_id","world_id","frame_serial","history_frame_serial",
+                     "capture_id","limit","cursor_offset",
                      "stage_mask","capture_point_mask","frame_limit","max_records",
                      "baseline_world_id","baseline_frame_serial",
                      "rejected_world_id","rejected_frame_serial",
@@ -89,7 +90,7 @@ namespace hgl::graph::debug_bridge
                 }
 
                 static const char *string_keys[]=
-                    {"mode","attachment","name","entity","id",
+                    {"mode","attachment","name","entity","id","cursor",
                      "execution","cull_mode","capture_point","fault"};
                 int entity_aliases=0;
                 for(const char *key:string_keys)
