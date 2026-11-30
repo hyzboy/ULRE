@@ -502,8 +502,16 @@ def fetch_sync_trace_pages(selectors, max_pages=SYNC_TRACE_MAX_AUDIT_PAGES):
 
     有界：页数上限 + 事件数上限；任一超限直接返回 UNKNOWN，不做无界聚合。
     返回 (meta, entries, error)。
+
+    注意：`capture_id` 只用于**分页**，不能出现在首帧请求里——协议要求
+    `capture_id` 与 `cursor` 成对出现，单独给 `capture_id` 会被拒绝
+    （`capture_id_requires_cursor`）。想按 capture 审计时，先用选择器定位，
+    再逐页校验 `capture_id` 是否与之一致。
     """
-    first = call_engine("get_sync_trace", dict(selectors))
+    first_params = {key: value for key, value in selectors.items()
+                    if key in ("world_id", "frame_serial")}
+
+    first = call_engine("get_sync_trace", first_params)
     if not isinstance(first, dict) or not first.get("valid"):
         return None, None, _sync_trace_bridge_result_error(first)
 
@@ -511,6 +519,15 @@ def fetch_sync_trace_pages(selectors, max_pages=SYNC_TRACE_MAX_AUDIT_PAGES):
     if schema not in SYNC_TRACE_SUPPORTED_SCHEMAS:
         return None, None, {"valid": True, "status": "UNKNOWN",
                             "reason": "unsupported_schema", "schema_version": schema}
+
+    requested_capture = selectors.get("capture_id")
+    if requested_capture is not None:
+        # 已淘汰的 capture 不能被"最新一帧"顶替：ID 不一致就是 UNKNOWN。
+        if str(first.get("capture_id")) != str(requested_capture):
+            return None, None, {"valid": True, "status": "UNKNOWN",
+                                "reason": "capture_expired",
+                                "requested_capture_id": str(requested_capture),
+                                "latest_capture_id": str(first.get("capture_id"))}
 
     entries = list(first.get("events") or [])
     meta = first

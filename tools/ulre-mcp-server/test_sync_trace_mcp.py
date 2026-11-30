@@ -272,6 +272,41 @@ class SyncTraceMCPTests(unittest.TestCase):
         self.assertEqual(error["status"], "UNKNOWN")
         self.assertEqual(error["reason"], "event_limit_reached")
 
+    def test_first_request_never_sends_capture_id(self):
+        """capture_id 只能随 cursor 出现；首帧请求带上它会被 Bridge 拒绝。"""
+        original = mcp_server.call_engine
+        seen = []
+
+        def capture_call(method, params=None):
+            seen.append(dict(params or {}))
+            page = _meta()
+            page["capture_id"] = "42"
+            page["events"] = []
+            page["next_cursor"] = None
+            return page
+
+        try:
+            mcp_server.call_engine = capture_call
+            meta, entries, error = mcp_server.fetch_sync_trace_pages(
+                {"capture_id": 42, "world_id": 1})
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertIsNone(error)
+        self.assertEqual(list(seen[0].keys()), ["world_id"])
+
+    def test_requested_capture_mismatch_is_expired(self):
+        original = mcp_server.call_engine
+        try:
+            mcp_server.call_engine = lambda method, params=None: _meta(capture_id="7")
+            meta, entries, error = mcp_server.fetch_sync_trace_pages({"capture_id": 99})
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertIsNone(meta)
+        self.assertEqual(error["status"], "UNKNOWN")
+        self.assertEqual(error["reason"], "capture_expired")
+
     def test_paging_accumulates_until_cursor_is_null(self):
         original = mcp_server.call_engine
         calls = {"n": 0}
