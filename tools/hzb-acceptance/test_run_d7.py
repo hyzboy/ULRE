@@ -213,9 +213,12 @@ class _FakeAliveProc:
 class ScenarioVerdictNormalization(unittest.TestCase):
     """W4：evaluate_scenario 保留 runner 原始证据并按 kind 分流判定。"""
 
-    def _run(self, fault, runner):
-        baseline = {"valid": True, "identities": [], "frame_serial": 1,
-                    "reference_scenario": "E1"}
+    def _run(self, fault, runner, baseline=None):
+        if baseline is None:
+            baseline = {"valid": True, "identities": [{"entity_index": 1}],
+                        "frame_serial": 1, "world_id": 1,
+                        "reference_scenario": "E1"}
+        seen = {}
 
         def fake_call(tool, params):
             if tool == "inspect_render_pipeline":
@@ -227,6 +230,7 @@ class ScenarioVerdictNormalization(unittest.TestCase):
             if tool == "capture_cull_diagnostic":
                 return {"available": True, "capture": {"dump_path": "x"}}
             if tool == "run_cull_acceptance":
+                seen["params"] = dict(params)
                 return dict(runner)
             return {}
 
@@ -237,7 +241,9 @@ class ScenarioVerdictNormalization(unittest.TestCase):
                                   lambda p: {"frame_serial": 2, "count": 3}), \
                 mock.patch.object(run_d7.mcp_server, "build_acceptance_decisions",
                                   lambda d: {"valid": True, "decisions": []}):
-            return run_d7.evaluate_scenario("E1", baseline, fault, 1200)
+            entry = run_d7.evaluate_scenario("E1", baseline, fault, 1200)
+        entry["_seen"] = seen
+        return entry
 
     def test_normal_keeps_runner_status(self):
         e = self._run("none", {"status": "PASS", "reason": "ok", "misculled_count": 0})
@@ -271,6 +277,41 @@ class ScenarioVerdictNormalization(unittest.TestCase):
                       {"status": "UNKNOWN", "reason": "frame_serial_mismatch"})
         self.assertEqual(e["status"], "UNKNOWN")
         self.assertFalse(e["coverage_complete"])
+
+    def test_world_id_forwarded_no_fabrication(self):
+        # 第 10 项：真实帧序号/世界交给 runner，不得回退为常量 1。
+        e = self._run("none", {"status": "PASS", "reason": "ok", "misculled_count": 0})
+        p = e["_seen"]["params"]
+        self.assertEqual(p["baseline_world_id"], 1)
+        self.assertEqual(p["rejected_world_id"], 1)
+        self.assertEqual(p["baseline_frame_serial"], 1)
+        self.assertEqual(p["rejected_frame_serial"], 2)  # 真实诊断帧号，非 1
+        self.assertTrue(p["identity_coverage_complete"])  # 有身份+帧+世界 ⇒ 覆盖凭据
+        self.assertFalse(e["same_frame_correlation"])     # 跨帧 ⇒ 关联不成立
+
+    def test_missing_world_correlation_unknown(self):
+        baseline = {"valid": True, "identities": [{"entity_index": 1}],
+                    "frame_serial": 1, "reference_scenario": "E1"}  # 缺 world_id
+        e = self._run("none", {"status": "PASS"}, baseline=baseline)
+        self.assertEqual(e["status"], "UNKNOWN")
+        self.assertEqual(e["reason"], "missing_frame_correlation")
+        self.assertNotIn("params", e["_seen"])  # 缺凭据 ⇒ 不调 runner 伪造
+
+    def test_missing_frame_serial_unknown(self):
+        baseline = {"valid": True, "identities": [{"entity_index": 1}],
+                    "frame_serial": None, "world_id": 1, "reference_scenario": "E1"}
+        e = self._run("none", {"status": "PASS"}, baseline=baseline)
+        self.assertEqual(e["status"], "UNKNOWN")
+        self.assertEqual(e["reason"], "missing_frame_correlation")
+
+    def test_coverage_credential_not_hardcoded(self):
+        # 参考无可见身份 ⇒ 覆盖凭据 False（不再硬编码 True）。
+        baseline = {"valid": True, "identities": [], "frame_serial": 1,
+                    "world_id": 1, "reference_scenario": "E1"}
+        e = self._run("none", {"status": "UNKNOWN", "reason": "no_baseline_visible"},
+                      baseline=baseline)
+        self.assertFalse(e["identity_coverage_complete"])
+        self.assertFalse(e["_seen"]["params"]["identity_coverage_complete"])
 
 
 class MatrixCompleteness(unittest.TestCase):

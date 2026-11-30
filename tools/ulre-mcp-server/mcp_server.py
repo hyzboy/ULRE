@@ -282,8 +282,10 @@ TOOLS = [
     },
     {
         "name": "run_cull_acceptance",
-        "description": "D7 zero-miscull gate over two-phase evidence: PASS/FAIL/UNKNOWN (UNKNOWN is never PASS).",
+        "description": "D7 zero-miscull gate over two-phase evidence: PASS/FAIL/UNKNOWN (UNKNOWN is never PASS). Synthetic-input comparator over caller-supplied evidence; a PASS here is necessary but NOT sufficient to open the production gate, which additionally requires same-world/same-frame capture correlation credentials.",
         "inputSchema": {"type": "object", "properties": {
+            "baseline_world_id": {"type": "integer", "minimum": 1},
+            "rejected_world_id": {"type": "integer", "minimum": 1},
             "baseline_frame_serial": {"type": "integer", "minimum": 1},
             "rejected_frame_serial": {"type": "integer", "minimum": 1},
             "candidate_count": {"type": "integer", "minimum": 0},
@@ -295,7 +297,7 @@ TOOLS = [
             "baseline_visible": {"type": "array", "items": {"type": "object"}},
             "decisions": {"type": "array", "items": {"type": "object"}},
             "capture_path": {"type": "string"},
-        }, "required": ["baseline_frame_serial", "rejected_frame_serial", "candidate_count", "passed_count", "rejected_count", "not_evaluated_count", "overflow_count", "identity_coverage_complete", "baseline_visible"]},
+        }, "required": ["baseline_world_id", "rejected_world_id", "baseline_frame_serial", "rejected_frame_serial", "candidate_count", "passed_count", "rejected_count", "not_evaluated_count", "overflow_count", "identity_coverage_complete", "baseline_visible"]},
     },
     {
         "name": "cancel_capture",

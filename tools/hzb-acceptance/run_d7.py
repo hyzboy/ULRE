@@ -206,7 +206,14 @@ def capture_identity(frames: int, timeout_s: float = 30.0,
                     return {"valid": False, "error": "capture_path_missing",
                             "detail": status, **reference}
                 decoded = decode_identity_pixels(path)
-                decoded["frame_serial"] = status.get("frame_serial")
+                # 帧身份必须来自引擎真实采集盖章（第 9 项 SetFrameSource），
+                # 不得回退为常量。source_frame_serial/source_world_id 为真实域。
+                decoded["frame_serial"] = (status.get("source_frame_serial")
+                                           or status.get("frame_serial")
+                                           or status.get("frame_id"))
+                decoded["world_id"] = (status.get("source_world_id")
+                                       or status.get("world_id"))
+                decoded["capture_id"] = request_id
                 decoded.update(reference)
                 return decoded
             time.sleep(0.3)
@@ -333,23 +340,51 @@ def evaluate_scenario(scenario: str, baseline: dict, fault: str,
         if not built.get("valid"):
             return _unknown(built.get("error"), detail=built)
 
-        entry["baseline_frame_serial"] = baseline.get("frame_serial")
-        entry["rejected_frame_serial"] = decoded.get("frame_serial")
         identity_list = baseline["identities"]
-        # 同帧证据限制（W3 待解，见修复计划第 10 项）：baseline 走 legacy HZB
-        # 独立进程、诊断走 two_phase 独立进程，跨进程帧序号天然不同 →
-        # CullAcceptanceRunner 诚实判 UNKNOWN(frame_serial_mismatch)。
-        # 本步不伪造同帧；帧序号回退与 identity_coverage_complete 硬编码由第 10 项
-        # 单会话 two_phase identity 采集替换，此处不掩饰跨进程限制。
+        # 同帧同世界关联凭据全部取自引擎真实采集盖章（第 9 项 SetFrameSource），
+        # 绝不回退为常量冒充同帧（移除旧 `int(... or 1)` 成功形状回退）。
+        baseline_frame = baseline.get("frame_serial")
+        baseline_world = baseline.get("world_id")
+        rejected_frame = (decoded.get("frame_serial")
+                          or capture.get("source_frame_serial"))
+        rejected_world = capture.get("source_world_id") or world_id
+        entry["baseline_frame_serial"] = baseline_frame
+        entry["rejected_frame_serial"] = rejected_frame
+        entry["baseline_world_id"] = baseline_world
+        entry["rejected_world_id"] = rejected_world
+        # 覆盖凭据：参考身份必须来自真实完整采集（有效身份 + 引擎盖章帧序号/世界），
+        # 不再硬编码 identity_coverage_complete=True。
+        coverage_complete = bool(baseline.get("valid") and identity_list
+                                 and baseline_frame and baseline_world)
+        entry["identity_coverage_complete"] = coverage_complete
+        # 生产门禁要求的同帧同世界关联凭据（非仅 runner PASS）。
+        entry["same_frame_correlation"] = bool(
+            baseline_frame and rejected_frame and baseline_world and rejected_world
+            and baseline_frame == rejected_frame
+            and baseline_world == rejected_world)
+
+        if not (baseline_frame and rejected_frame
+                and baseline_world and rejected_world):
+            return _unknown("missing_frame_correlation",
+                            baseline_frame_serial=baseline_frame,
+                            rejected_frame_serial=rejected_frame,
+                            baseline_world_id=baseline_world,
+                            rejected_world_id=rejected_world)
+
+        # 跨进程采集（baseline=legacy 会话、诊断=two_phase 会话）帧序号天然不同：
+        # 把真实帧序号/世界交给 runner，由其诚实判 frame_serial_mismatch UNKNOWN，
+        # 本步不伪造同帧。架构无法证明同帧时保持 UNKNOWN（修复计划第 10 项）。
         raw = mcp_server.call_engine("run_cull_acceptance", {
-            "baseline_frame_serial": int(baseline.get("frame_serial") or 1),
-            "rejected_frame_serial": int(decoded.get("frame_serial") or 1),
+            "baseline_world_id": int(baseline_world),
+            "rejected_world_id": int(rejected_world),
+            "baseline_frame_serial": int(baseline_frame),
+            "rejected_frame_serial": int(rejected_frame),
             "candidate_count": int(decoded.get("count", 0)),
             "passed_count": int(decoded.get("passed_count", 0)),
             "rejected_count": int(decoded.get("rejected_count", 0)),
             "not_evaluated_count": 0,
             "overflow_count": int(decoded.get("overflow", 0)),
-            "identity_coverage_complete": True,
+            "identity_coverage_complete": coverage_complete,
             "baseline_visible": identity_list,
             "decisions": built["decisions"],
         })

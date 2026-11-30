@@ -108,6 +108,20 @@ def _d4_field(d4):
     return True, "PASS", "D4 early/final 双时机独立源深度逐位 match（含 selftest）"
 
 
+def _d7_correlation_ok(r):
+    """第 10 项：同帧同世界关联凭据。生产门禁不得仅凭 runner PASS 开门——
+    参考与诊断必须来自引擎真实盖章的同世界同帧（world_id/frame_serial 均 >0
+    且一致），并带覆盖凭据。跨进程帧号、缺凭据或客户端自报覆盖一律不合格。"""
+    def _pos_int(v):
+        return isinstance(v, int) and not isinstance(v, bool) and v > 0
+    bw, rw = r.get("baseline_world_id"), r.get("rejected_world_id")
+    bf, rf = r.get("baseline_frame_serial"), r.get("rejected_frame_serial")
+    return (_pos_int(bw) and _pos_int(rw) and bw == rw
+            and _pos_int(bf) and _pos_int(rf) and bf == rf
+            and r.get("same_frame_correlation") is True
+            and r.get("identity_coverage_complete") is True)
+
+
 def _validate_d7_matrix(d7):
     """校验 D7 v2 完整生产矩阵，返回 (ok, status, reason)。
 
@@ -139,11 +153,14 @@ def _validate_d7_matrix(d7):
     extra = sorted(keyset - D7_EXPECTED_KEYS)
     if extra:
         return False, "UNKNOWN", f"D7 未知项: {extra[:6]}"
-    bad_status, bad_flags = [], []
+    bad_status, bad_flags, bad_corr = [], [], []
     for r in results:
         if r.get("status") != "PASS":
             bad_status.append(str(r.get("reason") or r.get("status")))
             continue
+        # 同帧同世界关联凭据（第 10 项）：正常与负例都必须可追溯同帧采集。
+        if not _d7_correlation_ok(r):
+            bad_corr.append(f"{r.get('scenario')}/{r.get('fault', 'none')}")
         fault = r.get("fault", "none")
         if fault != "none":
             if not (r.get("detected") is True and r.get("injection_applied") is True
@@ -155,6 +172,8 @@ def _validate_d7_matrix(d7):
     if bad_status:
         status = "FAIL" if any(r.get("status") == "FAIL" for r in results) else "UNKNOWN"
         return False, status, f"D7 未全绿: {','.join(sorted(set(bad_status))[:6])}"
+    if bad_corr:
+        return False, "UNKNOWN", f"D7 同帧关联凭据不足: {','.join(bad_corr[:6])}"
     if bad_flags:
         return False, "FAIL", f"D7 标志不合格: {','.join(bad_flags[:6])}"
     return True, "PASS", "D7 完整 25 键矩阵全 PASS（正常零误剔 + 负例有效检出）"

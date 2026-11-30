@@ -27,6 +27,10 @@ namespace hgl::ecs
         uint32_t not_evaluated_count = 0;
         uint32_t overflow_count = 0;
 
+        /// 同帧同世界关联凭据：必须来自引擎真实采集盖章（非客户端帧计数器）。
+        /// 缺任一世界标识或两者不一致 ⇒ 无法证明同世界 ⇒ UNKNOWN。
+        uint32_t baseline_world_id = 0;
+        uint32_t rejected_world_id = 0;
         uint32_t baseline_frame_serial = 0;
         uint32_t rejected_frame_serial = 0;
         bool identity_coverage_complete = false;
@@ -36,9 +40,10 @@ namespace hgl::ecs
     {
         CullAcceptanceStatus status = CullAcceptanceStatus::Unknown;
         /// UNKNOWN 的原因（`ok` / `no_baseline_visible` / `no_diagnostic_decisions` /
-        /// `overflow` / `frame_serial_mismatch` / `identity_coverage_incomplete` /
-        /// `count_closure_invalid` / `missing_observations` /
-        /// `incomplete_identity_evidence`）。
+        /// `overflow` / `world_id_missing` / `world_id_mismatch` /
+        /// `frame_serial_missing` / `frame_serial_mismatch` /
+        /// `identity_coverage_incomplete` / `count_closure_invalid` /
+        /// `missing_observations` / `incomplete_identity_evidence`）。
         const char *reason = "ok";
         uint32_t frame_serial = 0;
         uint32_t candidate_count = 0;

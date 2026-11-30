@@ -107,6 +107,7 @@ class MCPReviewFixTests(unittest.TestCase):
             "id": 1,
             "method": "tools/call",
             "params": {"name": "run_cull_acceptance", "arguments": {
+                "baseline_world_id": 1, "rejected_world_id": 1,
                 "baseline_frame_serial": 45, "rejected_frame_serial": 45,
                 "candidate_count": 1, "passed_count": 0, "rejected_count": 1,
                 "not_evaluated_count": 0, "overflow_count": 0,

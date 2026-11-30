@@ -40,6 +40,8 @@ namespace
         input.rejected_count = 2u;
         input.not_evaluated_count = 0u;
         input.overflow_count = 0u;
+        input.baseline_world_id = 1u;
+        input.rejected_world_id = 1u;
         input.baseline_frame_serial = 42u;
         input.rejected_frame_serial = 42u;
         input.identity_coverage_complete = true;
@@ -254,6 +256,41 @@ int main()
         {
             GLogError(u8"acceptance: misculled must outrank missing, keep both");
             return 11;
+        }
+    }
+
+    // 12（第10项）：同世界同帧关联凭据缺失/不一致 ⇒ UNKNOWN，绝不 PASS。
+    {
+        CullAcceptanceInput world_missing = MakeInput();
+        world_missing.baseline_world_id = 0u;
+        world_missing.decisions.Add(MakeDecision(
+            visible, CullDiagnosticTemporalPhase::Early,
+            CullDiagnosticOutcome::Passed));
+
+        CullAcceptanceInput world_mismatch = MakeInput();
+        world_mismatch.rejected_world_id = 2u;
+        world_mismatch.decisions.Add(MakeDecision(
+            visible, CullDiagnosticTemporalPhase::Early,
+            CullDiagnosticOutcome::Passed));
+
+        CullAcceptanceInput frame_missing = MakeInput();
+        frame_missing.baseline_frame_serial = 0u;
+        frame_missing.decisions.Add(MakeDecision(
+            visible, CullDiagnosticTemporalPhase::Early,
+            CullDiagnosticOutcome::Passed));
+
+        const CullAcceptanceResult wm = CullAcceptanceRunner::Evaluate(world_missing);
+        const CullAcceptanceResult wx = CullAcceptanceRunner::Evaluate(world_mismatch);
+        const CullAcceptanceResult fm = CullAcceptanceRunner::Evaluate(frame_missing);
+        if (wm.status != CullAcceptanceStatus::Unknown
+            || !(AnsiString(wm.reason) == "world_id_missing")
+            || wx.status != CullAcceptanceStatus::Unknown
+            || !(AnsiString(wx.reason) == "world_id_mismatch")
+            || fm.status != CullAcceptanceStatus::Unknown
+            || !(AnsiString(fm.reason) == "frame_serial_missing"))
+        {
+            GLogError(u8"acceptance: correlation credential must gate UNKNOWN");
+            return 12;
         }
     }
 

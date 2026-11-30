@@ -32,7 +32,9 @@ def _d7_entry(scenario, fault, status="PASS", reason=None):
          "status": status,
          "reason": reason or ("ok" if status == "PASS" else "defect"),
          "reference_scenario": scenario,
-         "baseline_frame_serial": 1, "rejected_frame_serial": 2}
+         "baseline_world_id": 1, "rejected_world_id": 1,
+         "baseline_frame_serial": 1, "rejected_frame_serial": 1,
+         "same_frame_correlation": True, "identity_coverage_complete": True}
     if fault != "none":
         detected = status == "PASS"
         e["detected"] = detected
@@ -213,6 +215,34 @@ class FailClosedCounterexamples(unittest.TestCase):
         for r in d["results"]:
             if r["scenario"] == "E2" and r["fault"] == "none":
                 r["misculled_count"] = 2  # 正常场景有误剔却标 PASS
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_d7_cross_frame_correlation_closes(self):
+        # 第 10 项：仅 runner PASS 不够；跨帧（参考帧≠诊断帧）⇒ 不开门。
+        d = _d7()
+        d["results"][0]["rejected_frame_serial"] = 2
+        r = self._eval(_d4(), d, _bench())
+        self._closed(r)
+        self.assertEqual(r["fields"]["zero_misculled"]["status"], "UNKNOWN")
+
+    def test_d7_missing_world_id_closes(self):
+        d = _d7()
+        d["results"][0]["baseline_world_id"] = 0
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_d7_world_mismatch_closes(self):
+        d = _d7()
+        d["results"][0]["rejected_world_id"] = 2
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_d7_coverage_credential_false_closes(self):
+        d = _d7()
+        d["results"][0]["identity_coverage_complete"] = False
+        self._closed(self._eval(_d4(), d, _bench()))
+
+    def test_d7_same_frame_flag_false_closes(self):
+        d = _d7()
+        d["results"][0]["same_frame_correlation"] = False
         self._closed(self._eval(_d4(), d, _bench()))
 
     def test_old_d4_chain_self_consistent_does_not_open(self):

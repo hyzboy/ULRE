@@ -39,6 +39,14 @@ namespace hgl::ecs
             return MakeUnknown(result, "no_diagnostic_decisions");
         if (input.overflow_count != 0u)
             return MakeUnknown(result, "overflow");
+        // 同世界关联：世界标识必须存在且一致，否则无法证明参考与诊断同世界。
+        if (input.baseline_world_id == 0u || input.rejected_world_id == 0u)
+            return MakeUnknown(result, "world_id_missing");
+        if (input.baseline_world_id != input.rejected_world_id)
+            return MakeUnknown(result, "world_id_mismatch");
+        // 帧序号必须来自引擎真实盖章（>0）；缺失不得回退为常量冒充同帧。
+        if (input.baseline_frame_serial == 0u || input.rejected_frame_serial == 0u)
+            return MakeUnknown(result, "frame_serial_missing");
         if (input.rejected_frame_serial != input.baseline_frame_serial)
             return MakeUnknown(result, "frame_serial_mismatch");
         if (!input.identity_coverage_complete)

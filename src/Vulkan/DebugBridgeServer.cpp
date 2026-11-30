@@ -1398,6 +1398,10 @@ bool DebugBridgeServer::Execute()
                 && ReadUInt32Member(params,"not_evaluated_count",
                                     input.not_evaluated_count)
                 && ReadUInt32Member(params,"overflow_count",input.overflow_count)
+                && ReadUInt32Member(params,"baseline_world_id",
+                                    input.baseline_world_id)
+                && ReadUInt32Member(params,"rejected_world_id",
+                                    input.rejected_world_id)
                 && ReadUInt32Member(params,"baseline_frame_serial",
                                     input.baseline_frame_serial)
                 && ReadUInt32Member(params,"rejected_frame_serial",
