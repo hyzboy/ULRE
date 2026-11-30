@@ -19,6 +19,7 @@ namespace hgl::graph
             uint32_t batches=0;
             uint32_t entities=0;
             const char *error=nullptr;
+            const char *last_error=nullptr;
         };
 
         Status &SharedStatus()
@@ -76,6 +77,13 @@ namespace hgl::graph
         return status.entities;
     }
 
+    const char * DebugViewState::GetLastError()
+    {
+        Status &status=SharedStatus();
+        hgl::MutexLock lock(&status.lock);
+        return status.last_error;
+    }
+
     AnsiString DebugViewState::GetStatusJSON()
     {
         Status &status=SharedStatus();
@@ -96,6 +104,12 @@ namespace hgl::graph
             json+=status.error;
             json+="\"";
         }
+        if(status.last_error && status.last_error!=status.error)
+        {
+            json+=",\"last_error\":\"";
+            json+=status.last_error;
+            json+="\"";
+        }
         json+="}";
         return json;
     }
@@ -111,6 +125,7 @@ namespace hgl::graph
         status.batches=batches;
         status.entities=entities;
         status.error=error;
+        status.last_error=error;    // 成功（error==nullptr）清桩；失败换上新桩
     }
 
     void DebugViewState::ClearStatus(const void *owner,bool reset_requested)

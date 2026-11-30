@@ -56,6 +56,31 @@ int main()
        || hgl::graph::DebugViewState::GetTrackedCount()!=0)
         return 14;
 
+    // D1(U11)：`cull_identity` 首错发生在建目标/批次阶段时，`SetStatus(Off, error)`
+    // 会把 requested 复位；下一帧 Off 路径的 ClearStatus 又抹掉 error 与 target_id，
+    // 桥接侧只能看到 off/0 而丢失原因。last_error 必须活过逐帧清理，直到下次成功。
+    hgl::graph::DebugViewState::RequestMode(DebugViewMode::CullIdentity);
+    hgl::graph::DebugViewState::SetStatus(&owner,DebugViewMode::Off,0,0,"identity_format_unavailable");
+    if(hgl::graph::DebugViewState::GetLastError()==nullptr
+       || hgl::strcmp(hgl::graph::DebugViewState::GetLastError(),
+                      "identity_format_unavailable")!=0)
+        return 28;
+    hgl::graph::DebugViewState::ClearStatus(&owner,false);
+    if(hgl::graph::DebugViewState::GetTargetID()!=0
+       || hgl::strcmp(hgl::graph::DebugViewState::GetLastError(),
+                      "identity_format_unavailable")!=0)
+        return 29;
+    {
+        const hgl::AnsiString json=hgl::graph::DebugViewState::GetStatusJSON();
+        if(json.FindString(hgl::AnsiString("\"last_error\":\"identity_format_unavailable\""))<0)
+            return 30;
+    }
+    hgl::graph::DebugViewState::SetStatus(&owner,DebugViewMode::CullIdentity,9,1,nullptr,3);
+    if(hgl::graph::DebugViewState::GetLastError()!=nullptr
+       || hgl::graph::DebugViewState::GetTargetID()!=9)
+        return 31;
+    hgl::graph::DebugViewState::ClearStatus(&owner,true);
+
     MaterialRecipe coverage;
     coverage.domain=MaterialDomain::StandardOpaque;
     coverage.render_state_overrides.has_alpha_test=true;
