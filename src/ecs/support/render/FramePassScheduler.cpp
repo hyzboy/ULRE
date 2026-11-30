@@ -861,6 +861,103 @@ namespace hgl::ecs
         return true;
     }
 
+    void FramePassScheduler::RecordPassUses(const ScheduledPass &pass,
+                                            const uint32_t pass_index)
+    {
+        if(!graph::SyncTrace::IsEnabled())
+            return;
+
+        // read_write 角色统一在这里推导一次；SyncTrace 不再重算，避免两处规则漂移。
+        auto make_access = [](const VkAccessFlags2 access) -> uint32_t
+        {
+            const bool write = (access & (VK_ACCESS_2_SHADER_WRITE_BIT
+                                        | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                                        | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                                        | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                        | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                                        | VK_ACCESS_2_HOST_WRITE_BIT
+                                        | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0;
+            const bool read = (access & (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                                       | VK_ACCESS_2_SHADER_READ_BIT
+                                       | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+                                       | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                       | VK_ACCESS_2_TRANSFER_READ_BIT
+                                       | VK_ACCESS_2_MEMORY_READ_BIT))!=0;
+
+            if(write)
+                return static_cast<uint32_t>(read ? graph::SyncUseAccess::ReadWrite
+                                                  : graph::SyncUseAccess::Write);
+            return static_cast<uint32_t>(graph::SyncUseAccess::Read);
+        };
+
+        auto emit_texture = [&](const TextureUse &use)
+        {
+            const graph::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+            if(!handle.IsValid())
+                return;
+
+            const graph::SyncResourceDesc *desc = sync_registry.Get(handle);
+
+            graph::SyncUseRecord record;
+            record.resource_id        = desc ? desc->id : 0u;
+            record.generation         = handle.generation;
+            record.stage_mask         = use.state.stage;
+            record.access_mask        = use.state.access;
+            record.resource_kind      = static_cast<uint32_t>(graph::SyncResourceKind::Image);
+            record.aspect_mask        = use.range.aspect;
+            record.base_mip           = use.range.base_mip;
+            record.level_count        = use.range.level_count;
+            record.base_layer         = use.range.base_layer;
+            record.layer_count        = use.range.layer_count;
+            record.layout             = static_cast<uint32_t>(use.state.layout);
+            record.read_write         = make_access(use.state.access);
+            record.declaration_source = static_cast<uint32_t>(graph::SyncDeclarationSource::Declared);
+            if(!desc)
+                record.flags |= graph::kSyncEventIdentityUnknown;
+
+            graph::SyncTrace::RecordUse(record);
+        };
+
+        auto emit_buffer = [&](const BufferUse &use)
+        {
+            uint64_t byte_size = 0;
+            buffer_sizes.Get(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer)),byte_size);
+            const graph::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+            if(!handle.IsValid())
+                return;
+
+            const graph::SyncResourceDesc *desc = sync_registry.Get(handle);
+
+            graph::SyncUseRecord record;
+            record.resource_id        = desc ? desc->id : 0u;
+            record.generation         = handle.generation;
+            record.offset             = use.offset;
+            record.size               = use.size;
+            record.stage_mask         = use.stage;
+            record.access_mask        = use.access;
+            record.resource_kind      = static_cast<uint32_t>(graph::SyncResourceKind::Buffer);
+            record.read_write         = make_access(use.access);
+            record.declaration_source = static_cast<uint32_t>(graph::SyncDeclarationSource::Declared);
+            if(!desc)
+                record.flags |= graph::kSyncEventIdentityUnknown;
+            if(use.size==VK_WHOLE_SIZE)
+                record.flags |= graph::kSyncEventWholeSize;
+
+            graph::SyncTrace::RecordUse(record);
+        };
+
+        for(uint32_t i=0;i<pass.texture_use_count;++i)
+            emit_texture(texture_uses[pass.texture_use_begin+i]);
+        for(uint32_t i=0;i<pass.shadow_texture_use_count;++i)
+            emit_texture(shadow_texture_uses[pass.shadow_texture_use_begin+i]);
+        for(uint32_t i=0;i<pass.buffer_use_count;++i)
+            emit_buffer(buffer_uses[pass.buffer_use_begin+i]);
+        for(uint32_t i=0;i<pass.shadow_buffer_use_count;++i)
+            emit_buffer(shadow_buffer_uses[pass.shadow_buffer_use_begin+i]);
+
+        (void)pass_index;   // 身份已由 SetPassIdentity 注入 trace
+    }
+
     bool FramePassScheduler::ExecutePass(graph::RenderCmdBuffer *cmd,
                                          const ScheduledPass &pass,
                                          const uint32_t pass_index,
@@ -870,6 +967,10 @@ namespace hgl::ecs
         // pass 回调内部的手工 barrier 保持 Manual。记录不改变任何决策。
         graph::SyncTrace::SetPassIdentity(pass_index,pass.name);
         graph::SyncTrace::SetOrigin(graph::SyncBarrierOrigin::Automatic);
+
+        // S6：先把本 pass 的 use 声明记进 trace，再发 barrier。
+        // 顺序决定审计能否把 barrier 归到正确的声明上。
+        RecordPassUses(pass,pass_index);
 
         const bool applied = ApplyPassResources(cmd,pass,pass_index);
 

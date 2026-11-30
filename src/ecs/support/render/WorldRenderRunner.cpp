@@ -528,7 +528,9 @@ namespace hgl::ecs
         SetCurrentRenderCmd(nullptr);
         if (!ended)
         {
-            graph::SyncTrace::EndFrame(false);
+            // 录制阶段就被中止，根本没走到提交——不能记成 Failed。
+            graph::SyncTrace::MarkRecordAborted();
+            graph::SyncTrace::EndFrame(graph::SyncSubmitStatus::NotSubmitted);
             hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
@@ -638,7 +640,9 @@ namespace hgl::ecs
             hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
         }
 
-        graph::SyncTrace::EndFrame(submitted);
+        graph::SyncTrace::EndFrame(submitted
+                                   ? graph::SyncSubmitStatus::Submitted
+                                   : graph::SyncSubmitStatus::Failed);
 
         if(frame_pass_scheduler.IsShadowPlanningEnabled())
             EmitShadowCoverageTable();
@@ -650,13 +654,13 @@ namespace hgl::ecs
     {
         graph::SyncTraceReadLease lease;
 
-        const uint32_t world_id = static_cast<uint32_t>(GetRenderDiagnosticWorldID());
+        const uint64_t world_id = GetRenderDiagnosticWorldID();
 
         if(!graph::SyncTrace::AcquireFrame(world_id,render_frame_cache.frame_serial,lease))
         {
-            GLogInfo("[SYNC-SHADOW] capture unavailable world=%u serial=%u plan_status=%u plan=%u",
-                     world_id,
-                     render_frame_cache.frame_serial,
+            GLogInfo("[SYNC-SHADOW] capture unavailable world=%llu serial=%llu plan_status=%u plan=%u",
+                     static_cast<unsigned long long>(world_id),
+                     static_cast<unsigned long long>(render_frame_cache.frame_serial),
                      static_cast<unsigned>(frame_pass_scheduler.GetShadowPlanStatus()),
                      static_cast<unsigned>(frame_pass_scheduler.GetShadowPlanBarriers().GetCount()));
             return;

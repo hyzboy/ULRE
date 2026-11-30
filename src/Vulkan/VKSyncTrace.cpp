@@ -28,6 +28,7 @@ namespace hgl::graph
             bool            frame_active    = false;
             bool            frame_recording = false;
             uint64_t        next_event_id   = 1;
+            uint64_t        next_use_order  = 0;
             uint32_t        origin          = static_cast<uint32_t>(SyncBarrierOrigin::Manual);
             uint32_t        pass_index      = 0xFFFFFFFFu;
             uint32_t        name_index      = 0xFFFFFFFFu;
@@ -43,6 +44,7 @@ namespace hgl::graph
             uint64_t next_capture_id = 1;
             uint64_t publish_skipped = 0;
             uint64_t total_events    = 0;
+            uint64_t total_uses      = 0;
             uint64_t total_frames    = 0;
         };
 
@@ -107,6 +109,30 @@ namespace hgl::graph
 
             frame->boundaries[frame->boundary_count++] = boundary;
             frame->coverage |= kSyncCoverageBoundary;
+        }
+
+        SyncTraceUse *AppendUse(SyncTraceState &state)
+        {
+            SyncTraceFrame *frame = state.writing;
+            if(!frame)
+                return nullptr;
+
+            if(frame->use_count >= kMaxSyncUses)
+            {
+                ++frame->dropped_use_count;
+                ++frame->dropped_event_count;
+                frame->coverage |= kSyncCoveragePartial;
+                return nullptr;
+            }
+
+            SyncTraceUse *use = &frame->uses[frame->use_count++];
+            *use = SyncTraceUse{};
+            use->event_id     = state.next_event_id++;
+            use->order        = state.next_use_order++;
+            use->pass_index   = state.pass_index;
+            use->name_index   = state.name_index;
+            frame->coverage  |= kSyncCoverageDeclaredUse;
+            return use;
         }
 
         uint32_t InternName(SyncTraceFrame *frame,const char *name)
@@ -228,7 +254,10 @@ namespace hgl::graph
 
         // 上一帧未收口：按未提交处理，避免事件串帧
         if(state.frame_active)
-            EndFrame(false);
+        {
+            MarkRecordAborted();
+            EndFrame(SyncSubmitStatus::NotSubmitted);
+        }
 
         SyncTraceSlot *slots = Slots();
         const uint32_t slot  = state.next_write_slot % kMaxSyncFrames;
@@ -273,6 +302,8 @@ namespace hgl::graph
         frame->pnext_unsupported_count    = 0;
         frame->truncated_barrier_count    = 0;
         frame->event_count                = 0;
+        frame->use_count                  = 0;
+        frame->dropped_use_count          = 0;
         frame->name_count                 = 0;
         frame->boundary_count             = 0;
         frame->published                  = 0;
@@ -281,6 +312,7 @@ namespace hgl::graph
         state.writing         = frame;
         state.write_slot      = slot;
         state.next_event_id   = 1;
+        state.next_use_order  = 0;
         state.origin          = static_cast<uint32_t>(SyncBarrierOrigin::Manual);
         state.pass_index      = 0xFFFFFFFFu;
         state.name_index      = 0xFFFFFFFFu;
@@ -292,7 +324,7 @@ namespace hgl::graph
         state.pending_count = 0;
     }
 
-    void SyncTrace::EndFrame(const bool submit_ok)
+    void SyncTrace::EndFrame(const SyncSubmitStatus submit_status)
     {
         SyncTraceState &state = State();
 
@@ -310,15 +342,17 @@ namespace hgl::graph
         SyncTraceSlot  *slots = Slots();
         SyncTraceFrame *frame = state.writing;
 
-        if(!submit_ok)
-            frame->submit_status = static_cast<uint32_t>(SyncSubmitStatus::Failed);
-        else if(frame->submit_status != static_cast<uint32_t>(SyncSubmitStatus::Failed))
-            frame->submit_status = static_cast<uint32_t>(SyncSubmitStatus::Submitted);
+        // 提交状态按调用方给出的**实际**结果落盘；录制已被标记中止时不再降级。
+        frame->submit_status = static_cast<uint32_t>(submit_status);
+
+        if(frame->record_status == static_cast<uint32_t>(SyncRecordStatus::Recording))
+            frame->record_status = static_cast<uint32_t>(SyncRecordStatus::Recorded);
 
         if(frame->dropped_event_count
+         || frame->dropped_use_count
          || frame->pnext_unsupported_count
          || frame->truncated_barrier_count
-         || frame->record_status == static_cast<uint32_t>(SyncRecordStatus::Aborted))
+         || frame->record_status != static_cast<uint32_t>(SyncRecordStatus::Recorded))
             frame->coverage |= kSyncCoveragePartial;
 
         {
@@ -328,6 +362,7 @@ namespace hgl::graph
             state.published_head = state.write_slot;
             ++state.published_count;
             state.total_events += frame->event_count;
+            state.total_uses   += frame->use_count;
             ++state.total_frames;
             slots[state.write_slot].writing.store(false,std::memory_order_release);
         }
@@ -339,6 +374,17 @@ namespace hgl::graph
 
         // 仅在开启态输出；该通道默认关闭，开启时本就期望有日志量。
         GLogInfo("%s",GetSummary().c_str());
+    }
+
+    void SyncTrace::MarkRecordAborted()
+    {
+        SyncTraceState &state = State();
+
+        if(!state.frame_active || !state.frame_recording || !state.writing)
+            return;
+
+        state.writing->record_status = static_cast<uint32_t>(SyncRecordStatus::Aborted);
+        state.writing->coverage |= kSyncCoveragePartial;
     }
 
     // ── 记录 ─────────────────────────────────────────────────────────────
@@ -479,6 +525,23 @@ namespace hgl::graph
         MarkObserved(state);
     }
 
+    void SyncTrace::RecordUse(const SyncUseRecord &use)
+    {
+        SyncTraceState &state = State();
+
+        if(!state.enabled.load(std::memory_order_relaxed))
+            return;
+
+        if(!state.frame_active || !state.frame_recording || !state.writing)
+            return;
+
+        SyncTraceUse *slot = AppendUse(state);
+        if(!slot)
+            return;
+
+        slot->use = use;
+    }
+
     // ── 事务边界 ─────────────────────────────────────────────────────────
 
     void SyncTrace::OnCommandBufferBegin()
@@ -569,7 +632,7 @@ namespace hgl::graph
 
     // ── 读取 ─────────────────────────────────────────────────────────────
 
-    bool SyncTrace::AcquireFrame(const uint32_t world_id,const uint64_t frame_serial,
+    bool SyncTrace::AcquireFrame(const uint64_t world_id,const uint64_t frame_serial,
                                  SyncTraceReadLease &out)
     {
         out.Release();
@@ -590,7 +653,7 @@ namespace hgl::graph
 
             if(!frame->published)
                 continue;
-            if(world_id != 0u && static_cast<uint32_t>(frame->world_id) != world_id)
+            if(world_id != 0u && frame->world_id != world_id)
                 continue;
             if(frame_serial != 0u && frame->frame_serial != frame_serial)
                 continue;
@@ -629,11 +692,13 @@ namespace hgl::graph
 
         uint64_t skipped = 0;
         uint64_t events  = 0;
+        uint64_t uses    = 0;
         uint64_t frames  = 0;
         {
             MutexLock lock(&state.mutex);
             skipped = state.publish_skipped;
             events  = state.total_events;
+            uses    = state.total_uses;
             frames  = state.total_frames;
         }
 
@@ -643,6 +708,8 @@ namespace hgl::graph
         text += AnsiString::numberOf(static_cast<uint64_t>(frames));
         text += AnsiString(" events=");
         text += AnsiString::numberOf(static_cast<uint64_t>(events));
+        text += AnsiString(" uses=");
+        text += AnsiString::numberOf(static_cast<uint64_t>(uses));
         text += AnsiString(" publish_skipped=");
         text += AnsiString::numberOf(static_cast<uint64_t>(skipped));
         text += AnsiString(" latest_capture=");

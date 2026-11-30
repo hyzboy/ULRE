@@ -353,6 +353,141 @@ int main()
               "disabling must stop publication"))
         return 31;
 
+    // ── 13. use 事件：字段保真、order 单调、coverage 标记 ──────────────
+    SyncTrace::SetEnabled(true);
+    SyncTrace::BeginFrame(world,5000);
+    SyncTrace::SetPassIdentity(2,"MainEarlyCull");
+    {
+        SyncUseRecord read_use;
+        read_use.resource_id        = 11u;
+        read_use.generation         = 3u;
+        read_use.resource_kind      = (uint32_t)SyncResourceKind::Buffer;
+        read_use.offset             = 64u;
+        read_use.size               = 128u;
+        read_use.stage_mask         = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        read_use.access_mask        = VK_ACCESS_2_SHADER_READ_BIT;
+        read_use.read_write         = (uint32_t)SyncUseAccess::Read;
+        read_use.declaration_source = (uint32_t)SyncDeclarationSource::Declared;
+        SyncTrace::RecordUse(read_use);
+
+        SyncUseRecord write_use;
+        write_use.resource_id        = 12u;
+        write_use.resource_kind      = (uint32_t)SyncResourceKind::Image;
+        write_use.aspect_mask        = VK_IMAGE_ASPECT_DEPTH_BIT;
+        write_use.level_count        = 1u;
+        write_use.layer_count        = 1u;
+        write_use.stage_mask         = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        write_use.access_mask        = VK_ACCESS_2_SHADER_WRITE_BIT;
+        write_use.read_write         = (uint32_t)SyncUseAccess::Write;
+        write_use.layout             = (uint32_t)VK_IMAGE_LAYOUT_GENERAL;
+        SyncTrace::RecordUse(write_use);
+    }
+    SyncTrace::ClearPassIdentity();
+    RecordOneMemoryBarrier(false);
+    SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
+    {
+        SyncTraceReadLease lease;
+        const SyncTraceFrame *frame = LatestFrame(world,5000,lease);
+        if(!Check(frame && frame->use_count==2u,"two declared uses must be recorded"))
+            return 32;
+        if(!Check((frame->coverage&kSyncCoverageDeclaredUse)!=0,
+                  "declared use must set the coverage bit"))
+            return 33;
+        if(!Check(frame->uses[0].event_id!=frame->uses[1].event_id
+               && frame->uses[0].order < frame->uses[1].order,
+                  "use events must keep a strictly increasing order"))
+            return 34;
+        if(!Check(frame->uses[0].pass_index==2u
+               && std::strcmp(frame->names[frame->uses[0].name_index],"MainEarlyCull")==0,
+                  "use event must carry the pass identity active when declared"))
+            return 35;
+        if(!Check(frame->uses[0].use.read_write==(uint32_t)SyncUseAccess::Read
+               && frame->uses[0].use.offset==64u && frame->uses[0].use.size==128u,
+                  "buffer use must keep its range and read role"))
+            return 36;
+        if(!Check(frame->uses[1].use.read_write==(uint32_t)SyncUseAccess::Write
+               && frame->uses[1].use.layout==(uint32_t)VK_IMAGE_LAYOUT_GENERAL
+               && frame->uses[1].use.aspect_mask==VK_IMAGE_ASPECT_DEPTH_BIT,
+                  "image use must keep its layout, aspect and write role"))
+            return 37;
+    }
+
+    // ── 14. 四态：录制中止 + NotSubmitted 必须都落盘 ──────────────────
+    SyncTrace::BeginFrame(world,5001);
+    RecordOneMemoryBarrier(false);
+    SyncTrace::MarkRecordAborted();
+    SyncTrace::EndFrame(SyncSubmitStatus::NotSubmitted);
+    {
+        SyncTraceReadLease lease;
+        const SyncTraceFrame *frame = LatestFrame(world,5001,lease);
+        if(!Check(frame && frame->record_status==(uint32_t)SyncRecordStatus::Aborted,
+                  "aborted recording must survive EndFrame"))
+            return 38;
+        if(!Check(frame && frame->submit_status==(uint32_t)SyncSubmitStatus::NotSubmitted,
+                  "an aborted recording must report NotSubmitted, not Failed"))
+            return 39;
+    }
+
+    // ── 15. 四态：Unknown 不得被改写成 Submitted ─────────────────────
+    SyncTrace::BeginFrame(world,5002);
+    SyncTrace::EndFrame(SyncSubmitStatus::Unknown);
+    {
+        SyncTraceReadLease lease;
+        const SyncTraceFrame *frame = LatestFrame(world,5002,lease);
+        if(!Check(frame && frame->submit_status==(uint32_t)SyncSubmitStatus::Unknown,
+                  "Unknown submit must not be rewritten as Submitted"))
+            return 40;
+    }
+
+    // ── 16. world_id 是 64 位：高 32 位不能被截断 ──────────────────────
+    const uint64_t wide_world = 0x1'0000'0007ull;
+    SyncTrace::BeginFrame(wide_world,5003);
+    RecordOneMemoryBarrier(false);
+    SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
+    {
+        SyncTraceReadLease lease;
+        if(!Check(SyncTrace::AcquireFrame(wide_world,5003,lease),
+                  "a 64-bit world id must be selectable"))
+            return 41;
+
+        SyncTraceReadLease wrong_lease;
+        if(!Check(!SyncTrace::AcquireFrame(static_cast<uint32_t>(wide_world),5003,wrong_lease),
+                  "the truncated world id must not match"))
+            return 42;
+    }
+
+    // ── 17. use 溢出：超限只计数并降级 coverage，不覆盖前段 ────────────
+    SyncTrace::BeginFrame(world,5004);
+    SyncTrace::SetPassIdentity(0,"Overflow");
+    for(uint32_t i=0;i<kMaxSyncUses+8u;++i)
+    {
+        SyncUseRecord use;
+        use.resource_id   = i;
+        use.resource_kind = (uint32_t)SyncResourceKind::Buffer;
+        use.read_write    = (uint32_t)SyncUseAccess::Read;
+        use.stage_mask    = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        use.access_mask   = VK_ACCESS_2_SHADER_READ_BIT;
+        SyncTrace::RecordUse(use);
+    }
+    SyncTrace::ClearPassIdentity();
+    SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
+    {
+        SyncTraceReadLease lease;
+        const SyncTraceFrame *frame = LatestFrame(world,5004,lease);
+        if(!Check(frame && frame->use_count==kMaxSyncUses,
+                  "use capacity must cap the array"))
+            return 43;
+        if(!Check(frame && frame->dropped_use_count==8u,
+                  "overflowing uses must be counted, not silently dropped"))
+            return 44;
+        if(!Check(frame && (frame->coverage&kSyncCoveragePartial)!=0,
+                  "dropped uses must downgrade coverage to partial"))
+            return 45;
+        if(!Check(frame && frame->uses[0].use.resource_id==0u,
+                  "overflow must not overwrite the earliest uses"))
+            return 46;
+    }
+
     GLogInfo("[TestSyncTrace] PASS");
     return 0;
 }

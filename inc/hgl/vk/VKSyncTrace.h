@@ -60,6 +60,22 @@ namespace hgl::graph
         DeviceLost,
     };
 
+    /// 声明来源（§4.1 `declaration_source`）：谁说出这次访问。
+    enum class SyncDeclarationSource : uint8_t
+    {
+        Declared = 0,   ///< 引擎内的 use 声明（Use* / DeclareShadow*）
+        External = 1,   ///< 外部代码或未纳入声明的路径
+        Unknown  = 2,   ///< 来源无法确定
+    };
+
+    /// 读/写角色。**从 access mask 推导**，不单独声明，避免两者不一致。
+    enum class SyncUseAccess : uint8_t
+    {
+        Read      = 0,
+        Write     = 1,
+        ReadWrite = 2,
+    };
+
     enum SyncEventFlag : uint32_t
     {
         kSyncEventNone             = 0,
@@ -77,16 +93,56 @@ namespace hgl::graph
         kSyncCoverageBoundary = 1u << 2,    ///< acquire/submit/present 至少观测到一条
         kSyncCoveragePartial  = 1u << 3,    ///< 有丢弃、截断或 pNext 不完整
         kSyncCoverageExternal = 1u << 4,    ///< 外部代码（S1 不产生）
+        kSyncCoverageDeclaredUse = 1u << 5, ///< 至少收到一条引擎内的 use 声明
     };
 
-    constexpr uint32_t kSyncTraceSchemaVersion = 1;
+    constexpr uint32_t kSyncTraceSchemaVersion = 2;
     constexpr uint32_t kMaxSyncEvents          = 4096;
+    constexpr uint32_t kMaxSyncUses            = 1024;
     constexpr uint32_t kMaxSyncFrames          = 8;
     constexpr uint32_t kMaxSyncPassNames       = 64;
     constexpr uint32_t kSyncPassNameBytes      = 32;
     constexpr uint32_t kMaxSyncDepElements     = 16;   ///< 单个 VkDependencyInfo 每类元素上限
     constexpr uint32_t kMaxSyncBoundaries      = 16;
     constexpr uint32_t kMaxPendingBoundaries   = 4;    ///< 帧未开始时的 acquire 等
+
+    /**
+     * 一次资源访问声明（§4.1 `use`）。
+     *
+     * 与 barrier 分开存储：barrier 是"实际提交了什么"，use 是"谁声明要访问什么"。
+     * 两者的差集正是 shadow 对照与 MCP 审计要判的东西，混在一个数组里会互相挤占。
+     *
+     * range 语义按 kind 分开：buffer 用 offset/size，image 用 aspect/mip/layer。
+     */
+    struct SyncUseRecord
+    {
+        uint64_t resource_id   = 0;     ///< 已登记的稳定身份；未登记为 0 且 flags 带 IdentityUnknown
+        uint64_t generation    = 0;
+        uint64_t offset        = 0;     ///< buffer
+        uint64_t size          = 0;     ///< buffer；VK_WHOLE_SIZE 用 flag 表达
+        uint64_t stage_mask    = 0;
+        uint64_t access_mask   = 0;
+        uint32_t resource_kind = 0;     ///< SyncResourceKind
+        uint32_t aspect_mask   = 0;     ///< image
+        uint32_t base_mip      = 0;
+        uint32_t level_count   = 0;
+        uint32_t base_layer    = 0;
+        uint32_t layer_count   = 0;
+        uint32_t layout        = 0;     ///< image；buffer 为 0(VK_IMAGE_LAYOUT_UNDEFINED)
+        uint32_t read_write    = 0;     ///< SyncUseAccess
+        uint32_t declaration_source = 0;///< SyncDeclarationSource
+        uint32_t flags         = 0;     ///< SyncEventFlag
+    };
+
+    /// 帧内的一条 use 事件（带身份与顺序）。
+    struct SyncTraceUse
+    {
+        uint64_t event_id     = 0;
+        uint64_t order        = 0;      ///< 帧内声明顺序
+        uint32_t pass_index   = 0xFFFFFFFFu;
+        uint32_t name_index   = 0xFFFFFFFFu;
+        SyncUseRecord use;
+    };
 
     struct SyncTraceEvent
     {
@@ -137,10 +193,13 @@ namespace hgl::graph
         uint32_t pnext_unsupported_count = 0;
         uint32_t truncated_barrier_count = 0;
         uint32_t event_count    = 0;
+        uint32_t use_count      = 0;
+        uint32_t dropped_use_count = 0;
         uint32_t name_count     = 0;
         uint32_t boundary_count = 0;
         uint32_t published      = 0;    ///< 1 = 已发布，可被读取
         SyncTraceEvent    events[kMaxSyncEvents];
+        SyncTraceUse      uses[kMaxSyncUses];
         char              names[kMaxSyncPassNames][kSyncPassNameBytes];
         SyncTraceBoundary boundaries[kMaxSyncBoundaries];
     };
@@ -184,7 +243,27 @@ namespace hgl::graph
 
         // ── 帧作用域（渲染线程） ────────────────────────────────────────
         static void BeginFrame(uint64_t world_id, uint64_t frame_serial);
-        static void EndFrame(bool submit_ok);
+
+        /**
+         * 收口本帧并发布。
+         *
+         * 调用方必须给出**实际**结果，不能用 bool 糊过去：
+         *  - `Submitted`    : 已提交（GPU 是否执行完仍为 unknown）；
+         *  - `Failed`       : 提交失败；
+         *  - `NotSubmitted` : 录制中止、根本没走到提交；
+         *  - `Unknown`      : 调用方拿不到结果。
+         * 录制中止还要先调 `MarkRecordAborted()`，否则 `record_status` 会显示 Recorded。
+         */
+        static void EndFrame(SyncSubmitStatus submit_status);
+
+        /// 兼容入口：等价于 `EndFrame(ok ? Submitted : Failed)`。请勿用于"未提交"。
+        static void EndFrame(bool submit_ok)
+        {
+            EndFrame(submit_ok ? SyncSubmitStatus::Submitted : SyncSubmitStatus::Failed);
+        }
+
+        /// 录制阶段被中止（未走到提交）。必须在 `EndFrame` 之前调用。
+        static void MarkRecordAborted();
 
         // ── 身份 / 来源（渲染线程） ────────────────────────────────────
         static void SetPassIdentity(uint32_t pass_index, const char *pass_name);
@@ -196,6 +275,15 @@ namespace hgl::graph
         /// 只复制数值，不保存任何指针；可在关闭态无条件调用。
         static void RecordDependency(const VkDependencyInfo &dependency);
 
+        /**
+         * 记录一次资源访问声明（§4.1 `use`）。
+         *
+         * 关闭态与未开帧时同样无条件调用；只复制数值。`read_write` 由调用方按
+         * access mask 推导（必须是 Read/Write/ReadWrite 之一），这里不再重算，
+         * 避免两处推导规则漂移。
+         */
+        static void RecordUse(const SyncUseRecord &use);
+
         // ── 事务边界 ──────────────────────────────────────────────────
         static void OnCommandBufferBegin();
         static void OnCommandBufferEnd(bool ok);
@@ -204,8 +292,8 @@ namespace hgl::graph
         static void OnBoundary(SyncBoundaryKind kind, bool ok);
 
         // ── 读取 ──────────────────────────────────────────────────────
-        /// world_id/frame_serial 为 0 表示"最新"。失败返回 false。
-        static bool AcquireFrame(uint32_t world_id, uint64_t frame_serial,
+        /** 世界身份。world_id 为 0 表示"最新"；`frame_serial` 为 0 表示不限帧号。 */
+        static bool AcquireFrame(uint64_t world_id, uint64_t frame_serial,
                                  SyncTraceReadLease &out);
 
         static uint32_t PublishedFrameCount();

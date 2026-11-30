@@ -184,6 +184,10 @@ namespace hgl::ecs
                                 const ScheduledPass &pass,
                                 uint32_t pass_index);
 
+        /// S6：把本 pass 的 use 声明写进 SyncTrace（§4.1 `use` 事件）。
+        /// 只在帧作用域内调用；关闭态为空操作。不改变任何同步决策。
+        void RecordPassUses(const ScheduledPass &pass, uint32_t pass_index);
+
     public:
         /// 布局 → 初始 stage/access 的唯一映射。S4 显式初态与 legacy 共用，保证两边同源。
         static FramePassResourceState MapLayoutToState(VkImageLayout layout);
