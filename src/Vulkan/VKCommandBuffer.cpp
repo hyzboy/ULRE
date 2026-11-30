@@ -74,6 +74,8 @@ bool VulkanCmdBuffer::Begin()
     cmd_begin=true;
     global_sets_bound=false;
 
+    SyncTrace::OnCommandBufferBegin();
+
     // 顶层调试区域：整条命令缓冲一个作用域。抓帧工具里这一层下面的所有
     // barrier / pass / draw 都归它管；由 End() 收口（正常路径在 End() 里闭合）。
     BeginRegion("cmd");

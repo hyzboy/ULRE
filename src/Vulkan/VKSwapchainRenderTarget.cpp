@@ -4,6 +4,7 @@
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSwapchain.h>
 #include<hgl/vk/VKQueryProfiler.h>
+#include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/Macro.h>
@@ -140,6 +141,10 @@ bool SwapchainRenderTarget::NextFrame()
         *(slot.image_available),
         VK_NULL_HANDLE,
         &acquired_image);
+
+    SyncTrace::OnBoundary(
+        SyncBoundaryKind::Acquire,
+        result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
 
     if (result == VK_ERROR_OUT_OF_DATE_KHR)
     {
