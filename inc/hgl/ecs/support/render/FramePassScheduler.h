@@ -112,8 +112,6 @@ namespace hgl::ecs
         // S3：只喂规划器的影子声明。**不接受** legacy barrier 生成，保证实际命令不变。
         ValueArray<TextureUse> shadow_texture_uses;
         ValueArray<BufferUse> shadow_buffer_uses;
-        uint32_t shadow_texture_use_begin = 0;
-        uint32_t shadow_buffer_use_begin = 0;
 
         // S3：原生句柄 → 规划器身份。键用句柄数值，仅作查表；身份由 registry 决定。
         graph::SyncResourceRegistry sync_registry;
@@ -124,6 +122,15 @@ namespace hgl::ecs
         bool collecting_setup = false;
         uint32_t active_texture_use_begin = 0;
         uint32_t active_buffer_use_begin = 0;
+        uint32_t shadow_texture_use_begin = 0;
+        uint32_t shadow_buffer_use_begin = 0;
+
+        // S3 shadow：只算计划，不产生命令。
+        graph::SyncPlanBuilder shadow_builder;
+        bool shadow_enabled = false;
+        graph::SyncPlanStatus shadow_status = graph::SyncPlanStatus::Ok;
+
+        bool BuildShadowPlan();
 
         FramePassResourceState InitialTextureState(VkImageLayout layout) const;
         graph::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
@@ -206,6 +213,22 @@ namespace hgl::ecs
                                  VkAccessFlags2 access);
         uint32_t GetShadowTextureUseCount() const { return static_cast<uint32_t>(shadow_texture_uses.GetCount()); }
         uint32_t GetShadowBufferUseCount() const { return static_cast<uint32_t>(shadow_buffer_uses.GetCount()); }
+
+        // ── S3 shadow 结果（只读；仅供对照与诊断） ──────────────────────────
+        bool IsShadowPlanningEnabled() const { return shadow_enabled; }
+        graph::SyncPlanStatus GetShadowPlanStatus() const { return shadow_status; }
+        const ValueArray<graph::SyncPlanBarrier> &GetShadowPlanBarriers() const
+        {
+            return shadow_builder.GetBarriers();
+        }
+        const ValueArray<graph::SyncPlanFailure> &GetShadowPlanFailures() const
+        {
+            return shadow_builder.GetFailures();
+        }
+        const char *GetPassName(uint32_t pass_index) const
+        {
+            return pass_index<static_cast<uint32_t>(passes.GetCount()) ? passes[pass_index].name : nullptr;
+        }
 
         bool AddComputePass(const char *name,
                             PassSetupFn setup,

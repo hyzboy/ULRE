@@ -3,6 +3,7 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKQueryProfiler.h>
+#include<hgl/common/DebugChannel.h>
 
 namespace hgl::ecs
 {
@@ -884,6 +885,158 @@ namespace hgl::ecs
         return record_ok;
     }
 
+    bool FramePassScheduler::BuildShadowPlan()
+    {
+        shadow_builder.Reset();
+        shadow_builder.SetRegistry(&sync_registry);
+        shadow_status = graph::SyncPlanStatus::Ok;
+
+        // 1. 初始状态：沿用 legacy 记录里的"上一帧收尾状态"。
+        for(int i=0;i<textures.GetCount();++i)
+        {
+            const graph::SyncResourceHandle handle = EnsureTextureHandle(static_cast<uint32_t>(i));
+
+            if(!handle.IsValid())
+                continue;
+
+            const FramePassResourceState &state = textures[i].state;
+
+            shadow_builder.SetInitialImageState(handle,state.layout,state.stage,state.access);
+        }
+
+        for(int i=0;i<buffer_states.GetCount();++i)
+        {
+            const VkBuffer native = buffer_states[i].buffer;
+            const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(native));
+
+            uint64_t byte_size = 0;
+            buffer_sizes.Get(key,byte_size);
+
+            if(byte_size==0)
+                continue;
+
+            const graph::SyncResourceHandle handle = EnsureBufferHandle(native,byte_size);
+
+            if(!handle.IsValid())
+                continue;
+
+            const FramePassResourceState &state = buffer_states[i].state;
+            shadow_builder.SetInitialBufferState(handle,state.stage,state.access);
+        }
+
+        // 2. 按 pass 顺序灌入声明；legacy 的附件/HZB 声明与影子声明一起构成完整输入。
+        for(uint32_t p=0;p<static_cast<uint32_t>(passes.GetCount());++p)
+        {
+            const ScheduledPass &pass = passes[p];
+            uint32_t order = 0;
+
+            for(uint32_t i=0;i<pass.texture_use_count;++i)
+            {
+                const TextureUse &use = texture_uses[pass.texture_use_begin+i];
+                const graph::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+
+                if(!handle.IsValid())
+                    continue;
+
+                graph::SyncResourceUse planned;
+                planned.resource    = handle;
+                planned.pass_index  = p;
+                planned.order       = order++;
+                planned.intent      = use.intent;
+                planned.stage       = use.state.stage;
+                planned.access      = use.state.access;
+                planned.layout      = use.state.layout;
+                planned.image_range = use.range;
+                planned.discard     = use.discard;
+                planned.origin      = graph::SyncBarrierOrigin::Automatic;
+                shadow_builder.AddUse(planned);
+            }
+
+            for(uint32_t i=0;i<pass.buffer_use_count;++i)
+            {
+                const BufferUse &use = buffer_uses[pass.buffer_use_begin+i];
+                const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
+
+                uint64_t byte_size = 0;
+                buffer_sizes.Get(key,byte_size);
+
+                if(byte_size==0)
+                    continue;
+
+                const graph::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+
+                if(!handle.IsValid())
+                    continue;
+
+                graph::SyncResourceUse planned;
+                planned.resource      = handle;
+                planned.pass_index    = p;
+                planned.order         = order++;
+                planned.intent        = use.intent;
+                planned.stage         = use.stage;
+                planned.access        = use.access;
+                planned.buffer_offset = use.offset;
+                planned.buffer_size   = use.size;
+                planned.origin        = graph::SyncBarrierOrigin::Automatic;
+                shadow_builder.AddUse(planned);
+            }
+
+            for(uint32_t i=0;i<pass.shadow_texture_use_count;++i)
+            {
+                const TextureUse &use = shadow_texture_uses[pass.shadow_texture_use_begin+i];
+                const graph::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+
+                if(!handle.IsValid())
+                    continue;
+
+                graph::SyncResourceUse planned;
+                planned.resource    = handle;
+                planned.pass_index  = p;
+                planned.order       = order++;
+                planned.intent      = use.intent;
+                planned.stage       = use.state.stage;
+                planned.access      = use.state.access;
+                planned.layout      = use.state.layout;
+                planned.image_range = use.range;
+                planned.discard     = use.discard;
+                planned.origin      = graph::SyncBarrierOrigin::Automatic;
+                shadow_builder.AddUse(planned);
+            }
+
+            for(uint32_t i=0;i<pass.shadow_buffer_use_count;++i)
+            {
+                const BufferUse &use = shadow_buffer_uses[pass.shadow_buffer_use_begin+i];
+                const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
+
+                uint64_t byte_size = 0;
+                buffer_sizes.Get(key,byte_size);
+
+                if(byte_size==0)
+                    continue;
+
+                const graph::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+
+                if(!handle.IsValid())
+                    continue;
+
+                graph::SyncResourceUse planned;
+                planned.resource      = handle;
+                planned.pass_index    = p;
+                planned.order         = order++;
+                planned.intent        = use.intent;
+                planned.stage         = use.stage;
+                planned.access        = use.access;
+                planned.buffer_offset = use.offset;
+                planned.buffer_size   = use.size;
+                planned.origin        = graph::SyncBarrierOrigin::Automatic;
+                shadow_builder.AddUse(planned);
+            }
+        }
+
+        shadow_status = shadow_builder.Build();
+        return true;
+    }
+
     bool FramePassScheduler::Execute(graph::RenderCmdBuffer *cmd)
     {
         if(!cmd || !cmd->IsBegin() || collecting_setup)
@@ -898,6 +1051,11 @@ namespace hgl::ecs
         for(int32_t i=0;i<passes.GetCount();++i)
             if(passes[i].type==PassType::Graphics)
                 last_graphics_pass = i;
+
+        // S3 shadow：只计算建议，不产生任何命令；关闭时零额外成本。
+        shadow_enabled = ULRE_DEBUG_ON(VkSyncShadow);
+        if(shadow_enabled)
+            BuildShadowPlan();
 
         for(int i=0;i<passes.GetCount();++i)
             if(!ExecutePass(cmd,passes[i],static_cast<uint32_t>(i),i==last_graphics_pass))

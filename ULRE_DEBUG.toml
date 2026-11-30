@@ -41,6 +41,7 @@ transform = false   # 变换提交、脏标记
 upload    = false   # 缓冲上传、资源行同步
 perf      = false   # 计时（prepass / pbr 性能账）
 vksync    = false   # Vulkan 队列/fence/信号量
+vksyncshadow = false # 资源同步 shadow：计划 vs 实际屏障对照（只对照，不发命令）
 profui    = true    # 屏显 DEBUG PROF 覆盖层（开启即强制 FrameProfiler 计时）
 
 # ----------------------------------------------------------------------------
