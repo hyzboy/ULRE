@@ -249,6 +249,30 @@ viewport、reversed-Z、矩阵布局和同帧 VP/inverse VP；相机相对坐标
 当前支持范围和限制如上；dither 覆盖尚未实现。
 不支持的场景批次不会被静默当成有效结果。关闭后不改变主帧或作者状态。
 
+#### 两阶段主帧与 CullIdentity 隔离
+
+`DebugViewPass::Record` 在 `RenderSystemCore::EndFrame` 中、主 Pass 之后于同一
+命令缓冲内录制：它使用独立的离屏颜色/深度附件，`BlitToSwapchain` 只覆盖颜色，
+**不写主深度**，因此不会破坏两阶段主帧的 Early/Late 深度链。
+
+部件历史（`PartHistoryVisibilityBuffer`）只由**真正执行了两阶段剔除链路的
+主交换链帧**发布。`CullIdentity` 是唯一例外：它在主帧 GPU gather 阶段打开
+`kModelExpansionFlagCullBypass`，此时部件集合是"全可见"，不是剔除产物；
+该帧只失效历史（`GPUCullSystem::ShouldPublishPartHistory` 返回 false），
+避免污染下一帧的历史门控与零世代/饥饿审计。
+
+| 模式 | 主帧时机 | 离屏目标 | 发布部件历史 | 说明 |
+|---|---|---|---|---|
+| `Off` | 不插入 | — | 是 | 正常两阶段主帧 |
+| `WorldNormal` / `ShadingNormal` / `BaseColor` / `Surface` / `Emissive` / `UV0` / `WorldPosition` | 主 Pass 后 | 自有离屏 RT | 是 | 复用主帧 GPU 剔除结果；Position RT 为 RGBA32F |
+| `MeshletID` | 主 Pass 后 | 自有离屏 RT | 是 | 需 `GLTFConvert --meshlet` 离线资产 |
+| `CullIdentity` | 主帧 gather 旁路 | RGBA32U 离屏 RT | **否（只失效）** | 仅未剔除的 Opaque Meshlet；alpha-test/透明不支持 |
+
+有限帧自动验收：示例支持 `CB_DEBUG_VIEW=<mode>`，配合 `CB_FRAMES=N` 和
+`ULRE_HZB_MODE=two_phase` 可在无人值守下请求一次离屏视图；非法模式名直接
+报错退出。验收入口只覆盖支持矩阵内的模式，缺失 GPU 能力或批次不支持时
+必须报告原因，不得作为通过。
+
 ### 世界坐标与阴影
 
 默认通过同帧深度和 inverse VP 反投影；可按需输出 RGBA32F Position RT 并交叉验证。

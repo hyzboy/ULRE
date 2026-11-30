@@ -73,6 +73,11 @@ and bounded entity-sample coverage are explicit. See
   `reduce_count == 2`; non-TwoPhase is `PASS` with `hzb_mode_not_two_phase`;
   missing metrics are `UNKNOWN`.
 
+`CullIdentity` bypasses entity/part/meshlet culling in the main gather, so that
+frame invalidates part history instead of publishing it; other debug views keep
+publishing. For unattended finite-frame checks use `CB_DEBUG_VIEW=<mode>` with
+`CB_FRAMES=N`.
+
 ## Camera contract
 
 The engine contract is Vulkan RH, Z-up, ZO `[0,1]`, `m00 > 0`, and `m11 < 0` for the default positive-height viewport.

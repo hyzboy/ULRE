@@ -154,6 +154,11 @@ git status
   3. 验证 Sync2 状态机在 Compute 读 HZB 与 Depth 写之间的屏障无 WAR 冒险。
 
 ### 5.2 P4-C：DebugView 属性视图与离屏 CullIdentity 兼容性收口 (refine-d0 ~ refine-d2)
+
+> 状态：已完成。`CullIdentity` 帧只失效、不发布部件历史；
+> 支持矩阵与两阶段隔离已写入 `doc/debug-analysis-and-view-modes.md`；
+> 示例新增 `CB_DEBUG_VIEW` 用于 `CB_FRAMES` 有限帧验收。
+
 - **核心目标**：
   收口 DebugView 离屏属性视图（法线、BaseColor、Surface 等），保证在两阶段开启下属性视图渲染正常。
 - **验收要点**：
