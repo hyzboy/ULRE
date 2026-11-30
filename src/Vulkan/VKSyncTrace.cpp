@@ -194,10 +194,22 @@ namespace hgl::graph
 
         if(!enabled)
         {
+            // R5：帧中途关闭时，已占用的槽位必须归还。
+            // 否则 slots[slot].writing 永远为 true：该槽位既不可读也不可写，
+            // 环转满后整个 trace 永久停摆。EndFrame 不会再来收口这条帧。
+            const bool release_slot = state.frame_recording && state.writing != nullptr;
+
             state.frame_active    = false;
             state.frame_recording = false;
             state.writing         = nullptr;
             state.pending_count   = 0;
+
+            if(release_slot)
+            {
+                MutexLock lock(&state.mutex);
+                Slots()[state.write_slot].writing.store(false,std::memory_order_release);
+                ++state.publish_skipped;
+            }
         }
     }
 
@@ -659,15 +671,23 @@ namespace hgl::graph
         for(uint32_t n=0;n<available;++n)
         {
             const uint32_t index = (state.published_head + kMaxSyncFrames - n) % kMaxSyncFrames;
-            SyncTraceFrame *frame = &slots[index].frame;
+            SyncTraceSlot *slot = &slots[index];
 
+            // R5：writing 检查必须先于任何非原子字段读取。
+            // 写方 BeginFrame 拿到槽位后（writing=true）会在锁外清零 published
+            // 并重写字段；只有先确认 writing==false，随后读到的头字段才可能是
+            // 稳定的（要么从未发布，要么已收口冻结）。租约计数与读字段同在
+            // mutex 临界区内：此后写方占槽必然看到 readers!=0 而让位，
+            // 读到的帧内容在租约期内不会再被改动。
+            if(slot->writing.load(std::memory_order_acquire))
+                continue;
+
+            SyncTraceFrame *frame = &slot->frame;
             if(!frame->published)
                 continue;
             if(world_id != 0u && frame->world_id != world_id)
                 continue;
             if(frame_serial != 0u && frame->frame_serial != frame_serial)
-                continue;
-            if(slots[index].writing.load(std::memory_order_acquire))
                 continue;
 
             slots[index].readers.fetch_add(1,std::memory_order_acq_rel);
@@ -693,13 +713,16 @@ namespace hgl::graph
         MutexLock lock(&state.mutex);
 
         // 只有已发布的帧才在 history 里；逐个比 capture_id，命中即租用。
+        // R5：与 AcquireFrame 同理，writing 必须最先判定，之后才允许读字段。
         for(uint32_t index=0;index<kMaxSyncFrames;++index)
         {
-            SyncTraceFrame *frame = &slots[index].frame;
+            SyncTraceSlot *slot = &slots[index];
 
-            if(!frame->published || frame->capture_id!=capture_id)
+            if(slot->writing.load(std::memory_order_acquire))
                 continue;
-            if(slots[index].writing.load(std::memory_order_acquire))
+
+            SyncTraceFrame *frame = &slot->frame;
+            if(!frame->published || frame->capture_id!=capture_id)
                 continue;
 
             slots[index].readers.fetch_add(1,std::memory_order_acq_rel);

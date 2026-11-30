@@ -1,5 +1,7 @@
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/log/Log.h>
+#include<hgl/sync/Atomic.h>
+#include<hgl/thread/Thread.h>
 
 #include<cstring>
 
@@ -48,6 +50,114 @@ namespace
 
         return lease.Get();
     }
+    // ── R5 辅助：把 frame_serial 打进事件做水印，用于断言内容不跨帧混合 ──
+    void RecordBarrierTagged(const uint64_t tag)
+    {
+        VkMemoryBarrier2 barrier{};
+        barrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        barrier.srcStageMask  = tag;
+        barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+        barrier.dstStageMask  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+
+        VkDependencyInfo dependency{};
+        dependency.sType              = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers    = &barrier;
+        hgl::graph::SyncTrace::RecordDependency(dependency);
+    }
+
+    struct R5Context
+    {
+        uint64_t serial_begin = 0;
+        uint64_t serial_end   = 0;
+        uint32_t world        = 7u;
+
+        hgl::atom_bool stop{false};
+        hgl::atom_uint frame_checks{0};
+        hgl::atom_uint capture_checks{0};
+        hgl::atom_uint mismatches{0};
+    };
+
+    bool IsCoherentTaggedFrame(const hgl::graph::SyncTraceFrame &frame,const R5Context &ctx)
+    {
+        if(frame.schema_version != hgl::graph::kSyncTraceSchemaVersion) return false;
+        if(frame.world_id != ctx.world) return false;
+        if(frame.frame_serial < ctx.serial_begin || frame.frame_serial >= ctx.serial_end)
+            return false;
+        if(frame.event_count != 1u) return false;
+        return frame.events[0].src_stage == frame.frame_serial;
+    }
+
+    class R5WriterThread : public hgl::Thread
+    {
+        R5Context &ctx_ref;
+    public:
+        explicit R5WriterThread(R5Context &c):ctx_ref(c) {}
+
+        bool Execute() override
+        {
+            for(uint64_t serial=ctx_ref.serial_begin;serial<ctx_ref.serial_end;++serial)
+            {
+                hgl::graph::SyncTrace::BeginFrame(ctx_ref.world,serial);
+                RecordBarrierTagged(serial);
+                hgl::graph::SyncTrace::EndFrame(true);
+            }
+            return false;
+        }
+    };
+
+    class R5ReaderThread : public hgl::Thread
+    {
+        R5Context &ctx_ref;
+        const bool by_capture;
+    public:
+        R5ReaderThread(R5Context &c,bool capture_mode):ctx_ref(c),by_capture(capture_mode) {}
+
+        bool Execute() override
+        {
+            while(!ctx_ref.stop.load(std::memory_order_relaxed) && !IsStopRequested())
+            {
+                hgl::graph::SyncTraceReadLease lease;
+                if(by_capture)
+                {
+                    const uint64_t id = hgl::graph::SyncTrace::LatestCaptureId();
+                    if(!id || !hgl::graph::SyncTrace::AcquireCapture(id,lease))
+                        continue;
+
+                    const uint64_t serial = lease.Get() ? lease.Get()->frame_serial : 0u;
+                    if(serial < ctx_ref.serial_begin)
+                        continue;   // 用例 19 遗留的旧帧：不属于并发窗口，不计断言
+
+                    const hgl::graph::SyncTraceFrame *f = lease.Get();
+                    if(!f || f->capture_id != id || !IsCoherentTaggedFrame(*f,ctx_ref))
+                        ctx_ref.mismatches.fetch_add(1,std::memory_order_relaxed);
+                    else
+                        ctx_ref.capture_checks.fetch_add(1,std::memory_order_relaxed);
+                }
+                else
+                {
+                    if(!hgl::graph::SyncTrace::AcquireFrame(0u,0u,lease))
+                        continue;
+
+                    const hgl::graph::SyncTraceFrame *f = lease.Get();
+                    if(!f)
+                    {
+                        ctx_ref.mismatches.fetch_add(1,std::memory_order_relaxed);
+                        continue;
+                    }
+                    if(f->frame_serial < ctx_ref.serial_begin)
+                        continue;   // 上一用例遗留的旧帧：不计入并发断言
+
+                    if(!IsCoherentTaggedFrame(*f,ctx_ref))
+                        ctx_ref.mismatches.fetch_add(1,std::memory_order_relaxed);
+                    else
+                        ctx_ref.frame_checks.fetch_add(1,std::memory_order_relaxed);
+                }
+            }
+            return false;
+        }
+    };
 }//namespace
 
 int main()
@@ -539,6 +649,96 @@ int main()
         if(!Check(frame && frame->submit_status==(uint32_t)SyncSubmitStatus::Unknown,
                   "without an observed boundary the caller status must be used"))
             return 51;
+    }
+
+    // ── 19. R5：长租约占槽 → 跳过发布、内容不变、释放后恢复 ──────────────
+    // 连发 8 帧填满环形历史：下一写目标必然落回最旧槽（= 被租约占用的槽）。
+    for(uint32_t i=0;i<kMaxSyncFrames;++i)
+    {
+        SyncTrace::BeginFrame(world,5200u+i);
+        RecordBarrierTagged(5200u+i);
+        SyncTrace::EndFrame(true);
+    }
+    {
+        SyncTraceReadLease held;
+        if(!Check(SyncTrace::AcquireFrame(world,5200u,held),
+                  "R5: oldest published frame must be leasable"))
+            return 52;
+
+        const SyncTraceFrame *old = held.Get();
+        if(!Check(old && old->capture_id!=0u,"R5: lease must expose a frozen frame"))
+            return 53;
+
+        // 冲突槽必须跳过发布（不得复用、不得撕坏被租约保护的帧）
+        SyncTrace::BeginFrame(world,5300u);
+        RecordBarrierTagged(5300u);   // 未录制态下必须无害
+        SyncTrace::EndFrame(true);
+        SyncTraceReadLease probe;
+        if(!Check(!SyncTrace::AcquireFrame(world,5300u,probe),
+                  "R5: conflicting write must skip publish, not evict the leased frame"))
+            return 54;
+
+        // 跳过后仍瞄准同一槽位重试，而不是越过被占槽写入别处
+        SyncTrace::BeginFrame(world,5301u);
+        SyncTrace::EndFrame(true);
+        if(!Check(!SyncTrace::AcquireFrame(world,5301u,probe),
+                  "R5: skip must keep retrying the leased slot instead of advancing past it"))
+            return 55;
+
+        if(!Check(old->frame_serial==5200u && old->event_count==1u
+                  && old->events[0].src_stage==5200u,
+                  "R5: leased frame content must be immutable while the lease is held"))
+            return 56;
+    }
+
+    // 租约析构归还槽位后，新帧恢复正常录制与发布
+    SyncTrace::BeginFrame(world,5302u);
+    RecordBarrierTagged(5302u);
+    SyncTrace::EndFrame(true);
+    {
+        SyncTraceReadLease lease;
+        if(!Check(SyncTrace::AcquireFrame(world,5302u,lease),
+                  "R5: slot must be reusable after the lease releases"))
+            return 57;
+        SyncTraceReadLease gone;
+        if(!Check(!SyncTrace::AcquireFrame(world,5200u,gone),
+                  "R5: reused slot must evict the previous capture"))
+            return 58;
+    }
+
+    // ── 20. R5：真多线程并发发布/双入口读取，内容绝不跨帧混合 ────────────
+    {
+        R5Context ctx;
+        ctx.world        = world;
+        ctx.serial_begin = 6000u;
+        ctx.serial_end   = 6000u + 128u;
+
+        R5WriterThread   writer(ctx);
+        R5ReaderThread   frame_reader(ctx,false);
+        R5ReaderThread   capture_reader(ctx,true);
+
+        if(!Check(frame_reader.Start() && capture_reader.Start() && writer.Start(),
+                  "R5: test threads must start"))
+            return 59;
+
+        if(!Check(writer.Join(60.0),"R5: writer thread must finish"))
+            return 60;
+
+        ctx.stop.store(true,std::memory_order_relaxed);
+        if(!Check(frame_reader.Join(60.0) && capture_reader.Join(60.0),
+                  "R5: reader threads must stop after the writer finishes"))
+            return 61;
+
+        if(!Check(ctx.mismatches.load()==0u,
+                  "R5: concurrent publish/read must never expose a torn or cross-frame capture"))
+            return 62;
+        if(!Check(ctx.frame_checks.load()>0u && ctx.capture_checks.load()>0u,
+                  "R5: both read entries must succeed under concurrent load"))
+            return 63;
+        if(!Check(SyncTrace::PublishedFrameCount()<=kMaxSyncFrames
+                  && SyncTrace::LatestCaptureId()>0u,
+                  "R5: history bound and capture monotonicity must hold after stress"))
+            return 64;
     }
 
     GLogInfo("[TestSyncTrace] PASS");
