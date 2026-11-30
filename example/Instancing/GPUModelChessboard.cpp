@@ -215,10 +215,17 @@ private:
         PassSum sums[GpuQueryProfiler::kMaxPassesPerFrame]{};
         uint32_t pass_count = 0u;
         double total_gpu_ms = 0.0;
+        // P2 完整样本口径（来源 P1 FrameMetric）：窗口内 partial 帧数与丢弃 pass 总数。
+        // bench.py 只统计 partial==0 && dropped==0 的完整样本，避免强收子集污染均值。
+        uint32_t partial_frames = 0u;
+        uint32_t dropped_total  = 0u;
 
         for (uint32_t i = count - sample; i < count; ++i)
         {
             total_gpu_ms += history[i].total_gpu_ms;
+            if (history[i].partial)
+                ++partial_frames;
+            dropped_total += history[i].dropped_pass_count;
             for (uint32_t p = 0; p < history[i].pass_count; ++p)
             {
                 const GpuQueryProfiler::PassMetric &metric = history[i].passes[p];
@@ -246,9 +253,9 @@ private:
             }
         }
 
-        printf("[HZB_BENCH] mode=%s frames=%u sample=%u total_gpu_ms=%.4f passes=%u\n",
+        printf("[HZB_BENCH] mode=%s frames=%u sample=%u total_gpu_ms=%.4f passes=%u partial=%u dropped=%u\n",
                mode, hzb_bench_frames, sample, total_gpu_ms / double(sample),
-               pass_count);
+               pass_count, partial_frames, dropped_total);
         for (uint32_t i = 0; i < pass_count; ++i)
         {
             printf("[HZB_BENCH] pass=%s gpu_ms=%.4f fragments=%llu compute=%llu task=%llu mesh=%llu\n",
