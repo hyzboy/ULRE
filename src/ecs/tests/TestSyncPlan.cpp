@@ -570,6 +570,71 @@ int main()
             return 62;
     }
 
+    // ── 23. indirect 命令缓冲：discard 写不产生跨帧 WAR（T6，只钉实际行为）──
+    //
+    // 真实场景（契约 §7.5.1）：
+    //   帧 N   cull compute 写 indirect_commands_buffer_，graphics 侧经
+    //          DrawMeshTasksIndirect 以 DRAW_INDIRECT/INDIRECT_COMMAND_READ 读它；
+    //   帧 N+1 同一 buffer 先 FillBuffer 清零，再以 discard 写声明。
+    //
+    // 规划器把 discard 视为"旧内容无关"，因此**不产生**对上一帧 graphics 读的
+    // WAR。这**不是 bug**——是 discard 的定义。风险在于：这条 WAR 是否真的不
+    // 需要，取决于 submit 与下一帧录制之间的实际等待点，本模型不掌握该信息。
+    //
+    // 本用例只断言规划器的**实际**行为，不期望它做 WAR（表 5 U8 仍 UNKNOWN）。
+    {
+        // 帧 N 的收尾状态：graphics 阶段读过这块 buffer。
+        constexpr VkPipelineStageFlags2 kDrawIndirect = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+        constexpr VkAccessFlags2 kIndirectRead = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+
+        // (a) discard 写：0 条 barrier —— 上一帧的 graphics 读不被等待。
+        {
+            Ctx c;
+            const SyncResourceHandle buf = c.Buffer(4096);
+
+            c.planner.SetInitialBufferState(buf,kDrawIndirect,kIndirectRead);
+
+            SyncResourceUse use = BufferUse(buf,1,SyncAccessIntent::Write,
+                                            kCompute,kShaderWrite,0,4096);
+            use.discard = true;
+
+            if(!Check(c.planner.AddUse(use),"discard indirect write must be accepted"))
+                return 63;
+            if(!Check(c.planner.Build()==SyncPlanStatus::Ok,
+                      "discard indirect write must plan"))
+                return 64;
+            if(!Check(c.planner.GetBarriers().GetCount()==0,
+                      "discard must not emit the cross-frame WAR against the previous graphics read"))
+                return 65;
+        }
+
+        // (b) 对照：同样的初始状态，但**不**用 discard —— 必须产生一条 WAW，
+        //     证明"没有 barrier"是 discard 的结果，不是规划器漏了这条边。
+        {
+            Ctx c;
+            const SyncResourceHandle buf = c.Buffer(4096);
+
+            c.planner.SetInitialBufferState(buf,kDrawIndirect,kIndirectRead);
+
+            SyncResourceUse use = BufferUse(buf,1,SyncAccessIntent::Write,
+                                            kCompute,kShaderWrite,0,4096);
+
+            if(!Check(c.planner.AddUse(use),"non-discard indirect write must be accepted"))
+                return 66;
+            if(!Check(c.planner.Build()==SyncPlanStatus::Ok,
+                      "non-discard indirect write must plan"))
+                return 67;
+            if(!Check(c.planner.GetBarriers().GetCount()==1,
+                      "without discard the same history must produce exactly one barrier"))
+                return 68;
+
+            const SyncPlanBarrier &b = c.planner.GetBarriers()[0];
+            if(!Check(!b.is_image && (b.reason&kSyncPlanReasonWAR)!=0,
+                      "the non-discard barrier must be a buffer WAR (graphics read then compute write)"))
+                return 69;
+        }
+    }
+
     GLogInfo("[TestSyncPlan] PASS");
     return 0;
 }

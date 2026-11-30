@@ -203,6 +203,28 @@ GPUCullSystem.cpp:2868  （Update 路径）
 
 结论上限：这条边**不计入**"无人管辖"，而是计入"手动表达、未进计划"。在盘点表里应标 `manual-observed`，不是 `manual-unobserved`。
 
+#### 7.5.3 discard 写为什么会吞掉那条跨帧 WAR（T6 实测）
+
+要把这条边搬进计划，必须先回答一个问题：**上一帧 graphics 读 → 本帧 `discard` 写** 这条 WAR 需不需要。
+
+`TestSyncPlan` 用例 23 把规划器的实际行为钉住了（同时给出对照）：
+
+| 场景 | 初始状态（上一帧收尾） | 本帧声明 | 规划器产出 |
+|---|---|---|---|
+| (a) discard 写 | `DRAW_INDIRECT` / `INDIRECT_COMMAND_READ` | `COMPUTE` / `SHADER_WRITE`，`discard=true` | **0 条 barrier** |
+| (b) 同样的初始状态，非 discard 写 | 同上 | 同上，`discard=false` | **1 条 buffer WAR** |
+
+对照说明了一件关键的事：**(a) 的"没有 barrier"不是规划器漏了这条边，而是 `discard` 的定义**——旧内容视为无关，因此不等待任何历史（§4.5）。规划器在 (b) 里完全能识别这条 WAR。
+
+所以缺口不在规划器能力，而在**声明语义与真实需求是否一致**：
+
+- 如果"本帧会整块重写、且上一帧的 graphics 读一定已经 retired"，那么 `discard` 正确，不需要 WAR。
+- 如果上一帧的 graphics 读可能还在飞（同队列但提交/录制窗口未对齐），那 `discard` 就吞掉了一条真实需要的 WAR。
+
+判定后者的唯一证据是 **submit 与下一帧录制之间的实际等待点**，而本模型不掌握该信息（§10.4 列了等待点的来源，但没有"graphics 读何时 retire"的观测）。
+
+因此：`indirect_commands_buffer_` 的写声明保持 `discard`，`TestSyncPlan` 用例 23 只断言**实际行为**，不期望规划器产出 WAR。这条边的跨帧 WAR 记为 UNKNOWN（U8 同类）。
+
 #### 7.5.2 part_history：双缓冲 ping-pong，边是单向的
 
 part_history 不是"无人管辖"，而是**由它自己的 ping-pong 状态机管辖**。时序如下（全部已核对）：
