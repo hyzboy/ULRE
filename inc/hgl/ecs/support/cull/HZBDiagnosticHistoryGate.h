@@ -22,6 +22,14 @@ namespace hgl::ecs
         }
     };
 
+    /// 默认模式的唯一决策点：只有五项证据全部实测为 true 才允许两阶段。
+    /// 单独成函数是为了让“门禁判断”可被单测直接钉住（不碰 GPU、不读 env）；
+    /// 返回 bool 是因为 `HZBMode` 定义在 `GPUCullSystem.h`（本头早于它被包含）。
+    inline bool IsTwoPhaseDefaultAllowed(const HZBProductionEvidence &evidence)
+    {
+        return evidence.IsComplete();
+    }
+
     class HZBDiagnosticHistoryGate
     {
     public:

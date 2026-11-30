@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
+#include <hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl;
@@ -94,6 +95,24 @@ int main()
     {
         GLogError(u8"HZB production gate rejected complete evidence");
         return 11;
+    }
+
+    // C3：默认模式选择 = 证据完整性 + 生成基线（当前全 false）双重门禁。
+    if (IsTwoPhaseDefaultAllowed(HZBProductionEvidence{})
+        || IsTwoPhaseDefaultAllowed(hzb_evidence::kMeasuredEvidence))
+    {
+        GLogError(u8"HZB default mode gate accepted incomplete evidence");
+        return 12;
+    }
+    if (!IsTwoPhaseDefaultAllowed(evidence))
+    {
+        GLogError(u8"HZB default mode gate rejected complete evidence");
+        return 13;
+    }
+    if (hzb_evidence::kMeasuredEvidence.IsComplete())
+    {
+        GLogError(u8"HZB measured-evidence baseline claims unproven PASS");
+        return 14;
     }
 
     GLogInfo(u8"TestHZBDiagnosticHistoryGate: all checks passed");

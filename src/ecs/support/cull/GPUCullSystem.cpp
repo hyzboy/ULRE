@@ -1,6 +1,7 @@
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/support/cull/CullDiagnosticController.h>
 #include <hgl/ecs/support/cull/CullDiagnosticComparator.h>
+#include <hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticOracle.h>
 #include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
@@ -88,6 +89,12 @@ namespace hgl::ecs
     GPUCullSystem::GPUCullSystem()
         : System("GPUCullSystem")
     {
+        // 默认模式由**实测证据**决定：五项齐 ⇒ TwoPhase，否则 Single。
+        // env（ULRE_HZB_MODE / ULRE_HZB_CULL）存在时仍以 env 为准。
+        const bool evidence_default_two_phase =
+            IsTwoPhaseDefaultAllowed(hzb_evidence::kMeasuredEvidence);
+        hzb_mode_ = evidence_default_two_phase ? HZBMode::TwoPhase : HZBMode::Single;
+
         const char *env_mode = getenv("ULRE_HZB_MODE");
         const char *env_hzb = getenv("ULRE_HZB_CULL");
         if(env_mode)
