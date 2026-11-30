@@ -21,6 +21,17 @@ namespace hgl::ecs
         return mip_count;
     }
 
+    uint32_t HZBDiagnosticOracle::CalcLayoutElementCount(
+        uint32_t width,
+        uint32_t height)
+    {
+        const uint32_t mip_count = CalcMipCount(width, height);
+        uint32_t total = 0u;
+        for (uint32_t mip = 0u; mip < mip_count; ++mip)
+            total += CalcMipWidth(width, mip) * CalcMipHeight(height, mip);
+        return total;
+    }
+
     uint32_t HZBDiagnosticOracle::CalcMipWidth(
         uint32_t width,
         uint32_t mip)

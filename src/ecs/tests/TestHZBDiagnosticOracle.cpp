@@ -36,6 +36,76 @@ int main()
         return 3;
     }
 
+    if (HZBDiagnosticOracle::CalcLayoutElementCount(5u, 3u) != 24u
+        || HZBDiagnosticOracle::CalcLayoutElementCount(1u, 1u) != 1u
+        || HZBDiagnosticOracle::CalcLayoutElementCount(0u, 3u) != 0u
+        || HZBDiagnosticOracle::CalcLayoutElementCount(4096u, 1u) != 8191u
+        || HZBDiagnosticOracle::CalcLayoutElementCount(1u, 4096u) != 8191u
+        || HZBDiagnosticOracle::CalcMipCount(4096u, 1u) != 13u)
+    {
+        GLogError(u8"HZB diagnostic layout element-count contract failed");
+        return 11;
+    }
+
+    // 奇数/极端分辨率：逐级 ceil-half 的尺寸与 offset 必须与布局总数自洽。
+    const uint32_t odd_dims[][2] = {
+        { 1279u, 719u }, { 719u, 1279u }, { 1u, 1279u }, { 3u, 5u }
+    };
+    for (const auto &odd_dim : odd_dims)
+    {
+        const uint32_t odd_width = odd_dim[0];
+        const uint32_t odd_height = odd_dim[1];
+        const uint32_t odd_mips =
+            HZBDiagnosticOracle::CalcMipCount(odd_width, odd_height);
+        uint32_t expected = 0u;
+        for (uint32_t mip = 0u; mip < odd_mips; ++mip)
+        {
+            const uint32_t w =
+                HZBDiagnosticOracle::CalcMipWidth(odd_width, mip);
+            const uint32_t h =
+                HZBDiagnosticOracle::CalcMipHeight(odd_height, mip);
+            if (HZBDiagnosticOracle::CalcMipOffset(mip, odd_width, odd_height)
+                    != expected)
+            {
+                GLogError(u8"HZB diagnostic odd mip offset drift");
+                return 12;
+            }
+            expected += w * h;
+        }
+        if (expected
+                != HZBDiagnosticOracle::CalcLayoutElementCount(odd_width, odd_height)
+            || HZBDiagnosticOracle::CalcMipOffset(odd_mips, odd_width, odd_height)
+                != expected)
+        {
+            GLogError(u8"HZB diagnostic odd layout total drift");
+            return 12;
+        }
+    }
+
+    // 2x2 reversed-Z：min 归约必须把最远（最小深度）样本抬到父级。
+    {
+        ValueArray<float> corner;
+        corner.Resize(4);
+        corner[0] = 0.9f;
+        corner[1] = 0.4f;
+        corner[2] = 0.7f;
+        corner[3] = 0.2f;
+
+        ValueArray<float> corner_pyramid;
+        ValueArray<HZBDiagnosticMip> corner_mips;
+        if (!HZBDiagnosticOracle::Build(2u, 2u, true, corner,
+                                       corner_pyramid, corner_mips)
+            || corner_mips.GetCount() != 2u
+            || !Approx(corner_pyramid[4], 0.2f)
+            || !HZBDiagnosticOracle::Build(2u, 2u, false, corner,
+                                           corner_pyramid, corner_mips)
+            || !Approx(corner_pyramid[4], 0.9f))
+        {
+            GLogError(u8"HZB diagnostic 2x2 reversed-Z min/max contract failed");
+            return 13;
+        }
+    }
+
     ValueArray<float> source;
     source.Resize(15);
     const float values[] = {

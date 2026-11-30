@@ -19,6 +19,8 @@ namespace hgl::ecs
     {
     public:
         static uint32_t CalcMipCount(uint32_t width, uint32_t height);
+        /// 整条 mip 链的 float 元素总数（GPU SSBO 布局 = sum(mip_w * mip_h)）。
+        static uint32_t CalcLayoutElementCount(uint32_t width, uint32_t height);
         static uint32_t CalcMipOffset(uint32_t mip,
                                       uint32_t width,
                                       uint32_t height);

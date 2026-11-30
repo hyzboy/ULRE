@@ -1,5 +1,6 @@
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/support/cull/CullDiagnosticController.h>
+#include <hgl/ecs/support/cull/HZBDiagnosticOracle.h>
 #include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/PerfTimer.h>
@@ -545,25 +546,9 @@ namespace hgl::ecs
         depth_rendered_frames_ = 0;
         InvalidateHistory();
 
-        uint32_t mip_width = width;
-        uint32_t mip_height = height;
-        uint32_t mip_count = 1;
-        while (mip_width > 1 || mip_height > 1)
-        {
-            mip_width = mip_width > 1 ? (mip_width >> 1) + (mip_width & 1u) : 1;
-            mip_height = mip_height > 1 ? (mip_height >> 1) + (mip_height & 1u) : 1;
-            ++mip_count;
-        }
-
-        VkDeviceSize total_floats = 0;
-        mip_width = width;
-        mip_height = height;
-        for (uint32_t mip = 0; mip < mip_count; ++mip)
-        {
-            total_floats += VkDeviceSize(mip_width) * VkDeviceSize(mip_height);
-            if (mip_width > 1) mip_width = (mip_width >> 1) + (mip_width & 1u);
-            if (mip_height > 1) mip_height = (mip_height >> 1) + (mip_height & 1u);
-        }
+        uint32_t mip_count = HZBDiagnosticOracle::CalcMipCount(width, height);
+        const VkDeviceSize total_floats =
+            VkDeviceSize(HZBDiagnosticOracle::CalcLayoutElementCount(width, height));
 
         const VkDeviceSize bytes = total_floats * sizeof(float);
 
@@ -778,19 +763,21 @@ namespace hgl::ecs
                                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                                   VK_ACCESS_2_SHADER_WRITE_BIT);
 
-        uint32_t src_width = hzb_width_;
-        uint32_t src_height = hzb_height_;
-        uint32_t src_offset = 0;
-        uint32_t dst_offset = 0;
-
         for (uint32_t mip = 0; mip < hzb_mip_count_; ++mip)
         {
+            const uint32_t src_mip = mip > 0u ? mip - 1u : 0u;
             const uint32_t dst_width =
-                mip == 0 ? src_width
-                         : (src_width > 1 ? (src_width >> 1) + (src_width & 1u) : 1);
+                HZBDiagnosticOracle::CalcMipWidth(hzb_width_, mip);
             const uint32_t dst_height =
-                mip == 0 ? src_height
-                         : (src_height > 1 ? (src_height >> 1) + (src_height & 1u) : 1);
+                HZBDiagnosticOracle::CalcMipHeight(hzb_height_, mip);
+            const uint32_t src_width =
+                HZBDiagnosticOracle::CalcMipWidth(hzb_width_, src_mip);
+            const uint32_t src_height =
+                HZBDiagnosticOracle::CalcMipHeight(hzb_height_, src_mip);
+            const uint32_t src_offset =
+                HZBDiagnosticOracle::CalcMipOffset(src_mip, hzb_width_, hzb_height_);
+            const uint32_t dst_offset =
+                HZBDiagnosticOracle::CalcMipOffset(mip, hzb_width_, hzb_height_);
 
             HZBPushConstants pc{};
             pc.hzb_addr = hzb_depth_addr_;
@@ -822,11 +809,6 @@ namespace hgl::ecs
                                           VK_ACCESS_2_SHADER_WRITE_BIT,
                                           VK_ACCESS_2_SHADER_READ_BIT);
             }
-
-            src_offset = dst_offset;
-            src_width = dst_width;
-            src_height = dst_height;
-            dst_offset += dst_width * dst_height;
         }
 
         cmd->BufferMemoryBarrier2(hzb_depth_buffer_->GetBuffer(),
