@@ -334,14 +334,20 @@ namespace hgl::graph
         if(state.disabled)
             return SyncPlanStatus::Ok;
 
-        // discard 明确表示"旧内容可丢弃"：此时不需要初始状态，也不等待历史。
+        // 外部拥有的资源：模型不掌握其历史，一律拒绝自动接管。
         if(state.external)
             return SyncPlanStatus::UnknownInitialState;
 
-        // 只有"尚无任何段"时才需要全局初态；一旦段建立，状态就由段本身表达。
-        // 否则一次 discard 写入之后再出现普通读，会错误地要求全局初态。
-        if(state.seg_count==0 && !state.initial.provided && !use.discard)
+        // R1：discard 只说明"旧内容不需要保留"，**不证明**前序访问已经结束，
+        // 也不证明资源从未被使用。尚无任何段、又没有声明初态（新建/外部同步凭据）
+        // 的资源，其来源不明——无论是否 discard 都必须报 UnknownInitialState，
+        // 拒绝自动接管，绝不因 discard 猜测安全。
+        if(state.seg_count==0 && !state.initial.provided)
             return SyncPlanStatus::UnknownInitialState;
+
+        // discard 只对写意图有意义；声明"内容可丢弃"却又读取内容自相矛盾。
+        if(use.discard && Reads(use.intent))
+            return SyncPlanStatus::UnsupportedAccess;
 
         if(desc.kind == SyncResourceKind::Image)
             return ApplyImageUse(use_index,use,desc,state);
@@ -469,16 +475,11 @@ namespace hgl::graph
             && overlap.last_pass == use.pass_index
             && overlap.layout != use.layout)
                 return SyncPlanStatus::IncompatibleLayoutInPass;
-            // discard：旧内容允许丢弃，历史依赖与 oldLayout 都不再成立
+            // R1：discard 只否定"保留旧内容"——oldLayout 以 UNDEFINED 为准；
+            // 前序写/读仍可能在执行，**执行前沿必须保留**：已知写者→WAW、
+            // 已知读者→WAR（纯执行顺序，Emit 端按 discard 清零 srcAccessMask）。
             if(use.discard)
-            {
-                overlap.layout        = VK_IMAGE_LAYOUT_UNDEFINED;
-                overlap.writer_stage  = VK_PIPELINE_STAGE_2_NONE;
-                overlap.writer_access = VK_ACCESS_2_NONE;
-                overlap.writer_use    = 0xFFFFFFFFu;
-                overlap.reader_stage  = VK_PIPELINE_STAGE_2_NONE;
-                overlap.reader_access = VK_ACCESS_2_NONE;
-            }
+                overlap.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
             const bool reads  = Reads(use.intent);
             const bool writes = Writes(use.intent);
@@ -642,15 +643,8 @@ namespace hgl::graph
             overlap.offset = o_begin;
             overlap.size   = o_end - o_begin;
 
-            // discard：旧内容允许丢弃，历史依赖（WAR/WAW）不再成立。
-            if(use.discard)
-            {
-                overlap.writer_stage  = VK_PIPELINE_STAGE_2_NONE;
-                overlap.writer_access = VK_ACCESS_2_NONE;
-                overlap.writer_use    = 0xFFFFFFFFu;
-                overlap.reader_stage  = VK_PIPELINE_STAGE_2_NONE;
-                overlap.reader_access = VK_ACCESS_2_NONE;
-            }
+            // R1：discard 不再抹除执行前沿——WAR/WAW 仍须针对已知重叠前驱生成
+            // （纯执行顺序；旧数据可见性由 Emit 端按 discard 清零）。
 
             const bool reads  = Reads(use.intent);
             const bool writes = Writes(use.intent);
@@ -716,6 +710,11 @@ namespace hgl::graph
             src_access |= segment.reader_access;
         }
 
+        // R1：discard 使旧数据的可见性要求作废（无需 flush 前序写入的内容），
+        // 但**不**免除执行顺序——srcStageMask 保留前序前沿，srcAccessMask 清零。
+        if(use.discard)
+            src_access = VK_ACCESS_2_NONE;
+
         VkImageMemoryBarrier2 barrier{};
         barrier.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
         barrier.srcStageMask        = src_stage;
@@ -763,6 +762,10 @@ namespace hgl::graph
             src_stage  |= segment.reader_stage;
             src_access |= segment.reader_access;
         }
+
+        // R1：discard 只免除旧数据可见性，不免除执行顺序（见 EmitImageBarrier）。
+        if(use.discard)
+            src_access = VK_ACCESS_2_NONE;
 
         VkBufferMemoryBarrier2 barrier{};
         barrier.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;

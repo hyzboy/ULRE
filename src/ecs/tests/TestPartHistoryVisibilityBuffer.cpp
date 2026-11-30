@@ -76,7 +76,9 @@ int main()
     // U8 的 CPU 侧形态。帧 N 读 A 写 B；提交后 read=B/write=A；帧 N+1 读 B 写 A。
     // 两次翻转回到原点，且"被写的块"始终是"上一帧被读的块"，这就是 1 帧间隔的
     // WAR 窗口。**这只证明状态机交替正确，不证明 GPU 侧该 WAR 安全**——
-    // 计划对这些写声明的是 discard，不产生 WAR（表 5 U8 仍 UNKNOWN）。
+    // R1 之后 discard 保留执行前沿：只要上一帧的读被正确记录，规划器会对
+    // 已知前序读者发出 WAR（纯执行顺序）；U8 是否安全仍取决于跨帧状态
+    // 发布是否与实际 queue submit 对齐（见 R2/R4）。
     {
         PartHistoryFrameState alternating;
 

@@ -58,10 +58,13 @@ int main()
 {
     using namespace hgl::graph;
 
-    // ── 1. 首帧：整链重写，discard ⇒ 无依赖，只有一条无源的写 ────────────
+    // ── 1. 首帧：整链重写，discard ⇒ 无历史前驱，不发屏障 ────────────────
     {
         Rig r;
         const SyncResourceHandle hzb = r.Hzb();
+
+        // R1：discard 不再绕过来源校验——真新建须声明"无历史"初态。
+        r.planner.SetInitialBufferState(hzb,VK_PIPELINE_STAGE_2_NONE,VK_ACCESS_2_NONE);
 
         r.planner.AddUse(HzbUse(hzb,2,SyncAccessIntent::Write,0,0,true));
 
@@ -78,6 +81,7 @@ int main()
         Rig r;
         const SyncResourceHandle hzb = r.Hzb();
 
+        r.planner.SetInitialBufferState(hzb,VK_PIPELINE_STAGE_2_NONE,VK_ACCESS_2_NONE);
         r.planner.AddUse(HzbUse(hzb,2,SyncAccessIntent::Write,0,0,true));
         r.planner.AddUse(HzbUse(hzb,4,SyncAccessIntent::Read,0,0,false));
 
@@ -147,8 +151,8 @@ int main()
 
     // ── 4. 逐 mip 内层依赖不得被 pass 间边吞并 ─────────────────────────
     //    规划器只表达整 buffer 的 pass 间边；逐 mip 由录制内的具名 barrier 保留。
-    //    这里锁定"一次整 buffer 声明只产生一条"这一事实，防止将来把它拆碎后
-    //    误以为内层依赖已被覆盖。
+    //    R1 后 discard 保留初态写前沿：本例共两条 pass 间边（discard WAW + RAW），
+    //    每条都覆盖整 buffer，证明声明未被按 mip 拆碎。
     {
         Rig r;
         const SyncResourceHandle hzb = r.Hzb();
@@ -159,10 +163,10 @@ int main()
 
         if(!Check(r.planner.Build()==SyncPlanStatus::Ok,"whole-buffer plan must build"))
             return 19;
-        if(!Check(r.planner.GetBarriers().GetCount()==1,
-                  "one whole-buffer declaration pair yields exactly one pass edge"))
+        if(!Check(r.planner.GetBarriers().GetCount()==2,
+                  "R1: discard keeps the prior writer (WAW) and the pass-edge RAW follows"))
             return 20;
-        if(!Check(r.planner.GetBarriers()[0].buffer.size==4096,
+        if(!Check(r.planner.GetBarriers()[1].buffer.size==4096,
                   "the pass edge covers the whole buffer, not a single mip"))
             return 21;
     }

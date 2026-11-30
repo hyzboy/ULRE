@@ -524,7 +524,7 @@ int main()
             return 55;
     }
 
-    // ── 21. discard：旧内容可丢弃，只保留 layout 依赖 ────────────────────
+    // ── 21. R1：已知写者 + discard → WAW|Layout 一条 barrier；等前沿、不等内容 ──
     {
         Ctx c;
         const SyncResourceHandle img = c.Image();
@@ -535,59 +535,77 @@ int main()
 
         if(!Check(c.planner.Build()==SyncPlanStatus::Ok,"discard build must succeed"))
             return 56;
+        if(!Check(c.planner.GetBarriers().GetCount()==1,
+                  "known writer + discard must emit exactly one barrier"))
+            return 57;
 
         const SyncPlanBarrier &b = c.planner.GetBarriers()[0];
         if(!Check(b.image.oldLayout==VK_IMAGE_LAYOUT_UNDEFINED,
                   "discard must transition from UNDEFINED"))
-            return 57;
-        if(!Check(b.image.srcStageMask==VK_PIPELINE_STAGE_2_NONE
-               && b.image.srcAccessMask==VK_ACCESS_2_NONE,
-                  "discard must not wait for discarded history"))
             return 58;
-        if(!Check((b.reason&kSyncPlanReasonLayout)!=0
-               && (b.reason&kSyncPlanReasonWAW)==0,
-                  "discard keeps only the layout dependency"))
+        if(!Check((b.image.srcStageMask & kColorOut)!=0,
+                  "R1: discard keeps the execution frontier of the known prior writer"))
             return 59;
+        if(!Check(b.image.srcAccessMask==VK_ACCESS_2_NONE,
+                  "R1: discard voids old-data visibility (srcAccessMask must be zero)"))
+            return 60;
+        if(!Check((b.reason&kSyncPlanReasonLayout)!=0
+               && (b.reason&kSyncPlanReasonWAW)!=0,
+                  "discard must carry both the WAW and the layout dependency"))
+            return 61;
     }
 
-    // ── 22. discard 允许缺失初始状态（内容本来就要被覆盖） ──────────────
+    // ── 22. R1：discard 不再绕过来源校验；真新建资源才无前驱 ──────────────
     {
         Ctx c;
         const SyncResourceHandle buf = c.Buffer(512);
 
-        // 故意不调用 SetInitialBufferState：discard 表示旧内容无关。
+        // 未声明初态 = 来源不明。discard 不能代替"从未被使用"的证明。
         SyncResourceUse use = BufferUse(buf,1,SyncAccessIntent::Write,kTransfer,kTransferWrite,0,512);
         use.discard = true;
 
-        if(!Check(c.planner.AddUse(use),"discard case must accept the use"))
-            return 60;
+        c.planner.AddUse(use);
 
-        if(!Check(c.planner.Build()==SyncPlanStatus::Ok,
-                  "discard must not require an initial state"))
-            return 61;
-        if(!Check(c.planner.GetBarriers().GetCount()==0,
-                  "discard on a fresh resource has no predecessor to wait for"))
+        if(!Check(c.planner.Build()==SyncPlanStatus::UnknownInitialState,
+                  "R1: discard without declared provenance must be rejected"))
             return 62;
     }
 
-    // ── 23. indirect 命令缓冲：discard 写不产生跨帧 WAR（T6，只钉实际行为）──
+    // 真新建：显式声明初态"无历史前驱"（NONE stage）→ discard 写不产生 barrier。
+    {
+        Ctx c;
+        const SyncResourceHandle fresh = c.Buffer(512);
+        c.planner.SetInitialBufferState(fresh,VK_PIPELINE_STAGE_2_NONE,VK_ACCESS_2_NONE);
+
+        SyncResourceUse use = BufferUse(fresh,1,SyncAccessIntent::Write,kTransfer,kTransferWrite,0,512);
+        use.discard = true;
+
+        if(!Check(c.planner.AddUse(use),"discard on a proven-fresh buffer must be accepted"))
+            return 63;
+        if(!Check(c.planner.Build()==SyncPlanStatus::Ok,"fresh discard write must plan"))
+            return 64;
+        if(!Check(c.planner.GetBarriers().GetCount()==0,
+                  "a proven-fresh resource has no predecessor to wait for"))
+            return 65;
+    }
+
+    // ── 23. R1：indirect 命令缓冲跨帧 WAR（T6）──────────────────────────
     //
     // 真实场景（契约 §7.5.1）：
     //   帧 N   cull compute 写 indirect_commands_buffer_，graphics 侧经
     //          DrawMeshTasksIndirect 以 DRAW_INDIRECT/INDIRECT_COMMAND_READ 读它；
     //   帧 N+1 同一 buffer 先 FillBuffer 清零，再以 discard 写声明。
     //
-    // 规划器把 discard 视为"旧内容无关"，因此**不产生**对上一帧 graphics 读的
-    // WAR。这**不是 bug**——是 discard 的定义。风险在于：这条 WAR 是否真的不
-    // 需要，取决于 submit 与下一帧录制之间的实际等待点，本模型不掌握该信息。
-    //
-    // 本用例只断言规划器的**实际**行为，不期望它做 WAR（表 5 U8 仍 UNKNOWN）。
+    // R1 语义：discard 只说明"旧内容可丢弃"，**不证明**上一帧的 graphics 读
+    // 已经结束。对已知前序读者的 WAR（纯执行顺序）必须生成，srcAccessMask
+    // 清零表示不需要旧数据的可见性。
     {
         // 帧 N 的收尾状态：graphics 阶段读过这块 buffer。
         constexpr VkPipelineStageFlags2 kDrawIndirect = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
         constexpr VkAccessFlags2 kIndirectRead = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
 
-        // (a) discard 写：0 条 barrier —— 上一帧的 graphics 读不被等待。
+        // (a) discard 写：一条 WAR —— 等待上一帧 graphics 读的执行完成，
+        //     但不要求旧数据可见（srcAccessMask 必须为 0）。
         {
             Ctx c;
             const SyncResourceHandle buf = c.Buffer(4096);
@@ -599,17 +617,31 @@ int main()
             use.discard = true;
 
             if(!Check(c.planner.AddUse(use),"discard indirect write must be accepted"))
-                return 63;
+                return 66;
             if(!Check(c.planner.Build()==SyncPlanStatus::Ok,
                       "discard indirect write must plan"))
-                return 64;
-            if(!Check(c.planner.GetBarriers().GetCount()==0,
-                      "discard must not emit the cross-frame WAR against the previous graphics read"))
-                return 65;
+                return 67;
+            if(!Check(c.planner.GetBarriers().GetCount()==1,
+                      "R1: discard must emit a WAR against the known previous graphics read"))
+                return 68;
+
+            const SyncPlanBarrier &b = c.planner.GetBarriers()[0];
+            if(!Check(!b.is_image && (b.reason&kSyncPlanReasonWAR)!=0,
+                      "the discard barrier must be a buffer WAR (graphics read then compute write)"))
+                return 69;
+            if(!Check((b.buffer.srcStageMask & kDrawIndirect)!=0,
+                      "R1: WAR must wait the prior reader's execution frontier"))
+                return 70;
+            if(!Check(b.buffer.srcAccessMask==VK_ACCESS_2_NONE,
+                      "R1: discard zeroes srcAccessMask but keeps srcStageMask"))
+                return 71;
+            if(!Check((b.buffer.dstStageMask & kCompute)!=0,
+                      "WAR must synchronize into the compute write stage"))
+                return 72;
         }
 
-        // (b) 对照：同样的初始状态，但**不**用 discard —— 必须产生一条 WAW，
-        //     证明"没有 barrier"是 discard 的结果，不是规划器漏了这条边。
+        // (b) 对照：同样的初始状态，但**不**用 discard —— 产生一条带内容可见性
+        //     （srcAccessMask=INDIRECT_COMMAND_READ）的 WAR。
         {
             Ctx c;
             const SyncResourceHandle buf = c.Buffer(4096);
@@ -620,19 +652,137 @@ int main()
                                             kCompute,kShaderWrite,0,4096);
 
             if(!Check(c.planner.AddUse(use),"non-discard indirect write must be accepted"))
-                return 66;
+                return 73;
             if(!Check(c.planner.Build()==SyncPlanStatus::Ok,
                       "non-discard indirect write must plan"))
-                return 67;
+                return 74;
             if(!Check(c.planner.GetBarriers().GetCount()==1,
                       "without discard the same history must produce exactly one barrier"))
-                return 68;
+                return 75;
 
             const SyncPlanBarrier &b = c.planner.GetBarriers()[0];
             if(!Check(!b.is_image && (b.reason&kSyncPlanReasonWAR)!=0,
                       "the non-discard barrier must be a buffer WAR (graphics read then compute write)"))
-                return 69;
+                return 76;
+            if(!Check(b.buffer.srcAccessMask==kIndirectRead,
+                      "without discard the reader's access visibility must be preserved"))
+                return 77;
         }
+    }
+
+    // ── 24. R1：discard + 读意图自相矛盾 → 拒绝 ──────────────────────────
+    {
+        Ctx c;
+        const SyncResourceHandle buf = c.Buffer(1024);
+        c.planner.SetInitialBufferState(buf,VK_PIPELINE_STAGE_2_NONE,VK_ACCESS_2_NONE);
+
+        SyncResourceUse use = BufferUse(buf,1,SyncAccessIntent::Read,kFragment,kShaderRead,0,256);
+        use.discard = true;
+
+        c.planner.AddUse(use);
+
+        if(!Check(c.planner.Build()==SyncPlanStatus::UnsupportedAccess,
+                  "R1: a read use cannot claim its old contents are discardable"))
+            return 78;
+    }
+
+    // ── 25. R1：已知读者 + 图像 discard 写 → WAR|Layout，等待读阶段 ──────
+    {
+        Ctx c;
+        const SyncResourceHandle img = c.Image();
+        c.planner.SetInitialImageState(img,kSampled,kFragment,kShaderRead);
+
+        c.planner.AddUse(ImageUse(img,1,SyncAccessIntent::Write,kGeneral,kCompute,kShaderWrite,
+                                  0,1,0,1,true));
+
+        if(!Check(c.planner.Build()==SyncPlanStatus::Ok,"reader+discard build must succeed"))
+            return 79;
+        if(!Check(c.planner.GetBarriers().GetCount()==1,
+                  "known reader + discard image write must emit exactly one WAR"))
+            return 80;
+
+        const SyncPlanBarrier &b = c.planner.GetBarriers()[0];
+        if(!Check((b.reason&kSyncPlanReasonWAR)!=0 && (b.reason&kSyncPlanReasonLayout)!=0,
+                  "discard image write over a known reader must carry WAR|Layout"))
+            return 81;
+        if(!Check((b.image.srcStageMask & kFragment)!=0
+               && b.image.srcAccessMask==VK_ACCESS_2_NONE,
+                  "WAR waits the reader's execution frontier without content visibility"))
+            return 82;
+        if(!Check(b.image.oldLayout==VK_IMAGE_LAYOUT_UNDEFINED,
+                  "discard must keep the UNDEFINED oldLayout"))
+            return 83;
+    }
+
+    // ── 26. R1：多读者并集——初态声明两个阶段，discard WAR 覆盖两者 ────────
+    {
+        Ctx c;
+        const SyncResourceHandle buf = c.Buffer(2048);
+        c.planner.SetInitialBufferState(buf,kFragment|kCompute,kShaderRead);
+
+        SyncResourceUse use = BufferUse(buf,1,SyncAccessIntent::Write,kTransfer,kTransferWrite,0,2048);
+        use.discard = true;
+
+        if(!Check(c.planner.AddUse(use),"multi-reader discard write must be accepted"))
+            return 84;
+        if(!Check(c.planner.Build()==SyncPlanStatus::Ok,"multi-reader discard must plan"))
+            return 85;
+        if(!Check(c.planner.GetBarriers().GetCount()==1,"readers must merge into one WAR barrier"))
+            return 86;
+
+        const SyncPlanBarrier &b = c.planner.GetBarriers()[0];
+        if(!Check((b.buffer.srcStageMask & (kFragment|kCompute))==(kFragment|kCompute)
+               && b.buffer.srcAccessMask==VK_ACCESS_2_NONE,
+                  "R1: discard WAR must union all known reader stages, access zeroed"))
+            return 87;
+    }
+
+    // ── 27. R1：部分重叠范围——discard WAR 只覆盖重叠区，段范围不被抹掉 ────
+    {
+        Ctx c;
+        const SyncResourceHandle buf = c.Buffer(1024);
+        c.planner.SetInitialBufferState(buf,VK_PIPELINE_STAGE_2_NONE,VK_ACCESS_2_NONE);
+
+        SyncResourceUse w = BufferUse(buf,1,SyncAccessIntent::Write,kTransfer,kTransferWrite,0,512);
+        SyncResourceUse d = BufferUse(buf,2,SyncAccessIntent::Write,kCompute,kShaderWrite,256,512);
+        d.discard = true;
+
+        if(!Check(c.planner.AddUse(w) && c.planner.AddUse(d),"overlapping uses must be accepted"))
+            return 88;
+        if(!Check(c.planner.Build()==SyncPlanStatus::Ok,"partial-overlap discard must plan"))
+            return 89;
+        if(!Check(c.planner.GetBarriers().GetCount()==1,
+                  "only the overlapping region may synchronize"))
+            return 90;
+
+        const SyncPlanBarrier &b = c.planner.GetBarriers()[0];
+        if(!Check(b.buffer.offset==256 && b.buffer.size==256,
+                  "R1: barrier range must be exactly the overlap [256,512)"))
+            return 91;
+        if(!Check((b.reason&kSyncPlanReasonWAW)!=0
+               && (b.buffer.srcStageMask & kTransfer)!=0
+               && b.buffer.srcAccessMask==VK_ACCESS_2_NONE,
+                  "overlap WAW must wait the writer frontier without content visibility"))
+            return 92;
+    }
+
+    // ── 28. R1：完全不相交的范围不因 discard 产生任何同步 ─────────────────
+    {
+        Ctx c;
+        const SyncResourceHandle buf = c.Buffer(1024);
+        c.planner.SetInitialBufferState(buf,VK_PIPELINE_STAGE_2_NONE,VK_ACCESS_2_NONE);
+
+        SyncResourceUse w = BufferUse(buf,1,SyncAccessIntent::Write,kTransfer,kTransferWrite,0,256);
+        SyncResourceUse d = BufferUse(buf,2,SyncAccessIntent::Write,kCompute,kShaderWrite,512,256);
+        d.discard = true;
+
+        if(!Check(c.planner.AddUse(w) && c.planner.AddUse(d),"disjoint uses must be accepted"))
+            return 93;
+        if(!Check(c.planner.Build()==SyncPlanStatus::Ok,"disjoint discard must plan"))
+            return 94;
+        if(!Check(c.planner.GetBarriers().GetCount()==0,
+                  "disjoint ranges have no predecessor to wait for"))
+            return 95;
     }
 
     GLogInfo("[TestSyncPlan] PASS");

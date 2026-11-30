@@ -94,8 +94,8 @@ SyncResourceHandle { index, generation, device_generation }
 2. **不能只保留最后一次读**。`WAR` 的 src 是自上次写以来所有读者的并集；一个读者在写者之前必须先 retire。
 3. **RAR 不产生 barrier**，但读者要累积；layout 变化时为 `Layout`，src 取读者并集。
 4. **顺序**：同 pass 内按声明顺序处理；同一范围在同一 pass 内声明两个不同 layout 直接 `IncompatibleLayoutInPass`，不采用"最后一条生效"。
-5. **丢弃**：`discard = true` 时旧内容视为可丢弃——忽略写者/读者历史，`oldLayout` 用 `UNDEFINED`，`srcStage/srcAccess` 为 0，原因只剩 `Layout`。**此时不要求提供初始状态**：内容本来就要被覆盖，等待历史没有意义。这条同时用于 buffer（例如每帧先 `FillBuffer` 清零的 cull 缓冲），且 buffer 与 image 一样**清除该范围内的既有段历史**——否则一个刻意全量覆盖的写仍会等到陈旧写者（WAW）或陈旧读者（WAR）上。
-6. **初态只在"段为空"时要求**：`UnknownInitialState` 的判据是"该资源此范围内还没有任何段"，而不是"这条 use 不是 discard"。`discard` 建段之后，同一 pass 里紧跟的普通读/写已经处在已知状态（段里的写者就是当前状态），不应再被拒绝。
+5. **丢弃（R1 修订）**：`discard = true` 只说明**旧内容不需要保留**，它**不证明**前序访问已经结束。因此 discard 仅免除**旧数据可见性**（`srcAccessMask = 0`、`oldLayout = UNDEFINED`），**不免除执行顺序**：已知写者仍产生 `WAW`、已知读者仍产生 `WAR`（`srcStageMask` 保留前序前沿），原因中叠加 `Layout`。discard 同时**不再绕过来源校验**：未声明初态（新建/外部同步凭据）的资源即使 discard 写也报 `UnknownInitialState`——"内容可丢弃"不等于"从未被使用"；`discard` 与读意图自相矛盾，报 `UnsupportedAccess`。这条同时用于 buffer（例如每帧先 `FillBuffer` 清零的 cull 缓冲）。
+6. **初态只在"段为空"时要求**：`UnknownInitialState` 的判据是"该资源此范围内还没有任何段、且未声明初态"，与是否 discard 无关。真新建资源须声明无历史初态（`stage = NONE`）才获得"无前驱"的豁免。`discard` 建段之后，同一 pass 里紧跟的普通读/写已经处在已知状态（段里的写者就是当前状态），不应再被拒绝。
 
 barrier 字段映射：
 
@@ -167,7 +167,7 @@ HZB 是**单 buffer**（`hzb_depth_buffer_`，`SHADER_DEVICE_ADDRESS_BIT`），c
 
 门控用 `hzb_initialized_`：只有它为真时 cull 才真正采样 HZB（与 `GetHZBDepthAddress()` 同源），此时才声明 HZB 读。**不能用** `depth_rendered_frames_ >= 1` 代替——那个计数器早一帧满足，会在 HZB 尚未写出结果时就声明读，导致每帧计划因缺少写者而整帧失败并回退 legacy（HZB 边从未被接管）。
 
-于是首帧：cull 不声明 HZB 读、不产生 HZB 依赖；HZB buffer 无历史 → 首次写按 `discard` 处理（0 条 barrier）。之后每帧的写都需要与上帧读者/写者结算。
+于是首帧：cull 不声明 HZB 读、不产生 HZB 依赖；HZB buffer 真新建 → 须声明无历史初态（`stage=NONE`），首次 discard 写无前驱（0 条 barrier，见 §4.5 R1）。之后每帧的写都需要与上帧读者/写者结算。
 
 ### 7.5 不接管的部分
 
@@ -203,27 +203,23 @@ GPUCullSystem.cpp:2868  （Update 路径）
 
 结论上限：这条边**不计入**"无人管辖"，而是计入"手动表达、未进计划"。在盘点表里应标 `manual-observed`，不是 `manual-unobserved`。
 
-#### 7.5.3 discard 写为什么会吞掉那条跨帧 WAR（T6 实测）
+#### 7.5.3 discard 写的跨帧 WAR（T6，R1 已修）
 
 要把这条边搬进计划，必须先回答一个问题：**上一帧 graphics 读 → 本帧 `discard` 写** 这条 WAR 需不需要。
 
-`TestSyncPlan` 用例 23 把规划器的实际行为钉住了（同时给出对照）：
+R1 的答案是：**只要前序读者是已知的（已声明/已记录），WAR 就必须存在**——discard 免除的是旧数据可见性，不是执行顺序。`TestSyncPlan` 用例 23 现在把这一语义钉住（同时给出对照）：
 
-| 场景 | 初始状态（上一帧收尾） | 本帧声明 | 规划器产出 |
+| 场景 | 初始状态（上一帧收尾） | 本帧声明 | 规划器产出（R1） |
 |---|---|---|---|
-| (a) discard 写 | `DRAW_INDIRECT` / `INDIRECT_COMMAND_READ` | `COMPUTE` / `SHADER_WRITE`，`discard=true` | **0 条 barrier** |
-| (b) 同样的初始状态，非 discard 写 | 同上 | 同上，`discard=false` | **1 条 buffer WAR** |
+| (a) discard 写 | `DRAW_INDIRECT` / `INDIRECT_COMMAND_READ` | `COMPUTE` / `SHADER_WRITE`，`discard=true` | **1 条 buffer WAR**：`srcStage=DRAW_INDIRECT`，`srcAccess=0` |
+| (b) 同样的初始状态，非 discard 写 | 同上 | 同上，`discard=false` | **1 条 buffer WAR**：`srcAccess=INDIRECT_COMMAND_READ` |
 
-对照说明了一件关键的事：**(a) 的"没有 barrier"不是规划器漏了这条边，而是 `discard` 的定义**——旧内容视为无关，因此不等待任何历史（§4.5）。规划器在 (b) 里完全能识别这条 WAR。
+R1 之前 (a) 是 **0 条 barrier**——那是 `discard` 的旧定义（§4.5 原文）在吞掉一条真实需要的执行顺序边。现在两种场景都产出 WAR，唯一差别是可见性位，缺口回到**声明侧**：
 
-所以缺口不在规划器能力，而在**声明语义与真实需求是否一致**：
+- 上一帧的 graphics 读**必须被声明或回写进跨帧状态**，规划器才知道有读者。当前 `indirect_commands_buffer_` 的读侧（`DRAW_INDIRECT`）仍未进计划（§7.5.1），由手动 barrier 表达（`manual-observed`）。
+- "1 帧间隔够不够"依旧取决于 submit 与下一帧录制之间的实际等待点（§10.4）；R1 保证**一旦声明了读者，WAR 不会被 discard 吞掉**，不保证未声明的读被凭空发现。
 
-- 如果"本帧会整块重写、且上一帧的 graphics 读一定已经 retired"，那么 `discard` 正确，不需要 WAR。
-- 如果上一帧的 graphics 读可能还在飞（同队列但提交/录制窗口未对齐），那 `discard` 就吞掉了一条真实需要的 WAR。
-
-判定后者的唯一证据是 **submit 与下一帧录制之间的实际等待点**，而本模型不掌握该信息（§10.4 列了等待点的来源，但没有"graphics 读何时 retire"的观测）。
-
-因此：`indirect_commands_buffer_` 的写声明保持 `discard`，`TestSyncPlan` 用例 23 只断言**实际行为**，不期望规划器产出 WAR。这条边的跨帧 WAR 记为 UNKNOWN（U8 同类）。
+因此：`indirect_commands_buffer_` 写声明保持 `discard`（语义上确实不需要旧内容），跨帧读侧的迁移与 U8 属于 S7「逐域扩大覆盖」，随 R4 的跨帧声明补强一起处理。
 
 #### 7.5.2 part_history：双缓冲 ping-pong，边是单向的
 
@@ -245,7 +241,7 @@ part_history 不是"无人管辖"，而是**由它自己的 ping-pong 状态机�
 
 **为什么现在不接管**（记录，不硬修）：
 
-1. `discard = true` 在这里是正确的语义（内容要被整块重写），但它同时意味着**不产生 WAR**。WAR 间隔只有 1 帧，而这个"1 帧够不够"取决于 submit 与下一帧录制之间的实际等待点。
+1. `discard = true` 在这里是正确的语义（内容要被整块重写）。R1 之后 discard **不再吞掉 WAR**——只要上一帧的读被声明/回写进跨帧状态，规划器就会发出纯执行顺序的 WAR（`srcAccess=0`）。当前缺口在**读侧未声明**：读是 BDA 隐式读，规划器看不到"上一帧读过它"，所以这条边仍不在计划里。"1 帧够不够"取决于 submit 与下一帧录制之间的实际等待点。
 2. 读侧是 BDA，声明它需要与 `history_flags` 的门控保持一致（历史无效的帧不读），否则会出现"声明了不存在的读"。
 3. 属于 S7「逐域扩大覆盖」：先补 ping-pong 时序用例（含提交失败、视图切换失效），再迁移。
 
