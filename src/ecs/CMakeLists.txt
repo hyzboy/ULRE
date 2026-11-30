@@ -571,6 +571,7 @@ add_ecs_test(TestDebugViewLifecycle tests/TestDebugViewLifecycle.cpp)
 
 add_ecs_test(TestCSMIncrementalPass tests/TestCSMIncrementalPass.cpp)
 add_ecs_test(TestFramePassScheduler tests/TestFramePassScheduler.cpp)
+add_ecs_test(TestSyncTrace tests/TestSyncTrace.cpp)
 add_ecs_test(TestCullOutputStreamContract tests/TestCullOutputStreamContract.cpp)
 add_ecs_test(TestGraphicsContextShutdownCallbacks tests/TestGraphicsContextShutdownCallbacks.cpp)
 
@@ -926,6 +927,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestFramePassScheduler
         PROPERTIES LABELS "ecs;render;synchronization" TIMEOUT 30)
+
+    add_test(
+        NAME TestSyncTrace
+        COMMAND TestSyncTrace
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSyncTrace
+        PROPERTIES LABELS "ecs;render;synchronization;diagnostic" TIMEOUT 60)
 
     add_test(
         NAME TestCullOutputStreamContract

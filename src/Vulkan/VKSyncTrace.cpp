@@ -362,7 +362,9 @@ namespace hgl::graph
             const uint32_t count = dependency.memoryBarrierCount > kMaxSyncDepElements
                                  ? kMaxSyncDepElements
                                  : dependency.memoryBarrierCount;
-            if(dependency.memoryBarrierCount > count)
+            const uint32_t first_event = frame->event_count;
+            const bool truncated = dependency.memoryBarrierCount > count;
+            if(truncated)
             {
                 frame->truncated_barrier_count += dependency.memoryBarrierCount - count;
                 frame->dropped_event_count     += dependency.memoryBarrierCount - count;
@@ -382,6 +384,9 @@ namespace hgl::graph
                 event->dst_access    = src.dstAccessMask;
                 event->flags        |= base_flags;
             }
+
+            if(truncated && frame->event_count > first_event)
+                frame->events[frame->event_count-1].flags |= kSyncEventTruncated;
         }
 
         // buffer barriers
@@ -390,7 +395,9 @@ namespace hgl::graph
             const uint32_t count = dependency.bufferMemoryBarrierCount > kMaxSyncDepElements
                                  ? kMaxSyncDepElements
                                  : dependency.bufferMemoryBarrierCount;
-            if(dependency.bufferMemoryBarrierCount > count)
+            const uint32_t first_event = frame->event_count;
+            const bool truncated = dependency.bufferMemoryBarrierCount > count;
+            if(truncated)
             {
                 frame->truncated_barrier_count += dependency.bufferMemoryBarrierCount - count;
                 frame->dropped_event_count     += dependency.bufferMemoryBarrierCount - count;
@@ -417,6 +424,9 @@ namespace hgl::graph
                 if(src.size == VK_WHOLE_SIZE)
                     event->flags |= kSyncEventWholeSize;
             }
+
+            if(truncated && frame->event_count > first_event)
+                frame->events[frame->event_count-1].flags |= kSyncEventTruncated;
         }
 
         // image barriers
@@ -425,7 +435,9 @@ namespace hgl::graph
             const uint32_t count = dependency.imageMemoryBarrierCount > kMaxSyncDepElements
                                  ? kMaxSyncDepElements
                                  : dependency.imageMemoryBarrierCount;
-            if(dependency.imageMemoryBarrierCount > count)
+            const uint32_t first_event = frame->event_count;
+            const bool truncated = dependency.imageMemoryBarrierCount > count;
+            if(truncated)
             {
                 frame->truncated_barrier_count += dependency.imageMemoryBarrierCount - count;
                 frame->dropped_event_count     += dependency.imageMemoryBarrierCount - count;
@@ -455,6 +467,9 @@ namespace hgl::graph
                 event->layer_count      = src.subresourceRange.layerCount;
                 event->flags           |= base_flags;
             }
+
+            if(truncated && frame->event_count > first_event)
+                frame->events[frame->event_count-1].flags |= kSyncEventTruncated;
         }
 
         MarkObserved(state);
