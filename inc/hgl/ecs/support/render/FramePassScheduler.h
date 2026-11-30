@@ -183,8 +183,6 @@ namespace hgl::ecs
 
         /// S3：登记/复用图片身份；失败返回无效 handle。
         graph::SyncResourceHandle EnsureTextureHandle(uint32_t texture_index);
-        /// S3：登记/复用 buffer 身份。size 不一致时重建该身份（代际递增）。
-        graph::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size);
         bool AddPass(ScheduledPass &pass);
         bool ExecutePass(graph::RenderCmdBuffer *cmd,
                          const ScheduledPass &pass,
@@ -209,6 +207,17 @@ namespace hgl::ecs
                                        uint64_t &resolved_offset,uint64_t &resolved_size);
 
         FramePassScheduler() = default;
+        /// 析构只解除本调度器自己的 trace 身份绑定（所有者令牌），不影响其他调度器。
+        ~FramePassScheduler();
+
+        /// R7：把 barrier 身份解析器绑定到本调度器的 registry（所有者=this）。录制线程调用；
+        /// 世界切换时新调度器覆盖绑定，旧调度器析构不会清掉新绑定。
+        void AttachSyncTraceIdentity();
+        /// 仅当本调度器是当前绑定所有者时解除绑定并卸载解析器；否则空操作。
+        void DetachSyncTraceIdentity();
+
+        /// S3：登记/复用 buffer 身份。size 不一致时重建该身份（代际递增）。
+        graph::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size);
 
         void ResetFrame();
         void ClearTrackedResources();

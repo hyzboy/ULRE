@@ -26,6 +26,8 @@ namespace hgl::ecs
         // R7：trace 采集期间，把 barrier 记录到的原生句柄翻译成登记身份。
         // 录制线程只读；由 RecordPassUses 在采集开启时逐次指到当前调度器的注册表。
         graph::SyncResourceRegistry *g_trace_sync_registry = nullptr;
+        // 所有者令牌：只有当前绑定的调度器能解除自身绑定，避免旧对象析构清掉新对象的绑定。
+        const void *g_trace_registry_owner = nullptr;
 
         void TraceSyncIdentityResolver(const uint32_t resource_kind, const uint64_t native,
                                        uint64_t *out_id, uint64_t *out_generation)
@@ -45,6 +47,29 @@ namespace hgl::ecs
                 *out_generation = desc->generation;
             }
         }
+    }
+
+    FramePassScheduler::~FramePassScheduler()
+    {
+        DetachSyncTraceIdentity();
+    }
+
+    void FramePassScheduler::AttachSyncTraceIdentity()
+    {
+        g_trace_sync_registry = &sync_registry;
+        g_trace_registry_owner = this;
+        graph::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver);
+    }
+
+    void FramePassScheduler::DetachSyncTraceIdentity()
+    {
+        // 只允许绑定所有者解除自身绑定：世界切换时旧调度器析构不得清掉新调度器的绑定。
+        if(g_trace_registry_owner != this)
+            return;
+
+        g_trace_sync_registry = nullptr;
+        g_trace_registry_owner = nullptr;
+        graph::SyncTrace::SetIdentityResolver(nullptr);
     }
 
     FramePassResourceState FramePassScheduler::MapLayoutToState(const VkImageLayout layout)
@@ -892,10 +917,10 @@ namespace hgl::ecs
         if(!graph::SyncTrace::IsEnabled())
             return;
 
-        // R7：采集开启时安装身份解析器（随调度器存活；析构后若再次开启，
-        // 由下一个 RecordPassUses 重新指向，未重指前 trace 为关闭态不会调用）。
-        g_trace_sync_registry = &sync_registry;
-        graph::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver);
+        // R7：采集开启时把身份解析器绑定到本调度器（所有者令牌见 AttachSyncTraceIdentity）。
+        // 析构只解除自身绑定；世界切换后旧调度器不会清掉新调度器的绑定，无有效 registry
+        // 时 barrier 身份保持 unknown，绝不复用旧身份或解引用悬空指针。
+        AttachSyncTraceIdentity();
 
         // read_write 角色统一在这里推导一次；SyncTrace 不再重算，避免两处规则漂移。
         // R9：分类逻辑收敛到 graph::ClassifySyncAccess（VKSyncTrace.h），可直接单测。

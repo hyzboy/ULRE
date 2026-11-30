@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
+#include<hgl/vk/VKSyncTrace.h>
 #include<hgl/log/Log.h>
 
 namespace
@@ -407,5 +408,122 @@ int main()
     }
 
     GLogInfo("[TestFramePassScheduler] S5 buffer cross-frame and read-declaration contracts passed");
+
+    // ── R7：trace 身份解析器所有者生命周期（世界切换/析构不得悬空或串身份）──
+    // B 先创建（存活最久）、A 后创建（先析构），覆盖「A 绑定→B 覆盖→A 销毁→B 继续→B 销毁」。
+    {
+        using hgl::graph::SyncTrace;
+        using hgl::graph::SyncTraceReadLease;
+        using hgl::graph::SyncTraceFrame;
+        using hgl::graph::kSyncEventIdentityUnknown;
+
+        const uint64_t world    = 0x5151ull;
+        const uint64_t native_a = 0xA0ull;
+        const uint64_t native_b = 0xB0ull;
+
+        auto record_barrier = [](const uint64_t native)
+        {
+            VkBufferMemoryBarrier2 bb{};
+            bb.sType         = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+            bb.buffer        = reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(native));
+            bb.offset        = 0;
+            bb.size          = 64;
+            bb.srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            bb.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+            bb.dstStageMask  = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            bb.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            VkDependencyInfo dep{};
+            dep.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dep.bufferMemoryBarrierCount = 1;
+            dep.pBufferMemoryBarriers    = &bb;
+            SyncTrace::RecordDependency(dep);
+        };
+        auto latest = [&](const uint64_t serial, SyncTraceReadLease &lease) -> const SyncTraceFrame *
+        {
+            SyncTrace::AcquireFrame(world, serial, lease);
+            return lease.Get();
+        };
+
+        SyncTrace::SetEnabled(true);
+
+        uint64_t id_a = 0;
+        uint64_t id_b = 0;
+
+        {
+            FramePassScheduler b;
+            const auto hb = b.EnsureBufferHandle(
+                reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(native_b)), 64);
+            id_b = b.GetSyncRegistry().Get(hb)->id;
+
+            {
+                FramePassScheduler a;
+                const auto ha = a.EnsureBufferHandle(
+                    reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(native_a)), 64);
+                id_a = a.GetSyncRegistry().Get(ha)->id;
+                a.AttachSyncTraceIdentity();
+
+                SyncTrace::BeginFrame(world, 8000);
+                record_barrier(native_a);
+                SyncTrace::EndFrame(true);
+                {
+                    SyncTraceReadLease lease;
+                    const SyncTraceFrame *f = latest(8000, lease);
+                    if(!Check(f && f->event_count==1u && f->events[0].resource_id==id_a
+                              && (f->events[0].flags & kSyncEventIdentityUnknown)==0u,
+                              "R7: bound scheduler A must resolve its registered buffer identity"))
+                        return 46;
+                }
+
+                // B 覆盖绑定（A 仍存活）。
+                b.AttachSyncTraceIdentity();
+                SyncTrace::BeginFrame(world, 8001);
+                record_barrier(native_b);
+                SyncTrace::EndFrame(true);
+                {
+                    SyncTraceReadLease lease;
+                    const SyncTraceFrame *f = latest(8001, lease);
+                    if(!Check(f && f->event_count==1u && f->events[0].resource_id==id_b,
+                              "R7: scheduler B overriding the binding must resolve its own identity"))
+                        return 47;
+                }
+            } // A 析构：当前所有者是 B，不得清掉 B 的绑定。
+
+            // A 已销毁：B 仍绑定，native_b 解析到 B；native_a 不在 B 的 registry → unknown，
+            // 绝不复用 A 的旧身份，也不解引用已释放的 A.registry。
+            SyncTrace::BeginFrame(world, 8002);
+            record_barrier(native_b);
+            record_barrier(native_a);
+            SyncTrace::EndFrame(true);
+            {
+                SyncTraceReadLease lease;
+                const SyncTraceFrame *f = latest(8002, lease);
+                if(!Check(f && f->event_count==2u && f->events[0].resource_id==id_b
+                          && (f->events[0].flags & kSyncEventIdentityUnknown)==0u,
+                          "R7: destroying A must not clear B's binding"))
+                    return 48;
+                if(!Check(f && f->events[1].resource_id==0u
+                          && (f->events[1].flags & kSyncEventIdentityUnknown)!=0u,
+                          "R7: A's freed registry must not leak a stale identity for native_a"))
+                    return 49;
+            }
+        } // B 析构：当前所有者是 B，解除绑定并卸载解析器。
+
+        // 全部销毁后：无有效 registry，barrier 身份保持 unknown（不悬空、不串身份）。
+        SyncTrace::BeginFrame(world, 8003);
+        record_barrier(native_b);
+        SyncTrace::EndFrame(true);
+        {
+            SyncTraceReadLease lease;
+            const SyncTraceFrame *f = latest(8003, lease);
+            if(!Check(f && f->event_count==1u && f->events[0].resource_id==0u
+                      && (f->events[0].flags & kSyncEventIdentityUnknown)!=0u,
+                      "R7: after the owner is destroyed barriers must stay identity-unknown"))
+                return 50;
+        }
+
+        SyncTrace::SetEnabled(false);
+    }
+
+    GLogInfo("[TestFramePassScheduler] R7 sync-trace identity resolver lifetime contracts passed");
     return 0;
 }
