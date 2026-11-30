@@ -133,7 +133,17 @@ namespace hgl::ecs
 
         bool BuildShadowPlan();
 
-        FramePassResourceState InitialTextureState(VkImageLayout layout) const;
+        // S4：附件跨帧收尾布局。automatic 模式的显式初态来源，**不**读 legacy 覆盖态。
+        struct AttachmentFrameState
+        {
+            VkImageLayout final_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            uint32_t      has_final    = 0;   ///< 0 = 尚无历史（首帧/新资源）
+        };
+        ValueArray<AttachmentFrameState> attachment_states;
+
+        void EnsureAttachmentSlot(uint32_t texture_index);
+
+        static FramePassResourceState InitialTextureState(VkImageLayout layout);
         graph::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
         int FindBufferState(VkBuffer buffer) const;
 
@@ -149,6 +159,9 @@ namespace hgl::ecs
         bool ApplyPassResources(graph::RenderCmdBuffer *cmd, const ScheduledPass &pass);
 
     public:
+        /// 布局 → 初始 stage/access 的唯一映射。S4 显式初态与 legacy 共用，保证两边同源。
+        static FramePassResourceState MapLayoutToState(VkImageLayout layout);
+
         FramePassScheduler() = default;
 
         void ResetFrame();
@@ -238,6 +251,17 @@ namespace hgl::ecs
             return pass_index<static_cast<uint32_t>(passes.GetCount())
                 && passes[pass_index].type==PassType::Compute;
         }
+
+        // ── S4：附件跨帧布局（显式初态来源） ───────────────────────────────
+        /// 帧末回写该附件本帧的收尾布局（swapchain=PRESENT_SRC，offscreen=SHADER_READ_ONLY）。
+        void NoteAttachmentFinalLayout(FramePassTextureHandle texture, VkImageLayout layout);
+        /// 查询已知收尾布局；首帧/新资源返回 false。
+        bool GetAttachmentFinalLayout(FramePassTextureHandle texture, VkImageLayout &layout) const;
+        /// 显式初态：有历史用历史收尾布局，否则用调用方声明的 initial_layout。
+        /// 输出与 legacy 同一套 stage/access 推导（InitialTextureState），但**不**读 record.state。
+        bool GetAttachmentInitialState(FramePassTextureHandle texture,
+                                       VkImageLayout declared_initial_layout,
+                                       FramePassResourceState &state) const;
 
         bool AddComputePass(const char *name,
                             PassSetupFn setup,

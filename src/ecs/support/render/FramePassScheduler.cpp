@@ -24,7 +24,12 @@ namespace hgl::ecs
         }
     }
 
-    FramePassResourceState FramePassScheduler::InitialTextureState(const VkImageLayout layout) const
+    FramePassResourceState FramePassScheduler::MapLayoutToState(const VkImageLayout layout)
+    {
+        return InitialTextureState(layout);
+    }
+
+    FramePassResourceState FramePassScheduler::InitialTextureState(const VkImageLayout layout)
     {
         FramePassResourceState state;
         state.layout = layout;
@@ -121,6 +126,7 @@ namespace hgl::ecs
         texture_handles.Clear();
         buffer_handles.Clear();
         buffer_sizes.Clear();
+        attachment_states.Clear();
 
         textures.Clear();
         buffer_groups.Clear();
@@ -134,6 +140,7 @@ namespace hgl::ecs
         texture_handles.Clear();
         buffer_handles.Clear();
         buffer_sizes.Clear();
+        attachment_states.Clear();
 
         ResetFrame();
 
@@ -238,6 +245,7 @@ namespace hgl::ecs
 
         const uint32_t index = static_cast<uint32_t>(textures.Add(record));
         EnsureTextureHandle(index);
+        EnsureAttachmentSlot(index);
 
         return {index};
     }
@@ -886,6 +894,61 @@ namespace hgl::ecs
             GLogError("[FramePassScheduler] Graphics recording failed for pass '%s'",pass.name);
         graph::SyncTrace::ClearPassIdentity();
         return record_ok;
+    }
+
+    void FramePassScheduler::EnsureAttachmentSlot(const uint32_t texture_index)
+    {
+        while(static_cast<int>(attachment_states.GetCount()) <= static_cast<int>(texture_index))
+            attachment_states.Add(AttachmentFrameState{});
+    }
+
+    void FramePassScheduler::NoteAttachmentFinalLayout(const FramePassTextureHandle texture,
+                                                       const VkImageLayout layout)
+    {
+        if(!texture.IsValid()
+         || texture.index>=static_cast<uint32_t>(textures.GetCount()))
+            return;
+
+        EnsureAttachmentSlot(texture.index);
+
+        AttachmentFrameState &state = attachment_states[texture.index];
+        state.final_layout = layout;
+        state.has_final    = 1u;
+    }
+
+    bool FramePassScheduler::GetAttachmentFinalLayout(const FramePassTextureHandle texture,
+                                                      VkImageLayout &layout) const
+    {
+        if(!texture.IsValid()
+         || texture.index>=static_cast<uint32_t>(attachment_states.GetCount()))
+            return false;
+
+        const AttachmentFrameState &state = attachment_states[texture.index];
+
+        if(!state.has_final)
+            return false;
+
+        layout = state.final_layout;
+        return true;
+    }
+
+    bool FramePassScheduler::GetAttachmentInitialState(const FramePassTextureHandle texture,
+                                                       const VkImageLayout declared_initial_layout,
+                                                       FramePassResourceState &state) const
+    {
+        if(!texture.IsValid()
+         || texture.index>=static_cast<uint32_t>(textures.GetCount()))
+            return false;
+
+        VkImageLayout initial = declared_initial_layout;
+
+        // 显式来源：优先使用跨帧记录的收尾布局；没有历史时用调用方声明的初态。
+        // 绝不读取 textures[i].state —— 那是 legacy 单状态模型，接管后不可依赖。
+        if(!GetAttachmentFinalLayout(texture,initial))
+            initial = declared_initial_layout;
+
+        state = InitialTextureState(initial);
+        return true;
     }
 
     bool FramePassScheduler::BuildShadowPlan()

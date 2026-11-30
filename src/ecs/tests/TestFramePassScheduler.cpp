@@ -175,5 +175,55 @@ int main()
     GLogInfo("[TestFramePassScheduler] Two-phase chain contracts passed: "
              "EarlyDepth->HZBearly, HZBearly->LateDepth, LateDepth->HZBfinal, "
              "HZBfinal->UnifiedOpaque, UnifiedOpaque->Translucent");
+
+    // ── S4：布局→初始 stage/access 映射（显式初态与 legacy 共用同一函数） ──
+    {
+        const FramePassResourceState undefined_state =
+            FramePassScheduler::MapLayoutToState(VK_IMAGE_LAYOUT_UNDEFINED);
+        if(!Check(undefined_state.stage==VK_PIPELINE_STAGE_2_NONE
+               && undefined_state.access==VK_ACCESS_2_NONE,
+                  "UNDEFINED must map to no stage/access (discard semantics)"))
+            return 11;
+
+        const FramePassResourceState present_state =
+            FramePassScheduler::MapLayoutToState(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        if(!Check(present_state.stage==VK_PIPELINE_STAGE_2_NONE
+               && present_state.access==VK_ACCESS_2_NONE,
+                  "PRESENT_SRC must map to no stage/access"))
+            return 12;
+
+        // offscreen 收尾布局：内容已对采样可见，下一帧首次使用时需要 WAR 等它。
+        const FramePassResourceState sampled_state =
+            FramePassScheduler::MapLayoutToState(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if(!Check((sampled_state.stage&VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)!=0
+               && (sampled_state.stage&VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)!=0
+               && sampled_state.access==VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                  "SHADER_READ_ONLY must map to shader readers with sampled access"))
+            return 13;
+
+        const FramePassResourceState attachment_state =
+            FramePassScheduler::MapLayoutToState(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if(!Check(attachment_state.stage==VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+               && (attachment_state.access&VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)!=0,
+                  "COLOR_ATTACHMENT must map to color output write"))
+            return 14;
+
+        const FramePassResourceState depth_state =
+            FramePassScheduler::MapLayoutToState(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        if(!Check((depth_state.stage&VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT)!=0
+               && (depth_state.stage&VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)!=0,
+                  "DEPTH_STENCIL_ATTACHMENT must map to early|late fragment tests"))
+            return 15;
+
+        const FramePassResourceState general_state =
+            FramePassScheduler::MapLayoutToState(VK_IMAGE_LAYOUT_GENERAL);
+        if(!Check((general_state.stage&VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)!=0
+               && (general_state.access&VK_ACCESS_2_MEMORY_READ_BIT)!=0
+               && (general_state.access&VK_ACCESS_2_MEMORY_WRITE_BIT)!=0,
+                  "GENERAL must map to the conservative all-commands state"))
+            return 16;
+    }
+
+    GLogInfo("[TestFramePassScheduler] S4 layout-to-state mapping contracts passed");
     return 0;
 }
