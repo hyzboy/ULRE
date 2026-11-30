@@ -211,7 +211,7 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 
 ---
 
-## 表 6　运行基线（S1 实测）
+## 表 6　运行基线（S1–S5 实测）
 
 执行（`scripts/ci/sync-baseline.ps1`；产物在 gitignore 的 `.ulre-analysis/` 下，仅本机证据）：
 
