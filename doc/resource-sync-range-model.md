@@ -219,7 +219,7 @@ R1 之前 (a) 是 **0 条 barrier**——那是 `discard` 的旧定义（§4.5 �
 - 上一帧的 graphics 读**必须被声明或回写进跨帧状态**，规划器才知道有读者。当前 `indirect_commands_buffer_` 的读侧（`DRAW_INDIRECT`）仍未进计划（§7.5.1），由手动 barrier 表达（`manual-observed`）。
 - "1 帧间隔够不够"依旧取决于 submit 与下一帧录制之间的实际等待点（§10.4）；R1 保证**一旦声明了读者，WAR 不会被 discard 吞掉**，不保证未声明的读被凭空发现。
 
-因此：`indirect_commands_buffer_` 写声明保持 `discard`（语义上确实不需要旧内容），跨帧读侧的迁移与 U8 属于 S7「逐域扩大覆盖」，随 R4 的跨帧声明补强一起处理。
+因此：`indirect_commands_buffer_` 写声明保持 `discard`（语义上确实不需要旧内容），跨帧读侧的迁移结论见 §7.5.4（R4：显式拒绝接管，修复菜单待 GPU 验收阶段择一验证）。
 
 #### 7.5.2 part_history：双缓冲 ping-pong，边是单向的
 
@@ -246,6 +246,36 @@ part_history 不是"无人管辖"，而是**由它自己的 ping-pong 状态机�
 3. 属于 S7「逐域扩大覆盖」：先补 ping-pong 时序用例（含提交失败、视图切换失效），再迁移。
 
 结论上限：当前危险区由**双缓冲 + 同队列执行顺序**承担，不由计划承担；这一点**未经运行时证明**，记为 UNKNOWN（见盘点表 U8）。在盘点表里标 `manual-observed`。
+
+#### 7.5.4 U8 跨帧读写证据表（R4，CPU 侧）
+
+按清单要求逐环节记录（全部已核对代码）。引擎只有一个参与渲染的 `VkQueue`（graphics 家族）：设备最多创建 2 个队列，第 2 个（纯 transfer）仅供 `GpuUploadQueue` 的 staging DMA（`src\SceneGraph\module\GpuUploadQueue.cpp:326`），`GPUCullSystem` 甚至硬断言 cull 队列必须是 graphics 队列（`src\ecs\support\cull\GPUCullSystem.cpp:2204-2208`）。因此两条 U8 边都不涉及跨队列，问题收敛为**跨 submission 的帧间依赖**。
+
+**帧间等待链**（每帧顺序）：
+
+| 环节 | 位置 | 事实 |
+|---|---|---|
+| 帧 F 录制起点 | `VKSwapchainRenderTarget.cpp:127`（`slot.queue->WaitLastSubmitFence()`） | 每槽队列只有 1 条 fence（`SwapchainModule.cpp:273`，slot_count=image_count）→ 等待的是**本槽上次提交**＝帧 `F−image_count` 的 fence，不是帧 `F−1` |
+| image 级补充 | `VKSwapchainRenderTarget.cpp:184-199` | 仅当该 image 的上一个持有者是**别的槽队列**时才再等它的 fence；轮转步调一致时不触发 |
+| image_count 下限 | `SwapchainModule.cpp:35-36`（`image_count<3 → 3`） | 在途深度 ≥3 帧 ⇒ 帧 F 与帧 F−1 的 GPU 执行**可以重叠** |
+| 提交 | `VKQueue.cpp:333-335`（`vkQueueSubmit2(..., fence)`） | 同队列按提交顺序**开始**，不保证**完成**顺序即无重叠 |
+| 历史翻转 | `WorldRenderRunner.cpp:1482-1497` → `GPUCullSystem.cpp:475` → `PartHistoryVisibilityBuffer.cpp:62-75` | 仅在真实 queue submit 成功后翻转（R2/R3 已修）；这是 CPU 状态证明，不是 GPU 退休证明 |
+
+**资源证据**：
+
+| 资源 | 写侧 | 读侧 | 现存 barrier 覆盖 | 跨帧边缺口 |
+|---|---|---|---|---|
+| `PartHistory[0..1]`（`GPUCullSystem.PartHistory[i]`，持久，2 块） | 帧 F：`GetWriteIndex()=read^1`（`.h:64`），`FillBuffer` 清零（`PartHistoryVisibilityBuffer.cpp:185-207`，仅 TwoPhaseEarly）+ compute 写（`:2474-2477` 标记产出） | 帧 F：cull compute 经 BDA `arena.part_history_read_addr`（`GPUCullSystem.cpp:1947`），隐式读、**未声明** | 同 submission 内：`TRANSFER→COMPUTE`（`.cpp:199-205`）、`ALL_COMMANDS→…`（`GPUCullSystem.cpp:2325-2330`） | 帧 F−1 读 buffer k → 帧 F 写 buffer k（间隔 1 帧）：**无 barrier、fence 距离不足**（见上）→ WAR 未证明。反向 RAW（帧 F−1 写 buffer k′ → 帧 F 读 k′，k′=F−1 槽）同样间隔 1 帧、同样无跨 submission 屏障 → **WAR 与 RAW 双向都未证明**；flip 只说明 CPU 已轮换，不说明 GPU 已退休 |
+| `indirect_commands_buffer_`（持久单实例，`GPUCullSystem.cpp:1232-1242`；按 stream 分区 `:723-727`） | 帧 F：`FillBuffer`+compute 写（`:2373-2380`，discard 声明 `:894-906`） | 同帧：`DrawMeshTasksIndirect`（`PipelineMaterialRenderer.cpp:110-113`，同 cmd buffer）；**跨帧**：帧 F−1 的 DrawMeshTasksIndirect 读 stream 区 | 同 submission 内：`COMPUTE→DRAW_INDIRECT|ALL_GRAPHICS`（`:2465-2470`）；standalone 路径另有 `WaitForCullSlot` fence 环（`:2228`，8 深） | 帧 F 的清零写 vs 帧 F−1 的 indirect 读：不同 submission、fence 距离不足 → WAR 未证明；`DRAW_INDIRECT/INDIRECT_COMMAND_READ` 读侧**从未声明** |
+| shadow 路径 | `WorldRenderRunner.cpp:817-824`：shadow scope 不注册 cull pass；历史 commit 跳过（`:1482`） | 同一批 buffer、同队列；shadow 用 indirect 的 `Shadow` stream 区，且由**主帧**的 SinglePhase 循环写出（`GPUCullSystem.cpp:2346-2352`） | 与主路径共享上表 barrier | 与主路径同构，无额外边 |
+
+**判定（拒绝接管，维持 UNKNOWN=U8）**：分析证明——在 `image_count≥3` 的现行等待链下，**没有任何 fence/semaphore/barrier 保证帧 F−1 的 part-history 读或 indirect 读在帧 F 的清零写开始前已退休**。R1 保证的是"一旦读被声明，WAR 不会被 discard 吞掉"；而这里读侧本身未声明（BDA 隐式读）。同队列 FIFO 只约束开始顺序，不能替代执行依赖证明（清单 §R4 明文）。内容侧仅靠 `GenerationMatches`/`history_flags` 兜底（撕裂读到 gen=0 条目会被拒绝），**这只限制后果，不消除数据竞争**。因此本项**显式拒绝由计划接管**，保留全部手动/清零 barrier（不删除，符合"证据完整前不删屏障"）。
+
+**修复菜单**（后续 GPU 验收阶段择一验证）：
+
+1. 历史环扩到 `image_count+1` 块并让写槽绑定帧槽： WAR 间隔 ≥ image_count，被现行 fence 链直接覆盖（改动最小、无串行化代价）。
+2. 帧 F 的 submission 追加对帧 F−1 timeline lane 的等待（引擎已有 lane 机制，`WorldRenderRunner.cpp:1218-1220`）：语义等价于把在途深度钳到 1 帧，代价是主链串行。
+3. 把 part-history 读（受 `history_flags` 门控）与 `DRAW_INDIRECT` 读声明进计划，配合 1/2 的等待点后由 R1 语义自动发 WAR——注意声明本身**不构成** GPU 保证，必须与 1 或 2 组合。
 
 ### 7.6 S5 结论：HZB 后置屏障保留
 
