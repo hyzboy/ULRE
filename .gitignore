@@ -78,3 +78,7 @@ DartConfiguration.tcl
 /Untitled-1.md
 # 手工调试日志与截图归档
 /files/
+# 渲染分析产物（sync-baseline / hzb-acceptance / caf 运行日志）
+/.ulre-analysis/
+/caf_out.txt
+/cbdump_*.raw
