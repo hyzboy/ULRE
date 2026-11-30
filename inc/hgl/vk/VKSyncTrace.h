@@ -74,7 +74,43 @@ namespace hgl::graph
         Read      = 0,
         Write     = 1,
         ReadWrite = 2,
+        Unknown   = 3,    ///< 访问位含未知值或为空：不得猜测为 read
     };
+
+    /** R9：把 VkAccessFlags2 分类为 read_write 意图（引擎侧唯一推导点）。
+
+        读取集必须覆盖 SHADER_STORAGE_READ，否则 读+写 会被误标为仅写；
+        含未识别位或空访问返回 Unknown，禁止猜测为 read。 */
+    inline uint32_t ClassifySyncAccess(VkAccessFlags2 access)
+    {
+        constexpr VkAccessFlags2 write_bits = (VK_ACCESS_2_SHADER_WRITE_BIT
+                                             | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                                             | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                                             | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                             | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                                             | VK_ACCESS_2_HOST_WRITE_BIT
+                                             | VK_ACCESS_2_MEMORY_WRITE_BIT);
+        constexpr VkAccessFlags2 read_bits = (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                                            | VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                                            | VK_ACCESS_2_SHADER_READ_BIT
+                                            | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+                                            | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                            | VK_ACCESS_2_TRANSFER_READ_BIT
+                                            | VK_ACCESS_2_MEMORY_READ_BIT);
+
+        if(access & ~(write_bits|read_bits))
+            return static_cast<uint32_t>(SyncUseAccess::Unknown);
+
+        const bool write = (access & write_bits)!=0;
+        const bool read  = (access & read_bits)!=0;
+
+        if(write)
+            return static_cast<uint32_t>(read ? SyncUseAccess::ReadWrite
+                                              : SyncUseAccess::Write);
+        if(read)
+            return static_cast<uint32_t>(SyncUseAccess::Read);
+        return static_cast<uint32_t>(SyncUseAccess::Unknown);
+    }
 
     enum SyncEventFlag : uint32_t
     {

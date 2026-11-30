@@ -898,26 +898,10 @@ namespace hgl::ecs
         graph::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver);
 
         // read_write 角色统一在这里推导一次；SyncTrace 不再重算，避免两处规则漂移。
+        // R9：分类逻辑收敛到 graph::ClassifySyncAccess（VKSyncTrace.h），可直接单测。
         auto make_access = [](const VkAccessFlags2 access) -> uint32_t
         {
-            const bool write = (access & (VK_ACCESS_2_SHADER_WRITE_BIT
-                                        | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
-                                        | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
-                                        | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
-                                        | VK_ACCESS_2_TRANSFER_WRITE_BIT
-                                        | VK_ACCESS_2_HOST_WRITE_BIT
-                                        | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0;
-            const bool read = (access & (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
-                                       | VK_ACCESS_2_SHADER_READ_BIT
-                                       | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
-                                       | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
-                                       | VK_ACCESS_2_TRANSFER_READ_BIT
-                                       | VK_ACCESS_2_MEMORY_READ_BIT))!=0;
-
-            if(write)
-                return static_cast<uint32_t>(read ? graph::SyncUseAccess::ReadWrite
-                                                  : graph::SyncUseAccess::Write);
-            return static_cast<uint32_t>(graph::SyncUseAccess::Read);
+            return graph::ClassifySyncAccess(access);
         };
 
         auto emit_texture = [&](const TextureUse &use)

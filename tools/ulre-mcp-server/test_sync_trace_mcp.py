@@ -773,5 +773,63 @@ class LayoutContinuityTests(unittest.TestCase):
         self.assertEqual("PASS", self.status_of(entries))
 
 
+class CaptureCompletenessTests(unittest.TestCase):
+    """R9：partial / aborted / 截断 / pNext / 缺失 mask 不得静默可信。"""
+
+    def rule(self, result, name):
+        return next(f for f in result["findings"] if f["rule"] == name)
+
+    def test_recorded_full_capture_passes(self):
+        result = mcp_server.audit_sync_trace_entries(_meta(), [_use(), _barrier()])
+        self.assertEqual("PASS", self.rule(result, "capture_completeness")["status"])
+
+    def test_aborted_or_unfinalized_record_is_unknown(self):
+        for status in ("aborted", "recording", None):
+            meta = _meta()
+            if status is None:
+                meta.pop("record_status")
+            else:
+                meta["record_status"] = status
+            result = mcp_server.audit_sync_trace_entries(meta, [_use(), _barrier()])
+            finding = self.rule(result, "capture_completeness")
+            self.assertEqual("UNKNOWN", finding["status"], status)
+
+    def test_entry_flags_complete_meta_counters(self):
+        # meta 计数为 0，但事件本身带 truncated / pnext 标志
+        for flag in ("truncated", "pnext_unsupported"):
+            entries = [_use(), _barrier(**{flag: True})]
+            result = mcp_server.audit_sync_trace_entries(_meta(), entries)
+            finding = self.rule(result, "capture_completeness")
+            self.assertEqual("UNKNOWN", finding["status"], flag)
+            self.assertIn("barrier", finding["detail"])
+
+    def test_missing_mask_is_unknown_not_silent_zero(self):
+        barrier = _barrier()
+        del barrier["src_stage"]
+        result = mcp_server.audit_sync_trace_entries(_meta(), [_use(), barrier])
+        finding = self.rule(result, "dependency_direction")
+        self.assertEqual("UNKNOWN", finding["status"])
+        self.assertIn("missing or undecodable", finding["detail"])
+
+    def test_invalid_mask_hex_is_unknown(self):
+        barrier = _barrier()
+        barrier["dst_stage"] = {"hex": "not-a-number", "names": []}
+        result = mcp_server.audit_sync_trace_entries(_meta(), [_use(), barrier])
+        self.assertEqual("UNKNOWN",
+                         self.rule(result, "dependency_direction")["status"])
+
+    def test_unknown_access_intent_never_guessed(self):
+        # 同身份两次 use：意图未知 => 关联只能 UNKNOWN，不猜测 read
+        entries = [
+            _use("1", read_write="unknown"),
+            _use("2", read_write="write"),
+            _barrier("3"),
+        ]
+        result = mcp_server.audit_sync_trace_entries(_meta(), entries)
+        finding = self.rule(result, "dependency_direction")
+        self.assertEqual("UNKNOWN", finding["status"])
+        self.assertIn("access_intent_unknown", finding["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -241,7 +241,8 @@ static nlohmann::json SyncUseEntryJSON(const SyncTraceFrame &frame,const SyncTra
         {"resource_kind",static_cast<uint32_t>(r.resource_kind)},
         {"stage",SyncMaskJSON(r.stage_mask,SyncStageBitName)},
         {"access",SyncMaskJSON(r.access_mask,SyncAccessBitName)},
-        {"read_write",r.read_write==static_cast<uint32_t>(SyncUseAccess::Write)?"write"
+        {"read_write",r.read_write==static_cast<uint32_t>(SyncUseAccess::Unknown)?"unknown"
+                     :r.read_write==static_cast<uint32_t>(SyncUseAccess::Write)?"write"
                      :r.read_write==static_cast<uint32_t>(SyncUseAccess::ReadWrite)?"read_write"
                      :"read"},
         {"declaration_source",r.declaration_source==static_cast<uint32_t>(SyncDeclarationSource::Declared)?"declared"

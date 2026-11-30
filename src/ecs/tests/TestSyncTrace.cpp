@@ -828,6 +828,30 @@ int main()
         }
     }
 
+    // R9：访问意图分类（FramePassScheduler::make_access 的唯一推导点）
+    {
+        if(!Check(ClassifySyncAccess(VK_ACCESS_2_SHADER_STORAGE_READ_BIT)
+                      ==(uint32_t)SyncUseAccess::Read,
+                  "R9: SHADER_STORAGE_READ alone must classify as read"))
+            return 69;
+        if(!Check(ClassifySyncAccess(VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+                      ==(uint32_t)SyncUseAccess::Write,
+                  "R9: SHADER_STORAGE_WRITE alone must classify as write"))
+            return 69;
+        // 回归点：修复前 storage 读+写因读取集缺 SHADER_STORAGE_READ 被标成仅写
+        if(!Check(ClassifySyncAccess(VK_ACCESS_2_SHADER_STORAGE_READ_BIT
+                                   | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+                      ==(uint32_t)SyncUseAccess::ReadWrite,
+                  "R9: storage read+write must classify as read_write, not write-only"))
+            return 69;
+        if(!Check(ClassifySyncAccess(0u) ==(uint32_t)SyncUseAccess::Unknown
+                  && ClassifySyncAccess(VkAccessFlags2(1ull<<40)
+                                        | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                      ==(uint32_t)SyncUseAccess::Unknown,
+                  "R9: empty or unknown access bits must be Unknown, never guessed as read"))
+            return 69;
+    }
+
     GLogInfo("[TestSyncTrace] PASS");
     return 0;
 }

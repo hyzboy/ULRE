@@ -616,15 +616,16 @@ def fetch_sync_trace_pages(selectors, max_pages=SYNC_TRACE_MAX_AUDIT_PAGES):
 
 
 def _mask_hex(mask):
+    """解码 {"hex": "0x..."}；缺失或非法返回 None（不可静默当作可信 0）。"""
     if not isinstance(mask, dict):
-        return 0
+        return None
     raw = mask.get("hex")
     if not isinstance(raw, str):
-        return 0
+        return None
     try:
         return int(raw, 16)
     except ValueError:
-        return 0
+        return None
 
 
 _SYNC_K_MEMORY = 0
@@ -632,6 +633,7 @@ _SYNC_K_BUFFER = 1
 _SYNC_K_IMAGE = 2
 _SYNC_MAX_PAIRS = 256           # 关联审计必须有界
 _SYNC_REMAINING = 0xFFFFFFFF    # VK_REMAINING_MIP_LEVELS / LAYERS
+_SYNC_RW_KNOWN = ("read", "write", "read_write")   # schema3 可信访问意图
 
 
 def _sync_image_sub(entry):
@@ -797,10 +799,13 @@ def _sync_byte_range(entry):
 
 
 def _sync_hazard_kinds(producer, consumer):
-    pw = producer.get("read_write") in ("write", "read_write")
-    pr = producer.get("read_write") in ("read", "read_write")
-    cw = consumer.get("read_write") in ("write", "read_write")
-    cr = consumer.get("read_write") in ("read", "read_write")
+    def bits(entry):
+        rw = entry.get("read_write")
+        if rw not in _SYNC_RW_KNOWN:
+            return True, True     # 未知意图：保守地视为可读写，交 UNKNOWN 处理
+        return rw in ("write", "read_write"), rw in ("read", "read_write")
+    pw, pr = bits(producer)
+    cw, cr = bits(consumer)
     kinds = []
     if pw and cr:
         kinds.append("RAW")
@@ -872,6 +877,9 @@ def _audit_dependency_association(add, uses, barriers, meta):
                     bump("undeclared_use_on_identity")
                 elif dropped:
                     bump("dropped_events")
+                elif (producer.get("read_write") not in _SYNC_RW_KNOWN
+                      or consumer.get("read_write") not in _SYNC_RW_KNOWN):
+                    bump("access_intent_unknown")
                 elif lo is None:
                     bump("unknown_access_range")
                 elif producer.get("pass_id") == consumer.get("pass_id"):
@@ -984,13 +992,30 @@ def audit_sync_trace_entries(meta, entries):
         add("declared_use_present", "UNKNOWN",
             "capture carries no declared use events, so no barrier can be attributed")
 
-    # 2) 丢弃事件 ⇒ 证据不完整
+    # 2) 采集完整性：partial / aborted / 截断 / 不支持 pNext 一律如实 UNKNOWN（R9）
+    notes = []
+    record_status = meta.get("record_status")
+    if record_status == "aborted":
+        notes.append("recording aborted")
+    elif record_status != "recorded":
+        notes.append("record_status=%s" % (record_status or "missing"))
     dropped = int(meta.get("dropped_event_count") or 0) + int(meta.get("dropped_use_count") or 0)
     if dropped:
+        notes.append("%d events/uses dropped" % dropped)
+    pnext = max(int(meta.get("pnext_unsupported_count") or 0),
+                sum(1 for b in barriers if b.get("pnext_unsupported")))
+    if pnext:
+        notes.append("%d barriers with unsupported pNext" % pnext)
+    truncated = max(int(meta.get("truncated_barrier_count") or 0),
+                    sum(1 for b in barriers if b.get("truncated")))
+    if truncated:
+        notes.append("%d truncated barrier records" % truncated)
+    if notes:
         add("capture_completeness", "UNKNOWN",
-            f"{dropped} events were dropped; the capture is partial")
+            "capture is not complete: " + "; ".join(notes))
     else:
-        add("capture_completeness", "PASS", "no dropped events")
+        add("capture_completeness", "PASS",
+            "recorded in full: no drops, truncation, or unsupported pNext")
 
     # 3) 提交状态：录制成功不等于 GPU 执行过
     submit_status = meta.get("submit_status")
@@ -1015,10 +1040,14 @@ def audit_sync_trace_entries(meta, entries):
     # 5) 依赖方向自洽：dst 必须非空；无 src 访问则只能是纯 layout 转换
     bad_direction = []
     layout_only_bad = []
+    missing_mask = []
     for barrier in barriers:
         dst_stage = _mask_hex(barrier.get("dst_stage"))
         src_stage = _mask_hex(barrier.get("src_stage"))
         src_access = _mask_hex(barrier.get("src_access"))
+        if dst_stage is None or src_stage is None or src_access is None:
+            missing_mask.append(barrier.get("event_id"))   # R9：不静默当作 0
+            continue
         if dst_stage == 0:
             bad_direction.append(barrier.get("event_id"))
             continue
@@ -1037,6 +1066,11 @@ def audit_sync_trace_entries(meta, entries):
         add("dependency_direction", "FAIL",
             f"{len(layout_only_bad)} barriers have no source scope and are not a layout transition",
             layout_only_bad[:8])
+    elif missing_mask:
+        add("dependency_direction", "UNKNOWN",
+            "%d barriers carry missing or undecodable stage/access masks; "
+            "they are not silently treated as empty" % len(missing_mask),
+            missing_mask[:8])
     elif int(meta.get("schema_version") or 0) < 3:
         # schema 2 的 barrier 事件只有原生句柄、没有稳定身份，
         # 与 use 声明分属两个不可关联的身份域——只能如实降级为 UNKNOWN。
