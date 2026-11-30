@@ -171,7 +171,40 @@ HZB 是**单 buffer**（`hzb_depth_buffer_`，`SHADER_DEVICE_ADDRESS_BIT`），c
 
 ### 7.5 不接管的部分
 
-- cull 的 compute → graphics indirect（`DrawMeshTasksIndirect` 读命令缓冲）仍由全局 `VkMemoryBarrier2` 覆盖。
+#### 7.5.1 cull → graphics indirect：边已存在，但是手动的
+
+先把消费者定位清楚（此前只知道"某处会读"，不知道是谁）：
+
+| 环节 | 位置 | 事实 |
+|---|---|---|
+| 批对象持有命令缓冲 | `GPUCullSystem.cpp:3005` | `batch->icb_mesh_tasks = indirect_commands_buffer_` |
+| graphics 侧读取 | `PipelineMaterialRenderer.cpp:110`（`ProcIndirectRender`） | `cmd_buf->DrawMeshTasksIndirect(icb_mesh_tasks->GetVkBuffer(), first*stride, cmd_count)` |
+| 读取阶段 | Vulkan 规范 | `VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT` / `VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT` |
+
+所以主帧**确实**存在 `COMPUTE WRITE → DRAW_INDIRECT READ` 这条边，且它**不是**只靠"全局 `MemoryBarrier2` 顺带覆盖"。两处都显式写了它：
+
+```text
+GPUCullSystem.cpp:2465  （RecordInlineMainCull 路径）
+GPUCullSystem.cpp:2868  （Update 路径）
+  MemoryBarrier2(src = COMPUTE_SHADER | SHADER_WRITE,
+                 dst = DRAW_INDIRECT | ALL_GRAPHICS,
+                 dstAccess = INDIRECT_COMMAND_READ | SHADER_READ | SHADER_WRITE)
+```
+
+外加同缓冲的 per-buffer barrier（`GPUCullSystem.cpp:2376`、`:2828`，两处都是 `FillBuffer` 清零后的 `TRANSFER_WRITE → COMPUTE SHADER_READ|WRITE`）。
+
+因此 S5 之后这一项的真实状态是：**边已被手动表达、语义正确、但不在计划里**。计划目前只声明的这块 buffer 的**写侧**（`GPUCullSystem.cpp:901`，`COMPUTE` / `SHADER_READ|SHADER_WRITE`），读侧（`DRAW_INDIRECT`）没有对应声明，所以规划器看不到 `compute → graphics` 这条依赖。
+
+**为什么不现在迁移**（记录，不硬修）：
+
+1. 写侧用的是 `discard = true`（每帧先 `FillBuffer` 清零）。一旦声明 graphics 读，规划器就要为"上一帧 graphics 读 → 本帧 discard 写"决定 WAR 是否成立；而 `indirect_commands_buffer_` 是**单实例、非帧槽**，这条跨帧 WAR 的正确答案取决于帧间 fence 的实际等待点，需要独立验证。
+2. 该边横跨 compute → graphics 两个阶段，且 `ALL_GRAPHICS` 同时覆盖 shader 读（BDA 表），拆成 per-buffer 边要把"命令读"与"BDA 读"分开论证。
+3. 属于 S7「逐域扩大覆盖」的评估范围：先补用例与边界，再迁移。
+
+结论上限：这条边**不计入**"无人管辖"，而是计入"手动表达、未进计划"。在盘点表里应标 `manual-observed`，不是 `manual-unobserved`。
+
+#### 7.5.2 其余
+
 - part_history 的跨帧依赖仍由其自身的 clear/commit 路径管理。
 
 ### 7.6 S5 结论：HZB 后置屏障保留

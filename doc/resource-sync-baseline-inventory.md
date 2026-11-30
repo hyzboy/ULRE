@@ -198,10 +198,10 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 | # | 未知项 | 缺什么证据 | 结论上限 |
 |---|---|---|---|
 | U1 | 全部 shader 实际访问的 stage/access | shader 反射或逐 shader 人工核对 | 只能报"已声明范围"，不能报"全引擎已同步" |
-| U2 | `GPUCullSystem` 全局 memory barrier（`:2051`/`:2202`/`:2474`/`:2605`）覆盖了哪些未枚举资源 | device address / 间接访问清单 | 不得替换为 buffer barrier，不得删除 |
+| U2 | cull 的手动 `MemoryBarrier2` 边界。**已查明的部分**：`:2465`（`RecordInlineMainCull`）与 `:2868`（`Update`）是 `COMPUTE_SHADER WRITE → DRAW_INDIRECT\|ALL_GRAPHICS (INDIRECT_COMMAND_READ\|SHADER_READ\|SHADER_WRITE)`，对应 `PipelineMaterialRenderer.cpp:110` 的 `DrawMeshTasksIndirect` 读 `icb_mesh_tasks`（= `indirect_commands_buffer_`，`GPUCullSystem.cpp:3005`）；另有 `:2325`/`:2737` 两条粗 barrier。**未查明的部分**：`ALL_GRAPHICS` 那一侧具体覆盖了哪些 BDA 表读 | device-address 访问清单（逐 shader） | 不得替换为 buffer barrier，不得删除；`:2465`/`:2868` 这条边标 `manual-observed`（已手动表达、未进计划），不是 `manual-unobserved` |
 | U3 | HZB SSBO 逐 mip 的区间语义（现为 `WHOLE_SIZE`） | 每 mip 的 offset/size 布局 | 不得当作 image mip 处理，内部 barrier 不可删 |
 | U4 | swapchain image 与 frame slot 的对应 | acquire 返回的实际 index（日志已有但未结构化） | `resource_id` 不得用 frame slot 伪造 |
-| U5 | `Update` 与 `RecordInlineMainCull` 两条 cull 路径的实际启用条件 | 运行时 mode 与配置证据 | 不能只改一条就宣称覆盖 |
+| U5 | `Update` 与 `RecordInlineMainCull` 两条 cull 路径的实际启用条件。**已查明**：两条路径是**不同视图**而非重复——`Update`（`:2522`）硬编码 `CullPhaseMode::TwoPhaseEarly` + `CullOutputStream::Shadow`（阴影视图），`RecordInlineMainCull`（`:2244`）接受调用方传入的 `phase_mode`（主视图 `MainEarly`/`MainLate`/`Single`）；屏障构成逐项对应（`:2465` 对 `:2868`、`:2339` 对 `:2757`、`:2376` 对 `:2828`），都带 `discard` 清零。**未查明**：`Update` 的调用时机（`DefaultSystems.cpp:124` 只做注册，`System::Update` 由哪个执行阶段驱动） | 运行时 phase 证据 | 不能只改一条就宣称覆盖；两条都要迁移才算"cull 全覆盖" |
 | U6 | 第三方 `GLTFConvert` 的屏障 | 是否参与主帧 | 标 `external`，不统计 |
 | U7 | ~~`VKBufferReadback.cpp:59` 的 barrier 是否与调度器同一 cmdbuffer~~ | 已解决：S1-4 改走 `cmd->PipelineBarrier2`，归入唯一提交点 | 可计入 wrapper 覆盖 |
 
