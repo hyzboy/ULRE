@@ -26,6 +26,9 @@
 //   CB_DUMP=<tag>           第 8 帧帧内回读落原始字节后退出
 //   CB_SELFCHECK=1          帧摘要自检（PASS 退 0 / FAIL 退 1；自动冻结）
 //   CB_ORBIT_SPEED=<deg/s>  轨道转速（默认 14）
+//   CB_DEBUG_VIEW=<mode>    请求独立离屏调试视图（world_normal/shading_normal/
+//                            base_color/surface/emissive/uv0/world_position/
+//                            meshlet/cull_identity/off）；非法值直接报错退出
 //   CB_YAW/CB_PITCH/CB_DIST/CB_TX/CB_TY/CB_TZ  相机覆盖（取景迭代，无需重编）
 
 #include<hgl/framework/WorkManager.h>
@@ -50,6 +53,8 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
+#include<hgl/ecs/support/debug/DebugViewController.h>
+#include<hgl/mtl/DebugViewMode.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 
 #include"../Shared/ExampleAppBase.h"
@@ -421,6 +426,30 @@ public:
         if (!InitScene())           return false;
         if (!InitCamera())          return false;
         if (!InitCull())            return false;
+
+        // P4-C：有限帧自动验收入口。示例本身只绑定 Alt+1/Alt+2，无法在
+        // CB_FRAMES 自动运行中切视图；这里按环境变量请求一次独立离屏视图。
+        if (const char * debug_view = getenv("CB_DEBUG_VIEW"))
+        {
+            graph::mtl::DebugViewMode mode = graph::mtl::DebugViewMode::Off;
+            if (!graph::mtl::ParseDebugViewMode(debug_view, mode))
+            {
+                printf("[ERROR] CB_DEBUG_VIEW='%s' is not a valid debug view mode\n",
+                       debug_view);
+                fflush(stdout);
+                return false;
+            }
+            if (!DebugViewController::RequestMode(mode))
+            {
+                printf("[ERROR] CB_DEBUG_VIEW: failed to request mode '%s'\n",
+                       debug_view);
+                fflush(stdout);
+                return false;
+            }
+            printf("[GPUModelChessboard] CB_DEBUG_VIEW=%s\n",
+                   graph::mtl::GetDebugViewModeName(mode));
+            fflush(stdout);
+        }
 
         return true;
     }
