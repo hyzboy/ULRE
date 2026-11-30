@@ -303,6 +303,45 @@ int main()
             return 33;
     }
 
+    // ── S7：跨帧 buffer 状态回写→读取契约（回退隔离修复的前置不变式）──
+    // 回退隔离修复把帧末回写从 if(auto_enabled) 门控里移了出来。这里钉住的是
+    // 状态辅助函数本身的契约：回写后能读到、首帧读不到、字段保真——因为
+    // "跨帧状态不依赖 auto 开关" 只能靠这些函数往返成立，门控移除才有意义。
+    {
+        FramePassScheduler scheduler;
+
+        const VkBuffer hzb = (VkBuffer)(uintptr_t)0x1234u;
+
+        VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
+        VkAccessFlags2 access = VK_ACCESS_2_NONE;
+
+        // 首帧：无历史，必须查不到。
+        if(!Check(!scheduler.GetBufferFinalLayout(hzb,stage,access),
+                  "an unwritten buffer must have no cross-frame history"))
+            return 34;
+
+        // 回写一个写者：本帧以 compute 写结束。
+        const VkPipelineStageFlags2 writer_stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        const VkAccessFlags2 writer_access = VK_ACCESS_2_SHADER_WRITE_BIT;
+        scheduler.NoteBufferFinalLayout(hzb,writer_stage,writer_access);
+
+        // 下一帧读取：必须命中且字段保真。
+        if(!Check(scheduler.GetBufferFinalLayout(hzb,stage,access),
+                  "a written buffer must have cross-frame history"))
+            return 35;
+        if(!Check(stage==writer_stage && access==writer_access,
+                  "cross-frame buffer history must preserve stage/access"))
+            return 36;
+
+        // 空句柄：无论读写都不得产生/读取历史。
+        scheduler.NoteBufferFinalLayout(static_cast<VkBuffer>(VK_NULL_HANDLE),
+                                        writer_stage,writer_access);
+        if(!Check(!scheduler.GetBufferFinalLayout(static_cast<VkBuffer>(VK_NULL_HANDLE),
+                                                  stage,access),
+                  "a null buffer must never carry cross-frame history"))
+            return 37;
+    }
+
     GLogInfo("[TestFramePassScheduler] S5 buffer cross-frame and read-declaration contracts passed");
     return 0;
 }

@@ -1626,28 +1626,31 @@ namespace hgl::ecs
         // S4：帧末回写附件收尾布局，作为下一帧 automatic 模式的显式初态。
         // 此时 EndRenderingPresent / TransitionSwapchainToPresent 都已更新 SetImageLayout，
         // 因此 GetImageLayout() 就是本帧真实收尾布局。
-        if(auto_enabled)
+        //
+        // S7：回写**不**受 auto_enabled 门控。计划失败回退 legacy 的那一帧也会真实
+        // 改变 GPU 布局（ApplyPassResources 仍 SetImageLayout + 发手动屏障）；若跳过
+        // 回写，下一帧 automatic 会读到上一帧 auto 成功时的过期收尾布局，违反
+        // "回退前后状态必须隔离"。跨帧状态只在 auto 模式被消费，legacy 帧回写无害。
+        for(int i=0;i<textures.GetCount();++i)
         {
-            for(int i=0;i<textures.GetCount();++i)
-            {
-                graph::Texture2D *texture = textures[i].texture;
-                if(!texture || !texture->GetImage())
-                    continue;
+            graph::Texture2D *texture = textures[i].texture;
+            if(!texture || !texture->GetImage())
+                continue;
 
-                NoteAttachmentFinalLayout({static_cast<uint32_t>(i)},texture->GetImageLayout());
-            }
+            NoteAttachmentFinalLayout({static_cast<uint32_t>(i)},texture->GetImageLayout());
+        }
 
-            // S5：HZB 等影子声明过的 buffer，本帧以 compute 写结束 ⇒ 下一帧读者要等它。
-            // 只回写有写声明的 buffer，避免把只读缓冲误记成写者。
-            for(int i=0;i<shadow_buffer_uses.GetCount();++i)
-            {
-                const BufferUse &use = shadow_buffer_uses[i];
+        // S5：HZB 等影子声明过的 buffer，本帧以 compute 写结束 ⇒ 下一帧读者要等它。
+        // 只回写有写声明的 buffer，避免把只读缓冲误记成写者。
+        // 与附件同理：回写不依赖 auto_enabled，legacy 帧的写者同样真实。
+        for(int i=0;i<shadow_buffer_uses.GetCount();++i)
+        {
+            const BufferUse &use = shadow_buffer_uses[i];
 
-                if(use.intent==graph::SyncAccessIntent::Read)
-                    continue;
+            if(use.intent==graph::SyncAccessIntent::Read)
+                continue;
 
-                NoteBufferFinalLayout(use.buffer,use.stage,use.access);
-            }
+            NoteBufferFinalLayout(use.buffer,use.stage,use.access);
         }
 
         return true;
