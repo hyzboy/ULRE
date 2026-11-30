@@ -213,6 +213,7 @@ void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t wi
 
     ps.recording = true;
     fs.pass_count++;
+    LogInfo(u8"GpuQueryProfiler: PassBegin [%s] pi=%u slot=%u cb=%p", name, pi, write_slot, (void*)cb);
 }
 
 void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
@@ -231,6 +232,7 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
         vkCmdEndQuery(cb,stats_pool,ps.stats_index);
 
     vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,ts_pool,ps.ts_first+1);
+    LogInfo(u8"GpuQueryProfiler: PassEnd [%s] pi=%u slot=%u cb=%p", ps.name, fs.pass_count-1, write_slot, (void*)cb);
 }
 
 void GpuQueryProfiler::FrameSubmitted(uint32_t fence_index)
@@ -290,7 +292,11 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         slot_index*kMaxPassesPerFrame*2, fs.pass_count*2,
         sizeof(ts_buf), ts_buf, sizeof(uint64_t)*2,
         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-    if(ts_r!=VK_SUCCESS) return false;
+    if(ts_r!=VK_SUCCESS)
+    {
+        LogError(u8"GpuQueryProfiler: ts_r=%d", (int)ts_r);
+        return false;
+    }
 
     uint64_t st_buf[kMaxPassesPerFrame*(1+GpuQueryProfiler::StatCount+1)];
     if(stats_pool)
@@ -299,15 +305,52 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
             slot_index*kMaxPassesPerFrame, fs.pass_count,
             sizeof(st_buf), st_buf, sizeof(uint64_t)*(stats_result_count+1),
             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-        if(st_r!=VK_SUCCESS) return false;
+        if(st_r!=VK_SUCCESS)
+        {
+            static int limit_str = 0;
+            if(limit_str++ < 10)
+            {
+                LogError(u8"GpuQueryProfiler: st_r=%d for slot=%u, pass_count=%u", (int)st_r, slot_index, fs.pass_count);
+                for(uint32_t p=0; p<fs.pass_count; ++p)
+                {
+                    uint64_t single_st[16]{};
+                    VkResult single_r = vkGetQueryPoolResults(device, stats_pool,
+                        slot_index*kMaxPassesPerFrame + p, 1,
+                        sizeof(single_st), single_st, sizeof(uint64_t)*(stats_result_count+1),
+                        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                    LogError(u8"  pass[%u]=%s has_stats=%d recording=%d single_r=%d avail=%llu",
+                        p, fs.passes[p].name, (int)fs.passes[p].has_stats, (int)fs.passes[p].recording,
+                        (int)single_r, (unsigned long long)single_st[stats_result_count]);
+                    if(single_r == VK_SUCCESS)
+                    {
+                        for(uint32_t s=0; s<stats_result_count; ++s)
+                            LogError(u8"    stat[%u]=%llu", s, (unsigned long long)single_st[s]);
+                    }
+                }
+            }
+            return false;
+        }
     }
 
     // 全部可用才成帧（保序简单）
     for(uint32_t i=0;i<fs.pass_count;i++)
     {
-        if(ts_buf[i*4+1]==0 || ts_buf[i*4+3]==0) return false;
-        if(stats_pool && fs.passes[i].has_stats && st_buf[i*(stats_result_count+1)+stats_result_count]==0)
+        if(ts_buf[i*4+1]==0 || ts_buf[i*4+3]==0)
+        {
+            static int log_limit = 0;
+            if(log_limit++ < 10)
+                LogWarning(u8"GpuQueryProfiler: ts not ready for pass %u (%s): t0_avail=%llu, t1_avail=%llu",
+                    i, fs.passes[i].name, (unsigned long long)ts_buf[i*4+1], (unsigned long long)ts_buf[i*4+3]);
             return false;
+        }
+        if(stats_pool && fs.passes[i].has_stats && st_buf[i*(stats_result_count+1)+stats_result_count]==0)
+        {
+            static int log_limit_st = 0;
+            if(log_limit_st++ < 10)
+                LogWarning(u8"GpuQueryProfiler: stats not ready for pass %u (%s): avail=%llu",
+                    i, fs.passes[i].name, (unsigned long long)st_buf[i*(stats_result_count+1)+stats_result_count]);
+            return false;
+        }
     }
 
     FrameMetric metric;
