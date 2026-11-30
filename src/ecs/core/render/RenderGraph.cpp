@@ -170,7 +170,8 @@ namespace hgl
             // 应用回调先于 Graphics Pass；调度器只包住实际的主帧绘制录制区间。
             FrameProfileSpan draw_span(FrameProfileSlot::DrawRecord);
             RenderGraphRecordContext record{this,&graph,deltaTime};
-            if(!Runner().ExecuteScheduledGraphicsPass("ForwardPass",RecordRenderGraph,&record))
+            if(!Runner().ExecuteScheduledMainFrame(
+                    "ForwardPass",RecordRenderGraph,&record,deltaTime))
             {
                 GLogError("[ECS RENDER] FramePassScheduler failed to record ForwardPass");
             }

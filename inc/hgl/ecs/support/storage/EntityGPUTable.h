@@ -107,6 +107,20 @@ namespace hgl
                 return (row.flags & uint32_t(EntityGPUFlags::Visible)) != 0;
             }
 
+            /// 诊断哨兵：统计处于 Active 态但 `entity_generation == 0` 的行数。
+            /// `entity_generation` 的唯一写入点是 `Activate()`；全表扫描可捕捉未来
+            /// 任意写路径把有效实体写成 0（GPU 侧把 0 当"未发布"哨兵使用）。
+            uint32_t CountActiveZeroGeneration() const
+            {
+                uint32_t count = 0;
+                for (const EntityGPU &row : rows)
+                {
+                    if (IsActive(row) && row.entity_generation == 0u)
+                        ++count;
+                }
+                return count;
+            }
+
         public: // ── 写入路径（唯一写者 = 世界；三处：实体生死 / 组件挂卸 / 可见性）──
 
             /// 实体建立：置 `Active` + `Visible`（`type[]/row[]` 由 `Refresh` 填）。
@@ -133,7 +147,7 @@ namespace hgl
 
                 row->flags |= uint32_t(EntityGPUFlags::Active)
                             | uint32_t(EntityGPUFlags::Visible);
-                row->entity_generation = id.generation;
+                row->entity_generation = id.generation != 0u ? id.generation : 1u;
 
                 // 槽位复用（T2-a 块池 + generation）：本行可能还留着**上一个占用者**的
                 // `type[]/row[]`（`Deactivate` 按诊断口径刻意不清）。新实体在挂第一个组件之前

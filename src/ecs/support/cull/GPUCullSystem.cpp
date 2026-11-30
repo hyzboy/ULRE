@@ -254,8 +254,31 @@ namespace hgl::ecs
         }
 
         if (ULRE_DEBUG_ON(DebugBridge))
+        {
             draw_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
                 draw_count_buffer_, "GPUCullSystem.DrawCount");
+
+            // 两阶段诊断必需：Late 侧工作项/计数与 arena 头（历史有效位、Late 扇区偏移、
+            // 各段地址）此前完全不可读，"ICB 有命令但无几何"无法在 GPU 侧收敛。
+            if (expansion_arena_buffer_)
+                expansion_arena_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    expansion_arena_buffer_, "GPUCullSystem.ModelExpansionArena");
+            if (meshlet_work_item_buffer_)
+                meshlet_work_item_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    meshlet_work_item_buffer_, "GPUCullSystem.MeshletWorkItems");
+            if (meshlet_work_item_count_buffer_)
+                meshlet_work_item_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    meshlet_work_item_count_buffer_, "GPUCullSystem.MeshletWorkItemCount");
+            if (late_meshlet_work_item_buffer_)
+                late_meshlet_work_item_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    late_meshlet_work_item_buffer_, "GPUCullSystem.LateMeshletWorkItems");
+            if (late_meshlet_work_item_count_buffer_)
+                late_meshlet_work_item_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    late_meshlet_work_item_count_buffer_, "GPUCullSystem.LateMeshletWorkItemCount");
+            if (cmds_out_buffer_)
+                cmds_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    cmds_out_buffer_, "GPUCullSystem.CmdsOut");
+        }
 
         // P2-2 诊断台架：HZB 缓冲由 Update 首帧惰性创建并注册（此处渲染目标可能尚未就位）。
 
@@ -411,6 +434,54 @@ namespace hgl::ecs
     bool GPUCullSystem::MarkPartHistoryWriteContentsProduced()
     {
         return part_history_buffer_.MarkWriteContentsProduced();
+    }
+
+    CullDiagnostics GPUCullSystem::CollectCullDiagnostics()
+    {
+        CullDiagnostics diag;
+        diag.available = true;
+        diag.hzb_mode = static_cast<uint32_t>(hzb_mode_);
+
+        const PartHistoryFrameState &frame_state = part_history_buffer_.GetFrameState();
+        diag.history_valid = frame_state.valid;
+        diag.history_read_index = frame_state.read_index;
+        diag.history_write_index = frame_state.GetWriteIndex();
+
+        // 世代哨兵：仅诊断会话做全表扫描（40960×128B ≈ 5MB，约 0.1–0.5ms/帧）。
+        if (context_ && ULRE_DEBUG_ON(DebugBridge))
+        {
+            diag.zero_generation_entities =
+                context_->EntityRenderState().EntityGPU().CountActiveZeroGeneration();
+        }
+
+        // 分流计数由 GPU 原子累加。生产路径不等待 fence，因此只在两阶段诊断会话中
+        // 最多每帧同步一次再回读；未同步/回读失败 ⇒ counts_available=false。
+        if (device_ && draw_count_buffer_ && hzb_mode_ == HZBMode::TwoPhase
+            && ULRE_DEBUG_ON(DebugBridge))
+        {
+            const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+                                            : 0xFFFFFFFFu;
+
+            if (counters_sync_frame_ != frame)
+                SyncForParityReadback();
+
+            if (counters_sync_frame_ == frame)
+            {
+                uint32_t counts[kCullOutputStreamCount] = {};
+                if (graph::ReadbackBuffer(draw_count_buffer_, 0, sizeof(counts), counts))
+                {
+                    diag.counts_available = true;
+                    diag.early_draw_count =
+                        counts[static_cast<uint32_t>(CullOutputStream::MainEarly)];
+                    diag.shadow_draw_count =
+                        counts[static_cast<uint32_t>(CullOutputStream::Shadow)];
+                    diag.late_draw_count =
+                        counts[static_cast<uint32_t>(CullOutputStream::MainLate)];
+                }
+            }
+        }
+
+        return diag;
     }
 
     bool GPUCullSystem::EnsureHZBResources()
@@ -839,7 +910,8 @@ namespace hgl::ecs
         const VkDeviceSize custom_data_bytes = VkDeviceSize(kCullOutputRows) * 16; // InstanceCustomData (16 B)
 
         const VkBufferUsageFlags gather_usage =
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+            | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
 
         l2w_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.L2WOut", gather_usage, l2w_bytes, l2w_bytes, nullptr,
@@ -885,7 +957,8 @@ namespace hgl::ecs
             meshlet_work_item_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.MeshletWorkItems",
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 work_item_bytes, work_item_bytes, work_item_init.GetData(),
                 graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
             if (!meshlet_work_item_buffer_)
@@ -910,7 +983,8 @@ namespace hgl::ecs
             meshlet_work_item_count_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.MeshletWorkItemCount",
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
                 VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
                 count_init,
@@ -938,7 +1012,8 @@ namespace hgl::ecs
                 "GPUCullSystem.LateMeshletWorkItems",
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                     | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 work_item_bytes,work_item_bytes,work_item_init.GetData(),
                 graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
             if(!late_meshlet_work_item_buffer_)
@@ -960,7 +1035,8 @@ namespace hgl::ecs
                 "GPUCullSystem.LateMeshletWorkItemCount",
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                     | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 count_bytes,count_bytes,count_init.GetData(),
                 graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
             if(!late_meshlet_work_item_count_buffer_)
@@ -1084,7 +1160,8 @@ namespace hgl::ecs
 
             expansion_arena_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelExpansionArena",
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 arena_bytes, arena_bytes, arena_init.data(),
                 graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
             if (!expansion_arena_buffer_) return false;
@@ -1477,6 +1554,7 @@ namespace hgl::ecs
                 prev_l2w_base = tb->GetModelExpansionPrevBaseIndex();
                 late_l2w_base = tb->GetModelExpansionLateBaseIndex();
                 l2w_capacity  = kMaxVisibleEntities;
+                l2w_data_buffer_ = tb->GetTransformDataBuffer();
             }
         }
 
@@ -1997,7 +2075,47 @@ namespace hgl::ecs
            && !part_history_buffer_.MarkWriteContentsProduced())
             return false;
 
+        PublishDiagnosticCaptures();
+
         return true;
+    }
+
+    void GPUCullSystem::PublishDiagnosticCaptures()
+    {
+        if(!device_ || !context_)
+            return;
+
+        const uint32_t frame_serial = context_->Runner().FrameCache().frame_serial;
+        if(!frame_serial)
+            return;     // 0 会被 ProcessBuffer 判成 frame_unavailable 并直接失败挂起请求
+
+        const VkQueue queue = device_->GetGraphicsQueue();
+        const uint64_t world_id = context_->Runner().GetRenderDiagnosticWorldID();
+
+        auto publish = [&](const uint64_t capture_id,graph::DeviceBuffer *buffer,uint64_t &serial)
+        {
+            if(capture_id && buffer)
+                graph::DebugCaptureQueue::ProcessBuffer(
+                    capture_id,buffer,++serial,queue,true,world_id,frame_serial);
+        };
+
+        publish(draw_count_capture_id_,draw_count_buffer_,draw_count_capture_serial_);
+        publish(expansion_arena_capture_id_,expansion_arena_buffer_,expansion_arena_capture_serial_);
+        publish(meshlet_work_item_capture_id_,meshlet_work_item_buffer_,
+                meshlet_work_item_capture_serial_);
+        publish(meshlet_work_item_count_capture_id_,meshlet_work_item_count_buffer_,
+                meshlet_work_item_count_capture_serial_);
+        publish(late_meshlet_work_item_capture_id_,late_meshlet_work_item_buffer_,
+                late_meshlet_work_item_capture_serial_);
+        publish(late_meshlet_work_item_count_capture_id_,late_meshlet_work_item_count_buffer_,
+                late_meshlet_work_item_count_capture_serial_);
+        publish(cmds_out_capture_id_,cmds_out_buffer_,cmds_out_capture_serial_);
+
+        // L2W 展开段矩阵表：指针每帧由 WriteModelExpansionArena 取得，注册只做一次。
+        if(!l2w_data_capture_id_ && l2w_data_buffer_)
+            l2w_data_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                l2w_data_buffer_, "ECS.LocalToWorld");
+        publish(l2w_data_capture_id_,l2w_data_buffer_,l2w_data_capture_serial_);
     }
 
     void GPUCullSystem::Update(float delta_time)

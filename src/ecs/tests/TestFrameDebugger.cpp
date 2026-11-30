@@ -256,6 +256,32 @@ int main()
        || selected.world_id!=42 || selected.frame_serial!=5
        || selected.snapshot_sequence==0)
         return 8;
+
+    FrameDebugger::CullDiagnosticsUpdate cull_diag{};
+    cull_diag.available=true;
+    cull_diag.counts_available=true;
+    cull_diag.early_draw_count=0;
+    cull_diag.late_draw_count=100;
+    cull_diag.shadow_draw_count=7;
+    cull_diag.hzb_mode=2;
+    cull_diag.history_valid=true;
+    cull_diag.history_read_index=0;
+    cull_diag.history_write_index=1;
+    cull_diag.zero_gen_active_count=5;
+    FrameDebugger::UpdatePipelineInspectionCullDiagnostics(42,5,cull_diag);
+    if(!FrameDebugger::GetPipelineInspection(42,5,selected)
+       || !selected.cull_diagnostics_available
+       || !selected.cull_streams_available
+       || selected.early_draw_count!=0
+       || selected.late_draw_count!=100
+       || selected.shadow_draw_count!=7
+       || selected.hzb_mode!=2
+       || !selected.history_valid
+       || selected.history_read_index!=0
+       || selected.history_write_index!=1
+       || selected.zero_gen_active_count!=5)
+        return 9;
+
     FrameDebugger::PipelineInspectionSnapshot other=snap;
     other.world_id=84;
     other.frame_serial=6;
@@ -264,6 +290,15 @@ int main()
        || selected.world_id!=42 || selected.frame_serial!=5
        || FrameDebugger::GetPipelineInspection(84,5,selected))
         return 8;
+    if(!FrameDebugger::GetPipelineInspection(84,6,selected)
+       || selected.cull_diagnostics_available)
+        return 9;
+
+    FrameDebugger::UpdatePipelineInspectionCullDiagnostics(84,6,cull_diag);
+    if(!FrameDebugger::GetPipelineInspection(42,5,selected)
+       || selected.world_id!=42 || selected.late_draw_count!=100)
+        return 9;
+
     const hgl::AnsiString inspection=FrameDebugger::GetPipelineInspectionJSON();
     if(!::strstr(inspection.c_str(),"\"funnel\":{")
        || !::strstr(inspection.c_str(),"\"cache_state\":{")
@@ -277,11 +312,47 @@ int main()
        || !::strstr(inspection.c_str(),"\"collect_candidates\":0")
        || !::strstr(inspection.c_str(),"\"batch_status\":\"batched\"")
        || !::strstr(inspection.c_str(),"\"frame_id_domain\":\"gpu_cull_dispatch_sequence\"")
-       || !::strstr(inspection.c_str(),"\"included_in_pipeline_snapshot\":false"))
+       || !::strstr(inspection.c_str(),"\"included_in_pipeline_snapshot\":false")
+       || !::strstr(inspection.c_str(),
+                    "\"cull_streams\":{\"available\":true,\"early_draw_count\":0,"
+                    "\"late_draw_count\":100,\"reason\":null,\"shadow_draw_count\":7}")
+       || !::strstr(inspection.c_str(),
+                    "\"part_history\":{\"available\":true,\"history_valid\":true,"
+                    "\"hzb_mode\":\"TwoPhase\",\"read_index\":0,\"write_index\":1,"
+                    "\"zero_generation_entities\":5}"))
     {
         GLogError(u8"Pipeline inspection JSON lost structure or escaping");
         return 8;
     }
+
+    FrameDebugger::CullDiagnosticsUpdate unavailable_diag{};
+    unavailable_diag.available=true;
+    unavailable_diag.counts_available=false;
+    unavailable_diag.hzb_mode=2;
+    unavailable_diag.history_valid=true;
+    FrameDebugger::UpdatePipelineInspectionCullDiagnostics(84,6,unavailable_diag);
+    const hgl::AnsiString unavailable_json=FrameDebugger::GetPipelineInspectionJSON();
+    if(!::strstr(unavailable_json.c_str(),
+                 "\"cull_streams\":{\"available\":false,\"early_draw_count\":null,"
+                 "\"late_draw_count\":null,\"reason\":\"counts_not_synchronized\","
+                 "\"shadow_draw_count\":null}"))
+        return 9;
+
+    FrameDebugger::PipelineInspectionSnapshot held{};
+    held.valid=true;
+    held.world_id=90;
+    held.frame_serial=7;
+    FrameDebugger::HoldPipelineInspection(held);
+    if(FrameDebugger::GetPipelineInspection(90,7,selected))
+        return 9;   // 暂存期间不得对外可见
+    FrameDebugger::CommitHeldPipelineInspection(90,7,cull_diag);
+    if(!FrameDebugger::GetPipelineInspection(90,7,selected)
+       || !selected.cull_diagnostics_available
+       || !selected.cull_streams_available
+       || selected.late_draw_count!=100
+       || selected.hzb_mode!=2)
+        return 9;
+
     const hgl::AnsiString dropped=FrameDebugger::TraceEntityPipelineJSON("ch\"ess",84,6);
     if(!::strstr(dropped.c_str(),"\"status\":\"Dropped\"")
        || !::strstr(dropped.c_str(),"ch\\\"ess"))

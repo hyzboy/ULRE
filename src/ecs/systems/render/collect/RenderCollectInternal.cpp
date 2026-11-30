@@ -9,9 +9,12 @@
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/module/RenderPassManager.h>
+#include <hgl/graph/module/ShaderProgramManager.h>
+#include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/vk/VKRenderPass.h>
 #include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKShaderProgram.h>
 #include <hgl/vk/VKTexture.h>
 
 namespace hgl::ecs
@@ -205,6 +208,7 @@ namespace hgl::ecs
                 {
                     if(!forward_program)
                         return false;
+                    result.program = forward_program;
                     result.pipeline = depth_pass->CreatePipeline(
                         forward_program,recipe,&result.config);
                     if(result.pipeline)
@@ -217,6 +221,7 @@ namespace hgl::ecs
                         GLogWarning(u8"[RenderCollect] Alpha-test depth role has no ShadowDepth program");
                         return false;
                     }
+                    result.program = shadow_program;
                     result.pipeline = depth_pass->CreatePipeline(
                         shadow_program,recipe,&result.config);
                     if(result.pipeline)
@@ -231,6 +236,57 @@ namespace hgl::ecs
                 }
 
                 return true;
+            }
+
+            graph::ShaderProgram *AcquireDepthPrepassProgram(
+                ECSContext *world,
+                const graph::mtl::MaterialRecipe &recipe,
+                const graph::PrimitiveType primitive_type,
+                const graph::GeometryVertexFormat *vertex_format,
+                const bool use_meshlet_task_pipeline)
+            {
+                auto *graphics = world
+                    ? world->Environment().GetGraphicsContext() : nullptr;
+                auto *material_manager =
+                    graphics ? graphics->GetMaterialManager() : nullptr;
+                if(!material_manager)
+                {
+                    GLogWarning(u8"[RenderCollect] Depth-prepass program has no material manager");
+                    return nullptr;
+                }
+
+                graph::mtl::ResolvedMaterial definition{};
+                if(!ResolveResolvedMaterial(recipe,definition))
+                    return nullptr;
+
+                graph::mtl::MaterialBuildRequest request{};
+                request.recipe = recipe;
+                request.primitive_type = primitive_type;
+                request.geometry_vertex_format = vertex_format;
+                request.shader_program_purpose =
+                    graph::mtl::ShaderProgramPurpose::ShadowDepth;
+                request.use_meshlet_task_pipeline = use_meshlet_task_pipeline;
+                if(!graph::SelectCurrentScenePassProfileRequest(
+                        definition,request,request.render_template_request))
+                {
+                    GLogWarning(u8"[RenderCollect] Could not select ShadowDepth depth-prepass program");
+                    return nullptr;
+                }
+
+                return material_manager->AcquireShaderProgram(request);
+            }
+
+            bool ProgramUsesMeshletTask(const graph::ShaderProgram *program)
+            {
+                if(!program)
+                    return false;
+
+                const auto &stages = program->GetStageList();
+                for(int i=0;i<stages.GetCount();++i)
+                    if(stages[i].stage==VK_SHADER_STAGE_TASK_BIT_EXT)
+                        return true;
+
+                return false;
             }
         }//namespace render_collect
     }//namespace detail

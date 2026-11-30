@@ -463,5 +463,148 @@ class MCPReviewFixTests(unittest.TestCase):
         self.assertEqual(sync_rule["status"], "PASS")
 
 
+    def test_audit_zero_generation_violation(self):
+        snapshot = self._clean_audit_snapshot()
+        snapshot["part_history"] = {
+            "available": True, "hzb_mode": "TwoPhase", "history_valid": True,
+            "read_index": 0, "write_index": 1, "zero_generation_entities": 3,
+        }
+        snapshot["cull_streams"] = {
+            "available": True, "early_draw_count": 300,
+            "late_draw_count": 0, "shadow_draw_count": 10,
+        }
+        result = self._audit(snapshot, 31)
+        self.assertEqual(result["status"], "FAIL")
+        rule = next(r for r in result["rules"]
+                    if r["rule"] == "ActiveEntityZeroGenerationViolation")
+        self.assertEqual(rule["status"], "FAIL")
+        self.assertEqual(rule["evidence"]["zero_generation_entities_count"], 3)
+        starvation = next(r for r in result["rules"]
+                          if r["rule"] == "TwoPhaseHistoryStarvation")
+        self.assertEqual(starvation["status"], "PASS")
+
+    def test_audit_zero_generation_from_trace_samples(self):
+        snapshot = self._clean_audit_snapshot()
+        snapshot["part_history"] = {
+            "available": True, "hzb_mode": "TwoPhase", "history_valid": True,
+            "read_index": 0, "write_index": 1, "zero_generation_entities": 0,
+        }
+        snapshot["cull_streams"] = {
+            "available": True, "early_draw_count": 300,
+            "late_draw_count": 0, "shadow_draw_count": 10,
+        }
+        snapshot["entity_trace"] = {"samples": [
+            {"name": "stale_entity", "entity_id": 7, "generation": 0},
+            {"name": "live_entity", "entity_id": 8, "generation": 2},
+        ]}
+        result = self._audit(snapshot, 32)
+        rule = next(r for r in result["rules"]
+                    if r["rule"] == "ActiveEntityZeroGenerationViolation")
+        self.assertEqual(rule["status"], "FAIL")
+        self.assertIn("stale_entity", rule["evidence"]["violating_samples"])
+
+    def test_audit_two_phase_history_starvation(self):
+        snapshot = self._clean_audit_snapshot()
+        snapshot["part_history"] = {
+            "available": True, "hzb_mode": "TwoPhase", "history_valid": True,
+            "read_index": 0, "write_index": 1, "zero_generation_entities": 0,
+        }
+        snapshot["cull_streams"] = {
+            "available": True, "early_draw_count": 0,
+            "late_draw_count": 300, "shadow_draw_count": 10,
+        }
+        result = self._audit(snapshot, 33)
+        self.assertEqual(result["status"], "FAIL")
+        rule = next(r for r in result["rules"]
+                    if r["rule"] == "TwoPhaseHistoryStarvation")
+        self.assertEqual(rule["status"], "FAIL")
+        self.assertEqual(rule["evidence"]["early_draw_count"], 0)
+        self.assertEqual(rule["evidence"]["late_draw_count"], 300)
+
+    def test_audit_two_phase_fixed_counts_pass(self):
+        snapshot = self._clean_audit_snapshot()
+        snapshot["part_history"] = {
+            "available": True, "hzb_mode": "TwoPhase", "history_valid": True,
+            "read_index": 0, "write_index": 1, "zero_generation_entities": 0,
+        }
+        snapshot["cull_streams"] = {
+            "available": True, "early_draw_count": 300,
+            "late_draw_count": 0, "shadow_draw_count": 10,
+        }
+        result = self._audit(snapshot, 34)
+        self.assertEqual(result["status"], "PASS")
+        for name in ("ActiveEntityZeroGenerationViolation",
+                     "TwoPhaseHistoryStarvation"):
+            rule = next(r for r in result["rules"] if r["rule"] == name)
+            self.assertEqual(rule["status"], "PASS")
+
+    def test_audit_two_phase_cold_start_and_unavailable_counts(self):
+        cold = self._clean_audit_snapshot()
+        cold["part_history"] = {
+            "available": True, "hzb_mode": "TwoPhase", "history_valid": False,
+            "read_index": 0, "write_index": 1, "zero_generation_entities": 0,
+        }
+        cold["cull_streams"] = {"available": False, "reason": "counts_not_synchronized"}
+        result = self._audit(cold, 35)
+        rule = next(r for r in result["rules"]
+                    if r["rule"] == "TwoPhaseHistoryStarvation")
+        self.assertEqual(rule["status"], "PASS")
+        self.assertEqual(rule["reason"], "cold_start_history_invalid")
+
+        synced = self._clean_audit_snapshot()
+        synced["part_history"] = {
+            "available": True, "hzb_mode": "TwoPhase", "history_valid": True,
+            "read_index": 0, "write_index": 1, "zero_generation_entities": 0,
+        }
+        synced["cull_streams"] = {"available": False, "reason": "counts_not_synchronized"}
+        result = self._audit(synced, 36)
+        rule = next(r for r in result["rules"]
+                    if r["rule"] == "TwoPhaseHistoryStarvation")
+        self.assertEqual(rule["status"], "UNKNOWN")
+        self.assertEqual(rule["reason"], "counts_not_synchronized")
+
+        legacy = self._clean_audit_snapshot()
+        result = self._audit(legacy, 37)
+        for name in ("ActiveEntityZeroGenerationViolation",
+                     "TwoPhaseHistoryStarvation"):
+            rule = next(r for r in result["rules"] if r["rule"] == name)
+            self.assertEqual(rule["status"], "UNKNOWN")
+
+    @staticmethod
+    def _clean_audit_snapshot(frame_serial=30):
+        return {
+            "valid": True,
+            "schema_version": 2,
+            "world_id": 1,
+            "frame_serial": frame_serial,
+            "coverage": {"collect": {"available": True, "complete": True,
+                                     "reason": None}},
+            "funnel": {"passed_can_render": 10, "collect_candidates": 10,
+                       "collected_items": 10, "batched_items": 10,
+                       "batch_count": 1, "gpu_draw_count": None,
+                       "gpu_draw_count_available": False},
+            "cache_state": {
+                "fast_path_engaged": False, "last_collect_steady": True,
+                "has_pending_resources": False, "snapshot_ready": True,
+                "snapshot_topology_rev": 1, "world_topology_rev": 1,
+                "vram_readback_count": 0, "collect_cache_replay_us": 100,
+            },
+            "drops": {},
+        }
+
+    def _audit(self, snapshot, request_id):
+        original = mcp_server.call_engine
+        mcp_server.call_engine = lambda method, params=None: snapshot
+        try:
+            response = mcp_server.handle({
+                "id": request_id,
+                "method": "tools/call",
+                "params": {"name": "audit_cache_invariants", "arguments": {}},
+            })
+        finally:
+            mcp_server.call_engine = original
+        return json.loads(response["result"]["content"][0]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()

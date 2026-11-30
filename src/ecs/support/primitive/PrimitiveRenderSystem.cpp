@@ -41,7 +41,9 @@ namespace hgl::ecs
     void PrimitiveRenderSystem::RenderBatches(ECSContext* context,
                                               hgl::graph::RenderCmdBuffer* cmdBuffer,
                                               hgl::graph::mtl::RenderLayer layer,
-                                              CullOutputStreamMask output_stream_mask)
+                                              CullOutputStreamMask output_stream_mask,
+                                              const PrimitiveBatchRenderMode mode,
+                                              const bool enable_meshlet_hiz)
     {
         if (!context || !cmdBuffer)
             return;
@@ -76,16 +78,42 @@ namespace hgl::ecs
                 continue;
 
             const hgl::graph::mtl::RenderLayer batch_layer = GetBatchRenderLayer(batch);
-            if (layer != batch_layer)
+            if (mode!=PrimitiveBatchRenderMode::TransparentAndOverlay
+                && layer != batch_layer)
+                continue;
+
+            const bool depth_role =
+                batch->depth_prepass_role!=MaterialDepthPrepassRole::None;
+            if((mode==PrimitiveBatchRenderMode::DepthPrepass
+                    || mode==PrimitiveBatchRenderMode::UnifiedOpaque)
+                && !depth_role)
+                continue;
+            if(mode==PrimitiveBatchRenderMode::TransparentAndOverlay
+                && depth_role)
                 continue;
 
             const auto& key = batch->key;
             if (!key.shader_program || !key.pipeline)
                 continue;
 
-            auto* renderer = batch->renderer;
+            auto *renderer = mode==PrimitiveBatchRenderMode::DepthPrepass
+                ? batch->depth_prepass_renderer
+                : batch->renderer;
             if (!renderer)
                 continue;
+
+            graph::mtl::MaterialPipelineConfig unified_config{};
+            const graph::mtl::MaterialPipelineConfig *config_override = nullptr;
+            if(mode==PrimitiveBatchRenderMode::DepthPrepass)
+                config_override = &batch->depth_prepass_config;
+            else if(mode==PrimitiveBatchRenderMode::UnifiedOpaque)
+            {
+                unified_config = batch->pipeline_config;
+                unified_config.depth_test = true;
+                unified_config.depth_write = false;
+                unified_config.depth_compare_op = VK_COMPARE_OP_EQUAL;
+                config_override = &unified_config;
+            }
 
             renderer->Render(cmdBuffer,
                              batch->transform_buffer,
@@ -93,8 +121,51 @@ namespace hgl::ecs
                              context->Environment().GetRenderContext(),
                              context->GetActiveCameraRow(),
                              context->Runner().PassScope().IsShadowPass() ? RenderPassSlot::Shadow : RenderPassSlot::Main,
-                             output_stream_mask);
+                             output_stream_mask,
+                             config_override,
+                             enable_meshlet_hiz);
         }
+
+    }
+
+    void PrimitiveRenderSystem::RenderDepthPrepass(
+        ECSContext *context,
+        hgl::graph::RenderCmdBuffer *cmdBuffer,
+        const hgl::shader::contract::CullOutputStream stream,
+        const bool enable_meshlet_hiz)
+    {
+        CullOutputStreamMask mask;
+        if(stream==hgl::shader::contract::CullOutputStream::MainEarly)
+            mask = CullOutputStreamMask::EarlyOnly;
+        else if(stream==hgl::shader::contract::CullOutputStream::MainLate)
+            mask = CullOutputStreamMask::LateOnly;
+        else
+        {
+            GLogError(u8"[PrimitiveRenderSystem] Depth prepass requires a main-view output stream");
+            return;
+        }
+
+        RenderBatches(context,cmdBuffer,hgl::graph::mtl::RenderLayer::Scene,
+                      mask,PrimitiveBatchRenderMode::DepthPrepass,
+                      enable_meshlet_hiz);
+    }
+
+    void PrimitiveRenderSystem::RenderUnifiedOpaque(
+        ECSContext *context,
+        hgl::graph::RenderCmdBuffer *cmdBuffer)
+    {
+        RenderBatches(context,cmdBuffer,hgl::graph::mtl::RenderLayer::Scene,
+                      CullOutputStreamMask::EarlyAndLate,
+                      PrimitiveBatchRenderMode::UnifiedOpaque,true);
+    }
+
+    void PrimitiveRenderSystem::RenderTransparentAndOverlay(
+        ECSContext *context,
+        hgl::graph::RenderCmdBuffer *cmdBuffer)
+    {
+        RenderBatches(context,cmdBuffer,hgl::graph::mtl::RenderLayer::Scene,
+                      CullOutputStreamMask::LateOnly,
+                      PrimitiveBatchRenderMode::TransparentAndOverlay,true);
     }
 
     void PrimitiveRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::graph::RenderCmdBuffer* cmdBuffer)

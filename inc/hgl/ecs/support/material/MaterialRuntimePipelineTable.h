@@ -82,6 +82,7 @@ namespace hgl::ecs
             graph::mtl::MaterialPipelineConfig config;
 
             graph::Pipeline *depth_prepass_pipeline = nullptr;
+            graph::ShaderProgram *depth_prepass_program = nullptr;
             graph::mtl::MaterialPipelineConfig depth_prepass_config;
             MaterialDepthPrepassRole depth_prepass_role =
                 MaterialDepthPrepassRole::None;
@@ -102,6 +103,7 @@ namespace hgl::ecs
         void SetDepthPrepass(EntityID id, graph::RenderPass *pass,
                              MaterialDepthPrepassRole role,
                              graph::Pipeline *depth_prepass_pipeline,
+                             graph::ShaderProgram *depth_prepass_program,
                              const graph::mtl::MaterialPipelineConfig &config,
                              uint32_t shading_group = 0)
         {
@@ -109,6 +111,7 @@ namespace hgl::ecs
             entry.pass = pass;
             entry.depth_prepass_role = role;
             entry.depth_prepass_pipeline = depth_prepass_pipeline;
+            entry.depth_prepass_program = depth_prepass_program;
             entry.depth_prepass_config = config;
         }
 
@@ -150,6 +153,13 @@ namespace hgl::ecs
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
             return entry ? entry->depth_prepass_pipeline : nullptr;
+        }
+
+        graph::ShaderProgram *GetDepthPrepassProgram(
+            EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
+        {
+            const Entry *entry = FindEntry(id, pass, shading_group);
+            return entry ? entry->depth_prepass_program : nullptr;
         }
 
         graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(

@@ -16,6 +16,7 @@
 #include<hgl/vk/VK.h>
 #include <hgl/ecs/core/render/RenderItem.h>
 #include<hgl/mtl/MeshShaderLimits.h>
+#include <hgl/mtl/PipelineConfig.h>
 #include<hgl/graph/geo/VKGeometry.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 
@@ -100,6 +101,8 @@ namespace hgl::ecs
                     graph::RenderContext *render_context,
                     uint32_t camera_row,
                     uint32_t pass_index,
-                    CullOutputStreamMask output_stream_mask = CullOutputStreamMask::EarlyOnly);
+                    CullOutputStreamMask output_stream_mask = CullOutputStreamMask::EarlyOnly,
+                    const graph::mtl::MaterialPipelineConfig *pipeline_config_override = nullptr,
+                    bool enable_meshlet_hiz = false);
     };
 }//namespace hgl::ecs

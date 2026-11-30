@@ -40,6 +40,10 @@ namespace hgl::ecs
      */
     class WorldRenderRunner
     {
+    public:
+        using RenderSystemOverrideFn =
+            void (*)(System *,graph::RenderCmdBuffer *,float,void *);
+
     private:
         ECSContext *context = nullptr;
 
@@ -125,6 +129,12 @@ namespace hgl::ecs
         bool ExecuteScheduledGraphicsPass(const char *name,
                                           FramePassScheduler::GraphicsRecordFn record,
                                           void *user_data);
+        bool ExecuteScheduledMainFrame(
+            const char *name,
+            FramePassScheduler::GraphicsRecordFn record,
+            void *user_data,
+            float delta_time);
+        bool ExecuteScheduledTwoPhaseMainFrame(float delta_time);
 
         // ── 离屏渲染与主渲染入口 ──
         bool RenderTo(const RenderPassRequest &req);
@@ -147,6 +157,12 @@ namespace hgl::ecs
         void RunRenderPhaseUpdates(ExecutionPhase phase, float deltaTime);
         void RunRenderPhaseUpdates(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime);
         void RunSystemUpdate(System *system, float deltaTime);
-        void RunRenderSystemsInRange(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime);
+        void RunRenderSystemsInRange(
+            ExecutionPhase minPhase,
+            ExecutionPhase maxPhase,
+            float deltaTime,
+            System *override_system = nullptr,
+            RenderSystemOverrideFn override_fn = nullptr,
+            void *override_user_data = nullptr);
     };
 } // namespace hgl::ecs

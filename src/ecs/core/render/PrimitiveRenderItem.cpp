@@ -103,6 +103,15 @@ namespace hgl::ecs
             : nullptr;
     }
 
+    hgl::graph::ShaderProgram *PrimitiveRenderItem::GetDepthPrepassProgram(
+        hgl::graph::RenderPass *render_pass) const
+    {
+        return context
+            ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassProgram(
+                  entity_id,render_pass)
+            : nullptr;
+    }
+
     hgl::graph::mtl::MaterialPipelineConfig PrimitiveRenderItem::GetDepthPrepassConfig(
         hgl::graph::RenderPass *render_pass) const
     {

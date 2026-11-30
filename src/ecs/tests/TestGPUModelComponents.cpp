@@ -335,6 +335,27 @@ namespace
         EXPECT(EntityGPUTable::IsActive(*row));
     }
 
+    void TestEntityGPUTableZeroGenerationSentinel()
+    {
+        EntityGPUTable table;
+        const EntityID id{ 2u, 0u };   // 历史缺陷形态：generation 为 0
+        table.Activate(id);
+
+        EntityGPU *row = table.Row(id);
+        EXPECT(row != nullptr);
+        EXPECT(row && row->entity_generation == 1u);   // 写入侧兜底到 1
+        EXPECT(table.CountActiveZeroGeneration() == 0u);
+
+        if (row)
+        {
+            row->entity_generation = 0u;               // 模拟未来回归
+            EXPECT(table.CountActiveZeroGeneration() == 1u);
+        }
+
+        table.Deactivate(id);
+        EXPECT(table.CountActiveZeroGeneration() == 0u);
+    }
+
     void TestComponentRefreshPreservesTransformRow()
     {
         ECSContext ctx;
@@ -455,6 +476,7 @@ int main(int argc, char **argv)
     TestStaticDynamicTransformConvention();
     TestRingLayoutPrevBase();
     TestEntityGPUTablePrevTransform();
+    TestEntityGPUTableZeroGenerationSentinel();
     TestComponentRefreshPreservesTransformRow();
     TestWorldEntityRenderStateLifecycle();
     TestContextEntityRenderStateFacade();

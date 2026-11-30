@@ -40,6 +40,21 @@ namespace hgl::ecs
         TwoPhase // Requires EarlyDepthPrepass and LateDepthPrepass scheduler stages.
     };
 
+    /// 两阶段剔除诊断快照。仅在诊断会话（DebugBridge）中采集分流计数与世代哨兵。
+    struct CullDiagnostics
+    {
+        bool     available                = false;
+        bool     counts_available         = false;
+        uint32_t early_draw_count         = 0;   ///< CullOutputStream::MainEarly
+        uint32_t late_draw_count          = 0;   ///< CullOutputStream::MainLate
+        uint32_t shadow_draw_count        = 0;   ///< CullOutputStream::Shadow
+        uint32_t hzb_mode                 = 0;   ///< 0 Off / 1 Single / 2 TwoPhase
+        bool     history_valid            = false;
+        uint32_t history_read_index       = 0;
+        uint32_t history_write_index      = 1;
+        uint32_t zero_generation_entities = 0;
+    };
+
     /**
      * GPU 剔除系统（T3d-1b）
      * 
@@ -356,6 +371,11 @@ namespace hgl::ecs
         bool CommitPartHistoryFrame(bool submission_succeeded);
         bool MarkPartHistoryWriteContentsProduced();
         bool IsPartHistoryValid() const { return part_history_buffer_.IsHistoryValid(); }
+        uint32_t GetPartHistoryReadIndex() const { return part_history_buffer_.GetReadIndex(); }
+        uint32_t GetPartHistoryWriteIndex() const { return part_history_buffer_.GetWriteIndex(); }
+        /// 采集两阶段剔除诊断：HZB 模式、提交后历史状态、分流计数（仅诊断会话回读）
+        /// 与 Active 且 generation == 0 的实体数。仅应在主帧提交后调用。
+        CullDiagnostics CollectCullDiagnostics();
         void NotifyDepthRendered() { ++depth_rendered_frames_; }
         void SetHZBCullingEnabled(bool enabled)
         { hzb_mode_ = enabled ? HZBMode::Single : HZBMode::Off; }
@@ -586,6 +606,30 @@ namespace hgl::ecs
         uint32_t dispatch_count_ = 0;   ///< 成功派发帧数（IsDispatchSettled 判据）
         uint64_t draw_count_capture_id_ = 0;
         uint64_t draw_count_capture_serial_ = 0;
+        /// 两阶段诊断：Late 侧工作项/计数与 arena 的读回注册位。
+        /// 注册后仍须**逐帧** `ProcessBuffer`，否则桥接侧请求会永久停留在 Queued。
+        uint64_t expansion_arena_capture_id_ = 0;
+        uint64_t expansion_arena_capture_serial_ = 0;
+        uint64_t meshlet_work_item_capture_id_ = 0;
+        uint64_t meshlet_work_item_capture_serial_ = 0;
+        uint64_t meshlet_work_item_count_capture_id_ = 0;
+        uint64_t meshlet_work_item_count_capture_serial_ = 0;
+        uint64_t late_meshlet_work_item_capture_id_ = 0;
+        uint64_t late_meshlet_work_item_capture_serial_ = 0;
+        uint64_t late_meshlet_work_item_count_capture_id_ = 0;
+        uint64_t late_meshlet_work_item_count_capture_serial_ = 0;
+        /// 绘制命令表（`MeshDrawCommand{geometry_id, first_instance}`）：task 阶段
+        /// 的 `instance_row` 完全由这里的 `first_instance` 决定，此前不可读。
+        uint64_t cmds_out_capture_id_ = 0;
+        uint64_t cmds_out_capture_serial_ = 0;
+        /// 展开段矩阵表的真身（`pc_root.addr_l2w`）：`mats[late_l2w_base_row + row]`。
+        /// 该段若未写，矩阵为全零 ⇒ 几何塌到原点、剔除测试全部静默放行。
+        graph::DeviceBuffer *l2w_data_buffer_ = nullptr;
+        uint64_t l2w_data_capture_id_ = 0;
+        uint64_t l2w_data_capture_serial_ = 0;
+        /// 两阶段（scheduled）剔除路径不经旧的 `cull_queue_->Submit` 汇总点，
+        /// 因此不能只靠那条路径发布读回。本函数在每个剔除记录点发布一次。
+        void PublishDiagnosticCaptures();
         /// 诊断台架（P2-2）：HZB Mip 链整缓冲读回的注册位。仅在 DebugBridge 开启时注册；
         /// 只有存在挂起读回请求的帧才真正派发 HZB reduce，不改变生产帧的 GPU 工作量。
         uint64_t hzb_capture_id_ = 0;

@@ -6,6 +6,14 @@
 
 namespace hgl::ecs
 {
+    enum class PrimitiveBatchRenderMode : uint8_t
+    {
+        Standard,
+        DepthPrepass,
+        UnifiedOpaque,
+        TransparentAndOverlay
+    };
+
     /**
      * PrimitiveRenderSystem - RenderDrawSubmit phase for primitives
      *
@@ -24,7 +32,17 @@ namespace hgl::ecs
         static void RenderBatches(ECSContext* context,
                                   hgl::graph::RenderCmdBuffer* cmd,
                                   hgl::graph::mtl::RenderLayer layer,
-                                  CullOutputStreamMask output_stream_mask = CullOutputStreamMask::EarlyOnly);
+                                  CullOutputStreamMask output_stream_mask = CullOutputStreamMask::EarlyOnly,
+                                  PrimitiveBatchRenderMode mode = PrimitiveBatchRenderMode::Standard,
+                                  bool enable_meshlet_hiz = false);
+        static void RenderDepthPrepass(ECSContext *context,
+                                       hgl::graph::RenderCmdBuffer *cmd,
+                                       hgl::shader::contract::CullOutputStream stream,
+                                       bool enable_meshlet_hiz);
+        static void RenderUnifiedOpaque(ECSContext *context,
+                                        hgl::graph::RenderCmdBuffer *cmd);
+        static void RenderTransparentAndOverlay(ECSContext *context,
+                                                hgl::graph::RenderCmdBuffer *cmd);
 
     private:
         void OnRender(RenderPipelineBase* pipeline, hgl::graph::RenderCmdBuffer* cmd) override;

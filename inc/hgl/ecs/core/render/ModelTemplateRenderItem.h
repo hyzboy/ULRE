@@ -100,6 +100,15 @@ namespace hgl::ecs
                 : nullptr;
         }
 
+        graph::ShaderProgram *GetDepthPrepassProgram(
+            graph::RenderPass *render_pass) const override
+        {
+            return context
+                ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassProgram(
+                      entity_id,render_pass,shading_group)
+                : nullptr;
+        }
+
         graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
             graph::RenderPass *render_pass) const override
         {

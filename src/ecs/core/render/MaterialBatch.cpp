@@ -18,12 +18,18 @@ namespace hgl::ecs
         , device(dev)
         , buffer_manager(bm)
         , renderer(nullptr)
+        , depth_prepass_renderer(nullptr)
     {
         if (key.shader_program && key.pipeline)
         {
             // Create ECS renderer
             renderer = new PipelineMaterialRenderer(key.shader_program, key.pipeline);
         }
+        if(key.depth_prepass_role!=MaterialDepthPrepassRole::None
+            && key.depth_prepass_program
+            && key.depth_prepass_pipeline)
+            depth_prepass_renderer = new PipelineMaterialRenderer(
+                key.depth_prepass_program,key.depth_prepass_pipeline);
     }
 
     MaterialBatch::~MaterialBatch()
@@ -32,6 +38,8 @@ namespace hgl::ecs
         // ⇒ 析构不再释放任何 per-batch 表（GPU 输出由 GPUCullSystem 拥有）。
         if (renderer)
             delete renderer;
+        if (depth_prepass_renderer)
+            delete depth_prepass_renderer;
     }
 
     void MaterialBatch::Clear()

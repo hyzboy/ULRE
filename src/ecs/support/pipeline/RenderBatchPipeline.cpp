@@ -737,12 +737,18 @@ namespace hgl::ecs
                 prim_item
                     ? prim_item->GetDepthPrepassPipeline(current_render_pass)
                     : nullptr;
+            graph::ShaderProgram *depth_prepass_program =
+                prim_item
+                    ? prim_item->GetDepthPrepassProgram(current_render_pass)
+                    : nullptr;
             if(depth_prepass_role!=MaterialDepthPrepassRole::None
-                && !depth_prepass_pipeline)
+                && (!depth_prepass_pipeline || !depth_prepass_program))
             {
-                GLogWarning(u8"[RenderBatchPipeline] Missing depth-prepass pipeline for entity=%u; routing it as role=None",
+                GLogWarning(u8"[RenderBatchPipeline] Missing depth-prepass pipeline/program for entity=%u; routing it as role=None",
                             prim_item->GetEntityID().index);
                 depth_prepass_role = MaterialDepthPrepassRole::None;
+                depth_prepass_pipeline = nullptr;
+                depth_prepass_program = nullptr;
             }
 
             // EDS 1/2/3：管线对象只由 Shader Stages + FBO 附件格式决定，**不含**渲染状态
@@ -755,6 +761,7 @@ namespace hgl::ecs
                                             ? prim_item->GetPipelineConfig(current_render_pass)
                                             : graph::mtl::MaterialPipelineConfig{},
                                          depth_prepass_pipeline,
+                                         depth_prepass_program,
                                          depth_prepass_role);
             auto* batch_ptr = cache.materialBatches.GetValuePointer(key);
 
@@ -1293,7 +1300,7 @@ namespace hgl::ecs
             snapshot.vram_readback_batch = cache.vram_readback_batch;
             snapshot.vram_readback_other = cache.vram_readback_other;
 
-            hgl::graph::FrameDebugger::SetPipelineInspection(snapshot);
+            hgl::graph::FrameDebugger::HoldPipelineInspection(snapshot);
 
             hgl::graph::FrameDebugger::CpuProfileSnapshot cpu_profile;
             cpu_profile.valid = true;

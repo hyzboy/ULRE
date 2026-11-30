@@ -24,6 +24,8 @@
 #include<hgl/graph/ShaderBufferSources.h>
 #include<hgl/vk/VKBufferReadback.h>
 #include<hgl/common/DebugChannel.h>
+#include<hgl/time/Time.h>
+#include<hgl/vk/FrameDebugger.h>
 
 namespace hgl::ecs
 {
@@ -48,16 +50,40 @@ namespace hgl::ecs
             // T4c3c：切片**按当前 pass** 取（批对象跨 pass 共享，两 pass 各有自己的块/扇区）。
             const MaterialBatch::GpuSlice &slice = cur_owner_batch->GetGpuSlice(cur_pass_index);
             const uint32_t pass_block_base = GPUCullSystem::BatchBlockBase(cur_pass_index);
-            if(slice.cmd_base < pass_block_base)
+            const bool slice_valid = slice.cmd_base >= pass_block_base;
+            const uint32_t local_bucket_base = slice_valid ? slice.cmd_base - pass_block_base : 0u;
+            const uint32_t first = slice_valid
+                                 ? GPUCullSystem::OutputStreamCommandBase(stream,local_bucket_base)
+                                 : 0u;
+            const uint32_t cmd_count = slice.cmd_count;
+
+            // 派发真值：GPU 侧状态读不到时，这一条记录足以区分
+            // "ICB 有命令但 flush 没发/发错偏移" 与 "flush 发了、问题在更下游"。
+            {
+                graph::FrameDebugger::DispatchTraceEntry trace{};
+                trace.timestamp_ms     = hgl::GetUptimeMs();
+                trace.stage            = static_cast<uint32_t>(
+                                             graph::FrameDebugger::DispatchStage::IndirectFlush);
+                trace.stream           = static_cast<uint32_t>(stream);
+                trace.pass_index       = cur_pass_index;
+                trace.cmd_base         = first;
+                trace.cmd_count        = cmd_count;
+                trace.slice_cmd_base   = slice.cmd_base;
+                trace.slice_inst_base  = slice.inst_base;
+                trace.slice_inst_rows  = slice.inst_rows;
+                trace.gpu_driven       = cur_owner_batch->gpu_driven_override ? 1u : 0u;
+                trace.has_icb          = 1u;
+                trace.slice_valid      = slice_valid ? 1u : 0u;
+                trace.issued           = (slice_valid && cmd_count) ? 1u : 0u;
+                graph::FrameDebugger::RecordDispatchTrace(trace);
+            }
+
+            if(!slice_valid)
             {
                 GLogError("[PipelineMaterialRenderer] invalid command slice base=%u pass_base=%u",
                           slice.cmd_base,pass_block_base);
                 return;
             }
-            const uint32_t local_bucket_base = slice.cmd_base - pass_block_base;
-            const uint32_t first =
-                GPUCullSystem::OutputStreamCommandBase(stream,local_bucket_base);
-            const uint32_t cmd_count = slice.cmd_count;
 
             // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：绘制侧读的槽/切片 —— 与派发侧对照
             if (ULRE_DEBUG_ON(Batch))
@@ -86,6 +112,20 @@ namespace hgl::ecs
                 static_cast<VkDeviceSize>(first) * sizeof(VkDrawMeshTasksIndirectCommandEXT),
                 cmd_count);
         }
+        else
+        {
+            // 批未指向 ICB（未接管 / 被守卫拒）⇒ 本流一条命令都发不出去。
+            graph::FrameDebugger::DispatchTraceEntry trace{};
+            trace.timestamp_ms = hgl::GetUptimeMs();
+            trace.stage        = static_cast<uint32_t>(
+                                     graph::FrameDebugger::DispatchStage::IndirectFlush);
+            trace.stream       = static_cast<uint32_t>(stream);
+            trace.pass_index   = cur_pass_index;
+            trace.gpu_driven   = (cur_owner_batch && cur_owner_batch->gpu_driven_override) ? 1u : 0u;
+            trace.has_icb      = 0u;
+            trace.issued       = 0u;
+            graph::FrameDebugger::RecordDispatchTrace(trace);
+        }
 
         // 重置间接绘制状态（命令序号累计到本批次已提交段）
     }
@@ -96,7 +136,9 @@ namespace hgl::ecs
                                           graph::RenderContext *render_context,
                                           uint32_t camera_row,
                                           uint32_t pass_index,
-                                          const CullOutputStreamMask output_stream_mask)
+                                          const CullOutputStreamMask output_stream_mask,
+                                          const graph::mtl::MaterialPipelineConfig *pipeline_config_override,
+                                          const bool enable_meshlet_hiz)
     {
         // 前置条件检查
         if (!rcb)
@@ -127,7 +169,10 @@ namespace hgl::ecs
         // ⚠ 不要再回读管线取状态（`pipeline->GetConfig()` 已随架构删除）——
         //   那会让"先创建的材质"决定"后创建的材质"的 cull/blend。
         if (pipeline && owner_batch)
-            cmd_buf->ApplyPipelineState(owner_batch->pipeline_config);
+            cmd_buf->ApplyPipelineState(
+                pipeline_config_override
+                    ? *pipeline_config_override
+                    : owner_batch->pipeline_config);
 
         // 全局集（Scene/Bindless）绑定：共享 pipeline layout 下每 cmd 首绑一次
         //（GraphicsContext::BindGlobalDescriptorSets 守卫），本批重复调用自动跳过。
@@ -177,6 +222,30 @@ namespace hgl::ecs
         {
             const hgl::shader::contract::CullOutputStream stream = streams[stream_index];
 
+            // 阶段 1：本 pass 按流掩码展开出的流（无论后续是否 flush 都记录，
+            // 用来区分 "pass 根本没跑到这条流" 与 "跑了但 flush 没发"）。
+            {
+                graph::FrameDebugger::DispatchTraceEntry trace{};
+                trace.timestamp_ms = hgl::GetUptimeMs();
+                trace.stage        = static_cast<uint32_t>(
+                                         graph::FrameDebugger::DispatchStage::PassStreamExpansion);
+                trace.stream       = static_cast<uint32_t>(stream);
+                trace.pass_index   = cur_pass_index;
+                trace.gpu_driven   = (owner_batch && owner_batch->gpu_driven_override) ? 1u : 0u;
+                trace.has_icb      = (owner_batch && owner_batch->icb_mesh_tasks) ? 1u : 0u;
+                if (owner_batch)
+                {
+                    const MaterialBatch::GpuSlice &s =
+                        owner_batch->GetGpuSlice(cur_pass_index);
+                    trace.slice_cmd_base  = s.cmd_base;
+                    trace.slice_inst_base = s.inst_base;
+                    trace.slice_inst_rows = s.inst_rows;
+                    trace.slice_valid     = s.cmd_base >= GPUCullSystem::BatchBlockBase(cur_pass_index)
+                                          ? 1u : 0u;
+                }
+                graph::FrameDebugger::RecordDispatchTrace(trace);
+            }
+
             if (material_is_mesh && owner_batch && owner_batch->device)
             {
                 graph::IGPUBuffer *l2w_gpu = nullptr;
@@ -200,10 +269,12 @@ namespace hgl::ecs
                 const uint32_t stream_cmd_base =
                     GPUCullSystem::OutputStreamCommandBase(stream,local_bucket_base);
                 uint32_t draw_pass_flags = 0;
-                if (stream == hgl::shader::contract::CullOutputStream::MainLate)
-                    draw_pass_flags =
-                        static_cast<uint32_t>(hgl::shader::contract::DrawPassFlag::EnableMeshletHiz)
-                        | static_cast<uint32_t>(hgl::shader::contract::DrawPassFlag::LateStream);
+                if(enable_meshlet_hiz)
+                    draw_pass_flags |= static_cast<uint32_t>(
+                        hgl::shader::contract::DrawPassFlag::EnableMeshletHiz);
+                if(stream == hgl::shader::contract::CullOutputStream::MainLate)
+                    draw_pass_flags |= static_cast<uint32_t>(
+                        hgl::shader::contract::DrawPassFlag::LateStream);
 
                 graph::PushRootAddresses(
                     cmd_buf,

@@ -159,6 +159,33 @@ public:
         uint32_t trace_sample_count = 0;
         bool trace_sample_truncated = false;
         TraceSample trace_samples[kMaxTraceSamples];
+
+        // ── 两阶段剔除与实体世代诊断（提交后由 GPUCullSystem 合并）──
+        bool     cull_diagnostics_available = false;
+        bool     cull_streams_available     = false;
+        uint32_t early_draw_count           = 0;   ///< CullOutputStream::MainEarly
+        uint32_t late_draw_count            = 0;   ///< CullOutputStream::MainLate
+        uint32_t shadow_draw_count          = 0;   ///< CullOutputStream::Shadow
+        uint32_t hzb_mode                   = 0;   ///< 0 Off / 1 Single / 2 TwoPhase
+        bool     history_valid              = false; ///< 提交后的 PartHistoryFrameState.valid
+        uint32_t history_read_index         = 0;
+        uint32_t history_write_index        = 1;
+        uint32_t zero_gen_active_count      = 0;   ///< Active 且 generation == 0 的实体数
+    };
+
+    /// 提交后回填的两阶段剔除诊断；仅合并到同 world/frame 的最近快照。
+    struct CullDiagnosticsUpdate
+    {
+        bool     available            = false;
+        bool     counts_available     = false;
+        uint32_t early_draw_count     = 0;
+        uint32_t late_draw_count      = 0;
+        uint32_t shadow_draw_count    = 0;
+        uint32_t hzb_mode             = 0;
+        bool     history_valid        = false;
+        uint32_t history_read_index   = 0;
+        uint32_t history_write_index  = 1;
+        uint32_t zero_gen_active_count = 0;
     };
 
     struct CpuProfileSnapshot
@@ -192,6 +219,38 @@ public:
         uint32_t vram_readback_other = 0;
     };
 
+    /// 间接绘制派发追踪（CPU 侧真值）。
+    /// 解决"ICB 有命令但画面无几何"这类静默故障：GPU 状态读不到时，
+    /// 至少能确定某条 `vkCmdDrawMeshTasksIndirect` 是否真的发出、偏移与条数是多少。
+    enum class DispatchStage : uint32_t
+    {
+        PassStreamExpansion = 1,    ///< `Render()` 按 pass/流掩码展开出一条流（此时尚未 flush）
+        IndirectFlush       = 2,    ///< `ProcIndirectRender()` 进入间接 flush 汇总点
+    };
+
+    struct DispatchTraceEntry
+    {
+        uint64_t timestamp_ms       = 0;
+        uint32_t sequence           = 0;
+        uint32_t stage              = 0;    ///< `DispatchStage`
+        uint32_t stream             = 0;    ///< `CullOutputStream`
+        uint32_t pass_index         = 0;
+        uint32_t cmd_base           = 0;    ///< 实际传给 DrawMeshTasksIndirect 的命令序号
+        uint32_t cmd_count          = 0;
+        uint32_t slice_cmd_base     = 0;
+        uint32_t slice_inst_base    = 0;
+        uint32_t slice_inst_rows    = 0;
+        uint32_t gpu_driven         = 0;
+        uint32_t has_icb            = 0;
+        uint32_t slice_valid        = 0;
+        uint32_t issued             = 0;    ///< 1 = 真的调用了 DrawMeshTasksIndirect
+    };
+
+    static void RecordDispatchTrace(const DispatchTraceEntry &entry);
+    /// 由新到旧填充 `out`，返回实际条目数（最多 `capacity`）。
+    static uint32_t CopyDispatchTrace(DispatchTraceEntry *out,uint32_t capacity);
+    static AnsiString GetDispatchTraceJSON(uint32_t max_entries=64);
+
     static uint32_t RequestColor(IRenderTarget *target,const char *name,uint32_t color_index=0);
     static uint32_t RequestDepth(IRenderTarget *target,const char *name);
     static uint32_t RequestBuffer(DeviceBuffer *buffer,const char *name,uint32_t offset=0,uint32_t size=0);
@@ -209,7 +268,12 @@ public:
     static CpuProfileSnapshot GetCpuProfile();
     static AnsiString GetCpuProfileJSON();
     static void SetPipelineInspection(const PipelineInspectionSnapshot &snapshot);
+    /// 暂存快照，等主帧提交并采集剔除诊断后由 `CommitHeldPipelineInspection` 一次性发布
+    /// （避免 MCP 在批阶段与帧末之间读到缺少 cull_streams/part_history 的半成品）。
+    static void HoldPipelineInspection(const PipelineInspectionSnapshot &snapshot);
+    static void CommitHeldPipelineInspection(uint64_t world_id, uint32_t frame_serial, const CullDiagnosticsUpdate &diagnostics);
     static void UpdatePipelineInspectionTimings(uint64_t world_id, uint32_t frame_serial, const PipelineInspectionSnapshot &timings);
+    static void UpdatePipelineInspectionCullDiagnostics(uint64_t world_id, uint32_t frame_serial, const CullDiagnosticsUpdate &diagnostics);
     static PipelineInspectionSnapshot GetPipelineInspection();
     static bool GetPipelineInspection(uint64_t world_id,uint32_t frame_serial,
                                       PipelineInspectionSnapshot &snapshot);

@@ -37,6 +37,34 @@ and bounded entity-sample coverage are explicit. See
 8. `compare_captures` verifies compatible image layout and context when available. Strict captures require viewport/camera provenance. Ordinary offscreen captures may use explicit `allow_pixel_only_unverified: true` with `allow_unverified_context: true`; this reports scene/device/camera/viewport as unverified and is not a baseline verdict.
 9. Conclude with a reproducible root cause and the exact engine subsystem/file to change.
 
+## Two-phase cull and generation audit
+
+`inspect_render_pipeline` carries two additive nodes:
+
+- `cull_streams`: `available`, `early_draw_count`, `late_draw_count`,
+  `shadow_draw_count`, `reason`. Counts come from `GPUCullSystem.DrawCount`
+  (`CullOutputStream`: `MainEarly=0`, `Shadow=1`, `MainLate=2`). They are sampled
+  only while the `debugbridge` channel is enabled: the engine waits the last
+  submit fence once per frame and reads 16 bytes. Treat such a session as a
+  diagnostic session, never as a performance measurement.
+- `part_history`: `available`, `hzb_mode` (`Off` / `Single` / `TwoPhase`),
+  `history_valid`, `read_index`, `write_index`, `zero_generation_entities`.
+  The latter is `Active` `EntityGPU` rows whose `entity_generation == 0`, which
+  the GPU treats as "unpublished". It is collected by a full-table scan only
+  while `debugbridge` is enabled.
+
+`audit_cache_invariants` evaluates:
+
+- `ActiveEntityZeroGenerationViolation`: `FAIL` when an active row has
+  `entity_generation == 0`, or when an `entity_trace.samples` entry reports
+  `generation == 0`; the evidence lists up to 8 violating sample names.
+- `TwoPhaseHistoryStarvation`: `FAIL` when `hzb_mode == "TwoPhase"`,
+  `history_valid == true`, `early_draw_count == 0` and `late_draw_count > 0`.
+  Cold start (`history_valid == false`) is `PASS` with
+  `cold_start_history_invalid`; a non-TwoPhase run is `PASS` with
+  `hzb_mode_not_two_phase`; unavailable counts or a legacy snapshot without
+  `part_history` is `UNKNOWN`, never `PASS`.
+
 ## Camera contract
 
 The engine contract is Vulkan RH, Z-up, ZO `[0,1]`, `m00 > 0`, and `m11 < 0` for the default positive-height viewport.

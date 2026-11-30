@@ -76,6 +76,8 @@ namespace hgl::ecs
             hgl::graph::RenderPass *render_pass) const;
         virtual hgl::graph::Pipeline *GetDepthPrepassPipeline(
             hgl::graph::RenderPass *render_pass) const;
+        virtual hgl::graph::ShaderProgram *GetDepthPrepassProgram(
+            hgl::graph::RenderPass *render_pass) const;
         virtual hgl::graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
             hgl::graph::RenderPass *render_pass) const;
 

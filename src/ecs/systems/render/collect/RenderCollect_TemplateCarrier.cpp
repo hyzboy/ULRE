@@ -134,9 +134,9 @@ namespace hgl::ecs
                     depth_role,depth_source_config)
                 && depth_role==MaterialDepthPrepassRole::AlphaTestDepth)
             {
-                depth_shadow_program = EnsureTemplateGroupProgram(
-                    world,variant_table,runtime_table,row_id,true,
-                    grp_desc.primitive_type,vertex_format,false);
+                depth_shadow_program = AcquireDepthPrepassProgram(
+                    world,effective_recipe,grp_desc.primitive_type,
+                    vertex_format,ProgramUsesMeshletTask(program));
                 if(!depth_shadow_program)
                     depth_role = MaterialDepthPrepassRole::None;
             }
@@ -161,7 +161,8 @@ namespace hgl::ecs
             pipeline_table.Set(entity_id,render_pass,pipeline,pipeline_config,g,program);
             pipeline_table.SetDepthPrepass(
                 entity_id,render_pass,depth_role,
-                depth_prepass.pipeline,depth_prepass.config,g);
+                depth_prepass.pipeline,depth_prepass.program,
+                depth_prepass.config,g);
             auto item = std::make_unique<ModelTemplateRenderItem>(
                 entity_id, transform, row_id, g, model_ref->GetTemplateID(),
                 render_pass, pipeline, pipeline_config, world);

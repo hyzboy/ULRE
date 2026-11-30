@@ -38,6 +38,7 @@ namespace hgl::ecs
         hgl::graph::ShaderProgram* shader_program;
         hgl::graph::Pipeline* pipeline;
         hgl::graph::Pipeline* depth_prepass_pipeline;
+        hgl::graph::ShaderProgram* depth_prepass_program;
         hgl::graph::mtl::MaterialPipelineConfig pipeline_config;
         hgl::shader::contract::MaterialDepthPrepassRole depth_prepass_role;
 
@@ -45,11 +46,13 @@ namespace hgl::ecs
                             hgl::graph::Pipeline* p = nullptr,
                             const hgl::graph::mtl::MaterialPipelineConfig& cfg = {},
                             hgl::graph::Pipeline* depth_p = nullptr,
+                            hgl::graph::ShaderProgram* depth_m = nullptr,
                             hgl::shader::contract::MaterialDepthPrepassRole depth_role =
                                 hgl::shader::contract::MaterialDepthPrepassRole::None)
             : shader_program(m),
               pipeline(p),
               depth_prepass_pipeline(depth_p),
+              depth_prepass_program(depth_m),
               pipeline_config(cfg),
               depth_prepass_role(depth_role) {}
 
@@ -61,6 +64,8 @@ namespace hgl::ecs
             if (pipeline > other.pipeline) return false;
             if (depth_prepass_pipeline < other.depth_prepass_pipeline) return true;
             if (depth_prepass_pipeline > other.depth_prepass_pipeline) return false;
+            if (depth_prepass_program < other.depth_prepass_program) return true;
+            if (depth_prepass_program > other.depth_prepass_program) return false;
             if (hgl::graph::mtl::LessMaterialPipelineConfig(pipeline_config,
                                                            other.pipeline_config))
                 return true;
@@ -75,6 +80,7 @@ namespace hgl::ecs
             return shader_program == other.shader_program
                 && pipeline == other.pipeline
                 && depth_prepass_pipeline == other.depth_prepass_pipeline
+                && depth_prepass_program == other.depth_prepass_program
                 && pipeline_config == other.pipeline_config
                 && depth_prepass_role == other.depth_prepass_role;
         }
@@ -93,8 +99,10 @@ namespace std
             size_t h2 = std::hash<hgl::graph::Pipeline*>{}(key.pipeline);
             size_t h3 = size_t(hgl::graph::mtl::HashMaterialPipelineConfig(key.pipeline_config));
             size_t h4 = std::hash<hgl::graph::Pipeline*>{}(key.depth_prepass_pipeline);
-            size_t h5 = size_t(key.depth_prepass_role);
-            return h1 ^ (h2 << 1) ^ (h3 << 2) ^ (h4 << 3) ^ (h5 << 4);
+            size_t h5 = std::hash<hgl::graph::ShaderProgram*>{}(key.depth_prepass_program);
+            size_t h6 = size_t(key.depth_prepass_role);
+            return h1 ^ (h2 << 1) ^ (h3 << 2) ^ (h4 << 3)
+                 ^ (h5 << 4) ^ (h6 << 5);
         }
     };
 }//namespace std

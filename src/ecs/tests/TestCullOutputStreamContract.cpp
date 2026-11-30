@@ -72,7 +72,8 @@ int main()
 
     const hgl::ecs::ShaderProgramPipelineKey no_depth_role{};
     const hgl::ecs::ShaderProgramPipelineKey opaque_depth_role(
-        nullptr,nullptr,{},nullptr,MaterialDepthPrepassRole::OpaqueDepthOnly);
+        nullptr,nullptr,{},nullptr,nullptr,
+        MaterialDepthPrepassRole::OpaqueDepthOnly);
     if(!Check(!(no_depth_role==opaque_depth_role)
                && (no_depth_role<opaque_depth_role
                    || opaque_depth_role<no_depth_role),
@@ -87,7 +88,7 @@ int main()
     pipeline_table.Set(table_test_id,nullptr,nullptr,forward_config);
     pipeline_table.SetDepthPrepass(
         table_test_id,nullptr,MaterialDepthPrepassRole::AlphaTestDepth,
-        nullptr,depth_config);
+        nullptr,nullptr,depth_config);
     pipeline_table.Set(table_test_id,nullptr,nullptr,forward_config);
     if(!Check(pipeline_table.GetDepthPrepassRole(table_test_id,nullptr)
                   ==MaterialDepthPrepassRole::AlphaTestDepth

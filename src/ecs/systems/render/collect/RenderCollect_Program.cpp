@@ -1196,6 +1196,7 @@ namespace hgl::ecs
         DepthPrepassPipeline depth_prepass;
         MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
         graph::mtl::MaterialPipelineConfig depth_source_config{};
+        graph::ShaderProgram *depth_shadow_program = nullptr;
         if(!shadow_pass)
         {
             graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
@@ -1207,23 +1208,18 @@ namespace hgl::ecs
                                         depth_role,depth_source_config)
                 && depth_role==MaterialDepthPrepassRole::AlphaTestDepth)
             {
-                if(!EnsureShadowCasterProgram(primitive_comp,slot))
-                {
+                depth_shadow_program = AcquireDepthPrepassProgram(
+                    world,effective_recipe,primitive_type,vertex_format,
+                    ProgramUsesMeshletTask(program));
+                if(!depth_shadow_program)
                     depth_role = MaterialDepthPrepassRole::None;
-                }
-                else
-                {
-                    row = runtime_table->Get(slot.row);
-                }
             }
 
             if(depth_role!=MaterialDepthPrepassRole::None)
             {
-                graph::ShaderProgram *shadow_program =
-                    GetShadowProgram(GetVariantTable(world),row);
                 if(!ResolveDepthPrepassPipeline(
                         world,effective_recipe,depth_source_config,
-                        program,shadow_program,depth_role,depth_prepass))
+                        program,depth_shadow_program,depth_role,depth_prepass))
                 {
                     GLogWarning("[RenderCollectSystem] Depth-prepass pipeline unavailable for %s; keeping it out of the depth prepass",
                                 GetOwnerName(primitive_comp));
@@ -1246,7 +1242,7 @@ namespace hgl::ecs
                            resolved_pipeline_config);
         pipeline_table.SetDepthPrepass(
             primitive_comp->GetEntityID(),render_pass,depth_role,
-            depth_prepass.pipeline,depth_prepass.config);
+            depth_prepass.pipeline,depth_prepass.program,depth_prepass.config);
         return true;
     }
 

@@ -750,6 +750,70 @@ def handle(request):
                                     collect_coverage.get("reason") or "collect_stage_incomplete",
                                     {key: funnel[key] for key in required_funnel[:-1]})
 
+                            part_history = pipe_data.get("part_history") or {}
+                            cull_streams = pipe_data.get("cull_streams") or {}
+                            entity_trace = pipe_data.get("entity_trace") or {}
+                            trace_samples = (entity_trace.get("samples")
+                                             if isinstance(entity_trace, dict) else None) or []
+                            trace_zero_gen = [
+                                s.get("name") or str(s.get("entity_id"))
+                                for s in trace_samples
+                                if isinstance(s, dict) and s.get("generation") == 0
+                            ]
+
+                            if (part_history.get("available") is True
+                                    and type(part_history.get("zero_generation_entities")) is int):
+                                zero_gen = part_history["zero_generation_entities"]
+                                is_zero_gen_violation = zero_gen > 0 or bool(trace_zero_gen)
+                                add_rule(
+                                    "ActiveEntityZeroGenerationViolation",
+                                    "FAIL" if is_zero_gen_violation else "PASS",
+                                    "active_entities_with_zero_generation_sentinel"
+                                    if is_zero_gen_violation else None,
+                                    {"zero_generation_entities_count": zero_gen,
+                                     "violating_samples": trace_zero_gen[:8]})
+                            else:
+                                add_rule(
+                                    "ActiveEntityZeroGenerationViolation", "UNKNOWN",
+                                    "part_history_metrics_unavailable", {})
+
+                            hzb_mode = part_history.get("hzb_mode")
+                            history_valid = part_history.get("history_valid")
+                            if part_history.get("available") is not True:
+                                add_rule(
+                                    "TwoPhaseHistoryStarvation", "UNKNOWN",
+                                    "part_history_metrics_unavailable", {})
+                            elif hzb_mode != "TwoPhase":
+                                add_rule(
+                                    "TwoPhaseHistoryStarvation", "PASS",
+                                    "hzb_mode_not_two_phase",
+                                    {"hzb_mode": hzb_mode})
+                            elif history_valid is not True:
+                                add_rule(
+                                    "TwoPhaseHistoryStarvation", "PASS",
+                                    "cold_start_history_invalid",
+                                    {"hzb_mode": hzb_mode,
+                                     "history_valid": history_valid})
+                            elif (cull_streams.get("available") is not True
+                                  or type(cull_streams.get("early_draw_count")) is not int
+                                  or type(cull_streams.get("late_draw_count")) is not int):
+                                add_rule(
+                                    "TwoPhaseHistoryStarvation", "UNKNOWN",
+                                    cull_streams.get("reason")
+                                    or "cull_stream_counts_unavailable", {})
+                            else:
+                                early_count = cull_streams["early_draw_count"]
+                                late_count = cull_streams["late_draw_count"]
+                                starved = (early_count == 0 and late_count > 0)
+                                add_rule(
+                                    "TwoPhaseHistoryStarvation",
+                                    "FAIL" if starved else "PASS",
+                                    "early_cull_stream_starved_under_valid_history"
+                                    if starved else None,
+                                    {"early_draw_count": early_count,
+                                     "late_draw_count": late_count,
+                                     "history_valid": True})
+
                             if "vram_readback_count" in cache_state:
                                 readback_count = cache_state["vram_readback_count"]
                                 evidence = {"vram_readback_count": readback_count}
@@ -843,6 +907,8 @@ def handle(request):
                                     "cache_state": cache_state,
                                     "timings": timings,
                                     "drops": drops,
+                                    "cull_streams": cull_streams,
+                                    "part_history": part_history,
                                 },
                             }
             elif tool_name in ("dump_buffer", "dump_render_target"):

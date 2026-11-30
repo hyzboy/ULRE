@@ -121,6 +121,7 @@ namespace hgl::ecs
 
 
         PipelineMaterialRenderer *           renderer                = nullptr;          ///<ECS渲染器实例
+        PipelineMaterialRenderer *           depth_prepass_renderer  = nullptr;          ///<深度预通道专用渲染器（非拥有管线）
 
     public:
 

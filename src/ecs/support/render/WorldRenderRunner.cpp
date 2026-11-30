@@ -11,6 +11,7 @@
 #include <hgl/ecs/systems/tick/CameraSystem.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
+#include <hgl/ecs/support/primitive/PrimitiveRenderSystem.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/FrameProfiler.h>
 #include <hgl/ecs/support/pipeline/PrimitiveState.h>
@@ -28,6 +29,7 @@
 #include <hgl/graph/module/SwapchainModule.h>
 #include <hgl/graph/CameraInfo.h>
 #include <hgl/vk/FrameDebugger.h>
+#include <hgl/vk/VKBufferReadback.h>
 #include <hgl/time/Time.h>
 #include <hgl/common/DebugChannel.h>
 #include <hgl/log/Log.h>
@@ -142,6 +144,71 @@ namespace hgl::ecs
                                                          false,
                                                          "[WorldRenderRunner::RenderDrawOnly]");
             return true;
+        }
+
+        struct ScheduledPrimitivePassSetup
+        {
+            ECSContext *context = nullptr;
+            WorldRenderRunner *runner = nullptr;
+            PrimitiveRenderSystem *primitive_system = nullptr;
+            float delta_time = 0.0f;
+            CullOutputStream stream = CullOutputStream::MainEarly;
+            PrimitiveBatchRenderMode mode = PrimitiveBatchRenderMode::Standard;
+            bool enable_meshlet_hiz = false;
+        };
+
+        void RecordTransparentPrimitiveOverride(System *,
+                                                graph::RenderCmdBuffer *cmd,
+                                                float,
+                                                void *user_data)
+        {
+            auto *setup = static_cast<ScheduledPrimitivePassSetup *>(user_data);
+            if(setup)
+                PrimitiveRenderSystem::RenderTransparentAndOverlay(
+                    setup->context,cmd);
+        }
+
+        bool RecordScheduledPrimitivePass(graph::RenderCmdBuffer *cmd,
+                                          void *user_data)
+        {
+            auto *setup = static_cast<ScheduledPrimitivePassSetup *>(user_data);
+            if(!setup || !setup->context)
+                return false;
+
+            switch(setup->mode)
+            {
+                case PrimitiveBatchRenderMode::DepthPrepass:
+                    if(setup->stream==CullOutputStream::MainEarly && setup->runner)
+                        setup->runner->RunRenderPhaseUpdates(
+                            ExecutionPhase::RenderDrawSubmit,
+                            ExecutionPhase::RenderDrawSubmit,
+                            setup->delta_time);
+                    PrimitiveRenderSystem::RenderDepthPrepass(
+                        setup->context,cmd,setup->stream,
+                        setup->enable_meshlet_hiz);
+                    return true;
+                case PrimitiveBatchRenderMode::UnifiedOpaque:
+                    PrimitiveRenderSystem::RenderUnifiedOpaque(
+                        setup->context,cmd);
+                    return true;
+                case PrimitiveBatchRenderMode::TransparentAndOverlay:
+                    if(!setup->runner)
+                        return false;
+                    setup->runner->RunRenderPhaseUpdates(
+                        ExecutionPhase::RenderDebug,
+                        ExecutionPhase::RenderStat,
+                        setup->delta_time);
+                    setup->runner->RunRenderSystemsInRange(
+                        ExecutionPhase::RenderCollect,
+                        ExecutionPhase::RenderStat,
+                        setup->delta_time,
+                        setup->primitive_system,
+                        RecordTransparentPrimitiveOverride,
+                        setup);
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         struct PrepassTimingAccum
@@ -468,7 +535,13 @@ namespace hgl::ecs
 
         SetCurrentRenderCmd(nullptr);
         if (!ended)
+        {
+            hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
+                GetRenderDiagnosticWorldID(),
+                render_frame_cache.frame_serial,
+                hgl::graph::FrameDebugger::CullDiagnosticsUpdate{});
             return false;
+        }
 
         bool submitted = false;
         {
@@ -482,7 +555,6 @@ namespace hgl::ecs
             {
                 if(submitted)
                     cull_system->NotifyDepthRendered();
-
                 cull_system->ProcessCullDiagnosticCapture(
                     render_frame_cache.frame_serial,
                     GetRenderDiagnosticWorldID(),
@@ -510,6 +582,26 @@ namespace hgl::ecs
             timings.vram_readback_collect = render_frame_cache.vram_readback_collect;
             timings.vram_readback_batch = render_frame_cache.vram_readback_batch;
             timings.vram_readback_other = render_frame_cache.vram_readback_other;
+
+            hgl::graph::FrameDebugger::CullDiagnosticsUpdate cull_update;
+            if (auto cull_system = context->GetSystem<GPUCullSystem>())
+            {
+                const CullDiagnostics diag = cull_system->CollectCullDiagnostics();
+                cull_update.available             = diag.available;
+                cull_update.counts_available      = diag.counts_available;
+                cull_update.early_draw_count      = diag.early_draw_count;
+                cull_update.late_draw_count       = diag.late_draw_count;
+                cull_update.shadow_draw_count     = diag.shadow_draw_count;
+                cull_update.hzb_mode              = diag.hzb_mode;
+                cull_update.history_valid         = diag.history_valid;
+                cull_update.history_read_index    = diag.history_read_index;
+                cull_update.history_write_index   = diag.history_write_index;
+                cull_update.zero_gen_active_count = diag.zero_generation_entities;
+            }
+            hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
+                GetRenderDiagnosticWorldID(),
+                render_frame_cache.frame_serial,
+                cull_update);
 
             hgl::graph::FrameDebugger::UpdatePipelineInspectionTimings(
                 GetRenderDiagnosticWorldID(),
@@ -585,7 +677,8 @@ namespace hgl::ecs
             current_render_cmd = cmd;
 
         RenderDrawOnlyContext draw_context{this,deltaTime};
-        if(!ExecuteScheduledGraphicsPass("ForwardPass",RecordDrawOnlyPass,&draw_context))
+        if(!ExecuteScheduledMainFrame("ForwardPass",RecordDrawOnlyPass,
+                                      &draw_context,deltaTime))
             GLogError("[WorldRenderRunner::RenderDrawOnly] scheduled ForwardPass failed");
 
         if (current_render_cmd == cmd)
@@ -683,6 +776,136 @@ namespace hgl::ecs
             return false;
         }
 
+        return true;
+    }
+
+    bool WorldRenderRunner::ExecuteScheduledMainFrame(
+        const char *name,
+        FramePassScheduler::GraphicsRecordFn record,
+        void *user_data,
+        const float deltaTime)
+    {
+        if(!context)
+            return false;
+
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        auto cull_system = context->GetSystem<GPUCullSystem>();
+        if(cull_system
+            && cull_system->GetHZBMode()==HZBMode::TwoPhase
+            && target && target->IsSwapchain()
+            && !PassScope().IsShadowPass())
+            return ExecuteScheduledTwoPhaseMainFrame(deltaTime);
+
+        return ExecuteScheduledGraphicsPass(name,record,user_data);
+    }
+
+    bool WorldRenderRunner::ExecuteScheduledTwoPhaseMainFrame(const float deltaTime)
+    {
+        if(!context || !context->IsActive() || !render_core
+            || PassScope().IsShadowPass())
+            return false;
+
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        graph::RenderCmdBuffer *cmd = current_render_cmd
+                                    ? current_render_cmd
+                                    : render_core->GetRenderCmd();
+        auto cull_system = context->GetSystem<GPUCullSystem>();
+        auto primitive_system = context->GetSystem<PrimitiveRenderSystem>();
+        if(!target || !target->IsSwapchain() || !target->hasDepth()
+            || !cmd || !cull_system || !primitive_system)
+        {
+            GLogError(u8"[WorldRenderRunner] Two-phase main frame requires a swapchain depth target, GPUCullSystem, and PrimitiveRenderSystem");
+            return false;
+        }
+
+        if(target->GetColorCount()>0)
+            cmd->SetClearColor(0,target->GetClearColor());
+
+        graph::RenderPassOptions early_depth_options = frame_render_options;
+        early_depth_options.bind_color = false;
+        early_depth_options.load_color = false;
+        early_depth_options.bind_depth = true;
+        early_depth_options.load_depth = false;
+        early_depth_options.depth_read_only = false;
+
+        graph::RenderPassOptions late_depth_options = early_depth_options;
+        late_depth_options.load_depth = true;
+
+        graph::RenderPassOptions unified_options = frame_render_options;
+        unified_options.bind_color = true;
+        unified_options.load_color = false;
+        unified_options.bind_depth = true;
+        unified_options.load_depth = true;
+        unified_options.depth_read_only = true;
+
+        graph::RenderPassOptions transparent_options = frame_render_options;
+        transparent_options.bind_color = true;
+        transparent_options.load_color = true;
+        transparent_options.bind_depth = true;
+        transparent_options.load_depth = true;
+        transparent_options.depth_read_only = false;
+
+        ScheduledCullSetup early_cull_setup{
+            cull_system.get(),CullPhaseMode::TwoPhaseEarly};
+        ScheduledCullSetup late_cull_setup{
+            cull_system.get(),CullPhaseMode::TwoPhaseLate};
+        ScheduledPrimitivePassSetup early_draw_setup{
+            context, this, primitive_system.get(), deltaTime,
+            CullOutputStream::MainEarly,
+            PrimitiveBatchRenderMode::DepthPrepass, false};
+        ScheduledPrimitivePassSetup late_draw_setup{
+            context, this, primitive_system.get(), deltaTime,
+            CullOutputStream::MainLate,
+            PrimitiveBatchRenderMode::DepthPrepass, true};
+        ScheduledPrimitivePassSetup unified_draw_setup{
+            context, this, primitive_system.get(), deltaTime,
+            CullOutputStream::MainEarly,
+            PrimitiveBatchRenderMode::UnifiedOpaque, true};
+        ScheduledPrimitivePassSetup transparent_draw_setup{
+            context, this, primitive_system.get(), deltaTime,
+            CullOutputStream::MainLate,
+            PrimitiveBatchRenderMode::TransparentAndOverlay, true};
+        ScheduledTargetSetup early_target_setup{
+            target,early_depth_options,RecordScheduledPrimitivePass,&early_draw_setup};
+        ScheduledTargetSetup late_target_setup{
+            target,late_depth_options,RecordScheduledPrimitivePass,&late_draw_setup};
+        ScheduledTargetSetup unified_target_setup{
+            target,unified_options,RecordScheduledPrimitivePass,&unified_draw_setup};
+        ScheduledTargetSetup transparent_target_setup{
+            target,transparent_options,RecordScheduledPrimitivePass,&transparent_draw_setup};
+
+        frame_pass_scheduler.ResetFrame();
+        bool pass_ok =
+            frame_pass_scheduler.AddComputePass(
+                "MainEarlyCull",nullptr,RecordScheduledCull,&early_cull_setup)
+            && frame_pass_scheduler.AddGraphicsPass(
+                "EarlyDepthPrepass",target,early_depth_options,
+                SetupScheduledTarget,RecordScheduledTarget,&early_target_setup)
+            && cull_system->AddScheduledHZBReduction(
+                frame_pass_scheduler,target->GetDepthTexture(),"HZBearlyBuild")
+            && frame_pass_scheduler.AddComputePass(
+                "MainLateCull",nullptr,RecordScheduledCull,&late_cull_setup)
+            && frame_pass_scheduler.AddGraphicsPass(
+                "LateDepthPrepass",target,late_depth_options,
+                SetupScheduledTarget,RecordScheduledTarget,&late_target_setup)
+            && cull_system->AddScheduledHZBReduction(
+                frame_pass_scheduler,target->GetDepthTexture(),"HZBFinalBuild")
+            && frame_pass_scheduler.AddGraphicsPass(
+                "UnifiedOpaquePass",target,unified_options,
+                SetupScheduledTarget,RecordScheduledTarget,&unified_target_setup)
+            && frame_pass_scheduler.AddGraphicsPass(
+                "TransparentAndOverlayPass",target,transparent_options,
+                SetupScheduledTarget,RecordScheduledTarget,&transparent_target_setup)
+            && frame_pass_scheduler.Execute(cmd);
+
+        if(!pass_ok
+            || !render_core->CompleteScheduledRenderPass(&transparent_options))
+        {
+            GLogError(u8"[WorldRenderRunner] FramePassScheduler failed for the two-phase main-frame sequence");
+            return false;
+        }
+
+        frame_render_options = transparent_options;
         return true;
     }
 
@@ -1251,7 +1474,13 @@ namespace hgl::ecs
         }
     }
 
-    void WorldRenderRunner::RunRenderSystemsInRange(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime)
+    void WorldRenderRunner::RunRenderSystemsInRange(
+        const ExecutionPhase minPhase,
+        const ExecutionPhase maxPhase,
+        const float deltaTime,
+        System *override_system,
+        const RenderSystemOverrideFn override_fn,
+        void *override_user_data)
     {
         if (!context)
             return;
@@ -1278,7 +1507,10 @@ namespace hgl::ecs
             {
                 const uint64_t t0 = GetUptimeUs();
 
-                entry.system->Render(current_render_cmd, deltaTime);
+                if(entry.system.get()==override_system && override_fn)
+                    override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
+                else
+                    entry.system->Render(current_render_cmd, deltaTime);
 
                 AnsiString name = entry.system->GetName();
                 if (name.IsEmpty())
@@ -1290,7 +1522,10 @@ namespace hgl::ecs
             }
             else
             {
-                entry.system->Render(current_render_cmd, deltaTime);
+                if(entry.system.get()==override_system && override_fn)
+                    override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
+                else
+                    entry.system->Render(current_render_cmd, deltaTime);
             }
         }
 

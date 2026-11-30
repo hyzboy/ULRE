@@ -37,13 +37,30 @@ void main()
               && pc_root.addr_world_addresses != 0ul;
 
     WorldAddressesRef world = WorldAddressesRef(pc_root.addr_world_addresses);
+    uint64_t work_item_address = world.addr_meshlet_work_items;
+    uint late_instance_sector_offset = 0u;
+    const bool late_stream =
+        (pc_root.draw_pass_flags & DRAW_PASS_FLAG_LATE_STREAM) != 0u;
+    if (late_stream && world.addr_model_expansion != 0ul)
+    {
+        const ModelExpansionArenaData arena =
+            ModelExpansionArenaRef(world.addr_model_expansion).arena;
+        work_item_address = arena.late_meshlet_work_items_addr;
+        late_instance_sector_offset = arena.late_instance_sector_offset;
+    }
+
+    const uint work_item_row =
+        (late_stream && payload.base_work_item_id >= late_instance_sector_offset)
+            ? payload.base_work_item_id - late_instance_sector_offset
+            : payload.base_work_item_id;
+
     MeshletWorkItemData item =
         MeshletWorkItemData(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
-    if (valid && world.addr_meshlet_work_items != 0ul)
+    if (valid && work_item_address != 0ul)
     {
         MeshletWorkItemBufferRef work_items =
-            MeshletWorkItemBufferRef(world.addr_meshlet_work_items);
-        item = work_items.rows[payload.base_work_item_id];
+            MeshletWorkItemBufferRef(work_item_address);
+        item = work_items.rows[work_item_row];
         valid = item.instance_row == payload.base_work_item_id
              && item.geometry_id != 0u
              && payload.survivor_meshlet_indices[survivor_index]

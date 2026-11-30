@@ -40,7 +40,27 @@ uint32_t &PipelineInspectionHead(){ static uint32_t head=0; return head; }
 uint32_t &PipelineInspectionCount(){ static uint32_t count=0; return count; }
 uint64_t &PipelineInspectionSequence(){ static uint64_t sequence=0; return sequence; }
 hgl::Mutex &PipelineInspectionMutex(){ static hgl::Mutex mutex; return mutex; }
+static constexpr uint32_t kPipelineHoldSlots=8;
+FrameDebugger::PipelineInspectionSnapshot *PipelineHoldSlots()
+{
+    static FrameDebugger::PipelineInspectionSnapshot snapshots[kPipelineHoldSlots];
+    return snapshots;
+}
+uint32_t &PipelineHoldCount(){ static uint32_t count=0; return count; }
+hgl::Mutex &PipelineHoldMutex(){ static hgl::Mutex mutex; return mutex; }
 uint64_t &CaptureSequence(){ static uint64_t sequence=0; return sequence; }
+
+static constexpr uint32_t kDispatchTraceCapacity=256;
+FrameDebugger::DispatchTraceEntry *DispatchTraceRing()
+{
+    static FrameDebugger::DispatchTraceEntry entries[kDispatchTraceCapacity];
+    return entries;
+}
+uint32_t &DispatchTraceHead(){ static uint32_t head=0; return head; }
+uint32_t &DispatchTraceCount(){ static uint32_t count=0; return count; }
+uint32_t &DispatchTraceSequence(){ static uint32_t sequence=0; return sequence; }
+uint64_t &DispatchTraceDropped(){ static uint64_t dropped=0; return dropped; }
+hgl::Mutex &DispatchTraceMutex(){ static hgl::Mutex mutex; return mutex; }
 
 void CopyText(char *dst,uint32_t cap,const char *src)
 {
@@ -421,6 +441,88 @@ void FrameDebugger::SetPipelineInspection(const PipelineInspectionSnapshot &snap
         ++PipelineInspectionCount();
 }
 
+void FrameDebugger::HoldPipelineInspection(const PipelineInspectionSnapshot &snapshot)
+{
+    hgl::MutexLock lock(&PipelineHoldMutex());
+    const uint32_t count=PipelineHoldCount();
+
+    for(uint32_t i=0;i<count;++i)
+    {
+        PipelineInspectionSnapshot &slot=PipelineHoldSlots()[i];
+        if(slot.valid && slot.world_id==snapshot.world_id
+           && slot.frame_serial==snapshot.frame_serial)
+        {
+            slot=snapshot;
+            return;
+        }
+    }
+
+    uint32_t target=count;
+    if(target>=kPipelineHoldSlots)
+    {
+        target=kPipelineHoldSlots;
+        for(uint32_t i=0;i<kPipelineHoldSlots;++i)
+        {
+            if(!PipelineHoldSlots()[i].valid)
+            {
+                target=i;
+                break;
+            }
+        }
+        if(target>=kPipelineHoldSlots)
+            target=0;   // 全部在途：覆盖最旧槽（最多 kPipelineHoldSlots 帧在途）
+    }
+    else
+        ++PipelineHoldCount();
+
+    PipelineHoldSlots()[target]=snapshot;
+}
+
+void FrameDebugger::CommitHeldPipelineInspection(const uint64_t world_id,const uint32_t frame_serial,
+                                                 const CullDiagnosticsUpdate &diagnostics)
+{
+    PipelineInspectionSnapshot merged;
+    bool found=false;
+
+    {
+        hgl::MutexLock lock(&PipelineHoldMutex());
+        const uint32_t count=PipelineHoldCount();
+        for(uint32_t i=0;i<count;++i)
+        {
+            PipelineInspectionSnapshot &slot=PipelineHoldSlots()[i];
+            if(!slot.valid)
+                continue;
+            if((!world_id||slot.world_id==world_id)
+               &&(!frame_serial||slot.frame_serial==frame_serial))
+            {
+                merged=slot;
+                slot.valid=false;
+                found=true;
+                break;
+            }
+        }
+    }
+
+    if(!found)
+    {
+        // 兼容：没有暂存快照时退回就地合并。
+        UpdatePipelineInspectionCullDiagnostics(world_id,frame_serial,diagnostics);
+        return;
+    }
+
+    merged.cull_diagnostics_available=diagnostics.available;
+    merged.cull_streams_available=diagnostics.counts_available;
+    merged.early_draw_count=diagnostics.early_draw_count;
+    merged.late_draw_count=diagnostics.late_draw_count;
+    merged.shadow_draw_count=diagnostics.shadow_draw_count;
+    merged.hzb_mode=diagnostics.hzb_mode;
+    merged.history_valid=diagnostics.history_valid;
+    merged.history_read_index=diagnostics.history_read_index;
+    merged.history_write_index=diagnostics.history_write_index;
+    merged.zero_gen_active_count=diagnostics.zero_gen_active_count;
+    SetPipelineInspection(merged);
+}
+
 void FrameDebugger::UpdatePipelineInspectionTimings(uint64_t world_id, uint32_t frame_serial, const PipelineInspectionSnapshot &timings)
 {
     hgl::MutexLock lock(&PipelineInspectionMutex());
@@ -455,6 +557,34 @@ void FrameDebugger::UpdatePipelineInspectionTimings(uint64_t world_id, uint32_t 
     }
 }
 
+void FrameDebugger::UpdatePipelineInspectionCullDiagnostics(const uint64_t world_id,const uint32_t frame_serial,
+                                                           const CullDiagnosticsUpdate &diagnostics)
+{
+    hgl::MutexLock lock(&PipelineInspectionMutex());
+    const uint32_t count=PipelineInspectionCount();
+    for(uint32_t offset=0;offset<count;++offset)
+    {
+        const uint32_t index=(PipelineInspectionHead()+kPipelineSnapshotHistory-1-offset)
+                             %kPipelineSnapshotHistory;
+        PipelineInspectionSnapshot &candidate=PipelineInspectionHistory()[index];
+        if((!world_id||candidate.world_id==world_id)
+           &&(!frame_serial||candidate.frame_serial==frame_serial))
+        {
+            candidate.cull_diagnostics_available=diagnostics.available;
+            candidate.cull_streams_available=diagnostics.counts_available;
+            candidate.early_draw_count=diagnostics.early_draw_count;
+            candidate.late_draw_count=diagnostics.late_draw_count;
+            candidate.shadow_draw_count=diagnostics.shadow_draw_count;
+            candidate.hzb_mode=diagnostics.hzb_mode;
+            candidate.history_valid=diagnostics.history_valid;
+            candidate.history_read_index=diagnostics.history_read_index;
+            candidate.history_write_index=diagnostics.history_write_index;
+            candidate.zero_gen_active_count=diagnostics.zero_gen_active_count;
+            break;
+        }
+    }
+}
+
 FrameDebugger::PipelineInspectionSnapshot FrameDebugger::GetPipelineInspection()
 {
     hgl::MutexLock lock(&PipelineInspectionMutex());
@@ -483,6 +613,73 @@ bool FrameDebugger::GetPipelineInspection(const uint64_t world_id,const uint32_t
         }
     }
     return false;
+}
+
+void FrameDebugger::RecordDispatchTrace(const DispatchTraceEntry &entry)
+{
+    hgl::MutexLock lock(&DispatchTraceMutex());
+    DispatchTraceEntry &slot=DispatchTraceRing()[DispatchTraceHead()];
+    slot=entry;
+    slot.sequence=DispatchTraceSequence()++;
+    DispatchTraceHead()=(DispatchTraceHead()+1)%kDispatchTraceCapacity;
+    if(DispatchTraceCount()<kDispatchTraceCapacity)
+        ++DispatchTraceCount();
+    else
+        ++DispatchTraceDropped();
+}
+
+uint32_t FrameDebugger::CopyDispatchTrace(DispatchTraceEntry *out,const uint32_t capacity)
+{
+    if(!out||!capacity)
+        return 0;
+    hgl::MutexLock lock(&DispatchTraceMutex());
+    const uint32_t count=DispatchTraceCount();
+    const uint32_t copied=count<capacity?count:capacity;
+    for(uint32_t i=0;i<copied;++i)
+    {
+        const uint32_t back=count-1-i;
+        const uint32_t index=(DispatchTraceHead()+kDispatchTraceCapacity-1-(back%kDispatchTraceCapacity))
+                             %kDispatchTraceCapacity;
+        out[i]=DispatchTraceRing()[index];
+    }
+    return copied;
+}
+
+AnsiString FrameDebugger::GetDispatchTraceJSON(const uint32_t max_entries)
+{
+    const uint32_t wanted=max_entries?max_entries:1;
+    hgl::ValueArray<DispatchTraceEntry> entries;
+    if(!entries.Resize(static_cast<int>(wanted)))
+        return debug_bridge::DebugJsonToText(nlohmann::json{
+            {"valid",false},{"error","trace_allocation_failed"}});
+    const uint32_t count=CopyDispatchTrace(entries.GetData(),wanted);
+    nlohmann::json trace=nlohmann::json::array();
+    for(uint32_t i=0;i<count;++i)
+    {
+        const DispatchTraceEntry &e=entries[i];
+        trace.push_back({
+            {"sequence",e.sequence},
+            {"timestamp_ms",e.timestamp_ms},
+            {"stage",e.stage},
+            {"stream",e.stream},
+            {"pass_index",e.pass_index},
+            {"cmd_base",e.cmd_base},
+            {"cmd_count",e.cmd_count},
+            {"slice_cmd_base",e.slice_cmd_base},
+            {"slice_inst_base",e.slice_inst_base},
+            {"slice_inst_rows",e.slice_inst_rows},
+            {"gpu_driven",e.gpu_driven!=0},
+            {"has_icb",e.has_icb!=0},
+            {"slice_valid",e.slice_valid!=0},
+            {"issued",e.issued!=0}});
+    }
+    return debug_bridge::DebugJsonToText(nlohmann::json{
+        {"valid",true},
+        {"source","cpu_draw_side"},
+        {"capacity",kDispatchTraceCapacity},
+        {"count",count},
+        {"dropped",DispatchTraceDropped()},
+        {"entries",trace}});
 }
 
 AnsiString FrameDebugger::GetPipelineInspectionJSON(const uint64_t world_id,
@@ -523,6 +720,36 @@ AnsiString FrameDebugger::GetPipelineInspectionJSON(const uint64_t world_id,
     nlohmann::json gpu_draw_count=nlohmann::json();
     if(snap.gpu_draw_count_available)
         gpu_draw_count=snap.gpu_draw_count;
+
+    // 派发追踪是"最近若干次绘制调用"的环形快照（跨帧），不随 pipeline 快照分帧：
+    // 它回答的是"这一帧到底有没有发出间接绘制、偏移与条数是多少"，与 snapshot 无耦合。
+    static constexpr uint32_t kDispatchTraceInline=48;
+    hgl::ValueArray<DispatchTraceEntry> dispatch_entries;
+    uint32_t dispatch_trace_count=0;
+    nlohmann::json dispatch_trace=nlohmann::json::array();
+    if(dispatch_entries.Resize(static_cast<int>(kDispatchTraceInline)))
+    {
+        dispatch_trace_count=CopyDispatchTrace(dispatch_entries.GetData(),kDispatchTraceInline);
+        for(uint32_t i=0;i<dispatch_trace_count;++i)
+        {
+            const DispatchTraceEntry &e=dispatch_entries[i];
+            dispatch_trace.push_back({
+                {"sequence",e.sequence},
+                {"timestamp_ms",e.timestamp_ms},
+                {"stage",e.stage},
+                {"stream",e.stream},
+                {"pass_index",e.pass_index},
+                {"cmd_base",e.cmd_base},
+                {"cmd_count",e.cmd_count},
+                {"slice_cmd_base",e.slice_cmd_base},
+                {"slice_inst_base",e.slice_inst_base},
+                {"slice_inst_rows",e.slice_inst_rows},
+                {"gpu_driven",e.gpu_driven!=0},
+                {"has_icb",e.has_icb!=0},
+                {"slice_valid",e.slice_valid!=0},
+                {"issued",e.issued!=0}});
+        }
+    }
     nlohmann::json funnel={
         {"scene_primitives",snap.scene_primitives},
         {"passed_can_render",snap.passed_can_render},
@@ -549,6 +776,28 @@ AnsiString FrameDebugger::GetPipelineInspectionJSON(const uint64_t world_id,
     const nlohmann::json entity_trace_reason=entity_trace_complete?nlohmann::json():
         nlohmann::json(snap.fast_path_engaged?"collect_fast_path_replay":
                        (snap.trace_sample_truncated?"trace_samples_truncated":"trace_coverage_incomplete"));
+
+    const nlohmann::json cull_streams_reason=snap.cull_streams_available?nlohmann::json():
+        nlohmann::json("counts_not_synchronized");
+    const nlohmann::json cull_streams={
+        {"available",snap.cull_streams_available},
+        {"early_draw_count",snap.cull_streams_available?nlohmann::json(snap.early_draw_count):nlohmann::json()},
+        {"late_draw_count",snap.cull_streams_available?nlohmann::json(snap.late_draw_count):nlohmann::json()},
+        {"shadow_draw_count",snap.cull_streams_available?nlohmann::json(snap.shadow_draw_count):nlohmann::json()},
+        {"reason",cull_streams_reason}};
+
+    const char *hzb_mode_name="Off";
+    if(snap.hzb_mode==2)
+        hzb_mode_name="TwoPhase";
+    else if(snap.hzb_mode==1)
+        hzb_mode_name="Single";
+    const nlohmann::json part_history={
+        {"available",snap.cull_diagnostics_available},
+        {"hzb_mode",snap.cull_diagnostics_available?nlohmann::json(hzb_mode_name):nlohmann::json()},
+        {"history_valid",snap.cull_diagnostics_available?nlohmann::json(snap.history_valid):nlohmann::json()},
+        {"read_index",snap.cull_diagnostics_available?nlohmann::json(snap.history_read_index):nlohmann::json()},
+        {"write_index",snap.cull_diagnostics_available?nlohmann::json(snap.history_write_index):nlohmann::json()},
+        {"zero_generation_entities",snap.cull_diagnostics_available?nlohmann::json(snap.zero_gen_active_count):nlohmann::json()}};
     return debug_bridge::DebugJsonToText(nlohmann::json{
         {"valid",true},
         {"schema_version",snap.schema_version},
@@ -567,7 +816,14 @@ AnsiString FrameDebugger::GetPipelineInspectionJSON(const uint64_t world_id,
                                    {"reason",gpu_cull_reason}}},
                      {"gpu_execution",{{"available",snap.gpu_execution_available},
                                         {"complete",snap.gpu_execution_available},
-                                        {"reason",gpu_execution_reason}}}}},
+                                        {"reason",gpu_execution_reason}}},
+                     {"cull_streams",{{"available",snap.cull_streams_available},
+                                       {"complete",snap.cull_streams_available},
+                                       {"reason",cull_streams_reason}}},
+                     {"part_history",{{"available",snap.cull_diagnostics_available},
+                                       {"complete",snap.cull_diagnostics_available},
+                                       {"reason",snap.cull_diagnostics_available?nlohmann::json():
+                                                   nlohmann::json("part_history_not_sampled_into_pipeline_snapshot")}}}}},
         {"funnel",funnel},
         {"funnel_units",{{"scene_primitives","primitive"},
                           {"passed_can_render","primitive"},
@@ -632,6 +888,16 @@ AnsiString FrameDebugger::GetPipelineInspectionJSON(const uint64_t world_id,
                           {"sample_count",snap.trace_sample_count},
                           {"sample_truncated",snap.trace_sample_truncated},
                           {"samples",trace_samples}}},
+        {"cull_streams",cull_streams},
+        {"part_history",part_history},
+        {"dispatch_trace",dispatch_trace},
+        {"dispatch_trace_meta",{{"source","cpu_draw_side"},
+                                 {"capacity",kDispatchTraceCapacity},
+                                 {"count",dispatch_trace_count},
+                                 {"dropped",DispatchTraceDropped()},
+                                 {"stage_1","pass_stream_expansion"},
+                                 {"stage_2","indirect_flush"},
+                                 {"issued_meaning","vkCmdDrawMeshTasksIndirect was actually called"}}},
         {"resource_observations",{{"pending_material_resources",snap.pending_material_resources},
                                    {"pending_geometry_resources",snap.pending_geometry_resources},
                                    {"unit","primitive_observations"}}}});

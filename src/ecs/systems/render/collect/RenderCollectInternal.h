@@ -20,6 +20,7 @@
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/graph/GraphTypes.h>
 #include <hgl/graph/geo/GeometryVertexFormat.h>
+#include <hgl/mtl/MaterialRecipe.h>
 #include <cstdint>
 
 namespace hgl::graph
@@ -85,6 +86,7 @@ namespace hgl::ecs
             {
                 MaterialDepthPrepassRole role = MaterialDepthPrepassRole::None;
                 graph::Pipeline *pipeline = nullptr;
+                graph::ShaderProgram *program = nullptr;
                 graph::mtl::MaterialPipelineConfig config;
             };
 
@@ -102,6 +104,13 @@ namespace hgl::ecs
                 graph::ShaderProgram *shadow_program,
                 MaterialDepthPrepassRole role,
                 DepthPrepassPipeline &result);
+            graph::ShaderProgram *AcquireDepthPrepassProgram(
+                ECSContext *world,
+                const graph::mtl::MaterialRecipe &recipe,
+                graph::PrimitiveType primitive_type,
+                const graph::GeometryVertexFormat *vertex_format,
+                bool use_meshlet_task_pipeline);
+            bool ProgramUsesMeshletTask(const graph::ShaderProgram *program);
 
             /// program 构建与几何级错误判据共用的采集口径（无 asset ⇒ Triangles + 空格式）
             void GetPrimitiveProgramBuildInputs(
