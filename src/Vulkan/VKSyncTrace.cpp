@@ -335,6 +335,9 @@ namespace hgl::graph
         state.frame_active    = false;
         state.frame_recording = false;
         state.writing         = nullptr;
+
+        // 仅在开启态输出；该通道默认关闭，开启时本就期望有日志量。
+        GLogInfo("%s",GetSummary().c_str());
     }
 
     // ── 记录 ─────────────────────────────────────────────────────────────
