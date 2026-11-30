@@ -549,6 +549,9 @@ endfunction()
 if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
 add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp)
 
+# 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
+add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
+
 # Core 层边界闸门：**只**链接 ULRE.ECS.Core（不链接 ULRE::Engine）。
 # Core 头一旦重新引入 hgl/graph、hgl/vk 或 vulkan 头，本目标编不过；
 # Core 实现若把符号落在 Render 侧，本目标链接失败。
@@ -935,6 +938,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSyncTrace
         PROPERTIES LABELS "ecs;render;synchronization;diagnostic" TIMEOUT 60)
+
+    add_test(
+        NAME TestSyncPlan
+        COMMAND TestSyncPlan
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSyncPlan
+        PROPERTIES LABELS "render;synchronization;plan" TIMEOUT 60)
 
     add_test(
         NAME TestCullOutputStreamContract
