@@ -294,7 +294,18 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
     if(ts_r!=VK_SUCCESS)
     {
-        LogError(u8"GpuQueryProfiler: ts_r=%d", (int)ts_r);
+        // 带 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT 时，范围内只要有查询未完成
+        // 就返回 VK_NOT_READY —— 这是**合法返回**，表示"还没好"，不是故障。
+        // 只有其余结果码才是真错误（例如 VK_ERROR_DEVICE_LOST）。
+        if(ts_r==VK_NOT_READY)
+        {
+            LogDebug(u8"GpuQueryProfiler: timestamp queries not ready for slot=%u, pass_count=%u; skip frame",
+                     slot_index,fs.pass_count);
+        }
+        else
+        {
+            LogError(u8"GpuQueryProfiler: ts_r=%d", (int)ts_r);
+        }
         return false;
     }
 
@@ -307,6 +318,14 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
         if(st_r!=VK_SUCCESS)
         {
+            // 同 ts_r：VK_NOT_READY 是合法返回，不是错误。
+            if(st_r==VK_NOT_READY)
+            {
+                LogDebug(u8"GpuQueryProfiler: stats queries not ready for slot=%u, pass_count=%u; skip frame",
+                         slot_index,fs.pass_count);
+                return false;
+            }
+
             static int limit_str = 0;
             if(limit_str++ < 10)
             {

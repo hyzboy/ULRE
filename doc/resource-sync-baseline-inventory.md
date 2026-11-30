@@ -352,6 +352,10 @@ pass[7]=UnifiedOpaquePass single_r=1 avail=0
 
 不能下的结论：为什么后五个没就绪。一个与日志形态相容的假设是"查询槽在上一份结果被消费前就被重置重录"，但**没有证据**，记为 UNKNOWN（U9）。禁止据此归因到 AMD 驱动。
 
+**日志归类已修正（T3）**：上面那句"读法"描述的是修正前的形态。带 `VK_QUERY_RESULT_WITH_AVAILABILITY_BIT` 时 `VK_NOT_READY` 是**合法返回**，但代码把它当错误打 `LogError`，于是每帧刷出 `ts_r=1` / `st_r=1` 这类伪错误。现在 `VK_NOT_READY` 走 `LogDebug`（Release 下不输出），其余非 `VK_SUCCESS`（如 `VK_ERROR_DEVICE_LOST`）仍 `LogError`。
+
+**帧采纳策略未改**：未就绪仍然不采纳本帧，`hzb_bench` 依旧 `no_gpu_history`。因此这一步只消除误导性日志，**不**解决 U9/U10。
+
 ### 7.2 D7 零误剔除门禁：没有可执行台架
 
 `tools/hzb-acceptance/run_d7.py` 的判定链第 1 步就要启动 `CullAcceptanceFixture`（`CAF_DEBUG_VIEW=cull_identity`）。本轮核对：
