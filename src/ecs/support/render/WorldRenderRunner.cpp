@@ -519,6 +519,10 @@ namespace hgl::ecs
         PrepareRenderPassSetup(target ? target->GetCurrentFrameIndex() : 0u, deltaTime);
         frame_render_options = options ? *options : graph::RenderPassOptions{};
 
+        // 帧作用域：身份与开关在进入时确定；提交结果在 EndManagedRenderFrame 收口。
+        graph::SyncTrace::RefreshEnabledFromChannel();
+        graph::SyncTrace::BeginFrame(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
+
         return true;
     }
 
@@ -536,6 +540,7 @@ namespace hgl::ecs
         SetCurrentRenderCmd(nullptr);
         if (!ended)
         {
+            graph::SyncTrace::EndFrame(false);
             hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
@@ -644,6 +649,8 @@ namespace hgl::ecs
 
             hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
         }
+
+        graph::SyncTrace::EndFrame(submitted);
 
         return submitted;
     }

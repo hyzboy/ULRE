@@ -103,6 +103,7 @@ namespace hgl::ecs
         bool AddPass(ScheduledPass &pass);
         bool ExecutePass(graph::RenderCmdBuffer *cmd,
                          const ScheduledPass &pass,
+                         uint32_t pass_index,
                          bool finalize_target);
         bool ApplyPassResources(graph::RenderCmdBuffer *cmd, const ScheduledPass &pass);
 

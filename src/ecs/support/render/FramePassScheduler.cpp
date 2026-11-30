@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
+#include<hgl/vk/VKSyncTrace.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKQueryProfiler.h>
 
@@ -423,11 +424,22 @@ namespace hgl::ecs
 
     bool FramePassScheduler::ExecutePass(graph::RenderCmdBuffer *cmd,
                                          const ScheduledPass &pass,
+                                         const uint32_t pass_index,
                                          const bool finalize_target)
     {
-        if(!ApplyPassResources(cmd,pass))
+        // 只标注身份与来源：本调度器发出的 barrier 记为 Automatic，
+        // pass 回调内部的手工 barrier 保持 Manual。记录不改变任何决策。
+        graph::SyncTrace::SetPassIdentity(pass_index,pass.name);
+        graph::SyncTrace::SetOrigin(graph::SyncBarrierOrigin::Automatic);
+
+        const bool applied = ApplyPassResources(cmd,pass);
+
+        graph::SyncTrace::SetOrigin(graph::SyncBarrierOrigin::Manual);
+
+        if(!applied)
         {
             GLogError("[FramePassScheduler] Resource transition failed for pass '%s'",pass.name);
+            graph::SyncTrace::ClearPassIdentity();
             return false;
         }
 
@@ -444,6 +456,7 @@ namespace hgl::ecs
 
             if(!record_ok)
                 GLogError("[FramePassScheduler] Compute recording failed for pass '%s'",pass.name);
+            graph::SyncTrace::ClearPassIdentity();
             return record_ok;
         }
 
@@ -483,6 +496,7 @@ namespace hgl::ecs
 
         if(!record_ok)
             GLogError("[FramePassScheduler] Graphics recording failed for pass '%s'",pass.name);
+        graph::SyncTrace::ClearPassIdentity();
         return record_ok;
     }
 
@@ -502,7 +516,7 @@ namespace hgl::ecs
                 last_graphics_pass = i;
 
         for(int i=0;i<passes.GetCount();++i)
-            if(!ExecutePass(cmd,passes[i],i==last_graphics_pass))
+            if(!ExecutePass(cmd,passes[i],static_cast<uint32_t>(i),i==last_graphics_pass))
                 return false;
 
         return true;
