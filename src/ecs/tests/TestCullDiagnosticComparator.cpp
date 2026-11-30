@@ -33,6 +33,36 @@ int main()
         return 12;
     }
 
+    uint32_t list_mask = 0u;
+    if (!CullDiagnosticComparator::ParseFaultList(
+            hgl::AnsiString(" wrong_z_comparison , force_mip0 "), list_mask)
+        || list_mask
+            != (hgl::graph::kModelExpansionFlagFaultWrongZComparison
+                | hgl::graph::kModelExpansionFlagFaultForceMip0))
+    {
+        GLogError(u8"Cull diagnostic fault list parsing failed");
+        return 13;
+    }
+    if (!CullDiagnosticComparator::ParseFaultList(
+            hgl::AnsiString("shrink_bounds|wrong_identity"), list_mask)
+        || list_mask
+            != (hgl::graph::kModelExpansionFlagFaultShrinkBounds
+                | hgl::graph::kModelExpansionFlagFaultWrongIdentity)
+        || !CullDiagnosticComparator::ParseFaultList(
+            hgl::AnsiString("none"), list_mask)
+        || list_mask != 0u)
+    {
+        GLogError(u8"Cull diagnostic fault list alternatives failed");
+        return 14;
+    }
+    if (CullDiagnosticComparator::ParseFaultList(
+            hgl::AnsiString("wrong_z_comparison,bogus_fault"), list_mask)
+        || list_mask != 0u)
+    {
+        GLogError(u8"Cull diagnostic fault list accepted an unknown name");
+        return 15;
+    }
+
     const uint32_t reference_pixels[]{
         1u, 1u, 3u, 12u,
         1u, 1u, 3u, 12u,

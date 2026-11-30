@@ -1,5 +1,6 @@
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/support/cull/CullDiagnosticController.h>
+#include <hgl/ecs/support/cull/CullDiagnosticComparator.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticOracle.h>
 #include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
@@ -110,6 +111,29 @@ namespace hgl::ecs
             hzb_mode_ = atoi(env_hzb) != 0 ? HZBMode::Single : HZBMode::Off;
         }
 
+        // 故障注入（验收台架 D1-D4）：非法名称必须 fail-fast，
+        // 否则拼写错误会静默退化成"无故障"，让误剔除检测假绿。
+        const char *env_fault = getenv("ULRE_CULL_FAULT");
+        if (env_fault && env_fault[0] != '\0')
+        {
+            if (!CullDiagnosticComparator::ParseFaultList(
+                    AnsiString(env_fault), cull_fault_env_mask_))
+            {
+                cull_fault_env_mask_ = 0u;
+                cull_fault_config_valid_ = false;
+                GLogError(u8"[GPUCullSystem] Invalid ULRE_CULL_FAULT='%s' "
+                          u8"(expected wrong_z_comparison|shrink_bounds|"
+                          u8"reverse_cone|force_hzb_miss|force_mip0|"
+                          u8"wrong_identity|wrong_world_transform|none)",
+                          env_fault);
+            }
+            else
+            {
+                GLogInfo(u8"[GPUCullSystem] ULRE_CULL_FAULT='%s' -> mask=0x%X",
+                         env_fault, cull_fault_env_mask_);
+            }
+        }
+
         // Shadow cull consumes the current pass layout after RenderBatch and remains in
         // RenderFrameSync; MainEarly is recorded later by FramePassScheduler with its draw.
         SetExecutionPhase(ExecutionPhase::RenderFrameSync);
@@ -207,6 +231,13 @@ namespace hgl::ecs
 
         if(!hzb_mode_config_valid_)
             return false;
+        if(!cull_fault_config_valid_)
+        {
+            // fail-fast：故障名拼错时绝不能以"无故障"继续，否则验收台架的
+            // 误剔除检测会假绿。退出码 2 = 配置错误（与示例的定帧自检一致）。
+            GLogError(u8"[GPUCullSystem] ULRE_CULL_FAULT 非法，拒绝以无故障状态继续");
+            std::exit(2);
+        }
         
         if (!context) 
         {
@@ -1620,7 +1651,7 @@ namespace hgl::ecs
         if (graph::DebugViewState::GetRequestedMode()
             == graph::mtl::DebugViewMode::CullIdentity)
             arena.flags |= graph::kModelExpansionFlagCullBypass;
-        arena.flags |= cull_diagnostic_flags_;
+        arena.flags |= cull_diagnostic_flags_ | cull_fault_env_mask_;
         arena.l2w_base_row      = l2w_base;
         arena.l2w_row_capacity  = l2w_capacity;
         arena.bucket_base_count = graph::kModelExpansionMaxBucketBaseRows;

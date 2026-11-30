@@ -662,6 +662,10 @@ namespace hgl::ecs
         HZBMode hzb_mode_ = HZBMode::Single;
         bool hzb_mode_config_valid_ = true;
         uint32_t cull_diagnostic_flags_ = 0u;
+        /// `ULRE_CULL_FAULT` 注入的故障位：整轮测试常驻，不受逐帧诊断请求的
+        /// `ClearCullDiagnosticFlags()` 影响（验收台架 D1-D4 依赖此粘性）。
+        uint32_t cull_fault_env_mask_ = 0u;
+        bool cull_fault_config_valid_ = true;
 
         /// scheduled HZB 归约的 pass 上下文：区分 early/final/single，
         /// 供本帧构建来源诊断。槽位按帧复用，避免裸 `this` 丢失 pass 身份。

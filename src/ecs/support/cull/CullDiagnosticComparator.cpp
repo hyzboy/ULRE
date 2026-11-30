@@ -59,6 +59,40 @@ namespace hgl::ecs
         return true;
     }
 
+    bool CullDiagnosticComparator::ParseFaultList(
+        const hgl::AnsiString &list,
+        uint32_t &out_fault_mask)
+    {
+        out_fault_mask = 0u;
+        const char *cursor = list.c_str();
+        if (!cursor)
+            return false;
+
+        while (*cursor != '\0')
+        {
+            while (*cursor == ',' || *cursor == '|' || *cursor == ' '
+                   || *cursor == '\t')
+                ++cursor;
+            const char *begin = cursor;
+            while (*cursor != '\0' && *cursor != ',' && *cursor != '|'
+                   && *cursor != ' ' && *cursor != '\t')
+                ++cursor;
+            if (cursor == begin)
+                continue;
+
+            const hgl::AnsiString name(begin, static_cast<int>(cursor - begin));
+            uint32_t mask = 0u;
+            if (!ParseFaultName(name, mask))
+            {
+                out_fault_mask = 0u;
+                return false;
+            }
+            out_fault_mask |= mask;
+        }
+
+        return ValidateFaultMask(out_fault_mask);
+    }
+
     bool CullDiagnosticComparator::ValidateFaultMask(
         const uint32_t fault_mask)
     {

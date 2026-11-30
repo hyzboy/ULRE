@@ -33,6 +33,10 @@ namespace hgl::ecs
     public:
         static bool ParseFaultName(const hgl::AnsiString &name,
                                    uint32_t &out_fault_mask);
+        /// 解析逗号/竖线/空白分隔的故障名列表（`none` 合法且贡献 0）。
+        /// 任一名称非法即返回 false 并把输出清零，避免拼写错误被静默当成"无故障"。
+        static bool ParseFaultList(const hgl::AnsiString &list,
+                                   uint32_t &out_fault_mask);
         static bool ValidateFaultMask(uint32_t fault_mask);
 
         static bool ExtractVisibleIdentitiesFromRefID(
