@@ -253,6 +253,21 @@ S3/S4 需要做、而本模型**不**做的事（S4 已接管附件 image，buff
 
 本模型保证：**同样的声明序列，同样的计划**；不保证"最少 barrier"——保守项会被显式标记。
 
+### 8.1 阶段状态（S7 收尾）
+
+| 阶段 | 范围 | 状态 |
+|---|---|---|
+| S0 | 盘点与基线 | 完成 |
+| S1 | 唯一提交点 + SyncTrace 骨架 | 完成 |
+| S2 | registry + 纯 CPU 规划器 | 完成 |
+| S3 | shadow 对照（只对照不发命令） | 完成 |
+| S4 | 附件 image 接管（`vksyncauto`） | 完成 |
+| S5 | HZB buffer 写/读边接管 | 完成（后置屏障按 §7.6 保留） |
+| S6 | DebugBridge `get_sync_trace` + MCP 审计 | 完成 |
+| S7 | 逐域评估 + 四态盘点 + 回退语义 | 完成 |
+
+**能力边界（本模型明确不做）**：跨队列所有权转移（§9.1）、fence/读回进入模型、逐 shader 访问反射（U1）、HZB 逐 mip 区间细化（U3）。
+
 ---
 
 ## 9. S7 域评估：剩余路径为什么不在本模型内
@@ -344,3 +359,53 @@ S4/S5 接管了主帧里**同队列、单事务**的两类资源（附件 image�
 | 纹理 mip 生成 | 随上传队列 | `manual-observed` | 同 9.5 |
 | readback | **跨队列** staging | `manual-observed` | 同 9.6 |
 | `GLTFConvert` 等第三方 | 不参与主帧 | `external` | 不统计 |
+---
+
+## 10. legacy 回退语义（S7）
+
+`vksyncauto` 默认关；打开后也不是"一开到底"——每一帧都有回退判断。这节把回退的行为固定下来，因为它是"可回退"这个承诺的实际内容。
+
+### 10.1 回退粒度是整帧
+
+`FramePassScheduler::Execute` 在每帧开头决定本帧模式（`:1579`）：
+
+```text
+auto_enabled   = ULRE_DEBUG_ON(VkSyncAuto);
+shadow_enabled = !auto_enabled && ULRE_DEBUG_ON(VkSyncShadow);
+
+if(auto_enabled && !BuildAutomaticPlan()) {
+    // 计划不完整 ⇒ 本帧整帧回退 legacy
+    auto_enabled = false;
+}
+```
+
+**不做部分接管**：一旦 `BuildAutomaticPlan` 返回失败（任一资源 `UnknownInitialState` / `RangeFragmented` / 代际冲突），本帧全部资源退回 legacy 路径，不保留"附件已接管、buffer 未接管"的混合状态。理由是混合状态下"这条屏障是谁发的"无法回答，而审计与回退都依赖这个答案。
+
+### 10.2 回退只发生在帧边界
+
+模式在 `Execute` 开头一次确定，整帧内不变。因此不存在"帧内一半 auto 一半 legacy"的窗口，也就不存在"已按 auto 计划转换过的布局被 legacy 再用一次"的情形。
+
+切换所需的唯一前提是**跨帧状态必须真实**：
+
+| 状态 | 来源 | 回退帧是否更新 |
+|---|---|---|
+| 附件收尾布局 | `NoteAttachmentFinalLayout(texture->GetImageLayout())` | **是**（S7 起无条件回写） |
+| buffer 收尾 stage/access | `NoteBufferFinalLayout(use.buffer, use.stage, use.access)` | **是**（同上） |
+
+S7 之前这两处被 `if(auto_enabled)` 门控，回退帧不回写；那时下一帧 auto 若重新成功，会拿上一帧 auto 的过期布局当初态，而 GPU 的实际布局是回退帧 legacy 留下的。S7 移除了门控——legacy 帧的收尾布局同样真实（`ApplyPassResources` 的 `SetImageLayout`、`TransitionSwapchainToPresent`、`EndRenderingPresent` 都会更新它），所以回写永远有真值可取。
+
+### 10.3 回退不改 legacy 行为
+
+无条件回写**只写**跨帧状态，不改任何屏障。跨帧状态只被 automatic 路径消费（`GetAttachmentInitialState` / `GetBufferFinalLayout`），legacy 路径完全不读它（`ApplyPassResources` 用 `textures[i].state` / `buffer_states`，那是另一套单状态模型）。
+
+实机证据（`two_phase`，各 60 帧）：`vksyncauto=true` → hazard 0 / 计划回退 0 次；`vksyncauto=false` → hazard 20（与 S1–S5 同值）；两者像素哈希均为 `07457D7A…16D7C3`。
+
+### 10.4 不接受的状态复用
+
+| 情形 | 处理 |
+|---|---|
+| 设备重建 | `NotifyDeviceRecreated`：`sync_registry.SetDeviceGeneration(+1)`，全部旧 handle 失效，并清空 `attachment_states` / `buffer_frame_states` |
+| 每帧重置 | `ResetFrame` **不**清跨帧状态（只清本帧 pass 与 use 列表）——跨帧状态正是它要跨越的东西 |
+| 资源销毁后重建同地址 `VkBuffer` | `EnsureBufferHandle` 在 size 不符时重建身份并递增代际；跨帧状态按 handle 键控，不按地址裸认 |
+| 帧未收口就开下一帧 | `SyncTrace::BeginFrame` 把上一帧按 `Aborted` + `NotSubmitted` 收口，不把两帧事件混在一起 |
+| 计划失败但已发出部分障碍？ | 不会：`BuildAutomaticPlan` 在 `ExecutePass` 之前完成，失败时 `auto_enabled` 已在任何 barrier 之前被置假 |

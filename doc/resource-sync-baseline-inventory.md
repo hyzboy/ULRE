@@ -14,8 +14,7 @@ S2 补充（纯 CPU，生产路径零改动）：资源身份与范围模型已�
 
 | 项 | 值 |
 |---|---|
-| HEAD | `203fbad8698e2cd8e28660649c3a04237206fa80` |
-| `git describe` | `sg-reforge-v2-s5-cotangent-normalmap-1103-g203fbad86` |
+| 基线 HEAD（S0 时点） | `203fbad8698e2cd8e28660649c3a04237206fa80` |
 | 分支（会话） | `feat/two-phase-hiz-pass-scheduler` |
 | 生成器 / 平台 | `Visual Studio 18 2026` / `x64`（多配置，命令需带 `--config`） |
 | Vulkan SDK | `C:/VulkanSDK/1.4.363.0` |
@@ -53,17 +52,17 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 ## 表 2　屏障调用点（`src` + `inc`，排除 `src/Tools/**`）
 
 **结论（静态，S0 时点）**：生产代码里同步2 屏障原有两处提交口 —— `VulkanCmdBuffer::PipelineBarrier2`（`VKCommandBuffer.cpp:85`）与 `VKBufferReadback.cpp:59` 的原生调用。S1 已把后者收敛进前者。
-但 `MemoryBarrier2` / `BufferMemoryBarrier2` / `ImageMemoryBarrier2` 三个便利 wrapper **各自直接调用** `dev_attr->cmd_pipeline_barrier2`（116 / 149 / 184 行），绕过 `PipelineBarrier2`。因此"单一提交点"目前**不成立**，S1-1 要收敛。
+**结论（S0 时点 → S7 现状）**：S0 时生产代码里同步2 屏障原有两处提交口 —— `VulkanCmdBuffer::PipelineBarrier2`（`VKCommandBuffer.cpp:93`）与 `VKBufferReadback.cpp:59` 的原生调用；且三个便利 wrapper 各自直连 `dev_attr->cmd_pipeline_barrier2`，绕过 `PipelineBarrier2`，"单一提交点"当时**不成立**。
+
+S1 已收敛：`VKBufferReadback.cpp` 改走 `cmd->PipelineBarrier2(&dependency)`，三个 wrapper 也改为构造 `Vk*Barrier2` 之后调用 `PipelineBarrier2`。现在唯一提交点是 `VKCommandBuffer.cpp:93`，由 `scripts/ci/sync-inventory.ps1 -CheckSingleSink` 守护（判据：除该行外不得出现 `cmd_pipeline_barrier2` 直调）。
 
 ### 2.1 提交口
 
 | 位置 | 资源 | 说明 |
 |---|---|---|
-| `src\Vulkan\VKCommandBuffer.cpp:85` | 任意 `VkDependencyInfo` | 唯一走 `PipelineBarrier2` 的出口 |
-| `src\Vulkan\VKCommandBuffer.cpp:116` | `VkMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
-| `src\Vulkan\VKCommandBuffer.cpp:149` | `VkBufferMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
-| `src\Vulkan\VKCommandBuffer.cpp:184` | `VkImageMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
-| `src\Vulkan\VKBufferReadback.cpp:59` | buffer（readback staging） | **已收敛**：改走 `cmd->PipelineBarrier2(&dependency)`（S1-4），不再直连 |
+| `src\Vulkan\VKCommandBuffer.cpp:93` | 任意 `VkDependencyInfo` | **唯一**提交点；先 `SyncTrace::RecordDependency` 再提交 |
+| `src\Vulkan\VKCommandBuffer.cpp`（`MemoryBarrier2` / `BufferMemoryBarrier2` / `ImageMemoryBarrier2`） | 单元素 wrapper | S1 起构造 `Vk*Barrier2` 后调用 `PipelineBarrier2`，不再直连 |
+| `src\Vulkan\VKBufferReadback.cpp:59` | buffer（readback staging） | **已收敛**：改走 `cmd->PipelineBarrier2(&dependency)`（S1-4） |
 
 ### 2.2 主帧 / 引擎内自动路径
 
@@ -162,18 +161,20 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 | 7 | `UnifiedOpaquePass` | Graphics | `SetupScheduledTarget` | color+depth |
 | 8 | `TransparentAndOverlayPass` | Graphics | `SetupScheduledTarget` | color+depth（load） |
 
-### 3.3 已声明 / 未声明的差集
+### 3.3 已声明 / 未声明的差集（S0 时点，S7 更新）
 
-| 资源 | 谁写 | 谁读 | 现状 |
-|---|---|---|---|
-| color / depth 附件 | 各 graphics pass | 各 graphics pass、HZB compute | 已声明，但只有**单个** `FramePassResourceState`：每次 use 直接覆盖前态 |
-| HZB SSBO | HZB compute | HZB compute（下一 mip）、cull | buffer 级声明 + 内部手动；逐 mip 区间未表达 |
-| `draw_count` / `batch_counter` / `indirect_commands` / `work_item_count` / `custom_data_out` / `cull_diagnostic` | `GPUCullSystem`（transfer `FillBuffer` 清零 + compute 写） | cull compute、graphics indirect / sampled | **完全未声明**，只有手动 barrier |
-| `part_history` | `PartHistoryVisibilityBuffer` | 下游消费者 | 未声明 |
-| world/global address SSBO | 上传系统 | cull compute | 未声明 |
-| swapchain image | present | acquire | 未纳入调度器；按 `IsSwapchain()` 走 `UNDEFINED` 初态 |
+下表是 S0 的记录，末列补了 S4–S7 的现状。逐调用点的四态归属见表 9。
 
-**多读者缺口**：`ApplyPassResources` 只把 `record.state` 覆盖为当前 use，`RAR` 与"两个读者各自需要不同 mask"无法表达；现有 `BuildTextureBarrier` 在无写者时直接返回 false，符合预期，但一旦出现 `compute read → fragment read → transfer write`，前一个 reader 的 stage 已经被覆盖。
+| 资源 | 谁写 | 谁读 | S0 现状 | S7 现状 |
+|---|---|---|---|---|
+| color / depth 附件 | 各 graphics pass | 各 graphics pass、HZB compute | 已声明，但只有**单个** `FramePassResourceState`：每次 use 直接覆盖前态 | **auto**（S4）：`SyncPlanBuilder` 按段模型接管，跨帧初态显式（§10） |
+| HZB SSBO | HZB compute | HZB compute（下一 mip）、cull | buffer 级声明 + 内部手动；逐 mip 区间未表达 | **auto**（S5）：pass 间写/读边由计划接管；逐 mip 内层仍手动（U3） |
+| `draw_count` / `batch_counter` / `indirect_commands` / `work_item_count` / `custom_data_out` / `cull_diagnostic` | `GPUCullSystem`（transfer `FillBuffer` 清零 + compute 写） | cull compute、graphics indirect / sampled | **完全未声明**，只有手动 barrier | **写侧已声明**（S5 `DeclareCullBufferRanges`，`discard`）；读侧仍手动（表 9） |
+| `part_history` | `PartHistoryVisibilityBuffer` | 下游消费者 | 未声明 | 写侧仍走 ping-pong 自管（U8）；reads 经 BDA，未声明 |
+| world/global address SSBO | 上传系统 | cull compute | 未声明 | 未声明；覆盖它的全局屏障标 `manual-unobserved`（U2） |
+| swapchain image | present | acquire | 未纳入调度器；按 `IsSwapchain()` 走 `UNDEFINED` 初态 | **auto**（S4）：作为 color 附件纳入；present 转换仍手动（表 9） |
+
+**多读者缺口**：`ApplyPassResources`（legacy 路径）只把 `record.state` 覆盖为当前 use，`RAR` 与"两个读者各自需要不同 mask"无法表达；现有 `BuildTextureBarrier` 在无写者时直接返回 false，符合预期，但一旦出现 `compute read → fragment read → transfer write`，前一个 reader 的 stage 已经被覆盖。这是 legacy 单状态模型的固有局限，**automatic 路径不受影响**（段模型保留每个读者，`TestSyncHZBDependency` 的"双读者各取 RAW"用例钉住了这一点）。
 
 ---
 
@@ -197,17 +198,17 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 
 | # | 未知项 | 缺什么证据 | 结论上限 |
 |---|---|---|---|
-| U1 | 全部 shader 实际访问的 stage/access | shader 反射或逐 shader 人工核对 | 只能报"已声明范围"，不能报"全引擎已同步" |
-| U2 | cull 的手动 `MemoryBarrier2` 边界。**已查明的部分**：`:2465`（`RecordInlineMainCull`）与 `:2868`（`Update`）是 `COMPUTE_SHADER WRITE → DRAW_INDIRECT\|ALL_GRAPHICS (INDIRECT_COMMAND_READ\|SHADER_READ\|SHADER_WRITE)`，对应 `PipelineMaterialRenderer.cpp:110` 的 `DrawMeshTasksIndirect` 读 `icb_mesh_tasks`（= `indirect_commands_buffer_`，`GPUCullSystem.cpp:3005`）；另有 `:2325`/`:2737` 两条粗 barrier。**未查明的部分**：`ALL_GRAPHICS` 那一侧具体覆盖了哪些 BDA 表读 | device-address 访问清单（逐 shader） | 不得替换为 buffer barrier，不得删除；`:2465`/`:2868` 这条边标 `manual-observed`（已手动表达、未进计划），不是 `manual-unobserved` |
-| U3 | HZB SSBO 逐 mip 的区间语义（现为 `WHOLE_SIZE`） | 每 mip 的 offset/size 布局 | 不得当作 image mip 处理，内部 barrier 不可删 |
+| U1 | 全部 shader 实际访问的 stage/access | shader 反射或逐 shader 人工核对 | 只能报"已声明范围"，不能报"全引擎已同步"。S7：表 9 的覆盖率只按已盘点调用点统计，本项决定它与真实访问集合之间的差集**未知** |
+| U2 | cull 的手动 `MemoryBarrier2` 边界。**已查明的部分**：`:2465`（`RecordInlineMainCull`）与 `:2868`（`Update`）是 `COMPUTE_SHADER WRITE → DRAW_INDIRECT\|ALL_GRAPHICS (INDIRECT_COMMAND_READ\|SHADER_READ\|SHADER_WRITE)`，对应 `PipelineMaterialRenderer.cpp:110` 的 `DrawMeshTasksIndirect` 读 `icb_mesh_tasks`（= `indirect_commands_buffer_`，`GPUCullSystem.cpp:3005`）；另有 `:2325`/`:2737` 两条粗 barrier。**未查明的部分**：`ALL_GRAPHICS` 那一侧具体覆盖了哪些 BDA 表读 | device-address 访问清单（逐 shader） | 不得替换为 buffer barrier，不得删除；`:2465`/`:2868` 的 indirect 部分标 `manual-observed`、BDA 部分标 `manual-unobserved`（表 9）；`:2325`/`:2737` 两条粗屏障同为 `manual-unobserved` |
+| U3 | HZB SSBO 逐 mip 的区间语义（现为 `WHOLE_SIZE`） | 每 mip 的 offset/size 布局 | 不得当作 image mip 处理，内部 barrier 不可删。S7：`GenMipmaps` 的逐层 blit 链是同类结构，同一判断（§9.5） |
 | U4 | swapchain image 与 frame slot 的对应 | acquire 返回的实际 index（日志已有但未结构化） | `resource_id` 不得用 frame slot 伪造 |
-| U5 | `Update` 与 `RecordInlineMainCull` 两条 cull 路径的实际启用条件。**已查明**：两条路径是**不同视图**而非重复——`Update`（`:2522`）硬编码 `CullPhaseMode::TwoPhaseEarly` + `CullOutputStream::Shadow`（阴影视图），`RecordInlineMainCull`（`:2244`）接受调用方传入的 `phase_mode`（主视图 `MainEarly`/`MainLate`/`Single`）；屏障构成逐项对应（`:2465` 对 `:2868`、`:2339` 对 `:2757`、`:2376` 对 `:2828`），都带 `discard` 清零。**未查明**：`Update` 的调用时机（`DefaultSystems.cpp:124` 只做注册，`System::Update` 由哪个执行阶段驱动） | 运行时 phase 证据 | 不能只改一条就宣称覆盖；两条都要迁移才算"cull 全覆盖" |
-| U6 | 第三方 `GLTFConvert` 的屏障 | 是否参与主帧 | 标 `external`，不统计 |
+| U5 | `Update` 与 `RecordInlineMainCull` 两条 cull 路径的实际启用条件。**已查明**：两条路径是**不同视图**而非重复——`Update`（`:2522`）硬编码 `CullPhaseMode::TwoPhaseEarly` + `CullOutputStream::Shadow`（阴影视图），`RecordInlineMainCull`（`:2244`）接受调用方传入的 `phase_mode`（主视图 `MainEarly`/`MainLate`/`Single`）；屏障构成逐项对应（`:2465` 对 `:2868`、`:2339` 对 `:2757`、`:2376` 对 `:2828`），都带 `discard` 清零。**未查明**：`Update` 的调用时机（`DefaultSystems.cpp:124` 只做注册，`System::Update` 由哪个执行阶段驱动） | 运行时 phase 证据 | 不能只改一条就宣称覆盖；两条都要迁移才算"cull 全覆盖"。S7：shadow 路径标 `manual-observed`，不迁移（§9.2，它不经过 scheduler） |
+| U6 | ~~第三方 `GLTFConvert` 的屏障~~ | S7 确认：`src/Tools/**` 不参与主帧 | 标 `external`，不统计（表 9 已归类） |
 | U7 | ~~`VKBufferReadback.cpp:59` 的 barrier 是否与调度器同一 cmdbuffer~~ | 已解决：S1-4 改走 `cmd->PipelineBarrier2`，归入唯一提交点 | 可计入 wrapper 覆盖 |
-| U8 | part_history 的 ping-pong（两块、`write = read ^ 1`）是否足以承担"帧 N 读 A → 帧 N+1 写 A"这条 1 帧间隔的 WAR，而计划对该写声明的是 `discard = true`（不产生 WAR） | submit 与下一帧录制之间的实际等待点；同队列执行顺序是否覆盖该窗口 | 当前只能报"由双缓冲 + 同队列顺序承担"，不能报"已被计划保证"；不得据此删除 part_history 的清零屏障 |
+| U8 | part_history 的 ping-pong（两块、`write = read ^ 1`）是否足以承担"帧 N 读 A → 帧 N+1 写 A"这条 1 帧间隔的 WAR，而计划对该写声明的是 `discard = true`（不产生 WAR） | submit 与下一帧录制之间的实际等待点；同队列执行顺序是否覆盖该窗口 | 当前只能报"由双缓冲 + 同队列顺序承担"，不能报"已被计划保证"；不得据此删除 part_history 的清零屏障。S7：回退帧现在也回写真实收尾状态（§10），但 PLAN 对该写仍是 `discard`，WAR 窗口仍未由计划承担 |
 | U9 | GPU 查询为何"前三个 pass 就绪、后五个不就绪"（表 7.1）。与 `vksyncauto` 开关无关，已排除同步迁移 | 查询池重置时机与提交完成点的对应关系 | 只能报现象与分段；不得归因到 AMD 驱动，不得当成同步缺陷 |
 | U10 | ~~HZB bench 的 `no_gpu_history` 成因~~ | 已解决：查询未就绪 ⇒ `VKQueryProfiler` 成帧在 `PushHistory` 之前 `return false`（`:295`/`:335`/`:346`）⇒ 历史恒空 ⇒ 基准读不到历史。**上游仍待查**（见 U9） | 只能报 `no_gpu_history` 的机制；HZB 性能收益仍记 UNKNOWN，不得写成"无收益"或"有收益" |
-| U11 | D7 门禁的可执行台架（表 7.2）：`CullAcceptanceFixture` 已注册但当前树未构建 | 构建该目标并跑有限帧 | D7 只能记 UNKNOWN；不得当成同步修复的证据 |
+| U11 | D7 门禁的可执行台架（表 7.2）：`CullAcceptanceFixture` 已注册但当前树未构建 | 构建该目标并跑有限帧 | D7 只能记 UNKNOWN；不得当成同步修复的证据。S7 未改变这一状态 |
 
 ---
 
