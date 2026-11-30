@@ -252,3 +252,95 @@ S3/S4 需要做、而本模型**不**做的事（S4 已接管附件 image，buff
 4. 对 `RangeFragmented` / `UnknownInitialState` 的资源整体回退到人工路径，不做部分接管。
 
 本模型保证：**同样的声明序列，同样的计划**；不保证"最少 barrier"——保守项会被显式标记。
+
+---
+
+## 9. S7 域评估：剩余路径为什么不在本模型内
+
+S4/S5 接管了主帧里**同队列、单事务**的两类资源（附件 image、HZB buffer）。剩下五个域逐一评估如下。评估判据只有一条：**该路径是否属于本模型的适用前提**——同一队列、同一事务边界、资源布局由本模型独占管理。
+
+### 9.1 能力边界：本模型不处理跨队列
+
+`SyncPlanBuilder` 的段模型只有 `srcStageMask / srcAccessMask / oldLayout` 三要素，没有 `srcQueueFamilyIndex / dstQueueFamilyIndex`。它因此表达不了 queue ownership release/acquire，也表达不了"同一 buffer 在两个队列上各有历史"。
+
+这不是遗漏，是刻意的最小化：一旦引入所有权转移，每个资源的"当前所有者队列"就成了新的跨帧状态，且必须在转移点做 acquire 等待，模型复杂度与出错面都会跳一个量级。S7 明确**不做**跨队列，凡跨队列的路径一律保留手动同步。
+
+### 9.2 shadow / offscreen：同队列，但生命周期独立
+
+| 事实 | 位置 |
+|---|---|
+| cull 走 `GPUCullSystem::Update`（硬编码 `CullPhaseMode::TwoPhaseEarly` + `CullOutputStream::Shadow`） | `GPUCullSystem.cpp:2522` 起 |
+| 该路径自建命令缓冲 `cull_cmds_[batch_slot]`（`:2557`），自己等待 `WaitForCullSlot`（`:2562`），自己提交（`cull_queue_->Submit`，`:2922`） | 同上 |
+| 主视图 cull 走 `RecordInlineMainCull`，接受调用方传入的 phase | `:2244` |
+
+**为什么不迁移**：`Update` 的主循环不经过 `FramePassScheduler`——它没有 pass 序列、没有 `Use*` 声明、也没有计划可挂。要迁移必须先把 shadow cull 改造成 scheduler 的一个 pass；那是渲染架构改动，不是同步迁移，会同时改变提交时机与帧槽策略。
+
+**结论**：`manual-observed`。手动屏障保留，消费点已查明（表 5 U5）。
+
+### 9.3 Debug View：独立 blit pass
+
+| 事实 | 位置 |
+|---|---|
+| src/dst 两张 image 一批 2 条 barrier（blit 前） | `DebugViewPass.cpp:346`（barrier 数组在 `:315`） |
+| src 转 SAMPLED、dst 转 PRESENT_SRC（blit 后） | `DebugViewPass.cpp:385` |
+
+**为什么不迁移**：Debug View 是诊断通道，只在 `debugbridge` 打开时运行，且它的布局转换是"一次性、成对、随 blit 走"的——没有跨帧依赖，也没有多处声明需要协调。把它接入规划器只增加一条恒定的边，收益为零。
+
+**结论**：`manual-observed`。
+
+### 9.4 上传：buffer 同队列，image 跨队列
+
+| 路径 | 队列 | 位置 |
+|---|---|---|
+| `RenderBufferUploadSystem` 上传后全局 `MemoryBarrier2`（`ALL_TRANSFER → ALL_GRAPHICS|…`） | 主 graphics queue | `RenderBufferUploadSystem.cpp:83` |
+| image 上传（Transfer DMA 后端） | **专用 transfer queue** `GpuUploadTransferQueue`（`:326`） | `GpuUploadQueue.cpp:692`、`:750` |
+| image 上传（Graphics 后端） | 主 graphics queue | `GpuUploadQueue.cpp:912`、`:993` |
+| buffer 上传 | 两条后端各一套 | `GpuUploadQueue.cpp:1162`、`:1179` |
+
+后端选择在 `:369-386`：有 transfer family 且是纯字节拷贝 → DMA，否则回落 graphics。跨队列路径用 **fence 等待**衔接（`transfer_queue_->WaitLastSubmitFence()`，`:609`），不做所有权转移。
+
+**为什么不迁移**：
+- buffer 上传那条是"上传后对所有图形阶段可见"的粗屏障，属于 §9.1 之外的另一种情况——它是**全局内存屏障**，覆盖的消费点没有逐项枚举（U2 同类），迁移的前提是先枚举。
+- image 上传跨队列，直接落在 §9.1 的能力边界外。
+
+**结论**：`manual-observed`（buffer 上传）/ `manual-observed`（image 上传，含跨队列原因）。
+
+### 9.5 纹理 mip：随上传走，逐 mip 链
+
+| 事实 | 位置 |
+|---|---|
+| `GenerateMipmaps` 逐层 blit，每层前后各一条 image barrier | `GenMipmaps.cpp:41`、`:56`、`:68` |
+| 调用方可能是 transfer cmd buffer 或 graphics cmd buffer | `GpuUploadQueue.cpp:937`；`:1113` 决定 `via_transfer` |
+| 其他上传入口各自带 barrier | `TextureManager2DArray.cpp:225`、`TextureManagerTransfer.cpp:35`、`:57` |
+
+**为什么不迁移**：mip 生成是**同一资源内部的逐层依赖链**，与 HZB 逐 mip 结构同类（§7.3）。S5 已确定 HZB 的内部链保留手动，mip 生成是同一判断：内部序列由录制者掌握最清楚，外层 pass 已声明整资源写不得吞并内部屏障。
+
+**结论**：`manual-observed`。
+
+### 9.6 readback：跨队列 staging
+
+| 事实 | 位置 |
+|---|---|
+| 目标 image 转入 `TRANSFER_SRC` | `VKTextureReadback.cpp:181` |
+| 读回后恢复布局 | `VKTextureReadback.cpp:194` |
+| buffer 读回（已收敛到唯一提交点） | `VKBufferReadback.cpp:59`（S1-4 已改走 `cmd->PipelineBarrier2`） |
+
+**为什么不迁移**：读回是 CPU 侧同步点（staging + Map），生命周期在帧事务之外，且 buffer 读回与 transfer 队列关联。S7 不引入 fence/读回进模型（§4.1 的硬约束）。
+
+**结论**：`manual-observed`；buffer 读回因已收敛到唯一提交点，可计入 wrapper 覆盖（表 5 U7）。
+
+### 9.7 汇总
+
+| 域 | 队列模型 | 结论 | 迁移前置条件 |
+|---|---|---|---|
+| 附件 color/depth | 同队列单事务 | **auto**（S4） | — |
+| HZB buffer 写/读 | 同队列单事务 | **auto**（S5） | — |
+| cull indirect / BDA | 同队列，`ALL_GRAPHICS` 侧未枚举 | `manual-observed`（indirect）/ `manual-unobserved`（BDA） | U2 枚举完成 |
+| cull HZB 内部（逐 mip、前置、后置） | 同队列 pass 内 | `manual-observed` | 诊断捕获改走声明（§7.6） |
+| shadow/offscreen cull | 同队列，独立生命周期 | `manual-observed` | shadow cull 改造成 scheduler pass |
+| Debug View blit | 同队列，一次性 | `manual-observed` | 无收益，不计划 |
+| buffer 上传 | 主队列，全局屏障 | `manual-observed` | 消费点枚举（同 U2） |
+| image 上传 | **跨队列**（transfer DMA） | `manual-observed` | 模型支持所有权转移（不做） |
+| 纹理 mip 生成 | 随上传队列 | `manual-observed` | 同 9.5 |
+| readback | **跨队列** staging | `manual-observed` | 同 9.6 |
+| `GLTFConvert` 等第三方 | 不参与主帧 | `external` | 不统计 |
