@@ -29,6 +29,7 @@ int main()
     using hgl::shader::contract::CullOutputStream;
     using hgl::shader::contract::CullPhaseMode;
     using hgl::shader::contract::DrawPassFlag;
+    using hgl::shader::contract::ModelExpansionHistoryFlag;
 
     if(!Check(RenderPassSlot::Main==0u && RenderPassSlot::Shadow==1u
            && RenderPassSlot::Count==2u,
@@ -63,6 +64,8 @@ int main()
      || !Check(static_cast<uint32_t>(DrawPassFlag::EnableMeshletHiz)==1u
             && static_cast<uint32_t>(DrawPassFlag::LateStream)==2u,
                "draw pass flags must remain independent bit values")
+     || !Check(static_cast<uint32_t>(ModelExpansionHistoryFlag::Valid)==1u,
+               "history validity must use the stable arena history_flags bit")
      || !Check(sizeof(RootAddresses)==88u
             && offsetof(RootAddresses,camera_row)==80u
             && offsetof(RootAddresses,draw_pass_flags)==84u,

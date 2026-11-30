@@ -26,10 +26,14 @@ namespace hgl::ecs
     };
 
     static_assert(sizeof(PartHistoryVisibilityHeader) == 32u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,entity_capacity) == 0u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,part_row_capacity) == 4u);
     static_assert(offsetof(PartHistoryVisibilityHeader,fast_words_offset) == 8u);
     static_assert(offsetof(PartHistoryVisibilityHeader,overflow_words_offset) == 12u);
     static_assert(offsetof(PartHistoryVisibilityHeader,generation_offset) == 16u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,total_bytes) == 20u);
     static_assert(offsetof(PartHistoryVisibilityHeader,overflow_words_per_entity) == 24u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,reserved) == 28u);
 
     struct PartHistoryVisibilityLayout
     {

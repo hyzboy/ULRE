@@ -30,6 +30,8 @@ static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionFlag::En
               "MODEL_EXPANSION_FLAG_ENABLED 与 C++ 展开开关漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionFlag::CullBypass) == static_cast<int64_t>(hgl::graph::kModelExpansionFlagCullBypass),
               "MODEL_EXPANSION_FLAG_CULL_BYPASS 与 C++ 诊断开关漂移");
+static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionHistoryFlag::Valid) == static_cast<int64_t>(hgl::graph::kModelExpansionHistoryFlagValid),
+              "MODEL_EXPANSION_HISTORY_FLAG_VALID 与 C++ history_flags 契约漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::BatchTopology::Triangles) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchTopologyTriangles),
               "TOPOLOGY_TRIANGLES 与 kBatchTopologyTriangles 漂移（gather 线程数公式错）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::BatchTopology::Lines) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchTopologyLines),

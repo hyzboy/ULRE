@@ -48,7 +48,7 @@ namespace hgl::ecs
         struct ScheduledCullSetup
         {
             GPUCullSystem *system = nullptr;
-            CullPhaseMode phase_mode = CullPhaseMode::TwoPhaseEarly;
+            CullPhaseMode phase_mode = CullPhaseMode::SinglePhase;
         };
 
         struct RenderDrawOnlyContext
@@ -623,7 +623,7 @@ namespace hgl::ecs
                 if(auto cull_system = context->GetSystem<GPUCullSystem>())
                 {
                     ScheduledCullSetup cull_setup{
-                        cull_system.get(), CullPhaseMode::TwoPhaseEarly};
+                        cull_system.get(), CullPhaseMode::SinglePhase};
                     pass_ok = frame_pass_scheduler.AddComputePass(
                         "MainCull", nullptr, RecordScheduledCull, &cull_setup);
                 }

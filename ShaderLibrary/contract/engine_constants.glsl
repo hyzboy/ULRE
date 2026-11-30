@@ -113,6 +113,14 @@
 #define MODEL_EXPANSION_FLAG_FAULT_WRONG_WORLD_TRANSFORM 32768u
 #endif
 
+// ── ModelExpansionArena history_flags 位 ──
+// 真源：hgl::shader::contract::ModelExpansionHistoryFlag
+
+// read 历史表包含已提交的有效帧
+#ifndef MODEL_EXPANSION_HISTORY_FLAG_VALID
+#define MODEL_EXPANSION_HISTORY_FLAG_VALID 1u
+#endif
+
 // ── 批的 dispatch 档（随 BatchInfoRow.topology 下发） ──
 // 真源：hgl::shader::contract::BatchTopology
 

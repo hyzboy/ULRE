@@ -1675,10 +1675,11 @@ namespace hgl::ecs
         if(!EnsureInitialized() || !context_ || !device_ || !compute_pipeline_)
             return false;
 
-        if(phase_mode != CullPhaseMode::TwoPhaseEarly
+        if(phase_mode != CullPhaseMode::SinglePhase
+           && phase_mode != CullPhaseMode::TwoPhaseEarly
            && phase_mode != CullPhaseMode::TwoPhaseLate)
         {
-            GLogError(u8"[GPUCullSystem] inline main cull supports only Early or Late output phases");
+            GLogError(u8"[GPUCullSystem] inline cull phase mode is invalid");
             return false;
         }
 
@@ -1764,36 +1765,52 @@ namespace hgl::ecs
                                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                                   draw_count_offset, sizeof(uint32_t));
 
-        const VkDeviceSize counter_offset =
-            VkDeviceSize(batch_slot)
-                * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride)
-                * sizeof(uint32_t)
-            + VkDeviceSize(output_stream) * kBatchBlockStride * sizeof(uint32_t);
+        CullOutputStream output_streams[2] = {};
+        uint32_t output_stream_count = 0u;
+        if(phase_mode == CullPhaseMode::SinglePhase)
+        {
+            output_streams[output_stream_count++] = CullOutputStream::MainEarly;
+            output_streams[output_stream_count++] = CullOutputStream::Shadow;
+        }
+        else
+        {
+            output_streams[output_stream_count++] = output_stream;
+        }
+
         const VkDeviceSize counter_bytes =
             VkDeviceSize(kBatchBlockStride) * sizeof(uint32_t);
-        cmd->FillBuffer(batch_counter_buffer_->GetBuffer(), counter_offset,
-                        counter_bytes, 0);
-        cmd->BufferMemoryBarrier2(batch_counter_buffer_->GetBuffer(),
-                                  VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                  VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
-                                  counter_offset, counter_bytes);
-
-        const VkDeviceSize command_offset =
-            VkDeviceSize(output_stream) * kBatchBlockStride
-                * sizeof(VkDrawMeshTasksIndirectCommandEXT);
         const VkDeviceSize command_bytes =
             VkDeviceSize(kBatchBlockStride)
                 * sizeof(VkDrawMeshTasksIndirectCommandEXT);
-        cmd->FillBuffer(indirect_commands_buffer_->GetVkBuffer(), command_offset,
-                        command_bytes, 0);
-        cmd->BufferMemoryBarrier2(indirect_commands_buffer_->GetVkBuffer(),
-                                  VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                  VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
-                                  command_offset, command_bytes);
+        for(uint32_t i=0;i<output_stream_count;++i)
+        {
+            const CullOutputStream stream = output_streams[i];
+            const VkDeviceSize counter_offset =
+                VkDeviceSize(batch_slot)
+                    * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride)
+                    * sizeof(uint32_t)
+                + VkDeviceSize(stream) * kBatchBlockStride * sizeof(uint32_t);
+            cmd->FillBuffer(batch_counter_buffer_->GetBuffer(),counter_offset,
+                            counter_bytes,0);
+            cmd->BufferMemoryBarrier2(batch_counter_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                      counter_offset,counter_bytes);
+
+            const VkDeviceSize command_offset =
+                VkDeviceSize(stream) * kBatchBlockStride
+                    * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+            cmd->FillBuffer(indirect_commands_buffer_->GetVkBuffer(),
+                            command_offset,command_bytes,0);
+            cmd->BufferMemoryBarrier2(indirect_commands_buffer_->GetVkBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                      command_offset,command_bytes);
+        }
 
         graph::DeviceBuffer *work_item_count_buffer =
             output_stream == CullOutputStream::MainLate
@@ -1841,8 +1858,12 @@ namespace hgl::ecs
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT
                 | VK_ACCESS_2_SHADER_WRITE_BIT);
 
-        if(phase_mode == CullPhaseMode::TwoPhaseEarly)
+        if(phase_mode == CullPhaseMode::SinglePhase
+           || phase_mode == CullPhaseMode::TwoPhaseEarly)
             ++dispatch_count_;
+        if(phase_mode == CullPhaseMode::TwoPhaseLate
+           && !part_history_buffer_.MarkWriteContentsProduced())
+            return false;
 
         return true;
     }

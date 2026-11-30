@@ -25,7 +25,9 @@ int main()
 
     PartHistoryVisibilityLayout layout;
     if(!Check(sizeof(PartHistoryVisibilityHeader)==32u
+            && offsetof(PartHistoryVisibilityHeader,entity_capacity)==0u
             && offsetof(PartHistoryVisibilityHeader,overflow_words_offset)==12u
+            && offsetof(PartHistoryVisibilityHeader,generation_offset)==16u
             && offsetof(PartHistoryVisibilityHeader,overflow_words_per_entity)==24u,
               "GPU history header fields must retain their byte layout")
      || !Check(PartHistoryVisibilityLayout::Calculate(4096u,16384u,layout),

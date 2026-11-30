@@ -164,6 +164,17 @@ value_suffix = "u"
 section = ["── ModelExpansionArena 标志位 ──"]
 
 [[file.enum]]
+cpp = "hgl::shader::contract::ModelExpansionHistoryFlag"
+name_style = "upper_snake"
+prefix = "MODEL_EXPANSION_HISTORY_FLAG_"
+value_suffix = "u"
+section = ["── ModelExpansionArena history_flags 位 ──"]
+
+[[file.enum.item]]
+cpp_name = "Valid"
+comment = "read 历史表包含已提交的有效帧"
+
+[[file.enum]]
 cpp = "hgl::shader::contract::BatchTopology"
 name_style = "upper_snake"
 prefix = "TOPOLOGY_"
@@ -474,6 +485,11 @@ message = "MODEL_EXPANSION_FLAG_ENABLED 与 C++ 展开开关漂移"
 contract = "hgl::shader::contract::ModelExpansionFlag::CullBypass"
 legacy = "hgl::graph::kModelExpansionFlagCullBypass"
 message = "MODEL_EXPANSION_FLAG_CULL_BYPASS 与 C++ 诊断开关漂移"
+
+[[assert]]
+contract = "hgl::shader::contract::ModelExpansionHistoryFlag::Valid"
+legacy = "hgl::graph::kModelExpansionHistoryFlagValid"
+message = "MODEL_EXPANSION_HISTORY_FLAG_VALID 与 C++ history_flags 契约漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::BatchTopology::Triangles"

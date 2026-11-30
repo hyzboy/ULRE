@@ -193,6 +193,124 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Mesh
 // 展开竞技场（T3.1）：每帧槽一份，CPU 写、GPU 读。
 #define model_expansion_arena ModelExpansionArenaRef(world_addresses.addr_model_expansion).arena
 
+struct PartHistoryVisibilityHeaderData
+{
+    uint entity_capacity;
+    uint part_row_capacity;
+    uint fast_words_offset;
+    uint overflow_words_offset;
+    uint generation_offset;
+    uint total_bytes;
+    uint overflow_words_per_entity;
+    uint reserved;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16)
+readonly buffer PartHistoryVisibilityHeaderRef
+{
+    PartHistoryVisibilityHeaderData header;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=4)
+readonly buffer PartHistoryVisibilityReadWordsRef
+{
+    uint values[];
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=4)
+buffer PartHistoryVisibilityWriteWordsRef
+{
+    uint values[];
+};
+
+bool part_history_was_visible(const uint64_t history_addr,
+                              const uint history_flags,
+                              const uint entity_slot,
+                              const uint entity_generation,
+                              const uint part_index,
+                              const uint part_row)
+{
+    if (history_addr == 0ul
+        || (history_flags & MODEL_EXPANSION_HISTORY_FLAG_VALID) == 0u
+        || entity_generation == 0u)
+        return false;
+
+    const PartHistoryVisibilityHeaderData header =
+        PartHistoryVisibilityHeaderRef(history_addr).header;
+    if (entity_slot >= header.entity_capacity)
+        return false;
+
+    PartHistoryVisibilityReadWordsRef generations =
+        PartHistoryVisibilityReadWordsRef(
+            history_addr + uint64_t(header.generation_offset));
+    if (generations.values[entity_slot] != entity_generation)
+        return false;
+
+    uint word_index = 0u;
+    uint bit_index = 0u;
+    uint words_offset = header.fast_words_offset;
+    if (part_index < 64u)
+    {
+        word_index = entity_slot * 2u + (part_index >> 5u);
+        bit_index = part_index & 31u;
+    }
+    else
+    {
+        if (part_row >= header.part_row_capacity)
+            return false;
+        word_index = entity_slot * header.overflow_words_per_entity
+                   + (part_row >> 5u);
+        bit_index = part_row & 31u;
+        words_offset = header.overflow_words_offset;
+    }
+
+    PartHistoryVisibilityReadWordsRef words =
+        PartHistoryVisibilityReadWordsRef(history_addr + uint64_t(words_offset));
+    return (words.values[word_index] & (1u << bit_index)) != 0u;
+}
+
+void part_history_mark_visible(const uint64_t history_addr,
+                               const uint entity_slot,
+                               const uint entity_generation,
+                               const uint part_index,
+                               const uint part_row)
+{
+    if (history_addr == 0ul || entity_generation == 0u)
+        return;
+
+    const PartHistoryVisibilityHeaderData header =
+        PartHistoryVisibilityHeaderRef(history_addr).header;
+    if (entity_slot >= header.entity_capacity)
+        return;
+
+    PartHistoryVisibilityWriteWordsRef generations =
+        PartHistoryVisibilityWriteWordsRef(
+            history_addr + uint64_t(header.generation_offset));
+    generations.values[entity_slot] = entity_generation;
+
+    uint word_index = 0u;
+    uint bit_index = 0u;
+    uint words_offset = header.fast_words_offset;
+    if (part_index < 64u)
+    {
+        word_index = entity_slot * 2u + (part_index >> 5u);
+        bit_index = part_index & 31u;
+    }
+    else
+    {
+        if (part_row >= header.part_row_capacity)
+            return;
+        word_index = entity_slot * header.overflow_words_per_entity
+                   + (part_row >> 5u);
+        bit_index = part_row & 31u;
+        words_offset = header.overflow_words_offset;
+    }
+
+    PartHistoryVisibilityWriteWordsRef words =
+        PartHistoryVisibilityWriteWordsRef(history_addr + uint64_t(words_offset));
+    atomicOr(words.values[word_index],1u << bit_index);
+}
+
 // 实例自定义数据池（CPU 上传的输入行表）与输出行表（cull 写入、绘制读 shade）。
 // ⚠ 输出表地址**不再**用宏取 `model_expansion_arena.custom_data_addr`：竞技场地址可能尚未发布（0），
 //   宏展开到使用点就是一次未判空的 BDA 读。改由 `main()` 判空后解出并经参数下发。
@@ -221,6 +339,7 @@ layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer Model
 #define MODEL_LOD_PROXY_COUNT              3u
 #define MODEL_TEMPLATE_FLAG_LOD_ENABLED    0x1u   // kModelTemplateFlagLodEnabled
 #define MODEL_TEMPLATE_FLAG_SHADOW_PROXY   0x2u   // kModelTemplateFlagShadowProxy
+#define MODEL_PART_FLAG_IS_OPAQUE          0x2u   // kModelPartFlagIsOpaque
 #define MODEL_PART_FLAG_HAS_MATERIAL       0x4u   // kModelPartFlagHasMaterial
 
 // 可见计数（原子递增）
@@ -606,6 +725,16 @@ void expand_template_entity(const uint blk,
                             const uint entity_rejected_stage_mask)
 {
     const ModelExpansionArenaData arena = model_expansion_arena;
+    const bool history_valid =
+        (arena.history_flags & MODEL_EXPANSION_HISTORY_FLAG_VALID) != 0u;
+    const bool two_phase_early =
+        blk == 0u
+        && pc.cull_phase_mode == CULL_PHASE_TWO_PHASE_EARLY
+        && output_stream == CULL_OUTPUT_STREAM_MAIN_EARLY;
+    const bool two_phase_late =
+        blk == 0u
+        && pc.cull_phase_mode == CULL_PHASE_TWO_PHASE_LATE
+        && output_stream == CULL_OUTPUT_STREAM_MAIN_LATE;
     const uint output_l2w_base_row =
         output_stream==CULL_OUTPUT_STREAM_MAIN_LATE
             ? arena.late_l2w_base_row
@@ -718,6 +847,17 @@ void expand_template_entity(const uint blk,
 
         const uint part_row = tpl.part_offset + p;
         const ModelPartRowData part = model_parts[part_row];
+        const bool depth_eligible =
+            (part.part_flags & MODEL_PART_FLAG_IS_OPAQUE) != 0u;
+        const bool was_visible =
+            (two_phase_early || two_phase_late)
+                ? part_history_was_visible(arena.part_history_read_addr,
+                                           arena.history_flags,
+                                           entity_slot,
+                                           entity.entity_generation,
+                                           p,
+                                           part_row)
+                : false;
 
         if (part.geometry_id == 0u)
             continue;    // 空部件（行 0 哨兵惯例）
@@ -797,8 +937,12 @@ void expand_template_entity(const uint blk,
                 }
             }
 
+            const bool diagnostic_hzb_enabled =
+                !two_phase_early
+                && cull_diagnostic_stage_active(
+                    arena_flags, CULL_DIAGNOSTIC_STAGE_S5_PART_HIZ);
             if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
-                && cull_diagnostic_stage_active(arena_flags, CULL_DIAGNOSTIC_STAGE_S5_PART_HIZ)
+                && (two_phase_late || diagnostic_hzb_enabled)
                 && world_addresses.addr_hzb_depth != 0ul
                 && world_addresses.hzb_mip_count != 0u
                 )
@@ -851,6 +995,21 @@ void expand_template_entity(const uint blk,
                     continue;
                 }
             }
+        }
+
+        if (two_phase_early
+            && (!history_valid || !was_visible || !depth_eligible))
+            continue;
+
+        if (two_phase_late && depth_eligible)
+        {
+            part_history_mark_visible(arena.part_history_write_addr,
+                                      entity_slot,
+                                      entity.entity_generation,
+                                      p,
+                                      part_row);
+            if (was_visible)
+                continue;
         }
 
         if (blk == 0u)
@@ -952,11 +1111,17 @@ void main()
     uint arena_flags = 0u;
     uint64_t custom_data_addr = uint64_t(0);
     uint64_t group_bucket_base_addr = uint64_t(0);
+    uint64_t part_history_read_addr = uint64_t(0);
+    uint64_t part_history_write_addr = uint64_t(0);
+    uint part_history_flags = 0u;
     if (expansion_addr != uint64_t(0))
     {
         arena_flags = model_expansion_arena.flags;
         custom_data_addr = model_expansion_arena.custom_data_addr;
         group_bucket_base_addr = model_expansion_arena.group_bucket_base_addr;
+        part_history_read_addr = model_expansion_arena.part_history_read_addr;
+        part_history_write_addr = model_expansion_arena.part_history_write_addr;
+        part_history_flags = model_expansion_arena.history_flags;
     }
     const bool expansion_on = (entity.model_template_id != 0u)
                            && ((arena_flags & MODEL_EXPANSION_FLAG_ENABLED) != 0u);
@@ -1072,6 +1237,12 @@ void main()
     // ── 块 0（主帧 pass）的可见表：口径与单块时代**逐字一致**（不以标签为条件）──
     // T4c2 起块 1（阴影 pass）也要写行，而它不看可见性 ⇒ 不能用早退收工，改用它做块 0 的开关。
     bool cull_ok = visible;
+    const bool two_phase_main_early =
+        pc.cull_phase_mode == CULL_PHASE_TWO_PHASE_EARLY
+        && pc.active_output_stream == CULL_OUTPUT_STREAM_MAIN_EARLY;
+    const bool two_phase_main_late =
+        pc.cull_phase_mode == CULL_PHASE_TWO_PHASE_LATE
+        && pc.active_output_stream == CULL_OUTPUT_STREAM_MAIN_LATE;
     if (visible)
     {
         // 原子递增可见计数
@@ -1174,6 +1345,39 @@ void main()
 
         if (batch == 0xFFFFFFFFu || batch >= cur_batch_count)
             continue;
+
+        if (blk == 0u && !expansion_on && two_phase_main_early)
+            continue; // legacy batches lack depth-role metadata; keep them out of Early/history.
+
+        if (blk == 0u && !expansion_on && two_phase_main_late)
+        {
+            bool part_visible = true;
+            if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
+                && bound_test
+                && world_addresses.addr_hzb_depth != 0ul
+                && world_addresses.hzb_mip_count != 0u)
+            {
+                HZBSphereTestDetails hzb_details;
+                part_visible = HZBTestSphereDetailed(
+                    world_addresses.addr_hzb_depth,
+                    world_addresses.hzb_width,
+                    world_addresses.hzb_height,
+                    world_addresses.hzb_mip_count,
+                    cam.vp,
+                    world_center,
+                    length(world_extents),
+                    vec2(world_addresses.hzb_width,
+                         world_addresses.hzb_height),
+                    cam.use_reversed_z != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_Z_COMPARISON) != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_HZB_MISS) != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_MIP0) != 0u,
+                    hzb_details);
+            }
+
+            if (!part_visible)
+                continue;
+        }
 
         emit_bucket_instance(blk, output_stream, batch, cur_batch_count, geometry_id, transform_id,
                              entity, ids_blk.material_id, ids_blk.texture_id,
