@@ -792,7 +792,23 @@ namespace hgl::ecs
         if(!system)
             return false;
 
-        return system->DeclareCullBufferRanges(scheduler,context->phase);
+        if(!system->DeclareCullBufferRanges(scheduler,context->phase))
+            return false;
+
+        // S5：cull 经 device-address 采样 HZB，读侧必须显式声明，否则规划器看不到消费点。
+        // 门控与 GetHZBDepthAddress() 完全一致：只有 hzb_initialized_ 时 cull 才真正采样，
+        // 否则地址为 0、shader 不读，声明读会凭空产生一条无历史的依赖。
+        if(system->hzb_depth_buffer_ && system->hzb_initialized_)
+        {
+            if(!scheduler.DeclareShadowBufferRead(system->hzb_depth_buffer_,
+                                                  0,
+                                                  0,
+                                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                                  VK_ACCESS_2_SHADER_READ_BIT))
+                return false;
+        }
+
+        return true;
     }
 
     bool GPUCullSystem::RecordScheduledCull(graph::RenderCmdBuffer *cmd,
@@ -975,7 +991,8 @@ namespace hgl::ecs
                                              0,
                                              static_cast<uint64_t>(system->hzb_depth_buffer_->GetBufferSize()),
                                              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                             VK_ACCESS_2_SHADER_WRITE_BIT);
+                                             VK_ACCESS_2_SHADER_WRITE_BIT,
+                                             system->hzb_initialized_ ? false : true);
     }
 
     bool GPUCullSystem::RecordScheduledHZBReduction(graph::RenderCmdBuffer *cmd,

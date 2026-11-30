@@ -142,8 +142,8 @@ namespace hgl::ecs
 
         bool BuildShadowPlan();
         bool BuildAutomaticPlan();
-        /// 取某 pass 在 auto 计划里的附件 image barrier 并提交；返回 false 表示失败。
-        bool ApplyAutomaticAttachments(graph::RenderCmdBuffer *cmd, uint32_t pass_index);
+        /// 取某 pass 在 auto 计划里的 image/buffer barrier 并提交；返回 false 表示失败。
+        bool ApplyAutomaticBarriers(graph::RenderCmdBuffer *cmd, uint32_t pass_index);
         bool IsAutoAttachment(uint32_t texture_index) const;
 
         // S4：附件跨帧收尾布局。automatic 模式的显式初态来源，**不**读 legacy 覆盖态。

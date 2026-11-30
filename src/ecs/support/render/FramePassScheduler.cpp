@@ -778,7 +778,7 @@ namespace hgl::ecs
         {
             // 附件由规划器接管：提交本 pass 的附件 image barrier；
             // legacy 的附件 barrier 生成被跳过（下面 loop 里跳过 texture）。
-            if(!ApplyAutomaticAttachments(cmd,pass_index))
+            if(!ApplyAutomaticBarriers(cmd,pass_index))
                 return false;
         }
 
@@ -1142,8 +1142,32 @@ namespace hgl::ecs
             auto_attachment_index.Add(index);
         }
 
-        // 2. S4 只接管附件 image；buffer 的依赖仍由 legacy 负责，因此计划**只含 image use**。
-        //    这样就不需要 buffer 初始状态（legacy 的 buffer_states 在帧内才惰性建立）。
+        // 2a. S5：HZB 等经 device-address 访问的 buffer，其初态来自跨帧回写。
+        //     首帧无历史 ⇒ 由 discard 处理（写声明已带 discard），这里只补有历史的情形。
+        //     只登记影子声明里出现过的 buffer，不碰 legacy buffer_states。
+        for(int i=0;i<shadow_buffer_uses.GetCount();++i)
+        {
+            const BufferUse &use = shadow_buffer_uses[i];
+            const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
+
+            uint64_t byte_size = 0;
+            buffer_sizes.Get(key,byte_size);
+            if(byte_size==0)
+                continue;
+
+            const graph::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+            if(!handle.IsValid())
+                continue;
+
+            VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
+            VkAccessFlags2 access = VK_ACCESS_2_NONE;
+
+            if(GetBufferFinalLayout(use.buffer,stage,access))
+                auto_builder.SetInitialBufferState(handle,stage,access);
+        }
+
+        // 2b. 附件 image 与声明的 HZB buffer 都由规划器接管；其余 buffer 的 legacy
+        //     依赖仍留在 ApplyPassResources，不参与本计划。
         ValueArray<uint32_t> use_pass;
 
         for(uint32_t p=0;p<static_cast<uint32_t>(passes.GetCount());++p)
@@ -1197,6 +1221,37 @@ namespace hgl::ecs
                 auto_builder.AddUse(planned);
                 use_pass.Add(p);
             }
+
+            // S5：HZB buffer 的写/读声明（HZB 构建 pass 与 cull pass 各一条）。
+            for(uint32_t i=0;i<pass.shadow_buffer_use_count;++i)
+            {
+                const BufferUse &use = shadow_buffer_uses[pass.shadow_buffer_use_begin+i];
+                const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
+
+                uint64_t byte_size = 0;
+                buffer_sizes.Get(key,byte_size);
+                if(byte_size==0)
+                    continue;
+
+                const graph::SyncResourceHandle handle = EnsureBufferHandle(use.buffer,byte_size);
+                if(!handle.IsValid())
+                    continue;
+
+                graph::SyncResourceUse planned;
+                planned.resource      = handle;
+                planned.pass_index    = p;
+                planned.order         = order++;
+                planned.intent        = use.intent;
+                planned.stage         = use.stage;
+                planned.access        = use.access;
+                planned.buffer_offset = use.offset;
+                planned.buffer_size   = use.size;
+                planned.discard       = use.discard;
+                planned.origin        = graph::SyncBarrierOrigin::Automatic;
+
+                auto_builder.AddUse(planned);
+                use_pass.Add(p);
+            }
         }
         auto_status = auto_builder.Build();
 
@@ -1214,7 +1269,7 @@ namespace hgl::ecs
         return auto_status==graph::SyncPlanStatus::Ok;
     }
 
-    bool FramePassScheduler::ApplyAutomaticAttachments(graph::RenderCmdBuffer *cmd,
+    bool FramePassScheduler::ApplyAutomaticBarriers(graph::RenderCmdBuffer *cmd,
                                                        const uint32_t pass_index)
     {
         if(!cmd || auto_status!=graph::SyncPlanStatus::Ok)
@@ -1223,26 +1278,30 @@ namespace hgl::ecs
         const ValueArray<graph::SyncPlanBarrier> &barriers = auto_builder.GetBarriers();
 
         ValueArray<VkImageMemoryBarrier2> image_barriers;
+        ValueArray<VkBufferMemoryBarrier2> buffer_barriers;
 
         for(int i=0;i<barriers.GetCount();++i)
         {
             const graph::SyncPlanBarrier &barrier = barriers[i];
 
-            if(!barrier.is_image)
-                continue;                       // buffer 仍由 legacy 发
             if(auto_barrier_pass[i]!=pass_index)
                 continue;
 
-            image_barriers.Add(barrier.image);
+            if(barrier.is_image)
+                image_barriers.Add(barrier.image);
+            else
+                buffer_barriers.Add(barrier.buffer);
         }
 
-        if(image_barriers.GetCount()==0)
+        if(image_barriers.GetCount()==0 && buffer_barriers.GetCount()==0)
             return true;
 
         VkDependencyInfo dependency{};
         dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         dependency.imageMemoryBarrierCount = static_cast<uint32_t>(image_barriers.GetCount());
         dependency.pImageMemoryBarriers = image_barriers.GetData();
+        dependency.bufferMemoryBarrierCount = static_cast<uint32_t>(buffer_barriers.GetCount());
+        dependency.pBufferMemoryBarriers = buffer_barriers.GetData();
         cmd->PipelineBarrier2(dependency);
         return true;
     }
@@ -1475,6 +1534,18 @@ namespace hgl::ecs
                     continue;
 
                 NoteAttachmentFinalLayout({static_cast<uint32_t>(i)},texture->GetImageLayout());
+            }
+
+            // S5：HZB 等影子声明过的 buffer，本帧以 compute 写结束 ⇒ 下一帧读者要等它。
+            // 只回写有写声明的 buffer，避免把只读缓冲误记成写者。
+            for(int i=0;i<shadow_buffer_uses.GetCount();++i)
+            {
+                const BufferUse &use = shadow_buffer_uses[i];
+
+                if(use.intent==graph::SyncAccessIntent::Read)
+                    continue;
+
+                NoteBufferFinalLayout(use.buffer,use.stage,use.access);
             }
         }
 
