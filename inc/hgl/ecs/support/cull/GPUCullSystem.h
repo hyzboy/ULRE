@@ -20,10 +20,25 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
 
+namespace hgl::graph
+{
+    class Texture2D;
+}
+
 namespace hgl::ecs
 {
+    class FramePassScheduler;
+
     using CullOutputStream = hgl::shader::contract::CullOutputStream;
     using CullPhaseMode = hgl::shader::contract::CullPhaseMode;
+
+    /// Runtime reduction mode; ULRE_HZB_MODE accepts off|single|two_phase.
+    enum class HZBMode : uint8_t
+    {
+        Off,
+        Single,
+        TwoPhase // Requires EarlyDepthPrepass and LateDepthPrepass scheduler stages.
+    };
 
     /**
      * GPU 剔除系统（T3d-1b）
@@ -58,6 +73,11 @@ namespace hgl::ecs
 
         /// Record one main-view cull phase into the scheduler's active graphics command buffer.
         bool RecordInlineMainCull(graph::RenderCmdBuffer *cmd, CullPhaseMode phase_mode);
+        bool AddScheduledHZBReduction(FramePassScheduler &scheduler,
+                                      graph::Texture2D *depth_tex,
+                                      const char *pass_name);
+        bool RecordReduceToCmd(graph::RenderCmdBuffer *cmd,
+                               graph::Texture2D *depth_tex);
 
         // 初始化：创建 compute pipeline 和输出 buffer
         bool Initialize(ECSContext* context);
@@ -327,18 +347,20 @@ namespace hgl::ecs
         void ProcessCullDiagnosticCapture(uint64_t frame_serial,
                                           uint64_t world_id,
                                           bool submission_succeeded);
-        uint64_t GetHZBDepthAddress() const { return (hzb_culling_enabled_ && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_depth_addr_ : 0; }
+        uint64_t GetHZBDepthAddress() const { return (hzb_mode_ != HZBMode::Off && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_depth_addr_ : 0; }
         uint32_t GetHZBWidth() const { return hzb_width_; }
         uint32_t GetHZBHeight() const { return hzb_height_; }
-        uint32_t GetHZBMipCount() const { return (hzb_culling_enabled_ && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_mip_count_ : 0; }
+        uint32_t GetHZBMipCount() const { return (hzb_mode_ != HZBMode::Off && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_mip_count_ : 0; }
         void OnResize(const VkExtent2D &extent);
         void InvalidateHistory();
         bool CommitPartHistoryFrame(bool submission_succeeded);
         bool MarkPartHistoryWriteContentsProduced();
         bool IsPartHistoryValid() const { return part_history_buffer_.IsHistoryValid(); }
         void NotifyDepthRendered() { ++depth_rendered_frames_; }
-        void SetHZBCullingEnabled(bool enabled) { hzb_culling_enabled_ = enabled; }
-        bool IsHZBCullingEnabled() const { return hzb_culling_enabled_; }
+        void SetHZBCullingEnabled(bool enabled)
+        { hzb_mode_ = enabled ? HZBMode::Single : HZBMode::Off; }
+        bool IsHZBCullingEnabled() const { return hzb_mode_ != HZBMode::Off; }
+        HZBMode GetHZBMode() const { return hzb_mode_; }
         void SetCullDiagnosticFlags(uint32_t flags) { cull_diagnostic_flags_ = flags & 0xFFFFu; }
         void ClearCullDiagnosticFlags() { cull_diagnostic_flags_ = 0u; }
 
@@ -428,6 +450,13 @@ namespace hgl::ecs
 
         /// 将上一帧主深度压缩为 HZB Mip 链（本帧设备地址写入 WorldAddresses）。
         bool DispatchHZB(graph::ComputeCmdBuffer *cmd, uint32_t frame_slot);
+        static bool SetupScheduledHZBReduction(FramePassScheduler &scheduler,
+                                                void *user_data);
+        static bool RecordScheduledHZBReduction(graph::RenderCmdBuffer *cmd,
+                                                void *user_data);
+        bool RecordHZBReduction(graph::VulkanCmdBuffer *cmd,
+                                graph::Texture2D *depth_tex,
+                                bool transition_depth_layout);
 
         // 创建输出 buffer
         bool CreateOutputBuffers();
@@ -526,6 +555,7 @@ namespace hgl::ecs
         uint64_t cull_diagnostic_capture_id_ = 0;
         uint64_t cull_diagnostic_capture_serial_ = 0;
         graph::DeviceBuffer *hzb_depth_buffer_ = nullptr;
+        graph::Texture2D *scheduled_hzb_depth_ = nullptr;
         uint64_t hzb_depth_addr_ = 0;
         uint32_t hzb_width_ = 0;
         uint32_t hzb_height_ = 0;
@@ -562,7 +592,8 @@ namespace hgl::ecs
         uint64_t hzb_capture_serial_ = 0;
 
         /// 生产 Hi-Z 遮挡剔除开关。
-        bool hzb_culling_enabled_ = true;
+        HZBMode hzb_mode_ = HZBMode::Single;
+        bool hzb_mode_config_valid_ = true;
         uint32_t cull_diagnostic_flags_ = 0u;
 
         /// 批 1.3 C5：一次性告警闩改**每实例**（每个世界一个 GPUCullSystem 实例 ⇒ 实例级 = 世界级）。

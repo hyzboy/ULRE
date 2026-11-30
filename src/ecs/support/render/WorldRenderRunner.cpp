@@ -635,8 +635,47 @@ namespace hgl::ecs
                                                            frame_render_options,
                                                            SetupScheduledTarget,
                                                            RecordScheduledTarget,
-                                                           &setup)
-                   && frame_pass_scheduler.Execute(cmd);
+                                                           &setup);
+
+            if(pass_ok && !PassScope().IsShadowPass() && target->IsSwapchain())
+            {
+                if(auto cull_system = context->GetSystem<GPUCullSystem>())
+                {
+                    const AnsiString pass_name(name);
+                    const HZBMode hzb_mode = cull_system->GetHZBMode();
+                    if(hzb_mode==HZBMode::Single && pass_name=="ForwardPass")
+                    {
+                        pass_ok = cull_system->AddScheduledHZBReduction(
+                            frame_pass_scheduler,
+                            target->GetDepthTexture(),
+                            "HZBSingleBuild");
+                    }
+                    else if(hzb_mode==HZBMode::TwoPhase)
+                    {
+                        if(pass_name=="EarlyDepthPrepass")
+                        {
+                            pass_ok = cull_system->AddScheduledHZBReduction(
+                                frame_pass_scheduler,
+                                target->GetDepthTexture(),
+                                "HZBearlyBuild");
+                        }
+                        else if(pass_name=="LateDepthPrepass")
+                        {
+                            pass_ok = cull_system->AddScheduledHZBReduction(
+                                frame_pass_scheduler,
+                                target->GetDepthTexture(),
+                                "HZBfinalBuild");
+                        }
+                        else if(pass_name=="ForwardPass")
+                        {
+                            GLogError(u8"[WorldRenderRunner] ULRE_HZB_MODE=two_phase requires EarlyDepthPrepass and LateDepthPrepass; refusing the unsplit ForwardPass");
+                            pass_ok = false;
+                        }
+                    }
+                }
+            }
+
+            pass_ok = pass_ok && frame_pass_scheduler.Execute(cmd);
         }
         if(!pass_ok || !render_core->CompleteScheduledRenderPass(&frame_render_options))
         {

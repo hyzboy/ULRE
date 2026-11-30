@@ -494,9 +494,15 @@ namespace hgl::ecs
             return false;
         }
 
+        // Compute passes may follow the final draw; finalize the last graphics target
+        // before those passes instead of leaving its swapchain image unpresentable.
+        int32_t last_graphics_pass = -1;
+        for(int32_t i=0;i<passes.GetCount();++i)
+            if(passes[i].type==PassType::Graphics)
+                last_graphics_pass = i;
+
         for(int i=0;i<passes.GetCount();++i)
-            if(!ExecutePass(cmd,passes[i],i==passes.GetCount()-1
-                                          &&passes[i].type==PassType::Graphics))
+            if(!ExecutePass(cmd,passes[i],i==last_graphics_pass))
                 return false;
 
         return true;

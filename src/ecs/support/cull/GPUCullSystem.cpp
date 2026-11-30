@@ -1,5 +1,6 @@
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/support/cull/CullDiagnosticController.h>
+#include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/PerfTimer.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>
@@ -85,10 +86,27 @@ namespace hgl::ecs
     GPUCullSystem::GPUCullSystem()
         : System("GPUCullSystem")
     {
+        const char *env_mode = getenv("ULRE_HZB_MODE");
         const char *env_hzb = getenv("ULRE_HZB_CULL");
-        if (env_hzb)
+        if(env_mode)
         {
-            hzb_culling_enabled_ = (atoi(env_hzb) != 0);
+            const AnsiString mode(env_mode);
+            if(mode == "off")
+                hzb_mode_ = HZBMode::Off;
+            else if(mode == "single")
+                hzb_mode_ = HZBMode::Single;
+            else if(mode == "two_phase")
+                hzb_mode_ = HZBMode::TwoPhase;
+            else
+            {
+                GLogError(u8"[GPUCullSystem] Invalid ULRE_HZB_MODE='%s' (expected off|single|two_phase)",
+                          env_mode);
+                hzb_mode_config_valid_ = false;
+            }
+        }
+        else if(env_hzb)
+        {
+            hzb_mode_ = atoi(env_hzb) != 0 ? HZBMode::Single : HZBMode::Off;
         }
 
         // Shadow cull consumes the current pass layout after RenderBatch and remains in
@@ -144,6 +162,7 @@ namespace hgl::ecs
         SAFE_CLEAR(late_meshlet_work_item_count_buffer_);
         SAFE_CLEAR(cull_diagnostic_buffer_);
         SAFE_CLEAR(hzb_depth_buffer_);
+        scheduled_hzb_depth_ = nullptr;
         meshlet_work_item_addr_ = 0;
         meshlet_work_item_count_addr_ = 0;
         late_meshlet_work_item_addr_ = 0;
@@ -184,6 +203,9 @@ namespace hgl::ecs
     bool GPUCullSystem::Initialize(ECSContext* context)
     {
         GLogInfo(u8"[GPUCullSystem] Initialize started (deferred)");
+
+        if(!hzb_mode_config_valid_)
+            return false;
         
         if (!context) 
         {
@@ -365,6 +387,7 @@ namespace hgl::ecs
             device_->WaitIdle();
 
         SAFE_CLEAR(hzb_depth_buffer_);
+        scheduled_hzb_depth_ = nullptr;
         hzb_depth_addr_ = 0;
         hzb_width_ = extent.width;
         hzb_height_ = extent.height;
@@ -432,6 +455,7 @@ namespace hgl::ecs
             device_->WaitIdle();
 
         SAFE_CLEAR(hzb_depth_buffer_);
+        scheduled_hzb_depth_ = nullptr;
         hzb_depth_addr_ = 0;
         hzb_initialized_ = false;
         depth_rendered_frames_ = 0;
@@ -497,7 +521,7 @@ namespace hgl::ecs
         if (depth_rendered_frames_ < 1)
             return false;
 
-        if (!cmd || !hzb_compute_pipeline_ || !hzb_depth_buffer_)
+        if (!cmd)
             return false;
 
         if (!context_
@@ -511,10 +535,94 @@ namespace hgl::ecs
         if (!render_target || !render_target->IsSwapchain())
             return false;
 
+        return RecordHZBReduction(cmd,render_target->GetDepthTexture(),true);
+    }
+
+    bool GPUCullSystem::AddScheduledHZBReduction(FramePassScheduler &scheduler,
+                                                  graph::Texture2D *depth_tex,
+                                                  const char *pass_name)
+    {
+        if(!depth_tex || !pass_name || !pass_name[0])
+        {
+            GLogError(u8"[GPUCullSystem] Scheduled HZB reduction requires a depth texture and pass name");
+            return false;
+        }
+
+        if(!EnsureInitialized() || !EnsureHZBResources())
+            return false;
+
+        if(!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
+            return false;
+
+        scheduled_hzb_depth_ = depth_tex;
+        return scheduler.AddComputePass(pass_name,
+                                        SetupScheduledHZBReduction,
+                                        RecordScheduledHZBReduction,
+                                        this);
+    }
+
+    bool GPUCullSystem::SetupScheduledHZBReduction(FramePassScheduler &scheduler,
+                                                   void *user_data)
+    {
+        auto *system = static_cast<GPUCullSystem *>(user_data);
+        if(!system || !system->scheduled_hzb_depth_ || !system->hzb_depth_buffer_)
+            return false;
+
+        const FramePassTextureHandle depth_handle =
+            scheduler.TrackTexture(system->scheduled_hzb_depth_);
+        if(!depth_handle.IsValid()
+            || !scheduler.UseTexture(depth_handle,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL))
+            return false;
+
+        const FramePassBufferGroupHandle hzb_group =
+            scheduler.TrackBufferGroup(0x485A4201u);
+        return scheduler.UseBufferGroup(
+            hzb_group,
+            system->hzb_depth_buffer_->GetBuffer(),
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_WRITE_BIT);
+    }
+
+    bool GPUCullSystem::RecordScheduledHZBReduction(graph::RenderCmdBuffer *cmd,
+                                                    void *user_data)
+    {
+        auto *system = static_cast<GPUCullSystem *>(user_data);
+        return system
+            && system->RecordReduceToCmd(cmd,system->scheduled_hzb_depth_);
+    }
+
+    bool GPUCullSystem::RecordReduceToCmd(graph::RenderCmdBuffer *cmd,
+                                           graph::Texture2D *depth_tex)
+    {
+        if(!cmd || !cmd->IsBegin() || !depth_tex)
+        {
+            GLogError(u8"[GPUCullSystem] RecordReduceToCmd requires a recording command buffer and depth texture");
+            return false;
+        }
+
+        if(depth_tex->GetImageLayout()!=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            && depth_tex->GetImageLayout()!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        {
+            GLogError(u8"[GPUCullSystem] Scheduled depth texture was not transitioned to a sampled layout");
+            return false;
+        }
+
+        return RecordHZBReduction(cmd,depth_tex,false);
+    }
+
+    bool GPUCullSystem::RecordHZBReduction(graph::VulkanCmdBuffer *cmd,
+                                            graph::Texture2D *depth,
+                                            const bool transition_depth_layout)
+    {
+        if(!cmd || !context_ || !hzb_compute_pipeline_ || !hzb_depth_buffer_ || !depth)
+            return false;
+
         auto *gc = context_->Environment().GetGraphicsContext();
         auto *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
-        auto *depth = render_target->GetDepthTexture();
-        if (!bindless || !bindless->IsValid() || !depth)
+        if(!bindless || !bindless->IsValid())
             return false;
 
         const VkImage depth_image = depth->GetImage();
@@ -522,12 +630,17 @@ namespace hgl::ecs
         if (depth_image == VK_NULL_HANDLE || old_depth_layout == VK_IMAGE_LAYOUT_UNDEFINED)
             return false;
 
+        if(!transition_depth_layout
+            && old_depth_layout!=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            && old_depth_layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+            return false;
+
         const uint32_t depth_handle = bindless->RegisterTexture(depth);
         if (depth_handle == 0)
             return false;
 
         const VkImageAspectFlags aspect_mask = depth->GetAspect();
-        if (depth_image != VK_NULL_HANDLE)
+        if(transition_depth_layout)
         {
             VkImageSubresourceRange range{};
             range.aspectMask = aspect_mask;
@@ -561,6 +674,8 @@ namespace hgl::ecs
             uint32_t dst_height;
             uint32_t reversed_z;
         };
+        static_assert(sizeof(HZBPushConstants)==48u,
+                      "HZB reduction push constant layout mismatch");
 
         bindless->BindToCmd(static_cast<VkCommandBuffer>(*cmd),
                             hzb_compute_pipeline_->GetPipelineLayout(),
@@ -572,6 +687,12 @@ namespace hgl::ecs
         const auto *hzb_camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
         const uint32_t hzb_reversed_z =
             (hzb_camera && hzb_camera->use_reversed_z) ? 1u : 0u;
+
+        cmd->BufferMemoryBarrier2(hzb_depth_buffer_->GetBuffer(),
+                                  VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  VK_ACCESS_2_SHADER_WRITE_BIT);
 
         uint32_t src_width = hzb_width_;
         uint32_t src_height = hzb_height_;
@@ -600,8 +721,12 @@ namespace hgl::ecs
             pc.dst_height = dst_height;
             pc.reversed_z = hzb_reversed_z;
 
-            cmd->PushConstants(hzb_compute_pipeline_->GetPipelineLayout(),
-                               &pc, sizeof(pc));
+            vkCmdPushConstants(static_cast<VkCommandBuffer>(*cmd),
+                               hzb_compute_pipeline_->GetPipelineLayout(),
+                               VK_SHADER_STAGE_COMPUTE_BIT,
+                               0,
+                               sizeof(pc),
+                               &pc);
             cmd->Dispatch((dst_width + 7u) >> 3,
                           (dst_height + 7u) >> 3, 1);
 
@@ -620,9 +745,16 @@ namespace hgl::ecs
             dst_offset += dst_width * dst_height;
         }
 
+        cmd->BufferMemoryBarrier2(hzb_depth_buffer_->GetBuffer(),
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                  VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT);
+
         // 诊断调用点可能位于帧中任意位置（当前：cull 派发批内）。把主深度布局恢复成
         // 调用前的状态，避免污染后续附件绑定的布局假设。
-        if (depth_image != VK_NULL_HANDLE
+        if (transition_depth_layout
+            && depth_image != VK_NULL_HANDLE
             && old_depth_layout != VK_IMAGE_LAYOUT_UNDEFINED
             && old_depth_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
         {
@@ -2258,7 +2390,7 @@ namespace hgl::ecs
                                && (frame_slot < HGL_FRAME_SLOT_MAIN);
         bool hzb_diagnostic_dispatch = false;
         const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_);
-        const bool need_hzb = is_main_pass && (hzb_culling_enabled_ || has_capture_req);
+        const bool need_hzb = is_main_pass && has_capture_req;
         if (need_hzb && EnsureHZBResources())
         {
             if (!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
@@ -2315,7 +2447,7 @@ namespace hgl::ecs
 
         // 缓冲只在**本帧命令缓冲提交之后**创建/注册：此处 `cmd` 已 End/Submit。
         // 创建失败（渲染目标尚未就绪）静默重试下一帧。
-        if (is_main_pass && (hzb_culling_enabled_ || ULRE_DEBUG_ON(DebugBridge)) && !hzb_depth_buffer_)
+        if (is_main_pass && (IsHZBCullingEnabled() || ULRE_DEBUG_ON(DebugBridge)) && !hzb_depth_buffer_)
             EnsureHZBResources();
         if(draw_count_capture_id_)
             graph::DebugCaptureQueue::ProcessBuffer(draw_count_capture_id_,draw_count_buffer_,
