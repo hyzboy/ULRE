@@ -476,8 +476,8 @@ namespace hgl::graph
             && overlap.layout != use.layout)
                 return SyncPlanStatus::IncompatibleLayoutInPass;
             // R1：discard 只否定"保留旧内容"——oldLayout 以 UNDEFINED 为准；
-            // 前序写/读仍可能在执行，**执行前沿必须保留**：已知写者→WAW、
-            // 已知读者→WAR（纯执行顺序，Emit 端按 discard 清零 srcAccessMask）。
+            // 前序写/读仍可能在执行，**执行前沿必须保留**：已知写者→WAW（仍须内存依赖）、
+            // 已知读者→WAR（纯执行顺序）。Emit 端按 discard 仅清读者可见性、保留前序写者 access。
             if(use.discard)
                 overlap.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -643,8 +643,8 @@ namespace hgl::graph
             overlap.offset = o_begin;
             overlap.size   = o_end - o_begin;
 
-            // R1：discard 不再抹除执行前沿——WAR/WAW 仍须针对已知重叠前驱生成
-            // （纯执行顺序；旧数据可见性由 Emit 端按 discard 清零）。
+            // R1：discard 不再抹除执行前沿——WAR/WAW 仍须针对已知重叠前驱生成。
+            // Emit 端按 discard 仅清除读者可见性，保留前序写者的 WAW 内存依赖。
 
             const bool reads  = Reads(use.intent);
             const bool writes = Writes(use.intent);
@@ -710,10 +710,13 @@ namespace hgl::graph
             src_access |= segment.reader_access;
         }
 
-        // R1：discard 使旧数据的可见性要求作废（无需 flush 前序写入的内容），
-        // 但**不**免除执行顺序——srcStageMask 保留前序前沿，srcAccessMask 清零。
+        // R1（修正）：discard 仅否定“保留旧内容供读取”，并不免除同步：
+        //   WAR（前序读）只需执行顺序，读者可见性可清除；
+        //   WAW（前序写）仍需内存可用操作，防止前序写入延迟落盘覆盖本次写入
+        //     （Vulkan sync2：即便从 UNDEFINED 丢弃旧内容，WAW 的 srcAccessMask 仍须含前序写）。
+        // 故保留前序 writer 的 access、仅去除 reader 可见性；srcStageMask 始终保留执行前沿。
         if(use.discard)
-            src_access = VK_ACCESS_2_NONE;
+            src_access = segment.writer_access;
 
         VkImageMemoryBarrier2 barrier{};
         barrier.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
@@ -763,9 +766,9 @@ namespace hgl::graph
             src_access |= segment.reader_access;
         }
 
-        // R1：discard 只免除旧数据可见性，不免除执行顺序（见 EmitImageBarrier）。
+        // R1（修正）：discard 保留前序写者的 WAW 内存依赖，仅去除读者可见性（见 EmitImageBarrier）。
         if(use.discard)
-            src_access = VK_ACCESS_2_NONE;
+            src_access = segment.writer_access;
 
         VkBufferMemoryBarrier2 barrier{};
         barrier.sType               = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;

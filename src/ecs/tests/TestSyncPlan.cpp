@@ -524,7 +524,7 @@ int main()
             return 55;
     }
 
-    // ── 21. R1：已知写者 + discard → WAW|Layout 一条 barrier；等前沿、不等内容 ──
+    // ── 21. R1（修正）：已知写者 + discard → WAW|Layout 一条 barrier；等前沿、保留 WAW 内存依赖 ──
     {
         Ctx c;
         const SyncResourceHandle img = c.Image();
@@ -546,8 +546,8 @@ int main()
         if(!Check((b.image.srcStageMask & kColorOut)!=0,
                   "R1: discard keeps the execution frontier of the known prior writer"))
             return 59;
-        if(!Check(b.image.srcAccessMask==VK_ACCESS_2_NONE,
-                  "R1: discard voids old-data visibility (srcAccessMask must be zero)"))
+        if(!Check((b.image.srcAccessMask & kColorWrite)!=0,
+                  "R1-fix: discard WAW must keep the prior writer's memory dependency (srcAccessMask!=0)"))
             return 60;
         if(!Check((b.reason&kSyncPlanReasonLayout)!=0
                && (b.reason&kSyncPlanReasonWAW)!=0,
@@ -761,8 +761,8 @@ int main()
             return 91;
         if(!Check((b.reason&kSyncPlanReasonWAW)!=0
                && (b.buffer.srcStageMask & kTransfer)!=0
-               && b.buffer.srcAccessMask==VK_ACCESS_2_NONE,
-                  "overlap WAW must wait the writer frontier without content visibility"))
+               && (b.buffer.srcAccessMask & kTransferWrite)!=0,
+                  "overlap WAW must wait the writer frontier AND keep its memory dependency"))
             return 92;
     }
 
@@ -783,6 +783,33 @@ int main()
         if(!Check(c.planner.GetBarriers().GetCount()==0,
                   "disjoint ranges have no predecessor to wait for"))
             return 95;
+    }
+
+    // ── 29. R1（修正）：buffer 全重叠 discard WAW 必须保留前序写者的内存依赖 ──
+    //   review #7：已知写入后再 discard 写同一 buffer，WAW 不能只剩执行依赖。
+    //   即便丢弃旧内容，WAW 的 srcAccessMask 仍须含前序写访问（Vulkan sync2 / Vulkan-Docs#2055），
+    //   否则前序写入可能延迟落盘覆盖本次写入。旧实现清零 srcAccessMask 会令本测试失败。
+    {
+        Ctx c;
+        const SyncResourceHandle buf = c.Buffer(1024);
+        c.planner.SetInitialBufferState(buf,kTransfer,kTransferWrite);   // 已知前序写者
+
+        SyncResourceUse use = BufferUse(buf,1,SyncAccessIntent::Write,kCompute,kShaderWrite,0,1024);
+        use.discard = true;
+
+        if(!Check(c.planner.AddUse(use),"buffer discard WAW must be accepted"))
+            return 96;
+        if(!Check(c.planner.Build()==SyncPlanStatus::Ok,"buffer discard WAW must plan"))
+            return 97;
+        if(!Check(c.planner.GetBarriers().GetCount()==1,"buffer discard WAW must emit one barrier"))
+            return 98;
+
+        const SyncPlanBarrier &b = c.planner.GetBarriers()[0];
+        if(!Check(!b.is_image && (b.reason&kSyncPlanReasonWAW)!=0
+               && (b.buffer.srcStageMask & kTransfer)!=0
+               && (b.buffer.srcAccessMask & kTransferWrite)!=0,
+                  "R1-fix: discard WAW must keep the prior writer's memory dependency (srcAccessMask!=0)"))
+            return 99;
     }
 
     GLogInfo("[TestSyncPlan] PASS");
