@@ -246,6 +246,7 @@ namespace hgl::ecs
         const uint32_t index = static_cast<uint32_t>(textures.Add(record));
         EnsureTextureHandle(index);
         EnsureAttachmentSlot(index);
+        attachment_states[index].declared_initial = initial_layout;
 
         return {index};
     }
@@ -733,11 +734,21 @@ namespace hgl::ecs
     }
 
     bool FramePassScheduler::ApplyPassResources(graph::RenderCmdBuffer *cmd,
-                                                const ScheduledPass &pass)
+                                                const ScheduledPass &pass,
+                                                const uint32_t pass_index)
     {
         ValueArray<VkImageMemoryBarrier2> image_barriers;
         ValueArray<VkBufferMemoryBarrier2> buffer_barriers;
 
+        if(auto_enabled)
+        {
+            // 附件由规划器接管：提交本 pass 的附件 image barrier；
+            // legacy 的附件 barrier 生成被跳过（下面 loop 里跳过 texture）。
+            if(!ApplyAutomaticAttachments(cmd,pass_index))
+                return false;
+        }
+
+        if(!auto_enabled)
         for(uint32_t i=0;i<pass.texture_use_count;++i)
         {
             const TextureUse &use = texture_uses[pass.texture_use_begin+i];
@@ -826,7 +837,7 @@ namespace hgl::ecs
         graph::SyncTrace::SetPassIdentity(pass_index,pass.name);
         graph::SyncTrace::SetOrigin(graph::SyncBarrierOrigin::Automatic);
 
-        const bool applied = ApplyPassResources(cmd,pass);
+        const bool applied = ApplyPassResources(cmd,pass,pass_index);
 
         graph::SyncTrace::SetOrigin(graph::SyncBarrierOrigin::Manual);
 
@@ -948,6 +959,146 @@ namespace hgl::ecs
             initial = declared_initial_layout;
 
         state = InitialTextureState(initial);
+        return true;
+    }
+
+    bool FramePassScheduler::IsAutoAttachment(const uint32_t texture_index) const
+    {
+        // 自动模式接管全部已跟踪的 image 附件（color/depth），buffer 仍走 legacy。
+        return texture_index<static_cast<uint32_t>(textures.GetCount());
+    }
+
+    bool FramePassScheduler::BuildAutomaticPlan()
+    {
+        auto_builder.Reset();
+        auto_builder.SetRegistry(&sync_registry);
+        auto_barrier_pass.Clear();
+        auto_attachment_index.Clear();
+        auto_status = graph::SyncPlanStatus::Ok;
+
+        // 1. 显式初态：来自跨帧收尾布局 + 调用方声明的初始布局，绝不读 legacy record.state。
+        for(int i=0;i<textures.GetCount();++i)
+        {
+            const uint32_t index = static_cast<uint32_t>(i);
+            const graph::SyncResourceHandle handle = EnsureTextureHandle(index);
+
+            if(!handle.IsValid())
+                continue;
+
+            VkImageLayout declared = VK_IMAGE_LAYOUT_UNDEFINED;
+            if(index<static_cast<uint32_t>(attachment_states.GetCount()))
+                declared = attachment_states[index].declared_initial;
+
+            FramePassResourceState initial;
+            if(!GetAttachmentInitialState({index},declared,initial))
+                continue;
+
+            auto_builder.SetInitialImageState(handle,initial.layout,initial.stage,initial.access);
+            auto_attachment_index.Add(index);
+        }
+
+        // 2. S4 只接管附件 image；buffer 的依赖仍由 legacy 负责，因此计划**只含 image use**。
+        //    这样就不需要 buffer 初始状态（legacy 的 buffer_states 在帧内才惰性建立）。
+        ValueArray<uint32_t> use_pass;
+
+        for(uint32_t p=0;p<static_cast<uint32_t>(passes.GetCount());++p)
+        {
+            const ScheduledPass &pass = passes[p];
+            uint32_t order = 0;
+
+            for(uint32_t i=0;i<pass.texture_use_count;++i)
+            {
+                const TextureUse &use = texture_uses[pass.texture_use_begin+i];
+                const graph::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+                if(!handle.IsValid())
+                    continue;
+
+                graph::SyncResourceUse planned;
+                planned.resource    = handle;
+                planned.pass_index  = p;
+                planned.order       = order++;
+                planned.intent      = use.intent;
+                planned.stage       = use.state.stage;
+                planned.access      = use.state.access;
+                planned.layout      = use.state.layout;
+                planned.image_range = use.range;
+                planned.discard     = use.discard;
+                planned.origin      = graph::SyncBarrierOrigin::Automatic;
+
+                auto_builder.AddUse(planned);
+                use_pass.Add(p);
+            }
+
+            // 影子声明里的 image（HZB 的 depth 精确范围）也要纳入，否则深度依赖会缺边。
+            for(uint32_t i=0;i<pass.shadow_texture_use_count;++i)
+            {
+                const TextureUse &use = shadow_texture_uses[pass.shadow_texture_use_begin+i];
+                const graph::SyncResourceHandle handle = EnsureTextureHandle(use.texture_index);
+                if(!handle.IsValid())
+                    continue;
+
+                graph::SyncResourceUse planned;
+                planned.resource    = handle;
+                planned.pass_index  = p;
+                planned.order       = order++;
+                planned.intent      = use.intent;
+                planned.stage       = use.state.stage;
+                planned.access      = use.state.access;
+                planned.layout      = use.state.layout;
+                planned.image_range = use.range;
+                planned.discard     = use.discard;
+                planned.origin      = graph::SyncBarrierOrigin::Automatic;
+
+                auto_builder.AddUse(planned);
+                use_pass.Add(p);
+            }
+        }
+        auto_status = auto_builder.Build();
+
+        const ValueArray<graph::SyncPlanBarrier> &barriers = auto_builder.GetBarriers();
+        auto_barrier_pass.Resize(barriers.GetCount());
+
+        for(int i=0;i<barriers.GetCount();++i)
+        {
+            const uint32_t consumer = barriers[i].consumer_use;
+            auto_barrier_pass[i] = consumer<static_cast<uint32_t>(use_pass.GetCount())
+                                 ? use_pass[consumer]
+                                 : 0xFFFFFFFFu;
+        }
+
+        return auto_status==graph::SyncPlanStatus::Ok;
+    }
+
+    bool FramePassScheduler::ApplyAutomaticAttachments(graph::RenderCmdBuffer *cmd,
+                                                       const uint32_t pass_index)
+    {
+        if(!cmd || auto_status!=graph::SyncPlanStatus::Ok)
+            return false;
+
+        const ValueArray<graph::SyncPlanBarrier> &barriers = auto_builder.GetBarriers();
+
+        ValueArray<VkImageMemoryBarrier2> image_barriers;
+
+        for(int i=0;i<barriers.GetCount();++i)
+        {
+            const graph::SyncPlanBarrier &barrier = barriers[i];
+
+            if(!barrier.is_image)
+                continue;                       // buffer 仍由 legacy 发
+            if(auto_barrier_pass[i]!=pass_index)
+                continue;
+
+            image_barriers.Add(barrier.image);
+        }
+
+        if(image_barriers.GetCount()==0)
+            return true;
+
+        VkDependencyInfo dependency{};
+        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency.imageMemoryBarrierCount = static_cast<uint32_t>(image_barriers.GetCount());
+        dependency.pImageMemoryBarriers = image_barriers.GetData();
+        cmd->PipelineBarrier2(dependency);
         return true;
     }
 
@@ -1119,8 +1270,21 @@ namespace hgl::ecs
             if(passes[i].type==PassType::Graphics)
                 last_graphics_pass = i;
 
-        // S3 shadow：只计算建议，不产生任何命令；关闭时零额外成本。
-        shadow_enabled = ULRE_DEBUG_ON(VkSyncShadow);
+        // S3/S4：automatic 优先，且与 shadow 互斥。auto 只算附件计划，且会接管附件 barrier。
+        auto_enabled   = ULRE_DEBUG_ON(VkSyncAuto);
+        shadow_enabled = !auto_enabled && ULRE_DEBUG_ON(VkSyncShadow);
+
+        if(auto_enabled)
+        {
+            if(!BuildAutomaticPlan())
+            {
+                // 计划不完整：本帧整帧回退 legacy，避免半接管。
+                GLogWarning("[FramePassScheduler] automatic plan failed status=%d; falling back to legacy",
+                            static_cast<int>(auto_status));
+                auto_enabled = false;
+            }
+        }
+
         if(shadow_enabled)
             BuildShadowPlan();
 
@@ -1151,6 +1315,21 @@ namespace hgl::ecs
                     for(int i=0;i<textures.GetCount();++i)
                         if(textures[i].texture==depth)
                             textures[i].state = InitialTextureState(depth->GetImageLayout());
+            }
+        }
+
+        // S4：帧末回写附件收尾布局，作为下一帧 automatic 模式的显式初态。
+        // 此时 EndRenderingPresent / TransitionSwapchainToPresent 都已更新 SetImageLayout，
+        // 因此 GetImageLayout() 就是本帧真实收尾布局。
+        if(auto_enabled)
+        {
+            for(int i=0;i<textures.GetCount();++i)
+            {
+                graph::Texture2D *texture = textures[i].texture;
+                if(!texture || !texture->GetImage())
+                    continue;
+
+                NoteAttachmentFinalLayout({static_cast<uint32_t>(i)},texture->GetImageLayout());
             }
         }
 

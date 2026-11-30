@@ -131,13 +131,27 @@ namespace hgl::ecs
         bool shadow_enabled = false;
         graph::SyncPlanStatus shadow_status = graph::SyncPlanStatus::Ok;
 
+        // S4 automatic：附件 barrier 由规划器产生。与 shadow 互斥，auto 优先。
+        graph::SyncPlanBuilder auto_builder;
+        bool auto_enabled = false;
+        graph::SyncPlanStatus auto_status = graph::SyncPlanStatus::Ok;
+        /// auto 计划里每条 barrier 对应的 pass（与 auto_builder.GetBarriers() 对齐）。
+        ValueArray<uint32_t> auto_barrier_pass;
+        /// 本帧被 automatic 接管的附件 texture_index（其余仍走 legacy）。
+        ValueArray<uint32_t> auto_attachment_index;
+
         bool BuildShadowPlan();
+        bool BuildAutomaticPlan();
+        /// 取某 pass 在 auto 计划里的附件 image barrier 并提交；返回 false 表示失败。
+        bool ApplyAutomaticAttachments(graph::RenderCmdBuffer *cmd, uint32_t pass_index);
+        bool IsAutoAttachment(uint32_t texture_index) const;
 
         // S4：附件跨帧收尾布局。automatic 模式的显式初态来源，**不**读 legacy 覆盖态。
         struct AttachmentFrameState
         {
             VkImageLayout final_layout = VK_IMAGE_LAYOUT_UNDEFINED;
             uint32_t      has_final    = 0;   ///< 0 = 尚无历史（首帧/新资源）
+            VkImageLayout declared_initial = VK_IMAGE_LAYOUT_UNDEFINED; ///< TrackTexture 时调用方声明
         };
         ValueArray<AttachmentFrameState> attachment_states;
 
@@ -156,7 +170,9 @@ namespace hgl::ecs
                          const ScheduledPass &pass,
                          uint32_t pass_index,
                          bool finalize_target);
-        bool ApplyPassResources(graph::RenderCmdBuffer *cmd, const ScheduledPass &pass);
+        bool ApplyPassResources(graph::RenderCmdBuffer *cmd,
+                                const ScheduledPass &pass,
+                                uint32_t pass_index);
 
     public:
         /// 布局 → 初始 stage/access 的唯一映射。S4 显式初态与 legacy 共用，保证两边同源。
