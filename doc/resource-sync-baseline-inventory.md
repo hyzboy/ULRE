@@ -217,6 +217,9 @@ pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre
 | two_phase（诊断开） | 0 | `vksync=true` | 1260 | **20** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-on2\20261130-190514-two_phase-60` |
 | single（诊断关） | 0 | `vksync=false` | 460 | **0** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-single-off\20261130-190547-single-60` |
 | single（诊断开） | 0 | `vksync=true` | 948 | **0** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-single-on\20261130-190550-single-60` |
+| two_phase（S2 模型落地后） | 0 | `vksync=false` | 767 | **20** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s2-twophase\20261130-192036-two_phase-60` |
+
+S2 行说明：S2 只新增纯 CPU 模块（`SyncResourceRegistry` + `SyncPlanBuilder`），没有生产调用点；本行与 S1 关态逐项相同（767 行 / 20 hazard / 同一 bench 结论），即执行路径零行为变更。
 
 诊断开态末行：
 
