@@ -18,8 +18,24 @@ struct CullDiagnosticGPURecordData
     uint screen_texel_max_y;
     float nearest_depth;
     float hzb_extreme_depth;
-    uint hzb_sampled;
+    uint hzb_sampled_and_phase;
 };
+
+// 相位打包口径与 C++ `CullDiagnosticContract.h` 一致：
+// [0..7] = hzb_sampled，[8..15] = cull_phase（0=Single, 1=Early, 2=Late）。
+#define CULL_DIAGNOSTIC_PHASE_SINGLE 0u
+#define CULL_DIAGNOSTIC_PHASE_EARLY  1u
+#define CULL_DIAGNOSTIC_PHASE_LATE   2u
+
+uint pack_hzb_sampled_phase(const uint sampled, const uint cull_phase)
+{
+    return (sampled & 0xFFu) | ((cull_phase & 0xFFu) << 8u);
+}
+
+uint unpack_cull_phase(const uint packed)
+{
+    return (packed >> 8u) & 0xFFu;
+}
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer CullDiagnosticBufferRef
 {

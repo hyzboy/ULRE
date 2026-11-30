@@ -1417,9 +1417,18 @@ namespace hgl::ecs
                 decision.identity.part_row = gpu.part_row;
                 decision.identity.meshlet_row = gpu.meshlet_row;
                 decision.identity.geometry_id = gpu.geometry_id;
-                decision.temporal_phase = request
-                    ? request->temporal_phase
-                    : CullDiagnosticTemporalPhase::Reference;
+                const uint32_t record_phase =
+                    UnpackCullDiagnosticCullPhase(gpu.hzb_sampled_and_phase);
+                if (record_phase == 1u)
+                    decision.temporal_phase = CullDiagnosticTemporalPhase::Early;
+                else if (record_phase == 2u)
+                    decision.temporal_phase = CullDiagnosticTemporalPhase::Late;
+                else if (record_phase == 0u)
+                    decision.temporal_phase = CullDiagnosticTemporalPhase::Reference;
+                else
+                    decision.temporal_phase = request
+                        ? request->temporal_phase
+                        : CullDiagnosticTemporalPhase::Reference;
                 decision.hzb_mip = gpu.hzb_mip;
                 decision.screen_texel_min_x = gpu.screen_texel_min_x;
                 decision.screen_texel_min_y = gpu.screen_texel_min_y;

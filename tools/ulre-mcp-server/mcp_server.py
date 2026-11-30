@@ -468,7 +468,12 @@ def decode_cull_diagnostic(path):
          evaluated_stage_mask, rejected_stage_mask, meshlet_row,
          hzb_mip, screen_texel_min_x, screen_texel_min_y,
          screen_texel_max_x, screen_texel_max_y,
-         nearest_depth, hzb_extreme_depth, hzb_sampled) = values
+         nearest_depth, hzb_extreme_depth, hzb_sampled_and_phase) = values
+
+        hzb_sampled = hzb_sampled_and_phase & 0xFF
+        phase_code = (hzb_sampled_and_phase >> 8) & 0xFF
+        cull_phase = {0: "single", 1: "early", 2: "late"}.get(
+            phase_code, "unknown")
 
         first_reject_stage = None
         for stage in range(3, 9):
@@ -490,6 +495,8 @@ def decode_cull_diagnostic(path):
             "evaluated_stage_mask": evaluated_stage_mask,
             "rejected_stage_mask": rejected_stage_mask,
             "first_reject_stage": first_reject_stage,
+            "cull_phase": cull_phase,
+            "phase_code": phase_code,
             "hzb": {
                 "mip": hzb_mip,
                 "screen_texel_min_x": screen_texel_min_x,

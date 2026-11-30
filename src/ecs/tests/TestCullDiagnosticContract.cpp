@@ -30,7 +30,8 @@ int main()
             | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ),
         CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ),
         81u,
-        3u, 10u, 20u, 40u, 50u, 0.75f, 0.82f, 1u
+        3u, 10u, 20u, 40u, 50u, 0.75f, 0.82f,
+        PackCullDiagnosticHZBSampledPhase(1u, 2u)
     };
     if (gpu_record.entity_index != 17u
         || gpu_record.evaluated_stage_mask
@@ -44,10 +45,21 @@ int main()
         || gpu_record.screen_texel_max_y != 50u
         || gpu_record.nearest_depth != 0.75f
         || gpu_record.hzb_extreme_depth != 0.82f
-        || gpu_record.hzb_sampled != 1u)
+        || UnpackCullDiagnosticHZBSampled(gpu_record.hzb_sampled_and_phase) != 1u
+        || UnpackCullDiagnosticCullPhase(gpu_record.hzb_sampled_and_phase) != 2u)
     {
         ++failed;
         GLogError(u8"Cull diagnostic GPU record stage masks failed");
+    }
+
+    if (PackCullDiagnosticHZBSampledPhase(0u, 0u) != 0u
+        || PackCullDiagnosticHZBSampledPhase(3u, 1u) != 0x0103u
+        || PackCullDiagnosticHZBSampledPhase(0xFFu, 2u) != 0x02FFu
+        || UnpackCullDiagnosticHZBSampled(0x02FFu) != 0xFFu
+        || UnpackCullDiagnosticCullPhase(0x02FFu) != 2u)
+    {
+        ++failed;
+        GLogError(u8"Cull diagnostic sampled/phase packing contract failed");
     }
 
     const uint32_t cumulative =

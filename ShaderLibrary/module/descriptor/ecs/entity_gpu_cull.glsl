@@ -120,7 +120,7 @@ CullDiagnosticGPURecordData make_cull_diagnostic_record(
         hzb_data.screen_texel_bounds.w,
         hzb_data.nearest_depth,
         hzb_data.extreme_depth,
-        hzb_data.sampled);
+        pack_hzb_sampled_phase(hzb_data.sampled, pc.cull_phase_mode));
 }
 
 // 实体 4-ID 表的行镜像（T3d-3a）：**复用** RenderItemResolve.glsl 的 `RenderItemDescriptor`

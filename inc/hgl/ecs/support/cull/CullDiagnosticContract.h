@@ -7,6 +7,34 @@ namespace hgl::ecs
 {
     inline constexpr uint32_t kCullDiagnosticInvalidRow = 0xFFFFFFFFu;
 
+    /// `hzb_sampled_and_phase` 打包口径（与 GLSL `cull_diagnostic_record.glsl` 一致）：
+    /// [0..7] = hzb_sampled，[8..15] = cull_phase（0=Single, 1=Early, 2=Late）。
+    inline constexpr uint32_t kCullDiagnosticHZBSampledMask = 0xFFu;
+    inline constexpr uint32_t kCullDiagnosticCullPhaseShift = 8u;
+    inline constexpr uint32_t kCullDiagnosticCullPhaseMask = 0xFFu;
+
+    inline constexpr uint32_t PackCullDiagnosticHZBSampledPhase(
+        const uint32_t sampled,
+        const uint32_t cull_phase)
+    {
+        return (sampled & kCullDiagnosticHZBSampledMask)
+             | ((cull_phase & kCullDiagnosticCullPhaseMask)
+                << kCullDiagnosticCullPhaseShift);
+    }
+
+    inline constexpr uint32_t UnpackCullDiagnosticHZBSampled(
+        const uint32_t packed)
+    {
+        return packed & kCullDiagnosticHZBSampledMask;
+    }
+
+    inline constexpr uint32_t UnpackCullDiagnosticCullPhase(
+        const uint32_t packed)
+    {
+        return (packed >> kCullDiagnosticCullPhaseShift)
+             & kCullDiagnosticCullPhaseMask;
+    }
+
     struct alignas(16) CullDiagnosticGPUBufferHeader
     {
         uint32_t count = 0;
@@ -32,7 +60,7 @@ namespace hgl::ecs
         uint32_t screen_texel_max_y = 0;
         float nearest_depth = 1.0f;
         float hzb_extreme_depth = 0.0f;
-        uint32_t hzb_sampled = 0;
+        uint32_t hzb_sampled_and_phase = 0; // [0..7] sampled, [8..15] cull phase
     };
 
     static_assert(sizeof(CullDiagnosticGPUBufferHeader) == 16,
@@ -43,8 +71,8 @@ namespace hgl::ecs
                   "Cull diagnostic HZB fields must follow identity fields");
     static_assert(offsetof(CullDiagnosticGPURecord, nearest_depth) == 52,
                   "Cull diagnostic HZB depth field offset changed");
-    static_assert(offsetof(CullDiagnosticGPURecord, hzb_sampled) == 60,
-                  "Cull diagnostic HZB sample flag offset changed");
+    static_assert(offsetof(CullDiagnosticGPURecord, hzb_sampled_and_phase) == 60,
+                  "Cull diagnostic HZB sampled/phase field offset changed");
 
     enum class CullDiagnosticExecution : uint8_t
     {

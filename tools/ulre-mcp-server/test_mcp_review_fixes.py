@@ -52,6 +52,24 @@ class MCPReviewFixTests(unittest.TestCase):
             self.assertEqual(decoded["count"], 1)
             self.assertEqual(decoded["rejected_count"], 1)
             self.assertEqual(decoded["records"][0]["first_reject_stage"], 5)
+            self.assertEqual(decoded["records"][0]["cull_phase"], "single")
+
+    def test_decode_cull_diagnostic_reads_cull_phase(self):
+        for phase, name in ((1, "early"), (2, "late")):
+            packed = 1 | (phase << 8)
+            record = struct.pack(
+                "<13IffI",
+                3, 2, 7, 4, 20, 0, 0, 4294967295,
+                2, 10, 20, 40, 50, 0.75, 0.82, packed,
+            )
+            with tempfile.TemporaryDirectory() as directory:
+                path = str(Path(directory) / f"phase_{phase}.raw")
+                Path(path).write_bytes(struct.pack("<IIII", 1, 0, 4096, 45) + record)
+                decoded = mcp_server.decode_cull_diagnostic(path)
+            self.assertTrue(decoded["valid"])
+            self.assertEqual(decoded["records"][0]["cull_phase"], name)
+            self.assertEqual(decoded["records"][0]["phase_code"], phase)
+            self.assertEqual(decoded["records"][0]["hzb"]["sampled"], 1)
 
     def test_deprecated_dump_tools_do_not_call_engine(self):
         for tool_name in ("dump_buffer", "dump_render_target"):
