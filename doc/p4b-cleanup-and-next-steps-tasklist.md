@@ -140,6 +140,12 @@ git status
 在 P4-B 提交并合入后，按计划拓扑顺序推进后续任务：
 
 ### 5.1 P3-C 延期任务：两阶段 HZB 归约端到端校验 (refine-c0)
+
+> 状态：已完成。HZB mip 布局已统一到 `HZBDiagnosticOracle`；
+> `inspect_render_pipeline` 暴露 `part_history.hzb_build`；
+> `audit_cache_invariants` 新增 `TwoPhaseHZBBuildIncomplete`。
+> 详见 `doc/p3c-hzb-chain-validation.md`。
+
 - **核心目标**：
   在真实 `GPUCullSystem` 归约链路中核对 `EarlyDepth -> HZBearly -> LateCull -> LateDepth -> HZBfinal` 的完整数据流。
 - **验收要点**：

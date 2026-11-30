@@ -48,10 +48,14 @@ and bounded entity-sample coverage are explicit. See
   submit fence once per frame and reads 16 bytes. Treat such a session as a
   diagnostic session, never as a performance measurement.
 - `part_history`: `available`, `hzb_mode` (`Off` / `Single` / `TwoPhase`),
-  `history_valid`, `read_index`, `write_index`, `zero_generation_entities`.
-  The latter is `Active` `EntityGPU` rows whose `entity_generation == 0`, which
-  the GPU treats as "unpublished". It is collected by a full-table scan only
-  while `debugbridge` is enabled.
+  `history_valid`, `read_index`, `write_index`, `zero_generation_entities`,
+  `hzb_build` (`width`, `height`, `mip_count`, `reversed_z`, `build_mask`,
+  `reduce_count`, `early_built`, `final_built`, `single_built`).
+  `zero_generation_entities` counts `Active` `EntityGPU` rows whose
+  `entity_generation == 0`, which the GPU treats as "unpublished". It is
+  collected by a full-table scan only while `debugbridge` is enabled.
+  `hzb_build` is per-frame CPU bookkeeping from successful scheduled HZB
+  reduction recordings; it does not add GPU work.
 
 `audit_cache_invariants` evaluates:
 
@@ -64,6 +68,10 @@ and bounded entity-sample coverage are explicit. See
   `cold_start_history_invalid`; a non-TwoPhase run is `PASS` with
   `hzb_mode_not_two_phase`; unavailable counts or a legacy snapshot without
   `part_history` is `UNKNOWN`, never `PASS`.
+- `TwoPhaseHZBBuildIncomplete`: `FAIL` when `hzb_mode == "TwoPhase"` but
+  `hzb_build` does not report both `early_built` and `final_built` with
+  `reduce_count == 2`; non-TwoPhase is `PASS` with `hzb_mode_not_two_phase`;
+  missing metrics are `UNKNOWN`.
 
 ## Camera contract
 
