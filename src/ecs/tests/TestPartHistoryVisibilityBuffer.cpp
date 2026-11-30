@@ -72,6 +72,44 @@ int main()
                "invalidation must clear validity without changing buffer ownership"))
         return 1;
 
+    // ── 连续两帧交替：本帧写的块 == 上一帧读的块 ──────────────────────
+    // U8 的 CPU 侧形态。帧 N 读 A 写 B；提交后 read=B/write=A；帧 N+1 读 B 写 A。
+    // 两次翻转回到原点，且"被写的块"始终是"上一帧被读的块"，这就是 1 帧间隔的
+    // WAR 窗口。**这只证明状态机交替正确，不证明 GPU 侧该 WAR 安全**——
+    // 计划对这些写声明的是 discard，不产生 WAR（表 5 U8 仍 UNKNOWN）。
+    {
+        PartHistoryFrameState alternating;
+
+        const uint32_t frame0_read = alternating.read_index;
+        const uint32_t frame0_write = alternating.GetWriteIndex();
+        if(!Check(frame0_read!=frame0_write,
+                  "frame 0 must read and write different buffers"))
+            return 2;
+        if(!Check(alternating.Commit(true,true),
+                  "frame 0 history commit must succeed"))
+            return 3;
+
+        const uint32_t frame1_read = alternating.read_index;
+        const uint32_t frame1_write = alternating.GetWriteIndex();
+        if(!Check(frame1_read==frame0_write && frame1_write==frame0_read,
+                  "frame 1 must swap read and write onto the frame 0 buffers"))
+            return 4;
+        if(!Check(alternating.Commit(true,true),
+                  "frame 1 history commit must succeed"))
+            return 5;
+
+        if(!Check(alternating.read_index==frame0_read
+               && alternating.GetWriteIndex()==frame0_write,
+                  "two alternating commits must return to the original ownership"))
+            return 6;
+
+        // 第三帧再验证一次：写的块 == 上一帧读的块（1 帧 WAR 窗口的具体含义）。
+        const uint32_t frame2_write = alternating.GetWriteIndex();
+        if(!Check(frame2_write==frame1_read,
+                  "each frame must write the buffer the previous frame read"))
+            return 7;
+    }
+
     GLogInfo("[TestPartHistoryVisibilityBuffer] layout, generation, and ping-pong state contracts passed");
     return 0;
 }
