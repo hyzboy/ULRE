@@ -926,6 +926,139 @@ int main()
             return 76;
     }
 
+    // ── 23. P2：查询回收状态机（持续 NOT_READY 不卡死 / 完成证据门控退休 / 安全丢样）───
+    {
+        using Profiler = hgl::graph::GpuQueryProfiler;
+
+        // 无设备测试替身：覆盖全部设备侧接缝，纯驱动环状态机。
+        class FakeProfiler : public Profiler
+        {
+        public:
+            VkResult ts_result = VK_NOT_READY;
+            uint32_t avail_passes = 0;          // 前 N 个 pass 的 timestamp 可用
+            bool fence_complete = false;        // fence 完成证据
+            uint64_t complete_through = 0;      // 仅 generation<=此值才视为完成
+            int reset_calls = 0;
+            int begin_calls = 0;
+
+            void SubmitFrame(uint32_t passes,uint32_t fence_index)
+            {
+                for(uint32_t i=0;i<passes;i++){ PassBegin(nullptr,"P",64,64); PassEnd(nullptr); }
+                FrameSubmitted(fence_index);
+            }
+        protected:
+            VkResult ReadTimestampResults(uint32_t,uint32_t pass_count,uint64_t *buf) override
+            {
+                for(uint32_t i=0;i<pass_count;i++)
+                {
+                    const bool a = (i < avail_passes);
+                    buf[i*4+0]=1000*i;     buf[i*4+1]=a?1:0;
+                    buf[i*4+2]=1000*i+500; buf[i*4+3]=a?1:0;
+                }
+                return ts_result;
+            }
+            VkResult ReadStatsResults(uint32_t,uint32_t,uint64_t*) override { return VK_SUCCESS; }
+            void ResetSlotQueries(uint32_t) override { ++reset_calls; }
+            bool IsSubmissionComplete(uint32_t,uint64_t generation) override
+            { return fence_complete && generation<=complete_through; }
+            void CmdBeginPassQueries(VkCommandBuffer,PassSlot&) override { ++begin_calls; }
+            void CmdEndPassQueries(VkCommandBuffer,PassSlot&) override {}
+        };
+
+        // A. 持续 NOT_READY 远超环长：不得永久卡死；无完成证据时绝不 host reset 在飞查询。
+        {
+            FakeProfiler p;
+            p.ts_result=VK_NOT_READY; p.avail_passes=0; p.fence_complete=false;
+            for(uint32_t f=0;f<20;f++) p.SubmitFrame(1,f%4);
+
+            if(!Check(p.GetBlockedFrameCount()>0,
+                      "P2-A: ring-full must safely drop frames (bounded), not silently stall"))
+                return 77;
+            if(!Check(p.reset_calls==0,
+                      "P2-A: without GPU completion evidence no in-flight query may be host-reset"))
+                return 78;
+            bool any_awaiting=false;
+            for(uint32_t i=0;i<8;i++) any_awaiting = any_awaiting || p.IsSlotAwaitingRetirement(i);
+            if(!Check(any_awaiting,
+                      "P2-A: forced collection must run (slots await retirement), proving Collect is polled past ring-full"))
+                return 79;
+            if(!Check(p.GetFifoCount()<=8,"P2-A: fifo must never exceed the ring length"))
+                return 80;
+
+            // 恢复：fence 完成 + 结果就绪 ⇒ 待退休槽释放、续录、完整帧进历史。
+            p.fence_complete=true; p.complete_through=1000;
+            p.ts_result=VK_SUCCESS; p.avail_passes=1;
+            const int begins_before=p.begin_calls;
+            for(uint32_t f=0;f<12;f++) p.SubmitFrame(1,f%4);
+            if(!Check(p.reset_calls>0,
+                      "P2-A: once completion is proven, retired slots must be reset and reused"))
+                return 81;
+            if(!Check(p.GetHistoryCount()>0,
+                      "P2-A: after GPU recovery complete frames must reach history (no permanent deadlock)"))
+                return 82;
+            if(!Check(p.begin_calls>begins_before,
+                      "P2-A: recording must resume into reclaimed slots after recovery"))
+                return 83;
+        }
+
+        // B. partial 传播：超限强收可用子集，完成证据成立时安全复位。
+        {
+            FakeProfiler p;
+            p.ts_result=VK_NOT_READY; p.avail_passes=1;   // 2 pass 中仅 1 可用
+            p.fence_complete=true; p.complete_through=1000;
+            for(uint32_t f=0;f<14;f++) p.SubmitFrame(2,f%4);
+
+            Profiler::FrameMetric m;
+            if(!Check(p.GetHistoryCount()>0 && p.GetLatestFrameSnapshot(m)
+                      && m.partial && m.pass_count==1 && m.dropped_pass_count==1,
+                      "P2-B: forced collection must publish a partial metric with the available subset"))
+                return 84;
+            if(!Check(p.reset_calls>0,
+                      "P2-B: partial slot with proven completion must be reset for reuse"))
+                return 85;
+        }
+
+        // C. 空帧：及时出队、不累积、不复位、不进历史。
+        // Collect 在 FrameSubmitted 开头轮询，故最近一帧空帧恒留队至下一轮 ⇒ fifo<=1。
+        {
+            FakeProfiler p;
+            for(uint32_t f=0;f<6;f++) p.SubmitFrame(0,f%4);
+            if(!Check(p.GetFifoCount()<=1 && p.GetHistoryCount()==0 && p.reset_calls==0,
+                      "P2-C: empty frames must dequeue promptly without accumulating, reset or history"))
+                return 86;
+        }
+
+        // D. 设备错误：计入重试上限并安全丢样，不无限等待、不复位在飞查询。
+        {
+            FakeProfiler p;
+            p.ts_result=VK_ERROR_DEVICE_LOST; p.avail_passes=0; p.fence_complete=false;
+            for(uint32_t f=0;f<14;f++) p.SubmitFrame(1,f%4);
+            if(!Check(p.reset_calls==0 && p.GetHistoryCount()==0 && p.GetFifoCount()<=8,
+                      "P2-D: device-lost reads must bound retries and never reset in-flight queries"))
+                return 87;
+            if(!Check(p.GetBlockedFrameCount()>0,
+                      "P2-D: device-lost ring-full must safely drop frames"))
+                return 88;
+        }
+
+        // E. 待退休槽不可录制：强收后无完成证据的槽必须拒绝新查询（不覆盖 GPU 仍在用的查询）。
+        {
+            FakeProfiler p;
+            p.ts_result=VK_NOT_READY; p.avail_passes=0; p.fence_complete=false;
+            for(uint32_t f=0;f<10;f++) p.SubmitFrame(1,f%4);
+            bool any_awaiting=false; uint32_t awaiting_slot=0;
+            for(uint32_t i=0;i<8;i++) if(p.IsSlotAwaitingRetirement(i)){any_awaiting=true;awaiting_slot=i;break;}
+            if(!Check(any_awaiting,"P2-E: expected a forced-collected slot awaiting retirement"))
+                return 89;
+            const int begins_before=p.begin_calls;
+            const uint32_t pc_before=p.GetSlotPassCount(awaiting_slot);
+            p.PassBegin(nullptr,"X",64,64);   // write_slot 停在待退休槽 ⇒ 必须被守卫拒绝
+            if(!Check(p.begin_calls==begins_before && p.GetSlotPassCount(awaiting_slot)==pc_before,
+                      "P2-E: a slot awaiting retirement must reject new recording"))
+                return 90;
+        }
+    }
+
     GLogInfo("[TestSyncTrace] PASS");
     return 0;
 }

@@ -31,6 +31,7 @@ namespace hgl::graph
 {
 
 class VulkanDevice;
+class DeviceQueue;
 
 class GpuQueryProfiler
 {
@@ -144,8 +145,19 @@ public: // 结果读取
     bool GetLatestFrameSnapshot(FrameMetric &snapshot)const;
     uint32_t GetHistorySnapshot(FrameMetric *snapshots,uint32_t max_count)const;
 
-private:
+public: // 回收状态观测与提交队列接入（物理槽退休的完成证据来源）
+    /// 接入提交帧的队列：物理查询槽退休以该队列 fence 的非阻塞完成为证据。
+    /// 未接入时无完成证据，强收的 partial 槽保持不可复用（安全丢样并计数），绝不 host reset 在飞查询。
+    void SetSubmitQueue(DeviceQueue *q){submit_queue=q;}
+    uint64_t GetBlockedFrameCount()const{return blocked_frame_count;}
+    uint32_t GetFifoCount()const{return fifo_count;}
+    uint32_t GetSlotPassCount(uint32_t i)const{return slots[i].pass_count;}
+    uint32_t GetSlotCollectAttempts(uint32_t i)const{return slots[i].collect_attempts;}
+    bool IsSlotSubmitted(uint32_t i)const{return slots[i].submitted;}
+    bool IsSlotAwaitingRetirement(uint32_t i)const{return slots[i].awaiting_retirement;}
+    bool IsSlotQueriesDirty(uint32_t i)const{return slots[i].queries_dirty;}
 
+protected:
     struct PassSlot
     {
         char   name[32];
@@ -166,12 +178,27 @@ private:
         bool submitted = false;     ///<已随帧提交，等待回收
         bool in_fifo   = false;     ///<在回收队列中
         bool queries_dirty = false; ///<本槽查询被录制过但未复位（提交失败等异常帧）
+        bool awaiting_retirement = false; ///<逻辑记录已强收，物理槽待 GPU 完成证明后方可复位复用
+        uint64_t submit_generation = 0;   ///<提交代际（绑定 fence 环复用，退休证据用）
         PassSlot passes[kMaxPassesPerFrame];
     };
 
     explicit GpuQueryProfiler(VulkanDevice *device);
-    ~GpuQueryProfiler();
+    virtual ~GpuQueryProfiler();
 
+protected:
+    /// 测试替身构造：无设备，timestampPeriod=1ns、无统计池；设备侧操作由派生类覆盖。
+    GpuQueryProfiler();
+
+    /// 设备侧操作接缝（真实实现走 Vulkan；测试替身可控覆盖，用于状态机回归）
+    virtual VkResult ReadTimestampResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
+    virtual VkResult ReadStatsResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
+    virtual void ResetSlotQueries(uint32_t slot);
+    virtual bool IsSubmissionComplete(uint32_t fence_index,uint64_t generation);
+    virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
+    virtual void CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps);
+
+private:
     bool InitPools(VulkanDevice *device);         ///<创建 QueryPool；false=整体不可用
 
     static GpuQueryProfiler *active;
@@ -200,8 +227,14 @@ private:
 
     bool enabled = true;
 
+    DeviceQueue *submit_queue = nullptr;          ///<提交队列（fence 完成证据）；nullptr=无证据
+    uint64_t submit_generation_counter = 0;       ///<单调提交代际
+    uint64_t blocked_frame_count = 0;             ///<无可写槽而安全丢样的帧数
+
     bool CollectSlot(uint32_t slot_index);        ///<回收完整帧或超限强收可用子集；true=可出队
     bool BumpCollectAttempt(FrameSlot &fs);       ///<轮询未超限记一次=false；超限强收=true
+    void ReclaimRetired();                        ///<释放已证明 GPU 完成的待退休槽
+    bool SlotWritable(uint32_t slot)const;        ///<可录制：未提交且未待退休
     void PushHistory(const FrameMetric &metric);
 };//class GpuQueryProfiler
 

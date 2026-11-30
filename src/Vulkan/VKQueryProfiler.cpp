@@ -5,6 +5,7 @@
 #include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/VKQueue.h>
 
 namespace hgl::graph
 {
@@ -49,6 +50,69 @@ GpuQueryProfiler::~GpuQueryProfiler()
 {
     if(stats_pool) vkDestroyQueryPool(device,stats_pool,nullptr);
     if(ts_pool)    vkDestroyQueryPool(device,ts_pool,nullptr);
+}
+
+// 测试替身构造：不触碰设备，设备侧操作全部由派生类覆盖。
+GpuQueryProfiler::GpuQueryProfiler()
+{
+    for(uint32_t i=0;i<StatCount;i++) stats_result_map[i]=0xFFFFFFFFu;
+    timestamp_period_ns = 1.0;
+    enabled = true;
+}
+
+// ── 设备侧操作接缝（真实实现）─────────────────────────────────────────────
+
+VkResult GpuQueryProfiler::ReadTimestampResults(uint32_t slot,uint32_t pass_count,uint64_t *buf)
+{
+    return vkGetQueryPoolResults(device,ts_pool,
+        slot*kMaxPassesPerFrame*2, pass_count*2,
+        sizeof(uint64_t)*kMaxPassesPerFrame*4, buf, sizeof(uint64_t)*2,
+        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+}
+
+VkResult GpuQueryProfiler::ReadStatsResults(uint32_t slot,uint32_t pass_count,uint64_t *buf)
+{
+    return vkGetQueryPoolResults(device,stats_pool,
+        slot*kMaxPassesPerFrame, pass_count,
+        sizeof(uint64_t)*kMaxPassesPerFrame*(1+StatCount+1), buf, sizeof(uint64_t)*(stats_result_count+1),
+        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+}
+
+void GpuQueryProfiler::ResetSlotQueries(uint32_t slot)
+{
+    // 整槽复位：覆盖 partial 强收后可能残留的任意查询，避免复用未复位查询（VUID-00830）
+    vkResetQueryPool(device,ts_pool,slot*kMaxPassesPerFrame*2,kMaxPassesPerFrame*2);
+    if(stats_pool)
+        vkResetQueryPool(device,stats_pool,slot*kMaxPassesPerFrame,kMaxPassesPerFrame);
+}
+
+bool GpuQueryProfiler::IsSubmissionComplete(uint32_t fence_index,uint64_t generation)
+{
+    (void)generation; // 代际仅供测试替身/可追溯；真实证据由 fence 状态给出
+    // 无队列接入或设备丢失 ⇒ 无可靠完成证据 ⇒ 不复用（安全丢样）
+    if(!submit_queue || submit_queue->IsDeviceLost()) return false;
+    // 非阻塞 fence 状态（timeout=0）。队列按序执行且复用前必先等待旧提交完成再 reset，
+    // 故 fence 已信号（或已释放 queue_submitted=false）即证明本槽提交已完成；
+    // 若该 index 已被更新的在飞提交 reset 占用，则返回 false ⇒ 继续等待，绝不猜测。
+    return submit_queue->WaitFenceAt(fence_index,0);
+}
+
+void GpuQueryProfiler::CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps)
+{
+    vkCmdResetQueryPool(cb,ts_pool,ps.ts_first,2);
+    vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,ts_pool,ps.ts_first);
+    if(ps.has_stats)
+    {
+        vkCmdResetQueryPool(cb,stats_pool,ps.stats_index,1);
+        vkCmdBeginQuery(cb,stats_pool,ps.stats_index,0);
+    }
+}
+
+void GpuQueryProfiler::CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps)
+{
+    if(ps.has_stats)
+        vkCmdEndQuery(cb,stats_pool,ps.stats_index);
+    vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,ts_pool,ps.ts_first+1);
 }
 
 // ── 池创建：timestamp 必建；stats 依特性/建池结果逐级降配 ──────────────────
@@ -175,15 +239,13 @@ void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t wi
     if(!enabled) return;
 
     FrameSlot &fs = slots[write_slot];
-    if(fs.submitted) return;                          // GPU 落后整环：本帧丢弃记录
+    if(fs.submitted || fs.awaiting_retirement) return; // 已提交或待退休：本帧丢弃记录（不覆盖 GPU 仍在用的查询）
     if(fs.pass_count >= kMaxPassesPerFrame) return;   // pass 数超上限：不记录（避免未闭合查询）
 
     if(fs.pass_count==0 && fs.queries_dirty)
     {
         // 上一轮该槽的记录未随帧提交（提交失败），复位后重录，避免 00830
-        vkResetQueryPool(device,ts_pool,write_slot*kMaxPassesPerFrame*2,kMaxPassesPerFrame*2);
-        if(stats_pool)
-            vkResetQueryPool(device,stats_pool,write_slot*kMaxPassesPerFrame,kMaxPassesPerFrame);
+        ResetSlotQueries(write_slot);
         fs.queries_dirty = false;
     }
 
@@ -197,19 +259,8 @@ void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t wi
     ps.width=width; ps.height=height;
     CopyName(ps.name,sizeof(ps.name),name);
 
-    // timestamp 查询也必须在本命令缓冲内复位；仅依赖设备侧 reset
-    // 可能被校验层漏记每个 slot 的可用状态。
-    vkCmdResetQueryPool(cb,ts_pool,ps.ts_first,2);
-    vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,ts_pool,ps.ts_first);
-
-    ps.has_stats = false;
-    if(stats_pool)
-    {
-        // reset+begin 必须在 renderpass 实例之外（此处调用点在 vkCmdBeginRendering 之前）
-        vkCmdResetQueryPool(cb,stats_pool,ps.stats_index,1);
-        vkCmdBeginQuery(cb,stats_pool,ps.stats_index,0);
-        ps.has_stats = true;
-    }
+    ps.has_stats = (stats_pool!=VK_NULL_HANDLE);
+    CmdBeginPassQueries(cb,ps);
 
     ps.recording = true;
     fs.pass_count++;
@@ -221,17 +272,13 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
     if(!enabled) return;
 
     FrameSlot &fs = slots[write_slot];
-    if(fs.submitted || fs.pass_count==0) return;
+    if(fs.submitted || fs.awaiting_retirement || fs.pass_count==0) return;
 
     PassSlot &ps = fs.passes[fs.pass_count-1];
     if(!ps.recording) return;                         // 未配对的 End（如 BeginRendering(ri) 路径）
 
     ps.recording = false;
-
-    if(ps.has_stats)
-        vkCmdEndQuery(cb,stats_pool,ps.stats_index);
-
-    vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,ts_pool,ps.ts_first+1);
+    CmdEndPassQueries(cb,ps);
     LogInfo(u8"GpuQueryProfiler: PassEnd [%s] pi=%u slot=%u cb=%p", ps.name, fs.pass_count-1, write_slot, (void*)cb);
 }
 
@@ -239,40 +286,32 @@ void GpuQueryProfiler::FrameSubmitted(uint32_t fence_index)
 {
     if(!enabled) return;
 
+    // 回收推进与可写槽解耦：无论本帧能否记录，都先非阻塞轮询 FIFO 并释放已证明完成的待退休槽。
+    // 旧实现在环满（write_slot 仍 submitted）时提前 return，永远不再 Collect，造成永久卡死。
+    Collect();
+
     FrameSlot &fs = slots[write_slot];
-    if(fs.submitted) return;                          // 未轮转（异常路径），忽略
+    if(!SlotWritable(write_slot))
+    {
+        // 无可写槽（GPU 落后整环或物理槽待退休）：本帧安全丢样，绝不 host reset 在飞查询。
+        // 回收仍由上面的 Collect 持续轮询，GPU 恢复后自动续录。
+        ++blocked_frame_count;
+        if((blocked_frame_count & 0xFFu)==1)
+            LogWarning(u8"GpuQueryProfiler: 无可写查询槽，安全丢样（累计 %llu 帧）",
+                (unsigned long long)blocked_frame_count);
+        return;
+    }
 
     fs.frame_id    = frame_counter++;
     fs.fence_index = fence_index;
+    fs.submit_generation = ++submit_generation_counter;
     fs.in_fifo     = true;
-
-    // 记录环满（GPU 落后 kFrameSlots 帧）时丢最老一帧的回收：直接复位它
-    if(fifo_count == kFrameSlots)
-    {
-        const uint32_t drop = fifo[fifo_head];
-        FrameSlot &oldest = slots[drop];
-        oldest.submitted = false;
-        oldest.in_fifo   = false;
-        oldest.pass_count = 0;
-        oldest.collect_attempts = 0;
-        fifo_head = (fifo_head+1)%kFrameSlots;
-        fifo_count--;
-
-        // 丢弃帧的查询未回收过，复用前必须复位，否则 00830（查询仍可用）
-        vkResetQueryPool(device,ts_pool,drop*kMaxPassesPerFrame*2,kMaxPassesPerFrame*2);
-        if(stats_pool)
-            vkResetQueryPool(device,stats_pool,drop*kMaxPassesPerFrame,kMaxPassesPerFrame);
-
-        LogWarning(u8"GpuQueryProfiler: 回收环溢出，丢帧（GPU 落后 %u 帧）",kFrameSlots);
-    }
 
     fifo[(fifo_head+fifo_count)%kFrameSlots] = write_slot;
     fs.submitted = true;
     fifo_count++;
 
     write_slot = (write_slot+1)%kFrameSlots;
-
-    Collect();
 }
 
 // ── 非阻塞回收 ─────────────────────────────────────────────────────────────
@@ -347,10 +386,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
     // 带 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT 时 VK_NOT_READY 是**合法返回**：
     // 整批值未必全部有效，但逐查询可用位已写入缓冲 ⇒ 允许部分回收。
     uint64_t ts_buf[kMaxPassesPerFrame*4];
-    const VkResult ts_r = vkGetQueryPoolResults(device,ts_pool,
-        slot_index*kMaxPassesPerFrame*2, fs.pass_count*2,
-        sizeof(ts_buf), ts_buf, sizeof(uint64_t)*2,
-        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+    const VkResult ts_r = ReadTimestampResults(slot_index,fs.pass_count,ts_buf);
 
     const bool ts_usable = (ts_r==VK_SUCCESS || ts_r==VK_NOT_READY);
     if(!ts_usable)
@@ -364,10 +400,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
     bool st_usable = true;
     if(stats_pool)
     {
-        const VkResult st_r = vkGetQueryPoolResults(device,stats_pool,
-            slot_index*kMaxPassesPerFrame, fs.pass_count,
-            sizeof(st_buf), st_buf, sizeof(uint64_t)*(stats_result_count+1),
-            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        const VkResult st_r = ReadStatsResults(slot_index,fs.pass_count,st_buf);
         if(st_r!=VK_SUCCESS && st_r!=VK_NOT_READY)
         {
             st_usable = false;      // 本次统计不可读；timestamp 子集仍可回收
@@ -421,7 +454,20 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
             return false;       // 保序：队头等下一帧
         }
 
-        // 重试超限：强收可用子集出队，防止队头无限滞留
+        // 重试超限：强收可用子集出队，防止队头无限滞留。
+        // 逻辑记录已收，但物理槽能否复用取决于 GPU 完成证据，而非计数阈值：
+        if(IsSubmissionComplete(fs.fence_index,fs.submit_generation))
+        {
+            ResetSlotQueries(slot_index);
+            fs.queries_dirty = false;
+            fs.awaiting_retirement = false;
+        }
+        else
+        {
+            // 无完成证据：保持脏标记与待退休，绝不 host reset 在飞查询、绝不复用
+            fs.queries_dirty = true;
+            fs.awaiting_retirement = true;
+        }
         if(avail>0)
         {
             metric.partial = true;
@@ -430,26 +476,26 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         static int limit_pt = 0;
         if(limit_pt++ < 10)
         {
-            LogWarning(u8"GpuQueryProfiler: slot=%u frame=%llu 回收超限，强收 partial=%u/%u（丢 %u 个 pass，查询延后复位）",
-                slot_index,(unsigned long long)fs.frame_id,avail,fs.pass_count,metric.dropped_pass_count);
+            LogWarning(u8"GpuQueryProfiler: slot=%u frame=%llu 回收超限，强收 partial=%u/%u（丢 %u 个 pass，待退休=%d）",
+                slot_index,(unsigned long long)fs.frame_id,avail,fs.pass_count,metric.dropped_pass_count,(int)fs.awaiting_retirement);
         }
-        return true;            // queries_dirty 已由 BumpCollectAttempt 置位
+        return true;            // 逻辑出队；物理复位由完成证据门控
     }
 
     PushHistory(metric);
 
-    // 复位查询供环复用（结果已回收 = 查询均已执行完毕，设备侧复位安全）
-    vkResetQueryPool(device,ts_pool,slot_index*kMaxPassesPerFrame*2,fs.pass_count*2);
-    if(stats_pool)
-        vkResetQueryPool(device,stats_pool,slot_index*kMaxPassesPerFrame,fs.pass_count);
-
+    // 完整帧：全部查询 available 即 GPU 已执行完毕的真实证据，设备侧整槽复位安全
+    ResetSlotQueries(slot_index);
     fs.queries_dirty = false;
+    fs.awaiting_retirement = false;
 
     return true;
 }
 
 void GpuQueryProfiler::Collect()
 {
+    ReclaimRetired();
+
     while(fifo_count>0)
     {
         const uint32_t si = fifo[fifo_head];
@@ -467,6 +513,34 @@ void GpuQueryProfiler::Collect()
         fifo_head = (fifo_head+1)%kFrameSlots;
         fifo_count--;
     }
+}
+
+void GpuQueryProfiler::ReclaimRetired()
+{
+    // 待退休槽：逻辑记录已强收，但物理查询可能仍在 GPU 执行。
+    // 仅在取得 fence 完成证据后整槽复位并释放，绝不以计数阈值代替完成证明。
+    for(uint32_t i=0;i<kFrameSlots;i++)
+    {
+        FrameSlot &fs = slots[i];
+        if(!fs.awaiting_retirement) continue;
+        if(!IsSubmissionComplete(fs.fence_index,fs.submit_generation)) continue;
+
+        ResetSlotQueries(i);
+        fs.queries_dirty = false;
+        fs.awaiting_retirement = false;
+        fs.submitted = false;
+        fs.in_fifo = false;
+        fs.pass_count = 0;
+        fs.collect_attempts = 0;
+        for(uint32_t p=0;p<kMaxPassesPerFrame;p++)
+            fs.passes[p].recording = false;
+    }
+}
+
+bool GpuQueryProfiler::SlotWritable(uint32_t slot)const
+{
+    const FrameSlot &fs = slots[slot];
+    return !fs.submitted && !fs.awaiting_retirement;
 }
 
 // ── 历史读取 ───────────────────────────────────────────────────────────────

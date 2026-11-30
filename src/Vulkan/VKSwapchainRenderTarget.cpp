@@ -306,7 +306,10 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     // GPU 查询：本帧已提交 = 帧边界（fence 环位供将来按帧等待；内部随即做一次
     // 非阻塞回收，早完成的帧更早进历史）
     if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
-        gp->FrameSubmitted(slot.queue->GetCurrentFenceIndex());
+    {
+        gp->SetSubmitQueue(slot.queue);
+        gp->FrameSubmitted(slot.queue->GetLastSubmittedFenceIndex());
+    }
 
     if(debug_capture_target)
         DebugCaptureQueue::Process(this,debug_capture_target,debug_capture_frame);

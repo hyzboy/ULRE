@@ -97,6 +97,9 @@ public:
     /// Fence slot that the next successful submission will use.
     uint32_t GetCurrentFenceIndex() const { return current_fence; }
 
+    /// Fence slot owned by the most recent successful submission (for per-frame completion evidence).
+    uint32_t GetLastSubmittedFenceIndex() const { return last_submitted_fence; }
+
     /**
     * 检查上一条提交是否已完成（非阻塞）
     */
