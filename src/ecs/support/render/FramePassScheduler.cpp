@@ -1,5 +1,6 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
 #include<hgl/vk/VKSyncTrace.h>
+#include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKQueryProfiler.h>
 
@@ -137,20 +138,106 @@ namespace hgl::ecs
                                         const VkAccessFlags2 access,
                                         const VkImageLayout layout)
     {
-        if(!collecting_setup || !texture.IsValid()
-         || texture.index>=static_cast<uint32_t>(textures.GetCount())
-         || stage==VK_PIPELINE_STAGE_2_NONE
-         || layout==VK_IMAGE_LAYOUT_UNDEFINED)
+        if(!texture.IsValid()
+         || texture.index>=static_cast<uint32_t>(textures.GetCount()))
         {
             GLogError("[FramePassScheduler] Invalid texture use declaration");
             return false;
         }
+
+        return UseTexture(texture,stage,access,layout,DefaultImageRange(texture.index),false);
+    }
+
+    graph::SyncImageSubresource FramePassScheduler::DefaultImageRange(const uint32_t texture_index) const
+    {
+        graph::SyncImageSubresource range;
+
+        if(texture_index<static_cast<uint32_t>(textures.GetCount()))
+        {
+            graph::Texture2D *texture = textures[texture_index].texture;
+
+            if(texture)
+            {
+                range.aspect      = texture->GetAspect();
+                range.base_mip    = 0;
+                range.level_count = texture->GetMipLevel();
+                if(range.level_count==0)
+                    range.level_count=1;
+                range.base_layer  = 0;
+                range.layer_count = 1;
+            }
+        }
+
+        return range;
+    }
+
+    bool FramePassScheduler::UseTexture(const FramePassTextureHandle texture,
+                                        const VkPipelineStageFlags2 stage,
+                                        const VkAccessFlags2 access,
+                                        const VkImageLayout layout,
+                                        const graph::SyncImageSubresource &range,
+                                        const bool discard)
+    {
+        if(!collecting_setup || !texture.IsValid()
+         || texture.index>=static_cast<uint32_t>(textures.GetCount())
+         || stage==VK_PIPELINE_STAGE_2_NONE
+         || layout==VK_IMAGE_LAYOUT_UNDEFINED
+         || range.level_count==0 || range.layer_count==0)
+        {
+            GLogError("[FramePassScheduler] Invalid texture use declaration");
+            return false;
+        }
+
+        graph::Texture2D *tracked = textures[texture.index].texture;
+
+        if(tracked)
+        {
+            // Texture2D 单 layer；真实 layer 维度由 Texture2DArray 提供，本层暂不跟踪。
+            constexpr uint32_t layer_limit = 1u;
+
+            if(range.aspect==0 || (range.aspect & ~tracked->GetAspect())!=0
+            || range.base_mip + range.level_count > tracked->GetMipLevel()
+            || range.base_layer + range.layer_count > layer_limit)
+            {
+                GLogError("[FramePassScheduler] Texture use range is not a subset of the resource");
+                return false;
+            }
+        }
+
+        const bool write = (access & (VK_ACCESS_2_SHADER_WRITE_BIT
+                                    | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                                    | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                                    | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                    | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                                    | VK_ACCESS_2_HOST_WRITE_BIT
+                                    | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0;
+        const bool read = (access & (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                                   | VK_ACCESS_2_SHADER_READ_BIT
+                                   | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+                                   | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                   | VK_ACCESS_2_TRANSFER_READ_BIT
+                                   | VK_ACCESS_2_MEMORY_READ_BIT))!=0;
+        const graph::SyncAccessIntent intent = write
+                                             ? (read ? graph::SyncAccessIntent::ReadWrite
+                                                     : graph::SyncAccessIntent::Write)
+                                             : graph::SyncAccessIntent::Read;
 
         for(int i=static_cast<int>(active_texture_use_begin);i<texture_uses.GetCount();++i)
         {
             TextureUse &existing = texture_uses[i];
             if(existing.texture_index!=texture.index)
                 continue;
+
+            const bool same_range = existing.range.aspect==range.aspect
+                                 && existing.range.base_mip==range.base_mip
+                                 && existing.range.level_count==range.level_count
+                                 && existing.range.base_layer==range.base_layer
+                                 && existing.range.layer_count==range.layer_count;
+
+            // 同一 pass 内同范围可以合并；不同范围必须各自成条，否则范围信息会被抹掉。
+            if(!same_range)
+                continue;
+
             if(existing.state.layout!=layout)
             {
                 GLogError("[FramePassScheduler] One pass declares incompatible layouts for a texture");
@@ -159,6 +246,11 @@ namespace hgl::ecs
 
             existing.state.stage |= stage;
             existing.state.access |= access;
+            existing.intent = (existing.intent==graph::SyncAccessIntent::Read
+                            && intent!=graph::SyncAccessIntent::Read)
+                            ? intent
+                            : existing.intent;
+            existing.discard = existing.discard && discard;
             return true;
         }
 
@@ -167,12 +259,41 @@ namespace hgl::ecs
         use.state.stage = stage;
         use.state.access = access;
         use.state.layout = layout;
+        use.range = range;
+        use.intent = intent;
+        use.discard = discard;
         texture_uses.Add(use);
         return true;
     }
 
     bool FramePassScheduler::UseBufferGroup(const FramePassBufferGroupHandle group,
                                             const VkBuffer buffer,
+                                            const VkPipelineStageFlags2 stage,
+                                            const VkAccessFlags2 access)
+    {
+        return UseBufferGroup(group,buffer,0,0,stage,access);
+    }
+
+    bool FramePassScheduler::UseBufferGroup(const FramePassBufferGroupHandle group,
+                                            graph::DeviceBuffer *buffer,
+                                            const uint64_t offset,
+                                            const uint64_t size,
+                                            const VkPipelineStageFlags2 stage,
+                                            const VkAccessFlags2 access)
+    {
+        if(!buffer)
+        {
+            GLogError("[FramePassScheduler] Invalid buffer group use declaration");
+            return false;
+        }
+
+        return UseBufferGroup(group,buffer->GetBuffer(),offset,size,stage,access);
+    }
+
+    bool FramePassScheduler::UseBufferGroup(const FramePassBufferGroupHandle group,
+                                            const VkBuffer buffer,
+                                            const uint64_t offset,
+                                            const uint64_t size,
                                             const VkPipelineStageFlags2 stage,
                                             const VkAccessFlags2 access)
     {
@@ -185,22 +306,52 @@ namespace hgl::ecs
             return false;
         }
 
+        const bool write = (access & (VK_ACCESS_2_SHADER_WRITE_BIT
+                                    | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                                    | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                                    | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                    | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                                    | VK_ACCESS_2_HOST_WRITE_BIT
+                                    | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0;
+        const bool read = (access & (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                                   | VK_ACCESS_2_SHADER_READ_BIT
+                                   | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+                                   | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                   | VK_ACCESS_2_TRANSFER_READ_BIT
+                                   | VK_ACCESS_2_MEMORY_READ_BIT))!=0;
+        const graph::SyncAccessIntent intent = write
+                                             ? (read ? graph::SyncAccessIntent::ReadWrite
+                                                     : graph::SyncAccessIntent::Write)
+                                             : graph::SyncAccessIntent::Read;
+
         for(int i=static_cast<int>(active_buffer_use_begin);i<buffer_uses.GetCount();++i)
         {
             BufferUse &existing = buffer_uses[i];
             if(existing.buffer!=buffer)
                 continue;
 
+            // 范围不同不能合并，否则区间信息会丢。
+            if(existing.offset!=offset || existing.size!=size)
+                continue;
+
             existing.stage |= stage;
             existing.access |= access;
+
+            if(existing.intent==graph::SyncAccessIntent::Read
+            && intent!=graph::SyncAccessIntent::Read)
+                existing.intent = intent;
+
             return true;
         }
 
         BufferUse use;
         use.group_index = group.index;
         use.buffer = buffer;
+        use.offset = offset;
+        use.size = size;
         use.stage = stage;
         use.access = access;
+        use.intent = intent;
         buffer_uses.Add(use);
         return true;
     }

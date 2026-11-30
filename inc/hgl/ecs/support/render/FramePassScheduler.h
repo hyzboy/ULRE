@@ -4,6 +4,9 @@
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTexture.h>
+#include<hgl/vk/SyncPlan.h>
+
+namespace hgl::graph { class DeviceBuffer; }
 
 namespace hgl::ecs
 {
@@ -61,6 +64,9 @@ namespace hgl::ecs
         {
             uint32_t texture_index = 0;
             FramePassResourceState state;
+            graph::SyncImageSubresource range;   ///< 声明的精确范围（S3 起；legacy 为整资源）
+            graph::SyncAccessIntent intent = graph::SyncAccessIntent::Read;
+            bool discard = false;
         };
 
         struct BufferUse
@@ -69,6 +75,9 @@ namespace hgl::ecs
             VkBuffer buffer = VK_NULL_HANDLE;
             VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
             VkAccessFlags2 access = VK_ACCESS_2_NONE;
+            uint64_t offset = 0;
+            uint64_t size = 0;                   ///< 0 = 到 buffer 末尾（整资源）
+            graph::SyncAccessIntent intent = graph::SyncAccessIntent::Read;
         };
 
         struct ScheduledPass
@@ -99,6 +108,7 @@ namespace hgl::ecs
         uint32_t active_buffer_use_begin = 0;
 
         FramePassResourceState InitialTextureState(VkImageLayout layout) const;
+        graph::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
         int FindBufferState(VkBuffer buffer) const;
         bool AddPass(ScheduledPass &pass);
         bool ExecutePass(graph::RenderCmdBuffer *cmd,
@@ -122,8 +132,29 @@ namespace hgl::ecs
                         VkPipelineStageFlags2 stage,
                         VkAccessFlags2 access,
                         VkImageLayout layout);
+        /// S3：带精确范围的声明。range 里 aspect/mip/layer 必须属于该纹理。
+        bool UseTexture(FramePassTextureHandle texture,
+                        VkPipelineStageFlags2 stage,
+                        VkAccessFlags2 access,
+                        VkImageLayout layout,
+                        const graph::SyncImageSubresource &range,
+                        bool discard = false);
+
         bool UseBufferGroup(FramePassBufferGroupHandle group,
                             VkBuffer buffer,
+                            VkPipelineStageFlags2 stage,
+                            VkAccessFlags2 access);
+        bool UseBufferGroup(FramePassBufferGroupHandle group,
+                            VkBuffer buffer,
+                            uint64_t offset,
+                            uint64_t size,
+                            VkPipelineStageFlags2 stage,
+                            VkAccessFlags2 access);
+        /// size 由 DeviceBuffer::GetBufferSize() 归一化；offset + size 超界直接失败。
+        bool UseBufferGroup(FramePassBufferGroupHandle group,
+                            graph::DeviceBuffer *buffer,
+                            uint64_t offset,
+                            uint64_t size,
                             VkPipelineStageFlags2 stage,
                             VkAccessFlags2 access);
 
