@@ -158,6 +158,9 @@ schema ⇒ fetch UNKNOWN). When paging by id, normalize the decimal-string
 writing-first skip is covered by the CPU tests `TestSyncTrace` /
 `TestDebugBridgeLifecycle`; the bridge read lease is released per request. See
 `doc/resource-sync-debugbridge-migration-plan.md` §5.1 for the recorded matrix.
+The R10 PASS is a *protocol-behavior* proof, not GPU causality; in the W10 E3
+four-state ledger (`doc/resource-sync-range-model.md` §11) it is "scenario-passed",
+while zero-misculled / performance / cross-frame WAR remain "unproven".
 
 ## Camera contract
 

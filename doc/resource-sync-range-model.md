@@ -457,3 +457,42 @@ S7 之前这两处被 `if(auto_enabled)` 门控，回退帧不回写；那时下
 | 资源销毁后重建同地址 `VkBuffer` | `EnsureBufferHandle` 在 size 不符时重建身份并递增代际；跨帧状态按 handle 键控，不按地址裸认 |
 | 帧未收口就开下一帧 | `SyncTrace::BeginFrame` 把上一帧按 `Aborted` + `NotSubmitted` 收口，不把两帧事件混在一起 |
 | 计划失败但已发出部分障碍？ | 不会：`BuildAutomaticPlan` 在 `ExecutePass` 之前完成，失败时 `auto_enabled` 已在任何 barrier 之前被置假 |
+
+## 11. E3 证据收口（W10，四态台账）
+
+本节是 W0–W9 全部工作的**统一收口台账**，与基线清单（表 5/5.1/5.2/9）、迁移计划
+（§5.1/§8）、Phase5 D7 验收报告、`SKILL_RENDER_DIAGNOSTICS.md` 互为索引。任何结论必须
+落入下列**四态之一**，不得跨态升级（尤其不得把"已提交"或"特定场景通过"当成"全引擎已同步"）。
+
+**四态定义**：
+- **已提交（committed）**：代码已入库 + CPU 单测通过；**不**蕴含实机因果或全场景正确。
+- **特定场景通过（scenario-passed）**：有限实机会话在**明确列出的场景**取得 PASS；外推到其他场景仍 UNKNOWN。
+- **未证明（unproven）**：证据不足，记 UNKNOWN/开放发现；**不是** PASS 也**不是**"无问题"。
+- **不在范围（out-of-scope）**：本计划显式不实现/不统计，不得据其缺失推断同步缺陷或同步完整。
+
+| 主张 | 态 | 证据（commit / 文档 / 本地 JSON） |
+|------|----|------------------------------|
+| R1 discard 前沿、R2/R3 调度器 pending/submit-present 拆分 | 已提交 | CPU `TestSyncPlan`/`TestPartHistoryVisibilityBuffer`；range-model §7.5.3 |
+| S1–S7 跟踪骨架 + 身份/范围/段 + 四态盘点 | 已提交 | `TestSyncTrace`；range-model §1–§6、基线清单表 9 |
+| D1 `cull_identity` 目标创建 + sticky `last_error` | 已提交 | `b18b66d13`；Phase5 报告 §3.2 |
+| W1 有限帧抓帧 + MCP pipe guard | 已提交 | `89a3b6ccb`/`b18b66d13`；Phase5 报告 §1 |
+| P3 证据生成器 + 默认值门禁（五项全 false ⇒ Single） | 已提交 | `396bd7042`；`test_production_evidence.py` 8 例；`out/p3.json` gate=UNKNOWN |
+| D4 HZB 位精确 oracle：single_normal / two_phase_normal / odd_resolution | 特定场景通过 | `e0c8a7e67`；`out/d4.json` 三项 compare match/mismatch=0；first_frame_edge 仍 UNKNOWN |
+| R10 协议矩阵：分页一致性 / 8 槽回绕 / 旧协议降级 | 特定场景通过 | `c8f2b57ec`；迁移计划 §5.1；`out/r10.json` gate=PASS（**协议行为非 GPU 因果**） |
+| D7 五场景可运行性（E1–E5 各 exit 0） | 特定场景通过 | `7f483d107`；Phase5 报告 §3.1 |
+| R4 同步回归：14 对 buffer hazard 中 3 对可证覆盖 | 特定场景通过 | `eb9680109`；基线清单表 5.1（部分覆盖，非全绿） |
+| D7 零误剔除门禁（25/25） | 未证明 | `out/d7.json` gate=UNKNOWN，`frame_serial_mismatch`；缺同帧双模式捕获（Phase5 §3.3/§5） |
+| HZB 性能收益 | 未证明 | `out/bench.json` `performance_gain_valid=false`、`no_gpu_history`；U9/U10 |
+| U8 part_history 跨帧 WAR/RAW | 未证明 | range-model §7.5.4：fence 距离不足，双向未证明 ⇒ 拒绝接管、保留清零屏障 |
+| U1 全 shader 实际访问集合 / U2 逐 shader BDA 覆盖 | 未证明 | 基线清单表 5.2：可枚举 ≠ 可证明覆盖 |
+| layout_continuity（9 对图像布局转换不接续） | 未证明（开放发现） | `out/r4.json` FAIL；基线清单表 5.1：引擎次序缺陷 vs 审计单时序假象未定性 |
+| submit_state GPU 退休 | 未证明 | 恒 UNKNOWN（无 fence/读回）；迁移计划 §5.1 边界 |
+| 跨队列 ownership 转移 / 多队列调度 / transient aliasing / 自动内存分配 / 自动 pass 重排 / shader 反射推断 | 不在范围 | 迁移计划 §1；range-model §9.1 |
+| shadow/offscreen/DebugView/upload/mip/readback 六域屏障 | 不在范围（显式保留） | 迁移计划 §8（W9）：全部保留，无一迁移 |
+| 第三方 `src/Tools/**` 屏障 | 不在范围 | 基线清单 U6：external，不统计 |
+| Release validation-layer 零错误证明 | 不在范围 | 基线清单表 5.1：Release 无 validation layer，需 Debug 构建 |
+
+**收口结论**：首批已接管范围（主帧 color/depth、HZB/cull/indirect 写侧）有 CPU 证明与
+**特定场景**实机佐证；**全引擎自动同步、零误剔除、性能收益、跨帧 WAR 安全性均未证明**，
+默认 HZB 保持 `Single`（P3 门禁 CLOSED）。六域屏障显式保留。后续推进须按各自门禁逐项
+补证，不得以本台账的"已提交/特定场景通过"外推为整体结论。

@@ -512,6 +512,8 @@ cd tools\ulre-mcp-server && python test_sync_trace_mcp.py
 
 ## 表 9　四态覆盖分类（S7）
 
+> W10 E3 统一收口台账见 `resource-sync-range-model.md` §11（四态：已提交 / 特定场景通过 / 未证明 / 不在范围），与本表互为索引。
+
 表 2 回答"屏障在哪里"，本表回答"每一处归谁管"。四态口径：
 
 | 态 | 含义 | 判据 |

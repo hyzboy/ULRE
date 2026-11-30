@@ -101,6 +101,8 @@ reason  = frame_serial_mismatch ×24；diagnostic_capture_unavailable ×1（E1/s
   一项被实测证明，默认模式保持 `Single`（见 `doc/phase5-acceptance-summary.md`）。
 - 诚实性约束：本轮**未**为凑 PASS 而跨进程传播 `frame_id` 冒充 `frame_serial`
   （两独立计数器可能巧合相等 ⇒ 伪造同帧 PASS），亦**未**改 GLSL 渲染语义。
+- 本报告的 UNKNOWN 在 W10 E3 四态台账中归"未证明"态（见
+  `resource-sync-range-model.md` §11）；台架/判定器/D1 收口归"已提交"，五场景可运行性归"特定场景通过"。
 
 ## 5. 后续项（需专项引擎改动，未在本阶段实施）
 
