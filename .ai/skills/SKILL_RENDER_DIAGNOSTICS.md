@@ -13,7 +13,13 @@ Diagnose ULRE Vulkan rendering failures through engine-embedded telemetry instea
 
 `get_render_health` has no complete production alert coverage: an empty ledger
 is reported as unavailable, not healthy. `get_pass_metrics` returns synchronized
-frame snapshots and pass times but not all stored Vulkan statistics. The
+frame snapshots and pass times but not all stored Vulkan statistics. Collection
+is bounded-partial: a frame whose queries stay unavailable for `kMaxCollectAttempts`
+polls is published with `partial:true` and `dropped_pass_count>0` (available
+passes keep recording order), so one stuck query can no longer freeze history —
+`no_gpu_history` alongside live submissions now means the queries themselves
+never executed, not a queue-head deadlock. `timestamp_period_ns` and `frame_id`
+ride with the snapshot for unit and source-frame verification. The
 main-scene primitive pipeline inspector is frame/world scoped; fast-path replay
 and bounded entity-sample coverage are explicit. See
 `doc/render-introspection-handoff.md` for current limitations.
@@ -165,7 +171,7 @@ If the MCP reports `ULRE bridge unavailable`, verify:
 Use fixed numeric tools before looking at any image attachment.
 
 1. Call `set_debug_view` to request `world_normal`, `shading_normal`, `base_color`, `surface`, `emissive`, `uv0`, `meshlet`, `cull_identity`, or the optional `world_position` RGBA32F view. `meshlet` uses the 256-color palette and requires offline `GLTFConvert --meshlet` assets. `cull_identity` captures an unculled opaque-meshlet baseline as raw `rgba32u`: channels are entity index, entity generation, absolute Part row, and absolute Meshlet descriptor row; alpha-test/transparent batches and unsupported integer attachment formats are unavailable.
-2. Poll `get_debug_view` until `mode` equals the request; an `error` means the pass did not succeed. For `cull_identity`, this applied state also arms the next frame's gather bypass; request the capture after it is applied. Capture its `target_id`, then set `off` when finished. The process-wide status is for the most recently handled world, not a world selector.
+2. Poll `get_debug_view` until `mode` equals the request; an `error` means the pass did not succeed. Note `last_error`: request-mode is one-shot, so after a failed frame the state may already fall back to `off` and the current `error` field is cleared — `last_error` is sticky until the next successful apply and carries the real reason (e.g. `identity_format_unavailable`). Use it to tell "request was reset by design" apart from "format/material variant unsupported"; an empty scene or unsupported reference stays UNKNOWN, never PASS. For `cull_identity`, this applied state also arms the next frame's gather bypass; request the capture after it is applied. Capture its `target_id`, then set `off` when finished. The process-wide status is for the most recently handled world, not a world selector.
 3. `get_camera_matrices` returns the latest snapshot, not necessarily the capture's camera or frame; do not use it to reconstruct an older capture.
 4. Prefer `analyze_capture` with the capture's `metadata_path` so format, row pitch,
    color space, frame/camera context and Debug View alpha mask come from the manifest:

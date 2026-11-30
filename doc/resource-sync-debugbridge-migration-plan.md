@@ -110,12 +110,19 @@ DebugBridge JSON-RPC → ulre-render MCP 检索/审计
 ```
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"valid":true,"schema_version":1,
+{"jsonrpc":"2.0","id":1,"result":{"valid":true,"schema_version":3,
  "capture_id":"42","world_id":"1","frame_serial":100,
  "record_status":"recorded","submit_status":"submitted",
  "gpu_completion":"unknown","coverage":"partial","dropped_event_count":0,
  "events":[],"next_cursor":null}}
 ```
+
+实施现状（与上文提案的差异）：引擎实际发布 `schema_version=3`（`kSyncTraceSchemaVersion`，VKSyncTrace.h）。
+版本演进：v2 增加 use 事件与四态 `submit_status`（提交/失败/not_submitted/unknown）；
+v3 让 barrier 事件携带登记的稳定资源身份（`resource_id`/`generation`），使 MCP 审计能把 use 声明与
+实际 barrier 如实关联，旧 schema 无此关联。MCP 端 `SYNC_TRACE_SUPPORTED_SCHEMAS=(1,2,3)` 对三者均可
+解码，跨版本混页立即 `unsupported_schema`。
+`capture_id`/`world_id` 等超过安全整数的 ID 一律十进制字符串（见 R6 修复：Python 侧禁止零填充/数字形态回写）。
 
 - `next_cursor` 是对不可变 capture 的不透明游标；不接受负数、浮点、超范围、非法 UTF-8/嵌入 NUL 等无效输入。后续页使用 `capture_id` + `cursor`；被淘汰返回 `capture_expired`，不能静默切换最新帧。
 - 未启用、无快照、部分捕获、录制中止、未提交、提交失败及查询不匹配均提供稳定 `valid/status/reason`，不使用空数组冒充完整捕获。用已有协议约定区分参数错误和合法但 unavailable 的查询。
