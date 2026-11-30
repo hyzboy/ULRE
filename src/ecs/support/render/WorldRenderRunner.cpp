@@ -29,6 +29,7 @@
 #include <hgl/graph/module/SwapchainModule.h>
 #include <hgl/graph/CameraInfo.h>
 #include <hgl/vk/FrameDebugger.h>
+#include <hgl/vk/SyncShadowContrast.h>
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/time/Time.h>
 #include <hgl/common/DebugChannel.h>
@@ -639,7 +640,89 @@ namespace hgl::ecs
 
         graph::SyncTrace::EndFrame(submitted);
 
+        if(frame_pass_scheduler.IsShadowPlanningEnabled())
+            EmitShadowCoverageTable();
+
         return submitted;
+    }
+
+    void WorldRenderRunner::EmitShadowCoverageTable()
+    {
+        graph::SyncTraceReadLease lease;
+
+        const uint32_t world_id = static_cast<uint32_t>(GetRenderDiagnosticWorldID());
+
+        if(!graph::SyncTrace::AcquireFrame(world_id,render_frame_cache.frame_serial,lease))
+        {
+            GLogInfo("[SYNC-SHADOW] capture unavailable world=%u serial=%u plan_status=%u plan=%u",
+                     world_id,
+                     render_frame_cache.frame_serial,
+                     static_cast<unsigned>(frame_pass_scheduler.GetShadowPlanStatus()),
+                     static_cast<unsigned>(frame_pass_scheduler.GetShadowPlanBarriers().GetCount()));
+            return;
+        }
+
+        // compute pass 下标表：用于把 manual 事件分到 intra-pass 还是附件转换。
+        uint32_t compute_passes[32] = {};
+        uint32_t compute_count = 0;
+        const uint32_t pass_count = frame_pass_scheduler.GetPassCount();
+
+        for(uint32_t i=0;i<pass_count && compute_count<32u;++i)
+            if(frame_pass_scheduler.IsPassCompute(i))
+                compute_passes[compute_count++] = i;
+
+        graph::SyncContrastOptions options;
+        options.compute_pass_indices = compute_passes;
+        options.compute_pass_count   = compute_count;
+
+        graph::SyncContrastReport report;
+        graph::BuildSyncContrast(frame_pass_scheduler.GetShadowPlanBarriers(),
+                                 frame_pass_scheduler.GetShadowPlanFailures(),
+                                 frame_pass_scheduler.GetShadowPlanStatus(),
+                                 lease.Get(),
+                                 options,
+                                 report);
+
+        GLogInfo("[SYNC-SHADOW] valid=%d plan_status=%u plan=%u matched=%u missing=%u "
+                 "actual_auto=%u actual_extra=%u manual_compute=%u manual_graphics=%u failures=%u "
+                 "dropped=%u",
+                 report.valid ? 1 : 0,
+                 report.plan_status,
+                 report.planned_barriers,
+                 report.matched,
+                 report.planned_missing,
+                 report.actual_automatic,
+                 report.actual_extra,
+                 report.manual_compute,
+                 report.manual_graphics,
+                 report.planner_failures,
+                 lease.Get()->dropped_event_count);
+
+        for(uint32_t i=0;i<report.missing_detail_count;++i)
+        {
+            const graph::SyncContrastDetail &detail = report.missing[i];
+            GLogInfo("[SYNC-SHADOW]   missing resource=0x%llx kind=%u reason=0x%x",
+                     static_cast<unsigned long long>(detail.resource),
+                     detail.kind,detail.reason);
+        }
+
+        for(uint32_t i=0;i<report.extra_detail_count;++i)
+        {
+            const graph::SyncContrastDetail &detail = report.extra[i];
+            GLogInfo("[SYNC-SHADOW]   extra resource=0x%llx kind=%u pass=%s",
+                     static_cast<unsigned long long>(detail.resource),
+                     detail.kind,
+                     frame_pass_scheduler.GetPassName(detail.pass_index)
+                         ? frame_pass_scheduler.GetPassName(detail.pass_index)
+                         : "?");
+        }
+
+        for(uint32_t i=0;i<report.failure_detail_count;++i)
+        {
+            const graph::SyncContrastDetail &detail = report.failures[i];
+            GLogInfo("[SYNC-SHADOW]   plan-failure use=%u status=%u detail=%u",
+                     detail.pass_index,detail.reason,detail.kind);
+        }
     }
 
     void WorldRenderRunner::RecordPreparedRenderPhaseRange(ExecutionPhase minPhase,

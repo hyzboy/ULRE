@@ -561,7 +561,8 @@ namespace hgl::ecs
                                                  const uint64_t offset,
                                                  const uint64_t size,
                                                  const VkPipelineStageFlags2 stage,
-                                                 const VkAccessFlags2 access)
+                                                 const VkAccessFlags2 access,
+                                                 const bool discard)
     {
         if(!buffer)
         {
@@ -571,7 +572,7 @@ namespace hgl::ecs
 
         return DeclareShadowBuffer(buffer->GetBuffer(),
                                    static_cast<uint64_t>(buffer->GetBufferSize()),
-                                   offset,size,stage,access);
+                                   offset,size,stage,access,discard);
     }
 
     bool FramePassScheduler::DeclareShadowBuffer(const VkBuffer native,
@@ -579,7 +580,8 @@ namespace hgl::ecs
                                                  const uint64_t offset,
                                                  const uint64_t size,
                                                  const VkPipelineStageFlags2 stage,
-                                                 const VkAccessFlags2 access)
+                                                 const VkAccessFlags2 access,
+                                                 const bool discard)
     {
         if(!collecting_setup || native==VK_NULL_HANDLE || byte_size==0
          || stage==VK_PIPELINE_STAGE_2_NONE)
@@ -614,6 +616,7 @@ namespace hgl::ecs
                               | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0
                    ? graph::SyncAccessIntent::Write
                    : graph::SyncAccessIntent::Read;
+        use.discard = discard;
 
         shadow_buffer_uses.Add(use);
         return true;
@@ -1028,6 +1031,7 @@ namespace hgl::ecs
                 planned.access        = use.access;
                 planned.buffer_offset = use.offset;
                 planned.buffer_size   = use.size;
+                planned.discard       = use.discard;
                 planned.origin        = graph::SyncBarrierOrigin::Automatic;
                 shadow_builder.AddUse(planned);
             }

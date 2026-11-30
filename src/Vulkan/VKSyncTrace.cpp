@@ -174,7 +174,8 @@ namespace hgl::graph
 
     bool SyncTrace::RefreshEnabledFromChannel()
     {
-        const bool enabled = ULRE_DEBUG_ON(VkSync);
+        // shadow 只对照屏障，也需要看到实际屏障，因此两个通道任一开启都采集。
+        const bool enabled = ULRE_DEBUG_ON(VkSync) || ULRE_DEBUG_ON(VkSyncShadow);
         SetEnabled(enabled);
         return enabled;
     }

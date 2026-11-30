@@ -149,6 +149,8 @@ namespace hgl::ecs
         void RenderBufferUpload(float deltaTime);
         void RenderFrameSync(float deltaTime);
         void PrepareRenderPassSetup(uint32_t frameIndex, float deltaTime);
+        /// S3：shadow 通道开启时，按本帧计划与实际屏障输出覆盖表（只读诊断）。
+        void EmitShadowCoverageTable();
         void RenderSubmit(float deltaTime);
         bool SubmitFrameToRenderTarget(float deltaTime);
         bool RecreateSwapchainIfNeeded();

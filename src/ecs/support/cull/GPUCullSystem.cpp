@@ -836,7 +836,7 @@ namespace hgl::ecs
                 const uint64_t offset = PartHistoryVisibilityLayout::kHeaderBytes;
                 const uint64_t size = part_history_buffer_.GetLayout().total_bytes - offset;
 
-                if(!scheduler.DeclareShadowBuffer(history,offset,size,cull_stage,cull_access))
+                if(!scheduler.DeclareShadowBuffer(history,offset,size,cull_stage,cull_access,true))
                     return false;
             }
         }
@@ -846,7 +846,7 @@ namespace hgl::ecs
             if(!scheduler.DeclareShadowBuffer(draw_count_buffer_,
                                               CullDrawCountOffset(output_stream),
                                               sizeof(uint32_t),
-                                              cull_stage,cull_access))
+                                              cull_stage,cull_access,true))
                 return false;
         }
 
@@ -871,7 +871,7 @@ namespace hgl::ecs
                 if(!scheduler.DeclareShadowBuffer(batch_counter_buffer_,
                                                   CullCounterOffset(batch_slot,stream),
                                                   CullCounterBytes(),
-                                                  cull_stage,cull_access))
+                                                  cull_stage,cull_access,true))
                     return false;
             }
 
@@ -886,7 +886,7 @@ namespace hgl::ecs
                                                   indirect_bytes,
                                                   CullCommandOffset(stream),
                                                   CullCommandBytes(),
-                                                  cull_stage,cull_access))
+                                                  cull_stage,cull_access,true))
                     return false;
             }
         }
@@ -901,7 +901,7 @@ namespace hgl::ecs
             if(!scheduler.DeclareShadowBuffer(work_item_count_buffer,
                                               CullWorkItemOffset(batch_slot),
                                               sizeof(uint32_t) * 2u,
-                                              cull_stage,cull_access))
+                                              cull_stage,cull_access,true))
                 return false;
         }
 
@@ -909,14 +909,14 @@ namespace hgl::ecs
         {
             if(!scheduler.DeclareShadowBuffer(custom_data_out_buffer_,
                                               0,CullCustomRowsBytes(),
-                                              cull_stage,cull_access))
+                                              cull_stage,cull_access,true))
                 return false;
         }
 
         if(GetCullDiagnosticRecordCapacity() != 0u && cull_diagnostic_buffer_)
         {
             if(!scheduler.DeclareShadowBuffer(cull_diagnostic_buffer_,0,0,
-                                              cull_stage,cull_access))
+                                              cull_stage,cull_access,true))
                 return false;
         }
 

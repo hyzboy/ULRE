@@ -80,6 +80,7 @@ namespace hgl::ecs
             uint64_t offset = 0;
             uint64_t size = 0;                   ///< 0 = 到 buffer 末尾（整资源）
             graph::SyncAccessIntent intent = graph::SyncAccessIntent::Read;
+            bool discard = false;
         };
 
         struct ScheduledPass
@@ -203,14 +204,16 @@ namespace hgl::ecs
                                  uint64_t offset,
                                  uint64_t size,
                                  VkPipelineStageFlags2 stage,
-                                 VkAccessFlags2 access);
+                                 VkAccessFlags2 access,
+                                 bool discard = false);
         /// 非 DeviceBuffer 的资源（如 IndirectMeshTaskBuffer）用这个入口，容量由调用方给出。
         bool DeclareShadowBuffer(VkBuffer buffer,
                                  uint64_t byte_size,
                                  uint64_t offset,
                                  uint64_t size,
                                  VkPipelineStageFlags2 stage,
-                                 VkAccessFlags2 access);
+                                 VkAccessFlags2 access,
+                                 bool discard = false);
         uint32_t GetShadowTextureUseCount() const { return static_cast<uint32_t>(shadow_texture_uses.GetCount()); }
         uint32_t GetShadowBufferUseCount() const { return static_cast<uint32_t>(shadow_buffer_uses.GetCount()); }
 
@@ -228,6 +231,12 @@ namespace hgl::ecs
         const char *GetPassName(uint32_t pass_index) const
         {
             return pass_index<static_cast<uint32_t>(passes.GetCount()) ? passes[pass_index].name : nullptr;
+        }
+        uint32_t GetPassCount() const { return static_cast<uint32_t>(passes.GetCount()); }
+        bool IsPassCompute(uint32_t pass_index) const
+        {
+            return pass_index<static_cast<uint32_t>(passes.GetCount())
+                && passes[pass_index].type==PassType::Compute;
         }
 
         bool AddComputePass(const char *name,

@@ -312,7 +312,11 @@ namespace hgl::graph
         if(state.disabled)
             return SyncPlanStatus::Ok;
 
-        if(state.external || !state.initial.provided)
+        // discard 明确表示"旧内容可丢弃"：此时不需要初始状态，也不等待历史。
+        if(state.external)
+            return SyncPlanStatus::UnknownInitialState;
+
+        if(!state.initial.provided && !use.discard)
             return SyncPlanStatus::UnknownInitialState;
 
         if(desc.kind == SyncResourceKind::Image)
@@ -428,7 +432,6 @@ namespace hgl::graph
             && overlap.last_pass == use.pass_index
             && overlap.layout != use.layout)
                 return SyncPlanStatus::IncompatibleLayoutInPass;
-
             // discard：旧内容允许丢弃，历史依赖与 oldLayout 都不再成立
             if(use.discard)
             {
