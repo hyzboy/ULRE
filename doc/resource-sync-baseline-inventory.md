@@ -199,6 +199,10 @@ S1 已收敛：`VKBufferReadback.cpp` 改走 `cmd->PipelineBarrier2(&dependency)
 
 ## 表 5　未知项与结论上限
 
+> **W8 更新**：U1–U5 的证据推进（BDA 消费者枚举、HZB 逐 mip 布局查明、acquire index 日志、
+> shadow Update 驱动阶段）见**表 5.2**。下表保留 S0–S7 的原始结论上限；凡表 5.2 标 UNKNOWN
+> 者，本表上限不变。
+
 | # | 未知项 | 缺什么证据 | 结论上限 |
 |---|---|---|---|
 | U1 | 全部 shader 实际访问的 stage/access | shader 反射或逐 shader 人工核对 | 只能报"已声明范围"，不能报"全引擎已同步"。S7：表 9 的覆盖率只按已盘点调用点统计，本项决定它与真实访问集合之间的差集**未知** |
@@ -255,6 +259,26 @@ validation+sync2 回归需 Debug 构建，列为后续覆盖项，不在本步�
 
 **门禁**：`run_r4.py` 因 layout_continuity FAIL 退 1（FAIL）；U8 处置＝`barriers_retained`。
 修复菜单（环扩 image_count+1 / timeline lane 等待 / 读侧声明+等待点组合）仍待 GPU 验收择一验证。
+
+---
+
+## 表 5.2　W8 E1 全量盘点（U1–U5 证据推进）
+
+本表用 W0–W7 的实机会话（SyncTrace schema 3）+ shader 静态扫描 + 描述符/布局源码核对，
+推进表 5 的 U1–U5。**口径不变：能枚举/能定位 ≠ 能证明覆盖；无覆盖证据者仍记 UNKNOWN。**
+
+| 项 | W8 新证据（来源） | 推进后结论 | 仍 UNKNOWN 的部分 |
+|----|------------------|-----------|------------------|
+| U1 shader 实际 stage/access | SyncTrace schema 3 `uses[]` 记录**已声明**访问（W5/W6 实机）；shader 静态扫描可枚举 `buffer_reference` 声明（48 个 glsl 文件） | 已声明范围可由 SyncTrace 结构化核对；声明集合可枚举 | **全引擎实际访问集合**仍 UNKNOWN：无逐 shader SPIR-V 反射，声明范围 ≠ 真实访问集合（差集未知，结论上限同表 5） |
+| U2 BDA 消费者 | 静态扫描 `world_addresses`/`buffer_reference`：消费者含 `stage_common_head`/`stage_common`（顶点 l2w/model_expansion/顶点属性）、`scene_ubo_bindings`（片元 ambient/lights/shadow/camera）、`entity_gpu_cull`（cull compute：entity_render_ids/l2w/meshlet/hzb_depth/draw_count/indirect/batch）、`entity_gpu`、`hzb_cull`（HZBDepthBufferRef）、`cull_diagnostic_record`、`compute_transform_hierarchy`/`compute_indirect_count`/`compute_dispatch`、`material_source_*`、`render_item_resolve` | BDA 读**横跨 compute 与 graphics 两阶段**；cull 手动屏障 `ALL_GRAPHICS` 侧对应 graphics 阶段 BDA 读（消费者清单已枚举，`manual-unobserved` → 已列名） | `ALL_GRAPHICS` 的 access mask 是否逐 shader 覆盖每个 BDA 表读，**无逐 shader 访问证明 ⇒ UNKNOWN**；不得替换为 buffer barrier、不得删 |
+| U3 HZB SSBO 逐 mip offset/size | `hzb_depth_buffer_` 是单块 BDA buffer（`GPUCullSystem.cpp:608/629`，`addr_hzb_depth` `WorldGPUResources.cpp:547`）；逐 mip 布局＝**紧凑 mip 链**：`CalcMipWidth/Height`＝逐级 ceil÷2（min 1），`CalcMipOffset(mip)=Σ_{m<mip}W(m)·H(m)`（`HZBDiagnosticOracle.cpp:35–75`）；归约循环逐 mip 带 src/dst offset 派发，mip 间 `BufferMemoryBarrier2(COMPUTE→COMPUTE, WRITE→READ)`（`GPUCullSystem.cpp:1124–1170`） | **逐 mip offset/size 布局已查明**，与 D4 oracle 同源；D4 位精确 PASS（W2）反证布局正确。屏障粒度仍为**整 buffer**（保守） | 无（布局已定）；但**内部 mip 屏障不可删**——每 mip 读上一 mip 写，整 buffer 屏障是保守覆盖，不得当作 image mip 处理 |
+| U4 acquired image index/generation | `VKSwapchainRenderTarget.cpp` `vkAcquireNextImageKHR`(:137)→`acquired_image`(:143)，日志含 `slot`+`acquired_image`+`image_count`(:153/165/174/186/191/228/239/293)；`acquired_image>=image_count` 校验(:170)；`images_in_flight[acquired_image]` 按**真实 index** 记录队列归属(:180/198) | acquire 返回的**真实 index 已有结构化日志**，且与 frame slot 是不同变量（不得用 slot 伪造 resource_id 的依据已坐实）；generation 经 `images_in_flight` 跟踪 | SyncTrace 的 swapchain `resource_id` 是否取真实 index（而非 slot）的结构化映射仍待逐帧核对 ⇒ 该映射点 UNKNOWN |
+| U5 shadow cull Update 时序 | `GPUCullSystem::SetExecutionPhase(ExecutionPhase::RenderFrameSync)`(:146)；`Update`(:2522) 由该阶段驱动（与 `RenderSceneUBOSystem` 同阶段）；`Update` 硬编码 `TwoPhaseEarly`+`Shadow`（阴影视图） | **Update 的驱动阶段已查明＝RenderFrameSync**（注册证据 :146）；shadow 路径不经过 scheduler（`manual-observed`，保留） | 该阶段每帧实际执行时序的 pass-metrics 级证据未单独采集；两条 cull 路径都要迁移才算全覆盖（结论上限同表 5） |
+
+**盘点边界（如实）**：本表是**源码定位 + 静态扫描 + 已有实机会话**的盘点，不是逐 shader
+SPIR-V 反射、也不是逐帧 swapchain resource_id 核对。U1 的全访问集合、U2 的逐 shader 覆盖、
+U4 的 SyncTrace 映射点仍 UNKNOWN，**不得**因"消费者已枚举/布局已查明"推出"全引擎已同步"。
+U3 布局虽查明，内部 mip 屏障与整 buffer 保守屏障仍按"未证明可删即保留"处置。
 
 ---
 
