@@ -5,6 +5,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/type/ValueArray.h>
 #include<cstring>
+#include<cstdlib>
 #include "../../Vulkan/DebugBridgeProtocol.h"
 #include<hgl/vk/VKSyncTrace.h>
 
@@ -342,13 +343,24 @@ int main()
            || !::strstr(response,"cursor_requires_capture_id_only"))
             return 54;
         if(!ask("{\"jsonrpc\":\"2.0\",\"id\":55,\"method\":\"get_sync_trace\","
-                "\"params\":{\"capture_id\":1}}",response,sizeof(response))
-           || !::strstr(response,"capture_id_requires_cursor"))
+                "\"params\":{\"capture_id\":1,\"world_id\":5}}",response,sizeof(response))
+           || !::strstr(response,"capture_id_conflicts_with_selectors"))
             return 55;
         if(!ask("{\"jsonrpc\":\"2.0\",\"id\":56,\"method\":\"get_sync_trace\","
                 "\"params\":{\"capture_id\":1,\"cursor\":\"abc\"}}",response,sizeof(response))
            || !::strstr(response,"invalid_cursor"))
             return 56;
+        // cursor 内嵌 ID 与请求 ID 不一致：明确报错，绝不静默切换到另一个 capture。
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":60,\"method\":\"get_sync_trace\","
+                "\"params\":{\"capture_id\":2,\"cursor\":\"3:0\"}}",response,sizeof(response))
+           || !::strstr(response,"cursor_capture_id_mismatch"))
+            return 70;
+        // capture_id 单独 = 该 capture 首页；无历史时同样是明确的 capture_expired。
+        if(!ask("{\"jsonrpc\":\"2.0\",\"id\":61,\"method\":\"get_sync_trace\","
+                "\"params\":{\"capture_id\":1}}",response,sizeof(response))
+           || !::strstr(response,"capture_expired")
+           || ::strstr(response,"\"valid\":true"))
+            return 71;
 
         // 4) 发布一帧：1 条 use + 1 条 barrier。
         const uint64_t trace_world=5u;
@@ -472,6 +484,22 @@ int main()
             SyncTrace::BeginFrame(trace_world,100u+i);
             SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
         }
+
+        // 7a) capture_id 单独（不带 cursor）可打开历史中非最新 capture 的首部：
+        //     环内 8 帧 = capture base+2..base+9，base+2 对应 frame_serial 101。
+        char older_request[512];
+        char expected_capture[64];
+        const unsigned long long older_id=::strtoull(capture_text,nullptr,10)+2ull;
+        ::snprintf(older_request,sizeof(older_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":62,\"method\":\"get_sync_trace\","
+                   "\"params\":{\"capture_id\":%llu,\"limit\":8}}",older_id);
+        ::snprintf(expected_capture,sizeof(expected_capture),
+                   "\"capture_id\":\"%llu\"",older_id);
+        if(!ask(older_request,response,sizeof(response))
+           || !::strstr(response,"\"valid\":true")
+           || !::strstr(response,expected_capture)
+           || !::strstr(response,"\"frame_serial\":101,"))
+            return 72;
 
         char expired_request[512];
         ::snprintf(expired_request,sizeof(expired_request),

@@ -92,7 +92,8 @@ static hgl::ecs::CullDiagnosticController &GetCullDiagnosticController()
 // 三条硬约束（§4.2）：
 //  - stage/access 用十六进制字符串 + 名称数组，绝不用 JSON number（64 位精度）；
 //  - 一页按**实际编码字节**截断，不超 256 KiB；单条放不下就明确报错；
-//  - 分页只对不可变 capture 有效，被淘汰返回 capture_expired，不静默换帧。
+//  - 分页只对不可变 capture 有效，被淘汰返回 capture_expired，不静默换帧；
+//  - capture_id 单独可请求该 capture 首页；cursor 内嵌 ID 必须与请求 ID 一致。
 
 static constexpr uint32_t kSyncTracePageDefaultLimit = 128;
 static constexpr uint32_t kSyncTracePageMaxLimit     = 256;
@@ -419,7 +420,12 @@ static nlohmann::json MakeSyncTraceJSON(const debug_bridge::Request &request)
                                   {"reason","invalid_limit"}};
     }
 
-    // 分页必须 capture_id + cursor 成对，且不得再带选择器（§4.2）。
+    // 分页与按 capture 精确选择（§4.2 / R6）：
+    //  - cursor 只能与 capture_id 搭配，且不得再带 world/frame 选择器；
+    //  - cursor 内嵌 ID 与请求 capture_id 分别解析后比对，不一致立即报错，
+    //    绝不静默切换到另一个 capture；
+    //  - capture_id 单独出现（无 cursor）＝请求该 capture 的第一页；
+    //    与 world/frame 选择器同现属于歧义组合，明确拒绝。
     uint64_t cursor_offset=0;
     if(has_cursor)
     {
@@ -427,21 +433,27 @@ static nlohmann::json MakeSyncTraceJSON(const debug_bridge::Request &request)
             return nlohmann::json{{"valid",false},{"status","invalid_argument"},
                                   {"reason","cursor_requires_capture_id_only"}};
 
-        if(!ParseSyncTraceCursor(request.GetParamString("cursor"),capture_id,cursor_offset))
+        uint64_t cursor_capture_id=0;
+        if(!ParseSyncTraceCursor(request.GetParamString("cursor"),cursor_capture_id,cursor_offset))
             return nlohmann::json{{"valid",false},{"status","invalid_argument"},
                                   {"reason","invalid_cursor"}};
+        if(cursor_capture_id!=capture_id)
+            return nlohmann::json{{"valid",false},{"status","invalid_argument"},
+                                  {"reason","cursor_capture_id_mismatch"},
+                                  {"requested_capture_id",std::to_string(capture_id)},
+                                  {"cursor_capture_id",std::to_string(cursor_capture_id)}};
     }
-    else if(has_capture)
+    else if(has_capture && (has_world || has_serial))
     {
         return nlohmann::json{{"valid",false},{"status","invalid_argument"},
-                              {"reason","capture_id_requires_cursor"}};
+                              {"reason","capture_id_conflicts_with_selectors"}};
     }
 
     SyncTraceReadLease lease;
 
-    if(has_cursor)
+    if(has_capture)
     {
-        // 分页必须按 capture_id 精确定位；被淘汰则明确报错，绝不静默换帧。
+        // 分页/首页必须按 capture_id 精确定位；被淘汰则明确报错，绝不静默换帧。
         if(!SyncTrace::AcquireCapture(capture_id,lease))
             return nlohmann::json{{"valid",false},{"status","capture_expired"},
                                   {"reason","capture_expired"},
