@@ -270,3 +270,29 @@ python tools\ulre-mcp-server\test_mcp_review_fixes.py
 ## 7. 完成定义与交接
 
 交接时提供：各阶段完成/阻塞列表、改动文件、真实启用范围与遗留人工屏障清单、功能开关和安全回退方式、编译/单测/有限帧与 validation 结果、Bridge/MCP schema 示例、实机证据位置及 UNKNOWN 原因。只有已迁移范围满足各自门禁，才称该范围自动同步可用；未证明的驱动因果、GPU 性能收益及未观测路径不得升级为结论。
+
+## 8. E2 分域迁移决定（W9）
+
+承 §S7 与表 5.2（W8 盘点），对首批范围外的六个域逐项给出**迁移前提**与**结论**。
+总原则（§1）：**多队列调度与 queue-family ownership 转移不在本计划实现**；凡需跨队列
+ownership 的域、以及无法证明安全的手工同步，**一律保留屏障**，不因外层 pass 已接管而删除。
+四态口径同基线清单表 9：`auto` / `manual-observed` / `manual-unobserved` / `external`。
+
+| 域 | 调用点/来源 | 迁移前提（是否同队列/事务模型 + 证据） | 跨队列 ownership | 结论 | 四态 |
+|----|------------|-----------------------------------|-----------------|------|------|
+| shadow（阴影 cull） | `GPUCullSystem::Update`(:2522)，`TwoPhaseEarly`+`Shadow`，`RenderFrameSync` 阶段(:146) | 同 graphics queue，但阴影视图**不经过主帧 scheduler 事务**（W8 U5）；与主视图 `RecordInlineMainCull` 是不同视图而非重复 | 否（同队列） | **不迁移**：保留手动屏障；两条 cull 路径须都迁移才算全覆盖，单改一条不宣称覆盖 | manual-observed |
+| offscreen（离屏） | `VKCommandBufferRender.cpp` offscreen 分支；final sampled layout / depth-stencil aspect / load-store | 同队列可建模，但 final layout 转换、捕获窗口与 swapchain 分支语义不同（§2），**未独立证明** | 否 | **保留屏障**：边界已登记，final sampled layout 等未证明项不接管 | manual-unobserved |
+| DebugView | `DebugViewPass.cpp` 手动屏障 | 诊断 pass，独立于主帧事务；含诊断捕获读回窗口 | 否 | **保留屏障**：诊断路径未纳入调度器事务，不迁移 | manual-observed |
+| upload（上传） | `GpuUploadQueue.cpp`；host 写 / 外部上传 | 外部上传与 host 写是**外部边界**（§3.1），可能走独立 transfer 队列；空初态不能当作完成同步 | **是（未支持）** | **保留屏障**：跨队列 ownership 转移未实现 ⇒ 不迁移 | external |
+| mip（纹理 GenMipmaps） | `Texture/GenMipmaps.cpp` 逐层 blit 链 | 与 HZB SSBO 逐 mip 同类结构（基线清单 §9.5 / U3）：每层读上一层写；image mip blit 依赖 | 否 | **保留逐层屏障**：未证明等价显式子步骤前不删（同 HZB 判断） | manual-observed |
+| readback | `VKTextureReadback.cpp` / `VKBufferReadback.cpp`；HZB 后置 `ALL_COMMANDS` 屏障(`GPUCullSystem.cpp:1178`) | transfer 命令读回**计划器不覆盖**（W8 U3 实证：HZB 后置屏障专为 transfer 读保留）；提交后/present 前窗口须完整纳入契约（§3.3） | **是（transfer 读，未支持）** | **保留屏障**：transfer 读未纳入计划，`ALL_COMMANDS` 屏障表达；`VKBufferReadback` 已归唯一提交点（U7）但读回窗口同步仍保留 | external / manual-observed |
+
+**决定汇总**：本批六域**全部保留屏障，无一迁移**。理由分两类：
+1. **跨队列 ownership 未支持**（upload、readback 的 transfer 读）——§1 明确不实现 queue-family
+   ownership 转移，故保留外部边界屏障。
+2. **未证明安全**（shadow 不经 scheduler、offscreen final layout、DebugView 诊断窗口、
+   mip 逐层依赖）——按"未证明可删即保留"处置。
+
+**不得**据此宣称"全引擎已自动同步"或"零硬编码 barrier"。已接管范围仍仅限首批
+（主帧 color/depth、HZB buffer 写侧、cull/indirect 写侧，见基线清单表 9）；本表六域是
+**显式保留清单**，后续若迁移须先补各自用例与边界、再经同队列事务模型证明，逐域单独门禁。
