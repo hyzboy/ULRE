@@ -1444,6 +1444,7 @@ bool DebugBridgeServer::Execute()
                     {"early_rejected_count",acceptance.early_rejected_count},
                     {"late_rejected_count",acceptance.late_rejected_count},
                     {"misculled_count",acceptance.misculled_count},
+                    {"missing_observation_count",acceptance.missing_observation_count},
                     {"overflow_count",acceptance.overflow_count},
                     {"samples",samples},
                     {"samples_truncated",

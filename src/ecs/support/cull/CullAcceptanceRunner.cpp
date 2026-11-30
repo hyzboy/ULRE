@@ -70,7 +70,8 @@ namespace hgl::ecs
         hgl::ValueArray<CullDiagnosticIdentity> misculled;
         const bool zero_miscull =
             CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
-                input.baseline_visible, input.decisions, misculled);
+                input.baseline_visible, input.decisions, misculled,
+                &result.missing_observation_count);
 
         result.misculled_count =
             static_cast<uint32_t>(misculled.GetCount());
@@ -89,6 +90,9 @@ namespace hgl::ecs
             result.reason = "misculled";
             return result;
         }
+        // 缺观测≠通过：Baseline 可见但没有任何匹配决策条目时只能 UNKNOWN。
+        if (result.missing_observation_count != 0u)
+            return MakeUnknown(result, "missing_observations");
         if (!zero_miscull)
             return MakeUnknown(result, "incomplete_identity_evidence");
 

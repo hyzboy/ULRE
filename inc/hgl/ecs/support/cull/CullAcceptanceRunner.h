@@ -37,7 +37,8 @@ namespace hgl::ecs
         CullAcceptanceStatus status = CullAcceptanceStatus::Unknown;
         /// UNKNOWN 的原因（`ok` / `no_baseline_visible` / `no_diagnostic_decisions` /
         /// `overflow` / `frame_serial_mismatch` / `identity_coverage_incomplete` /
-        /// `count_closure_invalid` / `incomplete_identity_evidence`）。
+        /// `count_closure_invalid` / `missing_observations` /
+        /// `incomplete_identity_evidence`）。
         const char *reason = "ok";
         uint32_t frame_serial = 0;
         uint32_t candidate_count = 0;
@@ -45,6 +46,9 @@ namespace hgl::ecs
         uint32_t late_rejected_count = 0;
         uint32_t misculled_count = 0;
         uint32_t overflow_count = 0;
+        /// Baseline 可见但无任何匹配观测的条目数（缺阶段/截断/不同代际）。
+        /// 非零时结果只能是 UNKNOWN，绝不升级为 PASS。
+        uint32_t missing_observation_count = 0;
         /// 误剔除样本（最多 kMaxSamples 条，供报告引用）。
         static constexpr uint32_t kMaxSamples = 8;
         hgl::ValueArray<CullDiagnosticIdentity> samples;

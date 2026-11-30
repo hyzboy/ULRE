@@ -197,13 +197,23 @@ namespace hgl::ecs
     bool CullDiagnosticComparator::CompareTwoPhaseVisibleToRejected(
         const hgl::ValueArray<CullDiagnosticIdentity> &baseline_visible,
         const hgl::ValueArray<CullDiagnosticDecision> &decisions,
-        hgl::ValueArray<CullDiagnosticIdentity> &out_misculled)
+        hgl::ValueArray<CullDiagnosticIdentity> &out_misculled,
+        uint32_t *out_missing_observations)
     {
         out_misculled.Clear();
+        uint32_t missing = 0u;
+        if (out_missing_observations)
+            *out_missing_observations = 0u;
         if (baseline_visible.GetCount() == 0)
             return true;
         if (decisions.GetCount() == 0)
+        {
+            // 全部 Baseline 观测缺失：证据不足，不得宣称零误剔除。
+            missing = static_cast<uint32_t>(baseline_visible.GetCount());
+            if (out_missing_observations)
+                *out_missing_observations = missing;
             return false;
+        }
 
         struct PhaseAggregate
         {
@@ -315,9 +325,14 @@ namespace hgl::ecs
                 evidence_complete = false;
                 continue;
             }
-            if (visible.entity_index == kCullDiagnosticInvalidRow
-                || visible.entity_index > max_entity_index)
+            if (visible.entity_index == kCullDiagnosticInvalidRow)
                 continue;
+            if (visible.entity_index > max_entity_index)
+            {
+                // 该实体没有任何决策记录：缺观测，按 UNKNOWN 处理。
+                ++missing;
+                continue;
+            }
 
             const PhaseAggregate *match = nullptr;
             for (int cursor = entity_head[visible.entity_index];
@@ -331,7 +346,11 @@ namespace hgl::ecs
                 }
             }
             if (!match)
+            {
+                // 有同实体记录但身份/代际不匹配 ⇒ 本身份未被观测。
+                ++missing;
                 continue;
+            }
 
             bool misculled = false;
             if (two_phase)
@@ -352,7 +371,10 @@ namespace hgl::ecs
                 out_misculled.Add(visible);
         }
 
-        return evidence_complete && out_misculled.GetCount() == 0;
+        if (out_missing_observations)
+            *out_missing_observations = missing;
+        return evidence_complete && missing == 0u
+            && out_misculled.GetCount() == 0;
     }
 
     bool CullDiagnosticComparator::ValidateFaultInjected(

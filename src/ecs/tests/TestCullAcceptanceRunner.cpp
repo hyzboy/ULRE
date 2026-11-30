@@ -84,6 +84,7 @@ int main()
         const CullAcceptanceResult result = CullAcceptanceRunner::Evaluate(input);
         if (result.status != CullAcceptanceStatus::Pass
             || result.misculled_count != 0u
+            || result.missing_observation_count != 0u
             || result.early_rejected_count != 1u
             || result.late_rejected_count != 0u)
         {
@@ -166,6 +167,27 @@ int main()
     {
         GLogError(u8"acceptance: status names drifted");
         return 6;
+    }
+
+    // 7. D2 口径：Baseline 可见但无匹配观测 ⇒ UNKNOWN "missing_observations"，绝不 PASS。
+    {
+        CullAcceptanceInput input = MakeInput();
+        input.baseline_visible.Add(MakeIdentity(2u, 44u));
+        input.candidate_count = 2u;
+        input.passed_count = 1u;
+        input.rejected_count = 0u;
+        input.not_evaluated_count = 1u;
+        input.decisions.Add(MakeDecision(
+            MakeIdentity(1u, 12u), CullDiagnosticTemporalPhase::Early,
+            CullDiagnosticOutcome::Passed));
+        const CullAcceptanceResult result = CullAcceptanceRunner::Evaluate(input);
+        if (result.status != CullAcceptanceStatus::Unknown
+            || result.missing_observation_count != 1u
+            || !(AnsiString(result.reason) == "missing_observations"))
+        {
+            GLogError(u8"acceptance: missing observations must be UNKNOWN");
+            return 7;
+        }
     }
 
     return 0;

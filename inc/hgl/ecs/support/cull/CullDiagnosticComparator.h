@@ -51,10 +51,14 @@ namespace hgl::ecs
 
         /// 两阶段联合判定：Early 拒绝但 Late 补画不算误剔除；
         /// 只有 Baseline 可见且最终仍被拒绝（Early+Late 双拒绝，或单阶段拒绝）才计入。
+        /// D2 口径：Baseline 可见但在决策集中找不到任何匹配观测（含不同代际、
+        /// 缺阶段、截断）计入 *out_missing_observations，并使返回值为 false——
+        /// 缺观察不等于通过，调用方应报 UNKNOWN 而非 PASS。
         static bool CompareTwoPhaseVisibleToRejected(
             const hgl::ValueArray<CullDiagnosticIdentity> &baseline_visible,
             const hgl::ValueArray<CullDiagnosticDecision> &decisions,
-            hgl::ValueArray<CullDiagnosticIdentity> &out_misculled);
+            hgl::ValueArray<CullDiagnosticIdentity> &out_misculled,
+            uint32_t *out_missing_observations = nullptr);
 
         static bool ValidateFaultInjected(
             CullDiagnosticFault fault,

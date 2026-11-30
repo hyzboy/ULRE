@@ -44,7 +44,17 @@ python tools/hzb-acceptance/run_d7.py --frames 200   # 当前 gate=UNKNOWN, exit
 python tools/hzb-acceptance/bench.py  --frames 60    # 当前 exit=2
 ```
 
-## 4. 阻塞项与后续
+## 4. 判定契约（CPU 侧口径，本轮修订）
+
+- `CompareTwoPhaseVisibleToRejected` 新增缺观测统计：Baseline 可见但在决策集中
+  找不到任何匹配观测（缺阶段、记录截断、不同代际）时不再被静默跳过，而是计入
+  `missing_observation_count` 并使判定不成立——**缺观察 ≠ 通过**。
+- `run_cull_acceptance` 相应返回 `UNKNOWN`（`reason="missing_observations"`），
+  结果 JSON 新增 `missing_observation_count` 字段；`misculled_count > 0` 仍优先判
+  FAIL（已观测到的错误不被证据不足掩盖）。同一身份重复 Early/Late 拒绝按聚合去重
+  只计 1 条误剔除。
+
+## 5. 阻塞项与后续
 
 1. **`cull_identity` 离屏目标不建立**（D7 的真值来源）
    - 现象：`requested_mode` 从 `cull_identity` 复位为 `off`，`list_capture_targets`
@@ -59,7 +69,7 @@ python tools/hzb-acceptance/bench.py  --frames 60    # 当前 exit=2
 3. 以上两项修好后重跑 `run_d7.py` 与 `bench.py`，只有 `gate=PASS` 且
    `performance_gain_valid=true` 才允许把生成头对应位改为 `true`。
 
-## 5. 实验性强制启用
+## 6. 实验性强制启用
 
 证据补齐前，需要手工验证两阶段时可显式覆盖（不影响默认行为）：
 
