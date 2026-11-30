@@ -85,9 +85,13 @@ namespace hgl::ecs
         passes.Clear();
         texture_uses.Clear();
         buffer_uses.Clear();
+        shadow_texture_uses.Clear();
+        shadow_buffer_uses.Clear();
         collecting_setup = false;
         active_texture_use_begin = 0;
         active_buffer_use_begin = 0;
+        shadow_texture_use_begin = 0;
+        shadow_buffer_use_begin = 0;
     }
 
     void FramePassScheduler::ClearTrackedResources()
@@ -487,8 +491,12 @@ namespace hgl::ecs
 
         pass.texture_use_begin = static_cast<uint32_t>(texture_uses.GetCount());
         pass.buffer_use_begin = static_cast<uint32_t>(buffer_uses.GetCount());
+        pass.shadow_texture_use_begin = static_cast<uint32_t>(shadow_texture_uses.GetCount());
+        pass.shadow_buffer_use_begin = static_cast<uint32_t>(shadow_buffer_uses.GetCount());
         active_texture_use_begin = pass.texture_use_begin;
         active_buffer_use_begin = pass.buffer_use_begin;
+        shadow_texture_use_begin = pass.shadow_texture_use_begin;
+        shadow_buffer_use_begin = pass.shadow_buffer_use_begin;
         collecting_setup = true;
 
         const bool setup_ok = !pass.setup || pass.setup(*this,pass.user_data);
@@ -498,13 +506,115 @@ namespace hgl::ecs
         {
             texture_uses.Resize(static_cast<int>(pass.texture_use_begin));
             buffer_uses.Resize(static_cast<int>(pass.buffer_use_begin));
+            shadow_texture_uses.Resize(static_cast<int>(pass.shadow_texture_use_begin));
+            shadow_buffer_uses.Resize(static_cast<int>(pass.shadow_buffer_use_begin));
             GLogError("[FramePassScheduler] Resource setup failed for pass '%s'",pass.name);
             return false;
         }
 
         pass.texture_use_count = static_cast<uint32_t>(texture_uses.GetCount()) - pass.texture_use_begin;
         pass.buffer_use_count = static_cast<uint32_t>(buffer_uses.GetCount()) - pass.buffer_use_begin;
+        pass.shadow_texture_use_count = static_cast<uint32_t>(shadow_texture_uses.GetCount()) - pass.shadow_texture_use_begin;
+        pass.shadow_buffer_use_count = static_cast<uint32_t>(shadow_buffer_uses.GetCount()) - pass.shadow_buffer_use_begin;
         passes.Add(pass);
+        return true;
+    }
+
+    bool FramePassScheduler::DeclareShadowTexture(const FramePassTextureHandle texture,
+                                                  const VkPipelineStageFlags2 stage,
+                                                  const VkAccessFlags2 access,
+                                                  const VkImageLayout layout,
+                                                  const graph::SyncImageSubresource &range,
+                                                  const bool discard)
+    {
+        if(!collecting_setup || !texture.IsValid()
+         || texture.index>=static_cast<uint32_t>(textures.GetCount())
+         || stage==VK_PIPELINE_STAGE_2_NONE
+         || range.level_count==0 || range.layer_count==0)
+        {
+            GLogError("[FramePassScheduler] Invalid shadow texture declaration");
+            return false;
+        }
+
+        TextureUse use;
+        use.texture_index = texture.index;
+        use.state.stage = stage;
+        use.state.access = access;
+        use.state.layout = layout;
+        use.range = range;
+        use.discard = discard;
+        use.intent = (access & (VK_ACCESS_2_SHADER_WRITE_BIT
+                              | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                              | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                              | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                              | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                              | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0
+                   ? graph::SyncAccessIntent::Write
+                   : graph::SyncAccessIntent::Read;
+
+        shadow_texture_uses.Add(use);
+        return true;
+    }
+
+    bool FramePassScheduler::DeclareShadowBuffer(graph::DeviceBuffer *buffer,
+                                                 const uint64_t offset,
+                                                 const uint64_t size,
+                                                 const VkPipelineStageFlags2 stage,
+                                                 const VkAccessFlags2 access)
+    {
+        if(!buffer)
+        {
+            GLogError("[FramePassScheduler] Invalid shadow buffer declaration");
+            return false;
+        }
+
+        return DeclareShadowBuffer(buffer->GetBuffer(),
+                                   static_cast<uint64_t>(buffer->GetBufferSize()),
+                                   offset,size,stage,access);
+    }
+
+    bool FramePassScheduler::DeclareShadowBuffer(const VkBuffer native,
+                                                 const uint64_t byte_size,
+                                                 const uint64_t offset,
+                                                 const uint64_t size,
+                                                 const VkPipelineStageFlags2 stage,
+                                                 const VkAccessFlags2 access)
+    {
+        if(!collecting_setup || native==VK_NULL_HANDLE || byte_size==0
+         || stage==VK_PIPELINE_STAGE_2_NONE)
+        {
+            GLogError("[FramePassScheduler] Invalid shadow buffer declaration");
+            return false;
+        }
+
+        const uint64_t resolved_size = size==0 ? byte_size - offset : size;
+
+        if(offset > byte_size || resolved_size==0
+        || offset + resolved_size > byte_size)
+        {
+            GLogError("[FramePassScheduler] Shadow buffer declaration exceeds the resource");
+            return false;
+        }
+
+        EnsureBufferHandle(native,byte_size);
+
+        BufferUse use;
+        use.group_index = 0;
+        use.buffer = native;
+        use.offset = offset;
+        use.size = resolved_size;
+        use.stage = stage;
+        use.access = access;
+        use.intent = (access & (VK_ACCESS_2_SHADER_WRITE_BIT
+                              | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                              | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                              | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                              | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                              | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0
+                   ? graph::SyncAccessIntent::Write
+                   : graph::SyncAccessIntent::Read;
+
+        shadow_buffer_uses.Add(use);
         return true;
     }
 

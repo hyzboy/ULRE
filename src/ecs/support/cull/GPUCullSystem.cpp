@@ -701,6 +701,228 @@ namespace hgl::ecs
                                         &context);
     }
 
+    VkDeviceSize GPUCullSystem::CullDrawCountOffset(const CullOutputStream stream)
+    {
+        return VkDeviceSize(stream) * sizeof(uint32_t);
+    }
+
+    VkDeviceSize GPUCullSystem::CullCounterOffset(const uint32_t batch_slot,
+                                                  const CullOutputStream stream)
+    {
+        return VkDeviceSize(batch_slot)
+                   * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride)
+                   * sizeof(uint32_t)
+             + VkDeviceSize(stream) * kBatchBlockStride * sizeof(uint32_t);
+    }
+
+    VkDeviceSize GPUCullSystem::CullCounterBytes()
+    {
+        return VkDeviceSize(kBatchBlockStride) * sizeof(uint32_t);
+    }
+
+    VkDeviceSize GPUCullSystem::CullCommandOffset(const CullOutputStream stream)
+    {
+        return VkDeviceSize(stream) * kBatchBlockStride
+             * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+    }
+
+    VkDeviceSize GPUCullSystem::CullCommandBytes()
+    {
+        return VkDeviceSize(kBatchBlockStride)
+             * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+    }
+
+    VkDeviceSize GPUCullSystem::CullWorkItemOffset(const uint32_t batch_slot)
+    {
+        return VkDeviceSize(batch_slot) * kMeshletWorkItemCountSlotBytes;
+    }
+
+    VkDeviceSize GPUCullSystem::CullCustomRowsBytes()
+    {
+        return VkDeviceSize(kCullOutputRows) * 16;
+    }
+
+    bool GPUCullSystem::AddScheduledCull(FramePassScheduler &scheduler,
+                                         const char *pass_name,
+                                         const CullPhaseMode phase_mode)
+    {
+        if(!pass_name || !pass_name[0])
+        {
+            GLogError(u8"[GPUCullSystem] Scheduled cull requires a pass name");
+            return false;
+        }
+
+        if(phase_mode != CullPhaseMode::SinglePhase
+        && phase_mode != CullPhaseMode::TwoPhaseEarly
+        && phase_mode != CullPhaseMode::TwoPhaseLate)
+        {
+            GLogError(u8"[GPUCullSystem] Scheduled cull phase mode is invalid");
+            return false;
+        }
+
+        const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+                                        : 0xFFFFFFFFu;
+        if(scheduled_cull_context_frame_ != frame)
+        {
+            scheduled_cull_context_frame_ = frame;
+            scheduled_cull_context_count_ = 0u;
+        }
+        if(scheduled_cull_context_count_ >= kMaxScheduledCulls)
+        {
+            GLogError(u8"[GPUCullSystem] Too many scheduled cull phases in one frame");
+            return false;
+        }
+
+        ScheduledCullContext &context = scheduled_cull_contexts_[scheduled_cull_context_count_++];
+        context.system = this;
+        context.phase = phase_mode;
+
+        return scheduler.AddComputePass(pass_name,
+                                        SetupScheduledCull,
+                                        RecordScheduledCull,
+                                        &context);
+    }
+
+    bool GPUCullSystem::SetupScheduledCull(FramePassScheduler &scheduler,
+                                           void *user_data)
+    {
+        auto *context = static_cast<ScheduledCullContext *>(user_data);
+        GPUCullSystem *system = context ? context->system : nullptr;
+
+        if(!system)
+            return false;
+
+        return system->DeclareCullBufferRanges(scheduler,context->phase);
+    }
+
+    bool GPUCullSystem::RecordScheduledCull(graph::RenderCmdBuffer *cmd,
+                                            void *user_data)
+    {
+        auto *context = static_cast<ScheduledCullContext *>(user_data);
+        GPUCullSystem *system = context ? context->system : nullptr;
+
+        return system && system->RecordInlineMainCull(cmd,context->phase);
+    }
+
+    bool GPUCullSystem::DeclareCullBufferRanges(FramePassScheduler &scheduler,
+                                                const CullPhaseMode phase_mode)
+    {
+        // 与 RecordInlineMainCull 的短路条件保持一致：没有实体就不产生任何区间。
+        if(!context_ || !device_)
+            return true;
+
+        const auto &entity_table = context_->EntityRenderState().EntityGPU();
+        if(entity_table.kCapacity == 0)
+            return true;
+
+        const uint32_t batch_slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+
+        const CullOutputStream output_stream =
+            phase_mode == CullPhaseMode::TwoPhaseLate
+                ? CullOutputStream::MainLate
+                : CullOutputStream::MainEarly;
+
+        constexpr VkPipelineStageFlags2 cull_stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        constexpr VkAccessFlags2 cull_access = VK_ACCESS_2_SHADER_READ_BIT
+                                             | VK_ACCESS_2_SHADER_WRITE_BIT;
+
+        if(phase_mode == CullPhaseMode::TwoPhaseEarly)
+        {
+            graph::DeviceBuffer *history = part_history_buffer_.GetWriteBuffer();
+
+            if(history && part_history_buffer_.GetLayout().total_bytes
+                        > PartHistoryVisibilityLayout::kHeaderBytes)
+            {
+                const uint64_t offset = PartHistoryVisibilityLayout::kHeaderBytes;
+                const uint64_t size = part_history_buffer_.GetLayout().total_bytes - offset;
+
+                if(!scheduler.DeclareShadowBuffer(history,offset,size,cull_stage,cull_access))
+                    return false;
+            }
+        }
+
+        if(draw_count_buffer_)
+        {
+            if(!scheduler.DeclareShadowBuffer(draw_count_buffer_,
+                                              CullDrawCountOffset(output_stream),
+                                              sizeof(uint32_t),
+                                              cull_stage,cull_access))
+                return false;
+        }
+
+        CullOutputStream streams[2] = {};
+        uint32_t stream_count = 0u;
+        if(phase_mode == CullPhaseMode::SinglePhase)
+        {
+            streams[stream_count++] = CullOutputStream::MainEarly;
+            streams[stream_count++] = CullOutputStream::Shadow;
+        }
+        else
+        {
+            streams[stream_count++] = output_stream;
+        }
+
+        for(uint32_t i=0;i<stream_count;++i)
+        {
+            const CullOutputStream stream = streams[i];
+
+            if(batch_counter_buffer_)
+            {
+                if(!scheduler.DeclareShadowBuffer(batch_counter_buffer_,
+                                                  CullCounterOffset(batch_slot,stream),
+                                                  CullCounterBytes(),
+                                                  cull_stage,cull_access))
+                    return false;
+            }
+
+            if(indirect_commands_buffer_)
+            {
+                graph::IGPUBuffer *gpu = indirect_commands_buffer_->GetGPUBuffer();
+                const uint64_t indirect_bytes = gpu
+                                              ? static_cast<uint64_t>(gpu->GetSize())
+                                              : static_cast<uint64_t>(indirect_commands_buffer_->GetSize());
+
+                if(!scheduler.DeclareShadowBuffer(indirect_commands_buffer_->GetVkBuffer(),
+                                                  indirect_bytes,
+                                                  CullCommandOffset(stream),
+                                                  CullCommandBytes(),
+                                                  cull_stage,cull_access))
+                    return false;
+            }
+        }
+
+        graph::DeviceBuffer *work_item_count_buffer =
+            output_stream == CullOutputStream::MainLate
+                ? late_meshlet_work_item_count_buffer_
+                : meshlet_work_item_count_buffer_;
+
+        if(work_item_count_buffer)
+        {
+            if(!scheduler.DeclareShadowBuffer(work_item_count_buffer,
+                                              CullWorkItemOffset(batch_slot),
+                                              sizeof(uint32_t) * 2u,
+                                              cull_stage,cull_access))
+                return false;
+        }
+
+        if(!custom_data_out_seeded_ && custom_data_out_buffer_)
+        {
+            if(!scheduler.DeclareShadowBuffer(custom_data_out_buffer_,
+                                              0,CullCustomRowsBytes(),
+                                              cull_stage,cull_access))
+                return false;
+        }
+
+        if(GetCullDiagnosticRecordCapacity() != 0u && cull_diagnostic_buffer_)
+        {
+            if(!scheduler.DeclareShadowBuffer(cull_diagnostic_buffer_,0,0,
+                                              cull_stage,cull_access))
+                return false;
+        }
+
+        return true;
+    }
+
     bool GPUCullSystem::SetupScheduledHZBReduction(FramePassScheduler &scheduler,
                                                    void *user_data)
     {
@@ -720,11 +942,36 @@ namespace hgl::ecs
 
         const FramePassBufferGroupHandle hzb_group =
             scheduler.TrackBufferGroup(0x485A4201u);
-        return scheduler.UseBufferGroup(
-            hzb_group,
-            system->hzb_depth_buffer_->GetBuffer(),
-            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-            VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if(!scheduler.UseBufferGroup(
+               hzb_group,
+               system->hzb_depth_buffer_->GetBuffer(),
+               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+               VK_ACCESS_2_SHADER_WRITE_BIT))
+            return false;
+
+        // S3：影子声明——精确 range，只进规划器。
+        graph::SyncImageSubresource depth_range;
+        depth_range.aspect      = VK_IMAGE_ASPECT_DEPTH_BIT;
+        depth_range.base_mip    = 0;
+        depth_range.level_count = system->scheduled_hzb_depth_->GetMipLevel() > 0
+                                ? system->scheduled_hzb_depth_->GetMipLevel()
+                                : 1u;
+        depth_range.base_layer  = 0;
+        depth_range.layer_count = 1u;
+
+        if(!scheduler.DeclareShadowTexture(depth_handle,
+                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                           VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                                           depth_range))
+            return false;
+
+        return scheduler.DeclareShadowBuffer(system->hzb_depth_buffer_,
+                                             0,
+                                             static_cast<uint64_t>(system->hzb_depth_buffer_->GetBufferSize()),
+                                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                             VK_ACCESS_2_SHADER_WRITE_BIT);
     }
 
     bool GPUCullSystem::RecordScheduledHZBReduction(graph::RenderCmdBuffer *cmd,
@@ -2059,8 +2306,7 @@ namespace hgl::ecs
            && !part_history_buffer_.RecordClearWriteBuffer(cmd))
             return false;
 
-        const VkDeviceSize draw_count_offset =
-            VkDeviceSize(output_stream) * sizeof(uint32_t);
+        const VkDeviceSize draw_count_offset = CullDrawCountOffset(output_stream);
         cmd->FillBuffer(draw_count_buffer_->GetBuffer(), draw_count_offset,
                         sizeof(uint32_t), 0);
         cmd->BufferMemoryBarrier2(draw_count_buffer_->GetBuffer(),
@@ -2082,19 +2328,12 @@ namespace hgl::ecs
             output_streams[output_stream_count++] = output_stream;
         }
 
-        const VkDeviceSize counter_bytes =
-            VkDeviceSize(kBatchBlockStride) * sizeof(uint32_t);
-        const VkDeviceSize command_bytes =
-            VkDeviceSize(kBatchBlockStride)
-                * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+        const VkDeviceSize counter_bytes = CullCounterBytes();
+        const VkDeviceSize command_bytes = CullCommandBytes();
         for(uint32_t i=0;i<output_stream_count;++i)
         {
             const CullOutputStream stream = output_streams[i];
-            const VkDeviceSize counter_offset =
-                VkDeviceSize(batch_slot)
-                    * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride)
-                    * sizeof(uint32_t)
-                + VkDeviceSize(stream) * kBatchBlockStride * sizeof(uint32_t);
+            const VkDeviceSize counter_offset = CullCounterOffset(batch_slot,stream);
             cmd->FillBuffer(batch_counter_buffer_->GetBuffer(),counter_offset,
                             counter_bytes,0);
             cmd->BufferMemoryBarrier2(batch_counter_buffer_->GetBuffer(),
@@ -2104,9 +2343,7 @@ namespace hgl::ecs
                                       VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                                       counter_offset,counter_bytes);
 
-            const VkDeviceSize command_offset =
-                VkDeviceSize(stream) * kBatchBlockStride
-                    * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+            const VkDeviceSize command_offset = CullCommandOffset(stream);
             cmd->FillBuffer(indirect_commands_buffer_->GetVkBuffer(),
                             command_offset,command_bytes,0);
             cmd->BufferMemoryBarrier2(indirect_commands_buffer_->GetVkBuffer(),
@@ -2123,8 +2360,7 @@ namespace hgl::ecs
                 : meshlet_work_item_count_buffer_;
         if(work_item_count_buffer)
         {
-            const VkDeviceSize work_item_count_offset =
-                VkDeviceSize(batch_slot) * kMeshletWorkItemCountSlotBytes;
+            const VkDeviceSize work_item_count_offset = CullWorkItemOffset(batch_slot);
             cmd->FillBuffer(work_item_count_buffer->GetBuffer(),
                             work_item_count_offset, sizeof(uint32_t) * 2u, 0);
             cmd->BufferMemoryBarrier2(work_item_count_buffer->GetBuffer(),
@@ -2137,7 +2373,7 @@ namespace hgl::ecs
 
         if(!custom_data_out_seeded_ && custom_data_out_buffer_)
         {
-            const VkDeviceSize custom_rows_bytes = VkDeviceSize(kCullOutputRows) * 16;
+            const VkDeviceSize custom_rows_bytes = CullCustomRowsBytes();
             cmd->FillBuffer(custom_data_out_buffer_->GetBuffer(), 0, custom_rows_bytes,
                             0x3F800000u);
             cmd->BufferMemoryBarrier2(custom_data_out_buffer_->GetBuffer(),
@@ -2579,7 +2815,7 @@ namespace hgl::ecs
         // 所以只充填一次，之后各行由剔除着色器按实体覆盖，未覆盖的保持中性色。
         if (!custom_data_out_seeded_ && custom_data_out_buffer_)
         {
-            const VkDeviceSize custom_rows_bytes = VkDeviceSize(kCullOutputRows) * 16;
+            const VkDeviceSize custom_rows_bytes = CullCustomRowsBytes();
             // 0x3F800000 = float 1.0f 的位模式；FillBuffer 按 4B 重复 ⇒ 每行 (1,1,1,1)。
             cmd->FillBuffer(custom_data_out_buffer_->GetBuffer(), 0, custom_rows_bytes, 0x3F800000u);
             cmd->BufferMemoryBarrier2(custom_data_out_buffer_->GetBuffer(),

@@ -87,6 +87,11 @@ namespace hgl::ecs
         uint64_t GetWriteAddress() const { return addresses_[GetWriteIndex()]; }
         const PartHistoryVisibilityLayout &GetLayout() const { return layout_; }
         const PartHistoryFrameState &GetFrameState() const { return frame_state_; }
+        /// S3：当前写入缓冲（只读访问，供同步声明使用；不参与清写）。
+        graph::DeviceBuffer *GetWriteBuffer() const
+        {
+            return initialized_ ? buffers_[GetWriteIndex()] : nullptr;
+        }
 
         static constexpr bool IsFastPartIndex(uint32_t part_index)
         {

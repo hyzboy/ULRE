@@ -105,6 +105,10 @@ namespace hgl::ecs
 
         /// Record one main-view cull phase into the scheduler's active graphics command buffer.
         bool RecordInlineMainCull(graph::RenderCmdBuffer *cmd, CullPhaseMode phase_mode);
+        /// S3：注册一个 cull compute pass（带声明）。setup 只喂影子规划器，不改变实际 barrier。
+        bool AddScheduledCull(FramePassScheduler &scheduler,
+                              const char *pass_name,
+                              CullPhaseMode phase_mode);
         bool AddScheduledHZBReduction(FramePassScheduler &scheduler,
                                       graph::Texture2D *depth_tex,
                                       const char *pass_name,
@@ -497,6 +501,22 @@ namespace hgl::ecs
                                                 void *user_data);
         static bool RecordScheduledHZBReduction(graph::RenderCmdBuffer *cmd,
                                                 void *user_data);
+        static bool SetupScheduledCull(FramePassScheduler &scheduler,
+                                       void *user_data);
+        static bool RecordScheduledCull(graph::RenderCmdBuffer *cmd,
+                                        void *user_data);
+
+        // S3：清理区间的唯一计算来源。录制与声明共用，避免两处公式漂移。
+        static VkDeviceSize CullDrawCountOffset(CullOutputStream stream);
+        static VkDeviceSize CullCounterOffset(uint32_t batch_slot,CullOutputStream stream);
+        static VkDeviceSize CullCounterBytes();
+        static VkDeviceSize CullCommandOffset(CullOutputStream stream);
+        static VkDeviceSize CullCommandBytes();
+        static VkDeviceSize CullWorkItemOffset(uint32_t batch_slot);
+        static VkDeviceSize CullCustomRowsBytes();
+        /// S3：把 cull 的每个 buffer 清理区间按与录制路径相同的公式声明到影子规划器。
+        bool DeclareCullBufferRanges(FramePassScheduler &scheduler,
+                                     CullPhaseMode phase_mode);
         bool RecordHZBReduction(graph::VulkanCmdBuffer *cmd,
                                 graph::Texture2D *depth_tex,
                                 bool transition_depth_layout);
@@ -678,6 +698,17 @@ namespace hgl::ecs
         ScheduledHZBReductionContext scheduled_hzb_contexts_[kMaxScheduledHZBReductions] = {};
         uint32_t scheduled_hzb_context_count_ = 0u;
         uint32_t scheduled_hzb_context_frame_ = 0xFFFFFFFFu;
+
+        /// S3：scheduled cull pass 的上下文（相位 + 所属系统）。
+        struct ScheduledCullContext
+        {
+            GPUCullSystem *system = nullptr;
+            CullPhaseMode phase = CullPhaseMode::SinglePhase;
+        };
+        static constexpr uint32_t kMaxScheduledCulls = 4u;
+        ScheduledCullContext scheduled_cull_contexts_[kMaxScheduledCulls] = {};
+        uint32_t scheduled_cull_context_count_ = 0u;
+        uint32_t scheduled_cull_context_frame_ = 0xFFFFFFFFu;
         uint32_t hzb_stats_frame_ = 0xFFFFFFFFu;
         uint32_t hzb_build_mask_ = 0u;
         uint32_t hzb_reduce_count_ = 0u;

@@ -96,6 +96,10 @@ namespace hgl::ecs
             uint32_t texture_use_count = 0;
             uint32_t buffer_use_begin = 0;
             uint32_t buffer_use_count = 0;
+            uint32_t shadow_texture_use_begin = 0;
+            uint32_t shadow_texture_use_count = 0;
+            uint32_t shadow_buffer_use_begin = 0;
+            uint32_t shadow_buffer_use_count = 0;
         };
 
         ValueArray<TextureRecord> textures;
@@ -104,6 +108,12 @@ namespace hgl::ecs
         ValueArray<ScheduledPass> passes;
         ValueArray<TextureUse> texture_uses;
         ValueArray<BufferUse> buffer_uses;
+
+        // S3：只喂规划器的影子声明。**不接受** legacy barrier 生成，保证实际命令不变。
+        ValueArray<TextureUse> shadow_texture_uses;
+        ValueArray<BufferUse> shadow_buffer_uses;
+        uint32_t shadow_texture_use_begin = 0;
+        uint32_t shadow_buffer_use_begin = 0;
 
         // S3：原生句柄 → 规划器身份。键用句柄数值，仅作查表；身份由 registry 决定。
         graph::SyncResourceRegistry sync_registry;
@@ -174,6 +184,28 @@ namespace hgl::ecs
                             uint64_t size,
                             VkPipelineStageFlags2 stage,
                             VkAccessFlags2 access);
+
+        // ── S3 影子声明：只进规划器，不产生 legacy barrier ──────────────────
+        bool DeclareShadowTexture(FramePassTextureHandle texture,
+                                  VkPipelineStageFlags2 stage,
+                                  VkAccessFlags2 access,
+                                  VkImageLayout layout,
+                                  const graph::SyncImageSubresource &range,
+                                  bool discard = false);
+        bool DeclareShadowBuffer(graph::DeviceBuffer *buffer,
+                                 uint64_t offset,
+                                 uint64_t size,
+                                 VkPipelineStageFlags2 stage,
+                                 VkAccessFlags2 access);
+        /// 非 DeviceBuffer 的资源（如 IndirectMeshTaskBuffer）用这个入口，容量由调用方给出。
+        bool DeclareShadowBuffer(VkBuffer buffer,
+                                 uint64_t byte_size,
+                                 uint64_t offset,
+                                 uint64_t size,
+                                 VkPipelineStageFlags2 stage,
+                                 VkAccessFlags2 access);
+        uint32_t GetShadowTextureUseCount() const { return static_cast<uint32_t>(shadow_texture_uses.GetCount()); }
+        uint32_t GetShadowBufferUseCount() const { return static_cast<uint32_t>(shadow_buffer_uses.GetCount()); }
 
         bool AddComputePass(const char *name,
                             PassSetupFn setup,

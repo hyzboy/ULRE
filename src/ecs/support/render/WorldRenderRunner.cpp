@@ -47,12 +47,6 @@ namespace hgl::ecs
             void *record_user_data = nullptr;
         };
 
-        struct ScheduledCullSetup
-        {
-            GPUCullSystem *system = nullptr;
-            CullPhaseMode phase_mode = CullPhaseMode::SinglePhase;
-        };
-
         struct RenderDrawOnlyContext
         {
             WorldRenderRunner *runner = nullptr;
@@ -117,13 +111,6 @@ namespace hgl::ecs
             }
 
             return true;
-        }
-
-        bool RecordScheduledCull(graph::RenderCmdBuffer *cmd, void *user_data)
-        {
-            auto *setup = static_cast<ScheduledCullSetup *>(user_data);
-            return setup && setup->system
-                && setup->system->RecordInlineMainCull(cmd,setup->phase_mode);
         }
 
         bool RecordScheduledTarget(graph::RenderCmdBuffer *cmd,void *user_data)
@@ -728,10 +715,8 @@ namespace hgl::ecs
             {
                 if(auto cull_system = context->GetSystem<GPUCullSystem>())
                 {
-                    ScheduledCullSetup cull_setup{
-                        cull_system.get(), CullPhaseMode::SinglePhase};
-                    pass_ok = frame_pass_scheduler.AddComputePass(
-                        "MainCull", nullptr, RecordScheduledCull, &cull_setup);
+                    pass_ok = cull_system->AddScheduledCull(
+                        frame_pass_scheduler,"MainCull",CullPhaseMode::SinglePhase);
                 }
             }
 
@@ -861,10 +846,6 @@ namespace hgl::ecs
         transparent_options.load_depth = true;
         transparent_options.depth_read_only = false;
 
-        ScheduledCullSetup early_cull_setup{
-            cull_system.get(),CullPhaseMode::TwoPhaseEarly};
-        ScheduledCullSetup late_cull_setup{
-            cull_system.get(),CullPhaseMode::TwoPhaseLate};
         ScheduledPrimitivePassSetup early_draw_setup{
             context, this, primitive_system.get(), deltaTime,
             CullOutputStream::MainEarly,
@@ -892,16 +873,16 @@ namespace hgl::ecs
 
         frame_pass_scheduler.ResetFrame();
         bool pass_ok =
-            frame_pass_scheduler.AddComputePass(
-                "MainEarlyCull",nullptr,RecordScheduledCull,&early_cull_setup)
+            cull_system->AddScheduledCull(
+                frame_pass_scheduler,"MainEarlyCull",CullPhaseMode::TwoPhaseEarly)
             && frame_pass_scheduler.AddGraphicsPass(
                 "EarlyDepthPrepass",target,early_depth_options,
                 SetupScheduledTarget,RecordScheduledTarget,&early_target_setup)
             && cull_system->AddScheduledHZBReduction(
                 frame_pass_scheduler,target->GetDepthTexture(),"HZBearlyBuild",
                 HZBReductionPass::Early)
-            && frame_pass_scheduler.AddComputePass(
-                "MainLateCull",nullptr,RecordScheduledCull,&late_cull_setup)
+            && cull_system->AddScheduledCull(
+                frame_pass_scheduler,"MainLateCull",CullPhaseMode::TwoPhaseLate)
             && frame_pass_scheduler.AddGraphicsPass(
                 "LateDepthPrepass",target,late_depth_options,
                 SetupScheduledTarget,RecordScheduledTarget,&late_target_setup)
