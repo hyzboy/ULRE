@@ -140,7 +140,7 @@ TOOLS = [
     },
     {
         "name": "inspect_sync_trace",
-        "description": "Read one page of a published resource-synchronization capture (declared uses plus the barriers actually recorded). Values are passed through unchanged; paging uses capture_id plus the previous response's next_cursor. Nothing is aggregated here, and gpu_completion is always unknown because no fence or readback is performed.",
+        "description": "Read one page of a published resource-synchronization capture (declared uses plus the barriers actually recorded). Values are passed through unchanged; a bare capture_id selects that capture's first page, and paging continues with capture_id plus the previous response's next_cursor (mismatched ids are rejected, never silently switched). Nothing is aggregated here, and gpu_completion is always unknown because no fence or readback is performed.",
         "inputSchema": {"type": "object", "properties": {
             "world_id": {"type": "integer", "minimum": 0},
             "frame_serial": {"type": "integer", "minimum": 0},
@@ -495,23 +495,51 @@ def _sync_trace_bridge_result_error(data):
 SYNC_TRACE_SUPPORTED_SCHEMAS = (1, 2)
 SYNC_TRACE_MAX_AUDIT_EVENTS = 4096
 SYNC_TRACE_MAX_AUDIT_PAGES = 32
+SYNC_TRACE_MAX_AUDIT_BYTES = 4 * 1024 * 1024
+
+
+def _cursor_offset(cursor):
+    """从 `<capture_id>:<offset>` 游标里取 offset；解析失败返回 -1。"""
+    try:
+        return int(str(cursor).split(":", 1)[1])
+    except (IndexError, ValueError):
+        return -1
 
 
 def fetch_sync_trace_pages(selectors, max_pages=SYNC_TRACE_MAX_AUDIT_PAGES):
     """把一次 capture 的所有页取完。
 
-    有界：页数上限 + 事件数上限；任一超限直接返回 UNKNOWN，不做无界聚合。
-    返回 (meta, entries, error)。
+    有界：页数上限 + 事件数上限 + 字节上限；任一超限直接返回 UNKNOWN，
+    不做无界聚合。返回 (meta, entries, error)。
 
-    注意：`capture_id` 只用于**分页**，不能出现在首帧请求里——协议要求
-    `capture_id` 与 `cursor` 成对出现，单独给 `capture_id` 会被拒绝
-    （`capture_id_requires_cursor`）。想按 capture 审计时，先用选择器定位，
-    再逐页校验 `capture_id` 是否与之一致。
+    协议（R6）：`capture_id` 单独出现即请求该 capture 的第一页，随后用返回
+    的 cursor 翻页；所有页必须绑定同一不可变 capture 与同一 schema，服务端
+    保证 cursor 内嵌 ID 与请求 ID 一致（不一致是 invalid_argument）。
+    旧版 Bridge 拒绝单独 capture_id（`capture_id_requires_cursor`）时退回
+    "选择器定位 + 逐页校验"：此时若最新帧不是请求的 capture，报 UNKNOWN
+    （旧 Bridge 无法按 ID 精确取页），绝不拿别的帧顶替。
     """
-    first_params = {key: value for key, value in selectors.items()
-                    if key in ("world_id", "frame_serial")}
+    requested_capture = selectors.get("capture_id")
+    selector_params = {key: value for key, value in selectors.items()
+                       if key in ("world_id", "frame_serial")}
 
-    first = call_engine("get_sync_trace", first_params)
+    if requested_capture is not None and selector_params:
+        # 歧义组合本地拒绝：服务端同样报 invalid_argument，不赌它选哪个。
+        return None, None, {"valid": False,
+                            "error": "capture_id_conflicts_with_selectors"}
+
+    first = None
+    legacy_fallback = False
+    if requested_capture is not None:
+        first = call_engine("get_sync_trace", {"capture_id": requested_capture})
+        if (isinstance(first, dict) and not first.get("valid")
+                and first.get("reason") == "capture_id_requires_cursor"):
+            # 旧 Bridge 不支持按 ID 取首页：退回选择器定位 + 逐页校验。
+            first = None
+            legacy_fallback = True
+
+    if first is None:
+        first = call_engine("get_sync_trace", selector_params)
     if not isinstance(first, dict) or not first.get("valid"):
         return None, None, _sync_trace_bridge_result_error(first)
 
@@ -520,19 +548,24 @@ def fetch_sync_trace_pages(selectors, max_pages=SYNC_TRACE_MAX_AUDIT_PAGES):
         return None, None, {"valid": True, "status": "UNKNOWN",
                             "reason": "unsupported_schema", "schema_version": schema}
 
-    requested_capture = selectors.get("capture_id")
-    if requested_capture is not None:
-        # 已淘汰的 capture 不能被"最新一帧"顶替：ID 不一致就是 UNKNOWN。
-        if str(first.get("capture_id")) != str(requested_capture):
-            return None, None, {"valid": True, "status": "UNKNOWN",
-                                "reason": "capture_expired",
-                                "requested_capture_id": str(requested_capture),
-                                "latest_capture_id": str(first.get("capture_id"))}
+    if requested_capture is not None and str(first.get("capture_id")) != str(requested_capture):
+        if legacy_fallback:
+            # 旧 Bridge 只能看到最新帧，无法证明请求的 capture 已淘汰：
+            # 报能力缺失，不误报 expired，更不拿别的帧顶替。
+            reason = "capture_id_first_page_unsupported"
+        else:
+            # 服务端对按 ID 的首页请求返回了别的 capture：协议违例。
+            reason = "capture_id_mismatch"
+        return None, None, {"valid": True, "status": "UNKNOWN",
+                            "reason": reason,
+                            "requested_capture_id": str(requested_capture),
+                            "latest_capture_id": str(first.get("capture_id"))}
 
     entries = list(first.get("events") or [])
     meta = first
     capture_id = first.get("capture_id")
     cursor = first.get("next_cursor")
+    total_bytes = len(str(first).encode("utf-8", "ignore"))
 
     pages = 1
     while cursor is not None:
@@ -551,8 +584,28 @@ def fetch_sync_trace_pages(selectors, max_pages=SYNC_TRACE_MAX_AUDIT_PAGES):
         if not isinstance(page, dict) or not page.get("valid"):
             return meta, entries, _sync_trace_bridge_result_error(page)
 
+        # 每页必须仍绑定同一不可变 capture、同一 schema，且 cursor 在推进。
+        if str(page.get("capture_id")) != str(capture_id):
+            return meta, entries, {"valid": True, "status": "UNKNOWN",
+                                   "reason": "capture_id_changed_mid_page",
+                                   "capture_id": str(capture_id),
+                                   "page_capture_id": str(page.get("capture_id"))}
+        if page.get("schema_version") != schema:
+            return meta, entries, {"valid": True, "status": "UNKNOWN",
+                                   "reason": "schema_changed_mid_page",
+                                   "schema_version": page.get("schema_version")}
+        next_cursor = page.get("next_cursor")
+        if next_cursor is not None and _cursor_offset(next_cursor) <= _cursor_offset(cursor):
+            return meta, entries, {"valid": True, "status": "UNKNOWN",
+                                   "reason": "cursor_no_progress", "cursor": str(cursor)}
+
         entries.extend(page.get("events") or [])
-        cursor = page.get("next_cursor")
+        total_bytes += len(str(page).encode("utf-8", "ignore"))
+        if total_bytes > SYNC_TRACE_MAX_AUDIT_BYTES:
+            return meta, entries, {"valid": True, "status": "UNKNOWN",
+                                   "reason": "byte_limit_reached",
+                                   "bytes": total_bytes}
+        cursor = next_cursor
         pages += 1
 
     if len(entries) > SYNC_TRACE_MAX_AUDIT_EVENTS:

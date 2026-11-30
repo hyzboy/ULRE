@@ -239,7 +239,8 @@ class SyncTraceMCPTests(unittest.TestCase):
         def endless(method, params=None):
             page = _meta()
             page["events"] = []
-            page["next_cursor"] = "7:1"
+            offset = mcp_server._cursor_offset((params or {}).get("cursor", "7:0"))
+            page["next_cursor"] = "7:%d" % (offset + 1)
             return page
 
         try:
@@ -258,13 +259,14 @@ class SyncTraceMCPTests(unittest.TestCase):
         def flooding(method, params=None):
             page = _meta()
             page["events"] = [_use(str(i), str(i), "1") for i in range(4)]
-            page["next_cursor"] = "7:4"
+            offset = mcp_server._cursor_offset((params or {}).get("cursor", "7:0"))
+            page["next_cursor"] = "7:%d" % (offset + 4)
             return page
 
         try:
             mcp_server.call_engine = flooding
             mcp_server.SYNC_TRACE_MAX_AUDIT_EVENTS = 5
-            meta, entries, error = mcp_server.fetch_sync_trace_pages({}, max_pages=4)
+            meta, entries, error = mcp_server.fetch_sync_trace_pages({}, max_pages=8)
         finally:
             mcp_server.call_engine = original
             mcp_server.SYNC_TRACE_MAX_AUDIT_EVENTS = original_limit
@@ -272,8 +274,8 @@ class SyncTraceMCPTests(unittest.TestCase):
         self.assertEqual(error["status"], "UNKNOWN")
         self.assertEqual(error["reason"], "event_limit_reached")
 
-    def test_first_request_never_sends_capture_id(self):
-        """capture_id 只能随 cursor 出现；首帧请求带上它会被 Bridge 拒绝。"""
+    def test_capture_id_selects_first_page_directly(self):
+        """新协议（R6）：capture_id 单独出现即请求该 capture 首页。"""
         original = mcp_server.call_engine
         seen = []
 
@@ -288,14 +290,32 @@ class SyncTraceMCPTests(unittest.TestCase):
         try:
             mcp_server.call_engine = capture_call
             meta, entries, error = mcp_server.fetch_sync_trace_pages(
-                {"capture_id": 42, "world_id": 1})
+                {"capture_id": 42})
         finally:
             mcp_server.call_engine = original
 
         self.assertIsNone(error)
-        self.assertEqual(list(seen[0].keys()), ["world_id"])
+        self.assertEqual(seen[0], {"capture_id": 42})
+        self.assertEqual(str(meta["capture_id"]), "42")
 
-    def test_requested_capture_mismatch_is_expired(self):
+    def test_capture_id_with_selectors_rejected_locally(self):
+        """capture_id 与 world/frame 同现是歧义组合：本地直接拒绝。"""
+        original = mcp_server.call_engine
+        called = []
+        try:
+            mcp_server.call_engine = lambda method, params=None: (
+                called.append(1) or _meta())
+            meta, entries, error = mcp_server.fetch_sync_trace_pages(
+                {"capture_id": 42, "world_id": 1})
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertFalse(error["valid"])
+        self.assertEqual(error["error"], "capture_id_conflicts_with_selectors")
+        self.assertEqual(called, [])
+
+    def test_requested_capture_mismatch_is_unknown_not_substituted(self):
+        """按 ID 首页请求返回了别的 capture：协议违例，绝不拿最新帧顶替。"""
         original = mcp_server.call_engine
         try:
             mcp_server.call_engine = lambda method, params=None: _meta(capture_id="7")
@@ -305,7 +325,73 @@ class SyncTraceMCPTests(unittest.TestCase):
 
         self.assertIsNone(meta)
         self.assertEqual(error["status"], "UNKNOWN")
-        self.assertEqual(error["reason"], "capture_expired")
+        self.assertEqual(error["reason"], "capture_id_mismatch")
+
+    def test_legacy_bridge_falls_back_without_false_expired(self):
+        """旧 Bridge 拒绝单独 capture_id：退回选择器路径；ID 对不上时报
+        能力缺失而不是 capture_expired（历史中仍存在的旧 capture 会被误判）。"""
+        original = mcp_server.call_engine
+        seen = []
+
+        def legacy(method, params=None):
+            seen.append(dict(params or {}))
+            if "capture_id" in (params or {}) and "cursor" not in (params or {}):
+                return {"valid": False, "status": "invalid_argument",
+                        "reason": "capture_id_requires_cursor"}
+            return _meta(capture_id="7")
+
+        try:
+            mcp_server.call_engine = legacy
+            meta, entries, error = mcp_server.fetch_sync_trace_pages(
+                {"capture_id": 99})
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[1], {})
+        self.assertEqual(error["reason"], "capture_id_first_page_unsupported")
+
+    def test_capture_id_changed_mid_page_is_unknown(self):
+        original = mcp_server.call_engine
+        calls = {"n": 0}
+
+        def drifting(method, params=None):
+            calls["n"] += 1
+            page = _meta()
+            page["events"] = []
+            if calls["n"] == 1:
+                page["next_cursor"] = "7:1"
+            else:
+                page["capture_id"] = "8"      # 服务端翻页时偷换 capture
+                page["next_cursor"] = None
+            return page
+
+        try:
+            mcp_server.call_engine = drifting
+            meta, entries, error = mcp_server.fetch_sync_trace_pages({})
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertEqual(error["status"], "UNKNOWN")
+        self.assertEqual(error["reason"], "capture_id_changed_mid_page")
+
+    def test_cursor_no_progress_is_unknown(self):
+        original = mcp_server.call_engine
+
+        def stalled(method, params=None):
+            page = _meta()
+            page["events"] = []
+            page["next_cursor"] = "7:1"       # 永远停在同一 offset
+            return page
+
+        try:
+            mcp_server.call_engine = stalled
+            meta, entries, error = mcp_server.fetch_sync_trace_pages({}, max_pages=8)
+        finally:
+            mcp_server.call_engine = original
+
+        self.assertEqual(error["status"], "UNKNOWN")
+        self.assertEqual(error["reason"], "cursor_no_progress")
 
     def test_paging_accumulates_until_cursor_is_null(self):
         original = mcp_server.call_engine
