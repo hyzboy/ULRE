@@ -629,7 +629,150 @@ def _mask_hex(mask):
 
 _SYNC_K_MEMORY = 0
 _SYNC_K_BUFFER = 1
+_SYNC_K_IMAGE = 2
 _SYNC_MAX_PAIRS = 256           # 关联审计必须有界
+_SYNC_REMAINING = 0xFFFFFFFF    # VK_REMAINING_MIP_LEVELS / LAYERS
+
+
+def _sync_image_sub(entry):
+    """image 子资源区间 (aspect, mip_lo, mip_hi, layer_lo, layer_hi)。
+
+    任一字段缺失、为 0（引擎未解析 REMAINING 哨兵）或范围为空 => None，
+    表示该事件不可参与 layout 链。
+    """
+    aspect = entry.get("aspect_mask")
+    base_mip = entry.get("base_mip")
+    level_count = entry.get("level_count")
+    base_layer = entry.get("base_layer")
+    layer_count = entry.get("layer_count")
+    values = (aspect, base_mip, level_count, base_layer, layer_count)
+    if any(not isinstance(v, int) or v < 0 for v in values):
+        return None
+    if aspect <= 0 or level_count <= 0 or layer_count <= 0:
+        return None
+    if level_count == _SYNC_REMAINING or layer_count == _SYNC_REMAINING:
+        return None
+    return (aspect, base_mip, base_mip + level_count,
+            base_layer, base_layer + layer_count)
+
+
+def _sync_sub_intersects(a, b):
+    return (a[0] & b[0]) != 0 and a[1] < b[2] and b[1] < a[2] \
+        and a[3] < b[4] and b[3] < a[4]
+
+
+def _sync_identity_key(entry):
+    """R7 起优先稳定身份；schema<=2 的 barrier 退化到 native_handle。"""
+    resource_id = entry.get("resource_id")
+    if resource_id not in (None, "0", 0):
+        return (str(resource_id), str(entry.get("generation")))
+    handle = entry.get("native_handle")
+    return None if handle is None else ("h" + str(handle),)
+
+
+def _audit_layout_continuity(add, entries):
+    """按稳定身份 + 精确重叠子资源维护 layout 链（R8）。
+
+    - 只有子资源元组完全相同的相邻事件才判定 old/new 接续；
+    - 部分重叠无法用单值链证明连续性 => UNKNOWN，不猜冲突；
+    - 互不相交的 mip/aspect/layer 天然是不同链，不得互相误判；
+    - UNDEFINED(0) 允许作为合法重锚；
+    - 身份缺失 / 子资源字段缺失 => UNKNOWN；
+    - declared image use 的 layout 也参与链尾比对。
+    """
+    chains = {}          # identity -> list of [sub, last_new]
+    broken = []          # [prev_id, cur_id]
+    unknowns = {}
+    seen_events = 0
+
+    def bump(reason):
+        unknowns[reason] = unknowns.get(reason, 0) + 1
+
+    layout_events = []
+    for entry in entries:
+        kind = entry.get("entry")
+        if kind == "barrier":
+            if entry.get("resource_kind") != _SYNC_K_IMAGE:
+                continue
+            layout_events.append(entry)
+        elif kind == "use":
+            if entry.get("resource_kind") != _SYNC_K_IMAGE:
+                continue
+            if entry.get("declaration_source") != "declared" \
+                    or entry.get("identity_unknown"):
+                continue
+            layout_events.append(entry)
+
+    if not layout_events:
+        add("layout_continuity", "UNKNOWN", "no image layout events in the capture")
+        return
+
+    for entry in sorted(layout_events,
+                        key=lambda e: (_sync_event_id(e)
+                                       if _sync_event_id(e) is not None else -1)):
+        if _sync_event_id(entry) is None:
+            bump("missing_event_id")
+            continue
+        if entry.get("identity_unknown"):
+            bump("identity_unknown_event")
+            continue
+        sub = _sync_image_sub(entry)
+        if sub is None:
+            bump("subresource_unresolved")
+            continue
+        identity = _sync_identity_key(entry)
+        if identity is None:
+            bump("missing_identity")
+            continue
+        seen_events += 1
+        tracked = chains.setdefault(identity, [])
+        is_barrier = entry.get("entry") == "barrier"
+        new_layout = (entry.get("new_layout") if is_barrier
+                      else entry.get("layout"))
+        anchor = entry.get("old_layout") if is_barrier else new_layout
+        if anchor is None:
+            bump("layout_field_missing")
+            continue
+        if not is_barrier and anchor == 0:
+            # use 没有可信 layout（UNDEFINED 对 use 无意义）=> 不可判定
+            bump("use_layout_undefined")
+            continue
+        partial = False
+        chained = False
+        for item in tracked:
+            if not _sync_sub_intersects(sub, item[0]):
+                continue
+            if item[0] != sub:
+                partial = True
+                continue
+            chained = True
+            previous_new = item[1]
+            # UNDEFINED 是合法的重新锚定；use 只验证链尾
+            if previous_new is not None and previous_new != 0 \
+                    and anchor != 0 and anchor != previous_new:
+                broken.append([item[2], entry.get("event_id")])
+        if partial:
+            bump("partial_subresource_overlap")
+        if not chained:
+            tracked.append([sub, new_layout, entry.get("event_id")])
+        else:
+            for item in tracked:
+                if item[0] == sub:
+                    item[1] = new_layout
+                    item[2] = entry.get("event_id")
+
+    if broken:
+        add("layout_continuity", "FAIL",
+            "%d image layout transitions do not chain on identical subresources"
+            % len(broken), broken[:8])
+    elif unknowns:
+        add("layout_continuity", "UNKNOWN",
+            "layout chains cover %d events; not analyzable: %s"
+            % (seen_events, ", ".join("%s=%d" % kv for kv in sorted(unknowns.items()))))
+    else:
+        add("layout_continuity", "PASS",
+            "%d layout chains (%d events) are continuous on exact subresources"
+            % (len(chains), seen_events))
 
 
 def _sync_event_id(entry):
@@ -904,35 +1047,8 @@ def audit_sync_trace_entries(meta, entries):
     else:
         _audit_dependency_association(add, uses, barriers, meta)
 
-    # 6) layout 连续性：同一 image 的 new_layout 必须接上下一段的 old_layout
-    chains = {}
-    for barrier in barriers:
-        if barrier.get("resource_kind") != 2:
-            continue
-        key = str(barrier.get("native_handle"))
-        chains.setdefault(key, []).append(barrier)
-
-    broken = []
-    for key, chain in chains.items():
-        previous_new = None
-        previous_id = None
-        for barrier in chain:
-            old_layout = barrier.get("old_layout")
-            if previous_new is not None and old_layout != previous_new \
-                    and old_layout is not None and previous_new is not None \
-                    and old_layout != 0:    # 0 = UNDEFINED，允许重新定义起点
-                broken.append([previous_id, barrier.get("event_id")])
-            previous_new = barrier.get("new_layout")
-            previous_id = barrier.get("event_id")
-
-    if broken:
-        add("layout_continuity", "FAIL",
-            f"{len(broken)} image layout transitions do not chain", broken[:8])
-    elif chains:
-        add("layout_continuity", "PASS",
-            f"{len(chains)} image chains are continuous")
-    else:
-        add("layout_continuity", "UNKNOWN", "no image barriers in the capture")
+    # 6) layout 连续性：按稳定身份 + 精确子资源链维护（R8）
+    _audit_layout_continuity(add, entries)
 
     # 7) 同一资源只能有一个代际
     generations = {}

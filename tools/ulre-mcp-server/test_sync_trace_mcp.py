@@ -46,7 +46,10 @@ def _barrier(event_id="2", resource_kind=1, src_stage=1 << 1, dst_stage=1 << 1,
              resource_id="10", generation="1",
              src_queue_family=0, dst_queue_family=0,
              whole_size=False, offset="0", size="64",
-             pnext_unsupported=False, truncated=False, identity_unknown=False):
+             pnext_unsupported=False, truncated=False, identity_unknown=False,
+             aspect_mask=1, base_mip=0, level_count=1,
+             base_layer=0, layer_count=1):
+    is_image = resource_kind == 2
     return {
         "entry": "barrier",
         "event_id": event_id,
@@ -67,11 +70,43 @@ def _barrier(event_id="2", resource_kind=1, src_stage=1 << 1, dst_stage=1 << 1,
         "pnext_unsupported": pnext_unsupported,
         "truncated": truncated,
         "dependency_reasons": [] if origin == "automatic" else ["reason_unknown"],
-        "offset": offset if resource_kind == 1 else None,
-        "size": size if resource_kind == 1 else None,
-        "whole_size": whole_size,
+        "offset": None if is_image else offset,
+        "size": None if is_image else size,
+        "whole_size": False if is_image else whole_size,
         "old_layout": old_layout,
         "new_layout": new_layout,
+        "aspect_mask": aspect_mask if is_image else None,
+        "base_mip": base_mip if is_image else None,
+        "level_count": level_count if is_image else None,
+        "base_layer": base_layer if is_image else None,
+        "layer_count": layer_count if is_image else None,
+    }
+
+
+def _use_image(event_id="1", resource_id="10", generation="1", layout=8,
+               pass_id=0, aspect_mask=1, base_mip=0, level_count=1,
+               base_layer=0, layer_count=1, identity_unknown=False,
+               declaration_source="declared"):
+    return {
+        "entry": "use",
+        "event_id": event_id,
+        "order": event_id,
+        "pass_id": pass_id,
+        "pass_name": "MainEarlyCull",
+        "resource_id": resource_id,
+        "generation": generation,
+        "resource_kind": 2,
+        "stage": _stage_mask(1 << 1),
+        "access": {"hex": "0x%016x" % (1 << 1), "names": ["SHADER_READ"]},
+        "read_write": "read",
+        "declaration_source": declaration_source,
+        "identity_unknown": identity_unknown,
+        "aspect_mask": aspect_mask,
+        "base_mip": base_mip,
+        "level_count": level_count,
+        "base_layer": base_layer,
+        "layer_count": layer_count,
+        "layout": layout,
     }
 
 
@@ -644,6 +679,98 @@ class DependencyAssociationTests(unittest.TestCase):
         self.assertEqual(by_rule["dependency_direction"]["status"], "UNKNOWN")
         self.assertIn("stable resource identity",
                       by_rule["dependency_direction"]["detail"])
+
+
+class LayoutContinuityTests(unittest.TestCase):
+    """R8：layout 链按稳定身份与精确重叠子资源维护。"""
+
+    def status_of(self, entries, schema=3):
+        result = mcp_server.audit_sync_trace_entries(
+            _meta(schema=schema, dropped=0), entries)
+        rule = next(f for f in result["findings"]
+                    if f["rule"] == "layout_continuity")
+        return rule["status"]
+
+    def test_different_mip_bars_do_not_conflict(self):
+        # mip0(0→8) / mip1(0→7) / mip0(8→4)：两条链各自连续
+        entries = [
+            _barrier("2", resource_kind=2, old_layout=0, new_layout=8,
+                     base_mip=0, level_count=1),
+            _barrier("3", resource_kind=2, old_layout=0, new_layout=7,
+                     base_mip=1, level_count=1),
+            _barrier("4", resource_kind=2, old_layout=8, new_layout=4,
+                     base_mip=0, level_count=1),
+        ]
+        self.assertEqual("PASS", self.status_of(entries))
+
+    def test_same_mip_real_breakage_fails(self):
+        entries = [
+            _barrier("2", resource_kind=2, old_layout=0, new_layout=8,
+                     base_mip=0),
+            _barrier("3", resource_kind=2, old_layout=5, new_layout=4,
+                     base_mip=0),
+        ]
+        self.assertEqual("FAIL", self.status_of(entries))
+
+    def test_partial_subresource_overlap_is_unknown(self):
+        entries = [
+            _barrier("2", resource_kind=2, old_layout=0, new_layout=8,
+                     base_mip=0, level_count=2),
+            _barrier("3", resource_kind=2, old_layout=5, new_layout=9,
+                     base_mip=1, level_count=1),
+        ]
+        self.assertEqual("UNKNOWN", self.status_of(entries))
+
+    def test_aspect_and_layer_are_separate_chains(self):
+        entries = [
+            _barrier("2", resource_kind=2, old_layout=0, new_layout=8,
+                     aspect_mask=1, base_layer=0, layer_count=1),
+            _barrier("3", resource_kind=2, old_layout=0, new_layout=4,
+                     aspect_mask=2, base_layer=0, layer_count=1),
+            _barrier("4", resource_kind=2, old_layout=8, new_layout=4,
+                     aspect_mask=1, base_layer=0, layer_count=1),
+            _barrier("5", resource_kind=2, old_layout=4, new_layout=3,
+                     aspect_mask=2, base_layer=0, layer_count=1),
+        ]
+        self.assertEqual("PASS", self.status_of(entries))
+
+    def test_regeneration_splits_chains(self):
+        # 同一 native_handle，不同 generation：不得互相判冲突
+        entries = [
+            _barrier("2", resource_kind=2, native_handle="100",
+                     resource_id="10", generation="1",
+                     old_layout=0, new_layout=8),
+            _barrier("3", resource_kind=2, native_handle="100",
+                     resource_id="11", generation="2",
+                     old_layout=7, new_layout=4),
+        ]
+        self.assertEqual("PASS", self.status_of(entries))
+
+    def test_missing_identity_or_range_is_unknown(self):
+        self.assertEqual("UNKNOWN", self.status_of([
+            _barrier("2", resource_kind=2, old_layout=0, new_layout=8,
+                     identity_unknown=True)]))
+        self.assertEqual("UNKNOWN", self.status_of([
+            _barrier("2", resource_kind=2, old_layout=0, new_layout=8,
+                     aspect_mask=None)]))
+        self.assertEqual("UNKNOWN", self.status_of([
+            _barrier("2", resource_kind=2, old_layout=0, new_layout=8,
+                     level_count=0xFFFFFFFF)]))
+
+    def test_image_use_joins_chain(self):
+        ok = [_use_image("1", layout=8),
+              _barrier("2", resource_kind=2, old_layout=0, new_layout=8)]
+        self.assertEqual("PASS", self.status_of(ok))
+        bad = [_barrier("2", resource_kind=2, old_layout=0, new_layout=8),
+               _use_image("3", layout=4)]
+        self.assertEqual("FAIL", self.status_of(bad))
+
+    def test_undefined_restart_remains_legal(self):
+        entries = [
+            _barrier("2", resource_kind=2, old_layout=0, new_layout=8),
+            _barrier("3", resource_kind=2, old_layout=0, new_layout=4),
+        ]
+        self.assertEqual("PASS", self.status_of(entries))
 
 
 if __name__ == "__main__":
