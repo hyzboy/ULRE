@@ -2,7 +2,7 @@
 
 依据：`doc/resource-sync-debugbridge-migration-plan.md` §S0。
 本文件只记录**实测事实**与**缺口**，不含建议改动，也不把未验证现象定性。
-状态：静态清点已完成；S1 的开关等价证据见第 6 表（`single` / `off` 两种模式待补）。
+状态：静态清点已完成；S1 的开关等价证据见第 6 表（single / two_phase，各含开关两态）。
 
 ---
 
@@ -211,18 +211,22 @@ pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre
 |---|---|---|---|---|---|---|
 | two_phase（诊断关） | 0 | `vksync=false` | 767 | **20** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-off\20261130-190422-two_phase-60` |
 | two_phase（诊断开） | 0 | `vksync=true` | 1260 | **20** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-on2\20261130-190514-two_phase-60` |
+| single（诊断关） | 0 | `vksync=false` | 460 | **0** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-single-off\20261130-190547-single-60` |
+| single（诊断开） | 0 | `vksync=true` | 948 | **0** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-single-on\20261130-190550-single-60` |
 
 诊断开态末行：
 
 ```text
-[SYNC-TRACE] enabled=1 frames=59 events=2890 publish_skipped=0 latest_capture=59
+two_phase: [SYNC-TRACE] enabled=1 frames=59 events=2890 publish_skipped=0 latest_capture=59
+single   : [SYNC-TRACE] enabled=1 frames=59 events=1533 publish_skipped=0 latest_capture=59
 ```
 
 结论口径：
 
-- **开关前后 `SYNC-HAZARD-*` 数量相同（20 → 20）**，说明 S1 的观测层没有改变同步行为；但 20 条 hazard 是**既有**问题，本表不把它们改写成 PASS，也不归因到本次改动或驱动。
+- **两种模式下开关前后 `SYNC-HAZARD-*` 数量都相同**（two_phase 20 → 20，single 0 → 0），说明 S1 的观测层没有改变同步行为。
+- 20 条 hazard **只出现在 two_phase**，是既有问题；本表不把它们改写成 PASS，也不归因到本次改动、present 实验或驱动。单帧 hazard 的具体资源留给 S2/S3 的依赖建模去解释。
 - `no_gpu_history` 与文档 §6 一致：HZB bench 在该场景无 GPU 历史证据，保持 `unavailable`。
-- `publish_skipped=0`：60 帧内没有出现"读取租约冲突导致丢弃发布"，但帧数（59）说明有一帧未经过 `BeginManagedRenderFrame`/`EndManagedRenderFrame` 的收支（首帧或 bench 提前退出），因此 `covered_frames < requested_frames` 必须如实保留。
+- `publish_skipped=0`：没有出现"读取租约冲突导致丢弃发布"。帧数（59）低于请求的 60，说明有一帧未经过 `BeginManagedRenderFrame`/`EndManagedRenderFrame` 收支，因此按 59 记录，不四舍五入。
 - 该场景未触发 4096 事件上限；上限与丢弃计数由 `TestSyncTrace` 的纯 CPU 用例覆盖。
 
 
