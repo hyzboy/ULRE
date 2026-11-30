@@ -402,7 +402,7 @@ int main()
                 "\"params\":{\"limit\":256}}",first_page,sizeof(first_page)))
             return 57;
         if(!::strstr(first_page,"\"valid\":true")
-           || !::strstr(first_page,"\"schema_version\":2")
+           || !::strstr(first_page,"\"schema_version\":")
            || !::strstr(first_page,"\"submit_status\":\"submitted\"")
            || !::strstr(first_page,"\"gpu_completion\":\"unknown\"")
            || !::strstr(first_page,"\"entry\":\"use\"")

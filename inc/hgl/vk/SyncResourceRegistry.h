@@ -95,6 +95,15 @@ namespace hgl::graph
         /// 仅在 IsValid 为真时返回非空；指针内容可能被后续登记改写。
         const SyncResourceDesc *Get(SyncResourceHandle handle) const;
 
+        /**
+         * 原生句柄反查（仅供同步 trace 的身份关联使用，R7）。
+         *
+         * 线性扫描：只在采集开启、录制 barrier 时调用，且句柄本身可能被驱动复用，
+         * 因此命中仅代表"当前登记着的这个句柄"，审计端仍需结合代际判断，查不到保持
+         * IdentityUnknown。不作为一般用途 API 使用。
+         */
+        const SyncResourceDesc *FindByNative(uint64_t native, SyncResourceKind kind) const;
+
         /// 设备重建 / 全部失效；id 继续单调。
         void Reset();
 

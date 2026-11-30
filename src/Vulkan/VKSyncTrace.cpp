@@ -157,6 +157,27 @@ namespace hgl::graph
         }
     }//namespace
 
+    // R7：barrier 原生句柄 → 稳定身份解析器。约定在 SetEnabled(true) 之前安装、
+    // 关闭后卸载；录制线程只读，不做逐事件加锁。
+    static SyncIdentityResolver g_sync_identity_resolver = nullptr;
+
+    static void ApplyIdentityResolver(SyncTraceEvent *event)
+    {
+        const SyncIdentityResolver resolver = g_sync_identity_resolver;
+        if(!resolver)
+            return;
+
+        uint64_t id = 0;
+        uint64_t generation = 0;
+        resolver(event->resource_kind, event->resource_handle, &id, &generation);
+        if(id != 0)
+        {
+            event->resource_id = id;
+            event->generation  = generation;
+            event->flags      &= ~static_cast<uint32_t>(kSyncEventIdentityUnknown);
+        }
+    }
+
     // ── SyncTraceReadLease ───────────────────────────────────────────────
 
     void SyncTraceReadLease::Release()
@@ -250,6 +271,11 @@ namespace hgl::graph
     SyncBarrierOrigin SyncTrace::GetOrigin()
     {
         return static_cast<SyncBarrierOrigin>(State().origin);
+    }
+
+    void SyncTrace::SetIdentityResolver(const SyncIdentityResolver resolver)
+    {
+        g_sync_identity_resolver = resolver;
     }
 
     // ── 帧作用域 ─────────────────────────────────────────────────────────
@@ -494,6 +520,7 @@ namespace hgl::graph
                 event->flags              |= base_flags;
                 if(src.size == VK_WHOLE_SIZE)
                     event->flags |= kSyncEventWholeSize;
+                ApplyIdentityResolver(event);
             }
 
             if(truncated && frame->event_count > first_event)
@@ -537,6 +564,7 @@ namespace hgl::graph
                 event->base_layer       = src.subresourceRange.baseArrayLayer;
                 event->layer_count      = src.subresourceRange.layerCount;
                 event->flags           |= base_flags;
+                ApplyIdentityResolver(event);
             }
 
             if(truncated && frame->event_count > first_event)

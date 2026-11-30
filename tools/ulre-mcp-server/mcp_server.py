@@ -492,7 +492,7 @@ def _sync_trace_bridge_result_error(data):
             "reason": data.get("reason") or data.get("error") or "sync_trace_unavailable"}
 
 
-SYNC_TRACE_SUPPORTED_SCHEMAS = (1, 2)
+SYNC_TRACE_SUPPORTED_SCHEMAS = (1, 2, 3)
 SYNC_TRACE_MAX_AUDIT_EVENTS = 4096
 SYNC_TRACE_MAX_AUDIT_PAGES = 32
 SYNC_TRACE_MAX_AUDIT_BYTES = 4 * 1024 * 1024
@@ -627,6 +627,190 @@ def _mask_hex(mask):
         return 0
 
 
+_SYNC_K_MEMORY = 0
+_SYNC_K_BUFFER = 1
+_SYNC_MAX_PAIRS = 256           # 关联审计必须有界
+
+
+def _sync_event_id(entry):
+    try:
+        return int(entry.get("event_id"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _sync_byte_range(entry):
+    """访问字节区间；whole_size / 缺字段 => None（区间不可确定）。"""
+    if entry.get("whole_size"):
+        return None
+    try:
+        offset = int(entry.get("offset") or 0)
+        size = int(entry.get("size") or 0)
+    except (TypeError, ValueError):
+        return None
+    if size <= 0:
+        return None
+    return offset, offset + size
+
+
+def _sync_hazard_kinds(producer, consumer):
+    pw = producer.get("read_write") in ("write", "read_write")
+    pr = producer.get("read_write") in ("read", "read_write")
+    cw = consumer.get("read_write") in ("write", "read_write")
+    cr = consumer.get("read_write") in ("read", "read_write")
+    kinds = []
+    if pw and cr:
+        kinds.append("RAW")
+    if pw and cw:
+        kinds.append("WAW")
+    if pr and cw:
+        kinds.append("WAR")
+    return kinds
+
+
+def _audit_dependency_association(add, uses, barriers, meta):
+    """schema 3：把 declared use 两两配对，与同期 barrier 如实关联。
+
+    判定口径：
+      - automatic barrier（身份可归属、区间覆盖两次访问的交集、同队列）=> PASS；
+      - 只有 manual/external barrier 覆盖 => UNKNOWN（成因不可验证）；
+      - 中间有 barrier 但身份 / 区间 / pnext / 跨队列不可判定 => UNKNOWN；
+      - 两次访问之间没有任何 barrier 且证据完整 => FAIL；
+      - whole_size 访问、同 pass 配对、dropped 事件、超出上限 => UNKNOWN。
+    """
+    dropped = (int(meta.get("dropped_event_count") or 0)
+               + int(meta.get("dropped_use_count") or 0))
+
+    ordered_barriers = sorted(
+        (b for b in barriers if _sync_event_id(b) is not None),
+        key=_sync_event_id)
+
+    groups = {}
+    unmodeled_identities = set()
+    for use in uses:
+        identity = (str(use.get("resource_id")), str(use.get("generation")))
+        if use.get("resource_kind") != _SYNC_K_BUFFER or use.get("identity_unknown"):
+            continue
+        if use.get("declaration_source") != "declared" or _sync_event_id(use) is None:
+            unmodeled_identities.add(identity)
+            continue
+        groups.setdefault(identity, []).append(use)
+
+    pairs = passed = 0
+    failing = []
+    unknowns = {}
+    capped = False
+
+    def bump(reason):
+        unknowns[reason] = unknowns.get(reason, 0) + 1
+
+    for identity in sorted(groups):
+        items = sorted(groups[identity], key=_sync_event_id)
+        for i in range(len(items) - 1):
+            for j in range(i + 1, len(items)):
+                producer, consumer = items[i], items[j]
+                kinds = _sync_hazard_kinds(producer, consumer)
+                if not kinds:
+                    continue
+                prange = _sync_byte_range(producer)
+                crange = _sync_byte_range(consumer)
+                if prange is not None and crange is not None:
+                    lo = max(prange[0], crange[0])
+                    hi = min(prange[1], crange[1])
+                    if lo >= hi:
+                        continue          # 区间不相交，无数据危险
+                else:
+                    lo = hi = None
+                pairs += 1
+                if pairs > _SYNC_MAX_PAIRS:
+                    capped = True
+                    break
+                if identity in unmodeled_identities:
+                    bump("undeclared_use_on_identity")
+                elif dropped:
+                    bump("dropped_events")
+                elif lo is None:
+                    bump("unknown_access_range")
+                elif producer.get("pass_id") == consumer.get("pass_id"):
+                    bump("same_pass_unmodeled")
+                else:
+                    p_id = _sync_event_id(producer)
+                    c_id = _sync_event_id(consumer)
+                    auto_cover = manual_cover = indeterminate = False
+                    for barrier in ordered_barriers:
+                        b_id = _sync_event_id(barrier)
+                        if b_id <= p_id:
+                            continue
+                        if b_id >= c_id:
+                            break
+                        if barrier.get("resource_kind") == _SYNC_K_MEMORY:
+                            # 全局 Memory barrier：automatic 即覆盖任意区间
+                            if (barrier.get("origin") == "automatic"
+                                    and not barrier.get("pnext_unsupported")
+                                    and not barrier.get("truncated")):
+                                auto_cover = True
+                            else:
+                                indeterminate = True
+                            continue
+                        if (barrier.get("identity_unknown")
+                                or str(barrier.get("resource_id")) != identity[0]
+                                or str(barrier.get("generation")) != identity[1]
+                                or barrier.get("pnext_unsupported")
+                                or barrier.get("truncated")):
+                            indeterminate = True
+                            continue
+                        src_q = barrier.get("src_queue_family")
+                        dst_q = barrier.get("dst_queue_family")
+                        if (src_q is not None and dst_q is not None
+                                and src_q != dst_q):
+                            # 队列族不同（含 IGNORED 特殊端）：这是所有权移交
+                            # 或跨队列屏障，内存危险覆盖证据不足，不猜测
+                            indeterminate = True
+                            continue
+                        if not barrier.get("whole_size"):
+                            brange = _sync_byte_range(barrier)
+                            if brange is None:
+                                indeterminate = True
+                                continue
+                            if brange[0] > lo or brange[1] < hi:
+                                continue  # 未覆盖交集，看下一条
+                        if barrier.get("origin") == "automatic":
+                            auto_cover = True
+                        else:
+                            manual_cover = True
+                    if auto_cover:
+                        passed += 1
+                    elif manual_cover:
+                        bump("manual_coverage_only")
+                    elif indeterminate:
+                        bump("indeterminate_barrier")
+                    else:
+                        failing.append([p_id, c_id, kinds])
+            if capped:
+                break
+
+    if failing:
+        add("dependency_direction", "FAIL",
+            "%d declared buffer access pair(s) have no qualifying barrier "
+            "between them: %s" % (len(failing), "; ".join(
+                "%s ev%s->ev%s" % ("/".join(k), a, b)
+                for a, b, k in failing[:4])),
+            [x for pair in failing[:8] for x in pair[:2]])
+    elif unknowns or capped:
+        bits = ["%s=%d" % (k, v) for k, v in sorted(unknowns.items())]
+        if capped:
+            bits.append("association_capped=%d" % _SYNC_MAX_PAIRS)
+        add("dependency_direction", "UNKNOWN",
+            "%d/%d buffer hazard pair(s) verified as covered; unverifiable: %s"
+            % (passed, pairs, ", ".join(bits)))
+    elif pairs:
+        add("dependency_direction", "PASS",
+            "%d buffer hazard pair(s) covered by automatic barriers" % passed)
+    else:
+        add("dependency_direction", "PASS",
+            "no buffer hazard pairs among declared uses to associate")
+
+
 def audit_sync_trace_entries(meta, entries):
     """离线审计：use 声明 vs 实际 barrier。
 
@@ -710,9 +894,15 @@ def audit_sync_trace_entries(meta, entries):
         add("dependency_direction", "FAIL",
             f"{len(layout_only_bad)} barriers have no source scope and are not a layout transition",
             layout_only_bad[:8])
+    elif int(meta.get("schema_version") or 0) < 3:
+        # schema 2 的 barrier 事件只有原生句柄、没有稳定身份，
+        # 与 use 声明分属两个不可关联的身份域——只能如实降级为 UNKNOWN。
+        add("dependency_direction", "UNKNOWN",
+            "schema v%s barriers carry no stable resource identity; "
+            "declared uses cannot be honestly associated with them"
+            % (meta.get("schema_version") or "?"))
     else:
-        add("dependency_direction", "PASS",
-            f"{len(barriers)} barriers have a destination scope and a valid source source")
+        _audit_dependency_association(add, uses, barriers, meta)
 
     # 6) layout 连续性：同一 image 的 new_layout 必须接上下一段的 old_layout
     chains = {}

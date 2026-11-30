@@ -741,6 +741,93 @@ int main()
             return 64;
     }
 
+    // ── 21. R7：barrier 稳定身份按解析器如实填充；没有证据就不许冒充 ──────
+    {
+        struct R7
+        {
+            static void Resolver(const uint32_t kind, const uint64_t native,
+                                 uint64_t *out_id, uint64_t *out_generation)
+            {
+                *out_id = 0;
+                *out_generation = 0;
+                if(kind == static_cast<uint32_t>(SyncResourceKind::Buffer) && native == 0xB0ull)
+                {
+                    *out_id  = 77ull;
+                    *out_generation = 3ull;
+                }
+            }
+            static void RecordBufferBarrier(const uint64_t native)
+            {
+                VkBufferMemoryBarrier2 bb{};
+                bb.sType          = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+                bb.buffer         = reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(native));
+                bb.offset         = 0;
+                bb.size           = 64;
+                bb.srcStageMask   = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                bb.srcAccessMask  = VK_ACCESS_2_SHADER_WRITE_BIT;
+                bb.dstStageMask   = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+                bb.dstAccessMask  = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+
+                VkDependencyInfo dep{};
+                dep.sType                     = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+                dep.bufferMemoryBarrierCount  = 1;
+                dep.pBufferMemoryBarriers     = &bb;
+                SyncTrace::RecordDependency(dep);
+            }
+        };
+
+        // 未安装解析器：保留 IdentityUnknown，禁止拿原生句柄冒充身份
+        SyncTrace::BeginFrame(world,7000);
+        R7::RecordBufferBarrier(0xB0ull);
+        SyncTrace::EndFrame(true);
+        {
+            SyncTraceReadLease lease;
+            const SyncTraceFrame *frame = LatestFrame(world,7000,lease);
+            if(!Check(frame && frame->event_count==1u
+                      && (frame->events[0].flags & kSyncEventIdentityUnknown)!=0u
+                      && frame->events[0].resource_id==0u
+                      && frame->events[0].resource_handle==0xB0ull,
+                      "R7: without a resolver the barrier keeps IdentityUnknown and never fakes an id"))
+                return 65;
+        }
+
+        // 安装解析器：登记句柄补全身份并清标志；未登记句柄仍为 unknown
+        SyncTrace::SetIdentityResolver(&R7::Resolver);
+        SyncTrace::BeginFrame(world,7001);
+        R7::RecordBufferBarrier(0xB0ull);
+        R7::RecordBufferBarrier(0xB1ull);
+        SyncTrace::EndFrame(true);
+        {
+            SyncTraceReadLease lease;
+            const SyncTraceFrame *frame = LatestFrame(world,7001,lease);
+            if(!Check(frame && frame->event_count==2u,
+                      "R7: both buffer barriers must be recorded"))
+                return 66;
+            if(!Check(frame && frame->events[0].resource_id==77ull
+                      && frame->events[0].generation==3ull
+                      && (frame->events[0].flags & kSyncEventIdentityUnknown)==0u
+                      && frame->events[1].resource_id==0ull
+                      && (frame->events[1].flags & kSyncEventIdentityUnknown)!=0u,
+                      "R7: registered handle must gain stable identity, unregistered stays unknown"))
+                return 67;
+        }
+        SyncTrace::SetIdentityResolver(nullptr);
+
+        // 卸载后回到 unknown：不能残留上一条的身份
+        SyncTrace::BeginFrame(world,7002);
+        R7::RecordBufferBarrier(0xB0ull);
+        SyncTrace::EndFrame(true);
+        {
+            SyncTraceReadLease lease;
+            const SyncTraceFrame *frame = LatestFrame(world,7002,lease);
+            if(!Check(frame && frame->event_count==1u
+                      && (frame->events[0].flags & kSyncEventIdentityUnknown)!=0u
+                      && frame->events[0].resource_id==0u,
+                      "R7: uninstalling the resolver must not leak a stale identity"))
+                return 68;
+        }
+    }
+
     GLogInfo("[TestSyncTrace] PASS");
     return 0;
 }

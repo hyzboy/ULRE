@@ -22,6 +22,29 @@ namespace hgl::ecs
 
             return (access & write_access) != 0;
         }
+
+        // R7：trace 采集期间，把 barrier 记录到的原生句柄翻译成登记身份。
+        // 录制线程只读；由 RecordPassUses 在采集开启时逐次指到当前调度器的注册表。
+        graph::SyncResourceRegistry *g_trace_sync_registry = nullptr;
+
+        void TraceSyncIdentityResolver(const uint32_t resource_kind, const uint64_t native,
+                                       uint64_t *out_id, uint64_t *out_generation)
+        {
+            *out_id = 0;
+            *out_generation = 0;
+
+            if(!g_trace_sync_registry)
+                return;
+
+            const graph::SyncResourceDesc *desc = g_trace_sync_registry->FindByNative(
+                native, static_cast<graph::SyncResourceKind>(resource_kind));
+
+            if(desc)
+            {
+                *out_id = desc->id;
+                *out_generation = desc->generation;
+            }
+        }
     }
 
     FramePassResourceState FramePassScheduler::MapLayoutToState(const VkImageLayout layout)
@@ -868,6 +891,11 @@ namespace hgl::ecs
     {
         if(!graph::SyncTrace::IsEnabled())
             return;
+
+        // R7：采集开启时安装身份解析器（随调度器存活；析构后若再次开启，
+        // 由下一个 RecordPassUses 重新指向，未重指前 trace 为关闭态不会调用）。
+        g_trace_sync_registry = &sync_registry;
+        graph::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver);
 
         // read_write 角色统一在这里推导一次；SyncTrace 不再重算，避免两处规则漂移。
         auto make_access = [](const VkAccessFlags2 access) -> uint32_t

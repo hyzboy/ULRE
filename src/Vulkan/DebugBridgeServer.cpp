@@ -287,6 +287,13 @@ static nlohmann::json SyncBarrierEntryJSON(const SyncTraceFrame &frame,const Syn
                  :event.origin==static_cast<uint32_t>(SyncBarrierOrigin::Manual)?"manual"
                  :"external"},
         {"identity_unknown",(event.flags&kSyncEventIdentityUnknown)!=0u},
+        {"pnext_unsupported",(event.flags&kSyncEventPnextUnsupported)!=0u},
+        {"truncated",(event.flags&kSyncEventTruncated)!=0u},
+        // R7：barrier 的稳定身份（登记成功时）；审计端据此与 use 声明如实关联
+        {"resource_id",std::to_string(event.resource_id)},
+        {"generation",std::to_string(event.generation)},
+        {"src_queue_family",event.src_queue_family},
+        {"dst_queue_family",event.dst_queue_family},
         // 手工屏障没有因果数据：只能是 unknown，禁止编造依赖原因。
         {"dependency_reasons",(event.origin==static_cast<uint32_t>(SyncBarrierOrigin::Manual))
                               ?nlohmann::json::array({"reason_unknown"})

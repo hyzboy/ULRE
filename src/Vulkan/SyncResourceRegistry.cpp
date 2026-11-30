@@ -118,6 +118,22 @@ namespace hgl::graph
         return &slots[handle.index].desc;
     }
 
+    const SyncResourceDesc *SyncResourceRegistry::FindByNative(const uint64_t native,
+                                                               const SyncResourceKind kind) const
+    {
+        if(native == 0)
+            return nullptr;
+
+        for(int i=0;i<slots.GetCount();++i)
+        {
+            const SyncResourceDesc &desc = slots[i].desc;
+            if(desc.alive && desc.native == native && desc.kind == kind)
+                return &desc;
+        }
+
+        return nullptr;
+    }
+
     void SyncResourceRegistry::Reset()
     {
         free_indices.Clear();

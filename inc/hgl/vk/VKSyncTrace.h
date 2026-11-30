@@ -96,7 +96,9 @@ namespace hgl::graph
         kSyncCoverageDeclaredUse = 1u << 5, ///< 至少收到一条引擎内的 use 声明
     };
 
-    constexpr uint32_t kSyncTraceSchemaVersion = 2;
+    ///< schema 3：barrier 事件携带登记的稳定身份（resource_id/generation），
+    ///  使 MCP 审计能把 use 声明与实际 barrier 如实关联；旧 schema 无此关联。
+    constexpr uint32_t kSyncTraceSchemaVersion = 3;
     constexpr uint32_t kMaxSyncEvents          = 4096;
     constexpr uint32_t kMaxSyncUses            = 1024;
     constexpr uint32_t kMaxSyncFrames          = 8;
@@ -148,6 +150,8 @@ namespace hgl::graph
     {
         uint64_t event_id      = 0;
         uint64_t resource_handle = 0;   ///< 原生 VkBuffer/VkImage 数值；身份未登记
+        uint64_t resource_id   = 0;     ///< 登记后的稳定身份；0 且 flags 带 IdentityUnknown
+        uint64_t generation    = 0;     ///< 与 resource_id 配套的代际
         uint64_t offset        = 0;     ///< buffer: offset；image: 0
         uint64_t size          = 0;     ///< buffer: size（VK_WHOLE_SIZE 用 flag 表达）
         uint64_t src_stage     = 0;
@@ -227,6 +231,16 @@ namespace hgl::graph
         const SyncTraceFrame *Get() const { return held ? frame : nullptr; }
     };
 
+        /**
+         * barrier 原生句柄 → 稳定身份的解析回调（R7）。
+         *
+         * 由拥有 SyncResourceRegistry 的一方（FramePassScheduler）在安装时提供。
+         * 解析不到时保持 *out_id=0，事件保留 kSyncEventIdentityUnknown，
+         * 审计端据此降级为 UNKNOWN，禁止拿原生句柄冒充身份。
+         */
+        typedef void (*SyncIdentityResolver)(uint32_t resource_kind, uint64_t native_handle,
+                                             uint64_t *out_id, uint64_t *out_generation);
+
     class SyncTrace
     {
     public:
@@ -274,6 +288,9 @@ namespace hgl::graph
         static void ClearPassIdentity();
         static void SetOrigin(SyncBarrierOrigin origin);
         static SyncBarrierOrigin GetOrigin();
+
+        /// 安装/卸载 barrier 身份解析回调。约定在 SetEnabled(true) 之前安装。
+        static void SetIdentityResolver(SyncIdentityResolver resolver);
 
         // ── 记录 ──────────────────────────────────────────────────────
         /// 只复制数值，不保存任何指针；可在关闭态无条件调用。
