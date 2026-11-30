@@ -42,6 +42,18 @@ namespace hgl::ecs
         static constexpr uint32_t kDispatchMeshlet = 1u;
 
         static constexpr uint32_t kDispatchFlagAllowBackfaceConeCull = 1u;
+        static constexpr uint32_t kDispatchFlagDepthPrepassRoleShift =
+            static_cast<uint32_t>(
+                hgl::shader::contract::BatchDispatchFlag::DepthPrepassRoleShift);
+        static constexpr uint32_t kDispatchFlagDepthPrepassRoleMask =
+            static_cast<uint32_t>(
+                hgl::shader::contract::BatchDispatchFlag::DepthPrepassRoleMask);
+        static_assert((kDispatchFlagAllowBackfaceConeCull
+                       & kDispatchFlagDepthPrepassRoleMask) == 0u,
+                      "depth role bits must not overlap meshlet work-item flags");
+        static_assert((kDispatchFlagDepthPrepassRoleMask
+                       >> kDispatchFlagDepthPrepassRoleShift) == 3u,
+                      "depth role bit field must encode all three roles");
 
         /// 批信息行（与 `entity_gpu_cull.glsl` 的 `BatchInfoRow` 逐字段同序同型；24 B/行）
         struct Row
@@ -51,7 +63,7 @@ namespace hgl::ecs
             uint32_t topology;    ///< kTopology*
             uint32_t group_size;  ///< MeshDispatchGroupSize(is_lines)（CPU 单源下发）
             uint32_t dispatch_mode; ///< kDispatch*（按图元组或 Meshlet WorkItem 派发）
-            uint32_t dispatch_flags; ///< MeshletWorkItemFlag bits
+            uint32_t dispatch_flags; ///< Meshlet flags plus packed MaterialDepthPrepassRole
         };
 
         /// 块基址：块 0 = 主帧 pass、块 1 = 阴影 pass

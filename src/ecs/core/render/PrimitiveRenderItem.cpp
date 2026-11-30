@@ -85,6 +85,33 @@ namespace hgl::ecs
             : hgl::graph::mtl::MaterialPipelineConfig{};
     }
 
+    MaterialDepthPrepassRole PrimitiveRenderItem::GetDepthPrepassRole(
+        hgl::graph::RenderPass *render_pass) const
+    {
+        return context
+            ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassRole(
+                  entity_id,render_pass)
+            : MaterialDepthPrepassRole::None;
+    }
+
+    hgl::graph::Pipeline *PrimitiveRenderItem::GetDepthPrepassPipeline(
+        hgl::graph::RenderPass *render_pass) const
+    {
+        return context
+            ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassPipeline(
+                  entity_id,render_pass)
+            : nullptr;
+    }
+
+    hgl::graph::mtl::MaterialPipelineConfig PrimitiveRenderItem::GetDepthPrepassConfig(
+        hgl::graph::RenderPass *render_pass) const
+    {
+        return context
+            ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassConfig(
+                  entity_id,render_pass)
+            : hgl::graph::mtl::MaterialPipelineConfig{};
+    }
+
     void PrimitiveRenderItem::UpdateWorldMatrix()
     {
         if (transform.IsValid())

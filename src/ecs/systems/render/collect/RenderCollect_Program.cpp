@@ -1193,13 +1193,60 @@ namespace hgl::ecs
             return false;
         }
 
+        DepthPrepassPipeline depth_prepass;
+        MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
+        graph::mtl::MaterialPipelineConfig depth_source_config{};
+        if(!shadow_pass)
+        {
+            graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
+            const graph::GeometryVertexFormat *vertex_format = nullptr;
+            GetPrimitiveProgramBuildInputs(
+                primitive_comp,primitive_type,vertex_format);
+
+            if(ClassifyDepthPrepassRole(effective_recipe,primitive_type,
+                                        depth_role,depth_source_config)
+                && depth_role==MaterialDepthPrepassRole::AlphaTestDepth)
+            {
+                if(!EnsureShadowCasterProgram(primitive_comp,slot))
+                {
+                    depth_role = MaterialDepthPrepassRole::None;
+                }
+                else
+                {
+                    row = runtime_table->Get(slot.row);
+                }
+            }
+
+            if(depth_role!=MaterialDepthPrepassRole::None)
+            {
+                graph::ShaderProgram *shadow_program =
+                    GetShadowProgram(GetVariantTable(world),row);
+                if(!ResolveDepthPrepassPipeline(
+                        world,effective_recipe,depth_source_config,
+                        program,shadow_program,depth_role,depth_prepass))
+                {
+                    GLogWarning("[RenderCollectSystem] Depth-prepass pipeline unavailable for %s; keeping it out of the depth prepass",
+                                GetOwnerName(primitive_comp));
+                    depth_prepass = {};
+                    depth_role = MaterialDepthPrepassRole::None;
+                }
+                else
+                    depth_role = depth_prepass.role;
+            }
+        }
+
         // B5-b：管线缓存落世界级旁表（键 = 本实体；slot 里不放指针 ⇒ 行宽才能冻结）
         // EDS 1/2/3：管线本身不带渲染状态 ⇒ 同一份旁表里连同**解析出的动态渲染状态**
         // 一起存（两都按 pass 键控、同源解析）；批装配时按同一个 pass 取出，进合批键。
-        world->RenderData().GetMaterialRuntimePipelineTable().Set(primitive_comp->GetEntityID(),
-                                                     render_pass,
-                                                     resolved_pipeline,
-                                                     resolved_pipeline_config);
+        auto &pipeline_table =
+            world->RenderData().GetMaterialRuntimePipelineTable();
+        pipeline_table.Set(primitive_comp->GetEntityID(),
+                           render_pass,
+                           resolved_pipeline,
+                           resolved_pipeline_config);
+        pipeline_table.SetDepthPrepass(
+            primitive_comp->GetEntityID(),render_pass,depth_role,
+            depth_prepass.pipeline,depth_prepass.config);
         return true;
     }
 

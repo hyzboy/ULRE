@@ -81,5 +81,32 @@ namespace hgl::ecs
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetConfig(entity_id, render_pass, shading_group)
                 : graph::mtl::MaterialPipelineConfig{};
         }
+
+        MaterialDepthPrepassRole GetDepthPrepassRole(
+            graph::RenderPass *render_pass) const override
+        {
+            return context
+                ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassRole(
+                      entity_id,render_pass,shading_group)
+                : MaterialDepthPrepassRole::None;
+        }
+
+        graph::Pipeline *GetDepthPrepassPipeline(
+            graph::RenderPass *render_pass) const override
+        {
+            return context
+                ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassPipeline(
+                      entity_id,render_pass,shading_group)
+                : nullptr;
+        }
+
+        graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
+            graph::RenderPass *render_pass) const override
+        {
+            return context
+                ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassConfig(
+                      entity_id,render_pass,shading_group)
+                : graph::mtl::MaterialPipelineConfig{};
+        }
     };
 }

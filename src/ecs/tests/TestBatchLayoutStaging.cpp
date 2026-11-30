@@ -79,11 +79,16 @@ int main()
         BatchLayoutStaging s;
 
         // pass 隔离：块下标 = pass * kBlockStride，同批号在两个 pass 不互相覆盖
+        const uint32_t main_flags =
+            BatchLayoutStaging::kDispatchFlagAllowBackfaceConeCull
+            | (static_cast<uint32_t>(
+                   hgl::shader::contract::MaterialDepthPrepassRole::AlphaTestDepth)
+               << BatchLayoutStaging::kDispatchFlagDepthPrepassRoleShift);
         s.ResetPass(0);
         s.ResetPass(1);
         s.SetLayout(0, 0, 0u, 3u, BatchLayoutStaging::kTopologyTriangles, 192u,
                     BatchLayoutStaging::kDispatchMeshlet,
-                    BatchLayoutStaging::kDispatchFlagAllowBackfaceConeCull);
+                    main_flags);
         s.SetLayout(1, 0, 32u, 9u, BatchLayoutStaging::kTopologyLines, 64u,
                     BatchLayoutStaging::kDispatchDirect);
         s.Commit(0, 1u);
@@ -91,8 +96,7 @@ int main()
 
         if (s.RowAt(0, 0)->capacity != 3u || s.RowAt(1, 0)->capacity != 9u
             || s.RowAt(0, 0)->dispatch_mode != BatchLayoutStaging::kDispatchMeshlet
-            || s.RowAt(0, 0)->dispatch_flags
-                != BatchLayoutStaging::kDispatchFlagAllowBackfaceConeCull
+            || s.RowAt(0, 0)->dispatch_flags != main_flags
             || s.RowAt(1, 0)->dispatch_mode != BatchLayoutStaging::kDispatchDirect
             || s.RowAt(1, 0)->dispatch_flags != 0u)
         {

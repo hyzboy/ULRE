@@ -205,6 +205,40 @@ cpp_name = "Meshlet"
 comment = "Task + Mesh：按 Meshlet WorkItem 数派发"
 
 [[file.enum]]
+cpp = "hgl::shader::contract::MaterialDepthPrepassRole"
+name_style = "upper_snake"
+prefix = "MATERIAL_DEPTH_PREPASS_ROLE_"
+value_suffix = "u"
+section = ["── 材质深度预通道角色（用于 Early/Late 深度切片） ──"]
+
+[[file.enum.item]]
+cpp_name = "None"
+comment = "不进入深度预通道"
+
+[[file.enum.item]]
+cpp_name = "OpaqueDepthOnly"
+comment = "仅深度写入的完全不透明材质"
+
+[[file.enum.item]]
+cpp_name = "AlphaTestDepth"
+comment = "保留 alpha discard 的深度预通道材质"
+
+[[file.enum]]
+cpp = "hgl::shader::contract::BatchDispatchFlag"
+name_style = "upper_snake"
+prefix = "BATCH_DISPATCH_FLAG_"
+value_suffix = "u"
+section = ["── BatchInfoRow.dispatch_flags 编码 ──"]
+
+[[file.enum.item]]
+cpp_name = "DepthPrepassRoleShift"
+comment = "MaterialDepthPrepassRole 的位移"
+
+[[file.enum.item]]
+cpp_name = "DepthPrepassRoleMask"
+comment = "MaterialDepthPrepassRole 的位掩码"
+
+[[file.enum]]
 cpp = "hgl::shader::contract::MeshletGeometryFormat"
 name_style = "upper_snake"
 prefix = "MESHLET_FORMAT_"

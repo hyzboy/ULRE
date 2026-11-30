@@ -52,6 +52,11 @@ namespace hgl::ecs
         /// 不会落进同一批。
         graph::mtl::MaterialPipelineConfig      pipeline_config;                            ///<本批动态渲染状态
 
+        hgl::shader::contract::MaterialDepthPrepassRole depth_prepass_role =
+            hgl::shader::contract::MaterialDepthPrepassRole::None;
+        graph::Pipeline *                       depth_prepass_pipeline = nullptr;           ///<深度预通道管线（非拥有）
+        graph::mtl::MaterialPipelineConfig      depth_prepass_config;                       ///<深度预通道动态状态
+
         ValueArray<RenderItem *>                items;                                      ///<渲染项列表
         graph::VulkanDevice *                   device                  = nullptr;          ///<设备指针
         graph::BufferManager *                  buffer_manager          = nullptr;          ///<缓冲区管理器

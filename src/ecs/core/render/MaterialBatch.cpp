@@ -5,12 +5,16 @@
 #include<hgl/vk/buffer/IndirectCommandBuffer.h>
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
+#include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 
 namespace hgl::ecs
 {
     MaterialBatch::MaterialBatch(const ShaderProgramPipelineKey& k, graph::VulkanDevice* dev, graph::BufferManager* bm)
         : key(k)
         , pipeline_config(k.pipeline_config)
+        , depth_prepass_role(k.depth_prepass_role)
+        , depth_prepass_pipeline(k.depth_prepass_pipeline)
+        , depth_prepass_config(MakeDepthPrepassPipelineConfig(k.pipeline_config))
         , device(dev)
         , buffer_manager(bm)
         , renderer(nullptr)

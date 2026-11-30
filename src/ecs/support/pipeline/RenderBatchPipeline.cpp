@@ -331,14 +331,18 @@ namespace hgl::ecs
 
         uint32_t GetBatchDispatchFlags(const MaterialBatch *batch)
         {
-            if (!batch
-                || GetBatchDispatchMode(batch->key.shader_program)
-                    != GPUCullSystem::kBatchDispatchMeshlet)
+            if (!batch)
                 return 0u;
 
-            return batch->pipeline_config.cull_mode == VK_CULL_MODE_BACK_BIT
-                ? GPUCullSystem::kBatchDispatchFlagAllowBackfaceConeCull
-                : 0u;
+            uint32_t flags = 0u;
+            if(GetBatchDispatchMode(batch->key.shader_program)
+                    == GPUCullSystem::kBatchDispatchMeshlet
+                && batch->pipeline_config.cull_mode == VK_CULL_MODE_BACK_BIT)
+                flags |= GPUCullSystem::kBatchDispatchFlagAllowBackfaceConeCull;
+
+            flags |= static_cast<uint32_t>(batch->depth_prepass_role)
+                << BatchLayoutStaging::kDispatchFlagDepthPrepassRoleShift;
+            return flags;
         }
 
         void WriteBucketLayout(GPUCullSystem *gpu_cull,
@@ -725,14 +729,33 @@ namespace hgl::ecs
                 continue;
             }
 
+            MaterialDepthPrepassRole depth_prepass_role =
+                prim_item
+                    ? prim_item->GetDepthPrepassRole(current_render_pass)
+                    : MaterialDepthPrepassRole::None;
+            graph::Pipeline *depth_prepass_pipeline =
+                prim_item
+                    ? prim_item->GetDepthPrepassPipeline(current_render_pass)
+                    : nullptr;
+            if(depth_prepass_role!=MaterialDepthPrepassRole::None
+                && !depth_prepass_pipeline)
+            {
+                GLogWarning(u8"[RenderBatchPipeline] Missing depth-prepass pipeline for entity=%u; routing it as role=None",
+                            prim_item->GetEntityID().index);
+                depth_prepass_role = MaterialDepthPrepassRole::None;
+            }
+
             // EDS 1/2/3：管线对象只由 Shader Stages + FBO 附件格式决定，**不含**渲染状态
             // ⇒ 键必须再带上「本实例在本 pass 下解析出的动态渲染状态」，否则双面/单面、
             // 混合/不透明等形态不同的图元会落进同一批，后者套用前者的状态（历史 bug）。
+            // 深度预通道角色与管线也进入批键，避免不同 prepass 程序被合入同一 draw batch。
             ShaderProgramPipelineKey key(shader_prog,
                                          pipeline,
                                          prim_item
                                             ? prim_item->GetPipelineConfig(current_render_pass)
-                                            : graph::mtl::MaterialPipelineConfig{});
+                                            : graph::mtl::MaterialPipelineConfig{},
+                                         depth_prepass_pipeline,
+                                         depth_prepass_role);
             auto* batch_ptr = cache.materialBatches.GetValuePointer(key);
 
             // 计划批下标（线性查找：批数极少，实测 1~2；仅慢路径执行）

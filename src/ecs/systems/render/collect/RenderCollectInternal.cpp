@@ -8,6 +8,11 @@
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/GeometryAsset.h>
+#include <hgl/graph/module/RenderPassManager.h>
+#include <hgl/mtl/MaterialRecipe.h>
+#include <hgl/vk/VKRenderPass.h>
+#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKTexture.h>
 
 namespace hgl::ecs
 {
@@ -133,6 +138,99 @@ namespace hgl::ecs
                 }
 
                 return false;
+            }
+
+            bool ClassifyDepthPrepassRole(
+                const graph::mtl::MaterialRecipe &recipe,
+                const graph::PrimitiveType primitive_type,
+                MaterialDepthPrepassRole &role,
+                graph::mtl::MaterialPipelineConfig &source_config)
+            {
+                graph::mtl::ResolvedMaterialRenderState state{};
+                if(!graph::mtl::TryGetNormalizedRecipeRenderState(recipe,state))
+                {
+                    GLogError(u8"[RenderCollect] Depth-role classification requires a normalized material recipe");
+                    return false;
+                }
+
+                source_config = state.pipeline_config;
+                role = ClassifyMaterialDepthPrepassRole(
+                    state,primitive_type==graph::PrimitiveType::Triangles);
+                return true;
+            }
+
+            bool ResolveDepthPrepassPipeline(
+                ECSContext *world,
+                const graph::mtl::MaterialRecipe &recipe,
+                const graph::mtl::MaterialPipelineConfig &source_config,
+                graph::ShaderProgram *forward_program,
+                graph::ShaderProgram *shadow_program,
+                const MaterialDepthPrepassRole role,
+                DepthPrepassPipeline &result)
+            {
+                result = {};
+                result.role = role;
+                if(role==MaterialDepthPrepassRole::None)
+                    return true;
+
+                if(!world)
+                    return false;
+
+                auto *target = world->Environment().GetRenderTarget();
+                auto *depth = target && target->hasDepth()
+                    ? target->GetDepthTexture() : nullptr;
+                if(!depth)
+                {
+                    result.role = MaterialDepthPrepassRole::None;
+                    return true;
+                }
+
+                auto *graphics = world->Environment().GetGraphicsContext();
+                auto *render_pass_manager =
+                    graphics ? graphics->GetRenderPassManager() : nullptr;
+                if(!render_pass_manager)
+                    return false;
+
+                graph::RenderPass *depth_pass =
+                    render_pass_manager->AcquireDepthOnlyRenderPass(depth->GetFormat());
+                if(!depth_pass)
+                {
+                    GLogWarning(u8"[RenderCollect] Could not acquire depth-only RenderPass (format=%u)",
+                                static_cast<uint32_t>(depth->GetFormat()));
+                    return false;
+                }
+
+                result.config = MakeDepthPrepassPipelineConfig(source_config);
+                if(role==MaterialDepthPrepassRole::OpaqueDepthOnly)
+                {
+                    if(!forward_program)
+                        return false;
+                    result.pipeline = depth_pass->CreatePipeline(
+                        forward_program,recipe,&result.config);
+                    if(result.pipeline)
+                        result.config = MakeDepthPrepassPipelineConfig(source_config);
+                }
+                else
+                {
+                    if(!shadow_program)
+                    {
+                        GLogWarning(u8"[RenderCollect] Alpha-test depth role has no ShadowDepth program");
+                        return false;
+                    }
+                    result.pipeline = depth_pass->CreatePipeline(
+                        shadow_program,recipe,&result.config);
+                    if(result.pipeline)
+                        result.config = MakeDepthPrepassPipelineConfig(source_config);
+                }
+
+                if(!result.pipeline)
+                {
+                    GLogWarning(u8"[RenderCollect] Could not resolve depth-prepass pipeline for role=%u",
+                                static_cast<uint32_t>(role));
+                    return false;
+                }
+
+                return true;
             }
         }//namespace render_collect
     }//namespace detail

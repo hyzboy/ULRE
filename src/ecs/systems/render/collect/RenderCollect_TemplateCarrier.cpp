@@ -124,7 +124,44 @@ namespace hgl::ecs
                 continue;
             }
 
-            world->RenderData().GetMaterialRuntimePipelineTable().Set(entity_id, render_pass, pipeline, pipeline_config, g, program);
+            DepthPrepassPipeline depth_prepass;
+            MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
+            graph::mtl::MaterialPipelineConfig depth_source_config{};
+            graph::ShaderProgram *depth_shadow_program = nullptr;
+            if(!shadow_pass
+                && ClassifyDepthPrepassRole(
+                    effective_recipe,grp_desc.primitive_type,
+                    depth_role,depth_source_config)
+                && depth_role==MaterialDepthPrepassRole::AlphaTestDepth)
+            {
+                depth_shadow_program = EnsureTemplateGroupProgram(
+                    world,variant_table,runtime_table,row_id,true,
+                    grp_desc.primitive_type,vertex_format,false);
+                if(!depth_shadow_program)
+                    depth_role = MaterialDepthPrepassRole::None;
+            }
+
+            if(!shadow_pass && depth_role!=MaterialDepthPrepassRole::None)
+            {
+                if(!ResolveDepthPrepassPipeline(
+                        world,effective_recipe,depth_source_config,
+                        program,depth_shadow_program,depth_role,depth_prepass))
+                {
+                    GLogWarning(u8"[RenderCollect] Template depth-prepass pipeline unavailable (entity=%u group=%u); keeping group out of prepass",
+                                entity_id.index,g);
+                    depth_prepass = {};
+                    depth_role = MaterialDepthPrepassRole::None;
+                }
+                else
+                    depth_role = depth_prepass.role;
+            }
+
+            auto &pipeline_table =
+                world->RenderData().GetMaterialRuntimePipelineTable();
+            pipeline_table.Set(entity_id,render_pass,pipeline,pipeline_config,g,program);
+            pipeline_table.SetDepthPrepass(
+                entity_id,render_pass,depth_role,
+                depth_prepass.pipeline,depth_prepass.config,g);
             auto item = std::make_unique<ModelTemplateRenderItem>(
                 entity_id, transform, row_id, g, model_ref->GetTemplateID(),
                 render_pass, pipeline, pipeline_config, world);

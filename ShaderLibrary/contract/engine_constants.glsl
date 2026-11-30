@@ -145,6 +145,34 @@
 #define BATCH_DISPATCH_MESHLET 1u
 #endif
 
+// ── 材质深度预通道角色（用于 Early/Late 深度切片） ──
+// 真源：hgl::shader::contract::MaterialDepthPrepassRole
+
+// 不进入深度预通道
+#ifndef MATERIAL_DEPTH_PREPASS_ROLE_NONE
+#define MATERIAL_DEPTH_PREPASS_ROLE_NONE 0u
+#endif
+// 仅深度写入的完全不透明材质
+#ifndef MATERIAL_DEPTH_PREPASS_ROLE_OPAQUE_DEPTH_ONLY
+#define MATERIAL_DEPTH_PREPASS_ROLE_OPAQUE_DEPTH_ONLY 1u
+#endif
+// 保留 alpha discard 的深度预通道材质
+#ifndef MATERIAL_DEPTH_PREPASS_ROLE_ALPHA_TEST_DEPTH
+#define MATERIAL_DEPTH_PREPASS_ROLE_ALPHA_TEST_DEPTH 2u
+#endif
+
+// ── BatchInfoRow.dispatch_flags 编码 ──
+// 真源：hgl::shader::contract::BatchDispatchFlag
+
+// MaterialDepthPrepassRole 的位移
+#ifndef BATCH_DISPATCH_FLAG_DEPTH_PREPASS_ROLE_SHIFT
+#define BATCH_DISPATCH_FLAG_DEPTH_PREPASS_ROLE_SHIFT 8u
+#endif
+// MaterialDepthPrepassRole 的位掩码
+#ifndef BATCH_DISPATCH_FLAG_DEPTH_PREPASS_ROLE_MASK
+#define BATCH_DISPATCH_FLAG_DEPTH_PREPASS_ROLE_MASK 768u
+#endif
+
 // ── Meshlet 描述符几何编码（packed_counts bits 16..23） ──
 // 真源：hgl::shader::contract::MeshletGeometryFormat
 

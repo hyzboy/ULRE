@@ -3,6 +3,7 @@
 #include<hgl/CoreType.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/mtl/PipelineConfig.h>
+#include<hgl/shader/contract/GpuCullContract.h>
 #include<hgl/type/UnorderedMap.h>
 
 namespace hgl::graph
@@ -14,6 +15,41 @@ namespace hgl::graph
 
 namespace hgl::ecs
 {
+    using MaterialDepthPrepassRole =
+        hgl::shader::contract::MaterialDepthPrepassRole;
+
+    inline MaterialDepthPrepassRole ClassifyMaterialDepthPrepassRole(
+        const graph::mtl::ResolvedMaterialRenderState &state,
+        const bool is_triangle_primitive) noexcept
+    {
+        const auto &config = state.pipeline_config;
+        if(!is_triangle_primitive
+            || config.render_layer!=graph::mtl::RenderLayer::Scene
+            || !config.depth_test
+            || !config.depth_write
+            || config.alpha_blend
+            || config.overlay
+            || config.wireframe)
+            return MaterialDepthPrepassRole::None;
+
+        return state.alpha_test || state.dither
+            ? MaterialDepthPrepassRole::AlphaTestDepth
+            : MaterialDepthPrepassRole::OpaqueDepthOnly;
+    }
+
+    inline graph::mtl::MaterialPipelineConfig MakeDepthPrepassPipelineConfig(
+        const graph::mtl::MaterialPipelineConfig &source)
+    {
+        graph::mtl::MaterialPipelineConfig config = source;
+        config.depth_test = true;
+        config.depth_write = true;
+        config.alpha_blend = false;
+        config.overlay = false;
+        config.wireframe = false;
+        config.render_layer = graph::mtl::RenderLayer::Scene;
+        return config;
+    }
+
     /**
      * 每实例 × 每 Shading Group 的当前 pass 管线缓存。
      *
@@ -44,6 +80,11 @@ namespace hgl::ecs
             /// 「本实例在本 pass 下的动态渲染状态」的唯一来源，绘制期由批次带给
             /// `RenderCmdBuffer::ApplyPipelineState`。
             graph::mtl::MaterialPipelineConfig config;
+
+            graph::Pipeline *depth_prepass_pipeline = nullptr;
+            graph::mtl::MaterialPipelineConfig depth_prepass_config;
+            MaterialDepthPrepassRole depth_prepass_role =
+                MaterialDepthPrepassRole::None;
         };
 
         /// 登记本实例的指定组在 `pass` 下解析出的管线与配套渲染状态
@@ -51,7 +92,24 @@ namespace hgl::ecs
                  const graph::mtl::MaterialPipelineConfig &config, uint32_t shading_group = 0,
                  graph::ShaderProgram *program = nullptr)
         {
-            entries[id][pass][shading_group] = Entry{ pass, pipeline, program, config };
+            Entry &entry = entries[id][pass][shading_group];
+            entry.pass = pass;
+            entry.pipeline = pipeline;
+            entry.program = program;
+            entry.config = config;
+        }
+
+        void SetDepthPrepass(EntityID id, graph::RenderPass *pass,
+                             MaterialDepthPrepassRole role,
+                             graph::Pipeline *depth_prepass_pipeline,
+                             const graph::mtl::MaterialPipelineConfig &config,
+                             uint32_t shading_group = 0)
+        {
+            Entry &entry = entries[id][pass][shading_group];
+            entry.pass = pass;
+            entry.depth_prepass_role = role;
+            entry.depth_prepass_pipeline = depth_prepass_pipeline;
+            entry.depth_prepass_config = config;
         }
 
         graph::ShaderProgram *GetProgram(EntityID id, graph::RenderPass *pass,
@@ -77,6 +135,29 @@ namespace hgl::ecs
             const Entry *entry = FindEntry(id, pass, shading_group);
 
             return entry ? entry->config : graph::mtl::MaterialPipelineConfig{};
+        }
+
+        MaterialDepthPrepassRole GetDepthPrepassRole(
+            EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
+        {
+            const Entry *entry = FindEntry(id, pass, shading_group);
+            return entry ? entry->depth_prepass_role
+                         : MaterialDepthPrepassRole::None;
+        }
+
+        graph::Pipeline *GetDepthPrepassPipeline(
+            EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
+        {
+            const Entry *entry = FindEntry(id, pass, shading_group);
+            return entry ? entry->depth_prepass_pipeline : nullptr;
+        }
+
+        graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
+            EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
+        {
+            const Entry *entry = FindEntry(id, pass, shading_group);
+            return entry ? entry->depth_prepass_config
+                         : graph::mtl::MaterialPipelineConfig{};
         }
 
         /// 摘除（实体销毁 / 管线失效时调用；未登记则忽略）

@@ -339,7 +339,6 @@ layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer Model
 #define MODEL_LOD_PROXY_COUNT              3u
 #define MODEL_TEMPLATE_FLAG_LOD_ENABLED    0x1u   // kModelTemplateFlagLodEnabled
 #define MODEL_TEMPLATE_FLAG_SHADOW_PROXY   0x2u   // kModelTemplateFlagShadowProxy
-#define MODEL_PART_FLAG_IS_OPAQUE          0x2u   // kModelPartFlagIsOpaque
 #define MODEL_PART_FLAG_HAS_MATERIAL       0x4u   // kModelPartFlagHasMaterial
 
 // 可见计数（原子递增）
@@ -432,8 +431,21 @@ struct BatchInfoRow
     uint topology;    // TOPOLOGY_*（dispatch 档）
     uint group_size;  // 本批组大小（CPU 单源下发；不在 GLSL 硬编码）
     uint dispatch_mode; // BATCH_DISPATCH_*（direct 或 meshlet）
-    uint dispatch_flags; // MESHLET_FLAG_* passed to each WorkItem
+    uint dispatch_flags; // low Meshlet flags; high bits encode MaterialDepthPrepassRole
 };
+
+uint batch_depth_prepass_role(const uint dispatch_flags)
+{
+    return (dispatch_flags & BATCH_DISPATCH_FLAG_DEPTH_PREPASS_ROLE_MASK)
+        >> BATCH_DISPATCH_FLAG_DEPTH_PREPASS_ROLE_SHIFT;
+}
+
+bool batch_is_depth_prepass_eligible(const uint dispatch_flags)
+{
+    const uint role = batch_depth_prepass_role(dispatch_flags);
+    return role == MATERIAL_DEPTH_PREPASS_ROLE_OPAQUE_DEPTH_ONLY
+        || role == MATERIAL_DEPTH_PREPASS_ROLE_ALPHA_TEST_DEPTH;
+}
 
 layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer BatchInfoRef
 {
@@ -603,7 +615,8 @@ uint emit_bucket_instance(const uint blk,
                 work_items.rows[work_item_row].meshlet_first = meshlet_first;
                 work_items.rows[work_item_row].meshlet_count = meshlet_count;
                 work_items.rows[work_item_row].material_variant = 0u;
-                work_items.rows[work_item_row].meshlet_flags = binfo.dispatch_flags;
+                work_items.rows[work_item_row].meshlet_flags =
+                    binfo.dispatch_flags & MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING;
                 work_items.rows[work_item_row].entity_index = entity_index;
                 atomicAdd(work_item_counts.values[0],1u);
             }
@@ -847,8 +860,6 @@ void expand_template_entity(const uint blk,
 
         const uint part_row = tpl.part_offset + p;
         const ModelPartRowData part = model_parts[part_row];
-        const bool depth_eligible =
-            (part.part_flags & MODEL_PART_FLAG_IS_OPAQUE) != 0u;
         const bool was_visible =
             (two_phase_early || two_phase_late)
                 ? part_history_was_visible(arena.part_history_read_addr,
@@ -886,6 +897,11 @@ void expand_template_entity(const uint blk,
         }
 
         const uint bucket = part_bucket_base + part.bucket_slot;
+        const uint part_dispatch_flags =
+            BatchInfoRef(pc.batch_info_addr).rows[blk * pc.batch_block_stride + bucket]
+                .dispatch_flags;
+        const bool depth_eligible =
+            batch_is_depth_prepass_eligible(part_dispatch_flags);
 
         const mat4 part_l2w = root_l2w * part.local_matrix;
         const mat4 prev_part_l2w = prev_root_l2w * part.local_matrix;
@@ -1346,37 +1362,72 @@ void main()
         if (batch == 0xFFFFFFFFu || batch >= cur_batch_count)
             continue;
 
-        if (blk == 0u && !expansion_on && two_phase_main_early)
-            continue; // legacy batches lack depth-role metadata; keep them out of Early/history.
-
-        if (blk == 0u && !expansion_on && two_phase_main_late)
+        if (blk == 0u && !expansion_on
+            && (two_phase_main_early || two_phase_main_late))
         {
-            bool part_visible = true;
-            if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
-                && bound_test
-                && world_addresses.addr_hzb_depth != 0ul
-                && world_addresses.hzb_mip_count != 0u)
-            {
-                HZBSphereTestDetails hzb_details;
-                part_visible = HZBTestSphereDetailed(
-                    world_addresses.addr_hzb_depth,
-                    world_addresses.hzb_width,
-                    world_addresses.hzb_height,
-                    world_addresses.hzb_mip_count,
-                    cam.vp,
-                    world_center,
-                    length(world_extents),
-                    vec2(world_addresses.hzb_width,
-                         world_addresses.hzb_height),
-                    cam.use_reversed_z != 0u,
-                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_Z_COMPARISON) != 0u,
-                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_HZB_MISS) != 0u,
-                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_MIP0) != 0u,
-                    hzb_details);
-            }
+            const uint simple_dispatch_flags =
+                BatchInfoRef(pc.batch_info_addr)
+                    .rows[blk * pc.batch_block_stride + batch]
+                    .dispatch_flags;
+            const bool depth_eligible =
+                batch_is_depth_prepass_eligible(simple_dispatch_flags);
+            const bool was_visible =
+                depth_eligible
+                    ? part_history_was_visible(part_history_read_addr,
+                                               part_history_flags,
+                                               entity_index,
+                                               entity.entity_generation,
+                                               0u,
+                                               0u)
+                    : false;
 
-            if (!part_visible)
-                continue;
+            if (two_phase_main_early)
+            {
+                if (!depth_eligible
+                    || (part_history_flags & MODEL_EXPANSION_HISTORY_FLAG_VALID) == 0u
+                    || !was_visible)
+                    continue;
+            }
+            else
+            {
+                bool part_visible = true;
+                if ((arena_flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) == 0u
+                    && bound_test
+                    && world_addresses.addr_hzb_depth != 0ul
+                    && world_addresses.hzb_mip_count != 0u)
+                {
+                    HZBSphereTestDetails hzb_details;
+                    part_visible = HZBTestSphereDetailed(
+                        world_addresses.addr_hzb_depth,
+                        world_addresses.hzb_width,
+                        world_addresses.hzb_height,
+                        world_addresses.hzb_mip_count,
+                        cam.vp,
+                        world_center,
+                        length(world_extents),
+                        vec2(world_addresses.hzb_width,
+                             world_addresses.hzb_height),
+                        cam.use_reversed_z != 0u,
+                        (arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_Z_COMPARISON) != 0u,
+                        (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_HZB_MISS) != 0u,
+                        (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_MIP0) != 0u,
+                        hzb_details);
+                }
+
+                if (!part_visible)
+                    continue;
+
+                if (depth_eligible)
+                {
+                    part_history_mark_visible(part_history_write_addr,
+                                              entity_index,
+                                              entity.entity_generation,
+                                              0u,
+                                              0u);
+                    if (was_visible)
+                        continue;
+                }
+            }
         }
 
         emit_bucket_instance(blk, output_stream, batch, cur_batch_count, geometry_id, transform_id,

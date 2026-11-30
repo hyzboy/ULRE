@@ -51,6 +51,21 @@ namespace hgl::shader::contract
         TwoPhaseLate = 2,
     };
 
+    /// Material's participation class for the opaque depth prepass.
+    enum class HGL_SHADER_ENUM MaterialDepthPrepassRole : uint32_t
+    {
+        None = 0u,
+        OpaqueDepthOnly = 1u,
+        AlphaTestDepth = 2u,
+    };
+
+    /// High-bit encoding inside BatchInfoRow::dispatch_flags for the depth role.
+    enum class HGL_SHADER_ENUM BatchDispatchFlag : uint32_t
+    {
+        DepthPrepassRoleShift = 8u,
+        DepthPrepassRoleMask = 0x300u,
+    };
+
     /// Per-draw switches consumed by mesh/task shaders.
     enum class HGL_SHADER_ENUM DrawPassFlag : uint32_t
     {

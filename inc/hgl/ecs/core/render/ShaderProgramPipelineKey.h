@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <hgl/mtl/PipelineConfig.h>
+#include <hgl/shader/contract/GpuCullContract.h>
 #include <functional>
 #include <cstdint>
 
@@ -36,12 +37,21 @@ namespace hgl::ecs
     {
         hgl::graph::ShaderProgram* shader_program;
         hgl::graph::Pipeline* pipeline;
+        hgl::graph::Pipeline* depth_prepass_pipeline;
         hgl::graph::mtl::MaterialPipelineConfig pipeline_config;
+        hgl::shader::contract::MaterialDepthPrepassRole depth_prepass_role;
 
         ShaderProgramPipelineKey(hgl::graph::ShaderProgram* m = nullptr,
                             hgl::graph::Pipeline* p = nullptr,
-                            const hgl::graph::mtl::MaterialPipelineConfig& cfg = {})
-            : shader_program(m), pipeline(p), pipeline_config(cfg) {}
+                            const hgl::graph::mtl::MaterialPipelineConfig& cfg = {},
+                            hgl::graph::Pipeline* depth_p = nullptr,
+                            hgl::shader::contract::MaterialDepthPrepassRole depth_role =
+                                hgl::shader::contract::MaterialDepthPrepassRole::None)
+            : shader_program(m),
+              pipeline(p),
+              depth_prepass_pipeline(depth_p),
+              pipeline_config(cfg),
+              depth_prepass_role(depth_role) {}
 
         bool operator<(const ShaderProgramPipelineKey& other) const
         {
@@ -49,15 +59,24 @@ namespace hgl::ecs
             if (shader_program > other.shader_program) return false;
             if (pipeline < other.pipeline) return true;
             if (pipeline > other.pipeline) return false;
-            return hgl::graph::mtl::LessMaterialPipelineConfig(pipeline_config,
-                                                              other.pipeline_config);
+            if (depth_prepass_pipeline < other.depth_prepass_pipeline) return true;
+            if (depth_prepass_pipeline > other.depth_prepass_pipeline) return false;
+            if (hgl::graph::mtl::LessMaterialPipelineConfig(pipeline_config,
+                                                           other.pipeline_config))
+                return true;
+            if (hgl::graph::mtl::LessMaterialPipelineConfig(other.pipeline_config,
+                                                           pipeline_config))
+                return false;
+            return depth_prepass_role < other.depth_prepass_role;
         }
 
         bool operator==(const ShaderProgramPipelineKey& other) const
         {
             return shader_program == other.shader_program
                 && pipeline == other.pipeline
-                && pipeline_config == other.pipeline_config;
+                && depth_prepass_pipeline == other.depth_prepass_pipeline
+                && pipeline_config == other.pipeline_config
+                && depth_prepass_role == other.depth_prepass_role;
         }
     };
 }//namespace hgl::ecs
@@ -73,7 +92,9 @@ namespace std
             size_t h1 = std::hash<hgl::graph::ShaderProgram*>{}(key.shader_program);
             size_t h2 = std::hash<hgl::graph::Pipeline*>{}(key.pipeline);
             size_t h3 = size_t(hgl::graph::mtl::HashMaterialPipelineConfig(key.pipeline_config));
-            return h1 ^ (h2 << 1) ^ (h3 << 2);
+            size_t h4 = std::hash<hgl::graph::Pipeline*>{}(key.depth_prepass_pipeline);
+            size_t h5 = size_t(key.depth_prepass_role);
+            return h1 ^ (h2 << 1) ^ (h3 << 2) ^ (h4 << 3) ^ (h5 << 4);
         }
     };
 }//namespace std

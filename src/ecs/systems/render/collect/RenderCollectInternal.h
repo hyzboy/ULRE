@@ -17,9 +17,17 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
+#include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/graph/GraphTypes.h>
 #include <hgl/graph/geo/GeometryVertexFormat.h>
 #include <cstdint>
+
+namespace hgl::graph
+{
+    class Pipeline;
+    class RenderPass;
+    class ShaderProgram;
+}
 
 namespace hgl::ecs
 {
@@ -72,6 +80,28 @@ namespace hgl::ecs
                                                   const graph::ShaderProgram *program,
                                                   const graph::mtl::ResolvedMaterial &definition,
                                                   const char *owner_name);
+
+            struct DepthPrepassPipeline
+            {
+                MaterialDepthPrepassRole role = MaterialDepthPrepassRole::None;
+                graph::Pipeline *pipeline = nullptr;
+                graph::mtl::MaterialPipelineConfig config;
+            };
+
+            bool ClassifyDepthPrepassRole(
+                const graph::mtl::MaterialRecipe &recipe,
+                graph::PrimitiveType primitive_type,
+                MaterialDepthPrepassRole &role,
+                graph::mtl::MaterialPipelineConfig &source_config);
+
+            bool ResolveDepthPrepassPipeline(
+                ECSContext *world,
+                const graph::mtl::MaterialRecipe &recipe,
+                const graph::mtl::MaterialPipelineConfig &source_config,
+                graph::ShaderProgram *forward_program,
+                graph::ShaderProgram *shadow_program,
+                MaterialDepthPrepassRole role,
+                DepthPrepassPipeline &result);
 
             /// program 构建与几何级错误判据共用的采集口径（无 asset ⇒ Triangles + 空格式）
             void GetPrimitiveProgramBuildInputs(

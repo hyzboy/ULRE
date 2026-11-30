@@ -2,6 +2,7 @@
 
 #include<hgl/ecs/core/render/RenderItem.h>
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
+#include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 
 namespace hgl
 {
@@ -71,6 +72,12 @@ namespace hgl::ecs
         hgl::graph::Pipeline* GetPipeline(hgl::graph::RenderPass* render_pass) const override;
         hgl::graph::mtl::MaterialPipelineConfig GetPipelineConfig(
             hgl::graph::RenderPass* render_pass) const override;
+        virtual MaterialDepthPrepassRole GetDepthPrepassRole(
+            hgl::graph::RenderPass *render_pass) const;
+        virtual hgl::graph::Pipeline *GetDepthPrepassPipeline(
+            hgl::graph::RenderPass *render_pass) const;
+        virtual hgl::graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
+            hgl::graph::RenderPass *render_pass) const;
 
         // Update world matrix from transform
         void UpdateWorldMatrix();
