@@ -814,6 +814,42 @@ def handle(request):
                                      "late_draw_count": late_count,
                                      "history_valid": True})
 
+                            hzb_build = part_history.get("hzb_build") or {}
+                            if part_history.get("available") is not True:
+                                add_rule(
+                                    "TwoPhaseHZBBuildIncomplete", "UNKNOWN",
+                                    "part_history_metrics_unavailable", {})
+                            elif hzb_mode != "TwoPhase":
+                                add_rule(
+                                    "TwoPhaseHZBBuildIncomplete", "PASS",
+                                    "hzb_mode_not_two_phase",
+                                    {"hzb_mode": hzb_mode})
+                            elif hzb_build.get("available") is not True:
+                                add_rule(
+                                    "TwoPhaseHZBBuildIncomplete", "UNKNOWN",
+                                    "hzb_build_metrics_unavailable", {})
+                            else:
+                                early_built = hzb_build.get("early_built") is True
+                                final_built = hzb_build.get("final_built") is True
+                                reduce_count = hzb_build.get("reduce_count")
+                                complete = (
+                                    early_built
+                                    and final_built
+                                    and reduce_count == 2)
+                                add_rule(
+                                    "TwoPhaseHZBBuildIncomplete",
+                                    "PASS" if complete else "FAIL",
+                                    None if complete
+                                    else "two_phase_hzb_build_incomplete",
+                                    {"early_built": early_built,
+                                     "final_built": final_built,
+                                     "reduce_count": reduce_count,
+                                     "width": hzb_build.get("width"),
+                                     "height": hzb_build.get("height"),
+                                     "mip_count": hzb_build.get("mip_count"),
+                                     "reversed_z": hzb_build.get("reversed_z"),
+                                     "build_mask": hzb_build.get("build_mask")})
+
                             if "vram_readback_count" in cache_state:
                                 readback_count = cache_state["vram_readback_count"]
                                 evidence = {"vram_readback_count": readback_count}

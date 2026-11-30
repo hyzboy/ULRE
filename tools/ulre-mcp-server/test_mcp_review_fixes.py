@@ -526,6 +526,12 @@ class MCPReviewFixTests(unittest.TestCase):
         snapshot["part_history"] = {
             "available": True, "hzb_mode": "TwoPhase", "history_valid": True,
             "read_index": 0, "write_index": 1, "zero_generation_entities": 0,
+            "hzb_build": {
+                "available": True, "width": 1280, "height": 720,
+                "mip_count": 11, "reversed_z": True, "build_mask": 3,
+                "reduce_count": 2, "early_built": True, "final_built": True,
+                "single_built": False,
+            },
         }
         snapshot["cull_streams"] = {
             "available": True, "early_draw_count": 300,
@@ -534,9 +540,48 @@ class MCPReviewFixTests(unittest.TestCase):
         result = self._audit(snapshot, 34)
         self.assertEqual(result["status"], "PASS")
         for name in ("ActiveEntityZeroGenerationViolation",
-                     "TwoPhaseHistoryStarvation"):
+                     "TwoPhaseHistoryStarvation",
+                     "TwoPhaseHZBBuildIncomplete"):
             rule = next(r for r in result["rules"] if r["rule"] == name)
             self.assertEqual(rule["status"], "PASS")
+
+    def test_audit_two_phase_hzb_build_coverage(self):
+        snapshot = self._clean_audit_snapshot()
+        snapshot["part_history"] = {
+            "available": True, "hzb_mode": "TwoPhase", "history_valid": True,
+            "read_index": 0, "write_index": 1, "zero_generation_entities": 0,
+            "hzb_build": {
+                "available": True, "width": 1280, "height": 720,
+                "mip_count": 11, "reversed_z": True, "build_mask": 3,
+                "reduce_count": 2, "early_built": True, "final_built": True,
+                "single_built": False,
+            },
+        }
+        snapshot["cull_streams"] = {
+            "available": True, "early_draw_count": 300,
+            "late_draw_count": 0, "shadow_draw_count": 10,
+        }
+        result = self._audit(snapshot, 38)
+        rule = next(r for r in result["rules"]
+                    if r["rule"] == "TwoPhaseHZBBuildIncomplete")
+        self.assertEqual(rule["status"], "PASS")
+        self.assertEqual(rule["evidence"]["mip_count"], 11)
+
+        snapshot["part_history"]["hzb_build"].update({
+            "final_built": False, "build_mask": 1, "reduce_count": 1})
+        result = self._audit(snapshot, 39)
+        rule = next(r for r in result["rules"]
+                    if r["rule"] == "TwoPhaseHZBBuildIncomplete")
+        self.assertEqual(rule["status"], "FAIL")
+        self.assertEqual(rule["evidence"]["build_mask"], 1)
+        self.assertEqual(rule["evidence"]["reduce_count"], 1)
+
+        del snapshot["part_history"]["hzb_build"]
+        result = self._audit(snapshot, 40)
+        rule = next(r for r in result["rules"]
+                    if r["rule"] == "TwoPhaseHZBBuildIncomplete")
+        self.assertEqual(rule["status"], "UNKNOWN")
+        self.assertEqual(rule["reason"], "hzb_build_metrics_unavailable")
 
     def test_audit_two_phase_cold_start_and_unavailable_counts(self):
         cold = self._clean_audit_snapshot()
