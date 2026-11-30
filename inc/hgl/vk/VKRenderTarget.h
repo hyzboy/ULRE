@@ -12,6 +12,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/VKSyncTrace.h>   // SyncSubmitStatus：R3 队列提交结果的结构化状态
 //#include<iostream>
 
 namespace hgl::graph{
@@ -113,6 +114,22 @@ public: // Command Buffer
     virtual bool                Submit              (const SemaphoreSubmit *extra_waits,uint32_t extra_wait_count)=0;
 
     virtual bool                Submit              (){return Submit(nullptr,0);}
+
+    /// R3：最近一次 Submit 的**队列提交**真实结果（与 present / 交换链重建分离）。
+    /// bool 返回值保持"综合帧结果"的历史语义；需要区分队列/present 成败的调用方
+    /// （trace、剔除历史提交、R2 状态发布）读本状态。
+    ///  - `Submitted`    : vkQueueSubmit 成功（GPU 是否执行完仍是另一回事）；
+    ///  - `Failed`       : vkQueueSubmit 失败；
+    ///  - `NotSubmitted` : 未走到队列提交（前置校验拒绝等）；
+    ///  - `Unknown`      : 本实现不跟踪（从未调用 Submit 等）。
+    SyncSubmitStatus            LastQueueSubmitStatus()const{return queue_submit_status;}
+
+protected:
+
+    ///< Submit() 入口复位为 NotSubmitted；队列提交成功/失败路径改写为 Submitted/Failed
+    SyncSubmitStatus queue_submit_status = SyncSubmitStatus::Unknown;
+
+public:
 
     virtual bool                WaitQueue           ()=0;
     virtual bool                WaitFence           ()=0;

@@ -214,6 +214,10 @@ void SwapchainRenderTarget::RecordCaptureCamera(const CameraInfo *camera)
 
 bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count)
 {
+    // R3：队列提交结果与 present / 重建分离记账。入口先置 NotSubmitted；
+    // 走到 vkQueueSubmit 后按真实结果改写。bool 返回值语义不变（综合结果）。
+    queue_submit_status = SyncSubmitStatus::NotSubmitted;
+
     if(fatal_sync_error)
         return false;
 
@@ -283,6 +287,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     if(!slot.queue||!slot.image_available||!slot.render_finished||!image||!image->cmd_buf
        ||!slot.queue->Submit(image->cmd_buf, waits, wait_count, signals, signal_count))
     {
+        queue_submit_status = SyncSubmitStatus::Failed;
         fatal_sync_error=true;
         LogError("SwapchainRenderTarget: queue submit failed (slot=%u image=%u)",
                  current_slot, acquired_image);
@@ -293,6 +298,10 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
             frame_submission_failed(this,debug_capture_frame);
         return false;
     }
+
+    // 队列提交成功是**独立事实**：此后无论 present 成败、交换链是否重建，
+    // GPU 都已接收本帧命令（trace / 历史提交 / R2 状态发布以此为事实来源）。
+    queue_submit_status = SyncSubmitStatus::Submitted;
 
     // GPU 查询：本帧已提交 = 帧边界（fence 环位供将来按帧等待；内部随即做一次
     // 非阻塞回收，早完成的帧更早进历史）

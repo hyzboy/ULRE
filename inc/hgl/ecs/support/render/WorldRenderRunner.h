@@ -19,6 +19,7 @@ namespace hgl
         class IRenderTarget;
         class RenderCmdBuffer;
         struct RenderPassOptions;
+        enum class SyncSubmitStatus : uint8_t;   // R3：定义见 <hgl/vk/VKSyncTrace.h>
     }
 }
 
@@ -152,7 +153,10 @@ namespace hgl::ecs
         /// S3：shadow 通道开启时，按本帧计划与实际屏障输出覆盖表（只读诊断）。
         void EmitShadowCoverageTable();
         void RenderSubmit(float deltaTime);
-        bool SubmitFrameToRenderTarget(float deltaTime);
+        /// R3：`queue_submit`（可选）输出本帧**队列提交**真实结果，与综合帧返回值
+        /// （含 present / 交换链重建）分离；拿不到事实来源时为 `Unknown`。
+        bool SubmitFrameToRenderTarget(float deltaTime,
+                                       graph::SyncSubmitStatus *queue_submit = nullptr);
         bool RecreateSwapchainIfNeeded();
 
         // ── 系统更新与调度 ──

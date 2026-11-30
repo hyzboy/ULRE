@@ -14,6 +14,7 @@ namespace hgl::ecs
     void SwapchainSubmitSystem::Update(float /*deltaTime*/)
     {
         last_submit_ok = true;
+        last_queue_submit = graph::SyncSubmitStatus::Unknown;
 
         if (!context)
             return;
@@ -29,6 +30,8 @@ namespace hgl::ecs
             wait_count, render_target->IsSwapchain());
 
             last_submit_ok = render_target->Submit(waits, wait_count);
+        // R3：队列提交真实结果与综合结果分开记账（present 失败不回退"已提交"事实）
+        last_queue_submit = render_target->LastQueueSubmitStatus();
         if (!last_submit_ok)
         {
                 LogWarning("SwapchainSubmitSystem: RenderTarget submit failed");

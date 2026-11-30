@@ -253,6 +253,10 @@ namespace hgl::graph
          *  - `NotSubmitted` : 录制中止、根本没走到提交；
          *  - `Unknown`      : 调用方拿不到结果。
          * 录制中止还要先调 `MarkRecordAborted()`，否则 `record_status` 会显示 Recorded。
+         *
+         * @note R3 语义：若帧内已观测到真实 submit 边界（`OnSubmit`），提交状态以
+         *       边界事实为准（Failed 粘滞），本参数不覆盖观测结果；仅在未观测到
+         *       边界时作为权威值使用。
          */
         static void EndFrame(SyncSubmitStatus submit_status);
 

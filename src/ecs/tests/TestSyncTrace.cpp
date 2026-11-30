@@ -488,6 +488,59 @@ int main()
             return 46;
     }
 
+    // ── 18. R3：真实 submit 边界优先于 EndFrame 参数，不得被覆盖 ──────────
+    // 「队列提交成功、present 失败」：旧调用方传合成值 Failed，不得洗掉观测到的 Submitted。
+    SyncTrace::BeginFrame(world,5100);
+    RecordOneMemoryBarrier(false);
+    SyncTrace::OnSubmit(21u,true);
+    SyncTrace::EndFrame(SyncSubmitStatus::Failed);
+    {
+        SyncTraceReadLease lease;
+        const SyncTraceFrame *frame = LatestFrame(world,5100,lease);
+        if(!Check(frame && frame->submit_status==(uint32_t)SyncSubmitStatus::Submitted,
+                  "an observed successful submit must not be overwritten by a composite Failed"))
+            return 47;
+        if(!Check(frame && frame->submission_id==21u,
+                  "the observed submission id must survive EndFrame"))
+            return 48;
+    }
+
+    // 「队列提交失败、上层重建成功」：旧调用方传合成值 Submitted，不得给真实 Failed 洗白。
+    SyncTrace::BeginFrame(world,5101);
+    SyncTrace::OnSubmit(22u,false);
+    SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
+    {
+        SyncTraceReadLease lease;
+        const SyncTraceFrame *frame = LatestFrame(world,5101,lease);
+        if(!Check(frame && frame->submit_status==(uint32_t)SyncSubmitStatus::Failed,
+                  "an observed failed submit must be sticky over a composite Submitted"))
+            return 49;
+    }
+
+    // 观测成功 + 调用方 Unknown：事实优先于未知，不得被降级。
+    SyncTrace::BeginFrame(world,5102);
+    SyncTrace::OnSubmit(23u,true);
+    SyncTrace::EndFrame(SyncSubmitStatus::Unknown);
+    {
+        SyncTraceReadLease lease;
+        const SyncTraceFrame *frame = LatestFrame(world,5102,lease);
+        if(!Check(frame && frame->submit_status==(uint32_t)SyncSubmitStatus::Submitted,
+                  "Unknown must not downgrade an observed successful submit"))
+            return 50;
+    }
+
+    // 未观测到边界时，调用方参数仍是权威（含 Unknown 保守值）。
+    SyncTrace::BeginFrame(world,5103);
+    RecordOneMemoryBarrier(false);
+    SyncTrace::EndFrame(SyncSubmitStatus::Unknown);
+    {
+        SyncTraceReadLease lease;
+        const SyncTraceFrame *frame = LatestFrame(world,5103,lease);
+        if(!Check(frame && frame->submit_status==(uint32_t)SyncSubmitStatus::Unknown,
+                  "without an observed boundary the caller status must be used"))
+            return 51;
+    }
+
     GLogInfo("[TestSyncTrace] PASS");
     return 0;
 }

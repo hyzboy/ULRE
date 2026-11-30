@@ -539,9 +539,10 @@ namespace hgl::ecs
         }
 
         bool submitted = false;
+        graph::SyncSubmitStatus queue_submit = graph::SyncSubmitStatus::Unknown;
         {
             FrameProfileSpan submit_span(FrameProfileSlot::SubmitPresent);
-            submitted = SubmitFrameToRenderTarget(deltaTime);
+            submitted = SubmitFrameToRenderTarget(deltaTime, &queue_submit);
             if (!submitted)
             {
                 GLogError("[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
@@ -640,9 +641,10 @@ namespace hgl::ecs
             hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
         }
 
-        graph::SyncTrace::EndFrame(submitted
-                                   ? graph::SyncSubmitStatus::Submitted
-                                   : graph::SyncSubmitStatus::Failed);
+        // R3：trace 记录**队列提交**真实结果，不再用"提交+present+重建"合成 bool
+        //（旧写法把「队列成功、present 失败」记成 Failed、把「队列失败、重建成功」
+        //  记成 Submitted）。拿不到事实来源时保持 Unknown，绝不假 PASS/FAIL。
+        graph::SyncTrace::EndFrame(queue_submit);
 
         if(frame_pass_scheduler.IsShadowPlanningEnabled())
             EmitShadowCoverageTable();
@@ -1429,13 +1431,18 @@ namespace hgl::ecs
         RunRenderPhaseUpdates(ExecutionPhase::RenderSubmit, deltaTime);
     }
 
-    bool WorldRenderRunner::SubmitFrameToRenderTarget(float deltaTime)
+    bool WorldRenderRunner::SubmitFrameToRenderTarget(float deltaTime,
+                                                      graph::SyncSubmitStatus *queue_submit)
     {
+        if (queue_submit)
+            *queue_submit = graph::SyncSubmitStatus::Unknown;
+
         if (!context || !context->IsActive())
             return false;
 
         bool submit_ok = false;
         bool submit_system_present = false;
+        graph::SyncSubmitStatus queue_status = graph::SyncSubmitStatus::Unknown;
 
         RenderSubmit(deltaTime);
 
@@ -1443,21 +1450,37 @@ namespace hgl::ecs
         {
             submit_system_present = true;
             submit_ok = submit_system->WasSuccessful();
+            queue_status = submit_system->LastQueueSubmit();
         }
 
         if (!submit_system_present)
         {
             if (auto* target = context->Environment().GetRenderTarget())
+            {
                 submit_ok = target->Submit();
+                queue_status = target->LastQueueSubmitStatus();
+            }
         }
+
+        if (queue_submit)
+            *queue_submit = queue_status;
 
         if(!PassScope().IsShadowPass())
         {
             if(auto cull_system = context->GetSystem<GPUCullSystem>())
             {
+                // R3：历史提交以队列提交真实结果为准 —— present 失败不否定
+                // "GPU 已接收本帧工作"这一事实（旧实现把队列+present 合成 bool，
+                // present 失败会错误回退双缓冲，下一帧可能与在飞 GPU 写撞车）。
+                // 状态 Unknown（无跟踪路径）时退回旧合成 bool 语义，避免行为漂移。
+                const bool history_submitted =
+                    queue_status == graph::SyncSubmitStatus::Submitted ? true :
+                    (queue_status == graph::SyncSubmitStatus::Failed ||
+                     queue_status == graph::SyncSubmitStatus::NotSubmitted) ? false
+                                                                          : submit_ok;
                 const bool history_commit_ok =
-                    cull_system->CommitPartHistoryFrame(submit_ok);
-                if(submit_ok && !history_commit_ok)
+                    cull_system->CommitPartHistoryFrame(history_submitted);
+                if(history_submitted && !history_commit_ok)
                     GLogError("[WorldRenderRunner] Failed to commit part-history buffers");
             }
         }

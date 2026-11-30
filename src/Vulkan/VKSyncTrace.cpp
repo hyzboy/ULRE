@@ -33,6 +33,9 @@ namespace hgl::graph
             uint32_t        pass_index      = 0xFFFFFFFFu;
             uint32_t        name_index      = 0xFFFFFFFFu;
             uint64_t        submission_id   = 0;
+        // 本帧是否观测到真实 submit 边界（OnSubmit）。R3：提交状态以底层事实为准，
+        // EndFrame 的参数不得覆盖已观测到的边界结果（含 Failed 粘滞）。
+        bool            frame_submit_observed = false;
 
             SyncTraceBoundary pending[kMaxPendingBoundaries];
             uint32_t          pending_count = 0;
@@ -317,6 +320,7 @@ namespace hgl::graph
         state.pass_index      = 0xFFFFFFFFu;
         state.name_index      = 0xFFFFFFFFu;
         state.submission_id   = 0;
+        state.frame_submit_observed = false;
 
         // 帧开始前观测到的边界（例如 swapchain acquire）补记到本帧头部
         for(uint32_t i=0;i<state.pending_count;++i)
@@ -342,8 +346,13 @@ namespace hgl::graph
         SyncTraceSlot  *slots = Slots();
         SyncTraceFrame *frame = state.writing;
 
-        // 提交状态按调用方给出的**实际**结果落盘；录制已被标记中止时不再降级。
-        frame->submit_status = static_cast<uint32_t>(submit_status);
+        // R3：提交状态以帧内观测到的**真实 submit 边界**为准。
+        //  - 观测过边界 ⇒ 保留 OnSubmit 落盘的结果（Submitted / Failed 粘滞），
+        //    调用方参数不得覆盖（旧实现用"提交+present"合成 bool 覆盖，
+        //    会把「队列成功、present 失败」误记为 Failed、把「队列失败、重建成功」误记为 Submitted）。
+        //  - 未观测到边界（关闭队列提交路径、测试注入等）⇒ 采用调用方参数。
+        if(!state.frame_submit_observed)
+            frame->submit_status = static_cast<uint32_t>(submit_status);
 
         if(frame->record_status == static_cast<uint32_t>(SyncRecordStatus::Recording))
             frame->record_status = static_cast<uint32_t>(SyncRecordStatus::Recorded);
@@ -598,6 +607,7 @@ namespace hgl::graph
 
         SyncTraceFrame *frame = state.writing;
         AppendBoundaryToFrame(frame,boundary);
+        state.frame_submit_observed = true;
 
         if(submission_id)
         {

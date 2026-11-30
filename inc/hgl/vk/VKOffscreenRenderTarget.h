@@ -112,6 +112,9 @@ public: // Command Buffer
     /// 提交：extra_waits 由调用方给出（主帧车道、上传完成等）
     virtual bool        Submit              (const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count)override
     {
+        // R3：离屏 RT 无 present，bool 即队列真实结果；结构化状态同步记账。
+        queue_submit_status = SyncSubmitStatus::NotSubmitted;
+
         if(!data)
             return(false);
 
@@ -122,6 +125,7 @@ public: // Command Buffer
             return false;
         }
         const bool submitted=data->Submit(extra_waits,extra_wait_count);
+        queue_submit_status = submitted ? SyncSubmitStatus::Submitted : SyncSubmitStatus::Failed;
         if(debug_capture_target)
         {
             DeviceQueue *queue=data->GetQueue();
