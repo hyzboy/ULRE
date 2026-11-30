@@ -520,6 +520,12 @@ void FrameDebugger::CommitHeldPipelineInspection(const uint64_t world_id,const u
     merged.history_read_index=diagnostics.history_read_index;
     merged.history_write_index=diagnostics.history_write_index;
     merged.zero_gen_active_count=diagnostics.zero_gen_active_count;
+    merged.hzb_width=diagnostics.hzb_width;
+    merged.hzb_height=diagnostics.hzb_height;
+    merged.hzb_mip_count=diagnostics.hzb_mip_count;
+    merged.hzb_reversed_z=diagnostics.hzb_reversed_z;
+    merged.hzb_build_mask=diagnostics.hzb_build_mask;
+    merged.hzb_reduce_count=diagnostics.hzb_reduce_count;
     SetPipelineInspection(merged);
 }
 
@@ -580,6 +586,12 @@ void FrameDebugger::UpdatePipelineInspectionCullDiagnostics(const uint64_t world
             candidate.history_read_index=diagnostics.history_read_index;
             candidate.history_write_index=diagnostics.history_write_index;
             candidate.zero_gen_active_count=diagnostics.zero_gen_active_count;
+            candidate.hzb_width=diagnostics.hzb_width;
+            candidate.hzb_height=diagnostics.hzb_height;
+            candidate.hzb_mip_count=diagnostics.hzb_mip_count;
+            candidate.hzb_reversed_z=diagnostics.hzb_reversed_z;
+            candidate.hzb_build_mask=diagnostics.hzb_build_mask;
+            candidate.hzb_reduce_count=diagnostics.hzb_reduce_count;
             break;
         }
     }
@@ -791,13 +803,33 @@ AnsiString FrameDebugger::GetPipelineInspectionJSON(const uint64_t world_id,
         hzb_mode_name="TwoPhase";
     else if(snap.hzb_mode==1)
         hzb_mode_name="Single";
+    const auto cull_metric_json=[&](const uint32_t value)->nlohmann::json
+    {
+        return snap.cull_diagnostics_available?nlohmann::json(value):nlohmann::json();
+    };
+    const auto cull_flag_json=[&](const bool value)->nlohmann::json
+    {
+        return snap.cull_diagnostics_available?nlohmann::json(value):nlohmann::json();
+    };
+    const nlohmann::json hzb_build={
+        {"available",snap.cull_diagnostics_available},
+        {"width",cull_metric_json(snap.hzb_width)},
+        {"height",cull_metric_json(snap.hzb_height)},
+        {"mip_count",cull_metric_json(snap.hzb_mip_count)},
+        {"reversed_z",cull_flag_json(snap.hzb_reversed_z)},
+        {"build_mask",cull_metric_json(snap.hzb_build_mask)},
+        {"reduce_count",cull_metric_json(snap.hzb_reduce_count)},
+        {"early_built",cull_flag_json((snap.hzb_build_mask&1u)!=0u)},
+        {"final_built",cull_flag_json((snap.hzb_build_mask&2u)!=0u)},
+        {"single_built",cull_flag_json((snap.hzb_build_mask&4u)!=0u)}};
     const nlohmann::json part_history={
         {"available",snap.cull_diagnostics_available},
         {"hzb_mode",snap.cull_diagnostics_available?nlohmann::json(hzb_mode_name):nlohmann::json()},
         {"history_valid",snap.cull_diagnostics_available?nlohmann::json(snap.history_valid):nlohmann::json()},
         {"read_index",snap.cull_diagnostics_available?nlohmann::json(snap.history_read_index):nlohmann::json()},
         {"write_index",snap.cull_diagnostics_available?nlohmann::json(snap.history_write_index):nlohmann::json()},
-        {"zero_generation_entities",snap.cull_diagnostics_available?nlohmann::json(snap.zero_gen_active_count):nlohmann::json()}};
+        {"zero_generation_entities",snap.cull_diagnostics_available?nlohmann::json(snap.zero_gen_active_count):nlohmann::json()},
+        {"hzb_build",hzb_build}};
     return debug_bridge::DebugJsonToText(nlohmann::json{
         {"valid",true},
         {"schema_version",snap.schema_version},

@@ -597,6 +597,12 @@ namespace hgl::ecs
                 cull_update.history_read_index    = diag.history_read_index;
                 cull_update.history_write_index   = diag.history_write_index;
                 cull_update.zero_gen_active_count = diag.zero_generation_entities;
+                cull_update.hzb_width             = diag.hzb_width;
+                cull_update.hzb_height            = diag.hzb_height;
+                cull_update.hzb_mip_count         = diag.hzb_mip_count;
+                cull_update.hzb_reversed_z        = diag.hzb_reversed_z;
+                cull_update.hzb_build_mask        = diag.hzb_build_mask;
+                cull_update.hzb_reduce_count      = diag.hzb_reduce_count;
             }
             hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
@@ -741,7 +747,8 @@ namespace hgl::ecs
                         pass_ok = cull_system->AddScheduledHZBReduction(
                             frame_pass_scheduler,
                             target->GetDepthTexture(),
-                            "HZBSingleBuild");
+                            "HZBSingleBuild",
+                            HZBReductionPass::Single);
                     }
                     else if(hzb_mode==HZBMode::TwoPhase)
                     {
@@ -750,14 +757,16 @@ namespace hgl::ecs
                             pass_ok = cull_system->AddScheduledHZBReduction(
                                 frame_pass_scheduler,
                                 target->GetDepthTexture(),
-                                "HZBearlyBuild");
+                                "HZBearlyBuild",
+                                HZBReductionPass::Early);
                         }
                         else if(pass_name=="LateDepthPrepass")
                         {
                             pass_ok = cull_system->AddScheduledHZBReduction(
                                 frame_pass_scheduler,
                                 target->GetDepthTexture(),
-                                "HZBfinalBuild");
+                                "HZBfinalBuild",
+                                HZBReductionPass::Final);
                         }
                         else if(pass_name=="ForwardPass")
                         {
@@ -882,14 +891,16 @@ namespace hgl::ecs
                 "EarlyDepthPrepass",target,early_depth_options,
                 SetupScheduledTarget,RecordScheduledTarget,&early_target_setup)
             && cull_system->AddScheduledHZBReduction(
-                frame_pass_scheduler,target->GetDepthTexture(),"HZBearlyBuild")
+                frame_pass_scheduler,target->GetDepthTexture(),"HZBearlyBuild",
+                HZBReductionPass::Early)
             && frame_pass_scheduler.AddComputePass(
                 "MainLateCull",nullptr,RecordScheduledCull,&late_cull_setup)
             && frame_pass_scheduler.AddGraphicsPass(
                 "LateDepthPrepass",target,late_depth_options,
                 SetupScheduledTarget,RecordScheduledTarget,&late_target_setup)
             && cull_system->AddScheduledHZBReduction(
-                frame_pass_scheduler,target->GetDepthTexture(),"HZBFinalBuild")
+                frame_pass_scheduler,target->GetDepthTexture(),"HZBFinalBuild",
+                HZBReductionPass::Final)
             && frame_pass_scheduler.AddGraphicsPass(
                 "UnifiedOpaquePass",target,unified_options,
                 SetupScheduledTarget,RecordScheduledTarget,&unified_target_setup)

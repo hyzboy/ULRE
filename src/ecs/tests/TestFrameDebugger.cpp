@@ -268,6 +268,12 @@ int main()
     cull_diag.history_read_index=0;
     cull_diag.history_write_index=1;
     cull_diag.zero_gen_active_count=5;
+    cull_diag.hzb_width=1280;
+    cull_diag.hzb_height=720;
+    cull_diag.hzb_mip_count=11;
+    cull_diag.hzb_reversed_z=true;
+    cull_diag.hzb_build_mask=3;
+    cull_diag.hzb_reduce_count=2;
     FrameDebugger::UpdatePipelineInspectionCullDiagnostics(42,5,cull_diag);
     if(!FrameDebugger::GetPipelineInspection(42,5,selected)
        || !selected.cull_diagnostics_available
@@ -279,7 +285,13 @@ int main()
        || !selected.history_valid
        || selected.history_read_index!=0
        || selected.history_write_index!=1
-       || selected.zero_gen_active_count!=5)
+       || selected.zero_gen_active_count!=5
+       || selected.hzb_width!=1280
+       || selected.hzb_height!=720
+       || selected.hzb_mip_count!=11
+       || !selected.hzb_reversed_z
+       || selected.hzb_build_mask!=3
+       || selected.hzb_reduce_count!=2)
         return 9;
 
     FrameDebugger::PipelineInspectionSnapshot other=snap;
@@ -317,9 +329,14 @@ int main()
                     "\"cull_streams\":{\"available\":true,\"early_draw_count\":0,"
                     "\"late_draw_count\":100,\"reason\":null,\"shadow_draw_count\":7}")
        || !::strstr(inspection.c_str(),
-                    "\"part_history\":{\"available\":true,\"history_valid\":true,"
-                    "\"hzb_mode\":\"TwoPhase\",\"read_index\":0,\"write_index\":1,"
-                    "\"zero_generation_entities\":5}"))
+                    "\"part_history\":{\"available\":true,")
+       || !::strstr(inspection.c_str(),
+                    "\"hzb_build\":{\"available\":true,\"build_mask\":3,"
+                    "\"early_built\":true,\"final_built\":true,\"height\":720,"
+                    "\"mip_count\":11,\"reduce_count\":2,\"reversed_z\":true,"
+                    "\"single_built\":false,\"width\":1280}")
+       || !::strstr(inspection.c_str(),"\"hzb_mode\":\"TwoPhase\"")
+       || !::strstr(inspection.c_str(),"\"zero_generation_entities\":5"))
     {
         GLogError(u8"Pipeline inspection JSON lost structure or escaping");
         return 8;
@@ -335,7 +352,10 @@ int main()
     if(!::strstr(unavailable_json.c_str(),
                  "\"cull_streams\":{\"available\":false,\"early_draw_count\":null,"
                  "\"late_draw_count\":null,\"reason\":\"counts_not_synchronized\","
-                 "\"shadow_draw_count\":null}"))
+                 "\"shadow_draw_count\":null}")
+       || !::strstr(unavailable_json.c_str(),
+                    "\"hzb_build\":{\"available\":true,\"build_mask\":0,"
+                    "\"early_built\":false,"))
         return 9;
 
     FrameDebugger::PipelineInspectionSnapshot held{};

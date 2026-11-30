@@ -461,6 +461,23 @@ namespace hgl::ecs
         diag.history_read_index = frame_state.read_index;
         diag.history_write_index = frame_state.GetWriteIndex();
 
+        const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+                                        : 0xFFFFFFFFu;
+        diag.hzb_width = hzb_width_;
+        diag.hzb_height = hzb_height_;
+        diag.hzb_mip_count = hzb_mip_count_;
+        if (hzb_stats_frame_ == frame)
+        {
+            diag.hzb_build_mask = hzb_build_mask_;
+            diag.hzb_reduce_count = hzb_reduce_count_;
+            diag.hzb_reversed_z = hzb_stats_reversed_z_;
+        }
+        else
+        {
+            const auto *camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
+            diag.hzb_reversed_z = camera ? camera->use_reversed_z : false;
+        }
+
         // 世代哨兵：仅诊断会话做全表扫描（40960×128B ≈ 5MB，约 0.1–0.5ms/帧）。
         if (context_ && ULRE_DEBUG_ON(DebugBridge))
         {
@@ -473,9 +490,6 @@ namespace hgl::ecs
         if (device_ && draw_count_buffer_ && hzb_mode_ == HZBMode::TwoPhase
             && ULRE_DEBUG_ON(DebugBridge))
         {
-            const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
-                                            : 0xFFFFFFFFu;
-
             if (counters_sync_frame_ != frame)
                 SyncForParityReadback();
 
@@ -609,7 +623,8 @@ namespace hgl::ecs
 
     bool GPUCullSystem::AddScheduledHZBReduction(FramePassScheduler &scheduler,
                                                   graph::Texture2D *depth_tex,
-                                                  const char *pass_name)
+                                                  const char *pass_name,
+                                                  const HZBReductionPass pass)
     {
         if(!depth_tex || !pass_name || !pass_name[0])
         {
@@ -623,17 +638,36 @@ namespace hgl::ecs
         if(!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
             return false;
 
+        const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+                                        : 0xFFFFFFFFu;
+        if(scheduled_hzb_context_frame_ != frame)
+        {
+            scheduled_hzb_context_frame_ = frame;
+            scheduled_hzb_context_count_ = 0u;
+        }
+        if(scheduled_hzb_context_count_ >= kMaxScheduledHZBReductions)
+        {
+            GLogError(u8"[GPUCullSystem] Too many scheduled HZB reductions in one frame");
+            return false;
+        }
+
+        ScheduledHZBReductionContext &context =
+            scheduled_hzb_contexts_[scheduled_hzb_context_count_++];
+        context.system = this;
+        context.mask = static_cast<uint32_t>(pass);
+
         scheduled_hzb_depth_ = depth_tex;
         return scheduler.AddComputePass(pass_name,
                                         SetupScheduledHZBReduction,
                                         RecordScheduledHZBReduction,
-                                        this);
+                                        &context);
     }
 
     bool GPUCullSystem::SetupScheduledHZBReduction(FramePassScheduler &scheduler,
                                                    void *user_data)
     {
-        auto *system = static_cast<GPUCullSystem *>(user_data);
+        auto *context = static_cast<ScheduledHZBReductionContext *>(user_data);
+        GPUCullSystem *system = context ? context->system : nullptr;
         if(!system || !system->scheduled_hzb_depth_ || !system->hzb_depth_buffer_)
             return false;
 
@@ -658,9 +692,27 @@ namespace hgl::ecs
     bool GPUCullSystem::RecordScheduledHZBReduction(graph::RenderCmdBuffer *cmd,
                                                     void *user_data)
     {
-        auto *system = static_cast<GPUCullSystem *>(user_data);
-        return system
-            && system->RecordReduceToCmd(cmd,system->scheduled_hzb_depth_);
+        auto *context = static_cast<ScheduledHZBReductionContext *>(user_data);
+        GPUCullSystem *system = context ? context->system : nullptr;
+        if(!system || !system->RecordReduceToCmd(cmd,system->scheduled_hzb_depth_))
+            return false;
+
+        const uint32_t frame = system->context_
+                             ? system->context_->Runner().GetFrameIndex()
+                             : 0xFFFFFFFFu;
+        if(system->hzb_stats_frame_ != frame)
+        {
+            system->hzb_stats_frame_ = frame;
+            system->hzb_build_mask_ = 0u;
+            system->hzb_reduce_count_ = 0u;
+            const auto *camera = system->context_
+                               ? system->context_->GetActiveCameraInfo()
+                               : nullptr;
+            system->hzb_stats_reversed_z_ = camera ? camera->use_reversed_z : false;
+        }
+        system->hzb_build_mask_ |= context->mask;
+        ++system->hzb_reduce_count_;
+        return true;
     }
 
     bool GPUCullSystem::RecordReduceToCmd(graph::RenderCmdBuffer *cmd,

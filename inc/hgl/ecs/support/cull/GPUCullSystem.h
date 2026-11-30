@@ -41,6 +41,14 @@ namespace hgl::ecs
         TwoPhase // Requires EarlyDepthPrepass and LateDepthPrepass scheduler stages.
     };
 
+    /// 一次 scheduled HZB 归约属于哪一段；用作本帧构建来源的诊断位。
+    enum class HZBReductionPass : uint32_t
+    {
+        Early  = 1u << 0,   ///< EarlyDepthPrepass 之后
+        Final  = 1u << 1,   ///< LateDepthPrepass 之后
+        Single = 1u << 2,   ///< 单阶段 ForwardPass 之后
+    };
+
     /// 两阶段剔除诊断快照。仅在诊断会话（DebugBridge）中采集分流计数与世代哨兵。
     struct CullDiagnostics
     {
@@ -54,6 +62,14 @@ namespace hgl::ecs
         uint32_t history_read_index       = 0;
         uint32_t history_write_index      = 1;
         uint32_t zero_generation_entities = 0;
+
+        // ── 本帧 HZB 归约来源（纯 CPU 记账；用于确认 early/final 各自执行）──
+        uint32_t hzb_width                = 0;
+        uint32_t hzb_height               = 0;
+        uint32_t hzb_mip_count            = 0;
+        bool     hzb_reversed_z           = false;
+        uint32_t hzb_build_mask           = 0;   ///< HZBReductionPass 位或
+        uint32_t hzb_reduce_count         = 0;   ///< 本帧成功记录的归约遍数
     };
 
     /**
@@ -91,7 +107,8 @@ namespace hgl::ecs
         bool RecordInlineMainCull(graph::RenderCmdBuffer *cmd, CullPhaseMode phase_mode);
         bool AddScheduledHZBReduction(FramePassScheduler &scheduler,
                                       graph::Texture2D *depth_tex,
-                                      const char *pass_name);
+                                      const char *pass_name,
+                                      HZBReductionPass pass);
         bool RecordReduceToCmd(graph::RenderCmdBuffer *cmd,
                                graph::Texture2D *depth_tex);
 
@@ -645,6 +662,22 @@ namespace hgl::ecs
         HZBMode hzb_mode_ = HZBMode::Single;
         bool hzb_mode_config_valid_ = true;
         uint32_t cull_diagnostic_flags_ = 0u;
+
+        /// scheduled HZB 归约的 pass 上下文：区分 early/final/single，
+        /// 供本帧构建来源诊断。槽位按帧复用，避免裸 `this` 丢失 pass 身份。
+        struct ScheduledHZBReductionContext
+        {
+            GPUCullSystem *system = nullptr;
+            uint32_t mask = 0u;
+        };
+        static constexpr uint32_t kMaxScheduledHZBReductions = 4u;
+        ScheduledHZBReductionContext scheduled_hzb_contexts_[kMaxScheduledHZBReductions] = {};
+        uint32_t scheduled_hzb_context_count_ = 0u;
+        uint32_t scheduled_hzb_context_frame_ = 0xFFFFFFFFu;
+        uint32_t hzb_stats_frame_ = 0xFFFFFFFFu;
+        uint32_t hzb_build_mask_ = 0u;
+        uint32_t hzb_reduce_count_ = 0u;
+        bool hzb_stats_reversed_z_ = false;
 
         /// 批 1.3 C5：一次性告警闩改**每实例**（每个世界一个 GPUCullSystem 实例 ⇒ 实例级 = 世界级）。
         /// 原 `static bool` 是**进程级** ⇒ 第一个世界报过之后，第二个世界（如离屏世界）

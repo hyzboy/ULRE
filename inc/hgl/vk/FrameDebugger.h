@@ -171,6 +171,14 @@ public:
         uint32_t history_read_index         = 0;
         uint32_t history_write_index        = 1;
         uint32_t zero_gen_active_count      = 0;   ///< Active 且 generation == 0 的实体数
+
+        // ── 本帧 HZB 归约来源（CullDiagnostics 透传）──
+        uint32_t hzb_width                  = 0;
+        uint32_t hzb_height                 = 0;
+        uint32_t hzb_mip_count              = 0;
+        bool     hzb_reversed_z             = false;
+        uint32_t hzb_build_mask             = 0;   ///< bit0 Early / bit1 Final / bit2 Single
+        uint32_t hzb_reduce_count           = 0;
     };
 
     /// 提交后回填的两阶段剔除诊断；仅合并到同 world/frame 的最近快照。
@@ -186,6 +194,12 @@ public:
         uint32_t history_read_index   = 0;
         uint32_t history_write_index  = 1;
         uint32_t zero_gen_active_count = 0;
+        uint32_t hzb_width             = 0;
+        uint32_t hzb_height            = 0;
+        uint32_t hzb_mip_count         = 0;
+        bool     hzb_reversed_z        = false;
+        uint32_t hzb_build_mask        = 0;
+        uint32_t hzb_reduce_count      = 0;
     };
 
     struct CpuProfileSnapshot
