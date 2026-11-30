@@ -1,6 +1,6 @@
 # ECS Render System SKILL合集
 
-本目录包含15个SKILL文档，涵盖HGL自有库类型参考、CMCoreType底层库完整参考、CMCore线程/并发与异步文件IO、**CMMath数学库参考**、HGL日志系统、文件系统与IO流、添加新Component/System、系统分组、ExecutionPhase、RenderGraph、**级联阴影CSM**、**ECS架构解耦设计规范**、材质配方 TOML 资产规范和快速参考。
+本目录包含20个SKILL文档，涵盖HGL自有库类型参考、CMCoreType底层库完整参考、CMCore线程/并发与异步文件IO、**CMMath数学库参考**、HGL日志系统、文件系统与IO流、添加新Component/System、系统分组、ExecutionPhase、RenderGraph、**级联阴影CSM**、**ECS架构解耦设计规范**、**渲染诊断与资源同步追踪**、材质配方 TOML 资产规范和快速参考。
 
 ## ⚠️ 首先必读
 
@@ -17,6 +17,7 @@
 
 - 使用 MCP 工具 `get_render_health` / `get_pass_metrics` / `dump_render_target` / `dump_buffer`
 - 按 Camera -> Texture/Pipeline -> GPU Pass -> FBO/SSBO 的顺序归因
+- 资源同步问题用 `inspect_sync_trace` / `audit_sync_trace`：三态判定，正常捕获的整体结论是 UNKNOWN 而非 PASS
 - 遵循 Vulkan RH Z-up ZO 与正高度 viewport 投影约定
 
 ### 0. [SKILL_HGL_TYPES_REFERENCE.md](SKILL_HGL_TYPES_REFERENCE.md)

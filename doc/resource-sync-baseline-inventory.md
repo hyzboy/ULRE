@@ -388,3 +388,42 @@ pass[7]=UnifiedOpaquePass single_r=1 avail=0
 这条链的**上游**（为什么 pass 3–7 未就绪）仍是 U9，没有证据。但下游不再是 UNKNOWN：`no_gpu_history` 的成因已确定。
 
 结论上限：**HZB 双 phase 相对 single 的性能收益从未被验证**。这支分支的名字指向该收益，但收益本身没有证据。且由于 `HZBProductionEvidenceBaseline.generated.h` 的五项实测全 false，`SelectDefaultHZBMode` 保持 `Single` —— 也就是说 **two_phase 目前不是默认模式**。
+---
+
+## 表 8　S6 接入点（Open / Bridge / MCP）
+
+S6 不改变任何同步决策：它只把已经在记录的数据读出来。因此下表记录的是**接口与边界**，不是新的运行基线。
+
+| 层 | 位置 | 作用 | 边界 |
+|---|---|---|---|
+| 记录 | `SyncTrace::RecordUse`（`VKSyncTrace.cpp`） | 一条声明事件：身份/代际/range/stage/access/layout/read_write/source | 独立 `kMaxSyncUses=1024`，不挤占 4096 条 barrier；溢出只累计 `dropped_use_count` |
+| 记录 | `FramePassScheduler::RecordPassUses` | 把本 pass 的 `Use*` / `DeclareShadow*` 声明写进 trace | 在 `SetPassIdentity` 之后、发 barrier 之前；关闭态为空操作 |
+| 事务 | `EndFrame(SyncSubmitStatus)` | 四态落盘：`Submitted` / `Failed` / `NotSubmitted` / `Unknown` | 录制中止须先 `MarkRecordAborted()`，否则 `record_status` 会假报 `Recorded` |
+| Open | `get_sync_trace`（`DebugBridgeServer.cpp`） | 分页读取一个已发布 capture | 一页 ≤256 KiB（按编码字节）、≤256 条；游标只对不可变 capture 有效 |
+| MCP | `inspect_sync_trace` | 透传分页 | 不聚合、不跨页合并 |
+| MCP | `audit_sync_trace` | 有界取全页后跑 8 条规则 | ≤32 页 / ≤4096 事件，超限 `UNKNOWN` |
+
+### 8.1 schema 版本
+
+`kSyncTraceSchemaVersion` 由 **1 升到 2**（新增 `uses[]` 与 `dropped_use_count`）。MCP 侧接受 `{1, 2}`，其余返回 `UNKNOWN: unsupported_schema`。
+
+### 8.2 审计为什么正常捕获不报 PASS
+
+`submit_state` 规则对 `submit_status=submitted` 一律返回 `UNKNOWN`：提交只证明命令缓冲进了队列，要证明 GPU 执行完必须等 fence，而这条路径**刻意不引入任何 fence / 读回**。于是任何正常捕获的整体结论都是 `UNKNOWN` 而不是 `PASS`。
+
+这是有意的，与迁移计划 §4.3「不同步到 GPU 的已录制快照不能证明 GPU 已执行」一致。要读的是 `findings[]` 里的逐条状态，不是整体结论。`test_sync_trace_mcp.py::test_clean_capture_is_unknown_not_pass` 钉住了这一条，防止后人"顺手"把它改成 PASS。
+
+### 8.3 单元测试
+
+```powershell
+# C++
+ctest --test-dir build -C Release -R "^(TestSyncTrace|TestDebugBridgeLifecycle)$"
+# Python
+cd tools\ulre-mcp-server && python test_sync_trace_mcp.py
+```
+
+| 用例集 | 覆盖 |
+|---|---|
+| `TestSyncTrace`（+6） | use 字段保真/顺序、录制中止、`Unknown` 不被改写、64 位 world 选择、use 溢出 |
+| `TestDebugBridgeLifecycle`（+20） | 关闭态、无帧、全部参数拒绝路径、十六进制 mask、`declaration_source`、`limit=1` 两页、末页 `null`、9 帧后 `capture_expired` |
+| `test_sync_trace_mcp.py`（20） | 8 条规则三态、兼容映射、页数/事件数上限、两页拼接 |

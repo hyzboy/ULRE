@@ -1,7 +1,6 @@
 # Render Diagnostics Workflow
 
 ## Purpose
-
 Diagnose ULRE Vulkan rendering failures through engine-embedded telemetry instead of screenshots or third-party frame captures.
 
 ## Prerequisites
@@ -35,7 +34,8 @@ and bounded entity-sample coverage are explicit. See
 6. Use `analyze_capture` with the returned `metadata_path` for luminance, R32F depth, normals or surface. Debug View color has a binary alpha mask; swapchain statistics include background. Unknown color space requires an explicit override.
 7. For masked world-position bounds, request `color_depth` on the Debug View target and pass its depth `metadata_path` plus the same result's color `metadata_path` as `mask_metadata_path`. The pair must match group, frame, target, camera and viewport. Swapchain `clear_depth` is recorded from the actual full clear when known; otherwise it is null and depth analysis remains unavailable. Unmasked reconstruction still requires `allow_unverified_depth_producers`.
 8. `compare_captures` verifies compatible image layout and context when available. Strict captures require viewport/camera provenance. Ordinary offscreen captures may use explicit `allow_pixel_only_unverified: true` with `allow_unverified_context: true`; this reports scene/device/camera/viewport as unverified and is not a baseline verdict.
-9. Conclude with a reproducible root cause and the exact engine subsystem/file to change.
+9. When the symptom looks like data corruption or a tearing-like artifact rather than a bad pixel value, use `inspect_sync_trace` to read the recorded barrier for a specific `capture_id`, then `audit_sync_trace` to check the declarations against them. See "Resource synchronization trace" below for why the overall verdict is normally `UNKNOWN`.
+10. Conclude with a reproducible root cause and the exact engine subsystem/file to change.
 
 ## Two-phase cull and generation audit
 
@@ -77,6 +77,68 @@ and bounded entity-sample coverage are explicit. See
 frame invalidates part history instead of publishing it; other debug views keep
 publishing. For unattended finite-frame checks use `CB_DEBUG_VIEW=<mode>` with
 `CB_FRAMES=N`.
+
+## Resource synchronization trace
+
+Three tools, in increasing order of interpretation:
+
+| Tool | What it does | What it does not do |
+|---|---|---|
+| `get_sync_trace` (bridge method) | returns one page of a published capture: declared `use` events plus the barriers actually recorded | no aggregation, no fence, no readback |
+| `inspect_sync_trace` (MCP) | passes selectors and `capture_id`/`cursor`/`limit` straight through | does not merge pages or summarize |
+| `audit_sync_trace` (MCP) | pulls a capture's full page set and runs eight rules | does not claim GPU execution |
+
+Prerequisites: `ULRE_DEBUG.toml` must enable `vksync` (or `vksyncshadow`)
+before the frame is recorded. Enabling the channel later only affects frames
+recorded afterwards; the 8-frame history is what it is.
+
+Paging contract:
+
+- `world_id` + `frame_serial` may be given together; both omitted means the
+  newest capture. Giving only one means "any world" / "any serial".
+- Paging must pass `capture_id` and `cursor` together and must not also pass
+  a selector. Mixing them returns `cursor_requires_capture_id_only`.
+- `limit` defaults to 128, caps at 256, and is rejected outside `[1,256]`.
+- A page is truncated by real encoded bytes at 256 KiB. If one entry cannot
+  fit, the call fails with `entry_exceeds_page_byte_limit` rather than
+  returning a silently short page.
+- An evicted capture returns `capture_expired` with the latest id. It never
+  falls back to the newest capture.
+
+Serialization rules worth knowing when reading the JSON:
+
+- `stage`/`access` are `{"hex":"0x0000...","names":[...]}`. Never parse the
+  number form: 64-bit masks do not survive JavaScript numbers.
+- `capture_id`, `world_id`, `resource_id`, `generation`, `event_id` are
+  decimal **strings** for the same reason. `frame_serial` stays a number.
+- `events[]` is one ordered sequence where each entry carries
+  `"entry":"use"` or `"entry":"barrier"`. Uses come first, then barriers.
+- Manual barriers carry `"dependency_reasons":["reason_unknown"]`. That is
+  deliberate: the engine has no causal data for them and will not invent it.
+- `gpu_completion` is always `"unknown"`.
+
+`audit_sync_trace` rules and their three states:
+
+| Rule | PASS | FAIL | UNKNOWN |
+|---|---|---|---|
+| `declared_use_present` | declared uses exist | — | capture has no uses |
+| `capture_completeness` | no drops | — | any dropped event/use |
+| `submit_state` | — | submission failed | submitted (GPU completion unproven) or any other state |
+| `manual_barrier_reasons` | no manual barriers | — | any manual barrier |
+| `dependency_direction` | every barrier has a destination scope and a valid source | empty destination, or empty source that is not a layout transition | — |
+| `layout_continuity` | every image chain connects | a chain breaks | no image barriers |
+| `generation_consistency` | one generation per resource id | same id, two generations | no identities |
+| `boundary_order` | acquire → submit → present in order | out of order | fewer than two boundaries observed |
+
+Overall status is `FAIL` if any rule fails, else `UNKNOWN` if any rule is
+unknown, else `PASS`. **A normal capture therefore reports `UNKNOWN`**, not
+`PASS`: `submit_state` cannot be `PASS` without a fence, and this path never
+adds one. Read the per-rule findings, not just the overall status.
+
+Compatibility: an engine without the method returns
+`UNKNOWN: bridge_method_unavailable`; an unrecognized `schema_version`
+returns `UNKNOWN: unsupported_schema`; a disabled channel returns
+`UNKNOWN: sync_trace_channel_disabled`.
 
 ## Camera contract
 
