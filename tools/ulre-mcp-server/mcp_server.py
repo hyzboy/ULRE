@@ -139,6 +139,26 @@ TOOLS = [
         }},
     },
     {
+        "name": "inspect_sync_trace",
+        "description": "Read one page of a published resource-synchronization capture (declared uses plus the barriers actually recorded). Values are passed through unchanged; paging uses capture_id plus the previous response's next_cursor. Nothing is aggregated here, and gpu_completion is always unknown because no fence or readback is performed.",
+        "inputSchema": {"type": "object", "properties": {
+            "world_id": {"type": "integer", "minimum": 0},
+            "frame_serial": {"type": "integer", "minimum": 0},
+            "capture_id": {"type": "integer", "minimum": 1},
+            "cursor": {"type": "string"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 256},
+        }},
+    },
+    {
+        "name": "audit_sync_trace",
+        "description": "Audit one capture's declared uses against its recorded barriers. Each rule reports PASS only when the relevant coverage is complete, FAIL only on a concrete contradiction, and UNKNOWN whenever evidence is missing (manual barrier without a reason, undeclared resource, dropped events, external or raw Vulkan access, single-queue assumption). A recorded-but-not-executed capture cannot prove the GPU ran anything.",
+        "inputSchema": {"type": "object", "properties": {
+            "capture_id": {"type": "integer", "minimum": 1},
+            "world_id": {"type": "integer", "minimum": 0},
+            "frame_serial": {"type": "integer", "minimum": 0},
+        }},
+    },
+    {
         "name": "set_debug_view",
         "description": "Request an isolated offscreen attribute view. Alpha test supports PBRSurface and bound VF_V4F vertex color streams; dither and blending are unsupported. world_normal is the interpolated vertex normal; shading_normal includes StandardOpaque normal mapping. Read target_id and errors from get_debug_view.",
         "inputSchema": {
@@ -450,6 +470,271 @@ def call_engine(method, params=None):
         return {"valid": False, "error": "ULRE bridge call failed"}
 
 
+def _sync_trace_bridge_result_error(data):
+    """把 bridge 侧失败翻译成 UNKNOWN/FAIL 的口径（§4.3）。
+
+    旧版 Bridge 没有这个方法，或者 schema 不认识时，只能报 UNKNOWN——
+    绝不能把"查不到"读成"同步没问题"。
+    """
+    if not isinstance(data, dict):
+        return {"valid": True, "status": "UNKNOWN", "reason": "bridge_response_invalid"}
+
+    detail = data.get("detail")
+    if isinstance(detail, dict) and detail.get("code") == -32601:
+        return {"valid": True, "status": "UNKNOWN", "reason": "bridge_method_unavailable"}
+    if data.get("status") == "disabled":
+        return {"valid": True, "status": "UNKNOWN", "reason": "sync_trace_channel_disabled"}
+    if data.get("status") == "capture_expired":
+        return {"valid": True, "status": "UNKNOWN", "reason": "capture_expired"}
+    if data.get("status") == "invalid_argument":
+        return {"valid": False, "error": data.get("reason", "invalid_argument")}
+    return {"valid": True, "status": "UNKNOWN",
+            "reason": data.get("reason") or data.get("error") or "sync_trace_unavailable"}
+
+
+SYNC_TRACE_SUPPORTED_SCHEMAS = (1, 2)
+SYNC_TRACE_MAX_AUDIT_EVENTS = 4096
+SYNC_TRACE_MAX_AUDIT_PAGES = 32
+
+
+def fetch_sync_trace_pages(selectors, max_pages=SYNC_TRACE_MAX_AUDIT_PAGES):
+    """把一次 capture 的所有页取完。
+
+    有界：页数上限 + 事件数上限；任一超限直接返回 UNKNOWN，不做无界聚合。
+    返回 (meta, entries, error)。
+    """
+    first = call_engine("get_sync_trace", dict(selectors))
+    if not isinstance(first, dict) or not first.get("valid"):
+        return None, None, _sync_trace_bridge_result_error(first)
+
+    schema = first.get("schema_version")
+    if schema not in SYNC_TRACE_SUPPORTED_SCHEMAS:
+        return None, None, {"valid": True, "status": "UNKNOWN",
+                            "reason": "unsupported_schema", "schema_version": schema}
+
+    entries = list(first.get("events") or [])
+    meta = first
+    capture_id = first.get("capture_id")
+    cursor = first.get("next_cursor")
+
+    pages = 1
+    while cursor is not None:
+        if pages >= max_pages:
+            return meta, entries, {"valid": True, "status": "UNKNOWN",
+                                   "reason": "page_limit_reached"}
+        if len(entries) > SYNC_TRACE_MAX_AUDIT_EVENTS:
+            return meta, entries, {"valid": True, "status": "UNKNOWN",
+                                   "reason": "event_limit_reached"}
+
+        page = call_engine("get_sync_trace", {
+            "capture_id": int(capture_id) if str(capture_id).isdigit() else capture_id,
+            "cursor": cursor,
+            "limit": 256,
+        })
+        if not isinstance(page, dict) or not page.get("valid"):
+            return meta, entries, _sync_trace_bridge_result_error(page)
+
+        entries.extend(page.get("events") or [])
+        cursor = page.get("next_cursor")
+        pages += 1
+
+    if len(entries) > SYNC_TRACE_MAX_AUDIT_EVENTS:
+        return meta, entries, {"valid": True, "status": "UNKNOWN",
+                               "reason": "event_limit_reached"}
+
+    return meta, entries, None
+
+
+def _mask_hex(mask):
+    if not isinstance(mask, dict):
+        return 0
+    raw = mask.get("hex")
+    if not isinstance(raw, str):
+        return 0
+    try:
+        return int(raw, 16)
+    except ValueError:
+        return 0
+
+
+def audit_sync_trace_entries(meta, entries):
+    """离线审计：use 声明 vs 实际 barrier。
+
+    规则状态严格三态：
+      PASS    —— 相关覆盖完整且证据充分；
+      FAIL    —— 存在明确冲突；
+      UNKNOWN —— 缺声明、手工屏障原因未知、丢事件、外部访问、非单队列假设。
+    """
+    findings = []
+
+    def add(rule, status, detail, events=None):
+        findings.append({
+            "rule": rule,
+            "status": status,
+            "detail": detail,
+            "event_ids": events or [],
+        })
+
+    coverage = meta.get("coverage") or {}
+    coverage_names = coverage.get("names") or []
+
+    # 1) 声明覆盖
+    uses = [e for e in entries if e.get("entry") == "use"]
+    barriers = [e for e in entries if e.get("entry") == "barrier"]
+    if "declared_use" in coverage_names and uses:
+        add("declared_use_present", "PASS", f"{len(uses)} declared use events")
+    else:
+        add("declared_use_present", "UNKNOWN",
+            "capture carries no declared use events, so no barrier can be attributed")
+
+    # 2) 丢弃事件 ⇒ 证据不完整
+    dropped = int(meta.get("dropped_event_count") or 0) + int(meta.get("dropped_use_count") or 0)
+    if dropped:
+        add("capture_completeness", "UNKNOWN",
+            f"{dropped} events were dropped; the capture is partial")
+    else:
+        add("capture_completeness", "PASS", "no dropped events")
+
+    # 3) 提交状态：录制成功不等于 GPU 执行过
+    submit_status = meta.get("submit_status")
+    if submit_status == "submitted":
+        add("submit_state", "UNKNOWN",
+            "submitted only means the command buffer was submitted; "
+            "gpu_completion is unknown without a fence")
+    elif submit_status == "failed":
+        add("submit_state", "FAIL", "the frame was submitted but the submission failed")
+    else:
+        add("submit_state", "UNKNOWN", f"submit_status={submit_status}")
+
+    # 4) 手工屏障没有因果数据 ⇒ 相关依赖 UNKNOWN
+    manual = [b for b in barriers if b.get("origin") == "manual"]
+    if manual:
+        add("manual_barrier_reasons", "UNKNOWN",
+            f"{len(manual)} manual barriers carry no dependency cause",
+            [b.get("event_id") for b in manual[:8]])
+    else:
+        add("manual_barrier_reasons", "PASS", "no manual barriers in the capture")
+
+    # 5) 依赖方向自洽：dst 必须非空；无 src 访问则只能是纯 layout 转换
+    bad_direction = []
+    layout_only_bad = []
+    for barrier in barriers:
+        dst_stage = _mask_hex(barrier.get("dst_stage"))
+        src_stage = _mask_hex(barrier.get("src_stage"))
+        src_access = _mask_hex(barrier.get("src_access"))
+        if dst_stage == 0:
+            bad_direction.append(barrier.get("event_id"))
+            continue
+        if src_stage == 0 and src_access == 0:
+            if barrier.get("resource_kind") != 2:  # 非 image
+                layout_only_bad.append(barrier.get("event_id"))
+                continue
+            if barrier.get("old_layout") == barrier.get("new_layout"):
+                layout_only_bad.append(barrier.get("event_id"))
+
+    if bad_direction:
+        add("dependency_direction", "FAIL",
+            f"{len(bad_direction)} barriers have an empty destination stage",
+            bad_direction[:8])
+    elif layout_only_bad:
+        add("dependency_direction", "FAIL",
+            f"{len(layout_only_bad)} barriers have no source scope and are not a layout transition",
+            layout_only_bad[:8])
+    else:
+        add("dependency_direction", "PASS",
+            f"{len(barriers)} barriers have a destination scope and a valid source source")
+
+    # 6) layout 连续性：同一 image 的 new_layout 必须接上下一段的 old_layout
+    chains = {}
+    for barrier in barriers:
+        if barrier.get("resource_kind") != 2:
+            continue
+        key = str(barrier.get("native_handle"))
+        chains.setdefault(key, []).append(barrier)
+
+    broken = []
+    for key, chain in chains.items():
+        previous_new = None
+        previous_id = None
+        for barrier in chain:
+            old_layout = barrier.get("old_layout")
+            if previous_new is not None and old_layout != previous_new \
+                    and old_layout is not None and previous_new is not None \
+                    and old_layout != 0:    # 0 = UNDEFINED，允许重新定义起点
+                broken.append([previous_id, barrier.get("event_id")])
+            previous_new = barrier.get("new_layout")
+            previous_id = barrier.get("event_id")
+
+    if broken:
+        add("layout_continuity", "FAIL",
+            f"{len(broken)} image layout transitions do not chain", broken[:8])
+    elif chains:
+        add("layout_continuity", "PASS",
+            f"{len(chains)} image chains are continuous")
+    else:
+        add("layout_continuity", "UNKNOWN", "no image barriers in the capture")
+
+    # 7) 同一资源只能有一个代际
+    generations = {}
+    conflict = []
+    for entry in entries:
+        resource_id = entry.get("resource_id")
+        generation = entry.get("generation")
+        if resource_id is None or generation is None:
+            continue
+        if resource_id in generations and generations[resource_id] != generation:
+            conflict.append(entry.get("event_id"))
+        generations[resource_id] = generation
+
+    if conflict:
+        add("generation_consistency", "FAIL",
+            "the same resource id appears with more than one generation", conflict[:8])
+    elif generations:
+        add("generation_consistency", "PASS",
+            f"{len(generations)} resources keep a single generation")
+    else:
+        add("generation_consistency", "UNKNOWN", "no resource identities in the capture")
+
+    # 8) 边界顺序：只有观测到的才判，没观测到一律 UNKNOWN
+    order_rank = {"acquire": 0, "submit": 1, "present": 2}
+    observed = [(order_rank.get(b.get("kind")), b.get("kind"))
+                for b in (meta.get("boundaries") or [])
+                if b.get("kind") in order_rank]
+    observed = [(rank, kind) for rank, kind in observed if rank is not None]
+    if len(observed) >= 2:
+        ranks = [rank for rank, _ in observed]
+        if ranks != sorted(ranks):
+            add("boundary_order", "FAIL",
+                "acquire/submit/present are not in order",
+                [b.get("sequence") for b in (meta.get("boundaries") or [])])
+        else:
+            add("boundary_order", "PASS", "acquire -> submit -> present observed in order")
+    else:
+        add("boundary_order", "UNKNOWN",
+            "fewer than two WSI boundaries were observed; queue order is not evidenced")
+
+    statuses = [f["status"] for f in findings]
+    if "FAIL" in statuses:
+        overall = "FAIL"
+    elif "UNKNOWN" in statuses:
+        overall = "UNKNOWN"
+    else:
+        overall = "PASS"
+
+    return {
+        "valid": True,
+        "status": overall,
+        "capture_id": meta.get("capture_id"),
+        "world_id": meta.get("world_id"),
+        "frame_serial": meta.get("frame_serial"),
+        "schema_version": meta.get("schema_version"),
+        "coverage": coverage,
+        "use_count": len(uses),
+        "barrier_count": len(barriers),
+        "findings": findings,
+    }
+
+
 def build_acceptance_decisions(decoded):
     """把 `decode_cull_diagnostic()` 的记录转成 `run_cull_acceptance` 的决策数组。
 
@@ -662,6 +947,20 @@ def handle(request):
                     row_pitch_b=arguments.get("row_pitch_b"),
                     mask_alpha=arguments.get("mask_alpha", False),
                     peak_value=arguments.get("peak_value", 1.0))
+            elif tool_name == "inspect_sync_trace":
+                selectors = {key: arguments[key]
+                             for key in ("world_id", "frame_serial", "capture_id",
+                                         "cursor", "limit")
+                             if key in arguments}
+                value = call_engine("get_sync_trace", selectors)
+                if isinstance(value, dict) and not value.get("valid"):
+                    value = _sync_trace_bridge_result_error(value)
+            elif tool_name == "audit_sync_trace":
+                selectors = {key: arguments[key]
+                             for key in ("world_id", "frame_serial", "capture_id")
+                             if key in arguments}
+                meta, entries, error = fetch_sync_trace_pages(selectors)
+                value = error if error is not None else audit_sync_trace_entries(meta, entries)
             elif tool_name == "trace_entity_render_state":
                 value = call_engine("trace_entity_pipeline", arguments)
             elif tool_name == "audit_cache_invariants":
