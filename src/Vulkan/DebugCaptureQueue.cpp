@@ -41,6 +41,7 @@ namespace hgl::graph
             uint32_t buffer_height=0;
             uint32_t buffer_mip_count=0;
             bool buffer_reversed_z=false;
+            uint64_t buffer_generation=0;
             AnsiString name;
             uint32_t color_count=0;
             VkFormat color_formats[8]{};
@@ -57,6 +58,12 @@ namespace hgl::graph
             DebugCaptureQueue::Result requests[kMaxRequests]{};
             uint64_t next_target=1;
             uint64_t next_request=1;
+            // 当前渲染帧的真实身份（由 WorldRenderRunner 在帧边界设置）。附件捕获据此
+            // 盖章 source_world_id/source_frame_serial，与 HZB 缓冲捕获使用同一帧序列号域，
+            // 使独立源深度与 HZB 金字塔可做同帧绑定（D4）。
+            uint64_t frame_source_world=0;
+            uint64_t frame_source_serial=0;
+            uint64_t next_buffer_generation=1;
         };
 
         QueueState &Queue()
@@ -229,6 +236,8 @@ namespace hgl::graph
                 json+=AnsiString::numberOf(result.source_world_id);
                 json+=",\"source_frame_serial\":";
                 json+=AnsiString::numberOf(result.source_frame_serial);
+                json+=",\"resource_generation\":";
+                json+=AnsiString::numberOf(result.buffer_generation);
                 json+=",\"offset\":";
                 json+=AnsiString::numberOf(result.buffer_offset);
                 if(result.buffer_width && result.buffer_height)
@@ -556,6 +565,14 @@ namespace hgl::graph
             }
     }
 
+    void DebugCaptureQueue::SetFrameSource(uint64_t world_id,uint64_t frame_serial)
+    {
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        queue.frame_source_world=world_id;
+        queue.frame_source_serial=frame_serial;
+    }
+
     void DebugCaptureQueue::RecordDepthClear(uint64_t target_id,bool full_clear,float value)
     {
         if(!target_id) return;
@@ -674,6 +691,7 @@ namespace hgl::graph
                 target.buffer_height=buffer_height;
                 target.buffer_mip_count=buffer_mip_count;
                 target.buffer_reversed_z=buffer_reversed_z;
+                target.buffer_generation=queue.next_buffer_generation++;
                 if(name) target.name=name;
                 buffer->debug_capture_id=target.id;
                 return target.id;
@@ -699,6 +717,8 @@ namespace hgl::graph
                 AppendJSONString(json,target.name.c_str());
                 json+=",\"size\":";
                 json+=AnsiString::numberOf(target.buffer_size);
+                json+=",\"resource_generation\":";
+                json+=AnsiString::numberOf(target.buffer_generation);
                 json+=",\"usage\":";
                 json+=AnsiString::numberOf(target.buffer_usage);
                 if(target.buffer_width && target.buffer_height)
@@ -1006,6 +1026,8 @@ namespace hgl::graph
             json+=AnsiString::numberOf(result.source_world_id);
             json+=",\"source_frame_serial\":";
             json+=AnsiString::numberOf(result.source_frame_serial);
+            json+=",\"resource_generation\":";
+            json+=AnsiString::numberOf(result.buffer_generation);
             json+=",\"offset\":";
             json+=AnsiString::numberOf(result.buffer_offset);
             if(result.buffer_width && result.buffer_height)
@@ -1033,6 +1055,13 @@ namespace hgl::graph
              :result.attachment==Attachment::Buffer?"buffer":"color_depth";
         json+="\",\"frame_id\":";
         json+=AnsiString::numberOf(result.frame_id);
+        if(result.source!=Source::Buffer)
+        {
+            json+=",\"source_world_id\":";
+            json+=AnsiString::numberOf(result.source_world_id);
+            json+=",\"source_frame_serial\":";
+            json+=AnsiString::numberOf(result.source_frame_serial);
+        }
         json+=",\"width\":";
         json+=AnsiString::numberOf(result.width);
         json+=",\"height\":";
@@ -1108,6 +1137,8 @@ namespace hgl::graph
                         entry.state=State::Capturing;
                         result=entry;
                         result.source=registered->source;
+                        result.source_world_id=queue.frame_source_world;
+                        result.source_frame_serial=queue.frame_source_serial;
                         if(registered->frame_id==frame_id)
                         {
                             result.camera=registered->camera;
@@ -1215,6 +1246,7 @@ namespace hgl::graph
                     entry.state=State::Capturing;
                     entry.source_world_id=source_world_id;
                     entry.source_frame_serial=source_frame_serial;
+                    entry.buffer_generation=target->buffer_generation;
                     entry.buffer_width=target->buffer_width;
                     entry.buffer_height=target->buffer_height;
                     entry.buffer_mip_count=target->buffer_mip_count;

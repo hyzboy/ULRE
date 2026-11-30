@@ -46,6 +46,7 @@ class ChunkedCapture(unittest.TestCase):
             if tool == "get_capture_status":
                 return {"state": "succeeded", "dump_path": state["dump"],
                         "source_frame_serial": serial,
+                        "source_world_id": 1, "resource_generation": 1,
                         "bytes": state["size"]}
             raise AssertionError(f"unexpected tool {tool}")
         return call
@@ -61,6 +62,9 @@ class ChunkedCapture(unittest.TestCase):
         self.assertEqual(out.read_bytes(), blob)
         self.assertTrue(res["same_frame"])
         self.assertEqual(res["source_frame_serials"], [7])
+        self.assertEqual(res["frame_serial"], 7)
+        self.assertEqual(res["world_id"], 1)
+        self.assertEqual(res["resource_generation"], 1)
 
     def test_chunk_size_mismatch_is_invalid(self):
         blob = b"\x00" * 8192
@@ -92,13 +96,75 @@ class ChunkedCapture(unittest.TestCase):
                 state["dump"] = str(dump)
                 return {"request_id": 1}
             return {"state": "succeeded", "dump_path": state["dump"],
-                    "source_frame_serial": next(serials)}
+                    "source_frame_serial": next(serials),
+                    "source_world_id": 1, "resource_generation": 1}
         with mock.patch.object(run_d4, "CAPTURE_CHUNK_BYTES", 4096), \
              mock.patch.object(run_d4.mcp_server, "call_engine", call):
             res = run_d4.capture_hzb_dump(1, len(blob), self.tmp / "o.bin")
-        self.assertTrue(res["valid"])
-        self.assertFalse(res["same_frame"])
-        self.assertEqual(res["source_frame_serials"], [3, 9])
+        self.assertFalse(res["valid"])
+        self.assertEqual(res["error"], "capture_frame_identity_inconsistent")
+        self.assertEqual(res["frame_serials"], [3, 9])
+
+    def test_zero_records_missing_serial_invalid(self):
+        # 零有效帧身份记录（serial 缺失/0）不得被判为同帧。
+        blob = b"\x00" * 4096
+        state = {}
+
+        def call(tool, args):
+            if tool == "capture_buffer":
+                dump = self.tmp / "z.bin"
+                dump.write_bytes(b"\x00" * args["size"])
+                state["dump"] = str(dump)
+                return {"request_id": 1}
+            return {"state": "succeeded", "dump_path": state["dump"],
+                    "source_world_id": 1, "resource_generation": 1}
+        with mock.patch.object(run_d4, "CAPTURE_CHUNK_BYTES", 4096), \
+             mock.patch.object(run_d4.mcp_server, "call_engine", call):
+            res = run_d4.capture_hzb_dump(1, len(blob), self.tmp / "o.bin")
+        self.assertFalse(res["valid"])
+        self.assertEqual(res["error"], "capture_missing_frame_serial")
+
+    def test_cross_world_invalid(self):
+        blob = b"\x00" * 8192
+        worlds = iter([1, 2])
+        state = {}
+
+        def call(tool, args):
+            if tool == "capture_buffer":
+                dump = self.tmp / f"w_{args['offset']}.bin"
+                dump.write_bytes(b"\x00" * args["size"])
+                state["dump"] = str(dump)
+                return {"request_id": 1}
+            return {"state": "succeeded", "dump_path": state["dump"],
+                    "source_frame_serial": 7,
+                    "source_world_id": next(worlds), "resource_generation": 1}
+        with mock.patch.object(run_d4, "CAPTURE_CHUNK_BYTES", 4096), \
+             mock.patch.object(run_d4.mcp_server, "call_engine", call):
+            res = run_d4.capture_hzb_dump(1, len(blob), self.tmp / "o.bin")
+        self.assertFalse(res["valid"])
+        self.assertEqual(res["error"], "capture_frame_identity_inconsistent")
+        self.assertEqual(res["world_ids"], [1, 2])
+
+    def test_cross_generation_invalid(self):
+        blob = b"\x00" * 8192
+        gens = iter([4, 5])
+        state = {}
+
+        def call(tool, args):
+            if tool == "capture_buffer":
+                dump = self.tmp / f"g_{args['offset']}.bin"
+                dump.write_bytes(b"\x00" * args["size"])
+                state["dump"] = str(dump)
+                return {"request_id": 1}
+            return {"state": "succeeded", "dump_path": state["dump"],
+                    "source_frame_serial": 7, "source_world_id": 1,
+                    "resource_generation": next(gens)}
+        with mock.patch.object(run_d4, "CAPTURE_CHUNK_BYTES", 4096), \
+             mock.patch.object(run_d4.mcp_server, "call_engine", call):
+            res = run_d4.capture_hzb_dump(1, len(blob), self.tmp / "o.bin")
+        self.assertFalse(res["valid"])
+        self.assertEqual(res["error"], "capture_frame_identity_inconsistent")
+        self.assertEqual(res["resource_generations"], [4, 5])
 
 
 class ComparatorExitMapping(unittest.TestCase):
@@ -115,8 +181,8 @@ class ComparatorExitMapping(unittest.TestCase):
         with mock.patch.object(run_d4, "COMPARATOR_EXE",
                                Path(sys.executable)), \
              mock.patch.object(run_d4.subprocess, "run", return_value=fake):
-            return run_d4.run_comparator(self.tmp / "d.bin", 8, 8, 4, True,
-                                         json_out)
+            return run_d4.run_comparator(self.tmp / "d.bin", self.tmp / "s.bin",
+                                         8, 8, 4, True, json_out)
 
     def test_exit0_pass(self):
         res = self._run(0, {"valid": True, "match": True, "mismatch_count": 0})
@@ -159,24 +225,151 @@ class BufferAvailability(unittest.TestCase):
         self.assertTrue(res["valid"])
         self.assertEqual(res["buffer"]["resource_id"], 5)
 
+    def test_early_buffer_not_exposed(self):
+        # 引擎只暴露 final HZB；early 时机找不到分离缓冲 → 不可用（不得冒充）。
+        buf = {"name": run_d4.HZB_BUFFER_NAME, "available": True,
+               "mip_count": 4, "width": 8, "height": 8, "size": 100,
+               "resource_id": 5}
+        with mock.patch.object(run_d4.mcp_server, "call_engine",
+                               return_value={"buffers": [buf]}), \
+             mock.patch.object(run_d4.time, "monotonic",
+                               side_effect=[0.0, 0.0, 100.0]):
+            res = run_d4.find_hzb_buffer(1.0, name=run_d4.HZB_EARLY_BUFFER_NAME)
+        self.assertFalse(res["valid"])
+        self.assertEqual(res["error"], "hzb_buffer_unavailable")
+
 
 class GateAggregation(unittest.TestCase):
-    def test_first_frame_edge_excluded_from_gate(self):
-        # 复刻 main 的门禁聚合：first_frame_edge 的 UNKNOWN 不算失败。
-        timings = [
-            {"scenario": "single_normal", "status": "PASS"},
-            {"scenario": "two_phase_normal", "status": "PASS"},
-            {"scenario": "first_frame_edge", "status": "UNKNOWN"},
-        ]
-        selftest = {"status": "PASS"}
-        gated = [t for t in timings if t["scenario"] != "first_frame_edge"]
-        all_results = [selftest] + gated
+    def _gate(self, timings):
+        # 复刻 main 的 D4 v2 门禁聚合：first_frame_edge 排除；early/final 双时机须独立 PASS。
+        for t in timings:
+            t["gate_included"] = t["scenario"] != "first_frame_edge"
+        gated = [t for t in timings if t["gate_included"]]
+        all_results = [{"status": "PASS"}] + gated
         failed = [r for r in all_results if r["status"] == "FAIL"]
-        unknown = [r for r in all_results if r["status"] == "UNKNOWN"]
         passed = [r for r in all_results if r["status"] == "PASS"]
-        gate = ("PASS" if len(passed) == len(all_results)
+        stages_passed = {t.get("stage") for t in gated if t["status"] == "PASS"}
+        stages_covered = {"early", "final"} <= stages_passed
+        return ("PASS" if (len(passed) == len(all_results) and stages_covered)
                 else ("FAIL" if failed else "UNKNOWN"))
-        self.assertEqual(gate, "PASS")
+
+    def test_first_frame_edge_excluded_from_gate(self):
+        timings = [
+            {"scenario": "final_single", "stage": "final", "status": "PASS"},
+            {"scenario": "early_two_phase", "stage": "early", "status": "PASS"},
+            {"scenario": "first_frame_edge", "stage": "final", "status": "UNKNOWN"},
+        ]
+        self.assertEqual(self._gate(timings), "PASS")
+
+    def test_missing_early_stage_unknown(self):
+        timings = [
+            {"scenario": "final_single", "stage": "final", "status": "PASS"},
+            {"scenario": "final_two_phase", "stage": "final", "status": "PASS"},
+        ]
+        self.assertEqual(self._gate(timings), "UNKNOWN")
+
+    def test_early_unknown_blocks_gate(self):
+        timings = [
+            {"scenario": "final_single", "stage": "final", "status": "PASS"},
+            {"scenario": "early_two_phase", "stage": "early", "status": "UNKNOWN"},
+        ]
+        self.assertEqual(self._gate(timings), "UNKNOWN")
+
+    def test_any_fail_blocks_gate(self):
+        timings = [
+            {"scenario": "final_single", "stage": "final", "status": "PASS"},
+            {"scenario": "early_two_phase", "stage": "early", "status": "FAIL"},
+        ]
+        self.assertEqual(self._gate(timings), "FAIL")
+
+
+class SourceDepthUnpack(unittest.TestCase):
+    def test_d32_sfloat_roundtrip(self):
+        import struct
+        vals = (0.0, 0.25, 0.5, 1.0)
+        raw = struct.pack("<4f", *vals)
+        out = run_d4._unpack_depth(raw, 2, 2, 8, 4, 126)
+        self.assertEqual(struct.unpack("<4f", out), vals)
+
+    def test_d24_unorm(self):
+        import struct
+        raw = struct.pack("<I", 0x800000)
+        out = run_d4._unpack_depth(raw, 1, 1, 4, 4, 129)
+        self.assertAlmostEqual(struct.unpack("<f", out)[0],
+                               0x800000 / 16777215.0, places=6)
+
+    def test_row_pitch_padding_ignored(self):
+        import struct
+        raw = struct.pack("<2f", 0.1, 0.9) + b"\x00" * 8   # row_pitch 16
+        out = run_d4._unpack_depth(raw, 2, 1, 16, 4, 126)
+        got = struct.unpack("<2f", out)
+        self.assertAlmostEqual(got[0], 0.1, places=6)
+        self.assertAlmostEqual(got[1], 0.9, places=6)
+
+    def test_unsupported_format_none(self):
+        self.assertIsNone(run_d4._unpack_depth(b"\x00" * 16, 2, 2, 8, 4, 999))
+
+    def test_short_raw_none(self):
+        self.assertIsNone(run_d4._unpack_depth(b"\x00" * 4, 2, 2, 8, 4, 126))
+
+
+class SourceCaptureBinding(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_source_capture_ok(self):
+        import struct
+        dump = self.tmp / "depth.bin"
+        dump.write_bytes(struct.pack("<4f", 0.1, 0.2, 0.3, 0.4))
+
+        def call(tool, args):
+            if tool == "list_capture_targets":
+                return {"targets": [{"target_id": 3, "source": "swapchain",
+                                     "attachments": ["color", "depth"]}]}
+            if tool == "capture_frame":
+                self.assertEqual(args["attachment"], "depth")
+                return {"request_id": 50}
+            if tool == "get_capture_status":
+                return {"state": "succeeded", "dump_path": str(dump),
+                        "width": 2, "height": 2, "row_pitch": 8,
+                        "pixel_size": 4, "format": 126,
+                        "source_frame_serial": 7, "source_world_id": 1}
+            raise AssertionError(f"unexpected tool {tool}")
+        with mock.patch.object(run_d4.mcp_server, "call_engine", call):
+            res = run_d4.capture_source_depth(self.tmp / "src.bin", 5.0)
+        self.assertTrue(res["valid"], res)
+        self.assertEqual(res["frame_serial"], 7)
+        self.assertEqual(res["world_id"], 1)
+        self.assertEqual(res["width"], 2)
+        self.assertEqual(len((self.tmp / "src.bin").read_bytes()), 16)
+
+    def test_no_depth_target_unavailable(self):
+        with mock.patch.object(run_d4.mcp_server, "call_engine",
+                               return_value={"targets": []}):
+            res = run_d4.capture_source_depth(self.tmp / "s.bin", 1.0)
+        self.assertFalse(res["valid"])
+        self.assertEqual(res["error"], "depth_target_unavailable")
+
+    def test_missing_frame_serial_invalid(self):
+        import struct
+        dump = self.tmp / "depth.bin"
+        dump.write_bytes(struct.pack("<f", 0.5))
+
+        def call(tool, args):
+            if tool == "list_capture_targets":
+                return {"targets": [{"target_id": 3, "source": "swapchain",
+                                     "attachments": ["depth"]}]}
+            if tool == "capture_frame":
+                return {"request_id": 50}
+            return {"state": "succeeded", "dump_path": str(dump),
+                    "width": 1, "height": 1, "row_pitch": 4, "pixel_size": 4,
+                    "format": 126, "source_world_id": 1}
+        with mock.patch.object(run_d4.mcp_server, "call_engine", call):
+            res = run_d4.capture_source_depth(self.tmp / "s.bin", 5.0)
+        self.assertFalse(res["valid"])
+        self.assertEqual(res["error"], "source_capture_missing_frame_serial")
 
 
 if __name__ == "__main__":

@@ -73,6 +73,7 @@ namespace hgl::graph
             uint32_t buffer_height=0;
             uint32_t buffer_mip_count=0;
             bool buffer_reversed_z=false;
+            uint64_t buffer_generation=0;
             char path[1024]{};
             char metadata_path[1024]{};
             const char *error=nullptr;
@@ -110,6 +111,8 @@ namespace hgl::graph
         static bool HasQueued(uint64_t target_id);
         static AnsiString GetResultJSON(uint64_t request_id);
         static void BeginFrame(uint64_t target_id,uint64_t frame_id,uint32_t debug_mode=0);
+        // 设置当前渲染帧的真实身份（world_id + 全局 frame_serial），供附件捕获盖章。
+        static void SetFrameSource(uint64_t world_id,uint64_t frame_serial);
         static void RecordDepthClear(uint64_t target_id,bool full_clear,float value);
         static void RecordCamera(uint64_t target_id,const CameraInfo *camera);
         static bool CopyCamera(uint64_t from_target,uint64_t to_target,uint64_t frame_id);

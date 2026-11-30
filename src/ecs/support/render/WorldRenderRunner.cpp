@@ -22,6 +22,7 @@
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
+#include <hgl/vk/DebugCaptureQueue.h>
 #include <hgl/graph/render/RenderContext.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/GraphModuleManager.h>
@@ -515,6 +516,8 @@ namespace hgl::ecs
         // 帧作用域：身份与开关在进入时确定；提交结果在 EndManagedRenderFrame 收口。
         graph::SyncTrace::RefreshEnabledFromChannel();
         graph::SyncTrace::BeginFrame(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
+        // 附件捕获（独立源深度）与 HZB 缓冲捕获共用此真实帧身份，供 D4 同帧绑定。
+        graph::DebugCaptureQueue::SetFrameSource(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
 
         return true;
     }

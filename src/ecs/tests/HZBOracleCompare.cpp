@@ -1,16 +1,19 @@
 // D4 双时机 HZB 真实深度对拍工具。
 //
-// 复用 HZBDiagnosticOracle（不重写归约）：把 GPU 捕获的整条 HZB Mip 链
-// （r32f_ssbo / ceil_half_mip_chain）读回，以 mip0 为源跑 CPU oracle，
-// 逐 mip 逐 texel 按 IEEE-754 位模式对拍。HZB mip0 即源深度的 texelFetch，
-// 因此**单次 buffer 捕获**就给出跨所有 mip 的同帧证据（同一 source_frame_serial）。
-// early/final 共用同一 hzb_reduce.comp 归约核，仅源深度不同，故位级证明覆盖两者数学。
+// 复用 HZBDiagnosticOracle（不重写归约）：以**独立真实源深度**为 oracle 输入，
+// 把 GPU 捕获的整条 HZB Mip 链（r32f_ssbo / ceil_half_mip_chain）读回，
+// 逐 mip 逐 texel 按 IEEE-754 位模式对拍（含 mip0）。
+//
+// review #9：旧实现以被测 HZB 的 mip0 自身为 oracle 源，PASS 只证明 mip 链内部
+// 归约自洽，无法发现 mip0 本身偏离真实源深度。本工具改为强制读入独立源深度文件，
+// 由它构造 oracle，再与整条捕获链（含 mip0）比对 ⇒ PASS 证明 HZB 链匹配真实源。
+// 链内自洽仍由 --selftest 的负例覆盖，但不得冒充源正确性。
 //
 // 用法：
 //   HZBOracleCompare --selftest
-//       合成负例自检：错 mip / 错尺寸 / NaN / 奇数边缘必须被检出（证明对拍非空过）。
-//   HZBOracleCompare <hzb_dump.bin> <width> <height> <mip_count> <reversed_z 0|1> <json_out>
-//       文件驱动对拍，结果写 JSON。退出码 0=逐位一致 / 1=存在差异 / 2=输入非法。
+//       合成负例自检：错 mip / 错尺寸 / NaN / 奇数边缘 / 独立源偏离 必须被检出。
+//   HZBOracleCompare <hzb_dump.bin> <source_depth.bin> <width> <height> <mip_count> <reversed_z 0|1> <json_out>
+//       文件驱动对拍（独立源），结果写 JSON。退出码 0=逐位一致 / 1=存在差异 / 2=输入非法。
 #include <hgl/ecs/support/cull/HZBDiagnosticOracle.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
@@ -33,6 +36,7 @@ namespace
     struct CompareResult
     {
         bool     match = true;
+        bool     mip0_match = true;   // mip0 是否匹配独立源（review #9 关键）
         uint64_t total = 0;
         uint64_t mismatch_count = 0;
         AnsiString mismatches;   // JSON 数组片段（最多记录前 64 个）
@@ -47,6 +51,7 @@ namespace
                         CompareResult &result)
     {
         result.match = true;
+        result.mip0_match = true;
         result.total = 0;
         result.mismatch_count = 0;
         result.mismatches = AnsiString();
@@ -84,6 +89,8 @@ namespace
                     }
                 }
             }
+            if (mip == 0 && mip_mismatch != 0)
+                result.mip0_match = false;
             if (mip > 0)
                 result.per_mip += ",";
             result.per_mip +=
@@ -111,7 +118,10 @@ namespace
               + ",\"reversed_z\":" + (reversed_z ? "true" : "false");
         if (valid)
         {
-            json += AnsiString(",\"match\":") + (result.match ? "true" : "false")
+            json += AnsiString(",\"oracle_independent\":true")
+                  + ",\"depth_source\":\"independent\""
+                  + ",\"match\":" + (result.match ? "true" : "false")
+                  + ",\"mip0_match\":" + (result.mip0_match ? "true" : "false")
                   + ",\"total_texels\":" + AnsiString::numberOf(result.total)
                   + ",\"mismatch_count\":" + AnsiString::numberOf(result.mismatch_count)
                   + ",\"mismatches\":[" + result.mismatches + "]"
@@ -131,7 +141,8 @@ namespace
         return ok;
     }
 
-    int RunFileCompare(const AnsiString &dump_path, uint32_t width, uint32_t height,
+    int RunFileCompare(const AnsiString &dump_path, const AnsiString &source_path,
+                       uint32_t width, uint32_t height,
                        uint32_t mip_count, bool reversed_z, const OSString &json_out)
     {
         const uint32_t expected_mips = HZBDiagnosticOracle::CalcMipCount(width, height);
@@ -172,11 +183,33 @@ namespace
             return 2;
         }
 
-        // mip0 即源深度（texelFetch），作为 oracle 输入 ⇒ 同帧跨 mip 证据。
+        // review #9：oracle 必须由**独立真实源深度**构造，而非被测 mip0 自身。
+        // 独立源是与 HZB 同帧、相应时机捕获的场景深度（线性 float，width*height）。
+        io::OpenFileInputStream source_opener(ToOSString(source_path));
+        if (!source_opener)
+        {
+            WriteJson(json_out, BuildJson(false, "source_open_failed",
+                                          width, height, mip_count, reversed_z,
+                                          CompareResult()));
+            return 2;
+        }
+        const int64 source_bytes = (int64)width * (int64)height * (int64)sizeof(float);
+        if (source_opener->GetSize() != source_bytes)
+        {
+            WriteJson(json_out, BuildJson(false, "source_size_mismatch",
+                                          width, height, mip_count, reversed_z,
+                                          CompareResult()));
+            return 2;
+        }
         ValueArray<float> source;
         source.Resize(width * height);
-        for (uint32_t i = 0; i < width * height; ++i)
-            source[i] = captured[i];
+        if (source_opener->Read(source.GetData(), source_bytes) != source_bytes)
+        {
+            WriteJson(json_out, BuildJson(false, "source_read_failed",
+                                          width, height, mip_count, reversed_z,
+                                          CompareResult()));
+            return 2;
+        }
 
         ValueArray<float> expected;
         ValueArray<HZBDiagnosticMip> mips;
@@ -292,6 +325,46 @@ namespace
                 return 1;
             }
         }
+        // 6) review #9 独立源负例：mip0 偏离真实源、但高 mip 与该错误 mip0 自洽。
+        //    旧实现（oracle 取自被测 mip0）会误判 PASS；独立源 oracle 必须在 mip0 检出。
+        {
+            ValueArray<float> wrong_source;
+            wrong_source.Resize(w * h);
+            for (uint32_t i = 0; i < w * h; ++i)
+                wrong_source[i] = source[i];
+            wrong_source[0] = source[0] + 0.25f;   // 独立源真值 ≠ 被测 mip0
+
+            ValueArray<float> trap;                 // 以错误源归约出的自洽金字塔
+            ValueArray<HZBDiagnosticMip> trap_mips;
+            if (!HZBDiagnosticOracle::Build(w, h, true, wrong_source, trap, trap_mips))
+            {
+                GLogError(u8"HZBOracleCompare selftest: trap oracle build failed");
+                return 1;
+            }
+            // 自洽性确认：以 trap 自身 mip0 为源（旧循环做法）会 match。
+            ValueArray<float> trap_mip0;
+            trap_mip0.Resize(w * h);
+            for (uint32_t i = 0; i < w * h; ++i)
+                trap_mip0[i] = trap[i];
+            ValueArray<float> circular;
+            ValueArray<HZBDiagnosticMip> circular_mips;
+            HZBDiagnosticOracle::Build(w, h, true, trap_mip0, circular, circular_mips);
+            CompareResult circ;
+            ComparePyramid(trap, circular, w, h, circular_mips, circ);
+            if (!circ.match)
+            {
+                GLogError(u8"HZBOracleCompare selftest: trap not internally consistent");
+                return 1;
+            }
+            // 独立源 oracle（真值 source）必须检出 mip0 偏离。
+            CompareResult r;
+            ComparePyramid(trap, good, w, h, mips, r);
+            if (r.match || r.mip0_match || r.mismatch_count < 1)
+            {
+                GLogError(u8"HZBOracleCompare selftest: independent-source deviation not detected");
+                return 1;
+            }
+        }
         GLogInfo(u8"HZBOracleCompare selftest: 全部负例均被检出");
         return 0;
     }
@@ -302,17 +375,18 @@ int main(int argc, char **argv)
     if (argc >= 2 && AnsiString(argv[1]) == "--selftest")
         return RunSelfTest();
 
-    if (argc < 7)
+    if (argc < 8)
     {
-        GLogError(u8"用法: HZBOracleCompare <dump> <w> <h> <mip_count> <reversed_z> <json_out> | --selftest");
+        GLogError(u8"用法: HZBOracleCompare <hzb_dump> <source_depth> <w> <h> <mip_count> <reversed_z> <json_out> | --selftest");
         return 2;
     }
     const AnsiString dump_path(argv[1]);
+    const AnsiString source_path(argv[2]);
     uint32_t width = 0, height = 0, mip_count = 0;
-    AnsiString(argv[2]).ToUint(width);
-    AnsiString(argv[3]).ToUint(height);
-    AnsiString(argv[4]).ToUint(mip_count);
-    const bool reversed_z     = AnsiString(argv[5]) == "1";
-    const OSString json_out   = ToOSString(AnsiString(argv[6]));
-    return RunFileCompare(dump_path, width, height, mip_count, reversed_z, json_out);
+    AnsiString(argv[3]).ToUint(width);
+    AnsiString(argv[4]).ToUint(height);
+    AnsiString(argv[5]).ToUint(mip_count);
+    const bool reversed_z     = AnsiString(argv[6]) == "1";
+    const OSString json_out   = ToOSString(AnsiString(argv[7]));
+    return RunFileCompare(dump_path, source_path, width, height, mip_count, reversed_z, json_out);
 }
