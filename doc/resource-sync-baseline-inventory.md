@@ -218,6 +218,22 @@ pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre
 | single（诊断关） | 0 | `vksync=false` | 460 | **0** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-single-off\20261130-190547-single-60` |
 | single（诊断开） | 0 | `vksync=true` | 948 | **0** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s1-single-on\20261130-190550-single-60` |
 | two_phase（S2 模型落地后） | 0 | `vksync=false` | 767 | **20** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s2-twophase\20261130-192036-two_phase-60` |
+| two_phase（S3 shadow 关） | 0 | `vksyncshadow=false` | 767 | **20** | 同上 | `.ulre-analysis\sync-s3f-off2\20261130-201008-two_phase-60` |
+| two_phase（S3 shadow 开） | 0 | `vksyncshadow=true` | 1184 | **20** | 同上 | `.ulre-analysis\sync-s3f2\20261130-201001-two_phase-60` |
+
+S3 行说明：shadow 只对照、不发命令，因此实际屏障与 legacy 完全一致（hazard 数不变）；开态多出的日志是覆盖表。two_phase 稳态覆盖表：
+
+```text
+[SYNC-SHADOW] valid=1 plan_status=0 plan=14 matched=12 missing=2
+              actual_auto=9 actual_extra=3 manual_compute=39 manual_graphics=1
+              failures=0 dropped=0
+```
+
+- `plan_status=0`（Ok）：附件、HZB、cull buffer 的声明都被规划器接受。
+- `missing=2`：计划要求、legacy 未覆盖的两条边——S4/S5 的迁移目标。
+- `actual_extra=3`：legacy 比计划更粗或更多的自动屏障。
+- `manual_compute=39` / `manual_graphics=1`：cull/HZB 内层依赖与附件转换被正确归类，未与计划混算。
+- `failures=0`：cull 缓冲以 `discard=true` 声明（先 `FillBuffer` 清零），因此不需要初始状态，也不伪造历史。
 
 S2 行说明：S2 只新增纯 CPU 模块（`SyncResourceRegistry` + `SyncPlanBuilder`），没有生产调用点；本行与 S1 关态逐项相同（767 行 / 20 hazard / 同一 bench 结论），即执行路径零行为变更。
 

@@ -8,7 +8,7 @@
 |---|---|
 | `inc/hgl/vk/SyncResourceRegistry.h` | 身份与资源描述 |
 | `inc/hgl/vk/SyncPlan.h` | 声明、段、barrier 计划、失败状态 |
-| `src/ecs/tests/TestSyncPlan.cpp` | 21 个可执行用例，是本文的可验证副本 |
+| `src/ecs/tests/TestSyncPlan.cpp` | 22 个可执行用例，是本文的可验证副本 |
 
 本模型是**纯 CPU** 的：不提交 Vulkan 命令、不访问设备、不推断 shader 访问。
 
@@ -92,7 +92,7 @@ SyncResourceHandle { index, generation, device_generation }
 2. **不能只保留最后一次读**。`WAR` 的 src 是自上次写以来所有读者的并集；一个读者在写者之前必须先 retire。
 3. **RAR 不产生 barrier**，但读者要累积；layout 变化时为 `Layout`，src 取读者并集。
 4. **顺序**：同 pass 内按声明顺序处理；同一范围在同一 pass 内声明两个不同 layout 直接 `IncompatibleLayoutInPass`，不采用"最后一条生效"。
-5. **丢弃**：`discard = true` 时旧内容视为可丢弃——忽略写者/读者历史，`oldLayout` 用 `UNDEFINED`，`srcStage/srcAccess` 为 0，原因只剩 `Layout`。
+5. **丢弃**：`discard = true` 时旧内容视为可丢弃——忽略写者/读者历史，`oldLayout` 用 `UNDEFINED`，`srcStage/srcAccess` 为 0，原因只剩 `Layout`。**此时不要求提供初始状态**：内容本来就要被覆盖，等待历史没有意义。这条同时用于 buffer（例如每帧先 `FillBuffer` 清零的 cull 缓冲）。
 
 barrier 字段映射：
 
@@ -107,7 +107,7 @@ barrier 字段映射：
 | 状态 | 触发条件 | 调用方应做 |
 |---|---|---|
 | `Ok` | 全部声明可规划 | 采用计划 |
-| `UnknownInitialState` | 未提供初始状态，或资源被标为 external | 保留人工 barrier，不接管 |
+| `UnknownInitialState` | 未提供初始状态（且未声明 `discard`），或资源被标为 external | 保留人工 barrier，不接管 |
 | `StaleHandle` | 代际/设备代际不符，或已销毁 | 丢弃该资源的状态，不沿用旧计划 |
 | `InvalidRange` | mip/layer/buffer 区间越界、长度 0、加法溢出 | 声明错误，需修正 |
 | `InvalidStage` | `stage == NONE` | 声明错误 |

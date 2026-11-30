@@ -550,6 +550,26 @@ int main()
             return 59;
     }
 
+    // ── 22. discard 允许缺失初始状态（内容本来就要被覆盖） ──────────────
+    {
+        Ctx c;
+        const SyncResourceHandle buf = c.Buffer(512);
+
+        // 故意不调用 SetInitialBufferState：discard 表示旧内容无关。
+        SyncResourceUse use = BufferUse(buf,1,SyncAccessIntent::Write,kTransfer,kTransferWrite,0,512);
+        use.discard = true;
+
+        if(!Check(c.planner.AddUse(use),"discard case must accept the use"))
+            return 60;
+
+        if(!Check(c.planner.Build()==SyncPlanStatus::Ok,
+                  "discard must not require an initial state"))
+            return 61;
+        if(!Check(c.planner.GetBarriers().GetCount()==0,
+                  "discard on a fresh resource has no predecessor to wait for"))
+            return 62;
+    }
+
     GLogInfo("[TestSyncPlan] PASS");
     return 0;
 }
