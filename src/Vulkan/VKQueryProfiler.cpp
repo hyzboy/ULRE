@@ -254,6 +254,7 @@ void GpuQueryProfiler::FrameSubmitted(uint32_t fence_index)
         oldest.submitted = false;
         oldest.in_fifo   = false;
         oldest.pass_count = 0;
+        oldest.collect_attempts = 0;
         fifo_head = (fifo_head+1)%kFrameSlots;
         fifo_count--;
 
@@ -276,6 +277,62 @@ void GpuQueryProfiler::FrameSubmitted(uint32_t fence_index)
 
 // ── 非阻塞回收 ─────────────────────────────────────────────────────────────
 
+uint32_t GpuQueryProfiler::BuildFrameMetric(const uint64_t *ts_buf,const uint64_t *st_buf,
+    const PassDesc *descs,uint32_t pass_count,uint32_t stats_result_count,
+    const uint32_t *stats_result_map,double timestamp_period_ns,
+    uint64_t frame_id,FrameMetric &out)
+{
+    out = FrameMetric();
+    out.frame_id = frame_id;
+
+    if(pass_count > kMaxPassesPerFrame) pass_count = kMaxPassesPerFrame;
+
+    uint32_t n = 0;
+    for(uint32_t i=0;i<pass_count;i++)
+    {
+        // 逐查询 availability：t0/t1 与（如请求）stats 全可用才计入本帧
+        if(ts_buf[i*4+1]==0 || ts_buf[i*4+3]==0) continue;
+        const bool want_stats = (st_buf!=nullptr) && descs[i].has_stats;
+        if(want_stats && st_buf[i*(stats_result_count+1)+stats_result_count]==0) continue;
+
+        PassMetric &pm = out.passes[n++];
+        pm.name    = AnsiString(descs[i].name?descs[i].name:"");
+        pm.width   = descs[i].width;
+        pm.height  = descs[i].height;
+
+        const uint64_t t0 = ts_buf[i*4+0];
+        const uint64_t t1 = ts_buf[i*4+2];
+        pm.gpu_ms = static_cast<double>(t1-t0) * timestamp_period_ns / 1.0e6;
+        out.total_gpu_ms += pm.gpu_ms;
+
+        if(want_stats)
+        {
+            const uint64_t *row = st_buf + i*(stats_result_count+1);
+            for(uint32_t s=0;s<StatCount;s++)
+            {
+                const uint32_t r = stats_result_map[s];
+                pm.stats[s] = (r<stats_result_count) ? row[r] : 0;
+            }
+            pm.has_stats = true;
+        }
+    }
+
+    out.pass_count = n;
+    out.dropped_pass_count = pass_count - n;
+    return n;
+}
+
+bool GpuQueryProfiler::BumpCollectAttempt(FrameSlot &fs)
+{
+    if(fs.collect_attempts < kMaxCollectAttempts)
+    {
+        ++fs.collect_attempts;
+        return false;                       // 还有重试窗口：下一帧再轮询
+    }
+    fs.queries_dirty = true;                // 强收：残余查询延后到槽位复用时复位
+    return true;                            // 允许出队（队头不再被卡死）
+}
+
 bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 {
     FrameSlot &fs = slots[slot_index];
@@ -286,45 +343,34 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         return true;
     }
 
-    // timestamp 结果：每个 u64 查询后跟一个 availability u64
+    // timestamp 结果：每个 u64 查询后跟一个 availability u64。
+    // 带 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT 时 VK_NOT_READY 是**合法返回**：
+    // 整批值未必全部有效，但逐查询可用位已写入缓冲 ⇒ 允许部分回收。
     uint64_t ts_buf[kMaxPassesPerFrame*4];
     const VkResult ts_r = vkGetQueryPoolResults(device,ts_pool,
         slot_index*kMaxPassesPerFrame*2, fs.pass_count*2,
         sizeof(ts_buf), ts_buf, sizeof(uint64_t)*2,
         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-    if(ts_r!=VK_SUCCESS)
+
+    const bool ts_usable = (ts_r==VK_SUCCESS || ts_r==VK_NOT_READY);
+    if(!ts_usable)
     {
-        // 带 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT 时，范围内只要有查询未完成
-        // 就返回 VK_NOT_READY —— 这是**合法返回**，表示"还没好"，不是故障。
-        // 只有其余结果码才是真错误（例如 VK_ERROR_DEVICE_LOST）。
-        if(ts_r==VK_NOT_READY)
-        {
-            LogDebug(u8"GpuQueryProfiler: timestamp queries not ready for slot=%u, pass_count=%u; skip frame",
-                     slot_index,fs.pass_count);
-        }
-        else
-        {
-            LogError(u8"GpuQueryProfiler: ts_r=%d", (int)ts_r);
-        }
-        return false;
+        // 真错误（例如 VK_ERROR_DEVICE_LOST）：也计入重试上限，避免无限等待
+        LogError(u8"GpuQueryProfiler: ts_r=%d", (int)ts_r);
+        return BumpCollectAttempt(fs);
     }
 
     uint64_t st_buf[kMaxPassesPerFrame*(1+GpuQueryProfiler::StatCount+1)];
+    bool st_usable = true;
     if(stats_pool)
     {
         const VkResult st_r = vkGetQueryPoolResults(device,stats_pool,
             slot_index*kMaxPassesPerFrame, fs.pass_count,
             sizeof(st_buf), st_buf, sizeof(uint64_t)*(stats_result_count+1),
             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-        if(st_r!=VK_SUCCESS)
+        if(st_r!=VK_SUCCESS && st_r!=VK_NOT_READY)
         {
-            // 同 ts_r：VK_NOT_READY 是合法返回，不是错误。
-            if(st_r==VK_NOT_READY)
-            {
-                LogDebug(u8"GpuQueryProfiler: stats queries not ready for slot=%u, pass_count=%u; skip frame",
-                         slot_index,fs.pass_count);
-                return false;
-            }
+            st_usable = false;      // 本次统计不可读；timestamp 子集仍可回收
 
             static int limit_str = 0;
             if(limit_str++ < 10)
@@ -347,59 +393,47 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
                     }
                 }
             }
-            return false;
         }
     }
 
-    // 全部可用才成帧（保序简单）
+    // 装配本帧可用子集（timestamp 全可用且统计可读 ⇒ dropped==0 即完整帧）
+    PassDesc descs[kMaxPassesPerFrame];
     for(uint32_t i=0;i<fs.pass_count;i++)
     {
-        if(ts_buf[i*4+1]==0 || ts_buf[i*4+3]==0)
-        {
-            static int log_limit = 0;
-            if(log_limit++ < 10)
-                LogWarning(u8"GpuQueryProfiler: ts not ready for pass %u (%s): t0_avail=%llu, t1_avail=%llu",
-                    i, fs.passes[i].name, (unsigned long long)ts_buf[i*4+1], (unsigned long long)ts_buf[i*4+3]);
-            return false;
-        }
-        if(stats_pool && fs.passes[i].has_stats && st_buf[i*(stats_result_count+1)+stats_result_count]==0)
-        {
-            static int log_limit_st = 0;
-            if(log_limit_st++ < 10)
-                LogWarning(u8"GpuQueryProfiler: stats not ready for pass %u (%s): avail=%llu",
-                    i, fs.passes[i].name, (unsigned long long)st_buf[i*(stats_result_count+1)+stats_result_count]);
-            return false;
-        }
+        descs[i].name      = fs.passes[i].name;
+        descs[i].width     = fs.passes[i].width;
+        descs[i].height    = fs.passes[i].height;
+        descs[i].has_stats = fs.passes[i].has_stats;
     }
-
     FrameMetric metric;
-    metric.frame_id = fs.frame_id;
-    metric.pass_count = fs.pass_count;
+    const uint32_t avail = BuildFrameMetric(ts_buf,st_usable?st_buf:nullptr,descs,
+        fs.pass_count,stats_result_count,stats_result_map,timestamp_period_ns,
+        fs.frame_id,metric);
 
-    for(uint32_t i=0;i<fs.pass_count;i++)
+    const bool complete = (avail==fs.pass_count) && (ts_r==VK_SUCCESS) &&
+                          (!stats_pool || st_usable);
+    if(!complete)
     {
-        const PassSlot &ps = fs.passes[i];
-        PassMetric &pm = metric.passes[i];
-
-        pm.name    = AnsiString(ps.name);
-        pm.width   = ps.width;
-        pm.height  = ps.height;
-
-        const uint64_t t0 = ts_buf[i*4+0];
-        const uint64_t t1 = ts_buf[i*4+2];
-        pm.gpu_ms = static_cast<double>(t1-t0) * timestamp_period_ns / 1.0e6;
-        metric.total_gpu_ms += pm.gpu_ms;
-
-        if(stats_pool && ps.has_stats)
+        if(!BumpCollectAttempt(fs))
         {
-            const uint64_t *row = st_buf + i*(stats_result_count+1);
-            for(uint32_t s=0;s<StatCount;s++)
-            {
-                const uint32_t r = stats_result_map[s];
-                pm.stats[s] = (r<stats_result_count) ? row[r] : 0;
-            }
-            pm.has_stats = true;
+            LogDebug(u8"GpuQueryProfiler: slot=%u not ready (avail=%u/%u, attempt=%u); keep in fifo",
+                     slot_index,avail,fs.pass_count,fs.collect_attempts);
+            return false;       // 保序：队头等下一帧
         }
+
+        // 重试超限：强收可用子集出队，防止队头无限滞留
+        if(avail>0)
+        {
+            metric.partial = true;
+            PushHistory(metric);
+        }
+        static int limit_pt = 0;
+        if(limit_pt++ < 10)
+        {
+            LogWarning(u8"GpuQueryProfiler: slot=%u frame=%llu 回收超限，强收 partial=%u/%u（丢 %u 个 pass，查询延后复位）",
+                slot_index,(unsigned long long)fs.frame_id,avail,fs.pass_count,metric.dropped_pass_count);
+        }
+        return true;            // queries_dirty 已由 BumpCollectAttempt 置位
     }
 
     PushHistory(metric);
@@ -426,6 +460,7 @@ void GpuQueryProfiler::Collect()
         fs.submitted  = false;
         fs.in_fifo    = false;
         fs.pass_count = 0;
+        fs.collect_attempts = 0;
         for(uint32_t i=0;i<kMaxPassesPerFrame;i++)
             fs.passes[i].recording = false;
 

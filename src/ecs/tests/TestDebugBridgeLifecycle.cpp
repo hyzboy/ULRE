@@ -541,6 +541,22 @@ int main()
        || ::strstr(response,"-32600"))
         return 19;
     CloseHandle(pipe);
+    // P1 反例：无 GPU 活跃 profiler 时 get_pass_metrics 必须显式 valid:false，
+    // 不得伪造 passes/partial 等字段（历史上队头阻塞会让历史看似冻结）。
+    pipe=Connect(name);
+    if(pipe==INVALID_HANDLE_VALUE)
+        return 80;
+    const char metrics_req[]="{\"jsonrpc\":\"2.0\",\"id\":43,\"method\":\"get_pass_metrics\"}";
+    if(!WriteFile(pipe,metrics_req,sizeof(metrics_req)-1,&written,nullptr)
+       || written!=sizeof(metrics_req)-1)
+        return 81;
+    ::memset(response,0,sizeof(response));
+    if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
+       || !::strstr(response,"\"valid\":false")
+       || ::strstr(response,"gpu_total_time_ms")
+       || ::strstr(response,"dropped_pass_count"))
+        return 82;
+    CloseHandle(pipe);
     pipe=Connect(name);
     if(pipe==INVALID_HANDLE_VALUE)
         return 15;

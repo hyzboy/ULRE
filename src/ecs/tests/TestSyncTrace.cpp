@@ -1,4 +1,5 @@
 #include<hgl/vk/VKSyncTrace.h>
+#include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/log/Log.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/thread/Thread.h>
@@ -850,6 +851,79 @@ int main()
                       ==(uint32_t)SyncUseAccess::Unknown,
                   "R9: empty or unknown access bits must be Unknown, never guessed as read"))
             return 69;
+    }
+
+    // ── 22. P1：查询回收纯函数装配（部分回收 / 保序 / 单位 / 统计映射反例）───
+    {
+        using Profiler = hgl::graph::GpuQueryProfiler;
+        const double period = 2.0;
+        const uint32_t stats_cols = 4;
+        uint32_t stat_map[Profiler::StatCount] = {3,0,2,1};
+
+        Profiler::PassDesc descs[3];
+        descs[0].name  = "Alpha"; descs[0].width = 1920; descs[0].height = 1080;
+        descs[1].name  = "Beta";  descs[1].has_stats = true;
+        descs[2].name  = "Gamma";
+
+        // ts 布局：每 pass 4 个 u64（t0, t0_avail, t1, t1_avail）
+        uint64_t ts[12];
+        for(int i=0;i<12;i++) ts[i]=1;
+        ts[0]=0;       ts[2]=500000;    // 500000×2ns = 1.0ms
+        ts[4]=1000;    ts[6]=1501000;   // 3.0ms
+        ts[8]=2000000; ts[10]=2250000;  // 0.5ms
+        uint64_t st[15];
+        for(int i=0;i<15;i++) st[i]=0;
+        st[5]=10; st[6]=20; st[7]=30; st[8]=40; st[9]=1;   // pass1 行（stride=5）
+
+        Profiler::FrameMetric m;
+        if(!Check(Profiler::BuildFrameMetric(ts,st,descs,3,stats_cols,stat_map,period,777,m)==3
+                  && m.dropped_pass_count==0 && m.frame_id==777
+                  && m.passes[0].gpu_ms==1.0 && m.passes[1].gpu_ms==3.0 && m.passes[2].gpu_ms==0.5
+                  && m.total_gpu_ms==4.5
+                  && m.passes[0].width==1920 && m.passes[0].name==hgl::AnsiString("Alpha"),
+                  "P1: fully available frame must collect in order with unit-correct timestamps"))
+            return 70;
+        if(!Check(m.passes[1].has_stats && m.passes[1].stats[0]==40 && m.passes[1].stats[1]==10
+                  && m.passes[1].stats[2]==30 && m.passes[1].stats[3]==20
+                  && !m.passes[0].has_stats,
+                  "P1: stats counters must follow the dynamic result mapping, not slot order"))
+            return 71;
+
+        // 反例 1：中部 pass 末 timestamp 永不就绪 → 头尾按序回收，缺口计数
+        uint64_t ts_mid[12]; memcpy(ts_mid,ts,sizeof(ts_mid)); ts_mid[7]=0;
+        if(!Check(Profiler::BuildFrameMetric(ts_mid,st,descs,3,stats_cols,stat_map,period,778,m)==2
+                  && m.dropped_pass_count==1 && m.pass_count==2
+                  && m.passes[0].name==hgl::AnsiString("Alpha")
+                  && m.passes[1].name==hgl::AnsiString("Gamma"),
+                  "P1: one not-ready pass must not drop the whole frame; keep order of available passes"))
+            return 72;
+
+        // 反例 2：stats 不可用 → 该 pass 整条不入帧（不得伪造计数）
+        uint64_t st_na[15]; memcpy(st_na,st,sizeof(st_na)); st_na[9]=0;
+        if(!Check(Profiler::BuildFrameMetric(ts,st_na,descs,3,stats_cols,stat_map,period,779,m)==2
+                  && m.dropped_pass_count==1,
+                  "P1: missing stats availability must exclude that pass instead of faking counters"))
+            return 73;
+
+        // 反例 3：全部不可用 → 0 pass（调用方决定丢帧还是重试）
+        uint64_t ts_zero[12]; for(int i=0;i<12;i++) ts_zero[i]=(i%2)?0:1;
+        if(!Check(Profiler::BuildFrameMetric(ts_zero,nullptr,descs,3,0,nullptr,period,780,m)==0
+                  && m.pass_count==0 && m.dropped_pass_count==3,
+                  "P1: an all-not-ready frame must assemble to zero passes"))
+            return 74;
+
+        // 无统计池：has_stats 的 pass 也仅按 timestamp 回收（降级不判失败）
+        if(!Check(Profiler::BuildFrameMetric(ts,nullptr,descs,3,0,nullptr,period,781,m)==3
+                  && !m.passes[1].has_stats && m.dropped_pass_count==0,
+                  "P1: without a stats pool collection must degrade to timestamps-only"))
+            return 75;
+
+        // 边界：pass_count=0 → 空指标，partial 复位
+        Profiler::FrameMetric m0;
+        if(!Check(Profiler::BuildFrameMetric(ts,st,descs,0,stats_cols,stat_map,period,782,m0)==0
+                  && m0.dropped_pass_count==0 && !m0.partial,
+                  "P1: empty pass list must assemble an empty metric"))
+            return 76;
     }
 
     GLogInfo("[TestSyncTrace] PASS");

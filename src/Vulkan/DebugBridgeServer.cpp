@@ -31,7 +31,8 @@ static nlohmann::json MakeMetricsJSON()
     for(uint32_t i=0;i<frame.pass_count;i++)
     {
         const GpuQueryProfiler::PassMetric &pass=frame.passes[i];
-        passes.push_back({{"name",pass.name.c_str()},{"gpu_time_ms",pass.gpu_ms}});
+        passes.push_back({{"name",pass.name.c_str()},{"gpu_time_ms",pass.gpu_ms},
+            {"has_stats",pass.has_stats}});
     }
 
     const FrameDebugger::CpuProfileSnapshot cpu=FrameDebugger::GetCpuProfile();
@@ -54,6 +55,10 @@ static nlohmann::json MakeMetricsJSON()
         {"valid",true},
         {"frame_id",frame.frame_id},
         {"gpu_total_time_ms",frame.total_gpu_ms},
+        {"partial",frame.partial},
+        {"dropped_pass_count",frame.dropped_pass_count},
+        {"timestamp_period_ns",profiler->GetTimestampPeriodNs()},
+        {"stats_supported",profiler->IsStatsSupported()},
         {"passes",passes},
         {"cpu_profile",cpu_profile}};
 }

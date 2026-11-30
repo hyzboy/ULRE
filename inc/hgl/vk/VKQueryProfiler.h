@@ -14,6 +14,10 @@
 // 供上层（FrameDebugger / DebugBridge / MCP）读取。查询在回收后立即 vkResetQueryPool
 // 复用。无 STL、无每帧新分配（槽位与池均在 Init 一次性建）。
 //
+// 回收保底（P1）：带 availability 的读取在 VK_NOT_READY 时仍给出逐查询可用位，
+// 因此单帧在 kMaxCollectAttempts 次轮询后强制回收「可用子集」（partial 帧，
+// 计 dropped_pass_count），不再让一个永不就绪的查询阻塞整个历史队列头部。
+//
 // 线程口径：PassBegin/PassEnd/FrameSubmitted 均在录制/提交线程（主渲染线程）调用；
 // 历史读取同样发生在主线程（Bridge 的请求在服务端队列中由主线程 pump 执行）。
 // ============================================================================
@@ -54,6 +58,10 @@ public:
     static const uint32_t kMaxPassesPerFrame = 32;
     static const uint32_t kHistoryFrames     = 16;
 
+    /// 单帧回收轮询上限（每次 Collect 记一次尝试）。超限后强制回收可用子集并出队，
+    /// 保证队头永不因个别查询缺失而无限滞留。
+    static const uint32_t kMaxCollectAttempts = kFrameSlots;
+
     /// 单个 pass 的已回收指标
     struct PassMetric
     {
@@ -73,8 +81,29 @@ public:
         uint64_t frame_id = 0;
         uint32_t pass_count = 0;
         double total_gpu_ms = 0.0;
+        bool partial = false;             ///< 重试超限后强收的可用子集
+        uint32_t dropped_pass_count = 0;  ///< 本帧因查询不可用而丢弃的 pass 数
         PassMetric passes[kMaxPassesPerFrame];
     };
+
+    /// BuildFrameMetric 的 pass 描述（公开纯函数的入参，不暴露内部槽位布局）
+    struct PassDesc
+    {
+        const char *name   = nullptr;
+        uint32_t width     = 0;
+        uint32_t height    = 0;
+        bool has_stats     = false;   ///< 本 pass 是否请求了 statistics 查询
+    };
+
+    /// 纯函数（不触碰设备）：从一次 vkGetQueryPoolResults 读回的缓冲装配 FrameMetric。
+    /// ts_buf 布局：每 pass 4 个 u64（t0, t0_avail, t1, t1_avail）；
+    /// st_buf 布局：每 pass (stats_result_count+1) 个 u64，无统计池传 nullptr。
+    /// 可用位为 0 的 pass 被跳过（其余保持录制顺序），返回写入的 pass 数；
+    /// out.dropped_pass_count = pass_count - 返回值；out.partial 不由本函数置位。
+    static uint32_t BuildFrameMetric(const uint64_t *ts_buf,const uint64_t *st_buf,
+        const PassDesc *descs,uint32_t pass_count,uint32_t stats_result_count,
+        const uint32_t *stats_result_map,double timestamp_period_ns,
+        uint64_t frame_id,FrameMetric &out);
 
 public: // 生命周期（单活动实例：一个渲染设备一份）
 
@@ -133,6 +162,7 @@ private:
         uint64_t frame_id   = 0;
         uint32_t pass_count = 0;
         uint32_t fence_index = 0;
+        uint32_t collect_attempts = 0;  ///<本轮在飞期间的回收轮询次数
         bool submitted = false;     ///<已随帧提交，等待回收
         bool in_fifo   = false;     ///<在回收队列中
         bool queries_dirty = false; ///<本槽查询被录制过但未复位（提交失败等异常帧）
@@ -170,7 +200,8 @@ private:
 
     bool enabled = true;
 
-    bool CollectSlot(uint32_t slot_index);        ///<槽全部查询可用则回收；true=可出队
+    bool CollectSlot(uint32_t slot_index);        ///<回收完整帧或超限强收可用子集；true=可出队
+    bool BumpCollectAttempt(FrameSlot &fs);       ///<轮询未超限记一次=false；超限强收=true
     void PushHistory(const FrameMetric &metric);
 };//class GpuQueryProfiler
 
