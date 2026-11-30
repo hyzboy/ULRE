@@ -241,6 +241,30 @@ python tools\ulre-mcp-server\test_mcp_review_fixes.py
 | WSI 和 capture | acquire、提交、readback、present 顺序有证据；resize/recreate 后状态重建，未观测为 UNKNOWN |
 | DebugBridge/MCP | 同一 capture 的分页完整、cursor 过期可识别、上限生效；开关不会增加 GPU 等待 |
 
+### 5.1 R10 实机回归矩阵（W6 证据）
+
+`tools/hzb-acceptance/run_r10.py`（前置 `channels.vksync=true`，跑完还原；有限帧
+`CullAcceptanceFixture` two_phase / E1 / `CAF_STATIC=1`，自然节流负载，不加诊断强制
+同步）。三项独立证据，缺一即 UNKNOWN。本机 Vulkan 实机一轮结果（`out/r10.json`，
+本地证据不入库）：
+
+| 项 | 通过条件 | 实机观测 | 判定 |
+|---|---|---|---|
+| A 分页一致性 | 按 `capture_id` 直取首页→小 `limit` 翻页→末页，逐页 ID/schema/帧状态恒定、cursor 单调、无混帧 | capture 22、schema 3、frame_serial 22；`limit=8` ⇒ **10 页 74 事件**；首页 8 事件 cursor `22:8`、末页 2 事件 cursor `null`；每页 `capture_id/schema_version/record_status=recorded/submit_status=submitted/frame_serial` 全恒定 | PASS |
+| B 8 槽回绕 | 旧 capture 被自然负载淘汰后按旧 ID 取必须 `capture_expired`，绝不静默换帧；`capture_id` 单调 | 旧 ID 22 → ~1.5 s 自然发布后最新 ID 70（>8 帧）；按 22 取 ⇒ `capture_expired`；70 > 22 单调 | PASS |
+| C 旧协议降级 | 旧 schema/不支持 schema 一律 UNKNOWN，不读成"同步没问题" | schema 2 barrier 无稳定身份 ⇒ 审计 `dependency_direction=UNKNOWN`；schema 99 ⇒ fetch 首页即 `UNKNOWN: unsupported_schema`（离线合成/存档数据，无需旧二进制） | PASS |
+
+矩阵 gate = **PASS**（exit 0）。边界与口径：
+
+- **writing-first 长 lease 让位**（写方占槽见 `readers!=0` ⇒ 本帧放弃记录、`publish_skipped++`，
+  不阻塞帧线程）由 CPU 测试 `TestSyncTrace` / `TestDebugBridgeLifecycle` 覆盖；bridge 的
+  read lease 每请求即释放，实机侧以"淘汰保护 + 按旧 ID 不混帧"佐证，不声称在实机持有了跨帧长 lease。
+- 本矩阵证明的是**协议行为**（分页绑定、淘汰识别、降级口径），不是 GPU 因果。`submit_state`
+  仍恒为 UNKNOWN（无 fence/读回）；Release 会话无 validation layer（见基线清单表 5.1），
+  真 validation + sync2 覆盖需 Debug 构建，不在本矩阵范围。
+- `capture_id` 等 ID 为十进制字符串，按 ID 精确取页时客户端须归一化为整数再传
+  （字符串形态会破坏 bridge 参数解析）；`frame_serial` 保持数值。
+
 `python tools\hzb-acceptance\bench.py --frames 60` 的退出码 2 还可能表示性能收益未达要求，不等价于同步失败；需要读取 JSON 中 `evidence_complete`、各 mode `valid/error` 和性能项分别解释。`python tools\hzb-acceptance\run_d7.py --frames 400` 的退出码 2 是证据不足，不是 PASS。执行之前确认运行环境、支持的参数和超时；不将运行 benchmark 本身作为性能改进承诺。
 
 ## 7. 完成定义与交接

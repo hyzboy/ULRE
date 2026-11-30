@@ -146,6 +146,19 @@ Compatibility: an engine without the method returns
 returns `UNKNOWN: unsupported_schema`; a disabled channel returns
 `UNKNOWN: sync_trace_channel_disabled`.
 
+Device regression (R10): `python tools/hzb-acceptance/run_r10.py --frames 900`
+exercises three independent proofs on a finite-frame session — (A) paging one
+`capture_id` with a small `limit` and checking every page stays bound to the same
+immutable capture/schema/frame state with a monotonically advancing cursor;
+(B) letting the 8-slot ring wrap under natural load and confirming an evicted id
+returns `capture_expired` rather than silently swapping frames; (C) offline
+old-schema degradation (schema 2 ⇒ `dependency_direction` UNKNOWN, unsupported
+schema ⇒ fetch UNKNOWN). When paging by id, normalize the decimal-string
+`capture_id` to an integer before passing it to the bridge. The long-lease
+writing-first skip is covered by the CPU tests `TestSyncTrace` /
+`TestDebugBridgeLifecycle`; the bridge read lease is released per request. See
+`doc/resource-sync-debugbridge-migration-plan.md` §5.1 for the recorded matrix.
+
 ## Camera contract
 
 The engine contract is Vulkan RH, Z-up, ZO `[0,1]`, `m00 > 0`, and `m11 < 0` for the default positive-height viewport.
