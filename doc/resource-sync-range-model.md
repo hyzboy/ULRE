@@ -9,6 +9,8 @@
 | `inc/hgl/vk/SyncResourceRegistry.h` | 身份与资源描述 |
 | `inc/hgl/vk/SyncPlan.h` | 声明、段、barrier 计划、失败状态 |
 | `src/ecs/tests/TestSyncPlan.cpp` | 22 个可执行用例，是本文的可验证副本 |
+| `src/ecs/tests/TestSyncAutomatic.cpp` | 附件接管边级断言（S4） |
+| `src/ecs/tests/TestSyncShadowContrast.cpp` | 计划 vs 实际对照（S3） |
 
 本模型是**纯 CPU** 的：不提交 Vulkan 命令、不访问设备、不推断 shader 访问。
 
@@ -131,9 +133,9 @@ barrier 字段映射：
 
 ## 7. S3 的接入点（本文承诺）
 
-S3 需要做、而本模型**不**做的事：
+S3/S4 需要做、而本模型**不**做的事（S4 已接管附件 image，buffer 仍待 S5）：
 
-1. 把 `Texture2D*` / `VkBuffer` 映射到 `SyncResourceHandle`（登记与销毁时机由调用方决定）。
+1. 把 `Texture2D*` / `VkBuffer` 映射到 `SyncResourceHandle`（S3 已完成；`FramePassScheduler` 持有 registry 与映射）。
 2. 把 `FramePassScheduler` 的 `TextureUse` / `BufferUse` 转换成 `SyncResourceUse`，并补齐 `pass_index` / `order`。
 3. 在 `legacy` 模式下完全不调用本模型；`shadow` 模式下只比较计划与实际发出的 barrier，不发新命令。
 4. 对 `RangeFragmented` / `UnknownInitialState` 的资源整体回退到人工路径，不做部分接管。

@@ -220,6 +220,19 @@ pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre
 | two_phase（S2 模型落地后） | 0 | `vksync=false` | 767 | **20** | `unavailable reason=no_gpu_history` | `.ulre-analysis\sync-s2-twophase\20261130-192036-two_phase-60` |
 | two_phase（S3 shadow 关） | 0 | `vksyncshadow=false` | 767 | **20** | 同上 | `.ulre-analysis\sync-s3f-off2\20261130-201008-two_phase-60` |
 | two_phase（S3 shadow 开） | 0 | `vksyncshadow=true` | 1184 | **20** | 同上 | `.ulre-analysis\sync-s3f2\20261130-201001-two_phase-60` |
+| two_phase（S4 automatic 关=legacy） | 0 | `vksyncauto=false` | 767 | **20** | 同上 | `.ulre-analysis\sync-s4d-off\20261130-204805-two_phase-60` |
+| two_phase（S4 automatic 开） | 0 | `vksyncauto=true` | 575 | **0** | 同上 | `.ulre-analysis\sync-s4d-on\20261130-204808-two_phase-60` |
+
+S4 行说明：附件 color/depth 改由 `SyncPlanBuilder` 生成后，**20 条既有 hazard 全部消失**，且 1280×720 颜色靶逐字节相同：
+
+```text
+legacy   dump SHA256 = 07457D7AC957D2A5F4F51876B92FC8924A372895D815A4698A0168682816D7C3
+automatic dump SHA256 = 07457D7AC957D2A5F4F51876B92FC8924A372895D815A4698A0168682816D7C3
+```
+
+（`CB_STATIC=1 CB_FRAMES=10 CB_DUMP=<tag>`，two_phase，单帧对比。）
+
+结论口径：接管后 hazard 从 20 降到 0 是**改善**而非"数量不变"；等价性由像素一致 + `TestSyncAutomatic` 的边级断言共同保证。`single` 模式 legacy 与 automatic 均为 0。
 
 S3 行说明：shadow 只对照、不发命令，因此实际屏障与 legacy 完全一致（hazard 数不变）；开态多出的日志是覆盖表。two_phase 稳态覆盖表：
 
