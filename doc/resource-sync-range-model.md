@@ -94,7 +94,8 @@ SyncResourceHandle { index, generation, device_generation }
 2. **不能只保留最后一次读**。`WAR` 的 src 是自上次写以来所有读者的并集；一个读者在写者之前必须先 retire。
 3. **RAR 不产生 barrier**，但读者要累积；layout 变化时为 `Layout`，src 取读者并集。
 4. **顺序**：同 pass 内按声明顺序处理；同一范围在同一 pass 内声明两个不同 layout 直接 `IncompatibleLayoutInPass`，不采用"最后一条生效"。
-5. **丢弃**：`discard = true` 时旧内容视为可丢弃——忽略写者/读者历史，`oldLayout` 用 `UNDEFINED`，`srcStage/srcAccess` 为 0，原因只剩 `Layout`。**此时不要求提供初始状态**：内容本来就要被覆盖，等待历史没有意义。这条同时用于 buffer（例如每帧先 `FillBuffer` 清零的 cull 缓冲）。
+5. **丢弃**：`discard = true` 时旧内容视为可丢弃——忽略写者/读者历史，`oldLayout` 用 `UNDEFINED`，`srcStage/srcAccess` 为 0，原因只剩 `Layout`。**此时不要求提供初始状态**：内容本来就要被覆盖，等待历史没有意义。这条同时用于 buffer（例如每帧先 `FillBuffer` 清零的 cull 缓冲），且 buffer 与 image 一样**清除该范围内的既有段历史**——否则一个刻意全量覆盖的写仍会等到陈旧写者（WAW）或陈旧读者（WAR）上。
+6. **初态只在"段为空"时要求**：`UnknownInitialState` 的判据是"该资源此范围内还没有任何段"，而不是"这条 use 不是 discard"。`discard` 建段之后，同一 pass 里紧跟的普通读/写已经处在已知状态（段里的写者就是当前状态），不应再被拒绝。
 
 barrier 字段映射：
 
@@ -109,7 +110,7 @@ barrier 字段映射：
 | 状态 | 触发条件 | 调用方应做 |
 |---|---|---|
 | `Ok` | 全部声明可规划 | 采用计划 |
-| `UnknownInitialState` | 未提供初始状态（且未声明 `discard`），或资源被标为 external | 保留人工 barrier，不接管 |
+| `UnknownInitialState` | 该范围还没有任何段，且未提供初始状态，或资源被标为 external | 保留人工 barrier，不接管 |
 | `StaleHandle` | 代际/设备代际不符，或已销毁 | 丢弃该资源的状态，不沿用旧计划 |
 | `InvalidRange` | mip/layer/buffer 区间越界、长度 0、加法溢出 | 声明错误，需修正 |
 | `InvalidStage` | `stage == NONE` | 声明错误 |
@@ -164,7 +165,9 @@ HZB 是**单 buffer**（`hzb_depth_buffer_`，`SHADER_DEVICE_ADDRESS_BIT`），c
 
 ### 7.4 首帧特例
 
-`depth_rendered_frames_ < 1` 时（`DispatchHZB` / cull 门控），HZB 尚未构建，cull **不读 HZB**。因此首帧不声明 HZB 读，也不产生 HZB 依赖；此时 HZB buffer 无历史 → 首次写按 discard 处理。
+门控用 `hzb_initialized_`：只有它为真时 cull 才真正采样 HZB（与 `GetHZBDepthAddress()` 同源），此时才声明 HZB 读。**不能用** `depth_rendered_frames_ >= 1` 代替——那个计数器早一帧满足，会在 HZB 尚未写出结果时就声明读，导致每帧计划因缺少写者而整帧失败并回退 legacy（HZB 边从未被接管）。
+
+于是首帧：cull 不声明 HZB 读、不产生 HZB 依赖；HZB buffer 无历史 → 首次写按 `discard` 处理（0 条 barrier）。之后每帧的写都需要与上帧读者/写者结算。
 
 ### 7.5 不接管的部分
 

@@ -222,6 +222,41 @@ pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre
 | two_phase（S3 shadow 开） | 0 | `vksyncshadow=true` | 1184 | **20** | 同上 | `.ulre-analysis\sync-s3f2\20261130-201001-two_phase-60` |
 | two_phase（S4 automatic 关=legacy） | 0 | `vksyncauto=false` | 767 | **20** | 同上 | `.ulre-analysis\sync-s4d-off\20261130-204805-two_phase-60` |
 | two_phase（S4 automatic 开） | 0 | `vksyncauto=true` | 575 | **0** | 同上 | `.ulre-analysis\sync-s4d-on\20261130-204808-two_phase-60` |
+| two_phase（S5 automatic 关=legacy，shadow 开） | 0 | `vksyncauto=false` `vksyncshadow=true` | 1807 | **20** | 同上 | `.ulre-analysis\sync-s5e\off_two_phase\20261130-212110-two_phase-60` |
+| single（S5 automatic 关=legacy，shadow 开） | 0 | `vksyncauto=false` `vksyncshadow=true` | 1128 | **0** | 同上 | `.ulre-analysis\sync-s5e\off_single\20261130-212140-single-60` |
+| two_phase（S5 automatic 开，trace 开） | 0 | `vksyncauto=true` `vksync=true` | 1056 | **0** | 同上 | `.ulre-analysis\sync-s5e\on_two_phase\20261130-211843-two_phase-60` |
+| single（S5 automatic 开，trace 开） | 0 | `vksyncauto=true` `vksync=true` | 951 | **0** | 同上 | `.ulre-analysis\sync-s5e\on_single\20261130-212120-single-60` |
+
+S5 行说明：HZB buffer 的写/读被纳入计划后，`two_phase` 与 `single` 两条路径的 hazard 都是 0；关掉 `vksyncauto` 退回 legacy 时 `two_phase` 仍是 **20** 条（与 S4/S3/S1 完全相同），说明门禁没有静默改变旧路径。像素证据见下节。
+
+`single` 的规避口径：S5 之前 `single` 就是 0 条 hazard，因此 `single` 上的"0"不能单独证明接管有效。S5 的可判据是三条：
+
+1. **计划没有整帧回退**。`FramePassScheduler` 在自动计划失败时会打 `automatic plan failed status=…; falling back to legacy` 并退回旧路径——两种模式各 60 帧、4 次运行里该告警出现 **0** 次。S5-B 的门控缺陷（用 `depth_rendered_frames_>=1` 提前一帧声明 HZB 读）正是被这一条捕获的：HZB 的写者还没出现，每帧计划都失败，日志里全是回退告警。
+2. **没有新增 hazard**。`two_phase` 从 20 条降到 0 是 S4 附件接管的既有效果；S5 新增的是 buffer 边，若 HZB 边的 stage/access 写错，synchronization validation 会新增告警，实际为 0。
+3. **边级形状由单元测试钉住**。`TestSyncHZBDependency` 断言 HZB 的首帧 discard（0 条 barrier）、同帧与跨帧 RAW、各读者各取一条 RAW、不重叠区间不序列化——这些是日志无法区分的细节。
+
+同批门禁：`ctest -R "^(TestSyncHZBDependency|TestSyncPlan|TestSyncAutomatic|TestSyncShadowContrast|TestFramePassScheduler)$"` → 5/5 通过；`scripts/ci/sync-inventory.ps1 -CheckSingleSink` → `PASS single submission point`（唯一提交点仍是 `src\Vulkan\VKCommandBuffer.cpp:93`）。
+
+`vksync` trace 的分帧摘要（`[SYNC-TRACE] enabled=1 events=… publish_skipped=0`）只用于确认屏障被完整捕获（无丢弃），不单独作为"接管生效"的证据：它统计的是全部屏障，含未迁移的手动项。
+
+S5 实机等价性（`CB_STATIC=1 CB_FRAMES=10 CB_DUMP=<tag>`，two_phase）：
+
+```text
+legacy    (vksyncauto=false) dump SHA256 = 07457D7AC957D2A5F4F51876B92FC8924A372895D815A4698A0168682816D7C3
+automatic (vksyncauto=true ) dump SHA256 = 07457D7AC957D2A5F4F51876B92FC8924A372895D815A4698A0168682816D7C3
+```
+
+两者都与 S0–S4 的规范值相同，即 HZB buffer 边改由规划器表达后画面逐字节不变。
+
+S5 的 `two_phase` legacy 覆盖表（`vksyncshadow=true`、`vksyncauto=false`，稳态）：
+
+```text
+[SYNC-SHADOW] valid=1 plan_status=0 plan=16 matched=11 missing=5
+              actual_auto=9 actual_extra=3 manual_compute=39 manual_graphics=1
+              failures=0 dropped=0
+```
+
+与 S3 的 `plan=14 matched=12 missing=2` 相比：`plan` 与 `missing` 都变大了。增加的声明里既有 S4 引入的附件边（`vksyncauto=false` 时不接管，因此也计入"计划要求、legacy 未覆盖"），也有 S5 新增的 HZB buffer 写/读。所以这组数字**不能**单独用作"HZB 边已进计划"的隔离证据——隔离证据是单元测试的边级断言（见上）。它在这里的作用是记录 legacy 态的计划规模，并确认 `actual_auto=9 / actual_extra=3 / manual_compute=39 / manual_graphics=1` 与 S3 稳态逐字段相同：旧路径的屏障构成没有被 S5 改动。
 
 S4 行说明：附件 color/depth 改由 `SyncPlanBuilder` 生成后，**20 条既有 hazard 全部消失**，且 1280×720 颜色靶逐字节相同：
 
