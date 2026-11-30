@@ -1,0 +1,217 @@
+#pragma once
+
+/**
+ * 资源同步诊断记录器（S1：骨架，只观测、不决策）。
+ *
+ * 设计约束（与 doc/resource-sync-debugbridge-migration-plan.md 对齐）：
+ *  - 位于 Vulkan 层，**不依赖 ECS**；ECS 侧只注入 world/frame/pass 身份。
+ *  - 关闭时热路径只有一次原子读，不分配、不取锁。
+ *  - 打开时按帧固定容量写入，超限只累计丢弃计数，不覆盖本帧前段。
+ *  - 只记录"实际提交了什么"，不推断 shader 访问，不把 barrier 数量当停顿。
+ *  - GPU 完成状态在 S1 恒为 unknown：不引入任何 wait / fence 查询。
+ *
+ * 读取方通过 SyncTraceReadLease 在锁外读取有界副本；写入方（渲染线程）
+ * 独占当前帧槽位。若槽位正被读取，本帧记录被跳过并计数，**绝不阻塞帧线程**。
+ */
+
+#include<hgl/vk/VK.h>
+#include<hgl/type/String.h>
+#include<hgl/sync/Mutex.h>
+#include<hgl/sync/Atomic.h>
+
+namespace hgl::graph
+{
+    enum class SyncBarrierOrigin : uint8_t
+    {
+        Automatic = 0,  ///< 由 FramePassScheduler 等引擎代码自动发出
+        Manual    = 1,  ///< 引擎内的手工 barrier
+        External  = 2,  ///< 第三方 / 未观测外部代码（S1 不产生事件）
+    };
+
+    enum class SyncRecordStatus : uint8_t
+    {
+        None = 0,
+        Recording,
+        Recorded,
+        Aborted,
+    };
+
+    enum class SyncSubmitStatus : uint8_t
+    {
+        NotSubmitted = 0,
+        Submitted,
+        Failed,
+        Unknown,
+    };
+
+    enum class SyncResourceKind : uint8_t
+    {
+        Memory = 0,
+        Buffer,
+        Image,
+    };
+
+    enum class SyncBoundaryKind : uint8_t
+    {
+        Acquire = 0,
+        Submit,
+        Present,
+        CommandReset,
+        DeviceLost,
+    };
+
+    enum SyncEventFlag : uint32_t
+    {
+        kSyncEventNone             = 0,
+        kSyncEventPnextUnsupported = 1u << 0,   ///< dep_info.pNext != nullptr，字段不完整
+        kSyncEventTruncated        = 1u << 1,   ///< 同批元素超过单事件上限
+        kSyncEventWholeSize        = 1u << 2,   ///< buffer range 为 VK_WHOLE_SIZE
+        kSyncEventIdentityUnknown  = 1u << 3,   ///< 未登记资源身份，只存原生 handle
+    };
+
+    enum SyncCoverageFlag : uint32_t
+    {
+        kSyncCoverageNone     = 0,
+        kSyncCoverageWrapper  = 1u << 0,    ///< 经 VulkanCmdBuffer 包装器观测到
+        kSyncCoverageManual   = 1u << 1,    ///< 其中至少一条为 manual 来源
+        kSyncCoverageBoundary = 1u << 2,    ///< acquire/submit/present 至少观测到一条
+        kSyncCoveragePartial  = 1u << 3,    ///< 有丢弃、截断或 pNext 不完整
+        kSyncCoverageExternal = 1u << 4,    ///< 外部代码（S1 不产生）
+    };
+
+    constexpr uint32_t kSyncTraceSchemaVersion = 1;
+    constexpr uint32_t kMaxSyncEvents          = 4096;
+    constexpr uint32_t kMaxSyncFrames          = 8;
+    constexpr uint32_t kMaxSyncPassNames       = 64;
+    constexpr uint32_t kSyncPassNameBytes      = 32;
+    constexpr uint32_t kMaxSyncDepElements     = 16;   ///< 单个 VkDependencyInfo 每类元素上限
+    constexpr uint32_t kMaxSyncBoundaries      = 16;
+    constexpr uint32_t kMaxPendingBoundaries   = 4;    ///< 帧未开始时的 acquire 等
+
+    struct SyncTraceEvent
+    {
+        uint64_t event_id      = 0;
+        uint64_t resource_handle = 0;   ///< 原生 VkBuffer/VkImage 数值；身份未登记
+        uint64_t offset        = 0;     ///< buffer: offset；image: 0
+        uint64_t size          = 0;     ///< buffer: size（VK_WHOLE_SIZE 用 flag 表达）
+        uint64_t src_stage     = 0;
+        uint64_t dst_stage     = 0;
+        uint64_t src_access    = 0;
+        uint64_t dst_access    = 0;
+        uint32_t resource_kind = 0;     ///< SyncResourceKind
+        uint32_t old_layout    = 0;
+        uint32_t new_layout    = 0;
+        uint32_t aspect_mask   = 0;
+        uint32_t base_mip      = 0;
+        uint32_t level_count   = 0;
+        uint32_t base_layer    = 0;
+        uint32_t layer_count   = 0;
+        uint32_t pass_index    = 0xFFFFFFFFu;
+        uint32_t name_index    = 0xFFFFFFFFu;
+        uint32_t src_queue_family = 0;
+        uint32_t dst_queue_family = 0;
+        uint32_t origin        = 0;     ///< SyncBarrierOrigin
+        uint32_t flags         = 0;     ///< SyncEventFlag
+    };
+
+    struct SyncTraceBoundary
+    {
+        uint32_t kind    = 0;   ///< SyncBoundaryKind
+        uint32_t success = 0;
+        uint64_t sequence = 0;
+    };
+
+    /// 固定容量的帧记录。禁止按值拷贝（约 400 KiB）。
+    struct SyncTraceFrame
+    {
+        uint32_t schema_version = kSyncTraceSchemaVersion;
+        uint64_t capture_id     = 0;
+        uint64_t world_id       = 0;
+        uint64_t frame_serial   = 0;
+        uint64_t device_generation = 0;
+        uint64_t submission_id  = 0;
+        uint32_t record_status  = 0;    ///< SyncRecordStatus
+        uint32_t submit_status  = 0;    ///< SyncSubmitStatus
+        uint32_t coverage       = 0;    ///< SyncCoverageFlag
+        uint32_t dropped_event_count = 0;
+        uint32_t pnext_unsupported_count = 0;
+        uint32_t truncated_barrier_count = 0;
+        uint32_t event_count    = 0;
+        uint32_t name_count     = 0;
+        uint32_t boundary_count = 0;
+        uint32_t published      = 0;    ///< 1 = 已发布，可被读取
+        SyncTraceEvent    events[kMaxSyncEvents];
+        char              names[kMaxSyncPassNames][kSyncPassNameBytes];
+        SyncTraceBoundary boundaries[kMaxSyncBoundaries];
+    };
+
+    /// 只读租约：持有期间槽位不会被写入方复用。锁外读取。
+    class SyncTraceReadLease
+    {
+        friend class SyncTrace;
+
+    private:
+        uint32_t slot = 0xFFFFFFFFu;
+        const SyncTraceFrame *frame = nullptr;
+        bool held = false;
+
+        void Release();
+
+    public:
+        SyncTraceReadLease() = default;
+        ~SyncTraceReadLease();
+
+        SyncTraceReadLease(const SyncTraceReadLease &) = delete;
+        SyncTraceReadLease &operator=(const SyncTraceReadLease &) = delete;
+
+        bool IsValid() const { return held && frame; }
+        const SyncTraceFrame *Get() const { return held ? frame : nullptr; }
+    };
+
+    class SyncTrace
+    {
+    public:
+        /// 热路径：仅一次原子读。
+        static bool IsEnabled();
+
+        /// 立即开关（测试与显式配置使用）。
+        static void SetEnabled(bool enabled);
+
+        /// 从运行时调试通道刷新开关；帧开始时调用一次。
+        static bool RefreshEnabledFromChannel();
+
+        static void SetDeviceGeneration(uint64_t generation);
+
+        // ── 帧作用域（渲染线程） ────────────────────────────────────────
+        static void BeginFrame(uint64_t world_id, uint64_t frame_serial);
+        static void EndFrame(bool submit_ok);
+
+        // ── 身份 / 来源（渲染线程） ────────────────────────────────────
+        static void SetPassIdentity(uint32_t pass_index, const char *pass_name);
+        static void ClearPassIdentity();
+        static void SetOrigin(SyncBarrierOrigin origin);
+        static SyncBarrierOrigin GetOrigin();
+
+        // ── 记录 ──────────────────────────────────────────────────────
+        /// 只复制数值，不保存任何指针；可在关闭态无条件调用。
+        static void RecordDependency(const VkDependencyInfo &dependency);
+
+        // ── 事务边界 ──────────────────────────────────────────────────
+        static void OnCommandBufferBegin();
+        static void OnCommandBufferEnd(bool ok);
+        static void OnCommandBufferReset();
+        static void OnSubmit(uint64_t submission_id, bool ok);
+        static void OnBoundary(SyncBoundaryKind kind, bool ok);
+
+        // ── 读取 ──────────────────────────────────────────────────────
+        /// world_id/frame_serial 为 0 表示"最新"。失败返回 false。
+        static bool AcquireFrame(uint32_t world_id, uint64_t frame_serial,
+                                 SyncTraceReadLease &out);
+
+        static uint32_t PublishedFrameCount();
+        static uint64_t LatestCaptureId();
+
+        /// 简短统计行，用于日志；不产生 JSON。
+        static AnsiString GetSummary();
+    };
+}//namespace hgl::graph

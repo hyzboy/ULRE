@@ -274,6 +274,12 @@ SET(VK_RENDER_DIAGNOSTICS_FILES ${VK_INCLUDE_PATH}/RenderHealthLedger.h
 
 SOURCE_GROUP("RenderDiagnostics" FILES ${VK_RENDER_DIAGNOSTICS_FILES})
 
+# --- 18.0 Synchronization trace (bounded record of submitted barriers) ---
+SET(VK_SYNC_TRACE_FILES        ${VK_INCLUDE_PATH}/VKSyncTrace.h
+                                VKSyncTrace.cpp)
+
+SOURCE_GROUP("SyncTrace" FILES ${VK_SYNC_TRACE_FILES})
+
 # --- 18.1 Debug Bridge (named pipe) ---
 SET(VK_DEBUG_BRIDGE_FILES       ${VK_INCLUDE_PATH}/DebugBridgeServer.h
                                 ${VK_INCLUDE_PATH}/DebugViewState.h
@@ -314,6 +320,7 @@ SET(VULKAN_ALL_FILES    ${VK_DEVICE_INSTANCE_FILES}
                         ${VK_BUFFER_READBACK_FILES}
                         ${VK_QUERY_PROFILER_FILES}
                         ${VK_RENDER_DIAGNOSTICS_FILES}
+                        ${VK_SYNC_TRACE_FILES}
                         ${VK_DEBUG_BRIDGE_FILES})
 
 # ============================================================================
