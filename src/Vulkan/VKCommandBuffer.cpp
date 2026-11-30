@@ -1,6 +1,7 @@
 ﻿#include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/VKSyncTrace.h>
 #include<assert.h>
 #include<cstdio>
 
@@ -83,7 +84,12 @@ bool VulkanCmdBuffer::Begin()
 void VulkanCmdBuffer::PipelineBarrier2(const VkDependencyInfo *dep_info)
 {
     if(dev_attr && dev_attr->cmd_pipeline_barrier2 && dep_info)
+    {
+        // 唯一的同步2 屏障提交点：先记录（关闭态为一次原子读），再原样提交。
+        SyncTrace::RecordDependency(*dep_info);
+
         dev_attr->cmd_pipeline_barrier2(cmd_buf, dep_info);
+    }
 }
 
 void VulkanCmdBuffer::PipelineBarrier2(const VkDependencyInfo &dep_info)
@@ -113,7 +119,7 @@ void VulkanCmdBuffer::MemoryBarrier2(VkPipelineStageFlags2 src_stage,
     dep_info.memoryBarrierCount       = 1;
     dep_info.pMemoryBarriers          = &barrier;
 
-    dev_attr->cmd_pipeline_barrier2(cmd_buf, &dep_info);
+    PipelineBarrier2(&dep_info);
 }
 
 void VulkanCmdBuffer::BufferMemoryBarrier2(VkBuffer buffer,
@@ -146,7 +152,7 @@ void VulkanCmdBuffer::BufferMemoryBarrier2(VkBuffer buffer,
     dep_info.bufferMemoryBarrierCount = 1;
     dep_info.pBufferMemoryBarriers    = &barrier;
 
-    dev_attr->cmd_pipeline_barrier2(cmd_buf, &dep_info);
+    PipelineBarrier2(&dep_info);
 }
 
 void VulkanCmdBuffer::ImageMemoryBarrier2(VkImage image,
@@ -181,7 +187,7 @@ void VulkanCmdBuffer::ImageMemoryBarrier2(VkImage image,
     dep_info.imageMemoryBarrierCount = 1;
     dep_info.pImageMemoryBarriers    = &barrier;
 
-    dev_attr->cmd_pipeline_barrier2(cmd_buf, &dep_info);
+    PipelineBarrier2(&dep_info);
 }
 
 #ifdef _DEBUG
