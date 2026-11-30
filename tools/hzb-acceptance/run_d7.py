@@ -35,6 +35,47 @@ SCENARIOS = ("E1", "E2", "E3", "E4", "E5")
 FAULTS = ("wrong_z_comparison", "shrink_bounds", "reverse_cone", "force_hzb_miss")
 BACKGROUND = 0xFFFFFFFF
 
+# 场景进程有限帧预算（原 `CAF_FRAMES=3000000` 为准无界，违反验收约束）：
+# 预算 = 热身（覆盖原 sleep(8) 窗口，≈8s@60fps）+ 诊断帧（frame_limit=60）+ 抓取余量。
+# 预算耗尽场景进程自然退出 → 记 scenario_process_exited（UNKNOWN），不伪装通过。
+SCENARIO_READY_TIMEOUT_S = 20.0
+SCENARIO_WARMUP_FRAMES = 480
+SCENARIO_DIAG_FRAMES = 60
+SCENARIO_MARGIN_FRAMES = 660
+# 台架全速时 240 帧仅 ~5ms，纯帧预算撑不出桥接窗口；按 ~60fps 节流后
+# 帧预算 ≈ 墙钟窗口（480 帧热身 ≈ 原 sleep(8) 语义）。
+FRAME_PACING_US = 16000
+IDENTITY_READY_TIMEOUT_S = 30.0
+
+
+def fixture_env(frames: int, scenario: str | None = None,
+                fault: str | None = None, debug_view: str | None = None,
+                hzb_mode: str | None = "two_phase"):
+    """台架进程统一环境：有限帧 + 帧节流 + HZB 模式（None=引擎默认）。"""
+    env = dict(os.environ)
+    env["CAF_FRAMES"] = str(frames)
+    env["CAF_FRAME_SLEEP_US"] = str(FRAME_PACING_US)
+    if hzb_mode:
+        env["ULRE_HZB_MODE"] = hzb_mode
+    else:
+        env.pop("ULRE_HZB_MODE", None)
+    if scenario:
+        env["CAF_SCENARIO"] = scenario
+    if fault:
+        env["ULRE_CULL_FAULT"] = fault
+    if debug_view:
+        env["CAF_DEBUG_VIEW"] = debug_view
+    return env
+
+
+def scenario_frame_budget(frames: int, scenario_frames: int | None) -> int:
+    """场景进程帧预算：显式覆盖优先，否则取 max(每场景帧数, 预算下限)。"""
+    if scenario_frames is not None and scenario_frames > 0:
+        return scenario_frames
+    return max(frames,
+               SCENARIO_WARMUP_FRAMES + SCENARIO_DIAG_FRAMES
+               + SCENARIO_MARGIN_FRAMES)
+
 
 def decode_identity_pixels(path: str):
     """把 `cull_identity` 原始帧解成 Baseline 可见身份（去重、跳过背景）。"""
@@ -69,26 +110,44 @@ def decode_identity_pixels(path: str):
             "error": None if identities else "no_visible_identities"}
 
 
+def launch_fixture(exe, env, log_path):
+    """启动台架并把 stdout/stderr 收进日志文件（引擎诊断日志随控制台输出）。"""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    logf = open(log_path, "w", encoding="utf-8", errors="replace")
+    try:
+        return subprocess.Popen(
+            [str(exe)], cwd=str(ROOT), env=env,
+            stdout=logf, stderr=subprocess.STDOUT), logf
+    except BaseException:
+        logf.close()
+        raise
+
+
 def capture_identity(frames: int, timeout_s: float = 30.0):
     """启动台架 → 等 `cull_identity` 目标出现 → 抓一帧 → 解码身份。"""
     exe = ROOT / "build" / "out" / "Windows_64_Release" / "CullAcceptanceFixture.exe"
     if not exe.exists():
         return {"valid": False, "error": "fixture_not_built"}
 
-    env = dict(os.environ)
-    env["CAF_FRAMES"] = str(frames)
-    env["CAF_DEBUG_VIEW"] = "cull_identity"
-    env["ULRE_HZB_MODE"] = "two_phase"
-    process = subprocess.Popen(
-        [str(exe)], cwd=str(ROOT), env=env,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # 身份通道与 HZB 两阶段解耦：用引擎默认（legacy）HZB 会话抓 Baseline 身份。
+    # 注：two_phase + cull_identity 组合下设备实测零覆盖（部件历史按 P4-C 设计
+    # 不经身份帧发布），作为独立发现留待 W3/R4 复核，不在本步掩饰。
+    env = fixture_env(frames, debug_view="cull_identity", hzb_mode=None)
+    process, logf = launch_fixture(exe, env, ROOT / "out" / "d7-identity.log")
     try:
         deadline = time.time() + timeout_s
         target_id = 0
         while time.time() < deadline:
+            if process.poll() is not None:
+                return {"valid": False, "error": "identity_process_exited",
+                        "detail": f"exit={process.returncode} frames={frames}"}
             view = mcp_server.call_engine("get_debug_view", {})
-            if isinstance(view, dict) and view.get("valid") and view.get("target_id"):
+            if (isinstance(view, dict) and view.get("valid")
+                    and view.get("target_id")
+                    and view.get("mode") == "cull_identity"
+                    and view.get("batches")):
                 target_id = int(view["target_id"])
+                time.sleep(0.5)   # 让身份绘制稳定落进下一帧附件
                 break
             time.sleep(0.5)
         if not target_id:
@@ -103,6 +162,9 @@ def capture_identity(frames: int, timeout_s: float = 30.0):
                     "detail": queued}
 
         while time.time() < deadline:
+            if process.poll() is not None:
+                return {"valid": False, "error": "identity_process_exited",
+                        "detail": f"exit={process.returncode} during capture"}
             status = mcp_server.call_engine(
                 "get_capture_status", {"request_id": request_id})
             state = (status or {}).get("state") or (status or {}).get("status")
@@ -110,7 +172,8 @@ def capture_identity(frames: int, timeout_s: float = 30.0):
                 if state.lower() != "succeeded":
                     return {"valid": False, "error": "capture_failed",
                             "detail": status}
-                path = (status.get("path") or status.get("file"))
+                path = (status.get("path") or status.get("file")
+                        or status.get("dump_path"))
                 if not path:
                     return {"valid": False, "error": "capture_path_missing",
                             "detail": status}
@@ -125,9 +188,11 @@ def capture_identity(frames: int, timeout_s: float = 30.0):
             process.wait(timeout=10)
         except subprocess.TimeoutExpired:
             process.kill()
+        logf.close()
 
 
-def evaluate_scenario(scenario: str, baseline: dict, fault: str):
+def evaluate_scenario(scenario: str, baseline: dict, fault: str,
+                      scenario_frames: int):
     """跑一次 two_phase 诊断并把证据交给 `run_cull_acceptance`。"""
     if not baseline.get("valid"):
         return {"status": "UNKNOWN", "reason": baseline.get("error"),
@@ -135,18 +200,24 @@ def evaluate_scenario(scenario: str, baseline: dict, fault: str):
 
     # 诊断运行需要活动世界：重新起一个有限帧会话，在会话里发起并抓取记录。
     exe = ROOT / "build" / "out" / "Windows_64_Release" / "CullAcceptanceFixture.exe"
-    env = dict(os.environ)
-    env["CAF_FRAMES"] = "3000000"
-    env["CAF_SCENARIO"] = scenario
-    env["ULRE_HZB_MODE"] = "two_phase"
-    if fault != "none":
-        env["ULRE_CULL_FAULT"] = fault
-    process = subprocess.Popen(
-        [str(exe)], cwd=str(ROOT), env=env,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    env = fixture_env(scenario_frames, scenario=scenario,
+                      fault=fault if fault != "none" else None)
+    log_name = f"d7-{scenario}-{fault}.log"
+    process, logf = launch_fixture(exe, env, ROOT / "out" / log_name)
     try:
-        time.sleep(8.0)
-        world_id = _world_id()
+        # 轮询世界就绪（带 deadline）替代固定 sleep；进程提前退出如实记 UNKNOWN。
+        deadline = time.time() + SCENARIO_READY_TIMEOUT_S
+        world_id = 0
+        while time.time() < deadline:
+            if process.poll() is not None:
+                return {"status": "UNKNOWN",
+                        "reason": "scenario_process_exited",
+                        "detail": f"exit={process.returncode} frames={scenario_frames}",
+                        "scenario": scenario, "fault": fault}
+            world_id = _world_id()
+            if world_id:
+                break
+            time.sleep(0.5)
         if not world_id:
             return {"status": "UNKNOWN", "reason": "world_unavailable",
                     "scenario": scenario, "fault": fault}
@@ -163,6 +234,11 @@ def evaluate_scenario(scenario: str, baseline: dict, fault: str):
         deadline = time.time() + 30.0
         captured = None
         while time.time() < deadline:
+            if process.poll() is not None:
+                return {"status": "UNKNOWN",
+                        "reason": "scenario_process_exited",
+                        "detail": f"exit={process.returncode} during capture",
+                        "scenario": scenario, "fault": fault}
             snapshot = mcp_server.call_engine("get_cull_diagnostic", {"run_id": run_id})
             if (snapshot or {}).get("available"):
                 captured = mcp_server.call_engine(
@@ -174,8 +250,9 @@ def evaluate_scenario(scenario: str, baseline: dict, fault: str):
             return {"status": "UNKNOWN", "reason": "diagnostic_capture_unavailable",
                     "scenario": scenario, "fault": fault, "detail": captured}
 
-        capture_path = ((captured.get("capture") or {}).get("path")
-                        or captured.get("path"))
+        capture = captured.get("capture") or {}
+        capture_path = (capture.get("dump_path") or capture.get("path")
+                        or captured.get("dump_path") or captured.get("path"))
         if not capture_path:
             return {"status": "UNKNOWN", "reason": "diagnostic_path_missing",
                     "scenario": scenario, "fault": fault, "detail": captured}
@@ -187,6 +264,13 @@ def evaluate_scenario(scenario: str, baseline: dict, fault: str):
                     "scenario": scenario, "fault": fault, "detail": built}
 
         identity_list = baseline["identities"]
+        # 同帧证据限制（W3 待解）：D7 门禁要求 baseline 与 rejected 帧序号一致
+        # （CullAcceptanceRunner::Evaluate 的 frame_serial_mismatch 判 UNKNOWN）。
+        # 但 identity 基线走 legacy HZB 独立进程（two_phase+CullIdentity 早段依赖
+        # part-history、而 identity 每帧 InvalidateHistory → 零覆盖），诊断走
+        # two_phase 独立进程，两者帧序号天然不同，跨进程无法构成同帧证据。
+        # 因此当前结构下本调用诚实返回 UNKNOWN(frame_serial_mismatch)，不伪装 PASS；
+        # 真正的同帧采集需单会话 two_phase identity（依赖 W3 修复早段 CullBypass 门）。
         result = mcp_server.call_engine("run_cull_acceptance", {
             "baseline_frame_serial": int(baseline.get("frame_serial") or 1),
             "rejected_frame_serial": int(decoded.get("frame_serial") or 1),
@@ -208,22 +292,21 @@ def evaluate_scenario(scenario: str, baseline: dict, fault: str):
             process.wait(timeout=10)
         except subprocess.TimeoutExpired:
             process.kill()
+        logf.close()
 
 
 def _world_id():
-    """`world_id` 只能从 MCP 复合工具拿（桥接层没有该 RPC）。"""
-    try:
-        response = mcp_server.handle({
-            "id": 1, "method": "tools/call",
-            "params": {"name": "audit_cache_invariants", "arguments": {}},
-        })
-        text = response["result"]["content"][0]["text"]
-        payload = json.loads(text)
-    except Exception:  # noqa: BLE001 - 探测性读取
-        return 0
-    for key in ("world_id", "active_world_id"):
-        value = payload.get(key) if isinstance(payload, dict) else None
-        if isinstance(value, int) and value > 0:
+    """`world_id` 从桥接管线快照拿：`inspect_render_pipeline` 顶层带 `world_id`。
+
+    （audit_cache_invariants 的返回里没有该字段——旧实现因此永远拿不到世界，
+    全部场景被误判 world_unavailable。）
+    """
+    for payload in (
+        mcp_server.call_engine("inspect_render_pipeline", {}),
+        mcp_server.call_engine("get_render_health", {}),
+    ):
+        value = payload.get("world_id") if isinstance(payload, dict) else None
+        if isinstance(value, int) and value > 0 and not payload.get("error"):
             return value
     return 0
 
@@ -232,18 +315,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frames", type=int, default=400,
                         help="每个场景的定帧数（有限帧，默认 400）")
+    parser.add_argument("--scenario-frames", type=int, default=0,
+                        help="诊断场景进程帧预算（默认由 --frames 推导："
+                             "max(frames, 热身+诊断+余量)）")
     parser.add_argument("--json", default="", help="结果 JSON 落盘路径")
     parser.add_argument("--skip-faults", action="store_true",
                         help="只跑未注入场景")
     args = parser.parse_args()
 
+    budget = scenario_frame_budget(args.frames, args.scenario_frames or None)
     results = []
     for scenario in SCENARIOS:
         baseline = capture_identity(args.frames)
-        results.append(evaluate_scenario(scenario, baseline, "none"))
+        results.append(evaluate_scenario(scenario, baseline, "none", budget))
         if not args.skip_faults:
             for fault in FAULTS:
-                results.append(evaluate_scenario(scenario, baseline, fault))
+                results.append(evaluate_scenario(scenario, baseline, fault,
+                                                 budget))
 
     passed = [r for r in results if r.get("status") == "PASS"]
     failed = [r for r in results if r.get("status") == "FAIL"]
@@ -251,6 +339,7 @@ def main() -> int:
 
     summary = {
         "frames": args.frames,
+        "scenario_frames": budget,
         "results": results,
         "counts": {"pass": len(passed), "fail": len(failed),
                    "unknown": len(unknown)},

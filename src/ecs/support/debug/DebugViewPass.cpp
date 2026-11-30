@@ -178,13 +178,15 @@ namespace hgl::ecs
             return true;
         }
 
-        bool PrepareBatch(ECSContext *world,GraphicsContext *graphics,RenderPass *pass,
+        // 返回 nullptr=可绘制；否则为**具体**拒绝原因（D1/U11：把真实错误传到 Bridge，
+        // 不再把所有失败压成一个 unsupported_scene_batch）。
+        const char *PrepareBatch(ECSContext *world,GraphicsContext *graphics,RenderPass *pass,
                           MaterialBatch *batch,DebugViewMode mode,PreparedBatch &prepared)
         {
             if(!batch->gpu_driven_override || !batch->icb_mesh_tasks || !batch->renderer
                || batch->pipeline_config.alpha_blend || batch->pipeline_config.overlay
                || !batch->pipeline_config.depth_test || !batch->pipeline_config.depth_write)
-                return false;
+                return "batch_not_gpu_driven_or_pipeline";
             const MaterialRecipe *base=nullptr;
             const GeometryVertexFormat *format=nullptr;
             PrimitiveType primitive_type=PrimitiveType::Triangles;
@@ -196,7 +198,14 @@ namespace hgl::ecs
                 const GeometryVertexFormat *item_format=nullptr;
                 const VAB *color_vab=nullptr;
                 PrimitiveType item_type=PrimitiveType::Triangles;
+                bool item_type_valid=false;
                 const auto *template_item=dynamic_cast<const ModelTemplateRenderItem *>(item);
+                // ModelTemplateRenderItem 派生自 PrimitiveRenderItem：GPU 驱动批的
+                // 模板载体同样能通过基类转换取到实体几何数据，用作回退。
+                const GeometryData *geometry=primitive
+                    ?world->GetGeometryData(primitive->GetEntityID()):nullptr;
+                const PrimitiveAsset *asset=geometry?geometry->GetPrimitiveAsset():nullptr;
+                const auto *asset_geometry=asset?asset->GetGeometry():nullptr;
                 if(template_item)
                 {
                     const ModelTemplateMaterialTable *table=world->RenderData().TemplateMaterials();
@@ -204,41 +213,39 @@ namespace hgl::ecs
                         ?table->FindBinding(template_item->GetTemplateID()):nullptr;
                     const uint32_t group_index=template_item->GetShadingGroup();
                     if(!binding || group_index>=static_cast<uint32_t>(binding->groups.GetCount()))
-                        return false;
+                        return "template_material_binding_missing";
                     const TemplateShadingGroupDesc &group=binding->groups[group_index];
                     item_format=group.vertex_format;
                     item_type=group.primitive_type;
+                    item_type_valid=true;
                 }
-                else
+                if(asset_geometry)
                 {
-                    const GeometryData *geometry=primitive?world->GetGeometryData(primitive->GetEntityID()):nullptr;
-                    const PrimitiveAsset *asset=geometry?geometry->GetPrimitiveAsset():nullptr;
-                    const auto *asset_geometry=asset?asset->GetGeometry():nullptr;
-                    if(asset_geometry)
-                    {
-                        item_format=&asset_geometry->GetGeometryVertexFormat();
-                        item_type=asset->GetPrimitiveType();
-                        color_vab=asset_geometry->GetVAB(VertexSemantic::Color);
-                    }
+                    // 载体组未登记顶点格式时（meshlet 实例化路径）回退实体几何资产。
+                    if(!item_format) item_format=&asset_geometry->GetGeometryVertexFormat();
+                    if(!item_type_valid) item_type=asset->GetPrimitiveType();
+                    color_vab=asset_geometry->GetVAB(VertexSemantic::Color);
                 }
-                if(!row || !item_format) return false;
+                if(!row) return "item_missing_material_runtime_row";
+                if(!item_format) return "item_missing_geometry_format";
                 const MaterialRecipe &recipe=row->cached_normalized_recipe;
-                if(recipe.domain!=MaterialDomain::StandardOpaque) return false;
+                if(recipe.domain!=MaterialDomain::StandardOpaque) return "domain_not_standard_opaque";
                 const auto &binding=row->cached_effective_recipe.material_ssbo_binding;
                 if(!binding.IsValid() || binding.ssbo_type!=GlobalSSBOType::PBRSurface)
-                    return false;
+                    return "material_rows_not_pbr_surface";
                 ResolvedMaterial definition{};
-                if(!ResolveMaterialFromRecipe(recipe,definition)) return false;
+                if(!ResolveMaterialFromRecipe(recipe,definition)) return "material_resolve_failed";
                 const ResolvedMaterialRenderState state=ResolveMaterialRenderState(definition,recipe);
-                if(state.dither || !(state.pipeline_config==batch->pipeline_config)) return false;
+                if(state.dither || !(state.pipeline_config==batch->pipeline_config))
+                    return "render_state_mismatch";
                 if(mode==DebugViewMode::CullIdentity && state.alpha_test)
-                    return false;
+                    return "identity_rejects_alpha_test";
                 if(!recipe.surface_module_name.empty()
                    || (recipe.has_compile_defines && !recipe.compile_defines.empty())
                    || recipe.has_sampler_names || !IsDefault3DNodeConfig(recipe.vertex_node_config))
-                    return false;
+                    return "recipe_not_plain_surface";
                 if(!item_format->Find(VertexSemantic::Normal)
-                   || !item_format->Find(VertexSemantic::TexCoord)) return false;
+                   || !item_format->Find(VertexSemantic::TexCoord)) return "vertex_format_missing_normal_uv";
                 const auto *color=item_format->Find(VertexSemantic::Color);
                 if(color)
                 {
@@ -246,15 +253,15 @@ namespace hgl::ecs
                        || (!template_item && (!color_vab
                            || color_vab->GetFormat()!=VF_V4F
                            || color_vab->GetStride()!=16)))
-                        return false;
+                        return "vertex_color_format_mismatch";
                 }
                 if(item_type!=PrimitiveType::Triangles)
-                    return false;
+                    return "non_triangle_primitive";
                 if(base && (primitive_type!=item_type || !SameVertexFormat(*format,*item_format)
                             || state.alpha_test!=base_state.alpha_test
                             || state.dither!=base_state.dither
                             || (state.alpha_test && state.alpha_cutoff!=base_state.alpha_cutoff)))
-                    return false;
+                    return "cross_item_format_mismatch";
                 if(!base)
                 {
                     base=&recipe;
@@ -263,9 +270,9 @@ namespace hgl::ecs
                     base_state=state;
                 }
             }
-            if(!base) return false;
+            if(!base) return "batch_has_no_items";
             MaterialRecipe debug_recipe;
-            if(!BuildDebugViewRecipe(mode,base,debug_recipe)) return false;
+            if(!BuildDebugViewRecipe(mode,base,debug_recipe)) return "debug_recipe_build_failed";
             MaterialBuildRequest request{};
             request.recipe=debug_recipe;
             request.primitive_type=primitive_type;
@@ -274,17 +281,17 @@ namespace hgl::ecs
             ResolvedMaterial definition{};
             if(!ResolveMaterialFromRecipe(debug_recipe,definition)
                || !SelectCurrentScenePassProfileRequest(definition,request,request.render_template_request))
-                return false;
+                return "debug_pass_profile_request_failed";
             ShaderProgramManager *manager=graphics->GetMaterialManager();
             ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
             Pipeline *pipeline=program?pass->CreatePipeline(program,batch->pipeline_config):nullptr;
-            if(!pipeline) return false;
+            if(!pipeline) return "pipeline_creation_failed";
             bool mesh=false;
             for(const auto &stage:program->GetStageList())
                 if(stage.stage==VK_SHADER_STAGE_MESH_BIT_EXT) mesh=true;
-            if(!mesh) return false;
+            if(!mesh) return "program_not_meshlet";
             prepared={batch,program,pipeline};
-            return true;
+            return nullptr;
         }
 
         bool IsSkyBatch(ECSContext *world,MaterialBatch *batch)
@@ -493,9 +500,14 @@ namespace hgl::ecs
                    || batch->pipeline_config.render_layer!=RenderLayer::Scene) continue;
                 if(IsSkyBatch(world,batch)) continue;
                 PreparedBatch entry;
-                if(!PrepareBatch(world,graphics,pass,batch,mode,entry))
+                if(const char *reason=PrepareBatch(world,graphics,pass,batch,mode,entry))
                 {
-                    error="unsupported_scene_batch";
+                    // D1/U11：把具体拒绝原因带进 Bridge 状态，不再压成单一字符串。
+                    static char reason_buf[128];
+                    snprintf(reason_buf,sizeof(reason_buf),"unsupported_scene_batch:%s",reason);
+                    GLogError(u8"[DebugView] 场景批不合格：%s（items=%zu）",
+                              reason,batch->items.size());
+                    error=reason_buf;
                     break;
                 }
                 prepared.Add(entry);

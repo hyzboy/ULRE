@@ -1,0 +1,6 @@
+# CullAcceptanceFixture 专用配方：与 GPUDrivenCull.Cube 同域外行为，
+# 但按 DebugViewPass 的支持面走 StandardOpaque + PBRSurface（见 D1/U11）。
+# 示例本体仍用 DebugNormal 的 GPUDrivenCull.Cube（帧摘要锚定不受影响）。
+schema = 1
+name = "GPUDrivenCull.CubeOpaque"
+domain = "StandardOpaque"

@@ -50,7 +50,7 @@ namespace
 
     constexpr float kEpsilon = 1.0e-6f;
 
-    constexpr size_t kExpectedBlockCount = 36;  // 28 个示例块 + gpu_model_chessboard + pbr_10x10_grid + pbr_matrix_10x10 + pbr_advanced_matrix + ABeautifulGame + DamagedHelmet + FlightHelmet + gpu_model_multi_material
+    constexpr size_t kExpectedBlockCount = 37;  // 28 个示例块 + gpu_model_chessboard + pbr_10x10_grid + pbr_matrix_10x10 + pbr_advanced_matrix + ABeautifulGame + DamagedHelmet + FlightHelmet + gpu_model_multi_material + cull_identity_pbr
 
     /// 阶段 A 的台账：文件名主干 → (行类型, 行数)。
     struct BlockExpect
@@ -93,6 +93,7 @@ namespace
         { "gpu_model_chessboard",          graph::GlobalSSBOType::EmissiveSurface, 1 },
         { "gpu_model_multi_material",      graph::GlobalSSBOType::EmissiveSurface, 3 },
         { "alpha_modes",                   graph::GlobalSSBOType::PBRSurface,      28 },
+        { "cull_identity_pbr",             graph::GlobalSSBOType::PBRSurface,      8 },
         { "coverage_variants",             graph::GlobalSSBOType::PBRSurface,      20 },
         { "cascade_shadow_map",            graph::GlobalSSBOType::PBRSurface,      11 },
         { "pbr_10x10_grid",                graph::GlobalSSBOType::PBRSurface,     100 },

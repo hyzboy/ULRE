@@ -16,6 +16,7 @@
 // env：
 //   CAF_SCENARIO=E1..E5     场景（默认 E1）
 //   CAF_FRAMES=N            跑 N 帧后退出（**验收必须给**，图形运行须有限帧）
+//   CAF_FRAME_SLEEP_US=N    每帧额外休眠 N 微秒（验收桥接窗口用；默认 0=全速）
 //   CAF_STATIC=1            冻结相机（E1 的轨道旋转也停）
 //   CAF_DYNAMIC_FRAME=N     E3/E4 的动作帧（默认 2）
 //   CAF_YAW/CAF_PITCH/CAF_DIST/CAF_TX/CAF_TY/CAF_TZ  相机覆盖
@@ -33,6 +34,7 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
+#include<hgl/time/Time.h>
 
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
@@ -59,13 +61,13 @@ using namespace hgl::ecs;
 namespace
 {
     constexpr char kCubeRecipeURI[] =
-        "rcp:pack(ShaderLibrary):asset/recipe/Examples/Cull/GPUDrivenCull.Cube";
+        "rcp:pack(ShaderLibrary):asset/recipe/Examples/Cull/GPUDrivenCull.CubeOpaque";
     constexpr char kAlphaTestRecipeURI[] =
         "rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaTest";
     constexpr char kAlphaBlendRecipeURI[] =
         "rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaBlend";
     constexpr char kCubeMaterialURI[] =
-        "mtldata:pack(ShaderLibrary):asset/material_data/gpu_driven_cull";
+        "mtldata:pack(ShaderLibrary):asset/material_data/cull_identity_pbr";
     constexpr char kAlphaMaterialURI[] =
         "mtldata:pack(ShaderLibrary):asset/material_data/alpha_modes";
 
@@ -109,6 +111,16 @@ private:
     bool static_camera = false;
     uint32_t dynamic_frame = 2u;
     uint32_t frame_index = 0u;
+
+    // 帧节流（验收桥接窗口）：`CAF_FRAME_SLEEP_US` 微秒/帧，0=全速。
+    double frame_sleep_sec = 0.0;
+
+    // 调试视图延迟请求：首几帧 GPU-driven 批尚未接管（override 未生效时
+    // DebugViewPass 会按 `unsupported_scene_batch` 失败并锁存复位），
+    // 等批进入稳态后再请求，避免瞬态失败把视图永久关掉。
+    static constexpr uint32_t kDebugViewRequestFrame = 10u;
+    mtl::DebugViewMode debug_view_mode = mtl::DebugViewMode::Off;
+    bool debug_view_pending = false;
 
     Entity * occluder_entity = nullptr;
     TransformID occluder_transform{};
@@ -390,6 +402,8 @@ public:
             return false;
 
         static_camera = getenv("CAF_STATIC") != nullptr;
+        if (const char * v = getenv("CAF_FRAME_SLEEP_US"))
+            frame_sleep_sec = atof(v) * 1e-6;
         if (const char * v = getenv("CAF_DYNAMIC_FRAME"))
             dynamic_frame = (uint32_t)atoi(v);
 
@@ -400,17 +414,20 @@ public:
 
         // D7 基线身份来自 `cull_identity` 独立离屏视图：定帧自动运行时只能由
         // 应用侧请求一次（桥接侧的 RequestMode 会被逐帧状态机复位）。
+        // 这里只登记，实际 RequestMode 推迟到 `kDebugViewRequestFrame` 帧之后，
+        // 让 GPU-driven 批先接管（否则首帧瞬态失败会锁存关闭视图）。
         if (const char * debug_view = getenv("CAF_DEBUG_VIEW"))
         {
             graph::mtl::DebugViewMode mode = graph::mtl::DebugViewMode::Off;
-            if (!graph::mtl::ParseDebugViewMode(debug_view, mode)
-                || !DebugViewController::RequestMode(mode))
+            if (!graph::mtl::ParseDebugViewMode(debug_view, mode))
             {
                 GLogError(u8"[CAF] Invalid CAF_DEBUG_VIEW='%s'", debug_view);
                 return false;
             }
-            GLogInfo(u8"[CAF] CAF_DEBUG_VIEW=%s",
-                     graph::mtl::GetDebugViewModeName(mode));
+            debug_view_mode = mode;
+            debug_view_pending = true;
+            GLogInfo(u8"[CAF] CAF_DEBUG_VIEW=%s (deferred to frame %u)",
+                     graph::mtl::GetDebugViewModeName(mode), kDebugViewRequestFrame);
         }
 
         GLogInfo(u8"[CAF] scenario=E%u static=%d dynamic_frame=%u",
@@ -421,7 +438,27 @@ public:
 
     void OnTick(double delta_time) override
     {
+        if (frame_sleep_sec > 0.0)
+            SleepSecond(frame_sleep_sec);
+
         ++frame_index;
+
+        if (debug_view_pending && frame_index >= kDebugViewRequestFrame)
+        {
+            // 每帧重试直到 applied 生效：DebugViewPass 对瞬时失败会锁存复位
+            // （SetStatus→RequestMode(Off)），单次请求可能被一帧的
+            // `unsupported_scene_batch` 永久关掉。
+            if (DebugViewController::GetAppliedMode() == debug_view_mode)
+            {
+                debug_view_pending = false;
+                GLogInfo(u8"[CAF] debug view applied: %s (frame %u)",
+                         graph::mtl::GetDebugViewModeName(debug_view_mode), frame_index);
+            }
+            else if (!DebugViewController::RequestMode(debug_view_mode))
+            {
+                GLogError(u8"[CAF] DebugViewController::RequestMode failed");
+            }
+        }
 
         auto * camera = ecs_context && camera_entity
             ? ecs_context->GetCameraByEntity(camera_entity)
