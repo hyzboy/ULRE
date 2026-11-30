@@ -130,6 +130,50 @@ int main()
                 "Buffer read-after-read must not emit a barrier"))
         return 7;
 
+    // ═══════════════════════════════════════════════════════════════════════════
+    // P3-C：两阶段主帧整链验收（EarlyCull → EarlyDepth → HZBearly → LateCull →
+    // LateDepth → HZBfinal → UnifiedOpaque EQUAL → Translucent）逐段断言。
+    // 前三段在文件开头已断言；这里补齐下半程，确保"归约读到的深度就是对应子 Pass
+    // 刚写完的那份深度"，以及 Compute 读 HZB 与后续 Depth 重写之间没有 WAR 冒险。
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    // 4) LateDepth 写深度 → HZBFinal 计算着色器采样读：必须是一次布局+WAR 屏障。
+    if(!Check(FramePassScheduler::BuildTextureBarrier(
+                  (VkImage)(uintptr_t)1,late_depth_access,early_depth_sample,depth_range,image_barrier),
+              "LateDepth write to HZBfinal sampled-read must produce a layout barrier")
+     || !Check(image_barrier.oldLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+            && image_barrier.newLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            && image_barrier.srcAccessMask==late_depth_access.access
+            && image_barrier.dstAccessMask==early_depth_sample.access,
+               "LateDepth to HZBfinal barrier fields were not preserved"))
+        return 8;
+
+    // 5) HZBFinal 采样读深度 → UnifiedOpaque 深度读写：同一份深度图从只读布局回到
+    //    附件布局，且 Compute 的采样读必须先于片元的深度写完成（WAR）。
+    if(!Check(FramePassScheduler::BuildTextureBarrier(
+                  (VkImage)(uintptr_t)1,early_depth_sample,late_depth_access,depth_range,image_barrier),
+              "HZBfinal sampled-read to UnifiedOpaque depth access must emit the WAR barrier")
+     || !Check(image_barrier.oldLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            && image_barrier.newLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+            && image_barrier.srcStageMask==VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+               "HZBfinal to UnifiedOpaque layout/stage transition is incorrect"))
+        return 9;
+
+    // 6) UnifiedOpaque EQUAL 深度读写 → Translucent 深度读写：两者都在同一附件布局上
+    //    读写深度 ⇒ 必须只发内存依赖屏障（WAW），不得再翻一次布局。
+    if(!Check(FramePassScheduler::BuildTextureBarrier(
+                  (VkImage)(uintptr_t)1,late_depth_access,late_depth_access,depth_range,image_barrier),
+              "UnifiedOpaque to Translucent depth write-after-write must produce a memory dependency")
+     || !Check(image_barrier.oldLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+            && image_barrier.newLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+            && image_barrier.srcAccessMask==late_depth_access.access
+            && image_barrier.dstAccessMask==late_depth_access.access,
+               "UnifiedOpaque to Translucent must not re-transition the depth layout"))
+        return 10;
+
     GLogInfo("[TestFramePassScheduler] Texture layout and RAW/WAR/WAW barrier contracts passed");
+    GLogInfo("[TestFramePassScheduler] Two-phase chain contracts passed: "
+             "EarlyDepth->HZBearly, HZBearly->LateDepth, LateDepth->HZBfinal, "
+             "HZBfinal->UnifiedOpaque, UnifiedOpaque->Translucent");
     return 0;
 }
