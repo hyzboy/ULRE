@@ -1,4 +1,4 @@
-// GPUModelChessboard —— 「GPU 常驻模型模板」的正式示例（ECS Model Template 全链路首秀）
+﻿// GPUModelChessboard —— 「GPU 常驻模型模板」的正式示例（ECS Model Template 全链路首秀）
 //
 // 演示内容（对应落地计划 T1~T8 的运行期形态）：
 //   · 10×10 = 100 个**棋盘模型**实例摆成大方阵，远看即一张巨型棋盘格
@@ -56,6 +56,7 @@
 #include<hgl/ecs/support/debug/DebugViewController.h>
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/vk/VKQueryProfiler.h>
 
 #include"../Shared/ExampleAppBase.h"
 
@@ -165,6 +166,12 @@ private:
     bool  static_scene  = false;
     float orbit_speed   = 14.0f;
 
+    // P5-C：`CB_HZB_BENCH=1` 定帧 GPU 基准输出（每个 pass 的 gpu_ms + 调用计数）。
+    bool     hzb_bench          = false;
+    bool     hzb_bench_printed  = false;
+    uint32_t hzb_bench_frames   = 0;
+    uint32_t hzb_bench_sample   = 8;
+
     // 帧摘要常量：**冻结场景 + 定帧 8** 下 Debug 实跑记录（CB_STATIC 口径，
     // 相机与浮动同时冻结）。改渲染结果必须同步复核并重录。
     static constexpr uint32_t kSelfW           = 1280;
@@ -173,6 +180,87 @@ private:
     static constexpr uint64_t kSelfFNV         = 0x1E7512FCCA62A5A9ull;  // 冻结相机 + 定帧 8 实跑记录
 
 private:
+
+    /// 稳定帧 GPU 基准输出：对 `GpuQueryProfiler` 历史里最近 `hzb_bench_sample`
+    /// 帧按 pass 名求均值。行格式稳定供 `tools/hzb-acceptance/bench.py` 解析。
+    bool PrintHZBBench()
+    {
+        GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
+        GpuQueryProfiler::FrameMetric history[GpuQueryProfiler::kHistoryFrames]{};
+        const uint32_t count = profiler
+            ? profiler->GetHistorySnapshot(history, GpuQueryProfiler::kHistoryFrames)
+            : 0u;
+        if (count == 0u)
+        {
+            printf("[HZB_BENCH] unavailable mode=%s reason=no_gpu_history\n",
+                   getenv("ULRE_HZB_MODE") ? getenv("ULRE_HZB_MODE") : "default");
+            fflush(stdout);
+            return true;
+        }
+
+        const uint32_t sample = count < hzb_bench_sample ? count : hzb_bench_sample;
+        const char * mode = getenv("ULRE_HZB_MODE");
+        if (!mode || mode[0] == '\0')
+            mode = "default";
+
+        struct PassSum
+        {
+            char     name[64];
+            double   gpu_ms;
+            uint64_t fragments;
+            uint64_t compute;
+            uint64_t task;
+            uint64_t mesh;
+        };
+        PassSum sums[GpuQueryProfiler::kMaxPassesPerFrame]{};
+        uint32_t pass_count = 0u;
+        double total_gpu_ms = 0.0;
+
+        for (uint32_t i = count - sample; i < count; ++i)
+        {
+            total_gpu_ms += history[i].total_gpu_ms;
+            for (uint32_t p = 0; p < history[i].pass_count; ++p)
+            {
+                const GpuQueryProfiler::PassMetric &metric = history[i].passes[p];
+                uint32_t index = 0u;
+                for (; index < pass_count; ++index)
+                    if (hgl::strcmp(sums[index].name, metric.name.c_str()) == 0)
+                        break;
+                if (index == pass_count)
+                {
+                    if (pass_count >= GpuQueryProfiler::kMaxPassesPerFrame)
+                        continue;
+                    hgl::strcpy(sums[index].name,
+                                static_cast<int>(sizeof(sums[index].name)),
+                                metric.name);
+                    ++pass_count;
+                }
+                sums[index].gpu_ms += metric.gpu_ms > 0.0 ? metric.gpu_ms : 0.0;
+                if (metric.has_stats)
+                {
+                    sums[index].fragments += metric.stats[GpuQueryProfiler::StatFragmentShaderInvocations];
+                    sums[index].compute   += metric.stats[GpuQueryProfiler::StatComputeShaderInvocations];
+                    sums[index].task      += metric.stats[GpuQueryProfiler::StatTaskShaderInvocations];
+                    sums[index].mesh      += metric.stats[GpuQueryProfiler::StatMeshShaderInvocations];
+                }
+            }
+        }
+
+        printf("[HZB_BENCH] mode=%s frames=%u sample=%u total_gpu_ms=%.4f passes=%u\n",
+               mode, hzb_bench_frames, sample, total_gpu_ms / double(sample),
+               pass_count);
+        for (uint32_t i = 0; i < pass_count; ++i)
+        {
+            printf("[HZB_BENCH] pass=%s gpu_ms=%.4f fragments=%llu compute=%llu task=%llu mesh=%llu\n",
+                   sums[i].name, sums[i].gpu_ms / double(sample),
+                   (unsigned long long)(sums[i].fragments / sample),
+                   (unsigned long long)(sums[i].compute / sample),
+                   (unsigned long long)(sums[i].task / sample),
+                   (unsigned long long)(sums[i].mesh / sample));
+        }
+        fflush(stdout);
+        return true;
+    }
 
     bool InitMaterial()
     {
@@ -384,6 +472,27 @@ private:
 
     bool InitCull()
     {
+        // P5-C 基准：必须同时给 CB_FRAMES（有限帧），否则 fail-fast。
+        if (const char * bench = getenv("CB_HZB_BENCH"))
+        {
+            hzb_bench = AnsiString(bench) != "0" && bench[0] != '\0';
+            if (hzb_bench)
+            {
+                if (const char * frames = getenv("CB_FRAMES"))
+                    hzb_bench_frames = (uint32_t)atoi(frames);
+                if (hzb_bench_frames < 8)
+                {
+                    printf("[ERROR] CB_HZB_BENCH=1 requires CB_FRAMES >= 8\n");
+                    fflush(stdout);
+                    return false;
+                }
+                if (const char * sample = getenv("CB_HZB_BENCH_SAMPLE"))
+                    hzb_bench_sample = (uint32_t)atoi(sample);
+                if (hzb_bench_sample < 1 || hzb_bench_sample > GpuQueryProfiler::kHistoryFrames)
+                    hzb_bench_sample = GpuQueryProfiler::kHistoryFrames;
+            }
+        }
+
         // A6-d T2：接管已强制（opt-in 面整体删除）——这里只剩「系统在不在」这一道检查。
         auto gpu_cull = ecs_context->GetSystem<GPUCullSystem>();
         if (!gpu_cull)
@@ -456,6 +565,9 @@ public:
 
     void OnTick(double delta_time) override
     {
+        if (hzb_bench && !hzb_bench_printed && example_frame_seen >= 20u)
+            hzb_bench_printed = PrintHZBBench();
+
         // 冻结模式：相机与浮动都定住（帧 8 的画面 = Init 姿态）⇒ 摘要判据可钉像素。
         if (!static_scene)
         {
