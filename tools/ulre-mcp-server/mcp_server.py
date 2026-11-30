@@ -11,7 +11,10 @@ import capture_manifest
 
 
 PIPE_NAME = r"\\.\pipe\ulre_render_debug"
-MAX_PIPE_REQUEST_BYTES = 4095
+# 引擎侧管道容量为 1 MiB（DebugBridgeServer kMaxRequestBytes），读取上限为
+# 容量-1。旧的 4095 客户端守卫远小于真实容量，导致 run_cull_acceptance 这类
+# 携带完整 decisions 数组的合法请求被误拒。
+MAX_PIPE_REQUEST_BYTES = 1024 * 1024 - 1
 MAX_PIPE_RESPONSE_BYTES = 1024 * 1024
 PIPE_CALL_TIMEOUT_SECONDS = 3.0
 
