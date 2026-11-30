@@ -147,15 +147,20 @@ namespace hgl::ecs
         bool IsAutoAttachment(uint32_t texture_index) const;
 
         // S4：附件跨帧收尾布局。automatic 模式的显式初态来源，**不**读 legacy 覆盖态。
+        // R2：has_final/has_history 表达的是「已随成功的 queue submit 发布」的事实
+        //（committed 层）；帧内录制写 pending 层，只有 queue submit 成功才合并进来，
+        // 提交失败/未发布则丢弃 pending 并把被触及的 committed 项显式置为无历史。
         struct AttachmentFrameState
         {
             VkImageLayout final_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-            uint32_t      has_final    = 0;   ///< 0 = 尚无历史（首帧/新资源）
+            uint32_t      has_final    = 0;   ///< 0 = 尚无历史（首帧/新资源/已失效）
             VkImageLayout declared_initial = VK_IMAGE_LAYOUT_UNDEFINED; ///< TrackTexture 时调用方声明
         };
         ValueArray<AttachmentFrameState> attachment_states;
+        ValueArray<AttachmentFrameState> pending_attachment_states;
 
         void EnsureAttachmentSlot(uint32_t texture_index);
+        void EnsurePendingAttachmentSlot(uint32_t texture_index);
 
         // S5：buffer 跨帧收尾状态。HZB 有跨帧读写交替（HZBFinal 写 → 下帧 EarlyCull 读），
         // 因此不能像 cull buffer 那样简单 discard。**不**读 legacy buffer_states。
@@ -166,6 +171,11 @@ namespace hgl::ecs
             uint32_t              has_history = 0;   ///< 0 = 首帧/新资源
         };
         UnorderedMap<uint64_t, BufferFrameState> buffer_frame_states;
+        UnorderedMap<uint64_t, BufferFrameState> pending_buffer_frame_states;
+
+        /// pending 层是否有内容（attachment 或 buffer 任一被本帧触及）。
+        bool has_pending_state = false;
+        void ClearPendingState();
 
         static FramePassResourceState InitialTextureState(VkImageLayout layout);
         graph::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
@@ -204,6 +214,14 @@ namespace hgl::ecs
         void ClearTrackedResources();
         /// 设备重建：作废全部已登记身份（代际提升），并清空映射。
         void NotifyDeviceRecreated();
+        /// R2：帧末按**实际 queue submit 结果**发布跨帧状态。
+        /// - queue_submitted_ok=true：pending 合并进 committed（GPU 已接收这些转换/访问）。
+        /// - false（录制中止、submit 失败、未知）：丢弃 pending，并把被触及的
+        ///   committed 项显式置为「无历史」——下一帧退回声明初态/UNKNOWN，
+        ///   绝不消费未提交的状态。提交成功≠GPU 完成；跨提交排序由 barrier/lane 保证。
+        void PublishCommittedState(bool queue_submitted_ok);
+        /// 帧内是否还有未发布的 pending 状态（BeginFrame 安全网用它判断上一帧异常退出）。
+        bool HasUnpublishedState() const { return has_pending_state; }
         /// 只读访问器，供诊断与测试；不参与同步决策。
         const graph::SyncResourceRegistry &GetSyncRegistry() const { return sync_registry; }
 

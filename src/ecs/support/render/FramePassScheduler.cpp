@@ -160,6 +160,7 @@ namespace hgl::ecs
         buffer_sizes.Clear();
         attachment_states.Clear();
         buffer_frame_states.Clear();
+        ClearPendingState();
 
         textures.Clear();
         buffer_groups.Clear();
@@ -175,6 +176,7 @@ namespace hgl::ecs
         buffer_sizes.Clear();
         attachment_states.Clear();
         buffer_frame_states.Clear();
+        ClearPendingState();
 
         ResetFrame();
 
@@ -1048,6 +1050,72 @@ namespace hgl::ecs
             attachment_states.Add(AttachmentFrameState{});
     }
 
+    void FramePassScheduler::EnsurePendingAttachmentSlot(const uint32_t texture_index)
+    {
+        while(static_cast<int>(pending_attachment_states.GetCount()) <= static_cast<int>(texture_index))
+            pending_attachment_states.Add(AttachmentFrameState{});
+    }
+
+    void FramePassScheduler::ClearPendingState()
+    {
+        pending_attachment_states.Clear();
+        pending_buffer_frame_states.Clear();
+        has_pending_state = false;
+    }
+
+    void FramePassScheduler::PublishCommittedState(const bool queue_submitted_ok)
+    {
+        // R2：pending → committed 的唯一发布点。提交成功即 GPU 已接收命令（顺序
+        // 由 barrier/lane 保证），与 GPU 完成无关；失败/未知则丢弃并把被触及项
+        // 显式置为无历史，绝不把未提交状态当作后续提交的前提。
+        if(queue_submitted_ok)
+        {
+            for(uint32_t i=0;i<static_cast<uint32_t>(pending_attachment_states.GetCount());++i)
+            {
+                const AttachmentFrameState &pending = pending_attachment_states[i];
+                if(!pending.has_final)
+                    continue;
+
+                EnsureAttachmentSlot(i);
+                attachment_states[i].final_layout = pending.final_layout;
+                attachment_states[i].has_final    = 1u;
+            }
+
+            for(const auto &pair:pending_buffer_frame_states)
+            {
+                const uint64_t key = pair.first;
+                if(buffer_frame_states.ContainsKey(key))
+                    buffer_frame_states.Update(key,pair.second);
+                else
+                    buffer_frame_states.Add(key,pair.second);
+            }
+        }
+        else
+        {
+            for(uint32_t i=0;i<static_cast<uint32_t>(pending_attachment_states.GetCount());++i)
+            {
+                if(!pending_attachment_states[i].has_final)
+                    continue;
+
+                // 本帧动过布局但没提交成功：GPU 实际布局不可证明 ⇒ 显式作废。
+                EnsureAttachmentSlot(i);
+                attachment_states[i].has_final = 0u;
+            }
+
+            for(const auto &pair:pending_buffer_frame_states)
+            {
+                BufferFrameState state;
+                if(buffer_frame_states.Get(pair.first,state) && state.has_history)
+                {
+                    state.has_history = 0u;
+                    buffer_frame_states.Update(pair.first,state);
+                }
+            }
+        }
+
+        ClearPendingState();
+    }
+
     void FramePassScheduler::NoteAttachmentFinalLayout(const FramePassTextureHandle texture,
                                                        const VkImageLayout layout)
     {
@@ -1055,18 +1123,34 @@ namespace hgl::ecs
          || texture.index>=static_cast<uint32_t>(textures.GetCount()))
             return;
 
-        EnsureAttachmentSlot(texture.index);
+        // R2：录制期只写 pending；发布点在 PublishCommittedState。
+        EnsurePendingAttachmentSlot(texture.index);
 
-        AttachmentFrameState &state = attachment_states[texture.index];
+        AttachmentFrameState &state = pending_attachment_states[texture.index];
         state.final_layout = layout;
         state.has_final    = 1u;
+        has_pending_state  = true;
     }
 
     bool FramePassScheduler::GetAttachmentFinalLayout(const FramePassTextureHandle texture,
                                                       VkImageLayout &layout) const
     {
-        if(!texture.IsValid()
-         || texture.index>=static_cast<uint32_t>(attachment_states.GetCount()))
+        if(!texture.IsValid())
+            return false;
+
+        // 帧内链接优先看 pending（同一帧后续 pass 必须看到前面 pass 的真实收尾）；
+        // 跨帧前提只看已发布的 committed。
+        if(texture.index<static_cast<uint32_t>(pending_attachment_states.GetCount()))
+        {
+            const AttachmentFrameState &pending = pending_attachment_states[texture.index];
+            if(pending.has_final)
+            {
+                layout = pending.final_layout;
+                return true;
+            }
+        }
+
+        if(texture.index>=static_cast<uint32_t>(attachment_states.GetCount()))
             return false;
 
         const AttachmentFrameState &state = attachment_states[texture.index];
@@ -1121,10 +1205,12 @@ namespace hgl::ecs
         state.access      = access;
         state.has_history = 1u;
 
-        if(buffer_frame_states.ContainsKey(key))
-            buffer_frame_states.Update(key,state);
+        // R2：录制期只写 pending；发布点在 PublishCommittedState。
+        if(pending_buffer_frame_states.ContainsKey(key))
+            pending_buffer_frame_states.Update(key,state);
         else
-            buffer_frame_states.Add(key,state);
+            pending_buffer_frame_states.Add(key,state);
+        has_pending_state = true;
     }
 
     bool FramePassScheduler::GetBufferFinalLayout(const VkBuffer buffer,
@@ -1137,6 +1223,15 @@ namespace hgl::ecs
         const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer));
 
         BufferFrameState state;
+
+        // 帧内链接优先 pending；跨帧前提只认已发布 committed。
+        if(pending_buffer_frame_states.Get(key,state) && state.has_history)
+        {
+            stage  = state.stage;
+            access = state.access;
+            return true;
+        }
+
         if(!buffer_frame_states.Get(key,state) || !state.has_history)
             return false;
 

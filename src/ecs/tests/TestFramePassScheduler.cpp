@@ -342,6 +342,70 @@ int main()
             return 37;
     }
 
+    // ── R2：跨帧状态按实际提交事务发布（pending/committed 两层） ──────────
+    // 钉住事务入口本身的契约：录制只写 pending；只有 queue submit 成功的发布点
+    // 才进入 committed；提交失败/未知必须显式作废，绝不把未提交状态带进下一帧。
+    {
+        FramePassScheduler scheduler;
+
+        const VkBuffer buf = (VkBuffer)(uintptr_t)0x5500u;
+        const VkPipelineStageFlags2 w_stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        const VkAccessFlags2 w_access = VK_ACCESS_2_SHADER_WRITE_BIT;
+        VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
+        VkAccessFlags2 access = VK_ACCESS_2_NONE;
+
+        // 录制后、发布前：pending 存在且帧内可读，但尚未提交。
+        scheduler.NoteBufferFinalLayout(buf,w_stage,w_access);
+        if(!Check(scheduler.HasUnpublishedState(),
+                  "a note before publishing must leave unpublished state"))
+            return 38;
+        if(!Check(scheduler.GetBufferFinalLayout(buf,stage,access),
+                  "recording must see its own pending state within the frame"))
+            return 39;
+
+        // queue submit 成功 ⇒ 发布；pending 清空，读取落到 committed。
+        scheduler.PublishCommittedState(true);
+        if(!Check(!scheduler.HasUnpublishedState(),
+                  "publishing must drain the pending layer"))
+            return 40;
+        if(!Check(scheduler.GetBufferFinalLayout(buf,stage,access)
+               && stage==w_stage && access==w_access,
+                  "published state must survive as cross-frame history"))
+            return 41;
+
+        // 下一帧改了收尾布局但提交失败 ⇒ 丢弃 pending **并作废** committed：
+        // 既不读到未提交的新值，也不许把旧 committed 当前提（GPU 布局不可证明）。
+        scheduler.NoteBufferFinalLayout(buf,w_stage,VK_ACCESS_2_SHADER_READ_BIT);
+        scheduler.PublishCommittedState(false);
+        if(!Check(!scheduler.GetBufferFinalLayout(buf,stage,access),
+                  "a failed submit must invalidate touched history, not keep stale state"))
+            return 42;
+
+        // 作废后重新成功提交 ⇒ 历史恢复可信。
+        scheduler.NoteBufferFinalLayout(buf,w_stage,w_access);
+        scheduler.PublishCommittedState(true);
+        if(!Check(scheduler.GetBufferFinalLayout(buf,stage,access)
+               && access==w_access,
+                  "a resubmitted buffer must regain committed history"))
+            return 43;
+
+        // 失败发布、且 pending 为空 ⇒ 无副作用（未触及的 committed 历史必须保留）。
+        scheduler.PublishCommittedState(false);
+        if(!Check(scheduler.GetBufferFinalLayout(buf,stage,access)
+               && access==w_access
+               && !scheduler.HasUnpublishedState(),
+                  "publishing with empty pending must not disturb committed history"))
+            return 44;
+
+        // 设备重建/清理必须连 pending 一起作废（防悬空句柄跨代际复用）。
+        scheduler.NoteBufferFinalLayout(buf,w_stage,w_access);
+        scheduler.NotifyDeviceRecreated();
+        if(!Check(!scheduler.HasUnpublishedState()
+               && !scheduler.GetBufferFinalLayout(buf,stage,access),
+                  "device recreation must drop pending and committed state"))
+            return 45;
+    }
+
     GLogInfo("[TestFramePassScheduler] S5 buffer cross-frame and read-declaration contracts passed");
     return 0;
 }

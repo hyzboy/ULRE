@@ -454,6 +454,11 @@ namespace hgl::ecs
 
     bool WorldRenderRunner::BeginManagedRenderFrame(float deltaTime, const bool need_swapchain_acquire, const graph::RenderPassOptions *options)
     {
+        // R2 安全网：上一帧若未走到发布点（异常提前退出），残留 pending 视同
+        // 未提交——丢弃并作废被触及的跨帧状态，绝不把它当前提带进新帧。
+        if(frame_pass_scheduler.HasUnpublishedState())
+            frame_pass_scheduler.PublishCommittedState(false);
+
         if (!context || !context->IsActive())
             return false;
 
@@ -531,6 +536,9 @@ namespace hgl::ecs
             // 录制阶段就被中止，根本没走到提交——不能记成 Failed。
             graph::SyncTrace::MarkRecordAborted();
             graph::SyncTrace::EndFrame(graph::SyncSubmitStatus::NotSubmitted);
+            // R2：录制中止 ⇒ 帧内 pending 一律作废（含已在帧中提交的离屏 RT 的
+            // 跨帧状态——无法证明主命令缓冲的前提成立，保守回 UNKNOWN）。
+            frame_pass_scheduler.PublishCommittedState(false);
             hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
@@ -640,6 +648,12 @@ namespace hgl::ecs
 
             hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
         }
+
+        // R2：跨帧状态只在**真实 queue submit 成功**后发布为 committed；
+        // 失败/未知一律丢弃 pending 并作废被触及项，下一帧退回声明初态（UNKNOWN）。
+        // 放在 SyncTrace::EndFrame 之前：两者共享同一事实来源。
+        frame_pass_scheduler.PublishCommittedState(
+            queue_submit == graph::SyncSubmitStatus::Submitted);
 
         // R3：trace 记录**队列提交**真实结果，不再用"提交+present+重建"合成 bool
         //（旧写法把「队列成功、present 失败」记成 Failed、把「队列失败、重建成功」
