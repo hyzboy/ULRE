@@ -157,6 +157,16 @@ namespace hgl::ecs
 
         void EnsureAttachmentSlot(uint32_t texture_index);
 
+        // S5：buffer 跨帧收尾状态。HZB 有跨帧读写交替（HZBFinal 写 → 下帧 EarlyCull 读），
+        // 因此不能像 cull buffer 那样简单 discard。**不**读 legacy buffer_states。
+        struct BufferFrameState
+        {
+            VkPipelineStageFlags2 stage       = VK_PIPELINE_STAGE_2_NONE;
+            VkAccessFlags2        access      = VK_ACCESS_2_NONE;
+            uint32_t              has_history = 0;   ///< 0 = 首帧/新资源
+        };
+        UnorderedMap<uint64_t, BufferFrameState> buffer_frame_states;
+
         static FramePassResourceState InitialTextureState(VkImageLayout layout);
         graph::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
         int FindBufferState(VkBuffer buffer) const;
@@ -177,6 +187,12 @@ namespace hgl::ecs
     public:
         /// 布局 → 初始 stage/access 的唯一映射。S4 显式初态与 legacy 共用，保证两边同源。
         static FramePassResourceState MapLayoutToState(VkImageLayout layout);
+
+        /// S5：访问掩码是否只含读位。DeclareShadowBufferRead 用它拒绝误带的写位。
+        static bool IsReadOnlyAccess(VkAccessFlags2 access);
+        /// S5：把 (byte_size, offset, size) 归一化成 [offset, offset+resolved)。越界/零长返回 false。
+        static bool ResolveBufferRange(uint64_t byte_size,uint64_t offset,uint64_t size,
+                                       uint64_t &resolved_offset,uint64_t &resolved_size);
 
         FramePassScheduler() = default;
 
@@ -243,6 +259,18 @@ namespace hgl::ecs
                                  VkPipelineStageFlags2 stage,
                                  VkAccessFlags2 access,
                                  bool discard = false);
+        /// S5：纯读声明（HZB 等经 device-address 隐式读的资源）。只进规划器，不产生 legacy barrier。
+        bool DeclareShadowBufferRead(graph::DeviceBuffer *buffer,
+                                     uint64_t offset,
+                                     uint64_t size,
+                                     VkPipelineStageFlags2 stage,
+                                     VkAccessFlags2 access);
+        bool DeclareShadowBufferRead(VkBuffer buffer,
+                                     uint64_t byte_size,
+                                     uint64_t offset,
+                                     uint64_t size,
+                                     VkPipelineStageFlags2 stage,
+                                     VkAccessFlags2 access);
         uint32_t GetShadowTextureUseCount() const { return static_cast<uint32_t>(shadow_texture_uses.GetCount()); }
         uint32_t GetShadowBufferUseCount() const { return static_cast<uint32_t>(shadow_buffer_uses.GetCount()); }
 
@@ -278,6 +306,19 @@ namespace hgl::ecs
         bool GetAttachmentInitialState(FramePassTextureHandle texture,
                                        VkImageLayout declared_initial_layout,
                                        FramePassResourceState &state) const;
+
+        // ── S5：buffer 跨帧状态（HZB 依赖的显式初态来源） ──────────────────
+        /// 帧末回写 buffer 收尾 stage/access。
+        void NoteBufferFinalLayout(graph::DeviceBuffer *buffer,
+                                   VkPipelineStageFlags2 stage,
+                                   VkAccessFlags2 access);
+        void NoteBufferFinalLayout(VkBuffer buffer,
+                                   VkPipelineStageFlags2 stage,
+                                   VkAccessFlags2 access);
+        /// 查询已知收尾状态；首帧/新资源返回 false。
+        bool GetBufferFinalLayout(VkBuffer buffer,
+                                  VkPipelineStageFlags2 &stage,
+                                  VkAccessFlags2 &access) const;
 
         bool AddComputePass(const char *name,
                             PassSetupFn setup,

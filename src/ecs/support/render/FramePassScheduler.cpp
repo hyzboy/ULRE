@@ -29,6 +29,38 @@ namespace hgl::ecs
         return InitialTextureState(layout);
     }
 
+    bool FramePassScheduler::IsReadOnlyAccess(const VkAccessFlags2 access)
+    {
+        return (access & (VK_ACCESS_2_SHADER_WRITE_BIT
+                        | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                        | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                        | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                        | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                        | VK_ACCESS_2_HOST_WRITE_BIT
+                        | VK_ACCESS_2_MEMORY_WRITE_BIT))==0;
+    }
+
+    bool FramePassScheduler::ResolveBufferRange(const uint64_t byte_size,
+                                                const uint64_t offset,
+                                                const uint64_t size,
+                                                uint64_t &resolved_offset,
+                                                uint64_t &resolved_size)
+    {
+        if(byte_size==0 || offset > byte_size)
+            return false;
+
+        const uint64_t length = size==0 ? byte_size - offset : size;
+
+        if(length==0
+        || offset > (~static_cast<uint64_t>(0)) - length
+        || offset + length > byte_size)
+            return false;
+
+        resolved_offset = offset;
+        resolved_size   = length;
+        return true;
+    }
+
     FramePassResourceState FramePassScheduler::InitialTextureState(const VkImageLayout layout)
     {
         FramePassResourceState state;
@@ -127,6 +159,7 @@ namespace hgl::ecs
         buffer_handles.Clear();
         buffer_sizes.Clear();
         attachment_states.Clear();
+        buffer_frame_states.Clear();
 
         textures.Clear();
         buffer_groups.Clear();
@@ -141,6 +174,7 @@ namespace hgl::ecs
         buffer_handles.Clear();
         buffer_sizes.Clear();
         attachment_states.Clear();
+        buffer_frame_states.Clear();
 
         ResetFrame();
 
@@ -959,6 +993,117 @@ namespace hgl::ecs
             initial = declared_initial_layout;
 
         state = InitialTextureState(initial);
+        return true;
+    }
+
+    void FramePassScheduler::NoteBufferFinalLayout(graph::DeviceBuffer *buffer,
+                                                   const VkPipelineStageFlags2 stage,
+                                                   const VkAccessFlags2 access)
+    {
+        if(!buffer)
+            return;
+
+        NoteBufferFinalLayout(buffer->GetBuffer(),stage,access);
+    }
+
+    void FramePassScheduler::NoteBufferFinalLayout(const VkBuffer buffer,
+                                                   const VkPipelineStageFlags2 stage,
+                                                   const VkAccessFlags2 access)
+    {
+        if(buffer==VK_NULL_HANDLE)
+            return;
+
+        const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer));
+
+        BufferFrameState state;
+        state.stage       = stage;
+        state.access      = access;
+        state.has_history = 1u;
+
+        if(buffer_frame_states.ContainsKey(key))
+            buffer_frame_states.Update(key,state);
+        else
+            buffer_frame_states.Add(key,state);
+    }
+
+    bool FramePassScheduler::GetBufferFinalLayout(const VkBuffer buffer,
+                                                  VkPipelineStageFlags2 &stage,
+                                                  VkAccessFlags2 &access) const
+    {
+        if(buffer==VK_NULL_HANDLE)
+            return false;
+
+        const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer));
+
+        BufferFrameState state;
+        if(!buffer_frame_states.Get(key,state) || !state.has_history)
+            return false;
+
+        stage  = state.stage;
+        access = state.access;
+        return true;
+    }
+
+    bool FramePassScheduler::DeclareShadowBufferRead(graph::DeviceBuffer *buffer,
+                                                     const uint64_t offset,
+                                                     const uint64_t size,
+                                                     const VkPipelineStageFlags2 stage,
+                                                     const VkAccessFlags2 access)
+    {
+        if(!buffer)
+        {
+            GLogError("[FramePassScheduler] Invalid shadow buffer read declaration");
+            return false;
+        }
+
+        return DeclareShadowBufferRead(buffer->GetBuffer(),
+                                       static_cast<uint64_t>(buffer->GetBufferSize()),
+                                       offset,size,stage,access);
+    }
+
+    bool FramePassScheduler::DeclareShadowBufferRead(const VkBuffer native,
+                                                     const uint64_t byte_size,
+                                                     const uint64_t offset,
+                                                     const uint64_t size,
+                                                     const VkPipelineStageFlags2 stage,
+                                                     const VkAccessFlags2 access)
+    {
+        if(!collecting_setup || native==VK_NULL_HANDLE || byte_size==0
+         || stage==VK_PIPELINE_STAGE_2_NONE)
+        {
+            GLogError("[FramePassScheduler] Invalid shadow buffer read declaration");
+            return false;
+        }
+
+        // 读声明只允许读访问位：误带写位说明调用方想声明写，应走 DeclareShadowBuffer。
+        if(!IsReadOnlyAccess(access))
+        {
+            GLogError("[FramePassScheduler] Shadow buffer read declaration must not carry write access");
+            return false;
+        }
+
+        uint64_t resolved_offset = 0;
+        uint64_t resolved_size = 0;
+
+        if(!ResolveBufferRange(byte_size,offset,size,resolved_offset,resolved_size))
+        {
+            GLogError("[FramePassScheduler] Shadow buffer read declaration exceeds the resource");
+            return false;
+        }
+
+        EnsureBufferHandle(native,byte_size);
+
+        BufferUse use;
+        use.group_index = 0;
+        use.buffer = native;
+        use.offset = resolved_offset;
+        use.size = resolved_size;
+        use.stage = stage;
+        use.access = access;
+        use.intent = graph::SyncAccessIntent::Read;
+        use.discard = false;
+
+        shadow_buffer_uses.Add(use);
         return true;
     }
 

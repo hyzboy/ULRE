@@ -131,7 +131,47 @@ barrier 字段映射：
 
 ---
 
-## 7. S3 的接入点（本文承诺）
+## 7. HZB buffer 依赖盘点（S5-A 门槛）
+
+HZB 是**单 buffer**（`hzb_depth_buffer_`，`SHADER_DEVICE_ADDRESS_BIT`），cull shader 经 device-address 隐式采样，因此写入与读取都不在 Vulkan 层的资源列表里，只能通过人工声明表达。
+
+### 7.1 写者
+
+| 位置 | 通道 | 区间 | stage / access |
+|---|---|---|---|
+| `HZBearlyBuild`（`RecordHZBReduction`） | compute | 整 buffer（逐 mip 写） | `COMPUTE` / `SHADER_WRITE` |
+| `HZBFinalBuild`（`RecordHZBReduction`） | compute | 整 buffer（逐 mip 写） | `COMPUTE` / `SHADER_WRITE` |
+
+每次构建都**整链重写**全部 mip → 旧内容被完全覆盖。
+
+### 7.2 读者
+
+| 位置 | 通道 | 读的是 | 时序 |
+|---|---|---|---|
+| `MainLateCull` | compute | HZBearly 的结果 | 同帧、`HZBearlyBuild` 之后 |
+| `MainEarlyCull`（下一帧） | compute | HZBFinal 的结果 | **跨帧** |
+| cull 诊断 / readback | compute / transfer | buffer 任意区间 | 帧内任意（读回路径） |
+
+### 7.3 依赖分类
+
+| 边 | 类型 | 现有同步 | S5 处置 |
+|---|---|---|---|
+| HZBearly 写 → MainLateCull 读 | 同帧 RAW | HZB 后置 barrier（`COMPUTE→ALL_COMMANDS`）+ cull 全局 memory barrier | **接管**：per-buffer RAW |
+| HZBFinal 写 → 下帧 MainEarlyCull 读 | 跨帧 RAW | 同上的 `ALL_COMMANDS` 覆盖到下一帧提交 | **接管**：跨帧初态 + RAW |
+| HZB 逐 mip（mip N-1 写 → mip N 读） | intra-pass RAW | `RecordHZBReduction` 循环内 barrier（`:1147`） | **保留**，不并入 pass 间 |
+| HZB 构建前（避免与上帧读者/写者冲突） | 同帧 / 跨帧 WAR/WAW | 前置 barrier（`:1101`，`ALL_COMMANDS→COMPUTE`） | **保留** |
+| cull 读 HZB 前的全局 memory barrier | 全局 | cull 内 `MemoryBarrier2`（覆盖 device-address） | **保留**（其余 device-address 仍需要） |
+
+### 7.4 首帧特例
+
+`depth_rendered_frames_ < 1` 时（`DispatchHZB` / cull 门控），HZB 尚未构建，cull **不读 HZB**。因此首帧不声明 HZB 读，也不产生 HZB 依赖；此时 HZB buffer 无历史 → 首次写按 discard 处理。
+
+### 7.5 不接管的部分
+
+- cull 的 compute → graphics indirect（`DrawMeshTasksIndirect` 读命令缓冲）仍由全局 `VkMemoryBarrier2` 覆盖。
+- part_history 的跨帧依赖仍由其自身的 clear/commit 路径管理。
+
+## 8. 接入点与阶段状态
 
 S3/S4 需要做、而本模型**不**做的事（S4 已接管附件 image，buffer 仍待 S5）：
 

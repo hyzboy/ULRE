@@ -225,5 +225,84 @@ int main()
     }
 
     GLogInfo("[TestFramePassScheduler] S4 layout-to-state mapping contracts passed");
+
+    // ── S5：buffer 跨帧状态与读声明的校验辅助 ─────────────────────────────
+    {
+        // 收尾状态往返：写入后能读回同样的 stage/access。
+        hgl::ecs::FramePassScheduler scheduler;
+        const VkBuffer hzb = reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(0x9000));
+
+        VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_NONE;
+        VkAccessFlags2 access = VK_ACCESS_2_NONE;
+
+        if(!Check(!scheduler.GetBufferFinalLayout(hzb,stage,access),
+                  "an unknown buffer must report no history"))
+            return 20;
+
+        scheduler.NoteBufferFinalLayout(hzb,
+                                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                        VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if(!Check(scheduler.GetBufferFinalLayout(hzb,stage,access),
+                  "a recorded buffer must report history"))
+            return 21;
+        if(!Check(stage==VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+               && access==VK_ACCESS_2_SHADER_WRITE_BIT,
+                  "buffer final state must round-trip unchanged"))
+            return 22;
+
+        // 覆盖写：同一 buffer 更新为新的收尾状态。
+        scheduler.NoteBufferFinalLayout(hzb,
+                                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                                        VK_ACCESS_2_SHADER_READ_BIT);
+        if(!Check(scheduler.GetBufferFinalLayout(hzb,stage,access)
+               && access==VK_ACCESS_2_SHADER_READ_BIT,
+                  "buffer final state must be replaceable"))
+            return 23;
+
+        // 清理后必须回到无历史。
+        scheduler.ClearTrackedResources();
+        if(!Check(!scheduler.GetBufferFinalLayout(hzb,stage,access),
+                  "clearing must drop buffer history"))
+            return 24;
+
+        // 读声明只接受纯读访问。
+        if(!Check(hgl::ecs::FramePassScheduler::IsReadOnlyAccess(VK_ACCESS_2_SHADER_READ_BIT),
+                  "shader read must be accepted as read-only"))
+            return 25;
+        if(!Check(!hgl::ecs::FramePassScheduler::IsReadOnlyAccess(VK_ACCESS_2_SHADER_WRITE_BIT),
+                  "shader write must not be accepted as read-only"))
+            return 26;
+        if(!Check(!hgl::ecs::FramePassScheduler::IsReadOnlyAccess(
+                      VK_ACCESS_2_SHADER_READ_BIT|VK_ACCESS_2_TRANSFER_WRITE_BIT),
+                  "a mixed mask must not be accepted as read-only"))
+            return 27;
+
+        // 范围归一化：size=0 表示到末尾；越界与零长必须拒绝。
+        uint64_t ro = 0;
+        uint64_t rs = 0;
+        if(!Check(hgl::ecs::FramePassScheduler::ResolveBufferRange(1024u,0,0,ro,rs)
+               && ro==0 && rs==1024u,
+                  "size=0 must resolve to the whole buffer"))
+            return 28;
+        if(!Check(hgl::ecs::FramePassScheduler::ResolveBufferRange(1024u,256,128,ro,rs)
+               && ro==256 && rs==128,
+                  "an explicit range must resolve unchanged"))
+            return 29;
+        if(!Check(!hgl::ecs::FramePassScheduler::ResolveBufferRange(1024u,900,200,ro,rs),
+                  "a range past the end must be rejected"))
+            return 30;
+        if(!Check(!hgl::ecs::FramePassScheduler::ResolveBufferRange(1024u,1024,0,ro,rs),
+                  "a zero-length tail range must be rejected"))
+            return 31;
+        if(!Check(!hgl::ecs::FramePassScheduler::ResolveBufferRange(0,0,0,ro,rs),
+                  "a zero-size buffer must be rejected"))
+            return 32;
+        if(!Check(!hgl::ecs::FramePassScheduler::ResolveBufferRange(1024u,2048,4,ro,rs),
+                  "an offset past the end must be rejected"))
+            return 33;
+    }
+
+    GLogInfo("[TestFramePassScheduler] S5 buffer cross-frame and read-declaration contracts passed");
     return 0;
 }
