@@ -89,6 +89,28 @@ namespace hgl::graph
 
             return (access & memory) != 0;
         }
+        bool WriteAccess(const VkAccessFlags2 access)
+        {
+            return (access & (VK_ACCESS_2_SHADER_WRITE_BIT
+                            | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT
+                            | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                            | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                            | VK_ACCESS_2_TRANSFER_WRITE_BIT
+                            | VK_ACCESS_2_HOST_WRITE_BIT
+                            | VK_ACCESS_2_MEMORY_WRITE_BIT))!=0;
+        }
+
+        /// 初始状态落到新段上：写访问记作 writer，纯读访问记作 reader。
+        /// 这样上一帧以"采样读"结束时，本帧首次写会产生 WAR 而不是 WAW，
+        /// 与 legacy 的 BuildTextureBarrier 语义一致。
+        void ApplyInitialToSegment(const VkPipelineStageFlags2 stage,
+                                   const VkAccessFlags2 access,
+                                   bool &has_writer, bool &has_reader)
+        {
+            const bool writes = WriteAccess(access);
+            has_writer = writes && stage!=VK_PIPELINE_STAGE_2_NONE;
+            has_reader = !has_writer && stage!=VK_PIPELINE_STAGE_2_NONE;
+        }
     }//namespace
 
     SyncPlanBuilder::ResourceState &SyncPlanBuilder::EnsureState(const SyncResourceHandle handle)
@@ -344,7 +366,14 @@ namespace hgl::graph
             const Segment &seg = segments[state.seg_begin+i];
 
             if(seg.aspect != use.image_range.aspect)
+            {
+                // aspect 不同但位掩码相交 ⇒ 物理上重叠。不能当成"不同段"跳过，
+                // 否则会静默丢掉写者依赖。声明不一致直接拒绝，绝不给错误的 PASS。
+                if((seg.aspect & use.image_range.aspect)!=0)
+                    return SyncPlanStatus::UnsupportedAccess;
+
                 continue;
+            }
 
             const ImageRect seg_rect{ seg.base_mip,seg.base_mip + seg.level_count,
                                       seg.base_layer,seg.base_layer + seg.layer_count };
@@ -368,6 +397,10 @@ namespace hgl::graph
 
         for(int p=0;p<pending.GetCount();++p)
         {
+            bool has_writer = false;
+            bool has_reader = false;
+            ApplyInitialToSegment(state.initial.stage,state.initial.access,has_writer,has_reader);
+
             Segment created;
             created.aspect      = use.image_range.aspect;
             created.base_mip    = pending[p].m0;
@@ -375,9 +408,11 @@ namespace hgl::graph
             created.base_layer  = pending[p].l0;
             created.layer_count = pending[p].l1 - pending[p].l0;
             created.layout      = state.initial.layout;
-            created.writer_stage  = state.initial.stage;
-            created.writer_access = state.initial.access;
+            created.writer_stage  = has_writer ? state.initial.stage : VK_PIPELINE_STAGE_2_NONE;
+            created.writer_access = has_writer ? state.initial.access : VK_ACCESS_2_NONE;
             created.writer_use    = 0xFFFFFFFFu;
+            created.reader_stage  = has_reader ? state.initial.stage : VK_PIPELINE_STAGE_2_NONE;
+            created.reader_access = has_reader ? state.initial.access : VK_ACCESS_2_NONE;
             created.last_pass     = 0xFFFFFFFFu;
             source.Add(created);
         }
@@ -552,13 +587,19 @@ namespace hgl::graph
 
         for(int g=0;g<gaps_begin.GetCount();++g)
         {
+            bool has_writer = false;
+            bool has_reader = false;
+            ApplyInitialToSegment(state.initial.stage,state.initial.access,has_writer,has_reader);
+
             Segment created;
             created.offset = gaps_begin[g];
             created.size   = gaps_end[g] - gaps_begin[g];
             created.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-            created.writer_stage  = state.initial.stage;
-            created.writer_access = state.initial.access;
+            created.writer_stage  = has_writer ? state.initial.stage : VK_PIPELINE_STAGE_2_NONE;
+            created.writer_access = has_writer ? state.initial.access : VK_ACCESS_2_NONE;
             created.writer_use    = 0xFFFFFFFFu;
+            created.reader_stage  = has_reader ? state.initial.stage : VK_PIPELINE_STAGE_2_NONE;
+            created.reader_access = has_reader ? state.initial.access : VK_ACCESS_2_NONE;
             created.last_pass     = 0xFFFFFFFFu;
             source.Add(created);
         }
