@@ -951,8 +951,12 @@ namespace hgl::ecs
             return false;
 
         // S3：影子声明——精确 range，只进规划器。
+        // aspect 必须与 legacy 声明同源（纹理真实 aspect），否则规划器会把
+        // DEPTH 读与 DEPTH|STENCIL 写当成不同段，丢掉写者依赖。
         graph::SyncImageSubresource depth_range;
-        depth_range.aspect      = VK_IMAGE_ASPECT_DEPTH_BIT;
+        depth_range.aspect      = system->scheduled_hzb_depth_->GetAspect();
+        if(depth_range.aspect==0)
+            depth_range.aspect  = VK_IMAGE_ASPECT_DEPTH_BIT;
         depth_range.base_mip    = 0;
         depth_range.level_count = system->scheduled_hzb_depth_->GetMipLevel() > 0
                                 ? system->scheduled_hzb_depth_->GetMipLevel()
