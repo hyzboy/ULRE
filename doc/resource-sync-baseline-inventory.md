@@ -1,0 +1,216 @@
+# 资源同步基线盘点（S0）
+
+依据：`doc/resource-sync-debugbridge-migration-plan.md` §S0。
+本文件只记录**实测事实**与**缺口**，不含建议改动，也不把未验证现象定性。
+状态：静态清点已完成；运行基线（第 6 张表）待 `scripts/ci/sync-baseline.ps1` 回传。
+
+---
+
+## 表 1　环境基线
+
+| 项 | 值 |
+|---|---|
+| HEAD | `203fbad8698e2cd8e28660649c3a04237206fa80` |
+| `git describe` | `sg-reforge-v2-s5-cotangent-normalmap-1103-g203fbad86` |
+| 分支（会话） | `feat/two-phase-hiz-pass-scheduler` |
+| 生成器 / 平台 | `Visual Studio 18 2026` / `x64`（多配置，命令需带 `--config`） |
+| Vulkan SDK | `C:/VulkanSDK/1.4.363.0` |
+| Synchronization2 | 设备创建时强制要求 `vkCmdPipelineBarrier2` + `vkQueueSubmit2`（`VKDeviceCreater.cpp:736-746`） |
+| 诊断通道 | `ULRE_DEBUG_ON(VkSync)` 运行时判定，对应 `channels.vksync`（`inc\hgl\common\DebugChannel.h:64`） |
+| 现有诊断快照先例 | `FrameDebugger::RecordDispatchTrace/CopyDispatchTrace/GetDispatchTraceJSON`（`inc\hgl\vk\FrameDebugger.h:245-266`） |
+
+子模块（关键项，`git submodule status` 头 10 行）：
+
+```text
+05b030116b8134731c1a449a93bbd25e32841627 CM2D              heads/master
+c739348bb2fb1fe1eaa2a3abfe5bfc3592b42604 CMAssetsManage     heads/feature/asset-memory-index
+8fea05fe23b15c83e716b9f6b5ac5e9e285044ab CMAudio             heads/master
+31906852c74f85d1ff12740dcb8cc4705efe1946 CMCMakeModule       heads/feature/hgl-type-hardening
+5e1ce7c696b3b39e67b5c4a16f5a666d15bb2d2c CMCore              heads/master
+1173a0c1b68f31a59a267593af5c35c7f3a25c9d CMCoreType          heads/feature/cmhash-extract
+4df0841c5672d094dc649ae9ddb4a99a748794c1 CMGUI               heads/main
+c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhash-extract
+03b6623df1ebb9a089913280865fd1372b48dc57 CMMath              heads/master
+82c07206cd9e6846c300173bb4d59a81eb901ae4 CMQT                heads/main
+```
+
+工作树未提交改动（不得重置）：
+
+```text
+ M inc/hgl/vk/VKCommandBuffer.h          (+2   TransitionSwapchainToPresent 声明)
+ M src/Vulkan/VKCommandBufferRender.cpp  (+46 -39 deferred present 转换)
+ M src/Vulkan/VKQueryProfiler.cpp        (+46 -3)
+ M src/ecs/support/render/FramePassScheduler.cpp (+30 -2 finalize/defer 分支)
+?? caf_out.txt, cbdump_*.raw, .ulre-analysis/, doc/phase5-*, res/, src/Tools/GLTFConvert
+```
+
+---
+
+## 表 2　屏障调用点（`src` + `inc`，排除 `src/Tools/**`）
+
+**结论（静态）**：生产代码里同步2 屏障的提交口只有两处 —— `VulkanCmdBuffer::PipelineBarrier2`（`VKCommandBuffer.cpp:85`）与 `VKBufferReadback.cpp:59` 的原生调用。
+但 `MemoryBarrier2` / `BufferMemoryBarrier2` / `ImageMemoryBarrier2` 三个便利 wrapper **各自直接调用** `dev_attr->cmd_pipeline_barrier2`（116 / 149 / 184 行），绕过 `PipelineBarrier2`。因此"单一提交点"目前**不成立**，S1-1 要收敛。
+
+### 2.1 提交口
+
+| 位置 | 资源 | 说明 |
+|---|---|---|
+| `src\Vulkan\VKCommandBuffer.cpp:85` | 任意 `VkDependencyInfo` | 唯一走 `PipelineBarrier2` 的出口 |
+| `src\Vulkan\VKCommandBuffer.cpp:116` | `VkMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
+| `src\Vulkan\VKCommandBuffer.cpp:149` | `VkBufferMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
+| `src\Vulkan\VKCommandBuffer.cpp:184` | `VkImageMemoryBarrier2` ×1 | wrapper 直连（绕过出口） |
+| `src\Vulkan\VKBufferReadback.cpp:59` | buffer（readback staging） | 原生 `vkCmdPipelineBarrier2(*cmd,...)`，`TRANSFER_WRITE→` 拷贝前 |
+
+### 2.2 主帧 / 引擎内自动路径
+
+| 位置 | 资源 | src → dst | 所属 |
+|---|---|---|---|
+| `src\ecs\support\render\FramePassScheduler.cpp:398` | 每 pass 声明的 image/buffer | 由 `Build*Barrier` 决定 | `FramePassScheduler::ExecutePass`，**自动** |
+| `src\Vulkan\VKCommandBufferRender.cpp:199` | 附件 color/depth | `COLOR/DEPTH_STENCIL_ATTACHMENT → 同名 ATTACHMENT`（layout 转换） | `BeginRendering`，`resources_prepared` 为假时 |
+| `src\Vulkan\VKCommandBufferRender.cpp:391` | swapchain color | `COLOR_ATTACHMENT_WRITE → present`（`COLOR_ATTACHMENT_OUTPUT → BOTTOM_OF_PIPE`） | `TransitionSwapchainToPresent`，**未提交实验** |
+| `src\Vulkan\VKCommandBufferRender.cpp:486` | 附件 color/depth | `COLOR/DEPTH_ATTACHMENT → SHADER_READ/ALL` | `EndRenderingPresent`，sampled 转换 |
+
+### 2.3 主帧 cull 路径（手动，位于 pass 回调内部）
+
+`RecordInlineMainCull`（`GPUCullSystem.cpp:1970`，被 `MainCull` / `MainEarlyCull` / `MainLateCull` 的 compute pass 调用）：
+
+| 位置 | 资源 | src → dst |
+|---|---|---|
+| `:2051` | 全局 memory | `ALL_COMMANDS(MEMORY_RW)` → `ALL_TRANSFER|COMPUTE(TRANSFER_WRITE|SHADER_RW)` |
+| `:2066` | `draw_count` `[offset,+4)` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2100` | `batch_counter` `[offset,+bytes)` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2112` | `indirect_commands` `[offset,+bytes)` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2130` | `work_item_count` `[offset,+8)` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2143` | `custom_data_out` `[0,+rows)` | `TRANSFER_WRITE → COMPUTE|ALL_GRAPHICS(SAMPLED_READ)` |
+| `:2175` | `cull_diagnostic`（整 buffer） | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2186` | `cull_diagnostic`（整 buffer） | `COMPUTE(SHADER_RW) → COMPUTE(SHADER_RW)` |
+| `:2202` | 全局 memory | `COMPUTE(SHADER_WRITE) → DRAW_INDIRECT|ALL_GRAPHICS(INDIRECT_READ|SHADER_RW)` |
+
+同一思路的**非调度副本**位于 `GPUCullSystem::Update`（`:2259`）：
+
+| 位置 | 资源 | src → dst |
+|---|---|---|
+| `:2474` | 全局 memory | `ALL_COMMANDS(MEMORY_RW) → ALL_TRANSFER|COMPUTE` |
+| `:2494` | `draw_count` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2508` | `meshlet_work_item_count` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2521` | `late_meshlet_work_item_count` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2540` | `batch_counter` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2565` | `indirect_commands` | `TRANSFER_WRITE → COMPUTE(SHADER_RW)` |
+| `:2585` | `custom_data_out` | `TRANSFER_WRITE → COMPUTE|ALL_GRAPHICS` |
+| `:2605` | 全局 memory | `COMPUTE(SHADER_WRITE) → DRAW_INDIRECT|ALL_GRAPHICS` |
+
+**注意**：`Update` 与 `RecordInlineMainCull` 是两条互斥路径；S1 只观测，不改任一方。
+
+### 2.4 HZB 路径（手动，含逐 mip SSBO 依赖）
+
+| 位置 | 资源 | src → dst | 备注 |
+|---|---|---|---|
+| `GPUCullSystem.cpp:810` | 主 depth image | `EARLY|LATE_FRAGMENT_TESTS(DEPTH_WRITE) → COMPUTE(SHADER_READ)`，layout → `SHADER_READ_ONLY` | HZB 采样前 |
+| `:850` | HZB SSBO（整 buffer） | `ALL_COMMANDS(SHADER_RW) → COMPUTE(SHADER_WRITE)` | 首 mip 前置 |
+| `:896` | HZB SSBO（整 buffer） | `COMPUTE(SHADER_WRITE) → COMPUTE(SHADER_READ)` | **逐 mip 循环内**，`VK_WHOLE_SIZE` |
+| `:904` | HZB SSBO（整 buffer） | `COMPUTE(SHADER_WRITE) → ALL_COMMANDS(SHADER_READ)` | 收尾 |
+| `:923` | 主 depth image | `COMPUTE(SHADER_READ) → ALL_COMMANDS(MEMORY_RW)`，layout 恢复 | 恢复调用前布局 |
+| `GPUCullSystem.cpp:704`（setup） | depth 读 + HZB buffer 写 | 已声明：depth `COMPUTE/SAMPLED_READ/SHADER_READ_ONLY`；HZB buffer `COMPUTE/SHADER_WRITE` | 但内部 3 处 SSBO barrier 与逐 mip 顺序**未声明** |
+
+### 2.5 其他手动路径
+
+| 位置 | 资源 | src → dst | 所属 |
+|---|---|---|---|
+| `src\ecs\support\debug\DebugViewPass.cpp:346` | src/dst 两张 image（2 barrier 一批） | src `→TRANSFER_SRC`；dst `COLOR_ATTACHMENT_WRITE → BLIT(TRANSFER_WRITE)` | Debug View blit 前 |
+| `DebugViewPass.cpp:385` | 同上两张 | src `BLIT→SAMPLED`；dst `BLIT(TRANSFER_WRITE) → BOTTOM_OF_PIPE`，layout→`PRESENT_SRC` | Debug View blit 后 |
+| `src\ecs\support\cull\PartHistoryVisibilityBuffer.cpp:198` | part-history buffer `[kHeaderBytes,total)` | `TRANSFER_WRITE → ?`（`FillBuffer` 后） | 历史 buffer 清零后 |
+| `src\ecs\systems\render\buffer\RenderBufferUploadSystem.cpp:83` | 全局 memory | `ALL_TRANSFER → ALL_GRAPHICS` | 上传后 |
+| `src\Vulkan\VKTextureReadback.cpp:181` | 目标 image | `stage.src_* → TRANSFER(TRANSFER_READ)`，→`TRANSFER_SRC` | 读回 |
+| `VKTextureReadback.cpp:194` | 目标 image | `TRANSFER → ?`，layout 恢复 | 读回 |
+| `src\Vulkan\Texture\GenMipmaps.cpp:41,56,68` | mip 级 image | `ALL_TRANSFER(TRANSFER_WRITE) → BLIT(TRANSFER_READ)` | 逐 mip blit |
+| `src\SceneGraph\module\texture\TextureManager2DArray.cpp:225` | array layer image | `ALL_TRANSFER → BLIT(TRANSFER_READ)` | 上传→blit |
+| `src\SceneGraph\module\texture\TextureManagerTransfer.cpp:35,57` | image | `NONE → COPY(TRANSFER_WRITE)`，`UNDEFINED→TRANSFER_DST` | 上传入口 |
+| `src\SceneGraph\module\GpuUploadQueue.cpp:692,750` | transfer image | `NONE→COPY`；`COPY(TRANSFER_WRITE)→ALL_COMMANDS` | transfer 队列 |
+| `GpuUploadQueue.cpp:912,993` | graphics image | `NONE→COPY`；`COPY→ALL_COMMANDS(SAMPLED_READ)` | graphics 队列 |
+| `GpuUploadQueue.cpp:1162,1179` | buffer（`WHOLE_SIZE`） | `NONE→COPY`；`COPY(TRANSFER_WRITE)→ALL_COMMANDS(TRANSFER_READ)` | buffer 上传 |
+
+### 2.6 外部边界
+
+`src\Tools\GLTFConvert\DGF-SDK\external\**`（imgui / vma / Vulkan-Headers）内的 `vkCmdPipelineBarrier*` 全部标 `external`，不纳入统计。
+
+---
+
+## 表 3　主帧资源契约（现状）
+
+### 3.1 Single 路径（`WorldRenderRunner.cpp:723-735`）
+
+| 顺序 | Pass | 类型 | setup | 声明 |
+|---|---|---|---|---|
+| 1 | `MainCull` | Compute | **null** | 无声明；内部手动 barrier |
+| 2 | `<name>`（`ForwardPass` 等） | Graphics | `SetupScheduledTarget` | color `COLOR_ATTACHMENT_WRITE`(+`READ` if load)；depth `EARLY|LATE(DEPTH_STENCIL_READ/WRITE)` 或只读布局 |
+| 3 | `HZBSingleBuild`（仅 `HZBMode::Single` 且 `ForwardPass` 且 swapchain） | Compute | `SetupScheduledHZBReduction` | depth `COMPUTE/SAMPLED_READ`；HZB buffer `COMPUTE/SHADER_WRITE` |
+
+### 3.2 TwoPhase 路径（`WorldRenderRunner.cpp:886-911`）
+
+| 顺序 | Pass | 类型 | setup | 声明 |
+|---|---|---|---|---|
+| 1 | `MainEarlyCull` | Compute | **null** | 无 |
+| 2 | `EarlyDepthPrepass` | Graphics | `SetupScheduledTarget` | color+depth 写 |
+| 3 | `HZBearlyBuild` | Compute | `SetupScheduledHZBReduction` | depth 读 + HZB 写 |
+| 4 | `MainLateCull` | Compute | **null** | 无 |
+| 5 | `LateDepthPrepass` | Graphics | `SetupScheduledTarget` | color+depth 读/写 |
+| 6 | `HZBFinalBuild` | Compute | `SetupScheduledHZBReduction` | depth 读 + HZB 写 |
+| 7 | `UnifiedOpaquePass` | Graphics | `SetupScheduledTarget` | color+depth |
+| 8 | `TransparentAndOverlayPass` | Graphics | `SetupScheduledTarget` | color+depth（load） |
+
+### 3.3 已声明 / 未声明的差集
+
+| 资源 | 谁写 | 谁读 | 现状 |
+|---|---|---|---|
+| color / depth 附件 | 各 graphics pass | 各 graphics pass、HZB compute | 已声明，但只有**单个** `FramePassResourceState`：每次 use 直接覆盖前态 |
+| HZB SSBO | HZB compute | HZB compute（下一 mip）、cull | buffer 级声明 + 内部手动；逐 mip 区间未表达 |
+| `draw_count` / `batch_counter` / `indirect_commands` / `work_item_count` / `custom_data_out` / `cull_diagnostic` | `GPUCullSystem`（transfer `FillBuffer` 清零 + compute 写） | cull compute、graphics indirect / sampled | **完全未声明**，只有手动 barrier |
+| `part_history` | `PartHistoryVisibilityBuffer` | 下游消费者 | 未声明 |
+| world/global address SSBO | 上传系统 | cull compute | 未声明 |
+| swapchain image | present | acquire | 未纳入调度器；按 `IsSwapchain()` 走 `UNDEFINED` 初态 |
+
+**多读者缺口**：`ApplyPassResources` 只把 `record.state` 覆盖为当前 use，`RAR` 与"两个读者各自需要不同 mask"无法表达；现有 `BuildTextureBarrier` 在无写者时直接返回 false，符合预期，但一旦出现 `compute read → fragment read → transfer write`，前一个 reader 的 stage 已经被覆盖。
+
+---
+
+## 表 4　未提交实验登记（`experimental/unverified`）
+
+| 改动 | 位置 | 目的 | 现状 | 允许的结论 |
+|---|---|---|---|---|
+| `TransitionSwapchainToPresent` | `VKCommandBuffer.h:303`、`VKCommandBufferRender.cpp:352` | 把 present 转换从 `EndRenderingPresent` 拆出，延后到所有 pass 之后 | 未提交、未验证 | 只能说"已改动"，不能说"修复了查询不 retire" |
+| `finalize_target` / `defer_swapchain_present` | `FramePassScheduler.cpp`（`ExecutePass` / `Execute`） | 最后一个 graphics pass 若为 swapchain 则延后转换 | 同上 | 同上 |
+| `VKQueryProfiler` 改动 | `VKQueryProfiler.cpp` | 配合上述时序 | 同上 | 同上 |
+
+已知现象（**只记录，不定性**）：HZB 统计查询出现 `VK_NOT_READY`；Forward 之后仍有计算在录制。二者与 present 转换的因果关系**未证明**，禁止写成 AMD 驱动缺陷。
+
+---
+
+## 表 5　未知项与结论上限
+
+| # | 未知项 | 缺什么证据 | 结论上限 |
+|---|---|---|---|
+| U1 | 全部 shader 实际访问的 stage/access | shader 反射或逐 shader 人工核对 | 只能报"已声明范围"，不能报"全引擎已同步" |
+| U2 | `GPUCullSystem` 全局 memory barrier（`:2051`/`:2202`/`:2474`/`:2605`）覆盖了哪些未枚举资源 | device address / 间接访问清单 | 不得替换为 buffer barrier，不得删除 |
+| U3 | HZB SSBO 逐 mip 的区间语义（现为 `WHOLE_SIZE`） | 每 mip 的 offset/size 布局 | 不得当作 image mip 处理，内部 barrier 不可删 |
+| U4 | swapchain image 与 frame slot 的对应 | acquire 返回的实际 index（日志已有但未结构化） | `resource_id` 不得用 frame slot 伪造 |
+| U5 | `Update` 与 `RecordInlineMainCull` 两条 cull 路径的实际启用条件 | 运行时 mode 与配置证据 | 不能只改一条就宣称覆盖 |
+| U6 | 第三方 `GLTFConvert` 的屏障 | 是否参与主帧 | 标 `external`，不统计 |
+| U7 | `VKBufferReadback.cpp:59` 的 barrier 是否与调度器同一 cmdbuffer | 调用栈 | S1 前标 `manual-unobserved` |
+
+---
+
+## 表 6　运行基线（待回传）
+
+执行：
+
+```powershell
+pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre-analysis\sync-baseline
+```
+
+| 用例 | 退出码 | 帧数 | validation | 产物目录 | 结论 |
+|---|---|---|---|---|---|
+| two_phase | 待填 | 待填 | 待填 | 待填 | 待填 |
+| single | 待填 | 待填 | 待填 | 待填 | 待填 |
+| off | 待填 | 待填 | 待填 | 待填 | 待填 |
+
+回传后由本文件补充：barrier 总数、wrapper 计数、`[QUEUE][SYNC]` 行、`no_gpu_history` / `VK_NOT_READY` 原样记录（**不改写成 PASS**）。
