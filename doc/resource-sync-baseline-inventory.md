@@ -37,15 +37,18 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 82c07206cd9e6846c300173bb4d59a81eb901ae4 CMQT                heads/main
 ```
 
-工作树未提交改动（不得重置）：
+### S0 时点的工作树状态（现已全部入库）
 
-```text
- M inc/hgl/vk/VKCommandBuffer.h          (+2   TransitionSwapchainToPresent 声明)
- M src/Vulkan/VKCommandBufferRender.cpp  (+46 -39 deferred present 转换)
- M src/Vulkan/VKQueryProfiler.cpp        (+46 -3)
- M src/ecs/support/render/FramePassScheduler.cpp (+30 -2 finalize/defer 分支)
-?? caf_out.txt, cbdump_*.raw, .ulre-analysis/, doc/phase5-*, res/, src/Tools/GLTFConvert
-```
+S0 冻结基线时工作树有 4 个已修改文件。它们**已全部提交**，不再是未提交改动：
+
+| 文件 | 入库提交 |
+|---|---|
+| `inc/hgl/vk/VKCommandBuffer.h` | `eec92349b` |
+| `src/Vulkan/VKCommandBufferRender.cpp` | `eec92349b` |
+| `src/Vulkan/VKQueryProfiler.cpp` | `1e37c7b7f` |
+| `src/ecs/support/render/FramePassScheduler.cpp` | `eec92349b`（present 时序）→ `90694c986`（S7 回退隔离） |
+
+当前工作树只剩未跟踪产物（`res/`、`src/Tools/GLTFConvert`、`src/Tools/TexConv`，以及已由 `.gitignore` 忽略的 `.ulre-analysis/`、`caf_out.txt`、`cbdump_*.raw`）。这些**都不属于同步迁移**，重置它们不会影响 S0–S7 的任何结论。
 
 ---
 
@@ -214,7 +217,7 @@ S1 已收敛：`VKBufferReadback.cpp` 改走 `cmd->PipelineBarrier2(&dependency)
 
 ## 表 6　运行基线（S1–S5 实测）
 
-执行（`scripts/ci/sync-baseline.ps1`；产物在 gitignore 的 `.ulre-analysis/` 下，仅本机证据）：
+执行（`scripts/ci/sync-baseline.ps1`；产物写入 `.ulre-analysis/`，该目录自 `ac49dfcad` 起由 `.gitignore` 忽略，仅本机证据）：
 
 ```powershell
 pwsh -File scripts\ci\sync-baseline.ps1 -Mode two_phase -Frames 60 -OutDir .ulre-analysis\sync-s1-off
