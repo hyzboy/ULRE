@@ -303,6 +303,8 @@ public:
     // 实现见 VKCommandBufferRender.cpp（需 IRenderTarget 完整定义）
     void EndRenderingPresent(IRenderTarget *rt);
 
+    void TransitionSwapchainToPresent(IRenderTarget *rt);
+
     bool BindPipeline(Pipeline *p)
     {
         if(!p)return(false);

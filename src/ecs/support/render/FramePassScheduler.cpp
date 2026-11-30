@@ -469,12 +469,14 @@ namespace hgl::ecs
         }
 
         const bool record_ok = pass.graphics_record && pass.graphics_record(cmd,pass.user_data);
-        if(finalize_target)
+        const bool defer_swapchain_present = finalize_target && pass.render_target && pass.render_target->IsSwapchain();
+
+        if(finalize_target && !defer_swapchain_present)
             cmd->EndRenderingPresent(pass.render_target);
         else
             cmd->EndRendering();
 
-        if(finalize_target)
+        if(finalize_target && !defer_swapchain_present)
         {
             const uint32_t color_count = pass.render_target->GetColorCount();
             for(uint32_t color=0;color<color_count;++color)
@@ -518,6 +520,32 @@ namespace hgl::ecs
         for(int i=0;i<passes.GetCount();++i)
             if(!ExecutePass(cmd,passes[i],static_cast<uint32_t>(i),i==last_graphics_pass))
                 return false;
+
+        if(last_graphics_pass >= 0)
+        {
+            const ScheduledPass &last_pass = passes[last_graphics_pass];
+            if(last_pass.render_target && last_pass.render_target->IsSwapchain())
+            {
+                cmd->TransitionSwapchainToPresent(last_pass.render_target);
+
+                const uint32_t color_count = last_pass.render_target->GetColorCount();
+                for(uint32_t color=0;color<color_count;++color)
+                {
+                    graph::Texture2D *texture = last_pass.render_target->GetColorTexture(color);
+                    for(int i=0;i<textures.GetCount();++i)
+                        if(textures[i].texture==texture)
+                            textures[i].state = InitialTextureState(texture->GetImageLayout());
+                }
+
+                graph::Texture2D *depth = last_pass.render_target->hasDepth()
+                                        ? last_pass.render_target->GetDepthTexture()
+                                        : nullptr;
+                if(depth)
+                    for(int i=0;i<textures.GetCount();++i)
+                        if(textures[i].texture==depth)
+                            textures[i].state = InitialTextureState(depth->GetImageLayout());
+            }
+        }
 
         return true;
     }

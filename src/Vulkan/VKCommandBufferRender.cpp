@@ -349,6 +349,51 @@ void RenderCmdBuffer::ProfilerPassEnd()
         gp->PassEnd(cmd_buf);
 }
 
+void RenderCmdBuffer::TransitionSwapchainToPresent(IRenderTarget *rt)
+{
+    if(!rt || !rt->IsSwapchain())return;
+
+    const uint32_t color_count = rt->GetColorCount();
+    BeginRegion("present transition",Color4f(0.60f,0.40f,0.85f,1.0f));
+
+    VkImageMemoryBarrier2 barriers[8]{};
+
+    for(uint32_t i=0;i<color_count;i++)
+    {
+        Texture2D *tex=rt->GetColorTexture(i);
+        if(!tex)continue;
+
+        barriers[i].sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        barriers[i].srcStageMask        =VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        barriers[i].srcAccessMask       =VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        barriers[i].dstStageMask        =VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+        barriers[i].dstAccessMask       =VK_ACCESS_2_NONE;
+        barriers[i].oldLayout           =VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        barriers[i].newLayout           =VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        barriers[i].srcQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+        barriers[i].dstQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+        barriers[i].image               =tex->GetImage();
+        barriers[i].subresourceRange    ={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+
+        // 布局跟踪：barrier 落地后纹理真实布局就是 newLayout。不同步跟踪值会让
+        // GetImageLayout() 停在更早的布局（如 SHADER_READ_ONLY_OPTIMAL），任何据此
+        // 做转换/读回的代码都会用错 oldLayout（校验层报非法转换、拷贝不可信）。
+        tex->SetImageLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    }
+
+    if(color_count>0)
+    {
+        VkDependencyInfo dep_info{};
+        dep_info.sType                    =VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dep_info.imageMemoryBarrierCount =color_count;
+        dep_info.pImageMemoryBarriers    =barriers;
+
+        PipelineBarrier2(&dep_info);
+    }
+
+    EndRegion();    // present transition
+}
+
 void RenderCmdBuffer::EndRenderingPresent(IRenderTarget *rt)
 {
     EndRegion();                    // 关闭 BeginRendering 打开的 pass 作用域
@@ -367,45 +412,7 @@ void RenderCmdBuffer::EndRenderingPresent(IRenderTarget *rt)
     // ---- 窗口交换链：颜色附件转 PRESENT_SRC 交呈现引擎（维持原有语义）----
     if(rt->IsSwapchain())
     {
-        BeginRegion("present transition",Color4f(0.60f,0.40f,0.85f,1.0f));
-
-        VkImageMemoryBarrier2 barriers[8]{};
-
-        for(uint32_t i=0;i<color_count;i++)
-        {
-            Texture2D *tex=rt->GetColorTexture(i);
-            if(!tex)continue;
-
-            barriers[i].sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-            barriers[i].srcStageMask        =VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            barriers[i].srcAccessMask       =VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-            barriers[i].dstStageMask        =VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
-            barriers[i].dstAccessMask       =VK_ACCESS_2_NONE;
-            barriers[i].oldLayout           =VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            barriers[i].newLayout           =VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-            barriers[i].srcQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
-            barriers[i].dstQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
-            barriers[i].image               =tex->GetImage();
-            barriers[i].subresourceRange    ={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-
-            // 布局跟踪：barrier 落地后纹理真实布局就是 newLayout。不同步跟踪值会让
-            // GetImageLayout() 停在更早的布局（如 SHADER_READ_ONLY_OPTIMAL），任何据此
-            // 做转换/读回的代码都会用错 oldLayout（校验层报非法转换、拷贝不可信）。
-            tex->SetImageLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-        }
-
-        if(color_count>0)
-        {
-            VkDependencyInfo dep_info{};
-            dep_info.sType                    =VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-            dep_info.imageMemoryBarrierCount =color_count;
-            dep_info.pImageMemoryBarriers    =barriers;
-
-            PipelineBarrier2(&dep_info);
-        }
-
-        EndRegion();    // present transition
-
+        TransitionSwapchainToPresent(rt);
         return;
     }
 
