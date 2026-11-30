@@ -1,6 +1,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/debug/DebugViewController.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/debug/ViewModeSystem.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
@@ -204,5 +205,30 @@ int main()
        || DebugViewController::GetRequestedMode()!=DebugViewMode::Off
        || material->GetAuthoredGeneration()!=generation)
         return 5;
+
+    // P4-C：两阶段部件历史只由真正经过剔除链路的帧发布。CullIdentity 在 GPU gather
+    // 阶段打开 `kModelExpansionFlagCullBypass`（全可见），发布它的部件集合会污染下一帧
+    // 的历史门控与零世代/饥饿审计 ⇒ 它必须是唯一被排除在发布之外的视图模式。
+    {
+        using hgl::ecs::GPUCullSystem;
+
+        if(GPUCullSystem::ShouldPublishPartHistory(DebugViewMode::CullIdentity))
+            return 26;
+
+        const DebugViewMode publishing_modes[]=
+        {
+            DebugViewMode::Off,
+            DebugViewMode::WorldNormal,
+            DebugViewMode::BaseColor,
+            DebugViewMode::Surface,
+            DebugViewMode::MeshletID,
+            DebugViewMode::WorldPosition,
+        };
+
+        for(const DebugViewMode mode:publishing_modes)
+            if(!GPUCullSystem::ShouldPublishPartHistory(mode))
+                return 27;
+    }
+
     return 0;
 }

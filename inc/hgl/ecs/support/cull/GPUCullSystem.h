@@ -17,6 +17,7 @@
 #include <hgl/ecs/support/cull/HistoryVisibilityBuffer.h>
 #include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
 #include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/mtl/DebugViewMode.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
 
@@ -368,6 +369,11 @@ namespace hgl::ecs
         uint32_t GetHZBMipCount() const { return (hzb_mode_ != HZBMode::Off && hzb_initialized_ && depth_rendered_frames_ > 0) ? hzb_mip_count_ : 0; }
         void OnResize(const VkExtent2D &extent);
         void InvalidateHistory();
+        /// CullIdentity 调试视图会强制打开 `kModelExpansionFlagCullBypass`，该帧主帧
+        /// 几何**未经任何实体/部件/meshlet 剔除**，其部件可见性不是两阶段剔除链路的
+        /// 产物。若照常发布，会污染下一帧的历史门控与零世代/饥饿审计。
+        /// ⇒ 旁路帧只失效历史、不发布新历史。
+        static bool ShouldPublishPartHistory(graph::mtl::DebugViewMode mode);
         bool CommitPartHistoryFrame(bool submission_succeeded);
         bool MarkPartHistoryWriteContentsProduced();
         bool IsPartHistoryValid() const { return part_history_buffer_.IsHistoryValid(); }

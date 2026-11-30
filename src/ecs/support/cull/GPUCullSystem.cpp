@@ -426,8 +426,21 @@ namespace hgl::ecs
         part_history_buffer_.Invalidate();
     }
 
+    bool GPUCullSystem::ShouldPublishPartHistory(graph::mtl::DebugViewMode mode)
+    {
+        // CullIdentity 旁路剔除后 gather 出的部件集合与两阶段剔除结果无关，
+        // 发布它等于把"全可见"冒充成本帧剔除产物 ⇒ 只对常规属性视图发布。
+        return mode != graph::mtl::DebugViewMode::CullIdentity;
+    }
+
     bool GPUCullSystem::CommitPartHistoryFrame(const bool submission_succeeded)
     {
+        if(!ShouldPublishPartHistory(graph::DebugViewState::GetRequestedMode()))
+        {
+            InvalidateHistory();
+            return true;
+        }
+
         return part_history_buffer_.CommitFrame(submission_succeeded);
     }
 
