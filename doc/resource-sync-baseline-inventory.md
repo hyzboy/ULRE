@@ -206,7 +206,7 @@ c5be5c24198fbc5af87af005838c09bbcf6fd3f4 CMHash              heads/feature/cmhas
 | U7 | ~~`VKBufferReadback.cpp:59` 的 barrier 是否与调度器同一 cmdbuffer~~ | 已解决：S1-4 改走 `cmd->PipelineBarrier2`，归入唯一提交点 | 可计入 wrapper 覆盖 |
 | U8 | part_history 的 ping-pong（两块、`write = read ^ 1`）是否足以承担"帧 N 读 A → 帧 N+1 写 A"这条 1 帧间隔的 WAR，而计划对该写声明的是 `discard = true`（不产生 WAR） | submit 与下一帧录制之间的实际等待点；同队列执行顺序是否覆盖该窗口 | 当前只能报"由双缓冲 + 同队列顺序承担"，不能报"已被计划保证"；不得据此删除 part_history 的清零屏障 |
 | U9 | GPU 查询为何"前三个 pass 就绪、后五个不就绪"（表 7.1）。与 `vksyncauto` 开关无关，已排除同步迁移 | 查询池重置时机与提交完成点的对应关系 | 只能报现象与分段；不得归因到 AMD 驱动，不得当成同步缺陷 |
-| U10 | HZB bench 的 `no_gpu_history` 成因，以及它与 U9 是否同源（表 7.3） | bench 内部判定路径与 profiler 读取路径的对照 | HZB 性能收益记为 UNKNOWN；不得写成"无收益"或"有收益" |
+| U10 | ~~HZB bench 的 `no_gpu_history` 成因~~ | 已解决：查询未就绪 ⇒ `VKQueryProfiler` 成帧在 `PushHistory` 之前 `return false`（`:295`/`:335`/`:346`）⇒ 历史恒空 ⇒ 基准读不到历史。**上游仍待查**（见 U9） | 只能报 `no_gpu_history` 的机制；HZB 性能收益仍记 UNKNOWN，不得写成"无收益"或"有收益" |
 | U11 | D7 门禁的可执行台架（表 7.2）：`CullAcceptanceFixture` 已注册但当前树未构建 | 构建该目标并跑有限帧 | D7 只能记 UNKNOWN；不得当成同步修复的证据 |
 
 ---
@@ -372,6 +372,19 @@ pass[7]=UnifiedOpaquePass single_r=1 avail=0
 
 `bench.py` 的判定口径是"任一模式 unavailable ⇒ `valid=false`、`evidence_complete=false`"，退出码 2。退出码 2 在此**只表示证据不足**，不表示同步失败，也不表示性能回归。
 
-与 7.1 的关系：两者都可能指向"GPU 侧统计在读取时未就绪"，但**因果关系未证明**——`no_gpu_history` 是 bench 自己的判定字符串，7.1 是 profiler 的查询读取，代码路径不同。记为 UNKNOWN（U10）。
+与 7.1 的关系：**同一条链**，不是两条独立现象。`GpuQueryProfiler` 的成帧函数在写入历史之前就返回了：
 
-结论上限：**HZB 双 phase 相对 single 的性能收益从未被验证**。这支分支的名字指向该收益，但收益本身没有证据。
+| 步骤 | 位置 | 行为 |
+|---|---|---|
+| 批量时间戳读 | `VKQueryProfiler.cpp:291` | `ts_r`（实测 `VK_NOT_READY`） |
+| 非 `VK_SUCCESS` | `:295`–`:298` | 打日志并 `return false` |
+| 即便 `ts_r` 通过，逐 pass 可用性 | `:335`–`:344` | `ts_buf[i*4+1]==0` 或 `[i*4+3]==0` ⇒ `return false` |
+| 统计可用性 | `:346`–`:352` | `avail==0` ⇒ `return false` |
+| 写入历史 | `:386` `PushHistory(metric)` | **只有全部可用才到这一步** |
+| 基准读历史 | `example/Instancing/GPUModelChessboard.cpp:190` | `GetHistorySnapshot` 返回 0 ⇒ 打 `no_gpu_history` |
+
+所以 `no_gpu_history` 是"**查询未就绪 ⇒ 成帧被弃 ⇒ 历史恒空**"的直接后果，实测每帧都走 `return false`，历史一次都没写入。
+
+这条链的**上游**（为什么 pass 3–7 未就绪）仍是 U9，没有证据。但下游不再是 UNKNOWN：`no_gpu_history` 的成因已确定。
+
+结论上限：**HZB 双 phase 相对 single 的性能收益从未被验证**。这支分支的名字指向该收益，但收益本身没有证据。且由于 `HZBProductionEvidenceBaseline.generated.h` 的五项实测全 false，`SelectDefaultHZBMode` 保持 `Single` —— 也就是说 **two_phase 目前不是默认模式**。
