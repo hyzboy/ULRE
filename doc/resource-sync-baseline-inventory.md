@@ -215,6 +215,49 @@ S1 已收敛：`VKBufferReadback.cpp` 改走 `cmd->PipelineBarrier2(&dependency)
 
 ---
 
+## 表 5.1　W5 实机同步回归（R4-GPU / U8 收口）
+
+**结论：U8 判"不足以承担"，全部手动/清零屏障保留，本步不删任何屏障。** 结构证明见
+range-model §7.5.4（fence 距离＝image_count≥3，不覆盖 1 帧间隔 WAR；WAR/RAW 双向均无跨
+submission 屏障；BDA 隐式读未声明）。本步补齐 CPU 回归与实机 SyncTrace 审计证据。
+
+**CPU 回归（Release，均通过）**：`TestSyncPlan`（exit 0）、`TestPartHistoryVisibilityBuffer`
+（layout/generation/ping-pong 契约 passed）。
+
+**实机 SyncTrace 审计**：harness `tools/hzb-acceptance/run_r4.py`（需临时置
+`ULRE_DEBUG.toml` 的 `channels.vksync=true`，跑完还原；该开关默认 off，不随本步提交）。
+有限帧 two_phase 会话，E1 主视图（静态）与 E3 动态遮挡（含 shadow scope 同帧补画）各 600 帧。
+shadow 与主路径同构、共享同一批 buffer（§7.5.4），同帧 trace 一并审计。单帧录得 74 事件
+（25 declared use / 49 barrier），审计逐规则三态：
+
+| 规则 | 状态 | 说明 |
+|---|---|---|
+| declared_use_present | PASS | 25 条声明读，R1 翻转后 WAR 可按声明归因 |
+| capture_completeness | PASS | recorded，无丢事件/截断/不支持 pNext |
+| generation_consistency | PASS | 资源代际唯一 |
+| boundary_order | PASS | acquire→submit→present 有序 |
+| submit_state | UNKNOWN | submitted≠GPU 退休，无 fence 证据（如实） |
+| manual_barrier_reasons | UNKNOWN | 40 条手动屏障无因果数据——即保留的手动/清零屏障 |
+| dependency_direction | UNKNOWN | 14 对 buffer hazard 仅 3 对可证覆盖；unknown_access_range=9＝U8 的 BDA 隐式读未声明 |
+| **layout_continuity** | **FAIL** | **9 对同子资源图像布局转换不接续（开放发现，见下）** |
+
+**开放发现（layout_continuity FAIL，W5 未决）**：depth 图像（aspect=6，mip0/layer0）上，
+declared-use 声明的 layout 与相邻 automatic barrier 的 old/new 错位（如 barrier new=3 紧接
+use layout=4，而其后的 barrier 才 3→4）。use 声明在规划期落事件、barrier 在录制期落事件，
+两者 event_id 分属不同时序；审计按单一 event_id 链比对即报冲突。**究竟是引擎布局转换次序
+缺陷，还是审计"use/barrier 单时序"假设的假象，尚未定性**——留待专项核查（对照
+`TestSyncTrace` 合成数据与实机事件序）。本步**不据此改引擎、不删屏障、不冒充 PASS**。
+
+**验证层覆盖缺口（如实标注）**：Release 构建不启用任何 Khronos validation layer
+（`VKInstance.cpp:29–36` 仅 `_DEBUG` 启用；`synchronization2` 为硬设备要求恒开）。本回归走
+引擎自有 SyncTrace 审计 + render_health，**非** validation layer 零错误证明；真正的
+validation+sync2 回归需 Debug 构建，列为后续覆盖项，不在本步谎称已覆盖。
+
+**门禁**：`run_r4.py` 因 layout_continuity FAIL 退 1（FAIL）；U8 处置＝`barriers_retained`。
+修复菜单（环扩 image_count+1 / timeline lane 等待 / 读侧声明+等待点组合）仍待 GPU 验收择一验证。
+
+---
+
 ## 表 6　运行基线（S1–S5 实测）
 
 执行（`scripts/ci/sync-baseline.ps1`；产物写入 `.ulre-analysis/`，该目录自 `ac49dfcad` 起由 `.gitignore` 忽略，仅本机证据）：
