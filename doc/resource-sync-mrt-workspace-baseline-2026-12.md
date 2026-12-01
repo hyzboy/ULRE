@@ -1,0 +1,131 @@
+# MRT 同步与捕获验收：工作区基线（2026-12）
+
+本档是 `doc/fixed-render-path-sync-mrt-plan.md` 批次 A 的第 1 项（A1）产出，
+作用是**固定起点**：HEAD、分支、外部脏文件、构建配置、可用测试目标、本会话允许触碰的文件范围。
+后续批次的任何"回归通过"结论都以本档描述的基线为前提。
+
+配套文档：`doc/resource-sync-range-model.md`（S2–S7 契约与证据台账）、
+`doc/fixed-path-execution-sequence-inventory.md`（A2）、
+`doc/resource-sync-mrt-edge-ledger.md`（A3/A4）。
+
+---
+
+## 1. 基线标识
+
+| 项 | 值 |
+|---|---|
+| 主仓 HEAD | `6c25ceac8`（Two-phase HZB scheduler） |
+| 分支 | `feat/two-phase-hiz-pass-scheduler` |
+| 默认分支 | `main` |
+| 设计基线（spec 声明） | 与本会话 HEAD 一致，无需 rebase |
+| 生成器 | Visual Studio 18 2026 |
+| 构建目录 | `build/`（Debug 与 Release 均已配置，增量可用） |
+| 既有测试产物 | `build/out/Windows_64_Debug/TestSyncPlan.exe` 等（2026-12-01 构建） |
+
+子模块（相关项，均停在各自分支 HEAD，本会话**不改动**）：
+
+```text
+CM2d            05b030116  (master)
+CMCore          5e1ce7c69  (master)
+CMCoreType      1173a0c1b  (feature/cmhash-extract)
+CMHash          c5be5c241  (feature/cmhash-extract)
+CMMath          03b6623df  (master)
+CMScript        待提交状态（见 §2，外部改动）
+res             待提交状态（见 §2，外部改动）
+```
+
+---
+
+## 2. 外部脏状态（不属于本任务，禁止纳入提交）
+
+`git status --porcelain` 在本会话开始时已包含下列改动。它们来自其他会话/其他作者，
+本会话的任何提交都**不得**包含它们，也不得 `git add -A`、`stash`、`reset`。
+
+| 类型 | 路径 | 处置 |
+|---|---|---|
+| M | `CMakeLists.txt` | 外部改动（Script 模块相关）。本会话不修改、不提交 |
+| M | `CMScript` | 子模块指针，外部改动 |
+| M | `res` | 子模块指针，外部改动 |
+| M | `src/Tools/GLTFConvert` | 子模块指针，外部改动 |
+| M | `src/Tools/TexConv` | 子模块指针，外部改动 |
+| ?? | `src/Tools/ShaderTooling/golden/domain-backend/*.actual`（18 个） | 着色器 golden 比对产物，外部运行残留 |
+| ?? | `doc/fixed-render-path-sync-mrt-plan.md` | 本任务的需求文档，属用户所有；仅在批次 F 追加实现状态注记，不重写 |
+
+**本会话产生的改动在提交时必须逐文件 `git add <path>` 显式列出。**
+
+---
+
+## 3. 提交策略
+
+按用户决定：**每个批次一个提交**，提交信息前缀 `MRT同步批次<字母>: <摘要>`，
+末尾附 `Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>`。
+批次内若有验证不通过，不提交。
+
+---
+
+## 4. 构建与测试基线
+
+现存的、与本任务直接相关的测试目标（`src/ecs/CMakeLists.txt` 注册，
+自定义 main 自校验，无 gtest 依赖）：
+
+| 目标 | 类型 | 覆盖 |
+|---|---|---|
+| `TestFramePassScheduler` | CPU | 调度器 pass/use 基本行为 |
+| `TestSyncPlan` | CPU | S2 范围模型契约（22 例） |
+| `TestSyncAutomatic` | CPU | S4 附件接管边级断言 |
+| `TestSyncShadowContrast` | CPU | S3 计划 vs 实际对照 |
+| `TestSyncTrace` | CPU | 同步事件轨迹 schema |
+| `TestDebugBridgeLifecycle` | CPU | Bridge 生命周期与协议 |
+| `TestHZBPassDependency` | CPU | Two-phase HZB 依赖 |
+
+推荐验证命令（只跑与改动相关的子集）：
+
+```powershell
+cmake --build build --config Debug --target TestSyncPlan TestSyncAutomatic TestFramePassScheduler TestSyncTrace TestDebugBridgeLifecycle
+ctest --test-dir build -C Debug -R "^(TestSyncPlan|TestSyncAutomatic|TestFramePassScheduler|TestSyncTrace|TestDebugBridgeLifecycle)$" --output-on-failure
+```
+
+Python 侧（批次 E）：
+
+```powershell
+python -m unittest discover -s tools/ulre-mcp-server -p "test_*.py"
+```
+
+有界 GPU 验收（批次 F）复用 `tools/hzb-acceptance` 的既有模式：
+一次会话、限定帧数、限定目标集合、产物 JSON 落盘后由脚本判定，不做全量矩阵。
+
+---
+
+## 5. 本会话允许触碰的文件（白名单）
+
+新增：
+
+- `doc/resource-sync-mrt-workspace-baseline-2026-12.md`（本档）
+- `doc/fixed-path-execution-sequence-inventory.md`
+- `doc/resource-sync-mrt-edge-ledger.md`
+- `inc/hgl/ecs/core/render/FixedPathConfig.h`
+- `src/ecs/tests/TestFixedPathConfig.cpp`
+- `src/ecs/tests/TestSyncFallback.cpp`
+
+修改：
+
+- `inc/hgl/ecs/core/render/ScenePipelineMode.h`
+- `inc/hgl/ecs/support/render/WorldRenderRunner.h` / `src/ecs/support/render/WorldRenderRunner.cpp`
+- `inc/hgl/ecs/support/render/FramePassScheduler.h` / `src/ecs/support/render/FramePassScheduler.cpp`
+- `inc/hgl/vk/VKOffscreenRenderTarget.h`
+- `inc/hgl/vk/DebugCaptureQueue.h` / `src/Vulkan/DebugCaptureQueue.cpp`
+- `src/Vulkan/DebugBridgeServer.cpp`
+- `inc/hgl/vk/SyncPlan.h` / `src/ecs/support/render/SyncPlan.cpp`（仅在需要失败分类时）
+- `tools/ulre-mcp-server/*.py`、`src/ecs/CMakeLists.txt`（新测试注册）、`src/ecs/support/render/CMakeLists.txt`（新源文件注册）
+- `doc/resource-sync-range-model.md`（批次 F 追加 MRT 章节索引）
+
+白名单外的文件若确需改动，先在此表登记理由再改。
+
+---
+
+## 6. 基线结论
+
+1. 同步自动化（S0–S7）与捕获链路（四态台账、Bridge、MCP）**已在库**，本任务是**续做**而非新建。
+2. spec 中"回退白名单"在代码里**尚无对应实体**——它是本任务批次 C 要落地的东西，不是既有事实。
+3. 多附件捕获被 `GetColorCount()<=1` 单点卡住，且 `Submit()` 内联 `Process()`，这两点是批次 D 的硬约束。
+4. 外部脏文件已隔离，本任务提交范围可审计。
