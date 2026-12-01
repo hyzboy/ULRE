@@ -50,12 +50,26 @@ namespace hgl::graph
             DebugCaptureQueue::CameraSnapshot camera;
             bool clear_depth_valid=false;
             float clear_depth=0;
+            // ── 批次 D：附件身份与事务来源 ────────────────────────────────
+            /// 目标代次：任一附件的镜像身份变化（重建/resize）即自增，用于识别
+            /// 「请求指向的已不是同一批图像」。
+            uint64_t generation=1;
+            /// 逐附件可捕获性快照。下标 0..kMaxColorAttachments-1 为颜色，
+            /// 末位为深度。判定完全来自目标所有者提供的真实属性。
+            DebugCaptureQueue::AttachmentInfo attachments[DebugCaptureQueue::kMaxColorAttachments+1]{};
+            /// BeginFrame 冻结的帧身份（两世界交错时按目标各自盖章，不共享全局值）。
+            DebugCaptureQueue::FrameSource frame_source;
+            /// 本目标已发生的帧提交次数，捕获事务据此指明提交点。
+            uint64_t submission_serial=0;
+            bool details_set=false;
         };
         struct QueueState
         {
             hgl::Mutex lock;
             Target targets[kMaxTargets]{};
             DebugCaptureQueue::Result requests[kMaxRequests]{};
+            /// 与 requests 同下标的捕获组记录：只有 result.is_group 为真时使用。
+            DebugCaptureQueue::GroupResult groups[kMaxRequests]{};
             uint64_t next_target=1;
             uint64_t next_request=1;
             // 当前渲染帧的真实身份（由 WorldRenderRunner 在帧边界设置）。附件捕获据此
@@ -83,12 +97,19 @@ namespace hgl::graph
         void Expire(QueueState &queue)
         {
             const uint64_t now=hgl::GetUptimeMs();
-            for(DebugCaptureQueue::Result &result:queue.requests)
-                if(result.state==DebugCaptureQueue::State::Queued && now>=result.expires_at_ms)
+            for(uint32_t i=0;i<kMaxRequests;++i)
+            {
+                DebugCaptureQueue::Result &result=queue.requests[i];
+                if(result.state!=DebugCaptureQueue::State::Queued || now<result.expires_at_ms) continue;
+                result.state=DebugCaptureQueue::State::Failed;
+                result.error="queue_timeout";
+                if(result.is_group)
                 {
-                    result.state=DebugCaptureQueue::State::Failed;
-                    result.error="queue_timeout";
+                    DebugCaptureQueue::GroupResult &group=queue.groups[i];
+                    group.state=DebugCaptureQueue::State::Failed;
+                    group.error="queue_timeout";
                 }
+            }
         }
 
         const char *StateName(DebugCaptureQueue::State state)
@@ -311,7 +332,13 @@ namespace hgl::graph
             json+=mtl::GetDebugViewModeName(static_cast<mtl::DebugViewMode>(result.debug_mode));
             json+="\",\"attachment\":\"";
             json+=result.attachment==DebugCaptureQueue::Attachment::Color?"color":"depth";
-            json+="\",\"capture_id\":\"";
+            json+="\"";
+            if(result.attachment_index)
+            {
+                json+=",\"attachment_index\":";
+                json+=AnsiString::numberOf(result.attachment_index);
+            }
+            json+=",\"capture_id\":\"";
             json+=base?base+1:filename;
             json+="\",\"data_file\":\"";
             json+=base?base+1:filename;
@@ -424,7 +451,11 @@ namespace hgl::graph
             return stream->Write(data,length)==length;
         }
 
-        bool Save(DebugCaptureQueue::Result &result,const ValueArray<uint8_t> &pixels)
+        /// 把一段像素写成一组（raw + json）文件并原子重命名。
+        /// @param kind      文件名后缀（"color"/"depth"/"buffer"/"color0"…）
+        /// @param base_out  可选，回写生成文件的相对基名（不含扩展名），供组 manifest 引用
+        bool SaveRange(DebugCaptureQueue::Result &result,const void *data,int64 length,const char *kind,
+                       char *base_out,size_t base_capacity)
         {
             if(!filesystem::MakePath(OS_TEXT(".ulre-captures")))
                 return false;
@@ -432,19 +463,19 @@ namespace hgl::graph
             if(*reinterpret_cast<const uint8_t *>(&endian)!=1)
                 return false;
             char base[192],raw[256],raw_tmp[256],meta[256],meta_tmp[256];
-            const int length=::snprintf(base,sizeof(base),".ulre-captures%ccapture_%llu_%llu_%s",
+            const int length_name=::snprintf(base,sizeof(base),".ulre-captures%ccapture_%llu_%llu_%s",
                 static_cast<char>(HGL_DIRECTORY_SEPARATOR),
                 static_cast<unsigned long long>(hgl::GetTimeUs()),
                 static_cast<unsigned long long>(result.request_id),
-                result.attachment==DebugCaptureQueue::Attachment::Color?"color":
-                result.attachment==DebugCaptureQueue::Attachment::Buffer?"buffer":"depth");
-            if(length<0 || static_cast<size_t>(length)>=sizeof(base))
+                kind);
+            if(length_name<0 || static_cast<size_t>(length_name)>=sizeof(base))
                 return false;
             ::snprintf(raw,sizeof(raw),"%s.raw",base);
             ::snprintf(raw_tmp,sizeof(raw_tmp),"%s.raw.tmp",base);
             ::snprintf(meta,sizeof(meta),"%s.json",base);
             ::snprintf(meta_tmp,sizeof(meta_tmp),"%s.json.tmp",base);
-            if(result.grouped && result.attachment==DebugCaptureQueue::Attachment::Color)
+            if(result.grouped && result.attachment==DebugCaptureQueue::Attachment::Color
+               && !result.group_id[0])
             {
                 const char *filename=::strrchr(raw,static_cast<char>(HGL_DIRECTORY_SEPARATOR));
                 filename=filename?filename+1:raw;
@@ -462,7 +493,7 @@ namespace hgl::graph
             if(filesystem::FileExist(ToOSString(raw)) || filesystem::FileExist(ToOSString(meta)))
                 return false;
             bool created=false;
-            if(!WriteNew(raw_tmp,pixels.GetData(),pixels.GetTotalBytes(),created))
+            if(!WriteNew(raw_tmp,data,length,created))
             {
                 if(created) filesystem::FileDelete(ToOSString(raw_tmp));
                 return false;
@@ -488,7 +519,21 @@ namespace hgl::graph
             }
             ::memcpy(result.path,raw_absolute.c_str(),raw_absolute.Length()+1);
             ::memcpy(result.metadata_path,meta_absolute.c_str(),meta_absolute.Length()+1);
+            if(base_out && base_capacity)
+            {
+                const char *filename=::strrchr(base,static_cast<char>(HGL_DIRECTORY_SEPARATOR));
+                filename=filename?filename+1:base;
+                ::snprintf(base_out,base_capacity,"%s",filename);
+            }
             return true;
+        }
+
+        bool Save(DebugCaptureQueue::Result &result,const ValueArray<uint8_t> &pixels)
+        {
+            return SaveRange(result,pixels.GetData(),pixels.GetTotalBytes(),
+                             result.attachment==DebugCaptureQueue::Attachment::Color?"color":
+                             result.attachment==DebugCaptureQueue::Attachment::Buffer?"buffer":"depth",
+                             nullptr,0);
         }
 
         bool CaptureAttachment(IRenderTarget *target,DebugCaptureQueue::Result &result)
@@ -548,6 +593,325 @@ namespace hgl::graph
             if(result.metadata_path[0] && !filesystem::FileDelete(ToOSString(result.metadata_path)))
                 GLogError(u8"[DebugCapture] Failed to remove partial capture manifest");
         }
+
+        void RemoveFiles(const char *path,const char *metadata)
+        {
+            if(path && path[0] && !filesystem::FileDelete(ToOSString(path)))
+                GLogError(u8"[DebugCapture] Failed to remove group member data");
+            if(metadata && metadata[0] && !filesystem::FileDelete(ToOSString(metadata)))
+                GLogError(u8"[DebugCapture] Failed to remove group member manifest");
+        }
+
+        /// 组内单个成员落盘后的事实（manifest 用它描述文件，不重复推断）
+        struct GroupFile
+        {
+            char data[256]={};              ///<相对文件名（raw）
+            char metadata[256]={};          ///<相对文件名（json）
+            DebugCaptureQueue::Attachment attachment=DebugCaptureQueue::Attachment::Color;
+            uint32_t index=0;
+            uint32_t width=0,height=0;
+            uint32_t pixel_size=0,row_pitch=0;
+            uint64_t byte_count=0;
+            VkFormat format=VK_FORMAT_UNDEFINED;
+            bool published=false;
+            const char *error=nullptr;
+        };
+
+        AnsiString MakeGroupManifest(const DebugCaptureQueue::GroupResult &group,
+                                     const DebugCaptureQueue::Result &request,
+                                     const GroupFile *files,uint32_t count,
+                                     const char *manifest_name)
+        {
+            const char *base=::strrchr(manifest_name,'/');
+            const char *backslash=::strrchr(manifest_name,'\\');
+            if(backslash && (!base || backslash>base))
+                base=backslash;
+            AnsiString json="{\"schema\":\"";
+            json+=DebugCaptureQueue::kGroupSchema;
+            json+="\",\"request_id\":";
+            json+=AnsiString::numberOf(group.request_id);
+            json+=",\"target_id\":";
+            json+=AnsiString::numberOf(group.target_id);
+            json+=",\"target_generation\":";
+            json+=AnsiString::numberOf(group.target_generation);
+            json+=",\"frame_id\":";
+            json+=AnsiString::numberOf(group.frame_id);
+            json+=",\"capture_group_id\":\"";
+            json+=base?base+1:manifest_name;
+            json+="\",\"same_frame\":true";
+            json+=",\"source_world_id\":";
+            json+=AnsiString::numberOf(group.source_world_id);
+            json+=",\"source_frame_serial\":";
+            json+=AnsiString::numberOf(group.source_frame_serial);
+            json+=",\"submission_serial\":";
+            json+=AnsiString::numberOf(group.submission_serial);
+            json+=",\"source\":\"";
+            json+=request.source==DebugCaptureQueue::Source::Swapchain?"swapchain":
+                  request.source==DebugCaptureQueue::Source::Offscreen?"offscreen":
+                  request.source==DebugCaptureQueue::Source::DebugView?"debug_view":"buffer";
+            json+="\",\"device\":";
+            if(!request.device.available) json+="null";
+            else
+            {
+                const auto &device=request.device;
+                json+="{\"available\":true,\"vendor_id\":"+AnsiString::numberOf(device.vendor_id);
+                json+=",\"device_id\":"+AnsiString::numberOf(device.device_id);
+                json+=",\"device_type\":"+AnsiString::numberOf(device.device_type);
+                json+=",\"api_version\":"+AnsiString::numberOf(device.api_version);
+                json+=",\"driver_version\":"+AnsiString::numberOf(device.driver_version);
+                json+=",\"driver_properties_available\":";
+                json+=device.driver_properties_available?"true":"false";
+                json+=",\"driver_id\":"+AnsiString::numberOf(device.driver_id);
+                json+=",\"device_name\":\"";
+                json+=device.device_name;
+                json+="\",\"driver_name\":\"";
+                json+=device.driver_name;
+                json+="\",\"driver_info\":\"";
+                json+=device.driver_info;
+                json+="\"}";
+            }
+            json+=",\"member_count\":"+AnsiString::numberOf(count);
+            json+=",\"members\":[";
+            for(uint32_t i=0;i<count;++i)
+            {
+                const GroupFile &file=files[i];
+                if(i) json+=",";
+                json+="{\"attachment\":\"";
+                json+=file.attachment==DebugCaptureQueue::Attachment::Depth?"depth":"color";
+                json+="\",\"index\":"+AnsiString::numberOf(file.index);
+                json+=",\"published\":";
+                json+=file.published?"true":"false";
+                json+=",\"data_file\":";
+                AppendJSONString(json,file.data);
+                json+=",\"metadata_file\":";
+                AppendJSONString(json,file.metadata);
+                json+=",\"vk_format\":"+AnsiString::numberOf(static_cast<int>(file.format));
+                json+=",\"width\":"+AnsiString::numberOf(file.width);
+                json+=",\"height\":"+AnsiString::numberOf(file.height);
+                json+=",\"pixel_size\":"+AnsiString::numberOf(file.pixel_size);
+                json+=",\"row_pitch\":"+AnsiString::numberOf(file.row_pitch);
+                json+=",\"byte_count\":"+AnsiString::numberOf(file.byte_count);
+                if(file.attachment==DebugCaptureQueue::Attachment::Depth)
+                    json+=",\"copy_aspect\":\"depth\"";
+                if(file.error)
+                {
+                    json+=",\"error\":\"";
+                    json+=file.error;
+                    json+="\"";
+                }
+                json+="}";
+            }
+            json+="]}";
+            return json;
+        }
+
+        /// 组请求在持锁期抓取的附件身份快照，出锁后据此复验（目标可能已被重建）
+        struct GroupPlanEntry
+        {
+            DebugCaptureQueue::Attachment attachment=DebugCaptureQueue::Attachment::Color;
+            uint32_t index=0;
+            VkImage image=nullptr;
+            VkFormat format=VK_FORMAT_UNDEFINED;
+            uint32_t width=0,height=0;
+        };
+
+        struct GroupPlan
+        {
+            uint64_t generation=0;
+            uint32_t count=0;
+            GroupPlanEntry entries[DebugCaptureQueue::kMaxGroupMembers];
+        };
+
+        /// 一次批量读回 + 逐成员落盘 + 唯一发布点（组 manifest）
+        void ProcessGroup(IRenderTarget *target,const GroupPlan &plan,
+                          DebugCaptureQueue::Result &result,DebugCaptureQueue::GroupResult &group)
+        {
+            using Queue=DebugCaptureQueue;
+            result.state=Queue::State::Failed;
+            result.error="readback_failed";
+            group.state=Queue::State::Failed;
+            group.member_count=plan.count<=Queue::kMaxGroupMembers?plan.count:0;
+            for(uint32_t i=0;i<plan.count;++i)
+                group.members[i].error="readback_failed";
+            if(plan.count>Queue::kMaxGroupMembers || !plan.count)
+            {
+                result.error="invalid_attachment_list";
+                return;
+            }
+            TextureBatchReadbackItem items[Queue::kMaxGroupMembers];
+            uint32_t count=0;
+            for(uint32_t i=0;i<plan.count;++i)
+            {
+                const GroupPlanEntry &entry=plan.entries[i];
+                Texture2D *texture=entry.attachment==Queue::Attachment::Color
+                    ?target->GetColorTexture(entry.index):target->GetDepthTexture();
+                const char *reason=nullptr;
+                if(!texture)
+                    reason=entry.attachment==Queue::Attachment::Color?"color_attachment_missing"
+                                                                     :"depth_attachment_missing";
+                else if((entry.image && texture->GetImage()!=entry.image)
+                     || texture->GetFormat()!=entry.format)
+                    reason="target_rebuilt";
+                else
+                {
+                    const VkExtent3D *extent=texture->GetExtent();
+                    if(entry.width && extent && (extent->width!=entry.width||extent->height!=entry.height))
+                        reason="target_rebuilt";
+                }
+                if(reason)
+                {
+                    result.error=reason;
+                    group.error=reason;
+                    for(uint32_t m=0;m<plan.count;++m) group.members[m].error=reason;
+                    return;
+                }
+                items[count++].texture=texture;
+            }
+            group.member_count=count;
+            ValueArray<uint8_t> merged;
+            const char *error=nullptr;
+            if(!ReadbackTextureBatch(target->GetDevice(),items,count,merged,
+                                     Queue::kMaxGroupBytes,kTextureBatchReadbackTimeoutMs,&error))
+            {
+                const char *reason=error?error:"readback_failed";
+                result.error=reason;
+                group.error=reason;
+                for(uint32_t m=0;m<plan.count;++m) group.members[m].error=reason;
+                return;
+            }
+            // 先定组名，成员的 capture_group_id 才能指向唯一发布点
+            char group_base[192],group_relative[256],group_tmp[256],group_absolute[1024];
+            OSString cwd;
+            if(!filesystem::MakePath(OS_TEXT(".ulre-captures")) || !filesystem::GetCurrentPath(cwd))
+            {
+                result.error="write_failed";
+                group.error="write_failed";
+                return;
+            }
+            if(::snprintf(group_base,sizeof(group_base),"group_%llu_%llu",
+                          static_cast<unsigned long long>(hgl::GetTimeUs()),
+                          static_cast<unsigned long long>(result.request_id))<0)
+            {
+                result.error="write_failed";
+                group.error="write_failed";
+                return;
+            }
+            ::snprintf(group_relative,sizeof(group_relative),".ulre-captures%c%s.json",
+                       static_cast<char>(HGL_DIRECTORY_SEPARATOR),group_base);
+            ::snprintf(group_tmp,sizeof(group_tmp),"%s.tmp",group_relative);
+            const U8String group_absolute_u8=
+                ToU8String(filesystem::JoinPathWithFilename(cwd,ToOSString(group_relative)));
+            if(group_absolute_u8.Length()>=sizeof(group_absolute))
+            {
+                result.error="write_failed";
+                group.error="write_failed";
+                return;
+            }
+            ::memcpy(group_absolute,group_absolute_u8.c_str(),group_absolute_u8.Length()+1);
+
+            GroupFile files[Queue::kMaxGroupMembers];
+            bool group_ok=true;
+            for(uint32_t i=0;i<count;++i)
+            {
+                const GroupPlanEntry &entry=plan.entries[i];
+                const TextureReadbackInfo &info=items[i].info;
+                GroupFile &file=files[i];
+                file.attachment=entry.attachment;
+                file.index=entry.index;
+                file.format=info.format;
+                file.width=info.width;
+                file.height=info.height;
+                file.pixel_size=info.pixel_size;
+                file.row_pitch=info.row_pitch;
+                file.byte_count=info.valid?items[i].byte_count:0;
+                group.members[i].attachment=entry.attachment;
+                group.members[i].index=entry.index;
+                if(items[i].offset+items[i].byte_count>merged.GetTotalBytes())
+                {
+                    result.error="readback_failed";
+                    group.error="readback_failed";
+                    group_ok=false;
+                    break;
+                }
+                Queue::Result member=result;
+                member.is_group=false;
+                member.grouped=true;
+                member.attachment=entry.attachment;
+                member.attachment_index=entry.attachment==Queue::Attachment::Color?entry.index:0;
+                member.width=info.width;
+                member.height=info.height;
+                member.pixel_size=info.pixel_size;
+                member.row_pitch=info.row_pitch;
+                member.format=info.format;
+                member.byte_count=items[i].byte_count;
+                ::memcpy(member.group_id,group_base,sizeof(member.group_id)-1);
+                member.group_id[sizeof(member.group_id)-1]=0;
+                char kind[32];
+                ::snprintf(kind,sizeof(kind),"%s%u",
+                           entry.attachment==Queue::Attachment::Color?"color":"depth",
+                           entry.attachment==Queue::Attachment::Color?entry.index:0);
+                const bool ok=SaveRange(member,
+                                        static_cast<const uint8_t *>(merged.GetData())+items[i].offset,
+                                        static_cast<int64>(items[i].byte_count),kind,nullptr,0);
+                if(!ok)
+                {
+                    member.error="write_failed";
+                    result.error="write_failed";
+                    group.error="write_failed";
+                    group.members[i].error="write_failed";
+                    group_ok=false;
+                    break;
+                }
+                file.published=true;
+                const char *raw_name=::strrchr(member.path,static_cast<char>(HGL_DIRECTORY_SEPARATOR));
+                ::snprintf(file.data,sizeof(file.data),"%s",raw_name?raw_name+1:member.path);
+                const char *meta_name=::strrchr(member.metadata_path,
+                                                static_cast<char>(HGL_DIRECTORY_SEPARATOR));
+                ::snprintf(file.metadata,sizeof(file.metadata),"%s",meta_name?meta_name+1:member.metadata_path);
+                ::memcpy(group.members[i].path,member.path,sizeof(group.members[i].path)-1);
+                group.members[i].path[sizeof(group.members[i].path)-1]=0;
+                ::memcpy(group.members[i].metadata_path,member.metadata_path,
+                         sizeof(group.members[i].metadata_path)-1);
+                group.members[i].metadata_path[sizeof(group.members[i].metadata_path)-1]=0;
+                group.members[i].published=true;
+                group.members[i].error=nullptr;
+            }
+            if(group_ok)
+            {
+                group.member_count=count;
+                const AnsiString manifest=MakeGroupManifest(group,result,files,count,group_relative);
+                bool created=false;
+                if(!WriteNew(group_tmp,manifest.c_str(),manifest.Length(),created)
+                   || !filesystem::FileRename(ToOSString(group_relative),ToOSString(group_tmp)))
+                {
+                    if(created) filesystem::FileDelete(ToOSString(group_tmp));
+                    result.error="write_failed";
+                    group.error="write_failed";
+                    group_ok=false;
+                }
+            }
+            if(!group_ok)
+            {
+                // 失败只清理本次请求自己产出的文件；发布点未落地即整组失败
+                for(uint32_t i=0;i<count;++i)
+                {
+                    if(!files[i].published) continue;
+                    RemoveFiles(group.members[i].path,group.members[i].metadata_path);
+                    files[i].published=false;
+                    group.members[i].published=false;
+                    group.members[i].path[0]=0;
+                    group.members[i].metadata_path[0]=0;
+                }
+                group.state=Queue::State::Failed;
+                return;
+            }
+            group.manifest_path[sizeof(group.manifest_path)-1]=0;
+            ::memcpy(group.manifest_path,group_absolute,::strlen(group_absolute)+1);
+            group.state=Queue::State::Succeeded;
+            group.error=nullptr;
+            result.state=Queue::State::Succeeded;
+            result.error=nullptr;
+        }
     }
 
     void DebugCaptureQueue::BeginFrame(uint64_t target_id,uint64_t frame_id,uint32_t debug_mode)
@@ -561,6 +925,12 @@ namespace hgl::graph
                 target.debug_mode=debug_mode;
                 target.camera=CameraSnapshot{};
                 target.clear_depth_valid=false;
+                ++target.submission_serial;
+                // 冻结本目标本次帧事务的来源身份。此后即便另一世界的帧边界改写了全局值，
+                // 本目标排队中的请求也不会被盖上别的世界的章（D1）。
+                target.frame_source.valid=queue.frame_source_world && queue.frame_source_serial;
+                target.frame_source.world_id=queue.frame_source_world;
+                target.frame_source.frame_serial=queue.frame_source_serial;
                 return;
             }
     }
@@ -797,6 +1167,32 @@ namespace hgl::graph
         return ::strcmp(Encoding(result),"unknown")!=0;
     }
 
+    uint32_t DebugCaptureQueue::FormatPixelSize(VkFormat format,bool color)
+    {
+        if(!color)
+        {
+            // 与 VKTextureReadback 的深度换算保持一致：D16 系 2 字节，D24/D32 系 4 字节。
+            switch(format)
+            {
+                case VK_FORMAT_D16_UNORM:
+                case VK_FORMAT_D16_UNORM_S8_UINT: return 2;
+                case VK_FORMAT_X8_D24_UNORM_PACK32:
+                case VK_FORMAT_D24_UNORM_S8_UINT:
+                case VK_FORMAT_D32_SFLOAT:
+                case VK_FORMAT_D32_SFLOAT_S8_UINT: return 4;
+                default: return 0;
+            }
+        }
+        Result probe;
+        probe.attachment=Attachment::Color;
+        probe.format=format;
+        const char *encoding=Encoding(probe);
+        if(!::strcmp(encoding,"rgba32f") || !::strcmp(encoding,"rgba32u")) return 16;
+        if(!::strcmp(encoding,"rgba8") || !::strcmp(encoding,"bgra8")
+           || !::strcmp(encoding,"a2bgr10") || !::strcmp(encoding,"a2r10g10b10")) return 4;
+        return 0;
+    }
+
     void DebugCaptureQueue::SetOffscreenDetails(uint64_t target_id,const VkFormat *colors,
                                                  uint32_t count,VkFormat depth,bool can_color,bool can_depth)
     {
@@ -805,20 +1201,164 @@ namespace hgl::graph
         for(Target &target:queue.targets)
             if(target.id==target_id && target_id && target.source==Source::Offscreen)
             {
+                const bool changed=target.color_count!=count || target.depth_format!=depth;
                 for(Result &result:queue.requests)
                     if(result.target_id==target_id && result.state==State::Queued)
                     {
                         result.state=State::Failed;
                         result.error="target_rebuilt";
                     }
+                if(changed) ++target.generation;
                 target.color=can_color;
                 target.depth=can_depth;
                 target.color_count=count;
                 for(uint32_t i=0;i<8;++i)
-                    target.color_formats[i]=colors && i<count?colors[i]:VK_FORMAT_UNDEFINED;
-                target.depth_format=depth;
+                {
+                    const VkFormat format=colors && i<count?colors[i]:VK_FORMAT_UNDEFINED;
+                    target.color_formats[i]=format;
+                    // 目标所有者若尚未用 SetAttachments 提供逐附件真值，这里按旧契约保守推断：
+                    // 只有下标 0 沿用 can_color，其余附件明确标记为「未登记能力」而非「不可用」。
+                    AttachmentInfo &info=target.attachments[i];
+                    if(!info.declared)
+                    {
+                        info.registered=format!=VK_FORMAT_UNDEFINED;
+                        info.format=format;
+                        info.transfer_src=i==0 && can_color && format!=VK_FORMAT_UNDEFINED;
+                        info.format_supported=i==0 && can_color && format!=VK_FORMAT_UNDEFINED;
+                        info.unavailable_reason=i==0
+                            ?(can_color?nullptr:"readback_unsupported")
+                            :"capability_undeclared";
+                    }
+                }
+                {
+                    AttachmentInfo &info=target.attachments[kMaxColorAttachments];
+                    target.depth_format=depth;
+                    if(!info.declared)
+                    {
+                        info.registered=depth!=VK_FORMAT_UNDEFINED;
+                        info.format=depth;
+                        info.transfer_src=can_depth && depth!=VK_FORMAT_UNDEFINED;
+                        info.format_supported=can_depth && depth!=VK_FORMAT_UNDEFINED;
+                        info.unavailable_reason=can_depth?nullptr:"readback_unsupported";
+                    }
+                }
+                target.details_set=true;
                 return;
             }
+    }
+
+    void DebugCaptureQueue::SetAttachments(uint64_t target_id,const AttachmentInfo *colors,uint32_t color_count,
+                                           const AttachmentInfo *depth)
+    {
+        if(!target_id || color_count>kMaxColorAttachments) return;
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        for(Target &target:queue.targets)
+            if(target.id==target_id)
+            {
+                bool rebuilt=false;
+                for(uint32_t i=0;i<kMaxColorAttachments;++i)
+                {
+                    AttachmentInfo &slot=target.attachments[i];
+                    const AttachmentInfo *incoming=colors && i<color_count?colors+i:nullptr;
+                    if(!incoming)
+                    {
+                        if(slot.declared && slot.registered) rebuilt=true;
+                        slot=AttachmentInfo{};
+                        continue;
+                    }
+                    if(slot.declared && (slot.image!=incoming->image || slot.image_serial!=incoming->image_serial
+                       || slot.format!=incoming->format || slot.width!=incoming->width
+                       || slot.height!=incoming->height)) rebuilt=true;
+                    slot=*incoming;
+                    slot.declared=true;
+                }
+                {
+                    AttachmentInfo &slot=target.attachments[kMaxColorAttachments];
+                    if(!depth)
+                    {
+                        if(slot.declared && slot.registered) rebuilt=true;
+                        slot=AttachmentInfo{};
+                    }
+                    else
+                    {
+                        if(slot.declared && (slot.image!=depth->image || slot.image_serial!=depth->image_serial
+                           || slot.format!=depth->format || slot.width!=depth->width
+                           || slot.height!=depth->height)) rebuilt=true;
+                        slot=*depth;
+                        slot.declared=true;
+                    }
+                }
+                target.color_count=color_count;
+                for(uint32_t i=0;i<kMaxColorAttachments;++i)
+                    target.color_formats[i]=target.attachments[i].registered?target.attachments[i].format
+                                                                            :VK_FORMAT_UNDEFINED;
+                target.depth_format=depth&&depth->registered?depth->format:VK_FORMAT_UNDEFINED;
+                target.color=target.attachments[0].registered && target.attachments[0].transfer_src;
+                target.depth=target.attachments[kMaxColorAttachments].registered
+                            && target.attachments[kMaxColorAttachments].transfer_src;
+                target.details_set=true;
+                if(rebuilt)
+                {
+                    ++target.generation;
+                    for(uint32_t i=0;i<kMaxRequests;++i)
+                    {
+                        Result &result=queue.requests[i];
+                        if(result.target_id==target_id && result.state==State::Queued)
+                        {
+                            result.state=State::Failed;
+                            result.error="target_rebuilt";
+                            if(result.is_group)
+                            {
+                                queue.groups[i].state=State::Failed;
+                                queue.groups[i].error="target_rebuilt";
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+    }
+
+    uint64_t DebugCaptureQueue::GetTargetGeneration(uint64_t target_id)
+    {
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        const Target *target=FindTarget(queue,target_id);
+        return target?target->generation:0;
+    }
+
+    bool DebugCaptureQueue::GetAttachmentInfo(uint64_t target_id,uint32_t slot,AttachmentInfo &out)
+    {
+        if(slot>kMaxColorAttachments) return false;
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        const Target *target=FindTarget(queue,target_id);
+        if(!target) return false;
+        out=target->attachments[slot];
+        return out.registered;
+    }
+
+    /// 附件是否可作为捕获成员：完全依据目标登记的逐附件真值，不按「数量」推断。
+    /// @return nullptr 表示可捕获；否则为稳定拒绝原因
+    static const char *AttachmentRejection(const Target &target,uint32_t slot,bool want_color)
+    {
+        if(!target.details_set) return want_color?"color_attachment_missing":"depth_attachment_missing";
+        const DebugCaptureQueue::AttachmentInfo &info=target.attachments[slot];
+        if(!info.registered)
+            return info.unavailable_reason?info.unavailable_reason
+                :(want_color?"color_attachment_missing":"depth_attachment_missing");
+        if(!info.transfer_src)
+            return info.unavailable_reason?info.unavailable_reason:"attachment_not_transfer_src";
+        if(!info.format_supported)
+            return info.unavailable_reason?info.unavailable_reason:"readback_unsupported";
+        if(!info.width || !info.height) return "attachment_extent_unknown";
+        const uint64_t pitch=info.row_pitch
+            ?info.row_pitch
+            :static_cast<uint64_t>(info.width)*DebugCaptureQueue::FormatPixelSize(info.format,want_color);
+        if(!pitch) return "readback_unsupported";
+        if(pitch>static_cast<uint64_t>(kMaxCaptureBytes)/info.height) return "capture_size_limit";
+        return nullptr;
     }
 
     void DebugCaptureQueue::UnregisterTarget(uint64_t target_id)
@@ -832,12 +1372,23 @@ namespace hgl::graph
                     target.buffer->debug_capture_id=0;
                 target=Target{};
             }
-        for(Result &result:queue.requests)
-            if(result.target_id==target_id && result.state==State::Queued)
+        for(uint32_t i=0;i<kMaxRequests;++i)
+        {
+            Result &result=queue.requests[i];
+            if(result.target_id!=target_id) continue;
+            if(result.state==State::Queued)
             {
                 result.state=State::Cancelled;
                 result.error="target_destroyed";
+                if(result.is_group)
+                {
+                    queue.groups[i].state=State::Cancelled;
+                    queue.groups[i].error="target_destroyed";
+                }
             }
+            else if(result.state==State::Empty)
+                queue.groups[i]=GroupResult{};
+        }
     }
 
     AnsiString DebugCaptureQueue::GetTargetsJSON()
@@ -872,26 +1423,70 @@ namespace hgl::graph
                 {
                     json+=",\"color_attachment_count\":";
                     json+=AnsiString::numberOf(target.color_count);
+                    json+=",\"generation\":";
+                    json+=AnsiString::numberOf(target.generation);
                     json+=",\"attachment_details\":[";
                     bool first_attachment=true;
-                    for(uint32_t i=0;i<target.color_count && i<8;++i)
+                    // 逐个附件如实报告「存在/可搬运/格式可解释/尺寸」，可用性不再由数量推断。
+                    for(uint32_t i=0;i<target.color_count && i<kMaxColorAttachments;++i)
                     {
                         if(!first_attachment) json+=",";
                         first_attachment=false;
+                        const AttachmentInfo &info=target.attachments[i];
                         json+="{\"attachment\":\"color\",\"index\":";
                         json+=AnsiString::numberOf(i);
                         json+=",\"vk_format\":";
-                        json+=AnsiString::numberOf(static_cast<int>(target.color_formats[i]));
+                        json+=AnsiString::numberOf(static_cast<int>(info.registered?info.format:target.color_formats[i]));
+                        const bool available=info.registered && info.transfer_src && info.format_supported
+                                          && info.width && info.height;
                         json+=",\"available\":";
-                        json+=(i==0 && target.color)?"true}":"false}";
+                        json+=available?"true":"false";
+                        json+=",\"exists\":";
+                        json+=info.registered?"true":"false";
+                        json+=",\"transfer_src\":";
+                        json+=info.transfer_src?"true":"false";
+                        json+=",\"format_supported\":";
+                        json+=info.format_supported?"true":"false";
+                        json+=",\"width\":"+AnsiString::numberOf(info.width);
+                        json+=",\"height\":"+AnsiString::numberOf(info.height);
+                        json+=",\"image_serial\":"+AnsiString::numberOf(info.image_serial);
+                        if(!available)
+                        {
+                            json+=",\"reason\":\"";
+                            json+=info.unavailable_reason?info.unavailable_reason
+                                :(info.registered?"attachment_unavailable":"color_attachment_missing");
+                            json+="\"";
+                        }
+                        json+="}";
                     }
-                    if(target.depth_format!=VK_FORMAT_UNDEFINED)
                     {
-                        if(!first_attachment) json+=",";
-                        json+="{\"attachment\":\"depth\",\"vk_format\":";
-                        json+=AnsiString::numberOf(static_cast<int>(target.depth_format));
-                        json+=",\"available\":";
-                        json+=target.depth?"true}":"false}";
+                        const AttachmentInfo &info=target.attachments[kMaxColorAttachments];
+                        const VkFormat format=info.registered?info.format:target.depth_format;
+                        if(format!=VK_FORMAT_UNDEFINED)
+                        {
+                            if(!first_attachment) json+=",";
+                            const bool available=info.registered && info.transfer_src && info.format_supported
+                                              && info.width && info.height;
+                            json+="{\"attachment\":\"depth\",\"vk_format\":";
+                            json+=AnsiString::numberOf(static_cast<int>(format));
+                            json+=",\"available\":";
+                            json+=available?"true":"false";
+                            json+=",\"exists\":true";
+                            json+=",\"transfer_src\":";
+                            json+=info.transfer_src?"true":"false";
+                            json+=",\"format_supported\":";
+                            json+=info.format_supported?"true":"false";
+                            json+=",\"width\":"+AnsiString::numberOf(info.width);
+                            json+=",\"height\":"+AnsiString::numberOf(info.height);
+                            json+=",\"image_serial\":"+AnsiString::numberOf(info.image_serial);
+                            if(!available)
+                            {
+                                json+=",\"reason\":\"";
+                                json+=info.unavailable_reason?info.unavailable_reason:"depth_attachment_missing";
+                                json+="\"";
+                            }
+                            json+="}";
+                        }
                     }
                     json+="]";
                 }
@@ -925,7 +1520,21 @@ namespace hgl::graph
             if(error) *error="unknown_target";
             return 0;
         }
-        if((attachment==Attachment::Color && !target->color)
+        // 目标已登记逐附件真值时按真值判定（存在≠可捕获，且逐个说明原因）；
+        // 未登记时沿用旧的可用性位判定，避免影响既有交换链/调试视图路径。
+        if(target->details_set)
+        {
+            const bool wants_color=attachment==Attachment::Color||attachment==Attachment::ColorDepth;
+            const bool wants_depth=attachment==Attachment::Depth||attachment==Attachment::ColorDepth;
+            const char *reason=wants_color?AttachmentRejection(*target,0,true):nullptr;
+            if(!reason && wants_depth) reason=AttachmentRejection(*target,kMaxColorAttachments,false);
+            if(reason)
+            {
+                if(error) *error=reason;
+                return 0;
+            }
+        }
+        else if((attachment==Attachment::Color && !target->color)
            || (attachment==Attachment::Depth && !target->depth)
            || (attachment==Attachment::ColorDepth && (!target->color || !target->depth)))
         {
@@ -946,8 +1555,170 @@ namespace hgl::graph
                 result.attachment=attachment;
                 result.state=State::Queued;
                 result.expires_at_ms=hgl::GetUptimeMs()+timeout_ms;
+                result.target_generation=target->generation;
+                result.attachment_index=0;
+                // 事务身份在排队时就冻结，之后不再改写（D1）。
+                result.source_world_id=target->frame_source.world_id;
+                result.source_frame_serial=target->frame_source.frame_serial;
+                result.submission_serial=target->submission_serial;
                 return result.request_id;
             }
+        if(error) *error="queue_full";
+        return 0;
+    }
+
+    uint64_t DebugCaptureQueue::RequestGroup(uint64_t target_id,const uint32_t *color_indices,
+                                             uint32_t color_count,bool want_depth,const char **error,
+                                             uint32_t timeout_ms)
+    {
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        Expire(queue);
+        if(error) *error=nullptr;
+        if(!timeout_ms || timeout_ms>kMaxQueueTimeoutMs)
+        {
+            if(error) *error="invalid_timeout";
+            return 0;
+        }
+        if(!color_indices && color_count)
+        {
+            if(error) *error="invalid_attachment_list";
+            return 0;
+        }
+        if(!color_count && !want_depth)
+        {
+            if(error) *error="empty_group";
+            return 0;
+        }
+        if(color_count>kMaxColorAttachments || color_count+(want_depth?1u:0u)>kMaxGroupMembers)
+        {
+            if(error) *error="too_many_attachments";
+            return 0;
+        }
+        const Target *target=FindTarget(queue,target_id);
+        if(!target)
+        {
+            if(error) *error="unknown_target";
+            return 0;
+        }
+        if(!target->details_set)
+        {
+            if(error) *error="attachment_capability_undeclared";
+            return 0;
+        }
+        uint32_t slots[kMaxGroupMembers];
+        uint32_t slot_count=0;
+        uint64_t total_bytes=0;
+        for(uint32_t i=0;i<color_count;++i)
+        {
+            const uint32_t index=color_indices[i];
+            if(index>=kMaxColorAttachments || index>=target->color_count)
+            {
+                if(error) *error="attachment_out_of_range";
+                return 0;
+            }
+            for(uint32_t j=0;j<slot_count;++j)
+                if(slots[j]==index)
+                {
+                    if(error) *error="duplicate_attachment";
+                    return 0;
+                }
+            const char *reason=AttachmentRejection(*target,index,true);
+            if(reason)
+            {
+                if(error) *error=reason;
+                return 0;
+            }
+            slots[slot_count++]=index;
+            const AttachmentInfo &info=target->attachments[index];
+            const uint64_t pitch=info.row_pitch
+                ?info.row_pitch
+                :static_cast<uint64_t>(info.width)*FormatPixelSize(info.format,true);
+            // 逐项累加并含 256 字节对齐间隙，任何一步越界立即拒绝（乘法前先除）。
+            if(pitch && info.height>(kMaxGroupBytes+255)/pitch)
+            {
+                if(error) *error="capture_size_limit";
+                return 0;
+            }
+            total_bytes+=(pitch*info.height+255)/256*256;
+            if(total_bytes>kMaxGroupBytes)
+            {
+                if(error) *error="capture_size_limit";
+                return 0;
+            }
+        }
+        if(want_depth)
+        {
+            const char *reason=AttachmentRejection(*target,kMaxColorAttachments,false);
+            if(reason)
+            {
+                if(error) *error=reason;
+                return 0;
+            }
+            const AttachmentInfo &info=target->attachments[kMaxColorAttachments];
+            const uint64_t pitch=info.row_pitch
+                ?info.row_pitch
+                :static_cast<uint64_t>(info.width)*FormatPixelSize(info.format,false);
+            if(pitch && info.height>(kMaxGroupBytes+255)/pitch)
+            {
+                if(error) *error="capture_size_limit";
+                return 0;
+            }
+            total_bytes+=(pitch*info.height+255)/256*256;
+            if(total_bytes>kMaxGroupBytes)
+            {
+                if(error) *error="capture_size_limit";
+                return 0;
+            }
+            slots[slot_count++]=kMaxColorAttachments;
+        }
+        uint32_t in_flight=0;
+        for(const Result &result:queue.requests)
+            if(result.state==State::Queued && result.is_group) ++in_flight;
+        if(in_flight>=kMaxQueuedGroups)
+        {
+            if(error) *error="group_budget_exceeded";
+            return 0;
+        }
+        if(!queue.next_request)
+        {
+            if(error) *error="request_id_exhausted";
+            return 0;
+        }
+        for(uint32_t i=0;i<kMaxRequests;++i)
+        {
+            Result &result=queue.requests[i];
+            if(result.state!=State::Empty) continue;
+            result=Result{};
+            GroupResult &group=queue.groups[i];
+            group=GroupResult{};
+            result.request_id=queue.next_request++;
+            result.target_id=target_id;
+            result.attachment=Attachment::ColorDepth;
+            result.state=State::Queued;
+            result.is_group=true;
+            result.expires_at_ms=hgl::GetUptimeMs()+timeout_ms;
+            result.target_generation=target->generation;
+            result.source_world_id=target->frame_source.world_id;
+            result.source_frame_serial=target->frame_source.frame_serial;
+            result.submission_serial=target->submission_serial;
+            group.request_id=result.request_id;
+            group.target_id=target_id;
+            group.target_generation=target->generation;
+            group.frame_id=target->frame_id;
+            group.source_world_id=result.source_world_id;
+            group.source_frame_serial=result.source_frame_serial;
+            group.submission_serial=result.submission_serial;
+            group.state=State::Queued;
+            group.member_count=slot_count;
+            for(uint32_t m=0;m<slot_count;++m)
+            {
+                GroupMember &member=group.members[m];
+                member.index=slots[m]<kMaxColorAttachments?slots[m]:0;
+                member.attachment=slots[m]==kMaxColorAttachments?Attachment::Depth:Attachment::Color;
+            }
+            return result.request_id;
+        }
         if(error) *error="queue_full";
         return 0;
     }
@@ -966,18 +1737,40 @@ namespace hgl::graph
         return false;
     }
 
+    bool DebugCaptureQueue::GetGroupResult(uint64_t request_id,GroupResult &out)
+    {
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        Expire(queue);
+        for(uint32_t i=0;i<kMaxRequests;++i)
+        {
+            const Result &result=queue.requests[i];
+            if(result.state==State::Empty || result.request_id!=request_id) continue;
+            if(!result.is_group) return false;
+            out=queue.groups[i];
+            return true;
+        }
+        return false;
+    }
+
     bool DebugCaptureQueue::Cancel(uint64_t request_id)
     {
         QueueState &queue=Queue();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
-        for(Result &result:queue.requests)
-            if(result.request_id==request_id && result.state==State::Queued)
+        for(uint32_t i=0;i<kMaxRequests;++i)
+        {
+            Result &result=queue.requests[i];
+            if(result.request_id!=request_id || result.state!=State::Queued) continue;
+            result.state=State::Cancelled;
+            result.error="cancelled_by_client";
+            if(result.is_group)
             {
-                result.state=State::Cancelled;
-                result.error="cancelled_by_client";
-                return true;
+                queue.groups[i].state=State::Cancelled;
+                queue.groups[i].error="cancelled_by_client";
             }
+            return true;
+        }
         return false;
     }
 
@@ -986,13 +1779,16 @@ namespace hgl::graph
         QueueState &queue=Queue();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
-        for(Result &result:queue.requests)
-            if(result.request_id==request_id && (result.state==State::Succeeded
-               || result.state==State::Failed || result.state==State::Cancelled))
-            {
-                result=Result{};
-                return true;
-            }
+        for(uint32_t i=0;i<kMaxRequests;++i)
+        {
+            Result &result=queue.requests[i];
+            if(result.request_id!=request_id) continue;
+            if(result.state!=State::Succeeded && result.state!=State::Failed
+               && result.state!=State::Cancelled) return false;
+            result=Result{};
+            queue.groups[i]=GroupResult{};
+            return true;
+        }
         return false;
     }
 
@@ -1078,7 +1874,54 @@ namespace hgl::graph
         AppendJSONString(json,result.path);
         json+=",\"metadata_path\":";
         AppendJSONString(json,result.metadata_path);
-        if(result.attachment==Attachment::ColorDepth && result.state==State::Succeeded)
+        json+=",\"target_generation\":";
+        json+=AnsiString::numberOf(result.target_generation);
+        // 提交序号与附件下标：同帧相关性（same-frame correlation）的唯一依据
+        json+=",\"submission_serial\":";
+        json+=AnsiString::numberOf(result.submission_serial);
+        if(result.attachment==Attachment::ColorDepth || result.is_group)
+        {
+            json+=",\"attachment_index\":";
+            json+=AnsiString::numberOf(result.attachment_index);
+        }
+        if(result.is_group)
+        {
+            GroupResult group;
+            if(GetGroupResult(request_id,group))
+            {
+                json+=",\"group\":{\"schema\":\"";
+                json+=kGroupSchema;
+                json+="\",\"manifest_path\":";
+                AppendJSONString(json,group.manifest_path);
+                json+=",\"member_count\":";
+                json+=AnsiString::numberOf(group.member_count);
+                json+=",\"members\":[";
+                for(uint32_t m=0;m<group.member_count;++m)
+                {
+                    const GroupMember &member=group.members[m];
+                    if(m) json+=",";
+                    json+="{\"attachment\":\"";
+                    json+=member.attachment==Attachment::Depth?"depth":"color";
+                    json+="\",\"index\":";
+                    json+=AnsiString::numberOf(member.index);
+                    json+=",\"published\":";
+                    json+=member.published?"true":"false";
+                    json+=",\"dump_path\":";
+                    AppendJSONString(json,member.path);
+                    json+=",\"metadata_path\":";
+                    AppendJSONString(json,member.metadata_path);
+                    if(member.error)
+                    {
+                        json+=",\"error\":\"";
+                        json+=member.error;
+                        json+="\"";
+                    }
+                    json+="}";
+                }
+                json+="]}";
+            }
+        }
+        if(result.attachment==Attachment::ColorDepth && result.state==State::Succeeded && !result.is_group)
         {
             json+=",\"captures\":[{\"attachment\":\"color\",\"dump_path\":";
             AppendJSONString(json,result.path);
@@ -1100,12 +1943,78 @@ namespace hgl::graph
         return json;
     }
 
+    AnsiString DebugCaptureQueue::GetGroupJSON(uint64_t request_id)
+    {
+        GroupResult group;
+        if(!GetGroupResult(request_id,group))
+            return AnsiString("{\"valid\":false,\"error\":\"unknown_group\"}");
+        AnsiString json="{\"valid\":true,\"schema\":\"";
+        json+=kGroupSchema;
+        json+="\",\"request_id\":";
+        json+=AnsiString::numberOf(group.request_id);
+        json+=",\"target_id\":";
+        json+=AnsiString::numberOf(group.target_id);
+        json+=",\"target_generation\":";
+        json+=AnsiString::numberOf(group.target_generation);
+        json+=",\"frame_id\":";
+        json+=AnsiString::numberOf(group.frame_id);
+        json+=",\"source_world_id\":";
+        json+=AnsiString::numberOf(group.source_world_id);
+        json+=",\"source_frame_serial\":";
+        json+=AnsiString::numberOf(group.source_frame_serial);
+        json+=",\"submission_serial\":";
+        json+=AnsiString::numberOf(group.submission_serial);
+        json+=",\"state\":\"";
+        json+=StateName(group.state);
+        json+="\",\"member_count\":";
+        json+=AnsiString::numberOf(group.member_count);
+        json+=",\"manifest_path\":";
+        AppendJSONString(json,group.manifest_path);
+        json+=",\"members\":[";
+        for(uint32_t m=0;m<group.member_count;++m)
+        {
+            const GroupMember &member=group.members[m];
+            if(m) json+=",";
+            json+="{\"attachment\":\"";
+            json+=member.attachment==Attachment::Depth?"depth":"color";
+            json+="\",\"index\":";
+            json+=AnsiString::numberOf(member.index);
+            json+=",\"published\":";
+            json+=member.published?"true":"false";
+            json+=",\"dump_path\":";
+            AppendJSONString(json,member.path);
+            json+=",\"metadata_path\":";
+            AppendJSONString(json,member.metadata_path);
+            if(member.error)
+            {
+                json+=",\"error\":\"";
+                json+=member.error;
+                json+="\"";
+            }
+            json+="}";
+        }
+        json+="]";
+        if(group.error)
+        {
+            json+=",\"error\":\"";
+            json+=group.error;
+            json+="\"";
+        }
+        json+="}";
+        return json;
+    }
+
     void DebugCaptureQueue::Process(IRenderTarget *target,uint64_t target_id,uint64_t frame_id)
     {
         if(!target || !target_id) return;
+        // 上一帧超时让位的读回资源在这里回收：仍在渲染线程、且不在任何锁内。
+        RetirePendingReadbacks();
         for(;;)
         {
             Result result;
+            GroupResult group;
+            GroupPlan plan;
+            bool has_group=false;
             {
                 QueueState &queue=Queue();
                 hgl::MutexLock lock(&queue.lock);
@@ -1113,50 +2022,93 @@ namespace hgl::graph
                 const Target *registered=FindTarget(queue,target_id);
                 if(!registered)
                 {
-                    for(Result &entry:queue.requests)
-                        if(entry.state==State::Queued && entry.target_id==target_id)
+                    for(uint32_t i=0;i<kMaxRequests;++i)
+                    {
+                        Result &entry=queue.requests[i];
+                        if(entry.state!=State::Queued || entry.target_id!=target_id) continue;
+                        entry.state=State::Failed;
+                        entry.error="target_destroyed";
+                        if(entry.is_group)
                         {
-                            entry.state=State::Failed;
-                            entry.error="target_destroyed";
+                            queue.groups[i].state=State::Failed;
+                            queue.groups[i].error="target_destroyed";
                         }
+                    }
                     return;
                 }
                 if(registered->bound_target && registered->bound_target!=target)
                 {
-                    for(Result &entry:queue.requests)
-                        if(entry.state==State::Queued && entry.target_id==target_id)
+                    for(uint32_t i=0;i<kMaxRequests;++i)
+                    {
+                        Result &entry=queue.requests[i];
+                        if(entry.state!=State::Queued || entry.target_id!=target_id) continue;
+                        entry.state=State::Failed;
+                        entry.error="target_mismatch";
+                        if(entry.is_group)
                         {
-                            entry.state=State::Failed;
-                            entry.error="target_mismatch";
+                            queue.groups[i].state=State::Failed;
+                            queue.groups[i].error="target_mismatch";
                         }
+                    }
                     return;
                 }
-                for(Result &entry:queue.requests)
-                    if(entry.state==State::Queued && entry.target_id==target_id)
+                for(uint32_t i=0;i<kMaxRequests;++i)
+                {
+                    Result &entry=queue.requests[i];
+                    if(entry.state!=State::Queued || entry.target_id!=target_id) continue;
+                    entry.state=State::Capturing;
+                    result=entry;
+                    result.source=registered->source;
+                    // 提交点/帧号以真正执行捕获的这次帧提交为准（请求可能早于本帧就已排队）
+                    result.submission_serial=registered->submission_serial;
+                    // 帧身份用该目标本帧冻结的来源；两个 world 交错时不会互相盖戳
+                    result.source_world_id=registered->frame_source.valid
+                        ?registered->frame_source.world_id:queue.frame_source_world;
+                    result.source_frame_serial=registered->frame_source.valid
+                        ?registered->frame_source.frame_serial:queue.frame_source_serial;
+                    if(registered->frame_id==frame_id)
                     {
-                        entry.state=State::Capturing;
-                        result=entry;
-                        result.source=registered->source;
-                        result.source_world_id=queue.frame_source_world;
-                        result.source_frame_serial=queue.frame_source_serial;
-                        if(registered->frame_id==frame_id)
-                        {
-                            result.camera=registered->camera;
-                            result.debug_mode=registered->debug_mode;
-                            result.clear_depth_valid=registered->clear_depth_valid;
-                            result.clear_depth=registered->clear_depth;
-                        }
-                        break;
+                        result.camera=registered->camera;
+                        result.debug_mode=registered->debug_mode;
+                        result.clear_depth_valid=registered->clear_depth_valid;
+                        result.clear_depth=registered->clear_depth;
                     }
-
-
+                    if(result.is_group)
+                    {
+                        has_group=true;
+                        group=queue.groups[i];
+                        group.state=State::Capturing;
+                        group.frame_id=frame_id;
+                        group.submission_serial=registered->submission_serial;
+                        plan.generation=registered->generation;
+                        plan.count=group.member_count<=kMaxGroupMembers?group.member_count:0;
+                        for(uint32_t m=0;m<group.member_count && m<kMaxGroupMembers;++m)
+                        {
+                            const uint32_t slot=group.members[m].attachment==Attachment::Depth
+                                ?kMaxColorAttachments:group.members[m].index;
+                            const AttachmentInfo &info=registered->attachments[slot];
+                            GroupPlanEntry &item=plan.entries[m];
+                            item.attachment=group.members[m].attachment;
+                            item.index=group.members[m].index;
+                            item.image=info.image;
+                            item.format=info.format;
+                            item.width=info.width;
+                            item.height=info.height;
+                        }
+                    }
+                    break;
+                }
             }
             if(!result.request_id) return;
             result.frame_id=frame_id;
             RecordDevice(result,target->GetDevice());
             if(result.camera.valid && !CameraFinite(result.camera))
                 result.camera.valid=false;
-            if(result.attachment==Attachment::ColorDepth)
+            if(result.is_group)
+            {
+                ProcessGroup(target,plan,result,group);
+            }
+            else if(result.attachment==Attachment::ColorDepth)
             {
                 Result color=result;
                 color.attachment=Attachment::Color;
@@ -1194,10 +2146,12 @@ namespace hgl::graph
                           static_cast<unsigned long long>(result.request_id),result.error);
             QueueState &queue=Queue();
             hgl::MutexLock lock(&queue.lock);
-            for(Result &entry:queue.requests)
-                if(entry.request_id==result.request_id && entry.state==State::Capturing)
+            for(uint32_t i=0;i<kMaxRequests;++i)
+                if(queue.requests[i].request_id==result.request_id
+                   && queue.requests[i].state==State::Capturing)
                 {
-                    entry=result;
+                    queue.requests[i]=result;
+                    if(has_group) queue.groups[i]=group;
                     break;
                 }
         }
@@ -1294,12 +2248,18 @@ namespace hgl::graph
     {
         QueueState &queue=Queue();
         hgl::MutexLock lock(&queue.lock);
-        for(Result &result:queue.requests)
-            if(result.target_id==target_id && result.state==State::Queued)
+        for(uint32_t i=0;i<kMaxRequests;++i)
+        {
+            Result &result=queue.requests[i];
+            if(result.target_id!=target_id || result.state!=State::Queued) continue;
+            result.state=State::Failed;
+            result.error=error;
+            if(result.is_group)
             {
-                result.state=State::Failed;
-                result.error=error;
+                queue.groups[i].state=State::Failed;
+                queue.groups[i].error=error;
             }
+        }
     }
 
     void DebugCaptureQueue::ResetAllTargets()
@@ -1308,11 +2268,12 @@ namespace hgl::graph
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             target=Target{};
-        for(Result &result:queue.requests)
-            if(result.state==State::Queued || result.state==State::Capturing)
-            {
-                result.state=State::Cancelled;
-                result.error="targets_reset";
-            }
+        // 复位即彻底回收：目标销毁后这些事务再也不可能被 GPU 侧执行，
+        // 只标记取消会让客户端不再轮询的槽位永久占用配额，最终把队列卡死。
+        for(uint32_t i=0;i<kMaxRequests;++i)
+        {
+            queue.requests[i]=Result{};
+            queue.groups[i]=GroupResult{};
+        }
     }
 }

@@ -53,28 +53,58 @@ public:
 
     void RegisterDebugCapture(const char *name=nullptr)
     {
-        Texture2D *color=GetColorCount()?GetColorTexture(0):nullptr;
-        Texture2D *depth=GetDepthTexture();
-        const bool supported_count=GetColorCount()<=1;
-        const bool can_color=debug_managed_opt_in && supported_count && color
-                             && (color->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-                             && DebugCaptureQueue::SupportsFormat(color->GetFormat(),DebugCaptureQueue::Attachment::Color);
-        const bool can_depth=debug_managed_opt_in && supported_count && depth
-                             && (depth->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-                             && DebugCaptureQueue::SupportsFormat(depth->GetFormat(),DebugCaptureQueue::Attachment::Depth);
         if(!debug_capture_target)
             debug_capture_target=DebugCaptureQueue::RegisterTarget(
                 false,false,DebugCaptureQueue::Source::Offscreen,this,name);
-        VkFormat colors[8]{};
-        const uint32_t count=GetColorCount();
-        for(uint32_t i=0;i<count && i<8;++i)
+
+        // 批次 D2：逐附件声明能力，附件数量不再作为"能否捕获"的判据。
+        // MRT 的多达 8 个颜色槽因此可以各自独立被抓取，而不再整体降级为不支持。
+        DebugCaptureQueue::AttachmentInfo colors[DebugCaptureQueue::kMaxColorAttachments]{};
+        const uint32_t count=GetColorCount()<DebugCaptureQueue::kMaxColorAttachments
+                            ?GetColorCount():DebugCaptureQueue::kMaxColorAttachments;
+        for(uint32_t i=0;i<count;++i)
+            FillDebugAttachment(colors[i],GetColorTexture(static_cast<int>(i)),true);
+        DebugCaptureQueue::AttachmentInfo depth{};
+        FillDebugAttachment(depth,GetDepthTexture(),false);
+        DebugCaptureQueue::SetAttachments(debug_capture_target,colors,count,&depth);
+    }
+
+    /// 把一个真实附件登记成捕获能力描述：事实（格式/尺寸/VkImage 身份）总是如实填写，
+    /// 未托管 opt-in 时 registered=false，请求侧据此拒绝，理由留在 unavailable_reason。
+    void FillDebugAttachment(DebugCaptureQueue::AttachmentInfo &info,Texture2D *texture,bool color)
+    {
+        info=DebugCaptureQueue::AttachmentInfo{};
+        info.declared=true;
+
+        if(!texture)
         {
-            Texture2D *texture=GetColorTexture(i);
-            colors[i]=texture?texture->GetFormat():VK_FORMAT_UNDEFINED;
+            info.unavailable_reason=color?"attachment_missing":"attachment_missing";
+            return;
         }
-        DebugCaptureQueue::SetOffscreenDetails(debug_capture_target,colors,count,
-                                               depth?depth->GetFormat():VK_FORMAT_UNDEFINED,
-                                               can_color,can_depth);
+
+        const VkExtent3D *extent=texture->GetExtent();
+        info.image=texture->GetImage();
+        info.image_serial=0;      // 引擎未维护 image 版本计数，身份一律以 VkImage 句柄为准
+        info.format=texture->GetFormat();
+        info.aspect=texture->GetAspect();
+        info.width=extent?extent->width:0;
+        info.height=extent?extent->height:0;
+        info.row_pitch=info.width*DebugCaptureQueue::FormatPixelSize(info.format,color);
+
+        if(!debug_managed_opt_in)
+        {
+            info.unavailable_reason="capture_not_opt_in";
+            return;
+        }
+
+        info.transfer_src=(texture->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0;
+        info.format_supported=DebugCaptureQueue::SupportsFormat(
+            info.format,color?DebugCaptureQueue::Attachment::Color:DebugCaptureQueue::Attachment::Depth);
+        info.registered=info.transfer_src && info.format_supported && info.width && info.height;
+
+        if(!info.registered)
+            info.unavailable_reason=!info.transfer_src?"transfer_src_unavailable"
+                                :(!info.format_supported?"readback_unsupported":"attachment_unavailable");
     }
 
     bool HasDebugCapture() const { return debug_capture_target!=0; }
@@ -131,10 +161,21 @@ public: // Command Buffer
             DeviceQueue *queue=data->GetQueue();
             const bool same_queue=queue && data->device
                 && static_cast<VkQueue>(*queue)==data->device->GetGraphicsQueue();
-            Texture2D *color=GetColorCount()?GetColorTexture(0):nullptr;
-            Texture2D *depth=GetDepthTexture();
-            const bool layouts=(!color || color->GetImageLayout()==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-                            && (!depth || depth->GetImageLayout()==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            // 每个已声明附件都要满足原来只作用于 color[0] 的"帧外可读"判据（批次 D2 扩到 MRT 全槽）
+            bool layouts=true;
+            const uint32_t layout_count=GetColorCount()<DebugCaptureQueue::kMaxColorAttachments
+                                       ?GetColorCount():DebugCaptureQueue::kMaxColorAttachments;
+            for(uint32_t i=0;i<layout_count && layouts;++i)
+            {
+                Texture2D *attachment=GetColorTexture(static_cast<int>(i));
+                layouts=!attachment || attachment->GetImageLayout()==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            if(layouts)
+            {
+                Texture2D *depth=GetDepthTexture();
+                layouts=!depth || depth->GetImageLayout()==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                             || depth->GetImageLayout()==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            }
             if(!submitted || !debug_managed_opt_in || !debug_managed_pass || !same_queue
                || !layouts || debug_capture_frame==UINT64_MAX)
                 DebugCaptureQueue::FailQueued(debug_capture_target,

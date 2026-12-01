@@ -67,4 +67,59 @@ namespace hgl::graph
     /// 读回渲染目标的深度附件
     bool ReadbackDepthTarget(IRenderTarget *rt, hgl::ValueArray<uint8_t> &out_pixels,
                              TextureReadbackInfo *out_info = nullptr);
+
+    /**
+     * 一组附件的读回条目（批次捕获的最小单位）。
+     *
+     * 输入：`texture`（必填，需带 TRANSFER_SRC usage）。
+     * 输出：`info`（几何/格式）、`offset`/`byte_count`（在合并缓冲里的区间）、
+     *       `error`（失败时的稳定原因串，成功为 nullptr）。
+     */
+    struct TextureBatchReadbackItem
+    {
+        Texture *texture        = nullptr;    ///<待读回的纹理（输入）
+        TextureReadbackInfo info;             ///<几何与格式（输出）
+        uint64_t offset         = 0;          ///<在合并像素缓冲里的字节偏移（输出）
+        uint64_t byte_count     = 0;          ///<本条目字节数（输出）
+        const char *error       = nullptr;    ///<条目级失败原因（输出，成功为 null）
+    };
+
+    /**
+     * **一批**附件一次性读回：一张 staging buffer、一条命令缓冲、一次提交、一次**有界**等待。
+     *
+     * 与 `ReadbackTexture` 的区别（批次 D 的硬约束）：
+     * - 不用 `vkQueueWaitIdle`：同队列的提交天然按提交顺序执行，捕获命令缓冲在本帧
+     *   提交之后入队即可保证读到本帧结果，排空整条队列会把无关工作一起卡住。
+     * - 不用 `UINT64_MAX` 的无界 fence 等待：`timeout_ms` 到点即失败，且 GPU 仍可能引用的
+     *   fence/命令缓冲/staging 一律**不销毁**，转入限容退休队列，等信号量到齐后再回收；
+     *   退休队列满时直接拒绝新批次（背压），不会泄漏也不会 use-after-free。
+     * - 屏障端点取纹理**真实跟踪到的当前布局**，还原到同一布局；不改布局镜像、不猜前驱。
+     * - 整批要么全部成功，要么整批失败（同帧一致性优先于部分结果）。
+     *
+     * @param device       所属设备
+     * @param items        条目数组，`count` 项；就地填写输出
+     * @param count        条目数（0 视为非法）
+     * @param out_pixels   合并像素输出（长度 = 所有条目区间之和，含按 256 对齐的间隙）
+     * @param max_total_bytes 批次字节硬上限（含对齐间隙），超限整批失败
+     * @param timeout_ms   fence 等待上限（毫秒，0 视为非法）
+     * @param out_error    失败原因（稳定字符串）
+     * @return 全部条目成功才为 true
+     */
+    bool ReadbackTextureBatch(VulkanDevice *device,
+                              TextureBatchReadbackItem *items,
+                              uint32_t count,
+                              hgl::ValueArray<uint8_t> &out_pixels,
+                              uint64_t max_total_bytes,
+                              uint64_t timeout_ms,
+                              const char **out_error = nullptr);
+
+    /// 有界等待缺省值（毫秒）；批次捕获用它把「GPU 卡死」变成可见失败而不是挂死。
+    constexpr uint64_t kTextureBatchReadbackTimeoutMs = 15000;
+
+    /// 尝试回收已到期的退休项（在每次批次读回入口自动调用；也可由帧边界显式调用）。
+    /// @return 本轮回收掉的条目数
+    uint32_t RetirePendingReadbacks();
+
+    /// 当前在途（GPU 仍可能引用）的退休项数量，用于背压判定与诊断。
+    uint32_t GetPendingReadbackRetirementCount();
 }//namespace hgl::graph

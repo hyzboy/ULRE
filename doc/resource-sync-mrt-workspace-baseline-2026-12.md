@@ -130,6 +130,26 @@ python -m unittest discover -s tools/ulre-mcp-server -p "test_*.py"
 
 白名单外的文件若确需改动，先在此表登记理由再改。
 
+### 5.1 批次 D 追加登记（改动前登记）
+
+| 文件 | 追加理由 |
+|---|---|
+| `inc/hgl/vk/VKTextureReadback.h` | 多附件同帧读回需要"一次 staging + 一次 submit + 有界超时"的批量入口；单纹理 `ReadbackTexture()` 每图一次 `vkQueueWaitIdle`+`vkWaitForFences(UINT64_MAX)`，9 附件即 9 次全队列排空，且无法保证同一提交序内读到同一帧内容 |
+| `src/Vulkan/VKTextureReadback.cpp` | 上述批量入口的实现，并与单纹理路径共用同一份几何/格式推导（`DescribeReadback`），避免两套口径产生不一致的 `row_pitch` |
+| `src/ecs/tests/TestCaptureGroup.cpp` | 批次 D 的 CPU 侧验证（无设备：不进入 `Process()`/读回），覆盖 target generation、同帧身份、组请求校验矩阵 |
+| `doc/resource-sync-mrt-workspace-baseline-2026-12.md` | 本登记（白名单是唯一权威，须留痕） |
+
+`inc/hgl/vk/VKOffscreenRenderTarget.h` 是 header-only（无同名 `.cpp`），逐附件能力声明只改该头文件即可。
+
+批次 D 落地时确立的两条口径（后续批次须沿用）：
+
+- **兼容缝是 `details_set`**：从未调用 `SetOffscreenDetails`/`SetAttachments` 的目标（交换链、调试视图、旧测试桩）
+  仍走旧的"整体可用性位"判定并保留历史原因串 `attachment_unavailable`；只有声明了逐附件真值的 MRT 目标才会
+  拿到逐附件原因串（`capture_not_opt_in`/`transfer_src_unavailable`/`readback_unsupported`/…）。
+- **`ResetAllTargets()` 彻底回收槽位**：目标全部销毁后，排队中的事务不可能再被 GPU 侧执行；只标记 `Cancelled`
+  会让不再轮询的客户端把槽位永久占住（`kMaxRequests=16` 用尽后整个捕获队列卡死），因此复位即清空 `Result`/`GroupResult`。
+  唯一的调用点是 `AppFramework::~AppFramework()`（进程收尾），不存在被观测的中间态。
+
 ---
 
 ## 6. 基线结论

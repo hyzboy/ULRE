@@ -577,6 +577,8 @@ set_target_properties(TestHeadlessGameplayWorld PROPERTIES FOLDER "ULRE/Tests/EC
 add_ecs_test(TestTransformFlatStorage tests/TestTransformFlatStorage.cpp)
 
 add_ecs_test(TestFrameDebugger tests/TestFrameDebugger.cpp)
+# 批次D：多附件同帧捕获（组事务）CPU 侧验收：逐附件能力、身份、预算、重建、JSON 合同
+add_ecs_test(TestCaptureGroup tests/TestCaptureGroup.cpp)
 add_ecs_test(TestDebugBridgeLifecycle tests/TestDebugBridgeLifecycle.cpp)
 # 该测试直接包含 DebugBridgeProtocol.h（→ CMUtil JsonTool.h → nlohmann/json.hpp），
 # 与根 CMakeLists 的 toml11/nlohmann_json 显式认领惯例一致，须自行链接 nlohmann_json。
@@ -913,6 +915,9 @@ if(BUILD_TESTING)
     add_test(NAME TestFrameDebugger COMMAND TestFrameDebugger
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestFrameDebugger PROPERTIES LABELS "debug;capture")
+    add_test(NAME TestCaptureGroup COMMAND TestCaptureGroup
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(TestCaptureGroup PROPERTIES LABELS "debug;capture" TIMEOUT 60)
     add_test(NAME TestDebugBridgeLifecycle COMMAND TestDebugBridgeLifecycle
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestDebugBridgeLifecycle PROPERTIES LABELS "debug;bridge" TIMEOUT 20)
