@@ -9,6 +9,22 @@ namespace hgl::graph
     class DeviceBuffer;
     struct CameraInfo;
 
+    /// 缓冲注册表对快照模块暴露的身份/能力视图（值拷贝，脱离锁后仍可用）。
+    /// owner_world=0 表示设备级全局资源；unavailable_reason 由资源所有者提供，
+    /// 队列自身不猜测不可捕获的原因。
+    struct CaptureBufferInfo
+    {
+        bool registered=false;
+        bool has_buffer=false;               ///< 绑定了真实 DeviceBuffer（旧回读路径要求）
+        uint64_t owner_world=0;
+        uint64_t generation=0;
+        uint64_t size=0;
+        VkBufferUsageFlags usage=0;
+        bool transfer_src=false;
+        const char *unavailable_reason=nullptr;
+        AnsiString name;
+    };
+
     class DebugCaptureQueue
     {
     public:
@@ -162,7 +178,18 @@ namespace hgl::graph
         // the buffer remains alive and unchanged until ProcessBuffer returns.
         static uint64_t RegisterBuffer(DeviceBuffer *buffer,const char *name,
                                        uint32_t buffer_width=0,uint32_t buffer_height=0,
-                                       uint32_t buffer_mip_count=0,bool buffer_reversed_z=false);
+                                       uint32_t buffer_mip_count=0,bool buffer_reversed_z=false,
+                                       uint64_t owner_world=0);
+        /// 仅登记元数据（无 DeviceBuffer）：供非 DeviceBuffer 包装的所有者与 CPU 协议
+        /// 测试使用。旧 ProcessBuffer 回读路径要求真实缓冲，不受此入口影响。
+        static uint64_t RegisterBufferMeta(const char *name,uint64_t size,VkBufferUsageFlags usage,
+                                           uint64_t owner_world=0,const char *unavailable_reason=nullptr);
+        /// 所有者更新大小/usage/归属/不可用原因（重建但保留注册时使用）。
+        static bool UpdateBufferMeta(uint64_t resource_id,uint64_t size,VkBufferUsageFlags usage,
+                                     uint64_t owner_world,const char *unavailable_reason);
+        /// 原地重建：代次自增，冻结旧代次的快照请求按 resource_generation_changed 失败。
+        static void BumpBufferGeneration(uint64_t resource_id);
+        static bool GetBufferInfo(uint64_t resource_id,CaptureBufferInfo &info);
         static AnsiString GetBuffersJSON();
         static uint64_t RequestBuffer(uint64_t resource_id,uint64_t offset,uint64_t size,
                                       const char **error=nullptr,uint32_t timeout_ms=30000);

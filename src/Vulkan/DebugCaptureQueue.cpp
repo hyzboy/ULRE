@@ -1,4 +1,5 @@
 #include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/vk/VKBufferReadback.h>
 #include<hgl/vk/VKDevice.h>
@@ -45,6 +46,8 @@ namespace hgl::graph
             uint32_t buffer_mip_count=0;
             bool buffer_reversed_z=false;
             uint64_t buffer_generation=0;
+            uint64_t buffer_owner_world=0;
+            const char *buffer_unavailable_reason=nullptr;
             AnsiString name;
             uint32_t color_count=0;
             VkFormat color_formats[8]{};
@@ -1064,7 +1067,8 @@ namespace hgl::graph
 
     uint64_t DebugCaptureQueue::RegisterBuffer(DeviceBuffer *buffer,const char *name,
                                                uint32_t buffer_width,uint32_t buffer_height,
-                                               uint32_t buffer_mip_count,bool buffer_reversed_z)
+                                               uint32_t buffer_mip_count,bool buffer_reversed_z,
+                                               uint64_t owner_world)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return 0;
@@ -1094,12 +1098,99 @@ namespace hgl::graph
                 target.buffer_mip_count=buffer_mip_count;
                 target.buffer_reversed_z=buffer_reversed_z;
                 target.buffer_generation=queue.next_buffer_generation++;
+                target.buffer_owner_world=owner_world;
                 if(name) target.name=name;
                 buffer->debug_capture_id=target.id;
                 return target.id;
             }
         ReportRegistryFullLocked(true);
         return 0;
+    }
+
+    uint64_t DebugCaptureQueue::RegisterBufferMeta(const char *name,uint64_t size,VkBufferUsageFlags usage,
+                                                   uint64_t owner_world,const char *unavailable_reason)
+    {
+        if(!ULRE_DEBUG_ON(DebugBridge))
+            return 0;
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        if(!queue.next_target)
+        {
+            GLogError(u8"[DebugCapture] Resource IDs exhausted");
+            return 0;
+        }
+        for(Target &target:queue.targets)
+            if(!target.id)
+            {
+                target=Target{};
+                target.id=queue.next_target++;
+                target.source=Source::Buffer;
+                target.buffer_size=size;
+                target.buffer_usage=usage;
+                target.buffer_generation=queue.next_buffer_generation++;
+                target.buffer_owner_world=owner_world;
+                target.buffer_unavailable_reason=unavailable_reason;
+                if(name) target.name=name;
+                return target.id;
+            }
+        ReportRegistryFullLocked(true);
+        return 0;
+    }
+
+    bool DebugCaptureQueue::UpdateBufferMeta(uint64_t resource_id,uint64_t size,VkBufferUsageFlags usage,
+                                             uint64_t owner_world,const char *unavailable_reason)
+    {
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        for(Target &target:queue.targets)
+            if(target.id==resource_id && target.source==Source::Buffer)
+            {
+                target.buffer_size=size;
+                target.buffer_usage=usage;
+                target.buffer_owner_world=owner_world;
+                target.buffer_unavailable_reason=unavailable_reason;
+                return true;
+            }
+        return false;
+    }
+
+    void DebugCaptureQueue::BumpBufferGeneration(uint64_t resource_id)
+    {
+        bool changed=false;
+        {
+            QueueState &queue=Queue();
+            hgl::MutexLock lock(&queue.lock);
+            for(Target &target:queue.targets)
+                if(target.id==resource_id && target.source==Source::Buffer)
+                {
+                    target.buffer_generation=queue.next_buffer_generation++;
+                    changed=true;
+                    break;
+                }
+        }
+        // 锁外通知，避免与快照模块形成锁嵌套
+        if(changed)
+            DebugSnapshotQueue::OnResourceChanged(resource_id);
+    }
+
+    bool DebugCaptureQueue::GetBufferInfo(uint64_t resource_id,CaptureBufferInfo &info)
+    {
+        info=CaptureBufferInfo{};
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        const Target *target=FindTarget(queue,resource_id);
+        if(!target || target->source!=Source::Buffer)
+            return false;
+        info.registered=true;
+        info.has_buffer=target->buffer!=nullptr;
+        info.owner_world=target->buffer_owner_world;
+        info.generation=target->buffer_generation;
+        info.size=target->buffer_size;
+        info.usage=target->buffer_usage;
+        info.transfer_src=(target->buffer_usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT)!=0;
+        info.unavailable_reason=target->buffer_unavailable_reason;
+        info.name=target->name;
+        return true;
     }
 
     AnsiString DebugCaptureQueue::GetBuffersJSON()
@@ -1123,6 +1214,15 @@ namespace hgl::graph
                 json+=AnsiString::numberOf(target.buffer_generation);
                 json+=",\"usage\":";
                 json+=AnsiString::numberOf(target.buffer_usage);
+                json+=",\"owner_world\":";
+                json+=AnsiString::numberOf(target.buffer_owner_world);
+                json+=",\"transfer_src\":";
+                json+=(target.buffer_usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT)?"true":"false";
+                if(target.buffer_unavailable_reason)
+                {
+                    json+=",\"unavailable_reason\":";
+                    AppendJSONString(json,target.buffer_unavailable_reason);
+                }
                 if(target.buffer_width && target.buffer_height)
                 {
                     json+=",\"width\":";
@@ -1395,32 +1495,42 @@ namespace hgl::graph
 
     void DebugCaptureQueue::UnregisterTarget(uint64_t target_id)
     {
-        QueueState &queue=Queue();
-        hgl::MutexLock lock(&queue.lock);
-        for(Target &target:queue.targets)
-            if(target.id==target_id && target_id)
-            {
-                if(target.source==Source::Buffer && target.buffer)
-                    target.buffer->debug_capture_id=0;
-                target=Target{};
-            }
-        for(uint32_t i=0;i<kMaxRequests;++i)
+        bool buffer_removed=false;
         {
-            Result &result=queue.requests[i];
-            if(result.target_id!=target_id) continue;
-            if(result.state==State::Queued)
-            {
-                result.state=State::Cancelled;
-                result.error="target_destroyed";
-                if(result.is_group)
+            QueueState &queue=Queue();
+            hgl::MutexLock lock(&queue.lock);
+            for(Target &target:queue.targets)
+                if(target.id==target_id && target_id)
                 {
-                    queue.groups[i].state=State::Cancelled;
-                    queue.groups[i].error="target_destroyed";
+                    if(target.source==Source::Buffer)
+                    {
+                        if(target.buffer)
+                            target.buffer->debug_capture_id=0;
+                        buffer_removed=true;
+                    }
+                    target=Target{};
                 }
+            for(uint32_t i=0;i<kMaxRequests;++i)
+            {
+                Result &result=queue.requests[i];
+                if(result.target_id!=target_id) continue;
+                if(result.state==State::Queued)
+                {
+                    result.state=State::Cancelled;
+                    result.error="target_destroyed";
+                    if(result.is_group)
+                    {
+                        queue.groups[i].state=State::Cancelled;
+                        queue.groups[i].error="target_destroyed";
+                    }
+                }
+                else if(result.state==State::Empty)
+                    queue.groups[i]=GroupResult{};
             }
-            else if(result.state==State::Empty)
-                queue.groups[i]=GroupResult{};
         }
+        // 锁外通知快照模块：未录制的旧代次成员立即失败，已录制的保留冻结身份
+        if(buffer_removed)
+            DebugSnapshotQueue::OnResourceChanged(target_id);
     }
 
     AnsiString DebugCaptureQueue::GetTargetsJSON()
