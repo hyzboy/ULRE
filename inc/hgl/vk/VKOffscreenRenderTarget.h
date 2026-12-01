@@ -57,21 +57,38 @@ public:
             debug_capture_target=DebugCaptureQueue::RegisterTarget(
                 false,false,DebugCaptureQueue::Source::Offscreen,this,name);
 
+        DeclareDebugCaptureAttachments(debug_capture_target,debug_managed_opt_in);
+    }
+
+    /**
+     * 把本目标的真实附件事实登记到指定的捕获目标 id 上（批次 F）。
+     *
+     * 自持 id 的宿主（如 DebugViewPass 用 Source::DebugView 注册）不走
+     * RegisterDebugCapture，因此必须由这里补齐逐附件声明，否则多附件同帧
+     * 捕获组会被判为 attachment_capability_undeclared。
+     *
+     * @param target_id 已注册的捕获目标 id
+     * @param opt_in    该 id 的所有者是否已托管写与图形队列独占（决定 registered）
+     */
+    void DeclareDebugCaptureAttachments(uint64_t target_id,bool opt_in)
+    {
+        if(!target_id) return;
         // 批次 D2：逐附件声明能力，附件数量不再作为"能否捕获"的判据。
         // MRT 的多达 8 个颜色槽因此可以各自独立被抓取，而不再整体降级为不支持。
         DebugCaptureQueue::AttachmentInfo colors[DebugCaptureQueue::kMaxColorAttachments]{};
         const uint32_t count=GetColorCount()<DebugCaptureQueue::kMaxColorAttachments
                             ?GetColorCount():DebugCaptureQueue::kMaxColorAttachments;
         for(uint32_t i=0;i<count;++i)
-            FillDebugAttachment(colors[i],GetColorTexture(static_cast<int>(i)),true);
+            FillDebugAttachment(colors[i],GetColorTexture(static_cast<int>(i)),true,opt_in);
         DebugCaptureQueue::AttachmentInfo depth{};
-        FillDebugAttachment(depth,GetDepthTexture(),false);
-        DebugCaptureQueue::SetAttachments(debug_capture_target,colors,count,&depth);
+        FillDebugAttachment(depth,GetDepthTexture(),false,opt_in);
+        DebugCaptureQueue::SetAttachments(target_id,colors,count,&depth);
     }
 
     /// 把一个真实附件登记成捕获能力描述：事实（格式/尺寸/VkImage 身份）总是如实填写，
     /// 未托管 opt-in 时 registered=false，请求侧据此拒绝，理由留在 unavailable_reason。
-    void FillDebugAttachment(DebugCaptureQueue::AttachmentInfo &info,Texture2D *texture,bool color)
+    void FillDebugAttachment(DebugCaptureQueue::AttachmentInfo &info,Texture2D *texture,bool color,
+                             bool opt_in)
     {
         info=DebugCaptureQueue::AttachmentInfo{};
         info.declared=true;
@@ -91,7 +108,7 @@ public:
         info.height=extent?extent->height:0;
         info.row_pitch=info.width*DebugCaptureQueue::FormatPixelSize(info.format,color);
 
-        if(!debug_managed_opt_in)
+        if(!opt_in)
         {
             info.unavailable_reason="capture_not_opt_in";
             return;

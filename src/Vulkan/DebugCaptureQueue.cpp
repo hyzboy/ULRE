@@ -620,12 +620,8 @@ namespace hgl::graph
         AnsiString MakeGroupManifest(const DebugCaptureQueue::GroupResult &group,
                                      const DebugCaptureQueue::Result &request,
                                      const GroupFile *files,uint32_t count,
-                                     const char *manifest_name)
+                                     const char *group_id)
         {
-            const char *base=::strrchr(manifest_name,'/');
-            const char *backslash=::strrchr(manifest_name,'\\');
-            if(backslash && (!base || backslash>base))
-                base=backslash;
             AnsiString json="{\"schema\":\"";
             json+=DebugCaptureQueue::kGroupSchema;
             json+="\",\"request_id\":";
@@ -637,7 +633,9 @@ namespace hgl::graph
             json+=",\"frame_id\":";
             json+=AnsiString::numberOf(group.frame_id);
             json+=",\"capture_group_id\":\"";
-            json+=base?base+1:manifest_name;
+            // 组标识用「标识」而不是文件名，必须与成员清单里的 capture_group_id 完全一致，
+            // 否则离线严格校验（ulre.capture_group.v1）会把真实产物判成跨组。
+            json+=group_id;
             json+="\",\"same_frame\":true";
             json+=",\"source_world_id\":";
             json+=AnsiString::numberOf(group.source_world_id);
@@ -798,6 +796,10 @@ namespace hgl::graph
             }
             ::snprintf(group_relative,sizeof(group_relative),".ulre-captures%c%s.json",
                        static_cast<char>(HGL_DIRECTORY_SEPARATOR),group_base);
+            // 头部请求也带上组标识：消费者查 get_capture_status 即可定位发布点，无需二次调用
+            result.grouped=true;
+            ::memcpy(result.group_id,group_base,sizeof(result.group_id)-1);
+            result.group_id[sizeof(result.group_id)-1]=0;
             ::snprintf(group_tmp,sizeof(group_tmp),"%s.tmp",group_relative);
             const U8String group_absolute_u8=
                 ToU8String(filesystem::JoinPathWithFilename(cwd,ToOSString(group_relative)));
@@ -879,7 +881,7 @@ namespace hgl::graph
             if(group_ok)
             {
                 group.member_count=count;
-                const AnsiString manifest=MakeGroupManifest(group,result,files,count,group_relative);
+                const AnsiString manifest=MakeGroupManifest(group,result,files,count,group_base);
                 bool created=false;
                 if(!WriteNew(group_tmp,manifest.c_str(),manifest.Length(),created)
                    || !filesystem::FileRename(ToOSString(group_relative),ToOSString(group_tmp)))
@@ -1419,7 +1421,9 @@ namespace hgl::graph
                 if(target.depth) json+="\"depth\"";
                 if(target.color && target.depth) json+=",\"color_depth\"";
                 json+="]";
-                if(target.source==Source::Offscreen)
+                // 逐附件真值一旦声明就报告（批次 F：DebugView 等自持 id 的宿主同样可被发现）；
+                // 未声明过的离屏目标沿用旧口径，避免既有消费者丢字段。
+                if(target.details_set || target.source==Source::Offscreen)
                 {
                     json+=",\"color_attachment_count\":";
                     json+=AnsiString::numberOf(target.color_count);
@@ -1888,6 +1892,13 @@ namespace hgl::graph
         {
             json+=",\"attachment_index\":";
             json+=AnsiString::numberOf(result.attachment_index);
+        }
+        // 组标识与成员清单、组清单里的 capture_group_id 同源（同一个不带扩展名的 group_base），
+        // 让消费者一次 get_capture_status 就能定址到组，不必再从 manifest_path 反推。
+        if(result.grouped && result.group_id[0])
+        {
+            json+=",\"capture_group_id\":";
+            AppendJSONString(json,result.group_id);
         }
         if(result.is_group)
         {

@@ -496,3 +496,28 @@ S7 之前这两处被 `if(auto_enabled)` 门控，回退帧不回写；那时下
 **特定场景**实机佐证；**全引擎自动同步、零误剔除、性能收益、跨帧 WAR 安全性均未证明**，
 默认 HZB 保持 `Single`（P3 门禁 CLOSED）。六域屏障显式保留。后续推进须按各自门禁逐项
 补证，不得以本台账的"已提交/特定场景通过"外推为整体结论。
+
+## 12. MRT / 捕获组章节索引（批次 F 追加）
+
+批次 F 把抓帧侧从「单附件 / `color_depth` 双附件」扩展到**多附件捕获组**。这不改变本文件的
+同步接管范围，但与本模型有直接接口关系，故在此建立索引并明确口径。
+
+| 主题 | 权威位置 |
+|------|---------|
+| 捕获组协议（参数、错误口径、身份一致性、生命周期） | `doc/ulre-mcp-server-integration.md` §6.6 |
+| 逐附件能力真值与调试视图声明 | `doc/debug-analysis-and-view-modes.md`「捕获组：同帧多附件（MRT）」 |
+| 组事务实现（`RequestGroup` / `ProcessGroup` / 组清单发布） | `src/Vulkan/DebugCaptureQueue.cpp` |
+| 真实 GPU 端到端验收与证据 | `doc/resource-sync-mrt-workspace-baseline-2026-12.md` §7、`tools/ulre-mcp-server/gpu_capture_acceptance.py` |
+| 手工同步模式矩阵口径（为何保持 UNKNOWN） | `doc/resource-sync-mrt-edge-ledger.md` |
+
+**同步口径**：
+
+- 捕获组读回仍全部落在 `DebugCaptureQueue` 自身的抓取时序内（提交后、present 前的合法窗口，
+  或托管离屏目标提交成功之后），**不属于** §8 已接管的自动同步范围；组事务只是把同一次
+  合法窗口内的多次拷贝收拢为一个 request/frame 绑定，不新增 barrier，也不替代任何既有屏障。
+- 因此「组捕获成功」不能被读作「该附件的跨帧/跨队列同步正确」：它证明的是**同帧多附件
+  读回的因果一致性**（同一 `frame_id`、同一组清单），属于本台账的**特定场景通过**态。
+- 与 §10 legacy 回退语义无耦合：抓帧路径不参与 `auto → legacy` 整帧回退判定，回退帧上
+  的组请求按目标可用性正常成功或以 `frame_unavailable`/`unknown_target` 失败，不产生部分成功。
+- 逐附件能力声明（§12 第 2 行）是**声明的真值**，不是从 `VkFormat` 或 attachment 数量推断，
+  避免把未验证的 MRT 组合写成受支持能力；交换链目标刻意不声明，保持 UNKNOWN 而非猜测。

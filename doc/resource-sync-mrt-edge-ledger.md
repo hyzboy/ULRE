@@ -52,6 +52,16 @@
 | C-06 | 捕获容量背压 | `legacy` | `kMaxTargets=16 / kMaxRequests=16 / kMaxCaptureBytes=256MiB` | `DebugCaptureQueue.cpp:24-28` |
 | C-07 | 请求生命周期 | `legacy` | 六态 `Empty/Queued/Capturing/Succeeded/Failed/Cancelled` | `inc/hgl/vk/DebugCaptureQueue.h` |
 
+**批次 D/E/F 后的变化**（上表是批次 A 的基线快照，按四态口径不回溯改写）：
+
+| ID | 现况 | 落点 |
+|---|---|---|
+| C-04 | 帧身份改为**逐目标快照**：注册目标在帧边界记录自己的 `frame_source`，请求结果与清单落 `source_world_id` / `source_frame_serial`；`SetFrameSource` 仍是队列级入口（值为最后设置者），因此跨目标错配已消除，但入口本身未收紧 | `DebugCaptureQueue.cpp:933-945,1565-1566,2085-2088`（批次 D） |
+| C-05 | **闭合**：附件能力由所有者逐附件声明，`GetColorCount()<=1` 不再是"能否捕获"的判据；多附件同帧由捕获组事务承载 | `VKOffscreenRenderTarget.h::DeclareDebugCaptureAttachments`、`DebugViewPass.cpp::CreateTarget`、`DebugCaptureQueue.cpp::RequestGroup/ProcessGroup`（批次 D/F） |
+| C-06 | 容量上限分两层：成员数 ≤ 9（MCP 与引擎一致），单成员读回 ≤ `kMaxCaptureBytes` 256 MiB；组事务不放宽后者 | `mcp_server.py:CAPTURE_GROUP_MEMBER_LIMIT`、`DebugCaptureQueue.cpp:27,1362` |
+| C-07 | 六态不变。新增竞态口径：组进入帧内发布后 `cancel_capture` 返回 `request_not_queued_or_unknown`，事务按原状态收敛，槽位仍需 `release_capture` | `doc/ulre-mcp-server-integration.md` §6.6（批次 E/F） |
+| C-08（新增） | 同帧关系**唯一发布点**是组清单 `ulre.capture_group.v1`（`group_<us>_<rid>.json`）；成员清单不自行声明同帧。身份 `capture_group_id` 在成员清单、组清单、状态结果三处逐字相等 | `DebugCaptureQueue.cpp::MakeGroupManifest`、`capture_manifest.py::load_group_manifest`（批次 D/E/F） |
+
 ---
 
 ## 4. 回退白名单（批次 C 的唯一入口）
@@ -135,6 +145,35 @@ graph LR
 3. 故意注入一次 `ExecutePass` 失败 ⇒ 该帧**不得**出现任何捕获记录，且 `SyncTrace` 有明确 `Aborted` 分类（G1 闭合）。
 4. Vulkan synchronization validation 层零 hazard（对照 §10.3 已知 legacy hazard 基线 20）。
 5. `unknown` 边（M-10）不得被写成 PASS；只能作为受控场景内的事实说明。
+
+### 6.4.1 批次 F 实测落地与覆盖缺口
+
+真实 GPU 端到端结果记在 `doc/resource-sync-mrt-workspace-baseline-2026-12.md` §7
+（22 PASS / 0 FAIL / 5 UNKNOWN，连续三轮稳定），驱动脚本
+`tools/ulre-mcp-server/gpu_capture_acceptance.py`，离线口径测试
+`tools/ulre-mcp-server/test_gpu_acceptance_report.py`。逐条对应 §6.4：
+
+| 判据 | 实机落点 | 态 |
+|---|---|---|
+| 1 组内帧号一致 | `group_identity_canonical`、`group_pixel_semantics`（`world_position` 调试视图的 `color`/`color1`/`depth` 三附件真实 MRT，数值可判等） | 特定场景通过 |
+| 2 同帧双模式可比对 | 以 `group_vs_legacy_parity` 实现：同帧的**组路径**与 **legacy `color_depth`** 产物字节级一致（跨会话复现） | 特定场景通过 |
+| 3 注入 `ExecutePass` 失败 | 实机侧覆盖为 `negative_matrix`（选择器/能力/序号/去重等错误口径）与 `cancel_then_release`（终态与槽位收口）；真实失败注入仍需引擎内钩子 | 部分覆盖，其余未证明 |
+| 4 synchronization validation 零 hazard | `sync_validation_clean`：`SYNCHRONIZATION` 命中 0；唯一发现为既有 `VUID-vkResetQueryPool-firstQuery-02741`×8（`GPUCullSystem.Cmd[1]`），非本批次引入 | 特定场景通过 |
+| 5 `unknown` 边不写成 PASS | 5 项覆盖缺口显式保持 UNKNOWN（下表），未升级 | 遵守 |
+
+**保持 UNKNOWN 的覆盖缺口**（不得当作 PASS，也不得当作"无问题"）：
+
+| 场景 | 原因 |
+|---|---|
+| `manual_sync_mode_matrix` | §6.4-2 的「auto 开/关双模式」需要**手工同步模式**驱动入口：fixture 只跑自动同步的固定管线，桥接侧没有模式切换/手工屏障注入入口，缺少可判等的确定性场景。按判据 5 保持 UNKNOWN，而非以组捕获通过替代 |
+| `scene_pipeline_test_mrt` | `ScenePipelineMode::TestMRT` / `ExecuteScheduledTestMRTPath` 已实现，但没有场景/夹具/环境消费该模式（§6.2 的宿主入口未接线） |
+| `color1_and_more_than_two_members` | `AddColor` 只在 `DebugViewPass.cpp:121` 的 `world_position` 分支调用，生产离屏路径暂无 >2 颜色附件的真实生产者 |
+| `resize_recreate` | 桥接无 resize 入口，无法在受控会话内触发目标重建后的捕获一致性 |
+| `external_ulre_render_provider` | 外部 `ulre-render` 提供方未暴露 `get_capture_group` / `analyze_capture_group`，组工具不可经该入口使用 |
+
+**harness 时序注记**（属判定口径，不是引擎缺陷）：调试视图目标在 `set_debug_view` 之后的
+下一个渲染帧才注册且 `target_id` 递增，脚本以有界轮询 `list_capture_targets` 与有界重试处理；
+cancel 与帧边界的竞态按「`cancelled` 或已终态」双口径接受并留痕 `path`。
 
 ### 6.5 不做
 

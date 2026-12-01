@@ -746,16 +746,19 @@ int main()
         // request_id 参数存在但类型不对，必须与「缺失」区分开
         // request_id 的类型不合法在协议校验层即被拒绝（-32600），
         // 「参数缺失」才由处理器回报 missing_request_id；两者口径必须可区分。
+        // -32600 还必须回显请求 id，否则客户端无法关联错误（批次 F 真实 GPU 上发现的互操作缺陷）。
         if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":69,\"method\":\"get_capture_status\","
                      "\"params\":{\"request_id\":\"7\"}}")
-          || !::strstr(group_response,"-32600"))
+          || !::strstr(group_response,"-32600")
+          || !::strstr(group_response,"\"id\":69"))
             return 102;
         if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"get_capture_status\"}")
           || !::strstr(group_response,"missing_request_id"))
             return 103;
         if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":71,\"method\":\"get_capture_group\","
                     "\"params\":{\"request_id\":true}}")
-          || !::strstr(group_response,"-32600"))
+          || !::strstr(group_response,"-32600")
+          || !::strstr(group_response,"\"id\":71"))
             return 104;
         if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"get_capture_group\"}")
           || !::strstr(group_response,"missing_request_id"))

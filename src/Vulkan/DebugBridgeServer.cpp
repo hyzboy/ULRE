@@ -1703,7 +1703,9 @@ bool DebugBridgeServer::Execute()
         }
     }
 
-    if(SendPipeResponse(pipe_handle,stop_event,valid?parsed.GetId():nlohmann::json(),result,protocol_error))
+    // 协议错误时同样回显 id：Parse 已把「可判定的 id」记进 request_id，判不出来时仍是 null，
+    // 这正是 JSON-RPC 要求的口径，也让 -32600 对 MCP 客户端可见。
+    if(SendPipeResponse(pipe_handle,stop_event,parsed.GetId(),result,protocol_error))
         WaitForClientClose(pipe_handle,stop_event);
     else if(!IsStopRequested())
         GLogError(u8"[DebugBridge] Failed to send pipe response");

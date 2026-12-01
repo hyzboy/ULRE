@@ -66,6 +66,8 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
 
 - `list_capture_targets` 列出交换链、Debug View 和管理器创建的普通离屏目标；`capture_frame` 接受 target ID 和
   `color`/`depth`/`color_depth`，返回请求 ID，随后可通过 `get_capture_status` 查询。
+  同一目标还可用 `attachments`（1…9 项、去重、`color[0-7]?`/`depth`）发起**捕获组**事务，
+  在同一次提交里读回多个 MRT 附件，见下文「捕获组：同帧多附件（MRT）」。
   `color_depth` 在同一个提交帧内读取两个附件，返回各自的清单与文件。抓取只在该
   交换链提交后、present 前执行；普通离屏目标在该目标提交成功后执行。`cancel_capture` 可取消排队请求；终态需调用
   `release_capture` 释放状态槽，文件不会自动删除。排队超时为 30 秒。
@@ -242,6 +244,35 @@ JSON 字段匹配，响应保留请求 ID。桥接线程的连接与 I/O 可在�
 字节数、采样数、mip/层、编码和有效像素 mask。深度附件还需声明清屏值、深度范围、
 viewport、reversed-Z、矩阵布局和同帧 VP/inverse VP；相机相对坐标还需明确原点。
 未知格式、损坏文件及缺失必需字段必须显式拒绝，不能猜测布局。
+
+### 捕获组：同帧多附件（MRT）
+
+一次组请求是一个事务：`capture_frame({"target_id":N,"attachments":[...]})` 只用一个
+request ID、绑定一个 frame ID，产出至多 9 个成员文件和**一份组清单**
+（`ulre.capture_group.v1`，文件名 `group_<微秒时间戳>_<request_id>.json`）。
+组身份 `capture_group_id` 取不含扩展名的 `group_<微秒时间戳>_<request_id>`，在成员清单、
+组清单与 `get_capture_status` 结果三处逐字相等；同帧关系只由组清单发布，成员清单不自行声明。
+
+附件能力是**按目标逐附件声明的真值**，不是格式表推断。`DebugViewPass::CreateTarget` 在创建
+调试视图目标时声明该模式实际存在的附件（例如仅 `world_position` 模式拥有 `color1`），
+因此对调试视图请求真实存在的多附件可以成功；交换链目标刻意不做逐附件声明，对其发起组请求
+得到 `attachment_capability_undeclared`，避免把未验证的 MRT 组合当成受支持能力。
+校验顺序为 `invalid_timeout` → `invalid_attachment_list` → `empty_group` →
+`too_many_attachments` → `unknown_target` → `attachment_capability_undeclared` →
+`attachment_out_of_range` → `duplicate_attachment` → `capture_size_limit`；
+`attachments` 与 `attachment` 互斥，同时给出报 `ambiguous_attachment_selector`。
+
+任一成员失败则整组进入 `failed`（all-or-nothing 判定），已落盘文件保留用于诊断；
+`cancel_capture` 只在组进入帧内发布前有效，之后返回 `request_not_queued_or_unknown`
+且事务按原状态收敛，仍须 `release_capture` 释放状态槽。设置调试视图后目标在下一个渲染帧
+才注册且 target ID 会递增，消费方应轮询 `list_capture_targets` 而不是假定即时可见。
+
+`get_capture_group({"request_id":N})` 按 request ID 读取组清单；旧的 `color_depth`
+是双附件配对而非组事务，对它回报 `unknown_group`。离线分析用
+`analyze_capture_group({"metadata_path":"<组清单路径>"})`：逐成员分析并交叉校验尺寸、
+frame ID、world 上下文与组身份一致，成员序号唯一，且至少一个 color 与一个 depth；
+深度统计与 color/depth 交叉校验只在同组成员之间进行。两条路径（组与 `color_depth`）
+在同一帧的产物字节级等价，已被端到端验收互验。
 
 ### 独立 Debug Override Pass
 

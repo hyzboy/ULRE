@@ -65,6 +65,9 @@ namespace hgl::graph::debug_bridge
             }
             else if(!id->is_number() && !id->is_null())
                 return false;
+            // id 一旦可判定就先记下：参数校验失败时也必须把 id 回显到 -32600 响应里，
+            // 否则客户端无法把错误关联到本次调用（批次 F 在真实 GPU 上发现的互操作缺陷）。
+            request_id=*id;
 
             const auto params_it=document.find("params");
             if(params_it!=document.end())

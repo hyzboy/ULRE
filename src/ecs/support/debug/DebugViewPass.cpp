@@ -150,6 +150,11 @@ namespace hgl::ecs
                 return false;
             }
             target->SetClearColor(Color4f(0,0,0,0));
+            // 批次 F：把真实附件事实（VkImage/格式/尺寸/TRANSFER_SRC）登记到这个 id 上。
+            // 本 pass 自持 id（Source::DebugView）而不走 RegisterDebugCapture，不补齐声明的话
+            // 多附件同帧捕获组会被判为 attachment_capability_undeclared。
+            // DebugView 目标只由本 pass 在图形队列上写入，等价于托管 opt-in。
+            target->DeclareDebugCaptureAttachments(id,true);
             state.manager=manager;
             state.target=target;
             state.target_id=id;

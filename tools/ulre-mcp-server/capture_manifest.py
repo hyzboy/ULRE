@@ -148,11 +148,18 @@ def load_manifest(path, allow_unknown_format=False):
 
 def _paired_depth_mask(depth, depth_path, mask_path):
     mask, image_path = load_manifest(mask_path)
+    # 同一「组标识」的两种来源都必须一致：
+    #   1) 组事务：color/depth 成员共享 capture_group_id（组清单里的同一个 id）；
+    #   2) 旧的 color_depth 双附件：没有组清单，关联标识由颜色文件名派生，
+    #      因此深度的 capture_group_id 等于颜色清单的 capture_id。
+    # 只接受这两种口径之一，避免把别处的颜色清单当掩码。
+    group_id = depth.get("capture_group_id")
+    same_group = bool(group_id) and group_id == mask.get("capture_group_id")
+    legacy_pair = bool(group_id) and group_id == mask.get("capture_id") and \
+        mask.get("capture_id") == mask.get("capture_group_id")
     if depth.get("source") != "debug_view" or mask.get("source") != "debug_view" or \
             mask.get("attachment") != "color" or mask.get("mask") != "alpha_nonzero" or \
-            image_path.parent != depth_path.parent or not depth.get("capture_group_id") or \
-            depth["capture_group_id"] != mask.get("capture_id") or \
-            depth["capture_group_id"] != mask.get("capture_group_id"):
+            image_path.parent != depth_path.parent or not (same_group or legacy_pair):
         raise ValueError("Mask is not the color attachment of the same capture group")
     for field in ("request_id", "target_id", "frame_id", "width", "height",
                   "viewport", "debug_view_mode", "camera_status", "camera"):

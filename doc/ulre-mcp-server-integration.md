@@ -118,11 +118,20 @@ MCP 侧连接管道时有 **2 秒重试窗口**（容忍 `ERROR_FILE_NOT_FOUND`/
 ```
 .ulre-captures/capture_<时间戳>_<request_id>_<attachment>.raw    # 像素/字节数据
 .ulre-captures/capture_<时间戳>_<request_id>_<attachment>.json   # 版本化清单（metadata）
+.ulre-captures/group_<微秒时间戳>_<request_id>.json              # 组清单（ulre.capture_group.v1）
 ```
 
 分析工具一律 **metadata-first**：把 `get_capture_status` 返回的 `metadata_path`
 传给 `analyze_capture`/`compare_captures`，格式、row pitch、色彩空间、帧/相机上下文
 从清单读取，不要手工猜。该目录是临时产物，**不要提交进仓库**（建议加入 `.gitignore`）。
+
+多附件（MRT）同帧抓取走**捕获组**：一次 `capture_frame({"target_id":N,"attachments":[...]})`
+等于一个事务、一个 `request_id`、一个 `frame_id`。组身份是**不含扩展名**的
+`group_<微秒时间戳>_<request_id>`，在成员清单 `capture_group_id`、组清单 `capture_group_id`、
+`get_capture_status` 结果 `capture_group_id` 三处逐字相等；组清单是唯一发布点（成员清单不自行
+声明同帧关系）。旧的 `attachment:"color_depth"` 仍可用，但它是**双附件配对**而非组事务：其
+`capture_group_id` 由颜色侧 `.raw` 文件名派生，`get_capture_group` 对它回报 `unknown_group`。
+口径详见 §6.6。
 
 ---
 
@@ -244,7 +253,8 @@ python -B -m unittest discover -s E:\ULRE\tools\ulre-mcp-server -p "test_*.py"
 {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "ulre-mcp-server", "version": "1.0.0"}}}
 ```
 
-`tools/list` 同法可列出全部 27 个工具定义。
+`tools/list` 同法可列出全部 39 个工具定义（含批次 E 新增的 `get_capture_group`、
+`analyze_capture_group`）。
 
 ### 5.3 引擎端到端（需要引擎运行）
 
@@ -266,6 +276,11 @@ python -B -m unittest discover -s E:\ULRE\tools\ulre-mcp-server -p "test_*.py"
    | 6 | `get_capture_status({"request_id":<id>})` | 轮询至 `succeeded`，得到 `width/height/bytes/dump_path/metadata_path` |
    | 7 | `analyze_capture({"metadata_path":<清单路径>,"operation":"luminance"})` | 离线亮度统计 |
    | 8 | `release_capture({"request_id":<id>})` | `valid:true`，释放状态槽（文件保留） |
+   | 9 | `set_debug_view({"mode":"world_position"})` | 目标在下一渲染帧注册，`list_capture_targets` 轮询取新 `target_id` |
+   | 10 | `capture_frame({"target_id":<id>,"attachments":["color","color1","depth"]})` | 一个 `request_id`，`state:"queued"`（组事务） |
+   | 11 | `get_capture_status({"request_id":<id>})` | 终态后给出 `capture_group_id` 与逐成员 `captures[]` |
+   | 12 | `get_capture_group({"request_id":<id>})` | 组清单：成员 `attachment/kind/vk_format/byte_count/manifest_path` |
+   | 13 | `analyze_capture_group({"metadata_path":<组清单路径>})` | 逐成员分析 + 同帧/同尺寸/同组身份交叉校验 |
 
    本分支重构后已按此序列实测通过（含 Windows 路径反斜杠在 JSON 中的正确转义）。
 
@@ -277,7 +292,9 @@ python -B -m unittest discover -s E:\ULRE\tools\ulre-mcp-server -p "test_*.py"
 
 ---
 
-## 6. 工具参考（共 27 个）
+## 6. 工具参考（`tools/list` 当前共 39 个）
+
+下表列出各分类的常用工具；`tools/list` 是权威清单（含 cull diagnostic 等扩展项）。
 
 所有工具返回 `content[0].text` 为 JSON 字符串；当结果 `valid == false` 时
 MCP 层标记 `isError: true`。参数表中 **粗体** 为必填。
@@ -314,8 +331,9 @@ MCP 层标记 `isError: true`。参数表中 **粗体** 为必填。
 | 工具 | 参数 | 说明 |
 | --- | --- | --- |
 | `list_capture_targets` | 无 | 列出交换链/普通离屏/调试视图目标及可抓取附件。普通离屏需资源所有者 opt-in，否则 `availability:"unavailable"` |
-| `capture_frame` | **target_id**（≥1）、**attachment**：`color`/`depth`/`color_depth` | 排队抓取，返回 `request_id`。`color_depth` 保证两附件同帧。排队 30 秒过期 |
-| `get_capture_status` | **request_id**（≥1） | 查询状态：`queued`/`succeeded`/`failed`/`cancelled`；成功时含 `width/height/format/bytes/row_pitch/pixel_size/dump_path/metadata_path`；`color_depth` 结果在 `captures` 中给出成对清单 |
+| `capture_frame` | **target_id**（≥1）、单附件 **attachment**：`color`/`depth`/`color_depth`；**或多附件 attachments**：1…9 项、去重、`color[0-7]?`/`depth` | 排队抓取，返回 `request_id`。`attachments` 与 `attachment` 互斥（同时给出→`ambiguous_attachment_selector`）。`attachments` 走**捕获组**事务：一次请求 = 一个 request_id/frame_id/一个组清单，见 §6.6。`color_depth` 保证两附件同帧。排队 30 秒过期 |
+| `get_capture_group` | **request_id**（≥1） | 按 request_id 取组清单：`capture_group_id`、`frame_id`、成员 `attachment/kind/index/status/dump_path/metadata_path/vk_format/byte_count` 与 `manifest_path`。请求存在但非组 → `unknown_group` |
+| `get_capture_status` | **request_id**（≥1） | 查询状态：`queued`/`succeeded`/`failed`/`cancelled`；成功时含 `width/height/format/bytes/row_pitch/pixel_size/dump_path/metadata_path`；`color_depth` 结果在 `captures` 中给出成对清单；组请求额外给出 `capture_group_id` 与逐成员 `captures[]` |
 | `cancel_capture` | **request_id** | 取消排队请求；进行中的读回不可取消 |
 | `release_capture` | **request_id** | 释放终态状态槽；**不删除文件** |
 | `list_capture_buffers` | 无 | 列出显式登记的 GPU storage buffer 及读回能力。当前生产 SSBO 仅 `GPUCullSystem.DrawCount` |
@@ -325,6 +343,7 @@ MCP 层标记 `isError: true`。参数表中 **粗体** 为必填。
 
 | 工具 | 参数 | 说明 |
 | --- | --- | --- |
+| `analyze_capture_group` | **metadata_path**（组清单 `group_*.json` 或成员清单）、可选 `color_space_override`：`linear`/`srgb` | **组首选入口**。逐成员分析并交叉校验：尺寸/帧/world 一致、`capture_group_id` 一致、成员序号唯一、至少一个 color + 一个 depth；深度统计与 color/depth 交叉校验只在同组成员间进行 |
 | `analyze_capture` | **metadata_path**、**operation**：`luminance`/`depth`/`world_position`/`world_position_rt`/`position_crosscheck`/`normals`/`surface`；可选 `color_space_override`、`reversed_z_override`、`sample_step`（默认 16）、`allow_unverified_depth_producers`（默认 false）、`mask_metadata_path`、`depth_metadata_path` | **首选入口**。格式/色彩空间/相机上下文来自清单；`position_crosscheck` 需成对深度清单；无掩码反投影需显式 opt-in |
 | `compare_captures` | **metadata_path_a**、**metadata_path_b**；可选 `threshold`、`heatmap_dir`、`color_space_override`、`allow_unverified_context`、`allow_pixel_only_unverified`（默认 false） | 默认或严格模式仍需兼容 viewport/相机上下文。普通离屏无 viewport/相机时可显式启用像素模式；结果标记场景、设备、相机、viewport 均未验证，不是基线判定 |
 | `analyze_shadow_semantics` | **metadata_path**；可选 `is_shadow_map_depth`（默认 false） | 区分 shadow-map 投射物覆盖与屏幕受影；后者目前 unavailable |
@@ -347,9 +366,44 @@ MCP 工具名默认原样作为管道 `method` 透传，两个例外：
 | `trace_entity_render_state` | `trace_entity_pipeline` | 引擎侧两名等价 |
 | `audit_cache_invariants` | `inspect_render_pipeline` | 不变量判定在 MCP 侧计算 |
 
+组工具中 `get_capture_group` 原样透传管道 method；`analyze_capture_group` 是 **MCP 本地**
+工具（只读组清单/成员清单，不走管道）。
+
 引擎桥接另外接受 `get_pipeline_inspection`、`set_offscreen_debug_view`、
 `get_offscreen_debug_view`、`list_capture_buffers` 等别名/方法，但 MCP 未全部暴露；
 直接走管道调试时可用（见 §7）。
+
+### 6.6 捕获组（同帧多附件 / MRT）口径
+
+一次组请求 = 一个事务：一个 `request_id`、一个 `frame_id`、一个组清单。
+
+```json
+{"target_id":13,"attachments":["color","color1","depth"]}
+```
+
+- **成员上限 9**，MCP 侧与引擎侧一致；超出返回 `too_many_attachments`。
+- **单成员读回上限 256 MiB**（`kMaxCaptureBytes`，按 `row_pitch × height` 判定），超出返回
+  `capture_size_limit`；组事务不放宽该上限，多成员时请按附件分批抓取。
+- **附件选择器**：`color[0-7]?`/`depth`；`attachments` 与 `attachment` 互斥
+  （同时出现 → `ambiguous_attachment_selector`；单选择器下无法识别的值 → `unsupported_attachment`）。
+- **能力真值按目标逐附件声明**：`debug_view` 目标由 `DebugViewPass::CreateTarget` 声明实际存在的
+  附件（例如只有 `world_position` 模式有 `color1`）；`swapchain` 目标刻意不做逐附件声明，
+  因此对交换链发组请求得到 `attachment_capability_undeclared`，而不是过宽的 `color1` 假承诺。
+- **参数校验顺序**（引擎 `RequestGroup`）：`invalid_timeout` → `invalid_attachment_list` →
+  `empty_group` → `too_many_attachments` → `unknown_target` → `attachment_capability_undeclared` →
+  `attachment_out_of_range` → `duplicate_attachment` → `capture_size_limit`。
+- **生命周期**：`queued` → 帧内发布 → 抓取 → 组清单发布。任一成员失败则整组 `failed`
+  （all-or-nothing），已落盘文件保留可诊断；`cancel_capture` 只在发布前生效，发布后返回
+  `request_not_queued_or_unknown`，此时事务已是终态，仍须 `release_capture` 释放状态槽。
+- **身份一致性**：`capture_group_id`（不含扩展名）在成员清单、组清单、
+  `get_capture_status` 结果三处逐字相等；组清单是唯一发布点。
+- **与旧 `color_depth` 的关系**：`color_depth` 是双附件配对，不是组事务，不参与组索引，
+  `get_capture_group` 对它回报 `unknown_group`；两条路径产物字节级等价（可交叉对比）。
+- **调试视图目标的时序**：`set_debug_view` 之后目标在**下一个渲染帧**才注册，且重注册会递增
+  `target_id`；单次 `list_capture_targets` 快照可能读到 `unknown_target`，应轮询而非假定即时存在。
+- **端到端回归**：`tools/ulre-mcp-server/gpu_capture_acceptance.py`（需真实 GPU，离线
+  `test_gpu_acceptance_report.py` 校验其报告/矩阵口径）；实测证据见
+  `doc/resource-sync-mrt-workspace-baseline-2026-12.md` §7。
 
 ---
 
@@ -370,6 +424,7 @@ MCP 工具名默认原样作为管道 `method` 透传，两个例外：
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"capture_frame","params":{"target_id":1,"attachment":"color"}}
+{"jsonrpc":"2.0","id":1,"method":"capture_frame","params":{"target_id":13,"attachments":["color","color1","depth"]}}
 ```
 
 引擎响应：
@@ -380,8 +435,17 @@ MCP 工具名默认原样作为管道 `method` 透传，两个例外：
 
 - 引擎校验：`jsonrpc=="2.0"`、`method` 必填纯字符串、`id` 必填（字符串/数字/null）、
   `params` 必须是对象、无符号整数字段拒绝负数/浮点、容器深度 ≤32、拒绝重复键与内嵌 NUL。
-- 错误码：`-32600`（非法请求/超大请求）、`-32601`（未知方法）。
-  MCP 侧把 RPC error 包装为 `{"valid":false,"error":"ULRE bridge RPC error","detail":{...}}`。
+- 错误码分两类：**信封级**用 JSON-RPC error（`-32600` 非法请求/超大请求、`-32601` 未知方法），
+  MCP 侧包装为 `{"valid":false,"error":"ULRE bridge RPC error","detail":{...}}`；
+  **工具级**用 `result.valid=false` + `error` 字符串（如 `missing_target_id`、`unknown_target`、
+  `unsupported_attachment`、`attachment_capability_undeclared`）。
+- **参数校验（信封解析）报 `-32600`，参数缺失报工具级 error**。因此 `{"method":"cancel_capture"}`
+  → `missing_request_id`，而 `{"request_id":"abc"}` → `-32600`。
+- **错误响应同样回显请求 `id`**：信封 `id` 只要类型合法就先被记录，之后即使参数校验失败，
+  error 响应仍带 `"id":N`。MCP 客户端关联响应时**必须接受 error 情形下的 id**，
+  否则合法 RPC error 会被误判为 `Invalid ULRE bridge response ID`。
+- 引擎**不接受** `timeout` 参数（未知参数被忽略）；排队过期固定 30 秒，MCP→引擎的
+  管道调用超时为 3 秒（`PIPE_CALL_TIMEOUT_SECONDS`）。
 - 响应键按字母序序列化（nlohmann 默认行为）；客户端应按 JSON 解析，不要依赖键序。
 - 手工管道调试可用任意能打开 `\\.\pipe\ulre_render_debug` 的客户端；
   一次连接处理一个请求，随后服务端断开重建实例。
@@ -400,7 +464,12 @@ Vulkan RH、世界 Z-up、NDC 深度 ZO `[0,1]`；默认正高度 viewport 下 `
 | `ULRE bridge unavailable`（detail 含 winerror 2/231） | 引擎未运行；`debugbridge` 未开或启动后改的 toml（需重启）；Vulkan 设备尚未创建；另一引擎进程持有管道（单实例）。MCP 已含 2 秒重试，仍失败按此清单排查 |
 | `ULRE named pipe is available on Windows only` | 非 Windows 平台，引擎类工具不可用；图像分析工具仍可用 |
 | `ULRE bridge request exceeds the size limit` / `-32600 Request too large` | 请求超过 4095 字节；减小参数（如实体名长度） |
-| `Invalid ULRE bridge response ID` | 管道对端异常/陈旧进程；关闭多余引擎进程后重试 |
+| `Invalid ULRE bridge response ID` | 多为**引擎侧版本早于 id 回显契约**：老引擎在 `-32600` 时不回显 `id`。确认引擎与 MCP Server 同批更新；否则是管道对端异常/陈旧进程，关闭多余引擎进程后重试 |
+| `unknown_target`（刚开过调试视图） | 目标在下一渲染帧才注册且 `target_id` 会变；重试 `list_capture_targets` 取新 id，不要复用旧 id |
+| `attachment_capability_undeclared` | 该目标未声明逐附件能力（交换链目标刻意不声明），或附件超出实际存在集合；换 `color`/`depth`，或对 `world_position` 调试视图用 `color1` |
+| `ambiguous_attachment_selector` | `attachment` 与 `attachments` 同时给出，二者互斥 |
+| `unknown_group` | 该 `request_id` 存在但不是捕获组（例如旧的 `color_depth` 配对）；用 `get_capture_status` 读 `captures` |
+| `group_manifest_missing` | 组清单在发布帧之后才可见，或成员文件被清理；重新抓取，勿复用过期 request_id |
 | `Incomplete or oversized ULRE bridge response` | 响应超 1 MiB 或中途断开；减少单次请求的数据量（如缩小 `capture_buffer` 的 size） |
 | Copilot 中看不到工具 | 检查 `mcp-config.json` 的 JSON 语法与解释器/脚本绝对路径；重启会话；延迟加载工具需 Agent 先搜索加载，属正常 |
 | 启动 MCP 报找不到 python | `command` 改解释器绝对路径 |
