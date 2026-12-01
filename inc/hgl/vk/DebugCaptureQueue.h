@@ -190,6 +190,10 @@ namespace hgl::graph
         /// 原地重建：代次自增，冻结旧代次的快照请求按 resource_generation_changed 失败。
         static void BumpBufferGeneration(uint64_t resource_id);
         static bool GetBufferInfo(uint64_t resource_id,CaptureBufferInfo &info);
+        /// 快照边界取源：仅当注册仍有效、代次匹配、绑定真实缓冲、具备 TRANSFER_SRC
+        /// 且所有者未声明不可用时返回 DeviceBuffer*；否则 nullptr。
+        /// 调用方（渲染线程）保证返回的缓冲在 GPU 完成证明前保持存活（所有者契约）。
+        static DeviceBuffer *AcquireSnapshotSource(uint64_t resource_id,uint64_t generation);
         static AnsiString GetBuffersJSON();
         static uint64_t RequestBuffer(uint64_t resource_id,uint64_t offset,uint64_t size,
                                       const char **error=nullptr,uint32_t timeout_ms=30000);

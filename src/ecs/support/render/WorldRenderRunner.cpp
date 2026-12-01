@@ -23,6 +23,7 @@
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/DebugCaptureQueue.h>
+#include <hgl/vk/DebugSnapshotGPU.h>
 #include <hgl/graph/render/RenderContext.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/GraphModuleManager.h>
@@ -639,6 +640,10 @@ namespace hgl::ecs
 
     bool WorldRenderRunner::BeginManagedRenderFrame(float deltaTime, const bool need_swapchain_acquire, const graph::RenderPassOptions *options)
     {
+        // P2 捕获代次：在一切帧内工作（含 R2 安全网/预处理/冻结）之前自增，
+        // 保证本帧所有边界证据共享同一代次。
+        ++capture_epoch_id;
+
         // R2 安全网：上一帧若未走到发布点（异常提前退出），残留 pending 视同
         // 未提交——丢弃并作废被触及的跨帧状态，绝不把它当前提带进新帧。
         if(frame_pass_scheduler.HasUnpublishedState())
@@ -707,6 +712,13 @@ namespace hgl::ecs
         // 附件捕获（独立源深度）与 HZB 缓冲捕获共用此真实帧身份，供 D4 同帧绑定。
         graph::DebugCaptureQueue::SetFrameSource(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
 
+        // P2：按 Pass 边界快照起帧（无活跃请求/DebugBridge 关闭时返回 0，零 GPU 工作）。
+        snapshot_frame_token = graph::DebugSnapshotGPU::BeginFrame(
+            GetRenderDiagnosticWorldID(), capture_epoch_id,
+            render_frame_cache.frame_serial,
+            target ? target->GetCurrentFrameIndex() : 0u,
+            render_core->GetRenderCmd());
+
         return true;
     }
 
@@ -716,6 +728,8 @@ namespace hgl::ecs
         {
             // 没有 render_core 也结束了这个托管帧：解除冻结，避免快照跨帧残留。
             fixed_path_snapshot.frozen = false;
+            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
+            snapshot_frame_token = 0;
             return false;
         }
 
@@ -738,6 +752,9 @@ namespace hgl::ecs
             // R2：录制中止 ⇒ 帧内 pending 一律作废（含已在帧中提交的离屏 RT 的
             // 跨帧状态——无法证明主命令缓冲的前提成立，保守回 UNKNOWN）。
             frame_pass_scheduler.PublishCommittedState(false);
+            // P2：录制中止 ⇒ 本帧快照成员显式 record_aborted，绝不静默丢弃。
+            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
+            snapshot_frame_token = 0;
             hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
@@ -858,6 +875,10 @@ namespace hgl::ecs
         //（旧写法把「队列成功、present 失败」记成 Failed、把「队列失败、重建成功」
         //  记成 Submitted）。拿不到事实来源时保持 Unknown，绝不假 PASS/FAIL。
         graph::SyncTrace::EndFrame(queue_submit);
+
+        // P2：关闭快照帧作用域（未执行 pass → Missing；提交证据已在 OnSubmit 绑定）。
+        graph::DebugSnapshotGPU::EndFrame(snapshot_frame_token);
+        snapshot_frame_token = 0;
 
         if(frame_pass_scheduler.IsShadowPlanningEnabled())
             EmitShadowCoverageTable();

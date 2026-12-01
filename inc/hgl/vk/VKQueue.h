@@ -101,6 +101,22 @@ public:
     /// Fence slot owned by the most recent successful submission (for per-frame completion evidence).
     uint32_t GetLastSubmittedFenceIndex() const { return last_submitted_fence; }
 
+    /// 成功提交总数（单调递增；失败提交不计数）。快照完成证明的代次基准。
+    uint64_t GetSubmitCount() const { return submit_count; }
+
+    /// fence 环槽位数。
+    uint32_t GetFenceCount() const { return fence_count; }
+
+    /// 非阻塞判定「第 submit_serial 次成功提交（占用 fence_index 槽）是否已完成」。
+    ///
+    /// 证明链（fence 环复用安全）：
+    /// - submit_count >= submit_serial + fence_count ⇒ 该提交之后又有 fence_count 次
+    ///   成功提交，环已轮转回同一槽位；Submit 在复用前必然等待并确认了旧信号，
+    ///   故旧提交一定完成。
+    /// - 否则槽位尚未被复用，直接查该 fence 的当前状态。
+    /// device_lost / 非法序号 / 非法槽位一律返回 false（绝不猜测完成）。
+    bool IsSubmissionComplete(uint64_t submit_serial,uint32_t fence_index) const;
+
     /**
     * 检查上一条提交是否已完成（非阻塞）
     */

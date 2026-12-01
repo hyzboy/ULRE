@@ -26,6 +26,7 @@ namespace hgl::graph
         Automatic = 0,  ///< 由 FramePassScheduler 等引擎代码自动发出
         Manual    = 1,  ///< 引擎内的手工 barrier
         External  = 2,  ///< 第三方 / 未观测外部代码（S1 不产生事件）
+        Capture   = 3,  ///< 调试快照（buffer snapshot）注入的 barrier/copy
     };
 
     enum class SyncRecordStatus : uint8_t

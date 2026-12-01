@@ -200,6 +200,27 @@ namespace hgl::graph
         /// 帧录制中止/提交失败：该帧未终态成员全部失败。
         static bool AbortFrame(uint64_t request_id,uint32_t frame_index,const char *error);
 
+        // ── 执行器查询入口（渲染线程；GPU 执行器按帧取选择，不暴露内部结构）──
+        /// 待起帧的活跃请求摘要：非终态/未过期/未取消，且存在未起帧未关闭的帧作用域。
+        struct ActiveRequest
+        {
+            uint64_t request_id=0;
+            /// 请求所属诊断世界：执行器只在匹配世界的帧上起帧
+            uint64_t world_id=0;
+            /// 下一个未起帧未关闭的帧下标
+            uint32_t frame_index=0;
+            uint32_t point_count=0;
+            uint32_t buffer_count=0;
+        };
+        /// 收集活跃请求（值拷贝，脱离锁后仍可用）；返回写入数量。
+        static uint32_t CollectActiveRequests(ActiveRequest *out,uint32_t max_count);
+        /// 取冻结的点选择（请求创建后不再变化）。
+        static bool GetPointSelection(uint64_t request_id,uint32_t point_index,PointSelection &out);
+        /// 取冻结的缓冲选择与分块数（请求时冻结的身份/范围）。
+        static bool GetFrozenBuffer(uint64_t request_id,uint32_t buffer_index,
+                                    uint64_t &resource_id,uint64_t &generation,
+                                    uint64_t &offset,uint64_t &size,uint32_t &chunk_count);
+
         /// 测试用：清空全部请求/注册并删除本模块写出的文件。
         static void Reset();
 

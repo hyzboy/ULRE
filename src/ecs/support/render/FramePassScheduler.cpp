@@ -5,6 +5,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/common/DebugChannel.h>
+#include<hgl/vk/DebugSnapshotQueue.h>
+#include<hgl/vk/DebugSnapshotGPU.h>
+#include<cstdio>
 
 namespace hgl::ecs
 {
@@ -704,6 +707,20 @@ namespace hgl::ecs
         pass.buffer_use_count = static_cast<uint32_t>(buffer_uses.GetCount()) - pass.buffer_use_begin;
         pass.shadow_texture_use_count = static_cast<uint32_t>(shadow_texture_uses.GetCount()) - pass.shadow_texture_use_begin;
         pass.shadow_buffer_use_count = static_cast<uint32_t>(shadow_buffer_uses.GetCount()) - pass.shadow_buffer_use_begin;
+
+        // P2：compute pass 的 after_record 边界能力注册（幂等；DebugBridge 关闭时零开销）
+        if(ULRE_DEBUG_ON(DebugBridge) && pass.type==PassType::Compute)
+        {
+            graph::DebugSnapshotQueue::PointCapability capability{};
+            ::snprintf(capability.pass,sizeof(capability.pass),"%s",pass.name);
+            capability.before_supported=false;
+            capability.after_supported=true;
+            capability.pass_type=graph::DebugSnapshotQueue::PassType::Compute;
+            capability.pass_source=graph::DebugSnapshotQueue::PassSource::Scheduler;
+            capability.owner_world=0;
+            graph::DebugSnapshotQueue::RegisterPoint(capability);
+        }
+
         passes.Add(pass);
         return true;
     }
@@ -1133,6 +1150,11 @@ namespace hgl::ecs
             {
                 GLogError("[FramePassScheduler] Compute recording failed for pass '%s'",pass.name);
                 last_pass_abort_reason = FrameTransactionAbortReason::ComputeRecordFailed;
+            }
+            else
+            {
+                // P2：真实 compute after_record 边界（无活动快照请求时内部 no-op）
+                graph::DebugSnapshotGPU::RecordComputeAfter(cmd,pass.name,pass_index);
             }
             graph::SyncTrace::ClearPassIdentity();
             return record_ok;

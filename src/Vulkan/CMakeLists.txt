@@ -300,7 +300,9 @@ SET(VK_DEBUG_BRIDGE_FILES       ${VK_INCLUDE_PATH}/DebugBridgeServer.h
                                 ${VK_INCLUDE_PATH}/DebugCaptureQueue.h
                                 DebugCaptureQueue.cpp
                                 ${VK_INCLUDE_PATH}/DebugSnapshotQueue.h
-                                DebugSnapshotQueue.cpp)
+                                DebugSnapshotQueue.cpp
+                                ${VK_INCLUDE_PATH}/DebugSnapshotGPU.h
+                                DebugSnapshotGPU.cpp)
 
 SOURCE_GROUP("DebugBridge" FILES ${VK_DEBUG_BRIDGE_FILES})
 

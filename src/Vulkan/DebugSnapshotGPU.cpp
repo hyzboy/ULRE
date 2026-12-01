@@ -1,0 +1,555 @@
+#include<hgl/vk/DebugSnapshotGPU.h>
+#include<hgl/vk/DebugSnapshotQueue.h>
+#include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/VKSyncTrace.h>
+#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/type/Smart.h>
+#include<hgl/type/String.h>
+#include<hgl/type/UnorderedMap.h>
+#include<hgl/common/DebugChannel.h>
+#include<hgl/log/Log.h>
+#include<cstdio>
+#include<cstring>
+
+namespace hgl::graph
+{
+    namespace
+    {
+        using DSQ=DebugSnapshotQueue;
+
+        /// 成员上限×在途请求上限：任何合法请求组合都不会超出
+        constexpr uint32_t kMaxEntries=DSQ::kMaxMembers*DSQ::kMaxInFlight;
+        constexpr uint32_t kMaxPassOccurrences=64;
+
+        struct ActiveRequest
+        {
+            DSQ::ActiveRequest summary;
+            DSQ::PointSelection points[DSQ::kMaxPoints];
+            /// 本帧已为该请求创建的 staging 字节（额外预算护栏）
+            uint64_t staging_bytes=0;
+        };
+
+        struct PassOccurrence
+        {
+            char pass[64]{};
+            uint32_t executions=0;
+        };
+
+        struct PendingEntry
+        {
+            uint64_t request_id=0;
+            uint32_t member_index=0;
+            uint64_t frame_token=0;
+            RenderCmdBuffer *cmd=nullptr;
+            hgl::AutoDelete<DeviceBuffer> staging;
+            uint64_t staging_bytes=0;
+            DeviceQueue *queue=nullptr;
+            uint64_t submit_serial=0;
+            uint32_t fence_index=0;
+            bool submitted=false;
+            /// 请求已终态/过期：完成证明后直接退役，不再调用状态机
+            bool orphaned=false;
+        };
+
+        struct ExecutorState
+        {
+            uint64_t next_frame_token=1;
+            uint64_t active_frame_token=0;
+            RenderCmdBuffer *active_cmd=nullptr;
+            ActiveRequest requests[DSQ::kMaxInFlight];
+            uint32_t request_count=0;
+            PassOccurrence occurrences[kMaxPassOccurrences];
+            uint32_t occurrence_count=0;
+            PendingEntry entries[kMaxEntries];
+            uint32_t entry_count=0;
+            hgl::UnorderedMap<DeviceQueue *,uint64_t> queue_tokens;
+            uint64_t next_queue_token=1;
+            DebugSnapshotGPU::Stats stats;
+        };
+
+        ExecutorState &State()
+        {
+            static ExecutorState state;
+            return state;
+        }
+
+        /// swap-remove 退役：staging 由 AutoDelete RAII 释放，绝不手动 delete
+        void RemoveEntry(ExecutorState &state,uint32_t index)
+        {
+            PendingEntry &e=state.entries[index];
+            e.staging=nullptr;
+            const uint32_t last=state.entry_count-1;
+            if(index!=last)
+            {
+                PendingEntry &src=state.entries[last];
+                e.request_id=src.request_id;
+                e.member_index=src.member_index;
+                e.frame_token=src.frame_token;
+                e.cmd=src.cmd;
+                e.staging_bytes=src.staging_bytes;
+                e.queue=src.queue;
+                e.submit_serial=src.submit_serial;
+                e.fence_index=src.fence_index;
+                e.submitted=src.submitted;
+                e.orphaned=src.orphaned;
+                e.staging=src.staging.Finish();
+            }
+            --state.entry_count;
+        }
+
+        void FailEntry(ExecutorState &state,uint32_t index,const char *error)
+        {
+            PendingEntry &e=state.entries[index];
+            if(!e.orphaned)
+                DSQ::FailMember(e.request_id,e.member_index,error);
+            ++state.stats.members_failed;
+            RemoveEntry(state,index);
+        }
+
+        uint64_t QueueToken(ExecutorState &state,DeviceQueue *queue)
+        {
+            if(uint64_t *found=state.queue_tokens.GetValuePointer(queue))
+                return *found;
+            const uint64_t token=state.next_queue_token++;
+            state.queue_tokens.Add(queue,token);
+            return token;
+        }
+
+        /// 本帧内该 pass 的执行序号（0 起）；表满返回 UINT32_MAX
+        uint32_t NextOccurrence(ExecutorState &state,const char *pass)
+        {
+            for(uint32_t i=0;i<state.occurrence_count;++i)
+                if(::strncmp(state.occurrences[i].pass,pass,sizeof(state.occurrences[i].pass))==0)
+                    return state.occurrences[i].executions++;
+            if(state.occurrence_count>=kMaxPassOccurrences)
+                return UINT32_MAX;
+            PassOccurrence &occ=state.occurrences[state.occurrence_count++];
+            ::snprintf(occ.pass,sizeof(occ.pass),"%s",pass);
+            return occ.executions++;
+        }
+
+        void RecordMemberCopy(ExecutorState &state,ActiveRequest &ar,
+                              uint32_t point_index,uint32_t occurrence,
+                              uint32_t buffer_index,uint32_t chunk_index,
+                              const DSQ::MemberRuntime &runtime,
+                              uint64_t resource_id,uint64_t generation,
+                              uint64_t offset,uint64_t size)
+        {
+            const int member=DSQ::OpenMember(ar.summary.request_id,ar.summary.frame_index,
+                                             point_index,occurrence,buffer_index,chunk_index,runtime);
+            if(member<0)
+                return;     // 过滤不匹配/去重/取消/预算：状态机已处理，不产生任何 GPU 工作
+            const uint32_t member_index=static_cast<uint32_t>(member);
+
+            const uint64_t chunk_offset=static_cast<uint64_t>(chunk_index)*DSQ::kMaxChunkBytes;
+            const uint64_t remaining=size-chunk_offset;
+            const uint64_t chunk_bytes=remaining<DSQ::kMaxChunkBytes?remaining:DSQ::kMaxChunkBytes;
+            const uint64_t src_offset=offset+chunk_offset;
+
+            // 边界复核：冻结身份 vs 当前注册表。各调用独立持锁，绝不嵌套（锁序 DCQ→DSQ）。
+            CaptureBufferInfo info;
+            const char *fail_error=nullptr;
+            if(!DebugCaptureQueue::GetBufferInfo(resource_id,info) || !info.registered)
+                fail_error="unknown_resource";
+            else if(info.generation!=generation)
+                fail_error="resource_generation_changed";
+            else if(!info.has_buffer || info.unavailable_reason)
+                fail_error="buffer_unavailable";
+            else if(!info.transfer_src)
+                fail_error="transfer_src_missing";
+            else if(src_offset+chunk_bytes>info.size)
+                fail_error="range_invalid";
+
+            DeviceBuffer *source=nullptr;
+            if(!fail_error)
+            {
+                source=DebugCaptureQueue::AcquireSnapshotSource(resource_id,generation);
+                if(!source)
+                    fail_error="resource_generation_changed";
+            }
+            if(fail_error)
+            {
+                DSQ::FailMember(ar.summary.request_id,member_index,fail_error);
+                ++state.stats.members_failed;
+                return;
+            }
+
+            // 先转移为 Recorded（取消/过期在此拒绝），再产生任何 GPU 工作
+            if(!DSQ::RecordMember(ar.summary.request_id,member_index))
+                return;
+
+            if(state.entry_count>=kMaxEntries || ar.staging_bytes+chunk_bytes>DSQ::kMaxRequestBytes)
+            {
+                DSQ::FailMember(ar.summary.request_id,member_index,"budget_exceeded");
+                ++state.stats.members_failed;
+                return;
+            }
+
+            VulkanDevice *device=VulkanDevice::FromDevice(source->GetVkDevice());
+            DeviceBuffer *staging=device?device->CreateBuffer(
+                ObjectNameBuilder(AnsiString("BufferSnapshot:Staging")),
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT,chunk_bytes,chunk_bytes,nullptr,
+                BufferAllocPolicy::Readback,SharingMode::Exclusive):nullptr;
+            if(!staging)
+            {
+                DSQ::FailMember(ar.summary.request_id,member_index,"readback_failed");
+                ++state.stats.members_failed;
+                return;
+            }
+            ar.staging_bytes+=chunk_bytes;
+            ++state.stats.staging_created;
+
+            // Capture 来源的 barrier+copy 录进同一命令缓冲；随后恢复原来源
+            const SyncBarrierOrigin prev_origin=SyncTrace::GetOrigin();
+            SyncTrace::SetOrigin(SyncBarrierOrigin::Capture);
+
+            VkBufferMemoryBarrier2 pre{};
+            pre.sType=VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+            pre.srcStageMask=VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            pre.srcAccessMask=VK_ACCESS_2_MEMORY_WRITE_BIT;
+            pre.dstStageMask=VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            pre.dstAccessMask=VK_ACCESS_2_TRANSFER_READ_BIT;
+            pre.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+            pre.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+            pre.buffer=source->GetBuffer();
+            pre.offset=src_offset;
+            pre.size=chunk_bytes;
+            VkDependencyInfo pre_dep{};
+            pre_dep.sType=VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            pre_dep.bufferMemoryBarrierCount=1;
+            pre_dep.pBufferMemoryBarriers=&pre;
+            state.active_cmd->PipelineBarrier2(&pre_dep);
+
+            VkBufferCopy region{};
+            region.srcOffset=src_offset;
+            region.dstOffset=0;
+            region.size=chunk_bytes;
+            vkCmdCopyBuffer(*state.active_cmd,source->GetBuffer(),staging->GetBuffer(),1,&region);
+
+            VkBufferMemoryBarrier2 post{};
+            post.sType=VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+            post.srcStageMask=VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            post.srcAccessMask=VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            post.dstStageMask=VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            post.dstAccessMask=VK_ACCESS_2_MEMORY_READ_BIT|VK_ACCESS_2_MEMORY_WRITE_BIT;
+            post.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+            post.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+            post.buffer=source->GetBuffer();
+            post.offset=src_offset;
+            post.size=chunk_bytes;
+            VkDependencyInfo post_dep{};
+            post_dep.sType=VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            post_dep.bufferMemoryBarrierCount=1;
+            post_dep.pBufferMemoryBarriers=&post;
+            state.active_cmd->PipelineBarrier2(&post_dep);
+
+            SyncTrace::SetOrigin(prev_origin);
+            ++state.stats.copies_recorded;
+
+            PendingEntry &e=state.entries[state.entry_count++];
+            e.request_id=ar.summary.request_id;
+            e.member_index=member_index;
+            e.frame_token=state.active_frame_token;
+            e.cmd=state.active_cmd;
+            e.staging=staging;
+            e.staging_bytes=chunk_bytes;
+            e.queue=nullptr;
+            e.submit_serial=0;
+            e.fence_index=0;
+            e.submitted=false;
+            e.orphaned=false;
+        }
+
+        /// 中止活动帧：未提交成员显式失败 + AbortFrame 关闭帧作用域
+        void AbortActiveFrame(ExecutorState &state,const char *error)
+        {
+            for(uint32_t i=0;i<state.entry_count;)
+            {
+                if(!state.entries[i].submitted)
+                    FailEntry(state,i,error);
+                else
+                    ++i;
+            }
+            for(uint32_t r=0;r<state.request_count;++r)
+                DSQ::AbortFrame(state.requests[r].summary.request_id,
+                                state.requests[r].summary.frame_index,error);
+            state.active_frame_token=0;
+            state.active_cmd=nullptr;
+            state.request_count=0;
+            state.occurrence_count=0;
+        }
+    }//anonymous namespace
+
+    uint64_t DebugSnapshotGPU::BeginFrame(uint64_t world_id,uint64_t capture_epoch_id,
+                                          uint64_t world_frame_serial,uint32_t frame_slot,
+                                          RenderCmdBuffer *cmd)
+    {
+        if(!ULRE_DEBUG_ON(DebugBridge))
+            return 0;
+        ExecutorState &state=State();
+        Poll();
+        if(!cmd || !capture_epoch_id || !world_frame_serial)
+            return 0;
+
+        // 上一帧未 End（放弃或跨世界接管）：显式中止旧帧，绝不静默丢弃
+        if(state.active_frame_token)
+            AbortActiveFrame(state,"record_aborted");
+
+        DSQ::ActiveRequest collected[DSQ::kMaxInFlight];
+        const uint32_t n=DSQ::CollectActiveRequests(collected,DSQ::kMaxInFlight);
+        if(!n)
+            return 0;     // 无请求：不起帧、零 GPU 工作
+
+        DSQ::FrameIdentity identity{};
+        identity.capture_epoch_id=capture_epoch_id;
+        identity.world_frame_serial=world_frame_serial;
+        identity.frame_slot=frame_slot;
+
+        uint32_t armed=0;
+        for(uint32_t i=0;i<n;++i)
+        {
+            if(collected[i].world_id!=world_id)
+                continue;
+            if(!DSQ::ArmFrame(collected[i].request_id,collected[i].frame_index,identity))
+                continue;
+            ActiveRequest &ar=state.requests[armed];
+            ar.summary=collected[i];
+            ar.staging_bytes=0;
+            for(uint32_t p=0;p<collected[i].point_count && p<DSQ::kMaxPoints;++p)
+                DSQ::GetPointSelection(collected[i].request_id,p,ar.points[p]);
+            ++armed;
+        }
+        if(!armed)
+            return 0;
+
+        DSQ::RegisterWorld(world_id);
+        state.request_count=armed;
+        state.occurrence_count=0;
+        state.active_cmd=cmd;
+        state.active_frame_token=state.next_frame_token++;
+        return state.active_frame_token;
+    }
+
+    void DebugSnapshotGPU::RecordComputeAfter(RenderCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    {
+        if(!ULRE_DEBUG_ON(DebugBridge))
+            return;
+        ExecutorState &state=State();
+        if(!state.active_frame_token || !cmd || cmd!=state.active_cmd || !pass_name || !pass_name[0])
+            return;
+        if(!state.request_count)
+            return;
+
+        const uint32_t occurrence=NextOccurrence(state,pass_name);
+        if(occurrence==UINT32_MAX)
+        {
+            GLogWarning("[SnapshotGPU] pass occurrence table full, skip '%s'",pass_name);
+            return;
+        }
+
+        DSQ::MemberRuntime runtime{};
+        runtime.pass_ordinal=pass_ordinal;
+        ::snprintf(runtime.boundary_detail,sizeof(runtime.boundary_detail),"scheduler.compute.after_record");
+        runtime.render_target_id=0;
+        runtime.cascade=DSQ::kNoFilter;
+        runtime.camera_row=DSQ::kNoFilter;
+
+        for(uint32_t r=0;r<state.request_count;++r)
+        {
+            ActiveRequest &ar=state.requests[r];
+            for(uint32_t p=0;p<ar.summary.point_count;++p)
+            {
+                const DSQ::PointSelection &point=ar.points[p];
+                if(point.boundary!=DSQ::Boundary::After)
+                    continue;
+                if(::strncmp(point.pass,pass_name,sizeof(point.pass))!=0)
+                    continue;
+                for(uint32_t b=0;b<ar.summary.buffer_count;++b)
+                {
+                    uint64_t resource_id=0,generation=0,offset=0,size=0;
+                    uint32_t chunk_count=0;
+                    if(!DSQ::GetFrozenBuffer(ar.summary.request_id,b,resource_id,generation,offset,size,chunk_count))
+                        continue;
+                    for(uint32_t c=0;c<chunk_count;++c)
+                        RecordMemberCopy(state,ar,p,occurrence,b,c,runtime,
+                                         resource_id,generation,offset,size);
+                }
+            }
+        }
+    }
+
+    void DebugSnapshotGPU::OnSubmit(RenderCmdBuffer *cmd,DeviceQueue *queue,bool success)
+    {
+        if(!ULRE_DEBUG_ON(DebugBridge))
+            return;
+        ExecutorState &state=State();
+        if(!cmd)
+            return;
+        for(uint32_t i=0;i<state.entry_count;)
+        {
+            PendingEntry &e=state.entries[i];
+            if(e.cmd!=cmd || e.submitted)
+            {
+                ++i;
+                continue;
+            }
+            if(!success || !queue)
+            {
+                // 提交失败：命令从未执行，staging 可立即释放
+                FailEntry(state,i,(queue && queue->IsDeviceLost())?"device_lost":"submission_failed");
+                continue;
+            }
+            e.queue=queue;
+            e.submit_serial=queue->GetSubmitCount();
+            e.fence_index=queue->GetLastSubmittedFenceIndex();
+            e.submitted=true;
+            DSQ::SubmitEvidence evidence{};
+            evidence.cmd_token=e.frame_token;
+            evidence.queue_token=QueueToken(state,queue);
+            evidence.submission_serial=e.submit_serial;
+            evidence.completion_serial=e.fence_index;
+            if(!DSQ::SubmitMember(e.request_id,e.member_index,evidence))
+                e.orphaned=true;    // 请求已终态/过期：完成证明后直接退役，不发布
+            ++i;
+        }
+    }
+
+    void DebugSnapshotGPU::EndFrame(uint64_t frame_token)
+    {
+        ExecutorState &state=State();
+        if(!frame_token || frame_token!=state.active_frame_token)
+            return;
+        // 帧已结束仍无提交证据的成员：本帧不会再提交，显式失败
+        for(uint32_t i=0;i<state.entry_count;)
+        {
+            PendingEntry &e=state.entries[i];
+            if(!e.submitted && e.frame_token==frame_token)
+                FailEntry(state,i,"submission_failed");
+            else
+                ++i;
+        }
+        for(uint32_t r=0;r<state.request_count;++r)
+            DSQ::CloseFrame(state.requests[r].summary.request_id,state.requests[r].summary.frame_index);
+        state.active_frame_token=0;
+        state.active_cmd=nullptr;
+        state.request_count=0;
+        state.occurrence_count=0;
+        Poll();
+    }
+
+    void DebugSnapshotGPU::OnRecordAborted(uint64_t frame_token)
+    {
+        ExecutorState &state=State();
+        if(!frame_token || frame_token!=state.active_frame_token)
+            return;
+        AbortActiveFrame(state,"record_aborted");
+    }
+
+    void DebugSnapshotGPU::Poll()
+    {
+        ExecutorState &state=State();
+        for(uint32_t i=0;i<state.entry_count;)
+        {
+            PendingEntry &e=state.entries[i];
+            if(!e.submitted || !e.queue)
+            {
+                ++i;
+                continue;
+            }
+            if(e.queue->IsDeviceLost())
+            {
+                // device lost ⇒ 在途工作全部作废、GPU 空闲，可安全退役
+                FailEntry(state,i,"device_lost");
+                continue;
+            }
+            if(!e.queue->IsSubmissionComplete(e.submit_serial,e.fence_index))
+            {
+                ++i;
+                continue;
+            }
+
+            // 完成证明成立：回读→发布→退役。任何失败都显式报成员错误。
+            bool published=false;
+            if(!e.orphaned && DSQ::CompleteMember(e.request_id,e.member_index))
+            {
+                IGPUBuffer *gpu=e.staging->GetGPUBuffer();
+                void *mapped=gpu?gpu->Map(0,e.staging_bytes):nullptr;
+                if(mapped)
+                {
+                    DeviceMemory *memory=e.staging->GetMemory();
+                    if(memory && memory->InvalidateMapped())
+                    {
+                        published=DSQ::PublishMember(e.request_id,e.member_index,mapped,e.staging_bytes);
+                        if(!published)
+                            DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
+                    }
+                    else
+                        DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
+                    gpu->Unmap();
+                }
+                else
+                    DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
+            }
+            if(published)
+                ++state.stats.members_published;
+            else
+                ++state.stats.members_failed;
+            RemoveEntry(state,i);
+        }
+    }
+
+    void DebugSnapshotGPU::Shutdown()
+    {
+        ExecutorState &state=State();
+        if(state.active_frame_token)
+            AbortActiveFrame(state,"record_aborted");
+        // 退出路径允许阻塞：逐队列排空后按完成证明发布/退役
+        for(uint32_t i=0;i<state.entry_count;++i)
+        {
+            PendingEntry &e=state.entries[i];
+            if(e.submitted && e.queue)
+                e.queue->WaitQueue();
+        }
+        Poll();
+        for(uint32_t i=0;i<state.entry_count;)
+        {
+            PendingEntry &e=state.entries[i];
+            if(!e.submitted)
+                FailEntry(state,i,"record_aborted");
+            else if(e.queue && e.queue->IsDeviceLost())
+                FailEntry(state,i,"device_lost");
+            else
+            {
+                // WaitQueue 后仍无法证明完成：绝不提前释放，留给设备销毁回收
+                GLogError("[SnapshotGPU] shutdown: member %u of request %llu unproven, staging retained",
+                          e.member_index,static_cast<unsigned long long>(e.request_id));
+                ++i;
+            }
+        }
+    }
+
+    void DebugSnapshotGPU::GetStats(Stats &out)
+    {
+        out=State().stats;
+    }
+
+    void DebugSnapshotGPU::Reset()
+    {
+        ExecutorState &state=State();
+        for(uint32_t i=0;i<state.entry_count;++i)
+            state.entries[i].staging=nullptr;
+        state.entry_count=0;
+        state.active_frame_token=0;
+        state.active_cmd=nullptr;
+        state.request_count=0;
+        state.occurrence_count=0;
+        state.queue_tokens.Clear();
+        state.next_queue_token=1;
+        state.next_frame_token=1;
+        state.stats=Stats{};
+    }
+}//namespace hgl::graph

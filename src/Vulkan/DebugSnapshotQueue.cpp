@@ -1230,6 +1230,66 @@ namespace hgl::graph
         return true;
     }
 
+    // ── 执行器查询入口（渲染线程）──────────────────────────────────────────
+
+    uint32_t DebugSnapshotQueue::CollectActiveRequests(ActiveRequest *out,uint32_t max_count)
+    {
+        if(!out || !max_count)
+            return 0;
+        SnapshotState &state=State();
+        hgl::MutexLock lock(&state.lock);
+        SweepExpiredLocked(state);
+        uint32_t count=0;
+        for(const SnapshotRequest &req:state.requests)
+        {
+            if(!req.request_id || req.expired || IsTerminal(req.state) || req.cancel_requested)
+                continue;
+            uint32_t frame_index=UINT32_MAX;
+            for(uint32_t f=0;f<req.input.frame_count;++f)
+                if(!req.frames[f].armed && !req.frames[f].closed)
+                { frame_index=f; break; }
+            if(frame_index==UINT32_MAX)
+                continue;
+            out[count].request_id=req.request_id;
+            out[count].world_id=req.input.world_id;
+            out[count].frame_index=frame_index;
+            out[count].point_count=req.input.point_count;
+            out[count].buffer_count=req.input.buffer_count;
+            if(++count>=max_count)
+                break;
+        }
+        return count;
+    }
+
+    bool DebugSnapshotQueue::GetPointSelection(uint64_t request_id,uint32_t point_index,PointSelection &out)
+    {
+        SnapshotState &state=State();
+        hgl::MutexLock lock(&state.lock);
+        const SnapshotRequest *req=FindRequest(state,request_id);
+        if(!req || point_index>=req->input.point_count)
+            return false;
+        out=req->input.points[point_index];
+        return true;
+    }
+
+    bool DebugSnapshotQueue::GetFrozenBuffer(uint64_t request_id,uint32_t buffer_index,
+                                             uint64_t &resource_id,uint64_t &generation,
+                                             uint64_t &offset,uint64_t &size,uint32_t &chunk_count)
+    {
+        SnapshotState &state=State();
+        hgl::MutexLock lock(&state.lock);
+        const SnapshotRequest *req=FindRequest(state,request_id);
+        if(!req || buffer_index>=req->input.buffer_count)
+            return false;
+        const BufferSelection &sel=req->input.buffers[buffer_index];
+        resource_id=sel.resource_id;
+        generation=sel.generation;
+        offset=sel.offset;
+        size=sel.size;
+        chunk_count=req->chunk_counts[buffer_index];
+        return true;
+    }
+
     void DebugSnapshotQueue::Reset()
     {
         SnapshotState &state=State();

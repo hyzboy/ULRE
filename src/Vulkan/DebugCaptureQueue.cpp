@@ -1193,6 +1193,20 @@ namespace hgl::graph
         return true;
     }
 
+    DeviceBuffer *DebugCaptureQueue::AcquireSnapshotSource(uint64_t resource_id,uint64_t generation)
+    {
+        QueueState &queue=Queue();
+        hgl::MutexLock lock(&queue.lock);
+        const Target *target=FindTarget(queue,resource_id);
+        if(!target || target->source!=Source::Buffer)
+            return nullptr;
+        if(target->buffer_generation!=generation || !target->buffer)
+            return nullptr;
+        if(!(target->buffer_usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT) || target->buffer_unavailable_reason)
+            return nullptr;
+        return target->buffer;
+    }
+
     AnsiString DebugCaptureQueue::GetBuffersJSON()
     {
         QueueState &queue=Queue();

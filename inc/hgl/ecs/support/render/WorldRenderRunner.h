@@ -70,6 +70,10 @@ namespace hgl::ecs
         ValueArray<uint32_t> test_mrt_executed_steps;
         /// 冻结快照的自增帧代次（供捕获/SyncTrace 关联同一帧的配置内容）。
         uint64_t fixed_path_frame_serial = 0u;
+        /// 托管帧起点的捕获代次（P2 快照帧关联；先于一切帧内工作自增）。
+        uint64_t capture_epoch_id = 0u;
+        /// 本帧 DebugSnapshotGPU 帧令牌；0=本帧无快照工作。
+        uint64_t snapshot_frame_token = 0u;
         /// 上一次冻结失败的稳定原因；只在原因变化时告警，避免逐帧刷屏。
         FixedPathValidation last_fixed_path_invalid_status = FixedPathValidation::Ok;
 

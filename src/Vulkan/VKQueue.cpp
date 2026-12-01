@@ -167,6 +167,23 @@ bool DeviceQueue::IsLastSubmitComplete() const
     return result==VK_SUCCESS;
 }
 
+bool DeviceQueue::IsSubmissionComplete(const uint64_t submit_serial,const uint32_t fence_index) const
+{
+    if(device_lost || !submit_serial || submit_serial>submit_count)
+        return false;
+    if(!fence_list || fence_index>=fence_count || !fence_list[fence_index])
+        return false;
+
+    // 环槽位已被后续成功提交复用：Submit 复用前等待并确认了旧信号 ⇒ 旧提交必完成。
+    if(submit_count>=submit_serial+static_cast<uint64_t>(fence_count))
+        return true;
+
+    const Fence *f=fence_list[fence_index];
+    if(!f->queue_submitted)
+        return false;
+    return f->GetStatus()==VK_SUCCESS;
+}
+
 bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                          const SemaphoreSubmit *signals,const uint32_t signal_count)

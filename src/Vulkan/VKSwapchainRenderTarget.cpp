@@ -6,6 +6,7 @@
 #include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/DebugSnapshotGPU.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
@@ -294,6 +295,8 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         LogError("SwapchainRenderTarget: queue submit failed (slot=%u image=%u)",
                  current_slot, acquired_image);
         acquire_window_open = false;
+        // P2：提交失败 ⇒ 快照成员显式失败并立即释放 staging（命令从未执行）。
+        DebugSnapshotGPU::OnSubmit(image?image->cmd_buf:nullptr,slot.queue,false);
         if(debug_capture_target)
             DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
         if(frame_submission_failed)
@@ -304,6 +307,9 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     // 队列提交成功是**独立事实**：此后无论 present 成败、交换链是否重建，
     // GPU 都已接收本帧命令（trace / 历史提交 / R2 状态发布以此为事实来源）。
     queue_submit_status = SyncSubmitStatus::Submitted;
+
+    // P2：绑定真实提交证据（提交序号+栅栏下标）；完成证明前绝不释放 staging。
+    DebugSnapshotGPU::OnSubmit(image->cmd_buf,slot.queue,true);
 
     // GPU 查询：本帧已提交 = 帧边界（fence 环位供将来按帧等待；内部随即做一次
     // 非阻塞回收，早完成的帧更早进历史）
