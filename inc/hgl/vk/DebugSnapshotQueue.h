@@ -230,6 +230,8 @@ namespace hgl::graph
 
         /// 测试用：清空全部请求/注册并删除本模块写出的文件。
         static void Reset();
+        /// 测试用：立即过期一个终态请求（等价 TTL 清扫的过期分支），用于验证过期槽回收。
+        static void ForceExpireForTest(uint64_t request_id);
 
     private:
         DebugSnapshotQueue()=delete;

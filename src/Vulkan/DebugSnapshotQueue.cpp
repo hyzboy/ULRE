@@ -675,6 +675,13 @@ namespace hgl::graph
             for(SnapshotRequest &req:state.requests)
                 if(!req.request_id) { slot=&req; break; }
             if(!slot)
+            {
+                // 过期槽有界回收（§6）：TTL 清扫已删文件、仅保留 capture_expired 可查询性；
+                // 无空槽时复用过期槽，避免过期请求永久占满配额导致后续请求恒 queue_full。
+                for(SnapshotRequest &req:state.requests)
+                    if(req.expired) { slot=&req; break; }
+            }
+            if(!slot)
             { fail="queue_full"; break; }
 
             *slot=SnapshotRequest{};
@@ -1312,6 +1319,18 @@ namespace hgl::graph
         size=sel.size;
         chunk_count=req->chunk_counts[buffer_index];
         return true;
+    }
+
+    void DebugSnapshotQueue::ForceExpireForTest(uint64_t request_id)
+    {
+        SnapshotState &state=State();
+        hgl::MutexLock lock(&state.lock);
+        SnapshotRequest *req=FindRequest(state,request_id);
+        if(!req || req->expired || !IsTerminal(req->state))
+            return;
+        DeleteRequestFiles(*req);
+        req->expired=true;
+        req->error="capture_expired";
     }
 
     void DebugSnapshotQueue::Reset()

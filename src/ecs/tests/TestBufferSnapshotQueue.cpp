@@ -998,6 +998,44 @@ int main()
         f.Teardown();
     }
 
+    // ── 19. 过期槽回收：capture_expired 可查询；无空槽时复用过期槽 ─────────
+    {
+        Fixture f;
+        CHECK(f.Setup(),19);
+        DSQ::RequestInput in=MakeInput(Fixture::kWorld,"ShadowCull",DSQ::Boundary::After,
+                                       f.cmds,f.cmds_gen,0,64);
+        uint64_t ids[DSQ::kMaxRetained];
+        for(uint32_t i=0;i<DSQ::kMaxRetained;++i)
+        {
+            const char *err=nullptr;
+            ids[i]=DSQ::Request(in,&err);
+            CHECK(ids[i]!=0,19);
+            CHECK(DSQ::ArmFrame(ids[i],0,Frame(11,100+i,3)),19);
+            DSQ::MemberRuntime rt{};
+            CHECK(DSQ::OpenMember(ids[i],0,0,0,0,0,rt)==0,19);
+            CHECK(DriveMember(ids[i],0,g_pattern,64),19);
+            CHECK(DSQ::CloseFrame(ids[i],0),19);
+            DSQ::RequestState st{};
+            CHECK(DSQ::GetState(ids[i],st,nullptr) && st==DSQ::RequestState::Succeeded,19);
+        }
+        // 8 槽全部终态但未过期、未释放：配额诚实耗尽
+        CHECK(ExpectReject(in,"queue_full"),19);
+        // TTL 过期：文件删除、capture_expired 仍可查询
+        for(uint32_t i=0;i<DSQ::kMaxRetained;++i)
+        {
+            DSQ::ForceExpireForTest(ids[i]);
+            CHECK(Has(DSQ::GetStatusJSON(ids[i]),"capture_expired"),19);
+        }
+        // 无空槽但有过期槽：新请求必须复用过期槽而非永久 queue_full
+        const char *err=nullptr;
+        const uint64_t fresh=DSQ::Request(in,&err);
+        CHECK(fresh!=0,19);
+        CHECK(Has(DSQ::GetStatusJSON(ids[0]),"unknown_request"),19);  // 首个过期槽被复用
+        CHECK(DSQ::Cancel(fresh),19);
+        CHECK(DSQ::Release(fresh),19);
+        f.Teardown();
+    }
+
     hgl::debug::ClearOverrides();
     GLogInfo(u8"TestBufferSnapshotQueue: all buffer-snapshot CPU contracts hold");
     return 0;
