@@ -6,6 +6,7 @@
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/CameraInfo.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/DebugCaptureQueue.h>
 #include <hgl/common/DebugChannel.h>
 #include <hgl/log/Log.h>
 
@@ -90,6 +91,12 @@ void GlobalSSBOBufferRegistry::Release()
 
     if (global_addresses_table_buffer)
     {
+        // 先注销诊断注册，再释放缓冲（否则能力表/快照会持有悬空指针）。
+        if (global_addresses_capture_id)
+        {
+            DebugCaptureQueue::UnregisterTarget(global_addresses_capture_id);
+            global_addresses_capture_id = 0;
+        }
         if (auto *gc = GetGraphicsContext())
         {
             if (auto *bm = gc->GetBufferManager())
@@ -99,7 +106,14 @@ void GlobalSSBOBufferRegistry::Release()
     }
 
     for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
+    {
+        if (pool_capture_ids[index])
+        {
+            DebugCaptureQueue::UnregisterTarget(pool_capture_ids[index]);
+            pool_capture_ids[index] = 0;
+        }
         pools[index].Reset();
+    }
 
     initialized = false;
 }
@@ -123,6 +137,11 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
         GLogError("[GlobalSSBOBufferRegistry] Pool creation failed: %s", config.name);
         return false;
     }
+
+    // P4：行池缓冲（CreateArenaBuffer，含 TRANSFER_SRC）接入诊断快照能力表。
+    // 设备级全局资源 ⇒ owner_world=0；DebugBridge 关闭时 RegisterBuffer 内部直接返回 0。
+    pool_capture_ids[static_cast<uint32_t>(config.type)] =
+        DebugCaptureQueue::RegisterBuffer(pool->GetBuffer(), pool_name.c_str());
 
     return true;
 }
@@ -191,6 +210,10 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
         global_addresses_slots[slot] = GlobalAddressesSlot{};
 
     CommitAllSlots();
+
+    // P4：全局地址表（CreateSSBO，含 TRANSFER_SRC）接入诊断快照能力表（设备级 ⇒ owner_world=0）。
+    global_addresses_capture_id =
+        DebugCaptureQueue::RegisterBuffer(global_addresses_table_buffer, "GlobalAddressesTable");
 
     return true;
 }

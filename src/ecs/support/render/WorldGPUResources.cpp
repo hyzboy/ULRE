@@ -15,6 +15,7 @@
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/buffer/StructView.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/DebugCaptureQueue.h>
 #include <hgl/log/Log.h>
 #include <cstring>
 #include <cstdio>
@@ -138,12 +139,23 @@ namespace hgl::ecs
         {
             if (world_addresses_buffer)
             {
+                // 先注销诊断注册，再释放缓冲（避免能力表/快照持有悬空指针）。
+                if (world_addresses_capture_id)
+                {
+                    graph::DebugCaptureQueue::UnregisterTarget(world_addresses_capture_id);
+                    world_addresses_capture_id = 0;
+                }
                 bm->Release(world_addresses_buffer);
                 world_addresses_buffer = nullptr;
             }
 
             if (entity_gpu_buffer)
             {
+                if (entity_gpu_capture_id)
+                {
+                    graph::DebugCaptureQueue::UnregisterTarget(entity_gpu_capture_id);
+                    entity_gpu_capture_id = 0;
+                }
                 bm->Release(entity_gpu_buffer);
                 entity_gpu_buffer = nullptr;
             }
@@ -210,6 +222,11 @@ namespace hgl::ecs
         }
 
         world_addresses_table->Commit();
+
+        // P4：世界地址表（CreateSSBO，含 TRANSFER_SRC）接入诊断快照能力表。
+        world_addresses_capture_id = graph::DebugCaptureQueue::RegisterBuffer(
+            world_addresses_buffer,
+            (AnsiString("World:") + world_name + ":AddressesTable").c_str());
 
         if (!InitializeEntityGPUTable())
             return false;
@@ -338,6 +355,11 @@ namespace hgl::ecs
         }
 
         entity_gpu_view->Commit();
+
+        // P4：实体行表（CreateSSBO，含 TRANSFER_SRC）接入诊断快照能力表。
+        entity_gpu_capture_id = graph::DebugCaptureQueue::RegisterBuffer(
+            entity_gpu_buffer,
+            (AnsiString("World:") + world_name + ":EntityGPUTable").c_str());
 
         GLogInfo("[WorldGPUResources] 实体行表就绪：%s  %u 行 × %zu B = %zu KB／份 × %u 份（帧槽）= %zu KB，"
                 "帧槽 0 基址=0x%llX（消费者：GPU 剔除读实体行；每帧地址=基址+帧槽×每份字节，"

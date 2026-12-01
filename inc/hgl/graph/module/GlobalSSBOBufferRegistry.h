@@ -95,6 +95,12 @@ private:
     uint64_t      global_addresses_addr = 0;      ///< 表**第 0 槽**基址；第 n 槽 = 基址 + n*槽步长
     bool initialized = false;
 
+    /// P4 诊断快照注册 id（DebugBridge 关闭时恒为 0）。设备级全局资源 ⇒ owner_world=0。
+    /// Release 时**先注销再释放缓冲**，避免能力表/快照持有悬空 buffer 指针；注册/注销
+    /// 均在渲染线程（见 DebugCaptureQueue 生命周期契约）。
+    uint64_t pool_capture_ids[GlobalSSBOTypeCount]{};
+    uint64_t global_addresses_capture_id = 0;
+
     /// CPU 侧镜像：全局字段（所有帧槽相同）+ 每帧槽字段（sky / viewport / shadow 地址）。
     /// 写表时按槽组合 —— 表本体只有一份，槽靠「基址 + 槽号*槽步长」切分。
     GlobalAddresses global_addresses_global{};

@@ -68,6 +68,13 @@ namespace hgl::ecs
         graph::DeviceBuffer *shadow_info_buffer = nullptr;
         uint64_t shadow_info_addr = 0;
 
+        /// P4 诊断快照注册 id（DebugBridge 关闭时恒为 0）。仅接入 P0 §2.3 点名的
+        /// 世界地址表与实体行表；逐 world 资源以 name 中的 world_name 区分，owner_world=0
+        /// 与既有逐 world cull 缓冲注册口径一致。Release 时先注销再释放缓冲（渲染线程，
+        /// 见 DebugCaptureQueue 生命周期契约）。
+        uint64_t world_addresses_capture_id = 0;
+        uint64_t entity_gpu_capture_id = 0;
+
     public:
         explicit WorldGPUResources(WorldRenderEnvironment *environment = nullptr,
                                    WorldEntityRenderState *entity_render_state = nullptr,

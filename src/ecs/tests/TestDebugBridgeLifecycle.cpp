@@ -973,6 +973,52 @@ int main()
     if(!server.StartServer())
         return 9;
     server.StopServer();
+
+    // ── P4 能力表不可用原因：缺 TRANSFER_SRC 的已注册缓冲在能力表标记
+    //    transfer_src_missing（与快照拒绝原因一致）；所有者显式原因优先；
+    //    含 SRC 的缓冲不带该原因。逐对象判据，避免跨对象误匹配。──
+    {
+        using Queue=hgl::graph::DebugCaptureQueue;
+        const uint64_t no_src=Queue::RegisterBufferMeta(
+            "cap_no_src",4096,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
+                |VK_BUFFER_USAGE_TRANSFER_DST_BIT,0);
+        const uint64_t with_src=Queue::RegisterBufferMeta(
+            "cap_with_src",4096,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,0);
+        const uint64_t blocked=Queue::RegisterBufferMeta(
+            "cap_blocked",4096,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,0,
+            "boundary_unsupported");
+        if(!no_src || !with_src || !blocked)
+            return 130;
+        const hgl::AnsiString json=Queue::GetBuffersJSON();
+        const char *j=json.c_str();
+        // 缓冲对象内无嵌套对象 ⇒ 名字之后第一个 '}' 即该对象结尾。
+        auto obj_has=[&](const char *name,const char *needle)->bool{
+            const char *p=::strstr(j,name);
+            if(!p) return false;
+            const char *end=::strchr(p,'}');
+            if(!end) return false;
+            const char *q=::strstr(p,needle);
+            return q && q<end;
+        };
+        if(!obj_has("\"name\":\"cap_no_src\"","\"transfer_src\":false")
+          || !obj_has("\"name\":\"cap_no_src\"","\"unavailable_reason\":\"transfer_src_missing\"")
+          || !obj_has("\"name\":\"cap_no_src\"","\"available\":false"))
+            return 131;
+        if(!obj_has("\"name\":\"cap_with_src\"","\"transfer_src\":true")
+          || obj_has("\"name\":\"cap_with_src\"","transfer_src_missing")
+          || !obj_has("\"name\":\"cap_with_src\"","\"available\":true"))
+            return 132;
+        if(!obj_has("\"name\":\"cap_blocked\"","\"unavailable_reason\":\"boundary_unsupported\"")
+          || obj_has("\"name\":\"cap_blocked\"","transfer_src_missing"))
+            return 133;
+        Queue::UnregisterTarget(no_src);
+        Queue::UnregisterTarget(with_src);
+        Queue::UnregisterTarget(blocked);
+    }
+
     hgl::debug::ClearOverrides();
 #endif
     return 0;

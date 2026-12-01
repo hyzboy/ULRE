@@ -25,7 +25,10 @@ namespace hgl::graph
         /// 捕获目标注册表容量。渲染目标（swapchain/离屏/调试视图）与 DeviceBuffer 共用
         /// 同一注册表：实测一个示例即可占用 20+ 槽（约 12 个 cull/HZB/诊断缓冲 + 各类离屏
         /// 目标与 swapchain），旧值 16 在启动时必然耗尽并使缓冲捕获整体不可用。
-        constexpr uint32_t kMaxTargets=64;
+        // P4：按 P0 §2.3 表接入全局行池/地址表与逐 world 实体/地址表后，注册目标数
+        // 显著增加（多 world × 逐 world cull 缓冲 + 全局池）。64 槽在多 world 场景会
+        // 耗尽，扩到 128 以容纳完整可安全注册资源表（容量为实现目标，见设计 §8）。
+        constexpr uint32_t kMaxTargets=128;
         constexpr uint32_t kMaxRequests=16;
         constexpr uint32_t kMaxQueueTimeoutMs=30000;
         constexpr uint64_t kMaxCaptureBytes=256ull*1024*1024;
@@ -1230,12 +1233,20 @@ namespace hgl::graph
                 json+=AnsiString::numberOf(target.buffer_usage);
                 json+=",\"owner_world\":";
                 json+=AnsiString::numberOf(target.buffer_owner_world);
+                const bool transfer_src=(target.buffer_usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT)!=0;
                 json+=",\"transfer_src\":";
-                json+=(target.buffer_usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT)?"true":"false";
-                if(target.buffer_unavailable_reason)
+                json+=transfer_src?"true":"false";
+                // 能力表明确不可用原因：显式原因优先；否则缺少 TRANSFER_SRC 的已注册
+                // 缓冲标记 transfer_src_missing（与快照拒绝原因一致，见
+                // DebugSnapshotQueue::CollectAndArm）。仅对缓冲源生效——渲染目标的可读回性
+                // 由 format/layout 决定，不适用 usage 判据。
+                const char *reason=target.buffer_unavailable_reason;
+                if(!reason && !transfer_src && target.source==Source::Buffer)
+                    reason="transfer_src_missing";
+                if(reason)
                 {
                     json+=",\"unavailable_reason\":";
-                    AppendJSONString(json,target.buffer_unavailable_reason);
+                    AppendJSONString(json,reason);
                 }
                 if(target.buffer_width && target.buffer_height)
                 {
