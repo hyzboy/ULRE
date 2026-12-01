@@ -33,13 +33,16 @@ def _error(code, **extra):
 def _as_byte_count(value):
     """引擎 manifest 以十进制字符串编码 u64（AppendU64），故 byte_count 可能是字符串。
 
-    兼容非负整数与纯数字字符串；布尔/负数/非数字一律视为未发布（返回 None）。
+    兼容非负整数与纯 ASCII 数字字符串（u64 至多 20 位十进制）；布尔/负数/非数字/
+    超宽一律视为未发布（返回 None）。不得用 str.isdigit() 单独判定：它对 "²" 等
+    Unicode 数字返回 True 而 int() 抛 ValueError；超长数字串亦触发 Python 转换上限。
     """
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value if value >= 0 else None
-    if isinstance(value, str) and value.isdigit():
+    if (isinstance(value, str) and value.isascii() and value.isdigit()
+            and len(value) <= 20):
         return int(value)
     return None
 

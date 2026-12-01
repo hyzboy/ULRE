@@ -242,6 +242,32 @@ class BufferSnapshotRawTests(unittest.TestCase):
                     self.assertIs(result["valid"], False)
                     self.assertEqual(result["error"], code)
 
+    def test_byte_count_string_hostile_inputs(self):
+        # "²".isdigit() 为 True 但 int() 抛 ValueError；超长数字串触发 Python 转换上限。
+        # 两者必须判为未发布并显式报错，不得抛异常降级为通用 -32603。
+        self.assertIsNone(buffer_snapshot._as_byte_count("²"))
+        self.assertIsNone(buffer_snapshot._as_byte_count("12³"))
+        self.assertIsNone(buffer_snapshot._as_byte_count("9" * 5000))
+        self.assertEqual(buffer_snapshot._as_byte_count("16"), 16)
+        self.assertEqual(buffer_snapshot._as_byte_count("18446744073709551615"),
+                         18446744073709551615)
+        with tempfile.TemporaryDirectory() as tmp:
+            data = struct.pack("<4I", 1, 2, 3, 4)
+            path = _write_snapshot(tmp, "h.json", [(0, "h0.bin", data, _identity(size=16))])
+            with open(path, "r", encoding="utf-8") as handle:
+                manifest = json.load(handle)
+            for hostile in ("²", "9" * 5000):
+                manifest["members"][0]["byte_count"] = hostile
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump(manifest, handle)
+                result = buffer_snapshot.decode_buffer_snapshot(path, 0, view="uint32")
+                self.assertIs(result["valid"], False)
+                self.assertEqual(result["error"], "member_not_published")
+            is_error, payload = self.call("decode_buffer_snapshot",
+                                          {"manifest_path": path, "index": 0, "view": "uint32"})
+            self.assertTrue(is_error)
+            self.assertEqual(payload["error"], "member_not_published")
+
     def test_decode_budget_exceeded(self):
         with tempfile.TemporaryDirectory() as tmp:
             big = b"\x00" * (buffer_snapshot.MAX_DECODE_BYTES + 8)
