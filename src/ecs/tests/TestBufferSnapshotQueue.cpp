@@ -681,6 +681,28 @@ int main()
         CHECK(DSQ::GetState(id2,st,&state_err) && st==DSQ::RequestState::Failed,12);
         CHECK(state_err && ::strcmp(state_err,"record_aborted")==0,12);
         CHECK(DSQ::Release(id2),12);
+
+        // 帧中止不得冒充已提交成员失败：成员 0 已提交保留，按自身事实完成→发布；
+        // 未提交的成员 1 作废，最终组为 partial 而非整单 failed。
+        DSQ::RequestInput in3=MakeInput(Fixture::kWorld,"ShadowCull",DSQ::Boundary::After,
+                                        f.cmds,f.cmds_gen,0,64);
+        in3.buffer_count=2;
+        in3.buffers[1]=Buffer(f.visible,f.visible_gen,0,64);
+        const uint64_t id3=DSQ::Request(in3,&err);
+        CHECK(id3!=0,12);
+        CHECK(DSQ::ArmFrame(id3,0,Frame(11,22,3)),12);
+        DSQ::MemberRuntime rt3{};
+        CHECK(DSQ::OpenMember(id3,0,0,0,0,0,rt3)==0,12);
+        CHECK(DSQ::OpenMember(id3,0,0,0,1,0,rt3)==1,12);
+        CHECK(DSQ::RecordMember(id3,0),12);
+        CHECK(DSQ::SubmitMember(id3,0,Evidence()),12);
+        CHECK(DSQ::RecordMember(id3,1),12);
+        CHECK(DSQ::AbortFrame(id3,0,"record_aborted"),12);
+        CHECK(DSQ::GetState(id3,st,&state_err) && st==DSQ::RequestState::Submitted,12);
+        CHECK(DSQ::CompleteMember(id3,0),12);
+        CHECK(DSQ::PublishMember(id3,0,g_pattern,64),12);
+        CHECK(DSQ::GetState(id3,st,nullptr) && st==DSQ::RequestState::Partial,12);
+        CHECK(DSQ::Release(id3),12);
         f.Teardown();
     }
 

@@ -1223,6 +1223,10 @@ namespace hgl::graph
             Member &member=req->members[i];
             if(member.id.frame_index==frame_index && !IsMemberTerminal(member.state))
             {
+                // 已提交/已完成的成员按自身完成事实处理（继续走完成→发布/退休），
+                // 帧中止不得冒充其失败；只作废尚未提交的成员。
+                if(member.state==MemberState::Submitted || member.state==MemberState::GpuComplete)
+                    continue;
                 member.state=MemberState::Failed;
                 member.error=error?error:"record_aborted";
             }

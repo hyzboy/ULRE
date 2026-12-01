@@ -200,7 +200,8 @@ namespace hgl::graph
         static bool FailMember(uint64_t request_id,uint32_t member_index,const char *error);
         /// 帧作用域关闭：未执行的 pass 成员置 Missing(pass_not_executed)，冻结 occurrence 数。
         static bool CloseFrame(uint64_t request_id,uint32_t frame_index);
-        /// 帧录制中止/提交失败：该帧未终态成员全部失败。
+        /// 帧录制中止/提交失败：该帧尚未提交的未终态成员全部失败；
+        /// 已提交/已完成的成员保留，按自身完成事实继续发布或退休。
         static bool AbortFrame(uint64_t request_id,uint32_t frame_index,const char *error);
 
         // ── 执行器查询入口（渲染线程；GPU 执行器按帧取选择，不暴露内部结构）──
