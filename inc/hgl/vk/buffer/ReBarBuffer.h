@@ -44,13 +44,9 @@ private:
     {}
 
 public:
-    virtual ~ReBarBuffer() override
-    {
-        // ReBarBuffer owns both the VkBuffer and DeviceMemory
-        delete memory;
-        if(buffer)
-            vkDestroyBuffer(device, buffer, nullptr);
-    }
+    // Defined out-of-line in ReBarBuffer.cpp so it can reach VulkanDevice::FromDevice
+    // for object-tracking cleanup without pulling VKDevice.h into this header.
+    virtual ~ReBarBuffer() override;
 
     // ---- IGPUBuffer interface ----
 
