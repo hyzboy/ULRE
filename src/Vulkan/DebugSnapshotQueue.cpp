@@ -49,6 +49,8 @@ namespace hgl::graph
             CaptureBufferInfo frozen_buffers[DSQ::kMaxResources];
             uint32_t chunk_counts[DSQ::kMaxResources]{};
             uint64_t staging_bytes=0;
+            /// 请求创建时刻（微秒）：成员文件名带此戳，进程重启后 request_id 复用也不与残留文件冲突
+            uint64_t created_us=0;
             uint64_t expires_at_ms=0;
             bool client_timed_out=false;
             bool expired=false;
@@ -685,6 +687,7 @@ namespace hgl::graph
                     (input.buffers[i].size+kMaxChunkBytes-1)/kMaxChunkBytes);
             }
             slot->staging_bytes=staging;
+            slot->created_us=GetTimeUs();
             slot->expires_at_ms=GetUptimeMs()+input.timeout_ms;
             slot->state=RequestState::Queued;
             GLogDebug(u8"[Snapshot] request %llu queued: world=%llu frames=%u points=%u buffers=%u staging=%llu",
@@ -1117,8 +1120,9 @@ namespace hgl::graph
             if(!filesystem::MakePath(OS_TEXT(".ulre-captures")))
             { write_error="write_failed"; break; }
             char name[kFileNameCap],tmp[kPathCap],final_path[kPathCap];
-            ::snprintf(name,sizeof(name),"snapshot_%llu_m%u.raw",
-                       static_cast<unsigned long long>(req->request_id),member_index);
+            ::snprintf(name,sizeof(name),"snapshot_%llu_%llu_m%u.raw",
+                       static_cast<unsigned long long>(req->request_id),
+                       static_cast<unsigned long long>(req->created_us),member_index);
             ::snprintf(tmp,sizeof(tmp),".ulre-captures%c%s_tmp",HGL_DIRECTORY_SEPARATOR,name);
             ::snprintf(final_path,sizeof(final_path),".ulre-captures%c%s",HGL_DIRECTORY_SEPARATOR,name);
             if(filesystem::FileExist(ToOSString(final_path)) || filesystem::FileExist(ToOSString(tmp)))

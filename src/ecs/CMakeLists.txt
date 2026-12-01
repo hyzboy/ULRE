@@ -583,6 +583,8 @@ add_ecs_test(TestDebugBridgeLifecycle tests/TestDebugBridgeLifecycle.cpp)
 # 该测试直接包含 DebugBridgeProtocol.h（→ CMUtil JsonTool.h → nlohmann/json.hpp），
 # 与根 CMakeLists 的 toml11/nlohmann_json 显式认领惯例一致，须自行链接 nlohmann_json。
 target_link_libraries(TestDebugBridgeLifecycle PRIVATE nlohmann_json::nlohmann_json)
+# P1：按 Pass 边界的 Buffer 快照 CPU 状态机合同（校验矩阵/预算/生命周期/manifest）
+add_ecs_test(TestBufferSnapshotQueue tests/TestBufferSnapshotQueue.cpp)
 add_ecs_test(TestDebugViewLifecycle tests/TestDebugViewLifecycle.cpp)
 
 add_ecs_test(TestCSMIncrementalPass tests/TestCSMIncrementalPass.cpp)
@@ -918,6 +920,9 @@ if(BUILD_TESTING)
     add_test(NAME TestCaptureGroup COMMAND TestCaptureGroup
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestCaptureGroup PROPERTIES LABELS "debug;capture" TIMEOUT 60)
+    add_test(NAME TestBufferSnapshotQueue COMMAND TestBufferSnapshotQueue
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(TestBufferSnapshotQueue PROPERTIES LABELS "debug;capture;snapshot" TIMEOUT 60)
     add_test(NAME TestDebugBridgeLifecycle COMMAND TestDebugBridgeLifecycle
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestDebugBridgeLifecycle PROPERTIES LABELS "debug;bridge" TIMEOUT 20)

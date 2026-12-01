@@ -1568,12 +1568,13 @@ bool DebugBridgeServer::Execute()
         else if(method=="get_snapshot_status")
         {
             uint64_t snapshot_id=0;
-            const AnsiString snapshot_id_text=parsed.GetParamString("snapshot_id");
             if(!parsed.HasParam("snapshot_id"))
                 result=nlohmann::json{{"valid",false},{"error","missing_snapshot_id"}};
             else
             {
-                const nlohmann::json id_json=snapshot_id_text.c_str();
+                const AnsiString snapshot_id_text=parsed.GetParamString("snapshot_id");
+                // AnsiString 空串 c_str() 为 nullptr；非字符串参数也落到这里按 invalid 处理
+                const nlohmann::json id_json=snapshot_id_text.c_str()?snapshot_id_text.c_str():"";
                 if(!ParseSnapshotDecimalU64(id_json,snapshot_id))
                     result=nlohmann::json{{"valid",false},{"error","invalid_snapshot_id"}};
                 else
@@ -1584,19 +1585,22 @@ bool DebugBridgeServer::Execute()
         else if(method=="release_snapshot")
         {
             uint64_t snapshot_id=0;
-            const AnsiString snapshot_id_text=parsed.GetParamString("snapshot_id");
-            const nlohmann::json id_json=snapshot_id_text.c_str();
             if(!parsed.HasParam("snapshot_id"))
                 result=nlohmann::json{{"valid",false},{"error","missing_snapshot_id"}};
-            else if(!ParseSnapshotDecimalU64(id_json,snapshot_id))
-                result=nlohmann::json{{"valid",false},{"error","invalid_snapshot_id"}};
-            else if(DebugSnapshotQueue::Release(snapshot_id))
-                result=nlohmann::json{{"valid",true}};
-            else if(DebugSnapshotQueue::Cancel(snapshot_id))
-                // 在途请求：release 语义即取消（§6），GPU 退休仍由引擎完成
-                result=nlohmann::json{{"valid",true},{"cancelled",true}};
             else
-                result=nlohmann::json{{"valid",false},{"error","request_not_terminal_or_unknown"}};
+            {
+                const AnsiString snapshot_id_text=parsed.GetParamString("snapshot_id");
+                const nlohmann::json id_json=snapshot_id_text.c_str()?snapshot_id_text.c_str():"";
+                if(!ParseSnapshotDecimalU64(id_json,snapshot_id))
+                    result=nlohmann::json{{"valid",false},{"error","invalid_snapshot_id"}};
+                else if(DebugSnapshotQueue::Release(snapshot_id))
+                    result=nlohmann::json{{"valid",true}};
+                else if(DebugSnapshotQueue::Cancel(snapshot_id))
+                    // 在途请求：release 语义即取消（§6），GPU 退休仍由引擎完成
+                    result=nlohmann::json{{"valid",true},{"cancelled",true}};
+                else
+                    result=nlohmann::json{{"valid",false},{"error","request_not_terminal_or_unknown"}};
+            }
         }
         else if(method=="start_cull_diagnostic")
         {

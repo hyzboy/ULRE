@@ -1,10 +1,12 @@
 #include<hgl/vk/DebugBridgeServer.h>
 #include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/DebugSnapshotQueue.h>
 #include<cstdint>
 #include<hgl/ecs/support/debug/DebugViewController.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
 #include<hgl/type/ValueArray.h>
 #include<cstring>
 #include<cstdlib>
@@ -31,6 +33,7 @@ namespace
 
 int main()
 {
+    hgl::logger::InitLogger(OS_TEXT("TestDebugBridgeLifecycle"));
     using hgl::graph::debug_bridge::Request;
     const char valid[]="{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"set_debug_view\","
                        "\"params\":{\"irrelevant\":\"world_normal\",\"mode\":\"\\u006fff\"}}";
@@ -767,6 +770,174 @@ int main()
           || !::strstr(group_response,"missing_request_id"))
             return 106;
         Queue::ResetAllTargets();
+    }
+    // ── 批次 G：Pass 边界缓冲快照的桥接协议（十进制字符串 ID、选择器解析、稳定错误）──
+    {
+        using SnapQueue=hgl::graph::DebugSnapshotQueue;
+        using Queue=hgl::graph::DebugCaptureQueue;
+        char snap_response[4096]={};
+        auto ask_snap=[&](const char *text)->bool
+        {
+            HANDLE p=Connect(name);
+            if(p==INVALID_HANDLE_VALUE)
+                return false;
+            DWORD w=0,r=0;
+            const DWORD n=static_cast<DWORD>(::strlen(text));
+            bool ok=WriteFile(p,text,n,&w,nullptr)&&w==n;
+            if(ok)
+            {
+                ::memset(snap_response,0,sizeof(snap_response));
+                ok=ReadFile(p,snap_response,static_cast<DWORD>(sizeof(snap_response))-1,&r,nullptr);
+            }
+            CloseHandle(p);
+            return ok;
+        };
+
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":80,\"method\":\"list_snapshot_points\"}")
+          || !::strstr(snap_response,"missing_world_id"))
+            return 110;
+        // 新协议 world_id 必须是十进制字符串；数字在协议校验层即拒绝（-32600）
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":81,\"method\":\"list_snapshot_points\","
+                     "\"params\":{\"world_id\":7}}")
+          || !::strstr(snap_response,"-32600"))
+            return 111;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":82,\"method\":\"list_snapshot_points\","
+                     "\"params\":{\"world_id\":\"abc\"}}")
+          || !::strstr(snap_response,"invalid_world_id"))
+            return 112;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":83,\"method\":\"list_snapshot_points\","
+                     "\"params\":{\"world_id\":\"999999\"}}")
+          || !::strstr(snap_response,"unknown_world"))
+            return 113;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":84,\"method\":\"request_buffer_snapshots\"}")
+          || !::strstr(snap_response,"missing_world_id"))
+            return 114;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":85,\"method\":\"request_buffer_snapshots\","
+                     "\"params\":{\"world_id\":\"999999\","
+                     "\"points\":[{\"pass\":\"ShadowCull\"}],"
+                     "\"buffers\":[{\"resource_id\":\"1\",\"generation\":\"1\",\"offset\":0,\"size\":16}]}}")
+          || !::strstr(snap_response,"unknown_world"))
+            return 115;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":86,\"method\":\"request_buffer_snapshots\","
+                     "\"params\":{\"schema\":\"ulre.buffer_snapshot_group.v2\",\"world_id\":\"7\"}}")
+          || !::strstr(snap_response,"unsupported_schema"))
+            return 116;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":87,\"method\":\"request_buffer_snapshots\","
+                     "\"params\":{\"world_id\":\"7\",\"frames\":{\"selector\":\"last\"}}}")
+          || !::strstr(snap_response,"invalid_frame_selector"))
+            return 117;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":88,\"method\":\"request_buffer_snapshots\","
+                     "\"params\":{\"world_id\":\"7\",\"frames\":{\"count\":5}}}")
+          || !::strstr(snap_response,"budget_exceeded"))
+            return 118;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":89,\"method\":\"request_buffer_snapshots\","
+                     "\"params\":{\"world_id\":\"7\",\"points\":\"ShadowCull\"}}")
+          || !::strstr(snap_response,"invalid_point_selector"))
+            return 119;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":90,\"method\":\"request_buffer_snapshots\","
+                     "\"params\":{\"world_id\":\"7\",\"points\":[{\"pass\":\"P\"}],"
+                     "\"buffers\":[{\"resource_id\":\"1\",\"offset\":0,\"size\":16}]}}")
+          || !::strstr(snap_response,"invalid_buffer_selector"))
+            return 120;
+        // timeout_ms 属无符号键：字符串在协议层拒绝，与「缺失/越界」口径区分
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":91,\"method\":\"request_buffer_snapshots\","
+                     "\"params\":{\"world_id\":\"7\",\"timeout_ms\":\"30000\"}}")
+          || !::strstr(snap_response,"-32600"))
+            return 121;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":92,\"method\":\"get_snapshot_status\"}")
+          || !::strstr(snap_response,"missing_snapshot_id"))
+            return 122;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":93,\"method\":\"get_snapshot_status\","
+                     "\"params\":{\"snapshot_id\":5}}")
+          || !::strstr(snap_response,"invalid_snapshot_id"))
+            return 122;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":94,\"method\":\"get_snapshot_status\","
+                     "\"params\":{\"snapshot_id\":\"999999\"}}")
+          || !::strstr(snap_response,"unknown_request"))
+            return 122;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":95,\"method\":\"release_snapshot\","
+                     "\"params\":{\"snapshot_id\":\"999999\"}}")
+          || !::strstr(snap_response,"request_not_terminal_or_unknown"))
+            return 123;
+        // release 缺失/数字 snapshot_id：空串 c_str() 为 nullptr，不得崩溃
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":105,\"method\":\"release_snapshot\"}")
+          || !::strstr(snap_response,"missing_snapshot_id"))
+            return 123;
+        if(!ask_snap("{\"jsonrpc\":\"2.0\",\"id\":106,\"method\":\"release_snapshot\","
+                     "\"params\":{\"snapshot_id\":5}}")
+          || !::strstr(snap_response,"invalid_snapshot_id"))
+            return 123;
+
+        // 无 GPU 的正向闭环：注册合成能力点/缓冲元数据 → 桥接排队 → 状态查询 →
+        // release 对在途请求即取消 → 终态释放 → unknown_request。
+        SnapQueue::RegisterWorld(4242);
+        SnapQueue::PointCapability cap;
+        ::memcpy(cap.pass,"ShadowCull",11);
+        cap.after_supported=true;
+        cap.pass_type=SnapQueue::PassType::Compute;
+        if(!SnapQueue::RegisterPoint(cap))
+            return 124;
+        const uint64_t buf=Queue::RegisterBufferMeta(
+            "bridge_snap_buf",4096,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,4242);
+        if(!buf)
+            return 124;
+        hgl::graph::CaptureBufferInfo buf_info;
+        if(!Queue::GetBufferInfo(buf,buf_info))
+            return 124;
+        char request[512];
+        ::snprintf(request,sizeof(request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":96,\"method\":\"request_buffer_snapshots\","
+                   "\"params\":{\"world_id\":\"4242\",\"points\":[{\"pass\":\"ShadowCull\"}],"
+                   "\"buffers\":[{\"resource_id\":\"%llu\",\"generation\":\"%llu\",\"offset\":0,\"size\":16}]}}",
+                   static_cast<unsigned long long>(buf),
+                   static_cast<unsigned long long>(buf_info.generation));
+        if(!ask_snap(request)
+          || !::strstr(snap_response,"\"valid\":true")
+          || !::strstr(snap_response,"\"state\":\"queued\""))
+            return 124;
+        const char *id_field=::strstr(snap_response,"\"request_id\":\"");
+        if(!id_field)
+            return 124;
+        char snapshot_id[32]={};
+        const char *id_begin=id_field+14;
+        const char *id_end=::strchr(id_begin,'"');
+        if(!id_end || id_end-id_begin>=static_cast<int>(sizeof(snapshot_id)))
+            return 124;
+        ::memcpy(snapshot_id,id_begin,static_cast<size_t>(id_end-id_begin));
+
+        ::snprintf(request,sizeof(request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":97,\"method\":\"get_snapshot_status\","
+                   "\"params\":{\"snapshot_id\":\"%s\"}}",snapshot_id);
+        if(!ask_snap(request) || !::strstr(snap_response,"\"state\":\"queued\""))
+            return 125;
+        ::snprintf(request,sizeof(request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":98,\"method\":\"release_snapshot\","
+                   "\"params\":{\"snapshot_id\":\"%s\"}}",snapshot_id);
+        if(!ask_snap(request)
+          || !::strstr(snap_response,"\"valid\":true")
+          || !::strstr(snap_response,"\"cancelled\":true"))
+            return 126;
+        ::snprintf(request,sizeof(request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"get_snapshot_status\","
+                   "\"params\":{\"snapshot_id\":\"%s\"}}",snapshot_id);
+        if(!ask_snap(request) || !::strstr(snap_response,"\"state\":\"cancelled\""))
+            return 127;
+        ::snprintf(request,sizeof(request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":100,\"method\":\"release_snapshot\","
+                   "\"params\":{\"snapshot_id\":\"%s\"}}",snapshot_id);
+        if(!ask_snap(request) || !::strstr(snap_response,"\"valid\":true"))
+            return 128;
+        ::snprintf(request,sizeof(request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"get_snapshot_status\","
+                   "\"params\":{\"snapshot_id\":\"%s\"}}",snapshot_id);
+        if(!ask_snap(request) || !::strstr(snap_response,"unknown_request"))
+            return 129;
+
+        Queue::UnregisterTarget(buf);
+        SnapQueue::UnregisterPoints(4242);
+        SnapQueue::UnregisterWorld(4242);
+        SnapQueue::Reset();
     }
     pipe=Connect(name);
     if(pipe==INVALID_HANDLE_VALUE)
