@@ -477,6 +477,8 @@ Vulkan RH、世界 Z-up、NDC 深度 ZO `[0,1]`；默认正高度 viewport 下 `
 | `get_capture_status` 一直 `queued` 后变 `failed` | 目标未再提交（窗口最小化/暂停渲染）或 30 秒排队过期；恢复渲染后重新 `capture_frame` |
 | 抓帧 `bytes:0` | 失败或不可用的抓取，**不是合法黑帧**；读 `error` 字段 |
 | 引擎日志 `CreateNamedPipe failed` | 管道名被占用（另一引擎进程）或权限问题 |
+| 引擎日志 `[DebugCapture] 捕获注册表已满（Target/Buffer）` | 注册表容量 `kMaxTargets=64`，渲染目标与 `DeviceBuffer` **共用**同一张表（口径见 `doc/resource-sync-mrt-edge-ledger.md` C-06b）。该告警每进程只出现一次并附占用构成；出现即表示之后的注册返回 0，对应目标/缓冲的捕获能力降级。处理：释放不再使用的目标（重建会自然回收槽位）、减少同时挂诊断的缓冲数量；这是容量状态，不是调用方用法错误 |
+| 引擎日志 `[FENCE] WaitFenceAt FAILED … timeout_ns=0` | `time_out=0` 是**非阻塞轮询**约定，`VK_TIMEOUT`/`VK_NOT_READY` 表示"尚未完成"，已不再按失败告警（旧版本在 `profui`/`perf` 开启时由查询计时器每帧刷屏）。若仍见到该日志，说明有调用方以 0 超时做真等待，或 `res` 为负值（硬错误），按 `res` 值继续排查 |
 | 分析结果 `NOT_COVERED` | 基线工具未覆盖该场景/设备；不是通过，按契约显式 create/update |
 
 ---

@@ -126,6 +126,13 @@ bool DeviceQueue::WaitFenceAt(const uint32_t fence_index,const uint64_t time_out
     {
         if(result==VK_ERROR_DEVICE_LOST)
             device_lost=true;
+
+        // timeout=0 是「非阻塞轮询」约定（见 VKQueue.h）：VK_TIMEOUT/VK_NOT_READY 只表示
+        // 「尚未完成」，是轮询的正常答案而非失败。此前每次都告警，使 GPU 查询回收路径
+        // （VKQueryProfiler::IsSubmissionComplete）每帧刷屏，掩盖真正的硬错误。
+        if(time_out==0 && (result==VK_TIMEOUT||result==VK_NOT_READY))
+            return false;
+
         LogWarning("[FENCE] WaitFenceAt FAILED res=%d fence=%p slot=%u submit=%llu queue=%p timeout_ns=%llu",
                    static_cast<int>(result),(void*)fence,fence_index,
                    static_cast<unsigned long long>(submit_count),(void*)queue,

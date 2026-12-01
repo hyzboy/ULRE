@@ -21,7 +21,10 @@ namespace hgl::graph
 {
     namespace
     {
-        constexpr uint32_t kMaxTargets=16;
+        /// 捕获目标注册表容量。渲染目标（swapchain/离屏/调试视图）与 DeviceBuffer 共用
+        /// 同一注册表：实测一个示例即可占用 20+ 槽（约 12 个 cull/HZB/诊断缓冲 + 各类离屏
+        /// 目标与 swapchain），旧值 16 在启动时必然耗尽并使缓冲捕获整体不可用。
+        constexpr uint32_t kMaxTargets=64;
         constexpr uint32_t kMaxRequests=16;
         constexpr uint32_t kMaxQueueTimeoutMs=30000;
         constexpr uint64_t kMaxCaptureBytes=256ull*1024*1024;
@@ -92,6 +95,33 @@ namespace hgl::graph
             for(const Target &target:queue.targets)
                 if(target.id==id) return &target;
             return nullptr;
+        }
+
+        /**
+         * 注册表耗尽是容量状态，不是调用方的用法错误：只在首次发生时告警一次，
+         * 并给出占用构成（渲染目标 vs 缓冲）便于定位。此前每次注册失败都打 GLogError，
+         * 示例启动或缓冲重建时会逐条刷屏并掩盖真实原因。调用方必须已持有 queue.lock。
+         */
+        void ReportRegistryFullLocked(bool buffer_source)
+        {
+            static bool target_reported=false;
+            static bool buffer_reported=false;
+            bool &flag=buffer_source?buffer_reported:target_reported;
+            if(flag) return;
+            flag=true;
+
+            const QueueState &queue=Queue();
+            uint32_t used=0,buffer_slots=0,target_slots=0;
+            for(const Target &target:queue.targets)
+            {
+                if(!target.id) continue;
+                ++used;
+                if(target.source==DebugCaptureQueue::Source::Buffer) ++buffer_slots;
+                else ++target_slots;
+            }
+            GLogWarning(u8"[DebugCapture] 捕获注册表已满（%s）: %u/%u 槽位占用 = %u 渲染目标 + %u 缓冲；"
+                        u8"注册将返回 0，直到有目标释放。",
+                        buffer_source?"Buffer":"Target",used,kMaxTargets,target_slots,buffer_slots);
         }
 
         void Expire(QueueState &queue)
@@ -1028,7 +1058,7 @@ namespace hgl::graph
                 if(name) target.name=name;
                 return target.id;
             }
-        GLogError(u8"[DebugCapture] Target registry is full");
+        ReportRegistryFullLocked(false);
         return 0;
     }
 
@@ -1068,7 +1098,7 @@ namespace hgl::graph
                 buffer->debug_capture_id=target.id;
                 return target.id;
             }
-        GLogError(u8"[DebugCapture] Buffer registry is full");
+        ReportRegistryFullLocked(true);
         return 0;
     }
 

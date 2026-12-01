@@ -59,6 +59,8 @@
 | C-04 | 帧身份改为**逐目标快照**：注册目标在帧边界记录自己的 `frame_source`，请求结果与清单落 `source_world_id` / `source_frame_serial`；`SetFrameSource` 仍是队列级入口（值为最后设置者），因此跨目标错配已消除，但入口本身未收紧 | `DebugCaptureQueue.cpp:933-945,1565-1566,2085-2088`（批次 D） |
 | C-05 | **闭合**：附件能力由所有者逐附件声明，`GetColorCount()<=1` 不再是"能否捕获"的判据；多附件同帧由捕获组事务承载 | `VKOffscreenRenderTarget.h::DeclareDebugCaptureAttachments`、`DebugViewPass.cpp::CreateTarget`、`DebugCaptureQueue.cpp::RequestGroup/ProcessGroup`（批次 D/F） |
 | C-06 | 容量上限分两层：成员数 ≤ 9（MCP 与引擎一致），单成员读回 ≤ `kMaxCaptureBytes` 256 MiB；组事务不放宽后者 | `mcp_server.py:CAPTURE_GROUP_MEMBER_LIMIT`、`DebugCaptureQueue.cpp:27,1362` |
+| C-06b（新增） | 注册表容量按真实负载重定：`kMaxTargets` 16 → **64**。渲染目标（swapchain/离屏/调试视图）与 `DeviceBuffer` **共用同一张表**，一个示例即可占用 20+ 槽（约 12 个 cull/HZB/诊断缓冲 + 若干离屏目标 + swapchain），旧值启动即耗尽并使缓冲捕获整体不可用。耗尽属容量状态而非用法错误：每进程**首次告警一次**并给出占用构成（目标/缓冲分列），后续注册静默返回 0；`kMaxRequests=16` 与字节预算不变 | `DebugCaptureQueue.cpp:24-27,105-127,1061,1101`、`TestCaptureGroup.cpp` §11 |
+| M-09（补充） | `WaitFenceAt(time_out=0)` 明确为**非阻塞轮询**：`VK_TIMEOUT`/`VK_NOT_READY` 是"尚未完成"的正常答复，返回 false 且不告警（旧实现在 `profui`/`perf` 开启时由 `GpuQueryProfiler::IsSubmissionComplete` 每帧刷屏 `[FENCE] WaitFenceAt FAILED res=2 … timeout_ns=0`，掩盖真实硬错误）；带真实超时的等待路径口径不变 | `VKQueue.cpp:133`、`inc/hgl/vk/VKQueue.h:95`、`VKQueryProfiler.cpp:89` |
 | C-07 | 六态不变。新增竞态口径：组进入帧内发布后 `cancel_capture` 返回 `request_not_queued_or_unknown`，事务按原状态收敛，槽位仍需 `release_capture` | `doc/ulre-mcp-server-integration.md` §6.6（批次 E/F） |
 | C-08（新增） | 同帧关系**唯一发布点**是组清单 `ulre.capture_group.v1`（`group_<us>_<rid>.json`）；成员清单不自行声明同帧。身份 `capture_group_id` 在成员清单、组清单、状态结果三处逐字相等 | `DebugCaptureQueue.cpp::MakeGroupManifest`、`capture_manifest.py::load_group_manifest`（批次 D/E/F） |
 
@@ -177,5 +179,5 @@ cancel 与帧边界的竞态按「`cancelled` 或已终态」双口径接受并�
 
 ### 6.5 不做
 
-- 不做后处理特性、不做 AMD RPS（设计文档 §10）、不引入 `RenderGraph::Pass::renderTarget`（已删除的历史字段）。
+- 不做后处理特性、不做 AMD RPS（设计文档 §10）、不引入 `PhaseSlice::renderTarget`（已删除的历史字段）。
 - 不在夹具里改 `example/` 既有行为；新增文件为主，改既有 example 仅限追加受控入口。

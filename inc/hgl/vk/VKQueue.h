@@ -92,6 +92,7 @@ public:
     bool WaitLastSubmitFence(const bool wait_all=true,const uint64_t time_out=HGL_NANO_SEC_PER_SEC);
 
     /// Wait for a specific fence-ring slot if it still owns a submitted operation.
+    /// time_out=0 为非阻塞轮询：尚未完成时返回 false，视为正常状态而非失败（不告警）。
     bool WaitFenceAt(uint32_t fence_index,const uint64_t time_out=HGL_NANO_SEC_PER_SEC);
 
     /// Fence slot that the next successful submission will use.

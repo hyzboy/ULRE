@@ -617,6 +617,41 @@ int main()
         }
     }
 
+    // ── 11. 注册表容量：耗尽时优雅降级，释放槽位后立即可复用 ───────────────
+    // 渲染目标与 DeviceBuffer 共用同一张注册表；容量必须容纳示例的真实调试面
+    // （离屏目标 + swapchain + 十来个 cull/HZB/诊断缓冲），否则启动阶段就会耗尽，
+    // 缓冲捕获整体不可用，且逐次注册失败会把日志刷屏。
+    {
+        ReleaseAll();
+        uint64_t ids[256]{};
+        uint32_t filled=0;
+        for(;filled<256;++filled)
+        {
+            const uint64_t id=Queue::RegisterTarget(false,false,Source::Buffer,nullptr,"capacity_probe");
+            if(!id) break;
+            ids[filled]=id;
+        }
+        if(filled<32)
+        {
+            GLogError(u8"capture registry only offers %u free slots (need >=32 for a real example)",filled);
+            return 12;
+        }
+        if(filled>=256)
+        {
+            GLogError(u8"capture registry never filled after 256 registrations");
+            return 12;
+        }
+        Queue::UnregisterTarget(ids[0]);
+        const uint64_t reused=Queue::RegisterTarget(false,false,Source::Buffer,nullptr,"capacity_reused");
+        if(!reused)
+        {
+            GLogError(u8"released registry slot cannot be reused");
+            return 12;
+        }
+        Queue::UnregisterTarget(reused);
+        for(uint32_t i=1;i<filled;++i) Queue::UnregisterTarget(ids[i]);
+    }
+
     ReleaseAll();
     GLogInfo(u8"TestCaptureGroup: all group-capture contracts hold");
     return 0;
