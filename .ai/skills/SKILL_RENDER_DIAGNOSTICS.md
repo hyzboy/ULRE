@@ -257,6 +257,73 @@ Debug View accepts GPU-driven StandardOpaque triangle batches with PBRSurface ro
 
 The enabled pass waits for device idle before reusing its attachments; do not use its timings as production performance measurements. Disabling releases the target and attachments, while existing manager caches retain shader/pipeline/render-pass objects until their normal teardown.
 
+## Pass-boundary buffer snapshots
+
+`ulre.buffer_snapshot_group.v1` captures GPU buffer bytes at a named Vulkan **Pass**
+boundary, recorded as `vkCmdCopyBuffer` into dedicated staging **inside the same command
+buffer** and published only after that submission's completion evidence. This is distinct
+from the legacy independent readback (`capture_buffer`) and from
+`GPUCullSystem::PublishDiagnosticCaptures()`, which stamped the current frame during command
+recording — neither proves the bytes came from a specific boundary.
+
+**Phase ≠ Pass.** An ECS `PhaseSlice` is an execution interval, not a physical Vulkan pass;
+several slices may record into one dynamic-rendering instance. Snapshots bind only to wired
+Pass boundaries reported by `list_snapshot_points` (pass name, before/after support,
+compute/graphics type, scheduler/independent source). A listed boundary is wired capability,
+not a promise the pass runs in a future frame. A cross-boundary group is **not** a
+cross-queue atomic snapshot: each member belongs to its own point and submission.
+
+**Lifecycle tools** (64-bit ids are decimal strings):
+
+1. `list_capture_buffers({})` — real resource ids/generations/sizes/usage, with `transfer_src`
+   and `unavailable_reason` per buffer.
+2. `list_snapshot_points({"world_id": <id>})` — wired boundaries and budget limits.
+3. `request_buffer_snapshots({schema, world_id, frames:{selector:"next",count}, points[],
+   buffers[], timeout_ms})` — synchronous validation only; a returned `request_id` means
+   **queued**, not recorded or submitted. Invalid plans are rejected whole, never truncated.
+4. `get_snapshot_status({"snapshot_id": <id>})` — poll until a terminal state
+   (succeeded/partial/failed/cancelled); reports per-member identity/state/error and, once
+   published, the `manifest_path`. Member file names appear only after that member publishes.
+5. `release_snapshot({"snapshot_id": <id>})` — deletes only that request's files; on an
+   in-flight request cancels it (`cancelled=true`).
+
+**Failure semantics.** Acceptance ≠ completion. Member rejection reasons are explicit:
+`resource_generation_changed` (buffer reallocated), `transfer_src_missing` (no
+`VK_BUFFER_USAGE_TRANSFER_SRC_BIT`), `buffer_unavailable` (owner reason), `range_invalid`.
+Unknown/expired ids report `unknown_request`/`capture_expired`, never a fallback result. Only
+resources that truly support transfer are registered; the engine never covertly rebuilds a
+live resource or adds global SSBO usage to enable capture.
+
+**Sync perturbation — `instrumented: true`.** The inserted memory/execution dependencies and
+extra copies can mask an existing data race or change frame timing. Treat every snapshot run
+as instrumented: label results `instrumented: true` and compare against a non-capturing run
+before concluding a flicker/transform bug is fixed. Do not use instrumented timings as
+production performance numbers. CPU-mapped source writes still obey the resource's host
+flush/lifetime/submission sync; a CPU-side call does not prove the GPU-visible version.
+
+**TRANSFER_SRC convergence.** Debug-only `?SRC` usage is already correctly gated; the
+pre-existing global `CreateSSBO` SRC flag is required by the existing readback path and is
+kept. This feature introduces **no new global SRC expansion** — registration is per-resource
+opt-in via the P0 capability table.
+
+**Offline raw decode/compare** (no running engine; reads the published manifest and member
+files on disk):
+
+- `decode_buffer_snapshot({manifest_path, index, view, offset, count, endian})` — generic raw
+  views `hex`/`uint32`/`float32`/`mat4` (16 floats per matrix, column-major raw order). `count`
+  defaults to the remainder capped at 256 KiB (`truncated=true` when more remains); page
+  larger members with offset/count. Validates view alignment, endianness (little/big) and
+  range. An unrecognized schema forces raw hex only (`no_schema_raw_only`) — the tool never
+  infers semantic struct meaning.
+- `compare_buffer_snapshots({manifest_a, index_a, manifest_b, index_b, view, offset, count,
+  endian, tolerance})` — requires the same schema, source `resource_id`, layout version
+  (`resource_generation`), byte range (offset/size) and length; pass/boundary/frame/epoch may
+  differ (the comparison axis, e.g. A-write vs B-overwrite, or two passes writing different
+  markers). hex/uint32 compare exactly; float32/mat4 by absolute `tolerance`. Reports `equal`,
+  `diff_count` and up to 256 diffs with both identities. Incomparable inputs return an explicit
+  error (`source_mismatch`/`layout_version_mismatch`/`range_mismatch`/`length_mismatch`/
+  `schema_mismatch`), never a false equality.
+
 ## BasicLitMeshes MCP sequence
 
 Start `BasicLitMeshes` with `debugbridge = true` in an isolated `ULRE_DEBUG.toml`;

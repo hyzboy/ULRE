@@ -100,6 +100,27 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   是该资源的成功派发序号，不是交换链帧号；清单和状态另有 `source_world_id` 与
   `source_frame_serial` 关联来源主帧。该计数表示 GPU cull survivors，不代表实际
   mesh-task/draw 执行数；其他生产 SSBO 尚未接入，不会被发现或抓取。
+- Pass 边界缓冲快照（`ulre.buffer_snapshot_group.v1`）是独立于上述读回的新接口：
+  `list_snapshot_points`/`request_buffer_snapshots`/`get_snapshot_status`/`release_snapshot`。
+  它在指定 Vulkan **Pass** 边界于**同一命令缓冲**内录制 `vkCmdCopyBuffer` 到专属 staging，
+  绑定该次提交的完成证据后才发布不可变字节与组清单。ECS `PhaseSlice` 是执行区间而非物理
+  Pass，多个 slice 可能录进同一动态渲染实例，故只承诺已接线的 Pass 边界（能力表列出
+  pass 名、before/after、compute/graphics、scheduler/independent）。`request` 仅同步校验，
+  返回 `request_id` 表示已排队而非已录制/提交；非法计划整体拒绝、不静默截断。成员失败原因
+  显式：`resource_generation_changed`/`transfer_src_missing`/`buffer_unavailable`/`range_invalid`；
+  跨边界组不是跨队列原子快照。捕获插入的同步与额外复制可能掩盖数据竞争或改变帧时序，
+  结果须标注 `instrumented: true` 并与不抓取运行对照，不能当作生产性能数据。仅登记真实具备
+  `TRANSFER_SRC` 的资源，不在运行中偷偷重建资源或全局扩张 SSBO usage。
+- 快照原始字节的离线有界解析/比较（不依赖运行中引擎，只读已发布清单与成员文件）：
+  `decode_buffer_snapshot` 提供 hex/uint32/float32/mat4 通用原始视图（mat4 每矩阵 16 个 float，
+  列主序原始排列），单次读取上限 256 KiB，超出用 offset/count 分页（`truncated` 标记）；
+  校验视图对齐、字节序（little/big）与范围；无识别 schema 时只呈现 raw hex
+  （`no_schema_raw_only`），不做语义推断。`compare_buffer_snapshots` 要求同 schema、同来源
+  `resource_id`、同布局版本 `resource_generation`、同范围 offset/size 与同长度；pass/boundary/
+  frame/epoch 可不同（正是比较轴，如 A 写入对 B 覆盖、两个 Pass 写不同标记）。hex/uint32 逐元素
+  精确比较，float32/mat4 按绝对 `tolerance` 比较；返回 `equal`/`diff_count`/至多 256 条差异及双方
+  身份。不可比较输入显式报错（`source_mismatch`/`layout_version_mismatch`/`range_mismatch`/
+  `length_mismatch`/`schema_mismatch`），绝不伪造相等。
 - `dump_render_target` 和 `dump_buffer` 已标记弃用：保留仅为兼容，不创建请求、
   不按名称选择结果，并返回 `deprecated_dump_api`。应使用捕获队列的
   `list_capture_targets/list_capture_buffers` 与 `capture_frame/capture_buffer`。

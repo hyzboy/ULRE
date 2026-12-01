@@ -8,6 +8,7 @@ import struct
 
 import analyzer
 import capture_manifest
+import buffer_snapshot
 
 
 PIPE_NAME = r"\\.\pipe\ulre_render_debug"
@@ -427,6 +428,50 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {
             "snapshot_id": {"type": "string", "pattern": "^[0-9]+$"},
         }, "required": ["snapshot_id"]},
+    },
+    {
+        "name": "decode_buffer_snapshot",
+        "description": ("Offline bounded decode of one published buffer-snapshot member "
+                        "(ulre.buffer_snapshot_group.v1) into a generic raw view: hex, "
+                        "uint32, float32 or mat4 (16 floats per matrix). Reads only the "
+                        "manifest and member file on disk; no running engine needed. "
+                        "index is the member index from get_snapshot_status/manifest. "
+                        "offset/count select a byte range (count defaults to the remainder "
+                        "capped at 256 KiB; truncated=true when more remains). Validates "
+                        "view alignment, endianness (little/big) and range; an unrecognized "
+                        "schema forces raw hex only (no_schema_raw_only). Never fabricates "
+                        "semantic meaning or silently truncates."),
+        "inputSchema": {"type": "object", "properties": {
+            "manifest_path": {"type": "string", "minLength": 1},
+            "index": {"type": "integer", "minimum": 0},
+            "view": {"type": "string", "enum": ["hex", "uint32", "float32", "mat4"]},
+            "offset": {"type": "integer", "minimum": 0},
+            "count": {"type": "integer", "minimum": 1},
+            "endian": {"type": "string", "enum": ["little", "big"]},
+        }, "required": ["manifest_path", "index"]},
+    },
+    {
+        "name": "compare_buffer_snapshots",
+        "description": ("Offline bounded diff of two published buffer-snapshot members. "
+                        "Requires the same schema, source resource_id, layout version "
+                        "(resource_generation), byte range (offset/size) and length; "
+                        "pass/boundary/frame/epoch may differ (that is the comparison axis, "
+                        "e.g. A-write vs B-overwrite or two passes). hex/uint32 compare "
+                        "exactly per element; float32/mat4 compare by absolute tolerance. "
+                        "Reports equal, diff_count and up to 256 diffs with both identities. "
+                        "Incomparable inputs (source/layout/range/length/schema mismatch) "
+                        "return an explicit error, never a false equality."),
+        "inputSchema": {"type": "object", "properties": {
+            "manifest_a": {"type": "string", "minLength": 1},
+            "index_a": {"type": "integer", "minimum": 0},
+            "manifest_b": {"type": "string", "minLength": 1},
+            "index_b": {"type": "integer", "minimum": 0},
+            "view": {"type": "string", "enum": ["hex", "uint32", "float32", "mat4"]},
+            "offset": {"type": "integer", "minimum": 0},
+            "count": {"type": "integer", "minimum": 1},
+            "endian": {"type": "string", "enum": ["little", "big"]},
+            "tolerance": {"type": "number", "minimum": 0},
+        }, "required": ["manifest_a", "index_a", "manifest_b", "index_b"]},
     },
     {
         "name": "analyze_luminance",
@@ -2112,6 +2157,22 @@ def handle(request):
                                if tool_name == "dump_buffer"
                                else "Use list_capture_targets and capture_frame"),
                 }
+            elif tool_name == "decode_buffer_snapshot":
+                value = buffer_snapshot.decode_buffer_snapshot(
+                    arguments["manifest_path"], arguments["index"],
+                    view=arguments.get("view", "hex"),
+                    offset=arguments.get("offset", 0),
+                    count=arguments.get("count"),
+                    endian=arguments.get("endian", "little"))
+            elif tool_name == "compare_buffer_snapshots":
+                value = buffer_snapshot.compare_buffer_snapshots(
+                    arguments["manifest_a"], arguments["index_a"],
+                    arguments["manifest_b"], arguments["index_b"],
+                    view=arguments.get("view", "uint32"),
+                    offset=arguments.get("offset", 0),
+                    count=arguments.get("count"),
+                    endian=arguments.get("endian", "little"),
+                    tolerance=arguments.get("tolerance", 0.0))
             elif tool_name == "decode_cull_diagnostic":
                 value = decode_cull_diagnostic(arguments["path"])
             elif tool_name == "run_cull_acceptance":
