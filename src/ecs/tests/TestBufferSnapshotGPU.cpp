@@ -617,6 +617,226 @@ int main()
         CHECK(DSQ::Release(id),12);
     }
 
+    {
+        // 13. 多 occurrence（级联）：同一 pass 一帧内执行两次，kOccurrenceAll 展开为
+        //     occ0/occ1 两个成员，分别捕获两次执行后的值(A/B)，同边界不同执行序号。
+        DSQ::PointCapability cap{};
+        SetPass(cap.pass,"Cascade");
+        cap.after_supported=true;
+        cap.pass_type=DSQ::PassType::Compute;
+        cap.pass_source=DSQ::PassSource::Scheduler;
+        cap.owner_world=kWorld;
+        CHECK(DSQ::RegisterPoint(cap),13);
+
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=1;
+        SetPass(in.points[0].pass,"Cascade");
+        in.points[0].boundary=DSQ::Boundary::After;
+        in.points[0].occurrence=DSQ::kOccurrenceAll;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].size=kBytes;
+        const char *error=nullptr;
+        const uint64_t id=DSQ::Request(in,&error);
+        CHECK(id,13);
+
+        ++f.epoch;
+        ++f.serial;
+        CHECK(f.cmd->Begin(),13);
+        const uint64_t token=DSGPU::BeginFrame(kWorld,f.epoch,f.serial,f.serial%4,f.cmd);
+        CHECK(token!=0,13);
+        RecordUpdate(f.cmd,&f.ctx_a);
+        DSGPU::RecordComputeAfter(f.cmd,"Cascade",0);        // occ0 = A
+        RecordUpdate(f.cmd,&f.ctx_b);
+        DSGPU::RecordComputeAfter(f.cmd,"Cascade",0);        // occ1 = B
+        CHECK(f.cmd->End(),13);
+        const bool ok=f.queue->Submit(f.cmd,nullptr,0,nullptr,0);
+        DSGPU::OnSubmit(f.cmd,f.queue,ok);
+        CHECK(ok,13);
+        DSGPU::EndFrame(token);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,13);
+        CHECK(f.CheckPublishedBytes(id,kPatternA),13);       // 首成员 occ0=A
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"\"occurrence_index\":0"),13);
+        CHECK(Has(status,"\"occurrence_index\":1"),13);
+        CHECK(DSQ::Release(id),13);
+    }
+
+    {
+        // 14. 多资源：单请求两个缓冲，同一点同一边界展开为每缓冲一个成员，各自独立回读。
+        hgl::graph::DeviceBuffer *src2=f.device->CreateBuffer(
+            hgl::graph::ObjectNameBuilder("SnapshotTestSrc2"),
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes,kBytes,nullptr,hgl::graph::BufferAllocPolicy::GPUOnly,
+            hgl::graph::SharingMode::Exclusive);
+        CHECK(src2!=nullptr,14);
+        const uint64_t rid2=DCQ::RegisterBuffer(src2,"SnapshotTest.Src2",0,0,0,false,kWorld);
+        CHECK(rid2!=0,14);
+        hgl::graph::CaptureBufferInfo info2{};
+        CHECK(DCQ::GetBufferInfo(rid2,info2),14);
+
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=1;
+        SetPass(in.points[0].pass,"SnapshotProducer");
+        in.points[0].boundary=DSQ::Boundary::After;
+        in.points[0].occurrence=0;
+        in.buffer_count=2;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].size=kBytes;
+        in.buffers[1].resource_id=rid2;
+        in.buffers[1].generation=info2.generation;
+        in.buffers[1].size=kBytes;
+        const char *error=nullptr;
+        const uint64_t id=DSQ::Request(in,&error);
+        CHECK(id,14);
+
+        ++f.epoch;
+        ++f.serial;
+        CHECK(f.cmd->Begin(),14);
+        const uint64_t token=DSGPU::BeginFrame(kWorld,f.epoch,f.serial,f.serial%4,f.cmd);
+        CHECK(token!=0,14);
+        VkCommandBuffer vk=*f.cmd;
+        vkCmdUpdateBuffer(vk,src2->GetBuffer(),0,kBytes,f.ctx_b.pattern);   // src2 = B
+        f.scheduler.ResetFrame();
+        CHECK(f.scheduler.AddComputePass("SnapshotProducer",nullptr,RecordUpdate,&f.ctx_a),14);
+        CHECK(f.scheduler.Execute(f.cmd),14);              // src=A，after 钩子录制两缓冲
+        CHECK(f.cmd->End(),14);
+        const bool ok=f.queue->Submit(f.cmd,nullptr,0,nullptr,0);
+        DSGPU::OnSubmit(f.cmd,f.queue,ok);
+        CHECK(ok,14);
+        DSGPU::EndFrame(token);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,14);
+        CHECK(f.CheckPublishedBytes(id,kPatternA),14);       // 首成员 src=A
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        char needle[64];
+        ::snprintf(needle,sizeof(needle),"\"resource_id\":\"%llu\"",
+                   static_cast<unsigned long long>(rid2));
+        CHECK(Has(status,needle),14);                        // 第二成员 src2 也在清单
+        CHECK(DSQ::Release(id),14);
+        DCQ::UnregisterTarget(rid2);
+        delete src2;
+    }
+
+    {
+        // 15. 有限连续帧：frame_count=2，跨两次真实提交逐帧起帧/关闭，
+        //     两帧成员都发布后才结算 Succeeded；成员携带各自 frame_index。
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=2;
+        in.point_count=1;
+        SetPass(in.points[0].pass,"SnapshotProducer");
+        in.points[0].boundary=DSQ::Boundary::After;
+        in.points[0].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].size=kBytes;
+        const char *error=nullptr;
+        const uint64_t id=DSQ::Request(in,&error);
+        CHECK(id,15);
+
+        CHECK(f.RunFrame()!=0,15);                           // frame0
+        CHECK(f.queue->WaitQueue(),15);                      // 复用 cmd 前等待上一提交完成
+        DSQ::RequestState mid=DSQ::RequestState::Empty;
+        DSQ::GetState(id,mid,nullptr);
+        CHECK(!IsTerminal(mid),15);                          // 仅一帧关闭，尚未结算
+        CHECK(f.RunFrame()!=0,15);                           // frame1
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,15);
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"\"frame_index\":0"),15);
+        CHECK(Has(status,"\"frame_index\":1"),15);
+        CHECK(DSQ::Release(id),15);
+    }
+
+    {
+        // 16. 同边界分块：>4MiB 缓冲在单一 after 边界拆成 2 块（4MiB + 256B），
+        //     两块同 occurrence/边界、各自独立 vkCmdCopyBuffer 与回读，chunk_count=2。
+        const uint64_t big_bytes=DSQ::kMaxChunkBytes+256;
+        hgl::graph::DeviceBuffer *big=f.device->CreateBuffer(
+            hgl::graph::ObjectNameBuilder("SnapshotTestBig"),
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            big_bytes,big_bytes,nullptr,hgl::graph::BufferAllocPolicy::GPUOnly,
+            hgl::graph::SharingMode::Exclusive);
+        CHECK(big!=nullptr,16);
+        const uint64_t ridb=DCQ::RegisterBuffer(big,"SnapshotTest.Big",0,0,0,false,kWorld);
+        CHECK(ridb!=0,16);
+        hgl::graph::CaptureBufferInfo infob{};
+        CHECK(DCQ::GetBufferInfo(ridb,infob),16);
+
+        DSQ::PointCapability cap{};
+        SetPass(cap.pass,"BigBuf");
+        cap.after_supported=true;
+        cap.pass_type=DSQ::PassType::Compute;
+        cap.pass_source=DSQ::PassSource::Scheduler;
+        cap.owner_world=kWorld;
+        CHECK(DSQ::RegisterPoint(cap),16);
+
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=20000;
+        in.frame_count=1;
+        in.point_count=1;
+        SetPass(in.points[0].pass,"BigBuf");
+        in.points[0].boundary=DSQ::Boundary::After;
+        in.points[0].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=ridb;
+        in.buffers[0].generation=infob.generation;
+        in.buffers[0].size=big_bytes;
+        const char *error=nullptr;
+        const uint64_t id=DSQ::Request(in,&error);
+        CHECK(id,16);
+
+        // vkCmdUpdateBuffer 单次上限 65536，循环写满 0xCC
+        static uint8_t fill[65536];
+        for(uint32_t i=0;i<sizeof(fill);++i) fill[i]=0xCC;
+        ++f.epoch;
+        ++f.serial;
+        CHECK(f.cmd->Begin(),16);
+        const uint64_t token=DSGPU::BeginFrame(kWorld,f.epoch,f.serial,f.serial%4,f.cmd);
+        CHECK(token!=0,16);
+        VkCommandBuffer vk=*f.cmd;
+        uint64_t off=0;
+        while(off<big_bytes)
+        {
+            const uint64_t n=(big_bytes-off)<sizeof(fill)?(big_bytes-off):sizeof(fill);
+            vkCmdUpdateBuffer(vk,big->GetBuffer(),off,n,fill);
+            off+=n;
+        }
+        DSGPU::RecordComputeAfter(f.cmd,"BigBuf",0);
+        CHECK(f.cmd->End(),16);
+        const bool ok=f.queue->Submit(f.cmd,nullptr,0,nullptr,0);
+        DSGPU::OnSubmit(f.cmd,f.queue,ok);
+        CHECK(ok,16);
+        DSGPU::EndFrame(token);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,16);
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"\"chunk_count\":2"),16);
+        CHECK(Has(status,"\"chunk_index\":0"),16);
+        CHECK(Has(status,"\"chunk_index\":1"),16);
+        char rel[512]{};
+        CHECK(ExtractStringField(status,"file_name",rel,sizeof(rel)),16);
+        char path[768];
+        ::snprintf(path,sizeof(path),".ulre-captures/%s",rel);
+        uint8_t head[256]{};
+        CHECK(ReadFileBytes(path,head,sizeof(head))==256,16);
+        bool cc=true;
+        for(uint32_t i=0;i<256;++i) if(head[i]!=0xCC) cc=false;
+        CHECK(cc,16);                                        // 首块前 256 字节 = 0xCC
+        CHECK(DSQ::Release(id),16);
+        DCQ::UnregisterTarget(ridb);
+        delete big;
+    }
+
     CHECK(!f.queue->IsDeviceLost(),9);
 
     f.Teardown();
