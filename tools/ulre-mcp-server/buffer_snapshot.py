@@ -30,6 +30,20 @@ def _error(code, **extra):
     return out
 
 
+def _as_byte_count(value):
+    """引擎 manifest 以十进制字符串编码 u64（AppendU64），故 byte_count 可能是字符串。
+
+    兼容非负整数与纯数字字符串；布尔/负数/非数字一律视为未发布（返回 None）。
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    return None
+
+
 def _load_manifest(path):
     """读取并解析 manifest；返回 (dict, None) 或 (None, error)。"""
     if not isinstance(path, str) or not path:
@@ -74,8 +88,8 @@ def _member_identity(member):
 def _read_member_bytes(manifest_path, member, offset, count):
     """有界读取成员文件的 [offset, offset+count) 字节；返回 (bytes, None) 或 (None, error)。"""
     file_name = member.get("file_name")
-    byte_count = member.get("byte_count")
-    if not isinstance(file_name, str) or not file_name or not isinstance(byte_count, int):
+    byte_count = _as_byte_count(member.get("byte_count"))
+    if not isinstance(file_name, str) or not file_name or byte_count is None:
         return None, _error("member_not_published", index=member.get("index"),
                             state=member.get("state"))
     if offset < 0 or offset >= byte_count:
@@ -146,8 +160,8 @@ def decode_buffer_snapshot(manifest_path, index, view="hex", offset=0, count=Non
     member, err = _find_member(manifest, index)
     if err:
         return err
-    byte_count = member.get("byte_count")
-    if not isinstance(byte_count, int):
+    byte_count = _as_byte_count(member.get("byte_count"))
+    if byte_count is None:
         return _error("member_not_published", index=index, state=member.get("state"))
     if not isinstance(offset, int):
         return _error("invalid_offset")
@@ -224,9 +238,9 @@ def compare_buffer_snapshots(manifest_a, index_a, manifest_b, index_b, view="uin
         return _error("range_mismatch",
                       range_a=[ident_a.get("offset"), ident_a.get("size")],
                       range_b=[ident_b.get("offset"), ident_b.get("size")])
-    byte_count_a = member_a.get("byte_count")
-    byte_count_b = member_b.get("byte_count")
-    if not isinstance(byte_count_a, int) or not isinstance(byte_count_b, int):
+    byte_count_a = _as_byte_count(member_a.get("byte_count"))
+    byte_count_b = _as_byte_count(member_b.get("byte_count"))
+    if byte_count_a is None or byte_count_b is None:
         return _error("member_not_published")
     if byte_count_a != byte_count_b:
         return _error("length_mismatch", byte_count_a=byte_count_a,

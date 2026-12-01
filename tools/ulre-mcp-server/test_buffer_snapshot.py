@@ -292,6 +292,31 @@ class BufferSnapshotRawTests(unittest.TestCase):
             self.assertFalse(strict["equal"])
             self.assertEqual(strict["diff_count"], 1)
 
+    def test_string_encoded_byte_count_matches_engine_manifest(self):
+        # 引擎 AppendU64 把 byte_count 等 u64 写成十进制字符串；离线解析/比较必须兼容，
+        # 否则真实 manifest 会被误判 member_not_published（整数 fixture 掩盖了该缺陷）。
+        with tempfile.TemporaryDirectory() as tmp:
+            a = struct.pack("<4I", 1, 2, 3, 4)
+            b = struct.pack("<4I", 1, 2, 9, 4)
+            pa = _write_snapshot(tmp, "a.json", [(0, "a0.bin", a, _identity(size=16))])
+            pb = _write_snapshot(tmp, "b.json", [(0, "b0.bin", b, _identity(size=16))])
+            for path in (pa, pb):
+                with open(path, encoding="utf-8") as handle:
+                    manifest = json.load(handle)
+                for member in manifest["members"]:
+                    member["byte_count"] = str(member["byte_count"])
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump(manifest, handle)
+            decoded = buffer_snapshot.decode_buffer_snapshot(pa, 0, view="uint32")
+            self.assertTrue(decoded["valid"])
+            self.assertEqual(decoded["values"], [1, 2, 3, 4])
+            self.assertEqual(decoded["byte_count"], 16)
+            compared = buffer_snapshot.compare_buffer_snapshots(pa, 0, pb, 0, view="uint32")
+            self.assertTrue(compared["valid"])
+            self.assertFalse(compared["equal"])
+            self.assertEqual(compared["diff_count"], 1)
+            self.assertEqual([d["element_index"] for d in compared["diffs"]], [2])
+
     def test_compare_mismatch_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = struct.pack("<4I", 1, 2, 3, 4)
