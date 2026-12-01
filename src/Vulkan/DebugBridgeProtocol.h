@@ -76,6 +76,12 @@ namespace hgl::graph::debug_bridge
                     return false;
                 params=&*params_it;
 
+                // 新快照协议（§4）：world_id 用十进制字符串避免 JS 精度损失；
+                // 其余方法的 world_id 仍要求无符号数，旧语义不变。
+                const auto &method_str=method->get_ref<const nlohmann::json::string_t&>();
+                const bool snapshot_method=
+                    method_str=="list_snapshot_points" || method_str=="request_buffer_snapshots";
+
                 static const char *unsigned_keys[]=
                     {"target_id","request_id","resource_id","offset","size",
                      "run_id","world_id","frame_serial","history_frame_serial",
@@ -84,14 +90,24 @@ namespace hgl::graph::debug_bridge
                      "baseline_world_id","baseline_frame_serial",
                      "rejected_world_id","rejected_frame_serial",
                      "candidate_count","passed_count","rejected_count",
-                     "not_evaluated_count","overflow_count"};
+                     "not_evaluated_count","overflow_count","timeout_ms"};
                 for(const char *key:unsigned_keys)
                 {
+                    if(snapshot_method && ::strcmp(key,"world_id")==0)
+                        continue;
                     const auto it=params->find(key);
                     if(it!=params->end() && !it->is_number_unsigned())
                         return false;
                 }
+                if(snapshot_method)
+                {
+                    const auto it=params->find("world_id");
+                    if(it!=params->end() && !IsPlainString(*it))
+                        return false;
+                }
 
+                // 注意：snapshot_id 不能进 string_keys——旧 compare_cull_diagnostic
+                // 用无符号数，新快照方法用十进制字符串，类型由各自处理器校验。
                 static const char *string_keys[]=
                     {"mode","attachment","name","entity","id","cursor",
                      "execution","cull_mode","capture_point","fault"};

@@ -355,6 +355,80 @@ TOOLS = [
         }, "required": ["request_id"]},
     },
     {
+        "name": "list_snapshot_points",
+        "description": ("List pass-boundary snapshot capabilities registered for a world: pass "
+                        "name, before/after support, pass type (compute/graphics), source "
+                        "(scheduler/independent) and budget limits. The list describes wired "
+                        "boundaries, not a promise that a pass will execute in future frames. "
+                        "world_id is a decimal string (64-bit safe)."),
+        "inputSchema": {"type": "object", "properties": {
+            "world_id": {"type": "string", "pattern": "^[0-9]+$"},
+        }, "required": ["world_id"]},
+    },
+    {
+        "name": "request_buffer_snapshots",
+        "description": ("Queue a bounded pass-boundary buffer snapshot plan (schema "
+                        "ulre.buffer_snapshot_group.v1). Captures the cartesian product of "
+                        "points x buffers over the next `frames.count` main frames "
+                        "(selector \"next\" only). 64-bit ids (world_id, resource_id, "
+                        "generation) are decimal strings; occurrence is \"all\" or a decimal "
+                        "ordinal; offset/size are safe integers, 4-byte aligned, per-chunk "
+                        "<= 4 MiB and total staging <= 64 MiB. Use list_capture_buffers for "
+                        "real resource ids/generations/sizes and list_snapshot_points for "
+                        "wired boundaries. Acceptance is synchronous validation only: a "
+                        "returned request_id means queued, not recorded or submitted. Poll "
+                        "get_snapshot_status; invalid plans are rejected whole, never "
+                        "truncated."),
+        "inputSchema": {"type": "object", "properties": {
+            "schema": {"type": "string", "enum": ["ulre.buffer_snapshot_group.v1"]},
+            "world_id": {"type": "string", "pattern": "^[0-9]+$"},
+            "frames": {"type": "object", "properties": {
+                "selector": {"type": "string", "enum": ["next"]},
+                "count": {"type": "integer", "minimum": 1, "maximum": 4},
+            }},
+            "points": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
+                "type": "object", "properties": {
+                    "pass": {"type": "string", "minLength": 1, "maxLength": 63},
+                    "boundary": {"type": "string", "enum": ["before", "after"]},
+                    "occurrence": {"type": ["string", "integer"]},
+                    "cascade": {"type": ["string", "integer"]},
+                    "camera_row": {"type": ["string", "integer"]},
+                }, "required": ["pass"]}},
+            "buffers": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
+                "type": "object", "properties": {
+                    "resource_id": {"type": "string", "pattern": "^[0-9]+$"},
+                    "generation": {"type": "string", "pattern": "^[0-9]+$"},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "size": {"type": "integer", "minimum": 4},
+                }, "required": ["resource_id", "generation", "offset", "size"]}},
+            "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 30000},
+        }, "required": ["world_id", "points", "buffers"]},
+    },
+    {
+        "name": "get_snapshot_status",
+        "description": ("Poll one buffer-snapshot request by its decimal-string request id "
+                        "(snapshot_id). Reports state (queued/armed/recorded/submitted/"
+                        "gpu_complete/publishing/succeeded/partial/failed/cancelled), frozen "
+                        "selections, per-member identity/state/error and, once published, the "
+                        "manifest path (ulre.buffer_snapshot_group.v1). Expired ids report "
+                        "capture_expired; unknown ids report unknown_request. Member file "
+                        "names appear only after that member is published."),
+        "inputSchema": {"type": "object", "properties": {
+            "snapshot_id": {"type": "string", "pattern": "^[0-9]+$"},
+        }, "required": ["snapshot_id"]},
+    },
+    {
+        "name": "release_snapshot",
+        "description": ("Release a terminal buffer-snapshot request: deletes only the files "
+                        "that request generated and frees its slot. On an in-flight request "
+                        "this cancels it (no new success is published; GPU retirement still "
+                        "completes internally) and reports cancelled=true. Unknown or "
+                        "expired ids report an explicit error, never a fallback result."),
+        "inputSchema": {"type": "object", "properties": {
+            "snapshot_id": {"type": "string", "pattern": "^[0-9]+$"},
+        }, "required": ["snapshot_id"]},
+    },
+    {
         "name": "analyze_luminance",
         "description": "Legacy raw-capture interface. Prefer analyze_capture with a capture manifest; raw callers must provide dimensions, pixel format and actual color space.",
         "inputSchema": {"type": "object", "properties": {

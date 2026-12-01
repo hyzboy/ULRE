@@ -2,6 +2,7 @@
 #include<hgl/vk/RenderHealthLedger.h>
 #include<hgl/vk/FrameDebugger.h>
 #include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/DebugViewState.h>
@@ -759,6 +760,241 @@ static bool ParseCaptureAttachments(const nlohmann::json &params,
     return true;
 }
 
+/// 新快照协议：64 位标识统一十进制字符串（§4），拒绝溢出/非数字。
+static bool ParseSnapshotDecimalU64(const nlohmann::json &value,uint64_t &out)
+{
+    if(!value.is_string())
+        return false;
+    const auto &text=value.get_ref<const nlohmann::json::string_t&>();
+    if(text.empty() || text.size()>20)
+        return false;
+    uint64_t result=0;
+    for(const char c:text)
+    {
+        if(c<'0' || c>'9')
+            return false;
+        const uint64_t digit=static_cast<uint64_t>(c-'0');
+        if(result>(UINT64_MAX-digit)/10)
+            return false;
+        result=result*10+digit;
+    }
+    out=result;
+    return true;
+}
+
+/// occurrence/cascade/camera_row：十进制字符串或安全无符号整数；
+/// UINT32_MAX 为 all/不限定保留值，显式给出即非法。
+static bool ParseSnapshotOrdinal(const nlohmann::json &value,uint32_t &out)
+{
+    uint64_t parsed=0;
+    if(value.is_number_unsigned())
+        parsed=value.get<uint64_t>();
+    else if(!ParseSnapshotDecimalU64(value,parsed))
+        return false;
+    if(parsed>=UINT32_MAX)
+        return false;
+    out=static_cast<uint32_t>(parsed);
+    return true;
+}
+
+/// offset/size：受限安全整数（无符号数）或十进制字符串。
+static bool ParseSnapshotByteValue(const nlohmann::json &value,uint64_t &out)
+{
+    if(value.is_number_unsigned())
+    {
+        out=value.get<uint64_t>();
+        return true;
+    }
+    return ParseSnapshotDecimalU64(value,out);
+}
+
+static bool ParseSnapshotRequestInput(const debug_bridge::Request &parsed,
+                                      DebugSnapshotQueue::RequestInput &input,
+                                      const char *&error)
+{
+    const nlohmann::json &params=parsed.GetParams();
+
+    const auto schema_it=params.find("schema");
+    if(schema_it!=params.end())
+    {
+        if(!schema_it->is_string()
+           || schema_it->get_ref<const nlohmann::json::string_t&>()!=DebugSnapshotQueue::kSchema)
+        {
+            error="unsupported_schema";
+            return false;
+        }
+    }
+
+    const auto world_it=params.find("world_id");
+    if(world_it==params.end())
+    {
+        error="missing_world_id";
+        return false;
+    }
+    if(!ParseSnapshotDecimalU64(*world_it,input.world_id) || input.world_id==0)
+    {
+        error="invalid_world_id";
+        return false;
+    }
+
+    const auto frames_it=params.find("frames");
+    if(frames_it!=params.end())
+    {
+        if(!frames_it->is_object())
+        {
+            error="invalid_frame_selector";
+            return false;
+        }
+        const auto selector_it=frames_it->find("selector");
+        if(selector_it!=frames_it->end()
+           && (!selector_it->is_string()
+               || selector_it->get_ref<const nlohmann::json::string_t&>()!="next"))
+        {
+            error="invalid_frame_selector";
+            return false;
+        }
+        const auto count_it=frames_it->find("count");
+        if(count_it!=frames_it->end())
+        {
+            uint64_t count=0;
+            if(!ParseSnapshotByteValue(*count_it,count)
+               || count==0 || count>DebugSnapshotQueue::kMaxFrames)
+            {
+                error=count>DebugSnapshotQueue::kMaxFrames?"budget_exceeded":"invalid_frame_selector";
+                return false;
+            }
+            input.frame_count=static_cast<uint32_t>(count);
+        }
+    }
+
+    if(parsed.HasParam("timeout_ms"))
+    {
+        uint64_t timeout=0;
+        if(!parsed.GetParamUInt64("timeout_ms",timeout) || timeout>UINT32_MAX)
+        {
+            error="invalid_timeout";
+            return false;
+        }
+        input.timeout_ms=static_cast<uint32_t>(timeout);
+    }
+
+    const auto points_it=params.find("points");
+    if(points_it==params.end() || !points_it->is_array() || points_it->empty())
+    {
+        error="invalid_point_selector";
+        return false;
+    }
+    if(points_it->size()>DebugSnapshotQueue::kMaxPoints)
+    {
+        error="budget_exceeded";
+        return false;
+    }
+    for(const nlohmann::json &value:*points_it)
+    {
+        if(!value.is_object())
+        {
+            error="invalid_point_selector";
+            return false;
+        }
+        DebugSnapshotQueue::PointSelection &point=input.points[input.point_count];
+        const auto pass_it=value.find("pass");
+        if(pass_it==value.end() || !pass_it->is_string())
+        {
+            error="invalid_point_selector";
+            return false;
+        }
+        const auto &pass_text=pass_it->get_ref<const nlohmann::json::string_t&>();
+        if(pass_text.empty() || pass_text.size()>=sizeof(point.pass)
+           || ::strlen(pass_text.c_str())!=pass_text.size())
+        {
+            error="invalid_point_selector";
+            return false;
+        }
+        ::memcpy(point.pass,pass_text.c_str(),pass_text.size()+1);
+
+        const auto boundary_it=value.find("boundary");
+        if(boundary_it!=value.end())
+        {
+            if(!boundary_it->is_string())
+            {
+                error="invalid_point_selector";
+                return false;
+            }
+            const auto &boundary_text=boundary_it->get_ref<const nlohmann::json::string_t&>();
+            if(boundary_text=="after")       point.boundary=DebugSnapshotQueue::Boundary::After;
+            else if(boundary_text=="before") point.boundary=DebugSnapshotQueue::Boundary::Before;
+            else
+            {
+                error="invalid_point_selector";
+                return false;
+            }
+        }
+
+        const auto occurrence_it=value.find("occurrence");
+        if(occurrence_it!=value.end())
+        {
+            if(occurrence_it->is_string()
+               && occurrence_it->get_ref<const nlohmann::json::string_t&>()=="all")
+                point.occurrence=DebugSnapshotQueue::kOccurrenceAll;
+            else if(!ParseSnapshotOrdinal(*occurrence_it,point.occurrence))
+            {
+                error="invalid_point_selector";
+                return false;
+            }
+        }
+        const auto cascade_it=value.find("cascade");
+        if(cascade_it!=value.end() && !ParseSnapshotOrdinal(*cascade_it,point.cascade))
+        {
+            error="invalid_point_selector";
+            return false;
+        }
+        const auto camera_it=value.find("camera_row");
+        if(camera_it!=value.end() && !ParseSnapshotOrdinal(*camera_it,point.camera_row))
+        {
+            error="invalid_point_selector";
+            return false;
+        }
+        ++input.point_count;
+    }
+
+    const auto buffers_it=params.find("buffers");
+    if(buffers_it==params.end() || !buffers_it->is_array() || buffers_it->empty())
+    {
+        error="invalid_buffer_selector";
+        return false;
+    }
+    if(buffers_it->size()>DebugSnapshotQueue::kMaxResources)
+    {
+        error="budget_exceeded";
+        return false;
+    }
+    for(const nlohmann::json &value:*buffers_it)
+    {
+        if(!value.is_object())
+        {
+            error="invalid_buffer_selector";
+            return false;
+        }
+        DebugSnapshotQueue::BufferSelection &buffer=input.buffers[input.buffer_count];
+        const auto resource_it=value.find("resource_id");
+        const auto generation_it=value.find("generation");
+        const auto offset_it=value.find("offset");
+        const auto size_it=value.find("size");
+        if(resource_it==value.end() || generation_it==value.end()
+           || offset_it==value.end() || size_it==value.end()
+           || !ParseSnapshotDecimalU64(*resource_it,buffer.resource_id)
+           || !ParseSnapshotDecimalU64(*generation_it,buffer.generation)
+           || !ParseSnapshotByteValue(*offset_it,buffer.offset)
+           || !ParseSnapshotByteValue(*size_it,buffer.size))
+        {
+            error="invalid_buffer_selector";
+            return false;
+        }
+        ++input.buffer_count;
+    }
+    return true;
+}
+
 static bool ParseCullDiagnosticIdentities(
     const nlohmann::json &params,
     const char *name,
@@ -1301,6 +1537,67 @@ bool DebugBridgeServer::Execute()
                   :(DebugCaptureQueue::Release(request_id)
                     ?nlohmann::json{{"valid",true}}
                     :nlohmann::json{{"valid",false},{"error","request_not_terminal_or_unknown"}});
+        else if(method=="list_snapshot_points")
+        {
+            uint64_t world=0;
+            const auto world_it=parsed.GetParams().find("world_id");
+            if(world_it==parsed.GetParams().end())
+                result=nlohmann::json{{"valid",false},{"error","missing_world_id"}};
+            else if(!ParseSnapshotDecimalU64(*world_it,world))
+                result=nlohmann::json{{"valid",false},{"error","invalid_world_id"}};
+            else
+                result=debug_bridge::DebugJsonFromText(DebugSnapshotQueue::GetPointsJSON(world));
+        }
+        else if(method=="request_buffer_snapshots")
+        {
+            DebugSnapshotQueue::RequestInput input;
+            const char *parse_error=nullptr;
+            if(!ParseSnapshotRequestInput(parsed,input,parse_error))
+                result=nlohmann::json{{"valid",false},{"error",parse_error}};
+            else
+            {
+                const char *error=nullptr;
+                const uint64_t snapshot_request_id=DebugSnapshotQueue::Request(input,&error);
+                if(snapshot_request_id)
+                    result=debug_bridge::DebugJsonFromText(
+                        DebugSnapshotQueue::GetStatusJSON(snapshot_request_id));
+                else
+                    result=nlohmann::json{{"valid",false},{"error",error?error:"unknown_request"}};
+            }
+        }
+        else if(method=="get_snapshot_status")
+        {
+            uint64_t snapshot_id=0;
+            const AnsiString snapshot_id_text=parsed.GetParamString("snapshot_id");
+            if(!parsed.HasParam("snapshot_id"))
+                result=nlohmann::json{{"valid",false},{"error","missing_snapshot_id"}};
+            else
+            {
+                const nlohmann::json id_json=snapshot_id_text.c_str();
+                if(!ParseSnapshotDecimalU64(id_json,snapshot_id))
+                    result=nlohmann::json{{"valid",false},{"error","invalid_snapshot_id"}};
+                else
+                    result=debug_bridge::DebugJsonFromText(
+                        DebugSnapshotQueue::GetStatusJSON(snapshot_id));
+            }
+        }
+        else if(method=="release_snapshot")
+        {
+            uint64_t snapshot_id=0;
+            const AnsiString snapshot_id_text=parsed.GetParamString("snapshot_id");
+            const nlohmann::json id_json=snapshot_id_text.c_str();
+            if(!parsed.HasParam("snapshot_id"))
+                result=nlohmann::json{{"valid",false},{"error","missing_snapshot_id"}};
+            else if(!ParseSnapshotDecimalU64(id_json,snapshot_id))
+                result=nlohmann::json{{"valid",false},{"error","invalid_snapshot_id"}};
+            else if(DebugSnapshotQueue::Release(snapshot_id))
+                result=nlohmann::json{{"valid",true}};
+            else if(DebugSnapshotQueue::Cancel(snapshot_id))
+                // 在途请求：release 语义即取消（§6），GPU 退休仍由引擎完成
+                result=nlohmann::json{{"valid",true},{"cancelled",true}};
+            else
+                result=nlohmann::json{{"valid",false},{"error","request_not_terminal_or_unknown"}};
+        }
         else if(method=="start_cull_diagnostic")
         {
             hgl::ecs::CullDiagnosticRequest request;
