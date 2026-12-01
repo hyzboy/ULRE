@@ -940,6 +940,64 @@ int main()
         f.Teardown();
     }
 
+    // ── 18. 两 world 同序号（P3-5）：相同 world_frame_serial 不得跨 world 串扰；
+    //    各请求独立起帧/结算，成员携带自身 world_id。
+    {
+        Fixture f;
+        CHECK(f.Setup(),18);
+        const uint64_t kWorld2=8;
+        CHECK(DSQ::RegisterWorld(kWorld2),18);
+
+        DSQ::PointCapability cap{};
+        SetPass(cap.pass,"TwoWorldPass");
+        cap.after_supported=true;
+        cap.pass_type=DSQ::PassType::Compute;
+        cap.pass_source=DSQ::PassSource::Scheduler;
+        cap.owner_world=0;                           // 全局能力：两 world 均可请求
+        CHECK(DSQ::RegisterPoint(cap),18);
+
+        const uint64_t buf2=DCQ::RegisterBufferMeta("TwoWorld.Buf",4096,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,kWorld2);
+        CHECK(buf2!=0,18);
+        hgl::graph::CaptureBufferInfo info2{};
+        CHECK(DCQ::GetBufferInfo(buf2,info2),18);
+
+        // 两请求使用完全相同的 epoch/serial/slot，仅 world 不同
+        const char *errA=nullptr,*errB=nullptr;
+        const uint64_t idA=DSQ::Request(MakeInput(Fixture::kWorld,"TwoWorldPass",
+            DSQ::Boundary::After,f.cmds,f.cmds_gen,0,64),&errA);
+        const uint64_t idB=DSQ::Request(MakeInput(kWorld2,"TwoWorldPass",
+            DSQ::Boundary::After,buf2,info2.generation,0,64),&errB);
+        CHECK(idA!=0,18);
+        CHECK(idB!=0,18);
+        CHECK(DSQ::ArmFrame(idA,0,Frame(71,501,1)),18);
+        CHECK(DSQ::ArmFrame(idB,0,Frame(71,501,1)),18);
+
+        DSQ::MemberRuntime rt{};
+        CHECK(DSQ::OpenMember(idA,0,0,0,0,0,rt)==0,18);
+        CHECK(DSQ::OpenMember(idB,0,0,0,0,0,rt)==0,18);
+        CHECK(DriveMember(idA,0,g_pattern,64),18);
+        CHECK(DriveMember(idB,0,g_pattern,64),18);
+        CHECK(DSQ::CloseFrame(idA,0),18);
+        CHECK(DSQ::CloseFrame(idB,0),18);
+        DSQ::RequestState stA{},stB{};
+        CHECK(DSQ::GetState(idA,stA,nullptr) && stA==DSQ::RequestState::Succeeded,18);
+        CHECK(DSQ::GetState(idB,stB,nullptr) && stB==DSQ::RequestState::Succeeded,18);
+        const hgl::AnsiString sa=DSQ::GetStatusJSON(idA);
+        const hgl::AnsiString sb=DSQ::GetStatusJSON(idB);
+        CHECK(Has(sa,"\"world_id\":\"7\""),18);
+        CHECK(Has(sb,"\"world_id\":\"8\""),18);
+        CHECK(!Has(sa,"\"world_id\":\"8\""),18);     // 无跨 world 串扰
+        CHECK(!Has(sb,"\"world_id\":\"7\""),18);
+        CHECK(Has(sa,"\"world_frame_serial\":\"501\""),18);
+        CHECK(Has(sb,"\"world_frame_serial\":\"501\""),18);
+        CHECK(DSQ::Release(idA),18);
+        CHECK(DSQ::Release(idB),18);
+        DCQ::UnregisterTarget(buf2);
+        DSQ::UnregisterWorld(kWorld2);
+        f.Teardown();
+    }
+
     hgl::debug::ClearOverrides();
     GLogInfo(u8"TestBufferSnapshotQueue: all buffer-snapshot CPU contracts hold");
     return 0;

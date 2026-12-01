@@ -837,6 +837,86 @@ int main()
         delete big;
     }
 
+    {
+        // 17. 多队列包装（P3-5）：不同 DeviceQueue 提交产生不同 queue_token，
+        //     成员清单按提交队列区分；fence ring slot 复用已由段 4 覆盖。
+        hgl::graph::DeviceQueue *q2=f.device->CreateQueue(
+            hgl::graph::ObjectNameBuilder("SnapshotTestQueue2"),4);
+        CHECK(q2!=nullptr,17);
+
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=1;
+        SetPass(in.points[0].pass,"SnapshotProducer");
+        in.points[0].boundary=DSQ::Boundary::After;
+        in.points[0].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].size=kBytes;
+        const char *error=nullptr;
+        const uint64_t id1=DSQ::Request(in,&error);
+        CHECK(id1,17);
+        CHECK(f.RunFrame()!=0,17);                           // q1 提交
+        CHECK(f.WaitSucceeded(id1)==DSQ::RequestState::Succeeded,17);
+        char tok1[64]{};
+        CHECK(ExtractStringField(DSQ::GetStatusJSON(id1),"queue_token",tok1,sizeof(tok1)),17);
+        CHECK(DSQ::Release(id1),17);
+
+        const uint64_t id2=DSQ::Request(in,&error);
+        CHECK(id2,17);
+        ++f.epoch;
+        ++f.serial;
+        CHECK(f.cmd->Begin(),17);
+        const uint64_t token=DSGPU::BeginFrame(kWorld,f.epoch,f.serial,f.serial%4,f.cmd);
+        CHECK(token!=0,17);
+        f.scheduler.ResetFrame();
+        CHECK(f.scheduler.AddComputePass("SnapshotProducer",nullptr,RecordUpdate,&f.ctx_a),17);
+        CHECK(f.scheduler.Execute(f.cmd),17);
+        CHECK(f.cmd->End(),17);
+        const bool ok=q2->Submit(f.cmd,nullptr,0,nullptr,0);  // q2 提交
+        DSGPU::OnSubmit(f.cmd,q2,ok);
+        CHECK(ok,17);
+        DSGPU::EndFrame(token);
+        CHECK(f.WaitSucceeded(id2)==DSQ::RequestState::Succeeded,17);
+        char tok2[64]{};
+        CHECK(ExtractStringField(DSQ::GetStatusJSON(id2),"queue_token",tok2,sizeof(tok2)),17);
+        CHECK(::strcmp(tok1,tok2)!=0,17);                    // 不同队列 ⇒ 不同 token
+        CHECK(DSQ::Release(id2),17);
+        delete q2;
+    }
+
+    {
+        // 18. 资源代次改变（P3-5）：请求冻结后代次被 Bump，录制时重校验失败，
+        //     成员 resource_generation_changed，整单 Failed（绝不拷贝过期资源）。
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=1;
+        SetPass(in.points[0].pass,"SnapshotProducer");
+        in.points[0].boundary=DSQ::Boundary::After;
+        in.points[0].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].size=kBytes;
+        const char *error=nullptr;
+        const uint64_t id=DSQ::Request(in,&error);
+        CHECK(id,18);
+        DCQ::BumpBufferGeneration(f.resource_id);            // 冻结代次失效
+        // Queued 请求在资源代次变更时立即失败；无活动请求 ⇒ 起帧零快照 GPU 工作
+        CHECK(f.RunFrame()==0,18);
+        DSQ::RequestState st=DSQ::RequestState::Empty;
+        CHECK(f.WaitTerminal(id,st),18);
+        CHECK(st==DSQ::RequestState::Failed,18);
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"resource_generation_changed"),18);
+        CHECK(DSQ::Release(id),18);
+    }
+
     CHECK(!f.queue->IsDeviceLost(),9);
 
     f.Teardown();
