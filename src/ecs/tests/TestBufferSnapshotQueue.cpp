@@ -818,6 +818,59 @@ int main()
         f.Teardown();
     }
 
+    // ── 16. UpdateFrameIdentity：逐作用域校正关联身份（P3-2 嵌套帧）─────────
+    //    PrepareFrame 以占位 serial 起帧；每个嵌套作用域在 OpenMember 之前以真实 serial
+    //    校正帧身份。已开成员保留其冻结身份；同 epoch 下不同作用域成员携带各自 serial。
+    {
+        Fixture f;
+        CHECK(f.Setup(),16);
+        DSQ::RequestInput in{};
+        in.world_id=Fixture::kWorld;
+        in.frame_count=1;
+        in.point_count=2;
+        in.points[0]=Point("ShadowCull",DSQ::Boundary::After,0);
+        in.points[1]=Point("HZBRebuild",DSQ::Boundary::After,0);
+        in.buffer_count=1;
+        in.buffers[0]=Buffer(f.cmds,f.cmds_gen,0,64);
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(in,&err);
+        CHECK(id!=0,16);
+
+        // 未起帧不可校正
+        CHECK(!DSQ::UpdateFrameIdentity(id,0,Frame(11,22,3)),16);
+        // PrepareFrame 占位起帧（serial=1）
+        CHECK(DSQ::ArmFrame(id,0,Frame(11,1,0)),16);
+        // 拒绝：未知请求 / 越界帧 / 零 epoch / 零 serial
+        CHECK(!DSQ::UpdateFrameIdentity(999999,0,Frame(11,22,3)),16);
+        CHECK(!DSQ::UpdateFrameIdentity(id,1,Frame(11,22,3)),16);
+        CHECK(!DSQ::UpdateFrameIdentity(id,0,Frame(0,22,3)),16);
+        CHECK(!DSQ::UpdateFrameIdentity(id,0,Frame(11,0,3)),16);
+
+        // 作用域 1：真实 serial=22（早于成员 OpenMember）
+        CHECK(DSQ::UpdateFrameIdentity(id,0,Frame(11,22,3)),16);
+        DSQ::MemberRuntime rt{};
+        CHECK(DSQ::OpenMember(id,0,0,0,0,0,rt)==0,16);
+        // 作用域 2：再次校正为 serial=33；已开成员 0 保留 serial=22
+        CHECK(DSQ::UpdateFrameIdentity(id,0,Frame(11,33,4)),16);
+        CHECK(DSQ::OpenMember(id,0,1,0,0,0,rt)==1,16);
+
+        CHECK(DriveMember(id,0,g_pattern,64),16);
+        CHECK(DriveMember(id,1,g_pattern,64),16);
+        CHECK(DSQ::CloseFrame(id,0),16);
+        DSQ::RequestState st{};
+        CHECK(DSQ::GetState(id,st,nullptr) && st==DSQ::RequestState::Succeeded,16);
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"\"capture_epoch_id\":\"11\""),16);
+        CHECK(Has(status,"\"world_frame_serial\":\"22\""),16);
+        CHECK(Has(status,"\"world_frame_serial\":\"33\""),16);
+        CHECK(!Has(status,"\"world_frame_serial\":\"1\","),16);   // 占位 serial 绝不出现
+
+        // 帧关闭后不可再校正
+        CHECK(!DSQ::UpdateFrameIdentity(id,0,Frame(11,44,5)),16);
+        CHECK(DSQ::Release(id),16);
+        f.Teardown();
+    }
+
     hgl::debug::ClearOverrides();
     GLogInfo(u8"TestBufferSnapshotQueue: all buffer-snapshot CPU contracts hold");
     return 0;

@@ -185,6 +185,9 @@ namespace hgl::graph
 
         // ── 内部转移入口（渲染线程；P1 CPU 测试直接驱动）────────────────────
         static bool ArmFrame(uint64_t request_id,uint32_t frame_index,const FrameIdentity &identity);
+        /// 刷新已起帧、未关闭帧作用域的关联身份（P3：最外层入口冻结 epoch 时 serial/slot
+        /// 尚未确定，主帧作用域开启后以真实 serial/slot 校正；不改变任何成员/请求状态）。
+        static bool UpdateFrameIdentity(uint64_t request_id,uint32_t frame_index,const FrameIdentity &identity);
         /// 在真实边界为 (帧,点,occurrence,缓冲,分块) 开一个成员；返回成员下标，失败 -1。
         static int OpenMember(uint64_t request_id,uint32_t frame_index,uint32_t point_index,
                               uint32_t occurrence_index,uint32_t buffer_index,uint32_t chunk_index,

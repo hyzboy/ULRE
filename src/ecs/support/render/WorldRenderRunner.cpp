@@ -307,6 +307,16 @@ namespace hgl::ecs
             return ++next_id;
         }
 
+        // P3：进程级单调捕获代次分配器。仅最外层主帧入口分配一次，嵌套 CSM/离屏帧
+        // 继承同一代次；跨世界即使 frame_serial 相同也保证 epoch 唯一（§3.2）。
+        uint64_t NextCaptureEpochID()
+        {
+            static hgl::Mutex mutex;
+            static uint64_t next_epoch = 0;
+            hgl::MutexLock lock(&mutex);
+            return ++next_epoch;
+        }
+
         inline uint64_t PrepassTimingNow()
         {
             return static_cast<uint64_t>(hgl::GetUptimeUs() * 1000ULL);
@@ -638,11 +648,42 @@ namespace hgl::ecs
         }
     }
 
+    void WorldRenderRunner::AbortPreparedFrame()
+    {
+        // 最外层入口提前退出：中止已 PrepareFrame 的外层帧上下文（未起帧时 AbortFrame 自noop）。
+        if (managed_frame_depth == 1)
+            graph::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
+        if (managed_frame_depth > 0)
+            --managed_frame_depth;
+    }
+
+    void WorldRenderRunner::FinishManagedFrame(bool success)
+    {
+        // 弹栈恢复外层作用域令牌（嵌套帧结束后外层继续持有自己的令牌）。
+        const int n = snapshot_token_stack.GetCount();
+        snapshot_frame_token = n > 0 ? snapshot_token_stack[n - 1] : 0u;
+        if (n > 0)
+            snapshot_token_stack.Delete(n - 1, 1);
+
+        const bool outermost = (managed_frame_depth == 1);
+        if (managed_frame_depth > 0)
+            --managed_frame_depth;
+        if (outermost)
+        {
+            if (success)
+                graph::DebugSnapshotGPU::EndOuterFrame();
+            else
+                graph::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
+        }
+    }
+
     bool WorldRenderRunner::BeginManagedRenderFrame(float deltaTime, const bool need_swapchain_acquire, const graph::RenderPassOptions *options)
     {
-        // P2 捕获代次：在一切帧内工作（含 R2 安全网/预处理/冻结）之前自增，
-        // 保证本帧所有边界证据共享同一代次。
-        ++capture_epoch_id;
+        // P3 捕获代次：仅最外层主帧入口分配进程级唯一 epoch；嵌套 CSM/离屏帧继承，
+        // 保证本帧（含全部嵌套派生帧）所有边界证据共享同一代次（§3.2）。
+        if (managed_frame_depth == 0)
+            capture_epoch_id = NextCaptureEpochID();
+        ++managed_frame_depth;
 
         // R2 安全网：上一帧若未走到发布点（异常提前退出），残留 pending 视同
         // 未提交——丢弃并作废被触及的跨帧状态，绝不把它当前提带进新帧。
@@ -650,11 +691,21 @@ namespace hgl::ecs
             frame_pass_scheduler.PublishCommittedState(false);
 
         if (!context || !context->IsActive())
+        {
+            AbortPreparedFrame();
             return false;
+        }
 
         // 帧边界契约：在任何一个可能读配置的调用之前冻结快照（含下面的预处理流程），
         // 本帧之后的路径判断、资源选择与证据只读 fixed_path_snapshot。
         FreezeFixedPathSnapshot();
+
+        // P3：最外层主帧在 ExecuteScenePrePassWorkflow（含 CSM RenderTo / ShadowCull）
+        // 之前冻结捕获计划并起帧，建立外层帧上下文；serial/slot 此刻可能尚未确定，
+        // 由首个作用域 BeginFrame 以真实值校正。嵌套帧不重复准备。
+        if (managed_frame_depth == 1)
+            graph::DebugSnapshotGPU::PrepareFrame(GetRenderDiagnosticWorldID(), capture_epoch_id,
+                                                  render_frame_cache.frame_serial, 0u);
 
         if (need_swapchain_acquire)
             PrepassTimingFrameBoundary();
@@ -666,7 +717,10 @@ namespace hgl::ecs
         }
 
         if (!EnsureRenderCoreInitialized())
+        {
+            AbortPreparedFrame();
             return false;
+        }
 
         if (context->Environment().GetRenderTarget() && need_swapchain_acquire)
         {
@@ -674,6 +728,7 @@ namespace hgl::ecs
             if (!AcquireSwapchainImage(deltaTime))
             {
                 GLogWarning("[WorldRenderRunner] AcquireSwapchainImage FAILED");
+                AbortPreparedFrame();
                 return false;
             }
         }
@@ -697,6 +752,7 @@ namespace hgl::ecs
             if (!render_core->BeginFrame())
             {
                 GLogWarning("[WorldRenderRunner] BeginFrame FAILED");
+                AbortPreparedFrame();
                 return false;
             }
         }
@@ -712,7 +768,9 @@ namespace hgl::ecs
         // 附件捕获（独立源深度）与 HZB 缓冲捕获共用此真实帧身份，供 D4 同帧绑定。
         graph::DebugCaptureQueue::SetFrameSource(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
 
-        // P2：按 Pass 边界快照起帧（无活跃请求/DebugBridge 关闭时返回 0，零 GPU 工作）。
+        // P3：按 Pass 边界快照开启帧作用域（无活跃请求/DebugBridge 关闭时返回 0，零 GPU
+        // 工作）。嵌套 CSM/离屏帧继承外层已起帧请求；压栈保存外层令牌，End 时弹栈恢复。
+        snapshot_token_stack.Add(snapshot_frame_token);
         snapshot_frame_token = graph::DebugSnapshotGPU::BeginFrame(
             GetRenderDiagnosticWorldID(), capture_epoch_id,
             render_frame_cache.frame_serial,
@@ -729,7 +787,7 @@ namespace hgl::ecs
             // 没有 render_core 也结束了这个托管帧：解除冻结，避免快照跨帧残留。
             fixed_path_snapshot.frozen = false;
             graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
-            snapshot_frame_token = 0;
+            FinishManagedFrame(false);
             return false;
         }
 
@@ -754,7 +812,7 @@ namespace hgl::ecs
             frame_pass_scheduler.PublishCommittedState(false);
             // P2：录制中止 ⇒ 本帧快照成员显式 record_aborted，绝不静默丢弃。
             graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
-            snapshot_frame_token = 0;
+            FinishManagedFrame(false);
             hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
@@ -876,9 +934,10 @@ namespace hgl::ecs
         //  记成 Submitted）。拿不到事实来源时保持 Unknown，绝不假 PASS/FAIL。
         graph::SyncTrace::EndFrame(queue_submit);
 
-        // P2：关闭快照帧作用域（未执行 pass → Missing；提交证据已在 OnSubmit 绑定）。
+        // P3：关闭本帧快照作用域（未执行 pass → Missing；提交证据已在 OnSubmit 绑定）。
+        // 嵌套帧仅弹出作用域；最外层帧随后由 FinishManagedFrame 统一收口外层帧上下文。
         graph::DebugSnapshotGPU::EndFrame(snapshot_frame_token);
-        snapshot_frame_token = 0;
+        FinishManagedFrame(true);
 
         if(frame_pass_scheduler.IsShadowPlanningEnabled())
             EmitShadowCoverageTable();

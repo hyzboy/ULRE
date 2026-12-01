@@ -74,8 +74,18 @@ namespace hgl::ecs
         uint64_t capture_epoch_id = 0u;
         /// 本帧 DebugSnapshotGPU 帧令牌；0=本帧无快照工作。
         uint64_t snapshot_frame_token = 0u;
+        /// P3：托管帧嵌套深度（0=无活动帧；1=最外层主帧；>1=CSM/离屏嵌套帧）。
+        /// 仅最外层分配 epoch/PrepareFrame/收口外层帧上下文。
+        uint32_t managed_frame_depth = 0u;
+        /// P3：嵌套帧令牌栈——Begin 压入外层令牌，End 弹栈恢复，保证作用域配对。
+        ValueArray<uint64_t> snapshot_token_stack;
         /// 上一次冻结失败的稳定原因；只在原因变化时告警，避免逐帧刷屏。
         FixedPathValidation last_fixed_path_invalid_status = FixedPathValidation::Ok;
+
+        /// Begin 提前退出收口：最外层中止已 PrepareFrame 的外层帧上下文；递减嵌套深度。
+        void AbortPreparedFrame();
+        /// End 收口：弹栈恢复外层令牌、递减深度；最外层按成功/失败收口外层帧上下文。
+        void FinishManagedFrame(bool success);
 
         /// 帧边界冻结点：读取当前目标事实并校验/写入 fixed_path_snapshot。
         /// 校验失败时保留上一帧快照语义并记录稳定原因，不静默改配置。

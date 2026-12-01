@@ -429,7 +429,79 @@ int main()
         CHECK(DSQ::Release(id),7);
     }
 
-    CHECK(!f.queue->IsDeviceLost(),8);
+    // ── 8. 嵌套帧作用域：PrepareFrame→两个嵌套 BeginFrame/EndFrame→EndOuterFrame ──
+    //    同 epoch；frame_count=1 不被内层 EndFrame 提前结算；各作用域成员保留自身 serial；
+    //    占位 serial 绝不发布（每个作用域 BeginFrame 在录制前以真实 serial 校正帧身份）。
+    {
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=2;
+        SetPass(in.points[0].pass,"SnapshotProducer");
+        in.points[0].boundary=DSQ::Boundary::After;
+        in.points[0].occurrence=0;
+        SetPass(in.points[1].pass,"SnapshotOverwrite");
+        in.points[1].boundary=DSQ::Boundary::After;
+        in.points[1].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].offset=0;
+        in.buffers[0].size=kBytes;
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(in,&err);
+        CHECK(id,8);
+
+        const uint64_t nep=++f.epoch;
+        DSGPU::Stats before{};
+        DSGPU::GetStats(before);
+
+        // 最外层入口：真实 serial 尚未确定（占位），仅建立外层帧上下文
+        DSGPU::PrepareFrame(kWorld,nep,0,0);
+
+        // 作用域 1（模拟 CSM 级联）：真实 serial=501
+        f.cmd->Begin();
+        f.scheduler.ResetFrame();
+        CHECK(f.scheduler.AddComputePass("SnapshotProducer",nullptr,RecordUpdate,&f.ctx_a),8);
+        const uint64_t t1=DSGPU::BeginFrame(kWorld,nep,501,1,f.cmd);
+        CHECK(t1!=0,8);
+        CHECK(f.scheduler.Execute(f.cmd),8);
+        f.cmd->End();
+        CHECK(f.queue->Submit(f.cmd,nullptr,0,nullptr,0),8);
+        DSGPU::OnSubmit(f.cmd,f.queue,true);
+        DSGPU::EndFrame(t1);   // 内层收口：弹出作用域，不关闭请求帧
+        CHECK(f.queue->WaitQueue(),8);   // 等作用域 1 提交完成后再复用 cmd
+        DSQ::RequestState mid{};
+        CHECK(DSQ::GetState(id,mid,nullptr) && !IsTerminal(mid),8);   // frame_count=1 未提前结算
+
+        // 作用域 2（模拟主帧）：真实 serial=502
+        f.cmd->Begin();
+        f.scheduler.ResetFrame();
+        CHECK(f.scheduler.AddComputePass("SnapshotOverwrite",nullptr,RecordUpdate,&f.ctx_b),8);
+        const uint64_t t2=DSGPU::BeginFrame(kWorld,nep,502,2,f.cmd);
+        CHECK(t2!=0,8);
+        CHECK(f.scheduler.Execute(f.cmd),8);
+        f.cmd->End();
+        CHECK(f.queue->Submit(f.cmd,nullptr,0,nullptr,0),8);
+        DSGPU::OnSubmit(f.cmd,f.queue,true);
+        DSGPU::EndFrame(t2);
+
+        // 最外层收口：关闭请求帧并结算
+        DSGPU::EndOuterFrame();
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,8);
+        DSGPU::Stats after{};
+        DSGPU::GetStats(after);
+        CHECK(after.members_published>=before.members_published+2,8);
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"\"world_frame_serial\":\"501\""),8);
+        CHECK(Has(status,"\"world_frame_serial\":\"502\""),8);
+        CHECK(!Has(status,"\"world_frame_serial\":\"1\","),8);   // 占位 serial 绝不发布
+        CHECK(f.CheckPublishedBytes(id,kPatternA),8);        // 作用域 1 边界字节 = A
+        CHECK(DSQ::Release(id),8);
+    }
+
+    CHECK(!f.queue->IsDeviceLost(),9);
 
     f.Teardown();
     hgl::debug::ClearOverrides();

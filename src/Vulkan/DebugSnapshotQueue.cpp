@@ -992,6 +992,24 @@ namespace hgl::graph
         return true;
     }
 
+    bool DebugSnapshotQueue::UpdateFrameIdentity(uint64_t request_id,uint32_t frame_index,const FrameIdentity &identity)
+    {
+        SnapshotState &state=State();
+        hgl::MutexLock lock(&state.lock);
+        SnapshotRequest *req=FindRequest(state,request_id);
+        if(!req || req->expired || IsTerminal(req->state) || req->cancel_requested)
+            return false;
+        if(frame_index>=req->input.frame_count)
+            return false;
+        FrameScope &frame=req->frames[frame_index];
+        if(!frame.armed || frame.closed)
+            return false;
+        if(!identity.capture_epoch_id || !identity.world_frame_serial)
+            return false;
+        frame.identity=identity;
+        return true;
+    }
+
     int DebugSnapshotQueue::OpenMember(uint64_t request_id,uint32_t frame_index,uint32_t point_index,
                                        uint32_t occurrence_index,uint32_t buffer_index,uint32_t chunk_index,
                                        const MemberRuntime &runtime)

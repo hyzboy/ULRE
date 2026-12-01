@@ -4,6 +4,7 @@
 
 namespace hgl::graph
 {
+    class VulkanCmdBuffer;
     class RenderCmdBuffer;
     class DeviceQueue;
 
@@ -20,9 +21,13 @@ namespace hgl::graph
      *  - EndFrame / OnRecordAborted：关闭或中止帧作用域；
      *  - Shutdown：阻塞排空全部在途成员（进程退出/设备销毁前调用）。
      *
-     * 帧令牌所有权：同一时刻只有一个活动帧；嵌套/离屏帧 BeginFrame 返回 0，
-     * 其边界录制因 cmd 不匹配自然 no-op。上一帧未 End 即被新 Begin 接管时，
-     * 旧帧未提交成员按 record_aborted 显式失败并中止旧帧作用域，绝不静默丢弃。
+     * 帧作用域与嵌套（P3）：PrepareFrame 在最外层主帧入口、ExecuteScenePrePassWorkflow
+     * 之前冻结捕获计划并 ArmFrame（epoch 此刻确定，serial/slot 待主帧作用域校正）。
+     * 随后同 world+epoch 的 BeginFrame（CSM RenderTo 离屏帧、独立 ShadowCull、主帧）
+     * 开启嵌套作用域，继承已起帧请求与 occurrence 表；内层 EndFrame 只弹出作用域、
+     * 失败本作用域未提交成员，不 CloseFrame、不清 occurrence；仅最外层 EndFrame 关闭
+     * 请求帧作用域。不同 world/epoch 或无父关联的 BeginFrame 不继承，按旧帧接管处理。
+     * 上一帧未 End 即被新 Begin 接管时，旧帧未提交成员按 record_aborted 显式失败。
      *
      * 零开销：DebugBridge 关闭时所有入口立即返回；无活跃请求时不 ArmFrame、
      * 不创建 staging、不录任何新命令/栅栏/等待。
@@ -40,17 +45,28 @@ namespace hgl::graph
             uint64_t members_retired=0;
         };
 
-        /// 帧开始（渲染线程）。返回帧令牌；0=本帧不做快照（关闭/无请求/缺帧关联）。
+        /// 最外层主帧入口（ExecuteScenePrePassWorkflow 之前）冻结捕获计划：收集活跃请求
+        /// 并 ArmFrame，建立外层帧上下文（不开启命令缓冲作用域）。serial/slot 此刻可能尚未
+        /// 确定，由首个作用域 BeginFrame 以真实值校正。无请求/关闭时零 GPU 工作。
+        static void PrepareFrame(uint64_t world_id,uint64_t capture_epoch_id,
+                                 uint64_t world_frame_serial,uint32_t frame_slot);
+        /// 中止外层帧上下文（最外层入口提前退出时调用）：未提交成员失败 + AbortFrame。
+        static void AbortFrame(uint64_t world_id,uint64_t capture_epoch_id);
+        /// 最外层主帧正常收口（runner 路径）：关闭各请求帧作用域并清除外层帧上下文。
+        static void EndOuterFrame();
+        /// 帧/作用域开始（渲染线程）。返回令牌；0=本帧不做快照（关闭/无请求/缺帧关联）。
+        /// 同 world+epoch 且外层已 PrepareFrame ⇒ 开启嵌套作用域；否则按独立帧收集+起帧。
         static uint64_t BeginFrame(uint64_t world_id,uint64_t capture_epoch_id,
                                    uint64_t world_frame_serial,uint32_t frame_slot,
-                                   RenderCmdBuffer *cmd);
-        /// 调度器 compute pass 录制完成后的真实边界（cmd 必须为活动帧命令缓冲）。
-        static void RecordComputeAfter(RenderCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
+                                   VulkanCmdBuffer *cmd);
+        /// 调度器 compute pass 录制完成后的真实边界（cmd 必须为活动作用域命令缓冲）。
+        static void RecordComputeAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
         /// 命令缓冲提交结果。success 必须携带真实 queue；失败不得绑定任何证据。
-        static void OnSubmit(RenderCmdBuffer *cmd,DeviceQueue *queue,bool success);
-        /// 帧正常结束：关闭各请求帧作用域（未执行 pass → Missing）。
+        static void OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success);
+        /// 作用域正常结束：内层弹出并失败本作用域未提交成员；最外层关闭各请求帧作用域
+        /// （未执行 pass → Missing）。
         static void EndFrame(uint64_t frame_token);
-        /// 帧录制中止：本帧未提交成员全部 record_aborted，并中止帧作用域。
+        /// 作用域录制中止：内层失败本作用域未提交成员并弹出；最外层中止整个帧作用域。
         static void OnRecordAborted(uint64_t frame_token);
         /// 非阻塞完成轮询：完成证明→回读→发布→退役。渲染线程每帧调用。
         static void Poll();

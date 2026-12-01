@@ -24,6 +24,8 @@ namespace hgl::graph
         /// 成员上限×在途请求上限：任何合法请求组合都不会超出
         constexpr uint32_t kMaxEntries=DSQ::kMaxMembers*DSQ::kMaxInFlight;
         constexpr uint32_t kMaxPassOccurrences=64;
+        /// 嵌套作用域上限：主帧 → CSM RenderTo → 更深离屏递归；远超实际父子深度
+        constexpr uint32_t kMaxScopeDepth=8;
 
         struct ActiveRequest
         {
@@ -44,7 +46,7 @@ namespace hgl::graph
             uint64_t request_id=0;
             uint32_t member_index=0;
             uint64_t frame_token=0;
-            RenderCmdBuffer *cmd=nullptr;
+            VulkanCmdBuffer *cmd=nullptr;
             hgl::AutoDelete<DeviceBuffer> staging;
             uint64_t staging_bytes=0;
             DeviceQueue *queue=nullptr;
@@ -57,11 +59,28 @@ namespace hgl::graph
             bool queue_waited=false;
         };
 
+        /// 被挂起的外层作用域（内层 BeginFrame 压栈，内层 EndFrame 弹栈恢复）
+        struct FrameScope
+        {
+            uint64_t token=0;
+            VulkanCmdBuffer *cmd=nullptr;
+        };
+
         struct ExecutorState
         {
             uint64_t next_frame_token=1;
             uint64_t active_frame_token=0;
-            RenderCmdBuffer *active_cmd=nullptr;
+            VulkanCmdBuffer *active_cmd=nullptr;
+            /// 外层帧上下文：PrepareFrame 建立，最外层 EndFrame/AbortFrame 清除。
+            /// 嵌套作用域共享 requests/occurrences，不重复起帧。
+            uint64_t outer_world_id=0;
+            uint64_t outer_epoch=0;
+            bool outer_prepared=false;
+            /// true=外层经 PrepareFrame 建立（runner 路径，EndOuterFrame 收口）；
+            /// false=外层经独立 BeginFrame 建立（CPU/GPU 测试路径，EndFrame 收口）。
+            bool outer_via_prepare=false;
+            FrameScope scope_stack[kMaxScopeDepth];
+            uint32_t scope_depth=0;
             ActiveRequest requests[DSQ::kMaxInFlight];
             uint32_t request_count=0;
             PassOccurrence occurrences[kMaxPassOccurrences];
@@ -331,60 +350,178 @@ namespace hgl::graph
             state.active_cmd=nullptr;
             state.request_count=0;
             state.occurrence_count=0;
+            state.outer_prepared=false;
+            state.outer_via_prepare=false;
+            state.outer_world_id=0;
+            state.outer_epoch=0;
+            state.scope_depth=0;
+        }
+
+        /// 收集活跃请求并按冻结身份起帧（PrepareFrame 与独立 BeginFrame 共用）。
+        /// 返回起帧请求数；0=无匹配世界的活跃请求。
+        uint32_t CollectAndArm(ExecutorState &state,uint64_t world_id,
+                               const DSQ::FrameIdentity &identity)
+        {
+            DSQ::ActiveRequest collected[DSQ::kMaxInFlight];
+            const uint32_t n=DSQ::CollectActiveRequests(collected,DSQ::kMaxInFlight);
+            if(!n)
+                return 0;
+            uint32_t armed=0;
+            for(uint32_t i=0;i<n;++i)
+            {
+                if(collected[i].world_id!=world_id)
+                    continue;
+                if(!DSQ::ArmFrame(collected[i].request_id,collected[i].frame_index,identity))
+                    continue;
+                ActiveRequest &ar=state.requests[armed];
+                ar.summary=collected[i];
+                ar.staging_bytes=0;
+                for(uint32_t p=0;p<collected[i].point_count && p<DSQ::kMaxPoints;++p)
+                    DSQ::GetPointSelection(collected[i].request_id,p,ar.points[p]);
+                ++armed;
+            }
+            if(armed)
+                DSQ::RegisterWorld(world_id);
+            return armed;
         }
     }//anonymous namespace
 
+    void DebugSnapshotGPU::PrepareFrame(uint64_t world_id,uint64_t capture_epoch_id,
+                                        uint64_t world_frame_serial,uint32_t frame_slot)
+    {
+        if(!ULRE_DEBUG_ON(DebugBridge))
+            return;
+        ExecutorState &state=State();
+        Poll();
+        if(!world_id || !capture_epoch_id || state.outer_prepared)
+            return;
+        // 上一外层帧未收口（放弃/跨世界）：显式中止，绝不静默丢弃
+        if(state.active_frame_token || state.request_count)
+            AbortActiveFrame(state,"record_aborted");
+
+        DSQ::FrameIdentity identity{};
+        identity.capture_epoch_id=capture_epoch_id;
+        // 最外层入口 serial/slot 可能尚未确定（frame_serial 在 PrepareRenderPassSetup 内
+        // 自增、swapchain slot 在 acquire 后才知）：以当前值占位。首个命令缓冲作用域
+        // BeginFrame 开启时即以真实 serial/slot 校正（早于任何成员 OpenMember），
+        // 占位身份绝不会对外发布。
+        identity.world_frame_serial=world_frame_serial?world_frame_serial:1;
+        identity.frame_slot=frame_slot;
+        const uint32_t armed=CollectAndArm(state,world_id,identity);
+        if(!armed)
+            return;     // 无请求：不起帧、零 GPU 工作
+        state.request_count=armed;
+        state.occurrence_count=0;
+        state.outer_world_id=world_id;
+        state.outer_epoch=capture_epoch_id;
+        state.outer_prepared=true;
+        state.outer_via_prepare=true;
+    }
+
+    void DebugSnapshotGPU::AbortFrame(uint64_t world_id,uint64_t capture_epoch_id)
+    {
+        ExecutorState &state=State();
+        if(!state.outer_prepared || state.outer_world_id!=world_id || state.outer_epoch!=capture_epoch_id)
+            return;
+        AbortActiveFrame(state,"record_aborted");
+    }
+
     uint64_t DebugSnapshotGPU::BeginFrame(uint64_t world_id,uint64_t capture_epoch_id,
                                           uint64_t world_frame_serial,uint32_t frame_slot,
-                                          RenderCmdBuffer *cmd)
+                                          VulkanCmdBuffer *cmd)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return 0;
         ExecutorState &state=State();
         Poll();
-        if(!cmd || !capture_epoch_id || !world_frame_serial)
+        if(!cmd || !capture_epoch_id)
             return 0;
 
-        // 上一帧未 End（放弃或跨世界接管）：显式中止旧帧，绝不静默丢弃
-        if(state.active_frame_token)
-            AbortActiveFrame(state,"record_aborted");
+        // 嵌套/派生作用域：外层已 PrepareFrame 且 world+epoch 匹配 ⇒ 继承已起帧请求与
+        // occurrence 表，绝不重复起帧或清 occurrence。当前已有活动作用域则压栈挂起。
+        if(state.outer_prepared && state.outer_world_id==world_id && state.outer_epoch==capture_epoch_id)
+        {
+            if(state.active_frame_token)
+            {
+                if(state.scope_depth>=kMaxScopeDepth)
+                {
+                    GLogWarning("[SnapshotGPU] scope stack full, skip nested frame");
+                    return 0;
+                }
+                state.scope_stack[state.scope_depth].token=state.active_frame_token;
+                state.scope_stack[state.scope_depth].cmd=state.active_cmd;
+                ++state.scope_depth;
+            }
+            // 每个作用域以自身真实 serial/slot 校正帧关联身份（FillMemberIdentity 在
+            // OpenMember 时快照身份）：PrepareFrame 的占位 serial 在首个作用域开启时即被
+            // 校正，任何成员都不会捕获占位身份；同 epoch 下嵌套各帧保留各自的 serial。
+            if(world_frame_serial)
+            {
+                DSQ::FrameIdentity identity{};
+                identity.capture_epoch_id=capture_epoch_id;
+                identity.world_frame_serial=world_frame_serial;
+                identity.frame_slot=frame_slot;
+                for(uint32_t r=0;r<state.request_count;++r)
+                    DSQ::UpdateFrameIdentity(state.requests[r].summary.request_id,
+                                             state.requests[r].summary.frame_index,identity);
+            }
+            state.active_cmd=cmd;
+            state.active_frame_token=state.next_frame_token++;
+            return state.active_frame_token;
+        }
 
-        DSQ::ActiveRequest collected[DSQ::kMaxInFlight];
-        const uint32_t n=DSQ::CollectActiveRequests(collected,DSQ::kMaxInFlight);
-        if(!n)
-            return 0;     // 无请求：不起帧、零 GPU 工作
+        // 独立帧（无外层准备，或跨 world/epoch 接管）：缺帧关联不起帧；旧帧显式中止。
+        if(!world_frame_serial)
+            return 0;
+        if(state.active_frame_token || state.outer_prepared)
+            AbortActiveFrame(state,"record_aborted");
 
         DSQ::FrameIdentity identity{};
         identity.capture_epoch_id=capture_epoch_id;
         identity.world_frame_serial=world_frame_serial;
         identity.frame_slot=frame_slot;
-
-        uint32_t armed=0;
-        for(uint32_t i=0;i<n;++i)
-        {
-            if(collected[i].world_id!=world_id)
-                continue;
-            if(!DSQ::ArmFrame(collected[i].request_id,collected[i].frame_index,identity))
-                continue;
-            ActiveRequest &ar=state.requests[armed];
-            ar.summary=collected[i];
-            ar.staging_bytes=0;
-            for(uint32_t p=0;p<collected[i].point_count && p<DSQ::kMaxPoints;++p)
-                DSQ::GetPointSelection(collected[i].request_id,p,ar.points[p]);
-            ++armed;
-        }
+        const uint32_t armed=CollectAndArm(state,world_id,identity);
         if(!armed)
-            return 0;
-
-        DSQ::RegisterWorld(world_id);
+            return 0;     // 无请求：不起帧、零 GPU 工作
         state.request_count=armed;
         state.occurrence_count=0;
+        state.outer_world_id=world_id;
+        state.outer_epoch=capture_epoch_id;
+        state.outer_prepared=true;
+        state.outer_via_prepare=false;
         state.active_cmd=cmd;
         state.active_frame_token=state.next_frame_token++;
         return state.active_frame_token;
     }
 
-    void DebugSnapshotGPU::RecordComputeAfter(RenderCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    void DebugSnapshotGPU::EndOuterFrame()
+    {
+        ExecutorState &state=State();
+        if(!state.outer_prepared)
+            return;
+        // 外层收口：任何仍未提交证据的成员显式失败（本帧不会再提交）
+        for(uint32_t i=0;i<state.entry_count;)
+        {
+            if(!state.entries[i].submitted)
+                FailEntry(state,i,"submission_failed");
+            else
+                ++i;
+        }
+        for(uint32_t r=0;r<state.request_count;++r)
+            DSQ::CloseFrame(state.requests[r].summary.request_id,state.requests[r].summary.frame_index);
+        state.active_frame_token=0;
+        state.active_cmd=nullptr;
+        state.request_count=0;
+        state.occurrence_count=0;
+        state.outer_prepared=false;
+        state.outer_via_prepare=false;
+        state.outer_world_id=0;
+        state.outer_epoch=0;
+        state.scope_depth=0;
+        Poll();
+    }
+
+    void DebugSnapshotGPU::RecordComputeAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return;
@@ -432,7 +569,7 @@ namespace hgl::graph
         }
     }
 
-    void DebugSnapshotGPU::OnSubmit(RenderCmdBuffer *cmd,DeviceQueue *queue,bool success)
+    void DebugSnapshotGPU::OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return;
@@ -473,7 +610,7 @@ namespace hgl::graph
         ExecutorState &state=State();
         if(!frame_token || frame_token!=state.active_frame_token)
             return;
-        // 帧已结束仍无提交证据的成员：本帧不会再提交，显式失败
+        // 本作用域已结束仍无提交证据的成员：不会再提交，显式失败（不影响外层/兄弟作用域）
         for(uint32_t i=0;i<state.entry_count;)
         {
             PendingEntry &e=state.entries[i];
@@ -482,12 +619,29 @@ namespace hgl::graph
             else
                 ++i;
         }
-        for(uint32_t r=0;r<state.request_count;++r)
-            DSQ::CloseFrame(state.requests[r].summary.request_id,state.requests[r].summary.frame_index);
+        if(state.scope_depth>0)
+        {
+            // 内层作用域结束：恢复外层活动作用域，保留请求与 occurrence，不 CloseFrame
+            --state.scope_depth;
+            state.active_frame_token=state.scope_stack[state.scope_depth].token;
+            state.active_cmd=state.scope_stack[state.scope_depth].cmd;
+            Poll();
+            return;
+        }
         state.active_frame_token=0;
         state.active_cmd=nullptr;
-        state.request_count=0;
-        state.occurrence_count=0;
+        if(!state.outer_via_prepare)
+        {
+            // 独立帧（测试/无 PrepareFrame 路径）：本帧即外层，关闭请求帧作用域
+            for(uint32_t r=0;r<state.request_count;++r)
+                DSQ::CloseFrame(state.requests[r].summary.request_id,state.requests[r].summary.frame_index);
+            state.request_count=0;
+            state.occurrence_count=0;
+            state.outer_prepared=false;
+            state.outer_world_id=0;
+            state.outer_epoch=0;
+        }
+        // runner 路径：外层帧上下文保留，由最外层 EndOuterFrame 统一收口
         Poll();
     }
 
@@ -496,6 +650,38 @@ namespace hgl::graph
         ExecutorState &state=State();
         if(!frame_token || frame_token!=state.active_frame_token)
             return;
+        if(state.outer_via_prepare && state.scope_depth>0)
+        {
+            // 内层作用域录制中止：失败本作用域未提交成员并弹出，外层帧继续
+            for(uint32_t i=0;i<state.entry_count;)
+            {
+                PendingEntry &e=state.entries[i];
+                if(!e.submitted && e.frame_token==frame_token)
+                    FailEntry(state,i,"record_aborted");
+                else
+                    ++i;
+            }
+            --state.scope_depth;
+            state.active_frame_token=state.scope_stack[state.scope_depth].token;
+            state.active_cmd=state.scope_stack[state.scope_depth].cmd;
+            return;
+        }
+        if(state.outer_via_prepare)
+        {
+            // runner 外层作用域中止：失败本作用域未提交成员、清活动作用域；
+            // 外层帧上下文由 runner 的 AbortFrame 收口（AbortFrame 会失败其余成员）
+            for(uint32_t i=0;i<state.entry_count;)
+            {
+                PendingEntry &e=state.entries[i];
+                if(!e.submitted && e.frame_token==frame_token)
+                    FailEntry(state,i,"record_aborted");
+                else
+                    ++i;
+            }
+            state.active_frame_token=0;
+            state.active_cmd=nullptr;
+            return;
+        }
         AbortActiveFrame(state,"record_aborted");
     }
 
@@ -530,7 +716,7 @@ namespace hgl::graph
     void DebugSnapshotGPU::Shutdown()
     {
         ExecutorState &state=State();
-        if(state.active_frame_token)
+        if(state.active_frame_token || state.outer_prepared)
             AbortActiveFrame(state,"record_aborted");
         // 退出路径允许阻塞：逐队列排空。vkQueueWaitIdle 成功本身即完成证明。
         for(uint32_t i=0;i<state.entry_count;++i)
@@ -576,6 +762,11 @@ namespace hgl::graph
         state.active_cmd=nullptr;
         state.request_count=0;
         state.occurrence_count=0;
+        state.outer_prepared=false;
+        state.outer_via_prepare=false;
+        state.outer_world_id=0;
+        state.outer_epoch=0;
+        state.scope_depth=0;
         state.queue_tokens.Clear();
         state.next_queue_token=1;
         state.next_frame_token=1;
