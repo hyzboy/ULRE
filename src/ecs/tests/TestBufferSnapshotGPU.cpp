@@ -1,0 +1,438 @@
+// P2 GPU 验收：按 Pass 边界的 Buffer 快照——真实设备上的拷贝/完成证明/退休。
+//
+// 与 TestBufferSnapshotQueue（CPU 状态机合同）互补：本测试创建真实窗口/Vulkan 设备，
+// 用 FramePassScheduler 驱动两个 compute pass（vkCmdUpdateBuffer 写 A / 覆写 B），
+// 验证 DebugSnapshotGPU 在真实 Pass 边界录制的 vkCmdCopyBuffer 随提交完成后
+// 回读到的字节确实是**该边界时刻**的内容，并覆盖：
+//   1. A 正确性（Producer.after_record 快照 == A）
+//   2. 边界顺序（Overwrite.after_record 快照 == B，证明不是提交后整段回读）
+//   3. 零开销（无请求帧：令牌 0，全部统计计数不变）
+//   4. 栅栏环复用（提交次数 > fence_count，完成证明仍正确）
+//   5. 在途取消（提交后取消：退休而非发布，无文件）
+//   6. 录制中止（未提交即中止：record_aborted 显式失败）
+//   7. Shutdown 排空（queue-wait 完成证明路径）
+// 无 GPU/窗口环境时记录日志并跳过（返回 0）。
+#include<hgl/ecs/support/render/FramePassScheduler.h>
+#include<hgl/vk/DebugSnapshotGPU.h>
+#include<hgl/vk/DebugSnapshotQueue.h>
+#include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/VKInstance.h>
+#include<hgl/vk/VKDeviceCreater.h>
+#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/common/DebugChannel.h>
+#include<hgl/platform/Window.h>
+#include<hgl/filesystem/FileSystem.h>
+#include<hgl/io/FileInputStream.h>
+#include<hgl/time/Time.h>
+#include<hgl/utf.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<cstring>
+#include<cstdint>
+#include<cstdio>
+
+namespace
+{
+    using DSQ=hgl::graph::DebugSnapshotQueue;
+    using DCQ=hgl::graph::DebugCaptureQueue;
+    using DSGPU=hgl::graph::DebugSnapshotGPU;
+
+#define CHECK(cond,code) \
+    do{ if(!(cond)){ GLogError(u8"TestBufferSnapshotGPU: line %d failed: %s",__LINE__,#cond); return code; } }while(false)
+
+    constexpr uint64_t kWorld=7;
+    constexpr uint32_t kBytes=256;
+    constexpr uint8_t kPatternA=0xAA;
+    constexpr uint8_t kPatternB=0xBB;
+
+    bool Has(const hgl::AnsiString &json,const char *needle)
+    {
+        return ::strstr(json.c_str(),needle)!=nullptr;
+    }
+
+    void SetPass(char *dst,const char *name)
+    {
+        ::strncpy(dst,name,63);
+        dst[63]=0;
+    }
+
+    DSQ::RequestInput MakeInput(const char *pass,uint64_t resource_id,uint64_t generation)
+    {
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=1;
+        SetPass(in.points[0].pass,pass);
+        in.points[0].boundary=DSQ::Boundary::After;
+        in.points[0].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=resource_id;
+        in.buffers[0].generation=generation;
+        in.buffers[0].offset=0;
+        in.buffers[0].size=kBytes;
+        return in;
+    }
+
+    int ReadFileBytes(const char *rel,void *buf,int cap)
+    {
+        hgl::io::OpenFileInputStream in(hgl::ToOSString(rel));
+        if(!in) return -1;
+        return static_cast<int>(in->Read(buf,cap));
+    }
+
+    /// 从 JSON 提取字符串字段并还原 \\ 与 \" 转义（与 P1 测试同款）
+    bool ExtractStringField(const hgl::AnsiString &json,const char *key,char *out,int cap)
+    {
+        char needle[96];
+        ::snprintf(needle,sizeof(needle),"\"%s\":\"",key);
+        const char *start=::strstr(json.c_str(),needle);
+        if(!start) return false;
+        start+=::strlen(needle);
+        int n=0;
+        while(*start && *start!='"')
+        {
+            char c=*start++;
+            if(c=='\\' && (*start=='\\' || *start=='"')) c=*start++;
+            if(n>=cap-1) return false;
+            out[n++]=c;
+        }
+        out[n]=0;
+        return *start=='"';
+    }
+
+    bool IsTerminal(DSQ::RequestState s)
+    {
+        return s==DSQ::RequestState::Succeeded || s==DSQ::RequestState::Partial ||
+               s==DSQ::RequestState::Failed || s==DSQ::RequestState::Cancelled;
+    }
+
+    /// compute 录制上下文：目标缓冲 + 填充模式
+    struct RecordContext
+    {
+        VkBuffer buffer=VK_NULL_HANDLE;
+        uint32_t pattern[64]{};
+    };
+
+    bool RecordUpdate(hgl::graph::RenderCmdBuffer *cmd,void *user_data)
+    {
+        RecordContext *ctx=static_cast<RecordContext *>(user_data);
+        if(!cmd || !ctx || ctx->buffer==VK_NULL_HANDLE) return false;
+        VkCommandBuffer vk=*cmd;
+        vkCmdUpdateBuffer(vk,ctx->buffer,0,kBytes,ctx->pattern);
+        return true;
+    }
+
+    /// 测试夹具：真实设备 + 队列 + 命令缓冲 + 调度器 + 一个 GPU-only 源缓冲
+    struct Fixture
+    {
+        hgl::Window *win=nullptr;
+        hgl::graph::VulkanInstance *inst=nullptr;
+        hgl::graph::VulkanDevice *device=nullptr;
+        hgl::graph::DeviceQueue *queue=nullptr;
+        hgl::graph::RenderCmdBuffer *cmd=nullptr;
+        hgl::graph::DeviceBuffer *src=nullptr;
+        hgl::ecs::FramePassScheduler scheduler;
+        RecordContext ctx_a{},ctx_b{};
+        uint64_t resource_id=0;
+        uint64_t generation=0;
+        uint64_t epoch=0;
+        uint64_t serial=100;
+
+        bool Setup()
+        {
+            hgl::InitNativeWindowSystem();
+            win=hgl::CreateRenderWindow(OS_TEXT("TestBufferSnapshotGPU"));
+            if(!win) return false;
+            if(!win->Create(64,64)) return false;
+
+            // Debug 构建的设备扩展表无条件包含 VK_EXT_debug_marker，
+            // 该扩展由验证层提供，故必须与 AppFramework 一样启用验证层。
+            hgl::graph::CreateInstanceLayerInfo cili{};
+            cili.lunarg.standard_validation=true;
+            cili.khronos.validation=true;
+            hgl::graph::InitVulkanInstanceProperties();
+            inst=hgl::graph::CreateInstance(U8_TEXT("TestBufferSnapshotGPU"),nullptr,&cili);
+            if(!inst) return false;
+
+            device=hgl::graph::CreateRenderDevice(inst,win,nullptr);
+            if(!device) return false;
+
+            queue=device->CreateQueue(hgl::graph::ObjectNameBuilder("SnapshotTestQueue"),4);
+            cmd=device->CreateRenderCommandBuffer(hgl::graph::ObjectNameBuilder("SnapshotTestCmd"));
+            if(!queue || !cmd) return false;
+
+            // GPU-only：没有主机镜像，快照必须走真实 vkCmdCopyBuffer + staging 回读
+            src=device->CreateBuffer(hgl::graph::ObjectNameBuilder("SnapshotTestSrc"),
+                                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                     kBytes,kBytes,nullptr,
+                                     hgl::graph::BufferAllocPolicy::GPUOnly,
+                                     hgl::graph::SharingMode::Exclusive);
+            if(!src) return false;
+
+            resource_id=DCQ::RegisterBuffer(src,"SnapshotTest.Src",0,0,0,false,kWorld);
+            if(!resource_id) return false;
+            hgl::graph::CaptureBufferInfo info{};
+            if(!DCQ::GetBufferInfo(resource_id,info)) return false;
+            generation=info.generation;
+            if(!info.transfer_src) return false;
+
+            for(uint32_t i=0;i<64;++i)
+            {
+                ctx_a.pattern[i]=0xAAAAAAAAu;
+                ctx_b.pattern[i]=0xBBBBBBBBu;
+            }
+            ctx_a.buffer=src->GetBuffer();
+            ctx_b.buffer=src->GetBuffer();
+
+            if(!DSQ::RegisterWorld(kWorld)) return false;
+            // 预注册边界能力（RegisterPoint 幂等）：Request 校验依赖能力表。
+            // pass 列表本身每帧被 ResetFrame 清空，RunFrame 会重新登记。
+            if(!scheduler.AddComputePass("SnapshotProducer",nullptr,RecordUpdate,&ctx_a)) return false;
+            if(!scheduler.AddComputePass("SnapshotOverwrite",nullptr,RecordUpdate,&ctx_b)) return false;
+            return true;
+        }
+
+        /// 完整驱动一帧：Begin→ResetFrame→BeginFrame→Execute→End→Submit→OnSubmit→EndFrame。
+        /// submit=false 时只录制不提交（录制中止场景）。返回帧令牌。
+        uint64_t RunFrame(bool submit=true)
+        {
+            ++epoch;
+            ++serial;
+            cmd->Begin();
+            scheduler.ResetFrame();
+            // ResetFrame 清空 pass 列表：与生产路径一致，每帧重新登记 compute pass
+            if(!scheduler.AddComputePass("SnapshotProducer",nullptr,RecordUpdate,&ctx_a) ||
+               !scheduler.AddComputePass("SnapshotOverwrite",nullptr,RecordUpdate,&ctx_b))
+            {
+                GLogError(u8"TestBufferSnapshotGPU: AddComputePass 失败");
+                cmd->End();
+                return 0;
+            }
+            const uint64_t token=DSGPU::BeginFrame(kWorld,epoch,serial,
+                                                   static_cast<uint32_t>(serial%4),cmd);
+            if(!scheduler.Execute(cmd))
+                GLogError(u8"TestBufferSnapshotGPU: scheduler.Execute 失败（epoch=%llu）",
+                          static_cast<unsigned long long>(epoch));
+            cmd->End();
+            if(submit)
+            {
+                const bool ok=queue->Submit(cmd,nullptr,0,nullptr,0);
+                DSGPU::OnSubmit(cmd,queue,ok);
+                scheduler.PublishCommittedState(ok);
+                DSGPU::EndFrame(token);
+            }
+            return token;
+        }
+
+        /// 轮询至请求终态；超时返回 false
+        bool WaitTerminal(uint64_t id,DSQ::RequestState &out)
+        {
+            for(int i=0;i<1000;++i)
+            {
+                DSGPU::Poll();
+                const char *err=nullptr;
+                if(DSQ::GetState(id,out,&err) && IsTerminal(out))
+                    return true;
+                hgl::SleepSecond(0.01);
+            }
+            return false;
+        }
+
+        /// 轮询至终态并期望 Succeeded；否则打印状态 JSON 便于定位
+        DSQ::RequestState WaitSucceeded(uint64_t id)
+        {
+            DSQ::RequestState state=DSQ::RequestState::Empty;
+            if(!WaitTerminal(id,state))
+                GLogError(u8"TestBufferSnapshotGPU: 等待终态超时 id=%llu",
+                          static_cast<unsigned long long>(id));
+            if(state!=DSQ::RequestState::Succeeded)
+                GLogError(u8"TestBufferSnapshotGPU: state=%d json=%s",
+                          static_cast<int>(state),DSQ::GetStatusJSON(id).c_str());
+            return state;
+        }
+
+        /// 校验已发布文件的全部字节等于期望模式
+        bool CheckPublishedBytes(uint64_t id,uint8_t expect)
+        {
+            const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+            char rel[512]{};
+            if(!ExtractStringField(status,"file_name",rel,sizeof(rel))) return false;
+            // file_name 仅为基名，实际文件位于 .ulre-captures/ 内
+            char path[768];
+            ::snprintf(path,sizeof(path),".ulre-captures/%s",rel);
+            uint8_t data[kBytes+16]{};
+            const int len=ReadFileBytes(path,data,sizeof(data));
+            if(len!=static_cast<int>(kBytes)) return false;
+            for(uint32_t i=0;i<kBytes;++i)
+                if(data[i]!=expect) return false;
+            return true;
+        }
+
+        void Teardown()
+        {
+            DSGPU::Shutdown();
+            DSGPU::Reset();
+            DSQ::Reset();
+            if(resource_id) DCQ::UnregisterTarget(resource_id);
+            if(src) delete src;
+            if(cmd) delete cmd;
+            if(queue) delete queue;
+            if(device) delete device;   // ~VulkanDevice 内部再次 Shutdown（幂等）
+            if(inst) delete inst;
+            if(win) delete win;
+        }
+    };
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestBufferSnapshotGPU"));
+    hgl::debug::SetEnabled(hgl::debug::Channel::DebugBridge,true);
+
+    Fixture f;
+    if(!f.Setup())
+    {
+        GLogWarning(u8"TestBufferSnapshotGPU: 无可用窗口/Vulkan 设备，跳过 GPU 验收");
+        f.Teardown();
+        hgl::debug::ClearOverrides();
+        return 0;
+    }
+
+    // ── 1. A 正确性：Producer.after_record 快照必须是 A ─────────────────────
+    {
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(MakeInput("SnapshotProducer",f.resource_id,f.generation),&err);
+        CHECK(id,1);
+        CHECK(f.RunFrame()!=0,1);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,1);
+        DSGPU::Stats stats{};
+        DSGPU::GetStats(stats);
+        CHECK(stats.copies_recorded>=1,1);
+        CHECK(stats.staging_created>=1,1);
+        CHECK(stats.members_published>=1,1);
+        CHECK(f.CheckPublishedBytes(id,kPatternA),1);
+        CHECK(DSQ::Release(id),1);
+    }
+
+    // ── 2. 边界顺序：Overwrite.after_record 快照必须是 B（不是提交后的最终值）──
+    {
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(MakeInput("SnapshotOverwrite",f.resource_id,f.generation),&err);
+        CHECK(id,2);
+        CHECK(f.RunFrame()!=0,2);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,2);
+        CHECK(f.CheckPublishedBytes(id,kPatternB),2);
+        CHECK(DSQ::Release(id),2);
+    }
+
+    // ── 3. 零开销：无活跃请求的帧不产生任何快照工作 ─────────────────────────
+    {
+        DSGPU::Stats before{};
+        DSGPU::GetStats(before);
+        CHECK(f.RunFrame()==0,3);
+        DSGPU::Stats after{};
+        DSGPU::GetStats(after);
+        CHECK(after.copies_recorded==before.copies_recorded,3);
+        CHECK(after.staging_created==before.staging_created,3);
+        CHECK(after.members_published==before.members_published,3);
+        CHECK(after.members_failed==before.members_failed,3);
+        CHECK(after.members_retired==before.members_retired,3);
+    }
+
+    // ── 4. 栅栏环复用：累计提交数远超 fence_count=4，完成证明仍正确 ─────────
+    for(int i=0;i<5;++i)
+    {
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(MakeInput("SnapshotProducer",f.resource_id,f.generation),&err);
+        CHECK(id,4);
+        CHECK(f.RunFrame()!=0,4);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,4);
+        CHECK(f.CheckPublishedBytes(id,kPatternA),4);
+        CHECK(DSQ::Release(id),4);
+    }
+
+    // ── 5. 在途取消：提交成功后取消 → 退休而非发布，不产生文件 ──────────────
+    {
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(MakeInput("SnapshotProducer",f.resource_id,f.generation),&err);
+        CHECK(id,5);
+        DSGPU::Stats before{};
+        DSGPU::GetStats(before);
+
+        ++f.epoch;
+        ++f.serial;
+        f.cmd->Begin();
+        f.scheduler.ResetFrame();
+        CHECK(f.scheduler.AddComputePass("SnapshotProducer",nullptr,RecordUpdate,&f.ctx_a),5);
+        CHECK(f.scheduler.AddComputePass("SnapshotOverwrite",nullptr,RecordUpdate,&f.ctx_b),5);
+        const uint64_t token=DSGPU::BeginFrame(kWorld,f.epoch,f.serial,0,f.cmd);
+        CHECK(token!=0,5);
+        f.scheduler.Execute(f.cmd);
+        f.cmd->End();
+        const bool ok=f.queue->Submit(f.cmd,nullptr,0,nullptr,0);
+        CHECK(ok,5);
+        DSGPU::OnSubmit(f.cmd,f.queue,true);
+        CHECK(DSQ::Cancel(id),5);
+        DSGPU::EndFrame(token);   // 内部 Poll：已取消成员走退休路径
+
+        DSQ::RequestState state=DSQ::RequestState::Empty;
+        CHECK(f.WaitTerminal(id,state),5);
+        CHECK(state==DSQ::RequestState::Cancelled,5);
+        DSGPU::Stats after{};
+        DSGPU::GetStats(after);
+        CHECK(after.members_retired>before.members_retired,5);
+        CHECK(after.members_published==before.members_published,5);
+        CHECK(!Has(DSQ::GetStatusJSON(id),"\"file_name\""),5);
+        CHECK(DSQ::Release(id),5);
+    }
+
+    // ── 6. 录制中止：已录制未提交即中止 → record_aborted 显式失败 ───────────
+    {
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(MakeInput("SnapshotProducer",f.resource_id,f.generation),&err);
+        CHECK(id,6);
+        DSGPU::Stats before{};
+        DSGPU::GetStats(before);
+
+        const uint64_t token=f.RunFrame(false);   // 只录制，不提交
+        CHECK(token!=0,6);
+        DSGPU::OnRecordAborted(token);
+
+        DSQ::RequestState state=DSQ::RequestState::Empty;
+        CHECK(f.WaitTerminal(id,state),6);
+        CHECK(state==DSQ::RequestState::Failed,6);
+        CHECK(Has(DSQ::GetStatusJSON(id),"record_aborted"),6);
+        DSGPU::Stats after{};
+        DSGPU::GetStats(after);
+        CHECK(after.members_failed>before.members_failed,6);
+        CHECK(DSQ::Release(id),6);
+    }
+
+    // ── 7. Shutdown 排空：提交后不再 Poll，直接 Shutdown（queue-wait 证明）──
+    {
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(MakeInput("SnapshotProducer",f.resource_id,f.generation),&err);
+        CHECK(id,7);
+        CHECK(f.RunFrame()!=0,7);
+        DSGPU::Shutdown();
+        DSQ::RequestState state=DSQ::RequestState::Empty;
+        const char *state_err=nullptr;
+        CHECK(DSQ::GetState(id,state,&state_err),7);
+        if(state!=DSQ::RequestState::Succeeded)
+            GLogError(u8"TestBufferSnapshotGPU: state=%d json=%s",
+                      static_cast<int>(state),DSQ::GetStatusJSON(id).c_str());
+        CHECK(state==DSQ::RequestState::Succeeded,7);
+        CHECK(f.CheckPublishedBytes(id,kPatternA),7);
+        CHECK(DSQ::Release(id),7);
+    }
+
+    CHECK(!f.queue->IsDeviceLost(),8);
+
+    f.Teardown();
+    hgl::debug::ClearOverrides();
+    GLogInfo(u8"TestBufferSnapshotGPU: 全部 GPU 验收通过");
+    return 0;
+}

@@ -193,7 +193,10 @@ namespace hgl::graph
         static bool SubmitMember(uint64_t request_id,uint32_t member_index,const SubmitEvidence &evidence);
         static bool CompleteMember(uint64_t request_id,uint32_t member_index);
         /// GPU 完成后把字节写临时文件→校验→原子重命名；取消后不再发布成功。
-        static bool PublishMember(uint64_t request_id,uint32_t member_index,const void *data,uint64_t bytes);
+        /// 返回 true 表示成员已妥善处置（发布或按取消退休）；out_file_published
+        /// 区分两者：true=写出文件，false=取消退休（未写文件）。
+        static bool PublishMember(uint64_t request_id,uint32_t member_index,const void *data,uint64_t bytes,
+                                  bool *out_file_published=nullptr);
         static bool FailMember(uint64_t request_id,uint32_t member_index,const char *error);
         /// 帧作用域关闭：未执行的 pass 成员置 Missing(pass_not_executed)，冻结 occurrence 数。
         static bool CloseFrame(uint64_t request_id,uint32_t frame_index);

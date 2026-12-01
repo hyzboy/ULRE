@@ -1094,8 +1094,9 @@ namespace hgl::graph
     }
 
     bool DebugSnapshotQueue::PublishMember(uint64_t request_id,uint32_t member_index,
-                                           const void *data,uint64_t bytes)
+                                           const void *data,uint64_t bytes,bool *out_file_published)
     {
+        if(out_file_published) *out_file_published=false;
         SnapshotState &state=State();
         hgl::MutexLock lock(&state.lock);
         SweepExpiredLocked(state);
@@ -1145,6 +1146,7 @@ namespace hgl::graph
             member.state=MemberState::Published;
             AdvanceMilestoneLocked(*req);
             FinalizeIfDoneLocked(*req);
+            if(out_file_published) *out_file_published=true;
             return true;
         }while(false);
 

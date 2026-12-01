@@ -585,6 +585,8 @@ add_ecs_test(TestDebugBridgeLifecycle tests/TestDebugBridgeLifecycle.cpp)
 target_link_libraries(TestDebugBridgeLifecycle PRIVATE nlohmann_json::nlohmann_json)
 # P1：按 Pass 边界的 Buffer 快照 CPU 状态机合同（校验矩阵/预算/生命周期/manifest）
 add_ecs_test(TestBufferSnapshotQueue tests/TestBufferSnapshotQueue.cpp)
+# P2：按 Pass 边界的 Buffer 快照 GPU 验收（真实设备拷贝/完成证明/退休；无 GPU 时跳过）
+add_ecs_test(TestBufferSnapshotGPU tests/TestBufferSnapshotGPU.cpp)
 add_ecs_test(TestDebugViewLifecycle tests/TestDebugViewLifecycle.cpp)
 
 add_ecs_test(TestCSMIncrementalPass tests/TestCSMIncrementalPass.cpp)
@@ -923,6 +925,9 @@ if(BUILD_TESTING)
     add_test(NAME TestBufferSnapshotQueue COMMAND TestBufferSnapshotQueue
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestBufferSnapshotQueue PROPERTIES LABELS "debug;capture;snapshot" TIMEOUT 60)
+    add_test(NAME TestBufferSnapshotGPU COMMAND TestBufferSnapshotGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(TestBufferSnapshotGPU PROPERTIES LABELS "debug;capture;snapshot;gpu" TIMEOUT 120)
     add_test(NAME TestDebugBridgeLifecycle COMMAND TestDebugBridgeLifecycle
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestDebugBridgeLifecycle PROPERTIES LABELS "debug;bridge" TIMEOUT 20)

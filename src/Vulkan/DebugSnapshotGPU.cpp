@@ -118,6 +118,7 @@ namespace hgl::graph
         {
             PendingEntry &e=state.entries[index];
             bool published=false;
+            bool file_published=false;
             bool retired=false;
             if(!e.orphaned && DSQ::CompleteMember(e.request_id,e.member_index))
             {
@@ -128,7 +129,8 @@ namespace hgl::graph
                     DeviceMemory *memory=e.staging->GetMemory();
                     if(memory && memory->InvalidateMapped())
                     {
-                        published=DSQ::PublishMember(e.request_id,e.member_index,mapped,e.staging_bytes);
+                        published=DSQ::PublishMember(e.request_id,e.member_index,mapped,e.staging_bytes,
+                                                     &file_published);
                         if(!published)
                             DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
                     }
@@ -142,7 +144,13 @@ namespace hgl::graph
             else
                 retired=true;   // 请求取消/终态：GPU 工作已完成，不发布退役
             if(published)
-                ++state.stats.members_published;
+            {
+                // 在途取消：PublishMember 妥善处置但未写文件 ⇒ 计入退休而非发布
+                if(file_published)
+                    ++state.stats.members_published;
+                else
+                    ++state.stats.members_retired;
+            }
             else if(retired)
                 ++state.stats.members_retired;
             else
@@ -169,6 +177,8 @@ namespace hgl::graph
                 return UINT32_MAX;
             PassOccurrence &occ=state.occurrences[state.occurrence_count++];
             ::snprintf(occ.pass,sizeof(occ.pass),"%s",pass);
+            // 表槽位跨帧复用：executions 必须显式清零，否则第二帧起序号漂移
+            occ.executions=0;
             return occ.executions++;
         }
 
