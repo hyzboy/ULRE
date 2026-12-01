@@ -240,10 +240,10 @@ namespace hgl::ecs
             return false;
         if(!cull_fault_config_valid_)
         {
-            // fail-fast：故障名拼错时绝不能以"无故障"继续，否则验收台架的
-            // 误剔除检测会假绿。退出码 2 = 配置错误（与示例的定帧自检一致）。
-            GLogError(u8"[GPUCullSystem] ULRE_CULL_FAULT 非法，拒绝以无故障状态继续");
-            std::exit(2);
+            // 配置错误必须 fail-closed，但不能在引擎库内终止宿主进程。
+            // 初始化失败会阻止剔除系统启动，调用方可正常处理关闭或切换世界。
+            GLogError(u8"[GPUCullSystem] ULRE_CULL_FAULT 非法，拒绝初始化");
+            return false;
         }
         
         if (!context) 
