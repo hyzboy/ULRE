@@ -88,6 +88,21 @@ def _member_identity(member):
     return {key: ident.get(key) for key in keys if key in ident}
 
 
+def _is_safe_member_file_name(file_name):
+    """引擎只发布纯文件名（snapshot_<id>_<us>_m<i>.raw）。
+
+    manifest 是不可信输入：拒绝任何路径分量（分隔符/盘符/点目录/NUL），
+    防止绝对路径或 .. 穿越读取快照目录之外的任意文件。
+    """
+    if not isinstance(file_name, str) or not file_name:
+        return False
+    if any(ch in file_name for ch in ("/", "\\", ":", "\0")):
+        return False
+    if file_name in (".", ".."):
+        return False
+    return os.path.basename(file_name) == file_name and not os.path.isabs(file_name)
+
+
 def _read_member_bytes(manifest_path, member, offset, count):
     """有界读取成员文件的 [offset, offset+count) 字节；返回 (bytes, None) 或 (None, error)。"""
     file_name = member.get("file_name")
@@ -95,6 +110,9 @@ def _read_member_bytes(manifest_path, member, offset, count):
     if not isinstance(file_name, str) or not file_name or byte_count is None:
         return None, _error("member_not_published", index=member.get("index"),
                             state=member.get("state"))
+    if not _is_safe_member_file_name(file_name):
+        return None, _error("invalid_member_file_name", index=member.get("index"),
+                            file_name=file_name)
     if offset < 0 or offset >= byte_count:
         return None, _error("offset_out_of_range", offset=offset, byte_count=byte_count)
     if count <= 0 or offset + count > byte_count:

@@ -268,6 +268,37 @@ class BufferSnapshotRawTests(unittest.TestCase):
             self.assertTrue(is_error)
             self.assertEqual(payload["error"], "member_not_published")
 
+    def test_member_file_name_path_traversal_rejected(self):
+        # manifest 是不可信输入：file_name 只允许纯文件名，任何路径分量都必须拒绝，
+        # 不得读取快照目录之外的文件（此处放置真实诱饵验证不会越界）。
+        with tempfile.TemporaryDirectory() as tmp:
+            secret = struct.pack("<4I", 7, 7, 7, 7)
+            with open(os.path.join(tmp, "secret.bin"), "wb") as handle:
+                handle.write(secret)
+            snap = os.path.join(tmp, "snap")
+            os.mkdir(snap)
+            data = struct.pack("<4I", 1, 2, 3, 4)
+            path = _write_snapshot(snap, "m.json", [(0, "m0.bin", data, _identity(size=16))])
+            with open(path, "r", encoding="utf-8") as handle:
+                manifest = json.load(handle)
+            hostile = ["../secret.bin", "..\\secret.bin",
+                       os.path.join(tmp, "secret.bin"), "sub/m0.bin", "..",
+                       "C:secret.bin", "m0\0.bin"]
+            for name in hostile:
+                with self.subTest(name=repr(name)):
+                    manifest["members"][0]["file_name"] = name
+                    with open(path, "w", encoding="utf-8") as handle:
+                        json.dump(manifest, handle)
+                    result = buffer_snapshot.decode_buffer_snapshot(path, 0, view="uint32")
+                    self.assertIs(result["valid"], False)
+                    self.assertEqual(result["error"], "invalid_member_file_name")
+            manifest["members"][0]["file_name"] = "m0.bin"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(manifest, handle)
+            ok = buffer_snapshot.decode_buffer_snapshot(path, 0, view="uint32")
+            self.assertTrue(ok["valid"])
+            self.assertEqual(ok["values"], [1, 2, 3, 4])
+
     def test_decode_budget_exceeded(self):
         with tempfile.TemporaryDirectory() as tmp:
             big = b"\x00" * (buffer_snapshot.MAX_DECODE_BYTES + 8)
