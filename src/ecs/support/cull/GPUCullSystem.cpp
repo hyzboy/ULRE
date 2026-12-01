@@ -33,6 +33,8 @@
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKQueryProfiler.h>
 #include <hgl/vk/DebugCaptureQueue.h>
+#include <hgl/vk/DebugSnapshotQueue.h>
+#include <hgl/vk/DebugSnapshotGPU.h>
 #include <hgl/vk/DebugViewState.h>
 #include <hgl/mtl/DebugViewMode.h>
 #include <hgl/io/FileInputStream.h>
@@ -2874,6 +2876,33 @@ namespace hgl::ecs
             custom_data_out_seeded_ = true;
         }
 
+        // P3：独立 ShadowCull 边界能力（Independent/Compute，before+after；幂等，owner_world=0）。
+        // 能力表是 list_snapshot_points 的权威来源；独立源不经过调度器 AddPass。
+        if(ULRE_DEBUG_ON(DebugBridge))
+        {
+            static bool s_shadowcull_point_registered=false;
+            if(!s_shadowcull_point_registered)
+            {
+                graph::DebugSnapshotQueue::PointCapability capability{};
+                ::snprintf(capability.pass,sizeof(capability.pass),"%s","ShadowCull");
+                capability.before_supported=true;
+                capability.after_supported=true;
+                capability.pass_type=graph::DebugSnapshotQueue::PassType::Compute;
+                capability.pass_source=graph::DebugSnapshotQueue::PassSource::Independent;
+                capability.owner_world=0;
+                graph::DebugSnapshotQueue::RegisterPoint(capability);
+                s_shadowcull_point_registered=true;
+            }
+        }
+
+        // P3：独立 ShadowCull 嵌套帧作用域——复用 runner 已 PrepareFrame 的 world/epoch/serial。
+        // 无活跃请求或 DebugBridge 关闭时返回 0，边界钩子随之空转（零 GPU 工作）。
+        const uint64_t snapshot_token = graph::DebugSnapshotGPU::BeginFrame(
+            context_->Runner().GetRenderDiagnosticWorldID(),
+            context_->Runner().GetCaptureEpochID(),
+            context_->Runner().FrameCache().frame_serial,
+            frame_slot, cmd);
+
         graph::GpuQueryProfiler *query_profiler = graph::GpuQueryProfiler::GetActive();
         if(query_profiler)
             query_profiler->PassBegin(*cmd,"ShadowCull",0,0);
@@ -2882,6 +2911,8 @@ namespace hgl::ecs
         cmd->PushConstants(compute_pipeline_->GetPipelineLayout(), &pc, sizeof(pc));
 
         uint32_t group_count = (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
+        // P3：independent before_dispatch 边界——明确标记的 dispatch 前（清零/准备可能已执行）。
+        graph::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
         cmd->Dispatch(group_count, 1, 1);
 
         // Draw commands consume both indirect commands and BDA tables in mesh shaders.
@@ -2892,6 +2923,9 @@ namespace hgl::ecs
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
                 | VK_ACCESS_2_SHADER_READ_BIT
                 | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        // P3：independent after_dispatch 边界——同次 dispatch 及必要写入依赖之后、End/Submit 之前。
+        graph::DebugSnapshotGPU::RecordIndependentAfter(cmd,"ShadowCull",0);
 
         if(query_profiler)
             query_profiler->PassEnd(*cmd);
@@ -2933,6 +2967,7 @@ namespace hgl::ecs
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
             if(draw_count_capture_id_)
                 graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_token);
             return;
         }
 
@@ -2946,10 +2981,15 @@ namespace hgl::ecs
                       static_cast<unsigned long long>(dispatch_count_));
             if(draw_count_capture_id_)
                 graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
+            graph::DebugSnapshotGPU::EndFrame(snapshot_token);
             return;
         }
         cull_cmd_fence_slots_[batch_slot]=submit_fence_slot;
         cull_cmd_submitted_[batch_slot]=true;
+        // P3：独立 ShadowCull 提交证据绑定 + 嵌套作用域收口（外层帧上下文由 runner 统一收口）。
+        graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true);
+        graph::DebugSnapshotGPU::EndFrame(snapshot_token);
         if (hzb_diagnostic_dispatch)
             graph::DebugCaptureQueue::ProcessBuffer(hzb_capture_id_, hzb_depth_buffer_,
                                                     ++hzb_capture_serial_,

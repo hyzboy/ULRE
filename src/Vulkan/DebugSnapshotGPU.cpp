@@ -39,6 +39,9 @@ namespace hgl::graph
         {
             char pass[64]{};
             uint32_t executions=0;
+            /// before 边界已分配但尚未被同次执行的 after 复用：保证一次执行只递增一次序号。
+            bool before_pending=false;
+            uint32_t before_occurrence=0;
         };
 
         struct PendingEntry
@@ -186,19 +189,44 @@ namespace hgl::graph
             return token;
         }
 
-        /// 本帧内该 pass 的执行序号（0 起）；表满返回 UINT32_MAX
-        uint32_t NextOccurrence(ExecutorState &state,const char *pass)
+        /// 查找/新建本帧该 pass 的 occurrence 槽位；表满返回 nullptr。
+        PassOccurrence *FindOccurrenceSlot(ExecutorState &state,const char *pass)
         {
             for(uint32_t i=0;i<state.occurrence_count;++i)
                 if(::strncmp(state.occurrences[i].pass,pass,sizeof(state.occurrences[i].pass))==0)
-                    return state.occurrences[i].executions++;
+                    return &state.occurrences[i];
             if(state.occurrence_count>=kMaxPassOccurrences)
-                return UINT32_MAX;
+                return nullptr;
             PassOccurrence &occ=state.occurrences[state.occurrence_count++];
             ::snprintf(occ.pass,sizeof(occ.pass),"%s",pass);
-            // 表槽位跨帧复用：executions 必须显式清零，否则第二帧起序号漂移
+            // 表槽位跨帧复用：executions/挂起标记必须显式清零，否则第二帧起序号漂移
             occ.executions=0;
-            return occ.executions++;
+            occ.before_pending=false;
+            occ.before_occurrence=0;
+            return &occ;
+        }
+
+        /// 本帧内该 pass 的执行序号（0 起）；表满返回 UINT32_MAX。
+        /// before 分配新序号并挂起；after 优先复用同次执行挂起的 before 序号，
+        /// 无挂起（仅 after 被请求/录制）时自行分配。一次执行只递增一次 executions。
+        uint32_t AcquireOccurrence(ExecutorState &state,const char *pass,DSQ::Boundary boundary)
+        {
+            PassOccurrence *slot=FindOccurrenceSlot(state,pass);
+            if(!slot)
+                return UINT32_MAX;
+            if(boundary==DSQ::Boundary::Before)
+            {
+                const uint32_t occ=slot->executions++;
+                slot->before_pending=true;
+                slot->before_occurrence=occ;
+                return occ;
+            }
+            if(slot->before_pending)
+            {
+                slot->before_pending=false;
+                return slot->before_occurrence;
+            }
+            return slot->executions++;
         }
 
         void RecordMemberCopy(ExecutorState &state,ActiveRequest &ar,
@@ -521,17 +549,19 @@ namespace hgl::graph
         Poll();
     }
 
-    void DebugSnapshotGPU::RecordComputeAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    // 通用 Pass 边界记录：按 boundary+pass 名匹配冻结选择，共享 occurrence，逐缓冲逐块录制。
+    // pass_type/pass_source 由能力表在 OpenMember 时派生，此处只填边界运行时身份。
+    static void RecordPassBoundary(ExecutorState &state,VulkanCmdBuffer *cmd,const char *pass_name,
+                                   uint32_t pass_ordinal,DSQ::Boundary boundary,const char *boundary_detail)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return;
-        ExecutorState &state=State();
         if(!state.active_frame_token || !cmd || cmd!=state.active_cmd || !pass_name || !pass_name[0])
             return;
         if(!state.request_count)
             return;
 
-        const uint32_t occurrence=NextOccurrence(state,pass_name);
+        const uint32_t occurrence=AcquireOccurrence(state,pass_name,boundary);
         if(occurrence==UINT32_MAX)
         {
             GLogWarning("[SnapshotGPU] pass occurrence table full, skip '%s'",pass_name);
@@ -540,7 +570,8 @@ namespace hgl::graph
 
         DSQ::MemberRuntime runtime{};
         runtime.pass_ordinal=pass_ordinal;
-        ::snprintf(runtime.boundary_detail,sizeof(runtime.boundary_detail),"scheduler.compute.after_record");
+        ::snprintf(runtime.boundary_detail,sizeof(runtime.boundary_detail),"%s",
+                   boundary_detail?boundary_detail:"");
         runtime.render_target_id=0;
         runtime.cascade=DSQ::kNoFilter;
         runtime.camera_row=DSQ::kNoFilter;
@@ -551,7 +582,7 @@ namespace hgl::graph
             for(uint32_t p=0;p<ar.summary.point_count;++p)
             {
                 const DSQ::PointSelection &point=ar.points[p];
-                if(point.boundary!=DSQ::Boundary::After)
+                if(point.boundary!=boundary)
                     continue;
                 if(::strncmp(point.pass,pass_name,sizeof(point.pass))!=0)
                     continue;
@@ -567,6 +598,42 @@ namespace hgl::graph
                 }
             }
         }
+    }
+
+    void DebugSnapshotGPU::RecordComputeBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    {
+        RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
+                           DSQ::Boundary::Before,"scheduler.compute.before_record");
+    }
+
+    void DebugSnapshotGPU::RecordComputeAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    {
+        RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
+                           DSQ::Boundary::After,"scheduler.compute.after_record");
+    }
+
+    void DebugSnapshotGPU::RecordGraphicsBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    {
+        RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
+                           DSQ::Boundary::Before,"scheduler.graphics.before_rendering");
+    }
+
+    void DebugSnapshotGPU::RecordGraphicsAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    {
+        RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
+                           DSQ::Boundary::After,"scheduler.graphics.after_rendering");
+    }
+
+    void DebugSnapshotGPU::RecordIndependentBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    {
+        RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
+                           DSQ::Boundary::Before,"independent.compute.before_dispatch");
+    }
+
+    void DebugSnapshotGPU::RecordIndependentAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    {
+        RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
+                           DSQ::Boundary::After,"independent.compute.after_dispatch");
     }
 
     void DebugSnapshotGPU::OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success)

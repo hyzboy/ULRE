@@ -101,6 +101,8 @@ namespace hgl::ecs
         uint32_t GetFrameIndex() const { return frame_index; }
         void SetFrameIndex(uint32_t index) { frame_index = index; }
         uint64_t GetRenderDiagnosticWorldID() const { return render_diagnostic_world_id; }
+        /// P3：本帧捕获代次（独立 ShadowCull 等嵌套作用域复用同一 epoch 关联）。
+        uint64_t GetCaptureEpochID() const { return capture_epoch_id; }
 
         void SetSubmitWaits(const graph::SemaphoreSubmit *waits, uint32_t count)
         { lane_waits.SetSubmitWaits(waits, count); }

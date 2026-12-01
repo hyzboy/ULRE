@@ -59,8 +59,20 @@ namespace hgl::graph
         static uint64_t BeginFrame(uint64_t world_id,uint64_t capture_epoch_id,
                                    uint64_t world_frame_serial,uint32_t frame_slot,
                                    VulkanCmdBuffer *cmd);
-        /// 调度器 compute pass 录制完成后的真实边界（cmd 必须为活动作用域命令缓冲）。
+        /// 真实 Pass 边界记录（cmd 必须为活动作用域命令缓冲；无请求/关闭时内部 no-op）。
+        /// 同一次 Pass 执行的 before/after 共享同一 occurrence 序号：before 分配并挂起，
+        /// after 复用该挂起序号（无 before 时 after 自行分配），保证 occurrence=执行次数。
+        /// 调度器 compute：资源准备/前置屏障之后、录制回调之前为 before；回调成功之后为 after。
+        static void RecordComputeBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
         static void RecordComputeAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
+        /// 调度器 graphics：BeginRendering 之前（资源准备之后）为 before；渲染实例已结束、
+        /// 遵守目标收尾/present 顺序之后（rendering scope 之外）为 after，仅在回调成功时记录。
+        static void RecordGraphicsBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
+        static void RecordGraphicsAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
+        /// 独立 compute 派发（如独立 ShadowCull）：明确标记的 dispatch 前为 before（本次清零/
+        /// 准备可能已执行）；同次 dispatch 及其必要写入依赖之后、结束/提交命令缓冲之前为 after。
+        static void RecordIndependentBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
+        static void RecordIndependentAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
         /// 命令缓冲提交结果。success 必须携带真实 queue；失败不得绑定任何证据。
         static void OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success);
         /// 作用域正常结束：内层弹出并失败本作用域未提交成员；最外层关闭各请求帧作用域

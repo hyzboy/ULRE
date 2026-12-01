@@ -708,14 +708,18 @@ namespace hgl::ecs
         pass.shadow_texture_use_count = static_cast<uint32_t>(shadow_texture_uses.GetCount()) - pass.shadow_texture_use_begin;
         pass.shadow_buffer_use_count = static_cast<uint32_t>(shadow_buffer_uses.GetCount()) - pass.shadow_buffer_use_begin;
 
-        // P2：compute pass 的 after_record 边界能力注册（幂等；DebugBridge 关闭时零开销）
-        if(ULRE_DEBUG_ON(DebugBridge) && pass.type==PassType::Compute)
+        // P3：compute/graphics pass 的 before/after 边界能力注册（幂等；DebugBridge 关闭时零开销）。
+        // 能力表是 list_snapshot_points 的权威来源：声明的边界必须与 ExecutePass 实际接入一致。
+        if(ULRE_DEBUG_ON(DebugBridge)
+           && (pass.type==PassType::Compute || pass.type==PassType::Graphics))
         {
             graph::DebugSnapshotQueue::PointCapability capability{};
             ::snprintf(capability.pass,sizeof(capability.pass),"%s",pass.name);
-            capability.before_supported=false;
+            capability.before_supported=true;
             capability.after_supported=true;
-            capability.pass_type=graph::DebugSnapshotQueue::PassType::Compute;
+            capability.pass_type=(pass.type==PassType::Compute)
+                                 ?graph::DebugSnapshotQueue::PassType::Compute
+                                 :graph::DebugSnapshotQueue::PassType::Graphics;
             capability.pass_source=graph::DebugSnapshotQueue::PassSource::Scheduler;
             capability.owner_world=0;
             graph::DebugSnapshotQueue::RegisterPoint(capability);
@@ -1141,6 +1145,9 @@ namespace hgl::ecs
             if(profiler)
                 profiler->PassBegin(*cmd,pass.name,0,0);
 
+            // P3：compute before_record 边界——资源准备/前置屏障之后、录制回调之前。
+            graph::DebugSnapshotGPU::RecordComputeBefore(cmd,pass.name,pass_index);
+
             const bool record_ok = pass.compute_record && pass.compute_record(cmd,pass.user_data);
 
             if(profiler)
@@ -1162,6 +1169,10 @@ namespace hgl::ecs
 
         graph::RenderPassOptions options = pass.render_options;
         options.resources_prepared = true;
+
+        // P3：graphics before_rendering 边界——资源准备之后、BeginRendering 之前（scope 之外）。
+        graph::DebugSnapshotGPU::RecordGraphicsBefore(cmd,pass.name,pass_index);
+
         if(!cmd->BeginRendering(pass.render_target,&options))
         {
             // 旧实现在这里直接 return false，把 pass 身份留在了 trace 里：
@@ -1199,6 +1210,11 @@ namespace hgl::ecs
                     if(textures[i].texture==depth)
                         textures[i].state = InitialTextureState(depth->GetImageLayout());
         }
+
+        // P3：graphics after_rendering 边界——渲染实例已结束、目标收尾/present 顺序之后
+        // （rendering scope 之外）；仅回调成功时记录，失败不得将 after 标成成功。
+        if(record_ok)
+            graph::DebugSnapshotGPU::RecordGraphicsAfter(cmd,pass.name,pass_index);
 
         if(!record_ok)
         {

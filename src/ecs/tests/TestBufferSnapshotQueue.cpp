@@ -871,6 +871,75 @@ int main()
         f.Teardown();
     }
 
+    // ── 17. 图形/独立来源身份派生（P3-3）：pass_type/pass_source 由注册能力决定；
+    //    图形 before+after 均支持；after-only 能力拒绝 before；独立来源标记 independent。
+    {
+        Fixture f;
+        CHECK(f.Setup(),17);
+
+        DSQ::PointCapability cap{};
+        SetPass(cap.pass,"IndepShadow");
+        cap.before_supported=true;
+        cap.after_supported=true;
+        cap.pass_type=DSQ::PassType::Compute;
+        cap.pass_source=DSQ::PassSource::Independent;
+        cap.owner_world=0;
+        CHECK(DSQ::RegisterPoint(cap),17);
+
+        SetPass(cap.pass,"GfxAfterOnly");
+        cap.before_supported=false;
+        cap.after_supported=true;
+        cap.pass_type=DSQ::PassType::Graphics;
+        cap.pass_source=DSQ::PassSource::Scheduler;
+        cap.owner_world=Fixture::kWorld;
+        CHECK(DSQ::RegisterPoint(cap),17);
+
+        // after-only 图形能力拒绝 before；未知边界不得映射到邻近 Pass
+        CHECK(ExpectReject(MakeInput(Fixture::kWorld,"GfxAfterOnly",DSQ::Boundary::Before,
+                                     f.cmds,f.cmds_gen,0,64),"boundary_unsupported"),17);
+
+        DSQ::RequestInput in{};
+        in.world_id=Fixture::kWorld;
+        in.frame_count=1;
+        in.point_count=3;
+        in.points[0]=Point("MainEarlyCull",DSQ::Boundary::Before,0);
+        in.points[1]=Point("MainEarlyCull",DSQ::Boundary::After,0);
+        in.points[2]=Point("IndepShadow",DSQ::Boundary::Before,0);
+        in.buffer_count=1;
+        in.buffers[0]=Buffer(f.cmds,f.cmds_gen,0,64);
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(in,&err);
+        CHECK(id!=0,17);
+        CHECK(DSQ::ArmFrame(id,0,Frame(21,31,1)),17);
+
+        DSQ::MemberRuntime rt{};
+        ::memcpy(rt.boundary_detail,"scheduler.graphics.before_rendering",
+                 sizeof("scheduler.graphics.before_rendering"));
+        CHECK(DSQ::OpenMember(id,0,0,0,0,0,rt)==0,17);
+        ::memcpy(rt.boundary_detail,"scheduler.graphics.after_rendering",
+                 sizeof("scheduler.graphics.after_rendering"));
+        CHECK(DSQ::OpenMember(id,0,1,0,0,0,rt)==1,17);
+        ::memcpy(rt.boundary_detail,"independent.compute.before_dispatch",
+                 sizeof("independent.compute.before_dispatch"));
+        CHECK(DSQ::OpenMember(id,0,2,0,0,0,rt)==2,17);
+
+        CHECK(DriveMember(id,0,g_pattern,64),17);
+        CHECK(DriveMember(id,1,g_pattern,64),17);
+        CHECK(DriveMember(id,2,g_pattern,64),17);
+        CHECK(DSQ::CloseFrame(id,0),17);
+        DSQ::RequestState st{};
+        CHECK(DSQ::GetState(id,st,nullptr) && st==DSQ::RequestState::Succeeded,17);
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"\"pass_type\":\"graphics\""),17);
+        CHECK(Has(status,"\"pass_source\":\"independent\""),17);
+        CHECK(Has(status,"\"pass_source\":\"scheduler\""),17);
+        CHECK(Has(status,"scheduler.graphics.before_rendering"),17);
+        CHECK(Has(status,"scheduler.graphics.after_rendering"),17);
+        CHECK(Has(status,"independent.compute.before_dispatch"),17);
+        CHECK(DSQ::Release(id),17);
+        f.Teardown();
+    }
+
     hgl::debug::ClearOverrides();
     GLogInfo(u8"TestBufferSnapshotQueue: all buffer-snapshot CPU contracts hold");
     return 0;

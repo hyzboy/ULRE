@@ -501,6 +501,122 @@ int main()
         CHECK(DSQ::Release(id),8);
     }
 
+    {
+        // 10. compute before 边界捕获回调前值：SnapshotOverwrite.before 应为 A
+        //     （Producer 已写 A，Overwrite 回调尚未写 B），证明 before 先于回调。
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=1;
+        SetPass(in.points[0].pass,"SnapshotOverwrite");
+        in.points[0].boundary=DSQ::Boundary::Before;
+        in.points[0].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].offset=0;
+        in.buffers[0].size=kBytes;
+        const char *error=nullptr;
+        const uint64_t id=DSQ::Request(in,&error);
+        CHECK(id,10);
+        CHECK(f.RunFrame()!=0,10);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,10);
+        CHECK(f.CheckPublishedBytes(id,kPatternA),10);
+        CHECK(Has(DSQ::GetStatusJSON(id),"scheduler.compute.before_record"),10);
+        CHECK(DSQ::Release(id),10);
+    }
+
+    {
+        // 11. before/after 同次执行共享 occurrence：单请求双边界成员都落 occ0，
+        //     序号不因双边界重复递增（否则 after 的 occ0 过滤落空 → Partial）。
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=2;
+        SetPass(in.points[0].pass,"SnapshotOverwrite");
+        in.points[0].boundary=DSQ::Boundary::Before;
+        in.points[0].occurrence=0;
+        SetPass(in.points[1].pass,"SnapshotOverwrite");
+        in.points[1].boundary=DSQ::Boundary::After;
+        in.points[1].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].offset=0;
+        in.buffers[0].size=kBytes;
+        const char *error=nullptr;
+        const uint64_t id=DSQ::Request(in,&error);
+        CHECK(id,11);
+        CHECK(f.RunFrame()!=0,11);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,11);
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"\"boundary\":\"before\""),11);
+        CHECK(Has(status,"\"boundary\":\"after\""),11);
+        CHECK(Has(status,"scheduler.compute.before_record"),11);
+        CHECK(Has(status,"scheduler.compute.after_record"),11);
+        CHECK(!Has(status,"\"occurrence_index\":1"),11);
+        CHECK(DSQ::Release(id),11);
+    }
+
+    {
+        // 12. 独立 compute 来源（ShadowCull 类）：手动驱动 RecordIndependentBefore/After，
+        //     before 捕获 dispatch 前值(B)、after 捕获 dispatch 后值(A)；
+        //     清单 pass_source=independent，边界明细 independent.compute.*_dispatch。
+        DSQ::PointCapability cap{};
+        SetPass(cap.pass,"IndepCull");
+        cap.before_supported=true;
+        cap.after_supported=true;
+        cap.pass_type=DSQ::PassType::Compute;
+        cap.pass_source=DSQ::PassSource::Independent;
+        cap.owner_world=0;
+        CHECK(DSQ::RegisterPoint(cap),12);
+
+        DSQ::RequestInput in{};
+        in.world_id=kWorld;
+        in.timeout_ms=10000;
+        in.frame_count=1;
+        in.point_count=2;
+        SetPass(in.points[0].pass,"IndepCull");
+        in.points[0].boundary=DSQ::Boundary::Before;
+        in.points[0].occurrence=0;
+        SetPass(in.points[1].pass,"IndepCull");
+        in.points[1].boundary=DSQ::Boundary::After;
+        in.points[1].occurrence=0;
+        in.buffer_count=1;
+        in.buffers[0].resource_id=f.resource_id;
+        in.buffers[0].generation=f.generation;
+        in.buffers[0].offset=0;
+        in.buffers[0].size=kBytes;
+        const char *error=nullptr;
+        const uint64_t id=DSQ::Request(in,&error);
+        CHECK(id,12);
+
+        ++f.epoch;
+        ++f.serial;
+        CHECK(f.cmd->Begin(),12);
+        const uint64_t token=DSGPU::BeginFrame(kWorld,f.epoch,f.serial,f.serial%4,f.cmd);
+        CHECK(token!=0,12);
+        RecordUpdate(f.cmd,&f.ctx_b);                        // dispatch 前内容 = B
+        DSGPU::RecordIndependentBefore(f.cmd,"IndepCull",0);
+        RecordUpdate(f.cmd,&f.ctx_a);                        // dispatch 写入 A
+        DSGPU::RecordIndependentAfter(f.cmd,"IndepCull",0);
+        CHECK(f.cmd->End(),12);
+        const bool ok=f.queue->Submit(f.cmd,nullptr,0,nullptr,0);
+        DSGPU::OnSubmit(f.cmd,f.queue,ok);
+        CHECK(ok,12);
+        DSGPU::EndFrame(token);
+        CHECK(f.WaitSucceeded(id)==DSQ::RequestState::Succeeded,12);
+        CHECK(f.CheckPublishedBytes(id,kPatternB),12);    // 首成员为 before=B
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"\"pass_source\":\"independent\""),12);
+        CHECK(Has(status,"independent.compute.before_dispatch"),12);
+        CHECK(Has(status,"independent.compute.after_dispatch"),12);
+        CHECK(!Has(status,"\"occurrence_index\":1"),12);
+        CHECK(DSQ::Release(id),12);
+    }
+
     CHECK(!f.queue->IsDeviceLost(),9);
 
     f.Teardown();
