@@ -22,7 +22,7 @@ namespace hgl::ecs
     struct RenderFrameCache
     {
         std::vector<std::unique_ptr<RenderItem>> renderItems;
-        ::hgl::UnorderedMap<ShaderProgramPipelineKey, std::unique_ptr<MaterialBatch>> materialBatches;
+        ::hgl::UnorderedMap<ShaderProgramPipelineKey, std::unique_ptr<MaterialBatch>, ShaderProgramPipelineKeyHash> materialBatches;
         std::vector<MaterialBatch*> ordered_batches;    ///< 帧内排序复用缓冲（零逐帧堆分配）
         const graph::CameraInfo* cameraInfo = nullptr;
         uint32_t renderableCount = 0;

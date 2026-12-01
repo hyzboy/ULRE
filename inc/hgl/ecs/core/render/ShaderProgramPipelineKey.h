@@ -2,7 +2,7 @@
 
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/shader/contract/GpuCullContract.h>
-#include <functional>
+#include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
 
 namespace hgl
@@ -85,24 +85,21 @@ namespace hgl::ecs
                 && depth_prepass_role == other.depth_prepass_role;
         }
     };
-}//namespace hgl::ecs
 
-// Hash specialization for std::hash (required for unordered containers)
-namespace std
-{
-    template<>
-    struct hash<hgl::ecs::ShaderProgramPipelineKey>
+    struct ShaderProgramPipelineKeyHash
     {
-        size_t operator()(const hgl::ecs::ShaderProgramPipelineKey& key) const noexcept
+        size_t operator()(const ShaderProgramPipelineKey &key) const noexcept
         {
-            size_t h1 = std::hash<hgl::graph::ShaderProgram*>{}(key.shader_program);
-            size_t h2 = std::hash<hgl::graph::Pipeline*>{}(key.pipeline);
-            size_t h3 = size_t(hgl::graph::mtl::HashMaterialPipelineConfig(key.pipeline_config));
-            size_t h4 = std::hash<hgl::graph::Pipeline*>{}(key.depth_prepass_pipeline);
-            size_t h5 = std::hash<hgl::graph::ShaderProgram*>{}(key.depth_prepass_program);
-            size_t h6 = size_t(key.depth_prepass_role);
-            return h1 ^ (h2 << 1) ^ (h3 << 2) ^ (h4 << 3)
-                 ^ (h5 << 4) ^ (h6 << 5);
+            hgl::hash::FNV1aHasher64 h;
+
+            h << reinterpret_cast<uintptr_t>(key.shader_program)
+              << reinterpret_cast<uintptr_t>(key.pipeline)
+              << reinterpret_cast<uintptr_t>(key.depth_prepass_pipeline)
+              << reinterpret_cast<uintptr_t>(key.depth_prepass_program)
+              << hgl::graph::mtl::HashMaterialPipelineConfig(key.pipeline_config)
+              << static_cast<uint32_t>(key.depth_prepass_role);
+
+            return static_cast<size_t>(h.Result());
         }
     };
-}//namespace std
+}//namespace hgl::ecs
