@@ -53,6 +53,8 @@ namespace hgl::graph
             bool submitted=false;
             /// 请求已终态/过期：完成证明后直接退役，不再调用状态机
             bool orphaned=false;
+            /// Shutdown 中 vkQueueWaitIdle 成功（队列空闲=完成证明）
+            bool queue_waited=false;
         };
 
         struct ExecutorState
@@ -96,6 +98,7 @@ namespace hgl::graph
                 e.fence_index=src.fence_index;
                 e.submitted=src.submitted;
                 e.orphaned=src.orphaned;
+                e.queue_waited=src.queue_waited;
                 e.staging=src.staging.Finish();
             }
             --state.entry_count;
@@ -107,6 +110,43 @@ namespace hgl::graph
             if(!e.orphaned)
                 DSQ::FailMember(e.request_id,e.member_index,error);
             ++state.stats.members_failed;
+            RemoveEntry(state,index);
+        }
+
+        /// 完成证明已成立：回读→发布→退役。孤儿/已终态成员不发布直接退役（非错误）。
+        void PublishAndRetire(ExecutorState &state,uint32_t index)
+        {
+            PendingEntry &e=state.entries[index];
+            bool published=false;
+            bool retired=false;
+            if(!e.orphaned && DSQ::CompleteMember(e.request_id,e.member_index))
+            {
+                IGPUBuffer *gpu=e.staging->GetGPUBuffer();
+                void *mapped=gpu?gpu->Map(0,e.staging_bytes):nullptr;
+                if(mapped)
+                {
+                    DeviceMemory *memory=e.staging->GetMemory();
+                    if(memory && memory->InvalidateMapped())
+                    {
+                        published=DSQ::PublishMember(e.request_id,e.member_index,mapped,e.staging_bytes);
+                        if(!published)
+                            DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
+                    }
+                    else
+                        DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
+                    gpu->Unmap();
+                }
+                else
+                    DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
+            }
+            else
+                retired=true;   // 请求取消/终态：GPU 工作已完成，不发布退役
+            if(published)
+                ++state.stats.members_published;
+            else if(retired)
+                ++state.stats.members_retired;
+            else
+                ++state.stats.members_failed;
             RemoveEntry(state,index);
         }
 
@@ -473,32 +513,7 @@ namespace hgl::graph
             }
 
             // 完成证明成立：回读→发布→退役。任何失败都显式报成员错误。
-            bool published=false;
-            if(!e.orphaned && DSQ::CompleteMember(e.request_id,e.member_index))
-            {
-                IGPUBuffer *gpu=e.staging->GetGPUBuffer();
-                void *mapped=gpu?gpu->Map(0,e.staging_bytes):nullptr;
-                if(mapped)
-                {
-                    DeviceMemory *memory=e.staging->GetMemory();
-                    if(memory && memory->InvalidateMapped())
-                    {
-                        published=DSQ::PublishMember(e.request_id,e.member_index,mapped,e.staging_bytes);
-                        if(!published)
-                            DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
-                    }
-                    else
-                        DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
-                    gpu->Unmap();
-                }
-                else
-                    DSQ::FailMember(e.request_id,e.member_index,"readback_failed");
-            }
-            if(published)
-                ++state.stats.members_published;
-            else
-                ++state.stats.members_failed;
-            RemoveEntry(state,i);
+            PublishAndRetire(state,i);
         }
     }
 
@@ -507,12 +522,12 @@ namespace hgl::graph
         ExecutorState &state=State();
         if(state.active_frame_token)
             AbortActiveFrame(state,"record_aborted");
-        // 退出路径允许阻塞：逐队列排空后按完成证明发布/退役
+        // 退出路径允许阻塞：逐队列排空。vkQueueWaitIdle 成功本身即完成证明。
         for(uint32_t i=0;i<state.entry_count;++i)
         {
             PendingEntry &e=state.entries[i];
-            if(e.submitted && e.queue)
-                e.queue->WaitQueue();
+            if(e.submitted && e.queue && !e.queue_waited)
+                e.queue_waited=e.queue->WaitQueue();
         }
         Poll();
         for(uint32_t i=0;i<state.entry_count;)
@@ -522,12 +537,17 @@ namespace hgl::graph
                 FailEntry(state,i,"record_aborted");
             else if(e.queue && e.queue->IsDeviceLost())
                 FailEntry(state,i,"device_lost");
+            else if(e.queue_waited)
+                PublishAndRetire(state,i);   // 队列空闲证明覆盖无栅栏环的队列
             else
             {
-                // WaitQueue 后仍无法证明完成：绝不提前释放，留给设备销毁回收
-                GLogError("[SnapshotGPU] shutdown: member %u of request %llu unproven, staging retained",
+                // vkQueueWaitIdle 按规范只返回 SUCCESS/DEVICE_LOST，此分支理论不可达。
+                // BufferOwner 析构无条件 vkDestroyBuffer——持 staging 跨过设备销毁是 UB，
+                // 故显式失败并有意泄漏（Discard），由进程退出/驱动回收。
+                GLogError("[SnapshotGPU] shutdown: member %u of request %llu unproven, staging leaked intentionally",
                           e.member_index,static_cast<unsigned long long>(e.request_id));
-                ++i;
+                e.staging.Discard();
+                FailEntry(state,i,"shutdown_unproven");
             }
         }
     }
@@ -539,9 +559,8 @@ namespace hgl::graph
 
     void DebugSnapshotGPU::Reset()
     {
+        Shutdown();     // 先排空：绝不无证明释放 staging
         ExecutorState &state=State();
-        for(uint32_t i=0;i<state.entry_count;++i)
-            state.entries[i].staging=nullptr;
         state.entry_count=0;
         state.active_frame_token=0;
         state.active_cmd=nullptr;

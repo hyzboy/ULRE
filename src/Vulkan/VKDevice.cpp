@@ -8,6 +8,7 @@
 #include<hgl/vk/VKObjectName.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<hgl/vk/VKQueryProfiler.h>
+#include<hgl/vk/DebugSnapshotGPU.h>
 #include<hgl/vk/DebugBridgeServer.h>
 #include<hgl/log/Log.h>
 #include<hgl/type/Smart.h>
@@ -76,6 +77,10 @@ VulkanDevice::~VulkanDevice()
 
     // QueryPool 句柄依赖 VkDevice：必须先于 attr（含 vkDestroyDevice）销毁
     GpuQueryProfiler::DestroyActive();
+
+    // P2：设备销毁前排空快照 staging（完成证明/队列空闲证明；BufferOwner 析构
+    // 无条件 vkDestroyBuffer，staging 绝不能活过 VkDevice）。
+    DebugSnapshotGPU::Shutdown();
 
     PipelineResolver::ClearCacheForDevice(this);
 

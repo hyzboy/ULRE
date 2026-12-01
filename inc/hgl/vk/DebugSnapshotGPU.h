@@ -36,6 +36,8 @@ namespace hgl::graph
             uint64_t staging_created=0;
             uint64_t members_published=0;
             uint64_t members_failed=0;
+            /// GPU 工作已完成但因请求取消/终态而未发布的成员（非错误）
+            uint64_t members_retired=0;
         };
 
         /// 帧开始（渲染线程）。返回帧令牌；0=本帧不做快照（关闭/无请求/缺帧关联）。
@@ -53,9 +55,11 @@ namespace hgl::graph
         /// 非阻塞完成轮询：完成证明→回读→发布→退役。渲染线程每帧调用。
         static void Poll();
         /// 阻塞排空全部在途成员后退役；设备销毁/进程退出前调用。
+        /// vkQueueWaitIdle 成功本身即完成证明（覆盖无栅栏环的队列）。
         static void Shutdown();
         static void GetStats(Stats &out);
-        /// 测试用：释放全部 staging 并清空执行器状态（不触碰 DebugSnapshotQueue）。
+        /// 测试用：先 Shutdown 排空（绝不无证明释放），再清空执行器状态
+        ///（不触碰 DebugSnapshotQueue）。
         static void Reset();
 
     private:
