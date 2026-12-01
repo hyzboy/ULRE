@@ -837,6 +837,9 @@ namespace hgl::ecs
                     render_frame_cache.frame_serial,
                     GetRenderDiagnosticWorldID(),
                     submitted);
+                // P4：主视图 inline 剔除读回在真实提交后发布，flag 取队列提交结果。
+                cull_system->PublishMainCullDiagnostics(
+                    queue_submit == graph::SyncSubmitStatus::Submitted);
             }
         }
 

@@ -2491,12 +2491,21 @@ namespace hgl::ecs
            && !part_history_buffer_.MarkWriteContentsProduced())
             return false;
 
-        PublishDiagnosticCaptures();
+        // P4：主 cmd 仍在录制、尚未提交。只置 pending，待 runner 真实提交后发布。
+        main_cull_publish_pending_ = true;
 
         return true;
     }
 
-    void GPUCullSystem::PublishDiagnosticCaptures()
+    void GPUCullSystem::PublishMainCullDiagnostics(bool submission_succeeded)
+    {
+        if(!main_cull_publish_pending_)
+            return;
+        main_cull_publish_pending_ = false;
+        PublishDiagnosticCaptures(submission_succeeded);
+    }
+
+    void GPUCullSystem::PublishDiagnosticCaptures(bool submission_succeeded)
     {
         if(!device_ || !context_)
             return;
@@ -2512,7 +2521,7 @@ namespace hgl::ecs
         {
             if(capture_id && buffer)
                 graph::DebugCaptureQueue::ProcessBuffer(
-                    capture_id,buffer,++serial,queue,true,world_id,frame_serial);
+                    capture_id,buffer,++serial,queue,submission_succeeded,world_id,frame_serial);
         };
 
         publish(draw_count_capture_id_,draw_count_buffer_,draw_count_capture_serial_);
@@ -3001,7 +3010,8 @@ namespace hgl::ecs
         // 创建失败（渲染目标尚未就绪）静默重试下一帧。
         if (is_main_pass && (IsHZBCullingEnabled() || ULRE_DEBUG_ON(DebugBridge)) && !hzb_depth_buffer_)
             EnsureHZBResources();
-        PublishDiagnosticCaptures();
+        // ShadowCull 独立命令已 End/Submit（见上），此处对该提交是合法发布点。
+        PublishDiagnosticCaptures(true);
 
         if (s_dispatch_perf.on)
             s_dispatch_perf.Add(GetUptimeUs() - t_dispatch0, "tracked_objects",

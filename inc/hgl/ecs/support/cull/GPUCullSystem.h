@@ -404,6 +404,10 @@ namespace hgl::ecs
         /// 与 Active 且 generation == 0 的实体数。仅应在主帧提交后调用。
         CullDiagnostics CollectCullDiagnostics();
         void NotifyDepthRendered() { ++depth_rendered_frames_; }
+        /// P4：主视图 inline 剔除的诊断读回必须在**主帧真实提交之后**发布。
+        /// RecordInlineMainCull 仅置 pending；本函数由 runner 在提交后调用，
+        /// submission_succeeded 取队列提交真实结果，绝不把录制期标成已提交。
+        void PublishMainCullDiagnostics(bool submission_succeeded);
         void SetHZBCullingEnabled(bool enabled)
         { hzb_mode_ = enabled ? HZBMode::Single : HZBMode::Off; }
         bool IsHZBCullingEnabled() const { return hzb_mode_ != HZBMode::Off; }
@@ -685,8 +689,12 @@ namespace hgl::ecs
         uint64_t l2w_data_capture_id_ = 0;
         uint64_t l2w_data_capture_serial_ = 0;
         /// 两阶段（scheduled）剔除路径不经旧的 `cull_queue_->Submit` 汇总点，
-        /// 因此不能只靠那条路径发布读回。本函数在每个剔除记录点发布一次。
-        void PublishDiagnosticCaptures();
+        /// 因此不能只靠那条路径发布读回。submission_succeeded 必须是调用点对应
+        /// 提交的真实结果：ShadowCull 独立提交后传 true；主帧经 PublishMainCullDiagnostics
+        /// 在真实提交后传队列结果。录制期不得调用本函数冒充已提交。
+        void PublishDiagnosticCaptures(bool submission_succeeded);
+        /// 主帧 inline 剔除已录制、等待真实提交后发布读回的标记。
+        bool main_cull_publish_pending_ = false;
         /// 诊断台架（P2-2）：HZB Mip 链整缓冲读回的注册位。仅在 DebugBridge 开启时注册；
         /// 只有存在挂起读回请求的帧才真正派发 HZB reduce，不改变生产帧的 GPU 工作量。
         uint64_t hzb_capture_id_ = 0;
