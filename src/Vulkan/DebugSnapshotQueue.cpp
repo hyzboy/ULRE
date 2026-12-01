@@ -1243,6 +1243,16 @@ namespace hgl::graph
         FrameScope &frame=req->frames[frame_index];
         if(frame.closed)
             return false;
+        if(!frame.armed)
+        {
+            // 未起帧的帧没有可冻结身份：与 CloseFrame 一致，仅取消路径允许直接关闭，
+            // 否则拒绝，避免零成员帧被静默关闭后误结算。
+            if(!req->cancel_requested)
+                return false;
+            frame.closed=true;
+            FinalizeIfDoneLocked(*req);
+            return true;
+        }
         for(uint32_t i=0;i<req->member_count;++i)
         {
             Member &member=req->members[i];
@@ -1255,6 +1265,19 @@ namespace hgl::graph
                 member.state=MemberState::Failed;
                 member.error=error?error:"record_aborted";
             }
+        }
+        // 与 CloseFrame 同一合同：中止前未开任何成员的点必须合成显式 Missing（pass_not_executed），
+        // 否则零成员帧静默消失，多帧请求可能被误判 Succeeded。
+        for(uint32_t p=0;p<req->input.point_count;++p)
+        {
+            bool any=false;
+            for(uint32_t i=0;i<req->member_count;++i)
+                if(req->members[i].id.frame_index==frame_index && req->members[i].point_index==p)
+                { any=true; break; }
+            if(!any)
+                SynthesizeMissingLocked(*req,frame_index,p);
+            if(IsTerminal(req->state))
+                return false;
         }
         frame.closed=true;
         FinalizeIfDoneLocked(*req);

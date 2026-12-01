@@ -1036,6 +1036,58 @@ int main()
         f.Teardown();
     }
 
+    // ── 20. 中止合成：零成员帧不得静默消失 ─────────────────────────────────
+    {
+        Fixture f;
+        CHECK(f.Setup(),20);
+        DSQ::RequestInput in=MakeInput(Fixture::kWorld,"ShadowCull",DSQ::Boundary::After,
+                                       f.cmds,f.cmds_gen,0,64);
+        in.frame_count=2;
+        const char *err=nullptr;
+        const uint64_t id=DSQ::Request(in,&err);
+        CHECK(id!=0,20);
+        CHECK(DSQ::ArmFrame(id,0,Frame(11,22,3)),20);
+        CHECK(DSQ::ArmFrame(id,1,Frame(11,23,4)),20);
+        DSQ::MemberRuntime rt{};
+        CHECK(DSQ::OpenMember(id,0,0,0,0,0,rt)==0,20);
+        CHECK(DriveMember(id,0,g_pattern,64),20);
+        CHECK(DSQ::CloseFrame(id,0),20);
+        // 帧 1 未开任何成员即中止：必须合成显式 Missing，整单不得误判 Succeeded
+        CHECK(DSQ::AbortFrame(id,1,"record_aborted"),20);
+        DSQ::RequestState st{};
+        CHECK(DSQ::GetState(id,st,nullptr) && st==DSQ::RequestState::Partial,20);
+        const hgl::AnsiString status=DSQ::GetStatusJSON(id);
+        CHECK(Has(status,"pass_not_executed"),20);
+        CHECK(Has(status,"\"member_count\":2"),20);
+        CHECK(DSQ::Release(id),20);
+
+        // 单帧零成员中止：显式失败并给出 pass_not_executed，而非 no_members
+        in=MakeInput(Fixture::kWorld,"ShadowCull",DSQ::Boundary::After,f.cmds,f.cmds_gen,0,64);
+        const uint64_t id2=DSQ::Request(in,&err);
+        CHECK(id2!=0,20);
+        CHECK(DSQ::ArmFrame(id2,0,Frame(11,24,5)),20);
+        CHECK(DSQ::AbortFrame(id2,0,"record_aborted"),20);
+        const char *state_err=nullptr;
+        CHECK(DSQ::GetState(id2,st,&state_err) && st==DSQ::RequestState::Failed,20);
+        CHECK(state_err && ::strcmp(state_err,"pass_not_executed")==0,20);
+        CHECK(DSQ::Release(id2),20);
+
+        // 未武装帧无可冻结身份：中止拒绝关闭（与 CloseFrame 一致），仅取消路径可收口
+        in.frame_count=2;
+        const uint64_t id3=DSQ::Request(in,&err);
+        CHECK(id3!=0,20);
+        CHECK(DSQ::ArmFrame(id3,0,Frame(11,25,6)),20);
+        DSQ::MemberRuntime rt3{};
+        CHECK(DSQ::OpenMember(id3,0,0,0,0,0,rt3)==0,20);   // 有成员⇒非 Queued，取消走在途分支
+        CHECK(!DSQ::AbortFrame(id3,1,"record_aborted"),20);
+        CHECK(DSQ::Cancel(id3),20);
+        CHECK(DSQ::AbortFrame(id3,1,"record_aborted"),20); // 取消后允许关闭未武装作用域
+        CHECK(DSQ::CloseFrame(id3,0),20);
+        CHECK(DSQ::GetState(id3,st,nullptr) && st==DSQ::RequestState::Cancelled,20);
+        CHECK(DSQ::Release(id3),20);
+        f.Teardown();
+    }
+
     hgl::debug::ClearOverrides();
     GLogInfo(u8"TestBufferSnapshotQueue: all buffer-snapshot CPU contracts hold");
     return 0;
