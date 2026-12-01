@@ -5,6 +5,7 @@
 #include <hgl/ecs/core/render/RenderPassRequest.h>
 #include <hgl/ecs/core/render/RenderFrameCache.h>
 #include <hgl/ecs/core/render/ScenePipelineMode.h>
+#include <hgl/ecs/core/render/FixedPathConfig.h>
 #include <hgl/ecs/core/RenderPassScopeState.h>
 #include <hgl/ecs/core/MainFrameTopologyState.h>
 #include <hgl/ecs/core/AdaptiveRenderGraphCache.h>
@@ -61,6 +62,22 @@ namespace hgl::ecs
         MainFrameTopologyState main_frame_topology;
         RenderPassScopeState pass_scope;
         ScenePipelineMode scene_pipeline_mode = ScenePipelineMode::StandardLitCSM;
+
+        // 固定路径配置：pending 由 setter 写；冻结快照只在本帧起点写、帧内只读。
+        FixedPathOptions  pending_fixed_path_options;
+        FixedPathSnapshot fixed_path_snapshot;
+        /// 最近一次 TestMRT 固定序列实际执行的步骤下标（证据用，不参与决策）。
+        ValueArray<uint32_t> test_mrt_executed_steps;
+        /// 冻结快照的自增帧代次（供捕获/SyncTrace 关联同一帧的配置内容）。
+        uint64_t fixed_path_frame_serial = 0u;
+        /// 上一次冻结失败的稳定原因；只在原因变化时告警，避免逐帧刷屏。
+        FixedPathValidation last_fixed_path_invalid_status = FixedPathValidation::Ok;
+
+        /// 帧边界冻结点：读取当前目标事实并校验/写入 fixed_path_snapshot。
+        /// 校验失败时保留上一帧快照语义并记录稳定原因，不静默改配置。
+        void FreezeFixedPathSnapshot();
+        /// 由当前上下文目标构造固定路径目标事实（无目标时 available=false）。
+        FixedPathTargetFacts BuildFixedPathTargetFacts() const;
         mutable AdaptiveRenderGraphCache adaptive_graph_cache;
 
     public:
@@ -101,6 +118,24 @@ namespace hgl::ecs
 
         void SetScenePipelineMode(ScenePipelineMode mode);
         ScenePipelineMode GetScenePipelineMode() const { return scene_pipeline_mode; }
+
+        /// 固定路径可选步骤开关（只写 pending 值；本帧生效内容由 `GetFixedPathSnapshot()` 给出）。
+        void SetFixedPathOptions(const FixedPathOptions &options);
+        const FixedPathOptions &GetFixedPathOptions() const { return pending_fixed_path_options; }
+
+        /// 本帧冻结快照：帧内所有路径判断、资源选择与证据只读此值。
+        const FixedPathSnapshot &GetFixedPathSnapshot() const { return fixed_path_snapshot; }
+        /// 有冻结快照时返回快照模式，否则返回 pending 模式（非托管帧的兼容路径）。
+        ScenePipelineMode GetEffectiveScenePipelineMode() const
+        { return fixed_path_snapshot.frozen ? fixed_path_snapshot.mode : scene_pipeline_mode; }
+        bool IsEffectiveTestMRTMode() const
+        { return GetEffectiveScenePipelineMode() == ScenePipelineMode::TestMRT; }
+        /// 冻结时刻的组合校验状态；`Ok` 才允许走固定序列。
+        FixedPathValidation GetFixedPathValidationStatus() const
+        { return fixed_path_snapshot.status; }
+        /// 上一次固定序列真实执行的步骤下标（与 `TestMRTStep` 数组下标对应）。
+        const ValueArray<uint32_t> &GetLastTestMRTStepOrder() const { return test_mrt_executed_steps; }
+
         bool IsMainFrameTopologyPass() const
         { return !pass_scope.IsShadowPass() && pass_scope.GetMobilityFilter() < 0; }
 
@@ -136,6 +171,27 @@ namespace hgl::ecs
             void *user_data,
             float delta_time);
         bool ExecuteScheduledTwoPhaseMainFrame(float delta_time);
+
+        /// 固定 MRT 测试路径的一步：引擎决定顺序与同步，调用方只提供录制内容。
+        struct TestMRTStep
+        {
+            FixedPathStepDesc                 desc;
+            graph::IRenderTarget             *target = nullptr;   // null = 当前帧目标
+            const graph::RenderPassOptions   *options = nullptr;  // null = frame_render_options
+            FramePassScheduler::GraphicsRecordFn record = nullptr;
+            void                             *user_data = nullptr;
+        };
+
+        /**
+         * 按冻结快照执行固定 MRT 序列。
+         *
+         * 顺序由 `PlanFixedPathSteps()` 依据快照给出，调用方传入的数组顺序不被信任；
+         * 快照缺失、校验失败或规划失败时**零 GPU 命令**返回 false（不静默回退）。
+         */
+        bool ExecuteScheduledTestMRTPath(const TestMRTStep *steps,
+                                         uint32_t step_count,
+                                         float delta_time);
+
 
         // ── 离屏渲染与主渲染入口 ──
         bool RenderTo(const RenderPassRequest &req);

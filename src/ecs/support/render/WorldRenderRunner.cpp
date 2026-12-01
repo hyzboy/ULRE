@@ -326,6 +326,101 @@ namespace hgl::ecs
         main_frame_topology.InvalidateSnapshot();
     }
 
+    void WorldRenderRunner::SetFixedPathOptions(const FixedPathOptions &options)
+    {
+        if (options == pending_fixed_path_options)
+            return;
+
+        pending_fixed_path_options = options;
+
+        // 帧内改动只影响下一帧：冻结快照不动，只留一条可诊断告警。
+        if (fixed_path_snapshot.frozen)
+        {
+            GLogWarning(u8"[WorldRenderRunner] 固定路径配置在帧内被修改，本帧仍使用冻结快照"
+                        u8"（请求附件数=%u 下一帧生效）",
+                        static_cast<uint32_t>(options.color_attachment_count));
+        }
+
+        main_frame_topology.InvalidateSnapshot();
+    }
+
+    FixedPathTargetFacts WorldRenderRunner::BuildFixedPathTargetFacts() const
+    {
+        FixedPathTargetFacts facts;
+
+        if (!context)
+            return facts;
+
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        if (!target)
+            return facts;
+
+        const uint32_t color_count = target->GetColorCount();
+        facts.color_count = color_count > kFixedPathMaxColorAttachments
+                              ? kFixedPathMaxColorAttachments
+                              : color_count;
+        facts.has_depth = target->hasDepth();
+        facts.is_swapchain = target->IsSwapchain();
+        facts.available = true;
+        return facts;
+    }
+
+    void WorldRenderRunner::FreezeFixedPathSnapshot()
+    {
+        // 一帧只冻结一次：嵌套的托管帧沿用外层快照，帧内快照不可变。
+        if (fixed_path_snapshot.frozen)
+            return;
+
+        FixedPathSnapshot next;
+        next.mode = scene_pipeline_mode;
+        next.options = pending_fixed_path_options;
+        next.facts = BuildFixedPathTargetFacts();
+
+        // 冻结点的「生产者可用」= 目标真的能提供生产者要写的附件。
+        const bool producer_available =
+            next.facts.available &&
+            next.facts.color_count >= next.options.color_attachment_count &&
+            (!next.options.require_depth_attachment || next.facts.has_depth);
+
+        next.status = ValidateFixedPathCombination(next.mode, next.options, next.facts,
+                                                   producer_available);
+
+        if (next.status != FixedPathValidation::Ok)
+        {
+            // 非法组合：拒绝本次冻结的语义，回退到上一帧（或默认）配置，
+            // 但保留失败状态供路径入口与测试断言，绝不静默改配置。
+            if (next.status != last_fixed_path_invalid_status)
+            {
+                last_fixed_path_invalid_status = next.status;
+                GLogWarning(u8"[WorldRenderRunner] 固定路径组合校验失败(%s)，本帧回退到 mode=%d",
+                            FixedPathValidationName(next.status),
+                            static_cast<int>(fixed_path_snapshot.frozen
+                                                ? fixed_path_snapshot.mode
+                                                : ScenePipelineMode::StandardLitCSM));
+            }
+
+            if (fixed_path_snapshot.frozen)
+            {
+                next.mode = fixed_path_snapshot.mode;
+                next.options = fixed_path_snapshot.options;
+            }
+            else
+            {
+                next.mode = ScenePipelineMode::StandardLitCSM;
+                next.options = FixedPathOptions();
+            }
+        }
+        else
+        {
+            last_fixed_path_invalid_status = FixedPathValidation::Ok;
+        }
+
+        next.frame_serial = ++fixed_path_frame_serial;
+        next.frame_index = frame_index;
+        next.frozen = true;
+        fixed_path_snapshot = next;
+    }
+
     void WorldRenderRunner::ClearFrameCache()
     {
         render_frame_cache.renderItems.clear();
@@ -420,7 +515,7 @@ namespace hgl::ecs
         if (!context)
             return;
 
-        switch (scene_pipeline_mode)
+        switch (GetEffectiveScenePipelineMode())
         {
             case ScenePipelineMode::StandardLitCSM:
             {
@@ -439,6 +534,11 @@ namespace hgl::ecs
                 }
                 break;
             }
+
+            case ScenePipelineMode::TestMRT:
+                // 固定 MRT 序列自带完整步骤集合，不做 CSM 预处理；
+                // 其内容在 ExecuteScheduledTestMRTPath 内按冻结快照构建。
+                break;
 
             case ScenePipelineMode::TopDownRTS:
             case ScenePipelineMode::AerialLowAltitude:
@@ -462,6 +562,10 @@ namespace hgl::ecs
 
         if (!context || !context->IsActive())
             return false;
+
+        // 帧边界契约：在任何一个可能读配置的调用之前冻结快照（含下面的预处理流程），
+        // 本帧之后的路径判断、资源选择与证据只读 fixed_path_snapshot。
+        FreezeFixedPathSnapshot();
 
         if (need_swapchain_acquire)
             PrepassTimingFrameBoundary();
@@ -525,7 +629,11 @@ namespace hgl::ecs
     bool WorldRenderRunner::EndManagedRenderFrame(float deltaTime)
     {
         if (!render_core)
+        {
+            // 没有 render_core 也结束了这个托管帧：解除冻结，避免快照跨帧残留。
+            fixed_path_snapshot.frozen = false;
             return false;
+        }
 
         bool ended = false;
         {
@@ -534,7 +642,9 @@ namespace hgl::ecs
         }
 
         SetCurrentRenderCmd(nullptr);
-        if (!ended)
+
+        // 帧边界契约的收尾：本帧快照到此失效，下一次 BeginManagedRenderFrame 重新冻结。
+        fixed_path_snapshot.frozen = false;        if (!ended)
         {
             // 录制阶段就被中止，根本没走到提交——不能记成 Failed。
             graph::SyncTrace::MarkRecordAborted();
@@ -897,6 +1007,20 @@ namespace hgl::ecs
 
         graph::IRenderTarget *target = context->Environment().GetRenderTarget();
         auto cull_system = context->GetSystem<GPUCullSystem>();
+
+        // 冻结为固定 MRT 路径时，单 pass 主帧不是合法的降级形态：直接拒绝，
+        // 由调用方显式走 ExecuteScheduledTestMRTPath（与 two_phase 拒绝未拆分
+        // ForwardPass 的既有策略一致，见 doc/fixed-path-execution-sequence-inventory.md）。
+        if(IsEffectiveTestMRTMode()
+            && fixed_path_snapshot.status == FixedPathValidation::Ok)
+        {
+            GLogError(u8"[WorldRenderRunner] 本帧快照已冻结为固定 MRT 路径(frame_serial=%llu)，"
+                      u8"拒绝单 pass 主帧 '%s'；固定序列请用 ExecuteScheduledTestMRTPath",
+                      static_cast<unsigned long long>(fixed_path_snapshot.frame_serial),
+                      name ? name : "");
+            return false;
+        }
+
         if(cull_system
             && cull_system->GetHZBMode()==HZBMode::TwoPhase
             && target && target->IsSwapchain()
@@ -1011,6 +1135,160 @@ namespace hgl::ecs
         }
 
         frame_render_options = transparent_options;
+        return true;
+    }
+
+    bool WorldRenderRunner::ExecuteScheduledTestMRTPath(const TestMRTStep *steps,
+                                                        uint32_t step_count,
+                                                        const float deltaTime)
+    {
+        test_mrt_executed_steps.Clear();
+        // 步骤录制是调用方回调，时序上下文由回调自带；此处仅保留与两条主帧路径一致的签名。
+        (void)deltaTime;
+
+        if(!steps || step_count == 0u)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：步骤数组为空");
+            return false;
+        }
+
+        if(!context || !context->IsActive() || !render_core)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：runner 未就绪");
+            return false;
+        }
+
+        // 只信冻结快照：没有快照（未走帧边界）或快照校验未通过 ⇒ 零 GPU 命令。
+        if(!fixed_path_snapshot.frozen)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：%s",
+                      FixedPathValidationName(FixedPathValidation::SnapshotNotFrozen));
+            return false;
+        }
+
+        if(fixed_path_snapshot.status != FixedPathValidation::Ok)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：本帧快照校验状态=%s",
+                      FixedPathValidationName(fixed_path_snapshot.status));
+            return false;
+        }
+
+        // 快照只决定「哪些步骤执行、按什么角色顺序执行」；调用方数组顺序若违反
+        // 生产者先于消费者的合同，规划直接失败（不静默重排，见 Test 7 的口径）。
+        ValueArray<FixedPathStepDesc> descs;
+        descs.Reserve(static_cast<int>(step_count));
+        for(uint32_t i=0u;i<step_count;++i)
+            descs.Add(steps[i].desc);
+
+        if(PlanFixedPathSteps(fixed_path_snapshot,descs.GetData(),
+                              static_cast<uint32_t>(descs.GetCount()),
+                              test_mrt_executed_steps)!=FixedPathValidation::Ok)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列规划失败：step_count=%u",
+                      step_count);
+            test_mrt_executed_steps.Clear();
+            return false;
+        }
+
+        graph::IRenderTarget *frame_target = context->Environment().GetRenderTarget();
+        graph::RenderCmdBuffer *cmd = current_render_cmd
+                                    ? current_render_cmd
+                                    : render_core->GetRenderCmd();
+        if(!frame_target || !cmd)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列缺少目标或命令缓冲，拒绝执行");
+            test_mrt_executed_steps.Clear();
+            return false;
+        }
+
+        ValueArray<graph::RenderPassOptions> options;
+        ValueArray<ScheduledTargetSetup> setups;
+        options.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+        setups.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+
+        for(const uint32_t index:test_mrt_executed_steps)
+        {
+            const TestMRTStep &step = steps[index];
+            graph::IRenderTarget *target = step.target ? step.target : frame_target;
+            if(!target || !step.record)
+            {
+                GLogError(u8"[WorldRenderRunner] TestMRT 步骤 '%s' 缺少目标或录制回调",
+                          step.desc.name ? step.desc.name : "");
+                test_mrt_executed_steps.Clear();
+                return false;
+            }
+
+            options.Add(step.options ? *step.options : frame_render_options);
+        }
+
+        // 快照要求的附件集合必须真的存在（目标可能在帧内被重建过）。
+        // 这里校验的是**帧默认目标**：步骤自带目标只受各自 pass 合同约束（批次 C 的边台账负责）。
+        const FixedPathTargetFacts planned = BuildFixedPathTargetFacts();
+        if(!planned.available ||
+           planned.color_count < fixed_path_snapshot.options.color_attachment_count ||
+           (fixed_path_snapshot.options.require_depth_attachment && !planned.has_depth))
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 目标附件与冻结快照不符，拒绝执行");
+            test_mrt_executed_steps.Clear();
+            return false;
+        }
+
+        for(uint32_t i=0u;i<static_cast<uint32_t>(test_mrt_executed_steps.GetCount());++i)
+        {
+            const TestMRTStep &step = steps[test_mrt_executed_steps[i]];
+            graph::IRenderTarget *target = step.target ? step.target : frame_target;
+
+            ScheduledTargetSetup setup;
+            setup.target = target;
+            setup.options = options[i];
+            setup.record = step.record;
+            setup.record_user_data = step.user_data;
+            setups.Add(setup);
+        }
+
+        if(setups.GetCount()>0
+            && setups[0].options.bind_color && setups[0].target->GetColorCount()>0)
+            cmd->SetClearColor(0,setups[0].target->GetClearColor());
+
+        frame_pass_scheduler.ResetFrame();
+        bool pass_ok = true;
+        {
+            FrameProfileSpan pass_span(FrameProfileSlot::BeginRenderPass);
+            for(uint32_t i=0u;i<static_cast<uint32_t>(setups.GetCount());++i)
+            {
+                const char *name = steps[test_mrt_executed_steps[i]].desc.name;
+                pass_ok = pass_ok && frame_pass_scheduler.AddGraphicsPass(
+                                name,
+                                setups[i].target,
+                                setups[i].options,
+                                SetupScheduledTarget,
+                                RecordScheduledTarget,
+                                &setups[i]);
+                if(!pass_ok)
+                {
+                    GLogError(u8"[WorldRenderRunner] TestMRT 步骤 '%s' 注册失败，整帧零提交",
+                              steps[test_mrt_executed_steps[i]].desc.name ?
+                          steps[test_mrt_executed_steps[i]].desc.name : "");
+                    break;
+                }
+            }
+
+            if(pass_ok)
+                pass_ok = frame_pass_scheduler.Execute(cmd);
+        }
+
+        const graph::RenderPassOptions &last_options = setups.GetCount()>0
+                                                     ? setups[static_cast<uint32_t>(setups.GetCount())-1u].options
+                                                     : frame_render_options;
+        if(!pass_ok || !render_core->CompleteScheduledRenderPass(
+                           setups.GetCount()>0 ? &last_options : nullptr))
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列执行失败（frame_serial=%llu）",
+                      static_cast<unsigned long long>(fixed_path_snapshot.frame_serial));
+            return false;
+        }
+
+        frame_render_options = last_options;
         return true;
     }
 

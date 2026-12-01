@@ -170,6 +170,7 @@ set(ECS_CORE_HEADERS
     "core/entity/EntityHandle.h"
     "core/entity/EntityManager.h"
     "core/entity/Object.h"
+    "core/render/FixedPathConfig.h"
     "core/render/RenderGraph.h"
     "core/render/ScenePipelineMode.h"
     "core/system/System.h"
@@ -554,6 +555,9 @@ add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 add_ulre_unit_test(TestSyncShadowContrast tests/TestSyncShadowContrast.cpp LIBS ULRE.Vulkan)
 add_ulre_unit_test(TestSyncAutomatic tests/TestSyncAutomatic.cpp LIBS ULRE.Vulkan)
 add_ulre_unit_test(TestSyncHZBDependency tests/TestSyncHZBDependency.cpp LIBS ULRE.Vulkan)
+
+# 固定渲染路径配置合同（批次 B4）：组合校验、冻结语义、步骤顺序规划，全部纯 CPU。
+add_ulre_unit_test(TestFixedPathConfig tests/TestFixedPathConfig.cpp)
 
 # Core 层边界闸门：**只**链接 ULRE.ECS.Core（不链接 ULRE::Engine）。
 # Core 头一旦重新引入 hgl/graph、hgl/vk 或 vulkan 头，本目标编不过；
@@ -976,6 +980,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSyncHZBDependency
         PROPERTIES LABELS "render;synchronization;plan" TIMEOUT 60)
+
+    add_test(
+        NAME TestFixedPathConfig
+        COMMAND TestFixedPathConfig
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestFixedPathConfig
+        PROPERTIES LABELS "render;synchronization;fixed-path" TIMEOUT 60)
 
     add_test(
         NAME TestCullOutputStreamContract

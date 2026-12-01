@@ -15,6 +15,12 @@ namespace hgl::ecs
         Custom = 0,         ///< 自定义/完全由外部手动驱动（不自动插入任何预处理 Pass）
         StandardLitCSM,     ///< 【当前落地黄金路径】标准 3D / FPS / TPS 陆地场景（主光级联阴影全自动托管）
 
+        /// 【受控测试路径】固定 MRT 生产 → 可选 sample/transform → 消费。
+        /// 只用于同步/捕获的合同验证：步骤、附件、clear/load 与证据点全部固定，
+        /// 可选步骤由 `FixedPathOptions::enable_optional_sample` 控制。
+        /// 见 <hgl/ecs/core/render/FixedPathConfig.h>。
+        TestMRT,
+
         // ── 未来特定场景预留空壳（未来按需实现硬编码分支） ──
         TopDownRTS,         ///< [预留] RTS 俯视固定倾角大范围阴影
         AerialLowAltitude,  ///< [预留] 近地空战（大倾角地表快速流动）

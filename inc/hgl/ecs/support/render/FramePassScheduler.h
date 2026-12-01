@@ -38,6 +38,33 @@ namespace hgl::ecs
         using ComputeRecordFn = bool (*)(graph::RenderCmdBuffer *, void *);
         using GraphicsRecordFn = bool (*)(graph::RenderCmdBuffer *, void *);
 
+    public:
+        /**
+         * 帧内冻结的同步策略。
+         *
+         * 调试通道（`VkSyncAuto` / `VkSyncShadow`）过去在每次 `Execute()` 热读，
+         * 一帧内被外部改写就会让「计划构建」与「屏障发射」看到不同前提。
+         * 现在只在 `ResetFrame()`（帧边界）读取一次，整帧沿用同一份前提。
+         */
+        struct FrameSyncPolicy
+        {
+            bool     frozen = false;          ///< 本帧是否已取策略
+            bool     auto_enabled = false;    ///< automatic 接管附件屏障
+            bool     shadow_enabled = false;  ///< 仅影子计算（与 auto 互斥，auto 优先）
+            uint64_t epoch = 0u;              ///< 策略代次，每次 ResetFrame 递增
+
+            bool operator == (const FrameSyncPolicy &rhs) const
+            {
+                return frozen == rhs.frozen && auto_enabled == rhs.auto_enabled &&
+                       shadow_enabled == rhs.shadow_enabled && epoch == rhs.epoch;
+            }
+        };
+
+        /// 当前帧策略（`ResetFrame()` 之后有效）。
+        const FrameSyncPolicy &GetFrameSyncPolicy() const { return frame_sync_policy; }
+        /// 本帧是否由 automatic 产生附件屏障（冻结值，不受帧内热切影响）。
+        bool IsAutomaticSyncFrozen() const { return frame_sync_policy.frozen && frame_sync_policy.auto_enabled; }
+
     private:
         enum class PassType : uint8_t
         {
@@ -134,6 +161,11 @@ namespace hgl::ecs
         // S4 automatic：附件 barrier 由规划器产生。与 shadow 互斥，auto 优先。
         graph::SyncPlanBuilder auto_builder;
         bool auto_enabled = false;
+
+        /// 本帧冻结的同步策略（在 `ResetFrame()` 播种，`Execute()` 只读此值）。
+        FrameSyncPolicy frame_sync_policy;
+        /// 从调试通道读取一次并写入 `frame_sync_policy`（唯一的通道读取点）。
+        void SeedFrameSyncPolicy();
         graph::SyncPlanStatus auto_status = graph::SyncPlanStatus::Ok;
         /// auto 计划里每条 barrier 对应的 pass（与 auto_builder.GetBarriers() 对齐）。
         ValueArray<uint32_t> auto_barrier_pass;

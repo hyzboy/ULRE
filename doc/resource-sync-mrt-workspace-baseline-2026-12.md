@@ -94,6 +94,15 @@ python -m unittest discover -s tools/ulre-mcp-server -p "test_*.py"
 有界 GPU 验收（批次 F）复用 `tools/hzb-acceptance` 的既有模式：
 一次会话、限定帧数、限定目标集合、产物 JSON 落盘后由脚本判定，不做全量矩阵。
 
+### 4.1 基线已知红（与本任务无关，批次 B 实测记录）
+
+| 目标 | 失败点 | 证据 | 处置 |
+|---|---|---|---|
+| `TestCSMIncrementalPass` | Test 22「两世界同帧隔离契约」 | 锚点 `context->RenderData().CameraRows()` 在 `src/ecs/systems/tick/CameraSystem.cpp:677` 已被改名为 `world->RenderData().CameraRows()`；`git grep -c` 在 HEAD 即无命中 | 文本锚点过期，属他人重构遗留；该文件不在本会话白名单内，**不改**。批次 B 只取该目标 Test 1–21 的结论（含 Test 9 的 `ScenePipelineMode` 立即回读契约，实测通过） |
+
+因此后续批次提到「CSM 回归绿」时，口径一律为：**Test 22 之外的用例全绿**，
+且 Test 22 的失败签名与本表一致（若变成别的失败点，说明是本任务引入的回归）。
+
 ---
 
 ## 5. 本会话允许触碰的文件（白名单）

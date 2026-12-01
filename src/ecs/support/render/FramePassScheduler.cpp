@@ -171,6 +171,20 @@ namespace hgl::ecs
         active_buffer_use_begin = 0;
         shadow_texture_use_begin = 0;
         shadow_buffer_use_begin = 0;
+
+        // 帧边界：调试通道只在这里读一次，本帧后续（建计划、发屏障、回退判断）
+        // 全部沿用同一份前提，避免帧内热切造成半接管。
+        SeedFrameSyncPolicy();
+    }
+
+    void FramePassScheduler::SeedFrameSyncPolicy()
+    {
+        const bool auto_on = ULRE_DEBUG_ON(VkSyncAuto);
+
+        frame_sync_policy.auto_enabled = auto_on;
+        frame_sync_policy.shadow_enabled = !auto_on && ULRE_DEBUG_ON(VkSyncShadow);
+        frame_sync_policy.frozen = true;
+        ++frame_sync_policy.epoch;
     }
 
     void FramePassScheduler::ClearTrackedResources()
@@ -1701,8 +1715,16 @@ namespace hgl::ecs
                 last_graphics_pass = i;
 
         // S3/S4：automatic 优先，且与 shadow 互斥。auto 只算附件计划，且会接管附件 barrier。
-        auto_enabled   = ULRE_DEBUG_ON(VkSyncAuto);
-        shadow_enabled = !auto_enabled && ULRE_DEBUG_ON(VkSyncShadow);
+        // 前提取自帧边界冻结的策略快照（不再每帧热读调试通道，见 ResetFrame）。
+        if(!frame_sync_policy.frozen)
+        {
+            // 未经帧边界就直接 Execute 的调用方：补播种一次并留痕，行为与旧版等价。
+            GLogWarning("[FramePassScheduler] Execute called without ResetFrame; seeding sync policy");
+            SeedFrameSyncPolicy();
+        }
+
+        auto_enabled   = frame_sync_policy.auto_enabled;
+        shadow_enabled = frame_sync_policy.shadow_enabled;
 
         if(auto_enabled)
         {
