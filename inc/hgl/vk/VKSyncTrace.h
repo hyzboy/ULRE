@@ -277,6 +277,14 @@ namespace hgl::graph
         typedef void (*SyncIdentityResolver)(uint32_t resource_kind, uint64_t native_handle,
                                              uint64_t *out_id, uint64_t *out_generation);
 
+        /// 带所有者上下文的解析回调。上下文由所有者在析构前卸载，
+        /// SetIdentityResolver 内部负责所有者令牌与生命周期互斥。
+        typedef void (*SyncContextIdentityResolver)(void *context,
+                                                    uint32_t resource_kind,
+                                                    uint64_t native_handle,
+                                                    uint64_t *out_id,
+                                                    uint64_t *out_generation);
+
     class SyncTrace
     {
     public:
@@ -327,6 +335,9 @@ namespace hgl::graph
 
         /// 安装/卸载 barrier 身份解析回调。约定在 SetEnabled(true) 之前安装。
         static void SetIdentityResolver(SyncIdentityResolver resolver);
+        static void SetIdentityResolver(SyncContextIdentityResolver resolver,
+                                        void *context,
+                                        const void *owner);
 
         // ── 记录 ──────────────────────────────────────────────────────
         /// 只复制数值，不保存任何指针；可在关闭态无条件调用。

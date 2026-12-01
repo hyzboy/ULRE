@@ -23,22 +23,21 @@ namespace hgl::ecs
             return (access & write_access) != 0;
         }
 
-        // R7：trace 采集期间，把 barrier 记录到的原生句柄翻译成登记身份。
-        // 录制线程只读；由 RecordPassUses 在采集开启时逐次指到当前调度器的注册表。
-        graph::SyncResourceRegistry *g_trace_sync_registry = nullptr;
-        // 所有者令牌：只有当前绑定的调度器能解除自身绑定，避免旧对象析构清掉新对象的绑定。
-        const void *g_trace_registry_owner = nullptr;
-
-        void TraceSyncIdentityResolver(const uint32_t resource_kind, const uint64_t native,
-                                       uint64_t *out_id, uint64_t *out_generation)
+        void TraceSyncIdentityResolver(void *context,
+                                       const uint32_t resource_kind,
+                                       const uint64_t native,
+                                       uint64_t *out_id,
+                                       uint64_t *out_generation)
         {
             *out_id = 0;
             *out_generation = 0;
 
-            if(!g_trace_sync_registry)
+            graph::SyncResourceRegistry *registry =
+                reinterpret_cast<graph::SyncResourceRegistry*>(context);
+            if(!registry)
                 return;
 
-            const graph::SyncResourceDesc *desc = g_trace_sync_registry->FindByNative(
+            const graph::SyncResourceDesc *desc = registry->FindByNative(
                 native, static_cast<graph::SyncResourceKind>(resource_kind));
 
             if(desc)
@@ -56,20 +55,14 @@ namespace hgl::ecs
 
     void FramePassScheduler::AttachSyncTraceIdentity()
     {
-        g_trace_sync_registry = &sync_registry;
-        g_trace_registry_owner = this;
-        graph::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver);
+        graph::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver,
+                                              &sync_registry,
+                                              this);
     }
 
     void FramePassScheduler::DetachSyncTraceIdentity()
     {
-        // 只允许绑定所有者解除自身绑定：世界切换时旧调度器析构不得清掉新调度器的绑定。
-        if(g_trace_registry_owner != this)
-            return;
-
-        g_trace_sync_registry = nullptr;
-        g_trace_registry_owner = nullptr;
-        graph::SyncTrace::SetIdentityResolver(nullptr);
+        graph::SyncTrace::SetIdentityResolver(nullptr, nullptr, this);
     }
 
     FramePassResourceState FramePassScheduler::MapLayoutToState(const VkImageLayout layout)

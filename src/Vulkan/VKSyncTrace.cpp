@@ -42,6 +42,10 @@ namespace hgl::graph
 
             // 跨线程发布状态
             Mutex    mutex;
+            SyncIdentityResolver         identity_resolver = nullptr;
+            SyncContextIdentityResolver  context_identity_resolver = nullptr;
+            void                        *identity_context = nullptr;
+            const void                  *identity_owner = nullptr;
             uint32_t published_head  = 0;
             uint32_t published_count = 0;
             uint64_t next_capture_id = 1;
@@ -159,17 +163,31 @@ namespace hgl::graph
 
     // R7：barrier 原生句柄 → 稳定身份解析器。约定在 SetEnabled(true) 之前安装、
     // 关闭后卸载；录制线程只读，不做逐事件加锁。
-    static SyncIdentityResolver g_sync_identity_resolver = nullptr;
-
     static void ApplyIdentityResolver(SyncTraceEvent *event)
     {
-        const SyncIdentityResolver resolver = g_sync_identity_resolver;
-        if(!resolver)
-            return;
-
+        SyncTraceState &state = State();
         uint64_t id = 0;
         uint64_t generation = 0;
-        resolver(event->resource_kind, event->resource_handle, &id, &generation);
+
+        // 持锁调用解析器，使析构卸载必须先等解析结束；
+        // 卸载发生在调度器成员销毁前，解析期间所有者不会失效。
+        MutexLock lock(&state.mutex);
+        if(state.context_identity_resolver)
+        {
+            state.context_identity_resolver(state.identity_context,
+                                            event->resource_kind,
+                                            event->resource_handle,
+                                            &id,
+                                            &generation);
+        }
+        else if(state.identity_resolver)
+        {
+            state.identity_resolver(event->resource_kind,
+                                    event->resource_handle,
+                                    &id,
+                                    &generation);
+        }
+
         if(id != 0)
         {
             event->resource_id = id;
@@ -275,7 +293,38 @@ namespace hgl::graph
 
     void SyncTrace::SetIdentityResolver(const SyncIdentityResolver resolver)
     {
-        g_sync_identity_resolver = resolver;
+        SyncTraceState &state = State();
+        MutexLock lock(&state.mutex);
+        state.identity_resolver = resolver;
+        state.context_identity_resolver = nullptr;
+        state.identity_context = nullptr;
+        state.identity_owner = nullptr;
+    }
+
+    void SyncTrace::SetIdentityResolver(const SyncContextIdentityResolver resolver,
+                                        void *context,
+                                        const void *owner)
+    {
+        SyncTraceState &state = State();
+        MutexLock lock(&state.mutex);
+
+        if(resolver == nullptr)
+        {
+            // 所有者令牌不匹配时，旧调度器析构不得清掉新调度器的绑定。
+            if(owner != nullptr && state.identity_owner != owner)
+                return;
+
+            state.context_identity_resolver = nullptr;
+            state.identity_resolver = nullptr;
+            state.identity_context = nullptr;
+            state.identity_owner = nullptr;
+            return;
+        }
+
+        state.identity_resolver = nullptr;
+        state.context_identity_resolver = resolver;
+        state.identity_context = context;
+        state.identity_owner = owner;
     }
 
     // ── 帧作用域 ─────────────────────────────────────────────────────────
