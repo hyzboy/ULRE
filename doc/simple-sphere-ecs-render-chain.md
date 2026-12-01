@@ -67,9 +67,9 @@ os_main                                         example/GettingStarted/SimpleSph
       └ ECSContext::Render(dt, pre_render)       src/ecs/core/Context.cpp:598
         ├ 只在 scene_structure_dirty 时 GatherSceneStats（结构稳定则零开销）
         │   命中 hash 变化才重建图                 src/ecs/core/Context.cpp:602-615
-        └ ECSContext::Render(dt, graph, pre_render)   src/ecs/core/render/RenderGraph.cpp:162
+        └ ECSContext::Render(dt, graph, pre_render)   src/ecs/core/render/PhaseGraph.cpp:162
           ├ BeginManagedRenderFrame(dt)              src/ecs/core/Context.cpp:331
-          ├ ExecuteRenderGraphPasses(graph, dt, pre_render)   src/ecs/core/render/RenderGraph.cpp:91
+          ├ ExecutePhaseGraph(graph, dt, pre_render)   src/ecs/core/render/PhaseGraph.cpp:91
           │   └ pre_render(dt) → WorkObject::OnRenderPass    inc/hgl/framework/WorkObject.h:118
           └ EndManagedRenderFrame(dt)                src/ecs/core/Context.cpp:383
 ```
@@ -97,7 +97,7 @@ AcquireSwapchainImage(dt)                    Context.cpp:342 → 相位 RenderSw
                                               Context.cpp:394 / :741
 ```
 
-建图**只有一条路径**（`CreateDefaultLinearGraph` 已不存在）：`CreateAdaptiveRenderGraph`（`inc/hgl/ecs/core/render/RenderGraph.h:145`、`src/ecs/core/render/RenderGraph.cpp:217-262`）先按本世界 `SceneStats.active_render_groups` 逐组调 `SetSystemGroupEnabled(group, enabled)`，命中的组各生成一段 pass（`RenderGraph.cpp:232-253`），未命中的组当场关掉该组全部系统。示例场景只有 `PrimitiveComponent` → 只有 `"Primitive"` 组有组件计数 → 只有 1 个 pass。
+建图**只有一条路径**（`CreateDefaultLinearGraph` 已不存在）：`CreateAdaptivePhaseGraph`（`inc/hgl/ecs/core/render/PhaseGraph.h:145`、`src/ecs/core/render/PhaseGraph.cpp:217-262`）先按本世界 `SceneStats.active_render_groups` 逐组调 `SetSystemGroupEnabled(group, enabled)`，命中的组各生成一段 pass（`PhaseGraph.cpp:232-253`），未命中的组当场关掉该组全部系统。示例场景只有 `PrimitiveComponent` → 只有 `"Primitive"` 组有组件计数 → 只有 1 个 pass。
 
 每帧系统序（按相位 + 注册先后推定，排序键 `(phase, insertion_order)` 见 `src/ecs/core/Context.cpp:879` 的 `SortSystemList`；本示例未实跑取日志）：
 
@@ -118,7 +118,7 @@ RenderDebug              PrimitiveOverlayRenderSystem
 RenderSubmit             SwapchainSubmitSystem
 ```
 
-相位注册实据：`src/ecs/core/DefaultSystems.cpp:165-207`（核心系统，按 environment→color_palette→render_target 顺序注册）+ `src/ecs/core/DefaultSystems.cpp:64-103`（`InstallPrimitiveGroup`：先 `RenderPrimitiveCollectSystem`，再 Cull/Sort/Build/Render/OverlayRender）；顺序推导器 `EnsureSystemGroupsRegistered` 取 `min(startPhase)/max(phase)` 作为组区间（`src/ecs/core/render/RenderGraph.cpp:21-87`）。
+相位注册实据：`src/ecs/core/DefaultSystems.cpp:165-207`（核心系统，按 environment→color_palette→render_target 顺序注册）+ `src/ecs/core/DefaultSystems.cpp:64-103`（`InstallPrimitiveGroup`：先 `RenderPrimitiveCollectSystem`，再 Cull/Sort/Build/Render/OverlayRender）；顺序推导器 `EnsureSystemGroupsRegistered` 取 `min(startPhase)/max(phase)` 作为组区间（`src/ecs/core/render/PhaseGraph.cpp:21-87`）。
 
 ---
 
@@ -286,8 +286,8 @@ src/Vulkan/VKCommandBufferRender.cpp:416-424
                                               src/ecs/systems/render/collect/LineStatsSystem.cpp:34-35
 [SceneUBO] Scene UBO set not bound: camera=%p viewport=%p sky=%p shadow=%p
                                               src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:404-408
-[RenderGraph] Registered %zu system groups (total %zu)   src/ecs/core/render/RenderGraph.cpp:83-84
-[RenderGraph]   active group: %s                          src/ecs/core/render/RenderGraph.cpp:211
+[PhaseGraph] Registered %zu system groups (total %zu)   src/ecs/core/render/PhaseGraph.cpp:83-84
+[PhaseGraph]   active group: %s                          src/ecs/core/render/PhaseGraph.cpp:211
 ```
 
 由代码直接推出的自洽关系（不依赖某一次运行）：
@@ -331,9 +331,9 @@ src/Vulkan/VKCommandBufferRender.cpp:416-424
 | 阶段名 `RenderResourceSetup` / `RenderMaterialBind` / `RenderBeginFrame` / `RenderPostProcess` | **枚举中不存在**（4 名全仓 0 命中）。真实相位共 15 项，渲染段为 `RenderSwapchainNextImage → RenderPreBeginFrame → RenderCollect → RenderBatch → RenderBufferCommit → RenderBufferUpload → RenderFrameSync → RenderDrawSubmit → RenderDebug → RenderStat → RenderSubmit` | `inc/hgl/ecs/core/System.h:22-48` |
 | 相位用数字（9/10/11/12/13/14/16）指代 | 数字标签已废弃，一律用 `ExecutionPhase` 枚举名。0-based 序：0 TickInput,1 TickTransform,2 TickCamera,3 TickPostCamera,4 RenderSwapchainNextImage,5 RenderPreBeginFrame,6 RenderCollect,7 RenderBatch,8 RenderBufferCommit,9 RenderBufferUpload,10 RenderFrameSync,11 RenderDrawSubmit,12 RenderDebug,13 RenderStat,14 RenderSubmit | `inc/hgl/ecs/core/System.h:24-48` |
 | `RenderFrameUBOSyncSystem`（`RenderFrameSync` 相位上） | 该类型 0 命中。`RenderFrameSync` 相位上只有 `RenderSceneUBOSystem`（原 `RenderDescriptorBindingSystem`，2026-09-08 改名） | `src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:99`；`inc/hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h:35-43` |
-| `CreateDefaultLinearGraph`（`use_adaptive_render_graph==false` 的线性图） | 已删除，建图只有 `CreateAdaptiveRenderGraph`；`use_adaptive_render_graph` / `SetAdaptiveRenderGraphEnabled` / `CreateDefaultLinearGraph` 全仓 0 命中。图缓存键是 `SceneStats::GetHash()`，只在 `scene_structure_dirty` 时重算 | `inc/hgl/ecs/core/render/RenderGraph.h:100-145`；`src/ecs/core/render/RenderGraph.cpp:217-262`；`src/ecs/core/Context.cpp:598-618` |
+| `CreateDefaultLinearGraph`（`use_adaptive_phase_graph==false` 的线性图） | 已删除，建图只有 `CreateAdaptivePhaseGraph`；`use_adaptive_phase_graph` / `SetAdaptivePhaseGraphEnabled` / `CreateDefaultLinearGraph` 全仓 0 命中。图缓存键是 `SceneStats::GetHash()`，只在 `scene_structure_dirty` 时重算 | `inc/hgl/ecs/core/render/PhaseGraph.h:100-145`；`src/ecs/core/render/PhaseGraph.cpp:217-262`；`src/ecs/core/Context.cpp:598-618` |
 | `RenderTo` 尚未成文/离屏 pass 靠 `RenderContext` 副本 | `RenderTo(const RenderPassRequest&)`（`inc/hgl/ecs/core/render/RenderPassRequest.h`）是离屏/子 pass 一等入口：内部复用 `BeginManagedRenderFrame(…, need_swapchain_acquire=false, &RenderPassOptions)` + `RenderDrawOnly` + `EndManagedRenderFrame`；支持 `camera`（pass 级相机覆盖）、`clear/use_target_clear`、`load_depth`、`use_scissor/scissor`、`clear_scissor_depth`、`mobility_filter`，并同步 `RenderTargetSystem` 的 RT、两侧 `WaitFence` 保护共享 Camera UBO/L2W ring。实际使用者：`example/Shadow/ShadowMap.cpp:1097`、`example/Shadow/CascadeShadowMap.cpp:683,704`（均为 `RenderTo(const RenderPassRequest&)`）；另外 `src/SceneGraph/module/OffscreenWorld.cpp:149` 用的是旧的三参重载 `RenderTo(graph::IRenderTarget*, Color4f, float)`（`src/ecs/core/Context.cpp:549`），不经 `RenderPassRequest` | `src/ecs/core/Context.cpp:445-557`；`inc/hgl/ecs/core/Context.h:236-249` |
-| pass 内 `renderTarget` 字段可切 RT | `RenderGraph::Pass::renderTarget` **尚未生效**：`ExecuteRenderGraphPasses` 不读它，非当前 RT 只打警告，因为 cmd buffer 由帧初始 RT 持有、跨 RT 切换同步未实现 | `inc/hgl/ecs/core/render/RenderGraph.h:38-48`；`src/ecs/core/render/RenderGraph.cpp:110-118` |
+| pass 内 `renderTarget` 字段可切 RT | `PhaseSlice::renderTarget` **尚未生效**：`ExecutePhaseGraph` 不读它，非当前 RT 只打警告，因为 cmd buffer 由帧初始 RT 持有、跨 RT 切换同步未实现 | `inc/hgl/ecs/core/render/PhaseGraph.h:38-48`；`src/ecs/core/render/PhaseGraph.cpp:110-118` |
 | `MAX_FRAMES_IN_FLIGHT`(3) 与 retire 延迟「恰好相等、零余量」 | 渲染层已无该常量（全仓 0 命中）。帧同步槽位归 RT 自持，retire 延迟为 `MaterialTextureConfigurationRetireEpochDelay = 3u` | `inc/hgl/graph/module/MaterialTextureReferencePool.h:15` |
 | Plan 里未出现的新机制：4-ID 一级表 + 二级索引 + 连号折叠 / IndirectMeshDraw 命令表 / GPU-Driven 覆盖 | 已落地（**2026-10-14 订正**：一级表 + 二级索引 + 连号折叠**已整族删除**，4-ID 现由**实体 4-ID 表**承载）：`RenderItemDescriptor`(16B)；`MaterialBatch::gpu_driven_override` / `uses_render_item_resolve` / `icb_count_buffer` 支持 100% GPU-Driven 批次（跳过 CPU 侧 ICB 与行表生成）；**订正（2026-09-28）：`uses_render_item_resolve` 全仓无处置 true ⇒ 4-ID GPU 运行时解析当前未启用** | `inc/hgl/graph/render/RenderItemDescriptor.h:19-44`；`inc/hgl/ecs/support/DrawItemCompaction.h:15-70`；`inc/hgl/ecs/core/render/MaterialBatch.h:53,69-76`；`src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp:920,646,1010` |
 | 名「恒零行 / 零行占位」 | 现名 **预留行**（`ActiveRowPool::reserve_rows`），池级概念，行 0 不参与分配；纹理引用池与所有全局池一律 `reserve_rows=1` | `inc/hgl/vk/buffer/ActiveRowPool.h:44,96`；`src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:13-20` |

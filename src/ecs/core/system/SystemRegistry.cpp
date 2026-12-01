@@ -152,7 +152,7 @@ namespace hgl::ecs
             // `RegisterSystem<T>()` 再注册（替换同类型系统）时，列表里没有任何元素等于**新**实例，
             // 于是**旧实例永远留在列表里**；`SetSystemGroupEnabled` 从该列表重建快照
             // ⇒ 快照同时挂着新旧两个实例，组开关会去开关一个"已不在 sys_map 里"的僵尸实例
-            // （`RenderGraph` 取该列表算组的相位区间时也会把僵尸算进去）。
+            // （`PhaseGraph` 取该列表算组的相位区间时也会把僵尸算进去）。
             // 键 = `typeid(T).hash_code()`（见 `Context::RegisterSystem`）⇒ 同类型即同键，
             // 按类型比较等价于按键比较。
             for (int i = 0; i < systems_list.GetCount();)

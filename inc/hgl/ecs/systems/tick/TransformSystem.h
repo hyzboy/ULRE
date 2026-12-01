@@ -37,7 +37,7 @@ namespace hgl::ecs
         hgl::UnorderedMap<TransformDataStorage::HandleID, uint32_t> dynamic_slot_map;
         hgl::UnorderedMap<TransformDataStorage::HandleID, uint64_t> last_seen_version;
         hgl::UnorderedMap<TransformDataStorage::HandleID, uint64_t> last_uploaded_version;
-        // W5 帧级 once：同帧多次调用（RenderGraph pass 循环 + Line 管线）
+        // W5 帧级 once：同帧多次调用（PhaseGraph pass 循环 + Line 管线）
         // 只执行一次全量提交——ring 段每帧填一次，所有 pass 读同一帧段；
         // 同 epoch 的后续重复调用走**版本增量路径**（帧内改值的写者如
         // LineRenderPipeline 自行 Update+Submit 的变更仍能落盘）。

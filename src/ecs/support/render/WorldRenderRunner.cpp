@@ -979,7 +979,7 @@ namespace hgl::ecs
                 transform_system->SubmitTransformUpdates();
         }
 
-        if (log_prefix && ULRE_DEBUG_ON(RenderGraph))
+        if (log_prefix && ULRE_DEBUG_ON(PhaseGraph))
         {
             GLogInfo("%s phase range %d to %d",
                      log_prefix,

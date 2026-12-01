@@ -45,7 +45,7 @@ inc/hgl/ecs/
 │              System / SystemGroup / DefaultSystems
 │ ├ entity/    Object / ComponentRow / Entity / EntityHandle / EntityGPU
 │ │             EntityManager
-│ └ render/    RenderGraph / RenderFrameCache / RenderPassRequest / RenderItem
+│ └ render/    PhaseGraph / RenderFrameCache / RenderPassRequest / RenderItem
 │              PrimitiveRenderItem / MaterialBatch / ScenePipelineMode
 │              ShaderProgramPipelineKey
 ├ components/  CameraComponent / CameraControlMode / GeometryData / LinesComponent
@@ -89,7 +89,7 @@ inc/hgl/ecs/
 | 组件 | `components/` | 只有数据的行式组件（继承 `ComponentRow`，无虚函数） |
 | 核心 | `core/` | 世界与调度：`Context*` / `System` / `SystemGroup` / `DefaultSystems` |
 | | `core/entity/` | `Object` / `ComponentRow` / `Entity` / `EntityHandle` / `EntityGPU` / `EntityManager` |
-| | `core/render/` | 图与帧描述：`RenderGraph` / `RenderFrameCache` / `RenderPassRequest` / `RenderItem` / `PrimitiveRenderItem` / `MaterialBatch` / `ScenePipelineMode` / `ShaderProgramPipelineKey` |
+| | `core/render/` | 图与帧描述：`PhaseGraph` / `RenderFrameCache` / `RenderPassRequest` / `RenderItem` / `PrimitiveRenderItem` / `MaterialBatch` / `ScenePipelineMode` / `ShaderProgramPipelineKey` |
 | 系统 | `systems/tick/` | 相位早于 `RenderSwapchainNextImage` 的系统 |
 | | `systems/render/frame/` | 帧边界：`RenderSystemCore` / `SwapchainNextImage` / `RenderTarget` / `SwapchainSubmit` |
 | | `systems/render/collect/` | `RenderCollect` 与 `RenderStat`：`RenderPrimitiveCollect` / `LineStats` |
@@ -106,7 +106,7 @@ inc/hgl/ecs/
 | 循环 | 入口 | 遍历对象 | 内容 |
 |---|---|---|---|
 | **Tick 循环** | `ECSContext::Tick` `src/ecs/core/Context.cpp:290-314` | `tick_system_order` | tick 系统 `Update()` 顺序执行 → 末尾 `InputSystem::EndFrame()`（:310-313）。**每帧全实体 × 全组件的 `OnUpdate` 虚分发已删除**（:304-308 注释明示：逻辑更新归 tick 系统，不归组件） |
-| **Render 循环** | `ECSContext::Render(dt, pre_render)` `src/ecs/core/Context.cpp:598-618` | `render_system_order`（按相位分段） | 结构脏时重算图 → `BeginManagedRenderFrame` → `ExecuteRenderGraphPasses` → `EndManagedRenderFrame`（见 §4） |
+| **Render 循环** | `ECSContext::Render(dt, pre_render)` `src/ecs/core/Context.cpp:598-618` | `render_system_order`（按相位分段） | 结构脏时重算图 → `BeginManagedRenderFrame` → `ExecutePhaseGraph` → `EndManagedRenderFrame`（见 §4） |
 
 两者**共用一套系统注册表与拓扑排序**，靠 `ExecutionPhase` 的数值分界自动分派（见 §3.1）。
 
@@ -158,7 +158,7 @@ RemoveComponent<T>() 对称：UnregisterFromContext → OnDetach → 删除 → 
 2. 组归属读**类型表**（`kComponentTypeTable[].group`，`inc/hgl/ecs/support/storage/ComponentTypeTable.h`；组件虚函数 `GetSystemGroupName()` 已删，T2-c）：挂行即 `OnComponentRowAdded(type)` → **自动安装该组的系统**（`EnsureSystemGroupSystems`）+ **打开该组开关**（`SetSystemGroupEnabled(group, true)`），计数归零自动关组；
 3. **查询基类机制已删**（`RegisterComponentQueryBase` / `component_query_bases` 全仓 **0 命中**）：图元枚举改按 `GeometryData` **精确类型**（原话见 `src/ecs/core/Context.cpp` A5b 注释），`GetComponents<T>` 直接给类型化池的活跃集视图。
 
-反注册对称处理：`UnregisterComponentInstance`（`src/ecs/core/Context.cpp:1154-1187`）在计数归零时关组。**没有** `DisableUnusedSystemGroups` / `CleanupSystemGroup` 这类显式入口（全仓 0 命中）——组开关的唯一驱动点是 `CreateAdaptiveRenderGraph` 按本世界 `SceneStats.active_render_groups` 逐组调用（`src/ecs/core/render/RenderGraph.cpp:230-237`）。
+反注册对称处理：`UnregisterComponentInstance`（`src/ecs/core/Context.cpp:1154-1187`）在计数归零时关组。**没有** `DisableUnusedSystemGroups` / `CleanupSystemGroup` 这类显式入口（全仓 0 命中）——组开关的唯一驱动点是 `CreateAdaptivePhaseGraph` 按本世界 `SceneStats.active_render_groups` 逐组调用（`src/ecs/core/render/PhaseGraph.cpp:230-237`）。
 
 ### 2.3 Entity 管理
 
@@ -269,26 +269,26 @@ RegisterDefaultEcsSystems       :228-245 → 返回 input_system 给 WorkObject
 
 ### 3.5 SystemGroup / 元素类型 / 组开关
 
-- `SystemGroup{name, startPhase, endPhase}`（`inc/hgl/ecs/core/SystemGroup.h:28-43`）——**只有组定义，没有 `enabled` 字段**：组的「是否启用」是每世界状态，由 `CreateAdaptiveRenderGraph` 按本世界 `SceneStats` 即时推导（`src/ecs/core/render/RenderGraph.cpp:226-240`），不写进全局注册表（多世界建图时全局存会被互相覆盖）。
+- `SystemGroup{name, startPhase, endPhase}`（`inc/hgl/ecs/core/SystemGroup.h:28-43`）——**只有组定义，没有 `enabled` 字段**：组的「是否启用」是每世界状态，由 `CreateAdaptivePhaseGraph` 按本世界 `SceneStats` 即时推导（`src/ecs/core/render/PhaseGraph.cpp:226-240`），不写进全局注册表（多世界建图时全局存会被互相覆盖）。
 - 注册表 `SystemGroupRegistry`（`inc/hgl/ecs/core/SystemGroup.h:53-89`）是**静态单例**，只承载真正的全局不变量：组定义 + `RegisterGroupInstaller` 插件式安装器；API 为 `RegisterGroup` / `RegisterGroupInstaller` / `EnsureGroupSystems` / `GetAllGroups` / `GetGroup` / `DebugPrint`。**`ScopedSystemGroupState` 与旧别名 `RenderSystemGroup / RenderSystemGroupRegistry / ScopedGroupState` 均已删除**（0 命中）。
-- 组元数据在首帧由 `EnsureSystemGroupsRegistered` 从系统集合反推：遍历每个 element type 的系统，取 `min(startPhase)/max(phase)` 作为组区间（`src/ecs/core/render/RenderGraph.cpp:21-87`，幂等，只补缺失，注册后打印一条组清单日志）。
+- 组元数据在首帧由 `EnsureSystemGroupsRegistered` 从系统集合反推：遍历每个 element type 的系统，取 `min(startPhase)/max(phase)` 作为组区间（`src/ecs/core/render/PhaseGraph.cpp:21-87`，幂等，只补缺失，注册后打印一条组清单日志）。
 - 「组是否启用」的落地点唯一：`SetSystemGroupEnabled(SystemGroupID, bool)`（`Context.h:1033`）直接 `SetEnabled(false)` 掉该组所有系统。
 
 对 SimpleSphere：只有 `GeometryData` 存在 → 只有 `"Primitive"` 组有组件计数 → Text/Line 组的系统在首帧就被关掉；这一点在日志里表现为 pass 只有 1 个、且看不到 Line/Text 系统。
 
-### 3.6 RenderGraph：pass 序列
+### 3.6 PhaseGraph：pass 序列
 
-`RenderGraph::Pass{startPhase, endPhase}`（`inc/hgl/ecs/core/render/RenderGraph.h:31-47`）。**只有一条构造路径**：
+`PhaseSlice{startPhase, endPhase}`（`inc/hgl/ecs/core/render/PhaseGraph.h:31-47`）。**只有一条构造路径**：
 
 （历史：该结构曾带 `renderTarget` 与 `enabled` / `runUpdate` / `submitTransforms` / `runRender` / `onBeforePass` / `onAfterPass` 六个配置字段 —— `renderTarget` 随 A3「pass 级跨 RT 切换」删除；其余六个**全仓从未有过赋值点**（唯一构造点传全 true/空），2026-10-10 随审计 §1.1 一并删除 ⇒ pass 执行改为无条件。）
 
 | 路径 | 内容 | 触发 |
 |---|---|---|
-| `CreateAdaptiveRenderGraph(context, stats)`（`inc/hgl/ecs/core/render/RenderGraph.h:145`，`src/ecs/core/render/RenderGraph.cpp:217-262`） | 遍历 `SystemGroupRegistry` 全部组：先按 `stats.HasGroup(name)` 调 `SetSystemGroupEnabled`；命中的组各 `Add` 一段 pass（`startPhase..endPhase`） | 每帧 `Render` 入口；仅当 `scene_structure_dirty` 且 `SceneStats::GetHash()` 变化才真正重建（`src/ecs/core/Context.cpp:602-615`） |
+| `CreateAdaptivePhaseGraph(context, stats)`（`inc/hgl/ecs/core/render/PhaseGraph.h`，`src/ecs/core/render/PhaseGraph.cpp`） | 遍历 `SystemGroupRegistry` 全部组：按 `stats.HasGroup(name)` 调 `SetSystemGroupEnabled`；随后 **无条件** `Add` 固定五段切片（`RenderDrawSubmit / RenderDebug / RenderUI2D / RenderOverlay / RenderStat`），切片数量与顺序和活动组无关 | 每帧 `Render` 入口；仅当 `scene_structure_dirty` 且 `SceneStats::GetHash()` 变化才真正重建（`src/ecs/core/ContextRender.cpp:37-46`） |
 
-`CreateDefaultLinearGraph` / `use_adaptive_render_graph` / `SetAdaptiveRenderGraphEnabled` 均已删除（0 命中）。
+`CreateDefaultLinearGraph` / `use_adaptive_phase_graph` / `SetAdaptivePhaseGraphEnabled` 均已删除（0 命中）。
 
-`SceneStats`（`inc/hgl/ecs/core/render/RenderGraph.h:112-133`）只持有 `std::set<std::string> active_render_groups` + FNV 风格 `GetHash()`；`GatherSceneStats`（`src/ecs/core/render/RenderGraph.cpp:179-215`）遍历全部实体及其组件，按 `Component::GetSystemGroupName()` 收敛组名集合。
+`SceneStats`（`inc/hgl/ecs/core/render/PhaseGraph.h:112-133`）只持有 `std::set<std::string> active_render_groups` + FNV 风格 `GetHash()`；`GatherSceneStats`（`src/ecs/core/render/PhaseGraph.cpp:179-215`）遍历全部实体及其组件，按 `Component::GetSystemGroupName()` 收敛组名集合。
 
 **pass 不带目标 RT**：`renderTarget` 字段与那条「设了会被忽略」的告警已随 A3 删除（cmd buffer 由帧初始 RT 的 `RenderSystemCore::BeginFrame()` 取得）。跨 RT 渲染的唯一现行路径是 `ECSContext::RenderTo(RenderPassRequest)`（§4.5）。
 
@@ -303,7 +303,7 @@ RegisterDefaultEcsSystems       :228-245 → 返回 input_system 给 WorkObject
 ```
 ECSContext::Render(dt, pre_render)                        src/ecs/core/Context.cpp:598-618
  └ scene_structure_dirty 时 GatherSceneStats + hash 比较（变化才重建图）
- └ ECSContext::Render(dt, graph, pre_render)              src/ecs/core/render/RenderGraph.cpp:162-177
+ └ ECSContext::Render(dt, graph, pre_render)              src/ecs/core/render/PhaseGraph.cpp:162-177
     ├ BeginManagedRenderFrame(dt)                         src/ecs/core/Context.cpp:331-381
     │   ① AcquireSwapchainImage()       → 相位 RenderSwapchainNextImage（Context.cpp:342/:638）
     │   ② RenderPreBeginFrame()         → 相位 RenderPreBeginFrame（Context.cpp:350/:620）
@@ -313,7 +313,7 @@ ECSContext::Render(dt, pre_render)                        src/ecs/core/Context.c
     │   ⑥ SetCurrentRenderCmd(cmd)      ← 后续所有 Render() 都拿它（:368）
     │   ⑦ PrepareRenderPassSetup(...)   ← 见 4.2（:369/:719）
     │   ⑧ render_core->BeginRenderPass(options) → vkCmdBeginRendering（:372 / RenderSystemCore.cpp:79）
-    ├ ExecuteRenderGraphPasses(graph, dt, pre_render)     src/ecs/core/render/RenderGraph.cpp:91-160
+    ├ ExecutePhaseGraph(graph, dt, pre_render)     src/ecs/core/render/PhaseGraph.cpp:91-160
     │   └ pre_render(dt)（= WorkObject::OnRenderPass）在**进入 pass 循环前**调用一次（:95-96）
     └ EndManagedRenderFrame(dt)                           src/ecs/core/Context.cpp:383-398
         EndFrame（EndRenderingPresent）→ SubmitFrameToRenderTarget（:389/:394）
@@ -332,16 +332,16 @@ RenderBufferUpload(dt)                     Context.cpp:703-709（同步 4-ID 存
 RenderFrameSync(dt)                     Context.cpp:711-717（RenderSceneUBOSystem：Scene 集已退场，无绑定可推——只做 global address 表内会变字段的同步）
 ```
 
-### 4.3 pass 内：一遍 RenderGraph 循环
+### 4.3 pass 内：一遍 PhaseGraph 循环
 
-`ExecuteRenderGraphPasses`（`src/ecs/core/render/RenderGraph.cpp:91-160`）对每个 pass：
+`ExecutePhaseGraph`（`src/ecs/core/render/PhaseGraph.cpp:91-160`）对每个 pass：
 
 ```
 RunRenderPhaseUpdates(max(start, RenderDrawSubmit), endPhase)                （:106-113，只跑 pass 内相位）
 RecordPreparedRenderPhaseRange(start, endPhase, dt, true, "[ECS RENDER] Render")  （:115-116）
 （2026-10-10 §1.1：原 `!pass.enabled` 跳过、`pass.renderTarget` 告警、`onBeforePass`/`onAfterPass`
  回调与 `runUpdate`/`runRender`/`submitTransforms` 三道闸门**全部删除** ⇒ 只剩上面两步，无条件执行；
- 详见 `RenderGraph.cpp:101-104` 的结案注释。）
+ 详见 `PhaseGraph.cpp:101-104` 的结案注释。）
 ```
 
 `RecordPreparedRenderPhaseRange`（`src/ecs/core/Context.cpp:400-421`）先按需提交变换，再 `RunRenderSystemsInRange`。
@@ -420,7 +420,7 @@ BeginManagedRenderFrame(dt, /*need_swapchain_acquire=*/false, options)   ← 离
 | ~~`VisibilitySystem`~~ **（已删，2026-10-14 核实）** | — | — | 原职责（构造存储 + 塞给组件）已消失：存储归世界、可见性由 `SetEntityVisible` 直写；见 `doc/visibility-authority-chain.md` |
 | `LineBoundsUpdateSystem` `src/ecs/systems/tick/LineBoundsUpdateSystem.cpp:13` | `TickTransform` | `AddDependency<TransformSystem>()`（:14） | 线的局部包围盒 → 建/更新 `BoundingBoxDataStorage` 行（局部 + 世界 AABB；`BoundingBoxAccessor`） |
 
-`TransformSystem` 的两段结构是本层最容易被误读的地方：**Tick 阶段只处理 movable 的 CPU 侧 dirty**，static 与全部 GPU 侧（静态段重写 + movable ring 段填充）都在 `SubmitTransformUpdates()` 里，而它由渲染图在 pass 执行前调用（`src/ecs/core/Context.cpp:406-410`，`src/ecs/core/render/RenderGraph.cpp:148-149`）。SimpleSphere 的球是 `Mobility::Movable`，所以每帧都进 ring 段。
+`TransformSystem` 的两段结构是本层最容易被误读的地方：**Tick 阶段只处理 movable 的 CPU 侧 dirty**，static 与全部 GPU 侧（静态段重写 + movable ring 段填充）都在 `SubmitTransformUpdates()` 里，而它由渲染图在 pass 执行前调用（`src/ecs/core/Context.cpp:406-410`，`src/ecs/core/render/PhaseGraph.cpp:148-149`）。SimpleSphere 的球是 `Mobility::Movable`，所以每帧都进 ring 段。
 
 ---
 
@@ -572,8 +572,8 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 
 | 手段 | 位置 / 形态 |
 |---|---|
-| 组注册清单 | **`rendergraph` 通道门控**：`[RenderGraph] Registered %zu system groups (total %zu)`（`src/ecs/core/render/RenderGraph.cpp`）+ `SystemGroupRegistry::DebugPrint()` 全表；`[RenderGraph]   active group: %s` 逐个活跃组（同文件） |
-| 帧边界 / pass 执行日志 | **`rendergraph` 通道门控**：Frame Start/End、`Completed pass %zu`（`src/ecs/core/render/RenderGraph.cpp`）与 phase range（`src/ecs/core/ContextRender.cpp` 的 `RecordPreparedRenderPhaseRange`）。原为注释行，2026-11 起改为通道控制（Release 亦可开） |
+| 组注册清单 | **`phasegraph` 通道门控**：`[PhaseGraph] Registered %zu system groups (total %zu)`（`src/ecs/core/render/PhaseGraph.cpp`）+ `SystemGroupRegistry::DebugPrint()` 全表；`[PhaseGraph]   active group: %s` 逐个活跃组（同文件） |
+| 帧边界 / pass 执行日志 | **`phasegraph` 通道门控**：Frame Start/End、`Completed pass %zu`（`src/ecs/core/render/PhaseGraph.cpp`）与 phase range（`src/ecs/core/ContextRender.cpp` 的 `RecordPreparedRenderPhaseRange`）。原为注释行，2026-11 起改为通道控制（Release 亦可开） |
 | 系统级计时 | **`SystemProfiler` 已删除**（0 命中）。逐系统 `[ECS] Update/Render Begin|End` 日志也已注释（`src/ecs/core/Context.cpp:824-868` 的 `RunSystemUpdate` / `RunRenderSystemsInRange`）——「某系统没跑」改由组开关 + 系统自身日志判断 |
 | 材质/寻址诊断 | `ULRE_DEBUG.toml` 的 `channels.binding/batch/collect/text = true` 开启 `[ArenaTrace]`（`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:684/:735/:806`）；`[ArenaDebug]` 首次行表诊断由 `MaterialBatch::debug_blocks_logged` 控制（`inc/hgl/ecs/core/render/MaterialBatch.h:80`） |
 | 渲染层一次性日志 | `[IndirectMeshDraw] mesh indirect flush engaged: first=%d count=%u`（`src/ecs/support/pipeline/PipelineMaterialRenderer.cpp:47-48`）；`[MaterialTextureReferencePool] created …`（`src/SceneGraph/module/MaterialTextureReferencePool.cpp:82-89`）；`[LineStats] total=…`（`src/ecs/systems/render/collect/LineStatsSystem.cpp:34`）；`[SceneUBO] viewport addr=0x%llX 入表（全帧槽）`（`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:146`） |
@@ -602,7 +602,7 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 1. **不要手写遍历顺序**：顺序 = `ExecutionPhase` + 显式依赖（`AddDependency<T>`，`inc/hgl/ecs/core/System.h:110-115`）+ 注册先后；想插到某系统前就加依赖，别改相位数值。
 2. **Update 与 Render 是两套遍历**（§4.4）：`RenderCollect/RenderBatch/...` 阶段的工作写在 `Update()` 里，pass 内录命令写在 `Render()` 里；把录命令逻辑写进 `Update()` 会在 cmd buffer 未开时崩。
 3. **`final` 封死的阶段基类**：要扩展 Collect/Build/Render 的行为，必须经对应 pipeline（`RenderPipelineBase` 虚函数）或新增阶段基类，不能直接 override。
-4. **组开关是单向收敛的**：`CreateAdaptiveRenderGraph` 每帧按 `SceneStats` 推导组开关，组件计数归零即 `SetSystemGroupEnabled(group, false)` 关掉整组系统；因此「系统没跑」的第一嫌疑是**组里没有组件**（而不是系统没注册）。新增元素类型必须同时提供：组件（`GetSystemGroupName`）+ 组安装器（`DefaultSystems`）+ 相位区间可推导的系统。
+4. **组开关是单向收敛的**：`CreateAdaptivePhaseGraph` 每帧按 `SceneStats` 推导组开关，组件计数归零即 `SetSystemGroupEnabled(group, false)` 关掉整组系统；因此「系统没跑」的第一嫌疑是**组里没有组件**（而不是系统没注册）。新增元素类型必须同时提供：组件（`GetSystemGroupName`）+ 组安装器（`DefaultSystems`）+ 相位区间可推导的系统。
 5. **图构造依赖组元数据**：`EnsureSystemGroupsRegistered` 必须先于建图（`src/ecs/core/DefaultSystems.cpp:240` 已保证）；运行期新出现的元素类型会让 `MarkSceneStructureDirty` 生效，下一帧重建图时才真正换 pass 集合。
 6. **帧缓存生命周期**：`cache.renderItems` 每帧重建（持有对象的是 `unique_ptr`），`materialBatches` 跨帧复用但每帧 `Clear()`——**不要跨帧缓存 `RenderItem*`**；`MaterialBatch::transform_buffer` 是非拥有指针。
 7. **物化 epoch 语义**：共享行表被重写会让「本帧被跳过的 primitive」行号失效，因此 `materialize_epoch` 不匹配时必须重物化（RPCS `:1141-1216` 的预扫描就是为此）。改收集逻辑时保留这条不变量。
@@ -610,7 +610,7 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
    - **静态物体的写入是"罕见且有全局代价的事件"（D4/A′）**：静态 L2W 只在被判脏时算；任一次写入都会让**整段**静态矩阵重写 + A3 链失效**全部**静态级联缓存（当帧 4 级全量重绘），`MarkDirty` 还会连带标脏整棵子树。因此运行期写 Static 会打一条一次性告警（`[Transform] 运行期写入 Static transform（<setter>｜实体 '<名字>' id=…）`，`TransformAccessor::WarnStaticRuntimeWrite`，**每个变换行只报一次**），**搭建期（首次被渲染侧识别前）写入不告警**。
    - **会动的对象就迁到 Movable**：`SetMobility(Mobility::Movable)`（`TransformDataStorage` 的换边迁移，`ECSContext::MigrateTransform`）——不要在每帧里写一个 Static 物体；同值写也一样（判据是版本号，不做值比较）。
 9. **`geometry_id == 0` 是「未注册」而不是「第 0 行」**：几何参数行 0 是预留零行（全 0 地址），shader 解引用不崩但什么都不画。`GeometryCreater::Create()` 会自动注册，私有构造路径要自己 `EnsureMeshDrawParams`。
-10. **诊断开关**：`ULRE_DEBUG.toml` 的 `channels.binding/batch/collect/text`（材质/寻址）、`SystemGroupRegistry::DebugPrint`（组定义）+ `[RenderGraph] active group`（谁在跑，需临时打开注释）、`[IndirectMeshDraw]`（合批是否生效）——排查「某系统没生效」按三层依次排除：组是否启用 → 系统是否注册/启用 → 相位是否被 pass 覆盖。
+10. **诊断开关**：`ULRE_DEBUG.toml` 的 `channels.binding/batch/collect/text`（材质/寻址）、`SystemGroupRegistry::DebugPrint`（组定义）+ `[PhaseGraph] active group`（谁在跑，需临时打开注释）、`[IndirectMeshDraw]`（合批是否生效）——排查「某系统没生效」按三层依次排除：组是否启用 → 系统是否注册/启用 → 相位是否被 pass 覆盖。
 
 ---
 
@@ -627,7 +627,7 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 | `RenderBeginFrame`（开 cmd、录帧 UBO） | 相位不存在。开 cmd buffer 是 `RenderSystemCore::BeginFrame()`（非 System），帧 UBO 写在 `RenderBufferCommit` | `src/ecs/systems/render/frame/RenderSystemCore.cpp:42`；`src/ecs/systems/render/buffer/ViewUBOCommitSystem.cpp:17-36` |
 | `RenderPostProcess` | 相位不存在；pass 内只有 `RenderDrawSubmit` 与 `RenderDebug` | `inc/hgl/ecs/core/System.h:42-44` |
 | 用数字指代相位（9/10/11/12/13/14/16） | 数字标签废弃。真实渲染段为 `RenderSwapchainNextImage(4)` → `RenderPreBeginFrame(5)` → `RenderCollect(6)` → `RenderBatch(7)` → `RenderBufferCommit(8)` → `RenderBufferUpload(9)` → `RenderFrameSync(10)` → `RenderDrawSubmit(11)` → `RenderDebug(12)` → `RenderStat(13)` → `RenderSubmit(14)` | `inc/hgl/ecs/core/System.h:22-48` |
-| 「pass 0 的各 render phase」 | pass 由组定义推导，数量 = 命中组数；每 pass 携带 `startPhase..endPhase` | `src/ecs/core/render/RenderGraph.cpp:229-253` |
+| 「slice 0 的各 render phase」 | 切片表固定为五段，数量与活动组无关；活动组只驱动系统组 Enable | `src/ecs/core/render/PhaseGraph.cpp`（`kFixedSegments`） |
 
 ### 13.2 系统名 / 系统组名
 
@@ -638,16 +638,16 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 | `BoundingBoxUpdateSystem` | 类型不存在（0 命中）。世界 AABB 由 `LineBoundsUpdateSystem`（线）与几何注册流程维护；`TransformSystem` 管 L2W | `src/ecs/systems/tick/LineBoundsUpdateSystem.cpp:13` |
 | `SystemProfiler`（per-system / per-group 计时） | 类型不存在（0 命中），`componentCount` 组状态字段也随之删除 | 全仓 0 命中 |
 | `RenderSystemGroup` / `RenderSystemGroupRegistry` / `ScopedGroupState`（旧别名） | 全部删除（0 命中）；只有 `SystemGroup` / `SystemGroupRegistry` | `inc/hgl/ecs/core/SystemGroup.h:28-89` |
-| `SystemGroup{name, startPhase, endPhase, enabled}` | **`enabled` 字段已移除**：组开关是每世界状态，由 `CreateAdaptiveRenderGraph` 按 `SceneStats` 即时推导，不再存全局注册表 | `inc/hgl/ecs/core/SystemGroup.h:28-43,45-52`；`src/ecs/core/render/RenderGraph.cpp:226-240` |
+| `SystemGroup{name, startPhase, endPhase, enabled}` | **`enabled` 字段已移除**：组开关是每世界状态，由 `CreateAdaptivePhaseGraph` 按 `SceneStats` 即时推导，不再存全局注册表 | `inc/hgl/ecs/core/SystemGroup.h:28-43,45-52`；`src/ecs/core/render/PhaseGraph.cpp:226-240` |
 | `ScopedSystemGroupState` 临时开关 | 不存在（0 命中）；开关唯一入口 `SetSystemGroupEnabled(SystemGroupID, bool)` | `Context.h:1033`、`src/ecs/core/Context.cpp:685,701` |
 | `OnCreate` / `OnDependenciesReady`（System 生命周期） | 两个钩子都不存在（0 命中）。System 生命周期 = `Initialize / Update / Render / Shutdown`；`ECSContext::Initialize` 里直接按拓扑序调 `Initialize()` | `inc/hgl/ecs/core/System.h:75-84`；`src/ecs/core/Context.cpp:136-151` |
 | `Context::CreateChildEntity(parent, desc)` | API 不存在（0 命中）。层级走 `TransformAccessor::SetParent/AddChild/RemoveChild/GetParent`（底层 `TransformDataStorage`，**CSR 子表**）+ `CreateEntity<Entity>` + `CreateTransform(...)` | `inc/hgl/ecs/support/transform/TransformAccessor.h:96-100` |
-| `DisableUnusedSystemGroups` / `CleanupSystemGroup` | 两个 API 都不存在（0 命中）。组关闭只发生在 `CreateAdaptiveRenderGraph` 与反注册计数归零路径 | `src/ecs/core/render/RenderGraph.cpp:230-237`；`src/ecs/core/Context.cpp:1154-1187` |
+| `DisableUnusedSystemGroups` / `CleanupSystemGroup` | 两个 API 都不存在（0 命中）。组关闭只发生在 `CreateAdaptivePhaseGraph` 与反注册计数归零路径 | `src/ecs/core/render/PhaseGraph.cpp:230-237`；`src/ecs/core/Context.cpp:1154-1187` |
 | `SystemOwnershipScope{GlobalShared,LocalIsolated,Auto}` × `ContextRole{RootShared,LocalSubWorld}` 及被拒计数器 | **全部不存在**（0 命中）。注册无权限门，只有 `RegisterSystem` 与 `EnsureSystem` 幂等包装 | `inc/hgl/ecs/core/Context.h`；`src/ecs/core/DefaultSystems.cpp` |
 | `RegisterTickSystemScoped` / `RegisterRenderSystemScoped` | 不存在（0 命中） | 同上 |
 | `CameraSystem` 依赖 `InputSystem`、`TransformSystem` | 构造里依赖声明为空（仅一句注释）；顺序由相位 `TickInput < TickTransform < TickCamera` 保证。当前仓库显式依赖只有 4 条（LineBoundsUpdate→Transform、TextCollect→RenderPrimitiveCollect、TextSync→TextBuild、TextRender→PrimitiveRender） | `src/ecs/systems/tick/CameraSystem.cpp:219-232`；`grep AddDependency<` 命中 4 处 |
 | `swapchain 提交系统依赖三个 RenderSystem` | `SwapchainSubmitSystem` 未声明显式依赖，靠相位 `RenderSubmit` 保证在三个 `RenderDrawSubmit` 系统之后 | `src/ecs/systems/render/frame/SwapchainSubmitSystem.cpp:14`；`grep AddDependency<` 无该文件 |
-| `RenderSystemGroup` 里「把每个已注册系统组变成一段启用 pass：`CreateDefaultLinearGraph`」 | 线性图路径删除，只有 `CreateAdaptiveRenderGraph`；`use_adaptive_render_graph` / `SetAdaptiveRenderGraphEnabled` 一并删除（0 命中） | `src/ecs/core/render/RenderGraph.cpp:217-262`；`src/ecs/core/Context.cpp:598-618` |
+| `RenderSystemGroup` 里「把每个已注册系统组变成一段启用 pass：`CreateDefaultLinearGraph`」 | 线性图路径删除，只有 `CreateAdaptivePhaseGraph`；`use_adaptive_phase_graph` / `SetAdaptivePhaseGraphEnabled` 一并删除（0 命中） | `src/ecs/core/render/PhaseGraph.cpp:217-262`；`src/ecs/core/Context.cpp:598-618` |
 
 ### 13.3 描述符 / 材质绑定 → 现载体
 
@@ -664,9 +664,9 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 | `camera_ubo_dirty`（相机 UBO 脏标记） | 字段不存在（0 命中）；**camera UBO 本身已于 C1-5 删除**（相机数据只存在于世界表相机行，`CameraComponent` 侧只有 `matrix_dirty` 决定是否重解算） | `inc/hgl/ecs/components/CameraComponent.h:85` |
 | `worldPosition`（RenderItem 上的世界坐标缓存） | 字段不存在（0 命中）。`RenderItem` 只有 `distanceToCamera`（排序用）；世界坐标现取现算（`transform->GetWorldPosition()`） | `inc/hgl/ecs/core/render/RenderItem.h:40-44`；`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:1431-1432` | 【A6-d T3 已删除：接管恒开 ⇒ 该 CPU 序不再参与渲染；GPU 路径序 = 批内项序（收集序）/ 批间批号，见 `doc/future/entity-rows-gpu-cull-plan.md` §9 §三、§10】
 | 材质行 `row_id` / `material_texture_*` 命名 | 材质运行期行现为 `MaterialRuntimeSlot`（`MaterialRuntimeTable`，行宽 **32 B 冻结**）+ 材质行 GPU 地址 + 纹理引用行（`MaterialData` 侧）—— `MaterialComponent` 已删 | `inc/hgl/ecs/support/material/MaterialRuntimeTable.h`；`inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h` |
-| `RenderTo` / 离屏 pass 相关描述缺失 | 现有一等入口 `ECSContext::RenderTo(const RenderPassRequest&)`（+ `RenderTo(rt, clear, dt)` 便捷重载）与 `RenderPassRequest` / `RenderPassOptions` 结构；`RenderGraph::Pass::renderTarget` 仍**未生效**（非当前 RT 只告警） | `inc/hgl/ecs/core/render/RenderPassRequest.h:31-64`；`src/ecs/core/Context.cpp:445-557`；`inc/hgl/vk/VKCommandBuffer.h:116-125`；`inc/hgl/ecs/core/render/RenderGraph.h:38-48` |
+| `RenderTo` / 离屏 pass 相关描述缺失 | 现有一等入口 `ECSContext::RenderTo(const RenderPassRequest&)`（+ `RenderTo(rt, clear, dt)` 便捷重载）与 `RenderPassRequest` / `RenderPassOptions` 结构；`PhaseSlice::renderTarget` 仍**未生效**（非当前 RT 只告警） | `inc/hgl/ecs/core/render/RenderPassRequest.h:31-64`；`src/ecs/core/Context.cpp:445-557`；`inc/hgl/vk/VKCommandBuffer.h:116-125`；`inc/hgl/ecs/core/render/PhaseGraph.h:38-48` |
 | `RenderFrameCache` 里 `componentCount` 与 profiler 组状态 | `RenderFrameCache`（`inc/hgl/ecs/core/Context.h:48-63`）只有 `renderItems` / `materialBatches` / `cameraInfo` / `renderableCount`；`componentCount` 与 SystemProfiler 一并删除 | `inc/hgl/ecs/core/Context.h:48-63`；全仓 0 命中 |
-| 逐系统 `[ECS] Update/Render Begin|End` 日志、`[ECS RENDER] ===== Frame Start` | 均已注释掉；现存可观测面 = 组清单日志 + 各系统自身日志（§10） | `src/ecs/core/Context.cpp:824-868`；`src/ecs/core/render/RenderGraph.cpp:104-176` |
+| 逐系统 `[ECS] Update/Render Begin|End` 日志、`[ECS RENDER] ===== Frame Start` | 均已注释掉；现存可观测面 = 组清单日志 + 各系统自身日志（§10） | `src/ecs/core/Context.cpp:824-868`；`src/ecs/core/render/PhaseGraph.cpp:104-176` |
 | 「Object 生命周期 `OnCreate/OnUpdate/OnDestroy`」「Tick 循环含每 Entity `OnUpdate()`」 | Object 无虚生命周期钩子；`ECSContext::Tick` 只跑 tick 系统 + `InputSystem::EndFrame()`，每帧全实体 × 全组件的 `OnUpdate` 虚分发已删除 | `inc/hgl/ecs/core/entity/Object.h:54-59`；`src/ecs/core/Context.cpp:290-314` |
 | `Context::RegisterDefaultEcsSystems`（Context 内部调用） | 改为应用框架显式调用：`src/Work/AppFramework.cpp:251` | `src/ecs/core/DefaultSystems.cpp:228-245` |
 | `Context 构造时预分配 1000` + `RegisterComponentQueryBase` 注册三个基类 | 1000 仍然成立（`src/ecs/core/Context.cpp:62`）；**查询基类机制已删**（0 命中）⇒ 图元枚举按 `GeometryData` 精确类型 | `src/ecs/core/Context.cpp:60-68,124-125` |

@@ -8,7 +8,7 @@
 - **首批范围**：主帧 color/depth、HZB buffer、cull/indirect buffer；人工屏障保留并纳入观测；提供有限、可分页的同步快照和审计。阴影、Debug View、上传、readback、离屏路径先登记边界，再单独迁移。
 - **不在本计划首批实现**：多队列调度及 queue-family ownership 转移、transient aliasing、自动内存分配、自动 pass 重排、shader 反射推断所有访问。不能因这些功能未实现而声称全引擎已自动同步。
 - **基本原则**：只在声明完整、状态来源明确、录制顺序和提交依赖已证明的区域启用自动屏障；其他区域保留原同步。不存在安全依据时显式拒绝接管或报告 UNKNOWN，不静默猜测、删除屏障或改变运行结果。
-- **术语**：Pass 是当前调度器里的一个有序录制单元；Pass 内多次 dispatch 之间的依赖是 *intra-pass*，不是 pass 间屏障能够自动替代的。旧 `RenderGraph` 主要是执行相位列表，不是完整的资源依赖图。
+- **术语**：Pass 是当前调度器里的一个有序录制单元；Pass 内多次 dispatch 之间的依赖是 *intra-pass*，不是 pass 间屏障能够自动替代的。旧 `PhaseGraph` 主要是执行相位列表，不是完整的资源依赖图。
 
 ### 1.1 对此前结论的更正
 
@@ -33,7 +33,7 @@
 | `tools\ulre-mcp-server\mcp_server.py` | MCP 包装 Windows named pipe；请求上限 4095 bytes、响应上限 1 MiB、调用超时 3 秒 | 快照必须有界、可分页、可识别过期；不可返回无限日志或阻塞 GPU |
 | `src\ecs\tests\TestFramePassScheduler.cpp` | 已测试单次 RAW/WAR/WAW、布局转换和两阶段链的 barrier 字段 | 新增多读者、状态寿命、范围和提交失败等序列测试；不能只测单个函数 |
 
-特别注意：`RenderGraph.h` 和旧文档中存在历史实现或过时描述；新的 C++ 代码遵守 HGL 库约束，不把现存 STL 用法当作新增代码的范例。
+特别注意：`PhaseGraph.h` 和旧文档中存在历史实现或过时描述；新的 C++ 代码遵守 HGL 库约束，不把现存 STL 用法当作新增代码的范例。
 
 ## 3. 目标架构与责任
 

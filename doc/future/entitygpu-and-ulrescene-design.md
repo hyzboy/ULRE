@@ -272,7 +272,7 @@ Mesh 侧组件（`GeometryData` / `MaterialData` / **`ShadowProxy`**）住**类�
 1. **相机必须仍可被取成 `shared_ptr`**：`CameraSystem` 两处用 `GetComponents<CameraComponent>`，且世界相机槽拥有者是
    `weak_ptr<CameraComponent>` ⇒ 池化后需给出「非拥有 `shared_ptr`（no-op deleter）」或让相机走独立所有者
    —— **不许用 `if(相机)` 特判**（它是世界级，不是特例，见 B7/P-6 ② 与用户 2026-10-02「相机只在 CPU 端」）。
-2. **`GetSystemGroup()` 的运行时读取有 3 处**（`Context.cpp:1791`/`1816`、`RenderGraph.cpp:203`）⇒ 它是**类型属性**，
+2. **`GetSystemGroup()` 的运行时读取有 3 处**（`Context.cpp:1791`/`1816`、`PhaseGraph.cpp:203`）⇒ 它是**类型属性**，
    搬去类型表/类型静态之前，先确认 `Lines`/`Text` 已有类型号（✅ 前置① 已做）。
 3. **拆壳 = 全 5 个组件同批**（基类是共同的）⇒ 不能按类型拆子批（拆开就是新旧两套并存）。
 

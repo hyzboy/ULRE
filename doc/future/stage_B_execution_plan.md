@@ -706,7 +706,7 @@ CSM=531、ComputeFrustumCull、AutoMerge、PlaneGrid3D、IBLEnvironment 全部�
 | `inc/hgl/ecs/core/Context.h` | 计数 → `uint32_t system_group_component_counts[kSystemGroupCount]`；已安装 → `bool[]`；新增**每组系统快照** `group_systems[kSystemGroupCount]`；三个 API 改枚举 + 新增 `ResetComponentDrivenGroups()` |
 | `src/ecs/core/Context.cpp` | 注册/注销两条路径改枚举驱动（O(1) 计数，无字符串）；`SetSystemGroupEnabled` 快路径走快照、兜底按名取一次并建快照；`RegisterSystem` 时置空该组快照（**保证后加入的系统不会漏启用**）；两处 Shutdown 清状态合并为 `ResetComponentDrivenGroups()` |
 | `inc/hgl/ecs/core/DefaultSystems.h` + `.cpp` | `EnsureSystemGroupSystems(ctx, SystemGroupID, rt)`；三个安装器注册与默认装配不再就地写字面量，改取 `kSystemGroupNames[...]` |
-| `src/ecs/core/render/RenderGraph.cpp` | 场景 stats 从组件取**枚举**再映射组名；组启用路径经 `SystemGroupFromName()` 严格转换，**未知组名留痕告警**（不再静默不启用） |
+| `src/ecs/core/render/PhaseGraph.cpp` | 场景 stats 从组件取**枚举**再映射组名；组启用路径经 `SystemGroupFromName()` 严格转换，**未知组名留痕告警**（不再静默不启用） |
 | `src/ecs/tests/TestCSMIncrementalPass.cpp` | Test 25：3 条组件契约改钉枚举形态、3 条安装器契约改钉"名取自组名表"，**新增 15 条 A2 契约**（枚举/组名表/虚函数/计数数组/启用函数/注册路径 + 7 条**禁复活**：字符串虚函数、字符串键容器、3 处字符串字面量） |
 
 三、验证（purge 168 TU ⇒ 全量重编）

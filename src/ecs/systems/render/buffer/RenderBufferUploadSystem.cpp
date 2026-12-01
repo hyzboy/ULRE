@@ -72,7 +72,7 @@ namespace hgl::ecs
         // Only emit the transfer→vertex barrier when transfers actually happened.
         // Skipping when any_uploads==false prevents an invalid
         // VK_PIPELINE_STAGE_TRANSFER_BIT barrier inside a Vulkan render pass
-        // on the second call (RenderGraph re-runs Update inside BeginRenderPass).
+        // on the second call (PhaseGraph re-runs Update inside BeginRenderPass).
         if (!any_uploads)
         {
             //GLogInfo("[RenderBufferUpload] no dirty buffers; skip transfer barrier");

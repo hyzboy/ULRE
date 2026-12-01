@@ -1,4 +1,4 @@
-#include<hgl/ecs/core/render/RenderGraph.h>
+#include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/core/system/SystemGroup.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
@@ -10,7 +10,7 @@
 #include<hgl/common/DebugChannel.h>
 #include<hgl/type/StringList.h>
 
-DEFINE_LOGGER_MODULE(RenderGraph)
+DEFINE_LOGGER_MODULE(PhaseGraph)
 
 namespace hgl
 {
@@ -18,40 +18,40 @@ namespace hgl
     {
         namespace
         {
-            struct RenderGraphRecordContext
+            struct PhaseGraphRecordContext
             {
                 ECSContext *context = nullptr;
-                const RenderGraph *graph = nullptr;
+                const PhaseGraph *graph = nullptr;
                 float delta_time = 0.0f;
             };
 
-            bool RecordRenderGraph(graph::RenderCmdBuffer *,void *user_data)
+            bool RecordPhaseGraph(graph::RenderCmdBuffer *,void *user_data)
             {
-                auto *record = static_cast<RenderGraphRecordContext *>(user_data);
+                auto *record = static_cast<PhaseGraphRecordContext *>(user_data);
                 if(!record || !record->context || !record->graph)
                     return false;
 
-                for(size_t pass_idx=0;pass_idx<record->graph->passes.size();++pass_idx)
+                for(int slice_index=0;slice_index<record->graph->slices.GetCount();++slice_index)
                 {
-                    const auto &pass = record->graph->passes[pass_idx];
+                    const auto &slice = record->graph->slices[slice_index];
                     const ExecutionPhase update_min =
-                        std::max(pass.startPhase,ExecutionPhase::RenderDrawSubmit);
-                    if(update_min<=pass.endPhase)
+                        std::max(slice.startPhase,ExecutionPhase::RenderDrawSubmit);
+                    if(update_min<=slice.endPhase)
                     {
                         record->context->Runner().RunRenderPhaseUpdates(update_min,
-                                                                        pass.endPhase,
+                                                                        slice.endPhase,
                                                                         record->delta_time);
                     }
 
                     record->context->Runner().RecordPreparedRenderPhaseRange(
-                        pass.startPhase,
-                        pass.endPhase,
+                        slice.startPhase,
+                        slice.endPhase,
                         record->delta_time,
                         false,
                         "[ECS RENDER] Render");
 
-                    if(ULRE_DEBUG_ON(RenderGraph))
-                        MLogInfo(RenderGraph,"[ECS RENDER] Completed pass %zu",pass_idx);
+                    if(ULRE_DEBUG_ON(PhaseGraph))
+                        MLogInfo(PhaseGraph,"[ECS RENDER] Completed slice %d",slice_index);
                 }
 
                 return true;
@@ -66,7 +66,7 @@ namespace hgl
 
             if (!context)
             {
-                MLogWarning(RenderGraph, "[RenderGraph] EnsureSystemGroupsRegistered called with null context");
+                MLogWarning(PhaseGraph, "[PhaseGraph] EnsureSystemGroupsRegistered called with null context");
                 return;
             }
 
@@ -149,18 +149,18 @@ namespace hgl
                 ++added;
             }
 
-            // rendergraph 通道：注册清单只在启动/新元素类型出现时打一次（含全表 DebugPrint）
-            if (added && ULRE_DEBUG_ON(RenderGraph))
+            // phasegraph 通道：注册清单只在启动/新元素类型出现时打一次（含全表 DebugPrint）
+            if (added && ULRE_DEBUG_ON(PhaseGraph))
             {
-                MLogInfo(RenderGraph, "[RenderGraph] Registered %zu system groups (total %zu)",
+                MLogInfo(PhaseGraph, "[PhaseGraph] Registered %zu system groups (total %zu)",
                          added, registry.GetAllGroups().size());
                 registry.DebugPrint();
             }
         }
 
-        // ========== RenderGraph Implementations ==========
+        // ========== PhaseGraph Implementations ==========
 
-        void ECSContext::ExecuteRenderGraphPasses(const RenderGraph& graph,
+        void ECSContext::ExecutePhaseGraph(const PhaseGraph& graph,
                                                   float deltaTime,
                                                   const std::function<void(float)>& pre_render)
         {
@@ -169,37 +169,37 @@ namespace hgl
 
             // 应用回调先于 Graphics Pass；调度器只包住实际的主帧绘制录制区间。
             FrameProfileSpan draw_span(FrameProfileSlot::DrawRecord);
-            RenderGraphRecordContext record{this,&graph,deltaTime};
+            PhaseGraphRecordContext record{this,&graph,deltaTime};
             if(!Runner().ExecuteScheduledMainFrame(
-                    "ForwardPass",RecordRenderGraph,&record,deltaTime))
+                    "ForwardPass",RecordPhaseGraph,&record,deltaTime))
             {
                 GLogError("[ECS RENDER] FramePassScheduler failed to record ForwardPass");
             }
         }
 
-        void ECSContext::Render(float deltaTime, const RenderGraph& graph, const std::function<void(float)>& pre_render)
+        void ECSContext::Render(float deltaTime, const PhaseGraph& graph, const std::function<void(float)>& pre_render)
         {
             if (!active)
                 return;
 
-            // Canonical frame entry with RenderGraph
-            // rendergraph 通道：帧边界 2 行/帧 + pass 明细（GetEnabledPassCount 不存在 ⇒ 用 passes.size()）
-            const bool graph_trace = ULRE_DEBUG_ON(RenderGraph);
+            // Canonical frame entry with PhaseGraph
+            // phasegraph 通道：帧边界 2 行/帧 + slice 明细
+            const bool graph_trace = ULRE_DEBUG_ON(PhaseGraph);
 
             if (graph_trace)
-                MLogInfo(RenderGraph, "[ECS RENDER] ===== Frame Start (RenderGraph with %zu passes) =====",
-                         graph.passes.size());
+                MLogInfo(PhaseGraph, "[ECS RENDER] ===== Frame Start (PhaseGraph with %d slices) =====",
+                         graph.slices.GetCount());
 
             // ── 场景预处理（主光 CSM 阴影）已内聚到 BeginManagedRenderFrame（D6）──
             // 主帧入口统一执行，杜绝"新入口忘记调用 ⇒ 阴影静默失效"。见 Context.cpp。
             if (!render_runner.BeginManagedRenderFrame(deltaTime))
                 return;
 
-            ExecuteRenderGraphPasses(graph, deltaTime, pre_render);
+            ExecutePhaseGraph(graph, deltaTime, pre_render);
             render_runner.EndManagedRenderFrame(deltaTime);
 
             if (graph_trace)
-                MLogInfo(RenderGraph, "[ECS RENDER] ===== Frame End (RenderGraph) =====");
+                MLogInfo(PhaseGraph, "[ECS RENDER] ===== Frame End (PhaseGraph) =====");
         }
 
         SceneStats GatherSceneStats(ECSContext* context)
@@ -238,21 +238,21 @@ namespace hgl
                 }
             }
 
-            // MLogDebug 在非 _DEBUG 被编译掉 ⇒ 改由 rendergraph 通道门控 + Info（见 doc/debug-log-channels.md §7）
-            if (ULRE_DEBUG_ON(RenderGraph))
+            // MLogDebug 在非 _DEBUG 被编译掉 ⇒ 改由 phasegraph 通道门控 + Info（见 doc/debug-log-channels.md §7）
+            if (ULRE_DEBUG_ON(PhaseGraph))
             {
                 for (const auto& group_name : stats.active_render_groups)
                 {
-                    MLogInfo(RenderGraph, "[RenderGraph]   active group: %s", group_name.c_str());
+                    MLogInfo(PhaseGraph, "[PhaseGraph]   active group: %s", group_name.c_str());
                 }
             }
 
             return stats;
         }
 
-        RenderGraph CreateAdaptiveRenderGraph(ECSContext* context, const SceneStats& stats)
+        PhaseGraph CreateAdaptivePhaseGraph(ECSContext* context, const SceneStats& stats)
         {
-            RenderGraph graph;
+            PhaseGraph graph;
 
             auto& registry = SystemGroupRegistry::Get();
             EnsureSystemGroupsRegistered(context);
@@ -277,8 +277,8 @@ namespace hgl
             {
                 if (SystemGroupFromName(group.name.c_str()) == SystemGroupID::None)
                 {
-                    MLogWarning(RenderGraph,
-                        "[RenderGraph] 未知系统组名 '%s'（未在 kSystemGroupNames 里）⇒ 本组不启用；"
+                    MLogWarning(PhaseGraph,
+                        "[PhaseGraph] 未知系统组名 '%s'（未在 kSystemGroupNames 里）⇒ 本组不启用；"
                         "系统侧 SetRenderElementType 与组名表必须同名",
                         group.name.c_str());
                 }
@@ -293,12 +293,12 @@ namespace hgl
             //   RenderOverlay     → 最终全屏覆盖层（DEBUG PROF 统计文本）
             //   RenderStat        → 统计系统
             //
-            // 每个 pass 只覆盖**单一**相位，相位互不重叠 ⇒ 每个系统每帧只执行一次。
+            // 每个 slice 只覆盖**单一**相位，相位互不重叠 ⇒ 每个系统每帧只执行一次。
             // 这同时修复了两个缺陷：
-            //   1) gizmo 回归：旧逻辑最后一个 pass 的 endPhase < RenderDebug，
+            //   1) gizmo 回归：旧逻辑最后一个 slice 的 endPhase < RenderDebug，
             //      使 RenderDebug 相位的 PrimitiveOverlayRenderSystem 不再重绘，
             //      gizmo 被后续普通图元盖掉。
-            //   2) N× 重录：旧逻辑「每活动组一个 pass、pass 不做组过滤」，
+            //   2) N× 重录：旧逻辑「每活动组一个 slice、slice 不做组过滤」，
             //      导致整段绘制区间按活动组数量重复录制。
             static const ExecutionPhase kFixedSegments[] =
             {
@@ -311,7 +311,7 @@ namespace hgl
 
             for (const ExecutionPhase phase : kFixedSegments)
             {
-                graph.Add(RenderGraph::Pass(phase, phase));
+                graph.Add(PhaseSlice(phase, phase));
             }
 
             return graph;

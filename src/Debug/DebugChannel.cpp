@@ -40,7 +40,7 @@ namespace hgl::debug
             { "vksyncshadow", "资源同步 shadow 规划：计划 vs 实际屏障对照（只对照）" },
             { "vksyncauto", "资源同步 automatic 接管：附件 color/depth 由规划器发屏障" },
             { "profui",    "屏显 DEBUG PROF 覆盖层" },
-            { "rendergraph", "RenderGraph pass 调度、SystemGroup 注册、[ECS RENDER] 帧边界" },
+            { "phasegraph", "PhaseGraph pass 调度、SystemGroup 注册、[ECS RENDER] 帧边界" },
             { "debugbridge", "引擎内命名管道诊断桥接服务" },
         };
         return table;

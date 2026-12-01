@@ -4702,7 +4702,7 @@ int main(int argc, char** argv)
               "GetSystemGroupName", "世界头又出现字符串组名读取（禁复活）", true },
             { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
               "GetSystemGroupName", "世界实现又读字符串组名（热路径字符串化）禁复活", true },
-            { "RenderGraph.cpp", OS_TEXT("src/ecs/core/render/RenderGraph.cpp"),
+            { "PhaseGraph.cpp", OS_TEXT("src/ecs/core/render/PhaseGraph.cpp"),
               "GetSystemGroupName", "渲染图又读字符串组名（同上）禁复活", true },
             { "ComponentTypeTable.h", OS_TEXT("inc/hgl/ecs/support/storage/ComponentTypeTable.h"),
               "GetSystemGroupName", "组名虚函数（字符串形态）在类型表注释里复活", true },
@@ -6328,7 +6328,7 @@ int main(int argc, char** argv)
               true },
 
             // ── M12：场景预处理（主光 CSM 阴影）必须挂在**帧入口**（D6 收敛）──
-            // 历史形态：只有 RenderGraph 的 Render() 显式调用 ExecuteScenePrePassWorkflow
+            // 历史形态：只有 PhaseGraph 的 Render() 显式调用 ExecuteScenePrePassWorkflow
             // ⇒ 依赖「调用方记得」，而离屏世界正是第二个帧入口 ⇒ 那一入口一出现就是「阴影静默失效」
             // （无断言、无日志）。现在内聚在 BeginManagedRenderFrame 里、以「主帧」为条件执行
             // （离屏帧传 need_swapchain_acquire=false ⇒ 不重复 prepass，嵌套阴影 pass 也不递归）。
@@ -6340,9 +6340,9 @@ int main(int argc, char** argv)
               "prepass；只留守卫 ⇒ 入口又退回「调用方负责」的单入口形态；2026-11 起包体含 prepass 性能账 span，"
               "守卫-计时-调用同块不得拆散）" },
 
-            { "RenderGraph.cpp", OS_TEXT("src/ecs/core/render/RenderGraph.cpp"),
+            { "PhaseGraph.cpp", OS_TEXT("src/ecs/core/render/PhaseGraph.cpp"),
               "ExecuteScenePrePassWorkflow",
-              "§9 M12 禁复活：RenderGraph 的 Render() 不得再显式调用场景预处理——那是 D6 之前的"
+              "§9 M12 禁复活：PhaseGraph 的 Render() 不得再显式调用场景预处理——那是 D6 之前的"
               "单入口形态，第二个帧入口一出现就会静默丢阴影",
               true },
         };
@@ -6355,7 +6355,7 @@ int main(int argc, char** argv)
         GLogInfo(u8"Test 42 Passed: A6-b 机制层契约成立（§9 M1 环深度单源 + M3 countBuffer 使用标志 + "
                  u8"M4 切片 4 行对齐（实现行 + 运行期守卫）+ M6 回读前置（Sync 记帧 + Map 校验 + 台架调用对）+ "
                  u8"M7 AABB 始终可见哨兵两端同式兑现 + M8 变换提交先于 collect/派发 + M9 guard 入口 EnsureInitialized + "
-                 u8"M12 场景预处理必须挂主帧帧入口（且 RenderGraph 不得再单入口调用）；"
+                 u8"M12 场景预处理必须挂主帧帧入口（且 PhaseGraph 不得再单入口调用）；"
                  u8"禁复活 4 条；共 %d 条契约）。",
                  static_cast<int>(sizeof(kMechanismContracts) / sizeof(kMechanismContracts[0])));
     }

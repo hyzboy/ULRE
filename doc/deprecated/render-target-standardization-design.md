@@ -3,9 +3,9 @@
 > **注（2026-09-28）**：本文成文时的相机/地址表口径已更新（相机存储下沉世界级、Global/World 双地址表、Env/sky/shadow 随世界、viewport 全局、Scene 集已退场）——最新口径见 doc/world-addresses-and-camera-model-plan.md；本文正文保留原貌作为历史记录。
 
 > **订正（2026-10-07）**：本文两处「待做」已结案，**别再按本文去实现**——
-> （a）`RenderGraph::Pass::renderTarget` 字段**已整体删除**（A3 结案 `34af98709`：从未被设置过、
+> （a）`PhaseSlice::renderTarget` 字段**已整体删除**（A3 结案 `34af98709`：从未被设置过、
 > 执行器那段告警永不可触发；多 RT 的权柄是 `ECSContext::RenderTo()` + RenderPassOptions）⇒
-> 本文「阶段 D — RenderGraph 集成」不再排期，`offscreen->Resize(...)` 那类示例按当时口径读即可；
+> 本文「阶段 D — PhaseGraph 集成」不再排期，`offscreen->Resize(...)` 那类示例按当时口径读即可；
 > （b）`RenderTargetDesc::samples` 字段与其 `IsValid()` 恒拒分支**已删除**（本引擎永久不支持 MSAA，
 > 用户 2026-10-07 拍板，`82e488103`）⇒ 本文关于「`samples != 1` 返回 false」的段落为历史形态。
 
@@ -22,7 +22,7 @@
 | A 收敛 | **已完成** | 见下方"阶段 A"各项，均带 [x] |
 | B 描述子与工厂 | **已完成** | 见下方"阶段 B"各项，均带 [x] |
 | C OffscreenWorld 入引擎 | **已完成** | 见下方"阶段 C"各项，均带 [x] |
-| D resize 与 RenderGraph 集成 | **部分完成** | resize 与 GUI 清理已完成；RenderGraph 跨 RT pass 链拆分见下方说明 |
+| D resize 与 PhaseGraph 集成 | **部分完成** | resize 与 GUI 清理已完成；PhaseGraph 跨 RT pass 链拆分见下方说明 |
 | E depth-only（shadow map） | **已完成** | 见下方"阶段 E"，`example/Shadow/ShadowMap.cpp` 落地验证 |
 
 **本文档主体计划至此全部落地**。阶段 E 之后的后续修复（2026-09-21，
@@ -97,7 +97,7 @@ RenderPreBeginFrame → RenderSwapchainNextImage
 - **托管帧**：`BeginManagedRenderFrame`（`Context.cpp:388`）→
   `AcquireSwapchainImage` → `RenderPreBeginFrame` → `SyncRenderTargetViewport` →
   `render_core->BeginFrame()` → `PrepareRenderPassSetup` → `render_core->BeginRenderPass()`
-- **图驱动**：`Render(dt)` → 选 adaptive/linear RenderGraph → `ExecuteRenderGraphPasses`
+- **图驱动**：`Render(dt)` → 选 adaptive/linear PhaseGraph → `ExecutePhaseGraph`
 
 `RenderDrawOnly(cmd, dt)`（`Context.cpp:483`）是"只录绘制"的兼容入口，被离屏路径依赖。
 
@@ -166,7 +166,7 @@ world_->SetCurrentRenderCmd(nullptr);
 | P2 | **死代码**：`CreateRT` 两个重载全仓零调用 | `RenderTargetManager.cpp:35` / `:95` | 误导 + 维护负担 |
 | P3 | **生命周期裸指针**：谁 new 谁 delete，Manager 不持有列表 | `RenderTargetManager.h:45` `Release()` 空实现；`OffscreenWorldRuntime.h:52` | 无统一回收、无泄漏追踪 |
 | P4 | **离屏 RT 不支持 resize**：`OnResize` 只改 extent + 通知 UBO，不重建 texture/FBO | `VKRenderTarget.cpp:39-49`；`OffscreenWorldRuntime` 无 Resize 方法 | 窗口自适应无从谈起 |
-| P5 | **帧驱动双轨**：主路径 RenderGraph vs 离屏手写 RenderOnce | `Context.cpp:388` vs `OffscreenWorldRuntime.h:126` | 同一语义两份实现，必然漂移 |
+| P5 | **帧驱动双轨**：主路径 PhaseGraph vs 离屏手写 RenderOnce | `Context.cpp:388` vs `OffscreenWorldRuntime.h:126` | 同一语义两份实现，必然漂移 |
 | P6 | **样板 100+ 行**：只为开一个 RT | `OffscreenWorldRuntime.h` | 每个用例复制粘贴 |
 | P7 | **clear_color 三处存储**：`WorkObject::clear_color`、`ECSContext::clear_color`、`RenderSystemCore::clear_color` | `WorkObject.h:53`、`Context.h:174`、`RenderSystemCore.h:72` | 语义分散，改一处不够 |
 | P8 | **命名不一致**：`IRenderTarget` / `RenderTarget` / `SwapchainRenderTarget`；文件 `VKRenderTargetSingle.h` ↔ 类 `RenderTarget`；`FramebufferInfo` / `FBOInfo` / `SwapchainRenderbufferInfo` 三套 | `VKRenderbufferInfo.h:176/189/224` | 读代码要猜 |
@@ -274,8 +274,8 @@ bool ECSContext::RenderTo(IRenderTarget *rt, const Color4f &clear, float dt = 0.
 + `EndManagedRenderFrame`，字段含 `target / camera / clear_color / use_target_clear / load_depth /
 use_scissor / scissor / clear_scissor_depth / mobility_filter / cull_mode`；`RenderPassOptions` 在
 `inc/hgl/vk/VKCommandBuffer.h:116`。实际使用者：`example/Shadow/ShadowMap.cpp:1097`、
-`example/Shadow/CascadeShadowMap.cpp:683,704`。剩余缺口是 `RenderGraph::Pass::renderTarget`
-跨 RT pass 链（执行器目前只输出 `LogWarning`，见 `src/ecs/core/render/RenderGraph.cpp:110-118`）。
+`example/Shadow/CascadeShadowMap.cpp:683,704`。剩余缺口是 `PhaseSlice::renderTarget`
+跨 RT pass 链（执行器目前只输出 `LogWarning`，见 `src/ecs/core/render/PhaseGraph.cpp:110-118`）。
 
 **pass 级剔除模式（`CullMode`）**：`RenderPassRequest::cull_mode` / `RenderPassOptions::cull_mode`
 取值 `hgl::ecs::CullMode`（`Inherit = -1`、`None = 0`、`Front = 1`、`Back = 2`），
@@ -426,11 +426,11 @@ offscreen->Resize(1024, 1024);                  // 阶段 D 后可用
 验证：10 个 TU 的 `/Zs` 语法检查全部通过（含新建的 `OffscreenWorld.cpp`，
 该文件复用同 target 的编译选项构造命令行）。
 
-### 阶段 D — resize 与 RenderGraph 集成
+### 阶段 D — resize 与 PhaseGraph 集成
 
 - [x] 12. `RenderTargetManager` 按 desc 真正重建 texture + FBO（Swapchain 仍由 `SwapchainModule` 负责）。
 - [x] 14. 清理 `src/GUI/ThemeEngine.cpp` 的死路径（并修掉其中一处空指针解引用）。
-- [ ] 13. RenderGraph 跨 RT pass 链 —— **拆分为独立后续任务**，原因见下。
+- [ ] 13. PhaseGraph 跨 RT pass 链 —— **拆分为独立后续任务**，原因见下。
 
 #### 12 已完成：真 resize
 
@@ -448,7 +448,7 @@ offscreen->Resize(1024, 1024);                  // 阶段 D 后可用
 
 #### 13 未实现：跨 RT pass 链需要先行改造
 
-`RenderGraph::Pass::renderTarget` 字段一直存在，但 `ExecuteRenderGraphPasses()`
+`PhaseSlice::renderTarget` 字段一直存在，但 `ExecutePhaseGraph()`
 **从未读取它** —— 是个死字段。真正生效需要：
 
 - 命令缓冲由 `RenderSystemCore::BeginFrame()` 从**帧初始 RT** 获取，每个 RT 持有自己的

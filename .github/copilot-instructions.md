@@ -357,4 +357,4 @@ static void CompileShader(const OSString &path)
 - **文件系统与IO流** → `SKILL_FILESYSTEM_IO_REFERENCE.md`
 - 系统分组和启用 → `SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md`
 - 执行阶段排序 → `SKILL_EXECUTION_PHASE_ORDERING.md`
-- RenderGraph用法 → `SKILL_RENDERGRAPH_USAGE.md`
+- PhaseGraph用法 → `SKILL_PHASEGRAPH_USAGE.md`

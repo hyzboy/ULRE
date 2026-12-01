@@ -32,7 +32,7 @@
  * 1. **只存值，不存可解引用指针**。记录里出现的 `key_identity` 是把
  *    `ShaderProgram*` / `Pipeline*` 的**指针值**当身份令牌折叠出的哈希，
  *    它**永远不得被解引用或转回指针** —— 管线对象、渲染目标、设备缓冲的寿命
- *    由各自的拥有者（`RenderSystemCore` / `RenderGraph` / `BufferManager`）管理，
+ *    由各自的拥有者（`RenderSystemCore` / `PhaseGraph` / `BufferManager`）管理，
  *    快照不参与、也不延长任何资源的退休时机。
  * 2. **不得缓存系统指针**。`MaterialBatch::transform_buffer` 由 `TransformSystem`
  *    持有（系统销毁即失效），`MaterialBatch` 的 ICB / 行表指针由 GPU 剔除每帧

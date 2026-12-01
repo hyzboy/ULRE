@@ -183,7 +183,7 @@ Windows SDK 10.0.26100.0、vcpkg `x64-windows`、静态运行库 `/MT`。
   零颜色 pass 直接跳过线段绘制。
 - 该示例在 Debug + validation 下帧率低，且**首帧之后几乎不再输出日志**：日志停在
   ~480 KB 不代表卡死。用 `cdb -p <pid> -c "~0k 12; qd"` 采样主线程栈，多次分别落在
-  `ECSContext::Tick` / `ECSContext::Render` / `ECSContext::RenderGraph` 执行处，
+  `ECSContext::Tick` / `ECSContext::Render` / `ECSContext::PhaseGraph` 执行处，
   可确认仍在连续出帧。退出码与退出期泄漏见 `doc/backlog.md`。
 
 ## 后续工作意向

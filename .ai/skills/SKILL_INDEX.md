@@ -1,6 +1,6 @@
 # ECS Render System SKILL合集
 
-本目录包含20个SKILL文档，涵盖HGL自有库类型参考、CMCoreType底层库完整参考、CMCore线程/并发与异步文件IO、**CMMath数学库参考**、HGL日志系统、文件系统与IO流、添加新Component/System、系统分组、ExecutionPhase、RenderGraph、**级联阴影CSM**、**ECS架构解耦设计规范**、**渲染诊断与资源同步追踪**、材质配方 TOML 资产规范和快速参考。
+本目录包含20个SKILL文档，涵盖HGL自有库类型参考、CMCoreType底层库完整参考、CMCore线程/并发与异步文件IO、**CMMath数学库参考**、HGL日志系统、文件系统与IO流、添加新Component/System、系统分组、ExecutionPhase、PhaseGraph、**级联阴影CSM**、**ECS架构解耦设计规范**、**渲染诊断与资源同步追踪**、材质配方 TOML 资产规范和快速参考。
 
 ## ⚠️ 首先必读
 
@@ -319,10 +319,10 @@
 
 ---
 
-### 4. [SKILL_RENDERGRAPH_USAGE.md](SKILL_RENDERGRAPH_USAGE.md)
-**适用：创建和使用RenderGraph、定义渲染流程**
+### 4. [SKILL_PHASEGRAPH_USAGE.md](SKILL_PHASEGRAPH_USAGE.md)
+**适用：创建和使用PhaseGraph、定义渲染流程**
 
-- 🎨 RenderGraph基础概念
+- 🎨 PhaseGraph基础概念
 - 📦 4个预设工厂详解
 - 🛠️ 3个自定义图示例（多RT、质量预设、分层）
 - 🎚️ Pass执行标志详解
@@ -454,11 +454,11 @@
 ### 🔬 原理和概念
 - **SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md** - 系统分组机制
 - **SKILL_EXECUTION_PHASE_ORDERING.md** - 执行阶段设计
-- **SKILL_RENDERGRAPH_USAGE.md** - 图配置原理
+- **SKILL_PHASEGRAPH_USAGE.md** - 图配置原理
 
 ### 🛠️ 实践和API
 - **SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md** - API和场景示例
-- **SKILL_RENDERGRAPH_USAGE.md** - RenderGraph API和预设
+- **SKILL_PHASEGRAPH_USAGE.md** - PhaseGraph API和预设
 - **SKILL_QUICK_REFERENCE.md** - 代码模板和速查表
 
 ---
@@ -475,7 +475,7 @@
 ### 🟡 进阶路线（3小时）
 1. 阅读所有6个SKILL - 60 min
 2. 创建多系统元素（如Particle例子）- 60 min
-3. 尝试自定义RenderGraph和质量预设 - 60 min
+3. 尝试自定义PhaseGraph和质量预设 - 60 min
 
 ### 🔴 高级优化（额外）
 - 性能分析（帧率下降时自动降级）
@@ -497,7 +497,7 @@
 │   ├── SKILL_ADD_NEW_RENDER_COMPONENT.md
 │   ├── SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md
 │   ├── SKILL_EXECUTION_PHASE_ORDERING.md
-│   ├── SKILL_RENDERGRAPH_USAGE.md
+│   ├── SKILL_PHASEGRAPH_USAGE.md
 │   ├── SKILL_QUICK_REFERENCE.md
 │   └── SKILL_INDEX.md (本文件)
 │
@@ -518,9 +518,9 @@
 │   ├── Component.h
 │   ├── System.h (ExecutionPhase定义)
 │   ├── Context.h (API)
-│   └── RenderGraph.h (数据结构)
+│   └── PhaseGraph.h (数据结构)
 ├── src/ecs/core/
-│   ├── RenderGraph.cpp (实现)
+│   ├── PhaseGraph.cpp (实现)
 │   └── DefaultSystemsCP.cpp (注册)
 └── src/ecs/systems/render/ (系统实现们)
 ```
@@ -556,7 +556,7 @@ A: 可能。这些SKILL针对ULRE的ECS系统设计。如果修改了架构，�
 | SKILL_ADD_NEW_RENDER_COMPONENT.md | 📘 深 | 20 min | ⭐⭐ | ✓✓ |
 | SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md | 📗 中等 | 15 min | ⭐⭐ | ✓ |
 | SKILL_EXECUTION_PHASE_ORDERING.md | 📙 中等 | 10 min | ⭐ | ✗ |
-| SKILL_RENDERGRAPH_USAGE.md | 📕 中等 | 15 min | ⭐⭐ | ✓ |
+| SKILL_PHASEGRAPH_USAGE.md | 📕 中等 | 15 min | ⭐⭐ | ✓ |
 
 ---
 
@@ -647,11 +647,11 @@ A: 可能。这些SKILL针对ULRE的ECS系统设计。如果修改了架构，�
 | 创建新System | ADD_NEW_RENDER_COMPONENT | 第3步 |
 | SetRenderElementType() | SYSTEM_GROUPING_AND_ENABLEMENT | API参考 |
 | SetElementTypeSystemsEnabled() | SYSTEM_GROUPING_AND_ENABLEMENT | API参考 |
-| CreateAdaptiveRenderGraph() | RENDERGRAPH_USAGE | 预设工厂 |
+| CreateAdaptivePhaseGraph() | PHASEGRAPH_USAGE | 预设工厂 |
 | 选择ExecutionPhase | EXECUTION_PHASE_ORDERING | 决策表 |
 | 多系统依赖关系 | EXECUTION_PHASE_ORDERING | 原则1 |
 | 质量预设 | SYSTEM_GROUPING_AND_ENABLEMENT | 场景2 |
-| 自定义RenderGraph | RENDERGRAPH_USAGE | 场景1-3 |
+| 自定义PhaseGraph | PHASEGRAPH_USAGE | 场景1-3 |
 | 代码模板 | QUICK_REFERENCE | 代码模板速查 |
 | Checklist | QUICK_REFERENCE | 完整Checklist |
 | Vector2f/3f/4f 向量类型 | CMMATH_REFERENCE | §2 向量类型 |

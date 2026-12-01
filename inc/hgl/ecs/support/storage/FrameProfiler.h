@@ -18,7 +18,7 @@ namespace hgl::ecs
      * 是「phase_n 剩余系统 + phase_n+1 全部内容」，把阶段名当归属会系统性错配。
      *
      * 本文件的槽一律由引擎在**真实调用边界**（`BeginManagedRenderFrame` /
-     * `PrepareRenderPassSetup` / `ExecuteRenderGraphPasses` / `EndManagedRenderFrame` /
+     * `PrepareRenderPassSetup` / `ExecutePhaseGraph` / `EndManagedRenderFrame` /
      * 收集与合批函数内部）累加 ⇒ 各槽互不重叠，可直接相加与总帧时间对比。
      *
      * 口径：全部是 **CPU 墙钟**。`AcquireSwapchain` / `FrameSync` / `SubmitPresent`
@@ -27,7 +27,7 @@ namespace hgl::ecs
      */
     enum class FrameProfileSlot : uint32_t
     {
-        // ── 主帧装配（ContextRender.cpp / RenderGraph.cpp，真实调用边界）──────
+        // ── 主帧装配（ContextRender.cpp / PhaseGraph.cpp，真实调用边界）──────
         ScenePrePass = 0,   ///< ExecuteScenePrePassWorkflow（主光 CSM 阴影全流程）
         AcquireSwapchain,   ///< AcquireSwapchainImage（含 WSI 取图等待）
         PreBeginFrame,      ///< RenderPreBeginFrame + viewport 同步 + 纹理上传队列
@@ -41,7 +41,7 @@ namespace hgl::ecs
         BufferUpload,       ///< RenderBufferUpload()
         FrameSync,          ///< RenderFrameSync()（含 GPU 剔除派发与 BeginPass）
         BeginRenderPass,    ///< render_core->BeginRenderPass()
-        DrawRecord,         ///< ExecuteRenderGraphPasses()（绘制命令录制）
+        DrawRecord,         ///< ExecutePhaseGraph()（绘制命令录制）
         EndFrame,           ///< render_core->EndFrame()
         SubmitPresent,      ///< SubmitFrameToRenderTarget()（vkQueueSubmit + 呈现）
 
@@ -137,7 +137,7 @@ namespace hgl::ecs
      * `RunRenderSystemsInRange` 在真实调用边界累加。
      *
      * 注：条目含 AnsiString（非平凡可复制）⇒ 快照容器用 `std::vector`，
-     * 与本子系统既有惯例一致（`System.h`、`RenderGraph.h`、`MaterialRecipe.h`）。
+     * 与本子系统既有惯例一致（`System.h`、`PhaseGraph.h`、`MaterialRecipe.h`）。
      */
     struct SystemProfileEntry
     {

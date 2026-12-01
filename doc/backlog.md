@@ -5,7 +5,7 @@
 > 要么有明确的触发条件（等用例出现再做）。每项标注现状、做法、触发条件
 > 与规模。完成一项划掉一项，不再回写正文细节——实现说明属于提交信息。
 >
-> 关联文档：`doc/deprecated/render-target-standardization-design.md`（RT 标准化主线，已归档：`RenderGraph::Pass::renderTarget` 整体删除，多 RT 权柄改为 `ECSContext::RenderTo()` + RenderPassOptions）。
+> 关联文档：`doc/deprecated/render-target-standardization-design.md`（RT 标准化主线，已归档：`PhaseSlice::renderTarget` 整体删除，多 RT 权柄改为 `ECSContext::RenderTo()` + RenderPassOptions）。
 
 ## 🚧 当前未结项索引（唯一入口，2026-10-12 建立 · **2026-10-13 更新**）
 
@@ -198,15 +198,15 @@ B 线 7 项小项 · A6 只剩 cubemap 六面 · E1/E2 未来项（用户留置�
   "串行 pass"模型——真并行多视口（同帧多相机同时渲染）需要共享数据
   实例化或全局 SSBO 化（见 A8），留待 A3/多视口用例出现时评估。
 
-### A3. RenderGraph 跨 RT pass 链 ✅ **已结案：删除死字段（`34af98709`，2026-10-07）**
+### A3. PhaseGraph 跨 RT pass 链 ✅ **已结案：删除死字段（`34af98709`，2026-10-07）**
 
 > **判定 = 删除而非实现**：`Pass::renderTarget` **全仓无一处设置**（唯一构造点位置传 nullptr），
 > 执行器那段「设了会被忽略」的告警因此**永不可能触发** ⇒ 死 API + 死告警，且类注释还宣称
 > `multi-RT rendering`（与实现相反）。引擎**已有在用的多 RT 机制** = `ECSContext::RenderTo()` +
 > RenderPassOptions（CSM 四张 RT 与离屏世界都走它，并已含离屏槽带/帧槽分份）⇒ 在 pass 上再实现一套
-> 属同一职责的第二套实现。将来做后处理链请基于 `RenderTo`，**勿复活该字段**（`RenderGraph.h` 已留注）。
+> 属同一职责的第二套实现。将来做后处理链请基于 `RenderTo`，**勿复活该字段**（`PhaseGraph.h` 已留注）。
 
-- **现状**：`RenderGraph::Pass::renderTarget` 是死字段（执行器只
+- **现状**：`PhaseSlice::renderTarget` 是死字段（执行器只
   LogWarning 不生效）；真正多段渲染需要命令缓冲跨 RT 切换点
   （EndRendering/BeginRendering）+ 跨 RT 提交同步（依赖 A1）。
 - **触发条件**：后处理链、多视口同帧输出等用例出现时。
@@ -735,11 +735,11 @@ submit 0.047 / 上沿 0.83（突发最大 4.39）/ **下沿 0.23**；预热窗�
 
 > **已落地**：prepass 内聚到 `BeginManagedRenderFrame`，判别式 = **主帧**
 > （`need_swapchain_acquire`；离屏帧一律传 false）⇒ 离屏帧不重复 prepass、嵌套的阴影 pass 不递归，
-> 位置保持 `AcquireSwapchainImage` 之前；`RenderGraph.cpp` 的单入口调用删除。契约 = Test 42 的
-> **M12 两条**（正向钉「守卫 + 调用」一起在，禁复活钉 RenderGraph 不得再出现该调用）；带牙验证
+> 位置保持 `AcquireSwapchainImage` 之前；`PhaseGraph.cpp` 的单入口调用删除。契约 = Test 42 的
+> **M12 两条**（正向钉「守卫 + 调用」一起在，禁复活钉 PhaseGraph 不得再出现该调用）；带牙验证
 > （破坏 A=守望去守卫 / B=单入口复活 ⇒ 各 rc=42 点名 M12；逐字节还原复绿）。行为中性：八台架摘要逐位不变。
 
-- **现状**：自动化 shadow prepass 仅在 `RenderGraph.cpp:171` 一条入口被驱动，
+- **现状**：自动化 shadow prepass 仅在 `PhaseGraph.cpp:171` 一条入口被驱动，
   新增/绕过入口时阴影静默失效（无断言无日志）。
 - **做法**：挂到 `BeginManagedRenderFrame` 并显式区分主帧/离屏帧，或入口
   缺失时告警。
@@ -1041,7 +1041,7 @@ A5(比较采样) ◄──同做───────────┘            
 | `mesh-shader-thread-model-and-loadvertexdata-conflicts.md` | 关联代码 `src/ShaderGen/meshgen/MeshTemplateEmitter.h` 所在目录已整体删除；全仓无反向引用 |
 | `annotation-vs-include-tree-assessment.md` | 档首自述「针对旧 ShaderGen 模块注记表的评估**已完成历史使命**」；评估对象（注记驱动模块表）已随生成器废除而消失 |
 | `shadow-mask-and-hybrid-shadows-design.md` | 档首自述「设计草案 / 预研规划」；`ShadowMask` / `HybridShadow` / `hybrid_shadow` 在 `inc/`+`src/`+`example/` **全部 0 命中**；阴影路线已定为 CSM + 世界私有 `ShadowInfo` |
-| `render-target-standardization-design.md` | 档首「**别再按本文去实现**」：其核心字段 `RenderGraph::Pass::renderTarget` 已整体删除（A3 `34af98709`），多 RT 权柄改为 `ECSContext::RenderTo()` + RenderPassOptions |
+| `render-target-standardization-design.md` | 档首「**别再按本文去实现**」：其核心字段 `PhaseSlice::renderTarget` 已整体删除（A3 `34af98709`），多 RT 权柄改为 `ECSContext::RenderTo()` + RenderPassOptions |
 | `terrain-rendering-implementation-plan.md` | 状态「设计定稿，未执行」，T1–T5 全未开工；`Terrain` 在代码中仅剩 `MaterialDomain.h` 一个枚举值，`ShaderLibrary/`、`example/` 下无任何地形实现 |
 | `terrain-vulkan-standalone-experiment.md` | 档首定位「为**独立 Vulkan 工程**（不依赖 ULRE）设计」，本仓从无该工程 |
 

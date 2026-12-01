@@ -8,8 +8,8 @@
 #include<hgl/ecs/core/system/SystemRegistry.h>
 #include<hgl/ecs/core/RenderPassScopeState.h>
 #include<hgl/ecs/core/MainFrameTopologyState.h>
-#include<hgl/ecs/core/AdaptiveRenderGraphCache.h>
-#include<hgl/ecs/core/render/RenderGraph.h>
+#include<hgl/ecs/core/AdaptivePhaseGraphCache.h>
+#include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/core/render/RenderFrameCache.h>
 #include<hgl/ecs/core/render/RenderPassRequest.h>
 #include<hgl/vk/VKQueue.h>
@@ -150,7 +150,7 @@ namespace hgl
             void OnEntityDestroying(EntityID id) override;
             void OnEntityCleanup(EntityID id) override;
 
-            void ExecuteRenderGraphPasses(const RenderGraph& graph,
+            void ExecutePhaseGraph(const PhaseGraph& graph,
                                           float deltaTime,
                                           const std::function<void(float)> &pre_render);
 
@@ -158,7 +158,7 @@ namespace hgl
             // 公共入口只有 Render(dt, pre_render) 与 RenderTo(rt, clear, dt)；
             // 以下相位方法仅由上述两者与托管帧流程按 ExecutionPhase 顺序编排。
 
-            void Render(float deltaTime, const RenderGraph& graph, const std::function<void(float)> &pre_render);
+            void Render(float deltaTime, const PhaseGraph& graph, const std::function<void(float)> &pre_render);
 
         public:
 

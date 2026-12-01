@@ -13,7 +13,7 @@
 ```
 @skills 我想添加一个SkySphere渲染系统
 @skills 如何为Particle系统选择ExecutionPhase？
-@skills 创建一个质量预设的RenderGraph
+@skills 创建一个质量预设的PhaseGraph
 ```
 
 Chat会自动检索`.ai/skills`中的相关文档并提供针对性的建议。
@@ -32,7 +32,7 @@ Chat会自动检索`.ai/skills`中的相关文档并提供针对性的建议。
     ├── SKILL_ADD_NEW_RENDER_COMPONENT.md (详细步骤)
     ├── SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md (原理)
     ├── SKILL_EXECUTION_PHASE_ORDERING.md (设计)
-    ├── SKILL_RENDERGRAPH_USAGE.md (高级)
+    ├── SKILL_PHASEGRAPH_USAGE.md (高级)
     └── manifest.json (自动索引)
 ```
 
@@ -80,11 +80,11 @@ Chat会自动检索`.ai/skills`中的相关文档并提供针对性的建议。
 4. 在Chat中询问具体问题
 ```
 
-### 场景D：我要创建复杂的RenderGraph
+### 场景D：我要创建复杂的PhaseGraph
 
 ```
-1. 打开 .ai/skills/SKILL_RENDERGRAPH_USAGE.md
-2. 查看"自定义RenderGraph"部分
+1. 打开 .ai/skills/SKILL_PHASEGRAPH_USAGE.md
+2. 查看"自定义PhaseGraph"部分
 3. 复制最接近的示例代码
 4. 调整参数以适应需求
 ```
@@ -177,7 +177,7 @@ Skills位置：
 
 ### 第二周+
 
-- 学习 `SKILL_RENDERGRAPH_USAGE.md`（15分钟）
+- 学习 `SKILL_PHASEGRAPH_USAGE.md`（15分钟）
 - 尝试创建质量预设
 - 实现多系统元素（如Particle）
 

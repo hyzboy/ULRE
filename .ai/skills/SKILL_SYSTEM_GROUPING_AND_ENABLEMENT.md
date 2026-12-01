@@ -1,4 +1,4 @@
-# SKILL: RenderGraph系统分组和启用/禁用管理
+# SKILL: PhaseGraph系统分组和启用/禁用管理
 
 ## 目标  
 理解和使用新的系统分组机制，支持按元素类型动态启用/禁用系统，实现自适应渲染性能优化。
@@ -64,11 +64,11 @@ for (auto& sys : systems) {
 
 ---
 
-### 3. RenderGraph端：自适应场景内容
+### 3. PhaseGraph端：自适应场景内容
 
 ```cpp
 // 创建自适应图（自动检测场景内容）
-RenderGraph graph = CreateAdaptiveRenderGraph(context);
+PhaseGraph graph = CreateAdaptivePhaseGraph(context);
 
 // 手动启用/禁用（用于质量预设等）
 context->SetElementTypeSystemsEnabled("Particle", quality_level >= Medium);
@@ -83,7 +83,7 @@ GatherSceneStats(context)
   ├─ 检查是否有BillboardComponent → hasBillboards
   └─ (已关闭) 检查是否有LineComponent → hasLines
   
-CreateAdaptiveRenderGraph(context)
+CreateAdaptivePhaseGraph(context)
   ├─ context->SetElementTypeSystemsEnabled("Primitive", hasPrimitives)
   ├─ context->SetElementTypeSystemsEnabled("Text", hasText)
   ├─ context->SetElementTypeSystemsEnabled("Line", hasLines)
@@ -251,13 +251,13 @@ void DebugSystemGroups(ECSContext* context) {
 
 ### 日志输出
 
-RenderGraph在 `CreateAdaptiveRenderGraph()` 中输出诊断日志：
+PhaseGraph在 `CreateAdaptivePhaseGraph()` 中输出诊断日志：
 ```
-[RenderGraph] Adaptive: Primitives=1 Text=0 Lines=1 Billboards=0
-[RenderGraph] Enabling Primitive system group
-[RenderGraph] Disabling Text system group (no TextComponents)
-[RenderGraph] Enabling Line system group
-[RenderGraph] Disabling Billboard system group (no Billboards)
+[PhaseGraph] Adaptive: Primitives=1 Text=0 Lines=1 Billboards=0
+[PhaseGraph] Enabling Primitive system group
+[PhaseGraph] Disabling Text system group (no TextComponents)
+[PhaseGraph] Enabling Line system group
+[PhaseGraph] Disabling Billboard system group (no Billboards)
 ```
 
 ---
@@ -289,7 +289,7 @@ void ApplyPreset(ECSContext* context, RenderPreset preset) {
     }
     
     // 重新生成图
-    context->InvalidateAdaptiveRenderGraph();
+    context->InvalidateAdaptivePhaseGraph();
 }
 ```
 
@@ -301,14 +301,14 @@ void ApplyPreset(ECSContext* context, RenderPreset preset) {
 
 ```cpp
 // 禁用自适应模式
-context->SetAdaptiveRenderGraphEnabled(false);
+context->SetAdaptivePhaseGraphEnabled(false);
 
 // 手动控制
 context->SetElementTypeSystemsEnabled("Terrain", false);
 context->SetElementTypeSystemsEnabled("Water", true);
 
 // 创建自定义图
-RenderGraph custom_graph = RenderGraph();
+PhaseGraph custom_graph = PhaseGraph();
 // ... 添加Pass ...
 context->Render(delta_time, custom_graph);
 ```
@@ -333,8 +333,8 @@ context->Render(delta_time, custom_graph);
 
 ## 参考代码位置
 
-- `inc/hgl/ecs/core/render/RenderGraph.h` - RenderGraph和SceneStats定义
-- `src/ecs/core/render/RenderGraph.cpp` - 自适应图实现 (~280行)
+- `inc/hgl/ecs/core/render/PhaseGraph.h` - PhaseGraph和SceneStats定义
+- `src/ecs/core/render/PhaseGraph.cpp` - 自适应图实现 (~280行)
 - `inc/hgl/ecs/core/System.h` - System基类、ExecutionPhase定义
 - `inc/hgl/ecs/core/Context.h` - GetSystemsByElementType()、SetElementTypeSystemsEnabled()
 - `src/ecs/core/DefaultSystems.cpp` - 系统注册示例

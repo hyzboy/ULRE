@@ -131,7 +131,7 @@
 - ✅ 雏形已存在：`RenderPassRequest{target, clear, use_target_clear, delta_time, camera}`（backlog A2 已落地）+ `ViewportInfo` + 世界级相机行（`CameraInfoStorage`）。
 - 🆕 阴影侧：`ShadowProxyComponent` 只描述"**它产生什么阴影**"（以及代理之下是多个子 entity 还是一个），逐灯光的阴影视图按它过滤 caster。
 - ⏳ 待细化：多列表的存放位置（`WorldAddresses` 增"当前渲染列表"地址 vs `pc_root` 多一个指针）。
-- ✅ 顺带收益：backlog A3（RenderGraph 跨 RT pass 链）/ A7（离屏 RT in-flight 槽）的多视口需求被同一套机制覆盖。
+- ✅ 顺带收益：backlog A3（PhaseGraph 跨 RT pass 链）/ A7（离屏 RT in-flight 槽）的多视口需求被同一套机制覆盖。
 
 ---
 

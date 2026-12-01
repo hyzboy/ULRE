@@ -64,7 +64,7 @@
 | `RenderItem::Compare()`（24 行排序策略） | `core/RenderItem.h:84`、`RenderItem.cpp:8-31` | S2 ✅复核（另见 §6） |
 | `RenderItem::index`（只写不读） | `core/RenderItem.h:35`；唯一写 `MaterialBatch.cpp:91` | S2 ✅复核 |
 | `src/ecs/core/render/RenderItem.cpp:33-38` 空残留（2 个 legacy include + 空 namespace） | — | S2 |
-| `RenderGraph::Pass` 的 `enabled/runUpdate/submitTransforms/runRender` + `onBeforePass/onAfterPass` | `core/RenderGraph.h:39-56` | S2 ✅复核 |
+| `PhaseSlice` 的 `enabled/runUpdate/submitTransforms/runRender` + `onBeforePass/onAfterPass` | `core/PhaseGraph.h:39-56` | S2 ✅复核 |
 | `MaterialBatch::static_count`（恒 0） | `core/MaterialBatch.h:48` | S2 |
 | `EntityGPU::work_flags`（自注"留 0"） | `core/EntityGPU.h:51` | S2 |
 | `ECSContext::GetActiveCameraID()` | `core/Context.h:517` | S2/M ✅复核（另见 §6） |
@@ -120,7 +120,7 @@
 > | `RenderItem::index`（唯一写者 `MaterialBatch.cpp:88`，零读者） | 写者一并删除 ⇒ 字段无任何使用者 |
 > | `src/ecs/core/render/RenderItem.cpp` **整个文件** | 删掉 `Compare` 后即为空 TU ⇒ 删文件 + 从 `CMakeLists.txt` 去登记；B3-iii 排序键说明迁到 `RenderItem.h` 的 `draw_key` 处 |
 > | `MaterialBatch::static_count`（恒 0、零读者） | 只有 `= 0` 的两处赋值 |
-> | `RenderGraph::Pass` 的 `enabled` / `runUpdate` / `submitTransforms` / `runRender` / `onBeforePass` / `onAfterPass` | 六者**全仓无赋值点**（唯一构造点传全 true/空）⇒ 删字段 + `RenderGraph.cpp` 五个死分支改无条件执行（含 `else if (submitTransforms)` 那条因 `runRender` 恒 true 而不可达的分支）；`RenderGraph.cpp` 的 `TransformSystem.h` include 一并清掉 |
+> | `PhaseSlice` 的 `enabled` / `runUpdate` / `submitTransforms` / `runRender` / `onBeforePass` / `onAfterPass` | 六者**全仓无赋值点**（唯一构造点传全 true/空）⇒ 删字段 + `PhaseGraph.cpp` 五个死分支改无条件执行（含 `else if (submitTransforms)` 那条因 `runRender` 恒 true 而不可达的分支）；`PhaseGraph.cpp` 的 `TransformSystem.h` include 一并清掉 |
 >
 > **明确保留（不属"免费删除"）**：`EntityGPU::work_flags` —— 它是 GPU 行**载荷合同**字段（88 B 载荷 / 128 B 步长 / `alignas(64)`），
 > GLSL 侧 `entity_gpu.glsl:43` 同序同型镜像 + `offsetof` 断言 + `ProbeTransformDiagnostics` 期望值都钉着它；
@@ -397,7 +397,7 @@ render_pipelines                     unordered_map<string, unique_ptr<...>>    :
 
 ### 3.2 组件读取/销毁多条路
 - **4 种读组件行**：`Entity::GetComponent<T>` / `GetComponentByRow<T>` / `GetComponents<T>` / `GetTypedPool<T>`，全汇入同一 pool slot。`S2`
-- **4 种实体遍历**，含被头文件自己标注"新增消费者一律不要用"的 `GetAllEntityPointers`（每条实体指针一个 vector 元素 = 每帧一次堆分配）—— 而 `RenderGraph.cpp:180-181` 的 `GatherSceneStats` **仍在热路径用它**。`S2`
+- **4 种实体遍历**，含被头文件自己标注"新增消费者一律不要用"的 `GetAllEntityPointers`（每条实体指针一个 vector 元素 = 每帧一次堆分配）—— 而 `PhaseGraph.cpp:180-181` 的 `GatherSceneStats` **仍在热路径用它**。`S2`
 - **5 个重叠销毁入口 + 双重 detach**：`EntityManager.cpp:50` 显式 `DetachAllComponents()`，紧接着 `~Entity()`（`Entity.cpp:16`）**再调一次** ⇒ 每销毁一个实体付一次**必然全空**的 O(COMPONENT_TYPE_COUNT) 扫描。`S2`
 - **组件读取双域**：`Entity::GetComponent<T>`（实体级）vs `GetMaterialData/GetGeometryData/GetShadowProxy/GetCameraByEntity`（世界级）。`Context.h:560-571` 自己警告实体级读法会成"第二个相机读取入口 ⇒ 双真值"。`M ✅复核`。**已处置（2026-10-11，§3-②）：相机类型的 `Entity::GetComponent<T>` / `AddComponent<T>` 已**编译期禁死**（`static_assert` 指向世界级入口），四条 `GetCameraByEntity` 与两条 `GetOrCreateCamera` 改走"行号 → 池行"直通（不再实例化被禁模板）**
 
@@ -455,7 +455,7 @@ render_pipelines                     unordered_map<string, unique_ptr<...>>    :
 ### 4.3 其它特例
 - **`is_current_pass_shadow` 由指针比较推断** — `Context.cpp:835-838` `foreign_target = req.target && (req.target != saved_target)`；代码注释自己记录了上一版读 `render_target` 导致"判据永假、兜底失效（**实测踩过**）"。该位驱动 ≥12 处决策 ⇒ 一次重构即可复现。`S2 ✅复核`
 - **`RenderPassOptions` 只在 4 个请求字段非默认时才转发** — `Context.cpp:867-869` ⇒ 手工维护字段清单，加第 5 个选项（如已硬编码的 `clear_depth_value`）静默回落默认。`S2`
-- **`Pass::Update` 相位下界被 `std::max(startPhase, RenderDrawSubmit)` 改写** — `RenderGraph.cpp:121-123`，而所有 pass 都声明从 `RenderCollect` 起 ⇒ 文档语义对所有 pass 都是错的。`S2`
+- **`Pass::Update` 相位下界被 `std::max(startPhase, RenderDrawSubmit)` 改写** — `PhaseGraph.cpp:121-123`，而所有 pass 都声明从 `RenderCollect` 起 ⇒ 文档语义对所有 pass 都是错的。`S2`
 - **tick/render 分类按枚举序数值** — `Context.cpp:1503` ⇒ 重排 `ExecutionPhase` 会静默改类。`S2 ✅复核`
 - **`CullPushConstants` 仅由 4 个手维护字面 `offsetof` 断言守卫** — `GPUCullSystem.cpp:68-93`，作者自注"布局漂移 = shader 读错字段 = 静默剔错，**门抓不到**"。`S3`
 - **所有带 `pass_index` 的 CPU 侧访问器硬编码 pass 0** — `GPUCullSystem.h:73`、`.cpp:518`、`CPUCullReferenceSystem.cpp:109,155,335` ⇒ **每个 batch/counter 缓冲的 shadow 半边无人校验**。`S3`
@@ -483,7 +483,7 @@ render_pipelines                     unordered_map<string, unique_ptr<...>>    :
 | `CameraSystem::GetActiveCameraComponent()` | `CameraSystem.cpp:275-284` | **读操作写世界状态**（经 `GetMainCameraComponent` → "幂等**认领**" ⇒ `SetDefaultCamera`）✅复核。**已处置（2026-10-11，§3-⑥）：改名 `EnsureActiveCamera()`（认领版）+ 新增纯读 `ResolveActiveCamera()` / `ECSContext::ResolveActiveCameraInfo()`；gizmo ×2 与拾取示例已迁到纯读口** |
 | `SyncRenderTargetViewport()` | `Context.cpp:1143-1157` | 不同步 viewport，而是比较分辨率并触发 `OnResize` |
 | `UploadEntityGPUDirtyRows(uint32_t frame_slot)` | `Context.h:446` | 写全部 8 份并丢弃参数；兄弟上传函数无参数 |
-| `RenderGraph::Pass::runUpdate` | `RenderGraph.h:41-42` | 相位下界被替换为 `RenderDrawSubmit`，文档语义对所有 pass 均错 |
+| `PhaseSlice::runUpdate` | `PhaseGraph.h:41-42` | 相位下界被替换为 `RenderDrawSubmit`，文档语义对所有 pass 均错 |
 | `MaterialBatch::Clear()` | `MaterialBatch.cpp:54-84` | 清内容**并重挂所有权位**（`own_* = true`）⇒ "clear" 改变析构语义 |
 | `Entity::SetComponentRow` 返回值 | `Entity.h:86` | 0 同时表示"无旧行"与"类型非法、未写入"（`Entity.cpp:35-36`） |
 | `EntityGPU::type[16]` | `EntityGPU.h:47-49` | 自注"**显式冗余**" |
@@ -517,7 +517,7 @@ render_pipelines                     unordered_map<string, unique_ptr<...>>    :
 | `RenderPipelineBase::RunCollect()` | `.h:33` `= 0` vs `PrimitiveRenderPipeline.h:36` `override {}` | 声明为必需，对 primitive 是刻意的 no-op ⇒ "Collect" 不是该层的阶段 |
 | `PrimitiveBatchPipeline::PrepareFrame` | `.cpp:85-113` | 名字与两个兄弟相同，但**没有 once-per-frame 守卫** ⇒ 每帧多跑 3 次全量并反复 `Reset()` |
 | `RenderItemDataStorage::GetActiveCount` | `.h:101` | 由"总数 − 空闲数"推算，而 `Release` 无"已释放"检查（`.cpp:59-68`）⇒ 重复释放即虚高 |
-| `SceneStats` | `RenderGraph.h:98-119` | 名字承诺场景统计，实为一个组名 `set<string>` + 两个成员查询 + 缓存键 |
+| `SceneStats` | `PhaseGraph.h:98-119` | 名字承诺场景统计，实为一个组名 `set<string>` + 两个成员查询 + 缓存键 |
 | `Object` 生命周期注释 | `Object.h:54-59` | 说"**三套**体系"却只列两套（第三套 `Object::OnUpdate` 已删）✅复核 |
 | `ECS_SYS_07_RenderSwapchainNextImage_SwapchainAcquireSystem_FILES` | `src/ecs/CMakeLists.txt:71` | CMake 变量名指向不存在的 "SwapchainAcquireSystem"（实际文件是 `SwapchainNextImageSystem`）✅复核 |
 
@@ -601,7 +601,7 @@ render_pipelines                     unordered_map<string, unique_ptr<...>>    :
 （252 行日志、无错误行、退出码 127）。已做控制组：把本批改动 stash 掉后表现**完全相同**；同环境 `ClockUse`
 正常跑满 774 行帧循环 ⇒ **非环境问题、非台架问题、非本批改动**。疑与 `3fe2194ee`（GPU 剔除阴影 Pass 批数校验 /
 Vulkan 同步保护）及《GPU 剔除多 Pass 架构设计与无阴影场景 GPU 挂起技术分析》所查的挂起同源 —— **待用户确认**。 |
-| **P2** | §1.1 零调用 API 批量删除（约 45 项，含 `Object` 身份半边） | 死代码 | ◐ **进展（2026-10-10）**：**chunk 1**（core）= `Object` ID 半边 / `RenderItem::Compare`（+ 整删空 TU `RenderItem.cpp`）/ `RenderItem::index` 及唯一写者 / `MaterialBatch::static_count` / `RenderGraph::Pass` 六字段；**chunk 2**（Transform/行表/剔除）= 12 项（`SetWorldMatrix`、`GetSlotOwnerShared`、台架读数三件 + `ParityStats`、`gpu_visible_order_` 16KB、`TransformSystem::SetDevice/SetUpdateMovable/IsUpdateMovableEnabled/last_dynamic_count`、`LineStatsSystem::SetLogInterval`、两处 `IsAllocated`、`RenderBufferUploadSystem::GetDevice`、`CameraSystem::GetOverrideCamera`、`CameraInputMapping::EditContext/GetContext`）；**chunk 3a**（4-ID/材质表/SceneUBO）= `RenderItemDataStorage` 5 项 + `DrawItemIDStorage` 3 项与两个只写成员 + `SetExternalGPUBuffer`（含停放示例调用点）+ 两个 `GetLiveEntryCount` + `ResolveViewportUBO`/`ApplyResourceLayoutBindings` + `GetAuthoredGeneration`。**保留/待拍板**：`EntityGPU::work_flags`（GPU 行载荷合同）、`LightRowTable::IsAllocated`（测试用）、`SetMaterialID/SetTextureID`（测试用）、`updateMovable`/`last_static_count`（活）、`MaterialRuntimeTable` CoW 组与 `MaterialDataAuthoringResource::authored`（见执行记录里的 chunk 3b 节；原「待拍板」两项已定）。其余 ~20 行待 chunk 4（系统/组件一侧） |
+| **P2** | §1.1 零调用 API 批量删除（约 45 项，含 `Object` 身份半边） | 死代码 | ◐ **进展（2026-10-10）**：**chunk 1**（core）= `Object` ID 半边 / `RenderItem::Compare`（+ 整删空 TU `RenderItem.cpp`）/ `RenderItem::index` 及唯一写者 / `MaterialBatch::static_count` / `PhaseSlice` 六字段；**chunk 2**（Transform/行表/剔除）= 12 项（`SetWorldMatrix`、`GetSlotOwnerShared`、台架读数三件 + `ParityStats`、`gpu_visible_order_` 16KB、`TransformSystem::SetDevice/SetUpdateMovable/IsUpdateMovableEnabled/last_dynamic_count`、`LineStatsSystem::SetLogInterval`、两处 `IsAllocated`、`RenderBufferUploadSystem::GetDevice`、`CameraSystem::GetOverrideCamera`、`CameraInputMapping::EditContext/GetContext`）；**chunk 3a**（4-ID/材质表/SceneUBO）= `RenderItemDataStorage` 5 项 + `DrawItemIDStorage` 3 项与两个只写成员 + `SetExternalGPUBuffer`（含停放示例调用点）+ 两个 `GetLiveEntryCount` + `ResolveViewportUBO`/`ApplyResourceLayoutBindings` + `GetAuthoredGeneration`。**保留/待拍板**：`EntityGPU::work_flags`（GPU 行载荷合同）、`LightRowTable::IsAllocated`（测试用）、`SetMaterialID/SetTextureID`（测试用）、`updateMovable`/`last_static_count`（活）、`MaterialRuntimeTable` CoW 组与 `MaterialDataAuthoringResource::authored`（见执行记录里的 chunk 3b 节；原「待拍板」两项已定）。其余 ~20 行待 chunk 4（系统/组件一侧） |
 | **P2** | §3.3 变换遍历统一走 `ForEach*` | 多路径 | 须逐处核对跳洞 |
 | ~~P2~~ | §4.2 硬编码 0/1 号约定收敛为具名权威 | 特例 | ✅ **2026-10-14 结案**：五条约定逐条核（3 条原已具名 / 2 条本批具名：L2W 槽常量上提到头＋`static_assert`、材质行 0 哨兵 `kNoMaterialRow`；1 条随 `RenderItemHandle` 整族删除消解）；裸算式清零，针 5 条 |
 | ~~P3~~ | CMake 空壳变量（`ECS_SYS_17..26` 全空仍列在 `ECS_SOURCE` + `source_group`）、重复登记、变量名不符；测试移出生产目录 | 结构 | ✅ **已处置（2026-10-14）**：**前两半实测不成立** —— `src/ecs/CMakeLists.txt` 现存 17 个 `ECS_SYS_*_FILES` 变量**全部非空**（且已无 `ECS_SYS_17..26` 这一批）、`ECS_SOURCE` 22 条**无重复**、`source_group` 未引用未定义变量（`ECS_INCLUDE_PATH` 由父级 CMake 提供）⇒ 空壳/重复登记当时或后续已被清掉；**真活部分 = 测试移出生产目录**：12 个 `Test*.cpp` + 2 个 `Probe*.cpp` 由 `src/ecs/support/` 迁到新目录 **`src/ecs/tests/`**（CMake 目标名与输出路径不变、ctest 标签不变），并同步 CMake 14 处路径 + 15 档文档 + 1 处示例注释 + 测试内针表（`TestCSMIncrementalPass` 扫的 `ProbeTransformDiagnostics.cpp` 路径）。判据：两配置重编 0 error、`ctest -L ecs` 11/11、CSM 两配置 rc=0、门 45/0 |

@@ -40,7 +40,7 @@
 | `mesh-shader-thread-model-and-loadvertexdata-conflicts.md` | Mesh Shader 迁移踩坑实录 | 关联代码 `src/ShaderGen/meshgen/` 整目录已删除；分支 `to_mesh_shader` / 提交 `ad547e843` 为一次性迁移记录，全仓无反向引用。 |
 | `annotation-vs-include-tree-assessment.md` | 「用静态 include 树取代注记驱动模块表」立项评估 | 档首自述已完成历史使命；评估对象（旧 ShaderGen 注记驱动模块表）随生成器废除而消失，现行方向见 `doc/shadergen-elimination-domain-fixed-architecture.md`。 |
 | `shadow-mask-and-hybrid-shadows-design.md` | 基于 ShadowMask 的多层次混合阴影架构 | 设计草案 / 预研规划；`ShadowMask` / `HybridShadow` 在 `inc/`+`src/`+`example/` 全部 0 命中；阴影路线已定为 CSM + 世界私有 `ShadowInfo`。 |
-| `render-target-standardization-design.md` | RenderTarget 标准化设计 | 档首「**别再按本文去实现**」：核心字段 `RenderGraph::Pass::renderTarget` 已整体删除（A3 `34af98709`），多 RT 权柄改为 `ECSContext::RenderTo()` + RenderPassOptions。 |
+| `render-target-standardization-design.md` | RenderTarget 标准化设计 | 档首「**别再按本文去实现**」：核心字段 `PhaseSlice::renderTarget` 已整体删除（A3 `34af98709`），多 RT 权柄改为 `ECSContext::RenderTo()` + RenderPassOptions。 |
 | `terrain-rendering-implementation-plan.md` | GPU-Driven 地形渲染实现方案（MeshShader / BDA / LOD） | 状态「设计定稿，未执行」，T1–T5 全未开工；`Terrain` 在代码中仅剩 `MaterialDomain.h` 一个枚举值，`ShaderLibrary/` 与 `example/` 下无任何地形实现。 |
 | `terrain-vulkan-standalone-experiment.md` | Vulkan 独立工程地形渲染实验方案 | 档首定位「为**独立 Vulkan 工程**（不依赖 ULRE）设计」，本仓从无该工程，不属于 ULRE 的进度面。 |
 

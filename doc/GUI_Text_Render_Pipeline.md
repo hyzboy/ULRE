@@ -16,7 +16,7 @@
   WorkManager (主循环: Tick + Render)
         │
 ECS 层 (ecs/)
-  ECSContext → RenderGraph → 按执行阶段调度 System
+  ECSContext → PhaseGraph → 按执行阶段调度 System
   Text 管线四阶段:
     TextCollectSystem → TextBuildSystem → TextSyncSystem → TextRenderSystem
         │
@@ -85,10 +85,10 @@ TextRenderPipeline 为三层 SSBO 各维护一对（buffer + 视图），三张�
 
 每帧渲染流程：
 1. **BeginManagedRenderFrame** — 获取 Swapchain 图像，`vkCmdBeginRendering`（Dynamic Rendering）
-2. **ExecuteRenderGraphPasses** — 遍历 RenderGraph 各 Pass，按 ExecutionPhase 调度 System
+2. **ExecutePhaseGraph** — 遍历 PhaseGraph 各 Pass，按 ExecutionPhase 调度 System
 3. **EndManagedRenderFrame** — 结束帧并提交
 
-核心调度在 `ECSContext::Render()`（`src/ecs/core/Context.cpp`）和 `RenderGraph`（`src/ecs/core/render/RenderGraph.cpp`）中。
+核心调度在 `ECSContext::Render()`（`src/ecs/core/Context.cpp`）和 `PhaseGraph`（`src/ecs/core/render/PhaseGraph.cpp`）中。
 
 ---
 
@@ -397,7 +397,7 @@ out_alpha = textColor.a * (top_a + shadow_a * (1 - top_a))
 | SDF 特效演示范例 | `example/Text/SDFTextEffects.cpp` |
 | 框架主循环 | `src/Work/WorkManager.cpp` |
 | ECS 渲染调度 | `src/ecs/core/Context.cpp` |
-| RenderGraph | `src/ecs/core/render/RenderGraph.cpp` |
+| PhaseGraph | `src/ecs/core/render/PhaseGraph.cpp` |
 | 默认系统注册 | `src/ecs/core/DefaultSystems.cpp` |
 | TextComponent | `inc/hgl/ecs/components/TextComponent.h` |
 | TextRenderPipeline（头） | `inc/hgl/ecs/support/text/TextRenderPipeline.h` |

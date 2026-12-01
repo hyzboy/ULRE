@@ -31,11 +31,11 @@
       "estimated_time_minutes": 10
     },
     {
-      "id": "rendergraph",
-      "name": "RenderGraph Usage",
-      "path": "SKILL_RENDERGRAPH_USAGE.md",
-      "description": "Create and use RenderGraph, define custom render pipelines",
-      "tags": ["rendergraph", "pipeline", "presets", "custom"],
+      "id": "phasegraph",
+      "name": "PhaseGraph Usage",
+      "path": "SKILL_PHASEGRAPH_USAGE.md",
+      "description": "Create and use PhaseGraph, define custom render pipelines",
+      "tags": ["phasegraph", "pipeline", "presets", "custom"],
       "difficulty": "intermediate",
       "estimated_time_minutes": 15
     },
@@ -95,7 +95,7 @@
     {
       "name": "Advanced Path",
       "description": "Deep dive into architecture and custom rendering",
-      "skills": ["skills-index", "execution-phase", "rendergraph", "add-render-component"],
+      "skills": ["skills-index", "execution-phase", "phasegraph", "add-render-component"],
       "estimated_time_hours": 3
     },
     {
@@ -124,11 +124,11 @@
       "requires": [],
       "outputs": ["API reference", "Usage patterns", "Examples"]
     },
-    "create_rendergraph": {
-      "description": "Create a custom RenderGraph for specific rendering needs",
-      "skill": "rendergraph",
+    "create_phasegraph": {
+      "description": "Create a custom PhaseGraph for specific rendering needs",
+      "skill": "phasegraph",
       "requires": ["execution-phase"],
-      "outputs": ["RenderGraph code", "Pass configuration", "Quality presets"]
+      "outputs": ["PhaseGraph code", "Pass configuration", "Quality presets"]
     }
   }
 }

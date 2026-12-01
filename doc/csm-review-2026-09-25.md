@@ -187,7 +187,7 @@ if (world && world->IsCurrentPassShadow())
 | T1 | 静态滚动缓存的前提（"静态物体永不变"）引擎不保证，也没有失效链（见 A3） | 要么补钩子，要么做成显式开关并写清适用域（无运行时静态变更的地形/城市）；否则是必还的技术债 |
 | T2 | 级联拟合用"包围球 + 正交方框"而非光空间 AABB | **有意识的交易**：换朝向无关半径（Test 5C 直接依赖），代价是纹素利用率（≈1.4–2× 边长浪费）。SKILL 应写明"为什么不收紧"，并把 AABB + 锚定补偿列为精度优化项 |
 | T3 | 4 张独立 D32F RT vs atlas / depth array | 16MB + 4 个 bindless 槽 + 每 RT 一套 pipeline 键控（`PrimitiveComponent.h` 的 `resolvedRuntimePipelineMap`）；SKILL §10 已列，优先级合理 |
-| T4 | 自动化 prepass 只在 `ECSContext::Render(dt, graph, pre_render)` 一条入口被驱动（`src/ecs/core/render/RenderGraph.cpp:171`） | 未来若新增/绕过帧入口，阴影会**静默不生效**（无断言无日志）。建议挂到 `BeginManagedRenderFrame` 并显式区分主帧/离屏帧，或入口缺失时告警 |
+| T4 | 自动化 prepass 只在 `ECSContext::Render(dt, graph, pre_render)` 一条入口被驱动（`src/ecs/core/render/PhaseGraph.cpp:171`） | 未来若新增/绕过帧入口，阴影会**静默不生效**（无断言无日志）。建议挂到 `BeginManagedRenderFrame` 并显式区分主帧/离屏帧，或入口缺失时告警 |
 | T5 | `ScenePipelineMode` 五个预留空壳 | 目前只有 `StandardLitCSM` 有实现；零兼容偏好下空壳会退化成死分支。建议未实现模式在 switch 里至少 `GLogWarning`/断言，避免调用方误以为已被托管；`Custom` 的语义（不插入任何 prepass）应进文档 |
 | T6 | CSM 塞进 `EnvironmentSystem` | 该系统原定位是"瘦转发层"（`.h:24-30`），现同时持有控制器、4 张 RT、bindless 句柄、光相机、掩码状态、pass 录制。建议抽 `MainLightShadowSystem` / `CSMShadowRuntime`，顺带用 RAII 成员一并解决 A2/A10 |
 | T7 | 引擎已有 `OffscreenWorld`（`depth_only` + `cull_mode`）而 CSM 手搓 RT | 二者其实都对（阴影 pass 必须复用主世界实体，不能另起 ECSContext），但文档没写"为什么不用 `OffscreenWorld`"，未来极易被误"统一"。SKILL 应补一句设计约束 |

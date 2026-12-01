@@ -27,11 +27,11 @@
 
 ## 二、 演进切入点：从哪里入手？
 
-### 2.1 依赖前置：稳定的相机深度与 RenderGraph Pass 拓扑
+### 2.1 依赖前置：稳定的相机深度与 PhaseGraph Pass 拓扑
 - **前置 1：Depth Prepass / G-Buffer 深度链**  
   屏幕空间技术依赖从深度图反推世界坐标 $P_{world}$。必须确保在执行光照之前，主视口已具有完整的 Early-Z / Camera Depth。
-- **前置 2：RenderGraph 拆分管线**  
-  RenderGraph 需建立明确的前后依赖关系：
+- **前置 2：PhaseGraph 拆分管线**  
+  PhaseGraph 需建立明确的前后依赖关系：
   ```
   [Depth PrePass] ──> 输出 Camera Depth
           ↓
@@ -110,7 +110,7 @@ $$\text{ShadowMask}_{\text{final}} = \min(\text{ContactShadow}, \min(\text{Capsu
 ## 五、 推荐的分阶段实施路线图
 
 * **阶段 1：ShadowMask 基础骨架搭建与 CSM 剥离**
-  * 在 RenderGraph 中挂接 `ScreenShadowMaskPass`，输入现有 CSM Depth Array。
+  * 在 PhaseGraph 中挂接 `ScreenShadowMaskPass`，输入现有 CSM Depth Array。
   * 表面材质 Shader 改造：移除材质内 PCF 计算，改为采样 ShadowMask 单通道遮罩。
   * 验证画面与现有 CSM 渲染完全一致。
 * **阶段 2：引入屏幕空间接触阴影 (Contact Shadows)**

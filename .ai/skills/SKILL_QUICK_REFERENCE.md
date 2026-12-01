@@ -9,7 +9,7 @@
 | 添加新系统类型（如SkySphere） | [SKILL_ADD_NEW_RENDER_COMPONENT.md](SKILL_ADD_NEW_RENDER_COMPONENT.md) | 20 min |
 | 理解系统分组和启用机制 | [SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md](SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md) | 15 min |
 | 选择ExecutionPhase和依赖关系 | [SKILL_EXECUTION_PHASE_ORDERING.md](SKILL_EXECUTION_PHASE_ORDERING.md) | 10 min |
-| 创建自定义RenderGraph流程 | [SKILL_RENDERGRAPH_USAGE.md](SKILL_RENDERGRAPH_USAGE.md) | 15 min |
+| 创建自定义PhaseGraph流程 | [SKILL_PHASEGRAPH_USAGE.md](SKILL_PHASEGRAPH_USAGE.md) | 15 min |
 
 ---
 
@@ -46,7 +46,7 @@
 □ 6. 更新自适应检测 (可选, 5 min)
    □ 在 SceneStats 中添加 bool has{Element}
    □ 在 GatherSceneStats() 中检测该Component
-   □ 在 CreateAdaptiveRenderGraph() 中启用/禁用
+   □ 在 CreateAdaptivePhaseGraph() 中启用/禁用
 
 □ 7. 编译 (varies)
    □ cmake --build . --target ULRE.ECS
@@ -129,18 +129,18 @@ void DefaultSystemsCP::Setup(ECSContext& context) {
 
 ### 自动检测
 ```cpp
-// src/ecs/core/render/RenderGraph.cpp - 在GatherSceneStats()中添加
+// src/ecs/core/render/PhaseGraph.cpp - 在GatherSceneStats()中添加
 std::vector<std::shared_ptr<MyElementComponent>> elements;
 context->GetComponents<MyElementComponent>(elements);
 stats.hasMyElement = !elements.empty();
 
-// inc/hgl/ecs/core/render/RenderGraph.h
+// inc/hgl/ecs/core/render/PhaseGraph.h
 struct SceneStats {
     // ... 现有字段 ...
     bool hasMyElement = false;
 };
 
-// src/ecs/core/render/RenderGraph.cpp - 在CreateAdaptiveRenderGraph()中添加
+// src/ecs/core/render/PhaseGraph.cpp - 在CreateAdaptivePhaseGraph()中添加
 context->SetElementTypeSystemsEnabled("MyElement", stats.hasMyElement);
 ```
 
@@ -193,7 +193,7 @@ for (auto& sys : systems) {
     printf("%s: enabled=%d\n", sys->GetName().c_str(), sys->IsEnabled());
 }
 
-// 查看RenderGraph
+// 查看PhaseGraph
 const auto& passes = graph.GetPasses();
 printf("Pass count: %zu\n", passes.size());
 ```
@@ -263,7 +263,7 @@ std::vector<std::shared_ptr<ParticleComponent>> particles;
 context->GetComponents<ParticleComponent>(particles);
 stats.hasParticles = !particles.empty();
 
-// 在CreateAdaptiveRenderGraph()中
+// 在CreateAdaptivePhaseGraph()中
 context->SetElementTypeSystemsEnabled("Particle", stats.hasParticles);
 ```
 
@@ -289,7 +289,7 @@ void SetQualityPreset(ECSContext* context, QualityLevel level) {
 
 // 应用预设
 SetQualityPreset(context, QualityLevel::High);
-context->InvalidateAdaptiveRenderGraph();  // 重新生成
+context->InvalidateAdaptivePhaseGraph();  // 重新生成
 ```
 
 ---
@@ -310,11 +310,11 @@ context->InvalidateAdaptiveRenderGraph();  // 重新生成
 │   └── 添加新ExecutionPhase值
 ├── src/ecs/core/DefaultSystems.cpp
 │   └── 在Setup()中注册
-├── inc/hgl/ecs/core/render/RenderGraph.h
+├── inc/hgl/ecs/core/render/PhaseGraph.h
 │   └── SceneStats添加bool字段 (可选)
-├── src/ecs/core/render/RenderGraph.cpp
+├── src/ecs/core/render/PhaseGraph.cpp
 │   ├── GatherSceneStats()添加检测 (可选)
-│   └── CreateAdaptiveRenderGraph()添加启用 (可选)
+│   └── CreateAdaptivePhaseGraph()添加启用 (可选)
 ```
 
 ---
@@ -361,11 +361,11 @@ if (has_component)
 - `SKILL_ADD_NEW_RENDER_COMPONENT.md` - 详细流程
 - `SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md` - API和模式
 - `SKILL_EXECUTION_PHASE_ORDERING.md` - 执行阶段设计
-- `SKILL_RENDERGRAPH_USAGE.md` - 图配置和预设
+- `SKILL_PHASEGRAPH_USAGE.md` - 图配置和预设
 
 源码参考：
 - `inc/hgl/ecs/core/entity/ComponentRow.h` - Component基类
 - `inc/hgl/ecs/core/System.h` - System基类和ExecutionPhase
 - `inc/hgl/ecs/core/Context.h` - ECSContext API
-- `inc/hgl/ecs/core/render/RenderGraph.h` - RenderGraph数据结构
-- `src/ecs/core/render/RenderGraph.cpp` - RenderGraph实现
+- `inc/hgl/ecs/core/render/PhaseGraph.h` - PhaseGraph数据结构
+- `src/ecs/core/render/PhaseGraph.cpp` - PhaseGraph实现

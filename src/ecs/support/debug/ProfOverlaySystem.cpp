@@ -3,7 +3,7 @@
 #include<hgl/color/Color4ub.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/ecs/core/Context.h>
-#include<hgl/ecs/core/render/RenderGraph.h>
+#include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
@@ -56,7 +56,7 @@ namespace hgl::ecs
         : RenderSystem("ProfOverlay")
     {
         // 必须用 tick 相位：普通 System 的 Update 只由 Tick(tick 执行列表) 或
-        // RenderGraph pass 范围派发；渲染相位 RenderDebug 不在任何 pass 范围内 ⇒ 永不执行。
+        // PhaseGraph pass 范围派发；渲染相位 RenderDebug 不在任何 pass 范围内 ⇒ 永不执行。
         SetExecutionPhase(ExecutionPhase::TickPostCamera);
     }
 

@@ -11,12 +11,12 @@
 >   `inc/hgl/ecs/systems/render/*/` 里的真实系统为准。
 
 ## 目标
-为游戏添加新的渲染元素类型（如SkySphere、Particle、Decal、Terrain等），并自动集成到自适应RenderGraph中。
+为游戏添加新的渲染元素类型（如SkySphere、Particle、Decal、Terrain等），并自动集成到自适应PhaseGraph中。
 
 ## 前置知识
 - Component系统基础：继承自`hgl::ecs::Component`
 - System执行顺序由`ExecutionPhase`定义，通过`SetRenderElementType()`分组
-- RenderGraph通过`context->SetElementTypeSystemsEnabled(elementType, hasComponent)`启用/禁用系统组
+- PhaseGraph通过`context->SetElementTypeSystemsEnabled(elementType, hasComponent)`启用/禁用系统组
 
 ## 工作流程
 
@@ -231,7 +231,7 @@ void RegisterBuiltinSystemGroupInstallers() {
 
 ### 5️⃣ **更新GatherSceneStats**（如需要自动检测）
 
-在 `src/ecs/core/render/RenderGraph.cpp` 中添加检测：
+在 `src/ecs/core/render/PhaseGraph.cpp` 中添加检测：
 
 ```cpp
 SceneStats GatherSceneStats(ECSContext* context) {
@@ -247,10 +247,10 @@ SceneStats GatherSceneStats(ECSContext* context) {
 }
 ```
 
-然后在 `SceneStats` 结构中添加字段，`CreateAdaptiveRenderGraph()` 中添加启用/禁用：
+然后在 `SceneStats` 结构中添加字段，`CreateAdaptivePhaseGraph()` 中添加启用/禁用：
 
 ```cpp
-// inc/hgl/ecs/core/render/RenderGraph.h
+// inc/hgl/ecs/core/render/PhaseGraph.h
 struct SceneStats {
     bool hasPrimitives = false;
     bool hasText = false;
@@ -259,8 +259,8 @@ struct SceneStats {
     bool hasMyElement = false;  // ✅ 新增
 };
 
-// src/ecs/core/render/RenderGraph.cpp
-RenderGraph CreateAdaptiveRenderGraph(ECSContext* context) {
+// src/ecs/core/render/PhaseGraph.cpp
+PhaseGraph CreateAdaptivePhaseGraph(ECSContext* context) {
     // ...
     context->SetElementTypeSystemsEnabled("MyElement", stats.hasMyElement);
     // ...
@@ -270,7 +270,7 @@ RenderGraph CreateAdaptiveRenderGraph(ECSContext* context) {
 **CheckList:**
 - [ ] 在 `SceneStats` 中添加对应字段
 - [ ] 在 `GatherSceneStats()` 中实现检测逻辑
-- [ ] 在 `CreateAdaptiveRenderGraph()` 中添加启用/禁用调用
+- [ ] 在 `CreateAdaptivePhaseGraph()` 中添加启用/禁用调用
 - [ ] （可选）添加诊断日志
 
 ---
@@ -335,7 +335,7 @@ A: 需要。在 `System.h` 中的 `ExecutionPhase enum` 中添加。建议遵循
 **Q: 如何测试新系统是否工作？**  
 A: 
 1. 创建测试场景，添加对应Component
-2. 运行 `CreateAdaptiveRenderGraph(context)`
+2. 运行 `CreateAdaptivePhaseGraph(context)`
 3. 检查系统是否被启用：`GetSystemsByElementType("MyElement")` 应返回系统列表
 4. 检查日志："Enabling MyElement system group"
 
@@ -345,5 +345,5 @@ A:
 
 - `inc/hgl/ecs/components/GeometryData.h` - Component示例
 - `src/ecs/systems/render/collect/RenderCollectSystem.cpp` - 多系统示例
-- `src/ecs/core/render/RenderGraph.cpp` - 自适应图实现
+- `src/ecs/core/render/PhaseGraph.cpp` - 自适应图实现
 - `inc/hgl/ecs/core/System.h` - ExecutionPhase定义

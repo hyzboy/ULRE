@@ -32,7 +32,7 @@ namespace hgl::ecs
     void ECSContext::Render(float deltaTime, const std::function<void(float)> &pre_render)
     {
         auto &topology = render_runner.GetMainFrameTopology();
-        auto &cache = render_runner.GetAdaptiveGraphCache();
+        auto &cache = render_runner.GetAdaptivePhaseGraphCache();
         auto *graphics_context = Environment().GetGraphicsContext();
         topology.BeginFrame(graphics_context ? graphics_context->GetGlobalSSBOBufferRegistry() : nullptr);
 
@@ -42,7 +42,7 @@ namespace hgl::ecs
             const uint64_t current_hash = stats.GetHash();
 
             if (cache.NeedsRebuild(current_hash))
-                cache.Store(current_hash, CreateAdaptiveRenderGraph(this, stats));
+                cache.Store(current_hash, CreateAdaptivePhaseGraph(this, stats));
 
             cache.MarkClean();
         }

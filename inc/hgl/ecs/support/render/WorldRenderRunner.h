@@ -8,7 +8,7 @@
 #include <hgl/ecs/core/render/FixedPathConfig.h>
 #include <hgl/ecs/core/RenderPassScopeState.h>
 #include <hgl/ecs/core/MainFrameTopologyState.h>
-#include <hgl/ecs/core/AdaptiveRenderGraphCache.h>
+#include <hgl/ecs/core/AdaptivePhaseGraphCache.h>
 #include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
@@ -78,7 +78,7 @@ namespace hgl::ecs
         void FreezeFixedPathSnapshot();
         /// 由当前上下文目标构造固定路径目标事实（无目标时 available=false）。
         FixedPathTargetFacts BuildFixedPathTargetFacts() const;
-        mutable AdaptiveRenderGraphCache adaptive_graph_cache;
+        mutable AdaptivePhaseGraphCache adaptive_phase_graph_cache;
 
     public:
         explicit WorldRenderRunner(ECSContext *ctx = nullptr);
@@ -112,8 +112,8 @@ namespace hgl::ecs
         MainFrameTopologyState &GetMainFrameTopology() { return main_frame_topology; }
         const MainFrameTopologyState &GetMainFrameTopology() const { return main_frame_topology; }
 
-        AdaptiveRenderGraphCache &GetAdaptiveGraphCache() const { return adaptive_graph_cache; }
-        void MarkSceneStructureDirty() const { adaptive_graph_cache.MarkDirty(); }
+        AdaptivePhaseGraphCache &GetAdaptivePhaseGraphCache() const { return adaptive_phase_graph_cache; }
+        void MarkSceneStructureDirty() const { adaptive_phase_graph_cache.MarkDirty(); }
         void InvalidateCullHistory();
 
         void SetScenePipelineMode(ScenePipelineMode mode);
