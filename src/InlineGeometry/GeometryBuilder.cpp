@@ -1,27 +1,58 @@
 ﻿#include<hgl/graph/geo/GeometryBuilder.h>
-#include<hgl/graph/VKGeometry.h>
+#include<hgl/graph/geo/VKGeometry.h>
 
 namespace hgl::graph::inline_geometry
 {
     GeometryBuilder::GeometryBuilder(GeometryCreater *pc)
         : creater(pc)
-        , vp(nullptr)
-        , np(nullptr)
-        , tp(nullptr)
-        , tcp(nullptr)
     {
         if(!pc)
             return;
 
-        // 初始化VAB映射
-        VABMapFloat vertex   (pc->GetVABMap(VAN::Position), VF_V3F);
-        VABMapFloat normal   (pc->GetVABMap(VAN::Normal),   VF_V3F);
-        VABMapFloat tangent  (pc->GetVABMap(VAN::Tangent),  VF_V3F);
-        VABMapFloat tex_coord(pc->GetVABMap(VAN::TexCoord), VF_V2F);
+        // 绑定 TypedArrayView 到 VAB
+        VertexAttribBuffer *vab;
+        const int32_t vertex_offset = pc->GetVertexOffset();
+        const uint32_t vertex_count = pc->GetVertexCount();
 
-        vp  = vertex;
-        np  = normal;
-        tp  = tangent;
-        tcp = tex_coord;
+        vab = pc->GetVAB(VAN::Position);
+        if(vab)
+        {
+            // 位置压缩分派：RG16i（R16G16_SINT）→ int16×2；否则 V3F
+            if(vab->GetFormat() == VK_FORMAT_R16G16_SINT)
+                accessor_position_2i16.Bind(vab, vertex_offset, vertex_count);
+            else
+                accessor_position.Bind(vab, vertex_offset, vertex_count);
+        }
+
+        vab = pc->GetVAB(VAN::Normal);
+        if(vab)
+        {
+            // 压缩格式分派：RG8（R8G8_UNORM）→ uint8 量化；RG16F → 半浮点；V3F → 3f
+            if(vab->GetFormat() == VK_FORMAT_R8G8_UNORM)
+                accessor_normal_2u8.Bind(vab, vertex_offset, vertex_count);
+            else if(vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT)
+                accessor_normal_2hf.Bind(vab, vertex_offset, vertex_count);
+            else
+                accessor_normal.Bind(vab, vertex_offset, vertex_count);
+        }
+
+        vab = pc->GetVAB(VAN::Tangent);
+        if(vab && vab->GetFormat() == VK_FORMAT_R32G32B32A32_SFLOAT)
+            accessor_tangent_4f.Bind(vab, vertex_offset, vertex_count);   // 切线唯一格式 V4F（含 w）
+
+        vab = pc->GetVAB(VAN::TexCoord);
+        if(vab)
+        {
+            // UV 压缩格式分派：RG16F（R16G16_SFLOAT）→ half×2；否则 V2F
+            if(vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT)
+                accessor_texcoord_2hf.Bind(vab, vertex_offset, vertex_count);
+            else
+                accessor_texcoord.Bind(vab, vertex_offset, vertex_count);
+        }
+    }
+
+    GeometryBuilder::~GeometryBuilder()
+    {
+        // TypedArrayView 自动管理生命周期，无需手动清理
     }
 }

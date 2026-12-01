@@ -1,124 +1,164 @@
-﻿#include<hgl/WorkObject.h>
-#include<hgl/graph/RenderFramework.h>
+#include<hgl/framework/WorkObject.h>
+#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/graph/module/SwapchainModule.h>
-#include<hgl/graph/VKRenderTarget.h>
-#include<hgl/graph/VKMaterialInstance.h>
-#include<hgl/graph/GeometryCreater.h>
-#include<hgl/graph/VKRenderTargetSwapchain.h>
+#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/graph/geo/GeometryCreater.h>
+#include<hgl/graph/asset/GeometryAssetRegistry.h>
+#include<hgl/graph/asset/GeometryAsset.h>
+#include<hgl/graph/asset/MaterialDataBlockRegistry.h>
+#include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/font/TextRender.h>
+#include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/time/Time.h>
+#include<hgl/utf.h>
+#include<hgl/log/Log.h>
 //#include<iostream>
 
 namespace hgl
 {
-    WorkObject::WorkObject(graph::RenderFramework *rf,graph::SceneRenderer *r)
+    void WorkObject::SetECSContext(ecs::ECSContext *ctx)
     {
-        if(!r)
-            scene_renderer=rf->GetDefaultSceneRenderer();
-
-        OnSceneRendererChange(rf,scene_renderer);
+        world = ctx;
     }
 
-    WorkObject::~WorkObject()
+    const graph::mtl::MaterialRecipe *WorkObject::GetRecipe(const char *name)
     {
+        auto *graphics = GetGraphicsContext();
+        if (!graphics)
+        {
+            GLogError(u8"[WorkObject] 无法查找材质配方：GraphicsContext 未就绪 recipe=%s",
+                      name ? name : "<null>");
+            return nullptr;
+        }
+        return graphics->FindOrLoadMaterialRecipe(name);
     }
 
-    void WorkObject::OnSceneRendererChange(graph::RenderFramework *rf,graph::SceneRenderer *r)
+    const graph::GeometryAsset *WorkObject::GetGeometryAsset(const char *uri,
+                                                             const graph::GeometryVertexFormat *format_override)
     {
-        if(!rf)
+        auto *graphics = GetGraphicsContext();
+        if (!graphics)
         {
-            render_framework=nullptr;
+            GLogError(u8"[WorkObject] 无法解析几何 URI：GraphicsContext 未就绪 uri=%s",
+                      uri ? uri : "<null>");
+            return nullptr;
         }
 
-        if(!rf||!r)
+        if (!uri || !uri[0])
         {
-            return;
+            GLogError(u8"[WorkObject] 无法解析几何 URI：URI 为空");
+            return nullptr;
         }
 
-        render_framework=rf;
+        return graphics->GetGeometryAssetRegistry()->GetOrLoadURI(ToOSString(uri), format_override);
+    }
 
-        world=rf->GetDefaultWorld();
-        scene_renderer=rf->GetDefaultSceneRenderer();
+    graph::Geometry *WorkObject::GetGeometry(const char *uri,
+                                             const graph::GeometryVertexFormat *format_override)
+    {
+        const graph::GeometryAsset *asset = GetGeometryAsset(uri, format_override);
+
+        return asset ? asset->GetGeometry() : nullptr;
+    }
+
+    graph::GeometryAssetRegistry *WorkObject::GetGeometryAssetRegistry()const
+    {
+        auto *graphics = GetGraphicsContext();
+        return graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
+    }
+
+    bool WorkObject::GetMaterialDataBinding(const char *uri, const uint32_t row_index,
+                                            graph::GlobalSSBOBinding &out)
+    {
+        if (!uri || !uri[0])
+        {
+            GLogError(u8"[WorkObject] 无法解析数据块 URI：URI 为空");
+            return false;
+        }
+
+        auto *graphics = GetGraphicsContext();
+        if (!graphics)
+        {
+            GLogError(u8"[WorkObject] 无法解析数据块 URI：GraphicsContext 未就绪 uri=%s", uri);
+            return false;
+        }
+
+        auto *blocks = graphics->GetMaterialDataBlockRegistry();
+        if (!blocks)
+        {
+            GLogError(u8"[WorkObject] 无法解析数据块 URI：MaterialDataBlockRegistry 未就绪 uri=%s", uri);
+            return false;
+        }
+
+        return blocks->GetRowBinding(GetManager<graph::GlobalSSBOBufferRegistry>(),
+                                     ToOSString(uri), row_index, out);
+    }
+
+    bool WorkObject::LoadRecipeFile(const OSString &path)
+    {
+        auto *graphics = GetGraphicsContext();
+        return graphics && graphics->LoadMaterialRecipeFile(path);
+    }
+
+    bool WorkObject::LoadRecipeDirectory(const OSString &path)
+    {
+        auto *graphics = GetGraphicsContext();
+        return graphics && graphics->LoadMaterialRecipeDirectory(path);
+    }
+
+    void WorkObject::SetClearColor(const Color4f &color)
+    {
+        // 清屏色唯一权威在渲染目标上（RenderTargetDesc::clear_color）。
+        // 写主世界绑定的 RT；world 未就绪时丢弃（Init 前不应设置）。
+        if (world)
+            if (auto *rt = world->Environment().GetRenderTarget())
+                rt->SetClearColor(color);
+    }
+
+    const VkExtent2D *WorkObject::GetExtent()
+    {
+        if (world)
+        {
+            auto target = world->Environment().GetRenderTarget();
+            return target ? &target->GetExtent() : nullptr;
+        }
+
+        return nullptr;
+    }
+
+    const graph::ViewportInfo *WorkObject::GetViewportInfo() const
+    {
+        if (world)
+        {
+            auto camera_system = world->GetSystem<ecs::CameraSystem>();
+            if (camera_system)
+                return camera_system->GetViewportInfo();
+
+            auto target = world->Environment().GetRenderTarget();
+            return target ? target->GetViewportInfo() : nullptr;
+        }
+
+        return nullptr;
+    }
+
+    const math::Vector2i *WorkObject::GetMouseCoord() const
+    {
+        if (!world)
+            return nullptr;
+
+        auto input_system = world->GetSystem<ecs::InputSystem>();
+        return input_system ? &input_system->GetMouseCoord() : nullptr;
     }
 
     void WorkObject::Tick(double delta)
     {
-        if(scene_renderer)
-            scene_renderer->Tick(delta);
+        if (world)
+            world->Tick(static_cast<float>(delta));
     }
 
-    void WorkObject::Render(double delta_time)
-    {
-        if(!scene_renderer)
-        {
-            //std::cerr<<"WorkObject::Render,scene_renderer=nullptr"<<std::endl;
-            return;
-        }
+    // WorkObject::OnRenderPass：渲染帧内录制钩子（BeginRenderPass 之后、
+    // 系统绘制之前），基类无操作。
 
-        //std::cout<<"WorkObject::Render begin, render_dirty="<<(render_dirty?"true":"false")<<std::endl;
-
-        if(render_dirty)
-        {
-            scene_renderer->RenderFrame();
-
-            render_dirty=false;
-        }
-
-        scene_renderer->Submit();
-
-        //std::cout<<"WorkObject::Render End"<<std::endl;
-    }
-
-    graph::Texture2D *WorkObject::LoadTexture2D(const OSString &filename,bool auto_mipmap)
-    {
-        if(filename.IsEmpty())
-            return(nullptr);
-
-        auto tm=GetTextureManager();
-
-        if(!tm)
-        {
-            //hgl::LogError(OS_TEXT("WorkObject::LoadTexture2D,GetTextureManager() is nullptr!"));
-            return(nullptr);
-        }
-
-        return tm->LoadTexture2D(filename,auto_mipmap);
-    }
-
-    graph::TextureCube *WorkObject::LoadTextureCube(const OSString &filename,bool auto_mipmaps)
-    {
-        if(filename.IsEmpty())
-            return(nullptr);
-
-        auto tm=GetTextureManager();
-
-        if(!tm)return(nullptr);
-
-        return tm->LoadTextureCube(filename,auto_mipmaps);
-    }
-
-    graph::Texture2DArray * WorkObject::CreateTexture2DArray(const AnsiString &name,const uint32_t width,const uint32_t height,const uint32_t layer,const VkFormat &fmt,bool auto_mipmaps)
-    {
-        if(name.IsEmpty())
-            return(nullptr);
-
-        auto tm=GetTextureManager();
-
-        if(!tm)return(nullptr);
-
-        return tm->CreateTexture2DArray(name,width,height,layer,fmt,auto_mipmaps);
-    }
-
-    bool WorkObject::LoadTexture2DArray(graph::Texture2DArray *tex_array,const uint32_t layer,const OSString &filename)
-    {
-        if(!tex_array||filename.IsEmpty())
-            return(false);
-
-        auto tm=GetTextureManager();
-
-        if(!tm)return(false);
-
-        return tm->LoadTexture2DArray(tex_array,layer,filename);
-    }
-}//namespcae hgl
+    // Resource helpers removed. Use RenderContext/GraphicsContext directly.
+}//namespace hgl

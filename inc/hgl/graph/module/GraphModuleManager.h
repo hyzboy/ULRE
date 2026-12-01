@@ -1,33 +1,41 @@
 ﻿#pragma once
 
-#include<hgl/graph/VK.h>
-#include<hgl/type/Map.h>
+#include<hgl/vk/VK.h>
+#include<hgl/type/UnorderedMap.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
+
+class GraphModule;
+class GraphicsContext;
 
 class GraphModuleManager
 {
-    RenderFramework *render_framework;
+    GraphicsContext *graphics_context=nullptr;
 
 protected:
 
-    ArrayList<GraphModule *> module_list;
-    Map<size_t,GraphModule *> module_map;
+    ValueArray<GraphModule *> module_list;
+    UnorderedMap<size_t,GraphModule *> module_map;
 
 public:
 
-    GraphModuleManager(RenderFramework *rf){render_framework=rf;}
+    GraphModuleManager()=default;
 
     virtual ~GraphModuleManager();
-    
+
 public:
 
-    RenderFramework *   GetRenderFramework  ()const{return render_framework;}                                           ///<取得渲染框架
+    GraphicsContext *   GetGraphicsContext  ()const{return graphics_context;}                                          ///<取得GraphicsContext
+    void                SetGraphicsContext  (GraphicsContext *gc);                                                    ///<设置GraphicsContext
     VulkanDevice *      GetDevice           ()const;                                                                    ///<取得GPU设备
 
 public:
 
-    GraphModule *   Get(const size_t type_hash)   {return GetObjectFromMap(module_map,type_hash);}                     ///<取得指定类型的模块
+    GraphModule *   Get(const size_t type_hash)
+    {
+        GraphModule** ptr = module_map.GetValuePointer(type_hash);
+        return ptr ? *ptr : nullptr;
+    }                     ///<取得指定类型的模块
     template<typename T>
     T *             Get()                         {return((T *)Get(typeid(T).hash_code()));}                            ///<取得指定类型的模块
 
@@ -45,7 +53,10 @@ public:
         if(Contains<T>())
             return Get<T>();
 
-        T *result=new T(render_framework);
+        T *result=new T(graphics_context);
+
+        if(graphics_context)
+            result->SetGraphicsContext(graphics_context);
 
         Register(result);
 
@@ -53,4 +64,4 @@ public:
     }
 };//class GraphModuleManager
 
-VK_NAMESPACE_END
+}//namespace hgl::graph

@@ -1,4 +1,4 @@
-#include "InlineGeometryCommon.h"
+﻿#include "InlineGeometryCommon.h"
 
 namespace hgl::graph::inline_geometry
 {
@@ -10,11 +10,11 @@ namespace hgl::graph::inline_geometry
 
         if(!pc)return(nullptr);
 
-        if(!pc->Init("Axis",6,0))
+        if(!pc->Init("Axis",6,0))   // 非索引几何：无 IBO（gl_VertexIndex 直通）
             return(nullptr);
 
-        VABMap3f vertex(pc->GetVABMap(VAN::Position));
-        VABMap4f color(pc->GetVABMap(VAN::Color));
+        auto vertex = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Position);
+        auto color  = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Color);
 
         if(!vertex.IsValid()||!color.IsValid())
             return(nullptr);
@@ -38,7 +38,7 @@ namespace hgl::graph::inline_geometry
         const float points[]={  -0.5,-0.5, 0.5,     0.5,-0.5,0.5,   0.5,-0.5,-0.5,  -0.5,-0.5,-0.5,
                                 -0.5, 0.5, 0.5,     0.5, 0.5,0.5,   0.5, 0.5,-0.5,  -0.5, 0.5,-0.5};
 
-        const uint16 indices[]={
+        const uint32 indices[]={
             0,1,    1,2,    2,3,    3,0,
             4,5,    5,6,    6,7,    7,4,
             0,4,    1,5,    2,6,    3,7
@@ -46,8 +46,10 @@ namespace hgl::graph::inline_geometry
 
         if(!pc)return(nullptr);
 
-        if(!pc->Init("BoundingBox",8,24,IndexType::U16))
+        if(!pc->Init("BoundingBox",8,24,IndexType::U32))
             return(nullptr);
+
+        pc->SetMeshletBuildEnabled(false);
 
         if(!pc->WriteVAB(VAN::Position,VF_V3F,points))
             return(nullptr);
@@ -56,7 +58,7 @@ namespace hgl::graph::inline_geometry
         {
             RANGE_CHECK_RETURN_NULLPTR(cci->color_type);
 
-            VABMap4f color(pc->GetVABMap(VAN::Color));
+            auto color = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Color);
 
             if(color.IsValid())
             {
@@ -68,7 +70,8 @@ namespace hgl::graph::inline_geometry
             }
         }
 
-        pc->WriteIBO<uint16>(indices);
+        if(!pc->WriteIBO<uint32>(indices))
+            return nullptr;
 
         return pc->CreateWithAABB(
             math::Vector3f(-0.5,-0.5,-0.5),
@@ -84,22 +87,25 @@ namespace hgl::graph::inline_geometry
         const uint numberVertices=(row+1)*(col+1);
         const uint numberIndices=row*col*6;
 
-        if(!pc->Init("SquareArray",numberVertices,numberIndices,IndexType::U16))
+        if(!pc->Init("SquareArray",numberVertices,numberIndices,IndexType::U32))
             return(nullptr);
 
         {
-            VABMap2u8 vertex(pc->GetVABMap(VAN::Position),VF_V2U8);       //顶点坐标使用 uint8
+            auto vertex = pc->GetTypedArrayView<TypedArrayView2u8>(VAN::Position);  //顶点坐标使用 uint8
 
             if(!vertex.IsValid())
                 return(nullptr);
 
             for(uint i=0;i<=row;i++)
                 for(uint j=0;j<=col;j++)
+                {
                     vertex->Write(j,i);
+                    pc->RecordMeshletPosition(static_cast<float>(j), static_cast<float>(i), 0.0f);
+                }
         }
 
         {
-            IBTypeMap<uint16> ib_map(pc->GetIBMap());
+            auto ib_map = pc->GetIndexAccessor<uint16>();
 
             uint16 *tp=ib_map;
 

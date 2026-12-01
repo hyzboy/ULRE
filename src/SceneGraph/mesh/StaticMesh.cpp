@@ -1,6 +1,6 @@
 ﻿#include <hgl/graph/mesh/StaticMesh.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
 
 StaticMesh::StaticMesh()
 {
@@ -11,23 +11,21 @@ StaticMesh::~StaticMesh()
 }
 
 // Primitive 管理
-Primitive *StaticMesh::CreatePrimitive(Geometry *geometry, MaterialInstance *mi, Pipeline *p)
+Primitive *StaticMesh::CreatePrimitive(Geometry *geometry, ShaderProgram *material, Pipeline *p)
 {
-    if(!geometry || !mi || !p)
+    if(!geometry || !material)
         return nullptr;
 
-    Primitive *sm = DirectCreatePrimitive(geometry, mi, p);
+    Primitive *sm = DirectCreatePrimitive(geometry, material, p);
     if(!sm)
         return nullptr;
 
     primitive_list.Add(sm);
 
-    // 跟踪资源
     geometry_set.Add(geometry);
-    mat_inst_set.Add(mi);
-    pipeline_set.Add(p);
+    if(p)
+        pipeline_set.Add(p);
 
-    // 累积包围盒
     RefreshBoundingVolumes();
     return sm;
 }
@@ -41,7 +39,6 @@ bool StaticMesh::AddPrimitive(Primitive *sm)
 
     // 跟踪资源
     geometry_set.Add(sm->GetGeometry());
-    if (auto mi = sm->GetMaterialInstance()) mat_inst_set.Add(mi);
     if (auto pl = sm->GetPipeline())         pipeline_set.Add(pl);
 
     RefreshBoundingVolumes();
@@ -53,7 +50,7 @@ void StaticMesh::RemovePrimitive(Primitive *sm)
     if(!sm) return;
 
     // 先从列表删除并释放该 Mesh
-    primitive_list.DeleteByValueOwn(sm);
+    primitive_list.Remove(sm);
 
     // 资源集合可能需要重建（避免误删共享资源复杂性）
     RebuildResourceSets();
@@ -63,11 +60,10 @@ void StaticMesh::RemovePrimitive(Primitive *sm)
 
 void StaticMesh::ClearPrimitives()
 {
-    primitive_list.Clear();   // ObjectList::Clear 会负责 delete 其中的 Mesh*
+    primitive_list.Clear();   // ManagedArray::Clear 会负责 delete 其中的 Mesh*
 
     // 清空集合
     geometry_set.Clear();
-    mat_inst_set.Clear();
     pipeline_set.Clear();
 
     bounding_volumes.Clear();
@@ -122,7 +118,6 @@ void StaticMesh::RefreshBoundingVolumes()
 void StaticMesh::RebuildResourceSets()
 {
     geometry_set.Clear();
-    mat_inst_set.Clear();
     pipeline_set.Clear();
 
     for(Primitive *sm : primitive_list)
@@ -130,10 +125,16 @@ void StaticMesh::RebuildResourceSets()
         if(!sm)
             continue;
 
-        if (auto geom = sm->GetGeometry())          geometry_set.Add(geom);
-        if (auto mi   = sm->GetMaterialInstance())  mat_inst_set.Add(mi);
-        if (auto p    = sm->GetPipeline())          pipeline_set.Add(p);
+        if (auto geom = sm->GetGeometry()) geometry_set.Add(geom);
+        if (auto p    = sm->GetPipeline()) pipeline_set.Add(p);
     }
 }
 
-VK_NAMESPACE_END
+int32_t StaticMesh::AddNode(StaticMeshNode &&node)
+{
+    const int32_t idx = static_cast<int32_t>(nodes_.size());
+    nodes_.push_back(std::move(node));
+    return idx;
+}
+
+}//namespace hgl::graph

@@ -1,0 +1,249 @@
+#include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
+#include <hgl/Macro.h>
+#include <hgl/log/Log.h>
+#include <hgl/type/MemoryUtil.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/buffer/DeviceBuffer.h>
+
+namespace hgl::ecs
+{
+    namespace
+    {
+        uint64_t Align16(const uint64_t value)
+        {
+            return (value + 15u) & ~uint64_t(15u);
+        }
+    }
+
+    bool PartHistoryVisibilityLayout::Calculate(
+        const uint32_t entity_capacity,
+        const uint32_t part_row_capacity,
+        PartHistoryVisibilityLayout &out)
+    {
+        out = {};
+        if(entity_capacity == 0u || part_row_capacity == 0u)
+            return false;
+
+        const uint64_t fast_word_count =
+            uint64_t(entity_capacity) * kFastWordsPerEntity;
+        const uint64_t overflow_words_per_entity =
+            (uint64_t(part_row_capacity) + 31u) / 32u;
+        const uint64_t overflow_word_count =
+            uint64_t(entity_capacity) * overflow_words_per_entity;
+        const uint64_t fast_words_offset = kHeaderBytes;
+        const uint64_t overflow_words_offset =
+            Align16(fast_words_offset + fast_word_count * sizeof(uint32_t));
+        const uint64_t generation_offset =
+            Align16(overflow_words_offset + overflow_word_count * sizeof(uint32_t));
+        const uint64_t total_bytes =
+            Align16(generation_offset + uint64_t(entity_capacity) * sizeof(uint32_t));
+
+        if(fast_word_count > 0xFFFFFFFFull
+           || overflow_words_per_entity > 0xFFFFFFFFull
+           || overflow_word_count > 0xFFFFFFFFull
+           || total_bytes > 0x7FFFFFFFull)
+            return false;
+
+        out.entity_capacity = entity_capacity;
+        out.part_row_capacity = part_row_capacity;
+        out.fast_word_count = static_cast<uint32_t>(fast_word_count);
+        out.overflow_words_per_entity =
+            static_cast<uint32_t>(overflow_words_per_entity);
+        out.overflow_word_count = static_cast<uint32_t>(overflow_word_count);
+        out.fast_words_offset = static_cast<uint32_t>(fast_words_offset);
+        out.overflow_words_offset = static_cast<uint32_t>(overflow_words_offset);
+        out.generation_offset = static_cast<uint32_t>(generation_offset);
+        out.total_bytes = static_cast<uint32_t>(total_bytes);
+        return true;
+    }
+
+    bool PartHistoryFrameState::Commit(const bool submission_succeeded,
+                                       const bool write_contents_produced)
+    {
+        if(!submission_succeeded)
+            return false;
+
+        if(write_contents_produced)
+        {
+            read_index ^= 1u;
+            valid = true;
+        }
+
+        return true;
+    }
+
+    void PartHistoryFrameState::Invalidate()
+    {
+        valid = false;
+    }
+
+    bool PartHistoryVisibilityBuffer::Initialize(graph::VulkanDevice *device,
+                                                 const uint32_t entity_capacity,
+                                                 const uint32_t part_row_capacity)
+    {
+        if(initialized_)
+        {
+            if(device_ == device
+               && layout_.entity_capacity == entity_capacity
+               && layout_.part_row_capacity == part_row_capacity)
+                return true;
+
+            Shutdown();
+        }
+
+        if(!device || !PartHistoryVisibilityLayout::Calculate(
+                          entity_capacity,part_row_capacity,layout_))
+        {
+            GLogError("[PartHistoryVisibilityBuffer] Invalid device or capacity (entities=%u parts=%u)",
+                      entity_capacity,part_row_capacity);
+            return false;
+        }
+
+        hgl::ValueArray<uint8_t> initial_data;
+        if(!initial_data.Resize(static_cast<int>(layout_.total_bytes)))
+        {
+            GLogError("[PartHistoryVisibilityBuffer] Cannot allocate %u-byte initialization image",
+                      layout_.total_bytes);
+            layout_ = {};
+            return false;
+        }
+        hgl::mem_fill(initial_data.GetData(),uint8_t(0),
+                      static_cast<size_t>(layout_.total_bytes));
+
+        const PartHistoryVisibilityHeader header{
+            layout_.entity_capacity,
+            layout_.part_row_capacity,
+            layout_.fast_words_offset,
+            layout_.overflow_words_offset,
+            layout_.generation_offset,
+            layout_.total_bytes,
+            layout_.overflow_words_per_entity,
+            0u
+        };
+        const auto *header_bytes = reinterpret_cast<const uint8_t *>(&header);
+        for(uint32_t i=0;i<sizeof(header);++i)
+            initial_data.GetData()[i] = header_bytes[i];
+
+        constexpr VkBufferUsageFlags usage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+            | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+            | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+        for(uint32_t i=0;i<2u;++i)
+        {
+            const char *name = i == 0u
+                             ? "GPUCullSystem.PartHistory[0]"
+                             : "GPUCullSystem.PartHistory[1]";
+            buffers_[i] = device->CreateBuffer(
+                name,usage,layout_.total_bytes,layout_.total_bytes,
+                initial_data.GetData(),
+                graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
+            if(!buffers_[i])
+            {
+                GLogError("[PartHistoryVisibilityBuffer] Failed to create ping-pong buffer %u",i);
+                Shutdown();
+                return false;
+            }
+
+            addresses_[i] =
+                device->GetBufferDeviceAddressAligned16(buffers_[i]->GetBuffer());
+            if(addresses_[i] == 0u)
+            {
+                GLogError("[PartHistoryVisibilityBuffer] Buffer %u has no aligned device address",i);
+                Shutdown();
+                return false;
+            }
+        }
+
+        frame_state_ = {};
+        device_ = device;
+        initialized_ = true;
+        write_buffer_cleared_ = false;
+        write_contents_produced_ = false;
+        GLogInfo("[PartHistoryVisibilityBuffer] Ready: entities=%u part_rows=%u bytes=%u",
+                 layout_.entity_capacity,layout_.part_row_capacity,layout_.total_bytes);
+        return true;
+    }
+
+    void PartHistoryVisibilityBuffer::Shutdown()
+    {
+        for(graph::DeviceBuffer *&buffer : buffers_)
+            SAFE_CLEAR(buffer);
+
+        addresses_[0] = 0u;
+        addresses_[1] = 0u;
+        device_ = nullptr;
+        layout_ = {};
+        frame_state_ = {};
+        initialized_ = false;
+        write_buffer_cleared_ = false;
+        write_contents_produced_ = false;
+    }
+
+    bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(graph::RenderCmdBuffer *cmd)
+    {
+        if(!initialized_ || !cmd || !cmd->IsBegin())
+        {
+            GLogError("[PartHistoryVisibilityBuffer] Clear requires initialized buffers and an active command buffer");
+            return false;
+        }
+
+        const uint32_t write_index = GetWriteIndex();
+        graph::DeviceBuffer *buffer = buffers_[write_index];
+        const VkDeviceSize offset = PartHistoryVisibilityLayout::kHeaderBytes;
+        const VkDeviceSize size = layout_.total_bytes - offset;
+        cmd->FillBuffer(buffer->GetBuffer(),offset,size,0u);
+        cmd->BufferMemoryBarrier2(buffer->GetBuffer(),
+                                  VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  offset,size);
+        write_buffer_cleared_ = true;
+        write_contents_produced_ = false;
+        return true;
+    }
+
+    bool PartHistoryVisibilityBuffer::MarkWriteContentsProduced()
+    {
+        if(!initialized_ || !write_buffer_cleared_)
+        {
+            GLogError("[PartHistoryVisibilityBuffer] Cannot publish history before clearing the write buffer");
+            return false;
+        }
+
+        write_contents_produced_ = true;
+        return true;
+    }
+
+    bool PartHistoryVisibilityBuffer::CommitFrame(const bool submission_succeeded)
+    {
+        if(!submission_succeeded)
+        {
+            write_buffer_cleared_ = false;
+            write_contents_produced_ = false;
+            return frame_state_.Commit(false,false);
+        }
+
+        if(write_contents_produced_ && !write_buffer_cleared_)
+        {
+            GLogError("[PartHistoryVisibilityBuffer] Refusing to swap an uninitialized write buffer");
+            return false;
+        }
+
+        const bool committed =
+            frame_state_.Commit(true,write_buffer_cleared_ && write_contents_produced_);
+        write_buffer_cleared_ = false;
+        write_contents_produced_ = false;
+        return committed;
+    }
+
+    void PartHistoryVisibilityBuffer::Invalidate()
+    {
+        frame_state_.Invalidate();
+        write_buffer_cleared_ = false;
+        write_contents_produced_ = false;
+    }
+}

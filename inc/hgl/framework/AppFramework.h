@@ -1,0 +1,119 @@
+#pragma once
+
+#include <hgl/platform/Window.h>
+#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/type/String.h>
+#include <hgl/math/Vector.h>
+#include <hgl/graph/module/SwapchainModule.h>
+#include <memory>
+
+namespace hgl
+{
+    namespace graph
+    {
+        class GraphicsContext;
+        class SwapchainModule;
+        class SwapchainRenderTarget;
+        class RenderContext;
+    }
+
+    namespace ecs
+    {
+        class ECSContext;
+    }
+
+    /**
+     * AppFramework - Application lifecycle management
+     *
+     * Responsibilities:
+     * - Window creation and management
+     * - Vulkan instance and device initialization
+     * - Event dispatching
+     * - Application lifecycle (Init, Tick, Resize, Close)
+     *
+     * Does NOT:
+     * - Implement graphics context interface (use VulkanGraphicsContext)
+     * - Directly manage graphics resources (delegated to VulkanGraphicsContext)
+     *
+     * Usage with WorkManager:
+     * ```cpp
+     * AppFramework app("MyApp");
+     * app.Init(1280, 720);
+     * WorkManager wm(&app);
+     * MyWorkObject *wo = new MyWorkObject();   // 经 RunFramework 创建时由框架注入 ECSContext
+     * wm.Run(wo);
+     * ```
+     */
+    class AppFramework : public io::WindowEvent
+    {
+    private:
+        OSString app_name;
+
+        Window *win = nullptr;
+        bool owns_window = true;        ///< 窗口是否由 AppFramework 创建并拥有（外部注入时为 false）
+        graph::VulkanInstance *inst = nullptr;
+        graph::VulkanDevice *device = nullptr;
+
+        graph::GraphicsContext *graphics_context = nullptr;
+        graph::SwapchainModule *sc_module = nullptr;
+
+        ecs::ECSContext *default_ecs_context = nullptr;
+        std::unique_ptr<graph::RenderContext> render_context;
+
+    protected:
+
+        virtual io::EventProcResult OnEvent(const io::EventHeader &header, const uint64 data) override;
+
+        /// [框架内部接线] 仅供 AppFramework 初始化/resize 时使用。
+        /// 应用代码要取"当前渲染目标"，请统一用 ecs::ECSContext::Environment().GetRenderTarget()（唯一权威入口）。
+        graph::SwapchainRenderTarget *GetSwapchainRenderTarget()
+        {
+            return sc_module ? sc_module->GetRenderTarget() : nullptr;
+        }
+        const graph::SwapchainRenderTarget *GetSwapchainRenderTarget() const
+        {
+            return sc_module ? sc_module->GetRenderTarget() : nullptr;
+        }
+
+    public:
+        explicit AppFramework(const OSString &name);
+        virtual ~AppFramework();
+
+        // Disable copy
+        AppFramework(const AppFramework &) = delete;
+        AppFramework &operator=(const AppFramework &) = delete;
+
+    public:
+        /**
+         * Initialize application
+         * Creates window, Vulkan device, graphics context, and default ECS context
+         * @param w Window width
+         * @param h Window height
+         * @return true if successful, false otherwise
+         */
+        virtual bool Init(uint w, uint h);
+        virtual bool Init(uint w, uint h, int argc, os_char **argv);
+
+        /**
+         * 注入外部已创建的窗口（Qt/GTK 等 GUI 后端）。
+         * 注入后 AppFramework 不再创建/拥有窗口，窗口生命周期由外部管理。
+         * 必须在 Init() 之前调用；原生路径无需调用（自动 CreateRenderWindow）。
+         */
+        bool SetExternalWindow(Window *external_win);
+
+    public:
+        // Event callbacks
+        virtual void OnResize(uint w, uint h);
+
+    public:
+        // Application state access
+        Window *GetWindow() const { return win; }
+        graph::VulkanDevice *GetDevice() const { return device; }
+
+        // ECS access
+        ecs::ECSContext *GetECSContext() { return default_ecs_context; }
+        const ecs::ECSContext *GetECSContext() const { return default_ecs_context; }
+    };
+
+} // namespace hgl

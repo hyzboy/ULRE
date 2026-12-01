@@ -1,0 +1,8 @@
+schema = 1
+name = "AlphaModes.LitAlphaTest"
+parent = "rcp:@AlphaModes.LitOpaque"
+domain = "StandardOpaque"
+
+[render_state]
+alpha_test = true
+alpha_cutoff = 0.5

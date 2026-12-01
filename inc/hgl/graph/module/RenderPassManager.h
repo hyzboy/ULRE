@@ -1,41 +1,38 @@
 ﻿#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
-#include<hgl/type/Map.h>
-#include<hgl/util/hash/Hash.h>
+#include<hgl/type/UnorderedMap.h>
 
-VK_NAMESPACE_BEGIN
-
-using RenderPassHASHCode=util::HashCode<128/8>;
-
-inline util::Hash *CreateRenderPassHash()
-{
-    return util::CreateHash(util::HASH::xxH3_128);
-}
+namespace hgl::graph{
 
 GRAPH_MODULE_CLASS(RenderPassManager)
 {
-    util::Hash *hash;
-
-    Map<RenderPassHASHCode,RenderPass *> RenderPassList;
+    UnorderedMap<AnsiString,RenderPass *> RenderPassList;
 
 private:
 
-    RenderPassManager(RenderFramework *);
-    ~RenderPassManager();
+    RenderPassManager(GraphicsContext *);
+    ~RenderPassManager()
+    {
+        Release();
+    }
 
     friend class GraphModuleManager;
 
 private:
-    
-    RenderPass *    CreateRenderPass(   const ArrayList<VkAttachmentDescription> &desc_list,
-                                        const ArrayList<VkSubpassDescription> &subpass,
-                                        const ArrayList<VkSubpassDependency> &dependency,
+
+    RenderPass *    CreateRenderPass(   const AnsiString &name,
+                                        const ValueArray<VkAttachmentDescription> &desc_list,
+                                        const ValueArray<VkSubpassDescription> &subpass,
+                                        const ValueArray<VkSubpassDependency> &dependency,
                                         const RenderbufferInfo *);
 
 public:
 
     RenderPass *    AcquireRenderPass(   const RenderbufferInfo *,const uint subpass_count=2);
+    RenderPass *    AcquireDepthOnlyRenderPass(VkFormat depth_format);
+
+    void Release() override;
 };//class RenderPassManager
 
-VK_NAMESPACE_END
+}//namespace hgl::graph

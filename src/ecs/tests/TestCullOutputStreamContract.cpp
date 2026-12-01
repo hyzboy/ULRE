@@ -1,0 +1,159 @@
+#include<hgl/ecs/support/pipeline/RenderPassSlot.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
+#include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
+#include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
+#include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
+#include<hgl/graph/ShaderBufferSources.h>
+#include<hgl/graph/ubo/ModelExpansionArena.h>
+#include<hgl/shader/contract/GpuCullContract.h>
+#include<hgl/log/Log.h>
+
+namespace
+{
+    bool Check(const bool condition,const char *message)
+    {
+        if(condition)
+            return true;
+
+        GLogError("[TestCullOutputStreamContract] %s",message);
+        return false;
+    }
+}
+
+int main()
+{
+    using hgl::ecs::RenderPassSlot;
+    using hgl::ecs::GPUCullSystem;
+    using hgl::ecs::BatchLayoutStaging;
+    using hgl::ecs::CullOutputStreamMask;
+    using hgl::graph::kModelExpansionHeaderBytes;
+    using hgl::graph::ModelExpansionArena;
+    using hgl::graph::mtl::RootAddresses;
+    using hgl::shader::contract::CullOutputStream;
+    using hgl::shader::contract::CullPhaseMode;
+    using hgl::shader::contract::DrawPassFlag;
+    using hgl::shader::contract::MaterialDepthPrepassRole;
+    using hgl::shader::contract::ModelExpansionHistoryFlag;
+    using hgl::shader::contract::BatchDispatchFlag;
+
+    hgl::graph::mtl::ResolvedMaterialRenderState depth_state{};
+    bool depth_role_classification_ok =
+        hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
+            == MaterialDepthPrepassRole::OpaqueDepthOnly;
+    depth_state.alpha_test = true;
+    depth_role_classification_ok &=
+        hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
+            == MaterialDepthPrepassRole::AlphaTestDepth;
+    depth_state.alpha_test = false;
+    depth_state.dither = true;
+    depth_role_classification_ok &=
+        hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
+            == MaterialDepthPrepassRole::AlphaTestDepth;
+    depth_state.dither = false;
+    depth_state.pipeline_config.alpha_blend = true;
+    depth_role_classification_ok &=
+        hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
+            == MaterialDepthPrepassRole::None;
+    depth_state.pipeline_config.alpha_blend = false;
+    depth_state.pipeline_config.depth_write = false;
+    depth_role_classification_ok &=
+        hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
+            == MaterialDepthPrepassRole::None;
+    depth_state.pipeline_config.depth_write = true;
+    depth_state.pipeline_config.render_layer = hgl::graph::mtl::RenderLayer::UI2D;
+    depth_role_classification_ok &=
+        hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
+            == MaterialDepthPrepassRole::None
+        && hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,false)
+            == MaterialDepthPrepassRole::None;
+    if(!Check(depth_role_classification_ok,
+              "only scene depth-writing opaque or alpha-test triangle materials may enter prepass"))
+        return 1;
+
+    const hgl::ecs::ShaderProgramPipelineKey no_depth_role{};
+    const hgl::ecs::ShaderProgramPipelineKey opaque_depth_role(
+        nullptr,nullptr,{},nullptr,nullptr,
+        MaterialDepthPrepassRole::OpaqueDepthOnly);
+    if(!Check(!(no_depth_role==opaque_depth_role)
+               && (no_depth_role<opaque_depth_role
+                   || opaque_depth_role<no_depth_role),
+              "batch keys must not merge different depth-prepass roles"))
+        return 1;
+
+    hgl::ecs::MaterialRuntimePipelineTable pipeline_table;
+    const hgl::ecs::EntityID table_test_id(123u,1u);
+    const hgl::graph::mtl::MaterialPipelineConfig forward_config{};
+    hgl::graph::mtl::MaterialPipelineConfig depth_config{};
+    depth_config.depth_write = true;
+    pipeline_table.Set(table_test_id,nullptr,nullptr,forward_config);
+    pipeline_table.SetDepthPrepass(
+        table_test_id,nullptr,MaterialDepthPrepassRole::AlphaTestDepth,
+        nullptr,nullptr,depth_config);
+    pipeline_table.Set(table_test_id,nullptr,nullptr,forward_config);
+    if(!Check(pipeline_table.GetDepthPrepassRole(table_test_id,nullptr)
+                  ==MaterialDepthPrepassRole::AlphaTestDepth
+               && pipeline_table.GetDepthPrepassConfig(table_test_id,nullptr)
+                  ==depth_config,
+              "resolving the forward pipeline must preserve its depth-prepass cache entry"))
+        return 1;
+
+    if(!Check(RenderPassSlot::Main==0u && RenderPassSlot::Shadow==1u
+           && RenderPassSlot::Count==2u,
+              "view/material pass slots must remain Main=0, Shadow=1")
+     || !Check(static_cast<uint32_t>(CullOutputStream::MainEarly)==0u
+            && static_cast<uint32_t>(CullOutputStream::Shadow)==1u
+            && static_cast<uint32_t>(CullOutputStream::MainLate)==2u
+            && static_cast<uint32_t>(CullOutputStream::Count)==3u,
+               "physical cull output streams must be three independent values")
+     || !Check(GPUCullSystem::kCullOutputRows
+                    == GPUCullSystem::kCullOutputStreamCount * GPUCullSystem::kMaxVisibleEntities
+            && GPUCullSystem::kCullOutputCommandCount
+                    == GPUCullSystem::kCullOutputStreamCount * GPUCullSystem::kBatchBlockStride
+            && GPUCullSystem::OutputStreamCommandBase(CullOutputStream::MainEarly,3u)==3u
+            && GPUCullSystem::OutputStreamCommandBase(CullOutputStream::Shadow,3u)
+                    == GPUCullSystem::kBatchBlockStride+3u
+            && GPUCullSystem::OutputStreamCommandBase(CullOutputStream::MainLate,3u)
+                    == 2u*GPUCullSystem::kBatchBlockStride+3u
+            && GPUCullSystem::kLateInstanceSectorOffset
+                    == 2u * GPUCullSystem::kMaxVisibleEntities
+            && GPUCullSystem::kLateMeshletWorkItemCapacity
+                    == GPUCullSystem::kMaxVisibleEntities,
+               "three-stream instance, command, and late-work-item capacities must stay isolated")
+     || !Check(static_cast<uint32_t>(CullOutputStreamMask::EarlyOnly)==1u
+            && static_cast<uint32_t>(CullOutputStreamMask::LateOnly)==2u
+            && static_cast<uint32_t>(CullOutputStreamMask::EarlyAndLate)==3u,
+               "main draw stream masks must support early, late, and combined routing")
+     || !Check(static_cast<uint32_t>(CullPhaseMode::SinglePhase)==0u
+            && static_cast<uint32_t>(CullPhaseMode::TwoPhaseEarly)==1u
+            && static_cast<uint32_t>(CullPhaseMode::TwoPhaseLate)==2u,
+               "cull phase modes must have stable shader contract values")
+     || !Check(static_cast<uint32_t>(DrawPassFlag::EnableMeshletHiz)==1u
+            && static_cast<uint32_t>(DrawPassFlag::LateStream)==2u,
+               "draw pass flags must remain independent bit values")
+     || !Check(static_cast<uint32_t>(ModelExpansionHistoryFlag::Valid)==1u,
+               "history validity must use the stable arena history_flags bit")
+     || !Check(static_cast<uint32_t>(MaterialDepthPrepassRole::None)==0u
+            && static_cast<uint32_t>(MaterialDepthPrepassRole::OpaqueDepthOnly)==1u
+            && static_cast<uint32_t>(MaterialDepthPrepassRole::AlphaTestDepth)==2u
+            && static_cast<uint32_t>(BatchDispatchFlag::DepthPrepassRoleShift)==8u
+            && static_cast<uint32_t>(BatchDispatchFlag::DepthPrepassRoleMask)==0x300u
+            && BatchLayoutStaging::kDispatchFlagDepthPrepassRoleShift==8u
+            && BatchLayoutStaging::kDispatchFlagDepthPrepassRoleMask==0x300u,
+               "depth-prepass role and BatchInfo flag encoding must remain stable")
+     || !Check(sizeof(RootAddresses)==88u
+            && offsetof(RootAddresses,camera_row)==80u
+            && offsetof(RootAddresses,draw_pass_flags)==84u,
+               "RootAddresses must preserve its 88-byte push-constant layout")
+     || !Check(sizeof(ModelExpansionArena)==96u
+            && alignof(ModelExpansionArena)==16u
+            && kModelExpansionHeaderBytes==96u
+            && offsetof(ModelExpansionArena,part_history_read_addr)==48u
+            && offsetof(ModelExpansionArena,late_l2w_base_row)==80u
+            && offsetof(ModelExpansionArena,late_instance_sector_offset)==88u
+            && offsetof(ModelExpansionArena,shadow_l2w_base_row)==92u,
+               "ModelExpansionArena extended fields must fit the aligned frame-slot header"))
+        return 1;
+
+    GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");
+    return 0;
+}

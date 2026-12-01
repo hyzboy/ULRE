@@ -1,16 +1,18 @@
-﻿macro(CreateProject name)
+﻿CreateProject(AtmosphereSkyMinimal              AtmosphereSkyMinimal.cpp)
 
-    add_executable(${name} ${ARGN} ${VULKAN_APP_FRAMEWORK})
-    target_link_libraries(${name} ${ULRE})
+CreateProject(AtmosphereSkySunGizmo             AtmosphereSkySunGizmo.cpp)
 
-    IF(MSVC)
-        set_target_properties(${name} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
-        set_property(TARGET ${name} PROPERTY VS_DPI_AWARE "PerMonitor")
-    ENDIF()
+CreateProject(AtmosphereSkyAmbient              AtmosphereSkyAmbient.cpp)
 
-    set_property(TARGET ${name} PROPERTY FOLDER "ULRE/Example/Environment")
-endmacro()
+CreateProject(BasicLitSunDirection              BasicLitSunDirection.cpp)
 
-CreateProject(01_AtmosphereSkyMinimal           AtmosphereSkyMinimal.cpp)
-CreateProject(02_TerrainHeightmap               TerrainHeightmap.cpp)
+CreateProject(IBLEnvironment                    IBLEnvironment.cpp)
+
+CreateProject(SkyEnvironmentShowcase             SkyEnvironmentShowcase.cpp)
+
+CreateProject(SkyCubeSphere                     SkyCubeSphere.cpp)
+
+CreateProject(SkyCubeSphereOct                  SkyCubeSphereOct.cpp)
+
+CreateProject(SkyLambertDome                    SkyLambertDome.cpp)
 

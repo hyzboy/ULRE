@@ -48,7 +48,7 @@ namespace hgl::graph::inline_geometry
             return nullptr;
 
         GeometryBuilder builder(pc);
-        
+
         if(!builder.IsValid())
             return nullptr;
 
@@ -61,15 +61,6 @@ namespace hgl::graph::inline_geometry
                 float angle = std::numbers::pi_v<float> * t;  // 0 to pi
                 float x = -cos(angle) * hw * radius_scale;
                 float y = sin(angle) * height;
-                return {x, y};
-            }
-            else
-            {
-                // Pointed arch (simplified Gothic)
-                float angle = std::numbers::pi_v<float> * t;
-                float x = -cos(angle) * hw * radius_scale;
-                float y_scale = (t < 0.5f) ? 1.0f + t : 2.0f - t;  // Peak in middle
-                float y = sin(angle) * height * y_scale;
                 return {x, y};
             }
         };
@@ -146,25 +137,11 @@ namespace hgl::graph::inline_geometry
             }
         };
 
-        if(index_type == IndexType::U16)
-        {
-            IBTypeMap<uint16> ib(pc->GetIBMap());
-            uint16 *ip = ib;
-            generate_indices(ip);
-        }
-        else if(index_type == IndexType::U32)
-        {
-            IBTypeMap<uint32> ib(pc->GetIBMap());
+        if (index_type == IndexType::U32) {
+            auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
             generate_indices(ip);
-        }
-        else if(index_type == IndexType::U8)
-        {
-            IBTypeMap<uint8> ib(pc->GetIBMap());
-            uint8 *ip = ib;
-            generate_indices(ip);
-        }
-        else
+        }else
             return nullptr;
 
         return pc->CreateWithAABB(

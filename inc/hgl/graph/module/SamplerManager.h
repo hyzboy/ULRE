@@ -1,19 +1,19 @@
-#pragma once
+﻿#pragma once
 
 #include <hgl/graph/module/GraphModule.h>
-#include <hgl/graph/VKSampler.h>
-#include <hgl/type/ObjectManage.h>
+#include <hgl/vk/VKSampler.h>
+#include <hgl/type/ObjectManager.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
 
 using SamplerID = int;
 
 GRAPH_MODULE_CLASS(SamplerManager)
 {
 private:
-    IDObjectManage<SamplerID, Sampler> rm_samplers; ///<采样器合集
+    AutoIdObjectManager<SamplerID, Sampler> rm_samplers; ///<采样器合集
 
-    SamplerManager(RenderFramework *);
+    SamplerManager(GraphicsContext *);
     ~SamplerManager() = default;
 
     friend class GraphModuleManager;
@@ -23,8 +23,13 @@ public:
     Sampler *Get(const SamplerID &id) { return rm_samplers.Get(id); }
     void Release(Sampler *s) { rm_samplers.Release(s); }
 
+    void Release() override
+    {
+        if (rm_samplers.GetCount() > 0)
+            rm_samplers.Clear();
+    }
+
     Sampler *CreateSampler(VkSamplerCreateInfo *sci = nullptr);
-    Sampler *CreateSampler(Texture *tex);
 };
 
-VK_NAMESPACE_END
+}//namespace hgl::graph

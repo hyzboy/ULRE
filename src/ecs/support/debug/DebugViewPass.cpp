@@ -1,0 +1,617 @@
+#include<hgl/ecs/support/debug/DebugViewPass.h>
+#include<hgl/ecs/core/render/MaterialBatch.h>
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/render/PrimitiveRenderItem.h>
+#include<hgl/ecs/core/render/ModelTemplateRenderItem.h>
+#include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/support/material/ModelTemplateMaterialTable.h>
+#include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
+#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/graph/geo/VKGeometry.h>
+#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/graph/CameraInfo.h>
+#include<hgl/graph/module/RenderTargetManager.h>
+#include<hgl/graph/module/ShaderProgramManager.h>
+#include<hgl/mtl/MaterialResolver.h>
+#include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/DebugViewState.h>
+#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/vk/VKOffscreenRenderTarget.h>
+#include<hgl/vk/VKRenderbufferInfo.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/buffer/VertexAttribBuffer.h>
+#include<hgl/sync/Mutex.h>
+#include<hgl/type/UnorderedMap.h>
+#include<hgl/type/ValueArray.h>
+#include<hgl/log/Log.h>
+
+namespace hgl::ecs
+{
+    namespace
+    {
+        using namespace hgl::graph;
+        using namespace hgl::graph::mtl;
+
+        struct WorldState
+        {
+            RenderTargetManager *manager=nullptr;
+            OffscreenRenderTarget *target=nullptr;
+            uint64_t target_id=0;
+            uint64_t recorded_frame=0;
+            IRenderTarget *recorded_main=nullptr;
+            DebugViewMode recorded_mode=DebugViewMode::Off;
+            uint32_t recorded_batches=0;
+            uint32_t recorded_entities=0;
+            VkFormat color_format=VK_FORMAT_UNDEFINED;
+        };
+
+        hgl::Mutex &WorldLock()
+        {
+            static hgl::Mutex lock;
+            return lock;
+        }
+
+        hgl::UnorderedMap<ECSContext *,WorldState> &Worlds()
+        {
+            static hgl::UnorderedMap<ECSContext *,WorldState> worlds;
+            return worlds;
+        }
+
+        void SetStatus(ECSContext *world,DebugViewMode mode,uint64_t target_id,
+                       uint32_t batches,const char *error,uint32_t entities=0)
+        {
+            if(mode==DebugViewMode::Off && error
+               && DebugViewState::GetRequestedMode()==DebugViewMode::CullIdentity)
+                DebugViewState::RequestMode(DebugViewMode::Off);
+            DebugViewState::SetStatus(world,mode,target_id,batches,error,entities);
+        }
+
+        bool DropWorld(ECSContext *world,bool shutdown=false)
+        {
+            WorldState *state=Worlds().GetValuePointer(world);
+            if(!state) return true;
+            if(state->target && state->manager && !state->manager->Destroy(state->target))
+            {
+                GLogError(u8"[DebugViewPass] Failed to destroy debug target");
+                if(!shutdown) return false;
+            }
+            if(state->target_id)
+                DebugCaptureQueue::UnregisterTarget(state->target_id);
+            Worlds().DeleteByKey(world);
+            return true;
+        }
+
+        void ClearStatus(ECSContext *world,bool shutdown)
+        {
+            DebugViewState::ClearStatus(world,shutdown && Worlds().IsEmpty());
+        }
+
+        bool CreateTarget(ECSContext *world,IRenderTarget *main,DebugViewMode mode,
+                          WorldState &state,const char *&error)
+        {
+            GraphicsContext *graphics=world->Environment().GetGraphicsContext();
+            RenderTargetManager *manager=graphics?graphics->GetRenderTargetManager():nullptr;
+            if(!manager || !main->GetDepthTexture())
+            {
+                error="target_creation_failed";
+                return false;
+            }
+
+            const VkFormat color_format=mode==DebugViewMode::WorldPosition
+                ?VK_FORMAT_R32G32B32A32_SFLOAT
+                :mode==DebugViewMode::CullIdentity
+                    ?VK_FORMAT_R32G32B32A32_UINT
+                    :VK_FORMAT_R8G8B8A8_UNORM;
+            if(mode==DebugViewMode::WorldPosition
+               || mode==DebugViewMode::CullIdentity)
+            {
+                const VulkanPhyDevice *physical=graphics->GetPhyDevice();
+                const VkFormatFeatureFlags required=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+                                                     |VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+                if(!physical || !physical->OptimalSupport(color_format,required))
+                {
+                    error=mode==DebugViewMode::WorldPosition
+                        ?"position_format_unavailable":"identity_format_unavailable";
+                    return false;
+                }
+            }
+            FramebufferInfo info;
+            if(!info.AddColor(color_format)
+               || !info.SetDepth(main->GetDepthTexture()->GetFormat()))
+            {
+                error=mode==DebugViewMode::WorldPosition
+                    ?"position_format_unavailable"
+                    :mode==DebugViewMode::CullIdentity
+                        ?"identity_target_creation_failed":"target_creation_failed";
+                return false;
+            }
+            const VkExtent2D extent=main->GetExtent();
+            info.SetExtent(extent.width,extent.height);
+            static uint64_t serial=0;
+            const AnsiString name=AnsiString("DebugView_")+AnsiString::numberOf(++serial);
+            OffscreenRenderTarget *target=manager->CreateOffscreenRT(world,name,&info,1,false);
+            if(!target)
+            {
+                error=mode==DebugViewMode::WorldPosition
+                    ?"position_target_creation_failed"
+                    :mode==DebugViewMode::CullIdentity
+                        ?"identity_target_creation_failed":"target_creation_failed";
+                return false;
+            }
+            const uint64_t id=DebugCaptureQueue::RegisterTarget(
+                true,true,DebugCaptureQueue::Source::DebugView);
+            if(!id)
+            {
+                if(!manager->Destroy(target))
+                    GLogError(u8"[DebugViewPass] Failed to clean up target after registration failure");
+                error="target_registration_failed";
+                return false;
+            }
+            target->SetClearColor(Color4f(0,0,0,0));
+            // 批次 F：把真实附件事实（VkImage/格式/尺寸/TRANSFER_SRC）登记到这个 id 上。
+            // 本 pass 自持 id（Source::DebugView）而不走 RegisterDebugCapture，不补齐声明的话
+            // 多附件同帧捕获组会被判为 attachment_capability_undeclared。
+            // DebugView 目标只由本 pass 在图形队列上写入，等价于托管 opt-in。
+            target->DeclareDebugCaptureAttachments(id,true);
+            state.manager=manager;
+            state.target=target;
+            state.target_id=id;
+            state.color_format=color_format;
+            return true;
+        }
+
+        struct PreparedBatch
+        {
+            MaterialBatch *batch=nullptr;
+            ShaderProgram *program=nullptr;
+            Pipeline *pipeline=nullptr;
+        };
+
+        bool SameVertexFormat(const GeometryVertexFormat &a,const GeometryVertexFormat &b)
+        {
+            if(a.GetCount()!=b.GetCount()) return false;
+            for(uint32_t i=0;i<a.GetCount();++i)
+            {
+                const auto *lhs=a.Get(i);
+                const auto *rhs=b.Get(i);
+                if(lhs->semantic!=rhs->semantic || lhs->format!=rhs->format
+                   || lhs->vec_size!=rhs->vec_size || lhs->stride!=rhs->stride)
+                    return false;
+            }
+            return true;
+        }
+
+        // 返回 nullptr=可绘制；否则为**具体**拒绝原因（D1/U11：把真实错误传到 Bridge，
+        // 不再把所有失败压成一个 unsupported_scene_batch）。
+        const char *PrepareBatch(ECSContext *world,GraphicsContext *graphics,RenderPass *pass,
+                          MaterialBatch *batch,DebugViewMode mode,PreparedBatch &prepared)
+        {
+            if(!batch->gpu_driven_override || !batch->icb_mesh_tasks || !batch->renderer
+               || batch->pipeline_config.alpha_blend || batch->pipeline_config.overlay
+               || !batch->pipeline_config.depth_test || !batch->pipeline_config.depth_write)
+                return "batch_not_gpu_driven_or_pipeline";
+            const MaterialRecipe *base=nullptr;
+            const GeometryVertexFormat *format=nullptr;
+            PrimitiveType primitive_type=PrimitiveType::Triangles;
+            ResolvedMaterialRenderState base_state{};
+            for(RenderItem *item:batch->items)
+            {
+                const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(item);
+                const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
+                const GeometryVertexFormat *item_format=nullptr;
+                const VAB *color_vab=nullptr;
+                PrimitiveType item_type=PrimitiveType::Triangles;
+                bool item_type_valid=false;
+                const auto *template_item=dynamic_cast<const ModelTemplateRenderItem *>(item);
+                // ModelTemplateRenderItem 派生自 PrimitiveRenderItem：GPU 驱动批的
+                // 模板载体同样能通过基类转换取到实体几何数据，用作回退。
+                const GeometryData *geometry=primitive
+                    ?world->GetGeometryData(primitive->GetEntityID()):nullptr;
+                const PrimitiveAsset *asset=geometry?geometry->GetPrimitiveAsset():nullptr;
+                const auto *asset_geometry=asset?asset->GetGeometry():nullptr;
+                if(template_item)
+                {
+                    const ModelTemplateMaterialTable *table=world->RenderData().TemplateMaterials();
+                    const TemplateRenderBinding *binding=table
+                        ?table->FindBinding(template_item->GetTemplateID()):nullptr;
+                    const uint32_t group_index=template_item->GetShadingGroup();
+                    if(!binding || group_index>=static_cast<uint32_t>(binding->groups.GetCount()))
+                        return "template_material_binding_missing";
+                    const TemplateShadingGroupDesc &group=binding->groups[group_index];
+                    item_format=group.vertex_format;
+                    item_type=group.primitive_type;
+                    item_type_valid=true;
+                }
+                if(asset_geometry)
+                {
+                    // 载体组未登记顶点格式时（meshlet 实例化路径）回退实体几何资产。
+                    if(!item_format) item_format=&asset_geometry->GetGeometryVertexFormat();
+                    if(!item_type_valid) item_type=asset->GetPrimitiveType();
+                    color_vab=asset_geometry->GetVAB(VertexSemantic::Color);
+                }
+                if(!row) return "item_missing_material_runtime_row";
+                if(!item_format) return "item_missing_geometry_format";
+                const MaterialRecipe &recipe=row->cached_normalized_recipe;
+                if(recipe.domain!=MaterialDomain::StandardOpaque) return "domain_not_standard_opaque";
+                const auto &binding=row->cached_effective_recipe.material_ssbo_binding;
+                if(!binding.IsValid() || binding.ssbo_type!=GlobalSSBOType::PBRSurface)
+                    return "material_rows_not_pbr_surface";
+                ResolvedMaterial definition{};
+                if(!ResolveMaterialFromRecipe(recipe,definition)) return "material_resolve_failed";
+                const ResolvedMaterialRenderState state=ResolveMaterialRenderState(definition,recipe);
+                if(state.dither || !(state.pipeline_config==batch->pipeline_config))
+                    return "render_state_mismatch";
+                if(mode==DebugViewMode::CullIdentity && state.alpha_test)
+                    return "identity_rejects_alpha_test";
+                if(!recipe.surface_module_name.empty()
+                   || (recipe.has_compile_defines && !recipe.compile_defines.empty())
+                   || recipe.has_sampler_names || !IsDefault3DNodeConfig(recipe.vertex_node_config))
+                    return "recipe_not_plain_surface";
+                if(!item_format->Find(VertexSemantic::Normal)
+                   || !item_format->Find(VertexSemantic::TexCoord)) return "vertex_format_missing_normal_uv";
+                const auto *color=item_format->Find(VertexSemantic::Color);
+                if(color)
+                {
+                    if(color->format!=VF_V4F || color->vec_size!=4 || color->stride!=16
+                       || (!template_item && (!color_vab
+                           || color_vab->GetFormat()!=VF_V4F
+                           || color_vab->GetStride()!=16)))
+                        return "vertex_color_format_mismatch";
+                }
+                if(item_type!=PrimitiveType::Triangles)
+                    return "non_triangle_primitive";
+                if(base && (primitive_type!=item_type || !SameVertexFormat(*format,*item_format)
+                            || state.alpha_test!=base_state.alpha_test
+                            || state.dither!=base_state.dither
+                            || (state.alpha_test && state.alpha_cutoff!=base_state.alpha_cutoff)))
+                    return "cross_item_format_mismatch";
+                if(!base)
+                {
+                    base=&recipe;
+                    format=item_format;
+                    primitive_type=item_type;
+                    base_state=state;
+                }
+            }
+            if(!base) return "batch_has_no_items";
+            MaterialRecipe debug_recipe;
+            if(!BuildDebugViewRecipe(mode,base,debug_recipe)) return "debug_recipe_build_failed";
+            MaterialBuildRequest request{};
+            request.recipe=debug_recipe;
+            request.primitive_type=primitive_type;
+            request.geometry_vertex_format=format;
+            request.use_meshlet_task_pipeline=true;
+            ResolvedMaterial definition{};
+            if(!ResolveMaterialFromRecipe(debug_recipe,definition)
+               || !SelectCurrentScenePassProfileRequest(definition,request,request.render_template_request))
+                return "debug_pass_profile_request_failed";
+            ShaderProgramManager *manager=graphics->GetMaterialManager();
+            ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
+            Pipeline *pipeline=program?pass->CreatePipeline(program,batch->pipeline_config):nullptr;
+            if(!pipeline) return "pipeline_creation_failed";
+            bool mesh=false;
+            for(const auto &stage:program->GetStageList())
+                if(stage.stage==VK_SHADER_STAGE_MESH_BIT_EXT) mesh=true;
+            if(!mesh) return "program_not_meshlet";
+            prepared={batch,program,pipeline};
+            return nullptr;
+        }
+
+        bool IsSkyBatch(ECSContext *world,MaterialBatch *batch)
+        {
+            if(!world || !batch || batch->items.empty())
+                return false;
+
+            for(RenderItem *item:batch->items)
+            {
+                const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(item);
+                const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
+                if(!row || row->cached_normalized_recipe.domain!=MaterialDomain::Sky)
+                    return false;
+            }
+
+            return true;
+        }
+
+        bool BlitToSwapchain(RenderCmdBuffer *cmd,Texture2D *src_tex,SwapchainRenderTarget *swapchain)
+        {
+            if(!cmd || !src_tex || !swapchain) return false;
+            Texture2D *dst_tex=swapchain->GetColorTexture(0);
+            if(!dst_tex) return false;
+
+            const VkExtent2D &extent=swapchain->GetExtent();
+            if(!extent.width || !extent.height) return false;
+
+            VkImageMemoryBarrier2 barriers[2]{};
+
+            barriers[0].sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            barriers[0].srcStageMask        =VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            barriers[0].srcAccessMask       =VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barriers[0].dstStageMask        =VK_PIPELINE_STAGE_2_BLIT_BIT;
+            barriers[0].dstAccessMask       =VK_ACCESS_2_TRANSFER_READ_BIT;
+            barriers[0].oldLayout           =src_tex->GetImageLayout();
+            barriers[0].newLayout           =VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            barriers[0].srcQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+            barriers[0].dstQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+            barriers[0].image               =src_tex->GetImage();
+            barriers[0].subresourceRange    ={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+
+            barriers[1].sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            barriers[1].srcStageMask        =VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            barriers[1].srcAccessMask       =VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barriers[1].dstStageMask        =VK_PIPELINE_STAGE_2_BLIT_BIT;
+            barriers[1].dstAccessMask       =VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            barriers[1].oldLayout           =dst_tex->GetImageLayout();
+            barriers[1].newLayout           =VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            barriers[1].srcQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+            barriers[1].dstQueueFamilyIndex =VK_QUEUE_FAMILY_IGNORED;
+            barriers[1].image               =dst_tex->GetImage();
+            barriers[1].subresourceRange    ={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+
+            VkDependencyInfo dep_info{};
+            dep_info.sType                   =VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dep_info.imageMemoryBarrierCount=2;
+            dep_info.pImageMemoryBarriers   =barriers;
+
+            cmd->PipelineBarrier2(&dep_info);
+            src_tex->SetImageLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            dst_tex->SetImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+            VkImageBlit blit{};
+            blit.srcSubresource.aspectMask    =VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.srcSubresource.mipLevel      =0;
+            blit.srcSubresource.baseArrayLayer=0;
+            blit.srcSubresource.layerCount    =1;
+            blit.srcOffsets[0]                ={0,0,0};
+            blit.srcOffsets[1]                ={static_cast<int32_t>(extent.width),static_cast<int32_t>(extent.height),1};
+
+            blit.dstSubresource.aspectMask    =VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.dstSubresource.mipLevel      =0;
+            blit.dstSubresource.baseArrayLayer=0;
+            blit.dstSubresource.layerCount    =1;
+            blit.dstOffsets[0]                ={0,0,0};
+            blit.dstOffsets[1]                ={static_cast<int32_t>(extent.width),static_cast<int32_t>(extent.height),1};
+
+            vkCmdBlitImage(*cmd,
+                           src_tex->GetImage(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           dst_tex->GetImage(),VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           1,&blit,
+                           VK_FILTER_NEAREST);
+
+            barriers[0].srcStageMask =VK_PIPELINE_STAGE_2_BLIT_BIT;
+            barriers[0].srcAccessMask=VK_ACCESS_2_TRANSFER_READ_BIT;
+            barriers[0].dstStageMask =VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            barriers[0].dstAccessMask=VK_ACCESS_2_SHADER_READ_BIT;
+            barriers[0].oldLayout    =VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            barriers[0].newLayout    =VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+            barriers[1].srcStageMask =VK_PIPELINE_STAGE_2_BLIT_BIT;
+            barriers[1].srcAccessMask=VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            barriers[1].dstStageMask =VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+            barriers[1].dstAccessMask=VK_ACCESS_2_NONE;
+            barriers[1].oldLayout    =VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            barriers[1].newLayout    =VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+            cmd->PipelineBarrier2(&dep_info);
+            src_tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            dst_tex->SetImageLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+
+            return true;
+        }
+    }
+
+    bool DebugViewPass::RequestMode(DebugViewMode mode)
+    {
+        return DebugViewState::RequestMode(mode);
+    }
+
+    DebugViewMode DebugViewPass::GetRequestedMode()
+    {
+        return DebugViewState::GetRequestedMode();
+    }
+
+    DebugViewMode DebugViewPass::GetAppliedMode()
+    {
+        return DebugViewState::GetAppliedMode();
+    }
+
+    uint64_t DebugViewPass::GetTargetID()
+    {
+        return DebugViewState::GetTargetID();
+    }
+
+    uint32_t DebugViewPass::GetTrackedCount()
+    {
+        return DebugViewState::GetTrackedCount();
+    }
+
+    AnsiString DebugViewPass::GetStatusJSON()
+    {
+        return DebugViewState::GetStatusJSON();
+    }
+
+    void DebugViewPass::Record(ECSContext *world,RenderCmdBuffer *cmd,IRenderTarget *main)
+    {
+        if(!world || !cmd || !main || !main->IsSwapchain()) return;
+        auto *swapchain=dynamic_cast<SwapchainRenderTarget *>(main);
+        if(!swapchain) return;
+        hgl::MutexLock world_lock(&WorldLock());
+        const DebugViewMode mode=DebugViewState::GetRequestedMode();
+        if(mode==DebugViewMode::Off)
+        {
+            if(!DropWorld(world))
+            {
+                WorldState *state=Worlds().GetValuePointer(world);
+                DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+                SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
+                return;
+            }
+            ClearStatus(world,false);
+            return;
+        }
+        const uint64_t frame=swapchain->GetDebugCaptureFrameID();
+        const uint64_t capture_target_id=swapchain->GetDebugCaptureTargetID();
+        const bool capture_requested=(frame && capture_target_id);
+
+        WorldState *state=Worlds().GetValuePointer(world);
+        const VkFormat requested_format=mode==DebugViewMode::WorldPosition
+            ?VK_FORMAT_R32G32B32A32_SFLOAT
+            :mode==DebugViewMode::CullIdentity
+                ?VK_FORMAT_R32G32B32A32_UINT
+                :VK_FORMAT_R8G8B8A8_UNORM;
+        if(state && (state->color_format!=requested_format
+                     || state->target->GetExtent().width!=main->GetExtent().width
+                     || state->target->GetExtent().height!=main->GetExtent().height))
+        {
+            if(!DropWorld(world))
+            {
+                if(capture_requested)
+                    DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+                SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
+                return;
+            }
+            state=nullptr;
+        }
+        if(!state)
+        {
+            WorldState fresh;
+            const char *target_error=nullptr;
+            if(!CreateTarget(world,main,mode,fresh,target_error))
+            {
+                SetStatus(world,DebugViewMode::Off,0,0,target_error?target_error:"target_creation_failed");
+                return;
+            }
+            Worlds().Add(world,fresh);
+            state=Worlds().GetValuePointer(world);
+        }
+        state->recorded_frame=0;
+        state->recorded_main=nullptr;
+        GraphicsContext *graphics=world->Environment().GetGraphicsContext();
+        RenderPass *pass=state->target->GetRenderPass();
+        ValueArray<PreparedBatch> prepared;
+        const char *error=nullptr;
+        if(!graphics || !pass) error="render_context_unavailable";
+        const CameraInfo *camera=world->Runner().FrameCache().cameraInfo;
+        if(!error && (!camera || camera->use_reversed_z>1
+                      || camera!=world->GetActiveCameraInfo()))
+            error="unsupported_camera";
+        if(!error)
+            for(auto &pair:world->Runner().FrameCache().materialBatches)
+            {
+                MaterialBatch *batch=pair.second.get();
+                if(!batch || batch->items.empty()
+                   || batch->pipeline_config.render_layer!=RenderLayer::Scene) continue;
+                if(IsSkyBatch(world,batch)) continue;
+                PreparedBatch entry;
+                if(const char *reason=PrepareBatch(world,graphics,pass,batch,mode,entry))
+                {
+                    // D1/U11：把具体拒绝原因带进 Bridge 状态，不再压成单一字符串。
+                    static char reason_buf[128];
+                    snprintf(reason_buf,sizeof(reason_buf),"unsupported_scene_batch:%s",reason);
+                    GLogError(u8"[DebugView] 场景批不合格：%s（items=%zu）",
+                              reason,batch->items.size());
+                    error=reason_buf;
+                    break;
+                }
+                prepared.Add(entry);
+            }
+        if(!error && !main->GetDevice()->WaitIdle())
+            error="device_wait_failed";
+        if(error)
+        {
+            if(capture_requested)
+                DebugCaptureQueue::FailQueued(state->target_id,error);
+            SetStatus(world,DebugViewMode::Off,state->target_id,0,error);
+            return;
+        }
+        if(capture_requested)
+        {
+            DebugCaptureQueue::BeginFrame(state->target_id,frame,static_cast<uint32_t>(mode));
+            if(!DebugCaptureQueue::CopyCamera(capture_target_id,state->target_id,frame))
+            {
+                DebugCaptureQueue::FailQueued(state->target_id,"camera_snapshot_unavailable");
+                SetStatus(world,DebugViewMode::Off,state->target_id,0,"camera_snapshot_unavailable");
+                return;
+            }
+        }
+        cmd->SetClearColor(0,state->target->GetClearColor());
+        if(mode==DebugViewMode::CullIdentity)
+            cmd->SetClearColorUint(0,UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX);
+        RenderPassOptions render_options;
+        render_options.clear_depth_value=camera->use_reversed_z?0.0f:1.0f;
+        if(!cmd->BeginRendering(state->target,&render_options))
+        {
+            if(capture_requested)
+                DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
+            SetStatus(world,DebugViewMode::Off,state->target_id,0,"begin_render_failed");
+            return;
+        }
+        for(const PreparedBatch &entry:prepared)
+        {
+            PipelineMaterialRenderer renderer(entry.program,entry.pipeline);
+            renderer.Render(cmd,entry.batch->transform_buffer,entry.batch,
+                            world->Environment().GetRenderContext(),world->GetActiveCameraRow(),
+                            RenderPassSlot::Main);
+        }
+        cmd->EndRenderingPresent(state->target);
+
+        if(mode!=DebugViewMode::CullIdentity)
+            BlitToSwapchain(cmd,state->target->GetColorTexture(0),swapchain);
+
+        uint32_t total_entities=0;
+        for(const PreparedBatch &entry:prepared)
+            total_entities+=static_cast<uint32_t>(entry.batch->items.size());
+
+        state->recorded_frame=frame;
+        state->recorded_main=main;
+        state->recorded_mode=mode;
+        state->recorded_batches=prepared.GetCount();
+        state->recorded_entities=total_entities;
+
+        if(capture_requested)
+        {
+            swapchain->SetFrameNotifications(&DebugViewPass::ProcessSubmitted,
+                                             &DebugViewPass::SubmissionFailed);
+        }
+        else
+        {
+            SetStatus(world,mode,state->target_id,prepared.GetCount(),nullptr,total_entities);
+        }
+    }
+
+    void DebugViewPass::ProcessSubmitted(IRenderTarget *main,uint64_t frame_id)
+    {
+        hgl::MutexLock world_lock(&WorldLock());
+        for(auto &[world,state]:Worlds())
+        {
+            if(state.recorded_main!=main || !frame_id || state.recorded_frame!=frame_id) continue;
+            SetStatus(world,state.recorded_mode,state.target_id,state.recorded_batches,nullptr,
+                      state.recorded_entities);
+            DebugCaptureQueue::Process(state.target,state.target_id,frame_id);
+            state.recorded_frame=0;
+            state.recorded_main=nullptr;
+        }
+    }
+
+    void DebugViewPass::SubmissionFailed(IRenderTarget *main,uint64_t frame_id)
+    {
+        hgl::MutexLock world_lock(&WorldLock());
+        for(auto &[world,state]:Worlds())
+        {
+            if(state.recorded_main!=main || !frame_id || state.recorded_frame!=frame_id) continue;
+            state.recorded_frame=0;
+            state.recorded_main=nullptr;
+            DebugCaptureQueue::FailQueued(state.target_id,"submission_failed");
+            SetStatus(world,DebugViewMode::Off,state.target_id,0,"submission_failed");
+        }
+    }
+
+    void DebugViewPass::Reset(ECSContext *world)
+    {
+        hgl::MutexLock world_lock(&WorldLock());
+        DropWorld(world,true);
+        ClearStatus(world,true);
+    }
+}

@@ -1,4 +1,6 @@
-#include "InlineGeometryCommon.h"
+﻿#include "InlineGeometryCommon.h"
+#include <hgl/math/geometry/BoundingVolumes.h>
+#include <hgl/graph/geo/VKGeometry.h>
 
 namespace hgl::graph::inline_geometry
 {
@@ -16,17 +18,11 @@ namespace hgl::graph::inline_geometry
             edge = cci->field_count + 1;
             vertex_count = cci->field_count + 2;
         }
-        else
-        {
-            // Need one extra vertex to close the loop (duplicate of the first)
-            edge = cci->field_count + 1;
-            vertex_count = cci->field_count + 1;
-        }
+        if(!pc->Init("Circle",vertex_count,0))   // 非索引几何：无 IBO（gl_VertexIndex 直通）
+            return(nullptr);
 
-        if(!pc->Init("Circle",vertex_count,0))return(nullptr);
-
-        VABMap2f vertex(pc->GetVABMap(VAN::Position));
-        VABMap4f color(pc->GetVABMap(VAN::Color));
+        auto vertex = pc->GetTypedArrayView<TypedArrayView2f>(VAN::Position);
+        auto color  = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Color);
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -57,7 +53,7 @@ namespace hgl::graph::inline_geometry
         float max_x = cci->center.x + cci->radius.x;
         float min_y = cci->center.y - cci->radius.y;
         float max_y = cci->center.y + cci->radius.y;
-        
+
         return pc->CreateWithAABB(
             math::Vector3f(min_x, min_y, -0.01f),
             math::Vector3f(max_x, max_y, 0.01f));
@@ -75,20 +71,21 @@ namespace hgl::graph::inline_geometry
             edge = cci->field_count + 1;
             vertex_count = cci->field_count + 2;
         }
-        else
-        {
-            // mirror 2D: need one extra vertex to close the loop
-            edge = cci->field_count + 1;
-            vertex_count = cci->field_count + 1;
-        }
-
         bool has_index = pc->hasIndex();
 
         if(!pc->Init("Circle",vertex_count,has_index ? vertex_count : 0))return(nullptr);
+        pc->SetMeshletBuildEnabled(false);
 
-        VABMap3f vertex(pc->GetVABMap(VAN::Position));
-        VABMap4f color(pc->GetVABMap(VAN::Color));
-        VABMap3f normal(pc->GetVABMap(VAN::Normal));
+        auto vertex = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Position);
+        auto color  = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Color);
+        auto normal = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Normal);
+
+        // RG16F/RG8 压缩法线（octahedral）
+        VAB *nrm_vab = pc->GetVAB(VAN::Normal);
+        const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
+        const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
+        TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<TypedArrayView2u8>(VAN::Normal) : TypedArrayView2u8();
+        TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<TypedArrayView2hf>(VAN::Normal) : TypedArrayView2hf();
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -101,7 +98,12 @@ namespace hgl::graph::inline_geometry
                 color->Write(cci->center_color);
 
             if(normal.IsValid())
-                normal->Write(math::AxisVector::Z);
+                if(normal2u8.IsValid())
+                    normal2u8->Write(QuantizeU8(0.0f), QuantizeU8(0.0f));
+                else if(normal2.IsValid())
+                    normal2->Write(FloatToHalf(0.0f), FloatToHalf(0.0f));
+                else
+                    normal->Write(math::AxisVector::Z);
         }
 
         for(uint i = 0;i < edge;i++)
@@ -117,19 +119,20 @@ namespace hgl::graph::inline_geometry
                 color->Write(cci->border_color);
 
             if(normal.IsValid())
-                normal->Write(math::AxisVector::Z);
+                if(normal2u8.IsValid())
+                    normal2u8->Write(QuantizeU8(0.0f), QuantizeU8(0.0f));
+                else if(normal2.IsValid())
+                    normal2->Write(FloatToHalf(0.0f), FloatToHalf(0.0f));
+                else
+                    normal->Write(math::AxisVector::Z);
         }
 
         if(has_index)
         {
-            IBMap *ib_map = pc->GetIBMap();
-
-            if(pc->GetIndexType() == IndexType::U16)IndexGenerator::WriteSequentialIndices<uint16>((uint16 *)(ib_map->Map()),0,vertex_count);else
-                if(pc->GetIndexType() == IndexType::U32)IndexGenerator::WriteSequentialIndices<uint32>((uint32 *)(ib_map->Map()),0,vertex_count);else
-                    if(pc->GetIndexType() == IndexType::U8)IndexGenerator::WriteSequentialIndices<uint8 >((uint8 *)(ib_map->Map()),0,vertex_count);
-
-            ib_map->Unmap();
-        }
+            if (pc->GetIndexType() == IndexType::U32) {
+                auto ib_accessor = pc->GetIndexAccessor<uint32>();
+                IndexGenerator::WriteSequentialIndices<uint32>((uint32*)ib_accessor,0,vertex_count);
+            }}
 
         Geometry *p = pc->Create();
         if(p)
@@ -159,9 +162,16 @@ namespace hgl::graph::inline_geometry
 
         if(!pc->Init("Circle",vertex_count,index_count))return(nullptr);
 
-        VABMap3f vertex(pc->GetVABMap(VAN::Position));
-        VABMap4f color(pc->GetVABMap(VAN::Color));
-        VABMap3f normal(pc->GetVABMap(VAN::Normal));
+        auto vertex = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Position);
+        auto color  = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Color);
+        auto normal = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Normal);
+
+        // RG16F/RG8 压缩法线（octahedral）
+        VAB *nrm_vab = pc->GetVAB(VAN::Normal);
+        const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
+        const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
+        TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<TypedArrayView2u8>(VAN::Normal) : TypedArrayView2u8();
+        TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<TypedArrayView2hf>(VAN::Normal) : TypedArrayView2hf();
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -180,25 +190,26 @@ namespace hgl::graph::inline_geometry
                 color->Write(cci->border_color);
 
             if(normal.IsValid())
-                normal->Write(math::AxisVector::Z);
+                if(normal2u8.IsValid())
+                    normal2u8->Write(QuantizeU8(0.0f), QuantizeU8(0.0f));
+                else if(normal2.IsValid())
+                    normal2->Write(FloatToHalf(0.0f), FloatToHalf(0.0f));
+                else
+                    normal->Write(math::AxisVector::Z);
         }
 
         {
-            IBMap *ib_map = pc->GetIBMap();
-
-            if(pc->GetIndexType() == IndexType::U16)IndexGenerator::WriteCircleIndices<uint16>((uint16 *)(ib_map->Map()),cci->field_count);else
-                if(pc->GetIndexType() == IndexType::U32)IndexGenerator::WriteCircleIndices<uint32>((uint32 *)(ib_map->Map()),cci->field_count);else
-                    if(pc->GetIndexType() == IndexType::U8)IndexGenerator::WriteCircleIndices<uint8 >((uint8 *)(ib_map->Map()),cci->field_count);
-
-            ib_map->Unmap();
-        }
+            if (pc->GetIndexType() == IndexType::U32) {
+                auto ib = pc->GetIndexAccessor<uint32>();
+                IndexGenerator::WriteCircleIndices<uint32>(ib, cci->field_count);
+            }}
 
         // Set bounding box for 3D circle (flat in XY plane)
         float min_x = cci->center.x - cci->radius.x;
         float max_x = cci->center.x + cci->radius.x;
         float min_y = cci->center.y - cci->radius.y;
         float max_y = cci->center.y + cci->radius.y;
-        
+
         return pc->CreateWithAABB(
             math::Vector3f(min_x, min_y, -0.01f),
             math::Vector3f(max_x, max_y, 0.01f));

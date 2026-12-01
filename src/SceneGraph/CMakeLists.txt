@@ -1,586 +1,467 @@
-﻿set(SG_INCLUDE_PATH     ${ROOT_INCLUDE_PATH}/hgl/graph)
-
-SET(CM_SG_HEADER    ${SG_INCLUDE_PATH}/BitmapData.h
-                    ${SG_INCLUDE_PATH}/ImageRegion.h
-                    ${SG_INCLUDE_PATH}/TransformFaceToCamera.h
-                    ${SG_INCLUDE_PATH}/VertexAttrib.h
-                    ${SG_INCLUDE_PATH}/Sky.h
-                    ${SG_INCLUDE_PATH}/ViewportInfo.h
-                    ${SG_INCLUDE_PATH}/RealityCamera.h
-                    ${SG_INCLUDE_PATH}/Mesh.h)
-
-SET(CM_SG_VULKAN_HEADER     ${SG_INCLUDE_PATH}/VKFormat.h
-                            ${SG_INCLUDE_PATH}/VKString.h
-                            ${SG_INCLUDE_PATH}/VKInterpolation.h
-                            ${SG_INCLUDE_PATH}/VKDescriptorSetType.h
-                            ${SG_INCLUDE_PATH}/VKShaderDescriptor.h
-                            ${SG_INCLUDE_PATH}/VKShaderDescriptorSet.h
-                            ${SG_INCLUDE_PATH}/VKVertexInputAttribute.h
-                            ${SG_INCLUDE_PATH}/VKImageCreateInfo.h
-                            ${SG_INCLUDE_PATH}/VKNamespace.h
-                            ${SG_INCLUDE_PATH}/VKPrimitiveType.h
-                            ${SG_INCLUDE_PATH}/VKRenderbufferInfo.h
-                            ${SG_INCLUDE_PATH}/VKStruct.h
-                            ${SG_INCLUDE_PATH}/VKVertexInputConfig.h
-                            ${SG_INCLUDE_PATH}/VKVertexInput.h
-                            ${SG_INCLUDE_PATH}/VKVertexInputFormat.h
-                            ${SG_INCLUDE_PATH}/VKVertexInputLayout.h
-                            ${SG_INCLUDE_PATH}/VKVertexInputLayoutHash.h
-                            ${SG_INCLUDE_PATH}/VKSamplerType.h
-                            ${SG_INCLUDE_PATH}/VKImageType.h
-)
-
-SET(CM_SG_SOURCE    VertexAttrib.cpp
-                    Sky.cpp)
-
-SET(CM_SG_VULKAN_SOURCE Vulkan/VKFormat.cpp
-                        Vulkan/VKString.cpp
-                        Vulkan/VKPrimitiveType.cpp
-                        Vulkan/VKShaderStage.cpp
-                        Vulkan/VKShaderDescriptorSet.cpp
-                        Vulkan/VKVertexInput.cpp
-                        Vulkan/VKVertexInputLayout.cpp
-                        Vulkan/VKVertexInputLayoutHash.cpp)
-
-source_group("SceneGraph" FILES ${CM_SG_HEADER} ${CM_SG_SOURCE})
-source_group("SceneGraph\\Vulkan" FILES ${CM_SG_VULKAN_HEADER} ${CM_SG_VULKAN_SOURCE})
-
-# ============================================================================
-# 1. Core Framework - 核心框架
+﻿# ============================================================================
+# ULRE.SceneGraph
+#
+# 目录约定：
+#   · 头文件在 inc/hgl/graph/<子系统>/，实现在 src/SceneGraph/<子系统>/
+#   · 本文件的 SOURCE_GROUP 编号与两者一致，子目录按“子系统\区块”两级分组
+#   · 纯头文件（UBO/SSBO 布局、Spec、.inl）也登记进来，只为让 IDE 有完整视图
+#
+# 分组编号（两位数字便于排序）：
+#   00.Foundation  数据/类型/GPU 布局/派生产物，不依赖任何子系统
+#   01.Core        GraphicsContext 与 GraphModule 模块管理
+#   02.Scene       场景级数据（环境、变换）
+#   03.Camera      相机与投影
+#   04.Render      渲染上下文、着色器程序、阴影
+#   05             保留
+#   06.Geometry    几何体生成与网格
+#   07.Asset       资产（URI/工厂/各类资产对象与注册表）
+#   08.Texture     纹理加载（平台无关 + Vulkan 后端）
+#   09.Tile        瓦片数据
+#   10.Font        字体与文字排版
+#
+# 新增文件时请登记到对应分组，不要为“能编译”而散落到别的组里。
 # ============================================================================
 
-SET(GRAPH_FRAMEWORK_FILES   ${SG_INCLUDE_PATH}/RenderFramework.h
-                            RenderFramework.cpp
-                            CameraControl.cpp)
-
-SOURCE_GROUP("1.Core\\Framework" FILES ${GRAPH_FRAMEWORK_FILES})
-
-SET(GRAPH_MODULE_FILES  ${SG_INCLUDE_PATH}/module/GraphModule.h
-                        ${SG_INCLUDE_PATH}/module/GraphModuleManager.h
-                        ${SG_INCLUDE_PATH}/module/RenderPassManager.h
-                        ${SG_INCLUDE_PATH}/module/TextureManager.h
-                        ${SG_INCLUDE_PATH}/module/SamplerManager.h
-                        ${SG_INCLUDE_PATH}/module/MaterialManager.h
-                        ${SG_INCLUDE_PATH}/module/BufferManager.h
-                        ${SG_INCLUDE_PATH}/module/RenderTargetManager.h
-                        ${SG_INCLUDE_PATH}/module/GeometryManager.h
-                        ${SG_INCLUDE_PATH}/module/PrimitiveManager.h
-                        ${SG_INCLUDE_PATH}/module/RenderModule.h
-                        ${SG_INCLUDE_PATH}/module/SwapchainModule.h
-                        module/GraphModule.cpp
-                        module/GraphModuleManager.cpp
-                        module/RenderPassManager.cpp
-                        module/TextureManager.cpp
-                        module/SamplerManager.cpp
-                        module/MaterialManager.cpp
-                        module/BufferManager.cpp
-                        module/RenderTargetManager.cpp
-                        module/GeometryManager.cpp
-                        module/PrimitiveManager.cpp
-                        module/SwapChainModule.cpp)
-
-SOURCE_GROUP("1.Core\\Module" FILES ${GRAPH_MODULE_FILES})
+set(SG_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/graph)
 
 # ============================================================================
-# 2. Scene Management - 场景管理系统
+# 00.Foundation
 # ============================================================================
 
-SET(SCENE_CORE_FILES ${SG_INCLUDE_PATH}/World.h
-                     ${SG_INCLUDE_PATH}/SceneNodeAttributes.h
-                     ${SG_INCLUDE_PATH}/SceneNode.h
-                     ${SG_INCLUDE_PATH}/TransformState.h
-                     Scene/SceneNode.cpp
-                     Scene/NodeTransform.cpp
-                     Scene/TransformState.cpp
-                     Scene/World.cpp)
+set(SG_DATA_FILES   ${SG_INCLUDE_PATH}/data/BitmapData.h
+                    ${SG_INCLUDE_PATH}/data/ImageRegion.h)
 
-SOURCE_GROUP("2.Scene\\Core" FILES ${SCENE_CORE_FILES})
+source_group("00.Foundation\\Data" FILES ${SG_DATA_FILES})
 
-SET(SCENE_ENVIRONMENT_FILES ${SG_INCLUDE_PATH}/env/Sky.h
-                            env/Sky.cpp)
+# --- 顶层类型：图中转声明、缓冲结构注解、shader 缓冲来源列表、根地址下发 ---
+set(SG_TYPE_FILES   ${SG_INCLUDE_PATH}/GraphTypes.h
+                    ${SG_INCLUDE_PATH}/BufferAnnotation.h
+                    ${SG_INCLUDE_PATH}/ShaderBufferSource.h
+                    ${SG_INCLUDE_PATH}/ShaderBufferSources.h
+                    ${SG_INCLUDE_PATH}/RootAddressPush.h)
 
-SOURCE_GROUP("2.Scene\\Environment" FILES ${SCENE_ENVIRONMENT_FILES})
+source_group("00.Foundation\\Types" FILES ${SG_TYPE_FILES})
+
+# --- GPU 结构布局：UBO/SSBO 的 C++ 唯一真源（GLSL 派生物由 AssetGen 生成）---
+# 与环境/阴影强相关的 ubo 头文件归入各自子系统分组，见 02.Scene / 04.Render。
+set(SG_GPU_LAYOUT_FILES ${SG_INCLUDE_PATH}/ubo/ColorPalette.h
+                        ${SG_INCLUDE_PATH}/ubo/GlobalAddresses.h
+                        ${SG_INCLUDE_PATH}/ubo/ViewportInfo.h
+                        ${SG_INCLUDE_PATH}/ubo/WorldAddresses.h
+                        ${SG_INCLUDE_PATH}/ssbo/SSBOTypes.h
+                        ${SG_INCLUDE_PATH}/ssbo/GlobalSSBOTypes.h
+                        ${SG_INCLUDE_PATH}/ssbo/MeshletRows.h
+                        ${SG_INCLUDE_PATH}/ssbo/LitMaterialData.h
+                        ${SG_INCLUDE_PATH}/ssbo/MaterialDataRows.h
+                        ${SG_INCLUDE_PATH}/ssbo/MaterialSSBOLayout.h)
+
+source_group("00.Foundation\\GpuLayout" FILES ${SG_GPU_LAYOUT_FILES})
+
+# --- 派生产物（由 scripts/run-assetgen.ps1 生成，不得手改）---
+set(SG_GENERATED_FILES  ${SG_INCLUDE_PATH}/generated/buffer_schema.fbs
+                        ${SG_INCLUDE_PATH}/generated/BufferToml.gen.h)
+
+source_group("00.Foundation\\Generated" FILES ${SG_GENERATED_FILES})
+
+set(SG_FOUNDATION_FILES ${SG_DATA_FILES}
+                        ${SG_TYPE_FILES}
+                        ${SG_GPU_LAYOUT_FILES}
+                        ${SG_GENERATED_FILES})
 
 # ============================================================================
-# 3. Camera System - 相机系统
+# 01.Core
 # ============================================================================
 
-SET(CAMERA_FILES    ${SG_INCLUDE_PATH}/camera/Camera.h
-                    ${SG_INCLUDE_PATH}/camera/CameraControl.h
-                    ${SG_INCLUDE_PATH}/camera/LookAtCameraControl.h
-                    ${SG_INCLUDE_PATH}/camera/FirstPersonCameraControl.h
-                    ${SG_INCLUDE_PATH}/camera/ViewModelCameraControl.h
+set(SG_GRAPHICS_CONTEXT_FILES   ${SG_INCLUDE_PATH}/core/GraphicsContext.h
+                                ${SG_INCLUDE_PATH}/core/MaterialRecipeResolver.h
+                                render/GraphicsContext.cpp
+                                render/MaterialRecipeResolver.cpp)
+
+source_group("01.Core\\GraphicsContext" FILES ${SG_GRAPHICS_CONTEXT_FILES})
+
+set(SG_MODULE_FILES ${SG_INCLUDE_PATH}/module/GraphModule.h
+                    ${SG_INCLUDE_PATH}/module/GraphModuleManager.h
+                    ${SG_INCLUDE_PATH}/module/RenderPassManager.h
+                    ${SG_INCLUDE_PATH}/module/OffscreenSlotBands.h
+                    ${SG_INCLUDE_PATH}/module/RenderTargetManager.h
+                    ${SG_INCLUDE_PATH}/module/SwapchainModule.h
+                    ${SG_INCLUDE_PATH}/module/TextureManager.h
+                    ${SG_INCLUDE_PATH}/module/TextureAssetTable.h
+                    ${SG_INCLUDE_PATH}/module/GpuUploadTask.h
+                    ${SG_INCLUDE_PATH}/module/UploadTaskScheduler.h
+                    ${SG_INCLUDE_PATH}/module/GpuUploadQueue.h
+                    ${SG_INCLUDE_PATH}/module/TextureLoadCommitter.h
+                    ${SG_INCLUDE_PATH}/module/SamplerManager.h
+                    ${SG_INCLUDE_PATH}/module/ShaderProgramManager.h
+                    ${SG_INCLUDE_PATH}/module/ShaderProgramLinkCache.h
+                    ${SG_INCLUDE_PATH}/module/ShaderStageModuleCache.h
+                    ${SG_INCLUDE_PATH}/module/ShaderProgramCreatePrecheckAdapter.h
+                    ${SG_INCLUDE_PATH}/module/BufferManager.h
+                    ${SG_INCLUDE_PATH}/module/GeometryManager.h
+                    ${SG_INCLUDE_PATH}/module/SSBOBufferRegistry.h
+                    ${SG_INCLUDE_PATH}/module/GlobalSSBOBufferRegistry.h
+                    ${SG_INCLUDE_PATH}/module/MaterialTextureReferencePool.h
+                    ${SG_INCLUDE_PATH}/module/EnvironmentManager.h
+                    module/GraphModule.cpp
+                    module/GraphModuleManager.cpp
+                    module/RenderPassManager.cpp
+                    module/RenderTargetManager.cpp
+                    module/RenderTargetFramebuffer.cpp
+                    module/SwapChainModule.cpp
+                    module/TextureManager.cpp
+                    module/texture/TextureManagerImage.cpp
+                    module/texture/TextureManagerTransfer.cpp
+                    module/texture/TextureManager2D.cpp
+                    module/texture/TextureManager2DArray.cpp
+                    module/texture/TextureManagerCube.cpp
+                    module/texture/BufferImageCopy2D.h
+                    module/texture/CopyBufferToImage.h
+                    module/GpuUploadQueue.cpp
+                    module/TextureAssetTable.cpp
+                    module/TextureLoadCommitter.cpp
+                    module/SamplerManager.cpp
+                    module/ShaderProgramManager.cpp
+                    module/ShaderProgramCreatePrecheckAdapter.cpp
+                    module/BufferManager.cpp
+                    module/GeometryManager.cpp
+                    module/SSBOBufferRegistry.cpp
+                    module/GlobalSSBOBufferRegistry.cpp
+                    module/MaterialTextureReferencePool.cpp
+                    module/EnvironmentManager.cpp)
+
+source_group("01.Core\\Module" FILES ${SG_MODULE_FILES})
+
+set(SG_CORE_FILES   ${SG_GRAPHICS_CONTEXT_FILES}
+                    ${SG_MODULE_FILES})
+
+# ============================================================================
+# 02.Scene
+# ============================================================================
+
+set(SG_SCENE_ENVIRONMENT_FILES  ${SG_INCLUDE_PATH}/ubo/EnvironmentInfo.h
+                                ${SG_INCLUDE_PATH}/ubo/LightRow.h
+                                ${SG_INCLUDE_PATH}/ubo/AmbientEnvInfo.h
+                                ${SG_INCLUDE_PATH}/sky/SkySH9.h)
+
+source_group("02.Scene\\Environment" FILES ${SG_SCENE_ENVIRONMENT_FILES})
+
+set(SG_SCENE_TRANSFORM_FILES    ${SG_INCLUDE_PATH}/transform/TransformAction.h)
+
+source_group("02.Scene\\Transform" FILES ${SG_SCENE_TRANSFORM_FILES})
+
+set(SG_SCENE_FILES  ${SG_SCENE_ENVIRONMENT_FILES}
+                    ${SG_SCENE_TRANSFORM_FILES})
+
+# ============================================================================
+# 03.Camera
+# ============================================================================
+
+set(SG_CAMERA_FILES ${SG_INCLUDE_PATH}/camera/Camera.h
+                    ${SG_INCLUDE_PATH}/camera/ReversedZProj.h
                     camera/Camera.cpp
-                    camera/FirstPersonCameraControl.cpp)
+                    camera/ReversedZProj.cpp)
 
-SOURCE_GROUP("3.Camera" FILES ${CAMERA_FILES})
+source_group("03.Camera" FILES ${SG_CAMERA_FILES})
 
 # ============================================================================
-# 4. Rendering System - 渲染系统
+# 04.Render
 # ============================================================================
 
-SET(RENDERING_CORE_FILES    ${SG_INCLUDE_PATH}/DrawNode.h
-                            ${SG_INCLUDE_PATH}/RenderCollector.h
-                            ${SG_INCLUDE_PATH}/PipelineMaterialBatch.h
-                            ${SG_INCLUDE_PATH}/PipelineMaterialRenderer.h
-                            ${SG_INCLUDE_PATH}/RenderBatchMap.h
-                            ${SG_INCLUDE_PATH}/RenderTask.h
-                            ${SG_INCLUDE_PATH}/RenderContext.h
-                            ${SG_INCLUDE_PATH}/SceneRenderer.h
-                            ${SG_INCLUDE_PATH}/VKRenderAssign.h
+set(SG_RENDER_CORE_FILES    ${SG_INCLUDE_PATH}/render/RenderContext.h
+                            ${SG_INCLUDE_PATH}/render/RenderTargetObserver.h
+                            ${SG_INCLUDE_PATH}/render/RenderItemDescriptor.h
+                            ${SG_INCLUDE_PATH}/render/RenderTargetDesc.h
+                            ${ROOT_INCLUDE_PATH}/hgl/vk/VKShaderProgram.h
                             render/RenderContext.cpp
-                            render/SceneRenderer.cpp
-                            render/DrawNode.cpp
-                            render/RenderTask.cpp
-                            render/RenderCollector.cpp
-                            render/PipelineMaterialBatch.cpp
-                            render/PipelineMaterialRenderer.cpp
-                            render/TransformAssignmentBuffer.h
-                            render/TransformAssignmentBuffer.cpp
-                            render/MaterialInstanceAssignmentBuffer.h
-                            render/MaterialInstanceAssignmentBuffer.cpp)
+                            render/VKShaderProgram.cpp)
 
-SOURCE_GROUP("4.Rendering\\Core" FILES ${RENDERING_CORE_FILES})
+source_group("04.Render\\Core" FILES ${SG_RENDER_CORE_FILES})
 
-SET(RENDERING_LINE_FILES    ${SG_INCLUDE_PATH}/geo/line/SharedLineBackup.h
-                            ${SG_INCLUDE_PATH}/geo/line/LineWidthBatch.h
-                            ${SG_INCLUDE_PATH}/geo/line/LineRenderManager.h
-                            render/line/LineWidthBatch.cpp
-                            render/line/LineRenderManager.cpp)
+set(SG_RENDER_SHADOW_FILES  ${SG_INCLUDE_PATH}/render/shadow/CascadedShadowController.h
+                            ${SG_INCLUDE_PATH}/ubo/ShadowInfo.h
+                            render/shadow/CascadedShadowController.cpp)
 
-SOURCE_GROUP("4.Rendering\\Line" FILES ${RENDERING_LINE_FILES})
+source_group("04.Render\\Shadow" FILES ${SG_RENDER_SHADOW_FILES})
 
-SET(RENDERING_LIGHTING_FILES ${SG_INCLUDE_PATH}/Light.h
-                             ${SG_INCLUDE_PATH}/ShadowPolicy.h)
-
-SOURCE_GROUP("4.Rendering\\Lighting" FILES ${RENDERING_LIGHTING_FILES})
+set(SG_RENDER_FILES ${SG_RENDER_CORE_FILES}
+                    ${SG_RENDER_SHADOW_FILES})
 
 # ============================================================================
-# 5. Geometry & Mesh System - 几何体与网格系统
+# 06.Geometry
 # ============================================================================
 
-SET(GEOMETRY_CORE_FILES ${SG_INCLUDE_PATH}/VKGeometry.h
-                        Vulkan/VKGeometry.cpp
-                        Vulkan/VKGeometryData.cpp
-                        Vulkan/VKGeometryData.h
-                        ${SG_INCLUDE_PATH}/GeometryCreater.h
-                        GeometryCreater.cpp)
+set(SG_GEO_CORE_FILES   ${SG_INCLUDE_PATH}/geo/VKGeometry.h
+                        ${SG_INCLUDE_PATH}/geo/MeshletGeometryData.h
+                        ${SG_INCLUDE_PATH}/geo/VertexDataManager.h
+                        ${SG_INCLUDE_PATH}/geo/VKGeometryData.h
+                        ${SG_INCLUDE_PATH}/geo/GeometryVertexFormat.h
+                        ${SG_INCLUDE_PATH}/geo/AttributeCompatibility.h
+                        ${SG_INCLUDE_PATH}/geo/LoadGeometry.h
+                        ${SG_INCLUDE_PATH}/geo/GeometryCreater.h
+                        ${SG_INCLUDE_PATH}/geo/GeometryBuilder.h
+                        ${SG_INCLUDE_PATH}/geo/InlineGeometry.h
+                        ${SG_INCLUDE_PATH}/geo/IndexGenerator.h
+                        ${SG_INCLUDE_PATH}/geo/Extruded.h
+                        ${SG_INCLUDE_PATH}/geo/Wall.h
+                        geo/VKGeometry.cpp
+                        geo/MeshletGeometryData.cpp
+                        geo/VertexDataManager.cpp
+                        geo/VKGeometryData.cpp
+                        geo/AttributeCompatibilityRegistry.cpp
+                        geo/GeometryLoader.cpp
+                        geo/GeometryCreater.cpp)
 
-SOURCE_GROUP("5.Geometry\\Core" FILES ${GEOMETRY_CORE_FILES})
+source_group("06.Geometry\\Core" FILES ${SG_GEO_CORE_FILES})
 
-SET(GEOMETRY_MESH_FILES ${SG_INCLUDE_PATH}/mesh/GeometryDataBuffer.h
-                        ${SG_INCLUDE_PATH}/mesh/GeometryDrawRange.h
-                        ${SG_INCLUDE_PATH}/mesh/Primitive.h
-                        ${SG_INCLUDE_PATH}/mesh/StaticMesh.h
-                        mesh/Primitive.cpp
-                        mesh/StaticMesh.cpp)
+# geo/Spline.cpp 是模板实现文件，不被任何 TU 独立编译，只登记给 IDE 显示。
+set(SG_GEO_TEMPLATE_FILES ${SG_INCLUDE_PATH}/geo/Spline.cpp)
+set_source_files_properties(${SG_GEO_TEMPLATE_FILES} PROPERTIES HEADER_FILE_ONLY TRUE)
 
-SOURCE_GROUP("5.Geometry\\Mesh" FILES ${GEOMETRY_MESH_FILES})
+source_group("06.Geometry\\Core" FILES ${SG_GEO_TEMPLATE_FILES})
 
-SET(GEOMETRY_VERTEX_DATA_FILES  ${SG_INCLUDE_PATH}/VertexAttribDataAccess.h
-                                ${SG_INCLUDE_PATH}/VertexDataManager.h
-                                VertexDataManager.cpp)
+set(SG_MESH_FILES   ${SG_INCLUDE_PATH}/mesh/GeometryDataBuffer.h
+                    ${SG_INCLUDE_PATH}/mesh/GeometryDrawRange.h
+                    ${SG_INCLUDE_PATH}/mesh/NTB.h
+                    ${SG_INCLUDE_PATH}/mesh/Primitive.h
+                    ${SG_INCLUDE_PATH}/mesh/StaticMesh.h
+                    ${SG_INCLUDE_PATH}/mesh/LoadStaticMesh.h
+                    ${SG_INCLUDE_PATH}/mesh/ModelStreaming.h
+                    mesh/Primitive.cpp
+                    mesh/StaticMesh.cpp
+                    mesh/LoadStaticMesh.cpp
+                    mesh/ModelStreaming.cpp)
 
-SOURCE_GROUP("5.Geometry\\VertexData" FILES ${GEOMETRY_VERTEX_DATA_FILES})
+source_group("06.Geometry\\Mesh" FILES ${SG_MESH_FILES})
+
+set(SG_GEOMETRY_FILES   ${SG_GEO_CORE_FILES}
+                        ${SG_GEO_TEMPLATE_FILES}
+                        ${SG_MESH_FILES})
 
 # ============================================================================
-# 6. Texture System - 纹理系统
+# 07.Asset
 # ============================================================================
 
-SET(TEXTURE_LOADER_FILES    ${SG_INCLUDE_PATH}/TextureLoader.h
-                            ${SG_INCLUDE_PATH}/Bitmap2DLoader.h
-                            TextureLoader.cpp
-                            Bitmap2DLoader.cpp)
+# AssetURI / AssetFactory 已下沉到 CMAssetsManage（inc/hgl/asset 路径不变），
+# 本模块只消费、不再编译。
 
-SOURCE_GROUP("6.Texture\\Loader" FILES ${TEXTURE_LOADER_FILES})
+set(SG_ASSET_TEXTURE_FILES  ${SG_INCLUDE_PATH}/asset/TextureAsset.h
+                            ${SG_INCLUDE_PATH}/asset/TextureURI.h
+                            ${SG_INCLUDE_PATH}/asset/TextureArraySpec.h
+                            ${SG_INCLUDE_PATH}/asset/RenderTargetAsset.h
+                            asset/TextureAsset.cpp
+                            asset/TextureURI.cpp
+                            asset/TextureArraySpec.cpp
+                            asset/RenderTargetAsset.cpp)
 
-SET(TEXTURE_TILE_FILES  ${SG_INCLUDE_PATH}/TileData.h
-                        TileData.cpp
-                        Vulkan/VKTileData.cpp
-                        Vulkan/VKTileFont.cpp)
+source_group("07.Asset\\Texture" FILES ${SG_ASSET_TEXTURE_FILES})
 
-SOURCE_GROUP("6.Texture\\Tile" FILES ${TEXTURE_TILE_FILES})
+set(SG_ASSET_MATERIAL_FILES ${SG_INCLUDE_PATH}/asset/MaterialRecipeAsset.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialRecipeSpec.h
+                            ${ROOT_INCLUDE_PATH}/hgl/mtl/MaterialRecipeRegistry.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialDataBlockAsset.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialDataBlockRegistry.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialDataBlockObject.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialDataBlockSpec.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialDataReferenceSet.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialDataReferenceSetFile.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialDataReferenceSetResolve.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialTextureConfiguration.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialTextureConfigurationFile.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialAsyncCompile.h
+                            ${SG_INCLUDE_PATH}/asset/MaterialAsyncLoadLane.h
+                            asset/MaterialRecipeAsset.cpp
+                            asset/MaterialRecipeRegistry.cpp
+                            asset/MaterialDataBlockAsset.cpp
+                            asset/MaterialDataBlockRegistry.cpp
+                            asset/MaterialDataBlockObject.cpp
+                            asset/MaterialDataReferenceSetFile.cpp
+                            asset/MaterialDataReferenceSetResolve.cpp
+                            asset/FlatMaterialAssetFile.h
+                            asset/MaterialTextureConfigurationFile.cpp
+                            asset/MaterialAsyncCompile.cpp
+                            asset/MaterialAsyncLoadLane.cpp)
+
+source_group("07.Asset\\Material" FILES ${SG_ASSET_MATERIAL_FILES})
+
+set(SG_ASSET_ENVIRONMENT_FILES  ${SG_INCLUDE_PATH}/asset/EnvironmentAsset.h
+                                ${SG_INCLUDE_PATH}/asset/EnvironmentAssetSpec.h
+                                ${SG_INCLUDE_PATH}/asset/EnvironmentAssetRegistry.h
+                                ${SG_INCLUDE_PATH}/asset/EnvironmentAssetObject.h
+                                asset/EnvironmentAsset.cpp
+                                asset/EnvironmentAssetRegistry.cpp
+                                asset/EnvironmentAssetObject.cpp)
+
+source_group("07.Asset\\Environment" FILES ${SG_ASSET_ENVIRONMENT_FILES})
+
+set(SG_ASSET_GEOMETRY_FILES ${SG_INCLUDE_PATH}/asset/GeometryAssetSpec.h
+                            ${SG_INCLUDE_PATH}/asset/GeometryAssetFile.h
+                            ${SG_INCLUDE_PATH}/asset/GeometryAsset.h
+                            ${SG_INCLUDE_PATH}/asset/GeometryAssetRegistry.h
+                            ${SG_INCLUDE_PATH}/asset/GeometryAssetObject.h
+                            ${SG_INCLUDE_PATH}/asset/GeometryPreset.h
+                            asset/GeometryAssetFile.cpp
+                            asset/GeometryAsset.cpp
+                            asset/GeometryAssetRegistry.cpp
+                            asset/GeometryAssetObject.cpp
+                            asset/GeometryPreset.cpp)
+
+source_group("07.Asset\\Geometry" FILES ${SG_ASSET_GEOMETRY_FILES})
+
+set(SG_ASSET_SCENE_FILES    ${SG_INCLUDE_PATH}/asset/AssetSourceMount.h
+                            ${SG_INCLUDE_PATH}/asset/AssetLoadGraph.h
+                            ${SG_INCLUDE_PATH}/asset/ModelDependencyExtractor.h
+                            ${SG_INCLUDE_PATH}/asset/ModelLoadPlan.h
+                            ${SG_INCLUDE_PATH}/asset/LevelSpec.h
+                            ${SG_INCLUDE_PATH}/asset/LevelAssetFile.h
+                            ${SG_INCLUDE_PATH}/asset/ModelAsset.h
+                            ${SG_INCLUDE_PATH}/asset/LevelAssetRegistry.h
+                            ${SG_INCLUDE_PATH}/asset/ModelTemplateManager.h
+                            asset/AssetSourceMount.cpp
+                            asset/AssetLoadGraph.cpp
+                            asset/ModelDependencyExtractor.cpp
+                            asset/ModelLoadPlan.cpp
+                            asset/LevelAssetFile.cpp
+                            asset/ModelAsset.cpp
+                            asset/LevelAssetRegistry.cpp
+                            asset/ModelTemplateManager.cpp)
+
+source_group("07.Asset\\Scene" FILES ${SG_ASSET_SCENE_FILES})
+
+set(SG_ASSET_PRIMITIVE_FILES    ${SG_INCLUDE_PATH}/asset/PrimitiveAsset.h
+                                ${SG_INCLUDE_PATH}/asset/PrimitiveAssetSpec.h
+                                ${SG_INCLUDE_PATH}/asset/PrimitiveAssetFile.h
+                                ${SG_INCLUDE_PATH}/asset/PrimitiveAssetRegistry.h
+                                asset/PrimitiveAssetFile.cpp
+                                asset/PrimitiveAssetRegistry.cpp)
+
+source_group("07.Asset\\Primitive" FILES ${SG_ASSET_PRIMITIVE_FILES})
+
+set(SG_ASSET_FILES  ${SG_ASSET_TEXTURE_FILES}
+                    ${SG_ASSET_MATERIAL_FILES}
+                    ${SG_ASSET_ENVIRONMENT_FILES}
+                    ${SG_ASSET_GEOMETRY_FILES}
+                    ${SG_ASSET_SCENE_FILES}
+                    ${SG_ASSET_PRIMITIVE_FILES})
 
 # ============================================================================
-# 7. Font System - 字体系统
+# 08.Texture
 # ============================================================================
 
-SET(FONT_CORE_FILES ${SG_INCLUDE_PATH}/font/Font.h
-                    font/Font.cpp)
+set(SG_TEXTURE_LOADER_FILES ${SG_INCLUDE_PATH}/texture/TextureLoader.h
+                            ${SG_INCLUDE_PATH}/texture/TextureMemoryLoader.h
+                            ${SG_INCLUDE_PATH}/texture/Bitmap2DLoader.h
+                            texture/TextureLoader.cpp
+                            texture/Bitmap2DLoader.cpp)
 
-SOURCE_GROUP("7.Font\\Core" FILES ${FONT_CORE_FILES})
+source_group("08.Texture\\Loader" FILES ${SG_TEXTURE_LOADER_FILES})
 
-SET(FONT_DATA_SOURCE_FILES  ${SG_INCLUDE_PATH}/font/FontSource.h
+set(SG_TEXTURE_VK_FILES texture/VKTextureLoader.h
+                        texture/VKTexture2DLoader.cpp
+                        texture/VKTexture2DArrayLoader.cpp
+                        texture/VKTextureCubeLoader.cpp)
+
+source_group("08.Texture\\Vulkan" FILES ${SG_TEXTURE_VK_FILES})
+
+set(SG_TEXTURE_FILES    ${SG_TEXTURE_LOADER_FILES}
+                        ${SG_TEXTURE_VK_FILES})
+
+# ============================================================================
+# 09.Tile
+# ============================================================================
+
+set(SG_TILE_FILES   ${SG_INCLUDE_PATH}/tile/TileData.h
+                    ${SG_INCLUDE_PATH}/tile/TileObject.h
+                    tile/TileData.cpp
+                    tile/VKTileData.cpp)
+
+source_group("09.Tile" FILES ${SG_TILE_FILES})
+
+# ============================================================================
+# 10.Font
+# ============================================================================
+
+set(SG_FONT_CORE_FILES  ${SG_INCLUDE_PATH}/font/Font.h
+                        ${SG_INCLUDE_PATH}/font/CharQuadConfig.h
+                        ${SG_INCLUDE_PATH}/font/TextCharSSBO.h
+                        font/Font.cpp)
+
+source_group("10.Font\\Core" FILES ${SG_FONT_CORE_FILES})
+
+set(SG_FONT_SOURCE_FILES    ${SG_INCLUDE_PATH}/font/FontSource.h
+                            ${SG_INCLUDE_PATH}/font/MonoBitmapFontSource.h
                             font/FontDataSource.cpp
                             font/FontBitmapDataSource.cpp
                             font/FontDataSourceManage.cpp
-                            font/FontSource.cpp)
+                            font/FontSource.cpp
+                            font/MonoBitmapFontSource.cpp)
 
-SOURCE_GROUP("7.Font\\DataSource" FILES ${FONT_DATA_SOURCE_FILES})
+source_group("10.Font\\DataSource" FILES ${SG_FONT_SOURCE_FILES})
 
-SET(FONT_TILE_FILES ${SG_INCLUDE_PATH}/font/TileFont.h
-                    font/TileFont.cpp)
+set(SG_FONT_TILE_FILES  ${SG_INCLUDE_PATH}/font/TileFont.h
+                        font/TileFont.cpp
+                        font/VKTileFont.cpp)
 
-SOURCE_GROUP("7.Font\\TileFont" FILES ${FONT_TILE_FILES})
+source_group("10.Font\\TileFont" FILES ${SG_FONT_TILE_FILES})
 
-SET(FONT_LAYOUT_FILES   ${SG_INCLUDE_PATH}/font/TextLayout.h
-                        font/TextLayoutEngine.h
-                        font/TextLayout.cpp)
+set(SG_FONT_LAYOUT_FILES    ${SG_INCLUDE_PATH}/font/TextLayout.h
+                            ${SG_INCLUDE_PATH}/font/TextLayoutEngine.h
+                            font/TextLayout.cpp)
 
-SOURCE_GROUP("7.Font\\Layout" FILES ${FONT_LAYOUT_FILES})
+source_group("10.Font\\Layout" FILES ${SG_FONT_LAYOUT_FILES})
 
-SET(FONT_RENDERING_FILES    ${SG_INCLUDE_PATH}/font/TextGeometry.h
-                            ${SG_INCLUDE_PATH}/font/TextRender.h
-                            font/TextRender.cpp
-                            font/TextGeometry.cpp)
+if(WIN32)
+    set(SG_FONT_PLATFORM_FILES  font/FontDataSourceWin.h
+                                font/FontDataSourceWin.cpp)
 
-SOURCE_GROUP("7.Font\\Rendering" FILES ${FONT_RENDERING_FILES})
-
-IF(WIN32)
-    SET(FONT_PLATFORM_FILES font/FontDataSourceWin.cpp
-                            font/FontDataSourceWin.h)
-
-    SOURCE_GROUP("7.Font\\Platform\\Windows" FILES ${FONT_PLATFORM_FILES})
-ELSE()
+    source_group("10.Font\\Platform\\Windows" FILES ${SG_FONT_PLATFORM_FILES})
+else()
     # Find FreeType for non-Windows platforms
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(FREETYPE REQUIRED freetype2)
 
-    SET(FONT_PLATFORM_FILES font/FontDataSourceFreeType.cpp
-                            font/FontDataSourceFreeType.h)
+    set(SG_FONT_PLATFORM_FILES  font/FontDataSourceFreeType.h
+                                font/FontDataSourceFreeType.cpp)
 
-    SOURCE_GROUP("7.Font\\Platform\\FreeType" FILES ${FONT_PLATFORM_FILES})
-ENDIF(WIN32)
+    source_group("10.Font\\Platform\\FreeType" FILES ${SG_FONT_PLATFORM_FILES})
+endif(WIN32)
 
-SET(FONT_ALL_FILES  ${FONT_CORE_FILES}
-                    ${FONT_DATA_SOURCE_FILES}
-                    ${FONT_PLATFORM_FILES}
-                    ${FONT_TILE_FILES}
-                    ${FONT_LAYOUT_FILES}
-                    ${FONT_RENDERING_FILES})
-
-# ============================================================================
-# 8. Component System - 组件系统
-# ============================================================================
-
-set(COMPONENT_INCLUDE_PATH     ${ROOT_INCLUDE_PATH}/hgl/component)
-
-SET(COMPONENT_FILES     ${COMPONENT_INCLUDE_PATH}/Component.h
-                        ${COMPONENT_INCLUDE_PATH}/SceneComponent.h
-                        ${COMPONENT_INCLUDE_PATH}/GeometryComponent.h
-                        ${COMPONENT_INCLUDE_PATH}/RenderComponent.h
-                        ${COMPONENT_INCLUDE_PATH}/PrimitiveComponent.h
-                        component/Component.cpp
-                        component/ComponentManager.cpp
-                        component/SceneComponent.cpp
-                        component/GeometryComponent.cpp
-                        component/PrimitiveComponentManager.cpp)
-
-SOURCE_GROUP("8.Component\\Core" FILES ${COMPONENT_FILES})
-
-SET(COLLISION_COMPONENT_INCLUDE_PATH    ${COMPONENT_INCLUDE_PATH}/collision)
-
-SET(COLLISION_COMPONENT_FILES   ${COLLISION_COMPONENT_INCLUDE_PATH}/CollisionComponent.h
-                                ${COLLISION_COMPONENT_INCLUDE_PATH}/CollisionComponentManager.h
-                                ${COLLISION_COMPONENT_INCLUDE_PATH}/GeometryCollisionComponent.h
-                                ${COLLISION_COMPONENT_INCLUDE_PATH}/SphereCollisionComponent.h
-                                ${COLLISION_COMPONENT_INCLUDE_PATH}/BoxCollisionComponent.h
-                                ${COLLISION_COMPONENT_INCLUDE_PATH}/CapsuleCollisionComponent.h
-                                ${COLLISION_COMPONENT_INCLUDE_PATH}/PlaneCollisionComponent.h
-#                                component/collision/CollisionComponent.cpp
-#                                component/collision/CollisionComponentManager.cpp
-#                                component/collision/GeometryCollisionComponent.cpp
-#                                component/collision/SphereCollisionComponent.cpp
-#                                component/collision/BoxCollisionComponent.cpp
-#                                component/collision/CapsuleCollisionComponent.cpp
-#                                component/collision/PlaneCollisionComponent.cpp
-)
-
-SOURCE_GROUP("8.Component\\Collision" FILES ${COLLISION_COMPONENT_FILES})
-
-# ============================================================================
-# 9. Vulkan Backend - Vulkan后端实现
-# ============================================================================
-
-# --- 9.1 Device & Instance ---
-SET(VK_DEVICE_INSTANCE_FILES    ${SG_INCLUDE_PATH}/VKInstance.h
-                                Vulkan/VKInstance.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Device\\Instance" FILES ${VK_DEVICE_INSTANCE_FILES})
-
-SET(VK_DEVICE_PHYSICAL_FILES    ${SG_INCLUDE_PATH}/VKPhysicalDevice.h
-                                ${SG_INCLUDE_PATH}/VKSurface.h
-                                Vulkan/VKPhysicalDevice.cpp
-                                Vulkan/VKProperties.cpp
-                                Vulkan/DebugOutProperties.h
-                                Vulkan/Debug/VKPhysicalDeviceCapsOutput.cpp
-                                Vulkan/VKSurface.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Device\\PhysicalDevice" FILES ${VK_DEVICE_PHYSICAL_FILES})
-
-SET(VK_DEVICE_LOGICAL_FILES ${SG_INCLUDE_PATH}/VKDevice.h
-                            ${SG_INCLUDE_PATH}/VKDeviceAttribute.h
-                            ${SG_INCLUDE_PATH}/VKDeviceCreater.h
-                            Vulkan/VKDeviceAttribute.cpp
-                            Vulkan/VKDeviceCreater.cpp
-                            Vulkan/VKDevice.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Device\\Logical" FILES ${VK_DEVICE_LOGICAL_FILES})
-
-SET(VK_DEVICE_OPERATIONS_FILES  Vulkan/VKDeviceMemory.cpp
-                                Vulkan/VKDeviceBuffer.cpp
-                                Vulkan/VKDeviceImage.cpp
-                                Vulkan/VKDeviceSampler.cpp
-                                Vulkan/VKDeviceMaterial.cpp
-                                Vulkan/VKDeviceFramebuffer.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Device\\Operations" FILES ${VK_DEVICE_OPERATIONS_FILES})
-
-SET(VK_DEVICE_DEBUG_FILES   ${SG_INCLUDE_PATH}/VKDebugOut.h
-                            ${SG_INCLUDE_PATH}/VKDebugUtils.h
-                            Vulkan/Debug/VKDebugOut.cpp
-                            Vulkan/Debug/VKDebugUtils.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Device\\Debug" FILES ${VK_DEVICE_DEBUG_FILES})
-
-IF(WIN32)
-    OPTION(FORCE_DISCETE_GPU    "Force Discrete GPU" OFF)
-
-    IF(FORCE_DISCETE_GPU)
-        SET(VULKAN_RENDER_DEVICE_SOURCE ForceDiscreteGPU.c)
-    ENDIF()
-
-    SET(VK_DEVICE_PLATFORM_FILES   Vulkan/Platform/WinVulkan.cpp)
-ENDIF(WIN32)
-
-IF(UNIX)
-
-    IF(ANDROID)
-        SET(VK_DEVICE_PLATFORM_FILES   Vulkan/platform/AndroidVulkan.cpp)
-    ELSE()
-        IF(APPLE)
-            if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_OSX_SYSROOT MATCHES ".*iPhone.*")
-                message(STATUS "Targeting iOS")
-                set(VK_DEVICE_PLATFORM_FILES Vulkan/platform/iOSVulkan.cpp)
-            elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR CMAKE_OSX_SYSROOT MATCHES ".*MacOSX.*")
-                message(STATUS "Targeting macOS")
-                set(VK_DEVICE_PLATFORM_FILES Vulkan/platform/MacVulkan.cpp)
-            else()
-                message(FATAL_ERROR "Unknown Apple platform")
-            endif()
-        ELSE()
-            find_package(PkgConfig REQUIRED)
-            pkg_check_modules(WAYLAND_CLIENT wayland-client)
-            if(WAYLAND_CLIENT_FOUND)
-                message(STATUS "Targeting Wayland")
-                set(VK_DEVICE_PLATFORM_FILES Vulkan/platform/WaylandVulkan.cpp)
-            else()
-                message(STATUS "Targeting XCB")
-                set(VK_DEVICE_PLATFORM_FILES Vulkan/platform/XCBVulkan.cpp)
-            endif()
-        ENDIF()
-    ENDIF()
-
-ENDIF(UNIX)
-
-SOURCE_GROUP("9.Vulkan\\Device\\Platform" FILES ${VK_DEVICE_PLATFORM_FILES})
-
-# --- 9.2 Memory Management ---
-SET(VK_MEMORY_FILES ${SG_INCLUDE_PATH}/VKMemory.h
-                    ${SG_INCLUDE_PATH}/VKMemoryAllocator.h
-                    ${SG_INCLUDE_PATH}/VKBuffer.h
-                    ${SG_INCLUDE_PATH}/VKIndexBuffer.h
-                    ${SG_INCLUDE_PATH}/VKArrayBuffer.h
-                    ${SG_INCLUDE_PATH}/VKBufferMap.h
-                    Vulkan/VKMemory.cpp
-                    Vulkan/VKMemoryAllocator.cpp
-                    Vulkan/VKBuffer.cpp
-                    Vulkan/VKArrayBuffer.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Memory" FILES ${VK_MEMORY_FILES})
-
-# --- 9.3 Pipeline ---
-SET(PIPELINE_HEADER_PATH   ${SG_INCLUDE_PATH}/pipeline)
-SET(PIPELINE_SOURCE_PATH   Vulkan/pipeline)
-
-SET(VK_PIPELINE_FILES   ${PIPELINE_HEADER_PATH}/VKPipeline.h
-                        ${PIPELINE_HEADER_PATH}/VKPipelineData.h
-                        ${PIPELINE_HEADER_PATH}/VKPipelineHash.h
-                        ${PIPELINE_HEADER_PATH}/VKInlinePipeline.h
-                        ${PIPELINE_SOURCE_PATH}/VKPipelineCompare.cpp
-                        ${PIPELINE_SOURCE_PATH}/VKPipelineData.cpp
-                        ${PIPELINE_SOURCE_PATH}/VKPipelineDataManage.cpp
-                        ${PIPELINE_SOURCE_PATH}/VKPipelineDataSaveLoad.cpp
-                        ${PIPELINE_SOURCE_PATH}/VKPipelineHash.cpp
-                        ${PIPELINE_SOURCE_PATH}/VKPipeline.cpp
-                        ${PIPELINE_SOURCE_PATH}/VKPipelineCache.cpp
-                        ${PIPELINE_SOURCE_PATH}/VKPipelineLayoutData.cpp
-                        ${PIPELINE_SOURCE_PATH}/VKPipelineLayoutData.h)
-
-SOURCE_GROUP("9.Vulkan\\Pipeline" FILES ${VK_PIPELINE_FILES})
-
-# --- 9.4 Descriptor Sets ---
-SET(VK_DESCRIPTOR_SETS_FILES    ${SG_INCLUDE_PATH}/VKDescriptorSet.h
-                                Vulkan/VKDescriptorSet.cpp)
-
-SOURCE_GROUP("9.Vulkan\\DescriptorSets" FILES ${VK_DESCRIPTOR_SETS_FILES})
-
-# --- 9.5 Shader ---
-SET(VK_SHADER_FILES ${SG_INCLUDE_PATH}/VKShaderModule.h
-                    ${SG_INCLUDE_PATH}/VKShaderModuleMap.h
-                    Vulkan/VKShaderModuleMap.cpp
-                    Vulkan/VKShaderModule.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Shader" FILES ${VK_SHADER_FILES})
-
-# --- 9.6 Texture ---
-SET(VK_TEXTURE_CORE_FILES   ${SG_INCLUDE_PATH}/VKImageView.h
-                            ${SG_INCLUDE_PATH}/VKTexture.h
-                            ${SG_INCLUDE_PATH}/VKSampler.h
-                            Vulkan/VKSampler.cpp
-                            Vulkan/VKImageView.cpp
-                            Vulkan/VKTexture.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Texture\\Core" FILES ${VK_TEXTURE_CORE_FILES})
-
-SET(VK_TEXTURE_DEVICE_FILES Vulkan/Texture/BufferImageCopy2D.h
-                            Vulkan/Texture/GenMipmaps.cpp
-                            Vulkan/Texture/VKDeviceTexture.cpp
-                            Vulkan/Texture/VKDeviceTexture2D.cpp
-                            Vulkan/Texture/VKDeviceTexture2DArray.cpp
-                            Vulkan/Texture/VKDeviceTextureCube.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Texture\\Device" FILES ${VK_TEXTURE_DEVICE_FILES})
-
-SET(VK_TEXTURE_LOADER_FILES ${SG_INCLUDE_PATH}/VKTextureCreateInfo.h
-                            Vulkan/Texture/VKTextureLoader.h
-                            Vulkan/Texture/VKTexture2DLoader.cpp
-                            Vulkan/Texture/VKTexture2DArrayLoader.cpp
-                            Vulkan/Texture/VKTextureCubeLoader.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Texture\\Loader" FILES ${VK_TEXTURE_LOADER_FILES})
-
-# --- 9.7 Material ---
-SET(VK_MATERIAL_CORE_FILES  ${SG_INCLUDE_PATH}/VKMaterial.h
-                            ${SG_INCLUDE_PATH}/VKMaterialParameters.h
-                            ${SG_INCLUDE_PATH}/VKMaterialInstance.h
-                            ${SG_INCLUDE_PATH}/VKDescriptorBindingManage.h
-                            ${SG_INCLUDE_PATH}/VKDynamicBufferAccess.h
-                            Vulkan/VKDescriptorBindingManage.cpp
-                            Vulkan/VKMaterial.cpp
-                            Vulkan/VKMaterialParameters.cpp
-                            Vulkan/VKMaterialInstance.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Material\\Core" FILES ${VK_MATERIAL_CORE_FILES})
-
-SET(VK_MATERIAL_MANAGER_FILES   ${SG_INCLUDE_PATH}/VKMaterialDescriptorManager.h
-                                Vulkan/VKMaterialDescriptorManager.cpp)
-
-SOURCE_GROUP("9.Vulkan\\Material\\Manager" FILES ${VK_MATERIAL_MANAGER_FILES})
-
-# --- 9.8 Render Pass & Target ---
-SET(VK_RENDER_PASS_FILES    ${SG_INCLUDE_PATH}/VKFramebuffer.h
-                            ${SG_INCLUDE_PATH}/VKRenderPass.h
-                            ${SG_INCLUDE_PATH}/VKSwapchain.h
-                            ${SG_INCLUDE_PATH}/VKSemaphore.h
-                            ${SG_INCLUDE_PATH}/VKFence.h
-                            Vulkan/VKQueue.cpp
-                            Vulkan/VKSemaphore.cpp
-                            Vulkan/VKFence.cpp
-                            Vulkan/VKFramebuffer.cpp
-                            Vulkan/VKRenderPass.cpp
-                            Vulkan/VKSwapchain.cpp)
-
-SOURCE_GROUP("9.Vulkan\\RenderPass" FILES ${VK_RENDER_PASS_FILES})
-
-SET(VK_RENDER_TARGET_FILES  ${SG_INCLUDE_PATH}/VKRenderTarget.h
-                            ${SG_INCLUDE_PATH}/VKRenderTargetData.h
-                            ${SG_INCLUDE_PATH}/VKRenderTargetSingle.h
-                            ${SG_INCLUDE_PATH}/VKRenderTargetMultiFrame.h
-                            ${SG_INCLUDE_PATH}/VKRenderTargetSwapchain.h
-                            Vulkan/VKRenderTarget.cpp
-                            Vulkan/VKRenderTargetData.cpp
-                            Vulkan/VKSwapchainRenderTarget.cpp)
-
-SOURCE_GROUP("9.Vulkan\\RenderTarget" FILES ${VK_RENDER_TARGET_FILES})
-
-SET(VK_RENDER_CONTEXT_FILES ${SG_INCLUDE_PATH}/VKRenderContext.h
-                            ${SG_INCLUDE_PATH}/VKSubpass.h
-                            Vulkan/VKSubpass.cpp
-                            Vulkan/VKRenderContext.cpp)
-
-SOURCE_GROUP("9.Vulkan\\RenderContext" FILES ${VK_RENDER_CONTEXT_FILES})
-
-# --- 9.9 Command Buffer ---
-SET(VK_COMMAND_BUFFER_FILES ${SG_INCLUDE_PATH}/VKCommandBuffer.h
-                            ${SG_INCLUDE_PATH}/VKIndirectCommandBuffer.h
-                            Vulkan/VKIndirectCommandBuffer.cpp
-                            Vulkan/VKCommandBuffer.cpp
-                            Vulkan/VKCommandBufferRender.cpp)
-
-SOURCE_GROUP("9.Vulkan\\CommandBuffer" FILES ${VK_COMMAND_BUFFER_FILES})
-
-# ============================================================================
-# Combine all files
-# ============================================================================
-
-SET(SCENE_GRAPH_FILES   ${SCENE_CORE_FILES}
-                        ${SCENE_ENVIRONMENT_FILES}
-                        ${RENDERING_CORE_FILES}
-                        ${RENDERING_LINE_FILES}
-                        ${RENDERING_LIGHTING_FILES})
-
-SET(VULKAN_ALL_FILES    ${VK_MATERIAL_MANAGER_FILES}
-                        ${VK_DEVICE_INSTANCE_FILES}
-                        ${VK_DEVICE_DEBUG_FILES}
-                        ${VK_MEMORY_FILES}
-                        ${VK_DEVICE_OPERATIONS_FILES}
-                        ${VK_DEVICE_LOGICAL_FILES}
-                        ${VK_TEXTURE_DEVICE_FILES}
-                        ${VK_TEXTURE_LOADER_FILES}
-                        ${VK_DEVICE_PHYSICAL_FILES}
-                        ${VK_DESCRIPTOR_SETS_FILES}
-                        ${VK_SHADER_FILES}
-                        ${VK_TEXTURE_CORE_FILES}
-                        ${VK_PIPELINE_FILES}
-                        ${VK_MATERIAL_CORE_FILES}
-                        ${VK_RENDER_PASS_FILES}
-                        ${VK_RENDER_TARGET_FILES}
-                        ${VK_COMMAND_BUFFER_FILES}
-                        ${GEOMETRY_MESH_FILES}
-                        ${VULKAN_RENDER_DEVICE_SOURCE}
-                        ${GLTF_SOURCE})
+set(SG_FONT_FILES   ${SG_FONT_CORE_FILES}
+                    ${SG_FONT_SOURCE_FILES}
+                    ${SG_FONT_PLATFORM_FILES}
+                    ${SG_FONT_TILE_FILES}
+                    ${SG_FONT_LAYOUT_FILES})
 
 # ============================================================================
 # Build Library
 # ============================================================================
 
-add_cm_library(ULRE.SceneGraph "ULRE"   ${SCENE_GRAPH_FILES}
-                                        ${GEOMETRY_CORE_FILES}
+add_cm_library(ULRE.SceneGraph "ULRE" ${SG_INCLUDE_PATH}
 
-                                        ${GLTF_SOURCE}
-
-                                        ${CAMERA_FILES}
-
-                                        ${GRAPH_MODULE_FILES}
-                                        ${GRAPH_FRAMEWORK_FILES}
-
-                                        ${TEXTURE_LOADER_FILES}
-                                        ${TEXTURE_TILE_FILES}
-                                        ${GEOMETRY_VERTEX_DATA_FILES}
-
-                                        ${COMPONENT_FILES}
-                                        ${COLLISION_COMPONENT_FILES}
-
-                                        ${FONT_ALL_FILES}
-
-                                        ${VULKAN_ALL_FILES}
-                                        ${VK_DEVICE_PLATFORM_FILES}
-
-                                        ${CM_SG_HEADER}
-                                        ${CM_SG_SOURCE}
-                                        ${CM_SG_GEO_FILES}
-                                        ${CM_CAMERA_SOURCE}
-                                        ${CM_SG_VULKAN_HEADER}
-                                        ${CM_SG_VULKAN_SOURCE}
+    ${SG_FOUNDATION_FILES}
+    ${SG_CORE_FILES}
+    ${SG_SCENE_FILES}
+    ${SG_CAMERA_FILES}
+    ${SG_RENDER_FILES}
+    ${SG_GEOMETRY_FILES}
+    ${SG_ASSET_FILES}
+    ${SG_TEXTURE_FILES}
+    ${SG_TILE_FILES}
+    ${SG_FONT_FILES}
 )
+
+target_include_directories(ULRE.SceneGraph PUBLIC ${ROOT_INCLUDE_PATH})
+
+# 资产文件读写（GeometryAssetFile / PrimitiveAssetFile / LevelAssetFile /
+# EnvironmentAssetRegistry）走 `hgl::serialize` 的统一通路。该库的 TOML /
+# FlatBuffers 后端已下沉成 .cpp 里的实现细节，所以文本/字节入口不再是头文件里的
+# inline 函数，必须真链一次；PRIVATE 是因为 `hgl::serialize` 的类型全部来自
+# 公开头，消费方不需要经由我们二次传播。
+target_link_libraries(ULRE.SceneGraph PRIVATE CMAssetsManage)
+
+# 分层的显式边：SceneGraph 的公开头直接 include hgl/vk 与契约层类型，
+# 因此这两条是 PUBLIC（消费方必须拿到同一批头与目标），不再靠根目标的
+# 平铺链接列表兜底。
+target_link_libraries(ULRE.SceneGraph
+    PUBLIC
+        ULRE.Vulkan
+        ULRE.GraphicsContracts)

@@ -1,8 +1,8 @@
 ﻿#pragma once
 
 #include<hgl/type/StrChar.h>
-#include<hgl/type/Map.h>
-#include<hgl/type/SortedSet.h>
+#include<hgl/type/UnorderedMap.h>
+#include<hgl/type/OrderedSet.h>
 #include<hgl/graph/font/Font.h>
 #include<hgl/type/UnicodeBlocks.h>
 
@@ -10,10 +10,12 @@ using namespace hgl;
 
 namespace hgl::graph
 {
+    constexpr int TEXT_SDF_SPREAD=8;      ///<SDF距离场传播半径(象素)，同时作为勾边宽度的上限
+
     struct CharMetricsInfo
     {
-        int x,y;		//图像显示偏移
-        int w,h;		//图像尺寸
+        int x,y;        //图像显示偏移
+        int w,h;        //图像尺寸
 
         int adv_x,adv_y;//字符尺寸
     };//struct CharMetricsInfo
@@ -23,7 +25,7 @@ namespace hgl::graph
     */
     struct FontBitmap
     {
-        int count;		//使用次数
+        int count;      //使用次数
 
         CharMetricsInfo metrics_info;
 
@@ -34,8 +36,8 @@ namespace hgl::graph
     {
         u32char ch;             ///<字符
 
-        bool space;			    ///<是否属于空格
-                
+        bool space;             ///<是否属于空格
+
         bool is_cjk;            ///<是否是中日韩文字
         bool is_emoji;          ///<是否是表情符号
         bool is_currency;       ///<是否货币符号
@@ -46,7 +48,7 @@ namespace hgl::graph
         bool end_disable;       ///<是否行尾禁用符号
         bool vrotate;           ///<竖排时是否需要旋转
     };//
-        
+
     /**
     * 字符排版属性
     */
@@ -68,9 +70,9 @@ namespace hgl::graph
     {
     protected:
 
-        SortedSet<void *> ref_object;
+        OrderedSet<void *> ref_object;
 
-        ObjectMap<u32char,CLA> cla_cache;
+        UnorderedMap<u32char,CLA *> cla_cache;
 
     public:
 
@@ -78,14 +80,16 @@ namespace hgl::graph
 
     public:
 
-        virtual			FontBitmap *GetCharBitmap	(const u32char &)=0;						///<取得字符位图数据
-        virtual const	bool		GetCharMetrics	(CharMetricsInfo &,const u32char &)=0;		///<取得字符绘制信息
-                const	CLA *		GetCLA			(const u32char &);							///<取得字符排版信息
-        virtual			int			GetCharHeight	()const=0;									///<取得字符高度
+        virtual         FontBitmap *GetCharBitmap   (const u32char &)=0;                        ///<取得字符位图数据
+        virtual const   bool        GetCharMetrics  (CharMetricsInfo &,const u32char &)=0;      ///<取得字符绘制信息
+                const   CLA *       GetCLA          (const u32char &);                          ///<取得字符排版信息
+        virtual         int         GetCharHeight   ()const=0;                                  ///<取得字符高度
+        virtual         void        SetSDFEnabled   (bool){}                                    ///<SDF距离场开关(仅位图数据源实现)
+        virtual         bool        IsSDFEnabled    ()const{return false;}                      ///<SDF距离场是否启用
 
-        void RefAcquire(void *);																///<引用请求
-        void RefRelease(void *);																///<引用释放
-        int  RefCount()const{return ref_object.GetCount();}										///<获取引用对象数量
+        void RefAcquire(void *);                                                                ///<引用请求
+        void RefRelease(void *);                                                                ///<引用释放
+        int  RefCount()const{return ref_object.GetCount();}                                     ///<获取引用对象数量
     };//class FontDataSource
 
     /**
@@ -97,15 +101,20 @@ namespace hgl::graph
 
         Font fnt;
 
-        ObjectMap<u32char,FontBitmap> chars_bitmap;												///<字符位图
+        UnorderedMap<u32char,FontBitmap *> chars_bitmap;                                             ///<字符位图
+
+        bool sdf_enabled{false};                                                                      ///<SDF距离场开关
 
     protected:
 
-        virtual bool MakeCharBitmap(FontBitmap *,u32char)=0;									///<产生字符位图数据
+        virtual bool MakeCharBitmap(FontBitmap *,u32char)=0;                                    ///<产生字符位图数据
 
     public:
 
         FontBitmapDataSource(const Font &f){fnt=f;}
+
+        void SetSDFEnabled(bool enabled)override;                                               ///<切换SDF距离场(同时清空并释放位图缓存)
+        bool IsSDFEnabled()const override{return sdf_enabled;}                                  ///<SDF距离场是否启用
 
     protected:
 
@@ -113,9 +122,9 @@ namespace hgl::graph
 
     public:
 
-                        FontBitmap *GetCharBitmap	(const u32char &ch) override;				///<取得字符位图数据
-                const	bool		GetCharMetrics	(CharMetricsInfo &,const u32char &)override;///<取得字符绘制信息
-        virtual			int			GetCharHeight	()const override{return fnt.height;}		///<取得字符高度
+                        FontBitmap *GetCharBitmap   (const u32char &ch) override;               ///<取得字符位图数据
+                const   bool        GetCharMetrics  (CharMetricsInfo &,const u32char &)override;///<取得字符绘制信息
+        virtual         int         GetCharHeight   ()const override{return fnt.height;}        ///<取得字符高度
     };//class FontBitmapDataSource:public FontDataSource
 
     FontDataSource *AcquireFontDataSource(const Font &f);
@@ -128,7 +137,10 @@ namespace hgl::graph
         using FontSourcePointer=FontDataSource *;
 
         FontDataSource *default_source;
-        Map<UnicodeBlock,FontSourcePointer> source_map;
+        UnorderedMap<UnicodeBlock,FontSourcePointer> source_map;
+
+        std::vector<UnicodeBlock> key_array_cache;    ///<source_map 键数组缓存：GetFontDataSource 逐字符调用，避免每次现取键数组堆分配
+        bool keys_cache_dirty = true;                 ///<键集合增删后置脏，下次查询时重建缓存
 
         int max_char_height;
 
@@ -137,6 +149,8 @@ namespace hgl::graph
     protected:
 
         FontDataSource *GetFontDataSource(const u32char &ch);
+
+        bool IsSourceReferenced(FontSourcePointer fs);                        ///<数据源是否仍被 default 项或任一 Unicode 块引用
 
     public:
 
@@ -171,12 +185,15 @@ namespace hgl::graph
         void Remove(UnicodeBlock);
         void Remove(FontDataSource *);
 
+        void SetSDFEnabled(bool enabled);                                                       ///<切换所有数据源的SDF距离场开关
+        bool IsSDFEnabled()const;                                                               ///<缺省数据源的SDF距离场是否启用
+
     public:
 
-                FontBitmap *GetCharBitmap	(const u32char &ch);
-        const	bool		GetCharMetrics	(CharMetricsInfo &,const u32char &);		///<取得字符绘制信息
-        const	CLA *		GetCLA			(const u32char &);							///<取得字符排版信息
-                int			GetCharHeight	()const{return max_char_height;}			///<取得字符高度
+                FontBitmap *GetCharBitmap   (const u32char &ch);
+        const   bool        GetCharMetrics  (CharMetricsInfo &,const u32char &);        ///<取得字符绘制信息
+        const   CLA *       GetCLA          (const u32char &);                          ///<取得字符排版信息
+                int         GetCharHeight   ()const{return max_char_height;}            ///<取得字符高度
     };//class FontSource
 
     /**

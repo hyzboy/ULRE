@@ -1,4 +1,4 @@
-#include "InlineGeometryCommon.h"
+﻿#include "InlineGeometryCommon.h"
 #include<hgl/graph/geo/GeometryBuilder.h>
 
 namespace hgl::graph::inline_geometry
@@ -10,7 +10,7 @@ namespace hgl::graph::inline_geometry
         // 1. 参数验证
         if(!pc || !rci)
             return nullptr;
-            
+
         if(rci->segments_x < 1 || rci->segments_y < 1)
             return nullptr;
 
@@ -40,19 +40,19 @@ namespace hgl::graph::inline_geometry
         {
             float ty = float(y) / float(rci->segments_y);
             float py = top + height * ty;
-            
+
             for(uint x = 0; x <= rci->segments_x; ++x)
             {
                 float tx = float(x) / float(rci->segments_x);
                 float px = left + width * tx;
-                
+
                 // 写入顶点位置 (2D)
                 builder.WriteVertex(px, py, 0.0f);
-                
+
                 // 写入法线 (Z+)
-                if(rci->normal)
-                    builder.WriteNormal(0.0f, 0.0f, 1.0f);
-                
+                if(rci->ntb == NTBType::Normal)
+                    builder.WriteNTB(0.0f, 0.0f, 1.0f);
+
                 // 写入纹理坐标
                 if(rci->tex_coord)
                     builder.WriteTexCoord(tx, ty);
@@ -60,65 +60,38 @@ namespace hgl::graph::inline_geometry
         }
 
         // 7. 生成索引
-        IBMap *ib_map = pc->GetIBMap();
-        if(!ib_map)
-            return nullptr;
-        
         const IndexType index_type = pc->GetIndexType();
-        uint8_t  *idx8  = nullptr;
-        uint16_t *idx16 = nullptr;
-        uint32_t *idx32 = nullptr;
-        
-        if(index_type == IndexType::U8)
-            idx8 = (uint8_t*)ib_map->Map();
-        else if(index_type == IndexType::U16)
-            idx16 = (uint16_t*)ib_map->Map();
-        else if(index_type == IndexType::U32)
-            idx32 = (uint32_t*)ib_map->Map();
-        else
-            return nullptr;
+        if (index_type == IndexType::U32) {
+            auto idx_accessor = pc->GetIndexAccessor<uint32_t>();
+            auto *idx32 = idx_accessor.Get() ? idx_accessor.Get()->Get() : nullptr;
+            if(!idx32)
+                return nullptr;
 
-        auto write_index = [&](uint idx) {
-            if(idx8)        *idx8++  = (uint8_t)idx;
-            else if(idx16)  *idx16++ = (uint16_t)idx;
-            else if(idx32)  *idx32++ = idx;
-        };
-
-        for(uint y = 0; y < rci->segments_y; ++y)
-        {
-            for(uint x = 0; x < rci->segments_x; ++x)
+            for(uint y = 0; y < rci->segments_y; ++y)
             {
-                uint i0 = y * (rci->segments_x + 1) + x;
-                uint i1 = i0 + 1;
-                uint i2 = i0 + (rci->segments_x + 1);
-                uint i3 = i2 + 1;
-                
-                // 第一个三角形
-                write_index(i0);
-                write_index(i2);
-                write_index(i1);
-                
-                // 第二个三角形
-                write_index(i1);
-                write_index(i2);
-                write_index(i3);
+                for(uint x = 0; x < rci->segments_x; ++x)
+                {
+                    uint i0 = y * (rci->segments_x + 1) + x;
+                    uint i1 = i0 + 1;
+                    uint i2 = i0 + (rci->segments_x + 1);
+                    uint i3 = i2 + 1;
+
+                    // 第一个三角形
+                    *idx32++ = i0;
+                    *idx32++ = i2;
+                    *idx32++ = i1;
+
+                    // 第二个三角形
+                    *idx32++ = i1;
+                    *idx32++ = i2;
+                    *idx32++ = i3;
+                }
             }
         }
-
-        ib_map->Unmap();
-
         // 8. 创建几何体并设置包围盒
         return pc->CreateWithAABB(
             Vector3f(left, top, -0.01f),
             Vector3f(right, bottom, 0.01f));
     }
 
-    Geometry *CreateGBufferCompositionRectangle(GeometryCreater *pc)
-    {
-        RectangleCreateInfo rci;
-
-        rci.scope.Set(-1,-1,2,2);
-
-        return CreateRectangle(pc,&rci);
-    }
 } // namespace

@@ -1,0 +1,306 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// @ulre-codegen begin
+//   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
+//   源：inc/hgl/graph/ubo/*.h、inc/hgl/graph/ssbo/*.h 的 HGL_UBO* / HGL_SSBO* 结构
+//   说明：嵌套 GPU 结构（HGL_GPU_STRUCT）→ FlatBuffers `struct`（定长、可内联）；
+//         块 / 行结构 → `table`。字段名与 C++ 逐字同名（便于双向对照）。
+//         `_pad*` / `reserved*` 是对齐填充，不进 schema（序列化不需要它）。
+//         FlatBuffers 不允许 table 含定长数组 ⇒ 数组字段用本文件生成的包装 struct。
+// @ulre-codegen end
+// ─────────────────────────────────────────────────────────────────────────────
+
+namespace hgl.graph.generated;
+
+// inc/hgl/graph/ubo/ShadowInfo.h → ShadowCascadeInfo（嵌套 GPU 结构）
+struct ShadowCascadeInfo
+{
+  shadow_vp: [float:16];
+  shadow_params: [float:4];
+  shadow_map_size: [float:2];
+  inv_shadow_map_size: [float:2];
+  shadow_tex: [uint:4];
+  cascade_params: [float:4];
+  cache_origin: [float:4];
+  cache_offset: [uint:4];
+  cache_valid_rect: [uint:4];
+}
+
+// ── table 数组字段的定长包装（元素类型 + 长度各一份） ──
+struct UInt4
+{
+  v: [uint:4];
+}
+
+struct Float4
+{
+  v: [float:4];
+}
+
+struct Float4Array9
+{
+  v: [Float4:9];
+}
+
+struct Float16
+{
+  v: [float:16];
+}
+
+struct UInt2
+{
+  v: [uint:2];
+}
+
+struct Float2
+{
+  v: [float:2];
+}
+
+struct UInt256
+{
+  v: [uint:256];
+}
+
+struct ShadowCascadeInfo4
+{
+  v: [ShadowCascadeInfo:4];
+}
+
+struct UInt3
+{
+  v: [uint:3];
+}
+
+struct Float3
+{
+  v: [float:3];
+}
+
+// inc/hgl/graph/ubo/AmbientEnvInfo.h → AmbientEnvInfo
+table AmbientEnvInfo
+{
+  env_tex: UInt4;
+  ldr_param: Float4;
+  sh: Float4Array9;
+}
+
+// inc/hgl/graphics/contracts/ViewportInfo.h → ViewportInfo
+table ViewportInfo
+{
+  ortho_matrix: Float16;
+  canvas_resolution: UInt2;
+  viewport_resolution: UInt2;
+  inv_viewport_resolution: Float2;
+}
+
+// inc/hgl/graph/ubo/ColorPalette.h → ColorPalette
+table ColorPalette
+{
+  color: UInt256;
+}
+
+// inc/hgl/graph/ubo/ShadowInfo.h → ShadowInfo
+table ShadowInfo
+{
+  shadow_vp: Float16;
+  shadow_params: Float4;
+  shadow_map_size: Float2;
+  inv_shadow_map_size: Float2;
+  shadow_tex: UInt4;
+  csm_params: UInt4;
+  cascades: ShadowCascadeInfo4;
+}
+
+// inc/hgl/graph/ubo/GlobalAddresses.h → GlobalAddresses
+table GlobalAddresses
+{
+  addr_mesh_draw_params_pool: ulong;
+  addr_geometry_aabb: ulong;
+  addr_pbr_surface: ulong;
+  addr_emissive_surface: ulong;
+  addr_transmission_surface: ulong;
+  addr_pbr_advanced_surface: ulong;
+  addr_color_palette: ulong;
+  addr_model_template_pool: ulong;
+  addr_model_part_pool: ulong;
+  addr_instance_custom_data: ulong;
+  addr_meshlet_descriptor_pool: ulong;
+  addr_meshlet_bounds_pool: ulong;
+  addr_meshlet_vertex_pool: ulong;
+  addr_meshlet_triangle_pool: ulong;
+  addr_viewport: ulong;
+}
+
+// inc/hgl/graph/ubo/WorldAddresses.h → WorldAddresses
+table WorldAddresses
+{
+  addr_camera_info: ulong;
+  addr_shadow: ulong;
+  addr_entity_gpu: ulong;
+  addr_l2w: ulong;
+  addr_entity_render_ids: ulong;
+  addr_lights: ulong;
+  addr_ambient_env: ulong;
+  addr_model_expansion: ulong;
+  addr_meshlet_work_items: ulong;
+  addr_meshlet_work_item_count: ulong;
+  addr_hzb_depth: ulong;
+  hzb_width: uint;
+  hzb_height: uint;
+  hzb_mip_count: uint;
+  hzb_reserved: uint;
+  addr_cull_diagnostic: ulong;
+  cull_diagnostic_capacity: uint;
+  cull_diagnostic_reserved: uint;
+}
+
+// inc/hgl/graph/ubo/LightRow.h → LightRow
+table LightRow
+{
+  type: uint;
+  flags: uint;
+  direction_intensity: Float4;
+  color_angle: Float4;
+  shadow_kind: uint;
+  shadow_index: uint;
+}
+
+// inc/hgl/graph/ssbo/MaterialDataRows.h → PBRSurfaceRow
+table PBRSurfaceRow
+{
+  base_color: Float4;
+  metallic: float;
+  roughness: float;
+  normal_scale: float;
+  fresnel: float;
+}
+
+// inc/hgl/graph/ssbo/MaterialDataRows.h → EmissiveSurfaceRow
+table EmissiveSurfaceRow
+{
+  color: Float4;
+}
+
+// inc/hgl/graph/ssbo/MaterialDataRows.h → TransmissionSurfaceRow
+table TransmissionSurfaceRow
+{
+  trans_color: uint;
+}
+
+// inc/hgl/graph/ssbo/MaterialDataRows.h → PBRAdvancedSurfaceRow
+table PBRAdvancedSurfaceRow
+{
+  base_color: Float4;
+  metallic: float;
+  roughness: float;
+  normal_scale: float;
+  fresnel: float;
+  clearcoat: float;
+  clearcoat_roughness: float;
+  sheen_roughness: float;
+  anisotropy: float;
+  sheen_color: uint;
+  subsurface_power: float;
+  thickness: float;
+}
+
+// inc/hgl/graph/ssbo/ModelTemplateRows.h → ModelTemplateRow
+table ModelTemplateRow
+{
+  part_offset: uint;
+  part_count: uint;
+  lod_proxy_template_ids: UInt3;
+  lod_screen_ratios: Float3;
+  shadow_proxy_template_id: uint;
+  flags: uint;
+  part_bucket_count: uint;
+  shading_group_count: uint;
+  local_bound_center_radius: Float4;
+  local_bound_extents: Float4;
+}
+
+// inc/hgl/graph/ssbo/ModelTemplateRows.h → ModelPartRow
+table ModelPartRow
+{
+  local_matrix: Float16;
+  aabb_center_radius: Float4;
+  aabb_extents: Float4;
+  geometry_id: uint;
+  material_id: uint;
+  part_flags: uint;
+  bucket_slot: uint;
+  texture_id: uint;
+  shading_group: uint;
+  meshlet_offset: uint;
+  meshlet_count: uint;
+}
+
+// inc/hgl/graph/ubo/ModelExpansionArena.h → ModelExpansionArena
+table ModelExpansionArena
+{
+  flags: uint;
+  l2w_base_row: uint;
+  l2w_row_capacity: uint;
+  bucket_base_count: uint;
+  bucket_base_addr: ulong;
+  prev_l2w_base_row: ulong;
+  custom_data_addr: ulong;
+  group_bucket_base_addr: ulong;
+  part_history_read_addr: ulong;
+  part_history_write_addr: ulong;
+  late_meshlet_work_items_addr: ulong;
+  late_meshlet_work_item_count_addr: ulong;
+  late_l2w_base_row: uint;
+  history_flags: uint;
+  late_instance_sector_offset: uint;
+  shadow_l2w_base_row: uint;
+}
+
+// inc/hgl/graph/ssbo/InstanceCustomData.h → InstanceCustomData
+table InstanceCustomData
+{
+  custom_color: Float4;
+}
+
+// inc/hgl/graph/ssbo/MeshletRows.h → MeshletDescriptorRow
+table MeshletDescriptorRow
+{
+  vertex_offset: uint;
+  triangle_offset: uint;
+  bounds_index: uint;
+  packed_counts: uint;
+}
+
+// inc/hgl/graph/ssbo/MeshletRows.h → MeshletBoundsRow
+table MeshletBoundsRow
+{
+  center_radius: Float4;
+  cone_apex: Float3;
+  cone_axis_cutoff_packed: uint;
+}
+
+// inc/hgl/graph/ssbo/MeshletRows.h → MeshletVertexRow
+table MeshletVertexRow
+{
+  vertex_index: uint;
+}
+
+// inc/hgl/graph/ssbo/MeshletRows.h → MeshletTriangleRow
+table MeshletTriangleRow
+{
+  packed_indices: uint;
+}
+
+// inc/hgl/graph/ssbo/MeshletWorkItem.h → MeshletWorkItem
+table MeshletWorkItem
+{
+  instance_row: uint;
+  part_row: uint;
+  geometry_id: uint;
+  meshlet_first: uint;
+  meshlet_count: uint;
+  material_variant: uint;
+  meshlet_flags: uint;
+  entity_index: uint;
+}
+

@@ -9,7 +9,7 @@ namespace hgl::graph::inline_geometry
         if(!pc->Init("PlaneGrid",((pgci->grid_size.Width()+1)+(pgci->grid_size.Height()+1))*2,0))
             return(nullptr);
 
-        VABMap2f vertex(pc->GetVABMap(VAN::Position));
+        auto vertex = pc->GetTypedArrayView<TypedArrayView2f>(VAN::Position);
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -32,24 +32,27 @@ namespace hgl::graph::inline_geometry
                                 Vector2f(left+col,bottom));
         }
 
-        VABMap1uf8 lum(pc->GetVABMap(VAN::Luminance));
+        auto lum = pc->GetTypedArrayView<TypedArrayView1u8>(VAN::Luminance);
 
         if(lum.IsValid())
         {
+            // Luminance 与 Position 顶点一一对应：每行线 2 顶点、每列线 2 顶点，
+            // 主网格线（row%sub_count==0）用 sub_lum（加亮）、子网格线用 lum（暗线）。
+            // 修复：之前只为主网格线写值（数量<顶点数）→ 其余顶点未初始化（0）
             for(uint row=0;row<=pgci->grid_size.Height();row++)
             {
-                if((row%pgci->sub_count.Height())==0)
-                    lum->RepeatWrite(pgci->sub_lum,2);
-                else
-                    lum->RepeatWrite(pgci->lum,2);
+                const uint8 lum_val=(row%pgci->sub_count.Height()==0)?pgci->sub_lum:pgci->lum;
+
+                lum->Write(lum_val);
+                lum->Write(lum_val);
             }
 
             for(uint col=0;col<=pgci->grid_size.Width();col++)
             {
-                if((col%pgci->sub_count.Width())==0)
-                    lum->RepeatWrite(pgci->sub_lum,2);
-                else
-                    lum->RepeatWrite(pgci->lum,2);
+                const uint8 lum_val=(col%pgci->sub_count.Width()==0)?pgci->sub_lum:pgci->lum;
+
+                lum->Write(lum_val);
+                lum->Write(lum_val);
             }
         }
 
@@ -64,7 +67,7 @@ namespace hgl::graph::inline_geometry
         if(!pc->Init("PlaneGrid",((pgci->grid_size.Width()+1)+(pgci->grid_size.Height()+1))*2,0))
             return(nullptr);
 
-        VABMap3f vertex(pc->GetVABMap(VAN::Position));
+        auto vertex = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Position);
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -87,24 +90,25 @@ namespace hgl::graph::inline_geometry
                                 Vector3f(left+col,bottom,0));
         }
 
-        VABMap1uf8 lum(pc->GetVABMap(VAN::Luminance));
+        auto lum = pc->GetTypedArrayView<TypedArrayView1u8>(VAN::Luminance);
 
         if(lum.IsValid())
         {
+            // Luminance 与 Position 顶点一一对应（同 CreatePlaneGrid2D 修复）
             for(uint row=0;row<=pgci->grid_size.Height();row++)
             {
-                if((row%pgci->sub_count.Height())==0)
-                    lum->RepeatWrite(pgci->sub_lum,2);
-                else
-                    lum->RepeatWrite(pgci->lum,2);
+                const uint8 lum_val=(row%pgci->sub_count.Height()==0)?pgci->sub_lum:pgci->lum;
+
+                lum->Write(lum_val);
+                lum->Write(lum_val);
             }
 
             for(uint col=0;col<=pgci->grid_size.Width();col++)
             {
-                if((col%pgci->sub_count.Width())==0)
-                    lum->RepeatWrite(pgci->sub_lum,2);
-                else
-                    lum->RepeatWrite(pgci->lum,2);
+                const uint8 lum_val=(col%pgci->sub_count.Width()==0)?pgci->sub_lum:pgci->lum;
+
+                lum->Write(lum_val);
+                lum->Write(lum_val);
             }
         }
 
@@ -120,41 +124,102 @@ namespace hgl::graph::inline_geometry
                 float           xy_tex_coord[] = {  0.0f, 0.0f,        1.0f, 0.0f,          1.0f, 1.0f,          0.0f, 1.0f        };
         const   Vector3f  xy_normal(0.0f,0.0f,1.0f);
         const   Vector3f  xy_tangent(1.0f,0.0f,0.0f);
-        const   uint16          indices[]={0,1,2,0,2,3};
+        const   uint32          indices[]={0,1,2,0,2,3};
 
         if(!pc)return(nullptr);
 
-        if(!pc->Init("Plane",4,6,IndexType::U16))
+        if(!pc->Init("Plane",4,6,IndexType::U32))
             return(nullptr);
 
         if(!pc->WriteVAB(VAN::Position,VF_V3F,xy_vertices))
             return(nullptr);
 
         {
-            VABMap3f normal(pc->GetVABMap(VAN::Normal));
-
-            if(normal.IsValid())
-                normal->RepeatWrite(xy_normal,4);
+            VAB *nrm_vab = pc->GetVAB(VAN::Normal);
+            if(nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM)
+            {
+                // RG8 压缩法线（octahedral → uint8 量化）
+                auto normal2u8 = pc->GetTypedArrayView<TypedArrayView2u8>(VAN::Normal);
+                if(normal2u8.IsValid())
+                {
+                    float p, q;
+                    EncodeOctahedralNormal(xy_normal.x, xy_normal.y, xy_normal.z, p, q);
+                    for(int i = 0; i < 4; ++i)
+                        normal2u8->Write(QuantizeU8(p), QuantizeU8(q));
+                }
+            }
+            else if(nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT)
+            {
+                // RG16F 压缩法线（octahedral 编码）
+                auto normal2 = pc->GetTypedArrayView<TypedArrayView2hf>(VAN::Normal);
+                if(normal2.IsValid())
+                {
+                    float p, q;
+                    EncodeOctahedralNormal(xy_normal.x, xy_normal.y, xy_normal.z, p, q);
+                    for(int i = 0; i < 4; ++i)
+                        normal2->Write(FloatToHalf(p), FloatToHalf(q));
+                }
+            }
+            else
+            {
+                // 标准非压缩法线（VF_V3F / VK_FORMAT_R32G32B32_SFLOAT）
+                auto normal = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Normal);
+                if(normal.IsValid())
+                    normal->RepeatWrite(xy_normal, 4);
+            }
         }
 
         {
-            VABMap3f tangent(pc->GetVABMap(VAN::Tangent));
-
-            if(tangent.IsValid())
-                tangent->RepeatWrite(xy_tangent,4);
+            VAB *tan_vab = pc->GetVAB(VAN::Tangent);
+            if(tan_vab && tan_vab->GetFormat() == VK_FORMAT_R32G32B32A32_SFLOAT)
+            {
+                auto tangent4 = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Tangent);
+                if(tangent4.IsValid())
+                {
+                    Vector4f t4(xy_tangent.x, xy_tangent.y, xy_tangent.z, 1.0f);
+                    tangent4->RepeatWrite(t4, 4);
+                }
+            }
+            else
+            {
+                auto tangent = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Tangent);
+                if(tangent.IsValid())
+                    tangent->RepeatWrite(xy_tangent, 4);
+            }
         }
 
         {
-            VABMap2f tex_coord(pc->GetVABMap(VAN::TexCoord));
+            // UV 压缩格式分派（与 GeometryBuilder 的写法一致）：
+            // TexCoord 槽位的实际格式由外部传入的 GeometryVertexFormat 决定，
+            // 可能是 RG32F(VF_V2F) 也可能是 RG16F(VF_V2HF)。
+            // 必须按格式选对应的 TypedArrayView：GetTypedArrayView 不做格式校验，
+            // 用 TypedArrayView2f 往 RG16F 槽位写 float2 会按 4B/顶点的 stride
+            // 写入 8B/顶点 —— 既越界覆盖后续属性，又把 half 数据按 float 解释，
+            // 顶点 uv 退化成 (0,0)(0,0)(0,1.875)(0,0)：uv0.x 恒为 0、uv0.y 乱值。
+            VAB *uv_vab = pc->GetVAB(VAN::TexCoord);
 
-            if(tex_coord.IsValid())
-                tex_coord->Write(xy_tex_coord,4);
+            if(uv_vab && uv_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT)
+            {
+                auto tex_coord = pc->GetTypedArrayView<TypedArrayView2hf>(VAN::TexCoord);
+
+                if(tex_coord.IsValid())
+                    for(int i = 0; i < 4; ++i)
+                        tex_coord->Write(FloatToHalf(xy_tex_coord[i * 2 + 0]),
+                                         FloatToHalf(xy_tex_coord[i * 2 + 1]));
+            }
+            else
+            {
+                auto tex_coord = pc->GetTypedArrayView<TypedArrayView2f>(VAN::TexCoord);
+
+                if(tex_coord.IsValid())
+                    tex_coord->Write(xy_tex_coord,4);
+            }
         }
 
         pc->WriteIBO(indices);
 
         return pc->CreateWithAABB(
-            math::Vector3f(-0.5f,-0.5f,0.0f),
-            Vector3f(0.5f,0.5f,0.0f));
+            math::Vector3f(-0.5f,-0.5f,-0.01f),
+            Vector3f(0.5f,0.5f,0.01f));
     }
 } // namespace

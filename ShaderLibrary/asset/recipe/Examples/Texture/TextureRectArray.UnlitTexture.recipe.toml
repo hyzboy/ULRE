@@ -1,0 +1,22 @@
+schema = 1
+name = "TextureRectArray.UnlitTexture"
+domain = "UnlitTexture"
+
+[[textures]]
+name = "base_color"
+asset = "texarray:@freepik_icons"
+required = true
+
+[transform]
+source = "Vec2Position"
+mapping = "ZeroOneToNDC"
+orientation = "World"
+scale = "World"
+projection = "LocalToWorldOnly"
+
+[render_state.pipeline]
+cull_mode = "None"
+depth_test = false
+depth_write = false
+depth_compare_op = "Always"
+overlay = true

@@ -1,0 +1,2161 @@
+#include <hgl/ecs/support/render/WorldRenderRunner.h>
+#include <hgl/ecs/core/render/RenderItem.h>
+#include <hgl/ecs/core/render/MaterialBatch.h>
+#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/systems/render/frame/RenderSystemCore.h>
+#include <hgl/ecs/systems/render/frame/RenderTargetSystem.h>
+#include <hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
+#include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
+#include <hgl/ecs/systems/render/frame/SwapchainNextImageSystem.h>
+#include <hgl/ecs/systems/render/frame/SwapchainSubmitSystem.h>
+#include <hgl/ecs/systems/tick/CameraSystem.h>
+#include <hgl/ecs/systems/tick/TransformSystem.h>
+#include <hgl/ecs/support/cull/GPUCullSystem.h>
+#include <hgl/ecs/support/primitive/PrimitiveRenderSystem.h>
+#include <hgl/ecs/support/storage/CameraInfoStorage.h>
+#include <hgl/ecs/support/storage/FrameProfiler.h>
+#include <hgl/ecs/support/pipeline/PrimitiveState.h>
+#include <hgl/ecs/components/GeometryData.h>
+#include <hgl/ecs/components/GPUModelRefComponent.h>
+#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKRenderTargetSwapchain.h>
+#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/DebugCaptureQueue.h>
+#include <hgl/vk/DebugSnapshotGPU.h>
+#include <hgl/graph/render/RenderContext.h>
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/GraphModuleManager.h>
+#include <hgl/graph/module/TextureManager.h>
+#include <hgl/graph/module/SwapchainModule.h>
+#include <hgl/graph/CameraInfo.h>
+#include <hgl/vk/FrameDebugger.h>
+#include <hgl/vk/SyncShadowContrast.h>
+#include <hgl/vk/VKBufferReadback.h>
+#include <hgl/time/Time.h>
+#include <hgl/common/DebugChannel.h>
+#include <hgl/log/Log.h>
+#include <hgl/sync/Mutex.h>
+
+namespace hgl::ecs
+{
+    namespace
+    {
+        struct ScheduledTargetSetup
+        {
+            graph::IRenderTarget *target = nullptr;
+            graph::RenderPassOptions options;
+            FramePassScheduler::GraphicsRecordFn record = nullptr;
+            void *record_user_data = nullptr;
+            // 批次 C1：调用方声明的真实资源使用（nullptr = 本步无额外声明，
+            // 只走 pass 内附件的常规通道）。
+            const FixedPathStepUse *uses = nullptr;
+            uint32_t use_count = 0u;
+            const char *name = nullptr;   // 仅用于诊断日志
+        };
+
+        struct RenderDrawOnlyContext
+        {
+            WorldRenderRunner *runner = nullptr;
+            float delta_time = 0.0f;
+        };
+
+        // C5：附件初态优先取调度器的**帧快照**（pending → committed → 本帧声明初态），
+        // 不再把对象上的 `GetImageLayout()` 当成帧内唯一事实。
+        VkImageLayout FrameAttachmentInitialLayout(FramePassScheduler &scheduler,
+                                                   graph::IRenderTarget *target,
+                                                   graph::Texture2D *texture)
+        {
+            if(!texture)
+                return VK_IMAGE_LAYOUT_UNDEFINED;
+
+            // 交换链附件每帧重建，没有可依赖的历史布局。
+            if(target->IsSwapchain())
+                return VK_IMAGE_LAYOUT_UNDEFINED;
+
+            VkImageLayout snapshot = VK_IMAGE_LAYOUT_UNDEFINED;
+            if(scheduler.GetAttachmentFrameLayout(texture,snapshot))
+                return snapshot;
+
+            // 快照没有可证明来源（首帧、或 VkImage 换代后）：保守沿用对象当前布局，
+            // UNKNOWN 计数由调度器记录。绝不能凭空当成 UNDEFINED 而丢掉历史内容 ——
+            // 那会让 `load_color/load_depth=true` 的 pass 读到未定义数据。
+            return texture->GetImageLayout();
+        }
+
+        bool SetupScheduledTarget(FramePassScheduler &scheduler,void *user_data)
+        {
+            auto *setup = static_cast<ScheduledTargetSetup *>(user_data);
+            if(!setup || !setup->target)
+                return false;
+
+            // C1：把调用方声明的**真实资源使用**登记进本 pass，必须与 pass 内附件走
+            // 同一条 UseTexture 通道，并且发生在 BeginRenderPass 之前。生产者的写、
+            // 消费者的读因此建立在显式声明的纹理上，而不是录制期的隐式副作用上。
+            // 任一声明不可解析就整体失败，由调度器中止帧事务（不会只发一半命令）。
+            if(setup->uses && setup->use_count > 0u)
+            {
+                for(uint32_t i=0;i<setup->use_count;++i)
+                {
+                    const FixedPathStepUse &use = setup->uses[i];
+
+                    if(!use.texture)
+                    {
+                        GLogError("[WorldRenderRunner] step \"%s\" declares use #%u without a texture",
+                                  setup->name ? setup->name : "?",static_cast<unsigned>(i));
+                        return false;
+                    }
+
+                    const FramePassTextureHandle handle = scheduler.TrackTexture(use.texture);
+
+                    if(!handle.IsValid())
+                    {
+                        GLogError("[WorldRenderRunner] step \"%s\" cannot track declared texture \"%s\"",
+                                  setup->name ? setup->name : "?",
+                                  use.name ? use.name : "(unnamed)");
+                        return false;
+                    }
+
+                    graph::SyncImageSubresource range;
+                    range.aspect      = use.aspect ? use.aspect : use.texture->GetAspect();
+                    range.base_mip    = use.base_mip;
+                    range.level_count = use.level_count ? use.level_count : 1u;
+                    range.base_layer  = use.base_layer;
+                    range.layer_count = use.layer_count ? use.layer_count : 1u;
+
+                    if(!scheduler.UseTexture(handle,
+                                             static_cast<VkPipelineStageFlags2>(use.stage),
+                                             static_cast<VkAccessFlags2>(use.access),
+                                             static_cast<VkImageLayout>(use.layout),
+                                             range,
+                                             use.discard))
+                    {
+                        GLogError("[WorldRenderRunner] step \"%s\" use \"%s\" rejected "
+                                  "(stage=%llu access=%llu layout=%u mip=[%u,%u) layer=[%u,%u) write=%u discard=%u)",
+                                  setup->name ? setup->name : "?",
+                                  use.name ? use.name : "(unnamed)",
+                                  static_cast<unsigned long long>(use.stage),
+                                  static_cast<unsigned long long>(use.access),
+                                  static_cast<unsigned>(use.layout),
+                                  static_cast<unsigned>(range.base_mip),
+                                  static_cast<unsigned>(range.base_mip + range.level_count),
+                                  static_cast<unsigned>(range.base_layer),
+                                  static_cast<unsigned>(range.base_layer + range.layer_count),
+                                  use.write ? 1u : 0u,
+                                  use.discard ? 1u : 0u);
+                        return false;
+                    }
+                }
+            }
+
+            if(setup->options.bind_color)
+            {
+                for(uint32_t i=0;i<setup->target->GetColorCount();++i)
+                {
+                    graph::Texture2D *texture = setup->target->GetColorTexture(i);
+                    const VkImageLayout initial_layout = FrameAttachmentInitialLayout(
+                        scheduler,setup->target,texture);
+                    const FramePassTextureHandle handle = scheduler.TrackTexture(texture,initial_layout);
+                    if(!handle.IsValid())
+                        return false;
+
+                    VkAccessFlags2 access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+                    if(setup->options.load_color)
+                        access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+
+                    if(!scheduler.UseTexture(handle,
+                                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                             access,
+                                             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL))
+                        return false;
+                }
+            }
+
+            if(setup->options.bind_depth && setup->target->hasDepth())
+            {
+                graph::Texture2D *texture = setup->target->GetDepthTexture();
+                // C5：与 color 分支同理，初态取帧快照而非热读对象布局。
+                const VkImageLayout initial_layout = FrameAttachmentInitialLayout(
+                    scheduler,setup->target,texture);
+                const FramePassTextureHandle handle = scheduler.TrackTexture(texture,initial_layout);
+                if(!handle.IsValid())
+                    return false;
+
+                const VkImageLayout layout = setup->options.depth_read_only
+                                           ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                           : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                VkAccessFlags2 access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+                if(!setup->options.depth_read_only)
+                    access |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+                if(!scheduler.UseTexture(handle,
+                                         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                                             | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                         access,
+                                         layout))
+                    return false;
+            }
+
+            return true;
+        }
+
+        bool RecordScheduledTarget(graph::RenderCmdBuffer *cmd,void *user_data)
+        {
+            auto *setup = static_cast<ScheduledTargetSetup *>(user_data);
+            return setup && setup->record && setup->record(cmd,setup->record_user_data);
+        }
+
+        bool RecordDrawOnlyPass(graph::RenderCmdBuffer *,void *user_data)
+        {
+            auto *draw = static_cast<RenderDrawOnlyContext *>(user_data);
+            if(!draw || !draw->runner)
+                return false;
+
+            draw->runner->RecordPreparedRenderPhaseRange(ExecutionPhase::RenderCollect,
+                                                         ExecutionPhase::RenderStat,
+                                                         draw->delta_time,
+                                                         false,
+                                                         "[WorldRenderRunner::RenderDrawOnly]");
+            return true;
+        }
+
+        struct ScheduledPrimitivePassSetup
+        {
+            ECSContext *context = nullptr;
+            WorldRenderRunner *runner = nullptr;
+            PrimitiveRenderSystem *primitive_system = nullptr;
+            float delta_time = 0.0f;
+            CullOutputStream stream = CullOutputStream::MainEarly;
+            PrimitiveBatchRenderMode mode = PrimitiveBatchRenderMode::Standard;
+            bool enable_meshlet_hiz = false;
+        };
+
+        void RecordTransparentPrimitiveOverride(System *,
+                                                graph::RenderCmdBuffer *cmd,
+                                                float,
+                                                void *user_data)
+        {
+            auto *setup = static_cast<ScheduledPrimitivePassSetup *>(user_data);
+            if(setup)
+                PrimitiveRenderSystem::RenderTransparentAndOverlay(
+                    setup->context,cmd);
+        }
+
+        bool RecordScheduledPrimitivePass(graph::RenderCmdBuffer *cmd,
+                                          void *user_data)
+        {
+            auto *setup = static_cast<ScheduledPrimitivePassSetup *>(user_data);
+            if(!setup || !setup->context)
+                return false;
+
+            switch(setup->mode)
+            {
+                case PrimitiveBatchRenderMode::DepthPrepass:
+                    if(setup->stream==CullOutputStream::MainEarly && setup->runner)
+                        setup->runner->RunRenderPhaseUpdates(
+                            ExecutionPhase::RenderDrawSubmit,
+                            ExecutionPhase::RenderDrawSubmit,
+                            setup->delta_time);
+                    PrimitiveRenderSystem::RenderDepthPrepass(
+                        setup->context,cmd,setup->stream,
+                        setup->enable_meshlet_hiz);
+                    return true;
+                case PrimitiveBatchRenderMode::UnifiedOpaque:
+                    PrimitiveRenderSystem::RenderUnifiedOpaque(
+                        setup->context,cmd);
+                    return true;
+                case PrimitiveBatchRenderMode::TransparentAndOverlay:
+                    if(!setup->runner)
+                        return false;
+                    setup->runner->RunRenderPhaseUpdates(
+                        ExecutionPhase::RenderDebug,
+                        ExecutionPhase::RenderStat,
+                        setup->delta_time);
+                    setup->runner->RunRenderSystemsInRange(
+                        ExecutionPhase::RenderCollect,
+                        ExecutionPhase::RenderStat,
+                        setup->delta_time,
+                        setup->primitive_system,
+                        RecordTransparentPrimitiveOverride,
+                        setup);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        struct PrepassTimingAccum
+        {
+            bool     enabled            = false;
+            uint32_t print_interval     = 60;
+            uint64_t last_main_frame_ns = 0;
+            uint64_t calls = 0, t_total_ns = 0, t_up_ns = 0, t_down_ns = 0;
+            uint64_t t_begin_ns = 0, t_draw_ns = 0, t_submit_ns = 0;
+            uint64_t frames_total = 0;
+            uint32_t frames       = 0;
+            uint64_t t_frame_ns   = 0;
+        };
+
+        PrepassTimingAccum g_prepass_timing;
+
+        uint64_t NextRenderDiagnosticWorldID()
+        {
+            static hgl::Mutex mutex;
+            static uint64_t next_id = 0;
+            hgl::MutexLock lock(&mutex);
+            return ++next_id;
+        }
+
+        // P3：进程级单调捕获代次分配器。仅最外层主帧入口分配一次，嵌套 CSM/离屏帧
+        // 继承同一代次；跨世界即使 frame_serial 相同也保证 epoch 唯一（§3.2）。
+        uint64_t NextCaptureEpochID()
+        {
+            static hgl::Mutex mutex;
+            static uint64_t next_epoch = 0;
+            hgl::MutexLock lock(&mutex);
+            return ++next_epoch;
+        }
+
+        inline uint64_t PrepassTimingNow()
+        {
+            return static_cast<uint64_t>(hgl::GetUptimeUs() * 1000ULL);
+        }
+
+        void PrepassTimingInit()
+        {
+            static bool s_inited = false;
+            if (s_inited)
+                return;
+
+            s_inited = true;
+
+            if (!ULRE_DEBUG_ON(Perf))
+                return;
+
+            g_prepass_timing.enabled = true;
+
+            const int64_t interval =
+                hgl::debug::ConfigInt("perf", "prepass_interval", 60);
+
+            if (interval > 0 && interval <= 0xFFFF)
+                g_prepass_timing.print_interval = static_cast<uint32_t>(interval);
+
+            GLogInfo("[PREPASS-TIMING] 启用（ULRE_DEBUG.toml 的 channels.perf=true，"
+                     "间隔 [perf] prepass_interval=%u）：每 %u 个主帧报一次均值；"
+                     "本引擎无 GPU 时间戳 ⇒ 量的是 CPU 可见账（两处 fence 等待 + 其余）",
+                     g_prepass_timing.print_interval, g_prepass_timing.print_interval);
+        }
+
+        void PrepassTimingFrameBoundary()
+        {
+            PrepassTimingInit();
+
+            PrepassTimingAccum &T = g_prepass_timing;
+            if (!T.enabled)
+                return;
+
+            const uint64_t now = PrepassTimingNow();
+            if (T.last_main_frame_ns != 0)
+            {
+                T.t_frame_ns += now - T.last_main_frame_ns;
+                ++T.frames;
+                ++T.frames_total;
+            }
+            T.last_main_frame_ns = now;
+
+            if (T.frames < T.print_interval)
+                return;
+
+            const double f          = static_cast<double>(T.frames);
+            const double frame_us   = static_cast<double>(T.t_frame_ns) / 1000.0 / f;
+            const double calls_pf   = static_cast<double>(T.calls) / f;
+            const double total_us   = static_cast<double>(T.t_total_ns) / 1000.0 / f;
+            const double up_us      = static_cast<double>(T.t_up_ns) / 1000.0 / f;
+            const double down_us    = static_cast<double>(T.t_down_ns) / 1000.0 / f;
+            const double begin_us  = static_cast<double>(T.t_begin_ns) / 1000.0 / f;
+            const double draw_us   = static_cast<double>(T.t_draw_ns) / 1000.0 / f;
+            const double submit_us = static_cast<double>(T.t_submit_ns) / 1000.0 / f;
+            const double rest_us   = total_us - up_us - down_us - begin_us - draw_us - submit_us;
+            const double blocked_us = up_us + down_us;
+
+            GLogInfo("[PREPASS-TIMING] 主帧#%llu（窗口 %u 帧）：主帧均值=%.0fus | 离屏 pass=%.2f 次/帧、"
+                     "合计=%.0fus/帧〔begin=%.0fus（collect/装配/派发） draw=%.0fus submit=%.0fus "
+                     "| 上沿等主帧=%.0fus 下沿等自身=%.0fus | 其余=%.0fus〕"
+                     "阻塞=%.0fus（占总 %.1f%%）⇒ 占主帧 %.1f%%",
+                     static_cast<unsigned long long>(T.frames_total), T.frames, frame_us, calls_pf,
+                     total_us, begin_us, draw_us, submit_us, up_us, down_us, rest_us,
+                     blocked_us,
+                     total_us > 0.0 ? blocked_us / total_us * 100.0 : 0.0,
+                     frame_us > 0.0 ? total_us / frame_us * 100.0 : 0.0);
+
+            T.calls       = 0;
+            T.t_total_ns  = 0;
+            T.t_up_ns     = 0;
+            T.t_down_ns   = 0;
+            T.t_begin_ns  = 0;
+            T.t_draw_ns   = 0;
+            T.t_submit_ns = 0;
+            T.frames     = 0;
+            T.t_frame_ns = 0;
+        }
+    } // anonymous namespace
+
+    WorldRenderRunner::WorldRenderRunner(ECSContext *ctx)
+        : context(ctx)
+        , render_diagnostic_world_id(NextRenderDiagnosticWorldID())
+    {
+    }
+
+    WorldRenderRunner::~WorldRenderRunner()
+    {
+        Shutdown();
+    }
+
+    void WorldRenderRunner::SetScenePipelineMode(ScenePipelineMode mode)
+    {
+        if (scene_pipeline_mode == mode)
+            return;
+
+        scene_pipeline_mode = mode;
+        main_frame_topology.InvalidateSnapshot();
+    }
+
+    void WorldRenderRunner::SetFixedPathOptions(const FixedPathOptions &options)
+    {
+        if (options == pending_fixed_path_options)
+            return;
+
+        pending_fixed_path_options = options;
+
+        // 帧内改动只影响下一帧：冻结快照不动，只留一条可诊断告警。
+        if (fixed_path_snapshot.frozen)
+        {
+            GLogWarning(u8"[WorldRenderRunner] 固定路径配置在帧内被修改，本帧仍使用冻结快照"
+                        u8"（请求附件数=%u 下一帧生效）",
+                        static_cast<uint32_t>(options.color_attachment_count));
+        }
+
+        main_frame_topology.InvalidateSnapshot();
+    }
+
+    FixedPathTargetFacts WorldRenderRunner::BuildFixedPathTargetFacts() const
+    {
+        FixedPathTargetFacts facts;
+
+        if (!context)
+            return facts;
+
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        if (!target)
+            return facts;
+
+        const uint32_t color_count = target->GetColorCount();
+        facts.color_count = color_count > kFixedPathMaxColorAttachments
+                              ? kFixedPathMaxColorAttachments
+                              : color_count;
+        facts.has_depth = target->hasDepth();
+        facts.is_swapchain = target->IsSwapchain();
+        facts.available = true;
+        return facts;
+    }
+
+    void WorldRenderRunner::FreezeFixedPathSnapshot()
+    {
+        // 一帧只冻结一次：嵌套的托管帧沿用外层快照，帧内快照不可变。
+        if (fixed_path_snapshot.frozen)
+            return;
+
+        FixedPathSnapshot next;
+        next.mode = scene_pipeline_mode;
+        next.options = pending_fixed_path_options;
+        next.facts = BuildFixedPathTargetFacts();
+
+        // 冻结点的「生产者可用」= 目标真的能提供生产者要写的附件。
+        const bool producer_available =
+            next.facts.available &&
+            next.facts.color_count >= next.options.color_attachment_count &&
+            (!next.options.require_depth_attachment || next.facts.has_depth);
+
+        next.status = ValidateFixedPathCombination(next.mode, next.options, next.facts,
+                                                   producer_available);
+
+        if (next.status != FixedPathValidation::Ok)
+        {
+            // 非法组合：拒绝本次冻结的语义，回退到上一帧（或默认）配置，
+            // 但保留失败状态供路径入口与测试断言，绝不静默改配置。
+            if (next.status != last_fixed_path_invalid_status)
+            {
+                last_fixed_path_invalid_status = next.status;
+                GLogWarning(u8"[WorldRenderRunner] 固定路径组合校验失败(%s)，本帧回退到 mode=%d",
+                            FixedPathValidationName(next.status),
+                            static_cast<int>(fixed_path_snapshot.frozen
+                                                ? fixed_path_snapshot.mode
+                                                : ScenePipelineMode::StandardLitCSM));
+            }
+
+            if (fixed_path_snapshot.frozen)
+            {
+                next.mode = fixed_path_snapshot.mode;
+                next.options = fixed_path_snapshot.options;
+            }
+            else
+            {
+                next.mode = ScenePipelineMode::StandardLitCSM;
+                next.options = FixedPathOptions();
+            }
+        }
+        else
+        {
+            last_fixed_path_invalid_status = FixedPathValidation::Ok;
+        }
+
+        next.frame_serial = ++fixed_path_frame_serial;
+        next.frame_index = frame_index;
+        next.frozen = true;
+        fixed_path_snapshot = next;
+    }
+
+    void WorldRenderRunner::ClearFrameCache()
+    {
+        render_frame_cache.renderItems.clear();
+        render_frame_cache.cameraInfo = nullptr;
+        render_frame_cache.renderableCount = 0;
+        render_frame_cache.vram_readback_count = 0;
+        render_frame_cache.vram_readback_collect = 0;
+        render_frame_cache.vram_readback_batch = 0;
+        render_frame_cache.vram_readback_other = 0;
+    }
+
+    void WorldRenderRunner::ClearMaterialBatches()
+    {
+        render_frame_cache.materialBatches.Clear();
+    }
+
+    void WorldRenderRunner::Shutdown()
+    {
+        ClearFrameCache();
+        ClearMaterialBatches();
+        render_core = nullptr;
+        current_render_cmd = nullptr;
+        frame_index = 0;
+        render_submission_serial = 0;
+    }
+
+    void WorldRenderRunner::OnSwapchainTargetChanged(graph::IRenderTarget *target)
+    {
+        frame_pass_scheduler.ClearTrackedResources();
+        if (context)
+            context->Environment().SetRenderTarget(target);
+    }
+
+    void WorldRenderRunner::OnRenderTargetResized(graph::IRenderTarget *target, uint32 width, uint32 height)
+    {
+        if (context && target && context->Environment().GetRenderTarget() == target)
+        {
+            frame_pass_scheduler.ClearTrackedResources();
+            if (auto system = context->GetSystem<RenderSceneUBOSystem>())
+                system->SetViewportExtent(width, height);
+        }
+    }
+
+    bool WorldRenderRunner::EnsureRenderCoreInitialized()
+    {
+        if (render_core)
+            return true;
+
+        render_core = new RenderSystemCore(context);
+        if (!render_core->Initialize())
+        {
+            render_core = nullptr;
+            return false;
+        }
+
+        return true;
+    }
+
+    bool WorldRenderRunner::HasPendingRenderableResources() const
+    {
+        if (!context)
+            return false;
+
+        ValueArray<GeometryData *> primitives;
+        context->GetComponents<GeometryData>(primitives);
+
+        for (GeometryData *geometry : primitives)
+        {
+            if (!geometry)
+                continue;
+
+            if (HasPendingMaterialResources(geometry->GetOwner()))
+                return true;
+        }
+
+        ValueArray<GPUModelRefComponent *> model_refs;
+        context->GetComponents<GPUModelRefComponent>(model_refs);
+        for (GPUModelRefComponent *ref : model_refs)
+        {
+            if (!ref || ref->GetTemplateID() == graph::ssbo::kInvalidModelTemplateID)
+                continue;
+
+            if (HasPendingMaterialResources(ref->GetOwner()))
+                return true;
+        }
+
+        return false;
+    }
+
+    void WorldRenderRunner::ExecuteScenePrePassWorkflow(float deltaTime)
+    {
+        if (!context)
+            return;
+
+        switch (GetEffectiveScenePipelineMode())
+        {
+            case ScenePipelineMode::StandardLitCSM:
+            {
+                if (auto shadow = context->GetSystem<MainLightShadowSystem>())
+                {
+                    if (shadow->IsMainLightShadowEnabled())
+                    {
+                        if (auto cam_sys = context->GetSystem<CameraSystem>())
+                        {
+                            if (auto *main_cam = cam_sys->GetMainCameraComponent())
+                            {
+                                shadow->RenderMainLightShadowPass(main_cam, deltaTime);
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+
+            case ScenePipelineMode::TestMRT:
+                // 固定 MRT 序列自带完整步骤集合，不做 CSM 预处理；
+                // 其内容在 ExecuteScheduledTestMRTPath 内按冻结快照构建。
+                break;
+
+            case ScenePipelineMode::TopDownRTS:
+            case ScenePipelineMode::AerialLowAltitude:
+            case ScenePipelineMode::AerialHighAltitude:
+            case ScenePipelineMode::Space3D:
+            case ScenePipelineMode::SideScroll2D:
+                break;
+
+            case ScenePipelineMode::Custom:
+            default:
+                break;
+        }
+    }
+
+    void WorldRenderRunner::AbortPreparedFrame()
+    {
+        // 最外层入口提前退出：中止已 PrepareFrame 的外层帧上下文（未起帧时 AbortFrame 自noop）。
+        if (managed_frame_depth == 1)
+            graph::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
+        if (managed_frame_depth > 0)
+            --managed_frame_depth;
+    }
+
+    void WorldRenderRunner::FinishManagedFrame(bool success)
+    {
+        // 弹栈恢复外层作用域令牌（嵌套帧结束后外层继续持有自己的令牌）。
+        const int n = snapshot_token_stack.GetCount();
+        snapshot_frame_token = n > 0 ? snapshot_token_stack[n - 1] : 0u;
+        if (n > 0)
+            snapshot_token_stack.Delete(n - 1, 1);
+
+        const bool outermost = (managed_frame_depth == 1);
+        if (managed_frame_depth > 0)
+            --managed_frame_depth;
+        if (outermost)
+        {
+            if (success)
+                graph::DebugSnapshotGPU::EndOuterFrame();
+            else
+                graph::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
+        }
+    }
+
+    bool WorldRenderRunner::BeginManagedRenderFrame(float deltaTime, const bool need_swapchain_acquire, const graph::RenderPassOptions *options)
+    {
+        // P3 捕获代次：仅最外层主帧入口分配进程级唯一 epoch；嵌套 CSM/离屏帧继承，
+        // 保证本帧（含全部嵌套派生帧）所有边界证据共享同一代次（§3.2）。
+        if (managed_frame_depth == 0)
+            capture_epoch_id = NextCaptureEpochID();
+        ++managed_frame_depth;
+
+        // R2 安全网：上一帧若未走到发布点（异常提前退出），残留 pending 视同
+        // 未提交——丢弃并作废被触及的跨帧状态，绝不把它当前提带进新帧。
+        if(frame_pass_scheduler.HasUnpublishedState())
+            frame_pass_scheduler.PublishCommittedState(false);
+
+        if (!context || !context->IsActive())
+        {
+            AbortPreparedFrame();
+            return false;
+        }
+
+        // 帧边界契约：在任何一个可能读配置的调用之前冻结快照（含下面的预处理流程），
+        // 本帧之后的路径判断、资源选择与证据只读 fixed_path_snapshot。
+        FreezeFixedPathSnapshot();
+
+        // P3：最外层主帧在 ExecuteScenePrePassWorkflow（含 CSM RenderTo / ShadowCull）
+        // 之前冻结捕获计划并起帧，建立外层帧上下文；serial/slot 此刻可能尚未确定，
+        // 由首个作用域 BeginFrame 以真实值校正。嵌套帧不重复准备。
+        if (managed_frame_depth == 1)
+            graph::DebugSnapshotGPU::PrepareFrame(GetRenderDiagnosticWorldID(), capture_epoch_id,
+                                                  render_frame_cache.frame_serial, 0u);
+
+        if (need_swapchain_acquire)
+            PrepassTimingFrameBoundary();
+
+        if (need_swapchain_acquire)
+        {
+            FrameProfileSpan prepass_span(FrameProfileSlot::ScenePrePass);
+            ExecuteScenePrePassWorkflow(deltaTime);
+        }
+
+        if (!EnsureRenderCoreInitialized())
+        {
+            AbortPreparedFrame();
+            return false;
+        }
+
+        if (context->Environment().GetRenderTarget() && need_swapchain_acquire)
+        {
+            FrameProfileSpan acquire_span(FrameProfileSlot::AcquireSwapchain);
+            if (!AcquireSwapchainImage(deltaTime))
+            {
+                GLogWarning("[WorldRenderRunner] AcquireSwapchainImage FAILED");
+                AbortPreparedFrame();
+                return false;
+            }
+        }
+
+        {
+            FrameProfileSpan prebegin_span(FrameProfileSlot::PreBeginFrame);
+            RenderPreBeginFrame(deltaTime);
+            SyncRenderTargetViewportToExtent();
+
+            if (auto *gc = context->Environment().GetGraphicsContext())
+            {
+                if (auto *tm = gc->GetTextureManager())
+                {
+                    tm->UpdateUploadQueue(gc->GetBindlessTextureManager());
+                }
+            }
+        }
+
+        {
+            FrameProfileSpan begin_span(FrameProfileSlot::RenderCoreBegin);
+            if (!render_core->BeginFrame())
+            {
+                GLogWarning("[WorldRenderRunner] BeginFrame FAILED");
+                AbortPreparedFrame();
+                return false;
+            }
+        }
+
+        SetCurrentRenderCmd(render_core->GetRenderCmd());
+        auto *target = context->Environment().GetRenderTarget();
+        PrepareRenderPassSetup(target ? target->GetCurrentFrameIndex() : 0u, deltaTime);
+        frame_render_options = options ? *options : graph::RenderPassOptions{};
+
+        // 帧作用域：身份与开关在进入时确定；提交结果在 EndManagedRenderFrame 收口。
+        graph::SyncTrace::RefreshEnabledFromChannel();
+        graph::SyncTrace::BeginFrame(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
+        // 附件捕获（独立源深度）与 HZB 缓冲捕获共用此真实帧身份，供 D4 同帧绑定。
+        graph::DebugCaptureQueue::SetFrameSource(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
+
+        // P3：按 Pass 边界快照开启帧作用域（无活跃请求/DebugBridge 关闭时返回 0，零 GPU
+        // 工作）。嵌套 CSM/离屏帧继承外层已起帧请求；压栈保存外层令牌，End 时弹栈恢复。
+        snapshot_token_stack.Add(snapshot_frame_token);
+        snapshot_frame_token = graph::DebugSnapshotGPU::BeginFrame(
+            GetRenderDiagnosticWorldID(), capture_epoch_id,
+            render_frame_cache.frame_serial,
+            target ? target->GetCurrentFrameIndex() : 0u,
+            render_core->GetRenderCmd());
+
+        return true;
+    }
+
+    bool WorldRenderRunner::EndManagedRenderFrame(float deltaTime)
+    {
+        if (!render_core)
+        {
+            // 没有 render_core 也结束了这个托管帧：解除冻结，避免快照跨帧残留。
+            fixed_path_snapshot.frozen = false;
+            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
+            FinishManagedFrame(false);
+            return false;
+        }
+
+        bool ended = false;
+        {
+            FrameProfileSpan end_span(FrameProfileSlot::EndFrame);
+            ended = render_core->EndFrame();
+        }
+
+        SetCurrentRenderCmd(nullptr);
+
+        // 帧边界契约的收尾：本帧快照到此失效，下一次 BeginManagedRenderFrame 重新冻结。
+        fixed_path_snapshot.frozen = false;
+
+        if (!ended)
+        {
+            // 录制阶段就被中止，根本没走到提交——不能记成 Failed。
+            graph::SyncTrace::MarkRecordAborted();
+            graph::SyncTrace::EndFrame(graph::SyncSubmitStatus::NotSubmitted);
+            // R2：录制中止 ⇒ 帧内 pending 一律作废（含已在帧中提交的离屏 RT 的
+            // 跨帧状态——无法证明主命令缓冲的前提成立，保守回 UNKNOWN）。
+            frame_pass_scheduler.PublishCommittedState(false);
+            // P2：录制中止 ⇒ 本帧快照成员显式 record_aborted，绝不静默丢弃。
+            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
+            FinishManagedFrame(false);
+            hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
+                GetRenderDiagnosticWorldID(),
+                render_frame_cache.frame_serial,
+                hgl::graph::FrameDebugger::CullDiagnosticsUpdate{});
+            return false;
+        }
+
+        bool submitted = false;
+        graph::SyncSubmitStatus queue_submit = graph::SyncSubmitStatus::Unknown;
+        {
+            FrameProfileSpan submit_span(FrameProfileSlot::SubmitPresent);
+            submitted = SubmitFrameToRenderTarget(deltaTime, &queue_submit);
+            if (!submitted)
+            {
+                GLogError("[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
+            }
+            if (auto cull_system = context->GetSystem<GPUCullSystem>())
+            {
+                if(submitted)
+                    cull_system->NotifyDepthRendered();
+                cull_system->ProcessCullDiagnosticCapture(
+                    render_frame_cache.frame_serial,
+                    GetRenderDiagnosticWorldID(),
+                    submitted);
+                // P4：主视图 inline 剔除读回在真实提交后发布，flag 取队列提交结果。
+                cull_system->PublishMainCullDiagnostics(
+                    queue_submit == graph::SyncSubmitStatus::Submitted);
+            }
+        }
+
+        if (IsMainFrameTopologyPass())
+        {
+            hgl::graph::FrameDebugger::PipelineInspectionSnapshot timings{};
+            timings.scene_prepass_us = FrameProfiler::GetUs(FrameProfileSlot::ScenePrePass);
+            timings.pre_begin_frame_us = FrameProfiler::GetUs(FrameProfileSlot::PreBeginFrame);
+            timings.transform_submit_us = FrameProfiler::GetUs(FrameProfileSlot::TransformSubmit);
+            timings.camera_publish_us = FrameProfiler::GetUs(FrameProfileSlot::CameraPublish);
+            timings.collect_phase_us = FrameProfiler::GetUs(FrameProfileSlot::CollectPhase);
+            timings.collect_cache_replay_us = FrameProfiler::GetUs(FrameProfileSlot::CollectCacheReplay);
+            timings.sync_world_addresses_us = FrameProfiler::GetUs(FrameProfileSlot::SyncWorldAddresses);
+            timings.batch_phase_us = FrameProfiler::GetUs(FrameProfileSlot::BatchPhase);
+            timings.buffer_commit_us = FrameProfiler::GetUs(FrameProfileSlot::BufferCommit);
+            timings.buffer_upload_us = FrameProfiler::GetUs(FrameProfileSlot::BufferUpload);
+            timings.frame_sync_us = FrameProfiler::GetUs(FrameProfileSlot::FrameSync);
+            timings.draw_record_us = FrameProfiler::GetUs(FrameProfileSlot::DrawRecord);
+            timings.submit_present_us = FrameProfiler::GetUs(FrameProfileSlot::SubmitPresent);
+            timings.vram_readback_count = render_frame_cache.vram_readback_count;
+            timings.vram_readback_collect = render_frame_cache.vram_readback_collect;
+            timings.vram_readback_batch = render_frame_cache.vram_readback_batch;
+            timings.vram_readback_other = render_frame_cache.vram_readback_other;
+
+            hgl::graph::FrameDebugger::CullDiagnosticsUpdate cull_update;
+            if (auto cull_system = context->GetSystem<GPUCullSystem>())
+            {
+                const CullDiagnostics diag = cull_system->CollectCullDiagnostics();
+                cull_update.available             = diag.available;
+                cull_update.counts_available      = diag.counts_available;
+                cull_update.early_draw_count      = diag.early_draw_count;
+                cull_update.late_draw_count       = diag.late_draw_count;
+                cull_update.shadow_draw_count     = diag.shadow_draw_count;
+                cull_update.hzb_mode              = diag.hzb_mode;
+                cull_update.history_valid         = diag.history_valid;
+                cull_update.history_read_index    = diag.history_read_index;
+                cull_update.history_write_index   = diag.history_write_index;
+                cull_update.zero_gen_active_count = diag.zero_generation_entities;
+                cull_update.hzb_width             = diag.hzb_width;
+                cull_update.hzb_height            = diag.hzb_height;
+                cull_update.hzb_mip_count         = diag.hzb_mip_count;
+                cull_update.hzb_reversed_z        = diag.hzb_reversed_z;
+                cull_update.hzb_build_mask        = diag.hzb_build_mask;
+                cull_update.hzb_reduce_count      = diag.hzb_reduce_count;
+            }
+            hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
+                GetRenderDiagnosticWorldID(),
+                render_frame_cache.frame_serial,
+                cull_update);
+
+            hgl::graph::FrameDebugger::UpdatePipelineInspectionTimings(
+                GetRenderDiagnosticWorldID(),
+                render_frame_cache.frame_serial,
+                timings);
+
+            hgl::graph::FrameDebugger::CpuProfileSnapshot cpu_profile;
+            cpu_profile.valid = true;
+            cpu_profile.frame_time_us = FrameProfiler::SumUs();
+            cpu_profile.scene_prepass_us = timings.scene_prepass_us;
+            cpu_profile.acquire_swapchain_us = FrameProfiler::GetUs(FrameProfileSlot::AcquireSwapchain);
+            cpu_profile.pre_begin_frame_us = timings.pre_begin_frame_us;
+            cpu_profile.render_core_begin_us = FrameProfiler::GetUs(FrameProfileSlot::RenderCoreBegin);
+            cpu_profile.transform_submit_us = timings.transform_submit_us;
+            cpu_profile.camera_publish_us = timings.camera_publish_us;
+            cpu_profile.collect_phase_us = timings.collect_phase_us;
+            cpu_profile.collect_cache_replay_us = timings.collect_cache_replay_us;
+            cpu_profile.collect_main_loop_us = FrameProfiler::GetUs(FrameProfileSlot::CollectMainLoop);
+            cpu_profile.sync_world_addresses_us = timings.sync_world_addresses_us;
+            cpu_profile.batch_phase_us = timings.batch_phase_us;
+            cpu_profile.buffer_commit_us = timings.buffer_commit_us;
+            cpu_profile.buffer_upload_us = timings.buffer_upload_us;
+            cpu_profile.frame_sync_us = timings.frame_sync_us;
+            cpu_profile.begin_render_pass_us = FrameProfiler::GetUs(FrameProfileSlot::BeginRenderPass);
+            cpu_profile.draw_record_us = timings.draw_record_us;
+            cpu_profile.end_frame_us = FrameProfiler::GetUs(FrameProfileSlot::EndFrame);
+            cpu_profile.submit_present_us = timings.submit_present_us;
+            cpu_profile.app_tick_us = FrameProfiler::GetUs(FrameProfileSlot::AppTick);
+            cpu_profile.collect_items = render_frame_cache.collected_items;
+            cpu_profile.vram_readback_count = render_frame_cache.vram_readback_count;
+            cpu_profile.vram_readback_collect = render_frame_cache.vram_readback_collect;
+            cpu_profile.vram_readback_batch = render_frame_cache.vram_readback_batch;
+            cpu_profile.vram_readback_other = render_frame_cache.vram_readback_other;
+
+            hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
+        }
+
+        // R2：跨帧状态只在**真实 queue submit 成功**后发布为 committed；
+        // 失败/未知一律丢弃 pending 并作废被触及项，下一帧退回声明初态（UNKNOWN）。
+        // 放在 SyncTrace::EndFrame 之前：两者共享同一事实来源。
+        frame_pass_scheduler.PublishCommittedState(
+            queue_submit == graph::SyncSubmitStatus::Submitted);
+
+        // R3：trace 记录**队列提交**真实结果，不再用"提交+present+重建"合成 bool
+        //（旧写法把「队列成功、present 失败」记成 Failed、把「队列失败、重建成功」
+        //  记成 Submitted）。拿不到事实来源时保持 Unknown，绝不假 PASS/FAIL。
+        graph::SyncTrace::EndFrame(queue_submit);
+
+        // P3：关闭本帧快照作用域（未执行 pass → Missing；提交证据已在 OnSubmit 绑定）。
+        // 嵌套帧仅弹出作用域；最外层帧随后由 FinishManagedFrame 统一收口外层帧上下文。
+        graph::DebugSnapshotGPU::EndFrame(snapshot_frame_token);
+        FinishManagedFrame(true);
+
+        if(frame_pass_scheduler.IsShadowPlanningEnabled())
+            EmitShadowCoverageTable();
+
+        return submitted;
+    }
+
+    void WorldRenderRunner::EmitShadowCoverageTable()
+    {
+        graph::SyncTraceReadLease lease;
+
+        const uint64_t world_id = GetRenderDiagnosticWorldID();
+
+        // 批次 C2/C3/C5：把「零注入」「回退归因」「UNKNOWN 布局缺口」三类不变量
+        // 变成每帧可读的诊断行。只在有异常证据时打印，避免正常帧刷屏。
+        const uint32_t injection_refusals = frame_pass_scheduler.GetShadowInjectionRefusalCount();
+        const uint32_t layout_unknown     = frame_pass_scheduler.GetAttachmentLayoutUnknownCount();
+        const auto     fallback           = frame_pass_scheduler.GetFrameSyncFallbackReason();
+
+        if(injection_refusals || layout_unknown
+         || fallback != FramePassScheduler::FrameSyncFallbackReason::None)
+        {
+            GLogInfo("[SYNC-SCOPE] fallback=%s injection_refusals=%u layout_unknown=%u "
+                     "transaction=%s abort=%s",
+                     FramePassScheduler::FrameSyncFallbackReasonName(fallback),
+                     injection_refusals,
+                     layout_unknown,
+                     FramePassScheduler::FrameTransactionStateName(
+                         frame_pass_scheduler.GetFrameTransactionState()),
+                     FramePassScheduler::FrameTransactionAbortReasonName(
+                         frame_pass_scheduler.GetLastAbortReason()));
+        }
+
+        if(!graph::SyncTrace::AcquireFrame(world_id,render_frame_cache.frame_serial,lease))
+        {
+            GLogInfo("[SYNC-SHADOW] capture unavailable world=%llu serial=%llu plan_status=%u plan=%u",
+                     static_cast<unsigned long long>(world_id),
+                     static_cast<unsigned long long>(render_frame_cache.frame_serial),
+                     static_cast<unsigned>(frame_pass_scheduler.GetShadowPlanStatus()),
+                     static_cast<unsigned>(frame_pass_scheduler.GetShadowPlanBarriers().GetCount()));
+            return;
+        }
+
+        // compute pass 下标表：用于把 manual 事件分到 intra-pass 还是附件转换。
+        uint32_t compute_passes[32] = {};
+        uint32_t compute_count = 0;
+        const uint32_t pass_count = frame_pass_scheduler.GetPassCount();
+
+        for(uint32_t i=0;i<pass_count && compute_count<32u;++i)
+            if(frame_pass_scheduler.IsPassCompute(i))
+                compute_passes[compute_count++] = i;
+
+        graph::SyncContrastOptions options;
+        options.compute_pass_indices = compute_passes;
+        options.compute_pass_count   = compute_count;
+
+        graph::SyncContrastReport report;
+        graph::BuildSyncContrast(frame_pass_scheduler.GetShadowPlanBarriers(),
+                                 frame_pass_scheduler.GetShadowPlanFailures(),
+                                 frame_pass_scheduler.GetShadowPlanStatus(),
+                                 lease.Get(),
+                                 options,
+                                 report);
+
+        GLogInfo("[SYNC-SHADOW] valid=%d plan_status=%u plan=%u matched=%u missing=%u "
+                 "actual_auto=%u actual_extra=%u manual_compute=%u manual_graphics=%u failures=%u "
+                 "dropped=%u",
+                 report.valid ? 1 : 0,
+                 report.plan_status,
+                 report.planned_barriers,
+                 report.matched,
+                 report.planned_missing,
+                 report.actual_automatic,
+                 report.actual_extra,
+                 report.manual_compute,
+                 report.manual_graphics,
+                 report.planner_failures,
+                 lease.Get()->dropped_event_count);
+
+        for(uint32_t i=0;i<report.missing_detail_count;++i)
+        {
+            const graph::SyncContrastDetail &detail = report.missing[i];
+            GLogInfo("[SYNC-SHADOW]   missing resource=0x%llx kind=%u reason=0x%x",
+                     static_cast<unsigned long long>(detail.resource),
+                     detail.kind,detail.reason);
+        }
+
+        for(uint32_t i=0;i<report.extra_detail_count;++i)
+        {
+            const graph::SyncContrastDetail &detail = report.extra[i];
+            GLogInfo("[SYNC-SHADOW]   extra resource=0x%llx kind=%u pass=%s",
+                     static_cast<unsigned long long>(detail.resource),
+                     detail.kind,
+                     frame_pass_scheduler.GetPassName(detail.pass_index)
+                         ? frame_pass_scheduler.GetPassName(detail.pass_index)
+                         : "?");
+        }
+
+        for(uint32_t i=0;i<report.failure_detail_count;++i)
+        {
+            const graph::SyncContrastDetail &detail = report.failures[i];
+            GLogInfo("[SYNC-SHADOW]   plan-failure use=%u status=%u detail=%u",
+                     detail.pass_index,detail.reason,detail.kind);
+        }
+    }
+
+    void WorldRenderRunner::RecordPreparedRenderPhaseRange(ExecutionPhase minPhase,
+                                                          ExecutionPhase maxPhase,
+                                                          float deltaTime,
+                                                          bool submit_transforms,
+                                                          const char *log_prefix)
+    {
+        if (!context)
+            return;
+
+        if (submit_transforms)
+        {
+            if (auto transform_system = context->GetSystem<TransformSystem>())
+                transform_system->SubmitTransformUpdates();
+        }
+
+        if (log_prefix && ULRE_DEBUG_ON(PhaseGraph))
+        {
+            GLogInfo("%s phase range %d to %d",
+                     log_prefix,
+                     static_cast<int>(minPhase),
+                     static_cast<int>(maxPhase));
+        }
+
+        RunRenderSystemsInRange(minPhase, maxPhase, deltaTime);
+    }
+
+    void WorldRenderRunner::RenderDrawOnly(graph::RenderCmdBuffer* cmd, float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        if (!current_render_cmd && cmd)
+            current_render_cmd = cmd;
+
+        RenderDrawOnlyContext draw_context{this,deltaTime};
+        if(!ExecuteScheduledMainFrame("ForwardPass",RecordDrawOnlyPass,
+                                      &draw_context,deltaTime))
+            GLogError("[WorldRenderRunner::RenderDrawOnly] scheduled ForwardPass failed");
+
+        if (current_render_cmd == cmd)
+            current_render_cmd = nullptr;
+    }
+
+    bool WorldRenderRunner::ExecuteScheduledGraphicsPass(const char *name,
+                                                          FramePassScheduler::GraphicsRecordFn record,
+                                                          void *user_data)
+    {
+        if(!context || !context->IsActive() || !render_core || !name || !record)
+            return false;
+
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        graph::RenderCmdBuffer *cmd = current_render_cmd
+                                    ? current_render_cmd
+                                    : render_core->GetRenderCmd();
+        if(!target || !cmd)
+        {
+            GLogError("[WorldRenderRunner] Cannot record scheduled pass without a target and command buffer");
+            return false;
+        }
+
+        if(frame_render_options.bind_color && target->GetColorCount()>0)
+            cmd->SetClearColor(0,target->GetClearColor());
+
+        frame_pass_scheduler.ResetFrame();
+        ScheduledTargetSetup setup{target,frame_render_options,record,user_data};
+        bool pass_ok = false;
+        {
+            FrameProfileSpan pass_begin_span(FrameProfileSlot::BeginRenderPass);
+            pass_ok = true;
+            if(!PassScope().IsShadowPass())
+            {
+                if(auto cull_system = context->GetSystem<GPUCullSystem>())
+                {
+                    pass_ok = cull_system->AddScheduledCull(
+                        frame_pass_scheduler,"MainCull",CullPhaseMode::SinglePhase);
+                }
+            }
+
+            pass_ok = pass_ok
+                   && frame_pass_scheduler.AddGraphicsPass(name,
+                                                           target,
+                                                           frame_render_options,
+                                                           SetupScheduledTarget,
+                                                           RecordScheduledTarget,
+                                                           &setup);
+
+            if(pass_ok && !PassScope().IsShadowPass() && target->IsSwapchain())
+            {
+                if(auto cull_system = context->GetSystem<GPUCullSystem>())
+                {
+                    const AnsiString pass_name(name);
+                    const HZBMode hzb_mode = cull_system->GetHZBMode();
+                    if(hzb_mode==HZBMode::Single && pass_name=="ForwardPass")
+                    {
+                        pass_ok = cull_system->AddScheduledHZBReduction(
+                            frame_pass_scheduler,
+                            target->GetDepthTexture(),
+                            "HZBSingleBuild",
+                            HZBReductionPass::Single);
+                    }
+                    else if(hzb_mode==HZBMode::TwoPhase)
+                    {
+                        if(pass_name=="EarlyDepthPrepass")
+                        {
+                            pass_ok = cull_system->AddScheduledHZBReduction(
+                                frame_pass_scheduler,
+                                target->GetDepthTexture(),
+                                "HZBearlyBuild",
+                                HZBReductionPass::Early);
+                        }
+                        else if(pass_name=="LateDepthPrepass")
+                        {
+                            pass_ok = cull_system->AddScheduledHZBReduction(
+                                frame_pass_scheduler,
+                                target->GetDepthTexture(),
+                                "HZBfinalBuild",
+                                HZBReductionPass::Final);
+                        }
+                        else if(pass_name=="ForwardPass")
+                        {
+                            GLogError(u8"[WorldRenderRunner] ULRE_HZB_MODE=two_phase requires EarlyDepthPrepass and LateDepthPrepass; refusing the unsplit ForwardPass");
+                            pass_ok = false;
+                        }
+                    }
+                }
+            }
+
+            pass_ok = pass_ok && frame_pass_scheduler.Execute(cmd);
+        }
+        if(!pass_ok || !render_core->CompleteScheduledRenderPass(&frame_render_options))
+        {
+            GLogError("[WorldRenderRunner] FramePassScheduler failed for pass '%s'",name);
+            return false;
+        }
+
+        return true;
+    }
+
+    bool WorldRenderRunner::ExecuteScheduledMainFrame(
+        const char *name,
+        FramePassScheduler::GraphicsRecordFn record,
+        void *user_data,
+        const float deltaTime)
+    {
+        if(!context)
+            return false;
+
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        auto cull_system = context->GetSystem<GPUCullSystem>();
+
+        // 冻结为固定 MRT 路径时，单 pass 主帧不是合法的降级形态：直接拒绝，
+        // 由调用方显式走 ExecuteScheduledTestMRTPath（与 two_phase 拒绝未拆分
+        // ForwardPass 的既有策略一致，见 doc/fixed-path-execution-sequence-inventory.md）。
+        if(IsEffectiveTestMRTMode()
+            && fixed_path_snapshot.status == FixedPathValidation::Ok)
+        {
+            GLogError(u8"[WorldRenderRunner] 本帧快照已冻结为固定 MRT 路径(frame_serial=%llu)，"
+                      u8"拒绝单 pass 主帧 '%s'；固定序列请用 ExecuteScheduledTestMRTPath",
+                      static_cast<unsigned long long>(fixed_path_snapshot.frame_serial),
+                      name ? name : "");
+            return false;
+        }
+
+        if(cull_system
+            && cull_system->GetHZBMode()==HZBMode::TwoPhase
+            && target && target->IsSwapchain()
+            && !PassScope().IsShadowPass())
+            return ExecuteScheduledTwoPhaseMainFrame(deltaTime);
+
+        return ExecuteScheduledGraphicsPass(name,record,user_data);
+    }
+
+    bool WorldRenderRunner::ExecuteScheduledTwoPhaseMainFrame(const float deltaTime)
+    {
+        if(!context || !context->IsActive() || !render_core
+            || PassScope().IsShadowPass())
+            return false;
+
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        graph::RenderCmdBuffer *cmd = current_render_cmd
+                                    ? current_render_cmd
+                                    : render_core->GetRenderCmd();
+        auto cull_system = context->GetSystem<GPUCullSystem>();
+        auto primitive_system = context->GetSystem<PrimitiveRenderSystem>();
+        if(!target || !target->IsSwapchain() || !target->hasDepth()
+            || !cmd || !cull_system || !primitive_system)
+        {
+            GLogError(u8"[WorldRenderRunner] Two-phase main frame requires a swapchain depth target, GPUCullSystem, and PrimitiveRenderSystem");
+            return false;
+        }
+
+        if(target->GetColorCount()>0)
+            cmd->SetClearColor(0,target->GetClearColor());
+
+        graph::RenderPassOptions early_depth_options = frame_render_options;
+        early_depth_options.bind_color = false;
+        early_depth_options.load_color = false;
+        early_depth_options.bind_depth = true;
+        early_depth_options.load_depth = false;
+        early_depth_options.depth_read_only = false;
+
+        graph::RenderPassOptions late_depth_options = early_depth_options;
+        late_depth_options.load_depth = true;
+
+        graph::RenderPassOptions unified_options = frame_render_options;
+        unified_options.bind_color = true;
+        unified_options.load_color = false;
+        unified_options.bind_depth = true;
+        unified_options.load_depth = true;
+        unified_options.depth_read_only = true;
+
+        graph::RenderPassOptions transparent_options = frame_render_options;
+        transparent_options.bind_color = true;
+        transparent_options.load_color = true;
+        transparent_options.bind_depth = true;
+        transparent_options.load_depth = true;
+        transparent_options.depth_read_only = false;
+
+        ScheduledPrimitivePassSetup early_draw_setup{
+            context, this, primitive_system.get(), deltaTime,
+            CullOutputStream::MainEarly,
+            PrimitiveBatchRenderMode::DepthPrepass, false};
+        ScheduledPrimitivePassSetup late_draw_setup{
+            context, this, primitive_system.get(), deltaTime,
+            CullOutputStream::MainLate,
+            PrimitiveBatchRenderMode::DepthPrepass, true};
+        ScheduledPrimitivePassSetup unified_draw_setup{
+            context, this, primitive_system.get(), deltaTime,
+            CullOutputStream::MainEarly,
+            PrimitiveBatchRenderMode::UnifiedOpaque, true};
+        ScheduledPrimitivePassSetup transparent_draw_setup{
+            context, this, primitive_system.get(), deltaTime,
+            CullOutputStream::MainLate,
+            PrimitiveBatchRenderMode::TransparentAndOverlay, true};
+        ScheduledTargetSetup early_target_setup{
+            target,early_depth_options,RecordScheduledPrimitivePass,&early_draw_setup};
+        ScheduledTargetSetup late_target_setup{
+            target,late_depth_options,RecordScheduledPrimitivePass,&late_draw_setup};
+        ScheduledTargetSetup unified_target_setup{
+            target,unified_options,RecordScheduledPrimitivePass,&unified_draw_setup};
+        ScheduledTargetSetup transparent_target_setup{
+            target,transparent_options,RecordScheduledPrimitivePass,&transparent_draw_setup};
+
+        frame_pass_scheduler.ResetFrame();
+        bool pass_ok =
+            cull_system->AddScheduledCull(
+                frame_pass_scheduler,"MainEarlyCull",CullPhaseMode::TwoPhaseEarly)
+            && frame_pass_scheduler.AddGraphicsPass(
+                "EarlyDepthPrepass",target,early_depth_options,
+                SetupScheduledTarget,RecordScheduledTarget,&early_target_setup)
+            && cull_system->AddScheduledHZBReduction(
+                frame_pass_scheduler,target->GetDepthTexture(),"HZBearlyBuild",
+                HZBReductionPass::Early)
+            && cull_system->AddScheduledCull(
+                frame_pass_scheduler,"MainLateCull",CullPhaseMode::TwoPhaseLate)
+            && frame_pass_scheduler.AddGraphicsPass(
+                "LateDepthPrepass",target,late_depth_options,
+                SetupScheduledTarget,RecordScheduledTarget,&late_target_setup)
+            && cull_system->AddScheduledHZBReduction(
+                frame_pass_scheduler,target->GetDepthTexture(),"HZBFinalBuild",
+                HZBReductionPass::Final)
+            && frame_pass_scheduler.AddGraphicsPass(
+                "UnifiedOpaquePass",target,unified_options,
+                SetupScheduledTarget,RecordScheduledTarget,&unified_target_setup)
+            && frame_pass_scheduler.AddGraphicsPass(
+                "TransparentAndOverlayPass",target,transparent_options,
+                SetupScheduledTarget,RecordScheduledTarget,&transparent_target_setup)
+            && frame_pass_scheduler.Execute(cmd);
+
+        if(!pass_ok
+            || !render_core->CompleteScheduledRenderPass(&transparent_options))
+        {
+            GLogError(u8"[WorldRenderRunner] FramePassScheduler failed for the two-phase main-frame sequence");
+            return false;
+        }
+
+        frame_render_options = transparent_options;
+        return true;
+    }
+
+    bool WorldRenderRunner::ExecuteScheduledTestMRTPath(const TestMRTStep *steps,
+                                                        uint32_t step_count,
+                                                        const float deltaTime)
+    {
+        test_mrt_executed_steps.Clear();
+        // 步骤录制是调用方回调，时序上下文由回调自带；此处仅保留与两条主帧路径一致的签名。
+        (void)deltaTime;
+
+        if(!steps || step_count == 0u)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：步骤数组为空");
+            return false;
+        }
+
+        if(!context || !context->IsActive() || !render_core)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：runner 未就绪");
+            return false;
+        }
+
+        // 只信冻结快照：没有快照（未走帧边界）或快照校验未通过 ⇒ 零 GPU 命令。
+        if(!fixed_path_snapshot.frozen)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：%s",
+                      FixedPathValidationName(FixedPathValidation::SnapshotNotFrozen));
+            return false;
+        }
+
+        if(fixed_path_snapshot.status != FixedPathValidation::Ok)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：本帧快照校验状态=%s",
+                      FixedPathValidationName(fixed_path_snapshot.status));
+            return false;
+        }
+
+        // 快照只决定「哪些步骤执行、按什么角色顺序执行」；调用方数组顺序若违反
+        // 生产者先于消费者的合同，规划直接失败（不静默重排，见 Test 7 的口径）。
+        ValueArray<FixedPathStepDesc> descs;
+        descs.Reserve(static_cast<int>(step_count));
+        for(uint32_t i=0u;i<step_count;++i)
+            descs.Add(steps[i].desc);
+
+        if(PlanFixedPathSteps(fixed_path_snapshot,descs.GetData(),
+                              static_cast<uint32_t>(descs.GetCount()),
+                              test_mrt_executed_steps)!=FixedPathValidation::Ok)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列规划失败：step_count=%u",
+                      step_count);
+            test_mrt_executed_steps.Clear();
+            return false;
+        }
+
+        // C1：同步边只建立在「显式声明的真实资源使用」上 —— 生产者声明写、消费者声明读，
+        // 且必须给出可解析的纹理/阶段/布局。缺少声明就意味着只能靠录制期的隐式副作用去猜，
+        // 那是台账里 M-04/O-02 不允许的闭合方式。校验在任何 GPU 命令之前，失败即零执行。
+        ValueArray<FixedPathStepDesc> executed_descs;
+        ValueArray<const FixedPathStepUse *> executed_uses;
+        ValueArray<uint32_t> executed_use_counts;
+        executed_descs.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+        executed_uses.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+        executed_use_counts.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+
+        for(const uint32_t index:test_mrt_executed_steps)
+        {
+            const TestMRTStep &step = steps[index];
+            executed_descs.Add(step.desc);
+            executed_uses.Add(step.uses);
+            executed_use_counts.Add(step.use_count);
+        }
+
+        const FixedPathValidation use_validation = ValidateFixedPathStepUses(
+            executed_descs.GetData(),executed_uses.GetData(),executed_use_counts.GetData(),
+            static_cast<uint32_t>(executed_descs.GetCount()));
+
+        if(use_validation != FixedPathValidation::Ok)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 资源使用声明校验失败：%s",
+                      FixedPathValidationName(use_validation));
+            test_mrt_executed_steps.Clear();
+            return false;
+        }
+
+        graph::IRenderTarget *frame_target = context->Environment().GetRenderTarget();
+        graph::RenderCmdBuffer *cmd = current_render_cmd
+                                    ? current_render_cmd
+                                    : render_core->GetRenderCmd();
+        if(!frame_target || !cmd)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列缺少目标或命令缓冲，拒绝执行");
+            test_mrt_executed_steps.Clear();
+            return false;
+        }
+
+        ValueArray<graph::RenderPassOptions> options;
+        ValueArray<ScheduledTargetSetup> setups;
+        options.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+        setups.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+
+        for(const uint32_t index:test_mrt_executed_steps)
+        {
+            const TestMRTStep &step = steps[index];
+            graph::IRenderTarget *target = step.target ? step.target : frame_target;
+            if(!target || !step.record)
+            {
+                GLogError(u8"[WorldRenderRunner] TestMRT 步骤 '%s' 缺少目标或录制回调",
+                          step.desc.name ? step.desc.name : "");
+                test_mrt_executed_steps.Clear();
+                return false;
+            }
+
+            options.Add(step.options ? *step.options : frame_render_options);
+        }
+
+        // 快照要求的附件集合必须真的存在（目标可能在帧内被重建过）。
+        // 这里校验的是**帧默认目标**：步骤自带目标只受各自 pass 合同约束（批次 C 的边台账负责）。
+        const FixedPathTargetFacts planned = BuildFixedPathTargetFacts();
+        if(!planned.available ||
+           planned.color_count < fixed_path_snapshot.options.color_attachment_count ||
+           (fixed_path_snapshot.options.require_depth_attachment && !planned.has_depth))
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 目标附件与冻结快照不符，拒绝执行");
+            test_mrt_executed_steps.Clear();
+            return false;
+        }
+
+        for(uint32_t i=0u;i<static_cast<uint32_t>(test_mrt_executed_steps.GetCount());++i)
+        {
+            const TestMRTStep &step = steps[test_mrt_executed_steps[i]];
+            graph::IRenderTarget *target = step.target ? step.target : frame_target;
+
+            ScheduledTargetSetup setup;
+            setup.target = target;
+            setup.options = options[i];
+            setup.record = step.record;
+            setup.record_user_data = step.user_data;
+            setup.uses = step.uses;
+            setup.use_count = step.use_count;
+            setup.name = step.desc.name;
+            setups.Add(setup);
+        }
+
+        if(setups.GetCount()>0
+            && setups[0].options.bind_color && setups[0].target->GetColorCount()>0)
+            cmd->SetClearColor(0,setups[0].target->GetClearColor());
+
+        frame_pass_scheduler.ResetFrame();
+        bool pass_ok = true;
+        {
+            FrameProfileSpan pass_span(FrameProfileSlot::BeginRenderPass);
+            for(uint32_t i=0u;i<static_cast<uint32_t>(setups.GetCount());++i)
+            {
+                const char *name = steps[test_mrt_executed_steps[i]].desc.name;
+                pass_ok = pass_ok && frame_pass_scheduler.AddGraphicsPass(
+                                name,
+                                setups[i].target,
+                                setups[i].options,
+                                SetupScheduledTarget,
+                                RecordScheduledTarget,
+                                &setups[i]);
+                if(!pass_ok)
+                {
+                    GLogError(u8"[WorldRenderRunner] TestMRT 步骤 '%s' 注册失败，整帧零提交",
+                              steps[test_mrt_executed_steps[i]].desc.name ?
+                          steps[test_mrt_executed_steps[i]].desc.name : "");
+                    break;
+                }
+            }
+
+            if(pass_ok)
+                pass_ok = frame_pass_scheduler.Execute(cmd);
+        }
+
+        const graph::RenderPassOptions &last_options = setups.GetCount()>0
+                                                     ? setups[static_cast<uint32_t>(setups.GetCount())-1u].options
+                                                     : frame_render_options;
+        if(!pass_ok || !render_core->CompleteScheduledRenderPass(
+                           setups.GetCount()>0 ? &last_options : nullptr))
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 固定序列执行失败（frame_serial=%llu）",
+                      static_cast<unsigned long long>(fixed_path_snapshot.frame_serial));
+            return false;
+        }
+
+        frame_render_options = last_options;
+        return true;
+    }
+
+    bool WorldRenderRunner::RenderTo(const TargetPassRequest &req)
+    {
+        if (!context || !context->IsActive())
+            return false;
+
+        PrepassTimingInit();
+        const uint64_t probe_t0 = g_prepass_timing.enabled ? PrepassTimingNow() : 0;
+        uint64_t probe_up_ns = 0;
+        uint64_t probe_down_ns = 0;
+        uint64_t probe_begin_ns = 0;
+        uint64_t probe_draw_ns = 0;
+        uint64_t probe_submit_ns = 0;
+
+        graph::IRenderTarget *rt = req.target;
+        if (!rt)
+        {
+            GLogError("[WorldRenderRunner::RenderTo] render target is null");
+            return false;
+        }
+
+        graph::IRenderTarget *saved_target = context->Environment().GetRenderTarget();
+
+        if (saved_target)
+        {
+            if (graph::Semaphore *main_lane = saved_target->GetMainLane())
+            {
+                const uint64_t main_value = saved_target->GetMainLaneValue();
+
+                if (main_value > 0)
+                {
+                    const graph::SemaphoreSubmit main_wait = graph::SemaphoreSubmit::Wait(main_lane, main_value);
+                    SetSubmitWaits(&main_wait, 1);
+
+                    static bool s_a1_wait_logged = false;
+                    if (!s_a1_wait_logged)
+                    {
+                        s_a1_wait_logged = true;
+                        GLogInfo("[A1] 离屏提交挂上主帧车道等待 v=%llu（prepass 覆写阴影前，在途主帧已读完）",
+                                 static_cast<unsigned long long>(main_value));
+                    }
+                }
+            }
+        }
+
+        const uint64_t probe_up_begin = (probe_t0 != 0) ? PrepassTimingNow() : 0;
+        if (saved_target)
+            saved_target->WaitFence();
+        if (probe_up_begin != 0)
+            probe_up_ns = PrepassTimingNow() - probe_up_begin;
+
+        const hgl::Color4f saved_clear = rt->GetClearColor();
+        if (!req.use_target_clear)
+            rt->SetClearColor(req.clear);
+
+        auto rts = context->GetSystem<RenderTargetSystem>();
+        graph::IRenderTarget *rts_saved = rts ? rts->GetRenderTarget() : nullptr;
+        if (rts)
+            rts->SetRenderTarget(rt);
+
+        context->Environment().SetRenderTarget(rt);
+
+        auto camera_system = context->GetSystem<CameraSystem>();
+        const bool use_camera_override = (req.camera != nullptr && camera_system);
+
+        struct RenderToStateGuard
+        {
+            WorldRenderRunner* runner;
+            graph::IRenderTarget* saved_target;
+            graph::IRenderTarget* current_rt;
+            const hgl::Color4f saved_clear;
+            bool restore_clear;
+            RenderTargetSystem* rts;
+            graph::IRenderTarget* rts_saved;
+            CameraSystem* cs;
+            bool use_override;
+
+            ~RenderToStateGuard()
+            {
+                if (runner)
+                {
+                    runner->OnSwapchainTargetChanged(saved_target);
+                    runner->SetFrameIndex(saved_target ? saved_target->GetCurrentFrameIndex() : 0u);
+
+                    if (restore_clear && current_rt)
+                        current_rt->SetClearColor(saved_clear);
+
+                    if (rts)
+                        rts->SetRenderTarget(rts_saved ? rts_saved : saved_target);
+
+                    if (use_override && cs)
+                        cs->RestoreMainCamera();
+
+                    runner->PassScope().SetCameraSlot(CameraInfoStorage::kDefaultCameraSlot);
+                    runner->PassScope().SetMobilityFilter(-1);
+                    runner->PassScope().ClearShadow();
+                }
+            }
+        } state_guard{
+            this,
+            saved_target,
+            rt,
+            saved_clear,
+            !req.use_target_clear,
+            rts.get(),
+            rts_saved,
+            camera_system.get(),
+            use_camera_override
+        };
+
+        if (use_camera_override)
+        {
+            camera_system->SetOverrideCamera(req.camera);
+            camera_system->Update(req.delta_time);
+
+            const bool camera_in_this_world = (req.camera->world_owner == nullptr)
+                                           || (req.camera->world_owner == context);
+            const uint32_t override_camera_slot = camera_in_this_world
+                                                    ? context->RenderData().GetCameraSlot(req.camera)
+                                                    : CameraInfoStorage::INVALID_SLOT;
+            pass_scope.SetCameraSlot(CameraInfoStorage::IsValidSlot(override_camera_slot)
+                                 ? override_camera_slot
+                                 : CameraInfoStorage::kDefaultCameraSlot);
+        }
+        else
+        {
+            pass_scope.SetCameraSlot(CameraInfoStorage::kDefaultCameraSlot);
+        }
+
+        pass_scope.SetMobilityFilter(req.mobility_filter);
+
+        const bool foreign_target =
+            req.target && (req.target != saved_target);
+
+        pass_scope.BeginShadow(req.is_shadow_pass || foreign_target);
+
+        if (req.is_shadow_pass)
+        {
+            if (req.shadow_reference_camera)
+            {
+                pass_scope.SetShadowOrigin(glm::vec3(req.shadow_reference_camera->position));
+            }
+            else
+            {
+                const graph::CameraInfo *cam = context->GetActiveCameraInfo();
+                if (cam)
+                    pass_scope.SetShadowOrigin(glm::vec3(cam->pos.x, cam->pos.y, cam->pos.z));
+            }
+        }
+
+        graph::RenderPassOptions pass_options;
+        pass_options.load_depth = req.load_depth;
+        pass_options.use_scissor = req.use_scissor;
+        pass_options.scissor = req.scissor;
+        pass_options.clear_scissor_depth = req.clear_scissor_depth;
+        pass_options.clear_depth_value = 0.0f;
+        pass_options.cull_mode = static_cast<int>(req.cull_mode);
+
+        const graph::RenderPassOptions *p_options =
+            (req.load_depth || req.use_scissor || req.clear_scissor_depth
+             || req.cull_mode != CullMode::Inherit) ? &pass_options : nullptr;
+
+        bool ok = false;
+
+        const uint64_t probe_begin_start = (probe_t0 != 0) ? PrepassTimingNow() : 0;
+
+        if (BeginManagedRenderFrame(req.delta_time, false, p_options))
+        {
+            if (probe_begin_start != 0)
+                probe_begin_ns = PrepassTimingNow() - probe_begin_start;
+
+            auto *current_target = context->Environment().GetRenderTarget();
+            SetFrameIndex(current_target ? current_target->GetCurrentFrameIndex() : 0u);
+
+            if (req.camera && frame_index < HGL_FRAME_SLOT_MAIN)
+            {
+                GLogError("[WorldRenderRunner::RenderTo] 离屏 pass 的相机行落在主帧槽带：frame_index=%u "
+                         "camera=\"%s\" slot=%u（主帧在途的相机行会被这个 pass 覆写）",
+                         frame_index, req.camera->GetName().c_str(), context->RenderData().GetCameraSlot(req.camera));
+            }
+
+            if (auto cs = context->GetSystem<CameraSystem>())
+                cs->PublishCamera(req.camera, frame_index);
+
+            const uint64_t probe_draw_start = (probe_t0 != 0) ? PrepassTimingNow() : 0;
+            RenderDrawOnly(render_core->GetRenderCmd(), req.delta_time);
+            if (probe_draw_start != 0)
+                probe_draw_ns = PrepassTimingNow() - probe_draw_start;
+
+            const uint64_t probe_submit_start = (probe_t0 != 0) ? PrepassTimingNow() : 0;
+            ok = EndManagedRenderFrame(req.delta_time);
+            if (probe_submit_start != 0)
+                probe_submit_ns = PrepassTimingNow() - probe_submit_start;
+        }
+
+        pass_scope.SetMobilityFilter(-1);
+        pass_scope.ClearShadow();
+
+        const uint64_t probe_down_begin = (probe_t0 != 0) ? PrepassTimingNow() : 0;
+        if (ok)
+            rt->WaitFence();
+        if (probe_down_begin != 0)
+            probe_down_ns = PrepassTimingNow() - probe_down_begin;
+
+        if (ok)
+            AddFrameLaneWait(rt->GetLane(), rt->GetLaneValue());
+
+        SetSubmitWaitsFromFrameLanes();
+
+        if (probe_t0 != 0)
+        {
+            g_prepass_timing.calls       += 1;
+            g_prepass_timing.t_total_ns  += PrepassTimingNow() - probe_t0;
+            g_prepass_timing.t_up_ns     += probe_up_ns;
+            g_prepass_timing.t_down_ns   += probe_down_ns;
+            g_prepass_timing.t_begin_ns  += probe_begin_ns;
+            g_prepass_timing.t_draw_ns   += probe_draw_ns;
+            g_prepass_timing.t_submit_ns += probe_submit_ns;
+        }
+
+        return ok;
+    }
+
+    bool WorldRenderRunner::RenderTo(graph::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode)
+    {
+        TargetPassRequest req;
+        req.target           = rt;
+        req.clear            = clear;
+        req.use_target_clear = false;
+        req.delta_time       = deltaTime;
+        req.cull_mode        = cull_mode;
+        return RenderTo(req);
+    }
+
+    void WorldRenderRunner::OnResize(const VkExtent2D &extent)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        frame_pass_scheduler.ClearTrackedResources();
+        GLogInfo("[WorldRenderRunner] OnResize: %s %ux%u", context->GetName().c_str(), extent.width, extent.height);
+
+        main_frame_topology.MarkTopology(TopologyChange::PassAndTarget);
+        main_frame_topology.InvalidateSnapshot();
+
+        auto *target = context->Environment().GetRenderTarget();
+        if (target)
+            target->OnResize(extent);
+
+        auto cull_system = context->GetSystem<GPUCullSystem>();
+        if (cull_system)
+            cull_system->OnResize(extent);
+
+        auto render_target_system = context->GetSystem<RenderTargetSystem>();
+        if (render_target_system)
+        {
+            render_target_system->SetRenderTarget(target);
+        }
+        else
+        {
+            auto camera_system = context->GetSystem<CameraSystem>();
+            if (camera_system && target)
+                camera_system->SetViewportInfo(target->GetViewportInfo());
+        }
+
+        auto camera_system = context->GetSystem<CameraSystem>();
+        if (camera_system)
+        {
+            camera_system->MarkAllCameraMatricesDirty();
+            camera_system->ForceRefreshSelectedCamera();
+        }
+    }
+
+    void WorldRenderRunner::InvalidateCullHistory()
+    {
+        if(auto cull_system = context ? context->GetSystem<GPUCullSystem>() : nullptr)
+            cull_system->InvalidateHistory();
+    }
+
+    void WorldRenderRunner::RenderPreBeginFrame(float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        RunRenderPhaseUpdates(ExecutionPhase::RenderPreBeginFrame, deltaTime);
+    }
+
+    void WorldRenderRunner::RenderSwapchainNextImage(float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        RunRenderPhaseUpdates(ExecutionPhase::RenderSwapchainNextImage, deltaTime);
+    }
+
+    bool WorldRenderRunner::AcquireSwapchainImage(float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return false;
+
+        if (!RecreateSwapchainIfNeeded())
+        {
+            if (auto *target = context->Environment().GetRenderTarget())
+            {
+                auto *swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget *>(target);
+                if (swapchain_rt && swapchain_rt->NeedsResize())
+                    return false;
+            }
+        }
+
+        bool swapchain_ok = true;
+        bool swapchain_system_present = false;
+
+        RenderSwapchainNextImage(deltaTime);
+
+        if (auto swapchain_system = context->GetSystem<SwapchainNextImageSystem>())
+        {
+            swapchain_system_present = true;
+            swapchain_ok = swapchain_system->WasSuccessful();
+        }
+
+        if (!swapchain_system_present)
+        {
+            if (auto* target = context->Environment().GetRenderTarget())
+            {
+                if (auto swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget*>(target))
+                    swapchain_ok = swapchain_rt->NextFrame();
+            }
+        }
+
+        if (!swapchain_ok)
+            RecreateSwapchainIfNeeded();
+
+        return swapchain_ok;
+    }
+
+    void WorldRenderRunner::SyncRenderTargetViewportToExtent()
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        auto *target = context->Environment().GetRenderTarget();
+        if (!target)
+            return;
+
+        const VkExtent2D &ext = target->GetExtent();
+        const auto *vp_info = target->GetViewportInfo();
+
+        if (vp_info && (vp_info->GetViewport().x != ext.width || vp_info->GetViewport().y != ext.height))
+            target->OnResize(ext);
+    }
+
+    void WorldRenderRunner::RenderBufferCommit(float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        RunRenderPhaseUpdates(ExecutionPhase::RenderBufferCommit, deltaTime);
+    }
+
+    void WorldRenderRunner::RenderBufferUpload(float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        RunRenderPhaseUpdates(ExecutionPhase::RenderBufferUpload, deltaTime);
+    }
+
+    void WorldRenderRunner::RenderFrameSync(float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        RunRenderPhaseUpdates(ExecutionPhase::RenderFrameSync, deltaTime);
+    }
+
+    void WorldRenderRunner::PrepareRenderPassSetup(uint32_t frameIndex, float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        SetFrameIndex(frameIndex);
+        render_frame_cache.BeginFrame();
+
+        if (auto transform_system = context->GetSystem<TransformSystem>())
+        {
+            FrameProfileSpan transform_span(FrameProfileSlot::TransformSubmit);
+            transform_system->SubmitTransformUpdates();
+        }
+
+        if (auto cs = context->GetSystem<CameraSystem>())
+        {
+            FrameProfileSpan camera_span(FrameProfileSlot::CameraPublish);
+            cs->PublishCameraRows(frameIndex);
+        }
+
+        {
+            FrameProfileSpan collect_span(FrameProfileSlot::CollectPhase);
+            RunRenderPhaseUpdates(ExecutionPhase::RenderCollect, deltaTime);
+        }
+
+        {
+            FrameProfileSpan sync_span(FrameProfileSlot::SyncWorldAddresses);
+            context->SyncGPUResourceAddresses();
+        }
+
+        {
+            FrameProfileSpan batch_span(FrameProfileSlot::BatchPhase);
+            RunRenderPhaseUpdates(ExecutionPhase::RenderBatch, deltaTime);
+        }
+
+        {
+            FrameProfileSpan commit_span(FrameProfileSlot::BufferCommit);
+            RenderBufferCommit(deltaTime);
+        }
+
+        {
+            FrameProfileSpan upload_span(FrameProfileSlot::BufferUpload);
+            RenderBufferUpload(deltaTime);
+        }
+
+        {
+            FrameProfileSpan framesync_span(FrameProfileSlot::FrameSync);
+            RenderFrameSync(deltaTime);
+        }
+    }
+
+    void WorldRenderRunner::RenderSubmit(float deltaTime)
+    {
+        if (!context || !context->IsActive())
+            return;
+
+        RunRenderPhaseUpdates(ExecutionPhase::RenderSubmit, deltaTime);
+    }
+
+    bool WorldRenderRunner::SubmitFrameToRenderTarget(float deltaTime,
+                                                      graph::SyncSubmitStatus *queue_submit)
+    {
+        if (queue_submit)
+            *queue_submit = graph::SyncSubmitStatus::Unknown;
+
+        if (!context || !context->IsActive())
+            return false;
+
+        bool submit_ok = false;
+        bool submit_system_present = false;
+        graph::SyncSubmitStatus queue_status = graph::SyncSubmitStatus::Unknown;
+
+        RenderSubmit(deltaTime);
+
+        if (auto submit_system = context->GetSystem<SwapchainSubmitSystem>())
+        {
+            submit_system_present = true;
+            submit_ok = submit_system->WasSuccessful();
+            queue_status = submit_system->LastQueueSubmit();
+        }
+
+        if (!submit_system_present)
+        {
+            if (auto* target = context->Environment().GetRenderTarget())
+            {
+                submit_ok = target->Submit();
+                queue_status = target->LastQueueSubmitStatus();
+            }
+        }
+
+        if (queue_submit)
+            *queue_submit = queue_status;
+
+        if(!PassScope().IsShadowPass())
+        {
+            if(auto cull_system = context->GetSystem<GPUCullSystem>())
+            {
+                // R3：历史提交以队列提交真实结果为准 —— present 失败不否定
+                // "GPU 已接收本帧工作"这一事实（旧实现把队列+present 合成 bool，
+                // present 失败会错误回退双缓冲，下一帧可能与在飞 GPU 写撞车）。
+                // 状态 Unknown（无跟踪路径）时退回旧合成 bool 语义，避免行为漂移。
+                const bool history_submitted =
+                    queue_status == graph::SyncSubmitStatus::Submitted ? true :
+                    (queue_status == graph::SyncSubmitStatus::Failed ||
+                     queue_status == graph::SyncSubmitStatus::NotSubmitted) ? false
+                                                                          : submit_ok;
+                const bool history_commit_ok =
+                    cull_system->CommitPartHistoryFrame(history_submitted);
+                if(history_submitted && !history_commit_ok)
+                    GLogError("[WorldRenderRunner] Failed to commit part-history buffers");
+            }
+        }
+
+        const bool recreated = RecreateSwapchainIfNeeded();
+        return submit_ok || recreated;
+    }
+
+    bool WorldRenderRunner::RecreateSwapchainIfNeeded()
+    {
+        if (!context)
+            return false;
+
+        auto *target = context->Environment().GetRenderTarget();
+        auto *swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget *>(target);
+        if (!swapchain_rt || !swapchain_rt->NeedsResize() || !context->Environment().GetGraphicsContext())
+            return false;
+
+        auto *module_manager = context->Environment().GetGraphicsContext()->GetModuleManager();
+        auto *swapchain_module = module_manager ? module_manager->Get<graph::SwapchainModule>() : nullptr;
+        if (!swapchain_module)
+            return false;
+
+        VkExtent2D current_extent = swapchain_rt->GetExtent();
+        swapchain_module->OnResize(current_extent);
+        auto *new_target = swapchain_module->GetRenderTarget();
+        context->Environment().SetRenderTarget(new_target);
+        if (new_target)
+        {
+            OnResize(new_target->GetExtent());
+        }
+        return new_target != nullptr;
+    }
+
+    void WorldRenderRunner::RunRenderPhaseUpdates(ExecutionPhase phase, float deltaTime)
+    {
+        if (!context)
+            return;
+
+        auto &registry = context->GetSystemRegistry();
+        registry.SortRender();
+
+        for (auto& entry : registry.RenderOrder())
+        {
+            if (!entry.system)
+                continue;
+
+            if (entry.phase != static_cast<int>(phase))
+                continue;
+
+            RunSystemUpdate(entry.system.get(), deltaTime);
+        }
+    }
+
+    void WorldRenderRunner::RunRenderPhaseUpdates(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime)
+    {
+        if (!context)
+            return;
+
+        auto &registry = context->GetSystemRegistry();
+        registry.SortRender();
+
+        const int min_phase = static_cast<int>(minPhase);
+        const int max_phase = static_cast<int>(maxPhase);
+
+        for (auto& entry : registry.RenderOrder())
+        {
+            if (!entry.system)
+                continue;
+
+            if (entry.phase < min_phase || entry.phase > max_phase)
+                continue;
+
+            RunSystemUpdate(entry.system.get(), deltaTime);
+        }
+    }
+
+    void WorldRenderRunner::RunSystemUpdate(System *system, float deltaTime)
+    {
+        if (!system || !system->IsEnabled())
+            return;
+
+        if (FrameProfiler::IsEnabled())
+        {
+            const uint64_t t0 = GetUptimeUs();
+
+            system->Update(deltaTime);
+
+            AnsiString name = system->GetName();
+            if (name.IsEmpty())
+                name = AnsiString(typeid(*system).name());
+
+            SystemProfiler::Add(name, system->GetRenderElementType(),
+                                static_cast<uint32_t>(system->GetExecutionPhase()),
+                                GetUptimeUs() - t0);
+        }
+        else
+        {
+            system->Update(deltaTime);
+        }
+    }
+
+    void WorldRenderRunner::RunRenderSystemsInRange(
+        const ExecutionPhase minPhase,
+        const ExecutionPhase maxPhase,
+        const float deltaTime,
+        System *override_system,
+        const RenderSystemOverrideFn override_fn,
+        void *override_user_data)
+    {
+        if (!context)
+            return;
+
+        auto &registry = context->GetSystemRegistry();
+        registry.SortRender();
+
+        auto *device = context->Environment().GetGPUDevice();
+        if (device)
+            device->SetDrawPhaseActive(true);
+
+        const int min_phase = static_cast<int>(minPhase);
+        const int max_phase = static_cast<int>(maxPhase);
+
+        for (auto& entry : registry.RenderOrder())
+        {
+            if (!entry.system || !entry.system->IsEnabled())
+                continue;
+
+            if (entry.phase < min_phase || entry.phase > max_phase)
+                continue;
+
+            if (FrameProfiler::IsEnabled())
+            {
+                const uint64_t t0 = GetUptimeUs();
+
+                if(entry.system.get()==override_system && override_fn)
+                    override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
+                else
+                    entry.system->Render(current_render_cmd, deltaTime);
+
+                AnsiString name = entry.system->GetName();
+                if (name.IsEmpty())
+                    name = AnsiString(typeid(*entry.system).name());
+
+                SystemProfiler::Add(name, entry.system->GetRenderElementType(),
+                                    static_cast<uint32_t>(entry.phase),
+                                    GetUptimeUs() - t0);
+            }
+            else
+            {
+                if(entry.system.get()==override_system && override_fn)
+                    override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
+                else
+                    entry.system->Render(current_render_cmd, deltaTime);
+            }
+        }
+
+        if (device)
+            device->SetDrawPhaseActive(false);
+    }
+} // namespace hgl::ecs

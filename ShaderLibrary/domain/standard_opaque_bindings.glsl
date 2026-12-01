@@ -1,0 +1,35 @@
+// standard_opaque_bindings.glsl — StandardOpaque（≈ UE 的 Material 主材质）
+// 的数据布局，物理固定。
+//
+// 与 root_bindings.glsl 的分工：
+//   root_bindings        —— 引擎级、跨 domain 唯一（pc_root / 材质实例行 / 扩展）
+//   <domain>_bindings    —— 由 `DomainContracts[].material_private_data`
+//                           （GlobalSSBOType）+ 贴图槽表决定的物理布局
+//
+// 此前这两层都由 ShaderGen 的 `BuildMaterialSSBODeclarations` /
+// `BuildMaterialResourceDocument` 逐次生成；它们只依赖 domain，不依赖任何
+// `.mi.toml`，所以生成是纯多余——现在直接写成物理文件。
+//
+// ⚠ 槽位顺序 = `DomainContracts[]` 里 StandardOpaque 的 texture_slots 顺序
+// （base_color, roughness, metallic, occlusion, opacity_mask, normal）。
+// 顺序即索引，改动必须同步 MaterialDomain.cpp，否则贴图整表错位。
+#ifndef HGL_DOMAIN_STANDARD_OPAQUE_BINDINGS_GLSL
+#define HGL_DOMAIN_STANDARD_OPAQUE_BINDINGS_GLSL
+
+// ── 采样器预设索引 ──
+// 数值是 contract/sampler.toml 里的**全局**预设序号（SamplerPresetLibrary::GetIndex），
+// 不是本 domain 内的序号。写错不会报错，会静默按 Nearest 采样 —— 所以这里**不写数字**，
+// 一律取自生成物 contract/sampler_presets.glsl（真源 inc/hgl/shader/contract/SamplerPresetId.h）。
+#include "contract/sampler_presets.glsl"
+
+// ── 材质私有数据行（GlobalSSBOType::PBRSurface） ──
+// 结构本身见 module/descriptor/ssbo/pbr_surface_row.glsl（由 C++ 结构 + 注解生成），
+// 本文件只保留**寻址**：这一行从哪里取。
+// 行跨度 32 字节 = 8 × 4，与 PBRSurfaceData 一致。
+#include "module/descriptor/ssbo/pbr_surface_row.glsl"
+#define MTL_ROW(i) PBRSurfaceRow(global_addresses.addr_pbr_surface + uint64_t(MaterialInstanceAddressesRef(pc_root.addr_mtl_data_addrs).values[(i)].payload_index) * uint64_t(32))
+
+// ── 材质贴图表（由 ShaderLibrary/contract/material_domain_slots.toml 生成） ──
+#include "domain/generated/standard_opaque_texture_bindings.glsl"
+
+#endif // HGL_DOMAIN_STANDARD_OPAQUE_BINDINGS_GLSL

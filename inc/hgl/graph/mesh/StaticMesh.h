@@ -1,16 +1,42 @@
-#pragma once
+﻿#pragma once
 
-#include <hgl/type/ObjectList.h>
-#include <hgl/type/SortedSet.h>
-#include <hgl/type/ArrayList.h>
+#include <hgl/type/ManagedArray.h>
+#include <hgl/type/OrderedSet.h>
+#include <hgl/type/ValueArray.h>
 #include <hgl/graph/mesh/Primitive.h>
+#include <string>
+#include <vector>
+#include <cstdint>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
 
-using GeometryPtrSet        =SortedSet<Geometry *>;
-using MaterialInstanceSet   =SortedSet<MaterialInstance *>;
-using PipelinePtrSet        =SortedSet<Pipeline *>;
-using PrimitiveList         =ObjectList<Primitive>;
+/**
+ * StaticMeshNode - 场景树节点
+ * 描述一个场景节点的变换、包围体和引用到primitive_list的图元索引
+ *
+ * 变换真源是**局部 TRS**（`.scene` V2 的 TRSTable，GLTFConvert 无损导出）+
+ * `parentIndex`/`children` 层级；两个矩阵字段仅为 `ComposeNodeMatrices`
+ * 组合出的派生便利值，消费方（如 ECS 实例化）不应再从矩阵反分解 TRS。
+ */
+struct StaticMeshNode
+{
+    std::string          name;
+    int32_t              parentIndex     = -1;              ///< -1 表示根节点
+    std::vector<int32_t> children;                          ///< 子节点在 nodes_ 中的索引
+    Matrix4f             localMatrix     { 1.0f };          ///< 派生值：由局部 TRS 组合
+    Matrix4f             worldMatrix     { 1.0f };          ///< 派生值：沿父链组合
+    bool                 hasTRS          = false;           ///< 局部 TRS 是否有效（无则单位变换）
+    Vector3f             translation     {};
+    Quatf                rotation        { 1.0f, 0.0f, 0.0f, 0.0f };  ///< w,x,y,z
+    Vector3f             scale           { 1.0f, 1.0f, 1.0f };
+    BoundingVolumes      nodeBounds;
+    bool                 boundsValid     = false;
+    std::vector<int32_t> primitiveIndices;                  ///< 引用 StaticMesh::primitive_list 的下标
+};//struct StaticMeshNode
+
+using GeometryPtrSet        =OrderedSet<Geometry *>;
+using PipelinePtrSet        =OrderedSet<Pipeline *>;
+using PrimitiveList         =ManagedArray<Primitive>;
 
 /**
 * StaticMesh
@@ -20,25 +46,26 @@ class StaticMesh
 {
     // Primitive / 资源集合
     GeometryPtrSet          geometry_set;                                                                               ///< 关联的 Geometry 集合(仅持引用)
-    MaterialInstanceSet     mat_inst_set;                                                                               ///< 使用到的材质实例集合(仅持引用)
     PipelinePtrSet          pipeline_set;                                                                               ///< 使用到的管线集合(仅持引用)
 
     PrimitiveList           primitive_list;                                                                             ///< Primitive列表
 
     BoundingVolumes   bounding_volumes;                                                                           ///< 所有 Primitive 合并的本地包围体
 
+    // 场景树
+    std::vector<StaticMeshNode> nodes_;
+    std::vector<int32_t>        rootNodes_;                                                                       ///< nodes_ 中根节点的下标
+
 public:
 
     StaticMesh();
     virtual ~StaticMesh();
 
-public: // Geometry / MaterialInstance / Pipeline(仅保存引用,便于统计/查询)
+public: // Geometry / Pipeline (仅保存引用，便于统计/查询)
 
     bool                        AttachGeometry      (Geometry *geometry);
     void                        DetachGeometry      (Geometry *geometry);
     const GeometryPtrSet &      GetGeometries       () const { return geometry_set; }
-
-    const MaterialInstanceSet & GetMaterialInstances() const { return mat_inst_set; }
     const PipelinePtrSet &      GetPipelines        () const { return pipeline_set; }
 
 public: // Primitive 管理
@@ -46,7 +73,7 @@ public: // Primitive 管理
     const int                   GetPrimitiveCount   ()const{ return primitive_list.GetCount(); }
     const PrimitiveList &       GetPrimitiveList    ()const{ return primitive_list; }
 
-    Primitive *                 CreatePrimitive     (Geometry *geometry, MaterialInstance *mi, Pipeline *p);            ///< 创建并添加一个 Primitive(为该 Primitive 指定 Geometry / MaterialInstance / Pipeline)
+    Primitive *                 CreatePrimitive     (Geometry *geometry, ShaderProgram *material, Pipeline *p=nullptr); ///< 创建并添加一个 Primitive
 
     bool                        AddPrimitive        (Primitive *sm);                                                    ///< 添加一个已有的 Primitive(StaticMesh 将接管其生命周期)
 
@@ -54,7 +81,7 @@ public: // Primitive 管理
 
     void                        ClearPrimitives     ();                                                                 ///< 清空并销毁所有 Primitive
 
-    void                        UpdatePrimitives  ();                                                                   ///< 当 Geometry/VIL 数据发生变化时,更新所有 Primitive 的渲染数据
+    void                        UpdatePrimitives  ();                                                                   ///< 当 Geometry/顶点绑定数据发生变化时,更新所有 Primitive 的渲染数据
 
 public: // 包围盒
 
@@ -64,5 +91,15 @@ public: // 包围盒
 private:
 
     void                        RebuildResourceSets ();
+
+public: // 场景树
+
+    int32_t                                 AddNode         (StaticMeshNode &&node);            ///< 追加节点，返回其在 nodes_ 里的下标
+    void                                    SetRootNodes    (std::vector<int32_t> roots){ rootNodes_ = std::move(roots); }
+
+    bool                                    HasSceneTree    ()const{ return !nodes_.empty(); }
+    const std::vector<StaticMeshNode> &     GetNodes        ()const{ return nodes_; }
+    const std::vector<int32_t> &            GetRootNodes    ()const{ return rootNodes_; }
+
 };//class StaticMesh
-VK_NAMESPACE_END
+}//namespace hgl::graph

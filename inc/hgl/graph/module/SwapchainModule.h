@@ -1,46 +1,51 @@
 ﻿#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
+#include<hgl/log/Log.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
+
+class RenderTargetObserver;
 
 GRAPH_MODULE_CLASS(SwapchainModule)
 {
-    TextureManager *        tex_manager =nullptr;
-    RenderTargetManager *   rt_manager  =nullptr;
-    RenderPassManager *     rp_manager  =nullptr;
+    OBJECT_LOGGER
 
-    RenderPass *            sc_render_pass  =nullptr;
+    TextureManager *        tex_manager         =nullptr;
+    RenderTargetManager *   rt_manager          =nullptr;
+    RenderPassManager *     rp_manager          =nullptr;
+    RenderTargetObserver * target_observer      =nullptr;
 
-    SwapchainRenderTarget * sc_render_target=nullptr;
+    RenderPass *            sc_render_pass      =nullptr;
+    SwapchainRenderTarget * sc_render_target    =nullptr;
 
 protected:
 
-    bool CreateSwapchainFBO(Swapchain *);
-    Swapchain *CreateSwapchain();
-    bool CreateSwapchainRenderTarget();
+    bool        CreateSwapchainFBO(Swapchain *);
+    Swapchain * CreateSwapchain(const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE);
+    bool        CreateSwapchainRenderTarget(const VkExtent2D &extent, SwapchainRenderTarget *inherit_from=nullptr);
 
 public:
 
-    virtual void OnResize(const VkExtent2D &)override;                                              ///<窗口大小改变
+    virtual void OnResize(const VkExtent2D &)override;
 
 public:
 
-    SwapchainModule(RenderFramework *,TextureManager *tm,RenderTargetManager *rtm,RenderPassManager *rpm);
+    SwapchainModule(GraphicsContext *gc,RenderTargetObserver *observer,TextureManager *tm,RenderTargetManager *rtm,RenderPassManager *rpm);
     virtual ~SwapchainModule();
 
-//    RenderCmdBuffer *BeginRender();
-
-    //void EndRender();
+    void Release() override;
 
 public:
 
-            RenderPass *            GetRenderPass   ()const{return sc_render_pass;}
+    RenderPass *            GetRenderPass   ()const{return sc_render_pass;}
 
-            bool                    GetSwapchainSize(VkExtent2D *)const;
+    /// [框架内部接线] SwapchainModule 自有 RT。
+    /// 应用代码请用 ecs::ECSContext::Environment().GetRenderTarget()（唯一权威入口）。
+    SwapchainRenderTarget * GetRenderTarget ()const{return sc_render_target;}
+    bool                    GetSwapchainSize(VkExtent2D *)const;
+    bool                    AcquireNextImage()const;
 
-            SwapchainRenderTarget * GetRenderTarget ()const{return sc_render_target;}
-            bool                    AcquireNextImage()const;
 };//class SwapchainModule:public GraphModule
 
-VK_NAMESPACE_END
+}//namespace hgl::graph

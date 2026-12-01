@@ -1,0 +1,436 @@
+// 该范例演示**同一份材质配方的两个覆盖（coverage）变体**：
+//   · Opaque      —— 无覆盖模式（实体，alpha 恒 1.0）
+//   · DitherMask  —— HGL_ALPHA_DITHER（按 alpha 与位置阈值 discard 的**顺序无关半透明**；
+//                    不混合、不排序，因此仍留在不透明 pass）
+// 两个变体共用同一个 mtl_def（Lit）、同一份几何、同一套纹理；差别只在覆盖模式 ⇒
+// **生成的 fragment 着色器不同 ⇒ 不同 ShaderProgram ⇒ 两个 MaterialBatch**。
+// （这一点与"只改渲染状态"不同：EDS 之后 Pipeline 只保留 shader 部分，cull/blend/depth
+//  之类状态在绘制时动态应用，改它们**不会**分出新批。）
+//
+// 因此本范例同时是 **GPU 剔除多批（T3i ③）的测试床**：env 门控打开剔除后，
+// 日志给出接管批数（ENGAGED batches=2/2）与台架两本账/值链判据；dump 走像素全等判据。
+//
+// env（全部默认关 ⇒ 基线 = 纯 CPU 账、无剔除）：
+//   CV_FRAMES=N   跑 N 帧后退出（CI / 性能对照）
+//   CV_STRESS=N   A4 容量台架：N 个「同 def(Lit) + 仅 alpha_cutoff 不同」的配方
+//                 ⇒ 生成的片元 GLSL 只差 `#define HGL_ALPHA_CUTOFF <v>` ⇒ N 个 program
+//                 ⇒ N 个批 ⇒ 用来撞守卫的 kMaxBatches(256)：期望只接管前 256 个、
+//                 超出的批 **fail-fast**（一次告警 + 本帧不绘制，不再回 CPU 账兜底，A6-d T4b）；
+//                 overflow 必须为 0。
+//                 （N 个实体各占一行材质行 ⇒ N ≤ 512）
+//   CV_DUMP=<tag> 帧 8 帧内回读落原始字节后退出（像素判据）
+//   CV_YAW/CV_PITCH/CV_DIST/CV_TX/CV_TY/CV_TZ  相机覆盖
+
+#include<hgl/framework/WorkManager.h>
+#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/graph/geo/InlineGeometry.h>
+#include<hgl/graph/geo/GeometryVertexFormat.h>
+#include<hgl/graph/asset/TextureAsset.h>
+#include<hgl/graph/module/TextureManager.h>
+#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/mtl/MaterialResolver.h>
+#include<hgl/color/Color.h>
+
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
+#include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/systems/tick/CameraSystem.h>
+#include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
+#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/vk/VKTextureReadback.h>
+#include "../Shared/ExampleAppBase.h"
+
+using namespace hgl;
+using namespace hgl::graph;
+using namespace hgl::ecs;
+
+namespace
+{
+    GeometryVertexFormat CreateStandardGeometryVertexFormat()
+    {
+        GeometryVertexFormat gvf{
+            {VertexSemantic::Position, VF_V3F},
+            {VertexSemantic::TexCoord, VF_V2F},
+            {VertexSemantic::Normal,   VF_V3F},
+        };
+        return gvf;
+    }
+
+    constexpr uint    GRID_COLS     = 10;      // 每行实体数（两行 × 10 = 20 个实体）
+    constexpr uint    GRID_ROWS     = 2;       // row 0 = Opaque / row 1 = DitherMask
+    constexpr uint    ITEM_COUNT    = GRID_COLS * GRID_ROWS;
+    constexpr float   ITEM_SPACING  = 2.4f;
+    constexpr uint    SPHERE_SLICES = 48;
+    constexpr float   ROW_OFFSET_Z  = 1.9f;    // 两行上下分开，便于肉眼对比
+
+    // ⚠ 世界是 **Z 轴向上**（相机 `forward.z = sin(pitch)`、yaw 绕 Z 轴，见
+    // src/ecs/systems/tick/CameraSystem.cpp:753-762）⇒ 想"横向摆一排、上下叠两排"，
+    // 必须横向用 Y、纵向用 Z。摆在 XY 平面上是"地板"（X 是屏幕纵深）。
+}
+
+namespace
+{
+    // 材质数据行的唯一来源：一个 URI + 行号，材质数值全部在块文件里
+    constexpr char MATERIAL_DATA_URI[] =
+        "mtldata:pack(ShaderLibrary):asset/material_data/coverage_variants";
+    constexpr uint32_t MATERIAL_DATA_ROW = 0;
+}
+
+class CoverageVariantsApp : public ulre_example::ExampleAppBase
+{
+public:
+
+    CoverageVariantsApp()
+    {
+        static constexpr uint64_t kSelfFNV        = 0x8eed38bad9b8181eull;  // 默认场景（2 变体）
+        static constexpr uint64_t kSelfFNV_Stress = 0x88fba02a89c2c41bull;  // CV_STRESS=260
+        SetupExampleConfig({
+            "CV",
+            "cvdump",
+            "CVSELF",
+            8,
+            8,
+            { 1280, 720, 0, 2, getenv("CV_STRESS") ? kSelfFNV_Stress : kSelfFNV }
+        });
+    }
+
+private:
+
+    ECSContext *  ecs_world     = nullptr;
+    Entity *      camera_entity = nullptr;
+
+    // CV_STRESS 台架行数由运行期决定，无法固化进文件 ⇒ 仍用 RAII 行租约访问器
+    using MaterialDataAccessor = graph::GlobalSSBODataAccessor;
+
+    // 一种配方 + 它的覆盖变体（变体 = 同源拷贝 + 覆盖字段）
+    graph::mtl::MaterialRecipe opaque_recipe{};
+    graph::mtl::MaterialRecipe dither_recipe{};
+
+    // ── A4 容量台架（CV_STRESS=N）──
+    static constexpr uint  STRESS_MAX         = 512;
+    static constexpr float STRESS_CUTOFF_STEP = 0.001f;
+
+    graph::mtl::MaterialRecipe stress_recipe[STRESS_MAX]{};
+    PrimitiveAsset             stress_asset[STRESS_MAX]{};
+    MaterialDataAccessor       stress_rows[STRESS_MAX]{};
+    bool stress_enabled = false;
+    uint stress_count   = 0;
+
+    // 一份几何 + 两个 PrimitiveAsset（同一几何、两个配方变体）
+    Geometry *      sphere_geometry = nullptr;
+    PrimitiveAsset  opaque_asset{};
+    PrimitiveAsset  dither_asset{};
+
+    graph::GlobalSSBOBinding surface_rows[GRID_ROWS][GRID_COLS]{};
+
+    hgl::ecs::TransformAccessor item_transforms[GRID_ROWS][GRID_COLS]{};
+
+private:
+
+    bool InitMaterial()
+    {
+        // 纹理绑定由配方文件声明（`[[textures]]`），配方的 `parent` 继承让
+        // DitherMask 变体只补自己的 `opacity_mask`；这里不再创建句柄、不再 AddTexture。
+        const mtl::MaterialRecipe *opaque_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/CoverageVariants.LitOpaque");
+        const mtl::MaterialRecipe *dither_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/CoverageVariants.LitDitherMask");
+        if (!opaque_loaded || !dither_loaded)
+            return false;
+
+        // ── 基础配方（变体的"原始"形态）──
+        opaque_recipe = *opaque_loaded;
+
+        // ── 变体：同源拷贝 + 覆盖模式（dither）──
+        // dither 会进生成的 GLSL（#define HGL_ALPHA_DITHER）⇒ 不同 shader program。
+        dither_recipe = *dither_loaded;
+
+        // ── A4：N 个「仅 alpha_cutoff 不同」的配方 ──
+        // 唯一差异是阈值字面量（composer 落成 `#define HGL_ALPHA_CUTOFF <v>`）⇒ 片元 digest 不同
+        // ⇒ program 不同 ⇒ 批不同。用于撞 kMaxBatches(256)。
+        if (const char * v = getenv("CV_STRESS"))
+        {
+            stress_count = uint(atoi(v));
+            if (stress_count < 2)              stress_count = 2;
+            if (stress_count > STRESS_MAX)     stress_count = STRESS_MAX;
+            stress_enabled = true;
+
+            char rname[64];
+
+            for (uint i = 0; i < stress_count; ++i)
+            {
+                graph::mtl::MaterialRecipe & r = stress_recipe[i];
+
+                // 从 dither 变体复制（它自带 base_color/normal/opacity_mask），
+                // 再把 dither 关掉、只留 alpha_test + 各自的 cutoff。
+                r = dither_recipe;
+
+                snprintf(rname, sizeof(rname), "CoverageVariants.StressCutoff%u", i);
+                r.recipe_name = rname;
+
+                r.render_state_overrides.has_alpha_test   = true;
+                r.render_state_overrides.alpha_test       = true;
+                r.render_state_overrides.has_alpha_cutoff = true;
+                r.render_state_overrides.alpha_cutoff     = STRESS_CUTOFF_STEP * float(i + 1);
+                r.render_state_overrides.has_dither       = true;
+                r.render_state_overrides.dither           = false;
+            }
+
+            printf("[A4] CV_STRESS=%u：%u 个同 def、仅 alpha_cutoff 不同的配方"
+                   "（期望 %u 个 program/批；守卫只接管前 256 个，其余 fail-fast 不绘制）\n",
+                   stress_count, stress_count, stress_count);
+        }
+
+        return true;
+    }
+
+    bool CreateSurfaceRows()
+    {
+        graph::GlobalSSBOBinding first{};
+        if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
+            return false;
+
+        // 行序 == 文件行序（row-major）：基行 + row * GRID_COLS + col
+        // 两行只差粗糙度（dither 行更粗：噪点镂空在粗糙面上更容易看清），数值全在块文件里
+        for (uint row = 0; row < GRID_ROWS; ++row)
+            for (uint col = 0; col < GRID_COLS; ++col)
+                surface_rows[row][col] = first.RowOffset(row * GRID_COLS + col);
+
+        auto* domain_manager = GetManager<GlobalSSBOBufferRegistry>();
+        if (!domain_manager)
+            return false;
+
+        // A4：台架实体各占一行（cutoff 不同 ⇒ 颜色/粗糙度统一，便于逐像素对照）
+        for (uint i = 0; i < stress_count; ++i)
+        {
+            stress_rows[i] = domain_manager->GetAccessor<graph::ssbo::PBRSurfaceRow>();
+            if (!stress_rows[i])
+                return false;
+
+            graph::ssbo::PBRSurfaceRow stress_data{};
+            stress_data.base_color   = Color4f(0.72f, 0.72f, 0.72f, 1.0f);
+            stress_data.normal_scale = 0.35f;
+            stress_data.metallic     = 0.10f;
+            stress_data.roughness    = 0.45f;
+
+            if (!stress_rows[i].Write(stress_data))
+                return false;
+        }
+
+        return true;
+    }
+
+    bool CreateSphereGeometry()
+    {
+        using namespace inline_geometry;
+
+        auto* device           = GetDevice();
+
+        if (!device)
+            return false;
+
+        // 私有顶点缓冲路径：一份几何，两个配方变体共用
+        const GeometryVertexFormat geometry_vertex_format = CreateStandardGeometryVertexFormat();
+        sphere_geometry = GetGeometry("geo:builtin:sphere_48", &geometry_vertex_format);
+        if (!sphere_geometry)
+            return false;
+
+        return true;
+    }
+
+    bool InitScene()
+    {
+        // 配方绑定材质数据行池（行本身 per-entity，绑定只是"池身份"）
+        if (!(opaque_recipe.material_ssbo_binding = surface_rows[0][0]).IsValid())
+            return false;
+
+        dither_recipe.material_ssbo_binding = opaque_recipe.material_ssbo_binding;
+
+        if (!CreateSphereGeometry())
+            return false;
+
+        opaque_asset = PrimitiveAsset(sphere_geometry, &opaque_recipe, PrimitiveType::Triangles);
+        dither_asset = PrimitiveAsset(sphere_geometry, &dither_recipe, PrimitiveType::Triangles);
+
+        // ── A4 台架：N 个实体、每个一份配方（⇒ N 个批）──
+        if (stress_enabled)
+        {
+            // 排成方阵（边长 = ceil(sqrt(N))，间距收紧）⇒ 相机默认取景能全覆盖
+            uint side = 1;
+            while (side * side < stress_count)
+                ++side;
+
+            const float step  = ITEM_SPACING * 0.55f;
+            const float off   = float(side - 1) * 0.5f * step;
+
+            for (uint i = 0; i < stress_count; ++i)
+            {
+                stress_asset[i] = PrimitiveAsset(sphere_geometry, &stress_recipe[i], PrimitiveType::Triangles);
+
+                char name[64];
+                snprintf(name, sizeof(name), "StressSphere_Cutoff%u", i);
+
+                Entity * e = ecs_world->CreateEntity<Entity>(name);
+
+                const float y = float(i % side) * step - off;
+                const float z = float(i / side) * step - off;
+
+                auto transform = ecs_world->Spatial().GetTransform(
+                    ecs_world->Spatial().CreateTransform(e->GetEntityID(), Mobility::Static));
+                transform.SetLocalPosition(glm::vec3(0.0f, y, z));
+                transform.SetLocalRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                transform.SetLocalScale(glm::vec3(1.0f, 1.0f, 1.0f));
+                transform.SetMobility(Mobility::Static);
+
+                auto * geometry_data = e->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(e);
+                hgl::ecs::MaterialData * material_data = e->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(e);
+
+                geometry_data->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(
+                    geometry_data->GetOwnerID())->SetPrimitiveAsset(&stress_asset[i]);
+
+                // 纹理已由配方声明（dither 变体经 parent 继承 base_color/normal，自带 opacity_mask），
+                // 实体端不再重复绑定
+                hgl::ecs::MaterialData::MaterialDataAuthoringResource row_resource{};
+                row_resource = stress_rows[i].GetGlobalSSBOBinding();
+                material_data->SetDataResource(row_resource);
+            }
+
+            printf("[A4] 台架就绪：%u 实体 / %u 配方（方阵 %ux%u）⇒ 期望 batches=%u，"
+                   "守卫接管上限 256\n",
+                   stress_count, stress_count, side, side, stress_count);
+            fflush(stdout);
+            return true;
+        }
+
+        const float offset_x = (GRID_COLS - 1) * ITEM_SPACING * 0.5f;
+
+        for (uint row = 0; row < GRID_ROWS; ++row)
+        {
+            for (uint col = 0; col < GRID_COLS; ++col)
+            {
+                char name[64];
+                snprintf(name, sizeof(name), "Sphere_%s_C%u",
+                         (row == 0) ? "Opaque" : "DitherMask", col);
+
+                Entity * e = ecs_world->CreateEntity<Entity>(name);
+
+                // 一排横着（Y）、两行竖着（Z），全部贴在同一纵深平面（X=0）⇒
+                // 两排都不被遮挡，抖动镂空肉眼可辨。
+                const float y = col * ITEM_SPACING - offset_x;
+                const float z = (row == 0) ? ROW_OFFSET_Z : -ROW_OFFSET_Z;
+
+                auto transform = ecs_world->Spatial().GetTransform(
+                    ecs_world->Spatial().CreateTransform(e->GetEntityID(), Mobility::Static));
+                transform.SetLocalPosition(glm::vec3(0.0f, y, z));
+                transform.SetLocalRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                transform.SetLocalScale(glm::vec3(1.0f, 1.0f, 1.0f));
+                transform.SetMobility(Mobility::Static);
+                item_transforms[row][col] = transform;
+
+                auto * geometry_data = e->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(e);
+                hgl::ecs::MaterialData * material_data = e->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(e);
+
+                geometry_data->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(
+                    geometry_data->GetOwnerID())->SetPrimitiveAsset(
+                        (row == 0) ? &opaque_asset : &dither_asset);
+
+                // 纹理已由配方声明（opaque_recipe / dither_recipe 各自持有绑定），实体端不再重复绑定
+                hgl::ecs::MaterialData::MaterialDataAuthoringResource row_resource{};
+                row_resource = surface_rows[row][col];
+                material_data->SetDataResource(row_resource);
+            }
+        }
+
+        printf("[CoverageVariants] %u 实体：Opaque=%u（Lit / coverage None）、DitherMask=%u"
+               "（Lit + dither ⇒ HGL_ALPHA_DITHER）\n"
+               "                    同一 mtl_def + 同一几何 + 同一纹理 ⇒ 期望 **2 个批**"
+               "（不同 shader program）\n",
+               ITEM_COUNT, GRID_COLS, GRID_COLS);
+        fflush(stdout);
+
+        return true;
+    }
+
+    bool InitCamera()
+    {
+        if (!ecs_world || !ecs_world->EnsureCameraSystem())
+            return false;
+
+        camera_entity = ecs_world->CreateEntity<Entity>("MainCamera");
+        // 相机 = 世界级资源：经世界访问器创建/取回（实体只是宿主）
+        auto * camera = ecs_world->GetOrCreateCamera(camera_entity);
+
+        camera->control_mode = CameraControlMode::ViewModel;
+        camera->target       = math::Vector3f(0.0f, 0.0f, 0.0f);
+        camera->distance     = 17.0f;
+        camera->yaw          = 0.0f;
+        camera->pitch        = -16.0f;
+
+        // 取景覆盖（dump 模式也走这里 ⇒ 两次运行的像素可比）
+        if (stress_enabled)   // 方阵展开后拉远取景（可用 CV_DIST 覆盖）
+            camera->distance = 14.0f;
+
+        if (const char * v = getenv("CV_YAW"))   camera->yaw         = (float)atof(v);
+        if (const char * v = getenv("CV_PITCH")) camera->pitch       = (float)atof(v);
+        if (const char * v = getenv("CV_DIST"))  camera->distance    = (float)atof(v);
+        if (const char * v = getenv("CV_TX"))    camera->target.x    = (float)atof(v);
+        if (const char * v = getenv("CV_TY"))    camera->target.y    = (float)atof(v);
+        if (const char * v = getenv("CV_TZ"))    camera->target.z    = (float)atof(v);
+
+        camera->is_main_camera = true;
+        camera->matrix_dirty   = true;
+        camera->viewport_info  = GetViewportInfo();
+
+        return true;
+    }
+
+    bool InitCull()
+    {
+        // GPU 剔除 **opt-in**（默认全关 = 纯 CPU 账基线）：见 doc §8.6 两档开关。
+        auto gpu_cull = ecs_world->GetSystem<GPUCullSystem>();
+        if (!gpu_cull)
+        {
+            printf("[ERROR] InitCull: GPUCullSystem 未注册\n");
+            return false;
+        }
+
+        return true;
+    }
+
+public:
+
+    ~CoverageVariantsApp()
+    {
+        // sphere_geometry 由 GeometryAssetRegistry 持有，此处不再 delete，也不交给 GeometryManager。
+    }
+
+    bool OnInit() override
+    {
+        SetClearColor(Color4f(0.08f, 0.08f, 0.09f, 1.0f));
+
+        ecs_world = GetECSContext();
+        if (!ecs_world)
+        {
+            printf("[ERROR] Init: no ECSContext\n");
+            return false;
+        }
+
+        if (!InitMaterial())      return false;
+        if (!CreateSurfaceRows()) return false;
+        if (!InitScene())         return false;
+        if (!InitCamera())        return false;
+        if (!InitCull())          return false;
+
+        return true;
+    }
+};
+
+int os_main(int argc, os_char **argv)
+{
+    return RunFramework<CoverageVariantsApp>(
+        OS_TEXT("Material Coverage Variants: Opaque vs DitherMask (GPU cull multi-batch bed)"),
+        argc, argv, 1280, 720);
+}

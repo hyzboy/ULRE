@@ -1,0 +1,22 @@
+schema = 1
+name = "IBLEnvironment.Lit"
+domain = "StandardOpaque"
+
+[[textures]]
+name = "base_color"
+asset = "tex2d:pack(res):image/Brickwall/Albedo"
+required = true
+auto_mipmaps = true
+
+[[textures]]
+name = "normal"
+asset = "tex2d:pack(res):image/Brickwall/Normal"
+required = true
+auto_mipmaps = true
+
+[[textures]]
+name = "roughness"
+asset = "tex2d:pack(res):image/Brickwall/Roughness"
+required = true
+auto_mipmaps = true
+

@@ -2,8 +2,8 @@
 
 #include "InlineGeometryCommon.h"
 #include<hgl/graph/geo/Extruded.h>
-#include<hgl/graph/VKDevice.h>
-#include<hgl/graph/GeometryCreater.h>
+#include<hgl/vk/VKDevice.h>
+#include<hgl/graph/geo/GeometryCreater.h>
 #include <vector>
 #include <algorithm>
 #include <cmath>
@@ -31,11 +31,6 @@ namespace hgl::graph::inline_geometry
             // Z轴挤压：使用X作为right，Y作为up（与世界坐标系一致）
             right = Vector3f(1, 0, 0);
             up = Vector3f(0, 1, 0);
-        } else {
-            // 任意轴向：构建正交坐标系
-            Vector3f ref = (fabs(axis.x) < 0.9f) ? Vector3f(1, 0, 0) : Vector3f(0, 1, 0);
-            right = glm::normalize(glm::cross(ref, axis));
-            up = glm::cross(axis, right);
         }
     }
 
@@ -79,15 +74,10 @@ namespace hgl::graph::inline_geometry
                 Vector3f triA_n = glm::normalize(glm::cross(p1 - p0, p2 - p0));
                 if (glm::dot(triA_n, sideNormal) >= 0.0f) {
                     *ip++ = i0; *ip++ = i1; *ip++ = i2;
-                } else {
-                    *ip++ = i0; *ip++ = i2; *ip++ = i1;
                 }
-
                 Vector3f triB_n = glm::normalize(glm::cross(p1 - p2, p3 - p2));
                 if (glm::dot(triB_n, sideNormal) >= 0.0f) {
                     *ip++ = i2; *ip++ = i1; *ip++ = i3;
-                } else {
-                    *ip++ = i2; *ip++ = i3; *ip++ = i1;
                 }
             }
 
@@ -110,10 +100,6 @@ namespace hgl::graph::inline_geometry
                     *ip++ = bottomStart;
                     *ip++ = bottomStart + (IndexT)(i + 1);
                     *ip++ = bottomStart + (IndexT)i;
-                } else {
-                    *ip++ = bottomStart;
-                    *ip++ = bottomStart + (IndexT)i;
-                    *ip++ = bottomStart + (IndexT)(i + 1);
                 }
             }
 
@@ -131,10 +117,6 @@ namespace hgl::graph::inline_geometry
                     *ip++ = topStart;
                     *ip++ = topStart + (IndexT)i;
                     *ip++ = topStart + (IndexT)(i + 1);
-                } else {
-                    *ip++ = topStart;
-                    *ip++ = topStart + (IndexT)(i + 1);
-                    *ip++ = topStart + (IndexT)i;
                 }
             }
         }
@@ -221,12 +203,12 @@ namespace hgl::graph::inline_geometry
 
                 // 底面顶点
                 builder.WriteVertex(v3d.x, v3d.y, v3d.z);
-                builder.WriteNormal(sideNormal.x, sideNormal.y, sideNormal.z);
+                builder.WriteNTB(sideNormal.x, sideNormal.y, sideNormal.z);
 
                 // 顶面顶点
                 Vector3f topVertex = v3d + extrudeOffset;
                 builder.WriteVertex(topVertex.x, topVertex.y, topVertex.z);
-                builder.WriteNormal(sideNormal.x, sideNormal.y, sideNormal.z);
+                builder.WriteNTB(sideNormal.x, sideNormal.y, sideNormal.z);
             }
         }
 
@@ -239,7 +221,7 @@ namespace hgl::graph::inline_geometry
                 Vector3f v3d = right * v2d.x + up * v2d.y;
 
                 builder.WriteVertex(v3d.x, v3d.y, v3d.z);
-                builder.WriteNormal(bottomNormal.x, bottomNormal.y, bottomNormal.z);
+                builder.WriteNTB(bottomNormal.x, bottomNormal.y, bottomNormal.z);
             }
 
             // 顶面顶点
@@ -250,7 +232,7 @@ namespace hgl::graph::inline_geometry
                 Vector3f topVertex = v3d + extrudeOffset;
 
                 builder.WriteVertex(topVertex.x, topVertex.y, topVertex.z);
-                builder.WriteNormal(topNormal.x, topNormal.y, topNormal.z);
+                builder.WriteNTB(topNormal.x, topNormal.y, topNormal.z);
             }
         }
 
@@ -260,28 +242,10 @@ namespace hgl::graph::inline_geometry
         // 使用辅助模板填充正确类型的索引
         switch (index_type)
         {
-            case IndexType::U16:
-            {
-                IBTypeMap<uint16> ib_map(pc->GetIBMap());
-                uint16 *ip = ib_map;
-                if (totalIndices > 0 && ip == nullptr) return nullptr;
-
-                FillExtrudedPolygonIndices(ip, epci, vertexCount, generateSides, generateCaps, right, up, forward, extrudeOffset, polygonCenter);
-                break;
-            }
             case IndexType::U32:
             {
-                IBTypeMap<uint32> ib_map(pc->GetIBMap());
+                auto ib_map = pc->GetIndexAccessor<uint32>();
                 uint32 *ip = ib_map;
-                if (totalIndices > 0 && ip == nullptr) return nullptr;
-
-                FillExtrudedPolygonIndices(ip, epci, vertexCount, generateSides, generateCaps, right, up, forward, extrudeOffset, polygonCenter);
-                break;
-            }
-            case IndexType::U8:
-            {
-                IBTypeMap<uint8> ib_map(pc->GetIBMap());
-                uint8 *ip = ib_map;
                 if (totalIndices > 0 && ip == nullptr) return nullptr;
 
                 FillExtrudedPolygonIndices(ip, epci, vertexCount, generateSides, generateCaps, right, up, forward, extrudeOffset, polygonCenter);

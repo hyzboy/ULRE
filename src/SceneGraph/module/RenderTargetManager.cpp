@@ -1,81 +1,660 @@
-#include<hgl/graph/module/RenderTargetManager.h>
-#include<hgl/graph/VKRenderTargetSingle.h>
-#include<hgl/graph/VKDevice.h>
-#include<hgl/graph/module/TextureManager.h>
+﻿#include <cstdint>
+#include <vulkan/vulkan.h>
+#include <hgl/graph/GraphTypes.h>
+#include <hgl/graph/module/GraphModule.h>
+#include <hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/RenderPassManager.h>
+#include<hgl/graph/module/RenderTargetManager.h>
+#include<hgl/graph/render/RenderTargetObserver.h>
+#include<hgl/graph/module/TextureManager.h>
+#include<hgl/graph/asset/RenderTargetAsset.h>
+#include<hgl/graph/asset/TextureURI.h>
+#include <hgl/Macro.h>
+#include <hgl/type/MemoryAlloc.h>
+#include <hgl/type/Smart.h>
+#include<hgl/vk/VKDevice.h>
+#include <hgl/vk/VKFormat.h>
+#include <hgl/vk/VKFramebuffer.h>
+#include <hgl/vk/VKImageView.h>
+#include <hgl/vk/VKRenderbufferInfo.h>
+#include <hgl/vk/VKRenderPass.h>
+#include <hgl/vk/VKRenderTargetData.h>
+#include<hgl/vk/VKOffscreenRenderTarget.h>
+#include<hgl/common/DebugChannel.h>
+#include <hgl/vk/VKTexture.h>
+#include <hgl/vk/VKTextureCreateInfo.h>
+#include <vulkan/vulkan_core.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
 
-RenderTargetManager::RenderTargetManager(RenderFramework *rf,TextureManager *tm,RenderPassManager *rpm):GraphModuleInherit<RenderTargetManager,GraphModule>(rf,"RenderTargetManager")
+RenderTargetManager::RenderTargetManager(GraphicsContext *gc,RenderTargetObserver *observer,TextureManager *tm,RenderPassManager *rpm)
+    :GraphModuleInherit<RenderTargetManager,GraphModule>(gc,"RenderTargetManager")
 {
     tex_manager=tm;
     rp_manager=rpm;
+    target_observer=observer;
+
+    // 离屏 RT 的 per-frame 数据槽带由 slot_bands 分配（带空间 = [HGL_FRAME_SLOT_MAIN,
+    // HGL_FRAME_SLOT_TOTAL)，见 OffscreenSlotBands.h）；Destroy 归还 ⇒ 带随 RT 生命周期回收。
+    // 回设到 GraphicsContext：其余 manager 由 module_manager->GetOrCreate 创建并
+    // 赋给 GraphicsContext 成员；RTM 从外部接收目标观察者。
+    // 若此处不回设，gc->GetRenderTargetManager() 恒为 nullptr。
+    if(gc)
+        gc->SetRenderTargetManager(this);
 }
 
-RenderTarget *RenderTargetManager::CreateRT(const FramebufferInfo *fbi,RenderPass *rp,const uint32_t fence_count)
+RenderTargetManager::~RenderTargetManager()
 {
-    if(!fbi)return(nullptr);
-    if(!rp)return(nullptr);
+    Release();
+}
 
-    const uint32_t color_count=fbi->GetColorCount();
-    const VkExtent2D extent=fbi->GetExtent();
-    const VkFormat depth_format=fbi->GetDepthFormat();
+OffscreenRenderTarget *RenderTargetManager::CreateRTFromGraphicsContext(GraphicsContext *gc, RenderTargetObserver *observer,
+                                                                        const FramebufferInfo *fbi, const uint32_t slot_count)
+{
+    // Generate a default name from the extent
+    if(!fbi)
+        return(nullptr);
 
-    AutoDeleteObjectArray<Texture2D> color_texture_list(color_count);
-    AutoDeleteArray<ImageView *> color_iv_list(color_count);        //iv只是从Texture2D中取出来的，无需一个个delete
+    const VkExtent2D extent = fbi->GetExtent();
+    const AnsiString auto_name = "RT_" + AnsiString::numberOf(extent.width) + "x" + AnsiString::numberOf(extent.height);
 
-    Texture2D **tp=color_texture_list;
-    ImageView **iv=color_iv_list;
+    return CreateRTFromGraphicsContext(gc, observer, auto_name, fbi, slot_count);
+}
 
-    for(const VkFormat &fmt:fbi->GetColorFormatList())
+OffscreenRenderTarget *RenderTargetManager::CreateRTFromGraphicsContext(GraphicsContext *gc, RenderTargetObserver *observer,
+                                                                        const AnsiString &name, const FramebufferInfo *fbi, const uint32_t slot_count)
+{
+    if(!gc || !observer || !fbi)
+        return(nullptr);
+
+    RenderTargetManager *rtm = gc->GetRenderTargetManager();
+    if(!rtm)
+        return(nullptr);
+
+    return rtm->CreateOffscreenRT(observer, name, fbi, slot_count);
+}
+
+void RenderTargetDeleter::operator()(IRenderTarget *rt)const
+{
+    if(!rt)
+        return;
+
+    if(manager)
+        manager->Destroy(rt);
+    else
+        delete rt;      // Manager 不可达时的兜底
+}
+
+bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,FramebufferInfo &fbi)
+{
+    auto *dev_attr = GetDevAttr();
+    if(!dev_attr || !dev_attr->physical_device)
+        return(false);
+
+    // 颜色格式：desc 显式给出的优先；has_color 为真且未给出时补设备默认 surface format。
+    // has_color 为假时保持零颜色附件——depth-only（如 shadow map）不能有颜色附件，
+    // 若在此无条件补默认格式，"仅深度"将无法表达。
+    std::vector<VkFormat> color_formats = desc.color_formats;
+
+    if(desc.has_color && color_formats.empty())
+        color_formats.push_back(dev_attr->surface_format.format);
+
+    for(const VkFormat fmt : color_formats)
     {
-        Texture2D *color_texture=tex_manager->CreateTexture2D(new ColorAttachmentTextureCreateInfo(fmt,extent));
+        if(!fbi.AddColor(fmt))
+            return(false);
+    }
+
+    if(desc.has_depth)
+    {
+        // 深度格式：desc 未指定时取设备默认深度格式
+        VkFormat depth_format = desc.depth_format;
+
+        if(depth_format == PF_UNDEFINED)
+            depth_format = dev_attr->physical_device->GetDepthFormat();
+
+        if(!fbi.SetDepth(depth_format))
+            return(false);
+    }
+
+    fbi.SetExtent(desc.width, desc.height);
+    return(true);
+}
+
+RenderTargetHandle RenderTargetManager::Create(const RenderTargetDesc &desc)
+{
+    RenderTargetHandle empty_handle;
+
+    if(!desc.IsValid())
+        return(empty_handle);
+
+    // Swapchain RT 由 SwapchainModule 负责，Manager 只创建离屏 RT
+    if(desc.kind != RenderTargetKind::Offscreen)
+        return(empty_handle);
+
+    if(!target_observer)
+        return(empty_handle);
+
+    FramebufferInfo fbi;
+
+    if(!ResolveFramebufferInfo(desc, fbi))
+        return(empty_handle);
+
+    AnsiString name = desc.name;
+
+    if(name.IsEmpty())
+        name = "RT_" + AnsiString::numberOf(desc.width) + "x" + AnsiString::numberOf(desc.height);
+
+    OffscreenRenderTarget *rt = CreateOffscreenRT(target_observer, name, &fbi, desc.slot_count);
+
+    if(!rt)
+        return(empty_handle);
+
+    // 渲染参数收归 RT（阶段 C 起由 ECSContext::RenderTo 统一从 RT 读取）
+    rt->SetClearColor(desc.clear_color);
+    rt->SetEnvironmentProfile(desc.env_profile);
+
+    // 登记 desc，供 Resize() 按 desc 重建
+    for(RenderTargetEntry &entry : registry)
+    {
+        if(entry.rt == rt)
+        {
+            entry.desc = desc;
+            break;
+        }
+    }
+
+    RenderTargetDeleter deleter;
+    deleter.manager = this;
+
+    return RenderTargetHandle(rt, deleter);
+}
+
+RenderTargetHandle RenderTargetManager::CreateFromSpec(const RenderTargetAssetSpec &spec,
+                                                       const uint32_t window_width,
+                                                       const uint32_t window_height)
+{
+    RenderTargetDesc desc;
+
+    if(!spec.ToDesc(window_width, window_height, desc))
+    {
+        GLogError("[RenderTargetManager] CreateFromSpec: 规约非法（name=%s）", spec.name.c_str());
+        return RenderTargetHandle();
+    }
+
+    // 名字是 rt: 的寻址键，重名会让「这张纹理来自哪个 RT」变得不确定 ⇒ fail-fast
+    if(Find(desc.name))
+    {
+        GLogError("[RenderTargetManager] CreateFromSpec: 同名 RenderTarget 已存在（%s）", desc.name.c_str());
+        return RenderTargetHandle();
+    }
+
+    return Create(desc);
+}
+
+RenderTargetHandle RenderTargetManager::CreateFromSpecFile(const OSString &filename,
+                                                           const uint32_t window_width,
+                                                           const uint32_t window_height)
+{
+    RenderTargetAssetSpec spec;
+
+    if(!LoadRenderTargetAssetSpecFromTOML(filename, spec))
+        return RenderTargetHandle();
+
+    return CreateFromSpec(spec, window_width, window_height);
+}
+
+OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserver *observer,
+                                                              const AnsiString &name,
+                                                              const FramebufferInfo *fbi,
+                                                              const uint32_t slot_count,
+                                                              const bool register_debug_capture)
+{
+    if(!fbi || !observer)
+        return(nullptr);
+
+    VulkanDevice *device = GetDevice();
+    if(!device)
+        return(nullptr);
+
+    // 成员可能由构造函数传入；为空时回退到 GraphicsContext 上取（防御 rt_manager 先于其他模块构造）
+    if(!tex_manager)
+        tex_manager = GetGraphicsContext() ? GetGraphicsContext()->GetTextureManager() : nullptr;
+    if(!rp_manager)
+        rp_manager = GetGraphicsContext() ? GetGraphicsContext()->GetRenderPassManager() : nullptr;
+
+    if(!tex_manager || !rp_manager)
+        return(nullptr);
+
+    RenderTargetData *rtd = new RenderTargetData{};
+    rtd->device = device;       // Clear() 需在销毁同步对象前 WaitIdle
+
+    // ---- in-flight 槽（A7）----
+    // 每个槽独占一组 {cmd_buf, queue(1 fence), render_complete_semaphore}，按提交次数轮转
+    // （复用前等该槽 fence，见 RenderTargetData::BeginRender）；同时占一段 per-frame 数据槽带
+    // （主帧槽之上整带分配，见 RenderOptions.h 的槽划分）。
+    //
+    // 带分配 = `slot_bands` first-fit；`Destroy` 归还 ⇒ 带随 RT 生命周期回收（历史只增游标
+    // 让 CSM 一次 Enable 即耗尽、二次 Enable 必越界）。固定上限、不为极端场景预留增长：
+    // 分配失败即 fail-fast（属项目 bug，不是要扩容的场景）。
+    const uint32_t slots = (slot_count > 0) ? slot_count : 1;
+
+    const uint32_t band_base = slot_bands.AcquireBand(slots);
+
+    if(band_base == OffscreenSlotBands::kInvalidBase)
+    {
+        GLogError("[RenderTargetManager] %s: in-flight 槽带耗尽（请求槽数=%u 带空间=[%u,%u) 已占=%u）"
+                 "—— 请减少该 RT 的 slot_count、及时 Destroy 不再使用的离屏 RT，或提高 HGL_FRAME_SLOT_TOTAL",
+                 name.c_str(), slots, OffscreenSlotBands::kBandBegin, OffscreenSlotBands::kBandEnd,
+                 slot_bands.GetOccupiedCount());
+        delete rtd;
+        return(nullptr);
+    }
+
+    rtd->slot_count       = slots;
+    rtd->slot_index       = slots - 1;              // 首次 BeginRender 前进后落在槽 0
+    rtd->data_slot_base   = band_base;
+    rtd->frame_slot_total = HGL_FRAME_SLOT_TOTAL;
+
+    // 带已在上面 AcquireBand 成功 ⇒ 本函数此后任一失败路径都必须归还，否则带泄漏
+    //（只增不还正是本改造要根除的病）。用 scope guard 收口：成功走到登记入册时 Dismiss。
+    struct BandGuard
+    {
+        OffscreenSlotBands *bands; uint32_t base; uint32_t slots; bool armed = true;
+        ~BandGuard(){ if(armed) bands->ReleaseBand(base, slots); }
+        void Dismiss(){ armed = false; }
+    } band_guard{ &slot_bands, band_base, slots };
+
+    rtd->cmd_bufs                   = new RenderCmdBuffer *[slots]();
+    rtd->queues                     = new DeviceQueue *[slots]();
+
+    if(!rtd->cmd_bufs || !rtd->queues)
+    {
+        GLogError("[RenderTargetManager] %s: 槽数组分配失败", name.c_str());
+        rtd->Clear();
+        delete rtd;
+        return(nullptr);
+    }
+
+    // 车道（A1）：本 RT 的 timeline 信号量 —— 提交时 signal、主帧提交 await 本帧的值，
+    // 取代改造前的二进制「渲染完成」信号量（二进制每帧重复 signal 需要配对的等待方）。
+    rtd->lane = device->CreateTimelineSemaphore(name + ":Lane");
+
+    if(!rtd->lane)
+    {
+        GLogError("[RenderTargetManager] %s: 车道（timeline 信号量）创建失败", name.c_str());
+        rtd->Clear();
+        delete rtd;
+        return(nullptr);
+    }
+
+    for(uint32_t i = 0; i < slots; i++)
+    {
+        const AnsiString slot_name = name + ":RT[slot" + AnsiString::numberOf(i) + "]";
+
+        rtd->queues[i]   = device->CreateQueue(slot_name, 1, false);
+        rtd->cmd_bufs[i] = device->CreateRenderCommandBuffer(slot_name);
+
+        if(!rtd->queues[i] || !rtd->cmd_bufs[i])
+        {
+            GLogError("[RenderTargetManager] %s: 槽 %u 设备资源创建失败", name.c_str(), i);
+            rtd->Clear();
+            delete rtd;
+            return(nullptr);
+        }
+    }
+
+    if(!CreateAttachments(rtd, name, fbi))
+    {
+        rtd->Clear();
+        delete rtd;
+        return(nullptr);
+    }
+
+    {
+        const AnsiString rt_name = name + ":RT";
+
+        OffscreenRenderTarget *rt = new OffscreenRenderTarget(rtd);
+        if(register_debug_capture && ULRE_DEBUG_ON(DebugBridge))
+            rt->RegisterDebugCapture(name.c_str());
+
+        // 登记入注册表：所有权归本 Manager，推荐用 RenderTargetHandle（RAII），
+        // 裸指针场景用 Destroy()，不得手动 delete。带信息一并登记 ⇒ Destroy 时归还。
+        RenderTargetEntry entry;
+        entry.name       = name;
+        entry.rt         = rt;
+        entry.slot_base  = band_base;
+        entry.slot_count = slots;
+        registry.push_back(entry);
+
+        band_guard.Dismiss();   // 带的所有权移交 registry（由 Destroy 归还）
+
+        return rt;
+    }
+}
+
+bool RenderTargetManager::CreateAttachments(RenderTargetData *data,const AnsiString &name,const FramebufferInfo *fbi)
+{
+    if(!data || !fbi)
+        return(false);
+
+    if(!tex_manager || !rp_manager)
+        return(false);
+
+    const uint32_t   color_count  = fbi->GetColorCount();
+    const VkExtent2D extent       = fbi->GetExtent();
+    const VkFormat   depth_format = fbi->GetDepthFormat();
+
+    // depth-only RT 的 color_count 为 0，此时深度是唯一附件。
+    // 两者都为空意味着空附件，desc 校验已挡；此处再挡一次，
+    // 避免落到 CreateFBO 中"无 depth 时读 color_list[0]"的解引用路径。
+    if(color_count == 0 && depth_format == PF_UNDEFINED)
+        return(false);
+
+    RenderPass *rp = rp_manager->AcquireRenderPass(fbi);
+    if(!rp)
+        return(false);
+
+    // 只存指针、不持所有权：纹理由 TextureManager 管理，失败路径通过
+    // Destory() 从管理器登记中移除并销毁，不能直接 delete。
+    // 长度至少 1：color_count 为 0 时循环不写这些数组，但要保证传给 CreateFBO
+    // 的附件数组参数不是空指针。
+    const uint32_t slot_count = (color_count > 0) ? color_count : 1;
+
+    AutoDeleteArray<Texture2D *> color_texture_list(slot_count);
+    AutoDeleteArray<ImageView *> color_iv_list(slot_count);
+
+    Texture2D **tp = color_texture_list;
+    ImageView **iv = color_iv_list;
+
+    uint32_t created_color_count = 0;
+
+    for(const VkFormat &fmt : fbi->GetColorFormatList())
+    {
+        U8String tex_name = ToU8String(name + ":Color[" + AnsiString::numberOf(created_color_count) + "]");
+        Texture2D *color_texture = tex_manager->CreateTexture2D(new ColorAttachmentTextureCreateInfo(fmt, extent, tex_name));
 
         if(!color_texture)
-            return(nullptr);
+        {
+            for(uint32_t i = 0; i < created_color_count; ++i)
+                tex_manager->Destory(color_texture_list[i]);
 
-        *tp++=color_texture;
-        *iv++=color_texture->GetImageView();
+            return(false);
+        }
+
+        *tp++ = color_texture;
+        *iv++ = color_texture->GetImageView();
+        created_color_count++;
     }
 
-    Texture2D *depth_texture=(depth_format!=PF_UNDEFINED)?tex_manager->CreateTexture2D(new DepthAttachmentTextureCreateInfo(depth_format,extent)):nullptr;
+    Texture2D *depth_texture = nullptr;
 
-    Framebuffer *fb=CreateFBO(rp,color_iv_list,color_count,depth_texture?depth_texture->GetImageView():nullptr);
-
-    if(fb)
+    if(depth_format != PF_UNDEFINED)
     {
-        RenderTargetData *rtd=new RenderTargetData{};
+        U8String depth_name = ToU8String(name + ":Depth");
+        depth_texture = tex_manager->CreateTexture2D(new DepthAttachmentTextureCreateInfo(depth_format, extent, depth_name));
 
-        VulkanDevice *dev=GetDevice();
+        if(!depth_texture)
+        {
+            for(uint32_t i = 0; i < created_color_count; ++i)
+                tex_manager->Destory(color_texture_list[i]);
 
-        rtd->fbo                        =fb;
-        rtd->queue                      =dev->CreateQueue(fence_count,false);
-        rtd->render_complete_semaphore  =dev->CreateGPUSemaphore();
-
-        rtd->cmd_buf                    =dev->CreateRenderCommandBuffer("");
-
-        rtd->color_count                =color_count;
-        rtd->color_textures             =hgl_new_copy<Texture2D *>(color_texture_list,color_count);
-        rtd->depth_texture              =depth_texture;
-
-        color_texture_list.Discard();
-
-        return(new RenderTarget(GetRenderFramework(),rtd));
+            return(false);
+        }
     }
 
-    SAFE_CLEAR(depth_texture);
-    return nullptr;
+    // 复用成员 CreateFBO（原先此处内联了一份逐行重复的 lambda 实现）
+    Framebuffer *fb = CreateFBO(rp, color_iv_list, color_count, depth_texture ? depth_texture->GetImageView() : nullptr);
+
+    if(!fb)
+    {
+        for(uint32_t i = 0; i < created_color_count; ++i)
+            tex_manager->Destory(color_texture_list[i]);
+
+        if(depth_texture)
+            tex_manager->Destory(depth_texture);
+
+        return(false);
+    }
+
+    data->fbo            = fb;
+    data->color_count    = color_count;
+    data->color_textures = new_copy<Texture2D *>(color_texture_list.data(), color_count);
+    data->depth_texture  = depth_texture;
+
+    // 附件已就绪 ⇒ 把 (RT名, 附件名) 对应的纹理句柄推进 Resident。
+    // 材质侧只写 `rt:<name>:<attachment>`，因此 RT 重建后不需要任何一方重新装配材质；
+    // 句柄在 RT 创建之前就存在时（材质先于 RT 创建）同样在这里被接上。
+    const OSString rt_name = FromRenderTargetName(name);
+
+    for(uint32_t i = 0; i < created_color_count; ++i)
+        tex_manager->BindRenderTargetTextures(rt_name, color_texture_list[i], MakeColorAttachmentName(i));
+
+    if(depth_texture)
+        tex_manager->BindRenderTargetTextures(rt_name, depth_texture, OSString(kTextureURIAttachmentDepth));
+
+    return(true);
 }
 
-RenderTarget *RenderTargetManager::CreateRT(const FramebufferInfo *fbi,const uint32_t fence_count)
+bool RenderTargetManager::RebuildOffscreenRT(OffscreenRenderTarget *rt,const RenderTargetDesc &desc)
 {
-    if(!fbi)return(nullptr);
+    if(!rt)
+        return(false);
 
-    RenderPass *rp=rp_manager->AcquireRenderPass(fbi);
+    RenderTargetData *data = rt->data;      // friend class RenderTargetManager
+    if(!data)
+        return(false);
 
-    if(!rp)return(nullptr);
+    // ---- 1. 先解析出新配置 ----
+    // 必须在释放旧资源之前完成：解析失败（如设备不可用）时旧纹理与 FBO 保持完好，
+    // 否则 RT 会停在"资源已释放但没重建"的残废状态。
+    FramebufferInfo fbi;
 
-    return CreateRT(fbi,rp,fence_count);
+    if(!ResolveFramebufferInfo(desc, fbi))
+        return(false);
+
+    // ---- 2. 排空本 RT 在途提交 ----
+    // 附件纹理和 framebuffer 可能在上一帧的离屏提交里仍被 GPU 读写（阴影 pass、后处理）。
+    // Destroy() 走的是 device->WaitIdle()，此处却直接释放 ⇒ 驱动层 Use-After-Free /
+    // 校验层报 FBO 与 image view 被销毁时仍在使用。这里按本 RT 自己的帧槽 fence 精确等待，
+    // 不引入全局 WaitIdle（那是全设备停顿）。
+    if(data->queues)
+    {
+        for(uint32_t i = 0; i < data->slot_count; ++i)
+        {
+            if(!data->queues[i])
+                continue;
+
+            if(!data->queues[i]->WaitLastSubmitFence() && !data->queues[i]->WaitQueue())
+            {
+                GLogError("[RenderTargetManager] Cannot rebuild target %s: offscreen slot %u is still in flight",
+                          desc.name.IsEmpty() ? "RT" : desc.name.c_str(), i);
+                return(false);
+            }
+        }
+    }
+
+    // ---- 3. 销毁旧 framebuffer，再销毁其附件纹理 ----
+    // Vulkan framebuffer 依赖 image views，必须先销毁 framebuffer。
+    AnsiString name = desc.name;
+    if(name.IsEmpty())
+        name = "RT_" + AnsiString::numberOf(desc.width) + "x" + AnsiString::numberOf(desc.height);
+
+    // 附件纹理即将被销毁 ⇒ 先把所有引用本 RT 的句柄退回 MetaOnly，
+    // 否则句柄会继续指向已销毁的 Texture2D。重建成功后 CreateAttachments 会重新接上。
+    tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(name));
+
+    SAFE_CLEAR(data->fbo);
+
+    for(uint32_t i = 0; i < data->color_count; ++i)
+    {
+        if(data->color_textures[i])
+            tex_manager->Destory(data->color_textures[i]);
+    }
+
+    if(data->depth_texture)
+        tex_manager->Destory(data->depth_texture);
+
+    // queue / cmd_buf / render_complete_semaphore 由设备侧持有，保留复用；
+    // 这里只替换随尺寸变化的附件与 framebuffer。
+    delete[] data->color_textures;
+    data->color_textures = nullptr;
+    data->color_count    = 0;
+    data->depth_texture  = nullptr;
+
+    // ---- 4. 按新尺寸与附件配置重建 ----
+    const bool created=CreateAttachments(data, name, &fbi);
+    if(rt->HasDebugCapture())
+        rt->RegisterDebugCapture();
+    return created;
 }
 
-VK_NAMESPACE_END
+bool RenderTargetManager::Resize(IRenderTarget *rt,const uint32_t width,const uint32_t height)
+{
+    if(!rt || width == 0 || height == 0)
+        return(false);
+
+    for(RenderTargetEntry &entry : registry)
+    {
+        if(entry.rt != rt)
+            continue;
+
+        if(!entry.desc.resizable)
+            return(false);
+
+        RenderTargetDesc desc = entry.desc;
+        desc.width  = width;
+        desc.height = height;
+
+        if(!RebuildOffscreenRT(static_cast<OffscreenRenderTarget *>(rt), desc))
+            return(false);
+
+        entry.desc = desc;
+
+        // 同步 RT 自身 extent 与视口 UBO
+        VkExtent2D ext;
+        ext.width  = width;
+        ext.height = height;
+        rt->OnResize(ext);
+        if(target_observer)
+            target_observer->OnRenderTargetResized(rt, ext.width, ext.height);
+
+        return(true);
+    }
+
+    return(false);
+}
+
+bool RenderTargetManager::Destroy(IRenderTarget *rt)
+{
+    if(!rt)
+        return(false);
+
+    for(auto it = registry.begin(); it != registry.end(); ++it)
+    {
+        if(it->rt != rt)
+            continue;
+
+        if(VulkanDevice *device=rt->GetDevice())
+            if(!device->WaitIdle())
+            {
+                GLogError("[RenderTargetManager] Cannot destroy in-use target %s",it->name.c_str());
+                return false;
+            }
+
+        // 归还本 RT 占用的数据槽带（erase 前先取带信息；带随 RT 生命周期回收——
+        // 历史只增游标不归还 ⇒ CSM 一次 Enable 即耗尽 4 带、二次 Enable 必越界）
+        const uint32_t band_base  = it->slot_base;
+        const uint32_t band_slots = it->slot_count;
+
+        if(band_base != OffscreenSlotBands::kInvalidBase && band_slots > 0)
+            slot_bands.ReleaseBand(band_base, band_slots);
+
+        // RT 消失 ⇒ 引用它的句柄退回 MetaOnly（材质不会继续往一个不存在的目标上绑）
+        tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
+
+        ValueArray<Texture2D *> attachments;
+        for(uint32_t i=0;i<rt->GetColorCount();++i)
+            if(Texture2D *texture=rt->GetColorTexture(i))
+                attachments.Add(texture);
+        if(Texture2D *texture=rt->GetDepthTexture())
+            attachments.Add(texture);
+
+        registry.erase(it);
+        delete rt;
+        for(Texture2D *texture:attachments)
+            tex_manager->Destory(texture);
+        return(true);
+    }
+
+    return(false);
+}
+
+IRenderTarget *RenderTargetManager::Find(const AnsiString &name)const
+{
+    for(const RenderTargetEntry &entry : registry)
+    {
+        if(entry.name == name)
+            return entry.rt;
+    }
+
+    return(nullptr);
+}
+
+void RenderTargetManager::Release()
+{
+    // 统一回收所有仍登记的 RT（GraphModuleManager 销毁前调用）
+    for(RenderTargetEntry &entry : registry)
+    {
+        if(entry.rt)
+        {
+            if(tex_manager)
+                tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(entry.name));
+
+            delete entry.rt;
+        }
+    }
+
+    registry.clear();
+
+    // 全部 RT 已销毁 ⇒ 带记账整体归零（与逐条 ReleaseBand 等价；此处不走 Destroy，
+    // 若漏掉这行，Release 后管理器若被复用（理论上不会）会带着假占用的位图）
+    slot_bands.Reset();
+}
+
+void RenderTargetManager::OnResize(const VkExtent2D &extent)
+{
+    // 只重建显式声明 follow_window 的 RT。
+    // 离屏 RT 尺寸通常与窗口无关（如固定 512x512 的 RTT），不应被窗口缩放连带改变；
+    // Swapchain RT 不在本 registry 中，由 SwapchainModule 自行处理。
+    if(extent.width == 0 || extent.height == 0)
+        return;
+
+    for(RenderTargetEntry &entry : registry)
+    {
+        if(!entry.rt)
+            continue;
+
+        if(!entry.desc.follow_window || !entry.desc.resizable)
+            continue;
+
+        RenderTargetDesc desc = entry.desc;
+
+        desc.width  = extent.width;
+        desc.height = extent.height;
+
+        if(!RebuildOffscreenRT(static_cast<OffscreenRenderTarget *>(entry.rt), desc))
+        {
+            GLogError("[RenderTargetManager] follow-window RT resize to %ux%u failed",
+                      extent.width, extent.height);
+            continue;
+        }
+
+        entry.desc = desc;
+        entry.rt->OnResize(extent);
+        if(target_observer)
+            target_observer->OnRenderTargetResized(entry.rt, extent.width, extent.height);
+    }
+}
+
+}//namespace hgl::graph

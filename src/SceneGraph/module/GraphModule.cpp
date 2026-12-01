@@ -1,15 +1,27 @@
-#include<hgl/graph/module/GraphModule.h>
-#include<hgl/graph/RenderFramework.h>
-#include<hgl/graph/VKDevice.h>
+﻿#include<hgl/graph/module/GraphModule.h>
+#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/vk/VKDevice.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
 
-        VulkanDevice *      GraphModule::GetDevice          ()      {return render_framework->GetDevice();}
-        VkDevice            GraphModule::GetVkDevice        ()const {return render_framework->GetVkDevice();}
-const   VulkanPhyDevice *   GraphModule::GetPhyDevice       ()const {return render_framework->GetPhyDevice();}
-        VulkanDevAttr *     GraphModule::GetDevAttr         ()const {return render_framework->GetDevAttr();}
-        VulkanSurface *     GraphModule::GetSurface         ()const {return render_framework->GetSurface();}
+        VulkanDevice *      GraphModule::GetDevice          ()      {return graphics_context?graphics_context->GetDevice():nullptr;}
+        VkDevice            GraphModule::GetVkDevice        ()const {return graphics_context?graphics_context->GetVkDevice():VK_NULL_HANDLE;}
+const   VulkanPhyDevice *   GraphModule::GetPhyDevice       ()const {return graphics_context?graphics_context->GetPhyDevice():nullptr;}
+const   mtl::contract::PhysicalDeviceProfileLite *GraphModule::GetPhysicalDeviceProfile()const
+{
+        return graphics_context?graphics_context->GetPhysicalDeviceProfile():nullptr;
+}
+        VulkanDevAttr *     GraphModule::GetDevAttr         ()const {return graphics_context?graphics_context->GetDevAttr():nullptr;}
+        VulkanSurface *     GraphModule::GetSurface         ()const
+        {
+            auto *attr = graphics_context?graphics_context->GetDevAttr():nullptr;
+            return attr?attr->surface:nullptr;
+        }
 
-        VkPipelineCache     GraphModule::GetPipelineCache   ()const {return render_framework->GetDevAttr()->pipeline_cache;}
+                VkPipelineCache     GraphModule::GetPipelineCache   ()const
+                {
+                        auto *attr=graphics_context?graphics_context->GetDevAttr():nullptr;
+                        return attr?attr->pipeline_cache:VK_NULL_HANDLE;
+                }
 
-VK_NAMESPACE_END
+}//namespace hgl::graph

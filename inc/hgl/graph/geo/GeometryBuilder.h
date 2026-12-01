@@ -1,34 +1,43 @@
-#pragma once
+﻿#pragma once
 
-#include<hgl/graph/GeometryCreater.h>
-#include<hgl/graph/VertexAttribDataAccess.h>
+#include<hgl/graph/geo/GeometryCreater.h>
+#include<hgl/vk/buffer/TypedArrayView.h>
 
 namespace hgl::graph::inline_geometry
 {
     /**
      * 几何体构建器基类
-     * 封装VAB映射的初始化和管理，提供统一的顶点写入接口
+     * 使用 TypedArrayView 封装顶点属性访问，提供统一的顶点写入接口
      */
     class GeometryBuilder
     {
     protected:
         GeometryCreater *creater;
-        
-        // VAB映射指针
-        float *vp;      // 顶点位置指针
-        float *np;      // 法线指针
-        float *tp;      // 切线指针
-        float *tcp;     // 纹理坐标指针
+
+        TypedArrayView3f accessor_position;
+        TypedArrayView2i16 accessor_position_2i16;  // RG16i 2D 位置（int16 raw——像素坐标压缩）
+        TypedArrayView3f accessor_normal;
+        TypedArrayView2u8 accessor_normal_2u8;  // RG8 压缩（octahedral → uint8 量化）
+        TypedArrayView4f accessor_tangent_4f;   // 切线 V4F（含 w 分量——唯一切线访问器）
+        TypedArrayView2f accessor_texcoord;
+
+        // 压缩格式法线访问器（发行版：Normal 存 RG16F——xy 半浮点，z 由 shader 重建）
+        // 由构造函数按 VAB format 分派（VK_FORMAT_R16G16_SFLOAT 时使用）
+        TypedArrayView2hf accessor_normal_2hf;
+
+        // 压缩格式 UV 访问器（发行版：UV 存 RG16F——half×2，4B/顶点）
+        // 由构造函数按 VAB format 分派（VK_FORMAT_R16G16_SFLOAT 时使用）
+        TypedArrayView2hf accessor_texcoord_2hf;
 
     public:
         GeometryBuilder(GeometryCreater *pc);
-        virtual ~GeometryBuilder() = default;
+        virtual ~GeometryBuilder();
 
         /**
          * 检查构建器是否有效
-         * @return 如果顶点位置指针有效返回true
+         * @return 如果顶点位置访问器有效返回true
          */
-        bool IsValid() const { return vp != nullptr; }
+        bool IsValid() const { return accessor_position.IsValid(); }
 
         /**
          * 写入顶点位置
@@ -36,40 +45,62 @@ namespace hgl::graph::inline_geometry
          */
         inline void WriteVertex(float x, float y, float z)
         {
-            if(vp)
-            {
-                *vp++ = x;
-                *vp++ = y;
-                *vp++ = z;
-            }
+            creater->RecordMeshletPosition(x, y, z);
+            if(accessor_position_2i16.IsValid())
+                accessor_position_2i16->Write(FloatToI16(x), FloatToI16(y));   // 2D：z 分量丢弃（RG16i）
+            else if(accessor_position.IsValid())
+                accessor_position->Write(x, y, z);
         }
 
         /**
-         * 写入法线
-         * @param x, y, z 法线坐标
+         * 写入法线（只有 Normal）——输入 float×3，写入格式由内部按 VAB 自动选择
+         * （V3F → 3f 直写；RG16F → octahedral 编码 + half 位模式）
          */
-        inline void WriteNormal(float x, float y, float z)
+        inline void WriteNTB(float nx, float ny, float nz)
         {
-            if(np)
+            if(accessor_normal_2u8.IsValid())
             {
-                *np++ = x;
-                *np++ = y;
-                *np++ = z;
+                // RG8 压缩：octahedral 编码 → uint8 量化（[-1,1] → [0,255]——2B/顶点）
+                float p, q;
+                EncodeOctahedralNormal(nx, ny, nz, p, q);
+                accessor_normal_2u8->Write(QuantizeU8(p), QuantizeU8(q));
+            }
+            else if(accessor_normal_2hf.IsValid())
+            {
+                // RG16F 压缩：octahedral 编码（2 分量完整方向——z 符号保留）
+                // 注意：VB2hf 的 T 是 uint16（half 位模式）——必须显式 FloatToHalf
+                float p, q;
+                EncodeOctahedralNormal(nx, ny, nz, p, q);
+                accessor_normal_2hf->Write(FloatToHalf(p), FloatToHalf(q));
+            }
+            else if(accessor_normal.IsValid())
+            {
+                accessor_normal->Write(nx, ny, nz);
             }
         }
 
-        /**
-         * 写入切线
-         * @param x, y, z 切线坐标
-         */
-        inline void WriteTangent(float x, float y, float z)
+        /** 写入法线（Vector3f 版——只有 Normal） */
+        inline void WriteNTB(const Vector3f &normal)
         {
-            if(tp)
-            {
-                *tp++ = x;
-                *tp++ = y;
-                *tp++ = z;
-            }
+            WriteNTB(normal.x, normal.y, normal.z);
+        }
+
+        /**
+         * 写入完整 NTB（法线+切线+副法线）——输入 float×3，写入格式与外部调用无关
+         * 注：binormal 当前无独立 VAB（GeometryVertexFormat 无 Binormal 语义）——暂不写入
+         */
+        /**
+         * 写入完整 NTB（法线+切线+副法线）——输入 float×3/×4，写入格式与外部调用无关
+         * 切线为 vec4（w 分量 = 面朝向符号——normalmap 副法线方向）
+         * 注：binormal 当前无独立 VAB（format 无 Binormal 语义）——暂不写入
+         */
+        inline void WriteNTB(const Vector3f &normal, const Vector4f &tangent, const Vector3f &binormal)
+        {
+            WriteNTB(normal.x, normal.y, normal.z);
+
+            if(accessor_tangent_4f.IsValid())
+                accessor_tangent_4f->Write(tangent.x, tangent.y, tangent.z, tangent.w);
+            // binormal：GeometryVertexFormat 无 Binormal 语义——暂不写入（未来扩展）
         }
 
         /**
@@ -78,11 +109,10 @@ namespace hgl::graph::inline_geometry
          */
         inline void WriteTexCoord(float u, float v)
         {
-            if(tcp)
-            {
-                *tcp++ = u;
-                *tcp++ = v;
-            }
+            if(accessor_texcoord_2hf.IsValid())
+                accessor_texcoord_2hf->Write(FloatToHalf(u), FloatToHalf(v));
+            else if(accessor_texcoord.IsValid())
+                accessor_texcoord->Write(u, v);
         }
 
         /**
@@ -98,24 +128,26 @@ namespace hgl::graph::inline_geometry
                                    float u, float v)
         {
             WriteVertex(px, py, pz);
-            WriteNormal(nx, ny, nz);
-            WriteTangent(tx, ty, tz);
+            WriteNTB(nx, ny, nz);
+            // 切线写入（V4F 唯一格式——w 固定 1；调用方无面朝向信息时默认右手系）
+            if(accessor_tangent_4f.IsValid())
+                accessor_tangent_4f->Write(tx, ty, tz, 1.0f);
             WriteTexCoord(u, v);
         }
 
         /**
          * 检查是否有法线缓冲
          */
-        bool HasNormals() const { return np != nullptr; }
+        bool HasNormals() const { return accessor_normal.IsValid(); }
 
         /**
          * 检查是否有切线缓冲
          */
-        bool HasTangents() const { return tp != nullptr; }
+        bool HasTangents() const { return accessor_tangent_4f.IsValid(); }
 
         /**
          * 检查是否有纹理坐标缓冲
          */
-        bool HasTexCoords() const { return tcp != nullptr; }
+        bool HasTexCoords() const { return accessor_texcoord.IsValid(); }
     };
 }

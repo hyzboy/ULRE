@@ -1,0 +1,184 @@
+﻿#pragma once
+
+#include<hgl/vk/VK.h>
+#include<hgl/vk/VKRenderPass.h>
+#include<hgl/vk/VKFramebuffer.h>
+#include<hgl/vk/VKSwapchain.h>
+#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/graphics/contracts/EnvironmentProfile.h>   // EnvProfileID：后端无关契约
+#include<hgl/graphics/contracts/ViewportInfo.h>
+#include<hgl/color/Color4f.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/vk/pipeline/VKPipeline.h>
+#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/VKSyncTrace.h>   // SyncSubmitStatus：R3 队列提交结果的结构化状态
+//#include<iostream>
+
+namespace hgl::graph{
+
+class VulkanDevice; // Forward declaration
+
+// Dynamic Rendering 附件描述：image view + format + 布局
+// （替代传统 render pass 的 attachment 声明——渲染循环直接据此构造 VkRenderingInfoKHR）
+struct RenderingAttachment
+{
+    VkImageView     image_view = VK_NULL_HANDLE;
+    VkFormat        format = VK_FORMAT_UNDEFINED;
+    VkImageLayout   initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout   final_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+    const bool IsValid()const{return image_view!=VK_NULL_HANDLE;}
+};
+
+class IRenderTarget
+{
+protected:
+
+    VulkanDevice *      device = nullptr;   ///< 只持设备：RT 不需要知道 ECS 世界的存在
+
+    VkExtent2D extent;
+    ViewportInfo viewport_info;
+
+    // 环境选择：本 RT 使用哪个环境 Profile（数据归 EnvironmentManager，
+    // RT 只持引用；未设置即 default）。绑定由 RDBS 每帧按此解析。
+    EnvProfileID env_profile = kEnvProfileDefault;
+
+    // 清屏色：标准化后以 RT 上这份为权威（原散落在 WorkObject / ECSContext /
+    // RenderSystemCore 三处；阶段 C 收敛为统一从 RT 读取）
+    Color4f clear_color{0,0,0,1};
+
+public:
+
+    void SetEnvironmentProfile(EnvProfileID id) { env_profile = id; }
+    EnvProfileID GetEnvironmentProfile() const { return env_profile; }
+
+    void SetClearColor(const Color4f &color) { clear_color = color; }
+    const Color4f &GetClearColor() const { return clear_color; }
+
+    VulkanDevice *      GetDevice           ()const;
+    VkDevice            GetVkDevice         ()const;
+
+    const   VkExtent2D &GetExtent       ()const{return extent;}
+
+    virtual uint32_t    GetColorCount   ()=0;
+    virtual bool        hasDepth        ()=0;
+
+public:
+
+    void OnResize(const VkExtent2D &ext);
+
+public:
+
+    IRenderTarget(VulkanDevice *,const VkExtent2D &);
+    virtual ~IRenderTarget();
+
+    virtual Framebuffer *       GetFramebuffer  ()=0;
+    virtual RenderPass *        GetRenderPass   ()=0;
+
+    virtual Texture2D *         GetColorTexture (const int index=0)=0;
+    virtual Texture2D *         GetDepthTexture ()=0;
+
+    // Dynamic Rendering 附件（index 越界返回 invalid）
+    virtual RenderingAttachment GetColorAttachment(const int index=0)
+    {
+        RenderingAttachment att;
+        Texture2D *tex=GetColorTexture(index);
+        if(!tex)
+            return att;
+        att.image_view=tex->GetVulkanImageView();
+        att.format=tex->GetFormat();
+        return att;
+    }
+    virtual RenderingAttachment GetDepthAttachment()
+    {
+        RenderingAttachment att;
+        Texture2D *tex=GetDepthTexture();
+        if(!tex)
+            return att;
+        att.image_view=tex->GetVulkanImageView();
+        att.format=tex->GetFormat();
+        att.final_layout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        return att;
+    }
+
+public: // Command Buffer
+
+    virtual DeviceQueue *       GetQueue            ()=0;
+
+    virtual RenderCmdBuffer *   GetRenderCmdBuffer  ()=0;
+
+    /// 提交本 RT。`extra_waits` 为调用方提供的额外等待列表（A1：主帧提交等本帧各离屏 RT
+    /// 的车道值；离屏提交等主帧车道 / 上传完成）；实现内部的固有等待（交换链
+    /// image_available、上传信号量）由各实现自行追加。
+    virtual bool                Submit              (const SemaphoreSubmit *extra_waits,uint32_t extra_wait_count)=0;
+
+    virtual bool                Submit              (){return Submit(nullptr,0);}
+
+    /// R3：最近一次 Submit 的**队列提交**真实结果（与 present / 交换链重建分离）。
+    /// bool 返回值保持"综合帧结果"的历史语义；需要区分队列/present 成败的调用方
+    /// （trace、剔除历史提交、R2 状态发布）读本状态。
+    ///  - `Submitted`    : vkQueueSubmit 成功（GPU 是否执行完仍是另一回事）；
+    ///  - `Failed`       : vkQueueSubmit 失败；
+    ///  - `NotSubmitted` : 未走到队列提交（前置校验拒绝等）；
+    ///  - `Unknown`      : 本实现不跟踪（从未调用 Submit 等）。
+    SyncSubmitStatus            LastQueueSubmitStatus()const{return queue_submit_status;}
+
+protected:
+
+    ///< Submit() 入口复位为 NotSubmitted；队列提交成功/失败路径改写为 Submitted/Failed
+    SyncSubmitStatus queue_submit_status = SyncSubmitStatus::Unknown;
+
+public:
+
+    virtual bool                WaitQueue           ()=0;
+    virtual bool                WaitFence           ()=0;
+
+    virtual RenderCmdBuffer *   BeginRender         ()=0;
+    virtual void                EndRender           ()=0;
+
+    virtual uint32_t            GetCurrentFrameIndex()const{return 0;}
+    virtual uint32_t            GetFrameCount       ()const{return 1;}
+
+    /// 是否为窗口交换链目标。
+    ///
+    /// 决定渲染结束时的附件最终布局：交换链颜色附件转 PRESENT_SRC_KHR 交呈现引擎，
+    /// 离屏附件转可采样布局。
+    ///
+    /// @note 与 `RenderbufferInfo::IsSwapchain()` 命名一致。
+    /// @note 本函数刻意声明在接口最末：新增虚函数若插在中间，会整体平移后续槽位，
+    ///       任何未随头文件重编译的旧目标文件都会因 vtable 错位而调用到错误的函数
+    ///       （表现为随机段错误）。放在末尾可让既有槽位偏移保持不变。
+    virtual bool                IsSwapchain        ()const{return false;}
+
+public: // 车道（A1 双向跨帧排序；新虚函数一律追加在末尾，避免平移既有槽位）
+
+    /// 本 RT 的车道：离屏 RT 用它表达「本 RT 的提交完成」
+    virtual Semaphore *         GetLane             (){return nullptr;}
+    virtual uint64_t            GetLaneValue        ()const{return 0;}
+
+    /// 主帧车道：交换链 RT 用它表达「主帧提交完成」（离屏 prepass await 它上一次的值）
+    virtual Semaphore *         GetMainLane         (){return nullptr;}
+    virtual uint64_t            GetMainLaneValue    ()const{return 0;}
+
+public:
+    virtual ViewportInfo *      GetViewportInfo     ();
+    virtual const ViewportInfo *GetViewportInfo     () const;
+
+public: // 附件访问窗口（新虚函数一律追加在末尾，避免平移既有槽位）
+
+    /// 颜色附件当前是否可被外部访问（读回 / 布局转换 / 拷贝都算访问）。
+    ///
+    /// 交换链 RT：只有在本帧 acquire 之后、Present 之前为真——窗口外访问交换链颜色图会触发
+    /// `vkQueueSubmit(): pSubmits[0] performs a layout transition on presentable VkImage ...,
+    /// but the image has not been acquired`（真 VUID）。帧内唯一入口是
+    /// `SwapchainRenderTarget::SetInFrameReadbackHook()`。
+    ///
+    /// 离屏 RT：恒为真（其 GPU 工作已由提交信号量/围栏排序，帧外读回是合法的）。
+    virtual bool                IsColorReadbackWindowOpen()const{return true;}
+
+    virtual void                MarkManagedCapturePass(bool,float) {}
+    virtual bool                IsRenderRecordingValid() const { return true; }
+};//class IRenderTarget
+
+}//namespace hgl::graph

@@ -1,0 +1,22 @@
+schema = 1
+name = "TextureMipLevels.UnlitTexture"
+domain = "UnlitTexture"
+
+[[textures]]
+name = "base_color"
+asset = "tex2d:pack(res):image/mipmaps/MipLevels.RGBA8"
+required = true
+
+[transform]
+source = "Vec2Position"
+mapping = "ZeroOneToNDC"
+orientation = "World"
+scale = "World"
+projection = "LocalToWorldOnly"
+
+[render_state.pipeline]
+cull_mode = "None"
+depth_test = false
+depth_write = false
+depth_compare_op = "Always"
+overlay = true

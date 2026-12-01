@@ -1,12 +1,12 @@
 ﻿#include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/module/GraphModuleManager.h>
-#include<hgl/graph/RenderFramework.h>
+#include<hgl/graph/core/GraphicsContext.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
 
 VulkanDevice *GraphModuleManager::GetDevice()const
 {
-    return render_framework->GetDevice();
+    return graphics_context?graphics_context->GetDevice():nullptr;
 }
 
 bool GraphModuleManager::Register(GraphModule *gm)
@@ -22,7 +22,26 @@ bool GraphModuleManager::Register(GraphModule *gm)
     module_list.Add(gm);
     module_map.Add(type_hash,gm);
 
+    if(graphics_context)
+        gm->SetGraphicsContext(graphics_context);
+
     return(true);
+}
+
+void GraphModuleManager::SetGraphicsContext(GraphicsContext *gc)
+{
+    graphics_context=gc;
+
+    if(module_list.GetCount()==0)
+        return;
+
+    const int count = module_list.GetCount();
+    for(int i = 0; i < count; ++i)
+    {
+        GraphModule *gm = module_list[i];
+        if(gm)
+            gm->SetGraphicsContext(gc);
+    }
 }
 
 bool GraphModuleManager::Unregister(GraphModule *gm)
@@ -35,7 +54,7 @@ bool GraphModuleManager::Unregister(GraphModule *gm)
     if(!module_map.ContainsKey(type_hash))
         return(false);
 
-    if(module_list.DeleteByValue(gm)<0)
+    if(!module_list.Remove(gm))
         return(false);
 
     delete gm;
@@ -44,16 +63,37 @@ bool GraphModuleManager::Unregister(GraphModule *gm)
 
 GraphModuleManager::~GraphModuleManager()
 {
-    GraphModule **gm=module_list.last();
-    GraphModule **begin=module_list.begin();
-
-    while(gm>=begin)
+    // 阶段1: 反向调用所有模块的Release()方法，让它们清理资源
+    // 释放顺序应与创建顺序相反，避免依赖先被销毁
     {
-        delete *gm;
-        --gm;
+        GraphModule **gm = module_list.last();
+        GraphModule **begin = module_list.begin();
+
+        while (gm >= begin)
+        {
+            if (*gm)
+            {
+                (*gm)->Release();
+            }
+            --gm;
+        }
+    }
+
+    // 阶段2: 删除所有模块
+    // 此时GPU资源已经被Release()清理过了
+    {
+        GraphModule **gm = module_list.begin();
+        GraphModule **end = module_list.end();
+
+        while (gm < end)
+        {
+            if (*gm)
+                delete *gm;
+            ++gm;
+        }
     }
 
     module_list.Clear();
 }
 
-VK_NAMESPACE_END
+}//namespace hgl::graph

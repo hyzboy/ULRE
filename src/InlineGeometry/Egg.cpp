@@ -37,7 +37,7 @@ namespace hgl::graph::inline_geometry
             return nullptr;
 
         GeometryBuilder builder(pc);
-        
+
         if(!builder.IsValid())
             return nullptr;
 
@@ -47,9 +47,9 @@ namespace hgl::graph::inline_geometry
         for(uint i = 0; i <= stacks; i++)
         {
             float v = float(i) / float(stacks);
-            // Stack angle from -pi/2 (bottom) to +pi/2 (top)
+            // ValueStack angle from -pi/2 (bottom) to +pi/2 (top)
             float stack_angle = -std::numbers::pi_v<float> * 0.5f + std::numbers::pi_v<float> * v;
-            
+
             float cos_stack = cos(stack_angle);
             float sin_stack = sin(stack_angle);
 
@@ -60,12 +60,6 @@ namespace hgl::graph::inline_geometry
                 // Bottom half: scale down
                 r_scale = radius * (1.0f + sin_stack * (1.0f - bottom_scale));
             }
-            else
-            {
-                // Top half: keep circular
-                r_scale = radius;
-            }
-
             float z = sin_stack * total_height * 0.5f;
             float ring_radius = cos_stack * r_scale;
 
@@ -130,25 +124,11 @@ namespace hgl::graph::inline_geometry
             }
         };
 
-        if(index_type == IndexType::U16)
-        {
-            IBTypeMap<uint16> ib(pc->GetIBMap());
-            uint16 *ip = ib;
-            generate_indices(ip);
-        }
-        else if(index_type == IndexType::U32)
-        {
-            IBTypeMap<uint32> ib(pc->GetIBMap());
+        if (index_type == IndexType::U32) {
+            auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
             generate_indices(ip);
-        }
-        else if(index_type == IndexType::U8)
-        {
-            IBTypeMap<uint8> ib(pc->GetIBMap());
-            uint8 *ip = ib;
-            generate_indices(ip);
-        }
-        else
+        }else
             return nullptr;
 
         // Set bounding box

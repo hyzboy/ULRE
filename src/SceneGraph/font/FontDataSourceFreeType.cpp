@@ -1,4 +1,4 @@
-#include "FontDataSourceFreeType.h"
+﻿#include "FontDataSourceFreeType.h"
 #include <string>
 #include <cstring>
 
@@ -8,9 +8,7 @@ namespace hgl::graph
     {
         ft_library = nullptr;
         ft_face = nullptr;
-        buffer = nullptr;
-        buffer_size = 0;
-        
+
         // Initialize FreeType library
         FT_Error error = FT_Init_FreeType(&ft_library);
         if (error)
@@ -33,7 +31,7 @@ namespace hgl::graph
                 "/System/Library/Fonts/Arial.ttf", // macOS
                 "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
             };
-            
+
             bool loaded = false;
             for (const char* font_path : fallback_fonts)
             {
@@ -44,7 +42,7 @@ namespace hgl::graph
                     break;
                 }
             }
-            
+
             if (!loaded)
             {
                 // Failed to load any font face
@@ -58,32 +56,27 @@ namespace hgl::graph
         error = FT_Set_Pixel_Sizes(ft_face, fnt.width, fnt.height);
         if (error)
         {
-            // Failed to set font size, but we can continue with default
+            // 字体像素尺寸不可用：按"加载失败"显式处理（与 FT_New_Face 失败一致），
+            // 不静默使用默认尺寸——后续 MakeCharBitmap 检测 ft_face==nullptr 直接返回 false
+            FT_Done_Face(ft_face);
+            ft_face = nullptr;
+            FT_Done_FreeType(ft_library);
+            ft_library = nullptr;
+            return;
         }
 
         // Set up character encoding
         FT_Select_Charmap(ft_face, FT_ENCODING_UNICODE);
-
-        // Allocate buffer for glyph data
-        buffer_size = fnt.width * fnt.height * 4;
-        buffer = new uint8[buffer_size];
-        memset(buffer, 0, buffer_size);
     }
 
     FreeTypeBitmapFont::~FreeTypeBitmapFont()
     {
-        if (buffer)
-        {
-            delete[] buffer;
-            buffer = nullptr;
-        }
-        
         if (ft_face)
         {
             FT_Done_Face(ft_face);
             ft_face = nullptr;
         }
-        
+
         if (ft_library)
         {
             FT_Done_FreeType(ft_library);
@@ -106,7 +99,7 @@ namespace hgl::graph
             return false;
 
         // Render glyph to bitmap
-        error = FT_Render_Glyph(ft_face->glyph, 
+        error = FT_Render_Glyph(ft_face->glyph,
                                fnt.anti ? FT_RENDER_MODE_NORMAL : FT_RENDER_MODE_MONO);
         if (error)
             return false;
@@ -145,7 +138,7 @@ namespace hgl::graph
                 {
                     uint8* src_row = bitmap.buffer + y * bitmap.pitch;
                     uint8* dst_row = bmp->data + y * bmp->metrics_info.w;
-                    
+
                     for (unsigned int x = 0; x < bitmap.width && x < bmp->metrics_info.w; ++x)
                     {
                         dst_row[x] = src_row[x];
@@ -159,7 +152,7 @@ namespace hgl::graph
                 {
                     uint8* src_row = bitmap.buffer + y * bitmap.pitch;
                     uint8* dst_row = bmp->data + y * bmp->metrics_info.w;
-                    
+
                     for (unsigned int x = 0; x < bitmap.width && x < bmp->metrics_info.w; ++x)
                     {
                         int src_byte_idx = x >> 3;

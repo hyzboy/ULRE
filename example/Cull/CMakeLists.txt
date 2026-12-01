@@ -1,0 +1,21 @@
+﻿# GPU 剔除（T3 线）：引擎 GPUCullSystem 的**正式示例**。
+# 剔除以引擎为准（EntityGPU 表 + L2W 池 + GeometryAABB 池 → cull shader → gather 四表
+# → ICB 接管 + 每批计数）；示例只装配实体与相机，不建 compute / 缓冲 / BDA 地址表。
+
+CreateProject(GPUDrivenCull                 GPUDrivenCull.cpp)
+
+# P5-B D7 验收台架：E1-E5 场景源（`CAF_SCENARIO`），供 `run_cull_acceptance` 判定。
+CreateProject(CullAcceptanceFixture         CullAcceptanceFixture.cpp)
+
+option(ULRE_ENABLE_GPU_SYNC_VALIDATION_TEST "Enable the interactive Vulkan synchronization validation test" OFF)
+if(BUILD_TESTING AND ULRE_ENABLE_GPU_SYNC_VALIDATION_TEST)
+    add_test(NAME GPUCullSyncValidation
+        COMMAND ${CMAKE_COMMAND}
+            "-DEXAMPLE=$<TARGET_FILE:GPUDrivenCull>"
+            "-DRUNTIME_DIR=${ULRE_RUNTIME_PATH}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/GPUCullSyncValidation.cmake")
+    set_tests_properties(GPUCullSyncValidation PROPERTIES
+        LABELS "vulkan;integration"
+        RUN_SERIAL TRUE
+        TIMEOUT 150)
+endif()

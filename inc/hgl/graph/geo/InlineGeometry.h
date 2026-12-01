@@ -1,7 +1,8 @@
 ﻿#pragma once
 
-#include<hgl/graph/VK.h>
+#include<hgl/vk/VK.h>
 #include<hgl/math/Vector.h>
+#include<hgl/serialize/EnumMeta.h>
 #include<hgl/type/RectScope.h>
 #include<hgl/type/Size2.h>
 #include<hgl/color/Color4f.h>
@@ -10,6 +11,20 @@
 namespace hgl::graph
 {
     class GeometryCreater;
+
+    /**
+     * NTB（法线/切线/副法线）生成类型——几何体 CreateInfo 统一用此声明
+     * 写入格式由 GeometryBuilder 按 VAB 格式自动选择（与调用方无关）
+     */
+    enum class NTBType
+    {
+        None = 0,               ///< 不生成法线/切线
+        Normal,                 ///< 只有法线
+        NormalTangent,          ///< 法线+切线（切线含 w 分量）
+        NormalTangentBitangent, ///< 法线+切线+副法线
+
+        ENUM_CLASS_RANGE(None, NormalTangentBitangent)
+    };//enum class NTBType
 
     namespace inline_geometry
     {
@@ -23,21 +38,16 @@ namespace hgl::graph
             RectScope2f scope;
             uint segments_x = 1;    ///< X方向细分数量
             uint segments_y = 1;    ///< Y方向细分数量
-            bool normal = false;    ///< 是否生成法线
+            NTBType ntb = NTBType::None;    ///< NTB 生成类型
             bool tex_coord = true;  ///< 是否生成纹理坐标
-            
+
             RectangleCreateInfo() = default;
-            
+
             RectangleCreateInfo(const RectScope2f& s, uint seg_x = 1, uint seg_y = 1)
                 : scope(s), segments_x(seg_x), segments_y(seg_y) {}
         };//struct RectangleCreateInfo
 
         Geometry *CreateRectangle(GeometryCreater *pc,const RectangleCreateInfo *rci);
-
-        /**
-            * 创建延迟渲染用全屏平面
-            */
-        Geometry *CreateGBufferCompositionRectangle(GeometryCreater *pc);
 
         /**
             * 圆角矩形创建信息(扇形/线圈)
@@ -69,7 +79,7 @@ namespace hgl::graph
             * 创建一个2D圆形(扇形/线圈)
             */
         Geometry *CreateCircle2D(GeometryCreater *pc,const CircleCreateInfo *cci);
-            
+
         /**
             * 创建一个3D圆形(扇形/圆形，XY，Z永远为0)
             */
@@ -111,9 +121,8 @@ namespace hgl::graph
             uint segments_x = 1;    ///< X方向细分数量
             uint segments_y = 1;    ///< Y方向细分数量
             uint segments_z = 1;    ///< Z方向细分数量
-            
-            bool normal = true;
-            bool tangent = false;
+
+            NTBType ntb = NTBType::Normal;  ///< NTB 生成类型
             bool tex_coord = true;
 
             enum class ColorType
@@ -131,7 +140,7 @@ namespace hgl::graph
         public:
 
             CubeCreateInfo() = default;
-            
+
             CubeCreateInfo(uint seg_x, uint seg_y, uint seg_z)
                 : segments_x(seg_x), segments_y(seg_y), segments_z(seg_z) {}
         };//struct CubeCreateInfo
@@ -143,7 +152,7 @@ namespace hgl::graph
 
         struct BoundingBoxCreateInfo
         {
-            bool normal;
+            NTBType ntb = NTBType::None;
 
             enum class ColorType
             {
@@ -159,9 +168,9 @@ namespace hgl::graph
 
         public:
 
-            BoundingBoxCreateInfo(bool n=false,ColorType ct=ColorType::NoColor)
+            BoundingBoxCreateInfo(NTBType ntb_type = NTBType::None, ColorType ct = ColorType::NoColor)
             {
-                normal=n;
+                ntb = ntb_type;
 
                 color_type=ct;
             }
@@ -295,7 +304,7 @@ namespace hgl::graph
          * 创建一个胶囊体(三角形)
          */
         Geometry *CreateCapsule(GeometryCreater *pc,const CapsuleCreateInfo *cci);
-         
+
         // 新增：Tapered 胶囊体创建信息（上/下半球半径可不相同，中间为圆台）
         struct TaperedCapsuleCreateInfo
         {
@@ -319,7 +328,7 @@ namespace hgl::graph
          * 创建一个可锥缩的胶囊体(三角形)
          */
         Geometry *CreateTaperedCapsule(GeometryCreater *pc,const TaperedCapsuleCreateInfo *tcci);
-        
+
         // 新增：截锥体创建信息
         struct FrustumCreateInfo
         {
@@ -628,22 +637,6 @@ namespace hgl::graph
          */
         Geometry *CreateTube(GeometryCreater *pc, const TubeCreateInfo *tci);
 
-        // 新增：链节创建信息
-        struct ChainLinkCreateInfo
-        {
-            float major_radius = 0.5f;      // 链节长轴半径
-            float minor_radius = 0.3f;      // 链节短轴半径
-            float wire_radius = 0.05f;      // 线材半径
-            uint  major_segments = 16;      // 长轴分段数
-            uint  minor_segments = 8;       // 短轴分段数
-        };
-
-        /**
-         * 创建一个链节(三角形)
-         * 用途：链条、装饰、工业元素
-         */
-        Geometry *CreateChainLink(GeometryCreater *pc, const ChainLinkCreateInfo *clci);
-
         // 新增：六角螺栓创建信息
         struct BoltCreateInfo
         {
@@ -823,6 +816,15 @@ namespace hgl::graph
          * 特点：通过指数参数在球体和立方体之间连续过渡
          */
         Geometry *CreateSuperellipsoid(GeometryCreater *pc, const SuperellipsoidCreateInfo *seci);
-         
+
     }//namespace inline_geometry
 }//namespace hgl::graph
+
+// ── 枚举登记（拼写与 GUI 说明的唯一真源）─────────────────────────────────────
+
+HGL_ENUM_BEGIN(hgl::graph::NTBType)
+    HGL_ENUM_ITEM_NAME(None,                  "none",                     "不生成法线/切线")
+    HGL_ENUM_ITEM_NAME(Normal,                "normal",                   "只生成法线")
+    HGL_ENUM_ITEM_NAME(NormalTangent,         "normal_tangent",           "法线+切线（切线含 w 分量）")
+    HGL_ENUM_ITEM_NAME(NormalTangentBitangent, "normal_tangent_bitangent", "法线+切线+副法线")
+HGL_ENUM_END(hgl::graph::NTBType)

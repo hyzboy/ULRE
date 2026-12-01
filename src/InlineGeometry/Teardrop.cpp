@@ -38,7 +38,7 @@ namespace hgl::graph::inline_geometry
             return nullptr;
 
         GeometryBuilder builder(pc);
-        
+
         if(!builder.IsValid())
             return nullptr;
 
@@ -48,21 +48,13 @@ namespace hgl::graph::inline_geometry
         {
             // t from 0 to 1
             // Returns (r, z) where r is distance from axis, z is height
-            
+
             if(t < 0.5f)
             {
                 // Bottom half: circular
                 float theta = t * std::numbers::pi_v<float>;
                 float r = radius * sin(theta);
                 float z = radius * (1.0f - cos(theta));
-                return {r, z};
-            }
-            else
-            {
-                // Top half: taper to point
-                float s = (t - 0.5f) * 2.0f;  // 0 to 1
-                float r = radius * (1.0f - s);
-                float z = radius + (length - radius) * s;
                 return {r, z};
             }
         };
@@ -142,25 +134,11 @@ namespace hgl::graph::inline_geometry
             }
         };
 
-        if(index_type == IndexType::U16)
-        {
-            IBTypeMap<uint16> ib(pc->GetIBMap());
-            uint16 *ip = ib;
-            generate_indices(ip);
-        }
-        else if(index_type == IndexType::U32)
-        {
-            IBTypeMap<uint32> ib(pc->GetIBMap());
+        if (index_type == IndexType::U32) {
+            auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
             generate_indices(ip);
-        }
-        else if(index_type == IndexType::U8)
-        {
-            IBTypeMap<uint8> ib(pc->GetIBMap());
-            uint8 *ip = ib;
-            generate_indices(ip);
-        }
-        else
+        }else
             return nullptr;
 
         return pc->CreateWithAABB(

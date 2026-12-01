@@ -1,6 +1,7 @@
 ﻿#include"InlineGeometryCommon.h"
 #include<hgl/math/Quaternion.h>
-#include<hgl/math/MatrixOperations.h>
+#include<hgl/math/Matrix.h>
+#include<hgl/log/Log.h>
 
 namespace hgl::graph::inline_geometry
 {
@@ -18,14 +19,28 @@ namespace hgl::graph::inline_geometry
         if(!GeometryValidator::ValidateBasicParams(pc, numberVertices, numberIndices))
             return nullptr;
 
+        GLogInfo("[CreateSphere] slices=%u parallels=%u vertices=%u indices=%u",
+                 numberSlices,
+                 numberParallels,
+                 numberVertices,
+                 numberIndices);
+
         if(!pc->Init("Sphere",numberVertices,numberIndices))
             return(nullptr);
 
         // Use new GeometryBuilder for vertex attribute management
         GeometryBuilder builder(pc);
-        
+
         if(!builder.IsValid())
+        {
+            GLogWarning("[CreateSphere] builder invalid: missing position VAB map");
             return(nullptr);
+        }
+
+        GLogInfo("[CreateSphere] hasNormals=%d hasTangents=%d hasTexCoords=%d",
+                 builder.HasNormals() ? 1 : 0,
+                 builder.HasTangents() ? 1 : 0,
+                 builder.HasTexCoords() ? 1 : 0);
 
         // For tangent calculation using CMMATH
         const Vector3f helpVector(1.0f, 0.0f, 0.0f);
@@ -41,24 +56,34 @@ namespace hgl::graph::inline_geometry
                 float tex_x = (float) j / (float) numberSlices;
                 float tex_y = 1.0f - (float) i / (float) numberParallels;
 
+                if (i == 0 && j == 0)
+                {
+                    GLogInfo("[CreateSphere] v00 pos=(%f,%f,%f) uv=(%f,%f)", x, y, z, tex_x, tex_y);
+                }
+                else if (i == 1 && j == 1)
+                {
+                    GLogInfo("[CreateSphere] v11 pos=(%f,%f,%f) uv=(%f,%f)", x, y, z, tex_x, tex_y);
+                }
+
                 // Calculate tangent using CMMATH quaternion functions
+                float tangent_x = 0.0f, tangent_y = 0.0f, tangent_z = 0.0f;
+
                 if(builder.HasTangents())
                 {
-                    Quatf quat = RotationQuat(360.0f * tex_x, AxisVector::Y);
+                    Quatf quat = QuatFromAxisAngle(360.0f * tex_x, AxisVector::Y);
                     Matrix4f matrix = ToMatrix(quat);
                     Vector3f tangent = TransformDirection(matrix, helpVector);
-                    
-                    builder.WriteFullVertex(x, y, z,
-                                          x, y, z,  // normal same as position for sphere
-                                          tangent.x, tangent.y, tangent.z,
-                                          tex_x, tex_y);
+
+                    tangent_x = tangent.x;
+                    tangent_y = tangent.y;
+                    tangent_z = tangent.z;
                 }
-                else
-                {
-                    builder.WriteVertex(x, y, z);
-                    builder.WriteNormal(x, y, z);
-                    builder.WriteTexCoord(tex_x, tex_y);
-                }
+
+                // 无条件写入——WriteFullVertex 内部按 accessor 有效性跳过 tangent
+                builder.WriteFullVertex(x, y, z,
+                                      x, y, z,  // normal same as position for sphere
+                                      tangent_x, tangent_y, tangent_z,
+                                      tex_x, tex_y);
             }
         }
 
@@ -66,9 +91,7 @@ namespace hgl::graph::inline_geometry
         {
             const IndexType index_type=pc->GetIndexType();
 
-            if(index_type==IndexType::U16)IndexGenerator::CreateSphereIndices<uint16>(pc,numberParallels,numberSlices);else
-            if(index_type==IndexType::U32)IndexGenerator::CreateSphereIndices<uint32>(pc,numberParallels,numberSlices);else
-            if(index_type==IndexType::U8 )IndexGenerator::CreateSphereIndices<uint8 >(pc,numberParallels,numberSlices);else
+            if (index_type == IndexType::U32) IndexGenerator::CreateSphereIndices<uint32>(pc,numberParallels,numberSlices);else
                 return(nullptr);
         }
 
@@ -116,20 +139,21 @@ namespace hgl::graph::inline_geometry
                 const float y = sin(angleStep * (double) i) * cos(angleStep * (double) j);
                 const float z = cos(angleStep * (double) i);
 
-                // 法线（球面法线）
-                const float nx = +x;
-                const float ny = -y;
-                const float nz = +z;
-
-                // 纹理坐标
-                const float tex_x = (float) j / (float) numberSlices;
-                const float tex_y = 1.0f - (float) i / (float) numberParallels;
+                // 纹理坐标：Lambert Azimuthal 等面积方位投影（半球圆盘）
+                // 逆投影：x_2d = x / sqrt(1 + z), y_2d = y / sqrt(1 + z)
+                // 映射到 [0, 1]^2 贴图空间：
+                // u = x_2d * 0.5 + 0.5
+                // v = y_2d * 0.5 + 0.5
+                const float denom = 2.0f * sqrt(1.0f + z);
+                const float tex_x = (denom > 0.0f) ? (x / denom + 0.5f) : 0.5f;
+                const float tex_y = (denom > 0.0f) ? (y / denom + 0.5f) : 0.5f;
 
                 // 切线（使用四元数计算）
                 float tx = 0.0f, ty = 0.0f, tz = 0.0f;
                 if(builder.HasTangents())
                 {
-                    Quatf quat = RotationQuat(360.0f * tex_x, AxisVector::Y);
+                    const float azimuthAngle = 360.0f * (float) j / (float) numberSlices;
+                    Quatf quat = QuatFromAxisAngle(azimuthAngle, AxisVector::Y);
                     Matrix4f matrix = ToMatrix(quat);
                     Vector3f tangentVec = TransformDirection(matrix, helpVector);
                     tx = tangentVec.x;
@@ -137,19 +161,13 @@ namespace hgl::graph::inline_geometry
                     tz = tangentVec.z;
                 }
 
-                builder.WriteFullVertex(x, y, z, nx, ny, nz, tx, ty, tz, tex_x, tex_y);
+                builder.WriteFullVertex(x, y, z, x, y, z, tx, ty, tz, tex_x, tex_y);
             }
         }
 
         // 8. 生成索引
         const IndexType index_type = pc->GetIndexType();
-        if(index_type == IndexType::U16)
-            IndexGenerator::CreateSphereIndices<uint16>(pc, numberParallels, numberSlices);
-        else if(index_type == IndexType::U32)
-            IndexGenerator::CreateSphereIndices<uint32>(pc, numberParallels, numberSlices);
-        else if(index_type == IndexType::U8)
-            IndexGenerator::CreateSphereIndices<uint8>(pc, numberParallels, numberSlices);
-        else
+        if (index_type == IndexType::U32) IndexGenerator::CreateSphereIndices<uint32>(pc, numberParallels, numberSlices);else
             return nullptr;
 
         // 9. 创建几何体并设置包围体（半球）
@@ -221,7 +239,7 @@ namespace hgl::graph::inline_geometry
                 float tx = 0.0f, ty = 0.0f, tz = 0.0f;
                 if(builder.HasTangents())
                 {
-                    Quatf quat = RotationQuat(360.0f * s, AxisVector::Z);
+                    Quatf quat = QuatFromAxisAngle(360.0f * s, AxisVector::Z);
                     Matrix4f matrix = ToMatrix(quat);
                     Vector3f tangentVec = TransformDirection(matrix, helpVector);
                     tx = tangentVec.x;
@@ -239,13 +257,7 @@ namespace hgl::graph::inline_geometry
 
         // 9. 生成索引
         const IndexType index_type = pc->GetIndexType();
-        if(index_type == IndexType::U16)
-            IndexGenerator::CreateTorusIndices<uint16>(pc, tci->numberSlices, tci->numberStacks);
-        else if(index_type == IndexType::U32)
-            IndexGenerator::CreateTorusIndices<uint32>(pc, tci->numberSlices, tci->numberStacks);
-        else if(index_type == IndexType::U8)
-            IndexGenerator::CreateTorusIndices<uint8>(pc, tci->numberSlices, tci->numberStacks);
-        else
+        if (index_type == IndexType::U32) IndexGenerator::CreateTorusIndices<uint32>(pc, tci->numberSlices, tci->numberStacks);else
             return nullptr;
 
         // 10. 创建几何体并设置包围体

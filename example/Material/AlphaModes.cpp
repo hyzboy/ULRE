@@ -1,0 +1,398 @@
+// 该范例用 CUBE 演示四种 alpha 呈现方式。有效 alpha = **材质指定比例 × 纹理采样**：
+//   · 比例 = 材质行 `PBRSurfaceRow.base_color.a`（列 = 档位 100/85/70/55/40/25/10%，步长 −15%）
+//   · 采样 = opacity_mask（这里就用同一张单通道 gradient：逐像素 alpha 图案）
+// ⇒ 同一列内 alpha 随纹理明暗起伏，列间整体被比例缩放（低档位整格趋于透/空）。
+// 引擎侧（2026-10-05）：`EvalMaterialAlpha` 由「只读 opacity_mask」改为
+// `base_color.a × opacity_mask.r`——`.a` 此前对 Lit 完全无效，现给它「混合比例」的正当语义；
+// 既有材质 `.a` 全为 1.0 ⇒ 行为中性。
+//   · Opaque      —— 完全忽略 alpha（实心）
+//   · AlphaBlend  —— 标准 alpha 混合（blend_src=SRC_ALPHA / blend_dst=ONE_MINUS_SRC_ALPHA）：
+//                    平滑透色，不做丢弃
+//   · AlphaTest   —— 固定阈值（alpha_cutoff）硬边丢弃：alpha < 阈值 ⇒ discard（边缘是硬的）
+//   · AlphaDither —— HGL_ALPHA_DITHER：按 alpha 与**逐像素**位置阈值 discard
+//                    （用 dither 模拟 alpha_blend，顺序无关、留在不透明 pass）
+// 四者对比（列 = 100→10%）：Opaque 全部一样实心 / AlphaBlend 逐级变透 /
+// AlphaTest 阈值 0.5 ⇒ 前 4 档保留、后 3 档整块消失（硬边）/ AlphaDither 逐级变稀疏
+//（**存活比例 ≈ alpha** ⇒ 空洞比例 ≈ 1−alpha：0/15/30/45/60/75/90%）。
+//
+// 引擎侧前提（2026-10-05 落地）：AlphaBlend 只有在**曲面 alpha 写进片元输出**时才生效
+//（blend 因子 SRC_ALPHA 取输出 alpha）。前向片元模板此前恒写光照 alpha（= 1）⇒ blend 空转；
+// 现由 `#define HGL_ALPHA_OUTPUT`（composer 在 alpha_blend 时注入）
+// 分支改写成 `WriteMaterialOutput(vec4(rgb, EvalAlpha(...)))`。
+//
+// 布局：横向 7 列 = alpha 档位 100% → 10%（步长 −15%）；
+//       纵向 4 行 = 四种方式（自上而下 Opaque / AlphaBlend / AlphaTest / AlphaDither）。
+//
+// alpha 真值 = `base_color.a`（该列比例）× `opacity_mask.r`（纹理图案）——见
+// pbr_surface_source.glsl 的 EvalMaterialAlpha。颜色侧绑同一张单通道 gradient
+//（BC4 只有 R 通道 ⇒ 采样得 (r,0,0,1) ⇒ 红调渐变）⇒ 每格都能看到纹理，
+// 列间只差比例、列内 alpha 随纹理起伏。
+//
+// 顺带是本引擎"批从哪来"的实测点：Opaque 与 AlphaBlend 的 recipe 只差 pipeline 配置
+//（alpha_blend 在 EDS 下是**动态状态**，见 VKCommandBufferRender.cpp 的
+// cmd_set_color_blend_enable）⇒ 预计**同批**；Dither 改的是生成 GLSL（#define
+// HGL_ALPHA_DITHER）⇒ 不同 shader program ⇒ **单独一批**。配合 GPU 剔除接管
+// 接管已强制（A6-d T2）⇒ 日志里可直接看 batches=x/y 验证。
+//
+// env（全部默认关 ⇒ 基线 = 纯 CPU 账、无剔除）：
+//   AM_PARTIAL=1  A3 台架：把 Opaque 行最后一格改成**独立 program**
+//                 （billboard 顶点节点 ⇒ 自成一批）⇒ 接管须能处理「多批异 program」
+   //                 ⇒ 期望 ENGAGED batches=5/5（全量）：④ 条已删（2026-10-05）该批不再被挡；「部分接管」判据改由 A4 批数超限覆盖
+//   AM_FRAMES=N   跑 N 帧后退出（CI / 性能对照）
+//   AM_DUMP=<tag> 帧 8 帧内回读落原始字节后退出（像素判据）
+//   AM_YAW/AM_PITCH/AM_DIST/AM_TX/AM_TY/AM_TZ  相机覆盖
+
+#include<hgl/framework/WorkManager.h>
+#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/graph/geo/InlineGeometry.h>
+#include<hgl/graph/geo/GeometryVertexFormat.h>
+#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/mtl/MaterialResolver.h>
+#include<hgl/color/Color.h>
+
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
+#include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/systems/tick/CameraSystem.h>
+#include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
+#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/vk/VKTextureReadback.h>
+#include "../Shared/ExampleAppBase.h"
+#include<hgl/time/Time.h>
+
+#include<glm/glm.hpp>
+#include<memory>
+#include<cstdio>
+#include<cstdlib>
+#include<cstring>
+
+using namespace hgl;
+using namespace hgl::graph;
+using namespace hgl::ecs;
+
+namespace
+{
+    GeometryVertexFormat CreateStandardGeometryVertexFormat()
+    {
+        GeometryVertexFormat gvf{
+            {VertexSemantic::Position, VF_V3F},
+            {VertexSemantic::TexCoord, VF_V2F},
+            {VertexSemantic::Normal,   VF_V3F},
+        };
+        return gvf;
+    }
+
+    constexpr uint ALPHA_STEPS = 7;           // 横向：7 档固定 alpha
+    constexpr uint MODE_ROWS   = 4;           // 纵向：Opaque / AlphaBlend / AlphaTest / AlphaDither
+    constexpr uint ITEM_COUNT  = ALPHA_STEPS * MODE_ROWS;
+
+    constexpr float ITEM_SPACING = 3.2f;
+    constexpr float ROW_SPACING  = 3.2f;
+    constexpr float CUBE_SCALE   = 1.25f;
+
+    // 每列 alpha：100% → 10%，步长 −15%（1.00 0.85 0.70 0.55 0.40 0.25 0.10）
+    constexpr float ALPHA_STEP_DELTA = 0.15f;
+    constexpr float AlphaAt(const uint column)
+    {
+        return 1.0f - ALPHA_STEP_DELTA * float(column);
+    }
+
+    // 颜色/图案纹理（所有格共用一张；单通道 BC4 ⇒ 采样 (r,0,0,1)）：
+    // 既作 base_color（可见图案），也作 opacity_mask（逐像素 alpha 图案）。
+    // 绑定写在 AlphaModes.LitOpaque.recipe.toml 的 `[[textures]]` 里。
+
+    const char * MODE_NAME[MODE_ROWS] = { "Opaque", "AlphaBlend", "AlphaTest", "AlphaDither" };
+
+    // AlphaTest 用的**固定**阈值（与 dither 的逐像素阈值形成对照：硬边 vs 噪点）
+    constexpr float ALPHA_TEST_CUTOFF = 0.5f;
+}
+
+namespace
+{
+    // 材质数据行的唯一来源：一个 URI + 行号，材质数值全部在块文件里
+    constexpr char MATERIAL_DATA_URI[] =
+        "mtldata:pack(ShaderLibrary):asset/material_data/alpha_modes";
+    constexpr uint32_t MATERIAL_DATA_ROW = 0;
+}
+
+class AlphaModesApp : public ulre_example::ExampleAppBase
+{
+public:
+
+    AlphaModesApp()
+    {
+        SetupExampleConfig({
+            "AM",
+            "amdump",
+            "AMSELF",
+            8,
+            8,
+            { 1280, 720, 0, 2, 0x2fe87b15ee8b8a16ull }
+        });
+    }
+
+private:
+
+    ECSContext *  ecs_world     = nullptr;
+    Entity *      camera_entity = nullptr;
+
+    // 一份基础配方 + 三种变体（第一种 = 基础配方本身）
+    graph::mtl::MaterialRecipe opaque_recipe{};
+    graph::mtl::MaterialRecipe blend_recipe{};
+    graph::mtl::MaterialRecipe alpha_test_recipe{};
+    graph::mtl::MaterialRecipe dither_recipe{};
+
+    // A3（AM_PARTIAL=1）：**独立 program** 配方：Lit + billboard 顶点节点 ⇒ 自成一批
+    graph::mtl::MaterialRecipe partial_recipe{};
+    PrimitiveAsset partial_asset{};
+    bool partial_enabled = false;
+
+    // 一份几何（CUBE）+ 三个 PrimitiveAsset（同一几何、三种 alpha 方式）
+    Geometry *      cube_geometry = nullptr;
+    PrimitiveAsset  mode_asset[MODE_ROWS]{};
+
+    graph::GlobalSSBOBinding surface_rows[MODE_ROWS][ALPHA_STEPS]{};
+
+    hgl::ecs::TransformAccessor item_transforms[MODE_ROWS][ALPHA_STEPS]{};
+
+private:
+
+    bool InitMaterial()
+    {
+        // 基础配方：Lit，实心（Opaque 就是它）。五种模式的纹理都来自 Opaque 配方，
+        // 变体只声明 parent 与自己的 render_state ⇒ 这里不再 AddTexture。
+        const mtl::MaterialRecipe *opaque_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitOpaque");
+        const mtl::MaterialRecipe *blend_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaBlend");
+        const mtl::MaterialRecipe *alpha_test_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaTest");
+        const mtl::MaterialRecipe *dither_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaDither");
+        if (!opaque_loaded || !blend_loaded || !alpha_test_loaded || !dither_loaded)
+            return false;
+        opaque_recipe = *opaque_loaded;
+        blend_recipe = *blend_loaded;
+        alpha_test_recipe = *alpha_test_loaded;
+        dither_recipe = *dither_loaded;
+
+        // A3（AM_PARTIAL=1）：Lit + **不同顶点节点**（billboard）⇒ 不同 shader program
+        // ⇒ 自成一批（接管须能处理多批异 program）。⚠ 2026-10-05：④「实例化项」类项已整体删除（无真实使用者）⇒ 该批不再被 guard 挡住 ⇒ A3 现为全量接管 5/5；「部分接管」判据改由 A4 批数超限（CV_STRESS=260）覆盖。
+        partial_enabled = (getenv("AM_PARTIAL") != nullptr);
+
+        if (partial_enabled)
+        {
+            const mtl::MaterialRecipe *partial_loaded =
+                GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitOpaqueBillboard");
+            if (!partial_loaded)
+                return false;
+            partial_recipe = *partial_loaded;
+
+            printf("[A3] AM_PARTIAL=1：Opaque 行最后一格改走第二套配方（Lit + billboard 顶点节点）"
+                   "⇒ 自成一批（异 program），接管须能处理多批异 program"
+                   "⇒ 期望 ENGAGED batches=5/5（全量）\n");
+        }
+
+        // 纹理是材质原型固有属性 ⇒ 已在配方文件里各声明一次（同一张 gradient 同时喂两个
+        // 槽位，有效 alpha = 材质行 base_color.a × opacity_mask 采样）。
+        // 采样器由 Bindless 预设统一管理，材质侧不再创建/传递 Sampler。
+
+        return true;
+    }
+
+    bool CreateSurfaceRows()
+    {
+        graph::GlobalSSBOBinding first{};
+        if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
+            return false;
+
+        // 行序 == 文件行序（row-major：模式行 × alpha 档）：基行 + row * ALPHA_STEPS + col。
+        // 每行 base_color = 白 + 该档 alpha（数值全在块文件里）
+        for (uint row = 0; row < MODE_ROWS; ++row)
+            for (uint col = 0; col < ALPHA_STEPS; ++col)
+                surface_rows[row][col] = first.RowOffset(row * ALPHA_STEPS + col);
+
+        return true;
+    }
+
+    bool CreateCubeGeometry()
+    {
+        using namespace inline_geometry;
+
+        auto* device           = GetDevice();
+
+        if (!device)
+            return false;
+
+        const GeometryVertexFormat geometry_vertex_format = CreateStandardGeometryVertexFormat();
+        cube_geometry = GetGeometry("geo:builtin:cube", &geometry_vertex_format);
+        if (!cube_geometry)
+            return false;
+
+        return true;
+    }
+
+    bool InitScene()
+    {
+        if (!(opaque_recipe.material_ssbo_binding = surface_rows[0][0]).IsValid())
+            return false;
+
+        blend_recipe.material_ssbo_binding      = opaque_recipe.material_ssbo_binding;
+        alpha_test_recipe.material_ssbo_binding = opaque_recipe.material_ssbo_binding;
+        dither_recipe.material_ssbo_binding     = opaque_recipe.material_ssbo_binding;
+
+        if (partial_enabled)
+            partial_recipe.material_ssbo_binding = opaque_recipe.material_ssbo_binding;
+
+        if (!CreateCubeGeometry())
+            return false;
+
+        mode_asset[0] = PrimitiveAsset(cube_geometry, &opaque_recipe,     PrimitiveType::Triangles);
+        mode_asset[1] = PrimitiveAsset(cube_geometry, &blend_recipe,      PrimitiveType::Triangles);
+        mode_asset[2] = PrimitiveAsset(cube_geometry, &alpha_test_recipe, PrimitiveType::Triangles);
+        mode_asset[3] = PrimitiveAsset(cube_geometry, &dither_recipe,     PrimitiveType::Triangles);
+
+        if (partial_enabled)
+            partial_asset = PrimitiveAsset(cube_geometry, &partial_recipe, PrimitiveType::Triangles);
+
+        const float offset_y = (ALPHA_STEPS - 1) * ITEM_SPACING * 0.5f;
+
+        for (uint row = 0; row < MODE_ROWS; ++row)
+        {
+            for (uint col = 0; col < ALPHA_STEPS; ++col)
+            {
+                char name[64];
+                snprintf(name, sizeof(name), "Cube_%s_A%u", MODE_NAME[row],
+                         uint(AlphaAt(col) * 100.0f + 0.5f));
+
+                Entity * e = ecs_world->CreateEntity<Entity>(name);
+
+                // ⚠ 世界 Z 轴向上（相机 forward.z=sin(pitch)、yaw 绕 Z）⇒ 横向摆 Y、纵向摆 Z；
+                // 且 yaw=0 时屏幕横向 = **−Y**（forward=+X、up=+Z ⇒ right=−Y）⇒ 用
+                // `offset_y − col*间距` 才能让画面**从左到右**依次是 100% → 10%。
+                const float y = offset_y - col * ITEM_SPACING;
+                const float z = float(MODE_ROWS - 1 - row) * ROW_SPACING
+                              - float(MODE_ROWS - 1) * 0.5f * ROW_SPACING;
+
+                auto transform = ecs_world->Spatial().GetTransform(
+                    ecs_world->Spatial().CreateTransform(e->GetEntityID(), Mobility::Static));
+                transform.SetLocalPosition(glm::vec3(0.0f, y, z));
+                transform.SetLocalRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                transform.SetLocalScale(glm::vec3(CUBE_SCALE, CUBE_SCALE, CUBE_SCALE));
+                transform.SetMobility(Mobility::Static);
+                item_transforms[row][col] = transform;
+
+                auto * geometry_data = e->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(e);
+                hgl::ecs::MaterialData * material_data = e->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(e);
+
+                // A3：Opaque 行最后一格 = 不可接管批的样本（独立 program）
+                const bool as_partial =
+                    partial_enabled && (row == 0) && (col == ALPHA_STEPS - 1);
+
+                geometry_data->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(
+                    geometry_data->GetOwnerID())->SetPrimitiveAsset(
+                        as_partial ? &partial_asset : &mode_asset[row]);
+
+                // 纹理（base_color + opacity_mask）已由配方声明，实体端不再重复绑定
+                hgl::ecs::MaterialData::MaterialDataAuthoringResource row_resource{};
+                row_resource = surface_rows[row][col];
+                material_data->SetDataResource(row_resource);
+
+            }
+        }
+
+        printf("[AlphaModes] %u CUBE = %u 列（alpha 档位 100%% → 10%%，步长 -15%%）× %u 行"
+               "（自上而下 %s / %s / %s / %s）\n"
+               "            有效 alpha = 材质行 base_color.a（该列比例）× opacity_mask 采样"
+               "（同一张 gradient）\n"
+               "            预期：AlphaBlend 逐级变透；AlphaTest(阈值 %.2f) 只保 100/85/70/55%%、"
+               "后三档整块消失；\n"
+               "                  AlphaDither 存活比例 ≈ alpha ⇒ 空洞 ≈ 0/15/30/45/60/75/90%%\n"
+               "            批预期：AlphaBlend 带 HGL_ALPHA_OUTPUT ⇒ 4 个 program ⇒ 4 个批\n",
+               ITEM_COUNT, ALPHA_STEPS, MODE_ROWS,
+               MODE_NAME[0], MODE_NAME[1], MODE_NAME[2], MODE_NAME[3],
+               double(ALPHA_TEST_CUTOFF));
+        fflush(stdout);
+
+        return true;
+    }
+
+    bool InitCamera()
+    {
+        if (!ecs_world || !ecs_world->EnsureCameraSystem())
+            return false;
+
+        camera_entity = ecs_world->CreateEntity<Entity>("MainCamera");
+        // 相机 = 世界级资源：经世界访问器创建/取回（实体只是宿主）
+        auto * camera = ecs_world->GetOrCreateCamera(camera_entity);
+
+        camera->control_mode = CameraControlMode::ViewModel;
+        camera->target       = math::Vector3f(0.0f, 0.0f, 0.0f);
+        camera->distance     = 23.0f;
+        camera->yaw          = 0.0f;
+        camera->pitch        = -8.0f;
+
+        if (const char * v = getenv("AM_YAW"))   camera->yaw      = (float)atof(v);
+        if (const char * v = getenv("AM_PITCH")) camera->pitch    = (float)atof(v);
+        if (const char * v = getenv("AM_DIST"))  camera->distance = (float)atof(v);
+        if (const char * v = getenv("AM_TX"))    camera->target.x = (float)atof(v);
+        if (const char * v = getenv("AM_TY"))    camera->target.y = (float)atof(v);
+        if (const char * v = getenv("AM_TZ"))    camera->target.z = (float)atof(v);
+
+        camera->is_main_camera = true;
+        camera->matrix_dirty   = true;
+        camera->viewport_info  = GetViewportInfo();
+
+        return true;
+    }
+
+    bool InitCull()
+    {
+        // GPU 剔除 **opt-in**（默认全关 = 纯 CPU 账基线）
+        auto gpu_cull = ecs_world->GetSystem<GPUCullSystem>();
+        if (!gpu_cull)
+        {
+            printf("[ERROR] InitCull: GPUCullSystem 未注册\n");
+            return false;
+        }
+
+        return true;
+    }
+
+public:
+
+    ~AlphaModesApp()
+    {
+        // cube_geometry 由 GeometryAssetRegistry 持有，此处不再 delete，也不交给 GeometryManager。
+    }
+
+    bool OnInit() override
+    {
+        // 背景用中灰蓝：AlphaBlend 的透色与 Dither 的镂空都能从背景反衬出来
+        //（纯黑背景上"混合=变暗"，差异远不如透出色差明显）
+        SetClearColor(Color4f(0.22f, 0.26f, 0.34f, 1.0f));
+
+        ecs_world = GetECSContext();
+        if (!ecs_world)
+        {
+            printf("[ERROR] Init: no ECSContext\n");
+            return false;
+        }
+
+        if (!InitMaterial())      return false;
+        if (!CreateSurfaceRows()) return false;
+        if (!InitScene())         return false;
+        if (!InitCamera())        return false;
+        if (!InitCull())          return false;
+
+        return true;
+    }
+};
+
+int os_main(int argc, os_char **argv)
+{
+    return RunFramework<AlphaModesApp>(
+        OS_TEXT("Cube x Gradient(BC4 single-channel) x Opaque / AlphaBlend / Dither"),
+        argc, argv, 1280, 720);
+}

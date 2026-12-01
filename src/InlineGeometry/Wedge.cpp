@@ -1,4 +1,4 @@
-// Wedge/triangular prism geometry generator for ULRE engine
+﻿// Wedge/triangular prism geometry generator for ULRE engine
 // Creates a wedge shape (half of a box with a sloped surface)
 
 #include "InlineGeometryCommon.h"
@@ -37,7 +37,7 @@ namespace hgl::graph::inline_geometry
             return nullptr;
 
         GeometryBuilder builder(pc);
-        
+
         if(!builder.IsValid())
             return nullptr;
 
@@ -45,7 +45,7 @@ namespace hgl::graph::inline_geometry
         {
             // Slope along X direction
             // Vertices: bottom 4 corners, top 2 corners (at x = -hw)
-            
+
             // Triangular face 1 (at -hd, facing -Y)
             builder.WriteFullVertex(-hw, -hd, -hh, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f);
             builder.WriteFullVertex( hw, -hd, -hh, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f);
@@ -76,52 +76,12 @@ namespace hgl::graph::inline_geometry
             float ny = 0.0f;
             float nz = width / sqrtf(width * width + height * height);
             float nzx = -height / sqrtf(width * width + height * height);
-            
+
             builder.WriteFullVertex( hw, -hd, -hh, nzx, 0.0f, nz, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f);
             builder.WriteFullVertex(-hw, -hd,  hh, nzx, 0.0f, nz, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f);
             builder.WriteFullVertex( hw,  hd, -hh, nzx, 0.0f, nz, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f);
             builder.WriteFullVertex(-hw,  hd,  hh, nzx, 0.0f, nz, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f);
         }
-        else
-        {
-            // Slope along Y direction
-            // Similar structure but rotated
-            
-            // Triangular face 1 (at -hw, facing -X)
-            builder.WriteFullVertex(-hw, -hd, -hh, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f);
-            builder.WriteFullVertex(-hw,  hd, -hh, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f);
-            builder.WriteFullVertex(-hw, -hd,  hh, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
-            builder.WriteFullVertex(-hw,  hd, -hh, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f);
-
-            // Triangular face 2 (at +hw, facing +X)
-            builder.WriteFullVertex( hw, -hd, -hh, 1.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f);
-            builder.WriteFullVertex( hw, -hd,  hh, 1.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 1.0f);
-            builder.WriteFullVertex( hw,  hd, -hh, 1.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f);
-            builder.WriteFullVertex( hw,  hd, -hh, 1.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f);
-
-            // Bottom face (facing -Z)
-            builder.WriteFullVertex(-hw, -hd, -hh, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-            builder.WriteFullVertex( hw, -hd, -hh, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f);
-            builder.WriteFullVertex( hw,  hd, -hh, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f);
-            builder.WriteFullVertex(-hw,  hd, -hh, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
-
-            // Back face (at -hd, facing -Y)
-            builder.WriteFullVertex(-hw, -hd, -hh, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-            builder.WriteFullVertex(-hw, -hd,  hh, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
-            builder.WriteFullVertex( hw, -hd,  hh, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f);
-            builder.WriteFullVertex( hw, -hd, -hh, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f);
-
-            // Sloped face
-            float nx = 0.0f;
-            float ny = -depth / sqrtf(depth * depth + height * height);
-            float nz = depth / sqrtf(depth * depth + height * height);
-            
-            builder.WriteFullVertex(-hw,  hd, -hh, nx, ny, nz, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-            builder.WriteFullVertex( hw,  hd, -hh, nx, ny, nz, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f);
-            builder.WriteFullVertex( hw, -hd,  hh, nx, ny, nz, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f);
-            builder.WriteFullVertex(-hw, -hd,  hh, nx, ny, nz, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
-        }
-
         // Generate indices
         const IndexType index_type = pc->GetIndexType();
 
@@ -148,25 +108,11 @@ namespace hgl::graph::inline_geometry
             *ip++ = 17; *ip++ = 19; *ip++ = 18;
         };
 
-        if(index_type == IndexType::U16)
-        {
-            IBTypeMap<uint16> ib(pc->GetIBMap());
-            uint16 *ip = ib;
-            generate_indices(ip);
-        }
-        else if(index_type == IndexType::U32)
-        {
-            IBTypeMap<uint32> ib(pc->GetIBMap());
+        if (index_type == IndexType::U32) {
+            auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
             generate_indices(ip);
-        }
-        else if(index_type == IndexType::U8)
-        {
-            IBTypeMap<uint8> ib(pc->GetIBMap());
-            uint8 *ip = ib;
-            generate_indices(ip);
-        }
-        else
+        }else
             return nullptr;
 
         return pc->CreateWithAABB(

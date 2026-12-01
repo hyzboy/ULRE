@@ -1,0 +1,308 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable
+
+#include "contract/engine_constants.glsl"
+#include "module/cull/cull_diagnostic_stage.glsl"
+
+#include "module/stage/stage_common_head.glsl"
+#include "module/stage/stage_common.glsl"
+#include "module/descriptor/ecs/entity_gpu.glsl"
+#include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
+#include "module/descriptor/ssbo/meshlet_bounds_row.glsl"
+#include "module/descriptor/ssbo/meshlet_work_item.glsl"
+#include "module/meshlet/meshlet_task_payload.glsl"
+#include "module/cull/hzb_cull.glsl"
+#include "module/cull/cull_diagnostic_record.glsl"
+
+layout(local_size_x = MESHLET_TASK_MAX_SURVIVORS) in;
+taskPayloadSharedEXT MeshletTaskPayload payload;
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshletWorkItemCountRef
+{
+    uint values[4];
+};
+
+shared uint meshlet_visible[MESHLET_TASK_MAX_SURVIVORS];
+
+void main()
+{
+    const MeshDrawCommand draw_command =
+        MeshDrawCommandsRef(pc_root.addr_batch_mesh_draw_params).cmds[gl_DrawID];
+    draw_params.first_instance = draw_command.first_instance;
+    const uint instance_row = gl_InstanceIndex;
+
+    uint64_t work_item_address = 0ul;
+    uint64_t work_item_count_address = 0ul;
+    uint64_t model_expansion_address = 0ul;
+    uint64_t camera_info_address = 0ul;
+    uint late_instance_sector_offset = 0u;
+    const bool late_stream =
+        (pc_root.draw_pass_flags & DRAW_PASS_FLAG_LATE_STREAM) != 0u;
+    if (pc_root.addr_world_addresses != 0ul)
+    {
+        WorldAddressesRef world =
+            WorldAddressesRef(pc_root.addr_world_addresses);
+        work_item_address = world.addr_meshlet_work_items;
+        work_item_count_address = world.addr_meshlet_work_item_count;
+        model_expansion_address = world.addr_model_expansion;
+        camera_info_address = world.addr_camera_info;
+    }
+    if (late_stream && model_expansion_address != 0ul)
+    {
+        const ModelExpansionArenaData arena =
+            ModelExpansionArenaRef(model_expansion_address).arena;
+        work_item_address = arena.late_meshlet_work_items_addr;
+        work_item_count_address = arena.late_meshlet_work_item_count_addr;
+        late_instance_sector_offset = arena.late_instance_sector_offset;
+    }
+
+    MeshletWorkItemData item =
+        MeshletWorkItemData(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    bool item_valid = false;
+    const uint work_item_row = late_stream
+                             ? instance_row - late_instance_sector_offset
+                             : instance_row;
+    if (work_item_address != 0ul && work_item_count_address != 0ul)
+    {
+        MeshletWorkItemCountRef counters =
+            MeshletWorkItemCountRef(work_item_count_address);
+        if (work_item_row < counters.values[2])
+        {
+            MeshletWorkItemBufferRef work_items =
+                MeshletWorkItemBufferRef(work_item_address);
+            item = work_items.rows[work_item_row];
+            item_valid = item.instance_row == instance_row
+                      && item.geometry_id == draw_command.geometry_id
+                      && item.meshlet_count != 0u;
+        }
+    }
+
+    const uint meshlet_local =
+        gl_WorkGroupID.x * MESHLET_TASK_MAX_SURVIVORS
+        + gl_LocalInvocationIndex;
+    bool visible = item_valid && meshlet_local < item.meshlet_count;
+    uint evaluated_stage_mask = 0u;
+    uint rejected_stage_mask = 0u;
+    HZBSphereTestDetails hzb_details =
+        HZBSphereTestDetails(0u, uvec4(0u), 1.0, 0.0, 0u);
+    if (visible)
+    {
+        const uint descriptor_row = item.meshlet_first + meshlet_local;
+        MeshletDescriptorBufferRef descriptors =
+            MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
+        MeshletBoundsBufferRef bounds =
+            MeshletBoundsBufferRef(global_addresses.addr_meshlet_bounds_pool);
+        const MeshletDescriptorData descriptor = descriptors.rows[descriptor_row];
+        const MeshletBoundsData bound = bounds.rows[descriptor.bounds_index];
+        const float local_radius = bound.center_radius.w;
+        vec3 hzb_world_center = bound.center_radius.xyz;
+        float hzb_world_radius = local_radius;
+        bool transform_available = false;
+        bool cull_bypass = false;
+        uint arena_flags = 0u;
+        mat4 transform_matrix = mat4(1.0);
+        if (model_expansion_address != 0ul)
+        {
+            const ModelExpansionArenaData arena =
+                ModelExpansionArenaRef(model_expansion_address).arena;
+            arena_flags = arena.flags;
+            const uint transform_instance_row =
+                late_stream
+                    ? instance_row - arena.late_instance_sector_offset
+                    : instance_row;
+            const uint transform_base_row =
+                late_stream ? arena.late_l2w_base_row : arena.l2w_base_row;
+            cull_bypass =
+                (arena.flags & MODEL_EXPANSION_FLAG_CULL_BYPASS) != 0u;
+            if (pc_root.addr_l2w != 0ul
+                && transform_instance_row < arena.l2w_row_capacity)
+            {
+                transform_matrix = LocalToWorldDataRef(pc_root.addr_l2w)
+                    .mats[transform_base_row + transform_instance_row];
+                transform_available = true;
+            }
+        }
+
+        if (transform_available)
+        {
+            const vec3 local_center = bound.center_radius.xyz;
+            const vec3 world_center =
+                (transform_matrix * vec4(local_center, 1.0)).xyz;
+            hzb_world_center = world_center;
+            if ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_WORLD_TRANSFORM) != 0u)
+                hzb_world_center += vec3(hzb_world_radius * 0.5, 0.0, 0.0);
+            const float matrix_norm = sqrt(
+                dot(transform_matrix[0].xyz, transform_matrix[0].xyz)
+                + dot(transform_matrix[1].xyz, transform_matrix[1].xyz)
+                + dot(transform_matrix[2].xyz, transform_matrix[2].xyz));
+            hzb_world_radius = local_radius * matrix_norm;
+        }
+        if ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_SHRINK_BOUNDS) != 0u)
+            hzb_world_radius *= 0.5;
+
+        const uint frustum_stage = CULL_DIAGNOSTIC_STAGE_S6_MESHLET_FRUSTUM;
+        if (!cull_bypass &&
+            cull_diagnostic_stage_active(arena_flags, frustum_stage) &&
+            local_radius >= 0.0 &&
+            camera_info_address != 0ul &&
+            transform_available &&
+            camera.frustum_planes[0].w >= 0.0)
+        {
+            evaluated_stage_mask |= 1u << frustum_stage;
+            for (uint plane_index = 0u; plane_index < 6u; ++plane_index)
+            {
+                const vec4 plane = camera.frustum_planes[plane_index];
+                if (dot(plane.xyz, hzb_world_center) + plane.w <= -hzb_world_radius)
+                {
+                    visible = false;
+                    rejected_stage_mask |= 1u << frustum_stage;
+                    break;
+                }
+            }
+        }
+
+        const uint cone_stage = CULL_DIAGNOSTIC_STAGE_S7_MESHLET_CONE;
+        if (visible &&
+            !cull_bypass &&
+            cull_diagnostic_stage_active(arena_flags, cone_stage) &&
+            transform_available &&
+            camera_info_address != 0ul &&
+            bound.cone_axis_cutoff_packed != 0u &&
+            (item.meshlet_flags
+                & MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING) != 0u)
+        {
+            const vec3 column0 = transform_matrix[0].xyz;
+            const vec3 column1 = transform_matrix[1].xyz;
+            const vec3 column2 = transform_matrix[2].xyz;
+            const float scale0 = length(column0);
+            const float scale1 = length(column1);
+            const float scale2 = length(column2);
+            const float scale_limit = 1e-3;
+            const float scale_reference = max(scale0, 1.0);
+            const bool uniform_scale =
+                scale0 > scale_limit &&
+                scale1 > scale_limit &&
+                scale2 > scale_limit &&
+                abs(scale0 - scale1) <= scale_limit * scale_reference &&
+                abs(scale0 - scale2) <= scale_limit * scale_reference;
+            const bool orthogonal =
+                abs(dot(column0, column1)) <= scale0 * scale1 * scale_limit &&
+                abs(dot(column0, column2)) <= scale0 * scale2 * scale_limit &&
+                abs(dot(column1, column2)) <= scale1 * scale2 * scale_limit;
+            const float determinant =
+                dot(column0, cross(column1, column2));
+
+            if (uniform_scale && orthogonal && determinant > 0.0)
+            {
+                evaluated_stage_mask |= 1u << cone_stage;
+                const uint packed = bound.cone_axis_cutoff_packed;
+                vec3 cone_axis;
+                cone_axis.x = float(int(int8_t((packed >> 0) & 255u))) / 127.0;
+                cone_axis.y = float(int(int8_t((packed >> 8) & 255u))) / 127.0;
+                cone_axis.z = float(int(int8_t((packed >> 16) & 255u))) / 127.0;
+                const int cutoff_s8 = int(int8_t((packed >> 24) & 255u));
+                const float cone_cutoff = float(cutoff_s8) / 127.0;
+                const vec3 local_apex = vec3(bound.cone_apex[0],
+                                              bound.cone_apex[1],
+                                              bound.cone_apex[2]);
+                const vec3 apex =
+                    (transform_matrix * vec4(local_apex, 1.0)).xyz;
+                cone_axis =
+                    normalize(mat3(transform_matrix) * cone_axis);
+                const vec3 view = normalize(apex - camera.camera_world_pos);
+                const bool cone_visible =
+                    ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_REVERSE_CONE) != 0u)
+                        ? dot(view, cone_axis) < cone_cutoff
+                        : dot(view, cone_axis) >= cone_cutoff;
+                if (cone_visible)
+                {
+                    visible = false;
+                    rejected_stage_mask |= 1u << cone_stage;
+                }
+            }
+        }
+
+        const uint hiz_stage = CULL_DIAGNOSTIC_STAGE_S8_MESHLET_HIZ;
+        if (visible
+            && !cull_bypass
+            && (pc_root.draw_pass_flags & DRAW_PASS_FLAG_ENABLE_MESHLET_HIZ) != 0u
+            && cull_diagnostic_stage_active(arena_flags, hiz_stage)
+            && world_addresses.addr_hzb_depth != 0ul
+            && world_addresses.hzb_mip_count != 0u)
+        {
+            evaluated_stage_mask |= 1u << hiz_stage;
+            if (!HZBTestSphereDetailed(
+                    world_addresses.addr_hzb_depth,
+                    world_addresses.hzb_width,
+                    world_addresses.hzb_height,
+                    world_addresses.hzb_mip_count,
+                    camera.vp,
+                    hzb_world_center,
+                    hzb_world_radius,
+                    vec2(world_addresses.hzb_width,
+                         world_addresses.hzb_height),
+                    camera.use_reversed_z != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_Z_COMPARISON) != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_HZB_MISS) != 0u,
+                    (arena_flags & MODEL_EXPANSION_FLAG_FAULT_FORCE_MIP0) != 0u,
+                    hzb_details))
+            {
+                visible = false;
+                rejected_stage_mask |= 1u << hiz_stage;
+            }
+        }
+
+        if (item_valid && meshlet_local < item.meshlet_count
+            && world_addresses.addr_entity_gpu != 0ul)
+        {
+            const EntityGPUData entity =
+                entity_gpu_rows[item.entity_index];
+            record_cull_diagnostic(
+                arena_flags,
+                CullDiagnosticGPURecordData(
+                    item.entity_index,
+                    entity.entity_generation,
+                    entity.model_template_id,
+                    item.part_row,
+                    item.geometry_id,
+                    evaluated_stage_mask,
+                    rejected_stage_mask,
+                    descriptor_row,
+                    hzb_details.mip,
+                    hzb_details.screen_texel_bounds.x,
+                    hzb_details.screen_texel_bounds.y,
+                    hzb_details.screen_texel_bounds.z,
+                    hzb_details.screen_texel_bounds.w,
+                    hzb_details.nearest_depth,
+                    hzb_details.extreme_depth,
+                    hzb_details.sampled));
+        }
+    }
+
+    meshlet_visible[gl_LocalInvocationIndex] = visible ? 1u : 0u;
+    barrier();
+
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        payload.base_work_item_id = instance_row;
+        payload.survivor_count = 0u;
+        payload.material_override_mask = 0u;
+
+        for (uint lane = 0u; lane < MESHLET_TASK_MAX_SURVIVORS; ++lane)
+        {
+            if (meshlet_visible[lane] == 0u)
+                continue;
+
+            const uint survivor = payload.survivor_count++;
+            payload.survivor_meshlet_indices[survivor] =
+                gl_WorkGroupID.x * MESHLET_TASK_MAX_SURVIVORS + lane;
+            payload.material_variants[survivor] = item.material_variant;
+            payload.meshlet_flags[survivor] = item.meshlet_flags;
+            if (item.material_variant != 0u)
+                payload.material_override_mask |= 1u << survivor;
+        }
+        EmitMeshTasksEXT(payload.survivor_count, 1u, 1u);
+    }
+}

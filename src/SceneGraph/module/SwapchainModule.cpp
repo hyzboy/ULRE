@@ -1,61 +1,82 @@
-﻿#include<hgl/graph/module/SwapchainModule.h>
+﻿#include<vulkan/vulkan.h>
+#include<hgl/graph/module/SwapchainModule.h>
+#include<hgl/graph/render/RenderTargetObserver.h>
 #include<hgl/graph/module/RenderPassManager.h>
 #include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/module/RenderTargetManager.h>
-#include<hgl/graph/VKDevice.h>
-#include<hgl/graph/VKSwapchain.h>
-#include<hgl/graph/VKDeviceAttribute.h>
-#include<hgl/graph/VKRenderTargetSwapchain.h>
-#include<hgl/graph/VKCommandBuffer.h>
-#include<hgl/graph/VKSemaphore.h>
-#include<hgl/graph/VKSurface.h>
+#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKSwapchain.h>
+#include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/VKRenderbufferInfo.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/vk/VKTextureCreateInfo.h>
+#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/vk/VKSemaphore.h>
+#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/VKFence.h>
+#include<hgl/vk/VKSurface.h>
+#include<hgl/Macro.h>
+#include<hgl/type/String.h>
+#include<hgl/common/DebugChannel.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
+
 namespace
 {
-    //VkExtent2D SwapchainExtentClamp(const VkSurfaceCapabilitiesKHR &surface_caps,const VkExtent2D &acquire_extent)
-    //{
-    //    VkExtent2D swapchain_extent;
-
-    //    swapchain_extent.width  =hgl_clamp(acquire_extent.width,    surface_caps.minImageExtent.width,  surface_caps.maxImageExtent.width   );
-    //    swapchain_extent.height =hgl_clamp(acquire_extent.height,   surface_caps.minImageExtent.height, surface_caps.maxImageExtent.height  );
-
-    //    return swapchain_extent;
-    //}
-
-    VkSwapchainKHR CreateVulkanSwapChain(const VulkanDevAttr *dev_attr)
+    VkSwapchainKHR CreateVulkanSwapChain(const VulkanDevAttr *dev_attr, const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE)
     {
-        VkSwapchainCreateInfoKHR swapchain_ci;
-
         uint32_t image_count;
 
         const auto &surface_caps=dev_attr->surface->GetCapabilities();
 
-        if(surface_caps.maxImageCount<3)
-            image_count=surface_caps.maxImageCount;
-        else
-        if(surface_caps.maxImageCount>3)
+        image_count=surface_caps.minImageCount;
+        if(image_count<3)
             image_count=3;
-        else
-            image_count=surface_caps.minImageCount;
 
-        swapchain_ci.sType                  =VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-        swapchain_ci.pNext                  =nullptr;
-        swapchain_ci.flags                  =0;
-        swapchain_ci.surface                =dev_attr->surface->GetSurface();
-        swapchain_ci.minImageCount          =image_count;
-        swapchain_ci.imageFormat            =dev_attr->surface_format.format;
-        swapchain_ci.imageColorSpace        =dev_attr->surface_format.colorSpace;
-        swapchain_ci.imageExtent            =surface_caps.currentExtent;
-        swapchain_ci.imageArrayLayers       =1;
-        swapchain_ci.imageUsage             =VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        swapchain_ci.queueFamilyIndexCount  =0;
-        swapchain_ci.pQueueFamilyIndices    =nullptr;
-        swapchain_ci.preTransform           =dev_attr->surface->GetPreTransform();
-        swapchain_ci.compositeAlpha         =dev_attr->surface->GetCompositeAlpha();
-        swapchain_ci.presentMode            =VK_PRESENT_MODE_FIFO_KHR;
-        swapchain_ci.clipped                =VK_TRUE;
-        swapchain_ci.oldSwapchain           =VK_NULL_HANDLE;
+        // maxImageCount == 0 means "no maximum" per Vulkan.
+        if(surface_caps.maxImageCount>0 && image_count>surface_caps.maxImageCount)
+            image_count=surface_caps.maxImageCount;
+
+        VkExtent2D actual_extent;
+        if(surface_caps.currentExtent.width != 0xFFFFFFFF && surface_caps.currentExtent.height != 0xFFFFFFFF
+           && surface_caps.currentExtent.width > 0 && surface_caps.currentExtent.height > 0)
+        {
+            actual_extent = surface_caps.currentExtent;
+        }
+        else
+        {
+            actual_extent = extent;
+        }
+
+        if(actual_extent.width < surface_caps.minImageExtent.width)
+            actual_extent.width = surface_caps.minImageExtent.width;
+        if(actual_extent.width > surface_caps.maxImageExtent.width)
+            actual_extent.width = surface_caps.maxImageExtent.width;
+        if(actual_extent.height < surface_caps.minImageExtent.height)
+            actual_extent.height = surface_caps.minImageExtent.height;
+        if(actual_extent.height > surface_caps.maxImageExtent.height)
+            actual_extent.height = surface_caps.maxImageExtent.height;
+
+        VkSwapchainCreateInfoKHR swapchain_ci{};
+        swapchain_ci.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+        swapchain_ci.pNext=nullptr;
+        swapchain_ci.flags=0;
+        swapchain_ci.surface=dev_attr->surface->GetSurface();
+        swapchain_ci.minImageCount=image_count;
+        swapchain_ci.imageFormat=dev_attr->surface_format.format;
+        swapchain_ci.imageColorSpace=dev_attr->surface_format.colorSpace;
+        swapchain_ci.imageExtent=actual_extent;
+        swapchain_ci.imageArrayLayers=1;
+        swapchain_ci.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        swapchain_ci.queueFamilyIndexCount=0;
+        swapchain_ci.pQueueFamilyIndices=nullptr;
+        swapchain_ci.preTransform=dev_attr->surface->GetPreTransform();
+        swapchain_ci.compositeAlpha=dev_attr->surface->GetCompositeAlpha();
+        swapchain_ci.presentMode=VK_PRESENT_MODE_FIFO_KHR;
+        swapchain_ci.clipped=VK_TRUE;
+        swapchain_ci.oldSwapchain=old_swapchain;
 
         if(surface_caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
             swapchain_ci.imageUsage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -63,18 +84,21 @@ namespace
         if(surface_caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_DST_BIT)
             swapchain_ci.imageUsage|=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
-        swapchain_ci.imageSharingMode = VkSharingMode(SharingMode::Exclusive);
+        swapchain_ci.imageSharingMode=VkSharingMode(SharingMode::Exclusive);
 
         VkSwapchainKHR swap_chain;
-        VkResult result;
+        VkResult result=vkCreateSwapchainKHR(dev_attr->device,&swapchain_ci,nullptr,&swap_chain);
 
-        result=vkCreateSwapchainKHR(dev_attr->device,&swapchain_ci,nullptr,&swap_chain);
+        if(result!=VK_SUCCESS && old_swapchain!=VK_NULL_HANDLE)
+        {
+            GLogWarning("vkCreateSwapchainKHR with oldSwapchain failed (result=%d), retrying with VK_NULL_HANDLE", (int)result);
+            swapchain_ci.oldSwapchain=VK_NULL_HANDLE;
+            result=vkCreateSwapchainKHR(dev_attr->device,&swapchain_ci,nullptr,&swap_chain);
+        }
 
         if(result!=VK_SUCCESS)
         {
-            //LogError(OS_TEXT("vkCreateSwapchainKHR failed, result = ")+OSString(result));
-//            os_err<<"vkCreateSwapchainKHR failed, result="<<result<<std::endl;
-
+            GLogError("vkCreateSwapchainKHR failed, result=",result);
             return(VK_NULL_HANDLE);
         }
 
@@ -89,47 +113,66 @@ namespace
 
 bool SwapchainModule::CreateSwapchainFBO(Swapchain *swapchain)
 {
-    if(vkGetSwapchainImagesKHR(swapchain->device,swapchain->swap_chain,&(swapchain->image_count),nullptr)!=VK_SUCCESS)
+
+    VkResult sc_result=vkGetSwapchainImagesKHR(swapchain->device,swapchain->swap_chain,&(swapchain->image_count),nullptr);
+    if(sc_result!=VK_SUCCESS)
+    {
+        LogError("vkGetSwapchainImagesKHR(count) failed, result=",sc_result);
         return(false);
+    }
 
     AutoDeleteArray<VkImage> sc_images(swapchain->image_count);
 
-    if(vkGetSwapchainImagesKHR(swapchain->device,swapchain->swap_chain,&(swapchain->image_count),sc_images)!=VK_SUCCESS)
+    sc_result=vkGetSwapchainImagesKHR(swapchain->device,swapchain->swap_chain,&(swapchain->image_count),sc_images);
+    if(sc_result!=VK_SUCCESS)
+    {
+        LogError("vkGetSwapchainImagesKHR(list) failed, result=",sc_result);
         return(false);
-    
-    swapchain->sc_image=new SwapchainImage[swapchain->image_count]();  // 使用 new[] 而不是 hgl_zero_new（因为有析构函数）
+    }
+
+    swapchain->sc_image=new SwapchainImage[swapchain->image_count]();
 
     AnsiString num_string;
     VulkanDevice *device=GetDevice();
     auto *dev_attr=GetDevAttr();
+    const VkImageUsageFlags color_usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+        |(dev_attr->surface->GetCapabilities().supportedUsageFlags
+          &(VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT));
+    VkFormatProperties depth_properties{};
+    vkGetPhysicalDeviceFormatProperties(dev_attr->physical_device->GetVulkanDevice(),
+                                        swapchain->depth_format,&depth_properties);
+    const bool depth_readback=ULRE_DEBUG_ON(DebugBridge)
+        && (depth_properties.optimalTilingFeatures&VK_FORMAT_FEATURE_TRANSFER_SRC_BIT);
 
     for(uint32_t i=0;i<swapchain->image_count;i++)
     {
-        swapchain->sc_image[i].color=tex_manager->CreateTexture2D(new SwapchainColorTextureCreateInfo(swapchain->surface_format.format,swapchain->extent,sc_images[i]));
+        num_string=AnsiString("SwapchainColor[")+AnsiString::numberOf(i)+"]";
+        U8String color_name=ToU8String(num_string);
+        swapchain->sc_image[i].color=tex_manager->CreateTexture2D(new SwapchainColorTextureCreateInfo(swapchain->surface_format.format,swapchain->extent,sc_images[i],color_name,color_usage));
 
         if(!swapchain->sc_image[i].color)
             return(false);
 
-        swapchain->sc_image[i].depth=tex_manager->CreateTexture2D(new SwapchainDepthTextureCreateInfo(swapchain->depth_format,swapchain->extent));
+        num_string=AnsiString("SwapchainDepth[")+AnsiString::numberOf(i)+"]";
+        U8String depth_name=ToU8String(num_string);
+        swapchain->sc_image[i].depth=tex_manager->CreateTexture2D(new SwapchainDepthTextureCreateInfo(swapchain->depth_format,swapchain->extent,depth_name,depth_readback));
 
         if(!swapchain->sc_image[i].depth)
             return(false);
 
-        swapchain->sc_image[i].fbo=rt_manager->CreateFBO(   sc_render_pass,
-                                                            swapchain->sc_image[i].color->GetImageView(),
-                                                            swapchain->sc_image[i].depth->GetImageView());
-        
-        AnsiString num_string=AnsiString::numberOf(i);
+        swapchain->sc_image[i].fbo=rt_manager->CreateFBO(sc_render_pass,
+                                                         swapchain->sc_image[i].color->GetImageView(),
+                                                         swapchain->sc_image[i].depth->GetImageView());
 
-        swapchain->sc_image[i].cmd_buf=device->CreateRenderCommandBuffer(AnsiString("Swapchain_RenderCmdBuffer_")+num_string);
+        AnsiString idx=AnsiString::numberOf(i);
+        swapchain->sc_image[i].cmd_buf=device->CreateRenderCommandBuffer(AnsiString("Swapchain_RenderCmdBuffer_")+idx);
 
     #ifdef _DEBUG
         if(dev_attr->debug_utils)
         {
-            dev_attr->debug_utils->SetTexture(swapchain->sc_image[i].color,"SwapchainColor_"+num_string);
-            dev_attr->debug_utils->SetTexture(swapchain->sc_image[i].depth,"SwapchainDepth_"+num_string);
-
-            dev_attr->debug_utils->SetFramebuffer(swapchain->sc_image[i].fbo->GetFramebuffer(),"SwapchainFBO_"+num_string);
+            dev_attr->debug_utils->SetTexture(swapchain->sc_image[i].color,"SwapchainColor_"+idx);
+            dev_attr->debug_utils->SetTexture(swapchain->sc_image[i].depth,"SwapchainDepth_"+idx);
+            dev_attr->debug_utils->SetFramebuffer(swapchain->sc_image[i].fbo->GetFramebuffer(),"SwapchainFBO_"+idx);
         }
     #endif//_DEBUG
     }
@@ -137,88 +180,146 @@ bool SwapchainModule::CreateSwapchainFBO(Swapchain *swapchain)
     return(true);
 }
 
-Swapchain *SwapchainModule::CreateSwapchain()
+Swapchain *SwapchainModule::CreateSwapchain(const VkExtent2D &extent, VkSwapchainKHR old_swapchain)
 {
     auto *dev_attr=GetDevAttr();
 
     if(!dev_attr)
+    {
+        LogError("dev_attr is null");
         return(nullptr);
+    }
 
     Swapchain *swapchain=new Swapchain;
 
     const auto &surface_caps=dev_attr->surface->GetCapabilities();
 
-    swapchain->device           =dev_attr->device;
-    swapchain->extent           =surface_caps.currentExtent;
-    swapchain->transform        =surface_caps.currentTransform;
-    swapchain->surface_format   =dev_attr->surface_format;
-    swapchain->depth_format     =dev_attr->physical_device->GetDepthFormat();
+    VkExtent2D actual_extent;
+    if(surface_caps.currentExtent.width != 0xFFFFFFFF && surface_caps.currentExtent.height != 0xFFFFFFFF
+       && surface_caps.currentExtent.width > 0 && surface_caps.currentExtent.height > 0)
+    {
+        actual_extent = surface_caps.currentExtent;
+    }
+    else
+    {
+        actual_extent = extent;
+    }
 
-    swapchain->swap_chain=CreateVulkanSwapChain(dev_attr);
+    if(actual_extent.width < surface_caps.minImageExtent.width)
+        actual_extent.width = surface_caps.minImageExtent.width;
+    if(actual_extent.width > surface_caps.maxImageExtent.width)
+        actual_extent.width = surface_caps.maxImageExtent.width;
+    if(actual_extent.height < surface_caps.minImageExtent.height)
+        actual_extent.height = surface_caps.minImageExtent.height;
+    if(actual_extent.height > surface_caps.maxImageExtent.height)
+        actual_extent.height = surface_caps.maxImageExtent.height;
+
+    swapchain->device=dev_attr->device;
+    swapchain->extent=actual_extent;
+    swapchain->transform=surface_caps.currentTransform;
+    swapchain->surface_format=dev_attr->surface_format;
+    swapchain->depth_format=dev_attr->physical_device->GetDepthFormat();
+
+    swapchain->swap_chain=CreateVulkanSwapChain(dev_attr, actual_extent, old_swapchain);
 
     if(swapchain->swap_chain)
     {
         if(CreateSwapchainFBO(swapchain))
             return swapchain;
+
+        LogError("CreateSwapchainFBO failed");
+    }
+    else
+    {
+        LogError("CreateVulkanSwapChain returned null");
     }
 
     delete swapchain;
-    swapchain=nullptr;
     return(nullptr);
 }
 
-namespace
+bool SwapchainModule::CreateSwapchainRenderTarget(const VkExtent2D &extent, SwapchainRenderTarget *inherit_from)
 {
-    struct SwapchainRenderTargetData:public RenderTargetData
-    {
-        void Clear() override
-        {
-            delete render_complete_semaphore;
-            delete queue;
+    if(!target_observer)
+        return(false);
 
-            delete[] color_textures;
-        }
-    };//
-}//namespace
+    VkSwapchainKHR old_sc = (inherit_from && inherit_from->GetSwapchain()) ? inherit_from->GetSwapchain()->swap_chain : VK_NULL_HANDLE;
 
-bool SwapchainModule::CreateSwapchainRenderTarget()
-{
-    Swapchain *swapchain=CreateSwapchain();
-
+    Swapchain *swapchain=CreateSwapchain(extent, old_sc);
     if(!swapchain)
         return(false);
 
     VulkanDevice *device=GetDevice();
+    const uint32_t count=swapchain->image_count;   // slot_count == image_count
 
-    SwapchainRenderTargetData *rtd_list=new SwapchainRenderTargetData[swapchain->image_count];
-    SwapchainRenderTargetData *rtd=rtd_list;
-
-    SwapchainImage *sc_image=swapchain->sc_image;
-
-    for(uint32_t i=0;i<swapchain->image_count;i++)
+    // 主帧的 per-frame 数据槽固定为 [0, HGL_FRAME_SLOT_MAIN)，离屏 RT 的槽带接在其上
+    // （见 RenderOptions.h）。image_count 超出即 fail-fast —— 静默重叠会让 prepass
+    // 写坏在途主帧的每帧数据（改造前正是靠 RenderTo 全槽排空兜住的隐患）。
+    if(count > HGL_FRAME_SLOT_MAIN)
     {
-        rtd->fbo                        =sc_image->fbo;
-        rtd->queue                      =device->CreateQueue(swapchain->image_count,false);
-        rtd->render_complete_semaphore  =device->CreateGPUSemaphore();
-
-        rtd->cmd_buf                    =sc_image->cmd_buf;
-
-        rtd->color_count                =1;
-        rtd->color_textures             =new Texture2D*[1];
-        rtd->color_textures[0]          =sc_image->color;
-        rtd->depth_texture              =sc_image->depth;
-
-        ++rtd;
-        ++sc_image;
+        LogError("[SwapchainModule] image_count=%u 超出主帧数据槽上限 %u —— "
+                 "请提高 HGL_FRAME_SLOT_MAIN / HGL_FRAME_SLOT_TOTAL",
+                 count, uint32_t(HGL_FRAME_SLOT_MAIN));
+        return(false);
     }
 
-    sc_render_target=new SwapchainRenderTarget( GetRenderFramework(),
-                                                swapchain,
-                                                device->CreateGPUSemaphore(),
-                                                rtd_list
-                                                );
+    SwapchainFrameSync *sync_slots=new SwapchainFrameSync[count];
+
+    for(uint32_t i=0;i<count;i++)
+    {
+        AnsiString idx=AnsiString::numberOf(i);
+        sync_slots[i].image_available=device->CreateGPUSemaphore("Swapchain:ImageAvailable["+idx+"]");
+        sync_slots[i].render_finished=device->CreateGPUSemaphore("Swapchain:RenderFinished["+idx+"]");
+        sync_slots[i].queue=device->CreateQueue("Swapchain:Queue["+idx+"]",
+                                                1,      // 1 fence per slot
+                                                false);
+    }
+
+    sc_render_target=new SwapchainRenderTarget(device,swapchain,sync_slots,count);
+    if(sc_render_target)
+        sc_render_target->SetUploadLaneProvider(tex_manager);
+
+    // resize 重建时从旧 RT 继承用户声明（clear_color / env_profile 唯一权威在 RT 上，
+    // 不继承的话窗口一缩放清屏色就会回到默认黑）
+    if(sc_render_target && inherit_from)
+    {
+        sc_render_target->SetClearColor(inherit_from->GetClearColor());
+        sc_render_target->SetEnvironmentProfile(inherit_from->GetEnvironmentProfile());
+    }
+
+    if(target_observer)
+        target_observer->OnSwapchainTargetChanged(sc_render_target);
 
     return true;
+}
+
+SwapchainModule::SwapchainModule(GraphicsContext *gc,RenderTargetObserver *observer,TextureManager *tm,RenderTargetManager *rtm,RenderPassManager *rpm)
+    :GraphModuleInherit<SwapchainModule,GraphModule>(gc,"SwapchainModule")
+{
+    tex_manager=tm;
+    rt_manager=rtm;
+    rp_manager=rpm;
+    target_observer=observer;
+
+    auto *dev_attr=GetDevAttr();
+
+    SwapchainRenderbufferInfo rbi(dev_attr->surface_format.format,dev_attr->physical_device->GetDepthFormat());
+    sc_render_pass=rp_manager->AcquireRenderPass(&rbi);
+
+#ifdef _DEBUG
+    if(dev_attr->debug_utils)
+        dev_attr->debug_utils->SetRenderPass(sc_render_pass->GetVkRenderPass(),"SwapchainRenderPass");
+#endif//_DEBUG
+
+    VkExtent2D init_extent = dev_attr->surface->GetCapabilities().currentExtent;
+    if(init_extent.width == 0xFFFFFFFF || init_extent.height == 0xFFFFFFFF || init_extent.width == 0 || init_extent.height == 0)
+    {
+        init_extent.width = 1280;
+        init_extent.height = 720;
+    }
+
+    if(!CreateSwapchainRenderTarget(init_extent))
+        LogError("SwapchainModule: CreateSwapchainRenderTarget failed");
 }
 
 SwapchainModule::~SwapchainModule()
@@ -226,68 +327,91 @@ SwapchainModule::~SwapchainModule()
     SAFE_CLEAR(sc_render_target);
 }
 
-SwapchainModule::SwapchainModule(RenderFramework *rf,TextureManager *tm,RenderTargetManager *rtm,RenderPassManager *rpm):GraphModuleInherit<SwapchainModule,GraphModule>(rf,"SwapchainModule")
+void SwapchainModule::Release()
 {
-    tex_manager=tm;
-    rt_manager=rtm;
-    rp_manager=rpm;
-    
-    auto *dev_attr=GetDevAttr();
-
-    SwapchainRenderbufferInfo rbi(dev_attr->surface_format.format,dev_attr->physical_device->GetDepthFormat());
-
-    sc_render_pass=rp_manager->AcquireRenderPass(&rbi);
-
-    #ifdef _DEBUG
+    if(sc_render_target)
     {
-        if(dev_attr->debug_utils)
-            dev_attr->debug_utils->SetRenderPass(sc_render_pass->GetVkRenderPass(),"SwapchainRenderPass");
+        SAFE_CLEAR(sc_render_target);
     }
-    #endif//_DEBUG
-
-    if(!CreateSwapchainRenderTarget())
-        return;
+    // sc_render_pass is managed by RenderPassManager, not deleted here
 }
 
 void SwapchainModule::OnResize(const VkExtent2D &extent)
 {
-    SAFE_CLEAR(sc_render_target)
+    LogInfo("SwapchainModule::OnResize: requested extent=%ux%u", extent.width, extent.height);
+
+    if(extent.width == 0 || extent.height == 0)
+        return;
+
+    if(target_observer)
+        target_observer->OnSwapchainTargetChanged(nullptr);
+
+    if(auto *device=GetDevice())
+        device->WaitIdle();
+
+    // 暂存旧 RT 供新 RT 继承声明值，新 RT 接好后再销毁
+    SwapchainRenderTarget *old_rt=sc_render_target;
+    sc_render_target=nullptr;
 
     VulkanSurface *surface=GetSurface();
+    if(!surface)
+    {
+        sc_render_target=old_rt;
+        if(target_observer)
+            target_observer->OnSwapchainTargetChanged(sc_render_target);
+        LogError("SwapchainModule::OnResize: surface is null");
+        return;
+    }
 
     surface->RefreshCaps();
 
-    CreateSwapchainRenderTarget();
+    const VkExtent2D &surface_extent=surface->GetCapabilities().currentExtent;
+    VkExtent2D target_extent = extent;
+    if(surface_extent.width != 0xFFFFFFFF && surface_extent.height != 0xFFFFFFFF
+       && surface_extent.width > 0 && surface_extent.height > 0)
+    {
+        target_extent = surface_extent;
+    }
+
+    if(target_extent.width == 0 || target_extent.height == 0)
+    {
+        sc_render_target=old_rt;
+        if(target_observer)
+            target_observer->OnSwapchainTargetChanged(sc_render_target);
+        LogWarning("SwapchainModule::OnResize: target extent is 0, skipping recreation");
+        return;
+    }
+
+    if(!CreateSwapchainRenderTarget(target_extent, old_rt))
+    {
+        // Keep the previous render target usable if the transient resize
+        // state does not allow a new Vulkan swapchain to be created yet.
+        sc_render_target=old_rt;
+        if(target_observer)
+            target_observer->OnSwapchainTargetChanged(sc_render_target);
+        LogError("SwapchainModule::OnResize: CreateSwapchainRenderTarget failed");
+        return;
+    }
+
+    LogInfo("SwapchainModule::OnResize: successfully recreated swapchain with extent=%ux%u", target_extent.width, target_extent.height);
+    SAFE_CLEAR(old_rt);
 }
-//
-//RenderCmdBuffer *SwapchainModule::BeginRender()
-//{
-//    return sc_render_target->AcquireNextImage();
-//}
-//
-//void SwapchainModule::EndRender()
-//{
-//    sc_render_target->Submit();
-//    sc_render_target->PresentBackbuffer();
-//    sc_render_target->WaitQueue();
-//    sc_render_target->WaitFence();
-//}
 
-        bool                    SwapchainModule::GetSwapchainSize(VkExtent2D *ext)const
-        {
-            if(!ext||!sc_render_target)
-                return(false);
+bool SwapchainModule::GetSwapchainSize(VkExtent2D *ext)const
+{
+    if(!ext||!sc_render_target)
+        return(false);
 
-            *ext=sc_render_target->GetExtent();
-            return(true);
-        }
-    
-        bool SwapchainModule::AcquireNextImage()const
-        {
-            if(!sc_render_target)
-                return(false);
+    *ext=sc_render_target->GetExtent();
+    return(true);
+}
 
-            return sc_render_target->NextFrame();
-        }
+bool SwapchainModule::AcquireNextImage()const
+{
+    if(!sc_render_target)
+        return(false);
 
-VK_NAMESPACE_END
+    return sc_render_target->NextFrame();
+}
+
+}//namespace hgl::graph

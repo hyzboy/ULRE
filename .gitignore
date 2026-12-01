@@ -16,5 +16,69 @@
 *.ninja
 *.check_cache
 /out
-src/ecs/test_ecs
 /.vscode
+CMakeFiles
+/build_new
+/build_test
+/other_engines
+/shadergen_materialpreset_dump
+/backup
+/build-feedback-cache
+/.hermes/
+
+# CMake 构建缓存（误提交清理）
+CMakeCache.txt
+/.cmake/
+.kateproject.build
+/.qoder
+/.zcode
+
+# ShaderGen 运行时 SPV 磁盘缓存（ShaderProgramManager 生成）
+shader-cache/
+/build-shellcheck
+/_build
+/.workbuddy
+/Tools
+/.ulre-captures/
+
+# 示例运行产物：帧内回读 dump —— 带 *_DUMP=<tag> / ATS_SELFCHECK 的示例跑一次就落仓根
+# ats_*=AlphaTestShadow lsdump_*=LoadScene pbrdump_*=PBRSpheres amdump_*=AlphaModes cvdump_*=CoverageVariants gcdump_*=GPUDrivenCull
+ats_*
+lsdump_*
+pbrdump_*
+amdump_*
+cvdump_*
+gcdump_*
+
+# 影子诊断 dump（ATS/CSM 每跑一次就重生成，故不再入库；Python 复算输入同源可复现）
+cascade_depth_*
+# PlaneGrid3D 台架（A6 内容线接管）的帧内回读 dump
+pgdump_*
+build_debugapi_release/
+# 无生成器形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=OFF）的验证构建树。
+# 由 scripts/ci/verify-release-form.ps1 生成；烘焙夹具落在已被忽略的 /build 下。
+/build_probe_nosg
+/tmp
+/Cache
+
+# 误入库的构建产物（2026-10 清理，防止再次误提交）
+# comp.spv：临时编译输出；DartConfiguration.tcl：CTest 生成
+*.spv
+DartConfiguration.tcl
+/bin/
+
+# 本地调试/测试残留（2026-11，只忽略不删除）
+# CTest 运行目录与漏网临时产物
+/Testing/
+/run_out.txt
+/run_err.txt
+/ulre_loadplan_test_tmp/
+/test_async.wav
+# 编辑器临时草稿
+/Untitled-1.md
+# 手工调试日志与截图归档
+/files/
+# 渲染分析产物（sync-baseline / hzb-acceptance / caf 运行日志）
+/.ulre-analysis/
+/caf_out.txt
+/cbdump_*.raw

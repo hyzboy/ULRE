@@ -1,0 +1,60 @@
+# CullAcceptanceFixture 专用材质数据块：8 行 PBRSurface。
+#
+# 背景（D1/U11 根因）：DebugViewPass::PrepareBatch 只接受 `PBRSurface` 材质行
+# （调试域着色器按 standard_opaque_bindings 的 32B/行 PBRSurface 布局原样读行），
+# 而示例共享块 `gpu_driven_cull` 是 `EmissiveSurface` ⇒ cull_identity 参考恒为
+# unsupported_scene_batch。为不把示例（帧摘要锚定 DebugNormal 画面）拖过边界，
+# 台架单独使用本块：行序与 TestColor[] 循环前 8 色一致，行内容对身份通道无影响
+# （identity 通道只写实例编号，不采样材质行）。
+
+schema = 1
+name = "cull_identity_pbr"
+target = "PBRSurface"
+
+[[rows]]
+base_color = [0.3019608, 0.30588236, 0.3254902, 1.0]
+metallic = 0.0
+roughness = 0.8
+normal_scale = 1.0
+
+[[rows]]
+base_color = [0.84313726, 0.827451, 0.78431374, 1.0]
+metallic = 0.0
+roughness = 0.8
+normal_scale = 1.0
+
+[[rows]]
+base_color = [0.8666667, 0.22352941, 0.30980393, 1.0]
+metallic = 0.0
+roughness = 0.8
+normal_scale = 1.0
+
+[[rows]]
+base_color = [0.4862745, 0.7490196, 0.105882354, 1.0]
+metallic = 0.0
+roughness = 0.8
+normal_scale = 1.0
+
+[[rows]]
+base_color = [0.20784314, 0.46666667, 0.8039216, 1.0]
+metallic = 0.0
+roughness = 0.8
+normal_scale = 1.0
+
+[[rows]]
+base_color = [1.0, 0.88235295, 0.20784314, 1.0]
+metallic = 0.0
+roughness = 0.8
+normal_scale = 1.0
+
+[[rows]]
+base_color = [1.0, 0.7176471, 0.77254903, 1.0]
+metallic = 0.0
+roughness = 0.8
+normal_scale = 1.0
+
+[[rows]]
+base_color = [0.5294118, 0.80784315, 0.92156863, 1.0]
+metallic = 0.0
+roughness = 0.8
+normal_scale = 1.0

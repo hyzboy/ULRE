@@ -1,0 +1,277 @@
+﻿#pragma once
+
+#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKRenderTargetData.h>
+#include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/VKDevice.h>
+
+namespace hgl::graph{
+
+/**
+ * 离屏（单帧）渲染目标
+ *
+ * 与 SwapchainRenderTarget 对称：
+ * - OffscreenRenderTarget —— 离屏纹理，由 RenderTargetManager 创建并持有
+ * - SwapchainRenderTarget —— 窗口交换链，由 SwapchainModule 创建
+ *
+ * 文件名原为 VKRenderTargetSingle.h，类名原为 RenderTarget；
+ * 标准化阶段 B 起统一为 OffscreenRenderTarget（旧名以别名形式保留，见 VK.h）。
+ */
+class OffscreenRenderTarget:public IRenderTarget
+{
+    RenderTargetData *data;
+    uint64_t debug_capture_target=0;
+    uint64_t debug_capture_frame=0;
+    bool debug_recording=false;
+    bool debug_recorded=false;
+    bool debug_managed_pass=false;
+    bool debug_managed_opt_in=false;
+    float debug_clear_depth=0.0f;
+
+protected:
+
+    friend class SwapchainModule;
+    friend class RenderTargetManager;
+
+    OffscreenRenderTarget(RenderTargetData *rtd):IRenderTarget(rtd->device,rtd->fbo->GetExtent())
+    {
+        data=rtd;
+    }
+
+public:
+
+    virtual ~OffscreenRenderTarget() override
+    {
+        if(debug_capture_target)
+            DebugCaptureQueue::UnregisterTarget(debug_capture_target);
+        if(data)
+        {
+            data->Clear();
+            delete data;
+        }
+    }
+
+    void RegisterDebugCapture(const char *name=nullptr)
+    {
+        if(!debug_capture_target)
+            debug_capture_target=DebugCaptureQueue::RegisterTarget(
+                false,false,DebugCaptureQueue::Source::Offscreen,this,name);
+
+        DeclareDebugCaptureAttachments(debug_capture_target,debug_managed_opt_in);
+    }
+
+    /**
+     * 把本目标的真实附件事实登记到指定的捕获目标 id 上（批次 F）。
+     *
+     * 自持 id 的宿主（如 DebugViewPass 用 Source::DebugView 注册）不走
+     * RegisterDebugCapture，因此必须由这里补齐逐附件声明，否则多附件同帧
+     * 捕获组会被判为 attachment_capability_undeclared。
+     *
+     * @param target_id 已注册的捕获目标 id
+     * @param opt_in    该 id 的所有者是否已托管写与图形队列独占（决定 registered）
+     */
+    void DeclareDebugCaptureAttachments(uint64_t target_id,bool opt_in)
+    {
+        if(!target_id) return;
+        // 批次 D2：逐附件声明能力，附件数量不再作为"能否捕获"的判据。
+        // MRT 的多达 8 个颜色槽因此可以各自独立被抓取，而不再整体降级为不支持。
+        DebugCaptureQueue::AttachmentInfo colors[DebugCaptureQueue::kMaxColorAttachments]{};
+        const uint32_t count=GetColorCount()<DebugCaptureQueue::kMaxColorAttachments
+                            ?GetColorCount():DebugCaptureQueue::kMaxColorAttachments;
+        for(uint32_t i=0;i<count;++i)
+            FillDebugAttachment(colors[i],GetColorTexture(static_cast<int>(i)),true,opt_in);
+        DebugCaptureQueue::AttachmentInfo depth{};
+        FillDebugAttachment(depth,GetDepthTexture(),false,opt_in);
+        DebugCaptureQueue::SetAttachments(target_id,colors,count,&depth);
+    }
+
+    /// 把一个真实附件登记成捕获能力描述：事实（格式/尺寸/VkImage 身份）总是如实填写，
+    /// 未托管 opt-in 时 registered=false，请求侧据此拒绝，理由留在 unavailable_reason。
+    void FillDebugAttachment(DebugCaptureQueue::AttachmentInfo &info,Texture2D *texture,bool color,
+                             bool opt_in)
+    {
+        info=DebugCaptureQueue::AttachmentInfo{};
+        info.declared=true;
+
+        if(!texture)
+        {
+            info.unavailable_reason=color?"attachment_missing":"attachment_missing";
+            return;
+        }
+
+        const VkExtent3D *extent=texture->GetExtent();
+        info.image=texture->GetImage();
+        info.image_serial=0;      // 引擎未维护 image 版本计数，身份一律以 VkImage 句柄为准
+        info.format=texture->GetFormat();
+        info.aspect=texture->GetAspect();
+        info.width=extent?extent->width:0;
+        info.height=extent?extent->height:0;
+        info.row_pitch=info.width*DebugCaptureQueue::FormatPixelSize(info.format,color);
+
+        if(!opt_in)
+        {
+            info.unavailable_reason="capture_not_opt_in";
+            return;
+        }
+
+        info.transfer_src=(texture->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0;
+        info.format_supported=DebugCaptureQueue::SupportsFormat(
+            info.format,color?DebugCaptureQueue::Attachment::Color:DebugCaptureQueue::Attachment::Depth);
+        info.registered=info.transfer_src && info.format_supported && info.width && info.height;
+
+        if(!info.registered)
+            info.unavailable_reason=!info.transfer_src?"transfer_src_unavailable"
+                                :(!info.format_supported?"readback_unsupported":"attachment_unavailable");
+    }
+
+    bool HasDebugCapture() const { return debug_capture_target!=0; }
+    uint64_t GetDebugCaptureTargetID() const { return debug_capture_target; }
+
+    // The owner guarantees managed writes and graphics-queue-only access to these attachments.
+    void EnableManagedDebugCapture()
+    {
+        if(!debug_capture_target)
+            return;
+        debug_managed_opt_in=true;
+        RegisterDebugCapture();
+    }
+
+    Framebuffer *       GetFramebuffer      ()override{return data->fbo;}
+    RenderPass *        GetRenderPass       ()override{return data->fbo->GetRenderPass();}
+
+    uint32_t            GetColorCount       ()override{return data->color_count;}
+
+    bool                hasDepth            ()override{return data->depth_texture;}
+
+    Texture2D *         GetColorTexture     (const int index=0) override{return data->GetColorTexture(index);}
+    Texture2D *         GetDepthTexture     ()                  override{return data->depth_texture;}
+
+public: // Command Buffer
+
+    DeviceQueue *       GetQueue            ()override{return data ? data->GetQueue() : nullptr;}
+
+    /// 本 RT 的车道（离屏 pass 的完成时点，主帧提交 await 它）
+    Semaphore *         GetLane             ()override{return data ? data->GetLane() : nullptr;}
+    uint64_t            GetLaneValue        ()const override{return data ? data->GetLaneValue() : 0;}
+
+    RenderCmdBuffer *   GetRenderCmdBuffer  ()override{return data ? data->GetCmdBuffer() : nullptr;}
+
+    /// 提交：extra_waits 由调用方给出（主帧车道、上传完成等）
+    virtual bool        Submit              (const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count)override
+    {
+        // R3：离屏 RT 无 present，bool 即队列真实结果；结构化状态同步记账。
+        queue_submit_status = SyncSubmitStatus::NotSubmitted;
+
+        if(!data)
+            return(false);
+
+        if(!debug_recorded)
+        {
+            if(debug_capture_target)
+                DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
+            return false;
+        }
+        const bool submitted=data->Submit(extra_waits,extra_wait_count);
+        queue_submit_status = submitted ? SyncSubmitStatus::Submitted : SyncSubmitStatus::Failed;
+        if(debug_capture_target)
+        {
+            DeviceQueue *queue=data->GetQueue();
+            const bool same_queue=queue && data->device
+                && static_cast<VkQueue>(*queue)==data->device->GetGraphicsQueue();
+            // 每个已声明附件都要满足原来只作用于 color[0] 的"帧外可读"判据（批次 D2 扩到 MRT 全槽）
+            bool layouts=true;
+            const uint32_t layout_count=GetColorCount()<DebugCaptureQueue::kMaxColorAttachments
+                                       ?GetColorCount():DebugCaptureQueue::kMaxColorAttachments;
+            for(uint32_t i=0;i<layout_count && layouts;++i)
+            {
+                Texture2D *attachment=GetColorTexture(static_cast<int>(i));
+                layouts=!attachment || attachment->GetImageLayout()==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            if(layouts)
+            {
+                Texture2D *depth=GetDepthTexture();
+                layouts=!depth || depth->GetImageLayout()==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                             || depth->GetImageLayout()==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            }
+            if(!submitted || !debug_managed_opt_in || !debug_managed_pass || !same_queue
+               || !layouts || debug_capture_frame==UINT64_MAX)
+                DebugCaptureQueue::FailQueued(debug_capture_target,
+                    submitted?"frame_unavailable":"submission_failed");
+            else
+            {
+                ++debug_capture_frame;
+                DebugCaptureQueue::BeginFrame(debug_capture_target,debug_capture_frame);
+                DebugCaptureQueue::RecordDepthClear(debug_capture_target,hasDepth(),debug_clear_depth);
+                DebugCaptureQueue::Process(this,debug_capture_target,debug_capture_frame);
+            }
+        }
+        debug_recorded=false;
+        debug_managed_pass=false;
+        return submitted;
+    }
+
+    /// per-frame 数据槽号（L2W ring / CameraInfo 行 / Viewport 槽按它取号）
+    uint32_t            GetCurrentFrameIndex()const override{return data ? data->GetCurrentFrameIndex() : 0;}
+
+    /// per-frame 数据槽总数（全局，主帧 + 离屏共用一段索引空间）
+    uint32_t            GetFrameCount       ()const override{return data ? data->GetFrameCount() : 1;}
+
+    bool                WaitQueue           ()override
+    {
+        DeviceQueue *q = GetQueue();
+        return q ? q->WaitQueue() : false;
+    }
+
+    /// 全槽排空：等本 RT 所有在途槽完成（resize / 生命周期 / 帧间同步点用）。
+    /// 逐槽的复用等待在 RenderTargetData::BeginRender 内完成，无需调用方参与。
+    bool                WaitFence           ()override
+    {
+        if(!data || !data->queues)
+            return(false);
+
+        bool ok = true;
+        for(uint32_t i = 0; i < data->slot_count; i++)
+            if(data->queues[i] && !data->queues[i]->WaitLastSubmitFence())
+                ok = false;
+
+        return ok;
+    }
+
+public:
+
+    virtual RenderCmdBuffer *BeginRender()override
+    {
+        if(!data)
+            return(nullptr);
+
+        RenderCmdBuffer *cmd=data->BeginRender();
+        debug_recording=cmd!=nullptr;
+        debug_recorded=false;
+        debug_managed_pass=false;
+        if(!cmd && debug_capture_target)
+            DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
+        return cmd;
+    }
+
+    virtual void EndRender() override
+    {
+        if(!data)
+            return;
+
+        debug_recorded=debug_recording && data->EndRender();
+        if(!debug_recorded && debug_capture_target)
+            DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
+        else if(debug_capture_target && debug_managed_opt_in && !debug_managed_pass)
+            DebugCaptureQueue::FailQueued(debug_capture_target,"frame_unavailable");
+        debug_recording=false;
+    }
+
+    void MarkManagedCapturePass(bool safe,float clear_depth) override
+    {
+        debug_managed_pass=debug_recording && safe;
+        debug_clear_depth=clear_depth;
+    }
+    bool IsRenderRecordingValid() const override { return debug_recorded; }
+};//class OffscreenRenderTarget
+
+}//namespace hgl::graph

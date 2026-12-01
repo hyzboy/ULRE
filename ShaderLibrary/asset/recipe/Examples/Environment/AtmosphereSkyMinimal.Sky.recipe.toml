@@ -1,0 +1,7 @@
+schema = 1
+name = "AtmosphereSkyMinimal.Sky"
+domain = "Sky"
+
+[render_state.pipeline]
+cull_mode = "None"
+depth_write = false

@@ -1,4 +1,4 @@
-// Cross geometry generator for ULRE engine
+﻿// Cross geometry generator for ULRE engine
 // Creates a 3D cross/plus shape
 
 #include "InlineGeometryCommon.h"
@@ -19,7 +19,7 @@ namespace hgl::graph::inline_geometry
         const float horizontal_offset = cci->horizontal_offset;
 
         // Validate parameters
-        if(vertical_length <= 0.0f || horizontal_length <= 0.0f || 
+        if(vertical_length <= 0.0f || horizontal_length <= 0.0f ||
            thickness <= 0.0f || depth <= 0.0f)
             return nullptr;
 
@@ -29,7 +29,7 @@ namespace hgl::graph::inline_geometry
         // Cross is composed of two rectangular beams:
         // 1. Vertical beam: thickness x vertical_length x depth
         // 2. Horizontal beam: horizontal_length x thickness x depth
-        
+
         const float half_thickness = thickness * 0.5f;
         const float half_depth = depth * 0.5f;
         const float half_h_length = horizontal_length * 0.5f;
@@ -42,7 +42,7 @@ namespace hgl::graph::inline_geometry
 
         // Each beam is a box with 6 faces
         // We need to handle the intersection area specially
-        
+
         // For simplicity, generate two boxes and let them overlap
         // Vertical beam: 24 vertices (4 per face * 6 faces)
         // Horizontal beam: 24 vertices
@@ -56,7 +56,7 @@ namespace hgl::graph::inline_geometry
             return nullptr;
 
         GeometryBuilder builder(pc);
-        
+
         if(!builder.IsValid())
             return nullptr;
 
@@ -85,24 +85,6 @@ namespace hgl::graph::inline_geometry
                 builder.WriteFullVertex(x1, y1, z1, nx, ny, nz, tx, ty, tz, 1.0f, 0.0f);
                 builder.WriteFullVertex(x2, y2, z2, nx, ny, nz, tx, ty, tz, 1.0f, 1.0f);
                 builder.WriteFullVertex(x3, y3, z3, nx, ny, nz, tx, ty, tz, 0.0f, 1.0f);
-            }
-            else
-            {
-                builder.WriteVertex(x0, y0, z0);
-                builder.WriteNormal(nx, ny, nz);
-                builder.WriteTexCoord(0.0f, 0.0f);
-
-                builder.WriteVertex(x1, y1, z1);
-                builder.WriteNormal(nx, ny, nz);
-                builder.WriteTexCoord(1.0f, 0.0f);
-
-                builder.WriteVertex(x2, y2, z2);
-                builder.WriteNormal(nx, ny, nz);
-                builder.WriteTexCoord(1.0f, 1.0f);
-
-                builder.WriteVertex(x3, y3, z3);
-                builder.WriteNormal(nx, ny, nz);
-                builder.WriteTexCoord(0.0f, 1.0f);
             }
         };
 
@@ -147,7 +129,7 @@ namespace hgl::graph::inline_geometry
         // Generate indices for quads (2 triangles per quad, 6 quads per box, 2 boxes)
         {
             const IndexType index_type = pc->GetIndexType();
-            
+
             auto generate_indices = [&](auto *ip)
             {
                 for(uint box = 0; box < 2; box++)
@@ -168,25 +150,11 @@ namespace hgl::graph::inline_geometry
                 }
             };
 
-            if(index_type == IndexType::U16)
-            {
-                IBTypeMap<uint16> ib(pc->GetIBMap());
-                uint16 *ip = ib;
-                generate_indices(ip);
-            }
-            else if(index_type == IndexType::U32)
-            {
-                IBTypeMap<uint32> ib(pc->GetIBMap());
+            if (index_type == IndexType::U32) {
+                auto ib = pc->GetIndexAccessor<uint32>();
                 uint32 *ip = ib;
                 generate_indices(ip);
-            }
-            else if(index_type == IndexType::U8)
-            {
-                IBTypeMap<uint8> ib(pc->GetIBMap());
-                uint8 *ip = ib;
-                generate_indices(ip);
-            }
-            else
+            }else
                 return nullptr;
         }
 

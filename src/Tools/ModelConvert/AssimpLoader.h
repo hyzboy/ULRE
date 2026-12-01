@@ -3,13 +3,12 @@
 
 #include<hgl/math/Math.h>
 #include<hgl/type/List.h>
-#include<hgl/type/Map.h>
+#include<hgl/type/UnorderedMap.h>
 #include<hgl/type/StringList.h>
 #include<hgl/graph/VertexBuffer.h>
-#include<hgl/graph/SceneNode.h>
-#include<hgl/graph/NTB.h>
+#include<hgl/graph/mesh/NTB.h>
 //#include<hgl/graph/Material/Material.h>
-#include<hgl/graph/Mesh.h>
+#include<hgl/graph/mesh/Mesh.h>
 #include<hgl/io/FileOutputStream.h>
 #include<assimp/Importer.hpp>
 #include<assimp/scene.h>
@@ -18,7 +17,7 @@ using namespace hgl;
 using namespace hgl::graph;
 
 const Color4f pure_black_color(0,0,0,1);
-const Color4f pure_white_color(1,1,1,1); 
+const Color4f pure_white_color(1,1,1,1);
 
 class AssimpLoader
 {

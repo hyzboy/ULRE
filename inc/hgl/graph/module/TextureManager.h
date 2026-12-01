@@ -1,19 +1,33 @@
-#pragma once
+﻿#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
-#include<hgl/type/SortedSet.h>
+#include<hgl/type/OrderedSet.h>
+#include<hgl/type/BidirectionalMap.h>
 #include<hgl/type/IDName.h>
 #include<hgl/type/RectScope.h>
-#include<hgl/graph/ImageRegion.h>
-#include<hgl/graph/VKTexture.h>
+#include<hgl/graph/data/ImageRegion.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/graph/asset/TextureAsset.h>
+#include<hgl/graph/module/GpuUploadTask.h>
+#include<hgl/graph/module/GpuUploadQueue.h>
+#include<hgl/vk/UploadLaneProvider.h>
+#include<hgl/graph/module/TextureAssetTable.h>
+#include<hgl/type/ValueArray.h>
 
-VK_NAMESPACE_BEGIN
+namespace hgl::graph{
 
-GRAPH_MODULE_CLASS(TextureManager)
+// 公开签名里的 RectScope2ui 来自 CMMath；不要再依赖 ViewportInfo.h 的
+// `using namespace hgl::math` 传递可见性（契约层移走后该路径不再成立）。
+using namespace hgl::math;
+
+class BindlessTextureManager;
+
+GRAPH_MODULE_CLASS(TextureManager), public TextureOwner, public UploadLaneProvider
 {
     DeviceQueue *texture_queue=nullptr;
     TextureCmdBuffer *texture_cmd_buf=nullptr;
-    
+    GpuUploadQueue *upload_queue=nullptr;
+
 private:
 
     TextureID texture_serial=0;
@@ -22,25 +36,57 @@ private:
 
 private:
 
-    SortedSet<VkImage> image_set;
-    SortedSet<Texture *> texture_set;                                           ///<纹理合集
+    OrderedSet<VkImage> image_set;
+    OrderedSet<Texture *> texture_set;                                           ///<纹理合集
 
-    Map<TextureID,Texture *> texture_by_id;
-    Map<OSString,Texture *> texture_by_filename;
+    BidirectionalMap<TextureID,Texture *> texture_by_id;          ///< ID <-> Texture* 双向映射
+    BidirectionalMap<OSString,Texture *> texture_by_filename[2];       ///< 2D，按 auto_mipmaps 分别缓存
+    BidirectionalMap<OSString,Texture *> texture_cube_by_filename[2];  ///< Cube，按 auto_mipmaps 分别缓存
+
+    /// 纹理句柄表（**资产查找与 RenderTarget 绑定**域；不含纹理创建/上传）。
+    /// 按文件名 / 数组 URI / (target,attachment) 三种口径去重，明细见该类。
+    TextureAssetTable texture_asset_table{this};
+
+    struct PendingTextureDelete
+    {
+        Texture *texture=nullptr;
+        uint64_t retire_frame=0;
+    };
+    ValueArray<PendingTextureDelete> pending_texture_deletes_;
+    uint64_t texture_frame_serial_=0;
 
     const TextureID Add(Texture *);
-    const TextureID Add(Texture *,const OSString &);
+    const TextureID Add(Texture *,const OSString &,bool auto_mipmaps);
 
 public:
 
-    TextureManager(RenderFramework *rf);
+    TextureManager(GraphicsContext *gc);
     virtual ~TextureManager();
+
+    // ── TextureOwner（下层契约；见 inc/hgl/vk/VKTextureOwner.h）──
+
+    /// 设备句柄（与模块基类同名成员并存会歧义 ⇒ 契约用独立名字）
+    VkDevice GetOwnerVkDevice() const override { return GetVkDevice(); }
+
+    /// 纹理析构前：通知 bindless 经理 + 从本管理器的三张登记表注销
+    void OnTextureDestroying(Texture *texture) override;
+
+    /// 上传车道信号（下层契约；交换链提交期用它串起所有在飞 DMA 拷贝）
+    UploadLaneSignal GetUploadLaneSignal() const override;
 
     const VkFormatProperties GetFormatProperties(const VkFormat)const;
 
 public:     //Buffer
 
     DeviceBuffer *CreateTransferSourceBuffer(const VkDeviceSize,const void *data_ptr=nullptr);
+
+protected:
+
+    void OnGraphicsContextChanged(GraphicsContext *gc) override;
+
+private:
+
+    void EnsureTransferResources();
 
 private:     //Image
 
@@ -49,21 +95,21 @@ private:     //Image
 
 private:    //texture
 
-    bool CopyBufferToImage      (const CopyBufferToImageInfo *info,VkPipelineStageFlags destinationStage);
+    bool CopyBufferToImage      (const CopyBufferToImageInfo *info,VkPipelineStageFlags2 destinationStage);
 
-    bool CopyBufferToImage      (Texture *,DeviceBuffer *buf,const VkBufferImageCopy *,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags);//=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    bool CopyBufferToImage      (Texture *,VkBuffer buf,const VkBufferImageCopy *,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2);//=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
-    bool CopyBufferToImage2D    (Texture *tex,DeviceBuffer *buf,const VkBufferImageCopy *bic_list,const int bic_count,  VkPipelineStageFlags dstStage){return CopyBufferToImage(tex,buf,bic_list,   bic_count,  0,1,dstStage);}
-    bool CopyBufferToImage2D    (Texture *tex,DeviceBuffer *buf,const VkBufferImageCopy *bic,                           VkPipelineStageFlags dstStage){return CopyBufferToImage(tex,buf,bic,        1,          0,1,dstStage);}
+    bool CopyBufferToImage2D    (Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic_list,const int bic_count,  VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic_list,   bic_count,  0,1,dstStage);}
+    bool CopyBufferToImage2D    (Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic,                           VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic,        1,          0,1,dstStage);}
 
-    bool CopyBufferToImageCube  (Texture *tex,DeviceBuffer *buf,const VkBufferImageCopy *bic_list,const int bic_count,  VkPipelineStageFlags dstStage){return CopyBufferToImage(tex,buf,bic_list,   bic_count,  0,6,dstStage);}
-    bool CopyBufferToImageCube  (Texture *tex,DeviceBuffer *buf,const VkBufferImageCopy *bic,                           VkPipelineStageFlags dstStage){return CopyBufferToImage(tex,buf,bic,        1,          0,6,dstStage);}
+    bool CopyBufferToImageCube  (Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic_list,const int bic_count,  VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic_list,   bic_count,  0,6,dstStage);}
+    bool CopyBufferToImageCube  (Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic,                           VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic,        1,          0,6,dstStage);}
 
-    bool CommitTexture2D        (Texture2D *,DeviceBuffer *buf,VkPipelineStageFlags stage);
-    bool CommitTexture2DMipmaps (Texture2D *,DeviceBuffer *buf,const VkExtent3D &,uint32_t);
+    bool CommitTexture2D        (Texture2D *,VkBuffer buf,VkPipelineStageFlags2 stage);
+    bool CommitTexture2DMipmaps (Texture2D *,VkBuffer buf,const VkExtent3D &,uint32_t);
 
-    bool CommitTextureCube          (TextureCube *,DeviceBuffer *buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags stage);
-    bool CommitTextureCubeMipmaps   (TextureCube *,DeviceBuffer *buf,const VkExtent3D &,uint32_t);
+    bool CommitTextureCube          (TextureCube *,VkBuffer buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags2 stage);
+    bool CommitTextureCubeMipmaps   (TextureCube *,VkBuffer buf,const VkExtent3D &,uint32_t);
 
     bool SubmitTexture          (const VkCommandBuffer *cmd_bufs,const uint32_t count=1);           ///<提交纹理处理到队列
 
@@ -83,43 +129,138 @@ public: //Create/Chagne
 
     Texture2DArray *CreateTexture2DArray(TextureData *);
     Texture2DArray *CreateTexture2DArray(TextureCreateInfo *ci);
-    Texture2DArray *CreateTexture2DArray(const uint32_t w,const uint32_t h,const uint32 l,const VkFormat fmt,const bool mipmaps);
+    Texture2DArray *CreateTexture2DArray(const uint32_t w,const uint32_t h,const uint32 l,const VkFormat fmt,const uint32_t mip_levels=1);
 
     TextureCube *CreateTextureCube(TextureData *);
     TextureCube *CreateTextureCube(TextureCreateInfo *ci);
 
     void Clear(TextureCreateInfo *);
 
-    bool ChangeTexture2D(Texture2D *,DeviceBuffer *buf,                         const ArrayList<Image2DRegion> &,   VkPipelineStageFlags=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-    bool ChangeTexture2D(Texture2D *,DeviceBuffer *buf,                         const RectScope2ui &,               VkPipelineStageFlags=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-    bool ChangeTexture2D(Texture2D *,const void *data,const VkDeviceSize size,  const RectScope2ui &,               VkPipelineStageFlags=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2D(Texture2D *,DeviceBuffer *buf,                         const ValueArray<Image2DRegion> &,   VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2D(Texture2D *,DeviceBuffer *buf,                         const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2D(Texture2D *,const void *data,const VkDeviceSize size,  const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
-//    bool ChangeTexture2DArray(Texture2DArray *,DeviceBuffer *buf,             const ArrayList<Image2DRegion> &,  const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-    bool ChangeTexture2DArray(Texture2DArray *,DeviceBuffer *buf,                       const RectScope2ui &,         const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-    bool ChangeTexture2DArray(Texture2DArray *,const void *data,const VkDeviceSize size,const RectScope2ui &,         const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2DArray(Texture2DArray *,DeviceBuffer *buf,                       const RectScope2ui &,         const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+
+    /// 整条 mip 链逐层拷入（源 buffer 布局 = .Tex2D 文件内的 level0..level(n-1) 连续排列）
+    bool ChangeTexture2DArrayMipmaps(Texture2DArray *,DeviceBuffer *buf,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count=1,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
 public:
-
     void Release(Texture *);
-    void Destory(Texture *tex)
-    {
-        if(!tex)return;
+    void Destory(Texture *tex);
 
-        Release(tex);
-        delete tex;
-    }
+    void Release() override;
 
 public: // Load
 
     Texture2D *         LoadTexture2D(const OSString &,bool auto_mipmaps=false);
+    uint64_t            LoadTexture2DAsync(const OSString &filename,
+                                           bool auto_mipmaps = false,
+                                           UploadPriority priority = UploadPriority::Normal,
+                                           uint32_t bindless_handle = 0,
+                                           void (*callback)(GpuUploadTask *, void *) = nullptr,
+                                           void *user_data = nullptr);
     TextureCube *       LoadTextureCube(const OSString &,bool auto_mipmaps=false);
 
-    Texture2DArray *    CreateTexture2DArray(const AnsiString &name,const uint32_t width,const uint32_t height,const uint32_t layer,const VkFormat &fmt,bool auto_mipmaps=false);
+    Texture2DArray *    CreateTexture2DArray(const AnsiString &name,const uint32_t width,const uint32_t height,const uint32_t layer,const VkFormat &fmt,const uint32_t mip_levels=1);
     bool                LoadTexture2DArray(Texture2DArray *,const uint32_t layer,const OSString &);
+    bool                GenerateTexture2DArrayMipmaps(Texture2DArray *,const uint32_t layer);
 
-public: //TileData
+    /**
+     * @brief 按层装配规约建一张 2D 数组（同步完成装配并上传）。
+     *
+     * 尺寸/格式取自**第 0 层**，因此规约里不写；任一层失败整张数组作废（尺寸格式已定死，
+     * 缺层的采样结果不可信）。成功返回的数组已进 `texture_set`（由管理器拥有）。
+     */
+    Texture2DArray *    BuildTextureArray(const TextureArraySpec &spec);
+
+public: // Async Upload Queue
+
+    GpuUploadQueue *GetUploadQueue() { return upload_queue; }
+
+    uint64_t CreateTexture2DAsync(TextureCreateInfo *tci,
+                                 UploadPriority priority = UploadPriority::Normal,
+                                 uint32_t bindless_handle = 0,
+                                 void (*callback)(GpuUploadTask *, void *) = nullptr,
+                                 void *user_data = nullptr);
+
+    bool CancelUpload(uint64_t task_id);
+    UploadTaskState GetUploadState(uint64_t task_id);
+    void WaitUpload(uint64_t task_id);
+
+    void UpdateUploadQueue(BindlessTextureManager *bindless_mgr = nullptr);
+
+public: // TileData
 
     TileData *CreateTileData(const VkFormat video_format,const uint width,const uint height,const uint count);          ///<创建一个Tile数据集
 
+public: // TextureAsset
+
+    /**
+     * 取（无则建）文件名对应的纹理句柄。
+     *
+     * 同一个文件、来源类型和 mipmap 设置只创建一个句柄 ⇒ 多个材质
+     * 共享同一份「未加载 / 加载中 / 就绪」状态，也只会有一次读盘与一次上传。
+     * 返回的句柄**初始为 `MetaOnly`**（只有文件名），由 `TextureStreamingSystem`
+     * 驱动异步加载；也可以直接调用 `LoadPayload()` 走同步路径。
+     *
+     * 句柄归本表所有，调用方只持有裸观察指针（不要 delete）。
+     */
+    TextureAsset *CreateTextureAsset(const OSString &filename,bool auto_mipmaps=false);
+
+    /// 把一张已就绪的纹理包装成句柄（不入文件名去重表：按一次性句柄处理，仍归本表所有）
+    TextureAsset *WrapTextureAsset(Texture *texture);
+
+    /**
+     * 取（无则建）某个 RenderTarget 附件对应的纹理句柄（`rt:<target>[:<attachment>]`）。
+     *
+     * 与 `CreateTextureAsset` 共享同一张句柄表：材质侧写 `CreateTextureAsset(OS_TEXT("rt:GBuffer:depth"))`
+     * 与 `RenderTargetManager` 内部按 (target, attachment) 查找走的是**同一个句柄**，
+     * 因此附件重建后不需要任何一方重新装配材质。
+     */
+    TextureAsset *GetOrCreateRenderTargetAsset(const OSString &target,const OSString &attachment);
+
+    /**
+     * @brief 按层装配规约取/建一张 2D 数组句柄。
+     *
+     * 同一 URI 文本只建一个句柄；装配（读 TOML + 逐层上传）在**第一次调用时就完成**，
+     * 因此返回的句柄已经是 `Resident`。装配失败返回 `nullptr`（不建半成品句柄）。
+     */
+    TextureAsset *GetOrCreateTextureArrayAsset(const TextureURI &uri);
+
+    /// 按 (target, attachment) 查已有句柄（不做规范化，名字与 `RenderTargetDesc::name` 一致）
+    TextureAsset *FindRenderTargetAsset(const OSString &target,const OSString &attachment)const;
+
+    /// 附件纹理已创建/重建：绑定到所有相关句柄。返回绑定的句柄数。
+    int BindRenderTargetTextures(const OSString &target,Texture *texture,const OSString &attachment);
+
+    /// 附件纹理即将销毁：把所有相关句柄退回 `MetaOnly`
+    void UnbindRenderTargetTextures(const OSString &target);
+
+    /**
+     * 生产方声明「这个 RenderTarget 的内容已经画出来了」：把该目标下所有句柄的内容
+     * 就绪位置位。返回置位的句柄数（0 表示调用方还没建过句柄 —— 不是错误）。
+     *
+     * 幂等：重复调用不会重复置位。RT 重建会经 `UnbindRenderTargetTextures` 清零。
+     */
+    int MarkRenderTargetContentReady(const OSString &target);
+
+    /// 句柄表只读视图（流式系统逐帧扫描 `MetaOnly` 句柄用）
+    const ValueArray<TextureAsset *> &GetTextureAssets()const{return texture_asset_table.GetAssets();}
+
+    /**
+     * 按文件名查**已就绪**的纹理（`LoadTexture2D`/`LoadTextureCube` 用过的同一张）。
+
+     * 流式系统在发起读盘前先用它收敛：如果同步路径早已加载过同一个文件，
+     * 直接把那张纹理交给句柄，不重复读盘、不重复建纹理。
+     * 仅查找 2D 纹理，查找键与 `LoadTexture2D` 完全一致（原样比较，不做规范化），
+     * 保证「查得到」与「命中缓存」是同一个判据。
+     */
+    Texture *FindTextureByFilename(const OSString &filename,bool auto_mipmaps=false)const;
+
+    /// 流式加载完成后回填「文件名 → 纹理」，让后续 `LoadTexture2D` 命中同一张（不重复创建）。
+    /// 同文件名已映射到别的纹理时不覆盖（先到者优先），返回 false。
+    bool RegisterTextureFilename(const OSString &filename,Texture *texture,bool auto_mipmaps=false);
+
 };//class TextureManager
-VK_NAMESPACE_END
+}//namespace hgl::graph

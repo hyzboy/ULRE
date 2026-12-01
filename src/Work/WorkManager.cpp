@@ -1,119 +1,73 @@
-﻿#pragma once
-#include<hgl/WorkManager.h>
-#include<hgl/graph/VKRenderTargetSwapchain.h>
+#include<hgl/framework/WorkManager.h>
+#include<hgl/time/Time.h>
 
 namespace hgl
 {
-    void WorkManager::OnChangeWorkObject(WorkObject *old_work,WorkObject *new_work)
+    WorkManager::~WorkManager()
     {
-        cur_work_object = new_work;
-
-        if(cur_work_object)
-        {
-            // Notify change of active work object
-            cur_work_object->OnSceneRendererChange(render_framework,render_framework->GetDefaultSceneRenderer());
-        }
-        else
-        {
-
-        }
+        // WorkObject 所有权归创建方（RunFramework 的 delete wo / Qt 外壳），此处只解引用。
+        cur_work_object = nullptr;
     }
 
-    void WorkManager::Tick(WorkObject *wo)
+    void WorkManager::RunFrame(WorkObject *wo)
     {
-        double delta_time=cur_time-last_update_time;
+        if (!wo)
+            return;
 
-        if(delta_time>=frame_time)
-        {
-            last_update_time=cur_time;
+        if (!wo->GetECSContext())
+            return;
 
-            wo->Tick(delta_time);
-        }
-    }
+        cur_time = GetTimeSec();
 
-    void WorkManager::Render(WorkObject *wo)
-    {
+        // 更新节流：首帧 delta 为 0，其后按实际间隔累计。
         double delta_time;
-        bool can_render=wo->IsRenderDirty();
 
-        if(math::IsNearlyZero(last_render_time))
+        if (last_frame_time < 0)
         {
-            delta_time=0;
-            can_render=true;
+            delta_time = 0;
+            last_frame_time = cur_time;
         }
         else
+            delta_time = cur_time - last_frame_time;
+
+        if (delta_time >= frame_time)
         {
-            delta_time=cur_time-last_render_time;
+            last_frame_time = cur_time;
 
-            if(!can_render)
-                can_render=delta_time>=frame_time;
+            // wo->Tick 默认转发 ECSContext::Tick；子类覆写后须尾调基类。
+            wo->Tick(delta_time);
+
+            wo->GetECSContext()->Render(static_cast<float>(delta_time),
+                                        [wo](float dt){ wo->OnRenderPass(static_cast<double>(dt)); });
         }
-
-        if(can_render)
-        {
-            last_render_time=cur_time;
-            wo->Render(delta_time);
-        }
-    }
-
-    void SwapchainWorkManager::OnResize(uint w,uint h)
-    {
-        if(!cur_work_object)return;
-
-        VkExtent2D ext={w,h};
-
-        cur_work_object->OnSceneRendererChange(render_framework,render_framework->GetDefaultSceneRenderer());
-        cur_work_object->OnResize(ext);
-    }
-
-    void SwapchainWorkManager::Render(WorkObject *wo)
-    {
-        if(!swapchain_module->AcquireNextImage())
-            return;
-
-        graph::SwapchainRenderTarget *rt=swapchain_module->GetRenderTarget();
-
-        wo->MarkRenderDirty();      //临时的，未来会被更好的机制替代
-        WorkManager::Render(wo);
-
-        if(!rt)
-            return;
-
-        rt->WaitQueue();
-        rt->WaitFence();
     }
 
     void WorkManager::Run(WorkObject *wo)
     {
-        if(!wo)return;
-
-        OnChangeWorkObject(nullptr,wo);
-
-        if(!cur_work_object)
+        if (!wo)
             return;
 
-        last_update_time=last_render_time=0;
+        cur_work_object = wo;
+        last_frame_time = -1;
 
-        Window *win=render_framework->GetWindow();
-        graph::VulkanDevice *dev=render_framework->GetDevice();
+        Window *win = app_framework ? app_framework->GetWindow() : nullptr;
+        const bool has_window = win != nullptr;
 
-        while(!cur_work_object->IsDestroy())
+        while (!cur_work_object->IsDestroy())
         {
-            cur_time=GetTimeSec();
+            // 窗口最小化/隐藏时跳过整帧
+            if (!has_window || win->IsVisible())
+                RunFrame(cur_work_object);
 
-            render_framework->Tick();
-
-            if(cur_work_object->IsTickable())
-                Tick(cur_work_object);
-
-            if(win->IsVisible())//&&cur_work_object->IsRenderable())
+            if (has_window)
             {
-                Render(cur_work_object);
-                dev->WaitIdle();
+                if (!win->Update())
+                    break;
             }
-
-            if(!win->Update())
-                break;
+            else
+                SleepSecond(0.001);
         }
+
+        cur_work_object = nullptr;
     }
-}//namespcae hgl
+}//namespace hgl

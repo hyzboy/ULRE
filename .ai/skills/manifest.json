@@ -1,0 +1,134 @@
+{
+  "version": "1.0",
+  "name": "ECS Render System Skills",
+  "description": "Complete SKILL guide for adding new rendering components and systems to the ECS architecture",
+  "skills": [
+    {
+      "id": "add-render-component",
+      "name": "Add New Render Component",
+      "path": "SKILL_ADD_NEW_RENDER_COMPONENT.md",
+      "description": "Complete workflow for adding new rendering element types (SkySphere, Particle, Decal, etc.)",
+      "tags": ["component", "system", "rendering", "workflow"],
+      "difficulty": "intermediate",
+      "estimated_time_minutes": 60
+    },
+    {
+      "id": "system-grouping",
+      "name": "System Grouping and Enablement",
+      "path": "SKILL_SYSTEM_GROUPING_AND_ENABLEMENT.md",
+      "description": "Understand system grouping mechanism and per-element-type enable/disable",
+      "tags": ["system", "grouping", "enablement", "api"],
+      "difficulty": "intermediate",
+      "estimated_time_minutes": 15
+    },
+    {
+      "id": "execution-phase",
+      "name": "Execution Phase Ordering",
+      "path": "SKILL_EXECUTION_PHASE_ORDERING.md",
+      "description": "Learn how to choose ExecutionPhase and manage system execution order",
+      "tags": ["phase", "ordering", "dependencies", "architecture"],
+      "difficulty": "beginner",
+      "estimated_time_minutes": 10
+    },
+    {
+      "id": "phasegraph",
+      "name": "PhaseGraph Usage",
+      "path": "SKILL_PHASEGRAPH_USAGE.md",
+      "description": "Create and use PhaseGraph, define custom render pipelines",
+      "tags": ["phasegraph", "pipeline", "presets", "custom"],
+      "difficulty": "intermediate",
+      "estimated_time_minutes": 15
+    },
+    {
+      "id": "quick-reference",
+      "name": "Quick Reference",
+      "path": "SKILL_QUICK_REFERENCE.md",
+      "description": "Fast lookup, code templates, checklist for adding new components",
+      "tags": ["reference", "checklist", "template", "quick"],
+      "difficulty": "beginner",
+      "estimated_time_minutes": 5
+    },
+    {
+      "id": "cascaded-shadow-csm",
+      "name": "Cascaded Shadow Maps (CSM)",
+      "path": "SKILL_CASCADED_SHADOW_CSM.md",
+      "description": "Design and troubleshooting reference for directional-light CSM: dynamic/static cascade layering, static rolling cache (axial + lateral anchoring), back-face shadow maps and bias polarity, per-cascade bias, normal-offset (tan-theta weighted), Poisson PCF switch, contract tests, and a symptom-to-root-cause table.",
+      "tags": ["shadow", "csm", "cascade", "bias", "normal-offset", "pcf", "cache", "lighting", "reference"],
+      "difficulty": "advanced",
+      "estimated_time_minutes": 20
+    },
+    {
+      "id": "skills-index",
+      "name": "Skills Index",
+      "path": "SKILL_INDEX.md",
+      "description": "Central navigation hub for all ECS rendering skills",
+      "tags": ["navigation", "index", "guide"],
+      "difficulty": "beginner",
+      "estimated_time_minutes": 3
+    },
+    {
+      "id": "hgl-types-reference",
+      "name": "HGL Types Reference",
+      "path": "SKILL_HGL_TYPES_REFERENCE.md",
+      "description": "Complete reference for HGL's own string, collection, hash, IO and utility types. Use instead of STL. Covers AnsiString/UTF8String/OSString, ValueArray/ManagedArray, UnorderedMap, FNV1a hash, FileInputStream/OutputStream and more.",
+      "tags": ["string", "collection", "hash", "io", "types", "no-stl", "fnv1a", "reference"],
+      "difficulty": "beginner",
+      "estimated_time_minutes": 5
+    },
+    {
+      "id": "cmmath-reference",
+      "name": "CMMath Math Library Reference",
+      "path": "SKILL_CMMATH_REFERENCE.md",
+      "description": "Complete reference for CMMath: vectors, matrices, projection/view matrices (Vulkan RH Z-up), quaternions, Transform class, AABB/OBB/Frustum geometry. Includes known bugs (PerspectiveMatrix X-flip, GetRotateMatrix signature mismatch).",
+      "tags": ["math", "matrix", "vector", "projection", "camera", "vulkan", "z-up", "right-hand", "quaternion", "aabb", "frustum", "transform", "reference"],
+      "difficulty": "intermediate",
+      "estimated_time_minutes": 10
+    }
+  ],
+  "learning_paths": [
+    {
+      "name": "Beginner Path",
+      "description": "First time adding a component? Start here",
+      "skills": ["hgl-types-reference", "quick-reference", "add-render-component", "system-grouping"],
+      "estimated_time_hours": 2
+    },
+    {
+      "name": "Advanced Path",
+      "description": "Deep dive into architecture and custom rendering",
+      "skills": ["skills-index", "execution-phase", "phasegraph", "add-render-component"],
+      "estimated_time_hours": 3
+    },
+    {
+      "name": "Quick Task",
+      "description": "I know what I'm doing, just need the checklist",
+      "skills": ["quick-reference"],
+      "estimated_time_hours": 1.5
+    }
+  ],
+  "ai_commands": {
+    "use_hgl_types": {
+      "description": "Look up the correct HGL type or API to use instead of STL (string, vector, map, hash, IO, etc.)",
+      "skill": "hgl-types-reference",
+      "requires": [],
+      "outputs": ["Correct HGL type", "Header to include", "Usage example"]
+    },
+    "add_new_component": {
+      "description": "Add a new rendering component to the ECS system",
+      "skill": "add-render-component",
+      "requires": ["quick-reference"],
+      "outputs": ["Component class", "System class", "Registration code"]
+    },
+    "understand_grouping": {
+      "description": "Learn about system grouping and element type enablement",
+      "skill": "system-grouping",
+      "requires": [],
+      "outputs": ["API reference", "Usage patterns", "Examples"]
+    },
+    "create_phasegraph": {
+      "description": "Create a custom PhaseGraph for specific rendering needs",
+      "skill": "phasegraph",
+      "requires": ["execution-phase"],
+      "outputs": ["PhaseGraph code", "Pass configuration", "Quality presets"]
+    }
+  }
+}

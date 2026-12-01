@@ -56,7 +56,7 @@ namespace hgl::graph::inline_geometry
         const float angle_per_tooth = (2.0f * std::numbers::pi_v<float>) / float(tooth_count);
 
         GeometryBuilder builder(pc);
-        
+
         if(!builder.IsValid())
             return nullptr;
 
@@ -73,7 +73,7 @@ namespace hgl::graph::inline_geometry
             // (1-tooth_width_ratio/2) - 1.0: transition down to root radius
 
             float half_width = tooth_width_ratio * 0.5f;
-            
+
             if(tooth_phase < half_width)
             {
                 // Rising edge
@@ -84,12 +84,6 @@ namespace hgl::graph::inline_geometry
             {
                 // Tooth top
                 return outer_r;
-            }
-            else
-            {
-                // Falling edge
-                float t = (tooth_phase - (1.0f - half_width)) / half_width;
-                return outer_r - (outer_r - root_r) * t;
             }
         };
 
@@ -177,7 +171,7 @@ namespace hgl::graph::inline_geometry
             // Top cap
             IndexT center_top = 0;
             IndexT ring_start_top = 1;
-            
+
             for(uint i = 0; i < total_segments; i++)
             {
                 *ip++ = center_top;
@@ -216,25 +210,11 @@ namespace hgl::graph::inline_geometry
             }
         };
 
-        if(index_type == IndexType::U16)
-        {
-            IBTypeMap<uint16> ib(pc->GetIBMap());
-            uint16 *ip = ib;
-            generate_indices(ip);
-        }
-        else if(index_type == IndexType::U32)
-        {
-            IBTypeMap<uint32> ib(pc->GetIBMap());
+        if (index_type == IndexType::U32) {
+            auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
             generate_indices(ip);
-        }
-        else if(index_type == IndexType::U8)
-        {
-            IBTypeMap<uint8> ib(pc->GetIBMap());
-            uint8 *ip = ib;
-            generate_indices(ip);
-        }
-        else
+        }else
             return nullptr;
 
         return pc->CreateWithAABB(

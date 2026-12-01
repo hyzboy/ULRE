@@ -1,0 +1,15 @@
+schema = 1
+name = "TextureQuad.UnlitTexture"
+domain = "UnlitTexture"
+
+[render_state.pipeline]
+cull_mode = "None"
+depth_test = false
+depth_write = false
+depth_compare_op = "Always"
+overlay = true
+
+[[textures]]
+name = "base_color"
+asset = "tex2d:pack(res):image/lena"
+required = true

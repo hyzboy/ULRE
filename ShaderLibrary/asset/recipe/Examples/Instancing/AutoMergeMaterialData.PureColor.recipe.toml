@@ -1,0 +1,17 @@
+schema = 1
+name = "AutoMergeMaterialData.PureColor"
+domain = "UnlitSolid"
+
+[transform]
+source = "Vec2Position"
+mapping = "NDCLift"
+orientation = "World"
+scale = "World"
+projection = "LocalToWorldOnly"
+
+[render_state.pipeline]
+cull_mode = "None"
+depth_test = false
+depth_write = false
+depth_compare_op = "Always"
+overlay = true

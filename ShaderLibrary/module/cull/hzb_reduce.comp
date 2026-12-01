@@ -1,0 +1,73 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : enable
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
+
+#include "contract/descriptor_macros.glsl"
+#include "module/descriptor/bindless_textures.glsl"
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer HZBDepthRef
+{
+    float values[];
+};
+
+layout(push_constant) uniform HZBPush
+{
+    uint64_t hzb_addr;
+    uint depth_handle;
+    uint sampler_index;
+    uint mip_index;
+    uint src_offset;
+    uint dst_offset;
+    uint src_width;
+    uint src_height;
+    uint dst_width;
+    uint dst_height;
+    uint reversed_z;
+};
+
+void main()
+{
+    const uvec3 pixel = gl_GlobalInvocationID;
+    if (pixel.x >= dst_width || pixel.y >= dst_height)
+        return;
+
+    HZBDepthRef hzb = HZBDepthRef(hzb_addr);
+    float conservative_depth = 0.0;
+
+    if (mip_index == 0u)
+    {
+        conservative_depth = texelFetch(
+            sampler2DArray(bindless_tex[nonuniformEXT(depth_handle - 1u)],
+                           bindless_samp[nonuniformEXT(sampler_index)]),
+            ivec3(pixel.xy, 0), 0).r;
+    }
+    else
+    {
+        HZBDepthRef src = HZBDepthRef(hzb_addr);
+        const uvec2 src_pixel = pixel.xy * 2u;
+        const uint sx = min(src_pixel.x, src_width - 1u);
+        const uint sy = min(src_pixel.y, src_height - 1u);
+        const uint sx1 = min(src_pixel.x + 1u, src_width - 1u);
+        const uint sy1 = min(src_pixel.y + 1u, src_height - 1u);
+
+        conservative_depth = max(max(src.values[src_offset + sy * src_width + sx],
+                                     src.values[src_offset + sy * src_width + sx1]),
+                                 max(src.values[src_offset + sy1 * src_width + sx],
+                                     src.values[src_offset + sy1 * src_width + sx1]));
+
+        // Reversed-Z：1.0=近、0.0=远，保守（不误剔）归约取**最小**深度；
+        // 普通 Z 反之取最大。两种约定混用会让遮挡判定整体反向（历史黑屏根因之一）。
+        if (reversed_z != 0u)
+            conservative_depth = min(min(src.values[src_offset + sy * src_width + sx],
+                                         src.values[src_offset + sy * src_width + sx1]),
+                                     min(src.values[src_offset + sy1 * src_width + sx],
+                                         src.values[src_offset + sy1 * src_width + sx1]));
+    }
+
+    hzb.values[dst_offset + pixel.y * dst_width + pixel.x] = conservative_depth;
+}

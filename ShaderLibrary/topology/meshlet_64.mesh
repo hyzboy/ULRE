@@ -1,0 +1,147 @@
+#version 460
+// ShaderLibrary/topology/meshlet_64.mesh
+//
+// One mesh workgroup renders one survivor selected by meshlet.task.
+
+#define ULRE_MESH_MAX_VERTS 64u
+#define ULRE_MESH_MAX_PRIMITIVES 124u
+#define ULRE_MESH_INVOCATIONS 64u
+#define HGL_MESH_OUTPUT_VARYINGS
+
+#extension GL_EXT_mesh_shader : require
+#extension GL_GOOGLE_include_directive : enable
+
+#include "module/stage/stage_common_head.glsl"
+
+layout(local_size_x = 64) in;
+layout(triangles, max_vertices = 64, max_primitives = 124) out;
+#include "module/stage/stage_common.glsl"
+#include "module/descriptor/ecs/entity_gpu.glsl"
+#include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
+#include "module/descriptor/ssbo/meshlet_vertex_row.glsl"
+#include "module/descriptor/ssbo/meshlet_triangle_row.glsl"
+#include "module/descriptor/ssbo/meshlet_work_item.glsl"
+#include "module/meshlet/meshlet_task_payload.glsl"
+#include "module/meshlet/decode_meshlet_standard.glsl"
+taskPayloadSharedEXT MeshletTaskPayload payload;
+
+#include "generated/common_options.glsl"
+#include "module/stage/interstage_varying.glsl"
+#include "generated/mesh_options.glsl"
+#include "module/stage/interstage_varying_writer.glsl"
+
+void main()
+{
+    const uint survivor_index = gl_WorkGroupID.x;
+    bool valid = survivor_index < payload.survivor_count
+              && pc_root.addr_world_addresses != 0ul;
+
+    WorldAddressesRef world = WorldAddressesRef(pc_root.addr_world_addresses);
+    uint64_t work_item_address = world.addr_meshlet_work_items;
+    uint late_instance_sector_offset = 0u;
+    const bool late_stream =
+        (pc_root.draw_pass_flags & DRAW_PASS_FLAG_LATE_STREAM) != 0u;
+    if (late_stream && world.addr_model_expansion != 0ul)
+    {
+        const ModelExpansionArenaData arena =
+            ModelExpansionArenaRef(world.addr_model_expansion).arena;
+        work_item_address = arena.late_meshlet_work_items_addr;
+        late_instance_sector_offset = arena.late_instance_sector_offset;
+    }
+
+    const uint work_item_row =
+        (late_stream && payload.base_work_item_id >= late_instance_sector_offset)
+            ? payload.base_work_item_id - late_instance_sector_offset
+            : payload.base_work_item_id;
+
+    MeshletWorkItemData item =
+        MeshletWorkItemData(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    if (valid && work_item_address != 0ul)
+    {
+        MeshletWorkItemBufferRef work_items =
+            MeshletWorkItemBufferRef(work_item_address);
+        item = work_items.rows[work_item_row];
+        valid = item.instance_row == payload.base_work_item_id
+             && item.geometry_id != 0u
+             && payload.survivor_meshlet_indices[survivor_index]
+                    < item.meshlet_count;
+    }
+    else
+    {
+        valid = false;
+    }
+
+    const uint descriptor_row = valid
+        ? item.meshlet_first + payload.survivor_meshlet_indices[survivor_index]
+        : 0u;
+    MeshletDescriptorBufferRef descriptor_pool =
+        MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
+    MeshletDecodeResult meshlet;
+    meshlet.vertex_offset = 0u;
+    meshlet.triangle_offset = 0u;
+    meshlet.vertex_count = 0u;
+    meshlet.triangle_count = 0u;
+    if (valid)
+    {
+        valid = DecodeMeshlet(descriptor_pool, descriptor_row, meshlet)
+             && meshlet.vertex_count <= ULRE_MESH_MAX_VERTS
+             && meshlet.triangle_count <= ULRE_MESH_MAX_PRIMITIVES;
+    }
+
+    const uint output_vertex_count = valid ? meshlet.vertex_count : 0u;
+    const uint output_triangle_count = valid ? meshlet.triangle_count : 0u;
+    if (valid)
+    {
+        draw_params =
+            MeshDrawParamsRef(global_addresses.addr_mesh_draw_params_pool)
+                .rows[item.geometry_id];
+        draw_params.first_instance = item.instance_row;
+    }
+
+    SetMeshOutputsEXT(output_vertex_count, output_triangle_count);
+    if (!valid || output_vertex_count == 0u || output_triangle_count == 0u)
+        return;
+
+    MeshletVertexBufferRef vertex_pool =
+        MeshletVertexBufferRef(global_addresses.addr_meshlet_vertex_pool);
+    MeshletTriangleBufferRef triangle_pool =
+        MeshletTriangleBufferRef(global_addresses.addr_meshlet_triangle_pool);
+
+    for (uint lid = gl_LocalInvocationIndex; lid < meshlet.vertex_count;
+         lid += ULRE_MESH_INVOCATIONS)
+    {
+        MeshletVertexData vertex =
+            vertex_pool.rows[meshlet.vertex_offset + lid];
+        MeshVertexIndex = vertex.vertex_index;
+
+        LoadVertexData();
+        WriteMeshVertexOutputs(lid);
+        WriteMeshletDebugColor(lid, descriptor_row);
+        gl_MeshVerticesEXT[lid].gl_Position =
+            GetClipPos(GetLocalPos());
+    }
+
+    for (uint lid = gl_LocalInvocationIndex; lid < meshlet.triangle_count;
+         lid += ULRE_MESH_INVOCATIONS)
+    {
+        MeshletTriangleData triangle =
+            triangle_pool.rows[meshlet.triangle_offset + lid];
+        const uint a = triangle.packed_indices & 255u;
+        const uint b = (triangle.packed_indices >> 8) & 255u;
+        const uint c = (triangle.packed_indices >> 16) & 255u;
+        gl_PrimitiveTriangleIndicesEXT[lid] = uvec3(a, b, c);
+        const uint entity_generation =
+            entity_gpu_rows[item.entity_index].entity_generation;
+        WriteCullIdentityOutput(
+            lid,
+            uvec4(item.entity_index, entity_generation, item.part_row,
+                  descriptor_row));
+#if defined(HGL_VARYING_DATA_INDEX_ID)
+        fragDataIndexID[lid] = item.instance_row;
+#endif
+#if defined(HGL_VARYING_STYLE_ID)
+        fragStyleID[lid] = 0u;
+#endif
+    }
+}
+

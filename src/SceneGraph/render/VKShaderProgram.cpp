@@ -1,0 +1,31 @@
+﻿#include<hgl/vk/VKShaderProgram.h>
+#include<hgl/common/ShaderStageDef.h>
+#include<hgl/mtl/ShaderBuildContext.h>
+#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/graph/geo/GeometryVertexFormat.h>
+
+namespace hgl::graph{
+
+ShaderProgram::ShaderProgram(const AnsiString &n,const mtl::ShaderBuildContext *ctx)
+{
+    name=n;
+    geometry=ctx->GetPrimitiveType();
+    requires_recipe_runtime_rows=ctx->RequiresRecipeRuntimeRows();
+    requires_recipe_payload_row=ctx->RequiresRecipePayloadRow();
+    program_key=ctx->GetProgramLink().BuildKey();
+
+    // mesh 化后无 VBO 顶点输入布局（VS 遗留 vertex_input 已删）
+    shader_maps=new ShaderModuleMap;
+}
+
+ShaderProgram::~ShaderProgram()
+{
+    delete shader_maps;             //不用SAFE_CLEAR是因为这个一定会有
+}
+
+const VkPipelineLayout ShaderProgram::GetPipelineLayout()const
+{
+    return pipeline_layout;
+}
+
+}//namespace hgl::graph

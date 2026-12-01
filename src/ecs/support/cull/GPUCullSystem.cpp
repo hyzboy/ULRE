@@ -1,0 +1,3298 @@
+#include <hgl/ecs/support/cull/GPUCullSystem.h>
+#include <hgl/ecs/support/cull/CullDiagnosticController.h>
+#include <hgl/ecs/support/cull/CullDiagnosticComparator.h>
+#include <hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h>
+#include <hgl/ecs/support/cull/HZBDiagnosticOracle.h>
+#include <hgl/ecs/support/render/FramePassScheduler.h>
+#include <hgl/ecs/support/storage/CameraInfoStorage.h>
+#include <hgl/ecs/support/storage/PerfTimer.h>
+#include <hgl/ecs/core/render/MaterialBatch.h>
+#include <hgl/ecs/core/entity/Entity.h>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+#include <hgl/ecs/core/entity/EntityGPU.h>
+#include <hgl/ecs/support/storage/EntityGPUTable.h>
+#include <hgl/ecs/systems/tick/TransformSystem.h>
+#include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
+#include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/graph/ssbo/MeshletWorkItem.h>
+#include <hgl/type/MemoryUtil.h>
+#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/mtl/MeshShaderLimits.h>
+#include <hgl/mtl/ShaderLibraryPack.h>
+#include <hgl/graph/module/ShaderProgramManager.h>
+#include <hgl/graph/module/BufferManager.h>
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/buffer/BufferPolicy.h>
+#include <hgl/vk/VKBufferReadback.h>
+#include <hgl/vk/VKBindlessTextureManager.h>
+#include <hgl/vk/VKTexture.h>
+#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKQueryProfiler.h>
+#include <hgl/vk/DebugCaptureQueue.h>
+#include <hgl/vk/DebugSnapshotQueue.h>
+#include <hgl/vk/DebugSnapshotGPU.h>
+#include <hgl/vk/DebugViewState.h>
+#include <hgl/mtl/DebugViewMode.h>
+#include <hgl/io/FileInputStream.h>
+#include <hgl/type/Smart.h>
+#include <hgl/common/DebugChannel.h>
+#include <hgl/log/Log.h>
+// 生成器开关（`#if ULRE_ENABLE_SHADER_PROGRAM_BUILD`）的唯一定义处：ON 时头内默认 1，
+// OFF 时 CMake 全局下发 0。必须显式包含，不能靠间接包含。
+#include <hgl/common/RenderOptions.h>
+#include <hgl/time/Time.h>
+
+namespace hgl::ecs
+{
+    namespace
+    {
+        // Push constants 结构（必须与 GLSL 侧 entity_gpu_cull.glsl 的
+        // layout(push_constant) **逐字段同序同型**：u64 全部前置（8B 对齐自然成链），
+        // u32 收尾。布局漂移 = shader 读错字段 = 静默剔错，门抓不到（push constant
+        // 不经描述符 schema）。
+        struct CullPushConstants
+        {
+            uint64_t addr_world_addresses;
+            uint64_t addr_global_addresses;
+            uint64_t visible_indices_addr;
+            uint64_t indirect_commands_addr;
+            uint64_t l2w_out_addr;
+            uint64_t cmds_out_addr;
+            uint64_t mtl_out_addr;
+            uint64_t draw_count_addr;
+            uint64_t batch_tag_addr;      // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 无批）
+            uint64_t batch_info_addr;     // T3i：批分区表（{row_base, capacity} × batch_count）
+            uint64_t batch_counter_addr;  // T3i：每批计数（末位 = overflow 计数）
+            uint32_t entity_count;
+            uint32_t max_visible_count;
+            uint32_t camera_row;          // ECSContext::GetActiveCameraRow()
+            uint32_t batch_count;         // T3i：本帧主帧批数（0 = 无接管批）
+            uint32_t batch_block_stride;  // T4c2：批行/计数每 pass 块的行数（= kBatchBlockStride）
+            uint32_t batch_count_shadow;  // 本帧阴影批数（0 = 无阴影接管批）
+            uint32_t cull_phase_mode;
+            uint32_t active_output_stream;
+        };
+
+        // 11×u64(88) + 8×u32(32) = 120; leave room under Vulkan's 128-byte minimum.
+        static_assert(sizeof(CullPushConstants) <= 128, "CullPushConstants exceeds Vulkan's minimum limit");
+        static_assert(offsetof(CullPushConstants, batch_tag_addr) == 64, "T3i pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_count) == 100, "T3i pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_block_stride) == 104, "T4c2 pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_count_shadow) == 108, "shadow batch count pc offset");
+        static_assert(offsetof(CullPushConstants, cull_phase_mode) == 112, "cull phase pc 段偏移");
+        static_assert(offsetof(CullPushConstants, active_output_stream) == 116, "output stream pc 段偏移");
+
+    }
+
+    GPUCullSystem::GPUCullSystem()
+        : System("GPUCullSystem")
+    {
+        // 默认模式由**实测证据**决定：五项齐 ⇒ TwoPhase，否则 Single。
+        // env（ULRE_HZB_MODE / ULRE_HZB_CULL）存在时仍以 env 为准。
+        const bool evidence_default_two_phase =
+            IsTwoPhaseDefaultAllowed(hzb_evidence::kMeasuredEvidence);
+        hzb_mode_ = evidence_default_two_phase ? HZBMode::TwoPhase : HZBMode::Single;
+
+        const char *env_mode = getenv("ULRE_HZB_MODE");
+        const char *env_hzb = getenv("ULRE_HZB_CULL");
+        if(env_mode)
+        {
+            const AnsiString mode(env_mode);
+            if(mode == "off")
+                hzb_mode_ = HZBMode::Off;
+            else if(mode == "single")
+                hzb_mode_ = HZBMode::Single;
+            else if(mode == "two_phase")
+                hzb_mode_ = HZBMode::TwoPhase;
+            else
+            {
+                GLogError(u8"[GPUCullSystem] Invalid ULRE_HZB_MODE='%s' (expected off|single|two_phase)",
+                          env_mode);
+                hzb_mode_config_valid_ = false;
+            }
+        }
+        else if(env_hzb)
+        {
+            hzb_mode_ = atoi(env_hzb) != 0 ? HZBMode::Single : HZBMode::Off;
+        }
+
+        // 故障注入（验收台架 D1-D4）：非法名称必须 fail-fast，
+        // 否则拼写错误会静默退化成"无故障"，让误剔除检测假绿。
+        const char *env_fault = getenv("ULRE_CULL_FAULT");
+        if (env_fault && env_fault[0] != '\0')
+        {
+            if (!CullDiagnosticComparator::ParseFaultList(
+                    AnsiString(env_fault), cull_fault_env_mask_))
+            {
+                cull_fault_env_mask_ = 0u;
+                cull_fault_config_valid_ = false;
+                GLogError(u8"[GPUCullSystem] Invalid ULRE_CULL_FAULT='%s' "
+                          u8"(expected wrong_z_comparison|shrink_bounds|"
+                          u8"reverse_cone|force_hzb_miss|force_mip0|"
+                          u8"wrong_identity|wrong_world_transform|none)",
+                          env_fault);
+            }
+            else
+            {
+                GLogInfo(u8"[GPUCullSystem] ULRE_CULL_FAULT='%s' -> mask=0x%X",
+                         env_fault, cull_fault_env_mask_);
+            }
+        }
+
+        // Shadow cull consumes the current pass layout after RenderBatch and remains in
+        // RenderFrameSync; MainEarly is recorded later by FramePassScheduler with its draw.
+        SetExecutionPhase(ExecutionPhase::RenderFrameSync);
+    }
+
+    void GPUCullSystem::Shutdown()
+    {
+        // 幂等：每个成员释放后置空，Shutdown 与析构可重复进入（ECSContext 的 active
+        // 路径先调 Shutdown 再销毁系统对象，析构里的调用此时全是空操作）。
+        //
+        // compute_pipeline_ 的所有权：`ShaderProgramManager::CreateComputePipeline` 走的是
+        // `device->CreateComputePipeline()` 的裸 new（owns_pipeline_layout=true，专用
+        // VkPipelineLayout 随它一起销毁）。ShaderProgramManager 只缓存 **ShaderModule**，
+        // **不缓存也不持有** ComputePipeline ⇒ 必须由这里 delete，否则 VkPipeline 与
+        // VkPipelineLayout 双双泄漏（旧注释「由 MaterialManager 管理」是错的）。
+        const bool had_pipeline = (compute_pipeline_ != nullptr);
+        SAFE_CLEAR(compute_pipeline_);
+        SAFE_CLEAR(hzb_compute_pipeline_);
+
+        // 派发资源显式释放（T3g 泄漏修复的另一半：与 CreateDispatchResources 一次
+        // new 对应；fence/cmd 的最终归属由 DeviceQueue/DeviceBuffer 析构链处理）
+        SAFE_CLEAR(cull_queue_);
+        for (graph::ComputeCmdBuffer *&cmd : cull_cmds_)
+            SAFE_CLEAR(cmd);
+        for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+        {
+            cull_cmd_submitted_[i] = false;
+            cull_cmd_fence_slots_[i] = 0;
+        }
+
+        AbortBatchTagWrite();
+        SAFE_CLEAR(visible_indices_buffer_);
+        SAFE_CLEAR(indirect_commands_buffer_);
+        SAFE_CLEAR(draw_count_buffer_);
+        draw_count_capture_id_ = 0;
+        draw_count_capture_serial_ = 0;
+        hzb_capture_id_ = 0;
+        hzb_capture_serial_ = 0;
+        if (cull_diagnostic_capture_id_)
+            graph::DebugCaptureQueue::UnregisterTarget(
+                cull_diagnostic_capture_id_);
+        cull_diagnostic_capture_id_ = 0;
+        cull_diagnostic_capture_serial_ = 0;
+        SAFE_CLEAR(l2w_out_buffer_);
+        SAFE_CLEAR(cmds_out_buffer_);
+        SAFE_CLEAR(mtl_out_buffer_);
+        SAFE_CLEAR(custom_data_out_buffer_);
+        SAFE_CLEAR(meshlet_work_item_buffer_);
+        SAFE_CLEAR(meshlet_work_item_count_buffer_);
+        SAFE_CLEAR(late_meshlet_work_item_buffer_);
+        SAFE_CLEAR(late_meshlet_work_item_count_buffer_);
+        SAFE_CLEAR(cull_diagnostic_buffer_);
+        SAFE_CLEAR(hzb_depth_buffer_);
+        scheduled_hzb_depth_ = nullptr;
+        meshlet_work_item_addr_ = 0;
+        meshlet_work_item_count_addr_ = 0;
+        late_meshlet_work_item_addr_ = 0;
+        late_meshlet_work_item_count_addr_ = 0;
+        cull_diagnostic_addr_ = 0;
+        hzb_depth_addr_ = 0;
+        hzb_width_ = 0;
+        hzb_height_ = 0;
+        hzb_mip_count_ = 0;
+        hzb_initialized_ = false;
+        part_history_buffer_.Shutdown();
+        history_visibility_buffer_.Invalidate();
+        custom_data_out_addr_ = 0;
+        custom_data_out_seeded_ = false;
+        SAFE_CLEAR(batch_tag_buffer_);
+        SAFE_CLEAR(batch_info_buffer_);
+        SAFE_CLEAR(batch_counter_buffer_);
+        SAFE_CLEAR(expansion_arena_buffer_);
+        expansion_arena_addr_ = 0;
+        model_group_routes.Release();
+
+        // 映射指针随 buffer 一起失效，必须同时复位（否则重建后仍指向旧映射）
+        batch_counter_cpu_ = nullptr;
+
+        initialized_ = false;
+
+        GLogInfo(u8"[GPUCullSystem] Shutdown 完成：compute pipeline %s，派发资源与缓冲已释放",
+                 had_pipeline ? u8"已销毁" : u8"无需销毁");
+    }
+
+    GPUCullSystem::~GPUCullSystem()
+    {
+        // 兜底：ECSContext 的 inactive 路径直接清系统容器、不经 System::Shutdown；
+        // 那时成员已在 Shutdown 里置空（若之前调过），重复调用不会碰设备。
+        Shutdown();
+    }
+
+    bool GPUCullSystem::Initialize(ECSContext* context)
+    {
+        GLogInfo(u8"[GPUCullSystem] Initialize started (deferred)");
+
+        if(!hzb_mode_config_valid_)
+            return false;
+        if(!cull_fault_config_valid_)
+        {
+            // 配置错误必须 fail-closed，但不能在引擎库内终止宿主进程。
+            // 初始化失败会阻止剔除系统启动，调用方可正常处理关闭或切换世界。
+            GLogError(u8"[GPUCullSystem] ULRE_CULL_FAULT 非法，拒绝初始化");
+            return false;
+        }
+        
+        if (!context) 
+        {
+            GLogError(u8"[GPUCullSystem] Initialize failed: context is null");
+            return false;
+        }
+        context_ = context;
+        
+        // 延迟初始化：设备可能还没准备好，等到第一次 Update 时再初始化
+        GLogInfo(u8"[GPUCullSystem] Initialize registered, will init on first Update");
+        return true;
+    }
+
+    bool GPUCullSystem::EnsureInitialized()
+    {
+        if (initialized_)
+            return true;
+            
+        if (!context_)
+            return false;
+            
+        device_ = context_->Environment().GetGPUDevice();
+        if (!device_) 
+        {
+            return false;  // 设备还没准备好，继续等待
+        }
+
+        GLogInfo(u8"[GPUCullSystem] Deferred initialization started");
+
+        if (!CreateComputePipeline())
+        {
+            GLogError(u8"[GPUCullSystem] Failed to create compute pipeline");
+            return false;
+        }
+
+        if (!CreateOutputBuffers())
+        {
+            GLogError(u8"[GPUCullSystem] Failed to create output buffers");
+            return false;
+        }
+
+        if (!CreateDispatchResources())
+        {
+            GLogError(u8"[GPUCullSystem] Failed to create dispatch resources");
+            return false;
+        }
+
+        if (ULRE_DEBUG_ON(DebugBridge))
+        {
+            draw_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                draw_count_buffer_, "GPUCullSystem.DrawCount");
+
+            // 两阶段诊断必需：Late 侧工作项/计数与 arena 头（历史有效位、Late 扇区偏移、
+            // 各段地址）此前完全不可读，"ICB 有命令但无几何"无法在 GPU 侧收敛。
+            if (expansion_arena_buffer_)
+                expansion_arena_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    expansion_arena_buffer_, "GPUCullSystem.ModelExpansionArena");
+            if (meshlet_work_item_buffer_)
+                meshlet_work_item_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    meshlet_work_item_buffer_, "GPUCullSystem.MeshletWorkItems");
+            if (meshlet_work_item_count_buffer_)
+                meshlet_work_item_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    meshlet_work_item_count_buffer_, "GPUCullSystem.MeshletWorkItemCount");
+            if (late_meshlet_work_item_buffer_)
+                late_meshlet_work_item_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    late_meshlet_work_item_buffer_, "GPUCullSystem.LateMeshletWorkItems");
+            if (late_meshlet_work_item_count_buffer_)
+                late_meshlet_work_item_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    late_meshlet_work_item_count_buffer_, "GPUCullSystem.LateMeshletWorkItemCount");
+            if (cmds_out_buffer_)
+                cmds_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    cmds_out_buffer_, "GPUCullSystem.CmdsOut");
+            if (batch_counter_buffer_)
+                batch_counter_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    batch_counter_buffer_, "GPUCullSystem.BatchCounter");
+            if (batch_info_buffer_)
+                batch_info_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    batch_info_buffer_, "GPUCullSystem.BatchInfo");
+            if (batch_tag_buffer_)
+                batch_tag_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    batch_tag_buffer_, "GPUCullSystem.BatchTag");
+            if (visible_indices_buffer_)
+                visible_indices_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    visible_indices_buffer_, "GPUCullSystem.VisibleIndices");
+            if (l2w_out_buffer_)
+                l2w_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    l2w_out_buffer_, "GPUCullSystem.L2WOut");
+            if (mtl_out_buffer_)
+                mtl_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    mtl_out_buffer_, "GPUCullSystem.MtlOut");
+            if (custom_data_out_buffer_)
+                custom_data_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    custom_data_out_buffer_, "GPUCullSystem.CustomDataOut");
+        }
+
+        // P2-2 诊断台架：HZB 缓冲由 Update 首帧惰性创建并注册（此处渲染目标可能尚未就位）。
+
+        initialized_ = true;
+        GLogInfo(u8"[GPUCullSystem] Initialized: max_visible=%u, work_group=%u",
+                 kMaxVisibleEntities, kWorkGroupSize);
+        return true;
+    }
+
+    bool GPUCullSystem::CreateComputePipeline()
+    {
+        auto* gc = context_->Environment().GetGraphicsContext();
+        if (!gc) 
+        {
+            GLogError(u8"[GPUCullSystem] CreateComputePipeline: GetGraphicsContext returned null");
+            return false;
+        }
+
+        auto* shader_manager = gc->GetMaterialManager();
+        if (!shader_manager) 
+        {
+            GLogError(u8"[GPUCullSystem] CreateComputePipeline: GetMaterialManager returned null");
+            return false;
+        }
+
+        const AnsiString kProgramName("GPUCullSystem.Pipeline");
+
+    #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
+        // 开发形态：GLSL 单源是唯一事实源，现编并顺手把 SPV 烘焙进 shader-cache。
+        // 包内访问：经 pack(ShaderLibrary) 读着色器源码（未挂载时回退物理根）。
+        const OSString shader_rel(OS_TEXT("module/descriptor/ecs/entity_gpu_cull.glsl"));
+        AnsiString shader_source;
+        if (!graph::mtl::ReadShaderLibraryText(shader_rel, shader_source)
+            || shader_source.IsEmpty())
+        {
+            GLogError(u8"[GPUCullSystem] CreateComputePipeline: Failed to load shader source: %ls",
+                      shader_rel.c_str());
+            return false;
+        }
+
+        GLogInfo(u8"[GPUCullSystem] Shader source loaded, size=%d", shader_source.Length());
+
+        compute_pipeline_ = shader_manager->CreateComputePipeline(
+            kProgramName,
+            shader_source,
+            sizeof(CullPushConstants)
+        );
+    #else
+        // 发行形态：没有生成器，也没有 GLSL 源（发行包不带 ShaderLibrary/*.glsl）。
+        // 只从烘焙好的 compute_manifest.pmf 查表取 SPV。未命中即失败——绝不回落。
+        compute_pipeline_ = shader_manager->CreateComputePipelineFromCache(
+            kProgramName,
+            sizeof(CullPushConstants)
+        );
+    #endif
+
+        if (!compute_pipeline_)
+        {
+            GLogError(u8"[GPUCullSystem] CreateComputePipeline failed (pipeline is null)");
+            return false;
+        }
+
+        GLogInfo(u8"[GPUCullSystem] Compute pipeline created successfully");
+        return true;
+    }
+
+    bool GPUCullSystem::CreateHZBComputePipeline()
+    {
+        auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        auto *shader_manager = gc ? gc->GetMaterialManager() : nullptr;
+        if (!shader_manager)
+            return false;
+
+        const AnsiString kProgramName("GPUCullSystem.HZBReduce");
+        struct HZBPushConstants
+        {
+            uint64_t hzb_addr;
+            uint32_t depth_handle;
+            uint32_t sampler_index;
+            uint32_t mip_index;
+            uint32_t src_offset;
+            uint32_t dst_offset;
+            uint32_t src_width;
+            uint32_t src_height;
+            uint32_t dst_width;
+            uint32_t dst_height;
+            uint32_t reversed_z;
+        };
+        static_assert(sizeof(HZBPushConstants) == 48,
+                      "HZBPushConstants layout mismatch");
+        constexpr uint32_t kHZBPushConstantSize = 48;
+
+    #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
+        const OSString shader_rel(OS_TEXT("module/cull/hzb_reduce.comp"));
+        AnsiString shader_source;
+        if (!graph::mtl::ReadShaderLibraryText(shader_rel, shader_source)
+            || shader_source.IsEmpty())
+        {
+            GLogError(u8"[GPUCullSystem] Failed to load HZB shader: %ls",
+                      shader_rel.c_str());
+            return false;
+        }
+        hzb_compute_pipeline_ = shader_manager->CreateComputePipeline(
+            kProgramName, shader_source, kHZBPushConstantSize);
+    #else
+        hzb_compute_pipeline_ = shader_manager->CreateComputePipelineFromCache(
+            kProgramName, kHZBPushConstantSize);
+    #endif
+
+        if (!hzb_compute_pipeline_)
+        {
+            GLogError(u8"[GPUCullSystem] HZB compute pipeline is null");
+            return false;
+        }
+        return true;
+    }
+
+    void GPUCullSystem::OnResize(const VkExtent2D &extent)
+    {
+        if (hzb_capture_id_)
+        {
+            graph::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
+            hzb_capture_id_ = 0;
+        }
+
+        if (cull_queue_)
+            cull_queue_->WaitLastSubmitFence();
+        if (device_)
+            device_->WaitIdle();
+
+        SAFE_CLEAR(hzb_depth_buffer_);
+        scheduled_hzb_depth_ = nullptr;
+        hzb_depth_addr_ = 0;
+        hzb_width_ = extent.width;
+        hzb_height_ = extent.height;
+        hzb_mip_count_ = 0;
+        hzb_initialized_ = false;
+        depth_rendered_frames_ = 0;
+        InvalidateHistory();
+    }
+
+    void GPUCullSystem::InvalidateHistory()
+    {
+        history_visibility_buffer_.Invalidate();
+        part_history_buffer_.Invalidate();
+    }
+
+    bool GPUCullSystem::ShouldPublishPartHistory(graph::mtl::DebugViewMode mode)
+    {
+        // CullIdentity 旁路剔除后 gather 出的部件集合与两阶段剔除结果无关，
+        // 发布它等于把"全可见"冒充成本帧剔除产物 ⇒ 只对常规属性视图发布。
+        return mode != graph::mtl::DebugViewMode::CullIdentity;
+    }
+
+    bool GPUCullSystem::CommitPartHistoryFrame(const bool submission_succeeded)
+    {
+        if(!ShouldPublishPartHistory(graph::DebugViewState::GetRequestedMode()))
+        {
+            InvalidateHistory();
+            return true;
+        }
+
+        return part_history_buffer_.CommitFrame(submission_succeeded);
+    }
+
+    bool GPUCullSystem::MarkPartHistoryWriteContentsProduced()
+    {
+        return part_history_buffer_.MarkWriteContentsProduced();
+    }
+
+    CullDiagnostics GPUCullSystem::CollectCullDiagnostics()
+    {
+        CullDiagnostics diag;
+        diag.available = true;
+        diag.hzb_mode = static_cast<uint32_t>(hzb_mode_);
+
+        const PartHistoryFrameState &frame_state = part_history_buffer_.GetFrameState();
+        diag.history_valid = frame_state.valid;
+        diag.history_read_index = frame_state.read_index;
+        diag.history_write_index = frame_state.GetWriteIndex();
+
+        const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+                                        : 0xFFFFFFFFu;
+        diag.hzb_width = hzb_width_;
+        diag.hzb_height = hzb_height_;
+        diag.hzb_mip_count = hzb_mip_count_;
+        if (hzb_stats_frame_ == frame)
+        {
+            diag.hzb_build_mask = hzb_build_mask_;
+            diag.hzb_reduce_count = hzb_reduce_count_;
+            diag.hzb_reversed_z = hzb_stats_reversed_z_;
+        }
+        else
+        {
+            const auto *camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
+            diag.hzb_reversed_z = camera ? camera->use_reversed_z : false;
+        }
+
+        // 世代哨兵：仅诊断会话做全表扫描（40960×128B ≈ 5MB，约 0.1–0.5ms/帧）。
+        if (context_ && ULRE_DEBUG_ON(DebugBridge))
+        {
+            diag.zero_generation_entities =
+                context_->EntityRenderState().EntityGPU().CountActiveZeroGeneration();
+        }
+
+        // 分流计数由 GPU 原子累加。生产路径不等待 fence，因此只在两阶段诊断会话中
+        // 最多每帧同步一次再回读；未同步/回读失败 ⇒ counts_available=false。
+        if (device_ && draw_count_buffer_ && hzb_mode_ == HZBMode::TwoPhase
+            && ULRE_DEBUG_ON(DebugBridge))
+        {
+            if (counters_sync_frame_ != frame)
+                SyncForParityReadback();
+
+            if (counters_sync_frame_ == frame)
+            {
+                uint32_t counts[kCullOutputStreamCount] = {};
+                if (graph::ReadbackBuffer(draw_count_buffer_, 0, sizeof(counts), counts))
+                {
+                    diag.counts_available = true;
+                    diag.early_draw_count =
+                        counts[static_cast<uint32_t>(CullOutputStream::MainEarly)];
+                    diag.shadow_draw_count =
+                        counts[static_cast<uint32_t>(CullOutputStream::Shadow)];
+                    diag.late_draw_count =
+                        counts[static_cast<uint32_t>(CullOutputStream::MainLate)];
+                }
+            }
+        }
+
+        return diag;
+    }
+
+    bool GPUCullSystem::EnsureHZBResources()
+    {
+        if (!device_ || !context_)
+            return false;
+
+        // HZB 遮挡剔除专为主相机交换链主帧设计，绝不为离屏/阴影 Pass 创建或重建
+        if (context_->Runner().PassScope().IsShadowPass()
+            || context_->Runner().GetFrameIndex() >= HGL_FRAME_SLOT_MAIN)
+        {
+            return false;
+        }
+
+        auto *render_target = context_->Environment().GetRenderTarget();
+        if (!render_target || !render_target->IsSwapchain())
+            return false;
+
+        auto *depth = render_target->GetDepthTexture();
+        if (!depth)
+            return false;
+
+        const VkExtent3D *extent = depth->GetExtent();
+        if (!extent || extent->width == 0 || extent->height == 0)
+            return false;
+
+        const uint32_t width = extent->width;
+        const uint32_t height = extent->height;
+        if (hzb_depth_buffer_ && hzb_width_ == width && hzb_height_ == height)
+            return true;
+
+        // 重建前先注销旧的读回目标：注册表里留着指向已销毁缓冲的条目会让捕获读野指针。
+        if (hzb_capture_id_)
+        {
+            graph::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
+            hzb_capture_id_ = 0;
+        }
+
+        if (cull_queue_)
+            cull_queue_->WaitLastSubmitFence();
+        if (device_)
+            device_->WaitIdle();
+
+        SAFE_CLEAR(hzb_depth_buffer_);
+        scheduled_hzb_depth_ = nullptr;
+        hzb_depth_addr_ = 0;
+        hzb_initialized_ = false;
+        depth_rendered_frames_ = 0;
+        InvalidateHistory();
+
+        uint32_t mip_count = HZBDiagnosticOracle::CalcMipCount(width, height);
+        const VkDeviceSize total_floats =
+            VkDeviceSize(HZBDiagnosticOracle::CalcLayoutElementCount(width, height));
+
+        const VkDeviceSize bytes = total_floats * sizeof(float);
+
+        // 整条 Mip 链由 HZB reduce 逐层全量写出 ⇒ 不需要初始内容（省一次 4.7 MB 上传）。
+        hzb_depth_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.HZBDepth",
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            bytes, bytes, nullptr,
+            graph::BufferAllocPolicy::GPUOnly, graph::SharingMode::Exclusive);
+        if (!hzb_depth_buffer_)
+            return false;
+
+        // P2-2 诊断台架：整条 Mip 链是普通 SSBO，按区间读回即可与 CPU Oracle 逐层对拍。
+        // 只在 DebugBridge 打开时注册（生产路径不产生额外注册表项）。
+        if (ULRE_DEBUG_ON(DebugBridge) && !hzb_capture_id_)
+        {
+            const auto *hzb_camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
+            const bool hzb_reversed_z =
+                hzb_camera ? hzb_camera->use_reversed_z : false;
+            hzb_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                hzb_depth_buffer_, "GPUCullSystem.HZBDepth",
+                width, height, mip_count, hzb_reversed_z);
+        }
+        hzb_depth_addr_ =
+            device_->GetBufferDeviceAddressAligned16(hzb_depth_buffer_->GetBuffer());
+        hzb_width_ = width;
+        hzb_height_ = height;
+        hzb_mip_count_ = mip_count;
+
+        GLogInfo(u8"[GPUCullSystem] HZB resources: %ux%u, mip=%u, bytes=%llu",
+                 width, height, mip_count,
+                 static_cast<unsigned long long>(bytes));
+        return true;
+    }
+
+    bool GPUCullSystem::DispatchHZB(graph::ComputeCmdBuffer *cmd, uint32_t)
+    {
+        if (depth_rendered_frames_ < 1)
+            return false;
+
+        if (!cmd)
+            return false;
+
+        if (!context_
+            || context_->Runner().PassScope().IsShadowPass()
+            || context_->Runner().GetFrameIndex() >= HGL_FRAME_SLOT_MAIN)
+        {
+            return false;
+        }
+
+        auto *render_target = context_->Environment().GetRenderTarget();
+        if (!render_target || !render_target->IsSwapchain())
+            return false;
+
+        return RecordHZBReduction(cmd,render_target->GetDepthTexture(),true);
+    }
+
+    bool GPUCullSystem::AddScheduledHZBReduction(FramePassScheduler &scheduler,
+                                                  graph::Texture2D *depth_tex,
+                                                  const char *pass_name,
+                                                  const HZBReductionPass pass)
+    {
+        if(!depth_tex || !pass_name || !pass_name[0])
+        {
+            GLogError(u8"[GPUCullSystem] Scheduled HZB reduction requires a depth texture and pass name");
+            return false;
+        }
+
+        if(!EnsureInitialized() || !EnsureHZBResources())
+            return false;
+
+        if(!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
+            return false;
+
+        const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+                                        : 0xFFFFFFFFu;
+        if(scheduled_hzb_context_frame_ != frame)
+        {
+            scheduled_hzb_context_frame_ = frame;
+            scheduled_hzb_context_count_ = 0u;
+        }
+        if(scheduled_hzb_context_count_ >= kMaxScheduledHZBReductions)
+        {
+            GLogError(u8"[GPUCullSystem] Too many scheduled HZB reductions in one frame");
+            return false;
+        }
+
+        ScheduledHZBReductionContext &context =
+            scheduled_hzb_contexts_[scheduled_hzb_context_count_++];
+        context.system = this;
+        context.mask = static_cast<uint32_t>(pass);
+
+        scheduled_hzb_depth_ = depth_tex;
+        return scheduler.AddComputePass(pass_name,
+                                        SetupScheduledHZBReduction,
+                                        RecordScheduledHZBReduction,
+                                        &context);
+    }
+
+    VkDeviceSize GPUCullSystem::CullDrawCountOffset(const CullOutputStream stream)
+    {
+        return VkDeviceSize(stream) * sizeof(uint32_t);
+    }
+
+    VkDeviceSize GPUCullSystem::CullCounterOffset(const uint32_t batch_slot,
+                                                  const CullOutputStream stream)
+    {
+        return VkDeviceSize(batch_slot)
+                   * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride)
+                   * sizeof(uint32_t)
+             + VkDeviceSize(stream) * kBatchBlockStride * sizeof(uint32_t);
+    }
+
+    VkDeviceSize GPUCullSystem::CullCounterBytes()
+    {
+        return VkDeviceSize(kBatchBlockStride) * sizeof(uint32_t);
+    }
+
+    VkDeviceSize GPUCullSystem::CullCommandOffset(const CullOutputStream stream)
+    {
+        return VkDeviceSize(stream) * kBatchBlockStride
+             * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+    }
+
+    VkDeviceSize GPUCullSystem::CullCommandBytes()
+    {
+        return VkDeviceSize(kBatchBlockStride)
+             * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+    }
+
+    VkDeviceSize GPUCullSystem::CullWorkItemOffset(const uint32_t batch_slot)
+    {
+        return VkDeviceSize(batch_slot) * kMeshletWorkItemCountSlotBytes;
+    }
+
+    VkDeviceSize GPUCullSystem::CullCustomRowsBytes()
+    {
+        return VkDeviceSize(kCullOutputRows) * 16;
+    }
+
+    bool GPUCullSystem::AddScheduledCull(FramePassScheduler &scheduler,
+                                         const char *pass_name,
+                                         const CullPhaseMode phase_mode)
+    {
+        if(!pass_name || !pass_name[0])
+        {
+            GLogError(u8"[GPUCullSystem] Scheduled cull requires a pass name");
+            return false;
+        }
+
+        if(phase_mode != CullPhaseMode::SinglePhase
+        && phase_mode != CullPhaseMode::TwoPhaseEarly
+        && phase_mode != CullPhaseMode::TwoPhaseLate)
+        {
+            GLogError(u8"[GPUCullSystem] Scheduled cull phase mode is invalid");
+            return false;
+        }
+
+        const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+                                        : 0xFFFFFFFFu;
+        if(scheduled_cull_context_frame_ != frame)
+        {
+            scheduled_cull_context_frame_ = frame;
+            scheduled_cull_context_count_ = 0u;
+        }
+        if(scheduled_cull_context_count_ >= kMaxScheduledCulls)
+        {
+            GLogError(u8"[GPUCullSystem] Too many scheduled cull phases in one frame");
+            return false;
+        }
+
+        ScheduledCullContext &context = scheduled_cull_contexts_[scheduled_cull_context_count_++];
+        context.system = this;
+        context.phase = phase_mode;
+
+        return scheduler.AddComputePass(pass_name,
+                                        SetupScheduledCull,
+                                        RecordScheduledCull,
+                                        &context);
+    }
+
+    bool GPUCullSystem::SetupScheduledCull(FramePassScheduler &scheduler,
+                                           void *user_data)
+    {
+        auto *context = static_cast<ScheduledCullContext *>(user_data);
+        GPUCullSystem *system = context ? context->system : nullptr;
+
+        if(!system)
+            return false;
+
+        if(!system->DeclareCullBufferRanges(scheduler,context->phase))
+            return false;
+
+        // S5：cull 经 device-address 采样 HZB，读侧必须显式声明，否则规划器看不到消费点。
+        // 门控与 GetHZBDepthAddress() 完全一致：只有 hzb_initialized_ 时 cull 才真正采样，
+        // 否则地址为 0、shader 不读，声明读会凭空产生一条无历史的依赖。
+        if(system->hzb_depth_buffer_ && system->hzb_initialized_)
+        {
+            if(!scheduler.DeclareShadowBufferRead(system->hzb_depth_buffer_,
+                                                  0,
+                                                  0,
+                                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                                  VK_ACCESS_2_SHADER_READ_BIT))
+                return false;
+        }
+
+        return true;
+    }
+
+    bool GPUCullSystem::RecordScheduledCull(graph::RenderCmdBuffer *cmd,
+                                            void *user_data)
+    {
+        auto *context = static_cast<ScheduledCullContext *>(user_data);
+        GPUCullSystem *system = context ? context->system : nullptr;
+
+        return system && system->RecordInlineMainCull(cmd,context->phase);
+    }
+
+    bool GPUCullSystem::DeclareCullBufferRanges(FramePassScheduler &scheduler,
+                                                const CullPhaseMode phase_mode)
+    {
+        // 与 RecordInlineMainCull 的短路条件保持一致：没有实体就不产生任何区间。
+        if(!context_ || !device_)
+            return true;
+
+        const auto &entity_table = context_->EntityRenderState().EntityGPU();
+        if(entity_table.kCapacity == 0)
+            return true;
+
+        const uint32_t batch_slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+
+        const CullOutputStream output_stream =
+            phase_mode == CullPhaseMode::TwoPhaseLate
+                ? CullOutputStream::MainLate
+                : CullOutputStream::MainEarly;
+
+        constexpr VkPipelineStageFlags2 cull_stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        constexpr VkAccessFlags2 cull_access = VK_ACCESS_2_SHADER_READ_BIT
+                                             | VK_ACCESS_2_SHADER_WRITE_BIT;
+
+        if(phase_mode == CullPhaseMode::TwoPhaseEarly)
+        {
+            graph::DeviceBuffer *history = part_history_buffer_.GetWriteBuffer();
+
+            if(history && part_history_buffer_.GetLayout().total_bytes
+                        > PartHistoryVisibilityLayout::kHeaderBytes)
+            {
+                const uint64_t offset = PartHistoryVisibilityLayout::kHeaderBytes;
+                const uint64_t size = part_history_buffer_.GetLayout().total_bytes - offset;
+
+                if(!scheduler.DeclareShadowBuffer(history,offset,size,cull_stage,cull_access,true))
+                    return false;
+            }
+        }
+
+        if(draw_count_buffer_)
+        {
+            if(!scheduler.DeclareShadowBuffer(draw_count_buffer_,
+                                              CullDrawCountOffset(output_stream),
+                                              sizeof(uint32_t),
+                                              cull_stage,cull_access,true))
+                return false;
+        }
+
+        CullOutputStream streams[2] = {};
+        uint32_t stream_count = 0u;
+        if(phase_mode == CullPhaseMode::SinglePhase)
+        {
+            streams[stream_count++] = CullOutputStream::MainEarly;
+            streams[stream_count++] = CullOutputStream::Shadow;
+        }
+        else
+        {
+            streams[stream_count++] = output_stream;
+        }
+
+        for(uint32_t i=0;i<stream_count;++i)
+        {
+            const CullOutputStream stream = streams[i];
+
+            if(batch_counter_buffer_)
+            {
+                if(!scheduler.DeclareShadowBuffer(batch_counter_buffer_,
+                                                  CullCounterOffset(batch_slot,stream),
+                                                  CullCounterBytes(),
+                                                  cull_stage,cull_access,true))
+                    return false;
+            }
+
+            if(indirect_commands_buffer_)
+            {
+                graph::IGPUBuffer *gpu = indirect_commands_buffer_->GetGPUBuffer();
+                const uint64_t indirect_bytes = gpu
+                                              ? static_cast<uint64_t>(gpu->GetSize())
+                                              : static_cast<uint64_t>(indirect_commands_buffer_->GetSize());
+
+                if(!scheduler.DeclareShadowBuffer(indirect_commands_buffer_->GetVkBuffer(),
+                                                  indirect_bytes,
+                                                  CullCommandOffset(stream),
+                                                  CullCommandBytes(),
+                                                  cull_stage,cull_access,true))
+                    return false;
+            }
+        }
+
+        graph::DeviceBuffer *work_item_count_buffer =
+            output_stream == CullOutputStream::MainLate
+                ? late_meshlet_work_item_count_buffer_
+                : meshlet_work_item_count_buffer_;
+
+        if(work_item_count_buffer)
+        {
+            if(!scheduler.DeclareShadowBuffer(work_item_count_buffer,
+                                              CullWorkItemOffset(batch_slot),
+                                              sizeof(uint32_t) * 2u,
+                                              cull_stage,cull_access,true))
+                return false;
+        }
+
+        if(!custom_data_out_seeded_ && custom_data_out_buffer_)
+        {
+            if(!scheduler.DeclareShadowBuffer(custom_data_out_buffer_,
+                                              0,CullCustomRowsBytes(),
+                                              cull_stage,cull_access,true))
+                return false;
+        }
+
+        if(GetCullDiagnosticRecordCapacity() != 0u && cull_diagnostic_buffer_)
+        {
+            if(!scheduler.DeclareShadowBuffer(cull_diagnostic_buffer_,0,0,
+                                              cull_stage,cull_access,true))
+                return false;
+        }
+
+        return true;
+    }
+
+    bool GPUCullSystem::SetupScheduledHZBReduction(FramePassScheduler &scheduler,
+                                                   void *user_data)
+    {
+        auto *context = static_cast<ScheduledHZBReductionContext *>(user_data);
+        GPUCullSystem *system = context ? context->system : nullptr;
+        if(!system || !system->scheduled_hzb_depth_ || !system->hzb_depth_buffer_)
+            return false;
+
+        const FramePassTextureHandle depth_handle =
+            scheduler.TrackTexture(system->scheduled_hzb_depth_);
+        if(!depth_handle.IsValid()
+            || !scheduler.UseTexture(depth_handle,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL))
+            return false;
+
+        const FramePassBufferGroupHandle hzb_group =
+            scheduler.TrackBufferGroup(0x485A4201u);
+
+        if(!scheduler.UseBufferGroup(
+               hzb_group,
+               system->hzb_depth_buffer_->GetBuffer(),
+               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+               VK_ACCESS_2_SHADER_WRITE_BIT))
+            return false;
+
+        // S3：影子声明——精确 range，只进规划器。
+        // aspect 必须与 legacy 声明同源（纹理真实 aspect），否则规划器会把
+        // DEPTH 读与 DEPTH|STENCIL 写当成不同段，丢掉写者依赖。
+        graph::SyncImageSubresource depth_range;
+        depth_range.aspect      = system->scheduled_hzb_depth_->GetAspect();
+        if(depth_range.aspect==0)
+            depth_range.aspect  = VK_IMAGE_ASPECT_DEPTH_BIT;
+        depth_range.base_mip    = 0;
+        depth_range.level_count = system->scheduled_hzb_depth_->GetMipLevel() > 0
+                                ? system->scheduled_hzb_depth_->GetMipLevel()
+                                : 1u;
+        depth_range.base_layer  = 0;
+        depth_range.layer_count = 1u;
+
+        if(!scheduler.DeclareShadowTexture(depth_handle,
+                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                                           VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                                           depth_range))
+            return false;
+
+        return scheduler.DeclareShadowBuffer(system->hzb_depth_buffer_,
+                                             0,
+                                             static_cast<uint64_t>(system->hzb_depth_buffer_->GetBufferSize()),
+                                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                             VK_ACCESS_2_SHADER_WRITE_BIT,
+                                             system->hzb_initialized_ ? false : true);
+    }
+
+    bool GPUCullSystem::RecordScheduledHZBReduction(graph::RenderCmdBuffer *cmd,
+                                                    void *user_data)
+    {
+        auto *context = static_cast<ScheduledHZBReductionContext *>(user_data);
+        GPUCullSystem *system = context ? context->system : nullptr;
+        if(!system || !system->RecordReduceToCmd(cmd,system->scheduled_hzb_depth_))
+            return false;
+
+        const uint32_t frame = system->context_
+                             ? system->context_->Runner().GetFrameIndex()
+                             : 0xFFFFFFFFu;
+        if(system->hzb_stats_frame_ != frame)
+        {
+            system->hzb_stats_frame_ = frame;
+            system->hzb_build_mask_ = 0u;
+            system->hzb_reduce_count_ = 0u;
+            const auto *camera = system->context_
+                               ? system->context_->GetActiveCameraInfo()
+                               : nullptr;
+            system->hzb_stats_reversed_z_ = camera ? camera->use_reversed_z : false;
+        }
+        system->hzb_build_mask_ |= context->mask;
+        ++system->hzb_reduce_count_;
+        return true;
+    }
+
+    bool GPUCullSystem::RecordReduceToCmd(graph::RenderCmdBuffer *cmd,
+                                           graph::Texture2D *depth_tex)
+    {
+        if(!cmd || !cmd->IsBegin() || !depth_tex)
+        {
+            GLogError(u8"[GPUCullSystem] RecordReduceToCmd requires a recording command buffer and depth texture");
+            return false;
+        }
+
+        if(depth_tex->GetImageLayout()!=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            && depth_tex->GetImageLayout()!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        {
+            GLogError(u8"[GPUCullSystem] Scheduled depth texture was not transitioned to a sampled layout");
+            return false;
+        }
+
+        return RecordHZBReduction(cmd,depth_tex,false);
+    }
+
+    bool GPUCullSystem::RecordHZBReduction(graph::VulkanCmdBuffer *cmd,
+                                            graph::Texture2D *depth,
+                                            const bool transition_depth_layout)
+    {
+        if(!cmd || !context_ || !hzb_compute_pipeline_ || !hzb_depth_buffer_ || !depth)
+            return false;
+
+        auto *gc = context_->Environment().GetGraphicsContext();
+        auto *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
+        if(!bindless || !bindless->IsValid())
+            return false;
+
+        const VkImage depth_image = depth->GetImage();
+        const VkImageLayout old_depth_layout = depth->GetImageLayout();
+        if (depth_image == VK_NULL_HANDLE || old_depth_layout == VK_IMAGE_LAYOUT_UNDEFINED)
+            return false;
+
+        if(!transition_depth_layout
+            && old_depth_layout!=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+            && old_depth_layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+            return false;
+
+        const uint32_t depth_handle = bindless->RegisterTexture(depth);
+        if (depth_handle == 0)
+            return false;
+
+        const VkImageAspectFlags aspect_mask = depth->GetAspect();
+        if(transition_depth_layout)
+        {
+            VkImageSubresourceRange range{};
+            range.aspectMask = aspect_mask;
+            range.baseMipLevel = 0;
+            range.levelCount = 1;
+            range.baseArrayLayer = 0;
+            range.layerCount = 1;
+            cmd->ImageMemoryBarrier2(depth_image,
+                                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                                         | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                                     VK_ACCESS_2_SHADER_READ_BIT,
+                                     old_depth_layout,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     range);
+            depth->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+
+        struct HZBPushConstants
+        {
+            uint64_t hzb_addr;
+            uint32_t depth_handle;
+            uint32_t sampler_index;
+            uint32_t mip_index;
+            uint32_t src_offset;
+            uint32_t dst_offset;
+            uint32_t src_width;
+            uint32_t src_height;
+            uint32_t dst_width;
+            uint32_t dst_height;
+            uint32_t reversed_z;
+        };
+        static_assert(sizeof(HZBPushConstants)==48u,
+                      "HZB reduction push constant layout mismatch");
+
+        bindless->BindToCmd(static_cast<VkCommandBuffer>(*cmd),
+                            hzb_compute_pipeline_->GetPipelineLayout(),
+                            0,
+                            VK_PIPELINE_BIND_POINT_COMPUTE);
+        cmd->BindPipeline(hzb_compute_pipeline_);
+
+        // 归约极值方向必须跟随相机深度约定（reversed-Z 取 min，普通 Z 取 max）。
+        const auto *hzb_camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
+        const uint32_t hzb_reversed_z =
+            (hzb_camera && hzb_camera->use_reversed_z) ? 1u : 0u;
+
+        cmd->BufferMemoryBarrier2(hzb_depth_buffer_->GetBuffer(),
+                                  VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        for (uint32_t mip = 0; mip < hzb_mip_count_; ++mip)
+        {
+            const uint32_t src_mip = mip > 0u ? mip - 1u : 0u;
+            const uint32_t dst_width =
+                HZBDiagnosticOracle::CalcMipWidth(hzb_width_, mip);
+            const uint32_t dst_height =
+                HZBDiagnosticOracle::CalcMipHeight(hzb_height_, mip);
+            const uint32_t src_width =
+                HZBDiagnosticOracle::CalcMipWidth(hzb_width_, src_mip);
+            const uint32_t src_height =
+                HZBDiagnosticOracle::CalcMipHeight(hzb_height_, src_mip);
+            const uint32_t src_offset =
+                HZBDiagnosticOracle::CalcMipOffset(src_mip, hzb_width_, hzb_height_);
+            const uint32_t dst_offset =
+                HZBDiagnosticOracle::CalcMipOffset(mip, hzb_width_, hzb_height_);
+
+            HZBPushConstants pc{};
+            pc.hzb_addr = hzb_depth_addr_;
+            pc.depth_handle = depth_handle;
+            pc.sampler_index = 7u;
+            pc.mip_index = mip;
+            pc.src_offset = src_offset;
+            pc.dst_offset = dst_offset;
+            pc.src_width = src_width;
+            pc.src_height = src_height;
+            pc.dst_width = dst_width;
+            pc.dst_height = dst_height;
+            pc.reversed_z = hzb_reversed_z;
+
+            vkCmdPushConstants(static_cast<VkCommandBuffer>(*cmd),
+                               hzb_compute_pipeline_->GetPipelineLayout(),
+                               VK_SHADER_STAGE_COMPUTE_BIT,
+                               0,
+                               sizeof(pc),
+                               &pc);
+            cmd->Dispatch((dst_width + 7u) >> 3,
+                          (dst_height + 7u) >> 3, 1);
+
+            if (mip + 1u < hzb_mip_count_)
+            {
+                cmd->BufferMemoryBarrier2(hzb_depth_buffer_->GetBuffer(),
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_ACCESS_2_SHADER_WRITE_BIT,
+                                          VK_ACCESS_2_SHADER_READ_BIT);
+            }
+        }
+
+        // 后置屏障保留（S5 结论）：本 HZB 的两个消费者中，
+        //  · cull shader 经 device-address 采样 → 已由 S5 的 per-buffer 计划边
+        //    （COMPUTE WRITE → COMPUTE READ）覆盖；
+        //  · DebugCaptureQueue::ProcessBuffer 用独立 transfer 命令读回（诊断捕获），
+        //    计划器不覆盖 transfer 读，只有这里的 ALL_COMMANDS 能表达。
+        // 因此按"未覆盖消费者保留旧屏障"的规则，这条屏障不删；重复覆盖无害。
+        cmd->BufferMemoryBarrier2(hzb_depth_buffer_->GetBuffer(),
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                  VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT);
+
+        // 诊断调用点可能位于帧中任意位置（当前：cull 派发批内）。把主深度布局恢复成
+        // 调用前的状态，避免污染后续附件绑定的布局假设。
+        if (transition_depth_layout
+            && depth_image != VK_NULL_HANDLE
+            && old_depth_layout != VK_IMAGE_LAYOUT_UNDEFINED
+            && old_depth_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        {
+            VkImageSubresourceRange restore_range{};
+            restore_range.aspectMask = aspect_mask;
+            restore_range.baseMipLevel = 0;
+            restore_range.levelCount = 1;
+            restore_range.baseArrayLayer = 0;
+            restore_range.layerCount = 1;
+            cmd->ImageMemoryBarrier2(depth_image,
+                                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                     VK_ACCESS_2_SHADER_READ_BIT,
+                                     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     old_depth_layout,
+                                     restore_range);
+            depth->SetImageLayout(old_depth_layout);
+        }
+
+        hzb_initialized_ = true;
+        return true;
+    }
+
+    bool GPUCullSystem::CreateOutputBuffers()
+    {
+        if (!device_) return false;
+
+        // 可见实体索引表（uint32_t * kMaxVisibleEntities）
+        visible_indices_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.VisibleIndices",
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+            kMaxVisibleEntities * sizeof(uint32_t),
+            kMaxVisibleEntities * sizeof(uint32_t),
+            nullptr,
+            graph::BufferAllocPolicy::Auto,
+            graph::SharingMode::Exclusive
+        );
+        if (!visible_indices_buffer_) return false;
+        visible_indices_addr_ = device_->GetBufferDeviceAddressAligned16(visible_indices_buffer_->GetBuffer());
+
+        // 间接绘制命令表（IndirectMeshTaskBuffer）
+        // VkDrawMeshTasksIndirectCommandEXT = { groupCountX, groupCountY, groupCountZ }
+        // 每个物理输出流都有独立的 batch-command block；MainLate 不得覆盖 MainEarly。
+        indirect_commands_buffer_ = device_->CreateIndirectMeshTaskBuffer(
+            kCullOutputCommandCount,
+            graph::BufferAllocPolicy::Auto,
+            "GPUCullSystem.IndirectCommands",
+            // T5：ICB 现在**每桶一条命令、每帧先清零再原子累加实例数** ⇒ 必须带
+            // TRANSFER_DST（`vkCmdFillBuffer` 的 VUID-vkCmdFillBuffer-dstBuffer-00031）。
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+            | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+        );
+        if (!indirect_commands_buffer_) return false;
+        indirect_commands_addr_ = device_->GetBufferDeviceAddressAligned16(indirect_commands_buffer_->GetBuffer());
+
+        // 可见计数（每个 CullOutputStream 一个 u32，末尾填充到 16B 对齐）
+        // ⚠ usage 必带 TRANSFER_DST：T3g 起计数清零走 `vkCmdFillBuffer`
+        //（VUID-vkCmdFillBuffer-dstBuffer-00031：dst 必须建缓冲时就带该位）
+        draw_count_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.DrawCount",
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+            kDrawCountBufferBytes,
+            kDrawCountBufferBytes,
+            nullptr,
+            graph::BufferAllocPolicy::Auto,
+            graph::SharingMode::Exclusive
+        );
+        if (!draw_count_buffer_) return false;
+        draw_count_addr_ = device_->GetBufferDeviceAddressAligned16(draw_count_buffer_->GetBuffer());
+
+        // ── 形态 B（T3f-2）gather 输出表：输入 pass 两块 + MainLate 独立第三扇区 ──
+        // 行距契约（与着色器镜像逐字段一致，§8.2d 的"读真源零复制"口径）：
+        //   l2w_out  = uint32 × 4 B/行；cmds_out = MeshDrawCommand 8 B/行；
+        //   mtl_out  = MaterialInstanceAddresses 16 B/行。
+        // usage：STORAGE（CS 写）+ INDIRECT（icb/count 已有；三张行表被 mesh shader
+        // 经 BDA 解引用 ⇒ SHADER_DEVICE_ADDRESS 必带，与 §7.6 设备地址纪律一致）。
+        const VkDeviceSize l2w_bytes  = VkDeviceSize(kCullOutputRows) * sizeof(uint32_t);
+        const VkDeviceSize cmds_bytes = VkDeviceSize(kCullOutputCommandCount) * 8; // MeshDrawCommand
+        const VkDeviceSize mtl_bytes  = VkDeviceSize(kCullOutputRows) * 16;   // MaterialInstanceAddresses
+        const VkDeviceSize custom_data_bytes = VkDeviceSize(kCullOutputRows) * 16; // InstanceCustomData (16 B)
+
+        const VkBufferUsageFlags gather_usage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+            | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
+
+        l2w_out_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.L2WOut", gather_usage, l2w_bytes, l2w_bytes, nullptr,
+            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+        if (!l2w_out_buffer_) return false;
+        l2w_out_addr_ = device_->GetBufferDeviceAddressAligned16(l2w_out_buffer_->GetBuffer());
+
+        cmds_out_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.CmdsOut", gather_usage, cmds_bytes, cmds_bytes, nullptr,
+            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+        if (!cmds_out_buffer_) return false;
+        cmds_out_addr_ = device_->GetBufferDeviceAddressAligned16(cmds_out_buffer_->GetBuffer());
+
+        mtl_out_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.MtlOut", gather_usage, mtl_bytes, mtl_bytes, nullptr,
+            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+        if (!mtl_out_buffer_) return false;
+        mtl_out_addr_ = device_->GetBufferDeviceAddressAligned16(mtl_out_buffer_->GetBuffer());
+
+        // ⚠ usage 必带 TRANSFER_DST：首帧派发时用 `vkCmdFillBuffer` 把整表充填为中性色
+        //（1,1,1,1）。VUID-vkCmdFillBuffer-dstBuffer-00031：dst 必须建缓冲时就带该位。
+        custom_data_out_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.CustomDataOut",
+            gather_usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            custom_data_bytes, custom_data_bytes, nullptr,
+            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+        if (!custom_data_out_buffer_) return false;
+        custom_data_out_addr_ = device_->GetBufferDeviceAddressAligned16(custom_data_out_buffer_->GetBuffer());
+
+        // Meshlet work-item pool（每帧槽一份，32 B/项，初值全零）。
+        // Capacity is fixed by kMeshletWorkItemCapacity; overflow must be diagnosed and fail the batch,
+        // never silently truncate.
+        {
+            const VkDeviceSize item_bytes =
+                VkDeviceSize(kMeshletWorkItemCapacity) * sizeof(graph::ssbo::MeshletWorkItem);
+            const VkDeviceSize work_item_bytes =
+                item_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+            hgl::ValueArray<hgl::uint8> work_item_init;
+            if (!work_item_init.Resize(static_cast<int>(work_item_bytes)))
+                return false;
+            hgl::mem_fill(work_item_init.GetData(), hgl::uint8(0),
+                          static_cast<size_t>(work_item_init.GetCount()));
+            meshlet_work_item_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.MeshletWorkItems",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+                work_item_bytes, work_item_bytes, work_item_init.GetData(),
+                graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            if (!meshlet_work_item_buffer_)
+                return false;
+            meshlet_work_item_addr_ =
+                device_->GetBufferDeviceAddressAligned16(meshlet_work_item_buffer_->GetBuffer());
+
+            hgl::ValueArray<uint32_t> meshlet_work_item_count_init;
+            if (!meshlet_work_item_count_init.Resize(
+                    static_cast<int>(4u * HGL_FRAME_SLOT_TOTAL)))
+                return false;
+            uint32_t *count_init =
+                meshlet_work_item_count_init.GetData();
+            hgl::mem_fill(count_init, uint32_t(0),
+                          static_cast<size_t>(meshlet_work_item_count_init.GetCount()));
+            for (uint32_t slot = 0; slot < HGL_FRAME_SLOT_TOTAL; ++slot)
+            {
+                const int base = static_cast<int>(slot * 4u);
+                count_init[base + 2] = kMeshletWorkItemCapacity;
+            }
+
+            meshlet_work_item_count_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.MeshletWorkItemCount",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
+                count_init,
+                graph::BufferAllocPolicy::Auto,
+                graph::SharingMode::Exclusive);
+            if (!meshlet_work_item_count_buffer_)
+                return false;
+            meshlet_work_item_count_addr_ =
+                device_->GetBufferDeviceAddressAligned16(meshlet_work_item_count_buffer_->GetBuffer());
+        }
+
+        {
+            const VkDeviceSize item_bytes =
+                VkDeviceSize(kLateMeshletWorkItemCapacity)
+                * sizeof(graph::ssbo::MeshletWorkItem);
+            const VkDeviceSize work_item_bytes =
+                item_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+            hgl::ValueArray<hgl::uint8> work_item_init;
+            if(!work_item_init.Resize(static_cast<int>(work_item_bytes)))
+                return false;
+            hgl::mem_fill(work_item_init.GetData(),hgl::uint8(0),
+                          static_cast<size_t>(work_item_init.GetCount()));
+
+            late_meshlet_work_item_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.LateMeshletWorkItems",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+                work_item_bytes,work_item_bytes,work_item_init.GetData(),
+                graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
+            if(!late_meshlet_work_item_buffer_)
+                return false;
+            late_meshlet_work_item_addr_ =
+                device_->GetBufferDeviceAddressAligned16(late_meshlet_work_item_buffer_->GetBuffer());
+
+            hgl::ValueArray<uint32_t> count_init;
+            if(!count_init.Resize(static_cast<int>(4u * HGL_FRAME_SLOT_TOTAL)))
+                return false;
+            hgl::mem_fill(count_init.GetData(),uint32_t(0),
+                          static_cast<size_t>(count_init.GetCount()));
+            for(uint32_t slot=0;slot<HGL_FRAME_SLOT_TOTAL;++slot)
+                count_init[static_cast<int>(slot*4u+2u)] = kLateMeshletWorkItemCapacity;
+
+            const VkDeviceSize count_bytes =
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL;
+            late_meshlet_work_item_count_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.LateMeshletWorkItemCount",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+                count_bytes,count_bytes,count_init.GetData(),
+                graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
+            if(!late_meshlet_work_item_count_buffer_)
+                return false;
+            late_meshlet_work_item_count_addr_ =
+                device_->GetBufferDeviceAddressAligned16(
+                    late_meshlet_work_item_count_buffer_->GetBuffer());
+        }
+
+        {
+            const VkDeviceSize diagnostic_bytes =
+                kCullDiagnosticSlotBytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+            cull_diagnostic_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.CullDiagnostic",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+                    | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                diagnostic_bytes, diagnostic_bytes, nullptr,
+                graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            if (!cull_diagnostic_buffer_)
+                return false;
+            cull_diagnostic_addr_ =
+                device_->GetBufferDeviceAddressAligned16(
+                    cull_diagnostic_buffer_->GetBuffer());
+            if (ULRE_DEBUG_ON(DebugBridge))
+            {
+                cull_diagnostic_capture_id_ =
+                    graph::DebugCaptureQueue::RegisterBuffer(
+                        cull_diagnostic_buffer_,
+                        "GPUCullSystem.CullDiagnostic");
+                if (!cull_diagnostic_capture_id_)
+                    GLogError(u8"[GPUCullSystem] Failed to register diagnostic buffer capture");
+            }
+        }
+
+        // ── T3i（③ 多批）：批标签 / 分区 / 每批计数（按帧槽分份；CPU 只写当前份）──
+        // tag = kSlots × kMaxVisibleEntities × u32；info = kSlots × kArenaPasses × kBatchBlockStride × 8 B；
+        // counter = kSlots × kArenaPasses × kBatchBlockStride × u32（每块末位 = 该块 overflow 槽）。
+        // usage：STORAGE（CS 读写）+ SHADER_DEVICE_ADDRESS（BDA 下发）；counter 另带
+        // TRANSFER_DST（cull cmd 内 FillBuffer 清零，VUID-vkCmdFillBuffer-dstBuffer-00031）。
+        // T4c2 同族：标签表**按 pass 分块**（块步长 = kMaxVisibleEntities，与实体 4-ID 表同口径）。
+        // 此前只有帧槽维度 => 一帧内两个 pass 共用一张表，而 `BeginBatchTagWrite` 整表清空重填
+        // => 后装配的 pass 盖掉先装配的标签 => 静止物体按**另一 pass 的批索引**写行 =>
+        // 挤进批 0（其 capacity=1）=> 切片溢出、该行被丢
+        //（实测 AlphaTestShadow/CascadeShadowMap 每图一帧地面消失；见计划 §11.9）。
+        const VkDeviceSize tag_slot_bytes     = VkDeviceSize(kArenaPasses * kMaxVisibleEntities) * sizeof(uint32_t);
+        const VkDeviceSize info_slot_bytes    = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row);
+        const VkDeviceSize counter_slot_bytes =
+            VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
+        const VkDeviceSize batch_slots        = VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+
+        const VkBufferUsageFlags batch_usage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
+
+        // ── T4c-ini：三个按帧槽分份的缓冲**建缓冲即填初值** ──────────────────────
+        // 每个帧槽的布局只在"轮到它的那一帧"才被写；未写过的槽（头几帧 / 离屏 RT 的槽 4/5）
+        // 若被当成有效布局 ⇒ gather 按垃圾 `capacity`/`row_base` 往**共享竞技场**写行；
+        // 主帧侧则表现为"布局未初始化 ⇒ count=0 ⇒ 该帧不画"（实测 AlphaTestShadow 第 1 帧）。
+        // 约定：标签初值 = `kInvalidBatchTag`（cull 直接跳过）；布局/计数初值 = 0
+        // （`capacity == 0` ⇒ 该 pass 该批跳过，与"未接管"同口径）。
+        std::vector<uint32_t> tag_init(tag_slot_bytes * batch_slots / sizeof(uint32_t),
+                                       GPUCullSystem::kInvalidBatchTag);
+        std::vector<uint8_t>  zero_init(size_t(info_slot_bytes * batch_slots), 0);
+        std::vector<uint8_t>  counter_zero_init(size_t(counter_slot_bytes * batch_slots), 0);
+
+        batch_tag_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.BatchTag", batch_usage,
+            tag_slot_bytes * batch_slots, tag_slot_bytes * batch_slots, tag_init.data(),
+            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+        if (!batch_tag_buffer_) return false;
+        batch_tag_addr_ = device_->GetBufferDeviceAddressAligned16(batch_tag_buffer_->GetBuffer());
+
+        batch_info_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.BatchInfo", batch_usage,
+            info_slot_bytes * batch_slots, info_slot_bytes * batch_slots, zero_init.data(),
+            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+        if (!batch_info_buffer_) return false;
+        batch_info_addr_ = device_->GetBufferDeviceAddressAligned16(batch_info_buffer_->GetBuffer());
+
+        // ⚠ 必带 INDIRECT_BUFFER：本缓冲当 `vkCmdDrawMeshTasksIndirectCountEXT` 的
+        // countBuffer 用（VUID-vkCmdDrawMeshTasksIndirectCountEXT-countBuffer-02715）；
+        // 另需 TRANSFER_DST 供 cull cmd 内 FillBuffer 清零。
+        batch_counter_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.BatchCounter",
+            batch_usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            counter_slot_bytes * batch_slots, counter_slot_bytes * batch_slots, counter_zero_init.data(),
+            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+        if (!batch_counter_buffer_) return false;
+        batch_counter_addr_ = device_->GetBufferDeviceAddressAligned16(batch_counter_buffer_->GetBuffer());
+
+        GLogInfo(u8"[GPUCullSystem] T3i batch buffers ready: tag=%p info=%p counter=%p（slots=%u, max_batches=%u）",
+                 (void*)batch_tag_addr_, (void*)batch_info_addr_, (void*)batch_counter_addr_,
+                 uint32_t(HGL_FRAME_SLOT_TOTAL), kMaxBatches);
+
+        // ── T3.1：GPU 模型展开竞技场（按帧槽分份；CPU 每帧写当前槽）──
+        // 槽内容 = 头部（`graph::ModelExpansionArena`）+ 实体桶组基址表（u32 一行）。
+        {
+            const VkDeviceSize arena_slot_bytes = kExpansionSlotBytes;
+            const VkDeviceSize arena_bytes = arena_slot_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+            std::vector<uint8_t> arena_init(size_t(arena_bytes), 0);
+
+            // 实体桶组基址表初值 = 哨兵（"该实体本帧未分配模板素材桶组"）
+            // 二级组基址表同理（"该组本 pass 不参与渲染"）。
+            for (uint32_t s = 0; s < uint32_t(HGL_FRAME_SLOT_TOTAL); ++s)
+            {
+                uint8_t *slot_base = arena_init.data() + size_t(arena_slot_bytes) * s;
+
+                uint32_t *table = reinterpret_cast<uint32_t *>(
+                    slot_base + size_t(kExpansionHeaderBytes));
+
+                for (uint32_t r = 0; r < graph::kModelExpansionMaxBucketBaseRows; ++r)
+                    table[r] = graph::kModelExpansionInvalidBucketBase;
+
+                auto *group_table = reinterpret_cast<math::Vector4u *>(
+                    slot_base + size_t(kExpansionGroupBucketOffset));
+
+                for (uint32_t r = 0; r < graph::kModelExpansionMaxGroupBucketSlots; ++r)
+                    group_table[r] = {graph::kModelExpansionInvalidBucketBase, 0u, 0u, 0u};
+            }
+
+            expansion_arena_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.ModelExpansionArena",
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
+                arena_bytes, arena_bytes, arena_init.data(),
+                graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            if (!expansion_arena_buffer_) return false;
+            expansion_arena_addr_ = device_->GetBufferDeviceAddressAligned16(expansion_arena_buffer_->GetBuffer());
+
+            model_group_routes.Create();
+
+            GLogInfo(u8"[GPUCullSystem] T3.1 model expansion arena ready: addr=%p（slots=%u, slot_bytes=%llu, bucket_base_rows=%u, group_slots=%u）",
+                     (void*)expansion_arena_addr_, uint32_t(HGL_FRAME_SLOT_TOTAL),
+                     (unsigned long long)arena_slot_bytes, graph::kModelExpansionMaxBucketBaseRows,
+                     graph::kModelExpansionMaxGroupBucketSlots);
+        }
+
+        auto *graphics_context = context_
+                               ? context_->Environment().GetGraphicsContext()
+                               : nullptr;
+        auto *global_registry = graphics_context
+                              ? graphics_context->GetGlobalSSBOBufferRegistry()
+                              : nullptr;
+        const auto *model_part_pool = global_registry
+                                    ? global_registry->GetPool(graph::GlobalSSBOType::ModelPartPool)
+                                    : nullptr;
+        if(!model_part_pool)
+        {
+            GLogError(u8"[GPUCullSystem] ModelPartPool unavailable for part-history allocation");
+            return false;
+        }
+
+        const uint32_t entity_capacity =
+            context_->EntityRenderState().EntityGPU().kCapacity;
+        if(!part_history_buffer_.Initialize(device_,entity_capacity,
+                                             model_part_pool->GetRowCapacity()))
+            return false;
+
+        GLogInfo(u8"[GPUCullSystem] Output buffers created: visible_indices=%p, indirect_commands=%p, draw_count=%p, gather_l2w=%p cmds=%p mtl=%p",
+                 (void*)visible_indices_addr_, (void*)indirect_commands_addr_, (void*)draw_count_addr_,
+                 (void*)l2w_out_addr_, (void*)cmds_out_addr_, (void*)mtl_out_addr_);
+        return true;
+    }
+
+    // ── T3i（③ 多批）批标签 / 分区 / 计数 ─────────────────────────────
+
+    // ── T3.1：GPU 模型展开竞技场 ─────────────────────────────────────────
+
+    uint64_t GPUCullSystem::GetModelExpansionArenaAddress() const
+    {
+        if (!expansion_arena_addr_)
+            return 0;
+
+        // 槽步长在内部算好：本系统按**当前帧槽**给出地址，
+        // 所以写表侧（ECSContext::SyncWorldAddresses）不需要知道槽步长。
+        const uint32_t slot = context_ ? (context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL) : 0u;
+        return expansion_arena_addr_ + uint64_t(slot) * uint64_t(kExpansionSlotBytes);
+    }
+
+    uint64_t GPUCullSystem::GetCullDiagnosticAddress() const
+    {
+        if (!cull_diagnostic_addr_)
+            return 0u;
+
+        const uint32_t slot = context_
+            ? context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL
+            : 0u;
+        return cull_diagnostic_addr_
+            + uint64_t(slot) * uint64_t(kCullDiagnosticSlotBytes);
+    }
+
+    uint32_t GPUCullSystem::GetCullDiagnosticRecordCapacity() const
+    {
+        if (!cull_diagnostic_capture_id_)
+            return 0u;
+
+        const CullDiagnosticController &diagnostic =
+            CullDiagnosticController::GetActive();
+        const uint64_t run_id = diagnostic.GetActiveRunId();
+        if (run_id == 0u)
+            return 0u;
+
+        CullDiagnosticSnapshot snapshot;
+        const CullDiagnosticRequest *request = diagnostic.GetRequest(run_id);
+        if (!request
+            || !diagnostic.GetSnapshot(run_id, snapshot)
+            || (snapshot.status != CullDiagnosticStatus::Waiting
+                && snapshot.status != CullDiagnosticStatus::Running))
+            return 0u;
+
+        const uint32_t recorded_stages =
+            CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S4PartFrustum)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S6MeshletFrustum)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S7MeshletCone)
+            | CullDiagnosticStageMask(CullDiagnosticFilterStage::S8MeshletHiZ);
+        if ((request->stage_mask & recorded_stages) == 0u)
+            return 0u;
+
+        return request->max_records < kCullDiagnosticRecordCapacity
+            ? request->max_records
+            : kCullDiagnosticRecordCapacity;
+    }
+
+    void GPUCullSystem::ProcessCullDiagnosticCapture(
+        const uint64_t frame_serial,
+        const uint64_t world_id,
+        const bool submission_succeeded)
+    {
+        if (!device_ || !cull_diagnostic_buffer_
+            || !cull_diagnostic_capture_id_)
+            return;
+
+        CullDiagnosticController &diagnostic =
+            CullDiagnosticController::GetActive();
+        const uint64_t run_id = diagnostic.GetActiveRunId();
+        CullDiagnosticSnapshot snapshot;
+        CullDiagnosticCaptureInfo capture;
+        const bool has_run = run_id != 0u
+            && diagnostic.GetSnapshot(run_id, snapshot)
+            && diagnostic.GetCaptureInfo(run_id, capture);
+
+        if (!submission_succeeded)
+        {
+            graph::DebugCaptureQueue::FailQueued(
+                cull_diagnostic_capture_id_, "submission_failed");
+            if (has_run
+                && (snapshot.status == CullDiagnosticStatus::Running
+                    || snapshot.status == CullDiagnosticStatus::Waiting))
+                diagnostic.Fail(run_id, CullDiagnosticError::GPUIncomplete);
+            return;
+        }
+
+        if (has_run
+            && (snapshot.status == CullDiagnosticStatus::Running
+                || snapshot.status == CullDiagnosticStatus::Waiting))
+        {
+            if (frame_serial != capture.frame_serial
+                || world_id != snapshot.source_world_id)
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::InvalidSnapshot);
+                return;
+            }
+
+            device_->WaitIdle();
+            CullDiagnosticGPUBufferHeader header;
+            if (!graph::ReadbackBuffer(
+                    cull_diagnostic_buffer_,
+                    capture.buffer_offset,
+                    sizeof(header),
+                    &header))
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::GPUIncomplete);
+                return;
+            }
+
+            diagnostic.SetRecordCounts(run_id, header.count, header.overflow);
+            if (header.frame_serial != capture.frame_serial)
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::InvalidSnapshot);
+                return;
+            }
+            if (header.capacity != capture.record_capacity
+                || header.overflow != 0u
+                || header.count > header.capacity)
+            {
+                GLogWarning(u8"[GPUCullSystem] Cull diagnostic capture invalid: "
+                            u8"frame=%llu header_frame=%u count=%u overflow=%u "
+                            u8"header_capacity=%u capture_capacity=%u",
+                            static_cast<unsigned long long>(frame_serial),
+                            header.frame_serial,
+                            header.count,
+                            header.overflow,
+                            header.capacity,
+                            capture.record_capacity);
+                diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
+                return;
+            }
+
+            hgl::ValueArray<CullDiagnosticGPURecord> gpu_records;
+            if (!gpu_records.Resize(static_cast<int>(header.count)))
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::Overflow);
+                return;
+            }
+            const VkDeviceSize record_bytes =
+                VkDeviceSize(header.count) * sizeof(CullDiagnosticGPURecord);
+            if (record_bytes != 0u
+                && !graph::ReadbackBuffer(
+                    cull_diagnostic_buffer_,
+                    capture.buffer_offset + sizeof(header),
+                    record_bytes,
+                    gpu_records.GetData()))
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::GPUIncomplete);
+                return;
+            }
+
+            const CullDiagnosticRequest *request =
+                diagnostic.GetRequest(run_id);
+            hgl::ValueArray<CullDiagnosticIdentity> history_visible;
+            for (uint32_t i = 0u; i < header.count; ++i)
+            {
+                const CullDiagnosticGPURecord &gpu = gpu_records[i];
+                CullDiagnosticDecision decision;
+                decision.identity.entity_index = gpu.entity_index;
+                decision.identity.entity_generation = gpu.entity_generation;
+                decision.identity.template_id = gpu.template_id;
+                decision.identity.part_row = gpu.part_row;
+                decision.identity.meshlet_row = gpu.meshlet_row;
+                decision.identity.geometry_id = gpu.geometry_id;
+                const uint32_t record_phase =
+                    UnpackCullDiagnosticCullPhase(gpu.hzb_sampled_and_phase);
+                if (record_phase == 1u)
+                    decision.temporal_phase = CullDiagnosticTemporalPhase::Early;
+                else if (record_phase == 2u)
+                    decision.temporal_phase = CullDiagnosticTemporalPhase::Late;
+                else if (record_phase == 0u)
+                    decision.temporal_phase = CullDiagnosticTemporalPhase::Reference;
+                else
+                    decision.temporal_phase = request
+                        ? request->temporal_phase
+                        : CullDiagnosticTemporalPhase::Reference;
+                decision.hzb_mip = gpu.hzb_mip;
+                decision.screen_texel_min_x = gpu.screen_texel_min_x;
+                decision.screen_texel_min_y = gpu.screen_texel_min_y;
+                decision.screen_texel_max_x = gpu.screen_texel_max_x;
+                decision.screen_texel_max_y = gpu.screen_texel_max_y;
+                decision.nearest_depth = gpu.nearest_depth;
+                decision.hzb_max_depth = gpu.hzb_extreme_depth;
+
+                for (uint32_t stage = static_cast<uint32_t>(
+                         CullDiagnosticFilterStage::S3EntityFrustum);
+                     stage <= static_cast<uint32_t>(
+                         CullDiagnosticFilterStage::S8MeshletHiZ);
+                     ++stage)
+                {
+                    if ((gpu.rejected_stage_mask & (1u << stage)) != 0u)
+                    {
+                        decision.first_reject_stage = stage;
+                        decision.filter_stage =
+                            static_cast<CullDiagnosticFilterStage>(stage);
+                        decision.outcome = CullDiagnosticOutcome::Rejected;
+                        break;
+                    }
+                    if ((gpu.evaluated_stage_mask & (1u << stage)) != 0u)
+                    {
+                        decision.filter_stage =
+                            static_cast<CullDiagnosticFilterStage>(stage);
+                        decision.outcome = CullDiagnosticOutcome::Passed;
+                    }
+                }
+
+                if (!diagnostic.AddDecision(run_id, decision))
+                {
+                    GLogWarning(u8"[GPUCullSystem] Cull diagnostic record rejected "
+                                u8"entity=%u generation=%u template=%u part=%u "
+                                u8"meshlet=%u geometry=%u evaluated=0x%X rejected=0x%X "
+                                u8"decisions=%u max_records=%u",
+                                gpu.entity_index,
+                                gpu.entity_generation,
+                                gpu.template_id,
+                                gpu.part_row,
+                                gpu.meshlet_row,
+                                gpu.geometry_id,
+                                gpu.evaluated_stage_mask,
+                                gpu.rejected_stage_mask,
+                                static_cast<uint32_t>(
+                                    diagnostic.GetDecisions(run_id).GetCount()),
+                                request ? request->max_records : 0u);
+                    diagnostic.Fail(run_id,
+                                    CullDiagnosticError::GPUIncomplete);
+                    return;
+                }
+
+                if (gpu.rejected_stage_mask == 0u
+                    && decision.identity.IsValid())
+                    history_visible.Add(decision.identity);
+            }
+
+            if (request
+                && request->mode == CullDiagnosticMode::TwoPhase
+                && request->temporal_phase
+                    == CullDiagnosticTemporalPhase::Final
+                && request->IsCapturePointEnabled(
+                    CullDiagnosticCapturePoint::T7HistoryPublish)
+                && !history_visibility_buffer_.Publish(
+                    snapshot.source_world_id,
+                    capture.frame_serial,
+                    history_visible,
+                    true,
+                    header.overflow))
+            {
+                diagnostic.Fail(run_id, CullDiagnosticError::HistoryInvalid);
+                return;
+            }
+
+            if (request
+                && request->mode == CullDiagnosticMode::TwoPhase
+                && request->temporal_phase
+                    == CullDiagnosticTemporalPhase::Final
+                && request->IsCapturePointEnabled(
+                    CullDiagnosticCapturePoint::T7HistoryPublish))
+            {
+                hgl::ValueArray<CullDiagnosticIdentity> visible_history;
+                for (uint32_t i = 0u; i < header.count; ++i)
+                {
+                    if (gpu_records[i].rejected_stage_mask != 0u)
+                        continue;
+
+                    CullDiagnosticIdentity identity;
+                    identity.entity_index = gpu_records[i].entity_index;
+                    identity.entity_generation =
+                        gpu_records[i].entity_generation;
+                    identity.template_id = gpu_records[i].template_id;
+                    identity.part_row = gpu_records[i].part_row;
+                    identity.meshlet_row = gpu_records[i].meshlet_row;
+                    identity.geometry_id = gpu_records[i].geometry_id;
+                    if (identity.IsValid())
+                        visible_history.Add(identity);
+                }
+
+                if (!history_visibility_buffer_.Publish(
+                        snapshot.source_world_id,
+                        capture.frame_serial,
+                        visible_history,
+                        true,
+                        header.overflow))
+                    diagnostic.Fail(
+                        run_id, CullDiagnosticError::HistoryInvalid);
+            }
+        }
+
+        const uint64_t capture_world_id =
+            has_run && capture.resource_id != 0u
+                ? snapshot.source_world_id
+                : world_id;
+        const uint64_t capture_frame_serial =
+            has_run && capture.resource_id != 0u
+                ? capture.frame_serial
+                : frame_serial;
+        graph::DebugCaptureQueue::ProcessBuffer(
+            cull_diagnostic_capture_id_,
+            cull_diagnostic_buffer_,
+            ++cull_diagnostic_capture_serial_,
+            device_->GetGraphicsQueue(),
+            true,
+            capture_world_id,
+            capture_frame_serial);
+
+        if (has_run
+            && (snapshot.status == CullDiagnosticStatus::Running
+                || snapshot.status == CullDiagnosticStatus::Waiting))
+        {
+            if (capture.request_id != 0u)
+            {
+                graph::DebugCaptureQueue::Result capture_result;
+                if (!graph::DebugCaptureQueue::GetResult(
+                        capture.request_id, capture_result)
+                    || capture_result.state
+                        != graph::DebugCaptureQueue::State::Succeeded)
+                {
+                    diagnostic.Fail(
+                        run_id, CullDiagnosticError::GPUIncomplete);
+                    return;
+                }
+            }
+            diagnostic.MarkReady(run_id);
+        }
+    }
+
+    void GPUCullSystem::WriteModelExpansionArena(const uint32_t slot)    {
+        constexpr VkDeviceSize kArenaSlotBytes = kExpansionSlotBytes;
+        static bool s_map_warned = false;
+
+        if (!expansion_arena_buffer_)
+            return;
+
+        void *dst = expansion_arena_buffer_->Map(VkDeviceSize(slot) * kArenaSlotBytes, kArenaSlotBytes);
+        if (!dst)
+        {
+            if (!s_map_warned)
+            {
+                s_map_warned = true;
+                GLogError(u8"[GPUCullSystem] T3.1 展开竞技场 map 失败（slot=%u）——本帧不展开", slot);
+            }
+            return;
+        }
+
+        uint8_t *base = static_cast<uint8_t *>(dst);
+        graph::ModelExpansionArena arena{};
+
+        uint32_t l2w_base = 0;
+        uint32_t prev_l2w_base = 0;
+        uint32_t late_l2w_base = 0;
+        uint32_t shadow_l2w_base = 0;
+        uint32_t l2w_capacity = 0;
+        if (auto ts = context_ ? context_->GetSystem<TransformSystem>() : nullptr)
+        {
+            if (auto *tb = ts->GetTransformBuffer())
+            {
+                l2w_base      = tb->GetModelExpansionBaseIndex();
+                prev_l2w_base = tb->GetModelExpansionPrevBaseIndex();
+                late_l2w_base = tb->GetModelExpansionLateBaseIndex();
+                shadow_l2w_base = tb->GetModelExpansionShadowBaseIndex();
+                l2w_capacity  = kMaxVisibleEntities;
+                l2w_data_buffer_ = tb->GetTransformDataBuffer();
+            }
+        }
+
+        // 无 L2W 展开段 ⇒ 关掉展开（否则 shader 会往段外写矩阵 = 越界写）。
+        arena.flags = (model_expansion_enabled_ && l2w_capacity > 0)
+                          ? graph::kModelExpansionFlagEnabled : 0u;
+        if (graph::DebugViewState::GetRequestedMode()
+            == graph::mtl::DebugViewMode::CullIdentity)
+            arena.flags |= graph::kModelExpansionFlagCullBypass;
+        arena.flags |= cull_diagnostic_flags_ | cull_fault_env_mask_;
+        arena.l2w_base_row      = l2w_base;
+        arena.l2w_row_capacity  = l2w_capacity;
+        arena.bucket_base_count = graph::kModelExpansionMaxBucketBaseRows;
+        arena.bucket_base_addr  = expansion_arena_addr_
+                                + uint64_t(slot) * uint64_t(kExpansionSlotBytes)
+                                + uint64_t(kExpansionHeaderBytes);
+        arena.prev_l2w_base_row = uint64_t(prev_l2w_base);
+        arena.custom_data_addr  = custom_data_out_addr_;
+        arena.group_bucket_base_addr = expansion_arena_addr_
+                                + uint64_t(slot) * uint64_t(kExpansionSlotBytes)
+                                + uint64_t(kExpansionGroupBucketOffset);
+        arena.part_history_read_addr = part_history_buffer_.GetReadAddress();
+        arena.part_history_write_addr = part_history_buffer_.GetWriteAddress();
+        arena.history_flags = part_history_buffer_.IsHistoryValid()
+                                ? graph::kModelExpansionHistoryFlagValid
+                                : 0u;
+        arena.late_l2w_base_row = late_l2w_base;
+        arena.shadow_l2w_base_row = shadow_l2w_base;
+        arena.late_instance_sector_offset = kLateInstanceSectorOffset;
+        if(late_meshlet_work_item_addr_)
+        {
+            arena.late_meshlet_work_items_addr =
+                late_meshlet_work_item_addr_
+                + VkDeviceSize(slot) * VkDeviceSize(kLateMeshletWorkItemCapacity)
+                    * sizeof(graph::ssbo::MeshletWorkItem);
+        }
+        if(late_meshlet_work_item_count_addr_)
+        {
+            arena.late_meshlet_work_item_count_addr =
+                late_meshlet_work_item_count_addr_
+                + VkDeviceSize(slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes);
+        }
+
+        std::memcpy(base, &arena, sizeof(arena));
+
+        // 实体桶组基址表（整表上传：32 KB/槽，且内容逐帧重写 ⇒ 不做脏区间跟踪）
+        if (const uint32_t *src = model_group_routes.BucketBaseData())
+            std::memcpy(base + kExpansionHeaderBytes, src,
+                        size_t(graph::kModelExpansionMaxBucketBaseRows) * sizeof(uint32_t));
+
+        // 二级组路由表（每槽 16 B，同样整表上传）
+        if (const auto *src = model_group_routes.GroupRouteData())
+            std::memcpy(base + kExpansionGroupBucketOffset, src,
+                        size_t(graph::kModelExpansionMaxGroupBucketSlots) * sizeof(math::Vector4u));
+
+        expansion_arena_buffer_->Unmap();
+    }
+
+    void GPUCullSystem::AbortBatchTagWrite()
+    {
+        if (batch_tag_cpu_ && batch_tag_buffer_)
+            batch_tag_buffer_->Unmap();
+        if (batch_tag_cpu_pass_ < kArenaPasses)
+            batch_layout.Abort(batch_tag_cpu_pass_);
+        batch_tag_cpu_ = nullptr;
+        batch_tag_cpu_slot_ = UINT32_MAX;
+        batch_tag_cpu_pass_ = UINT32_MAX;
+    }
+
+    uint32_t *GPUCullSystem::BeginBatchTagWrite(uint32_t pass_index)
+    {
+        if (!batch_tag_buffer_ || !context_ || pass_index >= kArenaPasses)
+            return nullptr;
+
+        if (batch_tag_cpu_)
+        {
+            GLogError(u8"[GPUCullSystem] batch tag write already active in slot=%u", batch_tag_cpu_slot_);
+            return nullptr;
+        }
+
+        const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        if (!WaitForCullSlot(slot))
+        {
+            batch_layout.Abort(pass_index);
+            return nullptr;
+        }
+
+        // T4c2：本 pass 那一块批分区清零——**必须每帧清**，否则上一帧写过、本帧没写的批
+        // 会留下残留行（capacity 非零），被本帧仍有效的标签引用 ⇒ 凭空写行。
+        batch_layout.ResetPass(pass_index);
+
+        const VkDeviceSize slot_bytes = VkDeviceSize(kArenaPasses * kMaxVisibleEntities) * sizeof(uint32_t);
+        const VkDeviceSize block_bytes = VkDeviceSize(kMaxVisibleEntities) * sizeof(uint32_t);
+
+        // 只 Map / 只清**本 pass 那一块**（整表清空会盖掉另一 pass 的标签）。
+        uint32_t *p = static_cast<uint32_t *>(
+            batch_tag_buffer_->Map(VkDeviceSize(slot) * slot_bytes
+                                       + VkDeviceSize(pass_index) * block_bytes,
+                                   block_bytes));
+        if (!p)
+        {
+            batch_layout.Abort(pass_index);
+            GLogError(u8"[GPUCullSystem] cannot map batch tags slot=%u pass=%u", slot, pass_index);
+            return nullptr;
+        }
+
+        batch_tag_cpu_ = p;
+        batch_tag_cpu_slot_ = slot;
+        batch_tag_cpu_pass_ = pass_index;
+
+        // 整表打"无批"初值：本帧未上标签的实体（未接管批 / 未进批）一律被 cull 跳过。
+        for (uint32_t i = 0; i < kMaxVisibleEntities; ++i)
+            p[i] = kInvalidBatchTag;
+
+        return p;
+    }
+
+    void GPUCullSystem::SetBatchLayout(uint32_t pass_index, uint32_t batch_index, uint32_t row_base,
+                                       uint32_t capacity, uint32_t topology, uint32_t group_size,
+                                       uint32_t dispatch_mode, uint32_t dispatch_flags)
+    {
+        // 越界 fail-fast、切片 4 行对齐契约、行字段写法全部在 BatchLayoutStaging（分区唯一权威）
+        batch_layout.SetLayout(pass_index, batch_index, row_base, capacity, topology,
+                               group_size, dispatch_mode, dispatch_flags);
+    }
+
+    bool GPUCullSystem::EndBatchLayout(uint32_t pass_index, uint32_t batch_count)
+    {
+        if (!context_ || pass_index >= kArenaPasses)
+        {
+            GLogError(u8"[GPUCullSystem] cannot finish batch layout: invalid context or pass=%u", pass_index);
+            AbortBatchTagWrite();
+            return false;
+        }
+
+        const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        if (!batch_tag_cpu_ || batch_tag_cpu_slot_ != slot
+            || batch_tag_cpu_pass_ != pass_index || !batch_tag_buffer_)
+        {
+            GLogError(u8"[GPUCullSystem] cannot finish batch layout slot=%u pass=%u mapped_slot=%u mapped_pass=%u",
+                      slot, pass_index, batch_tag_cpu_slot_, batch_tag_cpu_pass_);
+            AbortBatchTagWrite();
+            batch_layout.Abort(pass_index);
+            return false;
+        }
+
+        if (!BatchLayoutStaging::IsValidBatchCount(batch_count))
+        {
+            GLogError(u8"[GPUCullSystem] 批数越界：%u > kMaxBatches(%u) ⇒ 拒绝写入",
+                      batch_count, kMaxBatches);
+            AbortBatchTagWrite();
+            batch_layout.Abort(pass_index);
+            return false;
+        }
+
+        // 1) 标签 unmap（Map 期内已直写；host-visible ⇒ unmap 后对后续提交可见）
+        batch_tag_buffer_->Unmap();
+        batch_tag_cpu_ = nullptr;
+        batch_tag_cpu_slot_ = UINT32_MAX;
+        batch_tag_cpu_pass_ = UINT32_MAX;
+
+        // 2) 分区表落**当前帧槽**那一份（T4c2：整张两块一起落——未写的那块是零，
+        //    shader 据 `capacity == 0` 跳过该 pass）
+        if (batch_count > 0)
+        {
+            const VkDeviceSize slot_bytes = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row);
+
+            void *dst = batch_info_buffer_ ? batch_info_buffer_->Map(VkDeviceSize(slot) * slot_bytes, slot_bytes) : nullptr;
+            if (!dst)
+            {
+                batch_layout.Abort(pass_index);
+                GLogError(u8"[GPUCullSystem] cannot map batch layout slot=%u pass=%u", slot, pass_index);
+                return false;
+            }
+            std::memcpy(dst, batch_layout.Data(),
+                        size_t(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row));
+            batch_info_buffer_->Unmap();
+        }
+        batch_layout.Commit(pass_index, batch_count);
+        return true;
+    }
+
+    uint32_t GPUCullSystem::GetBatchCounterByteOffset(uint32_t pass_index, uint32_t batch_index) const
+    {
+        const uint32_t slot = context_ ? (context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL) : 0u;
+        const VkDeviceSize slot_bytes =
+            VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
+
+        return uint32_t(VkDeviceSize(slot) * slot_bytes
+                      + VkDeviceSize(BatchBlockBase(pass_index) + batch_index) * sizeof(uint32_t));
+    }
+
+    uint32_t GPUCullSystem::GetOverflowCounterByteOffset(uint32_t pass_index) const
+    {
+        // 块内溢出槽 = 块内第 `batch_count` 行（与 GLSL 口径一致）
+        // 与着色器同口径：GLSL 溢出槽 = `block_base + pc.batch_count`，而 pc 下发的是**主帧**
+        // 那份批数 ⇒ 读侧也用主帧那份（pass 1 的该槽仅为信息量，不作判据）。
+        return GetBatchCounterByteOffset(pass_index, batch_layout.BatchCount(0));
+    }
+
+    uint32_t *GPUCullSystem::MapCurrentBatchCounters(uint32_t pass_index)
+    {
+        if (!batch_counter_buffer_ || !context_)
+            return nullptr;
+
+        // 契约（§9 M6）：Map 之前必须 `SyncForParityReadback()` 把队列排到**本帧** dispatch 完成
+        // ——Host Coherent ≠ 已执行（异步派发后直接 Map 读到的是上一已定帧的残影：对拍会"全绿"
+        // 而数据是旧的）。违反 = 台架接线错 ⇒ 响亮一次 + **不给数据**（返回 null 让调用方跳过）。
+        if (counters_sync_frame_ != context_->Runner().GetFrameIndex())
+        {
+            if (!reported_unsynced_map_)
+            {
+                reported_unsynced_map_ = true;
+                GLogError(u8"[GPUCullSystem] MapCurrentBatchCounters 未先 SyncForParityReadback"
+                          u8"（本帧=%u / 已同步帧=%u）⇒ 读数是残影，拒绝返回（契约 §9 M6）",
+                          context_->Runner().GetFrameIndex(), counters_sync_frame_);
+            }
+            return nullptr;
+        }
+
+        const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        const VkDeviceSize slot_bytes =
+            VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
+        const VkDeviceSize block_off  = VkDeviceSize(BatchBlockBase(pass_index)) * sizeof(uint32_t);
+
+        // 返回**该 pass 块的起点**：调用方按 `counters[b]`（b < batch_count）+ `counters[batch_count]`
+        // （块内溢出槽）解读，与单块时代口径一致。
+        batch_counter_cpu_ = static_cast<uint32_t *>(
+            batch_counter_buffer_->Map(VkDeviceSize(slot) * slot_bytes + block_off, slot_bytes - block_off));
+
+        return batch_counter_cpu_;
+    }
+
+    void GPUCullSystem::UnmapCurrentBatchCounters()
+    {
+        if (batch_counter_cpu_ && batch_counter_buffer_)
+        {
+            batch_counter_buffer_->Unmap();
+            batch_counter_cpu_ = nullptr;
+        }
+    }
+
+    bool GPUCullSystem::SyncForParityReadback()
+    {
+        // The inline main cull completes with the render-target submission. Wait only
+        // on parity samples; production culling never blocks the CPU.
+        auto *target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
+        auto *queue = target ? target->GetQueue() : nullptr;
+        if (!queue)
+            return false;
+
+        if (!queue->WaitLastSubmitFence())
+            return false;
+
+        // 契约（§9 M6）：记下"本帧已同步"，供 `MapCurrentBatchCounters` 校验
+        // （台架的 Sync → Map 在同一采样帧内成套执行；跨帧复用即残影）。
+        counters_sync_frame_ = context_ ? context_->Runner().GetFrameIndex() : 0u;
+        return true;
+    }
+
+    bool GPUCullSystem::CreateDispatchResources()
+    {
+        if (cull_queue_)
+        {
+            if (static_cast<VkQueue>(*cull_queue_) == device_->GetGraphicsQueue())
+                return true;
+            GLogError(u8"[GPUCullSystem] cull queue must be the graphics queue");
+            return false;
+        }
+
+        // 队列一份：fence 环深度 = 帧槽数；每个命令缓冲单独记住其提交 fence 槽，
+        // 重录前等待该槽，而不是假设固定帧数后 GPU 必定完成。
+        cull_queue_ = device_->CreateQueue("GPUCullSystem:Queue",
+                                           uint32_t(HGL_FRAME_SLOT_TOTAL), false);
+        if (!cull_queue_)
+        {
+            GLogError(u8"[GPUCullSystem] CreateDispatchResources: CreateQueue failed");
+            return false;
+        }
+        if (static_cast<VkQueue>(*cull_queue_) != device_->GetGraphicsQueue())
+        {
+            GLogError(u8"[GPUCullSystem] cull queue must be the graphics queue");
+            return false;
+        }
+
+        // 命令缓冲环：一次性分配 HGL_FRAME_SLOT_TOTAL 个，按帧槽取用；Begin 前的
+        // fence wait 保证它不再处于 pending 状态，graphics pool 允许单独 reset。
+        for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+        {
+            const AnsiString name = AnsiString("GPUCullSystem.Cmd[") + AnsiString::numberOf(i) + "]";
+            cull_cmds_[i] = device_->CreateComputeCommandBuffer(name);
+            if (!cull_cmds_[i])
+            {
+                GLogError(u8"[GPUCullSystem] CreateDispatchResources: cmd ring[%u] failed", i);
+                return false;
+            }
+        }
+
+        GLogInfo(u8"[GPUCullSystem] Dispatch resources created: queue + %u-slot cmd ring",
+                 uint32_t(HGL_FRAME_SLOT_TOTAL));
+        return true;
+    }
+
+    bool GPUCullSystem::WaitForCullSlot(uint32_t slot)
+    {
+        if (!cull_cmd_submitted_[slot])
+            return true;
+
+        if (!cull_queue_ || !cull_queue_->WaitFenceAt(cull_cmd_fence_slots_[slot]))
+        {
+            GLogError(u8"[GPUCullSystem] cannot reuse cull slot=%u fence_slot=%u",
+                      slot, cull_cmd_fence_slots_[slot]);
+            return false;
+        }
+
+        cull_cmd_submitted_[slot] = false;
+        return true;
+    }
+
+    bool GPUCullSystem::RecordInlineMainCull(graph::RenderCmdBuffer *cmd,
+                                             const CullPhaseMode phase_mode)
+    {
+        if(!cmd || !cmd->IsBegin())
+        {
+            GLogError(u8"[GPUCullSystem] inline cull requires an active RenderCmdBuffer");
+            return false;
+        }
+
+        if(!EnsureInitialized() || !context_ || !device_ || !compute_pipeline_)
+            return false;
+
+        if(phase_mode != CullPhaseMode::SinglePhase
+           && phase_mode != CullPhaseMode::TwoPhaseEarly
+           && phase_mode != CullPhaseMode::TwoPhaseLate)
+        {
+            GLogError(u8"[GPUCullSystem] inline cull phase mode is invalid");
+            return false;
+        }
+
+        const auto &entity_table = context_->EntityRenderState().EntityGPU();
+        const uint32_t entity_count = entity_table.kCapacity;
+        if(entity_count == 0)
+            return true;
+
+        const uint32_t frame_slot = context_->Runner().GetFrameIndex();
+        const uint32_t batch_slot = frame_slot % HGL_FRAME_SLOT_TOTAL;
+        const uint64_t world_addr =
+            context_->GPUResources().GetWorldAddressesAddress(frame_slot);
+        auto *gc = context_->Environment().GetGraphicsContext();
+        auto *global_registry = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
+        const uint64_t global_addr =
+            global_registry ? global_registry->GetGlobalAddressesAddress(frame_slot) : 0;
+        if(world_addr == 0 || global_addr == 0)
+        {
+            GLogError(u8"[GPUCullSystem] inline cull missing frame address tables world=%llu global=%llu",
+                      static_cast<unsigned long long>(world_addr),
+                      static_cast<unsigned long long>(global_addr));
+            return false;
+        }
+
+        const CullOutputStream output_stream =
+            phase_mode == CullPhaseMode::TwoPhaseLate
+                ? CullOutputStream::MainLate
+                : CullOutputStream::MainEarly;
+
+        // 诊断 flags 由 RenderFrameSync 的 `Update()` 每帧先清零并按活动 run 设置；
+        // 主 cull 在之后录制 ⇒ 此处保留 flags，让主 dispatch 的 arena 看到诊断/故障位。
+        WriteModelExpansionArena(batch_slot);
+
+        CullPushConstants pc{};
+        pc.addr_world_addresses = world_addr;
+        pc.addr_global_addresses = global_addr;
+        pc.visible_indices_addr = visible_indices_addr_;
+        pc.indirect_commands_addr = indirect_commands_addr_;
+        pc.l2w_out_addr = l2w_out_addr_;
+        pc.cmds_out_addr = cmds_out_addr_;
+        pc.mtl_out_addr = mtl_out_addr_;
+        pc.draw_count_addr = draw_count_addr_
+                           + static_cast<uint64_t>(output_stream) * sizeof(uint32_t);
+        pc.batch_tag_addr = batch_tag_addr_
+                          + VkDeviceSize(batch_slot)
+                              * VkDeviceSize(kArenaPasses * kMaxVisibleEntities)
+                              * sizeof(uint32_t);
+        pc.batch_info_addr = batch_info_addr_
+                           + VkDeviceSize(batch_slot)
+                               * VkDeviceSize(kArenaPasses * kBatchBlockStride)
+                               * sizeof(BatchLayoutStaging::Row);
+        pc.batch_counter_addr = batch_counter_addr_
+                              + VkDeviceSize(batch_slot)
+                                  * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride)
+                                  * sizeof(uint32_t);
+        pc.entity_count = entity_count;
+        pc.max_visible_count = kMaxVisibleEntities;
+        pc.camera_row = context_->GetActiveCameraRow();
+        pc.batch_count = batch_layout.BatchCount(0);
+        pc.batch_block_stride = kBatchBlockStride;
+        pc.batch_count_shadow = batch_layout.BatchCount(1);
+        pc.cull_phase_mode = static_cast<uint32_t>(phase_mode);
+        pc.active_output_stream = static_cast<uint32_t>(output_stream);
+
+        cmd->MemoryBarrier2(
+            VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT
+                | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if(phase_mode == CullPhaseMode::TwoPhaseEarly
+           && !part_history_buffer_.RecordClearWriteBuffer(cmd))
+            return false;
+
+        const VkDeviceSize draw_count_offset = CullDrawCountOffset(output_stream);
+        cmd->FillBuffer(draw_count_buffer_->GetBuffer(), draw_count_offset,
+                        sizeof(uint32_t), 0);
+        cmd->BufferMemoryBarrier2(draw_count_buffer_->GetBuffer(),
+                                  VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  draw_count_offset, sizeof(uint32_t));
+
+        const CullOutputStream stream = output_stream;
+        const VkDeviceSize counter_bytes = CullCounterBytes();
+        const VkDeviceSize command_bytes = CullCommandBytes();
+        {
+            const VkDeviceSize counter_offset = CullCounterOffset(batch_slot,stream);
+            cmd->FillBuffer(batch_counter_buffer_->GetBuffer(),counter_offset,
+                            counter_bytes,0);
+            cmd->BufferMemoryBarrier2(batch_counter_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                      counter_offset,counter_bytes);
+
+            const VkDeviceSize command_offset = CullCommandOffset(stream);
+            cmd->FillBuffer(indirect_commands_buffer_->GetVkBuffer(),
+                            command_offset,command_bytes,0);
+            cmd->BufferMemoryBarrier2(indirect_commands_buffer_->GetVkBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                      command_offset,command_bytes);
+        }
+
+        graph::DeviceBuffer *work_item_count_buffer =
+            output_stream == CullOutputStream::MainLate
+                ? late_meshlet_work_item_count_buffer_
+                : meshlet_work_item_count_buffer_;
+        if(work_item_count_buffer)
+        {
+            const VkDeviceSize work_item_count_offset = CullWorkItemOffset(batch_slot);
+            cmd->FillBuffer(work_item_count_buffer->GetBuffer(),
+                            work_item_count_offset, sizeof(uint32_t) * 2u, 0);
+            cmd->BufferMemoryBarrier2(work_item_count_buffer->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                      work_item_count_offset, sizeof(uint32_t) * 2u);
+        }
+
+        if(!custom_data_out_seeded_ && custom_data_out_buffer_)
+        {
+            const VkDeviceSize custom_rows_bytes = CullCustomRowsBytes();
+            cmd->FillBuffer(custom_data_out_buffer_->GetBuffer(), 0, custom_rows_bytes,
+                            0x3F800000u);
+            cmd->BufferMemoryBarrier2(custom_data_out_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                          | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT,
+                                      0, custom_rows_bytes);
+            custom_data_out_seeded_ = true;
+        }
+
+        const uint32_t diagnostic_capacity = GetCullDiagnosticRecordCapacity();
+        if (diagnostic_capacity != 0u && cull_diagnostic_buffer_)
+        {
+            const VkDeviceSize diagnostic_offset =
+                VkDeviceSize(batch_slot) * kCullDiagnosticSlotBytes;
+            if (hgl::shader::contract::ShouldResetCullDiagnosticHeader(
+                    phase_mode, output_stream))
+            {
+                cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
+                                diagnostic_offset,
+                                sizeof(CullDiagnosticGPUBufferHeader), 0u);
+                cmd->FillBuffer(cull_diagnostic_buffer_->GetBuffer(),
+                                diagnostic_offset
+                                    + offsetof(CullDiagnosticGPUBufferHeader, capacity),
+                                sizeof(uint32_t), diagnostic_capacity);
+                cmd->FillBuffer(
+                    cull_diagnostic_buffer_->GetBuffer(),
+                    diagnostic_offset
+                        + offsetof(CullDiagnosticGPUBufferHeader, frame_serial),
+                    sizeof(uint32_t),
+                    static_cast<uint32_t>(
+                        context_->Runner().FrameCache().frame_serial));
+                cmd->BufferMemoryBarrier2(cull_diagnostic_buffer_->GetBuffer(),
+                                          VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                          VK_ACCESS_2_SHADER_READ_BIT
+                                              | VK_ACCESS_2_SHADER_WRITE_BIT);
+            }
+            else
+            {
+                // TwoPhaseLate append：保留 Early 写入的 count/overflow，只发布
+                // compute→compute 依赖，确保 Early 的记录与头计数对 Late 可见。
+                cmd->BufferMemoryBarrier2(cull_diagnostic_buffer_->GetBuffer(),
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_ACCESS_2_SHADER_WRITE_BIT
+                                              | VK_ACCESS_2_SHADER_READ_BIT,
+                                          VK_ACCESS_2_SHADER_WRITE_BIT
+                                              | VK_ACCESS_2_SHADER_READ_BIT);
+            }
+        }
+
+        cmd->BindPipeline(compute_pipeline_);
+        cmd->PushConstants(compute_pipeline_->GetPipelineLayout(),
+                          VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+        const uint32_t group_count =
+            (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
+        cmd->Dispatch(group_count, 1, 1);
+        cmd->MemoryBarrier2(
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+            VK_ACCESS_2_SHADER_WRITE_BIT,
+            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT
+                | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if(phase_mode == CullPhaseMode::SinglePhase
+           || phase_mode == CullPhaseMode::TwoPhaseEarly)
+            ++dispatch_count_;
+        if(phase_mode == CullPhaseMode::TwoPhaseLate
+           && !part_history_buffer_.MarkWriteContentsProduced())
+            return false;
+
+        // P4：主 cmd 仍在录制、尚未提交。只置 pending，待 runner 真实提交后发布。
+        main_cull_publish_pending_ = true;
+
+        return true;
+    }
+
+    void GPUCullSystem::PublishMainCullDiagnostics(bool submission_succeeded)
+    {
+        if(!main_cull_publish_pending_)
+            return;
+        main_cull_publish_pending_ = false;
+        PublishDiagnosticCaptures(submission_succeeded);
+    }
+
+    void GPUCullSystem::PublishDiagnosticCaptures(bool submission_succeeded)
+    {
+        if(!device_ || !context_)
+            return;
+
+        const uint32_t frame_serial = context_->Runner().FrameCache().frame_serial;
+        if(!frame_serial)
+            return;     // 0 会被 ProcessBuffer 判成 frame_unavailable 并直接失败挂起请求
+
+        const VkQueue queue = device_->GetGraphicsQueue();
+        const uint64_t world_id = context_->Runner().GetRenderDiagnosticWorldID();
+
+        auto publish = [&](const uint64_t capture_id,graph::DeviceBuffer *buffer,uint64_t &serial)
+        {
+            if(capture_id && buffer)
+                graph::DebugCaptureQueue::ProcessBuffer(
+                    capture_id,buffer,++serial,queue,submission_succeeded,world_id,frame_serial);
+        };
+
+        publish(draw_count_capture_id_,draw_count_buffer_,draw_count_capture_serial_);
+        publish(expansion_arena_capture_id_,expansion_arena_buffer_,expansion_arena_capture_serial_);
+        publish(meshlet_work_item_capture_id_,meshlet_work_item_buffer_,
+                meshlet_work_item_capture_serial_);
+        publish(meshlet_work_item_count_capture_id_,meshlet_work_item_count_buffer_,
+                meshlet_work_item_count_capture_serial_);
+        publish(late_meshlet_work_item_capture_id_,late_meshlet_work_item_buffer_,
+                late_meshlet_work_item_capture_serial_);
+        publish(late_meshlet_work_item_count_capture_id_,late_meshlet_work_item_count_buffer_,
+                late_meshlet_work_item_count_capture_serial_);
+        publish(cmds_out_capture_id_,cmds_out_buffer_,cmds_out_capture_serial_);
+        publish(batch_counter_capture_id_,batch_counter_buffer_,batch_counter_capture_serial_);
+        publish(batch_info_capture_id_,batch_info_buffer_,batch_info_capture_serial_);
+        publish(batch_tag_capture_id_,batch_tag_buffer_,batch_tag_capture_serial_);
+        publish(visible_indices_capture_id_,visible_indices_buffer_,visible_indices_capture_serial_);
+        publish(l2w_out_capture_id_,l2w_out_buffer_,l2w_out_capture_serial_);
+        publish(mtl_out_capture_id_,mtl_out_buffer_,mtl_out_capture_serial_);
+        publish(custom_data_out_capture_id_,custom_data_out_buffer_,custom_data_out_capture_serial_);
+
+        // L2W 展开段矩阵表：指针每帧由 WriteModelExpansionArena 取得，注册只做一次。
+        if(!l2w_data_capture_id_ && l2w_data_buffer_)
+            l2w_data_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                l2w_data_buffer_, "ECS.LocalToWorld");
+        publish(l2w_data_capture_id_,l2w_data_buffer_,l2w_data_capture_serial_);
+    }
+
+    void GPUCullSystem::Update(float delta_time)
+    {
+        // 延迟初始化：第一次 Update 时执行
+        if (!EnsureInitialized())
+            return;
+
+        if (!context_ || !device_ || !compute_pipeline_) return;
+
+        // 获取实体表（返回引用）
+        const auto& entity_table = context_->EntityRenderState().EntityGPU();
+        uint32_t entity_count = entity_table.kCapacity;
+        if (entity_count == 0) return;
+
+        // 获取世界地址和全局地址的设备地址
+        uint32_t frame_slot = context_->Runner().GetFrameIndex();
+        uint64_t world_addr = context_->GPUResources().GetWorldAddressesAddress(frame_slot);
+        if (world_addr == 0) return;
+
+        // 全局地址表从 GlobalSSBOBufferRegistry 获取
+        auto* gc = context_->Environment().GetGraphicsContext();
+        if (!gc) return;
+        auto* global_registry = gc->GetGlobalSSBOBufferRegistry();
+        if (!global_registry) return;
+        uint64_t global_addr = global_registry->GetGlobalAddressesAddress(frame_slot);
+        if (global_addr == 0) return;
+
+        // gpu_dispatch = 派发录制的 CPU 侧成本（T3g 起 = record+submit，不再含 fence 等待与
+        // Map 读回——那两项就是旧数据 1.1ms 的元凶）。
+        // 附加诊断 tracked_objects：泄漏判据（T3g）—— 稳态派发路径不再产生任何 Vk 对象 ⇒
+        // 跟踪表计数应在启动期建完之后**恒定**；随帧上涨 = 又有每帧 new 混进来。
+        static PerfTimer s_dispatch_perf("gpu_dispatch");
+        const uint64_t t_dispatch0 = s_dispatch_perf.on ? GetUptimeUs() : 0;
+
+        // 命令缓冲按帧槽取用（T3g：环一次建好，这里只重录——旧版每帧 Create 是泄漏）
+        const uint32_t batch_slot = frame_slot % HGL_FRAME_SLOT_TOTAL;
+        graph::ComputeCmdBuffer *cmd = cull_cmds_[batch_slot];
+        if (!cmd) return;
+
+        // Frame-slot reuse must wait for the submission that last used this exact cmd.
+        // The queue fence ring can drift from frame slots when dispatches are skipped.
+        if(!WaitForCullSlot(batch_slot))
+        {
+            GLogError(u8"[GPUCullSystem] refusing to re-record pending command buffer frame=%u slot=%u cmd=%p fence_slot=%u",
+                      frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
+                      cull_cmd_fence_slots_[batch_slot]);
+            if(draw_count_capture_id_)
+                graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"frame_unavailable");
+            return;
+        }
+
+        // 准备 push constants
+        CullPushConstants pc{};
+        pc.addr_world_addresses = world_addr;
+        pc.addr_global_addresses = global_addr;
+        pc.visible_indices_addr = visible_indices_addr_;
+        pc.indirect_commands_addr = indirect_commands_addr_;
+        pc.l2w_out_addr = l2w_out_addr_;
+        pc.cmds_out_addr = cmds_out_addr_;
+        pc.mtl_out_addr = mtl_out_addr_;
+        pc.entity_count = entity_count;
+        pc.max_visible_count = kMaxVisibleEntities;
+        pc.camera_row = context_->GetActiveCameraRow();   // 与材质侧 pc_root.camera_row 同式
+        // 形态 B：gather 开关恒等于 opt-in（表内容由 CPU guard 决定批是否消费；
+        // 未接管帧写出的 gather 表 = 无人读的富余写，代价一次 gather 写）。
+
+        // T3i：批标签 / 分区 / 计数（**当前帧槽**的份；与实体表同槽口径）
+        pc.batch_tag_addr     = batch_tag_addr_ + VkDeviceSize(batch_slot)
+                                * VkDeviceSize(kArenaPasses * kMaxVisibleEntities) * sizeof(uint32_t);
+        pc.batch_info_addr    = batch_info_addr_ + VkDeviceSize(batch_slot)
+                                * VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row);
+        pc.batch_counter_addr = batch_counter_addr_ + VkDeviceSize(batch_slot)
+                                * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
+        pc.batch_count        = batch_layout.BatchCount(0);
+        pc.batch_block_stride = kBatchBlockStride;
+        pc.batch_count_shadow = batch_layout.BatchCount(1);
+        pc.cull_phase_mode = static_cast<uint32_t>(CullPhaseMode::TwoPhaseEarly);
+        const CullOutputStream active_output_stream = CullOutputStream::Shadow;
+        pc.active_output_stream = static_cast<uint32_t>(active_output_stream);
+        pc.draw_count_addr = draw_count_addr_
+                           + static_cast<uint64_t>(active_output_stream) * sizeof(uint32_t);
+
+        // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：派发当帧用的槽 —— 与接管侧（绘制读的槽）对照，
+        // 定位"派发写的槽 ≠ 绘制读的槽"（帧内切 RT 时槽会变，而派发每帧只跑一次）。
+        if (ULRE_DEBUG_ON(Batch))
+            GLogInfo("[T3i][TRACE] dispatch frame_slot=%u(槽=%u) 批=[main:%u, shadow:%u] 相机行=%u",
+                     context_->Runner().GetFrameIndex(), batch_slot, batch_layout.BatchCount(0), batch_layout.BatchCount(1), context_->GetActiveCameraRow());
+
+        // ── T3.1：写本帧槽的展开竞技场（CPU 侧，Q 之前完成）──
+        ClearCullDiagnosticFlags();
+        CullDiagnosticController &diagnostic = CullDiagnosticController::GetActive();
+        const uint64_t diagnostic_run_id = diagnostic.GetActiveRunId();
+        if (diagnostic_run_id != 0u)
+        {
+            const CullDiagnosticRequest *diagnostic_request =
+                diagnostic.GetRequest(diagnostic_run_id);
+            CullDiagnosticSnapshot diagnostic_snapshot;
+            if (diagnostic_request
+                && diagnostic.GetSnapshot(diagnostic_run_id, diagnostic_snapshot)
+                && (diagnostic_snapshot.status == CullDiagnosticStatus::Waiting
+                    || diagnostic_snapshot.status == CullDiagnosticStatus::Running))
+            {
+                const uint32_t current_frame_serial =
+                    static_cast<uint32_t>(
+                        context_->Runner().FrameCache().frame_serial);
+                const uint64_t current_world_id =
+                    context_->Runner().GetRenderDiagnosticWorldID();
+                if (diagnostic_request->snapshot_world_id != current_world_id)
+                {
+                    diagnostic.Fail(
+                        diagnostic_run_id,
+                        CullDiagnosticError::InvalidSnapshot);
+                }
+                else if (diagnostic_request->snapshot_frame_serial != 0u
+                         && diagnostic_request->snapshot_frame_serial
+                             != current_frame_serial)
+                {
+                    diagnostic.MarkWaiting(diagnostic_run_id);
+                }
+                else
+                {
+                uint32_t target_stage = 0u;
+                for (uint32_t stage =
+                         static_cast<uint32_t>(CullDiagnosticFilterStage::S3EntityFrustum);
+                     stage <= static_cast<uint32_t>(CullDiagnosticFilterStage::S8MeshletHiZ);
+                     ++stage)
+                {
+                    if ((diagnostic_request->stage_mask
+                         & (1u << stage)) != 0u)
+                        target_stage = stage;
+                }
+
+                uint32_t diagnostic_flags = 0u;
+                if (diagnostic_request->execution == CullDiagnosticExecution::Baseline)
+                    diagnostic_flags = graph::kModelExpansionFlagCullBypass;
+                else if (target_stage != 0u)
+                {
+                    diagnostic_flags =
+                        (diagnostic_request->execution == CullDiagnosticExecution::Isolated
+                         ? graph::kModelExpansionFlagDiagnosticIsolated
+                         : graph::kModelExpansionFlagDiagnosticCumulative);
+                    diagnostic_flags |= target_stage
+                        << graph::kModelExpansionDiagnosticStageShift;
+                }
+
+                const uint32_t recorded_diagnostic_stages =
+                    CullDiagnosticStageMask(CullDiagnosticFilterStage::S3EntityFrustum)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S4PartFrustum)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S5PartHiZ)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S6MeshletFrustum)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S7MeshletCone)
+                    | CullDiagnosticStageMask(CullDiagnosticFilterStage::S8MeshletHiZ);
+                if ((diagnostic_request->stage_mask
+                     & recorded_diagnostic_stages) != 0u)
+                    diagnostic_flags |= graph::kModelExpansionFlagDiagnosticRecords;
+
+                diagnostic_flags |= diagnostic_request->fault_mask
+                    & (graph::kModelExpansionFlagFaultWrongZComparison
+                        | graph::kModelExpansionFlagFaultShrinkBounds
+                        | graph::kModelExpansionFlagFaultReverseCone
+                        | graph::kModelExpansionFlagFaultForceHZBMiss
+                        | graph::kModelExpansionFlagFaultForceMip0
+                        | graph::kModelExpansionFlagFaultWrongIdentity
+                        | graph::kModelExpansionFlagFaultWrongWorldTransform);
+
+                if ((diagnostic_flags
+                     & graph::kModelExpansionFlagDiagnosticRecords) != 0u
+                    && cull_diagnostic_capture_id_ == 0u)
+                {
+                    diagnostic.Fail(
+                        diagnostic_run_id,
+                        CullDiagnosticError::UnsupportedFormat);
+                    diagnostic_flags = 0u;
+                }
+
+                if (diagnostic_flags != 0u)
+                    SetCullDiagnosticFlags(diagnostic_flags);
+                diagnostic.MarkRunning(diagnostic_run_id);
+
+                const uint32_t record_capacity =
+                    GetCullDiagnosticRecordCapacity();
+                if (record_capacity != 0u
+                    && cull_diagnostic_capture_id_ != 0u)
+                {
+                    CullDiagnosticCaptureInfo capture;
+                    capture.resource_id = cull_diagnostic_capture_id_;
+                    capture.buffer_offset =
+                        VkDeviceSize(batch_slot) * kCullDiagnosticSlotBytes;
+                    capture.byte_count = kCullDiagnosticSlotBytes;
+                    capture.frame_serial = static_cast<uint32_t>(
+                        context_->Runner().FrameCache().frame_serial);
+                    capture.record_capacity = record_capacity;
+                    if (!diagnostic.SetCaptureInfo(
+                            diagnostic_run_id, capture))
+                    {
+                        diagnostic.Fail(
+                            diagnostic_run_id,
+                            CullDiagnosticError::GPUIncomplete);
+                    }
+                }
+                }
+            }
+        }
+        WriteModelExpansionArena(batch_slot);
+
+        if(!cmd->Begin())
+        {
+            GLogError(u8"[GPUCullSystem] command buffer begin failed frame=%u slot=%u cmd=%p",
+                      frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
+            if(draw_count_capture_id_)
+                graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            return;
+        }
+
+        // The output arena is shared by frame slots. CreateQueue uses the graphics
+        // queue, so this dependency also covers earlier draw and cull submissions.
+        cmd->MemoryBarrier2(
+            VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        // HZB stays disabled until depth history, synchronization and conservative
+        // reduction are validated. Frustum culling must not consume stale depth.
+
+        // ── 计数 GPU 侧清零（T3g：旧版 CPU `Write(&zero)` 是同步上传，去掉）──
+        // ⚠ 防坑 1：FillBuffer 属 TRANSFER 阶段（`vkCmdFillBuffer` size=4/offset=0
+        // 满足 4B 对齐规范）；同一 cmd 内紧随其后的 compute 原子自增是 SHADER 读写
+        // ——**批内无隐式序**（跨批才有 submission-order 保证，Vulkan 同步章）⇒
+        // 必须显式 TRANSFER→COMPUTE barrier，否则 RAW 冒险 = 计数可能被清零覆盖。
+        const VkDeviceSize draw_count_offset =
+            VkDeviceSize(active_output_stream) * sizeof(uint32_t);
+        cmd->FillBuffer(draw_count_buffer_->GetBuffer(),
+                        draw_count_offset,
+                        sizeof(uint32_t),
+                        0);
+        cmd->BufferMemoryBarrier2(draw_count_buffer_->GetBuffer(),
+                                  VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  draw_count_offset,
+                                  sizeof(uint32_t));
+
+        if (active_output_stream != CullOutputStream::Shadow
+            && meshlet_work_item_count_buffer_)
+        {
+            cmd->FillBuffer(meshlet_work_item_count_buffer_->GetBuffer(),
+                            VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes),
+                            sizeof(uint32_t) * 2u, 0);
+            cmd->BufferMemoryBarrier2(meshlet_work_item_count_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+        }
+
+        if (active_output_stream == CullOutputStream::MainLate
+            && late_meshlet_work_item_count_buffer_)
+        {
+            cmd->FillBuffer(late_meshlet_work_item_count_buffer_->GetBuffer(),
+                            VkDeviceSize(batch_slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes),
+                            sizeof(uint32_t) * 2u, 0);
+            cmd->BufferMemoryBarrier2(late_meshlet_work_item_count_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+        }
+
+        // T3i：每批计数（含 overflow 末位槽）同 cmd 内清零——同一 FillBuffer 纪律
+        // （TRANSFER→COMPUTE barrier，批内无隐式序）。只清**本帧槽**那一份。
+        // 每个物理输出流各有独立计数块；只清当前 dispatch 的输出流。
+        const VkDeviceSize output_stream_slot_base =
+            VkDeviceSize(batch_slot)
+                * VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride)
+            + VkDeviceSize(active_output_stream) * kBatchBlockStride;
+        const VkDeviceSize output_stream_counter_bytes =
+            VkDeviceSize(kBatchBlockStride) * sizeof(uint32_t);
+        cmd->FillBuffer(batch_counter_buffer_->GetBuffer(),
+                        output_stream_slot_base * sizeof(uint32_t),
+                        output_stream_counter_bytes, 0);
+        cmd->BufferMemoryBarrier2(batch_counter_buffer_->GetBuffer(),
+                                  VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        // ── T5（实例化）：ICB 命令区同 cmd 内清零 ────────────────────────────────
+        // 实例化后 gather **不再按实例整条覆写**命令：`groupCountX/Z` 由同桶线程同值
+        // 幂等写，`groupCountY`（实例数）走 `atomicAdd` ⇒ 上一帧的 Y 若不清零会被累加
+        // 到本帧（多画）。清的是当前输出流的桶区（`kBatchBlockStride` 条），
+        // 实例行区不在 ICB 里（那是 l2w/mtl/cmds 的地址空间）。
+        // 同一 FillBuffer 纪律：清完必须 TRANSFER→COMPUTE 屏障（批内无隐式序）。
+        {
+            const VkDeviceSize icb_clear_bytes =
+                VkDeviceSize(kBatchBlockStride)
+                * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+            const VkDeviceSize icb_clear_offset =
+                VkDeviceSize(static_cast<uint32_t>(active_output_stream)
+                             * kBatchBlockStride)
+                * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+
+            if (icb_clear_bytes > 0)
+            {
+                cmd->FillBuffer(indirect_commands_buffer_->GetVkBuffer(),
+                                icb_clear_offset, icb_clear_bytes, 0);
+                cmd->BufferMemoryBarrier2(indirect_commands_buffer_->GetVkBuffer(),
+                                          VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                          VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                          VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+            }
+        }
+
+        // ── 逐实例自定义色输出的**一次性白充填** ─────────────────────────────────
+        // 语义：没有逐实例自定义色的实例 = 乘子 1.0（与 `ResolveInstanceCustomColor()` 的
+        // 默认值同一口径）。缓冲建成即零，而「零」在着色器里等于「乘子 0 ⇒ 纯黑」——
+        // 但着色器的判空只覆盖「地址为 0」，地址一旦发布，未写过该行的实例就读到零。
+        // 未写过行的实例是常态：CPU 驱动绘制的管线（线条 / 文字 / 天空盒 / 精灵）
+        // 都是 `first_instance = 0` ⇒ `gl_InstanceIndex` 恒 0 ⇒ 一律读第 0 行。
+        // 所以只充填一次，之后各行由剔除着色器按实体覆盖，未覆盖的保持中性色。
+        if (!custom_data_out_seeded_ && custom_data_out_buffer_)
+        {
+            const VkDeviceSize custom_rows_bytes = CullCustomRowsBytes();
+            // 0x3F800000 = float 1.0f 的位模式；FillBuffer 按 4B 重复 ⇒ 每行 (1,1,1,1)。
+            cmd->FillBuffer(custom_data_out_buffer_->GetBuffer(), 0, custom_rows_bytes, 0x3F800000u);
+            cmd->BufferMemoryBarrier2(custom_data_out_buffer_->GetBuffer(),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                          | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT);
+            custom_data_out_seeded_ = true;
+        }
+
+        // P3：独立 ShadowCull 边界能力（Independent/Compute，before+after；幂等，owner_world=0）。
+        // 能力表是 list_snapshot_points 的权威来源；独立源不经过调度器 AddPass。
+        if(ULRE_DEBUG_ON(DebugBridge))
+        {
+            static bool s_shadowcull_point_registered=false;
+            if(!s_shadowcull_point_registered)
+            {
+                graph::DebugSnapshotQueue::PointCapability capability{};
+                ::snprintf(capability.pass,sizeof(capability.pass),"%s","ShadowCull");
+                capability.before_supported=true;
+                capability.after_supported=true;
+                capability.pass_type=graph::DebugSnapshotQueue::PassType::Compute;
+                capability.pass_source=graph::DebugSnapshotQueue::PassSource::Independent;
+                capability.owner_world=0;
+                graph::DebugSnapshotQueue::RegisterPoint(capability);
+                s_shadowcull_point_registered=true;
+            }
+        }
+
+        // P3：独立 ShadowCull 嵌套帧作用域——复用 runner 已 PrepareFrame 的 world/epoch/serial。
+        // 无活跃请求或 DebugBridge 关闭时返回 0，边界钩子随之空转（零 GPU 工作）。
+        const uint64_t snapshot_token = graph::DebugSnapshotGPU::BeginFrame(
+            context_->Runner().GetRenderDiagnosticWorldID(),
+            context_->Runner().GetCaptureEpochID(),
+            context_->Runner().FrameCache().frame_serial,
+            frame_slot, cmd);
+
+        graph::GpuQueryProfiler *query_profiler = graph::GpuQueryProfiler::GetActive();
+        if(query_profiler)
+            query_profiler->PassBegin(*cmd,"ShadowCull",0,0);
+
+        cmd->BindPipeline(compute_pipeline_);
+        cmd->PushConstants(compute_pipeline_->GetPipelineLayout(), &pc, sizeof(pc));
+
+        uint32_t group_count = (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
+        // P3：independent before_dispatch 边界——明确标记的 dispatch 前（清零/准备可能已执行）。
+        graph::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
+        cmd->Dispatch(group_count, 1, 1);
+
+        // Draw commands consume both indirect commands and BDA tables in mesh shaders.
+        cmd->MemoryBarrier2(
+            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+            VK_ACCESS_2_SHADER_WRITE_BIT,
+            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
+                | VK_ACCESS_2_SHADER_READ_BIT
+                | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        // P3：independent after_dispatch 边界——同次 dispatch 及必要写入依赖之后、End/Submit 之前。
+        graph::DebugSnapshotGPU::RecordIndependentAfter(cmd,"ShadowCull",0);
+
+        if(query_profiler)
+            query_profiler->PassEnd(*cmd);
+
+        // ── HZB 压缩派发 ────────────────
+        const bool is_main_pass = context_
+                               && !context_->Runner().PassScope().IsShadowPass()
+                               && (frame_slot < HGL_FRAME_SLOT_MAIN);
+        bool hzb_diagnostic_dispatch = false;
+        const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_);
+        const bool need_hzb = is_main_pass && has_capture_req;
+        if (need_hzb && EnsureHZBResources())
+        {
+            if (!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
+            {
+                if (has_capture_req)
+                    graph::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_pipeline_unavailable");
+            }
+            else
+            {
+                if(query_profiler)
+                    query_profiler->PassBegin(*cmd,"HZBBuild",0,0);
+                const bool dispatched = DispatchHZB(cmd, frame_slot);
+                if(query_profiler)
+                    query_profiler->PassEnd(*cmd);
+                if (has_capture_req)
+                {
+                    if (dispatched)
+                        hzb_diagnostic_dispatch = true;
+                    else
+                        graph::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_dispatch_unavailable");
+                }
+            }
+        }
+
+        if(!cmd->End())
+        {
+            GLogError(u8"[GPUCullSystem] command buffer end failed frame=%u slot=%u cmd=%p",
+                      frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
+            if(draw_count_capture_id_)
+                graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_token);
+            return;
+        }
+
+        // 提交即返回（T3g：删 WaitLastSubmitFence——旧版每帧同步等待 = 流水线自杀；
+        // 生产路径不需要 CPU 侧知道结果，接管 guard 用 dispatch_count_ 纯 CPU 判据）
+        const uint32_t submit_fence_slot=cull_queue_->GetCurrentFenceIndex();
+        if(!cull_queue_->Submit(cmd, nullptr, 0, nullptr, 0))
+        {
+            GLogError(u8"[GPUCullSystem] command buffer submit failed frame=%u slot=%u cmd=%p dispatch_count=%llu",
+                      frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
+                      static_cast<unsigned long long>(dispatch_count_));
+            if(draw_count_capture_id_)
+                graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
+            graph::DebugSnapshotGPU::EndFrame(snapshot_token);
+            return;
+        }
+        cull_cmd_fence_slots_[batch_slot]=submit_fence_slot;
+        cull_cmd_submitted_[batch_slot]=true;
+        // P3：独立 ShadowCull 提交证据绑定 + 嵌套作用域收口（外层帧上下文由 runner 统一收口）。
+        graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true);
+        graph::DebugSnapshotGPU::EndFrame(snapshot_token);
+        if (hzb_diagnostic_dispatch)
+            graph::DebugCaptureQueue::ProcessBuffer(hzb_capture_id_, hzb_depth_buffer_,
+                                                    ++hzb_capture_serial_,
+                                                    static_cast<VkQueue>(*cull_queue_), true,
+                                                    context_->Runner().GetRenderDiagnosticWorldID(),
+                                                    context_->Runner().FrameCache().frame_serial);
+
+        // 缓冲只在**本帧命令缓冲提交之后**创建/注册：此处 `cmd` 已 End/Submit。
+        // 创建失败（渲染目标尚未就绪）静默重试下一帧。
+        if (is_main_pass && (IsHZBCullingEnabled() || ULRE_DEBUG_ON(DebugBridge)) && !hzb_depth_buffer_)
+            EnsureHZBResources();
+        // ShadowCull 独立命令已 End/Submit（见上），此处对该提交是合法发布点。
+        PublishDiagnosticCaptures(true);
+
+        if (s_dispatch_perf.on)
+            s_dispatch_perf.Add(GetUptimeUs() - t_dispatch0, "tracked_objects",
+                                device_ ? (size_t)device_->GetTrackedObjectCount() : 0);
+
+        if (ULRE_DEBUG_ON(CullDump))
+        {
+            if(cull_queue_->WaitLastSubmitFence())
+            {
+                // §3-④：fence 已等 ⇒ 本帧可安全读回（供 GetGPUVisibleCount 的自守卫判定）
+                readback_ready_frame_ = context_ ? context_->Runner().GetFrameIndex() : 0xFFFFFFFFu;
+                DumpCullSSBOs("AFTER_DISPATCH");
+            }
+            else
+                GLogError(u8"[GPUCullSystem] SSBO dump skipped: dispatch fence wait failed");
+        }
+    }
+
+    bool GPUCullSystem::ApplyGPUCullOverrideHook(MaterialBatch *batch,
+                                                 uint32_t bucket_first, uint32_t bucket_count,
+                                                 uint32_t inst_base, uint32_t inst_rows,
+                                                 uint32_t pass_index)
+    {
+        // 调用前提（guard 已在 `RenderBatchPipeline::TryApplyGPUCullOverride` 核完）：
+        // gather 输出与桶行表**同容量契约** / 全 mesh / … /
+        // 本函数的入参全部由 guard 装配时算好（桶区间 + 实例区间），这里只做"指向 + 置标志"。
+        if (!batch || !indirect_commands_buffer_ || !l2w_out_buffer_
+         || !cmds_out_buffer_ || !mtl_out_buffer_ || !batch_counter_buffer_)
+            return false;
+
+        if (pass_index >= kArenaPasses || batch_layout.BatchCount(pass_index) == 0)
+            return false;
+
+        // 桶区间必须整段落在本 pass 的批块内（越界 = 守卫装配 bug，不许静默写出）
+        if (bucket_count == 0
+         || bucket_first + bucket_count > batch_layout.BatchCount(pass_index)
+         || bucket_first + bucket_count > kMaxBatches)
+            return false;
+
+        // 2026-10-14（批 D）：CPU 侧 per-batch 表构建整族已删 ⇒ 交接帧**没有自有 buffer 要释放**，
+        // 原先的队列排空（vkQueueWaitIdle 全排空，为释放自有 ICB/行表而付）与四个
+        // `own_*` 置 false 一并删除；下面的指针一律指向剔除输出（批只持**非拥有**指针）。
+        batch->gpu_driven_override            = true;
+
+        // T3i / T4c3c：切片信息（绘制侧的 maxDrawCount / 地址偏移全从这里取）——
+        // 写进**本 pass 那一份**，不覆盖另一 pass（批对象跨 pass 共享）。
+        // T5：命令空间 = 块内绝对桶号（ICB/cmds 共用），实例空间 = arena 绝对行号。
+        {
+            MaterialBatch::GpuSlice &slice = batch->gpu_slice[pass_index];
+            slice.cmd_base  = BatchBlockBase(pass_index) + bucket_first;
+            slice.cmd_count = bucket_count;
+            slice.inst_base = inst_base;
+            slice.inst_rows = inst_rows;
+        }
+
+        batch->icb_mesh_tasks                 = indirect_commands_buffer_;
+        // T5：实例化后**不再用 GPU 动态绘制条数** —— 命令条数 = 本批桶数（CPU 已知），
+        // 桶内实例数由 ICB 的 `groupCountY` 承载（0 实例的桶命令自动无效）。
+        // 计数缓冲仍保留（台架逐桶对拍 + overflow 判据），只是不再当 countBuffer 用。
+        batch->icb_count_buffer               = nullptr;
+        batch->mesh_draw_params_buffer        = cmds_out_buffer_;
+        batch->l2w_index_buffer               = l2w_out_buffer_;
+        batch->material_data_index_rows_buffer = mtl_out_buffer_;
+        // 容量一律从 `gpu_slice[pass]` 取（上面的切片信息）⇒ 不再单抄一份。
+
+        return true;
+    }
+
+    uint32_t GPUCullSystem::GetGPUVisibleCount() const
+    {
+        if (!draw_count_buffer_) return 0;
+
+        // §3-④（2026-10-11）：前置条件自守卫 —— 本帧必须已"等过 fence"（SSBO dump 路径）
+        // 或已 `SyncForParityReadback()`（对拍台架路径）。都不满足 ⇒ 读到的是上一已定帧的残影
+        // （Host Coherent ≠ 已执行）⇒ **拒绝返回**（一次性报错 + 返回 0），不把残影当数据。
+        {
+            const uint32_t frame = context_ ? context_->Runner().GetFrameIndex() : 0xFFFFFFFFu;
+
+            if (counters_sync_frame_ != frame && readback_ready_frame_ != frame)
+            {
+                if (!readback_guard_warned_)
+                {
+                    readback_guard_warned_ = true;
+                    GLogError(u8"[GPUCullSystem] GetGPUVisibleCount 前置条件未满足：本帧(%u)既未"
+                              u8"WaitLastSubmitFence（已记账帧=%u）也未 SyncForParityReadback"
+                              u8"（已同步帧=%u）⇒ 拒绝返回残影（契约 §9 M6 / §3-④）",
+                              frame, readback_ready_frame_, counters_sync_frame_);
+                }
+
+                return 0;
+            }
+        }
+
+        uint32_t visible_count = 0;
+        void* mapped = draw_count_buffer_->Map(0, sizeof(uint32_t));
+        if (mapped)
+        {
+            visible_count = *(uint32_t*)mapped;
+            draw_count_buffer_->Unmap();
+        }
+        return visible_count;
+    }
+
+    void GPUCullSystem::DumpCullSSBOs(const char *stage_tag)
+    {
+        if (!context_ || !device_)
+            return;
+
+        const uint32_t current_frame = context_->Runner().GetFrameIndex();
+        const uint32_t current_slot  = current_frame % HGL_FRAME_SLOT_TOTAL;
+
+        GLogInfo(u8"========== [SSBO DUMP: %s] frame=%u (slot=%u) ==========",
+                 stage_tag ? stage_tag : "INFO", current_frame, current_slot);
+
+        // 1. 全局幸存数 draw_count_buffer_
+        const uint32_t global_survivors = GetGPUVisibleCount();
+        GLogInfo(u8"  [DrawCount] 全局幸存数: %u", global_survivors);
+
+        // 2. 批计数缓冲 batch_counter_buffer_
+        if (batch_counter_buffer_)
+        {
+            const VkDeviceSize slot_bytes =
+                VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
+            const VkDeviceSize total_counter_bytes = slot_bytes * HGL_FRAME_SLOT_TOTAL;
+            ValueArray<uint32_t> counters;
+            counters.Resize(static_cast<int>(total_counter_bytes / sizeof(uint32_t)));
+
+            if (graph::ReadbackBuffer(batch_counter_buffer_, 0, total_counter_bytes, counters.GetData()))
+            {
+                for (uint32_t s = 0; s < HGL_FRAME_SLOT_TOTAL; ++s)
+                {
+                    AnsiString main_info = "Main: [";
+                    AnsiString shadow_info = "Shadow: [";
+                    const uint32_t slot_u32_base = s * (kCullOutputStreamCount * kBatchBlockStride);
+
+                    // 主帧 pass
+                    for (uint32_t b = 0; b < batch_layout.BatchCount(0) && b < 10; ++b)
+                    {
+                        main_info += "b" + AnsiString::numberOf(b) + "=" + AnsiString::numberOf(counters[slot_u32_base + b]) + " ";
+                    }
+                    const uint32_t main_ovf = counters[slot_u32_base + batch_layout.BatchCount(0)];
+                    main_info += "ovf=" + AnsiString::numberOf(main_ovf) + "]";
+
+                    // 阴影 pass
+                    const uint32_t shadow_u32_base = slot_u32_base + kBatchBlockStride;
+                    for (uint32_t b = 0; b < batch_layout.BatchCount(1) && b < 10; ++b)
+                    {
+                        shadow_info += "b" + AnsiString::numberOf(b) + "=" + AnsiString::numberOf(counters[shadow_u32_base + b]) + " ";
+                    }
+                    const uint32_t shadow_ovf = counters[shadow_u32_base + batch_layout.BatchCount(1)];
+                    shadow_info += "ovf=" + AnsiString::numberOf(shadow_ovf) + "]";
+
+                    const char *slot_mark = (s == current_slot) ? " <= CURRENT" : "";
+                    GLogInfo(u8"  [BatchCounters] Slot %u (offset=%u): %s %s%s",
+                             s, static_cast<uint32_t>(s * slot_bytes),
+                             main_info.c_str(), shadow_info.c_str(), slot_mark);
+                }
+            }
+        }
+
+        // 3. 当前槽的批信息 batch_info_buffer_
+        if (batch_info_buffer_)
+        {
+            const VkDeviceSize slot_info_bytes = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row);
+            // 裸 vector：ValueArray<T> 实例化 Find() 隐式要求 operator==，
+            // 而 BatchLayoutStaging::Row 必须与 GLSL 逐字段同序同型（字段数受门对拍）⇒ 不加成员函数
+            std::vector<BatchLayoutStaging::Row> infos(size_t(kArenaPasses) * kBatchBlockStride);
+
+            if (graph::ReadbackBuffer(batch_info_buffer_, VkDeviceSize(current_slot) * slot_info_bytes,
+                                      slot_info_bytes, infos.data()))
+            {
+                for (uint32_t p = 0; p < kArenaPasses; ++p)
+                {
+                    const uint32_t blk_base = BatchBlockBase(p);
+                    for (uint32_t b = 0; b < batch_layout.BatchCount(p); ++b)
+                    {
+                        const auto &row = infos[blk_base + b];
+                        GLogInfo(u8"  [BatchInfo] Slot %u Pass %u Batch %u: row_base=%u, capacity=%u, topology=%u, group_size=%u, dispatch_mode=%u, dispatch_flags=%u",
+                                 current_slot, p, b, row.row_base, row.capacity, row.topology,
+                                 row.group_size, row.dispatch_mode, row.dispatch_flags);
+                    }
+                }
+            }
+        }
+
+        // 4. 当前槽的批标签 batch_tag_buffer_
+        if (batch_tag_buffer_)
+        {
+            const VkDeviceSize slot_tag_bytes = VkDeviceSize(kArenaPasses * kMaxVisibleEntities) * sizeof(uint32_t);
+            ValueArray<uint32_t> tags;
+            tags.Resize(kArenaPasses * kMaxVisibleEntities);
+
+            if (graph::ReadbackBuffer(batch_tag_buffer_, VkDeviceSize(current_slot) * slot_tag_bytes,
+                                      slot_tag_bytes, tags.GetData()))
+            {
+                for (uint32_t p = 0; p < kArenaPasses; ++p)
+                {
+                    uint32_t valid_tags = 0;
+                    uint32_t batch_histogram[16] = {};
+                    const uint32_t blk_off = p * kMaxVisibleEntities;
+
+                    for (uint32_t e = 0; e < kMaxVisibleEntities; ++e)
+                    {
+                        const uint32_t tag = tags[blk_off + e];
+                        if (tag != kInvalidBatchTag)
+                        {
+                            ++valid_tags;
+                            if (tag < 16)
+                                ++batch_histogram[tag];
+                        }
+                    }
+
+                    AnsiString hist_str;
+                    for (uint32_t b = 0; b < 16 && b < batch_layout.BatchCount(p); ++b)
+                    {
+                        hist_str += "b" + AnsiString::numberOf(b) + ":" + AnsiString::numberOf(batch_histogram[b]) + " ";
+                    }
+
+                    GLogInfo(u8"  [BatchTag] Slot %u Pass %u: 有效标签实体数=%u (%s)",
+                             current_slot, p, valid_tags, hist_str.c_str());
+                }
+            }
+        }
+
+        // 5. 间接命令缓冲 indirect_commands_buffer_（前几个命令）
+        if (indirect_commands_buffer_)
+        {
+            constexpr uint32_t kDumpCmds = 8;
+            VkDrawMeshTasksIndirectCommandEXT cmds[kDumpCmds] = {};
+            if (graph::ReadbackBuffer(device_, indirect_commands_buffer_->GetVkBuffer(), 0,
+                                      sizeof(cmds), cmds))
+            {
+                for (uint32_t i = 0; i < kDumpCmds; ++i)
+                {
+                    if (cmds[i].groupCountX != 0 || cmds[i].groupCountY != 0)
+                    {
+                        GLogInfo(u8"  [IndirectCmd] row %u: groupCount=(%u, %u, %u)",
+                                 i, cmds[i].groupCountX, cmds[i].groupCountY, cmds[i].groupCountZ);
+                    }
+                }
+            }
+        }
+
+        // 6. 相机行与视锥平面
+        auto *storage = context_->RenderData().CameraRows();
+        if (storage && storage->IsReady())
+        {
+            const uint32_t active_cam_row = context_->GetActiveCameraRow();
+            const graph::CameraInfo *ci = storage->GetCameraRow(0, current_slot);
+            if (ci)
+            {
+                GLogInfo(u8"  [CameraInfo] Slot %u (row=%u): pos=(%.2f, %.2f, %.2f) z=(%.2f, %.2f) revZ=%u",
+                         current_slot, active_cam_row, ci->pos.x, ci->pos.y, ci->pos.z,
+                         ci->znear, ci->zfar, ci->use_reversed_z);
+                for (int p = 0; p < 6; ++p)
+                {
+                    GLogInfo(u8"    plane[%d] = (%.3f, %.3f, %.3f, w=%.3f)",
+                             p, ci->frustum_planes[p].x, ci->frustum_planes[p].y,
+                             ci->frustum_planes[p].z, ci->frustum_planes[p].w);
+                }
+            }
+            else
+            {
+                GLogWarning(u8"  [CameraInfo] Slot %u: GetCameraRow 返回 nullptr!", current_slot);
+            }
+        }
+
+        // 7. 实体行与 4-ID
+        const auto& entity_table = context_->EntityRenderState().EntityGPU();
+        const auto& rid_table = context_->EntityRenderState().EntityRenderIDs();
+        for (uint32_t e = 0; e < 3; ++e)
+        {
+            const auto *row = entity_table.Row(e);
+            const auto *desc = rid_table.Row(0, e);
+            if (row && desc)
+            {
+                GLogInfo(u8"  [EntityDump] Slot %u Entity %u: flags=0x%08X, transform_id=%u, geom_id=%u",
+                         current_slot, e, row->flags, row->row[1], desc->geometry_id);
+            }
+        }
+
+        GLogInfo(u8"============================================================");
+    }
+}

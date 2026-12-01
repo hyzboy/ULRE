@@ -1,24 +1,29 @@
-#include<hgl/graph/module/RenderPassManager.h>
-#include<hgl/graph/VKRenderPass.h>
-#include<hgl/graph/VKPhysicalDevice.h>
+﻿#include<hgl/graph/module/RenderPassManager.h>
+#include<hgl/log/Log.h>
+#include<hgl/vk/VKRenderPass.h>
+#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKRenderbufferInfo.h>
+#include<hgl/vk/VKObjectNameBuilder.h>
+#include<cstdint>
 
-VK_NAMESPACE_BEGIN
-void CreateSubpassDependency(ArrayList<VkSubpassDependency> &subpass_dependency_list,const uint32_t count)
+namespace hgl::graph{
+void CreateSubpassDependency(ValueArray<VkSubpassDependency> &subpass_dependency_list,const uint32_t count)
 {
     if(count<=0)return;
 
     subpass_dependency_list.Resize(count);
-    
+
     VkSubpassDependency *dependency=subpass_dependency_list.GetData();
 
         dependency->srcSubpass      = VK_SUBPASS_EXTERNAL;
         dependency->dstSubpass      = 0;
-        dependency->srcStageMask    = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;            
+        dependency->srcStageMask    = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
         dependency->srcAccessMask   = VK_ACCESS_MEMORY_READ_BIT;
         dependency->dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
 
     if(count==1)
-    {        
+    {
         dependency->dstStageMask    = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
         dependency->dstAccessMask   = VK_ACCESS_MEMORY_READ_BIT;
     }
@@ -72,8 +77,8 @@ void CreateAttachmentReference(VkAttachmentReference *ref_list,uint start,uint c
 inline void CreateColorAttachmentReference(VkAttachmentReference *ref_list, uint start,uint count)  {CreateAttachmentReference(ref_list,    start,count,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);}
 inline void CreateDepthAttachmentReference(VkAttachmentReference *depth_ref,uint index)             {CreateAttachmentReference(depth_ref,   index,1    ,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);}
 inline void CreateInputAttachmentReference(VkAttachmentReference *ref_list, uint start,uint count)  {CreateAttachmentReference(ref_list,    start,count,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);}
-    
-bool CreateAttachmentDescription(ArrayList<VkAttachmentDescription> &desc_list,const RenderbufferInfo *rbi)
+
+bool CreateAttachmentDescription(ValueArray<VkAttachmentDescription> &desc_list,const RenderbufferInfo *rbi)
 {
     const uint image_count=rbi->GetColorCount();
 
@@ -113,11 +118,11 @@ bool CreateAttachmentDescription(ArrayList<VkAttachmentDescription> &desc_list,c
         desc->format       = rbi->GetDepthFormat();
         desc->storeOp      = rbi->IsSwapchain()?VK_ATTACHMENT_STORE_OP_DONT_CARE:VK_ATTACHMENT_STORE_OP_STORE;
     }
-    
+
     return(true);
 }
 
-bool CreateColorAttachment( ArrayList<VkAttachmentReference> &ref_list,ArrayList<VkAttachmentDescription> &desc_list,const ArrayList<VkFormat> &color_format,const VkImageLayout color_final_layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+bool CreateColorAttachment( ValueArray<VkAttachmentReference> &ref_list,ValueArray<VkAttachmentDescription> &desc_list,const ValueArray<VkFormat> &color_format,const VkImageLayout color_final_layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
 {
     //const VkFormat *cf=color_format_list.GetData();
 
@@ -136,7 +141,7 @@ bool CreateColorAttachment( ArrayList<VkAttachmentReference> &ref_list,ArrayList
     VkAttachmentDescription *desc=desc_list.GetData();
 
     for(int i=0;i<color_format.GetCount();i++)
-    {    
+    {
         desc->flags             = 0;
         desc->samples           = VK_SAMPLE_COUNT_1_BIT;
         desc->loadOp            = VK_ATTACHMENT_LOAD_OP_CLEAR;      //LOAD_OP_CLEAR代表LOAD时清空内容
@@ -155,7 +160,7 @@ bool CreateColorAttachment( ArrayList<VkAttachmentReference> &ref_list,ArrayList
     return(true);
 }
 
-bool CreateDepthAttachment( ArrayList<VkAttachmentReference> &ref_list,ArrayList<VkAttachmentDescription> &desc_list,const VkFormat &depth_format,const VkImageLayout depth_final_layout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+bool CreateDepthAttachment( ValueArray<VkAttachmentReference> &ref_list,ValueArray<VkAttachmentDescription> &desc_list,const VkFormat &depth_format,const VkImageLayout depth_final_layout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
 {
     //if(!attr->physical_device->IsDepthAttachmentOptimal(depth_format))
     //    return(false);
@@ -176,7 +181,7 @@ bool CreateDepthAttachment( ArrayList<VkAttachmentReference> &ref_list,ArrayList
         desc->samples           = VK_SAMPLE_COUNT_1_BIT;
         desc->loadOp            = VK_ATTACHMENT_LOAD_OP_CLEAR;      //LOAD_OP_CLEAR代表LOAD时清空内容
         desc->storeOp           = VK_ATTACHMENT_STORE_OP_DONT_CARE; //DONT CARE表示不在意
-        desc->stencilLoadOp     = VK_ATTACHMENT_LOAD_OP_DONT_CARE;  
+        desc->stencilLoadOp     = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         desc->stencilStoreOp    = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         desc->initialLayout     = VK_IMAGE_LAYOUT_UNDEFINED;        //代表不关心初始布局
         desc->finalLayout       = depth_final_layout;
@@ -187,85 +192,48 @@ bool CreateDepthAttachment( ArrayList<VkAttachmentReference> &ref_list,ArrayList
 
 GRAPH_MODULE_CONSTRUCT(RenderPassManager)
 {
-    hash=CreateRenderPassHash();
 }
 
-RenderPassManager::~RenderPassManager()
+void RenderPassManager::Release()
 {
-    SAFE_CLEAR(hash);
-    
-    const int count=RenderPassList.GetCount();
-
-    auto *obj=RenderPassList.GetDataList();
-
-    for(int i=0;i<count;i++)
+    if (RenderPassList.GetCount() > 0)
     {
-        delete (*obj)->value;
+        for (auto &kv : RenderPassList)
+        {
+            delete kv.second;
+        }
 
-        ++obj;
+        RenderPassList.Clear();
     }
-
-    RenderPassList.Clear();
 }
 
 namespace
 {
-//    void HashRenderPass(RenderPassHASHCode *code,const VkRenderPassCreateInfo &rpci)
-//    {
-//        util::Hash *hash=util::CreateSHA1LEHash();
-//
-//        hash->Init();
-//
-////        hash->Write(rpci.attachmentCount);
-//        hash->Write(rpci.pAttachments,rpci.attachmentCount);
-////        hash->Write(rpci.subpassCount);
-//        {
-//            const VkSubpassDescription *sd=rpci.pSubpasses;
-//
-//            for(uint32_t i=0;i<rpci.subpassCount;i++)
-//            {
-//                hash->Write(sd->pipelineBindPoint);
-//                hash->Write(sd->pInputAttachments,sd->inputAttachmentCount);
-//                hash->Write(sd->pColorAttachments,sd->colorAttachmentCount);
-//
-//                if(sd->pResolveAttachments)
-//                    hash->Write(*sd->pResolveAttachments);
-//
-//                if(sd->pDepthStencilAttachment)
-//                    hash->Write(*sd->pDepthStencilAttachment);
-//
-//                hash->Write(sd->pPreserveAttachments,sd->preserveAttachmentCount);
-//
-//                ++sd;
-//            }
-//        }
-//
-//        hash->Write(rpci.pDependencies,rpci.dependencyCount);
-//
-//        hash->Final(code);
-//
-//        delete hash;
-//    }
+    AnsiString GenerateRenderPassKey(const RenderbufferInfo *rbi,const uint8 subpass_count)
+    {
+        AnsiString key;
+        hgl::Sprintf(key,
+                     "RenderPass_%d_%d_%u_%u_%u",
+                     subpass_count,
+                     rbi->GetDepthFormat(),
+                     (uint)rbi->GetColorLayout(),
+                     (uint)rbi->GetDepthLayout(),
+                     rbi->GetColorCount());
 
-    void HashRenderPass(RenderPassHASHCode *code,const RenderbufferInfo *rbi,const uint8 subpass_count)
-    {       
-        util::Hash *hash=CreateRenderPassHash();
+        for (const VkFormat &fmt : rbi->GetColorFormatList())
+        {
+            key += "_";
+            key += AnsiString::numberOf((int)fmt);
+        }
 
-        hash->Init();
-
-        hash->Write<uint8>(subpass_count);
-
-        for(const VkFormat &fmt:rbi->GetColorFormatList())
-            hash->Write(fmt);
-
-        hash->Final(code);
-        delete hash;
+        return key;
     }
 }
 
-RenderPass *RenderPassManager::CreateRenderPass(const ArrayList<VkAttachmentDescription> &desc_list,
-                                                const ArrayList<VkSubpassDescription> &subpass,
-                                                const ArrayList<VkSubpassDependency> &dependency,
+RenderPass *RenderPassManager::CreateRenderPass(const AnsiString &name,
+                                                const ValueArray<VkAttachmentDescription> &desc_list,
+                                                const ValueArray<VkSubpassDescription> &subpass,
+                                                const ValueArray<VkSubpassDependency> &dependency,
                                                 const RenderbufferInfo *rbi)
 {
     const VkFormat depth_format=rbi->GetDepthFormat();
@@ -280,50 +248,49 @@ RenderPass *RenderPassManager::CreateRenderPass(const ArrayList<VkAttachmentDesc
     rp_info.pSubpasses      = subpass.GetData();
     rp_info.dependencyCount = dependency.GetCount();
     rp_info.pDependencies   = dependency.GetData();
-    
+
     VkRenderPass render_pass;
 
     if(vkCreateRenderPass(GetVkDevice(),&rp_info,nullptr,&render_pass)!=VK_SUCCESS)
         return(nullptr);
 
-    return(new RenderPass(GetDevice(),render_pass,rbi->GetColorFormatList(),depth_format));
+    return(new RenderPass(GetDevice(),name,render_pass,rbi->GetColorFormatList(),depth_format));
 }
 
 RenderPass *RenderPassManager::AcquireRenderPass(const RenderbufferInfo *rbi,const uint subpass_count)
 {
+
     {
         const auto *phy_dev=GetPhyDevice();
-        
+
         for(const VkFormat &fmt:rbi->GetColorFormatList())
             if(!phy_dev->IsColorAttachmentOptimal(fmt))
                 return(nullptr);
-            
+
         if(rbi->HasDepthOrStencil())
         if(!phy_dev->IsDepthAttachmentOptimal(rbi->GetDepthFormat()))
                 return(nullptr);
     }
 
-    RenderPassHASHCode hash;
+    AnsiString key=GenerateRenderPassKey(rbi,subpass_count);
     RenderPass *rp=nullptr;
 
-    HashRenderPass(&hash,rbi,subpass_count);
-
-    if(RenderPassList.Get(hash,rp))
+    if(RenderPassList.Get(key,rp))
         return rp;
 
-    ArrayList<VkAttachmentReference> color_ref_list;
+    ValueArray<VkAttachmentReference> color_ref_list;
     VkAttachmentReference depth_ref;
-    ArrayList<VkAttachmentDescription> atta_desc_list;
-    ArrayList<VkSubpassDescription> subpass_desc_list;
-    ArrayList<VkSubpassDependency> subpass_dependency_list;
+    ValueArray<VkAttachmentDescription> atta_desc_list;
+    ValueArray<VkSubpassDescription> subpass_desc_list;
+    ValueArray<VkSubpassDependency> subpass_dependency_list;
 
     color_ref_list.Resize(rbi->GetColorCount());
     CreateColorAttachmentReference(color_ref_list.GetData(),0,rbi->GetColorCount());
-    
+
     CreateAttachmentDescription(atta_desc_list,rbi);
 
     if(rbi->HasDepthOrStencil())
-    {           
+    {
         CreateDepthAttachmentReference(&depth_ref,rbi->GetColorCount());
         subpass_desc_list.Add(SubpassDescription(color_ref_list.GetData(),color_ref_list.GetCount(),&depth_ref));
     }
@@ -334,10 +301,30 @@ RenderPass *RenderPassManager::AcquireRenderPass(const RenderbufferInfo *rbi,con
 
     CreateSubpassDependency(subpass_dependency_list,subpass_count);
 
-    rp=CreateRenderPass(atta_desc_list,subpass_desc_list,subpass_dependency_list,rbi);
+    rp=CreateRenderPass(key,atta_desc_list,subpass_desc_list,subpass_dependency_list,rbi);
 
-    RenderPassList.Add(hash,rp);
+    bool add_success = RenderPassList.Add(key,rp);
+
+    if (rp)
+    {
+        GetDevice()->TrackObject(VK_OBJECT_TYPE_RENDER_PASS, (uint64_t)(uintptr_t)rp->GetVkRenderPass(), ObjectNameBuilder(key).Append(ObjectTypeTag::VKRenderPass));
+    }
+    else
+    {
+        GLogError("[RenderPassManager::AcquireRenderPass] Failed to create RenderPass '%s' (add_success=%d)",
+                  key.c_str(),
+                  add_success ? 1 : 0);
+    }
 
     return rp;
 }
-VK_NAMESPACE_END
+
+RenderPass *RenderPassManager::AcquireDepthOnlyRenderPass(const VkFormat depth_format)
+{
+    RenderbufferInfo rbi;
+    if(!rbi.SetDepth(depth_format))
+        return nullptr;
+
+    return AcquireRenderPass(&rbi);
+}
+}//namespace hgl::graph
