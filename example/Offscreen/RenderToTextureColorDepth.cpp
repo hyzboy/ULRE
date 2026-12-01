@@ -380,7 +380,7 @@ public:
         if(s_capture_on_request && getenv("RTTCD_UNSAFE_CAPTURE_TEST") && offscreen->IsContentReady()
            && target && graph::DebugCaptureQueue::HasQueued(target->GetDebugCaptureTargetID()))
         {
-            ecs::RenderPassRequest request;
+            ecs::TargetPassRequest request;
             request.target=target;
             request.use_scissor=true;
             request.scissor.extent=target->GetExtent();

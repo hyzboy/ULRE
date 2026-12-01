@@ -1431,7 +1431,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool WorldRenderRunner::RenderTo(const RenderPassRequest &req)
+    bool WorldRenderRunner::RenderTo(const TargetPassRequest &req)
     {
         if (!context || !context->IsActive())
             return false;
@@ -1655,7 +1655,7 @@ namespace hgl::ecs
 
     bool WorldRenderRunner::RenderTo(graph::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode)
     {
-        RenderPassRequest req;
+        TargetPassRequest req;
         req.target           = rt;
         req.clear            = clear;
         req.use_target_clear = false;

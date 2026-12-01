@@ -567,7 +567,7 @@ render_pipelines                     unordered_map<string, unique_ptr<...>>    :
 - `ViewportInfo::GetViewport()` 返回的是**分辨率**（`Vector2u`），故 `Context.cpp:1155` 的比较是正确的 resize 检查，**不是** x 偏移 bug。`S2`
 - `ExecutionPhase` 16 个值**全部有生产者**，相位分发器均可达 ⇒ `System.h` **无死枚举值**。`S2`
 - `EntityGPU` 本体及其 flags、`type[]`/`row[]`、shadow-fact 字段**全活**（只有 `work_flags` 死）。`S2`
-- `RenderPassRequest` 各字段（除上述注释项）全被设置并消费；`MaterialBatch::device`/`own_*`/`gpu_slice[]` 全被读。`S2`
+- `TargetPassRequest` 各字段（除上述注释项）全被设置并消费；`MaterialBatch::device`/`own_*`/`gpu_slice[]` 全被读。`S2`
 - `uses_render_item_resolve` 恒假，但同行的 **`gpu_driven_override` 是活的**（`GPUCullSystem.cpp:832` 置 true）✅复核
 - 系统侧**历史性双实现确已清干净**：无第二套相机系统、无重复光照更新路径；`LineBoundsUpdateSystem`（写包围盒）与 `LineStatsSystem`（读统计）状态不相交。`S1`
 - `EntityGPUTable::Deactivate`、`GPUCullSystem::UnmapCurrentBatchCounters`、`LinePeriodicLog`(8 处)、`ParityCheckShadowCaster`、`shadow_tracked_material_data_generation`、`CollectDirtyRows/GetDirtyCount/ClearDirty`、`GetMaxWorldScale`、`Set4ID`、`GetSharedRowCount/GetOwnedRowCount`、`EvaluateRenderNeed`、`SystemGroupFromName` 等**均活**。`S3`

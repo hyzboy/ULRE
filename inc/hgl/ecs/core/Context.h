@@ -11,7 +11,7 @@
 #include<hgl/ecs/core/AdaptivePhaseGraphCache.h>
 #include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/core/render/RenderFrameCache.h>
-#include<hgl/ecs/core/render/RenderPassRequest.h>
+#include<hgl/ecs/core/render/TargetPassRequest.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/ecs/core/render/ScenePipelineMode.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
@@ -185,7 +185,7 @@ namespace hgl
             ///
             /// @return 成功返回 true
             /// @note 会跳过 swapchain 图像获取（离屏 RT 无 swapchain 图像）
-            bool RenderTo(const RenderPassRequest &req);
+            bool RenderTo(const TargetPassRequest &req);
 
             /// 便捷重载：显式清屏色（等价于 request{target=rt, clear, use_target_clear=false}）
             bool RenderTo(graph::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime = 0.0f, CullMode cull_mode = CullMode::Inherit);

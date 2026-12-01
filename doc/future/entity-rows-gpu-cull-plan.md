@@ -1498,7 +1498,7 @@ C 除非你明确接受“阴影只画主帧可见集”，否则不取。
 **症状**：接收阴影的示例在**其中一张交换链图**上整帧近乎空（`distinct 256→4`），每 3 帧一次，恒为同一 image；
 且**改动看似无关的提交（甚至只加注释）会翻转判定**。
 
-**根因**：`RenderPassRequest.is_shadow_pass` 是**调用方设置、可以漏设**的旗标。
+**根因**：`TargetPassRequest.is_shadow_pass` 是**调用方设置、可以漏设**的旗标。
 `ShadowMapApp::RenderShadowMap()` 把**主世界**渲染进 shadow RT 时**没设它**（`RenderTo(rt,clear,dt,cull)` 便捷重载同样没设）
 ⇒ 那次离屏渲染的 `is_current_pass_shadow` 为 false ⇒ 批装配取 `pass_index = Main`
 ⇒ **把两 pass 共享的批对象的 `gpu_slice[Main]` 改写成离屏自己的切片** ⇒ 主帧绘制随后读到它、

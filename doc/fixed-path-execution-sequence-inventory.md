@@ -86,7 +86,7 @@ Execute(cmd) → CompleteScheduledRenderPass(&transparent_options)
 
 ---
 
-## 4. 离屏 / 子 pass：`RenderTo(RenderPassRequest)`
+## 4. 离屏 / 子 pass：`RenderTo(TargetPassRequest)`
 
 `WorldRenderRunner::RenderTo`（`:1017+`）——**所有多目标 pass（含 CSM 级联、测试 pass）的一等入口**：
 

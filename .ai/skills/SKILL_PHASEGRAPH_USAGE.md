@@ -40,7 +40,7 @@ struct PhaseGraph
 |---|---|---|
 | `PhaseGraph` / `PhaseSlice` | 哪些系统相位在绘制区执行、按什么顺序 | `ECSContext::ExecutePhaseGraph` |
 | `FramePassScheduler` | 真正的 Graphics Pass、附件初态、Barrier、提交 | `AddGraphicsPass` / `Execute` |
-| `RenderPassRequest` + `RenderTo` | 离屏/阴影 pass 的目标、相机、剔除、移动性覆盖 | `ECSContext::RenderTo` |
+| `TargetPassRequest` + `RenderTo` | 离屏/阴影 pass 的目标、相机、剔除、移动性覆盖 | `ECSContext::RenderTo` |
 | `RenderPassScopeState` | 当前 pass 的相机槽 / mobility / 阴影身份 | `Runner().PassScope()` |
 
 **命名契约**：带 `Phase` 的是 CPU 时序分层；带 `Pass` 的是 GPU 物理通道。
@@ -100,7 +100,7 @@ bool rebuild = cache.NeedsRebuild(stats.GetHash());
 | `GatherSceneStats(ECSContext*)` | 扫描实体组件，得到活跃系统组集合 |
 | `CreateAdaptivePhaseGraph(context, stats)` | 推导组开关并生成固定五段 |
 | `EnsureSystemGroupsRegistered(context)` | 幂等补齐组元数据（建图前自动调用） |
-| `ECSContext::RenderTo(const RenderPassRequest&)` | 跨 RT / 阴影 pass 的唯一入口 |
+| `ECSContext::RenderTo(const TargetPassRequest&)` | 跨 RT / 阴影 pass 的唯一入口 |
 
 ## 调试
 

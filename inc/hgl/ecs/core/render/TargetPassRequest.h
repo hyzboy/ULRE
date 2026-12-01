@@ -26,20 +26,20 @@ namespace hgl
         };
 
         /**
-         * RenderPassRequest —— pass 级渲染请求的一等描述（RT 标准化 §3.4 收官）
+         * TargetPassRequest —— pass 级渲染请求的一等描述（RT 标准化 §3.4 收官）
          *
          * `ECSContext::RenderTo(request)` 是离屏/子 pass 的标准入口：
          * 一个 world 的一帧渲到指定 RT，可选指定本 pass 生效的相机。
          *
          * 典型用例（shadow map）：
          * @code
-         *   ecs::RenderPassRequest req;
+         *   ecs::TargetPassRequest req;
          *   req.target      = shadow_rt;
          *   req.camera      = light_camera;   // pass 级相机覆盖
          *   world->RenderTo(req);
          * @endcode
          */
-        struct RenderPassRequest
+        struct TargetPassRequest
         {
             /// 本 pass 渲染目标（必填）
             graph::IRenderTarget *target = nullptr;

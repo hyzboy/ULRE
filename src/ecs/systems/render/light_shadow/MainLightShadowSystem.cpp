@@ -3,7 +3,7 @@
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/support/storage/CameraSlotGuard.h>
-#include<hgl/ecs/core/render/RenderPassRequest.h>
+#include<hgl/ecs/core/render/TargetPassRequest.h>
 #include<hgl/graph/render/RenderContext.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/RenderTargetManager.h>
@@ -306,7 +306,7 @@ namespace hgl::ecs
 
             if (c == 0 || res.need_full_update)
             {
-                RenderPassRequest req;
+                TargetPassRequest req;
                 req.target = rt;
                 req.camera = light_camera.get();
                 light_camera->custom_matrices = true;
@@ -339,7 +339,7 @@ namespace hgl::ecs
                 for (uint32_t r = 0; r < res.dirty_rect_count; ++r)
                 {
                     const auto &rect = res.dirty_rects[r];
-                    RenderPassRequest req;
+                    TargetPassRequest req;
                     req.target = rt;
                     req.camera = light_camera.get();
                     light_camera->custom_matrices = true;

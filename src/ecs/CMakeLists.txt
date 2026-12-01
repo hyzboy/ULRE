@@ -372,7 +372,7 @@ set(ECS_RENDER_HEADERS
     "core/render/PrimitiveRenderItem.h"
     "core/render/RenderFrameCache.h"
     "core/render/RenderItem.h"
-    "core/render/RenderPassRequest.h"
+    "core/render/TargetPassRequest.h"
     "core/render/ShaderProgramPipelineKey.h"
     "support/assembly/ModelAssemblyStage.h"
     "support/assembly/StaticMeshModelInstance.h"

@@ -123,7 +123,7 @@ graph LR
 | 部件 | 落点 | 理由 |
 |---|---|---|
 | 目标创建 | `RenderTargetManager` / `VKOffscreenRenderTarget`（已有 `VkFormat colors[8]`） | 复用既有 RT 创建路径，不新造资源 |
-| pass 驱动 | `WorldRenderRunner::RenderTo(RenderPassRequest)` | §4：目标切换/作用域还原已在 guard 收口 |
+| pass 驱动 | `WorldRenderRunner::RenderTo(TargetPassRequest)` | §4：目标切换/作用域还原已在 guard 收口 |
 | 步骤顺序 | 新增 `ExecuteScheduledTestMRTPath`，形态照搬 `ExecuteScheduledTwoPhaseMainFrame` | 与现有受控序列同构，回归面最小 |
 | use 声明 | `SetupScheduledTarget` 逐附件 `TrackTexture/UseTexture`；consumer 侧 `SyncAccessIntent::Read` + 精确 `SyncImageSubresource` | 满足"真实 uses"，非事后补账 |
 | 着色器 | 新增 example 侧测试 domain shader（producer 写 `vec4(附件序号, 帧序号低 8 位, x, y)`；consumer 简单混合） | 确定性、可判等、无需光照链 |

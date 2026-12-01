@@ -24,7 +24,7 @@
 | `src/ecs/tests/TestCSMIncrementalPass.cpp` | 契约测试（Test 1-4 渲染选项、Test 5A 重绘预算、Test 5B 矩阵恒定性+覆盖率、Test 5C 旋转恒定性、Test 6A-D 逐级联 bias） |
 | `doc/archive/shadow-ubo-inflight-overwrite.md` | 拖拽时阴影逐帧左右/远近跳：单份 ShadowInfo 被在途帧覆写，以及分槽修复 |
 
-相关但不在本 SKILL 范围：`RenderPassRequest`（脏矩形/scissor 翻译）、`Mobility`（动静标志）、
+相关但不在本 SKILL 范围：`TargetPassRequest`（脏矩形/scissor 翻译）、`Mobility`（动静标志）、
 `ECSContext::RenderTo`（渲染到离屏 RT）。
 
 ---
@@ -828,10 +828,10 @@ ATS_SELFCHECK=1 ATS_D3_NOKNOB=1 ./build/out/Windows_64_Debug/AlphaTestShadow.exe
 
 | 测试 | 契约 | 期望输出 |
 |------|------|----------|
-| Test 1 | `RenderPassRequest` 默认值 | `Test 1 Passed` |
+| Test 1 | `TargetPassRequest` 默认值 | `Test 1 Passed` |
 | Test 2 | `RenderPassOptions` 配置 | `Test 2 Passed` |
 | Test 3 | `Mobility` 与 `CullMode` 枚举和 `VK_CULL_MODE_*` 数值对齐 | `Test 3 Passed` |
-| Test 4 | 脏矩形 → `RenderPassRequest`（scissor）翻译 | `Test 4 Passed` |
+| Test 4 | 脏矩形 → `TargetPassRequest`（scissor）翻译 | `Test 4 Passed` |
 | **Test 5A** | 重绘预算：600 帧横向行走，c0 必须 600/600，c1..3 允许 ≤10% 全量 | `[CSM-CACHE] full=[600,33,32,34] band=[0,0,0,0]` |
 | **Test 5B-1** | **矩阵恒定性**：固定朝向平移 400 帧，缓存命中帧与最近一次重绘的 `light_proj*light_view` 逐元素差 ≤ `1e-3`，且 CSM1/2/3 都至少命中一次 | `[CSM-COHERENCE] frames=400 hits=[377,377,380] max_delta=0.000000 ... fail=0` |
 | **Test 5B-2** | **冻结窗口覆盖率**：薄切片 + B=600 texel（≈10.6m，补偿与半径同量级）压力配置，8 位置 × 16 朝向共 128 帧，用**冻结矩阵**判定角点 NDC | `[CSM-COVERAGE] band=600texel(~10.6m) frames=128 fail=0 worst_ndc=[...]` |

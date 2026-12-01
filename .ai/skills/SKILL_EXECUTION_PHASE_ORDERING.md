@@ -106,7 +106,7 @@
 ### ⚠️ 新架构：不再需要新增 ExecutionPhase 枚举值
 
 **当前架构（推荐）：**
-- System.h 只定义 **12 个通用阶段**（TickInput, TickTransform, ..., RenderCollect, RenderBatch, RenderDrawSubmit, RenderSubmit 等）
+- System.h 定义 **18 个通用阶段**（`TickInput` … `TickPostCamera`、`RenderSwapchainNextImage`、`RenderPreBeginFrame`、`RenderCollect`、`RenderBatch`、`RenderBufferCommit`、`RenderBufferUpload`、`RenderFrameSync`、`RenderDrawSubmit`、`RenderDebug`、`RenderUI2D`、`RenderOverlay`、`RenderStat`、`RenderSubmit`）
 - 每个系统通过 `SetExecutionPhase(ExecutionPhase::Xxx)` 指定在哪个阶段执行
 - **依赖关系通过 `AddDependency<>()` 解决，不再用自定义 Phase 值排序**
 
@@ -115,7 +115,7 @@
 ```cpp
 class SkySphereRenderSystem : public System {
     SkySphereRenderSystem(const std::string& name) : System(name) {
-        SetExecutionPhase(ExecutionPhase::RenderPostProcess);  // 通用阶段
+        SetExecutionPhase(ExecutionPhase::RenderOverlay);  // 全屏覆盖层
         SetRenderElementType("SkySphere");
     }
 };
@@ -158,7 +158,7 @@ class ParticleSubmitSystem : public System {
 ```cpp
 class MyResourcePrepareSystem : public System {
     MyResourcePrepareSystem() : System("MyResourcePrepareSystem") {
-        SetExecutionPhase(ExecutionPhase::RenderResourceSetup);  // 通用阶段
+        SetExecutionPhase(ExecutionPhase::RenderPreBeginFrame);  // 帧首资源准备
         SetRenderElementType("MyElement");
     }
 };
@@ -338,9 +338,9 @@ class MySystemB : public System {
 
 ## 参考源码
 
-- `inc/hgl/ecs/core/System.h` 第45-105行 - ExecutionPhase完整定义
-- `src/ecs/core/Context.cpp` 第799行 - AddOrUpdateSystem()
-- `src/ecs/core/render/PhaseGraph.cpp` 第40-80行 - PhaseSlice创建
+- `inc/hgl/ecs/core/system/System.h` — `ExecutionPhase` 完整定义
+- `src/ecs/core/system/SystemRegistry.cpp` — 系统注册与排序
+- `src/ecs/core/render/PhaseGraph.cpp` — `PhaseSlice` 创建与录制
 
 ---
 
@@ -350,7 +350,7 @@ class MySystemB : public System {
 
 **✅ 当前架构已简化：**
 
-系统已从 35+ 个细粒度 ExecutionPhase 值简化为 **12 个通用阶段**，依赖关系通过 `AddDependency<>()` 管理：
+系统已从历史细粒度相位收敛为 **18 个通用阶段**，依赖关系通过 `AddDependency<>()` 管理：
 
 ```cpp
 // 当前架构（已实现）
@@ -364,6 +364,6 @@ class MySystem : public System {
 ```
 
 **好处：**
-- 简化了 System.h（只需维护 12 个枚举值）
+- 简化了 System.h（只需维护 18 个枚举值）
 - 依赖关系更明确（不再依赖 Phase 数值排序）
 - 更容易添加新的渲染元素类型

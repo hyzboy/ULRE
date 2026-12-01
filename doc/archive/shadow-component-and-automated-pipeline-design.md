@@ -195,7 +195,7 @@ void Tick(double dt)
     csm_controller.Update(...);
     ground_prim->SetVisible(false); // 侵入式 Hack
     for (uint32_t c = 0; c < 4; ++c) {
-        RenderPassRequest req;
+        TargetPassRequest req;
         // 填充大量底层参数...
         ecs_context->RenderTo(req);
     }

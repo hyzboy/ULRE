@@ -128,7 +128,7 @@
 **定调（用户）**：`ShadowWorld` 不是新世界，而是**同一世界数据的另一条渲染列表**；且"顺手把多视口做了吧！阴影不也是视口的一种吗"。
 
 - 🆕 **`RenderList`（= 视口）**：每条 = **相机行 + 视口矩形/裁剪 + 收集过滤器**（layer / caster 标记）+ **输出目标**。主视图、阴影视图、分屏多视口、离屏 RT 共用同一套。
-- ✅ 雏形已存在：`RenderPassRequest{target, clear, use_target_clear, delta_time, camera}`（backlog A2 已落地）+ `ViewportInfo` + 世界级相机行（`CameraInfoStorage`）。
+- ✅ 雏形已存在：`TargetPassRequest{target, clear, use_target_clear, delta_time, camera}`（backlog A2 已落地）+ `ViewportInfo` + 世界级相机行（`CameraInfoStorage`）。
 - 🆕 阴影侧：`ShadowProxyComponent` 只描述"**它产生什么阴影**"（以及代理之下是多个子 entity 还是一个），逐灯光的阴影视图按它过滤 caster。
 - ⏳ 待细化：多列表的存放位置（`WorldAddresses` 增"当前渲染列表"地址 vs `pc_root` 多一个指针）。
 - ✅ 顺带收益：backlog A3（PhaseGraph 跨 RT pass 链）/ A7（离屏 RT in-flight 槽）的多视口需求被同一套机制覆盖。

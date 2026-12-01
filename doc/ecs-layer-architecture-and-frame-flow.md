@@ -45,7 +45,7 @@ inc/hgl/ecs/
 │              System / SystemGroup / DefaultSystems
 │ ├ entity/    Object / ComponentRow / Entity / EntityHandle / EntityGPU
 │ │             EntityManager
-│ └ render/    PhaseGraph / RenderFrameCache / RenderPassRequest / RenderItem
+│ └ render/    PhaseGraph / RenderFrameCache / TargetPassRequest / RenderItem
 │              PrimitiveRenderItem / MaterialBatch / ScenePipelineMode
 │              ShaderProgramPipelineKey
 ├ components/  CameraComponent / CameraControlMode / GeometryData / LinesComponent
@@ -89,7 +89,7 @@ inc/hgl/ecs/
 | 组件 | `components/` | 只有数据的行式组件（继承 `ComponentRow`，无虚函数） |
 | 核心 | `core/` | 世界与调度：`Context*` / `System` / `SystemGroup` / `DefaultSystems` |
 | | `core/entity/` | `Object` / `ComponentRow` / `Entity` / `EntityHandle` / `EntityGPU` / `EntityManager` |
-| | `core/render/` | 图与帧描述：`PhaseGraph` / `RenderFrameCache` / `RenderPassRequest` / `RenderItem` / `PrimitiveRenderItem` / `MaterialBatch` / `ScenePipelineMode` / `ShaderProgramPipelineKey` |
+| | `core/render/` | 图与帧描述：`PhaseGraph` / `RenderFrameCache` / `TargetPassRequest` / `RenderItem` / `PrimitiveRenderItem` / `MaterialBatch` / `ScenePipelineMode` / `ShaderProgramPipelineKey` |
 | 系统 | `systems/tick/` | 相位早于 `RenderSwapchainNextImage` 的系统 |
 | | `systems/render/frame/` | 帧边界：`RenderSystemCore` / `SwapchainNextImage` / `RenderTarget` / `SwapchainSubmit` |
 | | `systems/render/collect/` | `RenderCollect` 与 `RenderStat`：`RenderPrimitiveCollect` / `LineStats` |
@@ -290,7 +290,7 @@ RegisterDefaultEcsSystems       :228-245 → 返回 input_system 给 WorkObject
 
 `SceneStats`（`inc/hgl/ecs/core/render/PhaseGraph.h:112-133`）只持有 `std::set<std::string> active_render_groups` + FNV 风格 `GetHash()`；`GatherSceneStats`（`src/ecs/core/render/PhaseGraph.cpp:179-215`）遍历全部实体及其组件，按 `Component::GetSystemGroupName()` 收敛组名集合。
 
-**pass 不带目标 RT**：`renderTarget` 字段与那条「设了会被忽略」的告警已随 A3 删除（cmd buffer 由帧初始 RT 的 `RenderSystemCore::BeginFrame()` 取得）。跨 RT 渲染的唯一现行路径是 `ECSContext::RenderTo(RenderPassRequest)`（§4.5）。
+**pass 不带目标 RT**：`renderTarget` 字段与那条「设了会被忽略」的告警已随 A3 删除（cmd buffer 由帧初始 RT 的 `RenderSystemCore::BeginFrame()` 取得）。跨 RT 渲染的唯一现行路径是 `ECSContext::RenderTo(TargetPassRequest)`（§4.5）。
 
 `EnsureSystemGroupsRegistered` 必须在建图前跑过一次（`src/ecs/core/DefaultSystems.cpp:240`），否则组元数据缺失 → 图里没有对应 pass。
 
@@ -356,9 +356,9 @@ RecordPreparedRenderPhaseRange(start, endPhase, dt, true, "[ECS RENDER] Render")
 
 三者都先 `Sort*Systems()`、都检查 `IsEnabled()`。**当前版本没有 `SystemProfiler` 计时，也没有 `[ECS] Update/Render Begin|End` 日志**（均 0 命中或已注释）——可观测性收敛到组清单日志与各系统自己的日志（§10）。
 
-### 4.5 离屏 / 子 pass：`RenderTo(RenderPassRequest)`
+### 4.5 离屏 / 子 pass：`RenderTo(TargetPassRequest)`
 
-`ECSContext::RenderTo(const RenderPassRequest &req)`（`inc/hgl/ecs/core/Context.h:246`，实现 `src/ecs/core/Context.cpp:445-547`）与便捷重载 `RenderTo(rt, clear, dt)`（:549-557）是**离屏/子 pass 的标准入口**：
+`ECSContext::RenderTo(const TargetPassRequest &req)`（`inc/hgl/ecs/core/Context.h:246`，实现 `src/ecs/core/Context.cpp:445-547`）与便捷重载 `RenderTo(rt, clear, dt)`（:549-557）是**离屏/子 pass 的标准入口**：
 
 ```
 保存 render_target → 对旧 RT WaitFence（共享 Camera UBO / L2W ring 上沿保护）
@@ -373,9 +373,9 @@ BeginManagedRenderFrame(dt, /*need_swapchain_acquire=*/false, options)   ← 离
 恢复 render_target / clear 色 / RenderTargetSystem 的 RT / 覆盖相机
 ```
 
-`RenderPassRequest` 字段（`inc/hgl/ecs/core/render/RenderPassRequest.h:31-64`）：`target` / `clear` / `use_target_clear` / `delta_time` / `camera` / `load_depth` / `use_scissor` + `scissor` / `clear_scissor_depth` / `mobility_filter`。
+`TargetPassRequest` 字段（`inc/hgl/ecs/core/render/TargetPassRequest.h:31-64`）：`target` / `clear` / `use_target_clear` / `delta_time` / `camera` / `load_depth` / `use_scissor` + `scissor` / `clear_scissor_depth` / `mobility_filter`。
 `RenderPassOptions`（`inc/hgl/vk/VKCommandBuffer.h:116-125`）：`load_color` / `load_depth` / `depth_old_layout` / `use_scissor` + `scissor` / `clear_scissor_depth` / `clear_depth_value`（Reversed-Z 默认 0.0f）。
-实际调用者：`example/Shadow/ShadowMap.cpp:1097`、`example/Shadow/CascadeShadowMap.cpp:683,704`（`RenderTo(const RenderPassRequest&)`）；`src/WorldAssembly/module/OffscreenWorld.cpp` 走的是三参重载 `RenderTo(graph::IRenderTarget*, Color4f, float)`（`src/ecs/core/Context.cpp:549`）。
+实际调用者：`example/Shadow/ShadowMap.cpp:1097`、`example/Shadow/CascadeShadowMap.cpp:683,704`（`RenderTo(const TargetPassRequest&)`）；`src/WorldAssembly/module/OffscreenWorld.cpp` 走的是三参重载 `RenderTo(graph::IRenderTarget*, Color4f, float)`（`src/ecs/core/Context.cpp:549`）。
 
 `RenderDrawOnly`（`src/ecs/core/Context.cpp:425-443`）本身不含相位逻辑，它只是 `RecordPreparedRenderPhaseRange(RenderCollect, RenderStat, dt, true, ...)`。
 
@@ -664,7 +664,7 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 | `camera_ubo_dirty`（相机 UBO 脏标记） | 字段不存在（0 命中）；**camera UBO 本身已于 C1-5 删除**（相机数据只存在于世界表相机行，`CameraComponent` 侧只有 `matrix_dirty` 决定是否重解算） | `inc/hgl/ecs/components/CameraComponent.h:85` |
 | `worldPosition`（RenderItem 上的世界坐标缓存） | 字段不存在（0 命中）。`RenderItem` 只有 `distanceToCamera`（排序用）；世界坐标现取现算（`transform->GetWorldPosition()`） | `inc/hgl/ecs/core/render/RenderItem.h:40-44`；`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:1431-1432` | 【A6-d T3 已删除：接管恒开 ⇒ 该 CPU 序不再参与渲染；GPU 路径序 = 批内项序（收集序）/ 批间批号，见 `doc/future/entity-rows-gpu-cull-plan.md` §9 §三、§10】
 | 材质行 `row_id` / `material_texture_*` 命名 | 材质运行期行现为 `MaterialRuntimeSlot`（`MaterialRuntimeTable`，行宽 **32 B 冻结**）+ 材质行 GPU 地址 + 纹理引用行（`MaterialData` 侧）—— `MaterialComponent` 已删 | `inc/hgl/ecs/support/material/MaterialRuntimeTable.h`；`inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h` |
-| `RenderTo` / 离屏 pass 相关描述缺失 | 现有一等入口 `ECSContext::RenderTo(const RenderPassRequest&)`（+ `RenderTo(rt, clear, dt)` 便捷重载）与 `RenderPassRequest` / `RenderPassOptions` 结构；`PhaseSlice::renderTarget` 仍**未生效**（非当前 RT 只告警） | `inc/hgl/ecs/core/render/RenderPassRequest.h:31-64`；`src/ecs/core/Context.cpp:445-557`；`inc/hgl/vk/VKCommandBuffer.h:116-125`；`inc/hgl/ecs/core/render/PhaseGraph.h:38-48` |
+| `RenderTo` / 离屏 pass 相关描述缺失 | 现有一等入口 `ECSContext::RenderTo(const TargetPassRequest&)`（+ `RenderTo(rt, clear, dt)` 便捷重载）与 `TargetPassRequest` / `RenderPassOptions` 结构；`PhaseSlice::renderTarget` 仍**未生效**（非当前 RT 只告警） | `inc/hgl/ecs/core/render/TargetPassRequest.h:31-64`；`src/ecs/core/Context.cpp:445-557`；`inc/hgl/vk/VKCommandBuffer.h:116-125`；`inc/hgl/ecs/core/render/PhaseGraph.h:38-48` |
 | `RenderFrameCache` 里 `componentCount` 与 profiler 组状态 | `RenderFrameCache`（`inc/hgl/ecs/core/Context.h:48-63`）只有 `renderItems` / `materialBatches` / `cameraInfo` / `renderableCount`；`componentCount` 与 SystemProfiler 一并删除 | `inc/hgl/ecs/core/Context.h:48-63`；全仓 0 命中 |
 | 逐系统 `[ECS] Update/Render Begin|End` 日志、`[ECS RENDER] ===== Frame Start` | 均已注释掉；现存可观测面 = 组清单日志 + 各系统自身日志（§10） | `src/ecs/core/Context.cpp:824-868`；`src/ecs/core/render/PhaseGraph.cpp:104-176` |
 | 「Object 生命周期 `OnCreate/OnUpdate/OnDestroy`」「Tick 循环含每 Entity `OnUpdate()`」 | Object 无虚生命周期钩子；`ECSContext::Tick` 只跑 tick 系统 + `InputSystem::EndFrame()`，每帧全实体 × 全组件的 `OnUpdate` 虚分发已删除 | `inc/hgl/ecs/core/entity/Object.h:54-59`；`src/ecs/core/Context.cpp:290-314` |

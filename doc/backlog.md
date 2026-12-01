@@ -184,9 +184,9 @@ B 线 7 项小项 · A6 只剩 cubemap 六面 · E1/E2 未来项（用户留置�
   或 shadow pass 双向 fence 等待成为帧率瓶颈时。单 shadow map 场景
   当前方案正确且可接受。
 
-### A2. ~~RenderPassRequest（RT 标准化收官）~~ **已完成（f99f8dda1，2026-09-23）**
+### A2. ~~TargetPassRequest（RT 标准化收官）~~ **已完成（f99f8dda1，2026-09-23）**
 
-- **已落地**：`RenderPassRequest{target, clear, use_target_clear, delta_time, camera}` +
+- **已落地**：`TargetPassRequest{target, clear, use_target_clear, delta_time, camera}` +
   `ECSContext::RenderTo(request)`（三参重载保留为包装）；CameraSystem
   pass 级相机覆盖（override_camera，RenderTo 期间只解算覆盖相机、结束
   自动恢复）；常规更新中主从相机严格隔离（仅主相机响应输入与写入共享数据）；
@@ -985,7 +985,7 @@ submit 0.047 / 上沿 0.83（突发最大 4.39）/ **下沿 0.23**；预热窗�
 ## 关联顺序
 
 ```
-A4(shadow 集成) ──建议在──► A2(RenderPassRequest) ──前置──► A3(跨RT pass链)
+A4(shadow 集成) ──建议在──► A2(TargetPassRequest) ──前置──► A3(跨RT pass链)
                                 │                          │
 A5(比较采样) ◄──同做───────────┘                          ▼
                                                    A1(提交原语) ──► A7(in-flight槽)

@@ -335,7 +335,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
     // 任何新增的 depth-only pass 在无人察觉的情况下被改成背面渲染（OffscreenWorld
     // 的 depth_only 目标就属于这一类）。
     //
-    // 需要背面投射阴影（shadow map）的 pass 在 RenderPassRequest 里显式写
+    // 需要背面投射阴影（shadow map）的 pass 在 TargetPassRequest 里显式写
     // CullMode::Front。绕序前提：主相机的透视投影与光源的正交投影同为 RH + 负 Y
     // 分量（m11 < 0），二者绕序不反转，故 VK_CULL_MODE_FRONT_BIT 剔除的就是几何正面。
     cull_mode = options ? options->cull_mode : -1;

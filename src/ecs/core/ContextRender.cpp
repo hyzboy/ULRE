@@ -14,7 +14,7 @@ namespace hgl::ecs
         render_runner.OnRenderTargetResized(target, width, height);
     }
 
-    bool ECSContext::RenderTo(const RenderPassRequest &req)
+    bool ECSContext::RenderTo(const TargetPassRequest &req)
     {
         return render_runner.RenderTo(req);
     }

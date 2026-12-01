@@ -1,4 +1,4 @@
-#include <hgl/ecs/core/render/RenderPassRequest.h>
+#include <hgl/ecs/core/render/TargetPassRequest.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/render/ScenePipelineMode.h>
@@ -301,10 +301,10 @@ int main(int argc, char** argv)
     GLogInfo(u8"=== Testing CSM Incremental Pass & Render Options Contract ===");
 
     // ─────────────────────────────────────────────────────────────
-    // Test 1: RenderPassRequest default values
+    // Test 1: TargetPassRequest default values
     // ─────────────────────────────────────────────────────────────
     {
-        RenderPassRequest req;
+        TargetPassRequest req;
         if (req.load_depth != false)
         {
             GLogError(u8"Test 1 Failed: req.load_depth should be false by default");
@@ -340,7 +340,7 @@ int main(int argc, char** argv)
             GLogError(u8"Test 1 Failed: req.shadow_reference_camera should be nullptr by default");
             return 1;
         }
-        GLogInfo(u8"Test 1 Passed: RenderPassRequest defaults verified.");
+        GLogInfo(u8"Test 1 Passed: TargetPassRequest defaults verified.");
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -450,7 +450,7 @@ int main(int argc, char** argv)
     {
         ShadowDirtyRect dirty_rect{ 100, 200, 300, 400 };
 
-        RenderPassRequest pass_req;
+        TargetPassRequest pass_req;
         pass_req.load_depth = true;
         pass_req.use_scissor = true;
         pass_req.scissor.offset = { static_cast<int32_t>(dirty_rect.x), static_cast<int32_t>(dirty_rect.y) };
@@ -470,7 +470,7 @@ int main(int argc, char** argv)
             GLogError(u8"Test 4 Failed: Mobility filter not set to Static");
             return 4;
         }
-        GLogInfo(u8"Test 4 Passed: DirtyRect to RenderPassRequest translation verified.");
+        GLogInfo(u8"Test 4 Passed: DirtyRect to TargetPassRequest translation verified.");
     }
 
     // ─────────────────────────────────────────────────────────────

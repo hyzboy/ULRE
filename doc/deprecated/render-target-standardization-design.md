@@ -268,8 +268,8 @@ bool ECSContext::RenderTo(IRenderTarget *rt, const Color4f &clear, float dt = 0.
 三段（`Context.cpp:388/483/434`），**不新增第三段逻辑**（P5）。
 `OffscreenWorldRuntime::RenderOnce` 退化为一行转发，随后整个文件删除。
 
-**该正式化已落地（2026-09）**：`RenderPassRequest`（`inc/hgl/ecs/core/render/RenderPassRequest.h:31`）+
-`ECSContext::RenderTo(const RenderPassRequest &)`（`src/ecs/core/Context.cpp:445`）已是离屏/子 pass 一等入口，
+**该正式化已落地（2026-09）**：`TargetPassRequest`（`inc/hgl/ecs/core/render/TargetPassRequest.h:31`）+
+`ECSContext::RenderTo(const TargetPassRequest &)`（`src/ecs/core/Context.cpp:445`）已是离屏/子 pass 一等入口，
 内部复用 `BeginManagedRenderFrame(…, need_swapchain_acquire=false, &RenderPassOptions)` + `RenderDrawOnly`
 + `EndManagedRenderFrame`，字段含 `target / camera / clear_color / use_target_clear / load_depth /
 use_scissor / scissor / clear_scissor_depth / mobility_filter / cull_mode`；`RenderPassOptions` 在
@@ -277,7 +277,7 @@ use_scissor / scissor / clear_scissor_depth / mobility_filter / cull_mode`；`Re
 `example/Shadow/CascadeShadowMap.cpp:683,704`。剩余缺口是 `PhaseSlice::renderTarget`
 跨 RT pass 链（执行器目前只输出 `LogWarning`，见 `src/ecs/core/render/PhaseGraph.cpp:110-118`）。
 
-**pass 级剔除模式（`CullMode`）**：`RenderPassRequest::cull_mode` / `RenderPassOptions::cull_mode`
+**pass 级剔除模式（`CullMode`）**：`TargetPassRequest::cull_mode` / `RenderPassOptions::cull_mode`
 取值 `hgl::ecs::CullMode`（`Inherit = -1`、`None = 0`、`Front = 1`、`Back = 2`），
 数值与 `VkCullModeFlags` 对齐，底层直接 `static_cast` 透传。`Inherit` 表示沿用材质配置。
 
@@ -288,7 +288,7 @@ use_scissor / scissor / clear_scissor_depth / mobility_filter / cull_mode`；`Re
 
 | 显式声明点 | 用途 |
 |---|---|
-| `RenderPassRequest::cull_mode`（如 shadow pass） | 逐 pass 覆盖 |
+| `TargetPassRequest::cull_mode`（如 shadow pass） | 逐 pass 覆盖 |
 | `RenderPassOptions::cull_mode`（`BeginManagedRenderFrame`） | 底层逐 pass 覆盖 |
 | `OffscreenWorldDesc::cull_mode` / `ECSContext::RenderTo(rt, clear, dt, cull_mode)` | 整个离屏世界统一 |
 
@@ -461,8 +461,8 @@ offscreen->Resize(1024, 1024);                  // 阶段 D 后可用
 执行器在检测到"pass 请求了非当前 RT"时输出 `LogWarning` 而不是静默忽略。
 真正的多 RT pass 链（MRT / 后处理链 / 阴影图）留作独立任务，需：
 1. `RenderSystemCore` 支持多段 `Begin/End` 与跨 RT 提交同步；
-2. ~~引入 `RenderPassRequest` 明确描述 `world / target / clear / camera_override`；~~ **已完成**：
-   `inc/hgl/ecs/core/render/RenderPassRequest.h:31` + `ECSContext::RenderTo(const RenderPassRequest&)`
+2. ~~引入 `TargetPassRequest` 明确描述 `world / target / clear / camera_override`；~~ **已完成**：
+   `inc/hgl/ecs/core/render/TargetPassRequest.h:31` + `ECSContext::RenderTo(const TargetPassRequest&)`
    （`src/ecs/core/Context.cpp:445`），见 §3.4 校对注；
 3. 补一个多 RT 用例（如后处理链）作为验证基线。
 
@@ -590,7 +590,7 @@ MSBuild 的增量构建**可能漏编部分源文件**（实测漏编 `VKSwapcha
 > **订正（2026-10-07 复核）**：本节两条**均已随后续工作消解**，保留作历史——
 > 「深度比较采样」= `doc/backlog.md` **A5 ✅（2026-09-23）**；「多层 / cubemap」已由 CSM 以 **array 纹理**
 > 实际使用（`SetCascadeTexture(handle, layer)`），cubemap 六面与前向 MSAA 仍开放（见 backlog **A6**）。
-> 另：本档的 RT 标准化**主体已由 `RenderPassRequest` 收官**（backlog **A2 ✅ f99f8dda1**）。
+> 另：本档的 RT 标准化**主体已由 `TargetPassRequest` 收官**（backlog **A2 ✅ f99f8dda1**）。
 > ⇒ 本节不再作为待办入口，**当前台账以 `doc/backlog.md` 为准**。
 
 - **多层 / cubemap**：点光源阴影（cubemap 6 面）与 CSM（array）需要

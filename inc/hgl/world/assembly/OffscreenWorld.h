@@ -30,7 +30,7 @@
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
-#include<hgl/ecs/core/render/RenderPassRequest.h>
+#include<hgl/ecs/core/render/TargetPassRequest.h>
 
 #include<memory>
 #include<hgl/type/String.h>

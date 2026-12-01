@@ -2,7 +2,7 @@
 
 #include <hgl/ecs/core/system/System.h>
 #include <hgl/ecs/core/FrameLaneWaitSet.h>
-#include <hgl/ecs/core/render/RenderPassRequest.h>
+#include <hgl/ecs/core/render/TargetPassRequest.h>
 #include <hgl/ecs/core/render/RenderFrameCache.h>
 #include <hgl/ecs/core/render/ScenePipelineMode.h>
 #include <hgl/ecs/core/render/FixedPathConfig.h>
@@ -204,7 +204,7 @@ namespace hgl::ecs
 
 
         // ── 离屏渲染与主渲染入口 ──
-        bool RenderTo(const RenderPassRequest &req);
+        bool RenderTo(const TargetPassRequest &req);
         bool RenderTo(graph::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode = CullMode::Inherit);
 
         // ── 阶段细节执行 ──
