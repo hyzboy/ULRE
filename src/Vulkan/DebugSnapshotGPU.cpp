@@ -427,6 +427,11 @@ namespace hgl::graph
         if(state.active_frame_token || state.request_count)
             AbortActiveFrame(state,"record_aborted");
 
+        // 世界必须在请求接收前就已知：request_buffer_snapshots 以 WorldRegistered 为准入条件，
+        // 而 CollectAndArm 仅在已接纳请求被武装后才注册世界——若只在那里注册会形成循环依赖，
+        // 真实引擎中任何请求都会因 unknown_world 被拒。故只要外层主帧有效准备即注册（幂等）。
+        DSQ::RegisterWorld(world_id);
+
         DSQ::FrameIdentity identity{};
         identity.capture_epoch_id=capture_epoch_id;
         // 最外层入口 serial/slot 可能尚未确定（frame_serial 在 PrepareRenderPassSetup 内
