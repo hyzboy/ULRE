@@ -47,6 +47,11 @@ namespace hgl::ecs
             graph::RenderPassOptions options;
             FramePassScheduler::GraphicsRecordFn record = nullptr;
             void *record_user_data = nullptr;
+            // 批次 C1：调用方声明的真实资源使用（nullptr = 本步无额外声明，
+            // 只走 pass 内附件的常规通道）。
+            const FixedPathStepUse *uses = nullptr;
+            uint32_t use_count = 0u;
+            const char *name = nullptr;   // 仅用于诊断日志
         };
 
         struct RenderDrawOnlyContext
@@ -55,21 +60,101 @@ namespace hgl::ecs
             float delta_time = 0.0f;
         };
 
+        // C5：附件初态优先取调度器的**帧快照**（pending → committed → 本帧声明初态），
+        // 不再把对象上的 `GetImageLayout()` 当成帧内唯一事实。
+        VkImageLayout FrameAttachmentInitialLayout(FramePassScheduler &scheduler,
+                                                   graph::IRenderTarget *target,
+                                                   graph::Texture2D *texture)
+        {
+            if(!texture)
+                return VK_IMAGE_LAYOUT_UNDEFINED;
+
+            // 交换链附件每帧重建，没有可依赖的历史布局。
+            if(target->IsSwapchain())
+                return VK_IMAGE_LAYOUT_UNDEFINED;
+
+            VkImageLayout snapshot = VK_IMAGE_LAYOUT_UNDEFINED;
+            if(scheduler.GetAttachmentFrameLayout(texture,snapshot))
+                return snapshot;
+
+            // 快照没有可证明来源（首帧、或 VkImage 换代后）：保守沿用对象当前布局，
+            // UNKNOWN 计数由调度器记录。绝不能凭空当成 UNDEFINED 而丢掉历史内容 ——
+            // 那会让 `load_color/load_depth=true` 的 pass 读到未定义数据。
+            return texture->GetImageLayout();
+        }
+
         bool SetupScheduledTarget(FramePassScheduler &scheduler,void *user_data)
         {
             auto *setup = static_cast<ScheduledTargetSetup *>(user_data);
             if(!setup || !setup->target)
                 return false;
 
+            // C1：把调用方声明的**真实资源使用**登记进本 pass，必须与 pass 内附件走
+            // 同一条 UseTexture 通道，并且发生在 BeginRenderPass 之前。生产者的写、
+            // 消费者的读因此建立在显式声明的纹理上，而不是录制期的隐式副作用上。
+            // 任一声明不可解析就整体失败，由调度器中止帧事务（不会只发一半命令）。
+            if(setup->uses && setup->use_count > 0u)
+            {
+                for(uint32_t i=0;i<setup->use_count;++i)
+                {
+                    const FixedPathStepUse &use = setup->uses[i];
+
+                    if(!use.texture)
+                    {
+                        GLogError("[WorldRenderRunner] step \"%s\" declares use #%u without a texture",
+                                  setup->name ? setup->name : "?",static_cast<unsigned>(i));
+                        return false;
+                    }
+
+                    const FramePassTextureHandle handle = scheduler.TrackTexture(use.texture);
+
+                    if(!handle.IsValid())
+                    {
+                        GLogError("[WorldRenderRunner] step \"%s\" cannot track declared texture \"%s\"",
+                                  setup->name ? setup->name : "?",
+                                  use.name ? use.name : "(unnamed)");
+                        return false;
+                    }
+
+                    graph::SyncImageSubresource range;
+                    range.aspect      = use.aspect ? use.aspect : use.texture->GetAspect();
+                    range.base_mip    = use.base_mip;
+                    range.level_count = use.level_count ? use.level_count : 1u;
+                    range.base_layer  = use.base_layer;
+                    range.layer_count = use.layer_count ? use.layer_count : 1u;
+
+                    if(!scheduler.UseTexture(handle,
+                                             static_cast<VkPipelineStageFlags2>(use.stage),
+                                             static_cast<VkAccessFlags2>(use.access),
+                                             static_cast<VkImageLayout>(use.layout),
+                                             range,
+                                             use.discard))
+                    {
+                        GLogError("[WorldRenderRunner] step \"%s\" use \"%s\" rejected "
+                                  "(stage=%llu access=%llu layout=%u mip=[%u,%u) layer=[%u,%u) write=%u discard=%u)",
+                                  setup->name ? setup->name : "?",
+                                  use.name ? use.name : "(unnamed)",
+                                  static_cast<unsigned long long>(use.stage),
+                                  static_cast<unsigned long long>(use.access),
+                                  static_cast<unsigned>(use.layout),
+                                  static_cast<unsigned>(range.base_mip),
+                                  static_cast<unsigned>(range.base_mip + range.level_count),
+                                  static_cast<unsigned>(range.base_layer),
+                                  static_cast<unsigned>(range.base_layer + range.layer_count),
+                                  use.write ? 1u : 0u,
+                                  use.discard ? 1u : 0u);
+                        return false;
+                    }
+                }
+            }
+
             if(setup->options.bind_color)
             {
                 for(uint32_t i=0;i<setup->target->GetColorCount();++i)
                 {
                     graph::Texture2D *texture = setup->target->GetColorTexture(i);
-                    const VkImageLayout initial_layout = setup->target->IsSwapchain()
-                                                       ? VK_IMAGE_LAYOUT_UNDEFINED
-                                                       : (texture ? texture->GetImageLayout()
-                                                                  : VK_IMAGE_LAYOUT_UNDEFINED);
+                    const VkImageLayout initial_layout = FrameAttachmentInitialLayout(
+                        scheduler,setup->target,texture);
                     const FramePassTextureHandle handle = scheduler.TrackTexture(texture,initial_layout);
                     if(!handle.IsValid())
                         return false;
@@ -89,10 +174,9 @@ namespace hgl::ecs
             if(setup->options.bind_depth && setup->target->hasDepth())
             {
                 graph::Texture2D *texture = setup->target->GetDepthTexture();
-                const VkImageLayout initial_layout = setup->target->IsSwapchain()
-                                                   ? VK_IMAGE_LAYOUT_UNDEFINED
-                                                   : (texture ? texture->GetImageLayout()
-                                                              : VK_IMAGE_LAYOUT_UNDEFINED);
+                // C5：与 color 分支同理，初态取帧快照而非热读对象布局。
+                const VkImageLayout initial_layout = FrameAttachmentInitialLayout(
+                    scheduler,setup->target,texture);
                 const FramePassTextureHandle handle = scheduler.TrackTexture(texture,initial_layout);
                 if(!handle.IsValid())
                     return false;
@@ -644,7 +728,9 @@ namespace hgl::ecs
         SetCurrentRenderCmd(nullptr);
 
         // 帧边界契约的收尾：本帧快照到此失效，下一次 BeginManagedRenderFrame 重新冻结。
-        fixed_path_snapshot.frozen = false;        if (!ended)
+        fixed_path_snapshot.frozen = false;
+
+        if (!ended)
         {
             // 录制阶段就被中止，根本没走到提交——不能记成 Failed。
             graph::SyncTrace::MarkRecordAborted();
@@ -784,6 +870,26 @@ namespace hgl::ecs
         graph::SyncTraceReadLease lease;
 
         const uint64_t world_id = GetRenderDiagnosticWorldID();
+
+        // 批次 C2/C3/C5：把「零注入」「回退归因」「UNKNOWN 布局缺口」三类不变量
+        // 变成每帧可读的诊断行。只在有异常证据时打印，避免正常帧刷屏。
+        const uint32_t injection_refusals = frame_pass_scheduler.GetShadowInjectionRefusalCount();
+        const uint32_t layout_unknown     = frame_pass_scheduler.GetAttachmentLayoutUnknownCount();
+        const auto     fallback           = frame_pass_scheduler.GetFrameSyncFallbackReason();
+
+        if(injection_refusals || layout_unknown
+         || fallback != FramePassScheduler::FrameSyncFallbackReason::None)
+        {
+            GLogInfo("[SYNC-SCOPE] fallback=%s injection_refusals=%u layout_unknown=%u "
+                     "transaction=%s abort=%s",
+                     FramePassScheduler::FrameSyncFallbackReasonName(fallback),
+                     injection_refusals,
+                     layout_unknown,
+                     FramePassScheduler::FrameTransactionStateName(
+                         frame_pass_scheduler.GetFrameTransactionState()),
+                     FramePassScheduler::FrameTransactionAbortReasonName(
+                         frame_pass_scheduler.GetLastAbortReason()));
+        }
 
         if(!graph::SyncTrace::AcquireFrame(world_id,render_frame_cache.frame_serial,lease))
         {
@@ -1190,6 +1296,36 @@ namespace hgl::ecs
             return false;
         }
 
+        // C1：同步边只建立在「显式声明的真实资源使用」上 —— 生产者声明写、消费者声明读，
+        // 且必须给出可解析的纹理/阶段/布局。缺少声明就意味着只能靠录制期的隐式副作用去猜，
+        // 那是台账里 M-04/O-02 不允许的闭合方式。校验在任何 GPU 命令之前，失败即零执行。
+        ValueArray<FixedPathStepDesc> executed_descs;
+        ValueArray<const FixedPathStepUse *> executed_uses;
+        ValueArray<uint32_t> executed_use_counts;
+        executed_descs.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+        executed_uses.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+        executed_use_counts.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
+
+        for(const uint32_t index:test_mrt_executed_steps)
+        {
+            const TestMRTStep &step = steps[index];
+            executed_descs.Add(step.desc);
+            executed_uses.Add(step.uses);
+            executed_use_counts.Add(step.use_count);
+        }
+
+        const FixedPathValidation use_validation = ValidateFixedPathStepUses(
+            executed_descs.GetData(),executed_uses.GetData(),executed_use_counts.GetData(),
+            static_cast<uint32_t>(executed_descs.GetCount()));
+
+        if(use_validation != FixedPathValidation::Ok)
+        {
+            GLogError(u8"[WorldRenderRunner] TestMRT 资源使用声明校验失败：%s",
+                      FixedPathValidationName(use_validation));
+            test_mrt_executed_steps.Clear();
+            return false;
+        }
+
         graph::IRenderTarget *frame_target = context->Environment().GetRenderTarget();
         graph::RenderCmdBuffer *cmd = current_render_cmd
                                     ? current_render_cmd
@@ -1243,6 +1379,9 @@ namespace hgl::ecs
             setup.options = options[i];
             setup.record = step.record;
             setup.record_user_data = step.user_data;
+            setup.uses = step.uses;
+            setup.use_count = step.use_count;
+            setup.name = step.desc.name;
             setups.Add(setup);
         }
 

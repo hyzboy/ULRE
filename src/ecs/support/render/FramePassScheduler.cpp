@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
+#include<hgl/ecs/core/render/FixedSyncEdgeLedger.h>
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/log/Log.h>
@@ -175,6 +176,73 @@ namespace hgl::ecs
         // 帧边界：调试通道只在这里读一次，本帧后续（建计划、发屏障、回退判断）
         // 全部沿用同一份前提，避免帧内热切造成半接管。
         SeedFrameSyncPolicy();
+
+        // 上一帧若被判作废，到这里才重新获得可信起点（在此之前禁止再次 Execute）。
+        frame_transaction_state = FrameTransactionState::Idle;
+        frame_transaction_abort_reason = FrameTransactionAbortReason::None;
+        frame_sync_fallback_reason = FrameSyncFallbackReason::None;
+        last_pass_abort_reason = FrameTransactionAbortReason::None;
+        attachment_layout_unknown_count = 0u;
+        shadow_injection_refusals = 0u;
+    }
+
+    const char *FramePassScheduler::FrameSyncFallbackReasonName(const FrameSyncFallbackReason reason)
+    {
+        switch(reason)
+        {
+        case FrameSyncFallbackReason::PlanIncomplete: return "plan_incomplete";
+        case FrameSyncFallbackReason::ScopeViolation: return "scope_violation";
+        case FrameSyncFallbackReason::None:
+        default:                                      return "none";
+        }
+    }
+
+    const char *FramePassScheduler::FrameTransactionStateName(const FrameTransactionState state)
+    {
+        switch(state)
+        {
+        case FrameTransactionState::Idle:      return "idle";
+        case FrameTransactionState::Emitting:  return "emitting";
+        case FrameTransactionState::Completed: return "completed";
+        case FrameTransactionState::Aborted:   return "aborted";
+        default:                               return "unknown";
+        }
+    }
+
+    const char *FramePassScheduler::FrameTransactionAbortReasonName(
+        const FrameTransactionAbortReason reason)
+    {
+        switch(reason)
+        {
+        case FrameTransactionAbortReason::NullCommandBuffer:       return "null_command_buffer";
+        case FrameTransactionAbortReason::SetupNotClosed:          return "setup_not_closed";
+        case FrameTransactionAbortReason::ReentryWithoutReset:     return "reentry_without_reset";
+        case FrameTransactionAbortReason::ApplyResourcesFailed:    return "apply_resources_failed";
+        case FrameTransactionAbortReason::BeginRenderingFailed:    return "begin_rendering_failed";
+        case FrameTransactionAbortReason::GraphicsRecordFailed:    return "graphics_record_failed";
+        case FrameTransactionAbortReason::ComputeRecordFailed:     return "compute_record_failed";
+        case FrameTransactionAbortReason::None:
+        default:                                                   return "none";
+        }
+    }
+
+    void FramePassScheduler::AbortFrameTransaction(const FrameTransactionAbortReason reason)
+    {
+        frame_transaction_abort_reason = reason;
+
+        // 只作废一次：后续 pass 的错误不得覆盖首个原因（首个原因才是根因）。
+        if(frame_transaction_state == FrameTransactionState::Aborted)
+            return;
+
+        frame_transaction_state = FrameTransactionState::Aborted;
+
+        // 已发出的命令无法撤回 ⇒ 本帧的跨帧布局事实不可证明：丢弃 pending 并作废
+        // 被触及的 committed，下一帧退回声明初态（UNKNOWN），不会消费半帧前提。
+        PublishCommittedState(false);
+
+        // 先标记中止再落 trace：否则 record_status 会假报 Recorded。
+        graph::SyncTrace::MarkRecordAborted();
+        graph::SyncTrace::ClearPassIdentity();
     }
 
     void FramePassScheduler::SeedFrameSyncPolicy()
@@ -327,12 +395,31 @@ namespace hgl::ecs
         }
 
         for(uint32_t i=0;i<static_cast<uint32_t>(textures.GetCount());++i)
-            if(textures[i].texture==texture)
-                return {i};
+        {
+            if(textures[i].texture!=texture)
+                continue;
+
+            // C5：同一对象换了 VkImage（resize/recreate）时，旧历史不再适用于新图像。
+            // 调用方这次显式声明的 initial_layout 就是新图像的帧边界事实。
+            const VkImage image = texture->GetImage();
+            if(textures[i].image_key != image)
+            {
+                textures[i].image_key = image;
+                EnsureAttachmentSlot(i);
+                EnsurePendingAttachmentSlot(i);
+                attachment_states[i].has_final = 0u;
+                pending_attachment_states[i].has_final = 0u;
+                attachment_states[i].declared_initial = initial_layout;
+                textures[i].state = InitialTextureState(initial_layout);
+            }
+
+            return {i};
+        }
 
         TextureRecord record;
         record.texture = texture;
         record.state = InitialTextureState(initial_layout);
+        record.image_key = texture->GetImage();
 
         const uint32_t index = static_cast<uint32_t>(textures.Add(record));
         EnsureTextureHandle(index);
@@ -1011,6 +1098,7 @@ namespace hgl::ecs
     {
         // 只标注身份与来源：本调度器发出的 barrier 记为 Automatic，
         // pass 回调内部的手工 barrier 保持 Manual。记录不改变任何决策。
+        last_pass_abort_reason = FrameTransactionAbortReason::None;
         graph::SyncTrace::SetPassIdentity(pass_index,pass.name);
         graph::SyncTrace::SetOrigin(graph::SyncBarrierOrigin::Automatic);
 
@@ -1025,6 +1113,7 @@ namespace hgl::ecs
         if(!applied)
         {
             GLogError("[FramePassScheduler] Resource transition failed for pass '%s'",pass.name);
+            last_pass_abort_reason = FrameTransactionAbortReason::ApplyResourcesFailed;
             graph::SyncTrace::ClearPassIdentity();
             return false;
         }
@@ -1041,7 +1130,10 @@ namespace hgl::ecs
                 profiler->PassEnd(*cmd);
 
             if(!record_ok)
+            {
                 GLogError("[FramePassScheduler] Compute recording failed for pass '%s'",pass.name);
+                last_pass_abort_reason = FrameTransactionAbortReason::ComputeRecordFailed;
+            }
             graph::SyncTrace::ClearPassIdentity();
             return record_ok;
         }
@@ -1050,7 +1142,11 @@ namespace hgl::ecs
         options.resources_prepared = true;
         if(!cmd->BeginRendering(pass.render_target,&options))
         {
+            // 旧实现在这里直接 return false，把 pass 身份留在了 trace 里：
+            // 之后同帧的任何记录都会被错误归因到失败的 pass 上。
             GLogError("[FramePassScheduler] Could not begin graphics pass '%s'",pass.name);
+            last_pass_abort_reason = FrameTransactionAbortReason::BeginRenderingFailed;
+            graph::SyncTrace::ClearPassIdentity();
             return false;
         }
 
@@ -1083,7 +1179,10 @@ namespace hgl::ecs
         }
 
         if(!record_ok)
+        {
             GLogError("[FramePassScheduler] Graphics recording failed for pass '%s'",pass.name);
+            last_pass_abort_reason = FrameTransactionAbortReason::GraphicsRecordFailed;
+        }
         graph::SyncTrace::ClearPassIdentity();
         return record_ok;
     }
@@ -1112,6 +1211,17 @@ namespace hgl::ecs
         // R2：pending → committed 的唯一发布点。提交成功即 GPU 已接收命令（顺序
         // 由 barrier/lane 保证），与 GPU 完成无关；失败/未知则丢弃并把被触及项
         // 显式置为无历史，绝不把未提交状态当作后续提交的前提。
+
+        // C4：中途失败而作废的帧，即便后续 EndFrame/Submit 成功也不得发布 committed
+        // ——半帧的布局事实不可证明，只能退回 UNKNOWN（无历史）。
+        if(frame_transaction_state == FrameTransactionState::Aborted && queue_submitted_ok)
+        {
+            GLogWarning("[FramePassScheduler] PublishCommittedState ignored on aborted frame transaction reason=%s",
+                        FrameTransactionAbortReasonName(frame_transaction_abort_reason));
+            PublishCommittedState(false);
+            return;
+        }
+
         if(queue_submitted_ok)
         {
             for(uint32_t i=0;i<static_cast<uint32_t>(pending_attachment_states.GetCount());++i)
@@ -1223,6 +1333,66 @@ namespace hgl::ecs
 
         state = InitialTextureState(initial);
         return true;
+    }
+
+    bool FramePassScheduler::GetAttachmentFrameLayout(graph::Texture2D *texture,
+                                                      VkImageLayout &layout)
+    {
+        if(!texture)
+            return false;
+
+        VkImage image = texture->GetImage();
+
+        for(uint32_t i=0;i<static_cast<uint32_t>(textures.GetCount());++i)
+        {
+            if(textures[i].texture != texture)
+                continue;
+
+            // C5：对象换代（resize / recreate / 重新分配 image）后，之前记录的收尾
+            // 布局属于旧 VkImage，继续消费就是假前提 ⇒ 作废历史并显式判为 UNKNOWN。
+            if(image != VK_NULL_HANDLE && textures[i].image_key != VK_NULL_HANDLE
+             && textures[i].image_key != image)
+            {
+                textures[i].image_key = image;
+
+                if(i<static_cast<uint32_t>(attachment_states.GetCount()))
+                    attachment_states[i].has_final = 0u;
+                if(i<static_cast<uint32_t>(pending_attachment_states.GetCount()))
+                    pending_attachment_states[i].has_final = 0u;
+
+                ++attachment_layout_unknown_count;
+                return false;
+            }
+
+            if(i<static_cast<uint32_t>(pending_attachment_states.GetCount())
+             && pending_attachment_states[i].has_final)
+            {
+                layout = pending_attachment_states[i].final_layout;
+                return true;
+            }
+
+            if(i<static_cast<uint32_t>(attachment_states.GetCount())
+             && attachment_states[i].has_final)
+            {
+                layout = attachment_states[i].final_layout;
+                return true;
+            }
+
+            // 没有历史，但首次登记时声明过初态：那仍是「帧边界声明」，不是对象实时值。
+            if(i<static_cast<uint32_t>(attachment_states.GetCount())
+             && attachment_states[i].declared_initial != VK_IMAGE_LAYOUT_UNDEFINED)
+            {
+                layout = attachment_states[i].declared_initial;
+                return true;
+            }
+
+            ++attachment_layout_unknown_count;
+            return false;
+        }
+
+        // 本帧从未跟踪过该资源：没有快照可言，调用方需要在 TrackTexture 时显式声明初态。
+        ++attachment_layout_unknown_count;
+        return false;
     }
 
     void FramePassScheduler::NoteBufferFinalLayout(graph::DeviceBuffer *buffer,
@@ -1509,9 +1679,79 @@ namespace hgl::ecs
         return auto_status==graph::SyncPlanStatus::Ok;
     }
 
+    /*
+     * 批次 C3：把 doc/resource-sync-mrt-edge-ledger.md §4 的回退白名单变成代码判据。
+     *
+     * 台账规定 M-02 / M-03 / M-04（附件布局边）在 automatic 生效时必须由计划器**独占**：
+     * 一部分附件由 automatic 发屏障、另一部分仍由 legacy 发，就是文档禁止的「半接管」。
+     * 但 `BuildAutomaticPlan()` 只在句柄注册成功时把附件写进 `auto_attachment_index`，
+     * 所以「计划构建成功」并不等价于「覆盖面完整」，这里显式补齐这一步。
+     *
+     * 白名单里允许保持 legacy 的边（M-01 acquire、M-05 每帧 discard 的 buffer、
+     * M-08 present、M-09 fence、O-01/O-02/O-05、C-01..C-03）都不属于附件布局边，
+     * 因此不需要计划器覆盖，也不在这里报错。
+     *
+     * M-10（采样器隐式读）永远是 `unknown`：CPU 侧无法证明，也**不得**因为某帧
+     * automatic 成功就被视为已覆盖 —— 这里不去伪造判据，只在单元测试里锁住它的状态。
+     */
+    FramePassScheduler::FrameSyncFallbackReason FramePassScheduler::AuditAutomaticScope() const
+    {
+        // 需要计划器覆盖 = 本帧真的出现在同步声明里（pass 附件或显式 UseTexture/影子声明）。
+        // 逐条核对它是否进了 auto_attachment_index；漏一条就意味着该附件的布局边会被
+        // 拆成「automatic 管一半、legacy 管一半」，正是台账禁止的半接管。
+        auto covered = [&](const uint32_t index)
+        {
+            for(int k=0;k<auto_attachment_index.GetCount();++k)
+                if(auto_attachment_index[k]==index)
+                    return true;
+            return false;
+        };
+
+        auto audit = [&](const char *kind,uint32_t index) -> FrameSyncFallbackReason
+        {
+            if(covered(index))
+                return FrameSyncFallbackReason::None;
+
+            // 缺的就是 M-02（附件初态登记）：它属计划器独占、不在回退白名单内，
+            // 因此只能拒绝 automatic，不能留给 legacy 发半套屏障。
+            GLogWarning("[FramePassScheduler] %s texture use %u has edge %s (%s) outside planner coverage",
+                        kind,
+                        index,
+                        FixedSyncEdgeName(FixedSyncEdge::M02_AttachmentInitialLayout),
+                        FixedSyncEdgeStateName(GetFixedSyncEdgeState(FixedSyncEdge::M02_AttachmentInitialLayout)));
+            return FrameSyncFallbackReason::ScopeViolation;
+        };
+
+        for(int i=0;i<texture_uses.GetCount();++i)
+        {
+            const FrameSyncFallbackReason reason = audit("declared",texture_uses[i].texture_index);
+            if(reason != FrameSyncFallbackReason::None)
+                return reason;
+        }
+
+        for(int i=0;i<shadow_texture_uses.GetCount();++i)
+        {
+            const FrameSyncFallbackReason reason = audit("shadow",shadow_texture_uses[i].texture_index);
+            if(reason != FrameSyncFallbackReason::None)
+                return reason;
+        }
+
+        return FrameSyncFallbackReason::None;
+    }
+
     bool FramePassScheduler::ApplyAutomaticBarriers(graph::RenderCmdBuffer *cmd,
                                                        const uint32_t pass_index)
     {
+        // C2 不变量：影子模式（shadow_enabled 且 auto_enabled==false）的产出只用于对照，
+        // 任何把它接到命令缓冲的路径都是「影子注入」。这里显式拒绝并计数，使
+        // 「影子零注入」成为可断言的事实而不是口头约定（计数应恒为 0）。
+        if(!auto_enabled)
+        {
+            if(shadow_enabled)
+                ++shadow_injection_refusals;
+            return false;
+        }
+
         if(!cmd || auto_status!=graph::SyncPlanStatus::Ok)
             return false;
 
@@ -1703,7 +1943,22 @@ namespace hgl::ecs
     {
         if(!cmd || !cmd->IsBegin() || collecting_setup)
         {
-            GLogError("[FramePassScheduler] Execute requires a recording command buffer and a closed setup phase");
+            // 尚未发出任何命令：不算作废，调用方修正前置条件后可重试。
+            last_pass_abort_reason = collecting_setup
+                ? FrameTransactionAbortReason::SetupNotClosed
+                : FrameTransactionAbortReason::NullCommandBuffer;
+            GLogError("[FramePassScheduler] Execute requires a recording command buffer and a closed setup phase (%s)",
+                      FrameTransactionAbortReasonName(last_pass_abort_reason));
+            return false;
+        }
+
+        if(frame_transaction_state == FrameTransactionState::Aborted ||
+           frame_transaction_state == FrameTransactionState::Completed)
+        {
+            // 本帧已发过命令（或已中途失败）。同一帧内再次 Execute 会把两批前提
+            // 混进同一个命令缓冲（半帧切换），必须显式 ResetFrame 开启新帧。
+            AbortFrameTransaction(FrameTransactionAbortReason::ReentryWithoutReset);
+            GLogError("[FramePassScheduler] Execute called twice without ResetFrame; frame transaction aborted");
             return false;
         }
 
@@ -1726,14 +1981,32 @@ namespace hgl::ecs
         auto_enabled   = frame_sync_policy.auto_enabled;
         shadow_enabled = frame_sync_policy.shadow_enabled;
 
+        // 从这一行起本帧开始发命令，之后任何失败都必须走 AbortFrameTransaction。
+        frame_transaction_state = FrameTransactionState::Emitting;
+
         if(auto_enabled)
         {
             if(!BuildAutomaticPlan())
             {
                 // 计划不完整：本帧整帧回退 legacy，避免半接管。
+                frame_sync_fallback_reason = FrameSyncFallbackReason::PlanIncomplete;
                 GLogWarning("[FramePassScheduler] automatic plan failed status=%d; falling back to legacy",
                             static_cast<int>(auto_status));
                 auto_enabled = false;
+            }
+            else
+            {
+                // 批次 C3：计划「成功」不等于覆盖完整。回退白名单（台账 §4）规定了
+                // 哪些 legacy 边是已证明的；白名单之外、又没被计划器接管的边会造成
+                // 半接管，因此这里逐条核对覆盖面，不合格同样整帧回退并记录结构化原因。
+                const FrameSyncFallbackReason violation = AuditAutomaticScope();
+                if(violation != FrameSyncFallbackReason::None)
+                {
+                    frame_sync_fallback_reason = violation;
+                    GLogWarning("[FramePassScheduler] automatic refused by edge whitelist reason=%s; falling back to legacy",
+                                FrameSyncFallbackReasonName(violation));
+                    auto_enabled = false;
+                }
             }
         }
 
@@ -1741,8 +2014,15 @@ namespace hgl::ecs
             BuildShadowPlan();
 
         for(int i=0;i<passes.GetCount();++i)
+        {
             if(!ExecutePass(cmd,passes[i],static_cast<uint32_t>(i),i==last_graphics_pass))
+            {
+                // 缺口 G1：已发出的命令无法撤回 ⇒ 作废整帧同步事实，且不再执行后续 pass。
+                AbortFrameTransaction(last_pass_abort_reason != FrameTransactionAbortReason::None
+                    ? last_pass_abort_reason : FrameTransactionAbortReason::ApplyResourcesFailed);
                 return false;
+            }
+        }
 
         if(last_graphics_pass >= 0)
         {
@@ -1800,6 +2080,8 @@ namespace hgl::ecs
             NoteBufferFinalLayout(use.buffer,use.stage,use.access);
         }
 
+        // 全部 pass 正常发完：本帧进入 Completed，下一次 ResetFrame 之前不得再次 Execute。
+        frame_transaction_state = FrameTransactionState::Completed;
         return true;
     }
 }

@@ -65,6 +65,61 @@ namespace hgl::ecs
         /// 本帧是否由 automatic 产生附件屏障（冻结值，不受帧内热切影响）。
         bool IsAutomaticSyncFrozen() const { return frame_sync_policy.frozen && frame_sync_policy.auto_enabled; }
 
+        /**
+         * 同步事务状态（批次 C4，闭合边台账缺口 G1）。
+         *
+         * `Execute()` 是**整帧**动作：中途任一步失败时，前面已经发出的屏障与命令
+         * 不会被撤回，此时既不能把本帧当成功提交（跨帧布局事实不可证明），也不能
+         * 在同一帧内换一条路径重来（半帧切换会让两批前提混在同一个命令缓冲里）。
+         * 因此失败即 `Aborted`：本帧的 pending 一律作废，且必须 `ResetFrame()` 才能重新开始。
+         */
+        enum class FrameTransactionState : uint8_t
+        {
+            Idle,        ///< 尚未 Execute，或已 ResetFrame
+            Emitting,    ///< Execute 正在发命令
+            Completed,   ///< 全部 pass 正常发完（下一次 ResetFrame 前不得再次 Execute）
+            Aborted      ///< 中途失败：本帧同步事实不可信
+        };
+
+        enum class FrameTransactionAbortReason : uint8_t
+        {
+            None,
+            NullCommandBuffer,        ///< 空 cmd 或未 Begin
+            SetupNotClosed,           ///< 仍在收集 setup
+            ReentryWithoutReset,      ///< 未 ResetFrame 就再次 Execute
+            ApplyResourcesFailed,     ///< 资源转换/屏障发射失败
+            BeginRenderingFailed,     ///< 无法进入 rendering scope
+            GraphicsRecordFailed,     ///< 图形录制回调失败
+            ComputeRecordFailed,      ///< compute 录制回调失败
+        };
+
+        /// automatic **回退**（不是中止）的结构化原因：整帧仍走 legacy，语义不变，
+        /// 但必须能被测试与诊断侧读出「为什么这帧没接管」。
+        enum class FrameSyncFallbackReason : uint8_t
+        {
+            None,               ///< 未启用 automatic，或 automatic 正常接管
+            PlanIncomplete,     ///< SyncPlanBuilder 判计划不完整
+            ScopeViolation,     ///< 存在未证明的边（不在批次 C 白名单内）
+        };
+
+        static const char *FrameTransactionAbortReasonName(FrameTransactionAbortReason reason);
+        static const char *FrameSyncFallbackReasonName(FrameSyncFallbackReason reason);
+        static const char *FrameTransactionStateName(FrameTransactionState state);
+
+        FrameTransactionState GetFrameTransactionState() const { return frame_transaction_state; }
+        FrameTransactionAbortReason GetFrameTransactionAbortReason() const { return frame_transaction_abort_reason; }
+        FrameSyncFallbackReason GetFrameSyncFallbackReason() const { return frame_sync_fallback_reason; }
+        /// 本帧是否已作废：作废帧的跨帧状态一律不得发布为 committed。
+        bool IsFrameTransactionAborted() const
+        {
+            return frame_transaction_state == FrameTransactionState::Aborted;
+        }
+
+        /// 最近一次 `Execute()`/`ExecutePass()` 失败的分类原因。
+        /// 与 `GetFrameTransactionAbortReason()` 的区别：前置条件失败（空 cmd、setup
+        /// 未闭合）**不算作废**，但同样需要可断言的结构化归因。
+        FrameTransactionAbortReason GetLastAbortReason() const { return last_pass_abort_reason; }
+
     private:
         enum class PassType : uint8_t
         {
@@ -76,6 +131,9 @@ namespace hgl::ecs
         {
             graph::Texture2D *texture = nullptr;
             FramePassResourceState state;
+            /// C5：登记时记录的 VkImage 身份。resize/recreate 会让对象上的布局
+            /// 与本帧快照脱节，靠它把过期历史判为 UNKNOWN。
+            VkImage image_key = VK_NULL_HANDLE;
         };
 
         struct BufferGroupRecord
@@ -166,6 +224,22 @@ namespace hgl::ecs
         FrameSyncPolicy frame_sync_policy;
         /// 从调试通道读取一次并写入 `frame_sync_policy`（唯一的通道读取点）。
         void SeedFrameSyncPolicy();
+
+        // C4：同步事务状态（见 FrameTransactionState 注释）。
+        FrameTransactionState frame_transaction_state = FrameTransactionState::Idle;
+        FrameTransactionAbortReason frame_transaction_abort_reason =
+            FrameTransactionAbortReason::None;
+        FrameSyncFallbackReason frame_sync_fallback_reason = FrameSyncFallbackReason::None;
+        /// ExecutePass 内部记录的具体失败原因，供 Execute 汇总。
+        FrameTransactionAbortReason last_pass_abort_reason =
+            FrameTransactionAbortReason::None;
+        void AbortFrameTransaction(FrameTransactionAbortReason reason);
+        /// 批次 C3：核对 automatic 是否覆盖了全部 planner-exclusive 的附件边（台账 §4）。
+        FrameSyncFallbackReason AuditAutomaticScope() const;
+        /// 批次 C5：本帧无法由帧快照证明布局的附件次数（UNKNOWN 证据缺口）。
+        uint32_t attachment_layout_unknown_count = 0u;
+        /// 批次 C2：影子计划被要求写入命令缓冲的次数（零注入不变量，应恒为 0）。
+        uint32_t shadow_injection_refusals = 0u;
         graph::SyncPlanStatus auto_status = graph::SyncPlanStatus::Ok;
         /// auto 计划里每条 barrier 对应的 pass（与 auto_builder.GetBarriers() 对齐）。
         ValueArray<uint32_t> auto_barrier_pass;
@@ -364,6 +438,27 @@ namespace hgl::ecs
         void NoteAttachmentFinalLayout(FramePassTextureHandle texture, VkImageLayout layout);
         /// 查询已知收尾布局；首帧/新资源返回 false。
         bool GetAttachmentFinalLayout(FramePassTextureHandle texture, VkImageLayout &layout) const;
+
+        /**
+         * C5：以**帧快照**解析附件当前布局（闭合台账缺口 G2）。
+         *
+         * 查找顺序：本帧 pending 收尾 → 已发布（且提交成功）的 committed 收尾 →
+         * 首次登记时声明的初态。对象的 `GetImageLayout()` 不再被当作帧内事实：
+         * resize / recreate 会让它与本帧已发出的屏障脱节。
+         *
+         * 返回 false 表示没有可证明的来源（未跟踪、无历史且无声明、或 VkImage 已换代），
+         * 此时调用方必须显式声明 UNDEFINED（丢弃语义），并计入 UNKNOWN 计数。
+         */
+        bool GetAttachmentFrameLayout(graph::Texture2D *texture, VkImageLayout &layout);
+
+        /// 本帧「附件布局无法由帧快照证明」的次数（UNKNOWN 证据缺口，供测试与诊断读取）。
+        uint32_t GetAttachmentLayoutUnknownCount() const { return attachment_layout_unknown_count; }
+
+        /// C2：影子计划被要求落到命令缓冲的次数，**必须恒为 0**（影子模式零注入不变量）。
+        uint32_t GetShadowInjectionRefusalCount() const { return shadow_injection_refusals; }
+        /// C2：影子规划器本帧产出的屏障数（对照分母，不参与任何执行决策）。
+        uint32_t GetShadowPlanBarrierCount() const { return static_cast<uint32_t>(shadow_builder.GetBarriers().GetCount()); }
+        uint32_t GetShadowPlanFailureCount() const { return static_cast<uint32_t>(shadow_builder.GetFailures().GetCount()); }
         /// 显式初态：有历史用历史收尾布局，否则用调用方声明的 initial_layout。
         /// 输出与 legacy 同一套 stage/access 推导（InitialTextureState），但**不**读 record.state。
         bool GetAttachmentInitialState(FramePassTextureHandle texture,

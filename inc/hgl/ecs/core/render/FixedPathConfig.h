@@ -5,6 +5,8 @@
 #include <hgl/ecs/core/render/ScenePipelineMode.h>
 #include <hgl/type/ValueArray.h>
 
+namespace hgl::graph { class Texture2D; }
+
 namespace hgl::ecs
 {
     /**
@@ -70,7 +72,10 @@ namespace hgl::ecs
         DepthAttachmentMissing,     ///< 要求深度但目标无深度附件
         ProducerMissing,            ///< 固定序列缺少生产者步骤
         ConsumerMissing,            ///< 固定序列缺少消费者步骤
-        StepOrderInvalid            ///< 步骤角色/顺序不合法（如消费者早于生产者）
+        StepOrderInvalid,           ///< 步骤角色/顺序不合法（如消费者早于生产者）
+        StepUseMissing,             ///< 批次 C1：步骤声明了使用却不可解析（缺纹理/阶段/布局）
+        ProducerUseMissing,         ///< 批次 C1：生产者没有声明任何写使用
+        ConsumerUseMissing          ///< 批次 C1：消费者没有声明任何使用（等于靠隐式副作用同步）
     };
 
     inline const char *FixedPathValidationName(FixedPathValidation status)
@@ -88,6 +93,9 @@ namespace hgl::ecs
             case FixedPathValidation::ProducerMissing:           return "producer_missing";
             case FixedPathValidation::ConsumerMissing:           return "consumer_missing";
             case FixedPathValidation::StepOrderInvalid:          return "step_order_invalid";
+            case FixedPathValidation::StepUseMissing:            return "step_use_missing";
+            case FixedPathValidation::ProducerUseMissing:        return "producer_use_missing";
+            case FixedPathValidation::ConsumerUseMissing:        return "consumer_use_missing";
         }
         return "unknown";
     }
@@ -176,6 +184,104 @@ namespace hgl::ecs
         const char       *name = nullptr;
         FixedPathStepRole role = FixedPathStepRole::Producer;
     };
+
+    /**
+     * 批次 C1：一步的**真实资源使用声明**。
+     *
+     * 为什么必须显式声明：同步正确性只能建立在「真实生产者 → 真实消费者」的边上。
+     * 若靠录制时的隐式副作用（或测试里手工绑定的临时资源）推断，一旦某个步骤被
+     * 跳过，消费者引用的到底是生产者产物还是上一帧残留，CPU 侧无从证明（台账 §3 的
+     * M-04/O-02 不允许这样闭合）。
+     *
+     * 字段是引擎无关的整型（`VkPipelineStageFlags2` / `VkAccessFlags2` / `VkImageLayout`
+     * 的位宽），使本头保持纯 CPU 可测；运行时由 WorldRenderRunner 原样转给
+     * `FramePassScheduler::UseTexture`，与 pass 内附件走同一条声明通道。
+     */
+    struct FixedPathStepUse
+    {
+        graph::Texture2D *texture = nullptr;   ///< 非拥有：本帧真实存在的纹理
+        const char       *name    = nullptr;   ///< 诊断名（可空）
+
+        uint64_t stage  = 0u;                  ///< VkPipelineStageFlags2（64 位，不得为 NONE）
+        uint64_t access = 0u;                  ///< VkAccessFlags2（64 位）
+        uint32_t layout = 0u;                  ///< VkImageLayout：使用后的布局（不得为 UNDEFINED）
+
+        uint32_t aspect       = 0u;            ///< VkImageAspectFlags；0 = 取纹理自身 aspect
+        uint32_t base_mip     = 0u;
+        uint32_t level_count  = 1u;
+        uint32_t base_layer   = 0u;
+        uint32_t layer_count  = 1u;
+
+        bool     write   = false;              ///< 本步写该资源（生产者声明写）
+        bool     discard = false;              ///< 内容可丢弃（首帧无历史时的写声明）
+    };
+
+    /**
+     * 批次 C1：执行序列的**边闭合**校验（纯 CPU，与 GPU 执行同源）。
+     *
+     * 规则：
+     * 1. 生产者步骤必须至少声明一次写使用（否则下游读的是未知来源）。
+     * 2. 生产者之后的每个消费者步骤必须至少声明一次使用（读或写），
+     *    且必须给出可解析的纹理 —— 空声明等于「靠隐式副作用同步」，直接拒绝。
+     * 3. 被 `enable_optional_sample=false` 跳过的步骤不参与校验（`executed` 已不含它），
+     *    因此消费者必须声明的是**生产者产物**，而不是被跳过步骤的输出。
+     *
+     * `uses[i]` / `use_counts[i]` 与 `steps[i]` 一一对应，数组由调用方持有。
+     */
+    inline FixedPathValidation ValidateFixedPathStepUses(const FixedPathStepDesc *steps,
+                                                         const FixedPathStepUse *const *uses,
+                                                         const uint32_t *use_counts,
+                                                         uint32_t step_count)
+    {
+        if(!steps || step_count == 0u)
+            return FixedPathValidation::ProducerMissing;
+
+        bool producer_seen = false;
+
+        for(uint32_t i = 0u; i < step_count; ++i)
+        {
+            const FixedPathStepUse *step_uses = uses ? uses[i] : nullptr;
+            const uint32_t count = use_counts ? use_counts[i] : 0u;
+
+            if(step_uses && count == 0u)
+                return FixedPathValidation::StepUseMissing;   // 有指针却没声明任何使用
+
+            for(uint32_t k = 0u; k < count; ++k)
+            {
+                const FixedPathStepUse &use = step_uses[k];
+                if(!use.texture || use.stage == 0u || use.access == 0u
+                 || use.layout == 0u /* VK_IMAGE_LAYOUT_UNDEFINED */
+                 || use.level_count == 0u || use.layer_count == 0u)
+                    return FixedPathValidation::StepUseMissing;
+            }
+
+            if(steps[i].role == FixedPathStepRole::Producer)
+            {
+                bool wrote = false;
+                for(uint32_t k = 0u; k < count; ++k)
+                    if(step_uses[k].write)
+                        wrote = true;
+
+                if(!wrote)
+                    return FixedPathValidation::ProducerUseMissing;
+
+                producer_seen = true;
+                continue;
+            }
+
+            if(steps[i].role == FixedPathStepRole::Consumer)
+            {
+                // 消费者必须显式引用真实资源；生产者尚未出现时更是如此
+                // （PlanFixedPathSteps 已保证顺序，这里只补「声明完整性」这一半）。
+                if(count == 0u)
+                    return FixedPathValidation::ConsumerUseMissing;
+                if(!producer_seen)
+                    return FixedPathValidation::StepOrderInvalid;
+            }
+        }
+
+        return producer_seen ? FixedPathValidation::Ok : FixedPathValidation::ProducerMissing;
+    }
 
     /**
      * 依据冻结快照选出本帧实际执行的步骤下标（`executed` 顺序即执行顺序）。

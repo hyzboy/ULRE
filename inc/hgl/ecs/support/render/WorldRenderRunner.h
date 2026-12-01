@@ -180,6 +180,16 @@ namespace hgl::ecs
             const graph::RenderPassOptions   *options = nullptr;  // null = frame_render_options
             FramePassScheduler::GraphicsRecordFn record = nullptr;
             void                             *user_data = nullptr;
+
+            /**
+             * 批次 C1：本步的**真实资源使用声明**（调用方持有，引擎不复制也不接管生命周期）。
+             *
+             * 生产者必须声明写、消费者必须声明读，序列的同步边因此建立在真实纹理上；
+             * 缺失或不可解析的声明会让整条序列在**发出任何 GPU 命令之前**被拒绝
+             * （`FixedPathValidation::StepUseMissing` / `ProducerUseMissing` / `ConsumerUseMissing`）。
+             */
+            const FixedPathStepUse           *uses = nullptr;
+            uint32_t                          use_count = 0u;
         };
 
         /**
