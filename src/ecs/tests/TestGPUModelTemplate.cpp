@@ -300,6 +300,7 @@ namespace
         ok = ok && (offsetof(ModelExpansionArena, late_l2w_base_row) == 80);
         ok = ok && (offsetof(ModelExpansionArena, history_flags) == 84);
         ok = ok && (offsetof(ModelExpansionArena, late_instance_sector_offset) == 88);
+        ok = ok && (offsetof(ModelExpansionArena, shadow_l2w_base_row) == 92);
 
         // 二级组基址表容量（阶段 1：每 pass 固定 4096 槽；总槽数 = pass 数 × 单 pass）。
         ok = ok && (kModelExpansionGroupBucketSlotsPerPass == 4096u);
@@ -691,8 +692,8 @@ namespace
               "ModelTemplateRowData 镜像字段总宽必须 == 128B 且字段数不变" },
             { &part_src,  "ModelPartRowData",        uint32_t(sizeof(ssbo::ModelPartRow)),    16u, 11u,
               "ModelPartRowData 镜像字段总宽必须 == 128B 且 meshlet_offset/count 取代尾部填充" },
-            { &arena_src, "ModelExpansionArenaData", uint32_t(sizeof(ModelExpansionArena)),   16u, 15u,
-              "ModelExpansionArenaData 镜像字段总宽必须 == 96B 且字段数不变" },
+            { &arena_src, "ModelExpansionArenaData", uint32_t(sizeof(ModelExpansionArena)),   16u, 16u,
+              "ModelExpansionArenaData 镜像字段总宽必须 == 96B 且包含 Shadow 矩阵基址" },
             { &meshlet_desc_src, "MeshletDescriptorData", uint32_t(sizeof(ssbo::MeshletDescriptorRow)), 16u, 4u,
               "MeshletDescriptorData 镜像必须与 16B C++ 行匹配" },
             { &meshlet_bounds_src, "MeshletBoundsData", uint32_t(sizeof(ssbo::MeshletBoundsRow)), 16u, 3u,

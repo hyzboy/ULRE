@@ -797,6 +797,10 @@ namespace hgl::graph::generated
         {
             if (!detail::AsUnsigned(*v, out.late_instance_sector_offset)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "shadow_l2w_base_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.shadow_l2w_base_row)) return false;
+        }
         return true;
     }
 
@@ -1125,6 +1129,7 @@ namespace hgl::graph::generated
         t["late_l2w_base_row"] = detail::FromInteger(in.late_l2w_base_row);
         t["history_flags"] = detail::FromInteger(in.history_flags);
         t["late_instance_sector_offset"] = detail::FromInteger(in.late_instance_sector_offset);
+        t["shadow_l2w_base_row"] = detail::FromInteger(in.shadow_l2w_base_row);
         return toml::value(std::move(t));
     }
 

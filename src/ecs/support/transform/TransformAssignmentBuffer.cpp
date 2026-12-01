@@ -190,6 +190,11 @@ namespace hgl::ecs
         return GetModelExpansionBaseIndex() + 2u * ULRE_MAX_VISIBLE_ENTITIES;
     }
 
+    uint32_t TransformAssignmentBuffer::GetModelExpansionShadowBaseIndex() const
+    {
+        return GetModelExpansionBaseIndex() + 3u * ULRE_MAX_VISIBLE_ENTITIES;
+    }
+
 
 
 

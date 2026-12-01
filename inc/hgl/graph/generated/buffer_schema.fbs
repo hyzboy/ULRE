@@ -253,6 +253,7 @@ table ModelExpansionArena
   late_l2w_base_row: uint;
   history_flags: uint;
   late_instance_sector_offset: uint;
+  shadow_l2w_base_row: uint;
 }
 
 // inc/hgl/graph/ssbo/InstanceCustomData.h → InstanceCustomData

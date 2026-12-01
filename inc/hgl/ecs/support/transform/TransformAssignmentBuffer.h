@@ -110,9 +110,8 @@ namespace hgl::ecs
         /// 上一帧动态段基址（TAA motion vector 前帧变换寻址）
         uint32_t GetPrevDynamicBaseIndex() const;
 
-        /// T3.1/P2-B：GPU 模型展开每帧槽矩阵行 = MainEarly 当前 + 前帧 + MainLate 当前，
-        /// 每段 `ULRE_MAX_VISIBLE_ENTITIES` 行。后两种 pass 不得覆盖 Early 当前/前帧矩阵。
-        static constexpr uint32_t kModelExpansionRowsPerSlot = 3u * ULRE_MAX_VISIBLE_ENTITIES;
+        /// 每帧槽包含 MainEarly、前帧、MainLate 和 Shadow 四段独立矩阵。
+        static constexpr uint32_t kModelExpansionRowsPerSlot = 4u * ULRE_MAX_VISIBLE_ENTITIES;
 
         /// 本帧槽展开段基址（绝对行号）；恒 ≥ `GetDynamicBaseIndex() + max_dynamic_rows`
         uint32_t GetModelExpansionBaseIndex() const;
@@ -122,6 +121,9 @@ namespace hgl::ecs
 
         /// MainLate 的独立当前帧展开矩阵段基址（紧跟前帧段之后）。
         uint32_t GetModelExpansionLateBaseIndex() const;
+
+        /// Shadow 的独立当前帧展开矩阵段基址。
+        uint32_t GetModelExpansionShadowBaseIndex() const;
 
         // 展开段的帧槽份数按 HGL_L2W_RING_FRAMES 算，而基址按 ring 的 frame_index 算 ⇒
         // 两者必须同深，否则基址会越出缓冲（A5 已关闭这个不等：环深 == 帧槽总数）。

@@ -87,6 +87,8 @@ SwapchainRenderTarget::~SwapchainRenderTarget()
         {
             SAFE_CLEAR(sync_slots[i].image_available);
             SAFE_CLEAR(sync_slots[i].render_finished);
+            if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
+                gp->ForgetSubmitQueue(sync_slots[i].queue);
             SAFE_CLEAR(sync_slots[i].queue);
         }
         delete[] sync_slots;

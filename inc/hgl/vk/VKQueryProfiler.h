@@ -149,6 +149,7 @@ public: // 回收状态观测与提交队列接入（物理槽退休的完成证
     /// 接入提交帧的队列：物理查询槽退休以该队列 fence 的非阻塞完成为证据。
     /// 未接入时无完成证据，强收的 partial 槽保持不可复用（安全丢样并计数），绝不 host reset 在飞查询。
     void SetSubmitQueue(DeviceQueue *q){submit_queue=q;}
+    void ForgetSubmitQueue(DeviceQueue *q);
     uint64_t GetBlockedFrameCount()const{return blocked_frame_count;}
     uint32_t GetFifoCount()const{return fifo_count;}
     uint32_t GetSlotPassCount(uint32_t i)const{return slots[i].pass_count;}
@@ -174,6 +175,7 @@ protected:
         uint64_t frame_id   = 0;
         uint32_t pass_count = 0;
         uint32_t fence_index = 0;
+        DeviceQueue *submit_queue = nullptr;
         uint32_t collect_attempts = 0;  ///<本轮在飞期间的回收轮询次数
         bool submitted = false;     ///<已随帧提交，等待回收
         bool in_fifo   = false;     ///<在回收队列中
@@ -194,7 +196,7 @@ protected:
     virtual VkResult ReadTimestampResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
     virtual VkResult ReadStatsResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
     virtual void ResetSlotQueries(uint32_t slot);
-    virtual bool IsSubmissionComplete(uint32_t fence_index,uint64_t generation);
+    virtual bool IsSubmissionComplete(DeviceQueue *queue,uint32_t fence_index,uint64_t generation);
     virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
     virtual void CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps);
 

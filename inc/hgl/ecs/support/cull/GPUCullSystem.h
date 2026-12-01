@@ -665,6 +665,20 @@ namespace hgl::ecs
         /// 的 `instance_row` 完全由这里的 `first_instance` 决定，此前不可读。
         uint64_t cmds_out_capture_id_ = 0;
         uint64_t cmds_out_capture_serial_ = 0;
+        uint64_t batch_counter_capture_id_ = 0;
+        uint64_t batch_counter_capture_serial_ = 0;
+        uint64_t batch_info_capture_id_ = 0;
+        uint64_t batch_info_capture_serial_ = 0;
+        uint64_t batch_tag_capture_id_ = 0;
+        uint64_t batch_tag_capture_serial_ = 0;
+        uint64_t visible_indices_capture_id_ = 0;
+        uint64_t visible_indices_capture_serial_ = 0;
+        uint64_t l2w_out_capture_id_ = 0;
+        uint64_t l2w_out_capture_serial_ = 0;
+        uint64_t mtl_out_capture_id_ = 0;
+        uint64_t mtl_out_capture_serial_ = 0;
+        uint64_t custom_data_out_capture_id_ = 0;
+        uint64_t custom_data_out_capture_serial_ = 0;
         /// 展开段矩阵表的真身（`pc_root.addr_l2w`）：`mats[late_l2w_base_row + row]`。
         /// 该段若未写，矩阵为全零 ⇒ 几何塌到原点、剔除测试全部静默放行。
         graph::DeviceBuffer *l2w_data_buffer_ = nullptr;

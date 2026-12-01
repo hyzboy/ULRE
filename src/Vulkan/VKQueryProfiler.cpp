@@ -80,21 +80,29 @@ VkResult GpuQueryProfiler::ReadStatsResults(uint32_t slot,uint32_t pass_count,ui
 
 void GpuQueryProfiler::ResetSlotQueries(uint32_t slot)
 {
-    // 整槽复位：覆盖 partial 强收后可能残留的任意查询，避免复用未复位查询（VUID-00830）
-    vkResetQueryPool(device,ts_pool,slot*kMaxPassesPerFrame*2,kMaxPassesPerFrame*2);
-    if(stats_pool)
-        vkResetQueryPool(device,stats_pool,slot*kMaxPassesPerFrame,kMaxPassesPerFrame);
+    // Each query is reset on the GPU immediately before its next use.
+    // Host-resetting the shared pool while another slot is in flight is unsafe.
+    (void)slot;
 }
 
-bool GpuQueryProfiler::IsSubmissionComplete(uint32_t fence_index,uint64_t generation)
+bool GpuQueryProfiler::IsSubmissionComplete(DeviceQueue *queue,uint32_t fence_index,uint64_t generation)
 {
     (void)generation; // 代际仅供测试替身/可追溯；真实证据由 fence 状态给出
     // 无队列接入或设备丢失 ⇒ 无可靠完成证据 ⇒ 不复用（安全丢样）
-    if(!submit_queue || submit_queue->IsDeviceLost()) return false;
+    if(!queue || queue->IsDeviceLost()) return false;
     // 非阻塞 fence 状态（timeout=0）。队列按序执行且复用前必先等待旧提交完成再 reset，
     // 故 fence 已信号（或已释放 queue_submitted=false）即证明本槽提交已完成；
     // 若该 index 已被更新的在飞提交 reset 占用，则返回 false ⇒ 继续等待，绝不猜测。
-    return submit_queue->WaitFenceAt(fence_index,0);
+    return queue->WaitFenceAt(fence_index,0);
+}
+
+void GpuQueryProfiler::ForgetSubmitQueue(DeviceQueue *queue)
+{
+    if(submit_queue==queue)
+        submit_queue=nullptr;
+    for(uint32_t i=0;i<kFrameSlots;++i)
+        if(slots[i].submit_queue==queue)
+            slots[i].submit_queue=nullptr;
 }
 
 void GpuQueryProfiler::CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps)
@@ -304,6 +312,7 @@ void GpuQueryProfiler::FrameSubmitted(uint32_t fence_index)
 
     fs.frame_id    = frame_counter++;
     fs.fence_index = fence_index;
+    fs.submit_queue = submit_queue;
     fs.submit_generation = ++submit_generation_counter;
     fs.in_fifo     = true;
 
@@ -382,6 +391,16 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         return true;
     }
 
+    // Resets are recorded in the command buffers. Before their submission
+    // completes, available results may still belong to an earlier use of the slot.
+    if(!IsSubmissionComplete(fs.submit_queue,fs.fence_index,fs.submit_generation))
+    {
+        if(!BumpCollectAttempt(fs))
+            return false;
+        fs.awaiting_retirement = true;
+        return true;
+    }
+
     // timestamp 结果：每个 u64 查询后跟一个 availability u64。
     // 带 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT 时 VK_NOT_READY 是**合法返回**：
     // 整批值未必全部有效，但逐查询可用位已写入缓冲 ⇒ 允许部分回收。
@@ -447,6 +466,17 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
                           (!stats_pool || st_usable);
     if(!complete)
     {
+        for(uint32_t i=0; i<fs.pass_count; ++i)
+        {
+            const bool ts_ok = (ts_buf[i*4+1] != 0 && ts_buf[i*4+3] != 0);
+            const bool st_ok = !descs[i].has_stats || !st_usable || (st_buf && st_buf[i*(stats_result_count+1)+stats_result_count] != 0);
+            if (!ts_ok || !st_ok)
+            {
+                LogDebug(u8"GpuQueryProfiler: slot=%u pass[%u]=%s NOT READY (ts_ok=%d, st_ok=%d)",
+                    slot_index, i, fs.passes[i].name, (int)ts_ok, (int)st_ok);
+            }
+        }
+
         if(!BumpCollectAttempt(fs))
         {
             LogDebug(u8"GpuQueryProfiler: slot=%u not ready (avail=%u/%u, attempt=%u); keep in fifo",
@@ -456,7 +486,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 
         // 重试超限：强收可用子集出队，防止队头无限滞留。
         // 逻辑记录已收，但物理槽能否复用取决于 GPU 完成证据，而非计数阈值：
-        if(IsSubmissionComplete(fs.fence_index,fs.submit_generation))
+        if(IsSubmissionComplete(fs.submit_queue,fs.fence_index,fs.submit_generation))
         {
             ResetSlotQueries(slot_index);
             fs.queries_dirty = false;
@@ -484,10 +514,18 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 
     PushHistory(metric);
 
-    // 完整帧：全部查询 available 即 GPU 已执行完毕的真实证据，设备侧整槽复位安全
-    ResetSlotQueries(slot_index);
-    fs.queries_dirty = false;
-    fs.awaiting_retirement = false;
+    // Query availability does not prove that the submission has completed.
+    if(IsSubmissionComplete(fs.submit_queue,fs.fence_index,fs.submit_generation))
+    {
+        ResetSlotQueries(slot_index);
+        fs.queries_dirty = false;
+        fs.awaiting_retirement = false;
+    }
+    else
+    {
+        fs.queries_dirty = true;
+        fs.awaiting_retirement = true;
+    }
 
     return true;
 }
@@ -523,7 +561,7 @@ void GpuQueryProfiler::ReclaimRetired()
     {
         FrameSlot &fs = slots[i];
         if(!fs.awaiting_retirement) continue;
-        if(!IsSubmissionComplete(fs.fence_index,fs.submit_generation)) continue;
+        if(!IsSubmissionComplete(fs.submit_queue,fs.fence_index,fs.submit_generation)) continue;
 
         ResetSlotQueries(i);
         fs.queries_dirty = false;

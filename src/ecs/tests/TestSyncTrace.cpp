@@ -959,7 +959,7 @@ int main()
             }
             VkResult ReadStatsResults(uint32_t,uint32_t,uint64_t*) override { return VK_SUCCESS; }
             void ResetSlotQueries(uint32_t) override { ++reset_calls; }
-            bool IsSubmissionComplete(uint32_t,uint64_t generation) override
+            bool IsSubmissionComplete(hgl::graph::DeviceQueue *,uint32_t,uint64_t generation) override
             { return fence_complete && generation<=complete_through; }
             void CmdBeginPassQueries(VkCommandBuffer,PassSlot&) override { ++begin_calls; }
             void CmdEndPassQueries(VkCommandBuffer,PassSlot&) override {}
@@ -1056,6 +1056,24 @@ int main()
             if(!Check(p.begin_calls==begins_before && p.GetSlotPassCount(awaiting_slot)==pc_before,
                       "P2-E: a slot awaiting retirement must reject new recording"))
                 return 90;
+        }
+
+        // Available query results do not prove that the submitting command buffer has completed.
+        {
+            FakeProfiler p;
+            p.ts_result=VK_SUCCESS; p.avail_passes=1;
+            p.SubmitFrame(1,0);
+            p.Collect();
+            if(!Check(p.GetHistoryCount()==0 && p.reset_calls==0
+                      && p.IsSlotSubmitted(0),
+                      "P2-F: unfinished submissions must not publish stale query results"))
+                return 91;
+            p.fence_complete=true; p.complete_through=1;
+            p.Collect();
+            if(!Check(p.GetHistoryCount()==1 && p.reset_calls==1
+                      && !p.IsSlotSubmitted(0),
+                      "P2-F: completed submission must retire the query slot"))
+                return 92;
         }
     }
 

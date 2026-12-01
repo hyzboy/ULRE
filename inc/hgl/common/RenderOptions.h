@@ -64,8 +64,8 @@
  *   · `GPUCullSystem::kMaxVisibleEntities`            —— 可见实体/竞技场每 pass 行上限
  *   · `graph::kModelExpansionBucketBaseRowsPerPass`   —— 桶组基址表每 pass 行上限
  *   · `TransformDataStorage::kDefaultMaxStaticRows` / `kDefaultMaxDynamicRows` —— 变换行预算
- *   · `TransformAssignmentBuffer::kModelExpansionRowsPerSlot` —— 展开段 = 3 × 每 pass 容量
- *     （MainEarly 当前 / 前帧 / MainLate 当前矩阵段）
+ *   · `TransformAssignmentBuffer::kModelExpansionRowsPerSlot` —— 展开段 = 4 × 每 pass 容量
+ *     （MainEarly 当前 / 前帧 / MainLate 当前 / Shadow 当前矩阵段）
  *   · `CPUCullReferenceSystem::kMaxVisible`           —— CPU 对拍台架同口径
  * 改一处会被其余处的 `static_assert` 漂移拦住（C2338）或静默不对齐 ⇒ 2026-10 起
  * 全部由本宏派生。**要扩容只改这里**（或 `cmake -DULRE_MAX_VISIBLE_ENTITIES=...` 覆盖）。

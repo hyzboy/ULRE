@@ -161,6 +161,7 @@ use_cm_module(Audio)
 use_cm_module(2D)
 #use_cm_module(GUI)
 use_cm_module(AssetsManage)
+use_cm_module(Script)
 
 # CMQT 依赖 CMCore 的头（hgl/platform/Window.h 等），须在其他 CM 模块之后引入
 # （此时 CMCore/inc 已全局 include、CMCore target 已存在，CMQT 才能编译/链接 CMCore）

@@ -26,6 +26,7 @@ struct ModelExpansionArenaData
     uint late_l2w_base_row;
     uint history_flags;
     uint late_instance_sector_offset;
+    uint shadow_l2w_base_row;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelExpansionArenaRef

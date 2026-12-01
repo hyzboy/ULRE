@@ -219,7 +219,7 @@ namespace hgl::graph::inline_geometry
         pc->WriteIBO(indices);
 
         return pc->CreateWithAABB(
-            math::Vector3f(-0.5f,-0.5f,0.0f),
-            Vector3f(0.5f,0.5f,0.0f));
+            math::Vector3f(-0.5f,-0.5f,-0.01f),
+            Vector3f(0.5f,0.5f,0.01f));
     }
 } // namespace

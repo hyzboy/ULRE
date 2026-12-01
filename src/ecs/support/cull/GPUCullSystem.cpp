@@ -317,6 +317,27 @@ namespace hgl::ecs
             if (cmds_out_buffer_)
                 cmds_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
                     cmds_out_buffer_, "GPUCullSystem.CmdsOut");
+            if (batch_counter_buffer_)
+                batch_counter_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    batch_counter_buffer_, "GPUCullSystem.BatchCounter");
+            if (batch_info_buffer_)
+                batch_info_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    batch_info_buffer_, "GPUCullSystem.BatchInfo");
+            if (batch_tag_buffer_)
+                batch_tag_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    batch_tag_buffer_, "GPUCullSystem.BatchTag");
+            if (visible_indices_buffer_)
+                visible_indices_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    visible_indices_buffer_, "GPUCullSystem.VisibleIndices");
+            if (l2w_out_buffer_)
+                l2w_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    l2w_out_buffer_, "GPUCullSystem.L2WOut");
+            if (mtl_out_buffer_)
+                mtl_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    mtl_out_buffer_, "GPUCullSystem.MtlOut");
+            if (custom_data_out_buffer_)
+                custom_data_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                    custom_data_out_buffer_, "GPUCullSystem.CustomDataOut");
         }
 
         // P2-2 诊断台架：HZB 缓冲由 Update 首帧惰性创建并注册（此处渲染目标可能尚未就位）。
@@ -1216,7 +1237,8 @@ namespace hgl::ecs
         // 可见实体索引表（uint32_t * kMaxVisibleEntities）
         visible_indices_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.VisibleIndices",
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
             kMaxVisibleEntities * sizeof(uint32_t),
             kMaxVisibleEntities * sizeof(uint32_t),
             nullptr,
@@ -1449,7 +1471,8 @@ namespace hgl::ecs
         const VkDeviceSize batch_slots        = VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
 
         const VkBufferUsageFlags batch_usage =
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
 
         // ── T4c-ini：三个按帧槽分份的缓冲**建缓冲即填初值** ──────────────────────
         // 每个帧槽的布局只在"轮到它的那一帧"才被写；未写过的槽（头几帧 / 离屏 RT 的槽 4/5）
@@ -1913,6 +1936,7 @@ namespace hgl::ecs
         uint32_t l2w_base = 0;
         uint32_t prev_l2w_base = 0;
         uint32_t late_l2w_base = 0;
+        uint32_t shadow_l2w_base = 0;
         uint32_t l2w_capacity = 0;
         if (auto ts = context_ ? context_->GetSystem<TransformSystem>() : nullptr)
         {
@@ -1921,6 +1945,7 @@ namespace hgl::ecs
                 l2w_base      = tb->GetModelExpansionBaseIndex();
                 prev_l2w_base = tb->GetModelExpansionPrevBaseIndex();
                 late_l2w_base = tb->GetModelExpansionLateBaseIndex();
+                shadow_l2w_base = tb->GetModelExpansionShadowBaseIndex();
                 l2w_capacity  = kMaxVisibleEntities;
                 l2w_data_buffer_ = tb->GetTransformDataBuffer();
             }
@@ -1950,6 +1975,7 @@ namespace hgl::ecs
                                 ? graph::kModelExpansionHistoryFlagValid
                                 : 0u;
         arena.late_l2w_base_row = late_l2w_base;
+        arena.shadow_l2w_base_row = shadow_l2w_base;
         arena.late_instance_sector_offset = kLateInstanceSectorOffset;
         if(late_meshlet_work_item_addr_)
         {
@@ -2343,23 +2369,10 @@ namespace hgl::ecs
                                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
                                   draw_count_offset, sizeof(uint32_t));
 
-        CullOutputStream output_streams[2] = {};
-        uint32_t output_stream_count = 0u;
-        if(phase_mode == CullPhaseMode::SinglePhase)
-        {
-            output_streams[output_stream_count++] = CullOutputStream::MainEarly;
-            output_streams[output_stream_count++] = CullOutputStream::Shadow;
-        }
-        else
-        {
-            output_streams[output_stream_count++] = output_stream;
-        }
-
+        const CullOutputStream stream = output_stream;
         const VkDeviceSize counter_bytes = CullCounterBytes();
         const VkDeviceSize command_bytes = CullCommandBytes();
-        for(uint32_t i=0;i<output_stream_count;++i)
         {
-            const CullOutputStream stream = output_streams[i];
             const VkDeviceSize counter_offset = CullCounterOffset(batch_slot,stream);
             cmd->FillBuffer(batch_counter_buffer_->GetBuffer(),counter_offset,
                             counter_bytes,0);
@@ -2511,6 +2524,13 @@ namespace hgl::ecs
         publish(late_meshlet_work_item_count_capture_id_,late_meshlet_work_item_count_buffer_,
                 late_meshlet_work_item_count_capture_serial_);
         publish(cmds_out_capture_id_,cmds_out_buffer_,cmds_out_capture_serial_);
+        publish(batch_counter_capture_id_,batch_counter_buffer_,batch_counter_capture_serial_);
+        publish(batch_info_capture_id_,batch_info_buffer_,batch_info_capture_serial_);
+        publish(batch_tag_capture_id_,batch_tag_buffer_,batch_tag_capture_serial_);
+        publish(visible_indices_capture_id_,visible_indices_buffer_,visible_indices_capture_serial_);
+        publish(l2w_out_capture_id_,l2w_out_buffer_,l2w_out_capture_serial_);
+        publish(mtl_out_capture_id_,mtl_out_buffer_,mtl_out_capture_serial_);
+        publish(custom_data_out_capture_id_,custom_data_out_buffer_,custom_data_out_capture_serial_);
 
         // L2W 展开段矩阵表：指针每帧由 WriteModelExpansionArena 取得，注册只做一次。
         if(!l2w_data_capture_id_ && l2w_data_buffer_)
@@ -2941,12 +2961,7 @@ namespace hgl::ecs
         // 创建失败（渲染目标尚未就绪）静默重试下一帧。
         if (is_main_pass && (IsHZBCullingEnabled() || ULRE_DEBUG_ON(DebugBridge)) && !hzb_depth_buffer_)
             EnsureHZBResources();
-        if(draw_count_capture_id_)
-            graph::DebugCaptureQueue::ProcessBuffer(draw_count_capture_id_,draw_count_buffer_,
-                                                     ++draw_count_capture_serial_,
-                                                     static_cast<VkQueue>(*cull_queue_),true,
-                                                     context_->Runner().GetRenderDiagnosticWorldID(),
-                                                     context_->Runner().FrameCache().frame_serial);
+        PublishDiagnosticCaptures();
 
         if (s_dispatch_perf.on)
             s_dispatch_perf.Add(GetUptimeUs() - t_dispatch0, "tracked_objects",

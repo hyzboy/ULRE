@@ -3933,7 +3933,7 @@ int main(int argc, char** argv)
               "世界表不再按帧槽轮转（在途帧之间会互踩）" },
             // ③ 相机行写入路径 = 本世界存储；pass 相机必须属本世界
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
-              "context->RenderData().CameraRows()",
+              "world->RenderData().CameraRows()",
               "相机行写入不再走本世界存储" },
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
               "WriteCameraRow",
@@ -4447,10 +4447,10 @@ int main(int argc, char** argv)
               "0 号槽（本世界默认相机）不再由世界相机表绑定" },
             // ③ 相机系统：槽号一律问世界；升格默认相机先交回旧槽
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
-              "context->RenderData().GetCameraSlot(camera)",
+              "world->RenderData().GetCameraSlot(camera)",
               "发布路径不再问世界要槽号（组件自持槽号 = 第二份真值）" },
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
-              "context->RenderData().EnsureCameraSlot(camera, is_default)",
+              "world->RenderData().EnsureCameraSlot(camera, is_default)",
               "相机系统不再通过世界认领槽" },
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
               "camera->camera_id",

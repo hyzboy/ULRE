@@ -234,7 +234,8 @@ DeviceBuffer *VulkanDevice::CreateArenaBuffer(const AnsiString &name,VkDeviceSiz
     // VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT 分配 flag，且 Auto 策略在无
     // ReBAR 设备会落到 StagedUpload（无整块可持久映射的 CPU 可见内存）。
     const VkBufferUsageFlags buf_usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-                                       | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+                                       | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                                       | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 
     BufferCreateInfo buf_info;
 

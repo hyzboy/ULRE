@@ -68,6 +68,7 @@ namespace hgl::graph
         uint32_t late_l2w_base_row = 0;         ///< MainLate 实例行对应的 L2W 展开段起点。
         uint32_t history_flags = 0;             ///< 历史表有效性与布局标志。
         uint32_t late_instance_sector_offset = 0; ///< MainLate 相对 Early/Shadow 实例行区的起点。
+        uint32_t shadow_l2w_base_row = 0;       ///< Shadow 独立展开矩阵段起点。
     };
 
     static_assert(sizeof(ModelExpansionArena) == 96, "ModelExpansionArena 必须恰为 96 字节");
@@ -78,6 +79,7 @@ namespace hgl::graph
     static_assert(offsetof(ModelExpansionArena, late_l2w_base_row) == 80);
     static_assert(offsetof(ModelExpansionArena, history_flags) == 84);
     static_assert(offsetof(ModelExpansionArena, late_instance_sector_offset) == 88);
+    static_assert(offsetof(ModelExpansionArena, shadow_l2w_base_row) == 92);
 
     /// 展开启用位（`flags`）
     inline constexpr uint32_t kModelExpansionFlagEnabled =
