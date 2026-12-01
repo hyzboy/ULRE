@@ -183,7 +183,11 @@ TOOLS = [
     },
     {
         "name": "list_capture_targets",
-        "description": "List registered swapchain, ordinary offscreen and debug-view targets.",
+        "description": ("List registered swapchain, ordinary offscreen and debug-view targets. "
+                        "Offscreen targets report `generation` and per-attachment "
+                        "`attachment_details` (exists / transfer_src / format_supported / width / "
+                        "height / image_serial plus a stable `reason` when unavailable), so "
+                        "availability is read per attachment instead of inferred from a count."),
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -202,18 +206,55 @@ TOOLS = [
     },
     {
         "name": "capture_frame",
-        "description": "Queue target color, depth, or same-frame color and depth capture.",
+        "description": ("Queue a capture for a registered target. `attachment` is the legacy "
+                        "single selector (color / depth / color_depth) and keeps its historical "
+                        "behaviour. `attachments` is the MRT group selector: a same-frame list of "
+                        "\"color\"/\"color0\"..\"color7\"/\"depth\" selectors that returns ONE "
+                        "group request_id published as ulre.capture_group.v1. The two selectors "
+                        "are mutually exclusive (ambiguous_attachment_selector). A queued request "
+                        "is not a completed capture; read `completed` from get_capture_status."),
         "inputSchema": {"type": "object", "properties": {
             "target_id": {"type": "integer", "minimum": 1},
             "attachment": {"type": "string", "enum": ["color", "depth", "color_depth"]},
-        }, "required": ["target_id", "attachment"]},
+            "attachments": {
+                "type": "array", "minItems": 1, "maxItems": 9, "uniqueItems": True,
+                "items": {"type": "string", "pattern": "^(color[0-7]?|depth)$"},
+            },
+        }, "required": ["target_id"]},
     },
     {
         "name": "get_capture_status",
-        "description": "Get the state and result of a queued capture request.",
+        "description": ("Poll one capture request. Reports `state` plus the separate facts "
+                        "`submitted` (a GPU submission happened) and `completed` (the request ended, "
+                        "success or failure). Group requests also report `schema` "
+                        "ulre.capture_group.v1, target_generation, source_world_id, "
+                        "source_frame_serial, submission_serial, frame_id and a `group` member list "
+                        "whose file names are only present once the group manifest is published."),
         "inputSchema": {"type": "object", "properties": {
             "request_id": {"type": "integer", "minimum": 1},
         }, "required": ["request_id"]},
+    },
+    {
+        "name": "get_capture_group",
+        "description": ("Read a capture group request by id: frozen identity (target_id, "
+                        "target_generation, source_world_id, source_frame_serial, submission_serial, "
+                        "frame_id), `submitted`/`completed` and the member list with per-member "
+                        "published state. Unknown or recycled ids report unknown_group."),
+        "inputSchema": {"type": "object", "properties": {
+            "request_id": {"type": "integer", "minimum": 1},
+        }, "required": ["request_id"]},
+    },
+    {
+        "name": "analyze_capture_group",
+        "description": ("Verify an on-disk ulre.capture_group.v1 manifest against its member "
+                        "manifests: same-frame identity, member completeness and uniqueness, file "
+                        "byte lengths and per-attachment interpretability (float / unorm / "
+                        "integer-identity / depth are classified by the real format; unknown formats "
+                        "are never guessed). Returns PASS, FAIL or UNKNOWN without decoding pixels."),
+        "inputSchema": {"type": "object", "properties": {
+            "metadata_path": {"type": "string"},
+            "color_space_override": {"type": "string", "enum": ["linear", "srgb"]},
+        }, "required": ["metadata_path"]},
     },
     {
         "name": "start_cull_diagnostic",
@@ -1472,6 +1513,62 @@ def decode_cull_diagnostic(path):
     }
 
 
+CAPTURE_COLOR_LIMIT = 8
+CAPTURE_GROUP_MEMBER_LIMIT = 9
+
+
+def preflight_capture_frame(arguments):
+    """校验 capture_frame 选择器，返回 ``(error, forwarded_arguments)``。
+
+    附件语义最终由引擎裁定；这里只做结果确定的本地拦截（互斥选择器、明显
+    畸形语法、超出上限），避免把注定失败的请求送进命名管道。
+    """
+    if not isinstance(arguments, dict):
+        return "invalid_arguments", None
+    forwarded = {key: arguments[key] for key in ("target_id", "attachment", "attachments")
+                 if key in arguments}
+    target_id = forwarded.get("target_id")
+    if isinstance(target_id, bool) or not isinstance(target_id, int) or target_id < 0:
+        # 引擎只对无符号整数认定 target_id 存在，其它一律 missing_target_id
+        return "missing_target_id", None
+    if "attachment" in forwarded and "attachments" in forwarded:
+        return "ambiguous_attachment_selector", None
+    selectors = forwarded.get("attachments")
+    if selectors is None:
+        return None, forwarded  # 兼容路径：单附件请求原样转发
+    if not isinstance(selectors, list) or not selectors:
+        return "invalid_attachment_list", None
+    if len(selectors) > CAPTURE_GROUP_MEMBER_LIMIT:
+        return "too_many_attachments", None
+    seen = set()
+    for selector in selectors:
+        if isinstance(selector, str):
+            if selector == "color":
+                key = ("color", 0)
+            elif selector == "depth":
+                key = ("depth", 0)
+            elif selector.startswith("color") and selector[5:].isdigit():
+                key = ("color", int(selector[5:]))
+            else:
+                return "invalid_attachment_selector", None
+        elif isinstance(selector, dict):
+            text = selector.get("attachment")
+            index = selector.get("index", 0)
+            if text not in ("color", "depth") or type(index) is not int or index < 0:
+                return "invalid_attachment_selector", None
+            if text == "depth" and index != 0:
+                return "invalid_attachment_selector", None
+            key = (text, index)
+        else:
+            return "invalid_attachment_selector", None
+        if key[0] == "color" and key[1] >= CAPTURE_COLOR_LIMIT:
+            return "attachment_out_of_range", None
+        if key in seen:
+            return "duplicate_attachment", None
+        seen.add(key)
+    return None, forwarded
+
+
 def result_response(request_id, result):
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
@@ -1502,7 +1599,21 @@ def handle(request):
         arguments = params.get("arguments", {})
 
         try:
-            if tool_name == "compare_captures":
+            if tool_name == "capture_frame":
+                error, forwarded = preflight_capture_frame(arguments)
+                if error:
+                    raise ValueError(error)
+                value = call_engine("capture_frame", forwarded)
+            elif tool_name == "get_capture_group":
+                if not isinstance(arguments, dict) or "request_id" not in arguments:
+                    raise ValueError("get_capture_group requires request_id")
+                value = call_engine(tool_name, {"request_id": arguments["request_id"]})
+            elif tool_name == "analyze_capture_group":
+                if not isinstance(arguments, dict) or "metadata_path" not in arguments:
+                    raise ValueError("analyze_capture_group requires metadata_path")
+                value = capture_manifest.analyze_capture_group(
+                    arguments["metadata_path"], arguments.get("color_space_override"))
+            elif tool_name == "compare_captures":
                 value = capture_manifest.compare_captures(
                     arguments["metadata_path_a"], arguments["metadata_path_b"],
                     arguments.get("threshold", 0.01),

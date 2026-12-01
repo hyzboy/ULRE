@@ -1845,7 +1845,12 @@ namespace hgl::graph
         }
         json+=",\"state\":\"";
         json+=StateName(result.state);
-        json+="\",\"attachment\":\"";
+        // 「已提交」与「已完成」必须可区分：queued/capturing 只说明事务已入队，
+        // 尚未有 GPU 侧结论；terminal 之后才有可发布的数据。
+        json+="\",\"completed\":";
+        json+=(result.state==State::Succeeded||result.state==State::Failed
+               ||result.state==State::Cancelled)?"true":"false";
+        json+=",\"attachment\":\"";
         json+=result.attachment==Attachment::Color?"color"
              :result.attachment==Attachment::Depth?"depth"
              :result.attachment==Attachment::Buffer?"buffer":"color_depth";
@@ -1966,7 +1971,11 @@ namespace hgl::graph
         json+=AnsiString::numberOf(group.submission_serial);
         json+=",\"state\":\"";
         json+=StateName(group.state);
-        json+="\",\"member_count\":";
+        // 与单附件结果同口径：queued/capturing 只表示事务已提交，不代表已完成
+        json+="\",\"completed\":";
+        json+=(group.state==State::Succeeded||group.state==State::Failed
+               ||group.state==State::Cancelled)?"true":"false";
+        json+=",\"member_count\":";
         json+=AnsiString::numberOf(group.member_count);
         json+=",\"manifest_path\":";
         AppendJSONString(json,group.manifest_path);

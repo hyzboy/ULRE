@@ -1,4 +1,6 @@
 #include<hgl/vk/DebugBridgeServer.h>
+#include<hgl/vk/DebugCaptureQueue.h>
+#include<cstdint>
 #include<hgl/ecs/support/debug/DebugViewController.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
@@ -557,6 +559,212 @@ int main()
        || ::strstr(response,"dropped_pass_count"))
         return 82;
     CloseHandle(pipe);
+    // ── 批次 E：多附件捕获组的桥接协议（组路由、选择器互斥、submitted/completed 区分）──
+    {
+        using Queue=hgl::graph::DebugCaptureQueue;
+        using Attachment=Queue::Attachment;
+        char group_response[4096]={};
+        auto ask_group=[&](const char *text)->bool
+        {
+            HANDLE p=Connect(name);
+            if(p==INVALID_HANDLE_VALUE)
+                return false;
+            DWORD w=0,r=0;
+            const DWORD n=static_cast<DWORD>(::strlen(text));
+            bool ok=WriteFile(p,text,n,&w,nullptr)&&w==n;
+            if(ok)
+            {
+                ::memset(group_response,0,sizeof(group_response));
+                ok=ReadFile(p,group_response,static_cast<DWORD>(sizeof(group_response))-1,&r,nullptr);
+            }
+            CloseHandle(p);
+            return ok;
+        };
+        auto read_uint64=[&](const char *key)->uint64_t
+        {
+            const char *found=::strstr(group_response,key);
+            if(!found)
+                return 0;
+            return ::strtoull(found+::strlen(key),nullptr,10);
+        };
+        auto attachment_info=[](uintptr_t identity,VkFormat format,uint32_t w,uint32_t h,
+                                bool depth)
+        {
+            Queue::AttachmentInfo info{};
+            info.declared=true;
+            info.registered=true;
+            info.transfer_src=true;
+            info.format_supported=Queue::SupportsFormat(format,
+                depth?Attachment::Depth:Attachment::Color);
+            info.image=reinterpret_cast<VkImage>(identity);
+            info.format=format;
+            info.width=w;
+            info.height=h;
+            info.row_pitch=static_cast<uint64_t>(w)*Queue::FormatPixelSize(format,!depth);
+            info.aspect=depth?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT;
+            info.unavailable_reason=info.format_supported?nullptr:"readback_unsupported";
+            return info;
+        };
+
+        Queue::ResetAllTargets();
+        const uint64_t mrt=Queue::RegisterTarget(false,false,Queue::Source::Offscreen,
+                                                nullptr,"bridge_mrt");
+        Queue::AttachmentInfo colors[Queue::kMaxColorAttachments]{};
+        colors[0]=attachment_info(0x1000,VK_FORMAT_R8G8B8A8_UNORM,64,64,false);
+        colors[1]=attachment_info(0x2000,VK_FORMAT_B8G8R8A8_UNORM,64,64,false);
+        colors[2]=attachment_info(0x3000,VK_FORMAT_R32G32B32A32_SFLOAT,32,16,false);
+        const Queue::AttachmentInfo depth=attachment_info(0x4000,VK_FORMAT_D32_SFLOAT,64,64,true);
+        Queue::SetAttachments(mrt,colors,3,&depth);
+        char request[512]={};
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":60,\"method\":\"capture_frame\","
+                  "\"params\":{\"target_id\":%llu,"
+                  "\"attachments\":[\"color0\",\"color1\",\"depth\"]}}",
+                  static_cast<unsigned long long>(mrt));
+        if(!ask_group(request)
+          || !::strstr(group_response,"\"valid\":true")
+          || !::strstr(group_response,"\"state\":\"queued\"")
+          || !::strstr(group_response,"\"completed\":false")
+          || !::strstr(group_response,"ulre.capture_group.v1")
+          || !::strstr(group_response,"\"member_count\":3"))
+            return 90;
+        const uint64_t group_id=read_uint64("\"request_id\":");
+        if(!group_id)
+            return 91;
+        auto count_needle=[&](const char *needle)->uint32_t
+        {
+            uint32_t n=0;
+            const char *p=group_response;
+            const size_t len=::strlen(needle);
+            while((p=::strstr(p,needle))!=nullptr)
+            {
+                ++n;
+                p+=len;
+            }
+            return n;
+        };
+        // 组清单成员与选择器逐项对应；未完成的事务不得声称已发布
+        if(count_needle("\"attachment\":\"color\"")!=2
+          || count_needle("\"attachment\":\"depth\"")!=1
+          || !::strstr(group_response,"\"index\":1")
+          || count_needle("\"published\":false")!=3
+          || ::strstr(group_response,"\"published\":true"))
+            return 107;
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":61,\"method\":\"get_capture_group\","
+                  "\"params\":{\"request_id\":%llu}}",
+                  static_cast<unsigned long long>(group_id));
+        if(!ask_group(request)
+          || !::strstr(group_response,"\"valid\":true")
+          || !::strstr(group_response,"\"schema\":\"ulre.capture_group.v1\"")
+          || !::strstr(group_response,"\"completed\":false")
+          || !::strstr(group_response,"\"member_count\":3"))
+            return 93;
+        if(!::strstr(group_response,"\"state\":\"queued\""))
+            return 94;
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":62,\"method\":\"get_capture_group\","
+                  "\"params\":{\"request_id\":999999}}");
+        if(!ask_group(request)|| !::strstr(group_response,"unknown_group"))
+            return 95;
+        // 取消并释放后事务槽位可复用
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":63,\"method\":\"cancel_capture\","
+                  "\"params\":{\"request_id\":%llu}}",
+                  static_cast<unsigned long long>(group_id));
+        if(!ask_group(request)|| !::strstr(group_response,"\"valid\":true"))
+            return 96;
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":64,\"method\":\"release_capture\","
+                  "\"params\":{\"request_id\":%llu}}",
+                  static_cast<unsigned long long>(group_id));
+        if(!ask_group(request)|| !::strstr(group_response,"\"valid\":true"))
+            return 97;
+        // 旧单附件路径逐字节保持兼容，只是新增了 completed 口径
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":65,\"method\":\"capture_frame\","
+                  "\"params\":{\"target_id\":%llu,\"attachment\":\"color\"}}",
+                  static_cast<unsigned long long>(mrt));
+        if(!ask_group(request)
+          || !::strstr(group_response,"\"valid\":true")
+          || !::strstr(group_response,"\"attachment\":\"color\"")
+          || !::strstr(group_response,"\"completed\":false")
+          || ::strstr(group_response,"ulre.capture_group.v1"))
+            return 98;
+        const uint64_t single_id=read_uint64("\"request_id\":");
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":66,\"method\":\"cancel_capture\","
+                  "\"params\":{\"request_id\":%llu}}",
+                  static_cast<unsigned long long>(single_id));
+        if(!ask_group(request)|| !::strstr(group_response,"\"valid\":true"))
+            return 108;
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":66,\"method\":\"release_capture\","
+                  "\"params\":{\"request_id\":%llu}}",
+                  static_cast<unsigned long long>(single_id));
+        if(!ask_group(request)|| !::strstr(group_response,"\"valid\":true"))
+            return 99;
+
+        struct GroupCase
+        {
+            const char *suffix;
+            const char *error;
+        };
+        const GroupCase cases[]={
+            {"\"attachment\":\"color\",\"attachments\":[\"depth\"]",
+            "ambiguous_attachment_selector"},
+            {"\"attachments\":\"depth\"","invalid_attachment_list"},
+            {"\"attachments\":[]","empty_group"},
+            {"\"attachments\":[\"bogus\"]","invalid_attachment_selector"},
+            {"\"attachments\":[\"color0\",\"color0\"]","duplicate_attachment"},
+            {"\"attachments\":[\"color\",\"color0\"]","duplicate_attachment"},
+            {"\"attachments\":[\"depth\",\"depth\"]","duplicate_attachment"},
+            {"\"attachments\":[\"color8\"]","attachment_out_of_range"},
+            {"\"attachments\":[{\"attachment\":\"depth\",\"index\":2}]",
+            "invalid_attachment_selector"},
+            {"\"attachments\":[\"depth\",\"color0\",\"color1\",\"color2\",\"color3\","
+            "\"color4\",\"color5\",\"color6\",\"color7\",\"depth\"]","too_many_attachments"}
+        };
+        for(size_t ci=0;ci<sizeof(cases)/sizeof(cases[0]);++ci)
+        {
+            ::snprintf(request,sizeof(request),
+                      "{\"jsonrpc\":\"2.0\",\"id\":67,\"method\":\"capture_frame\","
+                      "\"params\":{\"target_id\":%llu,%s}}",
+                      static_cast<unsigned long long>(mrt),cases[ci].suffix);
+            if(!ask_group(request)
+              || !::strstr(group_response,"\"valid\":false")
+              || !::strstr(group_response,cases[ci].error))
+                return static_cast<int>(120+ci);
+        }
+        // 未登记的附件仍然由队列裁定，而不是被选择器语法放过
+        ::snprintf(request,sizeof(request),
+                  "{\"jsonrpc\":\"2.0\",\"id\":68,\"method\":\"capture_frame\","
+                  "\"params\":{\"target_id\":%llu,\"attachments\":[\"color7\"]}}",
+                  static_cast<unsigned long long>(mrt));
+        if(!ask_group(request)|| !::strstr(group_response,"attachment_out_of_range"))
+            return 101;
+        // request_id 参数存在但类型不对，必须与「缺失」区分开
+        // request_id 的类型不合法在协议校验层即被拒绝（-32600），
+        // 「参数缺失」才由处理器回报 missing_request_id；两者口径必须可区分。
+        if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":69,\"method\":\"get_capture_status\","
+                     "\"params\":{\"request_id\":\"7\"}}")
+          || !::strstr(group_response,"-32600"))
+            return 102;
+        if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"get_capture_status\"}")
+          || !::strstr(group_response,"missing_request_id"))
+            return 103;
+        if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":71,\"method\":\"get_capture_group\","
+                    "\"params\":{\"request_id\":true}}")
+          || !::strstr(group_response,"-32600"))
+            return 104;
+        if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"get_capture_group\"}")
+          || !::strstr(group_response,"missing_request_id"))
+            return 105;
+        if(!ask_group("{\"jsonrpc\":\"2.0\",\"id\":73,\"method\":\"release_capture\"}")
+          || !::strstr(group_response,"missing_request_id"))
+            return 106;
+        Queue::ResetAllTargets();
+    }
     pipe=Connect(name);
     if(pipe==INVALID_HANDLE_VALUE)
         return 15;

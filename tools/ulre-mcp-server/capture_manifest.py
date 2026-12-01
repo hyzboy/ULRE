@@ -45,7 +45,13 @@ def _capture_id(metadata):
     return metadata.get("capture_id") or metadata["data_file"]
 
 
-def load_manifest(path):
+def load_manifest(path, allow_unknown_format=False):
+    """校验 ``ulre.capture.v1`` 成员清单，返回 ``(metadata, data_path)``。
+
+    ``allow_unknown_format`` 只为捕获组的整数身份附件放宽格式一致性检查：
+    未知 ``vk_format`` 必须声明 ``channel_semantics``，且仅允许出现在 offscreen 的
+    color 附件上；结构、长度与路径核对全部保留。放宽后调用方不得按颜色解码。
+    """
     metadata_path = Path(path).resolve(strict=True)
     if metadata_path.stat().st_size > MAX_MANIFEST_BYTES:
         raise ValueError("Capture manifest exceeds the size limit")
@@ -70,10 +76,18 @@ def load_manifest(path):
             metadata.get("byte_order") != "little":
         raise ValueError("Unsupported capture layout")
     encoding = metadata.get("encoding")
-    if encoding not in PIXEL_SIZES or metadata["pixel_size"] != PIXEL_SIZES[encoding]:
-        raise ValueError("Unsupported or inconsistent pixel encoding")
     vk_format = metadata.get("vk_format")
     layout = VK_FORMAT_LAYOUTS.get(vk_format) if type(vk_format) is int else None
+    allow_unknown = (allow_unknown_format and layout is None
+                     and metadata["source"] == "offscreen"
+                     and metadata.get("attachment") == "color")
+    if allow_unknown:
+        semantics = metadata.get("channel_semantics")
+        if not isinstance(semantics, list) or not all(
+                isinstance(name, str) and name for name in semantics) or not semantics:
+            raise ValueError("Unknown VkFormat requires declared channel_semantics")
+    elif encoding not in PIXEL_SIZES or metadata["pixel_size"] != PIXEL_SIZES[encoding]:
+        raise ValueError("Unsupported or inconsistent pixel encoding")
     if metadata["source"] == "debug_view" and metadata.get("attachment") == "color":
         if metadata.get("mask") != "alpha_nonzero":
             raise ValueError("Debug view requires an alpha mask")
@@ -110,7 +124,8 @@ def load_manifest(path):
             layout = ("rgba8", "color", "linear")
     elif metadata.get("mask", "unavailable") != "unavailable":
         raise ValueError("Unsupported capture mask")
-    if layout != (encoding, metadata.get("attachment"), metadata.get("color_space")):
+    if not allow_unknown and \
+            layout != (encoding, metadata.get("attachment"), metadata.get("color_space")):
         raise ValueError("VkFormat, encoding, attachment and color space disagree")
     if metadata["row_pitch"] < metadata["width"] * metadata["pixel_size"]:
         raise ValueError("Capture row_pitch is smaller than a pixel row")
@@ -544,3 +559,284 @@ def compare_captures(path_a, path_b, threshold=0.01, heatmap_dir=".ulre-analysis
     if a.get("mask") != "alpha_nonzero":
         result["limitations"].append("valid geometry mask is unavailable")
     return result
+
+
+# --- 多附件捕获组（ulre.capture_group.v1）-----------------------------
+# 组清单是同帧多附件捕获的唯一发布点：成员先落盘、身份冻结后才写组清单。
+# 本段只做结构与身份核对（不读像素），未知格式一律记为不可判定，绝不猜测含义。
+
+GROUP_SCHEMA = "ulre.capture_group.v1"
+GROUP_ANALYSIS_SCHEMA = "ulre.capture_group_analysis.v1"
+GROUP_MEMBER_LIMIT = 9
+COLOR_ATTACHMENT_LIMIT = 8
+
+
+class UnsupportedGroupSchema(ValueError):
+    """组清单 schema 版本超出分析器认识范围：判定应为 UNKNOWN，而非 FAIL。"""
+
+
+def _safe_file_name(name):
+    return (isinstance(name, str) and name and name not in (".", "..")
+            and not any(char in name for char in "/\\:"))
+
+
+def load_group_manifest(path):
+    """校验组清单及其成员，返回 ``(group, records)``。
+
+    ``records`` 每项为 ``{"member": 组内成员对象, "metadata": 成员清单, "data_path": Path}``。
+    结构矛盾抛 ``ValueError``；不认识的 schema 版本抛 ``UnsupportedGroupSchema``。
+    """
+    manifest_path = Path(path).resolve(strict=True)
+    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise ValueError("Capture group manifest exceeds the size limit")
+    with manifest_path.open("rb") as source:
+        content = source.read(MAX_MANIFEST_BYTES + 1)
+    if len(content) > MAX_MANIFEST_BYTES:
+        raise ValueError("Capture group manifest exceeds the size limit")
+    group = json.loads(content.decode("utf-8"))
+    if not isinstance(group, dict):
+        raise ValueError("Capture group manifest is not an object")
+    if group.get("schema") != GROUP_SCHEMA:
+        raise UnsupportedGroupSchema(
+            f"Unsupported capture group manifest schema: {group.get('schema')!r}")
+    if group.get("source") not in ("swapchain", "offscreen", "debug_view"):
+        raise ValueError("Unsupported capture group source")
+    if group.get("same_frame") is not True:
+        raise ValueError("Capture group is not marked same_frame")
+    for field in ("request_id", "target_id", "target_generation", "frame_id", "member_count"):
+        _positive_int(group.get(field), field)
+    for field in ("source_world_id", "source_frame_serial", "submission_serial"):
+        if field in group and (type(group[field]) is not int or group[field] < 0):
+            raise ValueError(f"{field} must be a non-negative integer")
+    group_id = group.get("capture_group_id")
+    if not _safe_file_name(group_id):
+        raise ValueError("Invalid capture_group_id")
+    if group.get("device") is not None and not isinstance(group.get("device"), dict):
+        raise ValueError("Capture group device must be an object or null")
+    members = group.get("members")
+    if not isinstance(members, list) or not members:
+        raise ValueError("Capture group has no members")
+    if len(members) > GROUP_MEMBER_LIMIT or group["member_count"] != len(members):
+        raise ValueError("Capture group member_count does not match its members")
+
+    records = []
+    seen = set()
+    for position, member in enumerate(members):
+        if not isinstance(member, dict):
+            raise ValueError(f"Capture group member {position} is not an object")
+        attachment = member.get("attachment")
+        slot = member.get("index")
+        if attachment not in ("color", "depth"):
+            raise ValueError(f"Capture group member {position} has an unknown attachment")
+        if type(slot) is not int or slot < 0:
+            raise ValueError(f"Capture group member {position} has an invalid index")
+        if attachment == "color" and slot >= COLOR_ATTACHMENT_LIMIT:
+            raise ValueError(f"Capture group color member {position} index is out of range")
+        if attachment == "depth" and slot != 0:
+            raise ValueError("Capture group depth member index must be 0")
+        key = (attachment, slot)
+        if key in seen:
+            raise ValueError("Capture group contains a duplicate attachment member")
+        seen.add(key)
+        if member.get("published") is not True:
+            raise ValueError(
+                f"Capture group member {attachment}{slot} was not published"
+                + (f": {member.get('error')}" if member.get("error") else ""))
+        if not _safe_file_name(member.get("data_file")) or not _safe_file_name(member.get("metadata_file")):
+            raise ValueError(f"Capture group member {position} names must be plain file names")
+        if member.get("copy_aspect") not in (None, "depth"):
+            raise ValueError(f"Capture group member {position} has an unexpected copy_aspect")
+        for field in ("vk_format", "width", "height", "pixel_size", "row_pitch", "byte_count"):
+            _positive_int(member.get(field), f"member {position} {field}")
+        # 成员清单本身按 ulre.capture.v1 完整校验（含数据文件长度）；未知格式只放宽
+        # 格式一致性检查，并在下面记为不可判定，绝不按颜色解码。
+        metadata, data_path = load_manifest(manifest_path.parent / member["metadata_file"], True)
+        records.append({"member": member, "metadata": metadata, "data_path": data_path,
+                        "position": position})
+
+    # 组内身份必须互斥于「同帧」这一事实：任何分歧都说明发布点与成员不同源
+    for record in records:
+        member, metadata = record["member"], record["metadata"]
+        position = record["position"]
+        for field in ("request_id", "target_id", "frame_id", "source", "attachment",
+                      "width", "height", "vk_format", "pixel_size", "row_pitch", "byte_count"):
+            if field in member and metadata.get(field) != member[field]:
+                raise ValueError(f"Capture group member {position} {field} disagrees with its manifest")
+        if metadata.get("capture_group_id") != group_id:
+            raise ValueError(f"Capture group member {position} belongs to another capture group")
+        if metadata.get("data_file") != member["data_file"]:
+            raise ValueError(f"Capture group member {position} data_file disagrees with its manifest")
+        if metadata.get("attachment_index", 0) != member["index"]:
+            raise ValueError(f"Capture group member {position} attachment_index disagrees with its manifest")
+        if record["data_path"].name != member["data_file"]:
+            raise ValueError(f"Capture group member {position} data file is not in the group directory")
+    if len({record["metadata"]["capture_id"] for record in records}) != len(records):
+        raise ValueError("Capture group members share a capture_id")
+    return group, records
+
+
+def _group_verdict(checks):
+    if any(check["status"] == "fail" for check in checks):
+        return "fail"
+    if any(check["status"] == "unknown" for check in checks):
+        return "unknown"
+    return "pass"
+
+
+def _add_group_check(checks, name, status, detail=""):
+    checks.append({"name": name, "status": status, "detail": detail})
+    return checks
+
+
+def analyze_capture_group(metadata_path, color_space_override=None):
+    """核对同帧多附件捕获组，返回 PASS / FAIL / UNKNOWN 判定（绝不伪造成功）。
+
+    核对项：清单 schema 与结构、唯一发布点身份（group/target_generation/
+    source_world_id+source_frame_serial+submission_serial/frame_id）、成员完整性与
+    文件长度、附件互不重复、尺寸一致、每个附件的可解释性（float/unorm/整数身份
+    或深度按真实格式分类，整数身份附件不按颜色解码）。
+    """
+    checks = []
+    try:
+        group, records = load_group_manifest(metadata_path)
+    except UnsupportedGroupSchema as exc:
+        return {
+            "schema_version": GROUP_ANALYSIS_SCHEMA,
+            "verdict": "UNKNOWN",
+            "error": str(exc),
+            "checks": [{"name": "group_schema", "status": "unknown", "detail": str(exc)}],
+            "members": [],
+            "pixel_data_decoded": False,
+        }
+    except (ValueError, OSError) as exc:
+        return {
+            "schema_version": GROUP_ANALYSIS_SCHEMA,
+            "verdict": "FAIL",
+            "error": str(exc),
+            "checks": [{"name": "group_structure", "status": "fail", "detail": str(exc)}],
+            "members": [],
+            "pixel_data_decoded": False,
+        }
+
+    _add_group_check(checks, "group_schema", "pass", GROUP_SCHEMA)
+    _add_group_check(checks, "member_count", "pass", f"{group['member_count']} member(s)")
+    _add_group_check(checks, "same_frame", "pass", "group declares same_frame")
+
+    identity = {
+        "capture_group_id": group["capture_group_id"],
+        "request_id": group["request_id"],
+        "target_id": group["target_id"],
+        "target_generation": group["target_generation"],
+        "frame_id": group["frame_id"],
+        "source_world_id": group.get("source_world_id"),
+        "source_frame_serial": group.get("source_frame_serial"),
+        "submission_serial": group.get("submission_serial"),
+        "source": group["source"],
+    }
+    frozen = ("source_world_id", "source_frame_serial", "submission_serial", "target_generation")
+    missing = [field for field in frozen if identity.get(field) is None]
+    _add_group_check(
+        checks, "frame_identity",
+        "pass" if not missing else "fail",
+        "world/frame/submission/generation 均已冻结" if not missing
+        else "missing: " + ", ".join(missing))
+
+    sizes = {(record["metadata"]["width"], record["metadata"]["height"]) for record in records}
+    _add_group_check(
+        checks, "attachment_extent",
+        "pass" if len(sizes) == 1 else "fail",
+        f"{sorted(sizes)[0][0]}x{sorted(sizes)[0][1]}" if len(sizes) == 1
+        else "attachments disagree on width/height: " + str(sorted(sizes)))
+
+    members = []
+    for record in records:
+        member, metadata = record["member"], record["metadata"]
+        label = ("depth" if member["attachment"] == "depth" else f"color{member['index']}")
+        layout = VK_FORMAT_LAYOUTS.get(metadata["vk_format"])
+        entry = {
+            "attachment": member["attachment"],
+            "index": member["index"],
+            "label": label,
+            "capture_id": metadata["capture_id"],
+            "data_file": member["data_file"],
+            "metadata_file": member["metadata_file"],
+            "vk_format": metadata["vk_format"],
+            "encoding": metadata["encoding"],
+            "width": metadata["width"],
+            "height": metadata["height"],
+            "row_pitch": metadata["row_pitch"],
+            "byte_count": metadata["byte_count"],
+            "pixel_data_decoded": False,
+        }
+        if layout is None:
+            # 未知 vk_format：成员清单必须声明通道语义，但其数值含义未被验证，
+            # 因此一律记为不可判定，且绝不按颜色解码。
+            semantics = metadata.get("channel_semantics")
+            entry["interpretation"] = "integer_identity" if semantics else "unknown_format"
+            if semantics:
+                entry["channel_semantics"] = semantics
+            entry["color_space"] = "not_applicable" if semantics else metadata.get("color_space", "unknown")
+            entry["decoded_as_color"] = False
+            _add_group_check(
+                checks, f"interpret_{label}", "unknown",
+                ("整数身份附件（channel_semantics 已声明），未按颜色解码；数值语义未验证"
+                 if semantics else
+                 f"vk_format {metadata['vk_format']} 不在已验证解释表内"))
+        else:
+            encoding, kind, color_space = layout
+            entry["interpretation"] = kind
+            if kind == "depth":
+                entry["depth_domain"] = ("reverse_z_unknown"
+                                         if metadata.get("clear_depth") is None else "recorded")
+                entry["color_space"] = "not_applicable"
+                _add_group_check(checks, f"interpret_{label}", "pass", f"depth as {encoding}")
+            else:
+                resolved = color_space
+                if resolved == "unknown":
+                    if color_space_override not in ("linear", "srgb"):
+                        _add_group_check(
+                            checks, f"interpret_{label}", "unknown",
+                            "color space unknown; 需显式 color_space_override")
+                    else:
+                        resolved = color_space_override
+                        _add_group_check(checks, f"interpret_{label}", "pass",
+                                         f"color as {encoding} ({resolved}, override)")
+                else:
+                    if color_space_override in ("linear", "srgb") and color_space_override != resolved:
+                        raise ValueError("color_space_override conflicts with member metadata")
+                    _add_group_check(checks, f"interpret_{label}", "pass",
+                                     f"color as {encoding} ({resolved})")
+                entry["color_space"] = resolved
+        entry["file_length_matches"] = True
+        members.append(entry)
+
+    attachments = sorted({record["member"]["attachment"] for record in records})
+    _add_group_check(checks, "attachment_diversity", "pass", ", ".join(attachments))
+    if len(records) < 2:
+        _add_group_check(checks, "multi_attachment", "unknown",
+                         "单个附件无法证明 MRT 同帧采集")
+    else:
+        _add_group_check(checks, "multi_attachment", "pass", f"{len(records)} 个同帧附件")
+
+    verdict = _group_verdict(checks)
+    return {
+        "schema_version": GROUP_ANALYSIS_SCHEMA,
+        "verdict": verdict.upper(),
+        "verdict_detail": ("组结构与身份一致" if verdict == "pass" else
+                           "组清单与成员矛盾（FAIL）" if verdict == "fail" else
+                           "证据不足以判定（UNKNOWN）"),
+        "group": identity,
+        "member_count": group["member_count"],
+        "members": members,
+        "checks": checks,
+        "pixel_data_decoded": False,
+        "limitations": [
+            "本分析只核对组清单/成员清单与文件长度，不解码像素",
+            "PASS 仅表示结构与身份一致；GPU 同帧执行证据需由捕获端提交序列提供",
+        ],
+    }
+
+
+def _add_group_check(checks, name, status, detail=""):
+    checks.append({"name": name, "status": status, "detail": detail})
+    return checks

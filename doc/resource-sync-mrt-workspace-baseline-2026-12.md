@@ -150,6 +150,27 @@ python -m unittest discover -s tools/ulre-mcp-server -p "test_*.py"
   会让不再轮询的客户端把槽位永久占住（`kMaxRequests=16` 用尽后整个捕获队列卡死），因此复位即清空 `Result`/`GroupResult`。
   唯一的调用点是 `AppFramework::~AppFramework()`（进程收尾），不存在被观测的中间态。
 
+### 5.2 批次 E 追加登记（改动前登记）
+
+| 文件 | 追加理由 |
+|---|---|
+| `src/ecs/tests/TestDebugBridgeLifecycle.cpp` | 批次 E 的协议回归必须在**真实命名管道**上做（JSON 解析上限、重复键、容器深度、`GetParamUInt64` 的类型严格性都只在 `Request::Parse` 路径上生效）。该文件是库内唯一的"进程内 Bridge + 真管道"harness，新增用例只扩展现有场景，不改既有断言语义 |
+| `Tools/ulre-mcp-server/capture_manifest.py` | §5 已允许 `tools/ulre-mcp-server/*.py`（目录实际为 `Tools/`，Windows 大小写不敏感）。需要 `ulre.capture_group.v1` 的加载器与同帧身份核对，成员清单仍复用 `ulre.capture.v1` 严格校验 |
+| `Tools/ulre-mcp-server/mcp_server.py` | 同上：注册 `get_capture_group`/`analyze_capture_group`、扩展 `capture_frame` 输入 schema，并在本地拦截结果确定的畸形组请求 |
+| `Tools/ulre-mcp-server/test_capture_group.py` | 新增离线回归：组清单结构/身份核对、PASS-FAIL-UNKNOWN 三态、`capture_frame` 预检与兼容路径（不启动引擎进程） |
+
+批次 E 落地时确立的三条口径（后续批次须沿用）：
+
+- **`submitted` 与 `completed` 是两个独立事实**：`submitted` 只在确实发生 GPU 提交时为真；`completed` 表示事务已终结
+  （成功、失败或取消），因此 `state:"queued"` 一定 `completed:false`。任何"排队即完成"的读法都被视为缺陷。
+- **组清单是唯一发布点**：`ulre.capture_group.v1` 由 `DebugCaptureQueue` 在全部成员落盘后单次写入，成员清单不会自行
+  声明同帧关系；组身份（`target_generation` / `source_world_id` / `source_frame_serial` / `submission_serial` / `frame_id`）
+  只在请求时冻结一次，之后目标重建也不会改写已排队的事务。
+- **参数校验分两层，口径不同**：`DebugBridgeProtocol.h::Request::Validate()` 先按 `unsigned_keys`/`string_keys` 做类型
+  检查，类型不符时整个请求在派发前就被 JSON-RPC `-32600 Invalid request` 拒绝；只有类型合法而**键缺失**才会进入处理器
+  回报 `missing_request_id`。因此 `invalid_request_id` 只是处理器的防御分支，命名管道上不可观测，测试与文档一律按
+  「类型错→`-32600`、缺失→`missing_request_id`」为准。校验层文件不在批次 E 白名单内，未被修改。
+
 ---
 
 ## 6. 基线结论

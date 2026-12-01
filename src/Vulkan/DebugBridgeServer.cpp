@@ -620,6 +620,145 @@ static bool ReadUInt32Param(const debug_bridge::Request &request,
     return true;
 }
 
+/// 组选择器的单项语法：`"color"`/`"color3"`/`"depth"` 字符串，或
+/// `{"attachment":"color","index":3}`/`{"attachment":"depth"}` 对象。
+/// 这里只管语法与数量上限；越界、重复、能力、预算等语义判定仍由捕获队列给出，
+/// 保证同一原因串在 Bridge 内外只有一个出处。
+/// 解析 `"color"` / `"color3"` 形态的颜色选择器；返回 false 表示语法错误。
+/// 越界不在这里判定，交给捕获队列给出 `attachment_out_of_range`。
+static bool ParseColorSelectorText(const std::string &text,uint32_t &out_index)
+{
+    if(text.size()<5 || text.compare(0,5,"color")!=0)
+        return false;
+    if(text.size()==5)
+    {
+        out_index=0;
+        return true;
+    }
+    uint64_t value=0;
+    for(size_t i=5;i<text.size();++i)
+    {
+        const char ch=text[i];
+        if(ch<'0'||ch>'9')
+            return false;
+        value=value*10+static_cast<uint64_t>(ch-'0');
+        if(value>UINT32_MAX)
+            return false;
+    }
+    out_index=static_cast<uint32_t>(value);
+    return true;
+}
+
+static bool ParseCaptureAttachmentSelector(const nlohmann::json &value,
+                                           uint32_t *&color_slots,uint32_t &color_count,
+                                           bool &want_depth,
+                                           const char *&error)
+{
+    if(value.is_string())
+    {
+        const std::string text=value.get<std::string>();
+        if(text=="depth")
+        {
+            if(want_depth)
+            {
+                error="duplicate_attachment";
+                return false;
+            }
+            want_depth=true;
+            return true;
+        }
+        uint32_t index=0;
+        if(!ParseColorSelectorText(text,index))
+        {
+            error="invalid_attachment_selector";
+            return false;
+        }
+        *color_slots++=index;
+        ++color_count;
+        return true;
+    }
+    if(value.is_object())
+    {
+        const auto kind=value.find("attachment");
+        if(kind==value.end() || !kind->is_string())
+        {
+            error="invalid_attachment_selector";
+            return false;
+        }
+        const std::string name=kind->get<std::string>();
+        uint64_t index=0;
+        bool has_index=false;
+        const auto pos=value.find("index");
+        if(pos!=value.end())
+        {
+            if(!pos->is_number_unsigned()||pos->get<uint64_t>()>UINT32_MAX)
+            {
+                error="invalid_attachment_selector";
+                return false;
+            }
+            index=pos->get<uint64_t>();
+            has_index=true;
+        }
+        if(name=="depth")
+        {
+            if(has_index)
+            {
+                error="invalid_attachment_selector";
+                return false;
+            }
+            if(want_depth)
+            {
+                error="duplicate_attachment";
+                return false;
+            }
+            want_depth=true;
+            return true;
+        }
+        if(name!="color")
+        {
+            error="invalid_attachment_selector";
+            return false;
+        }
+        *color_slots++=static_cast<uint32_t>(index);
+        ++color_count;
+        return true;
+    }
+    error="invalid_attachment_selector";
+    return false;
+}
+
+static bool ParseCaptureAttachments(const nlohmann::json &params,
+                                    uint32_t *color_slots,uint32_t &color_count,
+                                    bool &want_depth,
+                                    const char *&error)
+{
+    color_count=0;
+    want_depth=false;
+    const auto it=params.find("attachments");
+    if(it==params.end() || !it->is_array())
+    {
+        error="invalid_attachment_list";
+        return false;
+    }
+    // 数量上限与捕获队列一致：超出即 too_many_attachments，不做静默截断
+    if(it->size()>DebugCaptureQueue::kMaxGroupMembers)
+    {
+        error="too_many_attachments";
+        return false;
+    }
+    for(const nlohmann::json &value:*it)
+    {
+        if(!ParseCaptureAttachmentSelector(value,color_slots,color_count,want_depth,error))
+            return false;
+        if(color_count+(want_depth?1u:0u)>DebugCaptureQueue::kMaxGroupMembers)
+        {
+            error="too_many_attachments";
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool ParseCullDiagnosticIdentities(
     const nlohmann::json &params,
     const char *name,
@@ -1106,8 +1245,31 @@ bool DebugBridgeServer::Execute()
         }
         else if(method=="capture_frame")
         {
+            const bool group_selector=parsed.HasParam("attachments");
             if(!has_target_id)
                 result=nlohmann::json{{"valid",false},{"error","missing_target_id"}};
+            else if(group_selector && parsed.HasParam("attachment"))
+                // 新旧选择器同时出现时不猜意图
+                result=nlohmann::json{{"valid",false},{"error","ambiguous_attachment_selector"}};
+            else if(group_selector)
+            {
+                uint32_t slots[DebugCaptureQueue::kMaxGroupMembers];
+                uint32_t color_count=0;
+                bool want_depth=false;
+                const char *selector_error=nullptr;
+                if(!ParseCaptureAttachments(parsed.GetParams(),slots,color_count,want_depth,selector_error))
+                    result=nlohmann::json{{"valid",false},{"error",selector_error?selector_error:"invalid_attachment_selector"}};
+                else
+                {
+                    const char *error=nullptr;
+                    const uint64_t group_id=DebugCaptureQueue::RequestGroup(
+                        target_id,slots,color_count,want_depth,&error);
+                    if(group_id)
+                        result=debug_bridge::DebugJsonFromText(DebugCaptureQueue::GetResultJSON(group_id));
+                    else
+                        result=nlohmann::json{{"valid",false},{"error",error?error:"readback_unavailable"}};
+                }
+            }
             else if(attachment!="color" && attachment!="depth" && attachment!="color_depth")
                 result=nlohmann::json{{"valid",false},{"error","unsupported_attachment"}};
             else
@@ -1126,11 +1288,19 @@ bool DebugBridgeServer::Execute()
         }
         else if(method=="get_capture_status")
             result=has_request_id?debug_bridge::DebugJsonFromText(DebugCaptureQueue::GetResultJSON(request_id))
-                                 :nlohmann::json{{"valid",false},{"error","missing_request_id"}};
+                                 :nlohmann::json{{"valid",false},
+                                   {"error",parsed.HasParam("request_id")?"invalid_request_id":"missing_request_id"}};
+        else if(method=="get_capture_group")
+            result=has_request_id?debug_bridge::DebugJsonFromText(DebugCaptureQueue::GetGroupJSON(request_id))
+                                 :nlohmann::json{{"valid",false},
+                                   {"error",parsed.HasParam("request_id")?"invalid_request_id":"missing_request_id"}};
         else if(method=="release_capture")
-            result=has_request_id && DebugCaptureQueue::Release(request_id)
-                  ?nlohmann::json{{"valid",true}}
-                  :nlohmann::json{{"valid",false},{"error","request_not_terminal_or_unknown"}};
+            result=!has_request_id
+                  ?nlohmann::json{{"valid",false},
+                    {"error",parsed.HasParam("request_id")?"invalid_request_id":"missing_request_id"}}
+                  :(DebugCaptureQueue::Release(request_id)
+                    ?nlohmann::json{{"valid",true}}
+                    :nlohmann::json{{"valid",false},{"error","request_not_terminal_or_unknown"}});
         else if(method=="start_cull_diagnostic")
         {
             hgl::ecs::CullDiagnosticRequest request;
@@ -1511,9 +1681,12 @@ bool DebugBridgeServer::Execute()
             }
         }
         else if(method=="cancel_capture")
-            result=has_request_id && DebugCaptureQueue::Cancel(request_id)
-                  ?nlohmann::json{{"valid",true}}
-                  :nlohmann::json{{"valid",false},{"error","request_not_queued_or_unknown"}};
+            result=!has_request_id
+                  ?nlohmann::json{{"valid",false},
+                    {"error",parsed.HasParam("request_id")?"invalid_request_id":"missing_request_id"}}
+                  :(DebugCaptureQueue::Cancel(request_id)
+                    ?nlohmann::json{{"valid",true}}
+                    :nlohmann::json{{"valid",false},{"error","request_not_queued_or_unknown"}});
         else if(method=="dump_buffer" || method=="dump_render_target")
             result=nlohmann::json{
                 {"valid",false},
