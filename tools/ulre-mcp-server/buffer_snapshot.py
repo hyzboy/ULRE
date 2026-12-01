@@ -221,8 +221,8 @@ def compare_buffer_snapshots(manifest_a, index_a, manifest_b, index_b, view="uin
 
     要求两成员 resource_id（来源）、resource_generation（布局版本）、offset/size（范围）
     与 byte_count（长度）一致；pass/boundary/frame/epoch 可不同（正是比较轴）。
-    hex/uint32 逐元素精确比较；float32/mat4 按 tolerance 绝对差比较。校验失败显式报错，
-    绝不把不可比较的两份数据当作相等。
+    hex/uint32 逐元素精确比较；float32/mat4 先判精确相等（含同号无穷），再按 tolerance
+    绝对差比较。校验失败显式报错，绝不把不可比较的两份数据当作相等。
     """
     if view not in VIEWS:
         return _error("invalid_view", view=view, allowed=list(VIEWS))
@@ -306,7 +306,8 @@ def compare_buffer_snapshots(manifest_a, index_a, manifest_b, index_b, view="uin
         exact = view == "uint32"
         for i in range(element_count):
             a, b = seq_a[i], seq_b[i]
-            equal = (a == b) if exact else (abs(a - b) <= tolerance)
+            # 先判精确相等：inf-inf=nan，仅靠 abs(a-b)<=tolerance 会把相同无穷误判为不等。
+            equal = (a == b) or (not exact and abs(a - b) <= tolerance)
             if not equal:
                 diff_count += 1
                 if len(diffs) < MAX_DIFFS:

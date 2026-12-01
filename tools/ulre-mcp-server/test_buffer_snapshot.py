@@ -349,6 +349,27 @@ class BufferSnapshotRawTests(unittest.TestCase):
             self.assertFalse(strict["equal"])
             self.assertEqual(strict["diff_count"], 1)
 
+    def test_compare_infinity_identical_and_opposite(self):
+        # inf-inf=nan：仅靠绝对差会把相同无穷误判为不等；异号无穷与 NaN 则绝不可判相等。
+        with tempfile.TemporaryDirectory() as tmp:
+            inf = float("inf")
+            a = struct.pack("<4f", inf, -inf, 1.0, 0.0)
+            pa = _write_snapshot(tmp, "ia.json", [(0, "ia0.bin", a, _identity(size=16))])
+            same = buffer_snapshot.compare_buffer_snapshots(pa, 0, pa, 0, view="float32")
+            self.assertTrue(same["equal"])
+            self.assertEqual(same["diff_count"], 0)
+            b = struct.pack("<4f", -inf, inf, 1.0, 0.0)
+            pb = _write_snapshot(tmp, "ib.json", [(0, "ib0.bin", b, _identity(size=16))])
+            opp = buffer_snapshot.compare_buffer_snapshots(pa, 0, pb, 0, view="float32")
+            self.assertFalse(opp["equal"])
+            self.assertEqual(opp["diff_count"], 2)
+            nan = struct.pack("<4f", float("nan"), inf, 1.0, 0.0)
+            pn = _write_snapshot(tmp, "in.json", [(0, "in0.bin", nan, _identity(size=16))])
+            loose = buffer_snapshot.compare_buffer_snapshots(pn, 0, pa, 0, view="float32",
+                                                             tolerance=1e9)
+            self.assertFalse(loose["equal"])
+            self.assertEqual(loose["diff_count"], 2)
+
     def test_string_encoded_byte_count_matches_engine_manifest(self):
         # 引擎 AppendU64 把 byte_count 等 u64 写成十进制字符串；离线解析/比较必须兼容，
         # 否则真实 manifest 会被误判 member_not_published（整数 fixture 掩盖了该缺陷）。
