@@ -82,3 +82,5 @@ DartConfiguration.tcl
 /.ulre-analysis/
 /caf_out.txt
 /cbdump_*.raw
+
+src/Tools/ShaderTooling/golden/**/*.actual
