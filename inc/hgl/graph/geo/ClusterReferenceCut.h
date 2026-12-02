@@ -52,4 +52,22 @@ namespace hgl::graph
                                               const ssbo::ClusterWorkItem &work_item,
                                               const ssbo::ClusterSelectedRow *rows,
                                               uint32_t count);
+
+    /// GPU 侧（C3b）与 CPU 参考 cut 的对拍报告。
+    ///
+    /// 判据 = **集合相等**，不看追加顺序（contract §6.18：GPU 侧靠 atomicAdd 追加，
+    /// 顺序天然不稳定，用顺序判失败会随机假红）。
+    struct ClusterCutParityReport
+    {
+        bool equal = false;              ///< 两个集合完全一致
+        uint32_t missing = 0;            ///< 参考集有、GPU 集没有的项
+        uint32_t extra = 0;              ///< GPU 集多出来的项
+        uint32_t descriptor_mismatch = 0;///< 同一 cluster ID 但 descriptor_row 不同
+    };
+
+    /// 对拍两个 cut（按 (instance_row, part_row, cluster_index) 三元组建键；两侧各自内部排序）。
+    ClusterCutParityReport CompareClusterCutSets(const ssbo::ClusterSelectedRow *gpu_rows,
+                                                uint32_t gpu_count,
+                                                const ssbo::ClusterSelectedRow *reference_rows,
+                                                uint32_t reference_count);
 }//namespace hgl::graph

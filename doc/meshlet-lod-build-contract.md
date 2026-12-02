@@ -291,6 +291,31 @@ selected(x) ⇔ groups[owner_group(x)].error > T ∧ (refined_group(x) == none �
 **仍待做（C3b）**：同样的规则写成 compute shader 并按 §6.18 与本节函数逐 ID 对拍
 （相机远/近两点 `far.tri <= near.tri`）。本节的 CPU 侧不参与绘制，不改变任何现有路径。
 
+### 4.2c C3b-1：GPU 对拍口径已就绪（2026-12-02）
+
+`CompareClusterCutSets(gpu_rows, n, reference_rows, m)` 返回 `ClusterCutParityReport`
+（`equal` / `missing` / `extra` / `descriptor_mismatch`）：
+
+* **集合口径**：按 `(instance_row, part_row, cluster_index)` 建键，两侧各自排序后线性对拍。
+  GPU 侧靠 `atomicAdd` 追加，顺序天然不稳定 ⇒ 用顺序判失败会随机假红（§6.18 明确要求
+  「避免用不稳定 append 顺序判失败」）。
+* 同一键还会比较 `descriptor_row`（同一 cluster 的池行必须一致），不一致计入
+  `descriptor_mismatch` 而不是 missing/extra（便于定位是「选错簇」还是「映射错」）。
+* 单测覆盖：同集合逆序判等、少一项记 `missing`、多一项记 `extra`、描述符行不同记
+  `descriptor_mismatch`、空集对空集判等。
+
+**C3b-2 待做（compute pipeline 接线）的检查清单**：
+1. `ShaderLibrary/module/cluster/cluster_cut.glsl`：compute 入口，读
+   `global_addresses.addr_cluster_meta_pool` / `addr_cluster_group_pool` /
+   `addr_cluster_descriptor_pool`，按 §4 规则判定后 `atomicAdd(header.selected_count, 1)` 追加；
+   `selected_count >= capacity` 时置 `kClusterOverflowSelected` 并丢弃（与 CPU 侧「满不作废半张图」一致）。
+2. CPU 侧世界私有缓冲：`cluster_work_items`(48B×n) + `cluster_selected`(16B×cap) +
+   `cluster_selection_header`(32B)，地址进 `WorldAddresses`（世界私有，按帧槽切份）。
+3. dispatch 点 + 回读：仿 `GPUCullSystem` 的 `SyncForParityReadback` 模式，回读头部与 Selected 集，
+   交给 `CompareClusterCutSets` 与 `BuildClusterReferenceCut` 对拍；相机远/近两点的
+   `selected_triangles` 必须满足 `far <= near`。
+4. 容量/溢出：`overflow_flags != 0` ⇒ 整批作废（不提交半幅图），报告容量与视图误差预算。
+
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
 `src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取 v2 段后按下述方式发布，

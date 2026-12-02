@@ -208,6 +208,50 @@ int main()
         Check(!VerifyClusterReferenceCut(clusters, 1.0f, wi, bad, 2).ok, "T=1 下中间层不满足判据");
     }
 
+    // ── 与 GPU 结果的对拍（集合相等，不看顺序）──
+    {
+        ssbo::ClusterSelectedRow ref[2]{};
+        Check(BuildClusterReferenceCut(clusters, 1.0f, wi, 4, ref, stats).ok, "参考 cut 应成功");
+
+        // 同集合、逆序 ⇒ 必须判等（GPU 侧 atomicAdd 追加顺序不稳定）
+        ssbo::ClusterSelectedRow reversed[2]{};
+        reversed[0] = ref[1];
+        reversed[1] = ref[0];
+        const ClusterCutParityReport same = CompareClusterCutSets(reversed, 2, ref, 2);
+        Check(same.equal, "同集合逆序必须判等");
+        Check(same.missing == 0 && same.extra == 0 && same.descriptor_mismatch == 0,
+              "判等时三项计数应为 0");
+
+        // 少一项
+        const ClusterCutParityReport fewer = CompareClusterCutSets(ref, 1, ref, 2);
+        Check(!fewer.equal, "少一项必须判不等");
+        Check(fewer.missing == 1 && fewer.extra == 0, "少一项应记 missing=1");
+
+        // 多一项（把中间层也塞进去）
+        ssbo::ClusterSelectedRow more[3]{};
+        more[0] = ref[0];
+        more[1] = ref[1];
+        more[2] = ref[1];
+        more[2].cluster_index = 2;
+        more[2].descriptor_row = kDescriptorFirst + 2;
+        const ClusterCutParityReport extra = CompareClusterCutSets(more, 3, ref, 2);
+        Check(!extra.equal, "多一项必须判不等");
+        Check(extra.extra == 1 && extra.missing == 0, "多一项应记 extra=1");
+
+        // ID 相同但描述符行不同
+        ssbo::ClusterSelectedRow wrong[2]{};
+        wrong[0] = ref[0];
+        wrong[1] = ref[1];
+        wrong[1].descriptor_row += 7;
+        const ClusterCutParityReport desc = CompareClusterCutSets(wrong, 2, ref, 2);
+        Check(!desc.equal, "描述符行不同必须判不等");
+        Check(desc.descriptor_mismatch == 1, "应记 descriptor_mismatch=1");
+
+        // 空对空
+        const ClusterCutParityReport empty = CompareClusterCutSets(nullptr, 0, nullptr, 0);
+        Check(empty.equal, "空集对空集应判等");
+    }
+
     if (g_failed != 0)
     {
         GLogError("[TestClusterReferenceCut] %d/%d 项检查失败", g_failed, g_checks);

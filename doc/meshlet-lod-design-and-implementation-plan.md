@@ -333,6 +333,8 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | C2 | ~~冻结 `ClusterWorkItem` / Selected / Visible ABI~~ **已完成** | C1 | `ClusterWorkItem`(48B, `reserved`→`descriptor_first`) + `ClusterSelectedRow`/`ClusterVisibleRow`(16B) + `ClusterSelectionHeader`(32B)；`TestClusterSelectionAbi` 33 断言钉住布局、映射与溢出语义 |
 | C3 | compute 参考 cut（相机） | C1 + C2 + R1.3 oracle | 与 CPU 合法替代 oracle 在选择集合上**逐 ID 相等**（contract §6.18）；相机远/近两点 `far.tri <= near.tri` |
 | C3a | ~~参考 cut（CPU 侧，对拍基线）~~ **已完成** | C1 + C2 | `ClusterReferenceCut`：唯一选择规则的 CPU 实现 + 两遍「全有或全无」+ ID 升序 + 自证；`TestClusterReferenceCut` 钉住三级 DAG 的阈值切换、映射、容量与单调性 |
+| C3b-1 | ~~GPU 对拍口径~~ **已完成** | C3a | `CompareClusterCutSets`：按 (instance,part,cluster) 建键、两侧排序后集合对拍（不看追加顺序）、另报 `descriptor_mismatch`；单测覆盖逆序判等/缺失/多余/描述符不等/空集 |
+| C3b-2 | compute pipeline 接线（**未做**） | C3b-1 | `cluster_cut.glsl` + 世界私有 work item/selected/header 缓冲 + dispatch + 回读；判据 = `CompareClusterCutSets.equal` 且相机远/近 `far.tri <= near.tri`。检查清单见 contract §4.2c |
 | C4 | 与 §6.23 阈值集合对拍 | C3 | 统一阈值下 `flips == 0`、无空洞、无重复；`T=error_used` 时与 `tri_budget` 一致 |
 
 **④ P3：明确「现在不做」（R8，设计见 §0.13）**
