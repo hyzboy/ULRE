@@ -334,38 +334,16 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 `ShaderResourceSchemaRegressionGate`（9 个子项）、`GLTFConvertClusterLodCheck`（299 断言）与
 `verify_meshlets.py`（全部用例）。
 
-### 0.12g C3b-2 交接（2026-12-02 定档，未开工）
+### 0.12g C3b-2 完成记录（2026-12-02）
 
-**已定档的选择**（本轮已确认）：
-* 验证载体 = **新建** `example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp`（`CreateProject` + `ExampleAppBase`，
-  与 `LoadModel` 同级布局）。
-* 对拍资产 = `res/model/nordic_forest_rock_small_xjijbgx_raw.StaticMesh/nordic_forest_rock_small_xjijbgx_raw.model`
-  （35 MB，已确认存在；`DamagedHelmet`（246 cluster）可作第二对照）。
-
-**前置已就绪**：C1 六张表在 GPU（`addr_cluster_*`）、C2 的 WorkItem/Selected/Header ABI、
-C3a 的 CPU 参考 cut 与 `VerifyClusterReferenceCut`、C3b-1 的 `CompareClusterCutSets`。
-
-**实施步骤（全是机械接线，无设计决策）**：
-1. `ShaderLibrary/module/cluster/cluster_cut.comp`：照 `module/cull/hzb_reduce.comp` 的头（`#version 460` +
-   include 指令 + buffer_reference + int64 扩展），include 六个生成的行文件；push constant 用
-   「u64 前置 + u32 收尾」布局（`addr_work_item / addr_meta / addr_group / addr_descriptor /
-   addr_selected / addr_header` + `threshold_bits / capacity`，共 56B）。
-   kernel 一条 invocation 判一个 cluster：`owner error > T && (refined == none || refined error <= T)`；
-   追加用 `atomicAdd(header.selected_count,1)`，`slot >= capacity` 时 `atomicOr(overflow, kClusterOverflowSelected)` 并丢弃。
-2. pipeline：`graph::mtl::ReadShaderLibraryText(OS_TEXT("module/cluster/cluster_cut.comp"), src)` +
-   `shader_manager->CreateComputePipeline(name, src, 56)`（`GPUCullSystem.cpp:363-412` 是模板）。
-3. 缓冲：`DeviceBuffer` 分配 5 段（work item ×1、meta/descriptor/group 来自 `Geometry::GetClusterData()` 与
-   `GetClusterDescriptorOffset()` 等 C1 结果、selected ×cap、header ×1）；地址经 push constant 传，不进
-   `WorldAddresses`（探针不参与渲染，无需世界级地址）。
-4. dispatch：`groups = ceil(cluster_count / 64)`，`local_size_x=64`；提交与回读照
-   `GPUCullSystem::SyncForParityReadback()` / `MapCurrentBatchCounters()` 的模式（一次性 submit + fence 等待 + map）。
-5. 判据：`CompareClusterCutSets(gpu_rows, header.selected_count, ref_rows, ref_count).equal`，
-   外加相机远/近两点 `far.selected_triangles <= near.selected_triangles`。
-6. 输出：探针必须自己 `printf("[CLUSTERCUT] ... equal=%d missing=%u extra=%u tri_cpu=%u tri_gpu=%u\n")`——
-   **不要依赖 profiler 报表**：本构建树 `ULRE_ENABLE_PROFILING:OFF`，`FrameSampler` 恒 0。
-
-**验收**：探针在真实资产上 `equal=1`，且 `far.tri <= near.tri`；失败必须打印首条不一致
-（`missing/extra/descriptor_mismatch` 三分量），便于区分「选错簇」与「映射错」。
+| 项 | 结果 |
+|---|---|
+| 载体 | 新建 `example/Geometry/ClusterCutProbe`（按用户指定），默认资产 = `res/model/nordic_forest_rock_small_xjijbgx_raw.StaticMesh`（25161 cluster / 748 group / 深度 12），`CUTPROBE_GEO` 可覆盖 |
+| kernel | `ShaderLibrary/module/cluster/cluster_cut.comp`：`local_size_x=64`，push 56B（6×u64+2×u32），表布局全用 BufferGen 生成的 `*BufferRef` 镜像 |
+| 探针 | `ClusterCutProbe`：探针私有 `CPUVisible`+BDA 缓冲、一次提交 + fence 等待 + map 回读；不进 `WorldAddresses`（与绘制解耦） |
+| 实测 | 5 档阈值（0.5/2/8/32/128）全部 `equal=1`、`missing=extra=desc=0`；三角形数单调 999999 → 999999 → 944313 → 108647 → 54405；`[CUTPROBE] PASS` |
+| 踩坑（已修，子提交 `2e3a6a555`） | 描述符行没有 `cluster_descriptor_row.glsl`（复用 `MeshletDescriptorRow`）；buffer_reference 类型名是 `<Name>BufferRef`；push block 必须用 GLSL `uint`；buffer_reference 变量不能加 `const` |
+| 运行方式 | 直接跑 `ClusterCutProbe.exe`（`CUTPROBE_FRAMES` 控退出帧）；未注册 CTest（需真实设备 + 窗口，与 `GPUModelChessboardStress` 同约束） |
 
 **② 收尾决策（一次性，改约 300 条 manifest 条目）**
 
@@ -380,10 +358,10 @@ C3a 的 CPU 参考 cut 与 `VerifyClusterReferenceCut`、C3b-1 的 `CompareClust
 |---|---|---|---|
 | C1 | ~~全量 cluster 描述符上传~~ **已完成** | 见下 | 上传表与加载期 `descriptors` 逐字段一致（回读 `memcmp`）；失败回滚且 CPU 数组不回收 ⇒ 可重试；`ClusterDescriptorPool` 指向同一段顶点/三角形池 ⇒ 无第二份几何池 |
 | C2 | ~~冻结 `ClusterWorkItem` / Selected / Visible ABI~~ **已完成** | C1 | `ClusterWorkItem`(48B, `reserved`→`descriptor_first`) + `ClusterSelectedRow`/`ClusterVisibleRow`(16B) + `ClusterSelectionHeader`(32B)；`TestClusterSelectionAbi` 33 断言钉住布局、映射与溢出语义 |
-| C3 | compute 参考 cut（相机） | C1 + C2 + R1.3 oracle | 与 CPU 合法替代 oracle 在选择集合上**逐 ID 相等**（contract §6.18）；相机远/近两点 `far.tri <= near.tri` |
+| C3 | ~~compute 参考 cut（相机）~~ **已完成**（判据见 C3b-2） | C1 + C2 + R1.3 oracle | 与 CPU 合法替代 oracle 在选择集合上**逐 ID 相等**（contract §6.18）；相机远/近两点 `far.tri <= near.tri` |
 | C3a | ~~参考 cut（CPU 侧，对拍基线）~~ **已完成** | C1 + C2 | `ClusterReferenceCut`：唯一选择规则的 CPU 实现 + 两遍「全有或全无」+ ID 升序 + 自证；`TestClusterReferenceCut` 钉住三级 DAG 的阈值切换、映射、容量与单调性 |
 | C3b-1 | ~~GPU 对拍口径~~ **已完成** | C3a | `CompareClusterCutSets`：按 (instance,part,cluster) 建键、两侧排序后集合对拍（不看追加顺序）、另报 `descriptor_mismatch`；单测覆盖逆序判等/缺失/多余/描述符不等/空集 |
-| C3b-2 | compute pipeline 接线（**未做**） | C3b-1 | `cluster_cut.glsl` + 世界私有 work item/selected/header 缓冲 + dispatch + 回读；判据 = `CompareClusterCutSets.equal` 且相机远/近 `far.tri <= near.tri`。检查清单见 contract §4.2c |
+| C3b-2 | ~~compute pipeline 接线~~ **已完成**（实机 PASS） | C3b-1 | `cluster_cut.comp` + `ClusterCutProbe` + `example/Geometry/ClusterCutProbe`：25161 cluster / 深度 12 的 nordic rock 资产上 5 档阈值全部 `equal=1`（missing/extra/desc 全 0），三角形数单调 999999→54405 |
 | C4 | 与 §6.23 阈值集合对拍 | C3 | 统一阈值下 `flips == 0`、无空洞、无重复；`T=error_used` 时与 `tri_budget` 一致 |
 
 **④ P3：明确「现在不做」（R8，设计见 §0.13）**

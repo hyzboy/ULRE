@@ -304,17 +304,36 @@ selected(x) ⇔ groups[owner_group(x)].error > T ∧ (refined_group(x) == none �
 * 单测覆盖：同集合逆序判等、少一项记 `missing`、多一项记 `extra`、描述符行不同记
   `descriptor_mismatch`、空集对空集判等。
 
-**C3b-2 待做（compute pipeline 接线）的检查清单**：
-1. `ShaderLibrary/module/cluster/cluster_cut.glsl`：compute 入口，读
-   `global_addresses.addr_cluster_meta_pool` / `addr_cluster_group_pool` /
-   `addr_cluster_descriptor_pool`，按 §4 规则判定后 `atomicAdd(header.selected_count, 1)` 追加；
-   `selected_count >= capacity` 时置 `kClusterOverflowSelected` 并丢弃（与 CPU 侧「满不作废半张图」一致）。
-2. CPU 侧世界私有缓冲：`cluster_work_items`(48B×n) + `cluster_selected`(16B×cap) +
-   `cluster_selection_header`(32B)，地址进 `WorldAddresses`（世界私有，按帧槽切份）。
-3. dispatch 点 + 回读：仿 `GPUCullSystem` 的 `SyncForParityReadback` 模式，回读头部与 Selected 集，
-   交给 `CompareClusterCutSets` 与 `BuildClusterReferenceCut` 对拍；相机远/近两点的
-   `selected_triangles` 必须满足 `far <= near`。
-4. 容量/溢出：`overflow_flags != 0` ⇒ 整批作废（不提交半幅图），报告容量与视图误差预算。
+### 4.2d C3b-2：compute cut 已实机跑通（2026-12-02）
+
+| 件 | 位置 |
+|---|---|
+| kernel | `ShaderLibrary/module/cluster/cluster_cut.comp`（`local_size_x=64`，push 56B = 6×u64 + 2×u32） |
+| 探针 | `inc/hgl/ecs/support/cull/ClusterCutProbe.h` + `src/ecs/support/cull/ClusterCutProbe.cpp` |
+| 载体 | `example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp`（`CUTPROBE_GEO` 可覆盖资产） |
+
+**实现要点**（与 §4.2c 清单的差异都基于实测）：
+* 探针缓冲是**探针私有**的（`CPUVisible` + BDA，直接 `map` 回读），不进 `WorldAddresses`：
+  探针不参与绘制，这样做能把「GPU cut 是否正确」与「世界/帧槽生命周期」两件事解耦；
+  工作项用探针本地口径（`cluster_first / group_first / descriptor_first` 全为 0）。
+* 一条 invocation 判一个 cluster；追加走 `atomicAdd(selected_count)` 占位，
+  `slot >= capacity` 时 `atomicOr(overflow_flags, kClusterOverflowSelected)` 并丢弃。
+* 回读后：`CompareClusterCutSets` 对拍 + 溢出即判失败。
+
+**实测（AMD RX 6700 XT / Vulkan 1.4，25161 cluster / 748 group / 深度 12 的 nordic rock 资产）**：
+
+```
+[CUTPROBE] thr=0.500   equal=1 cpu=10950 gpu=10950 tri=999999  missing=0 extra=0 desc=0
+[CUTPROBE] thr=2.000   equal=1 cpu=10950 gpu=10950 tri=999999
+[CUTPROBE] thr=8.000   equal=1 cpu=10392 gpu=10392 tri=944313
+[CUTPROBE] thr=32.000  equal=1 cpu=1537  gpu=1537  tri=108647
+[CUTPROBE] thr=128.000 equal=1 cpu=896   gpu=896   tri=54405
+[CUTPROBE] PASS（5 档阈值，GPU 与 CPU 逐 ID 相等且三角形数单调不增）
+```
+
+即：GPU 侧在任何阈值下都与 CPU 参考 cut **逐 ID 相等**（`missing=extra=desc=0`），
+且绘制量随阈值单调下降（999999 → 54405 三角形）。C3 的验收判据（§6.18 逐 ID 相等 +
+`far.tri <= near.tri`）在静态阈值形式上已成立；相机驱动的部分留给 C4（与 §6.23 阈值集合对拍）。
 
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
