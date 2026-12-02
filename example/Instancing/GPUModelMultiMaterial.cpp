@@ -11,7 +11,9 @@
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
+#if ULRE_ENABLE_PROFILING
 #include <hgl/ecs/support/debug/ProfOverlaySystem.h>
+#endif
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/ecs/support/storage/MainFrameTopologySnapshot.h>
@@ -893,9 +895,11 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 Fail("cube cache was not cleared on destruction");
             GLogInfo(u8"[GMM] TEXTURE kind caches isolated");
         }
+#if ULRE_ENABLE_PROFILING
         if (selfcheck)
             if (auto overlay = world->GetSystem<ProfOverlaySystem>())
                 overlay->Disable();
+#endif
         if (const char *value = getenv("GMM_FRAMES"))
         {
             const int limit = atoi(value);

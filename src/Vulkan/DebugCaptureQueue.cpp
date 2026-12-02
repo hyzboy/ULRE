@@ -365,7 +365,11 @@ namespace hgl::graph
             json+=result.source==DebugCaptureQueue::Source::DebugView?"debug_view":
                   result.source==DebugCaptureQueue::Source::Offscreen?"offscreen":"swapchain";
             json+="\",\"debug_view_mode\":\"";
+#if ULRE_ENABLE_DEBUG_VIEW
             json+=mtl::GetDebugViewModeName(static_cast<mtl::DebugViewMode>(result.debug_mode));
+#else
+            json+="unavailable";
+#endif
             json+="\",\"attachment\":\"";
             json+=result.attachment==DebugCaptureQueue::Attachment::Color?"color":"depth";
             json+="\"";

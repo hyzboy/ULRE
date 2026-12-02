@@ -1,6 +1,8 @@
 ﻿#include <hgl/ecs/systems/render/frame/RenderSystemCore.h>
 #include <hgl/ecs/core/Context.h>
+#if ULRE_ENABLE_DEBUG_VIEW
 #include <hgl/ecs/support/debug/DebugViewPass.h>
+#endif
 #include <hgl/graph/render/RenderContext.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKCommandBuffer.h>
@@ -166,8 +168,10 @@ bool RenderSystemCore::EndFrame() {
         render_target->MarkManagedCapturePass(capture_pass_safe,capture_clear_depth);
     }
 
+#if ULRE_ENABLE_DEBUG_VIEW
     if(render_cmd && pass_completed && render_target->IsSwapchain())
         DebugViewPass::Record(world,render_cmd,render_target);
+#endif
 
     render_target->EndRender();
     const bool valid=pass_completed && render_target->IsRenderRecordingValid();

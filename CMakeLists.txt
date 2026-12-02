@@ -97,6 +97,35 @@ endif()
 # 需要独占配置时也可以在 src/Tools/TexConv 下直接 cmake（见该目录 CMakeLists 注释）。
 option(ULRE_ENABLE_TEXCONV "Build src/Tools/TexConv (needs ImageMagick + Compressonator)" ON)
 
+# ── Optional diagnostics ──────────────────────────────────────────────────────
+# These switches remove diagnostic implementations/instrumentation from the
+# engine build, not just their runtime entry points. Defaults preserve the
+# development configuration; release builds can explicitly set any to OFF.
+# ULRE_ENABLE_DEBUG_VIEW is independent of ULRE_ENABLE_DEBUG_BRIDGE: the
+# on-screen DebugView (Alt+1/Alt+2, all view modes) works without the Bridge;
+# with VIEW=OFF the Bridge's debug-view RPCs report "debug_view_disabled".
+option(ULRE_ENABLE_DEBUG_BRIDGE "Build DebugBridge, GPU snapshots, and render diagnostics" ON)
+option(ULRE_ENABLE_PROFILING "Build CPU/GPU profiling and the Prof overlay" ON)
+option(ULRE_ENABLE_DEBUG_VIEW "Build the DebugView offscreen debug rendering feature (all view modes)" ON)
+
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    add_compile_definitions(ULRE_ENABLE_DEBUG_BRIDGE=1)
+else()
+    add_compile_definitions(ULRE_ENABLE_DEBUG_BRIDGE=0)
+endif()
+
+if(ULRE_ENABLE_PROFILING)
+    add_compile_definitions(ULRE_ENABLE_PROFILING=1)
+else()
+    add_compile_definitions(ULRE_ENABLE_PROFILING=0)
+endif()
+
+if(ULRE_ENABLE_DEBUG_VIEW)
+    add_compile_definitions(ULRE_ENABLE_DEBUG_VIEW=1)
+else()
+    add_compile_definitions(ULRE_ENABLE_DEBUG_VIEW=0)
+endif()
+
 # ULRE_RUNTIME：运行时真正需要的一切，**不含** ULRE.ShaderProgramBuild。
 SET(ULRE_RUNTIME
             CMCoreType
@@ -191,7 +220,9 @@ add_library(ULRE::Engine ALIAS ULRE_Engine)
 # CMUtil 子目录内 find_package 创建的目标对 src/ 兄弟目录不可见）。
 # Debug Bridge（ULRE.Vulkan）与 TestDebugBridgeLifecycle 经 CMUtil JsonTool 使用它，
 # 具体链接声明见下方 toml11 块之后的「显式认领」段。
-find_package(nlohmann_json CONFIG REQUIRED)
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    find_package(nlohmann_json CONFIG REQUIRED)
+endif()
 
 add_subdirectory(src)
 
@@ -223,7 +254,9 @@ target_link_libraries(ULRE.SceneGraph         PRIVATE meshoptimizer)
 #                              FrameDebugger.cpp（需要 CM_UTIL_SUPPORT_JSON=ON，默认开启）
 #   · TestDebugBridgeLifecycle 直接包含 DebugBridgeProtocol.h（见 src/ecs/CMakeLists.txt）
 # find_package(nlohmann_json) 已在 add_subdirectory(src) 之前完成（见上方）。
-target_link_libraries(ULRE.Vulkan PRIVATE nlohmann_json::nlohmann_json)
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    target_link_libraries(ULRE.Vulkan PRIVATE nlohmann_json::nlohmann_json)
+endif()
 
 # 消费 inc/hgl/asset/generated/*.gen.h 的核心库必须在代码生成之后编译；
 # 其它 target（示例、工具、测试）通过链接这些库获得同样的顺序保证。

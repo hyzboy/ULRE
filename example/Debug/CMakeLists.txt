@@ -3,7 +3,10 @@
 CreateProject(RenderBoundBox                 RenderBoundBox.cpp)
 CreateProject(SimplestAxis SimplestAxis.cpp)
 CreateProject(PlaneGrid3D PlaneGrid3D.cpp)
-CreateProject(RenderDiagnosticsFixture RenderDiagnosticsFixture.cpp)
+# 诊断台架同时依赖 Bridge（捕获/RPC）与 DebugView（视图状态轮询），两者缺一不建。
+if(ULRE_ENABLE_DEBUG_BRIDGE AND ULRE_ENABLE_DEBUG_VIEW)
+    CreateProject(RenderDiagnosticsFixture RenderDiagnosticsFixture.cpp)
+endif()
 
 option(ULRE_ENABLE_RENDER_BOUND_BOX_TEST "Run bounding-box line topology regression on a real Vulkan device" OFF)
 if(BUILD_TESTING AND ULRE_ENABLE_RENDER_BOUND_BOX_TEST)

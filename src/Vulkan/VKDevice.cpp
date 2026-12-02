@@ -7,9 +7,13 @@
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
 #include<hgl/vk/VKObjectName.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
+#if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
+#endif
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugSnapshotGPU.h>
 #include<hgl/vk/DebugBridgeServer.h>
+#endif
 #include<hgl/log/Log.h>
 #include<hgl/type/Smart.h>
 #include<hgl/utf.h>
@@ -73,14 +77,20 @@ VulkanDevice::VulkanDevice(VulkanDevAttr *da)
 
 VulkanDevice::~VulkanDevice()
 {
+#if ULRE_ENABLE_DEBUG_BRIDGE
     DebugBridgeServer::StopActive();
+#endif
 
+#if ULRE_ENABLE_PROFILING
     // QueryPool 句柄依赖 VkDevice：必须先于 attr（含 vkDestroyDevice）销毁
     GpuQueryProfiler::DestroyActive();
+#endif
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
     // P2：设备销毁前排空快照 staging（完成证明/队列空闲证明；BufferOwner 析构
     // 无条件 vkDestroyBuffer，staging 绝不能活过 VkDevice）。
     DebugSnapshotGPU::Shutdown();
+#endif
 
     PipelineResolver::ClearCacheForDevice(this);
 

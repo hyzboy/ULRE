@@ -22,16 +22,23 @@
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugCaptureQueue.h>
 #include <hgl/vk/DebugSnapshotGPU.h>
+#include <hgl/vk/VKSyncTrace.h>
+#endif
 #include <hgl/graph/render/RenderContext.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/GraphModuleManager.h>
 #include <hgl/graph/module/TextureManager.h>
 #include <hgl/graph/module/SwapchainModule.h>
 #include <hgl/graph/CameraInfo.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/FrameDebugger.h>
+#endif
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/SyncShadowContrast.h>
+#endif
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/time/Time.h>
 #include <hgl/common/DebugChannel.h>
@@ -651,23 +658,28 @@ namespace hgl::ecs
     void WorldRenderRunner::AbortPreparedFrame()
     {
         // 最外层入口提前退出：中止已 PrepareFrame 的外层帧上下文（未起帧时 AbortFrame 自noop）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (managed_frame_depth == 1)
             graph::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
+#endif
         if (managed_frame_depth > 0)
             --managed_frame_depth;
     }
 
     void WorldRenderRunner::FinishManagedFrame(bool success)
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         // 弹栈恢复外层作用域令牌（嵌套帧结束后外层继续持有自己的令牌）。
         const int n = snapshot_token_stack.GetCount();
         snapshot_frame_token = n > 0 ? snapshot_token_stack[n - 1] : 0u;
         if (n > 0)
             snapshot_token_stack.Delete(n - 1, 1);
+#endif
 
         const bool outermost = (managed_frame_depth == 1);
         if (managed_frame_depth > 0)
             --managed_frame_depth;
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (outermost)
         {
             if (success)
@@ -675,14 +687,20 @@ namespace hgl::ecs
             else
                 graph::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
         }
+#else
+        (void)outermost;
+        (void)success;
+#endif
     }
 
     bool WorldRenderRunner::BeginManagedRenderFrame(float deltaTime, const bool need_swapchain_acquire, const graph::RenderPassOptions *options)
     {
         // P3 捕获代次：仅最外层主帧入口分配进程级唯一 epoch；嵌套 CSM/离屏帧继承，
         // 保证本帧（含全部嵌套派生帧）所有边界证据共享同一代次（§3.2）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (managed_frame_depth == 0)
             capture_epoch_id = NextCaptureEpochID();
+#endif
         ++managed_frame_depth;
 
         // R2 安全网：上一帧若未走到发布点（异常提前退出），残留 pending 视同
@@ -703,9 +721,11 @@ namespace hgl::ecs
         // P3：最外层主帧在 ExecuteScenePrePassWorkflow（含 CSM RenderTo / ShadowCull）
         // 之前冻结捕获计划并起帧，建立外层帧上下文；serial/slot 此刻可能尚未确定，
         // 由首个作用域 BeginFrame 以真实值校正。嵌套帧不重复准备。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (managed_frame_depth == 1)
             graph::DebugSnapshotGPU::PrepareFrame(GetRenderDiagnosticWorldID(), capture_epoch_id,
                                                   render_frame_cache.frame_serial, 0u);
+#endif
 
         if (need_swapchain_acquire)
             PrepassTimingFrameBoundary();
@@ -763,6 +783,7 @@ namespace hgl::ecs
         frame_render_options = options ? *options : graph::RenderPassOptions{};
 
         // 帧作用域：身份与开关在进入时确定；提交结果在 EndManagedRenderFrame 收口。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::SyncTrace::RefreshEnabledFromChannel();
         graph::SyncTrace::BeginFrame(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
         // 附件捕获（独立源深度）与 HZB 缓冲捕获共用此真实帧身份，供 D4 同帧绑定。
@@ -776,6 +797,7 @@ namespace hgl::ecs
             render_frame_cache.frame_serial,
             target ? target->GetCurrentFrameIndex() : 0u,
             render_core->GetRenderCmd());
+#endif
 
         return true;
     }
@@ -786,7 +808,9 @@ namespace hgl::ecs
         {
             // 没有 render_core 也结束了这个托管帧：解除冻结，避免快照跨帧残留。
             fixed_path_snapshot.frozen = false;
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
+#endif
             FinishManagedFrame(false);
             return false;
         }
@@ -805,18 +829,24 @@ namespace hgl::ecs
         if (!ended)
         {
             // 录制阶段就被中止，根本没走到提交——不能记成 Failed。
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::SyncTrace::MarkRecordAborted();
             graph::SyncTrace::EndFrame(graph::SyncSubmitStatus::NotSubmitted);
+#endif
             // R2：录制中止 ⇒ 帧内 pending 一律作废（含已在帧中提交的离屏 RT 的
             // 跨帧状态——无法证明主命令缓冲的前提成立，保守回 UNKNOWN）。
             frame_pass_scheduler.PublishCommittedState(false);
             // P2：录制中止 ⇒ 本帧快照成员显式 record_aborted，绝不静默丢弃。
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
+#endif
             FinishManagedFrame(false);
+#if ULRE_ENABLE_DEBUG_BRIDGE
             hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
                 hgl::graph::FrameDebugger::CullDiagnosticsUpdate{});
+#endif
             return false;
         }
 
@@ -833,6 +863,7 @@ namespace hgl::ecs
             {
                 if(submitted)
                     cull_system->NotifyDepthRendered();
+#if ULRE_ENABLE_DEBUG_BRIDGE
                 cull_system->ProcessCullDiagnosticCapture(
                     render_frame_cache.frame_serial,
                     GetRenderDiagnosticWorldID(),
@@ -840,11 +871,14 @@ namespace hgl::ecs
                 // P4：主视图 inline 剔除读回在真实提交后发布，flag 取队列提交结果。
                 cull_system->PublishMainCullDiagnostics(
                     queue_submit == graph::SyncSubmitStatus::Submitted);
+#endif
             }
         }
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (IsMainFrameTopologyPass())
         {
+#if ULRE_ENABLE_PROFILING
             hgl::graph::FrameDebugger::PipelineInspectionSnapshot timings{};
             timings.scene_prepass_us = FrameProfiler::GetUs(FrameProfileSlot::ScenePrePass);
             timings.pre_begin_frame_us = FrameProfiler::GetUs(FrameProfileSlot::PreBeginFrame);
@@ -863,6 +897,7 @@ namespace hgl::ecs
             timings.vram_readback_collect = render_frame_cache.vram_readback_collect;
             timings.vram_readback_batch = render_frame_cache.vram_readback_batch;
             timings.vram_readback_other = render_frame_cache.vram_readback_other;
+#endif
 
             hgl::graph::FrameDebugger::CullDiagnosticsUpdate cull_update;
             if (auto cull_system = context->GetSystem<GPUCullSystem>())
@@ -890,6 +925,7 @@ namespace hgl::ecs
                 render_frame_cache.frame_serial,
                 cull_update);
 
+#if ULRE_ENABLE_PROFILING
             hgl::graph::FrameDebugger::UpdatePipelineInspectionTimings(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
@@ -924,7 +960,9 @@ namespace hgl::ecs
             cpu_profile.vram_readback_other = render_frame_cache.vram_readback_other;
 
             hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
+#endif
         }
+#endif
 
         // R2：跨帧状态只在**真实 queue submit 成功**后发布为 committed；
         // 失败/未知一律丢弃 pending 并作废被触及项，下一帧退回声明初态（UNKNOWN）。
@@ -935,11 +973,13 @@ namespace hgl::ecs
         // R3：trace 记录**队列提交**真实结果，不再用"提交+present+重建"合成 bool
         //（旧写法把「队列成功、present 失败」记成 Failed、把「队列失败、重建成功」
         //  记成 Submitted）。拿不到事实来源时保持 Unknown，绝不假 PASS/FAIL。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::SyncTrace::EndFrame(queue_submit);
 
         // P3：关闭本帧快照作用域（未执行 pass → Missing；提交证据已在 OnSubmit 绑定）。
         // 嵌套帧仅弹出作用域；最外层帧随后由 FinishManagedFrame 统一收口外层帧上下文。
         graph::DebugSnapshotGPU::EndFrame(snapshot_frame_token);
+#endif
         FinishManagedFrame(true);
 
         if(frame_pass_scheduler.IsShadowPlanningEnabled())
@@ -950,6 +990,7 @@ namespace hgl::ecs
 
     void WorldRenderRunner::EmitShadowCoverageTable()
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::SyncTraceReadLease lease;
 
         const uint64_t world_id = GetRenderDiagnosticWorldID();
@@ -1045,6 +1086,7 @@ namespace hgl::ecs
             GLogInfo("[SYNC-SHADOW]   plan-failure use=%u status=%u detail=%u",
                      detail.pass_index,detail.reason,detail.kind);
         }
+#endif
     }
 
     void WorldRenderRunner::RecordPreparedRenderPhaseRange(ExecutionPhase minPhase,

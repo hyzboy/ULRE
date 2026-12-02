@@ -3,7 +3,9 @@
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKDeviceAttribute.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
+#endif
 #include<hgl/type/Smart.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/log/Log.h>
@@ -68,7 +70,9 @@ VkResult DeviceQueue::Present(const VkPresentInfoKHR *pi)
     if(result==VK_ERROR_DEVICE_LOST)
         device_lost=true;
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
     SyncTrace::OnBoundary(SyncBoundaryKind::Present,result==VK_SUCCESS);
+#endif
     return result;
 }
 
@@ -379,9 +383,11 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
 
     // Enable with channels.vksync = true in ULRE_DEBUG.toml to capture successful submit dependencies.
     // On failure, always dump the same data so the first error remains actionable.
+#if ULRE_ENABLE_DEBUG_BRIDGE
     SyncTrace::OnSubmit(
         static_cast<uint64_t>(submit_count+(result==VK_SUCCESS?0:1)),
         result==VK_SUCCESS);
+#endif
 
     if(sync_trace_enabled||result!=VK_SUCCESS)
     {

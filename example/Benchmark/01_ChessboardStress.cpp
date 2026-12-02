@@ -109,7 +109,9 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
+#if ULRE_ENABLE_PROFILING
 #include<hgl/ecs/support/debug/ProfOverlaySystem.h>
+#endif
 #include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<hgl/ecs/support/storage/PrimitiveTopologyLedger.h>
 #include<hgl/ecs/support/primitive/PrimitiveRenderPipeline.h>
@@ -1290,8 +1292,10 @@ public:
         // 失去意义。自检模式强制停用覆盖层，保证摘要只由冻结场景本身决定。
         if (example_selfcheck_enabled)
         {
+#if ULRE_ENABLE_PROFILING
             if (auto overlay = ecs_context->GetSystem<ecs::ProfOverlaySystem>())
                 overlay->Disable();
+#endif
         }
 
         // 剖析口径由引擎内的 `FrameProfiler`（真实调用边界打点）提供，

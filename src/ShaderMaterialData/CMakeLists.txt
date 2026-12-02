@@ -99,6 +99,12 @@ set(SHADERMATERIALDATA_FILES
     ${ROOT_INCLUDE_PATH}/hgl/mtl/MeshShaderMode.h
     ${ROOT_INCLUDE_PATH}/hgl/common/RenderTargetOutputConfig.h)
 
+# DebugView 配方合成随独立功能开关裁剪；DebugViewMode.h 是协议词汇表，
+# 与 Bridge 的 JSON 状态共用，始终保留。
+if(NOT ULRE_ENABLE_DEBUG_VIEW)
+    list(REMOVE_ITEM SHADERMATERIALDATA_FILES DebugViewRecipe.cpp)
+endif()
+
 add_cm_library(ULRE.ShaderMaterialData "ULRE"
     ${ROOT_INCLUDE_PATH}/hgl/mtl
 

@@ -2,7 +2,10 @@
 
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderTargetData.h>
+#include<hgl/common/BuildFeatures.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
+#endif
 #include<hgl/vk/VKDevice.h>
 
 namespace hgl::graph{
@@ -20,13 +23,15 @@ namespace hgl::graph{
 class OffscreenRenderTarget:public IRenderTarget
 {
     RenderTargetData *data;
+#if ULRE_ENABLE_DEBUG_BRIDGE
     uint64_t debug_capture_target=0;
     uint64_t debug_capture_frame=0;
     bool debug_recording=false;
-    bool debug_recorded=false;
     bool debug_managed_pass=false;
     bool debug_managed_opt_in=false;
     float debug_clear_depth=0.0f;
+#endif
+    bool render_recording_valid=false;
 
 protected:
 
@@ -42,8 +47,10 @@ public:
 
     virtual ~OffscreenRenderTarget() override
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
             DebugCaptureQueue::UnregisterTarget(debug_capture_target);
+#endif
         if(data)
         {
             data->Clear();
@@ -51,6 +58,7 @@ public:
         }
     }
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
     void RegisterDebugCapture(const char *name=nullptr)
     {
         if(!debug_capture_target)
@@ -135,6 +143,13 @@ public:
         debug_managed_opt_in=true;
         RegisterDebugCapture();
     }
+#else
+    void RegisterDebugCapture(const char * = nullptr) {}
+    void DeclareDebugCaptureAttachments(uint64_t, bool) {}
+    bool HasDebugCapture() const { return false; }
+    uint64_t GetDebugCaptureTargetID() const { return 0; }
+    void EnableManagedDebugCapture() {}
+#endif
 
     Framebuffer *       GetFramebuffer      ()override{return data->fbo;}
     RenderPass *        GetRenderPass       ()override{return data->fbo->GetRenderPass();}
@@ -165,14 +180,17 @@ public: // Command Buffer
         if(!data)
             return(false);
 
-        if(!debug_recorded)
+        if(!render_recording_valid)
         {
+#if ULRE_ENABLE_DEBUG_BRIDGE
             if(debug_capture_target)
                 DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
+#endif
             return false;
         }
         const bool submitted=data->Submit(extra_waits,extra_wait_count);
         queue_submit_status = submitted ? SyncSubmitStatus::Submitted : SyncSubmitStatus::Failed;
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
         {
             DeviceQueue *queue=data->GetQueue();
@@ -205,8 +223,9 @@ public: // Command Buffer
                 DebugCaptureQueue::Process(this,debug_capture_target,debug_capture_frame);
             }
         }
-        debug_recorded=false;
         debug_managed_pass=false;
+#endif
+        render_recording_valid=false;
         return submitted;
     }
 
@@ -245,11 +264,15 @@ public:
             return(nullptr);
 
         RenderCmdBuffer *cmd=data->BeginRender();
+#if ULRE_ENABLE_DEBUG_BRIDGE
         debug_recording=cmd!=nullptr;
-        debug_recorded=false;
+        render_recording_valid=false;
         debug_managed_pass=false;
         if(!cmd && debug_capture_target)
             DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
+#else
+        render_recording_valid=cmd!=nullptr;
+#endif
         return cmd;
     }
 
@@ -258,20 +281,30 @@ public:
         if(!data)
             return;
 
-        debug_recorded=debug_recording && data->EndRender();
-        if(!debug_recorded && debug_capture_target)
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        render_recording_valid=debug_recording && data->EndRender();
+        if(!render_recording_valid && debug_capture_target)
             DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
         else if(debug_capture_target && debug_managed_opt_in && !debug_managed_pass)
             DebugCaptureQueue::FailQueued(debug_capture_target,"frame_unavailable");
         debug_recording=false;
+#else
+        if(render_recording_valid)
+            render_recording_valid=data->EndRender();
+#endif
     }
 
     void MarkManagedCapturePass(bool safe,float clear_depth) override
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         debug_managed_pass=debug_recording && safe;
         debug_clear_depth=clear_depth;
+#else
+        (void)safe;
+        (void)clear_depth;
+#endif
     }
-    bool IsRenderRecordingValid() const override { return debug_recorded; }
+    bool IsRenderRecordingValid() const override { return render_recording_valid; }
 };//class OffscreenRenderTarget
 
 }//namespace hgl::graph

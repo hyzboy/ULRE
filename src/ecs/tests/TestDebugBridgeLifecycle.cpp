@@ -2,7 +2,9 @@
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<cstdint>
+#if ULRE_ENABLE_DEBUG_VIEW
 #include<hgl/ecs/support/debug/DebugViewController.h>
+#endif
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
@@ -122,6 +124,7 @@ int main()
        || !::strstr(response,"missing_target_id"))
         return 4;
     CloseHandle(pipe);
+#if ULRE_ENABLE_DEBUG_VIEW
     pipe=Connect(name);
     if(pipe==INVALID_HANDLE_VALUE)
         return 20;
@@ -164,6 +167,7 @@ int main()
        || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::graph::mtl::DebugViewMode::CullIdentity)
         return 32;
     CloseHandle(pipe);
+#endif
     const char cull_diagnostic_start[]=
         "{\"jsonrpc\":\"2.0\",\"id\":29,\"method\":\"start_cull_diagnostic\","
         "\"params\":{\"world_id\":1,\"frame_serial\":42,\"history_frame_serial\":41,"
@@ -289,8 +293,10 @@ int main()
             return 29;
         CloseHandle(pipe);
     }
+#if ULRE_ENABLE_DEBUG_VIEW
     if(!hgl::ecs::DebugViewController::RequestMode(hgl::graph::mtl::DebugViewMode::Off))
         return 26;
+#endif
 
     // ── get_sync_trace：关闭态 / 参数校验 / 分页 / 过期 ────────────────
     {

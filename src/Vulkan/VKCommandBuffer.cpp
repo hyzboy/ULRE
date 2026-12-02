@@ -1,7 +1,9 @@
 ﻿#include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKDeviceAttribute.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
+#endif
 #include<assert.h>
 #include<cstdio>
 
@@ -74,7 +76,9 @@ bool VulkanCmdBuffer::Begin()
     cmd_begin=true;
     global_sets_bound=false;
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
     SyncTrace::OnCommandBufferBegin();
+#endif
 
     // 顶层调试区域：整条命令缓冲一个作用域。抓帧工具里这一层下面的所有
     // barrier / pass / draw 都归它管；由 End() 收口（正常路径在 End() 里闭合）。
@@ -88,7 +92,9 @@ void VulkanCmdBuffer::PipelineBarrier2(const VkDependencyInfo *dep_info)
     if(dev_attr && dev_attr->cmd_pipeline_barrier2 && dep_info)
     {
         // 唯一的同步2 屏障提交点：先记录（关闭态为一次原子读），再原样提交。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         SyncTrace::RecordDependency(*dep_info);
+#endif
 
         dev_attr->cmd_pipeline_barrier2(cmd_buf, dep_info);
     }

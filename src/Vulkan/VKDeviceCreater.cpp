@@ -10,8 +10,12 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSurface.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
+#if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
+#endif
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugBridgeServer.h>
+#endif
 #include<hgl/mtl/ShaderCompilerProfileAPI.h>
 
 #include<hgl/log/Log.h>
@@ -99,7 +103,9 @@ namespace
 
         FEATURE_COPY(multiDrawIndirect);
         FEATURE_COPY(samplerAnisotropy);
-        FEATURE_COPY(pipelineStatisticsQuery);    // GpuQueryProfiler 统计计数器（不支持则保持 false）
+#if ULRE_ENABLE_PROFILING
+        FEATURE_COPY(pipelineStatisticsQuery);
+#endif
 
         REQURE_FEATURE_COPY(geometryShader);
 
@@ -474,8 +480,10 @@ VkDevice VulkanDeviceCreater::CreateDevice(const uint32_t graphics_family)
         // drawIndirectCount：支持根据 GPU 计数缓冲发起间接绘制（vkCmdDrawMeshTasksIndirectCountEXT）
         vk12_features.drawIndirectCount                       = dev12.drawIndirectCount;
 
-        // hostQueryReset：GpuQueryProfiler 回收帧后 vkResetQueryPool 复位查询复用槽位
+#if ULRE_ENABLE_PROFILING
+        // hostQueryReset：GpuQueryProfiler 回收帧后复位查询复用槽位。
         vk12_features.hostQueryReset                          = dev12.hostQueryReset;
+#endif
 
         create_info.pNext = &vk12_features;
 
@@ -828,11 +836,13 @@ VulkanDevice *VulkanDeviceCreater::CreateRenderDevice()
 
     VulkanDevice *device = new VulkanDevice(device_attr);
 
-    // GPU 查询采样器（Stage 1）：失败不致命，内部空转
+#if ULRE_ENABLE_PROFILING
     GpuQueryProfiler::Create(device);
+#endif
 
-    // DebugBridge（Stage 3）：ULRE_DEBUG.toml [channels].debugbridge=true 时启动
+#if ULRE_ENABLE_DEBUG_BRIDGE
     DebugBridgeServer::StartActive();
+#endif
 
     return device;
 }

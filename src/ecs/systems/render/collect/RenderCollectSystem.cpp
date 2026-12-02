@@ -360,7 +360,9 @@ namespace hgl::ecs
 
         auto& cache = world->Runner().FrameCache();
         cache.cameraInfo = cameraInfo;
+#if ULRE_ENABLE_DEBUG_BRIDGE
         hgl::graph::FrameDebugger::SetCameraSnapshot(cameraInfo);
+#endif
         if(!world->Runner().PassScope().IsShadowPass())
             if(auto *swapchain=dynamic_cast<hgl::graph::SwapchainRenderTarget *>(world->Environment().GetRenderTarget()))
                 swapchain->RecordCaptureCamera(cameraInfo);

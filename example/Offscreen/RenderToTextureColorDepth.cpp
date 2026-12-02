@@ -15,7 +15,11 @@
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
+#endif
+#endif
 #include<hgl/vk/VKDevice.h>
 #include<hgl/type/Smart.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
@@ -376,6 +380,7 @@ public:
         if (!offscreen)
             return LogStageFail("OffscreenPass::RenderOffscreenFrame", "offscreen world is null");
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
         auto *target=dynamic_cast<graph::OffscreenRenderTarget *>(offscreen->GetRenderTarget());
         if(s_capture_on_request && getenv("RTTCD_UNSAFE_CAPTURE_TEST") && offscreen->IsContentReady()
            && target && graph::DebugCaptureQueue::HasQueued(target->GetDebugCaptureTargetID()))
@@ -386,6 +391,7 @@ public:
             request.scissor.extent=target->GetExtent();
             return offscreen->GetWorld()->RenderTo(request);
         }
+#endif
         offscreen->Render();
         return true;
     }
@@ -439,11 +445,13 @@ private:
 
     /// [0] = 贴离屏颜色纹理，[1] = 贴离屏深度纹理
     DisplayCube cubes[2];
+#if ULRE_ENABLE_DEBUG_BRIDGE
     hgl::AutoDelete<graph::DeviceBuffer> capture_buffer;
     hgl::AutoDelete<graph::DeviceBuffer> unavailable_capture_buffer;
     uint64_t capture_buffer_id=0;
     uint64_t unavailable_capture_buffer_id=0;
     uint64_t capture_buffer_frame=0;
+#endif
 
     float cube_theta = 0.0f;
 
@@ -451,6 +459,7 @@ private:
     static constexpr float kCubeSpacing = 1.4f;
 
 private:
+#if ULRE_ENABLE_DEBUG_BRIDGE
     bool InitCaptureBufferFixture()
     {
         if(!getenv("RTTCD_BUFFER_TEST"))
@@ -524,6 +533,10 @@ private:
         if(submitted && vkQueueWaitIdle(device->GetGraphicsQueue())!=VK_SUCCESS)
             GLogError(u8"[CaptureFixture] queue wait failed");
     }
+#else
+    bool InitCaptureBufferFixture() { return true; }
+    void ProcessCaptureBufferFixture() {}
+#endif
 
     bool SetupMainCamera()
     {
@@ -683,12 +696,14 @@ private:
 public:
     ~RenderToTextureColorDepthApp() override
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(capture_buffer_id)
             graph::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
         if(unavailable_capture_buffer_id)
             graph::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
         capture_buffer=nullptr;
         unavailable_capture_buffer=nullptr;
+#endif
         SAFE_CLEAR(offscreen)
     }
 
@@ -752,6 +767,7 @@ public:
         // 离屏内容静态：驱动到内容就绪即可，之后停止（避免同一纹理跨 pass 每帧写/读抖动）。
         // 就绪前每帧都要驱动 —— 离屏世界内部的异步读盘由它自己的 TextureStreamingSystem
         // 推进，不调 Render() 就没有帧，资源也就永远不会到齐。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         auto *capture_target=offscreen && s_capture_on_request
             ?dynamic_cast<graph::OffscreenRenderTarget *>(offscreen->GetRenderTarget()):nullptr;
         if (offscreen && (!offscreen->IsContentReady()
@@ -759,6 +775,10 @@ public:
         {
             offscreen->RenderOffscreenFrame();
         }
+#else
+        if (offscreen && !offscreen->IsContentReady())
+            offscreen->RenderOffscreenFrame();
+#endif
 
         // 自检与落盘都只从「离屏内容已就绪」之后开始计数 —— 否则第 8 帧可能仍落在
         // 异步读盘尚未完成的窗口里，摘要就会把"还没加载完"当成"离屏没画"。

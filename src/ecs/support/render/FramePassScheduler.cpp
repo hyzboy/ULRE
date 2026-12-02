@@ -1,12 +1,16 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
 #include<hgl/ecs/core/render/FixedSyncEdgeLedger.h>
-#include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/common/DebugChannel.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/DebugSnapshotGPU.h>
+#include<hgl/vk/VKSyncTrace.h>
+#endif
+#if ULRE_ENABLE_PROFILING
+#include<hgl/vk/VKQueryProfiler.h>
+#endif
 #include<cstdio>
 
 namespace hgl::ecs
@@ -54,11 +58,14 @@ namespace hgl::ecs
 
     FramePassScheduler::~FramePassScheduler()
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         DetachSyncTraceIdentity();
+#endif
     }
 
     void FramePassScheduler::AttachSyncTraceIdentity()
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::SyncTrace::SetIdentityResolver(TraceSyncIdentityResolver,
                                               &sync_registry,
                                               this);
@@ -67,6 +74,7 @@ namespace hgl::ecs
     void FramePassScheduler::DetachSyncTraceIdentity()
     {
         graph::SyncTrace::SetIdentityResolver(nullptr, nullptr, this);
+#endif
     }
 
     FramePassResourceState FramePassScheduler::MapLayoutToState(const VkImageLayout layout)
@@ -244,8 +252,10 @@ namespace hgl::ecs
         PublishCommittedState(false);
 
         // 先标记中止再落 trace：否则 record_status 会假报 Recorded。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::SyncTrace::MarkRecordAborted();
         graph::SyncTrace::ClearPassIdentity();
+#endif
     }
 
     void FramePassScheduler::SeedFrameSyncPolicy()
@@ -710,6 +720,7 @@ namespace hgl::ecs
 
         // P3：compute/graphics pass 的 before/after 边界能力注册（幂等；DebugBridge 关闭时零开销）。
         // 能力表是 list_snapshot_points 的权威来源：声明的边界必须与 ExecutePass 实际接入一致。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(ULRE_DEBUG_ON(DebugBridge)
            && (pass.type==PassType::Compute || pass.type==PassType::Graphics))
         {
@@ -724,6 +735,7 @@ namespace hgl::ecs
             capability.owner_world=0;
             graph::DebugSnapshotQueue::RegisterPoint(capability);
         }
+#endif
 
         passes.Add(pass);
         return true;
@@ -1029,6 +1041,7 @@ namespace hgl::ecs
     void FramePassScheduler::RecordPassUses(const ScheduledPass &pass,
                                             const uint32_t pass_index)
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(!graph::SyncTrace::IsEnabled())
             return;
 
@@ -1110,6 +1123,10 @@ namespace hgl::ecs
             emit_buffer(shadow_buffer_uses[pass.shadow_buffer_use_begin+i]);
 
         (void)pass_index;   // 身份已由 SetPassIdentity 注入 trace
+#else
+        (void)pass;
+        (void)pass_index;
+#endif
     }
 
     bool FramePassScheduler::ExecutePass(graph::RenderCmdBuffer *cmd,
@@ -1120,38 +1137,50 @@ namespace hgl::ecs
         // 只标注身份与来源：本调度器发出的 barrier 记为 Automatic，
         // pass 回调内部的手工 barrier 保持 Manual。记录不改变任何决策。
         last_pass_abort_reason = FrameTransactionAbortReason::None;
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::SyncTrace::SetPassIdentity(pass_index,pass.name);
         graph::SyncTrace::SetOrigin(graph::SyncBarrierOrigin::Automatic);
 
         // S6：先把本 pass 的 use 声明记进 trace，再发 barrier。
         // 顺序决定审计能否把 barrier 归到正确的声明上。
         RecordPassUses(pass,pass_index);
+#endif
 
         const bool applied = ApplyPassResources(cmd,pass,pass_index);
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::SyncTrace::SetOrigin(graph::SyncBarrierOrigin::Manual);
+#endif
 
         if(!applied)
         {
             GLogError("[FramePassScheduler] Resource transition failed for pass '%s'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::ApplyResourcesFailed;
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::SyncTrace::ClearPassIdentity();
+#endif
             return false;
         }
 
         if(pass.type==PassType::Compute)
         {
+#if ULRE_ENABLE_PROFILING
             graph::GpuQueryProfiler *profiler = graph::GpuQueryProfiler::GetActive();
             if(profiler)
                 profiler->PassBegin(*cmd,pass.name,0,0);
+#endif
 
             // P3：compute before_record 边界——资源准备/前置屏障之后、录制回调之前。
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::DebugSnapshotGPU::RecordComputeBefore(cmd,pass.name,pass_index);
+#endif
 
             const bool record_ok = pass.compute_record && pass.compute_record(cmd,pass.user_data);
 
+#if ULRE_ENABLE_PROFILING
             if(profiler)
                 profiler->PassEnd(*cmd);
+#endif
 
             if(!record_ok)
             {
@@ -1161,9 +1190,13 @@ namespace hgl::ecs
             else
             {
                 // P2：真实 compute after_record 边界（无活动快照请求时内部 no-op）
+#if ULRE_ENABLE_DEBUG_BRIDGE
                 graph::DebugSnapshotGPU::RecordComputeAfter(cmd,pass.name,pass_index);
+#endif
             }
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::SyncTrace::ClearPassIdentity();
+#endif
             return record_ok;
         }
 
@@ -1171,7 +1204,9 @@ namespace hgl::ecs
         options.resources_prepared = true;
 
         // P3：graphics before_rendering 边界——资源准备之后、BeginRendering 之前（scope 之外）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::DebugSnapshotGPU::RecordGraphicsBefore(cmd,pass.name,pass_index);
+#endif
 
         if(!cmd->BeginRendering(pass.render_target,&options))
         {
@@ -1179,7 +1214,9 @@ namespace hgl::ecs
             // 之后同帧的任何记录都会被错误归因到失败的 pass 上。
             GLogError("[FramePassScheduler] Could not begin graphics pass '%s'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::BeginRenderingFailed;
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::SyncTrace::ClearPassIdentity();
+#endif
             return false;
         }
 
@@ -1214,14 +1251,18 @@ namespace hgl::ecs
         // P3：graphics after_rendering 边界——渲染实例已结束、目标收尾/present 顺序之后
         // （rendering scope 之外）；仅回调成功时记录，失败不得将 after 标成成功。
         if(record_ok)
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::DebugSnapshotGPU::RecordGraphicsAfter(cmd,pass.name,pass_index);
+#endif
 
         if(!record_ok)
         {
             GLogError("[FramePassScheduler] Graphics recording failed for pass '%s'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::GraphicsRecordFailed;
         }
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::SyncTrace::ClearPassIdentity();
+#endif
         return record_ok;
     }
 

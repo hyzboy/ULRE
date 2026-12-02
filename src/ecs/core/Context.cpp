@@ -211,7 +211,9 @@ namespace hgl
 
             shutdown_in_progress = true;
 
+#if ULRE_ENABLE_DEBUG_VIEW
             DebugViewController::Reset(this);
+#endif
 
             if (auto *device = Environment().GetGPUDevice())
                 device->WaitIdle();

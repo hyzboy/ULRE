@@ -5,7 +5,10 @@
 CreateProject(GPUDrivenCull                 GPUDrivenCull.cpp)
 
 # P5-B D7 验收台架：E1-E5 场景源（`CAF_SCENARIO`），供 `run_cull_acceptance` 判定。
-CreateProject(CullAcceptanceFixture         CullAcceptanceFixture.cpp)
+# 台架同时依赖 Bridge（捕获/RPC）与 DebugView（D7 身份视图），两者缺一不建。
+if(ULRE_ENABLE_DEBUG_BRIDGE AND ULRE_ENABLE_DEBUG_VIEW)
+    CreateProject(CullAcceptanceFixture CullAcceptanceFixture.cpp)
+endif()
 
 option(ULRE_ENABLE_GPU_SYNC_VALIDATION_TEST "Enable the interactive Vulkan synchronization validation test" OFF)
 if(BUILD_TESTING AND ULRE_ENABLE_GPU_SYNC_VALIDATION_TEST)

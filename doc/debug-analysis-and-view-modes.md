@@ -132,6 +132,13 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   `ambiguous`。颜色和深度清单还记录该目标实际 Vulkan 物理设备的 vendor/device ID、
   设备类型、API 和原始驱动版本及设备名称；Vulkan 1.2 驱动属性可用时记录 driver ID、
   名称和信息，否则标为 null。旧清单可能没有该字段；旧 C++ 抓取接口仍没有此清单。
+- Debug View 全部功能（`Alt+1`/`Alt+2` 热键、`DebugViewController`、`DebugViewPass`、
+  `ViewModeSystem`、`DebugViewState`、`DebugViewRecipe`）由独立 CMake 选项
+  `ULRE_ENABLE_DEBUG_VIEW` 控制（默认 `ON`，宏默认值见 `inc/hgl/common/BuildFeatures.h`），
+  与 `ULRE_ENABLE_DEBUG_BRIDGE` 解耦：Bridge 关闭时调试视图仍可用（blit 直显主目标，
+  无捕获排队）；Debug View 关闭而 Bridge 开启时，`set_debug_view` / `get_debug_view` /
+  `set_offscreen_debug_view` 返回 `{"valid":false,"error":"debug_view_disabled"}`。
+  开关口径详见[日志分类与 DEBUG 通道开关](debug-log-channels.md)。
 - `set_debug_view` 现在按需请求独立离屏 Pass，复用主帧 GPU 剔除结果，
   不覆盖作者配方或主目标。`get_debug_view` 返回最近提交的模式和 `target_id`，
   失败时返回 `error`；开启请求并不意味着本帧已成功。关闭后注销目标并释放资源。
@@ -160,7 +167,8 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   GPU 模型模板的每个 Shading Group 复用其材质运行行和顶点格式参与调试绘制；
   该视图仍是独立离屏目标，不替换主场景颜色。
   `Alt+1` 请求关闭调试视图，`Alt+2` 请求 `meshlet`；两者均按组合键上升沿触发，
-  其他数字键暂未绑定。查看离屏结果仍需通过 DebugBridge 的抓帧接口。
+  其他数字键暂未绑定。查看离屏结果仍需通过 DebugBridge 的抓帧接口；
+  Bridge 关闭（`ULRE_ENABLE_DEBUG_BRIDGE=OFF`）时视图改为 blit 直显主目标，可屏幕观察。
   dither 不使用时间或随机帧种子，主帧和调试帧复用同一批次、相机及帧槽。
   Intel Arc 140T（驱动 101.9175）的同帧探针发现 519 个深度像素不同；
   2364 个双方共同覆盖像素的量化 alpha 全部相同，其中 261 个量化阈值不同。

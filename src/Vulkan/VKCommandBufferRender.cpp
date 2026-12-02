@@ -6,9 +6,13 @@
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/VKQueue.h>
+#if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
+#endif
+#if ULRE_ENABLE_DEBUG_BRIDGE
+#include<hgl/vk/DebugCaptureQueue.h>
+#endif
 
 
 namespace hgl::graph
@@ -283,13 +287,16 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
     ri.pDepthAttachment     =depth_att.imageView?&depth_att:nullptr;
 
     // GPU 查询：pass 边界采样（统计查询的 begin/end 必须在 renderpass 实例之外）
+#if ULRE_ENABLE_PROFILING
     if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
         gp->PassBegin(cmd_buf,pass_name,ext.width,ext.height);
+#endif
 
     vkCmdBeginRendering(cmd_buf,&ri);
     is_rendering_active_ = true;
     active_color_attachment_count_ = color_count;
     active_depth_read_only_ = options && options->depth_read_only;
+#if ULRE_ENABLE_DEBUG_BRIDGE
     if(has_depth && rt->IsSwapchain())
     {
         auto *swapchain=dynamic_cast<SwapchainRenderTarget *>(rt);
@@ -297,6 +304,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
             DebugCaptureQueue::RecordDepthClear(swapchain->GetDebugCaptureTargetID(),
                 depth_att.loadOp==VK_ATTACHMENT_LOAD_OP_CLEAR,depth_att.clearValue.depthStencil.depth);
     }
+#endif
 
     vkCmdSetViewport(cmd_buf,0,1,&viewport);
 
@@ -345,8 +353,10 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
 
 void RenderCmdBuffer::ProfilerPassEnd()
 {
+#if ULRE_ENABLE_PROFILING
     if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
         gp->PassEnd(cmd_buf);
+#endif
 }
 
 void RenderCmdBuffer::TransitionSwapchainToPresent(IRenderTarget *rt)

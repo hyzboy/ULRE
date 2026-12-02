@@ -1143,6 +1143,7 @@ namespace hgl::ecs
         // 必须放在 FinalizeBatch 之后：接管结果由 FinalizeBatch 定型。
         // 判据取实际结果而非请求：只要有任一批仍是 CPU 模式，就说明本帧批布局
         // 依赖 CPU 账，下一帧不可假设它稳定。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (world && world->Runner().IsMainFrameTopologyPass())
         {
             bool all_engaged = false;
@@ -1282,6 +1283,7 @@ namespace hgl::ecs
                 }
             }
 
+#if ULRE_ENABLE_PROFILING
             snapshot.scene_prepass_us = FrameProfiler::GetUs(FrameProfileSlot::ScenePrePass);
             snapshot.pre_begin_frame_us = FrameProfiler::GetUs(FrameProfileSlot::PreBeginFrame);
             snapshot.transform_submit_us = FrameProfiler::GetUs(FrameProfileSlot::TransformSubmit);
@@ -1299,9 +1301,11 @@ namespace hgl::ecs
             snapshot.vram_readback_collect = cache.vram_readback_collect;
             snapshot.vram_readback_batch = cache.vram_readback_batch;
             snapshot.vram_readback_other = cache.vram_readback_other;
+#endif
 
             hgl::graph::FrameDebugger::HoldPipelineInspection(snapshot);
 
+#if ULRE_ENABLE_PROFILING
             hgl::graph::FrameDebugger::CpuProfileSnapshot cpu_profile;
             cpu_profile.valid = true;
             cpu_profile.frame_time_us = FrameProfiler::SumUs();
@@ -1330,7 +1334,9 @@ namespace hgl::ecs
             cpu_profile.vram_readback_batch = cache.vram_readback_batch;
             cpu_profile.vram_readback_other = cache.vram_readback_other;
             hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
+#endif
         }
+#endif
 
         // 桶组（几何批）数已在上方逐批用 `FrameProfiler::Count` 累加。此处不再重复统计。
 

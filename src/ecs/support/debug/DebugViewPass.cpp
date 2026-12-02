@@ -13,7 +13,9 @@
 #include<hgl/graph/module/RenderTargetManager.h>
 #include<hgl/graph/module/ShaderProgramManager.h>
 #include<hgl/mtl/MaterialResolver.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
+#endif
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
@@ -78,7 +80,11 @@ namespace hgl::ecs
                 if(!shutdown) return false;
             }
             if(state->target_id)
+            {
+#if ULRE_ENABLE_DEBUG_BRIDGE
                 DebugCaptureQueue::UnregisterTarget(state->target_id);
+#endif
+            }
             Worlds().DeleteByKey(world);
             return true;
         }
@@ -140,6 +146,7 @@ namespace hgl::ecs
                         ?"identity_target_creation_failed":"target_creation_failed";
                 return false;
             }
+#if ULRE_ENABLE_DEBUG_BRIDGE
             const uint64_t id=DebugCaptureQueue::RegisterTarget(
                 true,true,DebugCaptureQueue::Source::DebugView);
             if(!id)
@@ -149,6 +156,10 @@ namespace hgl::ecs
                 error="target_registration_failed";
                 return false;
             }
+#else
+            // Bridge 关闭时没有捕获注册表：DebugView 仅保留屏上 blit 路径。
+            const uint64_t id=0;
+#endif
             target->SetClearColor(Color4f(0,0,0,0));
             // 批次 F：把真实附件事实（VkImage/格式/尺寸/TRANSFER_SRC）登记到这个 id 上。
             // 本 pass 自持 id（Source::DebugView）而不走 RegisterDebugCapture，不补齐声明的话
@@ -444,7 +455,9 @@ namespace hgl::ecs
             if(!DropWorld(world))
             {
                 WorldState *state=Worlds().GetValuePointer(world);
+#if ULRE_ENABLE_DEBUG_BRIDGE
                 DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+#endif
                 SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
             }
@@ -467,8 +480,10 @@ namespace hgl::ecs
         {
             if(!DropWorld(world))
             {
+#if ULRE_ENABLE_DEBUG_BRIDGE
                 if(capture_requested)
                     DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+#endif
                 SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
             }
@@ -521,11 +536,14 @@ namespace hgl::ecs
             error="device_wait_failed";
         if(error)
         {
+#if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested)
                 DebugCaptureQueue::FailQueued(state->target_id,error);
+#endif
             SetStatus(world,DebugViewMode::Off,state->target_id,0,error);
             return;
         }
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(capture_requested)
         {
             DebugCaptureQueue::BeginFrame(state->target_id,frame,static_cast<uint32_t>(mode));
@@ -536,6 +554,7 @@ namespace hgl::ecs
                 return;
             }
         }
+#endif
         cmd->SetClearColor(0,state->target->GetClearColor());
         if(mode==DebugViewMode::CullIdentity)
             cmd->SetClearColorUint(0,UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX);
@@ -543,8 +562,10 @@ namespace hgl::ecs
         render_options.clear_depth_value=camera->use_reversed_z?0.0f:1.0f;
         if(!cmd->BeginRendering(state->target,&render_options))
         {
+#if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested)
                 DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
+#endif
             SetStatus(world,DebugViewMode::Off,state->target_id,0,"begin_render_failed");
             return;
         }
@@ -589,7 +610,9 @@ namespace hgl::ecs
             if(state.recorded_main!=main || !frame_id || state.recorded_frame!=frame_id) continue;
             SetStatus(world,state.recorded_mode,state.target_id,state.recorded_batches,nullptr,
                       state.recorded_entities);
+#if ULRE_ENABLE_DEBUG_BRIDGE
             DebugCaptureQueue::Process(state.target,state.target_id,frame_id);
+#endif
             state.recorded_frame=0;
             state.recorded_main=nullptr;
         }
@@ -603,7 +626,9 @@ namespace hgl::ecs
             if(state.recorded_main!=main || !frame_id || state.recorded_frame!=frame_id) continue;
             state.recorded_frame=0;
             state.recorded_main=nullptr;
+#if ULRE_ENABLE_DEBUG_BRIDGE
             DebugCaptureQueue::FailQueued(state.target_id,"submission_failed");
+#endif
             SetStatus(world,DebugViewMode::Off,state.target_id,0,"submission_failed");
         }
     }

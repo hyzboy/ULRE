@@ -265,6 +265,9 @@ SET(VK_QUERY_PROFILER_FILES     ${VK_INCLUDE_PATH}/VKQueryProfiler.h
                                 VKQueryProfiler.cpp)
 
 SOURCE_GROUP("QueryProfiler" FILES ${VK_QUERY_PROFILER_FILES})
+if(NOT ULRE_ENABLE_PROFILING)
+    set(VK_QUERY_PROFILER_FILES)
+endif()
 
 # --- 18. Render diagnostics (health ledger / frame debugger) ---
 SET(VK_RENDER_DIAGNOSTICS_FILES ${VK_INCLUDE_PATH}/RenderHealthLedger.h
@@ -273,12 +276,18 @@ SET(VK_RENDER_DIAGNOSTICS_FILES ${VK_INCLUDE_PATH}/RenderHealthLedger.h
                                 FrameDebugger.cpp)
 
 SOURCE_GROUP("RenderDiagnostics" FILES ${VK_RENDER_DIAGNOSTICS_FILES})
+if(NOT ULRE_ENABLE_DEBUG_BRIDGE)
+    set(VK_RENDER_DIAGNOSTICS_FILES)
+endif()
 
 # --- 18.0 Synchronization trace (bounded record of submitted barriers) ---
 SET(VK_SYNC_TRACE_FILES        ${VK_INCLUDE_PATH}/VKSyncTrace.h
                                 VKSyncTrace.cpp)
 
 SOURCE_GROUP("SyncTrace" FILES ${VK_SYNC_TRACE_FILES})
+if(NOT ULRE_ENABLE_DEBUG_BRIDGE)
+    set(VK_SYNC_TRACE_FILES)
+endif()
 
 # --- 18.0.1 Sync planning (pure CPU: identity, ranges, dependency frontier) ---
 SET(VK_SYNC_PLAN_FILES         ${VK_INCLUDE_PATH}/SyncResourceRegistry.h
@@ -289,14 +298,17 @@ SET(VK_SYNC_PLAN_FILES         ${VK_INCLUDE_PATH}/SyncResourceRegistry.h
                                 SyncShadowContrast.cpp)
 
 SOURCE_GROUP("SyncPlan" FILES ${VK_SYNC_PLAN_FILES})
+if(NOT ULRE_ENABLE_DEBUG_BRIDGE)
+    list(REMOVE_ITEM VK_SYNC_PLAN_FILES
+        ${VK_INCLUDE_PATH}/SyncShadowContrast.h
+        SyncShadowContrast.cpp)
+endif()
 
 # --- 18.1 Debug Bridge (named pipe) ---
 SET(VK_DEBUG_BRIDGE_FILES       ${VK_INCLUDE_PATH}/DebugBridgeServer.h
-                                ${VK_INCLUDE_PATH}/DebugViewState.h
                                 DebugBridgeProtocol.h
                                 DebugBridgeJson.h
                                 DebugBridgeServer.cpp
-                                DebugViewState.cpp
                                 ${VK_INCLUDE_PATH}/DebugCaptureQueue.h
                                 DebugCaptureQueue.cpp
                                 ${VK_INCLUDE_PATH}/DebugSnapshotQueue.h
@@ -305,6 +317,18 @@ SET(VK_DEBUG_BRIDGE_FILES       ${VK_INCLUDE_PATH}/DebugBridgeServer.h
                                 DebugSnapshotGPU.cpp)
 
 SOURCE_GROUP("DebugBridge" FILES ${VK_DEBUG_BRIDGE_FILES})
+if(NOT ULRE_ENABLE_DEBUG_BRIDGE)
+    set(VK_DEBUG_BRIDGE_FILES)
+endif()
+
+# --- 18.2 DebugView state (independent of the Bridge) ---
+SET(VK_DEBUG_VIEW_FILES         ${VK_INCLUDE_PATH}/DebugViewState.h
+                                DebugViewState.cpp)
+
+SOURCE_GROUP("DebugView" FILES ${VK_DEBUG_VIEW_FILES})
+if(NOT ULRE_ENABLE_DEBUG_VIEW)
+    set(VK_DEBUG_VIEW_FILES)
+endif()
 
 # ============================================================================
 # Combine all Vulkan files
@@ -336,7 +360,8 @@ SET(VULKAN_ALL_FILES    ${VK_DEVICE_INSTANCE_FILES}
                         ${VK_RENDER_DIAGNOSTICS_FILES}
                         ${VK_SYNC_TRACE_FILES}
                         ${VK_SYNC_PLAN_FILES}
-                        ${VK_DEBUG_BRIDGE_FILES})
+                        ${VK_DEBUG_BRIDGE_FILES}
+                        ${VK_DEBUG_VIEW_FILES})
 
 # ============================================================================
 # Build Library

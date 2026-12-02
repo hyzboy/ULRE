@@ -31,11 +31,17 @@
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/vk/VKTexture.h>
 #include <hgl/vk/VKRenderTarget.h>
+#if ULRE_ENABLE_PROFILING
 #include <hgl/vk/VKQueryProfiler.h>
+#endif
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugCaptureQueue.h>
 #include <hgl/vk/DebugSnapshotQueue.h>
 #include <hgl/vk/DebugSnapshotGPU.h>
+#endif
+#if ULRE_ENABLE_DEBUG_VIEW
 #include <hgl/vk/DebugViewState.h>
+#endif
 #include <hgl/mtl/DebugViewMode.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/type/Smart.h>
@@ -181,9 +187,11 @@ namespace hgl::ecs
         draw_count_capture_serial_ = 0;
         hzb_capture_id_ = 0;
         hzb_capture_serial_ = 0;
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (cull_diagnostic_capture_id_)
             graph::DebugCaptureQueue::UnregisterTarget(
                 cull_diagnostic_capture_id_);
+#endif
         cull_diagnostic_capture_id_ = 0;
         cull_diagnostic_capture_serial_ = 0;
         SAFE_CLEAR(l2w_out_buffer_);
@@ -294,6 +302,7 @@ namespace hgl::ecs
             return false;
         }
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (ULRE_DEBUG_ON(DebugBridge))
         {
             draw_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
@@ -341,6 +350,7 @@ namespace hgl::ecs
                 custom_data_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
                     custom_data_out_buffer_, "GPUCullSystem.CustomDataOut");
         }
+#endif
 
         // P2-2 诊断台架：HZB 缓冲由 Update 首帧惰性创建并注册（此处渲染目标可能尚未就位）。
 
@@ -460,11 +470,13 @@ namespace hgl::ecs
 
     void GPUCullSystem::OnResize(const VkExtent2D &extent)
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (hzb_capture_id_)
         {
             graph::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
             hzb_capture_id_ = 0;
         }
+#endif
 
         if (cull_queue_)
             cull_queue_->WaitLastSubmitFence();
@@ -497,11 +509,13 @@ namespace hgl::ecs
 
     bool GPUCullSystem::CommitPartHistoryFrame(const bool submission_succeeded)
     {
+#if ULRE_ENABLE_DEBUG_VIEW
         if(!ShouldPublishPartHistory(graph::DebugViewState::GetRequestedMode()))
         {
             InvalidateHistory();
             return true;
         }
+#endif
 
         return part_history_buffer_.CommitFrame(submission_succeeded);
     }
@@ -603,11 +617,13 @@ namespace hgl::ecs
             return true;
 
         // 重建前先注销旧的读回目标：注册表里留着指向已销毁缓冲的条目会让捕获读野指针。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (hzb_capture_id_)
         {
             graph::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
             hzb_capture_id_ = 0;
         }
+#endif
 
         if (cull_queue_)
             cull_queue_->WaitLastSubmitFence();
@@ -639,6 +655,7 @@ namespace hgl::ecs
 
         // P2-2 诊断台架：整条 Mip 链是普通 SSBO，按区间读回即可与 CPU Oracle 逐层对拍。
         // 只在 DebugBridge 打开时注册（生产路径不产生额外注册表项）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (ULRE_DEBUG_ON(DebugBridge) && !hzb_capture_id_)
         {
             const auto *hzb_camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
@@ -648,6 +665,7 @@ namespace hgl::ecs
                 hzb_depth_buffer_, "GPUCullSystem.HZBDepth",
                 width, height, mip_count, hzb_reversed_z);
         }
+#endif
         hzb_depth_addr_ =
             device_->GetBufferDeviceAddressAligned16(hzb_depth_buffer_->GetBuffer());
         hzb_width_ = width;
@@ -1445,6 +1463,7 @@ namespace hgl::ecs
             cull_diagnostic_addr_ =
                 device_->GetBufferDeviceAddressAligned16(
                     cull_diagnostic_buffer_->GetBuffer());
+#if ULRE_ENABLE_DEBUG_BRIDGE
             if (ULRE_DEBUG_ON(DebugBridge))
             {
                 cull_diagnostic_capture_id_ =
@@ -1454,6 +1473,7 @@ namespace hgl::ecs
                 if (!cull_diagnostic_capture_id_)
                     GLogError(u8"[GPUCullSystem] Failed to register diagnostic buffer capture");
             }
+#endif
         }
 
         // ── T3i（③ 多批）：批标签 / 分区 / 每批计数（按帧槽分份；CPU 只写当前份）──
@@ -1652,6 +1672,7 @@ namespace hgl::ecs
         const uint64_t world_id,
         const bool submission_succeeded)
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if (!device_ || !cull_diagnostic_buffer_
             || !cull_diagnostic_capture_id_)
             return;
@@ -1912,6 +1933,11 @@ namespace hgl::ecs
             }
             diagnostic.MarkReady(run_id);
         }
+#else
+        (void)frame_serial;
+        (void)world_id;
+        (void)submission_succeeded;
+#endif
     }
 
     void GPUCullSystem::WriteModelExpansionArena(const uint32_t slot)    {
@@ -1956,9 +1982,11 @@ namespace hgl::ecs
         // 无 L2W 展开段 ⇒ 关掉展开（否则 shader 会往段外写矩阵 = 越界写）。
         arena.flags = (model_expansion_enabled_ && l2w_capacity > 0)
                           ? graph::kModelExpansionFlagEnabled : 0u;
+#if ULRE_ENABLE_DEBUG_VIEW
         if (graph::DebugViewState::GetRequestedMode()
             == graph::mtl::DebugViewMode::CullIdentity)
             arena.flags |= graph::kModelExpansionFlagCullBypass;
+#endif
         arena.flags |= cull_diagnostic_flags_ | cull_fault_env_mask_;
         arena.l2w_base_row      = l2w_base;
         arena.l2w_row_capacity  = l2w_capacity;
@@ -2492,21 +2520,28 @@ namespace hgl::ecs
             return false;
 
         // P4：主 cmd 仍在录制、尚未提交。只置 pending，待 runner 真实提交后发布。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         main_cull_publish_pending_ = true;
+#endif
 
         return true;
     }
 
     void GPUCullSystem::PublishMainCullDiagnostics(bool submission_succeeded)
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(!main_cull_publish_pending_)
             return;
         main_cull_publish_pending_ = false;
         PublishDiagnosticCaptures(submission_succeeded);
+#else
+        (void)submission_succeeded;
+#endif
     }
 
     void GPUCullSystem::PublishDiagnosticCaptures(bool submission_succeeded)
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(!device_ || !context_)
             return;
 
@@ -2548,6 +2583,9 @@ namespace hgl::ecs
             l2w_data_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
                 l2w_data_buffer_, "ECS.LocalToWorld");
         publish(l2w_data_capture_id_,l2w_data_buffer_,l2w_data_capture_serial_);
+#else
+        (void)submission_succeeded;
+#endif
     }
 
     void GPUCullSystem::Update(float delta_time)
@@ -2595,8 +2633,10 @@ namespace hgl::ecs
             GLogError(u8"[GPUCullSystem] refusing to re-record pending command buffer frame=%u slot=%u cmd=%p fence_slot=%u",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
                       cull_cmd_fence_slots_[batch_slot]);
+#if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
                 graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"frame_unavailable");
+#endif
             return;
         }
 
@@ -2758,8 +2798,10 @@ namespace hgl::ecs
         {
             GLogError(u8"[GPUCullSystem] command buffer begin failed frame=%u slot=%u cmd=%p",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
+#if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
                 graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+#endif
             return;
         }
 
@@ -2885,6 +2927,7 @@ namespace hgl::ecs
             custom_data_out_seeded_ = true;
         }
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
         // P3：独立 ShadowCull 边界能力（Independent/Compute，before+after；幂等，owner_world=0）。
         // 能力表是 list_snapshot_points 的权威来源；独立源不经过调度器 AddPass。
         if(ULRE_DEBUG_ON(DebugBridge))
@@ -2911,17 +2954,22 @@ namespace hgl::ecs
             context_->Runner().GetCaptureEpochID(),
             context_->Runner().FrameCache().frame_serial,
             frame_slot, cmd);
+#endif
 
+#if ULRE_ENABLE_PROFILING
         graph::GpuQueryProfiler *query_profiler = graph::GpuQueryProfiler::GetActive();
         if(query_profiler)
             query_profiler->PassBegin(*cmd,"ShadowCull",0,0);
+#endif
 
         cmd->BindPipeline(compute_pipeline_);
         cmd->PushConstants(compute_pipeline_->GetPipelineLayout(), &pc, sizeof(pc));
 
         uint32_t group_count = (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
         // P3：independent before_dispatch 边界——明确标记的 dispatch 前（清零/准备可能已执行）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
+#endif
         cmd->Dispatch(group_count, 1, 1);
 
         // Draw commands consume both indirect commands and BDA tables in mesh shaders.
@@ -2934,15 +2982,20 @@ namespace hgl::ecs
                 | VK_ACCESS_2_SHADER_WRITE_BIT);
 
         // P3：independent after_dispatch 边界——同次 dispatch 及必要写入依赖之后、End/Submit 之前。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::DebugSnapshotGPU::RecordIndependentAfter(cmd,"ShadowCull",0);
+#endif
 
+#if ULRE_ENABLE_PROFILING
         if(query_profiler)
             query_profiler->PassEnd(*cmd);
+#endif
 
         // ── HZB 压缩派发 ────────────────
         const bool is_main_pass = context_
                                && !context_->Runner().PassScope().IsShadowPass()
                                && (frame_slot < HGL_FRAME_SLOT_MAIN);
+#if ULRE_ENABLE_DEBUG_BRIDGE
         bool hzb_diagnostic_dispatch = false;
         const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_);
         const bool need_hzb = is_main_pass && has_capture_req;
@@ -2955,11 +3008,15 @@ namespace hgl::ecs
             }
             else
             {
+#if ULRE_ENABLE_PROFILING
                 if(query_profiler)
                     query_profiler->PassBegin(*cmd,"HZBBuild",0,0);
+#endif
                 const bool dispatched = DispatchHZB(cmd, frame_slot);
+#if ULRE_ENABLE_PROFILING
                 if(query_profiler)
                     query_profiler->PassEnd(*cmd);
+#endif
                 if (has_capture_req)
                 {
                     if (dispatched)
@@ -2969,14 +3026,17 @@ namespace hgl::ecs
                 }
             }
         }
+#endif
 
         if(!cmd->End())
         {
             GLogError(u8"[GPUCullSystem] command buffer end failed frame=%u slot=%u cmd=%p",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
+#if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
                 graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
             graph::DebugSnapshotGPU::OnRecordAborted(snapshot_token);
+#endif
             return;
         }
 
@@ -2988,15 +3048,18 @@ namespace hgl::ecs
             GLogError(u8"[GPUCullSystem] command buffer submit failed frame=%u slot=%u cmd=%p dispatch_count=%llu",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
                       static_cast<unsigned long long>(dispatch_count_));
+#if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
                 graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
             graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
             graph::DebugSnapshotGPU::EndFrame(snapshot_token);
+#endif
             return;
         }
         cull_cmd_fence_slots_[batch_slot]=submit_fence_slot;
         cull_cmd_submitted_[batch_slot]=true;
         // P3：独立 ShadowCull 提交证据绑定 + 嵌套作用域收口（外层帧上下文由 runner 统一收口）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true);
         graph::DebugSnapshotGPU::EndFrame(snapshot_token);
         if (hzb_diagnostic_dispatch)
@@ -3005,6 +3068,7 @@ namespace hgl::ecs
                                                     static_cast<VkQueue>(*cull_queue_), true,
                                                     context_->Runner().GetRenderDiagnosticWorldID(),
                                                     context_->Runner().FrameCache().frame_serial);
+#endif
 
         // 缓冲只在**本帧命令缓冲提交之后**创建/注册：此处 `cmd` 已 End/Submit。
         // 创建失败（渲染目标尚未就绪）静默重试下一帧。

@@ -1,5 +1,7 @@
 ﻿#include<hgl/vk/buffer/DeviceBuffer.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
+#endif
 
 namespace hgl::graph{
 
@@ -7,8 +9,10 @@ namespace hgl::graph{
 // before VKBuffer.h switched to ~DeviceBuffer() = default.  Cleanup is in BufferOwner.
 DeviceBuffer::~DeviceBuffer()
 {
+#if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_id)
         DebugCaptureQueue::UnregisterTarget(debug_capture_id);
+#endif
 }
 
 void *DeviceBuffer::Map()

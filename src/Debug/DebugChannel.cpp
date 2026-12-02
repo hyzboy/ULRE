@@ -393,7 +393,13 @@ namespace hgl::debug
         {
             static uint32_t mask = []()
             {
-                const uint32_t parsed = ParseConfigMask(ConfigRootRef());
+                uint32_t parsed = ParseConfigMask(ConfigRootRef());
+#if !ULRE_ENABLE_DEBUG_BRIDGE
+                parsed &= ~(Bit(Channel::DebugBridge) | Bit(Channel::VkSync));
+#endif
+#if !ULRE_ENABLE_PROFILING
+                parsed &= ~(Bit(Channel::Perf) | Bit(Channel::ProfUI));
+#endif
 
                 // 开着的通道在日志里留一行，归档时能回看当时用的是哪份配置
                 if (parsed != 0)
@@ -436,6 +442,14 @@ namespace hgl::debug
 
     bool IsEnabled(Channel channel)
     {
+#if !ULRE_ENABLE_DEBUG_BRIDGE
+        if (channel == Channel::DebugBridge || channel == Channel::VkSync)
+            return false;
+#endif
+#if !ULRE_ENABLE_PROFILING
+        if (channel == Channel::Perf || channel == Channel::ProfUI)
+            return false;
+#endif
         const uint32_t bit = Bit(channel);
 
         if (OverrideKnownRef() & bit)

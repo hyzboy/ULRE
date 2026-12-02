@@ -59,6 +59,7 @@ namespace hgl::ecs
 
             // 派发真值：GPU 侧状态读不到时，这一条记录足以区分
             // "ICB 有命令但 flush 没发/发错偏移" 与 "flush 发了、问题在更下游"。
+#if ULRE_ENABLE_DEBUG_BRIDGE
             {
                 graph::FrameDebugger::DispatchTraceEntry trace{};
                 trace.timestamp_ms     = hgl::GetUptimeMs();
@@ -77,6 +78,7 @@ namespace hgl::ecs
                 trace.issued           = (slice_valid && cmd_count) ? 1u : 0u;
                 graph::FrameDebugger::RecordDispatchTrace(trace);
             }
+#endif
 
             if(!slice_valid)
             {
@@ -115,6 +117,7 @@ namespace hgl::ecs
         else
         {
             // 批未指向 ICB（未接管 / 被守卫拒）⇒ 本流一条命令都发不出去。
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::FrameDebugger::DispatchTraceEntry trace{};
             trace.timestamp_ms = hgl::GetUptimeMs();
             trace.stage        = static_cast<uint32_t>(
@@ -125,6 +128,7 @@ namespace hgl::ecs
             trace.has_icb      = 0u;
             trace.issued       = 0u;
             graph::FrameDebugger::RecordDispatchTrace(trace);
+#endif
         }
 
         // 重置间接绘制状态（命令序号累计到本批次已提交段）
@@ -224,6 +228,7 @@ namespace hgl::ecs
 
             // 阶段 1：本 pass 按流掩码展开出的流（无论后续是否 flush 都记录，
             // 用来区分 "pass 根本没跑到这条流" 与 "跑了但 flush 没发"）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
             {
                 graph::FrameDebugger::DispatchTraceEntry trace{};
                 trace.timestamp_ms = hgl::GetUptimeMs();
@@ -245,6 +250,7 @@ namespace hgl::ecs
                 }
                 graph::FrameDebugger::RecordDispatchTrace(trace);
             }
+#endif
 
             if (material_is_mesh && owner_batch && owner_batch->device)
             {

@@ -29,6 +29,47 @@ if (ULRE_DEBUG_ON(Batch))
 - 开关是**运行时**的，Release 同样有效。这是与 `LogVerbose` / `LogDebug` 的关键区别
   ——那两个在非 `_DEBUG` 下被 `CMCore/inc/hgl/log/Log.h` 展开成 `{}`，线上排障用不了。
 
+### 构建期剔除诊断功能
+
+`ULRE_DEBUG.toml` 控制运行时是否启用诊断；发行构建还可以从 CMake 关闭并移除对应实现：
+
+```powershell
+cmake -S . -B build-release `
+  -DULRE_ENABLE_DEBUG_BRIDGE=OFF `
+  -DULRE_ENABLE_PROFILING=OFF `
+  -DULRE_ENABLE_DEBUG_VIEW=OFF
+```
+
+- `ULRE_ENABLE_DEBUG_BRIDGE=OFF` 编译期移除 DebugBridge 服务、Buffer/Pass 快照、
+  RenderHealth、FrameDebugger 和同步追踪实现；`debugbridge` / `vksync` 通道不可重新打开，
+  对应捕获/检查调用点也会被预处理剔除。**Debug View 不受此开关影响**（见下条）。
+- `ULRE_ENABLE_DEBUG_VIEW=OFF` 编译期移除 Debug View 全部实现：`DebugViewController`、
+  `DebugViewPass`、`ViewModeSystem`（ECS）、`DebugViewState`（Vulkan）与
+  `DebugViewRecipe`（ShaderMaterialData）；Alt+1 属性视图与 Alt+2 Meshlet/CullIdentity
+  视图一并关闭。`DebugViewMode.h` 枚举词汇表始终编译（材质域合同依赖它）。
+  该开关**独立于** `ULRE_ENABLE_DEBUG_BRIDGE`：Bridge 关闭时 Debug View 仍可用
+  （走 blit 直显路径，无捕获排队）；Debug View 关闭而 Bridge 开启时，
+  `set_debug_view` / `get_debug_view` / `set_offscreen_debug_view` RPC 返回
+  `{"valid":false,"error":"debug_view_disabled"}`，捕获 JSON 中视图名为 `"unavailable"`。
+- `ULRE_ENABLE_PROFILING=OFF` 编译期移除 GPU QueryProfiler、CPU FrameProfiler 与 Prof Overlay；
+  剩余 `FrameProfileSpan`/`FrameProfiler` API 编译为空操作。
+- 三项默认 `ON`，保留开发构建行为；关闭某项也会令其 `DebugChannel` 通道不可由 TOML 重新打开。
+- Vulkan validation/debug-utils 与其它独立运行时日志通道不受这三个选项影响。
+
+实现分布：DebugBridge 的服务、Capture/Snapshot、FrameDebugger、RenderHealth 与 SyncTrace 源文件由
+`src/Vulkan/CMakeLists.txt` 统一纳入；调用接线主要位于 `VKDeviceCreater.cpp`、
+`VKSwapchainRenderTarget.cpp`、`FramePassScheduler.cpp`、`WorldRenderRunner.cpp` 和
+`GPUCullSystem.cpp`。CPU profiling 位于 `inc/hgl/ecs/support/storage/FrameProfiler.h` /
+`src/ecs/support/storage/FrameProfiler.cpp` 与 `ProfOverlaySystem`；GPU profiling 位于
+`inc/hgl/vk/VKQueryProfiler.h` / `src/Vulkan/VKQueryProfiler.cpp` 及 Vulkan Pass/提交钩子。
+这些文件按构建选项从目标中剔除，相关调用点由同一宏包围；关闭 profiler 时 CPU span API 是内联空操作。
+Debug View 源文件由 `src/ecs/CMakeLists.txt`、`src/Vulkan/CMakeLists.txt` 与
+`src/ShaderMaterialData/CMakeLists.txt` 按 `ULRE_ENABLE_DEBUG_VIEW` 剔除；
+`DebugViewPass` 内部的捕获排队调用另由 `ULRE_ENABLE_DEBUG_BRIDGE` 包围。
+独立诊断示例 `example/Debug/RenderDiagnosticsFixture` 与 `example/Cull/CullAcceptanceFixture`
+需要 DebugBridge 与 Debug View **同时开启**才加入；普通示例中的
+捕获测试与 GPU profiler benchmark 则按相同宏编译成无诊断路径。
+
 ## 3. 通道表
 
 | 令牌 | 枚举 | 归类 | 覆盖内容 |

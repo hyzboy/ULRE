@@ -3,10 +3,14 @@
 #include<hgl/vk/FrameDebugger.h>
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/DebugSnapshotQueue.h>
+#if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
+#endif
 #include<hgl/vk/VKSyncTrace.h>
+#if ULRE_ENABLE_DEBUG_VIEW
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/mtl/DebugViewMode.h>
+#endif
 #include<hgl/ecs/support/cull/CullDiagnosticController.h>
 #include<hgl/ecs/support/cull/CullDiagnosticComparator.h>
 #include<hgl/ecs/support/cull/CullAcceptanceRunner.h>
@@ -22,6 +26,7 @@ namespace hgl::graph
 #ifdef _WIN32
 static nlohmann::json MakeMetricsJSON()
 {
+#if ULRE_ENABLE_PROFILING
     GpuQueryProfiler *profiler=GpuQueryProfiler::GetActive();
     if(!profiler) return nlohmann::json{{"valid",false}};
     GpuQueryProfiler::FrameMetric frame;
@@ -62,11 +67,18 @@ static nlohmann::json MakeMetricsJSON()
         {"stats_supported",profiler->IsStatsSupported()},
         {"passes",passes},
         {"cpu_profile",cpu_profile}};
+#else
+    return nlohmann::json{{"valid",false},{"error","profiling_disabled"}};
+#endif
 }
 
 static nlohmann::json MakeDebugViewJSON()
 {
+#if ULRE_ENABLE_DEBUG_VIEW
     return debug_bridge::DebugJsonFromText(DebugViewState::GetStatusJSON());
+#else
+    return nlohmann::json{{"valid",false},{"error","debug_view_disabled"}};
+#endif
 }
 
 static nlohmann::json MakeCameraViewportJSON()
@@ -79,6 +91,7 @@ static nlohmann::json MakeCameraViewportJSON()
 
 static nlohmann::json SetDebugViewFromRequest(const char *mode_name)
 {
+#if ULRE_ENABLE_DEBUG_VIEW
     hgl::graph::mtl::DebugViewMode mode;
 
     if(!hgl::graph::mtl::ParseDebugViewMode(mode_name,mode))
@@ -86,6 +99,10 @@ static nlohmann::json SetDebugViewFromRequest(const char *mode_name)
 
     DebugViewState::RequestMode(mode);
     return MakeDebugViewJSON();
+#else
+    (void)mode_name;
+    return nlohmann::json{{"valid",false},{"error","debug_view_disabled"}};
+#endif
 }
 
 static hgl::ecs::CullDiagnosticController &GetCullDiagnosticController()
@@ -1449,6 +1466,7 @@ bool DebugBridgeServer::Execute()
             result=MakeDebugViewJSON();
         else if(method=="set_offscreen_debug_view")
         {
+#if ULRE_ENABLE_DEBUG_VIEW
             hgl::graph::mtl::DebugViewMode view_mode;
             if(!hgl::graph::mtl::ParseDebugViewMode(mode.c_str(),view_mode))
                 result=nlohmann::json{{"valid",false},{"error","unknown_debug_view_mode"}};
@@ -1457,6 +1475,9 @@ bool DebugBridgeServer::Execute()
                 DebugViewState::RequestMode(view_mode);
                 result=MakeDebugViewJSON();
             }
+#else
+            result=nlohmann::json{{"valid",false},{"error","debug_view_disabled"}};
+#endif
         }
         else if(method=="get_offscreen_debug_view")
             result=MakeDebugViewJSON();

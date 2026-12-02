@@ -3,10 +3,14 @@
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSwapchain.h>
+#if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
+#endif
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/DebugSnapshotGPU.h>
+#endif
 #include<hgl/common/DebugChannel.h>
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
@@ -25,6 +29,7 @@ SwapchainRenderTarget::SwapchainRenderTarget(
     , current_slot(0)
     , acquired_image(0)
 {
+#if ULRE_ENABLE_DEBUG_BRIDGE
     if(ULRE_DEBUG_ON(DebugBridge) && swapchain && swapchain->image_count>0 && swapchain->sc_image)
     {
         Texture2D *color=swapchain->sc_image[0].color;
@@ -33,6 +38,7 @@ SwapchainRenderTarget::SwapchainRenderTarget(
             color && (color->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
             depth && (depth->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
     }
+#endif
     present_info.waitSemaphoreCount = 0;
     present_info.pWaitSemaphores    = nullptr;
     present_info.swapchainCount     = 1;
@@ -75,8 +81,10 @@ Semaphore *SwapchainRenderTarget::EnsureMainLane()
 
 SwapchainRenderTarget::~SwapchainRenderTarget()
 {
+#if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_target)
         DebugCaptureQueue::UnregisterTarget(debug_capture_target);
+#endif
     SAFE_CLEAR(main_lane);
 
     delete[] images_in_flight;
@@ -88,8 +96,10 @@ SwapchainRenderTarget::~SwapchainRenderTarget()
         {
             SAFE_CLEAR(sync_slots[i].image_available);
             SAFE_CLEAR(sync_slots[i].render_finished);
+#if ULRE_ENABLE_PROFILING
             if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
                 gp->ForgetSubmitQueue(sync_slots[i].queue);
+#endif
             SAFE_CLEAR(sync_slots[i].queue);
         }
         delete[] sync_slots;
@@ -103,8 +113,10 @@ bool SwapchainRenderTarget::NextFrame()
 {
     if(fatal_sync_error)
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
             DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
+#endif
         if(frame_submission_failed)
             frame_submission_failed(this,debug_capture_frame);
         return false;
@@ -145,9 +157,11 @@ bool SwapchainRenderTarget::NextFrame()
         VK_NULL_HANDLE,
         &acquired_image);
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
     SyncTrace::OnBoundary(
         SyncBoundaryKind::Acquire,
         result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
+#endif
 
     if (result == VK_ERROR_OUT_OF_DATE_KHR)
     {
@@ -203,16 +217,20 @@ bool SwapchainRenderTarget::NextFrame()
     // 5. 颜色读回窗口开启：本帧这张 image 已是「已 acquire、未 present」
     //    （Submit 收尾时关闭；见 SwapchainRenderTarget::SetInFrameReadbackHook）
     acquire_window_open = true;
+#if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_target)
         DebugCaptureQueue::BeginFrame(debug_capture_target,++debug_capture_frame);
+#endif
 
     return true;
 }
 
 void SwapchainRenderTarget::RecordCaptureCamera(const CameraInfo *camera)
 {
+#if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_target && acquire_window_open)
         DebugCaptureQueue::RecordCamera(debug_capture_target,camera);
+#endif
 }
 
 bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count)
@@ -230,8 +248,10 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         LogError("[WSI] Submit rejected without a valid acquired image slot=%u image=%u slot_count=%u image_count=%u acquired=%d",
                  current_slot,acquired_image,slot_count,swapchain?swapchain->image_count:0,
                  acquire_window_open?1:0);
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
             DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
+#endif
         if(frame_submission_failed)
             frame_submission_failed(this,debug_capture_frame);
         return false;
@@ -240,8 +260,10 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     {
         LogError("[WSI] Submit rejected null extra-wait list count=%u slot=%u image=%u",
                  extra_wait_count,current_slot,acquired_image);
+#if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
             DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
+#endif
         if(frame_submission_failed)
             frame_submission_failed(this,debug_capture_frame);
         return false;
@@ -296,9 +318,11 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
                  current_slot, acquired_image);
         acquire_window_open = false;
         // P2：提交失败 ⇒ 快照成员显式失败并立即释放 staging（命令从未执行）。
+#if ULRE_ENABLE_DEBUG_BRIDGE
         DebugSnapshotGPU::OnSubmit(image?image->cmd_buf:nullptr,slot.queue,false);
         if(debug_capture_target)
             DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
+#endif
         if(frame_submission_failed)
             frame_submission_failed(this,debug_capture_frame);
         return false;
@@ -309,8 +333,11 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     queue_submit_status = SyncSubmitStatus::Submitted;
 
     // P2：绑定真实提交证据（提交序号+栅栏下标）；完成证明前绝不释放 staging。
+#if ULRE_ENABLE_DEBUG_BRIDGE
     DebugSnapshotGPU::OnSubmit(image->cmd_buf,slot.queue,true);
+#endif
 
+#if ULRE_ENABLE_PROFILING
     // GPU 查询：本帧已提交 = 帧边界（fence 环位供将来按帧等待；内部随即做一次
     // 非阻塞回收，早完成的帧更早进历史）
     if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
@@ -318,9 +345,12 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         gp->SetSubmitQueue(slot.queue);
         gp->FrameSubmitted(slot.queue->GetLastSubmittedFenceIndex());
     }
+#endif
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_target)
         DebugCaptureQueue::Process(this,debug_capture_target,debug_capture_frame);
+#endif
     if(frame_submitted)
         frame_submitted(this,debug_capture_frame);
 

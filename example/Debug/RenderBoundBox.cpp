@@ -35,7 +35,9 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
+#if ULRE_ENABLE_PROFILING
 #include<hgl/ecs/support/debug/ProfOverlaySystem.h>
+#endif
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKTextureReadback.h>
@@ -532,9 +534,11 @@ public:
 
         if(!InitCamera())
             return false;
+#if ULRE_ENABLE_PROFILING
         if (selfcheck)
             if (auto overlay = ecs_context->GetSystem<ProfOverlaySystem>())
                 overlay->Disable();
+#endif
 
         return true;
     }

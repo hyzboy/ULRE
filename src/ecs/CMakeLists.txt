@@ -476,6 +476,28 @@ if(NOT _core_src_count EQUAL _core_src_found)
         "（清单路径必须相对于 src/ecs 且与实际文件一致）")
 endif()
 
+# Optional diagnostic implementations are removed only after the exhaustive
+# source-manifest check, so the inventory remains authoritative in every build.
+if(NOT ULRE_ENABLE_PROFILING)
+    list(REMOVE_ITEM ECS_CORE_SOURCES_ABS
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/storage/FrameProfiler.cpp")
+    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ProfOverlaySystem.cpp")
+endif()
+
+# DebugView 是独立功能开关：与 DebugBridge 解耦，OFF 时整套调试视图
+# （pass/controller/热键系统）不参与编译，ON 时即使 BRIDGE=OFF 也可用。
+if(NOT ULRE_ENABLE_DEBUG_VIEW)
+    list(REMOVE_ITEM ECS_CORE_SOURCES_ABS
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewController.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewPass.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ViewModeSystem.cpp")
+    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewController.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewPass.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ViewModeSystem.cpp")
+endif()
+
 # Core：零图形依赖的内核。
 add_cm_library(ULRE.ECS.Core "ULRE" ${ECS_INCLUDE_PATH}
     ${ECS_CORE_SOURCES_ABS} ${ECS_CORE_HEADERS_ABS})
@@ -576,22 +598,27 @@ set_target_properties(TestHeadlessGameplayWorld PROPERTIES FOLDER "ULRE/Tests/EC
 
 add_ecs_test(TestTransformFlatStorage tests/TestTransformFlatStorage.cpp)
 
-add_ecs_test(TestFrameDebugger tests/TestFrameDebugger.cpp)
-# 批次D：多附件同帧捕获（组事务）CPU 侧验收：逐附件能力、身份、预算、重建、JSON 合同
-add_ecs_test(TestCaptureGroup tests/TestCaptureGroup.cpp)
-add_ecs_test(TestDebugBridgeLifecycle tests/TestDebugBridgeLifecycle.cpp)
-# 该测试直接包含 DebugBridgeProtocol.h（→ CMUtil JsonTool.h → nlohmann/json.hpp），
-# 与根 CMakeLists 的 toml11/nlohmann_json 显式认领惯例一致，须自行链接 nlohmann_json。
-target_link_libraries(TestDebugBridgeLifecycle PRIVATE nlohmann_json::nlohmann_json)
-# P1：按 Pass 边界的 Buffer 快照 CPU 状态机合同（校验矩阵/预算/生命周期/manifest）
-add_ecs_test(TestBufferSnapshotQueue tests/TestBufferSnapshotQueue.cpp)
-# P2：按 Pass 边界的 Buffer 快照 GPU 验收（真实设备拷贝/完成证明/退休；无 GPU 时跳过）
-add_ecs_test(TestBufferSnapshotGPU tests/TestBufferSnapshotGPU.cpp)
-add_ecs_test(TestDebugViewLifecycle tests/TestDebugViewLifecycle.cpp)
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    add_ecs_test(TestFrameDebugger tests/TestFrameDebugger.cpp)
+    # 多附件同帧捕获（组事务）与 DebugBridge 生命周期合同。
+    add_ecs_test(TestCaptureGroup tests/TestCaptureGroup.cpp)
+    add_ecs_test(TestDebugBridgeLifecycle tests/TestDebugBridgeLifecycle.cpp)
+    target_link_libraries(TestDebugBridgeLifecycle PRIVATE nlohmann_json::nlohmann_json)
+    add_ecs_test(TestBufferSnapshotQueue tests/TestBufferSnapshotQueue.cpp)
+    add_ecs_test(TestBufferSnapshotGPU tests/TestBufferSnapshotGPU.cpp)
+endif()
+
+if(ULRE_ENABLE_DEBUG_VIEW)
+    add_ecs_test(TestDebugViewLifecycle tests/TestDebugViewLifecycle.cpp)
+endif()
 
 add_ecs_test(TestCSMIncrementalPass tests/TestCSMIncrementalPass.cpp)
-add_ecs_test(TestFramePassScheduler tests/TestFramePassScheduler.cpp)
-add_ecs_test(TestSyncTrace tests/TestSyncTrace.cpp)
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    add_ecs_test(TestFramePassScheduler tests/TestFramePassScheduler.cpp)
+endif()
+if(ULRE_ENABLE_DEBUG_BRIDGE AND ULRE_ENABLE_PROFILING)
+    add_ecs_test(TestSyncTrace tests/TestSyncTrace.cpp)
+endif()
 add_ecs_test(TestCullOutputStreamContract tests/TestCullOutputStreamContract.cpp)
 add_ecs_test(TestGraphicsContextShutdownCallbacks tests/TestGraphicsContextShutdownCallbacks.cpp)
 
@@ -916,24 +943,29 @@ if(BUILD_TESTING)
         TestHZBDiagnosticHistoryGate
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
 
-    add_test(NAME TestFrameDebugger COMMAND TestFrameDebugger
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(TestFrameDebugger PROPERTIES LABELS "debug;capture")
-    add_test(NAME TestCaptureGroup COMMAND TestCaptureGroup
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(TestCaptureGroup PROPERTIES LABELS "debug;capture" TIMEOUT 60)
-    add_test(NAME TestBufferSnapshotQueue COMMAND TestBufferSnapshotQueue
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(TestBufferSnapshotQueue PROPERTIES LABELS "debug;capture;snapshot" TIMEOUT 60)
-    add_test(NAME TestBufferSnapshotGPU COMMAND TestBufferSnapshotGPU
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(TestBufferSnapshotGPU PROPERTIES LABELS "debug;capture;snapshot;gpu" TIMEOUT 120)
-    add_test(NAME TestDebugBridgeLifecycle COMMAND TestDebugBridgeLifecycle
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(TestDebugBridgeLifecycle PROPERTIES LABELS "debug;bridge" TIMEOUT 20)
-    add_test(NAME TestDebugViewLifecycle COMMAND TestDebugViewLifecycle
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(TestDebugViewLifecycle PROPERTIES LABELS "debug;view")
+    if(ULRE_ENABLE_DEBUG_BRIDGE)
+        add_test(NAME TestFrameDebugger COMMAND TestFrameDebugger
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(TestFrameDebugger PROPERTIES LABELS "debug;capture")
+        add_test(NAME TestCaptureGroup COMMAND TestCaptureGroup
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(TestCaptureGroup PROPERTIES LABELS "debug;capture" TIMEOUT 60)
+        add_test(NAME TestBufferSnapshotQueue COMMAND TestBufferSnapshotQueue
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(TestBufferSnapshotQueue PROPERTIES LABELS "debug;capture;snapshot" TIMEOUT 60)
+        add_test(NAME TestBufferSnapshotGPU COMMAND TestBufferSnapshotGPU
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(TestBufferSnapshotGPU PROPERTIES LABELS "debug;capture;snapshot;gpu" TIMEOUT 120)
+        add_test(NAME TestDebugBridgeLifecycle COMMAND TestDebugBridgeLifecycle
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(TestDebugBridgeLifecycle PROPERTIES LABELS "debug;bridge" TIMEOUT 20)
+    endif()
+
+    if(ULRE_ENABLE_DEBUG_VIEW)
+        add_test(NAME TestDebugViewLifecycle COMMAND TestDebugViewLifecycle
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(TestDebugViewLifecycle PROPERTIES LABELS "debug;view")
+    endif()
 
     add_test(
         NAME TestTransformFlatStorage
@@ -952,21 +984,25 @@ if(BUILD_TESTING)
         TestCSMIncrementalPass
         PROPERTIES LABELS "csm;pass")
 
-    add_test(
-        NAME TestFramePassScheduler
-        COMMAND TestFramePassScheduler
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestFramePassScheduler
-        PROPERTIES LABELS "ecs;render;synchronization" TIMEOUT 30)
+    if(ULRE_ENABLE_DEBUG_BRIDGE)
+        add_test(
+            NAME TestFramePassScheduler
+            COMMAND TestFramePassScheduler
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestFramePassScheduler
+            PROPERTIES LABELS "ecs;render;synchronization" TIMEOUT 30)
+    endif()
 
-    add_test(
-        NAME TestSyncTrace
-        COMMAND TestSyncTrace
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestSyncTrace
-        PROPERTIES LABELS "ecs;render;synchronization;diagnostic" TIMEOUT 60)
+    if(ULRE_ENABLE_DEBUG_BRIDGE AND ULRE_ENABLE_PROFILING)
+        add_test(
+            NAME TestSyncTrace
+            COMMAND TestSyncTrace
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestSyncTrace
+            PROPERTIES LABELS "ecs;render;synchronization;diagnostic" TIMEOUT 60)
+    endif()
 
     add_test(
         NAME TestSyncPlan

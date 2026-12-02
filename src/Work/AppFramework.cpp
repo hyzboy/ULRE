@@ -20,8 +20,10 @@
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
 #include <hgl/graph/asset/AssetSourceMount.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugBridgeServer.h>
 #include <hgl/vk/DebugCaptureQueue.h>
+#endif
 
 namespace hgl
 {
@@ -71,8 +73,10 @@ namespace hgl
     {
         GLogDebug("================ AppFramework Destructor Start ================");
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::DebugBridgeServer::StopActive();
         graph::DebugCaptureQueue::ResetAllTargets();
+#endif
 
         if (graphics_context)
             graphics_context->StopAsyncProducers();

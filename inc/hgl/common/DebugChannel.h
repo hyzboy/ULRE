@@ -25,8 +25,8 @@
 // 查找顺序（找到第一个即用）：当前工作目录 → 可执行程序目录 →
 // 由这两处逐级向上（最多 64 级）。文件不存在 / 解析失败 ⇒ 全关。
 //
-// 注意：开关是**运行时**的，Release 构建同样有效（这是与 LogVerbose / LogDebug
-//       的关键区别——那两个在非 _DEBUG 下被编译掉，无法用于线上排障）。
+// 注意：通道开关是**运行时**的，Release 构建同样有效；若 CMake 将对应构建功能关闭，
+//       DebugBridge / Perf / ProfUI 通道会被编译期强制禁用。
 //
 // 本头只放**类型与声明**：找文件 / 读文件 / 解析 TOML / 告警的实现全部在
 // src/Vulkan/Debug/DebugChannel.cpp（唯一 TU）。因此诊断点所在的 TU 不必再
@@ -35,6 +35,7 @@
 
 #include<cstdint>
 
+#include<hgl/common/BuildFeatures.h>
 #include<hgl/type/String.h>
 
 namespace hgl::debug
@@ -99,6 +100,18 @@ namespace hgl::debug
     /// 通道是否打开。判定本身只是读一个 static 掩码，无系统调用。
     bool IsEnabled(Channel channel);
 
+    template<Channel channel>
+    inline bool IsBuildEnabled()
+    {
+        if constexpr ((channel == Channel::DebugBridge || channel == Channel::VkSync)
+                      && !ULRE_ENABLE_DEBUG_BRIDGE)
+            return false;
+        if constexpr ((channel == Channel::Perf || channel == Channel::ProfUI)
+                      && !ULRE_ENABLE_PROFILING)
+            return false;
+        return IsEnabled(channel);
+    }
+
     /// 程序内强制覆盖（测试用）：SetEnabled 后该通道不再看配置文件
     void SetEnabled(Channel channel, bool enabled);
 
@@ -123,4 +136,4 @@ namespace hgl::debug
  * 拼字符串——判定本身只是读一个 static 掩码，但真正的开销在参数准备上，
  * 所以宏形式（先判定、后求值）比先组串再判断更省。
  */
-#define ULRE_DEBUG_ON(channel)  (::hgl::debug::IsEnabled(::hgl::debug::Channel::channel))
+#define ULRE_DEBUG_ON(channel)  (::hgl::debug::IsBuildEnabled<::hgl::debug::Channel::channel>())

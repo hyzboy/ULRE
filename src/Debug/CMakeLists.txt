@@ -17,7 +17,8 @@
 
 SET(DEBUG_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/common)
 
-SET(DEBUG_FILES ${DEBUG_INCLUDE_PATH}/DebugChannel.h
+SET(DEBUG_FILES ${DEBUG_INCLUDE_PATH}/BuildFeatures.h
+                ${DEBUG_INCLUDE_PATH}/DebugChannel.h
                 DebugChannel.cpp)
 
 SOURCE_GROUP("Debug" FILES ${DEBUG_FILES})

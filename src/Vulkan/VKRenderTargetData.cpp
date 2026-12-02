@@ -5,7 +5,9 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKCommandBuffer.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugSnapshotGPU.h>
+#endif
 #include<hgl/log/Log.h>
 
 namespace hgl::graph{
@@ -34,7 +36,9 @@ bool RenderTargetData::Submit(const SemaphoreSubmit *extra_waits,const uint32_t 
     bool ok = queue->Submit(cmd_buf, waits, wait_count, lane ? &signal_item : nullptr, lane ? 1u : 0u);
     // P3：离屏/CSM 级联的真实独立提交——把本命令缓冲上录制的快照成员绑定到真实
     // queue/提交序列/栅栏证据（失败则成员显式失败）。无快照成员时零开销。
+#if ULRE_ENABLE_DEBUG_BRIDGE
     DebugSnapshotGPU::OnSubmit(cmd_buf, queue, ok);
+#endif
     return ok;
 }
 

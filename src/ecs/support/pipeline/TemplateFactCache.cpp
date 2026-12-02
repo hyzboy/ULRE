@@ -1,7 +1,9 @@
 #include <hgl/ecs/support/pipeline/TemplateFactCache.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/RenderHealthLedger.h>
+#endif
 
 namespace hgl::ecs
 {
@@ -85,7 +87,9 @@ namespace hgl::ecs
         const uint32_t reads = 1 + built.part_count;
         if (out_vram_reads)
             *out_vram_reads += reads;
+#if ULRE_ENABLE_DEBUG_BRIDGE
         graph::RenderHealthLedger::ReportVRAMReadback("BatchPhase", reads, "TemplateFactCache ModelPartRow PCIe read");
+#endif
 
         Facts &slot = facts[template_id];
         slot = std::move(built);

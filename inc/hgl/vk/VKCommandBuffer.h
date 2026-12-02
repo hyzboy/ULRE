@@ -3,7 +3,10 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/pipeline/VKComputePipeline.h>
+#include<hgl/common/BuildFeatures.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
+#endif
 #include<hgl/common/ShaderStageDef.h>   // kMeshFragment：push constant 的 stage 位
 #include<hgl/color/Color4f.h>
 #include<hgl/type/MemoryUtil.h>
@@ -67,11 +70,15 @@ public:
         {
             LogError("[CMD] vkEndCommandBuffer failed cmd=%p result=%d",
                      (void*)cmd_buf,static_cast<int>(result));
+#if ULRE_ENABLE_DEBUG_BRIDGE
             SyncTrace::OnCommandBufferEnd(false);
+#endif
             return(false);
         }
 
+#if ULRE_ENABLE_DEBUG_BRIDGE
         SyncTrace::OnCommandBufferEnd(true);
+#endif
         return(true);
     }
 

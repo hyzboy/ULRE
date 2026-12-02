@@ -23,7 +23,9 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/render/RenderContext.h>
+#if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/RenderHealthLedger.h>
+#endif
 #include <hgl/log/Log.h>
 
 namespace hgl::ecs
@@ -97,7 +99,9 @@ namespace hgl::ecs
             {
                 world->Runner().FrameCache().vram_readback_count += reads;
                 world->Runner().FrameCache().vram_readback_collect += reads;
+#if ULRE_ENABLE_DEBUG_BRIDGE
                 graph::RenderHealthLedger::ReportVRAMReadback("CollectPhase", reads, "ModelPartRow PCIe read");
+#endif
             }
 
             return true;
@@ -270,7 +274,9 @@ namespace hgl::ecs
 
             world->Runner().FrameCache().vram_readback_count += (1 + tpl_row->part_count);
             world->Runner().FrameCache().vram_readback_collect += (1 + tpl_row->part_count);
+#if ULRE_ENABLE_DEBUG_BRIDGE
             graph::RenderHealthLedger::ReportVRAMReadback("CollectPhase", 1 + tpl_row->part_count, "EnsurePrimitiveModelTemplate ModelPartRow PCIe read");
+#endif
 
             return mat_table->RegisterBinding(binding);
         }

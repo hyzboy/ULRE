@@ -3,6 +3,7 @@
 #include<cstdint>
 #include<vector>
 
+#include<hgl/common/BuildFeatures.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/type/String.h>
@@ -83,6 +84,7 @@ namespace hgl::ecs
     constexpr uint32_t kFrameProfileSlotCount  = static_cast<uint32_t>(FrameProfileSlot::Count);
     constexpr uint32_t kFrameProfileCountCount = static_cast<uint32_t>(FrameProfileCount::Count);
 
+#if ULRE_ENABLE_PROFILING
     /// 槽名（空表项返回 "?"；供报表打印，**不要**在每帧热路径调用）
     const char * GetFrameProfileSlotName(FrameProfileSlot slot);
     const char * GetFrameProfileCountName(FrameProfileCount slot);
@@ -181,4 +183,47 @@ namespace hgl::ecs
         FrameProfileSpan(const FrameProfileSpan &) = delete;
         FrameProfileSpan & operator=(const FrameProfileSpan &) = delete;
     };
+#else
+    inline const char *GetFrameProfileSlotName(FrameProfileSlot) { return "?"; }
+    inline const char *GetFrameProfileCountName(FrameProfileCount) { return "?"; }
+
+    struct FrameProfiler
+    {
+        static void SetEnabled(bool) {}
+        static bool IsEnabled() { return false; }
+        static void Add(FrameProfileSlot, uint64_t) {}
+        static void Count(FrameProfileCount, uint64_t = 1) {}
+        static uint64_t GetUs(FrameProfileSlot) { return 0; }
+        static uint64_t GetCount(FrameProfileCount) { return 0; }
+        static void Reset() {}
+        static uint64_t SumUs() { return 0; }
+        static uint64_t SampleCount() { return 0; }
+        static void CountSample() {}
+        static void DropSample() {}
+        static uint64_t DroppedSamples() { return 0; }
+    };
+
+    struct SystemProfileEntry
+    {
+        AnsiString name;
+        AnsiString module;
+        uint32_t phase = 0;
+        uint64_t us = 0;
+        uint64_t calls = 0;
+    };
+
+    struct SystemProfiler
+    {
+        static void Add(const AnsiString &, const AnsiString &, uint32_t, uint64_t) {}
+        static void Snapshot(std::vector<SystemProfileEntry> &out) { out.clear(); }
+        static void Reset() {}
+    };
+
+    struct FrameProfileSpan
+    {
+        explicit FrameProfileSpan(FrameProfileSlot) {}
+        FrameProfileSpan(const FrameProfileSpan &) = delete;
+        FrameProfileSpan & operator=(const FrameProfileSpan &) = delete;
+    };
+#endif
 }//namespace hgl::ecs

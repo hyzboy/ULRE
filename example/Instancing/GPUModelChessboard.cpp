@@ -53,10 +53,16 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
+#if ULRE_ENABLE_DEBUG_VIEW
 #include<hgl/ecs/support/debug/DebugViewController.h>
+#endif
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
+#endif
 
 #include"../Shared/ExampleAppBase.h"
 
@@ -183,6 +189,7 @@ private:
 
     /// 稳定帧 GPU 基准输出：对 `GpuQueryProfiler` 历史里最近 `hzb_bench_sample`
     /// 帧按 pass 名求均值。行格式稳定供 `tools/hzb-acceptance/bench.py` 解析。
+#if ULRE_ENABLE_PROFILING
     bool PrintHZBBench()
     {
         GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
@@ -268,6 +275,13 @@ private:
         fflush(stdout);
         return true;
     }
+#else
+    bool PrintHZBBench()
+    {
+        GLogWarning(u8"[HZB_BENCH] unavailable: ULRE_ENABLE_PROFILING=OFF");
+        return true;
+    }
+#endif
 
     bool InitMaterial()
     {
@@ -493,10 +507,12 @@ private:
                     fflush(stdout);
                     return false;
                 }
+#if ULRE_ENABLE_PROFILING
                 if (const char * sample = getenv("CB_HZB_BENCH_SAMPLE"))
                     hzb_bench_sample = (uint32_t)atoi(sample);
                 if (hzb_bench_sample < 1 || hzb_bench_sample > GpuQueryProfiler::kHistoryFrames)
                     hzb_bench_sample = GpuQueryProfiler::kHistoryFrames;
+#endif
             }
         }
 
@@ -547,6 +563,7 @@ public:
         // CB_FRAMES 自动运行中切视图；这里按环境变量请求一次独立离屏视图。
         if (const char * debug_view = getenv("CB_DEBUG_VIEW"))
         {
+#if ULRE_ENABLE_DEBUG_VIEW
             graph::mtl::DebugViewMode mode = graph::mtl::DebugViewMode::Off;
             if (!graph::mtl::ParseDebugViewMode(debug_view, mode))
             {
@@ -565,6 +582,12 @@ public:
             printf("[GPUModelChessboard] CB_DEBUG_VIEW=%s\n",
                    graph::mtl::GetDebugViewModeName(mode));
             fflush(stdout);
+#else
+            GLogError(u8"CB_DEBUG_VIEW is unavailable when ULRE_ENABLE_DEBUG_VIEW=OFF");
+#endif
+#if !ULRE_ENABLE_DEBUG_VIEW
+            return false;
+#endif
         }
 
         return true;
