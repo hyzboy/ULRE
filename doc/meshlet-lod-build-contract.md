@@ -122,14 +122,15 @@ cluster_leaf_ids    # uint32[leaf_count]                  原始表面叶 cluste
 `cluster_links` 按 §7.1「或并入描述符」合并进 `ClusterRecord`，不单独成段。
 
 4. **旧段废止**：`meshlets`、`meshlet_vertices`、`meshlet_triangles`、`meshlet_bounds` 不再写出，也不再读取（§7.3.1 不走历史读取路径）。
-5. `GeometryHeader.version`：新写出为 **2**。读取端接受 1 与 2：
-   - `version == 2` → 必须存在完整的 8 个 cluster 段（若声明有 cluster 数据），按 §6 全量校验后发布。
-   - `version == 1` → 仅读取基础几何（header/AttributeMeta/BoundingVolumes/attributes/indices），**忽略任何旧 meshlet 段**并输出一条明确的「旧格式，请用 GLTFConvert 重新转换」警告；该 Geometry 退化为 Direct 路径渲染。
-     > 这是本文件相对设计文档 §7.3.8 的**唯一有意偏离**并在此记录理由：`res/model/MedievalVillage/` 下的
-     > `Balcony_Cross_Corner.geometry`、`Roof_Tower_RoundTiles.geometry` 两个资产**没有对应 glTF 源文件**
-     > （源已丢失），无法重新转换；若按「非当前契约一律拒绝」处理会使这两个资产直接不可渲染。
-     > 偏离不引入任何“历史 meshlet 数据读取路径”，旧 meshlet 段一律忽略。
-   - 其它版本 → 拒绝加载并提示重新转换。
+5. `GeometryHeader`：`version` 恒为**当前版本 3**，末尾新增 `flags`（u8，bit0 = 本文件带
+   `cluster_*` 八段，其余位必须为 0）。读取端**只接受** `version == 3`：
+   - `flags bit0 == 1` → 必须存在完整的 8 个 cluster 段，按 §6 全量校验后发布；缺段由逐段读取拒绝。
+   - `flags bit0 == 0` → 合法（非三角形图元、`--no-meshlet`）：只读基础几何走 Direct 路径；
+     若同时出现 `cluster_header` 段则**拒绝加载**（声明与段不一致）。
+   - `version ∈ {1, 2}` 或未知版本 → 拒绝并提示「用 GLTFConvert 重新转换」。
+     > R7 之前这里曾允许 v1 并「忽略旧 meshlet 段」；MedievalVillage 的源已从
+     > `G:\itch.io\quaternius\Medieval Village MegaKit[Standard]` 恢复并重转，
+     > 因此不再保留任何历史读取路径（旧 `meshlets`/`meshlet_*` 段既不写也不读）。
 
 ### 3.2 `cluster_header`（64 字节）
 
@@ -514,13 +515,43 @@ DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lo
   `lod_leafonly passed`、`lod_build passed levels=6 clusters=46 groups=6`、`lod_trim passed dropped=5/23`、
   `lod_bad_reduction rejected`。
 
-### 9.4 阶段 C/D 迁移规程
+### 9.4 已执行的迁移（R7，2026-12-02）
 
-每个资产族单条命令（保留图像导出，勿加 `--no-images`），随后重跑对应演示自检以重生 golden：
+R7 只统一**格式**，不引入粗层：全部使用中的资产以「仅叶 v2/v3」重转，语义与迁移前等价。
+带真实 DAG 的烘焙留给阶段 F（需要实跑渲染器做画面验收）。
+
+命令（每族一次，输出目录就是既有资产目录，纹理产物因此不被覆盖）：
 
 ```
-GLTFConvert --meshlet --cluster-lod --lod-depth=6 --lod-reduction=0.5 --lod-error=<auto|阈值> res/model/<族>/<源> res/<族>.StaticMesh
+GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-images <源> <目标目录>
 ```
 
-`DamagedHelmet` 迁移时须先确认 ORM 重打包产物由转换器管线自动重建，或在迁移后手工恢复
-`DamagedHelmet.ORM.png` / `.Tex2D` 与 `material_data.toml`。
+| 资产族 | 源 | 文件数 | 结果 |
+|---|---|---|---|
+| DamagedHelmet | `res/model/DamagedHelmet/glTF/DamagedHelmet.gltf` | 1 | 246 leaf cluster / 15452 tri；**保留手工 ORM**（转换后恢复 ORM recipe） |
+| FlightHelmet | `res/model/FlightHelmet/glTF/FlightHelmet.gltf` | 6 | 214/276/89/248/245/9 leaf cluster |
+| ABeautifulGame | `res/model/Chess/ABeautifulGame.glb` | 15 | 24–1936 leaf cluster，文件名/数量与既有资产一致 |
+| vulkan_logo | `res/model/vulkan_logo/scene.gltf` | 1 | 138 leaf cluster |
+| MedievalVillage | `G:\itch.io\quaternius\Medieval Village MegaKit[Standard]\glTF` | 2 源 → 5 文件 | Balcony 8 cluster；Roof_Tower 按材质拆成 `.0`–`.3`（合计 idx 12072，与原合并版一致） |
+
+校验口径（每个文件都跑过）：`version == 3`、`flags == 1`、`max_depth == 0`、
+`cluster_count == leaf_count`、§6 全部结构规则、`vertexCount/indexCount` 与 v1 相同、
+`indices` 段逐字节相同。
+
+注意事项（已按此执行）：
+1. **不要加图像导出**：`--no-images` 避免覆盖手工纹理产物；`DamagedHelmet` 转换后必须把
+   `GLTF.DamagedHelmet.Material_MR.recipe.toml` 恢复成引用 `DamagedHelmet.ORM.Tex2D` 的版本。
+2. **MedievalVillage 需要 staging**：源 glTF 的 image URI 是裸文件名，而纹理在 `..\Textures\`；
+   转换前把引用到的 `T_*.png` 平铺复制到 glTF 同目录。`T_MetalOrnaments_*.png` 在源包里本就不存在。
+3. **Roof_Tower_RoundTiles 会拆分**：转换器按材质 primitive 输出 4 个 geometry，manifest 由 1 条变为 4 条；
+   第 0 条沿用原 id，其余为新 id。
+4. **`.geometry/.model/.Tex2D` 是被 `.gitignore` 排除的构建产物**：res 子模块里提交的是
+   `*.json`（boundsTable）、`*.recipe.toml`、`*.material_data.toml` 与 `.asset_manifest.toml` 的 size/mtime。
+5. **材质产物不擅自升级**：`vulkan_logo` 与 `MedievalVillage` 不引入转换器新生成的
+   `*.recipe.toml` / `*.material_data.toml`（解析器会把 `.recipe.toml` 与旧 `.material` 视为同一逻辑材质），
+   避免未经图像验收的材质切换；纹理完整可用，留给阶段 F。
+
+遗留（明确未完成）：
+- `AssetManifestTool --check-only` 仍报 `新增 1`（`model/vulkan_logo/scene.staticmesh/scene` 的 `.model` 条目）
+  与 299 条「内容变化」（清单里本就没有内容哈希）。写回清单会给全仓引入大量哈希变更，故未在 R7 执行。
+- 图像/golden 验收（`GLTF_DamagedHelmet` 的 `HDH_SELFCHECK`、`GLTF_FlightHelmet`、Chess）需要实跑渲染器，尚未执行。
