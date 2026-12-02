@@ -128,6 +128,13 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
         return reject(ref.error ? ref.error : "参考 cut 失败");
     result.cpu_selected = ref_stats.selected_clusters;
     result.cpu_triangles = ref_stats.selected_triangles;
+    result.cpu_valid = ref_stats.valid;
+    result.closure_flips = ref_stats.closure_flips;
+    result.tri_leaf = ref_stats.tri_leaf;
+    result.tri_lowest = ref_stats.tri_lowest;
+    result.hole_leaves = ref_stats.hole_leaves;
+    result.duplicate_leaves = ref_stats.duplicate_leaves;
+    result.substitute_mismatches = ref_stats.substitute_mismatches;
 
     // ── GPU 侧缓冲（探针私有：CPUVisible 便于直接 map 回读；带 BDA 供 buffer_reference 访问）──
     constexpr VkBufferUsageFlags kUsage =

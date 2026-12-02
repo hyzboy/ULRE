@@ -4,6 +4,7 @@
 #include <hgl/graph/geo/ClusterSelectionBuilder.h>
 #include <hgl/graph/ssbo/ClusterSelectionRows.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
+#include <hgl/type/String.h>
 
 #include <cstdint>
 
@@ -29,6 +30,19 @@ namespace hgl::graph
         uint32_t leaf_selected = 0;       ///< 其中 refines == none（叶）的数量
         uint32_t coarse_selected = 0;     ///< 其中粗层数量
         uint32_t max_depth = 0;           ///< 选中集合里出现过的最大深度
+
+        // ── C3-1 追加（contract §4.2e）：覆盖与闭合指标，统一阈值路径同样填充 ──
+        uint64_t tri_leaf = 0;            ///< 全部叶 cluster 的三角形数（覆盖上限）
+        uint64_t tri_lowest = 0;          ///< 全部 terminal 组成员的三角形数（覆盖下限）
+        uint32_t closure_flips = 0;       ///< 单调闭包补真的组数（统一阈值必为 0）
+        uint32_t hole_leaves = 0;         ///< 合法替代：被替代成空组的成员数
+        uint32_t double_removals = 0;     ///< 合法替代：同一成员被重复移除
+        uint32_t double_additions = 0;    ///< 合法替代：同一粗 cluster 被重复加入
+        uint32_t duplicate_leaves = 0;    ///< double_removals + double_additions
+        uint32_t substitute_mismatches = 0;///< 替代活动集与 flat 规则不一致的 cluster 数
+        bool valid = false;               ///< 无空洞、无重复、无失配
+        AnsiString first_violation;       ///< 首个违规说明（空 = 无违规）
+        uint32_t violation_index = 0xFFFFFFFFu; ///< 违规相关的 group 下标
     };
 
     /// 单条选中判据（`T` = 世界误差阈值，与报告里的 `thr=` 同一单位）。
@@ -70,4 +84,83 @@ namespace hgl::graph
                                                 uint32_t gpu_count,
                                                 const ssbo::ClusterSelectedRow *reference_rows,
                                                 uint32_t reference_count);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // C3-1（contract §4.2e）：相机驱动的逐组判定 + 单调闭包 + 合法替代审计。
+    //
+    // 与离线 oracle（`src/Tools/GLTFConvert/lod/ClusterLodOracle.*`）**同语义、独立实现**：
+    // 引擎侧不得引用工具链头文件，两侧只在「同一 DAG + 同一相机下集合逐 ID 相等」上互相印证。
+    // 统一阈值路径（上面的 BuildClusterReferenceCut）不闭包即合法（§6.22）；
+    // 相机路径**必须**闭包，否则链上出现「粗端假、细端真」会同时留下空洞与重复覆盖。
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// 逐组像素判定所需的最小相机信息（不做任何矩阵求解，调用方负责取出 world 空间量）。
+    struct ClusterCameraParams
+    {
+        double eye[3] = { 0.0, 0.0, 0.0 };  ///< 世界空间视点
+        double scale = 1.0;                 ///< 几何局部 → 世界的一致缩放 s
+        double proj11 = 1.0;                ///< projection[1][1]（判定内部取绝对值）
+        double viewport_height = 1080.0;    ///< 视口高度（像素）
+        double near_plane = 0.01;           ///< 近裁剪面距离
+        float pixel_threshold = 1.0f;       ///< 目标像素误差
+        bool ortho = false;                 ///< 正交：去掉距离分母
+
+        /// 有限性与正性逐字段检查（§4.2e 表）；不合法时调用方必须拒绝选择而不是猜。
+        bool IsValid() const;
+
+        /// `|proj11| * viewport_height * 0.5`（半屏高像素 / 误差单位）。无效参数返回 0。
+        double PixelScale() const;
+    };
+
+    /// group 的派生索引：M(g)/R(g) 反向 CSR + 按 depth 由细到粗的组序。
+    /// 只从 `metas` 推导（不依赖 loader 填的 member 区间），闭包与替代审计共用。
+    struct ClusterGroupIndex
+    {
+        hgl::ValueArray<uint32_t> producer_offsets;  ///< group_count + 1，M(g) 桶界
+        hgl::ValueArray<uint32_t> producer_clusters; ///< owner_group == g 的 cluster 下标
+        hgl::ValueArray<uint32_t> consumer_offsets;  ///< group_count + 1，R(g) 桶界
+        hgl::ValueArray<uint32_t> consumer_clusters; ///< refined_group == g 的 cluster 下标
+        hgl::ValueArray<uint32_t> order_fine_first;  ///< group 下标，depth 由细到粗
+        uint32_t group_count = 0;
+
+        bool Build(const ClusterGeometryData &clusters);
+        void Clear();
+
+        uint32_t ProducerBegin(uint32_t group) const { return producer_offsets[int(group)]; }
+        uint32_t ProducerEnd(uint32_t group) const { return producer_offsets[int(group) + 1]; }
+        uint32_t ConsumerBegin(uint32_t group) const { return consumer_offsets[int(group)]; }
+        uint32_t ConsumerEnd(uint32_t group) const { return consumer_offsets[int(group) + 1]; }
+    };
+
+    /// 16.16 定点编码 `view_error_scale`（= `PixelScale()`）；`overflowed` 报告是否饱和。
+    uint32_t EncodeViewErrorScale(double pixel_scale, bool *overflowed = nullptr);
+    double DecodeViewErrorScale(uint32_t encoded);
+
+    /// 统一阈值 NF：`nf[g] = terminal(g) || groups[g].error > threshold`。
+    /// `threshold` 必须有限且 `< FLT_MAX`（§4：FLT_MAX 是 terminal 标记，不是阈值）。
+    bool ComputeClusterNeedsFinerUniform(const ClusterGeometryData &clusters,
+                                         float threshold,
+                                         hgl::ValueArray<uint8_t> &needs_finer,
+                                         AnsiString &error);
+
+    /// 相机 NF：§4.2e 公式（double 中间量）。误差球字段非有限/为负 ⇒ 硬错误返回 false。
+    /// 结果**不保证单调**，必须再过 `MonotoneClusterClosure` 才能生成 cut。
+    bool ComputeClusterNeedsFinerCamera(const ClusterGeometryData &clusters,
+                                        const ClusterCameraParams &camera,
+                                        hgl::ValueArray<uint8_t> &needs_finer,
+                                        AnsiString &error);
+
+    /// 沿消费边向粗侧闭合到最小不动点，返回补真的组数（单调算子 ⇒ 与迭代顺序无关）。
+    uint32_t MonotoneClusterClosure(const ClusterGeometryData &clusters,
+                                    const ClusterGroupIndex &index,
+                                    hgl::ValueArray<uint8_t> &needs_finer);
+
+    /// 相机 cut：NF + 闭包 + flat 选择 + 合法替代审计，输出按 cluster ID 升序。
+    /// 与统一阈值版同为「全有或全无」：容量不足 ⇒ 不写任何行。
+    ClusterAbiResult BuildClusterCameraCut(const ClusterGeometryData &clusters,
+                                           const ClusterCameraParams &camera,
+                                           const ssbo::ClusterWorkItem &work_item,
+                                           uint32_t capacity,
+                                           ssbo::ClusterSelectedRow *rows,
+                                           ClusterCutStats &stats);
 }//namespace hgl::graph

@@ -4,7 +4,8 @@ namespace hgl::graph{
 
 namespace
 {
-    constexpr uint32_t kKnownClusterWorkItemFlags = ssbo::kClusterWorkItemFlagHasLod;
+    constexpr uint32_t kKnownClusterWorkItemFlags = ssbo::kClusterWorkItemFlagHasLod
+        | ssbo::kClusterWorkItemFlagOrtho;
 }//namespace
 
 ClusterAbiResult BuildClusterWorkItem(const ClusterGeometryData &clusters,

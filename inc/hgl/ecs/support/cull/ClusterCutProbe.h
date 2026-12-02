@@ -44,6 +44,15 @@ namespace hgl::ecs
         uint32_t descriptor_mismatch = 0; ///< ID 相同但 descriptor_row 不同
 
         uint32_t cpu_triangles = 0;       ///< 参考 cut 的三角形总数
+
+        // C3-1（contract §4.2e）：CPU 参考 cut 的合法替代审计（诊断，不参与 GPU 对拍）
+        bool cpu_valid = false;           ///< 无空洞 / 无重复 / 无替代失配
+        uint32_t closure_flips = 0;       ///< 统一阈值下必须恒为 0（§6.12）
+        uint64_t tri_leaf = 0;            ///< 覆盖上界（全叶）
+        uint64_t tri_lowest = 0;          ///< 覆盖下界（terminal 组成员）
+        uint32_t hole_leaves = 0;
+        uint32_t duplicate_leaves = 0;
+        uint32_t substitute_mismatches = 0;
     };
 
     class ClusterCutProbe

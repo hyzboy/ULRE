@@ -1,6 +1,8 @@
 #include<hgl/graph/geo/ClusterReferenceCut.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cfloat>
 
 namespace hgl::graph{
 
@@ -8,11 +10,133 @@ namespace
 {
     constexpr uint32_t kNoClusterGroup = 0xFFFFFFFFu;
 
+    /// ClusterGroupRow 与离线 oracle 记录之间的字段差异很大，这里只做只读取值，不复制 DAG。
+    inline bool IsTerminalGroup(const ClusterGeometryData &clusters, const uint32_t group)
+    {
+        if (group >= uint32_t(clusters.groups.GetCount()))
+            return false;
+        return (clusters.groups[int(group)].flags & ssbo::kClusterGroupFlagTerminal) != 0;
+    }
+
+    inline uint32_t ClusterTriangles(const ClusterGeometryData &clusters, const uint32_t cluster_index)
+    {
+        if (cluster_index >= uint32_t(clusters.descriptors.GetCount()))
+            return 0;
+        return (clusters.descriptors[int(cluster_index)].packed_counts >> 8) & 0xFFu;
+    }
+
     float GroupError(const ClusterGeometryData &clusters, const uint32_t group)
     {
         if (group >= uint32_t(clusters.groups.GetCount()))
             return 0.0f;
         return clusters.groups[int(group)].error_ext.x;
+    }
+
+    inline bool GroupNF(const hgl::ValueArray<uint8_t> &needs_finer, const uint32_t group)
+    {
+        return group < uint32_t(needs_finer.GetCount()) && needs_finer[int(group)] != 0;
+    }
+
+    /// 覆盖上界（全叶）与下界（全 terminal 组成员）的三角形数，与 nf 无关。
+    void ComputeClusterCoverage(const ClusterGeometryData &clusters, const uint32_t cluster_count,
+                                ClusterCutStats &stats)
+    {
+        stats.tri_leaf = 0;
+        stats.tri_lowest = 0;
+        for (uint32_t c = 0; c < cluster_count; ++c)
+        {
+            const ssbo::ClusterMetaRow &meta = clusters.metas[int(c)];
+            const uint32_t tri = ClusterTriangles(clusters, c);
+            if (meta.refined_group == kNoClusterGroup)
+                stats.tri_leaf += tri;
+            if (IsTerminalGroup(clusters, meta.owner_group))
+                stats.tri_lowest += tri;
+        }
+    }
+
+    void RecordViolation(ClusterCutStats &stats, const char *what, const uint32_t index)
+    {
+        if (!stats.first_violation.IsEmpty())
+            return;
+        stats.first_violation = AnsiString(what) + " group " + AnsiString::numberOf(index);
+        stats.violation_index = index;
+    }
+
+    /// 合法替代审计（contract §6.18/§4.2e）：从完整叶集出发，按深度**由细到粗**，
+    /// 对 nf[g]==0 且 M(g) 全活动的组做「移除 M(g)、加入 R(g)」的原子替代；
+    /// 最终活动集必须与 flat 选择规则逐 ID 相同。
+    void AuditClusterSubstitution(const ClusterGeometryData &clusters,
+                                  const ClusterGroupIndex &index,
+                                  const hgl::ValueArray<uint8_t> &needs_finer,
+                                  const uint32_t cluster_count,
+                                  ClusterCutStats &stats)
+    {
+        ComputeClusterCoverage(clusters, cluster_count, stats);
+        stats.valid = false;
+
+        if (uint32_t(needs_finer.GetCount()) < index.group_count)
+        {
+            RecordViolation(stats, "needs_finer 长度不足", index.group_count);
+            return;
+        }
+
+        hgl::ValueArray<uint8_t> active;
+        active.Resize(int(cluster_count));
+        for (uint32_t c = 0; c < cluster_count; ++c)
+            active[int(c)] = (clusters.metas[int(c)].refined_group == kNoClusterGroup) ? 1u : 0u;
+
+        for (uint32_t i = 0; i < index.order_fine_first.GetCount(); ++i)
+        {
+            const uint32_t g = index.order_fine_first[int(i)];
+            if (needs_finer[int(g)])
+                continue;                       // 该组仍要细化，覆盖由更细的层负责
+
+            bool all_active = true;
+            for (uint32_t k = index.ProducerBegin(g); k < index.ProducerEnd(g); ++k)
+            {
+                if (!active[int(index.producer_clusters[int(k)])]) { all_active = false; break; }
+            }
+            if (!all_active)
+                continue;                       // cut 已经走在比 g 更细的位置
+
+            if (index.ConsumerBegin(g) == index.ConsumerEnd(g))
+            {
+                // 没有更粗的表示可以接管：替代会留下空洞（链断裂 / 非单调 nf）
+                stats.hole_leaves += index.ProducerEnd(g) - index.ProducerBegin(g);
+                RecordViolation(stats, "替代后出现空洞", g);
+                continue;
+            }
+
+            for (uint32_t k = index.ProducerBegin(g); k < index.ProducerEnd(g); ++k)
+            {
+                const uint32_t c = index.producer_clusters[int(k)];
+                if (!active[int(c)]) ++stats.double_removals;
+                active[int(c)] = 0;
+            }
+            for (uint32_t k = index.ConsumerBegin(g); k < index.ConsumerEnd(g); ++k)
+            {
+                const uint32_t c = index.consumer_clusters[int(k)];
+                if (active[int(c)]) ++stats.double_additions;
+                active[int(c)] = 1;
+            }
+        }
+
+        stats.duplicate_leaves = stats.double_removals + stats.double_additions;
+
+        for (uint32_t c = 0; c < cluster_count; ++c)
+        {
+            const ssbo::ClusterMetaRow &meta = clusters.metas[int(c)];
+            const bool expected = GroupNF(needs_finer, meta.owner_group)
+                && !GroupNF(needs_finer, meta.refined_group);
+            if (bool(active[int(c)]) != expected)
+            {
+                ++stats.substitute_mismatches;
+                RecordViolation(stats, "替代活动集与 flat 规则不一致", meta.owner_group);
+            }
+        }
+
+        stats.valid = stats.hole_leaves == 0 && stats.duplicate_leaves == 0
+            && stats.substitute_mismatches == 0;
     }
 }//namespace
 
@@ -105,6 +229,17 @@ ClusterAbiResult BuildClusterReferenceCut(const ClusterGeometryData &clusters,
 
     stats.selected_clusters = written;
     result.ok = true;
+
+    // C3-1：统一阈值路径同样填覆盖上下界与合法替代审计（contract §4.2e）。
+    // 只写诊断字段，不改动上面已经落好的行集合，因此 C3b-2 的逐 ID 基线不受影响。
+    hgl::ValueArray<uint8_t> needs_finer;
+    AnsiString nf_error;
+    if (ComputeClusterNeedsFinerUniform(clusters, threshold, needs_finer, nf_error))
+    {
+        ClusterGroupIndex index;
+        if (index.Build(clusters))
+            AuditClusterSubstitution(clusters, index, needs_finer, cluster_count, stats);
+    }
     return result;
 }
 
@@ -229,6 +364,373 @@ ClusterCutParityReport CompareClusterCutSets(const ssbo::ClusterSelectedRow *gpu
     report.equal = report.missing == 0 && report.extra == 0
         && report.descriptor_mismatch == 0;
     return report;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// C3-1：相机驱动的逐组判定 + 单调闭包 + 合法替代审计（contract §4.2e）
+// ─────────────────────────────────────────────────────────────────────────────
+
+bool ClusterCameraParams::IsValid() const
+{
+    if (!(std::isfinite(eye[0]) && std::isfinite(eye[1]) && std::isfinite(eye[2])))
+        return false;
+    if (!std::isfinite(scale) || scale <= 0.0)
+        return false;
+    if (!std::isfinite(proj11) || proj11 == 0.0)
+        return false;
+    if (!std::isfinite(viewport_height) || viewport_height <= 0.0)
+        return false;
+    if (!std::isfinite(near_plane) || near_plane <= 0.0)
+        return false;
+    if (!std::isfinite(double(pixel_threshold)) || pixel_threshold < 0.0f)
+        return false;
+    return true;
+}
+
+double ClusterCameraParams::PixelScale() const
+{
+    if (!IsValid())
+        return 0.0;
+    return std::fabs(proj11) * viewport_height * 0.5;
+}
+
+uint32_t EncodeViewErrorScale(const double pixel_scale, bool *overflowed)
+{
+    const double scaled = std::isfinite(pixel_scale) ? pixel_scale * 65536.0 : 0.0;
+    if (scaled <= 0.0)
+    {
+        if (overflowed) *overflowed = scaled < 0.0;
+        return 0u;
+    }
+    if (scaled >= 4294967295.0)     // 饱和到 u32 上限，调用方须记录（§4.2e）
+    {
+        if (overflowed) *overflowed = true;
+        return 0xFFFFFFFFu;
+    }
+    if (overflowed) *overflowed = false;
+    return uint32_t(scaled + 0.5);
+}
+
+double DecodeViewErrorScale(const uint32_t encoded)
+{
+    return double(encoded) / 65536.0;
+}
+
+bool ClusterGroupIndex::Build(const ClusterGeometryData &clusters)
+{
+    Clear();
+
+    group_count = uint32_t(clusters.groups.GetCount());
+    const uint32_t cluster_count = uint32_t(clusters.metas.GetCount());
+    if (group_count == 0 || cluster_count == 0)
+        return false;
+
+    // 深度分桶计数排序（DAG 深度上限即 8 bit，无需通用排序）
+    hgl::ValueArray<uint32_t> bucket;
+    bucket.Resize(int(group_count));
+    for (uint32_t g = 0; g < group_count; ++g)
+    {
+        const int32_t d = clusters.groups[int(g)].depth;
+        bucket[int(g)] = d < 0 ? 0u : uint32_t(d);
+    }
+
+    uint32_t max_depth = 0;
+    for (uint32_t g = 0; g < group_count; ++g)
+        if (bucket[int(g)] > max_depth) max_depth = bucket[int(g)];
+
+    hgl::ValueArray<uint32_t> hist;
+    hist.Resize(int(max_depth) + 2);
+    for (uint32_t i = 0; i < hist.GetCount(); ++i) hist[int(i)] = 0;
+    for (uint32_t g = 0; g < group_count; ++g) ++hist[int(bucket[int(g)])];
+    for (uint32_t d = 1; d <= max_depth; ++d)
+        hist[int(d)] += hist[int(d - 1)];
+
+    order_fine_first.Resize(int(group_count));
+    hgl::ValueArray<uint32_t> cursor;
+    cursor.Resize(int(max_depth) + 2);
+    for (uint32_t d = 0; d <= max_depth; ++d) cursor[int(d)] = hist[int(d)];
+    for (uint32_t g = group_count; g > 0; --g)   // 逆序填充以保持组内稳定（细→粗）
+    {
+        const uint32_t gg = g - 1;
+        const uint32_t depth = bucket[int(gg)];
+        order_fine_first[int(--cursor[int(depth)])] = gg;
+    }
+
+    producer_offsets.Resize(int(group_count) + 1);
+    consumer_offsets.Resize(int(group_count) + 1);
+    for (uint32_t g = 0; g <= group_count; ++g)
+    {
+        producer_offsets[int(g)] = 0;
+        consumer_offsets[int(g)] = 0;
+    }
+
+    for (uint32_t c = 0; c < cluster_count; ++c)
+    {
+        const ssbo::ClusterMetaRow &meta = clusters.metas[int(c)];
+        if (meta.owner_group < group_count) ++producer_offsets[int(meta.owner_group) + 1];
+        if (meta.refined_group < group_count) ++consumer_offsets[int(meta.refined_group) + 1];
+    }
+    for (uint32_t g = 0; g < group_count; ++g)
+    {
+        producer_offsets[int(g) + 1] += producer_offsets[int(g)];
+        consumer_offsets[int(g) + 1] += consumer_offsets[int(g)];
+    }
+
+    producer_clusters.Resize(int(producer_offsets[int(group_count)]));
+    consumer_clusters.Resize(int(consumer_offsets[int(group_count)]));
+    hgl::ValueArray<uint32_t> pcur, ccur;
+    pcur.Resize(int(group_count));
+    ccur.Resize(int(group_count));
+    for (uint32_t g = 0; g < group_count; ++g)
+    {
+        pcur[int(g)] = producer_offsets[int(g)];
+        ccur[int(g)] = consumer_offsets[int(g)];
+    }
+    for (uint32_t c = 0; c < cluster_count; ++c)
+    {
+        const ssbo::ClusterMetaRow &meta = clusters.metas[int(c)];
+        if (meta.owner_group < group_count) producer_clusters[int(pcur[int(meta.owner_group)]++)] = c;
+        if (meta.refined_group < group_count) consumer_clusters[int(ccur[int(meta.refined_group)]++)] = c;
+    }
+    return true;
+}
+
+void ClusterGroupIndex::Clear()
+{
+    producer_offsets.Clear();
+    producer_clusters.Clear();
+    consumer_offsets.Clear();
+    consumer_clusters.Clear();
+    order_fine_first.Clear();
+    group_count = 0;
+}
+
+bool ComputeClusterNeedsFinerUniform(const ClusterGeometryData &clusters,
+                                     const float threshold,
+                                     hgl::ValueArray<uint8_t> &needs_finer,
+                                     AnsiString &error)
+{
+    error.Clear();
+
+    if (!std::isfinite(double(threshold)) || threshold >= FLT_MAX)
+    {
+        error = "runtime cut: 统一阈值必须有限且 < FLT_MAX";
+        return false;
+    }
+
+    const uint32_t group_count = uint32_t(clusters.groups.GetCount());
+    if (group_count == 0)
+    {
+        error = "runtime cut: 几何没有 Cluster group";
+        return false;
+    }
+
+    needs_finer.Resize(int(group_count));
+    for (uint32_t g = 0; g < group_count; ++g)
+    {
+        // terminal 组恒需细化（其成员是全叶表示）；error == FLT_MAX 只是它的标记值
+        needs_finer[int(g)] = (IsTerminalGroup(clusters, g) || GroupError(clusters, g) > threshold)
+            ? 1u : 0u;
+    }
+    return true;
+}
+
+bool ComputeClusterNeedsFinerCamera(const ClusterGeometryData &clusters,
+                                    const ClusterCameraParams &camera,
+                                    hgl::ValueArray<uint8_t> &needs_finer,
+                                    AnsiString &error)
+{
+    error.Clear();
+
+    if (!camera.IsValid())
+    {
+        error = "runtime cut: 相机参数无效";
+        return false;
+    }
+
+    const uint32_t group_count = uint32_t(clusters.groups.GetCount());
+    if (group_count == 0)
+    {
+        error = "runtime cut: 几何没有 Cluster group";
+        return false;
+    }
+
+    const double s = camera.scale;
+    const double px = camera.PixelScale();
+    const double thr = double(camera.pixel_threshold);
+
+    needs_finer.Resize(int(group_count));
+    for (uint32_t g = 0; g < group_count; ++g)
+    {
+        needs_finer[int(g)] = 0u;
+
+        const ssbo::ClusterGroupRow &grp = clusters.groups[int(g)];
+        if (IsTerminalGroup(clusters, g))
+        {
+            needs_finer[int(g)] = 1u;     // terminal 的 error 是 FLT_MAX 标记，不参与数值比较
+            continue;
+        }
+
+        const double err = double(grp.error_ext.x);
+        const double radius = double(grp.center_radius.w);
+        const double cx = double(grp.center_radius.x);
+        const double cy = double(grp.center_radius.y);
+        const double cz = double(grp.center_radius.z);
+
+        if (!(std::isfinite(err) && err >= 0.0) ||
+            !(std::isfinite(radius) && radius >= 0.0) ||
+            !(std::isfinite(cx) && std::isfinite(cy) && std::isfinite(cz)))
+        {
+            needs_finer.Clear();
+            error = "runtime cut: group " + AnsiString::numberOf(g) + " 误差球字段非有限或为负";
+            return false;
+        }
+
+        const double r_world = radius * s;
+        const double dx = cx * s - camera.eye[0];
+        const double dy = cy * s - camera.eye[1];
+        const double dz = cz * s - camera.eye[2];
+        const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+
+        // 球内或球跨近裁剪面：保守要求更细（§4.2e；不等价于对分母钳位）
+        if (dist <= r_world + camera.near_plane)
+        {
+            needs_finer[int(g)] = 1u;
+            continue;
+        }
+
+        const double e_world = err * s;
+        const double pixel = camera.ortho
+            ? e_world * px
+            : e_world * px / (dist - r_world);   // 守卫已保证分母 >= near_plane > 0
+
+        needs_finer[int(g)] = (pixel > thr) ? 1u : 0u;
+    }
+    return true;
+}
+
+uint32_t MonotoneClusterClosure(const ClusterGeometryData &clusters,
+                                const ClusterGroupIndex &index,
+                                hgl::ValueArray<uint8_t> &needs_finer)
+{
+    if (uint32_t(needs_finer.GetCount()) < index.group_count)
+        return 0;
+
+    // 工作表法求最小不动点：算子单调（只把 0 变 1）且有限步 ⇒ 结果与取出顺序无关，
+    // 因此与 GPU 的「按 depth 逐层扫描」实现必然逐位一致。
+    hgl::ValueArray<uint32_t> stack;
+    stack.Resize(int(index.group_count));
+    uint32_t top = 0;
+    for (uint32_t g = 0; g < index.group_count; ++g)
+    {
+        if (needs_finer[int(g)]) stack[int(top++)] = g;
+    }
+
+    uint32_t flips = 0;
+    while (top > 0)
+    {
+        const uint32_t g = stack[int(--top)];
+        for (uint32_t k = index.ConsumerBegin(g); k < index.ConsumerEnd(g); ++k)
+        {
+            const uint32_t owner = clusters.metas[int(index.consumer_clusters[int(k)])].owner_group;
+            if (owner >= index.group_count || needs_finer[int(owner)])
+                continue;
+            needs_finer[int(owner)] = 1u;
+            ++flips;
+            stack[int(top++)] = owner;
+        }
+    }
+    return flips;
+}
+
+ClusterAbiResult BuildClusterCameraCut(const ClusterGeometryData &clusters,
+                                       const ClusterCameraParams &camera,
+                                       const ssbo::ClusterWorkItem &work_item,
+                                       const uint32_t capacity,
+                                       ssbo::ClusterSelectedRow *rows,
+                                       ClusterCutStats &stats)
+{
+    ClusterAbiResult result;
+    stats = ClusterCutStats{};
+
+    if (clusters.IsEmpty())
+    {
+        result.error = "几何没有 Cluster DAG";
+        return result;
+    }
+
+    const uint32_t cluster_count = static_cast<uint32_t>(clusters.metas.GetCount());
+    if (cluster_count > work_item.cluster_count)
+    {
+        result.error = "WorkItem 的 cluster 段小于几何的 cluster 数";
+        return result;
+    }
+
+    AnsiString error;
+    hgl::ValueArray<uint8_t> needs_finer;
+    if (!ComputeClusterNeedsFinerCamera(clusters, camera, needs_finer, error))
+    {
+        result.error = "相机逐组判定失败";
+        stats.first_violation = error;
+        return result;
+    }
+
+    ClusterGroupIndex index;
+    if (!index.Build(clusters))
+    {
+        result.error = "Cluster group 索引构建失败";
+        return result;
+    }
+
+    // 相机 NF 不保证单调（§6.22）：必须先闭包，否则链上同时出现空洞与重复覆盖
+    stats.closure_flips = MonotoneClusterClosure(clusters, index, needs_finer);
+
+    // 第一遍只计数：容量不足时一行都不写（全有或全无）
+    uint32_t count = 0;
+    for (uint32_t c = 0; c < cluster_count; ++c)
+    {
+        const ssbo::ClusterMetaRow &meta = clusters.metas[int(c)];
+        if (!GroupNF(needs_finer, meta.owner_group) || GroupNF(needs_finer, meta.refined_group))
+            continue;
+
+        if (count >= capacity || !rows)
+        {
+            stats = ClusterCutStats{};
+            result.error = "选中集合超过容量";
+            return result;
+        }
+        ++count;
+    }
+
+    // 第二遍落行（按 cluster ID 升序）
+    uint32_t written = 0;
+    for (uint32_t c = 0; c < cluster_count; ++c)
+    {
+        const ssbo::ClusterMetaRow &meta = clusters.metas[int(c)];
+        if (!GroupNF(needs_finer, meta.owner_group) || GroupNF(needs_finer, meta.refined_group))
+            continue;
+
+        ssbo::ClusterSelectedRow &row = rows[written];
+        row.instance_row = work_item.instance_row;
+        row.part_row = work_item.part_row;
+        row.cluster_index = c;
+        row.descriptor_row = work_item.descriptor_first + c;
+        ++written;
+
+        stats.selected_triangles += ClusterTriangles(clusters, c);
+        if (meta.refined_group == kNoClusterGroup)
+            ++stats.leaf_selected;
+        else
+            ++stats.coarse_selected;
+
+        const uint32_t depth = meta.depth_flags & 0xFFu;
+        if (depth > stats.max_depth) stats.max_depth = depth;
+    }
+
+    stats.selected_clusters = written;
+    AuditClusterSubstitution(clusters, index, needs_finer, cluster_count, stats);
+    result.ok = true;
+    return result;
 }
 
 }//namespace hgl::graph

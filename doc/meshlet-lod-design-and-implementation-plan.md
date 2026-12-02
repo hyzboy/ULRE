@@ -704,6 +704,16 @@ pixel_error ≈ e_world * abs(projection[1][1]) * viewport_height / (2*d)
 相机在 error sphere 内或 sphere 穿越近裁剪面时，保守判为需要细化；判断是**针对局部 group**，不能因相机进入整个巨大 Geometry 就把全模型强制成最细。
 
 目标建议 1 像素，可通过当前渲染配置调整；这是投影误差估计，不能承诺所有视角和材质严格满足像素偏差。无效矩阵、相机或 bounds 明确报错并阻止不可靠选择；正常的近裁剪面情况不是错误。
+> 近裁剪保守判定的可执行形式是 `dist <= r_world + near_plane`（等价于 `dist - r_world <= near`），
+> 而不是对分母做 `max(dist-r, near)` 钳位；两者在本判据下给出同一 `needs_finer`，但**不钳位分母**才是
+> 离线 oracle 与运行时实现的共同口径（见构建契约 §4.2e）。GPU 侧把 `|proj11| * viewport_height * 0.5`
+> 以 16.16 定点写进 `ClusterWorkItem.view_error_scale`，正交经 `kClusterWorkItemFlagOrtho` 走无分母分支。
+
+**阶段 C 的闭包范围（2026-12-03 决定）**：CPU 参考实现与 GPU kernel **都**在逐组相机判定之后执行
+向粗侧的单调闭包，再套用 §8.2 的 flat 选择规则，并跑 §6.18 的合法替代审计。闭包算子单调且只增不减，
+其最小不动点唯一，因此「工作表法」与「按 depth 逐层扫描法」结果逐位相同 —— 两侧可用不同实现互相印证。
+统一阈值路径下闭包恒为 no-op（`flips == 0`），这本身是一条断言。阶段 D 的层次遍历是否可省去闭包，
+须在 D 用对拍单独确认，不在 C 提前假定。
 
 ### 8.2 cut 判定
 

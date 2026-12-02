@@ -337,6 +337,83 @@ selected(x) ⇔ groups[owner_group(x)].error > T ∧ (refined_group(x) == none �
 正确处理 Geometry-local group ID 与非零 `group_first`，并验证多 Geometry、多实例、容量和同步。
 **C3 整体尚未验收**；执行顺序与门禁见设计计划 §0.12b。
 
+### 4.2e C3-1：运行时相机 cut 契约（2026-12-03，本节是 W2/W3 的判据真源）
+
+运行时（CPU 参考实现 `inc/hgl/graph/geo/ClusterReferenceCut.h` + GPU kernel）**必须独立实现**，
+**禁止**引用 `src/Tools/GLTFConvert/lod/ClusterLodOracle.*`（工具链真相源，仅用于对拍口径的镜像）。
+两侧与离线 oracle 的一致性是**跨实现**验证，任一侧抄另一侧即失去意义。
+
+**相机参数**（与 `ClusterLodOracleCamera` 同语义、独立类型）：
+
+| 字段 | 语义 | 有效性判据（`IsValid`） |
+|---|---|---|
+| `eye[3]` | 世界空间视点 | 三分量有限 |
+| `scale` | 几何局部 → 世界的一致缩放 `s` | 有限且 `> 0` |
+| `proj11` | `projection[1][1]`（判定内部取绝对值，符号不参与） | 有限且 `!= 0` |
+| `viewport_height` | 视口高度（像素） | 有限且 `> 0` |
+| `near_plane` | 近裁剪面距离 | 有限且 `> 0` |
+| `pixel_threshold` | 目标像素误差 | 有限且 `>= 0` |
+| `ortho` | 正交相机（去掉距离分母） | — |
+
+**逐组 `needs_finer`（全部按 double 中间量计算，逐字镜像 §8.1 公式）**：
+
+```
+px  = |proj11| * viewport_height * 0.5
+thr = pixel_threshold
+terminal(g) := groups[g].flags & kClusterGroupFlagTerminal    // 其 error_ext.x 恒为 FLT_MAX 标记
+terminal(g)                                                 ⇒ nf[g] = 1，跳过距离与数值比较
+error/radius/center 任一分量非有限，或 error/radius < 0 ⇒ 硬错误（整次判定作废，不回退成“保守为真”）
+r_world = radius * s ;  dist = |center * s − eye|
+dist <= r_world + near_plane                            ⇒ nf[g] = 1   // 球内或球跨近裁剪面
+e_world = error * s
+pixel = ortho ? e_world * px : e_world * px / (dist − r_world)
+nf[g] = pixel > thr
+```
+
+* 近裁剪守卫写成 `dist <= r_world + near_plane`（等价于 `dist − r_world <= near`），
+  **不是**对分母做 `max(dist−r, near)` 钳位；守卫已经排除 `dist − r_world <= near > 0`，故分母无需钳位。
+  `ClusterLodOracle.h` 注释里的 `max(...)` 写法与其 `.cpp` 实现在此处不同，**以 `.cpp` 为准**。
+* 禁止用 `cluster.bounds.error` 参与选择（§6.2、§4 明确 group 表是 cut 真源），
+  禁止把 terminal 的 `FLT_MAX` 洗成有限值（§4 的 `FLT_MAX` 是契约内合法标记）。
+
+**单调闭包（C 阶段两侧都做）**：`nf` 沿消费边向**粗侧**补真 —— 对每个 `nf[g]` 为真的组，
+把「生产自 g 的更粗 cluster 所在组」置真。这是**只增不减**的单调算子，其最小不动点唯一：
+
+* 迭代顺序无关（工作表法与按 `depth` 逐层扫描法收敛到同一结果，因此 CPU/GPU 可各自独立实现而**逐位一致**）；
+* 只会强制**更多**细化，不会撤回细化 ⇒ 不产生空洞，只可能提高三角形预算；
+* 计数写回 `closure_flips`。
+
+> §6.22 把 `flips` 记为离线自检的 **report-only** 指标，那只针对**统一阈值**（`MonotoneClosure` 恒为 no-op）。
+> 相机逐组判定不满足 §6.12，**C 阶段 CPU 与 GPU 都必须执行闭包**后才允许生成 cut；
+> 阶段 D 的自顶向下层次遍历能否天然覆盖（从而省掉闭包）仍须在 D 显式确认并留对拍，不得在 C 提前假设。
+
+**合法替代审计（§6.18 的运行时实现）**：从完整叶集出发按深度**由细到粗**，对 `nf[g] == 0` 且
+`M(g)` 全活动的组执行原子替代（移除 `M(g)`、加入 `R(g)`）；`R(g)` 为空 ⇒ `hole_leaves += |M(g)|`；
+重复移除/加入计入 `double_removals` / `double_additions`；最终活动集与 flat 选择规则**逐 ID 比对**，
+不一致数计入 `substitute_mismatches`。`valid ⇔ hole_leaves == 0 && double_removals + double_additions == 0
+&& substitute_mismatches == 0`。首个违规以「静态说明 + 下标」形式记录（运行时不格式化字符串）。
+
+**`ClusterCutStats` 扩展**（新增字段，既有 5 个字段语义不变）：
+`tri_leaf`（全叶三角形数）、`tri_lowest`（全 terminal 组成员三角形数）、`closure_flips`、
+`hole_leaves`、`double_removals`、`double_additions`、`duplicate_leaves`（后两项之和）、
+`substitute_mismatches`、`valid`、`first_violation` / `violation_index`。
+统一阈值路径同样填充这些字段（`closure_flips` 必为 0），因此 §6.23 的阈值阶梯可以在运行时侧复核。
+
+**`ClusterWorkItem.view_error_scale` 的定点编码**（GPU 侧唯一读入的屏幕缩放项）：
+
+```
+view_error_scale = round(|proj11| * viewport_height * 0.5 * 65536)   // 16.16 定点
+```
+
+* 上限饱和到 `0xFFFFFFFF`，下溢到 0；`EncodeViewErrorScale` 返回是否发生钳位，调用方必须记录。
+* GPU 用同一 `px` 与逐组 `error*s`、`radius*s`、`dist` 做判定；`s` 在 C 阶段是 per-geometry
+  统一缩放（`scale` 字段），per-instance 世界缩放在 §4.2f（W5）接入。
+* 正交相机必须置 `kClusterWorkItemFlagOrtho = 1 << 1`（新增位，§4.2a 的「未知 flags 位拒绝」已覆盖），
+  GPU 读到该位才走无分母分支；`bit0` 仍是 `kClusterWorkItemFlagHasLod`。
+
+**push 常量预算**：C3b-2 是 56B（6×u64 + 2×u32）。W3 增加相机参数后不得超过 128B 的 push 上限，
+当前口径为 `56 + 12(eye) + 4 + 4 + 4 + 8 + 4 = 92B`；超出即改为 uniform buffer，不得静默截断字段。
+
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
 `src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取当前 v3 Geometry 的 cluster 段，
@@ -524,9 +601,12 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
     * 平铺（flat）规则 `x ∈ cut ⇔ NF(owner(x)) ∧ (refined(x) == -1 ∨ ¬NF(refined(x)))` 恰覆盖的**充要条件**
       是每条链满足该前缀形状；§6.12 由构造保证，故**统一阈值**天然满足（`MonotoneClosure` 恒为 no-op）。
     * **相机**逐 group 阈值不满足 §6.12，可能出现 `T(g) < T(producer)` 的真值反转（粗端假、细端真 → 链断裂）。
-      `MonotoneClosure` 沿**消费边向粗端**补真（迭代 depth 升序，一次反向遍历即闭包）；自检中把它作为
+      `MonotoneClosure` 沿**消费边向粗端**补真（迭代 depth 升序，一次反向遍历即闭包）；**离线自检**中把它作为
       **report-only** 指标 `flips`，因为阶段 D 用**自顶向下层次遍历**推送 work item 时，
       对任意 NF 序列都天然恰覆盖（前提：链头 terminal 为 NF）—— 该差异须在阶段 D 设计里显式确认。
+    * 例外的适用范围仅此一条：**运行时（阶段 C）的相机路径必须真的执行闭包**，
+      CPU 参考实现与 GPU kernel 都要在闭包后的 `nf` 上生成 cut（判据与不动点唯一性见 §4.2e）。
+      「report-only」不得被读成「运行时可以跳过闭包」。
 23. **CPU oracle 自检**（`lod/ClusterLodOracle.cpp`，由 `BuildClusterDag` 在 `ValidateClusterDag` 之后调用）：
     阈值集合 `{0, derr[d]*0.999/1.001 边界两侧, error_used, FLT_MAX*0.5}` 上的统一阈值 cut 必须
     * 无空洞、无重复、`flips == 0`；

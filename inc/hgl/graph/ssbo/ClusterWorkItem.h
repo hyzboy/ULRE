@@ -25,12 +25,13 @@ namespace hgl::graph::ssbo
 
         uint32_t group_first = 0;      // 绝对 ClusterGroupPool 行
         uint32_t group_count = 0;      // DAG group 数
-        uint32_t view_error_scale = 0; // 半屏高像素 / 误差单位（定点），cut 判定输入
+        uint32_t view_error_scale = 0; // 16.16 定点 `|proj11|*viewport_height*0.5`（§4.2e），越界饱和；cut 判定输入
         uint32_t descriptor_first = 0; // 绝对 ClusterDescriptorPool 行（= 本 part 的 cluster 0）
                                        // Selected/Visible 行的 descriptor_row = 本值 + cluster_index
     };
 
     inline constexpr uint32_t kClusterWorkItemFlagHasLod = 1u << 0;
+    inline constexpr uint32_t kClusterWorkItemFlagOrtho = 1u << 1;   // contract §4.2e：正交投影（无距离分母）
 
     static_assert(sizeof(ClusterWorkItem) == 48);
     static_assert(alignof(ClusterWorkItem) == 16);

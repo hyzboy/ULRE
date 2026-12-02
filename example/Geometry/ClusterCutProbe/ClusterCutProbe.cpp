@@ -141,6 +141,8 @@ private:
         work_item.flags = hgl::graph::ssbo::kClusterWorkItemFlagHasLod;
 
         uint32_t previous_triangles = 0xFFFFFFFFu;
+        uint64_t cover_low = 0, cover_high = 0;
+        bool first_threshold = true;
 
         for (const float threshold : kThresholdLadder)
         {
@@ -172,7 +174,40 @@ private:
                 return;
             }
             previous_triangles = result.cpu_triangles;
+
+            // C3-1 审计（contract §4.2e / §6.12 / §6.19）：统一阈值天然单调，绘制量落在覆盖上下界之间
+            if (!result.cpu_valid || result.closure_flips != 0)
+            {
+                printf("[CUTPROBE] FAIL 审计 thr=%.3f valid=%d flips=%u hole=%u dup=%u mism=%u\n",
+                       double(threshold), result.cpu_valid ? 1 : 0, result.closure_flips,
+                       result.hole_leaves, result.duplicate_leaves, result.substitute_mismatches);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            if (uint64_t(result.cpu_triangles) < result.tri_lowest ||
+                uint64_t(result.cpu_triangles) > result.tri_leaf)
+            {
+                printf("[CUTPROBE] FAIL 覆盖界 thr=%.3f tri=%u 不在 [%llu, %llu]\n",
+                       double(threshold), result.cpu_triangles,
+                       static_cast<unsigned long long>(result.tri_lowest),
+                       static_cast<unsigned long long>(result.tri_leaf));
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            if (first_threshold)
+            {
+                cover_low = result.tri_lowest;
+                cover_high = result.tri_leaf;
+                first_threshold = false;
+            }
         }
+
+        printf("[CUTPROBE] audit: valid=1 flips=0 hole=0 dup=0 mism=0 tri_leaf=%llu tri_lowest=%llu\n",
+               static_cast<unsigned long long>(cover_high),
+               static_cast<unsigned long long>(cover_low));
+        fflush(stdout);
 
         printf("[CUTPROBE] PASS（%u 档阈值，GPU 与 CPU 逐 ID 相等且三角形数单调不增）\n",
                static_cast<uint32_t>(sizeof(kThresholdLadder) / sizeof(kThresholdLadder[0])));
