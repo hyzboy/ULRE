@@ -482,6 +482,11 @@ oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> fli
   `bmiss` = §6.24 未通过的 (group, 边) 数：默认模式下任何缺口都直接失败、不打印报告；
   只有 `--lod-boundary-check=warn` 会让 `bmiss > 0` 出现在报告里（此时粗层可能带裂缝）。
   `deg` = 被跳过的**退化三角形**数（任两角点同位置；它们不参与加锁与边链对拍，见 §6.24）。
+  当 `deg > 0` 时，紧随该 mesh 的报告行之后还会追加一行
+  `[ClusterLOD.warn] mesh#<i> degenerate_triangles=<n>（…建议在 DCC 侧清理）`：
+  退化三角形仍会被导出（渲染不出面、只浪费索引），属于资产问题，
+  前缀刻意写成 `[ClusterLOD.warn]` 以便与报告行区分（按 `[ClusterLOD]` 抓报告的工具不会误抓）。
+  不提供自动剔除开关：剔除会改变三角形计数与既有 golden，且清理属资产侧责任。
 - `oracle[...]` 行是 §6.22/§6.23 的 CPU 全量扫描自检结果：`<n>thr` 为阈值数，`sel<=` 是任一阈值下最多选中的 leaf cluster 数
   （上界，实际更少），`far/near` 是远/近相机点的选择集与 leaf 数之比，`flips` 是相机模式下的单调性修补数（统一阈值恒为 0），
   `dup`/`mism` 是合法替代自检的重复替代数与「替代集 ≠ 选择规则」的 cluster 数（见 §6.18），`budget=ok` 表示 `T=thr` 的 cut 与构建器 `tri_cut` 一致

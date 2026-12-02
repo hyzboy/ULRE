@@ -277,7 +277,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | 序 | 项 | 做什么 | 完成判据 |
 |---|---|---|---|
 | 1 | ~~**被锁顶点存活自检**~~ **已结案（见下）** | 原计划新增「成员里出现的被锁顶点必须出现在 R(g)」断言。实测发现：边级对拍（§6.24 `bmiss`）已覆盖同一不变量，且在全部回归资产与 6 套真实资产上恒为 0；真正的破坏路径只有一条（边界边第三角点折叠），用**按需三角形级锁定**堵死比再加一层断言更有效 | 见下「已完成」 |
-| 2 | **退化三角形可见化** | 报告已有 `deg=`；再加一条构建期告警（`deg>0` 时提示资产可清理），并评估可选 `--drop-degenerate-triangles`（剔除会改三角形计数与 golden，需单独决策） | 告警只在 `deg>0` 时出现；`--drop-*` 若采纳，默认关闭且报告输出剔除数 |
+| 2 | ~~**退化三角形可见化**~~ **已完成** | `deg > 0` 时追加一行 `[ClusterLOD.warn] mesh#<i> degenerate_triangles=<n>（…建议在 DCC 侧清理）`（`gltf/convert/CreateGeometry.cpp`），前缀与报告行区分；`--drop-degenerate-triangles` **决定不做**：剔除会改三角形计数与既有 golden，且清理属资产侧责任（契约 §7 已记录该决定） | 实测 `Roof_Tower_RoundTiles` 的 mesh#0(`deg=9`)/mesh#2(`deg=11`) 各出一行，`deg=0` 的 mesh 不出 |
 
 **① 已完成（2026-12-02）**
 
