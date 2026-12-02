@@ -26,7 +26,7 @@ layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
 
 #include "module/descriptor/ssbo/cluster_meta_row.glsl"
 #include "module/descriptor/ssbo/cluster_group_row.glsl"
-#include "module/descriptor/ssbo/cluster_descriptor_row.glsl"
+#include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"   // 描述符行类型来自 MeshletDescriptorRow
 #include "module/descriptor/ssbo/cluster_work_item.glsl"
 #include "module/descriptor/ssbo/cluster_selected_row.glsl"
 #include "module/descriptor/ssbo/cluster_selection_header.glsl"
@@ -40,8 +40,8 @@ layout(push_constant) uniform ClusterCutPush
     uint64_t addr_descriptor;       // ClusterDescriptorPool 基址（本 kernel 暂未读，留作扩展）
     uint64_t addr_selected;         // Selected 表（本视图）
     uint64_t addr_header;           // ClusterSelectionHeader（本视图，单行）
-    uint32_t threshold_bits;        // 世界误差阈值 T 的 float 位模式
-    uint32_t selected_capacity;     // Selected 表容量
+    uint threshold_bits;        // 世界误差阈值 T 的 float 位模式
+    uint selected_capacity;     // Selected 表容量
 } pc;
 
 const uint kClusterGroupNone      = 0xFFFFFFFFu;
@@ -51,12 +51,12 @@ void main()
 {
     const uint idx = gl_GlobalInvocationID.x;
 
-    ClusterWorkItemData wi = ClusterWorkItemRef(pc.addr_work_item).rows[0];
+    ClusterWorkItemData wi = ClusterWorkItemBufferRef(pc.addr_work_item).rows[0];
     if (idx >= wi.cluster_count)
         return;
 
-    const ClusterGroupRef groups = ClusterGroupRef(pc.addr_group);
-    const ClusterMetaRef  metas  = ClusterMetaRef(pc.addr_meta);
+    ClusterGroupBufferRef groups = ClusterGroupBufferRef(pc.addr_group);
+    ClusterMetaBufferRef  metas  = ClusterMetaBufferRef(pc.addr_meta);
 
     const uint cluster_idx = wi.cluster_first + idx;
     const ClusterMetaData meta = metas.rows[cluster_idx];
@@ -74,10 +74,10 @@ void main()
 
     // 先占位再判容量：溢出时计数会超过容量，由 FinalizeClusterSelectionHeader 判定整批作废
     // （与 CPU 侧「满即置 overflow、不提交半张图」同一语义）。
-    const uint slot = atomicAdd(ClusterSelectionHeaderRef(pc.addr_header).rows[0].selected_count, 1u);
+    const uint slot = atomicAdd(ClusterSelectionHeaderBufferRef(pc.addr_header).rows[0].selected_count, 1u);
     if (slot >= pc.selected_capacity)
     {
-        atomicOr(ClusterSelectionHeaderRef(pc.addr_header).rows[0].overflow_flags,
+        atomicOr(ClusterSelectionHeaderBufferRef(pc.addr_header).rows[0].overflow_flags,
                  kClusterOverflowSelect);
         return;
     }
@@ -88,5 +88,5 @@ void main()
     row.cluster_index  = idx;                        // 稳定 cluster ID（局部于本 part）
     row.descriptor_row = wi.descriptor_first + idx;  // 池内绝对描述符行（唯一合法映射）
 
-    ClusterSelectedRef(pc.addr_selected).rows[slot] = row;
+    ClusterSelectedBufferRef(pc.addr_selected).rows[slot] = row;
 }
