@@ -343,10 +343,14 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
     **比较必须保留绕序（R5）**：`(a,b,c)`、`(b,c,a)`、`(c,a,b)` 三种循环旋转视为同一三角形并取字典序最小者作键；
     反向排列 `(a,c,b)` **不**等价。不得对三个索引排序后比较——排序会把反向面判成相同，
     于是"删掉一个正向面 + 复制它的反向面"这种数量相同的畸形叶集会通过校验。
-    > 分工：多重集精确比较需要源索引，只在**写出侧**闭合（`BuildClusterDag` 末尾调用 `ValidateClusterDag`
-    > 时携带 `source_indices`）；**加载侧** `ReadClusterData` 在 `indices` 段读取之前执行，
-    > 改为强制计数级等价 `Σ leaf.triangle_count == GeometryHeader.indexCount / 3`（配合 §6.20），
-    > 其余规则（含 §6.13 的自动 eps 公式）在两侧都以同一实现口径强制。
+    > 分工：多重集精确比较需要源索引。**写出侧**在 `BuildClusterDag` 末尾调用 `ValidateClusterDag`
+    > 时携带 `source_indices`；**加载侧**（R4 后续）在 `ReadMeshletData` 读到 cluster 段后、**任何资源发布之前**
+    > 由 `GeometryLoader.cpp::VerifyLeafContent` 独立读取 `indices` 段（与 `ReadIndicesData` 同一 stride 解码规则），
+    > 把每个叶 cluster 的三角形从 cluster-local 还原成 Geometry 顶点索引后按同一 R5 规则做**多重集精确比较**，
+    > 不一致即 `[ClusterLOD 6.15]` 拒绝（旧实现只能比计数，见 §6.20）。
+    > 两侧是**独立实现**（C++ 校验器 / 加载器 / Python 校验器），互为交叉验证；
+    > 计数级等价 `Σ leaf.triangle_count == indexCount / 3` 仍保留为廉价前置判据。
+    > 代价：加载期多一次 `indices` 段读取 + 两次排序（573k 三角形约百毫秒级），只在带 cluster 段的几何上发生。
 16. 空 Geometry（0 cluster）合法：不写 cluster 段；孤立组、零成员组、非法深度、**非 terminal 组**的 `error` 为 Inf/NaN 均为非法并拒绝发布。
 
 **cut 有效性（CPU oracle）**

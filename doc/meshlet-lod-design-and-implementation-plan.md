@@ -136,6 +136,12 @@ R(g) = 本次完整简化输出中 refined_group == g 的全部粗 cluster
 7. 完整 DAG 关系校验使用 R1 的契约，覆盖成员划分、深度、owner/refined、terminal、叶列表和可达性。Loader 结构校验不能代替离线完整输出与几何质量验证，两者都要保留。
 8. 每种畸形文件都走真实 MiniPack/加载流程，验证拒绝发生在资源发布前；失败清空未发布对象并释放已分配资源，不留下部分有效 Geometry。
 
+> **第 5 条已实现（R4 后续，2026-12-02）**：`GeometryLoader.cpp::VerifyLeafContent` 在 cluster 段读完后、
+> 建 `GeometryData` **之前**独立读取 `indices` 段，把叶 cluster 三角形还原成 Geometry 顶点索引，
+> 按 R5 的保留绕序规则与源索引做**多重集精确比较**（不再退化为计数相等），失败即 `[ClusterLOD 6.15]`；
+> `check/verify_meshlets.py` 的叶子覆盖断言同步从 `sorted()` 改为循环旋转最小编码（此前与 R5 自相矛盾）。
+> 三个示例（DamagedHelmet / FlightHelmet / Chessboard）在带该校验的新加载器上逐像素通过。
+
 **验收。** 对合法文件逐一注入：区间重叠/空洞、叶同数但重复源三角形、非法哨兵、未知 flag、非零 reserved、非 terminal 最大误差、无效 bounds/索引、截断、偏移溢出。每例必须明确失败，原合法文件及禁 Meshlet 的当前格式 Direct 资产必须成功。现有抽取函数反例保留为快速定位工具，但不能代替真实加载器回归。
 
 ### 0.7 R5：保留绕序的三角形多重集
@@ -239,14 +245,16 @@ loader 只接受 v3 并双向校验声明/段；28 个 geometry 全部重烘并�
 R7 图像验收（三例判据帧统一到第 40 帧后 `HDHSELF`/`FHFSELF`/`CBSELF` 全部 PASS，见 §0.12a）、
 R2 后续边界链对拍（契约 §6.24：`VerifyBoundaryChains` 按位置规范顶点对逐组对拍被锁源边，
 报告 `bopen=`/`bchain=`；32×32 开放网格 `bopen=128 bchain=4`、闭合立方体两者皆 0、
-`Roof_Tower_RoundTiles` `bchain=1`、`Roof_RoundTiles_8x14` `bchain=2`，均 0 缺失）。
+`Roof_Tower_RoundTiles` `bchain=1`、`Roof_RoundTiles_8x14` `bchain=2`，均 0 缺失）、
+R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：发布前独立读 `indices`，
+按 R5 保留绕序做多重集精确比较，失败即 `[ClusterLOD 6.15]`；Python 校验器的叶子覆盖断言同步修正为
+循环旋转最小编码；三例画面在新加载器上逐像素通过）。
 
 未完成，按依赖顺序执行：
 
 | 顺序 | 任务 | 前置 | 完成判据 |
 |---|---|---|---|
-| 1 | **R4 后续** 加载侧叶内容与源索引对拍 | 需把 `indices` 读取提前 | 叶集按 R5 绕序多重集与源索引精确相等，而不是只比计数 |
-| 2 | **R7 后续** manifest 内容哈希写回 | 无（需决策） | `AssetManifestTool` 写回约 299 条内容变更并复核 |
+| 1 | **R7 后续** manifest 内容哈希写回 | 无（需决策） | `AssetManifestTool` 写回约 299 条内容变更并复核 |
 
 A/B 放行条件仍按 §0.10；C/D/E/F 在放行前不启动。
 

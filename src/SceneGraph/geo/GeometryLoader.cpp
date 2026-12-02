@@ -461,6 +461,196 @@ namespace
         return true;
     }
 
+    // ── R4 后续（contract §6.15）：叶集与源索引的**内容级**对拍 ────────────────
+    //
+    // 旧实现只能做计数级（Σ leaf.triangle_count == indexCount/3），因此「删掉一个正向面、
+    // 再复制它的反向面」这种数量不变的畸形叶集会通过校验。这里在**发布之前**独立读取
+    // `indices` 段（与 ReadIndicesData 同一解码规则），把每个叶 cluster 的三角形从
+    // cluster-local 还原成 Geometry 顶点索引，按 R5 的「保留绕序」多重集逐三角形对拍。
+    //
+    // 比较口径与写出侧（lod/ClusterLodValidate.cpp）一致但独立实现：循环旋转
+    // (a,b,c)/(b,c,a)/(c,a,b) 等价并取字典序最小者；反向排列不等价。
+    struct LoadTriKey
+    {
+        uint32_t v[3];
+    };
+
+    inline int CompareTriKey(const LoadTriKey &lhs, const LoadTriKey &rhs)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            if (lhs.v[i] != rhs.v[i])
+                return (lhs.v[i] < rhs.v[i]) ? -1 : 1;
+        }
+        return 0;
+    }
+
+    inline LoadTriKey MakeLoadTriKey(uint32_t a, uint32_t b, uint32_t c)
+    {
+        LoadTriKey best{{ a, b, c }};
+        const LoadTriKey r1{{ b, c, a }};
+        if (CompareTriKey(r1, best) < 0)
+            best = r1;
+        const LoadTriKey r2{{ c, a, b }};
+        if (CompareTriKey(r2, best) < 0)
+            best = r2;
+        return best;
+    }
+
+    bool VerifyLeafContent(hgl::io::minipack::MiniPackReader *mpr,
+                           const GeometryHeader &header,
+                           const MeshletGeometryData &published,
+                           const OSString &filename)
+    {
+        const uint32_t triangle_count = header.indexCount / 3u;
+        if (triangle_count == 0u)
+            return true; // 空几何：没有三角形可对拍
+
+        const uint32_t leaf_count = uint32_t(published.clusters.leaf_ids.GetCount());
+        if (leaf_count == 0u)
+        {
+            MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.15] 有三角形却没有叶 cluster：") + filename);
+            return false;
+        }
+
+        // ── 源索引（stride 1/2/4 → uint32，与 ReadIndicesData 一致）──
+        if (header.indexStride != 1 && header.indexStride != 2 && header.indexStride != 4)
+        {
+            MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.15] 不支持的索引宽度：") + filename);
+            return false;
+        }
+
+        const size_t index_size = size_t(header.indexCount) * header.indexStride;
+        const int32 indices_index = mpr->FindFile(AnsiStringView("indices"));
+        if (indices_index < 0 || mpr->GetFileLength(indices_index) != index_size)
+        {
+            MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.15] indices 段缺失或长度不符：") + filename);
+            return false;
+        }
+
+        AutoDeleteArray<uint8_t> raw(index_size);
+        if (mpr->ReadFile(indices_index, raw.data(), 0, static_cast<uint32>(index_size)) != index_size)
+        {
+            MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.15] 无法读取 indices 段：") + filename);
+            return false;
+        }
+
+        AutoDeleteArray<uint32_t> source(header.indexCount);
+        if (header.indexStride == 4)
+            memcpy(source.data(), raw.data(), index_size);
+        else if (header.indexStride == 2)
+        {
+            const uint16_t *src16 = reinterpret_cast<const uint16_t *>(raw.data());
+            for (uint32_t i = 0; i < header.indexCount; ++i)
+                source[i] = uint32_t(src16[i]);
+        }
+        else
+        {
+            for (uint32_t i = 0; i < header.indexCount; ++i)
+                source[i] = uint32_t(raw[i]);
+        }
+
+        // ── 叶集三角形（cluster-local → Geometry 顶点索引）──
+        uint64_t leaf_triangles = 0;
+        for (uint32_t k = 0; k < leaf_count; ++k)
+        {
+            const uint32_t cid = published.clusters.leaf_ids[int(k)].cluster_index;
+            if (cid >= uint32_t(published.clusters.descriptors.GetCount()))
+            {
+                MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.15] 叶 cluster 下标越界：") + filename);
+                return false;
+            }
+            leaf_triangles += uint64_t((published.clusters.descriptors[int(cid)].packed_counts >> 8) & 0xFFu);
+        }
+        if (leaf_triangles != uint64_t(triangle_count))
+        {
+            MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.20] 叶集三角形数与索引数不符：") + filename);
+            return false;
+        }
+
+        AutoDeleteArray<LoadTriKey> source_keys(triangle_count);
+        AutoDeleteArray<LoadTriKey> leaf_keys(static_cast<size_t>(triangle_count));
+
+        for (uint32_t t = 0; t < triangle_count; ++t)
+            source_keys[t] = MakeLoadTriKey(source[t * 3u], source[t * 3u + 1u], source[t * 3u + 2u]);
+
+        const int vertex_pool = published.vertices.GetCount();
+        const int triangle_pool = published.triangles.GetCount();
+
+        size_t cursor = 0;
+        for (uint32_t k = 0; k < leaf_count; ++k)
+        {
+            const uint32_t cid = published.clusters.leaf_ids[int(k)].cluster_index;
+            const ssbo::MeshletDescriptorRow &d = published.clusters.descriptors[int(cid)];
+            const uint32_t vertex_offset = d.vertex_offset;
+            const uint32_t triangle_offset = d.triangle_offset;
+            const uint32_t vcount = d.packed_counts & 0xFFu;
+            const uint32_t tcount = (d.packed_counts >> 8) & 0xFFu;
+
+            if (uint64_t(vertex_offset) + vcount > uint64_t(vertex_pool)
+                || uint64_t(triangle_offset) + tcount > uint64_t(triangle_pool))
+            {
+                MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.2] 叶 cluster 区间越界：") + filename);
+                return false;
+            }
+
+            for (uint32_t t = 0; t < tcount; ++t)
+            {
+                const uint32_t packed = published.triangles[int(triangle_offset + t)].packed_indices;
+                const uint32_t l[3] = { packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu };
+
+                uint32_t s[3];
+                for (int e = 0; e < 3; ++e)
+                {
+                    if (l[e] >= vcount)
+                    {
+                        MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.4] 三角形局部索引越界：") + filename);
+                        return false;
+                    }
+                    s[e] = published.vertices[int(vertex_offset + l[e])].vertex_index;
+                    if (s[e] >= header.vertexCount)
+                    {
+                        MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.3] 顶点映射越界：") + filename);
+                        return false;
+                    }
+                }
+
+                leaf_keys[cursor++] = MakeLoadTriKey(s[0], s[1], s[2]);
+            }
+        }
+
+        if (cursor != size_t(triangle_count))
+        {
+            MLogError(LoadGeometry, OS_TEXT("[ClusterLOD 6.20] 叶集三角形展开数不符：") + filename);
+            return false;
+        }
+
+        std::sort(source_keys.data(), source_keys.data() + triangle_count,
+                  [](const LoadTriKey &a, const LoadTriKey &b) { return CompareTriKey(a, b) < 0; });
+        std::sort(leaf_keys.data(), leaf_keys.data() + triangle_count,
+                  [](const LoadTriKey &a, const LoadTriKey &b) { return CompareTriKey(a, b) < 0; });
+
+        for (uint32_t t = 0; t < triangle_count; ++t)
+        {
+            if (CompareTriKey(source_keys[t], leaf_keys[t]) == 0)
+                continue;
+
+            MLogError(LoadGeometry,
+                OS_TEXT("[ClusterLOD 6.15] 叶集与源索引三角不一致：") + filename
+                + OS_TEXT("（首个差异 #") + OSString::numberOf(t)
+                + OS_TEXT("：源 (") + OSString::numberOf(source_keys[t].v[0])
+                + OS_TEXT(",") + OSString::numberOf(source_keys[t].v[1])
+                + OS_TEXT(",") + OSString::numberOf(source_keys[t].v[2])
+                + OS_TEXT(") 叶 (") + OSString::numberOf(leaf_keys[t].v[0])
+                + OS_TEXT(",") + OSString::numberOf(leaf_keys[t].v[1])
+                + OS_TEXT(",") + OSString::numberOf(leaf_keys[t].v[2])
+                + OS_TEXT(")）"));
+            return false;
+        }
+
+        return true;
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Geometry v2：Cluster DAG（Meshlet LOD）段的读取与强制校验
     //
@@ -1202,6 +1392,12 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
     if (header.primitiveType == static_cast<uint8_t>(PrimitiveType::Triangles)
         && !ReadMeshletData(mpr, debug_name, header.flags, header.vertexCount,
                             header.indexCount / 3u, meshlet_data))
+        return nullptr;
+
+    // R4 后续（contract §6.15）：cluster 段读完后立刻与 `indices` 段做内容级对拍，
+    // 拒绝发生在任何资源发布之前（此时只读到了内存态表）。
+    if (meshlet_data.IsValid() && header.indexCount > 0u
+        && !VerifyLeafContent(mpr, header, meshlet_data, debug_name))
         return nullptr;
 
     // 2) Read BoundingVolumes
