@@ -280,10 +280,13 @@ struct ClusterGroupRow  // 48 字节
 
 CLI：`--cluster-lod` / `--no-cluster-lod`、`--lod-max-depth=N|auto`（`0` = 仅叶、`auto` = `-1` 不限）、
 `--lod-reduction=R`（`0<R<0.8`）、`--lod-error=E|auto`、`--lod-group-size=N`、`--lod-target-triangles=N`、
-`--lod-min-triangles=N`、`--lod-strict-target`。
+`--lod-min-triangles=N`、`--lod-strict-target`、
+`--lod-boundary-check=error|warn`（默认 `error` = §6.24 缺口使转换失败；`warn` = 记 `bmiss=<n>` 并继续，
+**仅用于已知缺口未修好、又必须先出资产**，产出的粗层可能带裂缝）。
 GUI（`MainWindow` + `ConvertOptions` + `ConvertWorker`）提供同一组控件：reduction 范围 `0.05–0.75`；
 error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自动」复选框（= `-2`）；
-「不限深度」是独立复选框（= `-1`），深度 0 显示为「仅叶 (0)」；默认不勾选 LOD。
+「不限深度」是独立复选框（= `-1`），深度 0 显示为「仅叶 (0)」；
+「边界链缺口仅告警」是独立复选框（= `--lod-boundary-check=warn`，默认不勾选）；默认不勾选 LOD。
 **忙碌状态只禁用控件，不修改用户配置**（R6）：勾选状态与数值只在用户动作下改变。
 
 ---
@@ -425,7 +428,8 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
       离线裁剪（`--lod-error=auto` 无裁剪）、位置重复归并（该顶点没有同位置孪生）、
       三角形被折叠删除（把含被锁边的三角形三点全锁后仍然触发）。
       结论：`vertex_lock` → `meshopt_simplifyWithAttributes` 之间还有一处未查明的失效路径。
-      查清前本条保持**硬门禁**；需要先出资产时可退到 `--lod-max-depth=0`（无粗层 ⇒ 不触发）。
+      查清前本条保持**硬门禁**；需要先出资产时可退到 `--lod-max-depth=0`（无粗层 ⇒ 不触发），
+      或显式加 `--lod-boundary-check=warn`（GUI「边界链缺口仅告警」）让转换继续并在报告里记 `bmiss=<n>`。
       定位入口：`ULRE_CLOD_CHAIN_DEBUG=1` 会额外打印两端点的同位置孪生数量与粗层出现情况。
 
 ---
@@ -439,7 +443,7 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
 
 ```text
 [ClusterLOD] mesh#<i> levels=<n> clusters=<n> leaf=<n> groups=<n> terminal=<n> dropped=<g>/<c> dil=<n> locked=<v>
-  bopen=<e> bchain=<g>
+  bopen=<e> bchain=<g> bmiss=<n>
   tri_leaf=<n> tri_lowest=<n> tri_cut=<n> ext=<f> thr=<f|auto> derr=<e0/e1/...>
   err_max=<f> err_mean=<f> attr=<used>/<total> comp=<n> target=ok|miss note=ok|leafonly|target_over|attr_partial
 oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> flips=<n> dup=<n> mism=<n> budget=ok|skip mode=auto|explicit
@@ -449,7 +453,8 @@ oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> fli
 - `dil` = 为满足 §6.13 而膨胀误差球的组数（保守方向，仅使 runtime 更早细化）。`locked` = 因开放边/非流形边被锁死的源顶点数（R2；闭合网格应为 0）。
 - `bopen` = 参与 §6.24 边界链对拍的被锁源边数（按位置同一性去重；闭合网格为 0），
   `bchain` = 实际覆盖到的非 terminal group 数（0 = 无粗层可对拍，如 `note=leafonly`）。
-  这两个字段只记录**通过**的对拍规模：任何缺失都在构建期直接失败，不会打印报告。
+  `bmiss` = §6.24 未通过的 (group, 边) 数：默认模式下任何缺口都直接失败、不打印报告；
+  只有 `--lod-boundary-check=warn` 会让 `bmiss > 0` 出现在报告里（此时粗层可能带裂缝）。
 - `oracle[...]` 行是 §6.22/§6.23 的 CPU 全量扫描自检结果：`<n>thr` 为阈值数，`sel<=` 是任一阈值下最多选中的 leaf cluster 数
   （上界，实际更少），`far/near` 是远/近相机点的选择集与 leaf 数之比，`flips` 是相机模式下的单调性修补数（统一阈值恒为 0），
   `dup`/`mism` 是合法替代自检的重复替代数与「替代集 ≠ 选择规则」的 cluster 数（见 §6.18），`budget=ok` 表示 `T=thr` 的 cut 与构建器 `tri_cut` 一致
