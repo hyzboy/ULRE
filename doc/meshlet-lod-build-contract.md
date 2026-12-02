@@ -395,6 +395,23 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
       > 要求源表面每个顶点落在其中某个 cluster 的保守球内（容差 `1e-4 * extent`，只吸收浮点误差），
       > 并用「去掉一个 cut cluster 必须报空洞」验证该检查确实有检出能力；混合深度 cut（如 `--lod-max-depth=1`
       > 裁剪后的 11 个 cluster）同样受检。
+24. **边界链保持（R2 后续）**：每个**非 terminal** group `g` 的粗表示 `R(g)`（`refined_group == g` 的 cluster）
+    必须完整包含其成员 `M(g)` 里出现过的全部**被锁源边**（§1.1 的 `vertex_lock` 判据：无向边出现次数 `!= 2`）。
+    * 边键用**位置同一性**：两端点先经 position remap（`meshopt_generatePositionRemap`，与 `clodBuild` 内部
+      的锁传播/顶点合并同一口径）取规范顶点 `ca/cb`，键为 `(min<<32)|max`；`ca == cb` 的边在简化里必然退化成
+      自环，不参与对拍。
+      > 为什么不是「坐标近似」：键仍然是**离散的身份**，不同位置的顶点永远得不到同一个键，
+      > 因此「相近但不相连的薄片被焊在一起」仍会被检出；而位置完全相同的属性接缝双顶点之间的退化边
+      > 消失是正确行为（实测 `Roof_Tower_RoundTiles` 的 `(1034,1038)`）。
+    * 判据按 group 而不是按绝对深度：R1.2 的闭包裁剪会合法地整层撤掉一些组，按深度求并集会假红。
+    * 语义：被锁边的端点在每层都被 `meshopt_SimplifyVertex_Lock` 保护（`clusterlod.h:442-443` 每层 OR 进 `locks`），
+      所以这些边在简化里只能**保持**、不能被缩短。粗层缺少其中一条 ⇒ 链上中间顶点被合并而细层仍在
+      ⇒ 出现 T-junction / 裂缝。
+    * 实现：`lod/ClusterLodValidate.cpp::VerifyBoundaryChains`（构建期在 `FinalizeGroups` 之后调用，失败即
+      中止转换并报 `[ClusterLOD 6.24]`）；报告输出 `bopen=` / `bchain=`（§7）。
+      `check/test_clusterlod.cpp` 的 `BoundaryChains` 用例用人工 DAG 钉住正例、缺边、冒充不同源边、
+      边表长度错位、闭合网格五种情形；`check/verify_meshlets.py` 的 `lod_boundary_lock` 钉住
+      「开放网格 `bopen == 4*32` 且 `bchain >= 1`」「闭合网格两者皆为 0」。
 
 ---
 
@@ -407,6 +424,7 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
 
 ```text
 [ClusterLOD] mesh#<i> levels=<n> clusters=<n> leaf=<n> groups=<n> terminal=<n> dropped=<g>/<c> dil=<n> locked=<v>
+  bopen=<e> bchain=<g>
   tri_leaf=<n> tri_lowest=<n> tri_cut=<n> ext=<f> thr=<f|auto> derr=<e0/e1/...>
   err_max=<f> err_mean=<f> attr=<used>/<total> comp=<n> target=ok|miss note=ok|leafonly|target_over|attr_partial
 oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> flips=<n> dup=<n> mism=<n> budget=ok|skip mode=auto|explicit
@@ -414,6 +432,9 @@ oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> fli
 
 - `levels` = `max(group.depth)+1`；`dropped=<组>/<cluster>` 为离线裁剪（`lod_error` / `lod_depth`）丢弃量。
 - `dil` = 为满足 §6.13 而膨胀误差球的组数（保守方向，仅使 runtime 更早细化）。`locked` = 因开放边/非流形边被锁死的源顶点数（R2；闭合网格应为 0）。
+- `bopen` = 参与 §6.24 边界链对拍的被锁源边数（按位置同一性去重；闭合网格为 0），
+  `bchain` = 实际覆盖到的非 terminal group 数（0 = 无粗层可对拍，如 `note=leafonly`）。
+  这两个字段只记录**通过**的对拍规模：任何缺失都在构建期直接失败，不会打印报告。
 - `oracle[...]` 行是 §6.22/§6.23 的 CPU 全量扫描自检结果：`<n>thr` 为阈值数，`sel<=` 是任一阈值下最多选中的 leaf cluster 数
   （上界，实际更少），`far/near` 是远/近相机点的选择集与 leaf 数之比，`flips` 是相机模式下的单调性修补数（统一阈值恒为 0），
   `dup`/`mism` 是合法替代自检的重复替代数与「替代集 ≠ 选择规则」的 cluster 数（见 §6.18），`budget=ok` 表示 `T=thr` 的 cut 与构建器 `tri_cut` 一致

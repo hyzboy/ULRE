@@ -99,6 +99,14 @@ R(g) = 本次完整简化输出中 refined_group == g 的全部粗 cluster
 6. 每次简化后抽取边界链，对拍端点、经过的源顶点序列、连接关系与分段，不能只比较最终点坐标。不得出现细边节点落在粗长边中间而未共享分段的 T-junction。
 7. 锁边导致目标三角形数无法达到时，保留合法结果并输出受限原因；strict target 模式按既有目标契约失败，不解除锁。
 
+> **已实现（R2 后续，2026-12-02）**：第 6 条落成 contract §6.24 的构建期对拍
+> `lod::VerifyBoundaryChains`——每个非 terminal 组的粗表示必须完整保留其成员里出现过的全部被锁源边，
+> 键按 position remap 的规范顶点对（离散身份，不是坐标近似；同位置属性接缝双顶点之间的退化边不参与）。
+> 报告输出 `bopen=`（被锁源边数）与 `bchain=`（覆盖到的非 terminal 组数），任何缺失直接失败并报
+> `[ClusterLOD 6.24] group #g`。实测：32×32 开放网格 `bopen=128 bchain=4`、闭合立方体两者皆 0、
+> `Roof_Tower_RoundTiles` `bchain=1`、`Roof_RoundTiles_8x14` `bchain=2`（均为 0 缺失）。
+> 第 7 条（锁导致目标三角数不足）沿用既有 `target=miss` + `note=target_over`，未解除锁。
+
 **验收。** 两相邻 primitive 的不同材质/UV/硬边、平面与起伏公共边、单组开放网格、薄片/断开区域、非流形输入分别覆盖。至少枚举公共边两侧“细/粗、粗/细、不同粗深度”，边链必须一致；相近但不连接的薄片不能被误焊。CPU 阶段先完成边链和几何对拍，C/D 接入后补斜视角接缝放大图与深度图，不能提前标记 GPU 验收完成。
 
 ### 0.5 R3：完整 cluster 描述符与叶发布分离
@@ -228,15 +236,17 @@ R4 严格文件校验（`refined` 只接受 `-1`/合法 id、顶点与三角形�
 成员表与 group cluster 区间同样严格划分、全部 cluster bounds 先验有限；契约 §6.2/§6.8）、
 R7 统一格式与资产迁移（`GeometryHeader.version` 恒为 3 + `flags` bit0 声明 cluster 段；
 loader 只接受 v3 并双向校验声明/段；28 个 geometry 全部重烘并记录于契约 §9.4）、
-R7 图像验收（三例判据帧统一到第 40 帧后 `HDHSELF`/`FHFSELF`/`CBSELF` 全部 PASS，见 §0.12a）。
+R7 图像验收（三例判据帧统一到第 40 帧后 `HDHSELF`/`FHFSELF`/`CBSELF` 全部 PASS，见 §0.12a）、
+R2 后续边界链对拍（契约 §6.24：`VerifyBoundaryChains` 按位置规范顶点对逐组对拍被锁源边，
+报告 `bopen=`/`bchain=`；32×32 开放网格 `bopen=128 bchain=4`、闭合立方体两者皆 0、
+`Roof_Tower_RoundTiles` `bchain=1`、`Roof_RoundTiles_8x14` `bchain=2`，均 0 缺失）。
 
 未完成，按依赖顺序执行：
 
 | 顺序 | 任务 | 前置 | 完成判据 |
 |---|---|---|---|
-| 1 | **R2 后续** 边界链对拍（T-junction 检测） | 无 | 细/粗混合的边界链端点与分段一致，禁止 T-junction |
-| 2 | **R4 后续** 加载侧叶内容与源索引对拍 | 需把 `indices` 读取提前 | 叶集按 R5 绕序多重集与源索引精确相等，而不是只比计数 |
-| 3 | **R7 后续** manifest 内容哈希写回 | 无（需决策） | `AssetManifestTool` 写回约 299 条内容变更并复核 |
+| 1 | **R4 后续** 加载侧叶内容与源索引对拍 | 需把 `indices` 读取提前 | 叶集按 R5 绕序多重集与源索引精确相等，而不是只比计数 |
+| 2 | **R7 后续** manifest 内容哈希写回 | 无（需决策） | `AssetManifestTool` 写回约 299 条内容变更并复核 |
 
 A/B 放行条件仍按 §0.10；C/D/E/F 在放行前不启动。
 
