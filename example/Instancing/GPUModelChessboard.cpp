@@ -28,7 +28,7 @@
 //   CB_ORBIT_SPEED=<deg/s>  轨道转速（默认 14）
 //   CB_DEBUG_VIEW=<mode>    请求独立离屏调试视图（world_normal/shading_normal/
 //                            base_color/surface/emissive/uv0/world_position/
-//                            meshlet/cull_identity/off）；非法值直接报错退出
+//                            meshlet/geometry_id/cull_identity/off）；非法值直接报错退出
 //   CB_YAW/CB_PITCH/CB_DIST/CB_TX/CB_TY/CB_TZ  相机覆盖（取景迭代，无需重编）
 
 #include<hgl/framework/WorkManager.h>
@@ -559,8 +559,8 @@ public:
         if (!InitCamera())          return false;
         if (!InitCull())            return false;
 
-        // P4-C：有限帧自动验收入口。示例本身只绑定 Alt+1/Alt+2，无法在
-        // CB_FRAMES 自动运行中切视图；这里按环境变量请求一次独立离屏视图。
+        // P4-C：有限帧自动验收入口。示例本身只依赖引擎的 Alt+数字 调试视图热键，
+        // 无法在 CB_FRAMES 自动运行中切视图；这里按环境变量请求一次独立离屏视图。
         if (const char * debug_view = getenv("CB_DEBUG_VIEW"))
         {
 #if ULRE_ENABLE_DEBUG_VIEW

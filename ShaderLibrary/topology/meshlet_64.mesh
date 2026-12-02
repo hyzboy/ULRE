@@ -116,7 +116,7 @@ void main()
 
         LoadVertexData();
         WriteMeshVertexOutputs(lid);
-        WriteMeshletDebugColor(lid, descriptor_row);
+        WriteMeshletDebugColor(lid, descriptor_row, item.geometry_id);
         gl_MeshVerticesEXT[lid].gl_Position =
             GetClipPos(GetLocalPos());
     }

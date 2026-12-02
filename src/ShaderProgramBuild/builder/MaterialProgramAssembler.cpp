@@ -789,16 +789,26 @@ namespace hgl::graph::mtl
                     mesh_options_input.stage3_module =
                         VertexNodeConfigResolver::GetStage3ModulePath(
                             plan.vertex_node_config);
-                    const char *mesh_compile_defines[1] = {};
+                    // 调色板身份类通道（MeshletID / GeometryID）都在网格阶段写
+                    // fragVertexColor，因此宏必须进到 mesh_options；其余通道的着色
+                    // 全部发生在片元阶段，网格阶段不需要知道。
+                    constexpr int32 kMaxMeshDebugDefines = 2;
+                    const char *mesh_compile_defines[kMaxMeshDebugDefines] = {};
+                    uint32 mesh_compile_define_count = 0;
                     for (const auto &define : definition.compile_defines)
                     {
-                        if (define == "HGL_DEBUG_VIEW_MESHLET")
-                        {
-                            mesh_compile_defines[0] = define.c_str();
-                            mesh_options_input.mesh_compile_defines = mesh_compile_defines;
-                            mesh_options_input.mesh_compile_define_count = 1;
+                        if (define != "HGL_DEBUG_VIEW_MESHLET"
+                            && define != "HGL_DEBUG_VIEW_GEOMETRY_ID")
+                            continue;
+                        if (mesh_compile_define_count >= kMaxMeshDebugDefines)
                             break;
-                        }
+                        mesh_compile_defines[mesh_compile_define_count++] = define.c_str();
+                    }
+                    if (mesh_compile_define_count > 0)
+                    {
+                        mesh_options_input.mesh_compile_defines = mesh_compile_defines;
+                        mesh_options_input.mesh_compile_define_count =
+                            mesh_compile_define_count;
                     }
 
                     AnsiString mesh_options_glsl;

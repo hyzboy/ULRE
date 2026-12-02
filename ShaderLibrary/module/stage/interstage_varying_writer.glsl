@@ -65,22 +65,32 @@ void WriteCullIdentityOutput(uint primitive, uvec4 identity)
 #endif
 }
 
-void WriteMeshletDebugColor(uint vid, uint meshlet_id)
+// MeshletID 用 descriptor row 取色（meshlet 粒度），GeometryID 用 geometry_id 取色
+// （几何粒度）；后者与直连路径同源，因此同一段几何在两条管线上得到同一色相。
+void WriteMeshletDebugColor(uint vid, uint meshlet_id, uint geometry_id)
 {
-#if defined(HGL_DEBUG_VIEW_MESHLET) && defined(HGL_VARYING_VERTEX_COLOR)
+#if defined(HGL_VARYING_VERTEX_COLOR)
+#if defined(HGL_DEBUG_VIEW_MESHLET)
     fragVertexColor[vid] = unpackUnorm4x8(color_palette.color[meshlet_id % 256u]);
+#elif defined(HGL_DEBUG_VIEW_GEOMETRY_ID)
+    fragVertexColor[vid] = unpackUnorm4x8(color_palette.color[geometry_id % 256u]);
+#endif
 #endif
 }
 
 // 直连（非 Meshlet）几何的调试色：同样查 256 色调色板，但索引是间接命令里的
-// `geometry_id`，且**把 Alpha 强制写成 0.0** —— 这是片元侧区分两种几何的唯一标记。
-// Meshlet 侧的调色板项由 CPU 端 `GetABGR()` 填充，Alpha 恒为 255⇒1.0，两者不冲突。
-// 同一个三角形内三个顶点写同一个值，插值后 Alpha 仍是精确的 0.0，可安全用于比较。
+// `geometry_id`。MeshletID 模式下额外**把 Alpha 强制写成 0.0** —— 这是片元侧区分
+// 两种几何的唯一标记（Meshlet 侧调色板项由 CPU 端 `GetABGR()` 填充，Alpha 恒为
+// 255⇒1.0，两者不冲突）；同一个三角形内三个顶点写同一个值，插值后 Alpha 仍是精确
+// 的 0.0，可安全用于比较。GeometryID 模式不做标记：两条路径同色才可对比。
 void WriteDirectGeometryDebugColor(uint vid, uint geometry_id)
 {
-#if defined(HGL_DEBUG_VIEW_MESHLET) && defined(HGL_VARYING_VERTEX_COLOR)
+#if defined(HGL_VARYING_VERTEX_COLOR) && \
+    (defined(HGL_DEBUG_VIEW_MESHLET) || defined(HGL_DEBUG_VIEW_GEOMETRY_ID))
     vec4 col = unpackUnorm4x8(color_palette.color[geometry_id % 256u]);
+#if defined(HGL_DEBUG_VIEW_MESHLET)
     col.a = 0.0;
+#endif
     fragVertexColor[vid] = col;
 #endif
 }

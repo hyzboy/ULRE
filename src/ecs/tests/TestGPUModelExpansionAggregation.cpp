@@ -425,14 +425,17 @@ namespace
 
     bool TestSourceContracts()
     {
-        AnsiString cull_src, batch_src, payload_src, task_src, meshlet_src;
+        AnsiString cull_src, batch_src, payload_src, task_src, meshlet_src, varying_src;
 
         if (!ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"), cull_src)
             || !ReadSource(OS_TEXT("src/ecs/support/pipeline/RenderBatchPipeline.cpp"), batch_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/meshlet/meshlet_task_payload.glsl"),
                            payload_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/topology/meshlet.task"), task_src)
-            || !ReadSource(OS_TEXT("ShaderLibrary/topology/meshlet_64.mesh"), meshlet_src))
+            || !ReadSource(OS_TEXT("ShaderLibrary/topology/meshlet_64.mesh"), meshlet_src)
+            || !ReadSource(
+                   OS_TEXT("ShaderLibrary/module/stage/interstage_varying_writer.glsl"),
+                   varying_src))
         {
             GLogError(u8"TestGPUModelExpansionAggregation: 无法读取源文件（需在仓库根目录运行）");
             return false;
@@ -573,6 +576,37 @@ namespace
         {
             ok = false;
             GLogError(u8"TestGPUModelExpansionAggregation 失败: Mesh shader 必须在统一控制流中设置一次输出计数");
+        }
+
+        // Meshlet 调试色契约：MeshletID 取描述符行号，GeometryID 取命令里的几何号。
+        // 没有任何离线用例编译 meshlet_64.mesh（反射覆盖变体走的是直发 tri_192.mesh），
+        // 所以调用点与函数签名的 arity 只能靠这里锁住——两边任一侧改动都会在此现形。
+        const char *const kMeshletDebugChecks[] =
+        {
+            "WriteMeshletDebugColor(lid, descriptor_row, item.geometry_id);",
+        };
+        for (const char *token : kMeshletDebugChecks)
+        {
+            if (ContainsToken(meshlet_src, token))
+                continue;
+
+            ok = false;
+            GLogError(u8"TestGPUModelExpansionAggregation 失败: Mesh shader 调试色调用契约缺少 %s", token);
+        }
+
+        const char *const kVaryingDebugChecks[] =
+        {
+            "void WriteMeshletDebugColor(uint vid, uint meshlet_id, uint geometry_id)",
+            "#if defined(HGL_DEBUG_VIEW_MESHLET)",
+            "#elif defined(HGL_DEBUG_VIEW_GEOMETRY_ID)",
+        };
+        for (const char *token : kVaryingDebugChecks)
+        {
+            if (ContainsToken(varying_src, token))
+                continue;
+
+            ok = false;
+            GLogError(u8"TestGPUModelExpansionAggregation 失败: 调试色写入器契约缺少 %s", token);
         }
 
         return ok;

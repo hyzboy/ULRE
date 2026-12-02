@@ -21,18 +21,21 @@ namespace hgl::ecs
 
         // Alt+数字 → 调试视图模式。
         //
-        // Alt+1=Off、Alt+2=MeshletID 是既有键位（文档与肌肉记忆都已固化），保持不变；
-        // 其余槽位按排障顺序补齐：先看法线，再看材质属性，然后几何输入，最后是身份图。
-        // 10 个模式正好铺满 0-9，因此每个 DebugViewMode 都有热键。
+        // 排布按排障时的阅读顺序：先确认「这是哪块几何」（2=GeometryID、3=MeshletID），
+        // 再看光照输入（4/5 法线、6 基础色、7 表面参数），然后是几何输入与身份图
+        // （8 UV0、9 世界坐标、0 剔除身份），1 恒为关闭。
+        // 主键盘与小键盘数字键等价。
+        //
+        // `Emissive` 有意不占槽位（理由见 ViewModeSystem.h::kUnboundModeMask）。
         constexpr AltDigitBinding kAltBindings[] =
         {
             { 1, DebugViewMode::Off,           io::KeyboardButton::_1, io::KeyboardButton::Num1 },
-            { 2, DebugViewMode::MeshletID,     io::KeyboardButton::_2, io::KeyboardButton::Num2 },
-            { 3, DebugViewMode::WorldNormal,   io::KeyboardButton::_3, io::KeyboardButton::Num3 },
-            { 4, DebugViewMode::ShadingNormal, io::KeyboardButton::_4, io::KeyboardButton::Num4 },
-            { 5, DebugViewMode::BaseColor,     io::KeyboardButton::_5, io::KeyboardButton::Num5 },
-            { 6, DebugViewMode::Surface,       io::KeyboardButton::_6, io::KeyboardButton::Num6 },
-            { 7, DebugViewMode::Emissive,      io::KeyboardButton::_7, io::KeyboardButton::Num7 },
+            { 2, DebugViewMode::GeometryID,    io::KeyboardButton::_2, io::KeyboardButton::Num2 },
+            { 3, DebugViewMode::MeshletID,     io::KeyboardButton::_3, io::KeyboardButton::Num3 },
+            { 4, DebugViewMode::WorldNormal,   io::KeyboardButton::_4, io::KeyboardButton::Num4 },
+            { 5, DebugViewMode::ShadingNormal, io::KeyboardButton::_5, io::KeyboardButton::Num5 },
+            { 6, DebugViewMode::BaseColor,     io::KeyboardButton::_6, io::KeyboardButton::Num6 },
+            { 7, DebugViewMode::Surface,       io::KeyboardButton::_7, io::KeyboardButton::Num7 },
             { 8, DebugViewMode::UV0,           io::KeyboardButton::_8, io::KeyboardButton::Num8 },
             { 9, DebugViewMode::WorldPosition, io::KeyboardButton::_9, io::KeyboardButton::Num9 },
             { 0, DebugViewMode::CullIdentity,  io::KeyboardButton::_0, io::KeyboardButton::Num0 },
@@ -41,11 +44,44 @@ namespace hgl::ecs
         constexpr uint32 kAltBindingCount =
             static_cast<uint32>(sizeof(kAltBindings) / sizeof(kAltBindings[0]));
 
+        constexpr uint32 ModeBit(const DebugViewMode mode)
+        {
+            return 1u << static_cast<uint32>(mode);
+        }
+
+        constexpr uint32 BoundModeMask()
+        {
+            uint32 mask = 0u;
+            for (const AltDigitBinding &binding : kAltBindings)
+                mask |= ModeBit(binding.mode);
+            return mask;
+        }
+
+        constexpr uint32 PopCount(uint32 value)
+        {
+            uint32 count = 0u;
+            while (value != 0u)
+            {
+                count += value & 1u;
+                value >>= 1u;
+            }
+            return count;
+        }
+
+        constexpr uint32 kBoundModeMask = BoundModeMask();
+        constexpr uint32 kAllModeMask = (1u << graph::mtl::DebugViewModeCount) - 1u;
+
         static_assert(kAltBindingCount == ViewModeSystem::kAltDigitCount,
                       "Alt+数字 键位表必须覆盖主键盘 0-9");
-        // 新增 DebugViewMode 却不补键位 ⇒ 编译失败，杜绝模式被静默漏绑。
-        static_assert(kAltBindingCount == graph::mtl::DebugViewModeCount,
-                      "新增 DebugViewMode 后必须同步补一个 Alt+数字 槽位");
+        // 一个模式占两个槽位 ⇒ 置位后比特数少于槽位数，编译期即失败。
+        static_assert(PopCount(kBoundModeMask) == kAltBindingCount,
+                      "键位表里有 DebugViewMode 被绑到多个 Alt+数字 槽位");
+        // 新增 DebugViewMode 却不给入口 ⇒ 编译失败：要么补一个槽位，要么显式
+        // 记进 kUnboundModeMask（并在那里写清为什么不绑），不允许静默漏绑。
+        static_assert((kBoundModeMask | ViewModeSystem::kUnboundModeMask) == kAllModeMask,
+                      "每个 DebugViewMode 都要么绑 Alt+数字，要么列进 ViewModeSystem::kUnboundModeMask");
+        static_assert((kBoundModeMask & ViewModeSystem::kUnboundModeMask) == 0u,
+                      "同一模式不得既绑热键又列在未绑键清单里");
 
         bool IsKeyHeld(const InputSystem &input, io::KeyboardButton key)
         {

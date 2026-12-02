@@ -28,6 +28,14 @@
 //   · 常规通道复用主帧 GPU 剔除结果；`CullIdentity` 特例在主帧 GPU gather 阶段
 //     临时旁路 Entity/Part/Meshlet 空间剔除与 LOD，输出稳定整数身份到 RGBA32_UINT。
 //
+// `MeshletID` 与 `GeometryID` 都查同一份 256 色调色板，但取的是不同身份：
+//
+//   · `MeshletID`  —— meshlet 几何按 descriptor row 上色（实心），直连几何没有
+//     meshlet 身份，改用「同一色相 + 单像素点阵」标出「这块没有 Meshlet 数据」；
+//   · `GeometryID` —— 纯几何身份图：meshlet 与直连两条路径都按同一个 `geometry_id`
+//     取色，因此同一份几何无论走哪条管线都是同一个色相，用来确认「这块几何是谁」、
+//     以及两段几何是否被错误合并/错位。
+//
 // 世界坐标默认由同帧深度与 inverse_vp 反投影。`WorldPosition` 是可选的
 // RGBA32F 输出，用于按需直接采样和与深度反投影交叉验证；其实际误差取决于
 // shader/interpolation 精度及距离，不承诺固定物理误差。
@@ -45,8 +53,9 @@ namespace hgl::graph::mtl
         ShadingNormal,  ///< StandardOpaque 的法线贴图扰动后世界空间法线
         MeshletID,      ///< Meshlet 全局 descriptor row 通过颜色调色板着色
         CullIdentity,   ///< Entity/generation/Part/Meshlet 的无空间剔除整数身份图
+        GeometryID,     ///< 几何 id（MeshDrawParams 行号）调色板着色，两条几何路径同色
 
-        ENUM_CLASS_RANGE(Off, CullIdentity)
+        ENUM_CLASS_RANGE(Off, GeometryID)
     };
 
     constexpr uint32 DebugViewModeCount = static_cast<uint32>(DebugViewMode::RANGE_SIZE);

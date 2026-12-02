@@ -51,7 +51,8 @@ void main()
     si.worldNormal = vec3(0.0, 0.0, 1.0);
     si.uv0 = vec2(0.0);
     si.uv1 = vec2(0.0);
-#if defined(HGL_ALPHA_TEST) || defined(HGL_ALPHA_DITHER) || defined(HGL_DEBUG_VIEW_MESHLET)
+#if defined(HGL_ALPHA_TEST) || defined(HGL_ALPHA_DITHER) || \
+    defined(HGL_DEBUG_VIEW_MESHLET) || defined(HGL_DEBUG_VIEW_GEOMETRY_ID)
     si.vertexColor = fragVertexColor;
 #else
     si.vertexColor = vec4(1.0);

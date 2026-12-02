@@ -11,8 +11,18 @@ namespace hgl::ecs
     class ViewModeSystem final : public RenderSystem
     {
     public:
-        /// 键位槽数量，等于主键盘数字键个数（0-9），也必须等于 DebugViewMode 的数量。
+        /// 键位槽数量，等于主键盘数字键个数（0-9）。
+        /// 模式数量可以超过它，多出来的模式必须列进 `kUnboundModeMask`。
         static constexpr uint32 kAltDigitCount = 10;
+
+        /// 有意**不**占 Alt+数字 槽位的模式位掩码。
+        ///
+        /// `Emissive` 通道只有 `tex_emissive` 一个数据来源，而全仓库只有
+        /// DamagedHelmet 挂了这张贴图 ⇒ 按下去在几乎所有示例里都是黑屏，作为
+        /// 快捷键没有排障价值。它仍然可用：MCP `set_debug_view emissive` 或
+        /// 环境变量 `ULRE_DEBUG_VIEW=emissive`。
+        static constexpr uint32 kUnboundModeMask =
+            1u << static_cast<uint32>(graph::mtl::DebugViewMode::Emissive);
 
     private:
         InputSystem *input_system = nullptr;

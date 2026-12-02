@@ -40,7 +40,8 @@ SurfaceOutput EvalSurface(SurfaceInput si, uint dataIndex)
     // stream, so ordinary materials retain their previous result.
 #if defined(HGL_DEBUG_VIEW_WORLD_NORMAL) || defined(HGL_DEBUG_VIEW_BASE_COLOR) || \
     defined(HGL_DEBUG_VIEW_SURFACE) || defined(HGL_DEBUG_VIEW_EMISSIVE) || \
-    defined(HGL_DEBUG_VIEW_UV0) || defined(HGL_DEBUG_VIEW_MESHLET)
+    defined(HGL_DEBUG_VIEW_UV0) || defined(HGL_DEBUG_VIEW_MESHLET) || \
+    defined(HGL_DEBUG_VIEW_GEOMETRY_ID)
     surface.baseColor = material.baseColor;
 #else
     surface.baseColor = material.baseColor * si.vertexColor.rgb;
@@ -53,7 +54,8 @@ SurfaceOutput EvalSurface(SurfaceInput si, uint dataIndex)
     surface.emissive = material.emissive;
 #if defined(HGL_DEBUG_VIEW_WORLD_NORMAL) || defined(HGL_DEBUG_VIEW_BASE_COLOR) || \
     defined(HGL_DEBUG_VIEW_SURFACE) || defined(HGL_DEBUG_VIEW_EMISSIVE) || \
-    defined(HGL_DEBUG_VIEW_UV0) || defined(HGL_DEBUG_VIEW_MESHLET)
+    defined(HGL_DEBUG_VIEW_UV0) || defined(HGL_DEBUG_VIEW_MESHLET) || \
+    defined(HGL_DEBUG_VIEW_GEOMETRY_ID)
     surface.alpha = 1.0;
 #else
     surface.alpha = material.alpha * si.vertexColor.a;

@@ -97,6 +97,10 @@ MaterialSourceOutput EvalMaterialSource(MaterialSourceInput sourceInput)
     channel = emissive;
 #elif defined(HGL_DEBUG_VIEW_UV0)
     channel = vec3(fract(material_uv), 0.0);
+#elif defined(HGL_DEBUG_VIEW_GEOMETRY_ID)
+    // GeometryID：实心块，一个几何一个色相。两条几何路径都在顶点侧按同一个
+    // geometry_id 取色（见 interstage_varying_writer.glsl），故无需任何标记。
+    channel = sourceInput.surface.vertexColor.rgb;
 #elif defined(HGL_DEBUG_VIEW_MESHLET)
     // Meshlet 几何（Alpha=1.0）：实心块，一个 meshlet 一个色相。
     // 直连几何（Alpha=0.0，见 interstage_varying_writer.glsl）：屏幕空间单像素

@@ -20,6 +20,7 @@ namespace hgl::graph::mtl
             case DebugViewMode::ShadingNormal:return "shading_normal";
             case DebugViewMode::MeshletID:    return "meshlet";
             case DebugViewMode::CullIdentity:return "cull_identity";
+            case DebugViewMode::GeometryID:  return "geometry_id";
             default:                         return "unknown";
         }
     }
@@ -56,6 +57,7 @@ namespace hgl::graph::mtl
             case DebugViewMode::ShadingNormal:return "HGL_DEBUG_VIEW_SHADING_NORMAL";
             case DebugViewMode::MeshletID:    return "HGL_DEBUG_VIEW_MESHLET";
             case DebugViewMode::CullIdentity:return "HGL_DEBUG_VIEW_CULL_IDENTITY";
+            case DebugViewMode::GeometryID:  return "HGL_DEBUG_VIEW_GEOMETRY_ID";
             default:                         return nullptr;
         }
     }

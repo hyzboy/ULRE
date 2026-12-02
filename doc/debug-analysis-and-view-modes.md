@@ -164,22 +164,39 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   `meshlet`（`DebugViewMode::MeshletID`）按网格阶段的 Meshlet descriptor row 对
   256 色调色板取模着色；ID 是跨几何体的 descriptor row，而非模型局部编号。
   此模式要求模型已由 `GLTFConvert --meshlet` 离线烘焙，不会在运行时生成 Meshlet。
+  非 Meshlet 的直发几何无法提供 descriptor row，改用「同几何体同色 + 1px 棋盘格」
+  标记，因此该模式一眼可辨「这块几何没走 Meshlet」。
+  `geometry_id`（`DebugViewMode::GeometryID`）按 `MeshDrawParams` 行号（即几何体
+  身份）着色，Meshlet 与直发两条路径使用同一 ID 空间 ⇒ 同一块几何在两条路径上
+  颜色一致，且没有棋盘格标记。要回答「这是哪块几何」用它，要回答「它有没有走
+  Meshlet」用 `meshlet`。
   GPU 模型模板的每个 Shading Group 复用其材质运行行和顶点格式参与调试绘制；
   该视图仍是独立离屏目标，不替换主场景颜色。
-  `Alt+1` 请求关闭调试视图，`Alt+2` 请求 `meshlet`；其余模式同样绑在 `Alt+数字` 上
-  （主键盘与小键盘等价），全部按组合键上升沿触发：
+  `Alt+1` 请求关闭调试视图，`Alt+2` 请求 `geometry_id`；其余模式同样绑在
+  `Alt+数字` 上（主键盘与小键盘等价），全部按组合键上升沿触发：
 
-  | 键 | 模式 | 键 | 模式 |
-  |---|---|---|---|
-  | `Alt+1` | `off` | `Alt+6` | `surface` |
-  | `Alt+2` | `meshlet` | `Alt+7` | `emissive` |
-  | `Alt+3` | `world_normal` | `Alt+8` | `uv0` |
-  | `Alt+4` | `shading_normal` | `Alt+9` | `world_position` |
-  | `Alt+5` | `base_color` | `Alt+0` | `cull_identity` |
+  | 键 | 模式 | 显示内容 |
+  |---|---|---|
+  | `Alt+1` | `off` | 关闭调试视图，正常渲染 |
+  | `Alt+2` | `geometry_id` | 每块几何一种颜色，Meshlet 与直发路径同 ID 同色 |
+  | `Alt+3` | `meshlet` | Meshlet descriptor row 调色板；直发几何加 1px 棋盘格 |
+  | `Alt+4` | `world_normal` | 变换后的插值顶点世界法线（不含法线贴图） |
+  | `Alt+5` | `shading_normal` | 与主着色器一致、含法线贴图扰动的法线 |
+  | `Alt+6` | `base_color` | 材质基础色（含顶点色/实例色调制） |
+  | `Alt+7` | `surface` | 生效的 PBR 参数 `vec3(roughness, metallic, ao)` |
+  | `Alt+8` | `uv0` | 第一套 UV |
+  | `Alt+9` | `world_position` | 世界坐标（RGBA32F 目标） |
+  | `Alt+0` | `cull_identity` | 剔除身份图（track / 实例编号打包，RGBA32_UINT） |
 
-  键位表在 `src/ecs/support/debug/ViewModeSystem.cpp::kAltBindings`，并由 `static_assert`
-  要求槽位数与 `DebugViewModeCount` 相等 ⇒ 新增模式若不补键位就编译不过；同一帧按住多个
-  数字键时只认表中靠前的那个。查看离屏结果仍需通过 DebugBridge 的抓帧接口；
+  `emissive` 有意**不**占快捷键：它只有 `tex_emissive` 一个数据来源，而仓库里仅
+  DamagedHelmet 绑定了这张贴图，按下去在绝大多数示例中是全黑。需要时走 MCP
+  `set_debug_view emissive` 或环境变量 `ULRE_DEBUG_VIEW=emissive`。
+
+  键位表在 `src/ecs/support/debug/ViewModeSystem.cpp::kAltBindings`，未绑键清单是
+  `ViewModeSystem::kUnboundModeMask`，两者由 `static_assert` 要求「恰好覆盖全部
+  `DebugViewMode` 且互不重叠」⇒ 新增模式若不表态（补键位或登记不绑）就编译不过，
+  一个模式也不会被绑到两个槽位。同一帧按住多个数字键时只认表中靠前的那个。
+  查看离屏结果仍需通过 DebugBridge 的抓帧接口；
   Bridge 关闭（`ULRE_ENABLE_DEBUG_BRIDGE=OFF`）时视图改为 blit 直显主目标，可屏幕观察。
   dither 不使用时间或随机帧种子，主帧和调试帧复用同一批次、相机及帧槽。
   Intel Arc 140T（驱动 101.9175）的同帧探针发现 519 个深度像素不同；

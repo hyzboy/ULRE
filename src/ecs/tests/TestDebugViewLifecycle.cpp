@@ -35,6 +35,12 @@ int main()
        || !ParseDebugViewMode("meshlet",parsed_mode)
        || parsed_mode!=DebugViewMode::MeshletID)
         return 15;
+    if(hgl::strcmp(GetDebugViewModeName(DebugViewMode::GeometryID),"geometry_id")!=0
+       || hgl::strcmp(GetDebugViewCompileDefine(DebugViewMode::GeometryID),
+                      "HGL_DEBUG_VIEW_GEOMETRY_ID")!=0
+       || !ParseDebugViewMode("geometry_id",parsed_mode)
+       || parsed_mode!=DebugViewMode::GeometryID)
+        return 35;
     if(hgl::strcmp(GetDebugViewModeName(DebugViewMode::CullIdentity),"cull_identity")!=0
        || hgl::strcmp(GetDebugViewCompileDefine(DebugViewMode::CullIdentity),
                       "HGL_DEBUG_VIEW_CULL_IDENTITY")!=0
@@ -124,6 +130,11 @@ int main()
        || debug.compile_defines.size()!=1
        || hgl::strcmp(debug.compile_defines[0].c_str(),"HGL_DEBUG_VIEW_MESHLET")!=0)
         return 23;
+    if(!BuildDebugViewRecipe(DebugViewMode::GeometryID,&meshlet_base,debug)
+       || debug.compile_defines.size()!=1
+       || hgl::strcmp(debug.compile_defines[0].c_str(),
+                      "HGL_DEBUG_VIEW_GEOMETRY_ID")!=0)
+        return 36;
     if(!BuildDebugViewRecipe(DebugViewMode::CullIdentity,&meshlet_base,debug)
        || debug.compile_defines.size()!=1
        || hgl::strcmp(debug.compile_defines[0].c_str(),
@@ -169,7 +180,7 @@ int main()
         send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
         send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
         input_world.Tick(0.0f);
-        if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::GeometryID)
             return 20;
 
         DebugViewController::RequestMode(DebugViewMode::WorldNormal);
@@ -181,7 +192,7 @@ int main()
         send_key(hgl::io::KeyboardButton::_2,hgl::io::KeyboardEventID::Released);
         send_key(hgl::io::KeyboardButton::RightAlt,hgl::io::KeyboardEventID::Released);
         input_world.Tick(0.0f);
-        if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::GeometryID)
             return 22;
 
         send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Pressed);
@@ -197,11 +208,11 @@ int main()
         send_key(hgl::io::KeyboardButton::Num2,hgl::io::KeyboardEventID::Released);
         send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
         input_world.Tick(0.0f);
-        if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
+        if(DebugViewController::GetRequestedMode()!=DebugViewMode::GeometryID)
             return 25;
 
-        // 键位表必须覆盖全部 DebugViewMode 且互不重复：新增模式漏绑热键、或两个键
-        // 抢到同一个模式，都会在下面两步暴露，而不是悄悄留下一个没有快捷键的模式。
+        // 键位表必须覆盖除 kUnboundModeMask 之外的全部模式，且互不重复：新增模式
+        // 既没绑热键也没登记为「有意不绑」、或两个键抢到同一个模式，都会在这里暴露。
         uint32_t bound_mask=0;
         for(uint32_t digit=0;digit<ViewModeSystem::kAltDigitCount;digit++)
         {
@@ -210,8 +221,11 @@ int main()
                 return 32;
             bound_mask|=bit;
         }
-        if(bound_mask!=((1u<<static_cast<uint32_t>(DebugViewModeCount))-1u))
+        if(bound_mask&ViewModeSystem::kUnboundModeMask)
             return 33;
+        if((bound_mask|ViewModeSystem::kUnboundModeMask)
+           !=((1u<<static_cast<uint32_t>(DebugViewModeCount))-1u))
+            return 38;
 
         // Alt+3..Alt+9 / Alt+0 逐个实测，确认按键真的切到表里绑定的模式。
         const hgl::io::KeyboardButton digit_keys[]=
