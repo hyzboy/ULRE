@@ -331,35 +331,34 @@ selected(x) ⇔ groups[owner_group(x)].error > T ∧ (refined_group(x) == none �
 [CUTPROBE] PASS（5 档阈值，GPU 与 CPU 逐 ID 相等且三角形数单调不增）
 ```
 
-即：GPU 侧在任何阈值下都与 CPU 参考 cut **逐 ID 相等**（`missing=extra=desc=0`），
-且绘制量随阈值单调下降（999999 → 54405 三角形）。C3 的验收判据（§6.18 逐 ID 相等 +
-`far.tri <= near.tri`）在静态阈值形式上已成立；相机驱动的部分留给 C4（与 §6.23 阈值集合对拍）。
+即：在上述**单资产、五档统一阈值、探针私有缓冲**范围内，GPU 与 CPU 的 flat 规则结果逐 ID 相等，
+所选三角形数随阈值单调下降（999999 → 54405）。这不能外推为任意阈值成立，也不能替代相机
+逐 group 判定、细化闭包、合法替代 oracle 和近/远相机对拍。探针未读取 C1 全局池：后续生产接线须
+正确处理 Geometry-local group ID 与非零 `group_first`，并验证多 Geometry、多实例、容量和同步。
+**C3 整体尚未验收**；执行顺序与门禁见设计计划 §0.12b。
 
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
-`src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取 v2 段后按下述方式发布，
-以保证阶段 B **零渲染行为变化**：
+`src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取当前 v3 Geometry 的 cluster 段，
+按下述方式向已有绘制通道发布叶集合；全量 GPU 表另见 §4.2。
 
 | 目标 | 内容 |
 |------|------|
 | `MeshletGeometryData::descriptors` / `bounds` | **仅叶 cluster 子集**，顺序 = `cluster_leaf_ids` 升序，`descriptor.bounds_index = i`（与 `bounds` 平行，同 v1） |
 | `MeshletGeometryData::vertices` / `triangles` | **全量** cluster 顶点映射池 / 三角形池（叶描述符按绝对偏移引用） |
-| `MeshletGeometryData::clusters`（`ClusterGeometryData`） | 完整 DAG（`metas`/`bounds`/`groups`/`members`/`leaf_ids`/`max_depth`），阶段 B 只驻留 CPU |
+| `MeshletGeometryData::clusters`（`ClusterGeometryData`） | 完整 DAG（含全量 `descriptors`、`metas`、`bounds`、`groups`、`members`、`leaf_ids`、`max_depth`）；C1 同时上传对应 GPU 表 |
 
-* 叶集不重不漏覆盖源三角形（§6.15/§6.20），因此 `VKGeometry` 现有 meshlet 上传与剔除/绘制
-  路径拿到的行集与 v1 完全等价；`ModelPartRow.meshlet_count` 仍是叶数。
-* `VKGeometry` 上传完成后只 `ClearAndDeallocate()` 上述四个池数组，`clusters` 存活到阶段 C/D
-  再上传为 `ClusterRows` GPU 表；届时改为发布**全量** cluster 描述符。
-* v1 文件的旧 `meshlet*` 段（16 字节描述符，宽度与 v2 不兼容）在 v2 加载器中被**忽略**并给出一次
-  `MLogWarning`，几何退回传统 Direct 路径；需重新用 GLTFConvert 转换（§3.1 规则 5）。
-* 含 `cluster_header` 段的文件一律不走 `GeometryLoader` 的显存 DMA 快路径（与旧 `meshlet*` 段同处理），
-  因为池偏移需要重定位且 DAG 需要 CPU 侧校验。
+* 叶集按 §6.15/§6.20 验证源三角形，`ModelPartRow.meshlet_count` 仍是叶数；不承诺与旧格式逐字节或画面完全相同。
+* `VKGeometry` 同时上传全量 cluster 表；上传后回收四个 meshlet 池 CPU 数组，`clusters` 元数据仍保留。生产绘制当前仍只消费叶发布行。
+* 加载器只接受当前 Geometry v3：是否有 cluster 段由 flags 声明。v1/v2 旧文件拒绝并需重新转换，不忽略旧段后回退 Direct。
+* 含 cluster 数据的文件走需要 CPU 校验和重定位的加载路径。
 
 ### 4.2 阶段 C1：全量表已上传（2026-12-02）
 
 `VKGeometry::UploadClusterTables` 在四个 meshlet 池申请成功之后、`ClearAndDeallocate()` 之前
-把 `clusters` 的六张表整段上传。**行号 = 稳定 cluster / group ID**（不是发布行号），
-因此 C2/C3 的 cut 可以按 ID 直接寻址，不需要任何反查表。
+把 `clusters` 的六张表整段上传。稳定 cluster / group ID 是 **Geometry-local** 行号，
+全局池地址必须叠加各自的区间基址；它们不是叶发布行号。当前探针仅使用零基址的私有副本，
+生产选择器的非零基址寻址尚未验收。
 
 | 池（`GlobalSSBOType`） | 行类型 / 宽度 | 行数 | 默认容量 | 内容 |
 |---|---|---|---|---|
@@ -574,9 +573,9 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
       结案后本仓库全部回归资产（网格、环面、`Roof_RoundTiles_8x14`、`Roof_Tower_RoundTiles`、
       `Wall_Plaster_Door_Flat`、`Prop_Wagon`）均 `bmiss=0`。
     * **按需加固（`--lod-boundary-lock=triangles`，默认关）**：只锁端点时，边界边 (a,b) 的第三个角点 x
-      仍可折叠进 a/b，使三角形退化成 (a,b,a) 被剔除、边随之消失——这是 6.24 的**充分**破坏路径
-      （退化三角形那一类之外的唯一路径）。加固模式把“凡含被锁边的三角形”三个角点全部锁定，
-      于是被锁边每层都由构造成立，6.24 无需再依赖对拍。
+      仍可折叠进 a/b，使三角形退化成 (a,b,a) 被剔除、边随之消失，这是一个已识别的破坏风险。
+      加固模式把“凡含被锁边的三角形”三个角点全部锁定，但不能据此断言已覆盖所有失效路径，
+      因此仍须执行 6.24 的边链对拍。
       **代价已实测**（同一输入，命令行对比）：160×160 网格最粗层 `tri_lowest 160→386`、
       `locked 136→256`、`levels 5→4`；`Roof_RoundTiles_8x14` mesh#1 `tri_lowest 3152→4149`、
       `clusters 128→108`。对“大部分是边界”的开放板件会显著吃掉压缩率，因此**不默认开启**：
@@ -759,4 +758,4 @@ GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-imag
 遗留（明确未完成）：
 - `AssetManifestTool --check-only` 仍报 `新增 1`（`model/vulkan_logo/scene.staticmesh/scene` 的 `.model` 条目）
   与 299 条「内容变化」（清单里本就没有内容哈希）。写回清单会给全仓引入大量哈希变更，故未在 R7 执行。
-- 图像/golden 验收（`GLTF_DamagedHelmet` 的 `HDH_SELFCHECK`、`GLTF_FlightHelmet`、Chess）需要实跑渲染器，尚未执行。
+- 叶路径图像/golden 验收已执行（三例第 40 帧记录见设计计划 §0.12a）；真实混合 LOD 图像与接缝验收仍待 D/F。

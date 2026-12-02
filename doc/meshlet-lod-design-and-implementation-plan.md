@@ -1,6 +1,6 @@
 # 层级 Cluster / Meshlet LOD 离线构建、渲染方案与实施计划
 
-- **状态**：A/B 初版已实现，审查发现的修复尚未完成，A/B 尚未整体验收；C/D/E/F 未验收。最新进度与修复方案见前置 §0。
+- **状态（2026-12-03）**：A/B 审查修复与已知退化接缝反例已落地；C1/C2 及统一阈值 GPU 探针已实现。C 的相机局部选择与共享池接线、D/E/F 尚未完成，实际渲染仍使用叶集合。完整放行状态见 §0.1、§0.10。
 - **核心目标**：一个 Geometry 的不同区域在同一帧使用不同精度，近处细、远处粗。
 - **构建原则**：Meshlet、分组、简化、层级、误差和加速结构全部由 GLTFConvert 离线生成。运行时只读资产、选择、剔除、压紧和绘制。
 - **资产策略**：从 0 到 1，采用统一新格式，所有测试和生产资产重新离线转换；不设计历史格式读取、字段映射或版本回退。
@@ -8,27 +8,22 @@
 
 ## 0. A/B 审查结论、修复方案与当前进度（2026-12-02）
 
-本节追加于原计划前端，供后续实施会话直接执行。**“代码已实现”与“验收完成”分别标记**：已有构建器、测试或 ABI 定义，不代表局部 cut、混合边界、坏资产拒绝以及实际 GPU 渲染已经正确。
+本节保留审查与实施记录，供后续会话执行。**“代码已实现”与“整体验收完成”分别标记**：已有构建器、测试或 ABI 定义，不代表所有资产、局部 cut、混合边界及实际 GPU 渲染已经验收。
 
-审查基线：主仓 `3671a064c`（加载器、ABI、契约、子模块指针）、`e77c2255d`（shader golden 更新）；GLTFConvert 子模块 `694d18d`（离线构建、导出、参数、oracle 与测试）。本次只更新计划，不代表下列修复已经实施。
+原审查基线：主仓 `3671a064c`、`e77c2255d`；GLTFConvert 子模块 `694d18d`。当前进度基线为主仓 `708c31016`、工具子模块 `bd6dd3a`。§0.3–§0.9 保留的是原问题与修复要求，完成记录见 §0.12。
 
-### 0.1 尚未通过的门禁
+### 0.1 当前进度与未通过的门禁
 
-已完成并关闭的项不再列在此表，只留提交指针（详见 §0.12）：
-构建器来源/许可核对、参数入口（`3671a064c`/`694d18d`）、R5 绕序多重集（`133a88785`/`359a417`）、
-R6 GUI 配置持久性与深度/误差三态（`2683b43f9`/`057a139`）、A/B 审查与反例调查、staging 初步转换。
-
-| 项目 | 现状 | 剩余工作 |
+| 项目 | 已完成 | 尚需完成 |
 |---|---|---|
-| 文件与 GPU metadata ABI | 初版已实现（八段、`ClusterRows.h`、尺寸/偏移断言） | **[ ] 待修订**：完整描述符保存（R3）、当前格式统一（R7）、候选实例与单-cluster 输出职责 |
-| 多层 DAG 构建/导出 | 初版 + R1.1/R1.2 闭包裁剪 + R2 源边界锁已完成 | **[ ] B 未通过**：边界链/T-junction 对拍待补；R1.3/R1.4 覆盖验证已通过 |
-| v2 加载与层级数据挂点 | 初版 + R3/R4 已完成 | **[x] R7 已修**：只接受当前版本 3 + `flags` 声明，删除 v1 回退；28 个 geometry 已重烘（契约 §9.4） |
-| CPU oracle 与离线用例 | 初版 + R1.3 合法替代已完成 | **[x] R1.3/R1.4 已修**：球心猜父已删除，活动集必须与选择规则逐 ID 相等；最粗 cut 覆盖与缺失敏感性回归已入 `verify_meshlets.py` |
-| staging 样本离线转换 | 已做初步验证，不是生产资源替换 | **[ ] 待重跑**：R1/R2 修复后的完整导出链；`res` 使用资产尚未迁移（R7） |
-| GPU 共享表、参考选择、单-cluster 绘制 | 未完成 | 对应 C/D；有 ABI 挂点不等于已接入 GPU |
-| 帧冻结、历史、BVH 加速、端到端验收 | 未完成 | 对应 E/F |
+| A 契约与参数 | **[x]** 构建器来源/许可、当前文件格式与 metadata ABI、CLI/GUI/core 入口，R5/R6/R7 修复 | **[ ]** 实际 GPU 接线中继续核对 ABI、资源身份及寿命 |
+| B 离线构建/加载 | **[x]** R1 闭包裁剪和合法替代 oracle、R2 边界锁/边链检查、R3 全量描述符、R4 加载校验、R5 绕序；已知同位置退化三角形误报修复 | **[ ]** 更广泛真实资产的边链、混合 cut 与视觉验收；不能由样本通过推断任意输入都安全 |
+| R7 资产 | **[x]** 使用中的 28 个 geometry 本机以 v3 仅叶格式重烘，三例叶路径图像自检通过 | **[ ]** 资产重建/获取可复现性、manifest 哈希和带粗层的最终资产，见 §0.12b 与 F |
+| C1/C2 | **[x]** 六张只读共享表上传，候选/selected/visible ABI 与单测 | **[ ]** 生产消费链中的真实地址、生命周期和多世界验证 |
+| C3 参考选择 | **[x]** CPU 统一阈值参考、GPU 私有缓冲探针；一个大模型五档统一阈值逐 ID 对拍 | **[ ]** 相机逐 group 阈值、细化闭包、合法替代 oracle 对拍、全局池非零偏移及多实例 |
+| D/E/F | **[ ]** 未完成 | 单-cluster 绘制、帧一致性、BVH、真实局部 LOD 图像与性能 |
 
-275 项断言与 `verify_meshlets.py` 基线用例通过，但 R1/R2 的反例说明这些用例不足以证明 B 的正确性。完成标记不得仅依据断言数量、编译成功或报告中的 `oracle=ok`。
+默认 `--lod-boundary-check=error` 保留硬门禁；`warn` 可输出可能有裂缝的粗层，**不计入无裂缝验收**。完成标记不得仅依据断言数量、编译成功、球体覆盖冒烟或 `oracle=ok`。已知反例的修复不证明其它退化形态均已覆盖。
 
 ### 0.2 修复范围、依据与执行顺序
 
@@ -42,7 +37,7 @@ R6 GUI 配置持久性与深度/误差三态（`2683b43f9`/`057a139`）、A/B �
 | R6 | P2 | GUI 临时禁用不改变用户 LOD 配置 | 无 |
 | R7 | P2 | 统一当前格式、重转换使用资产、删除 v1 回退 | R1/R2/R3/R4/R5 的资产正确性门禁 |
 
-先完成 R1/R2 的独立验证和 R3/R5/R6，再整合 R4；最后执行 R7 的迁移。**修订构建契约、参数语义及工作项定义属于修复的一部分，不另设一个长期双契约。** `doc/meshlet-lod-build-contract.md` 必须与本文同步，不能继续以“已冻结”为理由保留审查发现的错误。
+R1–R7 的对应修复代码已落地，提交与验证范围见 §0.12；此表和 §0.3–§0.9 是历史问题及修复要求，不表示所有总体验收已结束。继续执行的优先顺序见 §0.12b。**修订构建契约、参数语义及工作项定义属于实现的一部分，不另设一个长期双契约。**
 
 以下代码行号均为审查基线定位，后续编辑以符号名为准。工具相对路径的根为 `src/Tools/GLTFConvert/`。
 
@@ -180,21 +175,23 @@ R(g) = 本次完整简化输出中 refined_group == g 的全部粗 cluster
 
 ### 0.10 修复后的放行条件与记录要求
 
-- **[x] A 放行**：文件及 GPU 输入/输出职责修订完成；CLI/GUI/API 参数一致，深度 0/自动模式明确；R6 配置持久性通过；R7 不再产生或读取历史格式。
-- **[x] B 放行**：R1 完整替代与 oracle 对拍、R2 边链、R3 全量描述符、R4 坏文件、R5 绕序全部通过；修复反例已进入现有回归，而非只保留一次性脚本。
-- **[ ] C 入口**：上传的数据具有完整可绘制描述符和稳定 cluster ID；相机参考 cut 是合法替代 oracle 的精确集合，不能以球体猜测或三角形计数作为真值。
+- **[x] A/B 已有基线放行以开展 C**：审查修复已落地，已有离线回归及叶渲染验证；这是按当前测试范围放行，不代表真实混合 LOD 图像和所有资产已验收。
+- **[x] C1/C2 与统一阈值探针**：共享表和 ABI 已落地，私有缓冲探针五档阈值逐 ID 对拍；它不证明相机或生产共享池路径正确。
+- **[ ] C 整体放行**：逐实例/视图/group 的相机参考 cut 与合法替代 oracle 精确对拍，真实共享池非零偏移、多实例、容量/溢出与生命周期验证通过。
 - **[ ] D/E/F 放行**：仍按原阶段验证真实 GPU 混合精度、帧一致性、加速等价及图像/性能。B 的 CPU 通过不替代这些验证。
 
 每项修复记录起止时间、涉及提交、输入/参数、命令、结果、反例是否闭合和剩余阻塞；耗时较长的实施按可验证阶段推进。GPU 示例始终预设有限帧数/超时/自退出，超时终止具体进程。下面原计划保持总体目标；出现旧“当前实现”描述时，以本节状态及修订后的构建契约为准，不能将审查前基线当作最新完成情况。
 
-#### 0.10a 放行状态（2026-12-02 收尾复核）
+#### 0.10a 放行状态（2026-12-02 的阶段性记录）
+
+以下保留当时的基线验收记录，不覆盖 §0.1、§0.12b 的当前未完成事项。
 
 | 门禁 | 状态 | 证据 |
 |---|---|---|
 | **A 放行** | **满足** | R6 配置持久性（`2683b43f9`）、R7 单一当前版本 + 双向声明校验（`9872ec7d1`/子模块 `b9a6983`）、CLI/GUI/核心同一套 `ValidateClusterLodOptions` |
-| **B 放行** | **满足** | R1 完整替代闭包与替代 oracle（`1660f148d`、`b684a77a6`/`39fb3b5`、`d92d85a32`）、R2 开放边锁 + **边链对拍**（`c63f994ef`、`63be7dc00`/子模块 `af1704f`）、R3 全量描述符（`5f76aaae3`）、R4 坏文件族 + **加载侧叶内容对拍**（`c554ef74f`、`5fd538564`）、R5 绕序多重集（`133a88785`/`359a417`） |
+| **B 基线** | **可开展 C** | R1 闭包与替代 oracle、R2 开放边锁与边链对拍、R3 全量描述符、R4 加载校验、R5 绕序；随后发现并修复同位置退化三角形误报（见 §0.12b），真实混合 LOD 图像验收仍待 D/F |
 | R7 图像验收 | **满足** | 三例判据帧统一到第 40 帧后 `HDHSELF`/`FHFSELF`/`CBSELF` 全部逐像素 PASS（§0.12a，`42ac21bdd`） |
-| **C 入口** | **未开始** | 前提已具备：全量描述符与稳定 cluster ID 保留（R3），oracle 为合法替代精确集合（R1.3） |
+| **C 入口** | **已进入** | C1/C2 和统一阈值私有探针已实现；相机选择及共享池接线尚待 §0.12b |
 | **D/E/F** | **未开始** | 依原阶段验证 GPU 混合精度、帧一致性、加速等价与图像/性能 |
 
 回归现状（本机 Debug / AMD RX 6700 XT）：
@@ -276,14 +273,14 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 
 | 序 | 项 | 做什么 | 完成判据 |
 |---|---|---|---|
-| 1 | ~~**被锁顶点存活自检**~~ **已结案（见下）** | 原计划新增「成员里出现的被锁顶点必须出现在 R(g)」断言。实测发现：边级对拍（§6.24 `bmiss`）已覆盖同一不变量，且在全部回归资产与 6 套真实资产上恒为 0；真正的破坏路径只有一条（边界边第三角点折叠），用**按需三角形级锁定**堵死比再加一层断言更有效 | 见下「已完成」 |
+| 1 | **已做边级对拍与可选加固** | §6.24 检查被保护源边，现有样本 `bmiss=0`；可选三角形级锁定覆盖已识别的第三角点折叠风险。未单独实现所有被锁顶点存活断言，不能据此声称所有失效路径已穷尽 | 见下「已完成」；真实资产持续使用严格检查 |
 | 2 | ~~**退化三角形可见化**~~ **已完成** | `deg > 0` 时追加一行 `[ClusterLOD.warn] mesh#<i> degenerate_triangles=<n>（…建议在 DCC 侧清理）`（`gltf/convert/CreateGeometry.cpp`），前缀与报告行区分；`--drop-degenerate-triangles` **决定不做**：剔除会改三角形计数与既有 golden，且清理属资产侧责任（契约 §7 已记录该决定） | 实测 `Roof_Tower_RoundTiles` 的 mesh#0(`deg=9`)/mesh#2(`deg=11`) 各出一行，`deg=0` 的 mesh 不出 |
 
 **① 已完成（2026-12-02）**
 
 | 项 | 结果 |
 |---|---|
-| **边界链加固按需开关** | 新增 `--lod-boundary-lock=edges\|triangles`（默认 `edges`，= 现状不变）+ GUI「边界链加固: 连三角形角点也锁」。`triangles` 把凡含被锁边的三角形三个角点全锁 ⇒ 被锁边每层由构造成立。实测代价：160×160 网格 `tri_lowest 160→386`、`locked 136→256`、`levels 5→4`，`Roof_RoundTiles_8x14` mesh#1 `3152→4149`、`clusters 128→108`，故不默认开启；真实资产报 `bmiss>0` 时作为首选补救（优于 `warn`，保住不变量）。`verify_meshlets.py` 新增 `lod_boundary_lock_triangles`（锁得更多、`bopen` 不变、`bmiss=0`、`tri_lowest` 不减）与 `lod_bad_boundary_lock`（非法取值被拒） |
+| **边界链加固按需开关** | 新增 `--lod-boundary-lock=edges\|triangles`（默认 `edges`）+ GUI 选项。`triangles` 对含被锁边的三角形三个角点全锁，以保守应对第三角点折叠；仍须通过 §6.24 对拍，不能视为所有情况的数学证明。实测代价：160×160 网格 `tri_lowest 160→386`、`locked 136→256`、`levels 5→4`，`Roof_RoundTiles_8x14` mesh#1 `3152→4149`；故不默认开启。严格模式失败时可尝试加固并重新检查，不能将 `warn` 视为无裂缝验收 |
 | **bmiss 基线实测** | 默认 `edges` 模式下 `grid`/`torus`/`seam_grid`/`Roof_RoundTiles_8x14`/`Roof_Tower_RoundTiles`/`Wall_Plaster_Door_Flat`/`Prop_Wagon` 全部 `bmiss=0`（此前误把 `bchain`(=覆盖到的组数) 读成失败数） |
 
 ### 0.12c 阶段 C1 完成记录（2026-12-02）
@@ -316,7 +313,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | 确定性 | 输出按 **cluster ID 升序**；`descriptor_row = descriptor_first + cluster_index`（复用 C2 的映射断言） |
 | 自证 | `VerifyClusterReferenceCut`：判据 + 升序无重复 + 映射正确；C3b 的 GPU 结果直接套用同一套判据 |
 | 单测 | `TestClusterReferenceCut`：合成三级 DAG（5 / 10 / FLT_MAX）→ `T<5` 选叶 200 tri、`5≤T<10` 选中间层 60 tri、`T≥10` 选最粗层 20 tri；阈值梯度单调不增；容量 1 时失败且 `rows[0]` 未被改写；三条自证反例 |
-| 待做 | **C3b**：同规则写成 compute shader，与本节函数逐 ID 对拍（含相机远/近 `far.tri <= near.tri`） |
+| 后续 | **C3b 的统一阈值探针已完成**（§0.12g）；相机逐组选择与远/近对拍仍未完成 |
 
 ### 0.12f 全量测试基线（2026-12-02，`ctest --test-dir build -C Debug`）
 
@@ -342,6 +339,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | kernel | `ShaderLibrary/module/cluster/cluster_cut.comp`：`local_size_x=64`，push 56B（6×u64+2×u32），表布局全用 BufferGen 生成的 `*BufferRef` 镜像 |
 | 探针 | `ClusterCutProbe`：探针私有 `CPUVisible`+BDA 缓冲、一次提交 + fence 等待 + map 回读；不进 `WorldAddresses`（与绘制解耦） |
 | 实测 | 5 档阈值（0.5/2/8/32/128）全部 `equal=1`、`missing=extra=desc=0`；三角形数单调 999999 → 999999 → 944313 → 108647 → 54405；`[CUTPROBE] PASS` |
+| 范围 | 五档是同一资产的统一标量阈值；CPU 与 GPU 对拍同一 flat 规则，探针自行上传私有 metadata/group 缓冲，未读 C1 全局池、未覆盖非零 group 基址，也未验证相机驱动的合法替代或画面 |
 | 踩坑（已修，子提交 `2e3a6a555`） | 描述符行没有 `cluster_descriptor_row.glsl`（复用 `MeshletDescriptorRow`）；buffer_reference 类型名是 `<Name>BufferRef`；push block 必须用 GLSL `uint`；buffer_reference 变量不能加 `const` |
 | 运行方式 | 直接跑 `ClusterCutProbe.exe`（`CUTPROBE_FRAMES` 控退出帧）；未注册 CTest（需真实设备 + 窗口，与 `GPUModelChessboardStress` 同约束） |
 
@@ -350,7 +348,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | 序 | 项 | 待定 |
 |---|---|---|
 | 3 | **manifest 内容哈希写回** | `AssetManifestTool --check-only res` 现报「新增 1（vulkan_logo `.model`）+ 299 条内容变更」。需先定：`.geometry/.model/.Tex2D` 不在版本库时哈希是否仍要写、`built_at` 是否入库（避免每次重烘产生噪声 diff） |
-| 4 | **loader 侧 6.13 是否也自证** | 目前导出侧有「膨胀后自证」，加载侧只按文件值校验；两者数值同源，风险低。若做，只需把同一段判据搬进 `ReadClusterData` |
+| 4 | **loader 侧 6.13 一致性** | `ReadClusterData` 已按文件数据执行 §6.13 slack 校验；无需重复搬运同一判据。后续可用边界容差畸形文件验证构建侧和加载侧计算口径一致 |
 
 **③ 阶段 C：GPU 共享表与参考选择（A/B 已放行，前置齐备）**
 
@@ -358,11 +356,22 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 |---|---|---|---|
 | C1 | ~~全量 cluster 描述符上传~~ **已完成** | 见下 | 上传表与加载期 `descriptors` 逐字段一致（回读 `memcmp`）；失败回滚且 CPU 数组不回收 ⇒ 可重试；`ClusterDescriptorPool` 指向同一段顶点/三角形池 ⇒ 无第二份几何池 |
 | C2 | ~~冻结 `ClusterWorkItem` / Selected / Visible ABI~~ **已完成** | C1 | `ClusterWorkItem`(48B, `reserved`→`descriptor_first`) + `ClusterSelectedRow`/`ClusterVisibleRow`(16B) + `ClusterSelectionHeader`(32B)；`TestClusterSelectionAbi` 33 断言钉住布局、映射与溢出语义 |
-| C3 | ~~compute 参考 cut（相机）~~ **已完成**（判据见 C3b-2） | C1 + C2 + R1.3 oracle | 与 CPU 合法替代 oracle 在选择集合上**逐 ID 相等**（contract §6.18）；相机远/近两点 `far.tri <= near.tri` |
+| C3 | **[ ] 相机驱动参考 cut** | C1 + C2 + R1.3 oracle | 按实例/group 投影误差和细化闭包；GPU 与独立合法替代 oracle 的精确 ID 集合对拍，相机远/近、近裁剪面和混合深度通过 |
 | C3a | ~~参考 cut（CPU 侧，对拍基线）~~ **已完成** | C1 + C2 | `ClusterReferenceCut`：唯一选择规则的 CPU 实现 + 两遍「全有或全无」+ ID 升序 + 自证；`TestClusterReferenceCut` 钉住三级 DAG 的阈值切换、映射、容量与单调性 |
 | C3b-1 | ~~GPU 对拍口径~~ **已完成** | C3a | `CompareClusterCutSets`：按 (instance,part,cluster) 建键、两侧排序后集合对拍（不看追加顺序）、另报 `descriptor_mismatch`；单测覆盖逆序判等/缺失/多余/描述符不等/空集 |
-| C3b-2 | ~~compute pipeline 接线~~ **已完成**（实机 PASS） | C3b-1 | `cluster_cut.comp` + `ClusterCutProbe` + `example/Geometry/ClusterCutProbe`：25161 cluster / 深度 12 的 nordic rock 资产上 5 档阈值全部 `equal=1`（missing/extra/desc 全 0），三角形数单调 999999→54405 |
-| C4 | 与 §6.23 阈值集合对拍 | C3 | 统一阈值下 `flips == 0`、无空洞、无重复；`T=error_used` 时与 `tri_budget` 一致 |
+| C3b-2 | **[x] 私有探针 compute 接线**（实机 PASS） | C3b-1 | 一个 nordic rock 资产 5 档统一阈值 `equal=1`；不等于 C3 的相机或生产路径验收 |
+| C4 | **[ ] 参考 cut 对拍扩展** | C3 | 对 §6.23 阈值边界及相机逐组结果与独立合法替代 oracle 按 ID 比较；缺失、重复、terminal 和 `T=error_used` 均覆盖 |
+
+**当前 C 的执行顺序与验收：**
+
+1. **[ ] C3 相机选择**：先补 CPU 相机参考：逐实例/group 将局部误差与保守变换上界、相机距离、投影和屏幕预算结合；透视/正交分别处理，近平面相交只细化受影响的 group。沿消费关系传播细化要求，以显式 M(g)/R(g) 合法替代 oracle 检查完整 cut；统一阈值与相机阈值不能混称。
+2. **[ ] C3 GPU 相机选择**：实现与 CPU 相同的 group 判定与闭包，按稳定 ID 对拍完整选择集；覆盖终止组、多对多替代、链反转、近远同一 Geometry 混合深度、相机进入模型、视角/分辨率、非均匀缩放与剪切。固定阈值探针保留为基础回归。
+3. **[ ] 共享池接线**：选择器消费 C1 的设备级共享表而不是探针私有副本。明确 meta 的 owner/refined 是 Geometry-local ID；访问 group 表时叠加 `group_first`，同时正确应用 cluster/descriptor/member 等各表基址及溢出检查。用至少两个 Geometry 的非零、不同偏移对拍，不能仅测全零基址。
+4. **[ ] 实例与世界**：从实际候选 PartInstance 构造工作项；同一 Geometry 两实例独立选择且共享只读资产，再测多 Part、多材质、多世界及资源代际/回收。selected/header 等可写状态属于世界/视图/帧槽，不能放入全局共享资产表。
+5. **[ ] 容量与同步**：覆盖空集合、刚好满、溢出、dispatch 限制和分段；溢出必须可观察且整批不得提交。明确 compute 写入、回读及后续消费者之间的屏障，检查失败回滚/重试与在途资源寿命。
+6. **[ ] C4 完整对拍**：覆盖 §6.23 的阈值边界、`error_used`、全叶/最粗、混合 cut、近远相机；以独立合法替代结果和稳定 ID 为准，不以三角形总数、flat 公式自证或包围球覆盖冒烟代替。通过后才勾选 C 整体，转入 D 的可见性与实际绘制。
+
+**[ ] 探针资源可复现性**：当前默认 Nordic Rock 源及输出在 `res` 子模块是未跟踪内容，不能假定新检出存在。为验收选择可追溯、可重建或已明确发布的资产；不擅自提交、删除用户已有未跟踪数据。
 
 **④ P3：明确「现在不做」（R8，设计见 §0.13）**
 
@@ -416,8 +425,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
    最后由用户肉眼验收画面正确。旧常量保留在注释里供追溯。
 
 **结论**：R7 的**格式、加载与图像**三部分验收通过，28 个 geometry + 运行时严格校验 +
-三例画面逐像素基线（第 40 帧口径）全部通过。A/B 放行的图像项不再挂账；
-剩余放行项见 §0.10 与 §0.12 的两条后续任务（R2 边界链对拍、R4 加载侧内容对拍）。
+三例画面逐像素基线（第 40 帧口径）全部通过，范围仅为 v3 **叶路径**。R2 边界链对拍和 R4 加载侧内容对拍随后已实现；粗层局部 LOD 图像与接缝验收仍待 D/F。
 
 ### 0.13 后续需求：资产搜索路径与来源 meta（R8+，**现在不做**）
 
@@ -498,10 +506,11 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 
 | 文件/模块 | 当前基础与需要改造的部分 |
 |---|---|
-| `src/Tools/GLTFConvert/gltf/convert/CreateGeometry.cpp`、`lod/` | **已实现初版**离线 cluster 分组、简化、重新切分、DAG 和 oracle；R1/R2/R5 未完成。 |
+| `src/Tools/GLTFConvert/gltf/convert/CreateGeometry.cpp`、`lod/` | 已实现离线构建、R1 裁剪/oracle、R2 边界锁/对拍和 R5 绕序；更广泛真实混合 LOD 接缝验证待 D/F。 |
 | `src/Tools/GLTFConvert/lod/clusterlod.h` | **已 vendor 接入离线工具**；来源/API/许可已核对。空间 BVH 尚未接入当前资产与渲染器。 |
-| `src/Tools/GLTFConvert/pure/ClusterLod.h`、`pure/Meshlet.h`、`export/ExportGeometry.cpp` | **已实现初版** cluster schema/八段导出；R7 当前格式统一仍待完成。 |
-| `src/SceneGraph/geo/GeometryLoader.cpp`、`VKGeometry.cpp` | **已实现初版** DAG CPU 加载与叶发布；R3/R4/R7 待修复，全量 GPU 共享表待 C。 |
+| `src/Tools/GLTFConvert/pure/ClusterLod.h`、`pure/Meshlet.h`、`export/ExportGeometry.cpp` | 已实现 cluster schema/八段及 R7 当前 v3 格式统一。 |
+| `src/SceneGraph/geo/GeometryLoader.cpp`、`VKGeometry.cpp` | 已实现 DAG CPU 加载、严格校验、叶发布和 C1 全量 GPU 共享表上传；实际选择和绘制尚未消费全量表。 |
+| `ShaderLibrary/module/cluster/cluster_cut.comp`、`example/Geometry/ClusterCutProbe` | 已实现私有缓冲统一阈值 GPU 探针；相机选择、全局表偏移和 ECS 接入待 C。 |
 | `inc/hgl/graph/ssbo/ModelTemplateRows.h` | Part 引用 Geometry；原单范围字段不再能表达自适应选择，应更新消费契约。 |
 | `ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl` | 目前生成 Part 实例范围和按桶间接命令；改为生成候选实例、局部选择及压紧结果。 |
 | `ShaderLibrary/topology/meshlet.task`、`meshlet_64.mesh` | 当前工作项描述连续范围；改为消费压紧的“实例+单个 Meshlet”列表。 |
@@ -509,7 +518,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 
 Niagara 的整网格 LOD 可以参考误差投影、Meshlet 解码和剔除方式，但不能满足局部混合精度。`clusterlod.h` 更接近此需求：它使用 group 的简化误差判断替代关系，不是对每个 Meshlet 独立挑一个版本。
 
-该文件是 meshoptimizer 的参考代码，来源/API/许可已在 A.1 核对并记录于构建契约；裁剪、参数和边界配置仍须按 §0 修复验证。其 `clodBuildHierarchy` 输出是**按 DAG 深度分开的 BVH 森林**，不是一个可直接递归取代全部子节点的单根 LOD 树。
+该文件是 meshoptimizer 的参考代码，来源/API/许可已在 A.1 核对并记录于构建契约；裁剪、参数和边界修复已有基线验证，真实混合 LOD 验收仍待后续阶段。其 `clodBuildHierarchy` 输出是**按 DAG 深度分开的 BVH 森林**，不是一个可直接递归取代全部子节点的单根 LOD 树。
 
 ## 3. 基本概念与正确性不变量
 
@@ -563,14 +572,14 @@ GLTF/GLB primitive
 
 ### 5.1 建议参数
 
-以下是目标接口；CLI/GUI/API 入口已有初版，实际实现的深度 0/自动误差等语义尚未与本表完全对齐，见 §0.8。参数默认不构建粗层，显式启用层级 LOD；即使不生成粗层，也输出同一新格式的合法叶集合。
+以下是目标接口；R6 已对齐深度 0 和显式自动误差的三端语义（见 §0.11 与构建契约）。参数默认不构建粗层，显式启用层级 LOD；即使不生成粗层，也输出同一新格式的合法叶集合。
 
 | 参数 | 语义 |
 |---|---|
 | `--cluster-lod` | 开启层级构建，与 `--no-meshlet` 冲突时显式失败。 |
-| `--lod-max-depth=N` | 最多 N 次细到粗构建；0 表示仅叶 Meshlet。深度不是全模型必须存在的 N 个完整级别，不同区域可提前停止。 |
-| `--lod-reduction=R` | 每次 group 简化目标为当前组的 R 倍三角形，`0<R<1`；建议初始值 0.5，经样本校准后定默认。 |
-| `--lod-error=E` | 最大累计局部空间误差，正有限数；是质量约束，不是屏幕像素数。初版启用粗层时必须显式提供，避免未验证的无限上限。 |
+| `--lod-max-depth=N\|auto` | 最多 N 次细到粗构建；0 表示仅叶 Meshlet，`auto` 表示无显式深度上限。不同区域可提前停止。 |
+| `--lod-reduction=R` | 每次 group 简化目标为当前组的 R 倍三角形，当前允许 `0<R<0.8`；默认 0.5，上限与构建器停滞条件有关。 |
+| `--lod-error=E\|auto` | E 是正有限的局部空间近似误差预算，不是屏幕像素数；启用粗层时必须显式提供 E 或 `auto`。`auto` 不裁剪粗层，不代表已验证的质量预算。 |
 | `--lod-group-size=G` | 邻接分组的目标 cluster 数；不是严格最大值，应同时限制构建器允许的实际组上界。建议以参考实现默认值起步。 |
 | `--lod-target-triangles=T` | 可选，每个 Geometry 的**最粗完整表示**目标总三角形数；不是每个局部组都简化到 T，也不是运行时混合 cut 的固定预算。 |
 | `--lod-min-triangles=M` | 局部组继续简化的下限；不能把小组全部删掉。 |
@@ -793,31 +802,31 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 
 ### A. 固化构建契约与参数
 
-**状态：部分已完成，整体未验收。**
+**状态：A 的契约和参数基线已完成；后续生产接线仍需对拍 ABI 与生命周期。**
 
 1. [x] 读取并核对当前 `clusterlod.h`、meshoptimizer API 和许可证；确认组关系、停止语义及 BVH 森林结构。
-2. [ ] 定义新资产 schema、GPU 表和工作项、ID/generation、参数单位与目标统计方法。**初版 schema/metadata ABI 已实现**，完整描述符、候选/输出工作项职责及统一格式仍待 R1/R3/R7 修订。
-3. [ ] 同步 CLI/GUI/核心接口和校验，删除文档/实现中整 Geometry 唯一级别的假设。**参数入口已实现**，GUI 保持状态和三端语义待 R6；旧格式回退待 R7 删除。
+2. [x] 定义当前资产 schema、共享表、候选/输出工作项及参数/统计口径；资源 generation 和实际消费链在 C/E 继续落实。
+3. [x] 同步 CLI/GUI/核心接口和校验；R6 已处理 GUI 保持状态与深度/误差语义，R7 已删除旧格式回退。
 
 **验收**：参数语义一致；零深度合法；误差和三角形目标冲突能定位；工具不提供历史格式回退。
 
 ### B. 离线 DAG 与 CPU oracle
 
-**状态：初版已实现，审查门禁未通过；不得标记整体完成。**
+**状态：离线基线与审查修复已实现，允许推进 C；真实资产混合 LOD 边界及画面仍待 D/F 验收。**
 
-1. [ ] 构建叶 Meshlet、邻接组、受保护边界、简化粗 cluster 和累计误差。**构建流程已实现**，R1 完整替代裁剪与 R2 公共边保护待修复；近似累计误差按上游契约标定，不宣称严格上界。
-2. [ ] 实现统一导出、读取与完整校验；生成小型可手工检查的 DAG。**八段导出/加载及手工用例已实现**，R3/R4/R5/R7 待修复。
-3. [ ] CPU 全扫描选择 oracle 验证 cut，包含 terminal/停滞组、不同局部深度。**oracle 初版已实现**，R1 的拓扑替代、裁剪反例及相机 cut 对拍待完成。
+1. [x] 实现叶 Meshlet、邻接组、边界锁/对拍、简化粗 cluster 和近似误差；R1/R2 已知反例修复已落地，不宣称严格误差上界或普遍无裂缝。
+2. [x] 实现当前格式导出/读取、加载侧校验及小型手工 DAG；R3/R4/R5/R7 修复已落地。
+3. [x] 实现离线 CPU 全扫描 oracle、合法替代与裁剪回归；与生产 GPU 的相机 cut 对拍属于 C。
 
-**验收**：叶集重建源表面；同 Geometry 的不同区域选不同深度；细粗替代无重复/缺失；混合边界正确；坏文件拒绝。
+**基线验收**：叶集重建、坏文件拒绝、已有替代与边界回归通过；**剩余整体验收**：真实资产混合深度的细粗覆盖与接缝，由 C/D/F 补齐。
 
 ### C. GPU 共享表与参考选择
 
-**状态：未完成；入口为 §0.10 的 A/B 放行。**
+**状态：进行中；C1/C2 和统一阈值探针已完成，相机选择与生产接线未完成。**
 
-1. [ ] 上传共享 group/cluster 表，更新地址及 BufferGen 布局对拍。
-2. [ ] 生成 PartInstance，GPU 全扫描判定并压紧 selected 集。
-3. [ ] 与 CPU oracle 按稳定 ID 比较集合，避免用不稳定 append 顺序判失败。
+1. [x] 上传共享 group/cluster 全量表，更新地址及 BufferGen 布局；生产消费与非零基址对拍仍待 §0.12b。
+2. [ ] 生成实际 PartInstance，GPU 按相机/group 全扫描判定、传播闭包并压紧 selected 集；现有探针仅使用私有表与统一阈值。
+3. [ ] 相机及生产共享池路径与独立 CPU 合法替代 oracle 按稳定 ID 比较完整集合；已有统一阈值探针只覆盖静态规则。
 
 **验收**：多个实例选择不同 cut，资产不复制；终止区域保留；近裁剪面仅影响相交局部区域；溢出可观察。
 
@@ -843,7 +852,7 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 
 ### F. 资产重转换与端到端验收
 
-**状态：未完成；已有 staging 转换不代表使用资产已迁移。**
+**状态：未完成；R7 已本机迁移使用中的仅叶资产，带粗层的最终资产与可复现发布仍待完成。**
 
 1. [ ] 重转换用到的示例/测试资产，不保留双格式载入器。**使用资产的格式迁移前移至 R7**；本阶段复核最终渲染版本及资产全集。
 2. [ ] 更新工具、资产、渲染、诊断文档，记录参数和实际构建报告。
