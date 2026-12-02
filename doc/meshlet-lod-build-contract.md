@@ -338,6 +338,13 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
     > （实测 FlightHelmet mesh#1 cluster#330 超出 0.0333），故 `FinalizeGroups` 末尾按消费关系
     > 对**非 terminal** 生产组半径做最小膨胀（计入报告 `dil=`）。膨胀方向保守：只会让 runtime 更早细化，
     > 不产生空洞或重复；terminal 组误差为 FLT_MAX，跳过。
+    > **膨胀判据只能带一份 `eps`（2026-12-02 修）**：所需半径是
+    > `need = dist + r(cluster) - 2*error(group) - eps`，只要 `need > radius` 就必须补到 `need + eps`。
+    > 旧实现写成「`need > radius + eps` 才补」，等价于**容忍差一个 `eps`**，而本校验用同一个 `eps`
+    > ⇒ 恰好留下 `0..eps` 的负 slack。实测大模型报
+    > `超出 0.0312687（dist=22.3705 r=67.6282，组球 r=74.892 err=7.46117）`：
+    > `need = 89.9987 - 14.92234 - 0.1531 = 74.9233 > 74.892`，只因 `74.9233 <= 74.892 + eps` 被跳过。
+    > 膨胀后构建器还会**自证**一遍本条（不满足即失败），不再把账留给校验器。
 14. `radius`、`center` 必须有限非负；`error` 必须非负，且 **仅 terminal 组允许 `error == FLT_MAX`**：
     `groups[g].flags bit0 == 1` ⟺ `groups[g].error == FLT_MAX`（写出侧成对生成，读取侧**原样保留**，不得清洗为 0，否则顶部选择规则出现空洞）。
 
