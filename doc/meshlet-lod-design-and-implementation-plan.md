@@ -334,6 +334,39 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 `ShaderResourceSchemaRegressionGate`（9 个子项）、`GLTFConvertClusterLodCheck`（299 断言）与
 `verify_meshlets.py`（全部用例）。
 
+### 0.12g C3b-2 交接（2026-12-02 定档，未开工）
+
+**已定档的选择**（本轮已确认）：
+* 验证载体 = **新建** `example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp`（`CreateProject` + `ExampleAppBase`，
+  与 `LoadModel` 同级布局）。
+* 对拍资产 = `res/model/nordic_forest_rock_small_xjijbgx_raw.StaticMesh/nordic_forest_rock_small_xjijbgx_raw.model`
+  （35 MB，已确认存在；`DamagedHelmet`（246 cluster）可作第二对照）。
+
+**前置已就绪**：C1 六张表在 GPU（`addr_cluster_*`）、C2 的 WorkItem/Selected/Header ABI、
+C3a 的 CPU 参考 cut 与 `VerifyClusterReferenceCut`、C3b-1 的 `CompareClusterCutSets`。
+
+**实施步骤（全是机械接线，无设计决策）**：
+1. `ShaderLibrary/module/cluster/cluster_cut.comp`：照 `module/cull/hzb_reduce.comp` 的头（`#version 460` +
+   include 指令 + buffer_reference + int64 扩展），include 六个生成的行文件；push constant 用
+   「u64 前置 + u32 收尾」布局（`addr_work_item / addr_meta / addr_group / addr_descriptor /
+   addr_selected / addr_header` + `threshold_bits / capacity`，共 56B）。
+   kernel 一条 invocation 判一个 cluster：`owner error > T && (refined == none || refined error <= T)`；
+   追加用 `atomicAdd(header.selected_count,1)`，`slot >= capacity` 时 `atomicOr(overflow, kClusterOverflowSelected)` 并丢弃。
+2. pipeline：`graph::mtl::ReadShaderLibraryText(OS_TEXT("module/cluster/cluster_cut.comp"), src)` +
+   `shader_manager->CreateComputePipeline(name, src, 56)`（`GPUCullSystem.cpp:363-412` 是模板）。
+3. 缓冲：`DeviceBuffer` 分配 5 段（work item ×1、meta/descriptor/group 来自 `Geometry::GetClusterData()` 与
+   `GetClusterDescriptorOffset()` 等 C1 结果、selected ×cap、header ×1）；地址经 push constant 传，不进
+   `WorldAddresses`（探针不参与渲染，无需世界级地址）。
+4. dispatch：`groups = ceil(cluster_count / 64)`，`local_size_x=64`；提交与回读照
+   `GPUCullSystem::SyncForParityReadback()` / `MapCurrentBatchCounters()` 的模式（一次性 submit + fence 等待 + map）。
+5. 判据：`CompareClusterCutSets(gpu_rows, header.selected_count, ref_rows, ref_count).equal`，
+   外加相机远/近两点 `far.selected_triangles <= near.selected_triangles`。
+6. 输出：探针必须自己 `printf("[CLUSTERCUT] ... equal=%d missing=%u extra=%u tri_cpu=%u tri_gpu=%u\n")`——
+   **不要依赖 profiler 报表**：本构建树 `ULRE_ENABLE_PROFILING:OFF`，`FrameSampler` 恒 0。
+
+**验收**：探针在真实资产上 `equal=1`，且 `far.tri <= near.tri`；失败必须打印首条不一致
+（`missing/extra/descriptor_mismatch` 三分量），便于区分「选错簇」与「映射错」。
+
 **② 收尾决策（一次性，改约 300 条 manifest 条目）**
 
 | 序 | 项 | 待定 |
