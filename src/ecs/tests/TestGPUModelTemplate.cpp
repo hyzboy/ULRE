@@ -143,7 +143,16 @@ namespace
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity
                 != hgl::ecs::GPUCullSystem::kArenaRows
-            || sizeof(GlobalAddresses) != 120
+            || sizeof(GlobalAddresses) != 168
+            // C1 加入 6 个 cluster 全量表池地址（be4addd85 把 120B 抬到 168B，槽步长 192B 仍留 24B 余量）。
+            // 运行期口径与 GlobalAddresses.h 的字段顺序一致：任何人插字段都要在这里同步。
+            || offsetof(GlobalAddresses, addr_cluster_meta_pool) != 112
+            || offsetof(GlobalAddresses, addr_cluster_descriptor_pool) != 120
+            || offsetof(GlobalAddresses, addr_cluster_bounds_pool) != 128
+            || offsetof(GlobalAddresses, addr_cluster_group_pool) != 136
+            || offsetof(GlobalAddresses, addr_cluster_member_pool) != 144
+            || offsetof(GlobalAddresses, addr_cluster_leaf_id_pool) != 152
+            || offsetof(GlobalAddresses, addr_viewport) != 160
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;
 
@@ -813,8 +822,8 @@ namespace
         {
             "MeshletDescriptorPool", "sizeof(ssbo::MeshletDescriptorRow)", "65536u", "0u",
             "MeshletBoundsPool", "sizeof(ssbo::MeshletBoundsRow)", "65536u", "0u",
-            "MeshletVertexPool", "sizeof(ssbo::MeshletVertexRow)", "1048576u", "0u",
-            "MeshletTrianglePool", "sizeof(ssbo::MeshletTriangleRow)", "1048576u", "0u"
+            "MeshletVertexPool", "sizeof(ssbo::MeshletVertexRow)", "4194304u", "0u",
+            "MeshletTrianglePool", "sizeof(ssbo::MeshletTriangleRow)", "8388608u", "0u"
         };
         static const char *const kMeshletAddressTokens[] =
         {

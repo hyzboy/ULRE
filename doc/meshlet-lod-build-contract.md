@@ -498,6 +498,39 @@ C++ 侧对应 `ClusterCutPushConstants`（`static_assert(sizeof == 104)`）。�
 补真分支由 §4.2e 的合成单元测试（`flips == 1` 用例）覆盖，GPU 侧的注入验证并入后续的
 容量/异常注入验收（§4.2g 起的小节）。
 
+#### 4.2f+ 共享池非零基址与两 Geometry 批次（C3-3，W4）
+
+探针不再自带私有 meta/group 副本：`ClusterCutProbe::SetPoolSource` 接收两个 Geometry 在**全局共享池**
+里的区间，三个核按 `wi.cluster_first / wi.group_first / wi.descriptor_first` 的绝对行号寻址，
+WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（本项新增的公有 getter）生成。
+
+* **真实上传偏移**（参考资产，同一份资产加载两次 ⇒ 两个独立 `Geometry` 对象）：
+  `A geometry_id=1 meta=0+25161 group=0+748 descriptor=0`，`B geometry_id=2 meta=25161+25161
+  group=748+748 descriptor=25161`。A 的 meta 基址 0 是首个申请者的合法行号（`ActiveRowPool` 从
+  历史最大 ID 起分配），只有 `geometry_id == 0` 才是"未上传"哨兵；B 的三个基址全非零，
+  且两两区间不相交（示例内断言）。
+* **可写状态仍是探针私有**：`selected` / `header` / `nf` / `diag` 由探针独占（CPUVisible + BDA），
+  NF 条带按 **work-item 下标**索引（`wi_index * nf_stride`）；一次 dispatch 固定一个相机 + 一个阈值。
+* **串扰自证**：每条批次打印 `total / part0 / part1 / foreign / dup / diag`，要求逐档 `part_k` 等于
+  该 Geometry 单独运行时的计数（统一阈值 5 档 + 相机 5 例全等）、`foreign=0`（无越出自身区间的行）、
+  `dup=0`（`(instance_row, part_row, cluster_index)` 唯一）、`diag[0]==Σ closure_flips` 且
+  `diag[1]==diag[2]==0`、`overflow_flags==0`、`Σpart == total`。越界 WorkItem
+  （`group_first == 池容量`）在 dispatch **之前**被拒。
+* **上传时序**：池行是 staged buffer，`AcquireRun/CommitRun` 只标脏，真正 `CopyToDevice` 由每帧
+  `RenderBufferUploadSystem::Update` 完成 ⇒ 探针必须在 `EnsureMeshDrawParams` 之后至少第 2 帧才
+  dispatch（示例用 `pool_set_frame + 2` 门槛）。搬运没跟上只会表现为 GPU 与 CPU 参考不等，判据自证。
+* **Meshlet 明细池预算上调**（唯一的引擎侧改动）：`RegisterMeshDrawParams` 的申请量是 **meshlet 级**
+  而非 cluster 级——参考资产单份就要 `MeshletVertexRow 1,585,867` 行 / `MeshletTriangleRow 2,065,796` 行
+  （10950 个 meshlet，均值 ≈145 顶点行、≈189 三角形行/meshlet），原 `1,048,576` 行/池连一份都放不下，
+  这正是 §4.2 的 C1 全量表此前只能用零基址私有副本验证的原因。按"调表不改结构"把
+  `MeshletVertexPool → 4,194,304` 行（16 MB）、`MeshletTrianglePool → 8,388,608` 行（32 MB），
+  可容纳两份参考资产（`3,171,734` / `4,131,592` 行）；`TestGPUModelTemplate` 的源文本令牌门同步更新。
+  其余池未改（`ClusterMemberPool` 1,048,576 行实测未溢出）。
+* **顺手补上 C1 漏钉的断言**：`TestRowLayout` 仍写 `sizeof(GlobalAddresses) != 120`，而 C1
+  （`be4addd85`）加入 6 个 cluster 池地址后结构已是 168B —— 该测试自此就是红的（早于本阶段）。
+  改为钉 `168` 并逐字段钉住 `addr_cluster_*_pool @112/120/128/136/144/152`、`addr_viewport @160`，
+  与 `kGlobalAddressesSlotStride = 192`（W5 仅剩 24B 余量）同口径。
+
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
 `src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取当前 v3 Geometry 的 cluster 段，
@@ -518,8 +551,8 @@ C++ 侧对应 `ClusterCutPushConstants`（`static_assert(sizeof == 104)`）。�
 
 `VKGeometry::UploadClusterTables` 在四个 meshlet 池申请成功之后、`ClearAndDeallocate()` 之前
 把 `clusters` 的六张表整段上传。稳定 cluster / group ID 是 **Geometry-local** 行号，
-全局池地址必须叠加各自的区间基址；它们不是叶发布行号。当前探针仅使用零基址的私有副本，
-生产选择器的非零基址寻址尚未验收。
+全局池地址必须叠加各自的区间基址；它们不是叶发布行号。零基址私有副本阶段已结束：
+共享池的非零基址寻址与两 Geometry 批次的验收见 §4.2f+。
 
 | 池（`GlobalSSBOType`） | 行类型 / 宽度 | 行数 | 默认容量 | 内容 |
 |---|---|---|---|---|

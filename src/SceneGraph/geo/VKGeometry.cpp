@@ -479,7 +479,8 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
                 geometry_id = 0;
                 mesh_draw_params_pool = nullptr;
             }
-            GLogError("[Geometry] Meshlet pool capacity exhausted: %s", geometry_name.c_str());
+            GLogError("[Geometry] Meshlet pool capacity exhausted: %s desc=%u vertex=%u triangle=%u",
+                      geometry_name.c_str(), descriptor_count, vertex_count, triangle_count);
             return false;
         }
 

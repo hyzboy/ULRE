@@ -132,6 +132,13 @@ public:
     bool                HasClusterGpuTables() const { return cluster_count != 0; }
     uint32_t            GetClusterDescriptorOffset() const { return cluster_descriptor_offset; }
     uint32_t            GetClusterBoundsOffset() const { return cluster_bounds_offset; }
+    // C3-3：cut/NF/闭包按**池内绝对行号**寻址，四个基址必须对外可读（见 contract §4.2f）。
+    // 未上传（无 DAG）时全为 0，与 HasClusterGpuTables()==false 同判。
+    uint32_t            GetClusterMetaOffset() const { return cluster_meta_offset; }
+    uint32_t            GetClusterGroupOffset() const { return cluster_group_offset; }
+    uint32_t            GetClusterMemberOffset() const { return cluster_member_offset; }
+    uint32_t            GetClusterMemberCount() const { return cluster_member_count; }
+    uint32_t            GetClusterLeafIdOffset() const { return cluster_leaf_id_offset; }
     uint32_t            GetClusterCount() const { return cluster_count; }
     uint32_t            GetClusterGroupCount() const { return cluster_group_count; }
     uint32_t            GetClusterLeafCount() const { return cluster_leaf_count; }

@@ -27,8 +27,14 @@ namespace hgl::graph
 * `cluster_closure.comp` 单调闭包，然后让 cut 核改读 NF 表；与 CPU 侧
 * `BuildClusterCameraCut` 逐 ID 对拍，并核对 GPU 闭包次数与 CPU `closure_flips` 相等。
 *
-* 不做什么：不进世界状态、不写 GlobalSSBO 池、不改任何绘制路径 —— 缓冲是探针私有的，
-* 用完即销毁，因此跑与不跑对画面零影响（这一点由示例的判据帧摘要守住）。
+* `RunCameraBatch()`（C3-3，contract §4.2f）把 2~`kProbeMaxBatchItems` 个 Geometry 放进
+* **同一次派发**：先 `SetPoolSource()` 指向 C1 已上传的全局池基址/容量，WorkItem 的三个
+* `*_first` 就是池内绝对行号（非零基址）；三趟核按 work item 索引取各自的 NF 条带，
+* 输出缓冲按 capacity 分段。除逐 ID 对拍外还自证区间不重叠：每条 selected 行必须能唯一
+* 归属到一个 work item（`instance_row`/`part_row`），且各段之和 == header 总数。
+*
+* 不做什么：不进世界状态、不写 GlobalSSBO 池（池只读）、不改任何绘制路径 —— 可写缓冲是
+* 探针私有的，用完即销毁，因此跑与不跑对画面零影响（这一点由示例的判据帧摘要守住）。
 */
 namespace hgl::ecs
 {
@@ -70,6 +76,48 @@ namespace hgl::ecs
         static constexpr double kMinDecisionMargin = 1.0e-4;
     };
 
+    /// C3-3（contract §4.2f）：真实共享池来源。填了它，探针不再自建 meta/group 私有副本，
+    /// 而是直接读 C1 上传到全局池的区间（WorkItem 的 `cluster_first/group_first/descriptor_first`
+    /// 必须是该几何在池里的**非零**基址，由 `BuildClusterWorkItem` 保证）。
+    /// `addr_meta == 0` = 未设置，退回 C3b-2 的探针本地口径（基址恒 0）。
+    struct ClusterCutProbePool
+    {
+        uint64_t addr_meta = 0;           ///< GlobalAddresses::addr_cluster_meta_pool
+        uint64_t addr_group = 0;          ///< addr_cluster_group_pool
+        uint64_t addr_descriptor = 0;     ///< addr_cluster_descriptor_pool
+        uint32_t meta_capacity = 0;       ///< 池行数上限（区间越界自证）
+        uint32_t group_capacity = 0;
+        uint32_t descriptor_capacity = 0;
+    };
+
+    /// 一批里的一个 work item 及其 CPU 同源数据（对拍用）。
+    struct ClusterCutProbeItem
+    {
+        const graph::ClusterGeometryData *clusters = nullptr;
+        graph::ssbo::ClusterWorkItem work_item{};
+    };
+
+    /// 多 work item 批次的结果：逐项对拍 + 跨项串扰诊断。
+    struct ClusterCutProbeBatch
+    {
+        bool ran = false;
+        bool equal = false;               ///< 所有项都逐 ID 相等，且无串扰
+        const char *error = nullptr;      ///< 首个失败原因（静态串）
+
+        uint32_t item_count = 0;
+        uint32_t capacity = 0;            ///< selected 表容量（各项上界之和）
+        uint32_t gpu_total = 0;           ///< header.selected_count
+        uint32_t gpu_overflow = 0;        ///< header.overflow_flags
+        uint32_t partition_sum = 0;       ///< 各项命中行数之和，必须 == gpu_total
+        uint32_t foreign_rows = 0;        ///< instance/part 不属于任何 work item 的行
+        uint32_t duplicate_rows = 0;      ///< 同一 (instance,part,cluster_index) 重复出现
+        uint32_t diag_illegal = 0;        ///< diag[1] + diag[2]
+        uint32_t gpu_closure_flips = 0;   ///< diag[0]，整批闭包翻转总数，必须 == Σ 逐项 closure_flips
+        hgl::ValueArray<ClusterCutProbeResult> items;   ///< 与输入同序
+        /// 注：逐项的 `gpu_closure_flips/gpu_diag_illegal` 是单几何口径字段，批次里保持 0；
+        /// 批级诊断看上面两个字段。
+    };
+
     class ClusterCutProbe
     {
     public:
@@ -84,6 +132,10 @@ namespace hgl::ecs
         void Shutdown();
 
         bool IsReady() const { return pipeline_ != nullptr; }
+
+        /// 切到真实共享池口径（C3-3）。必须在 Run*/RunCameraBatch* 之前调用。
+        void SetPoolSource(const ClusterCutProbePool &pool) { pool_ = pool; }
+        const ClusterCutProbePool &GetPoolSource() const { return pool_; }
 
         /// 跑一次统一阈值 cut 并对拍。`work_item` 的 `descriptor_first` 必须是**探针本地口径**（见实现）。
         bool Run(const graph::ClusterGeometryData &clusters,
@@ -100,6 +152,44 @@ namespace hgl::ecs
                        const graph::ClusterCameraParams &camera,
                        ClusterCutProbeResult &result);
 
+        /// C3-3：**多个 Geometry 同批**跑相机 cut（一个命令缓冲、一张 selected 表、work_item 多行）。
+        /// 相机参数整批共用（push constant 本就是批口径）；逐项差异只来自 WorkItem
+        /// （基址 / instance_row / part_row / view_error_scale / Ortho 位）。
+        /// 逐项与 CPU 对拍，并额外校验：命中行可按 (instance_row,part_row) 完整划分、
+        /// 无外来行、无重复项 ⇒ 证明非零基址下多几何互不串扰。
+        bool RunCameraBatch(const hgl::ValueArray<ClusterCutProbeItem> &items,
+                            const graph::ClusterCameraParams &camera,
+                            ClusterCutProbeBatch &batch);
+
+        /// C3-3：同上的统一阈值版本（只跑 cut 一趟，逐项 `BuildClusterReferenceCut` 对拍）。
+        /// 同样要求 `SetPoolSource()` 已生效 —— 非零基址下多几何区间互不串扰。
+        bool RunUniformBatch(const hgl::ValueArray<ClusterCutProbeItem> &items,
+                             float threshold,
+                             ClusterCutProbeBatch &batch);
+
+    private:
+        /// 批次公共段：`RunCameraBatch` / `RunUniformBatch` 的实现体（逐项 CPU 参考集 →
+        /// 一次派发 → 划分与串扰自证）。`camera` 仅在 `camera_mode` 下使用。
+        bool RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> &items,
+                            bool camera_mode,
+                            float threshold,
+                            const graph::ClusterCameraParams *camera,
+                            ClusterCutProbeBatch &batch);
+
+        /// 派发段（C3-3 抽出，单/多 work item 共用）：上传或指向共享池 → 一趟或三趟 → 回读。
+        /// `diag_out` 由调用方提供 4 个 uint32；非相机模式不写。失败时 `why` 指向静态串。
+        bool Dispatch(const ClusterCutProbeItem *items,
+                      uint32_t item_count,
+                      bool camera_mode,
+                      float threshold,
+                      const graph::ClusterCameraParams *camera,
+                      uint32_t selected_capacity,
+                      uint32_t nf_stride,
+                      hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &rows_out,
+                      graph::ssbo::ClusterSelectionHeader &header_out,
+                      uint32_t *diag_out,
+                      const char *&why);
+
     private:
         /// 共用的「上传 → 派发 → 回读 → 对拍」段；`camera_mode` 决定是否先跑 NF 与闭包两趟。
         bool RunGpu(const graph::ClusterGeometryData &clusters,
@@ -115,5 +205,6 @@ namespace hgl::ecs
         graph::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
         graph::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
         graph::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp
+        ClusterCutProbePool pool_;                           ///< 非零 ⇒ 读真实共享池（C3-3）
     };
 }//namespace hgl::ecs

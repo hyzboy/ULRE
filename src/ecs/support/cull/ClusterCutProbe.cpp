@@ -25,6 +25,7 @@ namespace
     constexpr uint32_t kProbeLocalSize = 64;   // cluster_cut.comp / cluster_group_nf.comp 的 local_size_x
     constexpr uint32_t kProbeClosureLocalSize = 1;  // cluster_closure.comp：一个 work item 一个 invocation
     constexpr uint32_t kProbeDiagWords = 4;    // diag 表长度（contract §4.2f）
+    constexpr uint32_t kProbeMaxBatchItems = 8;  // C3-3 批次上限（多 Geometry 同批对拍）
 
     constexpr uint32_t kPushModeCamera = 1u << 0;
 
@@ -171,41 +172,83 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
     return RunGpu(clusters, work_item, capacity, ref_rows, false, threshold, nullptr, result);
 }
 
-// ── 探针共用的 GPU 段：上传 → 派发（相机模式三趟）→ 回读 → 对拍 ──
-bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
-                             const graph::ssbo::ClusterWorkItem &work_item,
-                             uint32_t capacity,
-                             const hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &ref_rows,
-                             bool camera_mode,
-                             float threshold,
-                             const graph::ClusterCameraParams *camera,
-                             ClusterCutProbeResult &result)
+// ── C3-3：派发段（单/多 work item 共用）：上传或直指共享池 → 派发 → 回读 ──
+// 只读三表（meta / group / descriptor）在 `pool_.addr_meta != 0` 时**直接用 C1 上传的全局池区间**，
+// WorkItem 里的 cluster_first / group_first / descriptor_first 就是池内绝对基址；
+// 可写状态（selected / header / nf / diag）永远是探针私有缓冲 —— 与「世界状态按帧槽私有」的口径一致。
+bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
+                               const uint32_t item_count,
+                               const bool camera_mode,
+                               const float threshold,
+                               const graph::ClusterCameraParams *camera,
+                               const uint32_t selected_capacity,
+                               const uint32_t nf_stride,
+                               hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &rows_out,
+                               graph::ssbo::ClusterSelectionHeader &header_out,
+                               uint32_t *diag_out,
+                               const char *&why)
 {
-    auto reject = [&result](const char *why)
+    why = nullptr;
+    auto fail = [&why](const char *reason)
     {
-        result.error = why;
-        GLogError(u8"[ClusterCutProbe] %s", why);
+        why = reason;
         return false;
     };
 
     if (!pipeline_ || !pipeline_nf_ || !pipeline_closure_ || !context_)
-        return reject("探针未初始化");
+        return fail("探针未初始化");
+    if (!items || item_count == 0 || item_count > kProbeMaxBatchItems)
+        return fail("work item 批次非法");
+    if (selected_capacity == 0 || nf_stride == 0)
+        return fail("selected 容量 / nf_stride 为 0");
 
     auto *device = context_->GetDevice();
     if (!device)
-        return reject("VkDevice 不可用");
+        return fail("VkDevice 不可用");
 
-    const uint32_t cluster_count = static_cast<uint32_t>(clusters.metas.GetCount());
-    const uint32_t group_count = static_cast<uint32_t>(clusters.groups.GetCount());
-    if (cluster_count == 0 || group_count == 0)
-        return reject("Cluster 数据为空");
+    const bool pool_mode = (pool_.addr_meta != 0);
+    if (!pool_mode && item_count != 1)
+        return fail("探针本地口径只支持单 work item（要跑多几何请设 SetPoolSource）");
 
-    // NF 表按 work item 分条带，条长 = 几何的 group 数（§4.2f：nf[wi*nf_stride + g_local]）
-    const uint32_t nf_stride = group_count;
-    const uint32_t work_item_count = 1;
-    const size_t nf_bytes = sizeof(uint32_t) * size_t(nf_stride) * work_item_count;
+    uint32_t max_cluster = 0;
+    uint32_t max_group = 0;
+    for (uint32_t i = 0; i < item_count; ++i)
+    {
+        const graph::ClusterGeometryData *clusters = items[i].clusters;
+        if (!clusters)
+            return fail("批次里存在空 clusters 引用");
 
-    // ── GPU 侧缓冲（探针私有：CPUVisible 便于直接 map 回读；带 BDA 供 buffer_reference 访问）──
+        const uint32_t cluster_count = static_cast<uint32_t>(clusters->metas.GetCount());
+        const uint32_t group_count = static_cast<uint32_t>(clusters->groups.GetCount());
+        const graph::ssbo::ClusterWorkItem &wi = items[i].work_item;
+        if (cluster_count == 0 || group_count == 0)
+            return fail("Cluster 数据为空");
+        if (wi.cluster_count != cluster_count || wi.group_count != group_count)
+            return fail("WorkItem 计数与 Cluster 数据不一致");
+        if (group_count > nf_stride)
+            return fail("nf_stride 覆盖不了批内最大 group_count");
+
+        if (pool_mode)
+        {
+            // 区间越界必须在派发前自证：GPU 侧只会静默跳过，对拍就成了假绿
+            if (uint64_t(wi.cluster_first) + wi.cluster_count > pool_.meta_capacity)
+                return fail("WorkItem cluster 段越出 meta 池容量");
+            if (uint64_t(wi.group_first) + wi.group_count > pool_.group_capacity)
+                return fail("WorkItem group 段越出 group 池容量");
+            if (uint64_t(wi.descriptor_first) + wi.cluster_count > pool_.descriptor_capacity)
+                return fail("WorkItem descriptor 段越出描述符池容量");
+        }
+        else if (wi.cluster_first != 0 || wi.group_first != 0)
+        {
+            return fail("探针本地口径要求 meta/group 基址为 0");
+        }
+
+        if (cluster_count > max_cluster)
+            max_cluster = cluster_count;
+        if (group_count > max_group)
+            max_group = group_count;
+    }
+
     constexpr VkBufferUsageFlags kUsage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
@@ -231,45 +274,66 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
     graph::ssbo::ClusterSelectionHeader header{};   // 全 0：计数 0、无溢出、stage=Idle
 
     // NF / diag 上传全 0：diag 靠 atomicAdd 累加，初值必须是 0；NF 全 0 只是防御性清零
+    const size_t nf_bytes = sizeof(uint32_t) * size_t(nf_stride) * item_count;
     hgl::ValueArray<uint32_t> nf_init;
     nf_init.Resize(int(nf_bytes / sizeof(uint32_t)));
     std::memset(nf_init.GetData(), 0, nf_bytes);
     uint32_t diag_init[kProbeDiagWords] = { 0, 0, 0, 0 };
 
-    buf_work_item = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterWorkItem),
-                                         &work_item, graph::BufferAllocPolicy::CPUVisible);
-    buf_meta = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterMetaRow) * cluster_count,
-                                    clusters.metas.GetData(), graph::BufferAllocPolicy::CPUVisible);
-    buf_group = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterGroupRow) * group_count,
-                                     clusters.groups.GetData(), graph::BufferAllocPolicy::CPUVisible);
-    buf_selected = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterSelectedRow) * capacity,
+    hgl::ValueArray<graph::ssbo::ClusterWorkItem> work_items;
+    work_items.Resize(int(item_count));
+    for (uint32_t i = 0; i < item_count; ++i)
+        work_items[int(i)] = items[i].work_item;
+
+    buf_work_item = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterWorkItem) * item_count,
+                                         work_items.GetData(), graph::BufferAllocPolicy::CPUVisible);
+    buf_selected = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterSelectedRow) * selected_capacity,
                                         nullptr, graph::BufferAllocPolicy::CPUVisible);
     buf_header = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterSelectionHeader),
                                       &header, graph::BufferAllocPolicy::CPUVisible);
     buf_nf = device->CreateBuffer(kUsage, nf_bytes, nf_init.GetData(), graph::BufferAllocPolicy::CPUVisible);
     buf_diag = device->CreateBuffer(kUsage, sizeof(diag_init), diag_init, graph::BufferAllocPolicy::CPUVisible);
 
-    if (!buf_work_item || !buf_meta || !buf_group || !buf_selected || !buf_header || !buf_nf || !buf_diag)
-    {
-        cleanup();
-        return reject("探针缓冲创建失败");
-    }
-
     ClusterCutPushConstants pc{};
     pc.addr_work_item = device->GetBufferDeviceAddressAligned16(buf_work_item->GetBuffer());
-    pc.addr_meta = device->GetBufferDeviceAddressAligned16(buf_meta->GetBuffer());
-    pc.addr_group = device->GetBufferDeviceAddressAligned16(buf_group->GetBuffer());
-    // 本 kernel 暂未读描述符池；仍然下发，便于后续扩展三角形统计而不改 push 布局
-    pc.addr_descriptor = 0;
     pc.addr_selected = device->GetBufferDeviceAddressAligned16(buf_selected->GetBuffer());
     pc.addr_header = device->GetBufferDeviceAddressAligned16(buf_header->GetBuffer());
     pc.addr_nf = device->GetBufferDeviceAddressAligned16(buf_nf->GetBuffer());
     pc.addr_diag = device->GetBufferDeviceAddressAligned16(buf_diag->GetBuffer());
+
+    if (pool_mode)
+    {
+        // 真实共享池：三表基址来自 GlobalAddresses，行偏移来自 VKGeometry 的 C1 上传结果
+        pc.addr_meta = pool_.addr_meta;
+        pc.addr_group = pool_.addr_group;
+        pc.addr_descriptor = pool_.addr_descriptor;
+    }
+    else
+    {
+        // 探针本地口径（C3b-2）：自建单几何私有副本，基址恒 0
+        const graph::ClusterGeometryData &c0 = *items[0].clusters;
+        buf_meta = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterMetaRow) * max_cluster,
+                                        c0.metas.GetData(), graph::BufferAllocPolicy::CPUVisible);
+        buf_group = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterGroupRow) * max_group,
+                                         c0.groups.GetData(), graph::BufferAllocPolicy::CPUVisible);
+        pc.addr_meta = device->GetBufferDeviceAddressAligned16(buf_meta->GetBuffer());
+        pc.addr_group = device->GetBufferDeviceAddressAligned16(buf_group->GetBuffer());
+        pc.addr_descriptor = 0;
+    }
+
+    if (!buf_work_item || !buf_selected || !buf_header || !buf_nf || !buf_diag
+        || (pool_mode ? (pc.addr_group == 0 || pc.addr_descriptor == 0)
+                      : (buf_meta == nullptr || buf_group == nullptr)))
+    {
+        cleanup();
+        return fail("探针缓冲创建失败 / 池地址不完整");
+    }
+
     // 一字段两用：uniform 模式 = 误差阈值；相机模式 = 像素阈值（调用方已按模式传值）
     std::memcpy(&pc.threshold_bits, &threshold, sizeof(uint32_t));
-    pc.selected_capacity = capacity;
+    pc.selected_capacity = selected_capacity;
     pc.mode_flags = camera_mode ? kPushModeCamera : 0u;
-    pc.work_item_count = work_item_count;
+    pc.work_item_count = item_count;
     pc.nf_stride = nf_stride;
 
     if (camera_mode)
@@ -287,7 +351,7 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
     if (!queue)
     {
         cleanup();
-        return reject("队列创建失败");
+        return fail("队列创建失败");
     }
 
     bool submitted = false;
@@ -297,7 +361,7 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
         {
             delete queue;
             cleanup();
-            return reject("命令缓冲分配失败");
+            return fail("命令缓冲分配失败");
         }
 
         VkCommandBufferBeginInfo begin_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -307,7 +371,7 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
         {
             delete queue;
             cleanup();
-            return reject("vkBeginCommandBuffer 失败");
+            return fail("vkBeginCommandBuffer 失败");
         }
 
         // 相机模式：NF → 闭包 → cut，三趟同一个命令缓冲，中间用全局 compute 屏障隔开（§4.2f）
@@ -334,19 +398,20 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
             dev_attr->cmd_pipeline_barrier2(cmd, &dep_info);
         };
 
+        // 网格 x 维取批内最大 group / cluster 数；各项靠自己的 group_count/cluster_count 收敛
         if (camera_mode)
         {
             vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_nf_));
             vkCmdPushConstants(cb, pipeline_nf_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
                                0, kProbePushBytes, &pc);
-            vkCmdDispatch(cb, (group_count + kProbeLocalSize - 1) / kProbeLocalSize, work_item_count, 1);
+            vkCmdDispatch(cb, (max_group + kProbeLocalSize - 1) / kProbeLocalSize, item_count, 1);
 
             compute_barrier(cb);
 
             vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_closure_));
             vkCmdPushConstants(cb, pipeline_closure_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
                                0, kProbePushBytes, &pc);
-            vkCmdDispatch(cb, work_item_count, 1, 1);
+            vkCmdDispatch(cb, item_count, 1, 1);
 
             compute_barrier(cb);
         }
@@ -354,13 +419,13 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_));
         vkCmdPushConstants(cb, pipeline_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
                            0, kProbePushBytes, &pc);
-        vkCmdDispatch(cb, (cluster_count + kProbeLocalSize - 1) / kProbeLocalSize, work_item_count, 1);
+        vkCmdDispatch(cb, (max_cluster + kProbeLocalSize - 1) / kProbeLocalSize, item_count, 1);
 
         if (vkEndCommandBuffer(cb) != VK_SUCCESS)
         {
             delete queue;
             cleanup();
-            return reject("vkEndCommandBuffer 失败");
+            return fail("vkEndCommandBuffer 失败");
         }
 
         const VkCommandBuffer cbs[1] = {cb};
@@ -374,7 +439,7 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
     if (!submitted)
     {
         cleanup();
-        return reject("compute 提交或 fence 等待失败");
+        return fail("compute 提交或 fence 等待失败");
     }
 
     // ── 回读 ──
@@ -383,16 +448,16 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
     if (!gpu_header)
     {
         cleanup();
-        return reject("header 映射失败");
+        return fail("header 映射失败");
     }
 
-    const graph::ssbo::ClusterSelectionHeader read_header = *gpu_header;
+    header_out = *gpu_header;
     buf_header->GetGPUBuffer()->Unmap();
 
-    const uint32_t gpu_count = (read_header.selected_count < capacity) ? read_header.selected_count : capacity;
+    const uint32_t gpu_count = (header_out.selected_count < selected_capacity)
+        ? header_out.selected_count : selected_capacity;
 
-    hgl::ValueArray<graph::ssbo::ClusterSelectedRow> gpu_rows;
-    gpu_rows.Resize(int(capacity));
+    rows_out.Resize(int(selected_capacity));
     if (gpu_count != 0)
     {
         const auto *mapped = static_cast<const graph::ssbo::ClusterSelectedRow *>(
@@ -400,31 +465,67 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
         if (!mapped)
         {
             cleanup();
-            return reject("selected 映射失败");
+            return fail("selected 映射失败");
         }
-        std::memcpy(gpu_rows.GetData(), mapped, sizeof(graph::ssbo::ClusterSelectedRow) * gpu_count);
+        std::memcpy(rows_out.GetData(), mapped, sizeof(graph::ssbo::ClusterSelectedRow) * gpu_count);
         buf_selected->GetGPUBuffer()->Unmap();
     }
 
     // diag 只在相机模式下有意义（uniform 模式不跑 NF/闭包两趟）
-    uint32_t read_diag[kProbeDiagWords] = { 0, 0, 0, 0 };
-    if (camera_mode)
+    if (diag_out)
     {
-        const auto *diag = static_cast<const uint32_t *>(buf_diag->GetGPUBuffer()->Map(0, sizeof(read_diag)));
+        for (uint32_t i = 0; i < kProbeDiagWords; ++i)
+            diag_out[i] = 0;
+    }
+    if (camera_mode && diag_out)
+    {
+        const auto *diag = static_cast<const uint32_t *>(buf_diag->GetGPUBuffer()->Map(0, sizeof(uint32_t) * kProbeDiagWords));
         if (!diag)
         {
             cleanup();
-            return reject("diag 映射失败");
+            return fail("diag 映射失败");
         }
-        std::memcpy(read_diag, diag, sizeof(read_diag));
+        std::memcpy(diag_out, diag, sizeof(uint32_t) * kProbeDiagWords);
         buf_diag->GetGPUBuffer()->Unmap();
     }
 
     cleanup();
+    return true;
+}
+
+// ── 单 work item：GPU 跑一趟/三趟，回读后与 CPU 参考 cut 对拍 ──
+bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
+                             const graph::ssbo::ClusterWorkItem &work_item,
+                             const uint32_t capacity,
+                             const hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &ref_rows,
+                             const bool camera_mode,
+                             const float threshold,
+                             const graph::ClusterCameraParams *camera,
+                             ClusterCutProbeResult &result)
+{
+    const ClusterCutProbeItem item{ &clusters, work_item };
+
+    hgl::ValueArray<graph::ssbo::ClusterSelectedRow> gpu_rows;
+    graph::ssbo::ClusterSelectionHeader read_header{};
+    uint32_t read_diag[kProbeDiagWords] = { 0, 0, 0, 0 };
+    const char *why = nullptr;
+
+    // NF 条带按 work item 分条，条长 = 几何的 group 数（§4.2f：nf[wi*nf_stride + g_local]）
+    if (!Dispatch(&item, 1, camera_mode, threshold, camera, capacity,
+                  static_cast<uint32_t>(clusters.groups.GetCount()),
+                  gpu_rows, read_header, read_diag, why))
+    {
+        result.error = why ? why : "GPU 派发失败";
+        GLogError(u8"[ClusterCutProbe] %s", result.error);
+        return false;
+    }
 
     result.ran = true;
     result.gpu_selected = read_header.selected_count;
     result.gpu_overflow = read_header.overflow_flags;
+
+    const uint32_t gpu_count = (read_header.selected_count < capacity)
+        ? read_header.selected_count : capacity;
 
     const graph::ClusterCutParityReport parity =
         graph::CompareClusterCutSets(gpu_rows.GetData(), gpu_count, ref_rows.GetData(), result.cpu_selected);
@@ -439,7 +540,7 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
         result.gpu_closure_flips = read_diag[0];
         result.gpu_diag_illegal = read_diag[1] + read_diag[2];
 
-        // diag[1]/diag[2] 非 0 说明 GPU 侧遇到非有限误差球或组号越界：属实现缺陷，不作对拍
+        // diag[1]/diag[2] 非 0 说明 GPU 侧遇到非有限误差球或越界索引：属实现缺陷，不作对拍
         if (read_diag[1] != 0 || read_diag[2] != 0)
         {
             result.error = "GPU 报出非法误差球或越界索引";
@@ -476,6 +577,276 @@ bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
     }
 
     return true;
+}
+
+// ── C3-3：多 Geometry 同批（共享池非零基址），逐项对拍 + 串扰自证 ──
+// 统一阈值与相机口径两条模式共用同一段：CPU 侧按项算参考集，GPU 侧一次派发全批。
+bool ClusterCutProbe::RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> &items,
+                                     const bool camera_mode,
+                                     const float threshold,
+                                     const graph::ClusterCameraParams *camera,
+                                     ClusterCutProbeBatch &batch)
+{
+    batch = ClusterCutProbeBatch{};
+
+    auto reject = [&batch](const char *why)
+    {
+        batch.error = why;
+        GLogError(u8"[ClusterCutProbe] 批次失败：%s", why);
+        return false;
+    };
+
+    const uint32_t item_count = static_cast<uint32_t>(items.GetCount());
+    if (item_count < 2 || item_count > kProbeMaxBatchItems)
+        return reject("批次项数非法（多几何对拍至少 2 项）");
+    if (pool_.addr_meta == 0)
+        return reject("多几何批次必须走真实共享池（先 SetPoolSource）");
+    if (camera_mode && (!camera || !camera->IsValid()))
+        return reject("相机参数无效");
+
+    // 与单几何相机口径一致：输入 float 化，GPU(float) 与 CPU(double) 才可逐 ID 相比
+    graph::ClusterCameraParams p{};
+    if (camera_mode)
+    {
+        p = *camera;
+        p.eye[0] = double(float(camera->eye[0]));
+        p.eye[1] = double(float(camera->eye[1]));
+        p.eye[2] = double(float(camera->eye[2]));
+        p.scale = double(float(camera->scale));
+        p.near_plane = double(float(camera->near_plane));
+        p.pixel_threshold = threshold;   // 阈值整批共用（push 常量是批口径）
+    }
+
+    // ── 第一遍：身份唯一性 + 容量/条带上界 ──
+    uint32_t nf_stride = 0;
+    uint32_t capacity = 0;
+    hgl::ValueArray<uint32_t> cluster_counts;
+    cluster_counts.Resize(int(item_count));
+
+    for (uint32_t i = 0; i < item_count; ++i)
+    {
+        const graph::ClusterGeometryData *clusters = items[int(i)].clusters;
+        if (!clusters)
+            return reject("批次里存在空 clusters 引用");
+
+        const graph::ssbo::ClusterWorkItem &wi = items[int(i)].work_item;
+        // (instance_row, part_row) 是划分 GPU 命中行的唯一依据，批内必须互不相同
+        for (uint32_t j = 0; j < i; ++j)
+        {
+            const graph::ssbo::ClusterWorkItem &other = items[int(j)].work_item;
+            if (wi.instance_row == other.instance_row && wi.part_row == other.part_row)
+                return reject("批内 instance_row/part_row 重复，无法划分");
+        }
+
+        const uint32_t cluster_count = static_cast<uint32_t>(clusters->metas.GetCount());
+        const uint32_t group_count = static_cast<uint32_t>(clusters->groups.GetCount());
+        if (cluster_count == 0 || group_count == 0)
+            return reject("Cluster 数据为空");
+        if (wi.cluster_count != cluster_count || wi.group_count != group_count)
+            return reject("WorkItem 计数与 Cluster 数据不一致");
+        // px 由 work item 的 16.16 字段携带（GPU 逐位解码）；0 表示该用例无判定意义
+        if (camera_mode && wi.view_error_scale == 0)
+            return reject("WorkItem 的 16.16 像素误差为 0");
+
+        cluster_counts[int(i)] = cluster_count;
+        if (group_count > nf_stride)
+            nf_stride = group_count;
+        capacity += cluster_count;   // 最坏情况：整段 DAG 都被选中
+    }
+
+    // ── 第二遍：逐项 CPU 参考 cut（每项在 ref_rows 里占自己的一段）──
+    hgl::ValueArray<uint32_t> ref_base;
+    ref_base.Resize(int(item_count));
+    hgl::ValueArray<graph::ssbo::ClusterSelectedRow> ref_rows;
+    ref_rows.Resize(int(capacity));
+
+    for (uint32_t i = 0; i < item_count; ++i)
+    {
+        ref_base[int(i)] = (i == 0) ? 0u : (ref_base[int(i - 1)] + cluster_counts[int(i - 1)]);
+
+        const graph::ssbo::ClusterWorkItem &wi = items[int(i)].work_item;
+
+        graph::ClusterCutStats ref_stats;
+        graph::ClusterAbiResult ref;
+        double margin = 1.0;
+        uint32_t margin_group = 0xFFFFFFFFu;   ///< 相机模式：触发最小余量的组
+
+        if (camera_mode)
+        {
+            // 令 CPU 的 px 与 GPU 解出的 `float(view_error_scale)/65536` 逐位相同：
+            // 取 proj11 = ±1、viewport_height = 2q ⇒ PixelScale() = q（2 的幂运算，double 精确）
+            const double q = double(float(wi.view_error_scale)) / 65536.0;
+            graph::ClusterCameraParams pi = p;
+            pi.ortho = (wi.flags & graph::ssbo::kClusterWorkItemFlagOrtho) != 0u;
+            pi.proj11 = (camera->proj11 >= 0.0) ? 1.0 : -1.0;
+            pi.viewport_height = 2.0 * q;
+            if (!pi.IsValid())
+                return reject("归一化后的相机参数无效");
+
+            // 可比性门槛（§4.2f）：贴边用例不许当对拍
+            margin = graph::ClusterCameraDecisionMargin(*items[int(i)].clusters, pi, &margin_group);
+            if (margin < 0.0)
+                return reject("误差球字段非法，无法评估可比性");
+            if (margin < ClusterCutProbeResult::kMinDecisionMargin)
+                return reject("某项判定余量过小，CPU/GPU 结果不可比（换相机或阈值）");
+
+            ref = graph::BuildClusterCameraCut(
+                *items[int(i)].clusters, pi, wi, cluster_counts[int(i)],
+                ref_rows.GetData() + ref_base[int(i)], ref_stats);
+            if (!ref.ok)
+                return reject(ref.error ? ref.error : "相机参考 cut 失败");
+        }
+        else
+        {
+            ref = graph::BuildClusterReferenceCut(
+                *items[int(i)].clusters, threshold, wi, cluster_counts[int(i)],
+                ref_rows.GetData() + ref_base[int(i)], ref_stats);
+            if (!ref.ok)
+                return reject(ref.error ? ref.error : "统一阈值参考 cut 失败");
+        }
+
+        ClusterCutProbeResult *one = batch.items.Add();
+        one->camera_mode = camera_mode;
+        one->ran = true;
+        one->decision_margin = margin;
+        one->margin_group = margin_group;   ///< 统一阈值模式不评估余量，保持哨兵
+        one->cpu_selected = ref_stats.selected_clusters;
+        one->cpu_triangles = ref_stats.selected_triangles;
+        one->cpu_valid = ref_stats.valid;
+        one->closure_flips = ref_stats.closure_flips;
+        one->tri_leaf = ref_stats.tri_leaf;
+        one->tri_lowest = ref_stats.tri_lowest;
+        one->hole_leaves = ref_stats.hole_leaves;
+        one->duplicate_leaves = ref_stats.duplicate_leaves;
+        one->substitute_mismatches = ref_stats.substitute_mismatches;
+        one->capacity = cluster_counts[int(i)];
+    }
+
+    batch.item_count = item_count;
+    batch.capacity = capacity;
+
+    hgl::ValueArray<graph::ssbo::ClusterSelectedRow> gpu_rows;
+    graph::ssbo::ClusterSelectionHeader read_header{};
+    uint32_t read_diag[kProbeDiagWords] = { 0, 0, 0, 0 };
+    const char *why = nullptr;
+
+    // 相机与像素阈值整批共用（push 是批口径）；逐项差异只在 WorkItem（基址/instance/px/Ortho 位）
+    if (!Dispatch(items.GetData(), item_count, camera_mode, threshold, camera_mode ? &p : nullptr,
+                  capacity, nf_stride, gpu_rows, read_header, read_diag, why))
+        return reject(why ? why : "GPU 派发失败");
+
+    batch.ran = true;
+    batch.gpu_total = read_header.selected_count;
+    batch.gpu_overflow = read_header.overflow_flags;
+    batch.gpu_closure_flips = read_diag[0];
+    batch.diag_illegal = read_diag[1] + read_diag[2];
+
+    if (read_diag[1] != 0 || read_diag[2] != 0)
+        return reject("GPU 报出非法误差球或越界索引");
+
+    const uint32_t gpu_count = (read_header.selected_count < capacity)
+        ? read_header.selected_count : capacity;
+
+    // ── 划分：每条 GPU 命中行必须唯一落到一个 work item（按 instance_row/part_row）──
+    hgl::ValueArray<graph::ssbo::ClusterSelectedRow> part;
+    part.Resize(int(gpu_count ? gpu_count : 1));
+    hgl::ValueArray<uint8_t> seen;
+
+    for (uint32_t i = 0; i < item_count; ++i)
+    {
+        const graph::ssbo::ClusterWorkItem &wi = items[int(i)].work_item;
+        uint32_t n = 0;
+        for (uint32_t r = 0; r < gpu_count; ++r)
+        {
+            if (gpu_rows[int(r)].instance_row == wi.instance_row
+                && gpu_rows[int(r)].part_row == wi.part_row)
+            {
+                part[int(n)] = gpu_rows[int(r)];
+                ++n;
+            }
+        }
+        batch.partition_sum += n;
+
+        ClusterCutProbeResult &one = batch.items[int(i)];
+        const graph::ClusterCutParityReport parity = graph::CompareClusterCutSets(
+            part.GetData(), n, ref_rows.GetData() + ref_base[int(i)], one.cpu_selected);
+        one.gpu_selected = n;
+        one.equal = parity.equal;
+        one.missing = parity.missing;
+        one.extra = parity.extra;
+        one.descriptor_mismatch = parity.descriptor_mismatch;
+
+        // 重复项自证：同一 cluster_index 在批内只能出现一次
+        seen.Resize(int(wi.cluster_count));
+        std::memset(seen.GetData(), 0, sizeof(uint8_t) * wi.cluster_count);
+        for (uint32_t r = 0; r < n; ++r)
+        {
+            const uint32_t idx = part[int(r)].cluster_index;
+            if (idx >= wi.cluster_count)
+            {
+                ++batch.duplicate_rows;   // 越界项同样按异常计入
+                continue;
+            }
+            if (seen[int(idx)] != 0)
+                ++batch.duplicate_rows;
+            seen[int(idx)] = 1;
+        }
+    }
+
+    // 外来行（instance_row/part_row 不属于任何 work item）⇒ 读到了别人的区间
+    for (uint32_t r = 0; r < gpu_count; ++r)
+    {
+        bool owned = false;
+        for (uint32_t i = 0; i < item_count && !owned; ++i)
+        {
+            const graph::ssbo::ClusterWorkItem &wi = items[int(i)].work_item;
+            owned = (gpu_rows[int(r)].instance_row == wi.instance_row
+                     && gpu_rows[int(r)].part_row == wi.part_row);
+        }
+        if (!owned)
+            ++batch.foreign_rows;
+    }
+
+    // 批级闭包：GPU 总翻转次数必须等于各项 CPU 之和
+    uint32_t cpu_flips = 0;
+    for (uint32_t i = 0; i < item_count; ++i)
+        cpu_flips += batch.items[int(i)].closure_flips;
+    if (read_diag[0] != cpu_flips)
+        return reject("GPU 闭包翻转次数与 CPU 各项之和不一致");
+
+    if (read_header.overflow_flags != 0)
+        return reject("Selected 表溢出（capacity 不足）");
+    if (batch.partition_sum != gpu_count || batch.foreign_rows != 0)
+        return reject("selected 行无法按 work item 完整划分（存在串扰）");
+    if (batch.duplicate_rows != 0)
+        return reject("同一 cluster 在批内重复选中");
+
+    batch.equal = true;
+    for (uint32_t i = 0; i < item_count; ++i)
+    {
+        if (batch.items[int(i)].equal)
+            continue;
+        batch.equal = false;
+        batch.items[int(i)].error = "该项 GPU 选中集合与 CPU 参考不一致";
+        batch.error = batch.items[int(i)].error;
+        return false;
+    }
+
+    return true;
+}
+
+bool ClusterCutProbe::RunCameraBatch(const hgl::ValueArray<ClusterCutProbeItem> &items,
+                                     const graph::ClusterCameraParams &camera,
+                                     ClusterCutProbeBatch &batch)
+{
+    return RunBatchCommon(items, true, camera.pixel_threshold, &camera, batch);
+}
+
+bool ClusterCutProbe::RunUniformBatch(const hgl::ValueArray<ClusterCutProbeItem> &items,
+                                      const float threshold,
+                                      ClusterCutProbeBatch &batch)
+{
+    return RunBatchCommon(items, false, threshold, nullptr, batch);
 }
 
 bool ClusterCutProbe::RunCamera(const graph::ClusterGeometryData &clusters,

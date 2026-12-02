@@ -11,7 +11,8 @@
 //   dispatch = ( ceil(group_count / 64), work_item_count, 1 )
 //   写 nf[wi * nf_stride + g_local]，g_local 是**局部**组下标（与 meta 行的组号同口径）
 //
-// 组池访问一律加 `wi.group_first` 基址（探针阶段基址为 0；W4 换成共享池的非零基址）。
+// 组池访问一律加 `wi.group_first` 基址：探针私有副本为 0，共享池模式（C3-3 已验收）
+// 是 Geometry 上传后的真实非零行号，两种模式走同一条代码路径。
 // 判定式在 cluster_cut_common.glsl 里只有一份，与 CPU 的
 // `ComputeClusterNeedsFinerCamera` 逐式对应；两侧差异只在 float/double，
 // 由 `ClusterCameraDecisionMargin` 的可比性门槛约束（§4.2f）。

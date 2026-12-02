@@ -43,8 +43,11 @@ namespace
         { GlobalSSBOType::InstanceCustomDataPool, "InstanceCustomDataPool", sizeof(ssbo::InstanceCustomData), 16384u, 1u },
         { GlobalSSBOType::MeshletDescriptorPool, "MeshletDescriptorPool", sizeof(ssbo::MeshletDescriptorRow), 65536u, 0u },
         { GlobalSSBOType::MeshletBoundsPool, "MeshletBoundsPool", sizeof(ssbo::MeshletBoundsRow), 65536u, 0u },
-        { GlobalSSBOType::MeshletVertexPool, "MeshletVertexPool", sizeof(ssbo::MeshletVertexRow), 1048576u, 0u },
-        { GlobalSSBOType::MeshletTrianglePool, "MeshletTrianglePool", sizeof(ssbo::MeshletTriangleRow), 1048576u, 0u },
+        // Meshlet 明细池预算（C3-3 实测上调）：单个参考资产 nordic_forest_rock_small（10950 meshlet）
+        // 就要 vertex 1,585,867 行 / triangle 2,065,796 行，原 1,048,576 行连一份都放不下，
+        // 两 Geometry 共享池对拍需 ×2。仍是「调表不改结构」（见上方 ModelTemplatePool 注释）。
+        { GlobalSSBOType::MeshletVertexPool, "MeshletVertexPool", sizeof(ssbo::MeshletVertexRow), 4194304u, 0u },
+        { GlobalSSBOType::MeshletTrianglePool, "MeshletTrianglePool", sizeof(ssbo::MeshletTriangleRow), 8388608u, 0u },
         // C1：Cluster DAG 全量表。行号 = 稳定 cluster / group ID（不用发布行号），
         // 因此 C2/C3 的 cut 可以按 ID 直接寻址；描述符行只指向上面 Meshlet*Vertex/Triangle 池的同一段数据。
         { GlobalSSBOType::ClusterMetaPool,       "ClusterMetaPool",       sizeof(ssbo::ClusterMetaRow),       262144u, 0u },
