@@ -1,0 +1,92 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : enable
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 阶段 C3b：Cluster DAG 的参考 cut（compute）。
+//
+// 与 CPU 侧 `hgl::graph::BuildClusterReferenceCut` **同一规则**（contract §4）：
+//   selected(x) ⇔ groups[owner_group(x)].error > T
+//                 ∧ (refined_group(x) == none ∨ groups[refined_group(x)].error <= T)
+//
+// 判据（contract §4.2c）：本 kernel 的选中集合必须与 CPU 参考 cut
+// **逐 ID 相等**（`CompareClusterCutSets`）。GPU 侧用 atomicAdd 追加，顺序天然不稳定，
+// 因此对拍只看集合、不看顺序。
+//
+// 表布局全部来自 BufferGen 生成的行镜像（与 C++ 逐字段同构；改 C++ 必须重新生成）：
+//   ClusterMetaRow / ClusterGroupRow / ClusterDescriptorRow /
+//   ClusterWorkItem / ClusterSelectedRow / ClusterSelectionHeader
+//
+// 一个 invocation 判一个 cluster（local_size_x=64，dispatch = ceil(cluster_count/64)）。
+// ─────────────────────────────────────────────────────────────────────────────
+
+layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
+
+#include "module/descriptor/ssbo/cluster_meta_row.glsl"
+#include "module/descriptor/ssbo/cluster_group_row.glsl"
+#include "module/descriptor/ssbo/cluster_descriptor_row.glsl"
+#include "module/descriptor/ssbo/cluster_work_item.glsl"
+#include "module/descriptor/ssbo/cluster_selected_row.glsl"
+#include "module/descriptor/ssbo/cluster_selection_header.glsl"
+
+// 与 C++ 侧 `ClusterCutPushConstants` 逐字段同序同型（u64 前置、u32 收尾，共 56B）
+layout(push_constant) uniform ClusterCutPush
+{
+    uint64_t addr_work_item;        // ClusterWorkItem 池（本 part 一行，行 0）
+    uint64_t addr_meta;             // ClusterMetaPool 基址
+    uint64_t addr_group;            // ClusterGroupPool 基址
+    uint64_t addr_descriptor;       // ClusterDescriptorPool 基址（本 kernel 暂未读，留作扩展）
+    uint64_t addr_selected;         // Selected 表（本视图）
+    uint64_t addr_header;           // ClusterSelectionHeader（本视图，单行）
+    uint32_t threshold_bits;        // 世界误差阈值 T 的 float 位模式
+    uint32_t selected_capacity;     // Selected 表容量
+} pc;
+
+const uint kClusterGroupNone      = 0xFFFFFFFFu;
+const uint kClusterOverflowSelect = 1u << 0;   // kClusterOverflowSelected（contract §4.2a）
+
+void main()
+{
+    const uint idx = gl_GlobalInvocationID.x;
+
+    ClusterWorkItemData wi = ClusterWorkItemRef(pc.addr_work_item).rows[0];
+    if (idx >= wi.cluster_count)
+        return;
+
+    const ClusterGroupRef groups = ClusterGroupRef(pc.addr_group);
+    const ClusterMetaRef  metas  = ClusterMetaRef(pc.addr_meta);
+
+    const uint cluster_idx = wi.cluster_first + idx;
+    const ClusterMetaData meta = metas.rows[cluster_idx];
+
+    const float threshold = uintBitsToFloat(pc.threshold_bits);
+
+    // 本 cluster 所属的组还在预算外（需要更细的表示）
+    if (!(groups.rows[meta.owner_group].error_ext.x > threshold))
+        return;
+
+    // 它所要替代的那个粗层表示已在预算内（否则应继续细化）
+    if (meta.refined_group != kClusterGroupNone
+        && !(groups.rows[meta.refined_group].error_ext.x <= threshold))
+        return;
+
+    // 先占位再判容量：溢出时计数会超过容量，由 FinalizeClusterSelectionHeader 判定整批作废
+    // （与 CPU 侧「满即置 overflow、不提交半张图」同一语义）。
+    const uint slot = atomicAdd(ClusterSelectionHeaderRef(pc.addr_header).rows[0].selected_count, 1u);
+    if (slot >= pc.selected_capacity)
+    {
+        atomicOr(ClusterSelectionHeaderRef(pc.addr_header).rows[0].overflow_flags,
+                 kClusterOverflowSelect);
+        return;
+    }
+
+    ClusterSelectedData row;
+    row.instance_row   = wi.instance_row;
+    row.part_row       = wi.part_row;
+    row.cluster_index  = idx;                        // 稳定 cluster ID（局部于本 part）
+    row.descriptor_row = wi.descriptor_first + idx;  // 池内绝对描述符行（唯一合法映射）
+
+    ClusterSelectedRef(pc.addr_selected).rows[slot] = row;
+}
