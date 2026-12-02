@@ -135,6 +135,7 @@ set(ECS_CORE_SOURCES
     "support/cull/CullDiagnosticMeshletLane.cpp"
     "support/cull/CullDiagnosticComparator.cpp"
     "support/cull/HZBDiagnosticHistoryGate.cpp"
+        "support/cull/ClusterCutProbe.cpp"
     "support/cull/VisibilityDataStorage.cpp"
     "support/material/MaterialVariantTable.cpp"
     "support/pipeline/RenderStrategyParity.cpp"
