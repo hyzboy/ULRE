@@ -729,6 +729,63 @@ view_scale_bits, l2w_base_row, l2w_capacity`。
 * 同一轮里 §4.2f+/§4.2g 的 W1–W5 基线（5 档阈值、相机 5 例、`l2w inst/swap`、`gen-clean/reject/ovf`）
   数值逐字不变，`done frames=40` 正常收尾。
 
+### 4.2i C4 收口：运行时 §6.23 阈值矩阵实测（2026-12-03，判据真源是 §6.23 第 23 条）
+
+`ClusterCutProbe::RunThresholdMatrixCase`（`example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp`）在
+`RunProbeOnce` 内于 `RunCameraProbeOnce` 之后执行一次（`probe_done_` 门控），把 §6.23 第 23 条的阈值集合
+原样搬到真机：阈值与 `depth_err` / `emax` **全部由运行时表独立重算**，不读离线统计，也不与
+`src/Tools/GLTFConvert/lod/ClusterLodOracle.cpp` 共用代码。逐档断言与 §6.23 一致（`equal` 且
+`missing/extra/descriptor_mismatch=0`、`cpu_valid` 且 `hole_leaves/duplicate_leaves/substitute_mismatches=0`、
+`closure_flips=0`、`tri_leaf >= tri >= tri_lowest`、`tri` 随 `T` 单调不增），另加两条矩阵自身的有效性判据：
+**至少一次严格下降**（`strict > 0`，否则阈值集对该资产无判定力直接 FAIL）与 **`T == 0` 且无零误差组时恰为全叶集**。
+输出行格式 `thr=<T> equal cpu gpu tri low leaf hole dup mism flips`。
+
+**真实硬件证据（AMD Radeon RX 6700 XT / Vulkan 1.4，`nordic_forest_rock_small_xjijbgx_raw`，
+cluster 25161 / group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`）**
+
+```
+[CUTPROBE] 6.23 thr=0            equal=1 cpu=10950 gpu=10950 tri=999999 low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=19.719       equal=1 cpu=3618  gpu=3618  tri=291403 low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=19.7388      equal=1 cpu=3561  gpu=3561  tri=286617 low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=19.7585      equal=1 cpu=3561  gpu=3561  tri=286617 low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=29.5608      equal=1 cpu=1661  gpu=1661  tri=119349 low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=29.5904      equal=1 cpu=1616  gpu=1616  tri=115407 low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=29.62        equal=1 cpu=1616  gpu=1616  tri=115407 low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=37.4153      equal=1 cpu=1212  gpu=1212  tri=80521  low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=37.4528      equal=1 cpu=1108  gpu=1108  tri=71491  low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=37.4902      equal=1 cpu=1108  gpu=1108  tri=71491  low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=47.4353      equal=1 cpu=1006  gpu=1006  tri=62693  low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=47.4828      equal=1 cpu=991   gpu=991   tri=61327  low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=47.5303      equal=1 cpu=991   gpu=991   tri=61327  low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=350.572      equal=1 cpu=607   gpu=607   tri=33575  low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=350.923      equal=1 cpu=164   gpu=164   tri=9204   low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=351.274      equal=1 cpu=164   gpu=164   tri=9204   low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23 thr=1.70141e+38  equal=1 cpu=164   gpu=164   tri=9204   low=9204 leaf=999999 hole=0 dup=0 mism=0 flips=0
+[CUTPROBE] 6.23: 17 档全绿 strict=10 tri_leaf=999999 tri_lowest=9204 emax=350.923096 budget=emax
+[CUTPROBE] 6.23 cam=far   equal=1 cpu=164 gpu=164 tri=9204 flips=0 gpu_flips=0 margin=1.000e+00 ratio=9/1000
+[CUTPROBE] 6.23 cam=near  equal=1 cpu=10950 gpu=10950 tri=999999 flips=0 gpu_flips=0 margin=1.000e+00 ratio=1000/1000
+[CUTPROBE] 6.23 cam: rmax=102.6517 far=9204(==tri_lowest) near=999999(tri_leaf=999999)，两点合法且 far<=near
+```
+
+* 阈值集合共 **17 档**：`{0}` ∪ 每个非 terminal 层的 `{derr*0.999, derr, derr*1.001}`（实测 5 个有限跃变误差
+  19.7388 / 29.5904 / 37.4528 / 47.4828 / 350.923）∪ `{FLT_MAX*0.5}`；`emax == 350.923` 与最深一层完全重合，
+  去重后不新增档位，这本身印证了「`emax` 就是 `depth_err` 的最大值」。
+* `T=0` 恰为全叶集（10950 cluster / 999999 三角 == `tri_leaf`）；`T >= emax` 的三档（350.923 / 351.274 /
+  1.70141e+38）逐 ID 相同且 `tri == tri_lowest == 9204`（164 个 cluster 的 terminal 集），
+  即 §6.12 的「粗端前缀」在真机 GPU 上成立。
+* 单调性 `strict=10`：17 档里 10 次严格下降，中间平台的档位（同一层三件）是**边界两侧阈值不改变判定**的正确
+  结果，不是缺陷。
+* 相机两点用 §6.23 原常量：`rmax = 102.6517`（`sqrt(center^2) + radius` 的最大值），far 取 `eye.z = rmax*100`、
+  `pixel_threshold = 1e6`，near 取 `eye.z = rmax*0.05`、`pixel_threshold = 1`。far 档**恰等于 terminal cut**
+  （`tri == tri_lowest`，选中比例 9/1000），near 档**恰等于全叶集**（1000/1000），两点都合法且
+  `far.tri <= near.tri`；`decision_margin` 两侧都是 `1.000e+00`，说明极端位置上 group 判定的分歧度量并不脆弱。
+* 本轮 W1–W6 的全部既有输出行（5 档阈值、相机 5 例、`l2w inst/swap`、`gen-*`、`chain-*`、`slot`、5 档
+  `uniform-batch`）**数值逐字不变**，仍以 `[CUTPROBE] PASS` 与 `done frames=40` 收尾。矩阵是一次性的
+  （`probe_done_` 门控），把 `avg_ms` 从 9.144 抬到 12.190（19 个额外用例的一次 dispatch 摊到 40 帧）。
+
+**本节未覆盖（C 阶段遗留，见设计文档 §0.1 与 §0.12b）**：非均匀缩放与剪切下的 cut 等价、多 Part /
+多材质 / 多世界与资源代际、满载容量与分段派发。这些属于生产接线，不影响 §6.23 阈值矩阵的判定力。
+
 ### 4.2 阶段 C1：全量表已上传（2026-12-02）
 
 `VKGeometry::UploadClusterTables` 在四个 meshlet 池申请成功之后、`ClearAndDeallocate()` 之前
@@ -920,6 +977,18 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
       > 要求源表面每个顶点落在其中某个 cluster 的保守球内（容差 `1e-4 * extent`，只吸收浮点误差），
       > 并用「去掉一个 cut cluster 必须报空洞」验证该检查确实有检出能力；混合深度 cut（如 `--lod-max-depth=1`
       > 裁剪后的 11 个 cluster）同样受检。
+
+      > **运行时侧同一矩阵（C4 收口）**：`example/Geometry/ClusterCutProbe` 的 `RunThresholdMatrixCase`
+      > 在真实硬件上（GPU 三核 + CPU 参考 + §6.18 合法替代自证）跑**同一阈值集合**，与本条离线自检**独立实现**，
+      > 只在「逐 ID 集合、覆盖界、单调性、terminal 边界」上互相印证；两条运行时口径：
+      > * 文件不落 `error_used`（§3.1 无该字段），运行时等价物是**最大有限跃变误差 `emax`**（`groups[].error_ext.x`
+      >   在非 terminal 组上的有限最大值，与 `ClusterLodBuild` 求 `depth_err` 同式）。由 §6.12 知 `T >= emax` ⇒
+      >   全部非 terminal 组 ¬NF ⇒ cut 恰为 terminal 成员集，故 `T == emax` 与 `T == FLT_MAX*0.5` 两档都断言
+      >   `tri == tri_lowest`；`T == error_used ⇒ tri == tri_budget` 的等式只在构建侧成立，不由运行时自证。
+      > * `tri_leaf` / `tri_lowest` 不以 flat 公式自证：探针从 `leaf_ids` 与 terminal 组的 `members` ×
+      >   `descriptors[].packed_counts` 独立重算，逐档要求与 `ClusterCutStats` 自报值相等（本条第 23 项「以独立
+      >   合法替代结果和稳定 ID 为准」的运行时形态）。
+      > 实测矩阵与逐档数值见 §4.2i 与设计文档 §0.12j。
 24. **边界链保持（R2 后续）**：每个**非 terminal** group `g` 的粗表示 `R(g)`（`refined_group == g` 的 cluster）
     必须完整包含其成员 `M(g)` 里出现过的全部**被锁源边**（§1.1 的 `vertex_lock` 判据：无向边出现次数 `!= 2`）。
     * 边键用**位置同一性**：两端点先经 position remap（`meshopt_generatePositionRemap`，与 `clodBuild` 内部

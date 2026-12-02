@@ -37,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <cfloat>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -609,6 +610,11 @@ private:
         if (probe_failed_)
             return;
 
+        // W7（contract §6.23）：语义阈值矩阵 + terminal/error_used 覆盖 + 远观/贴脸相机两点
+        RunThresholdMatrixCase(clusters, work_item);
+        if (probe_failed_)
+            return;
+
         // W5（contract §4.2g）：生成核 + 逐实例 L2W 多实例，必须走在最后（它会改探针的池口径）
         RunWorkItemGenCase(clusters);
         if (probe_failed_)
@@ -872,6 +878,380 @@ private:
             return;
         }
         RunClosureCaseSearch(clusters, index, work_item, bound);
+    }
+
+    // ── W7（contract §6.23）：运行时阈值矩阵 + 远观/贴脸相机两点 ─────────────────────
+    // §6.23 原本由离线 oracle（`src/Tools/GLTFConvert/lod/ClusterLodOracle.cpp`）在构建期执行；
+    // 这里把**同一套阈值集合**搬到真机 GPU 三核 + CPU 参考上再跑一遍：两侧实现独立，只在
+    // 「逐 ID 集合相等 + 合法替代自证 + 覆盖界 + 单调性」上互相印证（第 6 项验收要求）。
+    //
+    // error_used 不落文件（§3.1 无该字段、§6.19 注），它的运行时等价物是**最大有限跃变误差
+    // emax**：由 §6.12（误差沿精炼链不减）知 `T >= emax` ⇒ 全部非 terminal 组 ¬NF ⇒
+    // cut 恰为 terminal 集，故 `T == emax` 与 `T == FLT_MAX*0.5` 两档都必须命中 tri_lowest，
+    // 这就是 §6.19 预算等式在运行时侧的形态；terminal 集与全叶集的三角形数/个数在此
+    // **独立重算**（不取参考 cut 自报的界），用来同时钉住 `tri_leaf`/`tri_lowest` 两个界。
+    void RunThresholdMatrixCase(const ClusterGeometryData &clusters,
+                                const hgl::graph::ssbo::ClusterWorkItem &work_item)
+    {
+        auto cluster_tri = [&clusters](uint32_t c) -> uint64_t
+        {
+            return (clusters.descriptors[int(c)].packed_counts >> 8) & 0xFFu;
+        };
+
+        hgl::ValueArray<double> depth_err;   // 下标 = depth，值 = 该层最大有限跃变误差
+        double emax = 0.0;
+        bool zero_error = false;
+        uint64_t tri_terminal = 0, cnt_terminal = 0;
+        uint64_t tri_leaf_all = 0, cnt_leaf_all = 0;
+
+        for (int g = 0; g < clusters.groups.GetCount(); ++g)
+        {
+            const hgl::graph::ssbo::ClusterGroupRow &row = clusters.groups[int(g)];
+            if (uint64_t(row.member_first) + row.member_count > uint64_t(clusters.members.GetCount()))
+            {
+                printf("[CUTPROBE] FAIL 6.23 成员区间越界 group=%d\n", g);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+
+            uint64_t gt = 0, gc = 0;
+            for (uint32_t k = 0; k < row.member_count; ++k)
+            {
+                const uint32_t c = clusters.members[int(row.member_first + k)].cluster_index;
+                if (int(c) >= clusters.descriptors.GetCount())
+                {
+                    printf("[CUTPROBE] FAIL 6.23 描述符越界 group=%d cluster=%u\n", g, c);
+                    fflush(stdout);
+                    probe_failed_ = true;
+                    return;
+                }
+                gt += cluster_tri(c);
+                ++gc;
+            }
+
+            if ((row.flags & ssbo::kClusterGroupFlagTerminal) != 0)
+            {
+                tri_terminal += gt;
+                cnt_terminal += gc;
+                continue;               // terminal 的 error 是 FLT_MAX 标记，不参与阈值标定
+            }
+
+            const double e = double(row.error_ext.x);
+            if (!(e >= 0.0) || !(e < double(FLT_MAX)))
+                continue;
+            zero_error |= (e == 0.0);
+            const int d = (row.depth > 0) ? int(row.depth) : 0;
+            while (int(depth_err.GetCount()) <= d)
+                depth_err.Add(0.0);
+            if (e > depth_err[d])
+                depth_err[d] = e;
+            if (e > emax)
+                emax = e;
+        }
+
+        for (int i = 0; i < clusters.leaf_ids.GetCount(); ++i)
+        {
+            const uint32_t c = clusters.leaf_ids[int(i)].cluster_index;
+            if (int(c) >= clusters.descriptors.GetCount())
+            {
+                printf("[CUTPROBE] FAIL 6.23 叶 ID 越界 idx=%d cluster=%u\n", i, c);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            tri_leaf_all += cluster_tri(c);
+            ++cnt_leaf_all;
+        }
+
+        if (int(depth_err.GetCount()) < 2 || emax <= 0.0 || tri_terminal == 0 || tri_leaf_all == 0)
+        {
+            printf("[CUTPROBE] FAIL 6.23 资产分层不足（depths=%d emax=%.6f tri_terminal=%llu tri_leaf=%llu）\n",
+                   int(depth_err.GetCount()), emax,
+                   static_cast<unsigned long long>(tri_terminal),
+                   static_cast<unsigned long long>(tri_leaf_all));
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+
+        // 阈值集合：{0} ∪ 每层 derr 的 {v*0.999, v, v*1.001} ∪ {emax 三件} ∪ {FLT_MAX*0.5}
+        // 升序插入即去重（与离线 oracle 的 sort+unique 同结果）。
+        hgl::ValueArray<float> thr;
+        auto add_thr = [&thr](float v)
+        {
+            if (!(v >= 0.0f) || v >= FLT_MAX)
+                return;
+            int pos = 0;
+            while (pos < int(thr.GetCount()) && thr[pos] < v)
+                ++pos;
+            if (pos < int(thr.GetCount()) && thr[pos] == v)
+                return;
+            thr.Insert(pos, v);
+        };
+        add_thr(0.0f);
+        for (int d = 0; d < int(depth_err.GetCount()); ++d)
+        {
+            const double v = depth_err[d];
+            if (v <= 0.0)
+                continue;
+            add_thr(float(v * 0.999));
+            add_thr(float(v));
+            add_thr(float(v * 1.001));
+        }
+        add_thr(float(emax * 0.999));
+        add_thr(float(emax));
+        add_thr(float(emax * 1.001));
+        add_thr(FLT_MAX * 0.5f);
+
+        const float emax_f = float(emax);
+        uint32_t strict = 0;             // 相邻档严格下降次数；全 0 ⇒ 矩阵没有判定力
+        uint32_t prev_tri = 0;
+        bool ladder_first = true;
+
+        for (int i = 0; i < int(thr.GetCount()); ++i)
+        {
+            const float t = thr[i];
+            hgl::ecs::ClusterCutProbeResult r{};
+            const bool ok = probe_.Run(clusters, work_item, t, r);
+
+            printf("[CUTPROBE] 6.23 thr=%-12.6g equal=%d cpu=%u gpu=%u tri=%u low=%llu leaf=%llu "
+                   "hole=%u dup=%u mism=%u flips=%u\n",
+                   double(t), r.equal ? 1 : 0, r.cpu_selected, r.gpu_selected, r.cpu_triangles,
+                   static_cast<unsigned long long>(r.tri_lowest),
+                   static_cast<unsigned long long>(r.tri_leaf),
+                   r.hole_leaves, r.duplicate_leaves, r.substitute_mismatches, r.closure_flips);
+            fflush(stdout);
+
+            if (!ok || !r.equal || r.missing != 0 || r.extra != 0 || r.descriptor_mismatch != 0)
+            {
+                printf("[CUTPROBE] FAIL 6.23 thr=%g 对拍 missing=%u extra=%u desc=%u reason=%s\n",
+                       double(t), r.missing, r.extra, r.descriptor_mismatch,
+                       r.error ? r.error : "(no reason)");
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            // 统一阈值天然满足 §6.12 前缀形状 ⇒ 闭包恒为 no-op（§6.22）
+            if (!r.cpu_valid || r.hole_leaves != 0 || r.duplicate_leaves != 0 ||
+                r.substitute_mismatches != 0 || r.closure_flips != 0)
+            {
+                printf("[CUTPROBE] FAIL 6.23 thr=%g 合法替代自证 valid=%d hole=%u dup=%u mism=%u flips=%u\n",
+                       double(t), r.cpu_valid ? 1 : 0, r.hole_leaves, r.duplicate_leaves,
+                       r.substitute_mismatches, r.closure_flips);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            // 参考 cut 自报的覆盖界必须等于本例独立重算的两个界
+            if (r.tri_leaf != tri_leaf_all || r.tri_lowest != tri_terminal)
+            {
+                printf("[CUTPROBE] FAIL 6.23 thr=%g 覆盖界不符 ref=[%llu,%llu] own=[%llu,%llu]\n",
+                       double(t),
+                       static_cast<unsigned long long>(r.tri_lowest),
+                       static_cast<unsigned long long>(r.tri_leaf),
+                       static_cast<unsigned long long>(tri_terminal),
+                       static_cast<unsigned long long>(tri_leaf_all));
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            if (uint64_t(r.cpu_triangles) < r.tri_lowest || uint64_t(r.cpu_triangles) > r.tri_leaf)
+            {
+                printf("[CUTPROBE] FAIL 6.23 thr=%g tri=%u 不在 [%llu, %llu]\n",
+                       double(t), r.cpu_triangles,
+                       static_cast<unsigned long long>(r.tri_lowest),
+                       static_cast<unsigned long long>(r.tri_leaf));
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            if (!ladder_first)
+            {
+                if (r.cpu_triangles > prev_tri)
+                {
+                    printf("[CUTPROBE] FAIL 6.23 单调性：thr=%g tri=%u > 上一档 %u\n",
+                           double(t), r.cpu_triangles, prev_tri);
+                    fflush(stdout);
+                    probe_failed_ = true;
+                    return;
+                }
+                if (r.cpu_triangles < prev_tri)
+                    ++strict;
+            }
+            prev_tri = r.cpu_triangles;
+            ladder_first = false;
+
+            if (t == 0.0f && !zero_error)
+            {
+                // 全部非 terminal 组误差为正 ⇒ T=0 必落在全叶表示
+                if (uint64_t(r.cpu_selected) != cnt_leaf_all ||
+                    uint64_t(r.cpu_triangles) != tri_leaf_all)
+                {
+                    printf("[CUTPROBE] FAIL 6.23 T=0 未落到全叶 sel=%u(应%llu) tri=%u(应%llu)\n",
+                           r.cpu_selected, static_cast<unsigned long long>(cnt_leaf_all),
+                           r.cpu_triangles, static_cast<unsigned long long>(tri_leaf_all));
+                    fflush(stdout);
+                    probe_failed_ = true;
+                    return;
+                }
+            }
+            if (t == FLT_MAX * 0.5f || t == emax_f)
+            {
+                if (uint64_t(r.cpu_selected) != cnt_terminal ||
+                    uint64_t(r.cpu_triangles) != tri_terminal)
+                {
+                    printf("[CUTPROBE] FAIL 6.23 thr=%g 未命中 terminal 集 sel=%u(应%llu) tri=%u(应%llu)\n",
+                           double(t), r.cpu_selected, static_cast<unsigned long long>(cnt_terminal),
+                           r.cpu_triangles, static_cast<unsigned long long>(tri_terminal));
+                    fflush(stdout);
+                    probe_failed_ = true;
+                    return;
+                }
+            }
+        }
+
+        if (strict == 0)
+        {
+            printf("[CUTPROBE] FAIL 6.23 阈值矩阵无判定力（%d 档三角形数全等）\n",
+                   int(thr.GetCount()));
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+
+        printf("[CUTPROBE] 6.23: %d 档全绿 strict=%d tri_leaf=%llu tri_lowest=%llu emax=%.6f budget=emax\n",
+               int(thr.GetCount()), strict,
+               static_cast<unsigned long long>(tri_leaf_all),
+               static_cast<unsigned long long>(tri_terminal), emax);
+        fflush(stdout);
+
+        // 相机两点（常量与离线 oracle 逐字一致）：远观 rmax*100 / pixel 1e6，贴脸 rmax*0.05 / pixel 1
+        double rmax = 0.0;
+        for (int g = 0; g < clusters.groups.GetCount(); ++g)
+        {
+            const Vector4f &cr = clusters.groups[int(g)].center_radius;
+            const double cx = double(cr.x), cy = double(cr.y), cz = double(cr.z);
+            double r = double(cr.w);
+            if (r < 0.0)
+                r = -r;
+            const double dist = std::sqrt(cx * cx + cy * cy + cz * cz);
+            if (dist + r > rmax)
+                rmax = dist + r;
+        }
+        if (!(rmax > 0.0))
+            rmax = 1.0;
+
+        struct CameraPoint
+        {
+            const char *name;
+            double dist;
+            float pixel;
+        };
+        const CameraPoint pts[] = {
+            { "far",  rmax * 100.0, 1e6f },
+            { "near", rmax * 0.05,  1.0f },
+        };
+        uint32_t tri_far = 0xFFFFFFFFu, tri_near = 0xFFFFFFFFu;
+
+        for (uint32_t k = 0; k < 2; ++k)
+        {
+            const CameraPoint &p = pts[k];
+            ClusterCameraParams cam{};
+            cam.eye[0] = 0.0;
+            cam.eye[1] = 0.0;
+            cam.eye[2] = p.dist;
+            cam.scale = 1.0;
+            cam.proj11 = 1.0;
+            cam.viewport_height = 1080.0;
+            cam.near_plane = 0.01;
+            cam.pixel_threshold = p.pixel;
+            cam.ortho = false;
+
+            hgl::ecs::ClusterCutProbeResult r{};
+            const bool ok = probe_.RunCamera(clusters, work_item, cam, r);
+            const double ratio = tri_leaf_all ? double(r.cpu_triangles) / double(tri_leaf_all) : 0.0;
+
+            printf("[CUTPROBE] 6.23 cam=%-5s equal=%d cpu=%u gpu=%u tri=%u flips=%u gpu_flips=%u "
+                   "margin=%.3e ratio=%d/1000\n",
+                   p.name, r.equal ? 1 : 0, r.cpu_selected, r.gpu_selected, r.cpu_triangles,
+                   r.closure_flips, r.gpu_closure_flips, r.decision_margin,
+                   static_cast<int>(ratio * 1000.0));
+            fflush(stdout);
+
+            if (!ok || !r.equal || r.missing != 0 || r.extra != 0 || r.descriptor_mismatch != 0)
+            {
+                printf("[CUTPROBE] FAIL 6.23 cam=%s 对拍 missing=%u extra=%u desc=%u reason=%s\n",
+                       p.name, r.missing, r.extra, r.descriptor_mismatch,
+                       r.error ? r.error : "(no reason)");
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            if (!r.cpu_valid || r.hole_leaves != 0 || r.duplicate_leaves != 0 ||
+                r.substitute_mismatches != 0)
+            {
+                printf("[CUTPROBE] FAIL 6.23 cam=%s 合法替代自证 valid=%d hole=%u dup=%u mism=%u\n",
+                       p.name, r.cpu_valid ? 1 : 0, r.hole_leaves, r.duplicate_leaves,
+                       r.substitute_mismatches);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            if (r.gpu_diag_illegal != 0 || r.gpu_closure_flips != r.closure_flips)
+            {
+                printf("[CUTPROBE] FAIL 6.23 cam=%s GPU 诊断 diag=%u flips=%u(cpu=%u)\n",
+                       p.name, r.gpu_diag_illegal, r.gpu_closure_flips, r.closure_flips);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            // 相机档必须真的离阈值足够远，否则 GPU(float)/CPU(double) 的判定不可比（§4.2f）
+            if (r.decision_margin < hgl::ecs::ClusterCutProbeResult::kMinDecisionMargin)
+            {
+                printf("[CUTPROBE] FAIL 6.23 cam=%s 判定余量不足 margin=%.3e group=%u\n",
+                       p.name, r.decision_margin, r.margin_group);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            if (uint64_t(r.cpu_triangles) < tri_terminal || uint64_t(r.cpu_triangles) > tri_leaf_all)
+            {
+                printf("[CUTPROBE] FAIL 6.23 cam=%s tri=%u 不在独立重算的 [%llu, %llu] 内\n",
+                       p.name, r.cpu_triangles,
+                       static_cast<unsigned long long>(tri_terminal),
+                       static_cast<unsigned long long>(tri_leaf_all));
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            if (k == 0)
+                tri_far = r.cpu_triangles;
+            else
+                tri_near = r.cpu_triangles;
+        }
+
+        // §6.23 的两条相机结论：far.tri <= near.tri，且远观（像素预算 1e6）落到最粗 legal cut
+        if (tri_far > tri_near)
+        {
+            printf("[CUTPROBE] FAIL 6.23 cam: far.tri=%u > near.tri=%u（像素换算方向可疑）\n",
+                   tri_far, tri_near);
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+        if (tri_far != tri_terminal)
+        {
+            printf("[CUTPROBE] FAIL 6.23 cam: far.tri=%u != tri_lowest=%llu（远观未落到最粗）\n",
+                   tri_far, static_cast<unsigned long long>(tri_terminal));
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+
+        printf("[CUTPROBE] 6.23 cam: rmax=%.4f far=%u(==tri_lowest) near=%u(tri_leaf=%llu)，两点合法且 far<=near\n",
+               rmax, tri_far, tri_near, static_cast<unsigned long long>(tri_leaf_all));
+        fflush(stdout);
     }
 
     // ── W5（contract §4.2g）：WorkItem 生成核 + 逐实例 LocalToWorld ────────────────

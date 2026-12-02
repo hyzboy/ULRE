@@ -1,6 +1,6 @@
 # 层级 Cluster / Meshlet LOD 离线构建、渲染方案与实施计划
 
-- **状态（2026-12-03）**：A/B 审查修复与已知退化接缝反例已落地；C1/C2 及统一阈值 GPU 探针已实现。C 的相机局部选择与共享池接线、D/E/F 尚未完成，实际渲染仍使用叶集合。完整放行状态见 §0.1、§0.10。
+- **状态（2026-12-03）**：A/B 审查修复与已知退化接缝反例已落地；C1/C2、相机逐 group 选择、工作项生成与容量/帧槽口径、以及 §6.23 运行时阈值矩阵（W1–W7）已实机验收。C 的多 Part/材质/世界生产接线、D/E/F 尚未完成，实际渲染仍使用叶集合。完整放行状态见 §0.1、§0.10。
 - **核心目标**：一个 Geometry 的不同区域在同一帧使用不同精度，近处细、远处粗。
 - **构建原则**：Meshlet、分组、简化、层级、误差和加速结构全部由 GLTFConvert 离线生成。运行时只读资产、选择、剔除、压紧和绘制。
 - **资产策略**：从 0 到 1，采用统一新格式，所有测试和生产资产重新离线转换；不设计历史格式读取、字段映射或版本回退。
@@ -20,7 +20,7 @@
 | B 离线构建/加载 | **[x]** R1 闭包裁剪和合法替代 oracle、R2 边界锁/边链检查、R3 全量描述符、R4 加载校验、R5 绕序；已知同位置退化三角形误报修复 | **[ ]** 更广泛真实资产的边链、混合 cut 与视觉验收；不能由样本通过推断任意输入都安全 |
 | R7 资产 | **[x]** 使用中的 28 个 geometry 本机以 v3 仅叶格式重烘，三例叶路径图像自检通过 | **[ ]** 资产重建/获取可复现性、manifest 哈希和带粗层的最终资产，见 §0.12b 与 F |
 | C1/C2 | **[x]** 六张只读共享表上传，候选/selected/visible ABI 与单测 | **[ ]** 生产消费链中的真实地址、生命周期和多世界验证 |
-| C3 参考选择 | **[x]** CPU 统一阈值参考、GPU 私有缓冲探针；一个大模型五档统一阈值逐 ID 对拍；**相机逐 group 阈值 + 细化闭包 + 合法替代 oracle 对拍 + 共享池真实/非零基址 + 双 Geometry 批次 + 工作项生成核 + 逐实例 L2W + 生成链单次提交/容量上界/溢出作废/帧槽生命周期**（W1–W6，见 §0.12h、§0.12i 与契约 §4.2e–§4.2h） | **[ ]** 多 Part/多材质/多世界与资源代际、满载容量与分段、非均匀缩放与剪切、C4 完整对拍收尾，然后进 D |
+| C3 参考选择 | **[x]** CPU 统一阈值参考、GPU 私有缓冲探针；一个大模型五档统一阈值逐 ID 对拍；**相机逐 group 阈值 + 细化闭包 + 合法替代 oracle 对拍 + 共享池真实/非零基址 + 双 Geometry 批次 + 工作项生成核 + 逐实例 L2W + 生成链单次提交/容量上界/溢出作废/帧槽生命周期**（W1–W6，见 §0.12h、§0.12i 与契约 §4.2e–§4.2h）；**§6.23 运行时阈值矩阵 17 档 + terminal/`emax` 边界 + 远/近相机极值**（W7，见 §0.12j 与契约 §4.2i） | **[ ]** 多 Part/多材质/多世界与资源代际、满载容量与分段、非均匀缩放与剪切，然后进 D（C4 对拍已在 W7 收口） |
 | D/E/F | **[ ]** 未完成 | 单-cluster 绘制、帧一致性、BVH、真实局部 LOD 图像与性能 |
 
 默认 `--lod-boundary-check=error` 保留硬门禁；`warn` 可输出可能有裂缝的粗层，**不计入无裂缝验收**。完成标记不得仅依据断言数量、编译成功、球体覆盖冒烟或 `oracle=ok`。已知反例的修复不证明其它退化形态均已覆盖。
@@ -360,7 +360,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | C3a | ~~参考 cut（CPU 侧，对拍基线）~~ **已完成** | C1 + C2 | `ClusterReferenceCut`：唯一选择规则的 CPU 实现 + 两遍「全有或全无」+ ID 升序 + 自证；`TestClusterReferenceCut` 钉住三级 DAG 的阈值切换、映射、容量与单调性 |
 | C3b-1 | ~~GPU 对拍口径~~ **已完成** | C3a | `CompareClusterCutSets`：按 (instance,part,cluster) 建键、两侧排序后集合对拍（不看追加顺序）、另报 `descriptor_mismatch`；单测覆盖逆序判等/缺失/多余/描述符不等/空集 |
 | C3b-2 | **[x] 私有探针 compute 接线**（实机 PASS） | C3b-1 | 一个 nordic rock 资产 5 档统一阈值 `equal=1`；不等于 C3 的相机或生产路径验收 |
-| C4 | **[ ] 参考 cut 对拍扩展** | C3 | 对 §6.23 阈值边界及相机逐组结果与独立合法替代 oracle 按 ID 比较；缺失、重复、terminal 和 `T=error_used` 均覆盖 |
+| C4 | ~~参考 cut 对拍扩展~~ **[x] 已完成（W7，实机全绿）** | C3 | 对 §6.23 阈值边界及相机逐组结果与独立合法替代 oracle 按 ID 比较；缺失、重复、terminal 和 `T=error_used` 均覆盖。运行时侧不落 `error_used`（§3.1），以其等价物 `emax` 承担同一判据，见契约 §4.2i / §6.23 与本文 §0.12j |
 
 **当前 C 的执行顺序与验收：**
 
@@ -369,7 +369,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 3. ~~**[ ] 共享池接线**~~ **[x] 已完成（W3 真实基址 / W4 两个 Geometry 的非零不同偏移）**：选择器消费 C1 的设备级共享表而不是探针私有副本。明确 meta 的 owner/refined 是 Geometry-local ID；访问 group 表时叠加 `group_first`，同时正确应用 cluster/descriptor/member 等各表基址及溢出检查。用至少两个 Geometry 的非零、不同偏移对拍，不能仅测全零基址。见 §4.2f+。
 4. **[ ] 实例与世界（部分：W5 已用真实候选压实 + 逐实例 L2W）**：从实际候选 PartInstance 构造工作项（已做，`ClusterWorkItemGen`，§4.2g）；同一 Geometry 两实例独立选择且共享只读资产（已做）。**剩余：多 Part、多材质、多世界及资源代际/回收。** selected/header 等可写状态属于世界/视图/帧槽，不能放入全局共享资产表。
 5. **[x] 容量与同步（W3/W5 覆盖空集合、刚好满、溢出整批作废、回读后未写区哨兵自证；W6 覆盖生成链单次提交、最坏容量、派发上限与帧槽寿命）**：**剩余：满载容量与多批分段**（`kStreamSlots` 与 `kMaxCandidates` 内的真实规模、分批提交的失败回滚/重试与在途资源寿命）。溢出可观察且整批不提交的口径已冻结（契约 §4.2h）。
-6. **[ ] C4 完整对拍（W2 已交付 M(g)/R(g) 合法替代规则与 50 组随机扫描）**：覆盖 §6.23 的阈值边界、`error_used`、全叶/最粗、混合 cut、近远相机；以独立合法替代结果和稳定 ID 为准，不以三角形总数、flat 公式自证或包围球覆盖冒烟代替。通过后才勾选 C 整体，转入 D 的可见性与实际绘制。
+6. ~~**[ ] C4 完整对拍**~~ **[x] 已完成（W2 交付 M(g)/R(g) 合法替代规则与 50 组随机扫描；W7 把 §6.23 阈值矩阵原样搬到真机）**：覆盖 §6.23 的阈值边界、`error_used` 的运行时等价物 `emax`、全叶/最粗、terminal 集、混合 cut 与远/近相机两点；以独立合法替代结果和稳定 ID 为准，不以三角形总数、flat 公式自证或包围球覆盖冒烟代替（契约 §4.2i、本文 §0.12j）。C 的**对拍类判据**到此闭环；**C 整体仍不勾选**——剩余是第 2/4/5 项的生产接线（非均匀缩放与剪切、多 Part/材质/世界与资源代际、满载分段），按「C 后暂停」不自行转入 D。
 
 **[ ] 探针资源可复现性**：当前默认 Nordic Rock 源及输出在 `res` 子模块是未跟踪内容，不能假定新检出存在。为验收选择可追溯、可重建或已明确发布的资产；不擅自提交、删除用户已有未跟踪数据。
 
@@ -438,7 +438,64 @@ W6 = 计划项「容量与同步」：**把 §4.2g 的生成核与 §4.2f 的三
 CPU 侧 `TestClusterSelectionAbi` 新增 12 字行宽、`kStreamSlots == HGL_FRAME_SLOT_TOTAL`、7 例
 `WorstCaseSelectedCapacity` 与 3 例 `WorstCaseNfWords`；W1–W5 全部既有输出逐字不变。
 
-**遗留（不在 W6 范围）**：满载规模与多批分段、非均匀缩放/剪切、C4 完整对拍收尾（下一步 W7）。
+**遗留（不在 W6 范围）**：满载规模与多批分段、非均匀缩放/剪切；C4 完整对拍已由 W7 收口（§0.12j）。
+
+### 0.12j C4-W7 完成记录（2026-12-03，判据真源在契约 §6.23 第 23 条）
+
+W7 = 计划项 C4：**把 §6.23 的阈值矩阵原样搬到真实硬件**（GPU 三核 + CPU 参考 + §6.18 合法替代自证）。
+实现落在 `example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp::RunThresholdMatrixCase`，与工具侧
+`src/Tools/GLTFConvert/lod/ClusterLodOracle.cpp` **不共用代码**，两侧只在「逐 ID 集合、覆盖界、单调性、
+terminal 边界」上互相印证。
+
+| 内容 | 口径 |
+|---|---|
+| 阈值集合 | `{0}` ∪ 每个非 terminal 层 `derr[d]` 的 `{×0.999, ×1.000, ×1.001}` ∪ `{emax 三件}` ∪ `{FLT_MAX*0.5}`，升序去重（实测 **17 档**）；`depth_err` 与 `emax` 由**运行时表独立重算**（`groups[].error_ext.x` 在非 terminal 组上的有限最大值，与 `ClusterLodBuild` 同式），不读离线统计 |
+| `error_used` 的运行时形态 | 文件不落 `error_used`（§3.1 无该字段）⇒ 等价物取 **`emax`**。由 §6.12：`T >= emax` ⇒ 全部非 terminal 组 ¬NF ⇒ cut 恰为 terminal 成员集，故 `T == emax` 与 `T == FLT_MAX*0.5` 两档都断言 `tri == tri_lowest`；`T == error_used ⇒ tri == tri_budget` 的等式仍只在构建侧成立，不由运行时自证 |
+| 覆盖界不自证 | `tri_leaf` / `tri_lowest` 从 `leaf_ids` 与 terminal 组的 `members` × `descriptors[].packed_counts` 独立求和，逐档要求与 `ClusterCutStats` 自报值相等，同时钉 `tri_lowest <= tri <= tri_leaf` |
+| 每档判据 | `equal=1` 且 `missing/extra/descriptor_mismatch=0`；`cpu_valid` 且 `hole_leaves/duplicate_leaves/substitute_mismatches=0`；`closure_flips=0`（统一阈值天然满足 §6.22 的前缀形状）；`tri` 随 `T` 单调不增 |
+| 矩阵自身有效性 | 至少一次严格下降（`strict > 0`），否则判「阈值集对该资产无判定力」直接 FAIL；`T == 0` 且无零误差组 ⇒ 恰为全叶集 |
+| 相机两点 | 与离线同常量：`rmax = max(sqrt(center²) + radius) = 102.6517`；far = `eye.z = rmax*100, pixel_threshold = 1e6`，near = `eye.z = rmax*0.05, pixel_threshold = 1`。断言逐 ID 相等、合法替代自证、`gpu_diag_illegal=0`、`gpu_closure_flips == closure_flips`、`decision_margin >= 1e-4`、`far.tri <= near.tri` 且 `far.tri == tri_lowest` |
+
+**实测**（本机 AMD RX 6700 XT / Vulkan 1.4，`nordic_forest_rock_small_xjijbgx_raw`：cluster 25161 /
+group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`；逐档原始行见契约 §4.2i）：
+
+| 档 | `T` | selected / tri | 结论 |
+|---|---|---|---|
+| 全叶 | 0 | 10950 / 999999 | 恰 `== tri_leaf` |
+| 五层边界三件组 | 19.719 … 47.530 | 3618/291403 → 991/61327 | 逐档 `equal=1`，同层三件构成平台为正确结果 |
+| 最深跃变 | 350.572 / 350.923 / 351.274 | 607/33575 → 164/9204 → 164/9204 | `emax = 350.923096` 与最深一层完全重合（去重不新增档位） |
+| terminal | 1.70141e+38 | 164 / 9204 | 恰 `== tri_lowest`（§6.19 运行时侧） |
+| 相机 far | rmax×100，pixel 1e6 | 164 / 9204 | 恰等于 terminal cut，选中比例 9/1000，margin 1.000e+00 |
+| 相机 near | rmax×0.05，pixel 1 | 10950 / 999999 | 恰等于全叶集，1000/1000，margin 1.000e+00 |
+
+`17 档全绿 strict=10`，`hole/dup/mism/flips` 全 0，末尾 `[CUTPROBE] PASS`；W1–W6 的既有输出行（5 档阈值、
+相机 5 例、`l2w`、`gen-*`、`chain-*`、`slot`、`uniform-batch`）**数值逐字不变**。矩阵是一次性的
+（`probe_done_` 门控只跑一轮），19 个额外用例把 `avg_ms` 从 9.144 抬到 12.190。
+
+**回归门**：全量 Release 构建后跑两批 ctest —— cluster/cull/geometry 相关 21 项（唯一失败是既有漂移
+`TestGlobalSSBORowRange`，§0.12f 已记录，与本轮无关）与 asset/model/material 相关 39 项（全绿）。
+图像无回归：`[HDHSELF]`、`[FHFSELF]`、`[CBSELF]` 三例 **PASS**；Release 档只钉尺寸/格式/distinct 下限
+（像素 FNV 锚定值仅 Debug 成立，见 §14 第 8 条），实测 `0xAD087604E3DDC859` / `0x71789343BD7A6467` /
+`0xA47965F90CCB5D6D` 记录备查。
+
+**全量 Release ctest 基线**（282 项，W7 收尾时复跑一次）：11 项报错。逐项归因后只有「W5 自己的
+门禁缺口」是真回归，已在 `1b70adb2e` 单独修掉；其余 8 项全是既有基线问题，与 C1–C4 无关。
+
+- **已修（W5 遗漏）**：`shader_resource_schema_regression_gate` 的 #268 / #270 / #274 ——
+  `addr_cluster_geometry_base_pool` 未登记进 `kAddressOwnershipTable`（归属唯一真源），且 10 份
+  domain-backend 金标的 `spv_bytes` 未随 64 位成员入结构刷新（统一 +84B，与 C1 当时的口径一致）。
+  修复后门禁 9 个用例全绿。
+- **既有文本契约漂移**（§0.12f 已记录）：`TestCSMIncrementalPass`、`TestGlobalSSBORowRange`、
+  `TestPbrGridDataBlock`、`TestTextureArraySpec`。
+- **构建配置门控**：`GPUModelChessboardStress` 需 `ULRE_ENABLE_PROFILING=ON`（本机缓存 OFF ⇒ 采样恒 0）；
+  `TestSyncShadowContrast` / `TestSyncFallback` 报 `***Not Run`，因二者的
+  `hgl::graph::BuildSyncContrast` 只在 `ULRE_ENABLE_DEBUG_BRIDGE=ON` 时才编入 `ULRE.Vulkan`，
+  本机 Release 缓存为 OFF ⇒ 链接失败，属配置门控未覆盖，非代码缺陷。
+- **测量口径**：`BidirectionalMapStressTest` 的 `***Timeout` 是我给 ctest 设的 `--timeout 120` 误伤。
+
+**C 阶段状态**：对拍类判据（C1–C4）闭环。计划项 2/4/5 仍留生产接线（非均匀缩放与剪切、多 Part/多材质/
+多世界与资源代际、满载容量与分段派发），按「C 后暂停」的约定**不自行转入 D**。探针默认资产仍是 `res`
+子模块内未跟踪内容（§0.12b「探针资源可复现性」未结）。
 
 ### 0.12a R7 验收实测（2026-12-02，本机 AMD RX 6700 XT / Vulkan 1.4）
 
@@ -881,13 +938,13 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 
 ### C. GPU 共享表与参考选择
 
-**状态：进行中；C1/C2 和统一阈值探针已完成，相机选择与生产接线未完成。**
+**状态：C1/C2、相机逐 group 选择、共享池真实/非零基址、工作项生成与容量/溢出/帧槽寿命、§6.23 运行时阈值矩阵（W1–W7）已实机闭环；剩余为生产接线。**
 
-1. [x] 上传共享 group/cluster 全量表，更新地址及 BufferGen 布局；生产消费与非零基址对拍仍待 §0.12b。
-2. [ ] 生成实际 PartInstance，GPU 按相机/group 全扫描判定、传播闭包并压紧 selected 集；现有探针仅使用私有表与统一阈值。
-3. [ ] 相机及生产共享池路径与独立 CPU 合法替代 oracle 按稳定 ID 比较完整集合；已有统一阈值探针只覆盖静态规则。
+1. [x] 上传共享 group/cluster 全量表，更新地址及 BufferGen 布局；W3 真实基址、W4 两个 Geometry 的非零不同偏移已对拍（§0.12h）。
+2. [x] 生成实际 PartInstance（W5 `ClusterWorkItemGen` + 逐实例 LocalToWorld），GPU 按相机/group 全扫描判定、传播闭包并压紧 selected 集；W6 把 `gen → NF → 闭包 → cut → 回读` 接成一次提交（契约 §4.2h）。**剩余：非均匀缩放与剪切。**
+3. [x] 相机及生产共享池路径与独立 CPU 合法替代 oracle 按稳定 ID 比较完整集合；§6.23 阈值矩阵（17 档）与远/近相机极值已在真实硬件全绿（W7，契约 §4.2i、本文 §0.12j）。
 
-**验收**：多个实例选择不同 cut，资产不复制；终止区域保留；近裁剪面仅影响相交局部区域；溢出可观察。
+**验收**：多个实例选择不同 cut，资产不复制；终止区域保留；近裁剪面仅影响相交局部区域；溢出可观察。**探针级已达成**（§0.12h–§0.12j）；**未达成**：满载分段、多 Part/材质/世界与资源代际、真实绘制画面（属 D）。
 
 ### D. 单-cluster 渲染链
 
@@ -936,6 +993,12 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 | 功能开关 | 禁用 LOD 绘制叶集；CullIdentity 输出叶身份；阴影策略明确；无 mesh shader 的 Direct 使用原始索引。 |
 | 离线-only | 运行时无构建调用/依赖；程序化几何不触发 Meshlet 构建；所有使用层级的资产来自 GLTFConvert。 |
 
+**C4 收口后的覆盖状态（2026-12-03）**：`DAG/cut` 行的「所有极端阈值、terminal、无重复、无未表示区域」已由离线
+oracle（§6.23）与运行时矩阵（契约 §4.2i）**两侧独立实现**覆盖；`局部选择` 行的近/远同一 Geometry 混合深度、
+相机进入整体 bounds、透视与分辨率档已通过（§0.12h），**剪切/负缩放与非均匀缩放仍未测**；`多实例` 行只覆盖了
+同资产双实例与双 Geometry 批次（多 Part/多材质/多世界待生产接线）；`边界` 行的接缝对拍是构建期判据（§6.24），
+其斜视角 GPU 截图与 `绘制`/`帧与历史`/`加速`/`功能开关` 行随 D/E 补齐。
+
 GPU 图像验收至少保存近/中/远局部、接缝放大图、depth 可视化和叶集基准；统计每个区域的实际 selected/visible cluster 数。误差阈值是近似质量目标，报告中必须说明材质/轮廓误差，而非只给三角形减少比例。
 
 所有 GPU 示例/探针预设有限帧数、超时、自退出条件；超时检查并终止对应进程。超过较长阶段的实施应记录阶段起止、命令、结果与阻塞，禁止无输出重复等待。
@@ -949,3 +1012,4 @@ GPU 图像验收至少保存近/中/远局部、接缝放大图、depth 可视�
 5. **超大模型必须有加速选择**：全扫描先做基准，BVH 等价验证后才用于性能目标。
 6. **compute+mesh 改造真实管线**：要迁移 Task 的剔除与诊断、材质/实例寻址和同步，不是只加一个 LOD shader。
 7. **统一新格式和重转换**：不保留旧资产读取和旧单范围兼容字段；版本只用于验证当前 schema。
+8. **Release 构建的图像基线只能钉尺寸/格式/distinct**：像素级 FNV 锚定值只在 Debug 成立（`[XXXSELF]` 的口径说明如此，实测 Release 摘要与 Debug 锚定值不同）。无回归判定以 `[XXXSELF] PASS` 为准并记录实测 `fnv1a64` 供后续 A/B，不得把 Release 的摘要漂移当作回归，也不得用 Debug 常量放行 Release。
