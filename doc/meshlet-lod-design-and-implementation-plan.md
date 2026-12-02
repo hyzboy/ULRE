@@ -270,39 +270,48 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 6.13 膨胀判据修正（组球只补一份 `eps`；大模型报的 `超出 0.0312687` 就是「需要补 74.9233、
 旧判据 74.9233 ≤ 74.892 + eps 而跳过」；`a655790`/`dcb42a12f`，299 断言）。
 
-### 0.12b 未完成工作（2026-12-02 收尾整理）
+### 0.12b 接下来的工作（2026-12-02 第二次整理，按建议执行顺序）
 
-**P1 — 已解决（2026-12-02）**
+**① 立即做：低风险加固（各 1 个提交，不改变现有产物）**
 
-| 项 | 结论 |
-|---|---|
-| ~~R2 加固：粗层丢失被锁顶点~~ | **根因是零面积三角形**：任两角点同位置的三角形在简化前被 meshopt 剔除（三点都 `Lock` 也保不住），只被它引用的边随之消失 ⇒ 6.24 误报。构建器现在在建边表/加锁与逐 cluster 记录两处都跳过退化三角形，报告 `deg=`；最小复现（160×160 接缝网格，`deg=240`）与 `verify_meshlets.py` 的新用例 `lod_degenerate_seam`（24×24，`deg=30`）均通过。`--lod-boundary-check=warn` 保留为已知缺口之外的通用逃生口 |
+| 序 | 项 | 做什么 | 完成判据 |
+|---|---|---|---|
+| 1 | **被锁顶点存活自检** | 对每个非 terminal group 断言「成员里出现的被锁顶点（排除退化三角形）都出现在 R(g)」。需要常驻每 cluster 的规范顶点集合（大模型约 10–20 MB 瞬时；可只在 `BuildClusterDag` 内用临时缓冲） | 该断言在现有回归与 6 套真实资产上为 0；构造一个"人为删顶点"的阴性样本能被拒绝 |
+| 2 | **退化三角形可见化** | 报告已有 `deg=`；再加一条构建期告警（`deg>0` 时提示资产可清理），并评估可选 `--drop-degenerate-triangles`（剔除会改三角形计数与 golden，需单独决策） | 告警只在 `deg>0` 时出现；`--drop-*` 若采纳，默认关闭且报告输出剔除数 |
 
-**P2 — 需要决策，不阻塞**
+**② 收尾决策（一次性，改约 300 条 manifest 条目）**
 
-| 项 | 现状与证据 | 待定 |
+| 序 | 项 | 待定 |
 |---|---|---|
-| **R7 后续：manifest 内容哈希写回** | `AssetManifestTool --check-only res` 报「新增 1（vulkan_logo `.model`）+ 299 条内容变更」；写回会改约 300 条目 | 是否现在写回，以及 `.geometry/.model/.Tex2D` 被 `.gitignore` 时哈希的可追溯性 |
-| **loader 侧 6.13 的复算口径** | 加载器与导出器各有一套 6.13 实现（数值同源） | 是否需要把「膨胀后自证」也搬到加载侧（当前只需读文件，导数已保证） |
+| 3 | **manifest 内容哈希写回** | `AssetManifestTool --check-only res` 现报「新增 1（vulkan_logo `.model`）+ 299 条内容变更」。需先定：`.geometry/.model/.Tex2D` 不在版本库时哈希是否仍要写、`built_at` 是否入库（避免每次重烘产生噪声 diff） |
+| 4 | **loader 侧 6.13 是否也自证** | 目前导出侧有「膨胀后自证」，加载侧只按文件值校验；两者数值同源，风险低。若做，只需把同一段判据搬进 `ReadClusterData` |
 
-**P3 — 明确「现在不做」（R8，设计已记录于 §0.13）**
+**③ 阶段 C：GPU 共享表与参考选择（A/B 已放行，前置齐备）**
+
+| 序 | 项 | 前置 | 完成判据 |
+|---|---|---|---|
+| C1 | 全量 cluster 描述符上传 | R3 的 `ClusterGeometryData::descriptors` 已保留全量表 | 上传表与加载期 `descriptors` 逐字段一致；失败可重试；不产生第二份不一致几何池 |
+| C2 | 冻结 `ClusterWorkItem` / Selected / Visible ABI | C1 | 每项带实例引用 + 明确 descriptor/cluster ID；单测钉住布局与语义 |
+| C3 | compute 参考 cut（相机） | C1 + C2 + R1.3 oracle | 与 CPU 合法替代 oracle 在选择集合上**逐 ID 相等**（contract §6.18）；相机远/近两点 `far.tri <= near.tri` |
+| C4 | 与 §6.23 阈值集合对拍 | C3 | 统一阈值下 `flips == 0`、无空洞、无重复；`T=error_used` 时与 `tri_budget` 一致 |
+
+**④ P3：明确「现在不做」（R8，设计见 §0.13）**
 
 | 项 | 触发条件 |
 |---|---|
-| 资产多根搜索（`--asset-path`、按绝对路径报告命中、缺失纹理硬失败） | 需要转换「贴图分散在 `glTF/` 与 `Textures/`」的 kit（如 MedievalVillage）时 |
-| 导出资产来源 meta（`<Asset>.source.toml`：源路径/哈希/转换器版本/参数/时间） | 阶段 F 资产重转换与可追溯性需求出现时；依赖上一项 |
-| 输出依赖布局规范化（外部依赖收拢到规范目录并重写 recipe 名） | 先定「资产名 = 逻辑 id、路径只是查找提示」的规范 |
+| 资产多根搜索（`--asset-path`、按绝对路径报告命中、缺失纹理硬失败） | 需要转换「贴图分散在 `glTF/` 与 `Textures/`」的 kit 时 |
+| 导出资产来源 meta（`<Asset>.source.toml`） | 阶段 F 资产重转换与可追溯性需求出现时；依赖上一项 |
+| 输出依赖布局规范化 | 先定「资产名 = 逻辑 id、路径只是查找提示」的规范 |
 
-**后续阶段（A/B 已达放行条件，C 未开工）**
+**⑤ 工程卫生（随时可做）**
 
-- **C 入口**：全量可绘制描述符与稳定 cluster ID（R3 已具备）、相机参考 cut 用合法替代 oracle（R1.3 已具备）⇒ 可以直接开始 GPU 共享表与参考选择。
-- **D/E/F**：单 cluster 渲染链 / 帧一致性与 BVH 加速 / 资产重转换与端到端验收；验证项见 §0.10。
-
-**工作区状态（2026-12-02）**
-
-- 主仓库与两个子模块均在 `feat/cluster-lod-phase-ab`，**未推送**。
-- `res` 子模块有未提交变动（3 个 `color_teapot_spheres.*` 删除已暂存 + 一批新模型/贴图未跟踪），不属于本轮改动。
+- 分支 `feat/cluster-lod-phase-ab` 与两个子模块**均未推送**。
+- `res` 子模块有**不属于本轮**的未提交变动（`model/color_teapot_spheres.{gltf,glb,bin}` 删除已暂存 + 一批新模型/贴图未跟踪），需确认归属。
 - `build/CMakeCache.txt` 的 `USE_STATIC_CRT` 必须为 `OFF`（否则 `GLTFConvert` 在 Loading model 处 mismatched-free 崩溃，见 GLTFConvert/CMakeLists.txt 的警告）。
+
+**已解决（保留结论，不再排期）**
+
+- ~~R2 加固：粗层丢失被锁顶点~~：根因是**零面积三角形**（任两角点同位置）在简化前被 meshopt 剔除，只被它引用的边随之消失 ⇒ 6.24 误报。构建器在建边表/加锁与逐 cluster 记录两处跳过退化三角形，报告 `deg=`；复现件（`deg=240`）与新回归 `lod_degenerate_seam`（`deg=30`）均通过（子 `0b1fc9f` / 主 `cdc63c4ff`）。`--lod-boundary-check=warn` 保留为通用逃生口。
 
 ### 0.12a R7 验收实测（2026-12-02，本机 AMD RX 6700 XT / Vulkan 1.4）
 
