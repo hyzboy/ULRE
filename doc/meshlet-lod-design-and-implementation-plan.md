@@ -266,16 +266,43 @@ R2 后续边界链对拍（契约 §6.24：`VerifyBoundaryChains` 按位置规�
 `Roof_Tower_RoundTiles` `bchain=1`、`Roof_RoundTiles_8x14` `bchain=2`，均 0 缺失）、
 R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：发布前独立读 `indices`，
 按 R5 保留绕序做多重集精确比较，失败即 `[ClusterLOD 6.15]`；Python 校验器的叶子覆盖断言同步修正为
-循环旋转最小编码；三例画面在新加载器上逐像素通过）。
+循环旋转最小编码；三例画面在新加载器上逐像素通过）、
+6.13 膨胀判据修正（组球只补一份 `eps`；大模型报的 `超出 0.0312687` 就是「需要补 74.9233、
+旧判据 74.9233 ≤ 74.892 + eps 而跳过」；`a655790`/`dcb42a12f`，299 断言）。
 
-未完成，按依赖顺序执行：
+### 0.12b 未完成工作（2026-12-02 收尾整理）
 
-| 顺序 | 任务 | 前置 | 完成判据 |
+**P1 — 阻塞默认 LOD 路径（必须先修）**
+
+| 项 | 现状与证据 | 下一步 | 完成判据 |
 |---|---|---|---|
-| 1 | **R2 加固** 粗层丢失被锁顶点（§6.24 实测缺口） | 最小复现已具备 | 带接缝的 160×160 网格在 `--lod-max-depth=auto` 下通过 6.24；`locks=1` 的顶点在任何粗层都不得消失。临时逃生口已提供：`--lod-boundary-check=warn`（默认仍 error） |
-| 2 | **R7 后续** manifest 内容哈希写回 | 无（需决策） | `AssetManifestTool` 写回约 299 条内容变更并复核 |
+| **R2 加固：粗层丢失被锁顶点**（§6.24 缺口） | 大模型稳定触发；最小复现 = 160×160 网格 + 边界环顶点复制。`ULRE_CLOD_CHAIN_DEBUG=1`：`group=3 members=34 coarse=24 edge=(237,25996) locks=(1,1) in_members=(1,1) in_coarse=(1,0)`。已排除 sloppy / sparse / 裁剪 / 位置归并 / 三角形被折叠。临时逃生口 `--lod-boundary-check=warn`（报告 `bmiss=`，默认仍 error） | 在 `clodBuild` 的 `simplify()` 与 `clusterize()` 之间取快照，确认顶点是在简化后消失还是被 meshlet 化丢弃；必要时给 vendor 的 group 循环加诊断钩子 | 该复现件在 `--lod-max-depth=auto` 下 `bmiss=0` 且默认模式通过；`locks=1` 的顶点在任何粗层都不得消失 |
 
-A/B 放行条件仍按 §0.10；C/D/E/F 在放行前不启动。
+**P2 — 需要决策，不阻塞**
+
+| 项 | 现状与证据 | 待定 |
+|---|---|---|
+| **R7 后续：manifest 内容哈希写回** | `AssetManifestTool --check-only res` 报「新增 1（vulkan_logo `.model`）+ 299 条内容变更」；写回会改约 300 条目 | 是否现在写回，以及 `.geometry/.model/.Tex2D` 被 `.gitignore` 时哈希的可追溯性 |
+| **loader 侧 6.13 的复算口径** | 加载器与导出器各有一套 6.13 实现（数值同源） | 是否需要把「膨胀后自证」也搬到加载侧（当前只需读文件，导数已保证） |
+
+**P3 — 明确「现在不做」（R8，设计已记录于 §0.13）**
+
+| 项 | 触发条件 |
+|---|---|
+| 资产多根搜索（`--asset-path`、按绝对路径报告命中、缺失纹理硬失败） | 需要转换「贴图分散在 `glTF/` 与 `Textures/`」的 kit（如 MedievalVillage）时 |
+| 导出资产来源 meta（`<Asset>.source.toml`：源路径/哈希/转换器版本/参数/时间） | 阶段 F 资产重转换与可追溯性需求出现时；依赖上一项 |
+| 输出依赖布局规范化（外部依赖收拢到规范目录并重写 recipe 名） | 先定「资产名 = 逻辑 id、路径只是查找提示」的规范 |
+
+**后续阶段（A/B 已达放行条件，C 未开工）**
+
+- **C 入口**：全量可绘制描述符与稳定 cluster ID（R3 已具备）、相机参考 cut 用合法替代 oracle（R1.3 已具备）⇒ 可以直接开始 GPU 共享表与参考选择。
+- **D/E/F**：单 cluster 渲染链 / 帧一致性与 BVH 加速 / 资产重转换与端到端验收；验证项见 §0.10。
+
+**工作区状态（2026-12-02）**
+
+- 主仓库与两个子模块均在 `feat/cluster-lod-phase-ab`，**未推送**。
+- `res` 子模块有未提交变动（3 个 `color_teapot_spheres.*` 删除已暂存 + 一批新模型/贴图未跟踪），不属于本轮改动。
+- `build/CMakeCache.txt` 的 `USE_STATIC_CRT` 必须为 `OFF`（否则 `GLTFConvert` 在 Loading model 处 mismatched-free 崩溃，见 GLTFConvert/CMakeLists.txt 的警告）。
 
 ### 0.12a R7 验收实测（2026-12-02，本机 AMD RX 6700 XT / Vulkan 1.4）
 
