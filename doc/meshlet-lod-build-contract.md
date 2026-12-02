@@ -81,12 +81,17 @@
 - 选择规则（上游头文件原文，等价于 design §8.1/§8.2 的 cut；`threshold = lod_error`）：
   `render(x) ⇔ error(groups[x.owner]) > threshold ∧ (x.refined == -1 ∨ error(groups[x.refined]) <= threshold)`
   即「本层的升级代价超限，且上一层（更细）的升级代价尚未超限」。
-- 离线裁剪方向（易错，曾两次实现反）：回调里丢弃候选组 H 的判据是**生产 H 的上游组超限**——
-  `∃ c ∈ H, c.refined >= 0 : error(groups[c.refined]) > lod_error` → 丢弃 **更粗** 的那一层；
-  绝不可用 `error(H) > lod_error` 丢弃当前（更细）组，否则叶层覆盖被破坏（实测会得到 `levels=1 / dropped=8/222`）。
-  depth-0 组永不因误差被丢弃；被丢弃的 id 一律压缩为稠密序号后再写入文件（§3.1）。
-- 深度上限裁剪同样丢弃候选（更粗）组，`--lod-depth` 即 `max(group.depth)`。
-- 预裁剪后必须成立：离线全量扫描所得 `tri_cut == tri_lowest`（§7 自检字段）。未裁剪（自动阈值）时两者都等于「全部 terminal 组」的三角形数。
+- 离线裁剪 = **完整替代闭包（R1.2）**：回调**不做任何按组丢弃**（vendor 会把返回值写进后续 cluster 的
+  `refined`，丢弃哨兵会造出 `refined<0` 的"假叶"，使 DAG 同时含细层与假粗层）。改为构建后按关系裁剪：
+  记 `M(g)` = 组成员、`R(g)` = `refined == g` 的全部粗 cluster；超预算（`error(g) > lod_error`）或超深度
+  （`depth >= lod_depth`）的组整体撤销 `R(g)`；撤销 `R(g)` 后其 owner 组的成员集不再完整，也撤销 `R(owner)`；
+  工作队列跑到稳定。**保证：每个组的粗输出要么全部保留、要么全部撤销**（构建器内自证，违反即失败）。
+  这是审查反例（粗输出只留 2/5 却仍被引用 ⇒ 缺面）的根因修复。保守闭包可能让邻接区域提前停滞到更细层，
+  属允许的质量优先结果，必须记录影响范围。
+- 撤销后压紧：删除的 cluster 的顶点/三角形块同步从池中移除并重映射 offset（否则 §6.2 不再成立）；
+  cluster/group ID 按原顺序稠密重排；`member_offset/count`、`cluster_first/limit`、`bounds_index`、
+  `leaf_ids`、`owner/refined` 全部重写；`terminal` 与 `tri_lowest` 由最终保留集合重算。
+- 裁剪后必须成立：离线全量扫描所得 `tri_cut == tri_lowest`（§7 自检字段）。未裁剪（自动阈值）时两者都等于「全部 terminal 组」的三角形数。
 - 关闭 LOD 时由 `SynthesizeLeafOnlyDag` 合成：每个 cluster 自成一个 depth-0 **terminal** 组（`error = FLT_MAX`），选择规则恒选中本层 → 与今日单层 Meshlet 行为等价。
 
 由此推出本项目可校验的 DAG 结构不变量（见 §6）。
