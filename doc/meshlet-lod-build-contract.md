@@ -362,6 +362,11 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
     > 调用 `ValidateClusterDag` 闭合；导出侧与加载侧复用同一校验器时 `cut_threshold` 传 0（跳过本条）。
 20. 可达性：每个保留 cluster 都能从某个被选中的 cut 项沿 `refined_group` 链到达；`cluster_leaf_ids` 非空且 `tri_leaf == GeometryHeader.triangleCount`。
 21. terminal 组集合非空（至少 depth-0 链末端一个），且 terminal 组一定没有下游（`refined_group == g` 的 cluster 不存在，见 §6.10）。
+21a. **全量描述符与叶发布一致（R3）**：加载器必须为**全部** cluster 建立可绘制描述符
+    （`ClusterGeometryData::descriptors`，与 `metas`/`bounds` 同序，`bounds_index == cluster id`），
+    并保持「叶发布行 → 稳定 cluster ID」的显式映射（`leaf_ids`）；发布行的 offset/count
+    必须与全量表中该 cluster 完全相同，否则拒绝加载（`[ClusterLOD 6.21]`）。
+    阶段 B 仍只发布叶集合，但粗 cluster 的 offset/count 不得在读取函数返回时丢失。
 22. **cut 单调性方向**：由 §6.12（误差沿精炼链不减）可知 `NF(g) = terminal(g) ∨ error(g) > T` 在链上是
     **粗端为真的前缀**（terminal/粗端真，一旦为假则更细方向必须全假）。因此
     * 平铺（flat）规则 `x ∈ cut ⇔ NF(owner(x)) ∧ (refined(x) == -1 ∨ ¬NF(refined(x)))` 恰覆盖的**充要条件**

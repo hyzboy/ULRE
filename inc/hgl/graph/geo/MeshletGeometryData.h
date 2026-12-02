@@ -18,8 +18,11 @@ namespace hgl::graph
     */
     struct ClusterGeometryData
     {
-        hgl::ValueArray<ssbo::ClusterMetaRow> metas;     // 与 bounds 平行，覆盖全部 cluster
+        hgl::ValueArray<ssbo::ClusterMetaRow> metas;     // 与 bounds/descriptors 平行，覆盖全部 cluster
         hgl::ValueArray<ssbo::MeshletBoundsRow> bounds;   // 全部 cluster 的可见性 bounds（含累计误差）
+        // R3：全部 cluster 的可绘制描述符行（阶段 C 上传全量表用）。
+        // 与 metas/bounds 同序同长；descriptors[c] 的 bounds_index == c（Geometry-local）。
+        hgl::ValueArray<ssbo::MeshletDescriptorRow> descriptors;
         hgl::ValueArray<ssbo::ClusterGroupRow> groups;    // 每 group 一行（terminal 组 error = FLT_MAX）
         hgl::ValueArray<ssbo::ClusterMemberRow> members;  // cluster 下标的划分表
         hgl::ValueArray<ssbo::ClusterMemberRow> leaf_ids; // 叶 cluster 下标（升序）
@@ -29,6 +32,7 @@ namespace hgl::graph
         {
             metas.ClearAndDeallocate();
             bounds.ClearAndDeallocate();
+            descriptors.ClearAndDeallocate();
             groups.ClearAndDeallocate();
             members.ClearAndDeallocate();
             leaf_ids.ClearAndDeallocate();
@@ -41,9 +45,17 @@ namespace hgl::graph
         {
             return metas.GetCount() > 0
                 && metas.GetCount() == bounds.GetCount()
+                && metas.GetCount() == descriptors.GetCount()
                 && groups.GetCount() > 0
                 && members.GetCount() >= groups.GetCount()
                 && leaf_ids.GetCount() > 0;
+        }
+
+        /// 叶发布行（MeshletGeometryData::descriptors 的下标）→ 稳定 cluster ID。
+        /// 阶段 C 用它对拍「发布集合」与「全量资产表」，禁止把发布行号当作 cluster ID。
+        uint32_t LeafRowClusterId(uint32_t row) const
+        {
+            return (row < uint32_t(leaf_ids.GetCount())) ? leaf_ids[int(row)].cluster_index : ~0u;
         }
     };
 

@@ -943,6 +943,7 @@ namespace
         out.triangles.Resize(int(triangle_total));
         out.clusters.metas.Resize(int(cluster_count));
         out.clusters.bounds.Resize(int(cluster_count));
+        out.clusters.descriptors.Resize(int(cluster_count));
         out.clusters.groups.Resize(int(group_count));
         out.clusters.members.Resize(int(member_total));
         out.clusters.leaf_ids.Resize(int(leaf_count));
@@ -958,6 +959,15 @@ namespace
             meta.reserved = 0u;
             ssbo::SetClusterDepthFlags(meta, uint32_t(c.depth), uint32_t(c.flags));
             ConvertMeshletBounds(fbounds[i], out.clusters.bounds[int(i)]);
+
+            // R3：全量可绘制描述符（与 metas/bounds 同序）。阶段 B 不发布它，
+            // 但必须保留到阶段 C 能一次上传整张表；发布集合仍是叶子子集。
+            ssbo::MeshletDescriptorRow &all = out.clusters.descriptors[int(i)];
+            all.vertex_offset = c.vertex_offset;
+            all.triangle_offset = c.triangle_offset;
+            all.packed_counts =
+                uint32_t(c.vertex_count) | (uint32_t(c.triangle_count) << 8);
+            all.bounds_index = i;
         }
 
         for (uint32_t g = 0; g < group_count; ++g)
@@ -988,6 +998,14 @@ namespace
             descriptor.packed_counts =
                 uint32_t(c.vertex_count) | (uint32_t(c.triangle_count) << 8);
             ConvertMeshletBounds(fbounds[c.bounds_index], out.bounds[int(k)]);
+
+            // R3 自检：发布行必须能精确映射回全量资产表的同一 cluster，
+            // 不允许把「发布行号」当成稳定 cluster ID。
+            const ssbo::MeshletDescriptorRow &all = out.clusters.descriptors[int(cid)];
+            if (all.vertex_offset != descriptor.vertex_offset
+                || all.triangle_offset != descriptor.triangle_offset
+                || all.packed_counts != descriptor.packed_counts)
+                return reject(21, "叶发布行与全量描述符不一致", k);
         }
 
         for (uint32_t v = 0; v < vertex_total; ++v)
