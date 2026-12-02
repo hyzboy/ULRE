@@ -307,6 +307,17 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | 无回归 | 只新增类型与纯函数，未接入任何上传/绘制路径 ⇒ 三例 GUI 自检仍为 `0x93FE048E22AEAFB8` / `0x64581532AE1A0E6B` / `0x0C85065FA52E007D` |
 | 代码生成 | `ClusterSelectedRow` / `ClusterVisibleRow` / `ClusterSelectionHeader` 登记进 `buffer_gen.toml`，生成三个 GLSL 镜像（C3 的 compute 直接用） |
 
+### 0.12e 阶段 C3a 完成记录（2026-12-02）
+
+| 项 | 结果 |
+|---|---|
+| 规则实现 | `ClusterReferenceCut`：`selected(x) ⇔ groups[owner].error > T ∧ (refined == none ∨ groups[refined].error <= T)`，与 contract §4 / §6.18 同一口径 |
+| 全有或全无 | 两遍实现：先计数，容量不足**一行不写**并清零统计（初版写成「边写边判」，被单元测试抓出并修掉） |
+| 确定性 | 输出按 **cluster ID 升序**；`descriptor_row = descriptor_first + cluster_index`（复用 C2 的映射断言） |
+| 自证 | `VerifyClusterReferenceCut`：判据 + 升序无重复 + 映射正确；C3b 的 GPU 结果直接套用同一套判据 |
+| 单测 | `TestClusterReferenceCut`：合成三级 DAG（5 / 10 / FLT_MAX）→ `T<5` 选叶 200 tri、`5≤T<10` 选中间层 60 tri、`T≥10` 选最粗层 20 tri；阈值梯度单调不增；容量 1 时失败且 `rows[0]` 未被改写；三条自证反例 |
+| 待做 | **C3b**：同规则写成 compute shader，与本节函数逐 ID 对拍（含相机远/近 `far.tri <= near.tri`） |
+
 **② 收尾决策（一次性，改约 300 条 manifest 条目）**
 
 | 序 | 项 | 待定 |
@@ -321,6 +332,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | C1 | ~~全量 cluster 描述符上传~~ **已完成** | 见下 | 上传表与加载期 `descriptors` 逐字段一致（回读 `memcmp`）；失败回滚且 CPU 数组不回收 ⇒ 可重试；`ClusterDescriptorPool` 指向同一段顶点/三角形池 ⇒ 无第二份几何池 |
 | C2 | ~~冻结 `ClusterWorkItem` / Selected / Visible ABI~~ **已完成** | C1 | `ClusterWorkItem`(48B, `reserved`→`descriptor_first`) + `ClusterSelectedRow`/`ClusterVisibleRow`(16B) + `ClusterSelectionHeader`(32B)；`TestClusterSelectionAbi` 33 断言钉住布局、映射与溢出语义 |
 | C3 | compute 参考 cut（相机） | C1 + C2 + R1.3 oracle | 与 CPU 合法替代 oracle 在选择集合上**逐 ID 相等**（contract §6.18）；相机远/近两点 `far.tri <= near.tri` |
+| C3a | ~~参考 cut（CPU 侧，对拍基线）~~ **已完成** | C1 + C2 | `ClusterReferenceCut`：唯一选择规则的 CPU 实现 + 两遍「全有或全无」+ ID 升序 + 自证；`TestClusterReferenceCut` 钉住三级 DAG 的阈值切换、映射、容量与单调性 |
 | C4 | 与 §6.23 阈值集合对拍 | C3 | 统一阈值下 `flips == 0`、无空洞、无重复；`T=error_used` 时与 `tri_budget` 一致 |
 
 **④ P3：明确「现在不做」（R8，设计见 §0.13）**

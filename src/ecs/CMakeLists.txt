@@ -836,6 +836,9 @@ add_ecs_test(TestClusterUploadRows tests/TestClusterUploadRows.cpp)
 # C2：WorkItem / Selected / Visible 冻结 ABI（布局 + 映射不变量 + 追加/溢出语义）。
 add_ecs_test(TestClusterSelectionAbi tests/TestClusterSelectionAbi.cpp)
 
+# C3a：参考 cut（CPU）——单条判据、按 ID 升序、容量全有或全无、阈值单调性。
+add_ecs_test(TestClusterReferenceCut tests/TestClusterReferenceCut.cpp)
+
 # 基准可见身份与拒绝集合对拍、故障注入证据门。
 add_ecs_test(TestCullDiagnosticComparator tests/TestCullDiagnosticComparator.cpp)
 
@@ -926,6 +929,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestClusterSelectionAbi
+        PROPERTIES LABELS "ecs;meshlet;cluster" TIMEOUT 60)
+    add_test(
+        NAME TestClusterReferenceCut
+        COMMAND TestClusterReferenceCut
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestClusterReferenceCut
         PROPERTIES LABELS "ecs;meshlet;cluster" TIMEOUT 60)
     add_test(
         NAME TestCullDiagnosticComparator

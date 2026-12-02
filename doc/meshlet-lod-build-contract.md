@@ -269,6 +269,28 @@ ClusterWorkItem（实例 × part，指向本 part 的 cluster 段）
 * 单测：`src/ecs/tests/TestClusterSelectionAbi.cpp`（布局 + WorkItem 六个硬拒 + 映射三个反例 +
   追加/溢出/收敛共 33 项断言）。
 
+### 4.2b C3a：参考 cut（CPU）已完成（2026-12-02）
+
+`inc/hgl/graph/geo/ClusterReferenceCut.h` 实现 contract §4 的**唯一选择规则**，作为 GPU compute cut
+（C3b）的对拍基线：
+
+```
+selected(x) ⇔ groups[owner_group(x)].error > T ∧ (refined_group(x) == none ∨ groups[refined_group(x)].error <= T)
+```
+
+* `IsClusterSelectedAtThreshold`：单条判据（越界 cluster 一律不选）。
+* `BuildClusterReferenceCut`：**两遍**——先计数（容量不足即失败、**一行都不写**，全有或全无），
+  再按 **cluster ID 升序**落 `ClusterSelectedRow`（`descriptor_row = work_item.descriptor_first + cluster_index`）；
+  同时产出 `ClusterCutStats`（选中数 / 三角形数 / 叶与粗层计数 / 最大深度）。
+* `VerifyClusterReferenceCut`：自证「每个选中项都满足单条判据 + ID 严格升序无重复 + 映射正确」，
+  C3b 的 GPU 结果直接复用这套判据（对拍 = 两侧 ID 集合相等，contract §6.18）。
+* 单测 `TestClusterReferenceCut`：合成三级 DAG（组误差 5 / 10 / FLT_MAX）钉住
+  「T<5 选叶、5≤T<10 选中间层、T≥10 选最粗层」、`descriptor_row` 映射、容量全有或全无、
+  阈值梯度上 `selected_triangles` 单调不增、三条自证反例（乱序 / 映射错 / 判据不满足）。
+
+**仍待做（C3b）**：同样的规则写成 compute shader 并按 §6.18 与本节函数逐 ID 对拍
+（相机远/近两点 `far.tri <= near.tri`）。本节的 CPU 侧不参与绘制，不改变任何现有路径。
+
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
 `src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取 v2 段后按下述方式发布，
