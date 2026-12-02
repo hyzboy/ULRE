@@ -1,5 +1,6 @@
 #include<hgl/ecs/support/cull/ClusterCutProbe.h>
 
+#include<hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/ShaderProgramManager.h>
 #include<hgl/graph/geo/ClusterSelectionBuilder.h>
@@ -22,7 +23,7 @@ namespace hgl::ecs{
 
 namespace
 {
-    constexpr uint32_t kProbePushBytes = 120;  // 9×u64 + 12×u32，与 cluster_cut_common.glsl 逐字段一致
+    constexpr uint32_t kProbePushBytes = 128;  // 10×u64 + 12×u32，与 cluster_cut_common.glsl 逐字段一致（§4.2h 顶格）
     constexpr uint32_t kProbeLocalSize = 64;   // cluster_cut.comp / cluster_group_nf.comp 的 local_size_x
     constexpr uint32_t kProbeClosureLocalSize = 1;  // cluster_closure.comp：一个 work item 一个 invocation
     constexpr uint32_t kProbeDiagWords = 4;    // diag 表长度（contract §4.2f）
@@ -39,8 +40,10 @@ namespace
         return bits;
     }
 
-    /// 逐字段与 GLSL 的 `ClusterCutPush` 同序同型（u64 前置、u32 收尾，共 120B；contract §4.2f/§4.2g）。
+    /// 逐字段与 GLSL 的 `ClusterCutPush` 同序同型（u64 前置、u32 收尾，共 128B；contract §4.2f/§4.2g/§4.2h）。
     /// `threshold_bits` 一字段两用：uniform 模式是误差阈值，相机模式是像素阈值（都是 float 位）。
+    /// ⚠ 128B 已经是 Vulkan `maxPushConstantSize` 的**规范下限**，零余量 ⇒ D 阶段接生产链路时
+    ///    这批地址必须迁进每帧 SSBO，不能再往 push 里加字段。
     struct ClusterCutPushConstants
     {
         uint64_t addr_work_item;
@@ -52,6 +55,7 @@ namespace
         uint64_t addr_nf;
         uint64_t addr_diag;
         uint64_t addr_l2w;
+        uint64_t addr_wi_count;     // §4.2h：GPU 生成链的 [count,overflow,capacity,rejected]；0 = 关闭门控
         uint32_t threshold_bits;
         uint32_t selected_capacity;
         uint32_t mode_flags;
@@ -191,7 +195,8 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
                                hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &rows_out,
                                graph::ssbo::ClusterSelectionHeader &header_out,
                                uint32_t *diag_out,
-                               const char *&why)
+                               const char *&why,
+                               const ClusterCutProbeGenChain *chain)
 {
     why = nullptr;
     auto fail = [&why](const char *reason)
@@ -214,6 +219,25 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     const bool pool_mode = (pool_.addr_meta != 0);
     if (!pool_mode && item_count != 1)
         return fail("探针本地口径只支持单 work item（要跑多几何请设 SetPoolSource）");
+
+    // §4.2h：链式口径下 cut 读的 work item 行带**绝对基址**（生成核从基址池填），
+    // 所以必须走真实共享池；宿主自建私有副本（基址恒 0）与它不同口径，直接拒。
+    const bool chain_mode = (chain != nullptr);
+    const uint32_t dispatch_rows = chain_mode ? chain->work_item_capacity : item_count;
+    if (chain_mode)
+    {
+        if (!camera_mode)
+            return fail("GPU 生成链只覆盖相机模式（uniform 模式没有 NF/闭包可门控）");
+        if (!chain->gen || chain->work_item_capacity == 0)
+            return fail("生成链参数不完整（gen 未准备好或容量为 0）");
+        if (!pool_mode)
+            return fail("GPU 生成链必须走共享池口径");
+        ClusterWorkItemGenStreamDesc gdesc{};
+        if (!chain->gen->StreamQuery(chain->slot, gdesc))
+            return fail("生成链帧槽未 Prepare");
+        if (gdesc.capacity != chain->work_item_capacity)
+            return fail("生成链容量与帧槽容量不一致");
+    }
 
     // §4.2g：逐实例 LocalToWorld（可选）。表由调用方在宿主内存给出，探针负责上传，
     // 行号口径与生产一致：`mats[l2w_base_row + work_item.instance_row]`。
@@ -284,6 +308,21 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             max_group = group_count;
     }
 
+    // §4.2h：派发网格上界在**提交前**核对。链式模式下 x 维按宿主镜像（=预测表）的最大值开，
+    // y 维按容量开；两者都不得超出设备 maxComputeWorkGroupCount，否则驱动静默截断 ⇒ 半批。
+    // （x 维超出只对不存在的行多跑几个 invocation，核内靠 group_count/cluster_count 收敛，
+    //   所以这里只按镜像上界核 y 与 x 的合法性，不为 x 单独放行。）
+    {
+        const uint32_t limit_x = device->GetPhyDevice()->GetLimits().maxComputeWorkGroupCount[0];
+        const uint32_t limit_y = device->GetPhyDevice()->GetLimits().maxComputeWorkGroupCount[1];
+        const uint32_t gx_cut = (max_cluster + kProbeLocalSize - 1) / kProbeLocalSize;
+        const uint32_t gx_nf = (max_group + kProbeLocalSize - 1) / kProbeLocalSize;
+        if (limit_x == 0 || limit_y == 0 || gx_cut == 0 || dispatch_rows == 0
+            || gx_cut > limit_x || (camera_mode && gx_nf > limit_x)
+            || dispatch_rows > limit_y)
+            return fail("派发网格超出设备 maxComputeWorkGroupCount");
+    }
+
     constexpr VkBufferUsageFlags kUsage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
@@ -311,19 +350,25 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     graph::ssbo::ClusterSelectionHeader header{};   // 全 0：计数 0、无溢出、stage=Idle
 
     // NF / diag 上传全 0：diag 靠 atomicAdd 累加，初值必须是 0；NF 全 0 只是防御性清零
-    const size_t nf_bytes = sizeof(uint32_t) * size_t(nf_stride) * item_count;
+    // §4.2h：链式模式下 NF 条带按**容量**行数开（活行数宿主提交前未知）
+    const size_t nf_bytes = sizeof(uint32_t) * size_t(nf_stride) * size_t(dispatch_rows);
     hgl::ValueArray<uint32_t> nf_init;
     nf_init.Resize(int(nf_bytes / sizeof(uint32_t)));
     std::memset(nf_init.GetData(), 0, nf_bytes);
     uint32_t diag_init[kProbeDiagWords] = { 0, 0, 0, 0 };
 
-    hgl::ValueArray<graph::ssbo::ClusterWorkItem> work_items;
-    work_items.Resize(int(item_count));
-    for (uint32_t i = 0; i < item_count; ++i)
-        work_items[int(i)] = items[i].work_item;
+    if (!chain_mode)
+    {
+        // 宿主喂表口径（W5 及以前的行为，逐字节不变）
+        hgl::ValueArray<graph::ssbo::ClusterWorkItem> work_items;
+        work_items.Resize(int(item_count));
+        for (uint32_t i = 0; i < item_count; ++i)
+            work_items[int(i)] = items[i].work_item;
 
-    buf_work_item = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterWorkItem) * item_count,
-                                         work_items.GetData(), graph::BufferAllocPolicy::CPUVisible);
+        buf_work_item = device->CreateBuffer(kUsage,
+                                             sizeof(graph::ssbo::ClusterWorkItem) * item_count,
+                                             work_items.GetData(), graph::BufferAllocPolicy::CPUVisible);
+    }
     buf_selected = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterSelectedRow) * selected_capacity,
                                         nullptr, graph::BufferAllocPolicy::CPUVisible);
     buf_header = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterSelectionHeader),
@@ -332,7 +377,23 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     buf_diag = device->CreateBuffer(kUsage, sizeof(diag_init), diag_init, graph::BufferAllocPolicy::CPUVisible);
 
     ClusterCutPushConstants pc{};
-    pc.addr_work_item = device->GetBufferDeviceAddressAligned16(buf_work_item->GetBuffer());
+    if (chain_mode)
+    {
+        // §4.2h：work item 表与计数表都来自生成核的帧槽（探针不拥有、也不上传）
+        ClusterWorkItemGenStreamDesc gdesc{};
+        if (!chain->gen->StreamQuery(chain->slot, gdesc))
+        {
+            cleanup();
+            return fail("生成链帧槽地址查询失败");
+        }
+        pc.addr_work_item = gdesc.addr_emitted;
+        pc.addr_wi_count = gdesc.addr_count;
+    }
+    else
+    {
+        pc.addr_work_item = device->GetBufferDeviceAddressAligned16(buf_work_item->GetBuffer());
+        pc.addr_wi_count = 0;   // 0 ⇒ 核内门控关闭，按 pc.work_item_count 全行有效（W5 行为）
+    }
     pc.addr_selected = device->GetBufferDeviceAddressAligned16(buf_selected->GetBuffer());
     pc.addr_header = device->GetBufferDeviceAddressAligned16(buf_header->GetBuffer());
     pc.addr_nf = device->GetBufferDeviceAddressAligned16(buf_nf->GetBuffer());
@@ -372,7 +433,9 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         }
     }
 
-    if (!buf_work_item || !buf_selected || !buf_header || !buf_nf || !buf_diag
+    if (!buf_selected || !buf_header || !buf_nf || !buf_diag
+        || (chain_mode ? (pc.addr_work_item == 0 || pc.addr_wi_count == 0)
+                       : (buf_work_item == nullptr))
         || (l2w_mode && (buf_l2w == nullptr || pc.addr_l2w == 0))
         || (pool_mode ? (pc.addr_group == 0 || pc.addr_descriptor == 0)
                       : (buf_meta == nullptr || buf_group == nullptr)))
@@ -387,7 +450,8 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     pc.mode_flags = camera_mode ? kPushModeCamera : 0u;
     if (l2w_mode)
         pc.mode_flags |= kPushModeL2W;   // §4.2g：NF 改用逐实例矩阵
-    pc.work_item_count = item_count;
+    // §4.2h：链式模式下这是**容量**上界，活行由 addr_wi_count 门控；宿主喂表时等于行数
+    pc.work_item_count = dispatch_rows;
     pc.nf_stride = nf_stride;
 
     if (camera_mode)
@@ -453,19 +517,33 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         };
 
         // 网格 x 维取批内最大 group / cluster 数；各项靠自己的 group_count/cluster_count 收敛
+        // §4.2h：链式模式下先录生成核派发，再一道 compute 屏障，消费者才允许读发射表；
+        //        y 维（work item 行）按容量开，活行靠 addr_wi_count 门控收敛。
+        if (chain_mode)
+        {
+            if (!chain->gen->StreamRecord(chain->slot, cb))
+            {
+                vkEndCommandBuffer(cb);
+                delete queue;
+                cleanup();
+                return fail("生成核派发录制失败");
+            }
+            compute_barrier(cb);
+        }
+
         if (camera_mode)
         {
             vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_nf_));
             vkCmdPushConstants(cb, pipeline_nf_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
                                0, kProbePushBytes, &pc);
-            vkCmdDispatch(cb, (max_group + kProbeLocalSize - 1) / kProbeLocalSize, item_count, 1);
+            vkCmdDispatch(cb, (max_group + kProbeLocalSize - 1) / kProbeLocalSize, dispatch_rows, 1);
 
             compute_barrier(cb);
 
             vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_closure_));
             vkCmdPushConstants(cb, pipeline_closure_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
                                0, kProbePushBytes, &pc);
-            vkCmdDispatch(cb, item_count, 1, 1);
+            vkCmdDispatch(cb, dispatch_rows, 1, 1);
 
             compute_barrier(cb);
         }
@@ -473,7 +551,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_));
         vkCmdPushConstants(cb, pipeline_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
                            0, kProbePushBytes, &pc);
-        vkCmdDispatch(cb, (max_cluster + kProbeLocalSize - 1) / kProbeLocalSize, item_count, 1);
+        vkCmdDispatch(cb, (max_cluster + kProbeLocalSize - 1) / kProbeLocalSize, dispatch_rows, 1);
 
         if (vkEndCommandBuffer(cb) != VK_SUCCESS)
         {
@@ -639,7 +717,8 @@ bool ClusterCutProbe::RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> 
                                      const bool camera_mode,
                                      const float threshold,
                                      const graph::ClusterCameraParams *camera,
-                                     ClusterCutProbeBatch &batch)
+                                     ClusterCutProbeBatch &batch,
+                                     const ClusterCutProbeGenChain *chain)
 {
     batch = ClusterCutProbeBatch{};
 
@@ -677,6 +756,7 @@ bool ClusterCutProbe::RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> 
     // ── 第一遍：身份唯一性 + 容量/条带上界 ──
     uint32_t nf_stride = 0;
     uint32_t capacity = 0;
+    uint32_t max_cluster = 0;
     hgl::ValueArray<uint32_t> cluster_counts;
     cluster_counts.Resize(int(item_count));
 
@@ -798,8 +878,10 @@ bool ClusterCutProbe::RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> 
     const char *why = nullptr;
 
     // 相机与像素阈值整批共用（push 是批口径）；逐项差异只在 WorkItem（基址/instance/px/Ortho 位）
+    // §4.2h：`chain` 非空 ⇒ 派发段先录生成核再录 NF/闭包/cut，selected 容量按活行上界（链式
+    // 口径下活行 ⊆ items，故 Σ cluster_count 仍是安全上界），NF 条带按容量行数开（在 Dispatch 内）。
     if (!Dispatch(items.GetData(), item_count, camera_mode, threshold, camera_mode ? &p : nullptr,
-                  capacity, nf_stride, gpu_rows, read_header, read_diag, why))
+                  capacity, nf_stride, gpu_rows, read_header, read_diag, why, chain))
         return reject(why ? why : "GPU 派发失败");
 
     batch.ran = true;
@@ -914,6 +996,159 @@ bool ClusterCutProbe::RunUniformBatch(const hgl::ValueArray<ClusterCutProbeItem>
                                       ClusterCutProbeBatch &batch)
 {
     return RunBatchCommon(items, false, threshold, nullptr, batch);
+}
+
+bool ClusterCutProbe::RunGpuGenChain(ClusterWorkItemGen &gen,
+                                     const uint32_t slot,
+                                     const hgl::ValueArray<ClusterCutProbeItem> &items,
+                                     const graph::ClusterCameraParams &camera,
+                                     const uint32_t work_item_capacity,
+                                     ClusterCutProbeBatch &batch)
+{
+    batch = ClusterCutProbeBatch{};
+
+    auto reject = [&batch](const char *why)
+    {
+        batch.error = why;
+        GLogError(u8"[ClusterCutProbe] 生成链失败：%s", why);
+        return false;
+    };
+
+    const uint32_t item_count = static_cast<uint32_t>(items.GetCount());
+    if (item_count < 2 || item_count > kProbeMaxBatchItems)
+        return reject("生成链批次项数非法（至少 2 项）");
+    if (!gen.IsReady())
+        return reject("生成核未初始化");
+    if (slot >= ClusterWorkItemGen::kStreamSlots)
+        return reject("帧槽号超出 HGL_FRAME_SLOT_TOTAL");
+    if (work_item_capacity == 0 || work_item_capacity > ClusterWorkItemGen::kMaxCandidates)
+        return reject("发射表容量非法");
+    if (pool_.addr_meta == 0)
+        return reject("生成链必须走真实共享池（先 SetPoolSource）");
+    if (pool_.base_rows == nullptr || pool_.base_rows_count == 0
+        || pool_.addr_geometry_base == 0)
+        return reject("生成链缺少 ClusterGeometryBasePool 镜像/基址");
+    if (!camera.IsValid())
+        return reject("相机参数无效");
+
+    // ── 候选行 = items 的 work item，但**必须清空三个绝对基址**（生成核负责填，自带即 rejected）──
+    hgl::ValueArray<graph::ssbo::ClusterWorkItem> candidates;
+    candidates.Resize(int(item_count));
+    for (uint32_t i = 0; i < item_count; ++i)
+    {
+        graph::ssbo::ClusterWorkItem &c = candidates[int(i)];
+        c = items[int(i)].work_item;
+        c.cluster_first = 0u;
+        c.group_first = 0u;
+        c.descriptor_first = 0u;
+    }
+
+    ClusterWorkItemGenInput in{};
+    in.candidates = candidates.GetData();
+    in.candidate_count = item_count;
+    in.capacity = work_item_capacity;
+    in.addr_geometry_base = pool_.addr_geometry_base;
+    in.geometry_base_capacity = pool_.base_rows_count;
+
+    // 提交前用纯 CPU 参考生成核**预测**发射表：它给出容量口径，也让
+    // 「GPU 发射集 == 预测发射集」本身成为一条判据（生产侧没有这个 oracle）。
+    ClusterWorkItemGenResult pred{};
+    if (!ClusterWorkItemGen::BuildReference(in, pool_.base_rows, pred))
+        return reject("CPU 预测生成表失败");
+    if (pred.rejected != 0)
+        return reject("有候选被生成核判非法（基址未清空或 geometry_id 越界）");
+
+    // 预测集与 items 的对应关系：容量给小时预测本身就会被截断 —— 这**不是**错误，而是
+    // §4.2h 要演示的情形：宿主提交前无从得知，只能事后作废。这里只做统计，不拦。
+    uint32_t predicted_missing = 0;
+    for (uint32_t i = 0; i < item_count; ++i)
+    {
+        const graph::ssbo::ClusterWorkItem &wi = items[int(i)].work_item;
+        bool found = false;
+        const uint32_t scan = (pred.count < work_item_capacity) ? pred.count : work_item_capacity;
+        for (uint32_t r = 0; r < scan && !found; ++r)
+        {
+            const graph::ssbo::ClusterWorkItem &e = pred.emitted[int(r)];
+            found = (e.instance_row == wi.instance_row && e.part_row == wi.part_row);
+        }
+        if (!found)
+            ++predicted_missing;
+    }
+    if (predicted_missing == item_count)
+        return reject("预测发射集与宿主镜像完全无交集（池镜像与 items 不同源）");
+
+    if (!gen.StreamPrepare(slot, in))
+        return reject("生成链帧槽 Prepare 失败（候选数或容量超限）");
+
+    ClusterCutProbeGenChain chain{};
+    chain.gen = &gen;
+    chain.slot = slot;
+    chain.work_item_capacity = work_item_capacity;
+
+    // 对拍段完全复用批次公共路径（cut 消费的是 GPU 发射表，不再是宿主上传的表）。
+    // 容量不足时预测集 > capacity ⇒ 上面已 reject；这里若真机仍溢出，事后作废。
+    const bool ok = RunBatchCommon(items, true, camera.pixel_threshold, &camera, batch, &chain);
+
+    if (!batch.ran)
+        return ok ? true : reject(batch.error ? batch.error : "生成链派发失败");
+
+    ClusterWorkItemGenResult gres{};
+    if (!gen.StreamReadback(slot, gres))
+    {
+        if (!ok)
+            return false;
+        return reject("生成链计数回读失败");
+    }
+
+    batch.gen_count = gres.count;
+    batch.gen_overflow = gres.overflow;
+    batch.gen_rejected = gres.rejected;
+    batch.gen_capacity = gres.capacity;
+
+    // §4.2h：溢出只能在 fence 之后观察到 ⇒ 整批作废（哪怕截断后的集合看着自洽）
+    if (gres.overflow != 0 || gres.overflowed || gres.rejected != 0)
+    {
+        batch.equal = false;
+        batch.error = "生成链容量不足/候选非法，整批作废";
+        GLogError(u8"[ClusterCutProbe] 生成链作废：count=%u capacity=%u overflow=%u rejected=%u",
+                  gres.count, gres.capacity, gres.overflow, gres.rejected);
+        return false;
+    }
+    if (gres.count != item_count)
+    {
+        batch.equal = false;
+        return reject("GPU 发射行数与批内项数不一致");
+    }
+
+    // GPU 发射表逐字段等于宿主镜像（含生成核填入的绝对基址与 flags）
+    for (uint32_t i = 0; i < item_count; ++i)
+    {
+        const graph::ssbo::ClusterWorkItem &wi = items[int(i)].work_item;
+        bool matched = false;
+        for (uint32_t r = 0; r < gres.count && !matched; ++r)
+        {
+            const graph::ssbo::ClusterWorkItem &e = gres.emitted[int(r)];
+            if (e.instance_row != wi.instance_row || e.part_row != wi.part_row)
+                continue;
+            matched = (e.cluster_first == wi.cluster_first
+                       && e.cluster_count == wi.cluster_count
+                       && e.group_first == wi.group_first
+                       && e.group_count == wi.group_count
+                       && e.descriptor_first == wi.descriptor_first
+                       && e.geometry_id == wi.geometry_id
+                       && e.entity_index == wi.entity_index
+                       && e.material_variant == wi.material_variant
+                       && e.view_error_scale == wi.view_error_scale
+                       && e.flags == wi.flags);
+        }
+        if (!matched)
+        {
+            batch.equal = false;
+            return reject("GPU 发射行与宿主 work item 字段不一致");
+        }
+    }
+
+    return ok;
 }
 
 bool ClusterCutProbe::RunCamera(const graph::ClusterGeometryData &clusters,

@@ -629,6 +629,106 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
   且 §4.2f+ 的 W1–W4 基线（统一阈值 5 档、两 Geometry 批次、相机 5 例、闭包 50 组扫描）
   **逐字不变**——L2W 表在旧用例里保持 `nullptr`，未改变任何既有判定路径。
 
+### 4.2h C3-5：容量上界、溢出作废、链式提交与帧槽生命周期（2026-12-03，W6 判据真源）
+
+W6 把 §4.2g 的生成核与 §4.2f 的三核**接成一次真实提交**：`gen → barrier → NF → 闭包 → cut → 回读`
+全部录进同一条命令缓冲。接起来之后暴露出两类必须写死口径的问题：**上游容量从哪来**（提交前拿不到
+存活行数）与**在飞帧之间谁写哪块内存**。
+
+**push block 升到 128B（10×u64 + 12×u32，标量布局）——已到上限**
+
+新增 `addr_wi_count`（第 10 个 u64，偏移 72）指向发射计数表。完整字段序：
+`addr_work_item, addr_meta, addr_group, addr_descriptor, addr_selected, addr_header, addr_nf,
+addr_diag, addr_l2w, addr_wi_count | threshold_bits, selected_capacity, mode_flags,
+work_item_count, nf_stride, near_plane_bits, eye_x_bits, eye_y_bits, eye_z_bits,
+view_scale_bits, l2w_base_row, l2w_capacity`。
+
+* 128B **恰好等于 `maxPushConstantSize` 的规范下限**（Vulkan 只保证 ≥128B）⇒ **零余量**：
+  此后任何新增 push 字段都会在合规下限设备上非法。阶段 D 接生产链路时这批 `addr_*`
+  **必须迁到逐帧 SSBO**（与 `GlobalAddresses` 同族），push 只留阈值/计数级别的标量。
+  这是 D 的前置约束，不是可选项。
+* C++ 侧 `ClusterCutPushConstants` 与 GLSL `ClusterCutPush` 逐字段同序，`static_assert` 钉
+  `sizeof == 128`；探针 `kProbePushBytes = 128` 同步。
+
+**发射计数门控 `ClusterWorkItemLive()`（三核共用）**
+
+链式模式下 `pc.work_item_count` 是**派发上界**（= 申请容量），真实存活行数只有 GPU 自己知道。
+发射表用 `0xDEADBEEF` 预填充，未写行若被当作工作项消费，会拿 `0xDEADBEEF` 当基址越界读池表。
+三核的提前退出因此统一成同一个内联判定（`cluster_cut_common.glsl` 唯一一份）：
+
+* `ClusterWiCountRef` = `[count, overflow, capacity, rejected]`（与 `MeshletWorkItemCountRef`
+  同形状；`addr_wi_count == 0` 时后三位无意义）。
+* 存活 ⇔ `wi_index < count`；**`addr_wi_count == 0` ⇒ 门控关闭**，存活 ⇔ `wi_index < pc.work_item_count`。
+* NF / 闭包 / cut **共用同一判定**，禁止各写一份：三者对「哪些行有效」一旦分歧，就会出现
+  cut 写了 `selected` 而 NF 没建对应区间，等价于静默漏检（正是本节要封死的错误）。
+* 门控关闭路径必须与 §4.2f/§4.2g 的宿主直喂路径**逐位相同**：`pc{}` 零初始化天然给出
+  `addr_wi_count = 0`，既有 40 帧基线数值一字不变（实测见下）。
+
+**容量上界：谁来算、算不出怎么办**
+
+链式模式提交前拿不到存活行数，上游容量一律按**最坏情况**申请（`ClusterWorkItemGen` 的静态式）：
+
+| 量 | 上界 | 越界处理 |
+|---|---|---|
+| `selected` 行 | `work_item_capacity × max(cluster_count)` | `WorstCaseSelectedCapacity()` 返回 `false` ⇒ 拒绝提交 |
+| `nf` 字 | `WorstCaseNfWords(capacity, max_group_count)` | 同上 |
+| 派发网格 | `x = ceil(max_count/64)`、`y = 容量`，均 ≤ `limits.maxComputeWorkGroupCount[0]/[1]` | 提交前 `fail` |
+
+* 两个 `WorstCase*` 用 uint64 累乘，**回绕或结果 > `0xFFFFFFFF` 一律返回 `false`**；任一操作数为 0
+  ⇒ 返回 `true` 且输出 0（空批次合法）。池容量与 NF 字数都是 u32 语义，故约束是 **u32 上限**而非
+  64 位回绕，单测三类（回绕 / 超 u32 / 零操作数）都要覆盖。
+* `maxComputeWorkGroupCount` 在 `VkPhysicalDeviceLimits` 里是裸数组 `uint32_t[3]`，取 `[0]`/`[1]`。
+  超出时驱动**静默截断**成半批，因此必须在提交前核对，不能靠核内收敛兜底。
+* 帧槽号与申请容量在 `StreamPrepare` **提交前**校验：`slot >= kStreamSlots`（= `HGL_FRAME_SLOT_TOTAL = 8`）
+  或 `capacity == 0 || capacity > kMaxCandidates` ⇒ 直接拒绝，绝不产生「已提交但非法」。
+* 探针链里 `selected_capacity` 取 `Σ 宿主侧 cluster_count`，这是**探针专用捷径**：发射行 ⊆ 手工工作项
+  （按身份可证，§4.2g oracle 已验），故该和是真上界。生产路径**必须**用 `WorstCaseSelectedCapacity()`，
+  不得照抄捷径。NF 无此捷径，链式模式按 `nf_stride × work_item_capacity` 申请（生产形态）。
+
+**溢出：整批作废，但统计照回**
+
+`count` 是**先 `atomicAdd` 占位再判容量**，故 `count` 可能 > `capacity`，宿主提交前无法预知。
+链式回读后（fence 之后才有真值）：
+
+* `gen_overflow != 0` **或** `gen_rejected != 0` ⇒ **整批作废**：`ok = false`、`equal = false`、
+  给出错误文案；但各档命中数、`gen_*` 四项、分区和等**统计原样返回**，供上层判断「差多少、往哪补」。
+* 作废是**故意保守**：被截断工作项的 NF 区间与 parent 回退都不完整，留下的是「少切一档」的可见缺口，
+  若照常当成合法 cut 使用会破坏 §4.2a 的覆盖不变式（出现空洞）。
+* 注入溢出的用例（容量 3、候选 4）实测 `n3 = 0`、`total` 比满容量少 1996（正是被丢那项的命中数），
+  而 `foreign/dup` 仍为 0、分区和 == GPU 总数 ⇒ 作废判定靠的是 `gen_overflow`，不是靠结果异常兜底。
+
+**帧槽生命周期**
+
+* 每个 `StreamSlot` 自带**候选表 / 发射表 / 发射计数表 / 命令缓冲**，共 `kStreamSlots` 份，
+  `slot = frame_index % kStreamSlots` ⇒ 一帧的写域只有本槽那一份，在飞帧之间互不串写。
+* 这些缓冲**按槽常驻**（`StreamPrepare` 建、`StreamRelease` 全量销毁），**禁止挂进 `GlobalAddresses`**：
+  可写状态进 192B 全局槽会破坏 §4.2g 的「基址表只放几何级只读资产」边界，且当前只剩 16B 余量。
+* `StreamRecord` 只录核与 barrier，回读由 `StreamReadback` 在 fence 之后执行；同一槽连续两次
+  `StreamPrepare` 复用缓冲并重置计数表，不会残留上一帧的 `count`。
+* 跨槽自证：相邻两帧用不同容量/候选数各跑一次 `StreamRun`，逐槽回读后要求「各自 `count` == 自身
+  候选数」且读不到对方帧槽的内容（实测 `串槽=0`）。
+
+**真实硬件证据（AMD Radeon RX 6700 XT / Vulkan 1.4，`CUTPROBE_FRAMES=40`，打印顺序
+`gen=count/overflow/rejected/capacity`）**
+
+```
+[CUTPROBE] chain-exact ok=1 equal=1 total=21022 n0=7070 n1=1006 n2=10950 n3=1996 gen=4/0/0/4 foreign=0 dup=0 diag=0 err=-
+[CUTPROBE] chain-spare ok=1 equal=1 total=21022 n0=7070 n1=1006 n2=10950 n3=1996 gen=4/0/0/6 foreign=0 dup=0 diag=0 err=-
+[CUTPROBE] chain-ovf   ok=0 equal=0 total=19026 n0=7070 n1=1006 n2=10950 n3=0   gen=4/1/0/3 foreign=0 dup=0 diag=0 err=生成链容量不足/候选非法，整批作废
+[CUTPROBE] chain-neg: 越界帧槽/容量提交前拒绝 ok（帧槽号超出 HGL_FRAME_SLOT_TOTAL / 发射表容量非法）
+[CUTPROBE] slot: A(4/4 cap=4) B(4 cap=5) 串槽=0
+```
+
+* `chain-exact`（容量 == 候选数，无哨兵行）：链式结果与 §4.2g 宿主直喂路径**逐工作项命中数相等**。
+* `chain-spare`（容量 6 > 存活 4）：两行哨兵被门控跳过 ⇒ 与 exact 档完全一致，这是门控生效的正面证据。
+* **负对照**（一次性改动，未提交）：把 `addr_wi_count` 置 0 后同一条链立即变成
+  `chain-spare ok=0 … diag=1538 err=GPU 报出非法误差球或越界索引`（exact 档仍过，因无哨兵行）
+  ⇒ 哨兵行确被消费，门控不是装饰；随后已还原并复跑全绿。
+* `chain-ovf` 的 `equal=0` 而 `foreign/dup/diag` 全 0：说明**光看结果自洽性抓不到溢出**，必须由
+  `gen_overflow` 显式作废。
+* 同一轮里 §4.2f+/§4.2g 的 W1–W5 基线（5 档阈值、相机 5 例、`l2w inst/swap`、`gen-clean/reject/ovf`）
+  数值逐字不变，`done frames=40` 正常收尾。
+
 ### 4.2 阶段 C1：全量表已上传（2026-12-02）
 
 `VKGeometry::UploadClusterTables` 在四个 meshlet 池申请成功之后、`ClearAndDeallocate()` 之前

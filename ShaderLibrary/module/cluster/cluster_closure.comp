@@ -29,7 +29,8 @@ void main()
 {
     const uint wi_index = gl_GlobalInvocationID.x;
 
-    if (wi_index >= pc.work_item_count)
+    // §4.2h：与 NF/cut 同门，否则会出现「NF 写了行 k、闭包没读行 k」的静默半批
+    if (!ClusterWorkItemLive(wi_index))
         return;
 
     const ClusterWorkItemData wi = ClusterWorkItemBufferRef(pc.addr_work_item).rows[wi_index];

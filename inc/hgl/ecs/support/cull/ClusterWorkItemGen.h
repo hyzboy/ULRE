@@ -1,8 +1,10 @@
 #pragma once
 
+#include <hgl/common/RenderOptions.h>      // HGL_FRAME_SLOT_TOTAL
 #include <hgl/graph/ssbo/ClusterRows.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/vk/VKCommandBuffer.h>
 
 #include <cstdint>
 
@@ -10,6 +12,8 @@ namespace hgl::graph
 {
     class GraphicsContext;
     class ComputePipeline;
+    class DeviceBuffer;
+    class VulkanDevice;
 }//namespace hgl::graph
 
 /**
@@ -38,9 +42,15 @@ namespace hgl::graph
 * 「该几何没有 DAG」不算 rejected，那是正常跳过（走 leaf-only 旧路径）。
 *
 * 不做什么：不接主渲染消费（Phase D）、不碰 `entity_gpu_cull.glsl`、不依赖
-* `GPUCullSystem`。可写缓冲是**每次调用私有**的，派发完即销毁 ⇒ 天然满足
-* 「可写状态不得跨世界/跨在飞帧复用」；真机接入时由调用方给出 per-frame-slot 的
-* 候选与发射流（§4.2g 末段），本类只保证单次调用内不共享可写区。
+* `GPUCullSystem`。
+*
+* 可写状态的生命周期（§4.2h，两种模式）：
+*   · `Run()` —— 缓冲**每次调用私有**，派发完即销毁 ⇒ 天然不跨帧、不跨世界复用。
+*   · `Stream*()` —— 按帧槽（`HGL_FRAME_SLOT_TOTAL` 个）常驻，供「生成核 + cut 链」**同一次
+*     提交**消费。规则与 `GPUCullSystem` 的 meshlet 工作项流同形：槽号 = 帧号 % 槽数，
+*     一个槽在本帧的写域只有本槽那一份 ⇒ 在飞帧之间互不串写；同一槽两次 `StreamPrepare`
+*     之间不得再录第二次（会覆写在飞的发射表）。可写缓冲**永不**进 `GlobalAddresses`，
+*     地址只经 push/参数下发（§4.2g 的「可写状态不入表」口径）。
 */
 namespace hgl::ecs
 {
@@ -80,11 +90,29 @@ namespace hgl::ecs
         hgl::ValueArray<graph::ssbo::ClusterWorkItem> emitted;
     };
 
+    /// §4.2h 一个帧槽的生成流：地址 + 容量快照（宿主侧只读，供 cut 链填 push）
+    struct ClusterWorkItemGenStreamDesc
+    {
+        uint64_t addr_candidate = 0;  ///< 候选表（本核只读，回读可用于「输入未被改写」自证）
+        uint64_t addr_emitted = 0;    ///< 发射表：cut 链的 `addr_work_item`
+        uint64_t addr_count = 0;      ///< 计数表：cut 链的 `addr_wi_count`
+        uint32_t candidate_count = 0;
+        uint32_t capacity = 0;
+        bool prepared = false;        ///< 本槽已 StreamPrepare 且尚未释放
+    };
+
     class ClusterWorkItemGen
     {
     public:
         /// 单批候选上限（示例/C 阶段规模足够；真机接入按 frame-slot 容量重定）
         static constexpr uint32_t kMaxCandidates = 4096u;
+
+        /// 常驻帧槽数：与在飞帧上限一致（§4.2h）
+        static constexpr uint32_t kStreamSlots = HGL_FRAME_SLOT_TOTAL;
+
+        /// 一行的字数（发射表按字预置哨兵）
+        static constexpr uint32_t kEmittedWordsPerRow =
+            uint32_t(sizeof(graph::ssbo::ClusterWorkItem) / sizeof(uint32_t));
 
         ClusterWorkItemGen() = default;
         ~ClusterWorkItemGen();
@@ -109,8 +137,86 @@ namespace hgl::ecs
                                    const graph::ssbo::ClusterGeometryBaseRow *base_rows,
                                    ClusterWorkItemGenResult &result);
 
+        //── §4.2h 帧槽流：让 cut 链在**同一次提交**里消费 GPU 生成的工作项 ────────────
+        //
+        // 用法（每帧一次）：
+        //   slot = frame_index % kStreamSlots
+        //   Prepare(slot, in) → Query(slot, desc) → 把 desc 的两个地址交给 cut 链 push
+        //   → 在调用方的命令缓冲里 Record(slot, cmd) → 调用方插屏障 → NF/闭包/cut
+        //   → Submit + fence → Readback(slot, result)
+        // 屏障由**调用方**下（生成核与消费者在同一命令缓冲里，谁在中间谁负责）。
+
+        /// 建/扩本槽缓冲并写入输入：候选上传、计数表重置为 `[0,0,capacity,0]`、
+        /// 发射表预置 `0xDEADBEEF` 哨兵（`prefill_sentinel=false` 时跳过后一项，生产口径）。
+        /// 校验：候选数/容量非 0 且 ≤ `kMaxCandidates`、基址表地址与容量有效、
+        /// `ceil(candidate_count/64)` ≤ 设备 `maxComputeWorkGroupCount.x`。
+        bool StreamPrepare(uint32_t slot, const ClusterWorkItemGenInput &in,
+                           bool prefill_sentinel = true);
+
+        /// 取本槽地址/容量快照。未 Prepare 过返回 false 且清零。
+        bool StreamQuery(uint32_t slot, ClusterWorkItemGenStreamDesc &desc) const;
+
+        /// 只**录制**派发（不 Begin/Submit/等待），用于与 NF/闭包/cut 同命令缓冲单次提交。
+        /// 屏障、Begin/End、Submit 全归调用方。
+        bool StreamRecord(uint32_t slot, VkCommandBuffer cmd);
+
+        /// 提交后回读本槽（必须在 fence 之后调用）。`result` 先被重置。
+        bool StreamReadback(uint32_t slot, ClusterWorkItemGenResult &result);
+
+        /// 便捷体：Prepare + 自建命令缓冲 + Submit + fence + Readback（等价于 `Run`，
+        /// 但缓冲留在槽上、地址可复用）。返回的 `result` 含 emitted 整段回读。
+        bool StreamRun(uint32_t slot, const ClusterWorkItemGenInput &in,
+                       ClusterWorkItemGenResult &result, bool prefill_sentinel = true);
+
+        /// 释放全部槽（`Shutdown` 自动调用）
+        void StreamRelease();
+
+        /// 设备允许的单派 x 维上限（取不到时返回 0 ⇒ 调用方按「未知」处理，不放松断言）
+        uint32_t MaxDispatchX() const;
+
+        //── 容量界（§4.2h）：三个乘积一律 uint64 累乘后判回绕，禁止 32 位先溢再截 ──
+        //
+        // 口径真源是设计文档 §9：leaf（簇）数**不是**已证上界 —— 一个 work item 的
+        // 选中行数上界是它自己的 `cluster_count`（闭包只会补真、不会补假），所以
+        // 整批上界 = 活行数 × max(cluster_count)。而活行数在 GPU 生成链里宿主只知道
+        // 容量上界 = candidate_count ⇒ 表必须按容量建，不能按 count 建。
+        //
+        /// selected 表最坏情形行数 = work_item_capacity × max_cluster_count
+        static bool WorstCaseSelectedCapacity(uint32_t work_item_capacity,
+                                              uint32_t max_cluster_count,
+                                              uint64_t &out);
+        /// NF 表最坏情形字数 = work_item_capacity × max_group_count（`nf_stride` = max_group_count）
+        static bool WorstCaseNfWords(uint32_t work_item_capacity,
+                                     uint32_t max_group_count,
+                                     uint64_t &out);
+
+    private:
+        /// 一个帧槽的常驻缓冲（宿主指针，本类持有所有权；分配量只增不减）
+        struct StreamSlot
+        {
+            graph::DeviceBuffer *candidate = nullptr;
+            graph::DeviceBuffer *emitted = nullptr;
+            graph::DeviceBuffer *count = nullptr;
+            uint32_t candidate_rows = 0;    ///< 候选表已分配行数
+            uint32_t emitted_rows = 0;      ///< 发射表已分配行数
+            uint32_t candidate_count = 0;   ///< 本批候选行数（≤ candidate_rows）
+            uint32_t capacity = 0;          ///< 本批发射容量（≤ emitted_rows）
+            uint64_t addr_geom_base = 0;    ///< 本批基址表基址（录制派发时要用）
+            uint32_t geom_base_capacity = 0;
+            bool prepared = false;
+        };
+
+        bool PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInput &in, bool prefill_sentinel);
+        static void ReleaseSlot(StreamSlot &s);
+
+        /// §4.2h：单派 x 维边界检查。`limit` 取不到（0）时**按不通过处理**——
+        /// 宁可拒绝提交，也不能派一个可能被设备静默截断的 dispatch。
+        static bool CheckDispatchBound(graph::VulkanDevice *device, uint32_t group_count_x,
+                                       const char *&why);
+
     private:
         graph::GraphicsContext *context_ = nullptr;
         graph::ComputePipeline *pipeline_ = nullptr;   ///< cluster_work_item_gen.comp
+        StreamSlot streams_[kStreamSlots];
     };
 }//namespace hgl::ecs

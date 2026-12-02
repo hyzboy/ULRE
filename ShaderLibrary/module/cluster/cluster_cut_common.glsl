@@ -17,7 +17,10 @@
 // 宏写死 pc_root.addr_l2w，而探针的 push block 叫 pc.addr_l2w（同一 ABI、不同地址来源）。
 #include "module/descriptor/l2w_ssbo.glsl"
 
-// 三个核共用同一个 push block：9×u64 + 12×u32 = 120B（标量布局无隐式填充，≤128B 上限）
+// 三个核共用同一个 push block：10×u64 + 12×u32 = 128B（标量布局无隐式填充）
+// 128B 正好是 maxPushConstantSize 的规范下限 ⇒ 已经顶格。W7/D 还要加地址时，
+// 必须把这批地址整体迁进 per-frame SSBO（§4.2 的 ClusterCutStreamRef 方案），
+// 禁止再往 push 里塞字段（contract §4.2h）。
 layout(push_constant) uniform ClusterCutPush
 {
     uint64_t addr_work_item;        // ClusterWorkItem 池（行号 = 本 work item 序号）
@@ -29,6 +32,7 @@ layout(push_constant) uniform ClusterCutPush
     uint64_t addr_nf;               // NF 表：uint32 × (work_item_count * nf_stride)，值只允许 0/1
     uint64_t addr_diag;             // 闭包诊断表：uint32 × 4
     uint64_t addr_l2w;              // W5：逐实例 LocalToWorld 表基址（0 = 无，退回统一缩放 s）
+    uint64_t addr_wi_count;         // W6：生成核计数表（4×u32，[0]=count）。0 = 工作项由宿主给定，不启用计数门
 
     uint threshold_bits;            // float 位模式：mode0 = 世界误差阈值 T；mode1 = 目标像素误差
     uint selected_capacity;         // Selected 表容量
@@ -69,6 +73,33 @@ const float kViewErrorScaleDivisor  = 65536.0;       // 16.16 定点分母（2 �
 uint ClusterNfBase(const uint wi_index)
 {
     return wi_index * pc.nf_stride;
+}
+
+// W6 计数表：与 cluster_work_item_gen.comp / MeshletWorkItemCountRef 同布局
+//   [0]=count（已发射行数） [1]=overflow [2]=capacity [3]=rejected
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ClusterWiCountRef
+{
+    uint values[4];
+};
+
+// 本 invocation 的 work item 行是否有效（三核共用的第一道早退，contract §4.2h）。
+//
+// 两层门，缺一不可：
+//   1. pc.work_item_count —— **派发上限**，GPU 生成链里宿主只能填 capacity（宿主在
+//      提交前不知道 count），它挡的是「越出缓冲写域」；
+//   2. 计数表 values[0] —— **活行数**，挡的是「没被生成核写入的槽位」。这些槽位的内容
+//      是宿主预置的 0xDEADBEEF 哨兵（或上一帧残值），拿它去索引 cluster/group 池就是
+//      越界读，绝不允许。
+// addr_wi_count == 0 ⇒ 第 2 层关闭：工作项由宿主直接给定且行数精确，行为与 §4.2f/§4.2g 逐位一致。
+// 注意：三核必须用**同一个**门（NF / 闭包 / cut 的行号口径一致），否则会出现
+// 「NF 写了行 k、cut 没读行 k」这种静默半批。
+bool ClusterWorkItemLive(const uint wi_index)
+{
+    if (wi_index >= pc.work_item_count)
+        return false;
+    if (pc.addr_wi_count == 0ul)
+        return true;
+    return wi_index < ClusterWiCountRef(pc.addr_wi_count).values[0];
 }
 
 bool ClusterIsFinite(const vec3 v)

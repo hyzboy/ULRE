@@ -2,6 +2,7 @@
 
 #include <hgl/graph/geo/ClusterReferenceCut.h>
 #include <hgl/graph/geo/MeshletGeometryData.h>
+#include <hgl/graph/ssbo/ClusterRows.h>
 #include <hgl/graph/ssbo/ClusterSelectionRows.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
@@ -42,9 +43,18 @@ namespace hgl::graph
 * 派发里得到**互不相同**的 cut 集，且仍与 CPU 逐 ID 相等 —— 这正是阶段 C 世界状态接入的
 * 最小可验证形态。缩放口径与 `meshlet.task` 一致（第 0 基向量长度），故同样只支持
 * 均匀缩放、无切变。
+*
+* `RunGpuGenChain()`（阶段 C3-W6，contract §4.2h）再往前一步：work item 表**不再由宿主喂**，
+* 而是由 `ClusterWorkItemGen` 在**同一个命令缓冲**里 GPU 生成，NF/闭包/cut 通过
+* `addr_wi_count` 计数门控消费它。这验证的是「容量 vs 活行」两件事：派发网格只能按**容量**
+* 上界开，核内按计数表收敛；派发边界（`maxComputeWorkGroupCount`）与溢出（整批作废）都必须在
+* 真机上自证，否则一旦接入生产就是静默的半批。可写状态始终留在生成核的帧槽里，
+* **不进** `GlobalAddresses`。
 */
 namespace hgl::ecs
 {
+    class ClusterWorkItemGen;   // §4.2h：cut 链可消费它的帧槽流（本头只持指针）
+
     struct ClusterCutProbeResult
     {
         bool ran = false;                 ///< 管线/dispatch/回读是否全部成功
@@ -106,6 +116,14 @@ namespace hgl::ecs
         const float *l2w = nullptr;
         uint32_t l2w_rows = 0;            ///< 表总行数（含 `l2w_base_row` 之前的保留行）
         uint32_t l2w_base_row = 0;        ///< `instance_row == 0` 对应的表行（非零 ⇒ 逼出偏移错误）
+
+        /// §4.2h（W6）：`ClusterGeometryBasePool` 的**宿主镜像**（行号 = geometry_id）。
+        /// 只有 GPU 生成链口径需要它：派发前用它跑 `ClusterWorkItemGen::BuildReference`
+        /// 预测发射表，从而把 NF/selected 缓冲**按容量**开够（活行数提交前宿主不知道）。
+        /// `RunGpuGenChain` 不用它则保持空指针。
+        const graph::ssbo::ClusterGeometryBaseRow *base_rows = nullptr;
+        uint32_t base_rows_count = 0;     ///< 镜像行数（= 池容量，geometry_id 越界即 rejected）
+        uint64_t addr_geometry_base = 0;  ///< GlobalAddresses::addr_cluster_geometry_base_pool
     };
 
     /// 一批里的一个 work item 及其 CPU 同源数据（对拍用）。
@@ -134,6 +152,23 @@ namespace hgl::ecs
         hgl::ValueArray<ClusterCutProbeResult> items;   ///< 与输入同序
         /// 注：逐项的 `gpu_closure_flips/gpu_diag_illegal` 是单几何口径字段，批次里保持 0；
         /// 批级诊断看上面两个字段。
+
+        /// §4.2h：仅 GPU 生成链（`RunGpuGenChain`）填充。`gen_overflow != 0` ⇒ 整批作废，
+        /// 宿主在提交**之前**无从得知，只能事后观察 —— 这正是链式口径必须带计数门控的原因。
+        uint32_t gen_count = 0;           ///< 生成核 values[0]：实际发射行数
+        uint32_t gen_overflow = 0;        ///< 生成核 values[1]：被丢弃行数
+        uint32_t gen_rejected = 0;        ///< 生成核 values[3]：非法候选行数
+        uint32_t gen_capacity = 0;        ///< 生成核 values[2]：发射表容量
+    };
+
+    /// §4.2h：把 `ClusterWorkItemGen` 的帧槽流接进 cut 链的参数。
+    /// 非空 ⇒ cut 的 `addr_work_item` 指向 GPU 生成的发射表，`addr_wi_count` 指向其计数表，
+    /// 派发 y 维按**容量**上界、核内按计数表收敛到活行（`ClusterWorkItemLive`）。
+    struct ClusterCutProbeGenChain
+    {
+        ClusterWorkItemGen *gen = nullptr;    ///< 已对本 slot 完成 StreamPrepare
+        uint32_t slot = 0;
+        uint32_t work_item_capacity = 0;      ///< 发射表容量 = 派发 y 维上界
     };
 
     class ClusterCutProbe
@@ -185,17 +220,40 @@ namespace hgl::ecs
                              float threshold,
                              ClusterCutProbeBatch &batch);
 
+        /// §4.2h（C3-W6）：**GPU 生成链** —— `ClusterWorkItemGen` 的派发与 NF/闭包/cut 在
+        /// **同一个命令缓冲、同一次提交**里完成，cut 直接消费 GPU 发射的 work item 表。
+        ///
+        /// 与 `RunCameraBatch` 的差别：`items` 不再上传（cut 读的是 GPU 生成的表），
+        /// 只用于**派发前**的容量估算与区间自证 —— GPU 发射的行数宿主在提交前无从得知，
+        /// 所以选表/派发边界必须按 `work_item_capacity` 而非 `items.GetCount()` 算。
+        /// 派发前先用 `ClusterWorkItemGen::BuildReference` 生成宿主侧预测表：它既给出
+        /// 容量口径，又让「GPU 发射集 == 预测发射集」本身成为一条判据。
+        ///
+        /// 溢出（生成核 `overflow > 0`）⇒ 整批作废：`batch.error` 置位、`equal=false`；
+        /// 示例据此额外验证「被截断的集合仍然逐 ID 自洽」，即不作废就会静默错。
+        bool RunGpuGenChain(ClusterWorkItemGen &gen,
+                            uint32_t slot,
+                            const hgl::ValueArray<ClusterCutProbeItem> &items,
+                            const graph::ClusterCameraParams &camera,
+                            uint32_t work_item_capacity,
+                            ClusterCutProbeBatch &batch);
+
     private:
-        /// 批次公共段：`RunCameraBatch` / `RunUniformBatch` 的实现体（逐项 CPU 参考集 →
-        /// 一次派发 → 划分与串扰自证）。`camera` 仅在 `camera_mode` 下使用。
+        /// 批次公共段：`RunCameraBatch` / `RunUniformBatch` / `RunGpuGenChain` 的实现体
+        /// （逐项 CPU 参考集 → 一次派发 → 划分与串扰自证）。`camera` 仅在 `camera_mode` 下使用。
+        /// `chain` 非空（§4.2h）⇒ 派发口径改为「GPU 生成表 + 容量上界」，selected/NF 缓冲
+        /// 按容量开；CPU 参考集仍按 `items` 算（预测集必须与 `items` 一致，否则整批判负）。
         bool RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> &items,
                             bool camera_mode,
                             float threshold,
                             const graph::ClusterCameraParams *camera,
-                            ClusterCutProbeBatch &batch);
+                            ClusterCutProbeBatch &batch,
+                            const ClusterCutProbeGenChain *chain = nullptr);
 
         /// 派发段（C3-3 抽出，单/多 work item 共用）：上传或指向共享池 → 一趟或三趟 → 回读。
         /// `diag_out` 由调用方提供 4 个 uint32；非相机模式不写。失败时 `why` 指向静态串。
+        /// `chain` 非空（§4.2h）⇒ 不上传 `items` 的 work item 表，改为在同一命令缓冲里先录
+        /// 生成核派发 + 屏障，cut 读 GPU 发射表并按计数表收敛；此时必须处于共享池口径。
         bool Dispatch(const ClusterCutProbeItem *items,
                       uint32_t item_count,
                       bool camera_mode,
@@ -206,7 +264,8 @@ namespace hgl::ecs
                       hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &rows_out,
                       graph::ssbo::ClusterSelectionHeader &header_out,
                       uint32_t *diag_out,
-                      const char *&why);
+                      const char *&why,
+                      const ClusterCutProbeGenChain *chain = nullptr);
 
     private:
         /// 共用的「上传 → 派发 → 回读 → 对拍」段；`camera_mode` 决定是否先跑 NF 与闭包两趟。

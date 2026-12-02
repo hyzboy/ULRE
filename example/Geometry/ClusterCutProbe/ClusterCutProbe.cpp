@@ -1349,6 +1349,214 @@ private:
             return;
         }
 
+        // ── W6（contract §4.2h）：GPU 生成链 —— 生成核与 NF/闭包/cut 在**同一次提交**里 ──
+        // 与上面 l2w 批次的唯一差别：work item 表不再由宿主上传，cut 读的是生成核发射的行，
+        // 活行由计数表门控（`addr_wi_count`），派发 y 维按容量而非项数。
+        pp.base_rows = base_rows;
+        pp.base_rows_count = cap_base;
+        pp.addr_geometry_base = addr_base;
+        probe_.SetPoolSource(pp);
+
+        hgl::ValueArray<hgl::ecs::ClusterCutProbeItem> chain_items;
+        for (uint32_t i = 0; i < kInstances; ++i)
+        {
+            hgl::ecs::ClusterCutProbeItem it{};
+            it.clusters = &clusters;
+            it.work_item = gen_rows_[int(i)];
+            chain_items.Add(it);
+        }
+
+        uint32_t per_c[kInstances] = { 0u, 0u, 0u, 0u };
+        auto run_chain = [&](const uint32_t cap, const char *tag,
+                             hgl::ecs::ClusterCutProbeBatch &b) -> bool
+        {
+            const bool ok = probe_.RunGpuGenChain(gen_, 0, chain_items, cam, cap, b);
+            for (uint32_t i = 0; i < kInstances; ++i)
+                per_c[i] = (int(i) < b.items.GetCount()) ? b.items[int(i)].gpu_selected : 0u;
+            printf("[CUTPROBE] chain-%-5s ok=%d equal=%d total=%u n0=%u n1=%u n2=%u n3=%u "
+                   "gen=%u/%u/%u/%u foreign=%u dup=%u diag=%u err=%s\n",
+                   tag, ok ? 1 : 0, b.equal ? 1 : 0, b.gpu_total,
+                   per_c[0], per_c[1], per_c[2], per_c[3],
+                   b.gen_count, b.gen_overflow, b.gen_rejected, b.gen_capacity,
+                   b.foreign_rows, b.duplicate_rows, b.diag_illegal,
+                   b.error ? b.error : "-");
+            fflush(stdout);
+            return ok;
+        };
+
+        // (1) 容量恰好 = 项数：链式结果必须与宿主喂表逐 ID 相同（per_c == per_a）
+        hgl::ecs::ClusterCutProbeBatch bc{};
+        if (!run_chain(kInstances, "exact", bc) || !bc.equal ||
+            bc.gen_count != kInstances || bc.gen_overflow != 0 || bc.gen_rejected != 0 ||
+            bc.gen_capacity != kInstances || bc.gpu_total != bc.partition_sum ||
+            bc.foreign_rows != 0 || bc.duplicate_rows != 0 || bc.diag_illegal != 0 ||
+            bc.gpu_overflow != 0)
+        {
+            printf("[CUTPROBE] FAIL chain: 精确容量链未通过\n");
+            fflush(stdout);
+            probe_.SetPoolSource(probe_pool_);
+            probe_failed_ = true;
+            return;
+        }
+        for (uint32_t i = 0; i < kInstances; ++i)
+        {
+            if (per_c[i] != per_a[i])
+            {
+                printf("[CUTPROBE] FAIL chain: 第 %u 项命中 %u != 宿主喂表 %u\n",
+                       i, per_c[i], per_a[i]);
+                fflush(stdout);
+                probe_.SetPoolSource(probe_pool_);
+                probe_failed_ = true;
+                return;
+            }
+        }
+
+        // (2) 容量 > 活行：多出来的行是 0xDEADBEEF 哨兵，必须被计数门控跳过。
+        //     没有门控时 cut 会拿哨兵里的 0xDEADBEEF 当基址越界读，结果必然分叉。
+        if (!run_chain(kInstances + 2, "spare", bc) || !bc.equal ||
+            bc.gen_count != kInstances || bc.gen_capacity != kInstances + 2 ||
+            bc.gpu_total != bc.partition_sum || bc.foreign_rows != 0 ||
+            bc.duplicate_rows != 0 || bc.diag_illegal != 0)
+        {
+            printf("[CUTPROBE] FAIL chain: 富余容量链未通过（哨兵行未被门控跳过）\n");
+            fflush(stdout);
+            probe_.SetPoolSource(probe_pool_);
+            probe_failed_ = true;
+            return;
+        }
+        for (uint32_t i = 0; i < kInstances; ++i)
+        {
+            if (per_c[i] != per_a[i])
+            {
+                printf("[CUTPROBE] FAIL chain: 富余容量下第 %u 项命中 %u != %u\n",
+                       i, per_c[i], per_a[i]);
+                fflush(stdout);
+                probe_.SetPoolSource(probe_pool_);
+                probe_failed_ = true;
+                return;
+            }
+        }
+
+        // (3) 容量 < 合法候选数：只能事后发现 ⇒ 整批作废。截断后的集合「看着自洽」
+        //     （无外来行、无重复、可完整划分）正是必须作废的理由 —— 不作废就是静默错。
+        if (run_chain(kInstances - 1, "ovf", bc) || bc.equal || !bc.error ||
+            bc.gen_overflow != 1 || bc.gen_count != kInstances ||
+            bc.gen_capacity != kInstances - 1 || bc.foreign_rows != 0 ||
+            bc.duplicate_rows != 0 || bc.gpu_total != bc.partition_sum)
+        {
+            printf("[CUTPROBE] FAIL chain-ovf: 溢出未按整批作废口径处理"
+                   "（count=%u overflow=%u capacity=%u foreign=%u dup=%u）\n",
+                   bc.gen_count, bc.gen_overflow, bc.gen_capacity,
+                   bc.foreign_rows, bc.duplicate_rows);
+            fflush(stdout);
+            probe_.SetPoolSource(probe_pool_);
+            probe_failed_ = true;
+            return;
+        }
+
+        // (4) 负例必须在**提交前**拒掉：槽号越界、容量越界都不许摸 GPU
+        {
+            hgl::ecs::ClusterCutProbeBatch nb{};
+            const char *e1 = nullptr, *e2 = nullptr;
+            if (probe_.RunGpuGenChain(gen_, hgl::ecs::ClusterWorkItemGen::kStreamSlots,
+                                      chain_items, cam, kInstances, nb) || nb.ran)
+            {
+                printf("[CUTPROBE] FAIL chain-neg: 越界帧槽未被提交前拒绝\n");
+                fflush(stdout);
+                probe_.SetPoolSource(probe_pool_);
+                probe_failed_ = true;
+                return;
+            }
+            e1 = nb.error;
+            if (probe_.RunGpuGenChain(gen_, 0, chain_items, cam,
+                                      hgl::ecs::ClusterWorkItemGen::kMaxCandidates + 1u, nb) || nb.ran)
+            {
+                printf("[CUTPROBE] FAIL chain-neg: 越界容量未被提交前拒绝\n");
+                fflush(stdout);
+                probe_.SetPoolSource(probe_pool_);
+                probe_failed_ = true;
+                return;
+            }
+            e2 = nb.error;
+            printf("[CUTPROBE] chain-neg: 越界帧槽/容量提交前拒绝 ok（%s / %s）\n",
+                   e1 ? e1 : "-", e2 ? e2 : "-");
+            fflush(stdout);
+        }
+
+        // (5) 帧槽隔离：两个槽各自持有可写区，后一次跑不得覆写前一槽在飞的发射表
+        {
+            hgl::ecs::ClusterWorkItemGenResult ra{}, rb{}, ra2{};
+            hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> cand_a;
+            for (uint32_t i = 0; i < kInstances; ++i)
+            {
+                hgl::graph::ssbo::ClusterWorkItem c = chain_items[int(i)].work_item;
+                c.cluster_first = c.group_first = c.descriptor_first = 0u;
+                cand_a.Add(c);
+            }
+            hgl::ecs::ClusterWorkItemGenInput in_a{};
+            in_a.candidates = cand_a.GetData();
+            in_a.candidate_count = kInstances;
+            in_a.capacity = kInstances;
+            in_a.addr_geometry_base = addr_base;
+            in_a.geometry_base_capacity = cap_base;
+
+            hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> cand_b;
+            for (uint32_t i = 0; i < kInstances; ++i)
+            {
+                hgl::graph::ssbo::ClusterWorkItem c = cand_a[int(i)];
+                c.part_row += 100;                     // 换身份：B 槽的表与 A 槽必须可分辨
+                cand_b.Add(c);
+            }
+            hgl::ecs::ClusterWorkItemGenInput in_b = in_a;
+            in_b.candidates = cand_b.GetData();
+            in_b.capacity = kInstances + 1;
+
+            const uint32_t slot_a = 5, slot_b = 6;
+            if (!gen_.StreamRun(slot_a, in_a, ra) || !gen_.StreamRun(slot_b, in_b, rb) ||
+                !gen_.StreamReadback(slot_a, ra2))
+            {
+                printf("[CUTPROBE] FAIL slot: 帧槽流跑不通\n");
+                fflush(stdout);
+                probe_.SetPoolSource(probe_pool_);
+                probe_failed_ = true;
+                return;
+            }
+            int dirty = 0;
+            for (uint32_t i = 0; i < ra2.count && i < kInstances; ++i)
+            {
+                const uint32_t want = cand_a[int(i)].part_row;
+                const int g = find_row(ra2.emitted, ra2.count, cand_a[int(i)].instance_row, want);
+                if (g < 0 || ra2.emitted[g].part_row != want)
+                    ++dirty;
+                if (std::memcmp(&ra.emitted[int(i)], &ra2.emitted[int(i)],
+                                sizeof(hgl::graph::ssbo::ClusterWorkItem)) != 0)
+                    ++dirty;         // 后一次 B 槽跑写花了 A 槽
+            }
+            for (uint32_t i = 0; i < rb.count && i < kInstances; ++i)
+            {
+                if (find_row(ra2.emitted, ra2.count, rb.emitted[int(i)].instance_row,
+                             rb.emitted[int(i)].part_row) >= 0)
+                    ++dirty;         // B 槽的行出现在 A 槽里 ⇒ 缓冲没按槽分开
+            }
+            printf("[CUTPROBE] slot: A(%u/%u cap=%u) B(%u cap=%u) 串槽=%d\n",
+                   ra.count, ra2.count, ra.capacity, rb.count, rb.capacity, dirty);
+            fflush(stdout);
+            if (ra.count != kInstances || ra2.count != kInstances ||
+                rb.count != kInstances || ra.capacity != kInstances ||
+                rb.capacity != kInstances + 1 || dirty != 0)
+            {
+                printf("[CUTPROBE] FAIL slot: 帧槽可写区互相串写\n");
+                fflush(stdout);
+                probe_.SetPoolSource(probe_pool_);
+                probe_failed_ = true;
+                return;
+            }
+        }
+
+        printf("[CUTPROBE] chain: 生成核+NF+闭包+cut 单次提交，精确/富余/溢出三档容量与帧槽隔离均达标\n");
+        fflush(stdout);
+
+        gen_.StreamRelease();
         probe_.SetPoolSource(probe_pool_);   // 退回标量口径，后续用例不受 L2W 影响
     }
 

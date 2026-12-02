@@ -43,7 +43,8 @@ void main()
     const uint idx      = gl_GlobalInvocationID.x;
     const uint wi_index = gl_GlobalInvocationID.y;
 
-    if (wi_index >= pc.work_item_count)
+    // §4.2h：三核同门（派发上限 = capacity，活行数 = 计数表 values[0]）
+    if (!ClusterWorkItemLive(wi_index))
         return;
 
     const ClusterWorkItemData wi = ClusterWorkItemBufferRef(pc.addr_work_item).rows[wi_index];

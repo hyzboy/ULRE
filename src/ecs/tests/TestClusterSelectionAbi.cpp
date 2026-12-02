@@ -7,6 +7,7 @@
 //   4. 追加/溢出/收敛语义（满即置 overflow 且不部分写；溢出批次不得进 Ready）。
 
 #include <hgl/graph/geo/ClusterSelectionBuilder.h>
+#include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
 
 #include <hgl/log/Log.h>
 
@@ -259,6 +260,45 @@ int main()
         header.visible_count = 3;
         Check(!FinalizeClusterSelectionHeader(header, 8, 8, 8), "visible > selected 必须拒绝");
         Check((header.overflow_flags & ssbo::kClusterOverflowVisible) != 0, "应置 Visible 溢出位");
+    }
+
+    //── C3-W6（contract §4.2h）：容量界与帧槽口径 ─────────────────────────────
+    {
+        using hgl::ecs::ClusterWorkItemGen;
+
+        Check(ClusterWorkItemGen::kEmittedWordsPerRow == 12,
+              "发射表一行的字数必须与 ClusterWorkItem 的 48B 一致");
+        Check(ClusterWorkItemGen::kStreamSlots == HGL_FRAME_SLOT_TOTAL,
+              "生成流的常驻槽数必须与在飞帧上限一致");
+
+        uint64_t v = 1;
+        Check(ClusterWorkItemGen::WorstCaseSelectedCapacity(0, 1024, v) && v == 0,
+              "容量 0 ⇒ 选中表 0 行");
+        Check(ClusterWorkItemGen::WorstCaseSelectedCapacity(4, 0, v) && v == 0,
+              "单行 cluster_count 0 ⇒ 选中表 0 行");
+        Check(ClusterWorkItemGen::WorstCaseSelectedCapacity(4, 1024, v) && v == 4096,
+              "选中表上界 = 容量 × max(cluster_count)");
+        Check(ClusterWorkItemGen::WorstCaseSelectedCapacity(0x7FFFFFFFu, 2u, v) &&
+              v == 0xFFFFFFFEull, "u32 上界的精确通过");
+        Check(!ClusterWorkItemGen::WorstCaseSelectedCapacity(0x80000000u, 2u, v),
+              "超出 u32 行号空间必须返回 false");
+        Check(!ClusterWorkItemGen::WorstCaseSelectedCapacity(0xFFFFFFFFu, 2u, v),
+              "刚过 u32 上界必须返回 false");
+        Check(!ClusterWorkItemGen::WorstCaseSelectedCapacity(0xFFFFFFFFu, 0xFFFFFFFFu, v),
+              "极大乘积必须返回 false（不得截断成小值）");
+
+        Check(ClusterWorkItemGen::WorstCaseNfWords(8, 64, v) && v == 512,
+              "NF 表上界 = 容量 × max_group_count");
+        Check(!ClusterWorkItemGen::WorstCaseNfWords(0x40000000u, 64u, v),
+              "NF 字数超出 u32 必须返回 false");
+        Check(ClusterWorkItemGen::WorstCaseNfWords(0x04000000u, 63u, v) && v == 0xFC000000ull,
+              "NF 字数的边界通过");
+
+        // 容量口径必须是**上界**：链式派发按容量而非发射数，少算一行就会静默截断
+        uint64_t sel = 0, nf = 0;
+        ClusterWorkItemGen::WorstCaseSelectedCapacity(64, 4096, sel);
+        ClusterWorkItemGen::WorstCaseNfWords(64, 256, nf);
+        Check(sel >= 64 && nf >= 64, "容量非 0 时上界不得为 0");
     }
 
     if (g_failed != 0)

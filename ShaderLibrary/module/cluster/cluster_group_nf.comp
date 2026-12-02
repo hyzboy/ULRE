@@ -32,7 +32,8 @@ void main()
     const uint wi_index = gl_GlobalInvocationID.y;
     const uint g_local  = gl_GlobalInvocationID.x;
 
-    if (wi_index >= pc.work_item_count)
+    // §4.2h：GPU 生成链里派发上限是 capacity，活行数由计数表决定 ⇒ 必须走同一个门
+    if (!ClusterWorkItemLive(wi_index))
         return;
 
     const ClusterWorkItemData wi = ClusterWorkItemBufferRef(pc.addr_work_item).rows[wi_index];
