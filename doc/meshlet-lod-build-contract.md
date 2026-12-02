@@ -251,14 +251,14 @@ struct ClusterGroupRow  // 48 字节
 
 ## 5. 参数块（A4）
 
-`GLTFConvertOptions` 在 `build_meshlets` 之后追加（全部默认关闭，保证既有 CLI/GUI 行为不变）：
+`GLTFConvertOptions` 在 `build_meshlets` 之后追加（LOD 默认关闭，关闭时不改变既有 CLI/GUI 行为）：
 
 | 字段 | 默认 | 语义与校验 |
 |---|---|---|
 | `cluster_lod` | `false` | 关闭时写出 leaf-only DAG（每个 cluster 自成一个 depth-0 terminal group，`error=FLT_MAX`），渲染行为与今日逐字节等价 |
-| `lod_max_depth` | `0` | 深度上限：`0` = 不限（只受简化停止条件约束）；`-1` 亦表示不限；`>0` 为允许的最大 `group.depth`。GUI 标签必须写「深度上限」而非「N 级」 |
+| `lod_max_depth` | `0` | 深度上限（三端一致）：**`0` = 仅叶**，不构建任何粗层（仍输出合法 v2 叶集合，等价于今天的 leaf-only DAG）；**`-1` = 不限**，由误差/目标自然收敛，必须显式选择；`>0` = 允许的最大 `group.depth`。GUI 标签写「深度上限」而非「N 级」，"不限" 是独立复选框，不复用 `0` |
 | `lod_reduction` | `0.5f` | `simplify_ratio`，必须 `0 < r < 0.8`（上限原因见 §1.1 的 `simplify_threshold` 说明；`r ≥ 0.8` 报错） |
-| `lod_error` | `-1` | **局部空间绝对跃变误差阈值**。`<= 0`（含 0 与 -1）= **自动**：离线不裁剪，保留完整 DAG（内部按 `FLT_MAX*0.5` 参与 cut 计算，报告输出 `thr=auto`）；`> 0` = 按该值丢弃更粗层（§2）。理由：该量是位置+属性合并的绝对值，跨资产不可移植（2% 尺寸这类经验值对 DamagedHelmet 会退化到 `levels=1`），运行时按逐实例屏幕像素误差选择（design §8.2） |
+| `lod_error` | `-1`（未设置） | **局部空间绝对跃变误差预算**，三态：`> 0` = 按该值丢弃更粗层（§2）；`-2` = **显式自动**（CLI `--lod-error=auto`、GUI「自动」复选框）：离线不裁剪、保留完整 DAG，内部按 `FLT_MAX*0.5` 参与 cut，报告输出 `thr=auto`，**不构成已验证的质量预算**；`-1` = 未设置，只在「仅叶」时允许。构建粗层（`max_depth != 0`）时必须显式给出前两种之一，否则报错——不接受"默认自动"悄悄放行。理由：该量是位置+属性合并的绝对值，跨资产不可移植（2% 尺寸这类经验值对 DamagedHelmet 会退化到 `levels=1`），运行时按逐实例屏幕像素误差选择（design §8.2） |
 | `lod_group_size` | `32` | `partition_size`，必须 `1 ≤ n ≤ 1024` |
 | `lod_target_triangles` | `0` | `0` = 未设置；含义是**最粗层完整表示**的目标三角形数，不是每组上限 |
 | `lod_min_triangles` | `0` | `0` = 用 `max_triangles/3`；必须 `< 124` |
@@ -267,13 +267,17 @@ struct ClusterGroupRow  // 48 字节
 集中校验位于 `core/GLTFConvertCore.cpp::ValidateClusterLodOptions`（无条件调用）与 `lod/ClusterLodBuild.cpp::BuildClusterDag`（二次防御）：
 - `cluster_lod == true` 且 `build_meshlets == false` → **明确报错**（`--cluster-lod` 与 `--no-meshlet` 互斥）。
 - `cluster_lod == true` 且 `lod_reduction` 不在 `(0, 0.8)` → 报错，消息点明 0.85 停滞门限（§1.1）。
-- `lod_error <= 0` → 自动（离线不裁剪，内部 `FLT_MAX*0.5`）；非有限的 `lod_error` → 报错。
+- 构建粗层（`lod_max_depth != 0`）而 `lod_error` 仍为 `-1`（未设置）→ 报错，要求显式给预算或 `auto`。
+- `lod_error` 既非 `> 0` 也非 `-2`（例如 `0` 或其它负值）→ 报错；非有限值同样报错。
 - 越界一律报错而不是静默夹紧。
 
-CLI：`--cluster-lod` / `--no-cluster-lod`、`--lod-depth=N`、`--lod-reduction=R`（`0<R<0.8`）、
-`--lod-error=E`（`<=0` 为自动）、`--lod-group-size=N`、`--lod-target-triangles=N`、`--lod-min-triangles=N`、`--lod-strict-target`。
-GUI（`MainWindow` + `ConvertOptions` + `ConvertWorker`）提供同名控件：reduction 范围 `0.05–0.75`，error 范围 `-1–1000`，
-`-1` 显示为「自动（离线不裁剪）」（`setSpecialValueText`），默认不勾选 LOD。
+CLI：`--cluster-lod` / `--no-cluster-lod`、`--lod-max-depth=N|auto`（`0` = 仅叶、`auto` = `-1` 不限）、
+`--lod-reduction=R`（`0<R<0.8`）、`--lod-error=E|auto`、`--lod-group-size=N`、`--lod-target-triangles=N`、
+`--lod-min-triangles=N`、`--lod-strict-target`。
+GUI（`MainWindow` + `ConvertOptions` + `ConvertWorker`）提供同一组控件：reduction 范围 `0.05–0.75`；
+error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自动」复选框（= `-2`）；
+「不限深度」是独立复选框（= `-1`），深度 0 显示为「仅叶 (0)」；默认不勾选 LOD。
+**忙碌状态只禁用控件，不修改用户配置**（R6）：勾选状态与数值只在用户动作下改变。
 
 ---
 
@@ -324,6 +328,9 @@ GUI（`MainWindow` + `ConvertOptions` + `ConvertWorker`）提供同名控件：r
 
 **覆盖**
 15. 叶集必须**不重不漏**地覆盖 `indices` 段的全部源三角形（多重集相等）；strip/fan 已在写出侧展开为 Triangles。
+    **比较必须保留绕序（R5）**：`(a,b,c)`、`(b,c,a)`、`(c,a,b)` 三种循环旋转视为同一三角形并取字典序最小者作键；
+    反向排列 `(a,c,b)` **不**等价。不得对三个索引排序后比较——排序会把反向面判成相同，
+    于是"删掉一个正向面 + 复制它的反向面"这种数量相同的畸形叶集会通过校验。
     > 分工：多重集精确比较需要源索引，只在**写出侧**闭合（`BuildClusterDag` 末尾调用 `ValidateClusterDag`
     > 时携带 `source_indices`）；**加载侧** `ReadClusterData` 在 `indices` 段读取之前执行，
     > 改为强制计数级等价 `Σ leaf.triangle_count == GeometryHeader.indexCount / 3`（配合 §6.20），
