@@ -26,7 +26,8 @@ namespace hgl::graph::ssbo
         uint32_t group_first = 0;      // 绝对 ClusterGroupPool 行
         uint32_t group_count = 0;      // DAG group 数
         uint32_t view_error_scale = 0; // 半屏高像素 / 误差单位（定点），cut 判定输入
-        uint32_t reserved = 0;         // 必须为 0
+        uint32_t descriptor_first = 0; // 绝对 ClusterDescriptorPool 行（= 本 part 的 cluster 0）
+                                       // Selected/Visible 行的 descriptor_row = 本值 + cluster_index
     };
 
     inline constexpr uint32_t kClusterWorkItemFlagHasLod = 1u << 0;
@@ -41,5 +42,5 @@ namespace hgl::graph::ssbo
     static_assert(offsetof(ClusterWorkItem, group_first) == 32);
     static_assert(offsetof(ClusterWorkItem, group_count) == 36);
     static_assert(offsetof(ClusterWorkItem, view_error_scale) == 40);
-    static_assert(offsetof(ClusterWorkItem, reserved) == 44);
+    static_assert(offsetof(ClusterWorkItem, descriptor_first) == 44);
 }

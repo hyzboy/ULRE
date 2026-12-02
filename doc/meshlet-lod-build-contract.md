@@ -234,6 +234,41 @@ struct ClusterGroupRow  // 48 字节
 `MeshletWorkItem`（`{instance_row, part_row, geometry_id, meshlet_first, meshlet_count, material_variant, meshlet_flags, entity_index}`）
 分离定义，阶段 D 才替换使用；阶段 B 不改变任何现有上传/绘制路径。
 
+### 4.2a C2：WorkItem / Selected / Visible 冻结 ABI（2026-12-02）
+
+数据流（每 **视图 × 输出流** 各一套独立缓冲，容量/溢出/完成状态齐备）：
+
+```
+ClusterWorkItem（实例 × part，指向本 part 的 cluster 段）
+  → cut 判定 → ClusterSelectedRow（本视图选中的 cluster，可跨多个 depth）
+    → pass 可见性 → ClusterVisibleRow（压紧绘制集）
+      → header.stage = Ready 才可提交
+```
+
+| 行（`inc/hgl/graph/ssbo/`） | 宽度 | 字段 |
+|---|---|---|
+| `ClusterWorkItem` | 48B | `instance_row` / `part_row` / `geometry_id` / `cluster_first` / `cluster_count` / `material_variant` / `flags` / `entity_index` / `group_first` / `group_count` / `view_error_scale` / **`descriptor_first`** |
+| `ClusterSelectedRow` | 16B | `instance_row` / `part_row` / `cluster_index`（稳定 cluster ID） / `descriptor_row`（**绝对** ClusterDescriptorPool 行） |
+| `ClusterVisibleRow` | 16B | 同上四字段（独立命名，阶段 D 可追加 pass 列；偏移一致性由单测钉住） |
+| `ClusterSelectionHeader` | 32B | `selected_count` / `visible_count` / `work_item_count` / `overflow_flags` / `stage` / 3×reserved(必须 0) |
+
+* **两个显式 ID**：`cluster_index` 让「谁被选中」可以**按 ID 判等**（不依赖任何追加顺序，§6.18）；
+  `descriptor_row` 让绘制侧不再做二次查表。唯一合法映射
+  `descriptor_row == work_item.descriptor_first + cluster_index`，由
+  `CheckClusterItemMapping` 断言（C3 参考 cut 也会用它）。
+* `flags` 当前只定义 `kClusterWorkItemFlagHasLod`（bit0；0 = 叶发布路径，等价旧 `MeshletWorkItem`），
+  出现未知位即拒绝（`BuildClusterWorkItem`）。
+* 构造与校验：`inc/hgl/graph/geo/ClusterSelectionBuilder.h`
+  （`BuildClusterWorkItem` / `CheckClusterItemMapping` / `AppendClusterSelected` /
+  `AppendClusterVisible` / `FinalizeClusterSelectionHeader`），全为纯 CPU、无设备依赖。
+  三条硬拒：无 DAG、未知 flags 位、cluster/group 区间越出池容量。
+* 追加语义：满 ⇒ 置对应 `kClusterOverflow*` 位并**不写入**（绝不部分写）；
+  `FinalizeClusterSelectionHeader` 在「有溢出」或「visible_count > selected_count」时
+  停在 `VisibleDone` 且**不得**升到 `Ready` ⇒ 溢出批次整批作废，不提交半幅图（plan §9.1）。
+* `stage` 单调：`Idle(0) → CutDone(1) → VisibleDone(2) → Ready(3)`；CPU 用它在回读时判断是否收敛。
+* 单测：`src/ecs/tests/TestClusterSelectionAbi.cpp`（布局 + WorkItem 六个硬拒 + 映射三个反例 +
+  追加/溢出/收敛共 33 项断言）。
+
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
 `src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取 v2 段后按下述方式发布，

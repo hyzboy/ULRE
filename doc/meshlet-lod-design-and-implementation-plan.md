@@ -297,6 +297,16 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | 代码生成 | `buffer_gen.py` 之前就因 `ClusterMetaRow/ClusterGroupRow/ClusterMemberRow/ClusterWorkItem` 未登记而**整体报错**；本次一并登记（含 C2 的 `ClusterWorkItem` 行镜像），生成 4 个新 GLSL 行文件 |
 | shader 门 | `S.global-addresses-field-ownership` 补登记（曾失败）；`DH.domain-backend-equivalence` 的 10 个 golden 只差 `spv_bytes`（结构增大 48B ⇒ 每个 shader +476B），已按 `.actual` 更新该行。**仍红（与本轮无关，属 cull-diagnostic 工作线）**：`W.world-addresses-field-ownership`（`addr_cull_diagnostic` 未登记）、`PM.compute-release-cache`（反射 push-constant 120 vs `CullPushConstants` 128） |
 
+### 0.12d 阶段 C2 完成记录（2026-12-02）
+
+| 项 | 结果 |
+|---|---|
+| 三张冻结表 | `ClusterSelectedRow` / `ClusterVisibleRow`（16B，四字段同构）+ `ClusterSelectionHeader`（32B：counts/overflow/stage）；`ClusterWorkItem` 48B 保持不变，把 `reserved` 换成 `descriptor_first`（Selected 行唯一合法映射 `descriptor_row = descriptor_first + cluster_index`） |
+| 语义冻结 | 每行带实例引用（`instance_row`/`part_row`）+ **两个显式 ID**（`cluster_index` 稳定 ID、`descriptor_row` 绝对池行）；`flags` 只认 `HasLod`，未知位拒绝；追加满即置 `kClusterOverflow*` 且不部分写；`visible_count > selected_count` 亦视为写坏；`stage` 单调 Idle→CutDone→VisibleDone→Ready，溢出批次停在 `VisibleDone`、不得提交 |
+| 纯函数与单测 | `inc/hgl/graph/geo/ClusterSelectionBuilder.h`（`BuildClusterWorkItem` / `CheckClusterItemMapping` / `AppendClusterSelected` / `AppendClusterVisible` / `FinalizeClusterSelectionHeader`）；`TestClusterSelectionAbi` 33 断言（布局 6 + WorkItem 六拒 + 映射三反例 + 追加/溢出/收敛） |
+| 无回归 | 只新增类型与纯函数，未接入任何上传/绘制路径 ⇒ 三例 GUI 自检仍为 `0x93FE048E22AEAFB8` / `0x64581532AE1A0E6B` / `0x0C85065FA52E007D` |
+| 代码生成 | `ClusterSelectedRow` / `ClusterVisibleRow` / `ClusterSelectionHeader` 登记进 `buffer_gen.toml`，生成三个 GLSL 镜像（C3 的 compute 直接用） |
+
 **② 收尾决策（一次性，改约 300 条 manifest 条目）**
 
 | 序 | 项 | 待定 |
@@ -309,7 +319,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | 序 | 项 | 前置 | 完成判据 |
 |---|---|---|---|
 | C1 | ~~全量 cluster 描述符上传~~ **已完成** | 见下 | 上传表与加载期 `descriptors` 逐字段一致（回读 `memcmp`）；失败回滚且 CPU 数组不回收 ⇒ 可重试；`ClusterDescriptorPool` 指向同一段顶点/三角形池 ⇒ 无第二份几何池 |
-| C2 | 冻结 `ClusterWorkItem` / Selected / Visible ABI | C1 | 每项带实例引用 + 明确 descriptor/cluster ID；单测钉住布局与语义 |
+| C2 | ~~冻结 `ClusterWorkItem` / Selected / Visible ABI~~ **已完成** | C1 | `ClusterWorkItem`(48B, `reserved`→`descriptor_first`) + `ClusterSelectedRow`/`ClusterVisibleRow`(16B) + `ClusterSelectionHeader`(32B)；`TestClusterSelectionAbi` 33 断言钉住布局、映射与溢出语义 |
 | C3 | compute 参考 cut（相机） | C1 + C2 + R1.3 oracle | 与 CPU 合法替代 oracle 在选择集合上**逐 ID 相等**（contract §6.18）；相机远/近两点 `far.tri <= near.tri` |
 | C4 | 与 §6.23 阈值集合对拍 | C3 | 统一阈值下 `flips == 0`、无空洞、无重复；`T=error_used` 时与 `tri_budget` 一致 |
 

@@ -833,6 +833,9 @@ add_ecs_test(TestCullDiagnosticMeshletLane tests/TestCullDiagnosticMeshletLane.c
 # C1：Cluster DAG 全量描述符上传行（纯变换：池基址重映射 + bounds_index 自证 + 区间自证）。
 add_ecs_test(TestClusterUploadRows tests/TestClusterUploadRows.cpp)
 
+# C2：WorkItem / Selected / Visible 冻结 ABI（布局 + 映射不变量 + 追加/溢出语义）。
+add_ecs_test(TestClusterSelectionAbi tests/TestClusterSelectionAbi.cpp)
+
 # 基准可见身份与拒绝集合对拍、故障注入证据门。
 add_ecs_test(TestCullDiagnosticComparator tests/TestCullDiagnosticComparator.cpp)
 
@@ -916,6 +919,13 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestClusterUploadRows
+        PROPERTIES LABELS "ecs;meshlet;cluster" TIMEOUT 60)
+    add_test(
+        NAME TestClusterSelectionAbi
+        COMMAND TestClusterSelectionAbi
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestClusterSelectionAbi
         PROPERTIES LABELS "ecs;meshlet;cluster" TIMEOUT 60)
     add_test(
         NAME TestCullDiagnosticComparator

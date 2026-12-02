@@ -249,7 +249,38 @@ glsl_struct = "ClusterWorkItemData"
 glsl_ref = "ClusterWorkItemBufferRef"
 ref_member = "rows"
 ref_array = 1
-note = "每个「实例 × part」一行的 cut 工作项（48B）：cluster_first/count 指向 ClusterMetaPool 连续段，group_first/count 指向 ClusterGroupPool，view_error_scale 为定点误差预算。"
+note = "每个「实例 × part」一行的 cut 工作项（48B）：cluster_first/cluster_count 指向 ClusterMetaPool 连续段，descriptor_first 指向 ClusterDescriptorPool 同位段（Selected 行 = descriptor_first + cluster_index），group_first/count 指向 ClusterGroupPool，view_error_scale 为定点误差预算。"
+
+# ── C2：cut 的两级压紧输出（Selected / Visible）与队列头 ─────────────────────
+[[struct]]
+name = "ClusterSelectedRow"
+kind = "ssbo"
+file = "module/descriptor/ssbo/cluster_selected_row.glsl"
+glsl_struct = "ClusterSelectedData"
+glsl_ref = "ClusterSelectedBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "cut 选中的 cluster（16B）：instance_row/part_row 为来源，cluster_index 是稳定 cluster ID，descriptor_row = descriptor_first + cluster_index。"
+
+[[struct]]
+name = "ClusterVisibleRow"
+kind = "ssbo"
+file = "module/descriptor/ssbo/cluster_visible_row.glsl"
+glsl_struct = "ClusterVisibleData"
+glsl_ref = "ClusterVisibleBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "pass 可见性测试后的压紧输出（16B）：与 Selected 前四字段同构，独立命名以便阶段 D 追加 pass 列。"
+
+[[struct]]
+name = "ClusterSelectionHeader"
+kind = "ssbo"
+file = "module/descriptor/ssbo/cluster_selection_header.glsl"
+glsl_struct = "ClusterSelectionHeaderData"
+glsl_ref = "ClusterSelectionHeaderBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "选择队列头（32B）：selected/visible 的原子追加计数、work_item_count、overflow_flags（非 0 ⇒ 整批作废）与单调 stage（Idle→CutDone→VisibleDone→Ready）。"
 
 # ── CPU-only（位于独占目录但不上 GPU；不产出任何派生物） ──────────────────────
 [[struct]]

@@ -10,6 +10,7 @@
 
 #include <toml.hpp>
 #include <hgl/graph/ssbo/ClusterRows.h>
+#include <hgl/graph/ssbo/ClusterSelectionRows.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/graph/ssbo/InstanceCustomData.h>
 #include <hgl/graph/ssbo/MaterialDataRows.h>
@@ -203,6 +204,9 @@ namespace hgl::graph::generated
     inline bool ReadClusterGroupRow(const toml::value &table, hgl::graph::ssbo::ClusterGroupRow &out);
     inline bool ReadClusterMemberRow(const toml::value &table, hgl::graph::ssbo::ClusterMemberRow &out);
     inline bool ReadClusterWorkItem(const toml::value &table, hgl::graph::ssbo::ClusterWorkItem &out);
+    inline bool ReadClusterSelectedRow(const toml::value &table, hgl::graph::ssbo::ClusterSelectedRow &out);
+    inline bool ReadClusterVisibleRow(const toml::value &table, hgl::graph::ssbo::ClusterVisibleRow &out);
+    inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::graph::ssbo::ClusterSelectionHeader &out);
     inline toml::value WriteAmbientEnvInfo(const hgl::graph::AmbientEnvInfo &in);
     inline toml::value WriteViewportInfo(const hgl::graph::ViewportInfo &in);
     inline toml::value WriteColorPalette(const hgl::graph::ColorPalette &in);
@@ -228,6 +232,9 @@ namespace hgl::graph::generated
     inline toml::value WriteClusterGroupRow(const hgl::graph::ssbo::ClusterGroupRow &in);
     inline toml::value WriteClusterMemberRow(const hgl::graph::ssbo::ClusterMemberRow &in);
     inline toml::value WriteClusterWorkItem(const hgl::graph::ssbo::ClusterWorkItem &in);
+    inline toml::value WriteClusterSelectedRow(const hgl::graph::ssbo::ClusterSelectedRow &in);
+    inline toml::value WriteClusterVisibleRow(const hgl::graph::ssbo::ClusterVisibleRow &in);
+    inline toml::value WriteClusterSelectionHeader(const hgl::graph::ssbo::ClusterSelectionHeader &in);
 
     inline bool ReadAmbientEnvInfo(const toml::value &table, hgl::graph::AmbientEnvInfo &out)
     {
@@ -1061,6 +1068,83 @@ namespace hgl::graph::generated
         {
             if (!detail::AsUnsigned(*v, out.view_error_scale)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "descriptor_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.descriptor_first)) return false;
+        }
+        return true;
+    }
+
+    inline bool ReadClusterSelectedRow(const toml::value &table, hgl::graph::ssbo::ClusterSelectedRow &out)
+    {
+        if (!table.is_table())
+            return false;
+        if (const toml::value *v = detail::Find(table, "instance_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.instance_row)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "part_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.part_row)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "cluster_index"))
+        {
+            if (!detail::AsUnsigned(*v, out.cluster_index)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "descriptor_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.descriptor_row)) return false;
+        }
+        return true;
+    }
+
+    inline bool ReadClusterVisibleRow(const toml::value &table, hgl::graph::ssbo::ClusterVisibleRow &out)
+    {
+        if (!table.is_table())
+            return false;
+        if (const toml::value *v = detail::Find(table, "instance_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.instance_row)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "part_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.part_row)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "cluster_index"))
+        {
+            if (!detail::AsUnsigned(*v, out.cluster_index)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "descriptor_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.descriptor_row)) return false;
+        }
+        return true;
+    }
+
+    inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::graph::ssbo::ClusterSelectionHeader &out)
+    {
+        if (!table.is_table())
+            return false;
+        if (const toml::value *v = detail::Find(table, "selected_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.selected_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "visible_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.visible_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "work_item_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.work_item_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "overflow_flags"))
+        {
+            if (!detail::AsUnsigned(*v, out.overflow_flags)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "stage"))
+        {
+            if (!detail::AsUnsigned(*v, out.stage)) return false;
+        }
         return true;
     }
 
@@ -1381,6 +1465,38 @@ namespace hgl::graph::generated
         t["group_first"] = detail::FromInteger(in.group_first);
         t["group_count"] = detail::FromInteger(in.group_count);
         t["view_error_scale"] = detail::FromInteger(in.view_error_scale);
+        t["descriptor_first"] = detail::FromInteger(in.descriptor_first);
+        return toml::value(std::move(t));
+    }
+
+    inline toml::value WriteClusterSelectedRow(const hgl::graph::ssbo::ClusterSelectedRow &in)
+    {
+        toml::table t;
+        t["instance_row"] = detail::FromInteger(in.instance_row);
+        t["part_row"] = detail::FromInteger(in.part_row);
+        t["cluster_index"] = detail::FromInteger(in.cluster_index);
+        t["descriptor_row"] = detail::FromInteger(in.descriptor_row);
+        return toml::value(std::move(t));
+    }
+
+    inline toml::value WriteClusterVisibleRow(const hgl::graph::ssbo::ClusterVisibleRow &in)
+    {
+        toml::table t;
+        t["instance_row"] = detail::FromInteger(in.instance_row);
+        t["part_row"] = detail::FromInteger(in.part_row);
+        t["cluster_index"] = detail::FromInteger(in.cluster_index);
+        t["descriptor_row"] = detail::FromInteger(in.descriptor_row);
+        return toml::value(std::move(t));
+    }
+
+    inline toml::value WriteClusterSelectionHeader(const hgl::graph::ssbo::ClusterSelectionHeader &in)
+    {
+        toml::table t;
+        t["selected_count"] = detail::FromInteger(in.selected_count);
+        t["visible_count"] = detail::FromInteger(in.visible_count);
+        t["work_item_count"] = detail::FromInteger(in.work_item_count);
+        t["overflow_flags"] = detail::FromInteger(in.overflow_flags);
+        t["stage"] = detail::FromInteger(in.stage);
         return toml::value(std::move(t));
     }
 

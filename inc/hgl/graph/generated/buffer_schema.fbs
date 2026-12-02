@@ -349,5 +349,34 @@ table ClusterWorkItem
   group_first: uint;
   group_count: uint;
   view_error_scale: uint;
+  descriptor_first: uint;
+}
+
+// inc/hgl/graph/ssbo/ClusterSelectionRows.h → ClusterSelectedRow
+table ClusterSelectedRow
+{
+  instance_row: uint;
+  part_row: uint;
+  cluster_index: uint;
+  descriptor_row: uint;
+}
+
+// inc/hgl/graph/ssbo/ClusterSelectionRows.h → ClusterVisibleRow
+table ClusterVisibleRow
+{
+  instance_row: uint;
+  part_row: uint;
+  cluster_index: uint;
+  descriptor_row: uint;
+}
+
+// inc/hgl/graph/ssbo/ClusterSelectionRows.h → ClusterSelectionHeader
+table ClusterSelectionHeader
+{
+  selected_count: uint;
+  visible_count: uint;
+  work_item_count: uint;
+  overflow_flags: uint;
+  stage: uint;
 }
 
