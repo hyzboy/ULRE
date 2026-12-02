@@ -830,6 +830,9 @@ add_ecs_test(TestCullDiagnosticPartition tests/TestCullDiagnosticPartition.cpp)
 # Meshlet lane、父级拒绝与 Task payload 容量。
 add_ecs_test(TestCullDiagnosticMeshletLane tests/TestCullDiagnosticMeshletLane.cpp)
 
+# C1：Cluster DAG 全量描述符上传行（纯变换：池基址重映射 + bounds_index 自证 + 区间自证）。
+add_ecs_test(TestClusterUploadRows tests/TestClusterUploadRows.cpp)
+
 # 基准可见身份与拒绝集合对拍、故障注入证据门。
 add_ecs_test(TestCullDiagnosticComparator tests/TestCullDiagnosticComparator.cpp)
 
@@ -907,6 +910,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestCullDiagnosticMeshletLane
         PROPERTIES LABELS "ecs;cull;diagnostic" TIMEOUT 60)
+    add_test(
+        NAME TestClusterUploadRows
+        COMMAND TestClusterUploadRows
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestClusterUploadRows
+        PROPERTIES LABELS "ecs;meshlet;cluster" TIMEOUT 60)
     add_test(
         NAME TestCullDiagnosticComparator
         COMMAND TestCullDiagnosticComparator

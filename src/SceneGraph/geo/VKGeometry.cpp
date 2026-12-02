@@ -1,5 +1,6 @@
 ﻿#include<hgl/graph/geo/VKGeometryData.h>
 #include<hgl/graph/geo/VKGeometry.h>
+#include<hgl/graph/geo/ClusterUploadRows.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/VKShaderModule.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
@@ -27,6 +28,8 @@ Geometry::~Geometry()
 
     if (mesh_draw_params_pool)
     {
+        ReleaseClusterTables(mesh_draw_params_pool);
+
         if (meshlet_count != 0)
         {
             mesh_draw_params_pool->ReleaseRowRange(
@@ -64,6 +67,198 @@ bool Geometry::SetMeshletData(const MeshletGeometryData &data)
         return false;
 
     meshlet_data = data;
+    return true;
+}
+
+void Geometry::ReleaseClusterTables(GlobalSSBOBufferRegistry *pool)
+{
+    if (!pool)
+        return;
+
+    if (cluster_meta_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+        pool->ReleaseRowRange(GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, cluster_count);
+    if (cluster_descriptor_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+        pool->ReleaseRowRange(GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, cluster_count);
+    if (cluster_bounds_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+        pool->ReleaseRowRange(GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, cluster_count);
+    if (cluster_group_offset != ActiveRowPool::InvalidRowID && cluster_group_count != 0)
+        pool->ReleaseRowRange(GlobalSSBOType::ClusterGroupPool, cluster_group_offset, cluster_group_count);
+    if (cluster_member_offset != ActiveRowPool::InvalidRowID && cluster_member_count != 0)
+        pool->ReleaseRowRange(GlobalSSBOType::ClusterMemberPool, cluster_member_offset, cluster_member_count);
+    if (cluster_leaf_id_offset != ActiveRowPool::InvalidRowID && cluster_leaf_count != 0)
+        pool->ReleaseRowRange(GlobalSSBOType::ClusterLeafIdPool, cluster_leaf_id_offset, cluster_leaf_count);
+
+    cluster_meta_offset = 0;
+    cluster_descriptor_offset = 0;
+    cluster_bounds_offset = 0;
+    cluster_group_offset = 0;
+    cluster_member_offset = 0;
+    cluster_leaf_id_offset = 0;
+    cluster_count = 0;
+    cluster_group_count = 0;
+    cluster_member_count = 0;
+    cluster_leaf_count = 0;
+}
+
+// 阶段 C1：Cluster DAG 全量表上传（契约 §4 / plan §0.12b C1）。
+//
+// 与「叶发布表」的区别只在**行集**：这里上传全部 cluster（行号 = 稳定 cluster ID），
+// 描述符里的 vertex/triangle/bounds 偏移仍指向本次已申请的同一段 Meshlet 池数据，
+// 因此不产生第二份几何池。上传后立刻按字段逐项对拍，任何不一致都整体回滚（保持可重试）。
+bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
+                                   const uint32_t mesh_vertex_base, const uint32_t mesh_vertex_count,
+                                   const uint32_t mesh_triangle_base, const uint32_t mesh_triangle_count)
+{
+    if (!pool || !meshlet_data.HasClusterDag())
+        return true;   // 无 DAG：不是失败，也不需要上传
+
+    const ClusterGeometryData &src = meshlet_data.clusters;
+    if (!src.IsValid())
+    {
+        GLogError("[Geometry] Cluster DAG 数据不合法，拒绝上传：%s", geometry_name.c_str());
+        return false;
+    }
+
+    const uint32_t count = static_cast<uint32_t>(src.metas.GetCount());
+    const uint32_t group_count = static_cast<uint32_t>(src.groups.GetCount());
+    const uint32_t member_count = static_cast<uint32_t>(src.members.GetCount());
+    const uint32_t leaf_count = static_cast<uint32_t>(src.leaf_ids.GetCount());
+
+    // 失败回滚必须按**本次已申请到**的区间释放：cluster_count 等成员只在成功后赋值，
+    // 用它们判断会漏掉「申请到一半、后面失败」的情况（池行泄漏 ⇒ 下次重试容量不足）。
+    const auto rollback = [&]()
+    {
+        if (cluster_meta_offset != ActiveRowPool::InvalidRowID)
+            pool->ReleaseRowRange(GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, count);
+        if (cluster_descriptor_offset != ActiveRowPool::InvalidRowID)
+            pool->ReleaseRowRange(GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, count);
+        if (cluster_bounds_offset != ActiveRowPool::InvalidRowID)
+            pool->ReleaseRowRange(GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, count);
+        if (cluster_group_offset != ActiveRowPool::InvalidRowID)
+            pool->ReleaseRowRange(GlobalSSBOType::ClusterGroupPool, cluster_group_offset, group_count);
+        if (cluster_member_offset != ActiveRowPool::InvalidRowID)
+            pool->ReleaseRowRange(GlobalSSBOType::ClusterMemberPool, cluster_member_offset, member_count);
+        if (cluster_leaf_id_offset != ActiveRowPool::InvalidRowID)
+            pool->ReleaseRowRange(GlobalSSBOType::ClusterLeafIdPool, cluster_leaf_id_offset, leaf_count);
+
+        cluster_meta_offset = 0;
+        cluster_descriptor_offset = 0;
+        cluster_bounds_offset = 0;
+        cluster_group_offset = 0;
+        cluster_member_offset = 0;
+        cluster_leaf_id_offset = 0;
+    };
+
+    cluster_meta_offset = pool->AcquireRowRange(GlobalSSBOType::ClusterMetaPool, count);
+    cluster_descriptor_offset =
+        cluster_meta_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        : pool->AcquireRowRange(GlobalSSBOType::ClusterDescriptorPool, count);
+    cluster_bounds_offset =
+        cluster_descriptor_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        : pool->AcquireRowRange(GlobalSSBOType::ClusterBoundsPool, count);
+    cluster_group_offset =
+        cluster_bounds_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        : pool->AcquireRowRange(GlobalSSBOType::ClusterGroupPool, group_count);
+    cluster_member_offset =
+        cluster_group_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        : pool->AcquireRowRange(GlobalSSBOType::ClusterMemberPool, member_count);
+    cluster_leaf_id_offset =
+        cluster_member_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        : pool->AcquireRowRange(GlobalSSBOType::ClusterLeafIdPool, leaf_count);
+
+    if (cluster_meta_offset == ActiveRowPool::InvalidRowID
+        || cluster_descriptor_offset == ActiveRowPool::InvalidRowID
+        || cluster_bounds_offset == ActiveRowPool::InvalidRowID
+        || cluster_group_offset == ActiveRowPool::InvalidRowID
+        || cluster_member_offset == ActiveRowPool::InvalidRowID
+        || cluster_leaf_id_offset == ActiveRowPool::InvalidRowID)
+    {
+        rollback();
+        GLogError("[Geometry] Cluster 池容量不足（cluster=%u group=%u member=%u leaf=%u）：%s",
+                  count, group_count, member_count, leaf_count, geometry_name.c_str());
+        return false;
+    }
+
+    // 全量描述符：与加载期 clusters.descriptors 同序同长，只把三个偏移换成池内全局偏移。
+    // 变换与两条自证在 BuildClusterUploadDescriptors（纯函数，有单测）；这里只负责申请/写/回读。
+    hgl::ValueArray<ssbo::MeshletDescriptorRow> rows;
+    const ClusterUploadRowsResult built = BuildClusterUploadDescriptors(
+        src, mesh_vertex_base, mesh_vertex_count, mesh_triangle_base, mesh_triangle_count,
+        cluster_bounds_offset, rows);
+    if (!built.ok)
+    {
+        rollback();
+        GLogError("[Geometry] Cluster 全量描述符生成失败（%s）：%s",
+                  built.error ? built.error : "unknown", geometry_name.c_str());
+        return false;
+    }
+
+    const bool written = pool->WriteRowRange(GlobalSSBOType::ClusterMetaPool, cluster_meta_offset,
+                               src.metas.GetData(), count)
+        && pool->WriteRowRange(GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset,
+                               rows.GetData(), count)
+        && pool->WriteRowRange(GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset,
+                               src.bounds.GetData(), count)
+        && pool->WriteRowRange(GlobalSSBOType::ClusterGroupPool, cluster_group_offset,
+                               src.groups.GetData(), group_count)
+        && pool->WriteRowRange(GlobalSSBOType::ClusterMemberPool, cluster_member_offset,
+                               src.members.GetData(), member_count)
+        && pool->WriteRowRange(GlobalSSBOType::ClusterLeafIdPool, cluster_leaf_id_offset,
+                               src.leaf_ids.GetData(), leaf_count);
+
+    if (!written)
+    {
+        rollback();
+        GLogError("[Geometry] Cluster 表上传失败：%s", geometry_name.c_str());
+        return false;
+    }
+
+    // 回读对拍（逐字段，不是只比长度）：池里必须是刚写进去的那张表。
+    // 顺带把叶下标表钉住「升序 + 全部 < cluster_count」，C2/C3 依赖这个顺序做发布。
+    bool verified = true;
+    const auto *back_meta =
+        static_cast<const ssbo::ClusterMetaRow *>(pool->GetPool(GlobalSSBOType::ClusterMetaPool)->RowCPU(cluster_meta_offset));
+    const auto *back_desc =
+        static_cast<const ssbo::MeshletDescriptorRow *>(pool->GetPool(GlobalSSBOType::ClusterDescriptorPool)->RowCPU(cluster_descriptor_offset));
+    const auto *back_bounds =
+        static_cast<const ssbo::MeshletBoundsRow *>(pool->GetPool(GlobalSSBOType::ClusterBoundsPool)->RowCPU(cluster_bounds_offset));
+    const auto *back_groups =
+        static_cast<const ssbo::ClusterGroupRow *>(pool->GetPool(GlobalSSBOType::ClusterGroupPool)->RowCPU(cluster_group_offset));
+    const auto *back_members =
+        static_cast<const ssbo::ClusterMemberRow *>(pool->GetPool(GlobalSSBOType::ClusterMemberPool)->RowCPU(cluster_member_offset));
+    const auto *back_leaf =
+        static_cast<const ssbo::ClusterMemberRow *>(pool->GetPool(GlobalSSBOType::ClusterLeafIdPool)->RowCPU(cluster_leaf_id_offset));
+
+    if (!back_meta || !back_desc || !back_bounds || !back_groups || !back_members || !back_leaf)
+        verified = false;
+
+    for (uint32_t c = 0; verified && c < count; ++c)
+        verified = memcmp(&back_meta[c], &src.metas[int(c)], sizeof(ssbo::ClusterMetaRow)) == 0
+            && memcmp(&back_desc[c], &rows[int(c)], sizeof(ssbo::MeshletDescriptorRow)) == 0
+            && memcmp(&back_bounds[c], &src.bounds[int(c)], sizeof(ssbo::MeshletBoundsRow)) == 0;
+    for (uint32_t g = 0; verified && g < group_count; ++g)
+        verified = memcmp(&back_groups[g], &src.groups[int(g)], sizeof(ssbo::ClusterGroupRow)) == 0;
+    for (uint32_t m = 0; verified && m < member_count; ++m)
+        verified = back_members[m].cluster_index == src.members[int(m)].cluster_index;
+    for (uint32_t k = 0; verified && k < leaf_count; ++k)
+        verified = back_leaf[k].cluster_index == src.leaf_ids[int(k)].cluster_index
+            && src.leaf_ids[int(k)].cluster_index < count
+            && (k == 0 || src.leaf_ids[int(k - 1)].cluster_index < src.leaf_ids[int(k)].cluster_index);
+
+    if (!verified)
+    {
+        rollback();
+        GLogError("[Geometry] Cluster 表回读对拍失败（已回滚）：%s", geometry_name.c_str());
+        return false;
+    }
+
+    cluster_count = count;
+    cluster_group_count = group_count;
+    cluster_member_count = member_count;
+    cluster_leaf_count = leaf_count;
+
+    GLogInfo("[Geometry] Cluster 全量表已上传：%s（cluster=%u group=%u member=%u leaf=%u，行号=稳定 cluster ID）",
+             geometry_name.c_str(), count, group_count, member_count, leaf_count);
     return true;
 }
 
@@ -341,6 +536,23 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
                 mesh_draw_params_pool = nullptr;
             }
             GLogError("[Geometry] Meshlet pool upload failed: %s", geometry_name.c_str());
+            return false;
+        }
+
+        // 阶段 C1：全量 cluster 表（行号 = 稳定 cluster ID）。放在四个池数组回收之前：
+        // 失败时要能整体回滚并让调用方重试（CPU 侧数据仍在）。
+        if (!UploadClusterTables(pool, vertex_offset, vertex_count, triangle_offset, triangle_count))
+        {
+            pool->ReleaseRowRange(GlobalSSBOType::MeshletDescriptorPool, descriptor_offset, descriptor_count);
+            pool->ReleaseRowRange(GlobalSSBOType::MeshletBoundsPool, bounds_offset, descriptor_count);
+            pool->ReleaseRowRange(GlobalSSBOType::MeshletVertexPool, vertex_offset, vertex_count);
+            pool->ReleaseRowRange(GlobalSSBOType::MeshletTrianglePool, triangle_offset, triangle_count);
+            if (acquired_geometry_id)
+            {
+                pool->ReleaseID(GlobalSSBOType::MeshDrawParams, geometry_id);
+                geometry_id = 0;
+                mesh_draw_params_pool = nullptr;
+            }
             return false;
         }
 

@@ -205,6 +205,7 @@ set(SG_GEO_CORE_FILES   ${SG_INCLUDE_PATH}/geo/VKGeometry.h
                         ${SG_INCLUDE_PATH}/geo/Wall.h
                         geo/VKGeometry.cpp
                         geo/MeshletGeometryData.cpp
+                        geo/ClusterUploadRows.cpp
                         geo/VertexDataManager.cpp
                         geo/VKGeometryData.cpp
                         geo/AttributeCompatibilityRegistry.cpp

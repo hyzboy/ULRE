@@ -286,6 +286,17 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | **边界链加固按需开关** | 新增 `--lod-boundary-lock=edges\|triangles`（默认 `edges`，= 现状不变）+ GUI「边界链加固: 连三角形角点也锁」。`triangles` 把凡含被锁边的三角形三个角点全锁 ⇒ 被锁边每层由构造成立。实测代价：160×160 网格 `tri_lowest 160→386`、`locked 136→256`、`levels 5→4`，`Roof_RoundTiles_8x14` mesh#1 `3152→4149`、`clusters 128→108`，故不默认开启；真实资产报 `bmiss>0` 时作为首选补救（优于 `warn`，保住不变量）。`verify_meshlets.py` 新增 `lod_boundary_lock_triangles`（锁得更多、`bopen` 不变、`bmiss=0`、`tri_lowest` 不减）与 `lod_bad_boundary_lock`（非法取值被拒） |
 | **bmiss 基线实测** | 默认 `edges` 模式下 `grid`/`torus`/`seam_grid`/`Roof_RoundTiles_8x14`/`Roof_Tower_RoundTiles`/`Wall_Plaster_Door_Flat`/`Prop_Wagon` 全部 `bmiss=0`（此前误把 `bchain`(=覆盖到的组数) 读成失败数） |
 
+### 0.12c 阶段 C1 完成记录（2026-12-02）
+
+| 项 | 结果 |
+|---|---|
+| 六个 cluster 池 | `ClusterMetaPool` / `ClusterDescriptorPool` / `ClusterBoundsPool` / `ClusterGroupPool` / `ClusterMemberPool` / `ClusterLeafIdPool`，行号 = 稳定 cluster/group ID；地址进 `GlobalAddresses::addr_cluster_*`（设备级全局，已登记 `kAddressOwnershipTable`）；单槽步长 128 → 192（结构 168B） |
+| 上传与自证 | `VKGeometry::UploadClusterTables`：纯变换 `BuildClusterUploadDescriptors`（`bounds_index != 行号` 与区间越界两条硬拒）→ 六表整段写 → **回读 `memcmp` 逐字段对拍** + 叶下标升序；任一失败即回滚六区间并返回 false，CPU 数组不回收 ⇒ 可重试 |
+| 单测 | 新增 `TestClusterUploadRows`（9 断言：正例重映射、bounds_index 错位、顶点越界、三角形越界、空表） |
+| 无回归证据 | 三例 GUI 自检判据帧摘要不变：`HDHSELF 0x93FE048E22AEAFB8`、`FHFSELF 0x64581532AE1A0E6B`、`CBSELF 0x0C85065FA52E007D`；FlightHelmet 六个 GeometryBlob 各打一条「Cluster 全量表已上传」 |
+| 代码生成 | `buffer_gen.py` 之前就因 `ClusterMetaRow/ClusterGroupRow/ClusterMemberRow/ClusterWorkItem` 未登记而**整体报错**；本次一并登记（含 C2 的 `ClusterWorkItem` 行镜像），生成 4 个新 GLSL 行文件 |
+| shader 门 | `S.global-addresses-field-ownership` 补登记（曾失败）；`DH.domain-backend-equivalence` 的 10 个 golden 只差 `spv_bytes`（结构增大 48B ⇒ 每个 shader +476B），已按 `.actual` 更新该行。**仍红（与本轮无关，属 cull-diagnostic 工作线）**：`W.world-addresses-field-ownership`（`addr_cull_diagnostic` 未登记）、`PM.compute-release-cache`（反射 push-constant 120 vs `CullPushConstants` 128） |
+
 **② 收尾决策（一次性，改约 300 条 manifest 条目）**
 
 | 序 | 项 | 待定 |
@@ -297,7 +308,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 
 | 序 | 项 | 前置 | 完成判据 |
 |---|---|---|---|
-| C1 | 全量 cluster 描述符上传 | R3 的 `ClusterGeometryData::descriptors` 已保留全量表 | 上传表与加载期 `descriptors` 逐字段一致；失败可重试；不产生第二份不一致几何池 |
+| C1 | ~~全量 cluster 描述符上传~~ **已完成** | 见下 | 上传表与加载期 `descriptors` 逐字段一致（回读 `memcmp`）；失败回滚且 CPU 数组不回收 ⇒ 可重试；`ClusterDescriptorPool` 指向同一段顶点/三角形池 ⇒ 无第二份几何池 |
 | C2 | 冻结 `ClusterWorkItem` / Selected / Visible ABI | C1 | 每项带实例引用 + 明确 descriptor/cluster ID；单测钉住布局与语义 |
 | C3 | compute 参考 cut（相机） | C1 + C2 + R1.3 oracle | 与 CPU 合法替代 oracle 在选择集合上**逐 ID 相等**（contract §6.18）；相机远/近两点 `far.tri <= near.tri` |
 | C4 | 与 §6.23 阈值集合对拍 | C3 | 统一阈值下 `flips == 0`、无空洞、无重复；`T=error_used` 时与 `tri_budget` 一致 |

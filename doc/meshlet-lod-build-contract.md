@@ -254,6 +254,34 @@ struct ClusterGroupRow  // 48 字节
 * 含 `cluster_header` 段的文件一律不走 `GeometryLoader` 的显存 DMA 快路径（与旧 `meshlet*` 段同处理），
   因为池偏移需要重定位且 DAG 需要 CPU 侧校验。
 
+### 4.2 阶段 C1：全量表已上传（2026-12-02）
+
+`VKGeometry::UploadClusterTables` 在四个 meshlet 池申请成功之后、`ClearAndDeallocate()` 之前
+把 `clusters` 的六张表整段上传。**行号 = 稳定 cluster / group ID**（不是发布行号），
+因此 C2/C3 的 cut 可以按 ID 直接寻址，不需要任何反查表。
+
+| 池（`GlobalSSBOType`） | 行类型 / 宽度 | 行数 | 默认容量 | 内容 |
+|---|---|---|---|---|
+| `ClusterMetaPool` | `ClusterMetaRow` / 16B | cluster 数 | 262144 | `owner_group` / `refined_group` / `depth+flags` |
+| `ClusterDescriptorPool` | `MeshletDescriptorRow` / 16B | cluster 数 | 262144 | **全部** cluster 的可绘制描述符（行号 = cluster ID） |
+| `ClusterBoundsPool` | `MeshletBoundsRow` / 32B | cluster 数 | 262144 | **全部** cluster 的可见性 bounds（含累计误差） |
+| `ClusterGroupPool` | `ClusterGroupRow` / 48B | group 数 | 65536 | 误差球 + 成员段（cut 判定真源） |
+| `ClusterMemberPool` | `ClusterMemberRow` / 4B | member 总数 | 1048576 | group 成员 cluster 下标 |
+| `ClusterLeafIdPool` | `ClusterMemberRow` / 4B | 叶数 | 262144 | 叶 cluster 下标（升序，发布集合真源） |
+
+* **不产生第二份几何池**：`ClusterDescriptorPool` 行里的 `vertex_offset` / `triangle_offset`
+  指向本次申请的同一段 `MeshletVertexPool` / `MeshletTrianglePool` 数据，只是基址不同；
+  `bounds_index` 换成 `ClusterBoundsPool` 行号（加载期 `bounds_index == cluster ID`，有自证）。
+* 纯变换与两条硬拒在 `inc/hgl/graph/geo/ClusterUploadRows.h::BuildClusterUploadDescriptors`
+  （`bounds_index != 行号` ⇒ 拒；顶点/三角形区间越出本次申请的池区间 ⇒ 拒），
+  由 `TestClusterUploadRows` 钉住正例 + 三个反例 + 空表。
+* 上传后立刻**回读逐字段对拍**（`memcmp` 六张表 + 叶下标升序且 `< cluster 数`），
+  任一不一致即 `ReleaseClusterTables` 回滚并返回 false；失败路径不回收 CPU 侧数组 ⇒ 可重试。
+* 地址进 `GlobalAddresses::addr_cluster_*`（归为**设备级全局**，已登记进
+  `kAddressOwnershipTable`）；单槽步长因此 128 → 192（结构 168B）。
+* 阶段 B 的发布策略（§4.1）不变：`MeshletGeometryData::descriptors/bounds` 仍是叶集，
+  绘制与剔除仍读那两个池 ⇒ 三例 GUI 自检的判据帧摘要逐字节不变（实测见 §0.12a）。
+
 ---
 
 ## 5. 参数块（A4）

@@ -92,6 +92,26 @@ protected:
     uint32_t meshlet_vertex_count = 0;
     uint32_t meshlet_triangle_count = 0;
 
+    // 阶段 C1：Cluster DAG 全量表的池区间。行号 = 稳定 cluster / group ID（不是发布行号），
+    // 因此 C2/C3 的 cut 可以按 ID 直接寻址；全 0 = 无 DAG 或未上传。
+    uint32_t cluster_meta_offset = 0;
+    uint32_t cluster_descriptor_offset = 0;
+    uint32_t cluster_bounds_offset = 0;
+    uint32_t cluster_group_offset = 0;
+    uint32_t cluster_member_offset = 0;
+    uint32_t cluster_leaf_id_offset = 0;
+    uint32_t cluster_count = 0;
+    uint32_t cluster_group_count = 0;
+    uint32_t cluster_member_count = 0;
+    uint32_t cluster_leaf_count = 0;
+
+    /// C1 上传：把 clusters 的六张全量表写进池并自证（失败自动回滚，可重试）。
+    /// mesh_vertex_base / mesh_triangle_base = 本次已申请的 Meshlet 顶点/三角形池基址。
+    bool UploadClusterTables(GlobalSSBOBufferRegistry *pool,
+                             uint32_t mesh_vertex_base, uint32_t mesh_vertex_count,
+                             uint32_t mesh_triangle_base, uint32_t mesh_triangle_count);
+    void ReleaseClusterTables(GlobalSSBOBufferRegistry *pool);
+
 public:
 
     /// 刷新 GeometryAABB 行（一号双表的 AABB 行**唯一写入口**）：从当前包围体生成 AABB 行。
@@ -107,6 +127,14 @@ public:
     bool                HasClusterDag() const { return meshlet_data.HasClusterDag(); }
     /// DAG 全量数据；上传后依然存在（上传只回收四个池数组）。
     const ClusterGeometryData &GetClusterData() const { return meshlet_data.clusters; }
+
+    /// C1：全量表已上传到 GPU（行号 = 稳定 cluster ID）。
+    bool                HasClusterGpuTables() const { return cluster_count != 0; }
+    uint32_t            GetClusterDescriptorOffset() const { return cluster_descriptor_offset; }
+    uint32_t            GetClusterBoundsOffset() const { return cluster_bounds_offset; }
+    uint32_t            GetClusterCount() const { return cluster_count; }
+    uint32_t            GetClusterGroupCount() const { return cluster_group_count; }
+    uint32_t            GetClusterLeafCount() const { return cluster_leaf_count; }
     const GlobalSSBOBufferRegistry *GetMeshDrawParamsRegistry() const { return mesh_draw_params_pool; }
     void                SetGeometryID(uint32_t id) { geometry_id = id; }
 
