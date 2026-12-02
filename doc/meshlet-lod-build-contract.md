@@ -350,6 +350,11 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
 18. `ClusterLodOracle` 以 design §8.1/§8.2 公式（透视距离 `d = max(dist(center, cam) - r_world, near)`，
     正交去掉距离分母；`abs(proj[1][1]) * viewport_h / 2`；相机位于误差球内或球穿越近平面时保守细化）把屏幕像素阈值换算为局部误差阈值，
     全量扫描 cluster 得出选择集，作为阶段 D GPU 选择的正确性基准。
+    **合法性判定用「合法替代」，不用包围球猜父（R1.3）**：从完整叶集合出发，按深度由细到粗，
+    对 `needs_finer[g] == 0` 且 `M(g)` 全部仍活动的组执行原子替代（移除 `M(g)`、加入 `R(g)`）；
+    `R(g)` 为空时替代即空洞（直接报错）；成员不全活动说明切面在更细处穿过，跳过该组。
+    最终活动集必须与 §17 逐 cluster 选择规则**逐 ID 相等**，否则记 `mism`；同一 cluster 被重复加入记 `dup`。
+    球体只用于可见性与误差投影，不再参与父归属推断。
 19. 离线预裁剪一致性：以 `T = lod_error`（自动时 `FLT_MAX*0.5`）做 §17 全量扫描，
     必有 `tri_cut == tri_lowest`（等于全部 terminal 组的三角形数），且 `dropped_groups/dropped_clusters` 与被丢弃的组一致。
     > 阈值本身不写入文件（§3.1 无该字段），因此该规则在 `BuildClusterDag` 末尾以 `stats.error_used`
@@ -371,11 +376,9 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
     * `T == FLT_MAX*0.5` 时 `tri == tri_lowest`（§6.19 的 oracle 侧复核）；
     * `T == error_used` 时 `tri == stats.tri_budget`（与构建器的平铺扫描互验，独立实现）；
     * 相机 far/near 两点（`rmax*100` / `rmax*0.05`，像素阈值 1 / 1e6）下同样合法，且 `far.tri <= near.tri`；
-    * cluster 归属恢复（文件未记录「谁生产了谁」，只以球包含近似）用 `0.5*edge` 紧致偏置 + 中心距 tiebreak；
-      计数取**最大覆盖**（宁可报重复也不误报空洞）。多球命中计入 `amb`、零命中回退计入 `nop`，二者仅诊断。
-      > 「重复」判定沿**祖先链累加覆盖数**（`cov = Σ 各层命中数`，`cov > 1` 记 `duplicate_leaves`），
-      > 而不是「本层是否命中」的布尔量；用布尔量会让 `duplicate_leaves` 恒为 0（死代码），
-      > 空洞与重复同时失去检出能力。`amb` 因此只是**归属歧义**的观测值，不等于重复。
+    * 合法性由 §6.18 的**合法替代**判定：最终活动集与 flat 选择规则必须逐 ID 相等（`mism == 0`），
+      且没有把组替换成空集（`hole_leaves == 0`）或重复加入同一 cluster（`dup == 0`）。
+      包围球**不参与**父归属推断（R1.3）；结构性无法判断的「粗输出本就不完整」由 R1.4 的几何覆盖回归负责。
 
 ---
 
@@ -390,14 +393,14 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
 [ClusterLOD] mesh#<i> levels=<n> clusters=<n> leaf=<n> groups=<n> terminal=<n> dropped=<g>/<c> dil=<n>
   tri_leaf=<n> tri_lowest=<n> tri_cut=<n> ext=<f> thr=<f|auto> derr=<e0/e1/...>
   err_max=<f> err_mean=<f> attr=<used>/<total> comp=<n> target=ok|miss note=ok|leafonly|target_over|attr_partial
-oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> flips=<n> amb=<n> nop=<n> budget=ok|skip mode=auto|explicit
+oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> flips=<n> dup=<n> mism=<n> budget=ok|skip mode=auto|explicit
 ```
 
 - `levels` = `max(group.depth)+1`；`dropped=<组>/<cluster>` 为离线裁剪（`lod_error` / `lod_depth`）丢弃量。
 - `dil` = 为满足 §6.13 而膨胀误差球的组数（保守方向，仅使 runtime 更早细化）。
 - `oracle[...]` 行是 §6.22/§6.23 的 CPU 全量扫描自检结果：`<n>thr` 为阈值数，`sel<=` 是任一阈值下最多选中的 leaf cluster 数
   （上界，实际更少），`far/near` 是远/近相机点的选择集与 leaf 数之比，`flips` 是相机模式下的单调性修补数（统一阈值恒为 0），
-  `amb`/`nop` 是 cluster 归属恢复的多命中/零命中计数（仅诊断，见 §6.23），`budget=ok` 表示 `T=thr` 的 cut 与构建器 `tri_cut` 一致
+  `dup`/`mism` 是合法替代自检的重复替代数与「替代集 ≠ 选择规则」的 cluster 数（见 §6.18），`budget=ok` 表示 `T=thr` 的 cut 与构建器 `tri_cut` 一致
   （无源索引时降级为 `skip`），`mode` 对应 `thr=auto|<f>`。任一项不合法都会使转换失败，不会打印出 `oracle` 行。
 - `tri_leaf` 必等于源三角形数（§6.20 的覆盖自检）；`tri_lowest` = 全部 terminal 组的三角形数；`tri_cut` = 按 `thr` 全量扫描的选择集大小，裁剪后必有 `tri_cut == tri_lowest`。
 - `ext` = 源几何局部 AABB 对角线长度，用于把 `lod_error` 读成相对尺寸；`thr=auto` 表示未做离线裁剪（§5）。
@@ -422,8 +425,8 @@ DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lo
 
 | 资产 | 网格数 | 每网格 levels | `tri_leaf` 合计 | `tri_lowest` 合计 | 最粗层压缩比 | `dil` 合计 | oracle |
 |---|---|---|---|---|---|---|---|
-| FlightHelmet | 6 | 3–6 | 94,722 | 9,639 | 9.8× | 1 | 全部 `flips=0 nop=0 budget=ok` |
-| Chess/ABeautifulGame | 15 | 4–5 | 573,952 | 162,240 | 3.5× | 12 | 全部 `flips=0 nop=0 budget=ok` |
+| FlightHelmet | 6 | 3–6 | 94,722 | 9,639 | 9.8× | 1 | 全部 `flips=0 dup=0 mism=0 budget=ok` |
+| Chess/ABeautifulGame | 15 | 4–5 | 573,952 | 162,240 | 3.5× | 12 | 全部 `flips=0 dup=0 mism=0 budget=ok` |
 
 > `MedievalVillage` 目录只有已转换的 `.geometry`（无 gltf 源），无法在本阶段重转换（见 B10 说明）。
 
