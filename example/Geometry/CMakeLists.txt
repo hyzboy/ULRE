@@ -12,3 +12,4 @@ CreateProject(SimpleLineRender                  SimpleLineRender.cpp)
 
 add_subdirectory(LoadGeometry)
 add_subdirectory(LoadModel)
+add_subdirectory(ClusterCutProbe)
