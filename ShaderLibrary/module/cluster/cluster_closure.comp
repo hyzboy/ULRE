@@ -1,0 +1,85 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : enable
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 阶段 C3-2 第 2 趟：沿消费边向**粗侧**的单调闭包（contract §4.2e、§4.2f）。
+//
+// 相机逐组判定可能破坏链上单调性（细层要细化而粗层没要），生成 cut 前必须补真：
+//   nf[refined_group] == 1 ∧ nf[owner_group] == 0  ⇒  nf[owner_group] = 1
+//
+// **C 阶段是单线程闭包**：一个 work item 一个 invocation，在该 item 的 cluster 段上重复扫描
+// 直到一轮无变化。闭包算子单调且只增不减 ⇒ 最小不动点唯一（§4.2e），因此本核与 CPU 侧
+// 「顺序无关的工作表法」虽实现不同、结果必须逐位一致，diag[0] 与 CPU closure_flips 相等。
+// 阶段 D 用自顶向下的层次遍历替换本核，届时须另行对拍确认能否省掉闭包。
+//
+// 终止性：每成功一轮至少补真一个组，补真总数 ≤ group_count ⇒ 最多 group_count 轮收敛；
+// 仍未收敛说明数据成环，计入 diag[2] 而不是死循环。
+// ─────────────────────────────────────────────────────────────────────────────
+
+layout(local_size_x=1, local_size_y=1, local_size_z=1) in;
+
+#include "module/descriptor/ssbo/cluster_meta_row.glsl"
+#include "module/descriptor/ssbo/cluster_work_item.glsl"
+#include "module/cluster/cluster_cut_common.glsl"
+
+void main()
+{
+    const uint wi_index = gl_GlobalInvocationID.x;
+
+    if (wi_index >= pc.work_item_count)
+        return;
+
+    const ClusterWorkItemData wi = ClusterWorkItemBufferRef(pc.addr_work_item).rows[wi_index];
+
+    ClusterNfRef   nf   = ClusterNfRef(pc.addr_nf);
+    ClusterDiagRef diag = ClusterDiagRef(pc.addr_diag);
+    ClusterMetaBufferRef metas = ClusterMetaBufferRef(pc.addr_meta);
+
+    if (wi.group_count > pc.nf_stride)
+    {
+        atomicAdd(diag.values[2], 1u);
+        return;
+    }
+
+    const uint base  = ClusterNfBase(wi_index);
+    uint       flips = 0u;
+    bool       changed = true;
+
+    for (uint pass = 0u; pass < wi.group_count && changed; ++pass)
+    {
+        changed = false;
+
+        for (uint i = 0u; i < wi.cluster_count; ++i)
+        {
+            const ClusterMetaData meta = metas.rows[wi.cluster_first + i];
+
+            const uint refined = meta.refined_group;
+            if (refined == kClusterGroupNone)
+                continue;                                   // 叶子组没有消费边
+            if (refined >= wi.group_count || meta.owner_group >= wi.group_count)
+            {
+                atomicAdd(diag.values[2], 1u);               // 组号越界 = 数据非法
+                continue;
+            }
+            if (nf.values[base + refined] == 0u)
+                continue;                                   // 细层不需要更细
+            if (nf.values[base + meta.owner_group] != 0u)
+                continue;                                   // 粗层已补真
+
+            nf.values[base + meta.owner_group] = 1u;
+            ++flips;
+            changed = true;
+        }
+
+        // 单 invocation 内的读写序：跨轮必须看到上一轮的写入
+        memoryBarrier();
+    }
+
+    if (changed)
+        atomicAdd(diag.values[2], 1u);                      // 未收敛（成环）
+
+    atomicAdd(diag.values[0], flips);
+}

@@ -23,6 +23,10 @@ namespace hgl::graph
 * `module/cluster/cluster_cut.comp`（与 CPU 侧 `BuildClusterReferenceCut` 同规则），
 * 回读 Selected 集，再用 `CompareClusterCutSets` 与 CPU 参考 cut **逐 ID 对拍**。
 *
+* `RunCamera()`（C3-2，contract §4.2f）多跑两趟：`cluster_group_nf.comp` 逐组判定 +
+* `cluster_closure.comp` 单调闭包，然后让 cut 核改读 NF 表；与 CPU 侧
+* `BuildClusterCameraCut` 逐 ID 对拍，并核对 GPU 闭包次数与 CPU `closure_flips` 相等。
+*
 * 不做什么：不进世界状态、不写 GlobalSSBO 池、不改任何绘制路径 —— 缓冲是探针私有的，
 * 用完即销毁，因此跑与不跑对画面零影响（这一点由示例的判据帧摘要守住）。
 */
@@ -53,6 +57,17 @@ namespace hgl::ecs
         uint32_t hole_leaves = 0;
         uint32_t duplicate_leaves = 0;
         uint32_t substitute_mismatches = 0;
+
+        // C3-2（contract §4.2f）：相机模式专有；统一阈值模式下保持默认值
+        bool camera_mode = false;
+        uint32_t gpu_closure_flips = 0;   ///< diag[0]，必须 == closure_flips
+        uint32_t gpu_diag_illegal = 0;    ///< diag[1] + diag[2]，必须为 0
+        /// 最小判定余量 `|pixel-thr| / max(|pixel|,|thr|,1)`；< kMinDecisionMargin 时两侧结果不可比
+        double decision_margin = 1.0;
+        uint32_t margin_group = 0xFFFFFFFFu;
+
+        /// GPU(float) 与 CPU(double) 判定可比性门槛（§4.2f：低于它不许当对拍用例）
+        static constexpr double kMinDecisionMargin = 1.0e-4;
     };
 
     class ClusterCutProbe
@@ -70,14 +85,35 @@ namespace hgl::ecs
 
         bool IsReady() const { return pipeline_ != nullptr; }
 
-        /// 跑一次 cut 并对拍。`work_item` 的 `descriptor_first` 必须是**探针本地口径**（见实现）。
+        /// 跑一次统一阈值 cut 并对拍。`work_item` 的 `descriptor_first` 必须是**探针本地口径**（见实现）。
         bool Run(const graph::ClusterGeometryData &clusters,
                  const graph::ssbo::ClusterWorkItem &work_item,
                  float threshold,
                  ClusterCutProbeResult &result);
 
+        /// 跑一次相机 cut（NF → 闭包 → cut 三趟）并与 CPU 参考 cut 逐 ID 对拍（§4.2f）。
+        /// 探针按 `camera` 覆写 work item 副本的 `view_error_scale` 与 `Ortho` 位，调用方无需预填；
+        /// CPU oracle 使用与 GPU **同一口径**的量化后参数（float 化的 eye/scale/near/thr 与定点 px），
+        /// 两侧只剩 float/double 求值差异，由 `decision_margin` 门槛把关。
+        bool RunCamera(const graph::ClusterGeometryData &clusters,
+                       const graph::ssbo::ClusterWorkItem &work_item,
+                       const graph::ClusterCameraParams &camera,
+                       ClusterCutProbeResult &result);
+
     private:
+        /// 共用的「上传 → 派发 → 回读 → 对拍」段；`camera_mode` 决定是否先跑 NF 与闭包两趟。
+        bool RunGpu(const graph::ClusterGeometryData &clusters,
+                    const graph::ssbo::ClusterWorkItem &work_item,
+                    uint32_t capacity,
+                    const hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &ref_rows,
+                    bool camera_mode,
+                    float threshold,
+                    const graph::ClusterCameraParams *camera,
+                    ClusterCutProbeResult &result);
+
         graph::GraphicsContext *context_ = nullptr;
-        graph::ComputePipeline *pipeline_ = nullptr;
+        graph::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
+        graph::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
+        graph::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp
     };
 }//namespace hgl::ecs

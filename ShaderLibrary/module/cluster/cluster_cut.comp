@@ -5,13 +5,18 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 阶段 C3b：Cluster DAG 的参考 cut（compute）。
+// 阶段 C3b/C3-2：Cluster DAG 的参考 cut（compute）。
 //
-// 与 CPU 侧 `hgl::graph::BuildClusterReferenceCut` **同一规则**（contract §4）：
-//   selected(x) ⇔ groups[owner_group(x)].error > T
-//                 ∧ (refined_group(x) == none ∨ groups[refined_group(x)].error <= T)
+// mode_flags.bit0 == 0（统一阈值，C3b-2 冻结基线）与 CPU 侧
+// `hgl::graph::BuildClusterReferenceCut` **同一规则**（contract §4）：
+//   selected(x) ⇔ groups[wi.group_first + owner_group(x)].error > T
+//                 ∧ (refined_group(x) == none ∨ groups[... + refined_group(x)].error <= T)
 //
-// 判据（contract §4.2c）：本 kernel 的选中集合必须与 CPU 参考 cut
+// mode_flags.bit0 == 1（C3-2 相机）把「error > T」换成第 1、2 趟算好的 `nf`（§4.2e/§4.2f）：
+//   selected(x) ⇔ nf[owner] ∧ (refined == none ∨ ¬nf[refined])
+// 其余（占位、容量、溢出、行内容）两条路径完全共用。
+//
+// 判据（contract §4.2c、§4.2f）：本 kernel 的选中集合必须与 CPU 参考 cut
 // **逐 ID 相等**（`CompareClusterCutSets`）。GPU 侧用 atomicAdd 追加，顺序天然不稳定，
 // 因此对拍只看集合、不看顺序。
 //
@@ -19,7 +24,8 @@
 //   ClusterMetaRow / ClusterGroupRow / ClusterDescriptorRow /
 //   ClusterWorkItem / ClusterSelectedRow / ClusterSelectionHeader
 //
-// 一个 invocation 判一个 cluster（local_size_x=64，dispatch = ceil(cluster_count/64)）。
+// 一个 invocation 判一个 cluster（local_size_x=64）；work item 行号 = gl_GlobalInvocationID.y，
+// dispatch = ( ceil(cluster_count/64), work_item_count, 1 )。单 work item 时与 C3b-2 等价。
 // ─────────────────────────────────────────────────────────────────────────────
 
 layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
@@ -30,28 +36,17 @@ layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
 #include "module/descriptor/ssbo/cluster_work_item.glsl"
 #include "module/descriptor/ssbo/cluster_selected_row.glsl"
 #include "module/descriptor/ssbo/cluster_selection_header.glsl"
-
-// 与 C++ 侧 `ClusterCutPushConstants` 逐字段同序同型（u64 前置、u32 收尾，共 56B）
-layout(push_constant) uniform ClusterCutPush
-{
-    uint64_t addr_work_item;        // ClusterWorkItem 池（本 part 一行，行 0）
-    uint64_t addr_meta;             // ClusterMetaPool 基址
-    uint64_t addr_group;            // ClusterGroupPool 基址
-    uint64_t addr_descriptor;       // ClusterDescriptorPool 基址（本 kernel 暂未读，留作扩展）
-    uint64_t addr_selected;         // Selected 表（本视图）
-    uint64_t addr_header;           // ClusterSelectionHeader（本视图，单行）
-    uint threshold_bits;        // 世界误差阈值 T 的 float 位模式
-    uint selected_capacity;     // Selected 表容量
-} pc;
-
-const uint kClusterGroupNone      = 0xFFFFFFFFu;
-const uint kClusterOverflowSelect = 1u << 0;   // kClusterOverflowSelected（contract §4.2a）
+#include "module/cluster/cluster_cut_common.glsl"               // push block / NF 引用 / 常量
 
 void main()
 {
-    const uint idx = gl_GlobalInvocationID.x;
+    const uint idx      = gl_GlobalInvocationID.x;
+    const uint wi_index = gl_GlobalInvocationID.y;
 
-    ClusterWorkItemData wi = ClusterWorkItemBufferRef(pc.addr_work_item).rows[0];
+    if (wi_index >= pc.work_item_count)
+        return;
+
+    const ClusterWorkItemData wi = ClusterWorkItemBufferRef(pc.addr_work_item).rows[wi_index];
     if (idx >= wi.cluster_count)
         return;
 
@@ -61,15 +56,38 @@ void main()
     const uint cluster_idx = wi.cluster_first + idx;
     const ClusterMetaData meta = metas.rows[cluster_idx];
 
-    const float threshold = uintBitsToFloat(pc.threshold_bits);
+    bool owner_finer;
+    bool refined_finer;
 
-    // 本 cluster 所属的组还在预算外（需要更细的表示）
-    if (!(groups.rows[meta.owner_group].error_ext.x > threshold))
-        return;
+    if ((pc.mode_flags & kClusterPushModeCamera) != 0u)
+    {
+        // 相机模式：判据来自第 1 趟 NF + 第 2 趟闭包（组号是**局部**下标）
+        if (meta.owner_group >= wi.group_count)
+            return;                                   // 非法组号：NF 趟已计入 diag[2]
+        // kClusterGroupNone(0xFFFFFFFF) 是合法哨兵，必须先排除再判越界，
+        // 否则叶子 cluster 会被整批丢掉（最细档的选中集合恰好全是叶子）
+        if (meta.refined_group != kClusterGroupNone && meta.refined_group >= wi.group_count)
+            return;
 
-    // 它所要替代的那个粗层表示已在预算内（否则应继续细化）
-    if (meta.refined_group != kClusterGroupNone
-        && !(groups.rows[meta.refined_group].error_ext.x <= threshold))
+        ClusterNfRef nf = ClusterNfRef(pc.addr_nf);
+        const uint base = ClusterNfBase(wi_index);
+
+        owner_finer   = nf.values[base + meta.owner_group] != 0u;
+        refined_finer = (meta.refined_group != kClusterGroupNone)
+                        && nf.values[base + meta.refined_group] != 0u;
+    }
+    else
+    {
+        const float threshold = uintBitsToFloat(pc.threshold_bits);
+
+        // 本 cluster 所属的组还在预算外（需要更细的表示）
+        owner_finer = groups.rows[wi.group_first + meta.owner_group].error_ext.x > threshold;
+        // 它所要替代的那个粗层表示已在预算内（否则应继续细化）
+        refined_finer = (meta.refined_group != kClusterGroupNone)
+                        && !(groups.rows[wi.group_first + meta.refined_group].error_ext.x <= threshold);
+    }
+
+    if (!owner_finer || refined_finer)
         return;
 
     // 先占位再判容量：溢出时计数会超过容量，由 FinalizeClusterSelectionHeader 判定整批作废

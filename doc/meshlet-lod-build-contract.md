@@ -412,7 +412,91 @@ view_error_scale = round(|proj11| * viewport_height * 0.5 * 65536)   // 16.16 �
   GPU 读到该位才走无分母分支；`bit0` 仍是 `kClusterWorkItemFlagHasLod`。
 
 **push 常量预算**：C3b-2 是 56B（6×u64 + 2×u32）。W3 增加相机参数后不得超过 128B 的 push 上限，
-当前口径为 `56 + 12(eye) + 4 + 4 + 4 + 8 + 4 = 92B`；超出即改为 uniform buffer，不得静默截断字段。
+实际布局见 §4.2f 的表（104B）；超出即改为 uniform buffer，不得静默截断字段。
+
+### 4.2f C3-2：GPU 相机 cut 的三个核与数据面（2026-12-03，W3 判据真源）
+
+阶段 C 的 GPU 路径拆成**三个 compute 核**（同一条命令缓冲内顺序派发，核之间插
+`VkMemoryBarrier2`：`COMPUTE_SHADER` 写 → 下一核读；W6 把 barrier 与帧槽生命周期做成显式清单）：
+
+| 核 | 文件 | local_size | dispatch | 读 | 写 |
+|---|---|---|---|---|---|
+| NF | `module/cluster/cluster_group_nf.comp` | `(64,1,1)` | `(ceil(group_count/64), work_item_count, 1)` | work item、group 表、push 的相机量 | `nf` |
+| 闭包 | `module/cluster/cluster_closure.comp` | `(1,1,1)` | `(work_item_count,1,1)` | meta 表、`nf` | `nf`、`diag` |
+| cut | `module/cluster/cluster_cut.comp` | `(64,1,1)` | `(ceil(cluster_count/64), work_item_count, 1)` | work item、meta、group、`nf` | `selected`、`header` |
+
+**push block（三个核共用同一布局，104B = 8×u64 + 10×u32；`GL_EXT_scalar_block_layout`）**：
+
+| 偏移 | 字段 | 语义 |
+|---|---|---|
+| 0 | `addr_work_item` | ClusterWorkItem 池首行（行号 = `gl_GlobalInvocationID.y`） |
+| 8 | `addr_meta` | ClusterMetaPool 基址 |
+| 16 | `addr_group` | ClusterGroupPool 基址 |
+| 24 | `addr_descriptor` | ClusterDescriptorPool 基址（cut 暂未读，留作三角形统计） |
+| 32 | `addr_selected` | Selected 表 |
+| 40 | `addr_header` | ClusterSelectionHeader（单行） |
+| 48 | `addr_nf` | NF 表（`uint32` × `work_item_count * nf_stride`） |
+| 56 | `addr_diag` | 闭包诊断表（`uint32` × 4）：`[0]=closure_flips`、`[1]=invalid_balls`、`[2]=组号越界/步长不足/未收敛`、`[3]=保留（恒 0）` |
+| 64 | `threshold_bits` | float 位模式，**一字段两用**：mode0 = 世界误差阈值 T；mode1 = 目标像素误差 |
+| 68 | `selected_capacity` | Selected 表容量 |
+| 72 | `mode_flags` | bit0：0=统一阈值（冻结基线）、1=相机；bit1 及以上保留（必须为 0） |
+| 76 | `work_item_count` | 本次派发的 work item 行数 |
+| 80 | `nf_stride` | NF 表每组步长（= 本批 `max(group_count)`） |
+| 84 | `near_plane_bits` | mode1 的近裁剪面距离 |
+| 88 | `eye_x_bits` | 世界空间视点 x |
+| 92 | `eye_y_bits` | 世界空间视点 y |
+| 96 | `eye_z_bits` | 世界空间视点 z |
+| 100 | `view_scale_bits` | mode1 的 C 阶段 per-geometry 一致缩放 `s`（W5 改为逐实例 L2W 列长） |
+
+C++ 侧对应 `ClusterCutPushConstants`（`static_assert(sizeof == 104)`）。字段顺序与类型必须逐字一致，
+新增/调整字段先改本节再改两侧代码。u32 个数刻意取**偶数**：`8×u64 + 奇数个 u32` 会让 C++ 结构体
+尾部补 4B（`sizeof` 变成 112），与 `GL_EXT_scalar_block_layout` 的无填充布局不一致，因此把
+`pixel_threshold` 与 mode0 的 `threshold` 合并成同一个 `threshold_bits`（两者都是 float 位模式）。
+
+**NF 表**：`nf[wi * nf_stride + g_local]`，`g_local` 是**局部**组下标（`0 ≤ g_local < wi.group_count`），
+与 `ClusterMetaRow.owner_group / refined_group` 同一口径；值只允许 `0/1`。
+组访问一律写成 `groups.rows[wi.group_first + g_local]`（探针阶段基址为 0，W4 换成共享池非零基址）。
+判定与 §4.2e 逐式同构，唯一差别是 GPU 用 `float` 中间量、`px` 从 `wi.view_error_scale` 解码
+（`float(encoded) / 65536.0`，16.16 ⇒ 该除法逐位精确），CPU 参考用 `double`。
+
+* 正交分支**只**由 `ClusterWorkItem.flags` 的 `kClusterWorkItemFlagOrtho` 决定（`mode_flags.bit1` 保留且必须为 0），
+  CPU oracle 的 `params.ortho` 必须与该行位一致；运行时入口在派发前按相机参数覆写该行并校验一致性。
+* 三个核共享的 push block、NF/诊断表引用与逐组判定式集中在手写模块
+  `ShaderLibrary/module/cluster/cluster_cut_common.glsl`（判定式**单一真源**，禁止在各核内复制一份）。
+
+* `terminal` 位与近裁剪守卫的短路顺序、`nf` 的语义完全照 §4.2e。
+* 误差球字段非有限/为负：CPU 侧是**硬错误**（整次 cut 作废）；GPU 无法回报布尔，
+  因此约定「置 `nf=1`（只可能多细化，不会造空洞）并累加 `diag[1]`」。
+  运行时入口必须在派发前先跑 CPU 判定，CPU 失败就不派发；`diag[1] != 0` 视为实现缺陷。
+* **可比性门槛**：GPU(float) 与 CPU(double) 只在判定余量足够大时才保证同一结果。
+  `ClusterCameraDecisionMargin()` 返回所有参与数值比较的组里最小的
+  `|pixel − thr| / max(|pixel|, |thr|, 1)`（被 terminal/近裁剪强制的组不参与，余量为无穷）。
+  对拍用例要求该余量 `≥ 1e-4`；低于门槛说明用例落在浮点判界上，属**用例无效**，
+  不得靠放宽成“允许少数不一致”来通过。
+
+**闭包核**：每个 work item 一个 invocation，单线程在该 item 的 cluster 段上做**工作表式不动点迭代**
+（`nf[refined]` 为真而 `nf[owner]` 为假 ⇒ 置真并计入 `diag[0]`），直到一轮无变化。
+它按 §4.2e 的单调算子性质收敛到与 CPU（顺序无关的工作表法）同一最小不动点，
+`diag[0]` 必须与 CPU 的 `closure_flips` 相等。统一阈值模式下 `nf` 天然单调 ⇒ `diag[0] == 0`。
+注释标明：**C 阶段是单线程闭包，阶段 D 由自顶向下层次遍历替换**。
+
+**cut 核**：`mode_flags.bit0 == 0` 时代码路径与 C3b-2 **逐位不变**（同一判据、同一原子占位与溢出语义），
+只是 work item 行号从固定 `rows[0]` 改为 `rows[gl_GlobalInvocationID.y]`（单 work item 时等价），
+且 group 查找加上 `wi.group_first`（基址 0 时等价）。`bit0 == 1` 时把
+`groups[g].error > T` 换成 `nf[g]`（`owner` 与 `refined` 各查一次），其余选择规则不变：
+`selected(x) ⇔ nf[owner(x)] ∧ (refined(x) == none ∨ ¬nf[refined(x)])`。
+
+> **哨兵值先于越界判定**：`refined_group == kClusterGroupNone`（`0xFFFFFFFF`）是合法哨兵，
+> 必须先排除再做 `>= wi.group_count` 的越界检查。叶子 cluster 的 `refined_group` 正是该哨兵，
+> 若把它当越界丢弃，最细档（选中集合恰好全是叶子）会整批选空——实测 `gpu=0 / cpu=10950`。
+
+**验收口径**：统一阈值 5 档输出必须与 §4.2d 基线逐字相同（计数、三角形、`equal/missing/extra/desc`）；
+相机用例（far / near / ortho）逐档 `equal=1 missing=0 extra=0 desc=0`，
+且 `diag[0] == CPU.closure_flips`、`diag[1] == 0`、`diag[2] == 0`。
+**闭包 flips>0 不在真实资产验收范围内**：离线构建的累积误差沿链单调，像素判据（§4.2e）因此天然单调，
+探针在 8 档视点距离 × 正交/透视 × 5 个像素分位共 50 组候选上扫描，`closure_flips` 恒为 0；
+补真分支由 §4.2e 的合成单元测试（`flips == 1` 用例）覆盖，GPU 侧的注入验证并入后续的
+容量/异常注入验收（§4.2g 起的小节）。
 
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 

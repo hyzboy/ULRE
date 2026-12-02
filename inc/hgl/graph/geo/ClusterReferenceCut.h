@@ -150,6 +150,24 @@ namespace hgl::graph
                                         hgl::ValueArray<uint8_t> &needs_finer,
                                         AnsiString &error);
 
+    /// 相机逐组判定与阈值的最小相对余量 `|pixel-thr| / max(|pixel|,|thr|,1)`（§4.2f 可比性门槛）。
+    /// terminal 组与被近裁剪面强制判真的组不参与（两侧口径一致，余量视作无穷大）。
+    /// 返回 `1.0` 表示没有由数值决定的组；相机参数或误差球字段非法返回 `-1.0`。
+    /// GPU 用 float 中间量、CPU 用 double，余量过小（`< 1e-4`）时对拍不等价于实现错误 —— 
+    /// 这种用例必须换相机/阈值重挑，不许放宽成「允许少量不一致」。
+    double ClusterCameraDecisionMargin(const ClusterGeometryData &clusters,
+                                       const ClusterCameraParams &camera,
+                                       uint32_t *group_out = nullptr);
+
+    /// 用例挑选辅助（不参与运行时路径）：把该相机下**由数值决定**的组的像素误差收集成升序数组。
+    /// `terminal` 组与被近裁剪面强制判真的组不进数组（两侧口径天然一致，不需要余量）。
+    /// 探针/测试据此在「最大相对间隙」处取阈值，避开 CPU(double)/GPU(float) 判定贴边的假阳性。
+    /// 相机参数非法或误差球字段非法 ⇒ 返回 false 并写 `error`；数组可能为空（全部是终态组）。
+    bool CollectClusterCameraPixelErrors(const ClusterGeometryData &clusters,
+                                         const ClusterCameraParams &camera,
+                                         hgl::ValueArray<double> &pixel_sorted,
+                                         AnsiString &error);
+
     /// 沿消费边向粗侧闭合到最小不动点，返回补真的组数（单调算子 ⇒ 与迭代顺序无关）。
     uint32_t MonotoneClusterClosure(const ClusterGeometryData &clusters,
                                     const ClusterGroupIndex &index,

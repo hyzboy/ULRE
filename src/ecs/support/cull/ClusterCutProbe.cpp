@@ -9,11 +9,11 @@
 #include<hgl/log/Log.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<hgl/vk/pipeline/VKComputePipeline.h>
-#include<hgl/vk/VKCommandBuffer.h>
 
 #include <cstring>
 
@@ -21,10 +21,23 @@ namespace hgl::ecs{
 
 namespace
 {
-    constexpr uint32_t kProbePushBytes = 56;   // 6×u64 + 2×u32，与 cluster_cut.comp 逐字段一致
-    constexpr uint32_t kProbeLocalSize = 64;   // 与 cluster_cut.comp 的 local_size_x 一致
+    constexpr uint32_t kProbePushBytes = 104;   // 8×u64 + 10×u32，与 cluster_cut_common.glsl 逐字段一致
+    constexpr uint32_t kProbeLocalSize = 64;   // cluster_cut.comp / cluster_group_nf.comp 的 local_size_x
+    constexpr uint32_t kProbeClosureLocalSize = 1;  // cluster_closure.comp：一个 work item 一个 invocation
+    constexpr uint32_t kProbeDiagWords = 4;    // diag 表长度（contract §4.2f）
 
-    /// 逐字段与 GLSL 的 `ClusterCutPush` 同序同型（u64 前置、u32 收尾）。
+    constexpr uint32_t kPushModeCamera = 1u << 0;
+
+    /// float → 位模式（push 按 u32 传，GLSL 侧 uintBitsToFloat 还原，避免布局歧义）
+    inline uint32_t FloatBits(float v)
+    {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(uint32_t));
+        return bits;
+    }
+
+    /// 逐字段与 GLSL 的 `ClusterCutPush` 同序同型（u64 前置、u32 收尾，共 104B；contract §4.2f）。
+    /// `threshold_bits` 一字段两用：uniform 模式是误差阈值，相机模式是像素阈值（都是 float 位）。
     struct ClusterCutPushConstants
     {
         uint64_t addr_work_item;
@@ -33,8 +46,18 @@ namespace
         uint64_t addr_descriptor;
         uint64_t addr_selected;
         uint64_t addr_header;
+        uint64_t addr_nf;
+        uint64_t addr_diag;
         uint32_t threshold_bits;
         uint32_t selected_capacity;
+        uint32_t mode_flags;
+        uint32_t work_item_count;
+        uint32_t nf_stride;
+        uint32_t near_plane_bits;
+        uint32_t eye_x_bits;
+        uint32_t eye_y_bits;
+        uint32_t eye_z_bits;
+        uint32_t view_scale_bits;
     };
 
     static_assert(sizeof(ClusterCutPushConstants) == kProbePushBytes,
@@ -50,6 +73,8 @@ void ClusterCutProbe::Shutdown()
 {
     // pipeline 由 ShaderProgramManager 拥有（与 GPUCullSystem 同约定：不在这里 delete）
     pipeline_ = nullptr;
+    pipeline_nf_ = nullptr;
+    pipeline_closure_ = nullptr;
     context_ = nullptr;
 }
 
@@ -70,22 +95,33 @@ bool ClusterCutProbe::Init(graph::GraphicsContext *context)
         return false;
     }
 
-    AnsiString source;
-    const OSString shader_rel(OS_TEXT("module/cluster/cluster_cut.comp"));
-    if (!graph::mtl::ReadShaderLibraryText(shader_rel, source) || source.IsEmpty())
+    auto make_pipeline = [shader_manager](const OSString &rel, const char *name) -> graph::ComputePipeline *
     {
-        GLogError(u8"[ClusterCutProbe] Init: 读不到着色器 %ls", shader_rel.c_str());
+        AnsiString source;
+        if (!graph::mtl::ReadShaderLibraryText(rel, source) || source.IsEmpty())
+        {
+            GLogError(u8"[ClusterCutProbe] Init: 读不到着色器 %ls", rel.c_str());
+            return nullptr;
+        }
+        graph::ComputePipeline *pipeline =
+            shader_manager->CreateComputePipeline(name, source, kProbePushBytes);
+        if (!pipeline)
+            GLogError(u8"[ClusterCutProbe] Init: compute 管线创建失败（%ls，见上面的编译诊断）", rel.c_str());
+        return pipeline;
+    };
+
+    pipeline_ = make_pipeline(OS_TEXT("module/cluster/cluster_cut.comp"), "ClusterCutProbe.Pipeline");
+    pipeline_nf_ = make_pipeline(OS_TEXT("module/cluster/cluster_group_nf.comp"), "ClusterCutProbe.PipelineNF");
+    pipeline_closure_ = make_pipeline(OS_TEXT("module/cluster/cluster_closure.comp"), "ClusterCutProbe.PipelineClosure");
+
+    if (!pipeline_ || !pipeline_nf_ || !pipeline_closure_)
+    {
+        Shutdown();
         return false;
     }
 
-    pipeline_ = shader_manager->CreateComputePipeline("ClusterCutProbe.Pipeline", source, kProbePushBytes);
-    if (!pipeline_)
-    {
-        GLogError(u8"[ClusterCutProbe] Init: compute 管线创建失败（见上面的编译诊断）");
-        return false;
-    }
-
-    GLogInfo(u8"[ClusterCutProbe] compute 管线就绪（module/cluster/cluster_cut.comp）");
+    GLogInfo(u8"[ClusterCutProbe] compute 管线就绪（cut / group_nf / closure 三核，push %uB）",
+             kProbePushBytes);
     return true;
 }
 
@@ -105,10 +141,6 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
 
     if (!pipeline_ || !context_)
         return reject("探针未初始化");
-
-    auto *device = context_->GetDevice();
-    if (!device)
-        return reject("VkDevice 不可用");
 
     const uint32_t cluster_count = static_cast<uint32_t>(clusters.metas.GetCount());
     const uint32_t group_count = static_cast<uint32_t>(clusters.groups.GetCount());
@@ -136,6 +168,43 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
     result.duplicate_leaves = ref_stats.duplicate_leaves;
     result.substitute_mismatches = ref_stats.substitute_mismatches;
 
+    return RunGpu(clusters, work_item, capacity, ref_rows, false, threshold, nullptr, result);
+}
+
+// ── 探针共用的 GPU 段：上传 → 派发（相机模式三趟）→ 回读 → 对拍 ──
+bool ClusterCutProbe::RunGpu(const graph::ClusterGeometryData &clusters,
+                             const graph::ssbo::ClusterWorkItem &work_item,
+                             uint32_t capacity,
+                             const hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &ref_rows,
+                             bool camera_mode,
+                             float threshold,
+                             const graph::ClusterCameraParams *camera,
+                             ClusterCutProbeResult &result)
+{
+    auto reject = [&result](const char *why)
+    {
+        result.error = why;
+        GLogError(u8"[ClusterCutProbe] %s", why);
+        return false;
+    };
+
+    if (!pipeline_ || !pipeline_nf_ || !pipeline_closure_ || !context_)
+        return reject("探针未初始化");
+
+    auto *device = context_->GetDevice();
+    if (!device)
+        return reject("VkDevice 不可用");
+
+    const uint32_t cluster_count = static_cast<uint32_t>(clusters.metas.GetCount());
+    const uint32_t group_count = static_cast<uint32_t>(clusters.groups.GetCount());
+    if (cluster_count == 0 || group_count == 0)
+        return reject("Cluster 数据为空");
+
+    // NF 表按 work item 分条带，条长 = 几何的 group 数（§4.2f：nf[wi*nf_stride + g_local]）
+    const uint32_t nf_stride = group_count;
+    const uint32_t work_item_count = 1;
+    const size_t nf_bytes = sizeof(uint32_t) * size_t(nf_stride) * work_item_count;
+
     // ── GPU 侧缓冲（探针私有：CPUVisible 便于直接 map 回读；带 BDA 供 buffer_reference 访问）──
     constexpr VkBufferUsageFlags kUsage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -145,6 +214,8 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
     graph::DeviceBuffer *buf_group = nullptr;
     graph::DeviceBuffer *buf_selected = nullptr;
     graph::DeviceBuffer *buf_header = nullptr;
+    graph::DeviceBuffer *buf_nf = nullptr;
+    graph::DeviceBuffer *buf_diag = nullptr;
 
     auto cleanup = [&]()
     {
@@ -153,9 +224,17 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
         delete buf_group;
         delete buf_selected;
         delete buf_header;
+        delete buf_nf;
+        delete buf_diag;
     };
 
     graph::ssbo::ClusterSelectionHeader header{};   // 全 0：计数 0、无溢出、stage=Idle
+
+    // NF / diag 上传全 0：diag 靠 atomicAdd 累加，初值必须是 0；NF 全 0 只是防御性清零
+    hgl::ValueArray<uint32_t> nf_init;
+    nf_init.Resize(int(nf_bytes / sizeof(uint32_t)));
+    std::memset(nf_init.GetData(), 0, nf_bytes);
+    uint32_t diag_init[kProbeDiagWords] = { 0, 0, 0, 0 };
 
     buf_work_item = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterWorkItem),
                                          &work_item, graph::BufferAllocPolicy::CPUVisible);
@@ -167,8 +246,10 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
                                         nullptr, graph::BufferAllocPolicy::CPUVisible);
     buf_header = device->CreateBuffer(kUsage, sizeof(graph::ssbo::ClusterSelectionHeader),
                                       &header, graph::BufferAllocPolicy::CPUVisible);
+    buf_nf = device->CreateBuffer(kUsage, nf_bytes, nf_init.GetData(), graph::BufferAllocPolicy::CPUVisible);
+    buf_diag = device->CreateBuffer(kUsage, sizeof(diag_init), diag_init, graph::BufferAllocPolicy::CPUVisible);
 
-    if (!buf_work_item || !buf_meta || !buf_group || !buf_selected || !buf_header)
+    if (!buf_work_item || !buf_meta || !buf_group || !buf_selected || !buf_header || !buf_nf || !buf_diag)
     {
         cleanup();
         return reject("探针缓冲创建失败");
@@ -182,8 +263,24 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
     pc.addr_descriptor = 0;
     pc.addr_selected = device->GetBufferDeviceAddressAligned16(buf_selected->GetBuffer());
     pc.addr_header = device->GetBufferDeviceAddressAligned16(buf_header->GetBuffer());
+    pc.addr_nf = device->GetBufferDeviceAddressAligned16(buf_nf->GetBuffer());
+    pc.addr_diag = device->GetBufferDeviceAddressAligned16(buf_diag->GetBuffer());
+    // 一字段两用：uniform 模式 = 误差阈值；相机模式 = 像素阈值（调用方已按模式传值）
     std::memcpy(&pc.threshold_bits, &threshold, sizeof(uint32_t));
     pc.selected_capacity = capacity;
+    pc.mode_flags = camera_mode ? kPushModeCamera : 0u;
+    pc.work_item_count = work_item_count;
+    pc.nf_stride = nf_stride;
+
+    if (camera_mode)
+    {
+        // 相机参数按 float 下发（GPU 侧 uintBitsToFloat 还原）；CPU oracle 用同源 float 化参数
+        pc.near_plane_bits = FloatBits(static_cast<float>(camera->near_plane));
+        pc.eye_x_bits = FloatBits(static_cast<float>(camera->eye[0]));
+        pc.eye_y_bits = FloatBits(static_cast<float>(camera->eye[1]));
+        pc.eye_z_bits = FloatBits(static_cast<float>(camera->eye[2]));
+        pc.view_scale_bits = FloatBits(static_cast<float>(camera->scale));
+    }
 
     // ── 记录 + 提交 + 等待 ──
     graph::DeviceQueue *queue = device->CreateQueue("ClusterCutProbe.Queue", 1);
@@ -213,10 +310,51 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
             return reject("vkBeginCommandBuffer 失败");
         }
 
+        // 相机模式：NF → 闭包 → cut，三趟同一个命令缓冲，中间用全局 compute 屏障隔开（§4.2f）
+        // 引擎经 dev_attr 取 synchronization2 入口点（与 VulkanCmdBuffer::MemoryBarrier2 同源）
+        auto *dev_attr = device->GetDevAttr();
+        auto compute_barrier = [dev_attr](VkCommandBuffer cmd)
+        {
+            const VkMemoryBarrier2 mem_barrier
+            {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                .pNext = nullptr,
+                .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
+            };
+            const VkDependencyInfo dep_info
+            {
+                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                .pNext = nullptr,
+                .memoryBarrierCount = 1,
+                .pMemoryBarriers = &mem_barrier,
+            };
+            dev_attr->cmd_pipeline_barrier2(cmd, &dep_info);
+        };
+
+        if (camera_mode)
+        {
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_nf_));
+            vkCmdPushConstants(cb, pipeline_nf_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
+                               0, kProbePushBytes, &pc);
+            vkCmdDispatch(cb, (group_count + kProbeLocalSize - 1) / kProbeLocalSize, work_item_count, 1);
+
+            compute_barrier(cb);
+
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_closure_));
+            vkCmdPushConstants(cb, pipeline_closure_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
+                               0, kProbePushBytes, &pc);
+            vkCmdDispatch(cb, work_item_count, 1, 1);
+
+            compute_barrier(cb);
+        }
+
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_));
         vkCmdPushConstants(cb, pipeline_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
                            0, kProbePushBytes, &pc);
-        vkCmdDispatch(cb, (cluster_count + kProbeLocalSize - 1) / kProbeLocalSize, 1, 1);
+        vkCmdDispatch(cb, (cluster_count + kProbeLocalSize - 1) / kProbeLocalSize, work_item_count, 1);
 
         if (vkEndCommandBuffer(cb) != VK_SUCCESS)
         {
@@ -268,6 +406,20 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
         buf_selected->GetGPUBuffer()->Unmap();
     }
 
+    // diag 只在相机模式下有意义（uniform 模式不跑 NF/闭包两趟）
+    uint32_t read_diag[kProbeDiagWords] = { 0, 0, 0, 0 };
+    if (camera_mode)
+    {
+        const auto *diag = static_cast<const uint32_t *>(buf_diag->GetGPUBuffer()->Map(0, sizeof(read_diag)));
+        if (!diag)
+        {
+            cleanup();
+            return reject("diag 映射失败");
+        }
+        std::memcpy(read_diag, diag, sizeof(read_diag));
+        buf_diag->GetGPUBuffer()->Unmap();
+    }
+
     cleanup();
 
     result.ran = true;
@@ -281,6 +433,30 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
     result.missing = parity.missing;
     result.extra = parity.extra;
     result.descriptor_mismatch = parity.descriptor_mismatch;
+
+    if (camera_mode)
+    {
+        result.gpu_closure_flips = read_diag[0];
+        result.gpu_diag_illegal = read_diag[1] + read_diag[2];
+
+        // diag[1]/diag[2] 非 0 说明 GPU 侧遇到非有限误差球或组号越界：属实现缺陷，不作对拍
+        if (read_diag[1] != 0 || read_diag[2] != 0)
+        {
+            result.error = "GPU 报出非法误差球或越界索引";
+            GLogError(u8"[ClusterCutProbe] diag: illegal_balls=%u out_of_range=%u（必须为 0）",
+                      read_diag[1], read_diag[2]);
+            return false;
+        }
+
+        // 闭包是 cut 的前置条件，GPU 与 CPU 必须翻转同样次数（§4.2f 验收项）
+        if (read_diag[0] != result.closure_flips)
+        {
+            result.error = "GPU 闭包翻转次数与 CPU 参考不一致";
+            GLogError(u8"[ClusterCutProbe] 闭包不一致：cpu=%u gpu=%u",
+                      result.closure_flips, read_diag[0]);
+            return false;
+        }
+    }
 
     if (read_header.overflow_flags != 0)
     {
@@ -300,6 +476,98 @@ bool ClusterCutProbe::Run(const graph::ClusterGeometryData &clusters,
     }
 
     return true;
+}
+
+bool ClusterCutProbe::RunCamera(const graph::ClusterGeometryData &clusters,
+                                const graph::ssbo::ClusterWorkItem &work_item,
+                                const graph::ClusterCameraParams &camera,
+                                ClusterCutProbeResult &result)
+{
+    result = ClusterCutProbeResult{};
+    result.camera_mode = true;
+
+    auto reject = [&result](const char *why)
+    {
+        result.error = why;
+        GLogError(u8"[ClusterCutProbe] %s", why);
+        return false;
+    };
+
+    if (!pipeline_ || !pipeline_nf_ || !pipeline_closure_ || !context_)
+        return reject("探针未初始化");
+
+    const uint32_t cluster_count = static_cast<uint32_t>(clusters.metas.GetCount());
+    const uint32_t group_count = static_cast<uint32_t>(clusters.groups.GetCount());
+    if (cluster_count == 0 || group_count == 0 || cluster_count > work_item.cluster_count)
+        return reject("Cluster 数据与 WorkItem 不匹配");
+
+    if (!camera.IsValid())
+        return reject("相机参数无效");
+
+    // ── 与 GPU 同口径：输入 float 化，px 走 WorkItem 的 16.16 定点字段 ──
+    graph::ClusterCameraParams p = camera;
+    p.eye[0] = double(float(camera.eye[0]));
+    p.eye[1] = double(float(camera.eye[1]));
+    p.eye[2] = double(float(camera.eye[2]));
+    p.scale = double(float(camera.scale));
+    p.near_plane = double(float(camera.near_plane));
+
+    bool px_overflowed = false;
+    const uint32_t encoded_px = graph::EncodeViewErrorScale(p.PixelScale(), &px_overflowed);
+    if (px_overflowed)
+        return reject("px 超出 16.16 可表示范围");
+    if (encoded_px == 0)
+        return reject("px 定点量化后为 0（用例无判定意义）");
+
+    // 让 CPU oracle 的 px 与 GPU 解出的 `float(enc)/65536` **逐位相同**：
+    // 取 proj11 = ±1、viewport_height = 2q ⇒ PixelScale() = q（都是 2 的幂运算，double 精确）
+    const double q = double(float(encoded_px)) / 65536.0;
+    p.proj11 = (camera.proj11 >= 0.0) ? 1.0 : -1.0;
+    p.viewport_height = 2.0 * q;
+    if (!p.IsValid())
+        return reject("归一化后的相机参数无效");
+
+    // 正交口径以 WorkItem 位为准（§4.2f）：这里按 camera.ortho 覆写，两侧同源于此位
+    graph::ssbo::ClusterWorkItem wi = work_item;
+    wi.view_error_scale = encoded_px;
+    if (p.ortho)
+        wi.flags |= graph::ssbo::kClusterWorkItemFlagOrtho;
+    else
+        wi.flags &= ~graph::ssbo::kClusterWorkItemFlagOrtho;
+
+    // 可比性门槛：float(GPU) 与 double(CPU) 只在判定离阈值足够远时才要求逐 ID 相等
+    uint32_t margin_group = 0xFFFFFFFFu;
+    const double margin = graph::ClusterCameraDecisionMargin(clusters, p, &margin_group);
+    result.decision_margin = margin;
+    result.margin_group = margin_group;
+    if (margin < 0.0)
+        return reject("误差球字段非法，无法评估可比性");
+    if (margin < ClusterCutProbeResult::kMinDecisionMargin)
+        return reject("判定余量过小，CPU/GPU 结果不可比（换相机或阈值）");
+
+    const uint32_t capacity = cluster_count;   // 最坏情况：整个 DAG 都被选中
+    result.capacity = capacity;
+
+    // ── CPU 参考相机 cut（NF + 闭包 + flat 选择 + 审计）先跑，失败即不派发 ──
+    hgl::ValueArray<graph::ssbo::ClusterSelectedRow> ref_rows;
+    ref_rows.Resize(int(capacity));
+    graph::ClusterCutStats ref_stats;
+    const graph::ClusterAbiResult ref = graph::BuildClusterCameraCut(
+        clusters, p, wi, capacity, ref_rows.GetData(), ref_stats);
+    if (!ref.ok)
+        return reject(ref.error ? ref.error : "相机参考 cut 失败");
+
+    result.cpu_selected = ref_stats.selected_clusters;
+    result.cpu_triangles = ref_stats.selected_triangles;
+    result.cpu_valid = ref_stats.valid;
+    result.closure_flips = ref_stats.closure_flips;
+    result.tri_leaf = ref_stats.tri_leaf;
+    result.tri_lowest = ref_stats.tri_lowest;
+    result.hole_leaves = ref_stats.hole_leaves;
+    result.duplicate_leaves = ref_stats.duplicate_leaves;
+    result.substitute_mismatches = ref_stats.substitute_mismatches;
+
+    return RunGpu(clusters, wi, capacity, ref_rows, true, p.pixel_threshold, &p, result);
 }
 
 }//namespace hgl::ecs

@@ -37,6 +37,63 @@ namespace
         return group < uint32_t(needs_finer.GetCount()) && needs_finer[int(group)] != 0;
     }
 
+    /// 相机逐组判定的出口类型（§4.2e）。只有 Numeric 参与 CPU/GPU 可比性余量统计：
+    /// Terminal / NearForced 两侧都是无条件 `nf=1`，不存在数值分歧。
+    enum class ClusterCameraEval : uint8_t { Invalid, Terminal, NearForced, Numeric };
+
+    /// 单个 group 的相机判定：nf 与 pixel 一起算出，供 `ComputeClusterNeedsFinerCamera`
+    /// 与 `ClusterCameraDecisionMargin` 共用，避免两份公式各自漂移。
+    ClusterCameraEval EvalClusterGroupCamera(const ClusterGeometryData &clusters,
+                                             const uint32_t g,
+                                             const ClusterCameraParams &camera,
+                                             const double s,
+                                             const double px,
+                                             const double thr,
+                                             uint8_t &nf_out,
+                                             double &pixel_out)
+    {
+        nf_out = 0u;
+        pixel_out = 0.0;
+
+        const ssbo::ClusterGroupRow &grp = clusters.groups[int(g)];
+        if (IsTerminalGroup(clusters, g))
+        {
+            nf_out = 1u;      // terminal 的 error 是 FLT_MAX 标记，不参与数值比较
+            return ClusterCameraEval::Terminal;
+        }
+
+        const double err = double(grp.error_ext.x);
+        const double radius = double(grp.center_radius.w);
+        const double cx = double(grp.center_radius.x);
+        const double cy = double(grp.center_radius.y);
+        const double cz = double(grp.center_radius.z);
+
+        if (!(std::isfinite(err) && err >= 0.0) ||
+            !(std::isfinite(radius) && radius >= 0.0) ||
+            !(std::isfinite(cx) && std::isfinite(cy) && std::isfinite(cz)))
+            return ClusterCameraEval::Invalid;
+
+        const double r_world = radius * s;
+        const double dx = cx * s - camera.eye[0];
+        const double dy = cy * s - camera.eye[1];
+        const double dz = cz * s - camera.eye[2];
+        const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+
+        // 球内或球跨近裁剪面：保守要求更细（§4.2e；不等价于对分母钳位）
+        if (dist <= r_world + camera.near_plane)
+        {
+            nf_out = 1u;
+            return ClusterCameraEval::NearForced;
+        }
+
+        const double e_world = err * s;
+        pixel_out = camera.ortho
+            ? e_world * px
+            : e_world * px / (dist - r_world);   // 守卫已保证分母 >= near_plane > 0
+        nf_out = (pixel_out > thr) ? 1u : 0u;
+        return ClusterCameraEval::Numeric;
+    }
+
     /// 覆盖上界（全叶）与下界（全 terminal 组成员）的三角形数，与 nf 无关。
     void ComputeClusterCoverage(const ClusterGeometryData &clusters, const uint32_t cluster_count,
                                 ClusterCutStats &stats)
@@ -562,49 +619,103 @@ bool ComputeClusterNeedsFinerCamera(const ClusterGeometryData &clusters,
     needs_finer.Resize(int(group_count));
     for (uint32_t g = 0; g < group_count; ++g)
     {
-        needs_finer[int(g)] = 0u;
-
-        const ssbo::ClusterGroupRow &grp = clusters.groups[int(g)];
-        if (IsTerminalGroup(clusters, g))
-        {
-            needs_finer[int(g)] = 1u;     // terminal 的 error 是 FLT_MAX 标记，不参与数值比较
-            continue;
-        }
-
-        const double err = double(grp.error_ext.x);
-        const double radius = double(grp.center_radius.w);
-        const double cx = double(grp.center_radius.x);
-        const double cy = double(grp.center_radius.y);
-        const double cz = double(grp.center_radius.z);
-
-        if (!(std::isfinite(err) && err >= 0.0) ||
-            !(std::isfinite(radius) && radius >= 0.0) ||
-            !(std::isfinite(cx) && std::isfinite(cy) && std::isfinite(cz)))
+        uint8_t nf = 0u;
+        double pixel = 0.0;
+        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, s, px, thr, nf, pixel);
+        if (eval == ClusterCameraEval::Invalid)
         {
             needs_finer.Clear();
             error = "runtime cut: group " + AnsiString::numberOf(g) + " 误差球字段非有限或为负";
             return false;
         }
+        needs_finer[int(g)] = nf;
+    }
+    return true;
+}
 
-        const double r_world = radius * s;
-        const double dx = cx * s - camera.eye[0];
-        const double dy = cy * s - camera.eye[1];
-        const double dz = cz * s - camera.eye[2];
-        const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+double ClusterCameraDecisionMargin(const ClusterGeometryData &clusters,
+                                   const ClusterCameraParams &camera,
+                                   uint32_t *group_out)
+{
+    if (group_out)
+        *group_out = kNoClusterGroup;
 
-        // 球内或球跨近裁剪面：保守要求更细（§4.2e；不等价于对分母钳位）
-        if (dist <= r_world + camera.near_plane)
-        {
-            needs_finer[int(g)] = 1u;
+    // 与 NF 同样的前置条件：参数或数据非法时没有「可比性」可言，返回 -1 让调用方拒绝用例
+    if (!camera.IsValid())
+        return -1.0;
+
+    const uint32_t group_count = uint32_t(clusters.groups.GetCount());
+    if (group_count == 0)
+        return -1.0;
+
+    const double s = camera.scale;
+    const double px = camera.PixelScale();
+    const double thr = double(camera.pixel_threshold);
+
+    double margin = 1.0;   // 一个由数值决定的组都没有 ⇒ 两侧必然同判，余量视作无穷
+    bool any = false;
+
+    for (uint32_t g = 0; g < group_count; ++g)
+    {
+        uint8_t nf = 0u;
+        double pixel = 0.0;
+        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, s, px, thr, nf, pixel);
+        if (eval == ClusterCameraEval::Invalid)
+            return -1.0;
+        if (eval != ClusterCameraEval::Numeric)
             continue;
+
+        const double denom = (std::max)(std::fabs(pixel), (std::max)(std::fabs(thr), 1.0));
+        const double m = std::fabs(pixel - thr) / denom;
+        if (!any || m < margin)
+        {
+            margin = m;
+            if (group_out)
+                *group_out = g;
         }
+        any = true;
+    }
 
-        const double e_world = err * s;
-        const double pixel = camera.ortho
-            ? e_world * px
-            : e_world * px / (dist - r_world);   // 守卫已保证分母 >= near_plane > 0
+    return margin;
+}
 
-        needs_finer[int(g)] = (pixel > thr) ? 1u : 0u;
+bool CollectClusterCameraPixelErrors(const ClusterGeometryData &clusters,
+                                     const ClusterCameraParams &camera,
+                                     hgl::ValueArray<double> &pixel_sorted,
+                                     AnsiString &error)
+{
+    pixel_sorted.Clear();
+
+    if (!camera.IsValid())
+    {
+        error = "像素误差统计: 相机参数无效";
+        return false;
+    }
+
+    const uint32_t group_count = uint32_t(clusters.groups.GetCount());
+    const double s = camera.scale;
+    const double px = camera.PixelScale();
+    const double thr = double(camera.pixel_threshold);   // 本函数不判定，仅占位
+
+    for (uint32_t g = 0; g < group_count; ++g)
+    {
+        uint8_t nf = 0u;
+        double pixel = 0.0;
+        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, s, px, thr, nf, pixel);
+        if (eval == ClusterCameraEval::Invalid)
+        {
+            pixel_sorted.Clear();
+            error = "像素误差统计: group " + AnsiString::numberOf(g) + " 误差球字段非有限或为负";
+            return false;
+        }
+        if (eval == ClusterCameraEval::Numeric)
+            pixel_sorted.Add(pixel);
+    }
+
+    if (pixel_sorted.GetCount() > 1)
+    {
+        double *first = pixel_sorted.GetData();
+        std::sort(first, first + pixel_sorted.GetCount());
     }
     return true;
 }
