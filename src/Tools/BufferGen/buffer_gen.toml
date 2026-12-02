@@ -282,6 +282,17 @@ ref_member = "rows"
 ref_array = 1
 note = "选择队列头（32B）：selected/visible 的原子追加计数、work_item_count、overflow_flags（非 0 ⇒ 整批作废）与单调 stage（Idle→CutDone→VisibleDone→Ready）。"
 
+# ── C3-W5：geometry 基址表（一号双表，行号 = geometry_id）─────────────────────
+[[struct]]
+name = "ClusterGeometryBaseRow"
+kind = "ssbo"
+file = "module/descriptor/ssbo/cluster_geometry_base_row.glsl"
+glsl_struct = "ClusterGeometryBaseData"
+glsl_ref = "ClusterGeometryBaseBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "一个 Geometry 的 Cluster DAG 六表基址/计数汇总（48B，只读资产侧）。**一号双表**：行号 = geometry_id（与 MeshDrawParams 同 ID 索引，本池从不 Acquire）。地址 GlobalAddresses::addr_cluster_geometry_base_pool。"
+
 # ── CPU-only（位于独占目录但不上 GPU；不产出任何派生物） ──────────────────────
 [[struct]]
 name = "EnvironmentInfo"

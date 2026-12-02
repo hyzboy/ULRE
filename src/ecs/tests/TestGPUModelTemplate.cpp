@@ -143,8 +143,9 @@ namespace
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity
                 != hgl::ecs::GPUCullSystem::kArenaRows
-            || sizeof(GlobalAddresses) != 168
+            || sizeof(GlobalAddresses) != 176
             // C1 加入 6 个 cluster 全量表池地址（be4addd85 把 120B 抬到 168B，槽步长 192B 仍留 24B 余量）。
+            // C3-W5 再加 geometry 基址表地址（一号双表）⇒ 176B，余 16B。
             // 运行期口径与 GlobalAddresses.h 的字段顺序一致：任何人插字段都要在这里同步。
             || offsetof(GlobalAddresses, addr_cluster_meta_pool) != 112
             || offsetof(GlobalAddresses, addr_cluster_descriptor_pool) != 120
@@ -152,7 +153,8 @@ namespace
             || offsetof(GlobalAddresses, addr_cluster_group_pool) != 136
             || offsetof(GlobalAddresses, addr_cluster_member_pool) != 144
             || offsetof(GlobalAddresses, addr_cluster_leaf_id_pool) != 152
-            || offsetof(GlobalAddresses, addr_viewport) != 160
+            || offsetof(GlobalAddresses, addr_cluster_geometry_base_pool) != 160
+            || offsetof(GlobalAddresses, addr_viewport) != 168
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;
 

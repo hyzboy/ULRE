@@ -35,6 +35,13 @@ namespace hgl::graph
 *
 * 不做什么：不进世界状态、不写 GlobalSSBO 池（池只读）、不改任何绘制路径 —— 可写缓冲是
 * 探针私有的，用完即销毁，因此跑与不跑对画面零影响（这一点由示例的判据帧摘要守住）。
+*
+* `pool_.l2w` 非空（阶段 C3-W5，contract §4.2g）时，NF 判定改用**逐实例 LocalToWorld**：
+* 矩阵表由探针上传到私有 GPU 缓冲，行号 = `l2w_base_row + work_item.instance_row`，
+* CPU oracle 走同一行的矩阵（double 化）。因此同一份 Geometry 的不同实例可以在同一次
+* 派发里得到**互不相同**的 cut 集，且仍与 CPU 逐 ID 相等 —— 这正是阶段 C 世界状态接入的
+* 最小可验证形态。缩放口径与 `meshlet.task` 一致（第 0 基向量长度），故同样只支持
+* 均匀缩放、无切变。
 */
 namespace hgl::ecs
 {
@@ -80,6 +87,10 @@ namespace hgl::ecs
     /// 而是直接读 C1 上传到全局池的区间（WorkItem 的 `cluster_first/group_first/descriptor_first`
     /// 必须是该几何在池里的**非零**基址，由 `BuildClusterWorkItem` 保证）。
     /// `addr_meta == 0` = 未设置，退回 C3b-2 的探针本地口径（基址恒 0）。
+    ///
+    /// W5（contract §4.2g）追加逐实例 LocalToWorld 表：`l2w != nullptr` ⇒ NF 判定改用
+    /// `mats[l2w_base_row + work_item.instance_row]`（与生产 `WorldAddresses::addr_l2w` 同一寻址
+    /// 口径），CPU oracle 用同一行的 double 化矩阵，两侧只差求值精度。
     struct ClusterCutProbePool
     {
         uint64_t addr_meta = 0;           ///< GlobalAddresses::addr_cluster_meta_pool
@@ -88,6 +99,13 @@ namespace hgl::ecs
         uint32_t meta_capacity = 0;       ///< 池行数上限（区间越界自证）
         uint32_t group_capacity = 0;
         uint32_t descriptor_capacity = 0;
+
+        /// §4.2g：逐实例矩阵表（宿主内存，**列主序 float**，16 个/行 = GPU `mat4` 逐字节同布局）。
+        /// 非空 ⇒ 本批走逐实例路径；探针把它上传到私有 GPU 缓冲再派发。
+        /// 表的生命周期由调用方保证（至少覆盖到 `Run*Batch*` 返回）。
+        const float *l2w = nullptr;
+        uint32_t l2w_rows = 0;            ///< 表总行数（含 `l2w_base_row` 之前的保留行）
+        uint32_t l2w_base_row = 0;        ///< `instance_row == 0` 对应的表行（非零 ⇒ 逼出偏移错误）
     };
 
     /// 一批里的一个 work item 及其 CPU 同源数据（对拍用）。

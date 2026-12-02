@@ -1,0 +1,125 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : enable
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 阶段 C3-W5（contract §4.2g）：Cluster work item 生成核。
+//
+// 做什么：把 CPU（生产期是 GPU 粗剔除）交来的**候选行**换成可直接派发 cut 的
+// **绝对基址行**。候选行只带身份（instance_row / part_row / geometry_id /
+// entity_index / material_variant / view_error_scale / Ortho 位），基址一律不填；
+// 本核按 `geometry_id` 查「二号一号双表」（ClusterGeometryBasePool，行号 = geometry_id）
+// 把六表基址/计数一次性搬进来：
+//
+//   cluster_first/count, group_first/count, descriptor_first  ← 基址行
+//   flags = HasLod | (候选 Ortho 位)                            ← 有 DAG 才发射
+//
+// 为什么单独一个核（不在 cut 里现场查表）：cut 的 dispatch 是
+// `ceil(cluster_count/64) × work_item_count`，基址必须在派发**之前**就知道；
+// 而且候选→发射是「压实」问题（要 atomicAdd 计数），与逐 cluster 判定是两个
+// 独立生命周期，分开才能各自对拍。
+//
+// 计数缓冲与 `MeshletWorkItemCountRef` 同形状（4×u32，16B 对齐），语义扩展一位：
+//   values = [count, overflow, capacity, rejected]
+//   · count    已发射行数（本核 atomicAdd 压实，等于最终 work_item_count）
+//   · overflow 容量不足被丢弃的行数（>0 ⇒ 整批作废，见 §4.2g）
+//   · capacity 调用方预置，本核只读
+//   · rejected 候选本身非法（geometry_id 越界 / 自带基址 / HasDag 但计数为 0）
+// 「几何没有 DAG」不算 rejected：那是正常跳过（该几何走 leaf-only 旧路径）。
+//
+// 单核单 dispatch：`dispatch = ( ceil(candidate_count / 64), 1, 1 )`。
+// 候选表与发射表可以是同一块内存的不同区间，但**不许重叠同一行**：本核不保证
+// 原地读写的可见性顺序（Vulkan 同一 dispatch 内跨 invocation 无序）。
+// ─────────────────────────────────────────────────────────────────────────────
+
+layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
+
+#include "module/descriptor/ssbo/cluster_work_item.glsl"
+#include "module/descriptor/ssbo/cluster_geometry_base_row.glsl"
+
+layout(push_constant) uniform ClusterWorkItemGenPush
+{
+    uint64_t addr_candidate;      // ClusterWorkItem 候选表（基址字段必须为 0）
+    uint64_t addr_emitted;        // ClusterWorkItem 发射表
+    uint64_t addr_geom_base;      // ClusterGeometryBasePool 基址（GlobalAddresses::addr_cluster_geometry_base_pool）
+    uint64_t addr_count;          // [count, overflow, capacity, rejected]
+
+    uint candidate_count;         // 候选行数（本批 CPU 侧已知）
+    uint geom_base_capacity;      // 基址表可行数（越界即非法，计入 rejected）
+    uint mode_flags;              // 保留，必须为 0
+    uint reserved;
+} pc;
+
+// 计数缓冲：与 meshlet.task 的 MeshletWorkItemCountRef 同布局（多一位 rejected）
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ClusterWorkItemGenCountRef
+{
+    uint values[4];
+};
+
+const uint kClusterWorkItemFlagHasLod = 1u << 0;   // ClusterWorkItem.h
+const uint kClusterWorkItemFlagOrtho  = 1u << 1;   // ClusterWorkItem.h（§4.2e）
+const uint kClusterGeometryBaseFlagHasDag = 1u << 0; // ClusterRows.h
+
+void main()
+{
+    const uint row = gl_GlobalInvocationID.x;
+    if (row >= pc.candidate_count)
+        return;
+
+    ClusterWorkItemGenCountRef counters = ClusterWorkItemGenCountRef(pc.addr_count);
+    const ClusterWorkItemData c = ClusterWorkItemBufferRef(pc.addr_candidate).rows[row];
+
+    // 候选行不许自带基址：带了说明调用方把「已生成」当「待生成」喂进来，属于非法输入
+    if (c.cluster_first != 0u || c.group_first != 0u || c.descriptor_first != 0u)
+    {
+        atomicAdd(counters.values[3], 1u);
+        return;
+    }
+
+    // geometry_id == 0 是「未注册」哨兵；越界意味着候选表与基址表口径不一致
+    if (c.geometry_id == 0u || c.geometry_id >= pc.geom_base_capacity)
+    {
+        atomicAdd(counters.values[3], 1u);
+        return;
+    }
+
+    const ClusterGeometryBaseData b =
+        ClusterGeometryBaseBufferRef(pc.addr_geom_base).rows[c.geometry_id];
+
+    // 无 DAG ⇒ 该几何走 leaf-only 路径，正常跳过（不计 rejected）
+    if ((b.flags & kClusterGeometryBaseFlagHasDag) == 0u)
+        return;
+
+    // 有 DAG 却没有 cluster/group ⇒ 基址行内容非法
+    if (b.cluster_count == 0u || b.group_count == 0u)
+    {
+        atomicAdd(counters.values[3], 1u);
+        return;
+    }
+
+    ClusterWorkItemData w;
+    w.instance_row      = c.instance_row;
+    w.part_row          = c.part_row;
+    w.geometry_id       = c.geometry_id;
+    w.cluster_first     = b.cluster_first;
+    w.cluster_count     = b.cluster_count;
+    w.material_variant  = c.material_variant;
+    w.flags             = kClusterWorkItemFlagHasLod | (c.flags & kClusterWorkItemFlagOrtho);
+    w.entity_index      = c.entity_index;
+    w.group_first       = b.group_first;
+    w.group_count       = b.group_count;
+    w.view_error_scale  = c.view_error_scale;
+    w.descriptor_first  = b.descriptor_first;
+
+    // 先占位再判容量（与 entity_gpu_cull 的 work item 发射同口径：溢出计数 >0 ⇒ 整批作废）
+    const uint slot = atomicAdd(counters.values[0], 1u);
+    if (slot >= counters.values[2])
+    {
+        atomicAdd(counters.values[1], 1u);
+        return;
+    }
+
+    ClusterWorkItemBufferRef(pc.addr_emitted).rows[slot] = w;
+}

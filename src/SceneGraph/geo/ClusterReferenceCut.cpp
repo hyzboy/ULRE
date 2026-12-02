@@ -41,12 +41,54 @@ namespace
     /// Terminal / NearForced 两侧都是无条件 `nf=1`，不存在数值分歧。
     enum class ClusterCameraEval : uint8_t { Invalid, Terminal, NearForced, Numeric };
 
+    /// 局部误差球 → 世界量（contract §4.2g）。
+    /// `camera.l2w` 为空 ⇒ 统一缩放 `camera.scale`（C3-2 口径，逐位与旧实现相同）；
+    /// 非空 ⇒ 该实例的**列主序 mat4**（16 double，与 `LocalToWorldDataRef.mats` 同布局）：
+    ///   世界球心 = M·(c,1)，缩放 = 第 0 基向量长度 `sqrt(m0²+m1²+m2²)`
+    /// 缩放口径取自 `topology/meshlet.task`，因此同样只支持**均匀缩放、无切变**：
+    /// 非均匀缩放时误差球半径/误差的换算在本阶段无定义（§4.2g 前置条件）。
+    /// 返回 false = 矩阵或回落缩放非法（非有限 / 零缩放），调用方按 Invalid 处理。
+    bool ClusterWorldBall(const ClusterCameraParams &camera,
+                          double cx, double cy, double cz,
+                          double &wx_out, double &wy_out, double &wz_out, double &scale_out)
+    {
+        if (camera.l2w == nullptr)
+        {
+            const double s = camera.scale;
+            if (!std::isfinite(s) || s <= 0.0)
+                return false;
+            wx_out = cx * s;
+            wy_out = cy * s;
+            wz_out = cz * s;
+            scale_out = s;
+            return true;
+        }
+
+        const double *m = camera.l2w;
+        for (int k = 0; k < 16; ++k)
+        {
+            if (!std::isfinite(m[k]))
+                return false;
+        }
+        const double s = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+        if (!(s > 0.0))
+            return false;
+
+        // 列主序：col0 = m[0..3]，col1 = m[4..7]，col2 = m[8..11]，col3 = m[12..15]
+        wx_out = m[0] * cx + m[4] * cy + m[8] * cz + m[12];
+        wy_out = m[1] * cx + m[5] * cy + m[9] * cz + m[13];
+        wz_out = m[2] * cx + m[6] * cy + m[10] * cz + m[14];
+        scale_out = s;
+        return true;
+    }
+
     /// 单个 group 的相机判定：nf 与 pixel 一起算出，供 `ComputeClusterNeedsFinerCamera`
     /// 与 `ClusterCameraDecisionMargin` 共用，避免两份公式各自漂移。
+    /// 局部→世界的换算走 `ClusterWorldBall`（§4.2g）：`camera.l2w` 非空时逐实例变换，
+    /// 否则用统一缩放 `camera.scale`（C3-2 冻结口径）。
     ClusterCameraEval EvalClusterGroupCamera(const ClusterGeometryData &clusters,
                                              const uint32_t g,
                                              const ClusterCameraParams &camera,
-                                             const double s,
                                              const double px,
                                              const double thr,
                                              uint8_t &nf_out,
@@ -73,10 +115,15 @@ namespace
             !(std::isfinite(cx) && std::isfinite(cy) && std::isfinite(cz)))
             return ClusterCameraEval::Invalid;
 
+        // 世界球心与缩放（与 GPU 的 ClusterGroupNeedsFinerL2W / ClusterGroupNeedsFiner 同源）
+        double wx = 0.0, wy = 0.0, wz = 0.0, s = 0.0;
+        if (!ClusterWorldBall(camera, cx, cy, cz, wx, wy, wz, s))
+            return ClusterCameraEval::Invalid;
+
         const double r_world = radius * s;
-        const double dx = cx * s - camera.eye[0];
-        const double dy = cy * s - camera.eye[1];
-        const double dz = cz * s - camera.eye[2];
+        const double dx = wx - camera.eye[0];
+        const double dy = wy - camera.eye[1];
+        const double dz = wz - camera.eye[2];
         const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
 
         // 球内或球跨近裁剪面：保守要求更细（§4.2e；不等价于对分母钳位）
@@ -441,6 +488,18 @@ bool ClusterCameraParams::IsValid() const
         return false;
     if (!std::isfinite(double(pixel_threshold)) || pixel_threshold < 0.0f)
         return false;
+    // §4.2g：逐实例矩阵口径下 `scale` 不参与判定，但仍要求调用方给出合法回落值；
+    // 矩阵本身必须全有限且第 0 列非零（缩放 > 0），否则世界误差球无从换算。
+    if (l2w != nullptr)
+    {
+        for (int k = 0; k < 16; ++k)
+        {
+            if (!std::isfinite(l2w[k]))
+                return false;
+        }
+        if (!(std::sqrt(l2w[0] * l2w[0] + l2w[1] * l2w[1] + l2w[2] * l2w[2]) > 0.0))
+            return false;
+    }
     return true;
 }
 
@@ -612,7 +671,6 @@ bool ComputeClusterNeedsFinerCamera(const ClusterGeometryData &clusters,
         return false;
     }
 
-    const double s = camera.scale;
     const double px = camera.PixelScale();
     const double thr = double(camera.pixel_threshold);
 
@@ -621,7 +679,7 @@ bool ComputeClusterNeedsFinerCamera(const ClusterGeometryData &clusters,
     {
         uint8_t nf = 0u;
         double pixel = 0.0;
-        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, s, px, thr, nf, pixel);
+        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, px, thr, nf, pixel);
         if (eval == ClusterCameraEval::Invalid)
         {
             needs_finer.Clear();
@@ -648,7 +706,6 @@ double ClusterCameraDecisionMargin(const ClusterGeometryData &clusters,
     if (group_count == 0)
         return -1.0;
 
-    const double s = camera.scale;
     const double px = camera.PixelScale();
     const double thr = double(camera.pixel_threshold);
 
@@ -659,7 +716,7 @@ double ClusterCameraDecisionMargin(const ClusterGeometryData &clusters,
     {
         uint8_t nf = 0u;
         double pixel = 0.0;
-        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, s, px, thr, nf, pixel);
+        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, px, thr, nf, pixel);
         if (eval == ClusterCameraEval::Invalid)
             return -1.0;
         if (eval != ClusterCameraEval::Numeric)
@@ -693,7 +750,6 @@ bool CollectClusterCameraPixelErrors(const ClusterGeometryData &clusters,
     }
 
     const uint32_t group_count = uint32_t(clusters.groups.GetCount());
-    const double s = camera.scale;
     const double px = camera.PixelScale();
     const double thr = double(camera.pixel_threshold);   // 本函数不判定，仅占位
 
@@ -701,7 +757,7 @@ bool CollectClusterCameraPixelErrors(const ClusterGeometryData &clusters,
     {
         uint8_t nf = 0u;
         double pixel = 0.0;
-        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, s, px, thr, nf, pixel);
+        const ClusterCameraEval eval = EvalClusterGroupCamera(clusters, g, camera, px, thr, nf, pixel);
         if (eval == ClusterCameraEval::Invalid)
         {
             pixel_sorted.Clear();

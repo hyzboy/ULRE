@@ -547,6 +547,88 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 * 加载器只接受当前 Geometry v3：是否有 cluster 段由 flags 声明。v1/v2 旧文件拒绝并需重新转换，不忽略旧段后回退 Direct。
 * 含 cluster 数据的文件走需要 CPU 校验和重定位的加载路径。
 
+### 4.2g C3-4：工作项生成核与逐实例 LocalToWorld（2026-12-03，W5 判据真源）
+
+两件互相咬合的事：**候选 → 工作项**的压实（`ClusterWorkItemGen`）与**逐实例世界变换**
+（LocalToWorld，下称 L2W）接入判定式。两者的硬约束都是「`mode_flags` 对应位为 0 时，
+§4.2f 的三核与 §4.2e 的 CPU 参考逐位不变」。
+
+**新增只读池 `ClusterGeometryBasePool`（一号双表）**
+
+| 项 | 口径 |
+|---|---|
+| 行类型 | `ClusterGeometryBaseRow`（`ClusterRows.h`，48B = 12×u32，`alignas(16)`，逐字段 `static_assert` 钉偏移） |
+| 索引 | **行号 = `geometry_id`**，与 `MeshDrawParams` 同 ID 空间；本池**从不 `Acquire`**，只由 `Geometry::RegisterMeshDrawParams` 成对静态写入（`VKGeometry::RefreshClusterGeometryBaseRow`） |
+| 内容 | 该几何 Cluster DAG 六张池表的 `cluster_first/count`、`group_first/count`、`descriptor_first`、`bounds_first`、`member_first/count`、`leaf_first/count` + `flags` + `reserved`（恒 0，便于逐字节比对） |
+| 存在理由 | 六张池表各自独立发号，一个几何拿到 6 个互不相干的基址；生成内核只有 `geometry_id`，必须一次查全才能填出 `ClusterWorkItem` 的绝对基址段 |
+| 哨兵 | 行 0 恒为「无 DAG」；`kClusterGeometryBaseFlagHasDag = bit0`（= `cluster_count != 0`） |
+| 边界 | 只放**几何级只读资产数据**。`selected` / `header` / `nf` 等可写状态属世界/视图/帧槽，**禁止**进本表 |
+| 地址 | `GlobalAddresses::addr_cluster_geometry_base_pool`（表 176B / `kGlobalAddressesSlotStride = 192`，余 16B = 还能放 2 个 u64）；BufferGen 登记 `ClusterGeometryBaseRow → ClusterGeometryBaseData / ClusterGeometryBaseBufferRef` |
+
+**生成核 `cluster_work_item_gen.comp`（候选压实）**
+
+* 输入是**只带身份**的候选行（`instance_row` / `part_row` / `geometry_id` / `entity_index` /
+  `material_variant` / `view_error_scale` / Ortho 位），六个基址字段必须为 0；核按 `geometry_id`
+  查基址表一次性搬入绝对基址与计数，`flags = kClusterWorkItemFlagHasLod | (候选 Ortho 位)`。
+* 单核单 dispatch `(ceil(candidate_count/64),1,1)`，push 48B（4×u64 + 4×u32）。
+* 计数缓冲与 `MeshletWorkItemCountRef` 同形状并扩展一位：`values = [count, overflow, capacity, rejected]`
+  （`capacity` 由调用方预置、核内只读；入口校验该槽未被改写）。
+* **三类非法计入 `rejected`**：候选自带基址、`geometry_id == 0` 或 `>= geometry_base_capacity`、
+  `HasDag` 却 `cluster_count/group_count == 0`。**「几何没有 DAG」不算 rejected**，是正常跳过
+  （该几何走 leaf-only 旧路径），既不发射也不计数。
+* 溢出与 cut 核同口径：**先 `atomicAdd` 占位再判容量**，`slot >= capacity` 时计入 `overflow` 且不写行，
+  但 `count` 仍按占位累加 ⇒ `overflow > 0` 表示整批作废（§4.2a）。
+* 发射表由包装层用 `0xDEADBEEF` 整段预填充，回读后 `[count, capacity)` 必须仍是哨兵 ⇒ 可自证「没多写」。
+* **发射顺序由 `atomicAdd` 抢占决定，同一 dispatch 内跨 invocation 无序** ⇒ 对拍必须按身份
+  `(instance_row, part_row)` 配对逐字节比较，**禁止按行号对拍**（生产期同理：消费者不得依赖行序）。
+* `ClusterWorkItemGen::BuildReference` 是同一规则的 CPU oracle（同序判定、同序累加），
+  与核内差异仅在数据来源（宿主镜像 vs `ClusterGeometryBasePool` 的 GPU 行）。
+
+**逐实例 L2W 接入判定式（`mode_flags.bit1`）**
+
+* `ClusterCameraParams::l2w`：**列主序 16 double**，与 `LocalToWorldDataRef.mats` 逐字节同布局。
+  非空 ⇒ 世界球心 = `M·(center,1)`、缩放 = 第 0 列长度 `length(M[0].xyz)`；为空 ⇒ 退回 §4.2e 的统一
+  缩放 `scale`（C3-2 冻结基线，逐位不变）。
+* 与 `topology/meshlet.task` 取同一口径，因此**只支持均匀缩放、无切变**——这是调用前置条件，
+  不是待支持特性（非均匀缩放/剪切覆盖仍留在 C3 的剩余项里）。
+* `IsValid()` 在 `l2w` 非空时额外要求 16 元素全有限且第 0 列长度 > 0。
+* 核内寻址 `mats[l2w_base_row + wi.instance_row]`；`instance_row >= l2w_capacity` 或 `addr_l2w == 0`
+  属调用非法 ⇒ 计入 `diag[2]` 并**保守置真**（只可能多细化，不会造空洞）。矩阵/球非法同样计入
+  `diag[2]` / `diag[1]`。生产期 `l2w_base_row` 与 `l2w_row_capacity` 来自 `ModelExpansionArena`。
+* push block 现为 **120B（9×u64 + 12×u32，标量布局）**，≤128B 上限；新增
+  `addr_l2w` / `l2w_base_row` / `l2w_capacity` 三个字段。判定式仍只在
+  `cluster_cut_common.glsl` 一份（`ClusterGroupNeedsFiner` 与 `ClusterGroupNeedsFinerL2W`
+  共享 `ClusterGroupBallValid` + `ClusterNeedsFinerFromBall`，禁止各核复制）。
+* 探针侧：`ClusterCutProbePool` 增 `l2w`（**`const float*`** 列主序表）/ `l2w_rows` / `l2w_base_row`；
+  每 item 把 float 转成 double 上传为 item 级矩阵。**批次级 `camera.l2w` 被拒**——矩阵只能来自探针
+  上传的表，逐 item 定址，容量 = `l2w_rows - l2w_base_row`。
+
+**W5 实机验收（2026-12-03，AMD RX 6700 XT / Vulkan 1.4，`ClusterCutProbe`）**
+
+```
+[CUTPROBE] gen: base gid=1 addr=13048479744 cap=16384 cluster=0+25161 group=0+748 desc=0
+[CUTPROBE] gen-clean  cap=6 count=4/4 overflow=0/0 rejected=0/0 mismatch=0 dirty_tail=0
+[CUTPROBE] gen-reject cap=8 count=4/4 overflow=0/0 rejected=2/2 mismatch=0 dirty_tail=0
+[CUTPROBE] gen-ovf    cap=2 count=4/4 overflow=2/2 rejected=0/0 mismatch=0 dirty_tail=0
+[CUTPROBE] l2w-inst   ok=1 equal=1 total=21022 n0=7070 n1=1006 n2=10950 n3=1996 foreign=0 dup=0 diag=0 ovf=0 margin=1.884e-04
+[CUTPROBE] l2w-swap   ok=1 equal=1 total=21022 n0=1006 n1=7070 n2=10950 n3=1996 foreign=0 dup=0 diag=0 ovf=0 margin=1.884e-04
+[CUTPROBE] PASS（5 档阈值，GPU 与 CPU 逐 ID 相等且三角形数单调不增）
+```
+
+* 生成核三个子用例：`clean`（4 候选 / 容量 6）、`reject`（6 候选，中间插入「自带基址」与
+  「`geometry_id` 越界」各一条 ⇒ `rejected=2`，且四个合法行内容与 `clean` 按身份逐字节相同）、
+  `ovf`（容量 2 ⇒ `count=4 overflow=2`、只写 2 行、尾行仍是哨兵）。GPU 与 CPU oracle 的
+  `count/overflow/rejected/capacity/overflowed` 及发射行全部相等（按身份配对）。
+* L2W 用例把基址表前 3 行填成**诱饵**（缩放 1024 的显著不同矩阵），实例行从 `l2w_base_row = 3` 起：
+  漏加基行必然读到诱饵矩阵 ⇒ 命中数立刻偏离，可自证基址参与寻址。4 个实例深度
+  `{8,12,16,24}×bound`、缩放 `{1,0.5,3,1.5}`、各带不同 yaw/pitch（绕 X·Z，使旋转换动到相机距离），
+  第 3 例额外置 Ortho 位（证明正交位逐项而非逐项批级生效）。
+* 两项**自检**：`distinct=4`（四个实例命中数互不相同 ⇒ 逐实例矩阵真的生效，而非共用一份）；
+  `l2w-swap` 交换前两行的矩阵后命中数随之互换（`n0`/`n1` 对调）⇒ 结果跟随行内容而非行号。
+* `margin=1.884e-04 ≥ 1e-4`（§4.2f 可比性门槛）；`foreign/dup/diag/ovf` 全 0；
+  且 §4.2f+ 的 W1–W4 基线（统一阈值 5 档、两 Geometry 批次、相机 5 例、闭包 50 组扫描）
+  **逐字不变**——L2W 表在旧用例里保持 `nullptr`，未改变任何既有判定路径。
+
 ### 4.2 阶段 C1：全量表已上传（2026-12-02）
 
 `VKGeometry::UploadClusterTables` 在四个 meshlet 池申请成功之后、`ClearAndDeallocate()` 之前

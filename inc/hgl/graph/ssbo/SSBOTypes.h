@@ -12,8 +12,9 @@ namespace hgl::graph
      * 每个类型在 GPU 侧拥有唯一持久 BDA，地址登记进全局地址表（GlobalAddresses SSBO，
      * 经 pc_root.addr_global_addresses 寻址——原 Set 0 的 GlobalAddressesInfo UBO 已退役）。
      *
-     * `GeometryAABB` 是唯一**不自发行号**的类型：它与 `MeshDrawParams` **同 ID 索引**（一号双表），
-     * 行号唯一来源 = MeshDrawParams 池，本池只把 [0, capacity) 静态置 Active（B3 定稿）。
+     * `GeometryAABB` 与 `ClusterGeometryBasePool` 是**不自发行号**的类型（一号双表）：
+     * 它们与 `MeshDrawParams` **同 ID 索引**，行号唯一来源 = MeshDrawParams 池，
+     * 本池只把 [0, capacity) 静态置 Active（B3 定稿；C3-W5 沿用同款口径）。
      */
     enum class GlobalSSBOType : uint8_t
     {
@@ -42,8 +43,11 @@ namespace hgl::graph
         ClusterGroupPool,       // ClusterGroupRow（48 B）：误差球 + 成员段
         ClusterMemberPool,      // ClusterMemberRow（4 B）：group 成员 cluster 下标
         ClusterLeafIdPool,      // ClusterMemberRow（4 B）：叶 cluster 下标（升序，发布集合的真源）
+        // C3-W5：**一号双表**（第二个）——行号 = geometry_id（与 MeshDrawParams 同 ID 索引），
+        // 汇总一个几何的 Cluster DAG 六表基址偏移/计数，供工作项生成内核查表。
+        ClusterGeometryBasePool,
 
-        ENUM_CLASS_RANGE(MeshDrawParams, ClusterLeafIdPool)
+        ENUM_CLASS_RANGE(MeshDrawParams, ClusterGeometryBasePool)
     };
 
     constexpr uint32_t GlobalSSBOTypeCount = static_cast<uint32_t>(GlobalSSBOType::RANGE_SIZE);

@@ -16,6 +16,9 @@
 // 判定式在 cluster_cut_common.glsl 里只有一份，与 CPU 的
 // `ComputeClusterNeedsFinerCamera` 逐式对应；两侧差异只在 float/double，
 // 由 `ClusterCameraDecisionMargin` 的可比性门槛约束（§4.2f）。
+//
+// W5（§4.2g）：`mode_flags.bit1` 置位时改用**逐实例 LocalToWorld**（`wi.instance_row`
+// 索引 L2W 表）求世界球心与缩放；bit1=0 时仍是统一缩放 s 的老口径（C3-2 冻结基线）。
 // ─────────────────────────────────────────────────────────────────────────────
 
 layout(local_size_x=64, local_size_y=1, local_size_z=1) in;
@@ -59,6 +62,31 @@ void main()
     const ClusterGroupData group =
         ClusterGroupBufferRef(pc.addr_group).rows[wi.group_first + g_local];
 
-    nf.values[ClusterNfBase(wi_index) + g_local] =
-        ClusterGroupNeedsFiner(group, eye, s, px, near_plane, pixel_threshold, ortho) ? 1u : 0u;
+    bool finer;
+
+    if ((pc.mode_flags & kClusterPushModeL2W) != 0u)
+    {
+        // §4.2g（W5）：逐实例世界变换。行号口径与 meshlet.task 一致 ——
+        // 实例下标先与 l2w_capacity 比（越界 = 调用非法，计入 diag[2] 并保守置真），
+        // 再加本批基址行；生产期 base/capacity 来自 ModelExpansionArena。
+        if (wi.instance_row >= pc.l2w_capacity || pc.addr_l2w == 0ul)
+        {
+            atomicAdd(ClusterDiagRef(pc.addr_diag).values[2], 1u);
+            finer = true;
+        }
+        else
+        {
+            const mat4 M = LocalToWorldDataRef(pc.addr_l2w)
+                               .mats[pc.l2w_base_row + wi.instance_row];
+            finer = ClusterGroupNeedsFinerL2W(group, M, eye, px, near_plane,
+                                              pixel_threshold, ortho);
+        }
+    }
+    else
+    {
+        finer = ClusterGroupNeedsFiner(group, eye, s, px, near_plane,
+                                       pixel_threshold, ortho);
+    }
+
+    nf.values[ClusterNfBase(wi_index) + g_local] = finer ? 1u : 0u;
 }

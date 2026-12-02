@@ -140,6 +140,7 @@ HGL_ENUM_BEGIN(hgl::graph::GlobalSSBOType)
     HGL_ENUM_ITEM(ClusterGroupPool,      "Cluster DAG 分组行（误差球 + 成员段）")
     HGL_ENUM_ITEM(ClusterMemberPool,     "Cluster DAG 组成员下标行")
     HGL_ENUM_ITEM(ClusterLeafIdPool,     "Cluster DAG 叶 cluster 下标行")
+    HGL_ENUM_ITEM(ClusterGeometryBasePool,"Cluster DAG geometry 基址行（一号双表，行号 = geometry_id）")
 HGL_ENUM_END(hgl::graph::GlobalSSBOType)
 
 static_assert(::hgl::serialize::EnumMeta<::hgl::graph::GlobalSSBOType>::Count == ::hgl::graph::GlobalSSBOTypeCount,

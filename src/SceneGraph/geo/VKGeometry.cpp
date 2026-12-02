@@ -98,6 +98,38 @@ void Geometry::ReleaseClusterTables(GlobalSSBOBufferRegistry *pool)
     cluster_group_count = 0;
     cluster_member_count = 0;
     cluster_leaf_count = 0;
+
+    // 一号双表（C3-W5）：基址行随表一起清空，否则残留基址会让生成内核指向已释放的池段。
+    if (geometry_id != 0)
+        RefreshClusterGeometryBaseRow();
+}
+
+// C3-W5：刷新 geometry 基址行（行号 = geometry_id，与 MeshDrawParams 同 ID 索引）。
+// 与 RefreshGeometryAABBRow 同款口径：未注册（geometry_id == 0）或无池时直接返回；
+// cluster_count == 0 时写全 0 行 = 「本几何无 DAG」，生成内核据此跳过而不是读到脏基址。
+void Geometry::RefreshClusterGeometryBaseRow()
+{
+    if (!mesh_draw_params_pool || geometry_id == 0)
+        return;
+
+    ssbo::ClusterGeometryBaseRow row{};
+    row.cluster_first   = cluster_meta_offset;
+    row.cluster_count   = cluster_count;
+    row.group_first     = cluster_group_offset;
+    row.group_count     = cluster_group_count;
+    row.descriptor_first = cluster_descriptor_offset;
+    row.bounds_first    = cluster_bounds_offset;
+    row.member_first    = cluster_member_offset;
+    row.member_count    = cluster_member_count;
+    row.leaf_first      = cluster_leaf_id_offset;
+    row.leaf_count      = cluster_leaf_count;
+    row.flags           = cluster_count != 0 ? ssbo::kClusterGeometryBaseFlagHasDag : 0u;
+
+    if (!mesh_draw_params_pool->Write(GlobalSSBOType::ClusterGeometryBasePool, geometry_id, row))
+    {
+        GLogError("[Geometry] Cluster 基址行写入失败：name=%s geometry_id=%u",
+                  geometry_name.c_str(), geometry_id);
+    }
 }
 
 // 阶段 C1：Cluster DAG 全量表上传（契约 §4 / plan §0.12b C1）。
@@ -574,6 +606,9 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
     // （本函数只负责"行已就位"；AABB 的**来源变化**由 SetBoundingVolumes 再刷一次 ——
     //   实测：CreateWithAABB 是"先 Create() 后 SetBoundingVolumes"，只写一次会停在哨兵。）
     RefreshGeometryAABBRow();
+
+    // 同样在末尾刷 Cluster 基址行：此时 cluster_*_offset 已全部就位（或全 0 = 无 DAG）。
+    RefreshClusterGeometryBaseRow();
 
     return true;
 }

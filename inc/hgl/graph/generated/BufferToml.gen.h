@@ -207,6 +207,7 @@ namespace hgl::graph::generated
     inline bool ReadClusterSelectedRow(const toml::value &table, hgl::graph::ssbo::ClusterSelectedRow &out);
     inline bool ReadClusterVisibleRow(const toml::value &table, hgl::graph::ssbo::ClusterVisibleRow &out);
     inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::graph::ssbo::ClusterSelectionHeader &out);
+    inline bool ReadClusterGeometryBaseRow(const toml::value &table, hgl::graph::ssbo::ClusterGeometryBaseRow &out);
     inline toml::value WriteAmbientEnvInfo(const hgl::graph::AmbientEnvInfo &in);
     inline toml::value WriteViewportInfo(const hgl::graph::ViewportInfo &in);
     inline toml::value WriteColorPalette(const hgl::graph::ColorPalette &in);
@@ -235,6 +236,7 @@ namespace hgl::graph::generated
     inline toml::value WriteClusterSelectedRow(const hgl::graph::ssbo::ClusterSelectedRow &in);
     inline toml::value WriteClusterVisibleRow(const hgl::graph::ssbo::ClusterVisibleRow &in);
     inline toml::value WriteClusterSelectionHeader(const hgl::graph::ssbo::ClusterSelectionHeader &in);
+    inline toml::value WriteClusterGeometryBaseRow(const hgl::graph::ssbo::ClusterGeometryBaseRow &in);
 
     inline bool ReadAmbientEnvInfo(const toml::value &table, hgl::graph::AmbientEnvInfo &out)
     {
@@ -454,6 +456,10 @@ namespace hgl::graph::generated
         if (const toml::value *v = detail::Find(table, "addr_cluster_leaf_id_pool"))
         {
             if (!detail::AsUnsigned(*v, out.addr_cluster_leaf_id_pool)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_cluster_geometry_base_pool"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_cluster_geometry_base_pool)) return false;
         }
         if (const toml::value *v = detail::Find(table, "addr_viewport"))
         {
@@ -1148,6 +1154,57 @@ namespace hgl::graph::generated
         return true;
     }
 
+    inline bool ReadClusterGeometryBaseRow(const toml::value &table, hgl::graph::ssbo::ClusterGeometryBaseRow &out)
+    {
+        if (!table.is_table())
+            return false;
+        if (const toml::value *v = detail::Find(table, "cluster_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.cluster_first)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "cluster_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.cluster_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "group_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.group_first)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "group_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.group_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "descriptor_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.descriptor_first)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "bounds_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.bounds_first)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "member_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.member_first)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "member_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.member_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "leaf_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.leaf_first)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "leaf_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.leaf_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "flags"))
+        {
+            if (!detail::AsUnsigned(*v, out.flags)) return false;
+        }
+        return true;
+    }
+
     inline toml::value WriteAmbientEnvInfo(const hgl::graph::AmbientEnvInfo &in)
     {
         toml::table t;
@@ -1231,6 +1288,7 @@ namespace hgl::graph::generated
         t["addr_cluster_group_pool"] = detail::FromInteger(in.addr_cluster_group_pool);
         t["addr_cluster_member_pool"] = detail::FromInteger(in.addr_cluster_member_pool);
         t["addr_cluster_leaf_id_pool"] = detail::FromInteger(in.addr_cluster_leaf_id_pool);
+        t["addr_cluster_geometry_base_pool"] = detail::FromInteger(in.addr_cluster_geometry_base_pool);
         t["addr_viewport"] = detail::FromInteger(in.addr_viewport);
         return toml::value(std::move(t));
     }
@@ -1497,6 +1555,23 @@ namespace hgl::graph::generated
         t["work_item_count"] = detail::FromInteger(in.work_item_count);
         t["overflow_flags"] = detail::FromInteger(in.overflow_flags);
         t["stage"] = detail::FromInteger(in.stage);
+        return toml::value(std::move(t));
+    }
+
+    inline toml::value WriteClusterGeometryBaseRow(const hgl::graph::ssbo::ClusterGeometryBaseRow &in)
+    {
+        toml::table t;
+        t["cluster_first"] = detail::FromInteger(in.cluster_first);
+        t["cluster_count"] = detail::FromInteger(in.cluster_count);
+        t["group_first"] = detail::FromInteger(in.group_first);
+        t["group_count"] = detail::FromInteger(in.group_count);
+        t["descriptor_first"] = detail::FromInteger(in.descriptor_first);
+        t["bounds_first"] = detail::FromInteger(in.bounds_first);
+        t["member_first"] = detail::FromInteger(in.member_first);
+        t["member_count"] = detail::FromInteger(in.member_count);
+        t["leaf_first"] = detail::FromInteger(in.leaf_first);
+        t["leaf_count"] = detail::FromInteger(in.leaf_count);
+        t["flags"] = detail::FromInteger(in.flags);
         return toml::value(std::move(t));
     }
 

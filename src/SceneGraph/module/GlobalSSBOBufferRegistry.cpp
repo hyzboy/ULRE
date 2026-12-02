@@ -56,6 +56,10 @@ namespace
         { GlobalSSBOType::ClusterGroupPool,      "ClusterGroupPool",      sizeof(ssbo::ClusterGroupRow),       65536u, 0u },
         { GlobalSSBOType::ClusterMemberPool,     "ClusterMemberPool",     sizeof(ssbo::ClusterMemberRow),    1048576u, 0u },
         { GlobalSSBOType::ClusterLeafIdPool,     "ClusterLeafIdPool",     sizeof(ssbo::ClusterMemberRow),     262144u, 0u },
+        // C3-W5：第二个**一号双表**（与 MeshDrawParams 同 ID 索引，行号 = geometry_id）。
+        // 与 GeometryAABB 同款：reserve_rows = 0（ActivateAllRows 要求行号空间为空），本池从不 Acquire。
+        // 容量必须与 MeshDrawParams 主表一致（InitializePools 有不变量断言）。
+        { GlobalSSBOType::ClusterGeometryBasePool,"ClusterGeometryBasePool",sizeof(ssbo::ClusterGeometryBaseRow),16384u, 0u },
     };
 
     /// 配置表覆盖性（遍历全枚举，不手列清单）：聚合数组缺一项**不会编译报错**（值初始化），
@@ -229,6 +233,7 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     global_addresses_global.addr_cluster_group_pool = GetGPUBase(GlobalSSBOType::ClusterGroupPool);
     global_addresses_global.addr_cluster_member_pool = GetGPUBase(GlobalSSBOType::ClusterMemberPool);
     global_addresses_global.addr_cluster_leaf_id_pool = GetGPUBase(GlobalSSBOType::ClusterLeafIdPool);
+    global_addresses_global.addr_cluster_geometry_base_pool = GetGPUBase(GlobalSSBOType::ClusterGeometryBasePool);
 
     // 每帧槽字段（sky / viewport / shadow）在各自 buffer 就绪后由 Set*Address 填；先整表清 0。
     for (uint32_t slot = 0; slot < kGlobalAddressesSlotCount; ++slot)
@@ -366,6 +371,39 @@ bool GlobalSSBOBufferRegistry::InitializePools()
              aabb_pool->GetRowCapacity(),
              aabb_pool->GetRowBytes(),
              static_cast<unsigned long long>(aabb_pool->GetGPUBase()));
+
+    // ── 一号双表（C3-W5）：ClusterGeometryBasePool 与 MeshDrawParams 同 ID 索引 ──
+    // 与 AABB 同一不变量：本池从不发号 ⇒ 整块置 Active；行号唯一来源 = MeshDrawParams 池，
+    // 因此容量必须一致，否则「同号取到别人的基址」= 生成内核静默读到别家几何的表。
+    auto *base_pool = GetPool(GlobalSSBOType::ClusterGeometryBasePool);
+
+    if (!base_pool
+     || !base_pool->ActivateAllRows()
+     || mdp_pool->GetRowCapacity() != base_pool->GetRowCapacity()
+     || base_pool->GetActiveCount() != base_pool->GetRowCapacity())
+    {
+        GLogError("[GlobalSSBOBufferRegistry] Cluster 基址表不变量失败：MeshDrawParams rows=%u base rows=%u active=%u",
+                  mdp_pool  ? mdp_pool->GetRowCapacity()  : 0u,
+                  base_pool ? base_pool->GetRowCapacity() : 0u,
+                  base_pool ? base_pool->GetActiveCount() : 0u);
+        Release();
+        return false;
+    }
+
+    // 行 0 哨兵：cluster_count = 0 ⇒ 「该 geometry_id 无 DAG」，生成内核据此跳过（缺数据不得误读池）
+    const ssbo::ClusterGeometryBaseRow base_sentinel{};
+
+    if (!Write(GlobalSSBOType::ClusterGeometryBasePool, 0u, base_sentinel))
+    {
+        GLogError("[GlobalSSBOBufferRegistry] ClusterGeometryBase 行 0 哨兵写入失败（一号双表未就位）");
+        Release();
+        return false;
+    }
+
+    GLogInfo("[GlobalSSBOBufferRegistry] 一号双表就位：ClusterGeometryBase rows=%u（%u B/行）base_bda=0x%llx",
+             base_pool->GetRowCapacity(),
+             base_pool->GetRowBytes(),
+             static_cast<unsigned long long>(base_pool->GetGPUBase()));
 
     if (!InitializeGlobalAddressesTable())
     {

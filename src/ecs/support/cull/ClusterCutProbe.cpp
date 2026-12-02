@@ -15,19 +15,21 @@
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<hgl/vk/pipeline/VKComputePipeline.h>
 
+#include <cmath>
 #include <cstring>
 
 namespace hgl::ecs{
 
 namespace
 {
-    constexpr uint32_t kProbePushBytes = 104;   // 8×u64 + 10×u32，与 cluster_cut_common.glsl 逐字段一致
+    constexpr uint32_t kProbePushBytes = 120;  // 9×u64 + 12×u32，与 cluster_cut_common.glsl 逐字段一致
     constexpr uint32_t kProbeLocalSize = 64;   // cluster_cut.comp / cluster_group_nf.comp 的 local_size_x
     constexpr uint32_t kProbeClosureLocalSize = 1;  // cluster_closure.comp：一个 work item 一个 invocation
     constexpr uint32_t kProbeDiagWords = 4;    // diag 表长度（contract §4.2f）
     constexpr uint32_t kProbeMaxBatchItems = 8;  // C3-3 批次上限（多 Geometry 同批对拍）
 
     constexpr uint32_t kPushModeCamera = 1u << 0;
+    constexpr uint32_t kPushModeL2W    = 1u << 1;  // §4.2g：逐实例 LocalToWorld
 
     /// float → 位模式（push 按 u32 传，GLSL 侧 uintBitsToFloat 还原，避免布局歧义）
     inline uint32_t FloatBits(float v)
@@ -37,7 +39,7 @@ namespace
         return bits;
     }
 
-    /// 逐字段与 GLSL 的 `ClusterCutPush` 同序同型（u64 前置、u32 收尾，共 104B；contract §4.2f）。
+    /// 逐字段与 GLSL 的 `ClusterCutPush` 同序同型（u64 前置、u32 收尾，共 120B；contract §4.2f/§4.2g）。
     /// `threshold_bits` 一字段两用：uniform 模式是误差阈值，相机模式是像素阈值（都是 float 位）。
     struct ClusterCutPushConstants
     {
@@ -49,6 +51,7 @@ namespace
         uint64_t addr_header;
         uint64_t addr_nf;
         uint64_t addr_diag;
+        uint64_t addr_l2w;
         uint32_t threshold_bits;
         uint32_t selected_capacity;
         uint32_t mode_flags;
@@ -59,6 +62,8 @@ namespace
         uint32_t eye_y_bits;
         uint32_t eye_z_bits;
         uint32_t view_scale_bits;
+        uint32_t l2w_base_row;
+        uint32_t l2w_capacity;
     };
 
     static_assert(sizeof(ClusterCutPushConstants) == kProbePushBytes,
@@ -210,6 +215,19 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     if (!pool_mode && item_count != 1)
         return fail("探针本地口径只支持单 work item（要跑多几何请设 SetPoolSource）");
 
+    // §4.2g：逐实例 LocalToWorld（可选）。表由调用方在宿主内存给出，探针负责上传，
+    // 行号口径与生产一致：`mats[l2w_base_row + work_item.instance_row]`。
+    const bool l2w_mode = (pool_.l2w != nullptr);
+    uint32_t l2w_capacity = 0;
+    if (l2w_mode)
+    {
+        if (!camera_mode)
+            return fail("逐实例 LocalToWorld 只在相机模式下有意义（NF 趟不参与 uniform 模式）");
+        if (pool_.l2w_rows <= pool_.l2w_base_row)
+            return fail("L2W 表行数不大于基行，没有可用行");
+        l2w_capacity = pool_.l2w_rows - pool_.l2w_base_row;
+    }
+
     uint32_t max_cluster = 0;
     uint32_t max_group = 0;
     for (uint32_t i = 0; i < item_count; ++i)
@@ -243,6 +261,23 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             return fail("探针本地口径要求 meta/group 基址为 0");
         }
 
+        if (l2w_mode)
+        {
+            // 派发前自证：GPU 侧对越界/坏矩阵只会记 diag[2] 并保守细分，对拍就成了假绿
+            if (wi.instance_row >= l2w_capacity)
+                return fail("WorkItem 的 instance_row 越出 L2W 表");
+            const float *m = pool_.l2w + (size_t(pool_.l2w_base_row) + wi.instance_row) * 16u;
+            double s = 0.0;
+            for (int k = 0; k < 16; ++k)
+            {
+                if (!std::isfinite(double(m[k])))
+                    return fail("L2W 矩阵含非有限元素");
+            }
+            s = std::sqrt(double(m[0]) * m[0] + double(m[1]) * m[1] + double(m[2]) * m[2]);
+            if (!(s > 0.0))
+                return fail("L2W 矩阵第 0 基向量长度非正（不支持切变/零缩放）");
+        }
+
         if (cluster_count > max_cluster)
             max_cluster = cluster_count;
         if (group_count > max_group)
@@ -259,6 +294,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     graph::DeviceBuffer *buf_header = nullptr;
     graph::DeviceBuffer *buf_nf = nullptr;
     graph::DeviceBuffer *buf_diag = nullptr;
+    graph::DeviceBuffer *buf_l2w = nullptr;
 
     auto cleanup = [&]()
     {
@@ -269,6 +305,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         delete buf_header;
         delete buf_nf;
         delete buf_diag;
+        delete buf_l2w;
     };
 
     graph::ssbo::ClusterSelectionHeader header{};   // 全 0：计数 0、无溢出、stage=Idle
@@ -321,7 +358,22 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         pc.addr_descriptor = 0;
     }
 
+    if (l2w_mode)
+    {
+        // 整表上传（含 base_row 之前的保留行）：GPU 只按 `base_row + instance_row` 取用，
+        // 保留行让偏移量算错时立刻表现为「读到别的实例」而不是「读到 0 行」
+        buf_l2w = device->CreateBuffer(kUsage, sizeof(float) * 16u * pool_.l2w_rows, pool_.l2w,
+                                       graph::BufferAllocPolicy::CPUVisible);
+        if (buf_l2w)
+        {
+            pc.addr_l2w = device->GetBufferDeviceAddressAligned16(buf_l2w->GetBuffer());
+            pc.l2w_base_row = pool_.l2w_base_row;
+            pc.l2w_capacity = l2w_capacity;
+        }
+    }
+
     if (!buf_work_item || !buf_selected || !buf_header || !buf_nf || !buf_diag
+        || (l2w_mode && (buf_l2w == nullptr || pc.addr_l2w == 0))
         || (pool_mode ? (pc.addr_group == 0 || pc.addr_descriptor == 0)
                       : (buf_meta == nullptr || buf_group == nullptr)))
     {
@@ -333,6 +385,8 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     std::memcpy(&pc.threshold_bits, &threshold, sizeof(uint32_t));
     pc.selected_capacity = selected_capacity;
     pc.mode_flags = camera_mode ? kPushModeCamera : 0u;
+    if (l2w_mode)
+        pc.mode_flags |= kPushModeL2W;   // §4.2g：NF 改用逐实例矩阵
     pc.work_item_count = item_count;
     pc.nf_stride = nf_stride;
 
@@ -603,12 +657,15 @@ bool ClusterCutProbe::RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> 
         return reject("多几何批次必须走真实共享池（先 SetPoolSource）");
     if (camera_mode && (!camera || !camera->IsValid()))
         return reject("相机参数无效");
+    if (camera_mode && camera->l2w != nullptr && pool_.l2w == nullptr)
+        return reject("给了逐实例矩阵但探针未设 L2W 表（GPU 读不到，两侧口径会分叉）");
 
     // 与单几何相机口径一致：输入 float 化，GPU(float) 与 CPU(double) 才可逐 ID 相比
     graph::ClusterCameraParams p{};
     if (camera_mode)
     {
         p = *camera;
+        p.l2w = nullptr;   // 矩阵是**逐项**口径（§4.2g），批级副本不许带表指针
         p.eye[0] = double(float(camera->eye[0]));
         p.eye[1] = double(float(camera->eye[1]));
         p.eye[2] = double(float(camera->eye[2]));
@@ -680,6 +737,16 @@ bool ClusterCutProbe::RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> 
             pi.ortho = (wi.flags & graph::ssbo::kClusterWorkItemFlagOrtho) != 0u;
             pi.proj11 = (camera->proj11 >= 0.0) ? 1.0 : -1.0;
             pi.viewport_height = 2.0 * q;
+
+            // §4.2g：本项实例的矩阵行（float→double 只是精确加宽，与上传给 GPU 同源同值）
+            double l2w_row[16];
+            if (pool_.l2w != nullptr)
+            {
+                const float *m = pool_.l2w + (size_t(pool_.l2w_base_row) + wi.instance_row) * 16u;
+                for (int k = 0; k < 16; ++k)
+                    l2w_row[k] = double(m[k]);
+                pi.l2w = l2w_row;
+            }
             if (!pi.IsValid())
                 return reject("归一化后的相机参数无效");
 
@@ -874,9 +941,13 @@ bool ClusterCutProbe::RunCamera(const graph::ClusterGeometryData &clusters,
 
     if (!camera.IsValid())
         return reject("相机参数无效");
+    if (camera.l2w != nullptr && pool_.l2w == nullptr)
+        return reject("给了逐实例矩阵但探针未设 L2W 表（GPU 读不到，两侧口径会分叉）");
 
     // ── 与 GPU 同口径：输入 float 化，px 走 WorkItem 的 16.16 定点字段 ──
     graph::ClusterCameraParams p = camera;
+    p.l2w = nullptr;   // 同批次口径：矩阵只从探针上传的 L2W 表取，避免两侧分叉
+    double l2w_row[16];
     p.eye[0] = double(float(camera.eye[0]));
     p.eye[1] = double(float(camera.eye[1]));
     p.eye[2] = double(float(camera.eye[2]));
@@ -895,6 +966,20 @@ bool ClusterCutProbe::RunCamera(const graph::ClusterGeometryData &clusters,
     const double q = double(float(encoded_px)) / 65536.0;
     p.proj11 = (camera.proj11 >= 0.0) ? 1.0 : -1.0;
     p.viewport_height = 2.0 * q;
+
+    // §4.2g：本 work item 的实例矩阵行（float→double 精确加宽，与 GPU 读到的同源同值）
+    if (pool_.l2w != nullptr)
+    {
+        if (pool_.l2w_rows <= pool_.l2w_base_row)
+            return reject("L2W 表行数不大于基行，没有可用行");
+        const uint32_t l2w_capacity = pool_.l2w_rows - pool_.l2w_base_row;
+        if (work_item.instance_row >= l2w_capacity)
+            return reject("WorkItem 的 instance_row 越出 L2W 表");
+        const float *m = pool_.l2w + (size_t(pool_.l2w_base_row) + work_item.instance_row) * 16u;
+        for (int k = 0; k < 16; ++k)
+            l2w_row[k] = double(m[k]);
+        p.l2w = l2w_row;
+    }
     if (!p.IsValid())
         return reject("归一化后的相机参数无效");
 

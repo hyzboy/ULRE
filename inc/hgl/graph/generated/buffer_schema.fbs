@@ -134,6 +134,7 @@ table GlobalAddresses
   addr_cluster_group_pool: ulong;
   addr_cluster_member_pool: ulong;
   addr_cluster_leaf_id_pool: ulong;
+  addr_cluster_geometry_base_pool: ulong;
   addr_viewport: ulong;
 }
 
@@ -378,5 +379,21 @@ table ClusterSelectionHeader
   work_item_count: uint;
   overflow_flags: uint;
   stage: uint;
+}
+
+// inc/hgl/graph/ssbo/ClusterRows.h → ClusterGeometryBaseRow
+table ClusterGeometryBaseRow
+{
+  cluster_first: uint;
+  cluster_count: uint;
+  group_first: uint;
+  group_count: uint;
+  descriptor_first: uint;
+  bounds_first: uint;
+  member_first: uint;
+  member_count: uint;
+  leaf_first: uint;
+  leaf_count: uint;
+  flags: uint;
 }
 

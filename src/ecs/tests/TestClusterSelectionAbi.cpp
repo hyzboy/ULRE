@@ -86,6 +86,27 @@ int main()
           "Selected/Visible 的 descriptor_row 偏移必须一致");
     Check(sizeof(ssbo::ClusterSelectionHeader) == 32, "ClusterSelectionHeader 必须 32B");
 
+    // ── 1b. C3-W5：geometry 基址行（**第二个一号双表**，行号 = geometry_id）──
+    // 它是工作项生成内核唯一的基址来源：字段顺序 = 池偏移语义，改动即 ABI 破坏。
+    Check(sizeof(ssbo::ClusterGeometryBaseRow) == 48, "ClusterGeometryBaseRow 必须 48B");
+    Check(alignof(ssbo::ClusterGeometryBaseRow) == 16, "ClusterGeometryBaseRow 必须 16B 对齐");
+    Check(offsetof(ssbo::ClusterGeometryBaseRow, cluster_first) == 0
+              && offsetof(ssbo::ClusterGeometryBaseRow, cluster_count) == 4,
+          "cluster_first/count 必须在 0/4");
+    Check(offsetof(ssbo::ClusterGeometryBaseRow, group_first) == 8
+              && offsetof(ssbo::ClusterGeometryBaseRow, group_count) == 12,
+          "group_first/count 必须在 8/12");
+    Check(offsetof(ssbo::ClusterGeometryBaseRow, descriptor_first) == 16
+              && offsetof(ssbo::ClusterGeometryBaseRow, bounds_first) == 20,
+          "descriptor_first/bounds_first 必须在 16/20");
+    Check(offsetof(ssbo::ClusterGeometryBaseRow, member_first) == 24
+              && offsetof(ssbo::ClusterGeometryBaseRow, leaf_first) == 32,
+          "member_first/leaf_first 必须在 24/32");
+    Check(offsetof(ssbo::ClusterGeometryBaseRow, flags) == 40
+              && offsetof(ssbo::ClusterGeometryBaseRow, reserved) == 44,
+          "flags/reserved 必须在 40/44");
+    Check(ssbo::kClusterGeometryBaseFlagHasDag == 1u, "HasDag 位必须是 bit0");
+
     // ── 2. WorkItem 构造 ──
     ssbo::ClusterWorkItem wi;
     {

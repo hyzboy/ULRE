@@ -48,6 +48,10 @@ uint64_t addr_cluster_bounds_pool = 0;        // C1：全量 cluster 包围体�
 uint64_t addr_cluster_group_pool = 0;         // C1：group 池基址（行号 = group ID）
 uint64_t addr_cluster_member_pool = 0;        // C1：group 成员池基址
 uint64_t addr_cluster_leaf_id_pool = 0;       // C1：叶 cluster 下标池基址
+uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与 MeshDrawParams 同 ID 索引）
+        //   行号 = geometry_id，一行汇总该几何 Cluster DAG 六张池表的基址偏移与计数，
+        //   供「工作项生成内核」按 geometry_id 查表填 ClusterWorkItem 的绝对基址段。
+        //   只读、跨世界共享（资产侧数据）⇒ 归本表；可写的 selected/header 等世界状态**不得**入此表。
 
         // ── 每帧槽字段：地址随帧槽变化（buffer 每帧不同）──
         // 注：viewport 是**单份 buffer**（内容按 pass/RT 覆盖写、地址恒定）⇒ 全帧槽同址。
@@ -62,6 +66,7 @@ uint64_t addr_cluster_leaf_id_pool = 0;       // C1：叶 cluster 下标池基�
     /// 槽步长：**上界**，不是 sizeof —— 表内每个槽占这么多字节，槽地址 = 基址 + 槽号*步长。
     /// 取整到 16B 对齐（buffer_reference_align=16）；留出余量，后续往表里加字段不用改步长。
     /// 2026-12-02 C1：加入 6 个 cluster 池地址后 168B ⇒ 抬到 192（仍留 24B 余量）。
+    /// C3-W5：再加 geometry 基址表地址 = 176B（余 16B = 还能放 2 个 u64，够 W6/W7 用）。
     inline constexpr uint32_t kGlobalAddressesSlotStride = 192;
 
     static_assert(sizeof(GlobalAddresses) <= kGlobalAddressesSlotStride,

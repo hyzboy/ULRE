@@ -22,7 +22,9 @@
 #include <hgl/graph/geo/ClusterReferenceCut.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
+#include <hgl/graph/ssbo/ClusterRows.h>
 #include <hgl/ecs/support/cull/ClusterCutProbe.h>
+#include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/ShaderLibrarySource.h>
 #include <hgl/type/StdString.h>
@@ -34,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -113,6 +116,22 @@ namespace
         };
         return gvf;
     }
+
+    // 列主序 TRS（绕 Z 偏航 + 绕 X 俯仰 + 一致缩放 + 平移），布局与 `LocalToWorldDataRef`
+    // 的 `mats[row]`（16 float，列主序，步长 64B）逐位一致。§4.2g 只支持一致缩放/无切变：
+    // 核与 CPU 参考都取 `length(col0)` 作缩放，切变会让两侧口径分叉。
+    // 旋转轴刻意不平行于视线（Z-up、视点在 +Z）：纯偏航不改变组到视点的距离，测不出旋转。
+    static void MakeL2WRow(float *m, double tx, double ty, double tz,
+                           double yaw_rad, double pitch_rad, double scale)
+    {
+        const float q = float(scale);
+        const float C = cosf(float(yaw_rad)), S = sinf(float(yaw_rad));
+        const float c = cosf(float(pitch_rad)), s = sinf(float(pitch_rad));
+        m[0] = C * q;       m[1] = S * q;       m[2] = 0.0f;     m[3] = 0.0f;
+        m[4] = -S * c * q;  m[5] = C * c * q;   m[6] = s * q;    m[7] = 0.0f;
+        m[8] = S * s * q;   m[9] = -C * s * q;  m[10] = c * q;   m[11] = 0.0f;
+        m[12] = float(tx);  m[13] = float(ty);  m[14] = float(tz); m[15] = 1.0f;
+    }
 }//namespace
 
 // 探针判定结果 → 进程退出码（PASS 仍为 0，FAIL 非 0，供 CI 直接取用）
@@ -142,6 +161,9 @@ private:
     hgl::graph::ssbo::ClusterWorkItem wi_a_{};
     hgl::graph::ssbo::ClusterWorkItem wi_b_{};
     hgl::graph::ClusterPoolRanges pool_ranges_{};
+    hgl::ecs::ClusterCutProbePool probe_pool_{};   // SetupSharedPool 定型的池口径（W5 在此基础上加 l2w 表）
+    hgl::ecs::ClusterWorkItemGen gen_;             // W5：WorkItem 生成核（contract §4.2g）
+    hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> gen_rows_;   // W5：clean 跑生成的行
     bool pool_ready_ = false;
     int pool_retry_ = 0;
     uint64_t pool_set_frame_ = 0;
@@ -329,6 +351,7 @@ private:
         probe_pool.meta_capacity = pool_ranges_.meta_capacity;
         probe_pool.group_capacity = pool_ranges_.group_capacity;
         probe_pool.descriptor_capacity = pool_ranges_.descriptor_capacity;
+        probe_pool_ = probe_pool;
         probe_.SetPoolSource(probe_pool);
 
         // ── WorkItem：只认 BuildClusterWorkItem 的口径（含区间越界自证）──
@@ -583,6 +606,11 @@ private:
             return;
 
         RunCameraProbeOnce(clusters, work_item);
+        if (probe_failed_)
+            return;
+
+        // W5（contract §4.2g）：生成核 + 逐实例 L2W 多实例，必须走在最后（它会改探针的池口径）
+        RunWorkItemGenCase(clusters);
         if (probe_failed_)
             return;
 
@@ -846,6 +874,484 @@ private:
         RunClosureCaseSearch(clusters, index, work_item, bound);
     }
 
+    // ── W5（contract §4.2g）：WorkItem 生成核 + 逐实例 LocalToWorld ────────────────
+    // 一份资产摆 4 个实例（geometry_id 唯一、池区间不重复；资产没有被复制第二份）：
+    // 视距、缩放、朝向、正交位各不相同。L2W 表在非零基行之前放 3 行「大尺度诱饵」，
+    // 核里漏加 l2w_base_row 就会读到诱饵行 ⇒ 与 CPU 参考当场分叉。
+    // 链路：gen GPU 核 → 整段回读 → 与 CPU BuildReference 逐字段对拍（含未用行哨兵）
+    //       → 生成项直接喂 RunCameraBatch（逐项矩阵）→ GPU 三核与 CPU oracle 逐 ID 对拍，
+    //         并自证「同资产不同实例 ⇒ 命中不同」与「换实例矩阵 ⇒ 结果跟着换」。
+    void RunWorkItemGenCase(const ClusterGeometryData &clusters)
+    {
+        auto *pool = GetGraphicsContext() ? GetGraphicsContext()->GetGlobalSSBOBufferRegistry() : nullptr;
+        if (!pool || !gen_.IsReady())
+        {
+            printf("[CUTPROBE] FAIL gen: 生成核未就绪（pool=%p gen_ready=%d）\n",
+                   (const void *)pool, gen_.IsReady() ? 1 : 0);
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+
+        typedef hgl::graph::ssbo::ClusterGeometryBaseRow BaseRow;
+        const uint32_t gid = geometry_->GetGeometryID();
+        const uint64_t addr_base = pool->GetGPUBase(GlobalSSBOType::ClusterGeometryBasePool);
+        const uint32_t cap_base = pool->GetCapacity(GlobalSSBOType::ClusterGeometryBasePool);
+        const BaseRow *brow = pool->GetTypedRow<BaseRow>(GlobalSSBOType::ClusterGeometryBasePool, gid);
+        const BaseRow *base_rows = pool->GetTypedRow<BaseRow>(GlobalSSBOType::ClusterGeometryBasePool, 0);
+        if (addr_base == 0 || cap_base == 0 || brow == nullptr || base_rows == nullptr)
+        {
+            printf("[CUTPROBE] FAIL gen: 基址表未就绪（addr=%llu cap=%u row=%d mirror=%d gid=%u）\n",
+                   (unsigned long long)addr_base, cap_base, brow ? 1 : 0, base_rows ? 1 : 0, gid);
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+        if ((brow->flags & hgl::graph::ssbo::kClusterGeometryBaseFlagHasDag) == 0 ||
+            brow->cluster_count == 0 || brow->group_count == 0)
+        {
+            printf("[CUTPROBE] FAIL gen: 基行没标 HasDag（flags=%u cluster=%u group=%u）\n",
+                   brow->flags, brow->cluster_count, brow->group_count);
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+        // 基行必须与 BuildClusterWorkItem 用的偏移同源，否则「核给出的绝对基址」无从校验
+        if (brow->cluster_first != geometry_->GetClusterMetaOffset() ||
+            brow->group_first != geometry_->GetClusterGroupOffset() ||
+            brow->descriptor_first != geometry_->GetClusterDescriptorOffset() ||
+            brow->cluster_count != geometry_->GetClusterCount() ||
+            brow->group_count != geometry_->GetClusterGroupCount())
+        {
+            printf("[CUTPROBE] FAIL gen: 基行与几何偏移不一致 base=%u+%u/%u+%u/%u "
+                   "geo=%u+%u/%u+%u/%u\n",
+                   brow->cluster_first, brow->cluster_count, brow->group_first, brow->group_count,
+                   brow->descriptor_first,
+                   geometry_->GetClusterMetaOffset(), geometry_->GetClusterCount(),
+                   geometry_->GetClusterGroupOffset(), geometry_->GetClusterGroupCount(),
+                   geometry_->GetClusterDescriptorOffset());
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+        printf("[CUTPROBE] gen: base gid=%u addr=%llu cap=%u cluster=%u+%u group=%u+%u desc=%u\n",
+               gid, (unsigned long long)addr_base, cap_base,
+               brow->cluster_first, brow->cluster_count, brow->group_first, brow->group_count,
+               brow->descriptor_first);
+        fflush(stdout);
+
+        constexpr uint32_t kBaseRow = 3;      // 非零基行：漏加基址立刻读到诱饵行
+        constexpr uint32_t kInstances = 4;
+        constexpr uint32_t kRows = kBaseRow + kInstances;
+        // 深度/缩放刻意让「缩放 ÷ 视距」逐项互不相同：4 项的相对误差比 ≈ 1 : 0.33 : 1.5 : 0.75
+        static const double kDepth[] = { 8.0, 12.0, 16.0, 24.0 };
+        static const double kScale[] = { 1.0, 0.5, 3.0, 1.5 };
+        static const double kYaw[] = { 0.0, 0.7, -1.3, 2.6 };
+        static const double kPitch[] = { 0.0, 0.6, -0.9, 1.7 };
+        static const bool kOrtho[] = { false, false, true, false };
+
+        double bound = 1.0;
+        for (int g = 0; g < clusters.groups.GetCount(); ++g)
+        {
+            const hgl::graph::ssbo::ClusterGroupRow &row = clusters.groups[g];
+            double cx = double(row.center_radius.x); if (cx < 0.0) cx = -cx;
+            double cy = double(row.center_radius.y); if (cy < 0.0) cy = -cy;
+            double cz = double(row.center_radius.z); if (cz < 0.0) cz = -cz;
+            double r = double(row.center_radius.w); if (r < 0.0) r = -r;
+            const double ext = cx + cy + cz + r;
+            if (ext > bound)
+                bound = ext;
+        }
+
+        const double cam_dist = bound * 32.0;
+        hgl::ValueArray<float> l2w;
+        l2w.Resize(int(kRows) * 16);
+        for (uint32_t r = 0; r < kBaseRow; ++r)
+            MakeL2WRow(l2w.GetData() + int(r) * 16, 0.0, 0.0, 0.0, 0.0, 0.0, 1024.0);
+        for (uint32_t i = 0; i < kInstances; ++i)
+        {
+            MakeL2WRow(l2w.GetData() + int(kBaseRow + i) * 16,
+                       bound * 0.2 * double(i), 0.0, cam_dist - bound * kDepth[i],
+                       kYaw[i], kPitch[i], kScale[i]);
+        }
+
+        ClusterCameraParams cam{};
+        cam.eye[0] = 0.0;
+        cam.eye[1] = 0.0;
+        cam.eye[2] = cam_dist;
+        cam.scale = 1.0;
+        cam.proj11 = 1.0;
+        cam.viewport_height = 1080.0;
+        cam.near_plane = 0.01;
+        cam.ortho = false;
+        cam.pixel_threshold = 1.0f;        // 占位：统计像素误差不用阈值
+
+        hgl::ValueArray<double> px;
+        AnsiString perr;
+        if (!CollectClusterCameraPixelErrors(clusters, cam, px, perr))
+        {
+            printf("[CUTPROBE] FAIL gen: 像素误差统计：%s\n", perr.c_str());
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+        cam.pixel_threshold = PickCameraThreshold(px, kRegimeMid);
+        uint32_t encoded_px = 0;
+        if (!EncodeProbePx(cam, encoded_px))
+        {
+            probe_failed_ = true;
+            return;
+        }
+
+        // ── 候选：只有身份，没有基址（自带基址正是核要拒的形态）──
+        hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> cands;
+        for (uint32_t i = 0; i < kInstances; ++i)
+        {
+            hgl::graph::ssbo::ClusterWorkItem c{};
+            c.instance_row = i;                    // 相对 L2W 基行的行号
+            c.part_row = 40 + i;                   // 与 W3/W4 用例的 (1,0)/(1,1) 不撞
+            c.geometry_id = gid;
+            c.entity_index = 7000 + i;
+            c.view_error_scale = encoded_px;       // 生成核原样保留（逐项阈值随身份走）
+            c.flags = kOrtho[i] ? hgl::graph::ssbo::kClusterWorkItemFlagOrtho : 0u;
+            cands.Add(c);
+        }
+
+        hgl::ecs::ClusterWorkItemGenInput gin{};
+        gin.candidates = cands.GetData();
+        gin.candidate_count = kInstances;
+        gin.capacity = kInstances + 2;             // 多出 2 行：必须仍是 0xDEADBEEF 哨兵
+        gin.addr_geometry_base = addr_base;
+        gin.geometry_base_capacity = cap_base;
+
+        // 发射顺序由 atomicAdd 抢占决定（同一 dispatch 内跨 invocation 无序），
+        // 因此只能按身份 (instance_row, part_row) 配对比较，禁止按行号对拍。
+        // 返回值：-1 = 没有该身份；-2 = 同一身份出现多次（发射重复）。
+        auto find_row = [](const hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> &rows,
+                           uint32_t n, uint32_t instance_row, uint32_t part_row) -> int
+        {
+            int found = -1;
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                if (rows[int(i)].instance_row == instance_row &&
+                    rows[int(i)].part_row == part_row)
+                {
+                    if (found >= 0)
+                        return -2;
+                    found = int(i);
+                }
+            }
+            return found;
+        };
+
+        auto gen_once = [&](const hgl::ecs::ClusterWorkItemGenInput &in,
+                            const char *tag) -> bool
+        {
+            hgl::ecs::ClusterWorkItemGenResult ref{};
+            if (!hgl::ecs::ClusterWorkItemGen::BuildReference(in, base_rows, ref))
+            {
+                printf("[CUTPROBE] FAIL gen-%s: CPU 参考生成失败\n", tag);
+                fflush(stdout);
+                return false;
+            }
+            hgl::ecs::ClusterWorkItemGenResult gpu{};
+            if (!gen_.Run(in, gpu))
+            {
+                printf("[CUTPROBE] FAIL gen-%s: GPU 生成失败（%s）\n",
+                       tag, gpu.error ? gpu.error : "(no reason)");
+                fflush(stdout);
+                return false;
+            }
+
+            const uint32_t written = (gpu.count < in.capacity) ? gpu.count : in.capacity;
+            const uint32_t written_ref = (ref.count < in.capacity) ? ref.count : in.capacity;
+            int mismatch = 0, dirty = 0;
+            if (gpu.count != ref.count || gpu.overflow != ref.overflow ||
+                gpu.rejected != ref.rejected || written != written_ref)
+                ++mismatch;
+            for (uint32_t i = 0; i < written_ref; ++i)
+            {
+                // 每个参考行都必须在 GPU 侧唯一出现且逐字节相同（行序无关）
+                const hgl::graph::ssbo::ClusterWorkItem &r = ref.emitted[int(i)];
+                const int g = find_row(gpu.emitted, written, r.instance_row, r.part_row);
+                if (g < 0 ||
+                    std::memcmp(&gpu.emitted[g], &r,
+                                sizeof(hgl::graph::ssbo::ClusterWorkItem)) != 0)
+                {
+                    ++mismatch;
+                }
+            }
+            for (uint32_t i = written; i < in.capacity; ++i)
+            {
+                const uint32_t *w = reinterpret_cast<const uint32_t *>(&gpu.emitted[int(i)]);
+                for (int k = 0; k < 12; ++k)
+                {
+                    if (w[k] != 0xDEADBEEFu)
+                    {
+                        ++dirty;
+                        break;
+                    }
+                }
+            }
+            printf("[CUTPROBE] gen-%-6s cap=%u count=%u/%u overflow=%u/%u rejected=%u/%u "
+                   "mismatch=%d dirty_tail=%d\n",
+                   tag, in.capacity, gpu.count, ref.count, gpu.overflow, ref.overflow,
+                   gpu.rejected, ref.rejected, mismatch, dirty);
+            fflush(stdout);
+
+            if (mismatch != 0 || dirty != 0 || gpu.capacity != in.capacity ||
+                gpu.overflowed != ref.overflowed)
+                return false;
+            // 发射结果按候选顺序规范化后带出，供后续逐项 cut 使用（只有 clean 一次会带出）
+            if (std::strcmp(tag, "clean") == 0)
+            {
+                gen_rows_.Clear();
+                for (uint32_t i = 0; i < in.candidate_count; ++i)
+                {
+                    const int g = find_row(gpu.emitted, written,
+                                           cands[int(i)].instance_row, cands[int(i)].part_row);
+                    if (g >= 0)
+                        gen_rows_.Add(gpu.emitted[g]);
+                }
+                if (uint32_t(gen_rows_.GetCount()) != written)
+                    return false;               // 身份配对后行数不符 ⇒ 漏行或重复
+            }
+            return true;
+        };
+
+        if (!gen_once(gin, "clean"))
+        {
+            probe_failed_ = true;
+            return;
+        }
+        if (gen_rows_.GetCount() != int(kInstances))
+        {
+            printf("[CUTPROBE] FAIL gen: 发射行数 %d != 候选数 %u\n",
+                   gen_rows_.GetCount(), kInstances);
+            fflush(stdout);
+            probe_failed_ = true;
+            return;
+        }
+        // 生成行必须已带绝对基址（= 基行给出的池偏移），且正交位逐项保留
+        for (uint32_t i = 0; i < kInstances; ++i)
+        {
+            const hgl::graph::ssbo::ClusterWorkItem &e = gen_rows_[int(i)];
+            const bool want_ortho = (cands[int(i)].flags & hgl::graph::ssbo::kClusterWorkItemFlagOrtho) != 0u;
+            const bool got_ortho = (e.flags & hgl::graph::ssbo::kClusterWorkItemFlagOrtho) != 0u;
+            if (e.cluster_first != brow->cluster_first || e.cluster_count != brow->cluster_count ||
+                e.group_first != brow->group_first || e.group_count != brow->group_count ||
+                e.descriptor_first != brow->descriptor_first || e.geometry_id != gid ||
+                e.instance_row != i || e.view_error_scale != encoded_px ||
+                (e.flags & hgl::graph::ssbo::kClusterWorkItemFlagHasLod) == 0 || got_ortho != want_ortho)
+            {
+                printf("[CUTPROBE] FAIL gen: 第 %u 行字段不符（first=%u/%u/%u flags=%u px=%u）\n",
+                       i, e.cluster_first, e.group_first, e.descriptor_first, e.flags,
+                       e.view_error_scale);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+        }
+
+        // ── 非法候选插在合法行中间：rejected 计数正确，且合法行内容不受影响 ──
+        {
+            hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> mixed;
+            mixed.Add(cands[0]);
+            hgl::graph::ssbo::ClusterWorkItem selfbase = cands[1];
+            selfbase.cluster_first = 7;                    // 自带基址 ⇒ 非法
+            mixed.Add(selfbase);
+            mixed.Add(cands[1]);
+            hgl::graph::ssbo::ClusterWorkItem oob = cands[2];
+            oob.geometry_id = cap_base;                    // 越界 ⇒ 非法
+            mixed.Add(oob);
+            mixed.Add(cands[2]);
+            mixed.Add(cands[3]);
+
+            hgl::ecs::ClusterWorkItemGenInput min_ = gin;
+            min_.candidates = mixed.GetData();
+            min_.candidate_count = 6;
+            min_.capacity = 8;
+            if (!gen_once(min_, "reject"))
+            {
+                probe_failed_ = true;
+                return;
+            }
+            hgl::ecs::ClusterWorkItemGenResult mref{};
+            hgl::ecs::ClusterWorkItemGenResult mgpu{};
+            if (!hgl::ecs::ClusterWorkItemGen::BuildReference(min_, base_rows, mref) ||
+                !gen_.Run(min_, mgpu))
+            {
+                probe_failed_ = true;
+                return;
+            }
+            if (mgpu.count != kInstances || mgpu.rejected != 2 || mgpu.overflow != 0)
+            {
+                printf("[CUTPROBE] FAIL gen-reject: count=%u rejected=%u overflow=%u（期望 4/2/0）\n",
+                       mgpu.count, mgpu.rejected, mgpu.overflow);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+            // 非法候选不得影响合法行：每个身份在两次跑里都必须逐字节同内容（行序无关）
+            const uint32_t mwritten = (mgpu.count < min_.capacity) ? mgpu.count : min_.capacity;
+            for (int i = 0; i < gen_rows_.GetCount(); ++i)
+            {
+                const hgl::graph::ssbo::ClusterWorkItem &r = gen_rows_[i];
+                const int g = find_row(mgpu.emitted, mwritten, r.instance_row, r.part_row);
+                if (g < 0 ||
+                    std::memcmp(&mgpu.emitted[g], &r,
+                                sizeof(hgl::graph::ssbo::ClusterWorkItem)) != 0)
+                {
+                    printf("[CUTPROBE] FAIL gen-reject: 身份 %u/%u 的行被非法候选影响\n",
+                           r.instance_row, r.part_row);
+                    fflush(stdout);
+                    probe_failed_ = true;
+                    return;
+                }
+            }
+        }
+
+        // ── 溢出注入：容量小于合法候选数 ⇒ count 仍按占位计，只写前 capacity 行 ──
+        {
+            hgl::ecs::ClusterWorkItemGenInput ovf = gin;
+            ovf.capacity = 2;
+            if (!gen_once(ovf, "ovf"))
+            {
+                probe_failed_ = true;
+                return;
+            }
+            hgl::ecs::ClusterWorkItemGenResult oref{};
+            hgl::ecs::ClusterWorkItemGenResult ogpu{};
+            if (!hgl::ecs::ClusterWorkItemGen::BuildReference(ovf, base_rows, oref) ||
+                !gen_.Run(ovf, ogpu))
+            {
+                probe_failed_ = true;
+                return;
+            }
+            if (ogpu.count != kInstances || ogpu.overflow != kInstances - 2 ||
+                ogpu.rejected != 0 || !ogpu.overflowed)
+            {
+                printf("[CUTPROBE] FAIL gen-ovf: count=%u overflow=%u rejected=%u（期望 4/2/0）\n",
+                       ogpu.count, ogpu.overflow, ogpu.rejected);
+                fflush(stdout);
+                probe_failed_ = true;
+                return;
+            }
+        }
+
+        // ── 逐项 LocalToWorld 的相机批次：矩阵来自探针上传的表 ──
+        hgl::ecs::ClusterCutProbePool pp = probe_pool_;
+        pp.l2w = l2w.GetData();
+        pp.l2w_rows = kRows;
+        pp.l2w_base_row = kBaseRow;
+        probe_.SetPoolSource(pp);
+
+        auto run_instances = [&](const uint32_t *inst_map, uint32_t *counts, const char *tag) -> bool
+        {
+            hgl::ValueArray<hgl::ecs::ClusterCutProbeItem> items;
+            for (uint32_t i = 0; i < kInstances; ++i)
+            {
+                hgl::ecs::ClusterCutProbeItem it{};
+                it.clusters = &clusters;
+                it.work_item = gen_rows_[int(i)];
+                if (inst_map)
+                    it.work_item.instance_row = inst_map[int(i)];
+                items.Add(it);
+            }
+
+            hgl::ecs::ClusterCutProbeBatch b{};
+            const bool ok = probe_.RunCameraBatch(items, cam, b);
+            for (uint32_t i = 0; i < kInstances; ++i)
+                counts[i] = (int(i) < b.items.GetCount()) ? b.items[int(i)].gpu_selected : 0u;
+
+            double min_margin = 1.0;
+            for (int i = 0; i < b.items.GetCount(); ++i)
+            {
+                const double m = b.items[i].decision_margin;
+                if (m >= 0.0 && m < min_margin)
+                    min_margin = m;
+            }
+            printf("[CUTPROBE] l2w-%-6s ok=%d equal=%d total=%u n0=%u n1=%u n2=%u n3=%u "
+                   "foreign=%u dup=%u diag=%u ovf=%u margin=%.3e\n",
+                   tag, ok ? 1 : 0, b.equal ? 1 : 0, b.gpu_total,
+                   counts[0], counts[1], counts[2], counts[3],
+                   b.foreign_rows, b.duplicate_rows, b.diag_illegal, b.gpu_overflow, min_margin);
+            fflush(stdout);
+
+            if (!ok || !b.equal || b.items.GetCount() != int(kInstances) ||
+                b.gpu_total != b.partition_sum || b.foreign_rows != 0 ||
+                b.duplicate_rows != 0 || b.diag_illegal != 0 || b.gpu_overflow != 0)
+                return false;
+            for (int i = 0; i < b.items.GetCount(); ++i)
+            {
+                if (!b.items[i].equal || !b.items[i].cpu_valid ||
+                    b.items[i].missing || b.items[i].extra || b.items[i].descriptor_mismatch ||
+                    b.items[i].decision_margin < hgl::ecs::ClusterCutProbeResult::kMinDecisionMargin)
+                    return false;
+            }
+            return true;
+        };
+
+        uint32_t per_a[kInstances] = { 0u, 0u, 0u, 0u };
+        uint32_t per_b[kInstances] = { 0u, 0u, 0u, 0u };
+        if (!run_instances(nullptr, per_a, "inst"))
+        {
+            printf("[CUTPROBE] FAIL l2w: 逐项矩阵批次未通过\n");
+            fflush(stdout);
+            probe_.SetPoolSource(probe_pool_);
+            probe_failed_ = true;
+            return;
+        }
+
+        // 同资产、同池基址、同相机 ⇒ 命中差异只能来自逐实例矩阵
+        int distinct = 0;
+        for (uint32_t i = 0; i < kInstances; ++i)
+        {
+            bool seen = false;
+            for (uint32_t j = 0; j < i; ++j)
+            {
+                if (per_a[j] == per_a[i])
+                    seen = true;
+            }
+            if (!seen)
+                ++distinct;
+        }
+        printf("[CUTPROBE] l2w: 实例命中 distinct=%d n0=%u n1=%u n2=%u n3=%u（基行=%u 表行=%u）\n",
+               distinct, per_a[0], per_a[1], per_a[2], per_a[3], kBaseRow, kRows);
+        fflush(stdout);
+        if (distinct < 2 || per_a[0] == per_a[1])
+        {
+            printf("[CUTPROBE] FAIL l2w: 逐实例矩阵没有改变命中（distinct=%d）\n", distinct);
+            fflush(stdout);
+            probe_.SetPoolSource(probe_pool_);
+            probe_failed_ = true;
+            return;
+        }
+
+        // 交换 0/1 两个实例的矩阵行：结果必须跟着交换（两侧都没把矩阵当摆设）
+        static const uint32_t kSwap[kInstances] = { 1u, 0u, 2u, 3u };
+        if (!run_instances(kSwap, per_b, "swap"))
+        {
+            printf("[CUTPROBE] FAIL l2w-swap: 换矩阵行的批次未通过\n");
+            fflush(stdout);
+            probe_.SetPoolSource(probe_pool_);
+            probe_failed_ = true;
+            return;
+        }
+        if (per_b[0] != per_a[1] || per_b[1] != per_a[0] ||
+            per_b[2] != per_a[2] || per_b[3] != per_a[3])
+        {
+            printf("[CUTPROBE] FAIL l2w-swap: 换行后命中未跟着换（%u,%u -> %u,%u）\n",
+                   per_a[0], per_a[1], per_b[0], per_b[1]);
+            fflush(stdout);
+            probe_.SetPoolSource(probe_pool_);
+            probe_failed_ = true;
+            return;
+        }
+
+        probe_.SetPoolSource(probe_pool_);   // 退回标量口径，后续用例不受 L2W 影响
+    }
+
     // ── 闭包补真反例搜索（contract §4.2f）────────────────────────────────
     // 真实资产的误差沿链单调，随手挑的阈值往往一次都不用补真；而 GPU 闭包核只有
     // 在 closure_flips > 0 时才真正被检验。这里在 CPU 侧网格扫描「视点距离 × 正交 ×
@@ -969,6 +1475,10 @@ protected:
             return false;
 
         if (!probe_.Init(GetGraphicsContext()))
+            return false;
+
+        // W5：WorkItem 生成核（与探针独立的第二个管线）
+        if (!gen_.Init(GetGraphicsContext()))
             return false;
 
         // 共享池通常在设备初始化时就绪；这里成功 ⇒ 池行在第 0/1 帧的 RenderBufferUpload
