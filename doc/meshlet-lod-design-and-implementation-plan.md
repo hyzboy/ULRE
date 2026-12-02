@@ -276,8 +276,15 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 
 | 序 | 项 | 做什么 | 完成判据 |
 |---|---|---|---|
-| 1 | **被锁顶点存活自检** | 对每个非 terminal group 断言「成员里出现的被锁顶点（排除退化三角形）都出现在 R(g)」。需要常驻每 cluster 的规范顶点集合（大模型约 10–20 MB 瞬时；可只在 `BuildClusterDag` 内用临时缓冲） | 该断言在现有回归与 6 套真实资产上为 0；构造一个"人为删顶点"的阴性样本能被拒绝 |
+| 1 | ~~**被锁顶点存活自检**~~ **已结案（见下）** | 原计划新增「成员里出现的被锁顶点必须出现在 R(g)」断言。实测发现：边级对拍（§6.24 `bmiss`）已覆盖同一不变量，且在全部回归资产与 6 套真实资产上恒为 0；真正的破坏路径只有一条（边界边第三角点折叠），用**按需三角形级锁定**堵死比再加一层断言更有效 | 见下「已完成」 |
 | 2 | **退化三角形可见化** | 报告已有 `deg=`；再加一条构建期告警（`deg>0` 时提示资产可清理），并评估可选 `--drop-degenerate-triangles`（剔除会改三角形计数与 golden，需单独决策） | 告警只在 `deg>0` 时出现；`--drop-*` 若采纳，默认关闭且报告输出剔除数 |
+
+**① 已完成（2026-12-02）**
+
+| 项 | 结果 |
+|---|---|
+| **边界链加固按需开关** | 新增 `--lod-boundary-lock=edges\|triangles`（默认 `edges`，= 现状不变）+ GUI「边界链加固: 连三角形角点也锁」。`triangles` 把凡含被锁边的三角形三个角点全锁 ⇒ 被锁边每层由构造成立。实测代价：160×160 网格 `tri_lowest 160→386`、`locked 136→256`、`levels 5→4`，`Roof_RoundTiles_8x14` mesh#1 `3152→4149`、`clusters 128→108`，故不默认开启；真实资产报 `bmiss>0` 时作为首选补救（优于 `warn`，保住不变量）。`verify_meshlets.py` 新增 `lod_boundary_lock_triangles`（锁得更多、`bopen` 不变、`bmiss=0`、`tri_lowest` 不减）与 `lod_bad_boundary_lock`（非法取值被拒） |
+| **bmiss 基线实测** | 默认 `edges` 模式下 `grid`/`torus`/`seam_grid`/`Roof_RoundTiles_8x14`/`Roof_Tower_RoundTiles`/`Wall_Plaster_Door_Flat`/`Prop_Wagon` 全部 `bmiss=0`（此前误把 `bchain`(=覆盖到的组数) 读成失败数） |
 
 **② 收尾决策（一次性，改约 300 条 manifest 条目）**
 

@@ -282,11 +282,15 @@ CLI：`--cluster-lod` / `--no-cluster-lod`、`--lod-max-depth=N|auto`（`0` = �
 `--lod-reduction=R`（`0<R<0.8`）、`--lod-error=E|auto`、`--lod-group-size=N`、`--lod-target-triangles=N`、
 `--lod-min-triangles=N`、`--lod-strict-target`、
 `--lod-boundary-check=error|warn`（默认 `error` = §6.24 缺口使转换失败；`warn` = 记 `bmiss=<n>` 并继续，
-**仅用于已知缺口未修好、又必须先出资产**，产出的粗层可能带裂缝）。
+**仅用于已知缺口未修好、又必须先出资产**，产出的粗层可能带裂缝）、
+`--lod-boundary-lock=edges|triangles`（默认 `edges` = 只锁边界边端点；`triangles` = 连含被锁边的三角形的
+第三个角点一起锁，`bmiss` 由构造成立，代价见 §6.24 实测压缩率）。
 GUI（`MainWindow` + `ConvertOptions` + `ConvertWorker`）提供同一组控件：reduction 范围 `0.05–0.75`；
 error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自动」复选框（= `-2`）；
 「不限深度」是独立复选框（= `-1`），深度 0 显示为「仅叶 (0)」；
-「边界链缺口仅告警」是独立复选框（= `--lod-boundary-check=warn`，默认不勾选）；默认不勾选 LOD。
+「边界链缺口仅告警」是独立复选框（= `--lod-boundary-check=warn`，默认不勾选）；
+「边界链加固: 连三角形角点也锁」是独立复选框（= `--lod-boundary-lock=triangles`，默认不勾选）；
+默认不勾选 LOD。
 **忙碌状态只禁用控件，不修改用户配置**（R6）：勾选状态与数值只在用户动作下改变。
 
 ---
@@ -432,19 +436,27 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
       中止转换并报 `[ClusterLOD 6.24]`）；报告输出 `bopen=` / `bchain=`（§7）。
       `check/test_clusterlod.cpp` 的 `BoundaryChains` 用例用人工 DAG 钉住正例、缺边、冒充不同源边、
       边表长度错位、闭合网格五种情形；`check/verify_meshlets.py` 的 `lod_boundary_lock` 钉住
-      「开放网格 `bopen == 4*32` 且 `bchain >= 1`」「闭合网格两者皆为 0」。
-    * **已知缺口（2026-12-02，未修）**：带 UV/硬边接缝的大模型会真实触发本条。最小复现是
-      160×160 网格 + 边界环顶点复制（位置等价口径已正确吸收同位置合并）。
-      诊断 `ULRE_CLOD_CHAIN_DEBUG=1` 输出
-      `group=3 members=34 coarse=24 edge=(237,25996) locks=(1,1) in_members=(1,1) in_coarse=(1,0)`：
-      该顶点在源里、在锁表里都存在且被判为锁定，却**完全不出现在本组的粗表示里**。
-      已排除：sloppy 回退（`simplify_fallback_sloppy=false`）、sparse 简化（关掉同样触发）、
-      离线裁剪（`--lod-error=auto` 无裁剪）、位置重复归并（该顶点没有同位置孪生）、
-      三角形被折叠删除（把含被锁边的三角形三点全锁后仍然触发）。
-      结论：`vertex_lock` → `meshopt_simplifyWithAttributes` 之间还有一处未查明的失效路径。
-      查清前本条保持**硬门禁**；需要先出资产时可退到 `--lod-max-depth=0`（无粗层 ⇒ 不触发），
-      或显式加 `--lod-boundary-check=warn`（GUI「边界链缺口仅告警」）让转换继续并在报告里记 `bmiss=<n>`。
-      定位入口：`ULRE_CLOD_CHAIN_DEBUG=1` 会额外打印两端点的同位置孪生数量与粗层出现情况。
+      「开放网格 `bopen == 4*32` 且 `bchain >= 1`」「闭合网格两者皆为 0」，
+      `lod_boundary_lock_triangles` 钉住按需加固模式（锁得更多、`bmiss` 仍为 0）。
+    * **曾经的缺口（2026-12-02 结案）**：带 UV/硬边接缝的大模型曾真实触发本条。最小复现是
+      160×160 网格 + 边界环顶点复制。诊断 `ULRE_CLOD_CHAIN_DEBUG=1` 曾输出
+      `group=3 ... edge=(237,25996) locks=(1,1) in_members=(1,1) in_coarse=(1,0)`，
+      “三点全锁仍消失”的现象最终定位到**退化三角形**（见上条），不是 `vertex_lock` 失效。
+      结案后本仓库全部回归资产（网格、环面、`Roof_RoundTiles_8x14`、`Roof_Tower_RoundTiles`、
+      `Wall_Plaster_Door_Flat`、`Prop_Wagon`）均 `bmiss=0`。
+    * **按需加固（`--lod-boundary-lock=triangles`，默认关）**：只锁端点时，边界边 (a,b) 的第三个角点 x
+      仍可折叠进 a/b，使三角形退化成 (a,b,a) 被剔除、边随之消失——这是 6.24 的**充分**破坏路径
+      （退化三角形那一类之外的唯一路径）。加固模式把“凡含被锁边的三角形”三个角点全部锁定，
+      于是被锁边每层都由构造成立，6.24 无需再依赖对拍。
+      **代价已实测**（同一输入，命令行对比）：160×160 网格最粗层 `tri_lowest 160→386`、
+      `locked 136→256`、`levels 5→4`；`Roof_RoundTiles_8x14` mesh#1 `tri_lowest 3152→4149`、
+      `clusters 128→108`。对“大部分是边界”的开放板件会显著吃掉压缩率，因此**不默认开启**：
+      只在真实资产报告 `bmiss>0` 时作为首选补救（优于 `warn`，因为它保住不变量），
+      命令行为 `--lod-boundary-lock=triangles`，GUI 为「边界链加固: 连三角形角点也锁」。
+    * 出资产兜底：`--lod-max-depth=0`（无粗层 ⇒ 不触发）或
+      `--lod-boundary-check=warn`（GUI「边界链缺口仅告警」，转换继续并在报告里记 `bmiss=<n>`，
+      产出的粗层可能带裂缝）。定位入口：`ULRE_CLOD_CHAIN_DEBUG=1` 会额外打印两端点的同位置孪生数量
+      与粗层出现情况。
 
 ---
 
