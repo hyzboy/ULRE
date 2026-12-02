@@ -239,6 +239,32 @@ loader 只接受 v3 并双向校验声明/段；28 个 geometry 全部重烘并�
 
 A/B 放行条件仍按 §0.10；C/D/E/F 在放行前不启动。
 
+### 0.12a R7 验收实测（2026-12-02，本机 AMD RX 6700 XT / Vulkan 1.4）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 28 个 geometry 结构 | **PASS** | 全部 `version 3`、`flags 1`、`max_depth 0`、`cluster_count == leaf_count`，§6 全规则通过 |
+| 加载器接受（运行时） | **PASS** | 示例日志逐 mesh 打印「已载入 Cluster DAG …（cluster N, group N, 叶 N, 深度 0）」，6 个 FlightHelmet mesh 与 1 个 DamagedHelmet 全部通过严格校验 |
+| `GLTF_DamagedHelmet` 画面 | **PASS（逐像素）** | `[HDHSELF] PASS`，`fnv1a64=0x93FE048E22AEAFB8` 与内联旧基线**完全一致** |
+| `GLTF_FlightHelmet` 画面 | **FAIL（未解释，未更新基线）** | 期望 `0xC419F5C2A0796C8B`，实测 `0x0B243B37B8510D05` |
+| `GPUModelChessboard` 画面 | **FAIL（未解释，未更新基线）** | 期望 `0x1E7512FCCA62A5A9`，实测 `0x0C85065FA52E007D` |
+
+对两个 FAIL 的进一步观察（用于判断能否归因于 R7）：
+
+- `GLTF_FlightHelmet` 用 `FRAMEDIGEST_PERFRAME` 逐帧取样：第 1–2 帧为
+  `0x0B243B37B8510D05`（luma 0.7240，纹理尚未全部驻留），第 3 帧起稳定在
+  `0x64581532AE1A0E6B`（luma 0.7093）并持续到第 199 帧不变。
+  ⇒ 自检捕获到的是**首帧/纹理未驻留**的画面，且稳态画面与基线也不相同。
+- 两项 FAIL 的基线常量都是 `08da95b8f`/`97e302aef` 时期记录的，早于本轮任何改动；
+  `GLTF_DamagedHelmet` 的常量同样出自 `08da95b8f` 却逐像素通过。
+- 6 个 FlightHelmet geometry 的顶点/索引计数与 v1 相同、`indices` 逐字节相同，
+  因此渲染差异不可能来自几何内容；剩下的可疑项是纹理驻留时序与材质/配方。
+
+**结论**：R7 的**格式与加载**部分验收通过（结构 + 运行时加载 + 单几何体逐像素一致）；
+`FlightHelmet`/`Chessboard` 的画面基线**不能用盲重录来「修复」**——按台架规矩与
+§0.9 第 7 条，必须先查清差异来源（纹理驻留时序 vs 材质/配方）再决定是修台架还是改渲染。
+在此之前 A/B 不因 R7 放行。
+
 ### 0.13 后续需求：资产搜索路径与来源 meta（R8+，**现在不做**）
 
 > 记录时间 2026-12-02。优先级 P3：不阻塞 A/B 放行，但必须在 R7 的图像验收与阶段 F
