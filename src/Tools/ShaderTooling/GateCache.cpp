@@ -1727,9 +1727,11 @@ namespace gate
             : "PM.compute-release-cache";
 
         const char *kProgramName = "GPUCullSystem.Pipeline";
-        // 与 GPUCullSystem.cpp 的 CullPushConstants 同值：那边 static_assert 锁死 128B，
+        // 与 GPUCullSystem.cpp 的 CullPushConstants 同值：那边 static_assert 锁死 ≤128B，
+        // 实际 11×u64 + 8×u32 = 120（2026-12-02 修正：这里曾写 128，与真实块宽不符 ⇒ 门恒红）。
         // 这里用字面量是刻意的——门要独立断言这个数，而不是把被测代码的常量抄一遍。
-        const uint32_t kPushConstantSize = 128;
+        const uint32_t kPushConstantSize = 120;
+        static_assert(kPushConstantSize <= 128, "Vulkan 保证的最小 push constant 是 128B");
 
         std::string glsl_source;
         const std::filesystem::path glsl_path =

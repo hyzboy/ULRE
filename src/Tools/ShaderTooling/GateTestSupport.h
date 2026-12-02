@@ -1540,6 +1540,7 @@ namespace gate
         { "addr_meshlet_work_items",    true  },   // Meshlet WorkItem（世界私有；按帧槽切份）
         { "addr_meshlet_work_item_count", true },   // Meshlet WorkItem 计数槽（世界私有；按帧槽切份）
         { "addr_hzb_depth",             true  },   // HZB 保守深度缓冲（世界私有）
+        { "addr_cull_diagnostic",       true  },   // P5：GPU 剔除诊断记录缓冲（世界私有；按帧槽切份）
         // ── 设备级全局（跨世界共享的资源池 + 每帧槽字段）──
         { "addr_mesh_draw_params_pool", false },
         { "addr_geometry_aabb",         false },   // B3-i：GeometryAABB 池（设备级全局；与 MeshDrawParams 同 ID 索引）
