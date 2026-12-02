@@ -718,8 +718,11 @@ namespace
                 return reject(2, "cluster_triangles 区间越界", i);
             if (uint32_t(c.depth) > header.max_depth)
                 return reject(11, "cluster depth 超过 max_depth", i);
+            // §6.8 refined_group 只允许 -1（叶）或合法组 id；-2 之类的负值不得当作叶
+            if (c.refined_group < -1)
+                return reject(8, "refined_group 只允许 -1（叶）或合法组 id", i);
             // §6.7 leaf 标志与 refined_group 一致
-            const bool leaf = (c.refined_group < 0);
+            const bool leaf = (c.refined_group == -1);
             if (leaf != ((uint32_t(c.flags) & ssbo::kClusterFlagLeaf) != 0u))
                 return reject(7, "cluster leaf 标志与 refined_group 不一致", i);
             if (uint32_t(c.depth) != grecords[c.owner_group].depth)
@@ -747,11 +750,56 @@ namespace
             triangle_sum += c.triangle_count;
         }
 
-        // §6.2 池必须被 cluster 恰好拼满
-        if (vertex_sum != vertex_total)
-            return reject(2, "cluster_vertices 未被 cluster 恰好覆盖", vertex_sum);
-        if (triangle_sum != triangle_total)
-            return reject(2, "cluster_triangles 未被 cluster 恰好覆盖", triangle_sum);
+        // §6.2 池必须被 cluster **严格**拼满：既不能重叠，也不能有空洞。
+        // 只比较总和会放过「区间重叠 + 末尾补数」的畸形布局（R4），故用覆盖位图逐元素核对。
+        {
+            hgl::ValueArray<uint8_t> covered;
+            covered.Resize(int(vertex_total));
+            for (uint32_t v = 0; v < vertex_total; ++v)
+                covered[int(v)] = 0;
+            for (uint32_t i = 0; i < cluster_count; ++i)
+            {
+                const FileClusterRecord &c = records[i];
+                for (uint32_t k = 0; k < c.vertex_count; ++k)
+                {
+                    uint8_t &slot = covered[int(c.vertex_offset + k)];
+                    if (slot != 0)
+                        return reject(2, "cluster_vertices 区间重叠", i);
+                    slot = 1;
+                }
+            }
+            for (uint32_t v = 0; v < vertex_total; ++v)
+                if (covered[int(v)] == 0)
+                    return reject(2, "cluster_vertices 存在未被覆盖的元素", v);
+        }
+        {
+            hgl::ValueArray<uint8_t> covered;
+            covered.Resize(int(triangle_total));
+            for (uint32_t t = 0; t < triangle_total; ++t)
+                covered[int(t)] = 0;
+            for (uint32_t i = 0; i < cluster_count; ++i)
+            {
+                const FileClusterRecord &c = records[i];
+                for (uint32_t k = 0; k < c.triangle_count; ++k)
+                {
+                    uint8_t &slot = covered[int(c.triangle_offset + k)];
+                    if (slot != 0)
+                        return reject(2, "cluster_triangles 区间重叠", i);
+                    slot = 1;
+                }
+            }
+            for (uint32_t t = 0; t < triangle_total; ++t)
+                if (covered[int(t)] == 0)
+                    return reject(2, "cluster_triangles 存在未被覆盖的元素", t);
+        }
+        // §6.4/§6.14 全部 cluster 的可见性 bounds 必须有限且半径非负（在派生容差之前先验输入）
+        for (uint32_t i = 0; i < cluster_count; ++i)
+        {
+            const FileMeshletBounds &b = fbounds[i];
+            if (!IsFiniteF(b.center[0]) || !IsFiniteF(b.center[1]) || !IsFiniteF(b.center[2])
+                || !IsFiniteF(b.radius) || b.radius < 0.0f)
+                return reject(4, "cluster bounds 非有限或半径为负", i);
+        }
         // §6.9 叶计数与 header.leaf_count 一致
         if (leaf_seen != leaf_count)
             return reject(9, "refined_group==-1 的 cluster 数与 leaf_count 不符", leaf_seen);
@@ -871,6 +919,49 @@ namespace
             return reject(6, "cluster_members 未被 group 恰好覆盖", member_sum);
         if (span_sum != cluster_count)
             return reject(6, "group cluster 区间总数与 cluster 数不符", span_sum);
+        // §6.6/§6.6a 严格划分：成员表与 group 的 cluster 区间都必须既无重叠也无空洞
+        {
+            hgl::ValueArray<uint8_t> covered;
+            covered.Resize(int(member_total));
+            for (uint32_t m = 0; m < member_total; ++m)
+                covered[int(m)] = 0;
+            for (uint32_t g = 0; g < group_count; ++g)
+            {
+                const FileClusterGroupRecord &gr = grecords[g];
+                for (uint32_t k = 0; k < gr.member_count; ++k)
+                {
+                    uint8_t &slot = covered[int(gr.member_offset + k)];
+                    if (slot != 0)
+                        return reject(6, "cluster_members 区间重叠", g);
+                    slot = 1;
+                }
+            }
+            for (uint32_t m = 0; m < member_total; ++m)
+                if (covered[int(m)] == 0)
+                    return reject(6, "cluster_members 存在未被覆盖的元素", m);
+        }
+        {
+            hgl::ValueArray<uint8_t> covered;
+            covered.Resize(int(cluster_count));
+            for (uint32_t c = 0; c < cluster_count; ++c)
+                covered[int(c)] = 0;
+            for (uint32_t g = 0; g < group_count; ++g)
+            {
+                const FileClusterGroupRecord &gr = grecords[g];
+                if (gr.cluster_limit == 0u)
+                    return reject(6, "group cluster_limit 为 0", g);
+                for (uint32_t k = 0; k < gr.cluster_limit; ++k)
+                {
+                    uint8_t &slot = covered[int(gr.cluster_first + k)];
+                    if (slot != 0)
+                        return reject(6, "group cluster 区间重叠", g);
+                    slot = 1;
+                }
+            }
+            for (uint32_t c = 0; c < cluster_count; ++c)
+                if (covered[int(c)] == 0)
+                    return reject(6, "group cluster 区间存在空洞", c);
+        }
         for (uint32_t i = 0; i < cluster_count; ++i)
         {
             if (member_owner[int(i)] == 0xFFFFFFFFu)

@@ -303,6 +303,9 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
 1. 各段长度 == 记录宽度 × 计数；`cluster_header` 各 `*_record_size` 与本文一致；保留字段全 0。
 2. `0 < vertex_count ≤ 64`、`0 < triangle_count ≤ 124`；
    `vertex_offset + vertex_count ≤ cluster_vertex_total`；`triangle_offset + triangle_count ≤ cluster_triangle_total`。
+   **严格拼满（R4）**：`cluster_vertices` / `cluster_triangles` 必须被全部 cluster 的区间**逐元素**划分——
+   既不能重叠也不能有空洞。加载器用覆盖位图核对（`[ClusterLOD 6.2]`），不接受「总和相等」这种可以
+   被「区间重叠 + 末尾补数」蒙混的判据；Python 校验器同样按起点排序做 cursor 扫描。
 3. `cluster_vertices` 的每个值 `< GeometryHeader.vertexCount`（顶点映射指向本 Geometry）。
 4. `cluster_triangles` 每个分量 `< 该 cluster 的 vertex_count`；`bounds_index < cluster_count`。
 5. 所有加法用 64 位中间量，防溢出（§7.3.7）；文件 offset → 全局 pool offset 只重定位一次。
@@ -316,6 +319,8 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
     > 只查重叠会放过「区间之间有 gap、末尾用另一组补数」的畸形布局，使 §6.6 的划分性质名义成立而实际漏 cluster。
 7. `owner_group < group_count`；`ClusterRecord.depth == groups[owner_group].depth`；`flags bit0 == (refined_group == -1)`。
 8. `refined_group == -1`（叶）**当且仅当** 该 cluster 是 depth-0 的初始 cluster；否则 `groups[refined_group].depth == owner.depth - 1`（由此自动保证无环与深度单调）。
+   **只接受精确的 `-1` 或合法组 id（R4）**：`-2` 之类的其它负值不得被当作叶（旧实现用 `< 0` 判定，
+   会把「丢弃哨兵」的粗 cluster 当成原始叶）。
 9. `cluster_leaf_ids` 与「`refined_group == -1` 的 cluster 集合」完全一致（计数与内容，升序）。
 10. **terminal 等价性**：`groups[g].flags bit0 == 1` ⟺ 不存在任何 cluster 满足 `refined_group == g`。
 11. 每个 group 的 `member_count ≥ 1`；`depth ≤ max_depth`；至少存在一个 depth == `max_depth` 的 group。
