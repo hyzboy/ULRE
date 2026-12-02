@@ -35,7 +35,12 @@ namespace
         uint32_t indexCount;     // Number of indices (0 if no indices)
         uint8_t  attributeCount; // Number of attributes
         uint8_t  texCoordCount;  // Number of TEXCOORD sets (attributes with names starting with "TEXCOORD")
+        uint8_t  flags;          // R7: bit0 = 带 cluster_* 八段
     };
+
+    // 当前几何格式版本（R7：只有一个版本；v1/v2 一律拒绝并提示重转）。
+    constexpr uint16_t kGeometryFormatVersion = 3;
+    constexpr uint8_t kGeometryFlagHasCluster = 0x01;
 #pragma pack(pop)
 
     struct FileAttribute
@@ -95,10 +100,17 @@ namespace
             return false;
         }
 
-        // v1 = 传统几何；v2 = 附带 Cluster DAG（见 meshlet-lod-build-contract.md §3.1）
-        if(header.version < 1 || header.version > 2)
+        // R7：只接受当前格式版本（3）。cluster 段是否存在由 header.flags bit0 声明。
+        if(header.version != kGeometryFormatVersion)
         {
-            MLogError(LoadGeometry,OS_TEXT("Unsupported version in file ") + filename);
+            MLogError(LoadGeometry, OS_TEXT("几何格式版本 ") + OSString::numberOf(header.version)
+                + OS_TEXT(" 已不再支持（当前为 ") + OSString::numberOf(kGeometryFormatVersion)
+                + OS_TEXT("），请用 GLTFConvert 重新转换：") + filename);
+            return false;
+        }
+        if((header.flags & ~kGeometryFlagHasCluster) != 0)
+        {
+            MLogError(LoadGeometry, OS_TEXT("GeometryHeader.flags 含未定义位：") + filename);
             return false;
         }
 
@@ -1124,27 +1136,24 @@ namespace
         return true;
     }
 
-    // v1 只读预烘焙的旧 Meshlet 段；v2 走 Cluster DAG 读取。两者都不会在运行时构建 Meshlet。
+    // R7：当前格式只有一个版本，cluster 段由 header.flags 声明。
+    // 声明有 → 必须八段齐全（ReadClusterData 内的 ReadRawSection 会逐段拒绝缺失）；
+    // 声明无 → 不得出现任何 cluster_* 段；旧 meshlet* 段不再识别（v1 已被拒绝）。
     bool ReadMeshletData(hgl::io::minipack::MiniPackReader *mpr,
                          const OSString &filename,
-                         const uint16_t geometry_version,
+                         const uint8_t geometry_flags,
                          const uint32_t geometry_vertex_count,
                          const uint32_t geometry_triangle_count,
                          MeshletGeometryData &out)
     {
-        if (geometry_version >= 2u)
+        const bool has_cluster = (geometry_flags & kGeometryFlagHasCluster) != 0u;
+        if (has_cluster)
             return ReadClusterData(mpr, filename, geometry_vertex_count, geometry_triangle_count, out);
 
-        // §3.1 规则 5：Geometry v1 的旧 meshlet* 段一律忽略（其记录宽度与 v2 不兼容），
-        // 由调用方保留传统 Direct 绘制路径；提示用 GLTFConvert 重新转换。
-        const bool has_legacy = mpr->FindFile(AnsiStringView("meshlets")) >= 0
-                             || mpr->FindFile(AnsiStringView("meshlet_vertices")) >= 0
-                             || mpr->FindFile(AnsiStringView("meshlet_triangles")) >= 0
-                             || mpr->FindFile(AnsiStringView("meshlet_bounds")) >= 0;
-        if (has_legacy)
+        if (mpr->FindFile(AnsiStringView("cluster_header")) >= 0)
         {
-            MLogWarning(LoadGeometry, OS_TEXT("旧版 Meshlet 段已忽略，请用 GLTFConvert 重新转换：")
-                + filename);
+            MLogError(LoadGeometry, OS_TEXT("GeometryHeader 未声明 cluster 数据，但文件含 cluster 段：") + filename);
+            return false;
         }
         return true;
     }
@@ -1191,7 +1200,7 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
 
     MeshletGeometryData meshlet_data;
     if (header.primitiveType == static_cast<uint8_t>(PrimitiveType::Triangles)
-        && !ReadMeshletData(mpr, debug_name, header.version, header.vertexCount,
+        && !ReadMeshletData(mpr, debug_name, header.flags, header.vertexCount,
                             header.indexCount / 3u, meshlet_data))
         return nullptr;
 
