@@ -416,6 +416,17 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
       `check/test_clusterlod.cpp` 的 `BoundaryChains` 用例用人工 DAG 钉住正例、缺边、冒充不同源边、
       边表长度错位、闭合网格五种情形；`check/verify_meshlets.py` 的 `lod_boundary_lock` 钉住
       「开放网格 `bopen == 4*32` 且 `bchain >= 1`」「闭合网格两者皆为 0」。
+    * **已知缺口（2026-12-02，未修）**：带 UV/硬边接缝的大模型会真实触发本条。最小复现是
+      160×160 网格 + 边界环顶点复制（位置等价口径已正确吸收同位置合并）。
+      诊断 `ULRE_CLOD_CHAIN_DEBUG=1` 输出
+      `group=3 members=34 coarse=24 edge=(237,25996) locks=(1,1) in_members=(1,1) in_coarse=(1,0)`：
+      该顶点在源里、在锁表里都存在且被判为锁定，却**完全不出现在本组的粗表示里**。
+      已排除：sloppy 回退（`simplify_fallback_sloppy=false`）、sparse 简化（关掉同样触发）、
+      离线裁剪（`--lod-error=auto` 无裁剪）、位置重复归并（该顶点没有同位置孪生）、
+      三角形被折叠删除（把含被锁边的三角形三点全锁后仍然触发）。
+      结论：`vertex_lock` → `meshopt_simplifyWithAttributes` 之间还有一处未查明的失效路径。
+      查清前本条保持**硬门禁**；需要先出资产时可退到 `--lod-max-depth=0`（无粗层 ⇒ 不触发）。
+      定位入口：`ULRE_CLOD_CHAIN_DEBUG=1` 会额外打印两端点的同位置孪生数量与粗层出现情况。
 
 ---
 
