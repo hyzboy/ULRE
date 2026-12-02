@@ -541,8 +541,11 @@ GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-imag
 注意事项（已按此执行）：
 1. **不要加图像导出**：`--no-images` 避免覆盖手工纹理产物；`DamagedHelmet` 转换后必须把
    `GLTF.DamagedHelmet.Material_MR.recipe.toml` 恢复成引用 `DamagedHelmet.ORM.Tex2D` 的版本。
-2. **MedievalVillage 需要 staging**：源 glTF 的 image URI 是裸文件名，而纹理在 `..\Textures\`；
-   转换前把引用到的 `T_*.png` 平铺复制到 glTF 同目录。`T_MetalOrnaments_*.png` 在源包里本就不存在。
+2. **MedievalVillage 需要 staging**：源 glTF 的 image URI 是裸**文件名**，纹理分散在两处
+   （`glTF/` 22 个 png、`Textures/` 26 个 png）。本次 staging 只从 `Textures/` 复制，
+   因此漏掉了只在 `glTF/` 的 `T_MetalOrnaments_BaseColor.png` 与 `T_MetalOrnaments_Roughness.png`；
+   由于本步用 `--no-images` 且不发布材质产物，当前资产不受影响，但**阶段 F 导出纹理前必须先补上**
+   —— 转换器目前没有多根搜索，见 design §0.13（R8+ 需求）。
 3. **Roof_Tower_RoundTiles 会拆分**：转换器按材质 primitive 输出 4 个 geometry，manifest 由 1 条变为 4 条；
    第 0 条沿用原 id，其余为新 id。
 4. **`.geometry/.model/.Tex2D` 是被 `.gitignore` 排除的构建产物**：res 子模块里提交的是

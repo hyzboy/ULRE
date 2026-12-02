@@ -239,6 +239,56 @@ loader 只接受 v3 并双向校验声明/段；28 个 geometry 全部重烘并�
 
 A/B 放行条件仍按 §0.10；C/D/E/F 在放行前不启动。
 
+### 0.13 后续需求：资产搜索路径与来源 meta（R8+，**现在不做**）
+
+> 记录时间 2026-12-02。优先级 P3：不阻塞 A/B 放行，但必须在 R7 的图像验收与阶段 F
+> （带真实 DAG/纹理的重烘）之前落地，否则第三方资产包无法稳定复现。
+
+#### 0.13.1 现状（已核对的实际证据）
+
+1. **转换器没有资产搜索路径**：`GLTFConvert` 按 glTF 文件所在目录解析 image URI
+   （`gltf/import/GLTFImportImages.cpp` 用 URI 相对路径直接打开），没有 `--texture-path` /
+   `--search-path` 之类的多根查找，也没有「缺失纹理明确报错」的闸门。
+2. **真实资产包的纹理是分散的**。以 `G:\itch.io\quaternius\Medieval Village MegaKit[Standard]` 为例：
+   - `glTF/` 有 22 个 png，`Textures/` 有 26 个 png；
+   - 本工程用到的 11 个引用纹理**全部**存在于 `glTF/`；
+   - 只有 9 个在 `Textures/` 里另有副本；`T_MetalOrnaments_BaseColor.png` 与
+     `T_MetalOrnaments_Roughness.png` **只在 `glTF/`**，`Textures/` 里没有。
+   - 本次 MedievalVillage 迁移的 staging 只从 `Textures/` 复制，因此漏了这两个；
+     因为用了 `--no-images`、且没有随资产发布材质产物，当前 res 资产**不受影响**，
+     但阶段 F 一旦导出纹理就会缺图 —— 这正是需要多根搜索的实例。
+3. **导出资产没有来源信息**：现有 `.toml` 只有材质语义
+   （`*.recipe.toml`、`*.material_data.toml`），不记录源文件路径、转换器版本、转换参数、源哈希或时间；
+   `res/.asset_manifest.toml` 只有 `id/path/file/size/mtime`，没有内容哈希，也没有来源字段。
+   结果是「这个 `.geometry` 是从哪个 glTF、用什么参数烘焙出来的」只能靠人工记忆与文档。
+
+#### 0.13.2 需求
+
+1. **多根资产搜索**（转换器）
+   - 新增显式搜索路径参数（例如 `--asset-path=<dir>` 可重复），查找顺序：glTF 同目录 →
+     依次给出的搜索根；同名命中多份时取第一个并输出 `note=dup:<name>` 级别的提示。
+   - **缺失纹理必须是明确错误**（可 `--allow-missing-assets` 显式降级为警告），
+     不允许静默产出缺图资产。
+   - 报告里列出每个资产的「解析到的绝对路径」，便于复现与审计。
+2. **目录整理（可选，需先定规范）**
+   - 输出包里把外部依赖收敛到规范位置（例如 `textures/`），并同步改写 recipe 中的资产名；
+   - 必须先明确「资产名是逻辑名、路径只是查找提示」这一约定，避免同资产多份副本。
+3. **导出资产的来源 meta**（每资产一份）
+   - 新增 `<Asset>.source.toml`（与 `*.recipe.toml` 并列、不参与材质解析），至少包含：
+     `source`（源文件绝对路径或相对于资产根的路径）、`source_hash`（内容哈希）、
+     `converter`（名称+版本）、`options`（本次转换的完整参数）、`built_at`（时间）、
+     `tool_chain`（meshoptimizer/上游版本）、`notes`（例如「保留手工 ORM 重打包」）。
+   - 与 `.asset_manifest.toml` 的关系：manifest 仍是**包级**索引（id/size/mtime/可选哈希），
+     `source.toml` 是**单资产**烘焙来源；两者不重复记录同一信息。
+   - 该 meta 必须能被 `AssetManifestTool` 与运行期忽略（不进入材质/几何解析路径）。
+
+#### 0.13.3 触发条件与顺序
+
+- 在 **R7 图像验收**（重跑 `HDH_SELFCHECK` 等）之前完成「多根搜索 + 缺失即报错」，否则
+  MedievalVillage 类资产无法重烘纹理。
+- 在 **阶段 F（资产重烘/端到端验收）** 之前完成来源 meta 与目录规范。
+- 三者都不得改变现有 ABI：`source.toml` 是新文件，`GeometryHeader`/cluster 段不动。
+
 放行条件仍按 §0.10；C/D/E/F 在 A/B 放行前不启动。
 
 ## 1. 需求与范围
