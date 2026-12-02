@@ -1,0 +1,496 @@
+# Meshlet LOD（Cluster DAG）构建与资产契约
+
+本文档固定 `doc/meshlet-lod-design-and-implementation-plan.md` 阶段 A 要求「在实施第一阶段固定」的内容：
+构建器选型与许可、文件 ABI、GPU ABI、参数块、构建器契约与校验规则。
+**阶段 B/C/D 的任何实现都必须以此为准；如需变更，先改本文档。**
+
+---
+
+## 1. 构建器：vendor meshoptimizer `clusterlod.h`（A1 结论）
+
+| 项 | 结论 |
+|---|---|
+| 来源 | `src/Tools/GLTFConvert/meshoptimizer/demo/clusterlod.h` |
+| 上游版本 | `v1.3-3-g4c203430`（commit `4c203430ca565cb59a468a91922c76c208169536`） |
+| 许可 | MIT，Copyright (c) 2016-2026 Arseny Kapoulkine |
+| 引入方式 | **Vendor 复制**到 `src/Tools/GLTFConvert/lod/clusterlod.h`，文件头保留原始 MIT 声明并加注来源 commit |
+| 编译方式 | 头文件即实现（`CLUSTERLOD_IMPLEMENTATION` 单次展开），由 `lod/ClusterLodImpl.cpp` 唯一 TU 定义该宏 |
+
+为什么 vendor 而不是直接引用 submodule：
+`meshoptimizer` 本身是 GLTFConvert 的**嵌套 submodule**，向其 `demo/` 添加文件需要上游写入权限，
+且 `MESHOPT_BUILD_DEMO=OFF`，demo 目录当前根本不参与编译。Vendor 到工具自有目录既保留上游可追溯性，
+又不改动第三方仓库。
+
+被否决的候选：`src/Tools/GLTFConvert/DGF-SDK/external/meshoptimizer/demo/clusterlod.h`
+（29514 字节，v1.2.0，**没有** `clodBuildHierarchy` / `clodNode` 层级 API，字段也不完整），不使用。
+
+### 1.1 使用的构建器配置（固定）
+
+以 `clodDefaultConfig(max_triangles)` 为基线，本项目**显式覆盖**以下字段：
+
+| 字段 | 值 | 理由 |
+|---|---|---|
+| `max_triangles` | 124 | 与现有 `meshopt_buildMeshlets` 上限一致（shader 侧 u8vec3 局部索引 + 124 上限） |
+| `max_vertices` | 64 | 同上，保持与现网资产一致 |
+| `min_triangles` | `max_triangles/3` = 41 | 默认值 |
+| `partition_size` | `--lod-group-size`（默认 32） | 每组聚类的目标 cluster 数 |
+| `simplify_ratio` | `--lod-reduction`（默认 0.5） | 每组简化比例 |
+| `partition_spatial` | true | 上游默认；空间聚类使误差球更紧 |
+| `cluster_spatial` | **false** | 保持与今日非空间 clusterize 相同的容量特征 |
+| `cluster_split_factor` | 2.0 | 上游默认 |
+| `optimize_clusters` / `optimize_clusters_level` / `optimize_bounds` | true / 1 / true | 上游默认，压缩 index 连续性与 bounds |
+| `simplify_fallback_sloppy` | **false** | 设计文档 §1.2.6：sloppy 回退跨属性接缝重连顶点，oct 法线/UV 接缝处产生可见跳变 |
+| `simplify_fallback_permissive` | **false** | permissive 已是主路径，无需回退 |
+| `simplify_permissive` | **true** | 必须与 `attribute_protect_mask` 成对使用（见下）。关闭后缝合网格无法简化，粗层误差暴涨且层级提前停滞 |
+| `attribute_protect_mask` | `(1u << attr_components) - 1u` | 保护**所有**解码属性分量的不连续（UV 接缝、八面体法线接缝、顶点色断口）；`attr_components ≤ 31`（`kMaxComponents`），为位移留安全边界 |
+| `attribute_weights` | 每分量 `0.5f` | 与上游 `demo/nanite.cpp` 一致。法线/UV 归一化跳变可达 1~2，若以 1.0 计入会淹没位置误差，使 `lod_error` 不再是几何量纲 |
+| `simplify_error_clamped` | true | 保证误差有界 |
+| `simplify_error_merge_previous` | 1.0 | 累计上游误差（精炼链单调） |
+| `simplify_error_merge_additive` | 0.0 | 不叠加 |
+| `simplify_error_factor_sloppy` | 2.0 | 上游默认（本项目已关闭 sloppy 回退，仅作防御） |
+| `simplify_error_edge_limit` | 0 | 不限流 |
+| `simplify_threshold` | **0.85** | 上游「停滞」判定门限，见下方 **lod_reduction 上限** |
+| `simplify_regularize` / `simplify_preserve_folds` / `simplify_dilate_borders` | false | 默认；`dilate_borders` 会就地改写 positions，禁止开启 |
+
+约束与已知边界：
+
+- meshoptimizer v1.3 **没有** `meshopt_meshletSimplify`，粗层由「简化 + 重新 clusterize」得到，这正是 `clodBuild` 的内部做法，无需额外 API。
+- `clodBuild` **没有深度上限参数**，深度只能由输出回调里丢弃候选组来限制（`--lod-depth`，默认 255）；`partition_size` 是**目标**而非硬上限，实际每组 cluster 数可浮动。
+- **`lod_reduction` 上限 0.8（实测得出）**：`simplify_threshold = 0.85` 是「简化结果体积 > 合并体积×0.85 → 该组停滞」的判据。
+  若 `lod_reduction ≥ 0.85`，每个 depth-0 组刚达到目标就被判停滞，DAG 退化为单层（实测 DamagedHelmet `--lod-reduction=0.9` → `levels=1 dropped=0/0`，静默失去 LOD 意义）；
+  反过来放大该门限会让压缩链永不收敛（实测 `reduction=0.9` 时 240s 未结束）。因此参数校验直接拒绝 `r ≥ 0.8`。
+- `lod_error` 是**位置+属性合并的局部空间绝对误差**（`meshopt_simplifyWithAttributes` 的 `meshopt_SimplifyErrorAbsolute`，
+  内部简化阈值传 `FLT_MAX`，即总能简化到目标数量，误差只是回报值）。其量级只能相对模型尺寸解释，故报告同时输出 `ext=`（局部 AABB 对角线）。
+  实测 DamagedHelmet（`ext=3.667`，15452 三角形，2 属性/4 分量）：`reduction=0.5` 时逐层跃变为 `0.5726`（15.6% ext）与 `2.395`（65% ext）。
+
+---
+
+## 2. 构建器语义契约（照抄上游头文件注释，校验依据）
+
+权威来源：`lod/clusterlod.h` 的结构体注释（v1.3 第 140-192 行）与构建循环（第 820-890 行）。以下语义已由实测确认，实现/校验/着色器必须逐条对齐：
+
+- `clodCluster::refined`：**生产该 cluster 的更细（finer）group 的 id**，原始几何（叶）为 `-1`。
+  由此 cluster x 的**自身误差** = `x.refined == -1 ? 0 : error(groups[x.refined])`。
+- `clodGroup::simplified.error` = **从本组简化出的「更粗」cluster 的累计误差**，即「本组 → 上一层」的跃变代价；
+  **不是**本组自身 cluster 的误差。文件字段 `ClusterGroupRecord.error` 原样承接该值（§3.4）。
+- `clodCluster::indices`：始终引用**原始顶点缓冲**（所有深度都是几何局部索引），不需要新建顶点池；导出时用 `clodLocalIndices()` 还原 meshlet 局部形式。
+- `clodCluster::bounds.error` **不保证沿 DAG 单调**，只能用于可见性剔除，**不得**作为选择误差；写出时并入 bounds 半径做保守放大（§6.13）。
+- **terminal（停滞）组 `simplified.error == FLT_MAX`**：上游用它标记「放弃继续合并」，构建结束时剩余的最后单组也被强制为 FLT_MAX。
+  本项目**原样写出 FLT_MAX**（不改写为 0），并同步置 `flags bit0 = terminal`；只有 terminal 组允许出现 FLT_MAX（§6.14）。
+  这样选择规则在 DAG 顶部不会留下空洞。
+- 选择规则（上游头文件原文，等价于 design §8.1/§8.2 的 cut；`threshold = lod_error`）：
+  `render(x) ⇔ error(groups[x.owner]) > threshold ∧ (x.refined == -1 ∨ error(groups[x.refined]) <= threshold)`
+  即「本层的升级代价超限，且上一层（更细）的升级代价尚未超限」。
+- 离线裁剪方向（易错，曾两次实现反）：回调里丢弃候选组 H 的判据是**生产 H 的上游组超限**——
+  `∃ c ∈ H, c.refined >= 0 : error(groups[c.refined]) > lod_error` → 丢弃 **更粗** 的那一层；
+  绝不可用 `error(H) > lod_error` 丢弃当前（更细）组，否则叶层覆盖被破坏（实测会得到 `levels=1 / dropped=8/222`）。
+  depth-0 组永不因误差被丢弃；被丢弃的 id 一律压缩为稠密序号后再写入文件（§3.1）。
+- 深度上限裁剪同样丢弃候选（更粗）组，`--lod-depth` 即 `max(group.depth)`。
+- 预裁剪后必须成立：离线全量扫描所得 `tri_cut == tri_lowest`（§7 自检字段）。未裁剪（自动阈值）时两者都等于「全部 terminal 组」的三角形数。
+- 关闭 LOD 时由 `SynthesizeLeafOnlyDag` 合成：每个 cluster 自成一个 depth-0 **terminal** 组（`error = FLT_MAX`），选择规则恒选中本层 → 与今日单层 Meshlet 行为等价。
+
+由此推出本项目可校验的 DAG 结构不变量（见 §6）。
+
+---
+
+## 3. 文件 ABI（A2，`Geometry` MiniPack 新段）
+
+### 3.1 通则
+
+1. 全部小端；所有字段**逐字段写入**，禁止把 C++ 结构体按 padding 直接 dump（§7.1）。
+2. ID 哨兵：无引用 = `0xFFFFFFFF`；文件里用 `int32 -1` 表示 `refined`，读取后立即规范化为 `0xFFFFFFFF`。
+3. 段名（ASCII，与既有 `GeometryHeader`/`AttributeMeta`/`BoundingVolumes`/`indices` 并列）：
+
+```text
+cluster_header      # 计数、记录宽度、flags、最大深度
+cluster_meshlets    # ClusterRecord[cluster_count]        所有深度的可绘制 cluster
+cluster_vertices    # uint32[cluster_vertex_total]        共享顶点映射（几何局部索引）
+cluster_triangles   # 3×u8[cluster_triangle_total]        cluster 局部三角形
+cluster_bounds      # ClusterBounds[cluster_count]        每 cluster 的球+锥可见性 bounds
+cluster_groups      # ClusterGroupRecord[group_count]     深度、误差 sphere、terminal 标志
+cluster_members     # uint32[member_total]                每组 cluster 索引连续拼接
+cluster_leaf_ids    # uint32[leaf_count]                  原始表面叶 cluster 集（禁 LOD 时使用）
+```
+
+`cluster_bvh_nodes` / `cluster_bvh_roots` 为**可选**加速结构，阶段 B 不写入（§7.1 标注可选，阶段 C/D 再定）。
+`cluster_links` 按 §7.1「或并入描述符」合并进 `ClusterRecord`，不单独成段。
+
+4. **旧段废止**：`meshlets`、`meshlet_vertices`、`meshlet_triangles`、`meshlet_bounds` 不再写出，也不再读取（§7.3.1 不走历史读取路径）。
+5. `GeometryHeader.version`：新写出为 **2**。读取端接受 1 与 2：
+   - `version == 2` → 必须存在完整的 8 个 cluster 段（若声明有 cluster 数据），按 §6 全量校验后发布。
+   - `version == 1` → 仅读取基础几何（header/AttributeMeta/BoundingVolumes/attributes/indices），**忽略任何旧 meshlet 段**并输出一条明确的「旧格式，请用 GLTFConvert 重新转换」警告；该 Geometry 退化为 Direct 路径渲染。
+     > 这是本文件相对设计文档 §7.3.8 的**唯一有意偏离**并在此记录理由：`res/model/MedievalVillage/` 下的
+     > `Balcony_Cross_Corner.geometry`、`Roof_Tower_RoundTiles.geometry` 两个资产**没有对应 glTF 源文件**
+     > （源已丢失），无法重新转换；若按「非当前契约一律拒绝」处理会使这两个资产直接不可渲染。
+     > 偏离不引入任何“历史 meshlet 数据读取路径”，旧 meshlet 段一律忽略。
+   - 其它版本 → 拒绝加载并提示重新转换。
+
+### 3.2 `cluster_header`（64 字节）
+
+| 偏移 | 字段 | 类型 | 含义 |
+|---|---|---|---|
+| 0 | `magic` | u32 | `0x444F4C43`（内存字节序 `'C','L','O','D'`） |
+| 4 | `format_version` | u16 | 固定 1（cluster 段自身的 schema 版本，独立于 GeometryHeader.version） |
+| 6 | `flags` | u16 | bit0=有 BVH 段；其余保留，必须为 0 |
+| 8 | `cluster_count` | u32 | |
+| 12 | `group_count` | u32 | |
+| 16 | `member_total` | u32 | `cluster_members` 元素数 |
+| 20 | `leaf_count` | u32 | `cluster_leaf_ids` 元素数 |
+| 24 | `cluster_vertex_total` | u32 | `cluster_vertices` 元素数 |
+| 28 | `cluster_triangle_total` | u32 | `cluster_triangles` 元素（三角形）数 |
+| 32 | `bvh_node_count` | u32 | 阶段 B 恒 0 |
+| 36 | `bvh_root_count` | u32 | 阶段 B 恒 0 |
+| 40 | `max_depth` | u16 | `max(group.depth)` |
+| 42 | `cluster_record_size` | u16 | 必须等于 32 |
+| 44 | `group_record_size` | u16 | 必须等于 48 |
+| 46 | `bounds_record_size` | u16 | 必须等于 48 |
+| 48 | `max_cluster_vertices` | u16 | 写出侧上限（64） |
+| 50 | `max_cluster_triangles` | u16 | 写出侧上限（124） |
+| 52 | `reserved0` | u32 ×3 | 必须为 0 |
+
+`sizeof(ClusterHeader) == 64`。内存镜像与 `static_assert` 见 `src/Tools/GLTFConvert/pure/ClusterLod.h`
+（`#pragma pack(push,1)`）；写出仍逐字段序列化，不 dump 结构体。
+
+### 3.3 `ClusterRecord`（32 字节，`cluster_meshlets`）
+
+| 偏移 | 字段 | 类型 | 含义 |
+|---|---|---|---|
+| 0 | `vertex_offset` | u32 | 在 `cluster_vertices` 中的起点（单位：u32 元素） |
+| 4 | `triangle_offset` | u32 | 在 `cluster_triangles` 中的起点（单位：三角形，即 3 字节组） |
+| 8 | `bounds_index` | u32 | `cluster_bounds` 下标（当前写出恒等于 cluster 自身下标，读取侧校验） |
+| 12 | `owner_group` | u32 | 所属 group；哨兵 `0xFFFFFFFF` 非法（每个 cluster 必须属于且仅属于一个 group） |
+| 16 | `refined_group` | i32 | **生产**本 cluster 的更细 group（其 `error` 即本 cluster 自身误差）；叶 = `-1` |
+| 20 | `vertex_count` | u8 | ≤ 64 |
+| 21 | `triangle_count` | u8 | ≤ 124 |
+| 22 | `depth` | u8 | 等于 `groups[owner_group].depth`（冗余存储，读取侧校验一致） |
+| 23 | `reserved8` | u8 | 0 |
+| 24 | `flags` | u16 | bit0=leaf；其余保留，必须为 0 |
+| 26 | `reserved16` | u16 | 0 |
+| 28 | `reserved32` | u32 | 0 |
+
+`flags` 的保留位与 `reserved*` 全部必须为 0，读取侧遇到非 0 直接拒绝（避免未来语义冲突）。
+
+### 3.4 `ClusterGroupRecord`（48 字节，`cluster_groups`）
+
+| 偏移 | 字段 | 类型 | 含义 |
+|---|---|---|---|
+| 0 | `depth` | i32 | DAG 层号，0 = 最细（叶所在层） |
+| 4 | `member_offset` | u32 | 在 `cluster_members` 中的起点 |
+| 8 | `member_count` | u32 | ≥ 1 |
+| 12 | `flags` | u32 | bit0=terminal（无更粗替代，`error` 必为 FLT_MAX）；其余保留，必须为 0 |
+| 16 | `center[3]` | f32 ×3 | 粗替代物的误差 sphere 中心（局部空间） |
+| 28 | `radius` | f32 | 误差 sphere 半径（局部空间） |
+| 32 | `error` | f32 | **跃变误差**：由本组简化出的「更粗」cluster 的累计误差（局部空间，非负）；terminal 组写出 `FLT_MAX` |
+| 36 | `cluster_first` | u32 | 该组 cluster 在数组中的起始提示 |
+| 40 | `cluster_limit` | u32 | 该组 cluster 数量提示 |
+| 44 | `reserved32` | u32 | 0 |
+
+> `cluster_first/cluster_limit` 仅是写出顺序的提示（真正成员关系以 `cluster_members` 为准），读取侧只校验范围合法，不作为依据。
+>
+> **center/radius/error 三者是一体的**：它们都来自 `clodGroup::simplified`，描述「本组 → 更粗替代」这一步的偏差区域与幅度。
+> cluster 自身误差取 `error(groups[refined_group])`（叶取 0），GPU 侧选择规则见 §2 与 `inc/hgl/graph/ssbo/ClusterRows.h` 头注释。
+
+### 3.5 `ClusterBounds`（48 字节，`cluster_bounds`）
+
+与既有 `meshlet_bounds` 布局逐字段一致（`center[3] radius cone_apex[3] cone_axis[3] cone_cutoff cone_axis_s8[3] cone_cutoff_s8`），
+便于与 `meshopt_Bounds` 对齐；仍按字段写出，不做结构体 dump。
+
+---
+
+## 4. GPU ABI（A3，阶段 B 只定义 + `static_assert`，阶段 C/D 使用）
+
+**文件 ABI ≠ GPU ABI**，转换在加载器内一次性完成（§7.1）；文件里的 `i32 -1` 哨兵转成 GPU 的 `0xFFFFFFFF`。
+
+`inc/hgl/graph/ssbo/ClusterRows.h`：
+
+```cpp
+struct ClusterMetaRow   // 16 字节，与 MeshletDescriptorRow 平行索引
+{
+    uint32_t owner_group;    // 哨兵 0xFFFFFFFF 非法
+    uint32_t refined_group;  // 0xFFFFFFFF = 叶，无更细组
+    uint32_t depth_flags;    // bits 0..7 depth, 8..15 flags, 16..31 保留(0)
+    uint32_t reserved;       // 0
+};
+
+struct ClusterGroupRow  // 48 字节
+{
+    math::Vector4f center_radius; // xyz 中心，w 半径（局部空间）
+    math::Vector4f error_ext;     // x = 累计误差，y/z/w 保留(0)
+    int32_t  depth;
+    uint32_t member_first;
+    uint32_t member_count;
+    uint32_t flags;               // bit0 = terminal
+};
+```
+
+`inc/hgl/graph/ssbo/ClusterWorkItem.h`：阶段 D 的“单 cluster”工作项，与既有 32 字节
+`MeshletWorkItem`（`{instance_row, part_row, geometry_id, meshlet_first, meshlet_count, material_variant, meshlet_flags, entity_index}`）
+分离定义，阶段 D 才替换使用；阶段 B 不改变任何现有上传/绘制路径。
+
+### 4.1 阶段 B 的运行时发布策略（B6 决定）
+
+`src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取 v2 段后按下述方式发布，
+以保证阶段 B **零渲染行为变化**：
+
+| 目标 | 内容 |
+|------|------|
+| `MeshletGeometryData::descriptors` / `bounds` | **仅叶 cluster 子集**，顺序 = `cluster_leaf_ids` 升序，`descriptor.bounds_index = i`（与 `bounds` 平行，同 v1） |
+| `MeshletGeometryData::vertices` / `triangles` | **全量** cluster 顶点映射池 / 三角形池（叶描述符按绝对偏移引用） |
+| `MeshletGeometryData::clusters`（`ClusterGeometryData`） | 完整 DAG（`metas`/`bounds`/`groups`/`members`/`leaf_ids`/`max_depth`），阶段 B 只驻留 CPU |
+
+* 叶集不重不漏覆盖源三角形（§6.15/§6.20），因此 `VKGeometry` 现有 meshlet 上传与剔除/绘制
+  路径拿到的行集与 v1 完全等价；`ModelPartRow.meshlet_count` 仍是叶数。
+* `VKGeometry` 上传完成后只 `ClearAndDeallocate()` 上述四个池数组，`clusters` 存活到阶段 C/D
+  再上传为 `ClusterRows` GPU 表；届时改为发布**全量** cluster 描述符。
+* v1 文件的旧 `meshlet*` 段（16 字节描述符，宽度与 v2 不兼容）在 v2 加载器中被**忽略**并给出一次
+  `MLogWarning`，几何退回传统 Direct 路径；需重新用 GLTFConvert 转换（§3.1 规则 5）。
+* 含 `cluster_header` 段的文件一律不走 `GeometryLoader` 的显存 DMA 快路径（与旧 `meshlet*` 段同处理），
+  因为池偏移需要重定位且 DAG 需要 CPU 侧校验。
+
+---
+
+## 5. 参数块（A4）
+
+`GLTFConvertOptions` 在 `build_meshlets` 之后追加（全部默认关闭，保证既有 CLI/GUI 行为不变）：
+
+| 字段 | 默认 | 语义与校验 |
+|---|---|---|
+| `cluster_lod` | `false` | 关闭时写出 leaf-only DAG（每个 cluster 自成一个 depth-0 terminal group，`error=FLT_MAX`），渲染行为与今日逐字节等价 |
+| `lod_max_depth` | `0` | 深度上限：`0` = 不限（只受简化停止条件约束）；`-1` 亦表示不限；`>0` 为允许的最大 `group.depth`。GUI 标签必须写「深度上限」而非「N 级」 |
+| `lod_reduction` | `0.5f` | `simplify_ratio`，必须 `0 < r < 0.8`（上限原因见 §1.1 的 `simplify_threshold` 说明；`r ≥ 0.8` 报错） |
+| `lod_error` | `-1` | **局部空间绝对跃变误差阈值**。`<= 0`（含 0 与 -1）= **自动**：离线不裁剪，保留完整 DAG（内部按 `FLT_MAX*0.5` 参与 cut 计算，报告输出 `thr=auto`）；`> 0` = 按该值丢弃更粗层（§2）。理由：该量是位置+属性合并的绝对值，跨资产不可移植（2% 尺寸这类经验值对 DamagedHelmet 会退化到 `levels=1`），运行时按逐实例屏幕像素误差选择（design §8.2） |
+| `lod_group_size` | `32` | `partition_size`，必须 `1 ≤ n ≤ 1024` |
+| `lod_target_triangles` | `0` | `0` = 未设置；含义是**最粗层完整表示**的目标三角形数，不是每组上限 |
+| `lod_min_triangles` | `0` | `0` = 用 `max_triangles/3`；必须 `< 124` |
+| `lod_strict_target` | `false` | true 时若最终最粗层仍超过 `lod_target_triangles` 判定失败；false 时只警告 |
+
+集中校验位于 `core/GLTFConvertCore.cpp::ValidateClusterLodOptions`（无条件调用）与 `lod/ClusterLodBuild.cpp::BuildClusterDag`（二次防御）：
+- `cluster_lod == true` 且 `build_meshlets == false` → **明确报错**（`--cluster-lod` 与 `--no-meshlet` 互斥）。
+- `cluster_lod == true` 且 `lod_reduction` 不在 `(0, 0.8)` → 报错，消息点明 0.85 停滞门限（§1.1）。
+- `lod_error <= 0` → 自动（离线不裁剪，内部 `FLT_MAX*0.5`）；非有限的 `lod_error` → 报错。
+- 越界一律报错而不是静默夹紧。
+
+CLI：`--cluster-lod` / `--no-cluster-lod`、`--lod-depth=N`、`--lod-reduction=R`（`0<R<0.8`）、
+`--lod-error=E`（`<=0` 为自动）、`--lod-group-size=N`、`--lod-target-triangles=N`、`--lod-min-triangles=N`、`--lod-strict-target`。
+GUI（`MainWindow` + `ConvertOptions` + `ConvertWorker`）提供同名控件：reduction 范围 `0.05–0.75`，error 范围 `-1–1000`，
+`-1` 显示为「自动（离线不裁剪）」（`setSpecialValueText`），默认不勾选 LOD。
+
+---
+
+## 6. 校验与发布规则（B6/B7 依据）
+
+加载器与离线校验器（`check/verify_meshlets.py`、`check/test_clusterlod.cpp`）都必须验证：
+
+> 运行方式（Debug 配置，`E:\ULRE\build`）：
+> ```powershell
+> cmake --build E:\ULRE\build --config Debug --target GLTFConvertClusterLodCheck  # B8/B9 手工 DAG 单测（无 DLL 依赖）
+> python E:\ULRE\src\Tools\GLTFConvert\check\verify_meshlets.py --exe E:\ULRE\build\out\Windows_64_Debug\GLTFConvert.exe
+> ```
+> `GLTFConvertClusterLodCheck` 依赖 `GLTFConvertClusterLodTest`（`EXCLUDE_FROM_ALL`，不随主构建产出），
+> 断言失败时自定义目标以非 0 退出。
+
+**区间与宽度**
+1. 各段长度 == 记录宽度 × 计数；`cluster_header` 各 `*_record_size` 与本文一致；保留字段全 0。
+2. `0 < vertex_count ≤ 64`、`0 < triangle_count ≤ 124`；
+   `vertex_offset + vertex_count ≤ cluster_vertex_total`；`triangle_offset + triangle_count ≤ cluster_triangle_total`。
+3. `cluster_vertices` 的每个值 `< GeometryHeader.vertexCount`（顶点映射指向本 Geometry）。
+4. `cluster_triangles` 每个分量 `< 该 cluster 的 vertex_count`；`bounds_index < cluster_count`。
+5. 所有加法用 64 位中间量，防溢出（§7.3.7）；文件 offset → 全局 pool offset 只重定位一次。
+
+**DAG 结构**
+6. `cluster_members` 恰好是 cluster 下标的一个**划分**：每个 cluster 出现且仅出现一次；`member_offset/​count` 区间互不重叠且拼成整段。
+6a. `cluster_groups[].cluster_first/cluster_limit` 同样构成 cluster 下标的**划分**：`cluster_limit ≥ 1`、
+    `cluster_first + cluster_limit ≤ cluster_count`、区间互不重叠且 `Σ cluster_limit == cluster_count`
+    （阶段 D 直接用该区间取成员；写出侧 `ValidateClusterDag` 与加载侧 `ReadClusterData` 同步强制）。
+    > 扫描时必须同时拒绝**重叠**与**空洞**（判据是 `first != cursor` 而非 `first < cursor`）：
+    > 只查重叠会放过「区间之间有 gap、末尾用另一组补数」的畸形布局，使 §6.6 的划分性质名义成立而实际漏 cluster。
+7. `owner_group < group_count`；`ClusterRecord.depth == groups[owner_group].depth`；`flags bit0 == (refined_group == -1)`。
+8. `refined_group == -1`（叶）**当且仅当** 该 cluster 是 depth-0 的初始 cluster；否则 `groups[refined_group].depth == owner.depth - 1`（由此自动保证无环与深度单调）。
+9. `cluster_leaf_ids` 与「`refined_group == -1` 的 cluster 集合」完全一致（计数与内容，升序）。
+10. **terminal 等价性**：`groups[g].flags bit0 == 1` ⟺ 不存在任何 cluster 满足 `refined_group == g`。
+11. 每个 group 的 `member_count ≥ 1`；`depth ≤ max_depth`；至少存在一个 depth == `max_depth` 的 group。
+12. 跃变误差沿精炼链单调不减：`error(groups[owner(x)]) >= error(groups[refined(x)])`（`refined == -1` 时右端取 0；owner 为 terminal 时左端 FLT_MAX，自然成立）。
+13. 误差 sphere 保守包含：对每个非叶 cluster x，令 `g = groups[refined(x)]`（生产 x 的更细组），
+    `|c(g) - b(x)| + r(x) <= r(g) + 2 * error(g) + eps`，`eps = 1e-4 * (extent + 1)`（可用 `ClusterDagValidateOptions::eps` 覆盖）。
+    此处 `b(x)/r(x)` 是 cluster 的可见性 bounds（写出侧已 `+= bounds.error` 放大，见 §2/§3.5），
+    `r(g)` 是成员 cluster **几何**球的并集（`clodBoundsMerge` 不含误差），
+    因此左端已含一份 `error(g)`（= x 的自身误差），右端再放宽一份覆盖简化顶点位移。
+    > 写出侧**由构造保证**本条：`clodGroup::simplified` 球只界定「本组几何」，简化出的粗 cluster 球可能略大
+    > （实测 FlightHelmet mesh#1 cluster#330 超出 0.0333），故 `FinalizeGroups` 末尾按消费关系
+    > 对**非 terminal** 生产组半径做最小膨胀（计入报告 `dil=`）。膨胀方向保守：只会让 runtime 更早细化，
+    > 不产生空洞或重复；terminal 组误差为 FLT_MAX，跳过。
+14. `radius`、`center` 必须有限非负；`error` 必须非负，且 **仅 terminal 组允许 `error == FLT_MAX`**：
+    `groups[g].flags bit0 == 1` ⟺ `groups[g].error == FLT_MAX`（写出侧成对生成，读取侧**原样保留**，不得清洗为 0，否则顶部选择规则出现空洞）。
+
+**覆盖**
+15. 叶集必须**不重不漏**地覆盖 `indices` 段的全部源三角形（多重集相等）；strip/fan 已在写出侧展开为 Triangles。
+    > 分工：多重集精确比较需要源索引，只在**写出侧**闭合（`BuildClusterDag` 末尾调用 `ValidateClusterDag`
+    > 时携带 `source_indices`）；**加载侧** `ReadClusterData` 在 `indices` 段读取之前执行，
+    > 改为强制计数级等价 `Σ leaf.triangle_count == GeometryHeader.indexCount / 3`（配合 §6.20），
+    > 其余规则（含 §6.13 的自动 eps 公式）在两侧都以同一实现口径强制。
+16. 空 Geometry（0 cluster）合法：不写 cluster 段；孤立组、零成员组、非法深度、**非 terminal 组**的 `error` 为 Inf/NaN 均为非法并拒绝发布。
+
+**cut 有效性（CPU oracle）**
+17. 选择规则只用误差（§2 的等价式），不引入 `needs_finer` 状态量：对任意阈值 `T`，
+    `selected(x) ⇔ error(groups[owner(x)]) > T ∧ (refined(x) == -1 ∨ error(groups[refined(x)]) <= T)`。
+    对每个 group g：`represented(g) = any_selected(members(g)) XOR represented(refined_group_of_members)` 恰取一真；
+    因 terminal 组 `error = FLT_MAX`，任何 `T < FLT_MAX` 下顶部必有被选中项，递归表示必终止且非空。
+18. `ClusterLodOracle` 以 design §8.1/§8.2 公式（透视距离 `d = max(dist(center, cam) - r_world, near)`，
+    正交去掉距离分母；`abs(proj[1][1]) * viewport_h / 2`；相机位于误差球内或球穿越近平面时保守细化）把屏幕像素阈值换算为局部误差阈值，
+    全量扫描 cluster 得出选择集，作为阶段 D GPU 选择的正确性基准。
+19. 离线预裁剪一致性：以 `T = lod_error`（自动时 `FLT_MAX*0.5`）做 §17 全量扫描，
+    必有 `tri_cut == tri_lowest`（等于全部 terminal 组的三角形数），且 `dropped_groups/dropped_clusters` 与被丢弃的组一致。
+    > 阈值本身不写入文件（§3.1 无该字段），因此该规则在 `BuildClusterDag` 末尾以 `stats.error_used`
+    > 调用 `ValidateClusterDag` 闭合；导出侧与加载侧复用同一校验器时 `cut_threshold` 传 0（跳过本条）。
+20. 可达性：每个保留 cluster 都能从某个被选中的 cut 项沿 `refined_group` 链到达；`cluster_leaf_ids` 非空且 `tri_leaf == GeometryHeader.triangleCount`。
+21. terminal 组集合非空（至少 depth-0 链末端一个），且 terminal 组一定没有下游（`refined_group == g` 的 cluster 不存在，见 §6.10）。
+22. **cut 单调性方向**：由 §6.12（误差沿精炼链不减）可知 `NF(g) = terminal(g) ∨ error(g) > T` 在链上是
+    **粗端为真的前缀**（terminal/粗端真，一旦为假则更细方向必须全假）。因此
+    * 平铺（flat）规则 `x ∈ cut ⇔ NF(owner(x)) ∧ (refined(x) == -1 ∨ ¬NF(refined(x)))` 恰覆盖的**充要条件**
+      是每条链满足该前缀形状；§6.12 由构造保证，故**统一阈值**天然满足（`MonotoneClosure` 恒为 no-op）。
+    * **相机**逐 group 阈值不满足 §6.12，可能出现 `T(g) < T(producer)` 的真值反转（粗端假、细端真 → 链断裂）。
+      `MonotoneClosure` 沿**消费边向粗端**补真（迭代 depth 升序，一次反向遍历即闭包）；自检中把它作为
+      **report-only** 指标 `flips`，因为阶段 D 用**自顶向下层次遍历**推送 work item 时，
+      对任意 NF 序列都天然恰覆盖（前提：链头 terminal 为 NF）—— 该差异须在阶段 D 设计里显式确认。
+23. **CPU oracle 自检**（`lod/ClusterLodOracle.cpp`，由 `BuildClusterDag` 在 `ValidateClusterDag` 之后调用）：
+    阈值集合 `{0, derr[d]*0.999/1.001 边界两侧, error_used, FLT_MAX*0.5}` 上的统一阈值 cut 必须
+    * 无空洞、无重复、`flips == 0`；
+    * `tri` 随 `T` 增大单调不增，且 `tri_leaf >= tri >= tri_lowest`；
+    * `T == FLT_MAX*0.5` 时 `tri == tri_lowest`（§6.19 的 oracle 侧复核）；
+    * `T == error_used` 时 `tri == stats.tri_budget`（与构建器的平铺扫描互验，独立实现）；
+    * 相机 far/near 两点（`rmax*100` / `rmax*0.05`，像素阈值 1 / 1e6）下同样合法，且 `far.tri <= near.tri`；
+    * cluster 归属恢复（文件未记录「谁生产了谁」，只以球包含近似）用 `0.5*edge` 紧致偏置 + 中心距 tiebreak；
+      计数取**最大覆盖**（宁可报重复也不误报空洞）。多球命中计入 `amb`、零命中回退计入 `nop`，二者仅诊断。
+      > 「重复」判定沿**祖先链累加覆盖数**（`cov = Σ 各层命中数`，`cov > 1` 记 `duplicate_leaves`），
+      > 而不是「本层是否命中」的布尔量；用布尔量会让 `duplicate_leaves` 恒为 0（死代码），
+      > 空洞与重复同时失去检出能力。`amb` 因此只是**归属歧义**的观测值，不等于重复。
+
+---
+
+## 7. 报告字段（A5）
+
+`GLTFConvert` 转换完成后，对启用了 cluster/DAG 的 Geometry 输出一行结构化信息。
+`lod/` 无日志通道，故报告经 `lod::AppendBuildReport()` 暂存，由 `core/GLTFConvertCore.cpp` 调 `lod::ClearBuildReports()` 取回并走既有 `log_cb`（`GLTF_LOG_INFO`），CLI 打印到 stdout。
+
+实测格式（`lod/ClusterLodBuild.cpp::FormatBuildReport`）：
+
+```text
+[ClusterLOD] mesh#<i> levels=<n> clusters=<n> leaf=<n> groups=<n> terminal=<n> dropped=<g>/<c> dil=<n>
+  tri_leaf=<n> tri_lowest=<n> tri_cut=<n> ext=<f> thr=<f|auto> derr=<e0/e1/...>
+  err_max=<f> err_mean=<f> attr=<used>/<total> comp=<n> target=ok|miss note=ok|leafonly|target_over|attr_partial
+oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> flips=<n> amb=<n> nop=<n> budget=ok|skip mode=auto|explicit
+```
+
+- `levels` = `max(group.depth)+1`；`dropped=<组>/<cluster>` 为离线裁剪（`lod_error` / `lod_depth`）丢弃量。
+- `dil` = 为满足 §6.13 而膨胀误差球的组数（保守方向，仅使 runtime 更早细化）。
+- `oracle[...]` 行是 §6.22/§6.23 的 CPU 全量扫描自检结果：`<n>thr` 为阈值数，`sel<=` 是任一阈值下最多选中的 leaf cluster 数
+  （上界，实际更少），`far/near` 是远/近相机点的选择集与 leaf 数之比，`flips` 是相机模式下的单调性修补数（统一阈值恒为 0），
+  `amb`/`nop` 是 cluster 归属恢复的多命中/零命中计数（仅诊断，见 §6.23），`budget=ok` 表示 `T=thr` 的 cut 与构建器 `tri_cut` 一致
+  （无源索引时降级为 `skip`），`mode` 对应 `thr=auto|<f>`。任一项不合法都会使转换失败，不会打印出 `oracle` 行。
+- `tri_leaf` 必等于源三角形数（§6.20 的覆盖自检）；`tri_lowest` = 全部 terminal 组的三角形数；`tri_cut` = 按 `thr` 全量扫描的选择集大小，裁剪后必有 `tri_cut == tri_lowest`。
+- `ext` = 源几何局部 AABB 对角线长度，用于把 `lod_error` 读成相对尺寸；`thr=auto` 表示未做离线裁剪（§5）。
+- `derr` = 逐 depth 的**最大跃变误差**（对 `lod_error` 标定的唯一依据；因取每层最大值，跨层可不单调）。
+- `attr=<used>/<total>`、`comp` 记录参与误差度量的属性分量（受 `kMaxComponents = 31` 限制），`note=attr_partial` 表示有属性被跳过。
+- `target` 对应用 `lod_target_triangles` 的验收；`note=leafonly` 表示 DAG 退化单层（LOD 实际不生效），是最需要关注的告警。
+
+DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lod-reduction=0.5 --lod-depth=6`）：
+
+| thr | levels | clusters | groups | terminal | dropped | tri_lowest=tri_cut | 文件字节 |
+|---|---|---|---|---|---|---|---|
+| auto | 3 | 470 | 15 | 3 | 0/0 | 4467 | 679013 |
+| 0.6 | 2 | 389 | 12 | 5 | 3/81 | 7717 | 640396 |
+| 0.01 | 1 | 248 | 7 | 7 | 8/222 | 15452 | 573241 |
+| auto（`--lod-reduction=0.75`） | 7 | 855 | 27 | 3 | 0/0 | 4264 | 864218 |
+| `--lod-error=0.15`（< `derr[0]`=0.5726） | 1 | 248 | 7 | 7 | 8/222 | 15452 | — |
+
+（无 LOD 的 leaf-only 基线 = 573241 字节。`--lod-error` 小于首层跃变误差时 DAG 退化为单层 `note=leafonly`，
+此时 LOD 不生效，属预期的保守行为；参考值：`auto` 模式 `derr=0.5726/2.395`、`err_max=2.39498`、`err_mean=0.985727`。）
+
+其它资产实测（均 `--cluster-lod --lod-depth=6..8 --lod-reduction=0.5 --no-images`，`thr=auto`）：
+
+| 资产 | 网格数 | 每网格 levels | `tri_leaf` 合计 | `tri_lowest` 合计 | 最粗层压缩比 | `dil` 合计 | oracle |
+|---|---|---|---|---|---|---|---|
+| FlightHelmet | 6 | 3–6 | 94,722 | 9,639 | 9.8× | 1 | 全部 `flips=0 nop=0 budget=ok` |
+| Chess/ABeautifulGame | 15 | 4–5 | 573,952 | 162,240 | 3.5× | 12 | 全部 `flips=0 nop=0 budget=ok` |
+
+> `MedievalVillage` 目录只有已转换的 `.geometry`（无 gltf 源），无法在本阶段重转换（见 B10 说明）。
+
+---
+
+## 8. 单层 Meshlet 假设审计（A6）
+
+阶段 B 只写格式、不改渲染行为。渲染侧现存的「几何体 Meshlet 数据是单层扁平集合」隐含假设全部
+落在阶段 C/D 的工作面上；下表为实现路径逐点核对结果（`OK-for-v1-leaf-only` = 在阶段 B 的发布策略下无影响）。
+
+| 位置 | 隐含假设 | 判定 | 阶段 C/D 最小改动 |
+|---|---|---|---|
+| `src/SceneGraph/geo/GeometryLoader.cpp:944-956` | 读入全部 DAG cluster 到 CPU，但只把叶 cluster 发布为现有 meshlet descriptor/bounds（发布策略见 §4.1） | `OK-for-v1-leaf-only` | 渲染分层 DAG 时改为发布「选定 cut」的 descriptor/work item |
+| `src/SceneGraph/geo/VKGeometry.cpp:30-40,348-351` | meshlet descriptor 与 bounds 是等长连续行，count = 已发布 descriptor 数 | `NEEDS-PHASE-C/D` | 增加 cluster 感知的池/区间，区分「cut 选中数 / DAG 总数 / 叶数」 |
+| `src/SceneGraph/asset/ModelTemplateManager.cpp:133-134` | 以 `GetMeshletOffset/Count()` 作为每个 part 的可绘制 meshlet 区间 | `NEEDS-PHASE-C/D` | 改携带 cluster 区间与 cut 选择状态 |
+| `src/ecs/support/material/ModelTemplateBuilder.cpp:256,263-265,314-315` | 模板行与每槽位计数把 meshlet 区间当作完整工作区间 | `NEEDS-PHASE-C/D` | 填充 cluster work 元数据与选定 cut 的 work 数 |
+| `ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:525-526,569,585-616` | 间接 mesh-task dispatch 数由 `meshlet_count` 推出，每 part 发射一个连续 `{meshlet_first, meshlet_count}` work item | `NEEDS-PHASE-C/D` | 选定 cut 后发射 cluster work item，dispatch 数由选中 cluster 数导出 |
+| `ShaderLibrary/topology/meshlet.task:85-97` | 遍历 work item 连续区间内每个 meshlet 并逐个剔除 | `NEEDS-PHASE-C/D` | 消费 cluster work item，不得按整个 DAG 区间派发 |
+| `ShaderLibrary/topology/meshlet_64.mesh:67-86,119` | 以 `meshlet_first + local_index` 解析 descriptor 行，调试色也按该行取值 | `NEEDS-PHASE-C/D` | 用选定 cluster ID → descriptor 行映射；诊断改用稳定 cluster 身份 |
+| `inc/hgl/graph/ssbo/ModelTemplateRows.h:157-189`、`inc/hgl/graph/ssbo/MeshletWorkItem.h:12-28` | part/work item 的 ABI 就是「一段连续 meshlet 区间 + 单一 count」 | `NEEDS-PHASE-C/D` | 活跃渲染切换到 `inc/hgl/graph/ssbo/ClusterWorkItem.h` |
+| `inc/hgl/graph/ssbo/ClusterRows.h:24-37,60-61` | 无单层假设：已定义 owner/refined group、叶标志与 cut 选择规则 | `OK-for-v1-leaf-only` | 阶段 C/D 的选择与绘制路径直接使用 |
+| `src/SceneGraph/geo/GeometryLoader.cpp:98-101,1021-1035` | 接受 Geometry v2 并路由到 `ReadClusterData`；legacy 段只在 v1 生效 | `OK-for-v1-leaf-only` | 无「版本必须为 1」的拒绝逻辑，保持 v2 路由 |
+| `src/SceneGraph/geo/GeometryLoader.cpp:1393-1400` | direct-DMA 快速路径的排除条件只针对 legacy meshlet 段，v2 cluster 段走常规路径 | `OK-for-v1-leaf-only` | 若要给 v2 加 direct-DMA，需确认上传/发布的是正确的行 |
+
+**v1 边界**：legacy meshlet 数据是单一扁平集合，无 meshlet 资产走直接绘制路径；阶段 B 的 loader
+只为 `cluster_leaf_ids` 发布 descriptor/bounds（完整 DAG 保留在 CPU），因此当前渲染器等价于「叶层」，
+但这**不代表**现有的连续区间剔除/绘制路径可以直接用于渲染任意 DAG cut。
+
+**最高风险三处**：① `entity_gpu_cull.glsl` 按给定区间全量发射并以该计数决定间接派发规模；
+② `meshlet.task` / `meshlet_64.mesh` 假设 descriptor 行是连续区间，选定 cut 需要显式的 cluster→行映射；
+③ 模板/part 层携带的是 meshlet offset/count，没有 cut 选择状态。
+
+---
+
+## 9. `res` 资产迁移记录（B10）
+
+### 9.1 现状盘点
+
+`res` 下全部 `.geometry` 仍为 **v1**，分三类：
+
+| 类别 | 资产 | 段特征 |
+|---|---|---|
+| v1 + legacy meshlet | `res/DamagedHelmet.StaticMesh/DamagedHelmet.geometry`、`res/FlightHelmet.StaticMesh/FlightHelmet.{0..5}.geometry` | `meshlets` / `meshlet_vertices` / `meshlet_triangles` / `meshlet_bounds` |
+| v1 无 meshlet | `res/ABeautifulGame.StaticMesh/ABeautifulGame.{0..14}.geometry`、`res/model/vulkan_logo/scene.StaticMesh/scene.geometry`、`res/model/MedievalVillage/*.geometry` | 仅属性 + `indices` + `BoundingVolumes` |
+
+`res/model` 中可被 GLTFConvert 消费的源：`DamagedHelmet`、`FlightHelmet`、`Chess`（→ `ABeautifulGame.StaticMesh`）、
+`vulkan_logo`。`AdobeMaximo` 只有 `.fbx`（转换器不支持），`MedievalVillage` 只有已转换的 `.geometry`（无源），
+两者本阶段无法重转换。
+
+### 9.2 决定：阶段 A/B **不**就地替换 `res` 资产
+
+三个可验证的理由：
+
+1. **渲染侧尚不消费分层 DAG**（§8）：loader 只发布叶 cluster，替换后画面与收益均为零，纯属风险。
+2. **`DamagedHelmet` 包内含手工后处理产物**：glTF 的 SPLIT 贴图已离线重打包为真 ORM
+   （`DamagedHelmet.ORM.png` → `.Tex2D`，见 `example/Material/GLTF_DamagedHelmet.cpp:3-7`）；
+   直接重烘会丢失该重打包，造成 PBR 口径回退。
+3. **演示自检比对冻结的屏幕摘要**（`HDH_SELFCHECK=1` golden，见同文件自检台架说明）：重建 cluster 会改变
+   光栅化结果，golden 必须在渲染器实跑下重新生成 —— 属阶段 C/D 动作。
+
+### 9.3 已完成的等价验证
+
+- 四个可转换资产族全部在 staging 目录用文档化参数转出 **v2 + DAG** 并通过 §6 校验：
+  `DamagedHelmet`（§7 实测）、`FlightHelmet`（6 网格 levels=3–6）、`Chess`（15 网格 levels=4–5）、
+  `vulkan_logo`（138 叶 / 7846 三角形 → `levels=3 clusters=269 groups=8 tri_lowest=2554`，
+  `derr=0.3787/1.057 err_mean=0.5797 dil=0 oracle=ok`）。
+- `vulkan_logo` 在 `--lod-error=0.02` 与 `0.2`（`ext=3.46`）下均 `dropped=4/131 note=leafonly`，
+  与 §5 的保守退化语义一致；改用 `auto` 阈值才产生多层，说明该资产的层间跃变误差高于 0.2。
+- `check/verify_meshlets.py --exe GLTFConvert.exe` 全绿：拓扑/索引/禁用/非法用例之外，
+  `lod_leafonly passed`、`lod_build passed levels=6 clusters=46 groups=6`、`lod_trim passed dropped=5/23`、
+  `lod_bad_reduction rejected`。
+
+### 9.4 阶段 C/D 迁移规程
+
+每个资产族单条命令（保留图像导出，勿加 `--no-images`），随后重跑对应演示自检以重生 golden：
+
+```
+GLTFConvert --meshlet --cluster-lod --lod-depth=6 --lod-reduction=0.5 --lod-error=<auto|阈值> res/model/<族>/<源> res/<族>.StaticMesh
+```
+
+`DamagedHelmet` 迁移时须先确认 ORM 重打包产物由转换器管线自动重建，或在迁移后手工恢复
+`DamagedHelmet.ORM.png` / `.Tex2D` 与 `material_data.toml`。

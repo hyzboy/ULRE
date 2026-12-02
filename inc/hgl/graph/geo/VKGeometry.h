@@ -102,6 +102,11 @@ public:
     uint32_t            GetMeshletOffset() const { return meshlet_descriptor_offset; }
     uint32_t            GetMeshletCount() const { return meshlet_count; }
     bool                SetMeshletData(const MeshletGeometryData &data);
+
+    /// Geometry v2 的 Cluster DAG 是否已随几何体载入（阶段 B 仅驻留 CPU，不参与绘制）。
+    bool                HasClusterDag() const { return meshlet_data.HasClusterDag(); }
+    /// DAG 全量数据；上传后依然存在（上传只回收四个池数组）。
+    const ClusterGeometryData &GetClusterData() const { return meshlet_data.clusters; }
     const GlobalSSBOBufferRegistry *GetMeshDrawParamsRegistry() const { return mesh_draw_params_pool; }
     void                SetGeometryID(uint32_t id) { geometry_id = id; }
 
