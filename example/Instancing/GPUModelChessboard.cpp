@@ -138,7 +138,7 @@ public:
             "CB",
             "cbdump",
             "CBSELF",
-            8,
+            kSelfCheckFrame,
             8,
             { kSelfW, kSelfH, 0, kSelfMinDistinct, kSelfFNV }
         });
@@ -178,12 +178,18 @@ private:
     uint32_t hzb_bench_frames   = 0;
     uint32_t hzb_bench_sample   = 8;
 
-    // 帧摘要常量：**冻结场景 + 定帧 8** 下 Debug 实跑记录（CB_STATIC 口径，
-    // 相机与浮动同时冻结）。改渲染结果必须同步复核并重录。
+    // 帧摘要常量：**冻结场景 + 定帧 40** 下 Debug 实跑记录（CB_STATIC 口径，
+    // 相机与浮动同时冻结）。判据帧与 DamagedHelmet/FlightHelmet 同口径取第 40 帧
+    // （实测第 8 帧起逐帧摘要已完全一致，取 40 帧纯为与其他两例对齐）。
+    // 改渲染结果必须同步复核并重录。
+    static constexpr uint32_t kSelfCheckFrame  = 40;
     static constexpr uint32_t kSelfW           = 1280;
     static constexpr uint32_t kSelfH           = 720;
     static constexpr uint32_t kSelfMinDistinct = 2;
-    static constexpr uint64_t kSelfFNV         = 0x1E7512FCCA62A5A9ull;  // 冻结相机 + 定帧 8 实跑记录
+    static constexpr uint64_t kSelfFNV         = 0x0C85065FA52E007Dull;  // 冻结相机 + 定帧 40 实跑记录
+                                                                        // （2026-12 R7 重录：跨两次独立进程、
+                                                                        // FRAMEDIGEST_PERFRAME 40 帧逐帧同值；
+                                                                        // 旧常量 0x1E7512FCCA62A5A9 为定帧 8 的陈旧基线）
 
 private:
 

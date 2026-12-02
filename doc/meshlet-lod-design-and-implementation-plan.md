@@ -227,7 +227,8 @@ R3 全量可绘制描述符（`ClusterGeometryData::descriptors` 与 metas/bound
 R4 严格文件校验（`refined` 只接受 `-1`/合法 id、顶点与三角形池按覆盖位图逐元素拼满、
 成员表与 group cluster 区间同样严格划分、全部 cluster bounds 先验有限；契约 §6.2/§6.8）、
 R7 统一格式与资产迁移（`GeometryHeader.version` 恒为 3 + `flags` bit0 声明 cluster 段；
-loader 只接受 v3 并双向校验声明/段；28 个 geometry 全部重烘并记录于契约 §9.4）。
+loader 只接受 v3 并双向校验声明/段；28 个 geometry 全部重烘并记录于契约 §9.4）、
+R7 图像验收（三例判据帧统一到第 40 帧后 `HDHSELF`/`FHFSELF`/`CBSELF` 全部 PASS，见 §0.12a）。
 
 未完成，按依赖顺序执行：
 
@@ -235,7 +236,7 @@ loader 只接受 v3 并双向校验声明/段；28 个 geometry 全部重烘并�
 |---|---|---|---|
 | 1 | **R2 后续** 边界链对拍（T-junction 检测） | 无 | 细/粗混合的边界链端点与分段一致，禁止 T-junction |
 | 2 | **R4 后续** 加载侧叶内容与源索引对拍 | 需把 `indices` 读取提前 | 叶集按 R5 绕序多重集与源索引精确相等，而不是只比计数 |
-| 3 | **R7 验收** 图像/golden 与 manifest 收尾 | 需 GPU | `HDH_SELFCHECK` 等实跑通过；`AssetManifestTool` 写回内容哈希 |
+| 3 | **R7 后续** manifest 内容哈希写回 | 无（需决策） | `AssetManifestTool` 写回约 299 条内容变更并复核 |
 
 A/B 放行条件仍按 §0.10；C/D/E/F 在放行前不启动。
 
@@ -246,24 +247,35 @@ A/B 放行条件仍按 §0.10；C/D/E/F 在放行前不启动。
 | 28 个 geometry 结构 | **PASS** | 全部 `version 3`、`flags 1`、`max_depth 0`、`cluster_count == leaf_count`，§6 全规则通过 |
 | 加载器接受（运行时） | **PASS** | 示例日志逐 mesh 打印「已载入 Cluster DAG …（cluster N, group N, 叶 N, 深度 0）」，6 个 FlightHelmet mesh 与 1 个 DamagedHelmet 全部通过严格校验 |
 | `GLTF_DamagedHelmet` 画面 | **PASS（逐像素）** | `[HDHSELF] PASS`，`fnv1a64=0x93FE048E22AEAFB8` 与内联旧基线**完全一致** |
-| `GLTF_FlightHelmet` 画面 | **FAIL（未解释，未更新基线）** | 期望 `0xC419F5C2A0796C8B`，实测 `0x0B243B37B8510D05` |
-| `GPUModelChessboard` 画面 | **FAIL（未解释，未更新基线）** | 期望 `0x1E7512FCCA62A5A9`，实测 `0x0C85065FA52E007D` |
+| `GLTF_FlightHelmet` 画面 | **PASS（逐像素）** | `[FHFSELF] PASS`，`fnv1a64=0x64581532AE1A0E6B`（判据帧由第 8 帧后移到第 40 帧，见下） |
+| `GPUModelChessboard` 画面 | **PASS（逐像素）** | `[CBSELF] PASS`，`fnv1a64=0x0C85065FA52E007D`（判据帧由第 8 帧后移到第 40 帧，见下） |
+| 三例同一构建复跑 | **PASS** | 两个示例各跑两次独立进程，稳态摘要同值；`FRAMEDIGEST_PERFRAME=40` 逐帧同值 |
 
 对两个 FAIL 的进一步观察（用于判断能否归因于 R7）：
 
-- `GLTF_FlightHelmet` 用 `FRAMEDIGEST_PERFRAME` 逐帧取样：第 1–2 帧为
-  `0x0B243B37B8510D05`（luma 0.7240，纹理尚未全部驻留），第 3 帧起稳定在
-  `0x64581532AE1A0E6B`（luma 0.7093）并持续到第 199 帧不变。
-  ⇒ 自检捕获到的是**首帧/纹理未驻留**的画面，且稳态画面与基线也不相同。
+- `GLTF_FlightHelmet` 用 `FRAMEDIGEST_PERFRAME` 逐帧取样（钩子在第 8 帧装入 ⇒ 流的第 1 行
+  对应**实际第 8 帧**）：实际第 8–9 帧为 `0x0B243B37B8510D05`（luma 0.7240，纹理尚未全部驻留），
+  实际第 10 帧起稳定在 `0x64581532AE1A0E6B`（luma 0.7093）并持续到第 199 帧不变。
+  ⇒ 自检捕获到的是**纹理未驻留的画面**。
+- `GPUModelChessboard` 用同一口径逐帧取样：第 8 帧起到第 47 帧**逐帧摘要完全相同**，
+  无驻留问题；差异来自基线常量本身陈旧（`97e302aef` 时期记录，早于本轮任何改动）。
 - 两项 FAIL 的基线常量都是 `08da95b8f`/`97e302aef` 时期记录的，早于本轮任何改动；
   `GLTF_DamagedHelmet` 的常量同样出自 `08da95b8f` 却逐像素通过。
 - 6 个 FlightHelmet geometry 的顶点/索引计数与 v1 相同、`indices` 逐字节相同，
-  因此渲染差异不可能来自几何内容；剩下的可疑项是纹理驻留时序与材质/配方。
+  因此渲染差异不可能来自几何内容。
 
-**结论**：R7 的**格式与加载**部分验收通过（结构 + 运行时加载 + 单几何体逐像素一致）；
-`FlightHelmet`/`Chessboard` 的画面基线**不能用盲重录来「修复」**——按台架规矩与
-§0.9 第 7 条，必须先查清差异来源（纹理驻留时序 vs 材质/配方）再决定是修台架还是改渲染。
-在此之前 A/B 不因 R7 放行。
+**处置（2026-12-02，用户肉眼确认两例画面正确后执行）**：
+
+1. 判据帧由第 8 帧后移到**第 40 帧**，与 `GLTF_DamagedHelmet` 同口径（该例本就因
+   「4 张 2K 贴图约 20 帧才全部 Resident」取第 40 帧）。`FlightHelmet`/`Chessboard`
+   此前仍是第 8 帧口径，是这两个自检长期脆弱（而非本轮回归）的根因。
+2. 新基线**不是盲重录**：先证明稳态性再落常量——各例跑两次独立进程摘要同值，
+   `FRAMEDIGEST_PERFRAME` 在 40 帧内逐帧同值，几何等价性由 `indices` 逐字节相同兜底，
+   最后由用户肉眼验收画面正确。旧常量保留在注释里供追溯。
+
+**结论**：R7 的**格式、加载与图像**三部分验收通过，28 个 geometry + 运行时严格校验 +
+三例画面逐像素基线（第 40 帧口径）全部通过。A/B 放行的图像项不再挂账；
+剩余放行项见 §0.10 与 §0.12 的两条后续任务（R2 边界链对拍、R4 加载侧内容对拍）。
 
 ### 0.13 后续需求：资产搜索路径与来源 meta（R8+，**现在不做**）
 

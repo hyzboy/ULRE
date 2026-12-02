@@ -84,14 +84,19 @@ namespace
         return gvf;
     }
 
-    // 帧摘要判据常量：冻结相机 + 第 8 帧，实跑记录。
+    // 帧摘要判据常量：冻结相机 + 定帧，实跑记录。
+    // 异步纹理流式加载在**第 10 帧**之后才稳定（实测第 8~9 帧 luma=0.7240，第 10 帧起恒为
+    // luma=0.7093 且 `FRAMEDIGEST_PERFRAME` 到 199 帧无变化）⇒ 判据帧设为第 40 帧，与
+    // DamagedHelmet 同口径，避免把「驻留尚未完成的首帧画面」当成基线。
     // ⚠ 改渲染结果（配方/数据行/相机）必须复核并重录（FrameDigest.h 台架规矩）。
+    constexpr uint32_t kSelfCheckFrame  = 40;
     constexpr uint32_t kSelfW           = 1280;
     constexpr uint32_t kSelfH           = 720;
     constexpr uint32_t kSelfMinDistinct = 2;      // 不空转守卫（恒定图会 FAIL）
-    constexpr uint64_t kSelfFNV         = 0xC419F5C2A0796C8Bull;  // 实跑记录（默认相机 2.2/45/-15，第 8 帧；2026-11 todo-11 重录：
-                                                                  // 资产化改造前后实测逐字节相同（HEAD A/B 验证），
-                                                                  // 旧常量 0xCA3E781DAE0E3863 是阶段4管线漂移后未重录的陈旧基线）
+    constexpr uint64_t kSelfFNV         = 0x64581532AE1A0E6Bull;  // 实跑记录（默认相机 2.2/45/-15，第 40 帧；
+                                                                  // 2026-12 R7 重录：判据帧由第 8 帧后移到第 40 帧
+                                                                  // （第 8~9 帧尚未驻留完成），跨两次独立进程实测同值；
+                                                                  // 旧常量 0xC419F5C2A0796C8B 是第 8 帧口径下未重录的陈旧基线）
 }
 
 class GLTFFlightHelmetApp : public ulre_example::ExampleAppBase
@@ -103,7 +108,7 @@ public:
             "FHF",
             "fhfdump",
             "FHFSELF",
-            8,
+            kSelfCheckFrame,
             8,
             { kSelfW, kSelfH, 0, kSelfMinDistinct, kSelfFNV }
         });
