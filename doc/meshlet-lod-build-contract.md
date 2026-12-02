@@ -51,11 +51,12 @@
 | `simplify_error_edge_limit` | 0 | 不限流 |
 | `simplify_threshold` | **0.85** | 上游「停滞」判定门限，见下方 **lod_reduction 上限** |
 | `simplify_regularize` / `simplify_preserve_folds` / `simplify_dilate_borders` | false | 默认；`dilate_borders` 会就地改写 positions，禁止开启 |
+| `vertex_lock`（R2） | 开放边/非流形边端点置 `meshopt_SimplifyVertex_Lock` | vendor 的 `lockBoundary` 只锁「被不同组共享」的顶点，源网格自身的开放边界不在保护范围内，简化时会被缩短，导致细/粗落点不同（斜视角裂缝 / T-junction）。锁在每层都生效（`clusterlod.h:442-443` 把 `vertex_lock` OR 进 `locks`）；报告输出 `locked=<顶点数>` |
 
 约束与已知边界：
 
 - meshoptimizer v1.3 **没有** `meshopt_meshletSimplify`，粗层由「简化 + 重新 clusterize」得到，这正是 `clodBuild` 的内部做法，无需额外 API。
-- `clodBuild` **没有深度上限参数**，深度只能由输出回调里丢弃候选组来限制（`--lod-depth`，默认 255）；`partition_size` 是**目标**而非硬上限，实际每组 cluster 数可浮动。
+- `clodBuild` **没有深度上限参数**，深度上限由输出回调记录 `over_depth` 后在构建后闭包撤销实现（`--lod-max-depth`，`0` = 仅叶、`auto` = 不限）；代价是**不缩短构建时间**，只裁剪输出。`partition_size` 是**目标**而非硬上限，实际每组 cluster 数可浮动。
 - **`lod_reduction` 上限 0.8（实测得出）**：`simplify_threshold = 0.85` 是「简化结果体积 > 合并体积×0.85 → 该组停滞」的判据。
   若 `lod_reduction ≥ 0.85`，每个 depth-0 组刚达到目标就被判停滞，DAG 退化为单层（实测 DamagedHelmet `--lod-reduction=0.9` → `levels=1 dropped=0/0`，静默失去 LOD 意义）；
   反过来放大该门限会让压缩链永不收敛（实测 `reduction=0.9` 时 240s 未结束）。因此参数校验直接拒绝 `r ≥ 0.8`。
@@ -394,14 +395,14 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
 实测格式（`lod/ClusterLodBuild.cpp::FormatBuildReport`）：
 
 ```text
-[ClusterLOD] mesh#<i> levels=<n> clusters=<n> leaf=<n> groups=<n> terminal=<n> dropped=<g>/<c> dil=<n>
+[ClusterLOD] mesh#<i> levels=<n> clusters=<n> leaf=<n> groups=<n> terminal=<n> dropped=<g>/<c> dil=<n> locked=<v>
   tri_leaf=<n> tri_lowest=<n> tri_cut=<n> ext=<f> thr=<f|auto> derr=<e0/e1/...>
   err_max=<f> err_mean=<f> attr=<used>/<total> comp=<n> target=ok|miss note=ok|leafonly|target_over|attr_partial
 oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> flips=<n> dup=<n> mism=<n> budget=ok|skip mode=auto|explicit
 ```
 
 - `levels` = `max(group.depth)+1`；`dropped=<组>/<cluster>` 为离线裁剪（`lod_error` / `lod_depth`）丢弃量。
-- `dil` = 为满足 §6.13 而膨胀误差球的组数（保守方向，仅使 runtime 更早细化）。
+- `dil` = 为满足 §6.13 而膨胀误差球的组数（保守方向，仅使 runtime 更早细化）。`locked` = 因开放边/非流形边被锁死的源顶点数（R2；闭合网格应为 0）。
 - `oracle[...]` 行是 §6.22/§6.23 的 CPU 全量扫描自检结果：`<n>thr` 为阈值数，`sel<=` 是任一阈值下最多选中的 leaf cluster 数
   （上界，实际更少），`far/near` 是远/近相机点的选择集与 leaf 数之比，`flips` 是相机模式下的单调性修补数（统一阈值恒为 0），
   `dup`/`mism` 是合法替代自检的重复替代数与「替代集 ≠ 选择规则」的 cluster 数（见 §6.18），`budget=ok` 表示 `T=thr` 的 cut 与构建器 `tri_cut` 一致
