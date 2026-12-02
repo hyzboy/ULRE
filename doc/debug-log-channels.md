@@ -45,8 +45,9 @@ cmake -S . -B build-release `
   对应捕获/检查调用点也会被预处理剔除。**Debug View 不受此开关影响**（见下条）。
 - `ULRE_ENABLE_DEBUG_VIEW=OFF` 编译期移除 Debug View 全部实现：`DebugViewController`、
   `DebugViewPass`、`ViewModeSystem`（ECS）、`DebugViewState`（Vulkan）与
-  `DebugViewRecipe`（ShaderMaterialData）；Alt+1 属性视图与 Alt+2 Meshlet/CullIdentity
-  视图一并关闭。`DebugViewMode.h` 枚举词汇表始终编译（材质域合同依赖它）。
+  `DebugViewRecipe`（ShaderMaterialData）；Alt+数字 全部调试视图热键（off / meshlet /
+  world_normal / shading_normal / base_color / surface / emissive / uv0 /
+  world_position / cull_identity）一并关闭。`DebugViewMode.h` 枚举词汇表始终编译（材质域合同依赖它）。
   该开关**独立于** `ULRE_ENABLE_DEBUG_BRIDGE`：Bridge 关闭时 Debug View 仍可用
   （走 blit 直显路径，无捕获排队）；Debug View 关闭而 Bridge 开启时，
   `set_debug_view` / `get_debug_view` / `set_offscreen_debug_view` RPC 返回

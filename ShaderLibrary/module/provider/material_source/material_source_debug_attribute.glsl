@@ -98,7 +98,21 @@ MaterialSourceOutput EvalMaterialSource(MaterialSourceInput sourceInput)
 #elif defined(HGL_DEBUG_VIEW_UV0)
     channel = vec3(fract(material_uv), 0.0);
 #elif defined(HGL_DEBUG_VIEW_MESHLET)
-    channel = sourceInput.surface.vertexColor.rgb;
+    // Meshlet 几何（Alpha=1.0）：实心块，一个 meshlet 一个色相。
+    // 直连几何（Alpha=0.0，见 interstage_varying_writer.glsl）：屏幕空间单像素
+    // 交错网格，基色 vs 基色×0.25。保留色相以便辨认 GeometryID，同时用点阵
+    // 一眼标出「这块没有 Meshlet 数据」。
+    const vec3 base_id_color = sourceInput.surface.vertexColor.rgb;
+    if (sourceInput.surface.vertexColor.a < 0.5)
+    {
+        const ivec2 pix = ivec2(sourceInput.surface.screenPos);
+        const bool checker = ((pix.x ^ pix.y) & 1) != 0;
+        channel = checker ? base_id_color : base_id_color * 0.25;
+    }
+    else
+    {
+        channel = base_id_color;
+    }
 #else
     // 默认（含 HGL_DEBUG_VIEW_WORLD_NORMAL）：世界法线编码到 [0,1]。
     // 8bit 量化下每分量误差 <= 1/255，模长误差上限约 0.014 ⇒ 分析侧判据取 0.05。

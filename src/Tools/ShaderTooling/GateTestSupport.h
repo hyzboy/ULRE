@@ -1826,6 +1826,12 @@ namespace gate
         /// 等于没有覆盖。
         const char *surface_module_name = nullptr;
         bool cull_identity = false;
+        /// 注入 `HGL_DEBUG_VIEW_MESHLET`（仅 `debug_attribute` 域有意义）。
+        ///
+        /// DebugView 会给批次换上一份带该宏的派生程序，而宏**不**决定管线形态：
+        /// 直发批次拿到的仍是 `tri_192.mesh`。那条「直发 × MeshletID」组合此前
+        /// 没有任何用例编译过，等于整条非 Meshlet 调试路径处于未验证状态。
+        bool meshlet_id = false;
     };
 
     /// 快照矩阵：四条发射路径（ForwardLit / ForwardUnlit / ShadowCaster / Sky）
@@ -1911,6 +1917,13 @@ namespace gate
           ShaderProgramPurpose::ForwardColor,
           PassProfileID::ForwardUnlit, true, false,
           PrimitiveType::Triangles, false, nullptr, true },
+        // DebugView 的 MeshletID 模式：与上一条同形状（直发 `tri_192.mesh`），
+        // 只把宏换成 `HGL_DEBUG_VIEW_MESHLET`，专门锁住「非 Meshlet 几何 × 调试宏」
+        // 这条生产可达但从前从未编译过的组合。
+        { MaterialDomain::DebugAttribute, "debug-meshlet-id-direct",
+          ShaderProgramPurpose::ForwardColor,
+          PassProfileID::ForwardUnlit, true, false,
+          PrimitiveType::Triangles, false, nullptr, false, true },
     };
 
     /// 采样器预设表是进程级单例，`BuildSamplerMacros` 靠它把 `Trilinear`
@@ -1988,6 +2001,12 @@ namespace gate
             request.recipe.has_compile_defines = true;
             request.recipe.compile_defines.emplace_back(
                 "HGL_DEBUG_VIEW_CULL_IDENTITY");
+        }
+        if (variant.meshlet_id)
+        {
+            request.recipe.has_compile_defines = true;
+            request.recipe.compile_defines.emplace_back(
+                "HGL_DEBUG_VIEW_MESHLET");
         }
         request.primitive_type = variant.primitive_type;
         request.geometry_vertex_format =

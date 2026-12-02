@@ -15,6 +15,7 @@ int main()
 {
     using hgl::ecs::DebugViewController;
     using hgl::ecs::ECSContext;
+    using hgl::ecs::ViewModeSystem;
     using hgl::graph::mtl::DebugViewMode;
     using hgl::graph::mtl::MaterialDomain;
     using hgl::graph::mtl::MaterialRecipe;
@@ -25,6 +26,7 @@ int main()
     using hgl::graph::mtl::GetDebugViewCompileDefine;
     using hgl::graph::mtl::GetDebugViewModeName;
     using hgl::graph::mtl::ParseDebugViewMode;
+    using hgl::graph::mtl::DebugViewModeCount;
 
     DebugViewMode parsed_mode=DebugViewMode::Off;
     if(hgl::strcmp(GetDebugViewModeName(DebugViewMode::MeshletID),"meshlet")!=0
@@ -197,6 +199,42 @@ int main()
         input_world.Tick(0.0f);
         if(DebugViewController::GetRequestedMode()!=DebugViewMode::MeshletID)
             return 25;
+
+        // 键位表必须覆盖全部 DebugViewMode 且互不重复：新增模式漏绑热键、或两个键
+        // 抢到同一个模式，都会在下面两步暴露，而不是悄悄留下一个没有快捷键的模式。
+        uint32_t bound_mask=0;
+        for(uint32_t digit=0;digit<ViewModeSystem::kAltDigitCount;digit++)
+        {
+            const uint32_t bit=1u<<static_cast<uint32_t>(ViewModeSystem::ModeForAltDigit(digit));
+            if(bound_mask&bit)
+                return 32;
+            bound_mask|=bit;
+        }
+        if(bound_mask!=((1u<<static_cast<uint32_t>(DebugViewModeCount))-1u))
+            return 33;
+
+        // Alt+3..Alt+9 / Alt+0 逐个实测，确认按键真的切到表里绑定的模式。
+        const hgl::io::KeyboardButton digit_keys[]=
+        {
+            hgl::io::KeyboardButton::_3,hgl::io::KeyboardButton::_4,
+            hgl::io::KeyboardButton::_5,hgl::io::KeyboardButton::_6,
+            hgl::io::KeyboardButton::_7,hgl::io::KeyboardButton::_8,
+            hgl::io::KeyboardButton::_9,hgl::io::KeyboardButton::_0,
+        };
+        const uint32_t digit_ids[]={3u,4u,5u,6u,7u,8u,9u,0u};
+
+        for(size_t i=0;i<sizeof(digit_keys)/sizeof(digit_keys[0]);i++)
+        {
+            DebugViewController::RequestMode(DebugViewMode::Off);
+            input_world.Tick(0.0f);
+            send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Pressed);
+            send_key(digit_keys[i],hgl::io::KeyboardEventID::Pressed);
+            send_key(digit_keys[i],hgl::io::KeyboardEventID::Released);
+            send_key(hgl::io::KeyboardButton::LeftAlt,hgl::io::KeyboardEventID::Released);
+            input_world.Tick(0.0f);
+            if(DebugViewController::GetRequestedMode()!=ViewModeSystem::ModeForAltDigit(digit_ids[i]))
+                return 34;
+        }
     }
 
     ECSContext world("DebugViewOwner");

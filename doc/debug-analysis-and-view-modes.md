@@ -132,7 +132,7 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   `ambiguous`。颜色和深度清单还记录该目标实际 Vulkan 物理设备的 vendor/device ID、
   设备类型、API 和原始驱动版本及设备名称；Vulkan 1.2 驱动属性可用时记录 driver ID、
   名称和信息，否则标为 null。旧清单可能没有该字段；旧 C++ 抓取接口仍没有此清单。
-- Debug View 全部功能（`Alt+1`/`Alt+2` 热键、`DebugViewController`、`DebugViewPass`、
+- Debug View 全部功能（`Alt+数字` 热键、`DebugViewController`、`DebugViewPass`、
   `ViewModeSystem`、`DebugViewState`、`DebugViewRecipe`）由独立 CMake 选项
   `ULRE_ENABLE_DEBUG_VIEW` 控制（默认 `ON`，宏默认值见 `inc/hgl/common/BuildFeatures.h`），
   与 `ULRE_ENABLE_DEBUG_BRIDGE` 解耦：Bridge 关闭时调试视图仍可用（blit 直显主目标，
@@ -166,8 +166,20 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   此模式要求模型已由 `GLTFConvert --meshlet` 离线烘焙，不会在运行时生成 Meshlet。
   GPU 模型模板的每个 Shading Group 复用其材质运行行和顶点格式参与调试绘制；
   该视图仍是独立离屏目标，不替换主场景颜色。
-  `Alt+1` 请求关闭调试视图，`Alt+2` 请求 `meshlet`；两者均按组合键上升沿触发，
-  其他数字键暂未绑定。查看离屏结果仍需通过 DebugBridge 的抓帧接口；
+  `Alt+1` 请求关闭调试视图，`Alt+2` 请求 `meshlet`；其余模式同样绑在 `Alt+数字` 上
+  （主键盘与小键盘等价），全部按组合键上升沿触发：
+
+  | 键 | 模式 | 键 | 模式 |
+  |---|---|---|---|
+  | `Alt+1` | `off` | `Alt+6` | `surface` |
+  | `Alt+2` | `meshlet` | `Alt+7` | `emissive` |
+  | `Alt+3` | `world_normal` | `Alt+8` | `uv0` |
+  | `Alt+4` | `shading_normal` | `Alt+9` | `world_position` |
+  | `Alt+5` | `base_color` | `Alt+0` | `cull_identity` |
+
+  键位表在 `src/ecs/support/debug/ViewModeSystem.cpp::kAltBindings`，并由 `static_assert`
+  要求槽位数与 `DebugViewModeCount` 相等 ⇒ 新增模式若不补键位就编译不过；同一帧按住多个
+  数字键时只认表中靠前的那个。查看离屏结果仍需通过 DebugBridge 的抓帧接口；
   Bridge 关闭（`ULRE_ENABLE_DEBUG_BRIDGE=OFF`）时视图改为 blit 直显主目标，可屏幕观察。
   dither 不使用时间或随机帧种子，主帧和调试帧复用同一批次、相机及帧槽。
   Intel Arc 140T（驱动 101.9175）的同帧探针发现 519 个深度像素不同；

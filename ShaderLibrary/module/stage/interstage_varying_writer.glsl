@@ -72,4 +72,17 @@ void WriteMeshletDebugColor(uint vid, uint meshlet_id)
 #endif
 }
 
+// 直连（非 Meshlet）几何的调试色：同样查 256 色调色板，但索引是间接命令里的
+// `geometry_id`，且**把 Alpha 强制写成 0.0** —— 这是片元侧区分两种几何的唯一标记。
+// Meshlet 侧的调色板项由 CPU 端 `GetABGR()` 填充，Alpha 恒为 255⇒1.0，两者不冲突。
+// 同一个三角形内三个顶点写同一个值，插值后 Alpha 仍是精确的 0.0，可安全用于比较。
+void WriteDirectGeometryDebugColor(uint vid, uint geometry_id)
+{
+#if defined(HGL_DEBUG_VIEW_MESHLET) && defined(HGL_VARYING_VERTEX_COLOR)
+    vec4 col = unpackUnorm4x8(color_palette.color[geometry_id % 256u]);
+    col.a = 0.0;
+    fragVertexColor[vid] = col;
+#endif
+}
+
 #endif // HGL_INTERSTAGE_VARYING_WRITER_GLSL

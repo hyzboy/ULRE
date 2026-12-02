@@ -293,7 +293,15 @@ namespace hgl::ecs
             request.recipe=debug_recipe;
             request.primitive_type=primitive_type;
             request.geometry_vertex_format=format;
-            request.use_meshlet_task_pipeline=true;
+            // 调试管线必须沿用原批次的派发形态：间接命令（groupCountX）是按**原程序**
+            // 的拓扑算好的 —— 含 Task stage 的批次按 meshlet 数派发，直连批次按顶点/
+            // 三角形数派发（RenderBatchPipeline.cpp::GetBatchDispatchMode）。此前恒为
+            // true，直连批次于是驱动了 meshlet_64.mesh 并越界读全局描述符池 ⇒ 整模型不显示。
+            bool has_task_stage=false;
+            if(batch->key.shader_program)
+                for(const auto &stage:batch->key.shader_program->GetStageList())
+                    if(stage.stage==VK_SHADER_STAGE_TASK_BIT_EXT) has_task_stage=true;
+            request.use_meshlet_task_pipeline=has_task_stage;
             ResolvedMaterial definition{};
             if(!ResolveMaterialFromRecipe(debug_recipe,definition)
                || !SelectCurrentScenePassProfileRequest(definition,request,request.render_template_request))
