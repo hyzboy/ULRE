@@ -272,11 +272,11 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 
 ### 0.12b 未完成工作（2026-12-02 收尾整理）
 
-**P1 — 阻塞默认 LOD 路径（必须先修）**
+**P1 — 已解决（2026-12-02）**
 
-| 项 | 现状与证据 | 下一步 | 完成判据 |
-|---|---|---|---|
-| **R2 加固：粗层丢失被锁顶点**（§6.24 缺口） | 大模型稳定触发；最小复现 = 160×160 网格 + 边界环顶点复制。`ULRE_CLOD_CHAIN_DEBUG=1`：`group=3 members=34 coarse=24 edge=(237,25996) locks=(1,1) in_members=(1,1) in_coarse=(1,0)`。已排除 sloppy / sparse / 裁剪 / 位置归并 / 三角形被折叠。临时逃生口 `--lod-boundary-check=warn`（报告 `bmiss=`，默认仍 error） | 在 `clodBuild` 的 `simplify()` 与 `clusterize()` 之间取快照，确认顶点是在简化后消失还是被 meshlet 化丢弃；必要时给 vendor 的 group 循环加诊断钩子 | 该复现件在 `--lod-max-depth=auto` 下 `bmiss=0` 且默认模式通过；`locks=1` 的顶点在任何粗层都不得消失 |
+| 项 | 结论 |
+|---|---|
+| ~~R2 加固：粗层丢失被锁顶点~~ | **根因是零面积三角形**：任两角点同位置的三角形在简化前被 meshopt 剔除（三点都 `Lock` 也保不住），只被它引用的边随之消失 ⇒ 6.24 误报。构建器现在在建边表/加锁与逐 cluster 记录两处都跳过退化三角形，报告 `deg=`；最小复现（160×160 接缝网格，`deg=240`）与 `verify_meshlets.py` 的新用例 `lod_degenerate_seam`（24×24，`deg=30`）均通过。`--lod-boundary-check=warn` 保留为已知缺口之外的通用逃生口 |
 
 **P2 — 需要决策，不阻塞**
 

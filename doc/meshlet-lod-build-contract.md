@@ -418,6 +418,13 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
       > 因此「相近但不相连的薄片被焊在一起」仍会被检出；而位置完全相同的属性接缝双顶点之间的退化边
       > 消失是正确行为（实测 `Roof_Tower_RoundTiles` 的 `(1034,1038)`）。
     * 判据按 group 而不是按绝对深度：R1.2 的闭包裁剪会合法地整层撤掉一些组，按深度求并集会假红。
+    * **退化三角形不参与（2026-12-02 查清）**：任两角点**位置相同**的三角形面积为 0，
+      meshopt 简化前会把同位置顶点归并成同一索引，从而直接剔除它 —— 只被它引用的顶点/边必然消失，
+      这是正确行为而非缺面。最小复现（160×160 网格 + 边界环顶点复制）里 `tri=(25996,25997,237)`
+      的两个角点同位置，三点都已 `Lock` 仍被剔除，导致本条误报。因此构建器在**建边表/加锁**与
+      **逐 cluster 记录被锁边**两处都跳过退化三角形（判据 `position_remap[a] == position_remap[b]`），
+      并在报告输出 `deg=<n>`。
+      > 跳过的另一个作用：退化三角形不会再把邻居真实边界边的 `count` 从 1 抬到 2（那会漏锁）。
     * 语义：被锁边的端点在每层都被 `meshopt_SimplifyVertex_Lock` 保护（`clusterlod.h:442-443` 每层 OR 进 `locks`），
       所以这些边在简化里只能**保持**、不能被缩短。粗层缺少其中一条 ⇒ 链上中间顶点被合并而细层仍在
       ⇒ 出现 T-junction / 裂缝。
@@ -450,7 +457,7 @@ error 为显式数值（`0.0001–1000`，默认 `0.02`）加上独立的「自�
 
 ```text
 [ClusterLOD] mesh#<i> levels=<n> clusters=<n> leaf=<n> groups=<n> terminal=<n> dropped=<g>/<c> dil=<n> locked=<v>
-  bopen=<e> bchain=<g> bmiss=<n>
+  bopen=<e> bchain=<g> bmiss=<n> deg=<n>
   tri_leaf=<n> tri_lowest=<n> tri_cut=<n> ext=<f> thr=<f|auto> derr=<e0/e1/...>
   err_max=<f> err_mean=<f> attr=<used>/<total> comp=<n> target=ok|miss note=ok|leafonly|target_over|attr_partial
 oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> flips=<n> dup=<n> mism=<n> budget=ok|skip mode=auto|explicit
@@ -462,6 +469,7 @@ oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> fli
   `bchain` = 实际覆盖到的非 terminal group 数（0 = 无粗层可对拍，如 `note=leafonly`）。
   `bmiss` = §6.24 未通过的 (group, 边) 数：默认模式下任何缺口都直接失败、不打印报告；
   只有 `--lod-boundary-check=warn` 会让 `bmiss > 0` 出现在报告里（此时粗层可能带裂缝）。
+  `deg` = 被跳过的**退化三角形**数（任两角点同位置；它们不参与加锁与边链对拍，见 §6.24）。
 - `oracle[...]` 行是 §6.22/§6.23 的 CPU 全量扫描自检结果：`<n>thr` 为阈值数，`sel<=` 是任一阈值下最多选中的 leaf cluster 数
   （上界，实际更少），`far/near` 是远/近相机点的选择集与 leaf 数之比，`flips` 是相机模式下的单调性修补数（统一阈值恒为 0），
   `dup`/`mism` 是合法替代自检的重复替代数与「替代集 ≠ 选择规则」的 cluster 数（见 §6.18），`budget=ok` 表示 `T=thr` 的 cut 与构建器 `tri_cut` 一致
