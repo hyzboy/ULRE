@@ -318,6 +318,22 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | 单测 | `TestClusterReferenceCut`：合成三级 DAG（5 / 10 / FLT_MAX）→ `T<5` 选叶 200 tri、`5≤T<10` 选中间层 60 tri、`T≥10` 选最粗层 20 tri；阈值梯度单调不增；容量 1 时失败且 `rows[0]` 未被改写；三条自证反例 |
 | 待做 | **C3b**：同规则写成 compute shader，与本节函数逐 ID 对拍（含相机远/近 `far.tri <= near.tri`） |
 
+### 0.12f 全量测试基线（2026-12-02，`ctest --test-dir build -C Debug`）
+
+本构建树只编译了部分测试目标，未编译的 192 项显示 `Not Run`（不是失败）。**实际可运行且失败 5 项，
+全部与本轮改动无关**：
+
+| 测试 | 失败原因 | 归因 |
+|---|---|---|
+| `TestTextureArraySpec` / `TestPbrGridDataBlock` | 读 `example/Material/PBRSpheres.cpp` —— 该示例已被改名（现为 `PBRMatrix.cpp`/`PBRAdvanced.cpp`） | 既有漂移 |
+| `TestCSMIncrementalPass` | Test 27：`example/Cull/CullAcceptanceFixture.cpp` 仍提到组件类型名（A7c 要求 0 命中） | 既有漂移 |
+| `TestGlobalSSBORowRange` | 源码文本契约（`ActiveRowPool.cpp` 的 `ReleaseRun(first, done)` / `created[i] != ...` 等 token）与实际实现漂移 | 既有漂移 |
+| `GPUModelChessboardStress` | 要求 P2/P3/P4 快路径报表，而本树 `ULRE_ENABLE_PROFILING:BOOL=OFF` ⇒ `FrameProfiler::SampleCount()` 恒 0 ⇒ 报表不打印 | 构建配置 |
+
+本轮新增/相关的目标全绿：`TestClusterUploadRows`、`TestClusterSelectionAbi`、`TestClusterReferenceCut`、
+`ShaderResourceSchemaRegressionGate`（9 个子项）、`GLTFConvertClusterLodCheck`（299 断言）与
+`verify_meshlets.py`（全部用例）。
+
 **② 收尾决策（一次性，改约 300 条 manifest 条目）**
 
 | 序 | 项 | 待定 |
