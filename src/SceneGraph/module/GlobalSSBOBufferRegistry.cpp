@@ -45,6 +45,14 @@ namespace
         { GlobalSSBOType::MeshletBoundsPool, "MeshletBoundsPool", sizeof(ssbo::MeshletBoundsRow), 65536u, 0u },
         { GlobalSSBOType::MeshletVertexPool, "MeshletVertexPool", sizeof(ssbo::MeshletVertexRow), 1048576u, 0u },
         { GlobalSSBOType::MeshletTrianglePool, "MeshletTrianglePool", sizeof(ssbo::MeshletTriangleRow), 1048576u, 0u },
+        // C1：Cluster DAG 全量表。行号 = 稳定 cluster / group ID（不用发布行号），
+        // 因此 C2/C3 的 cut 可以按 ID 直接寻址；描述符行只指向上面 Meshlet*Vertex/Triangle 池的同一段数据。
+        { GlobalSSBOType::ClusterMetaPool,       "ClusterMetaPool",       sizeof(ssbo::ClusterMetaRow),       262144u, 0u },
+        { GlobalSSBOType::ClusterDescriptorPool, "ClusterDescriptorPool", sizeof(ssbo::MeshletDescriptorRow), 262144u, 0u },
+        { GlobalSSBOType::ClusterBoundsPool,     "ClusterBoundsPool",     sizeof(ssbo::MeshletBoundsRow),     262144u, 0u },
+        { GlobalSSBOType::ClusterGroupPool,      "ClusterGroupPool",      sizeof(ssbo::ClusterGroupRow),       65536u, 0u },
+        { GlobalSSBOType::ClusterMemberPool,     "ClusterMemberPool",     sizeof(ssbo::ClusterMemberRow),    1048576u, 0u },
+        { GlobalSSBOType::ClusterLeafIdPool,     "ClusterLeafIdPool",     sizeof(ssbo::ClusterMemberRow),     262144u, 0u },
     };
 
     /// 配置表覆盖性（遍历全枚举，不手列清单）：聚合数组缺一项**不会编译报错**（值初始化），
@@ -212,6 +220,12 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     global_addresses_global.addr_meshlet_bounds_pool = GetGPUBase(GlobalSSBOType::MeshletBoundsPool);
     global_addresses_global.addr_meshlet_vertex_pool = GetGPUBase(GlobalSSBOType::MeshletVertexPool);
     global_addresses_global.addr_meshlet_triangle_pool = GetGPUBase(GlobalSSBOType::MeshletTrianglePool);
+    global_addresses_global.addr_cluster_meta_pool = GetGPUBase(GlobalSSBOType::ClusterMetaPool);
+    global_addresses_global.addr_cluster_descriptor_pool = GetGPUBase(GlobalSSBOType::ClusterDescriptorPool);
+    global_addresses_global.addr_cluster_bounds_pool = GetGPUBase(GlobalSSBOType::ClusterBoundsPool);
+    global_addresses_global.addr_cluster_group_pool = GetGPUBase(GlobalSSBOType::ClusterGroupPool);
+    global_addresses_global.addr_cluster_member_pool = GetGPUBase(GlobalSSBOType::ClusterMemberPool);
+    global_addresses_global.addr_cluster_leaf_id_pool = GetGPUBase(GlobalSSBOType::ClusterLeafIdPool);
 
     // 每帧槽字段（sky / viewport / shadow）在各自 buffer 就绪后由 Set*Address 填；先整表清 0。
     for (uint32_t slot = 0; slot < kGlobalAddressesSlotCount; ++slot)

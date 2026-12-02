@@ -42,6 +42,12 @@ namespace hgl::graph
         uint64_t addr_meshlet_bounds_pool = 0;        // Meshlet 包围体池基址
         uint64_t addr_meshlet_vertex_pool = 0;        // Meshlet 局部顶点映射池基址
         uint64_t addr_meshlet_triangle_pool = 0;      // Meshlet 打包三角形池基址
+uint64_t addr_cluster_meta_pool = 0;          // C1：Cluster DAG 元信息池基址（行号 = 稳定 cluster ID）
+uint64_t addr_cluster_descriptor_pool = 0;    // C1：全量 cluster 描述符池基址（行号 = 稳定 cluster ID）
+uint64_t addr_cluster_bounds_pool = 0;        // C1：全量 cluster 包围体池基址（行号 = 稳定 cluster ID）
+uint64_t addr_cluster_group_pool = 0;         // C1：group 池基址（行号 = group ID）
+uint64_t addr_cluster_member_pool = 0;        // C1：group 成员池基址
+uint64_t addr_cluster_leaf_id_pool = 0;       // C1：叶 cluster 下标池基址
 
         // ── 每帧槽字段：地址随帧槽变化（buffer 每帧不同）──
         // 注：viewport 是**单份 buffer**（内容按 pass/RT 覆盖写、地址恒定）⇒ 全帧槽同址。
@@ -55,7 +61,8 @@ namespace hgl::graph
 
     /// 槽步长：**上界**，不是 sizeof —— 表内每个槽占这么多字节，槽地址 = 基址 + 槽号*步长。
     /// 取整到 16B 对齐（buffer_reference_align=16）；留出余量，后续往表里加字段不用改步长。
-    inline constexpr uint32_t kGlobalAddressesSlotStride = 128;
+    /// 2026-12-02 C1：加入 6 个 cluster 池地址后 168B ⇒ 抬到 192（仍留 24B 余量）。
+    inline constexpr uint32_t kGlobalAddressesSlotStride = 192;
 
     static_assert(sizeof(GlobalAddresses) <= kGlobalAddressesSlotStride,
                   "GlobalAddresses 超过单槽容量（改 kGlobalAddressesSlotStride 并同步 GLSL 块）");

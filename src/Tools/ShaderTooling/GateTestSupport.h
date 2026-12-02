@@ -1550,6 +1550,13 @@ namespace gate
         { "addr_meshlet_bounds_pool",     false },
         { "addr_meshlet_vertex_pool",     false },
         { "addr_meshlet_triangle_pool",   false },
+        // C1：Cluster DAG 全量表 —— 资产级内容，跨世界共享 ⇒ 设备级全局。
+        { "addr_cluster_meta_pool",       false },
+        { "addr_cluster_descriptor_pool", false },
+        { "addr_cluster_bounds_pool",     false },
+        { "addr_cluster_group_pool",      false },
+        { "addr_cluster_member_pool",     false },
+        { "addr_cluster_leaf_id_pool",    false },
         { "addr_pbr_surface",           false },
         { "addr_emissive_surface",      false },
         { "addr_transmission_surface",  false },

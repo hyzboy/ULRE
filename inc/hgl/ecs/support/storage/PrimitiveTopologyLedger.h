@@ -118,7 +118,7 @@ namespace hgl::ecs
         /// 池代数表的固定宽度。取 `hgl::graph::GlobalSSBOTypeCount` 的编译期上界，
         /// 但**不**在本头引入 `GlobalSSBOTypes.h`（它拖 EnumUtil/String/EnumMeta 进来，
         /// 而本头会被组件头间接包含）。`.cpp` 里有 static_assert 守住这个上界够用。
-        static constexpr size_t kPoolSlotCount = 16;
+        static constexpr size_t kPoolSlotCount = 24;
 
     private:
 

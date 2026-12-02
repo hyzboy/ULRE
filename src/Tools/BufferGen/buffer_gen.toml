@@ -210,6 +210,47 @@ ref_member = "rows"
 ref_array = 1
 note = "以 instance_row 为行号的 Part 实例工作项；meshlet_first/count 描述连续 MeshletDescriptorPool 行范围。"
 
+# ── Cluster DAG（阶段 C1：全量表；行号 = 稳定 cluster / group ID） ──────────────
+[[struct]]
+name = "ClusterMetaRow"
+kind = "ssbo"
+file = "module/descriptor/ssbo/cluster_meta_row.glsl"
+glsl_struct = "ClusterMetaData"
+glsl_ref = "ClusterMetaBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "DAG 链接信息（16B）：owner_group、refined_group（0xFFFFFFFF = 叶），depth_flags 低 8 位深度、次 8 位 flags。"
+
+[[struct]]
+name = "ClusterGroupRow"
+kind = "ssbo"
+file = "module/descriptor/ssbo/cluster_group_row.glsl"
+glsl_struct = "ClusterGroupData"
+glsl_ref = "ClusterGroupBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "group 行（48B）：误差球是 cut 判定真源；error_ext.x = 更粗替代的累计误差（terminal = FLT_MAX），member_first/count 指向 ClusterMemberPool。"
+
+[[struct]]
+name = "ClusterMemberRow"
+kind = "ssbo"
+file = "module/descriptor/ssbo/cluster_member_row.glsl"
+glsl_struct = "ClusterMemberData"
+glsl_ref = "ClusterMemberBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "裸 u32 cluster 下标行（4B）：group 成员表与叶下标表共用同一行布局。"
+
+[[struct]]
+name = "ClusterWorkItem"
+kind = "ssbo"
+file = "module/descriptor/ssbo/cluster_work_item.glsl"
+glsl_struct = "ClusterWorkItemData"
+glsl_ref = "ClusterWorkItemBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "每个「实例 × part」一行的 cut 工作项（48B）：cluster_first/count 指向 ClusterMetaPool 连续段，group_first/count 指向 ClusterGroupPool，view_error_scale 为定点误差预算。"
+
 # ── CPU-only（位于独占目录但不上 GPU；不产出任何派生物） ──────────────────────
 [[struct]]
 name = "EnvironmentInfo"

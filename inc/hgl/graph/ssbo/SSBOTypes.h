@@ -33,8 +33,17 @@ namespace hgl::graph
         MeshletBoundsPool,      // Meshlet 包围球与法线锥（32 B）
         MeshletVertexPool,      // Meshlet 局部顶点到 Geometry 顶点的映射（4 B）
         MeshletTrianglePool,    // 每行一个打包的三角形局部索引（4 B）
+        // ── 阶段 C1：Cluster DAG 全量表（行号 = 稳定 cluster ID，与发布表分离）──
+        // 表本身不复制几何：ClusterDescriptorPool 行里的 vertex/triangle/bounds 偏移
+        // 仍指向上面三个 Meshlet* 池的同一段数据（只是基址不同）。
+        ClusterMetaPool,        // ClusterMetaRow（16 B）：owner_group / refined_group / depth+flags
+        ClusterDescriptorPool,  // MeshletDescriptorRow（16 B）：**全部** cluster 的可绘制描述符
+        ClusterBoundsPool,      // MeshletBoundsRow（32 B）：**全部** cluster 的可见性 bounds（含累计误差）
+        ClusterGroupPool,       // ClusterGroupRow（48 B）：误差球 + 成员段
+        ClusterMemberPool,      // ClusterMemberRow（4 B）：group 成员 cluster 下标
+        ClusterLeafIdPool,      // ClusterMemberRow（4 B）：叶 cluster 下标（升序，发布集合的真源）
 
-        ENUM_CLASS_RANGE(MeshDrawParams, MeshletTrianglePool)
+        ENUM_CLASS_RANGE(MeshDrawParams, ClusterLeafIdPool)
     };
 
     constexpr uint32_t GlobalSSBOTypeCount = static_cast<uint32_t>(GlobalSSBOType::RANGE_SIZE);

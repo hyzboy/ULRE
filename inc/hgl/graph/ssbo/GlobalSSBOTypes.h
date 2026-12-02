@@ -134,6 +134,12 @@ HGL_ENUM_BEGIN(hgl::graph::GlobalSSBOType)
     HGL_ENUM_ITEM(MeshletBoundsPool,     "Meshlet 包围体行")
     HGL_ENUM_ITEM(MeshletVertexPool,     "Meshlet 局部顶点映射行")
     HGL_ENUM_ITEM(MeshletTrianglePool,   "Meshlet 打包三角形行")
+    HGL_ENUM_ITEM(ClusterMetaPool,       "Cluster DAG 元信息行（owner/refined/depth+flags）")
+    HGL_ENUM_ITEM(ClusterDescriptorPool, "Cluster DAG 全量可绘制描述符行")
+    HGL_ENUM_ITEM(ClusterBoundsPool,     "Cluster DAG 全量包围体行")
+    HGL_ENUM_ITEM(ClusterGroupPool,      "Cluster DAG 分组行（误差球 + 成员段）")
+    HGL_ENUM_ITEM(ClusterMemberPool,     "Cluster DAG 组成员下标行")
+    HGL_ENUM_ITEM(ClusterLeafIdPool,     "Cluster DAG 叶 cluster 下标行")
 HGL_ENUM_END(hgl::graph::GlobalSSBOType)
 
 static_assert(::hgl::serialize::EnumMeta<::hgl::graph::GlobalSSBOType>::Count == ::hgl::graph::GlobalSSBOTypeCount,
