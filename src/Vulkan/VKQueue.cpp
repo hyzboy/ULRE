@@ -83,6 +83,19 @@ bool DeviceQueue::WaitQueue()
         return false;
     }
 
+    if(tracker==nullptr)
+        LogWarning("[QUEUE] WaitQueue without submission tracker: queue calls are not serialized queue=%p",(void*)queue);
+
+    // R1-3 物理队列同步域：submit / present / queue wait 是同一个 VkQueue 上的
+    // external-synchronization 对象，必须互斥。域锁**只**允许被本函数这类
+    // 「按队列序列化的排空操作」跨无界等待持有；tracker 状态锁绝不跨（§4.1）。
+    //
+    // 死锁论证：持有域锁等待期间同域（同一 VkQueue）的新提交会被阻塞。这不构成
+    // 新的死锁类——VkQueue 按提交顺序执行，若已入队的工作依赖一次「尚未提交」的
+    // 同队列提交（信号量无人 signal），那么无论有没有这把锁，本次等待本就不会返回。
+    // 跨域（不同 VkQueue）的依赖不受影响，因为那是另一把锁。
+    QueueSyncGuard guard(tracker,queue);
+
     VkResult result=vkQueueWaitIdle(queue);
     if(result!=VK_SUCCESS)
     {
@@ -100,6 +113,12 @@ VkResult DeviceQueue::Present(const VkPresentInfoKHR *pi)
 {
     if(device_lost)
         return VK_ERROR_DEVICE_LOST;
+
+    // R1-3：present 与 submit/queue wait 同域（同一个 VkQueue）。
+    if(tracker==nullptr)
+        LogWarning("[QUEUE] Present without submission tracker: queue calls are not serialized queue=%p",(void*)queue);
+
+    QueueSyncGuard guard(tracker,queue);
 
     VkResult result=vkQueuePresentKHR(queue,pi);
     if(result==VK_ERROR_DEVICE_LOST)
@@ -137,7 +156,8 @@ bool DeviceQueue::WaitLastSubmitFence(const bool wait_all,uint64_t time_out)
         return false;
     }
 
-    const VkResult result=fence_object->Wait(time_out);
+    // 经 tracker 等待：与槽位复用（vkResetFences）互斥，避免「查询与 reset 竞态」（§4.1）。
+    const VkResult result=tracker->WaitFenceSlot(instance_id,slot,time_out);
 
     if(result!=VK_SUCCESS)
     {
@@ -467,56 +487,50 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         return false;
     }
 
-    // A ring slot can still be in use if the GPU falls behind the submission ring.
-    // Wait for its previous submission before resetting the fence.
-    if(fence_object->queue_submitted)
-    {
-        VkResult status=fence_object->GetStatus();
-        if(status==VK_NOT_READY)
-        {
-            LogWarning("[FENCE] Submit waiting for ring-slot reuse slot=%u fence=%p next_submit=%llu queue=%p",
-                       fence_slot,(void*)fence,
-                       static_cast<unsigned long long>(submit_serial),(void*)queue);
-            status=fence_object->Wait(HGL_NANO_SEC_PER_SEC);
-        }
+    // 槽位复用：整段「取状态 → 有限等待 → Reset → 清 queue_submitted」由 tracker 在该环的
+    // fence_lock 内原子完成（§4.1「禁止查询与 reset 竞态」：其它线程的 GetStatus/Wait 不会
+    // 与 Reset 同时命中同一个 VkFence）。此处不做域锁/状态锁持有，等待预算固定 1 秒。
+    const VkResult recycle=tracker->RecycleFenceSlot(instance_id,fence_slot,HGL_NANO_SEC_PER_SEC);
 
-        if(status!=VK_SUCCESS)
+    if(recycle!=VK_SUCCESS)
+    {
+        if(recycle==VK_ERROR_DEVICE_LOST)
+            device_lost=true;
+
+        // 注意：LogXxx 宏自带结尾分号，if/else 的两个分支必须加花括号，否则会产生
+        // 「空语句 + illegal else」编译错误（C2181）。
+        if(recycle==VK_ERROR_INITIALIZATION_FAILED)
         {
-            if(status==VK_ERROR_DEVICE_LOST)
-                device_lost=true;
+            LogError("[FENCE] Submit fence slot unavailable slot=%u fence_count=%u queue=%p",
+                     fence_slot,fence_count,(void*)queue);
+        }
+        else
+        {
             LogError("[FENCE] Submit cannot reuse fence slot=%u fence=%p result=%d next_submit=%llu queue=%p",
-                     fence_slot,(void*)fence,static_cast<int>(status),
+                     fence_slot,(void*)fence,static_cast<int>(recycle),
                      static_cast<unsigned long long>(submit_serial),(void*)queue);
-            tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
-            return false;
         }
-    }
 
-    if (fence != VK_NULL_HANDLE)
-    {
-        VkResult reset_res = fence_object->Reset();
-        if (reset_res != VK_SUCCESS)
-        {
-            if(reset_res==VK_ERROR_DEVICE_LOST)
-                device_lost=true;
-            LogError("[FENCE] Submit reset fence FAILED res=%d fence=%p slot=%u next_submit=%llu queue=%p",
-                     static_cast<int>(reset_res),(void*)fence,fence_slot,
-                     static_cast<unsigned long long>(submit_serial),(void*)queue);
-            tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
-            return false;
-        }
-        fence_object->queue_submitted=false;
+        tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
+        return false;
     }
 
     VkResult result;
-    if(dev_attr&&dev_attr->queue_submit2)
-        result=dev_attr->queue_submit2(queue,1,&submit_info2,fence);
-    else
-        result=vkQueueSubmit2(queue,1,&submit_info2,fence);
+    {
+        // 同一物理 VkQueue 的串行化域：vkQueueSubmit2 与 Present / WaitQueue 互斥（§4.1，
+        // 多个 wrapper 共享 graphics 队列时尤其重要）。域锁内不再取状态锁。
+        QueueSyncGuard guard(tracker,queue);
+
+        if(dev_attr&&dev_attr->queue_submit2)
+            result=dev_attr->queue_submit2(queue,1,&submit_info2,fence);
+        else
+            result=vkQueueSubmit2(queue,1,&submit_info2,fence);
+    }
 
     if(result==VK_SUCCESS)
     {
-        fence_object->queue_submitted=true;
+        // fence 已归 tracker 所有，标记「在飞」也经由 tracker（环 fence_lock 内）。
+        tracker->MarkFenceSubmitted(instance_id,fence_slot);
 
         // 提交已成功 ⇒ 绑定必须成功（不分配内存、环已预留）。失败只可能是内部一致性
         // 缺陷：此时保留驱动侧提交（不可撤回），记录为错误并让 token 失效。

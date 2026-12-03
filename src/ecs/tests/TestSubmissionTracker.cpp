@@ -2,13 +2,15 @@
 //
 // 覆盖 §4.1 要求的全部可判定性语义，不依赖真实 VkDevice/VkQueue/Fence：
 //   身份与槽位、租约计数、回收阻塞、注销后仍可判定、序号回绕冻结、
-//   DeviceLost、BeginShutdown、物理队列同步域归并、多线程预留唯一性。
+//   DeviceLost、BeginShutdown、物理队列同步域归并、多线程预留唯一性、
+//   fence 槽位复用 API 与同域互斥（步骤 C）。
 // 后端由 FakeProbe 注入；真实 Fence 后端在步骤 B 接入 DeviceQueue。
 
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/log/Log.h>
 #include<hgl/thread/Thread.h>
 #include<hgl/sync/Atomic.h>
+#include<hgl/time/Time.h>
 
 #include <utility>
 
@@ -1040,6 +1042,224 @@ static int ScenarioSlotQueryAndFenceless()
     return 0;
 }
 
+/* ── 场景 14：fence 槽位复用 API 与同域并发互斥（R1 步骤 C）───────────────── */
+
+// 持有某物理队列同步域一段时间，模拟一次正在进行的 Submit / WaitQueue。
+class DomainHolder:public hgl::Thread
+{
+    SubmissionTracker &tracker_ref;
+    const VkQueue      queue_id;
+    const double       hold_sec;
+
+public:
+    hgl::atom_int entered{0};
+    hgl::atom_int held{0};
+
+    DomainHolder(SubmissionTracker &t,const VkQueue q,const double sec)
+        :tracker_ref(t),queue_id(q),hold_sec(sec) {}
+
+    bool Execute() override
+    {
+        QueueSyncGuard guard(&tracker_ref,queue_id);
+        if(guard.IsHeld())
+            ++held;
+        ++entered;
+        hgl::SleepSecond(hold_sec);
+        return false;
+    }
+};
+
+// 阻塞式取同域锁：只有前一个持锁者释放后才能进入临界区，用于证明同域被串行化。
+class DomainWaiter:public hgl::Thread
+{
+    SubmissionTracker &tracker_ref;
+    const VkQueue      queue_id;
+
+public:
+    hgl::atom_int acquired{0};
+    hgl::atom_int done{0};
+
+    DomainWaiter(SubmissionTracker &t,const VkQueue q)
+        :tracker_ref(t),queue_id(q) {}
+
+    bool Execute() override
+    {
+        QueueSyncGuard guard(&tracker_ref,queue_id);
+        ++acquired;
+        hgl::SleepSecond(0.02);
+        ++done;
+        return false;
+    }
+};
+
+static int ScenarioFenceSlotRecycle()
+{
+    const VkQueue qa=MakeQueue(0x4000);
+    const VkQueue qb=MakeQueue(0x5000);
+
+    SubmissionTracker tracker(kDevGen);
+
+    /* 14a：无效输入必须安全失败（台架不持有真实 Fence，只能覆盖失败分支） */
+
+    if(!Check(tracker.RecycleFenceSlot(999,0,1000u)==VK_ERROR_INITIALIZATION_FAILED,
+              "未注册环的槽位复用必须失败"))
+        return 251;
+    if(!Check(tracker.WaitFenceSlot(999,0,1000u)==VK_ERROR_INITIALIZATION_FAILED,
+              "未注册环的 fence 等待必须失败"))
+        return 252;
+
+    // 未注册环 / 无效槽位：静默忽略，不得崩溃或死锁
+    tracker.MarkFenceSubmitted(999,0);
+    tracker.MarkFenceSubmitted(999,99);
+
+    if(!Check(tracker.RegisterRing(411,qa,4),"无 fence 环注册必须成功"))
+        return 253;
+
+    if(!Check(tracker.RecycleFenceSlot(411,0,1000u)==VK_ERROR_INITIALIZATION_FAILED,
+              "无 fence 的槽位不可复用"))
+        return 254;
+    if(!Check(tracker.WaitFenceSlot(411,0,1000u)==VK_ERROR_INITIALIZATION_FAILED,
+              "无 fence 的槽位不可等待"))
+        return 255;
+    if(!Check(tracker.RecycleFenceSlot(411,4,1000u)==VK_ERROR_INITIALIZATION_FAILED,
+              "槽位越界必须失败"))
+        return 256;
+    if(!Check(tracker.WaitFenceSlot(411,9,1000u)==VK_ERROR_INITIALIZATION_FAILED,
+              "越界槽位等待必须失败"))
+        return 257;
+
+    // fence 不可用不影响记录路径（提交侧的 fence 失败由 wrapper 显式处理并 Abandon）
+    GpuSubmissionToken t1;
+    if(!Check(SubmitOnce(tracker,411,&t1),"无 fence 环仍可预留并提交"))
+        return 258;
+    if(!Check(tracker.GetSubmitCount(411)==1u,"提交计数应递增"))
+        return 259;
+
+    /* 14b：在册环计数与注销后的保活语义 */
+
+    tracker.RegisterRing(412,qa,2);            // 与 411 同一物理队列的第二个 wrapper
+    tracker.RegisterRing(413,qb,2);
+
+    hgl::Mutex *mqa=tracker.GetQueueSyncMutex(qa);
+    if(!Check(mqa!=nullptr && mqa==tracker.GetQueueSyncMutex(qa),"同物理队列复用同一域锁"))
+        return 260;
+
+    if(!Check(tracker.GetRegisteredRingCount()==3u,"在册 wrapper 环应为 3"))
+        return 261;
+    if(!Check(tracker.GetRingCount()==3u,"记录环数应与在册环数一致"))
+        return 262;
+    if(!Check(tracker.GetQueueSyncMutex(qb)!=nullptr && tracker.GetDomainCount()==2u,
+              "两个物理队列对应两个域（同步域按 VkQueue 惰性建立）"))
+        return 263;
+
+    if(!Check(tracker.UnregisterRing(412),"注销必须成功"))
+        return 264;
+    if(!Check(tracker.GetRegisteredRingCount()==2u,"注销后在册环数递减"))
+        return 265;
+    if(!Check(tracker.GetRingCount()==3u,"注销后环仍保活（记录与 fence 不销毁）"))
+        return 266;
+    if(!Check(!tracker.IsRingRegistered(412),"注销后 wrapper 不再在册"))
+        return 267;
+
+    uint64_t rs=0;
+    uint32_t rslot=0;
+    if(!Check(!tracker.ReserveSubmission(412,&rs,&rslot),"注销后不得再接受预留"))
+        return 268;
+    if(!Check(tracker.WaitFenceSlot(412,0,0u)==VK_ERROR_INITIALIZATION_FAILED,
+              "注销后 fence 等待仍应安全失败"))
+        return 269;
+    if(!Check(mqa==tracker.GetQueueSyncMutex(qa)
+              && tracker.GetDomainCount()==2u,"注销 wrapper 不销毁同步域"))
+        return 270;
+
+    /* 14c：两个 wrapper 共用同一真实 VkQueue 时的同域互斥（§5.3 并发接缝） */
+
+    tracker.RegisterRing(414,qa,2);            // 同域第三个 wrapper
+
+    DomainHolder holder(tracker,qa,0.12);
+    if(!Check(holder.Start(),"持锁线程必须能启动"))
+        return 271;
+
+    for(int i=0;i<3000 && holder.entered.load()==0;++i)
+        hgl::SleepSecond(0.001);
+
+    if(!Check(holder.entered.load()==1,"持锁线程应已进入临界区"))
+        return 272;
+    if(!Check(holder.held.load()==1,"持锁线程应确实取得域锁"))
+        return 273;
+
+    DomainWaiter waiter(tracker,qa);
+    if(!Check(waiter.Start(),"争用线程必须能启动"))
+        return 274;
+
+    hgl::SleepSecond(0.04);
+    if(!Check(waiter.acquired.load()==0,"同域争用线程在持锁期间必须被阻塞"))
+        return 275;
+
+    {
+        // 不同物理队列不受同域竞争影响
+        QueueSyncGuard other(&tracker,qb);
+        if(!Check(other.IsHeld(),"异域持锁不应被同域竞争阻塞"))
+            return 276;
+    }
+
+    if(!Check(holder.Join(10.0),"持锁线程必须结束"))
+        return 277;
+    if(!Check(waiter.Join(10.0),"争用线程必须结束"))
+        return 278;
+    if(!Check(waiter.acquired.load()==1 && waiter.done.load()==1,
+              "释放后同域争用者必须依次进入临界区"))
+        return 279;
+
+    /* 14d：文档规定的唯一合法嵌套顺序（域锁 → 状态锁）不得死锁 */
+
+    {
+        QueueSyncGuard guard(&tracker,qa);
+
+        uint64_t s=0;
+        uint32_t sl=0;
+        if(!Check(tracker.ReserveSubmission(411,&s,&sl),"域锁内应能预留"))
+            return 280;
+
+        GpuSubmissionToken tok;
+        if(!Check(tracker.CommitSubmission(411,s,sl,&tok),"域锁内应能提交"))
+            return 281;
+        if(!Check(tracker.QueryToken(tok)==SubmissionQueryResult::Pending,
+                  "无后端时域锁内查询应 Pending"))
+            return 282;
+
+        {
+            SubmissionEvidence ev;
+            if(!Check(tracker.AcquireEvidence(tok,&ev),"域锁内应能取得租约"))
+                return 283;
+            if(!Check(tracker.GetOutstandingLeaseCount()==1u,"应存在一个在飞租约"))
+                return 284;
+        }
+
+        if(!Check(tracker.GetOutstandingLeaseCount()==0u,"离开作用域后租约应自动释放"))
+            return 285;
+        if(!Check(guard.IsHeld(),"嵌套期间域锁必须仍由本守卫持有"))
+            return 286;
+    }
+
+    if(!Check(tracker.GetSubmitCount(411)==2u,"嵌套一轮后环 411 应有两次提交"))
+        return 287;
+
+    /* 14e：关闭后槽位复用与等待一律 fail-closed */
+
+    tracker.BeginShutdown();
+    if(!Check(tracker.RecycleFenceSlot(411,0,1000u)==VK_ERROR_INITIALIZATION_FAILED,
+              "关闭后不得复用槽位"))
+        return 288;
+    if(!Check(tracker.WaitFenceSlot(411,0,1000u)==VK_ERROR_INITIALIZATION_FAILED,
+              "关闭后 fence 等待应安全失败"))
+        return 289;
+    if(!Check(tracker.GetRegisteredRingCount()==3u,"关闭不影响在册环计数（保活至销毁）"))
+        return 290;
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -1059,6 +1279,7 @@ int main()
         { "threaded",              ScenarioThreaded },
         { "reservation_exclusion", ScenarioReservationExclusion },
         { "slot_query_fenceless",  ScenarioSlotQueryAndFenceless },
+        { "fence_slot_recycle",    ScenarioFenceSlotRecycle },
     };
 
     for(auto &c:cases)

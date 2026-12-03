@@ -2,6 +2,7 @@
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKFence.h>
 #include<hgl/vk/VKQueue.h>
+#include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/pipeline/VKComputePipeline.h>
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
@@ -296,15 +297,27 @@ VkResult VulkanDevice::WaitIdleResult() const
         return VK_ERROR_INITIALIZATION_FAILED;
     }
 
+    // 覆盖计数：设备级 wait idle 覆盖全部**已追踪**提交环。这里的数字用于对照
+    // 「有多少 wrapper 走了追踪路径」与仍绕过 tracker 的 raw 队列调用（R1-D 收敛）。
+    const uint32_t tracked_rings = attr->submission_tracker?attr->submission_tracker->GetRegisteredRingCount():0u;
+    const uint32_t domains       = attr->submission_tracker?attr->submission_tracker->GetDomainCount():0u;
+    const uint32_t outstanding   = attr->submission_tracker?attr->submission_tracker->GetRecordCount():0u;
+
     const VkResult res = vkDeviceWaitIdle(attr->device);
     if (res == VK_SUCCESS)
+    {
+        // Verbose 在 Release 下为空操作：不引入稳态日志噪声，诊断开关打开时可对照。
+        GLogVerbose("[DEVICE] WaitIdle OK device=%p tracked_rings=%u domains=%u outstanding_records=%u",
+                    (void *)attr->device, tracked_rings, domains, outstanding);
         return VK_SUCCESS;
+    }
 
     const auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-    GLogError("VulkanDevice::WaitIdle failed res=%d device=%p thread=%llu",
+    GLogError("VulkanDevice::WaitIdle failed res=%d device=%p thread=%llu tracked_rings=%u domains=%u outstanding_records=%u",
               static_cast<int>(res),
               (void *)attr->device,
-              static_cast<unsigned long long>(tid));
+              static_cast<unsigned long long>(tid),
+              tracked_rings, domains, outstanding);
     return res;
 }
 

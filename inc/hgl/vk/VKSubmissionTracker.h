@@ -142,8 +142,14 @@ public:
  * 加锁顺序（方案 A §4.1，全局约定，禁止违反）：
  *   1. `QueueSyncGuard`（队列域锁）→ tracker 状态锁：**允许**且必须是这个顺序。
  *   2. tracker 状态锁 → 队列域锁：**禁止**。
- *   3. 任何可能等待 GPU 的调用（探针/有限等待）必须在两把锁**之外**执行。
+ *   3. 环内 `fence_lock`（保护 fence 的观察/Reset/`queue_submitted`）与状态锁、域锁
+ *      **一律不嵌套**：先释放一把再取另一把。
+ *   4. 状态锁内永不触碰 Vk 对象。fence 查询与有限等待只在 `fence_lock` 内进行；
  *      `vkQueueWaitIdle` 这类按队列序列化的无界操作只允许持有域锁。
+ *
+ * ⚠ `hgl::Mutex` **不可重入**：已持有某域锁的调用栈内绝不能再调用同队列的
+ *   `DeviceQueue::Submit` / `Present` / `WaitQueue`，否则自死锁。需要嵌套时先 `Unlock()`。
+ *   目前仓库内不存在这种调用点；新增调用点时必须复查。
  */
 class QueueSyncGuard
 {
@@ -268,8 +274,10 @@ public:
                       Fence ** fences=nullptr);
 
     /**
-     * 注销 wrapper。**记录与 fence 环不随之失效**：只有当该环已无任何未回收记录、
-     * 且无在租约时，环本身才会被真正移除。
+     * 注销 wrapper。**记录与 fence 环不随之失效**：环对象连同其 fence 一直存活到
+     * tracker 自身销毁（`~VulkanDevAttr` 早于 `vkDestroyDevice`），这样
+     * 「wrapper 注销后已签发 token 仍可判定」与 fence 引用不被悬空同时成立。
+     * 注销后该环不再接受新的预留。
      *
      * @return false = ring_id 未注册（或已注销）
      */
@@ -277,7 +285,12 @@ public:
 
     bool IsRingRegistered(const uint64_t ring_id) const;
     bool HasRing(const uint64_t ring_id) const;
+
+    /// 在册环总数（含已注销但记录/fence 仍保活者）。
     uint32_t GetRingCount() const;
+
+    /// 仍有 wrapper 在册（未注销）的环数：用于「已追踪 vs 未覆盖」覆盖计数。
+    uint32_t GetRegisteredRingCount() const;
 
     /* ── 提交预留 / 绑定（全部在 vkQueueSubmit 之前） ───────────────────── */
 
@@ -329,8 +342,39 @@ public:
      */
     SubmissionQueryResult WaitSlot(const uint64_t ring_id,const uint32_t slot,const uint64_t timeout_ns) const;
 
+    /**
+     * 原始 fence 等待：返回 `VkResult`，用于需要保留驱动返回码语义的既有调用点
+     * （如 `DeviceQueue::WaitLastSubmitFence` 的日志）。与 `RecycleFenceSlot` 共用
+     * 环 `fence_lock`，因此不会与槽位复用（`vkResetFences`）竞态。
+     *
+     * @return fence 的 `vkWaitForFences` 结果；环/槽位/fence 无效 ⇒ `VK_ERROR_INITIALIZATION_FAILED`。
+     */
+    VkResult WaitFenceSlot(const uint64_t ring_id,const uint32_t slot,const uint64_t timeout_ns) const;
+
     /// 取环内某槽位的 fence 对象（所有权仍在 tracker）。未注册/无 fence 环/越界 ⇒ nullptr。
+    /// 仅用于只读用途（取 `VkFence` 句柄、日志）；fence 状态变更必须走
+    /// `RecycleFenceSlot` / `MarkFenceSubmitted`，不得直接改字段。
     Fence * GetRingFence(const uint64_t ring_id,const uint32_t slot) const;
+
+    /**
+     * 复位槽位 fence 以便下一次提交复用（§4.1「禁止查询与 reset 竞态」）。
+     *
+     * 整个「取状态 → 有限等待 → `vkResetFences` → 清 `queue_submitted`」序列在该环的
+     * `fence_lock` 内**原子**完成，因此并发的 Query/Wait 不会观察到一个半复位的 fence，
+     * 也不会与 Reset 同时命中同一个 `VkFence`。GPU 等待只受 `timeout_ns` 约束，
+     * 不持有域锁与状态锁。
+     *
+     * @return `VK_SUCCESS` 可复用；`VK_NOT_READY`/`VK_TIMEOUT` 仍在飞；
+     *         `VK_ERROR_DEVICE_LOST` 设备终态（环已固化 device_lost）；
+     *         `VK_ERROR_INITIALIZATION_FAILED` 环/槽位/fence 无效。
+     */
+    VkResult RecycleFenceSlot(const uint64_t ring_id,const uint32_t slot,const uint64_t timeout_ns);
+
+    /**
+     * 标记槽位 fence「已随一次成功提交在飞」（提交侧专用，环 `fence_lock` 内写入）。
+     * fence 对象归 tracker 所有，wrapper 不再直接改其字段。环/fence 无效时静默忽略。
+     */
+    void MarkFenceSubmitted(const uint64_t ring_id,const uint32_t slot);
 
     /* ── wrapper 状态代理（wrapper 注销后仍可用） ───────────────────────── */
 

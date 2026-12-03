@@ -25,6 +25,14 @@ struct SubmissionRing
 
     Fence     **fences              = nullptr;  ///< 移交所有权的 fence 环（可为空 = 仅外部探针）
 
+    /**
+     * 保护 fence 对象的**变更与观察**（Reset / queue_submitted / GetStatus / Wait）。
+     *
+     * 锁顺序约定（与头文件一致，禁止违反）：本锁与 `SubmissionTracker::state_lock`、
+     * 队列域锁一律**不嵌套**——先放一把再取另一把。域锁 → 状态锁是唯一允许的嵌套。
+     */
+    mutable Mutex fence_lock;
+
     hgl::ValueArray<SubmissionRecord> records;
 };
 
@@ -427,6 +435,21 @@ uint32_t SubmissionTracker::GetRingCount() const
     return (uint32_t)rings.GetCount();
 }
 
+uint32_t SubmissionTracker::GetRegisteredRingCount() const
+{
+    MutexLock lock(&state_lock);
+
+    uint32_t count=0;
+
+    for(int i=0;i<rings.GetCount();++i)
+    {
+        if(rings[i]->wrapper_registered)
+            ++count;
+    }
+
+    return count;
+}
+
 bool SubmissionTracker::ReserveSubmission(uint64_t ring_id,uint64_t *out_serial,uint32_t *out_slot)
 {
     if(out_serial!=nullptr)
@@ -686,6 +709,7 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
     SubmissionQueryResult verdict;
     bool probe_needed=false;
     Fence * slot_fence=nullptr;
+    SubmissionRing * fence_ring=nullptr;
 
     {
         MutexLock lock(&state_lock);
@@ -696,7 +720,7 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
         if(not token.IsValid() || token.device_generation!=device_generation)
             return SubmissionQueryResult::Invalid;
 
-        const SubmissionRing *ring=FindRing(token.queue_instance);
+        SubmissionRing *ring=FindRing(token.queue_instance);
 
         if(ring==nullptr)
             return SubmissionQueryResult::Invalid;
@@ -723,7 +747,10 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
             return SubmissionQueryResult::Invalid;   // 记录已回收
 
         if(ring->fences!=nullptr)
+        {
             slot_fence=ring->fences[token.fence_index];
+            fence_ring=ring;   // 环对象存活到 tracker 销毁，可安全持有以取 fence_lock
+        }
 
         verdict=EvaluateLocked(*ring,snapshot);
         probe_needed=(verdict==SubmissionQueryResult::Pending);
@@ -747,22 +774,31 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
     }
     else if(slot_fence!=nullptr)
     {
-        // 默认后端：直接查该槽位 fence（锁外调用，永不等待）。
-        const VkResult status=slot_fence->GetStatus();
+        // 默认后端：直接查该槽位 fence。状态读取与提交侧的 Reset 互斥（环 fence_lock），
+        // 因此不会观察到「半复位」的 fence；此处永不等待，锁不与 GPU 等待共存。
+        SubmissionQueryResult local_backend;
 
-        if(status==VK_SUCCESS)
-            backend=SubmissionQueryResult::Complete;
-        else if(status==VK_NOT_READY)
-            backend=SubmissionQueryResult::Pending;
-        else if(status==VK_ERROR_DEVICE_LOST)
-            backend=SubmissionQueryResult::DeviceLost;
-        else
         {
-            GLogError(u8"提交环 %llu 槽位 %u 的 fence 状态查询失败 res=%d",
-                     (unsigned long long)token.queue_instance,(unsigned)token.fence_index,
-                     static_cast<int>(status));
-            backend=SubmissionQueryResult::Error;
+            MutexLock fence_guard(&fence_ring->fence_lock);
+
+            const VkResult status=slot_fence->GetStatus();
+
+            if(status==VK_SUCCESS)
+                local_backend=SubmissionQueryResult::Complete;
+            else if(status==VK_NOT_READY)
+                local_backend=SubmissionQueryResult::Pending;
+            else if(status==VK_ERROR_DEVICE_LOST)
+                local_backend=SubmissionQueryResult::DeviceLost;
+            else
+            {
+                GLogError(u8"提交环 %llu 槽位 %u 的 fence 状态查询失败 res=%d",
+                         (unsigned long long)token.queue_instance,(unsigned)token.fence_index,
+                         static_cast<int>(status));
+                local_backend=SubmissionQueryResult::Error;
+            }
         }
+
+        backend=local_backend;
     }
     else
     {
@@ -810,6 +846,7 @@ SubmissionQueryResult SubmissionTracker::WaitToken(const GpuSubmissionToken &tok
     ISubmissionProbe *local_probe=nullptr;
     SubmissionRecord snapshot;
     Fence * slot_fence=nullptr;
+    SubmissionRing * fence_ring=nullptr;
 
     {
         MutexLock lock(&state_lock);
@@ -825,7 +862,10 @@ SubmissionQueryResult SubmissionTracker::WaitToken(const GpuSubmissionToken &tok
             return SubmissionQueryResult::Invalid;
 
         if(ring->fences!=nullptr)
+        {
             slot_fence=ring->fences[token.fence_index];
+            fence_ring=ring;
+        }
 
         bool found=false;
 
@@ -849,7 +889,15 @@ SubmissionQueryResult SubmissionTracker::WaitToken(const GpuSubmissionToken &tok
         if(slot_fence==nullptr)
             return SubmissionQueryResult::Pending;
 
-        const VkResult status=slot_fence->Wait(timeout_ns);
+        VkResult status;
+
+        // 等待与提交侧 Reset 互斥（环 fence_lock）：不会等待一个正被复用的 fence。
+        // 本等待只依赖 GPU 完成已入队工作，不依赖任何被这把锁挡住的 CPU 线程，
+        // 因此不构成循环等待。锁内不做任何其它加锁调用。
+        {
+            MutexLock fence_guard(&fence_ring->fence_lock);
+            status=slot_fence->Wait(timeout_ns);
+        }
 
         if(status==VK_TIMEOUT||status==VK_NOT_READY)
             return SubmissionQueryResult::Pending;
@@ -968,6 +1016,34 @@ SubmissionQueryResult SubmissionTracker::WaitSlot(const uint64_t ring_id,const u
     return WaitToken(newest,timeout_ns);
 }
 
+VkResult SubmissionTracker::WaitFenceSlot(const uint64_t ring_id,const uint32_t slot,const uint64_t timeout_ns) const
+{
+    SubmissionRing *ring=nullptr;
+    Fence         * fence=nullptr;
+
+    {
+        MutexLock lock(&state_lock);
+
+        if(closed)
+            return VK_ERROR_INITIALIZATION_FAILED;
+
+        ring=FindRing(ring_id);
+
+        if(ring==nullptr || ring->fences==nullptr || slot>=ring->fence_count)
+            return VK_ERROR_INITIALIZATION_FAILED;
+
+        fence=ring->fences[slot];
+
+        if(fence==nullptr)
+            return VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    // 与 RecycleFenceSlot 互斥：等待期间该槽位不会被复位（等待只依赖已入队的 GPU 工作）。
+    MutexLock fence_guard(&ring->fence_lock);
+
+    return fence->Wait(timeout_ns);
+}
+
 Fence * SubmissionTracker::GetRingFence(const uint64_t ring_id,const uint32_t slot) const
 {
     MutexLock lock(&state_lock);
@@ -978,6 +1054,110 @@ Fence * SubmissionTracker::GetRingFence(const uint64_t ring_id,const uint32_t sl
         return nullptr;
 
     return ring->fences[slot];
+}
+
+void SubmissionTracker::MarkFenceSubmitted(const uint64_t ring_id,const uint32_t slot)
+{
+    SubmissionRing *ring=nullptr;
+    Fence         * fence=nullptr;
+
+    {
+        MutexLock lock(&state_lock);
+
+        ring=FindRing(ring_id);
+
+        if(ring==nullptr || ring->fences==nullptr || slot>=ring->fence_count)
+            return;
+
+        fence=ring->fences[slot];
+
+        if(fence==nullptr)
+            return;
+    }
+
+    // 提交成功后调用（即使 tracker 正在关闭，该事实也已发生，必须记录）。
+    MutexLock fence_guard(&ring->fence_lock);
+
+    fence->queue_submitted=true;
+}
+
+VkResult SubmissionTracker::RecycleFenceSlot(const uint64_t ring_id,const uint32_t slot,
+                                            const uint64_t timeout_ns)
+{
+    SubmissionRing *ring=nullptr;
+    Fence         * fence=nullptr;
+
+    {
+        MutexLock lock(&state_lock);
+
+        if(closed)
+        {
+            GLogError(u8"RecycleFenceSlot: tracker 已关闭 ring=%llu slot=%u",(unsigned long long)ring_id,(unsigned)slot);
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+
+        ring=FindRing(ring_id);
+
+        if(ring==nullptr || ring->fences==nullptr || slot>=ring->fence_count)
+            return VK_ERROR_INITIALIZATION_FAILED;
+
+        fence=ring->fences[slot];
+
+        if(fence==nullptr)
+            return VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    // 环对象存活到 tracker 销毁 ⇒ 此处持有的 ring / fence 在放掉状态锁后依然有效。
+    VkResult result=VK_SUCCESS;
+
+    {
+        MutexLock fence_guard(&ring->fence_lock);
+
+        // 与 DeviceQueue::Submit 的既有语义一致：只有「已提交且可能仍在飞」的 fence 才等。
+        if(fence->queue_submitted)
+        {
+            VkResult status=fence->GetStatus();
+
+            if(status==VK_NOT_READY)
+            {
+                GLogWarning(u8"[FENCE] ring slot reuse wait ring=%llu slot=%u fence=%p queue=%p timeout_ns=%llu",
+                            (unsigned long long)ring_id,(unsigned)slot,(void*)(VkFence)*fence,
+                            (void*)ring->vk_queue,(unsigned long long)timeout_ns);
+                status=fence->Wait(timeout_ns);
+            }
+
+            if(status!=VK_SUCCESS)
+            {
+                result=status;
+            }
+            else
+            {
+                result=fence->Reset();
+
+                if(result==VK_SUCCESS)
+                    fence->queue_submitted=false;
+            }
+        }
+        else
+        {
+            // 未提交过（或已复位）：仍需保证 fence 处于未信号状态，避免下一次误判。
+            result=fence->Reset();
+
+            if(result==VK_SUCCESS)
+                fence->queue_submitted=false;
+        }
+    }
+
+    if(result==VK_ERROR_DEVICE_LOST)
+    {
+        // 设备丢失是不可逆事实，先放掉 fence_lock 再固化到环（两把锁一律不嵌套）。
+        MutexLock lock(&state_lock);
+
+        if(FindRing(ring_id)==ring)
+            ring->device_lost=true;
+    }
+
+    return result;
 }
 
 uint64_t SubmissionTracker::GetSubmitCount(const uint64_t ring_id) const
