@@ -23,6 +23,55 @@ namespace
         state.layout = layout;
         return state;
     }
+
+    // R4-pre-c 探针：AddPass 在收集模式下立刻执行 setup，因此无需设备即可造出 use 表，
+    // 用来钉死「buffer 覆盖增量」的取值口径（谁能解析到注册表身份、读写如何归一）。
+    struct R4ProbeResult
+    {
+        uint64_t named_id = 0;
+        uint32_t named_generation = 0;
+    };
+
+    bool R4ProbeSetup(hgl::ecs::FramePassScheduler &scheduler, void *user_data)
+    {
+        R4ProbeResult &out = *static_cast<R4ProbeResult *>(user_data);
+
+        const VkBuffer named = reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(0x5A5A0001ull));
+        const VkBuffer anonymous = reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(0x5A5A0002ull));
+
+        const auto handle = scheduler.EnsureBufferHandle(named,128);
+        if(!scheduler.GetSyncRegistry().IsValid(handle))
+            return false;
+
+        const auto *desc = scheduler.GetSyncRegistry().Get(handle);
+        if(desc == nullptr || !desc->alive || desc->generation == 0u)
+            return false;
+
+        out.named_id = desc->id;
+        out.named_generation = desc->generation;
+
+        const auto group = scheduler.TrackBufferGroup(0xC0FFEEu);
+        if(!group.IsValid())
+            return false;
+
+        // legacy 入口不登记身份：named 已被上面登记，anonymous 永远查不到。
+        if(!scheduler.UseBufferGroup(group,named,VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT))
+            return false;
+        if(!scheduler.UseBufferGroup(group,anonymous,VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                     VK_ACCESS_2_SHADER_READ_BIT))
+            return false;
+
+        // 影子入口自带身份登记，此处只声明读。
+        return scheduler.DeclareShadowBuffer(named,128,0,128,
+                                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                             VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    }
+
+    bool R4ProbeRecord(hgl::graph::RenderCmdBuffer *, void *)
+    {
+        return true;
+    }
 }
 
 int main()
@@ -524,6 +573,92 @@ int main()
         SyncTrace::SetEnabled(false);
     }
 
+    // ── R4-pre-c：buffer use 身份游标（覆盖增量的取值口径） ────────────────────
+    {
+        R4ProbeResult probe;
+        FramePassScheduler scheduler;
+
+        if(!Check(scheduler.AddComputePass("r4_identity_probe",R4ProbeSetup,R4ProbeRecord,&probe),
+                  "R4-pre-c: buffer use setup must succeed"))
+            return 51;
+
+        const uint32_t legacy_count = scheduler.GetBufferUseCount();
+        const uint32_t shadow_count = scheduler.GetShadowBufferUseCount();
+
+        if(!Check(legacy_count >= 2u && shadow_count >= 1u,
+                  "R4-pre-c: cursors must enumerate legacy and shadow buffer uses"))
+            return 52;
+
+        int resolved_write = 0;
+        int unlocated = 0;
+
+        for(uint32_t i = 0u; i < legacy_count; ++i)
+        {
+            uint64_t owner_id = 1u;
+            uint32_t generation = 1u;
+            bool is_write = true;
+
+            if(!scheduler.GetBufferUseIdentity(i,owner_id,generation,is_write))
+            {
+                ++unlocated;
+                continue;
+            }
+
+            if(!Check(owner_id != 0u && generation != 0u,
+                      "R4-pre-c: a located legacy use must carry a full registry identity"))
+                return 53;
+
+            if(owner_id == probe.named_id && generation == probe.named_generation && is_write)
+                ++resolved_write;
+        }
+
+        if(!Check(resolved_write == 1 && unlocated == 1,
+                  "R4-pre-c: registered buffer resolves, unregistered one stays unlocated"))
+            return 54;
+
+        uint64_t shadow_owner = 0u;
+        uint32_t shadow_generation = 0u;
+        bool shadow_write = true;
+
+        if(!Check(scheduler.GetShadowBufferUseIdentity(0u,shadow_owner,shadow_generation,shadow_write)
+                  && shadow_owner == probe.named_id
+                  && shadow_generation == probe.named_generation
+                  && !shadow_write,
+                  "R4-pre-c: shadow use must resolve to the registered identity as a read"))
+            return 55;
+
+        uint64_t stale_owner = 7u;
+        uint32_t stale_generation = 7u;
+        bool stale_write = true;
+
+        if(!Check(!scheduler.GetBufferUseIdentity(legacy_count,stale_owner,stale_generation,stale_write)
+                  && stale_owner == 0u && stale_generation == 0u && !stale_write,
+                  "R4-pre-c: out-of-range cursor must fail and reset its outputs"))
+            return 56;
+
+        bool stable = true;
+
+        for(uint32_t i = 0u; i < legacy_count; ++i)
+        {
+            uint64_t a = 0u, b = 0u;
+            uint32_t ga = 0u, gb = 0u;
+            bool wa = false, wb = false;
+
+            const bool ra = scheduler.GetBufferUseIdentity(i,a,ga,wa);
+            const bool rb = scheduler.GetBufferUseIdentity(i,b,gb,wb);
+
+            if(ra != rb || a != b || ga != gb || wa != wb)
+                stable = false;
+        }
+
+        // 游标只读：查询本身不得新建句柄、不得改变表长（否则合并时机影响可复现性）。
+        if(!Check(stable && scheduler.GetBufferUseCount() == legacy_count
+                  && scheduler.GetShadowBufferUseCount() == shadow_count,
+                  "R4-pre-c: identity cursors must be side-effect free"))
+            return 57;
+    }
+
+    GLogInfo("[TestFramePassScheduler] R4-pre-c buffer identity cursor contracts passed");
     GLogInfo("[TestFramePassScheduler] R7 sync-trace identity resolver lifetime contracts passed");
     return 0;
 }

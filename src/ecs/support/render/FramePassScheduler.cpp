@@ -393,6 +393,42 @@ namespace hgl::ecs
         return handle;
     }
 
+    bool FramePassScheduler::BufferUseIdentity(const ValueArray<BufferUse> &uses,
+                                               const uint32_t use_index,
+                                               uint64_t &owner_id,
+                                               uint32_t &generation,
+                                               bool &is_write) const
+    {
+        owner_id   = 0;
+        generation = 0;
+        is_write   = false;
+
+        if(use_index>=(uint32_t)uses.GetCount())
+            return false;
+
+        const BufferUse &use = uses[use_index];
+        if(use.buffer==VK_NULL_HANDLE)
+            return false;
+
+        // 身份键与 RecordPassUses::emit_buffer 同源。这里**只查不建**：读取路径必须无
+        // 副作用，否则同一帧的登记顺序会受审计/合并时机影响，破坏可复现性。
+        const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(use.buffer));
+
+        graph::SyncResourceHandle handle;
+        if(!buffer_handles.Get(key,handle) || !sync_registry.IsValid(handle))
+            return false;
+
+        const graph::SyncResourceDesc *desc = sync_registry.Get(handle);
+        if(desc==nullptr || !desc->alive)
+            return false;
+
+        owner_id   = desc->id;
+        generation = desc->generation;
+        // 读写按写计：覆盖归并的用途是「谁可能改过这块内存」，保守一侧才有意义。
+        is_write   = (use.intent!=graph::SyncAccessIntent::Read);
+        return true;
+    }
+
     FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)
     {
         return TrackTexture(texture,texture ? texture->GetImageLayout() : VK_IMAGE_LAYOUT_UNDEFINED);

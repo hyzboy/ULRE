@@ -287,6 +287,11 @@ namespace hgl::ecs
         graph::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
         int FindBufferState(VkBuffer buffer) const;
 
+        /// R4-pre-c：公开只读游标的实现（见 `GetBufferUseIdentity` 的口径说明）。
+        /// 只做 `buffer_handles`/`sync_registry` 查询，不注册、不改状态。
+        bool BufferUseIdentity(const ValueArray<BufferUse> &uses, uint32_t use_index,
+                               uint64_t &owner_id, uint32_t &generation, bool &is_write) const;
+
         /// S3：登记/复用图片身份；失败返回无效 handle。
         graph::SyncResourceHandle EnsureTextureHandle(uint32_t texture_index);
         bool AddPass(ScheduledPass &pass);
@@ -357,6 +362,30 @@ namespace hgl::ecs
             if(idx>=(uint32_t)textures.GetCount())
                 return nullptr;
             return textures[idx].texture;
+        }
+
+        /// R4-pre-c（§4.6 覆盖增量）：同上口径，但枚举的是 **buffer use** 的同步身份。
+        ///
+        /// legacy（`buffer_uses`）与影子（`shadow_buffer_uses`）两张表都提供只读游标：
+        /// 两者描述的都是本帧真实发生的访问，只是产 barrier 的方式不同，事务侧需要的是
+        /// 「这一帧到底动了哪些 buffer」。
+        ///
+        /// 与纹理版的差异（务必按此口径审计）：这里返回的是 `SyncResourceRegistry` 的
+        /// 稳定身份 `(owner_id, generation)`，与 `SyncTrace` 里 use 记录的归因同源
+        /// （见 `RecordPassUses` 的 `emit_buffer`）。**只查不注册**：身份尚未登记的项
+        /// 返回 false，事务侧就不覆盖它——不在读取路径上改注册状态，才能保持
+        /// 「同一输入序列 → 同一身份序列」的可复现性；这类 buffer 依旧照常产 barrier，
+        /// 只是无法用稳定键归并。`is_write` 由访问意图推出（读写按写计，保守）。
+        uint32_t GetBufferUseCount() const { return (uint32_t)buffer_uses.GetCount(); }
+        bool GetBufferUseIdentity(uint32_t use_index, uint64_t &owner_id,
+                                  uint32_t &generation, bool &is_write) const
+        {
+            return BufferUseIdentity(buffer_uses, use_index, owner_id, generation, is_write);
+        }
+        bool GetShadowBufferUseIdentity(uint32_t use_index, uint64_t &owner_id,
+                                        uint32_t &generation, bool &is_write) const
+        {
+            return BufferUseIdentity(shadow_buffer_uses, use_index, owner_id, generation, is_write);
         }
 
         FramePassTextureHandle TrackTexture(graph::Texture2D *texture);

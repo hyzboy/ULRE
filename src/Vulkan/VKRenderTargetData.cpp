@@ -136,6 +136,19 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
                 // 既成事实：token 必须来自本次调用（禁双采样，§4.2）。此后 present/
                 // 替换/resize 一律不可回退为「未提交」。
                 tx->CommitSubmitted(reservation,res.token);
+
+                // R4-pre-c：事务级消费者由提交点显式登记。`CommitSubmitted` 只为
+                // `Present` 用量的引用累加 tx 级 consumers，而离屏 RT 是 Write/Read
+                // ⇒ 活账本上长期 consumers=0，看不出「这一帧被哪个队列消费过」。
+                // 这里补的是**已发生的事实**，不是新的同步决策：`FrameDiag::Ok()` 已把
+                // 重复登记（Already）当成正常，只有冻结/容量耗尽才出声，且都不改写提交事实。
+                const FrameDiag cd = tx->AddConsumer(res.token.queue_instance);
+                if(!cd.Ok())
+                {
+                    LogWarning("[RenderTargetData] 消费者登记未生效 status=%s reason=%s"
+                               "（仅记账，不回退提交事实）",
+                               FrameSubmitStatusName(cd.status),cd.reason?cd.reason:"");
+                }
             }
         }
         else if(res.IsDeterministicNotSubmitted())

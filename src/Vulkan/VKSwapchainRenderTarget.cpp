@@ -484,6 +484,78 @@ int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int co
     return merged;
 }
 
+// 留给交换链自己（附件引用 + Present 引用 + 少量余量）的引用槽。buffer 覆盖是「多多益善」
+// 的记账，绝不能把主车道挤到 PrepareSubmit 耗尽 —— 那才是 owner 决策②里唯一该硬阻塞的事。
+static const uint32_t kAdvisoryBufferRefHeadroom = 12u;
+
+int SwapchainRenderTarget::MergeAdvisoryBufferLeases(const SwapchainAdvisoryBufferLease *leases,
+                                                     int count)
+{
+    tx_merged_buffers = 0u;
+    tx_refused_buffers= 0u;
+
+    if(!leases||count<=0||!txs||current_slot>=tx_slot_cap)
+        return 0;
+
+    FrameSubmission &tx = txs[current_slot];
+
+    // 状态门槛与纹理版一致：只有还接受新引用的帧才并账，已 Recorded/Submitted 不再改画像。
+    const FrameSubmissionState st = tx.GetState();
+    if(st!=FrameSubmissionState::Open && st!=FrameSubmissionState::Recording)
+        return 0;
+
+    const CommandOwner owner = TxOwner();
+    int merged = 0;
+    int refused = 0;
+    int refused_capacity = 0;
+
+    for(int i=0;i<count;++i)
+    {
+        const ResourceKey key = leases[i].key;
+
+        // 键空间不相交：附件键的 generation 恒为 0（Texture 没有代际字段），注册表身份
+        // 恒 >=1（`desc.generation = ++slot.generation_counter`）。不满足就是上游算错了，
+        // 宁可不记，也不能让 buffer 引用冒充某个附件。
+        if(key.owner_id==0u||key.generation==0u)
+            continue;
+
+        if(tx.GetActiveRefCount()+1u+kAdvisoryBufferRefHeadroom>kFrameSubmissionMaxRefs)
+        {
+            ++refused;
+            ++refused_capacity;
+            continue;
+        }
+
+        ResourceLease lease;
+        const FrameDiag d = tx.AcquireResource(key,owner,leases[i].usage,lease);
+        if(!d.Ok())
+        {
+            ++refused;
+            if(d.status==FrameSubmitStatus::Blocked)
+                ++refused_capacity;
+            continue;
+        }
+
+        if(d.status==FrameSubmitStatus::Ok)
+            TxAuditAddRefs(1);   // 新引用才进审计（Already 是同键复用）
+
+        ++merged;
+    }
+
+    tx_merged_buffers  = (uint32_t)merged;
+    tx_refused_buffers = (uint32_t)refused;
+
+    if(refused>0)
+    {
+        // 同纹理版：一条汇总，不逐条刷屏，不影响出帧。
+        LogInfo("[WSI] buffer 覆盖并入 slot=%u merged=%d refused=%d"
+                "（独占已持有=%d 容量/预留受限=%d；身份取自 SyncResourceRegistry，见 §4.6）",
+                current_slot,merged,refused,refused-refused_capacity,refused_capacity);
+    }
+
+    return merged;
+}
+
 void SwapchainRenderTarget::TxMarkEnd(bool ended,const char *why)
 {
     if(!txs||current_slot>=tx_slot_cap)
@@ -1119,7 +1191,21 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     // 注意 `reserved`：真空帧（无附件）没有预留，也就无需绑定；它的退休由
     // `WaitFence/复用收敛` 照常处理（active 引用为 0，退休门天然就绪）。
     if(tx && reserved)
+    {
         tx->CommitSubmitted(reservation,submission_token);
+
+        // R4-pre-c：主车道的消费事实也要落在账本上。Present 用量的引用已在
+        // `CommitSubmitted` 里带出 tx 级 consumers，但**真空帧**（无 Present 引用）与
+        // 只用 Write 用量的帧仍然显示 0；显式登记一次，让「本帧被哪个队列提交并消费」
+        // 可断言。Already 属正常（`FrameDiag::Ok()` 已含），故只在异常时出声。
+        const FrameDiag cd = tx->AddConsumer(submission_token.queue_instance);
+        if(!cd.Ok())
+        {
+            LogWarning("[WSI] 消费者登记未生效 slot=%u status=%s reason=%s"
+                       "（仅记账，不回退提交事实）",
+                       current_slot,FrameSubmitStatusName(cd.status),cd.reason?cd.reason:"");
+        }
+    }
 
     // P2：绑定真实提交凭据（submit_serial + fence_index 的权威载体）；完成证明前绝不释放 staging。
 #if ULRE_ENABLE_DEBUG_BRIDGE

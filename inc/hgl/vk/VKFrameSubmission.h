@@ -441,9 +441,19 @@ public:
     FrameDiag CancelReservation(const SubmitReservation &reservation,const char *reason);
 
     /// 记录一个消费者（物理队列身份）。多次提交/跨队列消费者分别计数（A6）。
+    ///
+    /// 注意：`CommitSubmitted` 只为 `Present` 用量的引用顺带登记 tx 级消费者，因此
+    /// 离屏 RT（Write/Read）与「本帧没有 Present 引用」的事务必须由提交点显式调用一次，
+    /// 否则活账本上 `consumers` 恒为 0（R4-pre-c 已接：`VKRenderTargetData` / `SwapchainRenderTarget`）。
+    /// 重复登记返回 `Already`（`FrameDiag::Ok()` 视为正常）。
     FrameDiag AddConsumer(uint64_t queue_instance);
 
     /// 显式证明「后一次提交覆盖了前一次」后才允许合并依赖；否则保持两条（§4.2）。
+    ///
+    /// 这是 `coverage_merges` 的唯一来源，而本引擎**一帧只有一次 `vkQueueSubmit`**
+    /// （4 个 pass 录进同一 CB），所以不存在合法的调用者：活账本上 `coverage_merges=0`
+    /// 是正确状态，不是「覆盖没做」。R4-pre-c 的覆盖增量走 `AcquireResource`，
+    /// 记在 merged/refused 计数上，不借用这个字段。
     FrameDiag ProveCoverage(const ResourceLease &lease,
                             uint64_t earlier_queue,uint64_t earlier_serial,
                             uint64_t later_queue,uint64_t later_serial);

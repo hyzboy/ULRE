@@ -16,7 +16,10 @@
  *    一律以 `GetGraphicsSubmitSerial` 为基准；
  * 5. 两个 CollectRetiredMaterialTextureConfigurations 调用点必须被
  *    IsGPUQuiescent 门控（非静默点不回收）；
- * 6. ActiveRowPool.h 必须携带时钟契约注释（防文档漂移）。
+ * 6. ActiveRowPool.h 必须携带时钟契约注释（防文档漂移）；
+ * 7. R4-pre-c 的 buffer 覆盖增量接线（调度器只读身份游标 → runner 并集去重 →
+ *    交换链按注册表身份 AcquireResource → 两个提交点显式 AddConsumer），
+ *    防止「活账本 consumers 恒 0」这个可观测性缺口被悄悄改回去。
  */
 
 #include <hgl/io/FileInputStream.h>
@@ -218,6 +221,143 @@ namespace
 
         return ok;
     }
+
+    /// R4-pre-c：调度器 buffer 覆盖增量 + 提交点消费者登记的接线契约。
+    ///
+    /// 无设备环境下跑不了「活账本 consumers 变非零」这件事本身（要真提交），
+    /// 所以这里钉住让它成立的**四段接线**：取值（scheduler 只读游标）→ 汇总
+    /// （runner 取并集去重）→ 并账（swapchain 用注册表身份 AcquireResource）→
+    /// 记账（两个提交点显式 AddConsumer）。任何一段被删空，覆盖率就会退回恒 0。
+    bool TestCoverageIncrementWiring()
+    {
+        LoadedSource sched{ "src/ecs/support/render/FramePassScheduler.cpp" };
+        LoadedSource schedh{ "inc/hgl/ecs/support/render/FramePassScheduler.h" };
+        LoadedSource swap{ "src/Vulkan/VKSwapchainRenderTarget.cpp" };
+        LoadedSource swaph{ "inc/hgl/vk/VKRenderTargetSwapchain.h" };
+        LoadedSource data{ "src/Vulkan/VKRenderTargetData.cpp" };
+        LoadedSource runner{ "src/ecs/support/render/WorldRenderRunner.cpp" };
+        LoadedSource txh{ "inc/hgl/vk/VKFrameSubmission.h" };
+        if (!Load(sched) || !Load(schedh) || !Load(swap) || !Load(swaph)
+         || !Load(data) || !Load(runner) || !Load(txh))
+            return false;
+
+        bool ok = true;
+
+        // 1) 提交点必须显式登记消费者（否则活账本 consumers 恒 0，覆盖率无从判断）。
+        if (!Check(SegmentContains(data.text,
+                     "CommitSubmitted(reservation,res.token);",
+                     "FrameSubmitStatusName",
+                     "AddConsumer(res.token.queue_instance)"),
+                   "离屏 RT 提交点必须登记 tx 级消费者"))
+            ok = false;
+        if (!Check(SegmentContains(swap.text,
+                     "CommitSubmitted(reservation,submission_token);",
+                     "ULRE_ENABLE_DEBUG_BRIDGE",
+                     "AddConsumer(submission_token.queue_instance)"),
+                   "交换链提交点必须登记 tx 级消费者"))
+            ok = false;
+        // 登记只是记账，绝不能回头改写「已提交」这个事实。
+        if (!Check(!SegmentContains(swap.text,
+                      "CommitSubmitted(reservation,submission_token);",
+                      "ULRE_ENABLE_DEBUG_BRIDGE",
+                      "CancelReservation")
+                 && !SegmentContains(swap.text,
+                      "CommitSubmitted(reservation,submission_token);",
+                      "ULRE_ENABLE_DEBUG_BRIDGE",
+                      "ReleaseResource"),
+                    "消费者登记路径不得撤销预留或释放引用（提交是既成事实）"))
+            ok = false;
+
+        // 2) 身份游标必须「只查不注册」：读取路径改状态会让同一输入序列产不同身份。
+        if (!Check(SegmentContains(sched.text,
+                     "bool FramePassScheduler::BufferUseIdentity",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)",
+                     "sync_registry.IsValid"),
+                   "BufferUseIdentity 必须经 SyncResourceRegistry 校验身份"))
+            ok = false;
+        if (!Check(!SegmentContains(sched.text,
+                     "bool FramePassScheduler::BufferUseIdentity",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)",
+                     "RegisterBuffer"),
+                   "BufferUseIdentity 是只读游标，不得注册身份"))
+            ok = false;
+        if (!Check(!SegmentContains(sched.text,
+                     "bool FramePassScheduler::BufferUseIdentity",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)",
+                     "sync_registry.Destroy"),
+                   "BufferUseIdentity 不得销毁/重建注册项"))
+            ok = false;
+        if (!Check(ContainsToken(schedh.text, "uint32_t GetBufferUseCount()")
+                && ContainsToken(schedh.text, "bool GetBufferUseIdentity(")
+                && ContainsToken(schedh.text, "bool GetShadowBufferUseIdentity("),
+                   "调度器必须公开 legacy 与影子两张表的只读身份游标"))
+            ok = false;
+
+        // 3) runner 必须取两表并集、按身份去重后交给交换链（只取一半 = 覆盖率取决于用哪套 API）。
+        if (!Check(SegmentContains(runner.text,
+                     "void WorldRenderRunner::MergeSchedulerAdvisoryLeases()",
+                     "bool WorldRenderRunner::ExecuteScheduledGraphicsPass",
+                     "GetBufferUseIdentity"),
+                   "runner 必须枚举 legacy buffer use"))
+            ok = false;
+        if (!Check(SegmentContains(runner.text,
+                     "void WorldRenderRunner::MergeSchedulerAdvisoryLeases()",
+                     "bool WorldRenderRunner::ExecuteScheduledGraphicsPass",
+                     "GetShadowBufferUseIdentity"),
+                   "runner 必须枚举影子 buffer use"))
+            ok = false;
+        if (!Check(SegmentContains(runner.text,
+                     "void WorldRenderRunner::MergeSchedulerAdvisoryLeases()",
+                     "bool WorldRenderRunner::ExecuteScheduledGraphicsPass",
+                     "MergeAdvisoryBufferLeases"),
+                   "runner 必须把 buffer 覆盖交给交换链主事务"))
+            ok = false;
+        if (!Check(SegmentContains(runner.text,
+                     "void WorldRenderRunner::MergeSchedulerAdvisoryLeases()",
+                     "bool WorldRenderRunner::ExecuteScheduledGraphicsPass",
+                     "duplicate"),
+                   "同键 buffer 必须在本地去重，避免吃掉主车道引用槽"))
+            ok = false;
+
+        // 4) 并账实现：键空间判别、主车道预留、失败只出声不改事实。
+        if (!Check(SegmentContains(swap.text,
+                     "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
+                     "void SwapchainRenderTarget::TxMarkEnd",
+                     "key.generation==0u"),
+                   "附件键（generation 恒 0）必须被排除，防 buffer 引用冒充附件"))
+            ok = false;
+        if (!Check(SegmentContains(swap.text,
+                     "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
+                     "void SwapchainRenderTarget::TxMarkEnd",
+                     "kAdvisoryBufferRefHeadroom"),
+                   "必须给主车道留引用头寸，覆盖记账不能挤爆 PrepareSubmit"))
+            ok = false;
+        if (!Check(SegmentContains(swap.text,
+                     "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
+                     "void SwapchainRenderTarget::TxMarkEnd",
+                     "AcquireResource(key,owner,leases[i].usage,lease)"),
+                   "覆盖必须以事务权威引用（AcquireResource）落账，不能只写计数器"))
+            ok = false;
+        if (!Check(SegmentContains(swap.text,
+                     "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
+                     "void SwapchainRenderTarget::TxMarkEnd",
+                     "if(refused>0)"),
+                   "日志只在被拒时出声（正常帧不得刷屏、不得污染探针基线）"))
+            ok = false;
+        if (!Check(ContainsToken(swaph.text, "MergeAdvisoryBufferLeases")
+                && ContainsToken(swaph.text, "GetMergedAdvisoryBuffers")
+                && ContainsToken(swaph.text, "GetRefusedAdvisoryBuffers"),
+                   "交换链必须公开 buffer 覆盖入口与 merged/refused 计数"))
+            ok = false;
+
+        // 5) 文档口径：ProveCoverage 的 coverage_merges 语义不被这次增量悄悄改写。
+        if (!Check(ContainsToken(txh.text, "不存在合法的调用者")
+                && ContainsToken(txh.text, "R4-pre-c"),
+                   "VKFrameSubmission 必须保留 coverage 口径说明（单 CB 帧 + 本次增量走 AcquireResource）"))
+            ok = false;
+
+        return ok;
+    }
 }//namespace
 
 int main()
@@ -226,6 +366,7 @@ int main()
 
     Check(TestCredentialClockSources(), "凭据时钟源与禁止项契约");
     Check(TestRetireCallSites(), "退休/回收调用点口径契约");
+    Check(TestCoverageIncrementWiring(), "R4-pre-c buffer 覆盖增量接线契约");
 
     if (g_failed > 0)
     {

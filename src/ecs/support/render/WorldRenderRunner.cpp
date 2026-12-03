@@ -1146,8 +1146,6 @@ namespace hgl::ecs
             return;
 
         const uint32_t use_count = frame_pass_scheduler.GetTextureUseCount();
-        if(use_count == 0u)
-            return;
 
         ValueArray<graph::Texture2D *> leases;
         for(uint32_t i = 0u; i < use_count; ++i)
@@ -1159,6 +1157,64 @@ namespace hgl::ecs
 
         if(leases.GetCount() > 0)
             swapchain_rt->MergeAdvisoryLeases(leases.GetData(), leases.GetCount());
+
+        /* R4-pre-c：把调度器声明过的 buffer 用量也并进同一事务，让「一帧覆盖了多少种资源」
+         * 在活账本上不再恒为 0（owner 决策：本增量为必做项，完整覆盖要到 R5 BDA 才成立）。
+         *
+         * 取的是 `UseBufferGroup` 与影子通道声明的**并集**：两者都对应真实的 GPU 访问，
+         * 只取一半会让活跃帧的覆盖率取决于调用方用了哪套 API，而不是资源是否被碰过。
+         * 身份必须来自 `SyncResourceRegistry`：拿不到身份 = 这个 buffer 从没被同步系统记账，
+         * 硬凑一个键只会污染覆盖口径（见 FramePassScheduler 游标的口径说明）。 */
+        const uint32_t legacy_count = frame_pass_scheduler.GetBufferUseCount();
+        const uint32_t shadow_count = frame_pass_scheduler.GetShadowBufferUseCount();
+        if(legacy_count == 0u && shadow_count == 0u)
+            return;
+
+        ValueArray<graph::SwapchainAdvisoryBufferLease> buffer_leases;
+        for(uint32_t list = 0u; list < 2u; ++list)
+        {
+            const uint32_t count = (list == 0u) ? legacy_count : shadow_count;
+            for(uint32_t i = 0u; i < count; ++i)
+            {
+                uint64_t owner_id = 0u;
+                uint32_t generation = 0u;
+                bool is_write = false;
+                const bool located = (list == 0u)
+                    ? frame_pass_scheduler.GetBufferUseIdentity(i,owner_id,generation,is_write)
+                    : frame_pass_scheduler.GetShadowBufferUseIdentity(i,owner_id,generation,is_write);
+                if(!located)
+                    continue;
+
+                // 本地去重：同一 buffer 在一个 frame 里被多个 pass 写读很常见，去重后事务
+                // 引用数 ≈ 活跃 buffer 数，主车道预留才有意义（同键复用留给事务层判 Already）。
+                bool duplicate = false;
+                for(int k = 0; k < buffer_leases.GetCount(); ++k)
+                {
+                    if(buffer_leases[k].key.owner_id == owner_id &&
+                       buffer_leases[k].key.generation == generation)
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if(duplicate)
+                    continue;
+
+                graph::SwapchainAdvisoryBufferLease lease;
+                lease.key.owner_id = owner_id;
+                lease.key.generation = generation;
+                // 声明里带写意图就记 Write；Write 与 Read 引用在退休语义上都算「事务持有该键」，
+                // 但 Write 更真实地描述当前访问。
+                lease.usage = is_write ? graph::ResourceUsage::Write : graph::ResourceUsage::Read;
+                buffer_leases.Add(lease);
+            }
+        }
+
+        if(buffer_leases.GetCount() > 0u)
+        {
+            swapchain_rt->MergeAdvisoryBufferLeases(buffer_leases.GetData(),
+                                                    buffer_leases.GetCount());
+        }
     }
 
     bool WorldRenderRunner::ExecuteScheduledGraphicsPass(const char *name,

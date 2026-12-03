@@ -26,6 +26,19 @@ struct SwapchainFrameSync
 };
 
 /**
+ * R4-pre-c（§4.6 覆盖增量）：一条 buffer 访问的**建议性租约**（scheduler → 帧主事务）。
+ *
+ * `key` 用 `SyncResourceRegistry` 的稳定身份（`desc.id` / `desc.generation`），不是
+ * `VkBuffer` 指针：指针会随 buffer 重建而失效/复用，身份键才与 `SyncTrace` 的 use 记录
+ * 同源于同一份账本。`usage` 由访问意图推出（读写按写计）。
+ */
+struct SwapchainAdvisoryBufferLease
+{
+    ResourceKey    key;
+    ResourceUsage  usage = ResourceUsage::Read;
+};
+
+/**
  * Swapchain render target with standard Vulkan WSI synchronization model:
  *
  *   NextFrame()  : wait slot fence -> acquire (signals image_available) -> image ownership check
@@ -96,6 +109,9 @@ class SwapchainRenderTarget : public IRenderTarget
     /// 本帧从 `FramePassScheduler` 建议性并入的租约数 / 被拒绝数（仅记账，见 MergeAdvisoryLeases）
     uint32_t         tx_merged_leases = 0;
     uint32_t         tx_refused_leases = 0;
+    /// R4-pre-c：buffer 覆盖增量单独计数（不与纹理混计，否则审计无法区分两条口径）
+    uint32_t         tx_merged_buffers = 0;
+    uint32_t         tx_refused_buffers = 0;
 
     /// 本帧提交的完整结构化结果（`Submit()` 执行期间写入；`SubmitDetailed` 返回它）。
     /// 语义 = **队列提交**这一事实，与 present 成败无关（A3）。
@@ -216,6 +232,30 @@ public:
     /// 本帧建议性租约：并入数 / 被拒数（供关闭报告与 R3-F 台账消费）
     uint32_t            GetMergedAdvisoryLeases() const { return tx_merged_leases; }
     uint32_t            GetRefusedAdvisoryLeases() const { return tx_refused_leases; }
+
+    /**
+     * R4-pre-c（§4.6 覆盖增量）：把本帧声明/影子的 **buffer 访问**并入主事务。
+     *
+     * 与 `MergeAdvisoryLeases` 同口径（建议性、只记账、拒绝不影响出帧），但键来自
+     * `SyncResourceRegistry` 身份，因此覆盖判定不再依赖「调用方恰好把 buffer 当成了附件」。
+     *
+     * 与纹理版的两点刻意差异：
+     * - 键取自 `SyncResourceRegistry` 身份（`generation>=1`），而附件键的 `generation`
+     *   恒为 0 ⇒ 两套键天然不相交，buffer 引用不可能冒充某个附件（不满足的项直接丢弃）。
+     * - 预留 `kAdvisoryBufferRefHeadroom` 个引用槽给交换链自己的附件与 Present 引用：
+     *   buffer 数量可以远大于纹理，不能让它把主车道挤到 `PrepareSubmit` 耗尽（owner 决策②
+     *   里那才是该硬阻塞的事）。超出预留的部分只计数，出帧不受影响。
+     *
+     * 计数口径与纹理版一致：`FrameDiag::Ok()` 含 `Already`（同键复用算已覆盖，但不进
+     * 引用审计），只有 `Rejected`/`Blocked` 记为被拒。
+     *
+     * @return 已覆盖的事务引用数（含同键复用）
+     */
+    int                 MergeAdvisoryBufferLeases(const SwapchainAdvisoryBufferLease *leases,
+                                                  int count);
+    /// R4-pre-c：buffer 覆盖增量：并入数 / 被拒数
+    uint32_t            GetMergedAdvisoryBuffers() const { return tx_merged_buffers; }
+    uint32_t            GetRefusedAdvisoryBuffers() const { return tx_refused_buffers; }
 
     bool                Submit(const SemaphoreSubmit* extra_waits,uint32_t extra_wait_count) override;
 
