@@ -262,6 +262,10 @@ namespace hgl::graph
         if(!RetireAllowed(reason))
             return(false);
 
+        // R4-e：首版 pin 模式。覆盖未满 ⇒ 单资产卸载/替换明确拒绝并计数。
+        if(!SingleAssetUnloadAllowed(reason))
+            return(false);
+
         // 移交顺序不能反：`DetachRetirePayload` 会把池字段清空，池指针与代必须在移交前取。
         Geometry *  geometry    = asset->DetachGeometryForRetire();
         GlobalSSBOBufferRegistry *pool = geometry ? geometry->GetMeshDrawParamsRegistry() : nullptr;
@@ -358,12 +362,45 @@ namespace hgl::graph
         return(count);
     }
 
+    bool GeometryAssetRegistry::SingleAssetUnloadAllowed(const char *reason)
+    {
+        if(geometry_unload_gate_open)
+            return(true);
+
+        ++refuse_single_unload;
+
+        if(!single_unload_warned)
+        {
+            single_unload_warned = true;
+            GLogWarning(u8"[GeometryAssetRegistry] 首版 pin 模式：帧事务覆盖未满，拒绝单资产卸载/替换"
+                        u8"（reason=%s）。几何体随 DeviceOwner 关闭时排空；解除需要全覆盖证明"
+                        u8"（OpenGeometryUnloadGate，R5）。",
+                        reason ? reason : "null");
+        }
+
+        return(false);
+    }
+
+    void GeometryAssetRegistry::OpenGeometryUnloadGate()
+    {
+        if(geometry_unload_gate_open)
+            return;
+
+        geometry_unload_gate_open = true;
+
+        GLogWarning(u8"[GeometryAssetRegistry] 单资产卸载门禁已解除：调用方宣称帧事务已覆盖全部几何访问。"
+                    u8"该前提由 R5 的覆盖闭合负责，未闭合即解除视为缺陷。");
+    }
+
     void GeometryAssetRegistry::Clear()
     {
         // R2-C：设备状态未证明可安全退休时，一个句柄都不销毁 —— 析构不是安全机制。
         // 指针原样保留在表里（O1 = leak_and_report），关闭报告负责将本表计入残留。
         if(!RetireAllowed("GeometryAssetRegistry::Clear"))
             return;
+
+        // R4-e：关闭排空不经 BeginRetire（下面直接 delete 句柄），所以 pin 模式不需要豁免，
+        // 被 pin 住的句柄只是留在 `assets` 里，到这里照常销毁。
 
         // 句柄析构会把各自的 Geometry 带走（见 GeometryAsset::~GeometryAsset）。
         for(GeometryAsset *asset:assets)

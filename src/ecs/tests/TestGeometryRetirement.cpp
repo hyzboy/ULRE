@@ -486,8 +486,18 @@ namespace
         Check(0 == registry.GetRetiringCount(),"没有留下半成品记录");
         Check(geo_live + 1 == CountedGeometry::live && asset_live + 1 == CountedAsset::live,"被拒不销毁任何东西");
 
-        // 开闸后再受理：记录接管两个对象，测试代码不得再 delete。
+        // 开闸后再受理：先撞 R4-e 的 pin 模式门禁（覆盖未满 ⇒ 明确拒绝），解除后才真正移交。
         registry.SetGPURetireOpen(true);
+
+        const int unload_refusals0 = registry.GetRefusedSingleUnloadCount();
+
+        Check(!registry.BeginRetire(asset,"test-pin-mode"),"退休位已开但覆盖未满 ⇒ pin 模式拒绝单资产卸载");
+        Check(unload_refusals0 + 1 == registry.GetRefusedSingleUnloadCount(),"pin 拒绝单独计数");
+        Check(retirements0 + 1 == registry.GetRefusedRetirementCount(),"pin 拒绝不冒充准入闸门的退休拒绝");
+        Check(!asset->IsClosing(),"被拒不进入退休流程");
+        Check(0 == registry.GetRetiringCount(),"pin 拒绝同样不留半成品记录");
+
+        registry.OpenGeometryUnloadGate();
 
         Check(registry.BeginRetire(asset,"test-refused-then-open"),"开闸后受理成功");
         Check(geo_live == CountedGeometry::live,"几何体已由记录销毁（计数回到基线）");
@@ -502,6 +512,7 @@ namespace
         GeometryAssetRegistry registry;
 
         registry.SetGPURetireOpen(true);
+        registry.OpenGeometryUnloadGate();     //R4-e：绕开 pin 模式，只测移交本身
 
         const uint32_t retirements0 = registry.GetRefusedRetirementCount();
         const int      geo_live     = CountedGeometry::live;
@@ -673,6 +684,7 @@ namespace
         GeometryAssetRegistry registry;
 
         registry.SetGPURetireOpen(true);
+        registry.OpenGeometryUnloadGate();     //R4-e：本例只测泵与封缄，先绕开 pin 模式
 
         const int geo_live   = CountedGeometry::live;
         const int asset_live = CountedAsset::live;
@@ -731,6 +743,112 @@ namespace
         Check(0 == clean.SealOutstandingRetirements("test-empty"),"空表 ⇒ 封缄返回 0");
         Check(0 == clean.PumpGeometryRetirement(),"空表 ⇒ 泵返回 0");
         Check(0 == clean.GetRetiringCount(),"干净注册器不该凭空冒记录");
+    }
+
+    /// R4-e：`OnUnloadPayload()` 是基类 protected 的负载卸载入口，测试侧提权后才能直接触发。
+    /// 引用归零策略是 `KeepMetaUnloadPayload` ⇒ 归零与显式卸载走的是同一个函数，
+    /// 因此本夹具同时钉住文档 :453 要求的两个入口。
+    class PinAsset : public CountedAsset
+    {
+    public:
+
+        explicit PinAsset(GeometryAssetRegistry *reg)
+            :CountedAsset(reg)
+        {
+        }
+
+        void UnloadPayload(){ OnUnloadPayload(); }
+    };
+
+    // 18：R4-e 首版 pin 模式 —— 覆盖未满时单资产卸载/替换必须「明确拒绝」而不是静默成功。
+    void TestPinModeRefusesSingleAssetUnload()
+    {
+        GeometryAssetRegistry registry;
+
+        registry.SetGPURetireOpen(true);
+
+        Check(registry.IsGeometryUnloadGateClosed(),"默认处于 pin 模式（生产侧无人解除门禁）");
+        Check(0 == registry.GetRefusedSingleUnloadCount(),"干净注册器没有拒绝记录");
+
+        const int      geo_live     = CountedGeometry::live;
+        const int      asset_live   = CountedAsset::live;
+        const uint32_t retirements0 = registry.GetRefusedRetirementCount();
+
+        PinAsset *asset = new PinAsset(&registry);
+        Geometry *geo   = new CountedGeometry("pin-unload");
+
+        geo->SetGeometryID(9u);                       //有行号无注册表 ⇒ 移交后必然挂住
+        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(geo->MarkGeometryActive(),"发布过才算真卸载");
+
+        // 入口：显式卸载负载（引用归零同路）。
+        asset->UnloadPayload();
+        Check(1 == registry.GetRefusedSingleUnloadCount(),"pin 拒绝单独计数");
+        Check(retirements0 == registry.GetRefusedRetirementCount(),"pin 拒绝不冒充准入闸门的退休拒绝");
+        Check(geo == asset->GetGeometry(),"负载原样保留：拒绝不能半途拆掉几何体");
+        Check(!asset->IsClosing(),"被拒不进入退休流程");
+        Check(0 == registry.GetRetiringCount(),"被拒不留下半成品记录");
+        Check(asset->IsReady(),"被拒后仍按就绪可见");
+        Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
+              "被拒不销毁任何东西");
+        Check(9u == geo->GetGeometryID(),"拒绝不抹行号 ⇒ 行号仍归几何体所有，没有半途归还");
+
+        // 文档 :432-433 的「失败与重试幂等」：重复请求只累加计数，绝不出现半移交。
+        asset->UnloadPayload();
+        asset->UnloadPayload();
+        Check(3 == registry.GetRefusedSingleUnloadCount(),"逐次计数（一次性告警不等于一次性计数）");
+        Check(0 == registry.GetRetiringCount() && !asset->IsClosing() && geo == asset->GetGeometry(),
+              "重复拒绝仍无任何副作用");
+        Check(retirements0 == registry.GetRefusedRetirementCount(),"pin 拒绝从不污染退休拒绝计数");
+
+        // 解除门禁（只有全覆盖证明后才允许，R5 接上）⇒ 同一入口正常移交。
+        registry.OpenGeometryUnloadGate();
+        registry.OpenGeometryUnloadGate();            //幂等
+        Check(!registry.IsGeometryUnloadGateClosed(),"解除后门禁打开");
+
+        asset->UnloadPayload();
+        Check(3 == registry.GetRefusedSingleUnloadCount(),"解除后不再计数");
+        Check(nullptr == asset->GetGeometry(),"解除后移交，句柄不再持有几何体");
+        Check(asset->IsClosing(),"已进入退休流程");
+        Check(1 == registry.GetRetiringCount(),"无注册表 ⇒ 记录挂住等重试（与 pin 模式无关）");
+
+        const int refused_now = registry.GetRefusedSingleUnloadCount();
+
+        // 关闭路径不经 `BeginRetire`（直接 delete 句柄）⇒ pin 模式不会挡住排空。
+        registry.Clear();
+        Check(refused_now == registry.GetRefusedSingleUnloadCount(),"关闭排空不产生 pin 拒绝");
+        Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
+              "关闭只封缄记录，绝不无证据销毁对象");
+
+        AnsiString asset_src, registry_src, ctx_src;
+
+        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAsset.cpp"),asset_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),registry_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src))
+        {
+            Check(false,"三个源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(ContainsToken(asset_src,"SetRefZeroPolicy(RefZeroPolicy::KeepMetaUnloadPayload);"),
+              "引用归零策略 = KeepMetaUnloadPayload ⇒ 归零入口与显式卸载同路（文档 :453）");
+        Check(ContainsToken(asset_src,"if(!registry->BeginRetire(this,\"GeometryAsset::OnUnloadPayload\"))"),
+              "OnUnloadPayload 必须经注册器移交 ⇒ 注册器是单资产退休的唯一咽喉");
+        Check(SegmentContains(asset_src,"if(!registry->BeginRetire(this,","async_requested =false;",
+                              "return;"),
+              "受理失败原样保留负载（fail-closed），不能继续拆 payload");
+
+        Check(OrderedBefore(registry_src,"if(!RetireAllowed(reason))","if(!SingleAssetUnloadAllowed(reason))"),
+              "先过准入闸门再过 pin 模式（反了会让 pin 拒绝冒充退休拒绝计数）");
+        Check(OrderedBefore(registry_src,"if(!SingleAssetUnloadAllowed(reason))",
+                            "asset->DetachGeometryForRetire()"),
+              "pin 检查必须排在任何移交动作之前 ⇒ 拒绝不可能留下半移交状态");
+
+        // 裁决③：`ProveCoverage` 无生产调用者 ⇒ 覆盖未满，生产代码不得自行解除该门禁。
+        Check(!ContainsToken(ctx_src,"OpenGeometryUnloadGate"),
+              "GraphicsContext 不得解除 pin 模式（解除只能等 R5 的全覆盖证明）");
+        Check(!ContainsToken(asset_src,"OpenGeometryUnloadGate"),
+              "GeometryAsset 不得解除 pin 模式");
     }
 
     // 16：源码契约（无设备环境的 C 层）—— 钉住 ⓪ 的判据与「先推平再收行」的顺序。
@@ -992,6 +1110,7 @@ int main(int,char **)
     TestRetirementGateSourceContract();
     TestDestructorDispositionWithoutPool();
     TestDestructorFailClosedSourceContract();
+    TestPinModeRefusesSingleAssetUnload();
 
     if(g_failed==0)
     {

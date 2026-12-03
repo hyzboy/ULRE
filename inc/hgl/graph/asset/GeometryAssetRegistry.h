@@ -59,9 +59,17 @@ namespace hgl::graph
         uint32_t retire_block_pool       = 0;   ///<⓪=PoolMissing/PoolStale 而停步的记录次数（永久挂住）
         uint32_t retire_block_step       = 0;   ///<⓪放行但①~④某步失败（记一次）
 
+        // ── 首版 pin 模式（R4-e，文档 452-455）──
+        bool     geometry_unload_gate_open = false; ///<全覆盖前恒 false：单资产卸载/替换拒绝
+        uint32_t refuse_single_unload      = 0;     ///<被 pin 模式拒绝的单资产卸载次数
+        bool     single_unload_warned      = false; ///<一次性告警（避免每帧刷屏）
+
     private:
 
         GeometryAsset * FindByResourceId(const U8String &resource_id)const;
+
+        /// pin 模式的单资产卸载判据：放行返回 true；拒绝时计数并一次性告警后返回 false
+        bool SingleAssetUnloadAllowed(const char *reason);
 
     public:
 
@@ -162,7 +170,8 @@ namespace hgl::graph
          * @brief 受理一个句柄的退休（批次 R4 ②③）。
          *
          * 做四件事，任何一步失败都不留下「半移交」状态：
-         * 1. 闸门检查（`RetireAllowed`）—— 不通过就记账并返回 false，句柄原样留在 `assets`；
+         * 1. 闸门检查（先 `RetireAllowed`，再 R4-e pin 模式的单资产卸载门禁）—— 不通过就记账
+         *    并返回 false，句柄原样留在 `assets`；
          * 2. `DetachGeometryForRetire()`：句柄交出 `Geometry*` 并置 `closing`；
          * 3. `Geometry::DetachRetirePayload()`：池资源清单移交给记录，对象字段清空；
          * 4. 句柄从 `assets` 移到 `retiring`（对所有查找/遍历入口立刻不可见），随后立即推进一次。
@@ -201,6 +210,37 @@ namespace hgl::graph
 
         /// ⓪ 放行但归还本身失败的次数
         int GetRetireBlockStep()    const{return (int)retire_block_step;}
+
+        // ── R4-e：首版 pin 模式的单资产卸载门禁（文档 452-455）──────────────────
+        //
+        // 口径：帧事务暂时无法证明覆盖了全部几何访问（`ProveCoverage` 无生产调用者，
+        // 裁决③，`coverage_merges` 恒 0）。此时任何 Geometry 只要可能进入受保护的生产
+        // 渲染，就必须 pin 到 DeviceOwner 关闭；因此**单资产卸载 / 替换**在这里被明确
+        // 拒绝并计数，而不是静默成功。文档 :428「只能在全覆盖后解除」⇒ 解除入口是
+        // `OpenGeometryUnloadGate()`，R5 闭合覆盖之前不得有生产调用者。
+        //
+        // 覆盖面：本类是单资产退休的唯一咽喉。`GeometryAsset::OnUnloadPayload`（负载卸载）
+        // 是 `BeginRetire` 的唯一生产调用者，而引用归零策略是 `KeepMetaUnloadPayload`
+        // （`GeometryAsset.cpp:18`）⇒ 「引用归零」与「显式卸载/替换」两条入口都收敛到这里，
+        // 满足文档 :453「必须覆盖 `OnUnloadPayload()` 和引用归零的入口」。
+        //
+        // 关闭路径不需要豁免：`Clear()` / `~GeometryAssetRegistry()` 直接 delete 句柄，
+        // 不经 `BeginRetire`；句柄析构另有 `IsGPURetireOpen()` 兜底（R4-pre-a）。
+        // 被 pin 的句柄因此只是留在 `assets` 里，关闭时照常排空，不会额外泄漏。
+
+        /// pin 模式是否仍拒绝单资产卸载（默认 true = 拒绝）
+        bool IsGeometryUnloadGateClosed()const{return !geometry_unload_gate_open;}
+
+        /// 被 pin 模式拒绝的单资产卸载次数（关闭报告 / 契约用）
+        int GetRefusedSingleUnloadCount()const{return (int)refuse_single_unload;}
+
+        /**
+         * @brief 解除单资产卸载门禁（**只**在全覆盖证明成立后调用）。
+         *
+         * 当前无生产调用者：调用即视为宣称「帧事务已覆盖全部几何访问」，而该前提尚未成立
+         * （裁决③）。测试通过它验证门禁两侧行为。
+         */
+        void OpenGeometryUnloadGate();
 
         /**
          * @brief 封缄仍在表里的退休记录：抹掉记录里的注册表指针并计入残留（O1 = leak_and_report）。
