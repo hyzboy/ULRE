@@ -5,6 +5,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKSurface.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/sync/Atomic.h>
 #include<iostream>
 
@@ -22,10 +23,29 @@ VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,Vulk
     physical_device=pd;
     surface=s;
     device_generation=next_device_generation++;
+
+    // 提交追踪器与设备实例同生命周期：所有 DeviceQueue wrapper 的提交记录、
+    // fence 环所有权、物理队列同步域都由它托管（方案 A §4.1 / R1-1）。
+    submission_tracker=new SubmissionTracker(device_generation);
 }
 
 VulkanDevAttr::~VulkanDevAttr()
 {
+    // 必须最先销毁：tracker 析构会释放各环移交的 fence（vkDestroyFence 需要活着的
+    // VkDevice），因此只能晚于全部 DeviceQueue wrapper 注销、早于 vkDestroyDevice。
+    if(submission_tracker)
+    {
+        const uint32_t remaining=submission_tracker->GetRingCount();
+
+        submission_tracker->BeginShutdown();
+
+        if(remaining!=0u)
+            GLogWarning(u8"设备销毁时仍有 %u 个提交环未注销（wrapper 生命周期必须短于设备）",remaining);
+
+        delete submission_tracker;
+        submission_tracker=nullptr;
+    }
+
 #ifdef _DEBUG
     if(debug_utils)
         delete debug_utils;

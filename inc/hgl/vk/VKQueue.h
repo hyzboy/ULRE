@@ -2,6 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKSubmissionToken.h>
+#include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKFence.h>
 #include<hgl/time/TimeConst.h>
 #include<hgl/log/Log.h>
@@ -47,6 +48,14 @@ struct SemaphoreSubmit
     const bool IsValid()const{return semaphore!=nullptr;}
 };
 
+/**
+ * 设备队列 wrapper（方案 A §4.1 / R1-1）。
+ *
+ * 提交状态的所有权已上移到 `SubmissionTracker`：本类不再自持 `submit_count` /
+ * fence 环游标，也不再在析构时删除在飞 fence。一次提交必须走
+ * 「预留 → vkQueueSubmit → 绑定（或中止）」三段式，预留失败绝不触碰驱动。
+ * 生命周期约束：**wrapper 必须先于 `VulkanDevAttr`（含 tracker）销毁**。
+ */
 class DeviceQueue
 {
     OBJECT_LOGGER
@@ -57,15 +66,15 @@ protected:
     VkDevice device;
     VkQueue queue;
 
-    uint32_t current_fence;
-    uint32_t last_submitted_fence;
+    SubmissionTracker *tracker;         ///< 提交记录/fence 环/同步域的权威（来自 dev_attr）
+    bool ring_registered;               ///< false ⇒ 无 tracker 可用，提交一律拒绝（fail closed）
+
     uint64_t instance_id;
     uint64_t device_generation;
-    uint64_t submit_count;
     bool device_lost;
     bool device_lost_submit_reported;
-    bool has_last_submit;
-    Fence **fence_list;
+
+    Fence **fence_list;                 ///< 仅在注册失败时自持（正常路径为 nullptr：环已移交 tracker）
     uint32_t fence_count;
 
 private:
@@ -86,6 +95,12 @@ public:
 
     bool IsDeviceLost() const { return device_lost; }
 
+    /// 提交追踪器（本 wrapper 的环所在）。未注册成功时可能为 nullptr。
+    SubmissionTracker * GetSubmissionTracker() const { return tracker; }
+
+    /// 本 wrapper 的提交环是否已注册进 tracker（false ⇒ Submit 一律 fail closed）。
+    bool IsRingRegistered() const { return ring_registered; }
+
     /**
     * 等待Submit的队列完成操作。这个操作会阻塞当前线程，所以在Submit后请不要立即使用它。而是在下一次队列提交前再做这个操作。
     */
@@ -101,13 +116,13 @@ public:
     bool WaitFenceAt(uint32_t fence_index,const uint64_t time_out=HGL_NANO_SEC_PER_SEC);
 
     /// Fence slot that the next successful submission will use.
-    uint32_t GetCurrentFenceIndex() const { return current_fence; }
+    uint32_t GetCurrentFenceIndex() const;
 
     /// Fence slot owned by the most recent successful submission (for per-frame completion evidence).
-    uint32_t GetLastSubmittedFenceIndex() const { return last_submitted_fence; }
+    uint32_t GetLastSubmittedFenceIndex() const;
 
     /// 成功提交总数（单调递增；失败提交不计数）。快照完成证明的代次基准。
-    uint64_t GetSubmitCount() const { return submit_count; }
+    uint64_t GetSubmitCount() const;
 
     /// Process-unique wrapper identity; valid completion evidence must also match this queue.
     uint64_t GetInstanceId() const { return instance_id; }
@@ -116,7 +131,7 @@ public:
     uint64_t GetDeviceGeneration() const { return device_generation; }
 
     /// fence 环槽位数。
-    uint32_t GetFenceCount() const { return fence_count; }
+    uint32_t GetFenceCount() const;
 
     /// 非阻塞判定「第 submit_serial 次成功提交（占用 fence_index 槽）是否已完成」。
     ///

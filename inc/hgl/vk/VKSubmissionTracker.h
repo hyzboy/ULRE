@@ -12,6 +12,7 @@ namespace hgl::graph{
 struct SubmissionRing;
 struct QueueDomain;
 class SubmissionTracker;
+class Fence;
 
 /**
  * 提交完成查询的结构化结果（方案 A §4.1）。
@@ -239,6 +240,13 @@ public:
 
     /* ── 探针 ───────────────────────────────────────────────────────────── */
 
+    /**
+     * 设置外部完成探针。传 `nullptr` 回到默认后端。
+     *
+     * 默认后端 = 注册环时移交的 fence 环（`Fence::GetStatus` / `Fence::Wait`），
+     * 只在**不持有任何锁**时调用 Vk 等待/查询，且结果只向「Complete」固化，
+     * 因此竞态最坏只得到保守的 `Pending`，绝不会误判完成。
+     */
     void SetProbe(ISubmissionProbe *probe_);
     ISubmissionProbe * GetProbe() const { return probe; }
 
@@ -248,9 +256,16 @@ public:
      * 注册一个提交环。`ring_id` 必须是 wrapper 的进程唯一身份（`DeviceQueue::instance_id`），
      * 且在该 tracker 内未被占用。`vk_queue` 为真实物理队列句柄，用于同步域归并。
      *
+     * `fences` 为 wrapper 的 fence 环（长度 `fence_count`，`new Fence*[n]` 分配）。
+     * **传入即移交所有权**：tracker 负责在自身销毁时释放全部槽位并 `delete[]` 数组，
+     * wrapper 不得再自行销毁 —— 这样「wrapper 注销后 token 仍可判定」才成立，
+     * 也消除了 `~DeviceQueue` 删除在飞 fence 的缺陷（方案 A §5 R1-1）。
+     * 传 `nullptr` = 无真实 fence（CPU 场景），此时只能依赖外部 `ISubmissionProbe` 证明完成。
+     *
      * @return false = 参数非法、重复注册，或 tracker 已关闭
      */
-    bool RegisterRing(const uint64_t ring_id,const VkQueue vk_queue,const uint32_t fence_count);
+    bool RegisterRing(const uint64_t ring_id,const VkQueue vk_queue,const uint32_t fence_count,
+                      Fence ** fences=nullptr);
 
     /**
      * 注销 wrapper。**记录与 fence 环不随之失效**：只有当该环已无任何未回收记录、
@@ -304,7 +319,18 @@ public:
     SubmissionQueryResult QueryToken(const GpuSubmissionToken &token) const;
 
     /// 无租约的有限等待：先查，未完成再走探针。`timeout_ns==0` 即非阻塞。
-    SubmissionQueryResult WaitToken(const GpuSubmissionToken &token,const uint64_t timeout_ns);
+    SubmissionQueryResult WaitToken(const GpuSubmissionToken &token,const uint64_t timeout_ns) const;
+
+    /**
+     * 等待「当前占用 `slot` 槽位的最近一次提交」结束。
+     *
+     * 语义与既有 `DeviceQueue::WaitFenceAt` 对齐：该槽位没有仍在飞记录 ⇒ `Complete`
+     * （视为可安全复用），有则有限等待。`timeout_ns==0` = 非阻塞轮询。
+     */
+    SubmissionQueryResult WaitSlot(const uint64_t ring_id,const uint32_t slot,const uint64_t timeout_ns) const;
+
+    /// 取环内某槽位的 fence 对象（所有权仍在 tracker）。未注册/无 fence 环/越界 ⇒ nullptr。
+    Fence * GetRingFence(const uint64_t ring_id,const uint32_t slot) const;
 
     /* ── wrapper 状态代理（wrapper 注销后仍可用） ───────────────────────── */
 

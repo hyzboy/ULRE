@@ -9,6 +9,7 @@
 #endif//_DEBUG
 
 namespace hgl::graph{
+class SubmissionTracker;
 struct VulkanDevAttr
 {
     VulkanInstance *                    instance        =nullptr;
@@ -35,6 +36,10 @@ struct VulkanDevAttr
     VkDevice                            device          =VK_NULL_HANDLE;
     /// 设备实例代际：进程内单调唯一，用于拒绝跨设备生命周期的陈旧提交凭据。
     uint64_t                            device_generation = 0;
+    /// 提交追踪器（方案 A §4.1）：本设备所有 DeviceQueue wrapper 的提交记录、
+    /// fence 环所有权与物理队列同步域的唯一权威。与 device 同生命周期，
+    /// 创建于设备成功创建之后，销毁于 vkDestroyDevice 之前（wrapper 必须先注销）。
+    SubmissionTracker *                 submission_tracker = nullptr;
     VkCommandPool                       cmd_pool        =VK_NULL_HANDLE;
     VkCommandPool                       transfer_cmd_pool =VK_NULL_HANDLE;
 

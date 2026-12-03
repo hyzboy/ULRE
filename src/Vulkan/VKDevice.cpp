@@ -466,16 +466,31 @@ DeviceQueue *VulkanDevice::CreateQueue(const ObjectNameBuilder &name, const uint
 {
     if(fence_count<=0)return(nullptr);
 
+    // R1-1：fence 环与提交记录一律由设备的 SubmissionTracker 托管。
+    // 无 tracker ⇒ wrapper 无法证明任何提交完成，直接拒绝创建（fail closed）。
+    if(attr==nullptr || attr->submission_tracker==nullptr)
+    {
+        GLogError(u8"[QUEUE] CreateQueue 失败：设备无提交追踪器 fence_count=%u",fence_count);
+        return nullptr;
+    }
+
     Fence **fence_list=new Fence *[fence_count];
 
-    const std::string base_name = name.ToString().c_str();
+    const AnsiString base_name=name.ToString();
     for(uint32_t i=0;i<fence_count;i++)
     {
-        std::string fence_name = base_name;
-        fence_name += ":Fence[";
-        fence_name += std::to_string(i);
-        fence_name += "]";
-        fence_list[i] = CreateFence(ObjectNameBuilder(fence_name.c_str()), create_signaled, loc);
+        const AnsiString fence_name=base_name+AnsiString(":Fence[")+AnsiString::numberOf(i)+AnsiString("]");
+        fence_list[i]=CreateFence(ObjectNameBuilder(fence_name),create_signaled,loc);
+
+        if(fence_list[i]==nullptr)
+        {
+            // 环必须完整：槽位缺失会让该槽的提交永久失败并泄漏已创建的 fence。
+            for(uint32_t k=0;k<i;k++)
+                delete fence_list[k];
+            delete[] fence_list;
+            GLogError(u8"[QUEUE] CreateQueue 失败：Fence[%u] 创建失败",i);
+            return nullptr;
+        }
     }
 
     DeviceQueue *result = new DeviceQueue(attr, attr->graphics_queue, fence_list, fence_count);
@@ -489,16 +504,28 @@ DeviceQueue *VulkanDevice::CreateTransferQueue(const ObjectNameBuilder &name, co
 {
     if(fence_count<=0)return(nullptr);
 
+    if(attr==nullptr || attr->submission_tracker==nullptr)
+    {
+        GLogError(u8"[QUEUE] CreateTransferQueue 失败：设备无提交追踪器 fence_count=%u",fence_count);
+        return nullptr;
+    }
+
     Fence **fence_list=new Fence *[fence_count];
 
-    const std::string base_name = name.ToString().c_str();
+    const AnsiString base_name=name.ToString();
     for(uint32_t i=0;i<fence_count;i++)
     {
-        std::string fence_name = base_name;
-        fence_name += ":Fence[";
-        fence_name += std::to_string(i);
-        fence_name += "]";
-        fence_list[i] = CreateFence(ObjectNameBuilder(fence_name.c_str()), create_signaled, loc);
+        const AnsiString fence_name=base_name+AnsiString(":Fence[")+AnsiString::numberOf(i)+AnsiString("]");
+        fence_list[i]=CreateFence(ObjectNameBuilder(fence_name),create_signaled,loc);
+
+        if(fence_list[i]==nullptr)
+        {
+            for(uint32_t k=0;k<i;k++)
+                delete fence_list[k];
+            delete[] fence_list;
+            GLogError(u8"[QUEUE] CreateTransferQueue 失败：Fence[%u] 创建失败",i);
+            return nullptr;
+        }
     }
 
     VkQueue q = attr->transfer_queue ? attr->transfer_queue : attr->graphics_queue;

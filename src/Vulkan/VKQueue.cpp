@@ -25,22 +25,49 @@ DeviceQueue::DeviceQueue(const VulkanDevAttr *attr,VkQueue q,Fence **fl,const ui
     dev_attr=attr;
     device=attr?attr->device:VK_NULL_HANDLE;
     queue=q;
+    tracker=attr?attr->submission_tracker:nullptr;
+    ring_registered=false;
 
-    current_fence=0;
-    last_submitted_fence=0;
     instance_id=next_queue_instance_id++;
     device_generation=attr?attr->device_generation:0;
-    submit_count=0;
     device_lost=false;
     device_lost_submit_reported=false;
-    has_last_submit=false;
     fence_list=fl;
     fence_count=fc;
+
+    // fence 环所有权移交 tracker：移交后本类不再持有、也不在析构里删除在飞 fence。
+    if(tracker!=nullptr && q!=VK_NULL_HANDLE && fc>0 && fl!=nullptr)
+    {
+        if(tracker->RegisterRing(instance_id,q,fc,fl))
+        {
+            fence_list=nullptr;
+            ring_registered=true;
+        }
+        else
+        {
+            LogError("[QUEUE] DeviceQueue RegisterRing failed - instance=%llu fence_count=%u",
+                     (unsigned long long)instance_id,fc);
+        }
+    }
+    else
+    {
+        LogError("[QUEUE] DeviceQueue has no submission tracker ring - instance=%llu tracker=%p "
+                 "queue=%p fence_count=%u, submissions will be rejected",
+                 (unsigned long long)instance_id,(void*)tracker,(void*)q,fc);
+    }
 }
 
 DeviceQueue::~DeviceQueue()
 {
-    LogDebug("DeviceQueue::~DeviceQueue() - fence_count=%u", fence_count);
+    LogDebug("DeviceQueue::~DeviceQueue() - fence_count=%u instance=%llu registered=%d",
+             fence_count,(unsigned long long)instance_id,ring_registered?1:0);
+
+    // 只注销身份，不删除 fence：仍在飞（或仍被证据引用）的记录与 fence 由 tracker 保活，
+    // 直至环回收或设备销毁（R1 核心修复：析构删除在飞 fence 的悬空访问）。
+    if(ring_registered && tracker!=nullptr)
+        tracker->UnregisterRing(instance_id);
+
+    // 仅未成功移交 tracker 的兜底路径才会走到这里（正常路径 fence_list 已为 nullptr）。
     SAFE_CLEAR_OBJECT_ARRAY_OBJECT(fence_list,fence_count)
     LogDebug("DeviceQueue::~DeviceQueue() - Complete");
 }
@@ -86,32 +113,51 @@ VkResult DeviceQueue::Present(const VkPresentInfoKHR *pi)
 
 bool DeviceQueue::WaitLastSubmitFence(const bool wait_all,uint64_t time_out)
 {
+    // wait_all 对单 fence 等待无意义，保留参数以维持既有调用契约。
+    (void)wait_all;
+
     if(device_lost)
         return false;
 
-    if(!has_last_submit)
-        return(true);
+    // 环未注册 ⇒ 本 wrapper 从未成功提交过任何工作（Submit 已 fail closed），无 fence 可等。
+    if(!ring_registered || tracker==nullptr)
+        return true;
 
-    if(!fence_list||last_submitted_fence>=fence_count||!fence_list[last_submitted_fence])
+    const uint64_t serial=tracker->GetSubmitCount(instance_id);
+
+    if(serial==0)
+        return true;
+
+    const uint32_t slot=tracker->GetLastSubmittedFenceIndex(instance_id);
+    Fence *fence_object=tracker->GetRingFence(instance_id,slot);
+
+    if(fence_object==nullptr)
     {
-        LogError("[FENCE] WaitLastSubmit has invalid fence slot=%u fence_count=%u",
-                 last_submitted_fence,fence_count);
+        LogError("[FENCE] WaitLastSubmit has invalid fence slot=%u fence_count=%u",slot,fence_count);
         return false;
     }
 
-    VkFence fence=*fence_list[last_submitted_fence];
-    VkResult result=vkWaitForFences(device,1,&fence,wait_all,time_out);
+    const VkResult result=fence_object->Wait(time_out);
 
     if(result!=VK_SUCCESS)
     {
         if(result==VK_ERROR_DEVICE_LOST)
             device_lost=true;
         LogWarning("[FENCE] WaitLastSubmit FAILED res=%d fence=%p slot=%u submit=%llu queue=%p timeout_ns=%llu",
-                   static_cast<int>(result),(void*)fence,last_submitted_fence,
-                   static_cast<unsigned long long>(submit_count),(void*)queue,
+                   static_cast<int>(result),(void*)(VkFence)*fence_object,slot,
+                   static_cast<unsigned long long>(serial),(void*)queue,
                    static_cast<unsigned long long>(time_out));
         return(false);
     }
+
+    // 已确认信号 ⇒ 让 tracker 固化该记录的完成事实（失败无害：环复用证明仍成立）。
+    GpuSubmissionToken token;
+    token.queue_instance=instance_id;
+    token.device_generation=device_generation;
+    token.submit_serial=serial;
+    token.fence_index=slot;
+    token.submitted=1;
+    tracker->WaitToken(token,0);
 
     return(true);
 }
@@ -121,62 +167,73 @@ bool DeviceQueue::WaitFenceAt(const uint32_t fence_index,const uint64_t time_out
     if(device_lost)
         return false;
 
-    if(!fence_list||fence_index>=fence_count||!fence_list[fence_index])
+    if(!ring_registered || tracker==nullptr)
     {
-        LogError("[FENCE] WaitFenceAt has invalid slot=%u fence_count=%u queue=%p",
+        LogError("[FENCE] WaitFenceAt called without a registered submission ring slot=%u fence_count=%u queue=%p",
                  fence_index,fence_count,(void*)queue);
         return false;
     }
 
-    Fence *fence_object=fence_list[fence_index];
-    if(!fence_object->queue_submitted)
+    const SubmissionQueryResult result=tracker->WaitSlot(instance_id,fence_index,time_out);
+
+    if(result==SubmissionQueryResult::Complete)
         return true;
 
-    VkFence fence=*fence_object;
-    VkResult result=vkWaitForFences(device,1,&fence,VK_TRUE,time_out);
-    if(result!=VK_SUCCESS)
+    if(result==SubmissionQueryResult::Pending)
     {
-        if(result==VK_ERROR_DEVICE_LOST)
-            device_lost=true;
-
         // timeout=0 是「非阻塞轮询」约定（见 VKQueue.h）：VK_TIMEOUT/VK_NOT_READY 只表示
         // 「尚未完成」，是轮询的正常答案而非失败。此前每次都告警，使 GPU 查询回收路径
         // （VKQueryProfiler::IsSubmissionComplete）每帧刷屏，掩盖真正的硬错误。
-        if(time_out==0 && (result==VK_TIMEOUT||result==VK_NOT_READY))
+        if(time_out==0)
             return false;
 
+        Fence *fence_object=tracker->GetRingFence(instance_id,fence_index);
+
         LogWarning("[FENCE] WaitFenceAt FAILED res=%d fence=%p slot=%u submit=%llu queue=%p timeout_ns=%llu",
-                   static_cast<int>(result),(void*)fence,fence_index,
-                   static_cast<unsigned long long>(submit_count),(void*)queue,
+                   static_cast<int>(VK_TIMEOUT),(void*)(fence_object?(VkFence)*fence_object:VK_NULL_HANDLE),
+                   fence_index,(unsigned long long)tracker->GetSubmitCount(instance_id),(void*)queue,
                    static_cast<unsigned long long>(time_out));
         return false;
     }
 
-    return true;
+    if(result==SubmissionQueryResult::DeviceLost)
+    {
+        device_lost=true;
+        return false;
+    }
+
+    LogError("[FENCE] WaitFenceAt invalid slot=%u fence_count=%u queue=%p",
+             fence_index,fence_count,(void*)queue);
+    return false;
 }
 
 bool DeviceQueue::IsLastSubmitComplete() const
 {
-    if(!has_last_submit || !fence_list)
+    if(!ring_registered || tracker==nullptr)
         return true;
 
-    if(last_submitted_fence>=fence_count)
-    {
-        GLogError("[FENCE] IsLastSubmitComplete has invalid slot=%u fence_count=%u queue=%p",
-                  last_submitted_fence,fence_count,(void*)queue);
-        return false;
-    }
+    const uint64_t serial=tracker->GetSubmitCount(instance_id);
 
-    Fence *f = fence_list[last_submitted_fence];
-    if(!f)
+    if(serial==0)
         return true;
 
-    VkResult result=f->GetStatus();
-    if(result!=VK_SUCCESS&&result!=VK_NOT_READY)
-        GLogError("[FENCE] IsLastSubmitComplete failed result=%d fence=%p slot=%u submit=%llu queue=%p",
-                  static_cast<int>(result),(void*)*f,last_submitted_fence,
-                  static_cast<unsigned long long>(submit_count),(void*)queue);
-    return result==VK_SUCCESS;
+    const uint32_t slot=tracker->GetLastSubmittedFenceIndex(instance_id);
+
+    GpuSubmissionToken token;
+    token.queue_instance=instance_id;
+    token.device_generation=device_generation;
+    token.submit_serial=serial;
+    token.fence_index=slot;
+    token.submitted=1;
+
+    const SubmissionQueryResult result=tracker->QueryToken(token);
+
+    if(result!=SubmissionQueryResult::Complete && result!=SubmissionQueryResult::Pending)
+        GLogError("[FENCE] IsLastSubmitComplete failed result=%d slot=%u submit=%llu queue=%p",
+                  static_cast<int>(result),slot,
+                  static_cast<unsigned long long>(serial),(void*)queue);
+
+    return result==SubmissionQueryResult::Complete;
 }
 
 bool DeviceQueue::IsSubmissionComplete(const GpuSubmissionToken &token) const
@@ -185,7 +242,10 @@ bool DeviceQueue::IsSubmissionComplete(const GpuSubmissionToken &token) const
         return false;
     if (token.queue_instance != instance_id || token.device_generation != device_generation)
         return false;
-    return IsSubmissionComplete(token.submit_serial, token.fence_index);
+    if (!ring_registered || tracker==nullptr)
+        return false;
+
+    return tracker->QueryToken(token)==SubmissionQueryResult::Complete;
 }
 
 bool DeviceQueue::WaitSubmissionComplete(const GpuSubmissionToken &token, const uint64_t time_out)
@@ -194,32 +254,57 @@ bool DeviceQueue::WaitSubmissionComplete(const GpuSubmissionToken &token, const 
         return false;
     if (token.queue_instance != instance_id || token.device_generation != device_generation)
         return false;
-    if (IsSubmissionComplete(token))
-        return true;
-
-    // 槽位已被后续提交复用 ⇒ IsSubmissionComplete 已返回 true；否则等待该槽。
-    if (!WaitFenceAt(token.fence_index, time_out))
+    if (!ring_registered || tracker==nullptr)
         return false;
-    return IsSubmissionComplete(token);
+
+    return tracker->WaitToken(token,time_out)==SubmissionQueryResult::Complete;
 }
 
 bool DeviceQueue::IsSubmissionComplete(const uint64_t submit_serial,const uint32_t fence_index) const
 {
-    if(device_lost || !submit_serial || submit_serial>submit_count)
+    if(device_lost || !submit_serial)
         return false;
-    if(!fence_list || fence_index>=fence_count || !fence_list[fence_index])
-        return false;
-    if((submit_serial-1)%fence_count != fence_index)
+    if(!ring_registered || tracker==nullptr)
         return false;
 
-    // 环槽位已被后续成功提交复用：Submit 复用前等待并确认了旧信号 ⇒ 旧提交必完成。
-    if(submit_count-submit_serial>=static_cast<uint64_t>(fence_count))
-        return true;
+    const uint32_t fc=tracker->GetFenceCount(instance_id);
+    const uint64_t sc=tracker->GetSubmitCount(instance_id);
 
-    const Fence *f=fence_list[fence_index];
-    if(!f->queue_submitted)
+    if(fc==0 || submit_serial>sc)
         return false;
-    return f->GetStatus()==VK_SUCCESS;
+    if((submit_serial-1)%fc != fence_index)
+        return false;
+
+    // 槽位已被后续成功提交复用时，tracker 的环复用证明给出 true（Submit 复用前等待并
+    // 确认了旧信号 ⇒ 旧提交必完成），与既有语义一致。
+    GpuSubmissionToken token;
+    token.queue_instance=instance_id;
+    token.device_generation=device_generation;
+    token.submit_serial=submit_serial;
+    token.fence_index=fence_index;
+    token.submitted=1;
+
+    return tracker->QueryToken(token)==SubmissionQueryResult::Complete;
+}
+
+uint32_t DeviceQueue::GetCurrentFenceIndex() const
+{
+    return (ring_registered && tracker!=nullptr)?tracker->GetCurrentFenceIndex(instance_id):0u;
+}
+
+uint32_t DeviceQueue::GetLastSubmittedFenceIndex() const
+{
+    return (ring_registered && tracker!=nullptr)?tracker->GetLastSubmittedFenceIndex(instance_id):0u;
+}
+
+uint64_t DeviceQueue::GetSubmitCount() const
+{
+    return (ring_registered && tracker!=nullptr)?tracker->GetSubmitCount(instance_id):0ull;
+}
+
+uint32_t DeviceQueue::GetFenceCount() const
+{
+    return (ring_registered && tracker!=nullptr)?tracker->GetFenceCount(instance_id):fence_count;
 }
 
 bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
@@ -239,17 +324,38 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         {
             device_lost_submit_reported=true;
             LogError("[QUEUE] Submit blocked after VK_ERROR_DEVICE_LOST queue=%p submit=%llu",
-                     (void*)queue,static_cast<unsigned long long>(submit_count+1));
+                     (void*)queue,static_cast<unsigned long long>(GetSubmitCount()+1));
         }
         return false;
     }
 
-    if(!cmd_buf||cb_count==0||!queue||!device||!fence_list||fence_count==0
+    if(!cmd_buf||cb_count==0||!queue||!device
        ||(wait_count>0&&!waits)||(signal_count>0&&!signals))
     {
         LogError("[QUEUE] Submit rejected invalid arguments queue=%p cmd_count=%u wait_count=%u signal_count=%u fence_count=%u",
                  (void*)queue,cb_count,wait_count,signal_count,fence_count);
         return(false);
+    }
+
+    // R1-1 三段式（预留 → 驱动提交 → 绑定/中止）：预留失败必须在触碰驱动之前返回，
+    // 因此不产生 token、不占用 fence 槽、不推进任何计数（冻结/环满时 fail closed）。
+    if(!ring_registered || tracker==nullptr)
+    {
+        LogError("[QUEUE] Submit rejected: submission ring not registered queue=%p fence_count=%u",
+                 (void*)queue,fence_count);
+        return false;
+    }
+
+    uint64_t submit_serial=0;
+    uint32_t fence_slot=0;
+
+    if(!tracker->ReserveSubmission(instance_id,&submit_serial,&fence_slot))
+    {
+        LogError("[QUEUE] Submit rejected: submission ring unavailable (frozen/closed/full) queue=%p "
+                 "fence_count=%u submit=%llu",
+                 (void*)queue,fence_count,
+                 static_cast<unsigned long long>(tracker->GetSubmitCount(instance_id)+1));
+        return false;
     }
 
     for(uint32_t i=0;i<cb_count;i++)
@@ -258,6 +364,7 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         {
             LogError("[QUEUE] Submit rejected null command buffer index=%u/%u queue=%p",
                      i,cb_count,(void*)queue);
+            tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
             return false;
         }
     }
@@ -340,19 +447,23 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
     submit_info2.signalSemaphoreInfoCount   =real_signal_count;
     submit_info2.pSignalSemaphoreInfos      =real_signal_count>0?signal_infos:nullptr;
 
-    if(current_fence>=fence_count||!fence_list[current_fence])
+    // 槽位与序号由 tracker 预留给出（不再自持游标）。fence 对象本身由 tracker 保活。
+    Fence *fence_object=tracker->GetRingFence(instance_id,fence_slot);
+
+    if(fence_object==nullptr)
     {
         LogError("[FENCE] Submit has invalid fence slot=%u fence_count=%u queue=%p",
-                 current_fence,fence_count,(void*)queue);
+                 fence_slot,fence_count,(void*)queue);
+        tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
         return false;
     }
 
-    Fence *fence_object=fence_list[current_fence];
     VkFence fence=*fence_object;
     if(fence==VK_NULL_HANDLE)
     {
         LogError("[FENCE] Submit has null fence handle slot=%u queue=%p",
-                 current_fence,(void*)queue);
+                 fence_slot,(void*)queue);
+        tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
         return false;
     }
 
@@ -364,8 +475,8 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         if(status==VK_NOT_READY)
         {
             LogWarning("[FENCE] Submit waiting for ring-slot reuse slot=%u fence=%p next_submit=%llu queue=%p",
-                       current_fence,(void*)fence,
-                       static_cast<unsigned long long>(submit_count+1),(void*)queue);
+                       fence_slot,(void*)fence,
+                       static_cast<unsigned long long>(submit_serial),(void*)queue);
             status=fence_object->Wait(HGL_NANO_SEC_PER_SEC);
         }
 
@@ -374,8 +485,9 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
             if(status==VK_ERROR_DEVICE_LOST)
                 device_lost=true;
             LogError("[FENCE] Submit cannot reuse fence slot=%u fence=%p result=%d next_submit=%llu queue=%p",
-                     current_fence,(void*)fence,static_cast<int>(status),
-                     static_cast<unsigned long long>(submit_count+1),(void*)queue);
+                     fence_slot,(void*)fence,static_cast<int>(status),
+                     static_cast<unsigned long long>(submit_serial),(void*)queue);
+            tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
             return false;
         }
     }
@@ -388,8 +500,9 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
             if(reset_res==VK_ERROR_DEVICE_LOST)
                 device_lost=true;
             LogError("[FENCE] Submit reset fence FAILED res=%d fence=%p slot=%u next_submit=%llu queue=%p",
-                     static_cast<int>(reset_res),(void*)fence,current_fence,
-                     static_cast<unsigned long long>(submit_count+1),(void*)queue);
+                     static_cast<int>(reset_res),(void*)fence,fence_slot,
+                     static_cast<unsigned long long>(submit_serial),(void*)queue);
+            tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
             return false;
         }
         fence_object->queue_submitted=false;
@@ -403,46 +516,42 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
 
     if(result==VK_SUCCESS)
     {
-        last_submitted_fence=current_fence;
-        has_last_submit=true;
         fence_object->queue_submitted=true;
-        ++submit_count;
 
-        if (out_token)
+        // 提交已成功 ⇒ 绑定必须成功（不分配内存、环已预留）。失败只可能是内部一致性
+        // 缺陷：此时保留驱动侧提交（不可撤回），记录为错误并让 token 失效。
+        if(!tracker->CommitSubmission(instance_id,submit_serial,fence_slot,out_token))
         {
-            out_token->queue_instance = instance_id;
-            out_token->device_generation = device_generation;
-            out_token->submit_serial = submit_count;
-            out_token->fence_index = last_submitted_fence;
-            out_token->submitted = 1;
+            device_lost=true;
+            LogError("[QUEUE] CommitSubmission FAILED after successful vkQueueSubmit2 queue=%p "
+                     "slot=%u submit=%llu",
+                     (void*)queue,fence_slot,static_cast<unsigned long long>(submit_serial));
+            if(out_token)
+                out_token->Reset();
         }
-
-        if(++current_fence==fence_count)
-            current_fence=0;
     }
     else
     {
+        tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
+
         if(result==VK_ERROR_DEVICE_LOST)
             device_lost=true;
         LogError("[QUEUE] vkQueueSubmit2 failed result=%d queue=%p fence=%p fence_slot=%u submit=%llu cmd_count=%u wait_count=%u signal_count=%u",
-                 static_cast<int>(result),(void*)queue,(void*)fence,current_fence,
-                 static_cast<unsigned long long>(submit_count+1),cb_count,real_wait_count,real_signal_count);
+                 static_cast<int>(result),(void*)queue,(void*)fence,fence_slot,
+                 static_cast<unsigned long long>(submit_serial),cb_count,real_wait_count,real_signal_count);
     }
 
     // Enable with channels.vksync = true in ULRE_DEBUG.toml to capture successful submit dependencies.
     // On failure, always dump the same data so the first error remains actionable.
 #if ULRE_ENABLE_DEBUG_BRIDGE
-    SyncTrace::OnSubmit(
-        static_cast<uint64_t>(submit_count+(result==VK_SUCCESS?0:1)),
-        result==VK_SUCCESS);
+    SyncTrace::OnSubmit(submit_serial,result==VK_SUCCESS);
 #endif
 
     if(sync_trace_enabled||result!=VK_SUCCESS)
     {
         LogInfo("[QUEUE][SYNC] submit=%llu result=%d queue=%p fence=%p fence_slot=%u cmd_count=%u wait_count=%u signal_count=%u",
-                static_cast<unsigned long long>(submit_count+(result==VK_SUCCESS?0:1)),
-                static_cast<int>(result),(void*)queue,(void*)fence,
-                result==VK_SUCCESS?(current_fence+fence_count-1)%fence_count:current_fence,
+                static_cast<unsigned long long>(submit_serial),
+                static_cast<int>(result),(void*)queue,(void*)fence,fence_slot,
                 cb_count,real_wait_count,real_signal_count);
 
         for(uint32_t i=0;i<cb_count;i++)

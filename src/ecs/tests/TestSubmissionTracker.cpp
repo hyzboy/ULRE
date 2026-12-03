@@ -966,6 +966,80 @@ static int ScenarioReservationExclusion()
     return 0;
 }
 
+/* ── 场景 13：无 fence 环的默认后端 + 槽位查询 ─────────────────────────── */
+
+static int ScenarioSlotQueryAndFenceless()
+{
+    SubmissionTracker tracker(kDevGen);
+
+    // 台架不持有真实 VkFence（注册时未移交 fence 环）⇒ 默认后端不可用，
+    // 一切判定只能依赖环复用证明，绝不谎报完成。
+    tracker.RegisterRing(251,MakeQueue(1),4);
+
+    if(!Check(tracker.GetRingFence(251,0)==nullptr,"无 fence 环时槽位 fence 应为空"))
+        return 231;
+    if(!Check(tracker.GetRingFence(251,99)==nullptr,"越界槽位 fence 应为空"))
+        return 232;
+    if(!Check(tracker.GetRingFence(999,0)==nullptr,"未注册环的 fence 查询应为空"))
+        return 233;
+
+    // 槽位上没有在飞记录 ⇒ 视为可安全复用
+    if(!Check(tracker.WaitSlot(251,0,0u)==SubmissionQueryResult::Complete,"空闲槽位应判为 Complete"))
+        return 234;
+    if(!Check(tracker.WaitSlot(251,9,0u)==SubmissionQueryResult::Invalid,"越界槽位应判为 Invalid"))
+        return 235;
+    if(!Check(tracker.WaitSlot(999,0,0u)==SubmissionQueryResult::Invalid,"未注册环应判为 Invalid"))
+        return 236;
+
+    GpuSubmissionToken t1;
+    if(!Check(SubmitOnce(tracker,251,&t1),"提交必须成功"))
+        return 237;
+
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Pending,"无 fence 且无探针时必须 Pending"))
+        return 238;
+    if(!Check(tracker.WaitSlot(251,t1.fence_index,0u)==SubmissionQueryResult::Pending,"占用中的槽位应 Pending"))
+        return 239;
+    if(!Check(tracker.WaitToken(t1,0u)==SubmissionQueryResult::Pending,"WaitToken 无后端时应立即返回 Pending"))
+        return 240;
+
+    const uint32_t idle_slot=(t1.fence_index+1u)%4u;
+    if(!Check(tracker.WaitSlot(251,idle_slot,0u)==SubmissionQueryResult::Complete,"其它空闲槽位仍应 Complete"))
+        return 241;
+
+    // 预留未绑定：该槽位归属未定，必须报错而不是放行
+    uint64_t rserial=0;
+    uint32_t rslot=0;
+    if(!Check(tracker.ReserveSubmission(251,&rserial,&rslot),"应能预留下一个槽位"))
+        return 242;
+    if(!Check(tracker.WaitSlot(251,rslot,0u)==SubmissionQueryResult::Error,"预留未绑定的槽位应判为 Error"))
+        return 243;
+
+    // 放弃预留后槽位重新可用
+    tracker.AbandonSubmission(251,rserial,rslot);
+    if(!Check(tracker.WaitSlot(251,rslot,0u)==SubmissionQueryResult::Complete,"Abandon 后槽位应重新可用"))
+        return 244;
+
+    // 有探针时 WaitSlot 走探针
+    FakeProbe probe;
+    probe.mode=FakeProbe::Mode::AllComplete;
+
+    SubmissionTracker probed(kDevGen);
+    probed.SetProbe(&probe);
+    probed.RegisterRing(252,MakeQueue(2),4);
+
+    GpuSubmissionToken t2;
+    if(!Check(SubmitOnce(probed,252,&t2),"探针环提交必须成功"))
+        return 245;
+
+    const int before=probe.probe_calls.load();
+    if(!Check(probed.WaitSlot(252,t2.fence_index,0u)==SubmissionQueryResult::Complete,"探针放行后槽位应 Complete"))
+        return 246;
+    if(!Check(probe.probe_calls.load()==before+1,"WaitSlot 应经 QueryToken 咨询探针"))
+        return 247;
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -984,6 +1058,7 @@ int main()
         { "queue_domains",         ScenarioQueueDomains },
         { "threaded",              ScenarioThreaded },
         { "reservation_exclusion", ScenarioReservationExclusion },
+        { "slot_query_fenceless",  ScenarioSlotQueryAndFenceless },
     };
 
     for(auto &c:cases)

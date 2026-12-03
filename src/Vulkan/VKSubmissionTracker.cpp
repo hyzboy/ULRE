@@ -1,4 +1,5 @@
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKFence.h>
 
 namespace hgl::graph{
 
@@ -21,6 +22,8 @@ struct SubmissionRing
     bool        wrapper_registered  = false;
     bool        frozen              = false;///< 序号逼近回绕，fail-closed
     bool        device_lost         = false;
+
+    Fence     **fences              = nullptr;  ///< 移交所有权的 fence 环（可为空 = 仅外部探针）
 
     hgl::ValueArray<SubmissionRecord> records;
 };
@@ -218,7 +221,24 @@ SubmissionTracker::~SubmissionTracker()
         leaks=GetOutstandingLeaseCountLocked();
 
         for(int i=0;i<rings.GetCount();++i)
-            delete rings[i];
+        {
+            SubmissionRing *ring=rings[i];
+
+            // fence 环由 tracker 托管（移交所有权），必须在 VkDevice 销毁前释放。
+            if(ring->fences!=nullptr)
+            {
+                for(uint32_t f=0;f<ring->fence_count;++f)
+                {
+                    if(ring->fences[f]!=nullptr)
+                        delete ring->fences[f];
+                }
+
+                delete[] ring->fences;
+                ring->fences=nullptr;
+            }
+
+            delete ring;
+        }
 
         rings.ClearAndDeallocate();
 
@@ -321,13 +341,26 @@ bool SubmissionTracker::RecycleRingHead(SubmissionRing &ring)
     }
 }
 
-bool SubmissionTracker::RegisterRing(const uint64_t ring_id,const VkQueue vk_queue,const uint32_t fence_count)
+bool SubmissionTracker::RegisterRing(const uint64_t ring_id,const VkQueue vk_queue,const uint32_t fence_count,
+                                    Fence ** fences)
 {
     if(ring_id==0u || vk_queue==(VkQueue)0 || fence_count==0u)
     {
         LogError(u8"RegisterRing 参数非法：ring_id=%llu vk_queue=%llu fence_count=%u",
                  (unsigned long long)ring_id,(unsigned long long)(size_t)vk_queue,fence_count);
         return false;
+    }
+
+    if(fences!=nullptr)
+    {
+        for(uint32_t f=0;f<fence_count;++f)
+        {
+            if(fences[f]==nullptr)
+            {
+                LogWarning(u8"提交环 %llu 的 fence 槽位 %u 为空，该槽位的完成只能由外部探针判定",
+                           (unsigned long long)ring_id,f);
+            }
+        }
     }
 
     MutexLock lock(&state_lock);
@@ -346,6 +379,7 @@ bool SubmissionTracker::RegisterRing(const uint64_t ring_id,const VkQueue vk_que
     ring->ring_id=ring_id;
     ring->vk_queue=vk_queue;
     ring->fence_count=fence_count;
+    ring->fences=fences;
     ring->wrapper_registered=true;
     ring->records.Reserve((int)(max_records_per_ring+8u));
 
@@ -651,6 +685,7 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
     SubmissionRecord snapshot;
     SubmissionQueryResult verdict;
     bool probe_needed=false;
+    Fence * slot_fence=nullptr;
 
     {
         MutexLock lock(&state_lock);
@@ -687,6 +722,9 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
         if(not found)
             return SubmissionQueryResult::Invalid;   // 记录已回收
 
+        if(ring->fences!=nullptr)
+            slot_fence=ring->fences[token.fence_index];
+
         verdict=EvaluateLocked(*ring,snapshot);
         probe_needed=(verdict==SubmissionQueryResult::Pending);
     }
@@ -701,15 +739,38 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
         local_probe=probe;
     }
 
-    if(local_probe==nullptr)
+    SubmissionQueryResult backend;
+
+    if(local_probe!=nullptr)
     {
-        // 无探针 ⇒ 只能依赖环复用证明；证明不成立时不得声称完成。
-        return SubmissionQueryResult::Pending;
+        backend=local_probe->Probe(snapshot);
+    }
+    else if(slot_fence!=nullptr)
+    {
+        // 默认后端：直接查该槽位 fence（锁外调用，永不等待）。
+        const VkResult status=slot_fence->GetStatus();
+
+        if(status==VK_SUCCESS)
+            backend=SubmissionQueryResult::Complete;
+        else if(status==VK_NOT_READY)
+            backend=SubmissionQueryResult::Pending;
+        else if(status==VK_ERROR_DEVICE_LOST)
+            backend=SubmissionQueryResult::DeviceLost;
+        else
+        {
+            GLogError(u8"提交环 %llu 槽位 %u 的 fence 状态查询失败 res=%d",
+                     (unsigned long long)token.queue_instance,(unsigned)token.fence_index,
+                     static_cast<int>(status));
+            backend=SubmissionQueryResult::Error;
+        }
+    }
+    else
+    {
+        // 既无外部探针也无 fence 环 ⇒ 只能依赖环复用证明；证明不成立时不得声称完成。
+        backend=SubmissionQueryResult::Pending;
     }
 
-    const SubmissionQueryResult backend=local_probe->Probe(snapshot);
-
-    if(backend==SubmissionQueryResult::Complete)
+    if(backend==SubmissionQueryResult::Complete || backend==SubmissionQueryResult::DeviceLost)
     {
         MutexLock lock(&state_lock);
 
@@ -717,12 +778,20 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
 
         if(ring!=nullptr)
         {
-            for(int i=ring->records.GetCount()-1;i>=ring->head;--i)
+            if(backend==SubmissionQueryResult::DeviceLost)
             {
-                if(ring->records[i].token.submit_serial==token.submit_serial)
+                // 设备丢失是不可逆事实：整环标记，之后的查询一律返回 DeviceLost。
+                ring->device_lost=true;
+            }
+            else
+            {
+                for(int i=ring->records.GetCount()-1;i>=ring->head;--i)
                 {
-                    ring->records[i].state=SubmissionRecordState::Complete;
-                    break;
+                    if(ring->records[i].token.submit_serial==token.submit_serial)
+                    {
+                        ring->records[i].state=SubmissionRecordState::Complete;
+                        break;
+                    }
                 }
             }
         }
@@ -731,32 +800,32 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
     return backend;
 }
 
-SubmissionQueryResult SubmissionTracker::WaitToken(const GpuSubmissionToken &token,const uint64_t timeout_ns)
+SubmissionQueryResult SubmissionTracker::WaitToken(const GpuSubmissionToken &token,const uint64_t timeout_ns) const
 {
     const SubmissionQueryResult fast=QueryToken(token);
 
     if(fast!=SubmissionQueryResult::Pending)
         return fast;
 
-    ISubmissionProbe *local_probe;
-
-    {
-        MutexLock lock(&state_lock);
-        local_probe=probe;
-    }
-
-    if(local_probe==nullptr)
-        return SubmissionQueryResult::Pending;
-
+    ISubmissionProbe *local_probe=nullptr;
     SubmissionRecord snapshot;
+    Fence * slot_fence=nullptr;
 
     {
         MutexLock lock(&state_lock);
+
+        local_probe=probe;
 
         SubmissionRing *ring=FindRing(token.queue_instance);
 
         if(ring==nullptr)
             return SubmissionQueryResult::Invalid;
+
+        if(token.fence_index>=ring->fence_count)
+            return SubmissionQueryResult::Invalid;
+
+        if(ring->fences!=nullptr)
+            slot_fence=ring->fences[token.fence_index];
 
         bool found=false;
 
@@ -774,28 +843,141 @@ SubmissionQueryResult SubmissionTracker::WaitToken(const GpuSubmissionToken &tok
             return SubmissionQueryResult::Invalid;
     }
 
-    const SubmissionQueryResult backend=local_probe->Wait(snapshot,timeout_ns);
-
-    if(backend==SubmissionQueryResult::Complete)
+    if(local_probe==nullptr)
     {
-        MutexLock lock(&state_lock);
+        // 无外部探针 ⇒ 用移交的 fence 环做有限等待（仍在锁外调用 Vk）。
+        if(slot_fence==nullptr)
+            return SubmissionQueryResult::Pending;
 
-        SubmissionRing *ring=FindRing(token.queue_instance);
+        const VkResult status=slot_fence->Wait(timeout_ns);
 
-        if(ring!=nullptr)
+        if(status==VK_TIMEOUT||status==VK_NOT_READY)
+            return SubmissionQueryResult::Pending;
+
+        if(status==VK_ERROR_DEVICE_LOST)
         {
-            for(int i=ring->records.GetCount()-1;i>=ring->head;--i)
+            MutexLock lock(&state_lock);
+
+            SubmissionRing *ring=FindRing(token.queue_instance);
+
+            if(ring!=nullptr)
+                ring->device_lost=true;
+
+            return SubmissionQueryResult::DeviceLost;
+        }
+
+        if(status!=VK_SUCCESS)
+        {
+            GLogError(u8"提交环 %llu 槽位 %u 的 fence 等待失败 res=%d",
+                     (unsigned long long)token.queue_instance,(unsigned)token.fence_index,
+                     static_cast<int>(status));
+            return SubmissionQueryResult::Error;
+        }
+
+        // fence 已信号 ⇒ 固化完成事实（槽位复用前必然等待过旧信号，判定单向且幂等）。
+        {
+            MutexLock lock(&state_lock);
+
+            SubmissionRing *ring=FindRing(token.queue_instance);
+
+            if(ring!=nullptr)
             {
-                if(ring->records[i].token.submit_serial==token.submit_serial)
+                for(int i=ring->records.GetCount()-1;i>=ring->head;--i)
                 {
-                    ring->records[i].state=SubmissionRecordState::Complete;
-                    return SubmissionQueryResult::Complete;
+                    if(ring->records[i].token.submit_serial==token.submit_serial)
+                    {
+                        ring->records[i].state=SubmissionRecordState::Complete;
+                        break;
+                    }
                 }
             }
         }
+
+        return SubmissionQueryResult::Complete;
+    }
+    else
+    {
+        const SubmissionQueryResult backend=local_probe->Wait(snapshot,timeout_ns);
+
+        if(backend==SubmissionQueryResult::Complete)
+        {
+            MutexLock lock(&state_lock);
+
+            SubmissionRing *ring=FindRing(token.queue_instance);
+
+            if(ring!=nullptr)
+            {
+                for(int i=ring->records.GetCount()-1;i>=ring->head;--i)
+                {
+                    if(ring->records[i].token.submit_serial==token.submit_serial)
+                    {
+                        ring->records[i].state=SubmissionRecordState::Complete;
+                        return SubmissionQueryResult::Complete;
+                    }
+                }
+            }
+        }
+
+        return backend;
     }
 
-    return backend;
+    return SubmissionQueryResult::Pending;
+}
+
+SubmissionQueryResult SubmissionTracker::WaitSlot(const uint64_t ring_id,const uint32_t slot,
+                                                 const uint64_t timeout_ns) const
+{
+    GpuSubmissionToken newest;
+
+    {
+        MutexLock lock(&state_lock);
+
+        if(closed)
+            return SubmissionQueryResult::Error;
+
+        const SubmissionRing *ring=FindRing(ring_id);
+
+        if(ring==nullptr)
+            return SubmissionQueryResult::Invalid;
+
+        if(slot>=ring->fence_count)
+            return SubmissionQueryResult::Invalid;
+
+        // 该槽位最近的记录：无记录 = 槽位上没有在飞提交（等价于既有的「未提交即视为完成」）。
+        for(int i=ring->records.GetCount()-1;i>=ring->head;--i)
+        {
+            const SubmissionRecord &rec=ring->records[i];
+
+            if(rec.token.fence_index!=slot)
+                continue;
+
+            if(rec.state==SubmissionRecordState::Abandoned)
+                continue;
+
+            if(rec.state==SubmissionRecordState::Reserved)
+                return SubmissionQueryResult::Error;
+
+            newest=rec.token;
+            break;
+        }
+    }
+
+    if(not newest.IsValid())
+        return SubmissionQueryResult::Complete;
+
+    return WaitToken(newest,timeout_ns);
+}
+
+Fence * SubmissionTracker::GetRingFence(const uint64_t ring_id,const uint32_t slot) const
+{
+    MutexLock lock(&state_lock);
+
+    const SubmissionRing *ring=FindRing(ring_id);
+
+    if(ring==nullptr || ring->fences==nullptr || slot>=ring->fence_count)
+        return nullptr;
+
+    return ring->fences[slot];
 }
 
 uint64_t SubmissionTracker::GetSubmitCount(const uint64_t ring_id) const
