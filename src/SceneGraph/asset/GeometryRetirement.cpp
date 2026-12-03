@@ -37,6 +37,35 @@ bool GeometryRetireRecord::PoolGenerationMismatch(const GlobalSSBOBufferRegistry
     return owner_generation != current->GetInstanceGeneration();
 }
 
+GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record)
+{
+    // ①~④ 已走完 ⇒ 剩下的只有销毁 CPU 侧对象，不需要任何 GPU 静默证据。
+    // 闸门只管「还有没有东西要还」，不能把收尾也拦死，否则记录永远出不了表。
+    if (!record.HoldsPoolResources())   return GeometryRetireGate::Ready;
+
+    // 从没占用过任何全局行（未注册就移交、或注册中途回滚留下的空快照）⇒ ①~④ 全是空转，
+    // 同样不需要证据。少了这一条，空载荷记录会因为「没有池」被永久挂住，把 R4-b 的
+    // 「什么都没持有 ⇒ 一次推进到底」语义也一起锁死。
+    if (!record.payload.HasPoolResources()) return GeometryRetireGate::Ready;
+
+    if (nullptr == record.pool)         return GeometryRetireGate::PoolMissing;
+    if (record.PoolGenerationMismatch(record.pool)) return GeometryRetireGate::PoolStale;
+    if (!record.pool->IsGPURetireOpen())return GeometryRetireGate::PoolRetireClosed;
+
+    return GeometryRetireGate::Ready;
+}
+
+const char * GeometryRetireGateName(GeometryRetireGate gate)
+{
+    switch (gate)
+    {
+    case GeometryRetireGate::Ready:            return "ready";
+    case GeometryRetireGate::PoolMissing:      return "pool_missing";
+    case GeometryRetireGate::PoolRetireClosed: return "pool_retire_closed";
+    default:                                   return "pool_stale";
+    }
+}
+
 // 单段归还：幂等 + 「没有这一段」视作已完成。
 // 置位规则：只有池真的返回 true（归还已受理，闸门关闭时=转 pin）才置位；
 // 失败则保持原位，下一轮重试时已成功段不会重复归还。
@@ -217,8 +246,21 @@ bool GeometryRetireFinish(GeometryRetireRecord &record)
     return true;
 }
 
-bool GeometryRetireAdvance(GeometryRetireRecord &record)
+bool GeometryRetireAdvance(GeometryRetireRecord &record,GeometryRetireGate *out_gate)
 {
+    ++record.pump_attempts;
+
+    const GeometryRetireGate gate = GeometryRetireProbeGate(record);
+
+    record.last_gate = static_cast<uint8_t>(gate);
+
+    if (nullptr != out_gate)
+        *out_gate = gate;
+
+    // ⓪不过 ⇒ 一个字节都不归还。行号可能属于上一个注册表实例，写下去比泄漏严重得多。
+    if (GeometryRetireGate::Ready != gate)
+        return false;
+
     const uint32_t before = record.released_bits;
 
     // 严格按 ①→②③→④→⑤⑥ 推进：任一步失败就停下，不做跳步。

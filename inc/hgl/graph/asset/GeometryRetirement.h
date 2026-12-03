@@ -20,7 +20,12 @@
  *
  * 归还顺序（与 `~Geometry()` 的既有口径一致，只是可以停在任意一步）：
  *
- * ① 基行清零 → ② Cluster 六段 → ③ Meshlet 四段 → ④ MeshDrawParams ID → ⑤ 销毁 Geometry → ⑥ 销毁句柄
+ * ⓪ 证据闸门 → ① 基行清零 → ② Cluster 六段 → ③ Meshlet 四段 → ④ MeshDrawParams ID → ⑤ 销毁 Geometry → ⑥ 销毁句柄
+ *
+ * ⓪ 是 R4-c 加的：①~④ 都是**按行号写池**的动作，行号只有在「同一个注册表实例、且已证明
+ * GPU 不再引用」的前提下才还有意义。证据不足时必须整条记录原样停下 —— 一个字节都不归还。
+ * 否则注册表换代后（设备重建 / pool `Release()`），旧记录会拿旧行号去清零新实例的行，
+ * 那是比泄漏严重得多的破坏。
  *
  * ①失败时**不归还任何 range / ID**：基行还指向这些段，行号被复用后生成内核会读到脏基址。
  * ②③的顺序可以互换（同属「段」层），但都必须在④之前 —— ID 一还，行号随时可能被新几何体占用。
@@ -89,6 +94,21 @@ enum class GeometryRetireStage : uint8_t
     Complete    = 4,    ///<⑤⑥完成，记录可出表
 };//GeometryRetireStage
 
+/**
+ * ⓪ 证据闸门的结论（R4-c）。
+ *
+ * 口径与 `GlobalSSBOBufferRegistry::CollectRetiredRowPools(completed_epoch)` 一致：
+ * **没有证明静默就什么都不回收**。区别在于这里要证明的是「行号还能不能被安全写」，
+ * 所以除闸门位外还要核对注册表的实例代。
+ */
+enum class GeometryRetireGate : uint8_t
+{
+    Ready            = 0,    ///<证据齐备（或本就无池资源要归还），允许推进 ①~④
+    PoolMissing      = 1,    ///<持有行号却没有注册表 ⇒ 无从归还，永久挂住（leak_and_report）
+    PoolRetireClosed = 2,    ///<注册表退休位未开 ⇒ 此刻没有静默证据，下一轮再看
+    PoolStale        = 3,    ///<注册表已换代 ⇒ 行号属于上一个实例，绝不能再写，永久挂住
+};//GeometryRetireGate
+
 /// 退休记录（POD）。见文件头注释。
 struct GeometryRetireRecord
 {
@@ -98,6 +118,12 @@ struct GeometryRetireRecord
     uint64_t                   owner_generation= 0;         ///<移交时记录的注册表代(防跨代归还)
     GeometryRetirePayload      payload;                     ///<归还清单
     uint32_t                   released_bits   = RB_NONE;   ///<进度位
+
+    /// 最近一次泵 ⓪ 的结论（`GeometryRetireGate`）。只用于诊断与记账，不参与进度判定。
+    uint8_t                    last_gate       = 0;
+
+    /// 被泵检查的次数（含证据不足的空转）。用于证明「泵在跑但确实没归还任何东西」。
+    uint32_t                   pump_attempts   = 0;
 
     /// 默认构造 = 一条空记录（`ValueArray::Resize` 等按值填充路径需要）。
     GeometryRetireRecord() = default;
@@ -116,14 +142,28 @@ struct GeometryRetireRecord
 
     GeometryRetireStage StageOf()const;
 
+    /// 最近一次泵 ⓪ 的结论。首次推进前为 `Ready`（还没查过，按「未阻塞」处理）。
+    GeometryRetireGate LastGate()const{return static_cast<GeometryRetireGate>(last_gate);}
+
     /// 注册表是否已被释放/重建过（代不一致）。为真 ⇒ 禁止按 payload 归还，只能停步报告。
     bool    PoolGenerationMismatch(const GlobalSSBOBufferRegistry *current)const;
 };//GeometryRetireRecord
 
 /* ── 分步归还：每步只做一件事，成功才置位，可任意次重试 ───────────────────────
- * 三个函数都不做「GPU 是否还在读」的判断 —— 那是调用方（退休泵）在推进阶段之前
- * 必须自己拿到的证据。这里的函数只回答「既然证据已经有了，怎么把归还做对」。
+ * 除 `ProbeGate` 外，下面的函数都不做「GPU 是否还在读」的判断 —— 那是调用方（退休泵）
+ * 在推进阶段之前必须先拿到的证据。这里的函数只回答「既然证据已经有了，怎么把归还做对」。
  */
+
+/**
+ * ⓪ 证据查询：不写任何东西，只回答「现在能不能按 payload 归还」。
+ *
+ * 三条判据按「越靠前越永久」排序：注册表缺失/换代是**不可恢复**的（只能挂住并计入残留），
+ * 退休位未开是**可恢复**的（下一轮或关闭静默点再看）。
+ */
+GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record);
+
+/// 闸门结论的短名（日志/断言用，不进入记录）
+const char * GeometryRetireGateName(GeometryRetireGate gate);
 
 /// ① 基行清零。payload 无 ID 时视为已完成。失败 ⇒ 不置位（后续步骤必须停步）。
 bool GeometryRetireClearBaseRow(GeometryRetireRecord &record);
@@ -138,14 +178,30 @@ bool GeometryRetireReleaseID(GeometryRetireRecord &record);
 /// ⑤⑥ 销毁 Geometry 与句柄。前置条件：池资源已全部归还（否则对象析构会把未归还的段再还一次）。
 bool GeometryRetireFinish(GeometryRetireRecord &record);
 
-/// 按当前闸门允许的范围，把一条记录尽量往后推（①→④）。返回本轮是否有任何推进。
-/// 只做「已成功步骤之后」的下一步，遇到第一步失败即停（不做跳步，避免部分归还不可描述）。
-bool GeometryRetireAdvance(GeometryRetireRecord &record);
+/**
+ * @brief 证据闸门放行时，把一条记录尽量往后推（⓪→①→②③→④→⑤⑥）。
+ *
+ * ⓪不通过 ⇒ 整条记录原样留下（不置任何位、不写池、不删对象），只做记账：
+ * 递增 `pump_attempts` 并把结论写进 `last_gate`。
+ * ⓪通过后按 ①→④ 严格推进，遇到第一步失败即停（不跳步，避免部分归还不可描述）。
+ *
+ * @param out_gate 非空时回填本轮 ⓪ 的结论，便于调用方按原因分桶记账
+ * @return 本轮是否有任何推进（`released_bits` 变了，或记录已走完）
+ */
+bool GeometryRetireAdvance(GeometryRetireRecord &record,GeometryRetireGate *out_gate=nullptr);
 
 /// 记录是否已经可以出表（⑤⑥完成）
 inline bool GeometryRetireIsComplete(const GeometryRetireRecord &record)
 {
     return record.HasBit(RB_ALL);
+}
+
+/// 记录是否因 ⓪ 而永久挂住（注册表缺失/换代）。挂住的记录不会再被泵推进，只能计入残留。
+inline bool GeometryRetireIsPermanentlyPinned(const GeometryRetireRecord &record)
+{
+    const GeometryRetireGate gate = record.LastGate();
+
+    return GeometryRetireGate::PoolMissing == gate || GeometryRetireGate::PoolStale == gate;
 }
 
 }//namespace hgl::graph

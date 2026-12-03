@@ -1,6 +1,7 @@
 ﻿/**
  * TestGeometryRetirement —— `Geometry` 生命周期状态机的**单向性**（批次 R4-a）
- *                              + 退休记录的分步归还与所有权移交（批次 R4-b）。
+ *                              + 退休记录的分步归还与所有权移交（批次 R4-b）
+ *                              + ⓪ 证据闸门与残留记账（批次 R4-c）。
  *
  * ── 被钉死的行为 ────────────────────────────────────────────────────────────
  *
@@ -25,6 +26,8 @@
  * | 4 | `Closing`/`Retired` 期间拒绝重新 `Active` | 已受理退休的对象重新变成 GPU 可见引用 |
  * | 5 | `Closing → Retired`，且 `Retired` 幂等 | 泵的重试无法安全重入 |
  * | 6 | 状态转换不触碰池（空池对象可全程走通） | 状态机依赖它本要证明的前提 |
+ * | 7 | 任何一次池写操作之前必须先过 ⓪ 证据闸门；拿不到证据 ⇒ 零归还、原样挂住、但仍记账 | 凭「假设已静默」直接 `FreeRange`，GPU 还在读就归还并复用行号 |
+ * | 8 | 已无池动作的记录不受闸门影响；封缄只抹指针不删对象 | 闸门把收尾也拦死，记录永远出不了表；或封缄时越权删对象造成双重释放 |
  *
  * 不需要真实 `VkDevice`：`Geometry` 的构造/析构对空 `GeometryData`、空池都是空操作
  * （`~Geometry()` 的整段归还由 `mesh_draw_params_pool` 非空守卫），
@@ -35,6 +38,7 @@
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/GeometryRetirement.h>
 #include <hgl/graph/geo/VKGeometry.h>
+#include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -58,6 +62,10 @@ namespace
     using hgl::graph::GeometryRetireFinish;
     using hgl::graph::GeometryRetireAdvance;
     using hgl::graph::GeometryRetireIsComplete;
+    using hgl::graph::GeometryRetireGate;
+    using hgl::graph::GeometryRetireProbeGate;
+    using hgl::graph::GeometryRetireGateName;
+    using hgl::graph::GeometryRetireIsPermanentlyPinned;
 
     // 进度位（`GeometryRetireBit` 的枚举项，用 using 引入以便按名字断言）
     using hgl::graph::RB_NONE;
@@ -265,6 +273,61 @@ namespace
 
     int CountedAsset::live = 0;
 
+    /* ── C 层源码契约工具（与 TestGlobalSSBORowRange 同一口径）───────────────
+     * 只有接上真注册表才能观察的判据与顺序，退化成「源码里必须这样写」的断言。
+     */
+
+    bool ReadSource(const OSString &path,AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream fis(path);
+
+        if(!fis || fis->GetSize()<=0)
+            return(false);
+
+        char  chunk[4096];
+        int64 got;
+
+        while((got = fis->Read(chunk,static_cast<int64>(sizeof(chunk))))>0)
+            out_text.Strcat(chunk,static_cast<int>(got));
+
+        return(true);
+    }
+
+    bool ContainsToken(const AnsiString &src,const char *needle)
+    {
+        return strstr(src.c_str(),needle)!=nullptr;
+    }
+
+    /// 在 [begin_needle, end_needle) 这段源码里找 needle
+    bool SegmentContains(const AnsiString &src,const char *begin_needle,
+                         const char *end_needle,const char *needle)
+    {
+        const char *begin = strstr(src.c_str(),begin_needle);
+
+        if(!begin)
+            return(false);
+
+        const char *end = strstr(begin,end_needle);
+
+        if(!end)
+            return(false);
+
+        const AnsiString segment(begin,static_cast<int>(end - begin));
+
+        return strstr(segment.c_str(),needle)!=nullptr;
+    }
+
+    /// src 中 first 必须出现在 second 之前（钉住调用顺序契约）
+    bool OrderedBefore(const AnsiString &src,const char *first,const char *second)
+    {
+        const char *a = strstr(src.c_str(),first);
+
+        if(!a)
+            return(false);
+
+        return strstr(a,second)!=nullptr;
+    }
+
     // 7：Active 的移交 = 快照 + 交空 + 转 Closing，且**只能做一次**。
     void TestDetachPayloadSnapshotIsOneShot()
     {
@@ -345,7 +408,9 @@ namespace
         Check(!GeometryRetireFinish(pinned),"池资源未清 ⇒ 对象不许销毁");
         Check(!GeometryRetireAdvance(pinned),"重试同样停步（可安全重入）");
 
-        // 9-c 只有 Cluster 段（行号 0）：① 空转成功，② 因无池失败 ⇒ 停在 BaseCleared。
+        // 9-c 只有 Cluster 段（行号 0）：真正持有的段无池可还 ⇒ 停在 ① 之后。
+        //     R4-c 起，`Advance` 会先被 ⓪ 拦下（有段要还却没有注册表），所以这一支改为
+        //     直接调用分步函数来钉「顺序 + 幂等」，闸门本身另有 13/14/15 号用例。
         GeometryRetirePayload ranges;
 
         ranges.cluster_meta_offset = 16u;
@@ -354,8 +419,16 @@ namespace
 
         GeometryRetireRecord partial(nullptr,nullptr,nullptr,0u,ranges);
 
-        Check(GeometryRetireAdvance(partial),"①空转即成功 ⇒ 本轮有推进");
+        GeometryRetireGate partial_gate = GeometryRetireGate::Ready;
+
+        Check(GeometryRetireGate::PoolMissing == GeometryRetireProbeGate(partial),
+              "有段待还却没有注册表 ⇒ ⓪ 先拦下");
+        Check(!GeometryRetireAdvance(partial,&partial_gate),"泵不再无凭据地推进");
+        Check(RB_NONE == partial.released_bits,"被闸门拦下 ⇒ 连空转的 ① 也不置位");
+
+        Check(GeometryRetireClearBaseRow(partial),"①空转即成功（从未占用行号）");
         Check(partial.HasBit(RB_BASE_ROW_CLEARED),"基行步骤已置位");
+        Check(!GeometryRetireReleaseRanges(partial),"无池 ⇒ 真正持有的段归还失败");
         Check(partial.HasBit(RB_CLUSTER_GROUP | RB_CLUSTER_MEMBER | RB_CLUSTER_LEAF),"本就没有的段自动记完成");
         Check(!partial.HasBit(RB_CLUSTER_META),"真正持有的段归还失败 ⇒ 不置位");
         Check(!partial.HasBit(RB_GEOMETRY_ID),"段没还完 ⇒ 行号步骤不推进");
@@ -442,7 +515,7 @@ namespace
         Check(nullptr == asset->GetGeometry(),"几何体已移交，句柄不再持有");
         Check(!asset->IsReady(),"不再就绪 ⇒ 收集阶段不可能采到它");
         Check(0 == geo->GetGeometryID(),"移交把行号从对象里抹掉了");
-        Check(1 == registry.GetRetiringCount(),"归还失败 ⇒ 记录留在表里等重试");
+        Check(1 == registry.GetRetiringCount(),"⓪ 证据不足 ⇒ 记录留在表里等重试");
 
         const GeometryRetireRecord &record = registry.GetRetiringRecords()[0];
 
@@ -506,6 +579,203 @@ namespace
         delete geo;                                   //未经记录接管 ⇒ 仍归调用方
         delete asset;
     }
+
+    /* ── R4-c：⓪ 证据闸门 ───────────────────────────────────────────────────
+     * 无设备环境拿不到真的 GlobalSSBOBufferRegistry（私有构造 + friend 只在 GraphModuleManager），
+     * 所以能执行的部分钉在「pool 指针缺失」这一支（真机上注册表被释放/未就绪就是这一支），
+     * 需要活注册表的两支（退休位未开 / 实例代不符）用源码契约钉住判据与调用顺序。
+     */
+
+    // 13：⓪ 证据不足 ⇒ 整条记录原样挂住，不置位、不写池、不删对象，但必须记账。
+    void TestEvidenceGateBlocksPoolMissing()
+    {
+        const int geo_live   = CountedGeometry::live;
+        const int asset_live = CountedAsset::live;
+
+        CountedAsset *asset = new CountedAsset(nullptr);
+        Geometry     *geo   = new CountedGeometry("gate-blocked");
+
+        GeometryRetirePayload payload;
+
+        payload.geometry_id         = 7u;
+        payload.cluster_meta_offset = 11u;
+        payload.cluster_meta_count  = 3u;
+
+        GeometryRetireRecord record(asset,geo,nullptr,0ull,payload);
+
+        Check(record.HoldsPoolResources(),"有行号待还 ⇒ 记录仍持有池资源");
+        Check(GeometryRetireGate::PoolMissing == GeometryRetireProbeGate(record),"无注册表可问 ⇒ 无从证明静默");
+
+        GeometryRetireGate gate = GeometryRetireGate::Ready;
+
+        Check(!GeometryRetireAdvance(record,&gate),"⓪ 不过 ⇒ 本轮没有任何推进");
+        Check(GeometryRetireGate::PoolMissing == gate,"结论回填给调用方分桶记账");
+        Check(record.LastGate() == gate,"结论留在记录里（关闭报告按原因分类）");
+        Check(1u == record.pump_attempts,"空转也计数，否则分不清「没泵」和「泵了但没还」");
+        Check(RB_NONE == record.released_bits,"一个字节都没归还");
+        Check(7u == record.payload.geometry_id && 11u == record.payload.cluster_meta_offset,
+              "清单本身不被改写 ⇒ 证据到位后仍能照原样归还");
+        Check(GeometryRetireIsPermanentlyPinned(record),"注册表缺失不可恢复 ⇒ 只能计入残留");
+        Check(!GeometryRetireIsComplete(record),"没走完就不能出表");
+
+        for(int i=0; i<3; ++i)
+            Check(!GeometryRetireAdvance(record),"反复泵依旧挂住");
+
+        Check(4u == record.pump_attempts && RB_NONE == record.released_bits,
+              "重试既不产生进度也不重复归还");
+        Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
+              "挂住 ⇒ 两个对象一个都没销毁");
+
+        Check(nullptr != GeometryRetireGateName(GeometryRetireGate::Ready),"四种结论都有短名");
+        Check(nullptr != GeometryRetireGateName(GeometryRetireGate::PoolMissing),"缺失有短名");
+        Check(nullptr != GeometryRetireGateName(GeometryRetireGate::PoolRetireClosed),"闸门未开有短名");
+        Check(nullptr != GeometryRetireGateName(GeometryRetireGate::PoolStale),"换代有短名");
+        Check(0 != strcmp(GeometryRetireGateName(GeometryRetireGate::PoolMissing),
+                          GeometryRetireGateName(GeometryRetireGate::PoolRetireClosed)),
+              "不同结论的名字必须不同（日志要能分辨原因）");
+    }
+
+    // 14：⓪ 只管「还有没有东西要还」。已还完的记录不能被闸门卡在表里。
+    void TestEvidenceGateSkipsRecordsWithoutPoolResources()
+    {
+        const int geo_live   = CountedGeometry::live;
+        const int asset_live = CountedAsset::live;
+
+        CountedAsset *asset = new CountedAsset(nullptr);
+        Geometry     *geo   = new CountedGeometry("gate-drained");
+
+        GeometryRetireRecord record(asset,geo,nullptr,0ull,GeometryRetirePayload());
+
+        record.SetBit(RB_POOL_RELEASED_ALL);
+
+        Check(!record.HoldsPoolResources(),"①~④ 已走完");
+        Check(GeometryRetireStage::PoolDone == record.StageOf(),"阶段应报「只剩对象」");
+        Check(GeometryRetireGate::Ready == GeometryRetireProbeGate(record),
+              "没有池动作要做 ⇒ 不需要静默证据（闸门不能把收尾也拦下来）");
+        Check(!GeometryRetireIsPermanentlyPinned(record),"没被挂住");
+
+        GeometryRetireGate gate = GeometryRetireGate::PoolMissing;
+
+        Check(GeometryRetireAdvance(record,&gate),"⑤⑥ 照常执行");
+        Check(GeometryRetireGate::Ready == gate,"闸门结论同步回填");
+        Check(GeometryRetireIsComplete(record),"走完 ⇒ 下一轮出表");
+        Check(asset_live == CountedAsset::live && geo_live == CountedGeometry::live,"对象按序销毁");
+    }
+
+    // 15：注册器侧记账 —— 挂住的原因、轮次、释放数分别可查；封缄后记录彻底哑掉。
+    void TestRegistryPumpAccountingAndSeal()
+    {
+        GeometryAssetRegistry registry;
+
+        registry.SetGPURetireOpen(true);
+
+        const int geo_live   = CountedGeometry::live;
+        const int asset_live = CountedAsset::live;
+
+        CountedAsset *asset = new CountedAsset(&registry);
+        Geometry     *geo   = new CountedGeometry("pump-pinned");
+
+        geo->SetGeometryID(9u);                       //持有行号但没有注册表 ⇒ ⓪ 必然拦下
+        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(geo->MarkGeometryActive(),"发布过才可退休");
+
+        Check(registry.BeginRetire(asset,"test-pump"),"受理成功");
+
+        const GeometryRetireRecord &record = registry.GetRetiringRecords()[0];
+
+        Check(GeometryRetireGate::PoolMissing == record.LastGate(),
+              "BeginRetire 内的泵也要走 ⓪（不能在受理时偷偷归还）");
+        Check(RB_NONE == record.released_bits,"受理阶段没有归还任何东西");
+
+        const uint32_t attempts0 = record.pump_attempts;
+        const int rounds0    = registry.GetRetirePumpRounds();
+        const int blocked0   = registry.GetRetireBlockPool();
+        const int released0  = registry.GetRetirePumpReleased();
+        const int retire_bl0 = registry.GetRetireBlockRetire();
+        const int step0      = registry.GetRetireBlockStep();
+
+        Check(0 == registry.PumpGeometryRetirement(),"挂住的记录不出表");
+        Check(1 == registry.GetRetiringCount(),"仍是一条记录（没被复制也没被丢掉）");
+        Check(rounds0 + 1 == registry.GetRetirePumpRounds(),"每调一次泵记一轮");
+        Check(blocked0 + 1 == registry.GetRetireBlockPool(),"按「注册表缺失/换代」分桶记账");
+        Check(released0 == registry.GetRetirePumpReleased(),"没有释放就不能报释放");
+        Check(retire_bl0 == registry.GetRetireBlockRetire() && step0 == registry.GetRetireBlockStep(),
+              "⓪ 拦下时不得记成「归还失败」");
+
+        Check(0 == registry.PumpGeometryRetirement(),"第二轮同样挂住");
+        Check(rounds0 + 2 == registry.GetRetirePumpRounds() && blocked0 + 2 == registry.GetRetireBlockPool(),
+              "计数单调递增，且与轮次一致");
+        Check(attempts0 + 2u == registry.GetRetiringRecords()[0].pump_attempts,
+              "记录侧的尝试次数与注册器侧同步");
+        Check(RB_NONE == registry.GetRetiringRecords()[0].released_bits,"两轮下来仍无进度");
+
+        Check(1 == registry.SealOutstandingRetirements("test-seal"),"封缄返回残留条数");
+        Check(nullptr == registry.GetRetiringRecords()[0].pool,
+              "封缄抹掉注册表指针 ⇒ 之后任何路径都碰不到已销毁的注册表");
+        Check(GeometryRetireGate::PoolMissing == registry.GetRetiringRecords()[0].LastGate(),
+              "封缄后结论固定为永久挂住");
+        Check(0 == registry.PumpGeometryRetirement(),"封缄后泵再也推不动（也不会崩溃）");
+        Check(1 == registry.GetRetiringCount(),"记录留在表里随注册器消失 = leak_and_report");
+        Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
+              "封缄绝不销毁对象（销毁需要证据，而证据已被证明拿不到）");
+
+        // 空表封缄必须是静默的：关闭路径每次都调，没残留就不能刷日志。
+        GeometryAssetRegistry clean;
+
+        clean.SetGPURetireOpen(true);
+        Check(0 == clean.SealOutstandingRetirements("test-empty"),"空表 ⇒ 封缄返回 0");
+        Check(0 == clean.PumpGeometryRetirement(),"空表 ⇒ 泵返回 0");
+        Check(0 == clean.GetRetiringCount(),"干净注册器不该凭空冒记录");
+    }
+
+    // 16：源码契约（无设备环境的 C 层）—— 钉住 ⓪ 的判据与「先推平再收行」的顺序。
+    void TestRetirementGateSourceContract()
+    {
+        AnsiString retire_src, registry_src, ctx_src;
+
+        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryRetirement.cpp"),retire_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),registry_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src))
+        {
+            Check(false,"三个源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(ContainsToken(retire_src,"if (!record.HoldsPoolResources())   return GeometryRetireGate::Ready;"),
+              "⓪ 的第一条判据必须是「没有池资源就放行」，否则收尾会被自己的闸门锁死");
+        Check(ContainsToken(retire_src,"if (!record.payload.HasPoolResources()) return GeometryRetireGate::Ready;"),
+              "⓪ 还必须按「内容口径」放行空载荷：HoldsPoolResources() 只说进度，没说过行的记录不该被池判死");
+        Check(OrderedBefore(retire_src,"if (!record.payload.HasPoolResources())",
+                            "return GeometryRetireGate::PoolMissing;"),
+              "内容口径的放行必须排在 PoolMissing 结论之前，否则空载荷又会掉回挂住分支");
+        Check(OrderedBefore(retire_src,"return GeometryRetireGate::PoolMissing;",
+                            "return GeometryRetireGate::PoolStale;"),
+              "注册表缺失/换代要排在可恢复结论之前（越靠前越永久）");
+        Check(ContainsToken(retire_src,"if (!record.pool->IsGPURetireOpen())return GeometryRetireGate::PoolRetireClosed;"),
+              "退休位未开 = 没有静默证据 ⇒ 必须判为可恢复的阻塞，不能当失败");
+        Check(OrderedBefore(retire_src,"const GeometryRetireGate gate = GeometryRetireProbeGate(record);",
+                            "if (!GeometryRetireClearBaseRow(record))"),
+              "⓪ 必须发生在任何一次池写操作之前");
+        Check(SegmentContains(retire_src,"if (GeometryRetireGate::Ready != gate)","const uint32_t before",
+                              "return false;"),
+              "⓪ 不过 ⇒ 直接返回，不得进入①~④");
+
+        Check(OrderedBefore(registry_src,"const bool progressed = GeometryRetireAdvance(record,&gate);",
+                            "if(GeometryRetireIsComplete(record))"),
+              "泵要先推进再判断出表，并按闸门结论分桶记账");
+        Check(ContainsToken(registry_src,"++retire_block_retire;"),"可恢复阻塞单独记账");
+        Check(ContainsToken(registry_src,"++retire_block_pool;"),"永久挂住单独记账");
+        Check(OrderedBefore(registry_src,"PumpGeometryRetirement();","SealOutstandingRetirements("),
+              "Clear 必须先尽力排空，再封缄残留（反了会把还能归还的记录也封死）");
+
+        // 关闭阶段的顺序：先开注册表退休位 → 推平几何记录 → 才回收 pin 住的行。
+        Check(OrderedBefore(ctx_src,"global_ssbo_registry->SetGPURetireOpen(true);",
+                            "geometry_asset_registry_.PumpGeometryRetirement();"),
+              "注册表退休位必须在推记录之前开，否则 ⓪ 会把记录全拦住");
+        Check(OrderedBefore(ctx_src,"geometry_asset_registry_.PumpGeometryRetirement();",
+                            "global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX)"),
+              "几何退休记录必须在收行池之前推平（行号先还，池才收得干净）");
+    }
 }//namespace
 
 int main(int,char **)
@@ -526,6 +796,10 @@ int main(int,char **)
     TestBeginRetireRefusedKeepsOwnership();
     TestBeginRetireHandsOverOwnership();
     TestDetachForRetireLeavesHandleEmpty();
+    TestEvidenceGateBlocksPoolMissing();
+    TestEvidenceGateSkipsRecordsWithoutPoolResources();
+    TestRegistryPumpAccountingAndSeal();
+    TestRetirementGateSourceContract();
 
     if(g_failed==0)
     {

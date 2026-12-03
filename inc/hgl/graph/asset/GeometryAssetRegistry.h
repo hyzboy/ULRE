@@ -49,15 +49,19 @@ namespace hgl::graph
 
         ValueArray<GeometryAsset *> assets;             ///<句柄表(拥有)
 
-        /// 退休记录表(拥有记录,间接拥有待销毁的句柄与 Geometry)。R4-c 起由分步泵消费。
+        /// 退休记录表(拥有记录,间接拥有待销毁的句柄与 Geometry)。由 `PumpGeometryRetirement()` 消费。
         ValueArray<GeometryRetireRecord> retiring;
+
+        // ── 泵的可观测计数（R4-c）。关闭报告只读这些标量，不再新增容器。 ──
+        uint32_t retire_pump_rounds      = 0;   ///<泵被调用的轮次
+        uint32_t retire_pump_released    = 0;   ///<走完并出表的记录数（累计）
+        uint32_t retire_block_retire     = 0;   ///<⓪=PoolRetireClosed 而停步的记录次数（可恢复）
+        uint32_t retire_block_pool       = 0;   ///<⓪=PoolMissing/PoolStale 而停步的记录次数（永久挂住）
+        uint32_t retire_block_step       = 0;   ///<⓪放行但①~④某步失败（记一次）
 
     private:
 
         GeometryAsset * FindByResourceId(const U8String &resource_id)const;
-
-        /// 尽量推进所有退休记录；走完的记录出表。受理与 Clear 都会调用（R4-c 改为按证据分步）。
-        void PumpRetiring();
 
     public:
 
@@ -143,9 +147,7 @@ namespace hgl::graph
         GeometryAsset * FindByUri(const U8String &resource_id)const{return FindByResourceId(resource_id);}
 
         /// 句柄表只读视图（流送系统逐帧扫描待办句柄用）
-        const ValueArray<GeometryAsset *> & GetAssets()const{return assets;}
-
-        /// 尚未就绪且未在途的句柄数（诊断用）
+        const ValueArray<GeometryAsset *> & GetAssets()const{return assets;}        /// 尚未就绪且未在途的句柄数（诊断用）
         int GetPendingCount()const;
 
         /// 已就绪句柄数（诊断用）
@@ -172,11 +174,44 @@ namespace hgl::graph
          */
         bool BeginRetire(GeometryAsset *asset,const char *reason);
 
+        /**
+         * @brief 证据闸门放行的分步泵（R4-c）。尽量推进所有退休记录，走完的出表。
+         *
+         * 每条记录先过 ⓪（注册表存在、实例代一致、退休位已开），不通过就整条原样挂住，
+         * 一个字节都不归还；`BeginRetire` 与 `Clear` 都会调用它。
+         *
+         * @return 本轮出表的记录数
+         */
+        int PumpGeometryRetirement();
+
         /// 退休记录数（诊断/关闭报告用；非 0 表示还有池资源没还完）
         int GetRetiringCount()const{return retiring.GetCount();}
 
-        /// 退休记录只读视图（R4-c 的分步泵与关闭报告用）
+        /// 退休记录只读视图（关闭报告按 `LastGate()` 汇总残留原因）
         const ValueArray<GeometryRetireRecord> & GetRetiringRecords()const{return retiring;}
+
+        int GetRetirePumpRounds()   const{return (int)retire_pump_rounds;}
+        int GetRetirePumpReleased() const{return (int)retire_pump_released;}
+
+        /// 还可恢复的挂住次数（退休位未开）
+        int GetRetireBlockRetire()  const{return (int)retire_block_retire;}
+
+        /// 永久挂住的次数（注册表缺失或已换代）
+        int GetRetireBlockPool()    const{return (int)retire_block_pool;}
+
+        /// ⓪ 放行但归还本身失败的次数
+        int GetRetireBlockStep()    const{return (int)retire_block_step;}
+
+        /**
+         * @brief 封缄仍在表里的退休记录：抹掉记录里的注册表指针并计入残留（O1 = leak_and_report）。
+         *
+         * 这是「retiring 非空 ⇒ 拒绝再碰 pool」的落地点：注册表随模块销毁后，任何路径都不得
+         * 再按旧行号写池。封缄后 ⓪ 恒为 `PoolMissing` ⇒ 记录永久挂住，只由关闭报告说明。
+         *
+         * @param why 仅用于日志（可为空）
+         * @return 被封缄的记录数
+         */
+        int SealOutstandingRetirements(const char *why);
     };//class GeometryAssetRegistry
 
     /**

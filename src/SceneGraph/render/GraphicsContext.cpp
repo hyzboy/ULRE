@@ -501,6 +501,28 @@ namespace hgl::graph
         if (global_ssbo_registry)
         {
             global_ssbo_registry->SetGPURetireOpen(true);
+
+            // R4-c：先把几何退休记录推到底，再回收 pin 住的行。顺序不能反：记录按行号归还，
+            // 归还必须发生在「已证明静默」之后、且注册表仍是移交时那一代；反过来先收行只会让
+            // 记录里的行号继续挂着，最后永远还不掉。
+            // 注册表为空时无段可还，留到 Clear() 里封缄并计入残留。
+            if (geometry_asset_registry_ready_)
+            {
+                geometry_asset_registry_.PumpGeometryRetirement();
+
+                const int stuck = geometry_asset_registry_.GetRetiringCount();
+
+                if (stuck)
+                {
+                    GLogError(u8"[CLOSE] 静默点仍有 %d 条几何退休记录未走完（闸门关闭 %d 次、"
+                              u8"注册表缺失/换代 %d 次、归还失败 %d 次）；注册表销毁前将封缄记录，行号计入残留",
+                              stuck,
+                              geometry_asset_registry_.GetRetireBlockRetire(),
+                              geometry_asset_registry_.GetRetireBlockPool(),
+                              geometry_asset_registry_.GetRetireBlockStep());
+                }
+            }
+
             const uint32_t recycled = global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX);
             const uint32_t refused = global_ssbo_registry->GetRefusedRetirementCount();
             if (recycled || refused)

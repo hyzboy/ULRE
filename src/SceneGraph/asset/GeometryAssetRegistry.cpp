@@ -289,12 +289,19 @@ namespace hgl::graph
             }
         }
 
-        PumpRetiring();
+        PumpGeometryRetirement();
         return(true);
     }
 
-    void GeometryAssetRegistry::PumpRetiring()
+    int GeometryAssetRegistry::PumpGeometryRetirement()
     {
+        if(0 == retiring.GetCount())
+            return(0);
+
+        ++retire_pump_rounds;
+
+        int removed = 0;
+
         // 倒序推进：出表用 DeleteSwap，倒序遍历保证被换到当前位置的元素只是延后一轮，
         // 既不会被跳过，也不会被同轮重复推进。
         for(int i=retiring.GetCount(); i>0; )
@@ -302,12 +309,53 @@ namespace hgl::graph
             --i;
 
             GeometryRetireRecord &record = retiring[i];
+            GeometryRetireGate    gate;
 
-            GeometryRetireAdvance(record);
+            const bool progressed = GeometryRetireAdvance(record,&gate);
+
+            if(GeometryRetireGate::Ready != gate)
+            {   //⓪ 拦下：没有任何归还发生。可恢复/永久分开记账，供关闭报告分辨「等一下就好」和「永远还不掉」。
+                if(GeometryRetireGate::PoolRetireClosed == gate)  ++retire_block_retire;
+                else                                              ++retire_block_pool;
+            }
+            else if(!progressed && !GeometryRetireIsComplete(record))
+            {   //⓪ 放行但①~④某步失败（失败日志在归还函数内已发）
+                ++retire_block_step;
+            }
 
             if(GeometryRetireIsComplete(record))
+            {
                 retiring.DeleteSwap(i);
+                ++removed;
+                ++retire_pump_released;
+            }
         }
+
+        return(removed);
+    }
+
+    int GeometryAssetRegistry::SealOutstandingRetirements(const char *why)
+    {
+        const int count = retiring.GetCount();
+
+        if(0 == count)
+            return(0);
+
+        // 封缄 = 抹掉注册表指针。此后 ⓪ 恒为 PoolMissing ⇒ 再没有任何路径能按旧行号写池，
+        // 注册表可以放心随模块销毁；代价是这些行号计入残留（O1 = leak_and_report）。
+        for(GeometryRetireRecord &record:retiring)
+        {
+            record.pool      = nullptr;
+            record.last_gate = static_cast<uint8_t>(GeometryRetireGate::PoolMissing);
+        }
+
+        GLogError(u8"[GeometryAssetRegistry] %d 条退休记录未走完，已封缄注册表指针并按 leak_and_report "
+                  u8"保留（原因=%s，闸门关闭 %u 次，注册表缺失/换代 %u 次，归还失败 %u 次）",
+                  count,
+                  why ? why : "close",
+                  retire_block_retire,retire_block_pool,retire_block_step);
+
+        return(count);
     }
 
     void GeometryAssetRegistry::Clear()
@@ -323,14 +371,9 @@ namespace hgl::graph
 
         assets.Clear();
 
-        // R4-b：受理过退休的句柄已经不在 `assets` 里，必须单独排空。
-        // 走不完的记录（池已销毁等）原样留在表里随注册器消失：宁可泄漏也不按旧行号归还。
-        PumpRetiring();
-
-        if(retiring.GetCount()>0)
-        {
-            GLogWarning(u8"[GeometryAssetRegistry] 关闭时仍有 %d 条退休记录未走完（按 leak_and_report 保留）",
-                        retiring.GetCount());
-        }
+        // R4-b/R4-c：受理过退休的句柄已经不在 `assets` 里，必须单独排空。
+        // 走不完的记录（注册表已换代等）封缄后原样留在表里随注册器消失：宁可泄漏也不按旧行号归还。
+        PumpGeometryRetirement();
+        SealOutstandingRetirements("GeometryAssetRegistry::Clear");
     }
 }//namespace hgl::graph
