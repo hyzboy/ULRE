@@ -580,6 +580,9 @@ add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
 # 语义不依赖 ULRE_ENABLE_DEBUG_BRIDGE，故不加门控。
 add_ulre_unit_test(TestSubmissionTracker tests/TestSubmissionTracker.cpp LIBS ULRE.Vulkan)
+# 方案 A / R3-A：帧提交事务 + 资源引用租约（§4.2/§4.5）纯 CPU 台架。
+# 与追踪器解耦：不依赖 VkDevice/VkQueue/Fence，全部语义可判定。
+add_ulre_unit_test(TestFrameSubmission tests/TestFrameSubmission.cpp LIBS ULRE.Vulkan)
 # TestSyncShadowContrast 依赖 hgl::graph::BuildSyncContrast，而 SyncShadowContrast.cpp
 # 只在 ULRE_ENABLE_DEBUG_BRIDGE=ON 时才编入 ULRE.Vulkan
 # （src/Vulkan/CMakeLists.txt 的 18.0.1 组在选项关闭时 REMOVE_ITEM）。
@@ -1071,6 +1074,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSubmissionTracker
         PROPERTIES LABELS "ecs;render;synchronization;tracker" TIMEOUT 120)
+
+    add_test(
+        NAME TestFrameSubmission
+        COMMAND TestFrameSubmission
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestFrameSubmission
+        PROPERTIES LABELS "ecs;render;synchronization;submission" TIMEOUT 120)
 
     if(ULRE_ENABLE_DEBUG_BRIDGE)
         add_test(
