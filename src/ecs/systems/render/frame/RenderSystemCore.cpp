@@ -6,6 +6,7 @@
 #include <hgl/graph/render/RenderContext.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/log/Log.h>
 
@@ -20,8 +21,20 @@ RenderSystemCore::RenderSystemCore(ECSContext* ctx)
 }
 
 RenderSystemCore::~RenderSystemCore() {
-    if (gpu_device)
-        gpu_device->WaitIdle();
+    if (gpu_device) {
+        // R3-H 收口：与其它拆卸路径同构，把这次「未经 tracker 的设备级等待」
+        // 纳入 RunRawQueueOp 的 QueueSyncGuard 与 untracked_ops 记账（R3-C 口径），
+        // 失败时留下带可审计原因的错误行，而不是吞掉 VkResult。
+        // 语义不变：仍是析构时的阻塞静默等待；device 已丢失时 vkDeviceWaitIdle
+        // 快速返回 VK_ERROR_DEVICE_LOST（WaitIdleResult 已落设备级丢失位）。
+        auto *tracker = gpu_device->GetSubmissionTracker();
+        const VkResult idle = hgl::graph::RunRawQueueOp(tracker,
+            gpu_device->GetGraphicsQueue(),
+            [this]() { return gpu_device->WaitIdleResult(); });
+        if (idle != VK_SUCCESS)
+            LogWarning("RenderSystemCore: ~RenderSystemCore WaitIdle 未成功 result=%d（设备可能已丢失或已终结）",
+                       static_cast<int>(idle));
+    }
 }
 
 bool RenderSystemCore::Initialize() {
