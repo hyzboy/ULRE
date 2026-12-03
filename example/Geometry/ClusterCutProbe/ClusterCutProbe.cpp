@@ -1,4 +1,4 @@
-﻿// 阶段 C3b-2 探针示例：GPU compute cut 与 CPU 参考 cut 的逐 ID 对拍。
+// 阶段 C3b-2 探针示例：GPU compute cut 与 CPU 参考 cut 的逐 ID 对拍。
 //
 // 为什么是独立示例：本仓库的 GPU 判定全部走「示例 + 自检」，没有创建设备的单测；
 // 探针需要在真实设备上 dispatch 一次 compute 并回读，所以给它一个最小示例外壳。
@@ -24,12 +24,16 @@
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/graph/ssbo/ClusterRows.h>
 #include <hgl/ecs/support/cull/ClusterCutProbe.h>
+#include <hgl/ecs/support/cull/ClusterSelectionSlot.h>
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/ShaderLibrarySource.h>
 #include <hgl/type/StdString.h>
 #include <hgl/type/String.h>
+#include <hgl/type/Smart.h>
 #include <hgl/vk/VKDevice.h>
+#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/VKSemaphore.h>
 
 #include "../../Shared/ExampleAppBase.h"
 
@@ -520,6 +524,12 @@ private:
 
     void RunProbeOnce()
     {
+        if (!RunSubmissionEvidenceCase())
+        {
+            probe_failed_ = true;
+            return;
+        }
+
         const auto &clusters = geometry_->GetClusterData();
 
         // C3-3：work item 由 BuildClusterWorkItem 从真实池偏移生成（含越界自证），不再手填 0
@@ -610,6 +620,10 @@ private:
         if (probe_failed_)
             return;
 
+        RunCameraBoundaryCase();
+        if (probe_failed_)
+            return;
+
         // W7（contract §6.23）：语义阈值矩阵 + terminal/error_used 覆盖 + 远观/贴脸相机两点
         RunThresholdMatrixCase(clusters, work_item);
         if (probe_failed_)
@@ -623,6 +637,443 @@ private:
         printf("[CUTPROBE] PASS（%u 档阈值，GPU 与 CPU 逐 ID 相等且三角形数单调不增）\n",
                static_cast<uint32_t>(sizeof(kThresholdLadder) / sizeof(kThresholdLadder[0])));
         fflush(stdout);
+    }
+
+    bool RunSubmissionEvidenceCase()
+    {
+        auto *device = GetGraphicsContext()->GetDevice();
+        hgl::AutoDelete<DeviceQueue> queue(device->CreateQueue("ClusterCutProbe.Evidence", 2));
+        hgl::AutoDelete<Semaphore> gate(device->CreateTimelineSemaphore("ClusterCutProbe.Evidence.Gate"));
+        if (!queue || !gate)
+        {
+            GLogError(u8"[CUTPROBE] submission evidence: queue or timeline creation failed");
+            return false;
+        }
+
+        const VkCommandBuffer cmd = device->CreateCommandBuffer("ClusterCutProbe.Evidence.Cmd");
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
+        if (cmd == VK_NULL_HANDLE || vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS ||
+            vkEndCommandBuffer(cmd) != VK_SUCCESS)
+        {
+            GLogError(u8"[CUTPROBE] submission evidence: command recording failed");
+            return false;
+        }
+
+        const SemaphoreSubmit wait = SemaphoreSubmit::Wait(gate, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+        bool submitted = true;
+        GpuSubmissionToken tokens[3]{};
+        for (uint64_t serial = 1; serial <= 2; ++serial)
+        {
+            if (!queue->Submit(&cmd, 1, &wait, 1, nullptr, 0, &tokens[serial - 1]) ||
+                !tokens[serial - 1].IsValid())
+            {
+                submitted = false;
+                break;
+            }
+        }
+
+        hgl::ecs::ClusterSelectionSlot selection;
+        hgl::ecs::ClusterSelectionSlot invalid_selection;
+        hgl::ecs::ClusterSelectionSlot diag_selection;
+        hgl::ecs::ClusterSelectionPrepareInput input{};
+        input.candidate_count = 2;
+        input.work_item_capacity = 2;
+        input.max_cluster_count = 4;
+        input.max_group_count = 2;
+        input.params.selected_capacity = 8;
+        input.params.nf_stride = 2;
+        input.params.work_item_count = 2;
+        AnsiString slot_error;
+        const auto bind_slot = [&](hgl::ecs::ClusterSelectionSlot &slot)
+        {
+            return slot.Prepare(input, {4, 2}, slot_error)
+                && slot.MarkRecording(cmd, slot_error)
+                && slot.MarkRecorded(slot_error)
+                && slot.BindSubmission(tokens[0], slot_error);
+        };
+        bool slot_ok = submitted && bind_slot(selection) && bind_slot(invalid_selection)
+            && bind_slot(diag_selection);
+        ssbo::ClusterSelectionHeader header{};
+        header.selected_count = 4;
+        header.work_item_count = 1;
+        header.stage = ssbo::kClusterStageReady;
+        const uint32_t diag[4] = {2, 0, 0, 0};
+        if (slot_ok)
+        {
+            slot_ok = !selection.ApplyFinalize(header, diag, slot_error)
+                && selection.GetState() == hgl::ecs::ClusterSelectionSlotState::Submitted
+                && !selection.TryRetire(*queue, slot_error);
+            invalid_selection.Invalidate("in-flight test");
+            slot_ok = slot_ok && invalid_selection.HasInFlightSubmission()
+                && !invalid_selection.ResetInvalid(slot_error)
+                && !invalid_selection.TryRetire(*queue, slot_error)
+                && invalid_selection.GetSubmissionToken().submit_serial == tokens[0].submit_serial;
+        }
+
+        const bool blocked = submitted && queue->GetSubmitCount() == 2 &&
+            !queue->IsSubmissionComplete(1, 0) && !queue->IsSubmissionComplete(2, 1) &&
+            !queue->IsSubmissionComplete(tokens[0]) &&
+            !queue->IsSubmissionComplete(tokens[1]);
+        VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+        signal.semaphore = static_cast<VkSemaphore>(*gate);
+        signal.value = 1;
+        if (vkSignalSemaphore(device->GetDevice(), &signal) != VK_SUCCESS ||
+            (queue->GetSubmitCount() != 0 && !queue->WaitLastSubmitFence()))
+        {
+            GLogError(u8"[CUTPROBE] submission evidence: completion unproven");
+            queue.Discard();
+            gate.Discard();
+            return false;
+        }
+        if (slot_ok)
+        {
+            slot_ok = selection.TryRetire(*queue, slot_error)
+                && selection.ApplyFinalize(header, diag, slot_error);
+            header.work_item_count = 0;
+            slot_ok = slot_ok && selection.ApplyFinalize(header, diag, slot_error);
+            header.work_item_count = 2;
+            slot_ok = slot_ok && selection.ApplyFinalize(header, diag, slot_error);
+            header.work_item_count = 3;
+            slot_ok = slot_ok && !selection.ApplyFinalize(header, diag, slot_error)
+                && selection.IsInvalid()
+                && selection.ResetInvalid(slot_error);
+            slot_ok = slot_ok && invalid_selection.TryRetire(*queue, slot_error)
+                && invalid_selection.IsInvalid() && !invalid_selection.HasInFlightSubmission()
+                && invalid_selection.ResetInvalid(slot_error)
+                && invalid_selection.Prepare(input, {4, 2}, slot_error);
+            header.work_item_count = 1;
+            const uint32_t bad_diag[4] = {0, 1, 0, 0};
+            slot_ok = slot_ok && diag_selection.TryRetire(*queue, slot_error)
+                && !diag_selection.ApplyFinalize(header, bad_diag, slot_error)
+                && diag_selection.IsInvalid() && diag_selection.ResetInvalid(slot_error);
+            header.overflow_flags = ssbo::kClusterOverflowSelected;
+            slot_ok = slot_ok && bind_slot(diag_selection)
+                && diag_selection.TryRetire(*queue, slot_error)
+                && !diag_selection.ApplyFinalize(header, diag, slot_error)
+                && diag_selection.IsInvalid() && diag_selection.ResetInvalid(slot_error);
+            header.overflow_flags = 0;
+            header.stage = ssbo::kClusterStageVisibleDone;
+            slot_ok = slot_ok && bind_slot(diag_selection)
+                && diag_selection.TryRetire(*queue, slot_error)
+                && !diag_selection.ApplyFinalize(header, diag, slot_error)
+                && diag_selection.IsInvalid() && diag_selection.ResetInvalid(slot_error);
+        }
+        if (!slot_ok)
+        {
+            GLogError(u8"[CUTPROBE] selection slot lifecycle failed: %s", slot_error.c_str());
+            return false;
+        }
+        if (!blocked || !queue->IsSubmissionComplete(1, 0) ||
+            !queue->IsSubmissionComplete(2, 1) ||
+            !queue->IsSubmissionComplete(tokens[0]) || !queue->IsSubmissionComplete(tokens[1]) ||
+            queue->IsSubmissionComplete(1, 1) || queue->IsSubmissionComplete(2, 0))
+        {
+            GLogError(u8"[CUTPROBE] submission evidence: invalid in-flight serial/slot result");
+            return false;
+        }
+        {
+            GpuSubmissionToken bad = tokens[0];
+            bad.queue_instance = 0;
+            const bool bad_queue = queue->IsSubmissionComplete(bad);
+            bad = tokens[0];
+            bad.device_generation++;
+            const bool bad_device = queue->IsSubmissionComplete(bad);
+            bad = tokens[0];
+            bad.fence_index = 1;
+            const bool bad_fence = queue->IsSubmissionComplete(bad);
+            bad = tokens[0];
+            bad.submit_serial = 0;
+            const bool bad_serial = queue->IsSubmissionComplete(bad);
+            if (bad_queue || bad_device || bad_fence || bad_serial)
+            {
+                GLogError(u8"[CUTPROBE] submission evidence: token identity not enforced");
+                return false;
+            }
+        }
+        if (!queue->Submit(&cmd, 1, nullptr, 0, nullptr, 0, &tokens[2]) ||
+            !tokens[2].IsValid())
+        {
+            GLogError(u8"[CUTPROBE] submission evidence: reuse submit failed");
+            return false;
+        }
+        if (!queue->WaitLastSubmitFence())
+        {
+            GLogError(u8"[CUTPROBE] submission evidence: reuse completion unproven");
+            queue.Discard();
+            return false;
+        }
+        if (!queue->IsSubmissionComplete(1, 0) || queue->IsSubmissionComplete(1, 1) ||
+            !queue->IsSubmissionComplete(3, 0) ||
+            queue->IsSubmissionComplete(0, 0) || queue->IsSubmissionComplete(4, 1) ||
+            queue->IsSubmissionComplete(1, 2) ||
+            !queue->WaitSubmissionComplete(tokens[2], 0) ||
+            !queue->WaitSubmissionComplete(tokens[0], 0))
+        {
+            GLogError(u8"[CUTPROBE] submission evidence: invalid recycled fence result");
+            return false;
+        }
+        GLogInfo(u8"[CUTPROBE] submission evidence: two-slot fence reuse + immutable token verified");
+        return true;
+    }
+
+    bool RunStreamLifecycleCase(const hgl::ecs::ClusterWorkItemGenInput &a,
+                                const hgl::ecs::ClusterWorkItemGenInput &b)
+    {
+        auto *device = GetGraphicsContext()->GetDevice();
+        hgl::AutoDelete<DeviceQueue> queue(device->CreateQueue("ClusterCutProbe.StreamLifecycle", 2));
+        hgl::AutoDelete<DeviceQueue> other(device->CreateQueue("ClusterCutProbe.StreamOther", 1));
+        hgl::AutoDelete<Semaphore> gate(device->CreateTimelineSemaphore("ClusterCutProbe.StreamGate"));
+        if (!queue || !other || !gate)
+            return false;
+
+        constexpr uint32_t slots[2] = {5, 6};
+        const hgl::ecs::ClusterWorkItemGenInput *inputs[2] = {&a, &b};
+        VkCommandBuffer cmds[2] = {
+            device->CreateCommandBuffer("ClusterCutProbe.StreamA"),
+            device->CreateCommandBuffer("ClusterCutProbe.StreamB")};
+        bool recording[2] = {false, false};
+        bool submitted[2] = {false, false};
+        bool ok = cmds[0] != VK_NULL_HANDLE && cmds[1] != VK_NULL_HANDLE;
+        const SemaphoreSubmit wait = SemaphoreSubmit::Wait(gate, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+
+        for (int i = 0; i < 2 && ok; ++i)
+        {
+            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            ok = gen_.StreamPrepare(slots[i], *inputs[i]) &&
+                 vkBeginCommandBuffer(cmds[i], &begin) == VK_SUCCESS &&
+                 (recording[i] = gen_.StreamRecord(slots[i], cmds[i]));
+            if (!ok)
+                break;
+            if (i == 0)
+                ok = gen_.StreamPrepare(slots[1], b) && !gen_.StreamRecord(slots[1], cmds[0]);
+            ok = ok && !gen_.StreamPrepare(slots[i], *inputs[i]) && !gen_.StreamRelease() &&
+                 (i != 0 || !gen_.StreamSubmit(slots[i], *queue, cmds[1], &wait, 1, nullptr, 0)) &&
+                 vkEndCommandBuffer(cmds[i]) == VK_SUCCESS;
+            if (ok && i == 0)
+            {
+                ok = gen_.StreamCancel(slots[i]);
+                if (ok)
+                {
+                    recording[i] = false;
+                    ok = gen_.StreamPrepare(slots[i], *inputs[i]) &&
+                         vkBeginCommandBuffer(cmds[i], &begin) == VK_SUCCESS &&
+                         (recording[i] = gen_.StreamRecord(slots[i], cmds[i])) &&
+                         vkEndCommandBuffer(cmds[i]) == VK_SUCCESS;
+                }
+            }
+            if (ok)
+            {
+                submitted[i] = gen_.StreamSubmit(slots[i], *queue, cmds[i], &wait, 1, nullptr, 0);
+                ok = submitted[i];
+                if (submitted[i])
+                    recording[i] = false;
+            }
+        }
+        if (ok)
+        {
+            hgl::ecs::ClusterWorkItemGenResult pending;
+            ok = !gen_.StreamPrepare(slots[0], a) && !gen_.StreamRelease() &&
+                 !gen_.StreamReadback(slots[0], pending) &&
+                 !gen_.StreamTryRetire(slots[0], *other) &&
+                 !gen_.StreamTryRetire(slots[0], *queue) &&
+                 !gen_.StreamTryRetire(slots[1], *queue);
+        }
+
+        VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+        signal.semaphore = static_cast<VkSemaphore>(*gate);
+        signal.value = 1;
+        if (vkSignalSemaphore(device->GetDevice(), &signal) != VK_SUCCESS ||
+            (queue->GetSubmitCount() != 0 && !queue->WaitLastSubmitFence()))
+        {
+            GLogError(u8"[CUTPROBE] stream lifecycle: completion unproven");
+            queue.Discard();
+            gate.Discard();
+            return false;
+        }
+        for (int i = 0; i < 2; ++i)
+        {
+            if (recording[i] && !gen_.StreamCancel(slots[i]))
+                ok = false;
+            if (submitted[i] && !gen_.StreamTryRetire(slots[i], *queue))
+                ok = false;
+        }
+        if (ok)
+        {
+            hgl::ecs::ClusterWorkItemGenResult ra, rb;
+            ok = gen_.StreamReadback(slots[0], ra) && gen_.StreamReadback(slots[1], rb) &&
+                 gen_.StreamPrepare(slots[0], a) && gen_.StreamPrepare(slots[1], b) &&
+                 gen_.StreamRelease();
+        }
+        if (!ok)
+        {
+            GLogError(u8"[CUTPROBE] stream lifecycle: guard or retirement failed");
+        }
+        else
+        {
+            GLogInfo(u8"[CUTPROBE] stream lifecycle: two in-flight slots guarded and retired");
+        }
+        return ok;
+    }
+
+    bool RunStreamTimeoutRecoveryCase(const hgl::ecs::ClusterWorkItemGenInput &in)
+    {
+        auto *device = GetGraphicsContext()->GetDevice();
+        hgl::AutoDelete<DeviceQueue> queue(device->CreateQueue("ClusterCutProbe.TimeoutBlocker", 1));
+        hgl::AutoDelete<Semaphore> gate(device->CreateTimelineSemaphore("ClusterCutProbe.TimeoutGate"));
+        if (!queue || !gate)
+            return false;
+
+        const VkCommandBuffer cmd = device->CreateCommandBuffer("ClusterCutProbe.Timeout.Cmd");
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (cmd == VK_NULL_HANDLE || vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS ||
+            vkEndCommandBuffer(cmd) != VK_SUCCESS)
+            return false;
+        const SemaphoreSubmit wait = SemaphoreSubmit::Wait(gate, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+        if (!queue->Submit(&cmd, 1, &wait, 1, nullptr, 0))
+            return false;
+
+        constexpr uint32_t slot = 7;
+        hgl::ecs::ClusterWorkItemGenResult result;
+        const bool rejected = !gen_.StreamRun(slot, in, result);
+        const bool protected_slot = rejected && !gen_.StreamWaitOwned(slot, 0) &&
+                                    !gen_.StreamPrepare(slot, in) && !gen_.StreamRelease();
+        const bool run_rejected = !gen_.Run(in, result);
+        const bool protected_run = run_rejected && !gen_.Run(in, result) && !gen_.RunWaitPending(0);
+
+        VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+        signal.semaphore = static_cast<VkSemaphore>(*gate);
+        signal.value = 1;
+        if (vkSignalSemaphore(device->GetDevice(), &signal) != VK_SUCCESS ||
+            !queue->WaitLastSubmitFence())
+        {
+            GLogError(u8"[CUTPROBE] stream timeout: blocker completion unproven");
+            queue.Discard();
+            gate.Discard();
+            return false;
+        }
+
+        const bool recovered = rejected && gen_.StreamWaitOwned(slot, 5ull * HGL_NANO_SEC_PER_SEC);
+        const bool run_recovered = run_rejected && gen_.RunWaitPending(5ull * HGL_NANO_SEC_PER_SEC);
+        const bool ok = protected_slot && protected_run && recovered && run_recovered &&
+                        gen_.StreamReadback(slot, result) && gen_.StreamPrepare(slot, in) &&
+                        gen_.StreamRelease() && gen_.Run(in, result);
+        if (!ok)
+        {
+            GLogError(u8"[CUTPROBE] stream timeout: recovery failed");
+            return false;
+        }
+        GLogInfo(u8"[CUTPROBE] stream timeout: retained queue recovered after fence");
+        return true;
+    }
+
+    void RunCameraBoundaryCase()
+    {
+        using namespace hgl::graph;
+        ClusterGeometryData dag;
+        dag.metas.Resize(2);
+        dag.bounds.Resize(2);
+        dag.descriptors.Resize(2);
+        dag.groups.Resize(2);
+        dag.members.Resize(2);
+        dag.leaf_ids.Resize(1);
+        for (int i = 0; i < 2; ++i)
+        {
+            dag.metas[i] = {};
+            dag.descriptors[i] = {};
+            dag.groups[i] = {};
+            dag.members[i] = {};
+            dag.metas[i].owner_group = uint32_t(i);
+            dag.metas[i].refined_group = i == 0 ? ~0u : 0u;
+            ssbo::SetClusterDepthFlags(dag.metas[i], uint32_t(i), i == 0 ? ssbo::kClusterFlagLeaf : 0u);
+            dag.descriptors[i].packed_counts = 3u | (uint32_t(i == 0 ? 10 : 1) << 8);
+            dag.groups[i].member_first = uint32_t(i);
+            dag.groups[i].member_count = 1;
+            dag.groups[i].depth = i;
+            dag.members[i].cluster_index = uint32_t(i);
+        }
+        dag.groups[0].error_ext = hgl::math::Vector4f(5.0f, 0, 0, 0);
+        dag.groups[1].error_ext = hgl::math::Vector4f(FLT_MAX, 0, 0, 0);
+        dag.groups[1].flags = ssbo::kClusterGroupFlagTerminal;
+        dag.leaf_ids[0].cluster_index = 0;
+        dag.max_depth = 1;
+
+        ssbo::ClusterWorkItem wi{};
+        wi.cluster_count = 2;
+        wi.group_count = 2;
+        wi.flags = ssbo::kClusterWorkItemFlagHasLod;
+        ClusterCameraParams cam{};
+        cam.forward[2] = -1.0;
+        cam.near_plane = 1.0;
+        cam.proj11 = 1.0;
+        cam.viewport_height = 2.0;
+        cam.pixel_threshold = 1000000.0f;
+        const hgl::ecs::ClusterCutProbePool previous = probe_.GetPoolSource();
+        probe_.SetPoolSource({});
+
+        auto check = [&](const char *name, const uint32_t expected_triangles)
+        {
+            hgl::ecs::ClusterCutProbeResult result;
+            if (!probe_.RunCamera(dag, wi, cam, result, true) || !result.equal
+                || !result.cpu_valid || result.cpu_triangles != expected_triangles
+                || result.gpu_diag_illegal != 0)
+            {
+                GLogError(u8"[CUTPROBE] 相机边界 %s 失败: %s", name,
+                          result.error ? result.error : "结果不符");
+                probe_failed_ = true;
+            }
+        };
+        dag.groups[0].center_radius = hgl::math::Vector4f(0.8f, 0, -1.0f, 0.125f);
+        check("off-axis", 10);
+        dag.groups[0].center_radius.z = -1.125f;
+        check("near-tangent", 10);
+        dag.groups[0].center_radius.z = -1.0625f;
+        check("near-inside", 10);
+        dag.groups[0].center_radius.z = -1.12500011920928955078125f;
+        check("near-rounding-guard", 10);
+        dag.groups[0].center_radius.z = -1.1875f;
+        check("near-outside", 1);
+        cam.forward[0] = -1.0;
+        cam.forward[2] = 0.0;
+        dag.groups[0].center_radius = hgl::math::Vector4f(-1.0f, 0.8f, 0, 0.125f);
+        check("rotated", 10);
+        cam.forward[0] = -0.6;
+        cam.forward[2] = -0.8;
+        dag.groups[0].center_radius = hgl::math::Vector4f(-0.6f, 0.8f, -0.8f, 0.125f);
+        check("rotated-diagonal", 10);
+        cam.forward[0] = 0.0;
+        cam.forward[2] = -1.0;
+        dag.groups[0].center_radius = hgl::math::Vector4f(0, 0, -2.0f, 0);
+        cam.pixel_threshold = 2.5f;
+        check("threshold-equal", 1);
+        cam.pixel_threshold = 2.0f;
+        check("threshold-below", 10);
+        float matrix[16] = { 1, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+        hgl::ecs::ClusterCutProbePool matrix_pool{};
+        matrix_pool.l2w = matrix;
+        matrix_pool.l2w_rows = 1;
+        probe_.SetPoolSource(matrix_pool);
+        cam.ortho = true;
+        cam.pixel_threshold = 15.0f;
+        check("nonuniform-scale", 10);
+        matrix[4] = 4;
+        matrix[5] = 1;
+        cam.pixel_threshold = 20.0f;
+        check("shear", 10);
+        matrix[4] = 0;
+        matrix[0] = -1;
+        cam.pixel_threshold = 8.0f;
+        check("reflection", 10);
+        matrix[0] = 1e20f;
+        matrix[5] = 1e20f;
+        matrix[10] = 1e20f;
+        cam.pixel_threshold = 3e20f;
+        check("large-scale", 10);
+        probe_.SetPoolSource(previous);
+        if (!probe_failed_)
+            GLogInfo(u8"[CUTPROBE] 相机近平面和像素阈值边界通过");
     }
 
     // ── C3-2 相机梯度（contract §4.2f）：GPU 三核（NF→闭包→cut）与 CPU 参考相机 cut 对拍 ──
@@ -670,6 +1121,7 @@ private:
         for (const CameraCase &c : cases)
         {
             ClusterCameraParams cam{};
+            cam.forward[2] = -1.0;
             cam.eye[0] = 0.0;
             cam.eye[1] = 0.0;
             cam.eye[2] = bound * c.dist_factor;
@@ -1158,6 +1610,7 @@ private:
         {
             const CameraPoint &p = pts[k];
             ClusterCameraParams cam{};
+            cam.forward[2] = -1.0;
             cam.eye[0] = 0.0;
             cam.eye[1] = 0.0;
             cam.eye[2] = p.dist;
@@ -1356,6 +1809,7 @@ private:
         }
 
         ClusterCameraParams cam{};
+        cam.forward[2] = -1.0;
         cam.eye[0] = 0.0;
         cam.eye[1] = 0.0;
         cam.eye[2] = cam_dist;
@@ -1376,6 +1830,35 @@ private:
             return;
         }
         cam.pixel_threshold = PickCameraThreshold(px, kRegimeMid);
+        const float initial_threshold = cam.pixel_threshold;
+        bool comparable = false;
+        for (int step = 0; step < 101 && !comparable; ++step)
+        {
+            const int offset = (step + 1) / 2 * ((step & 1) ? 1 : -1);
+            cam.pixel_threshold = initial_threshold * float(1.0 + 0.01 * offset);
+            comparable = true;
+            for (uint32_t i = 0; i < kInstances; ++i)
+            {
+                ClusterCameraParams instance_cam = cam;
+                double instance_matrix[16];
+                for (int j = 0; j < 16; ++j)
+                    instance_matrix[j] = double(l2w[int(kBaseRow + i) * 16 + j]);
+                instance_cam.l2w = instance_matrix;
+                instance_cam.ortho = kOrtho[i];
+                if (ClusterCameraDecisionMargin(clusters, instance_cam)
+                    < hgl::ecs::ClusterCutProbeResult::kMinDecisionMargin)
+                {
+                    comparable = false;
+                    break;
+                }
+            }
+        }
+        if (!comparable)
+        {
+            GLogError(u8"[CUTPROBE] 无法找到逐实例可比的阈值");
+            probe_failed_ = true;
+            return;
+        }
         uint32_t encoded_px = 0;
         if (!EncodeProbePx(cam, encoded_px))
         {
@@ -1746,6 +2229,62 @@ private:
             chain_items.Add(it);
         }
 
+        for (int chain = 0; chain < 2; ++chain)
+        {
+            auto *device = GetGraphicsContext()->GetDevice();
+            hgl::AutoDelete<DeviceQueue> blocker(device->CreateQueue("ClusterCutProbe.CutTimeout", 1));
+            hgl::AutoDelete<Semaphore> gate(device->CreateTimelineSemaphore("ClusterCutProbe.CutTimeoutGate"));
+            const VkCommandBuffer cmd = device->CreateCommandBuffer("ClusterCutProbe.CutTimeout.Cmd");
+            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            if (!blocker || !gate || cmd == VK_NULL_HANDLE ||
+                vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS ||
+                vkEndCommandBuffer(cmd) != VK_SUCCESS)
+            {
+                probe_failed_ = true;
+                return;
+            }
+            const SemaphoreSubmit wait = SemaphoreSubmit::Wait(gate, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+            if (!blocker->Submit(&cmd, 1, &wait, 1, nullptr, 0))
+            {
+                probe_failed_ = true;
+                return;
+            }
+
+            hgl::ecs::ClusterCutProbeBatch timed{};
+            const bool rejected = chain
+                ? !probe_.RunGpuGenChain(gen_, 0, chain_items, cam, kInstances, timed)
+                : !probe_.RunCameraBatch(chain_items, cam, timed);
+            const bool guarded = rejected && probe_.HasPending() &&
+                !probe_.WaitPending(chain ? &gen_ : nullptr, 0) &&
+                !probe_.RunGpuGenChain(gen_, 1, chain_items, cam, kInstances, timed);
+            probe_.Shutdown();
+            const bool retained = probe_.IsReady() && !probe_.Init(GetGraphicsContext());
+
+            VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+            signal.semaphore = static_cast<VkSemaphore>(*gate);
+            signal.value = 1;
+            if (vkSignalSemaphore(device->GetDevice(), &signal) != VK_SUCCESS ||
+                !blocker->WaitLastSubmitFence())
+            {
+                GLogError(u8"[CUTPROBE] cut timeout: blocker completion unproven");
+                blocker.Discard();
+                gate.Discard();
+                probe_failed_ = true;
+                return;
+            }
+            hgl::ecs::ClusterWorkItemGen wrong_gen;
+            const bool wrong_rejected = !chain || !probe_.WaitPending(&wrong_gen, 5ull * HGL_NANO_SEC_PER_SEC);
+            const bool recovered = probe_.WaitPending(chain ? &gen_ : nullptr, 5ull * HGL_NANO_SEC_PER_SEC);
+            if (!guarded || !retained || !wrong_rejected || !recovered || probe_.HasPending())
+            {
+                GLogError(u8"[CUTPROBE] cut timeout: recovery failed chain=%d", chain);
+                probe_failed_ = true;
+                return;
+            }
+            GLogInfo(u8"[CUTPROBE] cut timeout: private resources recovered chain=%d", chain);
+        }
+
         uint32_t per_c[kInstances] = { 0u, 0u, 0u, 0u };
         auto run_chain = [&](const uint32_t cap, const char *tag,
                              hgl::ecs::ClusterCutProbeBatch &b) -> bool
@@ -1892,7 +2431,8 @@ private:
             in_b.capacity = kInstances + 1;
 
             const uint32_t slot_a = 5, slot_b = 6;
-            if (!gen_.StreamRun(slot_a, in_a, ra) || !gen_.StreamRun(slot_b, in_b, rb) ||
+            if (!RunStreamTimeoutRecoveryCase(in_a) || !RunStreamLifecycleCase(in_a, in_b) ||
+                !gen_.StreamRun(slot_a, in_a, ra) || !gen_.StreamRun(slot_b, in_b, rb) ||
                 !gen_.StreamReadback(slot_a, ra2))
             {
                 printf("[CUTPROBE] FAIL slot: 帧槽流跑不通\n");
@@ -1965,6 +2505,7 @@ private:
             for (int o = 0; o < 2; ++o)
             {
                 ClusterCameraParams cam{};
+                cam.forward[2] = -1.0;
                 cam.eye[0] = 0.0;
                 cam.eye[1] = 0.0;
                 cam.eye[2] = bound * factor;

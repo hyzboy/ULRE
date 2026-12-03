@@ -353,6 +353,36 @@ table ClusterWorkItem
   descriptor_first: uint;
 }
 
+// inc/hgl/graph/ssbo/ClusterCutParams.h → ClusterCutParams
+table ClusterCutParams
+{
+  addr_work_item: ulong;
+  addr_meta: ulong;
+  addr_group: ulong;
+  addr_descriptor: ulong;
+  addr_selected: ulong;
+  addr_header: ulong;
+  addr_nf: ulong;
+  addr_diag: ulong;
+  addr_l2w: ulong;
+  addr_wi_count: ulong;
+  threshold_bits: uint;
+  selected_capacity: uint;
+  mode_flags: uint;
+  work_item_count: uint;
+  nf_stride: uint;
+  near_plane_bits: uint;
+  eye_x_bits: uint;
+  eye_y_bits: uint;
+  eye_z_bits: uint;
+  view_scale_bits: uint;
+  l2w_base_row: uint;
+  l2w_capacity: uint;
+  forward_x_bits: uint;
+  forward_y_bits: uint;
+  forward_z_bits: uint;
+}
+
 // inc/hgl/graph/ssbo/ClusterSelectionRows.h → ClusterSelectedRow
 table ClusterSelectedRow
 {

@@ -348,6 +348,7 @@ selected(x) ⇔ groups[owner_group(x)].error > T ∧ (refined_group(x) == none �
 | 字段 | 语义 | 有效性判据（`IsValid`） |
 |---|---|---|
 | `eye[3]` | 世界空间视点 | 三分量有限 |
+| `forward[3]` | 世界空间相机前向（view 的负 Z 轴） | 三分量有限，长度近似 1 |
 | `scale` | 几何局部 → 世界的一致缩放 `s` | 有限且 `> 0` |
 | `proj11` | `projection[1][1]`（判定内部取绝对值，符号不参与） | 有限且 `!= 0` |
 | `viewport_height` | 视口高度（像素） | 有限且 `> 0` |
@@ -363,16 +364,17 @@ thr = pixel_threshold
 terminal(g) := groups[g].flags & kClusterGroupFlagTerminal    // 其 error_ext.x 恒为 FLT_MAX 标记
 terminal(g)                                                 ⇒ nf[g] = 1，跳过距离与数值比较
 error/radius/center 任一分量非有限，或 error/radius < 0 ⇒ 硬错误（整次判定作废，不回退成“保守为真”）
-r_world = radius * s ;  dist = |center * s − eye|
-dist <= r_world + near_plane                            ⇒ nf[g] = 1   // 球内或球跨近裁剪面
+r_world = radius * s ; depth = dot(center_world − eye, normalize(forward))
+guard = 16 * FLT_EPSILON * (1 + |center_world|₁ + |eye|₁ + r_world + near_plane)
+depth − r_world <= near_plane + guard                   ⇒ nf[g] = 1   // 跨近面或在近面之后
 e_world = error * s
-pixel = ortho ? e_world * px : e_world * px / (dist − r_world)
+pixel = ortho ? e_world * px : e_world * px / (depth − r_world)
 nf[g] = pixel > thr
 ```
 
-* 近裁剪守卫写成 `dist <= r_world + near_plane`（等价于 `dist − r_world <= near`），
-  **不是**对分母做 `max(dist−r, near)` 钳位；守卫已经排除 `dist − r_world <= near > 0`，故分母无需钳位。
-  `ClusterLodOracle.h` 注释里的 `max(...)` 写法与其 `.cpp` 实现在此处不同，**以 `.cpp` 为准**。
+* 近裁剪守卫使用视空间深度，径向距离不能表示偏轴球与近裁剪面的相交。guard 为 float
+  计算留出保守余量；误差估算不是严格像素上界。输入前向长度平方允许误差不超过 `1e-4`，
+  判定时归一化。
 * 禁止用 `cluster.bounds.error` 参与选择（§6.2、§4 明确 group 表是 cut 真源），
   禁止把 terminal 的 `FLT_MAX` 洗成有限值（§4 的 `FLT_MAX` 是契约内合法标记）。
 
@@ -586,12 +588,11 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 
 **逐实例 L2W 接入判定式（`mode_flags.bit1`）**
 
-* `ClusterCameraParams::l2w`：**列主序 16 double**，与 `LocalToWorldDataRef.mats` 逐字节同布局。
-  非空 ⇒ 世界球心 = `M·(center,1)`、缩放 = 第 0 列长度 `length(M[0].xyz)`；为空 ⇒ 退回 §4.2e 的统一
-  缩放 `scale`（C3-2 冻结基线，逐位不变）。
-* 与 `topology/meshlet.task` 取同一口径，因此**只支持均匀缩放、无切变**——这是调用前置条件，
-  不是待支持特性（非均匀缩放/剪切覆盖仍留在 C3 的剩余项里）。
-* `IsValid()` 在 `l2w` 非空时额外要求 16 元素全有限且第 0 列长度 > 0。
+* `ClusterCameraParams::l2w` 为列主序 16 double。非空时世界球心为 `M·(center,1)`，误差及半径
+  乘线性 3×3 的 Frobenius 范数并增加 `8 * FLT_EPSILON` 舍入余量；为空使用统一缩放 `scale`。
+* 先以线性部分最大绝对值归一化以避免平方溢出。矩阵必须全有限、最后一行严格为 `(0,0,0,1)`，
+  归一化线性部分的行列式绝对值必须大于 `1e-7`。因此极端病态但可逆的变换也被拒绝；
+  反射、非均匀缩放和剪切可用。无效输入不能发布可靠 cut。
 * 核内寻址 `mats[l2w_base_row + wi.instance_row]`；`instance_row >= l2w_capacity` 或 `addr_l2w == 0`
   属调用非法 ⇒ 计入 `diag[2]` 并**保守置真**（只可能多细化，不会造空洞）。矩阵/球非法同样计入
   `diag[2]` / `diag[1]`。生产期 `l2w_base_row` 与 `l2w_row_capacity` 来自 `ModelExpansionArena`。
@@ -635,7 +636,11 @@ W6 把 §4.2g 的生成核与 §4.2f 的三核**接成一次真实提交**：`ge
 全部录进同一条命令缓冲。接起来之后暴露出两类必须写死口径的问题：**上游容量从哪来**（提交前拿不到
 存活行数）与**在飞帧之间谁写哪块内存**。
 
-**push block 升到 128B（10×u64 + 12×u32，标量布局）——已到上限**
+**历史 W6 push block 为 128B（10×u64 + 12×u32，标量布局）——已到上限**
+
+阶段 C 生产接线开始后，将这一字段集合迁到按批次持有的只读参数缓冲，三核 push
+只传参数缓冲设备地址。缓冲必须在提交完成前保持不变并存活；它不是全局共享资产。
+本节其余 128B 描述记录 W6 历史实测，不能作为新参数通道的当前布局。
 
 新增 `addr_wi_count`（第 10 个 u64，偏移 72）指向发射计数表。完整字段序：
 `addr_work_item, addr_meta, addr_group, addr_descriptor, addr_selected, addr_header, addr_nf,
@@ -644,11 +649,96 @@ work_item_count, nf_stride, near_plane_bits, eye_x_bits, eye_y_bits, eye_z_bits,
 view_scale_bits, l2w_base_row, l2w_capacity`。
 
 * 128B **恰好等于 `maxPushConstantSize` 的规范下限**（Vulkan 只保证 ≥128B）⇒ **零余量**：
-  此后任何新增 push 字段都会在合规下限设备上非法。阶段 D 接生产链路时这批 `addr_*`
-  **必须迁到逐帧 SSBO**（与 `GlobalAddresses` 同族），push 只留阈值/计数级别的标量。
-  这是 D 的前置约束，不是可选项。
-* C++ 侧 `ClusterCutPushConstants` 与 GLSL `ClusterCutPush` 逐字段同序，`static_assert` 钉
-  `sizeof == 128`；探针 `kProbePushBytes = 128` 同步。
+  此后任何新增 push 字段都会在合规下限设备上非法。当前三核已改为以 8B push
+  传入 `ClusterCutParams` 参数缓冲地址；该缓冲按批次持有，不属于 `GlobalAddresses`。
+* W6 的 C++ `ClusterCutPushConstants` 与 GLSL `ClusterCutPush` 曾逐字段同序；
+  当前字段以 `ClusterCutParams` 及 BufferGen 派生 GLSL 为准。
+
+**当前参数与发布边界**
+
+`ClusterCutParams` 保存三核所需的十个地址、原有标量以及相机前向（`forward_x/y/z_bits`）；
+完整布局与字段偏移以 `inc/hgl/graph/ssbo/ClusterCutParams.h` 为唯一真源
+（当前 144B、`alignas(16)`，由 BufferGen 生成 `ClusterCutParamsBufferRef`）。宿主按提交绑定
+16B 对齐地址；探针的缓冲在 fence 完成后才释放；生产世界/视图/帧槽所有权、资源代际和
+GPU finalize 尚未接入。
+
+生产批次必须从待处理转换为有效或无效：所有段成功且计数、容量、诊断和资源身份
+校验通过才发布有效结果；任一失败均作废整批。空候选是有效空结果。该状态必须由
+GPU 消费方检查，不能依赖 CPU 回读来阻止越界或消费部分结果。现有
+`ClusterSelectionHeader` 的 CPU 侧 Ready 语义及探针回读不能冒充生产 finalize。
+
+批次身份由所属世界、视图、帧槽及该槽内批次共同限定；参数缓冲和其指向的可写区
+不得跨在途批次别名。相机及 L2W 取同一帧快照，几何资产地址有效至最后一次提交
+完成。`ClusterWorkItem.cluster_first/group_first/descriptor_first` 是各池绝对
+行，`owner_group/refined_group` 仍是 Geometry-local ID，selected 的
+`descriptor_row` 是绝对行。实际资源 generation、帧槽 fence 与分段结果由后续
+生产接线落实，不能依靠批次身份本身推断这些资源仍然有效。
+
+**C4 生产提交与所有权契约（C4-A 已实现；C4-B/C 未完成，生产接线硬门禁）**
+
+> C4-A 实现落点：`inc/hgl/vk/VKSubmissionToken.h`、`DeviceQueue::Submit(..., GpuSubmissionToken*)`、
+> `Is/WaitSubmissionComplete(token)`、`IRenderTarget::PublishQueueSubmission/GetLastQueueSubmission`。
+> C4-B 契约层落点：`inc/hgl/ecs/support/cull/ClusterSelectionSlot.h`（状态机、容量上界、派发网格、
+> `ApplyFinalize`）。它不拥有 queue/cmd/context/registry/Geometry；三核录制与 `WorldRenderRunner` 接线仍未实现。
+
+C4 解决的是“探针已完成一次 GPU 对拍”到“生产渲染可以长期持有共享资源”的边界，不能通过继续扩展
+`ClusterCutProbe` 的私有队列证明。合同拆为：
+
+1. **提交凭据。** queue submit 成功时必须原子返回/发布 `GpuSubmissionToken`，至少包含 queue instance、
+   device generation、submit serial、fence index 和 submitted flag。token 在 submit 成功瞬间生成，不得在
+   `RenderTarget::Submit()` 返回后重新调用 `GetQueue()` 组装。
+2. **RenderTarget 发布。** `IRenderTarget` 保存最近一次真实 queue-submit token。present 失败、窗口重建或
+   `current_slot` 前进不能改写该成功 token；`LastQueueSubmitStatus == Submitted` 必须与 token 有效同时成立。
+3. **外部提交。** 生产选择器只录制既有 command buffer；不得创建生产 queue、submit 生产 command buffer、
+   reset 生产 command buffer 或删除外部同步对象。探针 private queue 只适用于 probe。
+4. **槽绑定。** 选择槽状态为 `Idle -> Prepared -> Recording -> Recorded -> Submitted -> Complete`；
+   `Submitted` 只能由同一 token 退役。token 未完成时禁止覆盖、扩容和释放该槽候选/计数/NF/selected/params。
+5. **失败语义。** submit 失败、录制失败、overflow、candidate rejected、capacity mismatch 或 GPU diag 非零
+   均使整批 Invalid；不发布部分 selected，不自动重试。空候选是有效空批。
+6. **完成判定。** CPU 回读只能用于诊断。生产 finalize 必须由 GPU 可见状态或提交方在受控时点发布，
+   且消费者必须检查；探针回读 header 的 `Ready` 不能冒充生产同步。
+7. **队列域。** token 只证明其 queue 提交对应的 fence 完成；多 queue 消费者必须各自保存依赖 token，
+   不能用 world serial、swapchain frame index 或另一 queue 的完成代替。
+8. **设备终态。** 有限 timeout 只表示尚未完成或硬错误两种状态；device lost 必须转入不可恢复终态，
+   由上层停止生产、quiesce 或执行一次性销毁，不能继续轮询 token。
+
+`ClusterSelectionSlot` 的 CPU `ApplyFinalize` 只能在 token 退役后的 `Complete` 调用；
+`header.work_item_count` 是实际发射行数，可以小于派发容量，但不得超过容量。生产路径仍须负责将
+GPU 计数正确发布到 header；当前契约层本身不实现该发布。在途批次变为 `Invalid` 时保留 token，
+必须通过原队列 `TryRetire` 后才能 `ResetInvalid`；未提交但已录制的批次须先由命令缓冲所有者丢弃
+相关录制命令。重置不会自动重试。
+
+**Geometry/共享行退休顺序**
+
+当前 Geometry 设备级资源跨世界共享，C4 首版没有运行时单资产卸载能力。生产选择启用期间禁止热替换已发布
+Geometry；正常关闭必须在 `geometry_asset_registry_.Clear()` 之前完成设备 quiesce。若 future hot-unload
+实现，以下动作必须作为一个退休事务：
+
+```text
+停止新 candidate 引用
+    -> 收集所有相关 queue token
+    -> 全部 token Complete
+    -> 清空 ClusterGeometryBaseRow
+    -> 释放 Cluster/Meshlet pool ranges
+    -> 最后释放 MeshDrawParams geometry ID
+```
+
+只延迟 range、立即清 base row 或 ID 不合法。generation 只防止新候选错配，不能保护 GPU 已解出的 BDA，
+也不能替代 token 完成证明。`VK_ERROR_DEVICE_LOST` 可视为设备已不再执行工作并进入一次性清理；其它
+`WaitIdle` 失败必须停止释放共享 registry 并报告错误。
+
+**探针与生产隔离**
+
+以下机制只可作为有限帧 probe，不是生产实现：
+
+- `ClusterWorkItemGen::StreamRun` 自建 queue
+- `owned_queue` / 自有提交的 timeout 保留
+- 探针重置自己的 command buffer
+- 探针 `WaitPending`
+
+生产实现不得依赖这些 API 的所有权语义。C4 放行需同时覆盖 swapchain/offscreen token、真实
+`WorldRenderRunner` command buffer、关闭顺序和有限帧回归；只有 submit 后再次采样 `GetQueue()` 或只跑
+private probe queue 的结果不得标记 C4 通过。
 
 **发射计数门控 `ClusterWorkItemLive()`（三核共用）**
 
@@ -1073,7 +1163,7 @@ oracle[<n>thr] sel<=<n> tri_leaf=<n> tri_lowest=<n> far=<a>/<n> near=<b>/<n> fli
 - `attr=<used>/<total>`、`comp` 记录参与误差度量的属性分量（受 `kMaxComponents = 31` 限制），`note=attr_partial` 表示有属性被跳过。
 - `target` 对应用 `lod_target_triangles` 的验收；`note=leafonly` 表示 DAG 退化单层（LOD 实际不生效），是最需要关注的告警。
 
-DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lod-reduction=0.5 --lod-depth=6`）：
+DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lod-reduction=0.5 --lod-max-depth=6`）：
 
 | thr | levels | clusters | groups | terminal | dropped | tri_lowest=tri_cut | 文件字节 |
 |---|---|---|---|---|---|---|---|
@@ -1086,7 +1176,7 @@ DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lo
 （无 LOD 的 leaf-only 基线 = 573241 字节。`--lod-error` 小于首层跃变误差时 DAG 退化为单层 `note=leafonly`，
 此时 LOD 不生效，属预期的保守行为；参考值：`auto` 模式 `derr=0.5726/2.395`、`err_max=2.39498`、`err_mean=0.985727`。）
 
-其它资产实测（均 `--cluster-lod --lod-depth=6..8 --lod-reduction=0.5 --no-images`，`thr=auto`）：
+其它资产实测（均 `--cluster-lod --lod-max-depth=6..8 --lod-reduction=0.5 --no-images`，`thr=auto`）：
 
 | 资产 | 网格数 | 每网格 levels | `tri_leaf` 合计 | `tri_lowest` 合计 | 最粗层压缩比 | `dil` 合计 | oracle |
 |---|---|---|---|---|---|---|---|

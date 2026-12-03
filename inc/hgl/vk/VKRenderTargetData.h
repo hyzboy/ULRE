@@ -80,8 +80,10 @@ public:
     /// 提交前取下一个车道信号值（signal 用），并记录为本 RT 最近提交值
     uint64_t         NextLaneValue() { lane_value = lane ? lane->NextValue() : 0; return lane_value; }
 
-    /// 提交（等待列表由调用方给出：上传完成、主帧车道等）
-    bool Submit(const SemaphoreSubmit *extra_waits,uint32_t extra_wait_count);
+    /// 提交（等待列表由调用方给出：上传完成、主帧车道等）。
+    /// `out_token` 非空时仅在 queue submit 成功后写入有效凭据。
+    bool Submit(const SemaphoreSubmit *extra_waits,uint32_t extra_wait_count,
+                GpuSubmissionToken *out_token = nullptr);
 
     Texture2D *GetColorTexture(const uint32_t index)
     {

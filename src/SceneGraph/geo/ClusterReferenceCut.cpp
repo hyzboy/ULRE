@@ -42,12 +42,36 @@ namespace
     enum class ClusterCameraEval : uint8_t { Invalid, Terminal, NearForced, Numeric };
 
     /// 局部误差球 → 世界量（contract §4.2g）。
-    /// `camera.l2w` 为空 ⇒ 统一缩放 `camera.scale`（C3-2 口径，逐位与旧实现相同）；
-    /// 非空 ⇒ 该实例的**列主序 mat4**（16 double，与 `LocalToWorldDataRef.mats` 同布局）：
-    ///   世界球心 = M·(c,1)，缩放 = 第 0 基向量长度 `sqrt(m0²+m1²+m2²)`
-    /// 缩放口径取自 `topology/meshlet.task`，因此同样只支持**均匀缩放、无切变**：
-    /// 非均匀缩放时误差球半径/误差的换算在本阶段无定义（§4.2g 前置条件）。
-    /// 返回 false = 矩阵或回落缩放非法（非有限 / 零缩放），调用方按 Invalid 处理。
+    bool ClusterAffineScale(const double *m, double &scale)
+    {
+        for (int k = 0; k < 16; ++k)
+            if (!std::isfinite(m[k]))
+                return false;
+        if (m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0)
+            return false;
+
+        const int indices[] = {0, 1, 2, 4, 5, 6, 8, 9, 10};
+        double largest = 0.0;
+        for (int i = 0; i < 9; ++i)
+            largest = std::fmax(largest, std::fabs(m[indices[i]]));
+        if (!(largest > 0.0))
+            return false;
+
+        double a[9];
+        double sum = 0.0;
+        for (int i = 0; i < 9; ++i)
+        {
+            a[i] = m[indices[i]] / largest;
+            sum += a[i] * a[i];
+        }
+        const double determinant = a[0] * (a[4] * a[8] - a[7] * a[5])
+                                 - a[3] * (a[1] * a[8] - a[7] * a[2])
+                                 + a[6] * (a[1] * a[5] - a[4] * a[2]);
+        scale = largest * std::sqrt(sum) * 1.00000095367431640625;
+        return std::fabs(determinant) > 1e-7 && std::isfinite(scale) && scale > 0.0;
+    }
+
+    /// 列主序仿射变换的 Frobenius 范数是线性变换的保守尺度上界。
     bool ClusterWorldBall(const ClusterCameraParams &camera,
                           double cx, double cy, double cz,
                           double &wx_out, double &wy_out, double &wz_out, double &scale_out)
@@ -61,17 +85,12 @@ namespace
             wy_out = cy * s;
             wz_out = cz * s;
             scale_out = s;
-            return true;
+            return std::isfinite(wx_out) && std::isfinite(wy_out) && std::isfinite(wz_out);
         }
 
         const double *m = camera.l2w;
-        for (int k = 0; k < 16; ++k)
-        {
-            if (!std::isfinite(m[k]))
-                return false;
-        }
-        const double s = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
-        if (!(s > 0.0))
+        double s = 0.0;
+        if (!ClusterAffineScale(m, s))
             return false;
 
         // 列主序：col0 = m[0..3]，col1 = m[4..7]，col2 = m[8..11]，col3 = m[12..15]
@@ -79,7 +98,7 @@ namespace
         wy_out = m[1] * cx + m[5] * cy + m[9] * cz + m[13];
         wz_out = m[2] * cx + m[6] * cy + m[10] * cz + m[14];
         scale_out = s;
-        return true;
+        return std::isfinite(wx_out) && std::isfinite(wy_out) && std::isfinite(wz_out);
     }
 
     /// 单个 group 的相机判定：nf 与 pixel 一起算出，供 `ComputeClusterNeedsFinerCamera`
@@ -121,22 +140,36 @@ namespace
             return ClusterCameraEval::Invalid;
 
         const double r_world = radius * s;
+        const double e_world = err * s;
         const double dx = wx - camera.eye[0];
         const double dy = wy - camera.eye[1];
         const double dz = wz - camera.eye[2];
-        const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const double direction_length = std::sqrt(camera.forward[0] * camera.forward[0]
+                                                + camera.forward[1] * camera.forward[1]
+                                                + camera.forward[2] * camera.forward[2]);
+        const double depth = (dx * camera.forward[0] + dy * camera.forward[1]
+                            + dz * camera.forward[2]) / direction_length;
+        const double guard = 1.9073486328125e-6 * (1.0 + std::fabs(wx) + std::fabs(wy)
+            + std::fabs(wz) + std::fabs(camera.eye[0]) + std::fabs(camera.eye[1])
+            + std::fabs(camera.eye[2]) + r_world + camera.near_plane);
+        const double nearest_depth = depth - r_world;
+        const double near_limit = camera.near_plane + guard;
+        if (!std::isfinite(r_world) || !std::isfinite(e_world)
+            || !std::isfinite(depth) || !std::isfinite(guard)
+            || !std::isfinite(nearest_depth) || !std::isfinite(near_limit))
+            return ClusterCameraEval::Invalid;
 
-        // 球内或球跨近裁剪面：保守要求更细（§4.2e；不等价于对分母钳位）
-        if (dist <= r_world + camera.near_plane)
+        if (nearest_depth <= near_limit)
         {
             nf_out = 1u;
             return ClusterCameraEval::NearForced;
         }
 
-        const double e_world = err * s;
         pixel_out = camera.ortho
             ? e_world * px
-            : e_world * px / (dist - r_world);   // 守卫已保证分母 >= near_plane > 0
+            : e_world * px / nearest_depth;
+        if (!std::isfinite(pixel_out))
+            return ClusterCameraEval::Invalid;
         nf_out = (pixel_out > thr) ? 1u : 0u;
         return ClusterCameraEval::Numeric;
     }
@@ -478,6 +511,12 @@ bool ClusterCameraParams::IsValid() const
 {
     if (!(std::isfinite(eye[0]) && std::isfinite(eye[1]) && std::isfinite(eye[2])))
         return false;
+    if (!(std::isfinite(forward[0]) && std::isfinite(forward[1]) && std::isfinite(forward[2])))
+        return false;
+    const double forward_length_sq = forward[0] * forward[0] + forward[1] * forward[1]
+                                   + forward[2] * forward[2];
+    if (!std::isfinite(forward_length_sq) || std::fabs(forward_length_sq - 1.0) > 1e-4)
+        return false;
     if (!std::isfinite(scale) || scale <= 0.0)
         return false;
     if (!std::isfinite(proj11) || proj11 == 0.0)
@@ -488,16 +527,10 @@ bool ClusterCameraParams::IsValid() const
         return false;
     if (!std::isfinite(double(pixel_threshold)) || pixel_threshold < 0.0f)
         return false;
-    // §4.2g：逐实例矩阵口径下 `scale` 不参与判定，但仍要求调用方给出合法回落值；
-    // 矩阵本身必须全有限且第 0 列非零（缩放 > 0），否则世界误差球无从换算。
     if (l2w != nullptr)
     {
-        for (int k = 0; k < 16; ++k)
-        {
-            if (!std::isfinite(l2w[k]))
-                return false;
-        }
-        if (!(std::sqrt(l2w[0] * l2w[0] + l2w[1] * l2w[1] + l2w[2] * l2w[2]) > 0.0))
+        double bound = 0.0;
+        if (!ClusterAffineScale(l2w, bound))
             return false;
     }
     return true;

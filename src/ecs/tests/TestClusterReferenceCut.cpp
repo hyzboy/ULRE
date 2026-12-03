@@ -85,12 +85,12 @@ namespace
                 metas[c].refined == ~0u ? ssbo::kClusterFlagLeaf : 0u);
         }
 
-        // 误差球：g0 在原点，g1/g2 远在 z=5000（相机侧据此拉开像素误差）
+        // 误差球：g0 在原点，g1/g2 远在 z=-5000（相机朝 -Z）
         struct GroupSpec { float error; float cz; float radius; int32_t depth; uint32_t flags; };
         const GroupSpec specs[3] = {
             { 5.0f, 0.0f,    1.0f, 0, 0u },
-            { 10.0f, 5000.0f, 1.0f, 1, 0u },
-            { FLT_MAX, 5000.0f, 1.0f, 2, ssbo::kClusterGroupFlagTerminal },
+            { 10.0f, -5000.0f, 1.0f, 1, 0u },
+            { FLT_MAX, -5000.0f, 1.0f, 2, ssbo::kClusterGroupFlagTerminal },
         };
         const uint32_t member_first[3] = { 0, 2, 3 };
         const uint32_t member_count[3] = { 2, 1, 1 };
@@ -127,6 +127,7 @@ namespace
                                    const bool ortho = false)
     {
         ClusterCameraParams cam;
+        cam.forward[2] = -1.0;
         cam.eye[0] = 0.0;
         cam.eye[1] = 0.0;
         cam.eye[2] = eye_z;
@@ -397,6 +398,72 @@ int main()
 
     // ── 误差球字段非法：硬报错，不得回退成保守为真 ──
     {
+        ClusterGeometryData dag = MakeDag();
+        ClusterCameraParams cam = MakeCamera(0.0, 1000000.0f);
+        cam.near_plane = 1.0;
+        dag.groups[0].center_radius = hgl::math::Vector4f(0.8f, 0.0f, -1.0f, 0.1f);
+        hgl::ValueArray<uint8_t> nf;
+        AnsiString err;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "偏轴球跨近面必须细化");
+
+        dag.groups[0].center_radius = hgl::math::Vector4f(0.8f, 0.0f, -1.125f, 0.125f);
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "近面相切必须细化");
+        dag.groups[0].center_radius.z = -1.0625f;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "近面内侧必须细化");
+        dag.groups[0].center_radius.z = -1.12500011920928955078125f;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "近面外一浮点单位仍保守细化");
+        dag.groups[0].center_radius.z = -1.1875f;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 0,
+              "近面外侧遵循像素阈值");
+        dag.groups[0].center_radius.z = 1.0f;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "相机后方保守细化");
+
+        cam.forward[0] = -1.0;
+        cam.forward[2] = 0.0;
+        dag.groups[0].center_radius = hgl::math::Vector4f(-1.0f, 0.8f, 0.0f, 0.1f);
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "旋转相机使用旋转后的近平面");
+        cam.forward[0] = -0.6;
+        cam.forward[2] = -0.8;
+        dag.groups[0].center_radius = hgl::math::Vector4f(-0.6f, 0.8f, -0.8f, 0.125f);
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "斜向旋转相机的近平面使用保守余量");
+
+        cam.forward[0] = 0.0;
+        cam.forward[2] = -1.0;
+        cam.proj11 = 2.0;
+        cam.viewport_height = 1.0;
+        cam.pixel_threshold = 2.5f;
+        dag.groups[0].center_radius = hgl::math::Vector4f(0.0f, 0.0f, -2.0f, 0.0f);
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 0,
+              "像素误差等于阈值时不细化");
+        cam.pixel_threshold = 2.499f;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "像素误差超过阈值时细化");
+        cam.pixel_threshold = 3.0f;
+        cam.proj11 = -2.0;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 0,
+              "负投影 Y 与正投影有相同误差");
+        cam.viewport_height = 2.0;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "视口高度增大应提高细化要求");
+        cam.viewport_height = 1.0;
+        cam.proj11 = -4.0;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "更大投影尺度应提高细化要求");
+        cam.ortho = true;
+        cam.pixel_threshold = 4.0f;
+        dag.groups[0].center_radius.z = -100.0f;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "正交误差不随距离衰减");
+    }
+
+    {
         DagOptions opt;
         opt.nan_error = true;
         const ClusterGeometryData dag = MakeDag(opt);
@@ -424,6 +491,74 @@ int main()
         bad.viewport_height = NAN;
         Check(!bad.IsValid(), "viewport_height 非有限时相机无效");
         Check(!BuildClusterCameraCut(MakeDag(), bad, wi, 4, rows4, st).ok, "无效相机必须拒绝");
+        bad = MakeCamera(1.0e6, 1.0f);
+        bad.forward[2] = 0.0;
+        Check(!bad.IsValid(), "零前向方向必须拒绝");
+        bad.forward[2] = NAN;
+        Check(!bad.IsValid(), "非有限前向方向必须拒绝");
+        bad.forward[2] = -2.0;
+        Check(!bad.IsValid(), "非单位前向方向必须拒绝");
+    }
+
+    {
+        ClusterGeometryData dag = MakeDag();
+        dag.groups[0].center_radius = hgl::math::Vector4f(0, 0, 0, 0);
+        ClusterCameraParams cam = MakeCamera(100.0, 8.0f, true);
+        cam.proj11 = 2.0;
+        cam.viewport_height = 1.0;
+        double m[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+        cam.l2w = m;
+        hgl::ValueArray<uint8_t> nf;
+        AnsiString err;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "单位矩阵 Frobenius 上界应大于 8/5");
+        m[0] = -1;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "反射变换应被接受");
+        m[0] = 0; m[1] = 1; m[4] = -1; m[5] = 0;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "旋转矩阵应被接受");
+        m[0] = 1; m[1] = 0; m[4] = 0; m[5] = 3;
+        cam.pixel_threshold = 15.0f;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "非均匀缩放不得只取第一列");
+        m[4] = 4; m[5] = 1;
+        cam.pixel_threshold = 20.0f;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 1,
+              "剪切应使用保守尺度");
+        hgl::ValueArray<double> pixel_errors;
+        Check(CollectClusterCameraPixelErrors(dag, cam, pixel_errors, err)
+              && pixel_errors.GetCount() == 2, "剪切用例应提供像素误差");
+        if (pixel_errors.GetCount() == 2)
+        {
+            const double bound = pixel_errors[0] / 5.0;
+            const double directions[][3] = {
+                {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+                {0.7071067811865475, 0.7071067811865475, 0},
+                {0.5773502691896258, 0.5773502691896258, 0.5773502691896258}
+            };
+            for (const auto &v : directions)
+            {
+                const double x = m[0] * v[0] + m[4] * v[1] + m[8] * v[2];
+                const double y = m[1] * v[0] + m[5] * v[1] + m[9] * v[2];
+                const double z = m[2] * v[0] + m[6] * v[1] + m[10] * v[2];
+                Check(std::sqrt(x * x + y * y + z * z) <= bound,
+                      "剪切后采样向量不得超过 Frobenius 上界");
+            }
+        }
+        m[4] = 0; m[5] = 1; m[12] = 20; m[14] = -50;
+        Check(ComputeClusterNeedsFinerCamera(dag, cam, nf, err) && nf[0] == 0,
+              "平移不能改变正交像素误差");
+        m[0] = 0;
+        Check(!cam.IsValid(), "退化矩阵必须拒绝");
+        m[0] = 1; m[3] = 1;
+        Check(!cam.IsValid(), "非仿射矩阵必须拒绝");
+        m[3] = 0; m[0] = NAN;
+        Check(!cam.IsValid(), "非有限矩阵必须拒绝");
+        m[0] = 1e200; m[5] = 1e200; m[10] = 1e200;
+        Check(cam.IsValid(), "有限的大尺度矩阵不能因平方溢出被误拒绝");
+        m[0] = 1.1e308; m[5] = 1.1e308; m[10] = 1.1e308;
+        Check(!cam.IsValid(), "无法表示的范数必须拒绝");
     }
 
     // ── 合法替代审计的反例：断链（无人接管）必须记空洞与失配 ──

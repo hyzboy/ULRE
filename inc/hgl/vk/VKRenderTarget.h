@@ -13,6 +13,7 @@
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKSyncTrace.h>   // SyncSubmitStatus：R3 队列提交结果的结构化状态
+#include<hgl/vk/VKSubmissionToken.h> // C4-A：不可变 queue-submit 凭据
 //#include<iostream>
 
 namespace hgl::graph{
@@ -129,7 +130,50 @@ protected:
     ///< Submit() 入口复位为 NotSubmitted；队列提交成功/失败路径改写为 Submitted/Failed
     SyncSubmitStatus queue_submit_status = SyncSubmitStatus::Unknown;
 
+    /// C4-A：最近一次**真实 vkQueueSubmit 成功**的凭据。
+    /// 只在提交成功瞬间发布；present 失败、交换链重建、current_slot 前进都不改写。
+    GpuSubmissionToken last_queue_submission{};
+
+    /// Submit() 入口：清空上一轮的 token，状态回到 NotSubmitted。
+    void BeginQueueSubmit()
+    {
+        last_queue_submission.Reset();
+        queue_submit_status = SyncSubmitStatus::NotSubmitted;
+    }
+
+    /// 队列提交成功：token 与 status 必须成对发布。
+    void PublishQueueSubmission(const GpuSubmissionToken &token)
+    {
+        if (token.IsValid())
+        {
+            last_queue_submission = token;
+            queue_submit_status = SyncSubmitStatus::Submitted;
+        }
+        else
+        {
+            last_queue_submission.Reset();
+            queue_submit_status = SyncSubmitStatus::Failed;
+        }
+    }
+
+    /// 未走到提交或提交失败：清空 token，避免与 Submitted 状态不一致。
+    void ClearQueueSubmission(SyncSubmitStatus status)
+    {
+        last_queue_submission.Reset();
+        queue_submit_status = status;
+    }
+
 public:
+
+    /// 最近一次真实 queue submit 的凭据（可能无效 = 尚未成功提交）。
+    const GpuSubmissionToken &GetLastQueueSubmission() const { return last_queue_submission; }
+
+    /// 仅当最近一次队列提交成功且 token 有效时为 true（present 成败不参与）。
+    bool HasValidQueueSubmission() const
+    {
+        return last_queue_submission.IsValid()
+            && queue_submit_status == SyncSubmitStatus::Submitted;
+    }
 
     virtual bool                WaitQueue           ()=0;
     virtual bool                WaitFence           ()=0;

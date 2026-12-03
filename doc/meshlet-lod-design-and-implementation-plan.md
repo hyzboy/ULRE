@@ -25,6 +25,192 @@
 
 默认 `--lod-boundary-check=error` 保留硬门禁；`warn` 可输出可能有裂缝的粗层，**不计入无裂缝验收**。完成标记不得仅依据断言数量、编译成功、球体覆盖冒烟或 `oracle=ok`。已知反例的修复不证明其它退化形态均已覆盖。
 
+### 0.1a 阶段 C 生产接线基线（2026-12-03）
+
+本次基线主仓 `4b9347354`；本机 GLTFConvert 子模块当前为 `7110aa8`，与主仓记录的子模块版本不同，子模块工作区亦有未跟踪内容。以下是接线事实与未通过的门禁，不代表生产选择或绘制已接入：
+
+| 接口 | 当前事实 | 生产接线要求 |
+|---|---|---|
+| 候选 | `entity_gpu_cull.glsl::emit_bucket_instance` 在满足 `blk == 0`、Meshlet 模式等条件时，按 `inst_row`（Late 为 sector 相对行）写工作项；`values[0]` 是已写数量、`values[2]` 是容量，行号不保证按数量压紧 | 不能把前 `count` 行当完整候选；须处理稀疏行、桶及 Early/Late 两条流，证明候选完整与身份去重 |
+| 实例变换 | `ModelExpansionArena` 为 Early、Late 和 Shadow 分别记录变换基行；Late 还有独立工作项流和实例 sector 偏移 | 以实际流的行号口径取 L2W，不能跨流复用同一基行；单独核对未展开实体的 `l2w_out` 引用 |
+| 相机 | `CameraInfo` 有 `view`、`projection`、`znear` 等；探针参考参数已增加显式世界前向 | 生产接线须从同一世界、视图及帧的相机快照提供前向与投影 |
+| 命令调度 | `WorldRenderRunner` 的单阶段及 two-phase 均由 `FramePassScheduler` 装配；后者在 Early/Late 剔除之间插入深度及 HZB 阶段 | 选择 dispatch 必须在 Dynamic Rendering 作用域外录制，依数据实际流向建立屏障；不假设 Early 候选覆盖 Late |
+| 帧槽 | `ClusterCutProbe` 自建队列并等 fence；`ClusterWorkItemGen::StreamPrepare` 可覆写、扩容及释放槽内缓冲 | 生产调用方必须证明对应提交 fence 完成后才重用或释放；逻辑帧槽与目标提交槽不能未经核实直接等同 |
+| 几何寿命 | `Geometry::~Geometry` 经 `ReleaseClusterTables` / `ReleaseRowRange` 和 `ReleaseID` 归还 Cluster 区间及 Geometry 行；此调用链未见与选择提交关联的延迟回收 | 接入前证明或补齐资源代际与在途提交完成后的回收，不能仅在选中行增加 generation 字段 |
+| 范围 | W1–W7 是受控探针与回读对拍；当前 `meshlet.task` 绘制依赖叶 Meshlet 连续区间 | C 阶段仅建立受控生产选择链，默认关闭且不改变现有绘制；D 阶段再切换非连续 selected/visible 消费 |
+
+阶段 C 的错误策略：生成、选择、分段或校验失败时整批标记无效并明确报告，不发布部分 selected，不自动重试或回退。`TestClusterUploadRows`、`TestClusterSelectionAbi`、`TestClusterReferenceCut` 的本机 Release 基线通过；这不替代生产帧接线验收。大模型探针默认资源仍依赖 `res` 内未跟踪资产，最终放行应补可复现资产。
+
+**本轮 C0/C1 参数与契约基线已完成。** 选择三核已将原 128B push 字段迁至 BufferGen 生成的只读 `ClusterCutParams`，push 只传 8B 缓冲地址。`ClusterCutProbe` 使用批次私有参数缓冲并在 fence 完成后释放；原有 40 帧探针、三个 Cluster CPU 回归和 BufferGen 检查通过。生产世界/视图/帧槽所有权、空批、GPU 批次状态与 finalize 尚未实现，分别由本轮 C4–C6 落实，不属于此参数基线的验收范围。
+
+**本轮 C2 相机判据已完成。** CPU、GPU 与离线 oracle 使用显式相机前向和视空间深度；新增偏轴、近平面相切及两侧、斜向旋转、阈值相等、投影尺度与非法方向测试，GPU 边界用例不通过余量筛选。生产相机快照仍待 C5。
+
+**本轮 C3 仿射判据已完成（参考与探针口径）。** 使用带舍入余量的 Frobenius 范数，支持非均匀缩放、剪切和反射；拒绝非有限、非仿射和退化/病态矩阵。CPU 覆盖矩阵采样及极值，GPU 合成用例覆盖非均匀缩放、剪切、反射及大尺度；旧绘制路径未改动。
+
+**C4-A 已通过；C4-B/C 生产接线仍未放行。** `SwapchainRenderTarget::NextFrame` 等待当前提交槽的 fence，而 `Submit` 在 present 后推进 `current_slot`，因此提交后再调用 `GetQueue()` 会得到下一槽而不是刚提交的队列。C4-A 已用不可变 token 取代这条重采样路径；C4-B 的生产录制/WorldRenderRunner 接线与 C4-C 的 Geometry 退休事务仍未完成，验证通过前不接生产选择。
+
+**C4-A 已完成（不可变提交凭据）。** 新增 `GpuSubmissionToken`（queue instance / device generation / submit serial / fence index / submitted），由 `DeviceQueue::Submit()` 在 `vkQueueSubmit2` 成功瞬间写入；失败/参数非法/device lost 不产生有效 token。`IsSubmissionComplete(token)` / `WaitSubmissionComplete(token,timeout)` 对四元身份逐项校验；`IRenderTarget` 保存最近一次真实 queue-submit token，present 失败/交换链重建/`current_slot` 前进不改写。`ClusterWorkItemGen::StreamSubmit/StreamTryRetire` 已改为只认 token，不再在提交后采样 `GetSubmitCount/GetLastSubmittedFenceIndex`。真机探针输出 `submission evidence: two-slot fence reuse + immutable token verified`，并覆盖错 queue/device/fence/serial 的拒绝。仍需在 C4-B 中把该 token 接到生产 `RenderCmdBuffer`。
+
+**C4 探针帧槽进展（未放行生产）。** `ClusterWorkItemGen` 对专用、单次提交的命令缓冲跟踪 Prepare、录制、提交和完成状态：录制或在途时拒绝复用和释放；取消会重置未提交的命令缓冲，退役须核对原队列身份及真实提交 fence，并重置已完成的命令缓冲。`StreamRun` 和独立 `Run` 等待超时时保留自有队列及缓冲，允许之后用有限等待恢复。`ClusterCutProbe` 同样保留超时提交的私有资源，提供 `HasPending` / `WaitPending`；生成链恢复时必须传入原生成器，并以提交队列身份验证槽。实机探针通过 timeline 信号量验证普通批次、生成链以及生成器的超时保护和恢复。此机制不支持生产 RT 的外部提交或跨队列消费者。
+
+**C4-B/C 当前进展。** C4-B 已落地**契约层** `ClusterSelectionSlot`：状态机 `Idle→Prepared→Recording→Recorded→Submitted→Complete/Invalid`、`WorstCaseSelectedCapacity/WorstCaseNfWords`、派发/帧槽/参数一致性校验、`ApplyFinalize`（overflow / diag 非零 / 非 Ready 整批作废）。它不拥有 queue/cmd/context/registry/Geometry，也不会 submit/reset 外部命令缓冲。**仍缺**：三核录制封装、`WorldRenderRunner`/`FramePassScheduler` 接线、GPU 可见 finalize 消费与 C4-B 真机集成测试。C4-C 已在 `GraphicsContext::Shutdown` 加设备 quiesce（成功或 device lost 才回收 Geometry/全局池；其它失败保留共享资源并报错），`RefreshClusterGeometryBaseRow` 写失败现在使注册失败；**仍缺**池区间/基址行/ID 的延迟退休事务、候选 generation 与热卸载拒绝。
+
+**仍未解决的关闭与共享资源门禁：** 探针等待失败后调用方必须保持 GraphicsContext、共享池和原生成器存活，直到显式恢复；`Shutdown` 拒绝关闭不等于能阻止外部上下文销毁，若对象在未恢复时析构，保留资源仍会泄漏。device lost 或重置失败也不能凭超时推断完成。
+
+### 0.1b C4 拆分：提交凭据、生产选择槽与 Geometry 生命周期
+
+**结论。** C4 反复不通过的根因不是单一 fence bug，而是把三种所有权不同的对象塞进了同一个状态机：
+探针自建队列、生产 `RenderTarget` 的外部提交、设备级 Geometry 共享行。三者的所有者、提交点、完成证明和
+销毁顺序都不同，继续在 `ClusterWorkItemGen`/`ClusterCutProbe` 内增加 timeout、reset 或 queue retention
+只能提高探针完整度，不能证明生产帧闭环。
+
+因此 C4 必须拆成三个可独立提交、独立验收的子阶段。依赖关系固定为：
+
+```text
+C4-A 提交凭据 ──┬──> C4-B 生产选择槽
+                └──> C4-C Geometry 关闭/退休语义
+
+C4-A + C4-B + C4-C 全部通过 ──> C5 生产候选/相机/L2W 快照 ──> D 绘制
+```
+
+#### C4 现有失败边界
+
+1. **提交凭据的采样时点不稳定。** `SwapchainRenderTarget::Submit()` 在 queue submit 成功并 present 后推进
+   `current_slot`；返回后再调用 `GetQueue()` 可能拿到下一槽，而不是本次提交槽。当前分别读取
+   queue identity、`submit_count` 和 fence slot 不能形成“本次提交”的原子证据。
+2. **生产命令缓冲不是选择器的对象。** 生产 `VkCommandBuffer` 归 `RenderTarget/RenderSystemCore`，可能同时
+   包含多个 pass 和多个世界资源。`ClusterWorkItemGen` 不得提交、等待、reset 或删除生产 command buffer。
+3. **逻辑帧号不是 GPU 完成域。** `HGL_FRAME_SLOT_TOTAL`、swapchain slot、offscreen RT slot、world frame
+   serial 不是同一概念；单调逻辑帧号不能证明不同 queue 上的共享 Geometry 读取已经完成。
+4. **Geometry 释放必须原子覆盖 ID、base row 和 range。** 当前 `Geometry::~Geometry()` 会归还
+   Meshlet/Cluster range、geometry ID，并清 `ClusterGeometryBaseRow`。只延迟 range 回收而立即清 base row
+   或释放 ID，旧 ID 仍可能在 GPU 路径上被复用；selected 行增加 generation 不能保护已解出的 BDA/range。
+5. **探针恢复不等于生产关闭恢复。** 探针可保留私有 queue/buffer 等有限重试；`Shutdown()` 返回 false
+   不能阻止外部销毁 `GraphicsContext`。device lost、command reset 失败和 queue 销毁必须各有确定终态。
+
+#### C4-A：不可变提交凭据
+
+新增统一值类型 `GpuSubmissionToken`（最终命名可在实现时确认），必须至少包含：
+
+```text
+queue handle + queue instance identity
+device generation
+submit serial
+fence index
+submitted flag
+```
+
+规则固定为：
+
+- token 在 `DeviceQueue::Submit()` 成功返回瞬间由该 queue 原子生成；提交失败、参数非法、device lost
+  均不产生有效 token。
+- `IRenderTarget` 保存本次 queue submit 的 token；`Present()` 失败或交换链重建不得改写已经成功的 queue token。
+- token 必须跨 `current_slot` 前进保持稳定，禁止调用方再次 `GetQueue()` 后自行组合字段。
+- 统一提供 `IsSubmissionComplete(token)` 与有限超时的 `WaitSubmissionComplete(token, timeout)`。
+- queue instance、device generation、serial 与 fence index 的任一不匹配均返回 invalid/false，不猜测完成。
+- device lost 后 token 不能被当作普通 timeout；由关闭路径按终态策略处理。
+
+**C4-A 纯状态测试**：单 fence；双 fence；环槽轮转前/后；错 queue instance；错 device generation；错
+fence；serial 为 0、未来值、过期值；submit 失败；present 失败但 queue submit 成功；swapchain 推进槽后读取
+旧 token；device lost 拒绝新提交。
+
+**C4-A 真机测试**：有限帧两槽 Vulkan 探针，提交后故意推进目标槽，再通过 token 等待已提交槽；不能依赖
+`WaitIdle()` 取得 PASS，也不能只跑自建 probe queue。
+
+#### C4-B：生产选择流只录制、不提交
+
+生产选择流只拥有候选/发射表、计数、NF、selected、selection header、diagnostics、`ClusterCutParams`
+等本次选择缓冲。它**不得**拥有生产 `DeviceQueue`、`VkCommandBuffer`、`GraphicsContext`、global registry
+或 Geometry range/ID。
+
+生产 API 固定按以下阶段拆开：
+
+```text
+Prepare(world, view, slot, candidate snapshot)
+    -> Record(existing RenderCmdBuffer)
+    -> RenderTarget submits the whole frame
+    -> BindSubmission(GpuSubmissionToken)
+    -> TryRetire / next Prepare
+```
+
+状态机固定为：
+
+```text
+Idle -> Prepared -> Recording -> Submitted -> Complete
+               \-> Cancelled -> Idle
+Submitted / Complete 之前不得覆盖、扩容、释放本槽可写缓冲
+```
+
+约束：
+
+- `Prepare` 必须确认前一 token 已 Complete；`Submitted` 未完成时拒绝 Prepare、扩容与释放。
+- `Record` 只向既有 command buffer 发命令和 barrier；禁止 submit/reset 外部 command buffer。
+- 录制失败只允许取消未提交批次；不自动重试，不提交半批。
+- queue submit 失败时整批标记 Failed；已录制命令不视为有效，跨帧状态也不得发布。
+- 空候选是合法空结果。
+- overflow、candidate rejected、非法地址、capacity mismatch、diag 非零均使整批 Invalid。
+- CPU 回读仅用于诊断，不可冒充 GPU finalize；消费者必须检查有效状态。
+- 现有 `StreamSubmit`/`owned_queue`/生产路径 command reset 若不能严格只留在 probe，则必须从生产 API 删除。
+
+首版 C4-B 只接单世界、主视图、单条主提交，默认关闭：
+
+1. 同一帧快照取得候选、CameraInfo 和 L2W，不跨 Early/Late 流复用基行。
+2. 候选不是连续前 `count` 行时，必须先压紧或按真实 sparse map 解析，不能截断。
+3. 在 Dynamic Rendering 外录制 `gen -> NF -> closure -> cut` 及明确 buffer barrier。
+4. 由原 RenderTarget 提交整个 command buffer。
+5. 提交成功后绑定 C4-A token；下一次复用槽前必须证明 Complete。
+
+C4-B 验收前不得接 Early/Late 双流、Shadow、BVH、多世界或 D 的 selected 绘制。
+
+#### C4-C：Geometry 生命周期与关闭顺序
+
+当前 `GeometryAssetRegistry` 是设备级资源且只提供整表 `Clear()`，没有运行时单 Geometry 卸载。为避免发明
+尚未存在的热卸载系统，C4 首版采用保守语义：
+
+- 生产选择开启期间禁止运行时销毁、替换或热重载已发布 Geometry。
+- Geometry 的 pool ranges、base row、geometry ID 与 `GraphicsContext` 生命周期对齐。
+- `GraphicsContext::Shutdown()` 在 `geometry_asset_registry_.Clear()` 前完成设备 quiesce。
+- `WaitIdleResult() == VK_SUCCESS` 才允许释放 global SSBO pools。
+- `VK_ERROR_DEVICE_LOST` 表示设备不再会执行命令，允许进入一次性终态清理。
+- 其他 WaitIdle 失败不得继续释放共享 registry，必须明确报告。
+
+若后续增加单资产卸载，必须以一个退休事务处理，不得分步立即执行：
+
+```text
+停止新候选引用
+    -> 收集所有可能引用该 Geometry 的 queue tokens
+    -> 所有 token Complete
+    -> 清空 ClusterGeometryBaseRow 并提交
+    -> 释放 Cluster / Meshlet ranges
+    -> 最后释放 geometry ID
+```
+
+任一步失败必须保留旧区间，不复用任何 ID/range。generation 仅用于阻止新 candidate 错配；它不能替代 token
+完成证明，也不能保护旧 BDA 已在 GPU 命令中被解出。
+
+#### C4 测试矩阵与通过条件
+
+| 范围 | 必测项 |
+|---|---|
+| token | 单槽/双槽、环轮转、错 queue/device/fence/serial、提交失败、present 失败、槽前进、device lost |
+| 选择槽 | 空候选、满载、溢出、重复 Prepare、录制失败、提交失败、完成前复用、diag 非零、整批作废 |
+| 所有权 | 选择器不创建/删除 queue、不 reset 生产 cmd、RenderTarget 保持提交所有权 |
+| 生产接线 | 单世界主视图、默认关闭与开启、真实 command buffer、提交后 GPU cut 与 CPU reference 逐 ID 一致 |
+| 关闭 | 正常 shutdown、在途提交 shutdown、device lost shutdown、WaitIdle 失败、pool 未就绪 |
+| Geometry | base row 不提前清空；正常 quiesce 后统一回收；热卸载未实现时拒绝运行时替换 |
+| 回归 | W1–W7、三个 Cluster CPU 测试、BufferGen、shader gate、现有叶路径有限帧图像摘要 |
+
+所有 GPU 探针必须设置有限帧数和有限 timeout。超时后必须检查 queue/device 状态并显式恢复或终止，
+禁止无界启动、无界等待或用 `WaitIdle()` 掩盖 token 设计错误。
+
+**C4 放行条件。**
+
+- C4-A 未通过时，不开始生产选择器接线。
+- 仍需 `GetQueue()` 重采样本次提交时，C4-A 不得标绿。
+- 选择器仍 submit/reset 生产 command buffer 时，C4-B 不得标绿。
+- Geometry 尚无 quiesce/关闭门禁时，C4-C 不得标绿。
+- 只有 C4-A/C4-B/C4-C 全部通过，才允许从探针转入 C5；其中 probe private queue 单独通过不算生产放行。
+
 ### 0.2 修复范围、依据与执行顺序
 
 | 任务 | 优先级 | 核心目标 | 前置依赖 |
@@ -365,7 +551,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 **当前 C 的执行顺序与验收：**
 
 1. ~~**[ ] C3 相机选择**~~ **[x] 已完成（W1，CPU+GPU 同式；W2 补合法替代规则）**：先补 CPU 相机参考：逐实例/group 将局部误差与保守变换上界、相机距离、投影和屏幕预算结合；透视/正交分别处理，近平面相交只细化受影响的 group。沿消费关系传播细化要求，以显式 M(g)/R(g) 合法替代 oracle 检查完整 cut；统一阈值与相机阈值不能混称。判据真源见契约 §4.2e / §4.2f。
-2. **[x] C3 GPU 相机选择（部分）**：实现与 CPU 相同的 group 判定与闭包，按稳定 ID 对拍完整选择集；覆盖终止组、多对多替代、链反转、近远同一 Geometry 混合深度、相机进入模型、视角/分辨率均已完成（W1/W2）。**剩余：非均匀缩放与剪切**——W5 接入的逐实例 L2W 与 `meshlet.task` 同口径，只支持均匀缩放无切变，该形态仍未验证。固定阈值探针保留为基础回归。
+2. **[x] C3 GPU 相机选择**：实现与 CPU 相同的 group 判定与闭包，按稳定 ID 对拍完整选择集；覆盖终止组、多对多替代、链反转、近远同一 Geometry 混合深度、相机进入模型、视角/分辨率均已完成（W1/W2）。**C3 仿射判据已完成**：逐实例 L2W 使用线性 3×3 的 Frobenius 范数保守上界（支持非均匀缩放、剪切与反射），CPU/GPU 合成用例覆盖；生产相机与 L2W 快照属 C5。固定阈值探针保留为基础回归。
 3. ~~**[ ] 共享池接线**~~ **[x] 已完成（W3 真实基址 / W4 两个 Geometry 的非零不同偏移）**：选择器消费 C1 的设备级共享表而不是探针私有副本。明确 meta 的 owner/refined 是 Geometry-local ID；访问 group 表时叠加 `group_first`，同时正确应用 cluster/descriptor/member 等各表基址及溢出检查。用至少两个 Geometry 的非零、不同偏移对拍，不能仅测全零基址。见 §4.2f+。
 4. **[ ] 实例与世界（部分：W5 已用真实候选压实 + 逐实例 L2W）**：从实际候选 PartInstance 构造工作项（已做，`ClusterWorkItemGen`，§4.2g）；同一 Geometry 两实例独立选择且共享只读资产（已做）。**剩余：多 Part、多材质、多世界及资源代际/回收。** selected/header 等可写状态属于世界/视图/帧槽，不能放入全局共享资产表。
 5. **[x] 容量与同步（W3/W5 覆盖空集合、刚好满、溢出整批作废、回读后未写区哨兵自证；W6 覆盖生成链单次提交、最坏容量、派发上限与帧槽寿命）**：**剩余：满载容量与多批分段**（`kStreamSlots` 与 `kMaxCandidates` 内的真实规模、分批提交的失败回滚/重试与在途资源寿命）。溢出可观察且整批不提交的口径已冻结（契约 §4.2h）。
@@ -407,7 +593,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 |---|---|
 | 发射顺序不可依赖 | 生成核用 `atomicAdd` 抢槽，行序跨 invocation 无序 ⇒ **GPU/CPU 对拍按身份 `(instance_row, part_row)` 配对逐字节比较**，禁止按行号比；生产消费者同样只能用集合 |
 | 跳过 ≠ 拒绝 | 「几何无 DAG」是正常跳过（leaf-only 旧路径），不计 `rejected`；自带基址、`geometry_id` 越界、`HasDag` 却计数为 0 才是 `rejected` |
-| L2W 只支持均匀缩放 | 与 `topology/meshlet.task` 同口径（缩放 = 第 0 列长度），矩阵非法/行越界 ⇒ 计入 `diag[2]` 并保守置真；`mode_flags.bit1=0` 时逐位退回 C3-2 统一缩放基线 |
+| L2W 使用 Frobenius 仿射上界（C3 已更新） | 世界球心 = M·(center,1)，误差/半径乘线性 3×3 的 Frobenius 范数（含 `1+2^-20` 舍入余量）；支持非均匀缩放、剪切与反射；非有限/非仿射/退化矩阵或行越界 ⇒ 计入 `diag[2]` 并保守置真；`mode_flags.bit1=0` 时逐位退回 C3-2 统一缩放基线 |
 
 **W5 实测**（本机 AMD RX 6700 XT / Vulkan 1.4，`ClusterCutProbe`，`CUTPROBE_FRAMES=40`）：
 生成核三子用例 `clean/reject/ovf` 全部 `mismatch=0 dirty_tail=0` 且计数与 CPU oracle 相等；
@@ -801,7 +987,9 @@ cluster_bvh_nodes / cluster_bvh_roots            # 可选加速结构及森林�
 s = mat3(part_L2W) 的范数上界
 e_world = group_error_local * s
 r_world = group_radius_local * s
-d = max(distance(group_center_world, camera_position) - r_world, near_distance)
+depth = dot(group_center_world - camera_position, camera_forward)
+d = depth - r_world
+if d <= near_distance + float_rounding_guard: needs_finer = true
 pixel_error ≈ e_world * abs(projection[1][1]) * viewport_height / (2*d)
 ```
 
@@ -810,9 +998,8 @@ pixel_error ≈ e_world * abs(projection[1][1]) * viewport_height / (2*d)
 相机在 error sphere 内或 sphere 穿越近裁剪面时，保守判为需要细化；判断是**针对局部 group**，不能因相机进入整个巨大 Geometry 就把全模型强制成最细。
 
 目标建议 1 像素，可通过当前渲染配置调整；这是投影误差估计，不能承诺所有视角和材质严格满足像素偏差。无效矩阵、相机或 bounds 明确报错并阻止不可靠选择；正常的近裁剪面情况不是错误。
-> 近裁剪保守判定的可执行形式是 `dist <= r_world + near_plane`（等价于 `dist - r_world <= near`），
-> 而不是对分母做 `max(dist-r, near)` 钳位；两者在本判据下给出同一 `needs_finer`，但**不钳位分母**才是
-> 离线 oracle 与运行时实现的共同口径（见构建契约 §4.2e）。GPU 侧把 `|proj11| * viewport_height * 0.5`
+> 近裁剪保守判定使用视空间深度而非径向距离，并为 float 舍入留保守余量。
+> 离线 oracle 与运行时实现的共同口径见构建契约 §4.2e。GPU 侧把 `|proj11| * viewport_height * 0.5`
 > 以 16.16 定点写进 `ClusterWorkItem.view_error_scale`，正交经 `kClusterWorkItemFlagOrtho` 走无分母分支。
 
 **阶段 C 的闭包范围（2026-12-03 决定）**：CPU 参考实现与 GPU kernel **都**在逐组相机判定之后执行
@@ -938,13 +1125,16 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 
 ### C. GPU 共享表与参考选择
 
-**状态：C1/C2、相机逐 group 选择、共享池真实/非零基址、工作项生成与容量/溢出/帧槽寿命、§6.23 运行时阈值矩阵（W1–W7）已实机闭环；剩余为生产接线。**
+**状态：C1/C2、相机逐 group 选择、共享池真实/非零基址、工作项生成与容量/溢出/探针帧槽、§6.23 运行时阈值矩阵（W1–W7）已实机闭环；C4 生产提交凭据与资源所有权尚未通过，生产接线暂停。**
 
 1. [x] 上传共享 group/cluster 全量表，更新地址及 BufferGen 布局；W3 真实基址、W4 两个 Geometry 的非零不同偏移已对拍（§0.12h）。
-2. [x] 生成实际 PartInstance（W5 `ClusterWorkItemGen` + 逐实例 LocalToWorld），GPU 按相机/group 全扫描判定、传播闭包并压紧 selected 集；W6 把 `gen → NF → 闭包 → cut → 回读` 接成一次提交（契约 §4.2h）。**剩余：非均匀缩放与剪切。**
+2. [x] 生成实际 PartInstance（W5 `ClusterWorkItemGen` + 逐实例 LocalToWorld），GPU 按相机/group 全扫描判定、传播闭包并压紧 selected 集；W6 把 `gen → NF → 闭包 → cut → 回读` 接成一次探针提交（契约 §4.2h）。C4 拆分见 §0.1b。
 3. [x] 相机及生产共享池路径与独立 CPU 合法替代 oracle 按稳定 ID 比较完整集合；§6.23 阈值矩阵（17 档）与远/近相机极值已在真实硬件全绿（W7，契约 §4.2i、本文 §0.12j）。
+4. [x] C4-A：`DeviceQueue::Submit()` 成功时原子生成不可变 submission token，并由 RenderTarget 保存“最近一次真实 queue submit”。（真机 `submission evidence` 通过）
+5. [ ] C4-B：生产选择流只 `Prepare/Record/BindSubmission/Retire`，不得创建 queue、提交或 reset 生产 command buffer。**契约层 `ClusterSelectionSlot` 已完成；三核录制封装与 WorldRenderRunner 接线未完成。**
+6. [ ] C4-C：完成 Geometry 全量资源的 quiesce/关闭门禁；未实现热卸载前禁止运行时替换已发布 Geometry。**Shutdown quiesce 与基址行写失败硬报错已完成；延迟退休事务、generation 与热卸载拒绝未完成。**
 
-**验收**：多个实例选择不同 cut，资产不复制；终止区域保留；近裁剪面仅影响相交局部区域；溢出可观察。**探针级已达成**（§0.12h–§0.12j）；**未达成**：满载分段、多 Part/材质/世界与资源代际、真实绘制画面（属 D）。
+**验收**：多个实例选择不同 cut，资产不复制；终止区域保留；近裁剪面仅影响相交局部区域；溢出可观察。**探针级已达成**（§0.12h–§0.12j）；**生产 C4 未达成**：提交后身份仍需重新采样、选择流仍拥有探针 queue/cmd、Geometry 关闭与延迟回收未闭环。C4 门禁见 §0.1b；满载分段、多 Part/材质/世界与真实绘制画面仍属 C5/D。
 
 ### D. 单-cluster 渲染链
 
@@ -995,7 +1185,7 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 
 **C4 收口后的覆盖状态（2026-12-03）**：`DAG/cut` 行的「所有极端阈值、terminal、无重复、无未表示区域」已由离线
 oracle（§6.23）与运行时矩阵（契约 §4.2i）**两侧独立实现**覆盖；`局部选择` 行的近/远同一 Geometry 混合深度、
-相机进入整体 bounds、透视与分辨率档已通过（§0.12h），**剪切/负缩放与非均匀缩放仍未测**；`多实例` 行只覆盖了
+相机进入整体 bounds、透视与分辨率档已通过（§0.12h），**剪切/负缩放与非均匀缩放已由 C3 仿射判据与合成用例覆盖（生产 L2W 快照仍待 C5）**；`多实例` 行只覆盖了
 同资产双实例与双 Geometry 批次（多 Part/多材质/多世界待生产接线）；`边界` 行的接缝对拍是构建期判据（§6.24），
 其斜视角 GPU 截图与 `绘制`/`帧与历史`/`加速`/`功能开关` 行随 D/E 补齐。
 

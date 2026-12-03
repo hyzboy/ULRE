@@ -5,9 +5,15 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKSurface.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/sync/Atomic.h>
 #include<iostream>
 
 namespace hgl::graph{
+namespace
+{
+    hgl::atom_uint64 next_device_generation{1};
+}
+
 void SavePipelineCacheData(VkDevice device,VkPipelineCache cache,const VkPhysicalDeviceProperties &pdp);
 
 VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,VulkanSurface *s)
@@ -15,6 +21,7 @@ VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,Vulk
     instance=inst;
     physical_device=pd;
     surface=s;
+    device_generation=next_device_generation++;
 }
 
 VulkanDevAttr::~VulkanDevAttr()

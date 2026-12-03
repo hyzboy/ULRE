@@ -119,6 +119,10 @@ namespace hgl::graph
         /// 注册表归本上下文；纹理管理器只经 getter 现取（可能到 Initialize 后才建）。
         MaterialRecipeResolver material_recipe_resolver_;
 
+        /// C4-C：Shutdown 只执行一次；设备 quiesce 失败时保留 GPU 共享资源不释放。
+        bool shutdown_started_ = false;
+        bool device_quiesce_failed_ = false;
+
         /// 几何资产句柄表（设备级，拥有句柄及其 Geometry）。
         /// 必须在 `GeometryManager` 之后创建、在其之前销毁：句柄里的 Geometry
         /// 析构时会向 MeshDrawParams 池归还行号，要求池仍存活。

@@ -122,7 +122,7 @@ public:
     /// ClusterGeometryBasePool 的 geometry_id 行，供「工作项生成内核」填 ClusterWorkItem 基址段。
     /// 同样是清空入口：ReleaseClusterTables 之后重刷 ⇒ 无 DAG 几何恒为全 0 行，
     /// 不会留下指向已释放池段的脏基址。仅在已注册池且 geometry_id != 0 时写。
-    void                RefreshClusterGeometryBaseRow();
+    bool                RefreshClusterGeometryBaseRow();
 
     uint32_t            GetGeometryID() const { return geometry_id; }
     uint32_t            GetMeshletOffset() const { return meshlet_descriptor_offset; }

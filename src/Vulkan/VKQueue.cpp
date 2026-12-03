@@ -7,12 +7,18 @@
 #include<hgl/vk/VKSyncTrace.h>
 #endif
 #include<hgl/type/Smart.h>
+#include<hgl/sync/Atomic.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
 #include<cstdlib>
 
 namespace hgl::graph{
+
+namespace
+{
+    hgl::atom_uint64 next_queue_instance_id{1};
+}
 
 DeviceQueue::DeviceQueue(const VulkanDevAttr *attr,VkQueue q,Fence **fl,const uint32_t fc)
 {
@@ -22,6 +28,8 @@ DeviceQueue::DeviceQueue(const VulkanDevAttr *attr,VkQueue q,Fence **fl,const ui
 
     current_fence=0;
     last_submitted_fence=0;
+    instance_id=next_queue_instance_id++;
+    device_generation=attr?attr->device_generation:0;
     submit_count=0;
     device_lost=false;
     device_lost_submit_reported=false;
@@ -171,15 +179,41 @@ bool DeviceQueue::IsLastSubmitComplete() const
     return result==VK_SUCCESS;
 }
 
+bool DeviceQueue::IsSubmissionComplete(const GpuSubmissionToken &token) const
+{
+    if (!token.IsValid())
+        return false;
+    if (token.queue_instance != instance_id || token.device_generation != device_generation)
+        return false;
+    return IsSubmissionComplete(token.submit_serial, token.fence_index);
+}
+
+bool DeviceQueue::WaitSubmissionComplete(const GpuSubmissionToken &token, const uint64_t time_out)
+{
+    if (!token.IsValid() || device_lost)
+        return false;
+    if (token.queue_instance != instance_id || token.device_generation != device_generation)
+        return false;
+    if (IsSubmissionComplete(token))
+        return true;
+
+    // 槽位已被后续提交复用 ⇒ IsSubmissionComplete 已返回 true；否则等待该槽。
+    if (!WaitFenceAt(token.fence_index, time_out))
+        return false;
+    return IsSubmissionComplete(token);
+}
+
 bool DeviceQueue::IsSubmissionComplete(const uint64_t submit_serial,const uint32_t fence_index) const
 {
     if(device_lost || !submit_serial || submit_serial>submit_count)
         return false;
     if(!fence_list || fence_index>=fence_count || !fence_list[fence_index])
         return false;
+    if((submit_serial-1)%fence_count != fence_index)
+        return false;
 
     // 环槽位已被后续成功提交复用：Submit 复用前等待并确认了旧信号 ⇒ 旧提交必完成。
-    if(submit_count>=submit_serial+static_cast<uint64_t>(fence_count))
+    if(submit_count-submit_serial>=static_cast<uint64_t>(fence_count))
         return true;
 
     const Fence *f=fence_list[fence_index];
@@ -190,8 +224,13 @@ bool DeviceQueue::IsSubmissionComplete(const uint64_t submit_serial,const uint32
 
 bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
                          const SemaphoreSubmit *waits,const uint32_t wait_count,
-                         const SemaphoreSubmit *signals,const uint32_t signal_count)
+                         const SemaphoreSubmit *signals,const uint32_t signal_count,
+                         GpuSubmissionToken *out_token)
 {
+    // C4-A：失败路径绝不能留下上一次的 token。
+    if (out_token)
+        out_token->Reset();
+
     const bool sync_trace_enabled=ULRE_DEBUG_ON(VkSync);
 
     if(device_lost)
@@ -369,6 +408,15 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         fence_object->queue_submitted=true;
         ++submit_count;
 
+        if (out_token)
+        {
+            out_token->queue_instance = instance_id;
+            out_token->device_generation = device_generation;
+            out_token->submit_serial = submit_count;
+            out_token->fence_index = last_submitted_fence;
+            out_token->submitted = 1;
+        }
+
         if(++current_fence==fence_count)
             current_fence=0;
     }
@@ -434,8 +482,12 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
 
 bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,
                          const SemaphoreSubmit *waits,const uint32_t wait_count,
-                         const SemaphoreSubmit *signals,const uint32_t signal_count)
+                         const SemaphoreSubmit *signals,const uint32_t signal_count,
+                         GpuSubmissionToken *out_token)
 {
+    if(out_token)
+        out_token->Reset();
+
     if(!cmd_buf)
         return false;
 
@@ -448,6 +500,6 @@ bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,
 
     VkCommandBuffer vk_cmd=*cmd_buf;
 
-    return Submit(&vk_cmd,1,waits,wait_count,signals,signal_count);
+    return Submit(&vk_cmd,1,waits,wait_count,signals,signal_count,out_token);
 }
 }//namespace hgl::graph

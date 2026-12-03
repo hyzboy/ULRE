@@ -652,7 +652,7 @@ namespace
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // Geometry v2：Cluster DAG（Meshlet LOD）段的读取与强制校验
+    // Geometry v3：Cluster DAG（Meshlet LOD）段的读取与强制校验
     //
     // 唯一权威：doc/meshlet-lod-build-contract.md §3（文件 ABI）与 §6（规则 1~21）。
     // 与写出侧（GLTFConvert 的 lod/ClusterLodValidate.cpp）相互独立实现，用于交叉验证。
@@ -772,7 +772,7 @@ namespace
         const int32_t index = mpr->FindFile(AnsiStringView(name));
         if (index < 0)
         {
-            MLogError(LoadGeometry, OS_TEXT("Geometry v2 缺少数据段 ") + ToOSString(name)
+            MLogError(LoadGeometry, OS_TEXT("Geometry v3 缺少数据段 ") + ToOSString(name)
                 + OS_TEXT("：") + filename);
             return false;
         }
@@ -780,7 +780,7 @@ namespace
         const uint32_t bytes = mpr->GetFileLength(index);
         if (bytes > kClusterSectionBytesLimit || uint64_t(bytes) != expect_bytes)
         {
-            MLogError(LoadGeometry, OS_TEXT("Geometry v2 数据段 ") + ToOSString(name)
+            MLogError(LoadGeometry, OS_TEXT("Geometry v3 数据段 ") + ToOSString(name)
                 + OS_TEXT(" 尺寸与 ClusterHeader 不符：") + filename
                 + OS_TEXT("（实际 ") + OSString::numberOf(bytes)
                 + OS_TEXT("，期望 ") + OSString::numberOf(static_cast<unsigned int>(expect_bytes > 0xFFFFFFFFu ? 0xFFFFFFFFu : expect_bytes))
@@ -791,7 +791,7 @@ namespace
         data.Resize(int(bytes));
         if (bytes > 0 && mpr->ReadFile(index, data.GetData(), 0, bytes) != bytes)
         {
-            MLogError(LoadGeometry, OS_TEXT("无法读取 Geometry v2 数据段 ") + ToOSString(name)
+            MLogError(LoadGeometry, OS_TEXT("无法读取 Geometry v3 数据段 ") + ToOSString(name)
                 + OS_TEXT("：") + filename);
             return false;
         }
@@ -807,7 +807,7 @@ namespace
     {
         auto reject = [&](int rule, const char *what, const uint64_t index) -> bool
         {
-            MLogError(LoadGeometry, OS_TEXT("Geometry v2 Cluster DAG 校验失败（contract §6.")
+            MLogError(LoadGeometry, OS_TEXT("Geometry v3 Cluster DAG 校验失败（contract §6.")
                 + OSString::numberOf(static_cast<unsigned int>(rule)) + OS_TEXT("）：") + ToOSString(what)
                 + OS_TEXT(" #") + OSString::numberOf(static_cast<unsigned int>(index))
                 + OS_TEXT("：") + filename);
@@ -855,6 +855,11 @@ namespace
         // 每个 cluster 至少 1 顶点 1 三角形，否则计数是伪造的
         if (vertex_total < cluster_count || triangle_total < cluster_count)
             return reject(2, "cluster 池总量小于 cluster 数", vertex_total);
+        // §3.2：flags 只有 bit0（有 BVH 段），其余保留位必须为 0。
+        // 先拒绝未定义位，避免未来语义与「bit0 对得上」的旧判据相互掩盖。
+        if ((header.flags & ~uint16_t(1u)) != 0u)
+            return reject(1, "cluster_header flags 含未定义位", header.flags);
+
         // §6.1 BVH 段（阶段 D 之前不写）必须与 flags 一致且为空
         const bool header_bvh = (header.flags & 1u) != 0u;
         if (header_bvh != (header.bvh_node_count > 0u || header.bvh_root_count > 0u))

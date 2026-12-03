@@ -235,9 +235,9 @@ void SwapchainRenderTarget::RecordCaptureCamera(const CameraInfo *camera)
 
 bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count)
 {
-    // R3：队列提交结果与 present / 重建分离记账。入口先置 NotSubmitted；
+    // R3：队列提交结果与 present / 重建分离记账。入口先清 token 并置 NotSubmitted；
     // 走到 vkQueueSubmit 后按真实结果改写。bool 返回值语义不变（综合结果）。
-    queue_submit_status = SyncSubmitStatus::NotSubmitted;
+    BeginQueueSubmit();
 
     if(fatal_sync_error)
         return false;
@@ -309,10 +309,12 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     }
 
     // Submit: wait image_available + upload lane + 调用方额外等待（本帧各离屏 RT 车道）；signal render_finished + 主帧车道
+    GpuSubmissionToken submission_token;
     if(!slot.queue||!slot.image_available||!slot.render_finished||!image||!image->cmd_buf
-       ||!slot.queue->Submit(image->cmd_buf, waits, wait_count, signals, signal_count))
+       ||!slot.queue->Submit(image->cmd_buf, waits, wait_count, signals, signal_count,
+                             &submission_token))
     {
-        queue_submit_status = SyncSubmitStatus::Failed;
+        ClearQueueSubmission(SyncSubmitStatus::Failed);
         fatal_sync_error=true;
         LogError("SwapchainRenderTarget: queue submit failed (slot=%u image=%u)",
                  current_slot, acquired_image);
@@ -330,7 +332,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
 
     // 队列提交成功是**独立事实**：此后无论 present 成败、交换链是否重建，
     // GPU 都已接收本帧命令（trace / 历史提交 / R2 状态发布以此为事实来源）。
-    queue_submit_status = SyncSubmitStatus::Submitted;
+    PublishQueueSubmission(submission_token);
 
     // P2：绑定真实提交证据（提交序号+栅栏下标）；完成证明前绝不释放 staging。
 #if ULRE_ENABLE_DEBUG_BRIDGE

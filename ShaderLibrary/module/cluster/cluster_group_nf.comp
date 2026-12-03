@@ -59,6 +59,9 @@ void main()
     const vec3  eye = vec3(uintBitsToFloat(pc.eye_x_bits),
                            uintBitsToFloat(pc.eye_y_bits),
                            uintBitsToFloat(pc.eye_z_bits));
+    const vec3 forward = vec3(uintBitsToFloat(pc.forward_x_bits),
+                              uintBitsToFloat(pc.forward_y_bits),
+                              uintBitsToFloat(pc.forward_z_bits));
 
     const ClusterGroupData group =
         ClusterGroupBufferRef(pc.addr_group).rows[wi.group_first + g_local];
@@ -79,13 +82,13 @@ void main()
         {
             const mat4 M = LocalToWorldDataRef(pc.addr_l2w)
                                .mats[pc.l2w_base_row + wi.instance_row];
-            finer = ClusterGroupNeedsFinerL2W(group, M, eye, px, near_plane,
+            finer = ClusterGroupNeedsFinerL2W(group, M, eye, forward, px, near_plane,
                                               pixel_threshold, ortho);
         }
     }
     else
     {
-        finer = ClusterGroupNeedsFiner(group, eye, s, px, near_plane,
+        finer = ClusterGroupNeedsFiner(group, eye, forward, s, px, near_plane,
                                        pixel_threshold, ortho);
     }
 

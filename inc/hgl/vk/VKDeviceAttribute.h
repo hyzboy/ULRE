@@ -33,6 +33,8 @@ struct VulkanDevAttr
     bool                                use_descriptor_buffer =false;
 
     VkDevice                            device          =VK_NULL_HANDLE;
+    /// 设备实例代际：进程内单调唯一，用于拒绝跨设备生命周期的陈旧提交凭据。
+    uint64_t                            device_generation = 0;
     VkCommandPool                       cmd_pool        =VK_NULL_HANDLE;
     VkCommandPool                       transfer_cmd_pool =VK_NULL_HANDLE;
 

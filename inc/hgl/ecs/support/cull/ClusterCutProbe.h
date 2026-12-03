@@ -6,6 +6,7 @@
 #include <hgl/graph/ssbo/ClusterSelectionRows.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/vk/VK.h>
 
 #include <cstdint>
 
@@ -13,6 +14,7 @@ namespace hgl::graph
 {
     class GraphicsContext;
     class DeviceBuffer;
+    class DeviceQueue;
     class ComputePipeline;
 }//namespace hgl::graph
 
@@ -41,8 +43,8 @@ namespace hgl::graph
 * 矩阵表由探针上传到私有 GPU 缓冲，行号 = `l2w_base_row + work_item.instance_row`，
 * CPU oracle 走同一行的矩阵（double 化）。因此同一份 Geometry 的不同实例可以在同一次
 * 派发里得到**互不相同**的 cut 集，且仍与 CPU 逐 ID 相等 —— 这正是阶段 C 世界状态接入的
-* 最小可验证形态。缩放口径与 `meshlet.task` 一致（第 0 基向量长度），故同样只支持
-* 均匀缩放、无切变。
+* 最小可验证形态。缩放口径使用线性 3×3 的 Frobenius 范数保守上界（C3 仿射判据），
+* 支持非均匀缩放、剪切与反射；非有限/非仿射/退化矩阵按非法输入保守置真。
 *
 * `RunGpuGenChain()`（阶段 C3-W6，contract §4.2h）再往前一步：work item 表**不再由宿主喂**，
 * 而是由 `ClusterWorkItemGen` 在**同一个命令缓冲**里 GPU 生成，NF/闭包/cut 通过
@@ -184,6 +186,11 @@ namespace hgl::ecs
         bool Init(graph::GraphicsContext *context);
         void Shutdown();
 
+        /// A failed wait retains private resources. Keep the context, shared pool, and, for
+        /// chains, the original generator alive until this succeeds; timeout must be finite.
+        bool WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns);
+        bool HasPending() const { return pending_.queue != nullptr; }
+
         bool IsReady() const { return pipeline_ != nullptr; }
 
         /// 切到真实共享池口径（C3-3）。必须在 Run*/RunCameraBatch* 之前调用。
@@ -200,10 +207,12 @@ namespace hgl::ecs
         /// 探针按 `camera` 覆写 work item 副本的 `view_error_scale` 与 `Ortho` 位，调用方无需预填；
         /// CPU oracle 使用与 GPU **同一口径**的量化后参数（float 化的 eye/scale/near/thr 与定点 px），
         /// 两侧只剩 float/double 求值差异，由 `decision_margin` 门槛把关。
+        /// compare_exact_boundary 仅用于输入可精确表示且具有独立预期结果的边界测试。
         bool RunCamera(const graph::ClusterGeometryData &clusters,
                        const graph::ssbo::ClusterWorkItem &work_item,
                        const graph::ClusterCameraParams &camera,
-                       ClusterCutProbeResult &result);
+                       ClusterCutProbeResult &result,
+                       bool compare_exact_boundary = false);
 
         /// C3-3：**多个 Geometry 同批**跑相机 cut（一个命令缓冲、一张 selected 表、work_item 多行）。
         /// 相机参数整批共用（push constant 本就是批口径）；逐项差异只来自 WorkItem
@@ -239,6 +248,23 @@ namespace hgl::ecs
                             ClusterCutProbeBatch &batch);
 
     private:
+        struct PendingDispatch
+        {
+            graph::DeviceQueue *queue = nullptr;
+            graph::DeviceBuffer *work_item = nullptr;
+            graph::DeviceBuffer *meta = nullptr;
+            graph::DeviceBuffer *group = nullptr;
+            graph::DeviceBuffer *selected = nullptr;
+            graph::DeviceBuffer *header = nullptr;
+            graph::DeviceBuffer *nf = nullptr;
+            graph::DeviceBuffer *diag = nullptr;
+            graph::DeviceBuffer *l2w = nullptr;
+            graph::DeviceBuffer *params = nullptr;
+            VkCommandBuffer cmd = VK_NULL_HANDLE;
+            uint32_t slot = 0;
+            bool chain = false;
+        };
+
         /// 批次公共段：`RunCameraBatch` / `RunUniformBatch` / `RunGpuGenChain` 的实现体
         /// （逐项 CPU 参考集 → 一次派发 → 划分与串扰自证）。`camera` 仅在 `camera_mode` 下使用。
         /// `chain` 非空（§4.2h）⇒ 派发口径改为「GPU 生成表 + 容量上界」，selected/NF 缓冲
@@ -282,6 +308,7 @@ namespace hgl::ecs
         graph::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
         graph::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
         graph::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp
+        PendingDispatch pending_;
         ClusterCutProbePool pool_;                           ///< 非零 ⇒ 读真实共享池（C3-3）
     };
 }//namespace hgl::ecs

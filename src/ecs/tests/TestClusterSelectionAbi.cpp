@@ -8,10 +8,12 @@
 
 #include <hgl/graph/geo/ClusterSelectionBuilder.h>
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
+#include <hgl/ecs/support/cull/ClusterSelectionSlot.h>
 
 #include <hgl/log/Log.h>
 
 #include <cstddef>
+#include <cstdint>
 
 namespace
 {
@@ -260,6 +262,197 @@ int main()
         header.visible_count = 3;
         Check(!FinalizeClusterSelectionHeader(header, 8, 8, 8), "visible > selected 必须拒绝");
         Check((header.overflow_flags & ssbo::kClusterOverflowVisible) != 0, "应置 Visible 溢出位");
+    }
+
+    //── C4-A（contract §0.1b）：不可变提交凭据的最小状态语义 ───────────────────
+    {
+        Check(sizeof(GpuSubmissionToken) == 32, "GpuSubmissionToken 必须 32B");
+
+        GpuSubmissionToken token;
+        Check(!token.IsValid(), "默认 token 必须无效");
+
+        token.queue_instance = 1;
+        token.device_generation = 2;
+        token.submit_serial = 3;
+        token.fence_index = 1;
+        token.submitted = 1;
+        Check(token.IsValid(), "四元身份齐全且 submitted 时必须有效");
+
+        GpuSubmissionToken missing_queue = token;
+        missing_queue.queue_instance = 0;
+        Check(!missing_queue.IsValid(), "queue instance 0 必须无效");
+
+        GpuSubmissionToken missing_device = token;
+        missing_device.device_generation = 0;
+        Check(!missing_device.IsValid(), "device generation 0 必须无效");
+
+        GpuSubmissionToken missing_serial = token;
+        missing_serial.submit_serial = 0;
+        Check(!missing_serial.IsValid(), "submit serial 0 必须无效");
+
+        GpuSubmissionToken not_submitted = token;
+        not_submitted.submitted = 0;
+        Check(!not_submitted.IsValid(), "submitted=0 必须无效");
+
+        GpuSubmissionToken reset = token;
+        reset.Reset();
+        Check(!reset.IsValid() && reset.queue_instance == 0 && reset.device_generation == 0
+              && reset.submit_serial == 0 && reset.fence_index == 0,
+              "Reset 必须清空全部字段");
+    }
+
+    //── C4-B（contract §0.1b）：生产选择槽的状态/容量/finalize 契约 ─────────────
+    {
+        using hgl::ecs::ClusterSelectionDispatchLimits;
+        using hgl::ecs::ClusterSelectionPrepareInput;
+        using hgl::ecs::ClusterSelectionSlot;
+        using hgl::ecs::ClusterSelectionSlotState;
+
+        const ClusterSelectionDispatchLimits limits{1024, 1024};
+        hgl::AnsiString error;
+
+        // 空候选是合法空结果
+        {
+            ClusterSelectionSlot slot;
+            ClusterSelectionPrepareInput in{};
+            Check(slot.Prepare(in, limits, error), "空候选 Prepare 必须成功");
+            Check(slot.GetState() == ClusterSelectionSlotState::Prepared, "空候选应进入 Prepared");
+            Check(slot.GetSelectedCapacity() == 0 && slot.GetNfWordCount() == 0,
+                  "空候选的容量上界必须为 0");
+            Check(!slot.Prepare(in, limits, error), "Prepared 状态必须拒绝重复 Prepare");
+        }
+
+        // 正常容量与参数一致性
+        {
+            ClusterSelectionSlot slot;
+            ClusterSelectionPrepareInput in{};
+            in.frame_slot = 1;
+            in.candidate_count = 4;
+            in.work_item_capacity = 4;
+            in.max_cluster_count = 100;
+            in.max_group_count = 8;
+            in.params.selected_capacity = 400;
+            in.params.nf_stride = 8;
+            in.params.work_item_count = 4;
+            Check(slot.Prepare(in, ClusterSelectionDispatchLimits{4, 4}, error),
+                  "合法容量/派发必须 Prepare 成功");
+            Check(slot.GetSelectedCapacity() == 400 && slot.GetNfWordCount() == 32,
+                  "selected/NF 上界必须按容量 × max 计算");
+            hgl::ecs::ClusterSelectionDispatchPlan plan;
+            Check(slot.GetDispatchPlan(plan) && plan.nf_groups_x == 1 && plan.cut_groups_x == 2
+                  && plan.closure_groups_x == 4 && plan.work_item_capacity == 4,
+                  "派发网格必须按 max cluster/group 与容量计算");
+            Check(!slot.MarkRecording(VK_NULL_HANDLE, error), "空 command buffer 必须拒绝");
+            Check(slot.MarkRecording(reinterpret_cast<VkCommandBuffer>(uintptr_t(1)), error), "合法 cmd 必须进入 Recording");
+            Check(!slot.MarkRecording(reinterpret_cast<VkCommandBuffer>(uintptr_t(1)), error), "重复 MarkRecording 必须拒绝");
+            Check(slot.MarkRecorded(error), "Recording → Recorded");
+            Check(!slot.BindSubmission(GpuSubmissionToken{}, error), "无效 token 必须拒绝");
+            Check(slot.GetState() == ClusterSelectionSlotState::Recorded,
+                  "拒绝 token 后状态必须保持 Recorded");
+            GpuSubmissionToken token;
+            token.queue_instance = 1;
+            token.device_generation = 2;
+            token.submit_serial = 3;
+            token.fence_index = 0;
+            token.submitted = 1;
+            Check(slot.BindSubmission(token, error), "有效 token 必须绑定");
+            Check(slot.GetState() == ClusterSelectionSlotState::Submitted, "应进入 Submitted");
+            Check(!slot.IsReusable(), "在途槽不可复用");
+            Check(!slot.Cancel(error), "已提交批次不可取消");
+            ClusterSelectionPrepareInput next = in;
+            Check(!slot.Prepare(next, limits, error), "在途槽必须拒绝 Prepare");
+            ssbo::ClusterSelectionHeader header{};
+            header.stage = ssbo::kClusterStageReady;
+            uint32_t diag[4] = {};
+            Check(!slot.ApplyFinalize(header, diag, error)
+                  && slot.GetState() == ClusterSelectionSlotState::Submitted,
+                  "提交未完成时禁止 finalize 且不得改变状态");
+            slot.Invalidate("in-flight test");
+            Check(slot.HasInFlightSubmission() && slot.GetSubmissionToken().submit_serial == token.submit_serial,
+                  "作废在途批次必须保留提交凭据");
+            Check(!slot.ResetInvalid(error) && !slot.Prepare(next, limits, error),
+                  "在途作废批次不得重置或复用");
+        }
+
+        // 容量/派发/参数不一致必须 Prepare 前拒绝
+        {
+            ClusterSelectionSlot slot;
+            ClusterSelectionPrepareInput in{};
+            in.candidate_count = 1;
+            in.work_item_capacity = 2;
+            in.max_cluster_count = 0xFFFFFFFFu;
+            in.max_group_count = 1;
+            in.params.selected_capacity = 0;
+            in.params.nf_stride = 1;
+            in.params.work_item_count = 2;
+            Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{0xFFFFFFFFu, 0xFFFFFFFFu}, error),
+                  "selected 上界超出 u32 必须拒绝");
+
+            in.max_cluster_count = 100;
+            in.max_group_count = 8;
+            in.params.selected_capacity = 200;
+            in.params.nf_stride = 8;
+            Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{1, 4}, error),
+                  "派发 x 超限必须拒绝");
+
+            Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{2, 1}, error),
+                  "派发 y 超限必须拒绝");
+
+            in.frame_slot = HGL_FRAME_SLOT_TOTAL;
+            Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{2, 4}, error),
+                  "帧槽号越界必须拒绝");
+
+            in.frame_slot = 0;
+            in.params.selected_capacity = 201;
+            Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{2, 4}, error),
+                  "参数块容量与 Prepare 输入不一致必须拒绝");
+        }
+
+        // u32 边界及各个 x 维派发上限
+        {
+            ClusterSelectionSlot slot;
+            ClusterSelectionPrepareInput in{};
+            in.candidate_count = 0xFFFFFFFFu;
+            in.work_item_capacity = 1;
+            in.max_cluster_count = 0xFFFFFFFFu;
+            in.max_group_count = 1;
+            in.params.selected_capacity = 0xFFFFFFFFu;
+            in.params.nf_stride = 1;
+            in.params.work_item_count = 1;
+            Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{0x03FFFFFFu, 1}, error),
+                  "u32 边界向上取整不得回绕绕过 x 上限");
+            Check(slot.Prepare(in, ClusterSelectionDispatchLimits{0x04000000u, 1}, error),
+                  "u32 边界派发精确上限应通过");
+            hgl::ecs::ClusterSelectionDispatchPlan plan;
+            Check(slot.GetDispatchPlan(plan) && plan.gen_groups_x == 0x04000000u
+                  && plan.cut_groups_x == 0x04000000u,
+                  "u32 最大值的派发组数必须精确");
+            Check(slot.Cancel(error), "取消边界用例");
+
+            in.candidate_count = 65;
+            in.max_cluster_count = 1;
+            in.params.selected_capacity = 1;
+            Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{1, 1}, error),
+                  "生成核 x 派发超限必须拒绝");
+            in.candidate_count = 1;
+            in.work_item_capacity = 2;
+            in.params.selected_capacity = 2;
+            in.params.work_item_count = 2;
+            Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{1, 2}, error),
+                  "闭包核 x 派发超限必须拒绝");
+        }
+
+        // 未提交批次作废后由命令缓冲所有者丢弃录制结果，再显式重置。
+        {
+            ClusterSelectionSlot slot;
+            ClusterSelectionPrepareInput in{};
+            Check(!slot.ResetInvalid(error), "非 Invalid 不可重置");
+            Check(slot.Prepare(in, limits, error), "作废用例 Prepare");
+            slot.Invalidate("test");
+            Check(slot.IsInvalid() && !slot.IsReusable(), "作废后不得自动复用");
+            Check(slot.ResetInvalid(error) && slot.IsReusable(), "无在途提交时可确认并重置");
+            Check(slot.Prepare(in, limits, error), "重置后可重新 Prepare");
+        }
     }
 
     //── C3-W6（contract §4.2h）：容量界与帧槽口径 ─────────────────────────────

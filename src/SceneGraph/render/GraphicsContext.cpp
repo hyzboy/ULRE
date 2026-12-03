@@ -357,6 +357,31 @@ namespace hgl::graph
 
     void GraphicsContext::Shutdown()
     {
+        if (shutdown_started_)
+        {
+            // 资源回收只做一次；但 Shutdown 之后重新注册的回调仍需在析构时释放
+            // （TestGraphicsContextShutdownCallbacks 的既有语义）。
+            for (auto callback : shutdown_callbacks_)
+                callback();
+            shutdown_callbacks_.Clear();
+            return;
+        }
+        shutdown_started_ = true;
+
+        // C4-C：Geometry 池区间/基址行/ID 都在 registry.Clear() 时归还。必须先证明
+        // GPU 已不再执行引用这些资源的命令；device lost 视为设备已停止执行（一次性清理），
+        // 其它 WaitIdle 失败则保留 shared registry / 模块池，避免在途 GPU 读到已复用行。
+        if (device)
+        {
+            const VkResult quiesce = device->WaitIdleResult();
+            if (quiesce != VK_SUCCESS && quiesce != VK_ERROR_DEVICE_LOST)
+            {
+                device_quiesce_failed_ = true;
+                GLogError(u8"GraphicsContext::Shutdown：设备 quiesce 失败 res=%d，"
+                          u8"保留 Geometry/GlobalSSBO 资源（不释放共享池）", static_cast<int>(quiesce));
+            }
+        }
+
         StopAsyncProducers();
 
         for (auto callback : shutdown_callbacks_)
@@ -421,7 +446,12 @@ namespace hgl::graph
 
         // 几何资产句柄拥有各自的 Geometry，几何析构会向 MeshDrawParams 池归还行号，
         // 因此必须在模块（含 GlobalSSBOBufferRegistry / GeometryManager）销毁之前清空。
-        if (geometry_asset_registry_ready_)
+        // quiesce 失败时不清空：让 Geometry 与池一起保留（宁可泄漏也不复用可能在途的行）。
+        if (device_quiesce_failed_)
+        {
+            GLogError(u8"GraphicsContext::Shutdown：跳过 Geometry 资产回收（设备 quiesce 未证明）");
+        }
+        else if (geometry_asset_registry_ready_)
         {
             geometry_asset_registry_.Clear();
             geometry_asset_registry_.SetTargets(nullptr, nullptr);
@@ -431,6 +461,14 @@ namespace hgl::graph
         // 材质数据块的句柄持有全局池的行区间租约，析构时要把行号还回去
         // ⇒ 必须在模块（含 GlobalSSBOBufferRegistry）销毁之前清空。
         material_data_block_registry_.Clear();
+
+        if (device_quiesce_failed_)
+        {
+            // 保留模块与全局池：Geometry 句柄仍在 registry 中，析构时需要池存活。
+            // 这是显式错误路径的泄漏，优于在途 GPU 命令读到已复用池行。
+            GLogError(u8"GraphicsContext::Shutdown() - 设备 quiesce 未证明，保留 GraphModuleManager");
+            return;
+        }
 
         GLogDebug(u8"GraphicsContext::Shutdown() - 正在销毁 GraphModuleManager");
         // GraphModuleManager destructor will call Release() on all modules automatically

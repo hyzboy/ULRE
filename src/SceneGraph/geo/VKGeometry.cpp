@@ -107,10 +107,10 @@ void Geometry::ReleaseClusterTables(GlobalSSBOBufferRegistry *pool)
 // C3-W5：刷新 geometry 基址行（行号 = geometry_id，与 MeshDrawParams 同 ID 索引）。
 // 与 RefreshGeometryAABBRow 同款口径：未注册（geometry_id == 0）或无池时直接返回；
 // cluster_count == 0 时写全 0 行 = 「本几何无 DAG」，生成内核据此跳过而不是读到脏基址。
-void Geometry::RefreshClusterGeometryBaseRow()
+bool Geometry::RefreshClusterGeometryBaseRow()
 {
     if (!mesh_draw_params_pool || geometry_id == 0)
-        return;
+        return true;
 
     ssbo::ClusterGeometryBaseRow row{};
     row.cluster_first   = cluster_meta_offset;
@@ -129,7 +129,9 @@ void Geometry::RefreshClusterGeometryBaseRow()
     {
         GLogError("[Geometry] Cluster 基址行写入失败：name=%s geometry_id=%u",
                   geometry_name.c_str(), geometry_id);
+        return false;
     }
+    return true;
 }
 
 // 阶段 C1：Cluster DAG 全量表上传（契约 §4 / plan §0.12b C1）。
@@ -608,7 +610,12 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
     RefreshGeometryAABBRow();
 
     // 同样在末尾刷 Cluster 基址行：此时 cluster_*_offset 已全部就位（或全 0 = 无 DAG）。
-    RefreshClusterGeometryBaseRow();
+    // 写失败必须让注册失败：否则几何会在池里“存在”，但生成内核按 geometry_id 读到 0 行并静默跳过。
+    if (!RefreshClusterGeometryBaseRow())
+    {
+        GLogError("[Geometry] 注册失败：Cluster 基址行无法发布（geometry_id=%u）", geometry_id);
+        return false;
+    }
 
     return true;
 }

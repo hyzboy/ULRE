@@ -4,6 +4,7 @@
 #include <hgl/graph/module/ShaderProgramManager.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/ShaderLibrarySource.h>
+#include <hgl/type/Smart.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKPhysicalDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -105,7 +106,13 @@ bool ClusterWorkItemGen::Init(graph::GraphicsContext *context)
 void ClusterWorkItemGen::Shutdown()
 {
     // 管线归 ShaderProgramManager 所有，这里只断引用
-    StreamRelease();
+    if (pending_run_.queue && !RunWaitPending(0))
+    {
+        GLogError(u8"[ClusterWorkItemGen] 自有提交尚未完成，拒绝关闭");
+        return;
+    }
+    if (!StreamRelease())
+        return;
     pipeline_ = nullptr;
     context_ = nullptr;
 }
@@ -195,6 +202,8 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
 
     if (!pipeline_ || !context_)
         return reject("生成核未初始化");
+    if (pending_run_.queue)
+        return reject("前次生成提交尚未回收");
 
     const char *why = nullptr;
     if (!ValidateGenInput(in, why))
@@ -267,6 +276,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     }
 
     bool submitted = false;
+    VkCommandBuffer recorded_cmd = VK_NULL_HANDLE;
     {
         const VkCommandBuffer cb = device->CreateCommandBuffer("ClusterWorkItemGen.Cmd");
         if (cb == VK_NULL_HANDLE)
@@ -298,9 +308,13 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         }
 
         const VkCommandBuffer cbs[1] = {cb};
+        recorded_cmd = cb;
         submitted = queue->Submit(cbs, 1, nullptr, 0, nullptr, 0);
         if (submitted && !queue->WaitLastSubmitFence())
-            submitted = false;
+        {
+            pending_run_ = PendingRun{queue, buf_candidate, buf_emitted, buf_count, recorded_cmd};
+            return reject("compute 完成无法证明，保留队列和缓冲");
+        }
     }
 
     delete queue;
@@ -357,12 +371,34 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     return true;
 }
 
+bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
+{
+    if (timeout_ns == UINT64_MAX || !pending_run_.queue)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 自有提交不存在或等待超时不有限");
+        return false;
+    }
+    if (!pending_run_.queue->WaitLastSubmitFence(true, timeout_ns))
+        return false;
+    if (vkResetCommandBuffer(pending_run_.cmd, 0) != VK_SUCCESS)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 自有提交完成后命令缓冲重置失败");
+        return false;
+    }
+    hgl::AutoDelete<graph::DeviceQueue> queue(pending_run_.queue);
+    hgl::AutoDelete<graph::DeviceBuffer> candidate(pending_run_.candidate);
+    hgl::AutoDelete<graph::DeviceBuffer> emitted(pending_run_.emitted);
+    hgl::AutoDelete<graph::DeviceBuffer> count(pending_run_.count);
+    pending_run_ = PendingRun{};
+    return true;
+}
+
 //── §4.2h 帧槽流 ─────────────────────────────────────────────────────────────
 //
 // 为什么需要「流」：`Run()` 每次自建自毁缓冲，cut 链**拿不到**它的发射表 —— 想在同一次
 // 提交里让 NF/闭包/cut 消费 GPU 生成的工作项，发射表就必须活到提交结束，且不能和在飞帧
-// 互相覆写。口径照搬 `GPUCullSystem` 的 meshlet 工作项流：`HGL_FRAME_SLOT_TOTAL` 个槽，
-// 槽号 = 帧号 % 槽数，本帧只写本槽。
+// 互相覆写。当前槽数为 `HGL_FRAME_SLOT_TOTAL`；通过本类提交的单次命令缓冲
+// 须以原队列的 fence 证明完成后退役。生产帧和共享几何的寿命仍未接入。
 
 bool ClusterWorkItemGen::CheckDispatchBound(graph::VulkanDevice *device, uint32_t group_count_x,
                                             const char *&why)
@@ -424,15 +460,25 @@ void ClusterWorkItemGen::ReleaseSlot(StreamSlot &s)
     s = StreamSlot{};
 }
 
-void ClusterWorkItemGen::StreamRelease()
+bool ClusterWorkItemGen::StreamRelease()
 {
     for (uint32_t i = 0; i < kStreamSlots; ++i)
+        if (streams_[i].state == StreamSlot::State::Recording ||
+            streams_[i].state == StreamSlot::State::Submitted)
+        {
+            GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 尚在录制或提交中，拒绝释放", i);
+            return false;
+        }
+    for (uint32_t i = 0; i < kStreamSlots; ++i)
         ReleaseSlot(streams_[i]);
+    return true;
 }
 
 bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInput &in,
                                      bool prefill_sentinel)
 {
+    s.prepared = false;
+    s.state = StreamSlot::State::Idle;
     auto *device = context_->GetDevice();
     if (!device)
         return false;
@@ -514,6 +560,7 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
     s.addr_geom_base = in.addr_geometry_base;
     s.geom_base_capacity = in.geometry_base_capacity;
     s.prepared = true;
+    s.state = StreamSlot::State::Prepared;
     return true;
 }
 
@@ -524,6 +571,9 @@ bool ClusterWorkItemGen::StreamPrepare(uint32_t slot, const ClusterWorkItemGenIn
     { GLogError(u8"[ClusterWorkItemGen] 生成核未初始化，StreamPrepare 拒绝"); return false; }
     if (slot >= kStreamSlots)
     { GLogError(u8"[ClusterWorkItemGen] 帧槽号越界：%u", slot); return false; }
+    if (streams_[slot].state == StreamSlot::State::Recording ||
+        streams_[slot].state == StreamSlot::State::Submitted)
+    { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 尚在录制或提交中，拒绝复用", slot); return false; }
 
     const char *why = nullptr;
     if (!ValidateGenInput(in, why))
@@ -563,11 +613,20 @@ bool ClusterWorkItemGen::StreamQuery(uint32_t slot, ClusterWorkItemGenStreamDesc
 bool ClusterWorkItemGen::StreamRecord(uint32_t slot, VkCommandBuffer cmd)
 {
     if (cmd == VK_NULL_HANDLE)
-        return false;
-    if (slot >= kStreamSlots || !streams_[slot].prepared)
+    { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 命令缓冲为空", slot); return false; }
+    if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Prepared)
     { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 未 Prepare，无法录制派发", slot); return false; }
 
-    const StreamSlot &s = streams_[slot];
+    for (uint32_t i = 0; i < kStreamSlots; ++i)
+        if (streams_[i].recorded_cmd == cmd &&
+            (streams_[i].state == StreamSlot::State::Recording ||
+             streams_[i].state == StreamSlot::State::Submitted))
+        {
+            GLogError(u8"[ClusterWorkItemGen] 命令缓冲已被帧槽 %u 占用", i);
+            return false;
+        }
+
+    StreamSlot &s = streams_[slot];
     ClusterWorkItemGenStreamDesc desc{};
     if (!StreamQuery(slot, desc))
     { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 地址查询失败", slot); return false; }
@@ -586,14 +645,101 @@ bool ClusterWorkItemGen::StreamRecord(uint32_t slot, VkCommandBuffer cmd)
     vkCmdPushConstants(cmd, pipeline_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
                        0, kGenPushBytes, &pc);
     vkCmdDispatch(cmd, (desc.candidate_count + kGenLocalSize - 1) / kGenLocalSize, 1, 1);
+    s.recorded_cmd = cmd;
+    s.state = StreamSlot::State::Recording;
+    return true;
+}
+
+bool ClusterWorkItemGen::StreamSubmit(uint32_t slot, graph::DeviceQueue &queue,
+                                      VkCommandBuffer cmd, const graph::SemaphoreSubmit *waits,
+                                      uint32_t wait_count, const graph::SemaphoreSubmit *signals,
+                                      uint32_t signal_count)
+{
+    if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Recording ||
+        cmd == VK_NULL_HANDLE || streams_[slot].recorded_cmd != cmd)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 提交与录制不匹配", slot);
+        return false;
+    }
+    StreamSlot &s = streams_[slot];
+    if (!queue.Submit(&cmd, 1, waits, wait_count, signals, signal_count, &s.token)
+        || !s.token.IsValid())
+    {
+        s.token.Reset();
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 未取得有效提交凭据", slot);
+        return false;
+    }
+    s.state = StreamSlot::State::Submitted;
+    return true;
+}
+
+bool ClusterWorkItemGen::StreamCancel(uint32_t slot)
+{
+    if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Recording)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 不处于未提交录制状态", slot);
+        return false;
+    }
+    StreamSlot &s = streams_[slot];
+    if (vkResetCommandBuffer(s.recorded_cmd, 0) != VK_SUCCESS)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 命令缓冲重置失败", slot);
+        return false;
+    }
+    s.recorded_cmd = VK_NULL_HANDLE;
+    s.state = StreamSlot::State::Prepared;
+    return true;
+}
+
+bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, graph::DeviceQueue &queue)
+{
+    if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Submitted)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 无待完成提交", slot);
+        return false;
+    }
+    StreamSlot &s = streams_[slot];
+    if (!queue.IsSubmissionComplete(s.token))
+        return false;
+    if (vkResetCommandBuffer(s.recorded_cmd, 0) != VK_SUCCESS)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 完成后命令缓冲重置失败", slot);
+        return false;
+    }
+    s.recorded_cmd = VK_NULL_HANDLE;
+    s.token.Reset();
+    s.state = StreamSlot::State::Complete;
+    return true;
+}
+
+bool ClusterWorkItemGen::StreamWaitOwned(uint32_t slot, uint64_t timeout_ns)
+{
+    if (timeout_ns == UINT64_MAX)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 等待超时必须有限", slot);
+        return false;
+    }
+    if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Submitted ||
+        !streams_[slot].owned_queue)
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 没有可恢复的自有队列", slot);
+        return false;
+    }
+    StreamSlot &s = streams_[slot];
+    if (!s.owned_queue->WaitLastSubmitFence(true, timeout_ns) ||
+        !StreamTryRetire(slot, *s.owned_queue))
+        return false;
+
+    hgl::AutoDelete<graph::DeviceQueue> finished(s.owned_queue);
+    s.owned_queue = nullptr;
     return true;
 }
 
 bool ClusterWorkItemGen::StreamReadback(uint32_t slot, ClusterWorkItemGenResult &result)
 {
     result = ClusterWorkItemGenResult{};
-    if (slot >= kStreamSlots || !streams_[slot].prepared)
-    { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 未 Prepare，无法回读", slot); return false; }
+    if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Complete)
+    { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 未完成，无法回读", slot); return false; }
 
     StreamSlot &s = streams_[slot];
     uint32_t count_read[kGenCountWords] = { 0u, 0u, 0u, 0u };
@@ -643,7 +789,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
     { result.error = "帧槽准备失败"; return false; }
 
     auto *device = context_->GetDevice();
-    graph::DeviceQueue *queue = device->CreateQueue("ClusterWorkItemGen.Stream.Queue", 1);
+    hgl::AutoDelete<graph::DeviceQueue> queue(device->CreateQueue("ClusterWorkItemGen.Stream.Queue", 1));
     if (!queue)
     { result.error = "队列创建失败"; GLogError(u8"[ClusterWorkItemGen] %s", result.error); return false; }
 
@@ -654,24 +800,37 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
         {
             VkCommandBufferBeginInfo begin_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            bool recorded = false;
             if (vkBeginCommandBuffer(cb, &begin_info) == VK_SUCCESS &&
-                StreamRecord(slot, cb) &&
+                (recorded = StreamRecord(slot, cb)) &&
                 vkEndCommandBuffer(cb) == VK_SUCCESS)
             {
-                const VkCommandBuffer cbs[1] = { cb };
-                if (queue->Submit(cbs, 1, nullptr, 0, nullptr, 0) && queue->WaitLastSubmitFence())
-                    ok = StreamReadback(slot, result);
+                if (!StreamSubmit(slot, *queue, cb, nullptr, 0, nullptr, 0))
+                {
+                    StreamCancel(slot);
+                    result.error = "compute 提交失败";
+                }
+                else if (!queue->WaitLastSubmitFence() || !StreamTryRetire(slot, *queue))
+                {
+                    result.error = "compute 完成无法证明，保留队列和槽";
+                    GLogError(u8"[ClusterWorkItemGen] StreamRun 帧槽 %u：%s", slot, result.error);
+                    streams_[slot].owned_queue = queue.Finish();
+                    return false;
+                }
                 else
-                    result.error = "compute 提交或 fence 等待失败";
+                    ok = StreamReadback(slot, result);
             }
             else
+            {
+                if (recorded)
+                    StreamCancel(slot);
                 result.error = "命令缓冲录制失败";
+            }
         }
         else
             result.error = "命令缓冲分配失败";
     }
 
-    delete queue;
     if (!ok)
         GLogError(u8"[ClusterWorkItemGen] StreamRun 帧槽 %u 失败：%s", slot,
                   result.error ? result.error : "unknown");

@@ -98,6 +98,7 @@ namespace hgl::graph
     struct ClusterCameraParams
     {
         double eye[3] = { 0.0, 0.0, 0.0 };  ///< 世界空间视点
+        double forward[3] = { 0.0, 0.0, 0.0 }; ///< 必须由调用方提供世界空间相机前向
         double scale = 1.0;                 ///< 几何局部 → 世界的一致缩放 s（`l2w` 非空时忽略）
         double proj11 = 1.0;                ///< projection[1][1]（判定内部取绝对值）
         double viewport_height = 1080.0;    ///< 视口高度（像素）
@@ -106,13 +107,12 @@ namespace hgl::graph
         bool ortho = false;                 ///< 正交：去掉距离分母
         /// 阶段 C3-W5（contract §4.2g）：本 work item 实例的 LocalToWorld，
         /// **列主序 16 double**（与 `LocalToWorldDataRef.mats` 逐字节同布局）。
-        /// 非空 ⇒ 世界球心 = M·(center,1)、缩放 = 第 0 列长度；与 GPU 的
-        /// `ClusterGroupNeedsFinerL2W` 逐式对应，同样只支持均匀缩放/无切变。
+        /// 非空 ⇒ 世界球心 = M·(center,1)，半径和误差乘以 Frobenius 范数保守上界。
         /// 为空 ⇒ 退回上面的 `scale`（C3-2 冻结口径，逐位与旧实现一致）。
         const double *l2w = nullptr;
 
         /// 有限性与正性逐字段检查（§4.2e 表）；不合法时调用方必须拒绝选择而不是猜。
-        /// `l2w` 非空时额外要求 16 个元素全有限且第 0 列长度 > 0（§4.2g）。
+        /// `l2w` 非空时还要求有限、仿射且线性部分非退化（§4.2g）。
         bool IsValid() const;
 
         /// `|proj11| * viewport_height * 0.5`（半屏高像素 / 误差单位）。无效参数返回 0。

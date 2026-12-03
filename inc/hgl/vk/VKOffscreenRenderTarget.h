@@ -175,7 +175,7 @@ public: // Command Buffer
     virtual bool        Submit              (const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count)override
     {
         // R3：离屏 RT 无 present，bool 即队列真实结果；结构化状态同步记账。
-        queue_submit_status = SyncSubmitStatus::NotSubmitted;
+        BeginQueueSubmit();
 
         if(!data)
             return(false);
@@ -186,10 +186,15 @@ public: // Command Buffer
             if(debug_capture_target)
                 DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
 #endif
+            ClearQueueSubmission(SyncSubmitStatus::NotSubmitted);
             return false;
         }
-        const bool submitted=data->Submit(extra_waits,extra_wait_count);
-        queue_submit_status = submitted ? SyncSubmitStatus::Submitted : SyncSubmitStatus::Failed;
+        GpuSubmissionToken submission_token;
+        const bool submitted=data->Submit(extra_waits,extra_wait_count,&submission_token);
+        if(submitted && submission_token.IsValid())
+            PublishQueueSubmission(submission_token);
+        else
+            ClearQueueSubmission(SyncSubmitStatus::Failed);
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
         {

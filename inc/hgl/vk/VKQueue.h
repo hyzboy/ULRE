@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VKSubmissionToken.h>
 #include<hgl/vk/VKFence.h>
 #include<hgl/time/TimeConst.h>
 #include<hgl/log/Log.h>
@@ -58,6 +59,8 @@ protected:
 
     uint32_t current_fence;
     uint32_t last_submitted_fence;
+    uint64_t instance_id;
+    uint64_t device_generation;
     uint64_t submit_count;
     bool device_lost;
     bool device_lost_submit_reported;
@@ -74,6 +77,8 @@ private:
 public:
 
     virtual ~DeviceQueue();
+    DeviceQueue(const DeviceQueue &) = delete;
+    DeviceQueue &operator=(const DeviceQueue &) = delete;
 
     operator VkQueue(){return queue;}
 
@@ -104,18 +109,32 @@ public:
     /// 成功提交总数（单调递增；失败提交不计数）。快照完成证明的代次基准。
     uint64_t GetSubmitCount() const { return submit_count; }
 
+    /// Process-unique wrapper identity; valid completion evidence must also match this queue.
+    uint64_t GetInstanceId() const { return instance_id; }
+
+    /// 设备实例代际；与 queue instance 一起构成 token 的身份部分。
+    uint64_t GetDeviceGeneration() const { return device_generation; }
+
     /// fence 环槽位数。
     uint32_t GetFenceCount() const { return fence_count; }
 
     /// 非阻塞判定「第 submit_serial 次成功提交（占用 fence_index 槽）是否已完成」。
     ///
     /// 证明链（fence 环复用安全）：
-    /// - submit_count >= submit_serial + fence_count ⇒ 该提交之后又有 fence_count 次
+    /// - submit_count - submit_serial >= fence_count ⇒ 该提交之后又有 fence_count 次
     ///   成功提交，环已轮转回同一槽位；Submit 在复用前必然等待并确认了旧信号，
     ///   故旧提交一定完成。
     /// - 否则槽位尚未被复用，直接查该 fence 的当前状态。
-    /// device_lost / 非法序号 / 非法槽位一律返回 false（绝不猜测完成）。
+    /// device_lost / 非法序号 / 非法槽位或序号与槽位不匹配一律返回 false。
     bool IsSubmissionComplete(uint64_t submit_serial,uint32_t fence_index) const;
+
+    /// C4-A：token 版本。身份（queue/device）或序号/槽任一不匹配 ⇒ false。
+    bool IsSubmissionComplete(const GpuSubmissionToken &token) const;
+
+    /// C4-A：有限超时等待 token 完成；time_out=0 为非阻塞轮询。
+    /// 返回 true 仅表示 token 已被证明完成；device lost / 无效 token 返回 false。
+    bool WaitSubmissionComplete(const GpuSubmissionToken &token,
+                                uint64_t time_out = HGL_NANO_SEC_PER_SEC);
 
     /**
     * 检查上一条提交是否已完成（非阻塞）
@@ -126,12 +145,16 @@ public:
     ///
     /// - 二进制信号量 `value` 必须为 0；timeline 信号量用 `value` 表达时点
     /// - 本队列的 fence 环照常轮转：一次提交占用一格，可用 WaitLastSubmitFence 等它
+    /// `out_token` 非空时，仅在本次 `vkQueueSubmit2` 成功后写入有效 token；
+    /// 失败/参数非法/device lost 会把 token 重置为无效值。
     bool Submit(const VkCommandBuffer *cmd_buf,uint32_t cb_count,
                 const SemaphoreSubmit *waits,uint32_t wait_count,
-                const SemaphoreSubmit *signals,uint32_t signal_count);
+                const SemaphoreSubmit *signals,uint32_t signal_count,
+                GpuSubmissionToken *out_token = nullptr);
 
     bool Submit(VulkanCmdBuffer *cmd_buf,
                 const SemaphoreSubmit *waits,uint32_t wait_count,
-                const SemaphoreSubmit *signals,uint32_t signal_count);
+                const SemaphoreSubmit *signals,uint32_t signal_count,
+                GpuSubmissionToken *out_token = nullptr);
 };//class DeviceQueue
 }//namespace hgl::graph

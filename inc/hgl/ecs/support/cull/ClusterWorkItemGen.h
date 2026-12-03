@@ -5,6 +5,7 @@
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/VKSubmissionToken.h>
 
 #include <cstdint>
 
@@ -13,7 +14,9 @@ namespace hgl::graph
     class GraphicsContext;
     class ComputePipeline;
     class DeviceBuffer;
+    class DeviceQueue;
     class VulkanDevice;
+    struct SemaphoreSubmit;
 }//namespace hgl::graph
 
 /**
@@ -47,10 +50,9 @@ namespace hgl::graph
 * 可写状态的生命周期（§4.2h，两种模式）：
 *   · `Run()` —— 缓冲**每次调用私有**，派发完即销毁 ⇒ 天然不跨帧、不跨世界复用。
 *   · `Stream*()` —— 按帧槽（`HGL_FRAME_SLOT_TOTAL` 个）常驻，供「生成核 + cut 链」**同一次
-*     提交**消费。规则与 `GPUCullSystem` 的 meshlet 工作项流同形：槽号 = 帧号 % 槽数，
-*     一个槽在本帧的写域只有本槽那一份 ⇒ 在飞帧之间互不串写；同一槽两次 `StreamPrepare`
-*     之间不得再录第二次（会覆写在飞的发射表）。可写缓冲**永不**进 `GlobalAddresses`，
-*     地址只经 push/参数下发（§4.2g 的「可写状态不入表」口径）。
+*     提交**消费。当前状态机只支持由本类提交的单次命令缓冲；必须通过 `StreamSubmit`
+*     提交、以原队列完成证明退役，不能通过其他途径提交或复用所录制命令。生产帧的
+*     提交绑定、共享几何寿命和关闭处理尚未完成，不可用于生产帧。
 */
 namespace hgl::ecs
 {
@@ -129,6 +131,9 @@ namespace hgl::ecs
         /// 跑一次生成派发并回读。`result` 先被重置。
         bool Run(const ClusterWorkItemGenInput &in, ClusterWorkItemGenResult &result);
 
+        /// Recover private resources retained after Run's fence wait failed.
+        bool RunWaitPending(uint64_t timeout_ns);
+
         /// CPU 侧同规则生成（与 `cluster_work_item_gen.comp` 一一对应），用于对拍。
         /// `base_rows` 是基址表的宿主镜像（`ActiveRowPool::RowCPU` 那一侧），
         /// 与 GPU 读到的是同一份已上传数据 ⇒ 两侧只差求值顺序，不差数据。
@@ -140,11 +145,13 @@ namespace hgl::ecs
         //── §4.2h 帧槽流：让 cut 链在**同一次提交**里消费 GPU 生成的工作项 ────────────
         //
         // 用法（每帧一次）：
-        //   slot = frame_index % kStreamSlots
         //   Prepare(slot, in) → Query(slot, desc) → 把 desc 的两个地址交给 cut 链 push
         //   → 在调用方的命令缓冲里 Record(slot, cmd) → 调用方插屏障 → NF/闭包/cut
-        //   → Submit + fence → Readback(slot, result)
+        //   → StreamSubmit → fence → StreamTryRetire → Readback(slot, result)
         // 屏障由**调用方**下（生成核与消费者在同一命令缓冲里，谁在中间谁负责）。
+        // 命令缓冲必须来自支持单独 reset 的池且仅通过 StreamSubmit 提交一次；
+        // 取消和退役会重置整个命令缓冲，原队列须活到退役完成。
+        // 生产帧接入须先完成 C4。
 
         /// 建/扩本槽缓冲并写入输入：候选上传、计数表重置为 `[0,0,capacity,0]`、
         /// 发射表预置 `0xDEADBEEF` 哨兵（`prefill_sentinel=false` 时跳过后一项，生产口径）。
@@ -157,10 +164,24 @@ namespace hgl::ecs
         bool StreamQuery(uint32_t slot, ClusterWorkItemGenStreamDesc &desc) const;
 
         /// 只**录制**派发（不 Begin/Submit/等待），用于与 NF/闭包/cut 同命令缓冲单次提交。
-        /// 屏障、Begin/End、Submit 全归调用方。
+        /// Begin/End 与屏障由调用方负责，提交必须通过 StreamSubmit。
         bool StreamRecord(uint32_t slot, VkCommandBuffer cmd);
 
-        /// 提交后回读本槽（必须在 fence 之后调用）。`result` 先被重置。
+        /// Submit exactly the command buffer recorded for this slot, binding real queue evidence.
+        bool StreamSubmit(uint32_t slot, graph::DeviceQueue &queue, VkCommandBuffer cmd,
+                          const graph::SemaphoreSubmit *waits, uint32_t wait_count,
+                          const graph::SemaphoreSubmit *signals, uint32_t signal_count);
+
+        /// Cancel an unsubmitted recording by resetting its command buffer.
+        bool StreamCancel(uint32_t slot);
+
+        /// Retire a submitted slot only with the original live queue and its completed fence.
+        bool StreamTryRetire(uint32_t slot, graph::DeviceQueue &queue);
+
+        /// Recover a queue retained by StreamRun after a failed fence wait; timeout must be finite.
+        bool StreamWaitOwned(uint32_t slot, uint64_t timeout_ns);
+
+        /// 完成并退役后回读本槽。`result` 先被重置。
         bool StreamReadback(uint32_t slot, ClusterWorkItemGenResult &result);
 
         /// 便捷体：Prepare + 自建命令缓冲 + Submit + fence + Readback（等价于 `Run`，
@@ -168,8 +189,8 @@ namespace hgl::ecs
         bool StreamRun(uint32_t slot, const ClusterWorkItemGenInput &in,
                        ClusterWorkItemGenResult &result, bool prefill_sentinel = true);
 
-        /// 释放全部槽（`Shutdown` 自动调用）
-        void StreamRelease();
+        /// 释放全部槽；存在录制中或在途槽时整体拒绝（`Shutdown` 自动调用）。
+        bool StreamRelease();
 
         /// 设备允许的单派 x 维上限（取不到时返回 0 ⇒ 调用方按「未知」处理，不放松断言）
         uint32_t MaxDispatchX() const;
@@ -191,9 +212,19 @@ namespace hgl::ecs
                                      uint64_t &out);
 
     private:
+        struct PendingRun
+        {
+            graph::DeviceQueue *queue = nullptr;
+            graph::DeviceBuffer *candidate = nullptr;
+            graph::DeviceBuffer *emitted = nullptr;
+            graph::DeviceBuffer *count = nullptr;
+            VkCommandBuffer cmd = VK_NULL_HANDLE;
+        };
+
         /// 一个帧槽的常驻缓冲（宿主指针，本类持有所有权；分配量只增不减）
         struct StreamSlot
         {
+            enum class State : uint8_t { Idle, Prepared, Recording, Submitted, Complete };
             graph::DeviceBuffer *candidate = nullptr;
             graph::DeviceBuffer *emitted = nullptr;
             graph::DeviceBuffer *count = nullptr;
@@ -204,6 +235,11 @@ namespace hgl::ecs
             uint64_t addr_geom_base = 0;    ///< 本批基址表基址（录制派发时要用）
             uint32_t geom_base_capacity = 0;
             bool prepared = false;
+            State state = State::Idle;
+            VkCommandBuffer recorded_cmd = VK_NULL_HANDLE;
+            /// C4-A：提交瞬间生成的不可变凭据；退役只认它，不再重新采样队列状态。
+            graph::GpuSubmissionToken token;
+            graph::DeviceQueue *owned_queue = nullptr;
         };
 
         bool PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInput &in, bool prefill_sentinel);
@@ -217,6 +253,7 @@ namespace hgl::ecs
     private:
         graph::GraphicsContext *context_ = nullptr;
         graph::ComputePipeline *pipeline_ = nullptr;   ///< cluster_work_item_gen.comp
+        PendingRun pending_run_;
         StreamSlot streams_[kStreamSlots];
     };
 }//namespace hgl::ecs

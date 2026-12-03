@@ -9,6 +9,7 @@
 #pragma once
 
 #include <toml.hpp>
+#include <hgl/graph/ssbo/ClusterCutParams.h>
 #include <hgl/graph/ssbo/ClusterRows.h>
 #include <hgl/graph/ssbo/ClusterSelectionRows.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
@@ -204,6 +205,7 @@ namespace hgl::graph::generated
     inline bool ReadClusterGroupRow(const toml::value &table, hgl::graph::ssbo::ClusterGroupRow &out);
     inline bool ReadClusterMemberRow(const toml::value &table, hgl::graph::ssbo::ClusterMemberRow &out);
     inline bool ReadClusterWorkItem(const toml::value &table, hgl::graph::ssbo::ClusterWorkItem &out);
+    inline bool ReadClusterCutParams(const toml::value &table, hgl::graph::ssbo::ClusterCutParams &out);
     inline bool ReadClusterSelectedRow(const toml::value &table, hgl::graph::ssbo::ClusterSelectedRow &out);
     inline bool ReadClusterVisibleRow(const toml::value &table, hgl::graph::ssbo::ClusterVisibleRow &out);
     inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::graph::ssbo::ClusterSelectionHeader &out);
@@ -233,6 +235,7 @@ namespace hgl::graph::generated
     inline toml::value WriteClusterGroupRow(const hgl::graph::ssbo::ClusterGroupRow &in);
     inline toml::value WriteClusterMemberRow(const hgl::graph::ssbo::ClusterMemberRow &in);
     inline toml::value WriteClusterWorkItem(const hgl::graph::ssbo::ClusterWorkItem &in);
+    inline toml::value WriteClusterCutParams(const hgl::graph::ssbo::ClusterCutParams &in);
     inline toml::value WriteClusterSelectedRow(const hgl::graph::ssbo::ClusterSelectedRow &in);
     inline toml::value WriteClusterVisibleRow(const hgl::graph::ssbo::ClusterVisibleRow &in);
     inline toml::value WriteClusterSelectionHeader(const hgl::graph::ssbo::ClusterSelectionHeader &in);
@@ -1081,6 +1084,113 @@ namespace hgl::graph::generated
         return true;
     }
 
+    inline bool ReadClusterCutParams(const toml::value &table, hgl::graph::ssbo::ClusterCutParams &out)
+    {
+        if (!table.is_table())
+            return false;
+        if (const toml::value *v = detail::Find(table, "addr_work_item"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_work_item)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_meta"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_meta)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_group"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_group)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_descriptor"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_descriptor)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_selected"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_selected)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_header"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_header)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_nf"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_nf)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_diag"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_diag)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_l2w"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_l2w)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_wi_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_wi_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "threshold_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.threshold_bits)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "selected_capacity"))
+        {
+            if (!detail::AsUnsigned(*v, out.selected_capacity)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "mode_flags"))
+        {
+            if (!detail::AsUnsigned(*v, out.mode_flags)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "work_item_count"))
+        {
+            if (!detail::AsUnsigned(*v, out.work_item_count)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "nf_stride"))
+        {
+            if (!detail::AsUnsigned(*v, out.nf_stride)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "near_plane_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.near_plane_bits)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "eye_x_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.eye_x_bits)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "eye_y_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.eye_y_bits)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "eye_z_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.eye_z_bits)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "view_scale_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.view_scale_bits)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "l2w_base_row"))
+        {
+            if (!detail::AsUnsigned(*v, out.l2w_base_row)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "l2w_capacity"))
+        {
+            if (!detail::AsUnsigned(*v, out.l2w_capacity)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "forward_x_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.forward_x_bits)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "forward_y_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.forward_y_bits)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "forward_z_bits"))
+        {
+            if (!detail::AsUnsigned(*v, out.forward_z_bits)) return false;
+        }
+        return true;
+    }
+
     inline bool ReadClusterSelectedRow(const toml::value &table, hgl::graph::ssbo::ClusterSelectedRow &out)
     {
         if (!table.is_table())
@@ -1524,6 +1634,37 @@ namespace hgl::graph::generated
         t["group_count"] = detail::FromInteger(in.group_count);
         t["view_error_scale"] = detail::FromInteger(in.view_error_scale);
         t["descriptor_first"] = detail::FromInteger(in.descriptor_first);
+        return toml::value(std::move(t));
+    }
+
+    inline toml::value WriteClusterCutParams(const hgl::graph::ssbo::ClusterCutParams &in)
+    {
+        toml::table t;
+        t["addr_work_item"] = detail::FromInteger(in.addr_work_item);
+        t["addr_meta"] = detail::FromInteger(in.addr_meta);
+        t["addr_group"] = detail::FromInteger(in.addr_group);
+        t["addr_descriptor"] = detail::FromInteger(in.addr_descriptor);
+        t["addr_selected"] = detail::FromInteger(in.addr_selected);
+        t["addr_header"] = detail::FromInteger(in.addr_header);
+        t["addr_nf"] = detail::FromInteger(in.addr_nf);
+        t["addr_diag"] = detail::FromInteger(in.addr_diag);
+        t["addr_l2w"] = detail::FromInteger(in.addr_l2w);
+        t["addr_wi_count"] = detail::FromInteger(in.addr_wi_count);
+        t["threshold_bits"] = detail::FromInteger(in.threshold_bits);
+        t["selected_capacity"] = detail::FromInteger(in.selected_capacity);
+        t["mode_flags"] = detail::FromInteger(in.mode_flags);
+        t["work_item_count"] = detail::FromInteger(in.work_item_count);
+        t["nf_stride"] = detail::FromInteger(in.nf_stride);
+        t["near_plane_bits"] = detail::FromInteger(in.near_plane_bits);
+        t["eye_x_bits"] = detail::FromInteger(in.eye_x_bits);
+        t["eye_y_bits"] = detail::FromInteger(in.eye_y_bits);
+        t["eye_z_bits"] = detail::FromInteger(in.eye_z_bits);
+        t["view_scale_bits"] = detail::FromInteger(in.view_scale_bits);
+        t["l2w_base_row"] = detail::FromInteger(in.l2w_base_row);
+        t["l2w_capacity"] = detail::FromInteger(in.l2w_capacity);
+        t["forward_x_bits"] = detail::FromInteger(in.forward_x_bits);
+        t["forward_y_bits"] = detail::FromInteger(in.forward_y_bits);
+        t["forward_z_bits"] = detail::FromInteger(in.forward_z_bits);
         return toml::value(std::move(t));
     }
 
