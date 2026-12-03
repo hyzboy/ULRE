@@ -126,6 +126,15 @@ void GlobalSSBOBufferRegistry::Release()
 
     for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
     {
+        // 模块销毁前把还挂在 pin 队列里的行报出来：这些行号随池 Reset 一起消失，
+        // 若此处非 0，说明关闭流程没有走到「证明静默后回收」那一步（退休被拒绝）。
+        const uint32_t pending = pools[index].GetPendingReleaseCount();
+        if (pending)
+        {
+            GLogWarning("[GlobalSSBOBufferRegistry] 销毁时仍有 %u 行处于 pin 状态未回收（ssbo_id=%u）",
+                        pending, pools[index].GetSSBOId());
+        }
+
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (pool_capture_ids[index])
         {
@@ -148,6 +157,9 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
     const uint32_t ssbo_id = mtl::MakeRecipeSSBOId(static_cast<uint32_t>(config.type) + 1u);
     const AnsiString pool_name = AnsiString("Global:") + config.name;
 
+    // 先挂闸门再建池：Create 之后的任何归还点（含失败回滚）都受退休 pin 保护。
+    pool->SetRetireGate(&retire_gate);
+
     if (!pool->Create(GetDevice(),
                       pool_name,
                       config.row_bytes,
@@ -156,6 +168,14 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
                       config.reserve_rows))
     {
         GLogError("[GlobalSSBOBufferRegistry] Pool creation failed: %s", config.name);
+        return false;
+    }
+
+    // 基行可见性断言（见类注释「可见性证明链」）：cpu_base / gpu_base 都成立才允许对外发号，
+    // 否则后续 RowCPU 写行会静默落到空指针，行复用也就无从证明可见。
+    if (!pool->IsReady())
+    {
+        GLogError("[GlobalSSBOBufferRegistry] Pool not ready after create (no mapped base row): %s", config.name);
         return false;
     }
 
@@ -536,6 +556,27 @@ const mtl::GeometryAABB *GlobalSSBOBufferRegistry::GetGeometryAABB(const uint32_
 {
     // GeometryAABB 池行 0 是「始终可见」负半径哨兵 ⇒ 不挡 0
     return GetTypedRow<mtl::GeometryAABB>(GlobalSSBOType::GeometryAABB, id);
+}
+
+uint32_t GlobalSSBOBufferRegistry::GetPinnedRowCount() const
+{
+    uint32_t total = 0;
+    for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
+        total += pools[index].GetPendingReleaseCount();
+    return total;
+}
+
+uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools(const uint64_t completed_epoch)
+{
+    // 未开闸 ⇒ 一行都不收（宁可占着，也不可能在 GPU 还在读的时候清零）。
+    if (!retire_gate.RetireAllowed("GlobalSSBOBufferRegistry::CollectRetiredRowPools"))
+        return 0;
+
+    uint32_t total = 0;
+    for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
+        total += pools[index].CollectRecyclable(completed_epoch, nullptr, &retire_gate);
+
+    return total;
 }
 
 } // namespace hgl::graph

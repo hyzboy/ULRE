@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/log/Log.h>
+#include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/graph/module/GraphModule.h>
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include <hgl/graph/ssbo/MaterialSSBOLayout.h>
@@ -85,10 +86,39 @@ struct GlobalRowBufferInfo
  * - 自身闭环管理全局地址表（GlobalAddresses，SSBO + 设备地址；经 pc_root.addr_global_addresses
  *   下发，无绑定无集），启动时一次性写入，0 运行时 CPU 开销；
  * - 提供类型擦除与泛型并存的统一 RAII 租约访问器 GlobalSSBODataAccessor。
+ *
+ * ── 退休闸门（R4-pre-b）──────────────────────────────────────────────────────
+ * 本注册表是**设备级共享**行池（各世界、各线程的几何/材质数据块都往这里取行），
+ * 因此不能用某个世界的 `IsGPUQuiescent()`（它只看该世界 render_target 所在队列）来
+ * 证明「没有帧仍在读这些行」。做法：
+ *
+ * 1. `retire_gate` 随注册表创建，`CreatePool` 把它挂到每个 `ActiveRowPool` 上；
+ * 2. `GraphicsContext::Close()` 在 StopAdmissions 段 `CloseAdmissions(false)`，
+ *    在 RetireResources 段（设备级静默已证明）`SetGPURetireOpen(true)`；
+ * 3. 闸门关闭期间，所有归还点（`ReleaseID` / `ReleaseRowRange` / `GlobalSSBORowRangeLease`
+ *    / `GlobalSSBODataAccessor` / `~Geometry` / 各回滚分支）自动变成 **pin**：行保持
+ *    Active、转入延迟回收队列，绝不把可能仍被 GPU 引用的行号交给下一个申请者；
+ * 4. 开闸后由 `CollectRetiredRowPools(UINT64_MAX)` 在**同一个证明静默的点**统一回收。
+ *
+ * 默认两位都是「开」⇒ 正常帧零行为变化；闸位只在主线程（Close 同线程约束）翻转。
+ *
+ * ── 基行（row base）可见性证明链（为什么「清零后复用」是安全的）────────────────
+ * 1. `DeviceBufferFactory::CreateArenaBuffer` 用 `STORAGE | SHADER_DEVICE_ADDRESS
+ *    | TRANSFER_SRC` 建缓冲，优先 ReBAR（HOST_VISIBLE|COHERENT 直写）否则落回宿主可见
+ *    暂存；两种形态都由 `ActiveRowPool::Create` 建立**持久映射**；
+ * 2. `Create` 里 `Map → memset(0) → MarkDirty`，行 0 作为永久零行常驻；`IsReady()`
+ *    要求 `buffer && cpu_base && gpu_base && row_bytes && row_capacity` 全部成立，
+ *    故 `RowCPU(id)` / `RowGPU(id)` 与 CPU 写入对 GPU 可见是创建期就断言过的事实；
+ * 3. 每帧只有一次 `vkQueueSubmit`（见 R3-F/R3-H 的提交口径），所以「提交计数」与
+ *    「GPU 完成」之间的因果关系是单一的，不存在多队列交叉导致的假静默；
+ * 4. pin 模式永不返回行号，故「清零」只可能发生在已证明 GPU 不再引用该行的时刻。
  */
 GRAPH_MODULE_CLASS(GlobalSSBOBufferRegistry)
 {
 private:
+    /// 退休闸门（必须先于 pools 声明：池持有它的裸指针）。见类注释「退休闸门」。
+    AssetAdmissionGate retire_gate;
+
     ActiveRowPool pools[GlobalSSBOTypeCount];
     DeviceBuffer *global_addresses_table_buffer = nullptr;
     StructView<GlobalAddresses> *global_addresses_table = nullptr;
@@ -125,6 +155,41 @@ public:
     void Release() override;
 
     bool IsInitialized() const { return initialized; }
+
+    // ---- 退休闸门（R4-pre-b；与其余注册表/资产树同名转发，Close 流程口径统一）----
+
+    /// 是否仍接受新的行申请（准入位）。
+    bool AreAdmissionsOpen() const { return retire_gate.AreAdmissionsOpen(); }
+
+    /// 是否允许真正把行号还给可分配空间（GPU 退休位）。
+    bool IsGPURetireOpen() const { return retire_gate.IsGPURetireOpen(); }
+
+    /// 关准入（幂等）；`gpu_retire_open` = 关闭流程此刻是否已具备安全退休的证据。
+    void CloseAdmissions(bool gpu_retire_open) { retire_gate.CloseAdmissions(gpu_retire_open); }
+
+    /// 只翻退休位（不反向打开准入）。开闸后必须紧跟一次 CollectRetiredRowPools。
+    void SetGPURetireOpen(bool open) { retire_gate.SetGPURetireOpen(open); }
+
+    /// 被拒绝的准入次数（写进关闭报告）。
+    uint32_t GetRefusedAdmissionCount() const { return retire_gate.GetRefusedAdmissionCount(); }
+
+    /// 被记账的退休次数（pin 与拒绝都计这里）。
+    uint32_t GetRefusedRetirementCount() const { return retire_gate.GetRefusedRetirementCount(); }
+
+    /// 当前处于 pin（已受理归还、待回收）状态的行数，跨全部行池。
+    uint32_t GetPinnedRowCount() const;
+
+    /**
+     * 回收 pin 队列中到期的行：仅在退休已开闸时执行，否则返回 0 并记账。
+     *
+     * @param completed_epoch 主图形队列「已成功提交」计数，或在已证明设备静默的
+     *        调用点传 UINT64_MAX（口径见 ActiveRowPool::ReleaseDeferred 的 R3-G 契约）。
+     *        pin 用的 ready_epoch 恒为 UINT64_MAX，故只有 UINT64_MAX 能回收它们 ——
+     *        这正是「没证明静默就绝不回收」的实现方式。
+     *
+     * owner 域 = 本闸门的 pin 域；其它 owner（如世界级的 ModelTemplate 回收）不受影响。
+     */
+    uint32_t CollectRetiredRowPools(uint64_t completed_epoch);
 
     ActiveRowPool *GetPool(GlobalSSBOType type)
     {
@@ -167,6 +232,8 @@ public:
         return pool ? pool->Acquire() : ActiveRowPool::InvalidRowID;
     }
 
+    /// 归还单行。退休未开闸时由池转为 pin（行保持占用、计入退休拒绝），
+    /// 返回 true 只表示「归还已受理」。
     bool ReleaseID(GlobalSSBOType type, uint32_t id)
     {
         auto *pool = GetPool(type);
@@ -209,7 +276,7 @@ public:
         return pool ? pool->AcquireRun(count) : ActiveRowPool::InvalidRowID;
     }
 
-    /// 归还连续区间。
+    /// 归还连续区间。退休未开闸时逐行转为 pin（见 ActiveRowPool::ReleaseRun）。
     bool ReleaseRowRange(GlobalSSBOType type, uint32_t first, uint32_t count)
     {
         auto *pool = GetPool(type);
@@ -426,6 +493,8 @@ public:
  * `GetFirstRow() + i`，调用方不必持有行号表。
  *
  * 语义：构造即占用，析构整段归还；`Release()` 幂等，可提前归还。
+ * 注册表退休闸门关闭期间，「归还」由池转为 pin（行号不回到可分配空间），
+ * 故本类的任何调用点都不需要自己判断 GPU 是否还在读这块数据。
  */
 class GlobalSSBORowRangeLease
 {

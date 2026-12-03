@@ -26,6 +26,10 @@ Geometry::~Geometry()
 {
     LogVerbose("~Geometry: "+geometry_name);
 
+    // 这里的归还**不需要**自己判断 GPU 是否还在读：GlobalSSBO 行池由注册表的退休闸门
+    // 统一管控（R4-pre-b），闸门关闭期间这些调用转为 pin —— 行号保持占用，直到关闭流程
+    // 证明设备静默后由 CollectRetiredRowPools 回收。 IsActive 守卫只是为了不向池
+    // 提交已被回收/从未成立的行号（池 Reset 后 IsActive 恒假 ⇒ 整段成为无害空操作）。
     if (mesh_draw_params_pool)
     {
         ReleaseClusterTables(mesh_draw_params_pool);

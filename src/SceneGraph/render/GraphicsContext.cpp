@@ -426,6 +426,12 @@ namespace hgl::graph
         if (material_async_lane_)
             material_async_lane_->CloseAdmissions(false);
 
+        // GlobalSSBO 行池是设备级共享资源（各世界都从这里取行），它没有自己的队列可以
+        // 证明 GPU 静默，所以从关闭流程借闸位：关闭期间一切归还自动转为 pin（见
+        // ActiveRowPool::SetRetireGate），行号不会被复用给新申请者。
+        if (global_ssbo_registry)
+            global_ssbo_registry->CloseAdmissions(false);
+
         // ── 阶段 StopProducers：幂等停掉全部异步生产源（读盘底座 / 车道 / CPU 池）。
         report.stage = DeviceCloseStage::StopProducers;
 
@@ -487,6 +493,22 @@ namespace hgl::graph
         material_data_block_registry_.SetGPURetireOpen(true);
         if (material_async_lane_)
             material_async_lane_->SetGPURetireOpen(true);
+
+        // 能走到这里说明上面的 Quiesce 已经证明了设备级静默（解析已记录 → 已提交排空 →
+        // 唯一静默点），这是比「主队列已成功提交计数」更强的证据 ⇒ 此刻收关闭期间被 pin
+        // 住的行，口径符合 ActiveRowPool 的 R3-G 时钟契约（证明静默的点才传 UINT64_MAX）。
+        // 必须先开闸再收泵：闸门没开，CollectRetiredRowPools 会 fail-closed 返回 0。
+        if (global_ssbo_registry)
+        {
+            global_ssbo_registry->SetGPURetireOpen(true);
+            const uint32_t recycled = global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX);
+            const uint32_t refused = global_ssbo_registry->GetRefusedRetirementCount();
+            if (recycled || refused)
+            {
+                GLogInfo(u8"[CLOSE] GlobalSSBO 行池：回收 pin 行 %u 个，退休拒绝累计 %u 次",
+                         recycled, refused);
+            }
+        }
 
         for (auto callback : shutdown_callbacks_)
             callback();

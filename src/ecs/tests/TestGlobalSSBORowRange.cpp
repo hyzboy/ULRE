@@ -9,11 +9,13 @@
  * · A 层（纯数据，可完全执行）：授权行 → 物理行 → `MDB1` 字节 → **零拷贝视图**，
  *   证明「文件行区可以直通 GPU」这一前提成立，并钉住行宽口径；
  * · B 层（无设备时真实可执行）：租约的无效状态全程 fail-closed、Release 幂等、
- *   移动后源不再归还；
- * · C 层（源码契约）：真机才能观察的分配策略（永不复用 Idle / 编号连续校验 /
- *   整段回滚 / 单次 MarkDirty / 行距 fail-fast）用源码契约钉住，防止日后被改回去。
+ *   移动后源不再归还；退休闸门关闭时，pin 不得给未成立的行开后门（R4-pre-b）；
+ * · C 层（源码契约）：真机才能观察的分配策略（Idle 连续性校验 / 全有或全无新建 /
+ *   容量预检 / 单次 MarkDirty / 行距 fail-fast）与退休 pin 的落点（归还转 pin、
+ *   注册表挂闸、Close 关闸与静默后收泵）用源码契约钉住，防止日后被改回去。
  */
 
+#include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/MaterialDataRows.h>
 #include <hgl/mtl/MaterialDataBlock.h>
@@ -313,13 +315,71 @@ namespace
         return strstr(src.c_str(), needle) != nullptr;
     }
 
+    /** src 中 first 必须出现在 second 之前（钉住「先开闸再收泵」这类顺序契约）。 */
+    bool OrderedBefore(const AnsiString &src, const char *first, const char *second)
+    {
+        const char *a = strstr(src.c_str(), first);
+        if (!a)
+            return false;
+        const char *b = strstr(a, second);
+        return b != nullptr;
+    }
+
+    /**
+     * B 层补充：退休 pin 的**无设备**可执行部分。
+     *
+     * 真机才能观察的东西（行号是否被抢走）交给 C 层源码契约；这里钉的是不依赖
+     * VkBuffer 的那半条不变量：闸门关闭时，pin 只对**已成立**的行生效，
+     * 未建池 / 未占用的行依旧 fail-closed 返回 false，绝不凭空产生回收账或脏行。
+     */
+    bool TestRetirePinFailClosed()
+    {
+        AssetAdmissionGate gate;
+        ActiveRowPool pool;
+
+        // 没挂闸门 = 行为与引入本特性之前完全一致（材质/纹理池不受影响）。
+        if (pool.IsRetirePinning() || pool.GetRetireGate() != nullptr)
+            return false;
+
+        gate.CloseAdmissions(false);
+        pool.SetRetireGate(&gate);
+
+        if (!pool.IsRetirePinning() || pool.GetRetireGate() != &gate)
+            return false;
+
+        // 未建池：分配与归还都必须拒绝，且不留下任何 pin/记账。
+        if (pool.Acquire() != ActiveRowPool::InvalidRowID)
+            return false;
+        if (pool.AcquireRun(2u) != ActiveRowPool::InvalidRowID)
+            return false;
+        if (pool.Release(1u))
+            return false;
+        if (pool.ReleaseRun(0u, 4u))
+            return false;
+        if (pool.GetPendingReleaseCount() != 0u)
+            return false;
+        if (gate.GetRefusedRetirementCount() != 0u)
+            return false;
+        if (pool.CollectRecyclable(UINT64_MAX, nullptr, &gate) != 0u)
+            return false;
+
+        // 开闸后 pin 关闭，但池未建仍然归还失败（闸门不是万能钥匙）。
+        gate.SetGPURetireOpen(true);
+        if (pool.IsRetirePinning() || pool.Release(1u))
+            return false;
+
+        return true;
+    }
+
     bool TestSourceContracts()
     {
         AnsiString pool_src;
         AnsiString registry_src;
+        AnsiString ctx_src;
 
         if (!ReadSource(OS_TEXT("src/Vulkan/buffer/ActiveRowPool.cpp"), pool_src)
-            || !ReadSource(OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"), registry_src))
+            || !ReadSource(OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"), registry_src)
+            || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src))
         {
             GLogError(u8"TestGlobalSSBORowRange: 无法读取源文件（需在仓库根目录运行）");
             return false;
@@ -327,18 +387,50 @@ namespace
 
         // 连续性来自经过验证的 Idle 区间，或水位之后的新编号。
         const bool has_watermark = ContainsToken(pool_src, "ids.GetHistoryMaxId()");
-        const bool has_rollback_partial = ContainsToken(pool_src, "ReleaseRun(first, done);");
-        const bool has_rollback_batch = ContainsToken(pool_src, "ReleaseRun(first, done + batch);");
-        const bool has_order_check = ContainsToken(pool_src,
-            "created[i] != static_cast<int>(first + done + i)");
-        const bool has_single_markdirty = ContainsToken(pool_src,
-            "MarkDirty(VkDeviceSize(first) * row_bytes, VkDeviceSize(count) * row_bytes)");
         const bool checks_idle_run = SegmentContains(pool_src,
             "ActiveRowPool::AcquireRun", "ActiveRowPool::ReleaseRun", "idle[i] == idle[i - 1] + 1");
+
+        // 下面三条原本是「整段回滚 / 编号漂移回滚 / 逐批校验连续」的字面量。
+        // AcquireRun 重写后（qsort + 连续段扫描 + 水位预检）那些语句已不存在，
+        // 但**意图未变**，故改钉新实现里等价保证的锚点，而不是删掉契约：
+        // · CreateActive 由 ActiveIDManager 保证全有或全无（失败不改状态）⇒ 无半截区间；
+        // · 水位预检保证越界时根本不申请 ⇒ 不存在「拿到一半再回滚」；
+        // · 连续段扫描 + 未用尾部立即归还 ⇒ 块内第 i 行恒为 first + i。
+        const bool has_all_or_nothing_create = ContainsToken(pool_src,
+            "ids.CreateActive(static_cast<int>(count)) != static_cast<int>(count)");
+        const bool has_capacity_precheck = ContainsToken(pool_src,
+            "watermark + static_cast<int64_t>(count) > static_cast<int64_t>(row_capacity)");
+        const bool has_unused_tail_returned = ContainsToken(pool_src,
+            "ids.Release(idle.GetData() + after, idle_count - after)");
+
+        const bool has_single_markdirty = ContainsToken(pool_src,
+            "MarkDirty(VkDeviceSize(first) * row_bytes, VkDeviceSize(count) * row_bytes)");
 
         const bool registry_row_check = ContainsToken(registry_src,
             "view.row_bytes != pool->GetRowBytes()");
         const bool registry_release_on_fail = ContainsToken(registry_src, "lease.Release();");
+
+        // ── 退休 pin（R4-pre-b）：闸门关闭期间，归还点一律不得把行号还给可分配空间 ──
+        const bool pool_pins_single = SegmentContains(pool_src,
+            "bool ActiveRowPool::Release(const RowID id)",
+            "ActiveRowPool::AcquireRun",
+            "ReleaseDeferred(id, UINT64_MAX, retire_gate)");
+        const bool pool_pins_run = SegmentContains(pool_src,
+            "bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count)",
+            "ActiveRowPool::CommitRun",
+            "ReleaseDeferred(id, UINT64_MAX, retire_gate)");
+        const bool pool_counts_refusal = ContainsToken(pool_src, "retire_gate->NoteRetireRefusal(");
+        const bool registry_attaches_gate = ContainsToken(registry_src, "pool->SetRetireGate(&retire_gate);");
+        const bool registry_requires_ready_base = ContainsToken(registry_src, "if (!pool->IsReady())");
+        const bool pump_needs_open_gate = ContainsToken(registry_src,
+            "if (!retire_gate.RetireAllowed(\"GlobalSSBOBufferRegistry::CollectRetiredRowPools\"))");
+        const bool pump_uses_gate_owner = ContainsToken(registry_src,
+            "CollectRecyclable(completed_epoch, nullptr, &retire_gate)");
+        const bool ctx_closes_pool_admissions = ContainsToken(ctx_src,
+            "global_ssbo_registry->CloseAdmissions(false);");
+        const bool ctx_opens_before_pump = OrderedBefore(ctx_src,
+            "global_ssbo_registry->SetGPURetireOpen(true);",
+            "global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX)");
 
         const struct
         {
@@ -348,12 +440,21 @@ namespace
         {
             { has_watermark, "AcquireRun 缺少连续 Idle 段时必须保留水位分配路径" },
             { checks_idle_run, "复用 Idle 时必须逐行验证连续，不能拼接零散编号" },
-            { has_rollback_partial, "CreateActive 失败必须整段回滚已拿到的行" },
-            { has_rollback_batch, "编号漂移必须回滚包含本批在内的整段区间" },
-            { has_order_check, "逐批校验编号连续：块内第 i 行必须恒为 first + i" },
+            { has_all_or_nothing_create, "新建段必须走全有或全无的 CreateActive，不留半截区间" },
+            { has_capacity_precheck, "越界必须在申请前拦下（容量不足不得先拿后回滚）" },
+            { has_unused_tail_returned, "连续段里未用到的尾部编号必须立即还给 Idle" },
             { has_single_markdirty, "CommitRun 必须一次标脏整段（而不是逐行提交）" },
             { registry_row_check, "数据块上传必须在入口校验行距（错步长会静默写坏相邻内容行）" },
             { registry_release_on_fail, "写失败必须归还区间，不留半截数据" },
+            { pool_pins_single, "退休未开闸时 Release 必须转 pin，不得归还行号" },
+            { pool_pins_run, "退休未开闸时 ReleaseRun 必须逐行转 pin" },
+            { pool_counts_refusal, "pin 必须计入退休拒绝账（关闭报告可审计）" },
+            { registry_attaches_gate, "GlobalSSBO 行池必须挂上注册表的退休闸门" },
+            { registry_requires_ready_base, "池建好后必须校验基行可用（映射/地址齐备）才对外发号" },
+            { pump_needs_open_gate, "回收泵必须在未开闸时直接返回 0" },
+            { pump_uses_gate_owner, "回收泵必须用闸门 owner 域，避免收走别处的延迟行" },
+            { ctx_closes_pool_admissions, "Close 的 StopAdmissions 段必须对行池关闸" },
+            { ctx_opens_before_pump, "Close 必须在开闸之后收一次 pin 行（顺序颠倒则永远收不到）" },
         };
 
         constexpr uint32 kCount = sizeof(kChecks) / sizeof(kChecks[0]);
@@ -380,6 +481,7 @@ int main()
     Check(TestBinaryViewIsZeroCopy(), "MDB1→视图：零拷贝直通");
     Check(TestBinaryViewRejectsBadRowBytes(), "坏行距/截断行区必须拒绝");
     Check(TestInvalidLeaseIsFailClosed(), "无效租约 fail-closed 且 Release 幂等");
+    Check(TestRetirePinFailClosed(), "退休 pin：无池时 fail-closed，不开回收后门");
     Check(TestSourceContracts(), "分配策略源码契约");
 
     if (g_failed > 0)

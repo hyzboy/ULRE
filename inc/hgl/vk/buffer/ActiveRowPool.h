@@ -3,6 +3,7 @@
 #include <hgl/CoreType.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ActiveIDManager.h>
+#include <hgl/graph/core/AssetAdmissionGate.h>
 
 #include <cstdint>
 #include <vector>
@@ -43,6 +44,23 @@ protected:
     uint32_t      row_capacity = 0;
     uint32_t      reserved_rows = 0;        ///< 创建期预留行数（如 行0=零行），不参与分配
     ActiveIDManager ids;                    ///< 行号空间（FIFO 复用；上限 = row_capacity）
+
+    /**
+     * @brief 退休闸门（非拥有，可选）。R4-pre-b。
+     *
+     * 挂上后，`Release` / `ReleaseRun` 在闸门「GPU 退休未开闸」期间**不再立即归还行号**，
+     * 而是转成 pin（`ReleaseDeferred(id, UINT64_MAX, gate)`）：行保持 Active、
+     * 不会被别人抢走，直到某个**已证明 GPU 静默**的调用点用同一 owner 调
+     * `CollectRecyclable(UINT64_MAX, nullptr, gate)` 才真正清零回收。
+     *
+     * ready_epoch 固定用 UINT64_MAX：这些归还点（几何析构、租约析构、回滚）本身
+     * 拿不到可靠的「已成功提交」计数，也无法证明设备静默 —— 用帧号是 F1/B-1 的
+     * 原缺陷口径，宁可不回收也不能假回收。开闸点由持有闸门的注册表/关闭流程决定。
+     *
+     * 不挂闸门（默认 nullptr）时行为与本特性引入前完全一致，故材质/纹理等
+     * 世界级行池不受影响。
+     */
+    AssetAdmissionGate *retire_gate = nullptr;
     uint64_t      commit_reject_count = 0;  ///< CommitRow 被拒次数（越界/行未 Active）；契约用，正常恒为 0
 
     /**
@@ -113,6 +131,9 @@ public:
     // ---- 行号空间 ----
 
     RowID Acquire();
+
+    /** 归还单行。挂了退休闸门且退休未开闸时转为 pin（见 SetRetireGate），
+     *  返回 true 表示「归还已受理」，不代表行号已可复用。 */
     bool  Release(RowID id);
     bool  IsActive(RowID id) const;
 
@@ -127,7 +148,19 @@ public:
     RowID AcquireRun(uint32_t count);
 
     /// 批量归还一个连续区间（非活跃行静默跳过；返回是否**全部**归还成功）。
+    /// 退休 pin 模式下逐行转为 pin（已是 pin 状态的行不重复记账）。
     bool  ReleaseRun(RowID first, uint32_t count);
+
+    // ---- 退休 pin（R4-pre-b）----
+
+    /// 挂上退休闸门（非拥有；生命周期由闸门持有者保证长于本池）。
+    void SetRetireGate(AssetAdmissionGate *gate) { retire_gate = gate; }
+
+    /// 当前挂着的退休闸门（nullptr = 不 pin，归还即时生效）。
+    AssetAdmissionGate *GetRetireGate() const { return retire_gate; }
+
+    /// 是否处于 pin 模式（挂了闸门且 GPU 退休未开闸）。
+    bool IsRetirePinning() const { return retire_gate && !retire_gate->IsGPURetireOpen(); }
 
     /// 整段标脏（提交粒度从「一行」放大到「count 行」，一次 MarkDirty）。
     /// 判据与 CommitRow 一致：越界 / 任一行未 Active ⇒ 拒绝并计入拒绝数。
@@ -170,7 +203,9 @@ public:
 
     /** 回收所有到期的延迟释放行（帧边界调用）；返回回收数。
      *  completed_epoch 口径见 ReleaseDeferred 的时钟契约（R3-G）。
-     *  @param out_recycled 非空时收集被回收的行号（持有者据此清自己的生成号/计数） */
+     *  @param out_recycled 非空时收集被回收的行号（持有者据此清自己的生成号/计数）
+     *  @param owner 回收域：只回收同一 owner 登记的 pin。退休 pin 用闸门地址
+     *         （ActiveRowPool::retire_gate），因此注册表泵不会误收别处的延迟行 */
     uint32_t CollectRecyclable(uint64_t completed_epoch,
                                std::vector<RowID> *out_recycled = nullptr,
                                const void *owner = nullptr);

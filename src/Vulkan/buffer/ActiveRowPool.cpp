@@ -211,6 +211,20 @@ bool ActiveRowPool::Release(const RowID id)
         return false;
     }
 
+    // 退休 pin：闸门关闭 ⇒ 无法证明 GPU 不再引用该行，行号保持占用并转入延迟回收队列，
+    // 由持有闸门的注册表在证明静默后统一 CollectRecyclable(UINT64_MAX, nullptr, gate)。
+    if (IsRetirePinning())
+    {
+        if (IsPendingRelease(id))
+            return true;                       // 已 pin，幂等
+
+        if (!ReleaseDeferred(id, UINT64_MAX, retire_gate))
+            return false;
+
+        retire_gate->NoteRetireRefusal("ActiveRowPool::Release");
+        return true;                           // 「归还已受理」，非「已可复用」
+    }
+
     const int raw_id = static_cast<int>(id);
 
     if (ids.Release(&raw_id) != 1)
@@ -307,6 +321,32 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count)
         GLogError("[ActiveRowPool] ReleaseRun rejected: ssbo_id=%u first=%u count=%u capacity=%u",
                   ssbo_id, static_cast<uint32_t>(first), count, row_capacity);
         return false;
+    }
+
+    // 退休 pin：逐行转入延迟回收（已 pin 的行按受理计），语义与 Release 一致。
+    if (IsRetirePinning())
+    {
+        uint32_t pinned = 0;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const RowID id = first + i;
+            if (id > static_cast<RowID>(INT_MAX))
+                break;
+
+            if (IsPendingRelease(id))
+            {
+                ++pinned;
+                continue;
+            }
+
+            if (ReleaseDeferred(id, UINT64_MAX, retire_gate))
+                ++pinned;
+        }
+
+        if (pinned == count)
+            retire_gate->NoteRetireRefusal("ActiveRowPool::ReleaseRun");
+
+        return pinned == count;
     }
 
     uint32_t released = 0;
