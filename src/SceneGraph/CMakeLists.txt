@@ -301,11 +301,13 @@ set(SG_ASSET_GEOMETRY_FILES ${SG_INCLUDE_PATH}/asset/GeometryAssetSpec.h
                             ${SG_INCLUDE_PATH}/asset/GeometryAssetFile.h
                             ${SG_INCLUDE_PATH}/asset/GeometryAsset.h
                             ${SG_INCLUDE_PATH}/asset/GeometryAssetRegistry.h
+                            ${SG_INCLUDE_PATH}/asset/GeometryRetirement.h
                             ${SG_INCLUDE_PATH}/asset/GeometryAssetObject.h
                             ${SG_INCLUDE_PATH}/asset/GeometryPreset.h
                             asset/GeometryAssetFile.cpp
                             asset/GeometryAsset.cpp
                             asset/GeometryAssetRegistry.cpp
+                            asset/GeometryRetirement.cpp
                             asset/GeometryAssetObject.cpp
                             asset/GeometryPreset.cpp)
 

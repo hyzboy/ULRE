@@ -50,6 +50,77 @@ enum class GeometryState : uint8_t
 const char *GeometryStateName(GeometryState state);
 
 /**
+ * 无效行号哨兵，与 `ActiveRowPool::InvalidRowID` 同值（`.cpp` 内有 static_assert 守护）。
+ * 这里不 include 行池头：本头被大量渲染路径包含，保持轻量。
+ */
+constexpr uint32_t kGeometryRetireInvalidRow = 0xffffffffu;
+
+/**
+ * GeometryRetirePayload —— 一个 Geometry 在退休瞬间**持有的全部全局池资源**的快照（批次 R4 ②③）。
+ *
+ * 为什么要把字段搬出来：退休必须分步、可重试（每步都要 GPU 完成证据），而 `Geometry`
+ * 本身随时可能被销毁。把「归还什么」从「对象还在不在」里解耦出来，退休记录就能在
+ * `Geometry` 与句柄都看不见之后，仍然准确地继续归还剩下的段，且不会重复归还。
+ *
+ * 因此本结构是**纯 POD**（可放进 `hgl::ValueArray`，无字符串、无智能指针、无析构）：
+ *
+ * | 段 | 字段 | 归还方式 |
+ * |----|------|---------|
+ * | MeshDrawParams 行 | `geometry_id` | `ReleaseID(geometry_id)` |
+ * | Meshlet 描述符 / 包围盒 | `meshlet_descriptor_offset` / `meshlet_bounds_offset` + `meshlet_count` | `ReleaseRowRange` |
+ * | Meshlet 顶点 / 三角形 | `meshlet_vertex_offset` / `meshlet_triangle_offset` + 各自 count | `ReleaseRowRange` |
+ * | Cluster 六段 | `cluster_*_offset` + 各自 count | `ReleaseRowRange` |
+ *
+ * 一号双表的**基行**（`ClusterGeometryBasePool[geometry_id]`）不单独占字段：它就是
+ * `geometry_id` 那一行，退休时清零发布。基行清零失败时**不得**归还任何 range / ID
+ * （见 `GeometryRetirement.h`），否则行号被复用后旧基行还会被读到。
+ *
+ * 无效 / 未占用的段用 `kGeometryRetireInvalidRow` + `count == 0` 表示，归还点据此跳过。
+ */
+struct GeometryRetirePayload
+{
+    uint32_t geometry_id              = 0;                            ///<MeshDrawParams 行号(0 = 未占用)
+
+    uint32_t meshlet_descriptor_offset= kGeometryRetireInvalidRow;    ///<Meshlet 描述符段首行
+    uint32_t meshlet_descriptor_count = 0;                            ///<= meshlet_count
+    uint32_t meshlet_bounds_offset    = kGeometryRetireInvalidRow;    ///<Meshlet 包围盒段首行
+    uint32_t meshlet_bounds_count     = 0;                            ///<= meshlet_count
+    uint32_t meshlet_vertex_offset    = kGeometryRetireInvalidRow;    ///<Meshlet 顶点段首行
+    uint32_t meshlet_vertex_count     = 0;
+    uint32_t meshlet_triangle_offset  = kGeometryRetireInvalidRow;    ///<Meshlet 三角形段首行
+    uint32_t meshlet_triangle_count   = 0;
+    uint32_t meshlet_count            = 0;                            ///<Meshlet 总数(0 = 无 meshlet 段)
+
+    uint32_t cluster_meta_offset      = kGeometryRetireInvalidRow;    ///<Cluster 元数据段首行
+    uint32_t cluster_meta_count       = 0;
+    uint32_t cluster_descriptor_offset= kGeometryRetireInvalidRow;    ///<Cluster 描述符段首行
+    uint32_t cluster_descriptor_count = 0;
+    uint32_t cluster_bounds_offset    = kGeometryRetireInvalidRow;    ///<Cluster 包围盒段首行
+    uint32_t cluster_bounds_count     = 0;
+    uint32_t cluster_group_offset     = kGeometryRetireInvalidRow;    ///<Cluster 分组段首行
+    uint32_t cluster_group_count      = 0;
+    uint32_t cluster_member_offset    = kGeometryRetireInvalidRow;    ///<Cluster 成员段首行
+    uint32_t cluster_member_count     = 0;
+    uint32_t cluster_leaf_id_offset   = kGeometryRetireInvalidRow;    ///<Cluster 叶 ID 段首行
+    uint32_t cluster_leaf_count       = 0;
+    uint32_t cluster_count            = 0;                            ///<Cluster 总数(0 = 无 cluster 段)
+
+    /// 是否还持有任何全局池资源（基行/ID/range）。返回 false ⇒ 退休记录只剩「销毁对象」一步。
+    bool    HasPoolResources()const
+    {
+        return geometry_id != 0 ||
+               meshlet_count != 0 ||
+               cluster_count != 0 ||
+               cluster_meta_count != 0 ||
+               cluster_descriptor_count != 0 ||
+               cluster_bounds_count != 0 ||
+               cluster_group_count != 0 ||
+               cluster_member_count != 0 ||
+               cluster_leaf_count != 0;
+    }
+};//GeometryRetirePayload
+
+/**
  * 几何体数据访问接口<br>
  * Geometry的存为是为了屏蔽GeometryData的初始化之类的访问接口，以便于更好的管理和使用
  */
@@ -196,12 +267,17 @@ public:
     uint32_t            GetClusterLeafCount() const { return cluster_leaf_count; }
     const GlobalSSBOBufferRegistry *GetMeshDrawParamsRegistry() const { return mesh_draw_params_pool; }
 
+    /// 非 const 版：退休路径要真的调用归还接口（`ReleaseRowRange` / `Write` 都不是 const）。
+    GlobalSSBOBufferRegistry    *GetMeshDrawParamsRegistry() { return mesh_draw_params_pool; }
+
     // ---- 生命周期状态（R4 ①；全部为纯 CPU 查询/转换，不触碰任何池资源）----
 
     GeometryState   GetGeometryState() const { return geometry_state; }
     uint64_t        GetOwnerGeneration() const { return owner_generation; }
 
-    /// 当前状态是否可被 `BeginRetire` 受理（只有 Active 才有可退休的池资源）。
+    /// 当前状态是否「持有可退休的池资源」（只有 Active 才有）。
+    /// 注意 `BeginRetire` 的受理范围更宽：`Unpublished` 的几何体可能仍留有已申请的 range
+    /// （注册中途回滚失败），那些段也必须由退休记录归还，所以受理点按 `IsRetiring()` 防重复。
     bool            CanBeginRetire() const { return GeometryState::Active == geometry_state; }
 
     /// 是否已进入退休流程（Active 之后的状态）；退休记录与泵用它判断「别重复受理」。
@@ -219,6 +295,27 @@ public:
 
     /// Closing → Retired。退休记录确认全部资源已归还后调用；非 Closing ⇒ 拒绝并报错。
     bool            MarkGeometryRetired();
+
+    /**
+     * @brief 把本几何体持有的全部全局池资源**移交**给退休载荷（批次 R4 ②③）。
+     *
+     * 一次调用同时做三件事：拷贝快照到 `out`、（`Active` 时）进入 `Closing`、清空本对象的
+     * 池字段（`geometry_id` / `mesh_draw_params_pool` / 十段 offset 归零、count 归零）。
+     * 于是「谁负责归还」只有一个答案：调用返回之后**只有退休记录**能归还这些资源，
+     * `~Geometry()` 看到的是空字段，自然不会重复归还（重复归还会让行号被双重复用）。
+     *
+     * 返回值只表示「是否从 `Active` 正常进入退休」；`Unpublished` 返回 false 但**仍然快照并
+     * 交空**，因为注册中途回滚的几何体可能仍留有 range —— 这些也必须由记录来归还。
+     * `Closing` / `Retired` ⇒ 已移交过，`out` 保持空且不做任何改动（返回 false）。
+     * CPU 侧 `geometry_data` 不受影响，仍由本对象拥有并在退休末段随对象一起销毁。
+     */
+    bool            DetachRetirePayload(GeometryRetirePayload &out);
+
+    /// 移交后清零一号双表基行：`ClusterGeometryBasePool[geometry_id]` 写全零行。
+    /// 与 `RefreshClusterGeometryBaseRow()` 同一张表、同一发布口径，但读的是退休载荷里的
+    /// 行号（本对象字段已清空），供退休泵在归还任何 range / ID **之前**先清基行。
+    /// 只做清零发布，不归还资源；pool 为空或 id==0 视为「无需清零」返回 true；失败 ⇒ false。
+    static bool     ClearRetiredClusterBaseRow(GlobalSSBOBufferRegistry *pool, uint32_t geometry_id);
 
     void                SetGeometryID(uint32_t id) { geometry_id = id; }
 

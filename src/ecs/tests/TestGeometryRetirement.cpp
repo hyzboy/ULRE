@@ -1,5 +1,6 @@
 ﻿/**
- * TestGeometryRetirement —— `Geometry` 生命周期状态机的**单向性**（批次 R4-a）。
+ * TestGeometryRetirement —— `Geometry` 生命周期状态机的**单向性**（批次 R4-a）
+ *                              + 退休记录的分步归还与所有权移交（批次 R4-b）。
  *
  * ── 被钉死的行为 ────────────────────────────────────────────────────────────
  *
@@ -30,6 +31,9 @@
  * 因此本测试可在无图形设备的 `src/ecs/tests` 环境直接跑。
  */
 
+#include <hgl/graph/asset/GeometryAsset.h>
+#include <hgl/graph/asset/GeometryAssetRegistry.h>
+#include <hgl/graph/asset/GeometryRetirement.h>
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -40,6 +44,35 @@ namespace
     using hgl::graph::Geometry;
     using hgl::graph::GeometryState;
     using hgl::graph::GeometryStateName;
+    using hgl::graph::GeometryAsset;
+    using hgl::graph::GeometryAssetRegistry;
+    using hgl::graph::GeometryCommit;
+    using hgl::graph::GeometryRetirePayload;
+    using hgl::graph::GeometryRetireRecord;
+    using hgl::graph::GeometryRetireStage;
+    using hgl::graph::GeometryRetireBit;
+    using hgl::graph::kGeometryRetireInvalidRow;
+    using hgl::graph::GeometryRetireClearBaseRow;
+    using hgl::graph::GeometryRetireReleaseRanges;
+    using hgl::graph::GeometryRetireReleaseID;
+    using hgl::graph::GeometryRetireFinish;
+    using hgl::graph::GeometryRetireAdvance;
+    using hgl::graph::GeometryRetireIsComplete;
+
+    // 进度位（`GeometryRetireBit` 的枚举项，用 using 引入以便按名字断言）
+    using hgl::graph::RB_NONE;
+    using hgl::graph::RB_BASE_ROW_CLEARED;
+    using hgl::graph::RB_CLUSTER_META;
+    using hgl::graph::RB_CLUSTER_ALL;
+    using hgl::graph::RB_CLUSTER_GROUP;
+    using hgl::graph::RB_CLUSTER_MEMBER;
+    using hgl::graph::RB_CLUSTER_LEAF;
+    using hgl::graph::RB_MESHLET_ALL;
+    using hgl::graph::RB_GEOMETRY_ID;
+    using hgl::graph::RB_GEOMETRY_DELETED;
+    using hgl::graph::RB_ASSET_DETACHED;
+    using hgl::graph::RB_POOL_RELEASED_ALL;
+    using hgl::graph::RB_ALL;
 
     int g_failed = 0;
     int g_passed = 0;
@@ -183,6 +216,296 @@ namespace
         Check(GeometryState::Unpublished == geo.GetGeometryState(),"失败后仍是 Unpublished");
         Check(0 == geo.GetOwnerGeneration(),"失败路径不得留下注册表代");
     }
+
+    /* ── R4-b：载荷移交 + 退休记录 + 分步归还 ────────────────────────────────────
+     *
+     * 无图形设备 ⇒ 拿不到真的 `GlobalSSBOBufferRegistry`（其构造需要 GraphicsContext，
+     * 行池分配需要 VkBuffer；同 `TestGlobalSSBORowRange` 的分层说明）。因此这里分两层：
+     *
+     * · 可执行层：`DetachRetirePayload` 的快照/交空与一次性、退休记录在**无池**输入下的
+     *   分步语义（哪些位该置、哪些步必须停、对象何时才允许销毁）、注册器受理后的所有权
+     *   与幂等、`closing` 句柄对迟到提交的所有权结论；
+     * · 顺序契约：①失败 ⇒ ②③④⑤⑥ 全部不推进；②③未走完 ⇒ ④⑤⑥ 不推进。
+     *
+     * 计数析构类用来证明「谁拥有对象」：记录受理后就是对象的唯一所有者，
+     * 句柄与测试代码都不得再 delete（否则双重释放）。
+     */
+
+    class CountedGeometry : public Geometry
+    {
+    public:
+
+        static int live;
+
+        explicit CountedGeometry(const char *name)
+            :Geometry(AnsiString(name),nullptr)
+        {
+            ++live;
+        }
+
+        ~CountedGeometry() override { --live; }
+    };
+
+    int CountedGeometry::live = 0;
+
+    class CountedAsset : public GeometryAsset
+    {
+    public:
+
+        static int live;
+
+        explicit CountedAsset(GeometryAssetRegistry *reg)
+            :GeometryAsset(reg,nullptr,nullptr)
+        {
+            ++live;
+        }
+
+        ~CountedAsset() override { --live; }
+    };
+
+    int CountedAsset::live = 0;
+
+    // 7：Active 的移交 = 快照 + 交空 + 转 Closing，且**只能做一次**。
+    void TestDetachPayloadSnapshotIsOneShot()
+    {
+        BareGeometry geo("detach-active");
+
+        geo.SetGeometryID(123u);
+        Check(geo.MarkGeometryActive(),"先发布才有东西可移交");
+
+        GeometryRetirePayload payload;
+
+        payload.geometry_id = 999u;                   //预置脏值，验证函数先清零
+
+        Check(geo.DetachRetirePayload(payload),"Active 移交返回「曾发布」");
+        Check(123u == payload.geometry_id,"载荷带上原行号");
+        Check(0u == geo.GetGeometryID(),"对象字段交空（防重复归还）");
+        Check(nullptr == geo.GetMeshDrawParamsRegistry(),"池指针一并交空");
+        Check(GeometryState::Closing == geo.GetGeometryState(),"移交即进入 Closing");
+        Check(kGeometryRetireInvalidRow == payload.cluster_meta_offset,"空段统一成无效行哨兵");
+        Check(kGeometryRetireInvalidRow == payload.meshlet_bounds_offset,"Meshlet 空段同样置哨兵");
+        Check(0u == payload.cluster_count && 0u == payload.meshlet_count,"空段计数为 0");
+        Check(payload.HasPoolResources(),"还持有行号 ⇒ 仍算持有池资源");
+
+        // 一次性：第二次调用不得再快照（旧记录还在负责归还，重复快照=同段两次归还）。
+        GeometryRetirePayload again;
+
+        Check(!geo.DetachRetirePayload(again),"已移交不得重复快照");
+        Check(0u == again.geometry_id,"重复调用的载荷是空的");
+        Check(!again.HasPoolResources(),"重复调用的载荷不持有任何东西");
+    }
+
+    // 8：`Unpublished`（注册中途回滚，可能仍留有 range）也要快照交空，但不算「曾发布」。
+    void TestDetachPayloadFromUnpublished()
+    {
+        BareGeometry geo("detach-unpublished");
+
+        geo.SetGeometryID(77u);
+
+        GeometryRetirePayload payload;
+
+        Check(!geo.DetachRetirePayload(payload),"未发布 ⇒ 返回 false");
+        Check(77u == payload.geometry_id,"仍然快照（否则回滚留下的段无人归还）");
+        Check(0u == geo.GetGeometryID(),"仍然交空");
+        Check(GeometryState::Unpublished == geo.GetGeometryState(),"未发布不该被伪报成 Closing");
+
+        GeometryRetireRecord record(nullptr,nullptr,nullptr,0u,payload);
+
+        // 没有池：① 必须失败并停步，绝不因为「对象不在表里」就跳过归还。
+        Check(!GeometryRetireClearBaseRow(record),"无池且持有行号 ⇒ 基行步骤失败");
+        Check(!record.HasBit(RB_BASE_ROW_CLEARED),"失败不置位");
+        Check(GeometryRetireStage::Pending == record.StageOf(),"进度仍可查询");
+    }
+
+    // 9：记录的每一步独立置位、可重试，且严格保序（①→②③→④→⑤⑥）。
+    void TestRecordStepsAreIdempotentAndOrdered()
+    {
+        // 9-a 空载荷：什么都不持有 ⇒ 一次推进到底。
+        GeometryRetireRecord empty(nullptr,nullptr,nullptr,0u,GeometryRetirePayload{});
+
+        Check(RB_NONE == empty.released_bits,"新建记录进度位为空");
+        Check(GeometryRetireStage::Pending == empty.StageOf(),"什么都没做过 ⇒ Pending");
+        Check(GeometryRetireAdvance(empty),"空载荷可推进");
+        Check(GeometryRetireIsComplete(empty),"空载荷一次推进即完成");
+        Check(GeometryRetireStage::Complete == empty.StageOf(),"阶段可查询");
+        Check(GeometryRetireAdvance(empty),"完成后重复推进幂等");
+
+        // 9-b 只有行号：① 需要池，池为空 ⇒ 整条记录停在 ①，后续一步都不许做。
+        GeometryRetirePayload id_only;
+
+        id_only.geometry_id = 9u;
+
+        GeometryRetireRecord pinned(nullptr,nullptr,nullptr,0u,id_only);
+
+        Check(!pinned.HasBit(RB_POOL_RELEASED_ALL),"持有行号 ⇒ 池资源未清");
+        Check(!GeometryRetireAdvance(pinned),"①失败 ⇒ 本轮无推进");
+        Check(RB_NONE == pinned.released_bits,"①失败不得留下任何进度位");
+        Check(!GeometryRetireReleaseRanges(pinned),"①未成功 ⇒ 一段都不许还");
+        Check(!GeometryRetireReleaseID(pinned),"①未成功 ⇒ 行号绝不能先还");
+        Check(!GeometryRetireFinish(pinned),"池资源未清 ⇒ 对象不许销毁");
+        Check(!GeometryRetireAdvance(pinned),"重试同样停步（可安全重入）");
+
+        // 9-c 只有 Cluster 段（行号 0）：① 空转成功，② 因无池失败 ⇒ 停在 BaseCleared。
+        GeometryRetirePayload ranges;
+
+        ranges.cluster_meta_offset = 16u;
+        ranges.cluster_meta_count  = 3u;
+        ranges.cluster_count       = 3u;
+
+        GeometryRetireRecord partial(nullptr,nullptr,nullptr,0u,ranges);
+
+        Check(GeometryRetireAdvance(partial),"①空转即成功 ⇒ 本轮有推进");
+        Check(partial.HasBit(RB_BASE_ROW_CLEARED),"基行步骤已置位");
+        Check(partial.HasBit(RB_CLUSTER_GROUP | RB_CLUSTER_MEMBER | RB_CLUSTER_LEAF),"本就没有的段自动记完成");
+        Check(!partial.HasBit(RB_CLUSTER_META),"真正持有的段归还失败 ⇒ 不置位");
+        Check(!partial.HasBit(RB_GEOMETRY_ID),"段没还完 ⇒ 行号步骤不推进");
+        Check(!partial.HasBit(RB_GEOMETRY_DELETED | RB_ASSET_DETACHED),"对象不许销毁");
+        Check(GeometryRetireStage::BaseCleared == partial.StageOf(),"阶段停在 ① 之后");
+        Check(!GeometryRetireReleaseRanges(partial),"未还成的段重试仍失败（不假装成功）");
+        Check(partial.HasBit(RB_CLUSTER_GROUP | RB_CLUSTER_MEMBER | RB_CLUSTER_LEAF),"已置位的段重入后保持置位（幂等）");
+        Check(!partial.HasBit(RB_CLUSTER_META),"失败段仍不置位");
+        Check(!partial.HasBit(RB_CLUSTER_META),"重试不会把失败的段假报成完成");
+
+        // 9-d 手工预置全部池位：只剩销毁对象（泵的最后一步）。
+        CountedGeometry * geo = new CountedGeometry("finish-only");
+        CountedAsset   * asset = new CountedAsset(nullptr);
+
+        GeometryRetireRecord drain(asset,geo,nullptr,0u,GeometryRetirePayload{});
+
+        drain.SetBit(RB_POOL_RELEASED_ALL);           //①②③④ 视为已完成，只测末两步
+
+        const int geo_live   = CountedGeometry::live;
+        const int asset_live = CountedAsset::live;
+
+        Check(GeometryRetireFinish(drain),"池资源已清 ⇒ 允许销毁对象");
+        Check(drain.HasBit(RB_GEOMETRY_DELETED | RB_ASSET_DETACHED),"末两步置位");
+        Check(geo_live - 1 == CountedGeometry::live,"记录销毁了 Geometry");
+        Check(asset_live - 1 == CountedAsset::live,"记录销毁了句柄");
+        Check(nullptr == drain.geometry && nullptr == drain.asset,"指针置空，重复调用不会二次 delete");
+        Check(GeometryRetireFinish(drain),"末步幂等");
+    }
+
+    // 10：闸门关闭时受理失败，句柄原样保留（O1 = leak_and_report，不做任何移交）。
+    void TestBeginRetireRefusedKeepsOwnership()
+    {
+        GeometryAssetRegistry registry;
+
+        registry.SetGPURetireOpen(false);
+
+        const uint32_t retirements0 = registry.GetRefusedRetirementCount();
+        const int      geo_live     = CountedGeometry::live;
+        const int      asset_live   = CountedAsset::live;
+
+        CountedAsset *asset = new CountedAsset(&registry);
+        Geometry     *geo   = new CountedGeometry("refused");
+
+        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(!registry.BeginRetire(asset,"test-refused"),"闸门关闭 ⇒ 受理失败");
+        Check(retirements0 + 1 == registry.GetRefusedRetirementCount(),"受理失败计一次退休拒绝");
+        Check(!asset->IsClosing(),"被拒不进入退休流程");
+        Check(geo == asset->GetGeometry(),"负载原样保留在句柄上");
+        Check(asset->IsReady(),"仍按就绪可见");
+        Check(0 == registry.GetRetiringCount(),"没有留下半成品记录");
+        Check(geo_live + 1 == CountedGeometry::live && asset_live + 1 == CountedAsset::live,"被拒不销毁任何东西");
+
+        // 开闸后再受理：记录接管两个对象，测试代码不得再 delete。
+        registry.SetGPURetireOpen(true);
+
+        Check(registry.BeginRetire(asset,"test-refused-then-open"),"开闸后受理成功");
+        Check(geo_live == CountedGeometry::live,"几何体已由记录销毁（计数回到基线）");
+        Check(asset_live == CountedAsset::live,"句柄已由记录销毁（计数回到基线）");
+        Check(0 == registry.GetRetiringCount(),"无池资源 ⇒ 一次泵即出表");
+        Check(!registry.GetAssets().Contains(asset),"受理后不再出现在 assets 表");
+    }
+
+    // 11：受理后所有权归记录；归还不动 ⇒ 记录挂住，句柄对上层不可见且不可复活。
+    void TestBeginRetireHandsOverOwnership()
+    {
+        GeometryAssetRegistry registry;
+
+        registry.SetGPURetireOpen(true);
+
+        const uint32_t retirements0 = registry.GetRefusedRetirementCount();
+        const int      geo_live     = CountedGeometry::live;
+        const int      asset_live   = CountedAsset::live;
+
+        CountedAsset *asset = new CountedAsset(&registry);
+        Geometry     *geo   = new CountedGeometry("handed-over");
+
+        geo->SetGeometryID(9u);                       //持有行号但无池 ⇒ 归还必然失败
+        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(geo->MarkGeometryActive(),"发布过 ⇒ 移交要走完整清单");
+
+        Check(registry.BeginRetire(asset,"test-handover"),"受理成功");
+        Check(retirements0 == registry.GetRefusedRetirementCount(),"正常受理不该记拒绝");
+        Check(asset->IsClosing(),"已进入退休流程");
+        Check(nullptr == asset->GetGeometry(),"几何体已移交，句柄不再持有");
+        Check(!asset->IsReady(),"不再就绪 ⇒ 收集阶段不可能采到它");
+        Check(0 == geo->GetGeometryID(),"移交把行号从对象里抹掉了");
+        Check(1 == registry.GetRetiringCount(),"归还失败 ⇒ 记录留在表里等重试");
+
+        const GeometryRetireRecord &record = registry.GetRetiringRecords()[0];
+
+        Check(asset == record.asset && geo == record.geometry,"记录是这两个对象的唯一所有者");
+        Check(9u == record.payload.geometry_id,"归还清单来自移交瞬间的快照");
+        Check(RB_NONE == record.released_bits,"一步都没成功 ⇒ 进度位为空");
+        Check(record.HoldsPoolResources(),"仍持有池资源 ⇒ 对象不能被销毁");
+
+        Check(registry.BeginRetire(asset,"test-handover-twice"),"重复受理幂等返回成功");
+        Check(1 == registry.GetRetiringCount(),"绝不留下第二条记录（否则同段两次归还）");
+        Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
+              "记录挂住 ⇒ 一个对象都没销毁");
+        Check(!registry.GetAssets().Contains(asset),"退休中的句柄不在 assets 表");
+
+        // 已移交的句柄：迟到提交绝不能把几何体写回来（否则同一对象被句柄与记录同时拥有）。
+        Geometry *late = new CountedGeometry("late-commit");
+
+        Check(GeometryCommit::CallerDeletes
+              == asset->CommitAsyncGeometry(late),"开闸时后到的几何体交调用方删");
+        Check(nullptr == asset->GetGeometry(),"绝不写回已移交的句柄");
+        delete late;                                  //CallerDeletes ⇒ 由调用方销毁
+
+        registry.SetGPURetireOpen(false);
+
+        Geometry *kept    = new CountedGeometry("late-kept");
+        const int kept0   = CountedGeometry::live;
+
+        Check(GeometryCommit::RegistryRetains
+              == asset->CommitAsyncGeometry(kept),"关闸时既不提交也不删除");
+        Check(retirements0 + 1 == registry.GetRefusedRetirementCount(),"关闸保活计一次退休拒绝");
+        Check(nullptr == asset->GetGeometry(),"保活同样不写回句柄");
+        // RegistryRetains 的契约是调用方撒手 ⇒ 这一份按设计的 leak_and_report 口径留在进程里，
+        // 与 R3-H 的重复提交保活用例同一口径（退休闸门未开时宁可泄漏也不 double-free）。
+        Check(kept0 == CountedGeometry::live,"实现没有销毁它");
+
+        registry.SetGPURetireOpen(true);
+
+        Check(!registry.GetAssets().Contains(asset),"重开闸门后依旧不在 assets 表");
+        Check(1 == registry.GetRetiringCount(),"记录仍挂住，不会被假完成");
+    }
+
+    // 12：句柄自己的 detach：取出几何体并标记退休流程，不销毁任何东西。
+    void TestDetachForRetireLeavesHandleEmpty()
+    {
+        GeometryAssetRegistry registry;
+
+        registry.SetGPURetireOpen(true);
+
+        const int geo_live = CountedGeometry::live;
+
+        CountedAsset *asset = new CountedAsset(&registry);
+        Geometry     *geo   = new CountedGeometry("detach-handle");
+
+        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先挂上负载");
+        Check(geo == asset->DetachGeometryForRetire(),"detach 返回原几何体");
+        Check(nullptr == asset->GetGeometry(),"detach 后句柄为空");
+        Check(asset->IsClosing(),"detach 即标记退休流程");
+        Check(!asset->IsReady(),"空句柄不再就绪");
+        Check(geo_live + 1 == CountedGeometry::live,"detach 不销毁任何东西");
+
+        delete geo;                                   //未经记录接管 ⇒ 仍归调用方
+        delete asset;
+    }
 }//namespace
 
 int main(int,char **)
@@ -197,6 +520,12 @@ int main(int,char **)
     TestReActiveIsIdempotent();
     TestStateNames();
     TestNullRegistrationLeavesStateUnpublished();
+    TestDetachPayloadSnapshotIsOneShot();
+    TestDetachPayloadFromUnpublished();
+    TestRecordStepsAreIdempotentAndOrdered();
+    TestBeginRetireRefusedKeepsOwnership();
+    TestBeginRetireHandsOverOwnership();
+    TestDetachForRetireLeavesHandleEmpty();
 
     if(g_failed==0)
     {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/graph/asset/GeometryAsset.h>
+#include <hgl/graph/asset/GeometryRetirement.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/type/ValueArray.h>
 
@@ -30,6 +31,12 @@ namespace hgl::graph
      * - GPU 退休关闭后，`Clear()` 拒绝销毁任何句柄并记账，指针原样保留
      *   （O1 = `leak_and_report`：宁可泄漏并上报，也不在状态未证明的设备上销毁对象）。
      *   由于本表是 `GraphicsContext` 的值成员，这让「随宿主析构被动销毁」变成 inert。
+     *
+     * 退休约定（R4-b）：`BeginRetire()` 受理后，句柄**从 `assets` 移到 `retiring`**，
+     * 于是所有只扫 `assets` 的消费者（`FindByUri` / `GetAssets` / 流送系统 / 收集阶段）
+     * 结构上就看不到它了 —— 不需要在每个消费点补判断，也不会有新的正常路径日志。
+     * 退休记录持有 `Geometry*` 与其全部池资源清单；池资源归还完之前，对象与记录都留在表里
+     * （R4-c 把它换成按 GPU 证据分步推进的泵）。
      */
     class GeometryAssetRegistry : public AssetAdmissionGate
     {
@@ -42,9 +49,15 @@ namespace hgl::graph
 
         ValueArray<GeometryAsset *> assets;             ///<句柄表(拥有)
 
+        /// 退休记录表(拥有记录,间接拥有待销毁的句柄与 Geometry)。R4-c 起由分步泵消费。
+        ValueArray<GeometryRetireRecord> retiring;
+
     private:
 
         GeometryAsset * FindByResourceId(const U8String &resource_id)const;
+
+        /// 尽量推进所有退休记录；走完的记录出表。受理与 Clear 都会调用（R4-c 改为按证据分步）。
+        void PumpRetiring();
 
     public:
 
@@ -142,6 +155,28 @@ namespace hgl::graph
 
         /// 销毁全部句柄（含其 Geometries）。设备销毁前必须调用。
         void Clear();
+
+        /**
+         * @brief 受理一个句柄的退休（批次 R4 ②③）。
+         *
+         * 做四件事，任何一步失败都不留下「半移交」状态：
+         * 1. 闸门检查（`RetireAllowed`）—— 不通过就记账并返回 false，句柄原样留在 `assets`；
+         * 2. `DetachGeometryForRetire()`：句柄交出 `Geometry*` 并置 `closing`；
+         * 3. `Geometry::DetachRetirePayload()`：池资源清单移交给记录，对象字段清空；
+         * 4. 句柄从 `assets` 移到 `retiring`（对所有查找/遍历入口立刻不可见），随后立即推进一次。
+         *
+         * 幂等：句柄已在退休流程中 ⇒ 直接返回 true，绝不重复快照（重复快照会把已归还的
+         * 行号再记一次，等于让同一行号被两个所有者归还）。
+         *
+         * @param reason 仅用于拒绝时的日志（不进入记录，记录必须保持 POD）
+         */
+        bool BeginRetire(GeometryAsset *asset,const char *reason);
+
+        /// 退休记录数（诊断/关闭报告用；非 0 表示还有池资源没还完）
+        int GetRetiringCount()const{return retiring.GetCount();}
+
+        /// 退休记录只读视图（R4-c 的分步泵与关闭报告用）
+        const ValueArray<GeometryRetireRecord> & GetRetiringRecords()const{return retiring;}
     };//class GeometryAssetRegistry
 
     /**

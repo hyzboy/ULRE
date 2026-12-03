@@ -100,15 +100,22 @@ namespace hgl::graph
 
     void GeometryAsset::OnUnloadPayload()
     {
-        // 几何体归本句柄所有（见头文件说明），因此这里必须真正销毁 —— 但只在
-        // 设备状态已被证明可安全退休时销毁（R2-C）。闸门关闭时保留 payload 并记账，
-        // 由关闭报告计入残留（O1 = leak_and_report）。
-        if(registry && !registry->IsGPURetireOpen())
+        // R4-b：负载卸载不再是「就地 delete Geometry」，而是把几何体连同它持有的全局池资源
+        // 一起移交注册器的退休记录。理由：归还的前提是「GPU 不再引用」，而 delete 把十一段
+        // 归还一次性做完，失败时既无法表达「基行已清但段未还」，也无从重试 ——
+        // 交给记录后才能被 R4-c 的分步泵按证据推进。
+        // 闸门未开时 BeginRetire 自行记账并返回 false，payload 原样保留（O1 = leak_and_report）。
+        if(registry)
         {
-            registry->NoteRetireRefusal("GeometryAsset::OnUnloadPayload");
+            if(!registry->BeginRetire(this,"GeometryAsset::OnUnloadPayload"))
+                return;
+
+            async_requested =false;
+            async_request_id=0;
             return;
         }
 
+        // 脱离注册器单独构造的句柄（工具/测试路径）：没有记录可接管，只能自己销毁。
         if(geometry)
         {
             delete geometry;
@@ -117,6 +124,18 @@ namespace hgl::graph
 
         async_requested =false;
         async_request_id=0;
+    }
+
+    Geometry * GeometryAsset::DetachGeometryForRetire()
+    {
+        Geometry *    detached    = geometry;
+
+        geometry        = nullptr;
+        closing         = true;
+        async_requested = false;
+        async_request_id= 0;
+
+        return(detached);
     }
 
     bool GeometryAsset::SetupFromSpec(const GeometryAssetSpec &new_spec,
@@ -243,6 +262,25 @@ namespace hgl::graph
             // 退休也已关闭 ⇒ 既不提交也不删除，保留对象并记账（不赌设备状态）。
             registry->NoteRetireRefusal("GeometryAsset::CommitAsyncGeometry(late)");
             return(GeometryCommit::RegistryRetains);
+        }
+
+        // R4-b：句柄已进入退休流程 ⇒ `geometry` 已移交给退休记录，迟到提交绝不能写回本句柄
+        // （否则同一个 Geometry 同时被记录与句柄拥有，必然双重释放）。后到的那份按退休闸门处置。
+        if(closing)
+        {
+            async_requested =false;
+            async_request_id=0;
+
+            if(registry && !registry->IsGPURetireOpen())
+            {
+                registry->NoteRetireRefusal("GeometryAsset::CommitAsyncGeometry(closing)");
+                return(GeometryCommit::RegistryRetains);
+            }
+
+            if(registry)
+                registry->RefuseAdmission("GeometryAsset::CommitAsyncGeometry(closing)");
+
+            return(GeometryCommit::CallerDeletes);
         }
 
         if(geometry)

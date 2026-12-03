@@ -80,6 +80,10 @@ namespace hgl::graph
         bool                    async_requested = false;    ///<异步读取已提交(防重复提交)
         uint64                  async_request_id= 0;        ///<异步读取请求号(诊断用)
 
+        /// 已进入退休流程(R4-b)。为真 ⇒ `geometry` 已移交给注册器的退休记录，
+        /// 任何迟到提交都不得写回本句柄;`payload_state` 由基类收敛,不由本标志替代。
+        bool                    closing         = false;
+
     protected:  // MetaObject 双层契约
 
         bool OnInitMeta() override;
@@ -124,6 +128,19 @@ namespace hgl::graph
         const GeometryAssetSpec & GetSpec          ()const{return spec;}
         const GeometryVertexFormat & GetVertexFormat()const{return vertex_format;}
         Geometry *              GetGeometry     ()const{return geometry;}
+
+        /// 是否已进入退休流程（R4-b）。为真时 `GetGeometry()` 必然为空，句柄不再拥有几何体。
+        bool                    IsClosing       ()const{return closing;}
+
+        /**
+         * @brief 退休受理专用：交出 `Geometry*` 的所有权并进入 closing 状态。
+         *
+         * 只有 `GeometryAssetRegistry::BeginRetire` 该调用它 —— 句柄交出指针后自己不再
+         * delete（`~GeometryAsset` / `OnUnloadPayload` 都只看 `geometry` 字段），
+         * 于是「谁负责销毁几何体」在移交的那一刻起唯一地变成退休记录。
+         * 顺带清掉 async 请求标记：退休中的句柄不该再被流送系统当成待办。
+         */
+        Geometry *              DetachGeometryForRetire();
 
         /// 几何是否**可画**（容器与内容同一时刻就绪，无 RT 那种"容器早就绪"的情况）
         bool                    IsReady         ()const{return geometry!=nullptr;}

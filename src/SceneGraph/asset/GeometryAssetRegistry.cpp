@@ -238,6 +238,78 @@ namespace hgl::graph
         return(count);
     }
 
+    bool GeometryAssetRegistry::BeginRetire(GeometryAsset *asset,const char *reason)
+    {
+        if(!asset)
+            return(false);
+
+        // 幂等：已在退休流程中就直接受理成功，绝不重复快照。重复快照会把已归还的行号
+        // 再记一遍 ⇒ 同一段被两个所有者归还 ⇒ 行号被复用给新几何体后旧记录还会再还一次。
+        if(asset->IsClosing())
+        {
+            for(const GeometryRetireRecord &record:retiring)
+            {
+                if(record.asset==asset)
+                    return(true);
+            }
+
+            GLogError(u8"[GeometryAssetRegistry] 句柄已标记退休却不在 retiring 表中（reason=%s）",
+                      reason ? reason : "?");
+            return(false);
+        }
+
+        // 闸门未开 ⇒ 记账（`RetireAllowed` 自带一次性日志）并原样保留句柄，不做任何移交。
+        if(!RetireAllowed(reason))
+            return(false);
+
+        // 移交顺序不能反：`DetachRetirePayload` 会把池字段清空，池指针与代必须在移交前取。
+        Geometry *  geometry    = asset->DetachGeometryForRetire();
+        GlobalSSBOBufferRegistry *pool = geometry ? geometry->GetMeshDrawParamsRegistry() : nullptr;
+        uint64_t    generation  = geometry ? geometry->GetOwnerGeneration() : 0;
+
+        GeometryRetirePayload payload;
+
+        if(geometry)
+            geometry->DetachRetirePayload(payload);
+
+        GeometryRetireRecord record(asset,geometry,pool,generation,payload);
+
+        if(!payload.HasPoolResources())
+            record.SetBit(RB_POOL_RELEASED_ALL);    //本就无池资源：①②③④ 空转即完成
+
+        // 先入 retiring 再出 assets：反过来会让「已从 assets 删除」的记录无处可寻。
+        retiring.Add(record);
+
+        for(int i=0;i<assets.GetCount();++i)
+        {
+            if(assets[i]==asset)
+            {
+                assets.DeleteSwap(i);
+                break;
+            }
+        }
+
+        PumpRetiring();
+        return(true);
+    }
+
+    void GeometryAssetRegistry::PumpRetiring()
+    {
+        // 倒序推进：出表用 DeleteSwap，倒序遍历保证被换到当前位置的元素只是延后一轮，
+        // 既不会被跳过，也不会被同轮重复推进。
+        for(int i=retiring.GetCount(); i>0; )
+        {
+            --i;
+
+            GeometryRetireRecord &record = retiring[i];
+
+            GeometryRetireAdvance(record);
+
+            if(GeometryRetireIsComplete(record))
+                retiring.DeleteSwap(i);
+        }
+    }
+
     void GeometryAssetRegistry::Clear()
     {
         // R2-C：设备状态未证明可安全退休时，一个句柄都不销毁 —— 析构不是安全机制。
@@ -250,5 +322,15 @@ namespace hgl::graph
             delete asset;
 
         assets.Clear();
+
+        // R4-b：受理过退休的句柄已经不在 `assets` 里，必须单独排空。
+        // 走不完的记录（池已销毁等）原样留在表里随注册器消失：宁可泄漏也不按旧行号归还。
+        PumpRetiring();
+
+        if(retiring.GetCount()>0)
+        {
+            GLogWarning(u8"[GeometryAssetRegistry] 关闭时仍有 %d 条退休记录未走完（按 leak_and_report 保留）",
+                        retiring.GetCount());
+        }
     }
 }//namespace hgl::graph

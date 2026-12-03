@@ -1,0 +1,151 @@
+﻿#pragma once
+
+#include<hgl/type/ValueArray.h>
+#include<hgl/graph/geo/VKGeometry.h>
+
+/**
+ * GeometryRetirement —— Geometry 的**退休记录**与分步归还（批次 R4 ③④）。
+ *
+ * 为什么需要一张独立的表：一个 Geometry 的资源散落在 11 个池段 + 1 个 ID 上，归还这些
+ * 资源的前提是「GPU 不再引用它们」，而这需要按依赖集分步证明（R4-e 的 `QueryRetireGate`）。
+ * 只要证明过程可能**部分成功**，就不能把进度记在 `Geometry` 对象上 —— 对象可能先被销毁，
+ * 也可能被上层误当成还活着继续用。于是把「还剩什么没归还」搬进这条纯 CPU 的记录：
+ *
+ * | 记录里存 | 为什么 |
+ * |----------|--------|
+ * | `payload`（ID + 全部 range） | 归还清单；与对象是否存活无关（`DetachRetirePayload` 已把对象交空） |
+ * | `released_bits` | 每一步成功才置位 ⇒ 重试天然幂等，绝不重复归还同一段 |
+ * | `pool` + `owner_generation` | 归还时必须确认还是**同一个**注册表（R4-d：代变了就停步报错，不能按旧行号归还） |
+ * | `geometry` + `asset` | 末段销毁这两个对象（受理后记录是它们的唯一所有者） |
+ *
+ * 归还顺序（与 `~Geometry()` 的既有口径一致，只是可以停在任意一步）：
+ *
+ * ① 基行清零 → ② Cluster 六段 → ③ Meshlet 四段 → ④ MeshDrawParams ID → ⑤ 销毁 Geometry → ⑥ 销毁句柄
+ *
+ * ①失败时**不归还任何 range / ID**：基行还指向这些段，行号被复用后生成内核会读到脏基址。
+ * ②③的顺序可以互换（同属「段」层），但都必须在④之前 —— ID 一还，行号随时可能被新几何体占用。
+ *
+ * 记录本身是 POD（无字符串、无智能指针、无非平凡析构），因此可以放进 `hgl::ValueArray`。
+ * 拒绝原因等字符串只在受理点用于日志，不进入记录。
+ */
+namespace hgl::graph
+{
+
+class GeometryAsset;
+class GlobalSSBOBufferRegistry;
+
+/// 退休记录的进度位（`GeometryRetireRecord::released_bits`）。只有置位才代表「这一步已完成」。
+enum GeometryRetireBit : uint32_t
+{
+    RB_NONE                   = 0u,
+
+    /// ① `ClusterGeometryBasePool[geometry_id]` 已写全零行。置位后才允许归还任何段 / ID。
+    RB_BASE_ROW_CLEARED       = 1u << 0,
+
+    /// ② Cluster 六段（meta / descriptor / bounds / group / member / leaf）
+    RB_CLUSTER_META           = 1u << 1,
+    RB_CLUSTER_DESCRIPTOR     = 1u << 2,
+    RB_CLUSTER_BOUNDS         = 1u << 3,
+    RB_CLUSTER_GROUP          = 1u << 4,
+    RB_CLUSTER_MEMBER         = 1u << 5,
+    RB_CLUSTER_LEAF           = 1u << 6,
+    RB_CLUSTER_ALL            = RB_CLUSTER_META | RB_CLUSTER_DESCRIPTOR | RB_CLUSTER_BOUNDS |
+                                RB_CLUSTER_GROUP | RB_CLUSTER_MEMBER | RB_CLUSTER_LEAF,
+
+    /// ③ Meshlet 四段（descriptor / bounds / vertex / triangle）
+    RB_MESHLET_DESCRIPTOR     = 1u << 7,
+    RB_MESHLET_BOUNDS         = 1u << 8,
+    RB_MESHLET_VERTEX         = 1u << 9,
+    RB_MESHLET_TRIANGLE       = 1u << 10,
+    RB_MESHLET_ALL            = RB_MESHLET_DESCRIPTOR | RB_MESHLET_BOUNDS |
+                                RB_MESHLET_VERTEX | RB_MESHLET_TRIANGLE,
+
+    /// ④ `MeshDrawParams` 行号已归还
+    RB_GEOMETRY_ID            = 1u << 11,
+
+    /// ⑤ `Geometry` 对象已销毁（`geometry` 同时置空）
+    RB_GEOMETRY_DELETED       = 1u << 12,
+
+    /// ⑥ 句柄已销毁（`asset` 置空。句柄已从注册器 `assets` 表移出，记录是它的唯一所有者）
+    RB_ASSET_DETACHED         = 1u << 13,
+
+    /// 池资源全部归还完毕（①②③④）。⑤⑥ 只涉及 CPU 对象，不影响池占用。
+    RB_POOL_RELEASED_ALL      = RB_BASE_ROW_CLEARED | RB_CLUSTER_ALL | RB_MESHLET_ALL | RB_GEOMETRY_ID,
+
+    /// 记录彻底走完
+    RB_ALL                    = RB_POOL_RELEASED_ALL | RB_GEOMETRY_DELETED | RB_ASSET_DETACHED,
+};//GeometryRetireBit
+
+/**
+ * 退休记录的粗粒度阶段（由 `released_bits` **推导**，不单独存储，避免两份进度互相漂移）。
+ * R4-c 的分步泵按阶段决定「这一步需要哪份 GPU 证据」。
+ */
+enum class GeometryRetireStage : uint8_t
+{
+    Pending     = 0,    ///<还没归还任何东西（含受理失败）
+    BaseCleared = 1,    ///<①完成，段/ID 待归还
+    RangesDone  = 2,    ///<②③完成，ID 待归还
+    PoolDone    = 3,    ///<①②③④完成，池占用已清零；只剩对象与句柄
+    Complete    = 4,    ///<⑤⑥完成，记录可出表
+};//GeometryRetireStage
+
+/// 退休记录（POD）。见文件头注释。
+struct GeometryRetireRecord
+{
+    GeometryAsset *            asset           = nullptr;   ///<被退休的句柄(拥有;受理后注册器已放弃所有权)
+    Geometry *                 geometry        = nullptr;   ///<已移交载荷的几何体(拥有,末段 delete)
+    GlobalSSBOBufferRegistry * pool            = nullptr;   ///<资源所属注册表(不拥有)
+    uint64_t                   owner_generation= 0;         ///<移交时记录的注册表代(防跨代归还)
+    GeometryRetirePayload      payload;                     ///<归还清单
+    uint32_t                   released_bits   = RB_NONE;   ///<进度位
+
+    /// 默认构造 = 一条空记录（`ValueArray::Resize` 等按值填充路径需要）。
+    GeometryRetireRecord() = default;
+
+    GeometryRetireRecord(GeometryAsset *in_asset,
+                         Geometry *in_geometry,
+                         GlobalSSBOBufferRegistry *in_pool,
+                         uint64_t in_generation,
+                         const GeometryRetirePayload &in_payload);
+
+    bool    HasBit(uint32_t bits)const{return (released_bits & bits) == bits;}
+    void    SetBit(uint32_t bits){released_bits |= bits;}
+
+    /// 是否还持有全局池资源（①②③④未走完）
+    bool    HoldsPoolResources()const{return !HasBit(RB_POOL_RELEASED_ALL);}
+
+    GeometryRetireStage StageOf()const;
+
+    /// 注册表是否已被释放/重建过（代不一致）。为真 ⇒ 禁止按 payload 归还，只能停步报告。
+    bool    PoolGenerationMismatch(const GlobalSSBOBufferRegistry *current)const;
+};//GeometryRetireRecord
+
+/* ── 分步归还：每步只做一件事，成功才置位，可任意次重试 ───────────────────────
+ * 三个函数都不做「GPU 是否还在读」的判断 —— 那是调用方（退休泵）在推进阶段之前
+ * 必须自己拿到的证据。这里的函数只回答「既然证据已经有了，怎么把归还做对」。
+ */
+
+/// ① 基行清零。payload 无 ID 时视为已完成。失败 ⇒ 不置位（后续步骤必须停步）。
+bool GeometryRetireClearBaseRow(GeometryRetireRecord &record);
+
+/// ②③ 归还 Cluster 六段与 Meshlet 四段。每段独立置位；某段失败只影响该段。
+/// 前置条件：基行已清零（未满足 ⇒ 整步拒绝，返回 false）。
+bool GeometryRetireReleaseRanges(GeometryRetireRecord &record);
+
+/// ④ 归还 MeshDrawParams 行号。前置条件：基行清零 + 全部 range 已归还。
+bool GeometryRetireReleaseID(GeometryRetireRecord &record);
+
+/// ⑤⑥ 销毁 Geometry 与句柄。前置条件：池资源已全部归还（否则对象析构会把未归还的段再还一次）。
+bool GeometryRetireFinish(GeometryRetireRecord &record);
+
+/// 按当前闸门允许的范围，把一条记录尽量往后推（①→④）。返回本轮是否有任何推进。
+/// 只做「已成功步骤之后」的下一步，遇到第一步失败即停（不做跳步，避免部分归还不可描述）。
+bool GeometryRetireAdvance(GeometryRetireRecord &record);
+
+/// 记录是否已经可以出表（⑤⑥完成）
+inline bool GeometryRetireIsComplete(const GeometryRetireRecord &record)
+{
+    return record.HasBit(RB_ALL);
+}
+
+}//namespace hgl::graph

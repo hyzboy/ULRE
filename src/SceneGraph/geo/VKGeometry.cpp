@@ -14,6 +14,10 @@
 
 namespace hgl::graph{
 
+// 头里的哨兵必须与行池的 InvalidRowID 同值，否则退休记录的守卫会与 ~Geometry() 错位。
+static_assert(kGeometryRetireInvalidRow == ActiveRowPool::InvalidRowID,
+              "kGeometryRetireInvalidRow must match ActiveRowPool::InvalidRowID");
+
 Geometry::Geometry(const AnsiString &pn,GeometryData *pd)
 {
     geometry_name=pn;
@@ -81,6 +85,131 @@ bool Geometry::MarkGeometryRetired()
     }
 
     geometry_state = GeometryState::Retired;
+    return true;
+}
+
+/* ── 池资源移交（R4 ②③）──────────────────────────────────────────────────────
+ * DetachRetirePayload 是整个退休流程的**所有权分界点**：调用返回之后，本对象不再
+ * 持有任何行号 / 区间，`~Geometry()` 退化成「只销毁 CPU 数据」的空壳，归还责任
+ * 完全落在退休记录上。分界必须是一次性的，否则同一段区间会被归还两次，行号在
+ * 两次归还之间被新几何体复用后又被释放，属于最坏的一类隐性损坏。
+ *
+ * 按状态分四种情形（返回值只回答「有没有进入 Closing」）：
+ *
+ * | 状态 | 行为 |
+ * |------|------|
+ * | `Active` | 转 Closing + 快照 + 交空 ⇒ 返回 true，记录按完整清单分步归还 |
+ * | `Unpublished` | 从未注册，或注册中途回滚（可能仍留有 range）⇒ **同样快照并交空**，返回 false；调用方据 payload 建记录，没有持有的段各步自动空转 |
+ * | `Closing` | 已经移交过一次 ⇒ 不重复快照，返回 false + 空载荷（旧记录还在负责归还） |
+ * | `Retired` | 已完成退休 ⇒ 同上 |
+ */
+
+bool Geometry::DetachRetirePayload(GeometryRetirePayload &out)
+{
+    out = GeometryRetirePayload{};
+
+    if (GeometryState::Closing == geometry_state || GeometryState::Retired == geometry_state)
+    {
+        // 已移交：清单在既有记录里，这里绝不能再快照一份，否则两段记录会重复归还。
+        return false;
+    }
+
+    const bool was_active = (GeometryState::Active == geometry_state);
+    if (was_active && !BeginGeometryClosing())
+        return false;
+
+    out.geometry_id               = geometry_id;
+
+    out.meshlet_descriptor_offset = meshlet_descriptor_offset;
+    out.meshlet_descriptor_count  = meshlet_count;
+    out.meshlet_bounds_offset     = meshlet_bounds_offset;
+    out.meshlet_bounds_count      = meshlet_count;
+    out.meshlet_vertex_offset     = meshlet_vertex_offset;
+    out.meshlet_vertex_count      = meshlet_vertex_count;
+    out.meshlet_triangle_offset   = meshlet_triangle_offset;
+    out.meshlet_triangle_count    = meshlet_triangle_count;
+    out.meshlet_count             = meshlet_count;
+
+    out.cluster_meta_offset       = cluster_meta_offset;
+    out.cluster_meta_count        = cluster_count;
+    out.cluster_descriptor_offset = cluster_descriptor_offset;
+    out.cluster_descriptor_count  = cluster_count;
+    out.cluster_bounds_offset     = cluster_bounds_offset;
+    out.cluster_bounds_count      = cluster_count;
+    out.cluster_group_offset      = cluster_group_offset;
+    out.cluster_group_count       = cluster_group_count;
+    out.cluster_member_offset     = cluster_member_offset;
+    out.cluster_member_count      = cluster_member_count;
+    out.cluster_leaf_id_offset    = cluster_leaf_id_offset;
+    out.cluster_leaf_count        = cluster_leaf_count;
+    out.cluster_count             = cluster_count;
+
+    // 载荷里把「没有这一段」统一成 InvalidRowID，退休记录的守卫就与 ~Geometry() 同形；
+    // 空段的 offset 本身不参与归还判断（count == 0 已经挡住），只是让快照自解释。
+    if (0 == out.meshlet_count)
+    {
+        out.meshlet_descriptor_offset = kGeometryRetireInvalidRow;
+        out.meshlet_bounds_offset     = kGeometryRetireInvalidRow;
+    }
+    if (0 == out.meshlet_vertex_count)   out.meshlet_vertex_offset   = kGeometryRetireInvalidRow;
+    if (0 == out.meshlet_triangle_count) out.meshlet_triangle_offset = kGeometryRetireInvalidRow;
+    if (0 == out.cluster_count)
+    {
+        out.cluster_meta_offset       = kGeometryRetireInvalidRow;
+        out.cluster_descriptor_offset = kGeometryRetireInvalidRow;
+        out.cluster_bounds_offset     = kGeometryRetireInvalidRow;
+    }
+    if (0 == out.cluster_group_count)  out.cluster_group_offset   = kGeometryRetireInvalidRow;
+    if (0 == out.cluster_member_count) out.cluster_member_offset  = kGeometryRetireInvalidRow;
+    if (0 == out.cluster_leaf_count)   out.cluster_leaf_id_offset = kGeometryRetireInvalidRow;
+
+    /* 交空本对象。offset 写 0（不是 InvalidRowID）与 ReleaseClusterTables() 的既有清空口径
+     * 一致：0 是行池哨兵行，任何按行号寻址的读口都读不到有效数据；而 count 全部归零后，
+     * ~Geometry() 里的 `!= InvalidRowID && count != 0` 与 `meshlet_count != 0` 守卫都成立为
+     * 「无事可做」，`geometry_id == 0` 又挡住 ReleaseID —— 于是移交后的析构只剩 SAFE_CLEAR。 */
+    geometry_id               = 0;
+    mesh_draw_params_pool     = nullptr;
+
+    meshlet_descriptor_offset = 0;
+    meshlet_bounds_offset     = 0;
+    meshlet_vertex_offset     = 0;
+    meshlet_triangle_offset   = 0;
+    meshlet_count             = 0;
+    meshlet_vertex_count      = 0;
+    meshlet_triangle_count    = 0;
+
+    cluster_meta_offset       = 0;
+    cluster_descriptor_offset = 0;
+    cluster_bounds_offset     = 0;
+    cluster_group_offset      = 0;
+    cluster_member_offset     = 0;
+    cluster_leaf_id_offset    = 0;
+    cluster_count             = 0;
+    cluster_group_count       = 0;
+    cluster_member_count      = 0;
+    cluster_leaf_count        = 0;
+
+    // 返回值只回答「是否从 Active 正常进入退休」：Unpublished 虽然也快照并交空，
+    // 但它从没发布过，调用方不能把它当成「GPU 曾经引用过、需要证据才能归还」。
+    return was_active;
+}
+
+// 基行清零：与 ReleaseClusterTables() 末段的 RefreshClusterGeometryBaseRow() 同一张表、
+// 同一条写入口径，只是读退休载荷里的行号（对象字段此时已交空）。写全零行 = 「本几何无 DAG」，
+// 生成内核据此跳过，不会指向已释放的池段。
+bool Geometry::ClearRetiredClusterBaseRow(GlobalSSBOBufferRegistry *pool, uint32_t id)
+{
+    if (nullptr == pool || 0 == id)
+        return true;            // 没有基行可清：不算失败，泵继续
+
+    ssbo::ClusterGeometryBaseRow row{};
+
+    if (!pool->Write(GlobalSSBOType::ClusterGeometryBasePool, id, row))
+    {
+        GLogError("[Geometry] 退休基址行清零失败：geometry_id=%u（保留全部 range/ID 等待重试）", id);
+        return false;
+    }
+
     return true;
 }
 
