@@ -100,18 +100,19 @@ public:
      * R3-D：预览本帧将 signal 的车道值，**不推进**任何状态。
      *
      * 为什么不能「提交前先消耗掉一个值」：`WorldRenderRunner` 用 `GetLaneValue()`
-     * 把「最近一次**成功提交**的车道值」挂到主帧等待列表上。若在提交前就
-     * `lane->NextValue()`，一次被硬阻塞/确定性未提交的调用会留下一个**永远不会被
-     * signal 的等待值** ⇒ 主帧提交永久 pending（比崩溃更难查）。
-     * 与 `Semaphore::NextValue()` 等价：返回值 = 当前值 + 1。
+     * 把「最近一次**成功提交**的车道值」挂到主帧等待列表上。旧的 `NextValue()` 会在提交前
+     * 就推进游标，一次被硬阻塞/确定性未提交的调用会留下一个**永远不会被 signal 的等待值**
+     * ⇒ 主帧提交永久 pending（比崩溃更难查）。`Semaphore` 已删除该取号器，只保留不写状态的
+     * `PeekNextValue()` 与提交成功后才调用的 `CommitSignalValue()`。
+     * 与 `Semaphore::PeekNextValue()` 等价：返回值 = 当前值 + 1。
      */
-    uint64_t PeekLaneSignalValue() const { return lane ? (lane->GetValue() + 1) : 0; }
+    uint64_t PeekLaneSignalValue() const { return lane ? lane->PeekNextValue() : 0; }
 
     /// R3-D：仅在 `queue submit` 成功后落地（见 SubmitDetailed）。
     void CommitLaneSignalValue(const uint64_t value)
     {
         if(lane)
-            lane->SetValue(value);
+            lane->CommitSignalValue(value);
         lane_value = value;
     }
 

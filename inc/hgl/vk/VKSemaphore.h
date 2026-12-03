@@ -18,7 +18,7 @@ class Semaphore
     VkSemaphore sem;
 
     SemaphoreType   type;
-    uint64_t        value;      ///< timeline：最近一次已提交的信号值；binary：恒 0
+    uint64_t        value;      ///< timeline：最近一次**提交成功**的信号值；binary：恒 0
 
 private:
 
@@ -43,12 +43,21 @@ public:
     SemaphoreType GetType()     const{return type;}
     bool          IsTimeline()  const{return type==SemaphoreType::Timeline;}
 
-    /// 最近一次提交使用的信号值（二进制恒 0）
+    /// 最近一次**提交成功**的信号值（二进制恒 0）。等待方只应读它。
     uint64_t      GetValue()    const{return value;}
-    void          SetValue(const uint64_t v){value=v;}
 
-    /// 取下一个信号值并推进（提交前调用，随后用它作为 signal value）
-    uint64_t      NextValue(){return ++value;}
+    /**
+     * 预览下一次提交将 signal 的值，**不推进任何状态**（提交前调用）。
+     *
+     * 取号与发布必须分离：若提交前就推进 value，一次被硬阻塞/确定性未提交的调用
+     * 会留下一个**永远不会被 signal 的等待值**，等待方（timeline 为 ≥ 语义）永久
+     * pending —— 表现为挂死而非崩溃，且 vkQueueSubmit 返回 VK_SUCCESS、无 validation
+     * 报错，极难定位。故本类不提供任何「会写状态的取号器」。
+     */
+    uint64_t      PeekNextValue() const{return value+1;}
+
+    /// 仅在 queue submit **成功后**落地本次信号值（本类唯一的 value mutator）。
+    void          CommitSignalValue(const uint64_t v){value=v;}
 };//class Semaphore
 }//namespace hgl::graph
 #endif//HGL_GRAPH_VULKAN_SEMAPHORE_INCLUDE

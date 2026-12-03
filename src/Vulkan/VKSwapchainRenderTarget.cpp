@@ -114,13 +114,13 @@ ResourceKey MakeSwapchainAttachmentKey(Texture2D *tex)
 
 uint64_t SwapchainRenderTarget::PeekMainLaneSignalValue()
 {
-    return main_lane ? (main_lane->GetValue()+1) : 0u;
+    return main_lane ? main_lane->PeekNextValue() : 0u;
 }
 
 void SwapchainRenderTarget::CommitMainLaneSignalValue(const uint64_t value)
 {
     if(main_lane)
-        main_lane->SetValue(value);
+        main_lane->CommitSignalValue(value);
     main_lane_value = value;
 }
 

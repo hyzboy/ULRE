@@ -766,9 +766,9 @@ namespace hgl::graph
 
         tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-        // upload lane：signal 递增值（sem 为 null 时提交路径自动跳过 signal 项）；
-        // 提交成功后才抬升对外的值 ⇒ 等待方看到的每个值都已真正入队
-        const uint64_t lane_signal = upload_lane_ ? upload_lane_->NextValue() : 0;
+        // upload lane：预览 signal 值（不推进游标；sem 为 null 时提交路径自动跳过 signal 项）；
+        // 提交成功后才落地 ⇒ 等待方看到的每个值都已真正入队，失败也不会留下永不被 signal 的值
+        const uint64_t lane_signal = upload_lane_ ? upload_lane_->PeekNextValue() : 0;
         SemaphoreSubmit transfer_signal = SemaphoreSubmit::Signal(upload_lane_, lane_signal);
         if(!transfer_queue_->Submit(transfer_cmd_buf_, nullptr, 0, &transfer_signal, 1))
         {
@@ -777,7 +777,10 @@ namespace hgl::graph
             return DispatchOutcome::Failed;
         }
         if(lane_signal!=0)
+        {
+            upload_lane_->CommitSignalValue(lane_signal);
             upload_lane_value_=lane_signal;
+        }
 
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);
@@ -1190,8 +1193,8 @@ namespace hgl::graph
             return DispatchOutcome::Failed;
         }
 
-        // 与纹DMA支路一致：signal upload lane，主帧使用目标缓冲前等待最新值
-        const uint64_t lane_signal = upload_lane_ ? upload_lane_->NextValue() : 0;
+        // 与纹DMA支路一致：预览 signal 值，提交成功后才落地；主帧使用目标缓冲前等待最新值
+        const uint64_t lane_signal = upload_lane_ ? upload_lane_->PeekNextValue() : 0;
         SemaphoreSubmit buffer_signal = SemaphoreSubmit::Signal(upload_lane_, lane_signal);
         if (!queue->Submit(cmd_buf, nullptr, 0, &buffer_signal, 1))
         {
@@ -1200,7 +1203,10 @@ namespace hgl::graph
             return DispatchOutcome::Failed;
         }
         if (lane_signal != 0)
+        {
+            upload_lane_->CommitSignalValue(lane_signal);
             upload_lane_value_ = lane_signal;
+        }
 
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);
