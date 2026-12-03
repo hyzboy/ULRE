@@ -242,14 +242,24 @@ namespace
 
         ~GeometryDataPrivateBufferBM() override
         {
-            for(VAB *vab:vab_list)
+            // R4-d：这里的 VAB/IBO 归还**没有**证据校验 —— `BufferManager` 既没有注册表那样的
+            // 实例代（`GetInstanceGeneration()`），也没有行池的闸门 pin 语义，`Release()` 就是
+            // 交回 `rm_buffers`。生命周期目前靠关闭顺序保证安全：GraphicsContext 在
+            // RetireResources 段（设备级静默已证明）之后才 `geometry_asset_registry_.Clear()`，
+            // 而 `BufferManager` 作为 module_manager 持有的模块活到更晚。
+            // 若要按 §5.4 把它也纳入「生成校验 + 证据驱动」的路径，需要先给 BufferManager 补
+            // 代/pin 语义，属于 R4-e（G2 逐行依赖集）的范围，此处不引入半成品基建。
+            // 这里只做两件确定无害的事：置空指针（析构半途失败时不会被二次 release）+ 保留空判。
+            for(VAB *&vab:vab_list)
             {
                 if(vab && buffer_manager)
                     buffer_manager->Release(vab);
+                vab = nullptr;
             }
 
             if(ibo && buffer_manager)
                 buffer_manager->Release(ibo);
+            ibo = nullptr;
         }
 
         IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &name) override

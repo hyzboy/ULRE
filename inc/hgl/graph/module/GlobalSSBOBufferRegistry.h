@@ -189,6 +189,10 @@ public:
     /// 被记账的退休次数（pin 与拒绝都计这里）。
     uint32_t GetRefusedRetirementCount() const { return retire_gate.GetRefusedRetirementCount(); }
 
+    /// 记一次「绕过/未能走通退休」的账（计数进闸门，告警只发一次）。
+    /// 各归还点自行 pin 时用它将同一事实计入报告，口径与 `ActiveRowPool` 的闸门 pin 一致。
+    void NoteRetireRefusal(const char *what) { retire_gate.NoteRetireRefusal(what); }
+
     /// 当前处于 pin（已受理归还、待回收）状态的行数，跨全部行池。
     uint32_t GetPinnedRowCount() const;
 

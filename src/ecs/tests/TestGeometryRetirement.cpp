@@ -1,7 +1,8 @@
 ﻿/**
  * TestGeometryRetirement —— `Geometry` 生命周期状态机的**单向性**（批次 R4-a）
  *                              + 退休记录的分步归还与所有权移交（批次 R4-b）
- *                              + ⓪ 证据闸门与残留记账（批次 R4-c）。
+ *                              + ⓪ 证据闸门与残留记账（批次 R4-c）
+ *                              + 析构 fail-closed 处置（批次 R4-d）。
  *
  * ── 被钉死的行为 ────────────────────────────────────────────────────────────
  *
@@ -28,10 +29,13 @@
  * | 6 | 状态转换不触碰池（空池对象可全程走通） | 状态机依赖它本要证明的前提 |
  * | 7 | 任何一次池写操作之前必须先过 ⓪ 证据闸门；拿不到证据 ⇒ 零归还、原样挂住、但仍记账 | 凭「假设已静默」直接 `FreeRange`，GPU 还在读就归还并复用行号 |
  * | 8 | 已无池动作的记录不受闸门影响；封缄只抹指针不删对象 | 闸门把收尾也拦死，记录永远出不了表；或封缄时越权删对象造成双重释放 |
+ * | 9 | 池指针为空 ⇒ 析构处置恒为 `NothingToRelease`，即便带着行号（R4-d） | 析构对着不存在的注册表调用归还 |
+ * | 10 | 残留判定按内容口径（`geometry_id` 与各计数），偏移不算残留（R4-d） | 与载荷口径分叉，出现「已归还」假绿或永久挂住 |
+ * | 11 | 析构只在「已关准入 + 已开退休闸」的静默点立即归还，其余一律转 pin（R4-d） | 重演 F1：拿帧号/默契当 GPU 已静默，行号被复用后 GPU 仍在读 |
  *
- * 不需要真实 `VkDevice`：`Geometry` 的构造/析构对空 `GeometryData`、空池都是空操作
- * （`~Geometry()` 的整段归还由 `mesh_draw_params_pool` 非空守卫），
- * 因此本测试可在无图形设备的 `src/ecs/tests` 环境直接跑。
+ * 不需要真实 `VkDevice`：`Geometry` 的构造对空 `GeometryData`、空池都是空操作；析构在
+ * 池指针为空时同样不产生任何池调用（第 9 条）。因此本测试可在无图形设备的
+ * `src/ecs/tests` 环境直接跑；需要注册表在场的规则由源码契约钉住。
  */
 
 #include <hgl/graph/asset/GeometryAsset.h>
@@ -66,6 +70,7 @@ namespace
     using hgl::graph::GeometryRetireProbeGate;
     using hgl::graph::GeometryRetireGateName;
     using hgl::graph::GeometryRetireIsPermanentlyPinned;
+    using hgl::graph::GeometryDtorDisposition;
 
     // 进度位（`GeometryRetireBit` 的枚举项，用 using 引入以便按名字断言）
     using hgl::graph::RB_NONE;
@@ -776,6 +781,191 @@ namespace
                             "global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX)"),
               "几何退休记录必须在收行池之前推平（行号先还，池才收得干净）");
     }
+
+    /// 只为构造析构真正要判定的现场（状态/行号/代），不做任何池调用。
+    class DispositionGeometry : public Geometry
+    {
+    public:
+
+        explicit DispositionGeometry(const char *name)
+            :Geometry(AnsiString(name),nullptr)
+        {}
+
+        void SetState(GeometryState state)          { geometry_state = state; }
+        void SetOwnerGeneration(uint64_t gen)       { owner_generation = gen; }
+
+        void SetResidue(const uint32_t gid,const uint32_t meshlet,const uint32_t cluster,
+                        const uint32_t group,const uint32_t member,const uint32_t leaf)
+        {
+            geometry_id        = gid;
+            meshlet_count      = meshlet;
+            cluster_count      = cluster;
+            cluster_group_count  = group;
+            cluster_member_count = member;
+            cluster_leaf_count   = leaf;
+        }
+
+        void SetOffsetsOnly()
+        {
+            cluster_meta_offset      = 9u;
+            cluster_leaf_id_offset   = 10u;
+            meshlet_descriptor_offset= 11u;
+            meshlet_vertex_offset    = 12u;
+        }
+    };
+
+    /**
+     * 17：析构处置（批次 R4-d）。
+     *
+     * `GlobalSSBOBufferRegistry` 的构造口是 private（friend `GraphModuleManager`）且行池要真
+     * VkBuffer，所以无设备环境可执行的部分只有「池指针为空」这一族判据 + 内容口径的残留判定；
+     * 「代不匹配」「运行时删除活动几何体 ⇒ 转 pin」由下面的源码契约钉住（与
+     * `TestGlobalSSBORowRange` 的 B/C 分层同一手法）。
+     */
+    void TestDestructorDispositionWithoutPool()
+    {
+        {
+            DispositionGeometry geo("dtor-new");
+
+            Check(!geo.HasPoolResourceResidue(),"新建对象没有池残留");
+            Check(GeometryDtorDisposition::NothingToRelease == geo.ResolveDestructorDisposition(),
+                  "从未注册（池指针为空）⇒ 处置只能是 NothingToRelease");
+        }
+
+        // 池指针为空 ⇒ 任何状态、任何行号现场都不得进入归还/pin 分支（析构不得越界调用池）。
+        const GeometryState states[] =
+        {
+            GeometryState::Unpublished,
+            GeometryState::Active,
+            GeometryState::Closing,
+            GeometryState::Retired,
+        };
+
+        for(const GeometryState &state : states)
+        {
+            DispositionGeometry geo("dtor-no-pool");
+
+            geo.SetResidue(7u,3u,2u,2u,2u,2u);
+            geo.SetOwnerGeneration(1234ull);
+            geo.SetState(state);
+
+            Check(geo.HasPoolResourceResidue(),"行号非零 ⇒ 判定为有残留（与状态无关）");
+            Check(GeometryDtorDisposition::NothingToRelease == geo.ResolveDestructorDisposition(),
+                  "无池时四种状态一律 NothingToRelease，析构不得触碰任何池");
+        }   // 此处析构必须安全（没有池，也没有崩溃）
+
+        // 残留判定按**内容**口径：只有偏移、计数全 0 ⇒ 没拿过任何行，不算残留。
+        {
+            DispositionGeometry geo("dtor-offsets-only");
+
+            geo.SetOffsetsOnly();
+            Check(!geo.HasPoolResourceResidue(),"仅有偏移残留不算池资源（口径与载荷一致）");
+        }
+
+        // 任一来源的行号都要能被发现（漏一种就是「已归还」假绿）。
+        struct Case { const uint32_t gid,ml,cl,gr,mb,lf; };
+        const Case cases[] =
+        {
+            { 5u,0u,0u,0u,0u,0u },{ 0u,4u,0u,0u,0u,0u },{ 0u,0u,1u,0u,0u,0u },
+            { 0u,0u,0u,1u,0u,0u },{ 0u,0u,0u,0u,1u,0u },{ 0u,0u,0u,0u,0u,1u },
+        };
+
+        for(const Case &c : cases)
+        {
+            DispositionGeometry geo("dtor-residue");
+
+            geo.SetResidue(c.gid,c.ml,c.cl,c.gr,c.mb,c.lf);
+            Check(geo.HasPoolResourceResidue(),"每类池资源（geometry_id/Meshlet/Cluster 四段）都能被检出");
+        }
+    }
+
+    // 17 的 C 层：钉住析构 fail-closed 的判据、顺序与「pin 不归还、不写行」的硬约束。
+    void TestDestructorFailClosedSourceContract()
+    {
+        AnsiString geo_src, geo_hdr, reg_hdr, data_src, ctx_src;
+
+        if(!ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometry.cpp"),geo_src)
+           || !ReadSource(OS_TEXT("inc/hgl/graph/geo/VKGeometry.h"),geo_hdr)
+           || !ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
+           || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"),data_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src))
+        {
+            Check(false,"五个源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // ── 处置入口唯一：析构只做分发，判据集中在 ResolveDestructorDisposition ──
+        Check(ContainsToken(geo_src,"const GeometryDtorDisposition disposition = ResolveDestructorDisposition();"),
+              "~Geometry() 必须先问处置，不允许在析构里就地拼判据");
+        Check(ContainsToken(geo_hdr,"RefusedLivePinned")
+              && ContainsToken(geo_hdr,"RefusedStaleGeneration")
+              && ContainsToken(geo_hdr,"SkippedRetired"),
+              "处置枚举必须包含「拒绝立即归还」「代不匹配」「已退休跳过」三种保守结论");
+
+        // ── 判据顺序：无池 → 代校验 → 状态（代不对时状态也是上一代的） ──
+        Check(OrderedBefore(geo_src,"if (nullptr == mesh_draw_params_pool)",
+                            "if (0 != owner_generation"),
+              "先看池指针，再校验代：空池时不得调用任何注册表接口");
+        Check(OrderedBefore(geo_src,"if (0 != owner_generation",
+                            "switch (geometry_state)"),
+              "代校验必须先于状态判定，否则换代后的脏状态会被当成 Active 处理");
+
+        // ── 静默凭据 = 「已关准入 + 已开退休闸」两位（单看退休位等于没证据 = F1 老路） ──
+        Check(SegmentContains(geo_src,"switch (geometry_state)","void Geometry::ReleasePoolRowsNow()",
+                              "!mesh_draw_params_pool->AreAdmissionsOpen()"),
+              "Active/Closing 的立即归还必须要求准入已关（= 处在关闭流程里）");
+        Check(SegmentContains(geo_src,"switch (geometry_state)","void Geometry::ReleasePoolRowsNow()",
+                              "IsGPURetireOpen())"),
+              "同时要求退休闸已开（= 设备级静默已证明），两位缺一律转 pin");
+        Check(SegmentContains(geo_src,"switch (geometry_state)","void Geometry::ReleasePoolRowsNow()",
+                              "RefusedLivePinned"),
+              "拿不到两位凭据时的结论是转 pin，不是「按现状归还」");
+
+        // ── Retired 绝不重复归还；代不匹配绝不碰池 ──
+        Check(SegmentContains(geo_src,"case GeometryState::Retired:","case GeometryState::Active:",
+                              "SkippedRetired"),
+              "已退休的对象只能跳过归还（同一行号释放两次会命中别人的新行）");
+        Check(SegmentContains(geo_src,"case GeometryDtorDisposition::RefusedStaleGeneration:",
+                              "geometry_id = 0;","NoteRetireRefusal"),
+              "代不匹配要进「拒绝退休」记账，关闭报告才看得见");
+        Check(!SegmentContains(geo_src,"case GeometryDtorDisposition::RefusedStaleGeneration:",
+                               "geometry_id = 0;","ReleaseID(")
+              && !SegmentContains(geo_src,"case GeometryDtorDisposition::RefusedStaleGeneration:",
+                                  "geometry_id = 0;","ReleaseRowRange("),
+              "代不匹配时一个池调用都不能有（行号已换主人）");
+
+        // ── pin 路径：只挂起、不还行、不写行 ──
+        Check(SegmentContains(geo_src,"bool Geometry::PinPoolRowsUntilProven(const char *reason)",
+                              "void Geometry::ReleaseClusterTables","ReleaseDeferred(id, UINT64_MAX, gate)"),
+              "运行时删除的活动几何体只能按行 ReleaseDeferred(epoch=UINT64_MAX, owner=闸门)");
+        Check(!SegmentContains(geo_src,"bool Geometry::PinPoolRowsUntilProven(const char *reason)",
+                               "void Geometry::ReleaseClusterTables","ReleaseRowRange(")
+              && !SegmentContains(geo_src,"bool Geometry::PinPoolRowsUntilProven(const char *reason)",
+                                  "void Geometry::ReleaseClusterTables","ReleaseID("),
+              "pin 路径不得出现任何立即归还调用，否则 F1 的洞原样保留");
+        Check(!SegmentContains(geo_src,"bool Geometry::PinPoolRowsUntilProven(const char *reason)",
+                               "void Geometry::ReleaseClusterTables","RefreshClusterGeometryBaseRow("),
+              "pin 路径不能清/写基址行（写行本身也需要静默点），故绕开 ReleaseClusterTables");
+        Check(SegmentContains(geo_src,"bool Geometry::PinPoolRowsUntilProven(const char *reason)",
+                              "void Geometry::ReleaseClusterTables","nullptr == rows->GetRetireGate()"),
+              "闸门指针为空必须按失败处理（owner 传空会被当成另一个回收域 ⇒ 永不回收）");
+        Check(ContainsToken(geo_src,"if (!PinPoolRowsUntilProven(\"Geometry::~Geometry(live)\"))"),
+              "转 pin 的结果要回报（pin 失败必须报错，不能静默）");
+        Check(ContainsToken(reg_hdr,"void NoteRetireRefusal(const char *what) { retire_gate.NoteRetireRefusal(what); }"),
+              "注册表要转发闸门记账，析构与池内 pin 共用同一口径");
+
+        // ── 判据成立的前提：Clear() 发生在「关准入 + 开退休闸」之后（顺序倒了运行时就会 pin） ──
+        Check(OrderedBefore(ctx_src,"global_ssbo_registry->CloseAdmissions(false);",
+                            "geometry_asset_registry_.Clear();"),
+              "关闭流程先关准入，再销毁几何体");
+        Check(OrderedBefore(ctx_src,"global_ssbo_registry->SetGPURetireOpen(true);",
+                            "geometry_asset_registry_.Clear();"),
+              "开退休闸（静默已证明）也必须早于几何体销毁，否则关闭期归还判据不成立");
+
+        // ── GeometryData 侧的最小守卫（BufferManager 无代/pin 语义，见注释与 R4-e） ──
+        Check(ContainsToken(data_src,"vab = nullptr;") && ContainsToken(data_src,"ibo = nullptr;"),
+              "~GeometryDataPrivateBufferBM() 归还后置空指针（不留二次释放的入口）");
+    }
 }//namespace
 
 int main(int,char **)
@@ -800,6 +990,8 @@ int main(int,char **)
     TestEvidenceGateSkipsRecordsWithoutPoolResources();
     TestRegistryPumpAccountingAndSeal();
     TestRetirementGateSourceContract();
+    TestDestructorDispositionWithoutPool();
+    TestDestructorFailClosedSourceContract();
 
     if(g_failed==0)
     {

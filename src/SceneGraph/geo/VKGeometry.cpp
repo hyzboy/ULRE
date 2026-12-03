@@ -217,43 +217,248 @@ Geometry::~Geometry()
 {
     LogVerbose("~Geometry: "+geometry_name);
 
-    // 这里的归还**不需要**自己判断 GPU 是否还在读：GlobalSSBO 行池由注册表的退休闸门
-    // 统一管控（R4-pre-b），闸门关闭期间这些调用转为 pin —— 行号保持占用，直到关闭流程
-    // 证明设备静默后由 CollectRetiredRowPools 回收。 IsActive 守卫只是为了不向池
-    // 提交已被回收/从未成立的行号（池 Reset 后 IsActive 恒假 ⇒ 整段成为无害空操作）。
-    if (mesh_draw_params_pool)
+    // ── R4-d：析构 fail-closed ───────────────────────────────────────────────
+    // 析构是**唯一**绕开退休泵的归还入口，而它恰恰最需要证据：调用点只知道「没人引用了」，
+    // 不知道 GPU 是否还在读这些行号。F1 的教训就是拿帧号/时间当凭据，所以这里的口径是
+    // **没有静默凭据就不归还**（判据与理由见 GeometryDtorDisposition 的表）。
+    // 三条保持原样的路径：未发布过（GPU 从没见过）、关闭流程里「已关准入 + 已开退休闸」的点
+    // （设备级静默已证明）、已退休（泵归还过）。因此健康流程的行为与日志逐字不变。
+    const GeometryDtorDisposition disposition = ResolveDestructorDisposition();
+    GlobalSSBOBufferRegistry*     pool        = mesh_draw_params_pool;
+
+    switch (disposition)
     {
-        ReleaseClusterTables(mesh_draw_params_pool);
+    case GeometryDtorDisposition::NothingToRelease:
+        break;
 
-        if (meshlet_count != 0)
+    case GeometryDtorDisposition::ReleasedUnpublished:
+    case GeometryDtorDisposition::ReleasedSilent:
+        ReleasePoolRowsNow();
+        break;
+
+    case GeometryDtorDisposition::RefusedLivePinned:
+        GLogError("[Geometry] 析构绕过退休泵，拒绝立即归还（转 pin）：name=%s state=%s "
+                  "geometry_id=%u meshlet=%u/%u/%u cluster=%u/%u/%u/%u "
+                  "owner_gen=%llu pool_gen=%llu",
+                  geometry_name.c_str(), GeometryStateName(geometry_state), geometry_id,
+                  meshlet_count, meshlet_vertex_count, meshlet_triangle_count,
+                  cluster_count, cluster_group_count, cluster_member_count, cluster_leaf_count,
+                  (unsigned long long)owner_generation,
+                  (unsigned long long)pool->GetInstanceGeneration());
+        if (!PinPoolRowsUntilProven("Geometry::~Geometry(live)"))
         {
-            mesh_draw_params_pool->ReleaseRowRange(
-                GlobalSSBOType::MeshletDescriptorPool,
-                meshlet_descriptor_offset,
-                meshlet_count);
-            mesh_draw_params_pool->ReleaseRowRange(
-                GlobalSSBOType::MeshletBoundsPool,
-                meshlet_bounds_offset,
-                meshlet_count);
-            mesh_draw_params_pool->ReleaseRowRange(
-                GlobalSSBOType::MeshletVertexPool,
-                meshlet_vertex_offset,
-                meshlet_vertex_count);
-            mesh_draw_params_pool->ReleaseRowRange(
-                GlobalSSBOType::MeshletTrianglePool,
-                meshlet_triangle_offset,
-                meshlet_triangle_count);
+            GLogError("[Geometry] 转 pin 失败，行号可能仍处可分配集（需查注册表状态）：%s",
+                      geometry_name.c_str());
         }
+        break;
 
-        if (geometry_id != 0
-         && mesh_draw_params_pool->IsActive(GlobalSSBOType::MeshDrawParams, geometry_id))
-            mesh_draw_params_pool->ReleaseID(geometry_id);
+    case GeometryDtorDisposition::SkippedRetired:
+        // 泵已按同一批行号归还过一次；再归还 = 同一行号被释放两次，第二次很可能被
+        // 别人刚申请走的行号命中。只报错，绝不重复归还。
+        if (HasPoolResourceResidue())
+        {
+            GLogError("[Geometry] 已退休仍残留池资源（不变量被破坏），跳过归还：%s geometry_id=%u",
+                      geometry_name.c_str(), geometry_id);
+        }
+        break;
+
+    case GeometryDtorDisposition::RefusedStaleGeneration:
+        // 期间注册表被 Release()/重建过：这些行号现在属于别人，任何 Write/Release 都是踩人。
+        // 连 IsActive 都不能信（同一数字在新代里已换主人）⇒ 完全不碰池，只记账报错。
+        GLogError("[Geometry] 注册表代不匹配，析构拒绝触碰池：%s geometry_id=%u "
+                  "owner_gen=%llu pool_gen=%llu",
+                  geometry_name.c_str(), geometry_id,
+                  (unsigned long long)owner_generation,
+                  (unsigned long long)pool->GetInstanceGeneration());
+        pool->NoteRetireRefusal("Geometry::~Geometry(stale-generation)");
+        break;
     }
 
     geometry_id = 0;
     mesh_draw_params_pool = nullptr;
 
     SAFE_CLEAR(geometry_data);
+}
+
+bool Geometry::HasPoolResourceResidue() const
+{
+    // 与 GeometryRetirePayload::HasPoolResources() 同一口径（内容判定，不看记录位）。
+    return geometry_id != 0
+        || meshlet_count != 0
+        || cluster_count != 0
+        || cluster_group_count != 0
+        || cluster_member_count != 0
+        || cluster_leaf_count != 0;
+}
+
+GeometryDtorDisposition Geometry::ResolveDestructorDisposition() const
+{
+    if (nullptr == mesh_draw_params_pool)
+        return GeometryDtorDisposition::NothingToRelease;   //从未注册，或已 DetachRetirePayload
+
+    // 代校验必须先于状态：代不对时，状态也是上一代留下的，行号已换主人。
+    if (0 != owner_generation
+     && owner_generation != mesh_draw_params_pool->GetInstanceGeneration())
+        return GeometryDtorDisposition::RefusedStaleGeneration;
+
+    switch (geometry_state)
+    {
+    case GeometryState::Unpublished:
+        //从没发布过 ⇒ 生成内核拿不到这些行号，立即归还是安全的（历史行为）。
+        return GeometryDtorDisposition::ReleasedUnpublished;
+
+    case GeometryState::Retired:
+        //泵已完成归还；这里只剩可能的残留，交给析构报错，不再触碰池。
+        return GeometryDtorDisposition::SkippedRetired;
+
+    case GeometryState::Active:
+    case GeometryState::Closing:
+        //只有「准入已关 + 退休已开闸」才是被证明过的静默点：GraphicsContext 在 StopAdmissions 段
+        //关准入，在 RetireResources 段（设备级静默已证明）才开退休闸。两位默认都是开的，
+        //所以**单看退休位等于没证据**（F1 的老路）；运行时（准入还开着）直接删活动几何体
+        //拿不到任何凭据 ⇒ 只能转 pin。
+        return (!mesh_draw_params_pool->AreAdmissionsOpen()
+             &&  mesh_draw_params_pool->IsGPURetireOpen())
+            ? GeometryDtorDisposition::ReleasedSilent
+            : GeometryDtorDisposition::RefusedLivePinned;
+    }
+
+    //状态值越界（内存被写坏等）：按最保守的处置走。
+    return GeometryDtorDisposition::RefusedLivePinned;
+}
+
+void Geometry::ReleasePoolRowsNow()
+{
+    if (nullptr == mesh_draw_params_pool)
+        return;
+
+    //这里的归还**不需要**自己判断 GPU 是否还在读：调用点已具备静默凭据（未发布 / 闸门已开），
+    //且注册表的退休闸门在闸门关闭期间本就会把这些调用转为 pin（R4-pre-b）。
+    // IsActive 守卫只是为了不向池提交已被回收/从未成立的行号（池 Reset 后 IsActive 恒假 ⇒ 空操作）。
+    ReleaseClusterTables(mesh_draw_params_pool);
+
+    if (meshlet_count != 0)
+    {
+        mesh_draw_params_pool->ReleaseRowRange(
+            GlobalSSBOType::MeshletDescriptorPool,
+            meshlet_descriptor_offset,
+            meshlet_count);
+        mesh_draw_params_pool->ReleaseRowRange(
+            GlobalSSBOType::MeshletBoundsPool,
+            meshlet_bounds_offset,
+            meshlet_count);
+        mesh_draw_params_pool->ReleaseRowRange(
+            GlobalSSBOType::MeshletVertexPool,
+            meshlet_vertex_offset,
+            meshlet_vertex_count);
+        mesh_draw_params_pool->ReleaseRowRange(
+            GlobalSSBOType::MeshletTrianglePool,
+            meshlet_triangle_offset,
+            meshlet_triangle_count);
+    }
+
+    if (geometry_id != 0
+     && mesh_draw_params_pool->IsActive(GlobalSSBOType::MeshDrawParams, geometry_id))
+        mesh_draw_params_pool->ReleaseID(geometry_id);
+
+    geometry_id = 0;
+    meshlet_count = 0;
+    meshlet_vertex_count = 0;
+    meshlet_triangle_count = 0;
+    meshlet_descriptor_offset = 0;
+    meshlet_bounds_offset = 0;
+    meshlet_vertex_offset = 0;
+    meshlet_triangle_offset = 0;
+}
+
+bool Geometry::PinPoolRowsUntilProven(const char *reason)
+{
+    if (nullptr == mesh_draw_params_pool)
+        return true;
+
+    bool all_pinned = true;
+
+    //逐行 ReleaseDeferred：行保持 Active，绝不进可分配集，直到关闭流程在证明静默的点上
+    //用同一 owner（注册表闸门地址）调 CollectRetiredRowPools(UINT64_MAX) 才真正回收。
+    //owner 传空会被当成另一个回收域 ⇒ 永不回收，所以闸门指针为空时只能按失败处理。
+    auto pin_range = [&](GlobalSSBOType type, uint32_t first, uint32_t count)
+    {
+        if (0 == count)
+            return;
+
+        ActiveRowPool* rows = mesh_draw_params_pool->GetPool(type);
+        if (nullptr == rows || nullptr == rows->GetRetireGate())
+        {
+            all_pinned = false;
+            return;
+        }
+
+        const void* gate = rows->GetRetireGate();
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const uint32_t id = first + i;
+            if (rows->IsPendingRelease(id))
+                continue;                                   //已 pin 过，重复受理会被池拒绝
+            if (!rows->IsActive(id))
+                continue;                                   //从未成立/已被回收：无需 pin
+            if (!rows->ReleaseDeferred(id, UINT64_MAX, gate))
+                all_pinned = false;
+        }
+    };
+
+    if (cluster_count != 0 || cluster_group_count != 0
+     || cluster_member_count != 0 || cluster_leaf_count != 0)
+    {
+        if (cluster_meta_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+            pin_range(GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, cluster_count);
+        if (cluster_descriptor_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+            pin_range(GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, cluster_count);
+        if (cluster_bounds_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+            pin_range(GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, cluster_count);
+        if (cluster_group_offset != ActiveRowPool::InvalidRowID && cluster_group_count != 0)
+            pin_range(GlobalSSBOType::ClusterGroupPool, cluster_group_offset, cluster_group_count);
+        if (cluster_member_offset != ActiveRowPool::InvalidRowID && cluster_member_count != 0)
+            pin_range(GlobalSSBOType::ClusterMemberPool, cluster_member_offset, cluster_member_count);
+        if (cluster_leaf_id_offset != ActiveRowPool::InvalidRowID && cluster_leaf_count != 0)
+            pin_range(GlobalSSBOType::ClusterLeafIdPool, cluster_leaf_id_offset, cluster_leaf_count);
+    }
+
+    if (meshlet_count != 0)
+    {
+        pin_range(GlobalSSBOType::MeshletDescriptorPool, meshlet_descriptor_offset, meshlet_count);
+        pin_range(GlobalSSBOType::MeshletBoundsPool, meshlet_bounds_offset, meshlet_count);
+        pin_range(GlobalSSBOType::MeshletVertexPool, meshlet_vertex_offset, meshlet_vertex_count);
+        pin_range(GlobalSSBOType::MeshletTrianglePool, meshlet_triangle_offset, meshlet_triangle_count);
+    }
+
+    if (geometry_id != 0)
+        pin_range(GlobalSSBOType::MeshDrawParams, geometry_id, 1);
+
+    //字段清零，避免同一析构/后续路径二次处置；行号本身仍在池里被 pin 住（对象字段清了不会放行）。
+    cluster_meta_offset = 0;
+    cluster_descriptor_offset = 0;
+    cluster_bounds_offset = 0;
+    cluster_group_offset = 0;
+    cluster_member_offset = 0;
+    cluster_leaf_id_offset = 0;
+    cluster_count = 0;
+    cluster_group_count = 0;
+    cluster_member_count = 0;
+    cluster_leaf_count = 0;
+    meshlet_count = 0;
+    meshlet_vertex_count = 0;
+    meshlet_triangle_count = 0;
+    meshlet_descriptor_offset = 0;
+    meshlet_bounds_offset = 0;
+    meshlet_vertex_offset = 0;
+    meshlet_triangle_offset = 0;
+    geometry_id = 0;
+
+    //与 ActiveRowPool 闸门 pin 同一记账口径，关闭报告的「拒绝退休」计数会包含它。
+    if (nullptr != reason)
+        mesh_draw_params_pool->NoteRetireRefusal(reason);
+
+    return all_pinned;
 }
 
 bool Geometry::SetMeshletData(const MeshletGeometryData &data)

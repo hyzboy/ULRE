@@ -121,6 +121,39 @@ struct GeometryRetirePayload
 };//GeometryRetirePayload
 
 /**
+ * @brief `~Geometry()` 对「手上还攥着的池资源」该采取哪种处置（批次 R4-d）。
+ *
+ * 析构是**唯一**没有走退休泵的归还入口，而它恰恰最危险：调用点只知道「对象没人指了」，
+ * 完全不知道 GPU 是否还在读这些行号。历史做法（R4-pre-b 之前）是无条件 `ReleaseRowRange`
+ * / `ReleaseID`，运行时（闸门开着）行号立刻进可分配集 ⇒ 下一帧可能被别的几何体复用
+ * ⇒ 脏行号被读 = 画面随机破碎。这正是 F1（拿帧号当 GPU 完成凭据）的另一面：
+ * **没有凭据就不能归还**。
+ *
+ * 本枚举把判据拆成纯函数（`Geometry::ResolveDestructorDisposition()`，无副作用、可单测），
+ * 处置口径与 §5.4 一致：
+ *
+ * | 值 | 触发条件 | 处置 |
+ * |----|---------|------|
+ * | `NothingToRelease` | 没有池指针（从未注册，或已 `DetachRetirePayload` 移交） | 什么都不做 |
+ * | `ReleasedUnpublished` | `Unpublished`：从没发布过，GPU 不可能见过这些行 | 正常归还（现状不变） |
+ * | `ReleasedSilent` | `Active`/`Closing` 且注册表已「关准入 + 开退休闸」= 关闭流程在**已证明设备静默**的点上 | 正常归还（现状不变） |
+ * | `RefusedLivePinned` | `Active`/`Closing` 且闸门未开 ⇒ 拿不到任何静默凭据 | **报错 + 转 pin**（`ReleaseDeferred`，行号保持占用，由 `CollectRetiredRowPools(UINT64_MAX)` 在证明静默后统一回收），绝不立即归还 |
+ * | `SkippedRetired` | `Retired` 却仍有残留字段（不变量被破坏） | 报错 + 跳过归还（泵已归还过一次，重复归还 = 双重复用） |
+ * | `RefusedStaleGeneration` | `owner_generation` ≠ 注册表当前代 ⇒ 期间发生过 `Release()`/重建，行号已换主人 | 报错 + **完全不碰池**（旧行号可能已属于别的几何体） |
+ *
+ * 注意判定顺序：代校验**先于**状态判定 —— 代不对时状态本身也是上一代留下的，毫无意义。
+ */
+enum class GeometryDtorDisposition : uint8_t
+{
+    NothingToRelease      = 0,   ///<无池指针：从没注册过，或资源已移交退休记录
+    ReleasedUnpublished   = 1,   ///<未发布过 ⇒ 正常归还
+    ReleasedSilent        = 2,   ///<闸门已开（证明静默）⇒ 正常归还
+    RefusedLivePinned     = 3,   ///<仍在生命周期内且无静默凭据 ⇒ 报错 + 转 pin
+    SkippedRetired        = 4,   ///<已退休仍有残留（不变量破坏）⇒ 报错 + 跳过
+    RefusedStaleGeneration= 5,   ///<注册表代不匹配 ⇒ 报错 + 完全不碰池
+};
+
+/**
  * 几何体数据访问接口<br>
  * Geometry的存为是为了屏蔽GeometryData的初始化之类的访问接口，以便于更好的管理和使用
  */
@@ -229,6 +262,28 @@ protected:
     /// 闸门关闭期间这些归还调用会转成 pin，行号不会立刻复用（R4-pre-b 语义）。
     void RollbackMeshDrawParamsRegistration(GlobalSSBOBufferRegistry *pool);
 
+    /// 立即归还本对象攥着的**全部**池行（`ReleasedUnpublished` / `ReleasedSilent` 两条处置用）。
+    /// 内容与 R4-d 之前的析构体逐字等价（同顺序、同接口、同字段清零），只是搬进函数，
+    /// 好让析构按处置分派：基行刷新（`ReleaseClusterTables` 末段）只在「真的归还了」时做。
+    void ReleasePoolRowsNow();
+
+    /**
+     * @brief 拿不到静默凭据时的安全处置（R4-d，`RefusedLivePinned` 用）：把每一行**转为 pin**
+     *        （`ActiveRowPool::ReleaseDeferred(id, UINT64_MAX, gate)`）而不是归还。
+     *
+     * 效果：行号继续保持 Active、绝不进入可分配集，直到关闭流程在已证明设备静默的点上
+     * `CollectRetiredRowPools(UINT64_MAX)` 统一回收（owner 域 = 同一个闸门地址，与
+     * `ActiveRowPool::Release` 的闸门 pin 完全同轨）。因此「析构绕过退休泵」最坏只损失
+     * 一段行号容量，不会损失正确性。
+     *
+     * 刻意**不**调用 `RefreshClusterGeometryBaseRow()`：写基行 = 认定这些行号还归本几何体所有，
+     * 而本处置的前提恰恰是「无法证明」。行内容保持原样，被 pin 住也就没人能拿到。
+     *
+     * @param reason 计入闸门退休拒绝记账的调用点名（出现在关闭报告里）
+     * @return 全部行都已进入 pin 状态才算 true；任何一行受理失败 ⇒ false（调用方补报错）
+     */
+    bool PinPoolRowsUntilProven(const char *reason);
+
 public:
 
     /// 刷新 GeometryAABB 行（一号双表的 AABB 行**唯一写入口**）：从当前包围体生成 AABB 行。
@@ -295,6 +350,18 @@ public:
 
     /// Closing → Retired。退休记录确认全部资源已归还后调用；非 Closing ⇒ 拒绝并报错。
     bool            MarkGeometryRetired();
+
+    /**
+     * @brief 析构处置决策（R4-d，**纯查询**：不碰池、不改状态、不打日志）。
+     *
+     * 拆成纯函数的原因：析构里没法断言，而这条判据是整个批次里唯一「一旦判错就静默损坏画面」
+     * 的分支。单测（TestGeometryRetirement T17）直接对返回值逐一断言。
+     */
+    GeometryDtorDisposition ResolveDestructorDisposition() const;
+
+    /// 是否仍攥着任何池资源（与 `GeometryRetirePayload::HasPoolResources()` 同一口径）。
+    /// `Retired` 之后应为 false；为 true 即不变量被破坏。
+    bool            HasPoolResourceResidue() const;
 
     /**
      * @brief 把本几何体持有的全部全局池资源**移交**给退休载荷（批次 R4 ②③）。
