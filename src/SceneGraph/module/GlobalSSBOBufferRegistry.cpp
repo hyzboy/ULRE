@@ -10,6 +10,7 @@
 #include <hgl/vk/DebugCaptureQueue.h>
 #endif
 #include <hgl/common/DebugChannel.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/log/Log.h>
 
 namespace hgl::graph
@@ -85,6 +86,13 @@ namespace
 
 GRAPH_MODULE_CONSTRUCT(GlobalSSBOBufferRegistry)
 {
+    instance_generation = NextInstanceGeneration();
+}
+
+uint64_t GlobalSSBOBufferRegistry::NextInstanceGeneration()
+{
+    static hgl::atom<uint64_t> g_instance_seq{0u};
+    return g_instance_seq.fetch_add(1u) + 1u;   // 从 1 起号，0 表示「从未注册」
 }
 
 void GlobalSSBOBufferRegistry::OnGraphicsContextChanged(GraphicsContext *gc)
@@ -146,6 +154,11 @@ void GlobalSSBOBufferRegistry::Release()
     }
 
     initialized = false;
+
+    // 代前进：所有还持有旧代的 Geometry/退休记录从此**不可能**再把行号还给这些池。
+    // 池已 Reset，旧行号失去意义 ⇒ 这是「注册表被重建」的唯一可靠信号，
+    // 让 R4-d 的防悬空校验能报错而不是静默空操作。
+    instance_generation = NextInstanceGeneration();
 }
 
 bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)

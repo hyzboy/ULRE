@@ -22,6 +22,68 @@ Geometry::Geometry(const AnsiString &pn,GeometryData *pd)
     LogVerbose(" Geometry: "+geometry_name);
 }
 
+const char *GeometryStateName(GeometryState state)
+{
+    switch (state)
+    {
+    case GeometryState::Unpublished:  return "Unpublished";
+    case GeometryState::Active:       return "Active";
+    case GeometryState::Closing:      return "Closing";
+    case GeometryState::Retired:      return "Retired";
+    default:                          return "Unknown";
+    }
+}
+
+/* ── 生命周期状态转换（R4 ①）──────────────────────────────────────────────────
+ * 三个转换都不读池、不写池，只改状态位：退休流程在「证明 GPU 不再引用」之前
+ * 不能依赖任何池侧查询，否则就把状态机建在了自己正要证明的前提上。
+ */
+
+bool Geometry::MarkGeometryActive()
+{
+    if (GeometryState::Active == geometry_state)
+        return true;            // 重注册刷新内容：状态已是 Active，不算转换
+
+    if (GeometryState::Unpublished != geometry_state)
+    {
+        LogError("[Geometry] 非法状态转换 %s → Active：%s（退休中的几何体不得重新发布）",
+                 GeometryStateName(geometry_state), geometry_name.c_str());
+        return false;
+    }
+
+    geometry_state = GeometryState::Active;
+    return true;
+}
+
+bool Geometry::BeginGeometryClosing()
+{
+    if (GeometryState::Active != geometry_state)
+    {
+        LogError("[Geometry] 非法状态转换 %s → Closing：%s（只有已发布的几何体可受理退休）",
+                 GeometryStateName(geometry_state), geometry_name.c_str());
+        return false;
+    }
+
+    geometry_state = GeometryState::Closing;
+    return true;
+}
+
+bool Geometry::MarkGeometryRetired()
+{
+    if (GeometryState::Retired == geometry_state)
+        return true;            // 幂等：泵重试时不重复记账
+
+    if (GeometryState::Closing != geometry_state)
+    {
+        LogError("[Geometry] 非法状态转换 %s → Retired：%s（未经受理不得宣告退休完成）",
+                 GeometryStateName(geometry_state), geometry_name.c_str());
+        return false;
+    }
+
+    geometry_state = GeometryState::Retired;
+    return true;
+}
+
 Geometry::~Geometry()
 {
     LogVerbose("~Geometry: "+geometry_name);
@@ -401,12 +463,73 @@ void Geometry::RefreshGeometryAABBRow()
                   geometry_id);
 }
 
+void Geometry::RollbackMeshDrawParamsRegistration(GlobalSSBOBufferRegistry *pool)
+{
+    if (!pool)
+        return;
+
+    // 先把 geometry_id 摘下：ReleaseClusterTables 末尾会在 ID 非 0 时重刷基址行，
+    // 而本函数正是「基址行写不出去」的失败路径，重刷只会再报一次同样的错误。
+    const uint32_t id_to_release = geometry_id;
+    geometry_id = 0;
+
+    ReleaseClusterTables(pool);
+
+    if (meshlet_count != 0)
+    {
+        pool->ReleaseRowRange(GlobalSSBOType::MeshletDescriptorPool, meshlet_descriptor_offset, meshlet_count);
+        pool->ReleaseRowRange(GlobalSSBOType::MeshletBoundsPool, meshlet_bounds_offset, meshlet_count);
+    }
+
+    if (meshlet_vertex_count != 0)
+        pool->ReleaseRowRange(GlobalSSBOType::MeshletVertexPool, meshlet_vertex_offset, meshlet_vertex_count);
+    if (meshlet_triangle_count != 0)
+        pool->ReleaseRowRange(GlobalSSBOType::MeshletTrianglePool, meshlet_triangle_offset, meshlet_triangle_count);
+
+    meshlet_descriptor_offset = 0;
+    meshlet_bounds_offset = 0;
+    meshlet_vertex_offset = 0;
+    meshlet_triangle_offset = 0;
+    meshlet_count = 0;
+    meshlet_vertex_count = 0;
+    meshlet_triangle_count = 0;
+
+    if (id_to_release != 0 && pool->IsActive(GlobalSSBOType::MeshDrawParams, id_to_release))
+        pool->ReleaseID(GlobalSSBOType::MeshDrawParams, id_to_release);
+
+    mesh_draw_params_pool = nullptr;
+    owner_generation = 0;
+    // 状态保持 Unpublished：本次注册从未发布成功，不留「有行号但 GPU 读不到」的第三种情形。
+}
+
 bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevice *dev)
 {
     if (!pool || !dev || !geometry_data)
         return false;
 
+    // 退休中的几何体禁止再走注册路径：状态机是单向的，重发布会让「已受理退休」的对象
+    // 重新变成 GPU 可见引用，而退休记录已经在按步骤归还它的行。
+    if (IsRetiring())
+    {
+        LogError("[Geometry] 拒绝在 %s 状态下重新注册：%s",
+                 GeometryStateName(geometry_state), geometry_name.c_str());
+        return false;
+    }
+
+    // 已发布过的几何体重注册（刷新内容）：手上的 geometry_id 必须仍属于当前注册表实例。
+    // 代不一致 ⇒ 期间注册表被 Release/重建过，旧行号已失去意义，继续 Write 会写进
+    // 别人新拿到的行。此处拒绝并把状态退回 Unpublished，交由退休/重建路径处理。
+    if (geometry_id != 0 && GeometryState::Active == geometry_state
+     && owner_generation != pool->GetInstanceGeneration())
+    {
+        LogError("[Geometry] 注册表代不匹配（缓存代 %llu / 当前代 %llu），拒绝重注册：%s",
+                 (unsigned long long)owner_generation,
+                 (unsigned long long)pool->GetInstanceGeneration(), geometry_name.c_str());
+        return false;
+    }
+
     mesh_draw_params_pool = pool;
+    owner_generation = pool->GetInstanceGeneration();
     const bool acquired_geometry_id = geometry_id == 0;
 
     mtl::MeshDrawParams params{};
@@ -475,6 +598,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
                 pool->ReleaseID(GlobalSSBOType::MeshDrawParams, geometry_id);
                 geometry_id = 0;
                 mesh_draw_params_pool = nullptr;
+                owner_generation = 0;
             }
             return false;
         }
@@ -516,6 +640,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
                 pool->ReleaseID(GlobalSSBOType::MeshDrawParams, geometry_id);
                 geometry_id = 0;
                 mesh_draw_params_pool = nullptr;
+                owner_generation = 0;
             }
             GLogError("[Geometry] Meshlet pool capacity exhausted: %s desc=%u vertex=%u triangle=%u",
                       geometry_name.c_str(), descriptor_count, vertex_count, triangle_count);
@@ -573,6 +698,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
                 pool->ReleaseID(GlobalSSBOType::MeshDrawParams, geometry_id);
                 geometry_id = 0;
                 mesh_draw_params_pool = nullptr;
+                owner_generation = 0;
             }
             GLogError("[Geometry] Meshlet pool upload failed: %s", geometry_name.c_str());
             return false;
@@ -591,6 +717,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
                 pool->ReleaseID(GlobalSSBOType::MeshDrawParams, geometry_id);
                 geometry_id = 0;
                 mesh_draw_params_pool = nullptr;
+                owner_generation = 0;
             }
             return false;
         }
@@ -618,6 +745,20 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
     if (!RefreshClusterGeometryBaseRow())
     {
         GLogError("[Geometry] 注册失败：Cluster 基址行无法发布（geometry_id=%u）", geometry_id);
+        // 新 acquiring 的 ID：整体回滚，回到 Unpublished。旧行为是直接 return false，
+        // 把已拿到的 ID + 8 段行号留在对象里（调用方忽略返回值 ⇒ 只能等析构兜底），
+        // 那会让状态机出现「有行号但从未发布」的第三种情形。
+        // 重注册（ID 不是本次拿的）不动：原有行号仍在使用，回滚反而会造成悬空引用。
+        if (acquired_geometry_id)
+            RollbackMeshDrawParamsRegistration(pool);
+        return false;
+    }
+
+    // 发布点：ID 与 8 段行号在位 + 一号双表两行都写成功，才进入 Active。
+    if (!MarkGeometryActive())
+    {
+        if (acquired_geometry_id)
+            RollbackMeshDrawParamsRegistration(pool);
         return false;
     }
 

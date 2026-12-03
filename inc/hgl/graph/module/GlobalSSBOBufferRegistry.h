@@ -125,6 +125,12 @@ private:
     uint64_t      global_addresses_addr = 0;      ///< 表**第 0 槽**基址；第 n 槽 = 基址 + n*槽步长
     bool initialized = false;
 
+    /// 注册表**实例代**（R4）：构造时取全局单调递增值，`Release()` 时再推进一代。
+    /// 几何体在 `RegisterMeshDrawParams()` 时把它抄进 `Geometry::owner_generation`，
+    /// 退休泵与析构据此判断「手上这些行号还属于当前这个注册表吗」——
+    /// 注册表是设备级共享对象，而 `GraphicsContext` 以裸指针持有它，几何体完全可能活得比它久。
+    uint64_t instance_generation = 0;
+
     /// P4 诊断快照注册 id（DebugBridge 关闭时恒为 0）。设备级全局资源 ⇒ owner_world=0。
     /// Release 时**先注销再释放缓冲**，避免能力表/快照持有悬空 buffer 指针；注册/注销
     /// 均在渲染线程（见 DebugCaptureQueue 生命周期契约）。
@@ -155,6 +161,13 @@ public:
     void Release() override;
 
     bool IsInitialized() const { return initialized; }
+
+    /// 当前注册表实例代。与 `Geometry::GetOwnerGeneration()` 不等 ⇒ 期间发生过 Release()/重建，
+    /// 持有旧代的退休记录必须**停止归还**并报错（见 R4 的 pin 口径）。
+    uint64_t GetInstanceGeneration() const { return instance_generation; }
+
+    /// 取一个进程内单调递增的代值（构造与 Release 共用，永不为 0）。
+    static uint64_t NextInstanceGeneration();
 
     // ---- 退休闸门（R4-pre-b；与其余注册表/资产树同名转发，Close 流程口径统一）----
 

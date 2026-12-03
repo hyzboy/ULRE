@@ -19,6 +19,37 @@ class DeviceBuffer;
 class GlobalSSBOBufferRegistry;
 
 /**
+ * GeometryState —— Geometry 与全局行池之间的**生命周期状态**（批次 R4 ①）。
+ *
+ * 为什么需要它：`~Geometry()` 过去在一条路径里把「MeshDrawParams 行 + 四段 Meshlet 池区间
+ * + 六段 Cluster 池区间 + ID」一次性全部归还，因此**无法表达部分进度**。退休必须
+ * 分步走（每一步都要拿 GPU 完成证据），所以需要一个能回答「现在有没有可退休的资源、
+ * 归还进行到哪一段」的状态。
+ *
+ * 状态只能由下面的显式转换改变，任何写资源字段的路径都必须同步推进状态：
+ *
+ * | 状态 | 含义 | 池资源 |
+ * |------|------|--------|
+ * | `Unpublished` | 尚未注册，或注册中途失败已完整回滚 | 无（不得持有行号） |
+ * | `Active` | `RegisterMeshDrawParams()` 成功返回：ID 已取、八段池区间已就位、**两条一号双表基行都已发布** | 全部持有 |
+ * | `Closing` | 已被 `BeginRetire` 受理，资源仍在工作（退休记录持有） | 全部持有，逐步归还 |
+ * | `Retired` | 退休记录已归还全部资源，可以销毁对象 | 无 |
+ *
+ * 注意 `Unpublished → Retired` 不是合法转换：从未发布的几何体由析构直接释放（无池资源），
+ * 不需要退休记录，也不该被记成「已退休」。
+ */
+enum class GeometryState : uint8_t
+{
+    Unpublished   = 0,
+    Active        = 1,
+    Closing       = 2,
+    Retired       = 3,
+};
+
+/// 状态名（写日志/报告用，永远返回静态字符串）。
+const char *GeometryStateName(GeometryState state);
+
+/**
  * 几何体数据访问接口<br>
  * Geometry的存为是为了屏蔽GeometryData的初始化之类的访问接口，以便于更好的管理和使用
  */
@@ -83,6 +114,14 @@ protected:
 
     uint32_t            geometry_id = 0;
     GlobalSSBOBufferRegistry *mesh_draw_params_pool = nullptr;
+
+    /// 生命周期状态（见 GeometryState 注释）。只由 MarkGeometryActive / BeginGeometryClosing /
+    /// MarkGeometryRetired 改变，读状态不得触碰池（保证「退休后仍可安全查询」）。
+    GeometryState   geometry_state = GeometryState::Unpublished;
+
+    /// 注册时记录的行池**所属注册表代**：用于退休分步泵与析构的防悬空校验（R4-d）。
+    /// 只增不减 ⇒ 与注册表当前代不一致即说明期间发生过 Release()/重建，禁止再按旧偏移归还。
+    uint64_t        owner_generation = 0;
     MeshletGeometryData meshlet_data;
     uint32_t meshlet_descriptor_offset = 0;
     uint32_t meshlet_bounds_offset = 0;
@@ -111,6 +150,13 @@ protected:
                              uint32_t mesh_vertex_base, uint32_t mesh_vertex_count,
                              uint32_t mesh_triangle_base, uint32_t mesh_triangle_count);
     void ReleaseClusterTables(GlobalSSBOBufferRegistry *pool);
+
+    /// 注册失败的统一回滚（R4-a）：把 RegisterMeshDrawParams 本次已拿到的 cluster 表、
+    /// Meshlet 四段和 geometry_id 全部归还，状态回到 Unpublished。
+    /// 只在「本次调用新 acquiring 了 geometry_id」时使用：已发布几何体的重注册失败
+    /// 必须保留原有行号（否则会把一个仍在被实例引用的几何体打成空引用）。
+    /// 闸门关闭期间这些归还调用会转成 pin，行号不会立刻复用（R4-pre-b 语义）。
+    void RollbackMeshDrawParamsRegistration(GlobalSSBOBufferRegistry *pool);
 
 public:
 
@@ -149,6 +195,31 @@ public:
     uint32_t            GetClusterGroupCount() const { return cluster_group_count; }
     uint32_t            GetClusterLeafCount() const { return cluster_leaf_count; }
     const GlobalSSBOBufferRegistry *GetMeshDrawParamsRegistry() const { return mesh_draw_params_pool; }
+
+    // ---- 生命周期状态（R4 ①；全部为纯 CPU 查询/转换，不触碰任何池资源）----
+
+    GeometryState   GetGeometryState() const { return geometry_state; }
+    uint64_t        GetOwnerGeneration() const { return owner_generation; }
+
+    /// 当前状态是否可被 `BeginRetire` 受理（只有 Active 才有可退休的池资源）。
+    bool            CanBeginRetire() const { return GeometryState::Active == geometry_state; }
+
+    /// 是否已进入退休流程（Active 之后的状态）；退休记录与泵用它判断「别重复受理」。
+    bool            IsRetiring() const
+    {
+        return GeometryState::Closing == geometry_state || GeometryState::Retired == geometry_state;
+    }
+
+    /// Unpublished → Active。只在 `RegisterMeshDrawParams()` 的成功出口调用；
+    /// 已是 Active ⇒ 返回 true（重注册刷新内容，状态不变）；其余状态 ⇒ 记账并拒绝。
+    bool            MarkGeometryActive();
+
+    /// Active → Closing。`BeginRetire` 受理时调用；非 Active ⇒ 拒绝（返回 false）。
+    bool            BeginGeometryClosing();
+
+    /// Closing → Retired。退休记录确认全部资源已归还后调用；非 Closing ⇒ 拒绝并报错。
+    bool            MarkGeometryRetired();
+
     void                SetGeometryID(uint32_t id) { geometry_id = id; }
 
     bool                RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevice *dev);
