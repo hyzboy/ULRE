@@ -726,6 +726,9 @@ add_ecs_test(TestExampleMaterialDataBlocks tests/TestExampleMaterialDataBlocks.c
 # TOML GeometryAsset parser schema and diagnostics.
 add_ecs_test(TestGeometryAssetFile tests/TestGeometryAssetFile.cpp)
 
+# GeometryAsset 提交路径的所有权契约（R4-pre-a，无需 GPU）。
+add_ecs_test(TestGeometryAssetOwnership tests/TestGeometryAssetOwnership.cpp)
+
 # TOML PrimitiveAsset parser (geometry + recipe binding).
 add_ecs_test(TestPrimitiveAssetFile tests/TestPrimitiveAssetFile.cpp)
 
@@ -1315,6 +1318,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestGeometryAssetFile
         PROPERTIES LABELS "geometry;asset")
+
+    add_test(
+        NAME TestGeometryAssetOwnership
+        COMMAND TestGeometryAssetOwnership
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestGeometryAssetOwnership
+        PROPERTIES LABELS "ecs;lifecycle;asset")
 
     add_test(
         NAME TestPrimitiveAssetFile

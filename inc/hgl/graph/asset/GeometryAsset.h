@@ -13,6 +13,28 @@ namespace hgl::graph
     class GeometryAssetRegistry;
 
     /**
+     * `CommitAsyncGeometry` 的所有权结论（R4-pre-a）。
+     *
+     * 为什么不能用 `bool`：布尔把两件互不相干的事混成一个 ——「句柄有没有接住这份几何」
+     * 与「这份几何此刻该由谁销毁」。旧实现在迟到提交分支里**自己 delete 又返回 false**，
+     * 调用点（`GeometryStreamingSystem` 两处）按约定再 delete 一次 = **双重释放**；
+     * 而退休已关的分支返回 false 却不 delete，调用点照删不误 = 在设备状态未证明时
+     * 销毁带 GPU 依赖的几何体（pin 模式禁令）。三态把「谁来删」变成显式契约。
+     *
+     * | 结论 | 句柄状态 | 调用方处置 |
+     * |------|----------|-----------|
+     * | `Committed` | 已 `Resident`（或本就 `Resident`，保留先到那份） | **不得** delete |
+     * | `CallerDeletes` | 未提交；退休已开放 ⇒ 此刻删除是安全的 | **必须** delete（仅一次） |
+     * | `RegistryRetains` | 未提交；退休未开放 ⇒ 对象按 O1=`leak_and_report` 保活并记账 | **不得** delete |
+     */
+    enum class GeometryCommit
+    {
+        Committed,
+        CallerDeletes,
+        RegistryRetains,
+    };
+
+    /**
      * 几何资源**统一句柄**（`MetaObject` 派生，与 `TextureAsset` 同构）。
      *
      * 为什么存在：几何体此前有两条互不相干的入口 —— `LoadGeometry` 同步读盘解包，
@@ -65,6 +87,10 @@ namespace hgl::graph
         bool OnLoadPayload() override;                      ///<同步兜底路径(工具/测试)
         void OnUnloadPayload() override;
 
+        /// 同步路径专用：按 `GeometryCommit` 三态处置（`CallerDeletes` ⇒ 本函数负责 delete），
+        /// 返回是否已 `Resident`。别处调用 `CommitAsyncGeometry` 必须自己按三态 delete。
+        bool PublishGeometry(Geometry *geo);
+
     public:
 
         GeometryAsset(GeometryAssetRegistry *reg,VulkanDevice *dev,BufferManager *bm);
@@ -115,8 +141,13 @@ namespace hgl::graph
         /// 撤销「已提交」标记（失败或取消）；`Loading` ⇒ `MetaOnly`
         void ClearAsyncRequest();
 
-        /// 读取完成：句柄转入 `Resident`
-        bool CommitAsyncGeometry(Geometry *geo);
+        /**
+         * @brief 读取完成：句柄转入 `Resident`。
+         *
+         * 返回值同时是**所有权结论**（见 `GeometryCommit`）：调用方只在 `CallerDeletes`
+         * 时 delete，其余两种都必须撒手。空指针按 `CallerDeletes` 返回（delete nullptr 无副作用）。
+         */
+        GeometryCommit CommitAsyncGeometry(Geometry *geo);
 
         /// 读取/创建失败：句柄转入 `LoadFailed`
         void FailAsyncLoad(const char *reason);

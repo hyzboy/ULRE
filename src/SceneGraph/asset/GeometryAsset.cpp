@@ -21,6 +21,14 @@ namespace hgl::graph
     GeometryAsset::~GeometryAsset()
     {
         // 直接 delete 绕过 payload 状态机时也要把几何体带走，否则必然泄漏。
+        // 但退休未开放时，析构 delete 等于用析构赌设备状态（R4-pre-a）：保活 + 记账，
+        // 由关闭报告计入残留（O1 = leak_and_report），与 OnUnloadPayload 同一口径。
+        if(geometry && registry && !registry->IsGPURetireOpen())
+        {
+            registry->NoteRetireRefusal("GeometryAsset::~GeometryAsset");
+            return;
+        }
+
         if(geometry)
         {
             delete geometry;
@@ -70,7 +78,7 @@ namespace hgl::graph
                 return(false);
             }
 
-            return CommitAsyncGeometry(geo);
+            return PublishGeometry(geo);
         }
 
         // 外部文件：同步兜底只给工具/测试用，正常路径是流送系统读盘后提交字节。
@@ -87,7 +95,7 @@ namespace hgl::graph
             return(false);
         }
 
-        return CommitAsyncGeometry(geo);
+        return PublishGeometry(geo);
     }
 
     void GeometryAsset::OnUnloadPayload()
@@ -209,32 +217,32 @@ namespace hgl::graph
             payload_state=PayloadState::MetaOnly;
     }
 
-    bool GeometryAsset::CommitAsyncGeometry(Geometry *geo)
+    GeometryCommit GeometryAsset::CommitAsyncGeometry(Geometry *geo)
     {
         if(!geo)
         {
             FailAsyncLoad("CommitAsyncGeometry 收到空几何体");
-            return(false);
+            return(GeometryCommit::CallerDeletes);
         }
 
         // R2-C：流送线程的迟到提交不得让已退休的句柄复活。
-        // 准入关闭 ⇒ 丢弃后到的几何体（此时设备仍存活，删除是安全的）；
-        // 退休也已关闭 ⇒ 既不提交也不删除，保留对象并记账（不赌设备状态）。
+        // R4-pre-a：处置不变，但「谁负责 delete」改由返回值明说，内部一律不 delete ——
+        // 旧实现在退休已开的分支自己 delete 又返回 false，调用点再 delete = 双重释放。
         if(registry && !registry->AreAdmissionsOpen())
         {
-            if(registry->IsGPURetireOpen())
-            {
-                registry->RefuseAdmission("GeometryAsset::CommitAsyncGeometry(late)");
-                delete geo;
-            }
-            else
-            {
-                registry->NoteRetireRefusal("GeometryAsset::CommitAsyncGeometry(late)");
-            }
-
             async_requested =false;
             async_request_id=0;
-            return(false);
+
+            if(registry->IsGPURetireOpen())
+            {
+                // 设备状态已证明可安全退休 ⇒ 丢弃后到的几何体是安全的，交给调用方删。
+                registry->RefuseAdmission("GeometryAsset::CommitAsyncGeometry(late)");
+                return(GeometryCommit::CallerDeletes);
+            }
+
+            // 退休也已关闭 ⇒ 既不提交也不删除，保留对象并记账（不赌设备状态）。
+            registry->NoteRetireRefusal("GeometryAsset::CommitAsyncGeometry(late)");
+            return(GeometryCommit::RegistryRetains);
         }
 
         if(geometry)
@@ -242,8 +250,18 @@ namespace hgl::graph
             // 同一句柄被提交两次（读盘与同步兜底撞车）：保留先到的那一份，丢弃后到的。
             GLogWarning(u8"[GeometryAsset] 重复提交几何体，忽略后到的（%s）",
                         reinterpret_cast<const char *>(GetResourceId().c_str()));
-            delete geo;
-            return(true);
+
+            if(!registry || registry->IsGPURetireOpen())
+            {
+                delete geo;
+            }
+            else
+            {
+                // 后到的那份同样可能已建好 GPU 资源：退休未开就保活 + 记账（O1）。
+                registry->NoteRetireRefusal("GeometryAsset::CommitAsyncGeometry(duplicate)");
+            }
+
+            return(GeometryCommit::Committed);
         }
 
         geometry        =geo;
@@ -251,7 +269,18 @@ namespace hgl::graph
         async_request_id=0;
         payload_state   =PayloadState::Resident;
 
-        return(true);
+        return(GeometryCommit::Committed);
+    }
+
+    bool GeometryAsset::PublishGeometry(Geometry *geo)
+    {
+        const GeometryCommit commit = CommitAsyncGeometry(geo);
+
+        // 三态里只有 CallerDeletes 要求本函数删除；RegistryRetains 必须撒手（已记账保活）。
+        if(commit == GeometryCommit::CallerDeletes)
+            delete geo;
+
+        return(commit == GeometryCommit::Committed);
     }
 
     void GeometryAsset::FailAsyncLoad(const char *reason)
