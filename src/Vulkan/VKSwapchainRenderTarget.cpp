@@ -5,6 +5,7 @@
 #include<hgl/vk/VKSwapchain.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKSubmissionFaults.h>
 #if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
 #endif
@@ -1161,6 +1162,21 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     present_info.pImageIndices      = &acquired_image;
 
     VkResult result = slot.queue->Present(&present_info);
+
+    /* R3-E 注入点③：present 失败。真实 present 调用**已经发生**（画面已上交、
+     * render_finished 已被等待），这里只改写驱动返回值，用来确定性触发
+     * OUT_OF_DATE 重建分支与 fatal_sync_error 分支，验证 A3：present 失败
+     * 不得回滚更早已 CommitSubmitted 的事务。默认全关时只有一次 relaxed 原子读。 */
+    if (SubmissionFaults::Consume(kSubmissionFaultPresentOutOfDate))
+    {
+        result = VK_ERROR_OUT_OF_DATE_KHR;
+        LogWarning("[WSI] present result injected OUT_OF_DATE (injected-present-out-of-date)");
+    }
+    else if (SubmissionFaults::Consume(kSubmissionFaultPresentFail))
+    {
+        result = VK_ERROR_SURFACE_LOST_KHR;
+        LogError("[WSI] present result injected failure (injected-present-fail)");
+    }
 
     /* R3-D（A3）：present 的成败**不改动事务状态**。队列提交在更早处已成为既成事实，
      * present 失败（含 OUT_OF_DATE）只影响 WSI 记账与重建决策；在这里把

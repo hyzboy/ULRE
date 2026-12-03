@@ -1,5 +1,6 @@
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSemaphore.h>
+#include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKDeviceAttribute.h>
@@ -511,6 +512,26 @@ SubmitResult DeviceQueue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const ui
         tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
         // 槽位复用失败发生在 vkQueueSubmit2 之前 ⇒ 驱动调用确定未发生
         return SubmitResult::NotSubmitted(instance_id,"fence-slot-recycle-failed");
+    }
+
+    // R3-E 注入点②：驱动提交失败 / 结果不可判定。位置在预留与 fence 槽回收之后、
+    // 真实 vkQueueSubmit2 之前 ⇒ 不产生真实 GPU 工作，也不会留下「已在飞却未
+    // MarkFenceSubmitted」的 fence。从事务视角这与「驱动返回错误、可能已部分入队」
+    // 完全一致：调用方必须按 Failed/Unknown 保守处理，绝不当作 NotSubmitted。
+    if(SubmissionFaults::Consume(kSubmissionFaultSubmitDriverFail))
+    {
+        tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
+        LogError("[QUEUE] Submit injected driver failure queue=%p submit=%llu (injected-driver-fail)",
+                 (void*)queue,static_cast<unsigned long long>(submit_serial));
+        return SubmitResult::Failed(instance_id,"injected-driver-fail");
+    }
+
+    if(SubmissionFaults::Consume(kSubmissionFaultSubmitUnknown))
+    {
+        tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
+        LogError("[QUEUE] Submit injected undecidable result queue=%p submit=%llu (injected-unknown)",
+                 (void*)queue,static_cast<unsigned long long>(submit_serial));
+        return SubmitResult::Unknown(instance_id,"injected-unknown");
     }
 
     // C4-A：token 只在本次调用成功的瞬间由 CommitSubmission 写入；

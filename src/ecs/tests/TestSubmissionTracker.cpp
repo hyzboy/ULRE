@@ -7,9 +7,12 @@
 // 后端由 FakeProbe 注入；真实 Fence 后端在步骤 B 接入 DeviceQueue。
 
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKDeviceClose.h>
 #include<hgl/graph/core/AssetAdmissionGate.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<hgl/type/String.h>
 #include<hgl/thread/Thread.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/time/Time.h>
@@ -2559,10 +2562,176 @@ static int ScenarioContributorCloseContract()
     return 0;
 }
 
+/* ── 场景 26：R3-E 故障注入 seam（注入点①：预留失败）─────────────────────
+ *
+ * 走的是**生产函数** SubmissionTracker::ReserveSubmission 内部的注入分支，
+ * 不是台架自造的失败：Hits() 必须非零才算真的走到了该分支（§7）。
+ */
+
+static int ScenarioFaultInjection()
+{
+    /* 470：名字解析 —— 拼写错误绝不静默降级成「无故障」 */
+    {
+        uint32_t bit=0;
+        if(!Check(SubmissionFaults::ParseFaultName("reserve-oom",bit)
+                  && bit==kSubmissionFaultReserveOOM,"reserve-oom 必须可解析"))
+            return 470;
+        if(!Check(SubmissionFaults::ParseFaultName("none",bit)&&bit==0u,"none 合法且贡献 0"))
+            return 470;
+        if(!Check(!SubmissionFaults::ParseFaultName("no-such-fault",bit)&&bit==0u,
+                  "未知名字必须拒绝且归零"))
+            return 470;
+
+        uint32_t mask=0xFFFFFFFFu;
+        if(!Check(SubmissionFaults::ParseFaultList("reserve-oom,ring-full|submit-fail reset-fail",mask)
+                  && mask==(kSubmissionFaultReserveOOM|kSubmissionFaultRingFull
+                            |kSubmissionFaultSubmitDriverFail|kSubmissionFaultResetFail),
+                  "混合分隔符的名字列表必须全部生效"))
+            return 470;
+        if(!Check(!SubmissionFaults::ParseFaultList("reserve-oom,typo",mask)&&mask==0u,
+                  "任一非法名 ⇒ 整个列表拒绝且掩码归零"))
+            return 470;
+        if(!Check(SubmissionFaults::ParseFaultList("",mask)&&mask==0u,"空列表 ⇒ 掩码 0"))
+            return 470;
+    }
+
+    /* 471：注入点①（ReserveOOM）—— 不推进序号、不占槽、不产生 token */
+    {
+        SubmissionFaults::Clear();
+
+        SubmissionTracker tracker(kDevGen);
+        FakeProbe probe;
+        probe.mode=FakeProbe::Mode::AllComplete;
+        tracker.SetProbe(&probe);
+        tracker.RegisterRing(31,MakeQueue(1),2);
+
+        const uint64_t reserved_before=tracker.GetTotalReservations();
+        const uint64_t rejected_before=tracker.GetRejectedReservations();
+
+        SubmissionFaults::Arm(kSubmissionFaultReserveOOM,1);
+
+        GpuSubmissionToken token;
+        if(!Check(!SubmitOnce(tracker,31,&token),"武装后预留必须失败"))
+            return 471;
+        if(!Check(!token.IsValid(),"预留失败不得交出 token"))
+            return 471;
+        if(!Check(SubmissionFaults::Hits(kSubmissionFaultReserveOOM)==1u,
+                  "命中计数必须为 1（否则根本没走到生产注入分支）"))
+            return 471;
+        if(!Check(tracker.GetSubmitCount(31)==0,"预留失败不得推进 submit_count"))
+            return 471;
+        // total_reservations 统计的是**尝试**次数（R1 既有语义，健康判定前自增），
+        // 真正的不变量是「不推进序号 / 不占槽 / 不产生 token」，由 submit_count 与
+        // 恢复后首个序号==1 共同证明。
+        if(!Check(tracker.GetTotalReservations()==reserved_before+1,"拒绝的尝试仍须被记账"))
+            return 471;
+        if(!Check(tracker.GetOutstandingLeaseCount()==0&&tracker.GetRecordCount()==0,
+                  "预留失败不得留下记录或租约"))
+            return 471;
+        if(!Check(tracker.GetRejectedReservations()==rejected_before+1,"拒绝必须被记账"))
+            return 471;
+
+        // shots 耗尽 ⇒ 同一环立刻恢复健康，且序号从 1 开始（无空洞）
+        if(!Check(SubmitOnce(tracker,31,&token)&&token.IsValid(),"次数耗尽后必须恢复"))
+            return 471;
+        if(!Check(token.submit_serial==1ull,"恢复后的首个序号仍是 1（注入不留空洞）"))
+            return 471;
+
+        SubmissionFaults::Clear();
+    }
+
+    /* 472：注入点①（RingFull）—— 与 OOM 同一保守语义，但独立计数 */
+    {
+        SubmissionFaults::Clear();
+
+        SubmissionTracker tracker(kDevGen);
+        FakeProbe probe;
+        tracker.SetProbe(&probe);
+        tracker.RegisterRing(32,MakeQueue(1),2);
+
+        SubmissionFaults::Arm(kSubmissionFaultRingFull,1);
+
+        GpuSubmissionToken token;
+        if(!Check(!SubmitOnce(tracker,32,&token),"环满注入必须拒绝预留"))
+            return 472;
+        if(!Check(SubmissionFaults::Hits(kSubmissionFaultRingFull)==1u,"环满分支必须真命中"))
+            return 472;
+        if(!Check(SubmissionFaults::Hits(kSubmissionFaultReserveOOM)==0u,"两个位不得互相串味"))
+            return 472;
+        if(!Check(tracker.GetSubmitCount(32)==0&&tracker.GetOutstandingLeaseCount()==0,
+                  "拒绝后不得留下记录或租约"))
+            return 472;
+
+        SubmissionFaults::Clear();
+    }
+
+    /* 473-474：shots 语义 —— 有限次精确耗尽；0 ⇒ 不限次数 */
+    {
+        SubmissionFaults::Clear();
+
+        SubmissionTracker tracker(kDevGen);
+        FakeProbe probe;
+        tracker.SetProbe(&probe);
+        tracker.RegisterRing(33,MakeQueue(1),4);
+
+        SubmissionFaults::Arm(kSubmissionFaultReserveOOM,2);
+
+        GpuSubmissionToken token;
+        for(int i=0;i<2;++i)
+            if(!Check(!SubmitOnce(tracker,33,&token),"前两次必须都被注入拒绝"))
+                return 473;
+        if(!Check(SubmitOnce(tracker,33,&token),"第三次必须恢复"))
+            return 473;
+        if(!Check(SubmissionFaults::Hits(kSubmissionFaultReserveOOM)==2u,"命中恰好 2 次"))
+            return 473;
+
+        SubmissionFaults::Arm(kSubmissionFaultReserveOOM,0);   // 不限次数
+        for(int i=0;i<3;++i)
+            if(!Check(!SubmitOnce(tracker,33,&token),"不限次数时每次都拒绝"))
+                return 474;
+        if(!Check(SubmissionFaults::Hits(kSubmissionFaultReserveOOM)==3u,"重新 Arm 会清零命中"))
+            return 474;
+
+        SubmissionFaults::Clear();
+        if(!Check(SubmissionFaults::Mask()==0u&&SubmissionFaults::TotalHits()==0u,
+                  "Clear 必须同时清掩码与命中"))
+            return 474;
+        if(!Check(SubmitOnce(tracker,33,&token)&&token.submit_serial==2ull,
+                  "Clear 后恢复健康且序号连续"))
+            return 474;
+    }
+
+    /* 475：Consume/Hits 只接受单个已知位 */
+    {
+        SubmissionFaults::Clear();
+        SubmissionFaults::Arm(kSubmissionFaultReserveOOM|kSubmissionFaultRingFull,1);
+
+        if(!Check(SubmissionFaults::Mask()==(kSubmissionFaultReserveOOM|kSubmissionFaultRingFull),
+                  "Mask 必须回读武装位"))
+            return 475;
+        if(!Check(!SubmissionFaults::Consume(kSubmissionFaultReserveOOM|kSubmissionFaultRingFull),
+                  "多位一起 Consume 必须拒绝"))
+            return 475;
+        if(!Check(SubmissionFaults::Hits(kSubmissionFaultReserveOOM|kSubmissionFaultRingFull)==0u,
+                  "非单位 Hits 必须为 0"))
+            return 475;
+        if(!Check(!SubmissionFaults::Consume(0u)&&!SubmissionFaults::Consume(1u<<20),
+                  "0 与未知位都不得命中"))
+            return 475;
+
+        SubmissionFaults::Clear();
+    }
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
 {
+    // 独立台架：自行初始化日志，否则断言失败信息无处可见（与 TestFrameSubmission 同约定）。
+    hgl::logger::InitLogger(OS_TEXT("TestSubmissionTracker"));
+
     struct { const char *name; int (*fn)(); } cases[] =
     {
         { "register",              ScenarioRegister },
@@ -2590,6 +2759,7 @@ int main()
         { "retire_verdict_rules",  ScenarioRetireVerdictRules },
         { "admission_gate",        ScenarioAdmissionGate },
         { "contributor_close",     ScenarioContributorCloseContract },
+        { "fault_injection",       ScenarioFaultInjection },
     };
 
     for(auto &c:cases)

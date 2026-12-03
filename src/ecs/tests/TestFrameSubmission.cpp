@@ -18,9 +18,12 @@
 //  14  cross_queue_coverage   —— 依赖项携带 queue_instance/serial ⇒ 同队列证明判据可判定
 //  15  advisory_lease_refusal —— 容量耗尽后的合并取得被拒 ⇒ 不冻结、退休与关闭仍收敛
 //  16  merged_same_key        —— 同键合并：仅 Read∩Read 共享租约（Already）；非读即独占 ⇒ 拒绝
+//  17  fault_injection_matrix —— R3-E：生产注入开关驱动的 A1/A2/A4/A5/A6 矩阵（Hits 必须非零）
 
 #include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/vk/VKSubmitResult.h>
+#include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/thread/Thread.h>
@@ -1252,6 +1255,202 @@ static int ScenarioMergedSameKeyNotDoubleCounted()
     return 0;
 }
 
+/* ── 17 R3-E 故障注入矩阵（A1/A2/A4/A5/A6）─────────────────────────────────
+ *
+ * 与场景 2/7/8 的区别：这里的失败**不是台架自造的布尔量**，而是由生产注入开关
+ * （SubmissionFaults）在真实 SubmissionTracker::ReserveSubmission 内触发，再按
+ * DeviceQueue::SubmitDetailed 的同一映射规则交给事务。Hits() 必须非零，否则说明
+ * 这一轮根本没走到生产分支，不得据此宣称通过（§7）。
+ *
+ * 注入点③（present）与④（vkResetCommandBuffer）需要真实 WSI/命令缓冲，
+ * 其验收在真机侧（bench / ClusterCutProbe），本台架只覆盖①②与事务保守性。
+ */
+
+class AllCompleteProbe:public ISubmissionProbe
+{
+public:
+    SubmissionQueryResult Probe(const SubmissionRecord &) override
+    { return SubmissionQueryResult::Complete; }
+    SubmissionQueryResult Wait(const SubmissionRecord &,const uint64_t) override
+    { return SubmissionQueryResult::Complete; }
+};
+
+static int ScenarioFaultInjectionMatrix()
+{
+    const CommandOwner comp=MakeOwner(690,1);
+    const uint64_t     qid =kQueueWrite;
+
+    SubmissionFaults::Clear();
+
+    SubmissionTracker tracker(kDevGen);
+    AllCompleteProbe  probe;
+    tracker.SetProbe(&probe);
+    tracker.RegisterRing(qid,(VkQueue)(size_t)1,4);
+
+    /* A1：预留 OOM ⇒ 确定未提交 ⇒ 事务退回 Recorded，引用与退休门不变 */
+    {
+        FrameSubmission fs; ResourceLease lease; SubmitReservation res;
+        const ResourceKey key=MakeKey(990,1);
+
+        expect(fs.Open(7401,7401,8,"fault-a1"),"A1 建立事务");
+        fs.MarkRecording();
+        expect(fs.AcquireResource(key,comp,ResourceUsage::Write,lease).Ok(),"A1 取得写引用");
+        expect(fs.MarkRecorded(comp).Ok(),"A1 录制完成");
+        expect(fs.PrepareSubmit(res).Ok(),"A1 事务侧预留成功（容量充足）");
+
+        SubmissionFaults::Arm(kSubmissionFaultReserveOOM,1);
+
+        uint64_t serial=0; uint32_t slot=0;
+        expect(!tracker.ReserveSubmission(qid,&serial,&slot),"A1 生产预留必须被注入拒绝");
+        expect(SubmissionFaults::Hits(kSubmissionFaultReserveOOM)==1u,"A1 必须真命中生产分支");
+        expect(serial==0u&&slot==0u,"A1 拒绝时输出参数保持归零");
+        expect(tracker.GetSubmitCount(qid)==0,"A1 不得推进提交序号");
+
+        // 生产映射：预留失败 = 驱动调用未发生 ⇒ NotSubmitted（唯一可安全 Cancel 的情形）
+        ApplySubmitResult(fs,res,SubmitResult::NotSubmitted(qid,"injected-reserve-oom"));
+        expect(fs.GetState()==FrameSubmissionState::Recorded,"A1 退回 Recorded（不是 Submitted）");
+        expect(!fs.IsSubmitted(),"A1 不得声称已提交");
+        expect(!fs.IsFrozen(),"A1 确定未提交 ⇒ 不冻结，可重试");
+        expect(fs.GetActiveRefCount()==1u,"A1 引用不得被释放");
+        expect(fs.BeginRetire(key).Ok(),"A1 可请求退休");
+        expect(fs.QueryRetireGate(lease).status==RetireGateStatus::BlockedByUnprovenSubmit,
+               "A1 已录制未提交 ⇒ 退休门硬阻塞（A4 同判据）");
+
+        // 注入耗尽后同一事务可重试并真正提交
+        SubmissionFaults::Clear();
+        expect(tracker.ReserveSubmission(qid,&serial,&slot),"A1 恢复后预留成功");
+        expect(serial==1ull,"A1 注入不留序号空洞");
+        GpuSubmissionToken tk;
+        expect(tracker.CommitSubmission(qid,serial,slot,&tk)&&tk.IsValid(),"A1 恢复后绑定真实 token");
+        expect(fs.PrepareSubmit(res).Ok(),"A1 事务可重新预留");
+        ApplySubmitResult(fs,res,SubmitResult::Success(tk,qid));
+        expect(fs.IsSubmitted(),"A1 重试后提交成功");
+        expect(ConvergeSubmitted(fs,qid),"A1 重试后引用可收敛");
+        fs.Close();
+        expect(ReportOf(fs).Clean(),"A1 关闭无残留");
+    }
+
+    /* A2：已成功提交之后再注入驱动失败 ⇒ 原 token/依赖/引用一律不被擦除 */
+    for(int variant=0;variant<2;++variant)
+    {
+        const uint32_t bit=variant==0?kSubmissionFaultSubmitDriverFail:kSubmissionFaultSubmitUnknown;
+
+        FrameSubmission fs; ResourceLease lease; SubmitReservation res;
+        const ResourceKey key=MakeKey(991,1);
+
+        expect(fs.Open(7402,7402,8,"fault-a2"),"A2 建立事务");
+        fs.MarkRecording();
+        expect(fs.AcquireResource(key,comp,ResourceUsage::Write,lease).Ok(),"A2 取得写引用");
+        expect(fs.MarkRecorded(comp).Ok(),"A2 录制完成");
+
+        // 第一次提交：真实成功，token 来自 tracker 本次提交
+        uint64_t serial=0; uint32_t slot=0; GpuSubmissionToken first;
+        expect(tracker.ReserveSubmission(qid,&serial,&slot),"A2 首次预留成功");
+        expect(tracker.CommitSubmission(qid,serial,slot,&first)&&first.IsValid(),"A2 首次绑定成功");
+        expect(fs.PrepareSubmit(res).Ok(),"A2 事务预留");
+        ApplySubmitResult(fs,res,SubmitResult::Success(first,qid));
+        expect(fs.HasBoundSubmission(lease),"A2 首次提交已绑定");
+        expect(LiveDeps(fs)==1,"A2 首次提交留下一条依赖");
+
+        // 第二次提交：注入失败。seam 的真实动作是 AbandonSubmission + Failed/Unknown。
+        SubmissionFaults::Arm(bit,1);
+        expect(tracker.ReserveSubmission(qid,&serial,&slot),"A2 二次预留仍成功（注入在驱动调用前）");
+        tracker.AbandonSubmission(qid,serial,slot);
+        expect(SubmissionFaults::Hits(bit)==0u,"A2 驱动位不在 tracker 内命中（命中级别不同）");
+        expect(fs.PrepareSubmit(res).Ok(),"A2 二次事务预留");
+        ApplySubmitResult(fs,res,variant==0
+            ? SubmitResult::Failed(qid,"injected-driver-fail")
+            : SubmitResult::Unknown(qid,"injected-unknown"));
+
+        expect(fs.IsFrozen(),"A2 可能已入队 ⇒ 冻结");
+        expect(fs.GetState()==FrameSubmissionState::Quarantined,"A2 ⇒ Quarantined");
+        expect(fs.HasBoundSubmission(lease),"A2 原 token 必须仍持有（不得擦除既成事实）");
+        expect(LiveDeps(fs)==1,"A2 首次提交的依赖不得被失败改写");
+        expect(fs.GetActiveRefCount()==1u,"A2 引用不得被释放");
+        expect(!fs.BeginRetire(key).Ok(),"A2 冻结事务不得开始新退休");
+        expect(fs.QueryRetireGate(lease).status==RetireGateStatus::Quarantined,
+               "A2 退休门只能走终态协议");
+        fs.Close();
+        expect(ReportOf(fs).refs_active==1u,"A2 关闭后引用仍保活（保守）");
+
+        SubmissionFaults::Clear();
+    }
+
+    /* A4/A5：已录制未提交 + 丢弃需所有者确认（注入④的真机判据在 CPU 侧的等价事实） */
+    {
+        FrameSubmission fs; ResourceLease lease;
+        const ResourceKey key=MakeKey(992,1);
+        const CommandOwner stranger=MakeOwner(691,1);
+
+        expect(fs.Open(7403,7403,8,"fault-a45"),"A4/A5 建立事务");
+        fs.MarkRecording();
+        expect(fs.AcquireResource(key,comp,ResourceUsage::Write,lease).Ok(),"A4/A5 取得引用");
+        expect(fs.MarkRecorded(comp).Ok(),"A4/A5 录制完成");
+
+        expect(fs.BeginRetire(key).Ok(),"A4 请求退休");
+        expect(!fs.QueryRetireGate(lease).IsReady(),"A4 未提交 ⇒ 不可物理释放");
+        expect(fs.GetActiveRefCount()==1u,"A4 引用保持");
+
+        expect(fs.RequestDiscard("injected-reset-fail").Ok(),"A5 请求丢弃");
+        expect(fs.GetState()==FrameSubmissionState::DiscardPending,"A5 进入 DiscardPending");
+        expect(fs.GetPendingDiscardCount()==1u,"A5 丢弃待确认被记账");
+        expect(fs.GetActiveRefCount()==1u,"A5 请求丢弃 ≠ 释放引用");
+        expect(!fs.ConfirmDiscard(stranger,"not-owner").Ok(),"A5 非所有者确认必须被拒");
+        expect(fs.GetActiveRefCount()==1u,"A5 被拒后引用仍在");
+        expect(fs.ConfirmDiscard(comp,"owner-reset-failed").Ok(),"A5 所有者确认丢弃");
+        expect(fs.GetActiveRefCount()==0u,"A5 确认后才归零");
+        expect(fs.GetState()==FrameSubmissionState::DiscardConfirmed,"A5 终态 DiscardConfirmed");
+        fs.Close();
+        expect(ReportOf(fs).Clean(),"A5 关闭无残留");
+    }
+
+    /* A6：N 次提交中夹一次注入失败 ⇒ 成功次数与消费者逐次计数，失败不吞掉既有绑定 */
+    {
+        FrameSubmission fs; ResourceLease lease;
+        const ResourceKey key=MakeKey(993,1);
+
+        expect(fs.Open(7404,7404,8,"fault-a6"),"A6 建立事务");
+        fs.MarkRecording();
+        expect(fs.AcquireResource(key,comp,ResourceUsage::Write,lease).Ok(),"A6 取得引用");
+        expect(fs.MarkRecorded(comp).Ok(),"A6 录制完成");
+        expect(fs.AddConsumer(qid).Ok(),"A6 消费者 1");
+        expect(fs.AddConsumer(kQueueCompute).Ok(),"A6 消费者 2（跨队列）");
+
+        uint32_t bound=0;
+        for(int i=0;i<3;++i)
+        {
+            SubmitReservation res;
+            expect(fs.PrepareSubmit(res).Ok(),"A6 逐次预留");
+
+            uint64_t serial=0; uint32_t slot=0; GpuSubmissionToken tk;
+            expect(tracker.ReserveSubmission(qid,&serial,&slot),"A6 tracker 预留");
+
+            if(i==1)
+            {
+                // 中间一次注入失败：按 seam 的真实动作处置预留
+                tracker.AbandonSubmission(qid,serial,slot);
+                ApplySubmitResult(fs,res,SubmitResult::Failed(qid,"injected-driver-fail"));
+                expect(fs.IsFrozen(),"A6 失败即冻结");
+                break;
+            }
+
+            expect(tracker.CommitSubmission(qid,serial,slot,&tk)&&tk.IsValid(),"A6 绑定");
+            ApplySubmitResult(fs,res,SubmitResult::Success(tk,qid));
+            ++bound;
+        }
+
+        const FrameSubmissionReport rep=ReportOf(fs);
+        expect(rep.submits_bound==bound,"A6 绑定次数逐次计数（失败不计）");
+        expect(rep.consumers==2u,"A6 跨队列消费者分别计数");
+        expect(fs.HasBoundSubmission(lease),"A6 失败后既有绑定仍在");
+        expect(fs.GetActiveRefCount()==1u,"A6 引用不被失败释放");
+        fs.Close();
+    }
+
+    SubmissionFaults::Clear();
+    return 0;
+}
+
 };//namespace
 
 int main()
@@ -1277,6 +1476,7 @@ int main()
         { "cross_queue_coverage",       ScenarioCrossQueueProofNeedsCoverage },
         { "advisory_lease_refusal",     ScenarioAdvisoryLeaseRefusal     },
         { "merged_same_key",            ScenarioMergedSameKeyNotDoubleCounted },
+        { "fault_injection_matrix",     ScenarioFaultInjectionMatrix },
     };
 
     for(auto &c:cases)

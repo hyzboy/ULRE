@@ -8,6 +8,7 @@
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKPhysicalDevice.h>
 #include <hgl/vk/VKQueue.h>
+#include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/vk/buffer/IGPUBuffer.h>
 #include <hgl/vk/pipeline/VKComputePipeline.h>
@@ -380,6 +381,14 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
     }
     if (!pending_run_.queue->WaitLastSubmitFence(true, timeout_ns))
         return false;
+    // R3-E 注入点④：重置失败 ⇒ 已录制未提交的缓冲不得释放/不得退回可用态。
+    // 注入时跳过真实 vkResetCommandBuffer（避免把缓冲置于不确定状态），
+    // 直接报告失败并保持 pending_run_ 原样 —— 保守即正确。
+    if (graph::SubmissionFaults::Consume(graph::kSubmissionFaultResetFail))
+    {
+        GLogError(u8"[ClusterWorkItemGen] 自有提交完成后命令缓冲重置失败（injected-reset-fail）");
+        return false;
+    }
     if (vkResetCommandBuffer(pending_run_.cmd, 0) != VK_SUCCESS)
     {
         GLogError(u8"[ClusterWorkItemGen] 自有提交完成后命令缓冲重置失败");
@@ -681,6 +690,13 @@ bool ClusterWorkItemGen::StreamCancel(uint32_t slot)
         return false;
     }
     StreamSlot &s = streams_[slot];
+    // R3-E 注入点④：Recording（已录制未提交）状态下重置失败 ⇒ 必须留在 Recording，
+    // 不得清空 recorded_cmd、不得退回 Prepared（A4/A5）。
+    if (graph::SubmissionFaults::Consume(graph::kSubmissionFaultResetFail))
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 命令缓冲重置失败（injected-reset-fail）", slot);
+        return false;
+    }
     if (vkResetCommandBuffer(s.recorded_cmd, 0) != VK_SUCCESS)
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 命令缓冲重置失败", slot);
@@ -701,6 +717,12 @@ bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, graph::DeviceQueue &queu
     StreamSlot &s = streams_[slot];
     if (!queue.IsSubmissionComplete(s.token))
         return false;
+    // R3-E 注入点④：完成后重置失败 ⇒ token 不得清空、状态不得进入 Complete。
+    if (graph::SubmissionFaults::Consume(graph::kSubmissionFaultResetFail))
+    {
+        GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 完成后命令缓冲重置失败（injected-reset-fail）", slot);
+        return false;
+    }
     if (vkResetCommandBuffer(s.recorded_cmd, 0) != VK_SUCCESS)
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 完成后命令缓冲重置失败", slot);

@@ -1,4 +1,5 @@
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKFence.h>
 
 namespace hgl::graph{
@@ -218,6 +219,8 @@ SubmissionTracker::SubmissionTracker(const uint64_t device_generation_,const uin
     ,untracked_queue_ops(0)
     ,wrap_reported(false)
 {
+    // R3-E：故障注入开关的唯一生产入口（默认全关；env 缺失时不动掩码）。
+    SubmissionFaults::InitFromEnvironment();
 }
 
 SubmissionTracker::~SubmissionTracker()
@@ -479,6 +482,23 @@ bool SubmissionTracker::ReserveSubmission(uint64_t ring_id,uint64_t *out_serial,
         ++rejected_reservations;
         LogError(u8"提交环 %llu 存在未绑定的预留（serial=%llu），拒绝新提交",
                  (unsigned long long)ring_id,(unsigned long long)ring->reserved_serial);
+        return false;
+    }
+
+    // R3-E 注入点①：预留失败（记录分配失败 / 环满）。位于健康环判定之后、
+    // 任何记录构造之前 ⇒ 不推进序号、不占 fence 槽、不产生 token，输出保持归零。
+    // 默认 mask=0 时这里只有一次 relaxed 原子读。
+    if(SubmissionFaults::Consume(kSubmissionFaultReserveOOM))
+    {
+        ++rejected_reservations;
+        LogError(u8"提交环 %llu 预留被注入拒绝（injected-reserve-oom）",(unsigned long long)ring_id);
+        return false;
+    }
+
+    if(SubmissionFaults::Consume(kSubmissionFaultRingFull))
+    {
+        ++rejected_reservations;
+        LogWarning(u8"提交环 %llu 预留被注入拒绝（injected-ring-full）",(unsigned long long)ring_id);
         return false;
     }
 

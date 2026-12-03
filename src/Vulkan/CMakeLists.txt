@@ -228,12 +228,14 @@ SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 ${VK_INCLUDE_PATH}/VKSubmitResult.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionTracker.h
                                 ${VK_INCLUDE_PATH}/VKFrameSubmission.h
+                                ${VK_INCLUDE_PATH}/VKSubmissionFaults.h
                                 ${VK_INCLUDE_PATH}/VKDeviceClose.h
                                 VKSemaphore.cpp
                                 VKFence.cpp
                                 VKQueue.cpp
                                 VKSubmissionTracker.cpp
                                 VKFrameSubmission.cpp
+                                VKSubmissionFaults.cpp
                                 VKDeviceClose.cpp)
 
 SOURCE_GROUP("Synchronization" FILES ${VK_SYNC_FILES})
