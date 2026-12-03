@@ -13,6 +13,7 @@
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKSyncTrace.h>   // SyncSubmitStatus：R3 队列提交结果的结构化状态
+#include<hgl/vk/VKSubmitResult.h> // SubmitResult：R3-B 结构化提交结果（含 token/reason/identity）
 #include<hgl/vk/VKSubmissionToken.h> // C4-A：不可变 queue-submit 凭据
 //#include<iostream>
 
@@ -115,6 +116,27 @@ public: // Command Buffer
     virtual bool                Submit              (const SemaphoreSubmit *extra_waits,uint32_t extra_wait_count)=0;
 
     virtual bool                Submit              (){return Submit(nullptr,0);}
+
+    /**
+    * R3-B：结构化提交入口（契约 §4.1）。
+    *
+    * 返回队列提交的真实结果，并区分「驱动调用确定未发生 / 可能已发生但失败 /
+    * 不可判定 / 成功」。默认实现是**适配层**：沿用子类 `Submit()` 的真实返回值 +
+    * 本次 Submit 期间由 `BeginQueueSubmit/PublishQueueSubmission/ClearQueueSubmission`
+    * 发布的状态与 token（同一次调用的证据，不是事后重新组装）。
+    * 尚未接线的实现保持旧语义；已接线的实现（R3-C/R3-D）覆写本函数给出带
+    * `reason` 的确定性结果。
+    */
+    virtual SubmitResult        SubmitDetailed      (const SemaphoreSubmit *extra_waits,uint32_t extra_wait_count)
+    {
+        const bool ok = Submit(extra_waits,extra_wait_count);
+        const GpuSubmissionToken &submission = GetLastQueueSubmission();
+
+        return SubmitResult::FromLegacy(ok,queue_submit_status,submission,
+                                        submission.queue_instance,"legacy-submit-adapter");
+    }
+
+    SubmitResult                SubmitDetailed      (){return SubmitDetailed(nullptr,0);}
 
     /// R3：最近一次 Submit 的**队列提交**真实结果（与 present / 交换链重建分离）。
     /// bool 返回值保持"综合帧结果"的历史语义；需要区分队列/present 成败的调用方

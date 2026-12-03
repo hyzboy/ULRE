@@ -225,6 +225,7 @@ SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 ${VK_INCLUDE_PATH}/VKFence.h
                                 ${VK_INCLUDE_PATH}/VKQueue.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionToken.h
+                                ${VK_INCLUDE_PATH}/VKSubmitResult.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionTracker.h
                                 ${VK_INCLUDE_PATH}/VKFrameSubmission.h
                                 ${VK_INCLUDE_PATH}/VKDeviceClose.h

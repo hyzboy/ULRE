@@ -327,15 +327,10 @@ uint32_t DeviceQueue::GetFenceCount() const
     return (ring_registered && tracker!=nullptr)?tracker->GetFenceCount(instance_id):fence_count;
 }
 
-bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
-                         const SemaphoreSubmit *waits,const uint32_t wait_count,
-                         const SemaphoreSubmit *signals,const uint32_t signal_count,
-                         GpuSubmissionToken *out_token)
+SubmitResult DeviceQueue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
+                                         const SemaphoreSubmit *waits,const uint32_t wait_count,
+                                         const SemaphoreSubmit *signals,const uint32_t signal_count)
 {
-    // C4-A：失败路径绝不能留下上一次的 token。
-    if (out_token)
-        out_token->Reset();
-
     const bool sync_trace_enabled=ULRE_DEBUG_ON(VkSync);
 
     if(device_lost)
@@ -346,7 +341,8 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
             LogError("[QUEUE] Submit blocked after VK_ERROR_DEVICE_LOST queue=%p submit=%llu",
                      (void*)queue,static_cast<unsigned long long>(GetSubmitCount()+1));
         }
-        return false;
+        // device lost 后驱动调用被前置拦截 ⇒ 确定性「未提交」
+        return SubmitResult::NotSubmitted(instance_id,"device-lost");
     }
 
     if(!cmd_buf||cb_count==0||!queue||!device
@@ -354,7 +350,7 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
     {
         LogError("[QUEUE] Submit rejected invalid arguments queue=%p cmd_count=%u wait_count=%u signal_count=%u fence_count=%u",
                  (void*)queue,cb_count,wait_count,signal_count,fence_count);
-        return(false);
+        return SubmitResult::NotSubmitted(instance_id,"invalid-arguments");
     }
 
     // R1-1 三段式（预留 → 驱动提交 → 绑定/中止）：预留失败必须在触碰驱动之前返回，
@@ -363,7 +359,7 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
     {
         LogError("[QUEUE] Submit rejected: submission ring not registered queue=%p fence_count=%u",
                  (void*)queue,fence_count);
-        return false;
+        return SubmitResult::NotSubmitted(instance_id,"ring-unregistered");
     }
 
     uint64_t submit_serial=0;
@@ -375,7 +371,8 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
                  "fence_count=%u submit=%llu",
                  (void*)queue,fence_count,
                  static_cast<unsigned long long>(tracker->GetSubmitCount(instance_id)+1));
-        return false;
+        // 预留失败：驱动调用未发生，也没占用 fence 槽 ⇒ 确定性「未提交」
+        return SubmitResult::NotSubmitted(instance_id,"ring-unavailable");
     }
 
     for(uint32_t i=0;i<cb_count;i++)
@@ -385,7 +382,7 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
             LogError("[QUEUE] Submit rejected null command buffer index=%u/%u queue=%p",
                      i,cb_count,(void*)queue);
             tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
-            return false;
+            return SubmitResult::NotSubmitted(instance_id,"null-command-buffer");
         }
     }
 
@@ -475,7 +472,7 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         LogError("[FENCE] Submit has invalid fence slot=%u fence_count=%u queue=%p",
                  fence_slot,fence_count,(void*)queue);
         tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
-        return false;
+        return SubmitResult::NotSubmitted(instance_id,"invalid-fence-slot");
     }
 
     VkFence fence=*fence_object;
@@ -484,7 +481,7 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         LogError("[FENCE] Submit has null fence handle slot=%u queue=%p",
                  fence_slot,(void*)queue);
         tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
-        return false;
+        return SubmitResult::NotSubmitted(instance_id,"null-fence-handle");
     }
 
     // 槽位复用：整段「取状态 → 有限等待 → Reset → 清 queue_submitted」由 tracker 在该环的
@@ -512,8 +509,15 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         }
 
         tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
-        return false;
+        // 槽位复用失败发生在 vkQueueSubmit2 之前 ⇒ 驱动调用确定未发生
+        return SubmitResult::NotSubmitted(instance_id,"fence-slot-recycle-failed");
     }
+
+    // C4-A：token 只在本次调用成功的瞬间由 CommitSubmission 写入；
+    // 失败路径绝不能把上一次的 token 交出去。
+    GpuSubmissionToken new_token;
+    new_token.Reset();
+    bool binding_failed=false;
 
     VkResult result;
     {
@@ -533,15 +537,16 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         tracker->MarkFenceSubmitted(instance_id,fence_slot);
 
         // 提交已成功 ⇒ 绑定必须成功（不分配内存、环已预留）。失败只可能是内部一致性
-        // 缺陷：此时保留驱动侧提交（不可撤回），记录为错误并让 token 失效。
-        if(!tracker->CommitSubmission(instance_id,submit_serial,fence_slot,out_token))
+        // 缺陷：此时驱动侧提交已发生（不可撤回、不可当作未提交），token 又无法证明，
+        // 因此判 Unknown，让上层按「未知提交」冻结事务，绝不判为 Submitted/NotSubmitted。
+        if(!tracker->CommitSubmission(instance_id,submit_serial,fence_slot,&new_token))
         {
             device_lost=true;
             LogError("[QUEUE] CommitSubmission FAILED after successful vkQueueSubmit2 queue=%p "
                      "slot=%u submit=%llu",
                      (void*)queue,fence_slot,static_cast<unsigned long long>(submit_serial));
-            if(out_token)
-                out_token->Reset();
+            new_token.Reset();
+            binding_failed=true;
         }
     }
     else
@@ -600,7 +605,57 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
         }
     }
 
-    return(result==VK_SUCCESS);
+    if(result==VK_SUCCESS)
+    {
+        if(binding_failed)
+        {
+            // 驱动已接受提交，但跟踪器绑定失败 ⇒ 不可判定（绝非"未提交"）
+            return SubmitResult::Unknown(instance_id,"commit-binding-failed");
+        }
+        return SubmitResult::Success(new_token,instance_id);
+    }
+
+    // 驱动调用已发生且返回错误：可能已部分入队，禁止按"未提交"回滚
+    return SubmitResult::Failed(instance_id,"vkqueuesubmit2-failed");
+}
+
+bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
+                         const SemaphoreSubmit *waits,const uint32_t wait_count,
+                         const SemaphoreSubmit *signals,const uint32_t signal_count,
+                         GpuSubmissionToken *out_token)
+{
+    // C4-A：失败路径绝不能留下上一次的 token。
+    if (out_token)
+        out_token->Reset();
+
+    const SubmitResult result=SubmitDetailed(cmd_buf,cb_count,waits,wait_count,signals,signal_count);
+
+    // 语义等价于旧的 result==VK_SUCCESS：驱动调用成功即返回 true 并交出成对 token。
+    // 唯一被收紧的路径是「驱动成功但跟踪器绑定失败」的内部一致性缺陷（旧实现返回 true
+    // 却交出空 token）；现在按 false 处理，与该路径同时置位的 device_lost 一致。
+    if (result.IsSubmitted() && out_token)
+        *out_token = result.token;
+
+    return result.IsSubmitted();
+}
+
+SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *cmd_buf,
+                                         const SemaphoreSubmit *waits,const uint32_t wait_count,
+                                         const SemaphoreSubmit *signals,const uint32_t signal_count)
+{
+    if(!cmd_buf)
+        return SubmitResult::NotSubmitted(instance_id,"null-command-buffer-object");
+
+    if(cmd_buf->IsBegin()&&!cmd_buf->End())
+    {
+        LogError("[QUEUE] Submit aborted: vkEndCommandBuffer failed cmd=%p queue=%p",
+                 (void*)(VkCommandBuffer)*cmd_buf,(void*)queue);
+        return SubmitResult::NotSubmitted(instance_id,"end-command-buffer-failed");
+    }
+
+    VkCommandBuffer vk_cmd=*cmd_buf;
+
+    return SubmitDetailed(&vk_cmd,1,waits,wait_count,signals,signal_count);
 }
 
 bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,
@@ -611,18 +666,11 @@ bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,
     if(out_token)
         out_token->Reset();
 
-    if(!cmd_buf)
-        return false;
+    const SubmitResult result=SubmitDetailed(cmd_buf,waits,wait_count,signals,signal_count);
 
-    if(cmd_buf->IsBegin()&&!cmd_buf->End())
-    {
-        LogError("[QUEUE] Submit aborted: vkEndCommandBuffer failed cmd=%p queue=%p",
-                 (void*)(VkCommandBuffer)*cmd_buf,(void*)queue);
-        return false;
-    }
+    if (result.IsSubmitted() && out_token)
+        *out_token = result.token;
 
-    VkCommandBuffer vk_cmd=*cmd_buf;
-
-    return Submit(&vk_cmd,1,waits,wait_count,signals,signal_count,out_token);
+    return result.IsSubmitted();
 }
 }//namespace hgl::graph

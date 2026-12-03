@@ -2,6 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKSubmissionToken.h>
+#include<hgl/vk/VKSubmitResult.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKFence.h>
 #include<hgl/time/TimeConst.h>
@@ -162,6 +163,11 @@ public:
     /// - 本队列的 fence 环照常轮转：一次提交占用一格，可用 WaitLastSubmitFence 等它
     /// `out_token` 非空时，仅在本次 `vkQueueSubmit2` 成功后写入有效 token；
     /// 失败/参数非法/device lost 会把 token 重置为无效值。
+    ///
+    /// R3-B：`bool` 返回值是「本次提交是否成功」的**综合结果**（等价于
+    /// `SubmitDetailed(...).IsSubmitted()`），历史语义不变。需要区分
+    /// 「驱动调用确定未发生 / 可能已发生但失败 / 不可判定」的调用方改用
+    /// `SubmitDetailed`（契约 §4.1）。
     bool Submit(const VkCommandBuffer *cmd_buf,uint32_t cb_count,
                 const SemaphoreSubmit *waits,uint32_t wait_count,
                 const SemaphoreSubmit *signals,uint32_t signal_count,
@@ -171,5 +177,24 @@ public:
                 const SemaphoreSubmit *waits,uint32_t wait_count,
                 const SemaphoreSubmit *signals,uint32_t signal_count,
                 GpuSubmissionToken *out_token = nullptr);
+
+    /**
+    * 结构化提交（R3-B，契约 §4.1）。
+    *
+    * 与 `Submit` 走完全相同的「预留 → 驱动提交 → 绑定/中止」三段式，差别只在返回值：
+    *  - 预留失败 / 参数非法 / CB 为空 / device lost 前置拦截 ⇒ `NotSubmitted`
+    *    （确定性证据：驱动调用没有发生，上层可以安全取消帧事务）；
+    *  - `vkQueueSubmit2` 返回非 `VK_SUCCESS` ⇒ `Failed`（可能已发出，禁止按未提交回滚）；
+    *  - 驱动成功但内部绑定失败 ⇒ `Unknown`（保留驱动侧事实，绝不判为未提交）；
+    *  - 成功 ⇒ `Submitted` + 与本次调用成对的 `token`。
+    * `reason` 恒为静态字面量，`identity` 恒为本队列 `GetInstanceId()`。
+    */
+    SubmitResult SubmitDetailed(const VkCommandBuffer *cmd_buf,uint32_t cb_count,
+                                const SemaphoreSubmit *waits,uint32_t wait_count,
+                                const SemaphoreSubmit *signals,uint32_t signal_count);
+
+    SubmitResult SubmitDetailed(VulkanCmdBuffer *cmd_buf,
+                                const SemaphoreSubmit *waits,uint32_t wait_count,
+                                const SemaphoreSubmit *signals,uint32_t signal_count);
 };//class DeviceQueue
 }//namespace hgl::graph

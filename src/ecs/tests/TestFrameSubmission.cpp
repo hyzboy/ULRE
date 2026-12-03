@@ -12,8 +12,10 @@
 //   8  undecidable              —— Unknown / DeviceLost ⇒ Quarantined，提交事实不被改写
 //   9  report_line              —— 可审计汇总（关闭报告与 sync-trace 用）
 //  10  first_taker             —— 「先取得者计入依赖、后取得者拒绝」的线性化（多线程）
+//  11  submit_result_channel  —— SubmitResult 通道（R3-B）：状态语义、bool 适配、与事务的映射规则
 
 #include<hgl/vk/VKFrameSubmission.h>
+#include<hgl/vk/VKSubmitResult.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/thread/Thread.h>
@@ -739,6 +741,166 @@ static int ScenarioFirstTakerLinearization()
     return 0;
 }
 
+/* ── 11 SubmitResult 通道（R3-B）─────────────────────────────────────── */
+
+// R3-C/D 落地的映射规则在此先以纯 CPU 形式验证：
+// NotSubmitted ⇒ 取消预约；Submitted ⇒ 提交成功；Failed/Unknown ⇒ 冻结（证据不被改写）
+static void ApplySubmitResult(FrameSubmission &fs,const SubmitReservation &res,const SubmitResult &r)
+{
+    if(r.IsDeterministicNotSubmitted())   fs.CancelReservation(res,r.reason);
+    else if(r.IsSubmitted())              fs.CommitSubmitted(res,r.token);
+    else                                  fs.MarkSubmitUnknown(r.reason);
+}
+
+static int ScenarioSubmitResultChannel()
+{
+    const CommandOwner comp=MakeOwner(610,1);
+
+    // ---- 布局与默认值 ----
+    expect(sizeof(SubmitResult)==56u,"SubmitResult POD 尺寸 = 56");
+    expect(alignof(SubmitResult)==8u,"SubmitResult 8 字节对齐");
+
+    SubmitResult def;
+    expect(def.status==SyncSubmitStatus::Unknown,"默认构造 = Unknown");
+    expect(def.IsUnknown(),"默认构造是「不可判定」而非失败/成功");
+    expect(def.IsPossiblyIssued(),"默认构造按「可能已入队」保守处理（不得回滚）");
+    expect(!def.IsDeterministicNotSubmitted(),"默认构造不得被当作确定未提交");
+    expect(StrEq(def.reason,"not-attempted"),"默认 reason = not-attempted");
+    def.Clear();
+    expect(def.status==SyncSubmitStatus::Unknown && StrEq(def.reason,"not-attempted"),
+           "Clear() 回到默认值");
+
+    // ---- 状态名 ----
+    expect(StrEq(SubmitStatusName(SyncSubmitStatus::NotSubmitted),"not_submitted"),"状态名 not_submitted");
+    expect(StrEq(SubmitStatusName(SyncSubmitStatus::Submitted),"submitted"),"状态名 submitted");
+    expect(StrEq(SubmitStatusName(SyncSubmitStatus::Failed),"failed"),"状态名 failed");
+    expect(StrEq(SubmitStatusName(SyncSubmitStatus::Unknown),"unknown"),"状态名 unknown");
+
+    // ---- 工厂语义 ----
+    const SubmitResult ns=SubmitResult::NotSubmitted(kQueueWrite,"ring-unavailable");
+    expect(ns.status==SyncSubmitStatus::NotSubmitted,"NotSubmitted 工厂状态");
+    expect(ns.IsDeterministicNotSubmitted() && !ns.IsPossiblyIssued(),
+           "NotSubmitted ⇒ 确定未入队，可安全回滚");
+    expect(ns.identity==kQueueWrite && StrEq(ns.reason,"ring-unavailable"),"NotSubmitted 携带归因");
+    expect(!ns.token.IsValid(),"NotSubmitted 不带 token");
+
+    const SubmitResult fd=SubmitResult::Failed(kQueueWrite,"vkqueuesubmit2-failed");
+    expect(fd.status==SyncSubmitStatus::Failed && fd.IsPossiblyIssued(),
+           "Failed ⇒ 可能已入队，禁止按未提交回滚");
+
+    const SubmitResult un=SubmitResult::Unknown(kQueueWrite,"commit-binding-failed");
+    expect(un.status==SyncSubmitStatus::Unknown && un.IsPossiblyIssued(),"Unknown ⇒ 可能已入队");
+
+    const GpuSubmissionToken tk=MakeToken(kQueueWrite,999,0);
+    const SubmitResult ok=SubmitResult::Success(tk,kQueueWrite);
+    expect(ok.IsSubmitted() && ok.token.IsValid() && ok.token.submit_serial==999,
+           "Success 携带与提交同批发布的 token");
+
+    const SubmitResult nodata=SubmitResult::Success(GpuSubmissionToken{},kQueueWrite);
+    expect(nodata.status==SyncSubmitStatus::Unknown &&
+           StrEq(nodata.reason,"success-without-token"),
+           "Success + 无效 token ⇒ 降级 Unknown（证据不完整不得判成功）");
+
+    // ---- 适配层：以已跟踪的队列状态为准，不被「综合 bool」覆盖 ----
+    expect(SubmitResult::FromLegacy(true,SyncSubmitStatus::Submitted,tk,kQueueWrite,"x").IsSubmitted(),
+           "FromLegacy(ok,Submitted,valid) => Submitted");
+    expect(SubmitResult::FromLegacy(false,SyncSubmitStatus::Submitted,tk,kQueueWrite,"x").IsSubmitted(),
+           "present 失败不得否定已发生的队列提交");
+    expect(SubmitResult::FromLegacy(true,SyncSubmitStatus::Submitted,GpuSubmissionToken{},kQueueWrite,"x")
+           .status==SyncSubmitStatus::Unknown,
+           "FromLegacy(Submitted,无效 token) => Unknown");
+
+    const SubmitResult a4=SubmitResult::FromLegacy(false,SyncSubmitStatus::NotSubmitted,
+                                                  GpuSubmissionToken{},kQueueWrite,"invalid-arguments");
+    expect(a4.IsDeterministicNotSubmitted() && StrEq(a4.reason,"invalid-arguments"),
+           "FromLegacy(NotSubmitted) 保留 reason");
+
+    const SubmitResult a5=SubmitResult::FromLegacy(false,SyncSubmitStatus::Failed,
+                                                  GpuSubmissionToken{},kQueueWrite,"driver-failed");
+    expect(a5.status==SyncSubmitStatus::Failed && a5.IsPossiblyIssued(),
+           "FromLegacy(Failed) => 可能已入队");
+
+    expect(SubmitResult::FromLegacy(true,SyncSubmitStatus::Unknown,GpuSubmissionToken{},kQueueWrite,"untracked")
+           .status==SyncSubmitStatus::Unknown,
+           "未跟踪的实现 ⇒ Unknown，既不猜成功也不猜「未提交」");
+
+    // ---- 与事务的映射：NotSubmitted ⇒ 取消预约，不产生依赖 ----
+    {
+        FrameSubmission fs;
+        SubmitReservation res;
+        ResourceLease lease;
+
+        if(!expect(fs.Open(7101,7101,16,"result-ns"),"建立事务(7101)")) return 911;
+        expect(fs.AcquireResource(MakeKey(910,1),comp,ResourceUsage::Write,lease).Ok(),"取得写引用");
+        expect(fs.MarkRecorded(comp).Ok(),"录制完成");
+        expect(fs.PrepareSubmit(res).Ok(),"预留提交");
+        expect(fs.GetState()==FrameSubmissionState::SubmitPrepared,"预留后状态 = SubmitPrepared");
+
+        ApplySubmitResult(fs,res,SubmitResult::NotSubmitted(kQueueWrite,"invalid-arguments"));
+        expect(fs.GetState()==FrameSubmissionState::Recorded,"NotSubmitted ⇒ 回到 Recorded");
+        expect(!fs.IsFrozen(),"NotSubmitted 不冻结事务");
+        expect(LiveDeps(fs)==0,"NotSubmitted 不产生依赖");
+        fs.Close();
+    }
+
+    // ---- Submitted ⇒ 依赖存活 ----
+    {
+        FrameSubmission fs;
+        SubmitReservation res;
+        ResourceLease lease;
+
+        expect(fs.Open(7102,7102,16,"result-ok"),"建立事务(7102)");
+        expect(fs.AcquireResource(MakeKey(911,1),comp,ResourceUsage::Write,lease).Ok(),"取得写引用");
+        expect(fs.MarkRecorded(comp).Ok(),"录制完成");
+        expect(fs.PrepareSubmit(res).Ok(),"预留提交");
+
+        ApplySubmitResult(fs,res,SubmitResult::Success(MakeToken(kQueueWrite,1002,0),kQueueWrite));
+        expect(fs.IsSubmitted(),"Submitted ⇒ 状态为已提交");
+        expect(!fs.IsFrozen(),"Submitted 不冻结");
+        expect(LiveDeps(fs)==1,"Submitted ⇒ 依赖存活");
+        fs.Close();
+    }
+
+    // ---- Failed ⇒ 冻结，引用转不可证明（GPU 可能仍在执行，但无 token 可绑定）----
+    {
+        FrameSubmission fs;
+        SubmitReservation res;
+        ResourceLease lease;
+
+        expect(fs.Open(7103,7103,16,"result-failed"),"建立事务(7103)");
+        expect(fs.AcquireResource(MakeKey(912,1),comp,ResourceUsage::Write,lease).Ok(),"取得写引用");
+        expect(fs.MarkRecorded(comp).Ok(),"录制完成");
+        expect(fs.PrepareSubmit(res).Ok(),"预留提交");
+
+        ApplySubmitResult(fs,res,SubmitResult::Failed(kQueueWrite,"vkqueuesubmit2-failed"));
+        expect(fs.IsFrozen(),"Failed ⇒ 冻结");
+        expect(fs.GetState()==FrameSubmissionState::Quarantined,"Failed ⇒ Quarantined");
+        expect(fs.GetUnprovenRefCount()==1u,"Failed ⇒ 引用转不可证明（永不退休）");
+        expect(LiveDeps(fs)==0,"Failed 无 token ⇒ 不伪造依赖（证据缺失≠已提交）");
+        expect(StrEq(fs.GetLastDiag().reason,"vkqueuesubmit2-failed"),"Failed 的 reason 进入诊断");
+        fs.Close();
+    }
+
+    // ---- Unknown ⇒ 与 Failed 同样保守 ----
+    {
+        FrameSubmission fs;
+        SubmitReservation res;
+
+        expect(fs.Open(7104,7104,16,"result-unknown"),"建立事务(7104)");
+        ResourceLease lease;
+        expect(fs.AcquireResource(MakeKey(913,1),comp,ResourceUsage::Write,lease).Ok(),"取得写引用");
+        expect(fs.MarkRecorded(comp).Ok(),"录制完成");
+        expect(fs.PrepareSubmit(res).Ok(),"预留提交");
+
+        ApplySubmitResult(fs,res,SubmitResult::Unknown(kQueueWrite,"commit-binding-failed"));
+        expect(fs.IsFrozen(),"Unknown ⇒ 冻结（证据不完整）");
+        expect(fs.GetUnprovenRefCount()==1u,"Unknown ⇒ 引用转不可证明");
+        fs.Close();
+    }
+
+    return 0;
+}
+
 };//namespace
 
 int main()
@@ -758,6 +920,7 @@ int main()
         { "undecidable",             ScenarioUndecidable },
         { "report_line",             ScenarioReportLine },
         { "first_taker",             ScenarioFirstTakerLinearization },
+        { "submit_result_channel", ScenarioSubmitResultChannel },
     };
 
     for(auto &c:cases)
