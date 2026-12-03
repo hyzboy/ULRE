@@ -127,6 +127,10 @@ public:
                 /// Exact result for callers that must not continue rendering after device loss.
                 VkResult            WaitIdleResult      ()const;
 
+                /// 设备级提交追踪器（R1）。raw 队列路径必须用它取 `QueueSyncGuard`，
+                /// 使未追踪的提交/排空与 tracker 管理的提交在同一物理 `VkQueue` 上互斥（§5.2-4）。
+                SubmissionTracker * GetSubmissionTracker  ()const {return attr ? attr->submission_tracker : nullptr;}
+
 #ifdef _DEBUG
                 DebugUtils *        GetDebugUtils       (){return attr->debug_utils;}
 #endif//_DEBUG

@@ -21,6 +21,7 @@
 #endif
 #endif
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/type/Smart.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
@@ -510,6 +511,8 @@ private:
                                                      1,VK_NULL_HANDLE,true);
             return;
         }
+        const VkQueue graphics_queue=device->GetGraphicsQueue();
+        graph::SubmissionTracker *tracker=device->GetSubmissionTracker();
         hgl::AutoDelete<graph::TextureCmdBuffer> cmd(
             device->CreateTextureCommandBuffer(graph::ObjectNameBuilder("CaptureFixtureWrite")));
         bool submitted=false;
@@ -525,12 +528,15 @@ private:
                 submit.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO;
                 submit.commandBufferCount=1;
                 submit.pCommandBuffers=&raw;
-                submitted=vkQueueSubmit(device->GetGraphicsQueue(),1,&submit,VK_NULL_HANDLE)==VK_SUCCESS;
+                // R1-4：示例侧的裸提交/排空不进 tracker 记录，但共用同一 VkQueue 同步域
+                submitted=graph::RunRawQueueOp(tracker,graphics_queue,
+                    [graphics_queue,&submit](){ return vkQueueSubmit(graphics_queue,1,&submit,VK_NULL_HANDLE); })==VK_SUCCESS;
             }
         }
         graph::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
-                                                 capture_buffer_frame,device->GetGraphicsQueue(),submitted);
-        if(submitted && vkQueueWaitIdle(device->GetGraphicsQueue())!=VK_SUCCESS)
+                                                 capture_buffer_frame,graphics_queue,submitted);
+        if(submitted && graph::RunRawQueueOp(tracker,graphics_queue,
+                [graphics_queue](){ return vkQueueWaitIdle(graphics_queue); })!=VK_SUCCESS)
             GLogError(u8"[CaptureFixture] queue wait failed");
     }
 #else

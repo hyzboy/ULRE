@@ -208,6 +208,7 @@ class SubmissionTracker
     bool    closed;
     uint64_t total_reservations;      ///< 诊断：累计预留数
     uint64_t rejected_reservations;   ///< 诊断：累计拒绝预留数（含冻结/满/未注册）
+    uint64_t untracked_queue_ops;     ///< 诊断：同域但无记录的 raw 队列操作数（R1-4 隔离标注）
     bool    wrap_reported;
 
     SubmissionRing * FindRing(uint64_t ring_id) const;
@@ -398,6 +399,18 @@ public:
 
     uint32_t GetDomainCount() const;
 
+    /**
+     * 记账一次「未迁入 tracker 的 raw 队列操作」（§5.2-4 / R1 实施顺序 4）。
+     *
+     * readback 一类路径自带临时 fence，其完成由自己的 fence 等待证明，不产生
+     * 可退休证据；本函数只用于「已追踪 vs 未覆盖」的覆盖度证据，**不参与任何
+     * 完成判定**。调用方必须已持有该队列的 `QueueSyncGuard`（否则与受追踪提交
+     * 竞争同一 VkQueue），`VK_NULL_HANDLE` 不计。
+     */
+    void NotifyUntrackedQueueOp(const VkQueue queue);
+
+    uint64_t GetUntrackedQueueOpCount() const;
+
     /* ── 关闭 ───────────────────────────────────────────────────────────── */
 
     /**
@@ -414,5 +427,28 @@ public:
     uint64_t GetTotalReservations() const { return total_reservations; }
     uint64_t GetRejectedReservations() const { return rejected_reservations; }
 };//class SubmissionTracker
+
+/**
+ * 在物理队列同步域内执行一次 raw 队列操作（R1-4「未迁移路径」的统一入口）。
+ *
+ * 用于 readback 一类自带临时 fence、不产生可退休证据的提交/排空：它们必须与
+ * `DeviceQueue::Submit/Present/WaitQueue` 互斥于同一个 `VkQueue` 域，但不进 tracker
+ * 记录。`tracker` 为空时直接执行——此时设备上不存在任何受追踪提交（`CreateQueue`
+ * fail closed），无竞争对象。
+ *
+ * ⚠ 锁只在 `op()` 期间持有：绝不可把 `vkWaitForFences` / `vkQueueWaitIdle` 之外的
+ *   长耗时工作（分配、录制、map）放进 `op()`。
+ */
+template<typename Op>
+inline VkResult RunRawQueueOp(SubmissionTracker *tracker,const VkQueue queue,Op &&op)
+{
+    if(tracker==nullptr || queue==(VkQueue)0)
+        return op();
+
+    QueueSyncGuard guard(tracker,queue);
+    tracker->NotifyUntrackedQueueOp(queue);
+
+    return op();
+}
 
 }//namespace hgl::graph

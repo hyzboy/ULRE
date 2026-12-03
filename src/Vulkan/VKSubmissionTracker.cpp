@@ -215,6 +215,7 @@ SubmissionTracker::SubmissionTracker(const uint64_t device_generation_,const uin
     ,closed(false)
     ,total_reservations(0)
     ,rejected_reservations(0)
+    ,untracked_queue_ops(0)
     ,wrap_reported(false)
 {
 }
@@ -1256,6 +1257,23 @@ uint32_t SubmissionTracker::GetDomainCount() const
     MutexLock lock(&state_lock);
 
     return (uint32_t)domains.GetCount();
+}
+
+void SubmissionTracker::NotifyUntrackedQueueOp(const VkQueue queue)
+{
+    if(queue==(VkQueue)0)
+        return;
+
+    MutexLock lock(&state_lock);
+
+    ++untracked_queue_ops;
+}
+
+uint64_t SubmissionTracker::GetUntrackedQueueOpCount() const
+{
+    MutexLock lock(&state_lock);
+
+    return untracked_queue_ops;
 }
 
 void SubmissionTracker::BeginShutdown()

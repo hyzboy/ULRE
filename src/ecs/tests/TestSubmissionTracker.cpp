@@ -3,7 +3,7 @@
 // 覆盖 §4.1 要求的全部可判定性语义，不依赖真实 VkDevice/VkQueue/Fence：
 //   身份与槽位、租约计数、回收阻塞、注销后仍可判定、序号回绕冻结、
 //   DeviceLost、BeginShutdown、物理队列同步域归并、多线程预留唯一性、
-//   fence 槽位复用 API 与同域互斥（步骤 C）。
+//   fence 槽位复用 API 与同域互斥（步骤 C）、未追踪 raw 路径记账与同域串行化（步骤 D）。
 // 后端由 FakeProbe 注入；真实 Fence 后端在步骤 B 接入 DeviceQueue。
 
 #include<hgl/vk/VKSubmissionTracker.h>
@@ -1260,6 +1260,164 @@ static int ScenarioFenceSlotRecycle()
     return 0;
 }
 
+/* ── 场景 15：R1-4 未追踪 raw 队列路径（记账 + 同域串行化）────────────────── */
+
+// 在独立线程执行一次 raw 队列操作：域被占用时必须阻塞，直到前一个持锁者释放。
+class RawQueueWorker:public hgl::Thread
+{
+    SubmissionTracker &tracker_ref;
+    const VkQueue      queue_id;
+
+public:
+    hgl::atom_int entered{0};
+    hgl::atom_int finished{0};
+
+    RawQueueWorker(SubmissionTracker &t,const VkQueue q)
+        :tracker_ref(t),queue_id(q) {}
+
+    bool Execute() override
+    {
+        ++entered;
+
+        RunRawQueueOp(&tracker_ref,queue_id,
+            [this](){ hgl::SleepSecond(0.02); ++finished; return VK_SUCCESS; });
+
+        return false;
+    }
+};
+
+static int ScenarioUntrackedQueueOps()
+{
+    const VkQueue qa=MakeQueue(0x6000);
+    const VkQueue qb=MakeQueue(0x7000);
+
+    SubmissionTracker tracker(kDevGen);
+
+    /* 15a：记账 API 的边界 */
+
+    if(!Check(tracker.GetUntrackedQueueOpCount()==0ull,"初始未追踪计数应为 0"))
+        return 291;
+
+    tracker.NotifyUntrackedQueueOp(VK_NULL_HANDLE);
+    if(!Check(tracker.GetUntrackedQueueOpCount()==0ull,"空队列不得计入未追踪操作"))
+        return 292;
+
+    tracker.NotifyUntrackedQueueOp(qa);
+    tracker.NotifyUntrackedQueueOp(qa);
+    if(!Check(tracker.GetUntrackedQueueOpCount()==2ull,"未追踪计数应逐次递增"))
+        return 293;
+
+    /* 15b：无 tracker / 空队列时必须直接执行（回退路径，不取锁不记账） */
+
+    int calls=0;
+    if(!Check(RunRawQueueOp(nullptr,qa,
+                [&calls](){ ++calls; return VK_SUCCESS; })==VK_SUCCESS && calls==1,
+              "无 tracker 时必须直接执行且仅执行一次"))
+        return 294;
+    if(!Check(tracker.GetUntrackedQueueOpCount()==2ull,"无 tracker 的调用不得计入本 tracker"))
+        return 295;
+
+    if(!Check(RunRawQueueOp(&tracker,VK_NULL_HANDLE,
+                [&calls](){ ++calls; return VK_NOT_READY; })==VK_NOT_READY && calls==2,
+              "空队列必须直接执行且不取域锁"))
+        return 296;
+    if(!Check(tracker.GetUntrackedQueueOpCount()==2ull,"空队列不得计入未追踪操作"))
+        return 297;
+
+    /* 15c：正常路径 —— 执行一次、记账一次、原样返回结果 */
+
+    if(!Check(RunRawQueueOp(&tracker,qa,
+                [&calls](){ ++calls; return VK_TIMEOUT; })==VK_TIMEOUT && calls==3,
+              "必须原样返回队列操作结果"))
+        return 298;
+    if(!Check(tracker.GetUntrackedQueueOpCount()==3ull,"同域内的 raw 操作必须计入未追踪计数"))
+        return 299;
+
+    /* 15d：守卫在 op 返回后立即释放；不可重入的逃生阀是先 Unlock 再重建 */
+
+    {
+        QueueSyncGuard guard(&tracker,qa);
+        if(!Check(guard.IsHeld(),"RunRawQueueOp 之后同域应可重新取得"))
+            return 300;
+
+        guard.Unlock();
+        if(!Check(!guard.IsHeld(),"Unlock 后守卫必须已放锁"))
+            return 301;
+
+        QueueSyncGuard again(&tracker,qa);
+        if(!Check(again.IsHeld(),"Unlock 后重建守卫必须能再次取得同一域锁"))
+            return 302;
+    }
+
+    /* 15e：同域串行化 —— 持锁期间另一线程的 raw 队列操作必须被阻塞 */
+
+    DomainHolder holder(tracker,qa,0.15);
+    if(!Check(holder.Start(),"持锁线程必须能启动"))
+        return 303;
+
+    for(int i=0;i<3000 && holder.entered.load()==0;++i)
+        hgl::SleepSecond(0.001);
+
+    if(!Check(holder.entered.load()==1 && holder.held.load()==1,"持锁线程应确实取得域锁"))
+        return 304;
+
+    RawQueueWorker worker(tracker,qa);
+    if(!Check(worker.Start(),"raw 操作线程必须能启动"))
+        return 305;
+
+    for(int i=0;i<3000 && worker.entered.load()==0;++i)
+        hgl::SleepSecond(0.001);
+
+    if(!Check(worker.entered.load()==1,"raw 操作线程应已开始"))
+        return 306;
+
+    hgl::SleepSecond(0.04);
+    if(!Check(worker.finished.load()==0,"同域被占用时 raw 队列操作必须阻塞在域锁上"))
+        return 307;
+
+    if(!Check(holder.Join(10.0),"持锁线程必须结束"))
+        return 308;
+    if(!Check(worker.Join(10.0) && worker.finished.load()==1,"释放后 raw 操作必须完成"))
+        return 309;
+    if(!Check(tracker.GetUntrackedQueueOpCount()==4ull,"worker 的 raw 操作应恰好记账一次"))
+        return 310;
+
+    /* 15f：不同物理队列的域互相独立 */
+
+    {
+        QueueSyncGuard hold_qb(&tracker,qb);
+        RawQueueWorker on_qa(tracker,qa);
+
+        if(!Check(hold_qb.IsHeld(),"异域守卫必须能取得自己的域锁"))
+            return 311;
+        if(!Check(on_qa.Start(),"异域线程必须能启动"))
+            return 312;
+
+        for(int i=0;i<3000 && on_qa.finished.load()==0;++i)
+            hgl::SleepSecond(0.001);
+
+        if(!Check(on_qa.finished.load()==1,"异域 raw 操作不受本域持锁影响"))
+            return 313;
+        if(!Check(on_qa.Join(10.0),"异域线程必须结束"))
+            return 314;
+    }
+
+    /* 15g：关闭后同步域仍然有效（拆除期的排空仍需互斥），记账继续但不产生记录 */
+
+    tracker.BeginShutdown();
+
+    const uint64_t before=tracker.GetUntrackedQueueOpCount();
+    if(!Check(RunRawQueueOp(&tracker,qa,[&calls](){ ++calls; return VK_SUCCESS; })==VK_SUCCESS
+              && calls==4,"关闭后 raw 队列操作仍应被执行（拆除期排空）"))
+        return 315;
+    if(!Check(tracker.GetUntrackedQueueOpCount()==before+1,"关闭后仍应记账（覆盖度证据不丢）"))
+        return 316;
+    if(!Check(tracker.GetRecordCount()==0u,"未追踪路径不得产生任何 tracker 记录"))
+        return 317;
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -1280,6 +1438,7 @@ int main()
         { "reservation_exclusion", ScenarioReservationExclusion },
         { "slot_query_fenceless",  ScenarioSlotQueryAndFenceless },
         { "fence_slot_recycle",    ScenarioFenceSlotRecycle },
+        { "untracked_queue_ops",   ScenarioUntrackedQueueOps },
     };
 
     for(auto &c:cases)

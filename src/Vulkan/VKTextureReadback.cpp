@@ -1,5 +1,6 @@
 ﻿#include<hgl/vk/VKTextureReadback.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKFormat.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
@@ -216,8 +217,14 @@ namespace hgl::graph
         const BarrierStage stage = MakeBarrierStage(cur_layout, is_depth);
         const VkImageSubresourceRange range{aspect, 0, 1, 0, 1};
 
-        // 读回在帧外进行：先把图形队列排空，避免与在途帧竞争同一张图（内容也会更确定）
-        VkResult queue_wait_result=vkQueueWaitIdle(device->GetGraphicsQueue());
+        // 读回在帧外进行：先把图形队列排空，避免与在途帧竞争同一张图（内容也会更确定）。
+        // R1-4：本路径以自持临时 fence 证明完成，不进 tracker 记录（显式记为「未追踪」），
+        // 但必须与 tracker 管理的提交共用同一物理 VkQueue 同步域。
+        SubmissionTracker *tracker=device->GetSubmissionTracker();
+        const VkQueue graphics_queue=device->GetGraphicsQueue();
+
+        VkResult queue_wait_result=RunRawQueueOp(tracker,graphics_queue,
+            [graphics_queue](){ return vkQueueWaitIdle(graphics_queue); });
         if(queue_wait_result!=VK_SUCCESS)
         {
             GLogError("[TextureReadback] vkQueueWaitIdle failed result=%d",
@@ -287,7 +294,8 @@ namespace hgl::graph
                 si.commandBufferCount = 1;
                 si.pCommandBuffers = &raw_cmd;
 
-                VkResult submit_result=vkQueueSubmit(device->GetGraphicsQueue(), 1, &si, fence);
+                VkResult submit_result=RunRawQueueOp(tracker,graphics_queue,
+                    [graphics_queue,&si,&fence](){ return vkQueueSubmit(graphics_queue,1,&si,fence); });
                 if(submit_result!=VK_SUCCESS)
                 {
                     GLogError("[TextureReadback] vkQueueSubmit failed result=%d cmd=%p fence=%p",
@@ -526,8 +534,13 @@ namespace hgl::graph
             si.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO;
             si.commandBufferCount=1;
             si.pCommandBuffers=&raw_cmd;
-            // 与帧提交同队列：提交顺序即执行顺序，因此不需要 vkQueueWaitIdle
-            const VkResult submit=vkQueueSubmit(device->GetGraphicsQueue(),1,&si,fence);
+            // 与帧提交同队列：提交顺序即执行顺序，因此不需要 vkQueueWaitIdle。
+            // R1-4：批量路径由自持 fence + RetirePendingReadbacks 有界等待证明完成，
+            // 不进 tracker 记录（显式记为「未追踪」），但共用同一物理 VkQueue 同步域。
+            SubmissionTracker *tracker=device->GetSubmissionTracker();
+            const VkQueue graphics_queue=device->GetGraphicsQueue();
+            const VkResult submit=RunRawQueueOp(tracker,graphics_queue,
+                [graphics_queue,&si,&fence](){ return vkQueueSubmit(graphics_queue,1,&si,fence); });
             if(submit!=VK_SUCCESS)
             {
                 GLogError(u8"[Readback] 批量提交失败 result=%d",static_cast<int>(submit));

@@ -1,5 +1,6 @@
 #include<hgl/vk/VKBufferReadback.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/buffer/BufferMemory.h>
@@ -13,8 +14,14 @@ namespace hgl::graph
         if (!device || buffer == VK_NULL_HANDLE || size == 0 || !out_data)
             return false;
 
-        // 读回前先排空图形队列，避免读到进行中的写入
-        VkResult queue_wait_result=vkQueueWaitIdle(device->GetGraphicsQueue());
+        // 读回前先排空图形队列，避免读到进行中的写入。
+        // R1-4：本路径以自持临时 fence 证明完成，不产生可退休证据（显式记为「未追踪」），
+        // 但必须与 tracker 管理的提交共用同一物理 VkQueue 同步域。
+        SubmissionTracker *tracker=device->GetSubmissionTracker();
+        const VkQueue graphics_queue=device->GetGraphicsQueue();
+
+        VkResult queue_wait_result=RunRawQueueOp(tracker,graphics_queue,
+            [graphics_queue](){ return vkQueueWaitIdle(graphics_queue); });
         if(queue_wait_result!=VK_SUCCESS)
         {
             GLogError("[BufferReadback] vkQueueWaitIdle failed result=%d",
@@ -89,7 +96,8 @@ namespace hgl::graph
                 si.commandBufferCount = 1;
                 si.pCommandBuffers = &raw_cmd;
 
-                VkResult submit_result=vkQueueSubmit(device->GetGraphicsQueue(), 1, &si, fence);
+                VkResult submit_result=RunRawQueueOp(tracker,graphics_queue,
+                    [graphics_queue,&si,&fence](){ return vkQueueSubmit(graphics_queue,1,&si,fence); });
                 if(submit_result!=VK_SUCCESS)
                 {
                     GLogError("[BufferReadback] vkQueueSubmit failed result=%d cmd=%p fence=%p",
@@ -99,6 +107,7 @@ namespace hgl::graph
 
                 if (ok)
                 {
+                    // 等临时 fence 不属于 VkQueue 操作，故不持域锁（R1-4）
                     VkResult wait_result=vkWaitForFences(device->GetDevice(), 1, &fence, VK_TRUE, UINT64_MAX);
                     if(wait_result!=VK_SUCCESS)
                     {

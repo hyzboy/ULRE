@@ -302,22 +302,26 @@ VkResult VulkanDevice::WaitIdleResult() const
     const uint32_t tracked_rings = attr->submission_tracker?attr->submission_tracker->GetRegisteredRingCount():0u;
     const uint32_t domains       = attr->submission_tracker?attr->submission_tracker->GetDomainCount():0u;
     const uint32_t outstanding   = attr->submission_tracker?attr->submission_tracker->GetRecordCount():0u;
+    const uint64_t untracked_ops = attr->submission_tracker?attr->submission_tracker->GetUntrackedQueueOpCount():0ull;
 
     const VkResult res = vkDeviceWaitIdle(attr->device);
     if (res == VK_SUCCESS)
     {
         // Verbose 在 Release 下为空操作：不引入稳态日志噪声，诊断开关打开时可对照。
-        GLogVerbose("[DEVICE] WaitIdle OK device=%p tracked_rings=%u domains=%u outstanding_records=%u",
-                    (void *)attr->device, tracked_rings, domains, outstanding);
+        // untracked_ops：同域但未进 tracker 记录的 raw 队列操作数（R1-4 迁移覆盖度证据）。
+        GLogVerbose("[DEVICE] WaitIdle OK device=%p tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
+                    (void *)attr->device, tracked_rings, domains, outstanding,
+                    static_cast<unsigned long long>(untracked_ops));
         return VK_SUCCESS;
     }
 
     const auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-    GLogError("VulkanDevice::WaitIdle failed res=%d device=%p thread=%llu tracked_rings=%u domains=%u outstanding_records=%u",
+    GLogError("VulkanDevice::WaitIdle failed res=%d device=%p thread=%llu tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
               static_cast<int>(res),
               (void *)attr->device,
               static_cast<unsigned long long>(tid),
-              tracked_rings, domains, outstanding);
+              tracked_rings, domains, outstanding,
+              static_cast<unsigned long long>(untracked_ops));
     return res;
 }
 
