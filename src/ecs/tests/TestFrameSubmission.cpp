@@ -901,6 +901,141 @@ static int ScenarioSubmitResultChannel()
     return 0;
 }
 
+/* ── 12 离屏 RT 事务映射（R3-C）─────────────────────────────────────── */
+
+// RenderTargetData::TxConvergeForReuse / TxRetireActiveRefs 的 CPU 等价形式：
+// 同队列 fence 已在 BeginRender 前等待过 ⇒ 依赖可判完成 ⇒ 引用逐个退休
+// （BeginRetire → QueryRetireGate → ConfirmPayloadReleased）。
+static bool ConvergeSubmitted(FrameSubmission &fs,const uint64_t queue)
+{
+    hgl::ValueArray<DependencySnapshot> deps;
+    const int n=fs.CollectDependencies(deps);
+
+    for(int i=0;i<n;i++)
+    {
+        if(queue==0u||deps[i].queue_instance!=queue)
+            return false;                                   // 跨队列证明留给 R3-D
+        if(!fs.ReportCompletion(queue,deps[i].token.submit_serial,
+                                DependencyCompletion::Complete).Ok())
+            return false;
+    }
+
+    for(int i=0;i<(int)kFrameSubmissionMaxRefs;i++)
+    {
+        const FrameSubmission::ResourceRef *ref=fs.PeekSlot(i);
+        if(!ref||!ref->active)
+            continue;
+
+        const ResourceKey key=ref->key;
+        if(!fs.BeginRetire(key).Ok())
+            return false;
+
+        ResourceLease lease;
+        lease.slot =(uint32_t)i+1u;    // 租约槽号 = 数组下标 + 1
+        lease.epoch=ref->epoch;
+        if(!fs.QueryRetireGate(lease).IsReady())
+            return false;
+        if(!fs.ConfirmPayloadReleased(key).Ok())
+            return false;
+    }
+
+    return fs.GetActiveRefCount()==0u;
+}
+
+static int ScenarioOffscreenRtTx()
+{
+    const CommandOwner comp=MakeOwner(620,1);
+    const uint64_t     qid=kQueueWrite;
+
+    // ---- A 正常一帧：两个附件写引用 ⇒ 预留 ⇒ 提交 ⇒ 复用前退休 ----
+    {
+        FrameSubmission fs; SubmitReservation res; ResourceLease c,d;
+
+        expect(fs.Open(7201,7201,16,"offscreen-rt"),"A 建立事务");
+        fs.MarkRecording();
+        expect(fs.AcquireResource(MakeKey(920,1),comp,ResourceUsage::Write,c).Ok(),"A 取得 color 引用");
+        expect(fs.AcquireResource(MakeKey(921,1),comp,ResourceUsage::Write,d).Ok(),"A 取得 depth 引用");
+        expect(fs.GetActiveRefCount()==2u,"A 活跃引用 = 2");
+        expect(fs.MarkRecorded(comp).Ok(),"A 录制结束");
+        expect(fs.PrepareSubmit(res).Ok(),"A 预留提交");
+        expect(fs.GetState()==FrameSubmissionState::SubmitPrepared,"A 预留后状态 = SubmitPrepared");
+
+        ApplySubmitResult(fs,res,SubmitResult::Success(MakeToken(qid,1201,0),qid));
+        expect(fs.IsSubmitted(),"A 已提交");
+        expect(LiveDeps(fs)==1u,"A 存活依赖收敛为一个提交标识");
+
+        expect(ConvergeSubmitted(fs,qid),"A 复用前引用全部退休");
+        expect(fs.GetState()==FrameSubmissionState::Retired,"A 收敛为 Retired");
+        expect(fs.GetActiveRefCount()==0u,"A 无残留引用");
+        fs.Close();
+    }
+
+    // ---- B 真空帧（无附件）：预留被拒但不阻塞；未提交 ⇒ 请求+确认丢弃 ----
+    {
+        FrameSubmission fs; SubmitReservation res;
+
+        expect(fs.Open(7202,7202,16,"offscreen-empty"),"B 建立事务");
+        fs.MarkRecording();
+        expect(fs.MarkRecorded(comp).Ok(),"B 录制结束（无附件）");
+
+        const FrameDiag pd=fs.PrepareSubmit(res);
+        expect(!pd.Ok()&&pd.status==FrameSubmitStatus::Rejected,"B 无引用 ⇒ 预留被拒");
+        expect(StrEq(pd.reason,"no-active-refs"),"B 拒绝原因 = no-active-refs");
+        expect(!fs.IsFrozen(),"B 空帧不冻结 ⇒ SubmitDetailed 可无预留放行");
+
+        expect(fs.RequestDiscard("slot-reuse-unsubmitted").Ok(),"B 未提交 ⇒ 请求丢弃");
+        expect(fs.GetState()==FrameSubmissionState::DiscardPending,"B 状态 = DiscardPending");
+
+        const FrameDiag cd=fs.ConfirmDiscard(comp,"cmdbuf-reset");
+        expect(cd.Ok()&&cd.identity==0u,"B 命令缓冲重置 ⇒ 丢弃确认（无引用可释放）");
+        expect(fs.GetState()==FrameSubmissionState::DiscardConfirmed,"B 状态 = DiscardConfirmed");
+        fs.Close();
+    }
+
+    // ---- C 冻结槽：再次预留被拒 ⇒ 复用收敛失败 ⇒ 硬阻塞（绝不再调驱动）----
+    {
+        FrameSubmission fs; SubmitReservation res,res2; ResourceLease c;
+
+        expect(fs.Open(7203,7203,16,"offscreen-frozen"),"C 建立事务");
+        fs.MarkRecording();
+        expect(fs.AcquireResource(MakeKey(922,1),comp,ResourceUsage::Write,c).Ok(),"C 取得写引用");
+        expect(fs.MarkRecorded(comp).Ok(),"C 录制结束");
+        expect(fs.PrepareSubmit(res).Ok(),"C 预留提交");
+
+        ApplySubmitResult(fs,res,SubmitResult::Unknown(qid,"commit-binding-failed"));
+        expect(fs.IsFrozen(),"C Unknown ⇒ 冻结（不得当作未提交）");
+
+        const FrameDiag pd=fs.PrepareSubmit(res2);
+        expect(!pd.Ok()&&pd.status==FrameSubmitStatus::Rejected,"C 冻结后再次预留被拒");
+        expect(!ConvergeSubmitted(fs,qid),"C 冻结槽不能被复用收敛");
+        expect(fs.GetActiveRefCount()==1u,"C 引用未退休（GPU 仍可能触碰附件）");
+        fs.Close();
+    }
+
+    // ---- D 确定未提交 ⇒ 取消预约后可再次预留（不伪造依赖）----
+    {
+        FrameSubmission fs; SubmitReservation res,res2; ResourceLease c;
+
+        expect(fs.Open(7204,7204,16,"offscreen-retry"),"D 建立事务");
+        fs.MarkRecording();
+        expect(fs.AcquireResource(MakeKey(923,1),comp,ResourceUsage::Write,c).Ok(),"D 取得写引用");
+        expect(fs.MarkRecorded(comp).Ok(),"D 录制结束");
+        expect(fs.PrepareSubmit(res).Ok(),"D 首次预留");
+
+        ApplySubmitResult(fs,res,SubmitResult::NotSubmitted(qid,"invalid-arguments"));
+        expect(fs.GetState()==FrameSubmissionState::Recorded,"D 取消预约 ⇒ 回到 Recorded");
+        expect(LiveDeps(fs)==0,"D 未提交不留依赖");
+
+        expect(fs.PrepareSubmit(res2).Ok(),"D 可再次预留");
+        ApplySubmitResult(fs,res2,SubmitResult::Success(MakeToken(qid,1204,0),qid));
+        expect(fs.IsSubmitted(),"D 第二次提交成功");
+        expect(ConvergeSubmitted(fs,qid),"D 复用前引用全部退休");
+        fs.Close();
+    }
+
+    return 0;
+}
+
 };//namespace
 
 int main()
@@ -921,6 +1056,7 @@ int main()
         { "report_line",             ScenarioReportLine },
         { "first_taker",             ScenarioFirstTakerLinearization },
         { "submit_result_channel", ScenarioSubmitResultChannel },
+        { "offscreen_rt_tx",       ScenarioOffscreenRtTx },
     };
 
     for(auto &c:cases)

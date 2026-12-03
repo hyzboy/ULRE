@@ -84,6 +84,14 @@ struct DeviceCloseReport
     uint32_t    records_left    = 0;
     uint32_t    leases_left     = 0;
     uint64_t    untracked_ops   = 0;
+
+    // R3-C：帧提交事务（RenderTargetData）侧的残余审计。关闭成功的判据是两者归零：
+    //  - resource_refs    : 仍被事务持有、未证明可复用的 GPU 资源引用数；
+    //  - resource_discards: 已请求丢弃、尚未拿到「命令已丢弃」证据的事务数。
+    // 非 0 表示还有资源处于「GPU 可能仍在触碰」状态（契约 §4.4）。
+    int64_t     resource_refs     = 0;
+    int64_t     resource_discards = 0;
+    int64_t     resource_live_tx  = 0;    ///<仍存活的事务数（槽位已分配未销毁）
     ShutdownBlockage blockage;
 
     AnsiString  reason;

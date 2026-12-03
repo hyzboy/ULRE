@@ -64,6 +64,12 @@ AnsiString DeviceCloseReport::ToString() const
     s = s + AnsiString::numberOf(leases_left);
     s = s + " untracked=";
     s = s + AnsiString::numberOf(untracked_ops);
+    s = s + " rt_refs=";          // R3-C：事务侧残余（关闭判据：0）
+    s = s + AnsiString::numberOf(resource_refs);
+    s = s + " rt_discards=";
+    s = s + AnsiString::numberOf(resource_discards);
+    s = s + " rt_live=";
+    s = s + AnsiString::numberOf(resource_live_tx);
     s = s + " blockage=";
     s = s + AnsiString::numberOf(blockage.unproven_submitted);
     s = s + "/";

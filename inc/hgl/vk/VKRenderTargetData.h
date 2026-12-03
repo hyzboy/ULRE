@@ -3,7 +3,10 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKQueue.h>
+#include<hgl/vk/VKFrameSubmission.h>
+#include<hgl/vk/VKSubmitResult.h>
 #include<hgl/common/RenderOptions.h>
+#include<hgl/sync/Atomic.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::graph{
@@ -59,6 +62,22 @@ struct RenderTargetData
     uint32_t            data_slot_base   = 0;                       ///<本 RT 数据槽带起点
     uint32_t            frame_slot_total = HGL_FRAME_SLOT_TOTAL;    ///<全局数据槽总数
 
+    // ---- R3-C：帧提交事务（契约 §4.2/§4.5/§4.6；覆盖 A4/A5/A6/A7 离屏侧）----
+
+    /**
+     * 每个 in-flight 槽一个事务，而不是每个 RT 一个。
+     *
+     * 理由（A7）：slot_count>1 时两帧可同时在途，槽 k 的附件引用只能由
+     * **槽 k 自己的 fence** 证明完成；共用一个事务会让「等旧槽 fence」被误当成
+     * 「新槽引用已退休」（§4.5 明确禁止用最近提交冒名顶替）。
+     */
+    FrameSubmission *   txs             = nullptr;  ///<[tx_slot_cap]，首帧惰性分配；Clear() 释放
+    uint32_t            tx_slot_cap     = 0;        ///<已分配事务数（== 分配时 slot_count）
+    uint32_t            tx_frame_refs   = 0;        ///<本帧 BeginRender 声明的附件数（0=真空帧）
+    uint64_t            tx_frame_serial = 0;        ///<本 RT 事务序号（单调递增，跨代际不复用）
+    uint64_t            tx_owner_id     = 0;        ///<命令所有者 id（进程内唯一，首次取号）
+    uint32_t            tx_owner_gen    = 0;        ///<命令所有者代际（每次重建 +1，旧租约判 stale）
+
 public:
 
     uint32_t GetSlotCount() const { return slot_count; }
@@ -82,8 +101,32 @@ public:
 
     /// 提交（等待列表由调用方给出：上传完成、主帧车道等）。
     /// `out_token` 非空时仅在 queue submit 成功后写入有效凭据。
+    /// R3-C 起本函数是 `SubmitDetailed` 的 bool 适配层（true == 已提交）。
     bool Submit(const SemaphoreSubmit *extra_waits,uint32_t extra_wait_count,
                 GpuSubmissionToken *out_token = nullptr);
+
+    /**
+     * R3-C：结构化提交（契约 §4.1）。
+     *
+     * 顺序固定：`PrepareSubmit` 预留 ⇒ 真实 `vkQueueSubmit` ⇒ 按结果推进事务。
+     * 预留被拒（容量/状态/冻结）时**不调用** `vkQueueSubmit*`，直接返回
+     * `NotSubmitted`（A1：硬阻塞，不放行）。提交结果分类：
+     *  - `Submitted`    ⇒ `CommitSubmitted`（既成事实，之后 present/替换/resize 不可回退）
+     *  - `NotSubmitted` ⇒ `CancelReservation`（确定性证据：驱动调用未发生）
+     *  - `Failed`/`Unknown` ⇒ `MarkSubmitUnknown`（可能已发出 ⇒ 冻结，绝不回滚成「未提交」）
+     */
+    SubmitResult SubmitDetailed(const SemaphoreSubmit *extra_waits,uint32_t extra_wait_count,
+                                GpuSubmissionToken *out_token = nullptr);
+
+    /// 当前槽正在使用的事务（未建立时 nullptr）。只读用途：审计与调试桥。
+    FrameSubmission * GetTx() const { return (txs && slot_index<tx_slot_cap)? &txs[slot_index] : nullptr; }
+
+    /// 关闭审计：所有存活离屏事务当前仍持有的资源引用数（期望收敛到 0）。
+    static int64_t GetAuditResourceRefs();
+    /// 关闭审计：仍等待「命令已丢弃」确认的离屏事务数。
+    static int64_t GetAuditPendingDiscards();
+    /// 关闭审计：存活事务对象数（== 在用的 RT 槽位总数）。
+    static int64_t GetAuditLiveTransactions();
 
     Texture2D *GetColorTexture(const uint32_t index)
     {
@@ -97,6 +140,29 @@ public:
 
     bool EndRender();
     virtual void Clear();
+
+protected: // R3-C 事务推进（只在 BeginRender/EndRender/Submit*/Clear 内调用）
+
+    CommandOwner TxOwner();
+
+    /// 按当前 slot_count 建立事务数组（幂等；失败返回 false）
+    bool TxEnsure();
+    /// 槽复用前的收敛：已提交⇒按 fence 证明退休引用；未提交⇒请求丢弃（确认延到 CB 重置后）。
+    /// 事务被冻结或引用无法证明退休 ⇒ false（硬阻塞本槽，不得继续录制）。
+    bool TxConvergeForReuse(uint32_t slot);
+    /// 为新帧打开事务并登记附件引用（每个附件一次 Write 租约；拒绝时不阻塞录制，只记账）
+    void TxOpen(uint32_t slot);
+    /// 把 `tx` 中所有仍活跃的引用走完 BeginRetire→ConfirmPayloadReleased；无法证明 ⇒ false
+    bool TxRetireActiveRefs(FrameSubmission &tx,const char *why);
+    /// `vkBeginCommandBuffer` 成功后确认丢弃（命令缓冲被重置 = 「命令已丢弃」证据）
+    void TxConfirmPendingDiscard(uint32_t slot);
+    /// `EndRender` 结果记账：成功⇒MarkRecorded；失败⇒RequestDiscard（等待重置证据）
+    void TxMarkEnd(bool ended,const char *why);
+    /// 设备静默后收敛全部事务（Clear 用），并把残余引用计入审计
+    void TxRetireAll(const char *proof);
+    /// 释放事务数组（Close 由各事务析构完成）
+    void TxDestroy();
+
 };//struct RenderTargetData
 
 }//namespace hgl::graph

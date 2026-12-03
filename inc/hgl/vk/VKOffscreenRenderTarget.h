@@ -172,13 +172,28 @@ public: // Command Buffer
     RenderCmdBuffer *   GetRenderCmdBuffer  ()override{return data ? data->GetCmdBuffer() : nullptr;}
 
     /// 提交：extra_waits 由调用方给出（主帧车道、上传完成等）
+    /// R3-C 起本函数是 `SubmitDetailed` 的 bool 适配层（true == 已提交）。
     virtual bool        Submit              (const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count)override
     {
-        // R3：离屏 RT 无 present，bool 即队列真实结果；结构化状态同步记账。
+        return SubmitDetailed(extra_waits,extra_wait_count).IsSubmitted();
+    }
+
+    /**
+    * R3-C：结构化提交（契约 §4.1）。
+    *
+    * 与旧 bool 的差别不只是「带上原因」：`data->SubmitDetailed` 先做事务预留，
+    * 预留被硬阻塞时**不会**调用 vkQueueSubmit*，返回 `NotSubmitted`；驱动可能已
+    * 执行的失败返回 `Failed/Unknown`，调用方不得据此回滚为「未提交」（A6/A7）。
+    * `queue_submit_status` 与 `last_queue_submission` 仍按同一次调用的证据发布。
+    */
+    virtual SubmitResult SubmitDetailed     (const SemaphoreSubmit *extra_waits,
+                                             const uint32_t extra_wait_count)override
+    {
+        // R3：离屏 RT 无 present，结果即队列真实结果；结构化状态同步记账。
         BeginQueueSubmit();
 
         if(!data)
-            return(false);
+            return(SubmitResult::NotSubmitted(0u,"missing-target-data"));
 
         if(!render_recording_valid)
         {
@@ -187,14 +202,16 @@ public: // Command Buffer
                 DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
 #endif
             ClearQueueSubmission(SyncSubmitStatus::NotSubmitted);
-            return false;
+            DeviceQueue *queue=data->GetQueue();
+            return(SubmitResult::NotSubmitted(queue?queue->GetInstanceId():0u,"recording_invalid"));
         }
-        GpuSubmissionToken submission_token;
-        const bool submitted=data->Submit(extra_waits,extra_wait_count,&submission_token);
-        if(submitted && submission_token.IsValid())
-            PublishQueueSubmission(submission_token);
+
+        const SubmitResult res=data->SubmitDetailed(extra_waits,extra_wait_count,nullptr);
+        const bool submitted=res.IsSubmitted();
+        if(submitted)
+            PublishQueueSubmission(res.token);
         else
-            ClearQueueSubmission(SyncSubmitStatus::Failed);
+            ClearQueueSubmission(res.status);
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
         {
@@ -231,7 +248,7 @@ public: // Command Buffer
         debug_managed_pass=false;
 #endif
         render_recording_valid=false;
-        return submitted;
+        return res;
     }
 
     /// per-frame 数据槽号（L2W ring / CameraInfo 行 / Viewport 槽按它取号）

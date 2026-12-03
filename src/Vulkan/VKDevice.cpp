@@ -3,6 +3,7 @@
 #include<hgl/vk/VKFence.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKRenderTargetData.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/pipeline/VKComputePipeline.h>
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
@@ -544,6 +545,12 @@ void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
         io.blockage = ShutdownBlockage();
         io.rings_left = io.domains_left = io.records_left = io.leases_left = 0u;
         io.untracked_ops = 0ull;
+
+        // tracker 不存在（早期失败路径）时，事务侧计数仍要给出可读值：此时若有残余，
+        // 说明 RT 未经 Clear() 就被丢弃，同样是审计事实。
+        io.resource_refs     = graph::RenderTargetData::GetAuditResourceRefs();
+        io.resource_discards = graph::RenderTargetData::GetAuditPendingDiscards();
+        io.resource_live_tx  = graph::RenderTargetData::GetAuditLiveTransactions();
         return;
     }
 
@@ -553,6 +560,12 @@ void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
     io.records_left  = attr->submission_tracker->GetRecordCount();
     io.leases_left   = attr->submission_tracker->GetOutstandingLeaseCount();
     io.untracked_ops = attr->submission_tracker->GetUntrackedQueueOpCount();
+
+    // R3-C：帧提交事务的残余（进程级计数，见 VKRenderTargetData.cpp）。离屏 RT 的
+    // 生命周期属于 world/场景层，关停顺序上先于设备关闭 ⇒ 正常应为 0/0。
+    io.resource_refs     = graph::RenderTargetData::GetAuditResourceRefs();
+    io.resource_discards = graph::RenderTargetData::GetAuditPendingDiscards();
+    io.resource_live_tx  = graph::RenderTargetData::GetAuditLiveTransactions();
 }
 
 DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
