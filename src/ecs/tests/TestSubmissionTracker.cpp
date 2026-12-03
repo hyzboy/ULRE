@@ -1513,6 +1513,229 @@ static int ScenarioConsumerCredentials()
     return 0;
 }
 
+/* ── 场景 17：可判定、可重试的关闭闸门（R2 步骤 A，D3 修复前置）────────────
+ *
+ * 现网缺陷：~VulkanDevAttr 无条件 BeginShutdown() 先摧毁 tracker 的证明能力，
+ * 使「关闭失败」与「无法证明」不可分辨。新闸门 TryBeginShutdown() 的契约：
+ *   1) 无未决证据 ⇒ 关闭成功且幂等；
+ *   2) 存在未证明的已提交记录 ⇒ 拒绝，且**完全不改状态**（仍可查询、仍可记账、
+ *      仍可预留）⇒ 调用方能推进退休后重试；
+ *   3) Blocked → 推进退休 → Closed 的重试路径可走通。
+ */
+
+static int ScenarioRetryableCloseGate()
+{
+    /* 17a：干净 tracker ⇒ CanClose 只判定不关闭；TryBeginShutdown 成功且幂等 */
+    {
+        SubmissionTracker tracker(kDevGen);
+
+        if(!Check(tracker.RegisterRing(71,MakeQueue(1),4),"注册环 71 必须成功"))
+            return 341;
+
+        ShutdownBlockage blockage;
+        blockage.unproven_submitted=999u;                   // 期望被采样覆盖
+
+        if(!Check(tracker.CanClose(&blockage),"无未决证据时 CanClose 必须为 true"))
+            return 342;
+        if(!Check(!blockage.BlocksClose() && blockage.unproven_submitted==0u &&
+                  blockage.unresolved_reserved==0u && blockage.outstanding_leases==0u &&
+                  blockage.device_lost_records==0u,"CanClose 应把 blockage 全部清零"))
+            return 343;
+        if(!Check(!tracker.IsClosed(),"CanClose 只判定，不得关闭 tracker"))
+            return 344;
+        if(!Check(tracker.TryBeginShutdown(nullptr),"无未决证据时 TryBeginShutdown 必须成功"))
+            return 345;
+        if(!Check(tracker.IsClosed(),"关闭成功后必须进入终态"))
+            return 346;
+        if(!Check(tracker.TryBeginShutdown(nullptr) && tracker.CanClose(nullptr),
+                 "重复关闭必须幂等"))
+            return 347;
+    }
+
+    /* 17b：未证明的已提交记录 ⇒ 拒绝，且证明能力完好（D3 的修复点） */
+    {
+        FakeProbe probe;                                    // 默认 AllPending
+        SubmissionTracker tracker(kDevGen);
+        tracker.SetProbe(&probe);
+
+        if(!Check(tracker.RegisterRing(72,MakeQueue(2),4),"注册环 72 必须成功"))
+            return 348;
+
+        GpuSubmissionToken t1;
+        if(!Check(SubmitOnce(tracker,72,&t1),"环 72 提交必须成功"))
+            return 349;
+
+        ShutdownBlockage blockage;
+
+        if(!Check(!tracker.TryBeginShutdown(&blockage),"存在未证明提交时不得关闭"))
+            return 350;
+        if(!Check(blockage.unproven_submitted==1u,"应上报 1 条未证明提交"))
+            return 351;
+        if(!Check(!tracker.IsClosed(),"拒绝关闭后 tracker 不得进入终态"))
+            return 352;
+        if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Pending,"拒绝后仍可查询原记录"))
+            return 353;
+        if(!Check(tracker.GetRecordCount()==1u,"拒绝关闭不得改变记账"))
+            return 354;
+
+        const uint64_t ops_before=tracker.GetUntrackedQueueOpCount();
+        tracker.NotifyUntrackedQueueOp(MakeQueue(2));
+        if(!Check(tracker.GetUntrackedQueueOpCount()==ops_before+1,"拒绝关闭后同域记账仍生效"))
+            return 355;
+
+        /* 17c：推进退休（探针放行）后重试 ⇒ Blocked → Closed */
+        if(!Check(tracker.WaitToken(t1,0)==SubmissionQueryResult::Pending,"探针未放行时仍 Pending"))
+            return 356;
+
+        probe.mode=FakeProbe::Mode::AllComplete;
+
+        if(!Check(tracker.WaitToken(t1,0)==SubmissionQueryResult::Complete,"探针放行后应判完成"))
+            return 357;
+        if(!Check(tracker.TryBeginShutdown(&blockage),"证据全部证明后必须可关闭"))
+            return 358;
+        if(!Check(tracker.IsClosed() && blockage.unproven_submitted==0u,"关闭成功且计数清零"))
+            return 359;
+        if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Error,"终态后一律 Error"))
+            return 360;
+    }
+
+    return 0;
+}
+
+/* ── 场景 18：关闭闸门的其余阻塞条件（R2 步骤 A）──────────────────────────
+ *
+ * 覆盖仲裁方必须先处置的三类证据：未绑定预留、在租约、以及 device_lost 豁免；
+ * 并锁定旧 BeginShutdown() 的无条件终态语义未被改动（既有契约）。
+ */
+
+static int ScenarioCloseBlockageKinds()
+{
+    /* 18a：未绑定的预留（Reserved）阻塞，AbandonSubmission 处置后放行 */
+    {
+        SubmissionTracker tracker(kDevGen);
+
+        if(!Check(tracker.RegisterRing(81,MakeQueue(3),4),"注册环 81 必须成功"))
+            return 361;
+
+        uint64_t serial=0;
+        uint32_t slot=0;
+
+        if(!Check(tracker.ReserveSubmission(81,&serial,&slot),"预留必须成功"))
+            return 362;
+
+        ShutdownBlockage blockage;
+
+        if(!Check(!tracker.CanClose(&blockage),"未绑定预留必须阻塞关闭"))
+            return 363;
+        if(!Check(blockage.unresolved_reserved==1u,"应上报 1 条未绑定预留"))
+            return 364;
+        if(!Check(!tracker.TryBeginShutdown(&blockage) && !tracker.IsClosed(),
+                 "TryBeginShutdown 拒绝后不得进入终态"))
+            return 365;
+
+        tracker.AbandonSubmission(81,serial,slot);
+
+        if(!Check(tracker.CanClose(&blockage),"预留处置后应可关闭"))
+            return 366;
+        if(!Check(blockage.unresolved_reserved==0u,"处置后计数应清零"))
+            return 367;
+        // 拒绝关闭未进入终态 ⇒ 仍接受新的预留（关闭被推迟而非作废）
+        if(!Check(tracker.ReserveSubmission(81,&serial,&slot),"拒绝关闭后仍应接受新预留"))
+            return 388;
+        tracker.AbandonSubmission(81,serial,slot);
+    }
+
+    /* 18b：在租约阻塞；Release 后放行（已 Complete 但未退休的记录不阻塞） */
+    {
+        FakeProbe probe;
+        probe.mode=FakeProbe::Mode::AllComplete;
+        SubmissionTracker tracker(kDevGen);
+        tracker.SetProbe(&probe);
+
+        if(!Check(tracker.RegisterRing(82,MakeQueue(4),4),"注册环 82 必须成功"))
+            return 368;
+
+        GpuSubmissionToken t;
+        if(!Check(SubmitOnce(tracker,82,&t),"环 82 提交必须成功"))
+            return 369;
+        if(!Check(tracker.WaitToken(t,0)==SubmissionQueryResult::Complete,"应判完成"))
+            return 370;
+
+        SubmissionEvidence ev;
+
+        if(!Check(tracker.AcquireEvidence(t,&ev),"取证必须成功"))
+            return 371;
+
+        ShutdownBlockage blockage;
+
+        if(!Check(!tracker.TryBeginShutdown(&blockage),"在租约未释放时不得关闭"))
+            return 372;
+        if(!Check(blockage.outstanding_leases==1u && blockage.unproven_submitted==0u,
+                 "应只上报在租约，不重复计为未证明提交"))
+            return 373;
+
+        ev.Release();
+
+        if(!Check(tracker.TryBeginShutdown(&blockage),"租约释放后必须可关闭"))
+            return 374;
+        if(!Check(tracker.IsClosed(),"应已进入终态"))
+            return 375;
+    }
+
+    /* 18c：device_lost 环的未证明记录不阻塞（走 DeviceLostFinalized 终态出口） */
+    {
+        SubmissionTracker tracker(kDevGen);                 // 无探针 ⇒ 永远无法证明
+
+        if(!Check(tracker.RegisterRing(83,MakeQueue(5),4),"注册环 83 必须成功"))
+            return 376;
+
+        GpuSubmissionToken t;
+        if(!Check(SubmitOnce(tracker,83,&t),"环 83 提交必须成功"))
+            return 377;
+
+        ShutdownBlockage blockage;
+
+        if(!Check(!tracker.CanClose(&blockage) && blockage.unproven_submitted==1u,
+                 "丢失前未证明提交必须阻塞"))
+            return 378;
+
+        tracker.MarkDeviceLost(83);
+
+        if(!Check(tracker.CanClose(&blockage),"device_lost 后应不再阻塞"))
+            return 379;
+        if(!Check(blockage.unproven_submitted==0u && blockage.device_lost_records==1u,
+                 "丢失记录应单独上报，不再计为未证明"))
+            return 380;
+        if(!Check(tracker.TryBeginShutdown(nullptr),"丢失场景下必须能关闭"))
+            return 381;
+        if(!Check(tracker.QueryToken(t)==SubmissionQueryResult::Error,"关闭后回归 Error 契约"))
+            return 382;
+    }
+
+    /* 18d：旧 BeginShutdown() 的无条件终态语义未改动（析构期兜底仍成立） */
+    {
+        SubmissionTracker tracker(kDevGen);
+
+        if(!Check(tracker.RegisterRing(84,MakeQueue(6),4),"注册环 84 必须成功"))
+            return 383;
+
+        GpuSubmissionToken t;
+        if(!Check(SubmitOnce(tracker,84,&t),"环 84 提交必须成功"))
+            return 384;
+
+        tracker.BeginShutdown();
+
+        if(!Check(tracker.IsClosed(),"BeginShutdown 仍应无条件置终态"))
+            return 385;
+        if(!Check(tracker.QueryToken(t)==SubmissionQueryResult::Error,"终态后一律 Error"))
+            return 386;
+        if(!Check(tracker.CanClose(nullptr),"已终态时 CanClose 返回 true"))
+            return 387;
+    }
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -1535,6 +1758,8 @@ int main()
         { "fence_slot_recycle",    ScenarioFenceSlotRecycle },
         { "untracked_queue_ops",   ScenarioUntrackedQueueOps },
         { "consumer_credentials",  ScenarioConsumerCredentials },
+        { "retryable_close_gate",  ScenarioRetryableCloseGate },
+        { "close_blockage_kinds",  ScenarioCloseBlockageKinds },
     };
 
     for(auto &c:cases)

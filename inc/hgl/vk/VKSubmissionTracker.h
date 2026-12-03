@@ -66,6 +66,26 @@ struct SubmissionRecord
 };
 
 /**
+ * 关闭判定的可审计拒绝原因（R2-A，方案 A §4.4 / §4.6）。
+ *
+ * `SubmissionTracker::TryBeginShutdown()` / `CanClose()` 在**同一次** `state_lock`
+ * 采样内填写本结构，避免「先查记录数再查租约数」之间被并发推进、导致上报与实际不一致。
+ * 全零即表示 tracker 内不存在无法判定的证据，允许关闭。
+ */
+struct ShutdownBlockage
+{
+    uint32_t unproven_submitted  = 0;   ///< 已提交但未证明完成（非 device_lost 环）→ 阻止关闭
+    uint32_t unresolved_reserved = 0;   ///< 预留未绑定（`Reserved`）→ 阻止关闭（可 `AbandonSubmission` 处置）
+    uint32_t outstanding_leases  = 0;   ///< 仍被外部持有的证据租约 → 阻止关闭（§4.1）
+    uint32_t device_lost_records = 0;   ///< device_lost 环上未证明的记录 → **不**阻止关闭（走终态出口）
+
+    bool BlocksClose() const
+    {
+        return unproven_submitted!=0u || unresolved_reserved!=0u || outstanding_leases!=0u;
+    }
+};
+
+/**
  * 「这条记录对应的 GPU 工作完成了吗」的后端探针。
  *
  * 抽出来的目的：记录状态机、租约、同步域这些逻辑必须能在纯 CPU 台架里测；
@@ -219,6 +239,7 @@ class SubmissionTracker
     SubmissionQueryResult EvaluateLocked(const SubmissionRing &ring,
                                         const SubmissionRecord &record) const;
     uint32_t GetOutstandingLeaseCountLocked() const;
+    void     SampleShutdownBlockageLocked(ShutdownBlockage &out) const;
 
 public:
 
@@ -418,6 +439,31 @@ public:
      * 必须在所有 `DeviceQueue` wrapper 注销**之后**、`vkDestroyDevice` **之前**调用。
      */
     void BeginShutdown();
+
+    /**
+     * **可判定、可重试**的关闭闸门（R2-A）。与 `BeginShutdown()` 的分工：
+     * `BeginShutdown()` 是无条件终态（析构期兜底，语义不变，已被既有测试固化）；
+     * 本函数只在 tracker 内不存在「无法判定」的证据时才置 `closed`：
+     *
+     * - `Submitted` 且未证明完成 → 拒绝（`unproven_submitted`）；
+     * - `Reserved`（预留未绑定）→ 拒绝（`unresolved_reserved`，调用方须先
+     *   `AbandonSubmission()` 或 `CommitSubmission()` 处置）；
+     * - 记录仍有租约未释放 → 拒绝（`outstanding_leases`，§4.1「租约生命周期短于 tracker」；
+     *   释放租约是纯 CPU 操作，故不构成死锁）；
+     * - 环已 `device_lost` → 其未证明记录**不**阻止关闭（`device_lost_records` 仅作上报），
+     *   由关闭仲裁走 `DeviceLostFinalized` 终态出口。
+     *
+     * 拒绝时**不改变任何状态**：`closed` 仍为 false，`QueryToken`/`WaitToken`/
+     * `RecycleFenceSlot`/记账继续可用 ⇒ 调用方可推进退休后重试（`Blocked → … → Closed`）。
+     * 已关闭时重复调用返回 true（幂等）。
+     *
+     * @param out_blockage 可选输出，写入本次采样的判定依据（无论成功与否都会被覆写）。
+     * @return true = 已关闭；false = 关闭被推迟，tracker 仍可查询。
+     */
+    bool TryBeginShutdown(ShutdownBlockage *out_blockage=nullptr);
+
+    /// 只判定不关闭：条件与 `TryBeginShutdown(nullptr)` 一致（已关闭时返回 true）。
+    bool CanClose(ShutdownBlockage *out_blockage=nullptr) const;
 
     bool IsClosed() const { return closed; }
 

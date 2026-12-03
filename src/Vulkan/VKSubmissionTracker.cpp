@@ -1283,6 +1283,91 @@ void SubmissionTracker::BeginShutdown()
     closed=true;
 }
 
+void SubmissionTracker::SampleShutdownBlockageLocked(ShutdownBlockage &out) const
+{
+    out=ShutdownBlockage();
+
+    for(int i=0;i<rings.GetCount();++i)
+    {
+        const SubmissionRing *ring=rings[i];
+
+        for(int j=ring->head;j<ring->records.GetCount();++j)
+        {
+            const SubmissionRecord &record=ring->records[j];
+
+            // 租约释放是纯 CPU 操作，任何情况下都必须先做完，故不按 device_lost 豁免。
+            if(record.lease_count!=0u)
+                out.outstanding_leases+=record.lease_count;
+
+            if(record.state==SubmissionRecordState::Reserved)
+            {
+                ++out.unresolved_reserved;
+                continue;
+            }
+
+            if(record.state!=SubmissionRecordState::Submitted)
+                continue;                                   // Complete / Abandoned：仅待回收
+
+            if(IsProvableCompleteLocked(*ring,record))
+                continue;                                   // 环复用已证明完成，无需探针
+
+            if(ring->device_lost)
+                ++out.device_lost_records;                  // 永不可能取得证明 → 终态出口处理
+            else
+                ++out.unproven_submitted;
+        }
+    }
+}
+
+bool SubmissionTracker::CanClose(ShutdownBlockage *out_blockage) const
+{
+    MutexLock lock(&state_lock);
+
+    if(closed)
+    {
+        if(out_blockage)
+            *out_blockage=ShutdownBlockage();
+
+        return true;
+    }
+
+    ShutdownBlockage blockage;
+
+    SampleShutdownBlockageLocked(blockage);
+
+    if(out_blockage)
+        *out_blockage=blockage;
+
+    return !blockage.BlocksClose();
+}
+
+bool SubmissionTracker::TryBeginShutdown(ShutdownBlockage *out_blockage)
+{
+    MutexLock lock(&state_lock);
+
+    if(closed)
+    {
+        if(out_blockage)
+            *out_blockage=ShutdownBlockage();
+
+        return true;                                        // 幂等：已处于终态
+    }
+
+    ShutdownBlockage blockage;
+
+    SampleShutdownBlockageLocked(blockage);
+
+    const bool ok=!blockage.BlocksClose();
+
+    if(ok)
+        closed=true;
+
+    if(out_blockage)
+        *out_blockage=blockage;
+
+    return ok;
+}
+
 uint32_t SubmissionTracker::GetRecordCount() const
 {
     MutexLock lock(&state_lock);
