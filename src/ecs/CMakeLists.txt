@@ -577,7 +577,14 @@ add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp
 
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
-add_ulre_unit_test(TestSyncShadowContrast tests/TestSyncShadowContrast.cpp LIBS ULRE.Vulkan)
+# TestSyncShadowContrast 依赖 hgl::graph::BuildSyncContrast，而 SyncShadowContrast.cpp
+# 只在 ULRE_ENABLE_DEBUG_BRIDGE=ON 时才编入 ULRE.Vulkan
+# （src/Vulkan/CMakeLists.txt 的 18.0.1 组在选项关闭时 REMOVE_ITEM）。
+# 与 TestFramePassScheduler / TestSyncTrace 同一口径：选项关闭时不注册目标，
+# 否则基线构建报 LNK2019（配置门控缺口，非代码缺陷）。
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    add_ulre_unit_test(TestSyncShadowContrast tests/TestSyncShadowContrast.cpp LIBS ULRE.Vulkan)
+endif()
 add_ulre_unit_test(TestSyncAutomatic tests/TestSyncAutomatic.cpp LIBS ULRE.Vulkan)
 add_ulre_unit_test(TestSyncHZBDependency tests/TestSyncHZBDependency.cpp LIBS ULRE.Vulkan)
 
@@ -585,7 +592,10 @@ add_ulre_unit_test(TestSyncHZBDependency tests/TestSyncHZBDependency.cpp LIBS UL
 add_ulre_unit_test(TestFixedPathConfig tests/TestFixedPathConfig.cpp)
 
 # 同步回退与使用声明合同（批次 C6）：边台账表、步骤使用校验、事务归因、影子零注入。
-add_ecs_test(TestSyncFallback tests/TestSyncFallback.cpp)
+# 影子对比同样调用 hgl::graph::BuildSyncContrast ⇒ 与 TestSyncShadowContrast 同门控。
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    add_ecs_test(TestSyncFallback tests/TestSyncFallback.cpp)
+endif()
 
 # Core 层边界闸门：**只**链接 ULRE.ECS.Core（不链接 ULRE::Engine）。
 # Core 头一旦重新引入 hgl/graph、hgl/vk 或 vulkan 头，本目标编不过；
@@ -1044,13 +1054,15 @@ if(BUILD_TESTING)
         TestSyncPlan
         PROPERTIES LABELS "render;synchronization;plan" TIMEOUT 60)
 
-    add_test(
-        NAME TestSyncShadowContrast
-        COMMAND TestSyncShadowContrast
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestSyncShadowContrast
-        PROPERTIES LABELS "render;synchronization;plan;diagnostic" TIMEOUT 60)
+    if(ULRE_ENABLE_DEBUG_BRIDGE)
+        add_test(
+            NAME TestSyncShadowContrast
+            COMMAND TestSyncShadowContrast
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestSyncShadowContrast
+            PROPERTIES LABELS "render;synchronization;plan;diagnostic" TIMEOUT 60)
+    endif()
 
     add_test(
         NAME TestSyncAutomatic
@@ -1076,13 +1088,15 @@ if(BUILD_TESTING)
         TestFixedPathConfig
         PROPERTIES LABELS "render;synchronization;fixed-path" TIMEOUT 60)
 
-    add_test(
-        NAME TestSyncFallback
-        COMMAND TestSyncFallback
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestSyncFallback
-        PROPERTIES LABELS "render;synchronization;fallback" TIMEOUT 60)
+    if(ULRE_ENABLE_DEBUG_BRIDGE)
+        add_test(
+            NAME TestSyncFallback
+            COMMAND TestSyncFallback
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestSyncFallback
+            PROPERTIES LABELS "render;synchronization;fallback" TIMEOUT 60)
+    endif()
 
     add_test(
         NAME TestCullOutputStreamContract
