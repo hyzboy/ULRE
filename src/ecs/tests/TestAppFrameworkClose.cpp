@@ -1,0 +1,269 @@
+// TestAppFrameworkClose.cpp —— 方案 A / R2-E：`AppFramework::Close()` 宿主仲裁契约
+//
+// 覆盖 doc/meshlet-lod-device-lifecycle-refactor-plan.md §3.1（权威次序）与
+// §3.3（硬约束）在**宿主层**的后果，以及 O1=`leak_and_report` 的可观测面：
+//   P1 显式 `Close()`：终态 `Closed`、宿主先驱动 ECS→GraphicsContext 再交设备
+//      （设备侧贡献者表届时只剩台架自己 ⇒ 次序可证）、唯一静默点先于退休（N5）、
+//      关闭回调里重入返回 `Blocked` 且不污染外层（N2）、第二次 `Close()` 幂等重放。
+//   P2 漏调 `Close()`：析构兜底仲裁，进程存活、无崩溃。
+//   P3 兜底之后再 `Init()`+`Close()`：证明 P2 确实走完了进程级收尾
+//      （着色器编译器/资产挂载可重建 ⇒ 全局态没被 Blocked 路径跳过而卡死）。
+//   P4 从未 `Init()` 的框架：`Close()` 合成终态（半初始化/空框架不得报错）。
+//
+// 与无设备台架的分工：`TestEcsCloseStateMachine` 管 ECS 层、`TestSubmissionTracker`
+// 管设备状态机与闸门纯函数；本台架**用真实窗口 + 真实 VkDevice**，因为 R2-E 改的
+// 正是宿主如何驱动这条链。无 Vulkan/窗口环境时记日志跳过并返回 0
+// （与 `TestBufferSnapshotGPU` 同口径）。
+#include <hgl/framework/AppFramework.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/VKDeviceClose.h>
+#include <hgl/platform/Window.h>
+#include <hgl/type/String.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+
+namespace
+{
+    /// 挂在真实设备上的观测贡献者：次序、静默点、重入保护三件事都只能在这里取样，
+    /// 因为它们是「设备阶段进行中」的事实，事后无从还原。
+    class WatchContributor final : public graph::IDeviceCloseContributor
+    {
+        AppFramework *app_;
+        graph::VulkanDevice *dev_;
+
+    public:
+        bool stop_called = false;
+        bool retire_called = false;
+        bool admissions_closed_at_stop = false;
+        uint32_t contributor_count_at_stop = 0xFFFFFFFFu;
+        uint32_t contributor_count_at_retire = 0xFFFFFFFFu;
+        bool quiesce_proven_at_retire = false;
+        bool reentry_seen = false;
+        graph::DeviceCloseStatus reentry_status = graph::DeviceCloseStatus::Closed;
+        graph::DeviceCloseStage reentry_stage = graph::DeviceCloseStage::None;
+        AnsiString reentry_reason;
+
+        WatchContributor(AppFramework *app, graph::VulkanDevice *dev)
+            : app_(app), dev_(dev)
+        {
+        }
+
+        const char *CloseContributorName() const override { return "BenchWatch"; }
+
+        bool ContributorStopProducers(AnsiString &reason) override
+        {
+            stop_called = true;
+            admissions_closed_at_stop = (dev_ && !dev_->AreAdmissionsOpen());
+
+            // 宿主已驱动完 ECS/GC（两者都在自己 Close 的尾部注销）⇒ 表里只剩我。
+            contributor_count_at_stop = dev_ ? dev_->GetCloseContributorCount() : 0u;
+
+            // N2：在关闭回调里重入宿主。必须拿到 Blocked，且外层不受影响
+            //（外层结束时仍是 Closed）。
+            const graph::DeviceCloseReport inner = app_->Close();
+            reentry_seen = true;
+            reentry_status = inner.status;
+            reentry_stage = inner.stage;
+            reentry_reason = inner.reason;
+
+            reason.Clear();
+            return true;
+        }
+
+        bool ContributorRetireResources(AnsiString &reason) override
+        {
+            retire_called = true;
+            contributor_count_at_retire = dev_ ? dev_->GetCloseContributorCount() : 0u;
+
+            // §3.3-5：退休只能发生在唯一静默点之后。
+            quiesce_proven_at_retire = (dev_ && dev_->IsQuiesceProven());
+
+            reason.Clear();
+            return true;
+        }
+    };
+
+    bool Check(bool ok, const char *name)
+    {
+        if (!ok)
+            GLogError(u8"FAIL: %s", name);
+        return ok;
+    }
+
+    const char *StatusText(graph::DeviceCloseStatus s)
+    {
+        return graph::DeviceCloseStatusName(s);
+    }
+
+    // P1：真实设备上的显式关闭 + 次序/静默/重入/幂等取证。
+    // 返回 1 = 环境缺失（无窗口或无 Vulkan 设备）⇒ 整台架跳过。
+    int ProbeExplicitClose()
+    {
+        AppFramework app(OS_TEXT("TestAppFrameworkClose-P1"));
+
+        if (!app.Init(64, 64))
+        {
+            GLogWarning(u8"跳过 TestAppFrameworkClose：AppFramework::Init 失败（无窗口/Vulkan 环境）");
+            (void)app.Close();
+            return 1;
+        }
+
+        graph::VulkanDevice *device = app.GetDevice();
+        if (!Check(device != nullptr, "P1a Init 后设备存在"))
+            return 2;
+        if (!Check(app.GetECSContext() != nullptr, "P1b Init 后默认世界存在"))
+            return 2;
+        if (!Check(!device->IsDeviceClosed(), "P1c 关闭前设备未终态"))
+            return 2;
+        if (!Check(device->AreAdmissionsOpen(), "P1d 关闭前设备准入仍开"))
+            return 2;
+
+        const uint64_t identity = device->GetDevAttr() ? device->GetDevAttr()->device_generation : 0ull;
+
+        WatchContributor watch(&app, device);
+        device->RegisterCloseContributor(&watch);
+        if (!Check(device->GetCloseContributorCount() >= 1u, "P1e 台架贡献者已入表"))
+            return 2;
+
+        const graph::DeviceCloseReport report = app.Close();
+
+        if (!Check(report.status == graph::DeviceCloseStatus::Closed, "P1f 显式关闭达 Closed"))
+        {
+            GLogError(u8"  实况：%s", report.ToString().c_str());
+            return 2;
+        }
+        if (!Check(report.stage == graph::DeviceCloseStage::DestroyDevice, "P1g 终态落在 DestroyDevice"))
+            return 2;
+        if (!Check(report.IsTerminalSuccess(), "P1h IsTerminalSuccess 为真"))
+            return 2;
+        if (!Check(identity == 0ull || report.device_identity == identity, "P1i 报告携带设备代次"))
+            return 2;
+
+        // 次序与静默点取证（都在设备阶段进行中采样）
+        if (!Check(watch.stop_called, "P1j 设备 StopProducers 驱动了贡献者"))
+            return 2;
+        if (!Check(watch.admissions_closed_at_stop, "P1k 贡献者被驱动时设备准入已关"))
+            return 2;
+        if (!Check(watch.contributor_count_at_stop == 1u, "P1l 宿主已先关掉 ECS/GC 两层（表内只剩台架）"))
+            return 2;
+        if (!Check(watch.retire_called, "P1m 设备 RetireResources 驱动了贡献者"))
+            return 2;
+        if (!Check(watch.contributor_count_at_retire == 1u, "P1n 退休时表内仍只剩台架（无遗留注册）"))
+            return 2;
+        if (!Check(watch.quiesce_proven_at_retire, "P1o 退休发生在唯一静默点之后（N5）"))
+            return 2;
+
+        // 重入保护（N2）
+        if (!Check(watch.reentry_seen, "P1p 关闭回调内的重入已发生"))
+            return 2;
+        if (!Check(watch.reentry_status == graph::DeviceCloseStatus::Blocked, "P1q 重入返回 Blocked"))
+            return 2;
+        if (!Check(watch.reentry_stage == graph::DeviceCloseStage::StopProducers, "P1r 重入停在 StopProducers"))
+            return 2;
+        if (!Check(!watch.reentry_reason.IsEmpty(), "P1s 重入报告带原因"))
+            return 2;
+
+        if (!Check(app.IsClosed(), "P1t 宿主状态位已置终态"))
+            return 2;
+
+        // 幂等重放：不得重复拆除，报告一致
+        const graph::DeviceCloseReport replay = app.Close();
+        if (!Check(replay.status == graph::DeviceCloseStatus::Closed, "P1u 二次 Close 重放终态"))
+            return 2;
+        if (!Check(replay.stage == report.stage && replay.device_identity == report.device_identity,
+                   "P1v 二次 Close 与缓存报告一致"))
+            return 2;
+
+        GLogInfo(u8"P1 通过：%s", report.ToString().c_str());
+        return 0;
+    }
+
+    // P2：漏调 Close() —— 析构兜底。只能断言「活下来了」：对象随作用域消失。
+    void ProbeDtorBottomLine()
+    {
+        AppFramework app(OS_TEXT("TestAppFrameworkClose-P2"));
+
+        if (!app.Init(64, 64))
+        {
+            GLogWarning(u8"P2 跳过：AppFramework::Init 失败");
+            (void)app.Close();
+            return;
+        }
+
+        GLogInfo(u8"P2：故意不调用 Close()，由析构兜底仲裁");
+    }
+
+    // P3：兜底之后重新 Init/Close —— 证明进程级全局态可重建（P2 走完了收尾）。
+    int ProbeReinitAfterBottomLine()
+    {
+        AppFramework app(OS_TEXT("TestAppFrameworkClose-P3"));
+
+        if (!app.Init(64, 64))
+        {
+            GLogError(u8"P3 失败：P2 兜底收尾后无法再次 Init（全局态被卡死）");
+            (void)app.Close();
+            return 3;
+        }
+
+        const graph::DeviceCloseReport report = app.Close();
+        if (!Check(report.status == graph::DeviceCloseStatus::Closed, "P3a 二次框架仍能 Closed"))
+        {
+            GLogError(u8"  实况：%s", report.ToString().c_str());
+            return 3;
+        }
+
+        GLogInfo(u8"P3 通过：%s", report.ToString().c_str());
+        return 0;
+    }
+
+    // P4：从未 Init 的框架 —— 合成终态，不是错误。放在最后：它不进 APP_FRAMEWORK_COUNT
+    // 的配对（Init 未执行），会把计数压成负数，因此不能污染前面各阶段。
+    int ProbeEmptyFramework()
+    {
+        AppFramework app(OS_TEXT("TestAppFrameworkClose-P4"));
+
+        const graph::DeviceCloseReport report = app.Close();
+        if (!Check(report.IsTerminalSuccess(), "P4a 空框架 Close 达终态"))
+            return 4;
+        if (!Check(report.status == graph::DeviceCloseStatus::Closed, "P4b 空框架判为 Closed 而非 Error"))
+            return 4;
+        if (!Check(app.IsClosed(), "P4c 空框架状态位已置终态"))
+            return 4;
+
+        const graph::DeviceCloseReport replay = app.Close();
+        if (!Check(replay.status == report.status, "P4d 空框架二次 Close 幂等"))
+            return 4;
+
+        GLogInfo(u8"P4 通过：%s", report.ToString().c_str());
+        return 0;
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestAppFrameworkClose"));
+
+    const int p1 = ProbeExplicitClose();
+    if (p1 == 1)
+    {
+        GLogInfo(u8"TestAppFrameworkClose: 无可用窗口/Vulkan 环境，跳过");
+        return 0;
+    }
+    if (p1 != 0)
+        return p1;
+
+    ProbeDtorBottomLine();
+
+    const int p3 = ProbeReinitAfterBottomLine();
+    if (p3 != 0)
+        return p3;
+
+    const int p4 = ProbeEmptyFramework();
+    if (p4 != 0)
+        return p4;
+
+    GLogInfo(u8"TestAppFrameworkClose: 全部宿主关闭验收通过");
+    return 0;
+}

@@ -1736,6 +1736,89 @@ static int ScenarioCloseBlockageKinds()
             return 387;
     }
 
+    /* 18f：关闭需要「观察」而非「等待」；阻塞证据必须能命名持有者（R2-E / N7） */
+    {
+        FakeProbe probe;
+        probe.mode=FakeProbe::Mode::AllPending;             // GPU 还没跑完
+        SubmissionTracker tracker(kDevGen);
+        tracker.SetProbe(&probe);
+
+        if(!Check(tracker.RegisterRing(91,MakeQueue(7),4),"注册环 91 必须成功"))
+            return 470;
+
+        GpuSubmissionToken t1,t2;
+        if(!Check(SubmitOnce(tracker,91,&t1) && SubmitOnce(tracker,91,&t2),"环 91 应能提交两次"))
+            return 471;
+
+        ShutdownBlockage blockage;
+
+        if(!Check(!tracker.CanClose(&blockage),"未证明提交必须阻塞关闭"))
+            return 472;
+        if(!Check(blockage.unproven_submitted==2u && blockage.blocking_rings==1u,
+                 "应上报 2 条未证明记录、1 个阻塞环"))
+            return 473;
+        if(!Check(blockage.first_blocking_ring_id==91ull &&
+                  blockage.first_blocking_queue==static_cast<uint64_t>(reinterpret_cast<size_t>(MakeQueue(7))),
+                 "阻塞证据必须指名环身份与其物理队列"))
+            return 474;
+
+        const int calls_before=probe.probe_calls.load();
+
+        if(!Check(tracker.ResolveSubmittedRecords()==0u,"探针说未完成时观察不得凭空放行"))
+            return 475;
+        if(!Check(probe.probe_calls.load()>calls_before,"ResolveSubmittedRecords 必须真的去问探针"))
+            return 476;
+        if(!Check(!tracker.CanClose(nullptr),"无进展时依旧阻塞"))
+            return 477;
+
+        // GPU 完成后的下一次观察才放行：轮询窗口若只睡不问，永远等不到证明。
+        probe.mode=FakeProbe::Mode::AllComplete;
+
+        if(!Check(tracker.ResolveSubmittedRecords()==2u,"应新证明 2 条完成"))
+            return 478;
+        if(!Check(tracker.CanClose(&blockage),"观察后证据应已清空"))
+            return 479;
+        if(!Check(blockage.unproven_submitted==0u && blockage.blocking_rings==0u &&
+                  blockage.first_blocking_ring_id==0ull,"放行后诊断字段应一并归零"))
+            return 480;
+        if(!Check(tracker.TryBeginShutdown(nullptr),"清空后即可进入终态"))
+            return 481;
+        if(!Check(tracker.ResolveSubmittedRecords()==0u,"已终态时观察应是 no-op"))
+            return 482;
+    }
+
+    /* 18g：wrapper 已注销的环（vk_queue 归零）只能靠观察救回——真机关闭的实际形态 */
+    {
+        FakeProbe probe;
+        probe.mode=FakeProbe::Mode::AllPending;
+        SubmissionTracker tracker(kDevGen);
+        tracker.SetProbe(&probe);
+
+        if(!Check(tracker.RegisterRing(92,MakeQueue(8),4),"注册环 92 必须成功"))
+            return 483;
+
+        GpuSubmissionToken t;
+        if(!Check(SubmitOnce(tracker,92,&t),"环 92 提交必须成功"))
+            return 484;
+        if(!Check(tracker.UnregisterRing(92),"注销环 92 的 wrapper 必须成功"))
+            return 485;
+
+        ShutdownBlockage blockage;
+
+        if(!Check(!tracker.CanClose(&blockage),"注销后记录按设计仍存活并阻塞关闭"))
+            return 486;
+        if(!Check(blockage.first_blocking_ring_id==92ull && blockage.first_blocking_queue==0ull,
+                 "已注销环应报出 ring_id 且队列为 0"))
+            return 487;
+
+        probe.mode=FakeProbe::Mode::AllComplete;
+
+        if(!Check(tracker.ResolveSubmittedRecords()==1u,"已注销环仍应可被观察证明"))
+            return 488;
+        if(!Check(tracker.CanClose(nullptr),"证明后即可放行"))
+            return 489;
+    }
+
     return 0;
 }
 

@@ -1290,6 +1290,7 @@ void SubmissionTracker::SampleShutdownBlockageLocked(ShutdownBlockage &out) cons
     for(int i=0;i<rings.GetCount();++i)
     {
         const SubmissionRing *ring=rings[i];
+        bool ring_blocks=false;                             // 本环是否贡献了任一条阻塞证据
 
         for(int j=ring->head;j<ring->records.GetCount();++j)
         {
@@ -1297,11 +1298,15 @@ void SubmissionTracker::SampleShutdownBlockageLocked(ShutdownBlockage &out) cons
 
             // 租约释放是纯 CPU 操作，任何情况下都必须先做完，故不按 device_lost 豁免。
             if(record.lease_count!=0u)
+            {
                 out.outstanding_leases+=record.lease_count;
+                ring_blocks=true;
+            }
 
             if(record.state==SubmissionRecordState::Reserved)
             {
                 ++out.unresolved_reserved;
+                ring_blocks=true;
                 continue;
             }
 
@@ -1314,9 +1319,65 @@ void SubmissionTracker::SampleShutdownBlockageLocked(ShutdownBlockage &out) cons
             if(ring->device_lost)
                 ++out.device_lost_records;                  // 永不可能取得证明 → 终态出口处理
             else
+            {
                 ++out.unproven_submitted;
+                ring_blocks=true;
+            }
+        }
+
+        if(ring_blocks)
+        {
+            ++out.blocking_rings;
+
+            if(out.first_blocking_ring_id==0ull)
+            {
+                out.first_blocking_ring_id=ring->ring_id;
+                out.first_blocking_queue=(uint64_t)(size_t)ring->vk_queue;
+            }
         }
     }
+}
+
+uint32_t SubmissionTracker::ResolveSubmittedRecords()
+{
+    // 先在状态锁内取快照：探针与 fence 观察一律在锁外进行（与 QueryToken 同一约定）。
+    ValueArray<GpuSubmissionToken> pending;
+
+    {
+        MutexLock lock(&state_lock);
+
+        if(closed)
+            return 0u;
+
+        for(int i=0;i<rings.GetCount();++i)
+        {
+            const SubmissionRing *ring=rings[i];
+
+            for(int j=ring->head;j<ring->records.GetCount();++j)
+            {
+                const SubmissionRecord &record=ring->records[j];
+
+                if(record.state!=SubmissionRecordState::Submitted)
+                    continue;                               // 终态/预留不属本函数处置
+
+                if(IsProvableCompleteLocked(*ring,record))
+                    continue;                               // 环复用已证明，无需观察
+
+                pending.Add(record.token);
+            }
+        }
+    }
+
+    uint32_t resolved=0u;
+
+    // QueryToken 承担全部判定与写回（探针优先，否则查槽位 fence；DeviceLost 整环标记）。
+    for(int k=0;k<pending.GetCount();++k)
+    {
+        if(QueryToken(pending[k])==SubmissionQueryResult::Complete)
+            ++resolved;
+    }
+
+    return resolved;
 }
 
 bool SubmissionTracker::CanClose(ShutdownBlockage *out_blockage) const

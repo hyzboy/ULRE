@@ -195,8 +195,11 @@ public: //R2-B 设备关闭仲裁（方案 A §4.4 / §4.6）
     /**
      * R2-C：依赖树挂靠登记（幂等；`GraphicsContext::Initialize` 注册、`Close` 内注销）。
      *
-     * 设备的 `StopProducers` / `RetireResources` 阶段会按注册顺序调用这些贡献者，
-     * 因此「谁停了生产者、谁退休了资源」在 `[CLOSE]` 日志里可枚举，而不是靠约定。
+     * 设备的 `StopProducers` / `RetireResources` 阶段会调用这些贡献者，因此
+     * 「谁停了生产者、谁退休了资源」在 `[CLOSE]` 日志里可枚举，而不是靠约定。
+     * 次序（N6，R2-E）：`StopProducers` 按**注册序**（停生产者与依赖方向无关）；
+     * `RetireResources` 按**逆注册序（LIFO）**——注册序是「先基座、后依赖」，
+     * 而退休必须反过来（先还依赖、再拆基座），否则依赖方还在借基座的资源。
      */
                 void                RegisterCloseContributor    (IDeviceCloseContributor *c);
                 void                UnregisterCloseContributor  (IDeviceCloseContributor *c);

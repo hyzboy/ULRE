@@ -640,6 +640,10 @@ add_ecs_test(TestGraphicsContextShutdownCallbacks tests/TestGraphicsContextShutd
 # 方案 A / R2-D：ECSContext 关闭状态机契约（阶段状态、幂等回放、重入 Blocked、适配器语义）
 add_ecs_test(TestEcsCloseStateMachine tests/TestEcsCloseStateMachine.cpp)
 
+# 方案 A / R2-E：AppFramework::Close 宿主仲裁契约（真实窗口+设备：次序、唯一静默点、
+# 重入 Blocked、幂等回放、析构兜底、全局态可重建）
+add_ecs_test(TestAppFrameworkClose tests/TestAppFrameworkClose.cpp)
+
 # 包围盒 SoA 存储 + 值类型句柄（组件 → BoundingBoxDataStorage/BoundingBoxAccessor 改造）
 add_ecs_test(TestBoundingBoxStorage tests/TestBoundingBoxStorage.cpp)
 
@@ -1134,6 +1138,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestEcsCloseStateMachine
         PROPERTIES LABELS "ecs;lifecycle;contract" TIMEOUT 30)
+
+    # R2-E：宿主关闭合同（会开窗口与真实设备，超时放宽）
+    add_test(
+        NAME TestAppFrameworkClose
+        COMMAND TestAppFrameworkClose
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestAppFrameworkClose
+        PROPERTIES LABELS "ecs;lifecycle;contract" TIMEOUT 180)
 
     add_test(
         NAME TestBoundingVolumeCull

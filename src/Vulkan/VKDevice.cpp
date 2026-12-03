@@ -289,6 +289,17 @@ bool VulkanDevice::CloseResolveRecorded(DeviceCloseReport &io)
     // 已录制未提交的命令缓冲归属上层（GeometryAsset / Meshlet / 上下文），
     // 设备层无法判定其语义；R2-B 只保证「不越过 tracker 的 Reserved 记录」——
     // 那部分由 DestroyDevice 阶段的 TryBeginShutdown() 硬闸拦下。
+
+    // R2-E（N7）：本阶段另需把「GPU 已完成但尚未被观察」的记录落到 Complete。
+    // 完成证明不会自己出现：关闭期已无新提交，环复用证明随之失效，必须显式发起 fence/探针观察。
+    if(attr && attr->submission_tracker)
+    {
+        const uint32_t resolved = attr->submission_tracker->ResolveSubmittedRecords();
+
+        if(resolved != 0u)
+            GLogVerbose("[CLOSE] ResolveRecorded: %u 条提交已证明完成", resolved);
+    }
+
     CloseSampleResidual(io);
     return true;
 }
@@ -304,10 +315,19 @@ bool VulkanDevice::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceClo
     const uint64_t start_us  = hgl::GetUptimeUs();
     const uint64_t step_us   = (policy.retry_sleep_us!=0ull)?policy.retry_sleep_us:1ull;
 
+    uint32_t resolved_total = 0u;
+
     for(;;)
     {
+        // 每轮先「观察」再判定：轮询本身不产生完成证明（N7）。
+        resolved_total += attr->submission_tracker->ResolveSubmittedRecords();
+
         if(attr->submission_tracker->CanClose(&io.blockage))
+        {
+            if(resolved_total!=0u)
+                GLogVerbose("[CLOSE] DrainSubmitted: 轮询中证明完成 %u 条", resolved_total);
             return true;
+        }
 
         const uint64_t spent_us = hgl::GetUptimeUs()-start_us;
         if(spent_us>=budget_us)
@@ -322,7 +342,11 @@ bool VulkanDevice::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceClo
                 AnsiString::numberOf(budget_us) + AnsiString("us), unproven=") +
                 AnsiString::numberOf(io.blockage.unproven_submitted) +
                 AnsiString(" reserved=") + AnsiString::numberOf(io.blockage.unresolved_reserved) +
-                AnsiString(" leases=") + AnsiString::numberOf(io.blockage.outstanding_leases);
+                AnsiString(" leases=") + AnsiString::numberOf(io.blockage.outstanding_leases) +
+                AnsiString(" resolved=") + AnsiString::numberOf(resolved_total) +
+                AnsiString(" blocking_rings=") + AnsiString::numberOf(io.blockage.blocking_rings) +
+                AnsiString(" first_ring=") + AnsiString::numberOf(io.blockage.first_blocking_ring_id) +
+                AnsiString(" first_queue=") + AnsiString::numberOf(io.blockage.first_blocking_queue);
     return false;
 }
 
@@ -363,10 +387,26 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
 {
     // R2-C：资源退休由依赖树执行（它们才知道自己持有哪些 GPU 依赖对象）。
     // 闸门已由 DrainSubmitted + Quiesce 保证，因此这里不再重复判定，只做调用与如实上报。
-    for(IDeviceCloseContributor *c:close_contributors)
+    //
+    // N6（R2-E 发现并修）：必须按**逆注册序（LIFO）**退休。注册序天然是「先基座、后依赖」
+    //（GraphicsContext::Initialize 早于 ECSContext::Initialize），而依赖方向恰好相反——
+    // ECSContext 借 GraphicsContext 的 BufferManager 与资产树。正序遍历会让基座先退休、
+    // 依赖方还在借它。宿主显式驱动时（AppFramework::Close）各层已自行注销、表为空；
+    // 本路径是「宿主没驱动」时的兜底，所以次序必须自己对。
+    // CloseStopProducers 无方向要求（停生产者与依赖方向无关），保持正序。
+    //
+    // 取「最后一个」而不是缓存索引遍历：贡献者在退休过程中会把自己注销掉（表会缩短），
+    // 任何基于下标的遍历都会在回调后悬空。失败时**不摘**该贡献者，让重试还能驱动它。
+    while(close_contributors.GetCount() > 0u)
     {
+        const int n = static_cast<int>(close_contributors.GetCount());
+        IDeviceCloseContributor **data = close_contributors.GetData();
+        IDeviceCloseContributor *c = (data && n > 0) ? data[n - 1] : nullptr;
         if(!c)
-            continue;
+        {
+            close_contributors.Clear();   // 表里出现空槽（不应发生）：不拿它去回调
+            break;
+        }
 
         AnsiString reason;
         if(!c->ContributorRetireResources(reason))
@@ -374,9 +414,12 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
             io.reason = AnsiString("retire refused by ") +
                         AnsiString(c->CloseContributorName()) +
                         AnsiString(": ") + (reason.IsEmpty()?AnsiString("unspecified"):reason);
-            GLogWarning("[CLOSE] RetireResources: %s", io.reason.c_str());
+            GLogWarning("[CLOSE] RetireResources: %s（贡献者留在表内，可重试）", io.reason.c_str());
             return false;
         }
+
+        // 已成功退休：无论它自己有没有注销，都不该再被驱动第二次。
+        close_contributors.Remove(c);
     }
 
     CloseSampleResidual(io);

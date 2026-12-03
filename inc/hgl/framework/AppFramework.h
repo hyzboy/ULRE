@@ -61,6 +61,14 @@ namespace hgl
         ecs::ECSContext *default_ecs_context = nullptr;
         std::unique_ptr<graph::RenderContext> render_context;
 
+        // ── 方案 A / R2-E：显式关闭仲裁状态 ──────────────────────────────
+        // 宿主是仲裁者而不是设备贡献者：Close() 自顶向下驱动
+        // ECS → GraphicsContext → device，任何一步非终态即 leak_and_report(O1)。
+        graph::DeviceCloseReport close_report_;
+        bool in_close_ = false;             ///< 重入保护（ECS/GC 关闭期可能回调宿主）
+        bool close_attempted_ = false;      ///< 宿主是否已显式尝试过关闭（析构据此区分漏调用）
+        bool host_trees_destroyed_ = false; ///< 宿主拥有的依赖树是否已真正拆除
+
     protected:
 
         virtual io::EventProcResult OnEvent(const io::EventHeader &header, const uint64 data) override;
@@ -101,6 +109,26 @@ namespace hgl
          * 必须在 Init() 之前调用；原生路径无需调用（自动 CreateRenderWindow）。
          */
         bool SetExternalWindow(Window *external_win);
+
+        /**
+         * 显式关闭整条依赖树（方案 A / R2-E）。返回终态或阻塞态报告，永不抛异常。
+         *
+         * 权威次序（doc/meshlet-lod-device-lifecycle-refactor-plan.md §3.1）：
+         *   StopAdmissions/StopProducers → ECS::Close → GraphicsContext::Close
+         *   → 拆除宿主拥有的树 → device->Close → 仅在终态成功后销毁 device/inst。
+         *
+         * - 幂等：已终态时重放缓存报告（设备层自己也是重放语义）。
+         * - Blocked/Error：按 O1=leak_and_report 保留依赖树与 VkDevice/VkInstance，
+         *   只记审计日志并正常返回；证据被消除后可再次调用重试。
+         * - 未调用本接口就直接析构：析构里记错误（漏显式关闭）后仍走同一仲裁，
+         *   但**拒绝**销毁未达终态的 device/inst。
+         */
+        graph::DeviceCloseReport Close(const graph::DeviceClosePolicy &policy = graph::DeviceClosePolicy::Default());
+
+        const graph::DeviceCloseReport &GetCloseReport() const { return close_report_; }
+
+        /// 只有到达 Closed / DeviceLostFinalized 才算关闭完成。
+        bool IsClosed() const { return close_report_.IsTerminalSuccess(); }
 
     public:
         // Event callbacks

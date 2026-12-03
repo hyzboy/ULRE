@@ -73,46 +73,23 @@ namespace hgl
     {
         GLogDebug("================ AppFramework Destructor Start ================");
 
-#if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::DebugBridgeServer::StopActive();
-        graph::DebugCaptureQueue::ResetAllTargets();
-#endif
-
-        if (graphics_context)
-            graphics_context->StopAsyncProducers();
-
-        if (device)
+        // R2-E：析构只是显式 Close() 的兜底适配器。宿主漏调时记一条错误（行为可见），
+        // 但仍走同一仲裁 —— 仲裁自己会决定哪些对象能销毁（O1=leak_and_report）。
+        if (!close_attempted_)
         {
-            const VkResult wait_result=device->WaitIdleResult();
-            if(wait_result==VK_ERROR_DEVICE_LOST)
-                GLogWarning(u8"[AppFramework] GPU device lost during shutdown; continuing single-pass cleanup");
+            GLogError(u8"[AppFramework] 宿主未显式 Close()，析构兜底仲裁："
+                      u8"未达终态时设备与实例将被有意保留（不再无条件销毁）");
         }
 
-        GLogDebug("Step 1: Calling ECSContext::Shutdown()");
-        if (default_ecs_context)
-            default_ecs_context->Shutdown();
-
-        GLogDebug("Step 2: Calling GraphicsContext::Shutdown()");
-        if (graphics_context)
-            graphics_context->Shutdown();
-
-        render_context.reset();
-
-        GLogDebug("Step 4: Deleting GraphicsContext");
-        SAFE_CLEAR(graphics_context);
-        sc_module = nullptr;
-
-        GLogDebug("Step 5: Deleting ECSContext");
-        if (default_ecs_context)
+        const graph::DeviceCloseReport report = Close();
+        if (!report.IsTerminalSuccess())
         {
-            delete default_ecs_context;
-            default_ecs_context = nullptr;
+            GLogError(u8"[AppFramework] 析构期关闭未达终态，依赖树/设备已保留：%s",
+                      report.ToString().c_str());
         }
 
-        GLogDebug("Step 7: Deleting VulkanDevice (will check for leaks)");
-        SAFE_CLEAR(device);
-        GLogDebug("Step 7 complete");
-        SAFE_CLEAR(inst);
+        // 窗口不在设备仲裁的管辖内：外部注入的窗口由其创建方管理，
+        // 自有的窗口在设备与实例之后销毁（与历史次序一致）。
         if (owns_window)
         {
             SAFE_CLEAR(win);
@@ -127,6 +104,16 @@ namespace hgl
 
         if (APP_FRAMEWORK_COUNT == 0)
         {
+            if (!report.IsTerminalSuccess())
+            {
+                // 保留的树仍可能引用已挂载的资产包裹与着色器构建后端，
+                // 此时注销全局状态会把「可重试的 Blocked」变成必崩的悬垂引用。
+                // 泄漏由上面的审计日志承担（O1），进程随即退出。
+                GLogError(u8"[AppFramework] 跳过进程级收尾（着色器编译器/资产挂载）："
+                          u8"依赖树未达终态，注销全局状态会留下悬垂引用");
+                return;
+            }
+
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
             // 先摘后端再关插件（原 on_close 钩子的时序等价）：
             // 避免关闭窗口期还有 TU 拿旧后端指针乱转
@@ -137,6 +124,168 @@ namespace hgl
             // 注销全部包裹不会让任何在途读盘踩空。
             graph::UnmountAllAssetSources();
         }
+    }
+
+    graph::DeviceCloseReport AppFramework::Close(const graph::DeviceClosePolicy &policy)
+    {
+        using graph::DeviceCloseReport;
+        using graph::DeviceCloseStage;
+        using graph::DeviceCloseStatus;
+
+        // ── 幂等：整棵树拆完才算终态；只重放到设备终态时仍要继续拆宿主对象 ──
+        if (close_attempted_ && host_trees_destroyed_ && close_report_.IsTerminalSuccess())
+        {
+            GLogVerbose(u8"[AppFramework] 已关闭，重放缓存报告：%s",
+                        close_report_.ToString().c_str());
+            return close_report_;
+        }
+
+        // ── 重入保护：ECS/GC 的关闭回调里再调宿主时不得递归拆树 ──
+        if (in_close_)
+        {
+            DeviceCloseReport reentrant;
+            reentrant.status = DeviceCloseStatus::Blocked;
+            reentrant.stage = DeviceCloseStage::StopProducers;
+            reentrant.reason = AnsiString("AppFramework::Close() re-entered before the outer call finished");
+            GLogError(u8"[AppFramework] 关闭重入，按 Blocked 返回（本次未拆除任何对象）：%s",
+                      reentrant.reason.c_str());
+            return reentrant;
+        }
+
+        // ── 从未创建过任何资源（未 Init 或 Init 首步即失败）：合成终态，不算失败 ──
+        if (!inst && !device && !graphics_context && !default_ecs_context && !render_context)
+        {
+            close_attempted_ = true;
+            host_trees_destroyed_ = true;
+            close_report_ = DeviceCloseReport();
+            close_report_.status = DeviceCloseStatus::Closed;
+            close_report_.stage = DeviceCloseStage::DestroyDevice;
+            close_report_.reason = AnsiString("no framework resources to close");
+            return close_report_;
+        }
+
+        in_close_ = true;
+        close_attempted_ = true;
+
+        DeviceCloseReport report;
+        report.status = DeviceCloseStatus::Closed;
+        if (device && device->GetDevAttr())
+            report.device_identity = device->GetDevAttr()->device_generation;
+
+        // 非终态出口：缓存报告 + 审计日志 + 保留全部对象后返回（O1=leak_and_report）。
+        auto retain_and_report = [&](const DeviceCloseReport &inner, const char *layer) -> DeviceCloseReport
+        {
+            close_report_ = inner;
+            close_report_.reason = AnsiString("host retained at ") +
+                                   AnsiString(graph::DeviceCloseStageName(inner.stage)) +
+                                   AnsiString(" [") + AnsiString(layer) +
+                                   AnsiString("] ") + inner.reason;
+            GLogError(u8"[AppFramework] 关闭未达终态，保留依赖树与设备（leak_and_report，可重试）：%s",
+                      close_report_.ToString().c_str());
+            in_close_ = false;
+            return close_report_;
+        };
+
+        // ── 阶段 StopProducers（宿主级生产者）：调试桥 + 异步资产读盘。
+        // 准入闸门由各层 Close() 自己推入，宿主不重复驱动（避免第二个仲裁点）。
+        report.stage = DeviceCloseStage::StopProducers;
+
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        graph::DebugBridgeServer::StopActive();
+        graph::DebugCaptureQueue::ResetAllTargets();
+#endif
+
+        if (graphics_context)
+            graphics_context->StopAsyncProducers();
+
+        // ── 阶段 RetireResources（宿主驱动次序）：先 ECS，后 GraphicsContext。
+        // ECSContext 借 GraphicsContext 的 BufferManager 与资产树，必须先于它退休。
+        // 设备侧的兜底遍历已是逆注册序（N6/LIFO），但注册序只表达「谁后建」，
+        // 未必等于依赖序，因此仍由宿主显式驱动；走完时设备侧贡献者表已空。
+        if (default_ecs_context)
+        {
+            report.stage = DeviceCloseStage::RetireResources;
+            const DeviceCloseReport ecs_report = default_ecs_context->Close(policy);
+            if (!ecs_report.IsTerminalSuccess())
+                return retain_and_report(ecs_report, "ECSContext");
+        }
+
+        if (graphics_context)
+        {
+            report.stage = DeviceCloseStage::RetireResources;
+            const DeviceCloseReport gc_report = graphics_context->Close(policy);
+            if (!gc_report.IsTerminalSuccess())
+                return retain_and_report(gc_report, "GraphicsContext");
+        }
+
+        // ── 阶段 DestroyDependents：拆除宿主拥有的对象，不再依赖成员析构顺序。
+        report.stage = DeviceCloseStage::DestroyDependents;
+
+        GLogDebug("Step 3: Resetting RenderContext");
+        render_context.reset();
+
+        GLogDebug("Step 4: Deleting GraphicsContext");
+        SAFE_CLEAR(graphics_context);
+        sc_module = nullptr;   // 观测指针：所有权在 module_manager（随上一步销毁）
+
+        GLogDebug("Step 5: Deleting ECSContext");
+        if (default_ecs_context)
+        {
+            delete default_ecs_context;
+            default_ecs_context = nullptr;
+        }
+
+        host_trees_destroyed_ = true;
+
+        // ── 阶段 DestroyDevice：唯一静默点在设备状态机内（§3.1）。
+        // 这里不再做宿主级 vkDeviceWaitIdle —— 历史上那句裸等待（缺陷 N1）已删除。
+        report.stage = DeviceCloseStage::DestroyDevice;
+        bool device_arbitrated = false;
+        uint32_t refused_admissions = 0;
+        DeviceCloseReport device_report_holder;
+
+        if (device)
+        {
+            const DeviceCloseReport device_report = device->Close(policy);
+            if (!device_report.IsTerminalSuccess())
+                return retain_and_report(device_report, "VulkanDevice");
+
+            refused_admissions = device->GetRefusedAdmissionCount();
+            device_report_holder = device_report;
+            device_arbitrated = true;
+
+            GLogDebug("Step 7: Deleting VulkanDevice (will check for leaks)");
+            SAFE_CLEAR(device);
+            GLogDebug("Step 7 complete");
+        }
+
+        SAFE_CLEAR(inst);
+
+        // 终态报告以设备仲裁结果为准（携带 status/device_lost/各类残留计数）；
+        // 本就没有设备时沿用宿主报告（ECS/GC 空树路径给出的终态）。
+        if (device_arbitrated)
+        {
+            close_report_ = device_report_holder;
+        }
+        else
+        {
+            if (report.reason.IsEmpty())
+                report.reason = AnsiString("no vulkan device to arbitrate");
+            close_report_ = report;
+        }
+
+        close_report_.stage = DeviceCloseStage::DestroyDevice;
+        in_close_ = false;
+
+        GLogInfo(u8"[AppFramework] 关闭完成 status=%d stage=%s 设备已仲裁=%d "
+                 u8"拒绝新建=%u 残留(环=%u 域=%u 记录=%u 租约=%u)：%s",
+                 (int)close_report_.status, graph::DeviceCloseStageName(close_report_.stage),
+                 device_arbitrated ? 1 : 0, refused_admissions,
+                 close_report_.rings_left, close_report_.domains_left,
+                 close_report_.records_left, close_report_.leases_left,
+                 close_report_.ToString().c_str());
+
+        return close_report_;
     }
 
     io::EventProcResult AppFramework::OnEvent(const io::EventHeader &header, const uint64 data)

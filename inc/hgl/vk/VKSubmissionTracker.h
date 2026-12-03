@@ -79,6 +79,16 @@ struct ShutdownBlockage
     uint32_t outstanding_leases  = 0;   ///< 仍被外部持有的证据租约 → 阻止关闭（§4.1）
     uint32_t device_lost_records = 0;   ///< device_lost 环上未证明的记录 → **不**阻止关闭（走终态出口）
 
+    /*
+     * R2-E 可发现性（N7）：光有计数无法回答「是谁还没退」。以下字段把**首个**持有
+     * 未证明记录的提交环身份带出，使其能与 `[QUEUE]`/`[SUBMIT]` 日志对上；
+     * 环按物理队列划分，故 `first_blocking_queue` 直接指出是哪条队列的工作证明不了。
+     * 仅诊断用，不参与 `BlocksClose()` 判定。
+     */
+    uint32_t blocking_rings          = 0;   ///< 持有未证明记录的环数量
+    uint64_t first_blocking_ring_id  = 0;   ///< 首个这样的环身份（= DeviceQueue::instance_id）
+    uint64_t first_blocking_queue    = 0;   ///< 该环的 `VkQueue` 句柄值（转整数便于打日志）
+
     bool BlocksClose() const
     {
         return unproven_submitted!=0u || unresolved_reserved!=0u || outstanding_leases!=0u;
@@ -464,6 +474,23 @@ public:
 
     /// 只判定不关闭：条件与 `TryBeginShutdown(nullptr)` 一致（已关闭时返回 true）。
     bool CanClose(ShutdownBlockage *out_blockage=nullptr) const;
+
+    /**
+     * 主动观察一遍所有「已提交但未证明完成」的记录，并把判定结果写回（R2-E / N7）。
+     *
+     * `CanClose()` 与 `TryBeginShutdown()` 只**读**状态，从不去问 fence 或探针；关闭流程若
+     * 只是睡到超时再采样，完成证明就永远不会到达（关闭期已无新提交 ⇒ 「环槽被后续提交复用」
+     * 这条无需探针的证明也不可能成立）。轮询退休的调用方因此在每次尝试前调用本函数，
+     * 把「等待」变成「观察」。
+     *
+     * 判定后端与 `QueryToken()` 逐字一致（外部探针优先，否则查该槽位 fence），
+     * 故不新增锁顺序：`state_lock` 在探针/fence 观察之前释放。非 `Complete` 的判定
+     * 不改动记录状态；`DeviceLost` 按既有语义整环标记（转由终态出口处理）。
+     *
+     * @return 本次新判定为 `Complete` 的记录数。0 表示无进展：已注销的环（`UnregisterRing`
+     *         后 `vk_queue` 归零但记录按设计继续存活）只能靠此处观察到信号，否则永远阻塞。
+     */
+    uint32_t ResolveSubmittedRecords();
 
     bool IsClosed() const { return closed; }
 
