@@ -30,28 +30,57 @@ namespace hgl::graph
 
     OffscreenWorld::~OffscreenWorld()
     {
-        // 顺序敏感（三段，缺一段就会踩悬垂指针）：
+        // R2-D：三段析构顺序上移到 `DestroyDependents()`，宿主可在设备关闭序列内显式调用；
+        // 这里只是兜底 —— 顺序敏感的注释与幂等语义都集中在那一个函数里。
+        AnsiString reason;
+        if(!DestroyDependents(reason))
+        {
+            // Blocked 出口：world_ / rt_ 有意保活（O1 = leak_and_report），
+            // 但本对象即将消失 ⇒ 只能记录事实，不能强拆。
+            GLogError("[OffscreenWorld] destroyed with dependents retained (leak_and_report): %s",
+                      reason.c_str());
+        }
+    }
+
+    bool OffscreenWorld::DestroyDependents(AnsiString &io_reason)
+    {
+        if(dependents_destroyed_)
+            return true;
+
         // 1. 本类持有的四个系统 shared_ptr 必须在 ECSContext 存活时先放掉。
         //    `ecs::System::context` 是裸指针，若 ECSContext 已销毁而这里还持有最后一个
         //    引用，系统析构路径（如 ~RenderSceneUBOSystem → ReleaseViewportUBO →
         //    GetBufferManager(context) → context->Environment().GetRenderContext()）会解引用悬垂 context：
         //    RenderToTexture 系列实测 AV @ 0xFEEEFEEE。
-        //    放掉后系统仍由 ECSContext 自身的 shared_ptr 持有，最终在 Shutdown 内销毁，
+        //    放掉后系统仍由 ECSContext 自身的 shared_ptr 持有，最终在 Close 内销毁，
         //    那时 context 仍是有效对象。
         camera_system_.reset();
         ubo_system_.reset();
         collect_system_.reset();
         rt_system_.reset();
 
-        // 2. ECSContext 再 Shutdown（其 RenderSystemCore 持有 RT 指针），再释放
+        // 2. ECSContext 显式关闭（其 RenderSystemCore 持有 RT 指针）；
+        //    未达终态就不释放 world_，让整棵依赖树保活并可重试。
         if(world_)
         {
-            world_->Shutdown();
+            const DeviceCloseReport report = world_->Close();
+            if(!report.IsTerminalSuccess())
+            {
+                io_reason = AnsiString("world close not terminal at stage ")
+                    + AnsiString(DeviceCloseStageName(report.stage))
+                    + ": " + report.reason;
+                return false;
+            }
+
             world_.reset();
         }
 
         // 3. RT 最后释放
         rt_.reset();
+
+        dependents_destroyed_ = true;
+        io_reason.Clear();
+        return true;
     }
 
     bool OffscreenWorld::Init(GraphicsContext *gc, ecs::ECSContext *main_world, const OffscreenWorldDesc &desc)

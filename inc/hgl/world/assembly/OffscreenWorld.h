@@ -99,6 +99,25 @@ namespace hgl::graph
 
         ~OffscreenWorld();
 
+        /**
+         * R2-D：显式销毁被拥有对象（原先这段顺序敏感的逻辑只写在析构里）。
+         *
+         * 顺序（缺一段就会踩悬垂指针）：
+         * 1. 先放掉本类持有的四个系统引用（`ecs::System::context` 是裸指针，必须在
+         *    ECSContext 存活时释放，否则 `~RenderSceneUBOSystem → ReleaseViewportUBO →
+         *    GetBufferManager` 解引用悬垂 context，RenderToTexture 实测 AV @ 0xFEEEFEEE）；
+         * 2. `world_->Close()` 达终态后才 `world_.reset()`；
+         * 3. 最后 `rt_.reset()`（世界里的 RenderSystemCore 曾持其裸指针）。
+         *
+         * @param io_reason false 时填写未拆完的原因
+         * @return true = 依赖已全部销毁（幂等，可重复调用）；
+         *         false = 世界关闭被判定为 Blocked，`world_` / `rt_` **有意保活**
+         *                 （O1 = leak_and_report），宿主推进帧后可再次调用。
+         * @note 析构函数也走这条路径，因此析构不再是「唯一」的销毁入口 —— 宿主可以在
+         *       设备关闭序列内显式调用它，而不必依赖 C++ 析构顺序。
+         */
+        bool DestroyDependents(AnsiString &io_reason);
+
         bool IsValid()const{return world_ && rt_;}
 
     public: // 渲染
@@ -178,6 +197,9 @@ namespace hgl::graph
         uint32_t            pending_frames_  = 0;
 
         std::unique_ptr<ecs::ECSContext> world_;
+
+        /// R2-D：`DestroyDependents()` 的幂等位（Blocked 时保持 false 以便重试）
+        bool dependents_destroyed_ = false;
 
         std::shared_ptr<ecs::RenderTargetSystem>            rt_system_;
         std::shared_ptr<ecs::RenderCollectSystem>  collect_system_;

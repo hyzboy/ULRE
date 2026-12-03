@@ -24,15 +24,15 @@ namespace hgl::ecs
 
     void ECSCoreContext::Shutdown()
     {
-        if (!CanMutateEntities() || shutdown_in_progress)
+        if (!CanMutateEntities() || IsShutdownInProgress())
             return;
-        shutdown_in_progress = true;
+        close_phase = EcsClosePhase::Stopping;
         active = false;
 
         ClearEntities();
         ClearComponentPools();
 
-        shutdown_in_progress = false;
+        close_phase = EcsClosePhase::Closed;
     }
 
     void ECSCoreContext::ClearComponentPools()

@@ -38,10 +38,10 @@ namespace hgl::ecs
 
     void ECSGameplayContext::Shutdown()
     {
-        if (!CanMutateEntities() || shutdown_in_progress)
+        if (!CanMutateEntities() || IsShutdownInProgress())
             return;
 
-        shutdown_in_progress = true;
+        close_phase = EcsClosePhase::Stopping;
         const bool was_active = active;
         active = false;
 
@@ -57,6 +57,6 @@ namespace hgl::ecs
         system_registry.ResetComponentDrivenGroups();
         spatial_state.Clear();
 
-        shutdown_in_progress = false;
+        close_phase = EcsClosePhase::Closed;
     }
 }

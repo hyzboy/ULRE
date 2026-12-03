@@ -29,6 +29,27 @@ namespace hgl::ecs
      * - 零 Vulkan / 零图形 / 零渲染管线依赖
      * - 属于 ULRE.ECS.Core
      */
+    /**
+     * R2-D：关闭阶段状态（取代原先的 `shutdown_in_progress` 重入布尔位）。
+     *
+     * 放在 ECS.Core 层且刻意不引用任何图形/设备类型（§3.3-6 与「零 Vulkan」边界）：
+     * 只有 `ECSContext::Close()` 才把它翻译成 `DeviceCloseReport`。
+     *
+     * - `Running`   ：正常可变更状态。
+     * - `Stopping`  ：一次关闭正在进行（等价于旧布尔位为真的区间）。
+     * - `Closed`    ：已走到终态（销毁完成，或空世界直清完成）。
+     *
+     * 注意：`Stopping` 结束后回到 `Closed`，而旧的 `shutdown_in_progress` 在完成后是 false，
+     * 因此「Shutdown 之后仍允许创建实体」这一既有行为由 `IsShutdownInProgress()` 精确保留，
+     * 不得改用 `IsCloseTerminal()` 去做准入判断。
+     */
+    enum class EcsClosePhase : uint8_t
+    {
+        Running,
+        Stopping,
+        Closed,
+    };
+
     class ECSCoreContext : public Object
     {
         friend class Entity;
@@ -41,7 +62,7 @@ namespace hgl::ecs
         ComponentPoolRegistry component_pool_registry;
 
         bool active = false;
-        bool shutdown_in_progress = false;
+        EcsClosePhase close_phase = EcsClosePhase::Running;
         bool notifying_entity_lifecycle = false;
         bool mutating_component = false;
 
@@ -52,6 +73,11 @@ namespace hgl::ecs
 
         bool IsActive() const { return active; }
         void SetActive(bool a) { active = a; }
+
+        /// R2-D：关闭阶段（`Stopping` 与旧 `shutdown_in_progress` 同区间）
+        EcsClosePhase GetClosePhase() const { return close_phase; }
+        bool IsShutdownInProgress() const { return close_phase == EcsClosePhase::Stopping; }
+        bool IsCloseTerminal() const { return close_phase == EcsClosePhase::Closed; }
 
         virtual void Shutdown();
 
@@ -74,7 +100,7 @@ namespace hgl::ecs
         {
             static_assert(std::is_base_of_v<Entity, T>, "T must derive from hgl::ecs::Entity");
 
-            if (!CanMutateEntities() || !entity_manager || shutdown_in_progress)
+            if (!CanMutateEntities() || !entity_manager || IsShutdownInProgress())
                 return nullptr;
 
             T *entity = entity_manager->CreateEntity<T>(std::forward<Args>(args)...);

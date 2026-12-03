@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VKDeviceClose.h>
 #include<hgl/ecs/core/ECSCoreContext.h>
 #include<hgl/ecs/core/entity/Object.h>
 #include<hgl/ecs/core/entity/Entity.h>
@@ -88,7 +89,8 @@ namespace hgl
          * ECSContext manages all entities and systems
          * Acts as the main container for the ECS simulation
          */
-        class ECSContext : public ECSCoreContext, public graph::RenderTargetObserver, public IWorldSpatialObserver
+        class ECSContext : public ECSCoreContext, public graph::RenderTargetObserver, public IWorldSpatialObserver,
+                           public graph::IDeviceCloseContributor
         {
         private:
             friend class WorldRenderRunner;
@@ -108,6 +110,13 @@ namespace hgl
         private:
             OBJECT_LOGGER
             friend struct RenderPassSetupTestAccess;
+
+            // ── R2-D 关闭状态机 ──
+            graph::DeviceCloseReport close_report_;      ///< 最近一次 Close() 结果（终态缓存）
+            bool in_close_ = false;                      ///< 正在 Close() 内（重入 ⇒ 合成 Blocked）
+            bool close_was_active_ = false;              ///< 首次进入时世界是否 active（Blocked 重试沿用）
+            bool close_contributor_registered_ = false;  ///< 已挂到设备的贡献者表（幂等注册/注销）
+
             // 实体索引的 CPU 渲染派生表；Shutdown 先清理实体，再销毁此状态域。
             WorldEntityRenderState entity_render_state;
 
@@ -169,8 +178,46 @@ namespace hgl
             /// @return 成功返回 true
             bool Initialize(hgl::graph::VulkanDevice* device, hgl::graph::IRenderTarget* target);
 
+            /**
+             * R2-D：分阶段、可报告的世界关闭（§4.4）。
+             *
+             * 阶段：StopAdmissions（记阶段）→ StopProducers（停调试视图 / 关 `active` 心跳）→
+             * 取退休证据（`device->SampleRetireVerdict()`；**本类不再自己 `vkDeviceWaitIdle`**，
+             * 静默点唯一属于设备阶段，见 §3.1）→ RetireResources（管线 / 系统 / 实体 / 批次）→
+             * DestroyDependents（渲染数据、runner、env profile、世界地址表）。
+             *
+             * 与 `GraphicsContext::Close()` 同形：证据不足时返回 `Blocked` 并**一个对象都不销毁**，
+             * 宿主推进帧后可重试；无设备或设备已静默则照旧完成清理。
+             *
+             * @param policy 退休推进预算与设备丢失终态策略（默认值即可）
+             */
+            graph::DeviceCloseReport Close(const graph::DeviceClosePolicy &policy = graph::DeviceClosePolicy::Default());
+
+            /// 最近一次 `Close()` 的报告（含 `Blocked` 的中间态）
+            const graph::DeviceCloseReport &GetCloseReport() const { return close_report_; }
+
+            /// 是否已达终态（`Closed` 或 `DeviceLostFinalized`）
+            bool IsClosed() const
+            {
+                return close_report_.status == graph::DeviceCloseStatus::Closed
+                    || close_report_.status == graph::DeviceCloseStatus::DeviceLostFinalized;
+            }
+
             /// Shut down the world
+            /// R2-D 起降级为 `Close()` 的 void 适配器：只保留调用方签名，不再决定关闭语义。
             void Shutdown() override;
+
+        public: //graph::IDeviceCloseContributor（设备走关闭流程时被反调）
+
+            virtual const char *CloseContributorName() const override { return "ECSContext"; }
+
+            /// 设备 StopProducers 阶段：本世界的生产者由系统/心跳构成，无独立异步线程可证明已停，
+            /// 故只做阶段记账（与 R2-C 的「证据型桩」口径一致）。
+            virtual bool ContributorStopProducers(AnsiString &io_reason) override;
+
+            /// 设备 RetireResources 阶段：设备已静默，此时退休本世界的 GPU 依赖对象。
+            /// 内部执行完整 `Close()` 并缓存报告，随后宿主再调 `Shutdown()` 是空操作。
+            virtual bool ContributorRetireResources(AnsiString &io_reason) override;
 
             /// Tick all non-render systems and entities
             void Tick(float deltaTime) override;

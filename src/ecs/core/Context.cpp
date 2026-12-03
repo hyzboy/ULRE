@@ -1,4 +1,5 @@
 #include<hgl/ecs/core/Context.h>
+#include<hgl/vk/VKDevice.h>
 #include<hgl/ecs/support/debug/DebugViewController.h>
 
 #include<utility>
@@ -74,6 +75,15 @@ namespace hgl
         ECSContext::~ECSContext()
         {
             Shutdown();
+
+            // Blocked 出口（设备先死 / 证据不足）下本对象仍要被销毁：必须从设备贡献者表摘掉，
+            // 否则设备后续阶段会回调野指针。设备已先销毁时 `GetGPUDevice()` 返回空，自然跳过。
+            if (close_contributor_registered_)
+            {
+                if (auto *dev = Environment().GetGPUDevice())
+                    dev->UnregisterCloseContributor(this);
+                close_contributor_registered_ = false;
+            }
         }
 
         void ECSContext::ConfigureSystem(System *system)
@@ -182,6 +192,16 @@ namespace hgl
                 }
 
             active = true;
+
+            // R2-D：把自己挂到设备的关闭贡献者表。设备先于本世界关闭时，由设备的
+            // RetireResources 阶段反调 `ContributorRetireResources()` 退休本世界的 GPU 依赖，
+            // 而不是依赖析构顺序（§4.4：依赖树显式销毁，不靠 C++ 析构兜底）。
+            if (device && !close_contributor_registered_)
+            {
+                device->RegisterCloseContributor(this);
+                close_contributor_registered_ = true;
+            }
+
             return true;
         }
 
@@ -204,19 +224,114 @@ namespace hgl
             return camera_system;
         }
 
-        void ECSContext::Shutdown()
+        graph::DeviceCloseReport ECSContext::Close(const graph::DeviceClosePolicy &policy)
         {
-            if (!CanMutateEntities() || shutdown_in_progress)
-                return;
+            using graph::DeviceCloseReport;
+            using graph::DeviceCloseStage;
+            using graph::DeviceCloseStatus;
+            using graph::DeviceRetireVerdict;
 
-            shutdown_in_progress = true;
+            // 终态后重复调用直接回放缓存报告（幂等，宿主可任意次重试）
+            if (IsClosed())
+                return close_report_;
+
+            // 重入保护：系统/组件回调里再调 Shutdown 时不得递归拆树。
+            // 旧实现靠 `shutdown_in_progress` 静默 return，调用方无从得知「什么都没销毁」；
+            // 现在给出一份可诊断的 Blocked 报告（不缓存，因为它不是本次关闭的终态）。
+            if (in_close_ || !CanMutateEntities())
+            {
+                DeviceCloseReport reentrant;
+                reentrant.status = DeviceCloseStatus::Blocked;
+                reentrant.stage = close_report_.stage;
+                reentrant.reason = in_close_
+                    ? "Close() re-entered before the outer call finished"
+                    : "entity lifecycle callback in progress: close deferred";
+                return reentrant;
+            }
+
+            const bool first_attempt = (close_phase != EcsClosePhase::Stopping);
+
+            in_close_ = true;
+
+            DeviceCloseReport report;
+            report.status = DeviceCloseStatus::Closed;
+
+            // 终态出口：落阶段状态、注销贡献者、缓存报告。
+            auto finish = [this, &report]() -> DeviceCloseReport
+            {
+                close_phase = EcsClosePhase::Closed;
+                if (close_contributor_registered_)
+                {
+                    if (auto *dev = Environment().GetGPUDevice())
+                        dev->UnregisterCloseContributor(this);
+                    close_contributor_registered_ = false;
+                }
+                close_report_ = report;
+                in_close_ = false;
+                return close_report_;
+            };
+
+            // ── 阶段 StopAdmissions：世界进入 Stopping。ECS 层没有独立资产准入，
+            // 新建实体由 `IsShutdownInProgress()` 在 `ECSCoreContext::CreateEntity` 拒绝，
+            // 语义与旧的 `shutdown_in_progress` 逐字一致（终态后重新放行也保持一致）。
+            report.stage = DeviceCloseStage::StopAdmissions;
+            close_phase = EcsClosePhase::Stopping;
+
+            // ── 阶段 StopProducers：停掉本世界的生产源（调试视图 + 心跳）。
+            report.stage = DeviceCloseStage::StopProducers;
 
 #if ULRE_ENABLE_DEBUG_VIEW
             DebugViewController::Reset(this);
 #endif
 
+            // `active=false` 之后 `Tick()` 立即停摆。分支判定用首次进入时的快照：
+            // Blocked 重试时 `active` 已是 false，若据此选路会误走 inactive 的 CPU 直清
+            // 路径，等于绕过 Blocked。
+            if (first_attempt)
+                close_was_active_ = active;
+            const bool was_active = close_was_active_;
+            active = false;
+
+            // ── 阶段 Quiesce（只取证据，不私自静默）：这是缺陷 N1 的 ECS 侧修复点。
+            // 原先此处是一句裸 `device->WaitIdle()`：无界、无报告，且把 §3.1 规定的
+            // 「全设备唯一静默点」复制到了设备之外。现在只在「证据未齐 + 设备仍在收活」
+            // 时借设备的有界阶段补证据；设备若已在自身关闭序列中，静默点属于设备阶段，
+            // 本类不越权驱动，等设备的 RetireResources 反调即可（届时 IsQuiesceProven 已真）。
+            report.stage = DeviceCloseStage::Quiesce;
+            bool retire_open = true;
+
             if (auto *device = Environment().GetGPUDevice())
-                device->WaitIdle();
+            {
+                DeviceRetireVerdict verdict = device->SampleRetireVerdict();
+
+                if (!verdict.can_retire && !verdict.device_lost
+                    && !device->IsQuiesceProven() && device->AreAdmissionsOpen())
+                {
+                    device->CloseResolveRecorded(report);
+                    device->CloseDrainSubmitted(policy, report);
+                    device->CloseQuiesce(report);
+                    verdict = device->SampleRetireVerdict();
+                }
+
+                retire_open = verdict.can_retire
+                    || (verdict.device_lost && policy.finalize_on_device_lost);
+                report.status = retire_open ? verdict.status : DeviceCloseStatus::Blocked;
+                report.device_lost = verdict.device_lost;
+                report.blockage = verdict.blockage;
+                report.reason = verdict.reason;
+            }
+
+            if (!retire_open)
+            {
+                // 证据不足：连管线与帧缓存都不销毁，整棵树保活，宿主推进帧后可重试。
+                if (report.reason.IsEmpty())
+                    report.reason = "GPU retire not proven";
+                close_report_ = report;
+                in_close_ = false;
+                GLogWarning(u8"ECSContext::Close：退休证据不足，未销毁任何对象（可重试）：%s",
+                            report.ToString().c_str());
+                return close_report_;
+            }
 
             // Release support pipelines early while graphics managers are still valid.
             // AppFramework destroys GraphicsContext before deleting ECSContext, so
@@ -224,12 +339,14 @@ namespace hgl
             // Text/Primitive specific support-pipeline members removed; all pipelines live in render_pipelines.
 
             // Release all registered render pipelines
+            // ── 阶段 RetireResources：证据已足，以下都是 GPU 依赖对象的销毁 ──
+            report.stage = DeviceCloseStage::RetireResources;
             render_pipeline_registry.Clear();
 
             // Release render-frame items first  (only clears renderItems, keeps materialBatches for reuse)
             render_runner.ClearFrameCache();
 
-            if (!active)
+            if (!was_active)
             {
                 // Even when inactive, clear entities/components now so component OnDetach
                 // does not run later during member destruction after maps are already destroyed.
@@ -248,8 +365,9 @@ namespace hgl
                 render_data.Clear();
                 render_runner.Shutdown();
 
-                shutdown_in_progress = false;
-                return;
+                report.stage = DeviceCloseStage::DestroyDependents;
+                report.reason.Clear();
+                return finish();
             }
 
             // 先标记 inactive，避免系统/组件在 Shutdown 过程中触发重入时再走完整清理路径
@@ -295,7 +413,50 @@ namespace hgl
                 gpu_resources.Release(nullptr);
             }
 
-            shutdown_in_progress = false;
+            report.stage = DeviceCloseStage::DestroyDependents;
+            report.reason.Clear();
+            const DeviceCloseReport done = finish();
+            GLogInfo(u8"ECSContext::Close：完成 status=%d retn=%u（%s）",
+                     static_cast<int>(done.status),
+                     done.blockage.outstanding_leases, done.ToString().c_str());
+            return done;
+        }
+
+        void ECSContext::Shutdown()
+        {
+            const graph::DeviceCloseReport report = Close();
+            if (!report.IsTerminalSuccess())
+            {
+                // void 适配层：外部调用点（AppFramework / OffscreenWorld / 析构 / 系统回调）
+                // 签名不变，但 Blocked 必须留在日志里 —— 那是「资源被有意保活」的事实，
+                // 不是失败静默（O1 = leak_and_report）。
+                GLogError(u8"ECSContext::Shutdown：关闭未达终态，资源已保留：%s",
+                          report.ToString().c_str());
+            }
+        }
+
+        bool ECSContext::ContributorStopProducers(AnsiString &io_reason)
+        {
+            // 证据型桩（口径与 R2-C 的 N3 一致）：本世界的生产源是系统心跳，没有独立的
+            // 异步线程池可供证明；这里落下 `active=false` 让心跳停摆，但不谎称「全部生产者
+            // 已证明停止」—— 那句话由设备侧 StopProducers 阶段的贡献者清单承担。
+            (void)io_reason;
+            active = false;
+            return true;
+        }
+
+        bool ECSContext::ContributorRetireResources(AnsiString &io_reason)
+        {
+            // 设备越过唯一静默点后反调：此时 `Close()` 不再借阶段（`AreAdmissionsOpen()` 已假），
+            // 直接退休本世界的 GPU 依赖。未达终态必须回报 false，让设备保活整棵树并写进关闭报告。
+            const graph::DeviceCloseReport report = Close();
+            if (!report.IsTerminalSuccess())
+            {
+                io_reason = AnsiString("ECSContext close not terminal: ") + report.reason;
+                return false;
+            }
+
+            return true;
         }
 
         void ECSContext::Tick(float deltaTime)
