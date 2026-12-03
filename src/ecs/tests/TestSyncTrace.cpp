@@ -1,6 +1,8 @@
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<hgl/type/String.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/thread/Thread.h>
 
@@ -163,6 +165,9 @@ namespace
 
 int main()
 {
+    // 独立台架：自行初始化日志，否则断言失败信息无处可见（与 TestSubmissionTracker 同约定）。
+    hgl::logger::InitLogger(OS_TEXT("TestSyncTrace"));
+
     using namespace hgl::graph;
 
     const uint32_t world = 7u;
