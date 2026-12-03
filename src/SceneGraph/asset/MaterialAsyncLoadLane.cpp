@@ -27,6 +27,13 @@ namespace hgl::graph::mtl
         if (compiler)
             return true;
 
+        // R2-C：关闭流程已停生产者 ⇒ 不再建池、不再投任务。
+        // 四个投递入口（BeginRecipeDirectory / BeginDataBlockDirectory /
+        // BeginRecipeFile / BeginDataBlockFile）都先走本函数，因此一处拒绝
+        // 即按各自的返回约定失败（目录 `<0`、单文件 `false`），且不会重复计数。
+        if(!AdmissionsAllowed("MaterialAsyncLoadLane::EnsureStarted"))
+            return false;
+
         if (!pool)
         {
             pool = new hgl::asset::AssetCPUTaskPool();

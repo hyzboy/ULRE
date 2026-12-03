@@ -45,6 +45,10 @@ namespace hgl::graph
         if(geometry)
             return(true);
 
+        // R2-C：准入已关 ⇒ 不再产生新的 GPU 依赖对象（同步兜底路径同样受闸）。
+        if(registry && !registry->AdmissionsAllowed("GeometryAsset::OnLoadPayload"))
+            return(false);
+
         // 内置几何体：纯内存计算，没有可等待的 IO，直接建。
         if(spec.kind==GeometryAssetKind::Builtin)
         {
@@ -88,7 +92,15 @@ namespace hgl::graph
 
     void GeometryAsset::OnUnloadPayload()
     {
-        // 几何体归本句柄所有（见头文件说明），因此这里必须真正销毁。
+        // 几何体归本句柄所有（见头文件说明），因此这里必须真正销毁 —— 但只在
+        // 设备状态已被证明可安全退休时销毁（R2-C）。闸门关闭时保留 payload 并记账，
+        // 由关闭报告计入残留（O1 = leak_and_report）。
+        if(registry && !registry->IsGPURetireOpen())
+        {
+            registry->NoteRetireRefusal("GeometryAsset::OnUnloadPayload");
+            return;
+        }
+
         if(geometry)
         {
             delete geometry;
@@ -202,6 +214,26 @@ namespace hgl::graph
         if(!geo)
         {
             FailAsyncLoad("CommitAsyncGeometry 收到空几何体");
+            return(false);
+        }
+
+        // R2-C：流送线程的迟到提交不得让已退休的句柄复活。
+        // 准入关闭 ⇒ 丢弃后到的几何体（此时设备仍存活，删除是安全的）；
+        // 退休也已关闭 ⇒ 既不提交也不删除，保留对象并记账（不赌设备状态）。
+        if(registry && !registry->AreAdmissionsOpen())
+        {
+            if(registry->IsGPURetireOpen())
+            {
+                registry->RefuseAdmission("GeometryAsset::CommitAsyncGeometry(late)");
+                delete geo;
+            }
+            else
+            {
+                registry->NoteRetireRefusal("GeometryAsset::CommitAsyncGeometry(late)");
+            }
+
+            async_requested =false;
+            async_request_id=0;
             return(false);
         }
 

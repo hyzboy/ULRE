@@ -62,6 +62,12 @@ namespace hgl::graph
     {
         if (tex_manager)
             return tex_manager;
+
+        // R2-C：准入已关 ⇒ 不再兜底新建管理器（否则 `RetireResources` 之后还会
+        // 凭空长出一棵带 Vk 资源的新树）。已关时返回现有指针（可能为 null）。
+        if (!AreAdmissionsOpen())
+            return fallback_tex_manager_;
+
         if (!fallback_tex_manager_)
             fallback_tex_manager_ = new TextureManager(this);
         return fallback_tex_manager_;
@@ -327,6 +333,12 @@ namespace hgl::graph
             return false;
         }
 
+        // R2-C：向设备登记为关闭贡献者（幂等）。此后设备走关闭流程时，
+        // StopProducers / RetireResources 阶段会显式回调本上下文，
+        // 「谁停了生产者、谁退休了资源」在 [CLOSE] 日志里可枚举。
+        if (device)
+            device->RegisterCloseContributor(this);
+
         return true;
     }
 
@@ -355,34 +367,126 @@ namespace hgl::graph
         }
     }
 
-    void GraphicsContext::Shutdown()
+    // ── R2-C：分阶段、可报告的关闭（§4.4）─────────────────────────────────────
+    // 本上下文不自己等 GPU：退休证据一律来自设备的 `SampleRetireVerdict()` 与设备的
+    // 有界静默阶段（`CloseQuiesce` 是全设备唯一静默点）。证据不足 ⇒ Blocked：
+    // 什么都不销毁、不触发关闭回调，调用方（宿主）推进帧之后可重试。
+
+    bool GraphicsContext::ContributorStopProducers(AnsiString &io_reason)
     {
-        if (shutdown_started_)
+        (void)io_reason;
+        StopAsyncProducers();
+        return true;
+    }
+
+    bool GraphicsContext::ContributorRetireResources(AnsiString &io_reason)
+    {
+        // 设备驱动的退休：这里执行完整 `Close()` 并缓存报告，
+        // 因此宿主随后再调 `Shutdown()` 是空操作。
+        const DeviceCloseReport report = Close();
+        if (report.IsTerminalSuccess())
+            return true;
+
+        io_reason = AnsiString("GraphicsContext retire incomplete: ") + report.ToString();
+        return false;
+    }
+
+    DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)
+    {
+        if (IsClosed())
+            return close_report_;
+
+        if (in_close_)
         {
-            // 资源回收只做一次；但 Shutdown 之后重新注册的回调仍需在析构时释放
-            // （TestGraphicsContextShutdownCallbacks 的既有语义）。
-            for (auto callback : shutdown_callbacks_)
-                callback();
-            shutdown_callbacks_.Clear();
-            return;
+            // 重入（关闭回调里又调 Close/Shutdown）：由最外层那一次继续驱动。
+            DeviceCloseReport reentrant = close_report_;
+            reentrant.status = DeviceCloseStatus::Blocked;
+            reentrant.stage = DeviceCloseStage::StopProducers;
+            reentrant.reason = "Close() re-entered before the outer call finished";
+            return reentrant;
         }
+
+        in_close_ = true;
+
+        DeviceCloseReport report;
+        if (const VulkanDevAttr *attr = GetDevAttr())
+            report.device_identity = attr->device_generation;
+
         shutdown_started_ = true;
 
-        // C4-C：Geometry 池区间/基址行/ID 都在 registry.Clear() 时归还。必须先证明
-        // GPU 已不再执行引用这些资源的命令；device lost 视为设备已停止执行（一次性清理），
-        // 其它 WaitIdle 失败则保留 shared registry / 模块池，避免在途 GPU 读到已复用行。
-        if (device)
-        {
-            const VkResult quiesce = device->WaitIdleResult();
-            if (quiesce != VK_SUCCESS && quiesce != VK_ERROR_DEVICE_LOST)
-            {
-                device_quiesce_failed_ = true;
-                GLogError(u8"GraphicsContext::Shutdown：设备 quiesce 失败 res=%d，"
-                          u8"保留 Geometry/GlobalSSBO 资源（不释放共享池）", static_cast<int>(quiesce));
-            }
-        }
+        // ── 阶段 StopAdmissions：闸门推入本上下文与全部资产树。此后任何新建请求
+        // 都会被拒绝并计数；退休许可暂不开放，要等下面的证据判定。
+        report.stage = DeviceCloseStage::StopAdmissions;
+        CloseAdmissions(false);
+        if (geometry_asset_registry_ready_)
+            geometry_asset_registry_.CloseAdmissions(false);
+        if (primitive_asset_registry_ready_)
+            primitive_asset_registry_.CloseAdmissions(false);
+        material_data_block_registry_.CloseAdmissions(false);
+        if (material_async_lane_)
+            material_async_lane_->CloseAdmissions(false);
+
+        // ── 阶段 StopProducers：幂等停掉全部异步生产源（读盘底座 / 车道 / CPU 池）。
+        report.stage = DeviceCloseStage::StopProducers;
 
         StopAsyncProducers();
+
+        // ── 阶段 Quiesce（取证据，不改状态）：能否释放 GPU 依赖对象由设备裁决。
+        report.stage = DeviceCloseStage::Quiesce;
+        bool retire_open = false;
+
+        if (!device)
+        {
+            // 空上下文（单元测试用）：没有任何 GPU 依赖，退休天然可放行。
+            retire_open = true;
+            report.status = DeviceCloseStatus::Closed;
+        }
+        else
+        {
+            DeviceRetireVerdict verdict = device->SampleRetireVerdict();
+
+            if (!verdict.can_retire && !verdict.device_lost
+                && !device->IsQuiesceProven() && device->AreAdmissionsOpen())
+            {
+                // 设备还没静默、也还没开始自己的关闭流程：由本上下文借设备的有界阶段
+                // 补证据（解析已记录 → 排空已提交 → 唯一静默点），不在上下文里私自
+                // vkDeviceWaitIdle（缺陷 N1）。设备若已在关闭中，这些阶段属于设备的
+                // 序列，本类不越权驱动，等设备的 RetireResources 回调即可（届时
+                // `IsQuiesceProven()` 已为真）。
+                device->CloseResolveRecorded(report);
+                device->CloseDrainSubmitted(policy, report);
+                device->CloseQuiesce(report);
+                verdict = device->SampleRetireVerdict();
+            }
+
+            retire_open = verdict.can_retire || (verdict.device_lost && policy.finalize_on_device_lost);
+            report.status = retire_open ? verdict.status : DeviceCloseStatus::Blocked;
+            report.device_lost = verdict.device_lost;
+            report.blockage = verdict.blockage;
+            report.reason = verdict.reason;
+        }
+
+        if (!retire_open)
+        {
+            if (report.reason.IsEmpty())
+                report.reason = "GPU retire not proven";
+            close_report_ = report;
+            in_close_ = false;
+            GLogWarning(u8"GraphicsContext::Close：退休证据不足，未销毁任何资源（可重试）：%s",
+                        report.ToString().c_str());
+            return close_report_;
+        }
+
+        // ── 阶段 RetireResources：证据已足，开放各树退休许可后再清空。
+        report.stage = DeviceCloseStage::RetireResources;
+        SetGPURetireOpen(true);
+        if (geometry_asset_registry_ready_)
+            geometry_asset_registry_.SetGPURetireOpen(true);
+        if (primitive_asset_registry_ready_)
+            primitive_asset_registry_.SetGPURetireOpen(true);
+        material_data_block_registry_.SetGPURetireOpen(true);
+        if (material_async_lane_)
+            material_async_lane_->SetGPURetireOpen(true);
 
         for (auto callback : shutdown_callbacks_)
             callback();
@@ -446,12 +550,9 @@ namespace hgl::graph
 
         // 几何资产句柄拥有各自的 Geometry，几何析构会向 MeshDrawParams 池归还行号，
         // 因此必须在模块（含 GlobalSSBOBufferRegistry / GeometryManager）销毁之前清空。
-        // quiesce 失败时不清空：让 Geometry 与池一起保留（宁可泄漏也不复用可能在途的行）。
-        if (device_quiesce_failed_)
-        {
-            GLogError(u8"GraphicsContext::Shutdown：跳过 Geometry 资产回收（设备 quiesce 未证明）");
-        }
-        else if (geometry_asset_registry_ready_)
+        // 上面的退休裁决已放行才会走到这里；各注册器内部仍会自检 `RetireAllowed()`，
+        // 自检不过 ⇒ 保活并计数（不再出现「析构绕过闸门」的 D2 路径）。
+        if (geometry_asset_registry_ready_)
         {
             geometry_asset_registry_.Clear();
             geometry_asset_registry_.SetTargets(nullptr, nullptr);
@@ -461,14 +562,15 @@ namespace hgl::graph
         // 材质数据块的句柄持有全局池的行区间租约，析构时要把行号还回去
         // ⇒ 必须在模块（含 GlobalSSBOBufferRegistry）销毁之前清空。
         material_data_block_registry_.Clear();
-
-        if (device_quiesce_failed_)
+        if (const int retained = material_data_block_registry_.GetRetainedCount(); retained > 0)
         {
-            // 保留模块与全局池：Geometry 句柄仍在 registry 中，析构时需要池存活。
-            // 这是显式错误路径的泄漏，优于在途 GPU 命令读到已复用池行。
-            GLogError(u8"GraphicsContext::Shutdown() - 设备 quiesce 未证明，保留 GraphModuleManager");
-            return;
+            // 有数据块被保活 ⇒ 行区间租约没还回全局池。O1：宁可泄漏并上报，
+            // 也不在证据不足时把可能在途的池行交给别人复用。
+            GLogError(u8"GraphicsContext::Close：%d 个材质数据块被保活（行区间未归还）", retained);
         }
+
+        // ── 阶段 DestroyDependents：GPU 依赖资源已退休，才可以销毁模块与池。
+        report.stage = DeviceCloseStage::DestroyDependents;
 
         GLogDebug(u8"GraphicsContext::Shutdown() - 正在销毁 GraphModuleManager");
         // GraphModuleManager destructor will call Release() on all modules automatically
@@ -489,6 +591,45 @@ namespace hgl::graph
         env_manager = nullptr;
 
         SAFE_CLEAR(bindless_texture_manager_)
+
+        // 本树已退休完毕：从设备注销贡献者，避免设备后续阶段再回调一棵拆完的树。
+        if (device)
+            device->UnregisterCloseContributor(this);
+
+        report.status = (report.device_lost || (GetDevAttr() && GetDevAttr()->vk_closed))
+                            ? DeviceCloseStatus::DeviceLostFinalized
+                            : DeviceCloseStatus::Closed;
+        report.stage = DeviceCloseStage::DestroyDependents;
+        report.reason.Clear();
+        close_report_ = report;
+        in_close_ = false;
+
+        GLogInfo(u8"GraphicsContext::Close：完成 status=%d 拒绝新建=%u 拒绝退休=%u（%s）",
+                 static_cast<int>(close_report_.status),
+                 GetRefusedAdmissionCount(), GetRefusedRetirementCount(),
+                 close_report_.ToString().c_str());
+        return close_report_;
+    }
+
+    void GraphicsContext::Shutdown()
+    {
+        const DeviceCloseReport report = Close();
+        if (!report.IsTerminalSuccess())
+        {
+            // 空返回适配层：外部调用点（AppFramework / ECSContext / 析构）无需改动，
+            // 但 Blocked 必须留在日志里 —— 它是「资源被有意保活」的事实，不是失败静默。
+            GLogError(u8"GraphicsContext::Shutdown：关闭未达终态，资源已保留：%s",
+                      report.ToString().c_str());
+        }
+
+        // Shutdown 之后重新注册的回调仍需在再次 Shutdown / 析构时释放
+        // （TestGraphicsContextShutdownCallbacks 的既有语义）。
+        if (IsClosed() && shutdown_callbacks_.GetCount() > 0)
+        {
+            for (auto callback : shutdown_callbacks_)
+                callback();
+            shutdown_callbacks_.Clear();
+        }
     }
 
     void GraphicsContext::OnResize(const VkExtent2D &extent)

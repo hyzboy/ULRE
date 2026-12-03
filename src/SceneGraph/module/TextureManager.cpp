@@ -28,13 +28,43 @@ GRAPH_MODULE_CONSTRUCT(TextureManager)
 
 TextureManager::~TextureManager()
 {
-    SAFE_CLEAR(upload_queue);
-    SAFE_CLEAR(texture_queue);
-    SAFE_CLEAR(texture_cmd_buf);
+    // R2-C：析构是 `Release()` 之外的第二条销毁路径（D2 形态）。退休位未放行时
+    // 只摘引用不删除：对象按 leak_and_report 计入残留，比在状态未证明的设备上
+    // 销毁 fence / 队列安全。
+    if(RetireAllowed("TextureManager::~TextureManager"))
+    {
+        SAFE_CLEAR(upload_queue);
+        SAFE_CLEAR(texture_queue);
+        SAFE_CLEAR(texture_cmd_buf);
+    }
+    else
+    {
+        upload_queue    =nullptr;
+        texture_queue   =nullptr;
+        texture_cmd_buf =nullptr;
+    }
+}
+
+bool TextureManager::AdmissionsAllowed(const char *what)
+{
+    GraphicsContext *gc=GetGraphicsContext();
+    return !gc || gc->AdmissionsAllowed(what);
+}
+
+bool TextureManager::RetireAllowed(const char *what)
+{
+    GraphicsContext *gc=GetGraphicsContext();
+    return !gc || gc->RetireAllowed(what);
 }
 
 void TextureManager::Release()
 {
+    // R2-C：纹理本体、fence、上传队列都是 GPU 依赖对象。设备的退休条件由上下文
+    // 从 SubmissionTracker 取证后写入闸门；未放行时整体保留并计入残留（O1=leak_and_report），
+    // 各映射表只存观测指针，随本管理器析构消失，不会二次访问。
+    if(!RetireAllowed("TextureManager::Release"))
+        return;
+
     for(int i=0;i<pending_texture_deletes_.GetCount();++i)
         if(pending_texture_deletes_[i].texture)
             delete pending_texture_deletes_[i].texture;
@@ -288,6 +318,10 @@ uint64_t TextureManager::LoadTexture2DAsync(const OSString &filename,
                                             void (*callback)(GpuUploadTask *, void *),
                                             void *user_data)
 {
+    // R2-C：异步上传同样算新建（返回 0 = 未投递，与既有失败约定一致）。
+    if(!AdmissionsAllowed("TextureManager::LoadTexture2DAsync"))
+        return 0;
+
     return CreateTexture2DFromFileAsync(this, ProbeTextureURI(filename), auto_mipmaps, priority, bindless_handle, callback, user_data);
 }
 
@@ -438,6 +472,13 @@ uint64_t TextureManager::CreateTexture2DAsync(TextureCreateInfo *tci,
 {
     if (!tci)
         return 0;
+
+    // R2-C：准入已关 ⇒ 不投递上传任务（`tci` 归本函数所有，与既有失败分支同约定）。
+    if (!AdmissionsAllowed("TextureManager::CreateTexture2DAsync"))
+    {
+        Clear(tci);
+        return 0;
+    }
 
     if (!upload_queue)
     {

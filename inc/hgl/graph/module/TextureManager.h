@@ -58,6 +58,16 @@ private:
     const TextureID Add(Texture *);
     const TextureID Add(Texture *,const OSString &,bool auto_mipmaps);
 
+    /**
+     * R2-C 关闭闸门的两个内部探针（都转接给所属 `GraphicsContext` 的闸门）。
+     *
+     * - 无上下文（离线工具 / 单元自建）⇒ 恒 `true`，独立使用行为不变；
+     * - 拒绝时由上下文的闸门统一计数并打一条日志，报告里 `refused_admissions`
+     *   与 `refused_retirements` 一处可查。
+     */
+    bool AdmissionsAllowed(const char *what);
+    bool RetireAllowed(const char *what);
+
 public:
 
     TextureManager(GraphicsContext *gc);

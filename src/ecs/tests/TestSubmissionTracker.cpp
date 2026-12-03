@@ -8,6 +8,7 @@
 
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKDeviceClose.h>
+#include<hgl/graph/core/AssetAdmissionGate.h>
 #include<hgl/log/Log.h>
 #include<hgl/thread/Thread.h>
 #include<hgl/sync/Atomic.h>
@@ -2127,6 +2128,354 @@ static int ScenarioCloseStageErrorAudit()
     return 0;
 }
 
+/* ── R2-C：依赖树退休裁决 / 准入闸门 / 贡献者关闭契约 ───────────────────────── */
+
+/* 23：EvaluateDeviceRetire 六条判定规则逐条固定。rc 441-449 */
+static int ScenarioRetireVerdictRules()
+{
+    ShutdownBlockage clean;
+
+    // 规则 1：无设备 —— 没有对象可退休，vacuous 通过
+    {
+        ShutdownBlockage busy; busy.unproven_submitted=3u;
+        const DeviceRetireVerdict v=EvaluateDeviceRetire(busy,false,true,false,false);
+        if(!Check(v.can_retire&&v.vacuous,"无设备必须判为可退休（vacuous）"))
+            return 441;
+        if(!Check(v.status==DeviceCloseStatus::Closed,"无设备的状态仍是 Closed"))
+            return 441;
+    }
+
+    // 规则 2：有设备无 tracker —— 不存在可证明的在飞工作
+    {
+        ShutdownBlockage busy; busy.outstanding_leases=2u;
+        const DeviceRetireVerdict v=EvaluateDeviceRetire(busy,true,false,false,false);
+        if(!Check(v.can_retire&&v.vacuous,"无 tracker 必须判为可退休（vacuous）"))
+            return 442;
+        if(!Check(v.reason.Contains("tracker"),"无 tracker 的裁决要说明理由"))
+            return 442;
+    }
+
+    // 规则 3：设备丢失 —— 不退休、整树保活、终态 DeviceLostFinalized
+    {
+        ShutdownBlockage lost; lost.device_lost_records=5u;
+        const DeviceRetireVerdict v=EvaluateDeviceRetire(lost,true,true,true,false);
+        if(!Check(!v.can_retire&&v.device_lost,"丢失设备必须拒绝退休并保活"))
+            return 443;
+        if(!Check(v.status==DeviceCloseStatus::DeviceLostFinalized,"丢失走终态出口"))
+            return 443;
+        if(!Check(v.reason.Contains("retained"),"上报里要写明「已保活」"))
+            return 443;
+    }
+
+    // 规则 3 优先级：即使已静默，丢失仍然压过「可退休」
+    {
+        const DeviceRetireVerdict v=EvaluateDeviceRetire(ShutdownBlockage(),true,true,true,true);
+        if(!Check(!v.can_retire&&v.device_lost,"设备丢失优先于静默证据"))
+            return 444;
+    }
+
+    // 规则 4：唯一静默点已越过 —— 可退休（否则设备 RetireResources 阶段再采样必死锁）
+    {
+        ShutdownBlockage busy; busy.unproven_submitted=1u;
+        const DeviceRetireVerdict v=EvaluateDeviceRetire(busy,true,true,false,true);
+        if(!Check(v.can_retire&&!v.vacuous,"静默已证明即可退休"))
+            return 445;
+        if(!Check(v.reason.Contains("quiesced"),"静默裁决要写明依据"))
+            return 445;
+    }
+
+    // 规则 5：tracker 证据干净 —— 无异议通过（reason 必须为空）
+    {
+        const DeviceRetireVerdict v=EvaluateDeviceRetire(clean,true,true,false,false);
+        if(!Check(v.can_retire&&v.reason.IsEmpty(),"证据干净时不得留下异议"))
+            return 446;
+    }
+
+    // 规则 6：证据未清 —— Blocked，blockage 原样带出，一个对象都不许销毁
+    {
+        ShutdownBlockage busy;
+        busy.unproven_submitted=2u; busy.unresolved_reserved=1u; busy.outstanding_leases=4u;
+        const DeviceRetireVerdict v=EvaluateDeviceRetire(busy,true,true,false,false);
+        if(!Check(!v.can_retire&&v.status==DeviceCloseStatus::Blocked,"证据未清必须 Blocked"))
+            return 447;
+        if(!Check(v.blockage.unproven_submitted==2u&&v.blockage.outstanding_leases==4u,
+                  "blockage 必须原样带出，不得被抹平"))
+            return 447;
+        if(!Check(v.reason.Contains("unproven"),"Blocked 理由必须含计数"))
+            return 447;
+    }
+
+    // 只有 device_lost 记录不阻塞退休（终态出口口径，与 tracker 一致）
+    {
+        ShutdownBlockage only_lost; only_lost.device_lost_records=7u;
+        const DeviceRetireVerdict v=EvaluateDeviceRetire(only_lost,true,true,false,false);
+        if(!Check(v.can_retire,"仅 device_lost 记录不应阻止退休"))
+            return 448;
+    }
+
+    return 0;
+}
+
+/* 24：AssetAdmissionGate —— 幂等关闸、分桶计数、刷屏抑制。rc 451-458 */
+static int ScenarioAdmissionGate()
+{
+    AssetAdmissionGate gate;
+
+    if(!Check(gate.AreAdmissionsOpen()&&gate.IsGPURetireOpen(),"新闸门默认全开（独立使用行为不变）"))
+        return 451;
+    if(!Check(gate.AdmissionsAllowed("CreateTexture2D"),"全开时准入必须放行"))
+        return 451;
+    if(!Check(gate.GetRefusedAdmissionCount()==0u&&gate.GetRefusedRetirementCount()==0u,
+              "放行不得计数"))
+        return 451;
+
+    // 关准入、暂不开放退休：任何新建都必须被拒绝并计数
+    gate.CloseAdmissions(false);
+    if(!Check(!gate.AreAdmissionsOpen()&&!gate.IsGPURetireOpen(),"关闸后两位都应关闭"))
+        return 452;
+    if(!Check(!gate.AdmissionsAllowed("GetOrLoad"),"关闸后准入必须拒绝"))
+        return 452;
+    if(!Check(!gate.RefuseAdmission("LoadTexture2DAsync"),"显式拒绝入口返回 false"))
+        return 452;
+    if(!Check(gate.GetRefusedAdmissionCount()==2u,"两次准入拒绝都要被记账"))
+        return 452;
+
+    // 幂等：重复关闸不改变状态、不产生新计数
+    gate.CloseAdmissions(false);
+    if(!Check(gate.GetRefusedAdmissionCount()==2u,"重复 CloseAdmissions 必须幂等"))
+        return 453;
+
+    // 退休位单独开放（准入不回开）
+    gate.SetGPURetireOpen(true);
+    if(!Check(gate.IsGPURetireOpen()&&!gate.AreAdmissionsOpen(),"退休位单独放开不得回开准入"))
+        return 454;
+
+    // 退休关闭时的记账只进退休桶，不污染准入计数
+    gate.SetGPURetireOpen(false);
+    const uint32_t admissions_before=gate.GetRefusedAdmissionCount();
+    if(!Check(!gate.RetireAllowed("GeometryAssetRegistry::Clear"),"退休未开放必须拒绝"))
+        return 455;
+    if(!Check(gate.GetRefusedRetirementCount()==1u&&
+              gate.GetRefusedAdmissionCount()==admissions_before,
+              "退休拒绝不得计入准入拒绝"))
+        return 455;
+
+    // 逐帧重访：计数累计（可审计），但不会因计数而丢失事实
+    for(int i=0;i<4;++i)
+        (void)gate.RetireAllowed("GeometryAsset::OnUnloadPayload");
+    if(!Check(gate.GetRefusedRetirementCount()==5u,"每次退休拒绝都必须记账"))
+        return 456;
+
+    // NoteRetireRefusal：只告警一次的记账版本，同样累计
+    gate.NoteRetireRefusal("PrimitiveAssetRegistry::Clear");
+    if(!Check(gate.GetRefusedRetirementCount()==6u,"NoteRetireRefusal 必须累计计数"))
+        return 457;
+
+    // 退休开放后不再拒绝，且计数不再增长
+    gate.SetGPURetireOpen(true);
+    if(!Check(gate.RetireAllowed("MaterialDataBlockRegistry::Clear"),"退休开放时必须放行"))
+        return 458;
+    if(!Check(gate.GetRefusedRetirementCount()==6u,"放行不得新增计数"))
+        return 458;
+
+    return 0;
+}
+
+/* 假贡献者：记录被反调的次数与次序（与 GraphicsContext 对设备所做的事同形）。 */
+class BenchTreeContributor:public IDeviceCloseContributor
+{
+public:
+
+    const char *name       ="BenchTree";
+    bool        fail_stop  =false;
+    bool        fail_retire=false;
+    bool        silent     =false;
+    uint32_t    stop_calls =0u;
+    uint32_t    retire_calls=0u;
+    AnsiString  order;
+
+    void Mark(const char *tag) { order=order+tag; order=order+">"; }
+
+    const char *CloseContributorName() const override { return name; }
+
+    bool ContributorStopProducers(AnsiString &reason) override
+    {
+        ++stop_calls; Mark("p");
+        if(fail_stop&&!silent) reason="bench producers not stopped";
+        return !fail_stop;
+    }
+
+    bool ContributorRetireResources(AnsiString &reason) override
+    {
+        ++retire_calls; Mark("t");
+        if(fail_retire&&!silent) reason="bench retire refused";
+        return !fail_retire;
+    }
+};
+
+/*
+ * 贡献者驱动版假钩子：与 `VulkanDevice::CloseStopProducers` /
+ * `CloseRetireResources` 同一口径 —— 逐个反调在册贡献者，任一拒绝即整阶段失败，
+ * reason 必须带上拒绝者的名字（否则 [CLOSE] 日志无法定位是哪棵树）。
+ */
+class ContributorCloseHooks:public FakeCloseHooks
+{
+public:
+
+    IDeviceCloseContributor *trees[3]={nullptr,nullptr,nullptr};
+    uint32_t                 tree_count=0u;
+
+    void Add(IDeviceCloseContributor *c) { if(tree_count<3u) trees[tree_count++]=c; }
+
+    bool StopProducers(DeviceCloseReport &io) override
+    {
+        ++stop_producers; Mark("P");
+
+        for(uint32_t i=0u;i<tree_count;++i)
+        {
+            AnsiString reason;
+            if(trees[i]->ContributorStopProducers(reason)) continue;
+
+            if(reason.IsEmpty()) reason="contributor refused without reason";
+            io.reason=AnsiString(trees[i]->CloseContributorName())+AnsiString(": ")+reason;
+            return false;
+        }
+
+        return true;
+    }
+
+    bool RetireResources(DeviceCloseReport &io) override
+    {
+        ++retire; Mark("T");
+
+        for(uint32_t i=0u;i<tree_count;++i)
+        {
+            AnsiString reason;
+            if(trees[i]->ContributorRetireResources(reason)) continue;
+
+            if(reason.IsEmpty()) reason="contributor refused without reason";
+            io.reason=AnsiString(trees[i]->CloseContributorName())+AnsiString(": ")+reason;
+            return false;
+        }
+
+        return true;
+    }
+};
+
+/* 25：贡献者关闭契约（次序 / 拒绝传播 / Blocked 后不销毁依赖）。rc 461-468 */
+static int ScenarioContributorCloseContract()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts=2u;
+    policy.retry_sleep_us=0ull;
+
+    /* 461-463：全通过 —— 每棵树都被停一次、退休一次，且退休晚于停生产者 */
+    {
+        ContributorCloseHooks hooks;
+        BenchTreeContributor  a,b;
+        a.name="TreeA"; b.name="TreeB";
+        hooks.Add(&a); hooks.Add(&b);
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status=RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status==DeviceCloseStatus::Closed,"贡献者全部通过时必须 Closed"))
+            return 461;
+        if(!Check(a.stop_calls==1u&&a.retire_calls==1u&&b.stop_calls==1u&&b.retire_calls==1u,
+                  "每棵树在两个阶段各被反调一次"))
+            return 461;
+        if(!Check(a.order=="p>t>", "同一棵树：先停生产者再退休"))
+            return 462;
+        if(!Check(hooks.order.Contains("P>")&&
+                  hooks.order.FindString(AnsiString("T>"))>hooks.order.FindString(AnsiString("P>")),
+                  "阶段次序：StopProducers 必须早于 RetireResources"))
+            return 463;
+        if(!Check(hooks.destroy_dependents==1u,"退休成功后才允许销毁依赖"))
+            return 463;
+    }
+
+    /* 464-465：某棵树停生产者失败 —— 阶段失败、后续阶段一次都不许跑 */
+    {
+        ContributorCloseHooks hooks;
+        BenchTreeContributor  a,b;
+        a.name="TreeA"; b.name="TreeB"; b.fail_stop=true;
+        hooks.Add(&a); hooks.Add(&b);
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status=RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status!=DeviceCloseStatus::Closed,"生产者未证明停止不得判成功"))
+            return 464;
+        if(!Check(b.retire_calls==0u&&a.retire_calls==0u,"停生产者失败后不得进入退休阶段"))
+            return 464;
+        if(!Check(hooks.destroy_dependents==0u&&hooks.destroy_device==0u,
+                  "任一阶段失败都不得销毁依赖或设备"))
+            return 465;
+        if(!Check(report.reason.Contains("TreeB"),"拒绝理由必须点名是哪棵树"))
+            return 465;
+    }
+
+    /* 466：静默拒绝（钩子没填 reason）也要有可读上报 */
+    {
+        ContributorCloseHooks hooks;
+        BenchTreeContributor  a;
+        a.name="TreeA"; a.fail_stop=true; a.silent=true;
+        hooks.Add(&a);
+
+        DeviceCloseReport report;
+        RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(!report.reason.IsEmpty(),"贡献者留空时必须有兜底 reason"))
+            return 466;
+        if(!Check(report.reason.Contains("TreeA"),"兜底 reason 仍要能定位贡献者"))
+            return 466;
+    }
+
+    /* 467：退休阶段失败 —— 已过静默点也不得继续销毁依赖 */
+    {
+        ContributorCloseHooks hooks;
+        BenchTreeContributor  a;
+        a.name="TreeA"; a.fail_retire=true;
+        hooks.Add(&a);
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status=RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status!=DeviceCloseStatus::Closed,"退休被拒绝不得判成功"))
+            return 467;
+        if(!Check(a.retire_calls==1u,"退休阶段确实被反调过"))
+            return 467;
+        if(!Check(hooks.destroy_dependents==0u&&hooks.destroy_device==0u,
+                  "退休未完成 ⇒ 依赖与设备都必须保活"))
+            return 467;
+        if(!Check(report.reason.Contains("retire refused"),"理由要带出贡献者原文"))
+            return 467;
+    }
+
+    /* 468-469：Blocked 后重试 —— 贡献者必须可被重复推进（幂等契约） */
+    {
+        ContributorCloseHooks hooks;
+        BenchTreeContributor  a;
+        a.name="TreeA"; a.fail_stop=true;
+        hooks.Add(&a);
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus first=RunDeviceCloseStateMachine(hooks,policy,report);
+        if(!Check(first!=DeviceCloseStatus::Closed,"第一次推进应失败"))
+            return 468;
+
+        a.fail_stop=false;
+        DeviceCloseReport again;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,again)==DeviceCloseStatus::Closed,
+                  "证据补齐后同一批贡献者应能重试成功"))
+            return 468;
+        if(!Check(a.stop_calls==2u&&a.retire_calls==1u,"重试会再停一次，但只退休一次"))
+            return 469;
+    }
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -2155,6 +2504,9 @@ int main()
         { "close_blocked_retry",   ScenarioCloseBlockedAndRetry },
         { "close_device_lost",     ScenarioCloseDeviceLostFinalize },
         { "close_stage_error",     ScenarioCloseStageErrorAudit },
+        { "retire_verdict_rules",  ScenarioRetireVerdictRules },
+        { "admission_gate",        ScenarioAdmissionGate },
+        { "contributor_close",     ScenarioContributorCloseContract },
     };
 
     for(auto &c:cases)

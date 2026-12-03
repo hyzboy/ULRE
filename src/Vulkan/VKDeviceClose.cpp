@@ -156,6 +156,65 @@ namespace
 
 }//namespace
 
+DeviceRetireVerdict EvaluateDeviceRetire(const ShutdownBlockage &blockage,bool has_device,
+                                        bool tracker_present,bool device_lost,bool quiesce_proven)
+{
+    DeviceRetireVerdict verdict;
+    verdict.blockage = blockage;
+
+    if(!has_device)
+    {
+        verdict.can_retire = true;
+        verdict.vacuous    = true;
+        verdict.status     = DeviceCloseStatus::Closed;
+        verdict.reason     = "no device: nothing to retire";
+        return verdict;
+    }
+
+    if(!tracker_present)
+    {
+        verdict.can_retire = true;
+        verdict.vacuous    = true;
+        verdict.status     = DeviceCloseStatus::Closed;
+        verdict.reason     = "no submission tracker: no in-flight evidence to wait for";
+        return verdict;
+    }
+
+    if(device_lost)
+    {
+        // 丢失设备上销毁 GPU 依赖对象已无意义：整棵树保活，由宿主上报后处置。
+        verdict.can_retire  = false;
+        verdict.device_lost = true;
+        verdict.status      = DeviceCloseStatus::DeviceLostFinalized;
+        verdict.reason      = AnsiString("device lost: retire skipped, tree retained (lost_records=") +
+                              AnsiString::numberOf(blockage.device_lost_records) +
+                              AnsiString(")");
+        return verdict;
+    }
+
+    if(quiesce_proven)
+    {
+        verdict.can_retire = true;
+        verdict.status     = DeviceCloseStatus::Closed;
+        verdict.reason     = "device quiesced: single wait point already passed";
+        return verdict;
+    }
+
+    if(!blockage.BlocksClose())
+    {
+        verdict.can_retire = true;
+        verdict.status     = DeviceCloseStatus::Closed;
+        return verdict;
+    }
+
+    verdict.can_retire = false;
+    verdict.status     = DeviceCloseStatus::Blocked;
+    verdict.reason     = AnsiString("unproven=") + AnsiString::numberOf(blockage.unproven_submitted) +
+                         AnsiString(" reserved=") + AnsiString::numberOf(blockage.unresolved_reserved) +
+                         AnsiString(" leases=") + AnsiString::numberOf(blockage.outstanding_leases);
+    return verdict;
+}
+
 DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,DeviceCloseReport &report)
 {
     report.status = DeviceCloseStatus::Error;

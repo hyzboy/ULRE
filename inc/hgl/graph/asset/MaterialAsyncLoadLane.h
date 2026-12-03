@@ -46,9 +46,19 @@
  * ── 线程约定 ─────────────────────────────────────────────────────────────
  *
  * 所有方法都**只能在主线程**调用（注册表无并发保护）。
+ *
+ * ── 关闭语义（R2-C）────────────────────────────────────────────────────────
+ *
+ * 车道是**生产者**：`CloseAdmissions()` 之后 `EnsureStarted()` 一律拒绝，于是四个
+ * `Begin*` 投递入口按各自约定失败（目录 `<0`、单文件 `false`），任务池也不会再被建起来。
+ *
+ * @note 析构里的 `Shutdown(nullptr,nullptr,nullptr)` 是**残留旁路**：它只做线程收尾
+ *       （Drain → 摘编译器 → 回收池），不看闸门，也不提交成品。上下文的阶段化关闭
+ *       会在 `StopAsyncProducers()` 里带表先收一遍，因此正常路径不会走到这条旁路。
  */
 
 #include <hgl/graph/asset/MaterialAsyncCompile.h>
+#include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/type/String.h>
 
 namespace hgl::graph
@@ -75,7 +85,7 @@ namespace hgl::graph::mtl
      * @note 车道自建的任务池线程数默认为 2：配方 / 数据块都是小文件，
      *       线程多了只是在磁盘队列上互相打转。
      */
-    class MaterialAsyncLoadLane
+    class MaterialAsyncLoadLane : public AssetAdmissionGate
     {
         NO_COPY_NO_MOVE(MaterialAsyncLoadLane)
 

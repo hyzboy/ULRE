@@ -46,6 +46,9 @@ namespace hgl::graph
     GeometryAsset *GeometryAssetRegistry::CreateUniqueFromSpec(const GeometryAssetSpec &spec,
                                                                const GeometryVertexFormat *format_override)
     {
+        if(!AdmissionsAllowed("GeometryAssetRegistry::CreateUniqueFromSpec"))
+            return(nullptr);
+
         if(!device)
         {
             GLogError(u8"[GeometryAssetRegistry] 未绑定设备，无法创建几何资产");
@@ -138,6 +141,9 @@ namespace hgl::graph
 
         if(GeometryAsset *found=FindByResourceId(uri))
             return found;
+
+        if(!AdmissionsAllowed("GeometryAssetRegistry::GetOrLoad"))
+            return(nullptr);
 
         GeometryAsset *asset=new GeometryAsset(this,device,buffer_manager);
 
@@ -234,6 +240,11 @@ namespace hgl::graph
 
     void GeometryAssetRegistry::Clear()
     {
+        // R2-C：设备状态未证明可安全退休时，一个句柄都不销毁 —— 析构不是安全机制。
+        // 指针原样保留在表里（O1 = leak_and_report），关闭报告负责将本表计入残留。
+        if(!RetireAllowed("GeometryAssetRegistry::Clear"))
+            return;
+
         // 句柄析构会把各自的 Geometry 带走（见 GeometryAsset::~GeometryAsset）。
         for(GeometryAsset *asset:assets)
             delete asset;

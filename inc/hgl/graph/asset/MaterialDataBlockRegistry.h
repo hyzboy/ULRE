@@ -29,13 +29,17 @@
 
 #include <hgl/asset/AssetURI.h>
 #include <hgl/graph/asset/MaterialDataBlockAsset.h>
+#include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/type/ManagedArray.h>
 
 namespace hgl::graph::mtl
 {
-    class MaterialDataBlockRegistry
+    class MaterialDataBlockRegistry : public AssetAdmissionGate
     {
         ManagedArray<MaterialDataBlockAsset> blocks;
+
+        /// 退休被拒时从表里摘下的句柄数（对象按 O1=leak_and_report 泄漏并计入关闭报告）
+        int retained_block_count = 0;
 
         /// 把刚解析好的数据挂进表（唯一建句柄的地方，避免 `new` 散落各处）
         MaterialDataBlockAsset *Attach(MaterialDataBlockFileData &&data,
@@ -134,7 +138,24 @@ namespace hgl::graph::mtl
         int GetCount() const { return blocks.GetCount(); }
 
         /// 清空表（句柄析构会把各自的区间租约归还，见 `GlobalSSBORowRangeLease`）
-        void Clear() { blocks.Clear(); }
+        ///
+        /// R2-C：退休位关闭时**不销毁**任何句柄 —— 先 `DetachAll()` 把关联断开（否则
+        /// 本类作为值成员随宿主析构时，`ManagedArray` 仍会逐个 delete，正是 D2 的形态），
+        /// 再把句柄数计入 `GetRetainedCount()`，由关闭报告上报为残留（O1=leak_and_report）。
+        void Clear()
+        {
+            if(!RetireAllowed("MaterialDataBlockRegistry::Clear"))
+            {
+                retained_block_count += blocks.GetCount();
+                blocks.DetachAll();
+                return;
+            }
+
+            blocks.Clear();
+        }
+
+        /// 退休被拒而保留下来的句柄数（关闭报告用）
+        int GetRetainedCount() const { return retained_block_count; }
 
     private:
 

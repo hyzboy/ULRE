@@ -52,6 +52,10 @@ namespace hgl::graph
     PrimitiveAssetRegistry::Entry *PrimitiveAssetRegistry::BuildEntry(const PrimitiveAssetSpec &spec,
                                                                       const U8String &resource_id)
     {
+        // R2-C：准入已关 ⇒ 不再装配新条目（返回 nullptr，调用方已按失败处理）。
+        if(!AdmissionsAllowed("PrimitiveAssetRegistry::BuildEntry"))
+            return(nullptr);
+
         if(!geometry_registry||!recipe_registry)
         {
             GLogError(u8"[PrimitiveAssetRegistry] 未绑定几何/配方注册器，无法装配图元资产");
@@ -230,6 +234,11 @@ namespace hgl::graph
 
     void PrimitiveAssetRegistry::Clear()
     {
+        // R2-C：退休位关闭时保留条目并记账（条目本身是 CPU 数据，但保留可以让
+        // 「谁退休了什么」在各注册表之间口径一致，且报告能计入残留）。
+        if(!RetireAllowed("PrimitiveAssetRegistry::Clear"))
+            return;
+
         for(Entry *entry:entries)
             delete entry;
 

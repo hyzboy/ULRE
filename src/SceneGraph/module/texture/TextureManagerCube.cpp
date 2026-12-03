@@ -12,6 +12,10 @@ TextureCube *TextureManager::CreateTextureCube(TextureData *tex_data)
     if(!tex_data)
         return(nullptr);
 
+    // R2-C：准入已关 ⇒ 不再新建 Vk 立方纹理（`tex_data` 仍归调用方）。
+    if(!AdmissionsAllowed("TextureManager::CreateTextureCube(TextureData*)"))
+        return(nullptr);
+
     TextureCube *tex=new TextureCube(this,AcquireID(),tex_data);
 
     Add(tex);
@@ -22,6 +26,11 @@ TextureCube *TextureManager::CreateTextureCube(TextureData *tex_data)
 TextureCube *TextureManager::CreateTextureCube(TextureCreateInfo *tci)
 {
     if(!tci)return(nullptr);
+
+    // R2-C：准入已关 ⇒ 拒绝建像。本函数的既有失败分支不释放 `tci`，为不改变所有权
+    // 口径，这里同样只返回 nullptr（调用方按失败自行处置）。
+    if(!AdmissionsAllowed("TextureManager::CreateTextureCube(TextureCreateInfo*)"))
+        return(nullptr);
 
     if(tci->extent.width*tci->extent.height<=0)return(nullptr);
 

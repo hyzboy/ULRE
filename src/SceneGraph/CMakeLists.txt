@@ -73,6 +73,7 @@ set(SG_FOUNDATION_FILES ${SG_DATA_FILES}
 # ============================================================================
 
 set(SG_GRAPHICS_CONTEXT_FILES   ${SG_INCLUDE_PATH}/core/GraphicsContext.h
+                                ${SG_INCLUDE_PATH}/core/AssetAdmissionGate.h
                                 ${SG_INCLUDE_PATH}/core/MaterialRecipeResolver.h
                                 render/GraphicsContext.cpp
                                 render/MaterialRecipeResolver.cpp)

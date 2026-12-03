@@ -79,6 +79,21 @@ VulkanDevice::VulkanDevice(VulkanDevAttr *da)
 
 VulkanDevice::~VulkanDevice()
 {
+    // R2-C：仍有贡献者挂账 = 依赖树在设备之后才析构（或被关闭失败后泄漏），
+    // 它们的 GPU 依赖对象从未被退休。这是 §3.1 次序被违反的事实，必须显式记。
+    if(close_contributors.GetCount()>0)
+    {
+        for(IDeviceCloseContributor *c:close_contributors)
+        {
+            if(c)
+                GLogError("[CLOSE] contributor still registered at device destruction: %s",
+                          c->CloseContributorName());
+        }
+
+        GLogError("[CLOSE] device destroyed before %u dependent tree(s) retired (last status=%d)",
+                  GetCloseContributorCount(),static_cast<int>(close_report_.status));
+    }
+
     // R2-B：原先写死在析构里的依赖销毁块，改为幂等的关闭阶段（CloseDestroyDependents）。
     // 未经 Close() 就析构的宿主在此被记为错误 —— 析构只作兜底，不承担仲裁
     // （§5 护栏：析构不得作为安全机制；仲裁的唯一入口是 VulkanDevice::Close()）。
@@ -175,8 +190,65 @@ bool VulkanDevice::IsDeviceLost() const
     return blockage.device_lost_records != 0u;
 }
 
-bool VulkanDevice::CloseStopAdmissions(DeviceCloseReport &io)
+void VulkanDevice::RegisterCloseContributor(IDeviceCloseContributor *c)
 {
+    if(!c)
+        return;
+
+    if(close_contributors.Contains(c))
+        return;
+
+    close_contributors.Add(c);
+    GLogVerbose("[CLOSE] contributor registered: %s (total=%u)",
+                c->CloseContributorName(),GetCloseContributorCount());
+}
+
+void VulkanDevice::UnregisterCloseContributor(IDeviceCloseContributor *c)
+{
+    if(!c)
+        return;
+
+    if(close_contributors.Remove(c))
+    {
+        GLogVerbose("[CLOSE] contributor unregistered: %s (remaining=%u)",
+                    c->CloseContributorName(),GetCloseContributorCount());
+    }
+}
+
+DeviceRetireVerdict VulkanDevice::SampleRetireVerdict() const
+{
+    ShutdownBlockage blockage;
+    const bool tracker_present = (attr!=nullptr) && (attr->submission_tracker!=nullptr);
+
+    if(tracker_present)
+        attr->submission_tracker->CanClose(&blockage);
+
+    if(attr && attr->vk_closed)
+    {
+        // Vk 设备已销毁：此时再释放 GPU 依赖对象是未定义行为，必须拒绝并让调用方保活。
+        DeviceRetireVerdict verdict = EvaluateDeviceRetire(blockage,true,tracker_present,false,false);
+        verdict.can_retire = false;
+        verdict.status     = DeviceCloseStatus::Error;
+        verdict.reason     = "Vk device already destroyed: GPU-dependent cleanup no longer possible";
+        return verdict;
+    }
+
+    return EvaluateDeviceRetire(blockage,attr!=nullptr,tracker_present,
+                               IsDeviceLost(),quiesce_proven_flag.load());
+}
+
+bool VulkanDevice::AdmissionsAllowed(const char *what)
+{
+    if(admissions_open_flag.load())
+        return true;
+
+    refused_admissions.fetch_add(1);
+    GLogVerbose("[CLOSE] admission refused by device: %s (refused=%u)",
+                what?what:"<unnamed>",GetRefusedAdmissionCount());
+    return false;
+}
+
+bool VulkanDevice::CloseStopAdmissions(DeviceCloseReport &io){
     (void)io;
     admissions_open_flag.store(false);
 
@@ -189,8 +261,25 @@ bool VulkanDevice::CloseStopAdmissions(DeviceCloseReport &io)
 
 bool VulkanDevice::CloseStopProducers(DeviceCloseReport &io)
 {
-    // 设备层自身不拥有生产者线程池（渲染/加载线程由宿主与上下文管理，R2-C/R2-E 接入）。
-    // 这里能给出的证明只有 tracker 的域与 raw 队列操作计数，作为残留证据记录。
+    // R2-C：生产者归依赖树自己停。逐个贡献者调用并如实上报，失败即整阶段失败
+    // （状态机因此判 Error/Blocked，不会越过闸门去销毁）。
+    for(IDeviceCloseContributor *c:close_contributors)
+    {
+        if(!c)
+            continue;
+
+        AnsiString reason;
+        if(!c->ContributorStopProducers(reason))
+        {
+            io.reason = AnsiString("producer stop refused by ") +
+                        AnsiString(c->CloseContributorName()) +
+                        AnsiString(": ") + (reason.IsEmpty()?AnsiString("unspecified"):reason);
+            GLogWarning("[CLOSE] StopProducers: %s", io.reason.c_str());
+            return false;
+        }
+    }
+
+    // 设备层自身不拥有生产者线程池；这里留 tracker 的域与 raw 队列操作计数作为残留证据。
     CloseSampleResidual(io);
     return true;
 }
@@ -243,6 +332,7 @@ bool VulkanDevice::CloseQuiesce(DeviceCloseReport &io)
     {
         // 没有活着的 VkDevice：无东西可静默，视为满足（后续阶段同样会跳过 Vk 调用）。
         io.reason = "no live VkDevice; quiesce trivially satisfied";
+        quiesce_proven_flag.store(true);
         return true;
     }
 
@@ -263,15 +353,36 @@ bool VulkanDevice::CloseQuiesce(DeviceCloseReport &io)
         return false;
     }
 
+    // 单调事实位：贡献者据此判定「静默已过」，不必（也不能）重新采样 tracker ——
+    // 静默不会清空 tracker 记录，重新采样必然把退休阶段永久堵死。
+    quiesce_proven_flag.store(true);
     return true;
 }
 
 bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
 {
+    // R2-C：资源退休由依赖树执行（它们才知道自己持有哪些 GPU 依赖对象）。
+    // 闸门已由 DrainSubmitted + Quiesce 保证，因此这里不再重复判定，只做调用与如实上报。
+    for(IDeviceCloseContributor *c:close_contributors)
+    {
+        if(!c)
+            continue;
+
+        AnsiString reason;
+        if(!c->ContributorRetireResources(reason))
+        {
+            io.reason = AnsiString("retire refused by ") +
+                        AnsiString(c->CloseContributorName()) +
+                        AnsiString(": ") + (reason.IsEmpty()?AnsiString("unspecified"):reason);
+            GLogWarning("[CLOSE] RetireResources: %s", io.reason.c_str());
+            return false;
+        }
+    }
+
     CloseSampleResidual(io);
 
     // 过静默点后仍留有记录并不等于泄漏：tracker 会自行回收 fence 槽位与记录。
-    // 因此这里只留证据、不设闸门（真正的资源退休由上层对象拥有者执行）。
+    // 因此这里只留证据、不设闸门（真正的资源退休已由上面的贡献者执行）。
     if(io.records_left!=0u || io.leases_left!=0u)
     {
         GLogWarning("[CLOSE] residual after quiesce: records=%u leases=%u rings=%u untracked=%llu",

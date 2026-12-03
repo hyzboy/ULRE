@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/graph/asset/GeometryAsset.h>
+#include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl::graph
@@ -23,8 +24,14 @@ namespace hgl::graph
      *    **不要**再把这些 `Geometry*` 交给 `GeometryManager::Add`。
      *
      * 线程约定：全部接口只在主线程使用（GPU 创建与文件提交都有线程亲和性）。
+     *
+     * 关闭约定（R2-C）：本表混入 `AssetAdmissionGate`。
+     * - 准入关闭后，**新建**句柄的入口返回 nullptr（已存在的句柄仍可查回，不重复建）；
+     * - GPU 退休关闭后，`Clear()` 拒绝销毁任何句柄并记账，指针原样保留
+     *   （O1 = `leak_and_report`：宁可泄漏并上报，也不在状态未证明的设备上销毁对象）。
+     *   由于本表是 `GraphicsContext` 的值成员，这让「随宿主析构被动销毁」变成 inert。
      */
-    class GeometryAssetRegistry
+    class GeometryAssetRegistry : public AssetAdmissionGate
     {
     private:
 

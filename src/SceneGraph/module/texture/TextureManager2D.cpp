@@ -13,6 +13,10 @@ Texture2D *TextureManager::CreateTexture2D(TextureData *tex_data)
     if(!tex_data)
         return(nullptr);
 
+    // R2-C：准入已关 ⇒ 不再新建 Vk 纹理。`tex_data` 仍归调用方（与既有失败约定一致）。
+    if(!AdmissionsAllowed("TextureManager::CreateTexture2D(TextureData*)"))
+        return(nullptr);
+
     Texture2D *tex=new Texture2D(this,AcquireID(),tex_data);
 
     Add(tex);
@@ -34,6 +38,13 @@ void TextureManager::Clear(TextureCreateInfo *tci)
 Texture2D *TextureManager::CreateTexture2D(TextureCreateInfo *tci)
 {
     if(!tci)return(nullptr);
+
+    // R2-C：准入已关 ⇒ 拒绝建像。`tci` 归本函数所有（见既有失败分支），按约定释放。
+    if(!AdmissionsAllowed("TextureManager::CreateTexture2D(TextureCreateInfo*)"))
+    {
+        Clear(tci);
+        return(nullptr);
+    }
 
     if(tci->extent.width*tci->extent.height<=0)
     {

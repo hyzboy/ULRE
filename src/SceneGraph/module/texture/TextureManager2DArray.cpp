@@ -21,6 +21,10 @@ Texture2DArray *TextureManager::CreateTexture2DArray(TextureData *tex_data)
     if(!tex_data)
         return(nullptr);
 
+    // R2-C：准入已关 ⇒ 不再新建 Vk 纹理数组（`tex_data` 仍归调用方）。
+    if(!AdmissionsAllowed("TextureManager::CreateTexture2DArray(TextureData*)"))
+        return(nullptr);
+
     Texture2DArray *tex=new Texture2DArray(this,AcquireID(),tex_data);
 
     Add(tex);
@@ -31,6 +35,13 @@ Texture2DArray *TextureManager::CreateTexture2DArray(TextureData *tex_data)
 Texture2DArray *TextureManager::CreateTexture2DArray(TextureCreateInfo *tci)
 {
     if(!tci)return(nullptr);
+
+    // R2-C：准入已关 ⇒ 拒绝建像（`tci` 归本函数所有，与既有失败分支同约定）。
+    if(!AdmissionsAllowed("TextureManager::CreateTexture2DArray(TextureCreateInfo*)"))
+    {
+        Clear(tci);
+        return(nullptr);
+    }
 
     if(tci->extent.width*tci->extent.height<=0)
     {

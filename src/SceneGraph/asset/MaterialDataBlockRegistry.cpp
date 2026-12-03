@@ -106,6 +106,11 @@ namespace hgl::graph::mtl
                                                               const bool                   has_spec,
                                                               const os_char               *label)
     {
+        // R2-C：本函数是唯一建句柄的地方，准入关闭后一律拒绝（上层各 Register*/Commit*
+        // 因此自然返回 nullptr，调用方已按失败处理）。
+        if(!AdmissionsAllowed("MaterialDataBlockRegistry::Attach"))
+            return nullptr;
+
         MaterialDataBlockAsset *asset =
             blocks.Create(std::move(data), std::move(spec), has_spec);
 

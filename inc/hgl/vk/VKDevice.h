@@ -57,6 +57,16 @@ class VulkanDevice
     bool dependents_destroyed = false;
     hgl::atom_bool device_lost_flag{false};
     hgl::atom_bool admissions_open_flag{true};
+
+    /// R2-C：`CloseQuiesce()` 成功后的单调事实位（全设备唯一静默点已越过）。
+    hgl::atom_bool quiesce_proven_flag{false};
+
+    /// R2-C：设备侧准入关闭后被拒绝的新建次数
+    hgl::atom_uint32 refused_admissions{0};
+
+    /// R2-C：挂靠到本设备关闭状态机的依赖树（`GraphicsContext` 等）。
+    /// 有序数组而非集合：贡献者数量是个位数，且日志需要稳定的输出顺序。
+    ValueArray<IDeviceCloseContributor *> close_contributors;
     std::vector<IGPUBuffer*> gpu_buffer_registry;  // All Layer2 buffers, iterated by ECS UploadSystem
 
     struct ObjectDebugRecord
@@ -169,6 +179,40 @@ public: //R2-B 设备关闭仲裁（方案 A §4.4 / §4.6）
 
     /// 设备侧准入位（R2-B 只提供事实与闸位；上下文侧闸门接入在 R2-C/R2-D）。
                 bool                AreAdmissionsOpen   ()const {return admissions_open_flag.load();}
+
+    /**
+     * R2-C：设备侧准入检查（不依赖上下文的路径用这个，例如 `GeometryCreater`
+     * 与各类离线工具）。拒绝时计数并只记一条 Verbose，避免逐帧重复的入口刷日志。
+     *
+     * 恒 `true` 的情形：设备未进入关闭流程（准入位仍开着）——因此从不 `Close()`
+     * 的宿主与工具行为完全不变。
+     */
+                bool                AdmissionsAllowed   (const char *what);
+
+    /// 准入关闭后被拒绝的新建尝试数（`Close()` 报告与析构兜底审计用）
+                uint32_t            GetRefusedAdmissionCount()const {return refused_admissions.load();}
+
+    /**
+     * R2-C：依赖树挂靠登记（幂等；`GraphicsContext::Initialize` 注册、`Close` 内注销）。
+     *
+     * 设备的 `StopProducers` / `RetireResources` 阶段会按注册顺序调用这些贡献者，
+     * 因此「谁停了生产者、谁退休了资源」在 `[CLOSE]` 日志里可枚举，而不是靠约定。
+     */
+                void                RegisterCloseContributor    (IDeviceCloseContributor *c);
+                void                UnregisterCloseContributor  (IDeviceCloseContributor *c);
+                uint32_t            GetCloseContributorCount    ()const {return static_cast<uint32_t>(close_contributors.GetCount());}
+
+    /**
+     * R2-C：只读采样「能否退休 GPU 依赖对象」的裁决（不做任何 Vk 调用、不推进状态）。
+     *
+     * 证据来源是提交追踪器与设备级事实位，判定规则本身是纯函数
+     * `EvaluateDeviceRetire()`（可台架逐条覆盖）。上层依赖树（`GraphicsContext`）
+     * 只在这个裁决为 `can_retire` 时才允许释放 GPU 依赖对象。
+     */
+                DeviceRetireVerdict SampleRetireVerdict () const;
+
+    /// R2-C：`CloseQuiesce()` 成功后置位（单调）。析构兜底据此跳过重复静默。
+                bool                IsQuiesceProven     ()const {return quiesce_proven_flag.load();}
 
 public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主只需调用 Close()）
 

@@ -133,6 +133,67 @@ public:
 };
 
 /**
+ * 依赖树对关闭状态机的「挂靠」接口（R2-C）。
+ *
+ * 为什么需要：§3.1 规定全设备只有**一处**静默点，而真正拥有 GPU 依赖对象的是
+ * 上层资源树（`GraphicsContext` 及其注册表 / 模块），不是设备本身。设备阶段若只
+ * 「采样 + 告警」，退休就仍然由析构驱动 —— 那正是 D2/D3 的形态。因此设备在
+ * `StopProducers` 与 `RetireResources` 两个阶段反向调用登记在册的贡献者，
+ * 把「谁来停生产者、谁来退休资源」变成**可枚举、可上报**的事实。
+ *
+ * 约定：
+ * - 两个方法都必须是**幂等**的（同一贡献者可能在 Blocked 后被再次推进）。
+ * - 返回 false 时必须填写 `reason`（空串由仲裁器补默认值）；语义是「本阶段未达成」，
+ *   因而整次关闭判为失败，**不得**继续销毁后续依赖。
+ * - 贡献者不得自行调用 `vkDeviceWaitIdle` / `vkDestroyDevice`（静默点归设备阶段）。
+ * - 注册/注销只发生在主线程（与 `Close()` 同线程约束）。
+ */
+class IDeviceCloseContributor
+{
+public:
+
+    virtual ~IDeviceCloseContributor()=default;
+
+    /// 审计用名字（出现在 [CLOSE] 日志里，必须是短 ASCII 字面量）。
+    virtual const char *CloseContributorName() const=0;
+
+    /// StopProducers 阶段：停掉本树的所有异步生产源。false = 仍有生产者无法证明已停。
+    virtual bool ContributorStopProducers(AnsiString &reason)=0;
+
+    /// RetireResources 阶段：在设备已静默后释放本树持有的 GPU 依赖对象。
+    /// false = 未能退休，宿主必须保活整棵树（不得继续销毁依赖）。
+    virtual bool ContributorRetireResources(AnsiString &reason)=0;
+};
+
+/**
+ * 依赖树退休裁决（R2-C）：把「现在能不能安全释放 GPU 依赖对象」这件事从散落的
+ * `if(!quiesced)` 里抽出来，做成一处**纯函数**，因此能在纯 CPU 台架被逐条覆盖。
+ *
+ * 判定口径（顺序即优先级）：
+ *  1. 没有设备 —— 无对象可退休，判为可退休（`vacuous`）。
+ *  2. 有设备但无 tracker —— 不存在可证明的在飞工作，判为可退休（`vacuous`）。
+ *  3. 设备已丢失 —— 判为**不可**退休，状态 `DeviceLostFinalized`：在丢失设备上再销毁
+ *     GPU 依赖对象没有意义，整棵树必须保活并由宿主上报（O1=`leak_and_report`）。
+ *  4. 唯一静默点已越过 —— 判为可退休。没有这条，上层在设备的 `RetireResources`
+ *     阶段里重新采样必然失败（静默不清空 tracker 记录），退休会被永久堵死。
+ *  5. tracker 证据可判定（`ShutdownBlockage::BlocksClose()` 为假）—— 判为可退休。
+ *  6. 其余 —— `Blocked`，`blockage` 原样带出，调用方一个对象都不许销毁。
+ */
+struct DeviceRetireVerdict
+{
+    ShutdownBlockage  blockage;
+    bool              can_retire = false;
+    bool              vacuous    = false;   ///< 1/2 类：无证据可等待，而非「等待后通过」
+    bool              device_lost= false;
+    DeviceCloseStatus status     = DeviceCloseStatus::Blocked;
+    AnsiString        reason;               ///< 空串 = 无异议通过
+};
+
+/// 纯函数：不触碰任何设备状态，可被台架直接调用。
+DeviceRetireVerdict EvaluateDeviceRetire(const ShutdownBlockage &blockage,bool has_device,
+                                         bool tracker_present,bool device_lost,bool quiesce_proven);
+
+/**
  * 按 §3.1 权威次序推进一次关闭仲裁。
  *
  * 语义：

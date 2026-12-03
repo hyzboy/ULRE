@@ -19,6 +19,7 @@
  */
 
 #include <hgl/vk/VKDevice.h>
+#include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/type/ValueArray.h>
@@ -79,8 +80,19 @@ namespace hgl::graph
      * - 由AppFramework在初始化时创建
      * - 传递给ECSContext和其他系统使用
      * - 在VulkanDevice销毁前销毁
+     *
+     * R2-C 关闭契约（`Close()` 可报告）：
+     * - 本类是设备的**贡献者**（`IDeviceCloseContributor`）：设备走关闭流程时，
+     *   `StopProducers` / `RetireResources` 阶段会按注册顺序回调本类，因此
+     *   「谁停了生产者、谁退休了资源」在 `[CLOSE]` 日志里可枚举，而不是靠调用约定。
+     * - 本类同时是准入闸门（`AssetAdmissionGate`）：关闭开始后，各资产树通过
+     *   `gc->AdmissionsAllowed()` / `gc->RetireAllowed()` 自检，拒绝时**计数并保活**，
+     *   绝不在证据不足时释放 GPU 依赖对象（顺序倒置缺陷 D2 的根治）。
+     * - 证据不足 ⇒ `Blocked`：不销毁任何东西、不触发关闭回调，调用方可稍后重试。
+     * - 顺序契约：上下文必须先于设备消亡（`Close()` 内注销贡献者）。若在贡献者
+     *   仍注册时析构设备，设备析构审计会记 Error（见 `~VulkanDevice`）。
      */
-    class GraphicsContext
+    class GraphicsContext : public AssetAdmissionGate, public IDeviceCloseContributor
     {
     private:
         VulkanDevice *device = nullptr;
@@ -119,9 +131,10 @@ namespace hgl::graph
         /// 注册表归本上下文；纹理管理器只经 getter 现取（可能到 Initialize 后才建）。
         MaterialRecipeResolver material_recipe_resolver_;
 
-        /// C4-C：Shutdown 只执行一次；设备 quiesce 失败时保留 GPU 共享资源不释放。
+        /// 关闭已启动（`Close()` / `Shutdown()` 任一路径进来就置位，幂等判据之外
+        /// 也供外部查询）。R2-C 起：设备静默失败不再用局部标志表达，
+        /// 统一由 `close_report_.status == Blocked` 承载（缺陷 N1/N5）。
         bool shutdown_started_ = false;
-        bool device_quiesce_failed_ = false;
 
         /// 几何资产句柄表（设备级，拥有句柄及其 Geometry）。
         /// 必须在 `GeometryManager` 之后创建、在其之前销毁：句柄里的 Geometry
@@ -153,6 +166,11 @@ namespace hgl::graph
         mtl::MaterialAsyncLoadLane *material_async_lane_ = nullptr;
         bool async_producers_stopped_ = false;
 
+        /// R2-C：`Close()` 的结果缓存（`Blocked` 时调用方可读证据后重试）。
+        DeviceCloseReport close_report_;
+        /// `Close()` 进行中标志：只用于挡住贡献者回调重入自身。
+        bool in_close_ = false;
+
     public:
         void AddShutdownCallback(void (*callback)())
         {
@@ -177,8 +195,51 @@ namespace hgl::graph
         /**
          * 关闭所有模块
          * 在销毁前调用以确保正确的清理顺序
+         *
+         * R2-C：变为 `Close()` 的空返回适配层（外部调用点零改动）。语义保持：
+         * 终态（`Closed` / `DeviceLostFinalized`）只执行一次；`Blocked` 不算终态，
+         * 因此下次调用会重试，且**不会**销毁任何资源。
          */
         void Shutdown();
+
+        /**
+         * R2-C：分阶段、可报告的关闭（§4.4）。
+         *
+         * 阶段：StopAdmissions（推入闸门）→ StopProducers（停异步源）→
+         * 取退休证据（`device->SampleRetireVerdict()`，本类不做任何 Vk 等待）→
+         * RetireResources（清各资产树）→ 关闭回调 → DestroyDependents（销毁模块）。
+         *
+         * @param policy 预留给 R2-D/E 的超时与终态策略；本步只使用默认值。
+         * @note 返回 `Blocked` 时什么都没销毁，`GetCloseReport()` 里有分阶段计数与
+         *       阻塞原因；调用方（宿主）可继续推进帧后重试。
+         * @note 不会启动设备级终态关闭（`TryBeginShutdown` / `device->Close()`）——
+         *       那是宿主（R2-E）的职责，本类只保证自己不成为阻塞源。
+         */
+        DeviceCloseReport Close(const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
+
+        /// 最近一次 `Close()` 的报告（含 `Blocked` 的中间态）
+        const DeviceCloseReport &GetCloseReport() const { return close_report_; }
+
+        /// 是否已达终态（`Closed` 或 `DeviceLostFinalized`）
+        bool IsClosed() const
+        {
+            return close_report_.status == DeviceCloseStatus::Closed
+                || close_report_.status == DeviceCloseStatus::DeviceLostFinalized;
+        }
+
+        /// 上下文持有的资源树数（供设备侧审计；本上下文恒为 1 个贡献者）
+        uint32_t GetContributedTreeCount() const { return 1; }
+
+    public: //IDeviceCloseContributor（设备走关闭流程时被反调）
+
+        virtual const char *CloseContributorName() const override { return "GraphicsContext"; }
+
+        /// 设备 StopProducers 阶段：停掉本上下文的全部异步生产源。
+        virtual bool ContributorStopProducers(AnsiString &io_reason) override;
+
+        /// 设备 RetireResources 阶段：退休本上下文的 GPU 依赖资源。
+        /// 内部执行完整 `Close()` 并缓存报告，因此随后宿主再调 `Shutdown()` 是空操作。
+        virtual bool ContributorRetireResources(AnsiString &io_reason) override;
 
         /// 在 GPU 归寂前幂等停止所有异步生产源。
         void StopAsyncProducers();

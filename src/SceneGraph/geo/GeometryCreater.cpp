@@ -63,6 +63,11 @@ bool GeometryCreater::Init(const AnsiString &pname,const uint32_t vertex_count,c
         return(false);
     }
 
+    // R2-C：设备已关闭准入 ⇒ 不再新建几何（注册点 Create() 里含 mesh draw param，
+    // 属于 GPU 依赖资源）。`device` 为空（纯 CPU 用法）时不受影响。
+    if(device && !device->AdmissionsAllowed("GeometryCreater::Init"))
+        return(false);
+
     if(pname.IsEmpty())return(false);
     if(vertex_count<=0)return(false);
     if(geometry_vertex_format.GetCount()==0)return(false);
@@ -314,6 +319,11 @@ bool GeometryCreater::WriteIBO(const void *data,const uint32_t count)
 Geometry *GeometryCreater::Create()
 {
     if(!geometry_data)
+        return(nullptr);
+
+    // R2-C：注册 mesh draw param 属 GPU 依赖新建，准入关闭后一律拒绝。
+    // 注意 `Create()` 会消耗 `geometry_data`：拒绝时保留数据，调用方可稍后重试。
+    if(device && !device->AdmissionsAllowed("GeometryCreater::Create"))
         return(nullptr);
 
     geometry_data->UnmapAll();

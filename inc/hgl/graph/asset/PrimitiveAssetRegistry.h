@@ -2,6 +2,7 @@
 
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
+#include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 
@@ -35,10 +36,9 @@ namespace hgl::graph
      *
      * 线程约定：只在主线程使用（首次装配可能触发几何创建）。
      */
-    class PrimitiveAssetRegistry
+    class PrimitiveAssetRegistry : public AssetAdmissionGate
     {
     private:
-
         struct Entry
         {
             PrimitiveAsset                  asset;      ///<对外可见的绑定
