@@ -588,7 +588,7 @@ namespace hgl::ecs
             return false;
         }
         if (!graph::ModelTemplateManager::RetireModelTemplate(
-                registry, template_id, context->Runner().GetRenderSubmissionSerial()
+                registry, template_id, context->RenderData().GetGraphicsSubmitSerial()
                                        + graph::MaterialTextureConfigurationRetireEpochDelay, context))
             return false;
         auto *table = context->RenderData().TemplateMaterials();

@@ -673,6 +673,9 @@ add_ecs_test(TestMaterialTextureConfiguration tests/TestMaterialTextureConfigura
 # 全局 SSBO 连续行区间与数据块整段上传（块→视图零拷贝、未就绪时 fail-closed、分配策略契约）。
 add_ecs_test(TestGlobalSSBORowRange tests/TestGlobalSSBORowRange.cpp)
 
+# 行退休/回收凭据时钟契约（R3-G）：成功提交数口径、静默门控、帧计数禁用（源码契约）。
+add_ecs_test(TestRetirementCredentialClock tests/TestRetirementCredentialClock.cpp)
+
 # 材质数据块资产层：三种文件形态 → 同一句柄、坏输入留在表里、无设备上传软失败。
 add_ecs_test(TestMaterialDataBlockAsset tests/TestMaterialDataBlockAsset.cpp)
 
@@ -1193,6 +1196,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestGlobalSSBORowRange
         PROPERTIES LABELS "ecs;material_data" TIMEOUT 120)
+
+    add_test(
+        NAME TestRetirementCredentialClock
+        COMMAND TestRetirementCredentialClock
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestRetirementCredentialClock
+        PROPERTIES LABELS "ecs;lifecycle;contract" TIMEOUT 120)
 
     add_test(
         NAME TestMaterialDataBlockAsset

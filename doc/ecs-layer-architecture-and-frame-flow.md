@@ -563,7 +563,7 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 - `RenderFrameCache`（`inc/hgl/ecs/core/Context.h:48-63`）：`renderItems`（`unique_ptr` 数组，每帧重建）、`materialBatches`（key→`MaterialBatch` 的 map，**跨帧保留对象**只 `Clear()` 内容）、`cameraInfo`、`renderableCount`；实例挂载在 `ECSContext::render_frame_cache`（`inc/hgl/ecs/core/Context.h:128`），经 `GetRenderFrameCache()` 暴露。
 - 跨帧存活的还有：`TransformAssignmentBuffer`（TransformSystem 持有）、`MaterialBatch` 的各类 buffer（`Ensure*` 按 pow2 扩容）、行池（`GlobalSSBOBufferRegistry` / `MaterialTextureReferencePool` 持有）。（另两个 4-ID 存储已随 2026-10-14 整族删除，见文首订正。）
 - 非拥有关系要小心：`MaterialBatch::transform_buffer` 是 TransformSystem 的指针（`inc/hgl/ecs/core/render/MaterialBatch.h:78` 注释明示勿跨帧缓存系统指针）；`PrimitiveRenderItem` 持 `shared_ptr` 组件句柄（会延长组件寿命到当帧结束）。
-- `frame_index`（`SetFrameIndex`，`src/ecs/core/Context.cpp:1113-1124`）供 ring 分段；`render_submission_serial`（`inc/hgl/ecs/core/Context.h:130`）供资源回收（纹理引用池的 retire 延迟与此挂钩，常量 `MaterialTextureConfigurationRetireEpochDelay = 3u`，`inc/hgl/graph/module/MaterialTextureReferencePool.h:15`）。
+- `frame_index`（`SetFrameIndex`，`src/ecs/core/Context.cpp:1113-1124`）供 ring 分段；`render_submission_serial` 是**帧计数**（录制尾推进，非 GPU 完成凭据，R3-G 起禁止用于回收）；资源回收改用 `WorldRenderData/WorldRenderEnvironment::GetGraphicsSubmitSerial()`（主图形队列成功提交数）+ `IsGPUQuiescent()` 门（纹理引用池 retire 延迟 `MaterialTextureConfigurationRetireEpochDelay = 3u` 以成功提交数计，`inc/hgl/graph/module/MaterialTextureReferencePool.h`）。
 - 活跃相机/可见性过滤：成员 `active_camera_id`（`inc/hgl/ecs/core/Context.h:275`；读取口 `GetActiveCameraRow()` :520）与 `active_mobility_filter`（:471，`GetActiveMobilityFilter()`）由 `RenderTo` 的 pass 级设置在区间内覆盖，供 RPCS 与渲染器消费。⚠ **2026-10-10**：裸读成员槽号的 `GetActiveCameraID()` 已删除（零调用者）。
 
 ---

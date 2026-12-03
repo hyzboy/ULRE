@@ -96,6 +96,10 @@ public:
      * Defers row reuse until the caller's completed GPU epoch reaches
      * retire_epoch. Phase 4 wires this to the material-runtime row lifecycle
      * (support/MaterialRuntimeTable.h).
+     *
+     * 时钟契约（R3-G）：retire_epoch/completed_epoch 一律为主图形队列「已成功提交」
+     * 计数口径（WorldRenderData/Environment::GetGraphicsSubmitSerial）；
+     * CollectRetired 只应在 IsGPUQuiescent 成立的帧边界调用。
      */
     bool RetireMaterialTextureConfiguration(
         const MaterialTextureConfigurationAllocation &allocation,

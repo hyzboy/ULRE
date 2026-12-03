@@ -42,6 +42,12 @@ namespace hgl::ecs
         return queue && queue->IsLastSubmitComplete();
     }
 
+    uint64_t WorldRenderEnvironment::GetGraphicsSubmitSerial() const
+    {
+        auto *queue = render_target ? render_target->GetQueue() : nullptr;
+        return queue ? queue->GetSubmitCount() : 0u;
+    }
+
     hgl::graph::EnvProfileID WorldRenderEnvironment::GetEnvProfileID() const
     {
         if (env_profile_explicit)

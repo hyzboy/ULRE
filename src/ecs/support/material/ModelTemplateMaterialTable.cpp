@@ -209,7 +209,7 @@ namespace hgl::ecs
             {
                 if (registry && pair.second->owns_gpu_rows)
                     graph::ModelTemplateManager::RetireModelTemplate(
-                        registry, pair.first, render_data->GetRenderSubmissionSerial()
+                        registry, pair.first, render_data->GetGraphicsSubmitSerial()
                                             + graph::MaterialTextureConfigurationRetireEpochDelay,
                         render_data->GetWorldIdentity());
                 ReleaseBindingRows(*pair.second);

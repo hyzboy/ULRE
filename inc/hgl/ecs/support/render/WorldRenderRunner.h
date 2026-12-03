@@ -114,7 +114,9 @@ namespace hgl::ecs
 
         uint64_t GetRenderSubmissionSerial() const { return render_submission_serial; }
         void SetRenderSubmissionSerial(uint64_t s) { render_submission_serial = s; }
-        uint64_t AdvanceRenderSubmissionSerial() { return ++render_submission_serial; }
+        /// 帧计数（record 阶段推进，先于 RenderSubmit）：**非 GPU 完成凭据**。
+        /// 禁止用于行退休/回收基准——用 WorldRenderEnvironment/WorldRenderData::
+        /// GetGraphicsSubmitSerial()（成功提交数口径，R3-G）。
 
         graph::RenderCmdBuffer *GetCurrentRenderCmd() const { return current_render_cmd; }
         void SetCurrentRenderCmd(graph::RenderCmdBuffer *cmd) { current_render_cmd = cmd; }

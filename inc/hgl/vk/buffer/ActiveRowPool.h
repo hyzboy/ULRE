@@ -159,10 +159,17 @@ public:
     /**
      * 延迟回收（retire 语义）：该行保持占用，直到 CollectRecyclable(completed_epoch)
      * 且 completed_epoch >= ready_epoch 才清零并放回可分配。
+     *
+     * **epoch 时钟契约（R3-G）**：ready_epoch/completed_epoch 必须是主图形队列的
+     * 「已成功提交」计数（`DeviceQueue::GetSubmitCount`，未提交/提交失败的帧不推进），
+     * 或仅在调用点已证明 GPU 静默（IsGPUQuiescent）时传 UINT64_MAX。
+     * 禁止使用帧计数（如 WorldRenderRunner::GetRenderSubmissionSerial）——
+     * 它在录制尾推进、先于提交，会虚增导致行在 GPU 仍引用时被清零复用。
      */
     bool ReleaseDeferred(RowID id, uint64_t ready_epoch, const void *owner = nullptr);
 
     /** 回收所有到期的延迟释放行（帧边界调用）；返回回收数。
+     *  completed_epoch 口径见 ReleaseDeferred 的时钟契约（R3-G）。
      *  @param out_recycled 非空时收集被回收的行号（持有者据此清自己的生成号/计数） */
     uint32_t CollectRecyclable(uint64_t completed_epoch,
                                std::vector<RowID> *out_recycled = nullptr,

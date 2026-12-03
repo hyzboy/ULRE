@@ -176,6 +176,7 @@ bool RenderSystemCore::EndFrame() {
     render_target->EndRender();
     const bool valid=pass_completed && render_target->IsRenderRecordingValid();
 
+    // 帧计数（见 WorldRenderRunner.h 的口径说明）：仅用于帧分段/诊断，非提交凭据（R3-G）。
     ++render_submission_serial;
     render_cmd = nullptr;
     frame_begun = false;

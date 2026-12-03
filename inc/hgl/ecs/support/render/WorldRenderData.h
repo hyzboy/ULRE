@@ -134,6 +134,9 @@ namespace hgl::ecs
         graph::TextureManager *GetTextureManager();
         uint64_t GetRenderSubmissionSerial() const;
         bool IsGPUQuiescent() const;
+        /// R3-G：行退休/回收完成凭据时钟（主图形队列成功提交数；见 WorldRenderEnvironment）。
+        /// 与 GetRenderSubmissionSerial()（帧计数，未提交帧也推进）不同口径，禁止混用。
+        uint64_t GetGraphicsSubmitSerial() const;
         const void *GetWorldIdentity() const { return world_identity; }
 
         // ── 相机管理 ──

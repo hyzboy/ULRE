@@ -58,7 +58,8 @@ private:
     // 帧同步由渲染目标自身持有（SwapchainRenderTarget 的 sync_slots /
     // 离屏 RT 的队列 fence），本类不重复管理同步原语
 
-    // 当前帧状态
+    // 帧计数（EndFrame 记录尾 ++，先于本帧实际提交）：**非 GPU 完成凭据**，
+    // 禁止用于退休/回收基准（R3-G；凭据时钟见 GetGraphicsSubmitSerial）。
     uint64_t render_submission_serial = 0;
     uint32_t swapchain_image_index = 0;
     bool frame_begun = false;

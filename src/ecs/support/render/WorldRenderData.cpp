@@ -159,6 +159,11 @@ namespace hgl::ecs
         return !environment || environment->IsGPUQuiescent();
     }
 
+    uint64_t WorldRenderData::GetGraphicsSubmitSerial() const
+    {
+        return environment ? environment->GetGraphicsSubmitSerial() : 0u;
+    }
+
     CameraComponent *WorldRenderData::GetCamera(const uint32_t slot) const
     {
         return camera_info_storage ? camera_info_storage->GetSlotOwner(slot) : nullptr;

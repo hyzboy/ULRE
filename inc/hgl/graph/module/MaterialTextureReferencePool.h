@@ -12,6 +12,8 @@ namespace hgl::graph
 {
 class DeviceBuffer;
 
+/// 退休延迟：以「已成功提交数」为单位（DeviceQueue::GetSubmitCount 口径，R3-G）。
+/// 基准若误用帧计数（未提交帧也推进），到期会先于 GPU 真实完成。
 constexpr uint64_t MaterialTextureConfigurationRetireEpochDelay = 3u;
 
 struct MaterialTextureConfigurationAllocation
@@ -104,6 +106,8 @@ public:
         const MaterialTextureConfigurationAllocation &allocation,
         const mtl::MaterialTextureReference *references,
         uint32_t reference_count);
+    /// retire_epoch/completed_epoch 时钟契约见 ActiveRowPool::ReleaseDeferred（R3-G）：
+    /// 成功提交数口径；CollectRetired 只应在 GPU 静默点用当前提交数调用。
     bool Retire(
         const MaterialTextureConfigurationAllocation &allocation,
         uint64_t retire_epoch);

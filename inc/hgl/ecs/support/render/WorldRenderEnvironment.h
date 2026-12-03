@@ -48,6 +48,11 @@ namespace hgl
             const hgl::graph::GraphicsContext *GetGraphicsContext() const;
             hgl::graph::EnvironmentManager *ResolveEnvManager() const;
             bool IsGPUQuiescent() const;
+
+            /// R3-G 行退休/回收的**完成凭据时钟**：主图形队列「已成功提交」次数
+            /// （`DeviceQueue::GetSubmitCount`，失败或未提交的帧不推进）。
+            /// 无 render_target/队列时返回 0（fail-closed：0+delay 的退休永远等不到到期）。
+            uint64_t GetGraphicsSubmitSerial() const;
             hgl::graph::EnvProfileID CreateEnvProfile(const AnsiString &name,
                                                       const hgl::graph::EnvironmentInfo &init);
             void SetEnvProfileID(hgl::graph::EnvProfileID id, bool take_ownership);
