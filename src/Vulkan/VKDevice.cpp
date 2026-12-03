@@ -32,6 +32,18 @@ namespace
 {
     std::unordered_map<VkDevice, VulkanDevice *> g_device_map;
 
+    // 按**值**摘除条目：DestroyDevice 阶段成功后 attr->device 已被清空，
+    // 以句柄为键的 erase 会失效并在表里留下指向已析构包装器的假阳性条目
+    //（B-2 的活动设备计数与 FromDevice 都依赖本表准确）。
+    void EraseDeviceMapEntry(VulkanDevice *dev)
+    {
+        for(auto it = g_device_map.begin(); it != g_device_map.end(); )
+        {
+            if(it->second == dev) it = g_device_map.erase(it);
+            else ++it;
+        }
+    }
+
     void BuildDebugNames(const AnsiString &name, std::string &buffer_name, std::string &memory_name)
     {
         const std::string base = name.c_str();
@@ -109,8 +121,9 @@ VulkanDevice::~VulkanDevice()
         CloseDestroyDependents(dep);
     }
 
-    if(attr && attr->device)
-        g_device_map.erase(attr->device);
+    // 兜底路径（从未 Close() 就析构）在此摘表；已 Close 成功的设备早在 DestroyDevice
+    // 阶段就摘掉了，这里只是幂等地扫一遍。
+    EraseDeviceMapEntry(this);
 
     // 在设备销毁前，输出所有未销毁的对象以检测泄漏
     LogInfo("\n=== VulkanDevice Destructor Called ===");
@@ -126,6 +139,48 @@ VulkanDevice *VulkanDevice::FromDevice(VkDevice device)
 {
     auto it = g_device_map.find(device);
     return it == g_device_map.end() ? nullptr : it->second;
+}
+
+/* B-2（R2-F）：活动设备枚举。与 FromDevice 读同一张无锁映射表，故同样只在主线程调用
+ * （设备创建/销毁与 Close 都在主线程）。用途是把「有宿主没走完仲裁」变成可断言的事实，
+ * 而不是靠「大家都记得调 Close」的约定。 */
+uint32_t VulkanDevice::GetLiveDeviceCount()
+{
+    return static_cast<uint32_t>(g_device_map.size());
+}
+
+uint32_t VulkanDevice::CountUnclosedLiveDevices()
+{
+    uint32_t unclosed = 0;
+    for(auto &kv:g_device_map)
+    {
+        if(kv.second && !kv.second->IsDeviceClosed())
+            ++unclosed;
+    }
+
+    return unclosed;
+}
+
+uint32_t VulkanDevice::ReportUnclosedLiveDevices(const char *tag)
+{
+    uint32_t unclosed = 0;
+    for(auto &kv:g_device_map)
+    {
+        VulkanDevice *dev = kv.second;
+        if(!dev || dev->IsDeviceClosed()) continue;
+
+        ++unclosed;
+        GLogError("[CLOSE] live device never reached a terminal Close (caller=%s): vk=%llu gen=%llu %s",
+                  tag?tag:"?",
+                  static_cast<unsigned long long>((uint64_t)(size_t)kv.first),
+                  static_cast<unsigned long long>(dev->attr?dev->attr->device_generation:0ull),
+                  dev->GetCloseReport().ToString().c_str());
+    }
+
+    if(unclosed==0)
+        GLogInfo("[CLOSE] no unclosed live device (caller=%s)", tag?tag:"?");
+
+    return unclosed;
 }
 
 /* ══ R2-B：设备关闭仲裁（方案 A §4.4 / §4.6）══════════════════════════════
@@ -474,7 +529,12 @@ bool VulkanDevice::CloseDestroyDevice(DeviceCloseReport &io)
     }
 
     // force_tracker=false：tracker 未过可重试闸时不得销毁任何 Vk 句柄（§3.3-3）。
-    return attr->CloseVkObjects(io,false);
+    if(!attr->CloseVkObjects(io,false))
+        return false;
+
+    // VkDevice 已不存在：摘表必须在这里发生，否则句柄键在 attr->device 清空后无法再定位。
+    EraseDeviceMapEntry(this);
+    return true;
 }
 
 void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const

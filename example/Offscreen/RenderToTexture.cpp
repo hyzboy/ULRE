@@ -135,6 +135,17 @@ private:
 public:
     ~OffscreenPass()
     {
+        // R2-F：宿主显式消费「拆依赖」的结果。此前这一步只由 ~OffscreenWorld 兜底触发，
+        // 它的 false 与 reason 没有任何读取者 —— 世界早于 AppFramework 死亡，仲裁器
+        // 看不到它。先拆世界再归还几何，保证世界不会引用已归还的几何。
+        if (offscreen)
+        {
+            hgl::AnsiString reason;
+            if (!offscreen->DestroyDependents(reason))
+                GLogError("[RenderToTexture][OffscreenPass] offscreen dependents retained (leak_and_report): %s",
+                          reason.c_str());
+        }
+
         GraphicsContext *gc = render_context ? render_context->GetGraphicsContext() : nullptr;
         if (!gc)
         {

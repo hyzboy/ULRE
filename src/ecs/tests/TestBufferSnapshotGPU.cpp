@@ -140,6 +140,13 @@ namespace
         uint64_t generation=0;
         uint64_t epoch=0;
         uint64_t serial=100;
+        // R2-F：自建宿主（不走 AppFramework）也必须经同一仲裁入口收尾，这几个字段
+        // 就是把「设备自己说它关到哪一步」带回 main() 供断言的证据。
+        hgl::graph::DeviceCloseReport close_report{};
+        bool closed_terminal=false;
+        uint32_t live_before_close=0;
+        uint32_t unclosed_before_close=0;
+        uint32_t live_after_delete=0;
 
         bool Setup()
         {
@@ -277,10 +284,27 @@ namespace
             DSGPU::Reset();
             DSQ::Reset();
             if(resource_id) DCQ::UnregisterTarget(resource_id);
+            // wrapper 必须晚于「在飞提交结束」才会被安全释放：先静默，否则 Close() 的
+            // Vk 调用会踩到仍被命令缓冲引用的已释放 wrapper（R2-F 发现）。
+            if(device) device->WaitIdle();
             if(src) delete src;
             if(cmd) delete cmd;
             if(queue) delete queue;
-            if(device) delete device;   // ~VulkanDevice 内部再次 Shutdown（幂等）
+            if(device)
+            {
+                // R2-F：与宿主同一入口。先让设备自己走完阶段仲裁（唯一静默点在设备内），
+                // 再析构；Blocked/Error 时仲裁器不会销毁任何 Vk 句柄，析构仍作兜底。
+                live_before_close=hgl::graph::VulkanDevice::GetLiveDeviceCount();
+                // B-2 正向证据：设备存活且尚未 Close ⇒ 漏网宿主可被数出来
+                unclosed_before_close=hgl::graph::VulkanDevice::CountUnclosedLiveDevices();
+                close_report=device->Close(hgl::graph::DeviceClosePolicy::Default());
+                closed_terminal=close_report.IsTerminalSuccess();
+                if(!closed_terminal)
+                    GLogError(u8"TestBufferSnapshotGPU: 设备关闭未达终态：%s",
+                              close_report.ToString().c_str());
+            }
+            if(device) delete device;   // 已达终态 ⇒ ~VulkanDevice 只剩纯内存释放（幂等）
+            live_after_delete=hgl::graph::VulkanDevice::GetLiveDeviceCount();
             if(inst) delete inst;
             if(win) delete win;
         }
@@ -920,6 +944,18 @@ int main()
     CHECK(!f.queue->IsDeviceLost(),9);
 
     f.Teardown();
+
+    // 19. 自建宿主的关闭仲裁（R2-F，§5「多上下文/多宿主」与「正常关闭」行的第二宿主）：
+    //     本夹具不经 AppFramework，必须与宿主走同一 VulkanDevice::Close() 入口并收敛到
+    //     终态；活动设备表随析构回落，且进程内不再留下未仲裁的设备（B-2 可发现化）。
+    CHECK(f.closed_terminal,19);
+    CHECK(f.close_report.status==hgl::graph::DeviceCloseStatus::Closed,19);
+    CHECK(f.close_report.stage==hgl::graph::DeviceCloseStage::DestroyDevice,19);
+    CHECK(f.live_before_close>=1,19);
+    CHECK(f.unclosed_before_close>=1,19);
+    CHECK(f.live_after_delete+1==f.live_before_close,19);
+    CHECK(hgl::graph::VulkanDevice::CountUnclosedLiveDevices()==0,19);
+
     hgl::debug::ClearOverrides();
     GLogInfo(u8"TestBufferSnapshotGPU: 全部 GPU 验收通过");
     return 0;

@@ -104,6 +104,10 @@ namespace hgl
 
         if (APP_FRAMEWORK_COUNT == 0)
         {
+            // B-2（R2-F）：最后一个宿主收尾时全量扫描活动设备。本宿主的设备若未达终态，
+            // 上面已按自己的报告记过一次；这里补的是「别的宿主建的、没人仲裁的」设备。
+            graph::VulkanDevice::ReportUnclosedLiveDevices("AppFramework last host");
+
             if (!report.IsTerminalSuccess())
             {
                 // 保留的树仍可能引用已挂载的资产包裹与着色器构建后端，

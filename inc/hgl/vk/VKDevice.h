@@ -238,6 +238,20 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
 
                 static VulkanDevice *FromDevice         (VkDevice device);
 
+    /**
+     * B-2（R2-F）：进程内**活动设备**枚举 —— 「漏网宿主」必须可发现，不能只靠约定。
+     *
+     * 口径：只统计尚未析构的 `VulkanDevice`（`g_device_map` 的键集）。宿主若既不
+     * `Close()` 也不销毁设备（O1=`leak_and_report` 的有意保活形态），它仍然出现在这里，
+     * 因此 `CountUnclosedLiveDevices()>0` 就是「存在未走完仲裁的设备」的可断言事实。
+     *
+     * 线程约束与 `FromDevice` 相同：设备创建/销毁都在主线程，映射表无锁。
+     */
+                static uint32_t     GetLiveDeviceCount      ();
+                static uint32_t     CountUnclosedLiveDevices();
+                /// 逐个 GLogError 记账未达终态的活设备（`tag` 标识调用方），返回其数量
+                static uint32_t     ReportUnclosedLiveDevices(const char *tag);
+
                 void                TrackObject         (VkObjectType type, uint64_t handle, const ObjectNameBuilder &name, const std::source_location &loc = std::source_location::current());
                 void                TrackObjectWithoutLocation(VkObjectType type, uint64_t handle, const ObjectNameBuilder &name);
                 void                UntrackObject       (VkObjectType type, uint64_t handle);

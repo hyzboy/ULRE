@@ -179,6 +179,16 @@ private:
 public:
     ~OffscreenPass()
     {
+        // R2-F：同 RenderToTexture —— 宿主显式拆离屏世界依赖并消费其结果，
+        // 不再让 ~OffscreenWorld 的 false 无人认领。
+        if (offscreen)
+        {
+            hgl::AnsiString reason;
+            if (!offscreen->DestroyDependents(reason))
+                GLogError("[RTTColorDepth][OffscreenPass] offscreen dependents retained (leak_and_report): %s",
+                          reason.c_str());
+        }
+
         GraphicsContext *gc = render_context ? render_context->GetGraphicsContext() : nullptr;
         if (!gc)
         {

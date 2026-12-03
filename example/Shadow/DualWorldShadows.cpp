@@ -685,6 +685,17 @@ public:
 public:
     ~DualWorldShadowsApp()
     {
+        // R2-F：子世界（第二个 ECS 世界）由宿主显式拆依赖并消费结果；此前只有
+        // ~OffscreenWorld 的兜底调用，其失败与原因无人读取（§5「多宿主」行的缺口）。
+        if (child)
+        {
+            hgl::AnsiString reason;
+            if (!child->DestroyDependents(reason))
+                GLogError("[DualWorldShadows] child world dependents retained (leak_and_report): %s",
+                          reason.c_str());
+            child_world = nullptr;
+        }
+
         auto *gc = GetGraphicsContext();
         if (!gc)
             return;
