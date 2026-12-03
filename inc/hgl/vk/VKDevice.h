@@ -10,6 +10,8 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/graphics/contracts/ShaderBufferContract.h>   // ShaderBufferDesc：LogCreateBufferBegin 的参数类型
 #include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/VKDeviceClose.h>
+#include<hgl/sync/Atomic.h>
 #include<hgl/vk/VKSwapchain.h>
 #include<hgl/vk/VKShaderModuleMap.h>
 #include<hgl/common/DescriptorSetTypeDef.h>
@@ -46,6 +48,15 @@ class VulkanDevice
 
     VulkanDevAttr *attr;
     bool draw_phase_active = false;
+
+    /* ── R2-B：设备关闭仲裁状态 ──────────────────────────────────────────
+     * close_report_ 缓存最后一次仲裁结果：Close() 因此天然可重入
+     * （已达终态时直接返回同一份报告，不再重复走一遍阶段）。
+     */
+    DeviceCloseReport close_report_;
+    bool dependents_destroyed = false;
+    hgl::atom_bool device_lost_flag{false};
+    hgl::atom_bool admissions_open_flag{true};
     std::vector<IGPUBuffer*> gpu_buffer_registry;  // All Layer2 buffers, iterated by ECS UploadSystem
 
     struct ObjectDebugRecord
@@ -130,6 +141,49 @@ public:
                 /// 设备级提交追踪器（R1）。raw 队列路径必须用它取 `QueueSyncGuard`，
                 /// 使未追踪的提交/排空与 tracker 管理的提交在同一物理 `VkQueue` 上互斥（§5.2-4）。
                 SubmissionTracker * GetSubmissionTracker  ()const {return attr ? attr->submission_tracker : nullptr;}
+
+public: //R2-B 设备关闭仲裁（方案 A §4.4 / §4.6）
+
+    /**
+     * 真实所有者驱动的显式关闭：按 §3.1 权威次序推进整套阶段并返回可审计结果。
+     *
+     * - 可重入：已达终态（`Closed`/`DeviceLostFinalized`）时返回缓存的同一份报告，
+     *   不会重复拆除；`Blocked`/`Error` 后可再次调用继续推进。
+     * - `Blocked` / `Error` 时**不销毁任何东西**（含 Vk 句柄与被拥有对象），
+     *   由宿主决定后续处置（O1=`leak_and_report`）。
+     * - 与析构的关系：析构不再是安全机制（§5 护栏），未 `Close` 即析构只会被
+     *   记为错误并走兜底终态拆除。
+     */
+                DeviceCloseReport   Close               (const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
+
+    const       DeviceCloseReport & GetCloseReport      ()const {return close_report_;}
+                bool                IsDeviceClosed      ()const {return close_report_.IsTerminalSuccess();}
+
+    /// 设备丢失事实位：由队列/等待路径在拿到 `VK_ERROR_DEVICE_LOST` 时置位（幂等）。
+                void                NotifyDeviceLost    (VkResult res);
+
+    /// 设备是否已丢失：原子位为真，**或** tracker 已把某些环判为丢失
+    /// （存在位于丢失环上的记录）。后者让 Close() 能识别「只由队列/ fence 观测到」
+    /// 的丢失证据，而不必要求每个观测点都显式通知设备。
+                bool                IsDeviceLost        ()const;
+
+    /// 设备侧准入位（R2-B 只提供事实与闸位；上下文侧闸门接入在 R2-C/R2-D）。
+                bool                AreAdmissionsOpen   ()const {return admissions_open_flag.load();}
+
+public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主只需调用 Close()）
+
+                /// 各阶段一次只做一件事、且必须是有界操作（§3.3-5）。
+                /// 约定：返回 false 时必须填 `io.reason`；涉及 Vk 返回值时填 `io.vk_result`。
+                            bool                CloseStopAdmissions     (DeviceCloseReport &io);
+                            bool                CloseStopProducers      (DeviceCloseReport &io);
+                            bool                CloseResolveRecorded    (DeviceCloseReport &io);
+                            bool                CloseDrainSubmitted     (const DeviceClosePolicy &policy,DeviceCloseReport &io);
+                            bool                CloseQuiesce            (DeviceCloseReport &io);
+                            bool                CloseRetireResources    (DeviceCloseReport &io);
+                            bool                CloseDestroyDependents  (DeviceCloseReport &io);
+                            bool                CloseDestroyDevice      (DeviceCloseReport &io);
+
+                            void                CloseSampleResidual     (DeviceCloseReport &io) const;
 
 #ifdef _DEBUG
                 DebugUtils *        GetDebugUtils       (){return attr->debug_utils;}

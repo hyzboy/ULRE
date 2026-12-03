@@ -31,13 +31,58 @@ VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,Vulk
 
 VulkanDevAttr::~VulkanDevAttr()
 {
-    // 必须最先销毁：tracker 析构会释放各环移交的 fence（vkDestroyFence 需要活着的
+    // 方案 A §5 护栏：析构不作安全机制。走到这里意味着宿主没有把 Close() 推到终态，
+    // 因此只记一条错误并走「兜底终态拆除」，不做任何等待或补救。
+    if(vk_closed)
+        return;
+
+    GLogError(u8"[CLOSE] VulkanDevAttr 未经 Close 即析构（gen=%llu）：进入兜底终态拆除",
+              (unsigned long long)device_generation);
+
+    DeviceCloseReport fallback;
+    CloseVkObjects(fallback,true);
+}
+
+bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker)
+{
+    if(vk_closed)
+        return true;                                        // 幂等：已拆除
+
+    // 必须最先处理：tracker 析构会释放各环移交的 fence（vkDestroyFence 需要活着的
     // VkDevice），因此只能晚于全部 DeviceQueue wrapper 注销、早于 vkDestroyDevice。
     if(submission_tracker)
     {
         const uint32_t remaining=submission_tracker->GetRingCount();
 
-        submission_tracker->BeginShutdown();
+        // R2-A 闸门：可判定、可重试。未过闸且非兜底路径时，一个 Vk 句柄都不销毁（§3.3-3）。
+        if(!submission_tracker->TryBeginShutdown(&io.blockage))
+        {
+            if(!force_tracker)
+            {
+                io.rings_left   = remaining;
+                io.domains_left = submission_tracker->GetDomainCount();
+                io.records_left = submission_tracker->GetRecordCount();
+                io.leases_left  = submission_tracker->GetOutstandingLeaseCount();
+                io.untracked_ops= submission_tracker->GetUntrackedQueueOpCount();
+
+                io.reason = AnsiString("tracker gate rejected close: unproven=") +
+                            AnsiString::numberOf(io.blockage.unproven_submitted) +
+                            AnsiString(" reserved=") +
+                            AnsiString::numberOf(io.blockage.unresolved_reserved) +
+                            AnsiString(" leases=") +
+                            AnsiString::numberOf(io.blockage.outstanding_leases) +
+                            AnsiString(" device_lost_records=") +
+                            AnsiString::numberOf(io.blockage.device_lost_records);
+
+                GLogError(u8"[CLOSE] 提交追踪器拒绝关闭（gen=%llu）：%s",
+                          (unsigned long long)device_generation,io.reason.c_str());
+                return false;
+            }
+
+            GLogError(u8"[CLOSE] 兜底路径：追踪器未过闸仍强行终态关闭（gen=%llu）：%s",
+                      (unsigned long long)device_generation,io.reason.c_str());
+            submission_tracker->BeginShutdown();
+        }
 
         if(remaining!=0u)
             GLogWarning(u8"设备销毁时仍有 %u 个提交环未注销（wrapper 生命周期必须短于设备）",remaining);
@@ -48,29 +93,39 @@ VulkanDevAttr::~VulkanDevAttr()
 
 #ifdef _DEBUG
     if(debug_utils)
+    {
         delete debug_utils;
+        debug_utils=nullptr;
+    }
 #endif//_DEBUG
 
     if(pipeline_cache)
     {
         SavePipelineCacheData(device,pipeline_cache,physical_device->GetProperties());
         vkDestroyPipelineCache(device,pipeline_cache,nullptr);
+        pipeline_cache=VK_NULL_HANDLE;
     }
 
-    if(cmd_pool)
+    // 先记下原值：两个池可能是同一个句柄，销毁 cmd_pool 后必须仍能识别这一点，
+    // 否则会对同一 VkCommandPool 二次 vkDestroyCommandPool。
+    const VkCommandPool primary_pool=cmd_pool;
+
+    if(primary_pool)
     {
         VulkanDevice *owner = VulkanDevice::FromDevice(device);
         if (owner)
-            owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)cmd_pool);
-        vkDestroyCommandPool(device,cmd_pool,nullptr);
+            owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)primary_pool);
+        vkDestroyCommandPool(device,primary_pool,nullptr);
+        cmd_pool=VK_NULL_HANDLE;
     }
 
-    if(transfer_cmd_pool && transfer_cmd_pool != cmd_pool)
+    if(transfer_cmd_pool && transfer_cmd_pool != primary_pool)
     {
         VulkanDevice *owner = VulkanDevice::FromDevice(device);
         if (owner)
             owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)transfer_cmd_pool);
         vkDestroyCommandPool(device,transfer_cmd_pool,nullptr);
+        transfer_cmd_pool=VK_NULL_HANDLE;
     }
 
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
@@ -82,10 +137,19 @@ VulkanDevAttr::~VulkanDevAttr()
 #endif
 
     if(device)
+    {
         vkDestroyDevice(device,nullptr);
+        device=VK_NULL_HANDLE;
+    }
 
     if(surface)
+    {
         delete surface;
+        surface=nullptr;
+    }
+
+    vk_closed=true;
+    return true;
 }
 
 int VulkanDevAttr::GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const

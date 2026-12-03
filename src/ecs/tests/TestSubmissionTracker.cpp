@@ -7,6 +7,7 @@
 // 后端由 FakeProbe 注入；真实 Fence 后端在步骤 B 接入 DeviceQueue。
 
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKDeviceClose.h>
 #include<hgl/log/Log.h>
 #include<hgl/thread/Thread.h>
 #include<hgl/sync/Atomic.h>
@@ -15,6 +16,7 @@
 #include <utility>
 
 using namespace hgl::graph;
+using hgl::AnsiString;      // VKDeviceClose.h 内的字段类型（声明在 namespace hgl 而非 hgl::graph）
 
 namespace{
 
@@ -1736,6 +1738,395 @@ static int ScenarioCloseBlockageKinds()
     return 0;
 }
 
+/* ── R2-B：假关闭钩子（纯 CPU，零 Vk 引用）───────────────────────────────────
+ *
+ * 阶段调用顺序用单字母记录：
+ *   A=StopAdmissions P=StopProducers R=ResolveRecorded S=SampleResidual
+ *   D=DrainSubmitted Q=Quiesce T=RetireResources N=DestroyDependents X=DestroyDevice
+ */
+class FakeCloseHooks:public IDeviceCloseHooks
+{
+public:
+
+    // 可编程故障开关
+    bool fail_stop_admissions    = false;
+    bool fail_stop_producers     = false;
+    bool fail_resolve_recorded   = false;
+    bool fail_retire_resources   = false;
+    bool fail_destroy_dependents = false;
+    bool fail_destroy_device     = false;
+    bool silent_fail             = false;   ///< 失败时不填 reason（测状态机补默认值）
+
+    uint32_t drain_fail_times     = 0u;     ///< 前 N 次 DrainSubmitted 返回 false
+    bool     drain_ok_but_blocked = false;  ///< 退休返回成功但证据仍阻塞（闸门必须拦住）
+    bool     device_lost          = false;
+    bool     lost_after_drain     = false;  ///< 过闸后才显现丢失（仍不得进静默点）
+
+    ShutdownBlockage residual;              ///< SampleResidual 回填的证据
+
+    // 观测点
+    uint32_t stop_admissions=0u, stop_producers=0u, resolve_recorded=0u;
+    uint32_t drain=0u, quiesce=0u, retire=0u;
+    uint32_t destroy_dependents=0u, destroy_device=0u, sample_residual=0u;
+    bool     drain_ok_happened=false;
+    AnsiString order;
+
+    void Mark(const char *tag) { order = order + tag; order = order + ">"; }
+
+    bool StopAdmissions(DeviceCloseReport &io) override
+    {
+        ++stop_admissions; Mark("A");
+        if(fail_stop_admissions && !silent_fail) io.reason = "fake admissions refusal";
+        return !fail_stop_admissions;
+    }
+
+    bool StopProducers(DeviceCloseReport &io) override
+    {
+        ++stop_producers; Mark("P");
+        if(fail_stop_producers && !silent_fail) io.reason = "fake producers refusal";
+        return !fail_stop_producers;
+    }
+
+    bool ResolveRecorded(DeviceCloseReport &io) override
+    {
+        ++resolve_recorded; Mark("R");
+        if(fail_resolve_recorded && !silent_fail) io.reason = "fake resolve refusal";
+        return !fail_resolve_recorded;
+    }
+
+    bool DrainSubmitted(const DeviceClosePolicy &policy,DeviceCloseReport &io) override
+    {
+        (void)policy;
+        ++drain; Mark("D");
+
+        if(drain > drain_fail_times)
+        {
+            // 退休推进本身成功；证据是否足够由闸门判定（drain_ok_but_blocked 用来验证
+            // 「钩子自称完成但证据未清」时，闸门仍然拦住销毁）。
+            drain_ok_happened = true;
+            if(drain_ok_but_blocked) io.reason = "fake drain ok but evidence incomplete";
+            return true;
+        }
+
+        if(!silent_fail) io.reason = "fake drain refusal";
+        return false;
+    }
+
+    bool Quiesce(DeviceCloseReport &io) override
+    {
+        ++quiesce; Mark("Q");
+        (void)io;
+        return true;
+    }
+
+    bool RetireResources(DeviceCloseReport &io) override
+    {
+        ++retire; Mark("T");
+        if(fail_retire_resources && !silent_fail) io.reason = "fake retire refusal";
+        return !fail_retire_resources;
+    }
+
+    bool DestroyDependents(DeviceCloseReport &io) override
+    {
+        ++destroy_dependents; Mark("N");
+        if(fail_destroy_dependents && !silent_fail) io.reason = "fake dependents refusal";
+        return !fail_destroy_dependents;
+    }
+
+    bool DestroyDevice(DeviceCloseReport &io) override
+    {
+        ++destroy_device; Mark("X");
+        if(fail_destroy_device && !silent_fail) io.reason = "fake device destroy refusal";
+        return !fail_destroy_device;
+    }
+
+    bool IsDeviceLost() const override
+    {
+        return device_lost || (lost_after_drain && drain_ok_happened);
+    }
+
+    void SampleResidual(DeviceCloseReport &io) const override
+    {
+        const_cast<FakeCloseHooks*>(this)->Mark("S");
+        ++const_cast<FakeCloseHooks*>(this)->sample_residual;
+        io.blockage      = residual;
+        io.records_left  = residual.unproven_submitted + residual.unresolved_reserved
+                         + residual.device_lost_records;
+        io.leases_left   = residual.outstanding_leases;
+        io.rings_left    = 1u;
+        io.domains_left  = 1u;
+        io.untracked_ops = 0ull;
+    }
+};
+
+/* 19：权威次序全通过（§3.1 顺序 + 一次调用一次 + 审计字段完整）。rc 391-405 */
+static int ScenarioCloseHappyPath()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 2u;
+    policy.retry_sleep_us = 0ull;
+
+    FakeCloseHooks hooks;
+    DeviceCloseReport report;
+    report.device_identity = kDevGen;
+
+    const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+    if(!Check(status==DeviceCloseStatus::Closed,"全通过必须得到 Closed"))
+        return 391;
+    if(!Check(report.IsTerminalSuccess(),"Closed 必须是终态成功"))
+        return 392;
+    if(!Check(report.status==status,"报告内状态与返回值一致"))
+        return 393;
+    if(!Check(report.stage==DeviceCloseStage::DestroyDevice,"终态停在最后阶段"))
+        return 394;
+    if(!Check(report.device_lost==false,"未丢失场景不得置丢失位"))
+        return 395;
+    if(!Check(report.attempts==1u,"首次退休尝试即成功"))
+        return 396;
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>N>X>"),"阶段次序必须严格等于权威次序"))
+        return 397;
+    if(!Check(hooks.quiesce==1u && hooks.retire==1u && hooks.destroy_dependents==1u
+              && hooks.destroy_device==1u,"每阶段恰好执行一次，不得重复"))
+        return 398;
+    if(!Check(hooks.sample_residual==2u,"闸门判定前后各采样一次证据"))
+        return 399;
+    if(!Check(report.reason==AnsiString("closed"),"无故障关闭应有明确 reason"))
+        return 400;
+
+    const AnsiString line = report.ToString();
+    if(!Check(line.Contains("status=Closed"),"ToString 必须打印状态"))
+        return 401;
+    if(!Check(line.Contains("stage=DestroyDevice")
+              && line.Contains(AnsiString("stage=") + AnsiString(DeviceCloseStageName(report.stage))),
+              "ToString 必须打印阶段名"))
+        return 402;
+    if(!Check(line.Contains("identity="),"ToString 必须打印设备代际"))
+        return 403;
+    if(!Check(line.Contains("lost=0") && line.Contains("attempts=1"),"ToString 必须打印丢失位与尝试数"))
+        return 404;
+
+    // 无状态性：同一钩子集重跑一次仍得到同一终态（重入由调用方缓存报告实现）。
+    DeviceCloseReport again;
+    if(!Check(RunDeviceCloseStateMachine(hooks,policy,again)==DeviceCloseStatus::Closed,
+              "仲裁本身无状态，重复运行结论稳定"))
+        return 405;
+
+    return 0;
+}
+
+/* 20：Blocked 与「重试后成功」；闸门未过时禁止任何销毁（§3.3-3）。rc 406-418 */
+static int ScenarioCloseBlockedAndRetry()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 3u;
+    policy.retry_sleep_us = 0ull;
+
+    /* 20a：预算耗尽 -> Blocked，静默点与销毁一次都不许发生 */
+    {
+        FakeCloseHooks hooks;
+        hooks.drain_fail_times = 99u;
+        hooks.residual.unproven_submitted = 2u;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status==DeviceCloseStatus::Blocked,"退休预算耗尽必须 Blocked 而非 Error"))
+            return 406;
+        if(!Check(hooks.quiesce==0u,"Blocked 后禁止进入唯一静默点"))
+            return 407;
+        if(!Check(hooks.destroy_dependents==0u && hooks.destroy_device==0u,
+                  "Blocked 后禁止任何销毁（依赖树必须存活）"))
+            return 408;
+        if(!Check(report.attempts==policy.drain_attempts,"报告需记录实际尝试次数"))
+            return 409;
+        if(!Check(report.stage==DeviceCloseStage::DrainSubmitted,"停在 DrainSubmitted 阶段"))
+            return 410;
+        if(!Check(report.blockage.unproven_submitted==2u,"阻塞证据必须原样上报"))
+            return 411;
+        if(!Check(report.reason.Contains("fake drain refusal"),"reason 必须保留钩子给出的原因"))
+            return 412;
+        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>D>S>"),"Blocked 路径次序固定"))
+            return 413;
+    }
+
+    /* 20b：第 2 次尝试成功 -> Closed，attempts 记账准确 */
+    {
+        FakeCloseHooks hooks;
+        hooks.drain_fail_times = 1u;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
+                  "重试成功后必须关闭"))
+            return 414;
+        if(!Check(report.attempts==2u && hooks.drain==2u,"成功时的尝试数应为 2"))
+            return 415;
+        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>T>N>X>"),"重试后次序仍严格"))
+            return 416;
+    }
+
+    /* 20c：钩子自称退休完成但证据仍阻塞 -> 闸门拦住，禁止销毁 */
+    {
+        FakeCloseHooks hooks;
+        hooks.drain_ok_but_blocked = true;
+        hooks.residual.outstanding_leases = 1u;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status==DeviceCloseStatus::Blocked,"证据未清时即便 DrainSubmitted 返回真也要 Blocked"))
+            return 417;
+        if(!Check(hooks.destroy_device==0u && hooks.quiesce==0u,"闸门未过不得销毁或静默"))
+            return 418;
+    }
+
+    return 0;
+}
+
+/* 21：设备丢失终态出口（O1=leak_and_report 的唯一例外路径）。rc 419-430 */
+static int ScenarioCloseDeviceLostFinalize()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 2u;
+    policy.retry_sleep_us = 0ull;
+
+    /* 21a：丢失 -> 跳过静默点，显式销毁依赖与设备 */
+    {
+        FakeCloseHooks hooks;
+        hooks.device_lost = true;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status==DeviceCloseStatus::DeviceLostFinalized,"丢失场景走终态出口"))
+            return 419;
+        if(!Check(report.IsTerminalSuccess(),"终态出口算成功"))
+            return 420;
+        if(!Check(report.device_lost==true,"报告必须带上丢失事实"))
+            return 421;
+        if(!Check(hooks.quiesce==0u,"丢失后绝不等待不可能的完成证明"))
+            return 422;
+        if(!Check(hooks.drain==0u,"丢失证据优先于继续重试"))
+            return 423;
+        if(!Check(hooks.destroy_dependents==1u && hooks.destroy_device==1u,
+                  "终态出口必须销毁依赖再销毁设备"))
+            return 424;
+        if(!Check(hooks.order==AnsiString("A>P>R>S>N>X>"),"丢失出口次序固定"))
+            return 425;
+    }
+
+    /* 21b：finalize_on_device_lost=false -> 只上报，不销毁 */
+    {
+        DeviceClosePolicy refuse;
+        refuse.drain_attempts = 2u;
+        refuse.retry_sleep_us = 0ull;
+        refuse.finalize_on_device_lost = false;
+
+        FakeCloseHooks hooks;
+        hooks.device_lost = true;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,refuse,report);
+
+        if(!Check(status==DeviceCloseStatus::Error,"宿主拒绝终态拆除时只能是 Error"))
+            return 426;
+        if(!Check(report.device_lost==true,"仍需记录丢失事实"))
+            return 427;
+        if(!Check(hooks.destroy_dependents==0u && hooks.destroy_device==0u,
+                  "拒绝终态拆除时不得销毁任何东西"))
+            return 428;
+        if(!Check(report.reason.Contains("finalize_on_device_lost=false"),
+                  "reason 必须写明为何没走终态出口"))
+            return 429;
+    }
+
+    /* 21c：过闸后才显现丢失 -> 仍不得进入静默点 */
+    {
+        FakeCloseHooks hooks;
+        hooks.lost_after_drain = true;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::DeviceLostFinalized,
+                  "过闸后发现丢失也要改走终态出口"))
+            return 430;
+    }
+
+    return 0;
+}
+
+/* 22：逐阶段 Error 的可追溯性（§4.6：Blocked/Error 必带非空 reason）。rc 431-439 */
+static int ScenarioCloseStageErrorAudit()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 1u;
+    policy.retry_sleep_us = 0ull;
+
+    struct Case { int which; DeviceCloseStage stage; };
+    const Case cases[] =
+    {
+        { 0, DeviceCloseStage::StopAdmissions   },
+        { 1, DeviceCloseStage::StopProducers    },
+        { 2, DeviceCloseStage::ResolveRecorded  },
+        { 3, DeviceCloseStage::RetireResources  },
+        { 4, DeviceCloseStage::DestroyDependents},
+    };
+
+    for(const Case &c:cases)
+    {
+        FakeCloseHooks hooks;
+        switch(c.which)
+        {
+            case 0: hooks.fail_stop_admissions     = true; break;
+            case 1: hooks.fail_stop_producers      = true; break;
+            case 2: hooks.fail_resolve_recorded    = true; break;
+            case 3: hooks.fail_retire_resources    = true; break;
+            default:hooks.fail_destroy_dependents  = true; break;
+        }
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        // 一个用例一个退出码：失败阶段各自的判定合并断言。
+        if(!Check(status==DeviceCloseStatus::Error
+                  && report.stage==c.stage
+                  && !report.reason.IsEmpty()
+                  && hooks.destroy_device==0u
+                  && report.ToString().Contains("status=Error"),
+                  "阶段失败必须：Error + 停在真正失败的阶段 + 带可追溯 reason + 绝不销毁 VkDevice"))
+            return 431+c.which;
+    }
+
+    /* 22b：钩子不填 reason 时，状态机必须补默认值 */
+    {
+        FakeCloseHooks hooks;
+        hooks.fail_stop_producers = true;
+        hooks.silent_fail         = true;
+
+        DeviceCloseReport report;
+        RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(!report.reason.IsEmpty(),"钩子留空时状态机必须补 reason"))
+            return 437;
+        if(!Check(report.reason.Contains("StopProducers"),"补的 reason 至少指明阶段"))
+            return 438;
+    }
+
+    /* 22c：DestroyDevice 自身失败 -> Error，且不会被静默吞掉 */
+    {
+        FakeCloseHooks hooks;
+        hooks.fail_destroy_device = true;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Error,
+                  "设备销毁失败必须 Error 上报"))
+            return 439;
+        if(!Check(report.stage==DeviceCloseStage::DestroyDevice,"停在 DestroyDevice 阶段"))
+            return 439;
+    }
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -1760,6 +2151,10 @@ int main()
         { "consumer_credentials",  ScenarioConsumerCredentials },
         { "retryable_close_gate",  ScenarioRetryableCloseGate },
         { "close_blockage_kinds",  ScenarioCloseBlockageKinds },
+        { "close_happy_path",      ScenarioCloseHappyPath },
+        { "close_blocked_retry",   ScenarioCloseBlockedAndRetry },
+        { "close_device_lost",     ScenarioCloseDeviceLostFinalize },
+        { "close_stage_error",     ScenarioCloseStageErrorAudit },
     };
 
     for(auto &c:cases)

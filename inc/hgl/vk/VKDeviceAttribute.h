@@ -3,6 +3,7 @@
 #include<hgl/common/RenderOptions.h>
 #include<hgl/vk/VKInstance.h>
 #include<hgl/vk/VKTexture.h>
+#include<hgl/vk/VKDeviceClose.h>   // R2-B：CloseVkObjects() 用 DeviceCloseReport
 
 #ifdef _DEBUG
 #include<hgl/vk/VKDebugUtils.h>
@@ -40,6 +41,9 @@ struct VulkanDevAttr
     /// fence 环所有权与物理队列同步域的唯一权威。与 device 同生命周期，
     /// 创建于设备成功创建之后，销毁于 vkDestroyDevice 之前（wrapper 必须先注销）。
     SubmissionTracker *                 submission_tracker = nullptr;
+    /// R2-B：Vk 设备级对象是否已由 `CloseVkObjects()` 拆除。
+    /// 析构只在它为 false 时走兜底路径（§5：析构不作安全机制，只作审计兜底）。
+    bool                                vk_closed         =false;
     VkCommandPool                       cmd_pool        =VK_NULL_HANDLE;
     VkCommandPool                       transfer_cmd_pool =VK_NULL_HANDLE;
 
@@ -86,6 +90,19 @@ public:
 
     VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,VulkanSurface *s);
     ~VulkanDevAttr();
+
+    /**
+     * R2-B：把原本埋在析构里的 Vk 设备级拆除，改为可被关闭仲裁器调用的显式阶段。
+     *
+     * @param force_tracker 仅供析构兜底使用：tracker 未通过可重试关闭闸（§4.6 修订）
+     *                      时仍强行进入终态。`VulkanDevice::Close()` 必须传 false，
+     *                      这样 Blocked/Error 路径下 Vk 句柄一个都不销毁（§3.3-3）。
+     * @note 幂等：已拆除时直接返回 true。
+     * @note 前置约束：所有 DeviceQueue wrapper 必须先注销，故本阶段在仲裁里位于
+     *       DestroyDependents 之后（tracker 销毁晚于 wrapper、早于 vkDestroyDevice）。
+     */
+                bool                CloseVkObjects      (DeviceCloseReport &io,bool force_tracker=false);
+                bool                IsVkClosed          ()const {return vk_closed;}
 
     int GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const;
 

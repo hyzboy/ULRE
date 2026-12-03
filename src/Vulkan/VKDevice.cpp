@@ -17,6 +17,7 @@
 #endif
 #include<hgl/log/Log.h>
 #include<hgl/type/Smart.h>
+#include<hgl/time/Time.h>
 #include<hgl/utf.h>
 #include <algorithm>
 #include <functional>
@@ -78,22 +79,20 @@ VulkanDevice::VulkanDevice(VulkanDevAttr *da)
 
 VulkanDevice::~VulkanDevice()
 {
-#if ULRE_ENABLE_DEBUG_BRIDGE
-    DebugBridgeServer::StopActive();
-#endif
+    // R2-B：原先写死在析构里的依赖销毁块，改为幂等的关闭阶段（CloseDestroyDependents）。
+    // 未经 Close() 就析构的宿主在此被记为错误 —— 析构只作兜底，不承担仲裁
+    // （§5 护栏：析构不得作为安全机制；仲裁的唯一入口是 VulkanDevice::Close()）。
+    if(!dependents_destroyed)
+    {
+        if(!close_report_.IsTerminalSuccess())
+        {
+            GLogError("[CLOSE] VulkanDevice destroyed without a successful Close() (gen=%llu): dependents and Vk teardown degrade to destructor fallback",
+                      static_cast<unsigned long long>(attr?attr->device_generation:0ull));
+        }
 
-#if ULRE_ENABLE_PROFILING
-    // QueryPool 句柄依赖 VkDevice：必须先于 attr（含 vkDestroyDevice）销毁
-    GpuQueryProfiler::DestroyActive();
-#endif
-
-#if ULRE_ENABLE_DEBUG_BRIDGE
-    // P2：设备销毁前排空快照 staging（完成证明/队列空闲证明；BufferOwner 析构
-    // 无条件 vkDestroyBuffer，staging 绝不能活过 VkDevice）。
-    DebugSnapshotGPU::Shutdown();
-#endif
-
-    PipelineResolver::ClearCacheForDevice(this);
+        DeviceCloseReport dep;
+        CloseDestroyDependents(dep);
+    }
 
     if(attr && attr->device)
         g_device_map.erase(attr->device);
@@ -112,6 +111,261 @@ VulkanDevice *VulkanDevice::FromDevice(VkDevice device)
 {
     auto it = g_device_map.find(device);
     return it == g_device_map.end() ? nullptr : it->second;
+}
+
+/* ══ R2-B：设备关闭仲裁（方案 A §4.4 / §4.6）══════════════════════════════
+ *
+ * 阶段实现只负责「做一件事并如实上报」；顺序、重试、判定与终态归属全部由
+ * RunDeviceCloseStateMachine() 决定（见 VKDeviceClose.cpp）。
+ * 任何 Vk 拆除动作都位于 DestroyDevice 阶段之后，闸门未过时一次都不会发生。
+ */
+namespace
+{
+    /// 把仲裁器需要的动作转调回 VulkanDevice 的真实设备实现。
+    class VulkanDeviceCloseHooks final : public IDeviceCloseHooks
+    {
+        VulkanDevice *dev;
+
+    public:
+
+        explicit VulkanDeviceCloseHooks(VulkanDevice *d):dev(d) {}
+
+        bool StopAdmissions     (DeviceCloseReport &io) override { return dev->CloseStopAdmissions(io); }
+        bool StopProducers      (DeviceCloseReport &io) override { return dev->CloseStopProducers(io); }
+        bool ResolveRecorded    (DeviceCloseReport &io) override { return dev->CloseResolveRecorded(io); }
+        bool DrainSubmitted     (const DeviceClosePolicy &p,DeviceCloseReport &io) override
+                                 { return dev->CloseDrainSubmitted(p,io); }
+        bool Quiesce            (DeviceCloseReport &io) override { return dev->CloseQuiesce(io); }
+        bool RetireResources    (DeviceCloseReport &io) override { return dev->CloseRetireResources(io); }
+        bool DestroyDependents  (DeviceCloseReport &io) override { return dev->CloseDestroyDependents(io); }
+        bool DestroyDevice      (DeviceCloseReport &io) override { return dev->CloseDestroyDevice(io); }
+
+        bool IsDeviceLost       () const override { return dev->IsDeviceLost(); }
+        void SampleResidual     (DeviceCloseReport &io) const override { dev->CloseSampleResidual(io); }
+    };
+}//namespace
+
+void VulkanDevice::NotifyDeviceLost(VkResult res)
+{
+    // 幂等：只记首次事实，避免每次失败的队列调用都把日志刷满。
+    if(device_lost_flag.exchange(true))
+        return;
+
+    GLogError("[CLOSE] device lost (gen=%llu vk=%d): subsequent Close() takes the DeviceLostFinalized exit",
+              static_cast<unsigned long long>(attr?attr->device_generation:0ull),
+              static_cast<int>(res));
+
+    if(attr && attr->submission_tracker)
+        attr->submission_tracker->MarkAllDeviceLost();
+}
+
+bool VulkanDevice::IsDeviceLost() const
+{
+    if(device_lost_flag.load())
+        return true;
+
+    if(!attr || !attr->submission_tracker)
+        return false;
+
+    // tracker 侧证据：存在位于「已判丢失环」上的记录，说明设备已不可能再给出完成证明。
+    // 这样即使丢失只由 fence 观测路径（而非设备级 WaitIdle）发现，Close() 也能选中
+    // DeviceLostFinalized 终态出口，而不是永远停在 Blocked。只读采样，不改变状态。
+    ShutdownBlockage blockage;
+    attr->submission_tracker->CanClose(&blockage);
+    return blockage.device_lost_records != 0u;
+}
+
+bool VulkanDevice::CloseStopAdmissions(DeviceCloseReport &io)
+{
+    (void)io;
+    admissions_open_flag.store(false);
+
+    // 事实记录：本阶段只关闭「设备侧」准入位。上下文/资源层的新建闸门在 R2-C/R2-D 接入，
+    // 因此这里不能声称「已无任何新建可能」，只能声称设备侧位已落下。
+    GLogVerbose("[CLOSE] StopAdmissions: device-side admissions closed (gen=%llu)",
+                static_cast<unsigned long long>(attr?attr->device_generation:0ull));
+    return true;
+}
+
+bool VulkanDevice::CloseStopProducers(DeviceCloseReport &io)
+{
+    // 设备层自身不拥有生产者线程池（渲染/加载线程由宿主与上下文管理，R2-C/R2-E 接入）。
+    // 这里能给出的证明只有 tracker 的域与 raw 队列操作计数，作为残留证据记录。
+    CloseSampleResidual(io);
+    return true;
+}
+
+bool VulkanDevice::CloseResolveRecorded(DeviceCloseReport &io)
+{
+    // 已录制未提交的命令缓冲归属上层（GeometryAsset / Meshlet / 上下文），
+    // 设备层无法判定其语义；R2-B 只保证「不越过 tracker 的 Reserved 记录」——
+    // 那部分由 DestroyDevice 阶段的 TryBeginShutdown() 硬闸拦下。
+    CloseSampleResidual(io);
+    return true;
+}
+
+bool VulkanDevice::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceCloseReport &io)
+{
+    if(!attr || !attr->submission_tracker)
+        return true;
+
+    // 有界轮询：设备层没有「强制推进退休」的手段（Vk 等待无超时语义，见 §3.3-5），
+    // 只能给其他线程的退休循环一个有限窗口；预算耗尽即返回 false -> Blocked。
+    const uint64_t budget_us = policy.drain_timeout_ns/1000ull;
+    const uint64_t start_us  = hgl::GetUptimeUs();
+    const uint64_t step_us   = (policy.retry_sleep_us!=0ull)?policy.retry_sleep_us:1ull;
+
+    for(;;)
+    {
+        if(attr->submission_tracker->CanClose(&io.blockage))
+            return true;
+
+        const uint64_t spent_us = hgl::GetUptimeUs()-start_us;
+        if(spent_us>=budget_us)
+            break;
+
+        const uint64_t remain_us = budget_us-spent_us;
+        const uint64_t sleep_us  = (remain_us<step_us)?remain_us:step_us;
+        SleepSecond(static_cast<PreciseTime>(sleep_us)/static_cast<PreciseTime>(1000000ull));
+    }
+
+    io.reason = AnsiString("submission drain budget exhausted (") +
+                AnsiString::numberOf(budget_us) + AnsiString("us), unproven=") +
+                AnsiString::numberOf(io.blockage.unproven_submitted) +
+                AnsiString(" reserved=") + AnsiString::numberOf(io.blockage.unresolved_reserved) +
+                AnsiString(" leases=") + AnsiString::numberOf(io.blockage.outstanding_leases);
+    return false;
+}
+
+bool VulkanDevice::CloseQuiesce(DeviceCloseReport &io)
+{
+    if(!attr || attr->device==VK_NULL_HANDLE)
+    {
+        // 没有活着的 VkDevice：无东西可静默，视为满足（后续阶段同样会跳过 Vk 调用）。
+        io.reason = "no live VkDevice; quiesce trivially satisfied";
+        return true;
+    }
+
+    // 全生命周期唯一的设备级静默点：走到这里 tracker 证据已可判定（闸门已过）。
+    const VkResult res = vkDeviceWaitIdle(attr->device);
+    io.vk_result = res;
+
+    if(res==VK_ERROR_DEVICE_LOST)
+    {
+        NotifyDeviceLost(res);
+        io.reason = "vkDeviceWaitIdle returned VK_ERROR_DEVICE_LOST";
+        return false;
+    }
+
+    if(res!=VK_SUCCESS)
+    {
+        io.reason = AnsiString("vkDeviceWaitIdle failed: vk=") + AnsiString::numberOf(static_cast<int>(res));
+        return false;
+    }
+
+    return true;
+}
+
+bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
+{
+    CloseSampleResidual(io);
+
+    // 过静默点后仍留有记录并不等于泄漏：tracker 会自行回收 fence 槽位与记录。
+    // 因此这里只留证据、不设闸门（真正的资源退休由上层对象拥有者执行）。
+    if(io.records_left!=0u || io.leases_left!=0u)
+    {
+        GLogWarning("[CLOSE] residual after quiesce: records=%u leases=%u rings=%u untracked=%llu",
+                    io.records_left,io.leases_left,io.rings_left,
+                    static_cast<unsigned long long>(io.untracked_ops));
+    }
+
+    return true;
+}
+
+bool VulkanDevice::CloseDestroyDependents(DeviceCloseReport &io)
+{
+    if(dependents_destroyed)
+        return true;                                        // 幂等：析构兜底时可安全重入
+
+    dependents_destroyed = true;
+
+#if ULRE_ENABLE_DEBUG_BRIDGE
+    DebugBridgeServer::StopActive();
+#endif
+
+#if ULRE_ENABLE_PROFILING
+    // QueryPool 句柄依赖 VkDevice：必须先于 attr（含 vkDestroyDevice）销毁
+    GpuQueryProfiler::DestroyActive();
+#endif
+
+#if ULRE_ENABLE_DEBUG_BRIDGE
+    // P2：设备销毁前排空快照 staging（完成证明/队列空闲证明；BufferOwner 析构
+    // 无条件 vkDestroyBuffer，staging 绝不能活过 VkDevice）。
+    DebugSnapshotGPU::Shutdown();
+#endif
+
+    // 设备级缓存的管线依赖 VkDevice：同样必须早于 vkDestroyDevice 释放。
+    PipelineResolver::ClearCacheForDevice(this);
+
+    (void)io;
+    return true;
+}
+
+bool VulkanDevice::CloseDestroyDevice(DeviceCloseReport &io)
+{
+    if(!attr)
+    {
+        io.reason = "no VulkanDevAttr to destroy";
+        return true;
+    }
+
+    // force_tracker=false：tracker 未过可重试闸时不得销毁任何 Vk 句柄（§3.3-3）。
+    return attr->CloseVkObjects(io,false);
+}
+
+void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
+{
+    if(!attr || !attr->submission_tracker)
+    {
+        io.blockage = ShutdownBlockage();
+        io.rings_left = io.domains_left = io.records_left = io.leases_left = 0u;
+        io.untracked_ops = 0ull;
+        return;
+    }
+
+    attr->submission_tracker->CanClose(&io.blockage);   // 只读采样，不改变任何状态
+    io.rings_left    = attr->submission_tracker->GetRegisteredRingCount();
+    io.domains_left  = attr->submission_tracker->GetDomainCount();
+    io.records_left  = attr->submission_tracker->GetRecordCount();
+    io.leases_left   = attr->submission_tracker->GetOutstandingLeaseCount();
+    io.untracked_ops = attr->submission_tracker->GetUntrackedQueueOpCount();
+}
+
+DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
+{
+    if(close_report_.IsTerminalSuccess())
+    {
+        // 可重入：已达终态就复用同一份审计结果，绝不重复推进阶段。
+        GLogVerbose("[CLOSE] already finalized (gen=%llu): %s",
+                    static_cast<unsigned long long>(close_report_.device_identity),
+                    close_report_.ToString().c_str());
+        return close_report_;
+    }
+
+    if(!attr)
+    {
+        close_report_.status = DeviceCloseStatus::Error;
+        close_report_.stage  = DeviceCloseStage::None;
+        close_report_.reason = "VulkanDevice has no VulkanDevAttr";
+        return close_report_;
+    }
+
+    close_report_ = DeviceCloseReport();
+    close_report_.device_identity = attr->device_generation;
+
+    VulkanDeviceCloseHooks hooks(this);
+    RunDeviceCloseStateMachine(hooks,policy,close_report_);
+    return close_report_;
 }
 
 void VulkanDevice::RegisterGPUBuffer(IGPUBuffer *buf)
@@ -314,6 +568,13 @@ VkResult VulkanDevice::WaitIdleResult() const
                     static_cast<unsigned long long>(untracked_ops));
         return VK_SUCCESS;
     }
+
+    // R2-B：设备丢失必须被记成设备级事实，而不是只留在一条错误日志里。
+    // Close() 依赖这一位选择 DeviceLostFinalized 终态出口（不再等待不可能的证明）。
+    // 本方法签名是 const（被大量只读调用点使用），因此这里用 const_cast 落原子位；
+    // 该调用只更新丢失标志与 tracker，不触碰任何对象生命周期。
+    if (res == VK_ERROR_DEVICE_LOST)
+        const_cast<VulkanDevice*>(this)->NotifyDeviceLost(res);
 
     const auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
     GLogError("VulkanDevice::WaitIdle failed res=%d device=%p thread=%llu tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",

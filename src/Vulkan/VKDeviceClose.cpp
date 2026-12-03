@@ -1,0 +1,295 @@
+#include<hgl/vk/VKDeviceClose.h>
+#include<hgl/time/Time.h>
+#include<hgl/log/Log.h>
+
+namespace hgl::graph{
+
+const char * DeviceCloseStatusName(DeviceCloseStatus status)
+{
+    switch(status)
+    {
+    case DeviceCloseStatus::Closed:               return "Closed";
+    case DeviceCloseStatus::Blocked:              return "Blocked";
+    case DeviceCloseStatus::DeviceLostFinalized:  return "DeviceLostFinalized";
+    case DeviceCloseStatus::Error:                break;
+    }
+    return "Error";
+}
+
+const char * DeviceCloseStageName(DeviceCloseStage stage)
+{
+    switch(stage)
+    {
+    case DeviceCloseStage::None:              return "None";
+    case DeviceCloseStage::StopAdmissions:    return "StopAdmissions";
+    case DeviceCloseStage::StopProducers:     return "StopProducers";
+    case DeviceCloseStage::ResolveRecorded:   return "ResolveRecorded";
+    case DeviceCloseStage::DrainSubmitted:    return "DrainSubmitted";
+    case DeviceCloseStage::Quiesce:           return "Quiesce";
+    case DeviceCloseStage::RetireResources:   return "RetireResources";
+    case DeviceCloseStage::DestroyDependents: return "DestroyDependents";
+    case DeviceCloseStage::DestroyDevice:     return "DestroyDevice";
+    }
+    return "Unknown";
+}
+
+const DeviceClosePolicy & DeviceClosePolicy::Default()
+{
+    static const DeviceClosePolicy kDefault;
+    return kDefault;
+}
+
+AnsiString DeviceCloseReport::ToString() const
+{
+    // 单行、键值对形式：台架、probe 日志与 audit_sync_trace 都能按同一口径对齐。
+    // 拼接一律走 operator+（成员版对 const T* 是精确匹配），避免与
+    // operator+=(StringView) 的自由函数重载产生歧义。
+    AnsiString s = "status=";
+    s = s + DeviceCloseStatusName(status);
+    s = s + " stage=";
+    s = s + DeviceCloseStageName(stage);
+    s = s + " identity=";
+    s = s + AnsiString::numberOf(device_identity);
+    s = s + " lost=";
+    s = s + (device_lost ? "1" : "0");
+    s = s + " attempts=";
+    s = s + AnsiString::numberOf(attempts);
+    s = s + " rings=";
+    s = s + AnsiString::numberOf(rings_left);
+    s = s + " domains=";
+    s = s + AnsiString::numberOf(domains_left);
+    s = s + " records=";
+    s = s + AnsiString::numberOf(records_left);
+    s = s + " leases=";
+    s = s + AnsiString::numberOf(leases_left);
+    s = s + " untracked=";
+    s = s + AnsiString::numberOf(untracked_ops);
+    s = s + " blockage=";
+    s = s + AnsiString::numberOf(blockage.unproven_submitted);
+    s = s + "/";
+    s = s + AnsiString::numberOf(blockage.unresolved_reserved);
+    s = s + "/";
+    s = s + AnsiString::numberOf(blockage.outstanding_leases);
+    s = s + "/";
+    s = s + AnsiString::numberOf(blockage.device_lost_records);
+    s = s + " vk=";
+    s = s + AnsiString::numberOf(static_cast<int>(vk_result));
+
+    if(!reason.IsEmpty())
+        s = s + " reason=" + reason;
+
+    return s;
+}
+
+namespace
+{
+
+    /// 阶段实现未填原因时补一个，保证 Blocked/Error 永远可追溯（§4.6）。
+    void EnsureReason(DeviceCloseReport &io,const char *stage_name)
+    {
+        if(io.reason.IsEmpty())
+            io.reason = AnsiString("stage ") + AnsiString(stage_name) +
+                        AnsiString(" reported failure without a reason");
+    }
+
+    void SleepBounded(const DeviceClosePolicy &policy)
+    {
+        if(policy.retry_sleep_us==0ull)
+            return;
+
+        // SleepSecond 以秒为单位：微秒预算换算成小数秒。
+        SleepSecond(static_cast<PreciseTime>(policy.retry_sleep_us)/static_cast<PreciseTime>(1000000ull));
+    }
+
+    /// 设备丢失终态出口：跳过静默点，显式销毁依赖与设备本身。
+    DeviceCloseStatus FinalizeDeviceLost(IDeviceCloseHooks &hooks,DeviceCloseReport &report)
+    {
+        report.device_lost = true;
+
+        // 设备已丢失，这两步是 best-effort：失败不改变「已丢失」这一事实，
+        // 但必须留下阶段与原因，供 O1=leak_and_report 的宿主决策使用。
+        report.stage = DeviceCloseStage::DestroyDependents;
+        if(!hooks.DestroyDependents(report))
+            GLogWarning("[CLOSE] device-lost: DestroyDependents incomplete (%s)",report.reason.c_str());
+
+        report.stage = DeviceCloseStage::DestroyDevice;
+        if(!hooks.DestroyDevice(report))
+        {
+            GLogError("[CLOSE] device-lost finalize failed: %s",report.reason.c_str());
+            report.status = DeviceCloseStatus::Error;
+            return report.status;
+        }
+
+        report.status = DeviceCloseStatus::DeviceLostFinalized;
+        if(report.reason.IsEmpty())
+            report.reason = "device lost; finalized without quiesce";
+
+        GLogWarning("[CLOSE] %s",report.ToString().c_str());
+        return report.status;
+    }
+
+    /// 阶段失败后的统一裁决：先判设备丢失终态，再区分 Blocked / Error。
+    DeviceCloseStatus FailStage(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,
+                                DeviceCloseReport &report,bool blocked_allowed)
+    {
+        if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
+            return FinalizeDeviceLost(hooks,report);
+
+        if(hooks.IsDeviceLost())
+        {
+            // 宿主明确拒绝「丢失即终态拆除」：此时只能上报，绝不进入静默点，
+            // 也绝不销毁任何东西（理由必须无条件写明，否则审计看不出为何没走终态出口）。
+            report.device_lost = true;
+
+            const AnsiString prior = report.reason;
+            report.reason = "device lost but finalize_on_device_lost=false";
+            if(!prior.IsEmpty())
+                report.reason = report.reason + ": " + prior;
+
+            report.status = DeviceCloseStatus::Error;
+            return report.status;
+        }
+
+        report.status = blocked_allowed ? DeviceCloseStatus::Blocked : DeviceCloseStatus::Error;
+        return report.status;
+    }
+
+}//namespace
+
+DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,DeviceCloseReport &report)
+{
+    report.status = DeviceCloseStatus::Error;
+    report.stage  = DeviceCloseStage::None;
+    report.reason.Clear();
+    report.blockage = ShutdownBlockage();
+
+    /* ── StopAdmissions ─────────────────────────────────────────────── */
+    report.stage = DeviceCloseStage::StopAdmissions;
+    if(!hooks.StopAdmissions(report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        return FailStage(hooks,policy,report,false);
+    }
+
+    /* ── StopProducers ──────────────────────────────────────────────── */
+    report.stage = DeviceCloseStage::StopProducers;
+    if(!hooks.StopProducers(report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        return FailStage(hooks,policy,report,false);
+    }
+
+    /* ── ResolveRecorded ────────────────────────────────────────────── */
+    report.stage = DeviceCloseStage::ResolveRecorded;
+    if(!hooks.ResolveRecorded(report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        return FailStage(hooks,policy,report,false);
+    }
+
+    /* ── DrainSubmitted（有限重试；失败=Blocked，不得销毁任何东西）────── */
+    report.stage = DeviceCloseStage::DrainSubmitted;
+    bool drained = false;
+    const uint32_t attempts = (policy.drain_attempts!=0u)?policy.drain_attempts:1u;
+
+    for(uint32_t a=0u; a<attempts; ++a)
+    {
+        report.attempts = a+1u;
+        hooks.SampleResidual(report);
+
+        if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
+            return FinalizeDeviceLost(hooks,report);
+
+        if(hooks.DrainSubmitted(policy,report))
+        {
+            drained = true;
+            break;
+        }
+
+        if(a+1u<attempts)
+            SleepBounded(policy);
+    }
+
+    hooks.SampleResidual(report);
+
+    if(!drained)
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        return FailStage(hooks,policy,report,true);
+    }
+
+    // 闸门：证据不可判定 ⇒ 推迟关闭。此后任何 vkDestroy 都被禁止（§3.3-3）。
+    if(report.blockage.BlocksClose())
+    {
+        if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
+            return FinalizeDeviceLost(hooks,report);
+
+        report.status = DeviceCloseStatus::Blocked;
+        if(report.reason.IsEmpty())
+        {
+            report.reason = AnsiString("close blocked by tracker evidence: unproven=") +
+                            AnsiString::numberOf(report.blockage.unproven_submitted) +
+                            AnsiString(" reserved=") +
+                            AnsiString::numberOf(report.blockage.unresolved_reserved) +
+                            AnsiString(" leases=") +
+                            AnsiString::numberOf(report.blockage.outstanding_leases);
+        }
+        GLogInfo("[CLOSE] %s",report.ToString().c_str());
+        return report.status;
+    }
+
+    /* ── Quiesce（唯一设备级静默点，进入即不可中断）───────────────────── */
+    if(hooks.IsDeviceLost())
+    {
+        // 已丢失就不进静默点：`vkDeviceWaitIdle` 在丢失设备上的返回时机不是规范保证。
+        if(policy.finalize_on_device_lost)
+            return FinalizeDeviceLost(hooks,report);
+
+        report.device_lost = true;
+        report.reason = "device lost before quiesce; finalize_on_device_lost=false refuses the terminal exit";
+        report.status = DeviceCloseStatus::Error;
+        GLogError("[CLOSE] %s",report.ToString().c_str());
+        return report.status;
+    }
+
+    report.stage = DeviceCloseStage::Quiesce;
+    if(!hooks.Quiesce(report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        return FailStage(hooks,policy,report,false);
+    }
+
+    /* ── RetireResources ────────────────────────────────────────────── */
+    report.stage = DeviceCloseStage::RetireResources;
+    if(!hooks.RetireResources(report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        // 已过静默点：无法再退回 Blocked，只能作为 Error 上报（依赖树由宿主保留）。
+        return FailStage(hooks,policy,report,false);
+    }
+
+    /* ── DestroyDependents ──────────────────────────────────────────── */
+    report.stage = DeviceCloseStage::DestroyDependents;
+    if(!hooks.DestroyDependents(report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        return FailStage(hooks,policy,report,false);
+    }
+
+    /* ── DestroyDevice ──────────────────────────────────────────────── */
+    report.stage = DeviceCloseStage::DestroyDevice;
+    if(!hooks.DestroyDevice(report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        return FailStage(hooks,policy,report,false);
+    }
+
+    report.status = DeviceCloseStatus::Closed;
+    if(report.reason.IsEmpty())
+        report.reason = "closed";
+
+    GLogInfo("[CLOSE] %s",report.ToString().c_str());
+    return report.status;
+}
+
+}//namespace hgl::graph
