@@ -1,0 +1,348 @@
+#pragma once
+
+#include<hgl/vk/VK.h>
+#include<hgl/vk/VKSubmissionToken.h>
+#include<hgl/sync/Mutex.h>
+#include<hgl/type/ValueArray.h>
+#include<hgl/time/TimeConst.h>
+#include<hgl/log/Log.h>
+
+namespace hgl::graph{
+
+struct SubmissionRing;
+struct QueueDomain;
+class SubmissionTracker;
+
+/**
+ * 提交完成查询的结构化结果（方案 A §4.1）。
+ *
+ * 取代 `bool`：调用方必须能区分「还没完成」与「无法证明/已失效」。
+ * 只有 `Complete` 才允许回收 GPU 资源；`Pending` 不是错误，但同样不得回收。
+ */
+enum class SubmissionQueryResult:uint8_t
+{
+    Pending,        ///< 已提交，尚不能证明完成。可稍后重试。
+    Complete,       ///< 已证明完成（fence 信号，或 fence 环槽已被后续提交复用）。
+    Invalid,        ///< token 身份/代际/序号不匹配，或记录已被回收：不能猜测完成。
+    DeviceLost,     ///< 该队列或设备已确认丢失。
+    Error,          ///< 其它错误：探针缺失、记录被放弃、tracker 已关闭。
+};
+
+inline const char * SubmissionQueryResultName(const SubmissionQueryResult result)
+{
+    switch(result)
+    {
+        case SubmissionQueryResult::Pending:    return "Pending";
+        case SubmissionQueryResult::Complete:   return "Complete";
+        case SubmissionQueryResult::Invalid:    return "Invalid";
+        case SubmissionQueryResult::DeviceLost: return "DeviceLost";
+        case SubmissionQueryResult::Error:      return "Error";
+    }
+    return "Unknown";
+}
+
+/// 记录状态机：Reserved →(vkQueueSubmit 成功) Submitted → Complete；失败路径 Abandoned。
+enum class SubmissionRecordState:uint8_t
+{
+    Reserved,
+    Submitted,
+    Complete,
+    Abandoned,
+};
+
+/**
+ * 一次提交的设备级记录。
+ *
+ * 生命周期不再依附于 `DeviceQueue` wrapper：wrapper 注销后记录仍然可查询，
+ * 这是「凭据在持有者存活期内始终可判定」的基础（方案 A §4.1）。
+ */
+struct SubmissionRecord
+{
+    GpuSubmissionToken    token;                              ///< 与交给调用方的 token 同值
+    uint64_t              epoch        = 0;                   ///< 记录槽复用代数（防 ABA）
+    uint32_t              lease_count  = 0;                   ///< 在租证据数；>0 时禁止回收
+    SubmissionRecordState state        = SubmissionRecordState::Reserved;
+};
+
+/**
+ * 「这条记录对应的 GPU 工作完成了吗」的后端探针。
+ *
+ * 抽出来的目的：记录状态机、租约、同步域这些逻辑必须能在纯 CPU 台架里测；
+ * 真实实现（查 `Fence` 状态）由 `DeviceQueue` 侧注册。
+ *
+ * 实现约束：**不得**实现为无界等待；`timeout_ns==0` 必须等价于非阻塞轮询。
+ */
+class ISubmissionProbe
+{
+public:
+    virtual ~ISubmissionProbe()=default;
+
+    /// 非阻塞查询某记录的当前状态。
+    virtual SubmissionQueryResult Probe(const SubmissionRecord &record)=0;
+
+    /// 有限等待。`timeout_ns` 为纳秒；0 表示只轮询一次。
+    virtual SubmissionQueryResult Wait(const SubmissionRecord &record,const uint64_t timeout_ns)=0;
+};
+
+/**
+ * 证据租约（RAII，可复制）。
+ *
+ * 复制 = 追加一次租约；析构或 `Release()` = 释放一次租约。
+ * 只要仍有租约，tracker 不得回收该记录，也不得因记录回收而改变判定结果。
+ * 租约的生命周期必须短于其 tracker（tracker 关闭后一律返回 `Error`/`Invalid`）。
+ */
+class SubmissionEvidence
+{
+    friend class SubmissionTracker;
+
+    SubmissionTracker *tracker    = nullptr;
+    uint64_t          ring_id     = 0;
+    uint64_t          serial      = 0;
+    uint64_t          epoch       = 0;
+    GpuSubmissionToken token;      ///< 租约绑定的凭据（获取时快照，终生不变）
+
+public:
+
+    SubmissionEvidence()=default;
+    ~SubmissionEvidence();
+
+    SubmissionEvidence(const SubmissionEvidence &other);
+    SubmissionEvidence &operator=(const SubmissionEvidence &other);
+
+    SubmissionEvidence(SubmissionEvidence &&other) noexcept;
+    SubmissionEvidence &operator=(SubmissionEvidence &&other) noexcept;
+
+    /// 是否仍持有租约（false = 空句柄或已被 Release）
+    bool IsValid() const { return tracker!=nullptr; }
+
+    /// 关联的提交凭据（无租约时返回全零 token）
+    const GpuSubmissionToken & GetToken() const;
+
+    /// 非阻塞查询。恒等于 `Wait(0)` 的判定，但不会调用后端等待。
+    SubmissionQueryResult Query() const;
+
+    /// 有限等待。`timeout_ns==0` 表示非阻塞轮询。**没有无界等待接口**。
+    SubmissionQueryResult Wait(const uint64_t timeout_ns=HGL_NANO_SEC_PER_SEC);
+
+    /// 提前释放租约（析构会自动调用，重复调用安全）。
+    void Release();
+
+    /// 诊断：本证据是否仍持租约。
+    bool HoldsLease() const { return tracker!=nullptr; }
+};
+
+/**
+ * 队列同步域守卫（RAII）。
+ *
+ * 一个物理 `VkQueue` 一把锁：`Submit` / `Present` / `vkQueueWaitIdle` 共享同一域，
+ * 因为它们是同一个 `VkQueue` 上的 external synchronization 对象。
+ * 多个 `DeviceQueue` wrapper 指向同一物理队列时自动归并到同一域。
+ *
+ * 加锁顺序（方案 A §4.1，全局约定，禁止违反）：
+ *   1. `QueueSyncGuard`（队列域锁）→ tracker 状态锁：**允许**且必须是这个顺序。
+ *   2. tracker 状态锁 → 队列域锁：**禁止**。
+ *   3. 任何可能等待 GPU 的调用（探针/有限等待）必须在两把锁**之外**执行。
+ *      `vkQueueWaitIdle` 这类按队列序列化的无界操作只允许持有域锁。
+ */
+class QueueSyncGuard
+{
+    SubmissionTracker *tracker;
+    Mutex             *mutex;
+    bool              held;
+
+public:
+
+    QueueSyncGuard(const QueueSyncGuard &)=delete;
+    QueueSyncGuard &operator=(const QueueSyncGuard &)=delete;
+
+    /// 阻塞获取该物理队列的同步域。`queue==VK_NULL_HANDLE` 时不持锁（`IsHeld()==false`）。
+    QueueSyncGuard(SubmissionTracker *tracker_, VkQueue queue);
+
+    ~QueueSyncGuard();
+
+    /// 未持锁时补一次限时获取；返回是否成功。用于「取不到锁就本轮跳过」的调用点。
+    bool TryLock(const double timeout_seconds);
+
+    bool IsHeld() const { return held; }
+
+    /// 主动释放（析构前调用；析构对未持锁状态安全）。
+    void Unlock();
+};
+
+/**
+ * 设备级提交追踪器（方案 A §4.1 / R1）。
+ *
+ * 职责：
+ * - 持有每次提交的身份（queue_instance + device_generation + submit_serial + fence_index）
+ *   与状态，提供 `AcquireEvidence / Query / Wait / ReleaseEvidence`；
+ * - 持有每个提交环（wrapper 身份 + fence 环槽位数 + 提交计数），
+ *   使 wrapper 注销后 token 仍可判定；
+ * - 维护 `VkQueue` → 同步域锁 的映射；
+ * - 一切分配发生在 `vkQueueSubmit*` **之前**：`ReserveSubmission()` 成功后，
+ *   `CommitSubmission()` 不再分配内存，因此不存在「提交成功但证据丢失」的窗口。
+ *
+ * fail-closed 原则：任何无法证明的路径一律返回 `Pending`/`Invalid`/`Error`，
+ * 绝不返回 `Complete`。`submit_serial` 逼近回绕时环被冻结并拒绝新预留。
+ *
+ * 线程模型：内部单锁保护环与记录；查询路径先取快照、放锁，再调探针。
+ */
+class SubmissionTracker
+{
+    OBJECT_LOGGER
+
+    hgl::ValueArray<SubmissionRing*> rings;
+    hgl::ValueArray<QueueDomain*> domains;
+
+    mutable Mutex state_lock;
+    uint64_t device_generation;
+    uint64_t serial_freeze_limit;
+    uint32_t max_records_per_ring;
+    ISubmissionProbe *probe;
+    bool    closed;
+    uint64_t total_reservations;      ///< 诊断：累计预留数
+    uint64_t rejected_reservations;   ///< 诊断：累计拒绝预留数（含冻结/满/未注册）
+    bool    wrap_reported;
+
+    SubmissionRing * FindRing(uint64_t ring_id) const;
+    QueueDomain *    FindDomain(VkQueue queue) const;
+    bool             RecycleRingHead(SubmissionRing &ring);
+    bool             IsProvableCompleteLocked(const SubmissionRing &ring,
+                                              const SubmissionRecord &record) const;
+    SubmissionQueryResult EvaluateLocked(const SubmissionRing &ring,
+                                        const SubmissionRecord &record) const;
+    uint32_t GetOutstandingLeaseCountLocked() const;
+
+public:
+
+    /// 每环保留的记录上限。超限时先回收队首；回收不了则拒绝新提交（fail-closed）。
+    static constexpr uint32_t kDefaultMaxRecordsPerRing = 128;
+
+    /// `submit_serial` 达到该上限即冻结环（预留留出的安全余量，避免回绕后序号重复）。
+    static constexpr uint64_t kDefaultSerialFreezeLimit = 0xFFFFFFFFFFFFFFFEull;
+
+    /// 必须带设备代际构造：token 的身份字段之一，终生不变。
+    SubmissionTracker() = delete;
+
+    /**
+     * @param device_generation_    本 `VkDevice` 实例的代际（`VulkanDevAttr::device_generation`）
+     * @param max_records_per_ring_ 每环记录上限，至少为 1
+     * @param serial_freeze_limit_  回绕冻结阈值；可下调以便纯 CPU 台架验证 fail-closed 行为
+     */
+    explicit SubmissionTracker(const uint64_t device_generation_,
+                               const uint32_t max_records_per_ring_ = kDefaultMaxRecordsPerRing,
+                               const uint64_t serial_freeze_limit_ = kDefaultSerialFreezeLimit);
+
+    ~SubmissionTracker();
+
+    SubmissionTracker(const SubmissionTracker &)=delete;
+    SubmissionTracker &operator=(const SubmissionTracker &)=delete;
+
+    /* ── 探针 ───────────────────────────────────────────────────────────── */
+
+    void SetProbe(ISubmissionProbe *probe_);
+    ISubmissionProbe * GetProbe() const { return probe; }
+
+    /* ── 环生命周期（由 DeviceQueue wrapper 调用） ──────────────────────── */
+
+    /**
+     * 注册一个提交环。`ring_id` 必须是 wrapper 的进程唯一身份（`DeviceQueue::instance_id`），
+     * 且在该 tracker 内未被占用。`vk_queue` 为真实物理队列句柄，用于同步域归并。
+     *
+     * @return false = 参数非法、重复注册，或 tracker 已关闭
+     */
+    bool RegisterRing(const uint64_t ring_id,const VkQueue vk_queue,const uint32_t fence_count);
+
+    /**
+     * 注销 wrapper。**记录与 fence 环不随之失效**：只有当该环已无任何未回收记录、
+     * 且无在租约时，环本身才会被真正移除。
+     *
+     * @return false = ring_id 未注册（或已注销）
+     */
+    bool UnregisterRing(const uint64_t ring_id);
+
+    bool IsRingRegistered(const uint64_t ring_id) const;
+    bool HasRing(const uint64_t ring_id) const;
+    uint32_t GetRingCount() const;
+
+    /* ── 提交预留 / 绑定（全部在 vkQueueSubmit 之前） ───────────────────── */
+
+    /**
+     * 预留一次提交：分配 `submit_serial` 与 fence 环槽位，并完成记录内存准备。
+     *
+     * 同一环同时只允许一个未绑定的预留（外层必须由 `QueueSyncGuard` 串行化）。
+     *
+     * @return false = 未注册/已冻结/记录无法回收/回绕 ⇒ **调用方不得提交**
+     */
+    bool ReserveSubmission(const uint64_t ring_id,uint64_t *out_serial,uint32_t *out_slot);
+
+    /**
+     * `vkQueueSubmit*` 成功后绑定记录并生成 token。不分配内存。
+     *
+     * @return false = 预留不匹配（内部一致性错误），token 不会被写出
+     */
+    bool CommitSubmission(const uint64_t ring_id,const uint64_t serial,const uint32_t slot,
+                          GpuSubmissionToken *out_token);
+
+    /// `vkQueueSubmit*` 失败或提交前的其它中止路径：释放预留，不推进提交计数。
+    void AbandonSubmission(const uint64_t ring_id,const uint64_t serial,const uint32_t slot);
+
+    /* ── 证据租约 ───────────────────────────────────────────────────────── */
+
+    /**
+     * 由 token 获取证据租约。身份（queue_instance/device_generation）、序号、槽位
+     * 任一不匹配，或记录已回收 ⇒ 返回 false 且 `out` 保持为空句柄。
+     */
+    bool AcquireEvidence(const GpuSubmissionToken &token,SubmissionEvidence *out);
+
+    /// 释放租约（内部由 `SubmissionEvidence` 调用）。重复/未知句柄安全无副作用。
+    void ReleaseEvidence(const uint64_t ring_id,const uint64_t serial,const uint64_t epoch);
+
+    /// 复制证据时追加一次租约（内部由 `SubmissionEvidence` 调用）。
+    void AcquireExtraLease(const uint64_t ring_id,const uint64_t serial,const uint64_t epoch);
+
+    /// 无租约的一次性查询：不产生记录引用，供既有 `bool` 适配层使用。
+    SubmissionQueryResult QueryToken(const GpuSubmissionToken &token) const;
+
+    /// 无租约的有限等待：先查，未完成再走探针。`timeout_ns==0` 即非阻塞。
+    SubmissionQueryResult WaitToken(const GpuSubmissionToken &token,const uint64_t timeout_ns);
+
+    /* ── wrapper 状态代理（wrapper 注销后仍可用） ───────────────────────── */
+
+    uint64_t GetSubmitCount(const uint64_t ring_id) const;
+    uint32_t GetFenceCount(const uint64_t ring_id) const;
+    uint32_t GetCurrentFenceIndex(const uint64_t ring_id) const;
+    uint32_t GetLastSubmittedFenceIndex(const uint64_t ring_id) const;
+    bool     IsFrozen(const uint64_t ring_id) const;
+    bool     IsRingDeviceLost(const uint64_t ring_id) const;
+    uint64_t GetDeviceGeneration() const { return device_generation; }
+    uint64_t GetSerialFreezeLimit() const { return serial_freeze_limit; }
+
+    /// 标记某个环（或全部环）设备丢失。此后一律返回 `DeviceLost`。
+    void MarkDeviceLost(const uint64_t ring_id);
+    void MarkAllDeviceLost();
+
+    /* ── 物理队列同步域 ─────────────────────────────────────────────────── */
+
+    /// 取得（必要时创建）该物理队列的同步域锁。`VK_NULL_HANDLE` 返回 nullptr。
+    Mutex * GetQueueSyncMutex(const VkQueue queue);
+
+    uint32_t GetDomainCount() const;
+
+    /* ── 关闭 ───────────────────────────────────────────────────────────── */
+
+    /**
+     * 关闭 tracker：拒绝新的注册/预留/租约，已有租约查询返回 `Error`。
+     * 必须在所有 `DeviceQueue` wrapper 注销**之后**、`vkDestroyDevice` **之前**调用。
+     */
+    void BeginShutdown();
+
+    bool IsClosed() const { return closed; }
+
+    /// 诊断：仍在环中的记录数与在租约总数（关闭时应为 0，否则说明租约泄漏）。
+    uint32_t GetRecordCount() const;
+    uint32_t GetOutstandingLeaseCount() const;
+    uint64_t GetTotalReservations() const { return total_reservations; }
+    uint64_t GetRejectedReservations() const { return rejected_reservations; }
+};//class SubmissionTracker
+
+}//namespace hgl::graph

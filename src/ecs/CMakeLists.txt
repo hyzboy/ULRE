@@ -577,6 +577,9 @@ add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp
 
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
+# 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
+# 语义不依赖 ULRE_ENABLE_DEBUG_BRIDGE，故不加门控。
+add_ulre_unit_test(TestSubmissionTracker tests/TestSubmissionTracker.cpp LIBS ULRE.Vulkan)
 # TestSyncShadowContrast 依赖 hgl::graph::BuildSyncContrast，而 SyncShadowContrast.cpp
 # 只在 ULRE_ENABLE_DEBUG_BRIDGE=ON 时才编入 ULRE.Vulkan
 # （src/Vulkan/CMakeLists.txt 的 18.0.1 组在选项关闭时 REMOVE_ITEM）。
@@ -1053,6 +1056,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSyncPlan
         PROPERTIES LABELS "render;synchronization;plan" TIMEOUT 60)
+
+    add_test(
+        NAME TestSubmissionTracker
+        COMMAND TestSubmissionTracker
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSubmissionTracker
+        PROPERTIES LABELS "ecs;render;synchronization;tracker" TIMEOUT 120)
 
     if(ULRE_ENABLE_DEBUG_BRIDGE)
         add_test(

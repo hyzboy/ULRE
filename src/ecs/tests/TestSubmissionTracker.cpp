@@ -1,0 +1,1002 @@
+// 方案 A / R1 步骤 A：SubmissionTracker 纯 CPU 台架。
+//
+// 覆盖 §4.1 要求的全部可判定性语义，不依赖真实 VkDevice/VkQueue/Fence：
+//   身份与槽位、租约计数、回收阻塞、注销后仍可判定、序号回绕冻结、
+//   DeviceLost、BeginShutdown、物理队列同步域归并、多线程预留唯一性。
+// 后端由 FakeProbe 注入；真实 Fence 后端在步骤 B 接入 DeviceQueue。
+
+#include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/log/Log.h>
+#include<hgl/thread/Thread.h>
+#include<hgl/sync/Atomic.h>
+
+#include <utility>
+
+using namespace hgl::graph;
+
+namespace{
+
+constexpr uint64_t kDevGen = 7788ull;
+
+static VkQueue MakeQueue(const size_t id) { return (VkQueue)(size_t)id; }
+
+// GpuSubmissionToken 未提供 operator==（ABI 只保证值语义），逐字段比较。
+static bool SameToken(const GpuSubmissionToken &a,const GpuSubmissionToken &b)
+{
+    return a.queue_instance  ==b.queue_instance
+        && a.device_generation==b.device_generation
+        && a.submit_serial   ==b.submit_serial
+        && a.fence_index     ==b.fence_index
+        && a.submitted       ==b.submitted;
+}
+
+static bool Check(const bool cond,const char *msg)
+{
+    if(!cond)
+        GLogError("[TestSubmissionTracker] FAIL: %s",msg);
+
+    return cond;
+}
+
+/* ── 假探针 ─────────────────────────────────────────────────────────────── */
+
+class FakeProbe:public ISubmissionProbe
+{
+public:
+    enum class Mode:uint8_t { AllPending, AllComplete, CompleteBelow };
+
+    Mode     mode             = Mode::AllPending;
+    uint64_t complete_below   = 0;
+    bool     last_wait_was_zero = false;
+
+    hgl::atom_int probe_calls{0};
+    hgl::atom_int wait_calls{0};
+
+    SubmissionQueryResult Probe(const SubmissionRecord &record) override
+    {
+        ++probe_calls;
+        return Verdict(record);
+    }
+
+    SubmissionQueryResult Wait(const SubmissionRecord &record,const uint64_t timeout_ns) override
+    {
+        ++wait_calls;
+        last_wait_was_zero=(timeout_ns==0u);
+        return Verdict(record);
+    }
+
+private:
+    SubmissionQueryResult Verdict(const SubmissionRecord &record) const
+    {
+        switch(mode)
+        {
+            case Mode::AllComplete:
+                return SubmissionQueryResult::Complete;
+            case Mode::CompleteBelow:
+                return record.token.submit_serial<complete_below
+                        ? SubmissionQueryResult::Complete
+                        : SubmissionQueryResult::Pending;
+            default:
+                return SubmissionQueryResult::Pending;
+        }
+    }
+};
+
+static bool SubmitOnce(SubmissionTracker &tracker,const uint64_t ring_id,GpuSubmissionToken *out)
+{
+    uint64_t serial=0;
+    uint32_t slot=0;
+
+    out->Reset();
+
+    if(!tracker.ReserveSubmission(ring_id,&serial,&slot))
+        return false;
+
+    return tracker.CommitSubmission(ring_id,serial,slot,out);
+}
+
+/* ── 场景 1：注册合法性 ─────────────────────────────────────────────────── */
+
+static int ScenarioRegister()
+{
+    SubmissionTracker tracker(kDevGen);
+
+    if(!Check(!tracker.RegisterRing(0,MakeQueue(1),2),"ring_id 0 必须被拒绝"))
+        return 1;
+    if(!Check(!tracker.RegisterRing(1,(VkQueue)0,2),"VK_NULL_HANDLE 队列必须被拒绝"))
+        return 2;
+    if(!Check(!tracker.RegisterRing(1,MakeQueue(1),0),"fence_count 0 必须被拒绝"))
+        return 3;
+    if(!Check(tracker.RegisterRing(1,MakeQueue(1),2),"首次注册必须成功"))
+        return 4;
+    if(!Check(!tracker.RegisterRing(1,MakeQueue(2),2),"重复 ring_id 必须被拒绝"))
+        return 5;
+    if(!Check(tracker.HasRing(1) && tracker.IsRingRegistered(1),"注册后 HasRing/IsRingRegistered 均为真"))
+        return 6;
+    if(!Check(tracker.GetRingCount()==1u,"GetRingCount 应为 1"))
+        return 7;
+    if(!Check(tracker.GetDeviceGeneration()==kDevGen,"设备代际应回显"))
+        return 8;
+    if(!Check(tracker.GetFenceCount(1)==2u,"GetFenceCount 应为 2"))
+        return 9;
+    if(!Check(!tracker.HasRing(99),"未注册 ring 不可见"))
+        return 10;
+
+    return 0;
+}
+
+/* ── 场景 2：token 身份与槽位轮转 ───────────────────────────────────────── */
+
+static int ScenarioIdentityAndSlots()
+{
+    SubmissionTracker tracker(kDevGen);
+
+    tracker.RegisterRing(11,MakeQueue(1),3);
+
+    uint32_t expect_slot[6]={0,1,2,0,1,2};
+    GpuSubmissionToken tok[6];
+
+    for(int i=0;i<6;++i)
+    {
+        if(!Check(SubmitOnce(tracker,11,&tok[i]),"提交必须成功"))
+            return 11;
+
+        if(!Check(tok[i].IsValid(),"token 必须有效"))
+            return 12;
+        if(!Check(tok[i].queue_instance==11,"queue_instance 应为 ring_id"))
+            return 13;
+        if(!Check(tok[i].device_generation==kDevGen,"device_generation 应为 tracker 代际"))
+            return 14;
+        if(!Check(tok[i].submit_serial==(uint64_t)(i+1),"submit_serial 应从 1 递增"))
+            return 15;
+        if(!Check(tok[i].fence_index==expect_slot[i],"fence_index 应按 fence_count 轮转"))
+            return 16;
+        if(!Check(tracker.GetSubmitCount(11)==(uint64_t)(i+1),"submit_count 只在 Commit 后推进"))
+            return 17;
+    }
+
+    if(!Check(tracker.GetLastSubmittedFenceIndex(11)==2,"last_submitted_fence 应为 2"))
+        return 18;
+    if(!Check(tracker.GetCurrentFenceIndex(11)==0,"current_fence 应回卷到 0"))
+        return 19;
+
+    // 跨设备代际的 token 必须判为 Invalid
+    GpuSubmissionToken other_gen=tok[5];
+    other_gen.device_generation=kDevGen+1;
+
+    if(!Check(tracker.QueryToken(other_gen)==SubmissionQueryResult::Invalid,"异代际 token 必须 Invalid"))
+        return 20;
+
+    GpuSubmissionToken other_ring=tok[5];
+    other_ring.queue_instance=12;
+
+    if(!Check(tracker.QueryToken(other_ring)==SubmissionQueryResult::Invalid,"异队列 token 必须 Invalid"))
+        return 21;
+
+    GpuSubmissionToken bad_slot=tok[5];
+    bad_slot.fence_index=1;
+
+    if(!Check(tracker.QueryToken(bad_slot)==SubmissionQueryResult::Invalid,"槽位不自洽必须 Invalid"))
+        return 22;
+
+    GpuSubmissionToken zero;
+    zero.Reset();
+
+    if(!Check(tracker.QueryToken(zero)==SubmissionQueryResult::Invalid,"空 token 必须 Invalid"))
+        return 23;
+
+    GpuSubmissionToken future=tok[5];
+    future.submit_serial=9999;
+
+    if(!Check(tracker.QueryToken(future)==SubmissionQueryResult::Invalid,"超前序号必须 Invalid"))
+        return 24;
+
+    return 0;
+}
+
+/* ── 场景 3：Abandon 不推进提交计数、不可查询 ───────────────────────────── */
+
+static int ScenarioAbandon()
+{
+    SubmissionTracker tracker(kDevGen);
+    FakeProbe probe;
+    probe.mode=FakeProbe::Mode::AllComplete;
+    tracker.SetProbe(&probe);
+
+    tracker.RegisterRing(21,MakeQueue(1),2);
+
+    uint64_t serial=0;
+    uint32_t slot=0;
+
+    if(!Check(tracker.ReserveSubmission(21,&serial,&slot),"预留必须成功"))
+        return 31;
+    if(!Check(serial==1u,"首个序号应为 1"))
+        return 32;
+
+    GpuSubmissionToken half;
+    half.Reset();
+    half.queue_instance=21;
+    half.device_generation=kDevGen;
+    half.submit_serial=serial;
+    half.fence_index=slot;
+    half.submitted=0u;
+
+    if(!Check(!half.IsValid(),"submitted=0 的 token 必须无效"))
+        return 33;
+
+    tracker.AbandonSubmission(21,serial,slot);
+
+    if(!Check(tracker.GetSubmitCount(21)==0,"Abandon 不得推进 submit_count"))
+        return 34;
+    if(!Check(tracker.QueryToken(half)==SubmissionQueryResult::Invalid,"Abandon token 必须 Invalid"))
+        return 35;
+
+    SubmissionEvidence ev;
+    if(!Check(!tracker.AcquireEvidence(half,&ev),"Abandon token 不得取得租约"))
+        return 36;
+
+    // 预留已释放，可再次预留（同一序号复用）
+    GpuSubmissionToken tok;
+    if(!Check(SubmitOnce(tracker,21,&tok),"Abandon 之后必须能重新提交"))
+        return 37;
+    if(!Check(tok.submit_serial==1u,"Abandon 的序号应被复用"))
+        return 38;
+    if(!Check(tracker.GetSubmitCount(21)==1,"提交计数应为 1"))
+        return 39;
+    if(!Check(tracker.QueryToken(tok)==SubmissionQueryResult::Complete,"已提交记录应可判定"))
+        return 40;
+
+    // 双重预留必须被拒绝（调用方漏了 Commit/Abandon）
+    uint64_t s2=0;
+    uint32_t sl2=0;
+    if(!Check(tracker.ReserveSubmission(21,&s2,&sl2),"新预留必须成功"))
+        return 41;
+    uint64_t s3=0;
+    uint32_t sl3=0;
+    if(!Check(!tracker.ReserveSubmission(21,&s3,&sl3),"未绑定的预留只允许一个"))
+        return 42;
+    if(!Check(s3==0u,"被拒绝的预留不得写出序号"))
+        return 43;
+    tracker.AbandonSubmission(21,s2,sl2);
+
+    return 0;
+}
+
+/* ── 场景 4：环复用证明（无需探针）+ 注销后仍可判定 ─────────────────────── */
+
+static int ScenarioReuseProofAndUnregister()
+{
+    SubmissionTracker tracker(kDevGen);
+
+    tracker.RegisterRing(31,MakeQueue(1),2);
+
+    GpuSubmissionToken t1,t2,t3;
+
+    if(!Check(SubmitOnce(tracker,31,&t1),"提交 1 必须成功"))
+        return 51;
+    // 无探针、且槽位尚未被复用 ⇒ 只能 Pending（不得谎报完成）
+    if(!Check(tracker.GetProbe()==nullptr,"本场景不应有探针"))
+        return 52;
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Pending,"无证明时必须 Pending"))
+        return 53;
+
+    if(!Check(SubmitOnce(tracker,31,&t2),"提交 2 必须成功"))
+        return 54;
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Pending,"间隔不足 fence_count 时仍 Pending"))
+        return 55;
+
+    if(!Check(SubmitOnce(tracker,31,&t3),"提交 3 必须成功"))
+        return 56;
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Complete,"槽位复用后必须可证明完成"))
+        return 57;
+
+    // wrapper 注销：记录必须继续存活且可判定
+    if(!Check(tracker.UnregisterRing(31),"注销必须成功"))
+        return 58;
+    if(!Check(!tracker.IsRingRegistered(31),"注销后 IsRingRegistered 为假"))
+        return 59;
+    if(!Check(tracker.HasRing(31),"注销后环仍应存在"))
+        return 60;
+    if(!Check(tracker.QueryToken(t3)==SubmissionQueryResult::Pending,"注销后仍可判定（无证明时 Pending）"))
+        return 61;
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Complete,"注销后旧证明仍成立"))
+        return 62;
+    if(!Check(tracker.GetSubmitCount(31)==3,"注销后计数保持"))
+        return 63;
+
+    uint64_t s=0;
+    uint32_t sl=0;
+    if(!Check(!tracker.ReserveSubmission(31,&s,&sl),"注销后的 wrapper 不得再提交"))
+        return 64;
+
+    // 探针接管后（真实 fence 由 tracker 持有），注销的环依然能给出完成判定
+    FakeProbe probe;
+    probe.mode=FakeProbe::Mode::AllComplete;
+    tracker.SetProbe(&probe);
+
+    if(!Check(tracker.QueryToken(t3)==SubmissionQueryResult::Complete,"探针必须能判定已注销环"))
+        return 65;
+
+    SubmissionEvidence ev;
+    if(!Check(tracker.AcquireEvidence(t3,&ev),"已注销环仍可取租约"))
+        return 66;
+    if(!Check(ev.IsValid() && SameToken(ev.GetToken(),t3),"证据 token 应一致"))
+        return 67;
+    if(!Check(ev.Query()==SubmissionQueryResult::Complete,"证据查询应一致"))
+        return 68;
+
+    ev.Release();
+    if(!Check(!ev.IsValid(),"Release 后租约失效"))
+        return 69;
+    if(!Check(tracker.GetOutstandingLeaseCount()==0u,"租约应全部释放"))
+        return 70;
+
+    return 0;
+}
+
+/* ── 场景 5：租约计数与复制 ─────────────────────────────────────────────── */
+
+static int ScenarioLeases()
+{
+    SubmissionTracker tracker(kDevGen);
+    FakeProbe probe;
+    tracker.SetProbe(&probe);
+
+    tracker.RegisterRing(41,MakeQueue(1),4);
+
+    GpuSubmissionToken tok;
+    if(!Check(SubmitOnce(tracker,41,&tok),"提交必须成功"))
+        return 81;
+
+    SubmissionEvidence a,b;
+
+    if(!Check(tracker.AcquireEvidence(tok,&a),"第一次租约必须成功"))
+        return 82;
+    if(!Check(tracker.AcquireEvidence(tok,&b),"第二次租约必须成功"))
+        return 83;
+    if(!Check(tracker.GetOutstandingLeaseCount()==2u,"两个独立证据 = 2 租约"))
+        return 84;
+
+    SubmissionEvidence c(a);      // 复制 = 追加租约
+    if(!Check(tracker.GetOutstandingLeaseCount()==3u,"复制证据必须追加租约"))
+        return 85;
+    if(!Check(c.IsValid() && SameToken(c.GetToken(),tok),"复制体应等价"))
+        return 86;
+
+    SubmissionEvidence d;
+    d=std::move(c);              // 移动不改变租约总数
+    if(!Check(tracker.GetOutstandingLeaseCount()==3u,"移动不得改变租约数"))
+        return 87;
+    if(!Check(!c.IsValid(),"移动后源对象应为空句柄"))
+        return 88;
+
+    a.Release();
+    if(!Check(tracker.GetOutstandingLeaseCount()==2u,"Release 应减 1"))
+        return 89;
+    a.Release();
+    if(!Check(tracker.GetOutstandingLeaseCount()==2u,"重复 Release 必须幂等"))
+        return 90;
+    if(!Check(!a.IsValid(),"Release 后为空调用安全"))
+        return 91;
+
+    d.Release();
+    b.Release();
+    if(!Check(tracker.GetOutstandingLeaseCount()==0u,"全部释放后应为 0"))
+        return 92;
+
+    SubmissionEvidence empty;
+    if(!Check(empty.Query()==SubmissionQueryResult::Error,"空证据查询必须 Error"))
+        return 93;
+    if(!Check(empty.Wait(0u)==SubmissionQueryResult::Error,"空证据等待必须 Error"))
+        return 94;
+    if(!Check(!empty.IsValid(),"默认构造应为空句柄"))
+        return 95;
+
+    return 0;
+}
+
+/* ── 场景 6：记录上限 —— 在租约未释放时拒绝新提交（fail-closed） ────────── */
+
+static int ScenarioRecordCap()
+{
+    SubmissionTracker tracker(kDevGen,2u);   // 每环最多 2 条
+    FakeProbe probe;                          // AllPending：无法用探针证明完成
+    tracker.SetProbe(&probe);
+
+    tracker.RegisterRing(51,MakeQueue(1),1);
+
+    GpuSubmissionToken t1,t2;
+    SubmissionEvidence hold;
+
+    if(!Check(SubmitOnce(tracker,51,&t1),"提交 1 必须成功"))
+        return 101;
+    if(!Check(tracker.AcquireEvidence(t1,&hold),"必须能持有提交 1 的证据"))
+        return 102;
+    if(!Check(SubmitOnce(tracker,51,&t2),"提交 2 必须成功"))
+        return 103;
+
+    // 队首仍被持有 ⇒ 无法腾出空间 ⇒ 拒绝提交（绝不覆盖未判定记录）
+    uint64_t s=0;
+    uint32_t sl=0;
+    if(!Check(!tracker.ReserveSubmission(51,&s,&sl),"记录满且队首在租时必须拒绝"))
+        return 104;
+    if(!Check(tracker.GetRejectedReservations()>0u,"拒绝计数应增长"))
+        return 105;
+    if(!Check(tracker.GetRecordCount()==2u,"记录数应停在上限"))
+        return 106;
+
+    // 提交 1 被后续提交证明完成 ⇒ 释放租约后可回收
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Complete,"提交 1 应已被槽位复用证明完成"))
+        return 107;
+
+    hold.Release();
+
+    GpuSubmissionToken t3;
+    if(!Check(SubmitOnce(tracker,51,&t3),"释放租约后必须能继续提交"))
+        return 108;
+    if(!Check(t3.submit_serial==3u,"序号应连续"))
+        return 109;
+    if(!Check(tracker.GetRecordCount()<=2u,"记录数应受上限约束"))
+        return 110;
+
+    // 被回收的记录不得再被猜测：必须 Invalid
+    SubmissionEvidence gone;
+    if(!Check(!tracker.AcquireEvidence(t1,&gone),"已回收记录不得取得租约"))
+        return 111;
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Invalid,"已回收记录必须 Invalid"))
+        return 112;
+
+    return 0;
+}
+
+/* ── 场景 7：探针驱动 + 有限等待语义 ───────────────────────────────────── */
+
+static int ScenarioProbeAndWait()
+{
+    SubmissionTracker tracker(kDevGen);
+    FakeProbe probe;
+    probe.mode=FakeProbe::Mode::CompleteBelow;
+    probe.complete_below=2u;
+    tracker.SetProbe(&probe);
+
+    tracker.RegisterRing(61,MakeQueue(1),8);   // 大环：排除槽位复用证明的干扰
+
+    GpuSubmissionToken t1,t2;
+    if(!Check(SubmitOnce(tracker,61,&t1) && SubmitOnce(tracker,61,&t2),"提交必须成功"))
+        return 121;
+
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Complete,"探针判定的完成应生效"))
+        return 122;
+    if(!Check(tracker.QueryToken(t2)==SubmissionQueryResult::Pending,"探针判定未完成时应为 Pending"))
+        return 123;
+    if(!Check(probe.probe_calls.load()>0,"无证明时应调用探针"))
+        return 124;
+
+    // 探针确认完成后状态被固化，之后即使探针改口也不再回退
+    probe.mode=FakeProbe::Mode::AllPending;
+    if(!Check(tracker.QueryToken(t1)==SubmissionQueryResult::Complete,"已固化的完成不得回退"))
+        return 125;
+
+    const int before=probe.wait_calls.load();
+    SubmissionEvidence ev;
+    if(!Check(tracker.AcquireEvidence(t2,&ev),"应能取得未完成任务的证据"))
+        return 126;
+    if(!Check(ev.Wait(0u)==SubmissionQueryResult::Pending,"超时 0 必须非阻塞返回 Pending"))
+        return 127;
+    if(!Check(probe.wait_calls.load()==before+1,"Wait(0) 应走探针等待"))
+        return 128;
+    if(!Check(probe.last_wait_was_zero,"Wait(0) 应把 timeout_ns=0 传给后端"))
+        return 129;
+    if(!Check(ev.Wait(hgl::HGL_NANO_SEC_PER_SEC)==SubmissionQueryResult::Pending,"后端未放行时仍为 Pending"))
+        return 130;
+
+    probe.mode=FakeProbe::Mode::AllComplete;
+    if(!Check(ev.Wait(hgl::HGL_NANO_SEC_PER_SEC)==SubmissionQueryResult::Complete,"后端放行后应转为 Complete"))
+        return 131;
+
+    // 无探针 ⇒ 只能依赖证明，绝不谎报
+    tracker.SetProbe(nullptr);
+    GpuSubmissionToken t3;
+    if(!Check(SubmitOnce(tracker,61,&t3),"无探针时仍可提交"))
+        return 132;
+    if(!Check(tracker.QueryToken(t3)==SubmissionQueryResult::Pending,"无探针且无证明时必须 Pending"))
+        return 133;
+    if(!Check(t3.fence_index==2u,"无探针不应影响槽位推进"))
+        return 134;
+
+    return 0;
+}
+
+/* ── 场景 8：序号回绕冻结 ───────────────────────────────────────────────── */
+
+static int ScenarioWrapFreeze()
+{
+    SubmissionTracker tracker(kDevGen,4u,3u);  // 阈值 3：极小以便台架验证
+
+    tracker.RegisterRing(71,MakeQueue(1),1);
+
+    GpuSubmissionToken tok[4];
+
+    for(int i=0;i<3;++i)
+    {
+        if(!Check(SubmitOnce(tracker,71,&tok[i]),"冻结前应能提交"))
+            return 141;
+    }
+
+    uint64_t s=0;
+    uint32_t sl=0;
+    if(!Check(!tracker.ReserveSubmission(71,&s,&sl),"达到回绕阈值必须拒绝预留"))
+        return 142;
+    if(!Check(s==0u && sl==0u,"被拒绝的预留不得写出槽位"))
+        return 143;
+    if(!Check(tracker.IsFrozen(71),"环必须被冻结"))
+        return 144;
+    if(!Check(tracker.GetSubmitCount(71)==3,"冻结不得改变已提交计数"))
+        return 145;
+
+    // 已交给调用方的 token 仍必须可判定
+    if(!Check(tracker.QueryToken(tok[0])==SubmissionQueryResult::Complete,"冻结后旧 token 仍可证明完成"))
+        return 146;
+    if(!Check(tracker.QueryToken(tok[2])==SubmissionQueryResult::Pending,"冻结后最后一个 token 无证明 ⇒ Pending"))
+        return 147;
+
+    // 冻结是永久状态
+    if(!Check(!SubmitOnce(tracker,71,&tok[0]),"冻结后不得恢复提交"))
+        return 148;
+
+    return 0;
+}
+
+/* ── 场景 9：DeviceLost 与 BeginShutdown ────────────────────────────────── */
+
+static int ScenarioDeviceLostAndShutdown()
+{
+    SubmissionTracker tracker(kDevGen);
+    FakeProbe probe;
+    probe.mode=FakeProbe::Mode::AllComplete;
+    tracker.SetProbe(&probe);
+
+    tracker.RegisterRing(81,MakeQueue(1),2);
+    tracker.RegisterRing(82,MakeQueue(2),2);
+
+    GpuSubmissionToken a,b;
+    if(!Check(SubmitOnce(tracker,81,&a) && SubmitOnce(tracker,82,&b),"两个环都应能提交"))
+        return 161;
+
+    tracker.MarkDeviceLost(81);
+
+    if(!Check(tracker.IsRingDeviceLost(81),"环 81 应标记设备丢失"))
+        return 162;
+    if(!Check(!tracker.IsRingDeviceLost(82),"环 82 不应受影响"))
+        return 163;
+    if(!Check(tracker.QueryToken(a)==SubmissionQueryResult::DeviceLost,"丢失环必须 DeviceLost"))
+        return 164;
+    if(!Check(tracker.QueryToken(b)==SubmissionQueryResult::Complete,"另一环仍可判定"))
+        return 165;
+
+    uint64_t s=0;
+    uint32_t sl=0;
+    if(!Check(!tracker.ReserveSubmission(81,&s,&sl),"丢失环必须拒绝新提交"))
+        return 166;
+    if(!Check(tracker.ReserveSubmission(82,&s,&sl),"健康环仍可提交"))
+        return 167;
+    if(!Check(s==2u && sl==1u,"健康环的预留应继续推进"))
+        return 179;
+    tracker.AbandonSubmission(82,s,sl);
+
+    SubmissionEvidence refused;
+    if(!Check(!tracker.AcquireEvidence(a,&refused),"丢失环不得再发放租约"))
+        return 168;
+
+    // 健康环上先取一份租约，用于验证关闭后的行为
+    SubmissionEvidence held;
+    if(!Check(tracker.AcquireEvidence(b,&held),"健康环应可发放租约"))
+        return 173;
+
+    tracker.MarkAllDeviceLost();
+    if(!Check(tracker.QueryToken(b)==SubmissionQueryResult::DeviceLost,"全局标记后另一环也 DeviceLost"))
+        return 169;
+    if(!Check(!tracker.ReserveSubmission(82,&s,&sl),"全局丢失后所有环拒绝提交"))
+        return 180;
+
+    // 关闭：一切新操作 fail-closed，既有租约返回 Error
+    tracker.BeginShutdown();
+
+    if(!Check(tracker.IsClosed(),"关闭状态应可见"))
+        return 170;
+    if(!Check(!tracker.RegisterRing(83,MakeQueue(3),2),"关闭后不得注册"))
+        return 171;
+
+    s=0;
+    sl=0;
+    if(!Check(!tracker.ReserveSubmission(82,&s,&sl),"关闭后不得预留"))
+        return 172;
+
+    if(!Check(!tracker.AcquireEvidence(b,&refused),"关闭后不得发放新租约"))
+        return 174;
+    if(!Check(held.Query()==SubmissionQueryResult::Error,"关闭后既有租约必须 Error"))
+        return 175;
+    if(!Check(tracker.QueryToken(b)==SubmissionQueryResult::Error,"关闭后查询必须 Error"))
+        return 176;
+    if(!Check(tracker.WaitToken(b,0u)==SubmissionQueryResult::Error,"关闭后等待必须 Error"))
+        return 177;
+
+    held.Release();
+    if(!Check(tracker.GetOutstandingLeaseCount()==0u,"关闭后仍可释放租约"))
+        return 178;
+
+    return 0;
+}
+
+/* ── 场景 10：物理队列同步域归并 ───────────────────────────────────────── */
+
+static int ScenarioQueueDomains()
+{
+    const VkQueue qa=MakeQueue(0x1000);
+    const VkQueue qb=MakeQueue(0x2000);
+
+    SubmissionTracker tracker(kDevGen);
+
+    if(!Check(tracker.GetQueueSyncMutex((VkQueue)0)==nullptr,"VK_NULL_HANDLE 无同步域"))
+        return 181;
+    if(!Check(tracker.GetDomainCount()==0u,"初始应无同步域"))
+        return 182;
+
+    hgl::Mutex *m1=tracker.GetQueueSyncMutex(qa);
+    hgl::Mutex *m2=tracker.GetQueueSyncMutex(qa);
+    hgl::Mutex *m3=tracker.GetQueueSyncMutex(qb);
+
+    if(!Check(m1!=nullptr && m1==m2,"同一物理队列必须复用同一把域锁"))
+        return 183;
+    if(!Check(m3!=nullptr && m3!=m1,"不同物理队列必须分域"))
+        return 184;
+    if(!Check(tracker.GetDomainCount()==2u,"域数量应为 2"))
+        return 185;
+
+    // transfer_queue == graphics_queue 时两个环自动归并到同一域
+    tracker.RegisterRing(91,qa,2);
+    tracker.RegisterRing(92,qa,2);
+    tracker.RegisterRing(93,qb,2);
+    if(!Check(tracker.GetRingCount()==3u,"三个环都应注册"))
+        return 186;
+
+    {
+        QueueSyncGuard g1(&tracker,qa);
+        if(!Check(g1.IsHeld(),"域锁应已持有"))
+            return 187;
+
+        {
+            hgl::Mutex *inner=tracker.GetQueueSyncMutex(qa);
+            if(!Check(inner==m1,"查询同步域不应受持锁影响"))
+                return 188;
+        }
+
+        QueueSyncGuard gnull(&tracker,(VkQueue)0);
+        if(!Check(!gnull.IsHeld(),"空队列不应持锁"))
+            return 189;
+    }
+
+    {
+        QueueSyncGuard g2(&tracker,qa);
+        if(!Check(g2.IsHeld(),"释放后应能重新获取域锁"))
+            return 190;
+    }
+
+    {
+        // 不同物理队列分域：两把域锁可同时持有（不会自锁）
+        QueueSyncGuard ga(&tracker,qa);
+        QueueSyncGuard gb(&tracker,qb);
+
+        if(!Check(ga.IsHeld() && gb.IsHeld(),"不同物理队列可并行持锁"))
+            return 191;
+        if(!Check(m3==tracker.GetQueueSyncMutex(qb),"qb 域锁指针稳定"))
+            return 192;
+    }
+
+    {
+        // 空队列：不持锁，TryLock 安全返回假（不会自锁）
+        QueueSyncGuard gn(&tracker,(VkQueue)0);
+
+        if(!Check(!gn.IsHeld(),"空队列守卫不持锁"))
+            return 193;
+        if(!Check(!gn.TryLock(1.0),"空队列 TryLock 必须返回假"))
+            return 194;
+
+        gn.Unlock();
+        if(!Check(!gn.IsHeld(),"未持锁时 Unlock 安全"))
+            return 195;
+    }
+
+    // 注销 wrapper 不影响域锁（域按物理队列归并，生命周期属设备）
+    tracker.RegisterRing(94,qa,2);
+    if(!Check(tracker.UnregisterRing(94),"注销必须成功"))
+        return 196;
+    if(!Check(tracker.GetQueueSyncMutex(qa)==m1,"注销后同物理队列仍是同一域"))
+        return 197;
+
+    return 0;
+}
+
+/* ── 场景 11：多线程唯一性 ─────────────────────────────────────────────── */
+
+constexpr int kThreadsPerRing=2;
+constexpr int kSubmitsPerThread=200;
+
+class RingWorker:public hgl::Thread
+{
+    SubmissionTracker &tracker_ref;
+    const uint64_t     ring_id;
+    const VkQueue      queue_id;
+    const bool         use_guard;
+
+public:
+    hgl::ValueArray<uint64_t> serials;
+    hgl::atom_int      successes{0};
+    hgl::atom_int      rejections{0};
+
+    RingWorker(SubmissionTracker &t,const uint64_t ring,const VkQueue queue,const bool guard)
+        :tracker_ref(t),ring_id(ring),queue_id(queue),use_guard(guard) {}
+
+    bool Execute() override
+    {
+        for(int i=0;i<kSubmitsPerThread;++i)
+        {
+            uint64_t serial=0;
+            uint32_t slot=0;
+            bool ok=false;
+
+            if(use_guard)
+            {
+                // 同环并发必须由队列同步域串行化「预留→提交」这一对操作。
+                QueueSyncGuard guard(&tracker_ref,queue_id);
+
+                if(tracker_ref.ReserveSubmission(ring_id,&serial,&slot))
+                {
+                    GpuSubmissionToken tok;
+                    ok=tracker_ref.CommitSubmission(ring_id,serial,slot,&tok);
+                }
+            }
+            else
+            {
+                if(tracker_ref.ReserveSubmission(ring_id,&serial,&slot))
+                {
+                    GpuSubmissionToken tok;
+                    ok=tracker_ref.CommitSubmission(ring_id,serial,slot,&tok);
+                }
+            }
+
+            if(ok)
+            {
+                serials.Add(serial);
+                ++successes;
+            }
+            else
+                ++rejections;
+        }
+
+        return false;
+    }
+};
+
+static int ScenarioThreaded()
+{
+    SubmissionTracker tracker(kDevGen);
+
+    // 11a：每线程独立环 —— 无竞争，序号必须密集且计数精确
+    for(int r=0;r<kThreadsPerRing;++r)
+        tracker.RegisterRing(201+r,MakeQueue(1+r),4);
+
+    RingWorker w0(tracker,201,MakeQueue(1),false);
+    RingWorker w1(tracker,202,MakeQueue(2),false);
+
+    if(!Check(w0.Start() && w1.Start(),"工作线程必须能启动"))
+        return 201;
+    if(!Check(w0.Join(60.0) && w1.Join(60.0),"工作线程必须在超时前结束"))
+        return 202;
+
+    if(!Check(w0.successes.load()==kSubmitsPerThread,"独立环不应出现提交失败"))
+        return 203;
+    if(!Check(tracker.GetSubmitCount(201)==(uint64_t)kSubmitsPerThread,"环 201 计数必须精确"))
+        return 204;
+    if(!Check(tracker.GetSubmitCount(202)==(uint64_t)kSubmitsPerThread,"环 202 计数必须精确"))
+        return 205;
+    if(!Check(tracker.GetTotalReservations()>=(uint64_t)(2*kSubmitsPerThread),"预留总数应覆盖"))
+        return 206;
+
+    // 11b：共享环 + 队列域锁 —— 序号唯一、总数精确
+    FakeProbe probe;
+    tracker.SetProbe(&probe);
+    tracker.RegisterRing(301,MakeQueue(9),4);
+
+    RingWorker s0(tracker,301,MakeQueue(9),true);
+    RingWorker s1(tracker,301,MakeQueue(9),true);
+
+    if(!Check(s0.Start() && s1.Start(),"共享环线程必须能启动"))
+        return 207;
+    if(!Check(s0.Join(60.0) && s1.Join(60.0),"共享环线程必须结束"))
+        return 208;
+
+    const int shared=s0.successes.load()+s1.successes.load();
+
+    if(!Check(shared==2*kSubmitsPerThread,"持域锁的共享环提交应全部成功"))
+        return 209;
+    if(!Check(tracker.GetSubmitCount(301)==(uint64_t)shared,"共享环计数应等于成功数"))
+        return 210;
+
+    hgl::ValueArray<uint8_t> seen;
+    seen.Resize(shared+2);
+    for(int i=0;i<seen.GetCount();++i)
+        seen[i]=0;
+
+    bool dup=false;
+    for(int t=0;t<2;++t)
+    {
+        const hgl::ValueArray<uint64_t> &src=(t==0?s0.serials:s1.serials);
+
+        for(int i=0;i<src.GetCount();++i)
+        {
+            const uint64_t v=src[i];
+            if(v==0u || v>(uint64_t)shared || seen[(int)v]!=0u)
+            {
+                dup=true;
+                break;
+            }
+            seen[(int)v]=1;
+        }
+    }
+
+    if(!Check(!dup,"并发提交的序号必须互不重复"))
+        return 211;
+
+    uint32_t dense=0;
+    for(int i=1;i<=shared;++i)
+    {
+        if(seen[i]!=0u)
+            ++dense;
+    }
+    if(!Check((int)dense==shared,"序号必须密集覆盖 1..N（无空洞无撕裂）"))
+        return 212;
+
+    if(!Check(tracker.GetOutstandingLeaseCount()==0u,"台架未持有租约"))
+        return 213;
+
+    return 0;
+}
+
+/* ── 场景 12：同环无锁竞争的 fail-closed 行为 ──────────────────────────── */
+
+class UnprotectedWorker:public hgl::Thread
+{
+    SubmissionTracker &tracker_ref;
+    const uint64_t     ring_id;
+    const bool         release_reservation;
+
+public:
+    hgl::atom_int      successes{0};
+    hgl::atom_int      rejections{0};
+
+    UnprotectedWorker(SubmissionTracker &t,const uint64_t ring,const bool do_release)
+        :tracker_ref(t),ring_id(ring),release_reservation(do_release) {}
+
+    bool Execute() override
+    {
+        for(int i=0;i<kSubmitsPerThread;++i)
+        {
+            uint64_t serial=0;
+            uint32_t slot=0;
+
+            if(!tracker_ref.ReserveSubmission(ring_id,&serial,&slot))
+            {
+                ++rejections;
+                continue;
+            }
+
+            if(!release_reservation)
+            {
+                // 模拟提交失败路径：必须交回预留
+                tracker_ref.AbandonSubmission(ring_id,serial,slot);
+                ++rejections;
+                continue;
+            }
+
+            GpuSubmissionToken tok;
+            if(tracker_ref.CommitSubmission(ring_id,serial,slot,&tok))
+            {
+                if(tracker_ref.QueryToken(tok)!=SubmissionQueryResult::Pending)
+                    ++successes;
+                else
+                    ++rejections;
+            }
+            else
+                ++rejections;
+        }
+
+        return false;
+    }
+};
+
+static int ScenarioReservationExclusion()
+{
+    SubmissionTracker tracker(kDevGen);
+    FakeProbe probe;
+    probe.mode=FakeProbe::Mode::AllComplete;
+    tracker.SetProbe(&probe);
+
+    tracker.RegisterRing(401,MakeQueue(7),4);
+
+    UnprotectedWorker u0(tracker,401,true);
+    UnprotectedWorker u1(tracker,401,true);
+
+    if(!Check(u0.Start() && u1.Start(),"竞争线程必须能启动"))
+        return 221;
+    if(!Check(u0.Join(60.0) && u1.Join(60.0),"竞争线程必须结束"))
+        return 222;
+
+    const int total=u0.successes.load()+u1.successes.load()+u0.rejections.load()+u1.rejections.load();
+
+    if(!Check(total==2*kSubmitsPerThread,"每轮尝试都必须有明确结果（无悬挂）"))
+        return 223;
+
+    // 不变量：submit_count 只由成功 Commit 推进，与线程时序无关。
+    if(!Check(tracker.GetSubmitCount(401)==(uint64_t)(u0.successes.load()+u1.successes.load()),
+              "已提交计数必须等于成功提交数"))
+        return 224;
+
+    // 单预留约束本身是确定性的（见场景 3）；竞争拒绝数随时序变化，仅作观察记录。
+    GLogInfo("[TestSubmissionTracker] 无域锁竞争：成功=%d，拒绝=%d",
+             u0.successes.load()+u1.successes.load(), u0.rejections.load()+u1.rejections.load());
+
+    // 预留-放弃混合路径不应破坏一致性
+    uint64_t s=0;
+    uint32_t sl=0;
+    if(!Check(tracker.ReserveSubmission(401,&s,&sl),"竞争结束后主线程仍能预留"))
+        return 226;
+    tracker.AbandonSubmission(401,s,sl);
+    if(!Check(tracker.ReserveSubmission(401,&s,&sl),"放弃后预留必须立即可用"))
+        return 227;
+
+    GpuSubmissionToken tok;
+    if(!Check(tracker.CommitSubmission(401,s,sl,&tok),"提交应成功"))
+        return 228;
+    if(!Check(tracker.QueryToken(tok)==SubmissionQueryResult::Complete,"判定应正常"))
+        return 229;
+    if(!Check(!tracker.CommitSubmission(401,s,sl,&tok),"重复 Commit 必须被拒绝"))
+        return 230;
+
+    return 0;
+}
+
+}//anonymous namespace
+
+int main()
+{
+    struct { const char *name; int (*fn)(); } cases[] =
+    {
+        { "register",              ScenarioRegister },
+        { "identity_and_slots",    ScenarioIdentityAndSlots },
+        { "abandon",               ScenarioAbandon },
+        { "reuse_and_unregister",  ScenarioReuseProofAndUnregister },
+        { "leases",                ScenarioLeases },
+        { "record_cap",            ScenarioRecordCap },
+        { "probe_and_wait",        ScenarioProbeAndWait },
+        { "wrap_freeze",           ScenarioWrapFreeze },
+        { "device_lost_shutdown",  ScenarioDeviceLostAndShutdown },
+        { "queue_domains",         ScenarioQueueDomains },
+        { "threaded",              ScenarioThreaded },
+        { "reservation_exclusion", ScenarioReservationExclusion },
+    };
+
+    for(auto &c:cases)
+    {
+        const int rc=c.fn();
+
+        if(rc!=0)
+        {
+            GLogError("[TestSubmissionTracker] 场景 %s 失败（rc=%d）",c.name,rc);
+            return rc;
+        }
+    }
+
+    GLogInfo("[TestSubmissionTracker] PASS");
+    return 0;
+}

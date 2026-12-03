@@ -224,9 +224,12 @@ SOURCE_GROUP("CommandBuffer" FILES ${VK_COMMAND_BUFFER_FILES})
 SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 ${VK_INCLUDE_PATH}/VKFence.h
                                 ${VK_INCLUDE_PATH}/VKQueue.h
+                                ${VK_INCLUDE_PATH}/VKSubmissionToken.h
+                                ${VK_INCLUDE_PATH}/VKSubmissionTracker.h
                                 VKSemaphore.cpp
                                 VKFence.cpp
-                                VKQueue.cpp)
+                                VKQueue.cpp
+                                VKSubmissionTracker.cpp)
 
 SOURCE_GROUP("Synchronization" FILES ${VK_SYNC_FILES})
 
