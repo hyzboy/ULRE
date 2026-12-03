@@ -1132,6 +1132,35 @@ namespace hgl::ecs
             current_render_cmd = nullptr;
     }
 
+    void WorldRenderRunner::MergeSchedulerAdvisoryLeases()
+    {
+        if(!context || !context->IsActive() || !render_core)
+            return;
+
+        /* R3-D（§4.6）：把调度器声明的 pass 租约并入交换链主事务。
+         * 只有交换链目标需要这一步 —— 离屏目标的事务在 R3-C 里已按各自附件建好。
+         * 这里用 dynamic_cast 与 `AcquireSwapchainImage()` 等处取目标的方式保持一致。 */
+        auto *swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget *>(
+            context->Environment().GetRenderTarget());
+        if(!swapchain_rt)
+            return;
+
+        const uint32_t use_count = frame_pass_scheduler.GetTextureUseCount();
+        if(use_count == 0u)
+            return;
+
+        ValueArray<graph::Texture2D *> leases;
+        for(uint32_t i = 0u; i < use_count; ++i)
+        {
+            graph::Texture2D *texture = frame_pass_scheduler.GetTextureUseTexture(i);
+            if(texture)
+                leases.Add(texture);
+        }
+
+        if(leases.GetCount() > 0)
+            swapchain_rt->MergeAdvisoryLeases(leases.GetData(), leases.GetCount());
+    }
+
     bool WorldRenderRunner::ExecuteScheduledGraphicsPass(const char *name,
                                                           FramePassScheduler::GraphicsRecordFn record,
                                                           void *user_data)
@@ -1217,6 +1246,8 @@ namespace hgl::ecs
             }
 
             pass_ok = pass_ok && frame_pass_scheduler.Execute(cmd);
+            if(pass_ok)
+                MergeSchedulerAdvisoryLeases();
         }
         if(!pass_ok || !render_core->CompleteScheduledRenderPass(&frame_render_options))
         {
@@ -1357,6 +1388,9 @@ namespace hgl::ecs
                 "TransparentAndOverlayPass",target,transparent_options,
                 SetupScheduledTarget,RecordScheduledTarget,&transparent_target_setup)
             && frame_pass_scheduler.Execute(cmd);
+
+        if(pass_ok)
+            MergeSchedulerAdvisoryLeases();
 
         if(!pass_ok
             || !render_core->CompleteScheduledRenderPass(&transparent_options))
@@ -1538,7 +1572,11 @@ namespace hgl::ecs
             }
 
             if(pass_ok)
+            {
                 pass_ok = frame_pass_scheduler.Execute(cmd);
+                if(pass_ok)
+                    MergeSchedulerAdvisoryLeases();
+            }
         }
 
         const graph::RenderPassOptions &last_options = setups.GetCount()>0

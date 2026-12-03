@@ -340,6 +340,25 @@ namespace hgl::ecs
         /// 只读访问器，供诊断与测试；不参与同步决策。
         const graph::SyncResourceRegistry &GetSyncRegistry() const { return sync_registry; }
 
+        /**
+         * R3-D（§4.6）：只读枚举本帧已声明的 texture use，供上层把这些租约**建议性**
+         * 并入帧主事务（`SwapchainRenderTarget::MergeAdvisoryLeases`）。
+         *
+         * 口径：索引是 `texture_uses` 的扁平下标（跨 pass 累加，同一纹理会出现多次，
+         * 由事务侧按键去重成 `Already`）。这里**只读**：不产生命令、不改变 barrier、
+         * 不参与任何同步决策；影子/legacy 模式下读到的都是同一份声明层。
+         */
+        uint32_t GetTextureUseCount() const { return (uint32_t)texture_uses.GetCount(); }
+        graph::Texture2D *GetTextureUseTexture(uint32_t use_index) const
+        {
+            if(use_index>=(uint32_t)texture_uses.GetCount())
+                return nullptr;
+            const uint32_t idx = texture_uses[use_index].texture_index;
+            if(idx>=(uint32_t)textures.GetCount())
+                return nullptr;
+            return textures[idx].texture;
+        }
+
         FramePassTextureHandle TrackTexture(graph::Texture2D *texture);
         FramePassTextureHandle TrackTexture(graph::Texture2D *texture,
                                             VkImageLayout initial_layout);

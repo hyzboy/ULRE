@@ -20,6 +20,7 @@
 #include<hgl/vk/VKDeviceCreater.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKQueue.h>
+#include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/platform/Window.h>
@@ -286,7 +287,16 @@ namespace
             if(resource_id) DCQ::UnregisterTarget(resource_id);
             // wrapper 必须晚于「在飞提交结束」才会被安全释放：先静默，否则 Close() 的
             // Vk 调用会踩到仍被命令缓冲引用的已释放 wrapper（R2-F 发现）。
-            if(device) device->WaitIdle();
+            // R3-D（§4.6）：统一走 RunRawQueueOp，让这次未经 tracker 的队列级等待出现在
+            // 关闭报告的 untracked_ops 里；DEVICE_LOST 与旧 bool 语义一致地容忍。
+            if(device)
+            {
+                const VkResult idle = hgl::graph::RunRawQueueOp(
+                    device->GetSubmissionTracker(),device->GetGraphicsQueue(),
+                    [this](){ return device->WaitIdleResult(); });
+                if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)
+                    GLogWarning("[TestBufferSnapshotGPU] Teardown WaitIdle result=%d",(int)idle);
+            }
             if(src) delete src;
             if(cmd) delete cmd;
             if(queue) delete queue;

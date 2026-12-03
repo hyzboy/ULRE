@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/vk/UploadLaneProvider.h>
 #include<hgl/vk/VKSwapchain.h>
 #include<hgl/common/RenderOptions.h>
@@ -71,6 +72,60 @@ class SwapchainRenderTarget : public IRenderTarget
     /// 帧内回读钩子（一次性；见 SetInFrameReadbackHook）
     std::function<void()> in_frame_readback_hook;
 
+    /* ── R3-D：交换链帧提交事务（§4.4/§4.6）───────────────────────────────
+     * 与离屏 `RenderTargetData`（R3-C）同一契约、同一实现模式、**同一套审计计数**
+     *（`TxAudit*`，见 VKFrameSubmission.h）。审计必须合并：关闭报告只有设备级的
+     * `rt_refs/rt_discards/rt_live` 三个口径，若两条路径各记各的，「离屏归零」会
+     * 掩盖「交换链仍有未退休引用」这种缺陷（A7 的正反面）。
+     *
+     * 槽位 = WSI 在途帧槽（`sync_slots`，== swapchain image_count）：一帧一个事务，
+     * 覆盖「acquire → begin → record → submit → present → 复用」整条链。
+     * 资源引用 = 本次 acquire 到的那个 image 的 color（`ResourceUsage::Present`）
+     * 与 depth（`ResourceUsage::Write`）——**按 image 取键**而非按槽，因为
+     * `current_slot` 与 `acquired_image` 独立推进（乱序返回），同一 image 可能被
+     * 不同槽先后使用。
+     *
+     * 关键红线：present 的成败/交换链重建**绝不改写**事务的「已提交」事实（A3）。
+     */
+    FrameSubmission *txs           = nullptr;
+    uint32_t         tx_slot_cap   = 0;   ///< 已分配事务对象数（== slot_count）
+    uint32_t         tx_frame_refs = 0;   ///< 本帧 TxOpen 期望/已获取的引用数
+    uint64_t         tx_frame_serial = 0; ///< 本 RT 自己的帧序号（非 submission serial）
+    uint64_t         tx_owner_id   = 0;   ///< 命令归属 id（换链/重建后换代）
+    uint32_t         tx_owner_gen  = 0;   ///< 命令归属代际（提升使旧租约失效）
+    /// 本帧从 `FramePassScheduler` 建议性并入的租约数 / 被拒绝数（仅记账，见 MergeAdvisoryLeases）
+    uint32_t         tx_merged_leases = 0;
+    uint32_t         tx_refused_leases = 0;
+
+    /// 本帧提交的完整结构化结果（`Submit()` 执行期间写入；`SubmitDetailed` 返回它）。
+    /// 语义 = **队列提交**这一事实，与 present 成败无关（A3）。
+    SubmitResult     last_submit_result;
+    /// 最近一次 `vkQueuePresentKHR` 是否成功（与队列提交分开记账）
+    bool             last_present_ok = false;
+
+    /// 惰性建立/重建事务槽（换链后 `slot_count` 变化 ⇒ 先销毁再重建，代际 +1）
+    bool             TxEnsure();
+    /// 槽复用前的收敛（等价 R3-C：已提交⇒同队列证明后退休；未提交⇒请求丢弃）
+    bool             TxConvergeForReuse(uint32_t slot);
+    /// 用「本槽队列的 last-submit fence 已等待」证明依赖完成并退休引用（false ⇒ 须硬阻塞）
+    bool             TxProveSubmitted(uint32_t slot,const char *why);
+    /// 全槽排空后顺手退休所有已提交槽（只动 Submitted，未提交的没有丢弃证据）
+    void             TxRetireSubmittedSlots(const char *why);
+    /// 让「本帧这张 image」上仍持有引用的其它槽先收敛（乱序 acquire 时必然需要）
+    void             TxYieldImageHolders();
+    /// begin-record 之前开事务并 acquire 本帧 color/depth 引用
+    void             TxOpen(uint32_t slot);
+    /// 逐引用过退休门并确认释放（返回是否已全部退休）
+    bool             TxRetireActiveRefs(FrameSubmission &tx,const char *why);
+    /// `vkBeginCommandBuffer` 成功 = 「旧命令已丢弃」的证据
+    void             TxConfirmPendingDiscard(uint32_t slot);
+    /// `EndRender` 结果：成功 ⇒ MarkRecorded；失败 ⇒ 请求丢弃
+    void             TxMarkEnd(bool ended,const char *why);
+    /// 设备静默/全槽排空后收敛全部槽（销毁路径的证据落地点）
+    void             TxRetireAll(const char *proof);
+    void             TxDestroy();
+    CommandOwner TxOwner();
+
     friend class SwapchainModule;
 
     SwapchainRenderTarget(VulkanDevice* dev,
@@ -134,7 +189,57 @@ public:
     Semaphore*          GetMainLane()                        override { return EnsureMainLane(); }
     uint64_t            GetMainLaneValue()             const override { return main_lane_value; }
 
+    /**
+     * R3-D：主帧车道值**预览**（与 `RenderTargetData::PeekLaneSignalValue` 同规则）。
+     * 提交前就消耗值的话，一次被硬阻塞/确定未提交的主帧会留下**永远不会 signal 的等待值**，
+     * 而离屏 prepass 正是通过 `AddFrameLaneWait(GetMainLane(), GetMainLaneValue())` 等它
+     * ⇒ 整帧卡死。故 signal 值先预览，只在 `vkQueueSubmit2` 成功后 Commit（见 Submit）。
+     * 定义在 .cpp（需要 `Semaphore` 完整类型）。
+     */
+    uint64_t            PeekMainLaneSignalValue();
+    void                CommitMainLaneSignalValue(uint64_t value);
+
+    /**
+     * R3-D（§4.6）：把 `FramePassScheduler` 本帧声明的 pass 租约**建议性**并入主事务。
+     *
+     * 为什么是「建议性」而不是硬阻塞（与 owner 决策②区分开）：
+     * - 这些资源（阴影图/HZB/gbuffer 等）已由**各自离屏 RT 的事务**（R3-C）持有权威引用，
+     *   生命周期保护已经成立；交换链事务再记一份只是把「本帧确实读过它们」写进同一份账本，
+     *   便于审计与后续跨队列证据。
+     * - 若把拒绝当成硬阻塞，就会让「主事务引用上限」这种**记账容量**问题直接掐断出帧，
+     *   而真正该硬阻塞的是 `PrepareSubmit` 耗尽（决策②）。两者口径不同。
+     * 因此：容量不足 / 独占冲突 / 状态不符 ⇒ 计数 + 汇总日志，**不**影响出帧。
+     *
+     * @return 新并入的事务引用数（`Already` 复用不计入 refs 审计，但计入返回值为「已覆盖」）
+     */
+    int                 MergeAdvisoryLeases(Texture2D *const *textures,int count);
+    /// 本帧建议性租约：并入数 / 被拒数（供关闭报告与 R3-F 台账消费）
+    uint32_t            GetMergedAdvisoryLeases() const { return tx_merged_leases; }
+    uint32_t            GetRefusedAdvisoryLeases() const { return tx_refused_leases; }
+
     bool                Submit(const SemaphoreSubmit* extra_waits,uint32_t extra_wait_count) override;
+
+    /**
+     * R3-D：结构化提交入口（契约 §4.1）。
+     *
+     * 本实现**不新走一条提交路径**：直接复用 `Submit()`（唯一一次驱动调用的地方），
+     * 返回它在本次调用期间写入的 `last_submit_result`。差别在于 `Submit()` 从 R3-D 起
+     * 用 `DeviceQueue::SubmitDetailed` 取真实分类结果，并在其前后推进帧事务：
+     *  - 事务预留被拒 ⇒ **不调用** `vkQueueSubmit*`，返回 `NotSubmitted`（A1 硬阻塞）；
+     *  - 提交成功 ⇒ `CommitSubmitted`（既成事实，present 成败不再改写，A3）；
+     *  - 确定未提交 ⇒ `CancelReservation`（不当 fatal，本帧可整体作废重试）；
+     *  - `Failed`/`Unknown` ⇒ `MarkSubmitUnknown`（可能已发出 ⇒ 冻结）。
+     * 因此本函数是「同一份证据的另一种返回形态」，不是事后重新组装（§4.2 禁双采样）。
+     */
+    SubmitResult        SubmitDetailed(const SemaphoreSubmit* extra_waits,uint32_t extra_wait_count) override;
+
+    /// 最近一次提交的结构化结果（队列提交事实；present 见 LastPresentOk）
+    const SubmitResult& LastSubmitResult() const { return last_submit_result; }
+    /// 最近一次 present 是否成功（与队列提交分离，A3）
+    bool                LastPresentOk() const override { return last_present_ok; }
+
+    /// 槽 `current_slot` 正在使用的事务（未建立时 nullptr）。只读用途：审计/调试桥。
+    FrameSubmission*    GetTx() { return (txs && current_slot<tx_slot_cap)? &txs[current_slot] : nullptr; }
 
     bool                WaitQueue()                          override;
     bool                WaitFence()                          override;

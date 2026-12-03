@@ -1,6 +1,25 @@
 ﻿#include<hgl/vk/VKFrameSubmission.h>
+#include<hgl/sync/Atomic.h>
 
 namespace hgl::graph{
+
+/* ── R3-D：进程级事务审计计数（见头文件说明）────────────────────────────── */
+static hgl::atom<uint64_t> g_tx_owner_seq{0u};
+static hgl::atom<int64_t>  g_tx_refs{0};
+static hgl::atom<int64_t>  g_tx_discards{0};
+static hgl::atom<int64_t>  g_tx_live{0};
+
+void TxAuditAddRefs(int64_t delta)    { g_tx_refs.fetch_add(delta); }
+void TxAuditAddDiscards(int64_t delta){ g_tx_discards.fetch_add(delta); }
+void TxAuditAddLive(int64_t delta)    { g_tx_live.fetch_add(delta); }
+int64_t TxAuditRefs()                 { return g_tx_refs.load(); }
+int64_t TxAuditDiscards()             { return g_tx_discards.load(); }
+int64_t TxAuditLive()                 { return g_tx_live.load(); }
+
+uint64_t TxAuditNextOwnerId()
+{
+    return g_tx_owner_seq.fetch_add(1u)+1u;   // 从 1 起号，0 表示「无」
+}
 
 namespace{
 

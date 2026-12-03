@@ -96,8 +96,24 @@ public:
     Semaphore *      GetLane()      const { return lane; }
     uint64_t         GetLaneValue() const { return lane_value; }
 
-    /// 提交前取下一个车道信号值（signal 用），并记录为本 RT 最近提交值
-    uint64_t         NextLaneValue() { lane_value = lane ? lane->NextValue() : 0; return lane_value; }
+    /**
+     * R3-D：预览本帧将 signal 的车道值，**不推进**任何状态。
+     *
+     * 为什么不能「提交前先消耗掉一个值」：`WorldRenderRunner` 用 `GetLaneValue()`
+     * 把「最近一次**成功提交**的车道值」挂到主帧等待列表上。若在提交前就
+     * `lane->NextValue()`，一次被硬阻塞/确定性未提交的调用会留下一个**永远不会被
+     * signal 的等待值** ⇒ 主帧提交永久 pending（比崩溃更难查）。
+     * 与 `Semaphore::NextValue()` 等价：返回值 = 当前值 + 1。
+     */
+    uint64_t PeekLaneSignalValue() const { return lane ? (lane->GetValue() + 1) : 0; }
+
+    /// R3-D：仅在 `queue submit` 成功后落地（见 SubmitDetailed）。
+    void CommitLaneSignalValue(const uint64_t value)
+    {
+        if(lane)
+            lane->SetValue(value);
+        lane_value = value;
+    }
 
     /// 提交（等待列表由调用方给出：上传完成、主帧车道等）。
     /// `out_token` 非空时仅在 queue submit 成功后写入有效凭据。

@@ -24,9 +24,9 @@ namespace hgl::ecs
      * 供 trace、剔除历史提交与 R2 状态发布作为事实来源。
      *
      * R3-B：`LastSubmitResult()` 给出同一事实的结构化版本（status/token/reason/identity）。
-     * 当前由适配层从 `Submit()` 的返回值 + RT 已发布的队列状态/token 推导（一次提交、
-     * 一份证据，不做事后重组）；R3-C/R3-D 接线 `IRenderTarget::SubmitDetailed` 后
-     * 直接承载确定性 reason。
+     * R3-D：交换链路径已接线 `IRenderTarget::SubmitDetailed`，因此这里承载的是
+     * `DeviceQueue::SubmitDetailed` 的确定性结果（含 reason），不再由适配层推导；
+     * `WasSuccessful()` = `IsSubmitted() && LastPresentOk()`，与历史 bool 语义一致。
      */
     class SwapchainSubmitSystem : public RenderSystem
     {

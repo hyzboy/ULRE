@@ -5,6 +5,7 @@
 #include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/module/RenderTargetManager.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
 #include<hgl/vk/VKSwapchain.h>
 #include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/vk/VKPhysicalDevice.h>
@@ -346,8 +347,20 @@ void SwapchainModule::OnResize(const VkExtent2D &extent)
     if(target_observer)
         target_observer->OnSwapchainTargetChanged(nullptr);
 
+    /* R3-D（§4.6）：设备级静默统一走 RunRawQueueOp —— 让这次「未经 tracker 的队列级等待」
+     * 出现在关闭报告的 untracked_ops 里（可审计），而不是藏在裸调用中。归因到图形队列
+     * 只是记账口径：vkDeviceWaitIdle 静默的是整个设备。
+     * 换链前必须静默：旧 RT 的事务要在其析构（TxRetireAll）里拿到完成/丢弃证明，
+     * 而命令可能仍在多个队列上在飞。 */
     if(auto *device=GetDevice())
-        device->WaitIdle();
+    {
+        const VkResult idle = RunRawQueueOp(device->GetSubmissionTracker(),
+                                           device->GetGraphicsQueue(),
+                                           [device](){ return device->WaitIdleResult(); });
+        if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)
+            LogWarning("[SwapchainModule] OnResize WaitIdle 未成功 result=%d,旧帧事务可能无法收敛",
+                       (int)idle);
+    }
 
     // 暂存旧 RT 供新 RT 继承声明值，新 RT 接好后再销毁
     SwapchainRenderTarget *old_rt=sc_render_target;

@@ -176,6 +176,11 @@ namespace hgl::ecs
         bool BeginManagedRenderFrame(float deltaTime, bool need_swapchain_acquire = true, const graph::RenderPassOptions *options = nullptr);
         bool EndManagedRenderFrame(float deltaTime);
 
+        /// R3-D（§4.6）：把 `FramePassScheduler` 本帧声明的 texture use 建议性并入交换链
+        /// 帧主事务。仅在事务仍 Recording 时有效；离屏目标不参与（其事务由 R3-C 覆盖）。
+        /// 拒绝只记账，绝不阻塞出帧。
+        void MergeSchedulerAdvisoryLeases();
+
         void RecordPreparedRenderPhaseRange(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime, bool submit_transforms = true, const char *log_prefix = nullptr);
         void RenderDrawOnly(graph::RenderCmdBuffer *cmd, float deltaTime);
         bool ExecuteScheduledGraphicsPass(const char *name,

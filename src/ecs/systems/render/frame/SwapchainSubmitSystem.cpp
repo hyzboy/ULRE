@@ -30,16 +30,16 @@ namespace hgl::ecs
         const graph::SemaphoreSubmit *waits = context->Runner().TakeSubmitWaits(
             wait_count, render_target->IsSwapchain());
 
-        last_submit_ok = render_target->Submit(waits, wait_count);
-        // R3：队列提交真实结果与综合结果分开记账（present 失败不回退"已提交"事实）
-        last_queue_submit = render_target->LastQueueSubmitStatus();
-
-        // R3-B：同一次提交的结构化结果。证据取自本次 Submit 期间 RT 发布的队列状态与
-        // token（提交成功瞬间成对发布），不做 GetQueue()/计数的事后重组。
-        const graph::GpuSubmissionToken &submission = render_target->GetLastQueueSubmission();
-        last_submit_result = graph::SubmitResult::FromLegacy(
-            last_submit_ok, last_queue_submit, submission,
-            submission.queue_instance, "swapchain-submit-adapter");
+        /* R3-D：一次调用同时拿到「综合帧结果」与结构化证据（不再走 FromLegacy 适配层）。
+         * `SubmitDetailed` 内部就是 `Submit()`：交换链实现用
+         * `DeviceQueue::SubmitDetailed` 分类（Submitted / 确定未提交 / 可能已发出），
+         * present 结果单独放在 `LastPresentOk()`（A3）。
+         * 旧的 bool 综合语义 = 队列已提交 且 present 未否定本帧。
+         * 绝不能再补一次 `Submit()` —— 那是重复提交。 */
+        last_submit_result = render_target->SubmitDetailed(waits, wait_count);
+        last_queue_submit  = last_submit_result.status;
+        last_submit_ok     = last_submit_result.IsSubmitted() &&
+                             render_target->LastPresentOk();
 
         if (!last_submit_ok)
         {

@@ -3,6 +3,8 @@
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSwapchain.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/vk/VKSubmissionTracker.h>
 #if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
 #endif
@@ -79,8 +81,652 @@ Semaphore *SwapchainRenderTarget::EnsureMainLane()
     return main_lane;
 }
 
+/* ── R3-D：交换链帧提交事务 ───────────────────────────────────────────────
+ * 与离屏 `RenderTargetData`（R3-C）同一套契约、同构的实现模式、**同一套审计计数**
+ *（`TxAudit*`）。为什么要同构而不是各写一套：交换链与离屏共用同一个关闭报告口径
+ *（`rt_refs/rt_discards/rt_live`），两条路径若各自记账，「离屏归零」就会掩盖
+ * 「交换链仍有未退休引用」。
+ *
+ * 交换链这一侧比离屏多出来的东西只有三件：
+ *  1. 键取自**本次 acquire 到的 image**（`acquired_image`），不是槽号 —— `current_slot`
+ *     与 image 索引独立推进（Vulkan 允许乱序返回），同一张 image 可能被不同槽先后使用；
+ *  2. color 的用途是 `ResourceUsage::Present`（命令以 PRESENT_SRC 收尾、随后
+ *     `vkQueuePresentKHR` 消费），depth 是 `Write`；两者都独占 ⇒ 上一帧没被证明完成
+ *     就拿不到租约，这正是 §4.4/A7 要拦住的情形；
+ *  3. present 的成败、`OUT_OF_DATE`/`SUBOPTIMAL`、槽位前进，**一律不改写事务状态**
+ *     （A3：已提交是既成事实）。
+ */
+
+namespace{
+
+/// 交换链附件的资源身份。Texture 没有代际字段（重建纹理得到新的 unique_id_），
+/// 因此 generation 恒为 0 —— 与离屏 `MakeAttachmentKey` 同一口径。
+ResourceKey MakeSwapchainAttachmentKey(Texture2D *tex)
+{
+    ResourceKey key;
+    key.owner_id   = tex ? tex->GetUniqueID() : 0u;
+    key.generation = 0u;
+    return key;
+}
+
+}//namespace
+
+uint64_t SwapchainRenderTarget::PeekMainLaneSignalValue()
+{
+    return main_lane ? (main_lane->GetValue()+1) : 0u;
+}
+
+void SwapchainRenderTarget::CommitMainLaneSignalValue(const uint64_t value)
+{
+    if(main_lane)
+        main_lane->SetValue(value);
+    main_lane_value = value;
+}
+
+CommandOwner SwapchainRenderTarget::TxOwner()
+{
+    if(tx_owner_id==0u)
+        tx_owner_id = TxAuditNextOwnerId();   // 从 1 起号，0 表示「无」
+
+    CommandOwner owner;
+    owner.id         = tx_owner_id;
+    owner.generation = tx_owner_gen;
+    return owner;
+}
+
+bool SwapchainRenderTarget::TxEnsure()
+{
+    if(txs && tx_slot_cap==slot_count)
+        return(true);
+
+    TxDestroy();
+
+    if(slot_count==0)
+        return(false);
+
+    txs = new FrameSubmission[slot_count];
+    tx_slot_cap = slot_count;
+    TxAuditAddLive((int64_t)slot_count);
+
+    if(tx_owner_id==0u)
+        tx_owner_id = TxAuditNextOwnerId();
+
+    // 重建数组即换代：上一代的 CommandOwner 不再能确认丢弃（防 ABA）
+    ++tx_owner_gen;
+    return(true);
+}
+
+bool SwapchainRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
+{
+    for(int i=0;i<(int)kFrameSubmissionMaxRefs;i++)
+    {
+        const FrameSubmission::ResourceRef *ref = tx.PeekSlot(i);
+        if(!ref||!ref->active)
+            continue;
+
+        const ResourceKey key = ref->key;
+
+        const FrameDiag bd = tx.BeginRetire(key);
+        if(!bd.Ok())
+        {
+            LogError("[WSI] TxRetireActiveRefs BeginRetire 失败 owner=%llu gen=%u "
+                     "status=%s reason=%s (%s)",
+                     (unsigned long long)key.owner_id,key.generation,
+                     FrameSubmitStatusName(bd.status),bd.reason,why);
+            return(false);
+        }
+
+        ResourceLease lease;
+        lease.slot  = (uint32_t)i+1u;
+        lease.epoch = ref->epoch;
+
+        const RetireGateResult gate = tx.QueryRetireGate(lease);
+        if(!gate.IsReady())
+        {
+            LogError("[WSI] TxRetireActiveRefs 退休门未就绪 owner=%llu gen=%u "
+                     "gate=%s reason=%s pending_deps=%u bound=%u first_serial=%llu (%s)",
+                     (unsigned long long)key.owner_id,key.generation,
+                     RetireGateStatusName(gate.status),gate.reason,gate.pending_deps,gate.bound_count,
+                     (unsigned long long)gate.first_pending_serial,why);
+            return(false);
+        }
+
+        const FrameDiag cd = tx.ConfirmPayloadReleased(key);
+        if(!cd.Ok())
+        {
+            LogError("[WSI] TxRetireActiveRefs ConfirmPayloadReleased 失败 owner=%llu "
+                     "status=%s reason=%s (%s)",
+                     (unsigned long long)key.owner_id,FrameSubmitStatusName(cd.status),cd.reason,why);
+            return(false);
+        }
+
+        TxAuditAddRefs(-1);
+    }
+
+    return(tx.GetActiveRefCount()==0u);
+}
+
+bool SwapchainRenderTarget::TxProveSubmitted(uint32_t slot,const char *why)
+{
+    if(!txs||slot>=tx_slot_cap)
+        return(false);
+
+    FrameSubmission &tx = txs[slot];
+
+    /* 完成证明：调用方刚等过 `sync_slots[slot].queue` 的 last-submit fence。
+     * 每个交换链槽绑定**自己的**队列（SwapchainModule 按槽建队列），该队列的提交序号
+     * 单调递增且串行执行 ⇒ 比最近一次更早的依赖同样已完成（离屏 R3-C 同一论证）。
+     * 跨队列依赖在这里判不出来（我们没有等那条队列）⇒ 交由调用方硬阻塞。 */
+    const DeviceQueue *queue = sync_slots[slot].queue;
+    const uint64_t      qid  = queue ? queue->GetInstanceId() : 0u;
+
+    if(qid==0u)
+    {
+        LogError("[WSI] 槽缺少队列,无法证明完成 slot=%u (%s)",slot,why);
+        return(false);
+    }
+
+    hgl::ValueArray<DependencySnapshot> deps;
+    const int dep_count = tx.CollectDependencies(deps);
+
+    for(int i=0;i<dep_count;i++)
+    {
+        if(deps[i].queue_instance!=qid)
+        {
+            LogError("[WSI] 存在外来队列依赖 slot=%u dep_queue=%llu 本槽队列=%llu serial=%llu ⇒ 无法证明 (%s)",
+                     slot,(unsigned long long)deps[i].queue_instance,(unsigned long long)qid,
+                     (unsigned long long)deps[i].token.submit_serial,why);
+            return(false);
+        }
+
+        const FrameDiag rd = tx.ReportCompletion(qid,deps[i].token.submit_serial,
+                                                 DependencyCompletion::Complete);
+        if(!rd.Ok())
+        {
+            LogError("[WSI] ReportCompletion 被拒 slot=%u serial=%llu status=%s reason=%s",
+                     slot,(unsigned long long)deps[i].token.submit_serial,
+                     FrameSubmitStatusName(rd.status),rd.reason);
+            return(false);
+        }
+    }
+
+    return TxRetireActiveRefs(tx,why);
+}
+
+bool SwapchainRenderTarget::TxConvergeForReuse(uint32_t slot)
+{
+    if(!txs||slot>=tx_slot_cap)
+        return(false);
+
+    FrameSubmission &tx = txs[slot];
+    const FrameSubmissionState st = tx.GetState();
+
+    if(st==FrameSubmissionState::Invalid)
+        return(true);            // 该槽尚未使用过（首帧）
+
+    if(st==FrameSubmissionState::Retired||st==FrameSubmissionState::DiscardConfirmed)
+        return(true);            // 已收敛，可直接重开
+
+    if(tx.IsFrozen())
+    {
+        // 冻结只能来自 Unknown/DeviceLost/未收敛关闭：引用永不退休 ⇒ 本槽必须硬阻塞，
+        // 否则会在 GPU 仍可能触碰的 image 上重录（恢复路径 = 重建交换链）。
+        AnsiString line;
+        tx.AppendReportLine(line);
+        LogError("[WSI] BeginRender 事务冻结⇒硬阻塞该槽 slot=%u state=%s reason=%s | %s",
+                 slot,FrameSubmissionStateName(st),tx.GetLastDiag().reason,line.c_str());
+        return(false);
+    }
+
+    if(st==FrameSubmissionState::Quarantined)
+    {
+        AnsiString line;
+        tx.AppendReportLine(line);
+        LogError("[WSI] BeginRender 事务已隔离⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
+        return(false);
+    }
+
+    if(st==FrameSubmissionState::Submitted)
+    {
+        // NextFrame() 第 1 步刚等过本槽队列的 fence（跨槽持有者在其第 3 步等过）⇒ 证明成立
+        if(!TxProveSubmitted(slot,"slot-reuse"))
+        {
+            AnsiString line;
+            tx.AppendReportLine(line);
+            LogError("[WSI] BeginRender 引用未能退休⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
+            return(false);
+        }
+
+        return(true);
+    }
+
+    // Open / Recording / Recorded / SubmitPrepared / DiscardPending：命令确定未提交
+    // ⇒ 走丢弃协议（§4.6）。确认延到「本槽 vkBeginCommandBuffer 成功」之后。
+    if(st==FrameSubmissionState::DiscardPending)
+        return(true);            // 已请求，等重置证据
+
+    const FrameDiag dd = tx.RequestDiscard("slot-reuse-unsubmitted");
+    if(!dd.Ok())
+    {
+        LogError("[WSI] BeginRender RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+                 slot,FrameSubmissionStateName(st),FrameSubmitStatusName(dd.status),dd.reason);
+        return(false);
+    }
+
+    if(dd.status==FrameSubmitStatus::Ok)
+        TxAuditAddDiscards(1);              // Already（已在排队）不重复计数
+    return(true);
+}
+
+void SwapchainRenderTarget::TxConfirmPendingDiscard(uint32_t slot)
+{
+    if(!txs||slot>=tx_slot_cap)
+        return;
+
+    FrameSubmission &tx = txs[slot];
+    if(tx.GetState()!=FrameSubmissionState::DiscardPending)
+        return;
+
+    // 依据：vkBeginCommandBuffer 成功 ⇒ 该命令缓冲此前的录制内容已被重置且从未提交
+    //（RenderCmdBuffer::Begin 只在 vkBeginCommandBuffer 成功时置 cmd_begin）。
+    const FrameDiag cd = tx.ConfirmDiscard(TxOwner(),"cmdbuf-reset");
+    if(!cd.Ok())
+    {
+        LogError("[WSI] TxConfirmPendingDiscard 失败 slot=%u status=%s reason=%s",
+                 slot,FrameSubmitStatusName(cd.status),cd.reason);
+        return;
+    }
+
+    if(cd.status==FrameSubmitStatus::Ok)
+        TxAuditAddDiscards(-1);
+    if(cd.identity>0u)
+        TxAuditAddRefs(-(int64_t)cd.identity);   // diag.identity = 本次释放的引用数
+}
+
+void SwapchainRenderTarget::TxOpen(uint32_t slot)
+{
+    if(!txs||slot>=tx_slot_cap||!swapchain||!swapchain->sc_image||
+       acquired_image>=swapchain->image_count)
+        return;
+
+    FrameSubmission &tx      = txs[slot];
+    const CommandOwner owner = TxOwner();
+    const SwapchainImage &img= swapchain->sc_image[acquired_image];
+
+    ++tx_frame_serial;
+
+    // world_id 暂用 0：交换链与 world 的归属在 R3-E 的故障注入/审计里再补，
+    // 事务本身不依赖它做任何判定（与离屏 R3-C 同一处理）。
+    tx_frame_refs = 0u;
+    if(!tx.Open(tx_frame_serial,0u,kFrameSubmissionDefaultMaxRefs,"swapchain-rt"))
+    {
+        LogError("[WSI] TxOpen 失败 slot=%u state=%s frame=%llu",
+                 slot,FrameSubmissionStateName(tx.GetState()),(unsigned long long)tx_frame_serial);
+        return;
+    }
+
+    tx.MarkRecording();
+
+    /* color=Present、depth=Write：两者都是独占用途。
+     * 「本帧本应持有几个附件」必须先记下来：Submit 只能对**本来就没有附件**的空事务
+     * 放行（无预留提交）。若附件存在却引用未取得，active==0 只是失败的结果，
+     * 绝不能被当成空帧放过 ⇒ 必须硬阻塞。 */
+    const uint32_t expect = (img.color?1u:0u) + (img.depth?1u:0u);
+    uint32_t       acquired = 0u;
+
+    tx_frame_refs = expect;
+
+    if(img.color)
+    {
+        ResourceLease lease;
+        const FrameDiag ad = tx.AcquireResource(MakeSwapchainAttachmentKey(img.color),owner,
+                                                ResourceUsage::Present,lease);
+        if(ad.Ok())
+        {
+            ++acquired;
+            if(ad.status==FrameSubmitStatus::Ok)
+                TxAuditAddRefs(1);          // Already（同键复用）不新增引用
+        }
+        else
+        {
+            LogWarning("[WSI] TxOpen 颜色附件引用被拒 slot=%u image=%u tex=%llu status=%s reason=%s",
+                       slot,acquired_image,(unsigned long long)img.color->GetUniqueID(),
+                       FrameSubmitStatusName(ad.status),ad.reason);
+        }
+    }
+
+    if(img.depth)
+    {
+        ResourceLease lease;
+        const FrameDiag ad = tx.AcquireResource(MakeSwapchainAttachmentKey(img.depth),owner,
+                                                ResourceUsage::Write,lease);
+        if(ad.Ok())
+        {
+            ++acquired;
+            if(ad.status==FrameSubmitStatus::Ok)
+                TxAuditAddRefs(1);
+        }
+        else
+        {
+            LogWarning("[WSI] TxOpen 深度附件引用被拒 slot=%u image=%u tex=%llu status=%s reason=%s",
+                       slot,acquired_image,(unsigned long long)img.depth->GetUniqueID(),
+                       FrameSubmitStatusName(ad.status),ad.reason);
+        }
+    }
+
+    if(acquired==0u && expect>0u)
+    {
+        // 有附件却一个引用都没拿到 ⇒ 后面的 PrepareSubmit 必然被拒（no-active-refs），
+        // 这里先给出可读原因，真正的硬阻塞发生在 Submit。
+        LogError("[WSI] TxOpen 附件引用全部未取得 slot=%u expect=%u image=%u frame=%llu ⇒ 本帧将被阻塞",
+                 slot,expect,acquired_image,(unsigned long long)tx_frame_serial);
+    }
+}
+
+int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int count)
+{
+    tx_merged_leases = 0u;
+    tx_refused_leases= 0u;
+
+    if(!textures||count<=0||!txs||current_slot>=tx_slot_cap)
+        return 0;
+
+    FrameSubmission &tx = txs[current_slot];
+
+    // 只在「事务还接受新引用」的状态下合并；已 Recorded/Submitted 的帧不再改动画像，
+    // 未 Open 的帧（空槽）没有可归属的帧序号 ⇒ 静默跳过，不算异常。
+    const FrameSubmissionState st = tx.GetState();
+    if(st!=FrameSubmissionState::Open && st!=FrameSubmissionState::Recording)
+        return 0;
+
+    const CommandOwner owner = TxOwner();
+    int merged = 0;
+    int refused = 0;
+    int refused_capacity = 0;   // Blocked：容量/状态所致（异常）；Rejected：先取者独占（正常）
+
+    for(int i=0;i<count;++i)
+    {
+        Texture2D *t = textures[i];
+        if(!t)
+            continue;
+
+        ResourceLease lease;
+        const FrameDiag d = tx.AcquireResource(MakeSwapchainAttachmentKey(t),owner,
+                                              ResourceUsage::Read,lease);
+        if(!d.Ok())
+        {
+            ++refused;
+            if(d.status==FrameSubmitStatus::Blocked)
+                ++refused_capacity;
+            continue;
+        }
+
+        if(d.status==FrameSubmitStatus::Ok)
+            TxAuditAddRefs(1);   // 新引用才进审计（Already 是同键复用）
+
+        ++merged;
+    }
+
+    tx_merged_leases  = (uint32_t)merged;
+    tx_refused_leases = (uint32_t)refused;
+
+    if(refused>0)
+    {
+        // 建议性：只汇总一条，绝不逐条刷屏，也绝不阻塞出帧。
+        // 拒绝原因分两类：Rejected=先取者已独占（交换链自身的 Present/Write 引用，属正常）；
+        // Blocked=容量或状态上限（异常信号，须与 R3-E 的注入用例一起看）。
+        LogInfo("[WSI] 建议性租约并入 slot=%u merged=%d refused=%d"
+                "（独占已持有=%d 容量/状态受限=%d；权威保护在各自离屏 RT 事务，见 §4.6）",
+                current_slot,merged,refused,refused-refused_capacity,refused_capacity);
+    }
+
+    return merged;
+}
+
+void SwapchainRenderTarget::TxMarkEnd(bool ended,const char *why)
+{
+    if(!txs||current_slot>=tx_slot_cap)
+        return;
+
+    FrameSubmission &tx = txs[current_slot];
+
+    if(ended)
+    {
+        const FrameDiag md = tx.MarkRecorded(TxOwner());
+        if(!md.Ok())
+        {
+            LogError("[WSI] TxMarkEnd MarkRecorded 失败 slot=%u state=%s status=%s reason=%s",
+                     current_slot,FrameSubmissionStateName(tx.GetState()),
+                     FrameSubmitStatusName(md.status),md.reason);
+        }
+        return;
+    }
+
+    // vkEndCommandBuffer 失败：命令缓冲状态不可信，也不能当作「已录制」。请求丢弃，
+    // 确认延到下一次 vkBeginCommandBuffer 成功（或析构）。
+    const FrameDiag dd = tx.RequestDiscard(why?why:"end-failed");
+    if(dd.status==FrameSubmitStatus::Ok)
+        TxAuditAddDiscards(1);
+    else if(dd.status!=FrameSubmitStatus::Already)
+    {
+        LogError("[WSI] TxMarkEnd RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+                 current_slot,FrameSubmissionStateName(tx.GetState()),
+                 FrameSubmitStatusName(dd.status),dd.reason);
+    }
+}
+
+void SwapchainRenderTarget::TxRetireSubmittedSlots(const char *why)
+{
+    if(!txs)
+        return;
+
+    for(uint32_t slot=0;slot<tx_slot_cap;slot++)
+    {
+        if(txs[slot].GetState()!=FrameSubmissionState::Submitted)
+            continue;
+
+        if(!TxProveSubmitted(slot,why))
+        {
+            AnsiString line;
+            txs[slot].AppendReportLine(line);
+            LogWarning("[WSI] 排空后仍未退休 slot=%u（下次复用该槽时重试）| %s",slot,line.c_str());
+        }
+    }
+}
+
+void SwapchainRenderTarget::TxYieldImageHolders()
+{
+    if(!txs||!swapchain||!swapchain->sc_image||acquired_image>=swapchain->image_count)
+        return;
+
+    const SwapchainImage &img = swapchain->sc_image[acquired_image];
+    const ResourceKey color_key = MakeSwapchainAttachmentKey(img.color);
+    const ResourceKey depth_key = MakeSwapchainAttachmentKey(img.depth);
+
+    if(color_key.owner_id==0u && depth_key.owner_id==0u)
+        return;
+
+    /* 独占租约的持有者可能不是本槽：image 索引与我们的槽号各自推进，上一帧可能把这张
+     * image 记在别的槽的事务里。不先收敛它，本帧 TxOpen 必然被 `exclusive-usage-held`
+     * 拒绝 ⇒ 每帧硬阻塞（只在对齐的 FIFO 链上看不出来）。
+     * 依据仍然成立：NextFrame 第 3 步已经等过该 image 上一个持有者队列的 fence。 */
+    for(uint32_t slot=0;slot<tx_slot_cap;slot++)
+    {
+        if(slot==current_slot)
+            continue;                        // 本槽由 TxConvergeForReuse 处理
+
+        FrameSubmission &tx = txs[slot];
+        if(tx.GetState()!=FrameSubmissionState::Submitted)
+            continue;
+
+        bool holds = false;
+        for(int i=0;i<(int)kFrameSubmissionMaxRefs;i++)
+        {
+            const FrameSubmission::ResourceRef *ref = tx.PeekSlot(i);
+            if(!ref||!ref->active)
+                continue;
+
+            if((color_key.owner_id!=0u&&ref->key.owner_id==color_key.owner_id)||
+               (depth_key.owner_id!=0u&&ref->key.owner_id==depth_key.owner_id))
+            {
+                holds = true;
+                break;
+            }
+        }
+
+        if(!holds)
+            continue;
+
+        if(!TxProveSubmitted(slot,"image-reacquire"))
+            LogWarning("[WSI] 该 image 的原持有槽未能退休 slot=%u 本槽=%u ⇒ 本帧将被独占阻塞",
+                       slot,current_slot);
+    }
+}
+
+void SwapchainRenderTarget::TxRetireAll(const char *proof)
+{
+    if(!txs)
+        return;
+
+    const char *why = proof ? proof : "device-idle";
+
+    for(uint32_t slot=0;slot<tx_slot_cap;slot++)
+    {
+        FrameSubmission &tx = txs[slot];
+        const FrameSubmissionState st = tx.GetState();
+
+        if(st==FrameSubmissionState::Invalid||st==FrameSubmissionState::Retired||
+           st==FrameSubmissionState::DiscardConfirmed)
+            continue;
+
+        if(tx.IsFrozen()||st==FrameSubmissionState::Quarantined)
+        {
+            AnsiString line;
+            tx.AppendReportLine(line);
+            LogError("[WSI] 析构 事务无法收敛（冻结/隔离）slot=%u state=%s | %s",
+                     slot,FrameSubmissionStateName(st),line.c_str());
+            continue;
+        }
+
+        if(st==FrameSubmissionState::Submitted)
+        {
+            // 设备已静默 ⇒ 各队列的提交都已完成；但外来依赖的 serial 归属仍按同一
+            // 队列口径写，证明不了就保留事实（不凭空销账）。
+            const DeviceQueue *queue = sync_slots[slot].queue;
+            const uint64_t      qid  = queue ? queue->GetInstanceId() : 0u;
+            bool                proven = true;
+
+            hgl::ValueArray<DependencySnapshot> deps;
+            const int dep_count = tx.CollectDependencies(deps);
+
+            for(int i=0;proven && i<dep_count;i++)
+            {
+                if(deps[i].queue_instance!=qid)
+                {
+                    LogError("[WSI] 析构 存在外来队列依赖 slot=%u dep_queue=%llu (%s)",
+                             slot,(unsigned long long)deps[i].queue_instance,why);
+                    proven = false;
+                    break;
+                }
+
+                proven = tx.ReportCompletion(qid,deps[i].token.submit_serial,
+                                             DependencyCompletion::Complete).Ok();
+            }
+
+            if(proven)
+                proven = TxRetireActiveRefs(tx,why);
+
+            if(!proven)
+            {
+                AnsiString line;
+                tx.AppendReportLine(line);
+                LogError("[WSI] 析构 引用未退休 slot=%u | %s",slot,line.c_str());
+            }
+            continue;
+        }
+
+        // 未提交：设备已静默 ⇒ 命令缓冲不可能再被提交；随交换链销毁即「命令已丢弃」的证据
+        const FrameDiag dd = tx.RequestDiscard("rt-destroy-unsubmitted");
+        if(!dd.Ok())
+        {
+            LogError("[WSI] 析构 RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+                     slot,FrameSubmissionStateName(tx.GetState()),
+                     FrameSubmitStatusName(dd.status),dd.reason);
+            continue;
+        }
+
+        const FrameDiag cd = tx.ConfirmDiscard(TxOwner(),"rt-destroy");
+        if(!cd.Ok())
+        {
+            LogError("[WSI] 析构 ConfirmDiscard 失败 slot=%u status=%s reason=%s",
+                     slot,FrameSubmitStatusName(cd.status),cd.reason);
+            continue;
+        }
+
+        if(cd.status==FrameSubmitStatus::Ok)
+            TxAuditAddDiscards(-1);
+        if(cd.identity>0u)
+            TxAuditAddRefs(-(int64_t)cd.identity);
+    }
+}
+
+void SwapchainRenderTarget::TxDestroy()
+{
+    if(!txs)
+        return;
+
+    int64_t residual = 0;
+
+    for(uint32_t slot=0;slot<tx_slot_cap;slot++)
+    {
+        FrameSubmission &tx = txs[slot];
+
+        residual += (int64_t)tx.GetActiveRefCount();
+
+        if(tx.GetState()==FrameSubmissionState::DiscardPending)
+            TxAuditAddDiscards(-1);
+
+        tx.Close();   // 仍有活跃引用时按契约隔离 + 警告（不隐式释放）
+    }
+
+    if(residual>0)
+    {
+        // 未收敛就销毁：引用计数必须扣平，否则审计数永远挂着不属于任何事务的份额。
+        // 事实本身已经由上面 Close() 的警告暴露。
+        TxAuditAddRefs(-residual);
+    }
+
+    delete[] txs;
+    txs = nullptr;
+    TxAuditAddLive(-(int64_t)tx_slot_cap);
+    tx_slot_cap = 0;
+}
+
 SwapchainRenderTarget::~SwapchainRenderTarget()
 {
+    /* R3-D：换链/关停前先收敛本 RT 的帧事务（§4.4/§4.6，A7）。
+     * 顺序要求：先让设备静默 —— 走 `RunRawQueueOp`，这次「未经 tracker 的等待」会作为
+     * untracked op 出现在关闭报告里（可审计，不是隐藏）—— 已提交槽的依赖才**可判定完成**；
+     * 未提交槽的命令缓冲随交换链一起销毁 ⇒ 丢弃可确认。两条路径都收敛后引用计数才能归零，
+     * 否则审计会永远挂着不属于任何事务的份额。必须在队列/swapchain 销毁之前做。 */
+    if(txs)
+    {
+        VulkanDevice *device = GetDevice();
+        if(device)
+        {
+            SubmissionTracker *tracker = device->GetSubmissionTracker();
+            const VkResult idle = RunRawQueueOp(tracker,device->GetGraphicsQueue(),
+                                                [device](){ return device->WaitIdleResult(); });
+            if(idle!=VK_SUCCESS)
+                LogError("[WSI] 析构 WaitIdle 未成功 result=%d，交换链事务无法全部收敛",(int)idle);
+        }
+        else
+            LogError("[WSI] 析构时无设备，交换链事务只能隔离销毁");
+
+        TxRetireAll("rt-destroy");
+    }
+    TxDestroy();
+
 #if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_target)
         DebugCaptureQueue::UnregisterTarget(debug_capture_target);
@@ -239,8 +885,33 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     // 走到 vkQueueSubmit 后按真实结果改写。bool 返回值语义不变（综合结果）。
     BeginQueueSubmit();
 
+    /* R3-D：本帧的结构化证据与 present 结果都写在这里，供 SwapchainSubmitSystem /
+     * SyncTrace / 回读路径直接读取，不再由 `FromLegacy` 事后拼装（那是"猜测"而非证据）。
+     * 队列在入口处就解析：三个「确定未提交」的早退出口也要给出可归因的 identity。 */
+    DeviceQueue *const q = (sync_slots && current_slot<slot_count) ? sync_slots[current_slot].queue : nullptr;
+    const uint64_t     qid = q ? q->GetInstanceId() : 0u;
+
+    last_submit_result = SubmitResult::NotSubmitted(qid,"not-attempted");
+    last_present_ok    = false;
+
+    // 统一的「确定未提交」收尾：记账清零 + 审计槽失败 + 帧失败回调
+    auto fail_not_submitted = [&](const char *why)
+    {
+        ClearQueueSubmission(SyncSubmitStatus::NotSubmitted);
+        last_submit_result = SubmitResult::NotSubmitted(qid,why);
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        if(debug_capture_target)
+            DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
+#endif
+        if(frame_submission_failed)
+            frame_submission_failed(this,debug_capture_frame);
+    };
+
     if(fatal_sync_error)
+    {
+        last_submit_result = SubmitResult::NotSubmitted(qid,"wsi-fatal-sync-error");
         return false;
+    }
 
     if(!acquire_window_open||!swapchain||!sync_slots||current_slot>=slot_count
        ||acquired_image>=swapchain->image_count)
@@ -248,24 +919,14 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         LogError("[WSI] Submit rejected without a valid acquired image slot=%u image=%u slot_count=%u image_count=%u acquired=%d",
                  current_slot,acquired_image,slot_count,swapchain?swapchain->image_count:0,
                  acquire_window_open?1:0);
-#if ULRE_ENABLE_DEBUG_BRIDGE
-        if(debug_capture_target)
-            DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
-#endif
-        if(frame_submission_failed)
-            frame_submission_failed(this,debug_capture_frame);
+        fail_not_submitted("wsi-invalid-acquired-image");
         return false;
     }
     if(extra_wait_count>0&&!extra_waits)
     {
         LogError("[WSI] Submit rejected null extra-wait list count=%u slot=%u image=%u",
                  extra_wait_count,current_slot,acquired_image);
-#if ULRE_ENABLE_DEBUG_BRIDGE
-        if(debug_capture_target)
-            DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
-#endif
-        if(frame_submission_failed)
-            frame_submission_failed(this,debug_capture_frame);
+        fail_not_submitted("wsi-null-extra-waits");
         return false;
     }
 
@@ -295,6 +956,48 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         if (extra_waits[i].semaphore)
             waits[wait_count++] = extra_waits[i];
 
+    /* ── R3-D：先预留，再提交（owner 决策 2：容量/预留耗尽 ⇒ 硬阻塞）────────────
+     * `PrepareSubmit` 被拒时**绝不**调用 vkQueueSubmit*：宁可丢一帧，也不放一条
+     * 引用尚未退休的提交出去（那正是 §4.4/A7 要拦住的「上一帧还在写这张 image」）。
+     * 唯一放行的空事务 = 本来就没有附件（`tx_frame_refs==0`）：那种帧没有任何可追踪
+     * 资源，退休门不存在提前复用的风险（与离屏 R3-C 同一口径）。
+     *
+     * 硬阻塞时同时置 `resize_required`：拒绝 present 会让这张 image 永不归还交换链，
+     * 后续 acquire 会饿死整条 WSI 链 ⇒ 重建交换链是自愈路径。这是本步骤**有意新增**的
+     * 行为（原先只 return false），理由记录在 handoff 的 R3-D 步骤记录里。 */
+    FrameSubmission *tx = (txs && current_slot<tx_slot_cap) ? &txs[current_slot] : nullptr;
+    SubmitReservation reservation;
+    bool              reserved = false;
+
+    if(tx)
+    {
+        const FrameDiag pd = tx->PrepareSubmit(reservation);
+        if(pd.Ok())
+        {
+            reserved = true;
+        }
+        else if(pd.status==FrameSubmitStatus::Rejected && tx->GetActiveRefCount()==0u &&
+                tx_frame_refs==0u)
+        {
+            reservation.Clear();
+            LogVerbose("[WSI] Submit 无附件引用,不预留照常提交 slot=%u reason=%s",
+                       current_slot,pd.reason);
+        }
+        else
+        {
+            AnsiString line;
+            tx->AppendReportLine(line);
+            LogError("[WSI] Submit 事务预留被拒⇒硬阻塞不提交 slot=%u image=%u state=%s "
+                     "status=%s reason=%s active=%u | %s",
+                     current_slot,acquired_image,FrameSubmissionStateName(tx->GetState()),
+                     FrameSubmitStatusName(pd.status),pd.reason,tx->GetActiveRefCount(),line.c_str());
+            fail_not_submitted(pd.reason);
+            acquire_window_open = false;
+            resize_required     = true;
+            return false;
+        }
+    }
+
     SemaphoreSubmit extra_signal = SemaphoreSubmit::Signal(slot.render_finished);
     SemaphoreSubmit signals[2];
     uint32_t signal_count = 0;
@@ -302,24 +1005,34 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     signals[signal_count++] = extra_signal;
 
     // 主帧车道（A1）：signal 一个递增值，供下一次离屏 prepass await
-    if (Semaphore *lane = EnsureMainLane())
+    // R3-D：只**预览**信号值 —— 硬阻塞或未提交时绝不消耗，否则会留下永不 signal 的
+    // 值，下一次 prepass await 它即挂死（见 VKRenderTargetData.h 的同名注释）。
+    Semaphore *const main_lane_item = EnsureMainLane();
+    uint64_t         main_signal_value = 0u;
+
+    if(main_lane_item)
     {
-        main_lane_value = lane->NextValue();
-        signals[signal_count++] = SemaphoreSubmit::Signal(lane, main_lane_value);
+        main_signal_value = PeekMainLaneSignalValue();
+        signals[signal_count++] = SemaphoreSubmit::Signal(main_lane_item,main_signal_value);
     }
 
     // Submit: wait image_available + upload lane + 调用方额外等待（本帧各离屏 RT 车道）；signal render_finished + 主帧车道
-    GpuSubmissionToken submission_token;
-    if(!slot.queue||!slot.image_available||!slot.render_finished||!image||!image->cmd_buf
-       ||!slot.queue->Submit(image->cmd_buf, waits, wait_count, signals, signal_count,
-                             &submission_token))
+    if(!slot.queue||!slot.image_available||!slot.render_finished||!image||!image->cmd_buf)
     {
-        ClearQueueSubmission(SyncSubmitStatus::Failed);
-        fatal_sync_error=true;
-        LogError("SwapchainRenderTarget: queue submit failed (slot=%u image=%u)",
-                 current_slot, acquired_image);
+        // 前置条件缺失：没有任何 vkQueueSubmit* 被调用 ⇒ 确定性「未提交」，预留可取消。
+        // 仍置 fatal_sync_error（与既有行为一致）：这是 RT/交换链生命周期被破坏，不重试。
+        if(tx && reserved)
+            tx->CancelReservation(reservation,"wsi-missing-sync-objects");
+
+        ClearQueueSubmission(SyncSubmitStatus::NotSubmitted);
+        last_submit_result = SubmitResult::NotSubmitted(qid,"wsi-missing-sync-objects");
+        fatal_sync_error    = true;
         acquire_window_open = false;
-        // P2：提交失败 ⇒ 快照成员显式失败并立即释放 staging（命令从未执行）。
+
+        LogError("[WSI] Submit 同步对象缺失⇒硬阻塞 slot=%u image=%u queue=%p image_avail=%p render_fin=%p cmd=%p",
+                 current_slot,acquired_image,(void*)slot.queue,(void*)(VkSemaphore)slot.image_available,
+                 (void*)(VkSemaphore)slot.render_finished,
+                 image?(void*)*image->cmd_buf:nullptr);
 #if ULRE_ENABLE_DEBUG_BRIDGE
         DebugSnapshotGPU::OnSubmit(image?image->cmd_buf:nullptr,slot.queue,false);
         if(debug_capture_target)
@@ -330,9 +1043,82 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         return false;
     }
 
+    /* 走 SubmitDetailed 取真实分类结果（Submitted / 确定未提交 / 可能已发出），
+     * bool 出口无法区分这三者，而事务的处置完全不同（取消预留 vs 冻结）。 */
+    const SubmitResult res = slot.queue->SubmitDetailed(image->cmd_buf,waits,wait_count,
+                                                        signals,signal_count);
+    last_submit_result = res;
+
+    if(!res.IsSubmitted())
+    {
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        // 提交失败 ⇒ 快照成员显式失败并立即释放 staging（命令未被本调用确认执行）。
+        DebugSnapshotGPU::OnSubmit(image->cmd_buf,slot.queue,false);
+#endif
+
+        if(res.IsDeterministicNotSubmitted())
+        {
+            /* 确定性证据：驱动调用没有发生（如 fence 槽回收失败）⇒ 取消预留、事务留在
+             * Recorded 等丢弃/重试，本帧可以安全重来 ⇒ **不**置 fatal_sync_error。
+             * 这是相对旧行为（一律 fatal）的有意改变：旧代码把可重试的未提交当成设备级
+             * 故障，会白白毁掉整条链。image 仍归本帧持有者，故关闭 acquire 窗口并请求重建。 */
+            if(tx && reserved)
+                tx->CancelReservation(reservation,res.reason);
+
+            ClearQueueSubmission(SyncSubmitStatus::NotSubmitted);
+            acquire_window_open = false;
+            resize_required     = true;
+
+            LogError("[WSI] Submit 确定未提交⇒本帧作废 slot=%u image=%u reason=%s",
+                     current_slot,acquired_image,res.reason);
+#if ULRE_ENABLE_DEBUG_BRIDGE
+            if(debug_capture_target)
+                DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
+#endif
+            if(frame_submission_failed)
+                frame_submission_failed(this,debug_capture_frame);
+            return false;
+        }
+
+        // Failed / Unknown：无法证明驱动未执行 ⇒ 冻结事务（绝不当作未提交，A6/A7）。
+        if(tx)
+        {
+            tx->MarkSubmitUnknown(res.reason);
+            if(reserved)
+                reservation.Clear();
+        }
+
+        ClearQueueSubmission(res.status);
+        fatal_sync_error    = true;
+        acquire_window_open = false;
+
+        LogError("SwapchainRenderTarget: queue submit failed (slot=%u image=%u status=%s reason=%s)",
+                 current_slot,acquired_image,SubmitStatusName(res.status),res.reason);
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        if(debug_capture_target)
+            DebugCaptureQueue::FailQueued(debug_capture_target,"submission_failed");
+#endif
+        if(frame_submission_failed)
+            frame_submission_failed(this,debug_capture_frame);
+        return false;
+    }
+
+    const GpuSubmissionToken &submission_token = res.token;
+
+    // 提交成功 ⇒ 车道值此刻才真正生效（timeline 信号已随本次提交发出）
+    if(main_lane_item && main_signal_value)
+        CommitMainLaneSignalValue(main_signal_value);
+
     // 队列提交成功是**独立事实**：此后无论 present 成败、交换链是否重建，
     // GPU 都已接收本帧命令（trace / 历史提交 / R2 状态发布以此为事实来源）。
     PublishQueueSubmission(submission_token);
+
+    // R3-D：事务侧记录同一事实 —— 用**本次调用**返回的 token（禁双采样，§4.2）。
+    // 此后 present 失败 / OUT_OF_DATE / resize / 槽位前进都不能把状态退回「未提交」。
+    // 注意 `reserved`：真空帧（无附件）没有预留，也就无需绑定；它的退休由
+    // `WaitFence/复用收敛` 照常处理（active 引用为 0，退休门天然就绪）。
+    if(tx && reserved)
+        tx->CommitSubmitted(reservation,submission_token);
 
     // P2：绑定真实提交凭据（submit_serial + fence_index 的权威载体）；完成证明前绝不释放 staging。
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -376,6 +1162,12 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
 
     VkResult result = slot.queue->Present(&present_info);
 
+    /* R3-D（A3）：present 的成败**不改动事务状态**。队列提交在更早处已成为既成事实，
+     * present 失败（含 OUT_OF_DATE）只影响 WSI 记账与重建决策；在这里把
+     * 事务退回「未提交/已丢弃」就是伪造一份与 GPU 相反的账。
+     * SUBOPTIMAL 仍算 present 成功（与旧 bool 语义一致：本帧画面已上交）。 */
+    last_present_ok = (result==VK_SUCCESS || result==VK_SUBOPTIMAL_KHR);
+
     // present 之后该 image 已归还交换链 ⇒ 本帧颜色访问窗口关闭（所有路径一致）
     acquire_window_open = false;
 
@@ -398,6 +1190,15 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     return true;
 }
 
+SubmitResult SwapchainRenderTarget::SubmitDetailed(const SemaphoreSubmit *extra_waits,
+                                                   const uint32_t extra_wait_count)
+{
+    /* R3-D：证据在 `Submit()` 内部就地生成（`last_submit_result`），这里只负责取回。
+     * 不能「调 Submit 之后再拼一个结果」——那是事后组装/双采样，正是 §4.2 禁止的口径。 */
+    Submit(extra_waits,extra_wait_count);
+    return last_submit_result;
+}
+
 bool SwapchainRenderTarget::WaitFence()
 {
     // Full drain: wait all slots (use before resize / recreation / descriptor updates)
@@ -405,6 +1206,14 @@ bool SwapchainRenderTarget::WaitFence()
     for (uint32_t i = 0; i < slot_count; i++)
         if (!sync_slots[i].queue->WaitLastSubmitFence())
             ok = false;
+
+    /* R3-D：全槽排空 ⇒ 每个「已提交」槽的完成都可以证明 ⇒ 顺手把引用退休掉
+     *（换链、描述符更新、关停这些路径都靠它收敛，不必等到复用该槽时才补课）。
+     * 未提交的槽**不动**：调用方可能正在录制本帧（读回/上传路径），此刻没有任何
+     * 「命令已丢弃」的证据，凭空确认丢弃等于销账。 */
+    if(ok)
+        TxRetireSubmittedSlots("wait-fence");
+
     return ok;
 }
 
@@ -466,12 +1275,40 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
 
     RenderCmdBuffer* cb = swapchain->sc_image[acquired_image].cmd_buf;
     if (!cb) return nullptr;
+
+    /* R3-D：先建立/收敛本槽事务，再开始录制 —— 顺序是刻意的：
+     *  - TxEnsure：槽数与 slot_count 对齐（换链后 slot_count 可能变化）；
+     *  - TxYieldImageHolders：这张 image 的**原持有槽**若还挂在 Submitted，必须先退休，
+     *    否则独占租约拿不到（image 索引与槽号各自推进）；
+     *  - TxConvergeForReuse：本槽上一帧的未提交事务在这里走丢弃协议；
+     *    收敛失败即硬阻塞（返回 nullptr，绝不录一条没有归属的帧）。
+     * 事务不可用（槽数为 0 等）只降级为警告：保持既有行为，不让审计机制阻断渲染。 */
+    if(!TxEnsure())
+    {
+        // 事务不可用只降级为警告：本帧不纳入事务审计，但渲染照常（保持既有行为）
+        LogWarning("[WSI] 帧事务不可用 slot=%u cap=%u ⇒ 本帧不纳入事务审计",current_slot,tx_slot_cap);
+    }
+    else
+    {
+        TxYieldImageHolders();
+
+        if(!TxConvergeForReuse(current_slot))
+        {
+            LogError("[WSI] BeginRender 事务未收敛⇒硬阻塞 slot=%u image=%u",current_slot,acquired_image);
+            return nullptr;
+        }
+    }
+
     if(!cb->Begin())
     {
         LogError("[WSI] BeginRender failed slot=%u image=%u cmd=%p",
                  current_slot,acquired_image,(void*)(VkCommandBuffer)*cb);
         return nullptr;
     }
+
+    // vkBeginCommandBuffer 成功 = 上一段录制内容已重置且从未提交 ⇒ 待确认的丢弃成立
+    TxConfirmPendingDiscard(current_slot);
+    TxOpen(current_slot);
     // Dynamic Rendering：不再 BindFramebuffer——附件由 RenderSystemCore::BeginRenderPass
     // 经 IRenderTarget::GetColorAttachment/GetDepthAttachment 提供（见 VKCommandBuffer.h）
     return cb;
@@ -480,7 +1317,13 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
 void SwapchainRenderTarget::EndRender()
 {
     RenderCmdBuffer* cb = swapchain->sc_image[acquired_image].cmd_buf;
-    if (cb) cb->End();
+    if (!cb)
+        return;
+
+    /* R3-D：录制结束的结果要进事务。成功 ⇒ MarkRecorded（Submit 才允许 PrepareSubmit）；
+     * 失败 ⇒ 请求丢弃（命令缓冲状态不可信，绝不能当作「已录制」提交出去）。 */
+    const bool ended = cb->End();
+    TxMarkEnd(ended,ended ? nullptr : "end-failed");
 }
 
 }//namespace hgl::graph

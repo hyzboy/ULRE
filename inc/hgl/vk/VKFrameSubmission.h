@@ -496,4 +496,25 @@ public:
     void AppendReportLine(AnsiString &out) const;
 };//class FrameSubmission
 
+/* ── R3-D：进程级事务审计计数（离屏与交换链共用同一口径）────────────────────
+ *
+ * 关闭报告的 rt_refs / rt_discards / rt_live（DeviceCloseReport）读的就是这三个数。
+ * 之所以放在本文件而不是各 RT 的 static：契约 §4.4 的门是**设备级**的
+ * （「关闭时 resource_refs==0」），而持有事务的载体有两类——离屏的
+ * `RenderTargetData`（R3-C）与交换链的 `SwapchainRenderTarget`（R3-D）。分成两套
+ * 计数就会出现「离屏归零、交换链没算」的假绿。
+ *
+ * 计数由**持有者**维护（取得租约 +1，退休/丢弃确认时按实际释放数 -N，事务销毁时
+ * 扣掉残余并靠 Close() 的警告暴露事实）；`FrameSubmission` 自身不改动它们，
+ * 以保持本类设备无关、可纯 CPU 单测。
+ */
+void     TxAuditAddRefs(int64_t delta);          ///<活跃资源引用数
+void     TxAuditAddDiscards(int64_t delta);      ///<等待「命令已丢弃」确认的事务数
+void     TxAuditAddLive(int64_t delta);          ///<存活事务对象数
+int64_t  TxAuditRefs();
+int64_t  TxAuditDiscards();
+int64_t  TxAuditLive();
+///命令所有者取号（从 1 起号，0 保留为「无」）
+uint64_t TxAuditNextOwnerId();
+
 };//namespace hgl::graph

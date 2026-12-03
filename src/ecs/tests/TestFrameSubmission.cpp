@@ -13,6 +13,11 @@
 //   9  report_line              —— 可审计汇总（关闭报告与 sync-trace 用）
 //  10  first_taker             —— 「先取得者计入依赖、后取得者拒绝」的线性化（多线程）
 //  11  submit_result_channel  —— SubmitResult 通道（R3-B）：状态语义、bool 适配、与事务的映射规则
+//  12  offscreen_rt_tx        —— 离屏 RT 接线（R3-C）：帧槽分槽、引用键、收敛/退休与丢弃
+//  13  present_never_tx       —— present 结果绝不改写事务（§4.4 A3，R3-D 交换链前提）
+//  14  cross_queue_coverage   —— 依赖项携带 queue_instance/serial ⇒ 同队列证明判据可判定
+//  15  advisory_lease_refusal —— 容量耗尽后的合并取得被拒 ⇒ 不冻结、退休与关闭仍收敛
+//  16  merged_same_key        —— 同键合并：仅 Read∩Read 共享租约（Already）；非读即独占 ⇒ 拒绝
 
 #include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/vk/VKSubmitResult.h>
@@ -1036,6 +1041,217 @@ static int ScenarioOffscreenRtTx()
     return 0;
 }
 
+/* ── 13 present 结果永不改写事务（A3，R3-D 交换链策略）──────────────────── */
+
+// 交换链的出帧顺序是 submit ⇒ acquire ⇒ present，present 的成败只影响「下一帧是否重建链」，
+// 绝不回头修改已提交事务：状态、引用数、依赖数、是否冻结都必须保持不变，退休流程照旧收敛。
+// 本场景把 `SwapchainRenderTarget` 的不变量在纯 CPU 层复现（present 完全不进事务）。
+static int ScenarioPresentNeverMutatesTx()
+{
+    const CommandOwner comp=MakeOwner(640,1);
+    const uint64_t     qid =kQueueWrite;
+
+    FrameSubmission fs; SubmitReservation res; ResourceLease c,d;
+
+    expect(fs.Open(7301,7301,16,"sc-present"),"建立事务");
+    fs.MarkRecording();
+    expect(fs.AcquireResource(MakeKey(940,1),comp,ResourceUsage::Write,c).Ok(),"取得 color 引用");
+    expect(fs.AcquireResource(MakeKey(941,1),comp,ResourceUsage::Write,d).Ok(),"取得 depth 引用");
+    expect(fs.MarkRecorded(comp).Ok(),"录制结束");
+    expect(fs.PrepareSubmit(res).Ok(),"预留提交");
+    fs.CommitSubmitted(res,MakeToken(qid,1301,0));
+    expect(fs.IsSubmitted(),"绑定 token ⇒ Submitted");
+
+    const uint32_t refs_before=fs.GetActiveRefCount();
+    const int      deps_before=LiveDeps(fs);
+    const uint32_t consumers_before=ReportOf(fs).consumers;
+
+    // VK_ERROR_OUT_OF_DATE_KHR / SUBOPTIMAL / 超时……在实现里只写 last_present_ok，
+    // 事务侧一次调用都不做 ⇒ 以下事实必须逐项不变。
+    expect(fs.GetState()==FrameSubmissionState::Submitted,"present 失败后状态仍是 Submitted");
+    expect(!fs.IsFrozen(),"present 失败不冻结事务");
+    expect(fs.GetActiveRefCount()==refs_before,"present 失败不改引用数");
+    expect(LiveDeps(fs)==deps_before,"present 失败不改依赖数");
+    expect(ReportOf(fs).consumers==consumers_before,"present 不额外登记消费者（提交与展示同队列）");
+    expect(fs.HasBoundSubmission(c)&&fs.HasBoundSubmission(d),"两个附件仍持有同一次提交绑定");
+
+    // 依赖仍可在同队列被证明 ⇒ 门照常打开 ⇒ 交换链图像可被安全复用
+    expect(ConvergeSubmitted(fs,qid),"present 失败后仍能正常收敛退休");
+    expect(fs.GetState()==FrameSubmissionState::Retired,"全部证明 ⇒ Retired");
+
+    fs.Close();
+    const FrameSubmissionReport rep=ReportOf(fs);
+    expect(rep.Clean(),"present 失败不留下任何残留事实");
+    expect(rep.refs_retired==2u,"两个引用均经证明后退休");
+    expect(rep.submit_blocked==0u,"present 失败不得被误记为提交阻塞");
+
+    return 0;
+}
+
+/* ── 14 跨队列证明必须走显式覆盖（R3-D 补上 ConvergeSubmitted 的缺口）───── */
+
+static int ScenarioCrossQueueProofNeedsCoverage()
+{
+    const CommandOwner comp=MakeOwner(650,1);
+
+    FrameSubmission fs; ResourceLease c;
+
+    expect(fs.Open(7302,7302,16,"sc-xqueue"),"建立事务");
+    fs.MarkRecording();
+    expect(fs.AcquireResource(MakeKey(950,1),comp,ResourceUsage::Write,c).Ok(),"取得写引用");
+    expect(fs.MarkRecorded(comp).Ok(),"录制结束");
+
+    // 同一引用被两条队列各提交一次（先计算队列上传、后图形队列改写）⇒ 两条独立依赖
+    SubmitReservation r1;
+    expect(fs.PrepareSubmit(r1).Ok(),"首次预留");
+    fs.CommitSubmitted(r1,MakeToken(kQueueCompute,1501,0));
+
+    SubmitReservation r2;
+    expect(fs.PrepareSubmit(r2).Ok(),"二次预留（多次提交逐次计数）");
+    fs.CommitSubmitted(r2,MakeToken(kQueueWrite,1502,0));
+    expect(fs.IsSubmitted(),"两次提交均绑定");
+    expect(LiveDeps(fs)==2,"两条依赖分别待证明（A6）");
+
+    // 复用方只在图形队列上等待：计算队列的 token 无法被证明 ⇒ 整个收敛判失败。
+    // 交换链 TxProveSubmitted 正是这样拒绝的（deps[i].queue_instance != DeviceQueue ⇒ false
+    // ⇒ 硬阻塞，绝不带着未证明的在飞提交去复用图像）。
+    expect(!ConvergeSubmitted(fs,kQueueWrite),"跨队列不能被当作完成证明");
+    expect(fs.GetActiveRefCount()==1u,"跨队列失败后引用仍在（保守）");
+    expect(!fs.IsFrozen(),"拒绝证明不是错误，不得冻结");
+
+    // 显式覆盖证明：较晚的图形提交（1502）已覆盖较早的计算提交（1501）⇒ 摘掉较早那条
+    expect(fs.ProveCoverage(c,kQueueCompute,1501u,kQueueWrite,1502u).Ok(),"显式覆盖证明被接受");
+    expect(LiveDeps(fs)==1,"覆盖后只剩图形队列那条依赖");
+    expect(ReportOf(fs).coverage_merges>=1u,"覆盖计数进入报告（可审计）");
+
+    // 剩余依赖落在图形队列 ⇒ 同队列证明即可退休
+    expect(ConvergeSubmitted(fs,kQueueWrite),"覆盖证明后同队列收敛成功");
+    fs.Close();
+    expect(ReportOf(fs).Clean(),"关闭后无残留");
+
+    return 0;
+}
+
+/* ── 15 建议性租约：拒绝只记账，绝不阻塞出帧（R3-D 调度器合并策略）───────── */
+
+// `MergeAdvisoryLeases` 用与真实录制完全相同的 `AcquireResource` 入口。上限打满后的额外
+// 请求必须被拒（owner 决策 ②：容量耗尽硬阻塞，永不下驱动），但既有引用与提交流程不受牵连。
+static int ScenarioAdvisoryLeaseRefusal()
+{
+    const CommandOwner comp=MakeOwner(660,1);
+    const uint64_t     qid =kQueueWrite;
+    const uint32_t     cap =4u;
+
+    FrameSubmission fs; SubmitReservation res; ResourceLease first;
+
+    expect(fs.Open(7303,7303,cap,"sc-advisory"),"按容量上限建立事务");
+    fs.MarkRecording();
+
+    expect(fs.AcquireResource(MakeKey(960,1),comp,ResourceUsage::Write,first).Ok(),"取得首个真实引用");
+
+    uint32_t refused=0u;
+    for(uint32_t i=1u;i<cap;++i)
+    {
+        ResourceLease l;
+        if(!fs.AcquireResource(MakeKey(960ull+i,1),comp,ResourceUsage::Write,l).Ok())
+            return 151;                                       // 未满容量时不得拒绝
+    }
+    expect(fs.GetActiveRefCount()==cap,"事务已按上限填满");
+
+    // 超限的「建议性」并入：逐次被拒，但事务不冻结、既有引用不丢
+    for(uint32_t i=0u;i<3u;++i)
+    {
+        ResourceLease l;
+        const FrameDiag d=fs.AcquireResource(MakeKey(970ull+i,1),comp,ResourceUsage::Read,l);
+        if(!d.Ok())
+        {
+            ++refused;
+            expect(d.status==FrameSubmitStatus::Blocked||
+                   d.status==FrameSubmitStatus::Rejected,"超限拒绝携带可审计状态");
+            expect(l.IsValid()==false,"被拒时不交付租约");
+        }
+    }
+    expect(refused==3u,"三次超限请求全部被拒");
+    expect(!fs.IsFrozen(),"建议性拒绝不得冻结事务");
+    expect(fs.GetActiveRefCount()==cap,"既有引用数不变");
+
+    // 满容量下提交/收敛照常（这才是「不阻塞出帧」的可执行定义）
+    expect(fs.MarkRecorded(comp).Ok(),"录制结束");
+    expect(fs.PrepareSubmit(res).Ok(),"满容量下仍可预留提交");
+    ApplySubmitResult(fs,res,SubmitResult::Success(MakeToken(qid,1501,0),qid));
+    expect(fs.IsSubmitted(),"提交完成");
+    expect(ConvergeSubmitted(fs,qid),"引用全部退休");
+    fs.Close();
+
+    const FrameSubmissionReport rep=ReportOf(fs);
+    expect(rep.refs_rejected==refused,"被拒计数进入报告（tx_refused_leases 的等价事实）");
+    expect(rep.refs_acquired==cap,"成功取得数只含满容量内的请求");
+    expect(rep.Clean(),"关闭后无残留");
+
+    return 0;
+}
+
+/* ── 16 同键合并：只有 Read∩Read 才共享租约；非读即独占 ⇒ 拒绝 ─────────────── */
+
+static int ScenarioMergedSameKeyNotDoubleCounted()
+{
+    const CommandOwner comp=MakeOwner(670,1);
+    const ResourceKey  key=MakeKey(980,1);
+
+    FrameSubmission fs; ResourceLease real,again;
+
+    expect(fs.Open(7304,7304,8,"sc-merge"),"建立事务");
+    fs.MarkRecording();
+
+    // 合并路径的真实语义：Exclusive(usage)==(usage!=Read)。
+    // 两笔 Read 才走同键复用 ⇒ Already（成功语义，不新增引用，只计 reuse）。
+    expect(fs.AcquireResource(key,comp,ResourceUsage::Read,real).Ok(),"首笔读引用取得");
+    expect(fs.GetActiveRefCount()==1u,"引用数 1");
+
+    const FrameDiag d=fs.AcquireResource(key,comp,ResourceUsage::Read,again);
+    expect(d.status==FrameSubmitStatus::Already,"同键再取 ⇒ Already");
+    expect(d.Ok(),"Already 属于成功语义");
+    expect(fs.GetActiveRefCount()==1u,"Already 不新增引用（合并不重复计数）");
+    expect(again.IsValid() && again.slot==real.slot && again.epoch==real.epoch,
+           "Already 回传同一租约");
+
+    expect(fs.MarkRecorded(comp).Ok(),"录制结束");
+    SubmitReservation res;
+    expect(fs.PrepareSubmit(res).Ok(),"预留提交");
+    expect(res.ref_count==1u,"预留只登记一条引用");
+
+    fs.CommitSubmitted(res,MakeToken(kQueueWrite,1601,0));
+    expect(LiveDeps(fs)==1,"单次提交只有一条依赖");
+    expect(ConvergeSubmitted(fs,kQueueWrite),"收敛成功");
+    fs.Close();
+
+    const FrameSubmissionReport &rp=ReportOf(fs);
+    expect(rp.refs_acquired==1u,"Already 不计入取得数（只计复用）");
+    expect(rp.refs_rejected==0u,"读读合并不产生拒绝");
+    expect(rp.reuse_max>=1u,"复用计数已记录");
+
+    // 独占语义：主事务把彩色附件按 Present 取得后，任何后续同键取得（含 Read）一律被拒。
+    // 这正是交换链「建议性租约合并」只会累加 tx_refused_leases、永不改变既有引用的根据。
+    const ResourceKey excl=MakeKey(981,1);
+    FrameSubmission gs; ResourceLease pres,pended;
+    expect(gs.Open(7305,7305,8,"sc-excl"),"建立独占事务");
+    gs.MarkRecording();
+    expect(gs.AcquireResource(excl,comp,ResourceUsage::Present,pres).Ok(),"取得独占 Present 引用");
+    const FrameDiag r2=gs.AcquireResource(excl,comp,ResourceUsage::Read,pended);
+    expect(r2.status==FrameSubmitStatus::Rejected,"独占已持有 ⇒ Read 也被拒");
+    expect(StrEq(r2.reason,"exclusive-usage-held"),"拒绝原因 exclusive-usage-held");
+    expect(gs.GetActiveRefCount()==1u,"被拒不新增引用");
+    expect(!gs.IsFrozen(),"拒绝不冻结事务（建议性合并可安全忽略）");
+
+    // 拒绝是可审计的正常事件：释放后事务仍完全收敛，不留隔离残留。
+    expect(gs.ReleaseResource(pres).Ok(),"独占引用可正常释放");
+    gs.Close();
+    expect(ReportOf(gs).refs_rejected==1u,"拒绝计数进入报告");
+    expect(ReportOf(gs).Clean(),"被拒不留下任何残留事实");
+
+    return 0;
+}
+
 };//namespace
 
 int main()
@@ -1057,6 +1273,10 @@ int main()
         { "first_taker",             ScenarioFirstTakerLinearization },
         { "submit_result_channel", ScenarioSubmitResultChannel },
         { "offscreen_rt_tx",       ScenarioOffscreenRtTx },
+        { "present_never_tx",           ScenarioPresentNeverMutatesTx    },
+        { "cross_queue_coverage",       ScenarioCrossQueueProofNeedsCoverage },
+        { "advisory_lease_refusal",     ScenarioAdvisoryLeaseRefusal     },
+        { "merged_same_key",            ScenarioMergedSameKeyNotDoubleCounted },
     };
 
     for(auto &c:cases)

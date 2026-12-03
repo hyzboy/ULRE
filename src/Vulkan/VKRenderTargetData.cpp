@@ -13,23 +13,22 @@
 
 namespace hgl::graph{
 
-/* ── R3-C：离屏帧提交事务的进程级审计计数 ──────────────────────────────────
+/* ── R3-C/R3-D：帧提交事务的进程级审计计数 ─────────────────────────────────
  *
  * 契约 §4.4 的「关闭时 resource_refs==0」门需要一个在关停时刻可读的数，而
  * DeviceCloseReport 是设备级汇总，拿不到存活的 RenderTargetData（见 R0 交接
- * R3-C 侦察结论）。因此在本文件维护原子计数：取得租约 +1，退休/丢弃确认时按
- * 实际释放数 -N，事务销毁时把残余一并扣掉并记入日志。正常关停路径（先
- * TxRetireAll 再 TxDestroy）应收敛到 0；不为 0 即说明仍有 GPU 资源被未证明的
- * 提交持有，属审计红线，由关闭报告暴露。
+ * R3-C 侦察结论）。因此维护原子计数：取得租约 +1，退休/丢弃确认时按实际释放数
+ * -N，事务销毁时把残余一并扣掉并记入日志。正常关停路径（先 TxRetireAll 再
+ * TxDestroy）应收敛到 0；不为 0 即说明仍有 GPU 资源被未证明的提交持有，属审计
+ * 红线，由关闭报告暴露。
+ *
+ * R3-D：计数与取号搬到 VKFrameSubmission.cpp，离屏与交换链走同一口径，
+ * 否则「离屏归零」会掩盖交换链侧未收敛的事务。以下三个静态接口保留为
+ * 关闭报告的旧入口（VKDevice.cpp 调用点不变）。
  */
-static hgl::atom<uint64_t> g_rt_tx_owner_seq{0u};   ///<命令所有者 id 取号（0 保留为「无」）
-static hgl::atom<int64_t>  g_rt_tx_refs{0};         ///<活跃资源引用数
-static hgl::atom<int64_t>  g_rt_tx_discards{0};     ///<等待「命令已丢弃」确认的事务数
-static hgl::atom<int64_t>  g_rt_tx_live{0};         ///<存活事务对象数
-
-int64_t RenderTargetData::GetAuditResourceRefs()     { return g_rt_tx_refs.load(); }
-int64_t RenderTargetData::GetAuditPendingDiscards()  { return g_rt_tx_discards.load(); }
-int64_t RenderTargetData::GetAuditLiveTransactions() { return g_rt_tx_live.load(); }
+int64_t RenderTargetData::GetAuditResourceRefs()     { return TxAuditRefs(); }
+int64_t RenderTargetData::GetAuditPendingDiscards()  { return TxAuditDiscards(); }
+int64_t RenderTargetData::GetAuditLiveTransactions() { return TxAuditLive(); }
 
 namespace{
 
@@ -75,7 +74,9 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
 
     // 信号：本 RT 的车道（timeline）——主帧提交会 await 本帧提交过的值（A1）。
     // timeline 允许「只 signal 无人等」，不存在二进制那种重复 signal 的非法状态。
-    SemaphoreSubmit signal_item = SemaphoreSubmit::Signal(lane, NextLaneValue());
+    // R3-D：只**预览**信号值（硬阻塞/未提交时绝不消耗），成功后才 CommitLaneSignalValue。
+    const uint64_t signal_value = PeekLaneSignalValue();
+    SemaphoreSubmit signal_item = SemaphoreSubmit::Signal(lane, signal_value);
 
     // ── R3-C：先预留，再提交（契约 §4.6）────────────────────────────────
     // 预留被拒 ⇒ 直接返回，**不触碰** vkQueueSubmit*（A1 硬阻塞，不放行）。
@@ -117,8 +118,14 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
                                                   lane ? &signal_item : nullptr,
                                                   lane ? 1u : 0u);
 
-    if(res.IsSubmitted() && out_token)
-        *out_token = res.token;
+    if(res.IsSubmitted())
+    {
+        // R3-D：提交成功 ⇒ 车道值此刻才真正生效（timeline 信号已随本次提交发出）
+        CommitLaneSignalValue(signal_value);
+
+        if(out_token)
+            *out_token = res.token;
+    }
 
     if(tx)
     {
@@ -172,10 +179,10 @@ bool RenderTargetData::TxEnsure()
 
     txs = new FrameSubmission[slot_count];
     tx_slot_cap = slot_count;
-    g_rt_tx_live.fetch_add((int64_t)slot_count);
+    TxAuditAddLive((int64_t)slot_count);
 
     if(tx_owner_id==0u)
-        tx_owner_id = g_rt_tx_owner_seq.fetch_add(1u)+1u;   // 从 1 起号，0 表示「无」
+        tx_owner_id = TxAuditNextOwnerId();   // 从 1 起号，0 表示「无」
 
     // 重建数组即换代：上一代的 CommandOwner 不再能确认丢弃（防 ABA）
     ++tx_owner_gen;
@@ -226,7 +233,7 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
             return(false);
         }
 
-        g_rt_tx_refs.fetch_sub(1);
+        TxAuditAddRefs(-1);
     }
 
     return(tx.GetActiveRefCount()==0u);
@@ -333,7 +340,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
     }
 
     if(dd.status==FrameSubmitStatus::Ok)
-        g_rt_tx_discards.fetch_add(1);              // Already（已在排队）不重复计数
+        TxAuditAddDiscards(1);              // Already（已在排队）不重复计数
     return(true);
 }
 
@@ -357,9 +364,9 @@ void RenderTargetData::TxConfirmPendingDiscard(uint32_t slot)
     }
 
     if(cd.status==FrameSubmitStatus::Ok)
-        g_rt_tx_discards.fetch_sub(1);              // 只有本次真正完成确认才计数
+        TxAuditAddDiscards(-1);              // 只有本次真正完成确认才计数
     if(cd.identity>0u)
-        g_rt_tx_refs.fetch_sub((int64_t)cd.identity);   // diag.identity = 本次释放的引用数
+        TxAuditAddRefs(-(int64_t)cd.identity);   // diag.identity = 本次释放的引用数
 }
 
 void RenderTargetData::TxOpen(uint32_t slot)
@@ -406,7 +413,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
             {
                 ++acquired;
                 if(ad.status==FrameSubmitStatus::Ok)
-                    g_rt_tx_refs.fetch_add(1);      // Already（同键复用）不新增引用
+                    TxAuditAddRefs(1);      // Already（同键复用）不新增引用
             }
             else
             {
@@ -427,7 +434,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
         {
             ++acquired;
             if(ad.status==FrameSubmitStatus::Ok)
-                g_rt_tx_refs.fetch_add(1);          // Already（同键复用）不新增引用
+                TxAuditAddRefs(1);          // Already（同键复用）不新增引用
         }
         else
         {
@@ -469,7 +476,7 @@ void RenderTargetData::TxMarkEnd(bool ended,const char *why)
     // 确认延到下一次 vkBeginCommandBuffer 成功（或 Clear）。
     const FrameDiag dd = tx.RequestDiscard(why?why:"end-failed");
     if(dd.status==FrameSubmitStatus::Ok)
-        g_rt_tx_discards.fetch_add(1);
+        TxAuditAddDiscards(1);
     else if(dd.status!=FrameSubmitStatus::Already)
     {
         LogError("[RenderTargetData] TxMarkEnd RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
@@ -557,16 +564,16 @@ void RenderTargetData::TxRetireAll(const char *proof)
         }
 
         if(cd.status==FrameSubmitStatus::Ok)
-            g_rt_tx_discards.fetch_sub(1);
+            TxAuditAddDiscards(-1);
         if(cd.identity>0u)
-            g_rt_tx_refs.fetch_sub((int64_t)cd.identity);
+            TxAuditAddRefs(-(int64_t)cd.identity);
     }
 }
 
 CommandOwner RenderTargetData::TxOwner()
 {
     if(tx_owner_id==0u)
-        tx_owner_id = g_rt_tx_owner_seq.fetch_add(1u)+1u;   // 从 1 起号，0 表示「无」
+        tx_owner_id = TxAuditNextOwnerId();   // 从 1 起号，0 表示「无」
 
     CommandOwner owner;
     owner.id        = tx_owner_id;
@@ -588,7 +595,7 @@ void RenderTargetData::TxDestroy()
         residual += (int64_t)tx.GetActiveRefCount();
 
         if(tx.GetState()==FrameSubmissionState::DiscardPending)
-            g_rt_tx_discards.fetch_sub(1);
+            TxAuditAddDiscards(-1);
 
         tx.Close();   // 仍有活跃引用时按契约隔离 + 警告（不隐式释放）
     }
@@ -597,12 +604,12 @@ void RenderTargetData::TxDestroy()
     {
         // 未收敛就销毁：引用计数必须扣平，否则审计数会永远挂着不属于任何事务的份额。
         // 事实本身已经由上面 Close() 的警告暴露。
-        g_rt_tx_refs.fetch_sub(residual);
+        TxAuditAddRefs(-residual);
     }
 
     delete[] txs;
     txs = nullptr;
-    g_rt_tx_live.fetch_sub((int64_t)tx_slot_cap);
+    TxAuditAddLive(-(int64_t)tx_slot_cap);
     tx_slot_cap = 0;
 }
 

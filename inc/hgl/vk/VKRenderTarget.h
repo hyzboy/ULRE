@@ -147,6 +147,17 @@ public: // Command Buffer
     ///  - `Unknown`      : 本实现不跟踪（从未调用 Submit 等）。
     SyncSubmitStatus            LastQueueSubmitStatus()const{return queue_submit_status;}
 
+    /**
+    * R3-D：最近一次 Submit 里 **present 阶段**是否否定了本帧（A3：present 与队列提交分开记账）。
+    *   - 交换链实现：present 返回 VK_SUCCESS / VK_SUBOPTIMAL_KHR ⇒ true，其余 ⇒ false；
+    *    未走到 present（队列失败、前置拒绝）⇒ 本帧从未 present，按 true 处理，
+    *    综合结果由 `SubmitDetailed().IsSubmitted()` 决定。
+    *  - 无 present 的实现（离屏等）恒为 true。
+    * 调用方据此还原旧的「综合帧结果」bool 语义：
+    * `ok = SubmitDetailed(...).IsSubmitted() && LastPresentOk()`。
+    */
+    virtual bool                LastPresentOk         ()const{return true;}
+
 protected:
 
     ///< Submit() 入口复位为 NotSubmitted；队列提交成功/失败路径改写为 Submitted/Failed

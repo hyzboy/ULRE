@@ -13,6 +13,7 @@
 #include <hgl/type/MemoryAlloc.h>
 #include <hgl/type/Smart.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
 #include <hgl/vk/VKFormat.h>
 #include <hgl/vk/VKFramebuffer.h>
 #include <hgl/vk/VKImageView.h>
@@ -556,11 +557,22 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
             continue;
 
         if(VulkanDevice *device=rt->GetDevice())
-            if(!device->WaitIdle())
+        {
+            /* R3-D（§4.6）：与 RT 自身析构同一口径 —— 销毁前的设备级静默走 RunRawQueueOp，
+             * 使这次未经 tracker 的队列等待进入关闭报告。这次静默同时是本次销毁的
+             * 完成/丢弃证据来源（在飞命令执行完 ⇒ 事务引用可退休、未提交者可确认丢弃）。
+             * 容忍 DEVICE_LOST：设备已达终态，等待不可能成功，但对象仍须释放
+             * （与旧 `WaitIdle()` 的 bool 语义一致，避免行为漂移）。 */
+            const VkResult idle = RunRawQueueOp(device->GetSubmissionTracker(),
+                                               device->GetGraphicsQueue(),
+                                               [device](){ return device->WaitIdleResult(); });
+            if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)
             {
-                GLogError("[RenderTargetManager] Cannot destroy in-use target %s",it->name.c_str());
+                GLogError("[RenderTargetManager] Cannot destroy in-use target %s (WaitIdle result=%d)",
+                          it->name.c_str(),(int)idle);
                 return false;
             }
+        }
 
         // 归还本 RT 占用的数据槽带（erase 前先取带信息；带随 RT 生命周期回收——
         // 历史只增游标不归还 ⇒ CSM 一次 Enable 即耗尽 4 带、二次 Enable 必越界）
