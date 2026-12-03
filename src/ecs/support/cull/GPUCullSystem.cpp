@@ -31,6 +31,7 @@
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/vk/VKTexture.h>
 #include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKSubmissionToken.h>   // 提交凭据：Submit 输出参数需完整类型
 #if ULRE_ENABLE_PROFILING
 #include <hgl/vk/VKQueryProfiler.h>
 #endif
@@ -3043,7 +3044,8 @@ namespace hgl::ecs
         // 提交即返回（T3g：删 WaitLastSubmitFence——旧版每帧同步等待 = 流水线自杀；
         // 生产路径不需要 CPU 侧知道结果，接管 guard 用 dispatch_count_ 纯 CPU 判据）
         const uint32_t submit_fence_slot=cull_queue_->GetCurrentFenceIndex();
-        if(!cull_queue_->Submit(cmd, nullptr, 0, nullptr, 0))
+        graph::GpuSubmissionToken cull_token;
+        if(!cull_queue_->Submit(cmd, nullptr, 0, nullptr, 0, &cull_token))
         {
             GLogError(u8"[GPUCullSystem] command buffer submit failed frame=%u slot=%u cmd=%p dispatch_count=%llu",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
@@ -3060,7 +3062,7 @@ namespace hgl::ecs
         cull_cmd_submitted_[batch_slot]=true;
         // P3：独立 ShadowCull 提交证据绑定 + 嵌套作用域收口（外层帧上下文由 runner 统一收口）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true);
+        graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true,&cull_token);
         graph::DebugSnapshotGPU::EndFrame(snapshot_token);
         if (hzb_diagnostic_dispatch)
             graph::DebugCaptureQueue::ProcessBuffer(hzb_capture_id_, hzb_depth_buffer_,

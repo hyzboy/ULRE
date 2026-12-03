@@ -1418,6 +1418,101 @@ static int ScenarioUntrackedQueueOps()
     return 0;
 }
 
+/* ── 场景 16：证据消费者侧的凭据语义（R1 步骤 E）─────────────────────────
+ *
+ * DebugSnapshotGPU::Poll 与 GpuQueryProfiler 的退休判据都改成「只持 token + tracker」，
+ * 本场景锁定该用法依赖的性质（不依赖任何 DeviceQueue 实例）：
+ *   1) 仅凭 tracker 即可判定，且环注销后证明能力保留（不再解引用可能悬垂的 wrapper）；
+ *   2) 身份不符（误归属他环、旧设备代际、无效 token）绝不判 Complete；
+ *   3) 按环隔离：他环提交不得影响本环判定；
+ *   4) 未注册环上的 device_lost 仍返回 DeviceLost（消费者据此显式失败而非永久挂起）；
+ *   5) BeginShutdown 后返回 Error，消费者不得视为完成。
+ */
+
+static int ScenarioConsumerCredentials()
+{
+    SubmissionTracker tracker(kDevGen);
+
+    if(!Check(tracker.RegisterRing(61,MakeQueue(1),2),"注册环 61 必须成功"))
+        return 318;
+    if(!Check(tracker.RegisterRing(62,MakeQueue(2),2),"注册环 62 必须成功"))
+        return 319;
+
+    GpuSubmissionToken a1,a2,a3;
+    if(!Check(SubmitOnce(tracker,61,&a1),"环 61 提交 1 必须成功"))
+        return 320;
+    if(!Check(SubmitOnce(tracker,61,&a2),"环 61 提交 2 必须成功"))
+        return 321;
+    if(!Check(SubmitOnce(tracker,61,&a3),"环 61 提交 3 必须成功"))
+        return 322;
+
+    /* 16a：无 wrapper、只有 tracker，也能给出证明；未证明者必须 Pending */
+
+    if(!Check(tracker.QueryToken(a1)==SubmissionQueryResult::Complete,"槽位复用后 a1 应可证明完成"))
+        return 323;
+    if(!Check(tracker.QueryToken(a3)==SubmissionQueryResult::Pending,"a3 尚无证明时不得判完成"))
+        return 324;
+
+    /* 16b：身份不符 ⇒ Invalid（消费者据此放弃复用，绝不猜测） */
+
+    GpuSubmissionToken stolen=a3;
+    stolen.queue_instance=62;
+    if(!Check(tracker.QueryToken(stolen)==SubmissionQueryResult::Invalid,"误归属他环的 token 必须 Invalid"))
+        return 325;
+
+    GpuSubmissionToken oldgen=a3;
+    oldgen.device_generation=kDevGen+1;
+    if(!Check(tracker.QueryToken(oldgen)==SubmissionQueryResult::Invalid,"设备代际不符必须 Invalid"))
+        return 326;
+
+    GpuSubmissionToken empty;
+    empty.Reset();
+    if(!Check(!empty.IsValid(),"Reset 后的 token 应无效"))
+        return 327;
+    if(!Check(tracker.QueryToken(empty)==SubmissionQueryResult::Invalid,"无效 token 必须 Invalid"))
+        return 328;
+
+    /* 16c：按环隔离 */
+
+    GpuSubmissionToken b1;
+    if(!Check(SubmitOnce(tracker,62,&b1),"环 62 提交必须成功"))
+        return 329;
+    if(!Check(tracker.QueryToken(a3)==SubmissionQueryResult::Pending,"他环提交不得影响本环判定"))
+        return 330;
+
+    /* 16d：wrapper 注销（~DeviceQueue 只做这件事）后仍可由 tracker 判定 */
+
+    if(!Check(tracker.UnregisterRing(61),"注销环 61 必须成功"))
+        return 331;
+    if(!Check(!tracker.IsRingRegistered(61) && tracker.HasRing(61),"注销后环应保留记录但不再接受提交"))
+        return 332;
+    if(!Check(tracker.QueryToken(a1)==SubmissionQueryResult::Complete,"注销后旧证明仍成立"))
+        return 333;
+    if(!Check(tracker.QueryToken(a3)==SubmissionQueryResult::Pending,"注销后未证明者仍 Pending"))
+        return 334;
+    if(!Check(tracker.QueryToken(b1)==SubmissionQueryResult::Pending,"他环判定不受注销影响"))
+        return 335;
+
+    /* 16e：未注册环上的 device_lost 仍可判定（消费者的失败分支） */
+
+    tracker.MarkDeviceLost(61);
+    if(!Check(tracker.QueryToken(a3)==SubmissionQueryResult::DeviceLost,"未注册环的 device_lost 必须可判定"))
+        return 336;
+    // 丢失判定优先于完成判定：消费者（快照/探针）把 DeviceLost 视为「工作作废、可安全退役」
+    if(!Check(tracker.QueryToken(a1)==SubmissionQueryResult::DeviceLost,"device_lost 应覆盖既有完成证明"))
+        return 337;
+
+    /* 16f：关闭后不得再给出完成证明（消费者须走显式失败/保留分支） */
+
+    tracker.BeginShutdown();
+    if(!Check(tracker.QueryToken(a1)==SubmissionQueryResult::Error,"关闭后不得再给出完成证明"))
+        return 338;
+    if(!Check(tracker.QueryToken(b1)==SubmissionQueryResult::Error,"关闭后一律 Error"))
+        return 339;
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -1439,6 +1534,7 @@ int main()
         { "slot_query_fenceless",  ScenarioSlotQueryAndFenceless },
         { "fence_slot_recycle",    ScenarioFenceSlotRecycle },
         { "untracked_queue_ops",   ScenarioUntrackedQueueOps },
+        { "consumer_credentials",  ScenarioConsumerCredentials },
     };
 
     for(auto &c:cases)

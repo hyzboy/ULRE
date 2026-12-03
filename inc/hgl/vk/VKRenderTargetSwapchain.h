@@ -14,13 +14,14 @@ struct CameraInfo;
 /**
  * Per-slot (in-flight frame) synchronization objects.
  * slot_count == swapchain image_count (configurable later).
- * Each slot owns its own imageAvailable / renderFinished semaphores and a queue with 1 fence.
+ * Each slot owns its own imageAvailable / renderFinished semaphores; the queue's fence ring
+ * is owned by the device SubmissionTracker (R1-B), not by the queue wrapper.
  */
 struct SwapchainFrameSync
 {
     Semaphore*   image_available  = nullptr;  ///< vkAcquireNextImageKHR signals this
     Semaphore*   render_finished  = nullptr;  ///< vkQueueSubmit signals, vkQueuePresentKHR waits
-    DeviceQueue* queue            = nullptr;  ///< Owns 1 fence; WaitLastSubmitFence = slot is free
+    DeviceQueue* queue            = nullptr;  ///< fence ring in tracker; WaitLastSubmitFence = slot is free
 };
 
 /**

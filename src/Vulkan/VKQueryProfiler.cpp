@@ -6,6 +6,7 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKQueue.h>
+#include<hgl/vk/VKSubmissionTracker.h>
 
 namespace hgl::graph
 {
@@ -85,15 +86,25 @@ void GpuQueryProfiler::ResetSlotQueries(uint32_t slot)
     (void)slot;
 }
 
-bool GpuQueryProfiler::IsSubmissionComplete(DeviceQueue *queue,uint32_t fence_index,uint64_t generation)
+bool GpuQueryProfiler::IsSubmissionComplete(DeviceQueue *queue,const GpuSubmissionToken &token,uint64_t generation)
 {
-    (void)generation; // 代际仅供测试替身/可追溯；真实证据由 fence 状态给出
-    // 无队列接入或设备丢失 ⇒ 无可靠完成证据 ⇒ 不复用（安全丢样）
-    if(!queue || queue->IsDeviceLost()) return false;
-    // 非阻塞 fence 状态（timeout=0）。队列按序执行且复用前必先等待旧提交完成再 reset，
-    // 故 fence 已信号（或已释放 queue_submitted=false）即证明本槽提交已完成；
-    // 若该 index 已被更新的在飞提交 reset 占用，则返回 false ⇒ 继续等待，绝不猜测。
-    return queue->WaitFenceAt(fence_index,0);
+    (void)generation; // 代际仅供测试替身/可追溯；判据来自提交凭据的身份全等校验
+    if(!token.IsValid())
+        return false;                 // 无凭据 ⇒ 无证据 ⇒ 不复用（安全丢样）
+
+    // 首选 tracker：它不解引用 wrapper 指针，因此 ForgetSubmitQueue 或 wrapper 析构后
+    // 仍能证明完成；tracker 生命周期晚于所有 wrapper（§4.1），不存在悬垂读取。
+    if(submit_tracker)
+    {
+        const SubmissionQueryResult verdict=submit_tracker->QueryToken(token);
+        if(verdict==SubmissionQueryResult::Complete)
+            return true;
+        if(verdict!=SubmissionQueryResult::Error)
+            return false;             // Pending/Invalid/DeviceLost ⇒ 无证明，绝不猜测
+    }
+
+    // 回退（无 tracker 的接入方式，例如未注册环的测试/替身路径）：走 wrapper 的非阻塞判定
+    return queue && !queue->IsDeviceLost() && queue->IsSubmissionComplete(token);
 }
 
 void GpuQueryProfiler::ForgetSubmitQueue(DeviceQueue *queue)
@@ -290,13 +301,18 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
     LogInfo(u8"GpuQueryProfiler: PassEnd [%s] pi=%u slot=%u cb=%p", ps.name, fs.pass_count-1, write_slot, (void*)cb);
 }
 
-void GpuQueryProfiler::FrameSubmitted(uint32_t fence_index)
+void GpuQueryProfiler::FrameSubmitted(DeviceQueue *queue,const GpuSubmissionToken &token)
 {
     if(!enabled) return;
 
     // 回收推进与可写槽解耦：无论本帧能否记录，都先非阻塞轮询 FIFO 并释放已证明完成的待退休槽。
     // 旧实现在环满（write_slot 仍 submitted）时提前 return，永远不再 Collect，造成永久卡死。
     Collect();
+
+    // 记录本次提交的证据权威（tracker 由 DeviceQueue 从设备属性取得，生命周期晚于 wrapper）。
+    // 与 SetSubmitQueue 不同：这里每次帧边界都刷新，保证 ForgetSubmitQueue 后仍能凭 token 证明。
+    if(queue)
+        submit_tracker = queue->GetSubmissionTracker();
 
     FrameSlot &fs = slots[write_slot];
     if(!SlotWritable(write_slot))
@@ -310,9 +326,20 @@ void GpuQueryProfiler::FrameSubmitted(uint32_t fence_index)
         return;
     }
 
+    if(!token.IsValid())
+    {
+        // 提交成功却没交回凭据：调用方违反契约（禁止事后组装）。本帧不进入回收队列，
+        // 槽位保持可写——绝不以「猜测的 fence 环位」当作完成证据。
+        if((unproven_frame_count & 0xFFu)==1)
+            LogWarning(u8"GpuQueryProfiler: 帧边界缺少提交凭据，安全丢样（累计 %llu 帧）",
+                (unsigned long long)unproven_frame_count);
+        ++unproven_frame_count;
+        return;
+    }
+
     fs.frame_id    = frame_counter++;
-    fs.fence_index = fence_index;
-    fs.submit_queue = submit_queue;
+    fs.submit_token = token;
+    fs.submit_queue = queue ? queue : submit_queue;
     fs.submit_generation = ++submit_generation_counter;
     fs.in_fifo     = true;
 
@@ -393,7 +420,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 
     // Resets are recorded in the command buffers. Before their submission
     // completes, available results may still belong to an earlier use of the slot.
-    if(!IsSubmissionComplete(fs.submit_queue,fs.fence_index,fs.submit_generation))
+    if(!IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation))
     {
         if(!BumpCollectAttempt(fs))
             return false;
@@ -486,7 +513,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 
         // 重试超限：强收可用子集出队，防止队头无限滞留。
         // 逻辑记录已收，但物理槽能否复用取决于 GPU 完成证据，而非计数阈值：
-        if(IsSubmissionComplete(fs.submit_queue,fs.fence_index,fs.submit_generation))
+        if(IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation))
         {
             ResetSlotQueries(slot_index);
             fs.queries_dirty = false;
@@ -515,7 +542,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
     PushHistory(metric);
 
     // Query availability does not prove that the submission has completed.
-    if(IsSubmissionComplete(fs.submit_queue,fs.fence_index,fs.submit_generation))
+    if(IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation))
     {
         ResetSlotQueries(slot_index);
         fs.queries_dirty = false;
@@ -561,7 +588,7 @@ void GpuQueryProfiler::ReclaimRetired()
     {
         FrameSlot &fs = slots[i];
         if(!fs.awaiting_retirement) continue;
-        if(!IsSubmissionComplete(fs.submit_queue,fs.fence_index,fs.submit_generation)) continue;
+        if(!IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation)) continue;
 
         ResetSlotQueries(i);
         fs.queries_dirty = false;

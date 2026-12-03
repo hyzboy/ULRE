@@ -334,18 +334,18 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     // GPU 都已接收本帧命令（trace / 历史提交 / R2 状态发布以此为事实来源）。
     PublishQueueSubmission(submission_token);
 
-    // P2：绑定真实提交证据（提交序号+栅栏下标）；完成证明前绝不释放 staging。
+    // P2：绑定真实提交凭据（submit_serial + fence_index 的权威载体）；完成证明前绝不释放 staging。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-    DebugSnapshotGPU::OnSubmit(image->cmd_buf,slot.queue,true);
+    DebugSnapshotGPU::OnSubmit(image->cmd_buf,slot.queue,true,&submission_token);
 #endif
 
 #if ULRE_ENABLE_PROFILING
-    // GPU 查询：本帧已提交 = 帧边界（fence 环位供将来按帧等待；内部随即做一次
-    // 非阻塞回收，早完成的帧更早进历史）
+    // GPU 查询：本帧已提交 = 帧边界。交回本次提交的凭据（禁止用 GetLastSubmittedFenceIndex
+    // 事后组装）；内部随即做一次非阻塞回收，早完成的帧更早进历史。
     if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
     {
         gp->SetSubmitQueue(slot.queue);
-        gp->FrameSubmitted(slot.queue->GetLastSubmittedFenceIndex());
+        gp->FrameSubmitted(slot.queue,submission_token);
     }
 #endif
 

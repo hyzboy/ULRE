@@ -9,10 +9,16 @@
 //   * Pipeline Statistics 查询：BeginRendering 前 reset+begin、EndRendering 后 end，
 //     统计 VS/裁剪/光栅/FS/CS/Task/Mesh 的调用计数（需 pipelineStatisticsQuery 特性）。
 //
-// 生命周期：环状 kFrameSlots 帧槽位；swapchain Submit 视为帧边界（FrameSubmitted），
-// 之后在 Collect() 里以**非阻塞** availability 轮询回收最老在飞帧，写入历史环形缓冲，
+// 生命周期：环状 kFrameSlots 帧槽位；swapchain Submit 视为帧边界（FrameSubmitted(queue, token)
+// 收下 DeviceQueue::Submit 交回的 GpuSubmissionToken 作为本帧的完成凭据），之后在 Collect()
+// 里以**非阻塞** availability 轮询回收最老在飞帧，写入历史环形缓冲，
 // 供上层（FrameDebugger / DebugBridge / MCP）读取。查询在回收后立即 vkResetQueryPool
 // 复用。无 STL、无每帧新分配（槽位与池均在 Init 一次性建）。
+//
+// 完成凭据（R1-E）：IsSubmissionComplete() 先查设备级 SubmissionTracker（按 token 的
+// queue_instance/device_generation/submit_serial/fence_index 判定），仅当 tracker 缺失时
+// 才回退到 queue 包装对象。因此队列包装被销毁/遗忘后，在飞帧仍可凭 tracker 记录正常回收，
+// 不再有「teardown 期卡住」的隐患。
 //
 // 回收保底（P1）：带 availability 的读取在 VK_NOT_READY 时仍给出逐查询可用位，
 // 因此单帧在 kMaxCollectAttempts 次轮询后强制回收「可用子集」（partial 帧，
@@ -20,9 +26,11 @@
 //
 // 线程口径：PassBegin/PassEnd/FrameSubmitted 均在录制/提交线程（主渲染线程）调用；
 // 历史读取同样发生在主线程（Bridge 的请求在服务端队列中由主线程 pump 执行）。
+// GpuSubmissionToken 是纯值对象（不持有指针），槽位里存副本即可，跨线程与跨包装对象生命周期安全。
 // ============================================================================
 
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VKSubmissionToken.h>
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
@@ -32,6 +40,7 @@ namespace hgl::graph
 
 class VulkanDevice;
 class DeviceQueue;
+class SubmissionTracker;
 
 class GpuQueryProfiler
 {
@@ -130,8 +139,11 @@ public: // 录制钩子（RenderCmdBuffer 调用；无活动实例/未使能时�
     /// pass 结束：end statistics、写末 timestamp。与最近一次未闭合的 PassBegin 配对。
     void PassEnd(VkCommandBuffer cb);
 
-    /// 帧边界：swapchain Submit 成功后调用（fence_index 取 DeviceQueue 提交后的环位）
-    void FrameSubmitted(uint32_t fence_index);
+    /// 帧边界：swapchain Submit 成功后调用，交回本次提交的真实凭据。
+    /// token 必须来自 DeviceQueue::Submit() 的输出参数（禁止事后用
+    /// GetSubmitCount()/GetLastSubmittedFenceIndex() 组装）；无效 token 意味着
+    /// 本帧没有任何完成证据，其查询槽只能安全丢样，绝不 host reset 在飞查询。
+    void FrameSubmitted(DeviceQueue *queue,const GpuSubmissionToken &token);
 
     /// 非阻塞回收：轮询最老在飞帧的 availability，完成帧写入历史环并复位其查询。
     void Collect();
@@ -146,11 +158,13 @@ public: // 结果读取
     uint32_t GetHistorySnapshot(FrameMetric *snapshots,uint32_t max_count)const;
 
 public: // 回收状态观测与提交队列接入（物理槽退休的完成证据来源）
-    /// 接入提交帧的队列：物理查询槽退休以该队列 fence 的非阻塞完成为证据。
+    /// 接入提交帧的队列：物理查询槽退休以该队列上「本次提交凭据」的非阻塞完成为证据。
     /// 未接入时无完成证据，强收的 partial 槽保持不可复用（安全丢样并计数），绝不 host reset 在飞查询。
+    /// 凭据（token）才是身份判据：同一环位的其它提交不能替代它。
     void SetSubmitQueue(DeviceQueue *q){submit_queue=q;}
     void ForgetSubmitQueue(DeviceQueue *q);
     uint64_t GetBlockedFrameCount()const{return blocked_frame_count;}
+    uint64_t GetUnprovenFrameCount()const{return unproven_frame_count;}
     uint32_t GetFifoCount()const{return fifo_count;}
     uint32_t GetSlotPassCount(uint32_t i)const{return slots[i].pass_count;}
     uint32_t GetSlotCollectAttempts(uint32_t i)const{return slots[i].collect_attempts;}
@@ -174,14 +188,14 @@ protected:
     {
         uint64_t frame_id   = 0;
         uint32_t pass_count = 0;
-        uint32_t fence_index = 0;
+        GpuSubmissionToken submit_token{};///<本次提交的不可变凭据（完成证据的身份判据）
         DeviceQueue *submit_queue = nullptr;
         uint32_t collect_attempts = 0;  ///<本轮在飞期间的回收轮询次数
         bool submitted = false;     ///<已随帧提交，等待回收
         bool in_fifo   = false;     ///<在回收队列中
         bool queries_dirty = false; ///<本槽查询被录制过但未复位（提交失败等异常帧）
         bool awaiting_retirement = false; ///<逻辑记录已强收，物理槽待 GPU 完成证明后方可复位复用
-        uint64_t submit_generation = 0;   ///<提交代际（绑定 fence 环复用，退休证据用）
+        uint64_t submit_generation = 0;   ///<单调递增序号（仅作可追溯/测试旋钮；判据见 submit_token）
         PassSlot passes[kMaxPassesPerFrame];
     };
 
@@ -196,7 +210,7 @@ protected:
     virtual VkResult ReadTimestampResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
     virtual VkResult ReadStatsResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
     virtual void ResetSlotQueries(uint32_t slot);
-    virtual bool IsSubmissionComplete(DeviceQueue *queue,uint32_t fence_index,uint64_t generation);
+    virtual bool IsSubmissionComplete(DeviceQueue *queue,const GpuSubmissionToken &token,uint64_t generation);
     virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
     virtual void CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps);
 
@@ -229,9 +243,11 @@ private:
 
     bool enabled = true;
 
-    DeviceQueue *submit_queue = nullptr;          ///<提交队列（fence 完成证据）；nullptr=无证据
+    DeviceQueue *submit_queue = nullptr;          ///<提交队列（fence 完成证据的句柄）；nullptr=该入口无证据
+    SubmissionTracker *submit_tracker = nullptr;  ///<提交记录权威（生命周期晚于 wrapper）：queue 被遗忘后仍可凭 token 证明
     uint64_t submit_generation_counter = 0;       ///<单调提交代际
     uint64_t blocked_frame_count = 0;             ///<无可写槽而安全丢样的帧数
+    uint64_t unproven_frame_count = 0;            ///<缺少提交凭据而安全丢样的帧数（契约违反计数器）
 
     bool CollectSlot(uint32_t slot_index);        ///<回收完整帧或超限强收可用子集；true=可出队
     bool BumpCollectAttempt(FrameSlot &fs);       ///<轮询未超限记一次=false；超限强收=true

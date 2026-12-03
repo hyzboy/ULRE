@@ -7,6 +7,7 @@ namespace hgl::graph
     class VulkanCmdBuffer;
     class RenderCmdBuffer;
     class DeviceQueue;
+    struct GpuSubmissionToken;   ///<不可变提交凭据（定义见 hgl/vk/VKSubmissionToken.h）
 
     /**
      * Pass 边界快照的 GPU 执行器（doc/phase-buffer-snapshot-design-and-plan.md §5/§8 P2）。
@@ -15,8 +16,9 @@ namespace hgl::graph
      *  - BeginFrame：收集活跃请求并 ArmFrame，返回帧令牌（0=本帧无快照工作）；
      *  - RecordComputeAfter：在调度器 compute pass 录制完成后，按冻结选择做边界复核，
      *    创建独立 staging 并以 Capture 来源把 barrier+vkCmdCopyBuffer 录进同一命令缓冲；
-     *  - OnSubmit：提交成功才绑定真实提交证据（队列提交序号+栅栏下标）；失败立即失败成员；
-     *  - Poll：非阻塞轮询完成证明（VKQueue::IsSubmissionComplete），完成后
+     *  - OnSubmit：提交成功才绑定真实提交凭据（GpuSubmissionToken，来自 Submit() 的输出参数）；
+     *    失败立即失败成员；凭据有效时完成证明只依赖 tracker，可跨 wrapper 注销；
+     *  - Poll：非阻塞轮询完成证明（tracker 凭据判定，回退 VKQueue::IsSubmissionComplete），完成后
      *    Map→InvalidateMapped→PublishMember→释放 staging；绝不提前释放；
      *  - EndFrame / OnRecordAborted：关闭或中止帧作用域；
      *  - Shutdown：阻塞排空全部在途成员（进程退出/设备销毁前调用）。
@@ -74,7 +76,10 @@ namespace hgl::graph
         static void RecordIndependentBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
         static void RecordIndependentAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal);
         /// 命令缓冲提交结果。success 必须携带真实 queue；失败不得绑定任何证据。
-        static void OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success);
+        /// token 为本次 Submit() 输出的凭据：提供时完成证明只依赖 tracker（可跨 wrapper 注销）；
+        /// 未提供（nullptr/无效）时回退到旧的队列计数组装路径，属未完全覆盖的入口。
+        static void OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success,
+                             const GpuSubmissionToken *token=nullptr);
         /// 作用域正常结束：内层弹出并失败本作用域未提交成员；最外层关闭各请求帧作用域
         /// （未执行 pass → Missing）。
         static void EndFrame(uint64_t frame_token);

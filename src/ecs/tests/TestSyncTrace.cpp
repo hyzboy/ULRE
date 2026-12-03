@@ -944,7 +944,15 @@ int main()
             void SubmitFrame(uint32_t passes,uint32_t fence_index)
             {
                 for(uint32_t i=0;i<passes;i++){ PassBegin(nullptr,"P",64,64); PassEnd(nullptr); }
-                FrameSubmitted(fence_index);
+                // 合成一次「已提交」的凭据：生产路径由 DeviceQueue::Submit() 输出，测试替身
+                // 只需身份字段有效；完成判据由下面的 IsSubmissionComplete 覆盖决定。
+                hgl::graph::GpuSubmissionToken tok;
+                tok.queue_instance    = 1;
+                tok.device_generation = 1;
+                tok.submit_serial     = fence_index + 1;
+                tok.fence_index       = fence_index;
+                tok.submitted         = 1;
+                FrameSubmitted(nullptr,tok);
             }
         protected:
             VkResult ReadTimestampResults(uint32_t,uint32_t pass_count,uint64_t *buf) override
@@ -959,8 +967,8 @@ int main()
             }
             VkResult ReadStatsResults(uint32_t,uint32_t,uint64_t*) override { return VK_SUCCESS; }
             void ResetSlotQueries(uint32_t) override { ++reset_calls; }
-            bool IsSubmissionComplete(hgl::graph::DeviceQueue *,uint32_t,uint64_t generation) override
-            { return fence_complete && generation<=complete_through; }
+            bool IsSubmissionComplete(hgl::graph::DeviceQueue *,const hgl::graph::GpuSubmissionToken &token,uint64_t generation) override
+            { return token.IsValid() && fence_complete && generation<=complete_through; }
             void CmdBeginPassQueries(VkCommandBuffer,PassSlot&) override { ++begin_calls; }
             void CmdEndPassQueries(VkCommandBuffer,PassSlot&) override {}
         };

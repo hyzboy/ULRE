@@ -4,6 +4,8 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKQueue.h>
+#include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKSubmissionToken.h>
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/buffer/BufferMemory.h>
@@ -53,6 +55,9 @@ namespace hgl::graph
             hgl::AutoDelete<DeviceBuffer> staging;
             uint64_t staging_bytes=0;
             DeviceQueue *queue=nullptr;
+            SubmissionTracker *tracker=nullptr;
+            /// 提交凭据（有效=完成证明只查 tracker，可跨 wrapper 注销；无效=回退旧组装路径）
+            GpuSubmissionToken submit_token;
             uint64_t submit_serial=0;
             uint32_t fence_index=0;
             bool submitted=false;
@@ -116,6 +121,8 @@ namespace hgl::graph
                 e.cmd=src.cmd;
                 e.staging_bytes=src.staging_bytes;
                 e.queue=src.queue;
+                e.tracker=src.tracker;
+                e.submit_token=src.submit_token;
                 e.submit_serial=src.submit_serial;
                 e.fence_index=src.fence_index;
                 e.submitted=src.submitted;
@@ -355,6 +362,8 @@ namespace hgl::graph
             e.staging=staging;
             e.staging_bytes=chunk_bytes;
             e.queue=nullptr;
+            e.tracker=nullptr;
+            e.submit_token.Reset();
             e.submit_serial=0;
             e.fence_index=0;
             e.submitted=false;
@@ -641,7 +650,8 @@ namespace hgl::graph
                            DSQ::Boundary::After,"independent.compute.after_dispatch");
     }
 
-    void DebugSnapshotGPU::OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success)
+    void DebugSnapshotGPU::OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success,
+                                   const GpuSubmissionToken *token)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return;
@@ -662,9 +672,33 @@ namespace hgl::graph
                 FailEntry(state,i,(queue && queue->IsDeviceLost())?"device_lost":"submission_failed");
                 continue;
             }
+            if(token && token->IsValid()
+               && token->queue_instance==queue->GetInstanceId()
+               && token->device_generation==queue->GetDeviceGeneration())
+            {
+                // 凭据路径：证明只依赖 tracker（其生命周期晚于 wrapper），故队列注销后
+                // 在途成员仍可判定完成，不存在悬垂指针解引用。
+                e.tracker=queue->GetSubmissionTracker();
+                e.submit_token=*token;
+                e.submit_serial=token->submit_serial;
+                e.fence_index=token->fence_index;
+            }
+            else if(token && token->IsValid())
+            {
+                // 交回了凭据却不属于本队列：契约违反，绝不猜测证据归属。
+                FailEntry(state,i,"submission_evidence_mismatch");
+                continue;
+            }
+            else
+            {
+                // 无凭据的旧入口（尚未交回 token）：沿用提交后的队列计数组装 + wrapper 指针判定。
+                // R1 记为「未完全覆盖」：此路径仍可能在 wrapper 注销后失去证明能力。
+                e.tracker=nullptr;
+                e.submit_token.Reset();
+                e.submit_serial=queue->GetSubmitCount();
+                e.fence_index=queue->GetLastSubmittedFenceIndex();
+            }
             e.queue=queue;
-            e.submit_serial=queue->GetSubmitCount();
-            e.fence_index=queue->GetLastSubmittedFenceIndex();
             e.submitted=true;
             DSQ::SubmitEvidence evidence{};
             evidence.cmd_token=e.frame_token;
@@ -763,7 +797,32 @@ namespace hgl::graph
         for(uint32_t i=0;i<state.entry_count;)
         {
             PendingEntry &e=state.entries[i];
-            if(!e.submitted || !e.queue)
+            if(!e.submitted)
+            {
+                ++i;
+                continue;
+            }
+            if(e.submit_token.IsValid())
+            {
+                // 凭据路径：证明只来自 tracker（生命周期晚于 wrapper），因此队列 wrapper
+                // 注销/析构后仍能判定，绝不解引用可能悬垂的指针。
+                const SubmissionQueryResult verdict=
+                    (e.tracker?e.tracker->QueryToken(e.submit_token):SubmissionQueryResult::Error);
+                if(verdict==SubmissionQueryResult::DeviceLost)
+                {
+                    // device lost ⇒ 在途工作全部作废、GPU 空闲，可安全退役
+                    FailEntry(state,i,"device_lost");
+                    continue;
+                }
+                if(verdict!=SubmissionQueryResult::Complete)
+                {
+                    ++i;
+                    continue;
+                }
+                PublishAndRetire(state,i);
+                continue;
+            }
+            if(!e.queue)
             {
                 ++i;
                 continue;
