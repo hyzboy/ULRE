@@ -69,6 +69,7 @@ namespace
     using hgl::graph::GeometryRetireGate;
     using hgl::graph::GeometryRetireProbeGate;
     using hgl::graph::GeometryRetireEpochProven;
+    using hgl::graph::GeometryRetireEpochFromSubmit;
     using hgl::graph::kGeometryRetireEpochDelay;
     using hgl::graph::GeometryRetireGateName;
     using hgl::graph::GeometryRetireIsPermanentlyPinned;
@@ -846,11 +847,27 @@ namespace
                             "asset->DetachGeometryForRetire()"),
               "pin 检查必须排在任何移交动作之前 ⇒ 拒绝不可能留下半移交状态");
 
-        // 裁决③：`ProveCoverage` 无生产调用者 ⇒ 覆盖未满，生产代码不得自行解除该门禁。
+        // 裁决③（R5-d2 更新）：解除门禁的资格从「帧事务全覆盖证明」改为「退休时钟已绑定」。
+        // GraphicsContext / GeometryAsset 拿不到队列，因此仍然不得解除。
         Check(!ContainsToken(ctx_src,"OpenGeometryUnloadGate"),
-              "GraphicsContext 不得解除 pin 模式（解除只能等 R5 的全覆盖证明）");
+              "GraphicsContext 不得解除卸载门禁（它拿不到图形队列，没有资格声称证据）");
         Check(!ContainsToken(asset_src,"OpenGeometryUnloadGate"),
-              "GeometryAsset 不得解除 pin 模式");
+              "GeometryAsset 不得解除卸载门禁");
+
+        // ── R5-d2：门禁解除点与时钟绑定必须同源同序 ──
+        AnsiString runner_src;
+
+        if(!ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"),runner_src))
+        {
+            Check(false,"WorldRenderRunner.cpp 必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(OrderedBefore(runner_src,"geometry_registry->SetRetireClockQueue(queue);",
+                            "geometry_registry->OpenGeometryUnloadGate();"),
+              "必须先绑定时钟再解除门禁（反了会在没有凭据的世界里放开卸载）");
+        Check(ContainsToken(runner_src,"if (queue && geometry_registry->IsGeometryUnloadGateClosed())"),
+              "解除门禁必须以「队列非空」为前提（没有队列就没有有界阈值）");
 
         // R5-a：GPU 静默水位线与「关闭可证明」必须同源，否则退休凭据会自造一套更松的口径。
         AnsiString tracker_src, queue_src;
@@ -920,6 +937,23 @@ namespace
 
         Check(kGeometryRetireEpochDelay > 0ull && kGeometryRetireEpochDelay < 16ull,
               "宽限必须是小的正数：0 = 不覆盖在飞帧，过大 = 行长期滞留占容量");
+
+        // R5-d：阈值的唯一算法（GeometryRetireEpochFromSubmit）。
+        // 「0 ⇒ UINT64_MAX」是整条链路唯一能挡住「假凭据」的地方，必须逐个边界钉住。
+        Check(UINT64_MAX == GeometryRetireEpochFromSubmit(0ull),
+              "提交计数为 0 ⇒ 不得造出 0+delay 的假阈值，必须退回 pin");
+        Check(kGeometryRetireEpochDelay == GeometryRetireEpochFromSubmit(0ull + 1ull) - 1ull,
+              "首次提交后的阈值为 1+delay（不是 0+delay）");
+        Check(10ull + kGeometryRetireEpochDelay == GeometryRetireEpochFromSubmit(10ull),
+              "阈值 = 提交计数 + 宽限，单调随提交计数增长");
+        Check(GeometryRetireEpochFromSubmit(100ull) > GeometryRetireEpochFromSubmit(99ull),
+              "阈值必须严格单调（否则先卸载的反而更晚回收）");
+        // 只有「追平」才放行：阈值本身仍是未来时刻，不能立即回收。
+        Check(!GeometryRetireEpochProven(GeometryRetireEpochFromSubmit(10ull), 10ull),
+              "刚登记（水印 == 提交计数）⇒ 未追平，绝不能立即回收");
+        Check(GeometryRetireEpochProven(GeometryRetireEpochFromSubmit(10ull),
+                                        10ull + kGeometryRetireEpochDelay),
+              "宽限走完 ⇒ 追平放行");
     }
 
     /**
@@ -968,18 +1002,20 @@ namespace
               "全程没有无证据销毁");
 
         AnsiString registry_src;
+        AnsiString retirement_hdr_src;
 
-        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"), registry_src))
+        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"), registry_src)
+           || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryRetirement.h"), retirement_hdr_src))
         {
-            Check(false, "注册器源文件必须可读（从仓库根运行本测试）");
+            Check(false, "注册器/退休头文件必须可读（从仓库根运行本测试）");
             return;
         }
 
         Check(SegmentContains(registry_src, "if(retire_clock_queue)", "record.SetBit(RB_POOL_RELEASED_ALL)",
-                              "submit_serial + kGeometryRetireEpochDelay"),
-              "有界阈值必须「引用归零时的提交数 + 宽限」");
-        Check(ContainsToken(registry_src, "if(submit_serial > 0)"),
-              "队列还没注册环（计数恒 0）⇒ 不转有界，退回无界");
+                              "GeometryRetireEpochFromSubmit(retire_clock_queue->GetSubmitCount())"),
+              "有界阈值必须由「引用归零时的提交数」经唯一算法推出（GeometryRetireEpochFromSubmit）");
+        Check(ContainsToken(retirement_hdr_src, "return (submit_serial > 0ull) ? (submit_serial + kGeometryRetireEpochDelay) : UINT64_MAX;"),
+              "阈值算法必须把 0（未注册环/从未提交）退回 UINT64_MAX，不得造出 0+delay 的假凭据");
         Check(!ContainsToken(registry_src, "GetRenderSubmissionSerial"),
               "禁止用帧计数当凭据（R3-G：帧计数在录制尾推进，先于提交）");
         Check(SegmentContains(registry_src, "int GeometryAssetRegistry::PumpGeometryRetirement",

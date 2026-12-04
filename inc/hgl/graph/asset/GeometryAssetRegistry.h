@@ -251,34 +251,38 @@ namespace hgl::graph
         /// 单帧记录预算被用满的次数（>0 表示泵在分摊，不是卡住）
         int GetRetireBudgetHits()   const{return (int)retire_budget_hits;}
 
-        // ── R4-e：首版 pin 模式的单资产卸载门禁（文档 452-455）──────────────────
+        // ── 单资产卸载门禁（R4-e 引入，R5-d2 改为「时钟驱动」）──────────────────────
         //
-        // 口径：帧事务暂时无法证明覆盖了全部几何访问（`ProveCoverage` 无生产调用者，
-        // 裁决③，`coverage_merges` 恒 0）。此时任何 Geometry 只要可能进入受保护的生产
-        // 渲染，就必须 pin 到 DeviceOwner 关闭；因此**单资产卸载 / 替换**在这里被明确
-        // 拒绝并计数，而不是静默成功。文档 :428「只能在全覆盖后解除」⇒ 解除入口是
-        // `OpenGeometryUnloadGate()`，R5 闭合覆盖之前不得有生产调用者。
+        // 口径（R5-d2 更新）：门禁的解除条件不再是「帧事务覆盖已证明」，而是
+        // **「退休时钟已绑定图形队列」**。理由是可判定的：
+        // - 没有时钟 ⇒ `BeginRetire` 只能登记 `UINT64_MAX` ⇒ 记录只能等关闭静默点，
+        //   此时允许卸载只会产生「受理了却永远还不掉」的记录（对外仍是泄漏）；
+        // - 有时钟 ⇒ 每条记录都带 `submit + kGeometryRetireEpochDelay` 的有界阈值，
+        //   泵只在 `GetProvenCompletedSerial() >= 阈值` 时推进，回收只发生在
+        //   同一水印之后 ⇒ 卸载的安全性由 GPU 完成证据直接支撑，不依赖帧事务覆盖。
+        // 因此解除点是 `WorldRenderRunner::PumpRetirementAfterSubmit`（绑定时钟之后），
+        // 且队列消失（RT 重建期间）会立刻退回 pin。`GraphicsContext` / `GeometryAsset`
+        // 仍然**不得**解除（它们拿不到时钟，也没有资格声称证据）。
         //
         // 覆盖面：本类是单资产退休的唯一咽喉。`GeometryAsset::OnUnloadPayload`（负载卸载）
         // 是 `BeginRetire` 的唯一生产调用者，而引用归零策略是 `KeepMetaUnloadPayload`
-        // （`GeometryAsset.cpp:18`）⇒ 「引用归零」与「显式卸载/替换」两条入口都收敛到这里，
-        // 满足文档 :453「必须覆盖 `OnUnloadPayload()` 和引用归零的入口」。
+        // （`GeometryAsset.cpp:18`）⇒ 「引用归零」与「显式卸载/替换」两条入口都收敛到这里。
         //
         // 关闭路径不需要豁免：`Clear()` / `~GeometryAssetRegistry()` 直接 delete 句柄，
         // 不经 `BeginRetire`；句柄析构另有 `IsGPURetireOpen()` 兜底（R4-pre-a）。
-        // 被 pin 的句柄因此只是留在 `assets` 里，关闭时照常排空，不会额外泄漏。
 
-        /// pin 模式是否仍拒绝单资产卸载（默认 true = 拒绝）
+        /// 门禁是否仍拒绝单资产卸载（默认 true = 拒绝，时钟未绑定前的安全侧）
         bool IsGeometryUnloadGateClosed()const{return !geometry_unload_gate_open.load();}
 
-        /// 被 pin 模式拒绝的单资产卸载次数（关闭报告 / 契约用）
+        /// 被门禁拒绝的单资产卸载次数（关闭报告 / 契约用）
         int GetRefusedSingleUnloadCount()const{return (int)refuse_single_unload.load();}
 
         /**
-         * @brief 解除单资产卸载门禁（**只**在全覆盖证明成立后调用）。
+         * @brief 解除单资产卸载门禁（**只**在退休时钟已绑定时调用）。
          *
-         * 当前无生产调用者：调用即视为宣称「帧事务已覆盖全部几何访问」，而该前提尚未成立
-         * （裁决③）。测试通过它验证门禁两侧行为。
+         * 生产调用者是 `WorldRenderRunner::PumpRetirementAfterSubmit`：它手上有主图形队列，
+         * 先 `SetRetireClockQueue(queue)` 再调用本函数。没有队列时不得调用 ——
+         * 那种情况下解除门禁只会让记录永远还不掉。
          */
         void OpenGeometryUnloadGate();
 

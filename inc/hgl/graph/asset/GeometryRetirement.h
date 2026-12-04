@@ -125,6 +125,21 @@ enum class GeometryRetireGate : uint8_t
  */
 constexpr uint64_t kGeometryRetireEpochDelay = 3ull;
 
+/**
+ * @brief 由「引用归零那一刻的提交计数」推出有界阈值 —— 全套逻辑的**唯一算法**。
+ *
+ * 为什么单独立成纯函数：这条算法决定「一次卸载最早什么时候可能影响 GPU」，
+ * 是整个 R5-c/d 的安全性定义所在。把它藏进 `BeginRetire` 就只能靠读源码相信它；
+ * 提出来以后可以逐个边界断言（0 不造凭据、+delay、溢出方向）。
+ *
+ * `submit_serial == 0` ⇒ `UINT64_MAX`：队列还没注册环、或从未成功提交过，此时
+ * 「0 + 3」会被误当成一个真实且很容易追平的水位线（假证明 = UAF 方向），必须退回 pin。
+ */
+inline uint64_t GeometryRetireEpochFromSubmit(const uint64_t submit_serial)
+{
+    return (submit_serial > 0ull) ? (submit_serial + kGeometryRetireEpochDelay) : UINT64_MAX;
+}
+
 /// 退休记录（POD）。见文件头注释。
 struct GeometryRetireRecord
 {

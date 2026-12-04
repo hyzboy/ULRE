@@ -676,6 +676,14 @@ uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
         {
             ++collected;
             ClearRowTouch(pending.row_id);   // 回收生效 = 记账到此为止
+
+            // R5-d：回收 = 行内容与行归属**同时**改变。任何按代数缓存本池派生数据
+            // （如 TemplateFactCache 的 slot_geometry）的消费者必须看到这两个代数发生变化，
+            // 否则「行被清零后复用」这一形态会绕过它的失效判据。
+            // 有界退休让这件事在运行期真的会发生（此前只在关闭期，没有消费者还活着）。
+            ++content_version;
+            ++layout_version;
+
             if (out_recycled)
                 out_recycled->push_back(pending.row_id);
         }

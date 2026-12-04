@@ -2106,7 +2106,16 @@ namespace hgl::ecs
         //    必须看同一个队列，否则「阈值按 A 队列算、水印按 B 队列读」会造出不存在的证据。
         //    render_target 可能在 resize 后重建 ⇒ 每帧重设，代价是一次指针赋值。
         graph::IRenderTarget *target = context->Environment().GetRenderTarget();
-        geometry_registry->SetRetireClockQueue(target ? target->GetQueue() : nullptr);
+        graph::DeviceQueue    *queue  = target ? target->GetQueue() : nullptr;
+
+        geometry_registry->SetRetireClockQueue(queue);
+
+        // 时钟到手才解除单资产卸载门禁（R5-d2）。理由是可判定的，不是「大概可以了」：
+        // 没有队列 ⇒ 没有提交计数 ⇒ 没有有界阈值 ⇒ 记录只能等关闭静默点，
+        // 此时允许卸载只会产生「受理了却永远还不掉」的记录（对外仍表现为泄漏）。
+        // 有时钟 ⇒ 每条记录都带 submit+宽限 的阈值，泵与回收都由已证明完成水位线把关。
+        if (queue && geometry_registry->IsGeometryUnloadGateClosed())
+            geometry_registry->OpenGeometryUnloadGate();
 
         // ② 推进退休阶段。记录预算把突发摊到多帧；到上限计数进 budget 桶，
         //    所以「在分摊」与「卡住」在关闭报告里能分辨。

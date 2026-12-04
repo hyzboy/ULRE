@@ -611,7 +611,7 @@ namespace
                 "submitted = SubmitFrameToRenderTarget(deltaTime, &queue_submit);",
                 "PumpRetirementAfterSubmit();");
             const bool runner_binds_clock = ContainsToken(runner_src,
-                "geometry_registry->SetRetireClockQueue(target ? target->GetQueue() : nullptr);");
+                "geometry_registry->SetRetireClockQueue(queue);");
             const bool runner_has_record_budget = ContainsToken(runner_src,
                 "geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame)");
             const bool runner_has_row_budget = ContainsToken(runner_src,

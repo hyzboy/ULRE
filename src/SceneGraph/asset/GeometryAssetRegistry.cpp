@@ -292,12 +292,7 @@ namespace hgl::graph
         // 拿不到时钟（未绑定队列 / 队列尚未注册环 ⇒ 计数恒 0）⇒ 保持 UINT64_MAX：
         // 也就是退回「只在关闭静默点回收」，绝不能凭空造一个 0 或帧计数当凭据。
         if(retire_clock_queue)
-        {
-            const uint64_t submit_serial = retire_clock_queue->GetSubmitCount();
-
-            if(submit_serial > 0)
-                record.ready_epoch = submit_serial + kGeometryRetireEpochDelay;
-        }
+            record.ready_epoch = GeometryRetireEpochFromSubmit(retire_clock_queue->GetSubmitCount());
 
         if(!payload.HasPoolResources())
             record.SetBit(RB_POOL_RELEASED_ALL);    //本就无池资源：①②③④ 空转即完成
@@ -408,9 +403,9 @@ namespace hgl::graph
         // exchange 而非「读后写」：并发下仍然只告警一次，且不会两边都判到未告警
         if(!single_unload_warned.exchange(true))
         {
-            GLogWarning(u8"[GeometryAssetRegistry] 首版 pin 模式：帧事务覆盖未满，拒绝单资产卸载/替换"
-                        u8"（reason=%s）。几何体随 DeviceOwner 关闭时排空；解除需要全覆盖证明"
-                        u8"（OpenGeometryUnloadGate，R5）。",
+            GLogWarning(u8"[GeometryAssetRegistry] 单资产卸载被拒：退休时钟尚未绑定图形队列"
+                        u8"（reason=%s）。几何体随 DeviceOwner 关闭时排空；"
+                        u8"时钟绑定后会自动解除（见 WorldRenderRunner::PumpRetirementAfterSubmit）。",
                         reason ? reason : "null");
         }
 
@@ -424,8 +419,10 @@ namespace hgl::graph
 
         geometry_unload_gate_open = true;
 
-        GLogWarning(u8"[GeometryAssetRegistry] 单资产卸载门禁已解除：调用方宣称帧事务已覆盖全部几何访问。"
-                    u8"该前提由 R5 的覆盖闭合负责，未闭合即解除视为缺陷。");
+        GLogWarning(u8"[GeometryAssetRegistry] 单资产卸载门禁已解除：退休时钟已绑定图形队列，"
+                    u8"此后每条退休记录都带「引用归零提交数 + 宽限」的有界阈值，"
+                    u8"由已证明完成水位线（GetProvenCompletedSerial）把关回收。"
+                    u8"没有时钟时仍会自动退回 pin（leak_and_report）。");
     }
 
     void GeometryAssetRegistry::Clear()
