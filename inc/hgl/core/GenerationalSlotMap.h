@@ -228,6 +228,26 @@ namespace hgl
         }
 
         /**
+         * 按谓词查找存活槽位（线性）。给「行号 → 句柄」这类反向映射用：
+         * 调用点都在创建/装配期，不在每帧热路径。
+         */
+        template<typename Predicate>
+        Handle FindIf(Predicate &&pred) const noexcept
+        {
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                const Slot &slot = slots[i];
+                if (!slot.alive || !slot.payload)
+                    continue;
+
+                if (pred(*slot.payload))
+                    return Handle::Make(static_cast<uint32>(i), slot.generation, device_generation);
+            }
+
+            return Handle();
+        }
+
+        /**
          * 让**全部**句柄立即失效（关闭 / 设备重建）。不交出载荷：调用方按自己的
          * 销毁顺序处置（`TextureAssetTable::ReleaseAll` 就是「先失效、后 delete」）。
          *

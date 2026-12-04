@@ -13,6 +13,7 @@
 // 线程契约：只在主线程读写（与其它组件一致）。
 
 #include <hgl/ecs/core/entity/ComponentRow.h>
+#include <hgl/core/ResourceHandle.h>
 
 namespace hgl::ecs
 {
@@ -20,17 +21,41 @@ namespace hgl::ecs
      * @brief 单实体模型引用组件（CPU-only：无 GPU 行，gpu_row_bytes = 0）。
      *
      * 无虚表。可见性掩码按部件位压缩，超过 64 个部件的模板只掩码前 64 个（其余恒可见）。
+     *
+     * P2-3：跨帧身份改为 `ModelTemplateHandle`（代际句柄），`template_id` 只是
+     * **解析结果**。模板行号在归还后会被下一个模板复用（ABA），旧实体拿旧行号会
+     * 静默画成别人的模型；句柄在行归还时立即失效，`GetTemplateID()` 随之返回
+     * `kInvalidModelTemplateID`，消费方据此跳过该实体，不会画错。
      */
     struct GPUModelRefComponent : public ComponentRow
     {
     private:
-        uint32_t template_id = 0;   ///< 模板池行 ID（0 = 无效/未绑定，见 kInvalidModelTemplateID）
+        /// 模板行号的代际身份（权威）。无效 ⇒ 走 `legacy_template_id` 的旧语义。
+        ModelTemplateHandle template_handle;
+
+        /**
+         * 旧语义行号：**只在设置时拿不到注册表**（例如无图形上下文的测试/离屏装配）
+         * 时使用。这种情况下无法把行号升级为可失效的句柄，只能沿用改造前
+         * 「调用方保证行号仍有效」的约定 —— 与改造前行为逐字一致。
+         */
+        uint32_t legacy_template_id = 0;
+
         bool automatically_normalized = false; ///< Collector owns the primitive-to-template binding.
 
     public:
-        uint32_t GetTemplateID() const { return template_id; }
+        /// 模板行号（**每次解析**）：句柄失效 / 无注册表 ⇒ `kInvalidModelTemplateID`。
+        uint32_t GetTemplateID() const;
+
+        /// 代际句柄（权威身份）；走旧语义时无效。
+        ModelTemplateHandle GetTemplateHandle() const { return template_handle; }
+
         bool IsAutomaticallyNormalized() const { return automatically_normalized; }
+
+        /// 按行号绑定：能拿到注册表 ⇒ 自动升级为句柄；否则退回旧语义行号。
         void SetTemplateBinding(uint32_t id, bool automatic = false);
+
+        /// 按句柄绑定（推荐：调用点已有 `GlobalSSBOBufferRegistry` 时用这个）。
+        void SetTemplateBindingHandle(ModelTemplateHandle handle, bool automatic = false);
 
         // ── 可见性 ────────────────────────────────────────────────────────
         /// 动态事实：完整收集和快路径每帧重发布，直接写入不影响拓扑。

@@ -8,6 +8,8 @@
 #include <hgl/graph/ShaderBufferSources.h>
 #include <hgl/graph/ubo/GlobalAddresses.h>
 #include <hgl/mtl/MaterialDataBlock.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/type/ValueArray.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/vk/buffer/ActiveRowLease.h>
 #include <hgl/vk/buffer/StructView.h>
@@ -147,6 +149,24 @@ private:
     };
     GlobalAddressesSlot global_addresses_slots[kGlobalAddressesSlotCount];
 
+    // ── 模型模板行号的代际身份（P2-3）────────────────────────────────────
+    //
+    // 模板行号由 `Acquire(ModelTemplatePool)` 发出、`ReleaseID` 归还，归还后可能被
+    // 下一个模板复用（ABA）：旧实体持有旧行号 ⇒ **静默画成别人的模型**，不报错。
+    // 因此在发号/归还处维护代际槽表，`ModelTemplateHandle` 成为跨帧身份，
+    // 行号只是「当前解析结果」。载荷单独堆分配以保证地址稳定（槽表存的是裸指针）。
+    struct ModelTemplateSlot
+    {
+        uint32_t template_id = 0;
+    };
+
+    GenerationalSlotMap<ModelTemplateTag, ModelTemplateSlot> model_template_slots;
+
+    /// 载荷存储：`ValueArray` 会搬迁、`ManagedArray` 只收非平凡类型 ⇒ 单独堆分配，
+    /// 保证槽表里的指针地址稳定（与 `TextureAssetTable`/`PrimitiveAssetRegistry`
+    /// 的既有做法一致：注册表持有并显式 delete）。
+    ValueArray<ModelTemplateSlot *>                         model_template_slot_store;
+
     GlobalSSBOBufferRegistry(GraphicsContext *);
     ~GlobalSSBOBufferRegistry() = default;
 
@@ -252,7 +272,24 @@ public:
     uint32_t Acquire(GlobalSSBOType type)
     {
         auto *pool = GetPool(type);
-        return pool ? pool->Acquire() : ActiveRowPool::InvalidRowID;
+        if (!pool)
+            return ActiveRowPool::InvalidRowID;
+
+        const uint32_t id = pool->Acquire();
+        if (id == ActiveRowPool::InvalidRowID)
+            return id;
+
+        // 模板行：登记代际身份（P2-3）。同一行号被复用时旧句柄必然失效。
+        if (type == GlobalSSBOType::ModelTemplatePool)
+        {
+            auto *slot = new ModelTemplateSlot();
+            slot->template_id = id;
+
+            model_template_slot_store.Add(slot);
+            model_template_slots.Acquire(slot);
+        }
+
+        return id;
     }
 
     /// 归还单行。退休未开闸时由池转为 pin（行保持占用、计入退休拒绝），
@@ -261,7 +298,34 @@ public:
     bool ReleaseID(GlobalSSBOType type, uint32_t id, uint64_t ready_epoch = UINT64_MAX)
     {
         auto *pool = GetPool(type);
-        return pool ? pool->Release(id, ready_epoch) : false;
+        if (!pool)
+            return false;
+
+        const bool accepted = pool->Release(id, ready_epoch);
+        if (!accepted)
+            return false;   // 被 pin / 拒绝：行仍归本模板，句柄必须继续有效
+
+        // 模板行：让该行号对应的句柄立即失效（P2-3）。先失效、后销毁载荷 ——
+        // 反过来的话，释放与消费方一次 Resolve 之间会出现「句柄有效、对象已没了」。
+        if (type == GlobalSSBOType::ModelTemplatePool)
+        {
+            const ModelTemplateHandle handle = model_template_slots.FindIf(
+                [id](const ModelTemplateSlot &slot) { return slot.template_id == id; });
+
+            if (handle.IsValid())
+            {
+                if (ModelTemplateSlot *slot = model_template_slots.Release(handle))
+                {
+                    const int index = model_template_slot_store.Find(slot);
+                    if (index >= 0)
+                        model_template_slot_store.Delete(index);
+
+                    delete slot;
+                }
+            }
+        }
+
+        return true;
     }
 
     bool Write(GlobalSSBOType type, uint32_t id, const void *data, uint32_t bytes)
@@ -286,6 +350,36 @@ public:
     {
         const auto *pool = GetPool(type);
         return pool ? pool->IsActive(id) : false;
+    }
+
+    // ---- 模型模板行的代际身份（P2-3）----
+
+    /// 行号 → 句柄；不是当前存活模板行（含 0 / 已归还）返回无效句柄。
+    ModelTemplateHandle GetModelTemplateHandle(const uint32_t template_id) const
+    {
+        if (template_id == 0 || template_id == ActiveRowPool::InvalidRowID)
+            return ModelTemplateHandle();
+
+        return model_template_slots.FindIf(
+            [template_id](const ModelTemplateSlot &slot) { return slot.template_id == template_id; });
+    }
+
+    /**
+     * 句柄 → 行号。**失效即 0**（kInvalidModelTemplateID）：行已被归还/复用、
+     * 设备换代、或句柄不属于本注册表 —— 消费方必须据此跳过该模板，绝不能用旧行号。
+     */
+    uint32_t ResolveModelTemplateID(const ModelTemplateHandle handle) const
+    {
+        const ModelTemplateSlot *slot =
+            const_cast<GenerationalSlotMap<ModelTemplateTag, ModelTemplateSlot> &>(model_template_slots)
+                .Resolve(handle);
+
+        return slot ? slot->template_id : 0u;
+    }
+
+    GenerationalSlotMap<ModelTemplateTag, ModelTemplateSlot>::Stats GetModelTemplateHandleStats() const
+    {
+        return model_template_slots.GetStats();
     }
 
     // ---- 连续行区间（批量数据块专用）----

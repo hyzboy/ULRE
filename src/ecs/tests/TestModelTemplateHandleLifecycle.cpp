@@ -1,0 +1,151 @@
+// TestModelTemplateHandleLifecycle.cpp —— P2-3：模型模板行号 ABA 的代际防护
+//
+// 为什么这条单独成测：模板行号是**池行**，归还后会被下一个模板复用。旧实体若还
+// 拿着旧行号，GPU 展开会把它画成**别人的模型** —— 不报错、不崩溃，只是画错。
+// 句柄化把「行号」降级为「解析结果」，失效后解析为 0，消费方据此跳过。
+//
+// 判据分三类：
+//   1) 结构契约（编译期）：组件的权威身份是 `ModelTemplateHandle`；
+//   2) 组件语义（运行期）：旧语义行号路径逐字不变；有句柄但无注册表时 fail-closed；
+//   3) ABA 机制（运行期）：同一行号被重新发号后，旧句柄必须解析失败。
+//
+// 运行：`TestModelTemplateHandleLifecycle`，退出码 0 = 全部通过。
+
+#include <hgl/ecs/components/GPUModelRefComponent.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+#include <type_traits>
+
+using namespace hgl;
+using namespace hgl::ecs;
+
+namespace
+{
+    constexpr uint32_t kInvalid = graph::ssbo::kInvalidModelTemplateID;
+
+    int g_failed = 0;
+    int g_passed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestModelTemplateHandleLifecycle 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    // ── 1. 结构契约（编译期）─────────────────────────────────────────────
+    static_assert(std::is_same_v<decltype(((const GPUModelRefComponent *)nullptr)->GetTemplateHandle()),
+                                 ModelTemplateHandle>,
+                  "P2-3 模板的权威身份必须是 ModelTemplateHandle");
+
+    static_assert(!std::is_pointer_v<decltype(((const GPUModelRefComponent *)nullptr)->GetTemplateHandle())>,
+                  "P2-3 模板身份不得是裸指针");
+
+    static_assert(std::is_same_v<decltype(((const GPUModelRefComponent *)nullptr)->GetTemplateID()),
+                                 uint32_t>,
+                  "P2-3 GetTemplateID 仍是行号读取入口（解析结果）");
+
+    static_assert(ModelTemplateHandle::Kind == ResourceKind::ModelTemplate,
+                  "P2-3 ModelTemplateHandle 的 kind 必须是 ModelTemplate");
+
+    // ── 2. 组件语义 ──────────────────────────────────────────────────────
+    void TestLegacyPathUnchanged()
+    {
+        // 无 owner/context ⇒ 只能退到旧语义行号（测试/离屏装配的既有用法）。
+        GPUModelRefComponent ref;
+
+        Check(kInvalid == ref.GetTemplateID(), "P2-3 未绑定必须是 0（kInvalidModelTemplateID）");
+        Check(!ref.GetTemplateHandle().IsValid(), "P2-3 未绑定时句柄必须无效");
+
+        ref.SetTemplateBinding(7u);
+        Check(7u == ref.GetTemplateID(), "P2-3 旧语义行号必须原样可读（与改造前一致）");
+        Check(!ref.GetTemplateHandle().IsValid(), "P2-3 旧语义路径不得凭空造出句柄");
+
+        ref.SetTemplateBinding(9u, true);
+        Check(9u == ref.GetTemplateID(), "P2-3 换行号必须生效");
+        Check(ref.IsAutomaticallyNormalized(), "P2-3 automatic 标志必须保存");
+
+        ref.SetTemplateBinding(0u);
+        Check(kInvalid == ref.GetTemplateID(), "P2-3 解绑后必须回到 0");
+    }
+
+    void TestHandleWithoutRegistryFailsClosed()
+    {
+        GPUModelRefComponent ref;
+
+        const ModelTemplateHandle handle = ModelTemplateHandle::Make(1, 3, 0);
+        ref.SetTemplateBindingHandle(handle);
+
+        Check(ref.GetTemplateHandle() == handle, "P2-3 显式句柄必须原样保存");
+
+        // 关键判据：拿不到注册表 ⇒ 无法证明行号仍归本模板 ⇒ 必须返回 0。
+        // 若这里返回了行号，说明实现里回退到了某个缓存值（ABA 风险回来了）。
+        Check(kInvalid == ref.GetTemplateID(),
+              "P2-3 无注册表可解析时必须返回 kInvalidModelTemplateID（fail-closed）");
+    }
+
+    void TestDetachClearsIdentity()
+    {
+        GPUModelRefComponent ref;
+        ref.SetTemplateBindingHandle(ModelTemplateHandle::Make(2, 4, 0));
+
+        ref.OnDetach();
+
+        Check(!ref.GetTemplateHandle().IsValid(), "P2-3 卸载后句柄必须清空");
+        Check(kInvalid == ref.GetTemplateID(), "P2-3 卸载后不得再报出模板行号");
+    }
+
+    // ── 3. ABA 机制（注册表所用的同一套槽表语义）─────────────────────────
+    void TestReissuedRowInvalidatesOldHandle()
+    {
+        struct RowSlot { uint32_t row = 0; };
+
+        GenerationalSlotMap<ModelTemplateTag, RowSlot> slots;
+        RowSlot slot_a, slot_b;
+
+        slot_a.row = 5;
+        const ModelTemplateHandle first = slots.Acquire(&slot_a);
+        Check(first.IsValid(), "P2-3 首次发号必须得到有效句柄");
+
+        slots.Release(first);
+
+        // 行 5 被归还后重新分配给另一个模板 —— 这正是 ABA 场景。
+        slot_b.row = 5;
+        const ModelTemplateHandle second = slots.Acquire(&slot_b);
+
+        Check(second.Index() == first.Index(), "P2-3 复用必须是同一槽位（否则本用例失去判据）");
+        Check(second != first, "P2-3 复用后必须产生不同句柄（代际已变）");
+        Check(nullptr == slots.Resolve(first), "P2-3 旧句柄解析必须失败（不得命中新模板）");
+        Check(slots.Resolve(second) == &slot_b, "P2-3 新句柄必须解析到新模板");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestModelTemplateHandleLifecycle"));
+
+    TestLegacyPathUnchanged();
+    TestHandleWithoutRegistryFailsClosed();
+    TestDetachClearsIdentity();
+    TestReissuedRowInvalidatesOldHandle();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestModelTemplateHandleLifecycle: %d 项通过，%d 项失败 ===", g_passed, g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestModelTemplateHandleLifecycle: %d 项全部通过 ===", g_passed);
+    return 0;
+}

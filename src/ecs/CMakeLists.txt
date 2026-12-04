@@ -586,6 +586,9 @@ add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
 # 图元资产句柄化（P2-2）：内联资产语义不变 + 无注册表时必须 fail-closed。
 add_ecs_test(TestPrimitiveHandleLifecycle tests/TestPrimitiveHandleLifecycle.cpp)
 
+# 模型模板行号句柄化（P2-3）：ABA 防护 + 旧语义行号路径不变。
+add_ecs_test(TestModelTemplateHandleLifecycle tests/TestModelTemplateHandleLifecycle.cpp)
+
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
@@ -1483,6 +1486,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestPrimitiveHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;primitive" TIMEOUT 60)
+
+    # 模型模板行号句柄化（P2-3）
+    add_test(
+        NAME TestModelTemplateHandleLifecycle
+        COMMAND TestModelTemplateHandleLifecycle)
+    set_tests_properties(
+        TestModelTemplateHandleLifecycle
+        PROPERTIES LABELS "ecs;resource_handle;gpu-model" TIMEOUT 60)
 
     add_test(
         NAME TestVisibilityStorage

@@ -108,6 +108,9 @@ void GlobalSSBOBufferRegistry::OnGraphicsContextChanged(GraphicsContext *gc)
 
 void GlobalSSBOBufferRegistry::Release()
 {
+    // 池即将拆除：模板行句柄必须整体失效（此后再解析一律 0，消费方 fail-closed）。
+    model_template_slots.InvalidateAll();
+
     if (global_addresses_table)
     {
         delete global_addresses_table;
