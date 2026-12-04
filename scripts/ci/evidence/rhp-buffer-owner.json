@@ -1,0 +1,813 @@
+{
+  "task": "rhp-buffer-owner",
+  "kind": "implementation",
+  "commit": "6d53f40bbe1fcb5a44b02a53175eb87186236372",
+  "prerequisites": [
+    {
+      "id": "rh3-close-protocol",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh3-close-protocol.json",
+      "commit": "bb7cb0e3808ae3726d12420cf4c2adda903b779f"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "唯一所有权：IBO 只由 BufferManager 经槽表登记与释放",
+      "status": "met",
+      "evidence": "缺口事实：旧 BufferManager::CreateIBO 返回裸 IndexBuffer 指针，身份是 AutoIdObjectManager 的 int 型 BufferID，无代际、无域、无借用；GeometryData::InitIBO 在替换 IBO 时无条件 delete ibo，对 BufferManager 路径留下悬空登记，对 VertexDataManager 路径销毁的是共享 IBO。修复锚点：inc/hgl/graph/module/BufferManager.h 新增 BufferSlotMap 指针成员与 SetBufferSlots / GetBufferSlots，IBO 家族改为 CreateIBO 返回 BufferHandle、BorrowIBO 返回 BufferBorrow、ResolveIBO 经 PeekForDiagnostics 加 BufferKind 校验、HandleOfIBO 反查、ReleaseIBO 返回三态 ReleaseResult、DrainReleasedIBO 收推迟载荷；src/SceneGraph/module/BufferManager.cpp 里 IBO 不再进入 rm_buffers。inc/hgl/graph/geo/VKGeometryData.h 新增纯虚 DestroyIBO()，src/SceneGraph/geo/VKGeometryData.cpp 三条所有权路径各自实现：设备自持路径 delete、BufferManager 路径先 ibo_borrow.Reset() 再 buffer_manager->ReleaseIBO(ibo_handle) 再置空观察指针、VertexDataManager 共享路径只置空观察指针。inc/hgl/vk/buffer/BufferOwner.h 新增 BufferKind 判别式，IndexBuffer 构造即置 BufferKind::Index。测试锚点：TestBufferHandleLifecycle 的 BO-2 证明登记与 FindHandle 反查往返一致、BO-9 证明共享 IBO 在两个观察者析构后只销毁一次；TestGeometryRetirement 的 BM 段源码契约断言不得出现 delete ibo，且归还借用必须早于请求释放。真机锚点：6 次 ctest 与 6 次直接运行日志中 undestroyed index buffers 告警为 0 条"
+    },
+    {
+      "item": "失败不留半登记：任一可失败步骤回滚后计数与身份不变",
+      "status": "met",
+      "evidence": "缺口事实：旧 CreateIBO 丢弃 rm_buffers.Add(buf) 的返回值。CMCore/inc/hgl/type/ObjectManager.h:356 的 AutoIdObjectManager::Add 失败返回 -1 且按值去重，失败时缓冲区既没进目录也没被销毁，调用者拿到一个谁都不拥有的指针。修复锚点：src/SceneGraph/module/BufferManager.cpp 改为两阶段登记 —— ReserveSlotCapacityForRegistration 先占容量，device->CreateIBO 造载荷，ReserveRegistration 预备身份（reserved 为真、alive 为假、reserved_count 加一），CommitRegistration 才转活并返回句柄；任一步失败即 CancelRegistration 加销毁载荷。守卫顺序：设备或槽表缺失、index_count 为 0、device->IsSupport 拒绝索引类型、容量预留失败一律返回空句柄且不造载荷；载荷为空返回空句柄；reservation 无效则销毁载荷；句柄无效则取消登记并销毁载荷。测试锚点：TestBufferHandleLifecycle 的 BO-3 覆盖四条失败路径 —— 空载荷被 ReserveRegistration 拒绝（registration_rejected 加一、admission_failed 为真）、SetFaultInjectionForTesting(false,true,false) 注入 free-reserve 失败、reserve 成功后主动 CancelRegistration、以及在从未发过身份的独立新表上 SetSlotCapacityForTesting(1) 造真实容量耗尽；每条都断言 live_count / total_acquired / reserved_count 与身份逐字未动"
+    },
+    {
+      "item": "借用可用：ResourceBorrow 拿到带租约载荷，归还前不销毁",
+      "status": "met",
+      "evidence": "缺口事实：旧路径没有任何借用口径，释放即刻 delete，使用者手里的指针随时可能失效。修复锚点：inc/hgl/vk/VertexBufferAllocator.h 公开 BufferSlotMap 与 BufferBorrow 别名，新增 BorrowAllocatorIBO(BufferHandle) 与 ReleaseAllocatorIBO(BufferHandle)；BufferManager::BorrowIBO 对 GetBufferKind() 不等于 BufferKind::Index 的载荷返回空 BufferBorrow；inc/hgl/graph/geo/VertexDataManager.h 新增 ibo_handle 与 ibo_borrow 成员，ibo 明确降级为非拥有观察指针，Init、析构、失败清理三条路径同步迁移。语义锚点：ResourceControlStore.h:48 的 SlotReleaseResult 三态 —— Released 身份已死且载荷交出、DeferredUses 身份已死但载荷在最后一次归还时交出、Failed 一字未动；ReleaseSlot 在改动状态前先预留空闲槽，borrow_count 非 0 时若 ReserveOnePendingRelease 失败会回滚 alive / live_count / total_released 并返回 Failed。测试锚点：BO-4 借用未归还时 TryClose 返回 BlockedByUses 且 PeekCloseBlockers().borrow_slots 大于 0、不得记为准入关闭；BO-5 DeferredUses 后归还借用恰好销毁一次；BO-7 异类载荷被拒；BO-10 先释放后归还的次序下先推迟再收敛。实测教训：必须先 borrow.Reset() 再 ReleaseIBO，否则只能拿到 DeferredUses，该次序已写入 TestGeometryRetirement 的源码契约"
+    },
+    {
+      "item": "独立目录可用：Buffer 域独立于 Primitive 域，ResourceDomainRegistry 可查",
+      "status": "met",
+      "evidence": "缺口事实：IBO 原先只有 AutoIdObjectManager 的自增 int 目录，既不在 ResourceDomainRegistry 里，也不与设备世代绑定。修复锚点：src/SceneGraph/render/GraphicsContext.cpp 在 buffer_manager 创建之后、SSBOBufferRegistry 之前，用 ResourceDomainDesc::Device(ResourceKind::Buffer, next_graphics_context_id++, device_generation) 向 GetResourceDomainRegistry() 申请独立域，device_generation 取自 VulkanDevAttr::device_generation；随后 buffer_slots_.BindDomain 与 BindDeviceGeneration，任一失败即 Initialize 返回失败；成功后 buffer_manager->SetBufferSlots(&buffer_slots_)。inc/hgl/graph/core/GraphicsContext.h 新增 GetBufferSlots 与 GetBufferHandleDomain。生命周期落点（关键设计）：GraphicsContext::Close 本身就是 ContributorRetireResources，其尾部 SAFE_CLEAR(module_manager) 会销毁 BufferManager，而 ContributorCloseDomains 只在 RetireResources 成功之后才跑；~GenerationalSlotMap 走的是非准入的 CloseDomain()，所以放在 GraphModule 里的表永远无法满足 ClosedViaAdmission()。因此 BufferSlotMap 作为 GraphicsContext 的值成员，BufferManager 持非拥有指针。载荷类型是基类 BufferOwner，R4 可把 VAB / DeviceBuffer / 间接缓冲加进同一张表、同一个域，不另建试点专用注册表。测试锚点：BO-2 断言域为 DeviceBound 且与 Primitive 域不同号、BO-8 AdvanceDeviceGeneration 后全部身份作废、BO-6 槽位复用后世代号改变故陈旧句柄被拒；TestPrimitiveHandleLifecycle 40 项原样通过，证明两域并列互不干扰"
+    },
+    {
+      "item": "旧接口同提交删除：裸指针 CreateIBO 家族与 CreateAllocatorNamedIBO 不复存在",
+      "status": "met",
+      "evidence": "缺口事实：CreateIBO8 与 CreateIBO16 分别用 IndexType::U8 与 U16，而 VulkanDevice::IsSupport 只接受 U32，这两个入口永远失败；CreateAllocatorNamedIBO 零调用者。修复锚点：inc/hgl/graph/module/BufferManager.h 同提交删除全部 8 个 CreateIBO8 / CreateIBO16 / CreateIBO32 重载，inc/hgl/vk/VertexBufferAllocator.h 同提交删除 CreateAllocatorNamedIBO，CreateAllocatorIBO 改返回 BufferHandle。不保留任何旧签名兼容桥。调用者迁移：44 处 IBO 调用点普查后全量迁移，VertexBufferAllocator.h、BufferManager.h 与 .cpp、VertexDataManager.h 与 .cpp、VKGeometryData.h 与 .cpp、GraphicsContext.h 与 .cpp 同提交改完；GeometryLoader.cpp:408 与 1817、GeometryCreater.cpp:114 与 426 的 InitIBO 调用点签名未变故无需改动。编译锚点：两配置各 6 个生产库（ULRE.ECS.Core / ULRE.ECS.Render / ULRE.Work / ULRE.WorldAssembly / ULRE.SceneGraph / ULRE.Vulkan）全部 exit=0，证明没有遗漏的调用者。明确保留的裸指针站点（不属本步范围）：inc/hgl/vk/VKDevice.h:347 到 355 的设备直建入口、src/Vulkan/buffer/IndexBuffer.cpp 的内部实现、VertexDataManager.cpp:159 与 VKGeometryData.cpp:209 的设备自持路径"
+    },
+    {
+      "item": "范围声明：仅 IndexBuffer；其余 Buffer/BDA 仍由 R4 迁移",
+      "status": "met",
+      "evidence": "试点选择依据：IndexBuffer 是唯一一种「创建入口、拥有者、登记目录、全部直接调用者」都能在本次提交内闭合的生产 Buffer。CreateUBO 与 CreateINBO 零生产调用者，无法构成真实闭环；CreateSSBO、间接缓冲、arena、BDA 发布落在 rh4-buffer-refs 的修改范围内；VertexAttribBuffer 波及面过大。本步明确不迁移：设备直连 IBO 入口（VulkanDevice::CreateIBO 自持路径，即 GeometryDataPrivateBuffer 与 allocator 为空时的 VertexDataManager）、全部 VAB、UBO / SSBO / INBO、间接缓冲、arena、BDA 长期绑定缓存。这些仍由 rh4-buffer-refs 承接，且每个 rh4 任务在 SQL 里显式额外依赖 rhp-gate。载荷类型选基类 BufferOwner 而非 IndexBuffer，正是为了让 R4 直接扩展同一张表、同一个域，而不新建第二套注册表。未迁移路径的回归锚点：TestGlobalSSBORowRange、TestClusterSelectionAbi、TestGeometryRetirement 的 VAB 契约段在两配置下原样通过。已知前置缺口（下一步处理）：IBO 在所有 BufferAllocPolicy 下都缺 VK_BUFFER_USAGE_TRANSFER_SRC_BIT，真实 copy 与读回需要前置小步 rhp-buffer-transfer-cap；VKBufferReadback 自持临时 fence 加 vkQueueWaitIdle，源码明写不产生可退休证据，属旁路，不得用作试点证据"
+    },
+    {
+      "item": "准入关闭接入：ContributorCloseDomains 覆盖 Buffer 域，breach 兜底不再触及 IBO",
+      "status": "met",
+      "evidence": "缺口事实：BufferManager::Release 原先在析构里偷偷清空残留缓冲区，把违约证据抹掉；Buffer 域从未进入设备关闭的资源占用普查与清域阶段。修复锚点：inc/hgl/graph/module/BufferManager.h 的 Release 改为只做正常回收（DrainReleasedIBO 收干净已归还借用的推迟载荷），随后仅对 GetStats().live_count 非 0 如实告警，不再清空；真正的违约判定交给 GraphicsContext 的准入关闭。src/SceneGraph/render/GraphicsContext.cpp 两个 contributor 钩子都聚合 Buffer 域：ContributorSampleResources 在 Primitive 占用之后累加 PeekCloseBlockers 的 borrow_slots / pending_release_tasks / dependency_leases，未准入关闭则 domains_alive 加一；ContributorCloseDomains 调 buffer_slots_.TryClose(nullptr,&buffer_blockers)，两域都 Closed 才返回真，否则累加 domains_closing 并串接拒绝原因。两处都以 buffer_slots_.GetDomain() 非 0 为守卫：未绑定的表 TryClose 返回 Failed，会把关闭永久卡住；而两个 ready 标志都不能用来提前返回，因为 Close 在清域阶段之前已把它们置假。正常路径对账：模块销毁是逆创建序，GeometryManager 先于 BufferManager 死亡，geometry_asset_registry_.Clear() 也早于 SAFE_CLEAR(module_manager)，故 live_count 应为 0。实测锚点：76 份日志全文扫描 undestroyed index buffers 告警 0 条、tracked Vulkan objects still alive 告警 0 条、DESTROY-WARNING 0 条、Validation Error 0 条、breach 0 条；6 次 ctest 与 6 次直接运行全部 exit=0、非 SKIP、未被看门狗击杀。测试锚点：BO-4 与 BO-10 证明借用未归还时准入关闭被阻塞而非被兜底绕过"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/buffer/BufferOwner.h",
+    "inc/hgl/vk/buffer/IndexBuffer.h",
+    "inc/hgl/vk/VertexBufferAllocator.h",
+    "inc/hgl/graph/module/BufferManager.h",
+    "inc/hgl/graph/geo/VertexDataManager.h",
+    "inc/hgl/graph/geo/VKGeometryData.h",
+    "inc/hgl/graph/core/GraphicsContext.h",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/SceneGraph/geo/VertexDataManager.cpp",
+    "src/SceneGraph/geo/VKGeometryData.cpp",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/ecs/CMakeLists.txt",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "src/ecs/tests/TestGeometryRetirement.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rhp-buffer-owner/build-TestResourceBorrow.log",
+      "log_sha256": "06ecbdfb97af9dbe",
+      "notes": "2026-12-05T07:41:55 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceBorrow.log（4 行 / 206 字节 / sha256 前缀 06ecbdfb97af9dbe）；该目标构建命令 `cmake --build build --config Debug --target TestResourceBorrow --parallel 1` 于 2026-12-05T07:39:34 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceBorrow: 238 项全部通过 ===」，断言 238 项、失败 0 项。该目标是借用计数与归还的既有基线。本步新增 BufferBorrow 别名与 BorrowAllocatorIBO / BorrowIBO 两个生产入口，共用同一份 ResourceBorrow 实现，重跑确认借用语义逐字未被破坏"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rhp-buffer-owner/build-TestSlotMapCapacity.log",
+      "log_sha256": "f627fa3c14f19b4f",
+      "notes": "2026-12-05T07:41:55 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestSlotMapCapacity.log（4 行 / 208 字节 / sha256 前缀 f627fa3c14f19b4f）；该目标构建命令 `cmake --build build --config Debug --target TestSlotMapCapacity --parallel 1` 于 2026-12-05T07:39:36 退出码 0；汇总行「[#3][ObjectLogger:1] === TestSlotMapCapacity: 465 项全部通过 ===」，断言 465 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rhp-buffer-owner/build-TestResourceDomainResolve.log",
+      "log_sha256": "9675f53dca64d2ab",
+      "notes": "2026-12-05T07:41:56 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceDomainResolve.log（4 行 / 219 字节 / sha256 前缀 9675f53dca64d2ab）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDomainResolve --parallel 1` 于 2026-12-05T07:39:38 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomainResolve: 86 项全部通过 ===」，断言 86 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rhp-buffer-owner/build-TestResourceDomain.log",
+      "log_sha256": "d53b8811455d3d5c",
+      "notes": "2026-12-05T07:41:56 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceDomain.log（4 行 / 206 字节 / sha256 前缀 d53b8811455d3d5c）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDomain --parallel 1` 于 2026-12-05T07:39:40 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomain: 101 项全部通过 ===」，断言 101 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rhp-buffer-owner/build-TestResourceHandleCore.log",
+      "log_sha256": "c8ce390aaef32332",
+      "notes": "2026-12-05T07:41:56 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceHandleCore.log（4 行 / 214 字节 / sha256 前缀 c8ce390aaef32332）；该目标构建命令 `cmake --build build --config Debug --target TestResourceHandleCore --parallel 1` 于 2026-12-05T07:39:42 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCore: 105 项全部通过 ===」，断言 105 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rhp-buffer-owner/build-TestResourceHandleCodec.log",
+      "log_sha256": "dcd22926f9ad872d",
+      "notes": "2026-12-05T07:41:56 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceHandleCodec.log（4 行 / 215 字节 / sha256 前缀 dcd22926f9ad872d）；该目标构建命令 `cmake --build build --config Debug --target TestResourceHandleCodec --parallel 1` 于 2026-12-05T07:39:44 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCodec: 48 项全部通过 ===」，断言 48 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rhp-buffer-owner/build-TestResourceLifecycle.log",
+      "log_sha256": "af4e166af1d6bf08",
+      "notes": "2026-12-05T07:41:56 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceLifecycle.log（4 行 / 219 字节 / sha256 前缀 af4e166af1d6bf08）；该目标构建命令 `cmake --build build --config Debug --target TestResourceLifecycle --parallel 1` 于 2026-12-05T07:39:45 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceLifecycle: 94 项通过，0 项失败 ===」，断言 94 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rhp-buffer-owner/build-TestResourceDependencyGraph.log",
+      "log_sha256": "945241efb6f1620c",
+      "notes": "2026-12-05T07:41:56 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceDependencyGraph.log（4 行 / 224 字节 / sha256 前缀 945241efb6f1620c）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDependencyGraph --parallel 1` 于 2026-12-05T07:39:47 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDependencyGraph: 233 项全部通过 ===」，断言 233 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rhp-buffer-owner/build-TestResourceTelemetryLedger.log",
+      "log_sha256": "6ae9174592b726b1",
+      "notes": "2026-12-05T07:41:56 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceTelemetryLedger.log（4 行 / 223 字节 / sha256 前缀 6ae9174592b726b1）；该目标构建命令 `cmake --build build --config Debug --target TestResourceTelemetryLedger --parallel 1` 于 2026-12-05T07:39:49 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceTelemetryLedger: 22 项全部通过 ===」，断言 22 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rhp-buffer-owner/build-TestResourceReleaseContext.log",
+      "log_sha256": "6000859bfab404be",
+      "notes": "2026-12-05T07:41:56 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestResourceReleaseContext.log（4 行 / 223 字节 / sha256 前缀 6000859bfab404be）；该目标构建命令 `cmake --build build --config Debug --target TestResourceReleaseContext --parallel 1` 于 2026-12-05T07:39:51 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceReleaseContext: 4210 项全部通过 ===」，断言 4210 项、失败 0 项。该目标是释放上下文与租约的既有基线（4210 项）。本步未改动释放上下文，重跑确认 dependency_leases 的计数来源逐字未被破坏"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 222,
+      "log": "logs/rhp-buffer-owner/build-TestRetirementTransaction.log",
+      "log_sha256": "a08e6277db4ebc80",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestRetirementTransaction.log（4 行 / 220 字节 / sha256 前缀 a08e6277db4ebc80）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementTransaction --parallel 1` 于 2026-12-05T07:39:53 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementTransaction: 222 项全部通过 ===」，断言 222 项、失败 0 项。该目标是退休事务与在途释放任务的既有基线。本步的 ReleaseIBO 三态返回（Released / DeferredUses / Failed）直接来自同一份 SlotReleaseResult，重跑确认在途释放语义逐字未被破坏"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rhp-buffer-owner/build-TestRetirementQueueSource.log",
+      "log_sha256": "49fbf222b4780d80",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestRetirementQueueSource.log（4 行 / 219 字节 / sha256 前缀 49fbf222b4780d80）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementQueueSource --parallel 1` 于 2026-12-05T07:39:56 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementQueueSource: 67 项全部通过 ===」，断言 67 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rhp-buffer-owner/build-TestRetirementReservation.log",
+      "log_sha256": "57b7783724f33df7",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestRetirementReservation.log（4 行 / 220 字节 / sha256 前缀 57b7783724f33df7）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementReservation --parallel 1` 于 2026-12-05T07:39:58 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementReservation: 100 项全部通过 ===」，断言 100 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-buffer-owner/build-TestRetirementCredentialClock.log",
+      "log_sha256": "f818a043ba267c90",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestRetirementCredentialClock.log（36 行 / 3743 字节 / sha256 前缀 f818a043ba267c90）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementCredentialClock --parallel 1` 于 2026-12-05T07:40:01 退出码 0；汇总行「[#35][ObjectLogger:1] === TestRetirementCredentialClock: 全部测试通过 ===」，断言 未计数 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rhp-buffer-owner/build-TestUnloadAdmission.log",
+      "log_sha256": "61a0be590b62168e",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestUnloadAdmission.log（4 行 / 208 字节 / sha256 前缀 61a0be590b62168e）；该目标构建命令 `cmake --build build --config Debug --target TestUnloadAdmission --parallel 1` 于 2026-12-05T07:40:04 退出码 0；汇总行「[#3][ObjectLogger:1] === TestUnloadAdmission: 118 项全部通过 ===」，断言 118 项、失败 0 项。该目标是 TryClose 与 PeekCloseBlockers 的既有准入契约基线。本步把同一份 substrate 第一次用于 Buffer 载荷（BufferOwner），重跑确认准入语义逐字未被破坏"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rhp-buffer-owner/build-TestRegistryCommit.log",
+      "log_sha256": "0a3d8ab551647f9a",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestRegistryCommit.log（4 行 / 206 字节 / sha256 前缀 0a3d8ab551647f9a）；该目标构建命令 `cmake --build build --config Debug --target TestRegistryCommit --parallel 1` 于 2026-12-05T07:40:06 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRegistryCommit: 101 项全部通过 ===」，断言 101 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rhp-buffer-owner/build-TestManagedResource.log",
+      "log_sha256": "e087f9af5e4ea8c9",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestManagedResource.log（4 行 / 208 字节 / sha256 前缀 e087f9af5e4ea8c9）；该目标构建命令 `cmake --build build --config Debug --target TestManagedResource --parallel 1` 于 2026-12-05T07:40:08 退出码 0；汇总行「[#3][ObjectLogger:1] === TestManagedResource: 353 项全部通过 ===」，断言 353 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rhp-buffer-owner/build-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "c3cb0ccfe6e70233",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestModelTemplateHandleLifecycle.log（4 行 / 234 字节 / sha256 前缀 c3cb0ccfe6e70233）；该目标构建命令 `cmake --build build --config Debug --target TestModelTemplateHandleLifecycle --parallel 1` 于 2026-12-05T07:40:11 退出码 0；汇总行「[#3][ObjectLogger:17] === TestModelTemplateHandleLifecycle: 16 项全部通过 ===」，断言 16 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rhp-buffer-owner/build-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "6e58b8344da426a9",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestPrimitiveHandleLifecycle.log（4 行 / 226 字节 / sha256 前缀 6e58b8344da426a9）；该目标构建命令 `cmake --build build --config Debug --target TestPrimitiveHandleLifecycle --parallel 1` 于 2026-12-05T07:40:13 退出码 0；汇总行「[#3][ObjectLogger:17] === TestPrimitiveHandleLifecycle: 40 项全部通过 ===」，断言 40 项、失败 0 项。该目标是 Primitive 句柄域准入关闭的既有基线（40 项）。本步在同一个 GraphicsContext 里并列接入第二个句柄域（Buffer），两个 contributor 钩子改为聚合两域，重跑确认 Primitive 域的准入关闭语义与占用采样逐字未被破坏"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 123,
+      "log": "logs/rhp-buffer-owner/build-TestBufferHandleLifecycle.log",
+      "log_sha256": "2ca8138d4d5559cd",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestBufferHandleLifecycle.log（4 行 / 220 字节 / sha256 前缀 2ca8138d4d5559cd）；该目标构建命令 `cmake --build build --config Debug --target TestBufferHandleLifecycle --parallel 1` 于 2026-12-05T07:40:16 退出码 0；汇总行「[#3][ObjectLogger:1] === TestBufferHandleLifecycle: 123 项全部通过 ===」，断言 123 项、失败 0 项。本步新增的独立测试，123 项断言全部通过：13 条编译期 static_assert 结构契约（BufferHandle 的 Kind 为 ResourceKind::Buffer、BufferSlotMap 即 GenerationalSlotMap<BufferTag,BufferOwner> 的别名、IndexBuffer 派生自 BufferOwner、CreateAllocatorIBO 返回 BufferHandle、BorrowAllocatorIBO 返回 BufferBorrow、ReleaseAllocatorIBO 返回 bool、BufferManager::CreateIBO 返回 BufferHandle、ReleaseIBO 返回 BufferSlotMap::ReleaseResult、两处 GetBufferSlots 返回 BufferSlotMap 指针、GetBufferHandleDomain 返回 uint64、VertexDataManager::GetIBO 仍返回观察指针）加 10 个运行期场景 BO-1 到 BO-10。载荷用 FakeBuffer 派生自真实 BufferOwner，槽表用真实 BufferSlotMap，不建立试点专用注册表。BO-1 判别式；BO-2 唯一所有权与 FindHandle 反查往返；BO-3 失败不留半登记（空载荷、注入 free-reserve 失败、reserve 后 cancel、独立新表上 SetSlotCapacityForTesting 限容为 1）；BO-4 借用未归还时 TryClose 返回 BlockedByUses 且不得记为准入关闭；BO-5 DeferredUses 后归还借用恰好销毁一次；BO-6 陈旧句柄被拒且槽位复用换世代；BO-7 异类载荷被拒；BO-8 AdvanceDeviceGeneration 作废全部身份；BO-9 共享 IBO 只销毁一次（观察者只置空、不 delete）；BO-10 先释放后归还次序下先 DeferredUses 加 BlockedByUses 再收敛。两处测试自身的错误假设在实测中被纠正：SetSlotCapacityForTesting 只能用于从未发过身份的新表，登记路径的容量预留由 SetFaultInjectionForTesting 的第二个开关（free_reserve_failure）而非第一个（acquire_failure）控制"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rhp-buffer-owner/build-TestTextureHandleLifecycle.log",
+      "log_sha256": "3172dd5a56963beb",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestTextureHandleLifecycle.log（4 行 / 222 字节 / sha256 前缀 3172dd5a56963beb）；该目标构建命令 `cmake --build build --config Debug --target TestTextureHandleLifecycle --parallel 1` 于 2026-12-05T07:40:19 退出码 0；汇总行「[#3][ObjectLogger:14] === TestTextureHandleLifecycle: 20 项全部通过 ===」，断言 20 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rhp-buffer-owner/build-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "3845c074fd0f2464",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestMaterialRecipeHandleLifecycle.log（4 行 / 235 字节 / sha256 前缀 3845c074fd0f2464）；该目标构建命令 `cmake --build build --config Debug --target TestMaterialRecipeHandleLifecycle --parallel 1` 于 2026-12-05T07:40:22 退出码 0；汇总行「[#3][ObjectLogger:1] === TestMaterialRecipeHandleLifecycle: 13 项全部通过 ===」，断言 13 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rhp-buffer-owner/build-TestPipelineHandleLifecycle.log",
+      "log_sha256": "4df4056dc57b46e9",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestPipelineHandleLifecycle.log（4 行 / 222 字节 / sha256 前缀 4df4056dc57b46e9）；该目标构建命令 `cmake --build build --config Debug --target TestPipelineHandleLifecycle --parallel 1` 于 2026-12-05T07:40:24 退出码 0；汇总行「[#3][ObjectLogger:1] === TestPipelineHandleLifecycle: 8 项全部通过 ===」，断言 8 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 386,
+      "log": "logs/rhp-buffer-owner/build-TestDeferredRetirementQueue.log",
+      "log_sha256": "308456578ddbd809",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestDeferredRetirementQueue.log（4 行 / 224 字节 / sha256 前缀 308456578ddbd809）；该目标构建命令 `cmake --build build --config Debug --target TestDeferredRetirementQueue --parallel 1` 于 2026-12-05T07:40:27 退出码 0；汇总行「[#3][ObjectLogger:1] === TestDeferredRetirementQueue: 386 项全部通过 ===」，断言 386 项、失败 0 项。该目标是多队列完成判定与清空的既有基线（386 项）。本步未改动完成判定，重跑确认多队列收敛语义逐字未被破坏"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-buffer-owner/build-TestSubmissionTracker.log",
+      "log_sha256": "b76b5cd16abf79e0",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestSubmissionTracker.log（48 行 / 9103 字节 / sha256 前缀 b76b5cd16abf79e0）；该目标构建命令 `cmake --build build --config Debug --target TestSubmissionTracker --parallel 1` 于 2026-12-05T07:40:30 退出码 0；汇总行「[#47][ObjectLogger:1] [TestSubmissionTracker] PASS」，断言 未计数 项、失败 0 项。该目标是设备关闭状态机的既有基线（35 个场景，汇总口径是场景数而非断言数）。本步让 Buffer 域第一次进入资源占用普查与清域阶段，重跑确认阶段序 A>P>R>S>D>S>Q>T>C>N>X> 与丢失路径终态逐字未被破坏"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionEvidenceChain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rhp-buffer-owner/build-TestSubmissionEvidenceChain.log",
+      "log_sha256": "e925df85d23ac541",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestSubmissionEvidenceChain.log（14 行 / 1206 字节 / sha256 前缀 e925df85d23ac541）；该目标构建命令 `cmake --build build --config Debug --target TestSubmissionEvidenceChain --parallel 1` 于 2026-12-05T07:40:32 退出码 0；汇总行「[#13][ObjectLogger:1] === TestSubmissionEvidenceChain: 40 项全部通过 ===」，断言 40 项、失败 0 项。该目标是 VKQueue.cpp 的源码顺序结构测试（40 项）。本步未改动 VKQueue.cpp，重跑确认 reserve 到 driver 到 commit 的既有顺序不变量逐字未被破坏"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-buffer-owner/build-TestGlobalSSBORowRange.log",
+      "log_sha256": "8d11f7ab368cef0b",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestGlobalSSBORowRange.log（26 行 / 2595 字节 / sha256 前缀 8d11f7ab368cef0b）；该目标构建命令 `cmake --build build --config Debug --target TestGlobalSSBORowRange --parallel 1` 于 2026-12-05T07:40:35 退出码 0；汇总行「[#25][ObjectLogger:1] === TestGlobalSSBORowRange: 全部测试通过 ===」，断言 未计数 项、失败 0 项。该目标是 GlobalSSBOBufferRegistry 的行区间基线。SSBO 与 model_template_slots 明确不在本步范围（属 rh4-buffer-refs），重跑确认未被连带改动"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestFrameSubmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 893,
+      "log": "logs/rhp-buffer-owner/build-TestFrameSubmission.log",
+      "log_sha256": "50453495623e20b1",
+      "notes": "2026-12-05T07:41:57 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-TestFrameSubmission.log（84 行 / 15420 字节 / sha256 前缀 50453495623e20b1）；该目标构建命令 `cmake --build build --config Debug --target TestFrameSubmission --parallel 1` 于 2026-12-05T07:40:38 退出码 0；汇总行「[#82][ObjectLogger:1] === TestFrameSubmission: 893 项全部通过 ===」，断言 893 项、失败 0 项。该目标是帧事务与共享录制授权的既有基线（893 项）。本步未改动 FrameSubmission，重跑确认首录制者授权口径逐字未被破坏"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceBorrow.log",
+      "log_sha256": "2cf98f156fe64f3d",
+      "notes": "2026-12-05T07:41:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceBorrow.log（4 行 / 213 字节 / sha256 前缀 2cf98f156fe64f3d）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceBorrow --parallel 1` 于 2026-12-05T07:40:50 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceBorrow: 238 项全部通过 ===」，断言 238 项、失败 0 项。该目标是借用计数与归还的既有基线。本步新增 BufferBorrow 别名与 BorrowAllocatorIBO / BorrowIBO 两个生产入口，共用同一份 ResourceBorrow 实现，重跑确认借用语义逐字未被破坏"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestSlotMapCapacity.log",
+      "log_sha256": "ece82a9663678707",
+      "notes": "2026-12-05T07:41:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestSlotMapCapacity.log（4 行 / 215 字节 / sha256 前缀 ece82a9663678707）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSlotMapCapacity --parallel 1` 于 2026-12-05T07:40:52 退出码 0；汇总行「[#3][ObjectLogger:1] === TestSlotMapCapacity: 465 项全部通过 ===」，断言 465 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceDomainResolve.log",
+      "log_sha256": "c6d54c88abd4f234",
+      "notes": "2026-12-05T07:41:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceDomainResolve.log（4 行 / 226 字节 / sha256 前缀 c6d54c88abd4f234）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomainResolve --parallel 1` 于 2026-12-05T07:40:53 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomainResolve: 86 项全部通过 ===」，断言 86 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceDomain.log",
+      "log_sha256": "b11425b4c8c91c4f",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceDomain.log（4 行 / 213 字节 / sha256 前缀 b11425b4c8c91c4f）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomain --parallel 1` 于 2026-12-05T07:40:55 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomain: 101 项全部通过 ===」，断言 101 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceHandleCore.log",
+      "log_sha256": "5133526036ff2358",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceHandleCore.log（4 行 / 221 字节 / sha256 前缀 5133526036ff2358）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceHandleCore --parallel 1` 于 2026-12-05T07:40:57 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCore: 105 项全部通过 ===」，断言 105 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceHandleCodec.log",
+      "log_sha256": "ec196fc941c36fca",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceHandleCodec.log（4 行 / 222 字节 / sha256 前缀 ec196fc941c36fca）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceHandleCodec --parallel 1` 于 2026-12-05T07:40:59 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCodec: 48 项全部通过 ===」，断言 48 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceLifecycle.log",
+      "log_sha256": "85c8514c019b9508",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceLifecycle.log（4 行 / 226 字节 / sha256 前缀 85c8514c019b9508）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceLifecycle --parallel 1` 于 2026-12-05T07:41:01 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceLifecycle: 94 项通过，0 项失败 ===」，断言 94 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceDependencyGraph.log",
+      "log_sha256": "99a716e65cd696af",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceDependencyGraph.log（4 行 / 231 字节 / sha256 前缀 99a716e65cd696af）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDependencyGraph --parallel 1` 于 2026-12-05T07:41:03 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDependencyGraph: 233 项全部通过 ===」，断言 233 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceTelemetryLedger.log",
+      "log_sha256": "57ab48e82d656af2",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceTelemetryLedger.log（4 行 / 230 字节 / sha256 前缀 57ab48e82d656af2）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceTelemetryLedger --parallel 1` 于 2026-12-05T07:41:05 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceTelemetryLedger: 22 项全部通过 ===」，断言 22 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestResourceReleaseContext.log",
+      "log_sha256": "644a0dd1ae6e013b",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestResourceReleaseContext.log（4 行 / 230 字节 / sha256 前缀 644a0dd1ae6e013b）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceReleaseContext --parallel 1` 于 2026-12-05T07:41:06 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceReleaseContext: 4210 项全部通过 ===」，断言 4210 项、失败 0 项。该目标是释放上下文与租约的既有基线（4210 项）。本步未改动释放上下文，重跑确认 dependency_leases 的计数来源逐字未被破坏"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 222,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestRetirementTransaction.log",
+      "log_sha256": "454880dc506d81b4",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestRetirementTransaction.log（4 行 / 227 字节 / sha256 前缀 454880dc506d81b4）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementTransaction --parallel 1` 于 2026-12-05T07:41:08 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementTransaction: 222 项全部通过 ===」，断言 222 项、失败 0 项。该目标是退休事务与在途释放任务的既有基线。本步的 ReleaseIBO 三态返回（Released / DeferredUses / Failed）直接来自同一份 SlotReleaseResult，重跑确认在途释放语义逐字未被破坏"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestRetirementQueueSource.log",
+      "log_sha256": "2b8be1bedccb8972",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestRetirementQueueSource.log（4 行 / 226 字节 / sha256 前缀 2b8be1bedccb8972）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementQueueSource --parallel 1` 于 2026-12-05T07:41:11 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementQueueSource: 67 项全部通过 ===」，断言 67 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestRetirementReservation.log",
+      "log_sha256": "f0f05af274b9f102",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestRetirementReservation.log（4 行 / 227 字节 / sha256 前缀 f0f05af274b9f102）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementReservation --parallel 1` 于 2026-12-05T07:41:14 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementReservation: 100 项全部通过 ===」，断言 100 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestRetirementCredentialClock.log",
+      "log_sha256": "c01fb137775b8444",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestRetirementCredentialClock.log（36 行 / 3750 字节 / sha256 前缀 c01fb137775b8444）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementCredentialClock --parallel 1` 于 2026-12-05T07:41:17 退出码 0；汇总行「[#35][ObjectLogger:1] === TestRetirementCredentialClock: 全部测试通过 ===」，断言 未计数 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestUnloadAdmission.log",
+      "log_sha256": "246356dde5cf2dae",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestUnloadAdmission.log（4 行 / 215 字节 / sha256 前缀 246356dde5cf2dae）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestUnloadAdmission --parallel 1` 于 2026-12-05T07:41:19 退出码 0；汇总行「[#3][ObjectLogger:1] === TestUnloadAdmission: 118 项全部通过 ===」，断言 118 项、失败 0 项。该目标是 TryClose 与 PeekCloseBlockers 的既有准入契约基线。本步把同一份 substrate 第一次用于 Buffer 载荷（BufferOwner），重跑确认准入语义逐字未被破坏"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestRegistryCommit.log",
+      "log_sha256": "5b7cfeceac16ad4f",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestRegistryCommit.log（4 行 / 213 字节 / sha256 前缀 5b7cfeceac16ad4f）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRegistryCommit --parallel 1` 于 2026-12-05T07:41:21 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRegistryCommit: 101 项全部通过 ===」，断言 101 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestManagedResource.log",
+      "log_sha256": "56b1ed72133d82db",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestManagedResource.log（4 行 / 215 字节 / sha256 前缀 56b1ed72133d82db）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestManagedResource --parallel 1` 于 2026-12-05T07:41:23 退出码 0；汇总行「[#3][ObjectLogger:1] === TestManagedResource: 353 项全部通过 ===」，断言 353 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "84bc94cdbe7695dc",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestModelTemplateHandleLifecycle.log（4 行 / 241 字节 / sha256 前缀 84bc94cdbe7695dc）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestModelTemplateHandleLifecycle --parallel 1` 于 2026-12-05T07:41:26 退出码 0；汇总行「[#3][ObjectLogger:17] === TestModelTemplateHandleLifecycle: 16 项全部通过 ===」，断言 16 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "5d6857d666b84bcc",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestPrimitiveHandleLifecycle.log（4 行 / 233 字节 / sha256 前缀 5d6857d666b84bcc）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestPrimitiveHandleLifecycle --parallel 1` 于 2026-12-05T07:41:29 退出码 0；汇总行「[#3][ObjectLogger:17] === TestPrimitiveHandleLifecycle: 40 项全部通过 ===」，断言 40 项、失败 0 项。该目标是 Primitive 句柄域准入关闭的既有基线（40 项）。本步在同一个 GraphicsContext 里并列接入第二个句柄域（Buffer），两个 contributor 钩子改为聚合两域，重跑确认 Primitive 域的准入关闭语义与占用采样逐字未被破坏"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 123,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestBufferHandleLifecycle.log",
+      "log_sha256": "7a09c1041f089ffa",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestBufferHandleLifecycle.log（4 行 / 227 字节 / sha256 前缀 7a09c1041f089ffa）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestBufferHandleLifecycle --parallel 1` 于 2026-12-05T07:41:31 退出码 0；汇总行「[#3][ObjectLogger:1] === TestBufferHandleLifecycle: 123 项全部通过 ===」，断言 123 项、失败 0 项。本步新增的独立测试，123 项断言全部通过：13 条编译期 static_assert 结构契约（BufferHandle 的 Kind 为 ResourceKind::Buffer、BufferSlotMap 即 GenerationalSlotMap<BufferTag,BufferOwner> 的别名、IndexBuffer 派生自 BufferOwner、CreateAllocatorIBO 返回 BufferHandle、BorrowAllocatorIBO 返回 BufferBorrow、ReleaseAllocatorIBO 返回 bool、BufferManager::CreateIBO 返回 BufferHandle、ReleaseIBO 返回 BufferSlotMap::ReleaseResult、两处 GetBufferSlots 返回 BufferSlotMap 指针、GetBufferHandleDomain 返回 uint64、VertexDataManager::GetIBO 仍返回观察指针）加 10 个运行期场景 BO-1 到 BO-10。载荷用 FakeBuffer 派生自真实 BufferOwner，槽表用真实 BufferSlotMap，不建立试点专用注册表。BO-1 判别式；BO-2 唯一所有权与 FindHandle 反查往返；BO-3 失败不留半登记（空载荷、注入 free-reserve 失败、reserve 后 cancel、独立新表上 SetSlotCapacityForTesting 限容为 1）；BO-4 借用未归还时 TryClose 返回 BlockedByUses 且不得记为准入关闭；BO-5 DeferredUses 后归还借用恰好销毁一次；BO-6 陈旧句柄被拒且槽位复用换世代；BO-7 异类载荷被拒；BO-8 AdvanceDeviceGeneration 作废全部身份；BO-9 共享 IBO 只销毁一次（观察者只置空、不 delete）；BO-10 先释放后归还次序下先 DeferredUses 加 BlockedByUses 再收敛。两处测试自身的错误假设在实测中被纠正：SetSlotCapacityForTesting 只能用于从未发过身份的新表，登记路径的容量预留由 SetFaultInjectionForTesting 的第二个开关（free_reserve_failure）而非第一个（acquire_failure）控制"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestTextureHandleLifecycle.log",
+      "log_sha256": "bb81821501b67a31",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestTextureHandleLifecycle.log（4 行 / 229 字节 / sha256 前缀 bb81821501b67a31）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestTextureHandleLifecycle --parallel 1` 于 2026-12-05T07:41:34 退出码 0；汇总行「[#3][ObjectLogger:14] === TestTextureHandleLifecycle: 20 项全部通过 ===」，断言 20 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "74c55b9576e97f8d",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestMaterialRecipeHandleLifecycle.log（4 行 / 242 字节 / sha256 前缀 74c55b9576e97f8d）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestMaterialRecipeHandleLifecycle --parallel 1` 于 2026-12-05T07:41:37 退出码 0；汇总行「[#3][ObjectLogger:1] === TestMaterialRecipeHandleLifecycle: 13 项全部通过 ===」，断言 13 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestPipelineHandleLifecycle.log",
+      "log_sha256": "fd0b25950ce2f89a",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestPipelineHandleLifecycle.log（4 行 / 229 字节 / sha256 前缀 fd0b25950ce2f89a）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestPipelineHandleLifecycle --parallel 1` 于 2026-12-05T07:41:40 退出码 0；汇总行「[#3][ObjectLogger:1] === TestPipelineHandleLifecycle: 8 项全部通过 ===」，断言 8 项、失败 0 项。该目标属既有基线，本步未改动其被测语义，重跑用于确认 IBO 所有权迁移没有连带破坏其他模块"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 386,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestDeferredRetirementQueue.log",
+      "log_sha256": "4b2201908530079c",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestDeferredRetirementQueue.log（4 行 / 231 字节 / sha256 前缀 4b2201908530079c）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestDeferredRetirementQueue --parallel 1` 于 2026-12-05T07:41:42 退出码 0；汇总行「[#3][ObjectLogger:1] === TestDeferredRetirementQueue: 386 项全部通过 ===」，断言 386 项、失败 0 项。该目标是多队列完成判定与清空的既有基线（386 项）。本步未改动完成判定，重跑确认多队列收敛语义逐字未被破坏"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestSubmissionTracker.log",
+      "log_sha256": "48077204f42dd6ae",
+      "notes": "2026-12-05T07:41:58 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestSubmissionTracker.log（63 行 / 10986 字节 / sha256 前缀 48077204f42dd6ae）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSubmissionTracker --parallel 1` 于 2026-12-05T07:41:45 退出码 0；汇总行「[#62][ObjectLogger:1] [TestSubmissionTracker] PASS」，断言 未计数 项、失败 0 项。该目标是设备关闭状态机的既有基线（35 个场景，汇总口径是场景数而非断言数）。本步让 Buffer 域第一次进入资源占用普查与清域阶段，重跑确认阶段序 A>P>R>S>D>S>Q>T>C>N>X> 与丢失路径终态逐字未被破坏"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionEvidenceChain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestSubmissionEvidenceChain.log",
+      "log_sha256": "536df7ba3fb98424",
+      "notes": "2026-12-05T07:41:59 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestSubmissionEvidenceChain.log（14 行 / 1213 字节 / sha256 前缀 536df7ba3fb98424）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSubmissionEvidenceChain --parallel 1` 于 2026-12-05T07:41:47 退出码 0；汇总行「[#13][ObjectLogger:1] === TestSubmissionEvidenceChain: 40 项全部通过 ===」，断言 40 项、失败 0 项。该目标是 VKQueue.cpp 的源码顺序结构测试（40 项）。本步未改动 VKQueue.cpp，重跑确认 reserve 到 driver 到 commit 的既有顺序不变量逐字未被破坏"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestGlobalSSBORowRange.log",
+      "log_sha256": "65fd3fe2a4108465",
+      "notes": "2026-12-05T07:41:59 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestGlobalSSBORowRange.log（26 行 / 2602 字节 / sha256 前缀 65fd3fe2a4108465）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestGlobalSSBORowRange --parallel 1` 于 2026-12-05T07:41:50 退出码 0；汇总行「[#25][ObjectLogger:1] === TestGlobalSSBORowRange: 全部测试通过 ===」，断言 未计数 项、失败 0 项。该目标是 GlobalSSBOBufferRegistry 的行区间基线。SSBO 与 model_template_slots 明确不在本步范围（属 rh4-buffer-refs），重跑确认未被连带改动"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestFrameSubmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 893,
+      "log": "logs/rhp-buffer-owner/build-bridge-TestFrameSubmission.log",
+      "log_sha256": "8d08b195f5584765",
+      "notes": "2026-12-05T07:41:59 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/build-bridge-TestFrameSubmission.log（84 行 / 15427 字节 / sha256 前缀 8d08b195f5584765）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestFrameSubmission --parallel 1` 于 2026-12-05T07:41:53 退出码 0；汇总行「[#82][ObjectLogger:1] === TestFrameSubmission: 893 项全部通过 ===」，断言 893 项、失败 0 项。该目标是帧事务与共享录制授权的既有基线（893 项）。本步未改动 FrameSubmission，重跑确认首录制者授权口径逐字未被破坏"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestGeometryRetirement.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 426,
+      "log": "logs/rhp-buffer-owner/TestGeometryRetirement-build.log",
+      "log_sha256": "4dafe099d432e55a",
+      "notes": "2026-12-05T07:42:33 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/TestGeometryRetirement-build.log（183 行 / 20318 字节 / sha256 前缀 4dafe099d432e55a）；构建命令 `cmake --build build --config Debug --target TestGeometryRetirement --parallel 1` 退出码 0；汇总行「[#181][ObjectLogger:14] === TestGeometryRetirement: 426 项全部通过 ===」，断言 426 项、失败 0 项。该目标不在 close_build.py 与 direct_run.py 的清单内，故单独构建并直接运行，两配置各一次，不经 ctest。基线为 422 项；本步迁移 IBO 所有权后先实测到 421 通过 1 失败，失败项是一条空格敏感的源码字面量契约：它要求 VKGeometryData.cpp 里出现 `ibo = nullptr;`（带空格），而迁移后置空动作移入 DestroyIBO()，按该文件既有风格写作 `ibo=nullptr;`。复核确认生产行为正确（先归还借用、再请求释放、最后置空观察指针、不 delete），故把该契约升级为更强的四条：BM 段内必须出现 `ibo=nullptr;`、BM 段内不得出现 `delete ibo`、`ibo_borrow.Reset();` 必须早于 `buffer_manager->ReleaseIBO(ibo_handle);`、必须存在 `void DestroyIBO() override` 覆写入口；VAB 的 `vab = nullptr;` 契约原样保留。断言由 422 增至 426"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestGeometryRetirement.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 426,
+      "log": "logs/rhp-buffer-owner/TestGeometryRetirement-build-bridge.log",
+      "log_sha256": "cccbba977c8584f6",
+      "notes": "2026-12-05T07:42:35 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rhp-buffer-owner/TestGeometryRetirement-build-bridge.log（183 行 / 20325 字节 / sha256 前缀 cccbba977c8584f6）；构建命令 `cmake --build build-bridge --config Debug --target TestGeometryRetirement --parallel 1` 退出码 0；汇总行「[#181][ObjectLogger:14] === TestGeometryRetirement: 426 项全部通过 ===」，断言 426 项、失败 0 项。该目标不在 close_build.py 与 direct_run.py 的清单内，故单独构建并直接运行，两配置各一次，不经 ctest。基线为 422 项；本步迁移 IBO 所有权后先实测到 421 通过 1 失败，失败项是一条空格敏感的源码字面量契约：它要求 VKGeometryData.cpp 里出现 `ibo = nullptr;`（带空格），而迁移后置空动作移入 DestroyIBO()，按该文件既有风格写作 `ibo=nullptr;`。复核确认生产行为正确（先归还借用、再请求释放、最后置空观察指针、不 delete），故把该契约升级为更强的四条：BM 段内必须出现 `ibo=nullptr;`、BM 段内不得出现 `delete ibo`、`ibo_borrow.Reset();` 必须早于 `buffer_manager->ReleaseIBO(ibo_handle);`、必须存在 `void DestroyIBO() override` 覆写入口；VAB 的 `vab = nullptr;` 契约原样保留。断言由 422 增至 426"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-TestSubmissionEvidenceGPU.log",
+      "log_sha256": "cbb3e489d3cde906",
+      "notes": "2026-12-05T07:42:24 在 build 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.68 秒，非 SKIP、未触发 --timeout 180 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-TestSubmissionEvidenceGPU.log（616 行 / 59862 字节 / sha256 前缀 cbb3e489d3cde906）；该目标构建命令 `cmake --build build --config Debug --target TestSubmissionEvidenceGPU --parallel 1` 于 2026-12-05T07:42:07 退出码 0。全文扫描 DESTROY-WARNING 0 条、Validation Error 0 条、IBO 泄漏告警（undestroyed index buffers）0 条；残留归因行「224: [#66][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=8 (complete=5 provable=1 abandoned=2) leases=0 rings=0 untracked=1」。本步把 Buffer 句柄域接进真实设备的资源占用普查与清域阶段，并让 IBO 的销毁改由句柄表承担，该目标重跑用于确认迁移没有把真机关闭流程推入阻塞或违约关闭，也没有留下未销毁的索引缓冲。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T07:42:21，exit=0，耗时 0.44 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\gate-build-TestSubmissionEvidenceGPU.log），告警计数与本条一致"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-TestDeferredRetirementGPU.log",
+      "log_sha256": "05577861777e0b88",
+      "notes": "2026-12-05T07:42:25 在 build 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.46 秒，非 SKIP、未触发 --timeout 300 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-TestDeferredRetirementGPU.log（653 行 / 69142 字节 / sha256 前缀 05577861777e0b88）；该目标构建命令 `cmake --build build --config Debug --target TestDeferredRetirementGPU --parallel 1` 于 2026-12-05T07:42:10 退出码 0。全文扫描 DESTROY-WARNING 0 条、Validation Error 0 条、IBO 泄漏告警（undestroyed index buffers）0 条；残留归因行「225: [#87][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=12 (complete=8 provable=4 abandoned=0) leases=0 rings=0 untracked=1」。本步把 Buffer 句柄域接进真实设备的资源占用普查与清域阶段，并让 IBO 的销毁改由句柄表承担，该目标重跑用于确认迁移没有把真机关闭流程推入阻塞或违约关闭，也没有留下未销毁的索引缓冲。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T07:42:22，exit=0，耗时 0.29 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\gate-build-TestDeferredRetirementGPU.log），告警计数与本条一致"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-TestHotUnloadStressGPU.log",
+      "log_sha256": "13557e6f6ed8037a",
+      "notes": "2026-12-05T07:42:25 在 build 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.76 秒，非 SKIP、未触发 --timeout 600 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-TestHotUnloadStressGPU.log（588 行 / 52397 字节 / sha256 前缀 13557e6f6ed8037a）；该目标构建命令 `cmake --build build --config Debug --target TestHotUnloadStressGPU --parallel 1` 于 2026-12-05T07:42:12 退出码 0。全文扫描 DESTROY-WARNING 0 条、Validation Error 0 条、IBO 泄漏告警（undestroyed index buffers）0 条；残留归因行「226: [#49][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=26 (complete=26 provable=0 abandoned=0) leases=0 rings=0 untracked=1」。本步把 Buffer 句柄域接进真实设备的资源占用普查与清域阶段，并让 IBO 的销毁改由句柄表承担，该目标重跑用于确认迁移没有把真机关闭流程推入阻塞或违约关闭，也没有留下未销毁的索引缓冲。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T07:42:22，exit=0，耗时 0.63 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\gate-build-TestHotUnloadStressGPU.log），告警计数与本条一致"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-bridge-TestSubmissionEvidenceGPU.log",
+      "log_sha256": "c40b8be2059ce1e8",
+      "notes": "2026-12-05T07:42:26 在 build-bridge 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.43 秒，非 SKIP、未触发 --timeout 180 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-bridge-TestSubmissionEvidenceGPU.log（621 行 / 60375 字节 / sha256 前缀 c40b8be2059ce1e8）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSubmissionEvidenceGPU --parallel 1` 于 2026-12-05T07:42:15 退出码 0。全文扫描 DESTROY-WARNING 0 条、Validation Error 0 条、IBO 泄漏告警（undestroyed index buffers）0 条；残留归因行「233: [#71][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=8 (complete=5 provable=1 abandoned=2) leases=0 rings=0 untracked=1」。本步把 Buffer 句柄域接进真实设备的资源占用普查与清域阶段，并让 IBO 的销毁改由句柄表承担，该目标重跑用于确认迁移没有把真机关闭流程推入阻塞或违约关闭，也没有留下未销毁的索引缓冲。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T07:42:22，exit=0，耗时 0.29 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\gate-build-bridge-TestSubmissionEvidenceGPU.log），告警计数与本条一致"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-bridge-TestDeferredRetirementGPU.log",
+      "log_sha256": "f04c2a630fe09957",
+      "notes": "2026-12-05T07:42:26 在 build-bridge 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.47 秒，非 SKIP、未触发 --timeout 300 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-bridge-TestDeferredRetirementGPU.log（658 行 / 69656 字节 / sha256 前缀 f04c2a630fe09957）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestDeferredRetirementGPU --parallel 1` 于 2026-12-05T07:42:18 退出码 0。全文扫描 DESTROY-WARNING 0 条、Validation Error 0 条、IBO 泄漏告警（undestroyed index buffers）0 条；残留归因行「234: [#92][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=12 (complete=8 provable=4 abandoned=0) leases=0 rings=0 untracked=1」。本步把 Buffer 句柄域接进真实设备的资源占用普查与清域阶段，并让 IBO 的销毁改由句柄表承担，该目标重跑用于确认迁移没有把真机关闭流程推入阻塞或违约关闭，也没有留下未销毁的索引缓冲。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T07:42:23，exit=0，耗时 0.28 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\gate-build-bridge-TestDeferredRetirementGPU.log），告警计数与本条一致"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-bridge-TestHotUnloadStressGPU.log",
+      "log_sha256": "f9531af9ebe0532c",
+      "notes": "2026-12-05T07:42:27 在 build-bridge 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.77 秒，非 SKIP、未触发 --timeout 600 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\ctest-build-bridge-TestHotUnloadStressGPU.log（593 行 / 52910 字节 / sha256 前缀 f9531af9ebe0532c）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestHotUnloadStressGPU --parallel 1` 于 2026-12-05T07:42:21 退出码 0。全文扫描 DESTROY-WARNING 0 条、Validation Error 0 条、IBO 泄漏告警（undestroyed index buffers）0 条；残留归因行「235: [#54][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=26 (complete=26 provable=0 abandoned=0) leases=0 rings=0 untracked=1」。本步把 Buffer 句柄域接进真实设备的资源占用普查与清域阶段，并让 IBO 的销毁改由句柄表承担，该目标重跑用于确认迁移没有把真机关闭流程推入阻塞或违约关闭，也没有留下未销毁的索引缓冲。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T07:42:23，exit=0，耗时 0.63 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-buffer-owner\\gate-build-bridge-TestHotUnloadStressGPU.log），告警计数与本条一致"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/buffer/BufferOwner.h：新增 enum class BufferKind（Unknown / Device / VertexAttrib / Index / Indirect）、protected 成员 buffer_kind 与 GetBufferKind()，为同一张槽表容纳多种 Buffer 子类提供判别式",
+    "inc/hgl/vk/buffer/IndexBuffer.h：构造即置 buffer_kind 为 BufferKind::Index",
+    "inc/hgl/vk/VertexBufferAllocator.h：公开 BufferSlotMap 与 BufferBorrow 别名；CreateAllocatorIBO 改返回 BufferHandle；新增 BorrowAllocatorIBO 与 ReleaseAllocatorIBO；删除零调用者的 CreateAllocatorNamedIBO",
+    "inc/hgl/graph/module/BufferManager.h：新增 BufferSlotMap 指针成员与 SetBufferSlots / GetBufferSlots；IBO 家族改为句柄语义（CreateIBO 四个重载返回 BufferHandle、BorrowIBO、ResolveIBO、HandleOfIBO、ReleaseIBO 返回三态、DrainReleasedIBO）；Release 改为只回收加如实告警、不再兜底清空；删除全部 8 个 CreateIBO8 / CreateIBO16 / CreateIBO32 死重载",
+    "src/SceneGraph/module/BufferManager.cpp：IBO 段重写为两阶段登记（容量预留、造载荷、ReserveRegistration、CommitRegistration），任一失败即 CancelRegistration 加销毁载荷；IBO 不再进入 rm_buffers；实现借用、解析、反查、释放与推迟载荷回收",
+    "inc/hgl/graph/geo/VertexDataManager.h 与 src/SceneGraph/geo/VertexDataManager.cpp：ibo 明确为非拥有观察指针，新增 ibo_handle 与 ibo_borrow；Init、析构、失败清理三条路径迁移到句柄语义；设备直建路径不变",
+    "inc/hgl/graph/geo/VKGeometryData.h 与 src/SceneGraph/geo/VKGeometryData.cpp：新增纯虚 DestroyIBO()；InitIBO 改为经 DestroyIBO() 释放旧 IBO 而非无条件 delete；三条所有权路径各自实现（设备自持 delete、BufferManager 归还借用后请求释放、VertexDataManager 共享只置空）",
+    "inc/hgl/graph/core/GraphicsContext.h 与 src/SceneGraph/render/GraphicsContext.cpp：BufferSlotMap 作为值成员；新增 GetBufferSlots 与 GetBufferHandleDomain；Initialize 里申请 DeviceBound 的 Buffer 域并绑定设备世代后交给 BufferManager；两个 contributor 钩子聚合 Buffer 域的占用采样与准入关闭，以 GetDomain() 非 0 为守卫而非 ready 标志",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp 与 src/ecs/CMakeLists.txt：新增独立测试并注册（LABELS ecs;resource_handle;buffer，TIMEOUT 60），13 条编译期结构契约加 10 个运行期场景，123 项断言",
+    "src/ecs/tests/TestGeometryRetirement.cpp：BM 段源码契约由空格敏感的单条字面量升级为四条更强的所有权纪律断言，断言 422 增至 426"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T07:42:35",
+    "notes": "驱动脚本 close_build.py（会话产物，不入库）：两配置各先串行构建 6 个生产库（ULRE.ECS.Core / ULRE.ECS.Render / ULRE.Work / ULRE.WorldAssembly / ULRE.SceneGraph / ULRE.Vulkan），再串行构建 28 个测试目标，任一退出码非 0 立即中止；本轮 68 次构建全部 exit=0。GPU 目标由 gpu_build.py 另行显式重建 6 次全部 exit=0。TestGeometryRetirement 不在该清单内，另单独构建两配置各一次，均 exit=0。逐目标记录（built_at / build_exit / build_tail）写入 rhp-buffer-owner-build-only.json（每配置 28 条），首个生产库构建于 2026-12-05T07:39:34，末次运行时间 2026-12-05T07:42:35；每次构建的完整输出另存 logs/rhp-buffer-owner/ 下对应配置与目标的 build 日志。CPU 测试不经 ctest：direct_run.py 直接运行两配置下 28 个可执行文件各一次共 56 次，另加 TestGeometryRetirement 两配置各一次；GPU 测试按门禁 :222 的要求以 gpu_ctest.py 的 ctest 有界超时加 -V 运行 6 次，另由 gpu_run.py 直接运行同样 6 次作交叉验证，tests 合计 64 条。"
+  },
+  "notes": [
+    "本步修的是五处生产缺陷，不是一处。D1 半登记：旧 CreateIBO 丢弃 rm_buffers.Add 的返回值，而 AutoIdObjectManager::Add 失败返回 -1 且按值去重，失败时载荷谁都不拥有。D2 越过所有者的 delete：GeometryData::InitIBO 无条件 delete ibo，对 BufferManager 路径留下悬空登记，对 VertexDataManager 路径销毁的是共享 IBO。D3 无代际无域无借用：身份是裸 int，释放即刻 delete。D4 违约关闭兜底：BufferManager::Release 偷偷清空残留，把违约证据抹掉。D5 死接口：CreateIBO8 / CreateIBO16 用的 U8 / U16 被 VulkanDevice::IsSupport 拒绝，永远失败；CreateAllocatorNamedIBO 零调用者。五处都已落地并各有测试钉住。",
+    "句柄表的生命周期落点是本步最关键的设计判断，且与直觉相反：GraphicsContext::Close 本身就是 ContributorRetireResources，其尾部 SAFE_CLEAR(module_manager) 会销毁 BufferManager，而 ContributorCloseDomains 只在 RetireResources 成功之后才跑。~GenerationalSlotMap 走的是非准入的 CloseDomain()，所以把表放进 GraphModule 就永远无法满足 ClosedViaAdmission()。因此表必须是 GraphicsContext 的值成员，BufferManager 只持非拥有指针。载荷类型取基类 BufferOwner，R4 直接把其他 Buffer 子类加进同一张表、同一个域。这也让本步不需要新增生产 .cpp，因而不必改 src/SceneGraph/CMakeLists.txt 的显式源文件清单。",
+    "两个 contributor 钩子的守卫必须是 GetDomain() 非 0，而不是 ready 标志：Close 在清域阶段之前已把 ready 置假，沿用会让清域永远空转（这是 rh3-close-protocol 已经踩过的同一个坑）；而未绑定的表 TryClose 返回 Failed，会把关闭永久卡住。两个条件缺一不可。",
+    "测试自身的两处错误假设在实测中被纠正，记录以免重犯：ResourceControlStore::SetSlotCapacityForTesting 在 total_acquired 非 0 或槽位数组非空时直接返回失败，即限容只能设在从未发过身份的新表上，故 BO-3 的容量耗尽场景另开一张独立表；ReserveSlotCapacityForRegistration 转发到 ReserveOneFreeSlot，由 SetFaultInjectionForTesting 的第二个开关 free_reserve_failure 控制，第一个开关 acquire_failure 只管 Acquire 不管登记，故注入登记失败的正确调用是 (false,true,false)。这两处纠正后 123 项断言全部通过，生产代码未因此改动。",
+    "TestGeometryRetirement 的一次实测回归及其处置：迁移后先测到 421 通过 1 失败（基线 422）。失败项是一条空格敏感的源码字面量契约，要求 VKGeometryData.cpp 出现 `ibo = nullptr;`，而迁移后置空动作移入 DestroyIBO()，按该文件既有风格写作 `ibo=nullptr;`。逐行复核 BM 类确认生产行为正确（先归还借用、再请求释放、最后置空观察指针、不 delete），故不是放宽断言，而是把它升级为更强的四条：BM 段内必须有 `ibo=nullptr;`、BM 段内不得有 `delete ibo`、`ibo_borrow.Reset();` 必须早于 `buffer_manager->ReleaseIBO(ibo_handle);`、必须有 `void DestroyIBO() override` 入口。断言由 422 增至 426，两配置全部通过。",
+    "范围声明：本步只迁移 BufferManager 拥有的 IndexBuffer。设备直连 IBO 入口、全部 VAB、UBO / SSBO / INBO、间接缓冲、arena、BDA 发布仍由 R4 承接。Primitive 域与 Buffer 域是目前唯一两个接进准入关闭的域；MaterialRecipeRegistry、TextureAssetTable、model_template_slots 与 pipeline_slots 仍走既有 CloseDomain 路径。生产侧依赖普查传 nullptr，因为 GraphicsContext 不持有 ResourceDependencyGraph；recording_units 目前还没有生产侧生产者。本步不声称 Buffer 的录制、提交、退休与读回闭环已被证明 —— 那是 rhp-buffer-uses、rhp-buffer-retire 与 rhp-gate 的判据。",
+    "已知前置缺口，按交接「局部能力不足时补明确前置小步」的授权处理：IndexBuffer 在所有 BufferAllocPolicy 下都缺 VK_BUFFER_USAGE_TRANSFER_SRC_BIT（只有 GPUDeviceLocal 补了 TRANSFER_DST），真实 copy 与读回需要前置小步 rhp-buffer-transfer-cap，只补能力位与对应测试。生产真实 copy 已存在：GeometryLoader.cpp:1742 的 DMA 路径为每个 VAB / IBO 派一个 GpuUploadKind::BufferToBuffer 任务，经 GpuUploadQueue::DispatchBufferToBuffer 下发。VKBufferReadback 自持临时 fence 加 vkQueueWaitIdle，源码明写不产生可退休证据，是文档化旁路，不得用作试点证据。",
+    "实测矩阵：两配置共 68 次构建全部 exit=0（每配置 6 个生产库 + 28 个测试目标）；direct_run.py 直接运行两配置 28 个可执行文件各一次共 56 次，全部 exit=0 且 passed，断言合计各 8102 项、失败 0 项（7979 增至 8102，增量 123 全部来自新增的 TestBufferHandleLifecycle 123 项，其余 27 个既有目标的断言数逐字未变，这是本步没有连带破坏其他模块的直接证据），两配置逐字一致。TestGeometryRetirement 不在该清单内，另单独构建并直接运行两配置各一次，426 项全部通过（基线 422）。GPU 三目标由 gpu_build.py 显式重建 6 次全部 exit=0，gpu_ctest.py 以 ctest 有界超时加 -V 运行 6 次全部 exit=0、非 SKIP，gpu_run.py 另直接运行 6 次交叉验证。76 份日志全文扫描：Validation Error 0 条、DESTROY-WARNING 0 条、breach 0 条、undestroyed index buffers 告警 0 条、tracked Vulkan objects still alive 告警 0 条。",
+    "矩阵清单的两处同步：新增测试目标必须同时写进 close_build.py 读取的 dual_run.py TARGETS 与 direct_run.py 读取的 rh2-deps-targets.json，只改一处会让运行阶段静默漏掉该目标。本轮先只改了前者，实测发现运行总数仍是 27 个测试目标，补后者后才变成 28 个。",
+    "GPU 记录采用 ctest 命令是门禁 check-resource-task-evidence.ps1:222 的强制要求，不是放弃直接运行：-V 保留全文输出，6 次直接运行日志同时落盘作交叉验证。CPU 测试全程不经 ctest，逐个直接运行 exe 并落盘 stdout 与 stderr 全文。",
+    "行为兼容性风险与实测：IBO 不再进入 rm_buffers，BufferManager::Release 也不再兜底清空，因此理论上可能把原本静默成功的关闭改为阻塞。本轮三个 GPU 目标在两配置下共 6 次 ctest 与 6 次直接运行全部 exit=0、非 SKIP、未被看门狗击杀，IBO 泄漏告警与 DESTROY-WARNING 均为 0 条，未观察到新增阻塞或违约关闭。正常路径 live_count 为 0 的原因也已核实：模块销毁是逆创建序，GeometryManager 先于 BufferManager 死亡，geometry_asset_registry_.Clear() 也早于 SAFE_CLEAR(module_manager)。",
+    "会话产物：rhp-buffer-owner-build-only.json、rhp-buffer-owner-direct.json、rhp-buffer-owner-gpubuild.json、rhp-buffer-owner-gpu-gate.json、rhp-buffer-owner-gpu-ctest.json，全文日志在 logs/rhp-buffer-owner/。",
+    "时间序：代码提交后重新跑了一遍完整构建与运行矩阵（含 TestGeometryRetirement 与 GPU 三件套），build.verified_at 取末次运行时间 2026-12-05T07:42:35，晚于 sources 的最后提交时间。",
+    "公共头文件 inc/hgl/vk/buffer/BufferOwner.h、inc/hgl/vk/buffer/IndexBuffer.h 与 inc/hgl/vk/VertexBufferAllocator.h 属消费端可见接口，按门禁要求 tests 中包含 build-bridge 配置的 TestBufferHandleLifecycle、TestGeometryRetirement 与 TestPrimitiveHandleLifecycle 直接运行记录。"
+  ]
+}
