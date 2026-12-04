@@ -79,7 +79,61 @@ namespace hgl::graph
             uint64 rejected_no_token = 0;   ///< 因 token 无效被拒（永远无法证明完成）
             uint64 rejected_no_release = 0; ///< 因缺释放回调被拒
             uint64 rejected_capacity = 0;   ///< 预留容量失败（记录数组无法增长）
+            uint64 rejected_reservation = 0;///< 预留票据无效/已消费/不匹配
             uint64 unknown_kept      = 0;   ///< 因 Unknown 而保留的次数（累计）
+        };
+
+        /**
+         * 不可复制的预留票据（rh2-retire-reserve）。
+         *
+         * 用计数代替票据时，任何调用者都能「借」别人的预留去提交自己的载荷。
+         * 票据把预留言明绑定到一次提交：不可复制、移动后源失效、只能消费一次。
+         */
+        class RetirementReservation
+        {
+        private:
+
+            uint64 id         = 0;
+            uint32 generation = 0;
+
+            friend class DeferredRetirementQueue;
+
+        public:
+
+            RetirementReservation() = default;
+
+            RetirementReservation(const RetirementReservation &) = delete;
+            RetirementReservation &operator=(const RetirementReservation &) = delete;
+
+            RetirementReservation(RetirementReservation &&other) noexcept
+                : id(other.id), generation(other.generation)
+            {
+                other.id         = 0;
+                other.generation = 0;
+            }
+
+            RetirementReservation &operator=(RetirementReservation &&other) noexcept
+            {
+                if (this == &other)
+                    return *this;
+
+                id         = other.id;
+                generation = other.generation;
+
+                other.id         = 0;
+                other.generation = 0;
+                return *this;
+            }
+
+            bool IsValid() const noexcept { return id != 0; }
+            uint64 Id() const noexcept { return id; }
+            uint32 Generation() const noexcept { return generation; }
+
+            void Reset() noexcept
+            {
+                id         = 0;
+                generation = 0;
+            }
         };
 
     private:
@@ -89,6 +143,28 @@ namespace hgl::graph
 
         /// 已预留但未提交的记录容量数（`Reserve → Commit/Cancel` 成对使用）。
         uint32 reserved = 0;
+
+        /// 票据式预留：本队列发出的未消费票据 ID。
+        ValueArray<uint64> active_reservations;
+        uint64             next_reservation_id = 1;
+
+        /// 消费一张票据：只有确实由本队列发出且未消费过的票据才返回 true。
+        bool ConsumeReservation(RetirementReservation &reservation) noexcept
+        {
+            if (!reservation.IsValid())
+                return false;
+
+            for (int i = 0; i < active_reservations.GetCount(); ++i)
+                if (active_reservations[i] == reservation.id)
+                {
+                    active_reservations.Delete(i);
+                    reservation.Reset();
+                    return true;
+                }
+
+            reservation.Reset();
+            return false;
+        }
 
         /// 泵动期间的重入计数：回调里再调用 Pump 时**延后**到外层循环，
         /// 而不是在正在被删除元素的数组上再开一次迭代。
@@ -114,7 +190,7 @@ namespace hgl::graph
                 if (inject_reserve_failure)
                     throw int(0);
 
-                records.Reserve(records.GetCount() + reserved + 1);
+                records.Reserve(records.GetCount() + ReservedCount() + 1);
             }
             catch (...)
             {
@@ -134,7 +210,94 @@ namespace hgl::graph
         }
 
         /// 已预留但尚未提交的数量（诊断/对账用）。
-        uint32 ReservedCount() const noexcept { return reserved; }
+        uint32 ReservedCount() const noexcept
+        {
+            return reserved + static_cast<uint32>(active_reservations.GetCount());
+        }
+
+        /**
+         * 票据式预留：返回不可复制的预留票据。
+         *
+         * 与计数式 `Reserve()` 并存：令牌路径让「哪一次预留」可判定，
+         * 提交时必须带回同一张票据，不能拿别人的预留去提交另一个载荷。
+         */
+        bool Reserve(RetirementReservation &out_reservation) noexcept
+        {
+            out_reservation.Reset();
+
+            try
+            {
+                if (inject_reserve_failure)
+                    throw int(0);
+
+                records.Reserve(records.GetCount() + ReservedCount() + 1);
+                active_reservations.Reserve(active_reservations.GetCount() + 1);
+            }
+            catch (...)
+            {
+                ++stats.rejected_capacity;
+                return false;
+            }
+
+            out_reservation.id         = next_reservation_id++;
+            out_reservation.generation = static_cast<uint32>(out_reservation.id & 0xFFFFFFFFull);
+            active_reservations.Add(out_reservation.id);
+
+            return true;
+        }
+
+        /// 票据式取消：票据作废，容量归还；重复取消或无效票据被拒。
+        bool CancelReservation(RetirementReservation &reservation) noexcept
+        {
+            if (!ConsumeReservation(reservation))
+            {
+                ++stats.rejected_reservation;
+                return false;
+            }
+
+            return true;
+        }
+
+        /// 票据式提交：必须带回同一张票据；消费后票据失效（不能重复提交）。
+        bool CommitReservation(RetirementReservation &reservation,
+                               void *payload, void *owner, DeferredReleaseFn release,
+                               const GpuSubmissionToken &token,
+                               const char *reason = nullptr) noexcept
+        {
+            if (!payload || !release || !token.IsValid())
+            {
+                ++stats.rejected_capacity;
+                return false;
+            }
+
+            if (!ConsumeReservation(reservation))
+            {
+                ++stats.rejected_reservation;
+                return false;
+            }
+
+            Record record;
+            record.payload = payload;
+            record.owner   = owner;
+            record.release = release;
+            record.token   = token;
+            record.reason  = reason;
+
+            try
+            {
+                records.Add(record);   // 容量已预留：不应抛异常
+            }
+            catch (...)
+            {
+                ++stats.rejected_capacity;
+                return false;
+            }
+
+            ++stats.total_enqueued;
+            stats.pending_count = static_cast<uint32>(records.GetCount());
+
+            return true;
+        }
 
         /// 测试专用：让后续 `Reserve` 失败。
         void SetReserveFailureForTesting(const bool enabled) noexcept

@@ -614,6 +614,9 @@ add_ulre_unit_test(TestResourceDependencyGraph tests/TestResourceDependencyGraph
 # 退役事务（R2-4）：拒绝不得产生半截状态，句柄必须保持有效。
 add_ecs_test(TestRetirementTransaction tests/TestRetirementTransaction.cpp)
 
+# 退休票据（R2-4）：不可复制、只能消费一次、取消无泄漏。
+add_ecs_test(TestRetirementReservation tests/TestRetirementReservation.cpp)
+
 # 退役队列来源归属（R2-6）：共享队列按来源统计，重入与泵动中 Drain 受控。
 add_ecs_test(TestRetirementQueueSource tests/TestRetirementQueueSource.cpp)
 
@@ -1661,6 +1664,14 @@ if(BUILD_TESTING)
         COMMAND TestRetirementTransaction)
     set_tests_properties(
         TestRetirementTransaction
+        PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
+
+    # 退休票据（rh2-retire-reserve）
+    add_test(
+        NAME TestRetirementReservation
+        COMMAND TestRetirementReservation)
+    set_tests_properties(
+        TestRetirementReservation
         PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
 
     # 退役队列来源归属（R2-6）
