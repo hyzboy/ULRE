@@ -229,6 +229,7 @@ ctest --test-dir build-bridge -C Debug -R "^(16 项)$" --timeout 120 → 16/16 �
 从未复现。因此 §6.1「只要 `--parallel 1` 就安全」不成立：更准确的表述是
 「同一 MSBuild 调用内共享大库的重链与依赖测试的链接并发仍可能读到写了一半的库；
 逐目标单独构建是本机可复现的规避方式」。根因仍未定位，不归因为代码缺陷。
+**订正**：后续复跑在逐目标串行下仍两次命中同一库（见 §9.1），该「规避方式」只降低概率。
 
 ### 8.2 语义变更（与旧基线不同，不是回归）
 
@@ -236,3 +237,39 @@ ctest --test-dir build-bridge -C Debug -R "^(16 项)$" --timeout 120 → 16/16 �
   原「换代后旧表继续分配」的断言已按契约改掉。
 - `TestResourceHandleCore` G5：封存槽不阻断本次分配，改为断言换新槽且不回绕。
 - `TestResourceDomainResolve` R3：改为真实析构 owner + 同址重建，不再调用活表关闭。
+
+## 9. R1 证据真实化复跑（2026-12-04T23:13，rh0-baseline 重验）
+
+起点 `HEAD c36e1f91a`（R0–R1 整改链末端）。为把 `scripts/ci/evidence/rh0-baseline.json`
+从批量补录时间戳改为可复现实测，重跑 §7 的 16 项清单，命令未加管道，退出码直接来自
+cmake/ctest：
+
+```
+set MSBUILDDISABLENODEREUSE=1
+（16 项目标 × build / build-bridge，逐目标单独调用 --parallel 1，共 32 次，全部 EXIT 0）
+ctest --test-dir build        -C Debug -R "^(16 项)$" --timeout 120 → 16/16，23:14:28，Total Test time 1.35 s
+ctest --test-dir build-bridge -C Debug -R "^(16 项)$" --timeout 120 → 16/16，23:15:08，Total Test time 1.34 s
+```
+
+逐项结果（含各自实测时刻与 ctest 汇总行）写入 `scripts/ci/evidence/rh0-baseline.json`
+的 `tests[]`（32 条，每个配置 16 条）。构建时刻范围 23:13:55–23:15:04。
+
+### 9.1 LNK1235：§8.1 的「逐目标构建可规避」结论被推翻
+
+本次前两轮尝试仍在 `build-bridge` 命中 `LNK1235`，且**都是逐目标单独调用**：
+23:11:29 的 `TestPrimitiveHandleLifecycle`、23:12:55 的 `TestModelTemplateHandleLifecycle`，
+报错对象都是同一个 `build-bridge\out\Windows_64_Debug\ULRE.ECS.Render.lib`。因此 §8.1
+「逐目标单独构建是本机可复现的规避方式」降级为「降低概率」，不是可靠规避。
+
+定位实验（同一 153 MB 静态库）：
+
+- 报错后删除该库并用 `--target ULRE.ECS.Render` 重建，随后连续两个消费者链接均成功；
+  链接前后该库 SHA256 与长度不变，说明**消费者链接不会改写**它，损坏来自它自身的一次写入。
+- 重建后同一轮 32 次构建全部一次通过，未再命中。
+- 仍未确认的点：单目标串行下为何会出现「写了一半的库」；未排查杀软实时扫描与
+  `lib.exe` 对该尺寸库的行为。本节只记录现象与可复现的处置（删库重建），不据此改代码。
+
+### 9.2 范围重申
+
+这只是上述 16 个目标在本轮重建后的结果，不外推为「全部消费者均已重建」；
+`TestTextureArraySpec` 的夹具缺失失败（§6.2）与 GPU 用例仍不在本节覆盖范围。

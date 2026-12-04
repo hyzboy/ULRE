@@ -1,0 +1,300 @@
+{
+  "task": "rh0-baseline",
+  "kind": "investigation",
+  "commit": "cc2ae8d40",
+  "prerequisites": [
+    {
+      "id": "rh0-reaudit",
+      "status": "done",
+      "evidence": "commit 0e17d6116",
+      "commit": "0e17d6116"
+    },
+    {
+      "id": "rh0-evidence-gate",
+      "status": "done",
+      "evidence": "commit 40e28dfa4",
+      "commit": "40e28dfa4"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "双配置 16/16",
+      "status": "met",
+      "evidence": "doc\\resource-handle-baseline.md:241-255 §9 记录本轮真实复跑：16 项资源测试在 build 与 build-bridge 各逐目标串行构建共 32 次全部退出码 0（构建时刻 :255 记为 23:13:55-23:15:04），随后每配置一条合并 ctest 命令，build 于 23:14:28、build-bridge 于 23:15:08 均输出 16/16 通过；每项的实测时刻与 Passed 结果逐条写入本证据 tests[]"
+    },
+    {
+      "item": "G5 实现同步",
+      "status": "met",
+      "evidence": "doc\\resource-handle-baseline.md:237 §8.2 记录 G5 语义改订（封存槽不阻断本次分配，改为断言换新槽且不回绕）；对应断言在 src\\ecs\\tests\\TestResourceHandleCore.cpp:141-171：把空闲槽代际推到 0xFFFFFFFF 后分配成功且落到新槽位、新身份不为 generation=0，:164-165 断言 generation_wrap_count=1 与 sealed_count=1，:169-171 断言封存槽绝不再被发出"
+    }
+  ],
+  "sources": [],
+  "tests": [
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceHandleCore$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDomain$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDomainResolve$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "ctest --test-dir build -C Debug -R ^TestSlotMapCapacity$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceHandleCodec$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceBorrow$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDependencyGraph$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementTransaction$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementQueueSource$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRecipeHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:14:28 在 build 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.35 sec」；该目标由 2026-12-04T23:13:55 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceHandleCore$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDomain$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDomainResolve$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSlotMapCapacity$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceHandleCodec$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceBorrow$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDependencyGraph$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementTransaction$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementQueueSource$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMaterialRecipeHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:15:08 在 build-bridge 用一条合并命令 `-R \"^(16 项)$\" --timeout 120` 运行，本项结果「Passed」，汇总「Total Test time (real) =   1.34 sec」；该目标由 2026-12-04T23:14:29 单独 cmake --build（exit 0）构建"
+    }
+  ],
+  "deliverables": [
+    "doc/resource-handle-baseline.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceHandleCore --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-04T23:13:55",
+    "notes": "2026-12-04T23:13:55 起在 build 与 build-bridge 逐目标构建 16 项（均退出码 0，规避 §8.1 的 LNK1235）；证据记录首个目标的构建命令，完整目标清单与实测时间见 tests[].notes 与 doc/resource-handle-baseline.md §9"
+  }
+}
