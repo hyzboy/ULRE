@@ -228,6 +228,7 @@ SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 ${VK_INCLUDE_PATH}/VKSubmitResult.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionTracker.h
                                 ${VK_INCLUDE_PATH}/VKFrameSubmission.h
+                                ${VK_INCLUDE_PATH}/VKResourceUseSet.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionFaults.h
                                 ${VK_INCLUDE_PATH}/VKDeviceClose.h
                                 VKSemaphore.cpp
@@ -235,6 +236,7 @@ SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 VKQueue.cpp
                                 VKSubmissionTracker.cpp
                                 VKFrameSubmission.cpp
+                                VKResourceUseSet.cpp
                                 VKSubmissionFaults.cpp
                                 VKDeviceClose.cpp)
 

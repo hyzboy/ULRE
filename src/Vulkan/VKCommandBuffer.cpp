@@ -6,8 +6,13 @@
 #endif
 #include<assert.h>
 #include<cstdio>
+#include<hgl/sync/Atomic.h>
 
 namespace hgl::graph{
+
+// 命令单元所有者身份：进程内单调递增，绝不复用（防 ABA）。
+static hgl::atom<uint64_t> g_cmd_owner_seq{0u};
+
 VulkanCmdBuffer::VulkanCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,VkCommandPool pool)
 {
     dev_attr=attr;
@@ -15,6 +20,9 @@ VulkanCmdBuffer::VulkanCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,Vk
     cmd_buf=cb;
 
     cmd_begin=false;
+
+    use_owner.id        =g_cmd_owner_seq.fetch_add(1)+1u;
+    use_owner.generation=0u;
 }
 
 VulkanCmdBuffer::~VulkanCmdBuffer()
@@ -75,6 +83,29 @@ bool VulkanCmdBuffer::Begin()
 
     cmd_begin=true;
     global_sets_bound=false;
+
+    // R3：重开命令缓冲即所有者确认重置，但**在飞提交未证明完成前不得重置**。
+    // 此时保留上一轮用途继续保活，本轮不开放新的用途录制（RecordResourceUse 会
+    // 以 not-recording 拒绝），既不静默丢弃证据，也不让旧资源被提前回收。
+    if(use_set.GetState()!=ResourceUseSetState::Invalid)
+    {
+        const FrameDiag reset_diag=use_set.ConfirmReset(use_owner,"cmd-begin");
+        if(!reset_diag.Ok())
+        {
+            LogWarning("[CMD] use-set keeps previous uses alive cmd=%p reason=%s",
+                       (void*)cmd_buf,reset_diag.reason);
+        }
+    }
+
+    if(use_set.GetState()==ResourceUseSetState::Invalid
+       || use_set.GetState()==ResourceUseSetState::Reset
+       || use_set.GetState()==ResourceUseSetState::DiscardConfirmed
+       || use_set.GetState()==ResourceUseSetState::Retired)
+    {
+        ++use_owner.generation;
+        if(use_set.Open(use_owner,use_max_resources,use_resubmittable,"cmd"))
+            use_set.BeginRecording();
+    }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
     SyncTrace::OnCommandBufferBegin();

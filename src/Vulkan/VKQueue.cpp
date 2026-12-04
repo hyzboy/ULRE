@@ -681,7 +681,48 @@ SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *cmd_buf,
 
     VkCommandBuffer vk_cmd=*cmd_buf;
 
-    return SubmitDetailed(&vk_cmd,1,waits,wait_count,signals,signal_count);
+    // ── R3：命令单元使用集合的提交前预留 ─────────────────────────────────
+    //
+    // 只有「本命令单元确实登记了用途」或「已进入关闭协议」时才参与提交门禁；
+    // 尚未接入用途登记的生产路径保持原样（零行为变化）。所有可失败判定都发生
+    // 在驱动调用之前：容量超限、Closing 拒绝重提交、一次性 CB 重复提交等。
+    ResourceUseSet &use_set=cmd_buf->GetUseSet();
+    UseSetReservation use_res;
+    bool use_prepared=false;
+
+    if(use_set.GetActiveUseCount()>0u || use_set.IsClosing())
+    {
+        const FrameDiag use_diag=use_set.PrepareSubmit(use_res);
+        if(!use_diag.Ok())
+        {
+            LogError("[QUEUE] Submit rejected before driver: cmd=%p queue=%p reason=%s",
+                     (void*)vk_cmd,(void*)queue,use_diag.reason);
+            return SubmitResult::NotSubmitted(instance_id,use_diag.reason);
+        }
+        use_prepared=true;
+    }
+
+    const SubmitResult result=SubmitDetailed(&vk_cmd,1,waits,wait_count,signals,signal_count);
+
+    if(use_prepared)
+    {
+        if(result.IsSubmitted())
+        {
+            // 成功落地：无失败窗口、零分配，token 与本次驱动调用成对绑定。
+            use_set.CommitSubmit(use_res,result.token);
+        }
+        else if(result.IsDeterministicNotSubmitted())
+        {
+            use_set.CancelSubmit(use_res,result.reason);
+        }
+        else
+        {
+            // 驱动可能已发生：不得当作未提交回滚，转不可判定并保守保活。
+            use_set.MarkSubmitUnknown(result.reason);
+        }
+    }
+
+    return result;
 }
 
 bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,

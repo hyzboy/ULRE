@@ -20,8 +20,20 @@
 //  16  merged_same_key        —— 同键合并：仅 Read∩Read 共享租约（Already）；非读即独占 ⇒ 拒绝
 //  16b reference_usage_query  —— 键的持有用途可查（建议性合并据此跳过已被独占覆盖的键）
 //  17  fault_injection_matrix —— R3-E：生产注入开关驱动的 A1/A2/A4/A5/A6 矩阵（Hits 必须非零）
+//
+// R3 命令单元使用集合（ResourceUseSet，设备无关）：
+//  18  useset_dedup_closure        —— 去重/依赖闭包：Read 复用、依赖保活、环与容量合并前判定
+//  19  useset_keepalive_unsubmitted—— 未提交保活；丢弃须命令所有者确认；已提交不得丢弃
+//  20  useset_keepalive_resubmit   —— 可重提交完成后仍保活直到 owner reset；一次性自动收敛
+//  21  useset_repeat_submit        —— 重复提交逐次计数；完成一条不释放其余；跨队列不互认
+//  22  useset_secondary_primary    —— secondary 按值并入、幂等、代际校验、整体容量预检
+//  23  useset_closing_rejects      —— Closing 拒绝新重提交/新用途，仍可回报已绑定提交
+//  24  useset_capacity_driver      —— 48 项硬上限驱动前 Blocked，不塞爆附件数组；两层一致
+//  25  useset_tx_binding           —— 与既有 FrameSubmission 录制/丢弃/预留/落地逐层同步
+//  26  useset_undecidable          —— Invalid 不释放、DeviceLost 终态、契约违反冻结
 
 #include<hgl/vk/VKFrameSubmission.h>
+#include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/VKSubmitResult.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
@@ -45,9 +57,11 @@ constexpr uint64_t kQueueRead    = 13ull;
 constexpr uint64_t kQueuePresent = 14ull;
 
 static uint64_t g_failures=0;
+static uint64_t g_checks=0;
 
 static bool expect(const bool cond,const char *msg)
 {
+    ++g_checks;
     if(!cond)
     {
         ++g_failures;
@@ -1485,6 +1499,466 @@ static int ScenarioFaultInjectionMatrix()
     return 0;
 }
 
+// ── R3：命令单元资源使用集合（ResourceUseSet）─────────────────────────────
+//
+// 以下场景全部设备无关：不创建 VkDevice/VkQueue/Fence，也不调用任何 vk* 函数。
+// 「驱动前拒绝」在这里的判据是：PrepareSubmit 返回非 Ok 且集合状态/计数不变，
+// 因此调用方（DeviceQueue::SubmitDetailed）根本不会走到 vkQueueSubmit2。
+
+static ResourceUseSetReport UseReportOf(ResourceUseSet &s)
+{
+    ResourceUseSetReport r;
+    s.GetReport(r);
+    return r;
+}
+
+// 一次完整提交：PrepareSubmit → CommitSubmit（真实 token 由调用方在落地瞬间交付）。
+static bool UseSubmitOnce(ResourceUseSet &s,const uint64_t queue,const uint64_t serial,
+                          const uint32_t fence,UseSetReservation *out=nullptr)
+{
+    UseSetReservation res;
+    if(!s.PrepareSubmit(res).Ok())
+        return false;
+    s.CommitSubmit(res,MakeToken(queue,serial,fence));
+    if(out)
+        *out=res;
+    return true;
+}
+
+// 19 去重与依赖闭包：Read 复用不新增槽、依赖键自动保活、环与容量在合并前判定。
+static int ScenarioUseSetDedupClosure()
+{
+    ResourceUseSet s;
+    expect(s.Open(MakeOwner(9001,1),16,true,"uses-dedup"),"使用集合 Open");
+    expect(s.BeginRecording().Ok(),"进入 Recording");
+
+    const ResourceKey a=MakeKey(101,1),b=MakeKey(102,1),c=MakeKey(103,1);
+    ResourceLease l1,l2,l3,lx;
+
+    expect(s.AddUse(a,ResourceUsage::Read,l1).Ok(),"首次 Read 登记");
+    expect(s.GetActiveUseCount()==1u,"占用 1 槽");
+
+    const FrameDiag dup=s.AddUse(a,ResourceUsage::Read,l2);
+    expect(dup.status==FrameSubmitStatus::Already,"Read 复用返回 Already");
+    expect(l2.slot==l1.slot && l2.epoch==l1.epoch,"复用同一租约");
+    expect(s.GetActiveUseCount()==1u,"去重不新增槽位");
+
+    expect(s.AddUse(a,ResourceUsage::Write,lx).status==FrameSubmitStatus::Rejected,
+           "Read 持有者拒绝独占用途");
+    expect(s.GetActiveUseCount()==1u,"拒绝不改状态");
+
+    const ResourceKey deps[2]={a,c};
+    expect(s.AddUseWithDeps(b,ResourceUsage::Write,deps,2,l3).Ok(),"带依赖登记");
+    expect(s.GetActiveUseCount()==3u,"依赖键自动保活");
+
+    ResourceUsage usage;
+    uint32_t closure=0;
+    expect(s.QueryUse(b,usage,closure) && usage==ResourceUsage::Write,"主键用途可查");
+    expect(closure==3u,"闭包 = {b,a,c}");
+    expect(s.QueryUse(c,usage,closure) && usage==ResourceUsage::Read,"依赖键以 Read 引入");
+
+    const ResourceKey back[1]={b};
+    expect(s.AddUseWithDeps(a,ResourceUsage::Read,back,1,lx).status==FrameSubmitStatus::Rejected,
+           "反向依赖成环被拒");
+    expect(s.GetActiveUseCount()==3u,"环拒绝后状态不变");
+
+    const ResourceKey fresh=MakeKey(104,1);
+    const ResourceKey self_dep[1]={fresh};
+    expect(s.AddUseWithDeps(fresh,ResourceUsage::Read,self_dep,1,lx).status==FrameSubmitStatus::Rejected,
+           "自依赖成环被拒");
+
+    const ResourceKey many[5]={MakeKey(201,1),MakeKey(202,1),MakeKey(203,1),
+                               MakeKey(204,1),MakeKey(205,1)};
+    expect(s.AddUseWithDeps(MakeKey(200,1),ResourceUsage::Read,many,5,lx).status==FrameSubmitStatus::Blocked,
+           "超过 4 条依赖 Blocked");
+    expect(s.GetActiveUseCount()==3u,"Blocked 不留半个闭包");
+
+    expect(s.ReleaseUse(l1).status==FrameSubmitStatus::Rejected,"被依赖的键不得提前释放");
+    expect(s.EndRecording().Ok(),"收口");
+    expect(s.GetState()==ResourceUseSetState::Recorded,"Recorded");
+    expect(UseReportOf(s).closure_max==3u,"报告记录最大闭包");
+    return 0;
+}
+
+// 20 未提交保活：丢弃必须由命令所有者确认；已提交的绝不能走丢弃通道。
+static int ScenarioUseSetKeepAliveUnsubmitted()
+{
+    ResourceUseSet s;
+    s.Open(MakeOwner(9002,1),8,true,"uses-unsubmitted");
+    s.BeginRecording();
+    ResourceLease l;
+    s.AddUse(MakeKey(301,1),ResourceUsage::Write,l);
+    s.EndRecording();
+
+    expect(s.HasLiveUses(),"未提交仍保活");
+    expect(s.GetBoundSubmitCount()==0u,"从未提交");
+    expect(s.RequestDiscard("owner-drop").Ok(),"请求丢弃");
+    expect(s.GetState()==ResourceUseSetState::DiscardPending,"DiscardPending");
+    expect(s.ConfirmDiscard(MakeOwner(9002,2),"owner-drop").status==FrameSubmitStatus::Rejected,
+           "代际不符不得确认丢弃");
+    expect(s.ConfirmDiscard(MakeOwner(9999,1),"owner-drop").status==FrameSubmitStatus::Rejected,
+           "非所有者不得确认丢弃");
+    expect(s.HasLiveUses(),"拒绝后仍保活");
+    expect(s.ConfirmDiscard(MakeOwner(9002,1),"owner-drop").Ok(),"所有者确认丢弃");
+    expect(s.GetState()==ResourceUseSetState::DiscardConfirmed,"DiscardConfirmed");
+    expect(!s.HasLiveUses(),"确认后释放");
+    expect(s.GetActiveUseCount()==0u,"用途清空");
+
+    ResourceUseSet t;
+    t.Open(MakeOwner(9003,1),8,true,"uses-submitted");
+    t.BeginRecording();
+    t.AddUse(MakeKey(302,1),ResourceUsage::Write,l);
+    t.EndRecording();
+    expect(UseSubmitOnce(t,kQueueWrite,3001,0),"提交落地");
+    expect(t.RequestDiscard("too-late").status==FrameSubmitStatus::Rejected,
+           "已提交不得走丢弃通道");
+    expect(t.HasLiveUses(),"已提交继续保活");
+    return 0;
+}
+
+// 21 可重提交保活：完成证明后仍不释放，直到所有者确认 reset；一次性 CB 自动收敛。
+static int ScenarioUseSetKeepAliveResubmit()
+{
+    ResourceUseSet s;
+    s.Open(MakeOwner(9004,1),8,true,"uses-resubmit");
+    s.BeginRecording();
+    ResourceLease l;
+    s.AddUse(MakeKey(401,1),ResourceUsage::Write,l);
+    s.EndRecording();
+
+    expect(UseSubmitOnce(s,kQueueWrite,4101,0),"提交");
+    expect(s.HasBoundSubmission(l),"租约已绑定提交");
+    expect(s.ConfirmReset(MakeOwner(9004,1),"reset").status==FrameSubmitStatus::Rejected,
+           "在飞提交不得重置");
+    expect(s.ReportCompletion(kQueueWrite,4101,DependencyCompletion::Complete).Ok(),"完成证明");
+    expect(s.GetLiveSubmitCount()==0u,"无在飞提交");
+    expect(s.HasLiveUses(),"可重提交 CB 完成后仍保活");
+    expect(s.GetActiveUseCount()==1u,"用途未被完成证明释放");
+    expect(s.ConfirmReset(MakeOwner(9004,1),"reset").Ok(),"所有者确认重置");
+    expect(!s.HasLiveUses(),"重置后释放");
+    expect(s.GetState()==ResourceUseSetState::Reset,"Reset");
+
+    expect(s.Open(MakeOwner(9004,2),8,true,"uses-resubmit-2"),"重置后可重开");
+    s.BeginRecording();
+    ResourceLease nl;
+    s.AddUse(MakeKey(401,1),ResourceUsage::Write,nl);
+    expect(nl.slot==l.slot && nl.epoch!=l.epoch,"同槽位新代际");
+    expect(!s.HasBoundSubmission(l),"旧代际租约不得误判为已绑定");
+
+    ResourceUseSet once;
+    once.Open(MakeOwner(9005,1),8,false,"uses-onetime");
+    once.BeginRecording();
+    once.AddUse(MakeKey(402,1),ResourceUsage::Write,nl);
+    once.EndRecording();
+    expect(UseSubmitOnce(once,kQueueWrite,4201,0),"一次性提交");
+    UseSetReservation r;
+    expect(once.PrepareSubmit(r).status==FrameSubmitStatus::Rejected,"一次性 CB 拒绝重复提交");
+    expect(once.HasLiveUses(),"一次性在飞保活");
+    once.ReportCompletion(kQueueWrite,4201,DependencyCompletion::Complete);
+    expect(!once.HasLiveUses(),"一次性完成后自动收敛");
+    expect(once.GetState()==ResourceUseSetState::Retired,"Retired");
+    return 0;
+}
+
+// 22 重复提交逐次计数：每条提交各自绑定真实 token，完成一条不得释放其余在飞使用。
+static int ScenarioUseSetRepeatSubmit()
+{
+    ResourceUseSet s;
+    s.Open(MakeOwner(9006,1),8,true,"uses-repeat");
+    s.BeginRecording();
+    ResourceLease l;
+    s.AddUse(MakeKey(501,1),ResourceUsage::Write,l);
+    s.EndRecording();
+
+    for(uint32_t i=0;i<kResourceUseSetMaxSubmits;++i)
+        expect(UseSubmitOnce(s,kQueueWrite,5101ull+i,i),"重复提交逐次绑定");
+
+    expect(s.GetBoundSubmitCount()==kResourceUseSetMaxSubmits,"逐次计数");
+    expect(s.GetLiveSubmitCount()==kResourceUseSetMaxSubmits,"全部在飞");
+    const ResourceUseSet::Use *u=s.PeekUse(0);
+    expect(u && u->submit_count==kResourceUseSetMaxSubmits,"用途按提交次数计数");
+
+    UseSetReservation r;
+    expect(s.PrepareSubmit(r).status==FrameSubmitStatus::Blocked,"提交槽耗尽驱动前 Blocked");
+    expect(s.GetBoundSubmitCount()==kResourceUseSetMaxSubmits,"Blocked 不计数");
+
+    s.ReportCompletion(kQueueWrite,5101,DependencyCompletion::Complete);
+    expect(s.GetLiveSubmitCount()==3u,"仍 3 条在飞");
+    expect(s.HasLiveUses(),"完成一条不释放用途");
+    expect(s.GetActiveUseCount()==1u,"用途仍在");
+
+    expect(s.ReportCompletion(kQueueCompute,5102,DependencyCompletion::Complete).status
+               ==FrameSubmitStatus::Invalid,"跨队列同 serial 不互认");
+    expect(s.GetLiveSubmitCount()==3u,"跨队列回报不释放");
+    expect(s.ReportCompletion(kQueueWrite,9999,DependencyCompletion::Complete).status
+               ==FrameSubmitStatus::Invalid,"未知提交不得释放");
+
+    s.ReportCompletion(kQueueWrite,5102,DependencyCompletion::Complete);
+    s.ReportCompletion(kQueueWrite,5103,DependencyCompletion::Complete);
+    s.ReportCompletion(kQueueWrite,5104,DependencyCompletion::Complete);
+    expect(s.GetLiveSubmitCount()==0u,"全部证明完成");
+    expect(s.HasLiveUses(),"可重提交仍保活直到所有者确认");
+    return 0;
+}
+
+// 23 secondary/primary 关联：按值合并、幂等、代际校验、整体容量预检与执行计数。
+static int ScenarioUseSetSecondaryPrimary()
+{
+    ResourceLease l;
+
+    ResourceUseSet sec;
+    sec.Open(MakeOwner(9101,1),8,true,"secondary");
+    sec.BeginRecording();
+    sec.AddUse(MakeKey(601,1),ResourceUsage::Read,l);
+    sec.AddUse(MakeKey(602,1),ResourceUsage::Write,l);
+    sec.EndRecording();
+
+    ResourceUseSet pri;
+    pri.Open(MakeOwner(9102,1),8,true,"primary");
+    pri.BeginRecording();
+    pri.AddUse(MakeKey(603,1),ResourceUsage::Write,l);
+
+    expect(pri.ExecuteSecondary(sec).Ok(),"关联 secondary");
+    expect(pri.GetSecondaryCount()==1u,"1 条关联");
+    expect(pri.GetActiveUseCount()==3u,"secondary 用途并入");
+
+    ResourceUsage usage;
+    uint32_t closure=0;
+    expect(pri.QueryUse(MakeKey(602,1),usage,closure) && usage==ResourceUsage::Write,
+           "并入用途保真");
+    expect(pri.ExecuteSecondary(sec).status==FrameSubmitStatus::Already,"重复关联幂等");
+    expect(pri.GetActiveUseCount()==3u,"幂等不重复计数");
+    expect(pri.ExecuteSecondary(pri).status==FrameSubmitStatus::Rejected,"自关联拒绝");
+
+    ResourceUseSet raw;
+    raw.Open(MakeOwner(9103,1),8,true,"raw-secondary");
+    raw.BeginRecording();
+    expect(pri.ExecuteSecondary(raw).status==FrameSubmitStatus::Rejected,"未录制 secondary 拒绝");
+
+    ResourceUseSet sec2;
+    sec2.Open(MakeOwner(9101,2),8,true,"secondary-gen2");
+    sec2.BeginRecording();
+    sec2.AddUse(MakeKey(604,1),ResourceUsage::Read,l);
+    sec2.EndRecording();
+    expect(pri.ExecuteSecondary(sec2).status==FrameSubmitStatus::Invalid,"同 id 异代际拒绝");
+    expect(pri.GetActiveUseCount()==3u,"拒绝不改用途");
+
+    pri.EndRecording();
+    expect(UseSubmitOnce(pri,kQueueWrite,6101,0),"primary 提交");
+    const ResourceUseSet::SecondaryLink *link=pri.PeekSecondary(0);
+    expect(link && link->exec_count==1u,"secondary 执行计数");
+
+    uint32_t bound=0,from_sec=0;
+    for(int i=0;i<(int)kResourceUseSetMaxUses;++i)
+    {
+        const ResourceUseSet::Use *pu=pri.PeekUse(i);
+        if(!pu || !pu->active)
+            continue;
+        if(pu->submit_count==1u)
+            ++bound;
+        if(pu->from_secondary)
+            ++from_sec;
+    }
+    expect(bound==3u,"primary 提交覆盖全部并入用途");
+    expect(from_sec==2u,"并入用途标记来源");
+
+    ResourceUseSet small;
+    small.Open(MakeOwner(9104,1),2,true,"small-primary");
+    small.BeginRecording();
+    small.AddUse(MakeKey(605,1),ResourceUsage::Write,l);
+    expect(small.ExecuteSecondary(sec).status==FrameSubmitStatus::Blocked,"整体容量预检 Blocked");
+    expect(small.GetActiveUseCount()==1u,"Blocked 不留半个关联");
+    expect(small.GetSecondaryCount()==0u,"Blocked 不登记关联");
+    return 0;
+}
+
+// 24 Closing 拒绝新重提交与新用途，但已绑定提交仍须能回报完成证明。
+static int ScenarioUseSetClosingRejects()
+{
+    ResourceUseSet s;
+    s.Open(MakeOwner(9201,1),8,true,"uses-closing");
+    s.BeginRecording();
+    ResourceLease l;
+    s.AddUse(MakeKey(701,1),ResourceUsage::Write,l);
+    s.EndRecording();
+    expect(UseSubmitOnce(s,kQueueWrite,7101,0),"提交");
+
+    expect(s.BeginClosing().Ok(),"进入 Closing");
+    expect(s.IsClosing(),"Closing 标志");
+
+    UseSetReservation r;
+    expect(s.PrepareSubmit(r).status==FrameSubmitStatus::Rejected,"Closing 拒绝新重提交");
+    expect(StrEq(s.GetLastDiag().reason,"closing-no-resubmit"),"拒绝理由可审计");
+    expect(s.GetBoundSubmitCount()==1u,"拒绝不新增提交");
+
+    ResourceLease l2;
+    expect(s.AddUse(MakeKey(702,1),ResourceUsage::Read,l2).status==FrameSubmitStatus::Rejected,
+           "Closing 拒绝新用途");
+    expect(s.GetActiveUseCount()==1u,"拒绝不改用途");
+
+    expect(s.ReportCompletion(kQueueWrite,7101,DependencyCompletion::Complete).Ok(),
+           "Closing 中仍可回报完成证明");
+    expect(s.HasLiveUses(),"可重提交 Closing 仍保活");
+    expect(s.ConfirmReset(MakeOwner(9201,1),"close").Ok(),"所有者确认后重置");
+    expect(!s.HasLiveUses(),"重置后收敛");
+    return 0;
+}
+
+// 25 容量超限在驱动前拒绝：48 项硬上限，绝不塞爆附件数组；绑定事务两层一致。
+static int ScenarioUseSetCapacityBeforeDriver()
+{
+    ResourceLease l;
+
+    ResourceUseSet s;
+    s.Open(MakeOwner(9301,1),kResourceUseSetMaxUses,true,"uses-cap48");
+    s.BeginRecording();
+    uint32_t accepted=0;
+    for(uint32_t i=0;i<kResourceUseSetMaxUses;++i)
+        if(s.AddUse(MakeKey(800ull+i,1),ResourceUsage::Read,l).Ok())
+            ++accepted;
+    expect(accepted==kResourceUseSetMaxUses,"48 项全部登记");
+    expect(s.GetActiveUseCount()==kResourceUseSetMaxUses,"恰好用满");
+
+    const FrameDiag over=s.AddUse(MakeKey(900,1),ResourceUsage::Read,l);
+    expect(over.status==FrameSubmitStatus::Blocked,"第 49 项驱动前 Blocked");
+    expect(s.GetActiveUseCount()==kResourceUseSetMaxUses,"不塞爆 48 项数组");
+    expect(s.EndRecording().Ok(),"满容量仍可收口");
+    expect(UseSubmitOnce(s,kQueueWrite,8101,0),"满容量仍可提交");
+    expect(s.GetBoundSubmitCount()==1u,"提交成功绑定");
+
+    ResourceUseSet clamp;
+    expect(clamp.Open(MakeOwner(9302,1),1000,true,"uses-clamp"),"超上限请求 Open 成功");
+    clamp.BeginRecording();
+    for(uint32_t i=0;i<60u;++i)
+        clamp.AddUse(MakeKey(1000ull+i,1),ResourceUsage::Read,l);
+    expect(clamp.GetActiveUseCount()==kResourceUseSetMaxUses,"截断到编译期上限");
+
+    FrameSubmission fs;
+    fs.Open(8801,1,kFrameSubmissionMaxRefs,"tx-cap");
+    ResourceUseSet bound;
+    bound.Open(MakeOwner(9303,1),kResourceUseSetMaxUses,true,"uses-bound");
+    bound.BindTransaction(&fs);
+    bound.BeginRecording();
+    for(uint32_t i=0;i<kResourceUseSetMaxUses;++i)
+        bound.AddUse(MakeKey(2000ull+i,1),ResourceUsage::Read,l);
+    expect(bound.GetActiveUseCount()==kResourceUseSetMaxUses,"绑定侧 48 项");
+    expect(ReportOf(fs).refs_active==kFrameSubmissionMaxRefs,"事务侧同步 48 项");
+    expect(bound.AddUse(MakeKey(2999,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
+           "绑定侧第 49 项 Blocked");
+    expect(ReportOf(fs).refs_active==kFrameSubmissionMaxRefs,"事务侧未被塞爆");
+    return 0;
+}
+
+// 26 与既有 FrameSubmission 录制/丢弃语义对接：状态、用途、预留、落地逐层同步。
+static int ScenarioUseSetTransactionBinding()
+{
+    FrameSubmission fs;
+    fs.Open(8901,1,16,"tx-bind");
+
+    ResourceUseSet s;
+    s.Open(MakeOwner(9401,1),16,true,"uses-tx");
+    s.BindTransaction(&fs);
+    expect(s.GetTransaction()==&fs,"绑定生效");
+
+    s.BeginRecording();
+    expect(fs.GetState()==FrameSubmissionState::Recording,"录制状态同步");
+
+    ResourceLease l;
+    const ResourceKey key=MakeKey(3001,1);
+    expect(s.AddUse(key,ResourceUsage::Write,l).Ok(),"登记用途");
+    ResourceUsage tx_usage;
+    expect(fs.QueryReferenceUsage(key,tx_usage) && tx_usage==ResourceUsage::Write,
+           "事务侧持有同一用途");
+
+    s.EndRecording();
+    expect(fs.GetState()==FrameSubmissionState::Recorded,"收口状态同步");
+
+    UseSetReservation r;
+    expect(s.PrepareSubmit(r).Ok(),"预留");
+    expect(fs.GetState()==FrameSubmissionState::SubmitPrepared,"事务预留同步");
+    s.CommitSubmit(r,MakeToken(kQueueWrite,9101,0));
+    expect(fs.GetState()==FrameSubmissionState::Submitted,"事务落地同步");
+    expect(ReportOf(fs).submits_bound==1u,"事务逐次计数");
+
+    s.ReportCompletion(kQueueWrite,9101,DependencyCompletion::Complete);
+    expect(s.ConfirmReset(MakeOwner(9401,1),"reset").Ok(),"所有者确认重置");
+    expect(!s.HasLiveUses(),"命令单元不再需要资源");
+    expect(ReportOf(fs).refs_active==1u,"已提交引用仍由帧事务保活（不得提前释放）");
+
+    // 未提交路径：ConfirmReset 直接驱动事务丢弃，两层同时收敛。
+    FrameSubmission fs2;
+    fs2.Open(8902,1,16,"tx-bind-discard");
+    ResourceUseSet s2;
+    s2.Open(MakeOwner(9402,1),16,true,"uses-tx-discard");
+    s2.BindTransaction(&fs2);
+    s2.BeginRecording();
+    s2.AddUse(MakeKey(3002,1),ResourceUsage::Write,l);
+    s2.EndRecording();
+    expect(s2.ConfirmReset(MakeOwner(9402,1),"reset-unsubmitted").Ok(),"未提交重置");
+    expect(fs2.GetState()==FrameSubmissionState::DiscardConfirmed,"事务同步丢弃");
+    expect(ReportOf(fs2).refs_active==0u,"事务引用同步释放");
+    expect(!s2.HasLiveUses(),"命令单元收敛");
+    return 0;
+}
+
+// 27 不可判定与终态：Invalid 不释放、DeviceLost 走终态、契约违反冻结而非假装成功。
+static int ScenarioUseSetUndecidable()
+{
+    ResourceLease l;
+
+    ResourceUseSet s;
+    s.Open(MakeOwner(9501,1),8,true,"uses-invalid");
+    s.BeginRecording();
+    s.AddUse(MakeKey(1101,1),ResourceUsage::Write,l);
+    s.EndRecording();
+    UseSubmitOnce(s,kQueueWrite,11001,0);
+    s.ReportCompletion(kQueueWrite,11001,DependencyCompletion::Invalid);
+    expect(s.GetUnprovenUseCount()==1u,"用途标记为不可证明");
+    expect(s.HasLiveUses(),"Invalid 绝不释放");
+    expect(s.ReportCompletion(kQueueWrite,11001,DependencyCompletion::Complete).status
+               ==FrameSubmitStatus::Rejected,"不可证明的提交不得事后改判完成");
+    expect(s.HasLiveUses(),"改判被拒后仍保活");
+
+    ResourceUseSet lost;
+    lost.Open(MakeOwner(9502,1),8,true,"uses-lost");
+    lost.BeginRecording();
+    lost.AddUse(MakeKey(1102,1),ResourceUsage::Write,l);
+    lost.EndRecording();
+    UseSubmitOnce(lost,kQueueWrite,11002,0);
+    lost.ReportCompletion(kQueueWrite,11002,DependencyCompletion::DeviceLost);
+    expect(lost.GetState()==ResourceUseSetState::Quarantined,"DeviceLost 走隔离终态");
+    expect(lost.HasLiveUses(),"隔离态保守保活");
+    expect(lost.IsFrozen(),"隔离即冻结");
+    UseSetReservation r;
+    expect(lost.PrepareSubmit(r).status==FrameSubmitStatus::Rejected,"冻结后拒绝提交");
+
+    // 契约违反：无效 token 必须冻结，不得假装提交成功。
+    ResourceUseSet bad;
+    bad.Open(MakeOwner(9503,1),8,true,"uses-contract");
+    bad.BeginRecording();
+    bad.AddUse(MakeKey(1103,1),ResourceUsage::Write,l);
+    bad.EndRecording();
+    UseSetReservation br;
+    expect(bad.PrepareSubmit(br).Ok(),"预留成功");
+    bad.CommitSubmit(br,GpuSubmissionToken{});
+    expect(bad.IsFrozen(),"无效 token 触发冻结");
+    expect(bad.GetBoundSubmitCount()==0u,"不得登记假提交");
+    expect(bad.HasLiveUses(),"冻结后保守保活");
+
+    // 过期预留不得落地。
+    ResourceUseSet stale;
+    stale.Open(MakeOwner(9504,1),8,true,"uses-stale");
+    stale.BeginRecording();
+    stale.AddUse(MakeKey(1104,1),ResourceUsage::Write,l);
+    stale.EndRecording();
+    UseSetReservation sr;
+    expect(stale.PrepareSubmit(sr).Ok(),"预留");
+    expect(stale.CancelSubmit(sr,"driver-not-called").Ok(),"确定未提交可取消");
+    expect(stale.GetBoundSubmitCount()==0u,"取消不计数");
+    stale.CommitSubmit(sr,MakeToken(kQueueWrite,11004,0));
+    expect(stale.IsFrozen(),"过期预留落地触发冻结");
+    return 0;
+}
 };//namespace
 
 int main()
@@ -1512,6 +1986,15 @@ int main()
         { "merged_same_key",            ScenarioMergedSameKeyNotDoubleCounted },
         { "reference_usage_query",      ScenarioReferenceUsageQuery },
         { "fault_injection_matrix",     ScenarioFaultInjectionMatrix },
+        { "useset_dedup_closure",       ScenarioUseSetDedupClosure },
+        { "useset_keepalive_unsubmitted", ScenarioUseSetKeepAliveUnsubmitted },
+        { "useset_keepalive_resubmit",  ScenarioUseSetKeepAliveResubmit },
+        { "useset_repeat_submit",       ScenarioUseSetRepeatSubmit },
+        { "useset_secondary_primary",   ScenarioUseSetSecondaryPrimary },
+        { "useset_closing_rejects",     ScenarioUseSetClosingRejects },
+        { "useset_capacity_driver",     ScenarioUseSetCapacityBeforeDriver },
+        { "useset_tx_binding",          ScenarioUseSetTransactionBinding },
+        { "useset_undecidable",         ScenarioUseSetUndecidable },
     };
 
     for(auto &c:cases)
@@ -1531,6 +2014,7 @@ int main()
         return 1;
     }
 
+    GLogInfo("=== TestFrameSubmission: %llu 项全部通过 ===",(unsigned long long)g_checks);
     GLogInfo("[TestFrameSubmission] PASS");
     return 0;
 }

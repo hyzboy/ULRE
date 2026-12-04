@@ -1,0 +1,365 @@
+#pragma once
+
+#include<hgl/vk/VKFrameSubmission.h>
+#include<hgl/vk/VKSubmissionToken.h>
+#include<hgl/sync/Mutex.h>
+#include<hgl/log/Log.h>
+
+namespace hgl::graph{
+
+/*
+ * R3 / rh3-recording-uses：命令单元级资源使用集合。
+ *
+ * 一条命令缓冲（`VulkanCmdBuffer`）就是一个命令单元。本类记录「这条命令单元用到了
+ * 哪些资源代际」，并把这些用途的保活/释放与命令单元自己的录制—提交—重置生命周期绑定。
+ *
+ * 与 `FrameSubmission` 的分工（不建立第二套竞争事实）：
+ *   - `FrameSubmission` 是**帧事务**：持有租约、退休门、完成证明收敛，是租约的权威；
+ *   - `ResourceUseSet` 是**命令单元**：持有去重后的用途集合、依赖闭包、逐次提交账与
+ *     secondary/primary 关联，是「这条 CB 还在用哪些资源」的权威。
+ *   - 本类**不产生自己的提交序号**，一律使用提交点原样交付的 `GpuSubmissionToken`；
+ *     绑定事务后（`BindTransaction`）租约取得/丢弃/提交全部转发给 `FrameSubmission`，
+ *     事务拒绝则本类同样拒绝（fail closed），绝不出现两层各自宣称成功。
+ *
+ * 刻意保持**设备无关**：不调用任何 `vk*` 函数、不触碰 `VkDevice`/`VkQueue`，
+ * 因此全部语义可在纯 CPU 台架判定（`TestFrameSubmission` 的 R3 场景组）。
+ *
+ * 容量纪律（A1/48 项附件数组）：用途槽硬上限与 `kFrameSubmissionMaxRefs` 同为 48，
+ * 全部为内联数组。**任何可能超限的请求都在改动任何状态之前整体拒绝**（`Blocked`），
+ * 调用方因此不会走到驱动调用；不存在「先塞进去再截断」的路径。
+ *
+ * 锁顺序：本类 `state_lock` → `FrameSubmission::state_lock`。
+ * `FrameSubmission` 从不持锁回调外部代码，故两把锁之间不存在反向嵌套。
+ */
+
+constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 用途槽硬上限（48）
+constexpr uint32_t kResourceUseSetDefaultUses  = kFrameSubmissionDefaultMaxRefs;
+constexpr uint32_t kResourceUseSetMaxDeps      = 4u;   ///< 单用途直接依赖键上限
+constexpr uint32_t kResourceUseSetMaxSubmits   = 4u;   ///< 单命令单元同时在飞提交上限
+constexpr uint32_t kResourceUseSetMaxSecondary = 4u;   ///< 单 primary 关联的 secondary 上限
+
+/// 命令单元使用集合的状态链。
+enum class ResourceUseSetState:uint8_t
+{
+    Invalid = 0,
+    Open,             ///< 已建立，尚未开始录制
+    Recording,        ///< 命令缓冲 Begin 成功，录制中
+    Recorded,         ///< 命令缓冲 End 成功，尚未提交
+    Submitted,        ///< 至少一次提交已绑定真实 token
+    Closing,          ///< 已请求关闭：拒绝新录制与新重提交，只允许收敛
+    DiscardPending,   ///< 请求丢弃，等待命令所有者确认
+    DiscardConfirmed, ///< 所有者已确认丢弃，用途已释放
+    Reset,            ///< 所有者已确认 reset，用途已释放，可重新录制
+    Retired,          ///< 一次性命令单元：全部提交已证明完成，用途自动释放
+    Quarantined,      ///< 冻结：结果不可判定或设备丢失，只能走终态协议
+};
+
+inline const char * ResourceUseSetStateName(const ResourceUseSetState state)
+{
+    switch(state)
+    {
+        case ResourceUseSetState::Invalid:          return "Invalid";
+        case ResourceUseSetState::Open:             return "Open";
+        case ResourceUseSetState::Recording:        return "Recording";
+        case ResourceUseSetState::Recorded:         return "Recorded";
+        case ResourceUseSetState::Submitted:        return "Submitted";
+        case ResourceUseSetState::Closing:          return "Closing";
+        case ResourceUseSetState::DiscardPending:   return "DiscardPending";
+        case ResourceUseSetState::DiscardConfirmed: return "DiscardConfirmed";
+        case ResourceUseSetState::Reset:            return "Reset";
+        case ResourceUseSetState::Retired:          return "Retired";
+        case ResourceUseSetState::Quarantined:      return "Quarantined";
+    }
+    return "Unknown";
+}
+
+/// 提交预留凭据：`PrepareSubmit` 成功后交给 `CommitSubmit`/`CancelSubmit`。
+struct UseSetReservation
+{
+    uint32_t index     = 0;
+    uint32_t epoch     = 0;
+    uint32_t use_count = 0;
+
+    bool IsValid() const { return index!=0u; }
+    void Clear() { index=0u; epoch=0u; use_count=0u; }
+};
+
+/// 使用集合的可审计汇总。
+struct ResourceUseSetReport
+{
+    const char * label        = "";
+    ResourceUseSetState state = ResourceUseSetState::Invalid;
+    uint64_t owner_id         = 0;
+    uint32_t owner_generation = 0;
+    bool     resubmittable    = false;
+
+    uint32_t uses_active      = 0;   ///< 仍保活的用途槽数
+    uint32_t uses_acquired    = 0;    ///< 成功新增的用途槽数（Read 复用计入 reuse_count，不重复计）
+    uint32_t uses_rejected    = 0;   ///< 被拒的用途请求数
+    uint32_t uses_blocked     = 0;   ///< 容量超限在驱动前被拒的次数
+    uint32_t uses_released    = 0;   ///< 已释放的用途槽数
+    uint32_t uses_unproven    = 0;   ///< 依赖不可证明 ⇒ 永不放行
+    uint32_t deps_recorded    = 0;   ///< 依赖闭包引入的用途槽数
+    uint32_t closure_max      = 0;   ///< 单用途最大闭包规模
+    uint32_t submits_bound    = 0;   ///< 已绑定真实 token 的提交次数（重复提交逐次计数）
+    uint32_t submits_live     = 0;   ///< 仍未证明完成的提交数
+    uint32_t submits_proven   = 0;   ///< 已证明完成的提交数
+    uint32_t submits_blocked  = 0;   ///< 提交预留被拒次数
+    uint32_t secondary_links  = 0;   ///< 已关联的 secondary 数
+    uint32_t secondary_execs  = 0;   ///< secondary 被执行的累计次数
+    uint32_t secondary_uses   = 0;   ///< 由 secondary 关联并入的用途槽数
+
+    bool Clean() const { return uses_active==0u && submits_live==0u; }
+
+    AnsiString ToString() const;
+};
+
+/**
+ * 命令单元资源使用集合。
+ *
+ * 用法（命令缓冲侧）：
+ * ```text
+ * Open(owner,max_uses,resubmittable) → BeginRecording → AddUse / ExecuteSecondary
+ *      → EndRecording → PrepareSubmit → [vkQueueSubmit] → CommitSubmit(res,token)
+ *      → ReportCompletion(queue,serial,result)
+ * 重置：BeginClosing → (全部提交证明完成) → ConfirmReset(owner)
+ * 丢弃：RequestDiscard → ConfirmDiscard(owner)
+ * 不可判定：MarkSubmitUnknown / MarkDeviceLost ⇒ Quarantined
+ * ```
+ */
+class ResourceUseSet
+{
+    OBJECT_LOGGER
+
+public:
+    /// 单个资源代际的用途记录（POD）。
+    struct Use
+    {
+        ResourceKey   key;
+        ResourceUsage usage          = ResourceUsage::Read;
+        uint32_t      epoch          = 0;      ///< 槽代际（防 ABA）
+        uint32_t      reuse_count    = 0;      ///< Read 复用次数
+        uint32_t      dep_count      = 0;      ///< deps[] 已用项
+        uint32_t      closure_count  = 0;      ///< 依赖闭包规模（含自身）
+        uint32_t      submit_count   = 0;      ///< 已绑定提交次数
+        bool          active         = false;
+        bool          from_dependency= false;  ///< 由依赖闭包引入
+        bool          from_secondary = false;  ///< 由 secondary 关联并入
+        bool          unproven       = false;  ///< 存在不可证明的提交 ⇒ 永不放行
+        ResourceKey   deps[kResourceUseSetMaxDeps];
+        ResourceLease tx_lease;                ///< 绑定事务时对应的帧事务租约（未绑定则无效）
+    };
+
+    /// 一次已绑定真实 token 的提交。
+    struct SubmitRecord
+    {
+        GpuSubmissionToken token;
+        bool live    = false;   ///< 1 = 仍需完成证明
+        bool proven  = false;
+        bool invalid = false;   ///< 回报被判 Invalid ⇒ 永久不可证明
+    };
+
+    /// 一条 secondary 关联（按值记录身份，不持有对方指针 ⇒ 无寿命耦合）。
+    struct SecondaryLink
+    {
+        CommandOwner owner;
+        uint32_t     epoch       = 0;
+        uint32_t     merged_uses = 0;   ///< 本次关联并入的用途槽数
+        uint32_t     exec_count  = 0;   ///< 被本 primary 提交执行的次数
+        bool         active      = false;
+    };
+
+private:
+    Use           uses[kResourceUseSetMaxUses];
+    SubmitRecord  submits[kResourceUseSetMaxSubmits];
+    SecondaryLink secondary[kResourceUseSetMaxSecondary];
+    uint32_t      slot_epoch[kResourceUseSetMaxUses];   ///< 跨 Open 保留，旧租约永远判 stale
+
+    mutable hgl::Mutex state_lock;
+
+    ResourceUseSetState state = ResourceUseSetState::Invalid;
+    CommandOwner  owner;
+    bool          has_owner       = false;
+    bool          resubmittable   = false;
+    uint32_t      max_uses        = kResourceUseSetDefaultUses;
+    const char *  label           = "";
+
+    UseSetReservation pending_reservation;
+    uint32_t          reservation_epoch = 0;
+    SubmitReservation tx_reservation;   ///< 绑定事务时镜像的帧事务预留
+
+    bool frozen            = false;
+    bool discard_requested = false;
+    bool closing           = false;
+
+    FrameSubmission * tx = nullptr;   ///< 绑定的帧事务（可为空：纯命令单元台架）
+
+    uint32_t stat_acquired=0, stat_rejected=0, stat_blocked=0, stat_released=0;
+    uint32_t stat_unproven=0, stat_deps=0, stat_closure_max=0;
+    uint32_t stat_bound=0, stat_submit_blocked=0;
+    uint32_t stat_secondary_uses=0;
+
+    FrameDiag last_diag;
+
+    ResourceUseSet(const ResourceUseSet &)=delete;
+    ResourceUseSet & operator=(const ResourceUseSet &)=delete;
+
+    // ── 内部：调用方必须已持锁 ──
+    int       FindUseLocked(const ResourceKey &key) const;
+    int       FindFreeUseLocked() const;
+    int       FindSubmitLocked(uint64_t queue_instance,uint64_t submit_serial) const;
+    int       FindFreeSubmitLocked() const;
+    int       FindSecondaryLocked(uint64_t owner_id) const;
+    int       FindFreeSecondaryLocked() const;
+    uint32_t  ActiveUseCountLocked() const;
+    uint32_t  LiveSubmitCountLocked() const;
+    void      ReleaseAllUsesLocked();
+    void      FreezeLocked(const char *reason);
+    void      RecomputeClosureLocked();
+    void      SettleCompletionLocked();
+    FrameDiag RejectLocked(FrameSubmitStatus status,const char *reason,uint64_t identity);
+    FrameDiag MergeUseLocked(const ResourceKey &key,ResourceUsage usage,bool from_dep,bool from_sec,
+                             const ResourceKey *deps,uint32_t dep_count,int &out_index);
+    bool      IsActiveKeyLocked(const ResourceKey &key) const;
+    bool      HasCycleLocked() const;
+    bool      HasAnySubmitRecordLocked() const;
+    FrameSubmitStatus PrecheckUseLocked(const ResourceKey &key,ResourceUsage usage,
+                                        const ResourceKey *deps,uint32_t dep_count,
+                                        uint32_t &out_new_count) const;
+    void      BuildReportLocked(ResourceUseSetReport &out) const;
+
+public:
+    ResourceUseSet();
+    ~ResourceUseSet();
+
+    /// 只读访问第 `index` 个用途槽（越界返回 nullptr）。台架与关闭报告核对用。
+    const Use * PeekUse(int index) const;
+    const SubmitRecord * PeekSubmit(int index) const;
+    const SecondaryLink * PeekSecondary(int index) const;
+
+    /* ── 命令单元生命周期 ─────────────────────────────────────────── */
+
+    /**
+     * 建立使用集合并一次性备好容量。`max_resources` 超过 48 会被截断到 48。
+     * `resubmit`=true 表示该命令缓冲可重复提交（未设 ONE_TIME_SUBMIT）。
+     * 仅 `Invalid`/`Reset`/`DiscardConfirmed`/`Retired` 可重开；冻结后必须整体丢弃。
+     */
+    bool Open(const CommandOwner &command_owner,uint32_t max_resources,bool resubmit,const char *label);
+
+    /// 绑定帧事务（可为 nullptr 解绑）。绑定后用途取得/丢弃/提交转发给事务。
+    void BindTransaction(FrameSubmission *transaction);
+    FrameSubmission * GetTransaction() const;
+
+    /// `Open → Recording`：命令缓冲 Begin 成功（幂等）。
+    FrameDiag BeginRecording();
+
+    /// `Recording → Recorded`：命令缓冲 End 成功。
+    FrameDiag EndRecording();
+
+    /* ── 用途记录（去重 + 依赖闭包）───────────────────────────────── */
+
+    /**
+     * 记录一个资源用途。冲突规则与 `FrameSubmission::AcquireResource` 同口径：
+     *   - 同键已有 `Write`/`Snapshot`/`Present` ⇒ 后到者 `Rejected`；
+     *   - 同键 `Read` 复用既有槽位并累加 `reuse_count`，返回 `Already`；
+     *   - 已 `Closing`/冻结 ⇒ `Rejected`；不在 `Recording` ⇒ `Rejected`；
+     *   - 槽位用满 ⇒ `Blocked`（**不改动任何状态**）。
+     */
+    FrameDiag AddUse(const ResourceKey &key,ResourceUsage usage,ResourceLease &out_lease);
+
+    /**
+     * 记录用途并登记直接依赖键，依赖闭包内的键一并保活。
+     *
+     * 闭包按已记录用途的 `deps` 传递展开；尚未记录的依赖键以 `Read` 用途引入。
+     * **先整体核算闭包规模与环，再决定接受或拒绝**：超容量 ⇒ `Blocked`，
+     * 有环 ⇒ `Rejected`，两者都不留下半个闭包。
+     */
+    FrameDiag AddUseWithDeps(const ResourceKey &key,ResourceUsage usage,
+                             const ResourceKey *deps,uint32_t dep_count,
+                             ResourceLease &out_lease);
+
+    /**
+     * primary 执行 secondary（`vkCmdExecuteCommands`）：把 secondary 已录制的用途
+     * 并入本集合，并按值记录关联身份。
+     *
+     *   - secondary 必须已 `Recorded`/`Submitted` 且身份有效，否则 `Rejected`；
+     *   - 同身份重复关联 ⇒ `Already`（不重复计数）；同 id 不同代际 ⇒ `Invalid`；
+     *   - 并入后超容量 ⇒ `Blocked`，**不改动任何状态**；
+     *   - 关联不持有对方指针，secondary 的重置/销毁不会悬空本集合。
+     */
+    FrameDiag ExecuteSecondary(const ResourceUseSet &secondary);
+
+    /// 提交前主动释放一个尚未绑定任何提交的用途（已绑定提交的只能由完成证明释放）。
+    FrameDiag ReleaseUse(const ResourceLease &lease);
+
+    /* ── 提交边界（唯一可失败点在驱动之前）───────────────────────── */
+
+    /// 预留一次提交。容量不足/状态不符 ⇒ `Blocked`/`Rejected`，调用方不得触碰驱动。
+    FrameDiag PrepareSubmit(UseSetReservation &out_reservation);
+
+    /// 提交成功瞬间绑定真实 token。不可失败、无分配；违反契约 ⇒ 冻结（不假装成功/未提交）。
+    void CommitSubmit(const UseSetReservation &reservation,const GpuSubmissionToken &token);
+
+    /// 确定未提交：释放预留，保持原状态。
+    FrameDiag CancelSubmit(const UseSetReservation &reservation,const char *reason);
+
+    /* ── 完成证明 ─────────────────────────────────────────────────── */
+
+    /**
+     * 回报某次提交的结论。身份按 (queue_instance,submit_serial) 精确匹配，
+     * **不跨队列比较 serial**；本集合不认识的回报一律 `Invalid` 拒绝，不释放任何用途。
+     * 只有合法 `Complete` 才解除该条提交；一次性命令单元在全部提交证明后自动释放用途，
+     * 可重提交命令单元则继续保活，直到所有者确认 reset/discard。
+     */
+    FrameDiag ReportCompletion(uint64_t queue_instance,uint64_t submit_serial,
+                               DependencyCompletion result);
+
+    /* ── 关闭、重置与丢弃 ─────────────────────────────────────────── */
+
+    /// 请求关闭：此后拒绝新用途、新 secondary 关联与**新重提交**，只允许完成收敛。
+    FrameDiag BeginClosing();
+
+    /// 请求丢弃（仅限从未绑定提交的确定未提交路径）。
+    FrameDiag RequestDiscard(const char *reason);
+
+    /// 命令所有者确认丢弃（身份必须与 `Open` 时一致）。
+    FrameDiag ConfirmDiscard(const CommandOwner &command_owner,const char *reason);
+
+    /**
+     * 命令所有者确认 reset：清空用途与关联，允许重新录制。
+     * 仍有未证明完成的提交 ⇒ `Rejected`（在飞使用不得被 reset 抹掉）。
+     */
+    FrameDiag ConfirmReset(const CommandOwner &command_owner,const char *reason);
+
+    void MarkSubmitUnknown(const char *reason);
+    void MarkDeviceLost(const char *reason);
+
+    /* ── 查询与审计 ───────────────────────────────────────────────── */
+
+    ResourceUseSetState GetState() const;
+    bool IsFrozen() const;
+    bool IsResubmittable() const;
+    bool IsClosing() const;
+    const CommandOwner & GetOwner() const;
+    const char * GetLabel() const;
+
+    uint32_t GetActiveUseCount() const;
+    uint32_t GetLiveSubmitCount() const;
+    uint32_t GetBoundSubmitCount() const;
+    uint32_t GetSecondaryCount() const;
+    uint32_t GetUnprovenUseCount() const;
+    FrameDiag GetLastDiag() const;
+
+    /// 是否仍保活任何资源用途（未提交录制、在飞提交、可重提交命令单元都为 true）。
+    bool HasLiveUses() const;
+
+    /// 该用途当前是否已绑定至少一次提交。
+    bool HasBoundSubmission(const ResourceLease &lease) const;
+
+    /// 按资源键查用途（未持有返回 false）。
+    bool QueryUse(const ResourceKey &key,ResourceUsage &out_usage,uint32_t &out_closure) const;
+
+    void GetReport(ResourceUseSetReport &out) const;
+    void AppendReportLine(AnsiString &out) const;
+};//class ResourceUseSet
+}//namespace hgl::graph

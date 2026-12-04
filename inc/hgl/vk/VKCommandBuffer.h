@@ -12,6 +12,7 @@
 #include<hgl/type/MemoryUtil.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VKResourceUseSet.h>
 namespace hgl::graph{
 class IRenderTarget;
 
@@ -31,6 +32,15 @@ protected:
 
     bool cmd_begin;
 
+    // ── R3：命令单元资源使用集合 ─────────────────────────────────────────
+    //
+    // 本命令缓冲录制期间读写的资源代际在此登记，提交时与真实 token 绑定，
+    // 完成证明到达前保活；重置/丢弃必须由所有者（本对象）显式确认。
+    ResourceUseSet use_set;
+    CommandOwner   use_owner;                 ///< id 进程唯一，generation 每次成功 Begin 递增
+    uint32_t       use_max_resources = kResourceUseSetDefaultUses;
+    bool           use_resubmittable = true;  ///< 一次性 CB 置 false：完成后自动收敛
+
     virtual bool CanRecordCompute(const char *) { return true; }
 
 public:
@@ -43,6 +53,44 @@ public:
     operator const VkCommandBuffer *()const{return &cmd_buf;}
 
     const bool IsBegin()const{return cmd_begin;}
+
+    // ── R3：命令单元使用集合入口 ─────────────────────────────────────────
+
+    ResourceUseSet &GetUseSet(){return use_set;}
+    const ResourceUseSet &GetUseSet()const{return use_set;}
+    const CommandOwner &GetUseOwner()const{return use_owner;}
+
+    /// 容量上限（编译期硬上限 48，超出截断）；须在下一次 Begin 前设置。
+    void SetUseSetCapacity(uint32_t max_resources){use_max_resources=max_resources;}
+
+    /// 一次性命令缓冲置 false：全部提交证明完成后自动收敛，不再保活。
+    void SetUseResubmittable(bool v){use_resubmittable=v;}
+
+    /// 绑定既有帧事务（录制/丢弃语义与之同步）；nullptr 解绑。
+    void BindUseTransaction(FrameSubmission *tx){use_set.BindTransaction(tx);}
+
+    FrameDiag RecordResourceUse(const ResourceKey &key,ResourceUsage usage,ResourceLease &out_lease)
+    {
+        return use_set.AddUse(key,usage,out_lease);
+    }
+
+    FrameDiag RecordResourceUseWithDeps(const ResourceKey &key,ResourceUsage usage,
+                                        const ResourceKey *deps,uint32_t dep_count,
+                                        ResourceLease &out_lease)
+    {
+        return use_set.AddUseWithDeps(key,usage,deps,dep_count,out_lease);
+    }
+
+    /// 把已录制完成的 secondary 命令单元用途并入本 primary（按值合并，无寿命耦合）。
+    FrameDiag ExecuteSecondaryUseSet(const ResourceUseSet &secondary)
+    {
+        return use_set.ExecuteSecondary(secondary);
+    }
+
+    FrameDiag BeginUseClosing(){return use_set.BeginClosing();}
+    FrameDiag RequestUseDiscard(const char *reason){return use_set.RequestDiscard(reason);}
+    FrameDiag ConfirmUseDiscard(const char *reason){return use_set.ConfirmDiscard(use_owner,reason);}
+    FrameDiag ConfirmUseReset(const char *reason){return use_set.ConfirmReset(use_owner,reason);}
 
     bool global_sets_bound=false; ///< 本 cmd 已绑全局 Bindless 集（唯一集合）（GraphicsContext::BindGlobalDescriptorSets 守卫，每次 Begin 复位）
 
@@ -79,6 +127,15 @@ public:
 #if ULRE_ENABLE_DEBUG_BRIDGE
         SyncTrace::OnCommandBufferEnd(true);
 #endif
+        // R3：录制收口。使用集合不在 Recording（例如上一轮提交尚未证明完成、
+        // 本轮 Begin 未获准重开）时保持原状，绝不静默丢弃在飞用途。
+        if(use_set.GetState()==ResourceUseSetState::Recording)
+        {
+            const FrameDiag use_diag=use_set.EndRecording();
+            if(!use_diag.Ok())
+                LogError("[CMD] use-set EndRecording failed cmd=%p reason=%s",
+                         (void*)cmd_buf,use_diag.reason);
+        }
         return(true);
     }
 

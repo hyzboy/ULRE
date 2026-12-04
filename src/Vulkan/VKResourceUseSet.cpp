@@ -1,0 +1,1454 @@
+#include<hgl/vk/VKResourceUseSet.h>
+
+namespace hgl::graph{
+
+namespace{
+
+constexpr uint32_t kMaxClosureKeys = kResourceUseSetMaxUses + kResourceUseSetMaxDeps + 1u;
+
+bool SameKey(const ResourceKey &a,const ResourceKey &b)
+{
+    return a.owner_id==b.owner_id && a.generation==b.generation;
+}
+
+bool SameOwner(const CommandOwner &a,const CommandOwner &b)
+{
+    return a.id==b.id && a.generation==b.generation;
+}
+
+bool Exclusive(const ResourceUsage usage)
+{
+    return usage!=ResourceUsage::Read;
+}
+
+bool ContainsKey(const ResourceKey *list,uint32_t count,const ResourceKey &key)
+{
+    for(uint32_t i=0u;i<count;++i)
+        if(SameKey(list[i],key))
+            return true;
+    return false;
+}
+
+void PushKey(ResourceKey *list,uint32_t &count,const ResourceKey &key)
+{
+    if(count>=kMaxClosureKeys)
+        return;
+    if(ContainsKey(list,count,key))
+        return;
+    list[count++]=key;
+}
+
+uint64_t LeaseIdentity(uint32_t slot,uint32_t epoch)
+{
+    return (uint64_t(slot)<<32) | uint64_t(epoch);
+}
+
+}//namespace
+
+/* ── 汇总行 ─────────────────────────────────────────────────────────────── */
+
+AnsiString ResourceUseSetReport::ToString() const
+{
+    AnsiString s("[ResourceUseSet] label=");
+    s = s + AnsiString(label);
+    s = s + AnsiString(" owner=") + AnsiString::numberOf(owner_id);
+    s = s + AnsiString(" state=") + AnsiString(ResourceUseSetStateName(state));
+    s = s + " resubmit=";
+    s = s + AnsiString(resubmittable?"1":"0");
+    s = s + " uses=";
+    s = s + AnsiString::numberOf(uses_active);
+    s = s + " deps=";
+    s = s + AnsiString::numberOf(deps_recorded);
+    s = s + " closure=";
+    s = s + AnsiString::numberOf(closure_max);
+    s = s + " unproven=";
+    s = s + AnsiString::numberOf(uses_unproven);
+    s = s + " blocked=";
+    s = s + AnsiString::numberOf(uses_blocked);
+    s = s + " submits=";
+    s = s + AnsiString::numberOf(submits_bound);
+    s = s + " live=";
+    s = s + AnsiString::numberOf(submits_live);
+    s = s + " secondary=";
+    s = s + AnsiString::numberOf(secondary_links);
+    s = s + "/";
+    s = s + AnsiString::numberOf(secondary_execs);
+    return s;
+}
+
+/* ── 构造/析构 ─────────────────────────────────────────────────────────── */
+
+ResourceUseSet::ResourceUseSet()
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        slot_epoch[i]=0u;
+}
+
+ResourceUseSet::~ResourceUseSet()
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(state!=ResourceUseSetState::Invalid
+       && state!=ResourceUseSetState::DiscardConfirmed
+       && state!=ResourceUseSetState::Reset
+       && state!=ResourceUseSetState::Retired)
+    {
+        ResourceUseSetReport rep;
+        BuildReportLocked(rep);
+        if(!rep.Clean())
+            LogWarning(u8"销毁时仍未收敛:%s",rep.ToString().c_str());
+    }
+}
+
+/* ── 内部查找（调用方已持锁）───────────────────────────────────────────── */
+
+int ResourceUseSet::FindUseLocked(const ResourceKey &key) const
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        if(uses[i].active && SameKey(uses[i].key,key))
+            return int(i);
+    return -1;
+}
+
+int ResourceUseSet::FindFreeUseLocked() const
+{
+    for(uint32_t i=0u;i<max_uses;++i)
+        if(!uses[i].active)
+            return int(i);
+    return -1;
+}
+
+int ResourceUseSet::FindSubmitLocked(uint64_t queue_instance,uint64_t submit_serial) const
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+    {
+        const SubmitRecord &s=submits[i];
+        if(s.token.submitted==0u)
+            continue;
+        // 身份按 (queue_instance,submit_serial) 精确匹配：绝不跨队列比较 serial。
+        if(s.token.queue_instance==queue_instance && s.token.submit_serial==submit_serial)
+            return int(i);
+    }
+    return -1;
+}
+
+int ResourceUseSet::FindFreeSubmitLocked() const
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+    {
+        if(submits[i].token.submitted!=0u)
+            continue;
+        if(pending_reservation.IsValid() && pending_reservation.index==i+1u)
+            continue;   // 已预留未落地
+        return int(i);
+    }
+    return -1;
+}
+
+int ResourceUseSet::FindSecondaryLocked(uint64_t owner_id) const
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
+        if(secondary[i].active && secondary[i].owner.id==owner_id)
+            return int(i);
+    return -1;
+}
+
+int ResourceUseSet::FindFreeSecondaryLocked() const
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
+        if(!secondary[i].active)
+            return int(i);
+    return -1;
+}
+
+uint32_t ResourceUseSet::ActiveUseCountLocked() const
+{
+    uint32_t n=0u;
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        if(uses[i].active)
+            ++n;
+    return n;
+}
+
+uint32_t ResourceUseSet::LiveSubmitCountLocked() const
+{
+    uint32_t n=0u;
+    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+        if(submits[i].live)
+            ++n;
+    return n;
+}
+
+bool ResourceUseSet::IsActiveKeyLocked(const ResourceKey &key) const
+{
+    return FindUseLocked(key)>=0;
+}
+
+bool ResourceUseSet::HasAnySubmitRecordLocked() const
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+        if(submits[i].token.submitted!=0u)
+            return true;
+    return false;
+}
+
+// 迭代 DFS 找环（0=未访问 1=在栈 2=完成）。深度不超过用途槽上限。
+bool ResourceUseSet::HasCycleLocked() const
+{
+    uint8_t color[kResourceUseSetMaxUses];
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        color[i]=uses[i].active?uint8_t(0):uint8_t(2);
+
+    uint32_t stack[kMaxClosureKeys];
+    uint32_t edge[kMaxClosureKeys];
+
+    for(uint32_t start=0u;start<kResourceUseSetMaxUses;++start)
+    {
+        if(color[start]!=0u)
+            continue;
+
+        uint32_t sp=0u;
+        stack[sp]=start;
+        edge[sp]=0u;
+        color[start]=1u;
+        ++sp;
+
+        while(sp>0u)
+        {
+            const uint32_t top=stack[sp-1u];
+            const Use &u=uses[top];
+            if(edge[sp-1u]>=u.dep_count)
+            {
+                color[top]=2u;
+                --sp;
+                continue;
+            }
+
+            const ResourceKey dk=u.deps[edge[sp-1u]++];
+            const int di=FindUseLocked(dk);
+            if(di<0)
+                continue;
+            if(color[di]==1u)
+                return true;
+            if(color[di]==2u)
+                continue;
+
+            color[di]=1u;
+            stack[sp]=uint32_t(di);
+            edge[sp]=0u;
+            ++sp;
+        }
+    }
+    return false;
+}
+
+FrameDiag ResourceUseSet::RejectLocked(FrameSubmitStatus status,const char *reason,uint64_t identity)
+{
+    FrameDiag diag;
+    diag.status  =status;
+    diag.reason  =reason;
+    diag.identity=identity;
+    last_diag=diag;
+    return diag;
+}
+
+void ResourceUseSet::FreezeLocked(const char *reason)
+{
+    frozen=true;
+    state=ResourceUseSetState::Quarantined;
+    pending_reservation.Clear();
+    tx_reservation.Clear();
+    last_diag=FrameDiag{FrameSubmitStatus::Unknown,reason,owner.id};
+    LogError(u8"使用集合冻结（%s）:%s",reason,label);
+}
+
+void ResourceUseSet::ReleaseAllUsesLocked()
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    {
+        if(!uses[i].active)
+            continue;
+        uses[i].active=false;
+        uses[i].tx_lease.Clear();
+        ++stat_released;
+    }
+    for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
+        secondary[i].active=false;
+}
+
+void ResourceUseSet::RecomputeClosureLocked()
+{
+    stat_closure_max=0u;
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    {
+        Use &u=uses[i];
+        if(!u.active)
+        {
+            u.closure_count=0u;
+            continue;
+        }
+
+        ResourceKey seen[kMaxClosureKeys];
+        uint32_t seen_count=0u;
+        ResourceKey queue[kMaxClosureKeys];
+        uint32_t qcount=0u,qhead=0u;
+
+        PushKey(queue,qcount,u.key);
+        while(qhead<qcount)
+        {
+            const ResourceKey cur=queue[qhead++];
+            if(ContainsKey(seen,seen_count,cur))
+                continue;
+            if(seen_count>=kMaxClosureKeys)
+                break;
+            seen[seen_count++]=cur;
+
+            const int idx=FindUseLocked(cur);
+            if(idx<0)
+                continue;
+            const Use &d=uses[idx];
+            for(uint32_t k=0u;k<d.dep_count;++k)
+                PushKey(queue,qcount,d.deps[k]);
+        }
+
+        u.closure_count=seen_count;
+        if(seen_count>stat_closure_max)
+            stat_closure_max=seen_count;
+    }
+}
+
+void ResourceUseSet::SettleCompletionLocked()
+{
+    if(state!=ResourceUseSetState::Submitted && state!=ResourceUseSetState::Closing)
+        return;
+    if(resubmittable)
+        return;             // 可重提交命令单元：完成后仍保活，直到所有者确认 reset/discard
+    if(stat_bound==0u)
+        return;
+    if(LiveSubmitCountLocked()!=0u)
+        return;
+
+    ReleaseAllUsesLocked();
+    state=ResourceUseSetState::Retired;
+}
+
+/* ── 用途预检：容量/环/独占冲突全部在改动任何状态之前判定 ─────────────── */
+
+FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceKey &key,ResourceUsage usage,
+                                                    const ResourceKey *deps,uint32_t dep_count,
+                                                    uint32_t &out_new_count) const
+{
+    out_new_count=0u;
+
+    if(dep_count>kResourceUseSetMaxDeps)
+        return FrameSubmitStatus::Blocked;
+    if(dep_count>0u && deps==nullptr)
+        return FrameSubmitStatus::Blocked;
+
+    const int existing=FindUseLocked(key);
+    if(existing>=0)
+    {
+        const Use &u=uses[existing];
+        if(Exclusive(usage) || Exclusive(u.usage))
+            return FrameSubmitStatus::Rejected;
+
+        uint32_t extra=0u;
+        for(uint32_t i=0u;i<dep_count;++i)
+        {
+            if(SameKey(deps[i],key))
+                return FrameSubmitStatus::Rejected;      // 自依赖即环
+            if(!ContainsKey(u.deps,u.dep_count,deps[i]))
+                ++extra;
+        }
+        if(u.dep_count+extra>kResourceUseSetMaxDeps)
+            return FrameSubmitStatus::Blocked;
+    }
+
+    // 从直接依赖出发传递展开闭包；回到 key 自身即成环。
+    ResourceKey seen[kMaxClosureKeys];
+    uint32_t seen_count=0u;
+    ResourceKey queue[kMaxClosureKeys];
+    uint32_t qcount=0u,qhead=0u;
+
+    for(uint32_t i=0u;i<dep_count;++i)
+        PushKey(queue,qcount,deps[i]);
+
+    while(qhead<qcount)
+    {
+        const ResourceKey cur=queue[qhead++];
+        if(ContainsKey(seen,seen_count,cur))
+            continue;
+        if(seen_count>=kMaxClosureKeys)
+            return FrameSubmitStatus::Blocked;
+        seen[seen_count++]=cur;
+
+        if(SameKey(cur,key))
+            return FrameSubmitStatus::Rejected;          // 依赖闭包回到自身 ⇒ 环
+
+        const int idx=FindUseLocked(cur);
+        if(idx<0)
+            continue;
+        const Use &u=uses[idx];
+        for(uint32_t k=0u;k<u.dep_count;++k)
+            PushKey(queue,qcount,u.deps[k]);
+    }
+
+    uint32_t new_count=IsActiveKeyLocked(key)?0u:1u;
+    for(uint32_t i=0u;i<seen_count;++i)
+        if(!IsActiveKeyLocked(seen[i]))
+            ++new_count;
+
+    out_new_count=new_count;
+    if(ActiveUseCountLocked()+new_count>max_uses)
+        return FrameSubmitStatus::Blocked;
+
+    return FrameSubmitStatus::Ok;
+}
+
+FrameDiag ResourceUseSet::MergeUseLocked(const ResourceKey &key,ResourceUsage usage,
+                                         bool from_dep,bool from_sec,
+                                         const ResourceKey *deps,uint32_t dep_count,int &out_index)
+{
+    out_index=-1;
+
+    const int idx=FindUseLocked(key);
+    if(idx>=0)
+    {
+        Use &u=uses[idx];
+        if(Exclusive(usage) || Exclusive(u.usage))
+            return RejectLocked(FrameSubmitStatus::Rejected,
+                                Exclusive(u.usage)?"exclusive-usage-held":"exclusive-usage-requested",
+                                LeaseIdentity(uint32_t(idx)+1u,u.epoch));
+
+        ++u.reuse_count;
+        for(uint32_t i=0u;i<dep_count;++i)
+        {
+            if(u.dep_count>=kResourceUseSetMaxDeps)
+                break;
+            if(!ContainsKey(u.deps,u.dep_count,deps[i]))
+                u.deps[u.dep_count++]=deps[i];
+        }
+        if(from_sec)
+            u.from_secondary=true;
+
+        out_index=idx;
+        FrameDiag diag;
+        diag.status  =FrameSubmitStatus::Already;
+        diag.reason  ="read-reused";
+        diag.identity=LeaseIdentity(uint32_t(idx)+1u,u.epoch);
+        last_diag=diag;
+        return diag;
+    }
+
+    const int free_idx=FindFreeUseLocked();
+    if(free_idx<0)
+    {
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.owner_id);
+    }
+
+    Use &u=uses[free_idx];
+    u=Use{};
+    u.key           =key;
+    u.usage         =usage;
+    u.epoch         =++slot_epoch[free_idx];
+    u.active        =true;
+    u.from_dependency=from_dep;
+    u.from_secondary =from_sec;
+    for(uint32_t i=0u;i<dep_count && i<kResourceUseSetMaxDeps;++i)
+        u.deps[u.dep_count++]=deps[i];
+
+    out_index=free_idx;
+    ++stat_acquired;
+    if(from_dep)
+        ++stat_deps;
+
+    FrameDiag diag;
+    diag.status  =FrameSubmitStatus::Ok;
+    diag.reason  ="ok";
+    diag.identity=LeaseIdentity(uint32_t(free_idx)+1u,u.epoch);
+    last_diag=diag;
+    return diag;
+}
+
+/* ── 生命周期 ─────────────────────────────────────────────────────────── */
+
+bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resources,
+                          bool resubmit,const char *use_label)
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(frozen)
+    {
+        LogError(u8"冻结的使用集合不得重开:%s",label);
+        return false;
+    }
+    if(state!=ResourceUseSetState::Invalid
+       && state!=ResourceUseSetState::Reset
+       && state!=ResourceUseSetState::DiscardConfirmed
+       && state!=ResourceUseSetState::Retired)
+    {
+        LogError(u8"使用集合状态不允许重开:%s state=%s",label,ResourceUseSetStateName(state));
+        return false;
+    }
+    if(command_owner.id==0u)
+    {
+        LogError(u8"使用集合缺少命令所有者身份:%s",use_label?use_label:"");
+        return false;
+    }
+
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        uses[i]=Use{};
+    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+        submits[i]=SubmitRecord{};
+    for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
+        secondary[i]=SecondaryLink{};
+
+    // 槽位代际跨 Open 保留：上一轮的旧租约永远判 stale。
+    owner          =command_owner;
+    has_owner      =true;
+    resubmittable  =resubmit;
+    label          =use_label?use_label:"";
+    max_uses       =max_resources==0u?kResourceUseSetDefaultUses:max_resources;
+    if(max_uses>kResourceUseSetMaxUses)
+        max_uses=kResourceUseSetMaxUses;
+
+    state              =ResourceUseSetState::Open;
+    closing            =false;
+    discard_requested  =false;
+    pending_reservation.Clear();
+    tx_reservation.Clear();
+
+    stat_acquired=stat_rejected=stat_blocked=stat_released=0u;
+    stat_unproven=stat_deps=stat_closure_max=0u;
+    stat_bound=stat_submit_blocked=stat_secondary_uses=0u;
+    last_diag=FrameDiag{};
+    return true;
+}
+
+void ResourceUseSet::BindTransaction(FrameSubmission *transaction)
+{
+    hgl::MutexLock lock(&state_lock);
+    tx=transaction;
+}
+
+FrameSubmission * ResourceUseSet::GetTransaction() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return tx;
+}
+
+FrameDiag ResourceUseSet::BeginRecording()
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+    if(state==ResourceUseSetState::Recording)
+        return RejectLocked(FrameSubmitStatus::Already,"already-recording",owner.id);
+    if(state!=ResourceUseSetState::Open)
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-open",owner.id);
+
+    if(tx)
+        tx->MarkRecording();
+
+    state=ResourceUseSetState::Recording;
+    return FrameDiag{};
+}
+
+FrameDiag ResourceUseSet::EndRecording()
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+    if(state==ResourceUseSetState::Recorded)
+        return RejectLocked(FrameSubmitStatus::Already,"already-recorded",owner.id);
+    if(state!=ResourceUseSetState::Recording)
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",owner.id);
+
+    if(tx)
+    {
+        const FrameDiag d=tx->MarkRecorded(owner);
+        if(!d.Ok())
+            return RejectLocked(d.status,d.reason,owner.id);
+    }
+
+    state=ResourceUseSetState::Recorded;
+    RecomputeClosureLocked();
+    return FrameDiag{};
+}
+
+/* ── 用途记录 ─────────────────────────────────────────────────────────── */
+
+FrameDiag ResourceUseSet::AddUse(const ResourceKey &key,ResourceUsage usage,ResourceLease &out_lease)
+{
+    return AddUseWithDeps(key,usage,nullptr,0u,out_lease);
+}
+
+FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceKey &key,ResourceUsage usage,
+                                         const ResourceKey *deps,uint32_t dep_count,
+                                         ResourceLease &out_lease)
+{
+    out_lease.Clear();
+    hgl::MutexLock lock(&state_lock);
+
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.owner_id);
+    if(closing)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"closing-no-new-use",key.owner_id);
+    }
+    if(state!=ResourceUseSetState::Recording)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",key.owner_id);
+    }
+    if(key.owner_id==0u)
+        return RejectLocked(FrameSubmitStatus::Invalid,"zero-resource-owner",0u);
+
+    uint32_t new_count=0u;
+    const FrameSubmitStatus pre=PrecheckUseLocked(key,usage,deps,dep_count,new_count);
+    if(pre==FrameSubmitStatus::Blocked)
+    {
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.owner_id);
+    }
+    if(pre!=FrameSubmitStatus::Ok)
+    {
+        ++stat_rejected;
+        return RejectLocked(pre,pre==FrameSubmitStatus::Rejected?"dependency-cycle-or-conflict":"precheck-failed",
+                            key.owner_id);
+    }
+
+    // 先取得帧事务租约：事务拒绝则本类同样拒绝，绝不出现两层各自宣称成功。
+    ResourceLease tx_lease;
+    if(tx)
+    {
+        const FrameDiag d=tx->AcquireResource(key,owner,usage,tx_lease);
+        if(!d.Ok())
+        {
+            if(d.status==FrameSubmitStatus::Blocked)
+                ++stat_blocked;
+            else
+                ++stat_rejected;
+            return RejectLocked(d.status,d.reason,key.owner_id);
+        }
+    }
+
+    int idx=-1;
+    FrameDiag d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx);
+    if(!d.Ok())
+    {
+        if(tx && tx_lease.IsValid())
+            tx->ReleaseResource(tx_lease);
+        return d;
+    }
+
+    // 依赖闭包内尚未记录的键以 Read 用途引入（保活传递依赖）。
+    for(uint32_t i=0u;i<dep_count;++i)
+    {
+        if(IsActiveKeyLocked(deps[i]))
+            continue;
+        ResourceLease dep_tx_lease;
+        if(tx)
+        {
+            const FrameDiag dd=tx->AcquireResource(deps[i],owner,ResourceUsage::Read,dep_tx_lease);
+            if(!dd.Ok())
+                continue;   // 事务已持有该键的独占用途：保活由事务侧保证
+        }
+        int dep_idx=-1;
+        MergeUseLocked(deps[i],ResourceUsage::Read,true,false,nullptr,0u,dep_idx);
+        if(dep_idx>=0)
+            uses[dep_idx].tx_lease=dep_tx_lease;
+    }
+
+    uses[idx].tx_lease=tx_lease;
+    RecomputeClosureLocked();
+
+    out_lease.slot =uint32_t(idx)+1u;
+    out_lease.epoch=uses[idx].epoch;
+    return d;
+}
+
+FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
+{
+    // 两个使用集合按对象地址定序加锁：A 链 B 与 B 链 A 并发时不会互锁。
+    hgl::Mutex *lock_first  = (reinterpret_cast<uintptr_t>(&secondary_set.state_lock)
+                               < reinterpret_cast<uintptr_t>(&state_lock))
+                              ? &secondary_set.state_lock : &state_lock;
+    hgl::Mutex *lock_second = (lock_first==&state_lock) ? &secondary_set.state_lock : &state_lock;
+    hgl::MutexLock guard_first(lock_first);
+    hgl::MutexLock guard_second(lock_second);
+
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+    if(closing)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"closing-no-new-use",owner.id);
+    }
+    if(state!=ResourceUseSetState::Recording)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",owner.id);
+    }
+
+    // 只读快照 secondary 的身份与用途（不持有对方指针 ⇒ 无寿命耦合）。
+    const CommandOwner sec_owner=secondary_set.owner;
+    if(sec_owner.id==0u)
+        return RejectLocked(FrameSubmitStatus::Invalid,"secondary-no-owner",0u);
+    if(secondary_set.frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"secondary-frozen",sec_owner.id);
+    if(secondary_set.state!=ResourceUseSetState::Recorded
+       && secondary_set.state!=ResourceUseSetState::Submitted)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"secondary-not-recorded",sec_owner.id);
+    }
+    if(SameOwner(sec_owner,owner))
+        return RejectLocked(FrameSubmitStatus::Rejected,"secondary-is-self",sec_owner.id);
+
+    const int link_idx=FindSecondaryLocked(sec_owner.id);
+    if(link_idx>=0)
+    {
+        if(secondary[link_idx].owner.generation!=sec_owner.generation)
+            return RejectLocked(FrameSubmitStatus::Invalid,"secondary-stale-generation",sec_owner.id);
+        return RejectLocked(FrameSubmitStatus::Already,"secondary-already-linked",sec_owner.id);
+    }
+
+    const int free_link=FindFreeSecondaryLocked();
+    if(free_link<0)
+    {
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"secondary-capacity-exhausted",sec_owner.id);
+    }
+
+    struct SecUse
+    {
+        ResourceKey   key;
+        ResourceUsage usage;
+        ResourceKey   deps[kResourceUseSetMaxDeps];
+        uint32_t      dep_count;
+    };
+    SecUse snapshot[kResourceUseSetMaxUses];
+    uint32_t snap_count=0u;
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    {
+        const Use &u=secondary_set.uses[i];
+        if(!u.active)
+            continue;
+        SecUse &s=snapshot[snap_count++];
+        s.key      =u.key;
+        s.usage    =u.usage;
+        s.dep_count=u.dep_count;
+        for(uint32_t k=0u;k<u.dep_count;++k)
+            s.deps[k]=u.deps[k];
+    }
+
+    // 整体预检：用途键与依赖键并成去重集合后一次核算容量，任何超限都在改动前拒绝。
+    ResourceKey incoming[kMaxClosureKeys];
+    uint32_t incoming_count=0u;
+    for(uint32_t i=0u;i<snap_count;++i)
+    {
+        const SecUse &s=snapshot[i];
+        const int ex=FindUseLocked(s.key);
+        if(ex>=0)
+        {
+            const Use &u=uses[ex];
+            if(Exclusive(s.usage) || Exclusive(u.usage))
+            {
+                ++stat_rejected;
+                return RejectLocked(FrameSubmitStatus::Rejected,"secondary-use-conflict",sec_owner.id);
+            }
+            uint32_t extra=0u;
+            for(uint32_t k=0u;k<s.dep_count;++k)
+                if(!ContainsKey(u.deps,u.dep_count,s.deps[k]))
+                    ++extra;
+            if(u.dep_count+extra>kResourceUseSetMaxDeps)
+            {
+                ++stat_blocked;
+                return RejectLocked(FrameSubmitStatus::Blocked,"secondary-dep-capacity",sec_owner.id);
+            }
+        }
+        PushKey(incoming,incoming_count,s.key);
+        for(uint32_t k=0u;k<s.dep_count;++k)
+            PushKey(incoming,incoming_count,s.deps[k]);
+    }
+
+    uint32_t new_count=0u;
+    for(uint32_t i=0u;i<incoming_count;++i)
+        if(!IsActiveKeyLocked(incoming[i]))
+            ++new_count;
+    if(ActiveUseCountLocked()+new_count>max_uses)
+    {
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",sec_owner.id);
+    }
+
+    // 事务侧逐键取得租约；任一失败则回滚本次已取得的全部租约，本类不留半个关联。
+    ResourceLease tx_leases[kResourceUseSetMaxUses];
+    uint32_t tx_acquired=0u;
+    if(tx)
+    {
+        for(uint32_t i=0u;i<snap_count;++i)
+        {
+            ResourceLease lease;
+            const FrameDiag d=tx->AcquireResource(snapshot[i].key,owner,snapshot[i].usage,lease);
+            if(!d.Ok())
+            {
+                for(uint32_t k=0u;k<tx_acquired;++k)
+                    if(tx_leases[k].IsValid())
+                        tx->ReleaseResource(tx_leases[k]);
+                if(d.status==FrameSubmitStatus::Blocked)
+                    ++stat_blocked;
+                else
+                    ++stat_rejected;
+                return RejectLocked(d.status,d.reason,sec_owner.id);
+            }
+            tx_leases[tx_acquired++]=lease;
+        }
+    }
+
+    // 合并前留存用途表：跨集合合并可能引入新环，发现即整体回滚（不留半个闭包）。
+    Use backup[kResourceUseSetMaxUses];
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        backup[i]=uses[i];
+    const uint32_t backup_acquired=stat_acquired;
+    const uint32_t backup_deps=stat_deps;
+
+    uint32_t merged=0u;
+    for(uint32_t i=0u;i<snap_count;++i)
+    {
+        const bool was_active=IsActiveKeyLocked(snapshot[i].key);
+        int idx=-1;
+        MergeUseLocked(snapshot[i].key,snapshot[i].usage,false,true,
+                       snapshot[i].deps,snapshot[i].dep_count,idx);
+        if(idx>=0)
+        {
+            if(tx && i<tx_acquired)
+                uses[idx].tx_lease=tx_leases[i];
+            if(!was_active)
+                ++merged;
+        }
+        for(uint32_t k=0u;k<snapshot[i].dep_count;++k)
+        {
+            if(IsActiveKeyLocked(snapshot[i].deps[k]))
+                continue;
+            int dep_idx=-1;
+            MergeUseLocked(snapshot[i].deps[k],ResourceUsage::Read,true,true,nullptr,0u,dep_idx);
+            if(dep_idx>=0)
+                ++merged;
+        }
+    }
+
+    if(HasCycleLocked())
+    {
+        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+            uses[i]=backup[i];
+        stat_acquired=backup_acquired;
+        stat_deps    =backup_deps;
+        if(tx)
+            for(uint32_t k=0u;k<tx_acquired;++k)
+                if(tx_leases[k].IsValid())
+                    tx->ReleaseResource(tx_leases[k]);
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"secondary-dependency-cycle",sec_owner.id);
+    }
+
+    SecondaryLink &link=secondary[free_link];
+    link.owner      =sec_owner;
+    link.epoch      =sec_owner.generation;
+    link.merged_uses=merged;
+    link.exec_count =0u;
+    link.active     =true;
+    stat_secondary_uses+=merged;
+
+    RecomputeClosureLocked();
+    return FrameDiag{};
+}FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(!lease.IsValid())
+        return RejectLocked(FrameSubmitStatus::Invalid,"invalid-lease",0u);
+    const uint32_t idx=lease.slot-1u;
+    if(idx>=kResourceUseSetMaxUses)
+        return RejectLocked(FrameSubmitStatus::Invalid,"invalid-lease",lease.slot);
+
+    const Use &u=uses[idx];
+    if(!u.active || u.epoch!=lease.epoch)
+        return RejectLocked(FrameSubmitStatus::Invalid,"stale-lease",LeaseIdentity(lease.slot,lease.epoch));
+    if(u.submit_count>0u)
+        return RejectLocked(FrameSubmitStatus::Rejected,"bound-submission",LeaseIdentity(lease.slot,lease.epoch));
+
+    // 仍被其它用途依赖的键不得提前释放（闭包完整性）。
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    {
+        if(!uses[i].active || i==idx)
+            continue;
+        if(ContainsKey(uses[i].deps,uses[i].dep_count,u.key))
+            return RejectLocked(FrameSubmitStatus::Rejected,"dependency-held",u.key.owner_id);
+    }
+
+    if(tx && u.tx_lease.IsValid())
+    {
+        const FrameDiag d=tx->ReleaseResource(u.tx_lease);
+        if(!d.Ok())
+            return RejectLocked(d.status,d.reason,u.key.owner_id);
+    }
+
+    uses[idx].active=false;
+    uses[idx].tx_lease.Clear();
+    ++stat_released;
+    RecomputeClosureLocked();
+    return FrameDiag{};
+}
+
+/* ── 提交边界 ─────────────────────────────────────────────────────────── */
+
+FrameDiag ResourceUseSet::PrepareSubmit(UseSetReservation &out_reservation)
+{
+    out_reservation.Clear();
+    hgl::MutexLock lock(&state_lock);
+
+    if(frozen)
+    {
+        ++stat_submit_blocked;
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+    }
+    if(closing)
+    {
+        // Closing 拒绝新重提交：关闭中的命令单元不得再产生新的提交事实。
+        ++stat_submit_blocked;
+        return RejectLocked(FrameSubmitStatus::Rejected,"closing-no-resubmit",owner.id);
+    }
+    if(state==ResourceUseSetState::Submitted && !resubmittable)
+    {
+        ++stat_submit_blocked;
+        return RejectLocked(FrameSubmitStatus::Rejected,"one-time-submit",owner.id);
+    }
+    if(state!=ResourceUseSetState::Recorded && state!=ResourceUseSetState::Submitted)
+    {
+        ++stat_submit_blocked;
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-recorded",owner.id);
+    }
+    if(pending_reservation.IsValid())
+    {
+        ++stat_submit_blocked;
+        return RejectLocked(FrameSubmitStatus::Rejected,"reservation-pending",owner.id);
+    }
+
+    const int free_idx=FindFreeSubmitLocked();
+    if(free_idx<0)
+    {
+        // 硬阻塞：在飞提交账已满 ⇒ 驱动调用前拒绝。
+        ++stat_submit_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"submit-capacity-exhausted",owner.id);
+    }
+
+    if(tx)
+    {
+        const FrameDiag d=tx->PrepareSubmit(tx_reservation);
+        if(!d.Ok())
+        {
+            ++stat_submit_blocked;
+            return RejectLocked(d.status,d.reason,owner.id);
+        }
+    }
+
+    ++reservation_epoch;
+    pending_reservation.index    =uint32_t(free_idx)+1u;
+    pending_reservation.epoch    =reservation_epoch;
+    pending_reservation.use_count=ActiveUseCountLocked();
+    out_reservation=pending_reservation;
+    return FrameDiag{};
+}
+
+void ResourceUseSet::CommitSubmit(const UseSetReservation &reservation,const GpuSubmissionToken &token)
+{
+    hgl::MutexLock lock(&state_lock);
+
+    const bool contract_ok = !frozen
+        && reservation.IsValid()
+        && pending_reservation.IsValid()
+        && reservation.index==pending_reservation.index
+        && reservation.epoch==pending_reservation.epoch
+        && reservation.epoch==reservation_epoch
+        && token.IsValid()
+        && (state==ResourceUseSetState::Recorded || state==ResourceUseSetState::Submitted);
+
+    if(!contract_ok)
+    {
+        LogError(u8"提交契约被违反（预留过期/token 无效/状态不符）:%s",label);
+        FreezeLocked("submit-contract-violation");
+        if(tx)
+            tx->MarkSubmitUnknown("use-set-contract-violation");
+        return;
+    }
+
+    const uint32_t idx=reservation.index-1u;
+    submits[idx].token  =token;
+    submits[idx].live   =true;
+    submits[idx].proven =false;
+    submits[idx].invalid=false;
+
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        if(uses[i].active)
+            ++uses[i].submit_count;
+    for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
+        if(secondary[i].active)
+            ++secondary[i].exec_count;
+
+    ++stat_bound;
+    pending_reservation.Clear();
+    state=ResourceUseSetState::Submitted;
+
+    if(tx)
+    {
+        tx->CommitSubmitted(tx_reservation,token);
+        tx_reservation.Clear();
+        if(tx->IsFrozen())
+            FreezeLocked("transaction-frozen");
+    }
+}
+
+FrameDiag ResourceUseSet::CancelSubmit(const UseSetReservation &reservation,const char *reason)
+{
+    if(reason==nullptr)
+        reason="unspecified";
+
+    hgl::MutexLock lock(&state_lock);
+
+    if(!reservation.IsValid()
+       || !pending_reservation.IsValid()
+       || reservation.index!=pending_reservation.index
+       || reservation.epoch!=pending_reservation.epoch)
+        return RejectLocked(FrameSubmitStatus::Invalid,"stale-reservation",owner.id);
+
+    if(tx)
+        tx->CancelReservation(tx_reservation,reason);
+
+    pending_reservation.Clear();
+    tx_reservation.Clear();
+    return FrameDiag{};
+}
+
+/* ── 完成证明 ─────────────────────────────────────────────────────────── */
+
+FrameDiag ResourceUseSet::ReportCompletion(uint64_t queue_instance,uint64_t submit_serial,
+                                           DependencyCompletion result)
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(queue_instance==0u)
+        return RejectLocked(FrameSubmitStatus::Invalid,"zero-queue",0u);
+
+    const int idx=FindSubmitLocked(queue_instance,submit_serial);
+    if(idx<0)
+    {
+        // 本集合不认识的回报：一律拒绝，不释放任何用途（无裸水位绕过校验）。
+        return RejectLocked(FrameSubmitStatus::Invalid,"unknown-submission",queue_instance);
+    }
+
+    SubmitRecord &s=submits[idx];
+
+    if(result==DependencyCompletion::DeviceLost)
+    {
+        if(tx)
+            tx->MarkDeviceLost("use-set-device-lost");
+        frozen=true;
+        state=ResourceUseSetState::Quarantined;
+        pending_reservation.Clear();
+        tx_reservation.Clear();
+        last_diag=FrameDiag{FrameSubmitStatus::DeviceLost,"device-lost",queue_instance};
+        LogError(u8"设备丢失，使用集合转终态:%s",label);
+        return last_diag;
+    }
+
+    if(result==DependencyCompletion::Invalid)
+    {
+        s.invalid=true;
+        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        {
+            if(uses[i].active && uses[i].submit_count>0u && !uses[i].unproven)
+            {
+                uses[i].unproven=true;
+                ++stat_unproven;
+            }
+        }
+        if(tx)
+            tx->ReportCompletion(queue_instance,submit_serial,result);
+        return RejectLocked(FrameSubmitStatus::Invalid,"completion-invalid",queue_instance);
+    }
+
+    if(result==DependencyCompletion::Pending)
+    {
+        if(tx)
+            tx->ReportCompletion(queue_instance,submit_serial,result);
+        return FrameDiag{};
+    }
+
+    // Complete
+    if(s.invalid)
+        return RejectLocked(FrameSubmitStatus::Rejected,"unproven-submission",queue_instance);
+    if(s.proven)
+    {
+        if(tx)
+            tx->ReportCompletion(queue_instance,submit_serial,result);
+        return RejectLocked(FrameSubmitStatus::Already,"already-complete",queue_instance);
+    }
+
+    s.proven=true;
+    s.live  =false;
+
+    if(tx)
+        tx->ReportCompletion(queue_instance,submit_serial,result);
+
+    SettleCompletionLocked();
+    return FrameDiag{};
+}
+
+/* ── 关闭、重置与丢弃 ─────────────────────────────────────────────────── */
+
+FrameDiag ResourceUseSet::BeginClosing()
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(closing)
+        return RejectLocked(FrameSubmitStatus::Already,"already-closing",owner.id);
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+    if(state!=ResourceUseSetState::Recorded && state!=ResourceUseSetState::Submitted)
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-recorded",owner.id);
+
+    closing=true;
+    state=ResourceUseSetState::Closing;
+    return FrameDiag{};
+}
+
+FrameDiag ResourceUseSet::RequestDiscard(const char *reason)
+{
+    if(reason==nullptr)
+        reason="unspecified";
+
+    hgl::MutexLock lock(&state_lock);
+
+    if(state==ResourceUseSetState::DiscardPending)
+        return RejectLocked(FrameSubmitStatus::Already,"discard-already-requested",owner.id);
+    if(state==ResourceUseSetState::DiscardConfirmed)
+        return RejectLocked(FrameSubmitStatus::Already,"already-discarded",owner.id);
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+    if(HasAnySubmitRecordLocked())
+        return RejectLocked(FrameSubmitStatus::Rejected,"already-submitted",owner.id);
+    if(state!=ResourceUseSetState::Recording
+       && state!=ResourceUseSetState::Recorded
+       && state!=ResourceUseSetState::Closing)
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-recorded",owner.id);
+
+    if(tx)
+    {
+        const FrameDiag d=tx->RequestDiscard(reason);
+        if(!d.Ok())
+            return RejectLocked(d.status,d.reason,owner.id);
+    }
+
+    discard_requested=true;
+    state=ResourceUseSetState::DiscardPending;
+    return FrameDiag{};
+}
+
+FrameDiag ResourceUseSet::ConfirmDiscard(const CommandOwner &command_owner,const char *reason)
+{
+    if(reason==nullptr)
+        reason="unspecified";
+
+    hgl::MutexLock lock(&state_lock);
+
+    if(state==ResourceUseSetState::DiscardConfirmed)
+        return RejectLocked(FrameSubmitStatus::Already,"already-discarded",owner.id);
+    if(state!=ResourceUseSetState::DiscardPending)
+        return RejectLocked(FrameSubmitStatus::Rejected,"discard-not-requested",owner.id);
+    if(!has_owner || !SameOwner(command_owner,owner))
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-command-owner",command_owner.id);
+
+    if(tx)
+    {
+        const FrameDiag d=tx->ConfirmDiscard(command_owner,reason);
+        if(!d.Ok())
+            return RejectLocked(d.status,d.reason,command_owner.id);
+    }
+
+    ReleaseAllUsesLocked();
+    discard_requested=false;
+    closing=false;
+    state=ResourceUseSetState::DiscardConfirmed;
+    return FrameDiag{};
+}
+
+FrameDiag ResourceUseSet::ConfirmReset(const CommandOwner &command_owner,const char *reason)
+{
+    if(reason==nullptr)
+        reason="unspecified";
+
+    hgl::MutexLock lock(&state_lock);
+
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+    if(state==ResourceUseSetState::Reset)
+        return RejectLocked(FrameSubmitStatus::Already,"already-reset",owner.id);
+    if(state==ResourceUseSetState::Invalid)
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-open",owner.id);
+    if(state==ResourceUseSetState::DiscardPending)
+        return RejectLocked(FrameSubmitStatus::Rejected,"discard-pending",owner.id);
+    if(!has_owner || !SameOwner(command_owner,owner))
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-command-owner",command_owner.id);
+    if(LiveSubmitCountLocked()>0u)
+        return RejectLocked(FrameSubmitStatus::Rejected,"in-flight-submission",owner.id);
+
+    // 未提交的事务走既有丢弃协议（与 RT 槽位复用同一口径）。
+    if(tx && tx->GetState()==FrameSubmissionState::Recorded)
+    {
+        tx->RequestDiscard("command-reset");
+        const FrameDiag d=tx->ConfirmDiscard(command_owner,reason);
+        if(!d.Ok())
+            return RejectLocked(d.status,d.reason,command_owner.id);
+    }
+
+    ReleaseAllUsesLocked();
+    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+        submits[i]=SubmitRecord{};
+    pending_reservation.Clear();
+    tx_reservation.Clear();
+    discard_requested=false;
+    closing=false;
+    state=ResourceUseSetState::Reset;
+    return FrameDiag{};
+}
+
+void ResourceUseSet::MarkSubmitUnknown(const char *reason)
+{
+    if(reason==nullptr)
+        reason="unspecified";
+
+    hgl::MutexLock lock(&state_lock);
+    if(tx)
+        tx->MarkSubmitUnknown(reason);
+    FreezeLocked(reason);
+}
+
+void ResourceUseSet::MarkDeviceLost(const char *reason)
+{
+    if(reason==nullptr)
+        reason="unspecified";
+
+    hgl::MutexLock lock(&state_lock);
+    if(tx)
+        tx->MarkDeviceLost(reason);
+    frozen=true;
+    state=ResourceUseSetState::Quarantined;
+    pending_reservation.Clear();
+    tx_reservation.Clear();
+    last_diag=FrameDiag{FrameSubmitStatus::DeviceLost,reason,owner.id};
+    LogError(u8"设备丢失，使用集合转终态（%s）:%s",reason,label);
+}
+
+/* ── 查询与审计 ───────────────────────────────────────────────────────── */
+
+const ResourceUseSet::Use * ResourceUseSet::PeekUse(int index) const
+{
+    if(index<0 || uint32_t(index)>=kResourceUseSetMaxUses)
+        return nullptr;
+    return &uses[index];
+}
+
+const ResourceUseSet::SubmitRecord * ResourceUseSet::PeekSubmit(int index) const
+{
+    if(index<0 || uint32_t(index)>=kResourceUseSetMaxSubmits)
+        return nullptr;
+    return &submits[index];
+}
+
+const ResourceUseSet::SecondaryLink * ResourceUseSet::PeekSecondary(int index) const
+{
+    if(index<0 || uint32_t(index)>=kResourceUseSetMaxSecondary)
+        return nullptr;
+    return &secondary[index];
+}
+
+ResourceUseSetState ResourceUseSet::GetState() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return state;
+}
+
+bool ResourceUseSet::IsFrozen() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return frozen;
+}
+
+bool ResourceUseSet::IsResubmittable() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return resubmittable;
+}
+
+bool ResourceUseSet::IsClosing() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return closing;
+}
+
+const CommandOwner & ResourceUseSet::GetOwner() const
+{
+    return owner;
+}
+
+const char * ResourceUseSet::GetLabel() const
+{
+    return label;
+}
+
+uint32_t ResourceUseSet::GetActiveUseCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return ActiveUseCountLocked();
+}
+
+uint32_t ResourceUseSet::GetLiveSubmitCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return LiveSubmitCountLocked();
+}
+
+uint32_t ResourceUseSet::GetBoundSubmitCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return stat_bound;
+}
+
+uint32_t ResourceUseSet::GetSecondaryCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    uint32_t n=0u;
+    for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
+        if(secondary[i].active)
+            ++n;
+    return n;
+}
+
+uint32_t ResourceUseSet::GetUnprovenUseCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    uint32_t n=0u;
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        if(uses[i].active && uses[i].unproven)
+            ++n;
+    return n;
+}
+
+FrameDiag ResourceUseSet::GetLastDiag() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return last_diag;
+}
+
+bool ResourceUseSet::HasLiveUses() const
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(frozen)
+        return true;        // 不可判定：保守保活，绝不隐式释放
+    if(state==ResourceUseSetState::Invalid
+       || state==ResourceUseSetState::DiscardConfirmed
+       || state==ResourceUseSetState::Reset
+       || state==ResourceUseSetState::Retired)
+        return false;
+
+    return ActiveUseCountLocked()>0u || LiveSubmitCountLocked()>0u;
+}
+
+bool ResourceUseSet::HasBoundSubmission(const ResourceLease &lease) const
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(!lease.IsValid())
+        return false;
+    const uint32_t idx=lease.slot-1u;
+    if(idx>=kResourceUseSetMaxUses)
+        return false;
+    const Use &u=uses[idx];
+    if(!u.active || u.epoch!=lease.epoch)
+        return false;
+    return u.submit_count>0u;
+}
+
+bool ResourceUseSet::QueryUse(const ResourceKey &key,ResourceUsage &out_usage,uint32_t &out_closure) const
+{
+    hgl::MutexLock lock(&state_lock);
+    const int idx=FindUseLocked(key);
+    if(idx<0)
+        return false;
+    out_usage  =uses[idx].usage;
+    out_closure=uses[idx].closure_count;
+    return true;
+}
+
+void ResourceUseSet::BuildReportLocked(ResourceUseSetReport &out) const
+{
+    out.label           =label;
+    out.state           =state;
+    out.owner_id        =owner.id;
+    out.owner_generation=owner.generation;
+    out.resubmittable   =resubmittable;
+
+    out.uses_active     =ActiveUseCountLocked();
+    out.uses_acquired   =stat_acquired;
+    out.uses_rejected   =stat_rejected;
+    out.uses_blocked    =stat_blocked;
+    out.uses_released   =stat_released;
+    out.deps_recorded   =stat_deps;
+    out.closure_max     =stat_closure_max;
+    out.submits_bound   =stat_bound;
+    out.submits_live    =LiveSubmitCountLocked();
+    out.submits_blocked =stat_submit_blocked;
+    out.secondary_uses  =stat_secondary_uses;
+
+    uint32_t proven=0u,links=0u,execs=0u,unproven=0u;
+    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+        if(submits[i].proven)
+            ++proven;
+    for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
+    {
+        if(!secondary[i].active)
+            continue;
+        ++links;
+        execs+=secondary[i].exec_count;
+    }
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        if(uses[i].active && uses[i].unproven)
+            ++unproven;
+
+    out.submits_proven =proven;
+    out.secondary_links=links;
+    out.secondary_execs=execs;
+    out.uses_unproven  =unproven;
+}
+
+void ResourceUseSet::GetReport(ResourceUseSetReport &out) const
+{
+    hgl::MutexLock lock(&state_lock);
+    BuildReportLocked(out);
+}
+
+void ResourceUseSet::AppendReportLine(AnsiString &out) const
+{
+    ResourceUseSetReport rep;
+    GetReport(rep);
+    out=out+rep.ToString()+AnsiString("\n");
+}
+
+}//namespace hgl::graph
