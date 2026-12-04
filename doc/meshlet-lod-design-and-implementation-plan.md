@@ -1127,14 +1127,16 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 
 **状态：C1/C2、相机逐 group 选择、共享池真实/非零基址、工作项生成与容量/溢出/探针帧槽、§6.23 运行时阈值矩阵（W1–W7）已实机闭环；C4 生产提交凭据与资源所有权尚未通过，生产接线暂停。**
 
+> 生命周期安全轮（S0–S5-A，本轮）：运行期单资产卸载/替换已改为 fail-closed（拒绝并计数，行号与对象都保留到关闭静默点）；「行号对外可见 ⇒ 几何已发布」由 `Geometry::GetPublishedGeometryID()` 变成结构性约束；提交凭据链（token 产生 → tracker 判定 → 事务绑定 → 选择槽退役）已由 `TestSubmissionEvidenceChain` 固定；对象寿命与池行 pin 已分开验证（含 Primitive 注册表先于几何注册表清空）；选择流接线前提已确认（compute pass 走既有 `FramePassScheduler::AddComputePass`，在 `BeginRendering` 之前录制）。**C4-B/C 仍未完成**：选择槽尚无生产实例，有界退休与热卸载都未实现，本轮不声称 R4 完成。
+
 1. [x] 上传共享 group/cluster 全量表，更新地址及 BufferGen 布局；W3 真实基址、W4 两个 Geometry 的非零不同偏移已对拍（§0.12h）。
 2. [x] 生成实际 PartInstance（W5 `ClusterWorkItemGen` + 逐实例 LocalToWorld），GPU 按相机/group 全扫描判定、传播闭包并压紧 selected 集；W6 把 `gen → NF → 闭包 → cut → 回读` 接成一次探针提交（契约 §4.2h）。C4 拆分见 §0.1b。
 3. [x] 相机及生产共享池路径与独立 CPU 合法替代 oracle 按稳定 ID 比较完整集合；§6.23 阈值矩阵（17 档）与远/近相机极值已在真实硬件全绿（W7，契约 §4.2i、本文 §0.12j）。
 4. [x] C4-A：`DeviceQueue::Submit()` 成功时原子生成不可变 submission token，并由 RenderTarget 保存“最近一次真实 queue submit”。（真机 `submission evidence` 通过）
-5. [ ] C4-B：生产选择流只 `Prepare/Record/BindSubmission/Retire`，不得创建 queue、提交或 reset 生产 command buffer。**契约层 `ClusterSelectionSlot` 已完成；三核录制封装与 WorldRenderRunner 接线未完成。**
-6. [ ] C4-C：完成 Geometry 全量资源的 quiesce/关闭门禁；未实现热卸载前禁止运行时替换已发布 Geometry。**Shutdown quiesce 与基址行写失败硬报错已完成；延迟退休事务、generation 与热卸载拒绝未完成。**
+5. [ ] C4-B：生产选择流只 `Prepare/Record/BindSubmission/Retire`，不得创建 queue、提交或 reset 生产 command buffer。**契约层 `ClusterSelectionSlot` 已完成；三核录制封装与 WorldRenderRunner 接线未完成。** 本轮补证据：选择核可复用既有 `AddComputePass` 通道（compute 在 `BeginRendering` 之前录制并自行返回），`ClusterSelectionSlot` 不持有 queue/buffer/提交；但生产树中该槽**尚无实例化**，因此接线与真实 token 绑定仍未开始。
+6. [ ] C4-C：完成 Geometry 全量资源的 quiesce/关闭门禁；未实现热卸载前禁止运行时替换已发布 Geometry。**Shutdown quiesce 与基址行写失败硬报错已完成；延迟退休事务、generation 与热卸载拒绝未完成。** 本轮把「延迟退休」明确**不做**：运行期一律 `ReleaseDeferred(UINT64_MAX)` 钉住，只有关闭静默点回收；对象寿命（注册表持有）与行号 pin 已分别验证。
 
-**验收**：多个实例选择不同 cut，资产不复制；终止区域保留；近裁剪面仅影响相交局部区域；溢出可观察。**探针级已达成**（§0.12h–§0.12j）；**生产 C4 未达成**：提交后身份仍需重新采样、选择流仍拥有探针 queue/cmd、Geometry 关闭与延迟回收未闭环。C4 门禁见 §0.1b；满载分段、多 Part/材质/世界与真实绘制画面仍属 C5/D。
+**验收**：多个实例选择不同 cut，资产不复制；终止区域保留；近裁剪面仅影响相交局部区域；溢出可观察。**探针级已达成**（§0.12h–§0.12j）；**生产 C4 未达成**：选择流仍无生产实例与真实 token 绑定，Geometry 的延迟退休/行回收按本轮决定继续不做（保持 pin），因此 §0.1b 里依赖有界退休的条目仍不满足。C4 门禁见 §0.1b；满载分段、多 Part/材质/世界与真实绘制画面仍属 C5/D。下一阶段若要打开热卸载，必须先补齐对象寿命租约、录制租约与多提交证据（本轮 S3-B 因无生产 owner 已并入 S5-D）。
 
 ### D. 单-cluster 渲染链
 
