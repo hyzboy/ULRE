@@ -589,6 +589,9 @@ add_ulre_unit_test(TestResourceDomainResolve tests/TestResourceDomainResolve.cpp
 # 槽位耗尽与扩容稳定（R1-4）：耗尽必须显式拒绝，扩容不得让句柄失效。
 add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
 
+# 句柄文本编码（R1-5）：32 位小写 hex，长度/字符/类型全部严格。
+add_ulre_unit_test(TestResourceHandleCodec tests/TestResourceHandleCodec.cpp)
+
 # 纹理资产句柄化（P2-1）：结构契约 + 空表解析必须失败。需要 ULRE::Engine
 # 才能拿到 TextureAssetTable 的真实实现。
 add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
@@ -1561,6 +1564,14 @@ if(BUILD_TESTING)
         COMMAND TestSlotMapCapacity)
     set_tests_properties(
         TestSlotMapCapacity
+        PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
+
+    # 句柄文本编码（R1-5）
+    add_test(
+        NAME TestResourceHandleCodec
+        COMMAND TestResourceHandleCodec)
+    set_tests_properties(
+        TestResourceHandleCodec
         PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
 
     # 纹理资产句柄化（P2-1）
