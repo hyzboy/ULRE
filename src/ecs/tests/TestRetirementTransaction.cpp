@@ -17,6 +17,7 @@
 // 运行：`TestRetirementTransaction`，退出码 0 = 全部通过。
 
 #include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/core/ManagedResource.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -42,6 +43,14 @@ namespace
     int Payload::destroyed = 0;
 
     using GeoMap = GenerationalSlotMap<GeometryAssetTag, Payload>;
+    using Managed = hgl::ManagedResource<Payload>;
+
+    // 载荷的唯一分配点：新建统一走 ManagedResource::Create（内部完成分配），
+    // Release() 交出裸指针后所有权即归环 / 授权表，测试代码不再手写 new。
+    Payload *Fresh()
+    {
+        return Managed::Create().Release();
+    }
 
     int g_passed = 0;
     int g_failed = 0;
@@ -115,7 +124,7 @@ namespace
         Check(f.ring.PendingRetirementCount() == 0, "T1 不得入队");
 
         // 真实句柄被释放后再退役：同样拒绝。
-        Payload *payload = new Payload();
+        Payload *payload = Fresh();
         const GeometryHandle handle = f.ring.Acquire(payload);
         Check(f.slots.Release(handle) == payload, "T1 前置：必须可释放");
 
@@ -133,7 +142,7 @@ namespace
     {
         Fixture f;
 
-        Payload *payload = new Payload();
+        Payload *payload = Fresh();
         const GeometryHandle handle = f.ring.Acquire(payload);
         Check(handle.IsValid(), "T2 前置：登记必须成功");
 
@@ -163,7 +172,7 @@ namespace
     {
         Fixture f;
 
-        Payload *payload = new Payload();
+        Payload *payload = Fresh();
         const GeometryHandle handle = f.ring.Acquire(payload);
 
         // 让队列把 target 判为无效：构造一个 IsValid() 为真但被队列拒收的路径
@@ -187,7 +196,7 @@ namespace
     {
         Fixture f;
 
-        Payload *payload = new Payload();
+        Payload *payload = Fresh();
         const GeometryHandle handle = f.ring.Acquire(payload);
 
         Check(f.ring.Retire(handle, MakeToken(10), "ok"), "T4 带凭据的退役必须成功");
@@ -220,7 +229,7 @@ namespace
     {
         Fixture f;
 
-        Payload *payload = new Payload();
+        Payload *payload = Fresh();
         const GeometryHandle handle = f.ring.Acquire(payload);
 
         Check(f.ring.Retire(handle, MakeToken(1)), "T6 首次退役必须成功");
@@ -241,7 +250,7 @@ namespace
 
         Check(!f.ring.Retire(stale, MakeToken(1)), "T5 前置：陈旧句柄被拒");
 
-        Payload *payload = new Payload();
+        Payload *payload = Fresh();
         const GeometryHandle live = f.ring.Acquire(payload);
         Check(!f.ring.Retire(live, GpuSubmissionToken()), "T5 前置：缺凭据被拒");
 
@@ -261,7 +270,7 @@ namespace
         {
             Fixture f;
 
-            Payload *payload = new Payload();
+            Payload *payload = Fresh();
             const GeometryHandle handle = f.ring.Acquire(payload);
 
             ResourceBorrow<GeometryAssetTag, Payload> borrow(f.slots, handle);
@@ -296,7 +305,7 @@ namespace
         {
             Fixture f;
 
-            Payload *payload = new Payload();
+            Payload *payload = Fresh();
             const GeometryHandle handle = f.ring.Acquire(payload);
 
             ResourceBorrow<GeometryAssetTag, Payload> borrow(f.slots, handle);
@@ -322,7 +331,7 @@ namespace
     {
         Fixture f;
 
-        Payload *payload = new Payload();
+        Payload *payload = Fresh();
         const GeometryHandle handle = f.ring.Acquire(payload);
 
         f.queue.SetReserveFailureForTesting(true);
@@ -353,7 +362,7 @@ namespace
 
         const int alive_before = Payload::alive;
 
-        Payload *payload = new Payload();
+        Payload *payload = Fresh();
         const GeometryHandle handle = f.ring.Acquire(payload);
 
         // 无效凭据：拒绝且句柄仍有效。
@@ -397,7 +406,7 @@ namespace
 
             const int destroyed_before = Payload::destroyed;
 
-            Payload *payload = new Payload();
+            Payload *payload = Fresh();
             const GeometryHandle handle = ring.Acquire(payload);
 
             Check(ring.RetireCpuOnly(handle, "cpu-only")
@@ -419,7 +428,7 @@ namespace
             DeferredRetirementQueue queue;
             ResourceRetirementRing<GeometryAssetTag, Payload> ring(slots, queue, false);
 
-            Payload *payload = new Payload();
+            Payload *payload = Fresh();
             const GeometryHandle handle = ring.Acquire(payload);
 
             Check(ring.RetireCpuOnly(handle, "cheat")
