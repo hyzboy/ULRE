@@ -50,7 +50,7 @@ namespace hgl::graph
     TextureAsset *TextureAssetTable::ResolveAsset(const TextureHandle handle) const
     {
         return const_cast<GenerationalSlotMap<TextureAssetTag, TextureAsset> &>(slot_map)
-            .Resolve(handle);
+            .PeekForDiagnostics(handle);
     }
 
     TextureHandle TextureAssetTable::HandleOf(const TextureAsset *asset) const

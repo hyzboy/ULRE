@@ -81,7 +81,7 @@ namespace
 
         // 上限内已发出的句柄全部仍然有效（拒绝不得破坏既有身份）。
         for (int i = 0; i < handles.GetCount(); ++i)
-            Check(map.Resolve(handles[i]) == &payload,
+            Check(map.PeekForDiagnostics(handles[i]) == &payload,
                   "C1 超限拒绝不得让已发出的句柄失效");
 
         Check(3u == map.GetStats().live_count, "C1 存活数必须恰好等于已分配数");
@@ -114,7 +114,7 @@ namespace
 
         for (int i = 0; i < handles.GetCount(); ++i)
         {
-            if (!Check(map.Resolve(handles[i]) == &payloads[i],
+            if (!Check(map.PeekForDiagnostics(handles[i]) == &payloads[i],
                        "C2 扩容后每个句柄必须仍解析到原载荷"))
                 return;
         }
@@ -146,7 +146,7 @@ namespace
         Check(1ull == s.total_released, "C3 重复释放不得再累加释放计数");
         Check(1ull == s.reject_count, "C3 重复释放必须计入拒绝");
 
-        Check(map.Resolve(hb) == &b, "C3 未释放的句柄不得受影响");
+        Check(map.PeekForDiagnostics(hb) == &b, "C3 未释放的句柄不得受影响");
     }
 
     // ── C3：InvalidateAll 对账（含重复调用）───────────────────────────────
@@ -168,8 +168,8 @@ namespace
         Check(3u == s.total_released, "C3 InvalidateAll 只能计仍存活的 2 个（加上已释放的 hb 共 3 次）");
         Check(3u == s.free_count, "C3 三个槽位都应可复用");
 
-        Check(nullptr == map.Resolve(ha), "C3 InvalidateAll 后 ha 必须失效");
-        Check(nullptr == map.Resolve(hc), "C3 InvalidateAll 后 hc 必须失效");
+        Check(nullptr == map.PeekForDiagnostics(ha), "C3 InvalidateAll 后 ha 必须失效");
+        Check(nullptr == map.PeekForDiagnostics(hc), "C3 InvalidateAll 后 hc 必须失效");
 
         // 重复调用不得重复计数、不得把空闲表塞重复项。
         map.InvalidateAll();
@@ -181,7 +181,7 @@ namespace
         // 复用后必须仍能正常工作。
         Payload d;
         const GeometryHandle hd = map.Acquire(&d);
-        Check(hd.IsValid() && map.Resolve(hd) == &d, "C3 清理后必须可重新分配");
+        Check(hd.IsValid() && map.PeekForDiagnostics(hd) == &d, "C3 清理后必须可重新分配");
         Check(hd != ha && hd != hc, "C3 复用必须产生新代际的句柄");
     }
 
@@ -209,7 +209,7 @@ namespace
         Check(1u == s.generation_wrap_count, "C3 代际回绕必须计数");
         Check(0u == s.reject_count, "C3 跳过封存槽不算拒绝");
 
-        Check(nullptr == map.Resolve(first), "C3 封存槽的旧句柄必须仍然失效");
+        Check(nullptr == map.PeekForDiagnostics(first), "C3 封存槽的旧句柄必须仍然失效");
     }
 
     // ── C4：测试注入不得篡改活租约 ───────────────────────────────────────
@@ -255,7 +255,7 @@ namespace
         // 分配点恢复后必须可以正常登记（证明失败没有污染状态）。
         const GeometryHandle handle = map.Acquire(&payload);
         Check(handle.IsValid(), "C6 注入解除后必须可正常分配");
-        Check(map.Resolve(handle) == &payload, "C6 载荷归属不得被失败路径改动");
+        Check(map.PeekForDiagnostics(handle) == &payload, "C6 载荷归属不得被失败路径改动");
 
         // ② Release 的空闲表预留失败：资源必须仍 Alive、所有权不变。
         map.SetFaultInjectionForTesting(false, true, false);

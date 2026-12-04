@@ -43,6 +43,7 @@ namespace hgl
         SharedPtr<Store> store;
         Handle           handle;
         Payload *        payload = nullptr;
+        BorrowStatus     status  = BorrowStatus::StoreUnavailable;
 
     public:
 
@@ -52,22 +53,38 @@ namespace hgl
         ResourceBorrow(Map &slot_map, const Handle borrowed_handle)
             : store(slot_map.ShareControlStore()), handle(borrowed_handle)
         {
-            if (store)
-                payload = store->Borrow(handle);
-
-            if (!payload)
-                Reset();   // 失败即为空租约，不持有强引用
+            AssignStatus();
         }
 
         /// 从共享控制存储借用（所有者已不存在的场景）。
         ResourceBorrow(const SharedPtr<Store> &shared_store, const Handle borrowed_handle)
             : store(shared_store), handle(borrowed_handle)
         {
-            if (store)
-                payload = store->Borrow(handle);
+            AssignStatus();
+        }
 
-            if (!payload)
-                Reset();
+        /// 带原因的成功/失败结论（rh2-borrow）：调用方不必靠空指针猜原因。
+        static ResourceBorrow TryBorrow(Map &slot_map, const Handle borrowed_handle,
+                                        BorrowStatus *out_status = nullptr)
+        {
+            ResourceBorrow borrow(slot_map, borrowed_handle);
+
+            if (out_status)
+                *out_status = borrow.status;
+
+            return borrow;
+        }
+
+        static ResourceBorrow TryBorrow(const SharedPtr<Store> &shared_store,
+                                        const Handle borrowed_handle,
+                                        BorrowStatus *out_status = nullptr)
+        {
+            ResourceBorrow borrow(shared_store, borrowed_handle);
+
+            if (out_status)
+                *out_status = borrow.status;
+
+            return borrow;
         }
 
         ~ResourceBorrow()
@@ -79,11 +96,13 @@ namespace hgl
         ResourceBorrow &operator=(const ResourceBorrow &) = delete;
 
         ResourceBorrow(ResourceBorrow &&other) noexcept
-            : store(other.store), handle(other.handle), payload(other.payload)
+            : store(other.store), handle(other.handle), payload(other.payload),
+              status(other.status)
         {
             other.store   = SharedPtr<Store>();
             other.payload = nullptr;
             other.handle  = Handle();
+            other.status  = BorrowStatus::StoreUnavailable;
         }
 
         ResourceBorrow &operator=(ResourceBorrow &&other) noexcept
@@ -96,17 +115,34 @@ namespace hgl
             store    = other.store;
             handle   = other.handle;
             payload  = other.payload;
+            status   = other.status;
 
             other.store   = SharedPtr<Store>();
             other.payload = nullptr;
             other.handle  = Handle();
+            other.status  = BorrowStatus::StoreUnavailable;
 
             return *this;
+        }
+
+    private:
+
+        /// 取一次租约并记录结论；失败即为空租约，不持有强引用。
+        void AssignStatus() noexcept
+        {
+            status = store ? store->TryBorrow(handle, payload)
+                           : BorrowStatus::StoreUnavailable;
+
+            if (status != BorrowStatus::Ok)
+                Reset();
         }
 
     public:
 
         bool IsValid() const noexcept { return payload != nullptr; }
+
+        /// 最近一次取得的结论（`Ok` 以外都表示空租约）。
+        BorrowStatus GetStatus() const noexcept { return status; }
 
         explicit operator bool() const noexcept { return payload != nullptr; }
 

@@ -129,8 +129,8 @@ namespace
 
         Check(second.Index() == first.Index(), "P2-3 复用必须是同一槽位（否则本用例失去判据）");
         Check(second != first, "P2-3 复用后必须产生不同句柄（代际已变）");
-        Check(nullptr == slots.Resolve(first), "P2-3 旧句柄解析必须失败（不得命中新模板）");
-        Check(slots.Resolve(second) == &slot_b, "P2-3 新句柄必须解析到新模板");
+        Check(nullptr == slots.PeekForDiagnostics(first), "P2-3 旧句柄解析必须失败（不得命中新模板）");
+        Check(slots.PeekForDiagnostics(second) == &slot_b, "P2-3 新句柄必须解析到新模板");
     }
 }//namespace
 

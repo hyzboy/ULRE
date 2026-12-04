@@ -84,7 +84,7 @@ namespace
 
         Check(h.IsValid(), "R1 绑定域后必须可分配");
         Check(GetResourceDomainRegistry().IsAlive(map.GetDomain()), "R1 域必须是 Alive");
-        Check(map.Resolve(h) == &payload, "R1 Alive 域必须正常解析");
+        Check(map.PeekForDiagnostics(h) == &payload, "R1 Alive 域必须正常解析");
     }
 
     // ── R2：Closing / Closed 域必须拒绝解析（即使槽位仍活）───────────────
@@ -94,19 +94,19 @@ namespace
         Payload payload;
 
         const GeometryHandle h = map.Acquire(&payload);
-        Check(map.Resolve(h) == &payload, "R2 前置：关闭前必须可解析");
+        Check(map.PeekForDiagnostics(h) == &payload, "R2 前置：关闭前必须可解析");
 
         // 只 BeginClose，**不**调用 InvalidateAll —— 槽位与载荷都还在。
         Check(GetResourceDomainRegistry().BeginClose(map.GetDomain()),
               "R2 域必须可进入 Closing");
 
-        Check(nullptr == map.Resolve(h),
+        Check(nullptr == map.PeekForDiagnostics(h),
               "R2 Closing 域必须拒绝解析（不得因为内存仍可读就放行）");
         Check(!map.IsAlive(h), "R2 Closing 域下 IsAlive 必须为假");
 
         Check(GetResourceDomainRegistry().MarkClosed(map.GetDomain()),
               "R2 域必须可标记 Closed");
-        Check(nullptr == map.Resolve(h), "R2 Closed 域必须继续拒绝解析");
+        Check(nullptr == map.PeekForDiagnostics(h), "R2 Closed 域必须继续拒绝解析");
 
         // R8：关闭后不得再发新身份。
         Payload another;
@@ -181,11 +181,11 @@ namespace
               "R4 新旧域槽位代际相同（否则本用例失去判据）");
         Check(old_handle != new_handle, "R4 域不同则句柄必须不同");
 
-        Check(nullptr == new_map.Resolve(old_handle),
+        Check(nullptr == new_map.PeekForDiagnostics(old_handle),
               "R4 设备重建后的旧句柄不得在新域命中");
 
         // 旧表本身也已关闭域，必须拒绝。
-        Check(nullptr == old_map.Resolve(old_handle),
+        Check(nullptr == old_map.PeekForDiagnostics(old_handle),
               "R4 旧表的域已关闭，必须拒绝解析自己的旧句柄");
     }
 
@@ -234,7 +234,7 @@ namespace
 
         // CPU-only 不等于不可用：资源身份与解析仍然成立。
         const GeometryHandle h = map.Acquire(&payload);
-        Check(h.IsValid() && map.Resolve(h) == &payload,
+        Check(h.IsValid() && map.PeekForDiagnostics(h) == &payload,
               "R6 CPU-only 域必须可用（设备代际只表达是否已绑定设备）");
     }
 
@@ -247,7 +247,7 @@ namespace
         Payload payload;
         const GeometryHandle handle = map.Acquire(&payload);
         Check(handle.IsValid(), "R8 代际一致时必须可分配");
-        Check(map.Resolve(handle) == &payload, "R8 代际一致时必须可解析");
+        Check(map.PeekForDiagnostics(handle) == &payload, "R8 代际一致时必须可解析");
 
         Check(!map.BindDeviceGeneration(8),
               "R8 已发身份后原地改设备代际必须被拒");
@@ -259,11 +259,11 @@ namespace
                                                              domain_generation) &&
               domain_generation == 7,
               "R8 被拒后域记录不得被改动");
-        Check(map.Resolve(handle) == &payload, "R8 被拒后旧句柄必须仍然可解析");
+        Check(map.PeekForDiagnostics(handle) == &payload, "R8 被拒后旧句柄必须仍然可解析");
 
         // 设备重建模拟：期望值推进 ⇒ 旧句柄与新的分配都必须被拒。
         map.AdvanceDeviceGeneration();
-        Check(map.Resolve(handle) == nullptr,
+        Check(map.PeekForDiagnostics(handle) == nullptr,
               "R8 代际失配后旧句柄必须拒绝解析");
         Check(!map.Acquire(&payload).IsValid(),
               "R8 代际失配后旧表不得接受新分配（必须换新域）");
@@ -289,14 +289,14 @@ namespace
         const GeometryHandle h = map.Acquire(&payload);
 
         Check(h.IsValid(), "R7 局部权威下必须可分配");
-        Check(map.Resolve(h) == &payload, "R7 局部权威下必须可解析");
+        Check(map.PeekForDiagnostics(h) == &payload, "R7 局部权威下必须可解析");
 
         // 该域的句柄在**进程级权威**下不存在 ⇒ 任何使用全局权威的表必须拒绝。
         Check(!GetResourceDomainRegistry().IsAlive(local_domain),
               "R7 局部域不得出现在全局权威中");
 
         GeoMap global_map; InitMap(global_map);
-        Check(nullptr == global_map.Resolve(h),
+        Check(nullptr == global_map.PeekForDiagnostics(h),
               "R7 全局权威的表不得解析局部权威发出的句柄");
 
         // 分配后不得再换权威。
@@ -362,14 +362,14 @@ namespace
         const GeometryHandle second_handle = second.Acquire(&shared_storage);
 
         Check(second_handle.IsValid(), "R10 新 owner 必须可登记同一地址");
-        Check(second.Resolve(second_handle) == &shared_storage,
+        Check(second.PeekForDiagnostics(second_handle) == &shared_storage,
               "R10 新 owner 必须解析到自己的登记");
 
         Check(first_handle != second_handle,
               "R10 同地址新 owner 的句柄必须不同（否则旧句柄会命中新对象）");
-        Check(nullptr == second.Resolve(first_handle),
+        Check(nullptr == second.PeekForDiagnostics(first_handle),
               "R10 新 owner 不得解析旧 owner 的句柄");
-        Check(nullptr == first.Resolve(first_handle),
+        Check(nullptr == first.PeekForDiagnostics(first_handle),
               "R10 旧 owner 的域已关闭，必须拒绝自己的旧句柄");
     }
 

@@ -268,14 +268,25 @@ namespace hgl
 
         Handle Acquire(Payload *payload) { return store->Acquire(payload); }
 
-        Payload *Resolve(const Handle handle) { return store->Resolve(handle); }
-        const Payload *Resolve(const Handle handle) const { return store->Resolve(handle); }
+        /**
+         * 诊断/断言用的非租约观察（rh2-borrow）。
+         *
+         * 这里**不再**提供名为 `Resolve` 的公开裸指针入口：调用方必须显式选择
+         * 「我要一份有租约的借用」(`ResourceBorrow`) 还是「我只是在诊断里看一眼」。
+         * 本函数的返回值**不得**跨帧/跨调用持有 —— 它不阻止物理回收。
+         */
+        Payload *PeekForDiagnostics(const Handle handle) { return store->Resolve(handle); }
+        const Payload *PeekForDiagnostics(const Handle handle) const { return store->Resolve(handle); }
 
         bool IsAlive(const Handle handle) const noexcept { return store->IsAlive(handle); }
 
         Payload *Peek(const Handle handle) const noexcept { return store->Peek(handle); }
 
-        Payload *Borrow(const Handle handle) { return store->Borrow(handle); }
+        /// 带原因的借用结论；成功时返回的载荷必须由 `ReturnBorrow` 归还。
+        BorrowStatus TryBorrow(const Handle handle, Payload *&out_payload) noexcept
+        {
+            return store->TryBorrow(handle, out_payload);
+        }
 
         bool ReturnBorrow(const Handle handle) noexcept { return store->ReturnBorrow(handle); }
 

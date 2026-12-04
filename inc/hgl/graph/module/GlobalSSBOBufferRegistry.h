@@ -380,7 +380,7 @@ public:
     {
         const ModelTemplateSlot *slot =
             const_cast<GenerationalSlotMap<ModelTemplateTag, ModelTemplateSlot> &>(model_template_slots)
-                .Resolve(handle);
+                .PeekForDiagnostics(handle);
 
         return slot ? slot->template_id : 0u;
     }

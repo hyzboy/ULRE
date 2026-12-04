@@ -115,7 +115,7 @@ namespace hgl::graph
         /// 句柄 → 载荷（失效返回 nullptr）
         Payload *Resolve(const Handle handle) const
         {
-            return slots->Resolve(handle);
+            return slots->PeekForDiagnostics(handle);
         }
 
         /**

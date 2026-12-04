@@ -124,12 +124,12 @@ namespace hgl::graph
         /// 由句柄解析资产；失效（已 Clear / 设备换代 / 非本表）返回 nullptr。
         PrimitiveAsset *Resolve(const PrimitiveHandle handle)
         {
-            return slot_map.Resolve(handle);
+            return slot_map.PeekForDiagnostics(handle);
         }
 
         const PrimitiveAsset *Resolve(const PrimitiveHandle handle) const
         {
-            return slot_map.Resolve(handle);
+            return slot_map.PeekForDiagnostics(handle);
         }
 
         /// 由资产反查句柄；不在表中返回无效句柄。

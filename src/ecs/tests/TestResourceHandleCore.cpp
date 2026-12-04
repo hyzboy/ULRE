@@ -87,7 +87,7 @@ namespace
         Check(h.IsValid(), "G2 Acquire 必须给出有效句柄");
         Check(h.IsKindOfTag(), "G2 句柄的 kind 必须与本类型标签一致");
         Check(h.Domain() == map.GetDomain(), "G2 句柄必须携带本表的域身份");
-        Check(map.Resolve(h) == &a, "G2 有效句柄必须解析到同一载荷");
+        Check(map.PeekForDiagnostics(h) == &a, "G2 有效句柄必须解析到同一载荷");
         Check(map.IsAlive(h), "G2 IsAlive 必须与 Resolve 一致");
 
         const GeoMap::Stats s = map.GetStats();
@@ -106,7 +106,7 @@ namespace
         Payload *returned = map.Release(h);
 
         Check(returned == &a, "G3 Release 必须把载荷交还调用方（不得在此析构）");
-        Check(nullptr == map.Resolve(h), "G3 释放后同一句柄必须解析失败");
+        Check(nullptr == map.PeekForDiagnostics(h), "G3 释放后同一句柄必须解析失败");
         Check(!map.IsAlive(h), "G3 释放后 IsAlive 必须为假");
 
         const GeoMap::Stats s = map.GetStats();
@@ -133,9 +133,9 @@ namespace
 
         Check(second.Index() == first_index, "G4 释放后必须复用同一槽位（否则本用例失去判据）");
         Check(second != first, "G4 复用同一槽位必须产生不同的句柄（代际已变）");
-        Check(nullptr == map.Resolve(first), "G4 复用后**旧句柄**必须仍然解析失败");
-        Check(map.Resolve(second) == &b, "G4 新句柄必须解析到新载荷");
-        Check(map.Resolve(first) != map.Resolve(second), "G4 绝不允许旧句柄命中新对象");
+        Check(nullptr == map.PeekForDiagnostics(first), "G4 复用后**旧句柄**必须仍然解析失败");
+        Check(map.PeekForDiagnostics(second) == &b, "G4 新句柄必须解析到新载荷");
+        Check(map.PeekForDiagnostics(first) != map.PeekForDiagnostics(second), "G4 绝不允许旧句柄命中新对象");
     }
 
     // ── G5：代际耗尽必须**封存槽位**，不得回绕复用 ────────────────────────
@@ -168,7 +168,7 @@ namespace
         const GeometryHandle next = map.Acquire(&b);
         Check(next.IsValid(), "G5 封存后仍应在其它槽位上分配成功");
         Check(next.Index() != index, "G5 封存槽位绝不能被再次分配");
-        Check(map.Resolve(next) == &b, "G5 新槽位必须解析到正确载荷");
+        Check(map.PeekForDiagnostics(next) == &b, "G5 新槽位必须解析到正确载荷");
     }
 
     // ── G6：设备换代 —— 全部旧句柄必须失效 ───────────────────────────────
@@ -182,21 +182,21 @@ namespace
 
         map.AdvanceDeviceGeneration();
 
-        Check(nullptr == map.Resolve(ha), "G6 设备换代后旧句柄必须解析失败");
-        Check(nullptr == map.Resolve(hb), "G6 设备换代后全部旧句柄必须解析失败");
+        Check(nullptr == map.PeekForDiagnostics(ha), "G6 设备换代后旧句柄必须解析失败");
+        Check(nullptr == map.PeekForDiagnostics(hb), "G6 设备换代后全部旧句柄必须解析失败");
         Check(2u == map.GetStats().stale_resolve_count, "G6 两次失效解析都必须计入拦截");
         Check(1ull == map.GetDeviceGeneration(), "G6 设备代际必须推进");
 
         // 设备重建必须建立**新域**：旧表不得再接受任何分配（fail-closed）。
         const GeometryHandle hc = map.Acquire(&a);
         Check(!hc.IsValid(), "G6 设备重建后旧表必须拒绝新分配");
-        Check(map.Resolve(hc) == nullptr, "G6 旧表拒绝分配后不得产生可解析句柄");
+        Check(map.PeekForDiagnostics(hc) == nullptr, "G6 旧表拒绝分配后不得产生可解析句柄");
 
         // 新域 + 新表：完全独立的身份空间。
         GeoMap rebuilt; InitMap(rebuilt);
         const GeometryHandle hd = rebuilt.Acquire(&a);
         Check(hd.IsValid(), "G6 新域必须可正常分配");
-        Check(rebuilt.Resolve(hd) == &a, "G6 新域句柄必须解析成功");
+        Check(rebuilt.PeekForDiagnostics(hd) == &a, "G6 新域句柄必须解析成功");
         Check(hd.Domain() != ha.Domain(), "G6 新域身份必须不同（不可原地改代际复用）");
     }
 
@@ -216,7 +216,7 @@ namespace
         GenerationalSlotMap<TextureAssetTag, Payload> texture_map;
         texture_map.BindDomain(NewDomain(ResourceKind::Texture));
 
-        Check(nullptr == texture_map.Resolve(forged), "G7 纹理表必须拒绝携带几何 kind 的句柄");
+        Check(nullptr == texture_map.PeekForDiagnostics(forged), "G7 纹理表必须拒绝携带几何 kind 的句柄");
         Check(1u == texture_map.GetStats().stale_resolve_count, "G7 跨类型解析必须计入拦截");
     }
 
@@ -324,8 +324,8 @@ namespace
         Check(hl.Generation() == hr.Generation(), "G10 两个表的首个代际相同（否则本用例失去判据）");
         Check(hl != hr, "G10 槽位与代际都相同也必须因域不同而判为不同句柄");
 
-        Check(right.Resolve(hl) == nullptr, "G10 跨表句柄必须解析失败（不得命中别人的对象）");
-        Check(left.Resolve(hr) == nullptr, "G10 反向跨表同样必须解析失败");
+        Check(right.PeekForDiagnostics(hl) == nullptr, "G10 跨表句柄必须解析失败（不得命中别人的对象）");
+        Check(left.PeekForDiagnostics(hr) == nullptr, "G10 反向跨表同样必须解析失败");
     }
 
     // ── 附加：非法参数与容量上限不得静默 ─────────────────────────────────

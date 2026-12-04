@@ -78,11 +78,20 @@ namespace
         Check(map.GetStats().borrow_acquired == 1, "B1 必须记录一次借用");
         Check(map.GetStats().borrow_released == 1, "B1 必须记录一次归还");
 
-        // 失效句柄借用失败。
+        // 失效句柄借用失败，并且原因可归因。
         GeometryHandle bogus = GeometryHandle::Make(map.GetDomain(), GeometryHandle::SlotRef{999, 1});
+
+        BorrowStatus reason = BorrowStatus::Ok;
         GeoBorrow failed(map, bogus);
         Check(!failed.IsValid(), "B1 失效句柄借用必须失败");
-        Check(map.GetStats().stale_resolve_count >= 1, "B1 失败借用必须计入失配");
+        Check(failed.GetStatus() == BorrowStatus::StaleIdentity,
+              "B1 失败借用必须给出 StaleIdentity 原因");
+        Check(map.GetStats().borrow_rejected_stale >= 1, "B1 失败借用必须计入失配");
+
+        ResourceBorrow<GeometryAssetTag, Payload> via_factory =
+            GeoBorrow::TryBorrow(map, bogus, &reason);
+        Check(!via_factory.IsValid() && reason == BorrowStatus::StaleIdentity,
+              "B1 TryBorrow 必须把原因交给调用方");
     }
 
     // ── B2/B3：借用期间释放 -> 推迟，归还后交还 ──────────────────────────
@@ -103,7 +112,7 @@ namespace
               "B2 推迟释放必须计数");
 
         // 逻辑失效立即生效。
-        Check(nullptr == map.Resolve(handle), "B2 释放后句柄必须立即失效");
+        Check(nullptr == map.PeekForDiagnostics(handle), "B2 释放后句柄必须立即失效");
         Check(map.GetStats().live_count == 0, "B2 逻辑存活数必须归零");
 
         // 载荷仍然有效，借用方可继续读完。
@@ -209,7 +218,7 @@ namespace
 
         // 控制块地址稳定：扩容后借用仍指向同一载荷，且归还仍能定位到槽位。
         Check(borrow.Get() == &first_payload, "B4b 扩容不得搬迁控制块（借用载荷必须不变）");
-        Check(map.Resolve(first) == &first_payload, "B4b 扩容后句柄必须仍可解析");
+        Check(map.PeekForDiagnostics(first) == &first_payload, "B4b 扩容后句柄必须仍可解析");
 
         Payload *released = map.Release(first);
         Check(released == nullptr, "B4b 借用中的释放必须被推迟");
@@ -293,8 +302,11 @@ namespace
         const GeometryHandle handle = map.Acquire(&payload);
         const GeometryHandle other  = map.Acquire(&payload);
 
-        Check(map.Borrow(handle) == &payload, "B7 前置：借用必须成功");
-        Check(map.Borrow(other) == &payload, "B7 前置：第二次借用必须成功");
+        GeoBorrow first(map, handle);
+        GeoBorrow second(map, other);
+
+        Check(first.IsValid() && first.Get() == &payload, "B7 前置：借用必须成功");
+        Check(second.IsValid() && second.Get() == &payload, "B7 前置：第二次借用必须成功");
 
         Check(map.ReturnBorrow(handle), "B7 首次归还必须成功");
         Check(!map.ReturnBorrow(handle), "B7 重复归还必须被拒");
@@ -318,7 +330,7 @@ namespace
 
         map.Release(handle);
 
-        Check(nullptr == map.Resolve(handle),
+        Check(nullptr == map.PeekForDiagnostics(handle),
               "B9 借用不得让已失效的资源重新可解析");
         Check(!map.IsAlive(handle), "B9 IsAlive 必须仍为假");
 
@@ -427,6 +439,51 @@ namespace
         Check(map.TryClose() == GeoMap::CloseResult::AlreadyClosed,
               "B12 重复关闭必须可判定为 AlreadyClosed");
     }
+    // ── B13：关闭中的域拒绝新借用，已有借用仍可读可归还（rh2-borrow）──────
+    void TestClosingRejectsNewBorrow()
+    {
+        GeoMap map; InitMap(map);
+        Payload payload;
+
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "B13 前置：登记必须成功");
+
+        GeoBorrow existing(map, handle);
+        Check(existing.IsValid(), "B13 前置：借用必须成功");
+
+        // 关闭尝试：已有借用使其阻塞，但域已进入 Closing。
+        Check(map.TryClose() == GeoMap::CloseResult::BlockedByUses,
+              "B13 有借用时关闭必须被阻塞");
+
+        const uint64 before_rejected_closing = map.GetStats().borrow_rejected_closing;
+
+        BorrowStatus reason = BorrowStatus::Ok;
+        Payload *      raw    = &payload;
+
+        const BorrowStatus status = map.TryBorrow(handle, raw);
+        Check(status == BorrowStatus::Closing,
+              "B13 Closing 域的新借用必须给出 Closing 原因，而不是笼统失败");
+        Check(raw == nullptr, "B13 失败借用不得交出载荷");
+        Check(map.GetStats().borrow_rejected_closing == before_rejected_closing + 1,
+              "B13 Closing 拒绝必须单独计数");
+
+        GeoBorrow rejected = GeoBorrow::TryBorrow(map, handle, &reason);
+        Check(!rejected.IsValid() && reason == BorrowStatus::Closing,
+              "B13 工厂路径同样必须报告 Closing");
+
+        // 已有借用不受影响：仍可读，仍可归还。
+        Check(existing.Get() == &payload, "B13 已有借用必须仍然有效");
+        Check(map.GetStats().borrowed_count == 1,
+              "B13 被拒的新借用不得改变借用计数");
+
+        existing.Reset();
+        Check(map.GetStats().borrowed_count == 0, "B13 归还后借用计数必须归零");
+        Check(map.GetStats().borrow_released >= 1, "B13 归还必须被记录");
+
+        // 归还后重试关闭必须能完成。
+        Check(map.TryClose() == GeoMap::CloseResult::Closed,
+              "B13 归还后重试关闭必须成功");
+    }
 }//namespace
 
 int main()
@@ -445,6 +502,7 @@ int main()
     TestOwnerDestructionKeepsBorrowSafe();
     TestAuthorityDirectoryResolution();
     TestTryCloseBlockedByBorrow();
+    TestClosingRejectsNewBorrow();
 
     if (g_failed != 0)
     {

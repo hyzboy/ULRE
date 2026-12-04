@@ -52,6 +52,16 @@ namespace hgl
         Failed,         ///< 什么都没变：句柄失效 / 无此槽 / 空闲表预留失败
     };
 
+    /// 借用失败的原因。空租约不能只表现为 `nullptr`（rh2-borrow）。
+    enum class BorrowStatus : uint8
+    {
+        Ok = 0,
+        StoreUnavailable,   ///< 没有可用的控制存储（空共享指针）
+        InvalidHandle,      ///< 原始身份非法 / kind 不符
+        StaleIdentity,      ///< 域、索引、代际、存活任一项不匹配
+        Closing,            ///< 注册域已进入关闭（禁止新借用，已有借用仍可归还）
+    };
+
     inline const char *GetSlotReleaseResultName(const SlotReleaseResult result) noexcept
     {
         switch (result)
@@ -86,6 +96,9 @@ namespace hgl
             uint32 borrowed_count        = 0;
             uint64 borrow_acquired       = 0;
             uint64 borrow_released       = 0;
+            uint64 borrow_rejected       = 0;   ///< 全部借用失败
+            uint64 borrow_rejected_stale = 0;   ///< 身份不匹配
+            uint64 borrow_rejected_closing = 0; ///< 域关闭导致的拒绝
             uint64 blocked_release_count = 0;
             uint64 deferred_released     = 0;
         };
@@ -395,20 +408,79 @@ namespace hgl
             return slot ? slot->payload : nullptr;
         }
 
-        Payload *Borrow(const Handle handle)
+        /**
+         * 带原因的借用（rh2-borrow）。
+         *
+         * 与 `Resolve` 的区别：借用会在槽位上记一次租约，释放/关闭时载荷必须
+         * 等到最后一次归还才能交还。失败必须能区分「身份过期」与「域正在关闭」，
+         * 否则上层只能看到一个无法归因的空指针。
+         */
+        BorrowStatus TryBorrow(const Handle handle, Payload *&out_payload) noexcept
         {
-            Slot *slot = ResolveSlot(handle);
-            if (!slot)
+            out_payload = nullptr;
+
+            if (!handle.IsValid() || !handle.IsKindOfTag())
             {
-                ++stats.stale_resolve_count;
-                return nullptr;
+                ++stats.borrow_rejected;
+                ++stats.borrow_rejected_stale;
+                return BorrowStatus::InvalidHandle;
+            }
+
+            if (domain == 0 || handle.Domain() != domain)
+            {
+                ++stats.borrow_rejected;
+                ++stats.borrow_rejected_stale;
+                return BorrowStatus::StaleIdentity;
+            }
+
+            // 关闭中的域禁止新借用：已有借用可继续读、可归还，但不能新增。
+            if (domain_authority && !domain_authority->IsAlive(domain))
+            {
+                ++stats.borrow_rejected;
+                ++stats.borrow_rejected_closing;
+                return BorrowStatus::Closing;
+            }
+
+            if (!DeviceGenerationMatches())
+            {
+                ++stats.borrow_rejected;
+                ++stats.borrow_rejected_stale;
+                return BorrowStatus::StaleIdentity;
+            }
+
+            const uint32 index = handle.Index();
+            if (static_cast<int>(index) >= SlotCount())
+            {
+                ++stats.borrow_rejected;
+                ++stats.borrow_rejected_stale;
+                return BorrowStatus::StaleIdentity;
+            }
+
+            Slot *slot = &At(static_cast<int>(index));
+
+            if (slot->generation != handle.Generation() || !slot->alive || !slot->payload)
+            {
+                ++stats.borrow_rejected;
+                ++stats.borrow_rejected_stale;
+                return BorrowStatus::StaleIdentity;
             }
 
             ++slot->borrow_count;
             ++stats.borrow_acquired;
             ++stats.borrowed_count;
 
-            return slot->payload;
+            out_payload = slot->payload;
+            return BorrowStatus::Ok;
+        }
+
+        Payload *Borrow(const Handle handle)
+        {
+            Payload *payload = nullptr;
+
+            if (TryBorrow(handle, payload) != BorrowStatus::Ok)
+                return nullptr;
+
+            return payload;
         }
 
         /**

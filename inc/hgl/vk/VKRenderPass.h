@@ -89,7 +89,7 @@ public:
     /// 句柄 → 管线；失效（通道已析构 / 管线已释放）返回 nullptr。
     Pipeline *ResolvePipeline(const PipelineHandle handle) const
     {
-        return const_cast<GenerationalSlotMap<PipelineTag, Pipeline> &>(pipeline_slots).Resolve(handle);
+        return const_cast<GenerationalSlotMap<PipelineTag, Pipeline> &>(pipeline_slots).PeekForDiagnostics(handle);
     }
 
     /**

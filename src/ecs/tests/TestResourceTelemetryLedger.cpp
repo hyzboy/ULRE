@@ -113,8 +113,8 @@ namespace
         geo.Release(h);
 
         // 制造代际失配：对已释放的句柄解析
-        (void)geo.Resolve(h);
-        (void)geo.Resolve(h);
+        (void)geo.PeekForDiagnostics(h);
+        (void)geo.PeekForDiagnostics(h);
 
         ledger.Publish(geo);
 
@@ -162,7 +162,7 @@ namespace
         mat.Acquire(&c);
 
         geo.Release(ha);
-        (void)geo.Resolve(ha);   // 一次失配
+        (void)geo.PeekForDiagnostics(ha);   // 一次失配
 
         ledger.Publish(geo);
         ledger.Publish(mat);

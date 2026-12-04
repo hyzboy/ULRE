@@ -172,12 +172,12 @@ namespace hgl::graph::mtl
         /// 句柄 → 配方资产；失效（已 Clear / 已摘除 / 非本表）返回 nullptr。
         MaterialRecipeAsset *Resolve(const MaterialRecipeHandle handle)
         {
-            return slot_map.Resolve(handle);
+            return slot_map.PeekForDiagnostics(handle);
         }
 
         const MaterialRecipeAsset *Resolve(const MaterialRecipeHandle handle) const
         {
-            return slot_map.Resolve(handle);
+            return slot_map.PeekForDiagnostics(handle);
         }
 
         /// 配方资产 → 句柄；不在表中返回无效句柄。

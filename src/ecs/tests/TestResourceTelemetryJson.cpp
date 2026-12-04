@@ -77,7 +77,7 @@ int main()
     geo.Acquire(&b);
     tex.Acquire(&c);
     geo.Release(ha);
-    (void)geo.Resolve(ha);   // 一次失配
+    (void)geo.PeekForDiagnostics(ha);   // 一次失配
 
     ledger.Publish(geo, 64);
     ledger.Publish(tex, 16);
