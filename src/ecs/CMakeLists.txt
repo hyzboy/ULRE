@@ -602,6 +602,9 @@ add_ecs_test(TestManagedResource tests/TestManagedResource.cpp)
 # 释放上下文（R2-3）：稳定身份、有界任务、取消≠完成、迟到结果拒绝。
 add_ulre_unit_test(TestResourceReleaseContext tests/TestResourceReleaseContext.cpp)
 
+# 登记事务（R2-4）：准备失败不留名字/槽/边，提交不分配、不失败。
+add_ulre_unit_test(TestRegistryCommit tests/TestRegistryCommit.cpp)
+
 # 持久依赖图（R2-2）：反向索引、成环拒绝、已消亡 owner 拒绝。
 add_ulre_unit_test(TestResourceDependencyGraph tests/TestResourceDependencyGraph.cpp)
 
@@ -1615,6 +1618,14 @@ if(BUILD_TESTING)
         COMMAND TestResourceReleaseContext)
     set_tests_properties(
         TestResourceReleaseContext
+        PROPERTIES LABELS "ecs;resource_handle;lifecycle" TIMEOUT 120)
+
+    # 登记事务（rh2-registry-commit）
+    add_test(
+        NAME TestRegistryCommit
+        COMMAND TestRegistryCommit)
+    set_tests_properties(
+        TestRegistryCommit
         PROPERTIES LABELS "ecs;resource_handle;lifecycle" TIMEOUT 120)
 
     # CPU 短借用（R2-1）

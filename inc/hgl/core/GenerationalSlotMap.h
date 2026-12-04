@@ -310,6 +310,12 @@ namespace hgl
             return store->TryBorrow(handle, out_payload);
         }
 
+        /// 登记事务的槽表侧准备：只预留容量，不改变身份。
+        bool ReserveSlotCapacityForRegistration() noexcept
+        {
+            return store->ReserveSlotCapacityForRegistration();
+        }
+
         bool ReturnBorrow(const Handle handle) noexcept { return store->ReturnBorrow(handle); }
 
         void TakePendingReleased(ValueArray<Payload *> &out) { store->TakePendingReleased(out); }

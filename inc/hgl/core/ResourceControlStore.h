@@ -484,6 +484,17 @@ namespace hgl
         }
 
         /**
+         * 登记事务的槽表侧准备（rh2-registry-commit）。
+         *
+         * 只预留空闲表容量，不分配身份、不改变任何槽位；失败时调用方无需回滚。
+         * 之后 `Acquire` 的容量前提已满足，提交阶段不再承担扩容失败风险。
+         */
+        bool ReserveSlotCapacityForRegistration() noexcept
+        {
+            return ReserveOneFreeSlot();
+        }
+
+        /**
          * 归还一次借用。若该槽位已请求释放且这是最后一次借用，载荷被移入
          * `pending_released`，由所有者 `TakePendingReleased` 取走并销毁。
          *
