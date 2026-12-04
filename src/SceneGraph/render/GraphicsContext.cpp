@@ -49,6 +49,17 @@ namespace hgl::graph
     GraphicsContext::~GraphicsContext()
     {
         Shutdown();
+
+        // 兜底注销：Close() 停在 Blocked 时（证据不足 / 设备先行终态）贡献者仍留在设备表里，
+        // 而拥有者可能照样销毁本对象 —— 那时设备后续阶段回调的就是野指针。
+        // 顺序契约：`AppFramework` 先 `SAFE_CLEAR(graphics_context)` 再 `SAFE_CLEAR(device)`，
+        // 所以此处 `device` 仍有效；若将来改成设备先亡，必须换成存活查询而不是裸指针解引用。
+        if (close_contributor_registered_)
+        {
+            if (device)
+                device->UnregisterCloseContributor(this);
+            close_contributor_registered_ = false;
+        }
     }
 
     // 全局地址表基址（pc_root 的根入口 addr_global_addresses 的取址来源）。
@@ -337,7 +348,10 @@ namespace hgl::graph
         // StopProducers / RetireResources 阶段会显式回调本上下文，
         // 「谁停了生产者、谁退休了资源」在 [CLOSE] 日志里可枚举。
         if (device)
+        {
             device->RegisterCloseContributor(this);
+            close_contributor_registered_ = true;
+        }
 
         return true;
     }
@@ -637,8 +651,13 @@ namespace hgl::graph
         SAFE_CLEAR(bindless_texture_manager_)
 
         // 本树已退休完毕：从设备注销贡献者，避免设备后续阶段再回调一棵拆完的树。
-        if (device)
-            device->UnregisterCloseContributor(this);
+        // 以 registered 位为准（而不是 `device` 是否为空）：注销过一次就不再假装注销成功。
+        if (close_contributor_registered_)
+        {
+            if (device)
+                device->UnregisterCloseContributor(this);
+            close_contributor_registered_ = false;
+        }
 
         report.status = (report.device_lost || (GetDevAttr() && GetDevAttr()->vk_closed))
                             ? DeviceCloseStatus::DeviceLostFinalized

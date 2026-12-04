@@ -122,6 +122,10 @@ namespace
 
         const uint64_t identity = device->GetDevAttr() ? device->GetDevAttr()->device_generation : 0ull;
 
+        // 非拥有契约：贡献者表里存的是裸指针，设备不负责在对象析构时摘除。
+        // watch 是栈对象，必须由它自己的作用域收尾（本用例靠宿主 Close 走终态 + 设备 LIFO 清表）；
+        // 引擎内的 GraphicsContext / ECSContext 另外带 registered 位与析构兜底注销，
+        // 保证 Blocked 出口下被销毁也不会留悬指针。
         WatchContributor watch(&app, device);
         device->RegisterCloseContributor(&watch);
         if (!Check(device->GetCloseContributorCount() >= 1u, "P1e 台架贡献者已入表"))

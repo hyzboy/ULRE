@@ -1213,6 +1213,59 @@ namespace
                               "record.state==SubmissionRecordState::Reserved && record.token.fence_index==slot"),
               "回退扫描只能处置仍为 Reserved 且槽位一致的记录（在飞提交改判会让 CanClose 误放行）");
     }
+
+    /**
+     * 修2.7 源码契约：关闭贡献者的注册/注销必须成对且可兜底。
+     * 只靠 `Close()` 成功尾注销 ⇒ `Blocked` 出口下对象被销毁时设备表里留悬指针。
+     * 口径与 `ECSContext` 一致：registered 位 + 析构兜底。
+     */
+    void TestCloseContributorSymmetrySourceContract()
+    {
+        AnsiString gc_src, gc_hdr, ecs_src;
+
+        if(!ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),gc_src)
+           || !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"),gc_hdr)
+           || !ReadSource(OS_TEXT("src/ecs/core/Context.cpp"),ecs_src))
+        {
+            Check(false,"GraphicsContext 源/头与 ECSContext 源必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // ── 有状态位可用（不是靠 device 指针是否为空来猜注册状态） ──
+        Check(ContainsToken(gc_hdr,"bool close_contributor_registered_ = false;"),
+              "GraphicsContext 必须有 close_contributor_registered_ 位");
+        Check(ContainsToken(gc_hdr,"非拥有"),
+              "头文件必须写明 device 的非拥有契约（决定兜底注销能否解引用裸指针）");
+
+        // ── 注册即置位 ──
+        Check(SegmentContains(gc_src,"device->RegisterCloseContributor(this);",
+                              "void GraphicsContext::StopAsyncProducers()",
+                              "close_contributor_registered_ = true;"),
+              "RegisterCloseContributor 之后必须置位，否则兜底注销永远不触发");
+
+        // ── 成功尾按位注销并清位 ──
+        Check(SegmentContains(gc_src,"DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)",
+                              "void GraphicsContext::Shutdown()",
+                              "if (close_contributor_registered_)")
+               && SegmentContains(gc_src,"DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)",
+                                  "void GraphicsContext::Shutdown()",
+                                  "close_contributor_registered_ = false;"),
+              "Close() 成功尾必须按位注销并清位（否则重复注销掩盖真实状态）");
+
+        // ── 析构兜底：Blocked 出口销毁对象时也要摘掉 ──
+        Check(SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
+                              "void GraphicsContext::StopAsyncProducers()",
+                              "device->UnregisterCloseContributor(this);")
+               && SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
+                                  "void GraphicsContext::StopAsyncProducers()",
+                                  "if (close_contributor_registered_)"),
+              "析构必须有 registered 位驱动的兜底注销（与 ECSContext 对称）");
+
+        // ── 参照实现仍是同一口径：两边不能各修各的 ──
+        Check(SegmentContains(ecs_src,"ECSContext::~ECSContext()","void ECSContext::ConfigureSystem",
+                              "close_contributor_registered_"),
+              "ECSContext 的析构兜底必须保留，两个上下文口径一致");
+    }
 }//namespace
 
 int main(int,char **)
@@ -1242,6 +1295,7 @@ int main(int,char **)
     TestPinModeRefusesSingleAssetUnload();
     TestAdmissionGateAtomicitySourceContract();
     TestSubmissionTrackerCloseGuardSourceContract();
+    TestCloseContributorSymmetrySourceContract();
 
     if(g_failed==0)
     {

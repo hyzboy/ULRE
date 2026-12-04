@@ -170,6 +170,11 @@ namespace hgl::graph
         DeviceCloseReport close_report_;
         /// `Close()` 进行中标志：只用于挡住贡献者回调重入自身。
         bool in_close_ = false;
+        /// 本上下文当前是否仍在设备的关闭贡献者表里。与 `ECSContext` 同一口径：
+        /// 注册在 `Initialize()`，注销的正常位置是 `Close()` 成功尾；若关闭停在
+        /// `Blocked` 而拥有者随后销毁本对象，由析构按这一位兜底注销。
+        /// `device` 是**非拥有**裸指针（拥有者 `AppFramework` 保证先清本上下文再清设备）。
+        bool close_contributor_registered_ = false;
 
     public:
         void AddShutdownCallback(void (*callback)())
