@@ -829,6 +829,69 @@ namespace
         Check(empty, "P20 Clear 后反向查询不得返回陈旧结果");
         Check(graph.GetStats().edge_count == 0, "P20 Clear 后无边");
     }
+
+    // ── P21：按域普查（rh2-domain-close-leases）──────────────────────────────
+    void TestDomainCensus()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const uint64 geo_domain = f.geometries.GetDomain();
+        const uint64 tpl_domain = f.templates.GetDomain();
+        const uint64 rec_domain = f.recipes.GetDomain();
+
+        const ResourceRef geo  = f.Geometry();
+        const ResourceRef tpl  = f.Template();
+        const ResourceRef rec  = f.Recipe();
+        const ResourceRef rec2 = f.Recipe();
+
+        Check(graph.Add(tpl, geo, "assemble"), "P21 前置：指向几何域的手动边必须登记成功");
+
+        ResourceDependencyLease lease_geo;
+        Check(graph.Acquire(tpl, geo, "collide", lease_geo),
+              "P21 前置：指向几何域的租约必须登记成功");
+        ResourceDependencyLease lease_rec;
+        Check(graph.Acquire(tpl, rec2, "lod", lease_rec),
+              "P21 前置：指向配方域的租约必须登记成功");
+
+        Check(geo_domain != rec_domain && rec_domain != tpl_domain,
+              "P21 前置：三类资源必须落在不同的域");
+        Check(1 == graph.LiveLeasesOnDomain(geo_domain), "P21 几何域的在世租约必须为 1");
+        Check(2 == graph.DependentsOnDomain(geo_domain), "P21 几何域边数必须为 2（手动 + 租约）");
+        Check(1 == graph.LiveLeasesOnDomain(rec_domain), "P21 配方域的在世租约必须为 1");
+        Check(1 == graph.DependentsOnDomain(rec_domain), "P21 配方域边数必须为 1");
+        Check(0 == graph.LiveLeasesOnDomain(tpl_domain), "P21 未被依赖的域租约普查必须为 0");
+        Check(0 == graph.DependentsOnDomain(tpl_domain), "P21 未被依赖的域边数普查必须为 0");
+        Check(0 == graph.LiveLeasesOnDomain(0) && 0 == graph.DependentsOnDomain(0),
+              "P21 域 0（未绑定）普查必须为空");
+
+        // 正常归还：带租约的边随之消失，该域普查同步下降，另一域不受影响
+        Check(lease_geo.Release(), "P21 几何域租约必须能正常归还");
+        Check(0 == graph.LiveLeasesOnDomain(geo_domain), "P21 归还后几何域在世租约必须为 0");
+        Check(1 == graph.DependentsOnDomain(geo_domain), "P21 归还后几何域只剩手动边");
+        Check(1 == graph.LiveLeasesOnDomain(rec_domain), "P21 别的域普查不得被牵连");
+
+        // 强制撤销：带着在世租约摘边后，那条租约不得再阻塞所属域的关闭
+        Check(1 == graph.RemoveAllAsDependencyOnDomain(rec_domain, nullptr),
+              "P21 必须能按域摘掉配方域的入边");
+        Check(lease_rec.IsValid(), "P21 边被撤销时租约对象仍然存活");
+        Check(0 == graph.LiveLeasesOnDomain(rec_domain),
+              "P21 被撤销的边不得再计入配方域的关闭阻塞");
+        Check(0 == graph.DependentsOnDomain(rec_domain), "P21 撤销后配方域不应再有边");
+        Check(!lease_rec.Release(), "P21 撤销后的归还必须是空操作");
+        Check(1 == graph.GetStats().stale_lease_releases, "P21 陈旧归还必须单独计数");
+
+        // 关闭后清残留：无在世租约时陈旧回报为 0，重复清理为空操作
+        uint32 stale = 12345;
+        Check(1 == graph.RemoveAllAsDependencyOnDomain(geo_domain, &stale),
+              "P21 必须能按域清掉几何域的残留手动边");
+        Check(0 == stale, "P21 清理干净时陈旧租约必须为 0");
+        Check(0 == graph.DependentsOnDomain(geo_domain), "P21 清理后几何域不应再有边");
+        Check(0 == graph.RemoveAllAsDependencyOnDomain(geo_domain, &stale),
+              "P21 重复清理必须是空操作");
+        Check(0 == stale, "P21 无残留边时陈旧数仍须为 0");
+        Check(0 == graph.GetStats().edge_count, "P21 全部清理后图内不应再有边");
+    }
 }//namespace
 
 int main()
@@ -856,6 +919,7 @@ int main()
     TestKindRejections();
     TestAllocationFailureInjection();
     TestReverseIndexConsistency();
+    TestDomainCensus();
 
     if (g_failed != 0)
     {

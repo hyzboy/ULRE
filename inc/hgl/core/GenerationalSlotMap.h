@@ -44,6 +44,25 @@
 
 namespace hgl
 {
+    class ResourceDependencyGraph;
+
+    /**
+     * 关闭准入所需的依赖侧普查（rh2-domain-close-leases）。
+     *
+     * 槽表不希望为了「还有谁在依赖本域的资源」而完整引入依赖图头文件，因此这里只
+     * 声明查询函数；定义见 `ResourceDependencyGraph.h`（inline）。向 `TryClose` 传入
+     * 图指针的调用方必须包含该头文件，否则会得到链接期未解析符号，而不是难懂的
+     * 「访问不完整类型」编译错误。
+     */
+    namespace dependency_census
+    {
+        /// 仍指向 `domain` 内资源、且尚未归还的租约条数。
+        uint32 LiveLeasesOnDomain(const ResourceDependencyGraph *graph, uint64 domain) noexcept;
+
+        /// 仍指向 `domain` 内资源的依赖边条数（含手动登记，含带租约的边）。
+        uint32 IncomingEdgesOnDomain(const ResourceDependencyGraph *graph, uint64 domain) noexcept;
+    }
+
     template<typename Tag, typename Payload>
     class GenerationalSlotMap
     {
@@ -54,13 +73,38 @@ namespace hgl
         using Stats  = typename Store::Stats;
         using ReleaseResult = SlotReleaseResult;
 
-        /// 显式关闭的结论：借用未归还时必须可判定地阻塞，而不是强行销毁。
+        /// 显式关闭的结论：占用未清时必须可判定地阻塞，而不是强行销毁。
         enum class CloseResult : uint8
         {
             Closed = 0,
-            BlockedByUses,   ///< 仍有借用：域已进入 Closing（禁止新生产），可归还后重试
+            BlockedByUses,   ///< 仍有借用/在途任务：域已进入 Closing，可清干净后重试
             AlreadyClosed,
             Failed,
+            BlockedByLeases, ///< 仍有指向本域资源的在世依赖租约（rh2-domain-close-leases）
+        };
+
+        /**
+         * 关闭被阻塞时的可归因占用（rh2-domain-close-leases）。
+         *
+         * 「为什么关不掉」必须是具体的数，而不是一个笼统的 Blocked 结论：调用方据此
+         * 决定去归还租约、等回收任务完成，还是撤销借用。每次关闭尝试都会写回全部字段
+         * （`Failed` 写全 0；`AlreadyClosed` 保持原值不覆盖）。
+         *
+         * `Any()` 只问「是否还有占用挡住关闭」，故不计 `dependency_edges`：手动登记的
+         * 边属于依赖方的生命周期，不阻塞关闭，但必须被如实报告并留待按域清理。
+         */
+        struct CloseBlockers
+        {
+            uint32 borrow_slots          = 0;   ///< 仍有借用未归还的槽位数
+            uint32 pending_release_tasks = 0;   ///< 绑定释放上下文的在途任务数
+            uint32 dependency_leases     = 0;   ///< 指向本域资源的在世依赖租约数
+            uint32 dependency_edges      = 0;   ///< 指向本域资源的未解除依赖边数（含手动）
+
+            bool Any() const noexcept
+            {
+                return borrow_slots != 0 || pending_release_tasks != 0 ||
+                       dependency_leases != 0;
+            }
         };
         using Authority = SlotMapAuthority<Tag, Payload>;
 
@@ -82,13 +126,22 @@ namespace hgl
         WeakPtr<ReleaseContextStore> release_store;
         uint64                       release_context_id = 0;
 
+        /**
+         * 关闭是否经 `TryClose` 准入通过（rh2-domain-close-leases）。
+         *
+         * 违约关闭与准入关闭必须在事后可区分：上层协议据此判断「owner 是在占用清空后
+         * 正常析构」还是「owner 带着借用/租约就死了」。析构兜底不会置位。
+         */
+        bool close_admitted = false;
+
     public:
 
         /**
          * 绑定释放上下文（rh2-domain-close-leases / rh2-release-context）。
          *
-         * 绑定后 `TryClose` 会同时检查借用与在途释放任务：只要还有任何一种占用，
-         * 关闭返回 `BlockedByUses`，不会强行销毁。传 nullptr 解除绑定。
+         * 绑定后 `TryClose` 会把「在途回收任务」算作占用并与借用分别归因：仍有借用或
+         * 在途任务时返回 `BlockedByUses`，指向本域的在世依赖租约返回 `BlockedByLeases`，
+         * 两者都不会强行销毁域。传 nullptr 解除绑定。
          */
         void BindReleaseContext(ResourceReleaseContext *context) noexcept
         {
@@ -123,6 +176,12 @@ namespace hgl
 
         ~GenerationalSlotMap()
         {
+            // 带着占用析构 = 违约关闭：必须可归因（本头文件不打日志，只留计数）。
+            // 兜底路径只做「槽位逻辑失效 + 关闭域」，绝不触碰设备或分配器，也不替在途
+            // 回收任务编造完成结论——任务终态仍由释放上下文按超时/Lost 判定。
+            if (store->HasOutstandingBorrows() || PendingReleaseTaskCount() != 0)
+                ++BreachCloseCountRef();
+
             UnregisterAuthority();
 
             // 所有者析构 = 违约关闭的兜底：域必须关闭，否则旧句柄会一直指向
@@ -130,6 +189,15 @@ namespace hgl
             if (store->GetDomain() != 0)
                 CloseDomain();
         }
+
+        /// 违约关闭次数（按表类型统计的进程级计数，供诊断与测试归因）。
+        static uint32 &BreachCloseCountRef() noexcept
+        {
+            static uint32 count = 0;
+            return count;
+        }
+
+        static uint32 BreachCloseCount() noexcept { return BreachCloseCountRef(); }
 
         /// 表持有域绑定与控制块，复制会产生两套「同一身份」的解析后端。
         GenerationalSlotMap(const GenerationalSlotMap &) = delete;
@@ -206,11 +274,12 @@ namespace hgl
         uint32 SlotCapacityLimit() const noexcept { return store->SlotCapacityLimit(); }
 
         /**
-         * 关闭本表的域（所有者显式关闭时调用）。
+         * 关闭本表的域（所有者显式关闭、且**不需要**准入时调用）。
          *
          * 语义：先让全部槽位失效，再把域置为 Closing→Closed。此后任何解析都必然
-         * 失败。**注意**：本函数不检查借用——借用期的关闭准入由上层关闭协议负责
-         * （rh1-domain-close 只验收基础关闭，租约关闭见 rh2-domain-close-leases）。
+         * 失败。**注意**：本函数不做任何占用准入（借用、在途回收任务、依赖租约），
+         * 只用于「调用方已自行保证安全」的收尾与析构兜底；需要准入请用 `TryClose`。
+         * 本路径不会置位 `ClosedViaAdmission()`。
          *
          * @return false = 未绑定域 / 权威缺失 / 该域已经 Closed（重复关闭）
          */
@@ -242,20 +311,36 @@ namespace hgl
         /**
          * 显式关闭（rh2-domain-close-leases）。
          *
-         * 顺序：先 `BeginClose`（禁止新登记/新解析）→ 逻辑失效全部槽位 →
-         * 若仍有借用则返回 `BlockedByUses` 并保留控制状态，等待租约归还后重试；
-         * 无借用才 `MarkClosed`。
+         * 顺序即语义：
+         *   1. `BeginClose` —— 先禁止新生产（新登记、新解析、新借用一律拒绝）；
+         *   2. `InvalidateAll` —— 既有句柄立即失效，借用者仍持有载荷，物理回收推迟；
+         *   3. 采集**可归因**的占用；
+         *   4. 仍有指向本域的在世依赖租约 → `BlockedByLeases`；仍有借用或在途回收任务
+         *      → `BlockedByUses`；两者都没有才进入下一步；
+         *   5. `MarkClosed` + 注销权威，并记录「本次关闭经准入通过」。
          *
-         * 与 `CloseDomain()` 的区别：后者不做借用准入，仅作为违约析构兜底。
+         * 被阻塞时域停留在 Closing：占用清完后重试即可成功；已 Closed 后重复调用返回
+         * `AlreadyClosed`。手动登记的依赖边**不**阻塞关闭（它的存亡属于依赖方的生命
+         * 周期，且摘边本就是调用方的既定责任），但会计入 `dependency_edges`，关闭成功
+         * 后由调用方用 `RemoveAllAsDependencyOnDomain` 清掉指向死域的残留边。
+         *
+         * @param graph        依赖图；nullptr = 无法普查租约，只按表内占用判定
+         * @param out_blockers 非空时写入本次采集的占用归因（阻塞与成功路径都会写）
          */
-        CloseResult TryClose() noexcept
+        CloseResult TryClose(const ResourceDependencyGraph *graph = nullptr,
+                             CloseBlockers *out_blockers = nullptr) noexcept
         {
             const uint64 domain = store->GetDomain();
             ResourceDomainRegistry *domain_registry =
                 const_cast<ResourceDomainRegistry *>(store->GetDomainAuthority());
 
             if (domain == 0 || !domain_registry)
+            {
+                if (out_blockers)
+                    *out_blockers = CloseBlockers();
+
                 return CloseResult::Failed;
+            }
 
             // 已在 Closed：重复关闭可判定。
             if (!domain_registry->BeginClose(domain))
@@ -264,15 +349,50 @@ namespace hgl
             // 关闭尝试立即禁止新生产；已有句柄同时失效。
             store->InvalidateAll();
 
-            if (store->HasOutstandingBorrows() || PendingReleaseTaskCount() != 0)
+            CloseBlockers blockers;
+            blockers.borrow_slots          = BorrowedSlotCount();
+            blockers.pending_release_tasks = PendingReleaseTaskCount();
+            blockers.dependency_leases     = dependency_census::LiveLeasesOnDomain(graph, domain);
+            blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomain(graph, domain);
+
+            if (out_blockers)
+                *out_blockers = blockers;
+
+            if (blockers.dependency_leases != 0)
+                return CloseResult::BlockedByLeases;
+
+            if (blockers.borrow_slots != 0 || blockers.pending_release_tasks != 0)
                 return CloseResult::BlockedByUses;
 
             if (!domain_registry->MarkClosed(domain))
                 return CloseResult::AlreadyClosed;
 
             UnregisterAuthority();
+            close_admitted = true;
+
             return CloseResult::Closed;
         }
+
+        /**
+         * 只读采集当前占用，**不**让域进入 Closing。
+         *
+         * 供「动手前先看谁在挡」的调用方（关闭协议、诊断面板）使用。
+         */
+        CloseBlockers PeekCloseBlockers(const ResourceDependencyGraph *graph = nullptr) const noexcept
+        {
+            const uint64 domain = store->GetDomain();
+
+            CloseBlockers blockers;
+            blockers.borrow_slots          = BorrowedSlotCount();
+            blockers.pending_release_tasks = PendingReleaseTaskCount();
+            blockers.dependency_leases     = dependency_census::LiveLeasesOnDomain(graph, domain);
+            blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomain(graph, domain);
+
+            return blockers;
+        }
+
+        /// 域是否经 `TryClose` 准入关闭（析构兜底不置位，用于区分正常/违约收尾）。
+        bool ClosedViaAdmission() const noexcept { return close_admitted; }
 
         /// 把设备代际同时写入本表与域记录（完整 64 位，不截断）。
         ///

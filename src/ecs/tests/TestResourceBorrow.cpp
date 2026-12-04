@@ -13,11 +13,16 @@
 //   B7 重复归还被拒，不得减少别人的借用计数；
 //   B8 pending_released 可被取走并清空；
 //   B9 借用不得让已失效的资源重新可解析。
+//   B17 关闭被阻塞时必须逐项给出「谁在挡」（借用 / 在途任务 / 在世租约 / 依赖边）；
+//   B18 仅依赖租约在场也要阻塞关闭，手动边不阻塞但可按域归因清理；
+//   B19 跨 owner 生存与同址（同槽换代、新域新 owner）重建都不得让旧身份复活；
+//   B20 违约关闭（带着占用析构）不 UAF、不吞回收任务，且与准入关闭可区分。
 //
 // 纯 CPU：不依赖设备。
 // 运行：`TestResourceBorrow`，退出码 0 = 全部通过。
 
 #include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -591,6 +596,317 @@ namespace
         Check(before + 1 == map.GetUnleasedPeekCount(),
               "B16 对失效句柄的窥探同样必须计数（失败也要可归因）");
     }
+
+    // ── B17：关闭阻塞必须逐项可归因，占用清完后按顺序重试（rh2-domain-close-leases）──
+    void TestCloseBlockersAreAttributable()
+    {
+        static Payload geo_payload;
+        static Payload tpl_payload;
+        static Payload late_payload;
+
+        GeoMap map;
+        InitMap(map);
+
+        GenerationalSlotMap<ModelTemplateTag, Payload> templates;
+        templates.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::ModelTemplate)));
+
+        ResourceDependencyGraph graph;
+        ResourceReleaseContext  release_context(4);
+        map.BindReleaseContext(&release_context);
+
+        const GeometryHandle geo = map.Acquire(&geo_payload);
+        const auto           tpl = templates.Acquire(&tpl_payload);
+        Check(geo.IsValid() && tpl.IsValid(), "B17 前置：两端登记必须成功");
+
+        GeoBorrow borrow(map, geo);
+        Check(borrow.IsValid(), "B17 前置：借用必须成功");
+
+        ResourceDependencyLease lease;
+        Check(graph.Acquire(ResourceRef::Of(tpl), ResourceRef::Of(geo), "geometry", lease),
+              "B17 前置：字段级租约必须登记成功");
+
+        ReleaseTicket ticket;
+        Check(release_context.Reserve(1, ticket), "B17 前置：释放任务必须预留成功");
+        Check(release_context.Submit(ticket), "B17 前置：释放任务必须提交成功");
+
+        // 只读窥探：先看清「谁在挡」，且不得改变任何状态
+        const GeoMap::CloseBlockers peek = map.PeekCloseBlockers(&graph);
+        Check(1 == peek.borrow_slots, "B17 窥探必须报出借用槽数");
+        Check(1 == peek.pending_release_tasks, "B17 窥探必须报出在途回收任务数");
+        Check(1 == peek.dependency_leases, "B17 窥探必须报出指向本域的在世租约数");
+        Check(1 == peek.dependency_edges, "B17 窥探必须报出指向本域的依赖边数");
+        Check(!map.ClosedViaAdmission(), "B17 窥探不得把域记成已准入关闭");
+        Check(borrow.Get() == &geo_payload, "B17 窥探不得影响既有借用");
+
+        // 三种占用同时在场：租约单独归因，绝不再和借用混成一个笼统结论
+        GeoMap::CloseBlockers blockers;
+        Check(GeoMap::CloseResult::BlockedByLeases == map.TryClose(&graph, &blockers),
+              "B17 在世租约在场时关闭必须返回 BlockedByLeases");
+        Check(1 == blockers.borrow_slots && 1 == blockers.pending_release_tasks &&
+              1 == blockers.dependency_leases,
+              "B17 阻塞结论必须逐项给出占用数");
+        Check(1 == blockers.dependency_edges, "B17 阻塞结论必须同时报出依赖边数");
+        Check(!map.ClosedViaAdmission(), "B17 被阻塞的关闭不得算作准入通过");
+        Check(borrow.Get() == &geo_payload, "B17 阻塞期间借用载荷必须仍可读");
+        Check(1 == map.PendingReleaseTaskCount(), "B17 在途任务不得被关闭吞掉");
+        Check(!map.IsAlive(geo), "B17 关闭尝试必须立刻禁止新解析");
+
+        Payload *probe = &geo_payload;
+        Check(BorrowStatus::Ok != map.TryBorrow(geo, probe), "B17 Closing 域不得允许新借用");
+        Check(nullptr == probe, "B17 被拒的借用不得交出载荷");
+        Check(!map.Acquire(&late_payload).IsValid(),
+              "B17 Closing 域不得允许新登记（第一步就挡住新生产）");
+
+        // 归还租约 → 结论改成「借用/任务」阻塞，且逐项衰减可见
+        Check(lease.Release(), "B17 租约必须能正常归还");
+        Check(GeoMap::CloseResult::BlockedByUses == map.TryClose(&graph, &blockers),
+              "B17 租约归还后应只剩借用与任务阻塞");
+        Check(0 == blockers.dependency_leases, "B17 归还后在世租约必须清零");
+        Check(1 == blockers.borrow_slots && 1 == blockers.pending_release_tasks,
+              "B17 剩余占用必须继续逐项可归因");
+        Check(0 == graph.LiveLeasesOnDomain(map.GetDomain()), "B17 归还后本域在世租约普查必须为 0");
+
+        // 归还借用 → 只剩任务
+        borrow.Reset();
+        Check(GeoMap::CloseResult::BlockedByUses == map.TryClose(&graph, &blockers),
+              "B17 在途任务仍在场时必须继续阻塞");
+        Check(0 == blockers.borrow_slots, "B17 借用归还后借用数必须清零");
+        Check(1 == blockers.pending_release_tasks, "B17 任务数不得因归还借用而消失");
+
+        // 完成任务 → 关闭成功并留痕
+        Check(ReleaseResultCode::Accepted == release_context.AcceptResult(ticket, 1),
+              "B17 任务必须可正常完成");
+        Check(GeoMap::CloseResult::Closed == map.TryClose(&graph, &blockers),
+              "B17 全部占用清空后重试关闭必须成功");
+        Check(!blockers.Any(), "B17 成功关闭时阻塞占用必须全为 0");
+        Check(map.ClosedViaAdmission(), "B17 经准入的关闭必须留痕");
+        Check(GeoMap::CloseResult::AlreadyClosed == map.TryClose(&graph),
+              "B17 关闭后重复调用必须判定为 AlreadyClosed");
+
+        uint32 stale = 12345;
+        Check(0 == graph.RemoveAllAsDependencyOnDomain(map.GetDomain(), &stale),
+              "B17 租约归还后不应留下指向本域的残留边");
+        Check(0 == stale, "B17 无残留边时陈旧租约必须为 0");
+
+        map.BindReleaseContext(nullptr);
+    }
+
+    // ── B18：只有租约在场时也必须阻塞；手动边不阻塞但可归因、可按域清理 ─────────
+    void TestLeaseOnlyBlocksAndEdgesArePurgeable()
+    {
+        static Payload geo_payload;
+        static Payload tpl_payload;
+
+        GeoMap map;
+        InitMap(map);
+
+        GenerationalSlotMap<ModelTemplateTag, Payload> templates;
+        templates.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::ModelTemplate)));
+
+        ResourceDependencyGraph graph;
+
+        const GeometryHandle geo = map.Acquire(&geo_payload);
+        const auto           tpl = templates.Acquire(&tpl_payload);
+        const auto           tpl_other = templates.Acquire(&tpl_payload);
+
+        // 手动登记的边：属于依赖方的生命周期，不阻塞关闭，但必须被报出来
+        Check(graph.Add(ResourceRef::Of(tpl_other), ResourceRef::Of(geo), "manual"),
+              "B18 前置：手动依赖边必须登记成功");
+
+        ResourceDependencyLease lease;
+        Check(graph.Acquire(ResourceRef::Of(tpl), ResourceRef::Of(geo), "field", lease),
+              "B18 前置：字段级租约必须登记成功");
+        Check(lease.IsValid(), "B18 前置：租约必须处于在世状态");
+
+        // 只有「一条租约 + 一条手动边」，没有借用也没有在途任务
+        GeoMap::CloseBlockers blockers;
+        Check(GeoMap::CloseResult::BlockedByLeases == map.TryClose(&graph, &blockers),
+              "B18 仅在世租约在场时关闭也必须被阻塞（修复前此处返回 Closed）");
+        Check(1 == blockers.dependency_leases, "B18 必须归因到在世租约");
+        Check(2 == blockers.dependency_edges, "B18 手动边与租约边都要计入依赖边归因");
+        Check(0 == blockers.borrow_slots && 0 == blockers.pending_release_tasks,
+              "B18 无借用无任务时不得虚报占用");
+        Check(blockers.Any(), "B18 存在在世租约时 Any() 必须为真");
+
+        Check(1 == graph.LiveLeasesOnDomain(map.GetDomain()), "B18 按域普查租约必须为 1");
+        Check(2 == graph.DependentsOnDomain(map.GetDomain()), "B18 按域普查依赖边必须为 2");
+        Check(0 == graph.LiveLeasesOnDomain(0), "B18 域 0 的普查必须为空");
+
+        Check(lease.Release(), "B18 租约必须能正常归还");
+        Check(GeoMap::CloseResult::Closed == map.TryClose(&graph, &blockers),
+              "B18 租约归还后重试关闭必须成功");
+        Check(!blockers.Any(), "B18 成功关闭时阻塞占用必须为 0");
+        Check(1 == blockers.dependency_edges, "B18 成功关闭仍须如实报出残留手动边");
+        Check(map.ClosedViaAdmission(), "B18 准入关闭必须可判定");
+
+        // 残留边由图的持有者按域清掉（槽表不越权改图）
+        uint32 stale = 12345;
+        Check(1 == graph.RemoveAllAsDependencyOnDomain(map.GetDomain(), &stale),
+              "B18 关闭后必须能按域清掉残留手动边");
+        Check(0 == stale, "B18 准入关闭不得带着在世租约清边");
+        Check(0 == graph.DependentsOnDomain(map.GetDomain()), "B18 清理后不得再有边指向本域");
+    }
+
+    // ── B19：跨 owner 生存与同址/同槽重建，旧身份一律不得复活 ───────────────────
+    void TestCrossOwnerSurvivalAndRebuild()
+    {
+        static Payload payload_a;
+        static Payload payload_b;
+
+        // (1) 同一张表内：槽位（乃至载荷地址）复用后，旧句柄不得复活
+        {
+            GeoMap map;
+            InitMap(map);
+
+            const GeometryHandle first = map.Acquire(&payload_a);
+            Check(first.IsValid(), "B19 前置：首次登记必须成功");
+            Check(nullptr != map.Release(first), "B19 前置：无借用时释放必须立即交还载荷");
+
+            const GeometryHandle reused = map.Acquire(&payload_a);
+            Check(reused.IsValid(), "B19 同址重建：槽位复用后必须能重新登记");
+            Check(map.IsAlive(reused), "B19 新句柄必须在世");
+            Check(!map.IsAlive(first), "B19 旧句柄不得因槽位复用而复活");
+            Check(first.LowWord() != reused.LowWord(), "B19 复用槽位必须换代际，身份字不得相同");
+            Check(first.HighWord() == reused.HighWord(), "B19 同域内重建的域字必须相同");
+
+            Payload *raw = &payload_a;
+            Check(BorrowStatus::Ok != map.TryBorrow(first, raw), "B19 旧身份不得借到新载荷");
+            Check(nullptr == raw, "B19 失败的借用不得交出载荷");
+            Check(0 == map.PeekCloseBlockers(nullptr).borrow_slots, "B19 新表此刻不该有借用占用");
+        }
+
+        // (2) 跨 owner：旧 owner 的借用与残留边，一律不得算到新 owner 头上
+        {
+            ResourceDependencyGraph graph;
+
+            GenerationalSlotMap<ModelTemplateTag, Payload> templates;
+            templates.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::ModelTemplate)));
+            const auto tpl = templates.Acquire(&payload_b);
+
+            GeometryHandle old_handle;
+            uint64         old_domain = 0;
+            SharedPtr<GeoMap::Store> old_store;
+
+            AutoDelete<GeoMap> owner_a(new GeoMap());
+            InitMap(*owner_a);
+            old_domain = owner_a->GetDomain();
+            old_handle = owner_a->Acquire(&payload_a);
+            old_store  = owner_a->ShareControlStore();
+
+            Check(graph.Add(ResourceRef::Of(tpl), ResourceRef::Of(old_handle), "manual"),
+                  "B19 前置：指向旧域的依赖边必须登记成功");
+
+            GeoBorrow carry(*owner_a, old_handle);
+            Check(carry.IsValid(), "B19 前置：跨越 owner 生死的借用必须成功");
+
+            owner_a = nullptr;   // 带着占用析构：兜底关闭，域必须死透
+
+            Check(carry.Get() == &payload_a, "B19 owner 死后借用载荷必须仍可读");
+            Check(nullptr == ResolveLiveResource<GeometryAssetTag, Payload>(old_handle),
+                  "B19 owner 死后旧句柄必须 fail-closed");
+
+            AutoDelete<GeoMap> owner_b(new GeoMap());
+            InitMap(*owner_b);
+
+            Check(owner_b->GetDomain() != old_domain, "B19 域 id 单调分配，绝不回收");
+            Check(!owner_b->IsAlive(old_handle), "B19 新 owner 不得解析旧 owner 的句柄");
+            Check(!owner_b->ClosedViaAdmission(), "B19 新 owner 不该带上关闭结论");
+
+            const GeoMap::CloseBlockers fresh = owner_b->PeekCloseBlockers(&graph);
+            Check(0 == fresh.dependency_edges, "B19 旧域的残留边不得算到新 owner 头上");
+            Check(0 == fresh.borrow_slots, "B19 旧 owner 的借用不得算到新 owner 头上");
+            Check(1 == graph.DependentsOnDomain(old_domain), "B19 残留边必须仍按旧域归因");
+
+            carry.Reset();
+            Check(1 == old_store->GetStats().borrow_released, "B19 跨 owner 的借用必须恰好归还一次");
+            Check(0 == old_store->GetStats().borrowed_count, "B19 归还后旧控制存储借用计数必须归零");
+
+            uint32 stale = 12345;
+            Check(1 == graph.RemoveAllAsDependencyOnDomain(old_domain, &stale),
+                  "B19 旧域关闭后残留边必须可按旧域清掉");
+            Check(0 == stale, "B19 手动边不该带出陈旧租约");
+        }
+    }
+
+    // ── B20：违约关闭（带着占用析构）必须不 UAF、不吞任务、可归因 ───────────────
+    void TestBreachCloseIsAttributableAndSafe()
+    {
+        static Payload geo_payload;
+        static Payload tpl_payload;
+
+        const uint32 breaches_before = GeoMap::BreachCloseCount();
+
+        ResourceDependencyGraph graph;
+        ResourceReleaseContext  release_context(4);
+
+        GenerationalSlotMap<ModelTemplateTag, Payload> templates;
+        templates.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::ModelTemplate)));
+
+        GeoMap *owner = new GeoMap();
+        InitMap(*owner);
+
+        const uint64 domain = owner->GetDomain();
+        owner->BindReleaseContext(&release_context);
+
+        const GeometryHandle handle = owner->Acquire(&geo_payload);
+        SharedPtr<GeoMap::Store> store = owner->ShareControlStore();
+
+        GeoBorrow borrow(*owner, handle);
+        Check(borrow.IsValid(), "B20 前置：借用必须成功");
+
+        const auto tpl = templates.Acquire(&tpl_payload);
+        ResourceDependencyLease lease;
+        Check(graph.Acquire(ResourceRef::Of(tpl), ResourceRef::Of(handle), "geometry", lease),
+              "B20 前置：字段级租约必须登记成功");
+
+        ReleaseTicket ticket;
+        Check(release_context.Reserve(1, ticket), "B20 前置：释放任务必须预留成功");
+        Check(release_context.Submit(ticket), "B20 前置：释放任务必须提交成功");
+
+        delete owner;   // 违约：带着借用、任务、租约析构
+
+        Check(breaches_before + 1 == GeoMap::BreachCloseCount(),
+              "B20 带着占用析构必须计入一次违约关闭");
+        Check(borrow.Get() == &geo_payload, "B20 违约关闭后借用载荷必须仍可读");
+        Check(1 == store->GetStats().borrowed_count, "B20 违约关闭不得替借用归还");
+        Check(nullptr == ResolveLiveResource<GeometryAssetTag, Payload>(handle),
+              "B20 违约关闭后旧句柄不得再解析到任何东西");
+        Check(!GetResourceAuthorityDirectory().Find(domain).valid(),
+              "B20 违约关闭后目录条目必须注销");
+
+        // 在途任务不编造结论：owner 已死，任务仍可正常完成（也可由上下文按 Lost 收尾）
+        Check(ReleaseResultCode::Accepted == release_context.AcceptResult(ticket, 1),
+              "B20 在途回收任务不得被违约关闭吞掉");
+
+        // 残留边带租约被强行清掉：归还是空操作并计入陈旧归还，绝不 UAF
+        uint32 stale = 12345;
+        Check(1 == graph.RemoveAllAsDependencyOnDomain(domain, &stale),
+              "B20 必须能按域清掉指向死域的残留边");
+        Check(1 == stale, "B20 带着在世租约清边必须报为泄漏");
+        Check(!lease.IsEdgeAlive(), "B20 边被撤销后租约必须判定边已不在世");
+        Check(!lease.Release(), "B20 已撤销边的归还必须是空操作");
+        Check(1 == graph.GetStats().stale_lease_releases, "B20 陈旧归还必须单独计数");
+
+        borrow.Reset();
+        Check(1 == store->GetStats().borrow_released, "B20 违约关闭后借用仍须恰好归还一次");
+        Check(0 == store->GetStats().borrowed_count, "B20 归还后控制存储借用计数必须归零");
+
+        // 兜底路径与准入路径必须可区分：正常析构不留准入痕迹
+        {
+            GeoMap      clean;
+            InitMap(clean);
+            Payload     p;
+            const auto  h = clean.Acquire(&p);
+            GeoBorrow   r(clean, h);
+            Check(!clean.ClosedViaAdmission(), "B20 未关闭时不得报告准入通过");
+        }
+        Check(breaches_before + 1 == GeoMap::BreachCloseCount(),
+              "B20 干净收尾的析构不得计入违约关闭");
+    }
 }//namespace
 
 int main()
@@ -613,6 +929,10 @@ int main()
     TestTryCloseBlockedByReleaseTask();
     TestResetReportsReleasedNotOk();
     TestUnleasedPeekIsAttributable();
+    TestCloseBlockersAreAttributable();
+    TestLeaseOnlyBlocksAndEdgesArePurgeable();
+    TestCrossOwnerSurvivalAndRebuild();
+    TestBreachCloseIsAttributableAndSafe();
 
     if (g_failed != 0)
     {

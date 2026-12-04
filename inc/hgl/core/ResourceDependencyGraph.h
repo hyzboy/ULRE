@@ -443,6 +443,86 @@ namespace hgl
         uint32 LiveLeaseCount() const noexcept { return stats.lease_held; }
 
         /**
+         * 仍指向某个域内资源、且**尚未归还**的租约条数（rh2-domain-close-leases）。
+         *
+         * 域关闭准入只关心在世边上的租约：边已被强制撤销的租约不再阻塞任何域的
+         * 关闭（它们各自归还时计入 `stale_lease_releases`）。按边聚合，不按端点
+         * 去重 —— 三条字段级租约就是三条待归还的事实。
+         */
+        uint32 LiveLeasesOnDomain(const uint64 domain) const noexcept
+        {
+            if (domain == 0)
+                return 0;
+
+            uint32 count = 0;
+
+            for (int i = 0; i < edges.GetCount(); ++i)
+            {
+                if (edges[i].dependency.high == domain)
+                    count += edges[i].leases;
+            }
+
+            return count;
+        }
+
+        /// 仍指向某个域内资源的依赖边条数（含手动登记，含在世租约）。
+        uint32 DependentsOnDomain(const uint64 domain) const noexcept
+        {
+            if (domain == 0)
+                return 0;
+
+            uint32 count = 0;
+
+            for (int i = 0; i < edges.GetCount(); ++i)
+            {
+                if (edges[i].dependency.high == domain)
+                    ++count;
+            }
+
+            return count;
+        }
+
+        /**
+         * 域关闭后清理指向该域的全部入边，并回报被强行摘掉的在世租约。
+         *
+         * 关闭准入通过时 `out_stale_leases` 必须是 0 —— 非 0 就是「带着租约关掉了
+         * 仍在被使用的域」的泄漏报告，而不是本函数的正常结果。手动登记的边不阻塞
+         * 关闭（它属于依赖方的生命周期），但会在这里被归因地清掉。
+         *
+         * @return 移除的边条数
+         */
+        int RemoveAllAsDependencyOnDomain(const uint64 domain,
+                                          uint32 *out_stale_leases = nullptr) noexcept
+        {
+            if (domain == 0)
+                return 0;
+
+            int    removed = 0;
+            uint32 stale   = 0;
+
+            for (int i = edges.GetCount() - 1; i >= 0; --i)
+            {
+                if (edges[i].dependency.high != domain)
+                    continue;
+
+                stale += edges[i].leases;
+                edges.Delete(i);
+                ++removed;
+            }
+
+            if (removed > 0)
+            {
+                stats.total_removed += static_cast<uint64>(removed);
+                OnEdgesChanged();
+            }
+
+            if (out_stale_leases)
+                *out_stale_leases = stale;
+
+            return removed;
+        }
+
+        /**
          * 资源被销毁时调用：移除它**作为依赖方**的全部出边。
          *
          * 只需要这一侧 —— 作为被依赖方仍有入边，说明卸载本该被拒（那是缺陷，
@@ -1252,5 +1332,23 @@ namespace hgl
             return false;
 
         return owner->IsLeaseEdgeAlive(dependent, dependency, reason, serial);
+    }
+
+    namespace dependency_census
+    {
+        // 定义放在图这一侧：槽表头文件只声明接口，不为「谁依赖本域」付出编译代价。
+        // 未包含本头文件就调用 `TryClose(graph, ...)` 会得到未解析符号（见声明处说明）。
+
+        inline uint32 LiveLeasesOnDomain(const ResourceDependencyGraph *graph,
+                                         const uint64 domain) noexcept
+        {
+            return graph ? graph->LiveLeasesOnDomain(domain) : 0u;
+        }
+
+        inline uint32 IncomingEdgesOnDomain(const ResourceDependencyGraph *graph,
+                                            const uint64 domain) noexcept
+        {
+            return graph ? graph->DependentsOnDomain(domain) : 0u;
+        }
     }
 }//namespace hgl
