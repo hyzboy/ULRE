@@ -155,9 +155,16 @@ namespace hgl
      */
     struct ResourceResult
     {
-        ResourceFailure failure = ResourceFailure::None;
+        ResourceFailure failure = ResourceFailure::IllegalTransition;
         ResourceState   state   = ResourceState::Invalid;
 
+        /**
+         * 默认构造 = **未发生任何操作**，不是成功。
+         *
+         * 旧实现默认 `failure=None`，再配合 `state=Invalid`，让 `ResourceResult r;`
+         * 看起来像成功；调用方若忘记赋值，会把「没做任何事」当成「已做完」。
+         * 现在必须显式写 `Ok()` 或 `Fail(...)`。
+         */
         ResourceResult() = default;
 
         static ResourceResult Ok(const ResourceState after_state = ResourceState::Alive) noexcept
@@ -168,11 +175,17 @@ namespace hgl
             return r;
         }
 
+        /**
+         * 构造失败结果。
+         *
+         * 传 `None` 是自相矛盾的（成功不能用失败入口表达），规范化为
+         * `IllegalTransition`，避免「Fail(None).IsOk()==true」这种静默成功。
+         */
         static ResourceResult Fail(const ResourceFailure reason,
                                    const ResourceState current_state = ResourceState::Invalid) noexcept
         {
             ResourceResult r;
-            r.failure = reason;
+            r.failure = (reason == ResourceFailure::None) ? ResourceFailure::IllegalTransition : reason;
             r.state   = current_state;
             return r;
         }
@@ -323,9 +336,23 @@ namespace hgl
         return state == ResourceState::Alive;
     }
 
-    /// 物理载荷是否可以销毁（只有这两个状态允许）。
+    /// 物理载荷是否可以销毁（默认仅 `ReadyToDestroy`）。
+    ///
+    /// `Quarantined` 表示「证据不可判定」，不能靠本函数直接放行销毁：那等于用
+    /// 「反正不知道」掩盖未证明的 GPU 使用。隔离状态下销毁必须先完成诊断确认，
+    /// 见 `IsResourceDestructibleAfterDiagnosis`。
     inline bool IsResourceDestructible(const ResourceState state) noexcept
     {
-        return state == ResourceState::ReadyToDestroy || state == ResourceState::Quarantined;
+        return state == ResourceState::ReadyToDestroy;
+    }
+
+    /// 隔离资源的销毁判据：必须显式声明诊断已完成，才与 ReadyToDestroy 同等可销毁。
+    inline bool IsResourceDestructibleAfterDiagnosis(const ResourceState state,
+                                                     const bool diagnosis_complete) noexcept
+    {
+        if (state == ResourceState::ReadyToDestroy)
+            return true;
+
+        return state == ResourceState::Quarantined && diagnosis_complete;
     }
 }//namespace hgl

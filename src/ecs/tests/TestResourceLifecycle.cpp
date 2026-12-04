@@ -226,10 +226,17 @@ namespace
         const ResourceResult prepared = ResourceResult::Fail(ResourceFailure::PrepareFailed);
         Check(prepared.IsTransient() && prepared.IsRetryable(), "L2b 准备失败可重试");
 
-        // 默认构造等价于「未发生任何操作」，不能悄悄被当成成功。
+        // 默认构造是「未发生任何操作」的非法状态，不能被当成成功。
         const ResourceResult none;
-        Check(none.IsOk() && none.state == ResourceState::Invalid,
-              "L2b 默认构造是 Ok(Invalid)，调用方必须显式写入状态");
+        Check(!none.IsOk() && none.state == ResourceState::Invalid &&
+              none.failure == ResourceFailure::IllegalTransition,
+              "L2b 默认构造不得表现为成功");
+
+        // Fail(None) 是自相矛盾的调用，必须规范化为失败而不是静默成功。
+        const ResourceResult contradictory = ResourceResult::Fail(ResourceFailure::None);
+        Check(!contradictory.IsOk() &&
+              contradictory.failure == ResourceFailure::IllegalTransition,
+              "L2b Fail(None) 必须规范化为 IllegalTransition");
     }
 
     // ── L3：线程角色 ─────────────────────────────────────────────────────
@@ -270,7 +277,16 @@ namespace
         Check(!IsResourceDestructible(ResourceState::Alive), "L4 Alive 不得销毁载荷");
         Check(!IsResourceDestructible(ResourceState::WaitingUses), "L4 仍有使用时不得销毁");
         Check(IsResourceDestructible(ResourceState::ReadyToDestroy), "L4 ReadyToDestroy 可销毁");
-        Check(IsResourceDestructible(ResourceState::Quarantined), "L4 隔离状态允许销毁（诊断后）");
+        Check(!IsResourceDestructible(ResourceState::Quarantined),
+              "L4 隔离代表证据不可判定，默认不得销毁");
+        Check(!IsResourceDestructibleAfterDiagnosis(ResourceState::Quarantined, false),
+              "L4 未完成诊断的隔离资源不得销毁");
+        Check(IsResourceDestructibleAfterDiagnosis(ResourceState::Quarantined, true),
+              "L4 诊断完成后的隔离资源可销毁");
+        Check(IsResourceDestructibleAfterDiagnosis(ResourceState::ReadyToDestroy, false),
+              "L4 ReadyToDestroy 不需要诊断确认");
+        Check(!IsResourceDestructibleAfterDiagnosis(ResourceState::Alive, true),
+              "L4 诊断确认不能绕过 Alive 禁用");
     }
 
     // ── L5：名字完整 ─────────────────────────────────────────────────────
@@ -309,6 +325,8 @@ namespace
 
 int main(int, char **)
 {
+    hgl::logger::InitLogger(OS_TEXT("TestResourceLifecycle"));
+
     TestTransitionMatrix();
     TestTransitionTableMatches();
     TestFailureClassification();
