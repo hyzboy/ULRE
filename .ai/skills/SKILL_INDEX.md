@@ -1,6 +1,6 @@
 # ECS Render System SKILL合集
 
-本目录包含20个SKILL文档，涵盖HGL自有库类型参考、CMCoreType底层库完整参考、CMCore线程/并发与异步文件IO、**CMMath数学库参考**、HGL日志系统、文件系统与IO流、添加新Component/System、系统分组、ExecutionPhase、PhaseGraph、**级联阴影CSM**、**ECS架构解耦设计规范**、**渲染诊断与资源同步追踪**、材质配方 TOML 资产规范和快速参考。
+本目录包含21个SKILL文档，涵盖HGL自有库类型参考、CMCoreType底层库完整参考、CMCore线程/并发与异步文件IO、**CMMath数学库参考**、HGL日志系统、文件系统与IO流、添加新Component/System、系统分组、ExecutionPhase、PhaseGraph、**级联阴影CSM**、**ECS架构解耦设计规范**、**渲染诊断与资源同步追踪**、材质配方 TOML 资产规范、**CMAudio STL 豁免边界**和快速参考。
 
 ## ⚠️ 首先必读
 
@@ -257,6 +257,27 @@
 需要 TRS 变换？                → Transform 类
 需要四元数旋转/插值？          → QuatFromAxisAngle / SLerpQuat
 了解矩阵 Bug？                 → SKILL_CMMATH_REFERENCE §⚠️已知Bug
+→ 使用这个SKILL
+```
+
+---
+
+### 0.6 [SKILL_CMAUDIO_STL_POLICY.md](SKILL_CMAUDIO_STL_POLICY.md)
+**适用：在 CMAudio 子模块内写代码（STL→HGL 边界与豁免清单）**
+
+- 🚫 必须替换：`std::vector/string/map/ifstream/shared_ptr/atomic/thread/chrono` → HGL 对应类型
+- ✅ 明确保留：`<cmath>` 数值函数、`std::min/max/clamp/sort`、`memcpy`、`<random>`（HGL 无封装）
+- 📦 纠正规范表：CMCore 无 `Map.h` / `List.h` / `SortedSet.h`，实际是 `OrderedMap` / `OrderedSet`
+- 🪵 examples 统一模式 4 日志（`DEFINE_LOGGER_MODULE(AudioDemo)` + `FLogXxx`），禁止循环内日志
+- ⛔ 三条 ABI 红线：`AudioDecode.h` ver=5、`AudioEvent` 48B POD、`CMP.AudioClient` 纯 C 导出
+- 🔍 子模块内 `git grep` 自查命令与增量构建方式
+
+**快速导航：**
+```
+CMAudio 里想用 STL 容器？          → 本文第一节对照表
+libsamplerate/pffft/lebedev 要不要改？ → 第二节豁免清单
+CMAudio 里要打印调试信息？         → 第三节日志模式
+改 CMAudio 公共头会不会出事？      → 第四节 ABI 红线 + CMAudio/doc/stl-hgl-boundary.md
 → 使用这个SKILL
 ```
 

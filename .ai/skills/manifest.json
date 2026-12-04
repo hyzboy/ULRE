@@ -76,6 +76,15 @@
       "estimated_time_minutes": 5
     },
     {
+      "id": "cmaudio-stl-policy",
+      "name": "CMAudio STL Policy and Exemptions",
+      "path": "SKILL_CMAUDIO_STL_POLICY.md",
+      "description": "STL to HGL usage boundary inside the CMAudio audio submodule: mandatory replacements, documented exemptions (cmath/algorithm/cstring/random, vendored libsamplerate/pffft/lebedev), HGL log patterns for examples, and the three ABI red lines (AudioDecode ver=5, 48-byte AudioEvent POD, CMP.AudioClient C exports).",
+      "tags": ["audio", "cmaudio", "no-stl", "hgl", "exemption", "abi", "logging", "reference"],
+      "difficulty": "beginner",
+      "estimated_time_minutes": 5
+    },
+    {
       "id": "cmmath-reference",
       "name": "CMMath Math Library Reference",
       "path": "SKILL_CMMATH_REFERENCE.md",
