@@ -12,6 +12,11 @@
 //   T5 拒绝可归因：rejected_stale / rejected_token / rejected_queue 分别计数；
 //   T6 重复退役：第二次被拒且不重复入队；
 //   T7 拒绝后仍可正常解析、仍可再次尝试退役（可重试性）。
+//   T12 Unknown（含设备丢失）：保留载荷与记录，恢复后恰好一次；
+//   T13 没有判定器：不得销毁任何东西；
+//   T14 提交不分配：预留成功后关掉分配闸门，提交仍必须成功；
+//   T15 免票据资格取自真实使用闭包：调用方布尔值不是 GPU 无使用证明。
+//   T16 提交违约：身份已失效就不得谎报 false，载荷转等待重试且恰好一次。
 //
 // 纯 CPU：用可控 oracle 驱动完成判定，不依赖设备。
 // 运行：`TestRetirementTransaction`，退出码 0 = 全部通过。
@@ -84,6 +89,9 @@ namespace
             return result;
         }
     };
+
+    /// 队列协议测试用的空释放回调：队列只把载荷当不透明指针，从不解引用。
+    void NoopRelease(void *, void *) {}
 
     GpuSubmissionToken MakeToken(const uint64 serial)
     {
@@ -444,6 +452,161 @@ namespace
             ring.Pump(&complete);
         }
     }
+
+    // ── T12/T13：无法判定完成时一律 fail-closed ──────────────────────────
+    void TestUndecidableCompletionKeepsPayload()
+    {
+        // T12：Unknown（设备丢失 / 记录冲刷都归到这里）不得销毁。
+        {
+            Fixture f;
+
+            Payload *payload = Fresh();
+            const GeometryHandle handle = f.ring.Acquire(payload);
+            Check(f.ring.Retire(handle, MakeToken(60), "unknown"), "T12 前置：退役必须受理");
+
+            const int destroyed_before = Payload::destroyed;
+
+            TestOracle unknown;
+            unknown.result = SubmissionCompletion::Unknown;
+
+            Check(f.ring.Pump(&unknown) == 0, "T12 Unknown 不得销毁");
+            Check(Payload::destroyed == destroyed_before, "T12 Unknown 载荷必须存活");
+            Check(f.ring.PendingRetirementCount() == 1, "T12 Unknown 必须保留记录");
+            Check(f.queue.GetStats().unknown_kept == 1, "T12 必须归因为无法判定");
+
+            // 再泵一次仍然保留（Unknown 不是「过一次就放行」）。
+            Check(f.ring.Pump(&unknown) == 0, "T12 重复 Unknown 仍不得销毁");
+            Check(f.queue.GetStats().unknown_kept == 2, "T12 每次 Unknown 都要计数");
+
+            // 设备恢复后：仍恰好一次。
+            TestOracle complete;
+            complete.result = SubmissionCompletion::Complete;
+            Check(f.ring.Pump(&complete) == 1, "T12 恢复后必须销毁恰好一次");
+            Check(f.ring.PendingRetirementCount() == 0, "T12 恢复后队列必须清空");
+            Check(f.ring.Pump(&complete) == 0, "T12 不得重复销毁");
+        }
+
+        // T13：没有判定器 ⇒ 没有任何判定依据 ⇒ 全部保留。
+        {
+            Fixture f;
+
+            Payload *payload = Fresh();
+            const GeometryHandle handle = f.ring.Acquire(payload);
+            Check(f.ring.Retire(handle, MakeToken(61), "no-oracle"), "T13 前置：退役必须受理");
+
+            const int destroyed_before = Payload::destroyed;
+
+            Check(f.ring.Pump(nullptr) == 0, "T13 无判定器不得销毁");
+            Check(Payload::destroyed == destroyed_before, "T13 无判定器载荷必须存活");
+            Check(f.ring.PendingRetirementCount() == 1, "T13 无判定器必须保留记录");
+
+            TestOracle complete;
+            complete.result = SubmissionCompletion::Complete;
+            Check(f.ring.Pump(&complete) == 1, "T13 补齐判定器后必须销毁恰好一次");
+        }
+    }
+
+    // ── T14：提交不分配 —— 预留成功后关掉分配闸门仍必须提交成功 ──────────
+    void TestCommitDoesNotAllocate()
+    {
+        Fixture f;
+
+        DeferredRetirementQueue::RetirementReservation reservation;
+        Check(f.queue.Reserve(reservation, 1, 1), "T14 前置：预留必须成功");
+
+        // 预留已占住容量：此后任何「新分配都会失败」的闸门都不该影响提交。
+        f.queue.SetReserveFailureForTesting(true);
+
+        // 载荷对队列是不透明指针，这里只验证协议，不解引用。
+        void *opaque = reinterpret_cast<void *>(static_cast<uintptr_t>(1));
+
+        Check(f.queue.CommitReservation(reservation, 1, 1, opaque, &f.queue, NoopRelease,
+                                        MakeToken(70), "no-alloc"),
+              "T14 分配闸门关闭后提交仍必须成功");
+        Check(f.queue.GetRecords().GetCount() == 1, "T14 提交必须入队一条");
+        Check(f.queue.ReservedCount() == 0, "T14 提交必须消费预留");
+        Check(f.queue.GetStats().rejected_capacity == 0, "T14 提交不得走分配失败路径");
+
+        f.queue.SetReserveFailureForTesting(false);
+
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+        Check(f.queue.Pump(&complete, &f.queue) == 1, "T14 收尾必须释放恰好一条");
+    }
+
+    // ── T15：免票据资格必须来自真实使用闭包，而不是调用方布尔值 ──────────
+    void TestCpuOnlyNeedsRealDomainProof()
+    {
+        // 声明 cpu_only=true，但槽表绑定的是 DeviceBound 域：GPU 仍可能在使用，
+        // 调用方的布尔值不构成「无 GPU 使用」的证明。
+        GeoMap slots;
+        slots.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::Device(ResourceKind::Geometry, 1, 1)));
+        Check(slots.BindDeviceGeneration(1), "T15 前置：设备代际必须可绑定");
+
+        DeferredRetirementQueue queue;
+        ResourceRetirementRing<GeometryAssetTag, Payload> ring(slots, queue, true);
+
+        const int destroyed_before = Payload::destroyed;
+
+        Payload *payload = Fresh();
+        const GeometryHandle handle = ring.Acquire(payload);
+        Check(handle.IsValid(), "T15 前置：登记必须成功");
+
+        Check(ring.RetireCpuOnly(handle, "lie")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RejectedNoToken,
+              "T15 调用方布尔值不是 GPU 无使用证明");
+        Check(ring.Resolve(handle) == payload, "T15 拒绝后句柄必须仍然有效");
+        Check(Payload::destroyed == destroyed_before, "T15 拒绝不得提前销毁");
+        Check(ring.GetStats().rejected_token == 1, "T15 拒绝必须可归因");
+        Check(queue.GetRecords().GetCount() == 0, "T15 拒绝不得入队");
+
+        // 收尾：用真实凭据退役，证明拒绝没有把资源变成不可回收。
+        Check(ring.Retire(handle, MakeToken(80)), "T15 收尾必须可用真实凭据退役");
+
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+        Check(ring.Pump(&complete) == 1, "T15 收尾必须销毁恰好一次");
+    }
+
+    // ── T16：提交违约不得谎报「什么都没发生」─────────────────────────────
+    void TestCommitViolationDefersInsteadOfLying()
+    {
+        Fixture f;
+
+        Payload *payload = Fresh();
+        const GeometryHandle handle = f.ring.Acquire(payload);
+
+        const int destroyed_before = Payload::destroyed;
+
+        f.queue.SetCommitFailureForTesting(true);
+
+        Check(f.ring.RetireDetailed(handle, MakeToken(90), "commit-violation")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RetiredPendingUses,
+              "T16 提交违约必须报告已受理（句柄已失效）");
+        Check(!f.slots.IsAlive(handle), "T16 句柄已失效必须与 true 结论一致");
+        Check(f.ring.WaitingBorrowCount() == 1, "T16 载荷必须留在等待表");
+        Check(f.queue.ReservedCount() == 0, "T16 必须归还预留容量");
+        Check(f.queue.GetRecords().GetCount() == 0, "T16 违约不得入队");
+        Check(f.ring.GetStats().commit_deferred == 1, "T16 必须可归因");
+        Check(Payload::destroyed == destroyed_before, "T16 违约不得销毁");
+
+        // 违约期间反复 Pump：载荷与等待项都必须留下，绝不丢载荷。
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+
+        Check(f.ring.Pump(&complete) == 0, "T16 违约未恢复时不得销毁");
+        Check(f.ring.WaitingBorrowCount() == 1, "T16 违约未恢复时等待项必须保留");
+        Check(Payload::destroyed == destroyed_before, "T16 违约未恢复时载荷必须存活");
+
+        f.queue.SetCommitFailureForTesting(false);
+
+        Check(f.ring.Pump(&complete) == 1, "T16 恢复后必须补交并恰好销毁一次");
+        Check(f.ring.WaitingBorrowCount() == 0, "T16 补交后等待表必须清空");
+        Check(f.ring.GetStats().committed_deferred == 1, "T16 必须计入补交");
+        Check(Payload::destroyed == destroyed_before + 1, "T16 载荷必须恰好销毁一次");
+        Check(f.ring.Pump(&complete) == 0, "T16 不得重复销毁");
+    }
 }//namespace
 
 int main()
@@ -460,6 +623,10 @@ int main()
     TestQueueReserveFailureKeepsEverything();
     TestDetailedResults();
     TestCpuOnlyRetirementWithoutToken();
+    TestUndecidableCompletionKeepsPayload();
+    TestCommitDoesNotAllocate();
+    TestCpuOnlyNeedsRealDomainProof();
+    TestCommitViolationDefersInsteadOfLying();
 
     if (g_failed != 0)
     {

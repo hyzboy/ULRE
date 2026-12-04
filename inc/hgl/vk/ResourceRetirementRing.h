@@ -26,6 +26,7 @@
 
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ManagedResource.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
 
 namespace hgl::graph
@@ -56,6 +57,7 @@ namespace hgl::graph
 
             uint64 retired_deferred = 0;  ///< 因 CPU 借用推迟入队的退役
             uint64 committed_deferred = 0;///< 借用归还后成功补交的载荷
+            uint64 commit_deferred = 0;   ///< 提交违约后转为等待重试的载荷（rh2-retire-transaction）
             uint64 orphan_kept = 0;       ///< 找不到预留凭据的载荷（fail-closed 保留）
 
             // ── rh2-single-owner：所有权与销毁授权可判定 ────────────────
@@ -76,7 +78,7 @@ namespace hgl::graph
             GpuSubmissionToken token;
             const char *       reason     = nullptr;
 
-            /// 借用归还后挂上的载荷；交付失败时**留在这里**等下次 Pump 重试。
+            /// 挂上的载荷（借用归还，或提交违约转重试）；交付失败时**留在这里**。
             Payload *          payload    = nullptr;
         };
 
@@ -111,6 +113,32 @@ namespace hgl::graph
         static void DestroyPayload(void * /*owner*/, void *ticket)
         {
             Ledger::Instance().Destroy(Ledger::DecodeFromPointer(ticket));
+        }
+
+        /**
+         * 真实使用闭包是否证明「无 GPU 使用」（rh2-retire-transaction）。
+         *
+         * CN: 只认槽表绑定域在域目录里的 policy。调用方声明的 `cpu_only` 只是
+         *     上限，不是证据 —— 把 DeviceBound/WorldBound 域的槽表交给声明为
+         *     CPU-only 的环，绝不能因此免掉 GPU 完成证明。查不到域、域已回收、
+         *     policy 非 CpuOnly 一律返回 false（fail-closed）。
+         * EN: Only the bound domain's recorded policy proves NoUses; a caller
+         *     boolean never does. Unknown domains fail closed.
+         */
+        bool DomainProvesNoGpuUses() const noexcept
+        {
+            const uint64 domain = slots->GetDomain();
+            const ResourceDomainRegistry *authority = slots->GetDomainAuthority();
+
+            if (domain == 0 || !authority)
+                return false;
+
+            ResourceDomainInfo info;
+
+            if (!authority->Query(domain, info))
+                return false;
+
+            return info.policy == ResourceDomainPolicy::CpuOnly;
         }
 
         /// 载荷 → 交给队列的票据；查无登记时补登记（保证「仍能释放」）并计数。
@@ -209,8 +237,9 @@ namespace hgl::graph
         /**
          * 运行期退役的详细结论（rh2-retire-transaction）。
          *
-         * `RetiredPendingUses` 表示：句柄已当场失效，但仍有 CPU 借用，载荷要等
-         * 借用归还后才交给队列 —— 这不是失败，不能与「什么都没发生」混为一谈。
+         * `RetiredPendingUses` 表示：句柄已当场失效，但载荷还没交给队列 ——
+         * 要么仍有 CPU 借用要等归还，要么提交违约转为等待重试。这不是失败，
+         * 不能与「什么都没发生」混为一谈。
          */
         enum class RetireResult : uint8
         {
@@ -218,7 +247,7 @@ namespace hgl::graph
             RetiredPendingUses,   ///< 已受理，仍等待 CPU 借用归还
             RejectedStale,        ///< 句柄无效/已失效：未做任何事
             RejectedNoToken,      ///< 没有可判定的完成凭据：未做任何事
-            RejectedQueue,        ///< 队列预留/提交失败：资源仍 Alive
+            RejectedQueue,        ///< 队列预留失败：资源仍 Alive
             RejectedDependents,   ///< 仍有依赖者（由上层准入保证，本环不自行放行）
         };
 
@@ -328,13 +357,18 @@ namespace hgl::graph
                                                    ticket, source_identity, DestroyPayload,
                                                    token, reason))
                 {
-                    // 内部违约兜底：归还容量、退回 Owned，让关闭路径仍能收回。
+                    // 内部违约兜底：身份**已经失效**，不能谎报「什么都没发生」。
+                    // 归还容量、退回 Owned，把载荷挂进已预留容量的等待项，
+                    // 下次 Pump 重试补交 —— 既不丢载荷，也不提前销毁。
                     retirement->CancelReservation(reservation);
                     Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
 
-                    ++stats.retire_rejected;
-                    ++stats.rejected_queue;
-                    return RetireResult::RejectedQueue;
+                    waiting.Add(Waiting{handle.Index(), handle.Generation(), token, reason, handed});
+
+                    ++stats.retired;
+                    ++stats.retired_deferred;
+                    ++stats.commit_deferred;
+                    return RetireResult::RetiredPendingUses;
                 }
 
                 ++stats.retired;
@@ -356,13 +390,14 @@ namespace hgl::graph
         /**
          * CPU-only 环的无票据退役（rh2-retire-transaction）。
          *
-         * 「NoUses 无需 token」必须由环的构造方式**证明**：只有显式声明为
-         * CPU-only 的环才允许免票据；含 GPU 载荷的环调用本接口一律拒绝，
+         * 「NoUses 无需 token」必须由**真实使用闭包**证明：调用方声明为 CPU-only
+         * 只是上限，槽表绑定域的 policy 必须确实是 CpuOnly（见
+         * `DomainProvesNoGpuUses`）。含 GPU 载荷的环调用本接口一律拒绝，
          * 绝不用 CPU 结论冒充 GPU 完成证明。
          */
         RetireResult RetireCpuOnly(const Handle handle, const char *reason = nullptr)
         {
-            if (!cpu_only)
+            if (!cpu_only || !DomainProvesNoGpuUses())
             {
                 ++stats.retire_rejected;
                 ++stats.rejected_token;
@@ -485,7 +520,7 @@ namespace hgl::graph
          */
         bool DeliverWaiting(Waiting &entry)
         {
-            if (cpu_only)
+            if (cpu_only && DomainProvesNoGpuUses())
             {
                 // CPU-only 环没有 GPU 完成证明可等：借用归还即由授权表销毁。
                 Ledger::Instance().Destroy(entry.payload);

@@ -83,6 +83,7 @@ namespace hgl::graph
             uint64 rejected_reservation = 0;///< 预留票据无效/已消费/查无此票
             uint64 rejected_foreign_queue = 0;///< 票据由别的队列发出（拒绝且不作废）
             uint64 rejected_binding = 0;    ///< 票据绑定的资源与提交的资源不一致
+            uint64 rejected_commit_injected = 0; ///< 测试注入的提交违约（票据与容量均保留）
             uint64 unknown_kept      = 0;   ///< 因 Unknown 而保留的次数（累计）
         };
 
@@ -203,6 +204,10 @@ namespace hgl::graph
 
         /// 测试用：让 `Reserve` 失败（真实 OOM 无法稳定触发）。
         bool inject_reserve_failure = false;
+
+        /// 测试用：让 `CommitReservation` 在票据校验通过后违约返回 false。
+        /// 提交按设计不分配、不普通失败；本钩子只用于验证调用方的兜底路径。
+        bool inject_commit_failure = false;
 
     public:
 
@@ -335,6 +340,13 @@ namespace hgl::graph
                 return false;
             }
 
+            if (inject_commit_failure)
+            {
+                // 违约也必须是可归因的拒绝：票据与容量原样保留，调用方负责取消。
+                ++stats.rejected_commit_injected;
+                return false;
+            }
+
             Record record;
             record.payload = payload;
             record.owner   = owner;
@@ -365,6 +377,13 @@ namespace hgl::graph
         void SetReserveFailureForTesting(const bool enabled) noexcept
         {
             inject_reserve_failure = enabled;
+        }
+
+        /// 测试专用：让后续 `CommitReservation` 在校验通过后违约失败。
+        /// 与 `SetReserveFailureForTesting` 相互独立：预留成功不代表提交成功。
+        void SetCommitFailureForTesting(const bool enabled) noexcept
+        {
+            inject_commit_failure = enabled;
         }
 
     public:
