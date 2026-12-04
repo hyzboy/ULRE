@@ -22,7 +22,7 @@
 | --- | --- |
 | 仓库 | `E:\ULRE` |
 | 分支 | `feat/resource-handle-infrastructure` |
-| HEAD | `0d8912ca9a6df6b679d7bd602706abda7e701495` |
+| HEAD | `4f6b2a218b95cfeeb1ebcd21106ab7e142d017c9` |
 | 配置 | `build`、`build-bridge`（均 Windows_64_Debug） |
 | 真实设备 | AMD Radeon RX 6700 XT，Vulkan API 1.4 |
 | 运行方式 | 直接运行可执行文件并落盘全文输出，**不使用 ctest** |
@@ -257,18 +257,40 @@
 
 | 配置 | 目标 | exit | SKIP | watchdog 击杀 | 耗时(s) | 输出字节 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `build` | `TestSubmissionEvidenceGPU` | 0 | False | False | 0.5 | 56429 |
-| `build` | `TestDeferredRetirementGPU` | 0 | False | False | 0.3 | 64777 |
-| `build` | `TestHotUnloadStressGPU` | 0 | False | False | 0.6 | 49072 |
-| `build-bridge` | `TestSubmissionEvidenceGPU` | 0 | False | False | 0.3 | 56889 |
-| `build-bridge` | `TestDeferredRetirementGPU` | 0 | False | False | 0.3 | 65237 |
-| `build-bridge` | `TestHotUnloadStressGPU` | 0 | False | False | 0.7 | 49532 |
+| `build` | `TestSubmissionEvidenceGPU` | 0 | False | False | 0.4 | 56428 |
+| `build` | `TestDeferredRetirementGPU` | 0 | False | False | 0.3 | 64776 |
+| `build` | `TestHotUnloadStressGPU` | 0 | False | False | 0.6 | 49071 |
+| `build-bridge` | `TestSubmissionEvidenceGPU` | 0 | False | False | 0.3 | 56888 |
+| `build-bridge` | `TestDeferredRetirementGPU` | 0 | False | False | 0.3 | 65236 |
+| `build-bridge` | `TestHotUnloadStressGPU` | 0 | False | False | 0.6 | 49531 |
 
 6 次运行全部真实创建设备、非 SKIP、未被 watchdog 击杀、退出码 0。
 
-### 6.4 GPU 关闭期逐条归因
+### 6.4 GPU 证据的有界超时记录（门禁强制）
 
-对 6 份输出全文扫描：`DESTROY-WARNING` **0** 条，「仍有 N 个提交环未注销」**0** 条。
+`check-resource-task-evidence.ps1:222` 明确拒绝把 GPU 测试记为直接运行 exe：
+「直接运行时无法加 `--timeout`，须改用 ctest `--timeout` 记录」，
+理由是挂死与跳过在直接运行下无法区分；`:624` 另要求每条 GPU 测试记录实际 `device` 名。
+因此本步证据中的 6 条 GPU 记录采用 ctest 调用，并加 `-V` 保留测试全文输出，
+使「有界超时」与「全文落盘」两个要求同时成立；50 条 CPU 记录仍全部为直接运行 exe。
+
+| 配置 | 目标 | ctest 命令 | exit | device | SKIP | 超时击杀 | 耗时(s) | 输出字节 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `build` | `TestSubmissionEvidenceGPU` | `ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V` | 0 | AMD Radeon RX 6700 XT | False | False | 0.6 | 59824 |
+| `build` | `TestDeferredRetirementGPU` | `ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V` | 0 | AMD Radeon RX 6700 XT | False | False | 0.5 | 68353 |
+| `build` | `TestHotUnloadStressGPU` | `ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V` | 0 | AMD Radeon RX 6700 XT | False | False | 0.8 | 52359 |
+| `build-bridge` | `TestSubmissionEvidenceGPU` | `ctest --test-dir build-bridge -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V` | 0 | AMD Radeon RX 6700 XT | False | False | 0.4 | 60337 |
+| `build-bridge` | `TestDeferredRetirementGPU` | `ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V` | 0 | AMD Radeon RX 6700 XT | False | False | 0.4 | 68866 |
+| `build-bridge` | `TestHotUnloadStressGPU` | `ctest --test-dir build-bridge -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V` | 0 | AMD Radeon RX 6700 XT | False | False | 0.7 | 52872 |
+
+6 次 ctest 运行同样全部 exit=0、非 SKIP、未触发 `--timeout`，
+设备名逐次从输出中的 `PhysicalDevice[...]` 行提取，均为 AMD Radeon RX 6700 XT。
+直接运行与 ctest 两条路径的归因行、告警计数与退出码一致，互为交叉验证。
+
+### 6.5 GPU 关闭期逐条归因
+
+对 12 份 GPU 输出（6 份直接运行 + 6 份 ctest `-V`）全文扫描：
+`DESTROY-WARNING` **0** 条，「仍有 N 个提交环未注销」**0** 条。
 每个测试的残留记录均输出归因行，且保活环以事实性信息而非告警呈现：
 
 | 目标 | 残留归因行 |
@@ -317,5 +339,5 @@
 ## 9. 结论
 
 R2 的 72 条原始验收条件全部 `met`，3 个图内前置与 11 份 R2 证据在当前 HEAD 上结构门禁全 PASS，
-两个会话附加门禁均完成，双配置 62 次构建 + 50 次 CPU 运行 + 6 次 GPU 构建 + 6 次真实设备 GPU 运行全绿，
+两个会话附加门禁均完成，双配置 62 次构建 + 50 次 CPU 直接运行 + 6 次 GPU 构建 + 6 次真实设备 GPU 直接运行 + 6 次 ctest 有界超时 GPU 运行全绿，
 GPU 关闭期零生命周期告警且残留逐条归因。**`rh2-core-gate` 判定通过，允许进入 R3。**
