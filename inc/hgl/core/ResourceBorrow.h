@@ -13,14 +13,19 @@
  * 的中途被判定失效（新的 Resolve/Borrow 会失败），但你手上的这份数据仍然有效，
  * 直到你归还 —— 然后才交给所有者销毁。
  *
+ * 寿命（rh1-control-store）：借用持有**控制存储的强引用**，而不是槽表的裸指针。
+ * 所有者先析构时，控制块由这份引用保活，归还仍然安全；归还后再由最后一个引用
+ * 释放控制存储。旧实现保存 `Map*`，owner 先死即 UAF。
+ *
  * 三条硬约束：
  *   1. 移动语义、禁止拷贝：借用必须恰好归还一次。
- *   2. 析构自动归还；不使用 `Release()` 也能正确归还。
+ *   2. 析构自动归还；不使用 `Reset()` 也能正确归还。
  *   3. 不延长句柄的「可解析性」：`Get()` 返回的是借用那一刻解析到的载荷，
  *      不代表资源仍然 Alive。
  */
 
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/type/Smart.h>
 
 namespace hgl
 {
@@ -30,23 +35,39 @@ namespace hgl
     public:
 
         using Handle = ResourceHandle<Tag>;
+        using Store  = ResourceControlStore<Tag, Payload>;
         using Map    = GenerationalSlotMap<Tag, Payload>;
 
     private:
 
-        Map *    map     = nullptr;
-        Handle   handle;
-        Payload *payload = nullptr;
+        SharedPtr<Store> store;
+        Handle           handle;
+        Payload *        payload = nullptr;
 
     public:
 
         ResourceBorrow() = default;
 
-        /// 借用失败（句柄失效/域不匹配）时对象为「空」，不影响任何状态。
+        /// 从槽表借用：复制控制存储的强引用，不保留槽表地址。
         ResourceBorrow(Map &slot_map, const Handle borrowed_handle)
-            : map(&slot_map), handle(borrowed_handle)
+            : store(slot_map.ShareControlStore()), handle(borrowed_handle)
         {
-            payload = map->Borrow(handle);
+            if (store)
+                payload = store->Borrow(handle);
+
+            if (!payload)
+                Reset();   // 失败即为空租约，不持有强引用
+        }
+
+        /// 从共享控制存储借用（所有者已不存在的场景）。
+        ResourceBorrow(const SharedPtr<Store> &shared_store, const Handle borrowed_handle)
+            : store(shared_store), handle(borrowed_handle)
+        {
+            if (store)
+                payload = store->Borrow(handle);
+
+            if (!payload)
+                Reset();
         }
 
         ~ResourceBorrow()
@@ -58,9 +79,9 @@ namespace hgl
         ResourceBorrow &operator=(const ResourceBorrow &) = delete;
 
         ResourceBorrow(ResourceBorrow &&other) noexcept
-            : map(other.map), handle(other.handle), payload(other.payload)
+            : store(other.store), handle(other.handle), payload(other.payload)
         {
-            other.map     = nullptr;
+            other.store   = SharedPtr<Store>();
             other.payload = nullptr;
             other.handle  = Handle();
         }
@@ -72,11 +93,11 @@ namespace hgl
 
             Reset();
 
-            map     = other.map;
-            handle  = other.handle;
-            payload = other.payload;
+            store    = other.store;
+            handle   = other.handle;
+            payload  = other.payload;
 
-            other.map     = nullptr;
+            other.store   = SharedPtr<Store>();
             other.payload = nullptr;
             other.handle  = Handle();
 
@@ -95,15 +116,13 @@ namespace hgl
 
         const Handle &GetHandle() const noexcept { return handle; }
 
-        /// 提前归还（析构会自动做；重复调用安全）。
+        /// 提前归还（析构会自动做；重复调用安全）。不分配、不访问槽表。
         void Reset() noexcept
         {
-            if (map && payload)
-            {
-                map->ReturnBorrow(handle);
-            }
+            if (store && payload)
+                store->ReturnBorrow(handle);
 
-            map     = nullptr;
+            store   = SharedPtr<Store>();
             payload = nullptr;
             handle  = Handle();
         }

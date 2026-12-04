@@ -325,6 +325,49 @@ namespace
         GeoBorrow again(map, handle);
         Check(!again.IsValid(), "B9 失效后不得再取得新借用");
     }
+
+    // ── B10：owner 先销毁，借用归还仍必须安全（rh1-control-store）────────
+    void TestOwnerDestructionKeepsBorrowSafe()
+    {
+        static Payload payload;
+
+        AutoDelete<GeoMap> owner(new GeoMap());
+        InitMap(*owner);
+
+        const GeometryHandle handle = owner->Acquire(&payload);
+        Check(handle.IsValid(), "B10 前置：登记必须成功");
+
+        // 借用与控制存储共享所有权：先把强引用留下，模拟外部观察者。
+        SharedPtr<GeoMap::Store> store = owner->ShareControlStore();
+        Check(store.valid(), "B10 必须能取到共享控制存储");
+
+        GeoBorrow borrow(*owner, handle);
+        Check(borrow.IsValid() && borrow.Get() == &payload, "B10 前置：借用可用");
+
+        // 借用期内请求释放：推迟到归还，且句柄立即失效。
+        Check(nullptr == owner->Release(handle), "B10 借用期内释放必须被推迟");
+        Check(!owner->IsAlive(handle), "B10 释放后句柄必须立即失效");
+
+        // 所有者先销毁：旧实现这里会让借用保存的 Map* 悬空。
+        owner = nullptr;
+
+        Check(borrow.IsValid(), "B10 owner 销毁后借用载荷必须仍然有效");
+        Check(borrow.Get() == &payload, "B10 owner 销毁后不得换载荷");
+        Check(payload.tag == 0, "B10 owner 销毁后载荷内容必须仍可读");
+
+        // 身份已经无法通过原表解析，但借用归还必须成功且不触碰已死 owner。
+        borrow.Reset();
+
+        Check(store->GetStats().borrow_released == 1, "B10 归还必须被记录");
+        Check(store->GetStats().deferred_released == 1,
+              "B10 归还后控制存储必须走完推迟释放（说明它仍存活）");
+        Check(store->GetStats().borrowed_count == 0, "B10 归还后借用计数必须归零");
+
+        ValueArray<Payload *> pending;
+        store->TakePendingReleased(pending);
+        Check(1 == pending.GetCount() && pending[0] == &payload,
+              "B10 推迟释放的载荷必须可被观察者取走（不 UAF、不丢失）");
+    }
 }//namespace
 
 int main()
@@ -340,6 +383,7 @@ int main()
     TestInvalidateAllDefersForBorrows();
     TestDuplicateReturnRejected();
     TestBorrowDoesNotRevive();
+    TestOwnerDestructionKeepsBorrowSafe();
 
     if (g_failed != 0)
     {

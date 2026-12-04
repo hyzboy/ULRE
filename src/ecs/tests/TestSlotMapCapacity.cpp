@@ -236,6 +236,58 @@ namespace
         Check(map.GetStats().deferred_released == 1,
               "C4 归还后必须完成推迟释放");
     }
+
+    // ── C6：三个分配点故障注入都必须「状态不变、不丢载荷」──────────────
+    void TestAllocationFaultInjection()
+    {
+        GeoMap map; InitMap(map);
+        Payload payload;
+
+        // ① Acquire 的索引预留失败：不得创建半登记槽位，载荷仍归调用方。
+        map.SetFaultInjectionForTesting(true, false, false);
+        const GeometryHandle failed = map.Acquire(&payload);
+        Check(!failed.IsValid(), "C6 索引预留失败必须拒绝分配");
+        Check(map.Capacity() == 0, "C6 失败不得留下索引槽位");
+        Check(map.GetStats().live_count == 0, "C6 失败不得计入存活");
+        Check(map.GetStats().reject_count == 1, "C6 失败必须计入拒绝");
+        map.SetFaultInjectionForTesting(false, false, false);
+
+        // 分配点恢复后必须可以正常登记（证明失败没有污染状态）。
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "C6 注入解除后必须可正常分配");
+        Check(map.Resolve(handle) == &payload, "C6 载荷归属不得被失败路径改动");
+
+        // ② Release 的空闲表预留失败：资源必须仍 Alive、所有权不变。
+        map.SetFaultInjectionForTesting(false, true, false);
+
+        Payload *released = nullptr;
+        Check(map.ReleaseSlot(handle, released) == GeoMap::ReleaseResult::Failed,
+              "C6 空闲表预留失败必须返回 Failed");
+        Check(released == nullptr, "C6 失败不得交出载荷");
+        Check(map.IsAlive(handle), "C6 失败后句柄必须仍然有效（资源仍 Alive）");
+        Check(map.GetStats().live_count == 1, "C6 失败不得改变存活计数");
+        map.SetFaultInjectionForTesting(false, false, false);
+
+        // ③ 借用存在时推迟释放表预留失败：必须回滚为 Alive，借用仍然有效。
+        GeoBorrow borrow(map, handle);
+        Check(borrow.IsValid(), "C6 前置：借用必须成功");
+
+        map.SetFaultInjectionForTesting(false, false, true);
+        Check(map.ReleaseSlot(handle, released) == GeoMap::ReleaseResult::Failed,
+              "C6 推迟释放表预留失败必须返回 Failed");
+        Check(map.IsAlive(handle), "C6 推迟表失败必须回滚为 Alive");
+        Check(map.GetStats().blocked_release_count == 0,
+              "C6 失败不得计入推迟释放");
+        Check(borrow.Get() == &payload, "C6 失败不得让借用载荷失效");
+        map.SetFaultInjectionForTesting(false, false, false);
+
+        // ④ 恢复后正常释放必须成功，且载荷恰好交出一次。
+        borrow.Reset();
+        Check(map.ReleaseSlot(handle, released) == GeoMap::ReleaseResult::Released,
+              "C6 注入解除后释放必须成功");
+        Check(released == &payload, "C6 成功释放必须交出原载荷");
+        Check(!map.IsAlive(handle), "C6 成功释放后句柄必须失效");
+    }
 }//namespace
 
 int main()
@@ -248,6 +300,7 @@ int main()
     TestInvalidateAllAccounting();
     TestSealedSlotIsNotFree();
     TestInjectionCannotTouchLiveLease();
+    TestAllocationFaultInjection();
 
     if (g_failed != 0)
     {
