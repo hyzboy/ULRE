@@ -80,6 +80,13 @@ bool ActiveRowPool::Create(VulkanDevice *device,
     ids.Clear(true);
     pending_releases.clear();
 
+    // 触碰记账随行号空间一起建立，初值恒为「未知」。
+    last_touch_serials.Clear();
+    last_touch_serials.Resize(static_cast<int>(in_capacity));
+    if (void *touch_base = last_touch_serials.GetData())
+        memset(touch_base, 0, sizeof(uint64_t) * static_cast<size_t>(in_capacity));
+    touched_row_count = 0;
+
     // 预留行（从 0 起）：直接占住行号，永不进入 Idle —— 典型用途 = 行 0 恒为零行。
     reserved_rows = (reserve_rows < in_capacity) ? reserve_rows : in_capacity;
     for (uint32_t i = 0; i < reserved_rows; ++i)
@@ -101,6 +108,10 @@ void ActiveRowPool::Reset()
     ids.Clear(true);
     pending_releases.clear();
     reserved_rows = 0;
+
+    // 行号空间被抹掉 ⇒ 记账一并作废（新池的行号可能重合，但归属是全新的）。
+    last_touch_serials.Clear();
+    touched_row_count = 0;
 
     if (buffer)
     {
@@ -146,6 +157,7 @@ bool ActiveRowPool::ActivateAllRows()
         return false;
     }
 
+    // 上方契约要求行号空间为空（新建池），此时触碰记账恒为「未知」，无需逐行作废。
     ++layout_version;
     return true;
 }
@@ -196,6 +208,9 @@ ActiveRowPool::RowID ActiveRowPool::Acquire()
         return InvalidRowID;
     }
 
+    // 新占用者不得继承上一任的过期记账（过期小值 ⇒ 提前判静默 ⇒ UAF 方向）。
+    ClearRowTouch(static_cast<RowID>(id));
+
     ++layout_version;   // 行归属改变
     return static_cast<RowID>(id);
 }
@@ -229,6 +244,9 @@ bool ActiveRowPool::Release(const RowID id)
 
     if (ids.Release(&raw_id) != 1)
         return false;
+
+    // 立即归还（未 pin）= 该行不再有任何可依据的触碰史；pin 路径保留记账供退休点取用。
+    ClearRowTouch(id);
 
     ++layout_version;   // 行归还后可能被他人复用，行号→归属映射已变
     return true;
@@ -285,8 +303,12 @@ ActiveRowPool::RowID ActiveRowPool::AcquireRun(const uint32_t count)
             ids.Release(idle.GetData() + after, idle_count - after);
         if (first >= 0)
         {
+            const RowID run = static_cast<RowID>(idle[first]);
+            for (uint32_t i = 0; i < count; ++i)
+                ClearRowTouch(run + i);   // 复用行同样作废旧记账
+
             ++layout_version;
-            return static_cast<RowID>(idle[first]);
+            return run;
         }
     }
 
@@ -307,6 +329,9 @@ ActiveRowPool::RowID ActiveRowPool::AcquireRun(const uint32_t count)
                   ssbo_id, static_cast<uint32_t>(first), count);
         return InvalidRowID;
     }
+
+    for (uint32_t i = 0; i < count; ++i)
+        ClearRowTouch(first + i);
 
     ++layout_version;   // 整段新行号进入占用
     return first;
@@ -357,7 +382,11 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count)
             break;
 
         const int raw_id = static_cast<int>(id);
-        released += static_cast<uint32_t>(ids.Release(&raw_id));
+        if (ids.Release(&raw_id) == 1)
+        {
+            ++released;
+            ClearRowTouch(id);   // 与 Release 单行路径同规格
+        }
     }
 
     if (released == count)
@@ -449,6 +478,104 @@ bool ActiveRowPool::CommitRow(const RowID id)
     return true;
 }
 
+// ---- 行触碰记账（R5-b）----
+
+void ActiveRowPool::ClearRowTouch(const RowID id)
+{
+    if (id == InvalidRowID
+     || id > static_cast<RowID>(INT_MAX)
+     || static_cast<int>(id) >= last_touch_serials.GetCount())
+    {
+        return;
+    }
+
+    uint64_t &slot = last_touch_serials[static_cast<int>(id)];
+    if (slot != UnknownTouchSerial)
+    {
+        slot = UnknownTouchSerial;
+        if (touched_row_count > 0u)
+            --touched_row_count;
+    }
+}
+
+bool ActiveRowPool::NoteRowTouch(const RowID id, const uint64_t serial)
+{
+    if (serial == UnknownTouchSerial)
+    {
+        // 调用方拿不到有效提交序号（例如本帧之前从未提交）：不得写成「第 0 帧已静默」。
+        ++touch_reject_count;
+        if (touch_reject_count == 1ull)
+        {
+            GLogError("[ActiveRowPool] NoteRowTouch rejected unknown serial: ssbo_id=%u id=%u",
+                      ssbo_id, id);
+        }
+        return false;
+    }
+
+    if (id == InvalidRowID
+     || id > static_cast<RowID>(INT_MAX)
+     || static_cast<int>(id) >= last_touch_serials.GetCount())
+    {
+        ++touch_reject_count;
+        if (touch_reject_count == 1ull)
+        {
+            GLogError("[ActiveRowPool] NoteRowTouch rejected out-of-range row: ssbo_id=%u id=%u count=%d",
+                      ssbo_id, id, last_touch_serials.GetCount());
+        }
+        return false;
+    }
+
+    uint64_t &slot = last_touch_serials[static_cast<int>(id)];
+
+    if (slot == UnknownTouchSerial)
+    {
+        slot = serial;
+        ++touched_row_count;
+    }
+    else if (serial > slot)
+    {
+        slot = serial;   // 只前进不回退：回退等于「提前判定 GPU 已静默」
+    }
+
+    ++touch_stamp_count;
+    return true;
+}
+
+uint32_t ActiveRowPool::StampRangeTouch(const RowID first, const uint32_t count, const uint64_t serial)
+{
+    if (count == 0u)
+        return 0u;
+
+    // 整段预检：未建池（capacity=0）/ 越界 / 越过可索引上界 / 未知序号
+    // ⇒ 一次性拒绝，绝不半段生效（可索引上界 = INT_MAX，与 NoteRowTouch 一致；
+    //   否则尾部区间会「部分记账」并把静默区间当成已证明完成）。
+    const uint64_t end = static_cast<uint64_t>(static_cast<uint32_t>(first)) + static_cast<uint64_t>(count);
+    if (serial == UnknownTouchSerial
+     || first == InvalidRowID
+     || first > static_cast<RowID>(INT_MAX)
+     || end > static_cast<uint64_t>(row_capacity)
+     || end > static_cast<uint64_t>(INT_MAX) + 1ull)
+    {
+        ++touch_reject_count;
+        if (touch_reject_count == 1ull)
+        {
+            GLogError("[ActiveRowPool] StampRangeTouch rejected: ssbo_id=%u first=%u count=%u capacity=%u serial=%llu",
+                      ssbo_id, static_cast<uint32_t>(first), count, row_capacity,
+                      static_cast<unsigned long long>(serial));
+        }
+        return 0u;
+    }
+
+    uint32_t stamped = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (NoteRowTouch(first + i, serial))
+            ++stamped;
+    }
+
+    return stamped;
+}
+
 bool ActiveRowPool::ReleaseDeferred(const RowID id, const uint64_t ready_epoch, const void *owner)
 {
     if (!IsActive(id))
@@ -493,6 +620,7 @@ uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
         if (ids.Release(&raw_id) == 1)
         {
             ++collected;
+            ClearRowTouch(pending.row_id);   // 回收生效 = 记账到此为止
             if (out_recycled)
                 out_recycled->push_back(pending.row_id);
         }

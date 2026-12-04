@@ -2,6 +2,7 @@
 
 #include <hgl/CoreType.h>
 #include <hgl/type/String.h>
+#include <hgl/type/ValueArray.h>
 #include <hgl/type/ActiveIDManager.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
 
@@ -84,6 +85,35 @@ protected:
      */
     uint64_t      content_version = 0;
 
+    /**
+     * @brief 行「最后触碰提交序号」记账（R5-b）。长度 = row_capacity，下标 = RowID。
+     *
+     * `UnknownTouchSerial`（0）= **没有证据**；非 0 = 「该行最近一次被写/被引用时，
+     * 主图形队列的『已成功提交』序号至少是这个值」。
+     *
+     * 为什么要它：`ReleaseDeferred` 需要 `ready_epoch`，而 `CollectRecyclable` 需要
+     * `completed_epoch`（= R5-a 的 `GetProvenCompletedSerial`）。二者同域后可比较，
+     * 于是「GPU 是否还可能引用此行」第一次变成了**可证明**的问题，而不是只能
+     * 一律 `UINT64_MAX` 永久 pin（= geometry 退休至今无法解除的现状）。
+     *
+     * 安全方向（唯一允许的方向）：
+     *   · 记账只**取 max**，绝不把序号往回改 —— 往回改 = 提前判定静默 = UAF 方向；
+     *   · 行号**归属变更时必须归零**（Acquire/AcquireRun/回收生效）—— 新占用者
+     *     绝不能继承上一任留下的过期值（过期小值同样会提前回收）；
+     *   · 消费端读到 0 必须**退回 `UINT64_MAX`**（维持 pin），即"宁可不回收"。
+     *
+     * 时钟口径与 `ReleaseDeferred` 契约（R3-G）一致：serial 来自
+     * `WorldRenderEnvironment::GetGraphicsSubmitSerial()`，**禁止**帧计数。
+     *
+     * 与 `layout_version`/`content_version` 无关：记账既不改变归属也不改字节，
+     * 因此标脏/记账都不自增这两个代数。
+     */
+    ValueArray<uint64_t> last_touch_serials;
+
+    uint64_t      touch_stamp_count = 0;    ///< 成功记账的**行数**累计（R5-d 成本护栏口径）
+    uint64_t      touch_reject_count = 0;   ///< 记账被拒次数；契约：正常恒为 0
+    uint32_t      touched_row_count = 0;    ///< 当前持有记账的行数（受归属变更失效影响）
+
     struct PendingRelease
     {
         RowID    row_id = InvalidRowID;
@@ -92,6 +122,9 @@ protected:
     };
 
     std::vector<PendingRelease> pending_releases;   ///< 延迟回收队列（retire 语义）
+
+    /// 抹掉一行的触碰记账（行归属变更 / 回收生效时）。只在行号合法且数组已建立时生效。
+    void ClearRowTouch(RowID id);
 
 public:
 
@@ -225,6 +258,57 @@ public:
     {
         return static_cast<uint32_t>(pending_releases.size());
     }
+
+    // ---- 行触碰记账（R5-b）----
+
+    /**
+     * @brief 「未记账」哨兵，同时是数组的初始值。
+     *
+     * 合法提交序号从 1 起（`ReserveSubmission` 赋 `submit_count + 1`），故 0 恒可作未知值。
+     * 消费端拿到它时**必须**退回 `UINT64_MAX`（pin），不得当成「第 0 帧就已静默」。
+     */
+    static constexpr uint64_t UnknownTouchSerial = 0ull;
+
+    /**
+     * @brief 记一行「在本提交序号仍可能被 GPU 引用」。
+     *
+     * 取 max 语义：已记录更大的值时不回退（返回 true 表示「状态已满足」，非「本次写入」）。
+     * `serial == UnknownTouchSerial`、越界、未建数组 ⇒ 拒绝并计入 `GetTouchRejectCount()`，
+     * 返回 false。不校验行是否 Active：行可能已转入延迟回收队列，其记账仍需保留。
+     *
+     * 无内部锁（与 `RowCPU`/`CommitRow` 等写入口同规格）：必须在写该行的同一线程调用。
+     */
+    bool NoteRowTouch(RowID id, uint64_t serial);
+
+    /**
+     * @brief 区间版（候选集一次下发多行，避免逐行调用）。返回**实际记账行数**。
+     *
+     * 越界部分按行计入拒绝数；`serial` 未知（0）时整段一次性拒绝，不逐行计数。
+     */
+    uint32_t StampRangeTouch(RowID first, uint32_t count, uint64_t serial);
+
+    /// 该行最后触碰序号；未记账 / 越界 / 未建数组 ⇒ `UnknownTouchSerial`。
+    uint64_t GetRowTouchSerial(RowID id) const
+    {
+        if (id == InvalidRowID
+         || id > static_cast<RowID>(INT_MAX)
+         || static_cast<int>(id) >= last_touch_serials.GetCount())
+            return UnknownTouchSerial;
+
+        return last_touch_serials[static_cast<int>(id)];
+    }
+
+    /// 该行是否已有可用记账（false ⇒ 消费端退回 pin）。
+    bool HasRowTouch(RowID id) const { return GetRowTouchSerial(id) != UnknownTouchSerial; }
+
+    /// 成功记账的行数累计（成本护栏：R5-d 用它把每帧记账量约束在 O(候选行)）。
+    uint64_t GetTouchStampCount() const { return touch_stamp_count; }
+
+    /// 记账被拒次数。契约：正常运行恒为 0（非 0 = 调用方给出了未知序号或越界行号）。
+    uint64_t GetTouchRejectCount() const { return touch_reject_count; }
+
+    /// 当前仍持有记账的行数（归属变更后下降）。诊断用。
+    uint32_t GetTouchedRowCount() const { return touched_row_count; }
 
     // ---- 行数据 ----
 

@@ -10,9 +10,12 @@
  *   证明「文件行区可以直通 GPU」这一前提成立，并钉住行宽口径；
  * · B 层（无设备时真实可执行）：租约的无效状态全程 fail-closed、Release 幂等、
  *   移动后源不再归还；退休闸门关闭时，pin 不得给未成立的行开后门（R4-pre-b）；
+ *   行触碰记账在未建池时一律拒绝写入、只回答「未知」（R5-b）；
  * · C 层（源码契约）：真机才能观察的分配策略（Idle 连续性校验 / 全有或全无新建 /
  *   容量预检 / 单次 MarkDirty / 行距 fail-fast）与退休 pin 的落点（归还转 pin、
- *   注册表挂闸、Close 关闸与静默后收泵）用源码契约钉住，防止日后被改回去。
+ *   注册表挂闸、Close 关闸与静默后收泵）用源码契约钉住，防止日后被改回去；
+ *   行号易复用，R5-b 记账的失效点（建池/拆池/Acquire/AcquireRun/Release/
+ *   ReleaseRun/回收）与「只前进不回退、pin 路径保留记账、记账不动代数」同样走契约。
  */
 
 #include <hgl/graph/core/AssetAdmissionGate.h>
@@ -315,6 +318,62 @@ namespace
         return strstr(src.c_str(), needle) != nullptr;
     }
 
+    /** 某函数体内**不得**出现 needle（R5-b：退休点保留记账、记账不动代数）。 */
+    bool SegmentExcludes(const AnsiString &src, const char *begin_needle,
+                         const char *end_needle, const char *needle)
+    {
+        return !SegmentContains(src, begin_needle, end_needle, needle);
+    }
+
+    /**
+     * B 层补充：行触碰记账（R5-b）的**无设备**可执行部分。
+     *
+     * 真机才能观察的东西（Acquire 是否真的作废旧值）由 C 层源码契约钉住；这里钉的是
+     * 不依赖 VkBuffer 的那半条不变量：**未建池时记账一律 fail-closed** —— 既不接受
+     * 任何 stamp，也永远回答「未知」，从而让消费端退回 `UINT64_MAX`（pin）而不是
+     * 误以为「第 0 帧就已静默」。这是 R5-b 唯一可能致命的方向（假证明 = UAF）。
+     */
+    bool TestRowTouchFailClosed()
+    {
+        ActiveRowPool pool;
+
+        // 未建池：任何行都必须报「无记账」，消费端因此走 pin。
+        if (pool.HasRowTouch(0u) || pool.GetRowTouchSerial(0u) != ActiveRowPool::UnknownTouchSerial)
+            return false;
+        if (pool.GetRowTouchSerial(ActiveRowPool::InvalidRowID) != ActiveRowPool::UnknownTouchSerial)
+            return false;
+
+        // 未知序号（0）永不接受 —— 写进去就等于谎称「第 0 帧已静默」。
+        if (pool.NoteRowTouch(3u, ActiveRowPool::UnknownTouchSerial))
+            return false;
+
+        // 越界/未建池：单行与区间两条入口都拒绝，且不留下任何记账。
+        if (pool.NoteRowTouch(0u, 12ull))
+            return false;
+        if (pool.StampRangeTouch(0u, 4u, 12ull) != 0u)
+            return false;
+        if (pool.StampRangeTouch(0u, 1u, ActiveRowPool::UnknownTouchSerial) != 0u)
+            return false;
+        if (pool.StampRangeTouch(0u, 0u, 12ull) != 0u)
+            return false;
+        // 32 位回退型区间（first+count 绕回）必须整段拒绝，不得被当成小额区间放行。
+        if (pool.StampRangeTouch(static_cast<ActiveRowPool::RowID>(0xFFFFFFF0u), 0x20u, 12ull) != 0u)
+            return false;
+        if (pool.StampRangeTouch(static_cast<ActiveRowPool::RowID>(0x7FFFFFFF), 4u, 12ull) != 0u)
+            return false;
+
+        if (pool.GetTouchStampCount() != 0ull || pool.GetTouchedRowCount() != 0u)
+            return false;
+        if (pool.GetTouchRejectCount() < 1ull)
+            return false;
+
+        // 拒绝次数只作诊断，不得被用来放行回收：判据仍只有「有没有记账」。
+        if (pool.HasRowTouch(0u))
+            return false;
+
+        return true;
+    }
+
     /** src 中 first 必须出现在 second 之前（钉住「先开闸再收泵」这类顺序契约）。 */
     bool OrderedBefore(const AnsiString &src, const char *first, const char *second)
     {
@@ -432,6 +491,57 @@ namespace
             "global_ssbo_registry->SetGPURetireOpen(true);",
             "global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX)");
 
+        // ── 行触碰记账（R5-b）：行归属变化处必须作废旧值，退休点必须保留记账 ──
+        AnsiString pool_hdr;
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/ActiveRowPool.h"), pool_hdr))
+        {
+            GLogError(u8"TestGlobalSSBORowRange: 无法读取 ActiveRowPool.h（需在仓库根目录运行）");
+            return false;
+        }
+
+        const bool touch_sized_at_create = SegmentContains(pool_src,
+            "ActiveRowPool::Create", "void ActiveRowPool::Reset()", "last_touch_serials.Resize(");
+        const bool touch_cleared_at_reset = SegmentContains(pool_src,
+            "void ActiveRowPool::Reset()", "ActiveRowPool::ActivateAllRows",
+            "last_touch_serials.Clear()");
+        const bool touch_cleared_on_acquire = SegmentContains(pool_src,
+            "ActiveRowPool::Acquire()", "bool ActiveRowPool::Release(const RowID id)",
+            "ClearRowTouch(static_cast<RowID>(id))");
+        const bool touch_cleared_on_idle_run = SegmentContains(pool_src,
+            "ActiveRowPool::AcquireRun", "bool ActiveRowPool::ReleaseRun",
+            "ClearRowTouch(run + i)");
+        const bool touch_cleared_on_watermark_run = SegmentContains(pool_src,
+            "ActiveRowPool::AcquireRun", "bool ActiveRowPool::ReleaseRun",
+            "ClearRowTouch(first + i)");
+        const bool touch_cleared_on_release = SegmentContains(pool_src,
+            "bool ActiveRowPool::Release(const RowID id)", "ActiveRowPool::AcquireRun",
+            "ClearRowTouch(id)");
+        const bool touch_cleared_on_release_run = SegmentContains(pool_src,
+            "bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count)",
+            "ActiveRowPool::CommitRun", "ClearRowTouch(id)");
+        const bool touch_cleared_on_collect = SegmentContains(pool_src,
+            "uint32_t ActiveRowPool::CollectRecyclable", "ActiveRowPool::GetGPUBuffer",
+            "ClearRowTouch(pending.row_id)");
+        // 只前进不回退：回退 = 提前判定 GPU 静默 = UAF 方向。
+        const bool touch_monotonic_only = ContainsToken(pool_src, "else if (serial > slot)");
+        const bool touch_unknown_serial_refused = ContainsToken(pool_src,
+            "if (serial == UnknownTouchSerial)");
+        // 区间上界必须同时受容量与可索引上界约束，否则尾部区间会「半段记账」。
+        const bool touch_range_all_or_nothing = SegmentContains(pool_src,
+            "uint32_t ActiveRowPool::StampRangeTouch", "bool ActiveRowPool::ReleaseDeferred",
+            "end > static_cast<uint64_t>(INT_MAX) + 1ull)");
+        // pin 路径（ReleaseDeferred）不得清记账，否则 R5-c 到退休点已取不到值。
+        const bool deferred_keeps_record = SegmentExcludes(pool_src,
+            "bool ActiveRowPool::ReleaseDeferred", "uint32_t ActiveRowPool::CollectRecyclable",
+            "ClearRowTouch");
+        // 记账是旁路账，不得改动布局/内容代数（否则会把未上传的行判成已上传）。
+        const bool stamping_keeps_versions = SegmentExcludes(pool_src,
+            "void ActiveRowPool::ClearRowTouch", "bool ActiveRowPool::ReleaseDeferred",
+            "_version");
+        const bool hdr_declares_unknown = ContainsToken(pool_hdr,
+            "static constexpr uint64_t UnknownTouchSerial = 0ull");
+        const bool hdr_pins_clock = ContainsToken(pool_hdr, "GetGraphicsSubmitSerial");
+
         const struct
         {
             bool        ok;
@@ -455,6 +565,21 @@ namespace
             { pump_uses_gate_owner, "回收泵必须用闸门 owner 域，避免收走别处的延迟行" },
             { ctx_closes_pool_admissions, "Close 的 StopAdmissions 段必须对行池关闸" },
             { ctx_opens_before_pump, "Close 必须在开闸之后收一次 pin 行（顺序颠倒则永远收不到）" },
+            { touch_sized_at_create, "行触碰记账必须随建池一起分配并清零" },
+            { touch_cleared_at_reset, "拆池必须整表作废记账，否则新池继承旧静默证据" },
+            { touch_cleared_on_acquire, "单行占用必须作废旧行主的触碰史" },
+            { touch_cleared_on_idle_run, "复用 Idle 段必须逐行作废旧记账" },
+            { touch_cleared_on_watermark_run, "水位新建段同样必须作废旧记账" },
+            { touch_cleared_on_release, "立即归还（未 pin）必须清掉该行记账" },
+            { touch_cleared_on_release_run, "整段立即归还必须逐行清掉记账" },
+            { touch_cleared_on_collect, "回收生效时必须清掉记账（证据已消费完）" },
+            { touch_monotonic_only, "触碰序号只允许前进，回退等于提前判定 GPU 静默" },
+            { touch_unknown_serial_refused, "未知序号（0）必须拒绝写入记账" },
+            { touch_range_all_or_nothing, "区间记账必须先验容量与可索引上界，不得半段生效" },
+            { deferred_keeps_record, "pin 路径必须保留记账，退休点才取得到凭证" },
+            { stamping_keeps_versions, "记账不得改动 layout/content 代数" },
+            { hdr_declares_unknown, "头文件必须把「无记账」钉成 0，消费端据此退回 pin" },
+            { hdr_pins_clock, "头文件必须钉住记账口径 = 图形提交序号（禁止帧计数）" },
         };
 
         constexpr uint32 kCount = sizeof(kChecks) / sizeof(kChecks[0]);
@@ -482,6 +607,7 @@ int main()
     Check(TestBinaryViewRejectsBadRowBytes(), "坏行距/截断行区必须拒绝");
     Check(TestInvalidLeaseIsFailClosed(), "无效租约 fail-closed 且 Release 幂等");
     Check(TestRetirePinFailClosed(), "退休 pin：无池时 fail-closed，不开回收后门");
+    Check(TestRowTouchFailClosed(), "行触碰记账：无池/未知序号一律拒绝，只答「未知」");
     Check(TestSourceContracts(), "分配策略源码契约");
 
     if (g_failed > 0)
