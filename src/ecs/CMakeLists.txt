@@ -627,6 +627,9 @@ add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
 # 图元资产句柄化（P2-2）：内联资产语义不变 + 无注册表时必须 fail-closed。
 add_ecs_test(TestPrimitiveHandleLifecycle tests/TestPrimitiveHandleLifecycle.cpp)
 
+# Buffer 句柄化（rhp-buffer-owner）：IBO 唯一所有权 + 失败不留半登记 + 借用阻塞准入关闭。
+add_ecs_test(TestBufferHandleLifecycle tests/TestBufferHandleLifecycle.cpp)
+
 # 模型模板行号句柄化（P2-3）：ABA 防护 + 旧语义行号路径不变。
 add_ecs_test(TestModelTemplateHandleLifecycle tests/TestModelTemplateHandleLifecycle.cpp)
 
@@ -1697,6 +1700,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestPrimitiveHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;primitive" TIMEOUT 60)
+
+    # Buffer 句柄化（rhp-buffer-owner）
+    add_test(
+        NAME TestBufferHandleLifecycle
+        COMMAND TestBufferHandleLifecycle)
+    set_tests_properties(
+        TestBufferHandleLifecycle
+        PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 60)
 
     # 模型模板行号句柄化（P2-3）
     add_test(

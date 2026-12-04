@@ -22,6 +22,26 @@ struct DeviceBufferData
 };//struct DeviceBufferData
 
 /**
+ * BufferKind — 载荷的 Buffer 子类判别位。
+ *
+ * 为什么需要：Buffer 句柄表（`GenerationalSlotMap<BufferTag, BufferOwner>`）的载荷
+ * 取**基类**，这样 VAB / IBO / DeviceBuffer / 间接缓冲可以共用同一张表与同一个域。
+ * 但 `ResourceHandle` 的位布局里没有子类字段，句柄本身无法区分「这是 IBO 还是 VAB」。
+ * 于是把判别位放在载荷上：按 IBO 解析时必须核对 `GetBufferKind()==Index`，
+ * 否则 `static_cast<IndexBuffer *>` 就是把 VAB 当 IBO 用的类型混淆。
+ *
+ * `Unknown` 是**未迁移**的诚实标记：尚未接入句柄表的子类保持它，接入时才置位。
+ */
+enum class BufferKind : uint8
+{
+    Unknown      = 0,
+    Device       = 1,   ///< DeviceBuffer（UBO/SSBO/INBO）
+    VertexAttrib = 2,   ///< VertexAttribBuffer
+    Index        = 3,   ///< IndexBuffer
+    Indirect     = 4,   ///< IndirectCommandBuffer
+};//enum class BufferKind
+
+/**
  * BufferOwner — thin base class for all GPU buffer types.
  *
  * Owns: VkBuffer + DeviceMemory + IGPUBuffer (upload path).
@@ -43,6 +63,9 @@ protected:
 
     // ECS routing hint — set by factory via SetUpdateClass.
     BufferUpdateClass update_class = BufferUpdateClass::Default;
+
+    // 子类判别位：由子类构造函数置位，句柄表按它拒绝错类型解析。
+    BufferKind buffer_kind = BufferKind::Unknown;
 
     BufferOwner() = default;
 
@@ -67,6 +90,8 @@ public:
 
     void              SetUpdateClass(BufferUpdateClass c) { update_class = c; }
     BufferUpdateClass GetUpdateClass()               const { return update_class; }
+
+    BufferKind        GetBufferKind()                const { return buffer_kind; }
 
 };//class BufferOwner
 

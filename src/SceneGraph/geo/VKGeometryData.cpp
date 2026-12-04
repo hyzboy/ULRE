@@ -148,7 +148,8 @@ VAB *GeometryData::InitVAB(const int vab_index,const void *data,const AnsiString
 
 IndexBuffer *GeometryData::InitIBO(const int ic,IndexType it,const AnsiString &name)
 {
-    if(ibo)delete ibo;
+    if(ibo)
+        DestroyIBO();
 
     ibo=CreateIBO(ic,it,name);
 
@@ -198,8 +199,7 @@ namespace
                     delete vab;
             }
 
-            if(ibo)
-                delete ibo;
+            DestroyIBO();
         }
 
         IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &name) override
@@ -207,6 +207,14 @@ namespace
             if(!device)return(nullptr);
 
             return device->CreateIBO(ObjectNameBuilder(name),it,ic,nullptr,policy);
+        }
+
+        /// device 直连路径：本对象自持所有权（尚未迁入句柄表，由 R4 承接）。
+        void DestroyIBO() override
+        {
+            if(ibo)
+                delete ibo;
+            ibo=nullptr;
         }
 
         VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
@@ -225,6 +233,9 @@ namespace
         BufferManager *buffer_manager;
         BufferAllocPolicy policy;
 
+        BufferHandle ibo_handle;    ///<IBO 的拥有句柄（所有权在 BufferManager 的句柄表里）
+        BufferBorrow ibo_borrow;    ///<带租约借用，保证基类的观察指针不悬空
+
     public:
 
         int32_t  GetVertexOffset ()const override{return 0;}
@@ -242,14 +253,10 @@ namespace
 
         ~GeometryDataPrivateBufferBM() override
         {
-            // R4-d：这里的 VAB/IBO 归还**没有**证据校验 —— `BufferManager` 既没有注册表那样的
-            // 实例代（`GetInstanceGeneration()`），也没有行池的闸门 pin 语义，`Release()` 就是
-            // 交回 `rm_buffers`。生命周期目前靠关闭顺序保证安全：GraphicsContext 在
-            // RetireResources 段（设备级静默已证明）之后才 `geometry_asset_registry_.Clear()`，
-            // 而 `BufferManager` 作为 module_manager 持有的模块活到更晚。
-            // 若要按 §5.4 把它也纳入「生成校验 + 证据驱动」的路径，需要先给 BufferManager 补
-            // 代/pin 语义，属于 R4-e（G2 逐行依赖集）的范围，此处不引入半成品基建。
-            // 这里只做两件确定无害的事：置空指针（析构半途失败时不会被二次 release）+ 保留空判。
+            // VAB 仍走旧的 `rm_buffers` 路径（R4 `rh4-buffer-refs` 范围）。它没有实例代与
+            // 行池闸门语义，安全性靠关闭顺序：GraphicsContext 在 RetireResources 段（设备级
+            // 静默已证明）之后才 `geometry_asset_registry_.Clear()`，而 `BufferManager` 作为
+            // module_manager 持有的模块活到更晚。这里只做置空 + 空判，避免半途失败二次 release。
             for(VAB *&vab:vab_list)
             {
                 if(vab && buffer_manager)
@@ -257,16 +264,34 @@ namespace
                 vab = nullptr;
             }
 
-            if(ibo && buffer_manager)
-                buffer_manager->Release(ibo);
-            ibo = nullptr;
+            DestroyIBO();
         }
 
         IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &name) override
         {
             if(!buffer_manager)return(nullptr);
 
-            return buffer_manager->CreateIBO(ObjectNameBuilder(name),it,ic,nullptr,policy);
+            ibo_handle=buffer_manager->CreateIBO(ObjectNameBuilder(name),it,ic,nullptr,policy);
+
+            if(!ibo_handle.IsValid())
+                return(nullptr);
+
+            ibo_borrow=buffer_manager->BorrowIBO(ibo_handle);
+
+            return static_cast<IndexBuffer *>(ibo_borrow.Get());
+        }
+
+        /// 先归还借用再请求释放：次序颠倒会让 ReleaseSlot 只置失效并推迟销毁，
+        /// 而基类的观察指针会在借用仍有效时被当成已销毁 —— 这正是要消除的缺陷。
+        void DestroyIBO() override
+        {
+            ibo_borrow.Reset();
+
+            if(buffer_manager && ibo_handle.IsValid())
+                buffer_manager->ReleaseIBO(ibo_handle);
+
+            ibo_handle=BufferHandle();
+            ibo=nullptr;
         }
 
         VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
@@ -326,6 +351,13 @@ namespace
             }
 
             return vdm->GetIBO();
+        }
+
+        /// VDM 的 IBO 由多个几何共享，本对象只持有块分配节点，**不拥有**缓冲。
+        /// 因此这里只断开观察指针，真正的归还发生在析构的 `ReleaseIB(ib_node)`。
+        void DestroyIBO() override
+        {
+            ibo=nullptr;
         }
 
         VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override

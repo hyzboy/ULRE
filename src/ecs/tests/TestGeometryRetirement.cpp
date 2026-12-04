@@ -1664,9 +1664,21 @@ namespace
                             "geometry_asset_registry_.Clear();"),
               "开退休闸（静默已证明）也必须早于几何体销毁，否则关闭期归还判据不成立");
 
-        // ── GeometryData 侧的最小守卫（BufferManager 无代/pin 语义，见注释与 R4-e） ──
-        Check(ContainsToken(data_src,"vab = nullptr;") && ContainsToken(data_src,"ibo = nullptr;"),
-              "~GeometryDataPrivateBufferBM() 归还后置空指针（不留二次释放的入口）");
+        // ── GeometryData 侧的最小守卫（rhp-buffer-owner 后：IBO 归句柄表，VAB 仍属 R4-e） ──
+        // IBO 的所有者已不是 GeometryData：析构必须经 DestroyIBO() 走「先归还借用、
+        // 再请求释放、最后置空观察指针」，不得再就地 delete（那会越过所有者二次销毁）。
+        Check(ContainsToken(data_src,"vab = nullptr;"),
+              "~GeometryDataPrivateBufferBM() 归还 VAB 后置空指针（不留二次释放的入口）");
+        Check(SegmentContains(data_src,"class GeometryDataPrivateBufferBM","};//class GeometryDataPrivateBufferBM",
+                              "ibo=nullptr;"),
+              "BM 路径释放 IBO 后必须置空观察指针（不留二次释放的入口）");
+        Check(!SegmentContains(data_src,"class GeometryDataPrivateBufferBM","};//class GeometryDataPrivateBufferBM",
+                               "delete ibo"),
+              "BM 路径不得就地 delete IBO：所有权在 BufferManager 的句柄表里");
+        Check(OrderedBefore(data_src,"ibo_borrow.Reset();","buffer_manager->ReleaseIBO(ibo_handle);"),
+              "必须先归还借用再请求释放，否则只能拿到 DeferredUses（观察指针会被当成已销毁）");
+        Check(ContainsToken(data_src,"void DestroyIBO() override"),
+              "释放入口必须是可被各所有权路径覆写的 DestroyIBO()，而不是基类里的无条件 delete");
     }
 
     // 修1.2 源码契约：闸门与 pin 位必须是指定初始化的原子量，且不得退回普通字段。

@@ -53,7 +53,13 @@ protected:
     VAB **          vab;            ///<顶点缓冲区列表
 
     VkDeviceSize    ibo_cur_size;   ///<索引缓冲区当前使用大小
-    IndexBuffer *   ibo;            ///<索引缓冲区
+
+    /// IBO 的**非拥有观察指针**。所有权按路径分流：
+    /// - allocator 路径：`ibo_handle` + `ibo_borrow`（所有权在分配器的句柄表里）；
+    /// - device 直连路径：本对象自持裸指针（尚未迁入句柄表，由 R4 承接）。
+    IndexBuffer *   ibo;
+    BufferHandle    ibo_handle;     ///<allocator 路径的拥有句柄（device 路径为无效）
+    BufferBorrow    ibo_borrow;     ///<allocator 路径的带租约借用，保证观察指针不悬空
 
 protected:
 

@@ -54,8 +54,14 @@ namespace hgl::graph
                 if (vab[i])
                     allocator->ReleaseAllocatedBuffer(vab[i]);
             }
-            if (ibo)
-                allocator->ReleaseAllocatedBuffer(ibo);
+            // 先归还借用再请求释放：否则 ReleaseSlot 只会把身份置失效并推迟销毁。
+            ibo_borrow.Reset();
+            ibo = nullptr;
+            if (ibo_handle.IsValid())
+            {
+                allocator->ReleaseAllocatorIBO(ibo_handle);
+                ibo_handle = BufferHandle();
+            }
 
             if (vab)
             {
@@ -143,12 +149,21 @@ namespace hgl::graph
         if(ibo_size>0)
         {
             if (allocator)
-                ibo=allocator->CreateAllocatorIBO(index_type,ibo_size,nullptr);
+            {
+                ibo_handle=allocator->CreateAllocatorIBO(index_type,ibo_size,nullptr);
+                ibo_borrow=allocator->BorrowAllocatorIBO(ibo_handle);
+                ibo=static_cast<IndexBuffer *>(ibo_borrow.Get());
+            }
             else
+            {
                 ibo=device->CreateIBO(index_type,ibo_size);
+            }
             if(!ibo)
             {
                 LogError(OS_TEXT("CreateIBO failed: size=") + OSString::numberOf(ibo_size));
+
+                ibo_borrow.Reset();
+                ibo_handle=BufferHandle();
 
                 // cleanup VABs
                 for(uint i=0;i<vi_count;i++)

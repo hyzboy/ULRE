@@ -37,6 +37,10 @@ namespace hgl::graph
         {
             return static_cast<GraphicsContext *>(owner)->GetTextureManager();
         }
+
+        /// 进程内唯一的图形上下文序号。`ResourceDomainDesc::Device` 要求 context_id 非零，
+        /// 而本上下文没有别的稳定 ID 来源；同设备多上下文必须落在不同域里。
+        hgl::atom_uint64 next_graphics_context_id{1};
     }
 
     GraphicsContext::GraphicsContext(VulkanDevice *dev)
@@ -215,6 +219,26 @@ namespace hgl::graph
         buffer_manager = module_manager->GetOrCreate<BufferManager>();
         if (!buffer_manager)
             return false;
+
+        // Buffer 句柄域：设备绑定（上下文序号 + 设备代）。表是本上下文的值成员，
+        // 模块只拿到非拥有指针 —— 见 `buffer_slots_` 的寿命说明。
+        {
+            const VulkanDevAttr *attr = device->GetDevAttr();
+            const uint64 device_generation = attr ? attr->device_generation : 0;
+            const uint64 domain = GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::Device(ResourceKind::Buffer,
+                                           next_graphics_context_id++,
+                                           device_generation));
+
+            if (domain == 0 || !buffer_slots_.BindDomain(domain))
+                return false;
+
+            if (device_generation == 0 || !buffer_slots_.BindDeviceGeneration(device_generation))
+                return false;
+
+            buffer_manager->SetBufferSlots(&buffer_slots_);
+            buffer_slots_ready_ = true;
+        }
 
         resource_domain_manager = module_manager->GetOrCreate<SSBOBufferRegistry>();
         if (!resource_domain_manager)
@@ -407,9 +431,13 @@ namespace hgl::graph
 
     // R3-E：资源句柄域的占用普查与准入关闭。
     //
-    // 本步只接入图元资产域（`PrimitiveAssetRegistry`）。材质配方 / 纹理 / 模型模板 /
-    // 管线槽表仍走各自既有的关闭路径，等它们的 owner 在 rhp-buffer-retire 与 R4 里
-    // 改造时一并接入 —— 这里不做「看起来全都接了」的假象。
+    // 已接入两个域：图元资产域（`PrimitiveAssetRegistry`）与 Buffer 域
+    // （`buffer_slots_`，rhp-buffer-owner 起以 IBO 为试点，VAB / DeviceBuffer /
+    // 间接缓冲在 R4 接入同一张表）。材质配方 / 纹理 / 模型模板 / 管线槽表仍走各自
+    // 既有的关闭路径，等它们的 owner 改造时一并接入 —— 这里不做「看起来全都接了」的假象。
+    //
+    // 两个域必须**一起**判定：任一域被挡住就整体返回 false，且占用计数相加、
+    // 阻塞域取第一个、原因串接。只关成功一个域会让设备带着另一个活域继续往下走。
     //
     // 依赖图传 nullptr：本上下文不持有 `ResourceDependencyGraph`，因此跨域依赖租约
     // 无法在此普查，只按表内占用（借用 / 在途释放任务）判定。设备级闸门对依赖租约的
@@ -419,6 +447,8 @@ namespace hgl::graph
     // 来源已挂接」，而 `Close()`（即 ContributorRetireResources）在 Clear() 之后就把它
     // 置回 false。句柄域是值成员的构造期产物，寿命等于本上下文，清域阶段必须照走，
     // 否则域又落回析构里的违约兜底 —— 那正是本步要消除的缺陷。
+    // `buffer_slots_ready_` 同理不参与短路；Buffer 侧只用「域是否已分配」判断有没有
+    // 东西要关，因为它的域是在 Initialize 里分配的，初始化失败时确实没有域。
 
     void GraphicsContext::ContributorSampleResources(ResourceCloseBlockage &out) const
     {
@@ -438,6 +468,29 @@ namespace hgl::graph
             if (out.BlocksClose())
                 out.first_blocking_domain = primitive_asset_registry_.GetHandleDomain();
         }
+
+        // Buffer 域（IBO 试点；VAB / DeviceBuffer / 间接缓冲后续接入同一张表）。
+        // 域在 Initialize 里才分配：初始化没走到那一步的上下文没有 Buffer 域，
+        // 既不该报占用，也不该被算成一个「活着的域」。
+        const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
+        const BufferSlotMap::CloseBlockers buffer_blockers =
+            buffer_domain_bound ? buffer_slots_.PeekCloseBlockers() : BufferSlotMap::CloseBlockers();
+
+        out.borrow_slots          += buffer_blockers.borrow_slots;
+        out.pending_release_tasks += buffer_blockers.pending_release_tasks;
+        out.dependency_leases     += buffer_blockers.dependency_leases;
+
+        if (buffer_domain_bound && !buffer_slots_.ClosedViaAdmission())
+        {
+            out.domains_alive += 1u;
+            if (out.first_blocking_domain == 0 &&
+                (buffer_blockers.borrow_slots != 0 ||
+                 buffer_blockers.pending_release_tasks != 0 ||
+                 buffer_blockers.dependency_leases != 0))
+            {
+                out.first_blocking_domain = buffer_slots_.GetDomain();
+            }
+        }
     }
 
     bool GraphicsContext::ContributorCloseDomains(ResourceCloseBlockage &out,AnsiString &io_reason)
@@ -453,24 +506,62 @@ namespace hgl::graph
         out.pending_release_tasks = blockers.pending_release_tasks;
         out.dependency_leases     = blockers.dependency_leases;
 
-        if (result == HandleSlotMap::CloseResult::Closed ||
-            result == HandleSlotMap::CloseResult::AlreadyClosed)
-        {
+        // Buffer 域必须与图元域**一起**尝试关闭：任一域被挡住就不能报成功，
+        // 否则先关的那个域已 MarkClosed、后关的还活着，设备会带着活域往下走。
+        const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
+        BufferSlotMap::CloseBlockers buffer_blockers;
+        const BufferSlotMap::CloseResult buffer_result =
+            buffer_domain_bound ? buffer_slots_.TryClose(nullptr,&buffer_blockers)
+                                : BufferSlotMap::CloseResult::AlreadyClosed;
+
+        out.borrow_slots          += buffer_blockers.borrow_slots;
+        out.pending_release_tasks += buffer_blockers.pending_release_tasks;
+        out.dependency_leases     += buffer_blockers.dependency_leases;
+
+        const bool primitive_closed = (result == HandleSlotMap::CloseResult::Closed ||
+                                       result == HandleSlotMap::CloseResult::AlreadyClosed);
+        const bool buffer_closed    = (buffer_result == BufferSlotMap::CloseResult::Closed ||
+                                       buffer_result == BufferSlotMap::CloseResult::AlreadyClosed);
+
+        if (primitive_closed && buffer_closed)
             return true;
-        }
 
         // BlockedBy* ⇒ TryClose 已让域进入 Closing 但没能 MarkClosed，如实记为「关闭中」。
         // Failed ⇒ 压根没有域/权威，域状态未变，不能谎报 Closing。
         if (result != HandleSlotMap::CloseResult::Failed)
             out.domains_closing = 1u;
-        out.first_blocking_domain = primitive_asset_registry_.GetHandleDomain();
+        if (buffer_domain_bound && buffer_result != BufferSlotMap::CloseResult::Failed)
+            out.domains_closing += 1u;
 
-        io_reason = AnsiString("PrimitiveAssetRegistry domain close blocked: borrow=") +
-                    AnsiString::numberOf(blockers.borrow_slots) +
-                    AnsiString(" release_tasks=") +
-                    AnsiString::numberOf(blockers.pending_release_tasks) +
-                    AnsiString(" dep_leases=") +
-                    AnsiString::numberOf(blockers.dependency_leases);
+        io_reason = AnsiString();
+
+        if (!primitive_closed)
+        {
+            out.first_blocking_domain = primitive_asset_registry_.GetHandleDomain();
+            io_reason = AnsiString("PrimitiveAssetRegistry domain close blocked: borrow=") +
+                        AnsiString::numberOf(blockers.borrow_slots) +
+                        AnsiString(" release_tasks=") +
+                        AnsiString::numberOf(blockers.pending_release_tasks) +
+                        AnsiString(" dep_leases=") +
+                        AnsiString::numberOf(blockers.dependency_leases);
+        }
+
+        if (!buffer_closed)
+        {
+            if (out.first_blocking_domain == 0)
+                out.first_blocking_domain = buffer_slots_.GetDomain();
+
+            if (!io_reason.IsEmpty())
+                io_reason = io_reason + AnsiString("; ");
+
+            io_reason = io_reason + AnsiString("Buffer domain close blocked: borrow=") +
+                        AnsiString::numberOf(buffer_blockers.borrow_slots) +
+                        AnsiString(" release_tasks=") +
+                        AnsiString::numberOf(buffer_blockers.pending_release_tasks) +
+                        AnsiString(" dep_leases=") +
+                        AnsiString::numberOf(buffer_blockers.dependency_leases);
+        }
+
         return false;
     }
 

@@ -29,6 +29,7 @@
 #include <hgl/graph/asset/LevelAssetRegistry.h>
 #include <hgl/graph/asset/ModelAsset.h>
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
+#include <hgl/vk/VertexBufferAllocator.h>
 
 namespace hgl
 {
@@ -146,6 +147,17 @@ namespace hgl::graph
         /// 因此必须在它们清空之前先清空。
         PrimitiveAssetRegistry primitive_asset_registry_;
         bool primitive_asset_registry_ready_ = false;
+
+        /**
+         * Buffer 句柄表（设备级）。**必须是本上下文的值成员，不能放进 `BufferManager`**：
+         * `Close()`（即 `ContributorRetireResources`）的尾部就 `SAFE_CLEAR(module_manager)`，
+         * 而准入关闭发生在那之后；表若随模块析构，`~GenerationalSlotMap` 会先做一次
+         * **非准入**的 `CloseDomain()`，`ClosedViaAdmission()` 从此永远为假。
+         *
+         * 载荷取基类 `BufferOwner`，VAB / DeviceBuffer / 间接缓冲后续接入同一张表、同一个域。
+         */
+        BufferSlotMap buffer_slots_;
+        bool buffer_slots_ready_ = false;
 
         /// 场景资产只持有纯数据规格；实例实体及 GPU 资源仍由 LevelInstance/其它注册器管理。
         LevelAssetRegistry level_asset_registry_;
@@ -282,6 +294,10 @@ namespace hgl::graph
         GeometryManager *GetGeometryManager() { return geometry_manager; }
         SSBOBufferRegistry *GetSSBOBufferRegistry() { return resource_domain_manager; }
         GlobalSSBOBufferRegistry *GetGlobalSSBOBufferRegistry() { return global_ssbo_registry; }
+
+        /// Buffer 句柄表（本上下文拥有；`Initialize()` 之后才绑定域）。
+        BufferSlotMap *GetBufferSlots() { return buffer_slots_ready_ ? &buffer_slots_ : nullptr; }
+        uint64 GetBufferHandleDomain() const { return buffer_slots_.GetDomain(); }
 
         /// 全局地址表基址（push constant 的根入口 addr_global_addresses 取址来源；未初始化 = 0）
         /// 定义在 .cpp（此处只有 GlobalSSBOBufferRegistry 前置声明，不能取成员）

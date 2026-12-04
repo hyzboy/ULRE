@@ -15,6 +15,8 @@ private:
 
     IndexBuffer(VkDevice d,const DeviceBufferData &vb,IndexType it,uint32_t _count):BufferOwner(d,vb)
     {
+        buffer_kind=BufferKind::Index;
+
         index_type=it;
         count=_count;
 

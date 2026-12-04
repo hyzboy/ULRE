@@ -1,0 +1,567 @@
+// TestBufferHandleLifecycle.cpp —— rhp-buffer-owner：IBO 生产所有权迁入 Buffer 句柄表
+//
+// 判据分两类：
+//   1) 结构契约（编译期）：分配契约与 BufferManager 的 IBO 入口一律返回 `BufferHandle`，
+//      载荷取基类 `BufferOwner`（VAB / DeviceBuffer / 间接缓冲后续共用同一张表），
+//      句柄表的寿命归 `GraphicsContext`（值成员 + 非拥有指针挂接）。
+//   2) 生命周期行为（运行期，纯 CPU、无需设备）：在**生产同一个** `BufferSlotMap`
+//      类型上验证唯一所有权、失败不留半登记、借用阻塞准入关闭、DeferredUses 推迟
+//      回收、失效句柄拒绝、错子类拒绝、设备换代拒绝，以及「共享 IBO 只销毁一次」。
+//
+// 为什么用替身载荷：真实 `IndexBuffer` 的构造必须有 Vulkan 设备与 GPU 分配，
+// 而本步要判定的是**所有权与身份纪律**，与 GPU 无关。替身只置 `buffer_kind`，
+// 基类的 VkBuffer / DeviceMemory / staged_source 全为空 ⇒ 析构不触碰任何 Vulkan API。
+// 表、域、借用、三态释放全部是生产实现本身，不是试点专用的另一套注册表。
+//
+// 运行：`TestBufferHandleLifecycle`，退出码 0 = 全部通过。
+
+#include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/buffer/BufferOwner.h>
+#include <hgl/vk/buffer/IndexBuffer.h>
+#include <hgl/graph/module/BufferManager.h>
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/geo/VertexDataManager.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+#include <type_traits>
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace
+{
+    int g_failed = 0;
+    int g_passed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestBufferHandleLifecycle 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    // ── 结构契约（编译期）────────────────────────────────────────────────
+    static_assert(BufferHandle::Kind == ResourceKind::Buffer,
+                  "rhp-buffer-owner BufferHandle 的 kind 必须是 Buffer");
+
+    static_assert(std::is_same_v<BufferSlotMap, GenerationalSlotMap<BufferTag, BufferOwner>>,
+                  "rhp-buffer-owner 句柄表载荷必须取基类 BufferOwner（各 Buffer 子类共用一张表）");
+
+    static_assert(std::is_base_of_v<BufferOwner, IndexBuffer>,
+                  "rhp-buffer-owner IndexBuffer 必须是 BufferOwner 的子类");
+
+    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->CreateAllocatorIBO(
+                                     IndexType::U32, 0u, nullptr)),
+                                 BufferHandle>,
+                  "rhp-buffer-owner 分配契约的 IBO 入口必须返回句柄，不得回吐裸指针");
+
+    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->BorrowAllocatorIBO(
+                                     BufferHandle())),
+                                 BufferBorrow>,
+                  "rhp-buffer-owner 取 IBO 载荷必须经带租约的借用");
+
+    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->ReleaseAllocatorIBO(
+                                     BufferHandle())),
+                                 bool>,
+                  "rhp-buffer-owner 归还 IBO 必须可判定（仍有借用时不销毁）");
+
+    static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->CreateIBO(IndexType::U32, 0u)),
+                                 BufferHandle>,
+                  "rhp-buffer-owner BufferManager 的 IBO 创建入口必须返回句柄");
+
+    static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->ReleaseIBO(BufferHandle())),
+                                 BufferSlotMap::ReleaseResult>,
+                  "rhp-buffer-owner IBO 释放必须是三态结论，不得是 void/bool 掩盖推迟");
+
+    static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->GetBufferSlots()), BufferSlotMap *>,
+                  "rhp-buffer-owner 模块只持有非拥有的句柄表指针");
+
+    static_assert(std::is_same_v<decltype(((GraphicsContext *)nullptr)->GetBufferSlots()), BufferSlotMap *>,
+                  "rhp-buffer-owner 句柄表的所有者是 GraphicsContext");
+
+    static_assert(std::is_same_v<decltype(((const GraphicsContext *)nullptr)->GetBufferHandleDomain()), uint64>,
+                  "rhp-buffer-owner Buffer 域身份必须可被外部普查");
+
+    static_assert(std::is_same_v<decltype(((VertexDataManager *)nullptr)->GetIBO()), IndexBuffer *>,
+                  "rhp-buffer-owner VDM 对外仍是观察指针（所有权在句柄表/自持路径里）");
+
+    // ── 替身载荷：只置子类判别位，不触碰任何 Vulkan 对象 ──────────────────
+    struct FakeBuffer : public BufferOwner
+    {
+        int *destroy_counter;
+
+        FakeBuffer(const BufferKind kind, int *counter) : destroy_counter(counter)
+        {
+            buffer_kind = kind;
+        }
+
+        ~FakeBuffer() override
+        {
+            if (destroy_counter)
+                ++(*destroy_counter);
+        }
+    };
+
+    // 与生产 `BufferManager::CreateIBO` 同构的两阶段登记（表/域/提交全是生产实现）。
+    BufferHandle Register(BufferSlotMap &map, BufferOwner *payload)
+    {
+        if (!map.ReserveSlotCapacityForRegistration())
+            return BufferHandle();
+
+        const BufferSlotMap::RegistrationReservation reservation = map.ReserveRegistration(payload);
+        if (!reservation.valid)
+            return BufferHandle();
+
+        return map.CommitRegistration(reservation);
+    }
+
+    uint64 g_next_context_id = 1;
+
+    bool BindDeviceDomain(BufferSlotMap &map, const uint64 device_generation)
+    {
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::Device(ResourceKind::Buffer, g_next_context_id++, device_generation));
+
+        if (domain == 0 || !map.BindDomain(domain))
+            return false;
+
+        return map.BindDeviceGeneration(device_generation);
+    }
+
+    // 与生产 `BufferManager::BorrowIBO` 同构的子类核对：句柄有效但载荷不是 IBO ⇒ 空借用。
+    BufferBorrow BorrowIndexOnly(BufferSlotMap &map, const BufferHandle handle)
+    {
+        BufferBorrow borrow(map, handle);
+
+        if (borrow && borrow->GetBufferKind() != BufferKind::Index)
+            return BufferBorrow();
+
+        return borrow;
+    }
+
+    // ── 1. 子类判别位：未迁移的子类必须诚实地保持 Unknown ─────────────────
+    void TestBufferKindDiscriminator()
+    {
+        int destroyed = 0;
+
+        FakeBuffer index_buffer(BufferKind::Index, &destroyed);
+        FakeBuffer vertex_buffer(BufferKind::VertexAttrib, &destroyed);
+        FakeBuffer unknown_buffer(BufferKind::Unknown, &destroyed);
+
+        Check(index_buffer.GetBufferKind() == BufferKind::Index, "BO-1 IBO 判别位必须是 Index");
+        Check(vertex_buffer.GetBufferKind() == BufferKind::VertexAttrib, "BO-1 VAB 判别位必须是 VertexAttrib");
+        Check(unknown_buffer.GetBufferKind() == BufferKind::Unknown, "BO-1 未迁移子类必须保持 Unknown");
+        Check(BufferKind::Unknown != BufferKind::Index, "BO-1 Unknown 不得与 Index 混淆");
+    }
+
+    // ── 2. 唯一所有权与句柄往返 ───────────────────────────────────────────
+    void TestUniqueOwnershipAndRoundTrip()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 7), "BO-2 DeviceBound 域必须登记成功");
+        Check(map.GetDeviceGeneration() == 7, "BO-2 设备代际必须完整写入本表");
+
+        int destroyed = 0;
+        FakeBuffer *first = new FakeBuffer(BufferKind::Index, &destroyed);
+        FakeBuffer *second = new FakeBuffer(BufferKind::Index, &destroyed);
+
+        const BufferHandle h1 = Register(map, first);
+        const BufferHandle h2 = Register(map, second);
+
+        Check(h1.IsValid() && h2.IsValid(), "BO-2 两条 IBO 都必须登记成功");
+        Check(!(h1 == h2), "BO-2 不同载荷必须拿到不同身份");
+        Check(map.GetStats().live_count == 2u, "BO-2 存活计数必须等于已登记条数");
+        Check(map.GetStats().registration_committed == 2u, "BO-2 提交计数必须如实累加");
+        Check(map.GetStats().reserved_count == 0u, "BO-2 提交后不得残留在途预留");
+
+        Check(map.FindHandle(first) == h1, "BO-2 载荷→句柄反查必须往返一致");
+        Check(map.FindHandle(second) == h2, "BO-2 第二条载荷反查必须往返一致");
+        Check(map.PeekForDiagnostics(h1) == first, "BO-2 诊断窥探必须解析到原载荷");
+
+        {
+            BufferBorrow borrow = BorrowIndexOnly(map, h1);
+            Check(bool(borrow) && borrow.Get() == first, "BO-2 带租约借用必须拿到原载荷");
+            Check(borrow.GetHandle() == h1, "BO-2 借用必须携带原身份");
+            Check(map.GetStats().borrowed_count == 1u, "BO-2 借用计数必须如实累加");
+        }
+
+        Check(map.GetStats().borrowed_count == 0u, "BO-2 借用析构必须自动归还租约");
+
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(h1, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-2 无借用时必须立即交出载荷");
+        Check(handed_over == first, "BO-2 交出的必须正是登记的载荷");
+        delete handed_over;
+
+        handed_over = nullptr;
+        Check(map.ReleaseSlot(h2, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-2 第二条必须同样可释放");
+        delete handed_over;
+
+        Check(destroyed == 2, "BO-2 每条载荷必须恰好销毁一次");
+        Check(map.GetStats().live_count == 0u, "BO-2 全部释放后不得有存活槽");
+    }
+
+    // ── 3. 失败不留半登记 ─────────────────────────────────────────────────
+    void TestFailureLeavesNoHalfRegistration()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 11), "BO-3 域登记必须成功");
+
+        // 3a. 空载荷：预留必须被拒，且不得占用任何身份。
+        const BufferSlotMap::RegistrationReservation null_reservation = map.ReserveRegistration(nullptr);
+        Check(!null_reservation.valid, "BO-3 空载荷的登记预留必须被拒");
+        Check(map.GetStats().live_count == 0u && map.GetStats().reserved_count == 0u,
+              "BO-3 被拒的预留不得留下任何计数");
+
+        // 3b. 容量预留失败（故障注入）：创建入口必须在动用 GPU 之前就失败。
+        map.SetFaultInjectionForTesting(false, true, false);
+        Check(!map.ReserveSlotCapacityForRegistration(), "BO-3 注入故障后容量预留必须失败");
+
+        int destroyed = 0;
+        FakeBuffer *payload = new FakeBuffer(BufferKind::Index, &destroyed);
+        Check(!Register(map, payload).IsValid(), "BO-3 容量预留失败时登记必须整体失败");
+        Check(map.GetStats().live_count == 0u && map.GetStats().reserved_count == 0u,
+              "BO-3 登记失败不得留下半登记");
+        delete payload;     // 生产路径在此处就地销毁已创建的 GPU 缓冲
+        Check(destroyed == 1, "BO-3 失败回滚必须恰好销毁一次");
+        map.SetFaultInjectionForTesting(false, false, false);
+
+        // 3c. 预留成功但取消：身份与计数必须一字未动地回到原样。
+        payload = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferSlotMap::RegistrationReservation reservation = map.ReserveRegistration(payload);
+        Check(reservation.valid, "BO-3 正常预留必须成功");
+        Check(map.GetStats().reserved_count == 1u, "BO-3 预留必须如实计入在途数");
+        Check(!map.IsAlive(map.ReservationIdentity(reservation)), "BO-3 在途登记对外不得可解析");
+
+        map.CancelRegistration(reservation);
+        Check(map.GetStats().reserved_count == 0u, "BO-3 取消后在途数必须归零");
+        Check(map.GetStats().live_count == 0u, "BO-3 取消后不得有存活槽");
+        delete payload;
+        Check(destroyed == 2, "BO-3 取消路径必须把载荷所有权交回调用方");
+
+        // 3d. 容量上限：超出后必须失败而不是悄悄扩容。
+        //     上限只能在「从未发过身份」的新表上设置，因此另起一张表。
+        BufferSlotMap capped;
+        Check(BindDeviceDomain(capped, 41), "BO-3 新表域登记必须成功");
+        Check(capped.SetSlotCapacityForTesting(1), "BO-3 测试容量上限必须可设置");
+
+        FakeBuffer *only = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle accepted = Register(capped, only);
+        Check(accepted.IsValid(), "BO-3 容量内的第一条必须成功");
+
+        FakeBuffer *overflow = new FakeBuffer(BufferKind::Index, &destroyed);
+        Check(!Register(capped, overflow).IsValid(), "BO-3 超出容量必须失败");
+        Check(capped.GetStats().live_count == 1u, "BO-3 失败不得改变存活计数");
+        delete overflow;
+
+        BufferOwner *handed_over = nullptr;
+        Check(capped.ReleaseSlot(accepted, handed_over) == BufferSlotMap::ReleaseResult::Released,
+              "BO-3 容量内那条必须可释放");
+        delete handed_over;
+        Check(destroyed == 4, "BO-3 全部路径合计销毁次数必须精确");
+    }
+
+    // ── 4. 借用未归还 ⇒ 准入关闭必须被拒 ─────────────────────────────────
+    void TestBorrowBlocksAdmittedClose()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 13), "BO-4 域登记必须成功");
+
+        int destroyed = 0;
+        FakeBuffer *payload = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = Register(map, payload);
+        Check(handle.IsValid(), "BO-4 登记必须成功");
+
+        {
+            BufferBorrow borrow = BorrowIndexOnly(map, handle);
+            Check(bool(borrow), "BO-4 借用必须成功");
+
+            const BufferSlotMap::CloseBlockers peek = map.PeekCloseBlockers();
+            Check(peek.borrow_slots == 1u, "BO-4 只读普查必须看到未归还的借用");
+            Check(!map.ClosedViaAdmission(), "BO-4 只读普查不得关闭域");
+
+            BufferSlotMap::CloseBlockers blockers;
+            Check(map.TryClose(nullptr, &blockers) == BufferSlotMap::CloseResult::BlockedByUses,
+                  "BO-4 有借用未归还时必须拒绝准入关闭");
+            Check(blockers.borrow_slots == 1u, "BO-4 拒绝必须归因到具体借用数");
+            Check(!map.ClosedViaAdmission(), "BO-4 被拒的域不得记为已准入关闭");
+            Check(destroyed == 0, "BO-4 被拒时不得销毁任何载荷");
+        }
+
+        BufferSlotMap::CloseBlockers blockers;
+        Check(map.TryClose(nullptr, &blockers) == BufferSlotMap::CloseResult::Closed,
+              "BO-4 借用归还后必须准入关闭成功");
+        Check(map.ClosedViaAdmission(), "BO-4 成功路径必须记为准入关闭（而非析构兜底）");
+
+        // 域已关闭：身份失效，但载荷所有权仍在所有者手里，必须仍能交出并销毁。
+        BufferOwner *handed_over = nullptr;
+        const BufferSlotMap::ReleaseResult result = map.ReleaseSlot(handle, handed_over);
+        Check(result == BufferSlotMap::ReleaseResult::Failed && handed_over == nullptr,
+              "BO-4 关域后旧句柄不得再释放（身份已失效）");
+
+        ValueArray<BufferOwner *> alive;
+        map.TakeAllAlive(alive);
+        Check(alive.GetCount() == 0, "BO-4 关域已让全部槽位失效，不再有存活载荷可取");
+
+        delete payload;     // 关域后的兜底回收由所有者负责；本例直接交出所有权
+        Check(destroyed == 1, "BO-4 载荷最终必须恰好销毁一次");
+    }
+
+    // ── 5. DeferredUses：借用未归还时释放不销毁，归还后恰好交出一次 ────────
+    void TestDeferredUsesThenDrain()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 17), "BO-5 域登记必须成功");
+
+        int destroyed = 0;
+        FakeBuffer *payload = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = Register(map, payload);
+        Check(handle.IsValid(), "BO-5 登记必须成功");
+
+        BufferBorrow borrow = BorrowIndexOnly(map, handle);
+        Check(bool(borrow), "BO-5 借用必须成功");
+
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(handle, handed_over) == BufferSlotMap::ReleaseResult::DeferredUses,
+              "BO-5 仍有借用时必须返回 DeferredUses 而不是立即交出");
+        Check(handed_over == nullptr, "BO-5 推迟释放不得交出载荷");
+        Check(destroyed == 0, "BO-5 推迟释放期间载荷必须仍存活");
+        Check(!map.IsAlive(handle), "BO-5 推迟释放后身份必须已失效（不得再被借出）");
+        Check(borrow.Get() == payload, "BO-5 已持有的借用仍可安全使用载荷");
+
+        ValueArray<BufferOwner *> drained;
+        map.TakePendingReleased(drained);
+        Check(drained.GetCount() == 0, "BO-5 借用未归还时不得有可回收载荷");
+
+        borrow.Reset();
+
+        map.TakePendingReleased(drained);
+        Check(drained.GetCount() == 1, "BO-5 最后一次归还必须把载荷交进待回收队列");
+        Check(drained[0] == payload, "BO-5 交出的必须正是原载荷");
+
+        for (int i = 0; i < drained.GetCount(); ++i)
+            delete drained[i];
+        Check(destroyed == 1, "BO-5 载荷必须恰好销毁一次");
+
+        drained.Clear();
+        map.TakePendingReleased(drained);
+        Check(drained.GetCount() == 0, "BO-5 回收队列必须只交出一次（不得重复销毁）");
+
+        BufferSlotMap::CloseBlockers blockers;
+        Check(map.TryClose(nullptr, &blockers) == BufferSlotMap::CloseResult::Closed,
+              "BO-5 借用归还且载荷回收后必须准入关闭成功");
+    }
+
+    // ── 6. 失效句柄：释放后旧身份必须全线拒绝 ─────────────────────────────
+    void TestStaleHandleRejected()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 19), "BO-6 域登记必须成功");
+
+        int destroyed = 0;
+        FakeBuffer *payload = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle stale = Register(map, payload);
+        Check(stale.IsValid(), "BO-6 登记必须成功");
+
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(stale, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-6 首次释放必须成功");
+        delete handed_over;
+        Check(destroyed == 1, "BO-6 首次释放必须恰好销毁一次");
+
+        Check(!map.IsAlive(stale), "BO-6 释放后旧身份必须失效");
+        Check(map.PeekForDiagnostics(stale) == nullptr, "BO-6 旧身份不得再解析出悬空指针");
+
+        BorrowStatus status = BorrowStatus::Ok;
+        BufferBorrow borrow = BufferBorrow::TryBorrow(map, stale, &status);
+        Check(!borrow, "BO-6 旧身份不得再借出");
+        Check(status != BorrowStatus::Ok, "BO-6 借用失败必须带可归因的原因");
+
+        handed_over = nullptr;
+        Check(map.ReleaseSlot(stale, handed_over) == BufferSlotMap::ReleaseResult::Failed,
+              "BO-6 重复释放必须返回 Failed（什么都没变）");
+        Check(handed_over == nullptr, "BO-6 重复释放不得交出载荷");
+        Check(destroyed == 1, "BO-6 重复释放不得二次销毁");
+
+        // 槽位复用后旧身份仍必须失效（代际防 ABA）。
+        FakeBuffer *reused = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle fresh = Register(map, reused);
+        Check(fresh.IsValid(), "BO-6 槽位复用必须成功");
+        Check(!(fresh == stale), "BO-6 复用槽位必须换发新代际");
+        Check(map.PeekForDiagnostics(stale) == nullptr, "BO-6 复用后旧身份仍不得解析");
+
+        handed_over = nullptr;
+        Check(map.ReleaseSlot(fresh, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-6 新身份必须可释放");
+        delete handed_over;
+        Check(destroyed == 2, "BO-6 两条载荷合计恰好销毁两次");
+    }
+
+    // ── 7. 错子类：句柄有效但载荷不是 IBO ⇒ 必须拒绝 ──────────────────────
+    void TestWrongKindRejected()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 23), "BO-7 域登记必须成功");
+
+        int destroyed = 0;
+        FakeBuffer *vab = new FakeBuffer(BufferKind::VertexAttrib, &destroyed);
+        const BufferHandle vab_handle = Register(map, vab);
+        Check(vab_handle.IsValid(), "BO-7 同一张表必须能登记非 IBO 子类");
+        Check(map.IsAlive(vab_handle), "BO-7 非 IBO 身份本身是有效的");
+
+        {
+            BufferBorrow wrong = BorrowIndexOnly(map, vab_handle);
+            Check(!wrong, "BO-7 按 IBO 借用 VAB 必须被拒（否则就是类型混淆）");
+        }
+
+        Check(map.GetStats().borrowed_count == 0u, "BO-7 被拒的借用不得留下租约");
+
+        FakeBuffer *ibo = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle ibo_handle = Register(map, ibo);
+        {
+            BufferBorrow right = BorrowIndexOnly(map, ibo_handle);
+            Check(bool(right) && right.Get() == ibo, "BO-7 真正的 IBO 必须仍可借用");
+        }
+
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(ibo_handle, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-7 IBO 必须可释放");
+        delete handed_over;
+        Check(map.ReleaseSlot(vab_handle, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-7 VAB 必须可释放");
+        delete handed_over;
+        Check(destroyed == 2, "BO-7 两条载荷必须各销毁一次");
+    }
+
+    // ── 8. 设备换代：旧表不得被复用 ───────────────────────────────────────
+    void TestDeviceGenerationInvalidates()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 29), "BO-8 域登记必须成功");
+
+        int destroyed = 0;
+        FakeBuffer *payload = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = Register(map, payload);
+        Check(handle.IsValid(), "BO-8 登记必须成功");
+
+        map.AdvanceDeviceGeneration();
+
+        Check(!map.IsAlive(handle), "BO-8 换代后旧身份必须失效");
+        Check(map.PeekForDiagnostics(handle) == nullptr, "BO-8 换代后不得解析出旧载荷");
+
+        FakeBuffer *after = new FakeBuffer(BufferKind::Index, &destroyed);
+        Check(!Register(map, after).IsValid(), "BO-8 换代后的旧表不得再接受登记");
+        delete after;
+
+        Check(map.GetStats().live_count == 0u, "BO-8 换代必须让全部旧槽位失效");
+        delete payload;
+        Check(destroyed == 2, "BO-8 载荷销毁次数必须精确");
+    }
+
+    // ── 9. 共享 IBO：多个观察者、一个所有者，只销毁一次 ────────────────────
+    void TestSharedIboDestroyedExactlyOnce()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 31), "BO-9 域登记必须成功");
+
+        int destroyed = 0;
+        FakeBuffer *shared = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle owner_handle = Register(map, shared);
+        Check(owner_handle.IsValid(), "BO-9 共享 IBO 必须登记成功");
+
+        // 所有者（VDM）持带租约借用；两个几何体只持非拥有观察指针。
+        BufferBorrow owner_borrow(map, owner_handle);
+        Check(bool(owner_borrow), "BO-9 所有者借用必须成功");
+
+        BufferOwner *observer_a = owner_borrow.Get();
+        BufferOwner *observer_b = owner_borrow.Get();
+        Check(observer_a == observer_b, "BO-9 两个观察者必须指向同一条共享 IBO");
+
+        // 缺陷复现口径：改造前 `GeometryData::InitIBO` 无条件 delete，
+        // 第二个几何体会把共享 IBO 删掉。现在观察者只能置空自己的指针。
+        observer_a = nullptr;
+        Check(destroyed == 0, "BO-9 观察者解绑不得销毁共享载荷");
+        observer_b = nullptr;
+        Check(destroyed == 0, "BO-9 第二个观察者解绑同样不得销毁");
+
+        // 所有者按「先归还借用、再释放身份」的次序回收。
+        owner_borrow.Reset();
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(owner_handle, handed_over) == BufferSlotMap::ReleaseResult::Released,
+              "BO-9 借用归还后必须立即交出载荷");
+        Check(handed_over == shared, "BO-9 交出的必须是共享载荷本身");
+        delete handed_over;
+        Check(destroyed == 1, "BO-9 共享 IBO 必须恰好销毁一次");
+
+        handed_over = nullptr;
+        Check(map.ReleaseSlot(owner_handle, handed_over) == BufferSlotMap::ReleaseResult::Failed,
+              "BO-9 重复释放必须失败而不是二次销毁");
+        Check(destroyed == 1, "BO-9 重复释放后销毁次数必须仍为 1");
+    }
+
+    // ── 10. 次序纪律：先释放后归还 ⇒ 只能拿到 DeferredUses ─────────────────
+    void TestReleaseBeforeReturnIsDeferred()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 37), "BO-10 域登记必须成功");
+
+        int destroyed = 0;
+        FakeBuffer *payload = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = Register(map, payload);
+        BufferBorrow borrow(map, handle);
+        Check(bool(borrow), "BO-10 借用必须成功");
+
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(handle, handed_over) == BufferSlotMap::ReleaseResult::DeferredUses,
+              "BO-10 借用未归还就释放必须推迟（这正是生产里必须先 Reset 借用的原因）");
+        Check(destroyed == 0, "BO-10 推迟期间不得销毁");
+
+        // 在途回收任务必须挡住准入关闭，直到借用归还。
+        BufferSlotMap::CloseBlockers blockers;
+        Check(map.TryClose(nullptr, &blockers) == BufferSlotMap::CloseResult::BlockedByUses,
+              "BO-10 在途回收任务必须挡住准入关闭");
+
+        borrow.Reset();
+        ValueArray<BufferOwner *> drained;
+        map.TakePendingReleased(drained);
+        Check(drained.GetCount() == 1, "BO-10 归还后必须交出载荷");
+        for (int i = 0; i < drained.GetCount(); ++i)
+            delete drained[i];
+        Check(destroyed == 1, "BO-10 载荷必须恰好销毁一次");
+
+        Check(map.TryClose(nullptr, &blockers) == BufferSlotMap::CloseResult::Closed,
+              "BO-10 收敛后必须准入关闭成功");
+        Check(map.ClosedViaAdmission(), "BO-10 必须记为准入关闭");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestBufferHandleLifecycle"));
+
+    TestBufferKindDiscriminator();
+    TestUniqueOwnershipAndRoundTrip();
+    TestFailureLeavesNoHalfRegistration();
+    TestBorrowBlocksAdmittedClose();
+    TestDeferredUsesThenDrain();
+    TestStaleHandleRejected();
+    TestWrongKindRejected();
+    TestDeviceGenerationInvalidates();
+    TestSharedIboDestroyedExactlyOnce();
+    TestReleaseBeforeReturnIsDeferred();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestBufferHandleLifecycle: %d 项通过，%d 项失败 ===", g_passed, g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestBufferHandleLifecycle: %d 项全部通过 ===", g_passed);
+    return 0;
+}

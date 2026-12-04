@@ -38,9 +38,19 @@ protected:
 
 protected:
 
+    /// IBO 的**非拥有观察指针**：真正的所有权由派生类按创建路径持有
+    /// （device 直连自持裸指针 / BufferManager 句柄表 / VDM 共享块）。
     IndexBuffer *   ibo;
 
     virtual IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &name)=0;
+
+    /**
+     * 交回上一次 `CreateIBO` 得到的 IBO，并把 `ibo` 置空。
+     *
+     * 基类**不得**直接 `delete ibo`：BM 路径那样会绕过登记留下悬空身份，
+     * VDM 路径那样会销毁多个几何共享的同一块索引缓冲（跨几何双 free）。
+     */
+    virtual void DestroyIBO()=0;
 
 public:
 
