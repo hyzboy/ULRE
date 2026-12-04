@@ -65,6 +65,9 @@ namespace hgl::graph
         Map *                    slots      = nullptr;
         DeferredRetirementQueue *retirement = nullptr;
 
+        /// 只含 CPU 载荷的环：没有 GPU 使用，退免票据；含 GPU 载荷的环必须带凭据。
+        bool                     cpu_only   = false;
+
         ValueArray<Waiting> waiting;
 
         /// 稳定来源身份：用递增序号而不是 `this` 地址。同址重建的两个环因此
@@ -87,8 +90,9 @@ namespace hgl::graph
     public:
 
         ResourceRetirementRing(GenerationalSlotMap<Tag, Payload> &slot_map,
-                               DeferredRetirementQueue &deferred)
-            : slots(&slot_map), retirement(&deferred),
+                               DeferredRetirementQueue &deferred,
+                               const bool cpu_only_ring = false)
+            : slots(&slot_map), retirement(&deferred), cpu_only(cpu_only_ring),
               source_identity(reinterpret_cast<void *>(static_cast<uintptr_t>(NextSourceId()))) {}
 
         ~ResourceRetirementRing() = default;
@@ -119,6 +123,22 @@ namespace hgl::graph
         }
 
         /**
+         * 运行期退役的详细结论（rh2-retire-transaction）。
+         *
+         * `RetiredPendingUses` 表示：句柄已当场失效，但仍有 CPU 借用，载荷要等
+         * 借用归还后才交给队列 —— 这不是失败，不能与「什么都没发生」混为一谈。
+         */
+        enum class RetireResult : uint8
+        {
+            Retired = 0,          ///< 已受理，载荷已入队（或已销毁 —— CPU-only）
+            RetiredPendingUses,   ///< 已受理，仍等待 CPU 借用归还
+            RejectedStale,        ///< 句柄无效/已失效：未做任何事
+            RejectedNoToken,      ///< 没有可判定的完成凭据：未做任何事
+            RejectedQueue,        ///< 队列预留/提交失败：资源仍 Alive
+            RejectedDependents,   ///< 仍有依赖者（由上层准入保证，本环不自行放行）
+        };
+
+        /**
          * 运行期退役。
          *
          * @return false = 没有发生任何状态变化（句柄仍有效、载荷所有权不变）。
@@ -127,18 +147,28 @@ namespace hgl::graph
         bool Retire(const Handle handle, const GpuSubmissionToken &token,
                     const char *reason = nullptr)
         {
+            const RetireResult result = RetireDetailed(handle, token, reason);
+
+            return result == RetireResult::Retired
+                || result == RetireResult::RetiredPendingUses;
+        }
+
+        /// 带原因的退役结论；拒绝时不得改变任何状态。
+        RetireResult RetireDetailed(const Handle handle, const GpuSubmissionToken &token,
+                                    const char *reason = nullptr)
+        {
             if (!slots->Peek(handle))
             {
                 ++stats.retire_rejected;
                 ++stats.rejected_stale;
-                return false;
+                return RetireResult::RejectedStale;
             }
 
             if (!token.IsValid())
             {
                 ++stats.retire_rejected;
                 ++stats.rejected_token;
-                return false;
+                return RetireResult::RejectedNoToken;
             }
 
             // ① 预留：失败 ⇒ 资源仍 Alive，所有权不变。
@@ -146,7 +176,7 @@ namespace hgl::graph
             {
                 ++stats.retire_rejected;
                 ++stats.rejected_queue;
-                return false;
+                return RetireResult::RejectedQueue;
             }
 
             // ② 失效身份并交出/推迟载荷。
@@ -158,7 +188,7 @@ namespace hgl::graph
                 retirement->CancelReservation();
                 ++stats.retire_rejected;
                 ++stats.rejected_stale;
-                return false;
+                return RetireResult::RejectedStale;
             }
 
             if (result == SlotReleaseResult::Released)
@@ -170,11 +200,11 @@ namespace hgl::graph
                     // 预留已消费但提交失败属内部违约：载荷所有权不能丢，按泄漏计数。
                     ++stats.retire_rejected;
                     ++stats.rejected_queue;
-                    return false;
+                    return RetireResult::RejectedQueue;
                 }
 
                 ++stats.retired;
-                return true;
+                return RetireResult::Retired;
             }
 
             // DeferredUses：句柄已失效，载荷在最后一次借用归还时出现。
@@ -183,7 +213,58 @@ namespace hgl::graph
 
             ++stats.retired;
             ++stats.retired_deferred;
-            return true;
+            return RetireResult::RetiredPendingUses;
+        }
+
+        /**
+         * CPU-only 环的无票据退役（rh2-retire-transaction）。
+         *
+         * 「NoUses 无需 token」必须由环的构造方式**证明**：只有显式声明为
+         * CPU-only 的环才允许免票据；含 GPU 载荷的环调用本接口一律拒绝，
+         * 绝不用 CPU 结论冒充 GPU 完成证明。
+         */
+        RetireResult RetireCpuOnly(const Handle handle, const char *reason = nullptr)
+        {
+            if (!cpu_only)
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_token;
+                return RetireResult::RejectedNoToken;
+            }
+
+            if (!slots->Peek(handle))
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_stale;
+                return RetireResult::RejectedStale;
+            }
+
+            Payload *handed = nullptr;
+            const SlotReleaseResult result = slots->ReleaseSlot(handle, handed);
+
+            if (result == SlotReleaseResult::Failed)
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_stale;
+                return RetireResult::RejectedStale;
+            }
+
+            if (result == SlotReleaseResult::Released)
+            {
+                // 没有 GPU 使用 ⇒ 无需等待完成证明，当场销毁且只销毁一次。
+                DestroyPayload(nullptr, handed);
+
+                ++stats.retired;
+                ++stats.destroyed;
+                return RetireResult::Retired;
+            }
+
+            // 仍有 CPU 借用：等归还后再销毁（同样无需 GPU 凭据）。
+            waiting.Add(Waiting{handle.Index(), handle.Generation(), GpuSubmissionToken(), reason});
+
+            ++stats.retired;
+            ++stats.retired_deferred;
+            return RetireResult::RetiredPendingUses;
         }
 
         /// 泵一次：先关联借用归还的载荷，再销毁**本环**已证明完成的载荷。
@@ -249,6 +330,15 @@ namespace hgl::graph
 
                 const Waiting entry = waiting[found];
                 waiting.DeleteSwap(found);
+
+                // CPU-only 环没有 GPU 完成证明可等：借用归还即销毁。
+                if (cpu_only)
+                {
+                    DestroyPayload(nullptr, release.payload);
+                    ++stats.committed_deferred;
+                    ++stats.destroyed;
+                    continue;
+                }
 
                 if (!retirement->CommitReservation(release.payload, source_identity, DestroyPayload,
                                                    entry.token, entry.reason))

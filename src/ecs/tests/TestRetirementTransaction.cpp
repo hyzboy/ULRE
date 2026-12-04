@@ -340,6 +340,96 @@ namespace
         complete.result = SubmissionCompletion::Complete;
         Check(f.ring.Pump(&complete) == 1, "T9 收尾必须销毁一次");
     }
+
+    // ── T10：详细结论可区分「待借用」与「什么都没发生」──────────────────
+    void TestDetailedResults()
+    {
+        Fixture f;
+
+        const int alive_before = Payload::alive;
+
+        Payload *payload = new Payload();
+        const GeometryHandle handle = f.ring.Acquire(payload);
+
+        // 无效凭据：拒绝且句柄仍有效。
+        Check(f.ring.RetireDetailed(handle, GpuSubmissionToken(), "no-token")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RejectedNoToken,
+              "T10 无凭据必须归因为 RejectedNoToken");
+        Check(f.ring.Resolve(handle) == payload, "T10 拒绝后句柄必须仍然有效");
+
+        // 有借用时：受理但等待归还。
+        ResourceBorrow<GeometryAssetTag, Payload> borrow(f.slots, handle);
+        Check(borrow.IsValid(), "T10 前置：借用必须成功");
+
+        Check(f.ring.RetireDetailed(handle, MakeToken(41), "borrowed")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RetiredPendingUses,
+              "T10 有借用时必须返回 RetiredPendingUses");
+        Check(f.ring.Resolve(handle) == nullptr, "T10 受理后句柄必须当场失效");
+
+        // 重复退役：归因为句柄已失效。
+        Check(f.ring.RetireDetailed(handle, MakeToken(42), "again")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RejectedStale,
+              "T10 重复退役必须归因为 RejectedStale");
+
+        borrow.Reset();
+
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+        Check(f.ring.Pump(&complete) == 1, "T10 归还后必须恰好销毁一次");
+        Check(Payload::alive == alive_before, "T10 收尾不得残留本次载荷");
+    }
+
+    // ── T11：CPU-only 环无票据退役，GPU 环不得冒充 ──────────────────────
+    void TestCpuOnlyRetirementWithoutToken()
+    {
+        {
+            GeoMap slots;
+            slots.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+            DeferredRetirementQueue queue;
+            ResourceRetirementRing<GeometryAssetTag, Payload> ring(slots, queue, true);
+
+            const int destroyed_before = Payload::destroyed;
+
+            Payload *payload = new Payload();
+            const GeometryHandle handle = ring.Acquire(payload);
+
+            Check(ring.RetireCpuOnly(handle, "cpu-only")
+                      == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::Retired,
+                  "T11 CPU-only 环无票据退役必须被受理");
+            Check(ring.Resolve(handle) == nullptr, "T11 受理后句柄必须当场失效");
+            Check(Payload::destroyed == destroyed_before + 1,
+                  "T11 CPU-only 载荷必须当场销毁一次");
+            Check(queue.GetRecords().GetCount() == 0,
+                  "T11 CPU-only 不得占用 GPU 队列");
+        }
+
+        // GPU 环不得用 CPU 结论冒充完成。
+        {
+            GeoMap slots;
+            slots.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+            DeferredRetirementQueue queue;
+            ResourceRetirementRing<GeometryAssetTag, Payload> ring(slots, queue, false);
+
+            Payload *payload = new Payload();
+            const GeometryHandle handle = ring.Acquire(payload);
+
+            Check(ring.RetireCpuOnly(handle, "cheat")
+                      == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RejectedNoToken,
+                  "T11 非 CPU-only 环不得免票据退役");
+            Check(ring.Resolve(handle) == payload, "T11 拒绝后句柄必须仍然有效");
+
+            // 收尾：用真实凭据退役。
+            Check(ring.Retire(handle, MakeToken(51)), "T11 收尾必须可用真实凭据退役");
+
+            TestOracle complete;
+            complete.result = SubmissionCompletion::Complete;
+            ring.Pump(&complete);
+        }
+    }
 }//namespace
 
 int main()
@@ -354,6 +444,8 @@ int main()
     TestRejectionAttribution();
     TestRetireWithActiveBorrowBothOrders();
     TestQueueReserveFailureKeepsEverything();
+    TestDetailedResults();
+    TestCpuOnlyRetirementWithoutToken();
 
     if (g_failed != 0)
     {
