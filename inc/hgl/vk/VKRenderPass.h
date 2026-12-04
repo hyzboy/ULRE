@@ -3,6 +3,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/VKShaderProgram.h>
+#include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
@@ -56,6 +57,7 @@ protected:
         uint64      program_digest          = 0;    ///< 程序内容摘要（ShaderProgramKey::GetDigest）
         bool        strip_fragment_shader   = false;///< 本通道形态下是否剥掉片元阶段
         Pipeline *  pipeline                = nullptr;
+        PipelineHandle pipeline_handle;             ///< 代际身份（P2-5）
 
         /// ValueArray 的 Remove/Find 需要；语义上不参与判重。
         bool operator == (const PipelineMemoEntry &rhs) const
@@ -65,6 +67,30 @@ protected:
     };
 
     ValueArray<PipelineMemoEntry> pipeline_memo;
+
+public:
+
+    /**
+     * 管线代际槽表（P2-5）。
+     *
+     * 管线对象归本通道所有、随通道销毁。ECS 侧却把 `Pipeline*` 缓存在跨帧表里
+     * （`MaterialRuntimePipelineTable`，键 = 实体 + 通道）。一旦管线被释放/重建，
+     * 缓存里的裸指针既无法自证有效，又会与同地址的新管线**静默混淆**。
+     * 句柄让「缓存是否仍然指向同一根管线」变成可判定的事实。
+     */
+    GenerationalSlotMap<PipelineTag, Pipeline> pipeline_slots;
+
+    /// 管线 → 句柄；不在本通道内返回无效句柄。
+    PipelineHandle HandleOfPipeline(const Pipeline *pipeline) const
+    {
+        return pipeline_slots.FindHandle(pipeline);
+    }
+
+    /// 句柄 → 管线；失效（通道已析构 / 管线已释放）返回 nullptr。
+    Pipeline *ResolvePipeline(const PipelineHandle handle) const
+    {
+        return const_cast<GenerationalSlotMap<PipelineTag, Pipeline> &>(pipeline_slots).Resolve(handle);
+    }
 
     /**
      * 程序 → pipeline 包装对象的解析入口（两个 program 重载的唯一实现）。

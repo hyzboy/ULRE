@@ -3,6 +3,8 @@
 #include<hgl/CoreType.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/mtl/PipelineConfig.h>
+#include<hgl/core/ResourceHandle.h>
+#include<hgl/vk/VKRenderPass.h>
 #include<hgl/shader/contract/GpuCullContract.h>
 #include<hgl/type/UnorderedMap.h>
 
@@ -75,6 +77,11 @@ namespace hgl::ecs
             graph::Pipeline   *pipeline = nullptr;
             graph::ShaderProgram *program = nullptr;
 
+            /// 管线代际身份（P2-5）。本表是**跨帧缓存**，`pipeline` 是缓存值；
+            /// 句柄让「缓存是否仍指向同一根管线」可判定 —— 管线被释放/重建后
+            /// `Get()` 返回 nullptr，调用方重新解析，不会静默用错管线。
+            PipelineHandle pipeline_handle;
+
             /// EDS 1/2/3：管线对象**不保存**渲染状态（见 `inc/hgl/vk/pipeline/VKPipeline.h`），
             /// 解析时得到的 `MaterialPipelineConfig` 必须与管线一起存下来 —— 它就是
             /// 「本实例在本 pass 下的动态渲染状态」的唯一来源，绘制期由批次带给
@@ -82,6 +89,7 @@ namespace hgl::ecs
             graph::mtl::MaterialPipelineConfig config;
 
             graph::Pipeline *depth_prepass_pipeline = nullptr;
+            PipelineHandle depth_prepass_pipeline_handle;
             graph::ShaderProgram *depth_prepass_program = nullptr;
             graph::mtl::MaterialPipelineConfig depth_prepass_config;
             MaterialDepthPrepassRole depth_prepass_role =
@@ -96,6 +104,7 @@ namespace hgl::ecs
             Entry &entry = entries[id][pass][shading_group];
             entry.pass = pass;
             entry.pipeline = pipeline;
+            entry.pipeline_handle = pass ? pass->HandleOfPipeline(pipeline) : PipelineHandle();
             entry.program = program;
             entry.config = config;
         }
@@ -111,6 +120,8 @@ namespace hgl::ecs
             entry.pass = pass;
             entry.depth_prepass_role = role;
             entry.depth_prepass_pipeline = depth_prepass_pipeline;
+            entry.depth_prepass_pipeline_handle =
+                pass ? pass->HandleOfPipeline(depth_prepass_pipeline) : PipelineHandle();
             entry.depth_prepass_program = depth_prepass_program;
             entry.depth_prepass_config = config;
         }
@@ -122,12 +133,11 @@ namespace hgl::ecs
             return entry ? entry->program : nullptr;
         }
 
-        /// 取本实例在 `pass` 下的管线；未登记 / pass 不匹配 ⇒ nullptr
+        /// 取本实例在 `pass` 下的管线；未登记 / pass 不匹配 / 句柄已失效 ⇒ nullptr
         graph::Pipeline *Get(EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
-
-            return entry ? entry->pipeline : nullptr;
+            return entry ? ValidatePipeline(*entry, entry->pipeline_handle) : nullptr;
         }
 
         /// 取本实例在 `pass` 下的动态渲染状态；未登记 / pass 不匹配 ⇒ 默认配置
@@ -152,7 +162,9 @@ namespace hgl::ecs
             EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
-            return entry ? entry->depth_prepass_pipeline : nullptr;
+            return entry ? ValidatePipeline(*entry, entry->depth_prepass_pipeline_handle,
+                                            entry->depth_prepass_pipeline)
+                         : nullptr;
         }
 
         graph::ShaderProgram *GetDepthPrepassProgram(
@@ -173,9 +185,34 @@ namespace hgl::ecs
         /// 摘除（实体销毁 / 管线失效时调用；未登记则忽略）
         void Clear(EntityID id) { entries.DeleteByKey(id); }
 
+        /// 诊断/测试用：取缓存条目原始内容（含句柄）；未登记返回 nullptr。
+        const Entry *GetEntry(EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
+        {
+            return FindEntry(id, pass, shading_group);
+        }
+
     private:
 
         UnorderedMap<EntityID, UnorderedMap<graph::RenderPass *, UnorderedMap<uint32_t, Entry>>> entries;
+
+        /// 缓存值 → 对外结果。句柄有效时必须以通道的解析为准：
+        /// 解析为空（管线已释放/通道已析构）或解析到别的管线（行号被复用）⇒ 一律 nullptr，
+        /// 让调用方重新解析，而不是把旧指针交给绘制。
+        graph::Pipeline *ValidatePipeline(const Entry &entry,
+                                          const PipelineHandle handle,
+                                          graph::Pipeline *cached = nullptr) const
+        {
+            graph::Pipeline *value = cached ? cached : entry.pipeline;
+
+            if (!handle.IsValid())
+                return value;   // 无句柄（未走通道登记的路径）：沿用改造前的直接读缓存
+
+            if (!entry.pass)
+                return nullptr;
+
+            graph::Pipeline *resolved = entry.pass->ResolvePipeline(handle);
+            return (resolved == value) ? resolved : nullptr;
+        }
 
         const Entry *FindEntry(EntityID id, graph::RenderPass *pass, uint32_t shading_group) const
         {

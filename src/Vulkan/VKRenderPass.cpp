@@ -37,6 +37,9 @@ RenderPass::~RenderPass()
     }
 
     LogDebug("[RenderPass::~RenderPass] Clearing pipeline_list...");
+    // 先让全部管线句柄失效，再清表：跨帧缓存持着句柄，销毁顺序反了会留下
+    // 「句柄仍有效、管线已没了」的窗口（P2-5）。
+    pipeline_slots.InvalidateAll();
     pipeline_memo.Clear();
     pipeline_list.Clear();
     LogDebug("[RenderPass::~RenderPass] Pipelines cleared, now destroying VkRenderPass");
@@ -176,6 +179,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
         entry.program_digest = program_digest;
         entry.strip_fragment_shader = strip_fragment_shader;
         entry.pipeline = p;
+        entry.pipeline_handle = pipeline_slots.Acquire(p);
         pipeline_memo.Add(entry);
     }
 
