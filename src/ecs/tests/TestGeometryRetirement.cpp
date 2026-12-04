@@ -41,6 +41,7 @@
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/GeometryRetirement.h>
+#include <hgl/graph/asset/PrimitiveAssetRegistry.h>
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -1491,6 +1492,95 @@ namespace
               "MarkGeometryActive 失败必须整体回滚（不允许半发布状态）");
     }
 
+    /**
+     * S4：对象寿命与关闭顺序 —— 与"池行被 pin"**分开**证明。
+     *
+     * S2 审计的结论是：行号由 `ReleaseDeferred(UINT64_MAX)` 钉住（设备域），而
+     * `PrimitiveAsset` 里是**非拥有裸 `Geometry*`**（对象域）。两者不是一回事，
+     * 因此必须分别给证据：
+     *
+     * 1. 对象域的保活来自"注册表仍在表里 + 退休闸拒绝销毁"，不是来自行号 pin；
+     * 2. 关闭时必须**先**清空 Primitive 绑定表（它持有指向几何注册表的裸指针），
+     *    再清空几何注册表 —— 反了就是关闭期的悬垂读。
+     */
+    void TestObjectLifetimeCloseOrder()
+    {
+        // ── 行为侧：两个注册表的 Clear 都必须是"退休闸说了算"，不是析构说了算 ──
+        {
+            GeometryAssetRegistry registry;             // 默认退休位是开的
+
+            registry.SetGPURetireOpen(false);
+
+            const uint32_t refused0 = registry.GetRefusedRetirementCount();
+
+            registry.Clear();
+
+            Check(refused0 + 1 == registry.GetRefusedRetirementCount(),
+                  "几何注册表：退休闸关闭 ⇒ Clear 必须被拒并记账（析构不是安全机制）");
+        }
+
+        {
+            using hgl::graph::PrimitiveAssetRegistry;
+
+            PrimitiveAssetRegistry primitives;
+
+            Check(primitives.IsGPURetireOpen(),
+                  "Primitive 注册表的退休位默认打开（独立使用时行为不变）");
+
+            primitives.SetGPURetireOpen(false);
+
+            const uint32_t refused0 = primitives.GetRefusedRetirementCount();
+
+            primitives.Clear();
+
+            Check(refused0 + 1 == primitives.GetRefusedRetirementCount(),
+                  "Primitive 注册表：退休闸关闭 ⇒ Clear 必须被拒并记账");
+            Check(0 == primitives.GetCount(),
+                  "空表被拒也不产生条目（拒绝路径不制造半成品）");
+
+            primitives.SetGPURetireOpen(true);
+            primitives.Clear();
+
+            Check(0 == primitives.GetCount(),
+                  "开闸后空表 Clear 正常走完（拒绝不是永久锁死）");
+        }
+
+        // ── 源码侧：关闭顺序 = Primitive 绑定表先于几何注册表 ──
+        AnsiString ctx_src, prim_src, geo_reg_src;
+
+        if(!ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/asset/PrimitiveAssetRegistry.cpp"),prim_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),geo_reg_src))
+        {
+            Check(false,"关闭顺序相关源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(OrderedBefore(ctx_src,"primitive_asset_registry_.Clear();",
+                            "geometry_asset_registry_.Clear();"),
+              "必须先清 Primitive 绑定表（它持有裸 Geometry*）再销毁几何句柄");
+        Check(OrderedBefore(ctx_src,"primitive_asset_registry_.Clear();",
+                            "primitive_asset_registry_.SetSources(nullptr, nullptr);"),
+              "清空后必须解除来源绑定（不留可继续装配的入口）");
+
+        // ── 源码侧：两个 Clear 的拒绝点都必须排在第一个 delete 之前 ──
+        Check(OrderedBefore(geo_reg_src,"if(!RetireAllowed(\"GeometryAssetRegistry::Clear\"))",
+                            "for(GeometryAsset *asset:assets)"),
+              "几何注册表：闸门检查必须先于任何 delete");
+        Check(OrderedBefore(prim_src,"if(!RetireAllowed(\"PrimitiveAssetRegistry::Clear\"))",
+                            "for(Entry *entry:entries)"),
+              "Primitive 注册表：闸门检查必须先于任何 delete");
+
+        // ── 源码侧：Primitive 注册表的 Clear 不得反向驱动几何注册表（不得代为退休） ──
+        const char *kPrimClear = "void PrimitiveAssetRegistry::Clear()";
+
+        Check(!SegmentContains(prim_src,kPrimClear,"}//namespace hgl::graph",
+                               "BeginRetire(")
+              && !SegmentContains(prim_src,kPrimClear,"}//namespace hgl::graph",
+                                  "GetGeometry("),
+              "Primitive 注册表不持有几何所有权，Clear 里不得调用几何退休/取几何指针");
+    }
+
     // 17 的 C 层：钉住析构 fail-closed 的判据、顺序与「pin 不归还、不写行」的硬约束。
     void TestDestructorFailClosedSourceContract()
     {
@@ -1740,6 +1830,7 @@ int main(int,char **)
     TestDestructorDispositionWithoutPool();
     TestPublishedGeometryIDOnlyForActive();
     TestPublishedGeometryIDConsumerContract();
+    TestObjectLifetimeCloseOrder();
     TestDestructorFailClosedSourceContract();
     TestPinModeRefusesSingleAssetUnload();
     TestBoundedEpochProofBoundaries();
