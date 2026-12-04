@@ -12,6 +12,7 @@
 
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
+#include <hgl/core/ResourceReleaseContext.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -259,6 +260,298 @@ namespace
         Check(0 == queue.Pump(&oracle), "P3-1 Unknown 不得释放任何资源");
         Check(1u == queue.PendingCount(), "P3-1 资源必须保留");
     }
+    // ── Q7：Query 回调触发记录表扩容（rh2-retirement-pump）───────────────
+    //
+    // Query 是虚回调：判定期间可以反过来入队/预留，记录表因此重分配。
+    // 泵动若持有指向表内元素的引用跨过 Query，引用和传给 Query 的 token
+    // 实参都会指向已释放的存储。这里用「载荷自带计数」钉住恰好一次：
+    // 扩容后既不得丢记录，也不得把同一条释放两次。
+
+    /// 释放回调：把载荷自带的计数 +1（恰好一次销毁的可判定证据）。
+    void HitRelease(void *, void *payload)
+    {
+        ++(*static_cast<int *>(payload));
+    }
+
+    /// 判定时入队的判定器：制造 Query 期间的记录表重分配。
+    class GrowingQueryOracle final : public SubmissionCompletionOracle
+    {
+    public:
+
+        DeferredRetirementQueue *queue       = nullptr;
+        int                     *spare       = nullptr;
+        mutable int              spare_left  = 0;
+        bool                     use_reserve = false;
+        mutable uint64           next_serial = 100;
+
+        SubmissionCompletion Query(const GpuSubmissionToken &) const override
+        {
+            if (spare_left > 0)
+            {
+                --spare_left;
+
+                if (use_reserve)
+                {
+                    DeferredRetirementQueue::RetirementReservation ticket;
+
+                    if (queue->Reserve(ticket, 7, 1))
+                        queue->CommitReservation(ticket, 7, 1, spare + spare_left, nullptr,
+                                                 HitRelease, MakeToken(next_serial));
+                }
+                else
+                {
+                    queue->Enqueue(spare + spare_left, nullptr, HitRelease, MakeToken(next_serial));
+                }
+
+                ++next_serial;
+            }
+
+            return SubmissionCompletion::Complete;
+        }
+    };
+
+    void TestQueryCallbackGrowsQueue()
+    {
+        // mode 0：Enqueue 扩容；mode 1：Reserve 扩容（另一条分配路径）。
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            int hits[8] = {};
+
+            DeferredRetirementQueue queue;
+            GrowingQueryOracle      oracle;
+
+            oracle.queue       = &queue;
+            oracle.spare       = hits + 4;
+            oracle.spare_left  = 4;
+            oracle.use_reserve = (mode == 1);
+
+            for (int i = 0; i < 4; ++i)
+                Check(queue.Enqueue(hits + i, nullptr, HitRelease, MakeToken(i + 1)),
+                      "Q7 前置：初始四条必须入队");
+
+            Check(4 == queue.Pump(&oracle), "Q7 Query 中扩容不得漏项（首轮恰好释放 4 条）");
+            Check(4u == queue.PendingCount(), "Q7 回调追加的四条必须延后一轮（不得丢）");
+
+            bool initial_once = true, appended_untouched = true;
+            for (int i = 0; i < 4; ++i)
+            {
+                if (hits[i] != 1)
+                    initial_once = false;
+                if (hits[4 + i] != 0)
+                    appended_untouched = false;
+            }
+            Check(initial_once, "Q7 首轮四条必须各释放恰好一次");
+            Check(appended_untouched, "Q7 回调追加的四条首轮不得被释放");
+
+            Check(4 == queue.Pump(&oracle), "Q7 第二轮必须释放追加的四条");
+            Check(0u == queue.PendingCount(), "Q7 两轮后队列必须清空");
+
+            bool all_once = true;
+            for (int i = 0; i < 8; ++i)
+                if (hits[i] != 1)
+                    all_once = false;
+            Check(all_once, "Q7 八条载荷必须各销毁恰好一次");
+            Check(8ull == queue.GetStats().total_enqueued, "Q7 入队计数必须为 8");
+            Check(8ull == queue.GetStats().total_released, "Q7 释放计数必须为 8");
+        }
+    }
+
+    // ── Q8：释放回调扩容 + 递归 Pump + 泵动中 Drain（rh2-retirement-pump）──
+    DeferredRetirementQueue          *g_growth_queue      = nullptr;
+    const SubmissionCompletionOracle *g_growth_oracle     = nullptr;
+    int                              *g_growth_spare      = nullptr;
+    int                               g_growth_left       = 0;
+    uint64                            g_growth_serial     = 200;
+    int                               g_inner_pump        = -1;
+    bool                              g_inner_drain       = true;
+    int                               g_inner_drain_count = -1;
+
+    /// 释放回调内部：重入 Pump、尝试 Drain、再入队一条（触发扩容）。
+    void GrowingRelease(void *, void *payload)
+    {
+        ++(*static_cast<int *>(payload));
+
+        g_inner_pump = g_growth_queue->Pump(g_growth_oracle);
+
+        ValueArray<DeferredRetirementQueue::Record> out;
+        g_inner_drain       = g_growth_queue->Drain(out);
+        g_inner_drain_count = out.GetCount();
+
+        if (g_growth_left > 0)
+        {
+            --g_growth_left;
+            g_growth_queue->Enqueue(g_growth_spare + g_growth_left, nullptr, HitRelease,
+                                    MakeToken(g_growth_serial++));
+        }
+    }
+
+    void TestReleaseCallbackGrowsQueue()
+    {
+        int hits[8] = {};
+
+        DeferredRetirementQueue queue;
+        ScriptedOracle          oracle;
+        oracle.complete_through = 1000;
+
+        g_growth_queue      = &queue;
+        g_growth_oracle     = &oracle;
+        g_growth_spare      = hits + 4;
+        g_growth_left       = 4;
+        g_growth_serial     = 200;
+        g_inner_pump        = -1;
+        g_inner_drain       = true;
+        g_inner_drain_count = -1;
+
+        for (int i = 0; i < 4; ++i)
+            Check(queue.Enqueue(hits + i, nullptr, GrowingRelease, MakeToken(i + 1)),
+                  "Q8 前置：初始四条必须入队");
+
+        Check(4 == queue.Pump(&oracle), "Q8 释放回调扩容不得漏项");
+        Check(0 == g_inner_pump, "Q8 回调内重入 Pump 必须延后（返回 0）");
+        Check(!g_inner_drain, "Q8 泵动中的 Drain 必须被拒");
+        Check(0 == g_inner_drain_count, "Q8 被拒的 Drain 不得交出任何记录");
+        Check(4u == queue.PendingCount(), "Q8 回调追加的四条必须延后一轮");
+
+        bool initial_once = true, appended_untouched = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (hits[i] != 1)
+                initial_once = false;
+            if (hits[4 + i] != 0)
+                appended_untouched = false;
+        }
+        Check(initial_once, "Q8 首轮四条必须各释放恰好一次");
+        Check(appended_untouched, "Q8 回调追加的四条首轮不得被释放");
+
+        Check(4 == queue.Pump(&oracle), "Q8 第二轮必须释放追加的四条");
+        Check(0u == queue.PendingCount(), "Q8 两轮后必须清空");
+
+        bool all_once = true;
+        for (int i = 0; i < 8; ++i)
+            if (hits[i] != 1)
+                all_once = false;
+        Check(all_once, "Q8 八条载荷必须各销毁恰好一次");
+        Check(8ull == queue.GetStats().total_released, "Q8 释放计数必须为 8");
+
+        g_growth_queue  = nullptr;
+        g_growth_oracle = nullptr;
+    }
+
+    // ── Q9：同址重建不得互相认领票据（rh2-retirement-pump）────────────────
+    void TestRebuiltQueueRejectsOldTicket()
+    {
+        int    payload  = 0;
+        uint64 first_id = 0;
+        DeferredRetirementQueue::RetirementReservation old_ticket;
+
+        {
+            DeferredRetirementQueue first;
+            first_id = first.QueueId();
+
+            // 身份是递增序号而不是 this：同址重建才可能被区分开。
+            Check(first_id != static_cast<uint64>(reinterpret_cast<uintptr_t>(&first)),
+                  "Q9 队列身份不得等于 this（同址重建的唯一区分依据）");
+            Check(first.Reserve(old_ticket, 1, 1), "Q9 前置：旧队列必须能预留");
+        }// 旧队列在此销毁，票据仍在调用方手里
+
+        DeferredRetirementQueue second;
+        Check(second.QueueId() != first_id, "Q9 重建后的队列身份必须不同");
+        Check(second.QueueId() != static_cast<uint64>(reinterpret_cast<uintptr_t>(&second)),
+              "Q9 新队列身份同样不得等于 this");
+
+        const uint64 foreign_before = second.GetStats().rejected_foreign_queue;
+        Check(!second.CommitReservation(old_ticket, 1, 1, &payload, nullptr, HitRelease, MakeToken(1)),
+              "Q9 旧队列的票据不得被重建后的队列认领");
+        Check(0u == second.PendingCount(), "Q9 拒绝不得入队");
+        Check(second.GetStats().rejected_foreign_queue == foreign_before + 1,
+              "Q9 必须归因为 foreign_queue");
+        Check(old_ticket.IsValid(), "Q9 拒绝不得作废票据");
+
+        DeferredRetirementQueue::RetirementReservation fresh;
+        Check(second.Reserve(fresh, 2, 1), "Q9 重建后的队列必须能预留");
+        Check(second.CommitReservation(fresh, 2, 1, &payload, nullptr, HitRelease, MakeToken(2)),
+              "Q9 重建后的队列必须能提交");
+
+        ScriptedOracle oracle;
+        oracle.complete_through = 2;
+        Check(1 == second.Pump(&oracle), "Q9 重建后的队列泵动必须释放 1 条");
+        Check(1 == payload, "Q9 恰好一次销毁");
+    }
+
+    // ── Q10：凭关闭证据 Drain —— 不回调、恰好一次、幂等（rh2-retirement-pump）
+    void TestDrainAfterCloseEvidence()
+    {
+        int hits[4] = {};
+
+        DeferredRetirementQueue queue;
+        ScriptedOracle          oracle;
+        oracle.complete_through = 2;
+
+        for (int i = 0; i < 4; ++i)
+            Check(queue.Enqueue(hits + i, nullptr, HitRelease, MakeToken(i + 1)),
+                  "Q10 前置：四条必须入队");
+
+        Check(2 == queue.Pump(&oracle), "Q10 关闭前只放已证明完成的两条");
+        Check(hits[0] == 1 && hits[1] == 1, "Q10 已完成的两条必须各释放一次");
+        Check(hits[2] == 0 && hits[3] == 0, "Q10 未完成的两条必须原样保留");
+
+        ValueArray<DeferredRetirementQueue::Record> out;
+        Check(queue.Drain(out), "Q10 泵动结束后 Drain 必须成功");
+        Check(2 == out.GetCount(), "Q10 必须交出剩余两条");
+        Check(0u == queue.PendingCount(), "Q10 Drain 后队列必须清空");
+        Check(hits[2] == 0 && hits[3] == 0, "Q10 Drain 不得执行释放回调");
+
+        // 关闭点由调用方按自己的销毁顺序统一处置。
+        for (int i = 0; i < out.GetCount(); ++i)
+            out[i].release(out[i].owner, out[i].payload);
+        Check(hits[2] == 1 && hits[3] == 1, "Q10 关闭点处置必须恰好一次");
+
+        ValueArray<DeferredRetirementQueue::Record> again;
+        Check(queue.Drain(again), "Q10 二次 Drain 必须仍成功（幂等）");
+        Check(0 == again.GetCount(), "Q10 二次 Drain 不得再交出记录");
+
+        oracle.complete_through = 10;
+        Check(0 == queue.Pump(&oracle), "Q10 Drain 后泵动不得再释放");
+
+        bool all_once = true;
+        for (int i = 0; i < 4; ++i)
+            if (hits[i] != 1)
+                all_once = false;
+        Check(all_once, "Q10 四条合计各销毁恰好一次");
+    }
+
+    // ── Q11：合法线程 —— 非法来源拿不到票据，泵动无从销毁（rh2-retirement-pump）
+    void TestIllegalThreadCannotReachPump()
+    {
+        ReleaseContextStore context(4);
+
+        const ReleaseOrigin legal{11, 21, 31};
+        Check(context.BindLifetime(legal), "Q11 前置：必须能绑定寿命域");
+
+        ReleaseTicket wrong;
+        Check(!context.Reserve(1, wrong, ReleaseOrigin{11, 21, 32}),
+              "Q11 非法线程的释放预留必须被拒");
+        Check(!wrong.IsValid(), "Q11 被拒不得发出票据");
+        Check(1ull == context.GetStats().rejected_wrong_origin, "Q11 必须归因为 wrong_origin");
+        Check(0u == context.GetStats().pending, "Q11 被拒不得占用在途名额");
+
+        int hits[2] = {};
+        DeferredRetirementQueue queue;
+        ScriptedOracle          oracle;
+        oracle.complete_through = 100;
+
+        // 没有票据 ⇒ 没有可入队的释放记录 ⇒ 泵动没有任何可销毁的东西。
+        Check(0 == queue.Pump(&oracle), "Q11 非法来源不得产生可泵动的记录");
+        Check(0u == queue.PendingCount(), "Q11 队列必须为空");
+        Check(hits[0] == 0 && hits[1] == 0, "Q11 载荷必须原样存活");
+
+        ReleaseTicket ok;
+        Check(context.Reserve(1, ok, legal), "Q11 合法线程必须能预留");
+        Check(queue.Enqueue(hits + 1, nullptr, HitRelease, MakeToken(1)),
+              "Q11 合法来源必须可入队");
+        Check(1 == queue.Pump(&oracle), "Q11 合法来源泵动必须释放 1 条");
+        Check(hits[1] == 1 && hits[0] == 0, "Q11 恰好一次且不误伤其他载荷");
+    }
 }//namespace
 
 // ── Q6：预留/提交/取消的语义（rh2-retire-reserve）───────────────────
@@ -314,6 +607,11 @@ int main()
     TestPumpDoesNotSkipSwappedRecords();
     TestDeviceOracleWithoutQueueIsUnknown();
     TestReservationContract();
+    TestQueryCallbackGrowsQueue();
+    TestReleaseCallbackGrowsQueue();
+    TestRebuiltQueueRejectsOldTicket();
+    TestDrainAfterCloseEvidence();
+    TestIllegalThreadCannotReachPump();
 
     if (g_failed != 0)
     {

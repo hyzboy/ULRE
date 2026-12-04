@@ -457,18 +457,19 @@ namespace hgl::graph
             // 倒序 + DeleteSwap：被换到当前位置的条目只是延后一轮，不会被跳过。
             for (int i = records.GetCount() - 1; i >= 0; --i)
             {
-                const Record &record = records[i];
+                // 先拷贝再判定：`Query` 与释放回调都是虚回调，可能反过来入队/预留
+                // 而让记录表重分配。指向表内元素的引用（连同传给 `Query` 的 token
+                // 实参）会在那一刻悬空，因此拷贝必须发生在任何回调之前。
+                // 回调只会追加记录，下标 `i` 处的条目不会被搬走，DeleteSwap 仍准确。
+                const Record copy = records[i];
 
-                if (owner_filter && record.owner != owner_filter)
+                if (owner_filter && copy.owner != owner_filter)
                     continue;
 
-                switch (oracle->Query(record.token))
+                switch (oracle->Query(copy.token))
                 {
                     case SubmissionCompletion::Complete:
                     {
-                        // 先拷贝再删表：释放回调可能反过来动本队列（重入），
-                        // 因此不能持有指向表内元素的引用跨过回调。
-                        const Record copy = record;
                         records.DeleteSwap(i);
 
                         copy.release(copy.owner, copy.payload);

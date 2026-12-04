@@ -12,13 +12,15 @@
 //   S3 回调内重入 Pump 被延后（返回 0），外层继续正常完成；
 //   S4 泵动中 Drain 被拒绝（不得在迭代期间清表）；
 //   S5 逐条完成时，未完成的来源不受影响；
-//   S6 空 oracle 一律保留（不做猜测）。
+//   S6 空 oracle 一律保留（不做猜测）；
+//   S7 借用归还发生在泵动回调内部时，等待项留到下一轮且恰好销毁一次。
 //
 // 纯 CPU：用可控 oracle 驱动，不依赖设备。
 // 运行：`TestRetirementQueueSource`，退出码 0 = 全部通过。
 
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceBorrow.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -27,13 +29,23 @@ using namespace hgl::graph;
 
 namespace
 {
+    /// 载荷析构钩子：用来在「释放回调正在执行」这一时刻插入动作（默认不启用）。
+    void (*g_on_payload_destroy)() = nullptr;
+
     struct Payload
     {
         static int alive;
         static int destroyed;
 
         Payload() { ++alive; }
-        ~Payload() { ++destroyed; --alive; }
+        ~Payload()
+        {
+            ++destroyed;
+            --alive;
+
+            if (g_on_payload_destroy)
+                g_on_payload_destroy();
+        }
     };
 
     int Payload::alive = 0;
@@ -249,6 +261,75 @@ namespace
         // 旧记录仍可由共享队列观察（不会凭空消失）。
         Check(queue.PendingCount() == 1, "S6 旧记录必须仍在共享队列中");
     }
+
+    // ── S7：借用归还发生在泵动回调内部（rh2-retirement-pump）──────────────
+    //
+    // 环的 Pump 先关联借用归还、再泵队列。若归还发生在队列释放回调内部，
+    // 本轮的关联已经做过 —— 那条等待项必须留到下一轮，既不得丢，也不得
+    // 在同一轮里被重复投递。
+
+    ResourceBorrow<GeometryAssetTag, Payload> *g_borrow_to_return = nullptr;
+
+    void ReturnBorrowDuringDestroy()
+    {
+        if (g_borrow_to_return)
+            g_borrow_to_return->Reset();
+    }
+
+    void TestBorrowReturnDuringPump()
+    {
+        // mode 0：经队列投递（Reserve/Commit/票据）；mode 1：CPU-only 环直接销毁。
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            const bool cpu_only_ring = (mode == 1);
+
+            const int alive_before     = Payload::alive;
+            const int destroyed_before = Payload::destroyed;
+
+            GeoMap slots;
+            slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+            DeferredRetirementQueue queue;
+            ResourceRetirementRing<GeometryAssetTag, Payload> ring(slots, queue, cpu_only_ring);
+
+            Payload *a = new Payload();
+            Payload *b = new Payload();
+
+            const auto ha = ring.Acquire(a);
+            const auto hb = ring.Acquire(b);
+
+            ResourceBorrow<GeometryAssetTag, Payload> borrow(slots, hb);
+
+            Check(ring.Retire(hb, MakeToken(2)), "S7 带借用退役必须成功");
+            Check(ring.WaitingBorrowCount() == 1, "S7 借用未归还前必须留在等待表");
+            Check(ring.Retire(ha, MakeToken(1)), "S7 另一条退役必须成功");
+            Check(ring.PendingRetirementCount() == 1, "S7 只有无借用的一条进了队列");
+
+            g_borrow_to_return   = &borrow;
+            g_on_payload_destroy = &ReturnBorrowDuringDestroy;
+
+            TestOracle complete;
+            Check(ring.Pump(&complete) == 1, "S7 首轮只释放已入队的一条");
+
+            g_on_payload_destroy = nullptr;
+            g_borrow_to_return   = nullptr;
+
+            Check(Payload::destroyed == destroyed_before + 1, "S7 首轮恰好销毁一个载荷");
+            Check(!borrow.IsValid(), "S7 回调内归还必须生效");
+            Check(ring.WaitingBorrowCount() == 1, "S7 泵动中归还的等待项必须留到下一轮");
+            Check(ring.PendingRetirementCount() == 0, "S7 本轮不得把等待项重复投进队列");
+
+            // 下一轮：关联后按环的声明选择投递路径，两条路径都只销毁一次。
+            const int second = ring.Pump(&complete);
+            Check(second == (cpu_only_ring ? 0 : 1),
+                  "S7 CPU-only 环直接销毁（不经队列）；否则经队列恰好投递一次");
+            Check(ring.WaitingBorrowCount() == 0, "S7 等待表必须清空");
+            Check(ring.PendingRetirementCount() == 0, "S7 队列必须清空");
+            Check(Payload::destroyed == destroyed_before + 2, "S7 两个载荷合计各销毁恰好一次");
+            Check(Payload::alive == alive_before, "S7 不得泄漏载荷");
+            Check(ring.GetStats().destroyed == 2, "S7 环的销毁账必须记满两条");
+        }
+    }
 }//namespace
 
 int main()
@@ -260,6 +341,7 @@ int main()
     TestNullOracleKeepsEverything();
     TestReentrancyAndDrainGuard();
     TestSourceIdentityIsStable();
+    TestBorrowReturnDuringPump();
 
     if (g_failed != 0)
     {
