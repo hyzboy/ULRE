@@ -309,6 +309,17 @@ GeometryDtorDisposition Geometry::ResolveDestructorDisposition() const
     {
     case GeometryState::Unpublished:
         //从没发布过 ⇒ 生成内核拿不到这些行号，立即归还是安全的（历史行为）。
+        //
+        //S2 把这条从「惯例」升成「结构性不变量 I1」：`RegisterMeshDrawParams()` 里
+        //`MarkGeometryActive()` 是最后一个成功步骤，且每条中途失败路径都会
+        //（a）先归还本轮的 range/ID、（b）把 `geometry_id` 抹回 0。
+        //注册进行中确实存在「id != 0 且状态仍 Unpublished」的瞬时窗口，但它落在
+        //发布调用自身的栈帧里（同一个对象、同一条线程，析构不可能插入其中）；
+        //失败退出时窗口已被 (a)(b) 关闭。并且对外读取口只有 `GetPublishedGeometryID()`，
+        //它对 Unpublished 一律返回 0 ⇒ 缓存侧（模板行 / 快照 / 线命令 / 4-ID 表）
+        //根本缓存不到这个行号。
+        //⇒ 立即归还不会与任何已提交的 GPU 读取撞车。若将来把发布改成跨线程
+        //（或允许在发布中途析构），必须重新证明 (a)(b) 的原子性，否则这里要退回 pin。
         return GeometryDtorDisposition::ReleasedUnpublished;
 
     case GeometryState::Retired:

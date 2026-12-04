@@ -90,6 +90,8 @@ namespace hgl::ecs
         /// 几何在设备级 `MeshDrawParams` 池里的行号（= 4-ID 的 `geometry_id`）；0 = 无几何。
         /// **按需从 asset 的几何反算**（几何是行的宿主，行号由它在创建期取得）——
         /// 本组件不缓存第二份，也就不会出现"几何换了行号、组件里还是旧的"这种漂移。
+        /// S2 起取的是 `Geometry::GetPublishedGeometryID()`：只有「已发布」的几何才返回非 0，
+        /// 因此 0 的语义严格是「没有可用的、已发布的行」，与 collect 的就绪判据同口径（不变量 I1）。
         uint32_t GetGeometryID() const;
 
         // Asset 里的默认配方——材质解析链的**基底来源**。作者把材质授权搬到数据层

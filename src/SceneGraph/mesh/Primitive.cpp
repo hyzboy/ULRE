@@ -84,7 +84,8 @@ Primitive *DirectCreatePrimitive(Geometry *geom,ShaderProgram *material,Pipeline
     const uint32_t attr_count=gvf.GetCount();
 
     GeometryDataBuffer *geom_data_buffer=new GeometryDataBuffer(attr_count,geom->GetIBO(),geom->GetVDM());
-    geom_data_buffer->geometry_id = geom->GetGeometryID();
+    // S2：行号会进 GPU 表，只认「已发布」状态（不变量 I1）。
+    geom_data_buffer->geometry_id = geom->GetPublishedGeometryID();
 
     for(uint32_t i=0;i<attr_count;i++)
     {
@@ -117,7 +118,7 @@ bool GeometryDataBuffer::Update(const Geometry *geom)
     if(!geom)
         return(false);
 
-    geometry_id = geom->GetGeometryID();
+    geometry_id = geom->GetPublishedGeometryID();
     ibo=geom->GetIBO();
     vdm=geom->GetVDM();
 

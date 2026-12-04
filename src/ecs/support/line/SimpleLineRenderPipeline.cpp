@@ -651,7 +651,9 @@ namespace hgl::ecs
             if (line_buffer_.geometry && pool && device_)
                 line_buffer_.geometry->EnsureMeshDrawParams(pool, device_);
 
-            const uint32_t geometry_id = line_buffer_.geometry ? line_buffer_.geometry->GetGeometryID() : 0;
+            // S2：这份命令进 GPU 常驻 SSBO，行号只认「已发布」状态（不变量 I1）。
+            const uint32_t geometry_id =
+                line_buffer_.geometry ? line_buffer_.geometry->GetPublishedGeometryID() : 0;
 
             if (pool && geometry_id != 0)
             {

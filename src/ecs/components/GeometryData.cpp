@@ -121,7 +121,9 @@ namespace hgl::ecs
         if (!primitiveAsset || !primitiveAsset->GetGeometry())
             return 0;
 
-        return primitiveAsset->GetGeometry()->GetGeometryID();
+        // S2：本值会被 collect 写进跨帧快照（MainFrameTopologySnapshot::draw_geometry_id）
+        // 并参与缓存哈希，因此只认「已发布」行号（不变量 I1）。
+        return primitiveAsset->GetGeometry()->GetPublishedGeometryID();
     }
 
     float GeometryData::GetBoundingRadius() const

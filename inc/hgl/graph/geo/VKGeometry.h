@@ -309,6 +309,25 @@ public:
     bool                RefreshClusterGeometryBaseRow();
 
     uint32_t            GetGeometryID() const { return geometry_id; }
+
+    /// S2：跨帧缓存 / GPU 间接命令**必须**用这个入口取 MeshDrawParams 行号。
+    /// 与 `GetGeometryID()` 的唯一差别：`Unpublished` 一律返回 0。
+    /// 依据（I1 发布纪律）：`RegisterMeshDrawParams()` 里 `MarkGeometryActive()` 是最后一个成功步骤，
+    /// 每条中途失败路径都会把本轮新申请的 `geometry_id` 抹回 0 再归还行号，
+    /// 所以「非 0」等价于「已发布过」；把这条纪律做成结构性保证，就不再有
+    /// 「拿到行号但生成内核/回读永远看不见该行」的中间态可被缓存下来。
+    /// `Closing` / `Retired` 不需要额外分支：`DetachRetirePayload()` 这个所有权分界点
+    /// 已经把 `geometry_id` 清 0（见该函数「交空本对象」段），退休后的行号本就不存在。
+    /// 此时本入口返回 0 ⇒ 消费者按「未就绪」降级；若它因此重试 `EnsureMeshDrawParams()`，
+    /// `RegisterMeshDrawParams()` 的 `IsRetiring()` 前置检查会拒绝重注册，不会分配新行，
+    /// 因而不会与退休记录争抢同一段区间。
+    /// 仅在本对象内读 `geometry_id` 的路径（AABB / Cluster 基址刷新、析构归还、退休快照）
+    /// 继续用原入口 `GetGeometryID()`。
+    uint32_t            GetPublishedGeometryID() const
+    {
+        return GeometryState::Unpublished == geometry_state ? 0u : geometry_id;
+    }
+
     uint32_t            GetMeshletOffset() const { return meshlet_descriptor_offset; }
     uint32_t            GetMeshletCount() const { return meshlet_count; }
     bool                SetMeshletData(const MeshletGeometryData &data);

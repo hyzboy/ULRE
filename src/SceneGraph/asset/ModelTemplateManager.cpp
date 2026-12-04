@@ -116,7 +116,8 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 
             const PrimitiveAsset &asset = content.assets[static_cast<size_t>(pi)];
             Geometry *geometry = asset.GetGeometry();
-            if (geometry && geometry->GetGeometryID() == 0u)
+            // S2：模板行跨帧常驻（且进 GPU），取行号只认「已发布」状态（不变量 I1）。
+            if (geometry && geometry->GetPublishedGeometryID() == 0u)
                 geometry->EnsureMeshDrawParams(registry, registry->GetDevice());
 
             ModelPartRow row;
@@ -125,8 +126,8 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
                                                          part_radius);
             row.aabb_extents = hgl::math::Vector4f(part_extent.x, part_extent.y, part_extent.z, 0.0f);
 
-            // 几何未流送就绪时 GetGeometryID() 为 0 ⇒ 展开跳过该部件（降级不多不少）。
-            row.geometry_id = geometry ? geometry->GetGeometryID() : 0u;
+            // 几何未流送就绪 / 尚未发布行时 GetPublishedGeometryID() 为 0 ⇒ 展开跳过该部件（降级不多不少）。
+            row.geometry_id = geometry ? geometry->GetPublishedGeometryID() : 0u;
             if (row.geometry_id != 0u)
             {
                 ++ready_geometry;

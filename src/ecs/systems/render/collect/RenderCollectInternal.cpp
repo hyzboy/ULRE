@@ -131,7 +131,9 @@ namespace hgl::ecs
                     {
                         auto *asset = assets[asset_index];
                         auto *geometry = asset ? asset->GetGeometry() : nullptr;
-                        if (geometry && geometry->GetGeometryID() == geometry_id)
+                        // S2：这里拿行号做反向匹配，用「已发布」口径与所有缓存侧一致（I1）；
+                        // 未发布的瞬时行号不该被判成「缓存里那个几何体」。
+                        if (geometry && geometry->GetPublishedGeometryID() == geometry_id)
                         {
                             out_geometry_vertex_format =
                                 &geometry->GetGeometryVertexFormat();

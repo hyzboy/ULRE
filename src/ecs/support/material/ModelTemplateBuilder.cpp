@@ -127,8 +127,9 @@ namespace hgl::ecs
         // Validate the entire input before allocating any GPU rows.
         for (uint32_t p = 0; p < part_count; ++p)
         {
+            // S2：模板行跨帧常驻并进 GPU，取行号只认「已发布」状态（不变量 I1）。
             const auto &input = parts[p];
-            if (input.geometry && input.geometry->GetGeometryID() == 0u)
+            if (input.geometry && input.geometry->GetPublishedGeometryID() == 0u)
                 input.geometry->EnsureMeshDrawParams(
                     registry, context->Environment().GetGPUDevice());
             const auto *row = runtime_table->Get(input.material.runtime_row);
@@ -138,7 +139,7 @@ namespace hgl::ecs
                           p, input.material.runtime_row);
                 return kInvalidModelTemplateID;
             }
-            if (!input.geometry || input.geometry->GetGeometryID() == 0u
+            if (!input.geometry || input.geometry->GetPublishedGeometryID() == 0u
              || !row || row->data_index_row == uint32_t(-1))
             {
                 if (status)
@@ -146,7 +147,8 @@ namespace hgl::ecs
                 return kInvalidModelTemplateID;
             }
             if (input.geometry->GetMeshDrawParamsRegistry() != registry
-             || !registry->IsActive(GlobalSSBOType::MeshDrawParams, input.geometry->GetGeometryID()))
+             || !registry->IsActive(GlobalSSBOType::MeshDrawParams,
+                                    input.geometry->GetPublishedGeometryID()))
             {
                 GLogError(u8"[BuildMultiMaterialModelTemplate] Geometry belongs to an unavailable domain: part=%u", p);
                 return kInvalidModelTemplateID;
@@ -198,7 +200,7 @@ namespace hgl::ecs
                     }
                 }
 
-                const uint32_t geo_id = geo ? geo->GetGeometryID() : 0u;
+                const uint32_t geo_id = geo ? geo->GetPublishedGeometryID() : 0u;
 
                 // 2. 匹配或划分 Shading Group
                 uint32_t group_idx = static_cast<uint32_t>(groups.GetCount());
@@ -540,12 +542,13 @@ namespace hgl::ecs
         if (!geo)
             return graph::ssbo::kInvalidModelTemplateID;
 
-        if (geo->GetGeometryID() == 0 && registry && context)
+        // S2：模板行跨帧常驻并进 GPU，取行号只认「已发布」状态（不变量 I1）。
+        if (geo->GetPublishedGeometryID() == 0 && registry && context)
         {
             geo->EnsureMeshDrawParams(registry, context->Environment().GetGPUDevice());
         }
 
-        const uint32_t geometry_id = geo->GetGeometryID();
+        const uint32_t geometry_id = geo->GetPublishedGeometryID();
         const hgl::math::AABB local_aabb = geo->GetBoundingVolumes().aabb;
         return BuildSinglePrimitiveModelTemplate(registry, context, geometry_id, local_aabb, desc,
                                                  geo->GetMeshletOffset(), geo->GetMeshletCount());

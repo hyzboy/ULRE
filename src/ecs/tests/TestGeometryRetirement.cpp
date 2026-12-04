@@ -1358,6 +1358,139 @@ namespace
         }
     }
 
+    /**
+     * 18：S2 —— 行号对外只有「已发布」一种口径（不变量 I1）。
+     *
+     * 这不是给某个调用点写的单测，而是把 I1 钉成**结构性**保证：
+     * · 未发布（Unpublished）时对象内可以暂时持有注册期取得的行号（归还责任在它身上），
+     *   但对外口 `GetPublishedGeometryID()` 必须是 0 ⇒ 缓存侧不可能缓存到未见过的行号；
+     * · 走到 Active 后两者一致；
+     * · 退休一经移交（`DetachRetirePayload` 交空）⇒ 对象两个口径都是 0，状态已是 Closing，
+     *   消费者不可能拿着旧行号继续寻址。
+     */
+    void TestPublishedGeometryIDOnlyForActive()
+    {
+        {
+            DispositionGeometry geo("published-unpublished");
+
+            geo.SetResidue(42u,0u,0u,0u,0u,0u);
+
+            Check(42u == geo.GetGeometryID(),"对象内仍持有注册期取得的行号（归还责任在它身上）");
+            Check(0u == geo.GetPublishedGeometryID(),
+                  "未发布 ⇒ 对外口径必须是 0（模板行/快照/命令表拿不到该行号）");
+
+            Check(geo.MarkGeometryActive(),"Unpublished → Active 是唯一发布转换");
+
+            Check(42u == geo.GetGeometryID() && 42u == geo.GetPublishedGeometryID(),
+                  "发布后两个口径一致：这条行号才允许被缓存");
+        }
+
+        // 退休移交：行号在所有权分界点就被清 0，状态随之进入 Closing。
+        {
+            DispositionGeometry geo("published-retire");
+            GeometryRetirePayload payload{};
+
+            geo.SetResidue(42u,3u,0u,0u,0u,0u);
+            Check(geo.MarkGeometryActive(),"先发布");
+
+            Check(geo.DetachRetirePayload(payload),"Active 移交受理");
+
+            Check(0u == geo.GetGeometryID() && 0u == geo.GetPublishedGeometryID(),
+                  "移交后对象不再持有行号，两个口径都必须是 0（防用旧行号继续寻址）");
+            Check(42u == payload.geometry_id,"行号随载荷交给退休记录，归还责任唯一");
+        }
+
+        // 从未注册的新对象：两个口径都是 0（0 = 无几何，不是「行 0」）。
+        {
+            DispositionGeometry geo("published-fresh");
+
+            Check(0u == geo.GetGeometryID() && 0u == geo.GetPublishedGeometryID(),
+                  "新对象未注册 ⇒ 两个口径都是 0");
+        }
+    }
+
+    /**
+     * 18 的 C 层：把所有**跨帧/进 GPU** 的行号读取口钉在 `GetPublishedGeometryID()` 上。
+     *
+     * 判据不是「函数存在」，而是「谁允许把行号带出对象」：任何一处回退成 `GetGeometryID()`
+     * 都会让 I1 重新退化为惯例，所以这里逐个消费者做源码契约。
+     */
+    void TestPublishedGeometryIDConsumerContract()
+    {
+        AnsiString geo_src, geo_hdr, tpl_mgr, tpl_builder, line_src, sline_src,
+                   prim_src, geom_data_src, geom_data_hdr, collect_internal;
+
+        if(!ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometry.cpp"),geo_src)
+           || !ReadSource(OS_TEXT("inc/hgl/graph/geo/VKGeometry.h"),geo_hdr)
+           || !ReadSource(OS_TEXT("src/SceneGraph/asset/ModelTemplateManager.cpp"),tpl_mgr)
+           || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),tpl_builder)
+           || !ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"),line_src)
+           || !ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"),sline_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/mesh/Primitive.cpp"),prim_src)
+           || !ReadSource(OS_TEXT("src/ecs/components/GeometryData.cpp"),geom_data_src)
+           || !ReadSource(OS_TEXT("inc/hgl/ecs/components/GeometryData.h"),geom_data_hdr)
+           || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollectInternal.cpp"),collect_internal))
+        {
+            Check(false,"相关源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // ── 闸门本体：只对 Unpublished 归零（不能顺手把 Closing 也归零，那会掩盖交空事实） ──
+        Check(SegmentContains(geo_hdr,"uint32_t            GetPublishedGeometryID() const",
+                              "uint32_t            GetMeshletOffset() const",
+                              "GeometryState::Unpublished == geometry_state ? 0u : geometry_id"),
+              "发布闸门的判据只能是 Unpublished（Active 返回真行号；Closing 由交空自然为 0）");
+
+        // ── 五个持久消费者必须走发布口径 ──
+        Check(SegmentContains(tpl_mgr,"ModelPartRow row;","row.material_id = 0u;",
+                              "GetPublishedGeometryID()"),
+              "模板行（跨帧 + 进 GPU）必须走发布口径");
+        Check(ContainsToken(tpl_builder,"const uint32_t geometry_id = geo->GetPublishedGeometryID();")
+              && ContainsToken(tpl_builder,"const uint32_t geo_id = geo ? geo->GetPublishedGeometryID() : 0u;"),
+              "模板构建的两处行号来源必须走发布口径");
+        Check(SegmentContains(line_src,"ECS:Line:MeshDrawCommands","if (pool && geometry_id != 0)",
+                              "GetPublishedGeometryID()"),
+              "线管线间接命令（GPU 常驻 SSBO）必须走发布口径");
+        Check(SegmentContains(sline_src,"ECS:SimpleLine:MeshDrawCommands","if (pool && geometry_id != 0)",
+                              "GetPublishedGeometryID()"),
+              "SimpleLine 间接命令同样必须走发布口径");
+        Check(ContainsToken(prim_src,"geom_data_buffer->geometry_id = geom->GetPublishedGeometryID();")
+              && ContainsToken(prim_src,"geometry_id = geom->GetPublishedGeometryID();"),
+              "4-ID 表写入点（legacy Primitive）必须走发布口径");
+        Check(SegmentContains(geom_data_src,"uint32_t GeometryData::GetGeometryID() const",
+                              "float GeometryData::GetBoundingRadius() const",
+                              "GetPublishedGeometryID()"),
+              "组件门面（快照 draw_geometry_id 的唯一来源）必须走发布口径");
+
+        // ── 反向匹配同样按发布口径（否则未发布瞬时行号会被判成「缓存里那个」） ──
+        Check(ContainsToken(collect_internal,"geometry->GetPublishedGeometryID() == geometry_id"),
+              "几何反查必须与缓存侧同口径");
+
+        // ── I1 的失败侧：每条注册失败出口都必须「先抹号 + 还 range」 ──
+        // 直接抹号的 4 条 + 走 Rollback 的 2 条（Cluster 基址行 / MarkGeometryActive）。
+        const AnsiString &reg = geo_src;
+        Check(ContainsToken(reg,"const bool acquired_geometry_id = geometry_id == 0;"),
+              "必须先记住「本次是否新申请」，否则重注册失败会误还别人的行");
+        Check(SegmentContains(reg,"if (!meshlet_data.IsValid())","const uint32_t descriptor_count",
+                              "pool->ReleaseID(GlobalSSBOType::MeshDrawParams, geometry_id);")
+              && SegmentContains(reg,"if (!meshlet_data.IsValid())","const uint32_t descriptor_count",
+                                 "geometry_id = 0;"),
+              "畸形 meshlet 数据分支必须抹号");
+        Check(SegmentContains(reg,"if (descriptor_offset == uint32_t(-1)",
+                              "hgl::ValueArray<ssbo::MeshletDescriptorRow> upload_descriptors;",
+                              "geometry_id = 0;"),
+              "Meshlet 段申请失败分支必须抹号");
+        Check(OrderedBefore(reg,"void Geometry::RollbackMeshDrawParamsRegistration",
+                            "ReleaseID(GlobalSSBOType::MeshDrawParams, id_to_release)"),
+              "Rollback 必须先抹 geometry_id 再归还（反了就留下悬空行号）");
+        Check(SegmentContains(reg,"cluster_*_offset 已全部就位","return true;",
+                              "RollbackMeshDrawParamsRegistration(pool)"),
+              "Cluster 基址行发布失败必须整体回滚成 Unpublished");
+        Check(SegmentContains(reg,"发布点：ID 与 8 段行号在位","return true;",
+                              "RollbackMeshDrawParamsRegistration(pool)"),
+              "MarkGeometryActive 失败必须整体回滚（不允许半发布状态）");
+    }
+
     // 17 的 C 层：钉住析构 fail-closed 的判据、顺序与「pin 不归还、不写行」的硬约束。
     void TestDestructorFailClosedSourceContract()
     {
@@ -1605,6 +1738,8 @@ int main(int,char **)
     TestRegistryPumpAccountingAndSeal();
     TestRetirementGateSourceContract();
     TestDestructorDispositionWithoutPool();
+    TestPublishedGeometryIDOnlyForActive();
+    TestPublishedGeometryIDConsumerContract();
     TestDestructorFailClosedSourceContract();
     TestPinModeRefusesSingleAssetUnload();
     TestBoundedEpochProofBoundaries();
