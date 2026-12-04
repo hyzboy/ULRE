@@ -589,6 +589,9 @@ add_ecs_test(TestPrimitiveHandleLifecycle tests/TestPrimitiveHandleLifecycle.cpp
 # 模型模板行号句柄化（P2-3）：ABA 防护 + 旧语义行号路径不变。
 add_ecs_test(TestModelTemplateHandleLifecycle tests/TestModelTemplateHandleLifecycle.cpp)
 
+# 材质配方句柄化（P2-4）：配方身份 + 变体等值性纳入 handle。
+add_ecs_test(TestMaterialRecipeHandleLifecycle tests/TestMaterialRecipeHandleLifecycle.cpp)
+
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
@@ -1494,6 +1497,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestModelTemplateHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;gpu-model" TIMEOUT 60)
+
+    # 材质配方句柄化（P2-4）
+    add_test(
+        NAME TestMaterialRecipeHandleLifecycle
+        COMMAND TestMaterialRecipeHandleLifecycle)
+    set_tests_properties(
+        TestMaterialRecipeHandleLifecycle
+        PROPERTIES LABELS "ecs;resource_handle;material" TIMEOUT 60)
 
     add_test(
         NAME TestVisibilityStorage

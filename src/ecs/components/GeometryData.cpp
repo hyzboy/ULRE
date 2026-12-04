@@ -171,13 +171,30 @@ namespace hgl::ecs
         if (!asset)
             return nullptr;
 
-        if (const auto *variant =
-                asset->FindVariantByPurpose(
-                    primitiveVariantPurpose,
-                    primitiveVariantIndex))
-            return variant->material_recipe;
+        const auto *variant =
+            asset->FindVariantByPurpose(primitiveVariantPurpose, primitiveVariantIndex);
 
-        return asset->GetMaterialRecipe();
+        if (!variant)
+            return asset->GetMaterialRecipe();
+
+        // 注册表来源的配方：句柄是权威身份。失效（表已 Clear / 记录被摘除）或
+        // 拿不到注册表时一律返回 nullptr —— 不拿无法证明有效的指针去解析材质。
+        if (variant->recipe_handle.IsValid())
+        {
+            Entity *owner = GetOwner();
+            ECSContext *context = owner ? owner->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
+
+            auto *gc = context ? context->Environment().GetGraphicsContext() : nullptr;
+            auto *registry = gc ? gc->GetMaterialRecipeRegistry() : nullptr;
+            if (!registry)
+                return nullptr;
+
+            const auto *recipe_asset = registry->Resolve(variant->recipe_handle);
+            return recipe_asset ? &recipe_asset->GetRecipe() : nullptr;
+        }
+
+        // 内联/调用方自持配方：沿用改造前的借用语义。
+        return variant->material_recipe;
     }
 
     bool GeometryData::GetLocalAABB(hgl::math::AABB& outAABB) const

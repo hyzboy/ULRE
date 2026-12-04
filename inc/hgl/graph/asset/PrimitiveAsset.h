@@ -2,6 +2,7 @@
 
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/graph/asset/GeometryAsset.h>
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/common/PrimitiveType.h>
 
@@ -21,15 +22,28 @@ namespace hgl::graph
     struct PrimitiveVariant
     {
         const mtl::MaterialRecipe *material_recipe = nullptr;
+
+        /**
+         * 配方的代际身份（P2-4）。
+         *
+         * 配方来自 `MaterialRecipeRegistry` 时由装配方填这里：注册表 `Clear()` 或摘除
+         * 失败记录后句柄失效，消费方解析为 nullptr 并 fail-closed。
+         *
+         * 句柄无效 ⇒ `material_recipe` 是**内联/调用方自持**的配方（示例、测试、
+         * 关卡装载都会这样做），按所有权契约保证寿命 —— 与改造前语义一致。
+         */
+        hgl::MaterialRecipeHandle recipe_handle;
+
         PrimitiveVariantPurpose purpose = PrimitiveVariantPurpose::Surface;
         uint16_t lod_index = 0;
 
-        bool IsValid() const { return material_recipe != nullptr; }
+        bool IsValid() const { return material_recipe != nullptr || recipe_handle.IsValid(); }
 
         /// 容器（`ValueArray`）内部的查找需要相等比较：按配方指针 + 用途 + LOD 判定。
         bool operator==(const PrimitiveVariant &rhs) const
         {
             return material_recipe == rhs.material_recipe
+                && recipe_handle == rhs.recipe_handle
                 && purpose == rhs.purpose
                 && lod_index == rhs.lod_index;
         }

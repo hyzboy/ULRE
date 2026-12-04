@@ -28,6 +28,7 @@
  */
 
 #include <hgl/graph/asset/MaterialRecipeAsset.h>
+#include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/type/ManagedArray.h>
 
 namespace hgl::graph
@@ -45,6 +46,10 @@ namespace hgl::graph::mtl
     class MaterialRecipeRegistry
     {
         ManagedArray<MaterialRecipeAsset> files;
+
+        /// 代际句柄槽表（P2-4）：跨帧引用配方必须持句柄。
+        /// 表在 `Clear()` / 摘除失败记录时先让句柄失效，消费方随后解析为 nullptr。
+        GenerationalSlotMap<MaterialRecipeTag, MaterialRecipeAsset> slot_map;
 
         bool ResolveAndValidate(MaterialRecipeAsset &asset,
                                 hgl::graph::TextureManager *texture_manager);
@@ -141,6 +146,56 @@ namespace hgl::graph::mtl
         const MaterialRecipeAsset *GetAssetAt(int index) const { return files.At(index); }
 
         int GetCount() const { return files.GetCount(); }
-        void Clear() { files.Clear(); }
+
+        // ── 代际句柄（P2-4）──────────────────────────────────────────────
+        //
+        // `PrimitiveVariant` 跨帧持有 `const MaterialRecipe*`；本表 `Clear()` 或摘除
+        // 失败记录时那个指针就悬空。句柄在失效后解析为 nullptr，消费方 fail-closed。
+
+        /// 句柄 → 配方资产；失效（已 Clear / 已摘除 / 非本表）返回 nullptr。
+        MaterialRecipeAsset *Resolve(const MaterialRecipeHandle handle)
+        {
+            return slot_map.Resolve(handle);
+        }
+
+        const MaterialRecipeAsset *Resolve(const MaterialRecipeHandle handle) const
+        {
+            return slot_map.Resolve(handle);
+        }
+
+        /// 配方资产 → 句柄；不在表中返回无效句柄。
+        MaterialRecipeHandle HandleOf(const MaterialRecipeAsset *asset) const
+        {
+            return slot_map.FindHandle(asset);
+        }
+
+        /// 运行时配方指针 → 句柄（装配期为一次性反查，线性扫描）
+        MaterialRecipeHandle HandleOfRecipe(const MaterialRecipe *recipe) const
+        {
+            if (!recipe)
+                return MaterialRecipeHandle();
+
+            for (int i = 0; i < files.GetCount(); ++i)
+            {
+                const MaterialRecipeAsset *asset = files.At(i);
+                if (asset && &asset->GetRecipe() == recipe)
+                    return slot_map.FindHandle(asset);
+            }
+
+            return MaterialRecipeHandle();
+        }
+
+        GenerationalSlotMap<MaterialRecipeTag, MaterialRecipeAsset>::Stats GetHandleStats() const
+        {
+            return slot_map.GetStats();
+        }
+
+        void Clear()
+        {
+            // 先失效、后销毁：反过来的话，释放与消费方一次 Resolve 之间会留下
+            // 「句柄仍有效、对象已没了」的窗口。
+            slot_map.InvalidateAll();
+            files.Clear();
+        }
     };
 }

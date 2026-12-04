@@ -1,4 +1,4 @@
-#include<hgl/graph/asset/PrimitiveAssetRegistry.h>
+﻿#include<hgl/graph/asset/PrimitiveAssetRegistry.h>
 #include<hgl/graph/asset/PrimitiveAssetFile.h>
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
 #include<hgl/asset/AssetURI.h>
@@ -96,6 +96,7 @@ namespace hgl::graph
         PrimitiveVariant surface_variant{};
 
         surface_variant.material_recipe=surface_recipe;
+        surface_variant.recipe_handle =recipe_registry->HandleOfRecipe(surface_recipe);
         surface_variant.purpose       =PrimitiveVariantPurpose::Surface;
         surface_variant.lod_index     =0;
 
@@ -119,6 +120,7 @@ namespace hgl::graph
             PrimitiveVariant variant{};
 
             variant.material_recipe=recipe;
+            variant.recipe_handle =recipe_registry->HandleOfRecipe(recipe);
             variant.purpose       =variant_spec->purpose;
             variant.lod_index     =variant_spec->lod_index;
 

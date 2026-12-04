@@ -1,4 +1,4 @@
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+﻿#include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/DomainEntrySource.h>
@@ -422,6 +422,10 @@ namespace hgl::graph::mtl
 
         asset->SetSource(source_label);
 
+        // 代际句柄（P2-4）：入表即登记身份。失败记录会在下面的推进里被摘掉，
+        // 摘除点会先让本句柄失效。
+        slot_map.Acquire(asset);
+
         // 名字取注册时定下的值：`ResolvePending` 可能摘掉别的记录（含本条的失败态），
         // 之后指针不再可信，只按名字回查。
         const AnsiString recipe_name = asset->GetAssetName();
@@ -533,9 +537,16 @@ namespace hgl::graph::mtl
         // `FindAssetByName` 因此永远不会返回一个用不了的配方。
         for (int i = files.GetCount() - 1; i >= 0; --i)
         {
-            const MaterialRecipeAsset *asset = files[i];
+            MaterialRecipeAsset *asset = files[i];
             if (asset && asset->GetState() == MaterialRecipeAssetState::Failed)
+            {
+                // 先让句柄失效，再删对象：单条记录也可能已被 PrimitiveVariant 引用。
+                const MaterialRecipeHandle handle = slot_map.FindHandle(asset);
+                if (handle.IsValid())
+                    slot_map.Release(handle);
+
                 files.DeleteAt(i);
+            }
         }
 
         return ready_count;
@@ -594,9 +605,16 @@ namespace hgl::graph::mtl
 
         for (int i = files.GetCount() - 1; i >= 0; --i)
         {
-            const MaterialRecipeAsset *asset = files[i];
+            MaterialRecipeAsset *asset = files[i];
             if (asset && asset->GetState() == MaterialRecipeAssetState::Failed)
+            {
+                // 先让句柄失效，再删对象：单条记录也可能已被 PrimitiveVariant 引用。
+                const MaterialRecipeHandle handle = slot_map.FindHandle(asset);
+                if (handle.IsValid())
+                    slot_map.Release(handle);
+
                 files.DeleteAt(i);
+            }
         }
 
         return failed_count;
