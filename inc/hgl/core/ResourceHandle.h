@@ -28,7 +28,8 @@
  * 语义约定：
  *  - 默认构造 = **无效句柄**（domain == 0）；
  *  - `IsValid()` 只说明"结构上像某个域的资源"，**不**说明该资源仍然存活 ——
- *    存活判定必须经 `GenerationalSlotMap::Resolve()`；
+ *    存活判定必须经 `GenerationalSlotMap::IsAlive()`；取数据要么用 `ResourceBorrow`
+ *    拿租约，要么用会计数的 `PeekForDiagnostics()`（rh2-borrow）；
  *  - 句柄只在本进程/本引擎实例内有意义，**不是**可持久化资产 URI；
  *  - 原始字通道只有 `LowWord/HighWord` 与 `FromRaw`，供序列化、协议与遥测。
  *

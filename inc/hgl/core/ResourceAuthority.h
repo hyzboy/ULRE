@@ -244,7 +244,7 @@ namespace hgl
             if (!handle.IsKindOfTag())
                 return nullptr;
 
-            return store->Peek(handle);
+            return store->PeekUnleased(handle);
         }
     };
 

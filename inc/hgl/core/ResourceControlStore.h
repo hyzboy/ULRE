@@ -60,6 +60,7 @@ namespace hgl
         InvalidHandle,      ///< 原始身份非法 / kind 不符
         StaleIdentity,      ///< 域、索引、代际、存活任一项不匹配
         Closing,            ///< 注册域已进入关闭（禁止新借用，已有借用仍可归还）
+        Released,           ///< 租约已归还（Reset/移动/析构后）；不得继续报告 Ok
     };
 
     inline const char *GetSlotReleaseResultName(const SlotReleaseResult result) noexcept
@@ -101,6 +102,7 @@ namespace hgl
             uint64 borrow_rejected_closing = 0; ///< 域关闭导致的拒绝
             uint64 blocked_release_count = 0;
             uint64 deferred_released     = 0;
+            uint64 unleased_peek_count   = 0;   ///< 无租约裸指针窥探次数（rh2-borrow 逃逸可归因）
         };
 
         /**
@@ -379,33 +381,27 @@ namespace hgl
             }
         }
 
-        Payload *Resolve(const Handle handle)
+        /**
+         * 无租约裸指针窥探的**唯一**入口（rh2-borrow）。
+         *
+         * 与「借租约」的区别只在于「留痕」：每次调用都计入 `unleased_peek_count`，
+         * 使「拿裸指针但不借租约」的生产路径可被逐表归因；它**不**阻止物理回收，
+         * 返回值不得跨帧/跨调用持有。需要跨回收点存活时用 `ResourceBorrow`。
+         */
+        Payload *PeekUnleased(const Handle handle) noexcept
         {
-            const Payload *resolved = static_cast<const ResourceControlStore *>(this)->Resolve(handle);
-            return const_cast<Payload *>(resolved);
+            return const_cast<Payload *>(static_cast<const ResourceControlStore *>(this)->PeekUnleased(handle));
         }
 
-        const Payload *Resolve(const Handle handle) const
+        const Payload *PeekUnleased(const Handle handle) const noexcept
         {
-            const Slot *slot = ResolveSlot(handle);
-            if (!slot)
-            {
-                ++stats.stale_resolve_count;
-                return nullptr;
-            }
-
-            return slot->payload;
+            ++stats.unleased_peek_count;
+            return Resolve(handle);
         }
 
         bool IsAlive(const Handle handle) const noexcept
         {
             return ResolveSlot(handle) != nullptr;
-        }
-
-        Payload *Peek(const Handle handle) const noexcept
-        {
-            const Slot *slot = ResolveSlot(handle);
-            return slot ? slot->payload : nullptr;
         }
 
         /**
@@ -739,6 +735,30 @@ namespace hgl
         }
 
     private:
+
+        /**
+         * 解析核心：只供本类的计数入口（`PeekUnleased` / `TryBorrow`）与友元槽表使用。
+         *
+         * 刻意放在 private：取得裸指针必须经过 `PeekUnleased` 留痕，或经过 `TryBorrow`
+         * 拿租约（rh2-borrow）。不允许存在「静默解析、不计数、不推迟回收」的第二条路。
+         */
+        Payload *Resolve(const Handle handle)
+        {
+            const Payload *resolved = static_cast<const ResourceControlStore *>(this)->Resolve(handle);
+            return const_cast<Payload *>(resolved);
+        }
+
+        const Payload *Resolve(const Handle handle) const
+        {
+            const Slot *slot = ResolveSlot(handle);
+            if (!slot)
+            {
+                ++stats.stale_resolve_count;
+                return nullptr;
+            }
+
+            return slot->payload;
+        }
 
         int SlotCount() const noexcept { return slot_index.GetCount(); }
 

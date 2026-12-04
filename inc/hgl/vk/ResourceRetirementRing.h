@@ -157,7 +157,7 @@ namespace hgl::graph
         RetireResult RetireDetailed(const Handle handle, const GpuSubmissionToken &token,
                                     const char *reason = nullptr)
         {
-            if (!slots->Peek(handle))
+            if (!slots->IsAlive(handle))
             {
                 ++stats.retire_rejected;
                 ++stats.rejected_stale;
@@ -232,7 +232,7 @@ namespace hgl::graph
                 return RetireResult::RejectedNoToken;
             }
 
-            if (!slots->Peek(handle))
+            if (!slots->IsAlive(handle))
             {
                 ++stats.retire_rejected;
                 ++stats.rejected_stale;

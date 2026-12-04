@@ -514,6 +514,83 @@ namespace
 
         map.BindReleaseContext(nullptr);
     }
+
+    // ── B15：归还后结论必须是 Released，不得继续报告 Ok（rh2-borrow）────────
+    void TestResetReportsReleasedNotOk()
+    {
+        GeoMap map; InitMap(map);
+        Payload payload;
+
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "B15 前置：登记必须成功");
+
+        GeoBorrow borrow(map, handle);
+        Check(borrow.GetStatus() == BorrowStatus::Ok, "B15 前置：成功借用的结论必须是 Ok");
+
+        borrow.Reset();
+        Check(!borrow.IsValid(), "B15 归还后不得仍是有效租约");
+        Check(borrow.GetStatus() == BorrowStatus::Released,
+              "B15 归还后结论必须改成 Released（旧实现仍报告 Ok）");
+        Check(nullptr == borrow.Get(), "B15 归还后不得再交出载荷");
+
+        // 重复 Reset 安全，结论保持 Released。
+        borrow.Reset();
+        Check(borrow.GetStatus() == BorrowStatus::Released, "B15 重复归还后结论不得改写");
+
+        // 移动赋值同样要先归还旧租约，结论随后跟随新租约。
+        GeoBorrow first(map, handle);
+        GeoBorrow second(map, handle);
+        Check(second.GetStatus() == BorrowStatus::Ok, "B15 前置：第二份借用必须成功");
+        second = static_cast<GeoBorrow &&>(first);
+        Check(second.GetStatus() == BorrowStatus::Ok, "B15 移动后结论必须跟随新租约");
+        Check(first.GetStatus() == BorrowStatus::StoreUnavailable,
+              "B15 被移动走的对象不得冒充有效租约");
+
+        // 借用失败的结论必须保留真实原因，不能被归还路径改写成 Released。
+        const GeometryHandle forged = GeometryHandle::FromRaw(0, handle.HighWord());
+        GeoBorrow failed(map, forged);
+        Check(!failed.IsValid(), "B15 前置：伪造句柄不得借用成功");
+        Check(failed.GetStatus() != BorrowStatus::Ok && failed.GetStatus() != BorrowStatus::Released,
+              "B15 失败结论必须保留原因码（不冒充已归还）");
+        failed.Reset();
+        Check(failed.GetStatus() != BorrowStatus::Ok, "B15 失败对象 Reset 后不得报告 Ok");
+    }
+
+    // ── B16：裸指针窥探逐次计数，租约借用不计入（rh2-borrow）───────────────
+    void TestUnleasedPeekIsAttributable()
+    {
+        GeoMap map; InitMap(map);
+        Payload a;
+        Payload b;
+
+        const GeometryHandle ha = map.Acquire(&a);
+        const GeometryHandle hb = map.Acquire(&b);
+        Check(ha.IsValid() && hb.IsValid(), "B16 前置：两份登记必须成功");
+        Check(0 == map.GetUnleasedPeekCount(), "B16 前置：新表不得有窥探计数");
+
+        Check(map.PeekForDiagnostics(ha) == &a, "B16 窥探必须解析到载荷");
+        Check(1 == map.GetUnleasedPeekCount(), "B16 每次裸指针窥探必须计数");
+
+        const GeoMap &const_map = map;
+        Check(nullptr != const_map.PeekForDiagnostics(hb), "B16 常量视图同样必须解析");
+        Check(2 == map.GetUnleasedPeekCount(), "B16 常量路径同样必须计数");
+
+        const uint64 before = map.GetUnleasedPeekCount();
+        {
+            GeoBorrow borrow = GeoBorrow::Borrow(map, hb);
+            Check(borrow.IsValid() && borrow.Get() == &b, "B16 Borrow 工厂必须给出可用租约");
+            Check(before == map.GetUnleasedPeekCount(), "B16 走租约的解析不得计入窥探");
+        }
+
+        Check(map.GetStats().borrow_acquired == 1, "B16 走租约的解析必须计入借用");
+        Check(before == map.GetUnleasedPeekCount(), "B16 归还租约也不得计入窥探");
+
+        // 失效句柄的窥探同样计数：生产路径的每次裸指针访问都可归因，含失败访问。
+        Check(nullptr != map.Release(ha), "B16 前置：无借用时释放必须立即交还载荷");
+        Check(nullptr == map.PeekForDiagnostics(ha), "B16 失效句柄必须解析为空");
+        Check(before + 1 == map.GetUnleasedPeekCount(),
+              "B16 对失效句柄的窥探同样必须计数（失败也要可归因）");
+    }
 }//namespace
 
 int main()
@@ -534,6 +611,8 @@ int main()
     TestTryCloseBlockedByBorrow();
     TestClosingRejectsNewBorrow();
     TestTryCloseBlockedByReleaseTask();
+    TestResetReportsReleasedNotOk();
+    TestUnleasedPeekIsAttributable();
 
     if (g_failed != 0)
     {

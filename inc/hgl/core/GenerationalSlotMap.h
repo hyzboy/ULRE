@@ -6,7 +6,12 @@
  * 职责刻意做窄（不掺业务、不碰 GPU、不做延迟释放）：
  *   BindDomain 绑定本表所属的注册域（分配前、一次性）
  *   Acquire    分配槽位并给出句柄（代际 +1）
- *   Resolve    **唯一**的安全解引用入口；任何一项不匹配就返回 nullptr 并计数
+ *   TryBorrow  安全解引用入口（RAII 租约）：任何一项不匹配就拒绝并计数；
+ *              租约期间载荷不得被物理回收，恰好归还一次
+ *   PeekForDiagnostics / ResourceControlStore::PeekUnleased
+ *              无租约裸指针的**唯一**入口：每次调用计入 GetUnleasedPeekCount()，
+ *              供逐表归因；不得跨帧/跨回收点持有
+ *   IsAlive    只判存活，不交裸指针
  *   Release    让句柄立即失效并把槽位交回空闲表（载荷由调用方处置）
  *
  * 存储位置（rh1-control-store）：控制块与索引已搬进独立的
@@ -295,14 +300,16 @@ namespace hgl
          *
          * 这里**不再**提供名为 `Resolve` 的公开裸指针入口：调用方必须显式选择
          * 「我要一份有租约的借用」(`ResourceBorrow`) 还是「我只是在诊断里看一眼」。
-         * 本函数的返回值**不得**跨帧/跨调用持有 —— 它不阻止物理回收。
+         * 本函数的返回值**不得**跨帧/跨调用持有 —— 它不阻止物理回收；每次调用都
+         * 计入 `GetUnleasedPeekCount()`，便于逐表归因未走租约的生产解析。
          */
-        Payload *PeekForDiagnostics(const Handle handle) { return store->Resolve(handle); }
-        const Payload *PeekForDiagnostics(const Handle handle) const { return store->Resolve(handle); }
+        Payload *PeekForDiagnostics(const Handle handle) { return store->PeekUnleased(handle); }
+        const Payload *PeekForDiagnostics(const Handle handle) const { return store->PeekUnleased(handle); }
+
+        /// 本表无租约裸指针窥探的累计次数（生产逃逸归因用，rh2-borrow）。
+        uint64 GetUnleasedPeekCount() const noexcept { return store->GetStats().unleased_peek_count; }
 
         bool IsAlive(const Handle handle) const noexcept { return store->IsAlive(handle); }
-
-        Payload *Peek(const Handle handle) const noexcept { return store->Peek(handle); }
 
         /// 带原因的借用结论；成功时返回的载荷必须由 `ReturnBorrow` 归还。
         BorrowStatus TryBorrow(const Handle handle, Payload *&out_payload) noexcept

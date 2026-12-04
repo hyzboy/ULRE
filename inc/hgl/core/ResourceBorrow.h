@@ -63,6 +63,17 @@ namespace hgl
             AssignStatus();
         }
 
+        /// 生产侧推荐入口：拿到的就是带租约的 RAII 句柄，不留裸指针逃逸口。
+        static ResourceBorrow Borrow(Map &slot_map, const Handle borrowed_handle)
+        {
+            return ResourceBorrow(slot_map, borrowed_handle);
+        }
+
+        static ResourceBorrow Borrow(const SharedPtr<Store> &shared_store, const Handle borrowed_handle)
+        {
+            return ResourceBorrow(shared_store, borrowed_handle);
+        }
+
         /// 带原因的成功/失败结论（rh2-borrow）：调用方不必靠空指针猜原因。
         static ResourceBorrow TryBorrow(Map &slot_map, const Handle borrowed_handle,
                                         BorrowStatus *out_status = nullptr)
@@ -127,21 +138,31 @@ namespace hgl
 
     private:
 
-        /// 取一次租约并记录结论；失败即为空租约，不持有强引用。
+        /// 取一次租约并记录结论；失败即为空租约，不持有强引用，但保留真实失败原因。
         void AssignStatus() noexcept
         {
-            status = store ? store->TryBorrow(handle, payload)
-                           : BorrowStatus::StoreUnavailable;
+            const BorrowStatus result = store ? store->TryBorrow(handle, payload)
+                                              : BorrowStatus::StoreUnavailable;
 
-            if (status != BorrowStatus::Ok)
-                Reset();
+            if (result != BorrowStatus::Ok)
+            {
+                // 手工清场而不是调用 Reset()：Reset 会把结论改写成 Released，
+                // 调用方就拿不到「为什么借不到」了（rh2-borrow）。
+                store   = SharedPtr<Store>();
+                payload = nullptr;
+                handle  = Handle();
+                status  = result;
+                return;
+            }
+
+            status = BorrowStatus::Ok;
         }
 
     public:
 
         bool IsValid() const noexcept { return payload != nullptr; }
 
-        /// 最近一次取得的结论（`Ok` 以外都表示空租约）。
+        /// 最近一次取得的结论（`Ok` 以外都表示空租约；归还后为 `Released`）。
         BorrowStatus GetStatus() const noexcept { return status; }
 
         explicit operator bool() const noexcept { return payload != nullptr; }
@@ -153,6 +174,7 @@ namespace hgl
         const Handle &GetHandle() const noexcept { return handle; }
 
         /// 提前归还（析构会自动做；重复调用安全）。不分配、不访问槽表。
+        /// 归还后结论变为 `Released`，不得再报告 `Ok`（rh2-borrow）。
         void Reset() noexcept
         {
             if (store && payload)
@@ -161,6 +183,7 @@ namespace hgl
             store   = SharedPtr<Store>();
             payload = nullptr;
             handle  = Handle();
+            status  = BorrowStatus::Released;
         }
     };
 }//namespace hgl
