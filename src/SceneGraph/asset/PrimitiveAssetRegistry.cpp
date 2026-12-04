@@ -1,5 +1,6 @@
 ﻿#include<hgl/graph/asset/PrimitiveAssetRegistry.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
+#include<hgl/core/ResourceRegistryTransaction.h>
 #include<hgl/graph/asset/PrimitiveAssetFile.h>
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
 #include<hgl/asset/AssetURI.h>
@@ -146,7 +147,11 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        RegisterEntry(entry);
+        if(!RegisterEntry(entry))
+        {
+            delete entry;
+            return(nullptr);
+        }
 
         return(entry);
     }
@@ -238,16 +243,41 @@ namespace hgl::graph
         return(entry?&entry->asset:nullptr);
     }
 
-    void PrimitiveAssetRegistry::RegisterEntry(Entry *entry)
+    bool PrimitiveAssetRegistry::RegisterEntry(Entry *entry)
     {
         if(!entry)
-            return;
+            return(false);
+
+        // 容器容量先备齐：提交之后的入表不允许再分配。
+        try
+        {
+            entries.Reserve(entries.GetCount()+1);
+        }
+        catch(...)
+        {
+            GLogError(u8"[PrimitiveAssetRegistry] 条目表扩容失败，条目未入表");
+            return(false);
+        }
+
+        ResourceRegistryTransaction<PrimitiveAssetTag,PrimitiveAsset> tx;
+
+        if(tx.PrepareUnnamed(slot_map,&entry->asset)!=RegistryPrepareResult::Ok)
+        {
+            GLogError(u8"[PrimitiveAssetRegistry] 图元身份预留失败，条目未入表");
+            return(false);
+        }
+
+        if(!tx.Commit().IsValid())
+        {
+            GLogError(u8"[PrimitiveAssetRegistry] 图元身份提交被否决，条目未入表");
+            return(false);
+        }
 
         entries.Add(entry);
-        slot_map.Acquire(&entry->asset);
 
         // 遥测（P4-4）
         GetResourceTelemetryLedger().Publish(slot_map, sizeof(PrimitiveAsset));
+        return(true);
     }
 
     void PrimitiveAssetRegistry::Clear()

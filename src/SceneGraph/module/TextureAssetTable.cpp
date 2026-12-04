@@ -5,6 +5,7 @@
 #include<hgl/graph/asset/RenderTargetAsset.h>
 #include<hgl/graph/asset/TextureArraySpec.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
+#include<hgl/core/ResourceRegistryTransaction.h>
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
 
@@ -35,16 +36,42 @@ namespace hgl::graph
         }
     }
 
-    void TextureAssetTable::RegisterAsset(TextureAsset *asset)
+    bool TextureAssetTable::RegisterAsset(TextureAsset *asset)
     {
         if (!asset)
-            return;
+            return false;
+
+        // 容器容量先备齐：提交之后的入表不允许再分配，否则「身份已发、表里没有」
+        // 的窗口会重新出现。
+        try
+        {
+            assets.Reserve(assets.GetCount() + 1);
+        }
+        catch (...)
+        {
+            GLogError(u8"[TextureAssetTable] 资产表扩容失败，资产未入表");
+            return false;
+        }
+
+        ResourceRegistryTransaction<TextureAssetTag, TextureAsset> tx;
+
+        if (tx.PrepareUnnamed(slot_map, asset) != RegistryPrepareResult::Ok)
+        {
+            GLogError(u8"[TextureAssetTable] 纹理身份预留失败，资产未入表");
+            return false;
+        }
+
+        if (!tx.Commit().IsValid())
+        {
+            GLogError(u8"[TextureAssetTable] 纹理身份提交被否决，资产未入表");
+            return false;
+        }
 
         assets.Add(asset);
-        slot_map.Acquire(asset);
 
         // 遥测（P4-4）：把本表的健康度推给全局账本。
         GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset));
+        return true;
     }
 
     TextureAsset *TextureAssetTable::ResolveAsset(const TextureHandle handle) const
@@ -117,7 +144,11 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        RegisterAsset(asset);
+        if (!RegisterAsset(asset))
+        {
+            delete asset;
+            return(nullptr);
+        }
 
         // 追踪用：句柄入表 = 进入 TextureStreamingSystem 的工作集（之后会被无条件读盘）。
         // 想知道"这个文件是谁要开的"，往上看同一条 URI 的 [MaterialRecipeRegistry] 归属日志。
@@ -167,7 +198,11 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        RegisterAsset(asset);
+        if (!RegisterAsset(asset))
+        {
+            delete asset;
+            return(nullptr);
+        }
 
         // 追踪用：数组句柄在**创建期**就同步读盘装配（与文件句柄的异步流送不同）
         GLogDebug(u8"[TextureAssetTable] 纹理数组句柄入表：#%d（total=%d）%s spec=%s",
@@ -243,7 +278,11 @@ namespace hgl::graph
             }
         }
 
-        RegisterAsset(asset);
+        if (!RegisterAsset(asset))
+        {
+            delete asset;
+            return(nullptr);
+        }
 
         return(asset);
     }
@@ -264,7 +303,11 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        RegisterAsset(asset);
+        if (!RegisterAsset(asset))
+        {
+            delete asset;
+            return(nullptr);
+        }
 
         return(asset);
     }

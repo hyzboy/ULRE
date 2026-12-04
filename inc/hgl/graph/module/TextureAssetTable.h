@@ -117,7 +117,11 @@ namespace hgl::graph
     private:
 
         /// 统一入表点：维护 `assets` 与句柄槽表的一致性（禁止两处各加一次）。
-        void RegisterAsset(TextureAsset *asset);
+        ///
+        /// 两阶段登记（rh2-registry-commit）：身份预留 + 提交全部成功后才入表。
+        /// 返回 false ⇒ 资产**没有**入表、也没有拿到句柄，所有权仍在调用方手里，
+        /// 调用方必须自行销毁，绝不能返回一个「表里查不到」的资产指针。
+        bool RegisterAsset(TextureAsset *asset);
 
         GenerationalSlotMap<TextureAssetTag, TextureAsset> slot_map;
     };

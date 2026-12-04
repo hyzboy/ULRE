@@ -460,10 +460,40 @@ namespace hgl
             return store->TryBorrow(handle, out_payload);
         }
 
-        /// 登记事务的槽表侧准备：只预留容量，不改变身份。
+        /// 登记事务的槽表侧容量预留（兼容入口）：只预留容量，不改变身份。
         bool ReserveSlotCapacityForRegistration() noexcept
         {
             return store->ReserveSlotCapacityForRegistration();
+        }
+
+        using RegistrationReservation = typename Store::RegistrationReservation;
+
+        /// 两阶段登记的真实预留（rh2-registry-commit）：索引/控制块/授权准入全部前移。
+        RegistrationReservation ReserveRegistration(Payload *payload)
+        {
+            return store->ReserveRegistration(payload);
+        }
+
+        /// 提交预留：不分配。域关闭/设备换代 ⇒ 就地取消并返回无效句柄。
+        Handle CommitRegistration(const RegistrationReservation &reservation) noexcept
+        {
+            return store->CommitRegistration(reservation);
+        }
+
+        /// 取消预留：不分配，载荷所有权交回调用方。
+        void CancelRegistration(const RegistrationReservation &reservation) noexcept
+        {
+            store->CancelRegistration(reservation);
+        }
+
+        /// 预留凭据对应的（尚未提交的）身份：仅供登记事务做依赖边预检，不可解析。
+        Handle ReservationIdentity(const RegistrationReservation &reservation) const noexcept
+        {
+            if (!reservation.valid)
+                return Handle();
+
+            return Handle::Make(store->GetDomain(),
+                                typename Handle::SlotRef{reservation.index, reservation.generation});
         }
 
         bool ReturnBorrow(const Handle handle) noexcept { return store->ReturnBorrow(handle); }

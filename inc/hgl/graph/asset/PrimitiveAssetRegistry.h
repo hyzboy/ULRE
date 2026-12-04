@@ -62,7 +62,10 @@ namespace hgl::graph
         Entry *FindEntry(const U8String &resource_id)const;
 
         /// 统一入表点：维护 `entries` 与句柄槽表的一致性（禁止两处各加一次）
-        void RegisterEntry(Entry *entry);
+        ///
+        /// 两阶段登记（rh2-registry-commit）：身份预留 + 提交全部成功后才入表。
+        /// 返回 false ⇒ 条目没有入表也没有句柄，所有权仍在调用方手里。
+        bool RegisterEntry(Entry *entry);
 
         /// 把规约装配成一条 Entry（几何 + 配方全部解析成功才算数）
         Entry *BuildEntry(const PrimitiveAssetSpec &spec,const U8String &resource_id);

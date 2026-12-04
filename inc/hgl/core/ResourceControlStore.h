@@ -103,6 +103,31 @@ namespace hgl
             uint64 blocked_release_count = 0;
             uint64 deferred_released     = 0;
             uint64 unleased_peek_count   = 0;   ///< 无租约裸指针窥探次数（rh2-borrow 逃逸可归因）
+
+            // ── 两阶段登记（rh2-registry-commit）──────────────────────────
+            uint32 reserved_count           = 0; ///< 已预留未提交的登记槽
+            uint64 registration_prepared    = 0;
+            uint64 registration_committed   = 0;
+            uint64 registration_cancelled   = 0;
+            uint64 registration_rejected    = 0; ///< 预留/提交被否决（授权、设备、容量、内存）
+        };
+
+        /**
+         * 登记预留凭据（rh2-registry-commit）。
+         *
+         * Prepare 阶段真实占下索引与控制块后交出的凭据；Commit/Cancel 只认它。
+         * 预留槽既不在空闲表里也不 alive：`Acquire` 拿不到它，`Resolve`/`TryBorrow`
+         * 也解析不到它 —— 在途登记对外完全不可见。
+         */
+        struct RegistrationReservation
+        {
+            uint32 index      = 0;
+            uint32 generation = 0;
+            bool   valid      = false;
+
+            /// 失败归因：true = 拥有授权/设备代际/域无效（准入否决），
+            /// false = 容量或内存不足。供上层区分「不可登记」与「暂时挤不下」。
+            bool admission_failed = false;
         };
 
         /**
@@ -128,6 +153,7 @@ namespace hgl
             bool     alive           = false;
             bool     sealed          = false; ///< 代际耗尽：永不复用
             bool     release_pending = false; ///< 已请求释放但仍有借用：载荷暂留
+            bool     reserved        = false; ///< 登记已预留未提交：不可解析、不可复用
 
             ~Slot() {}
         };
@@ -480,14 +506,212 @@ namespace hgl
         }
 
         /**
-         * 登记事务的槽表侧准备（rh2-registry-commit）。
+         * 登记事务的槽表侧容量预留（兼容入口）。
          *
          * 只预留空闲表容量，不分配身份、不改变任何槽位；失败时调用方无需回滚。
-         * 之后 `Acquire` 的容量前提已满足，提交阶段不再承担扩容失败风险。
+         * 真正的两阶段登记请用 `ReserveRegistration`：它把索引/控制块/授权准入
+         * 全部前移，提交阶段才不会承担扩容失败风险。
          */
         bool ReserveSlotCapacityForRegistration() noexcept
         {
             return ReserveOneFreeSlot();
+        }
+
+        /**
+         * 登记事务的槽表侧**真实预留**（rh2-registry-commit）。
+         *
+         * 与 `ReserveSlotCapacityForRegistration` 的区别：这里把索引、控制块、
+         * 代际、拥有授权与设备代际准入全部做完，槽位进入 `reserved` 态。
+         * 之后 `CommitRegistration` 只翻标志与计数，不再承担任何分配失败风险。
+         *
+         * 失败 ⇒ 返回无效凭据，既有身份/计数一字未动（只可能多出空闲表容量）。
+         */
+        RegistrationReservation ReserveRegistration(Payload *payload)
+        {
+            RegistrationReservation reservation;
+
+            if (!payload || domain == 0)
+            {
+                ++stats.registration_rejected;
+                reservation.admission_failed = true;
+                return reservation;
+            }
+
+            // 拥有授权与设备代际在**准备**阶段裁决：提交阶段不得再做准入判断。
+            if (domain_authority && !domain_authority->IsAlive(domain))
+            {
+                ++stats.registration_rejected;
+                reservation.admission_failed = true;
+                return reservation;
+            }
+
+            if (!DeviceGenerationMatches())
+            {
+                ++stats.registration_rejected;
+                reservation.admission_failed = true;
+                return reservation;
+            }
+
+            // 先为「取消/归还」预留一个空闲位：Cancel 因此不分配。
+            // 放在最前面，失败时后面的索引/控制块一个都没碰。
+            if (!ReserveOneFreeSlot())
+            {
+                ++stats.registration_rejected;
+                return reservation;
+            }
+
+            uint32 index = 0;
+
+            for (;;)
+            {
+                bool reused = false;
+
+                while (!free_indices.IsEmpty())
+                {
+                    const int last = free_indices.GetCount() - 1;
+                    const uint32 candidate = free_indices[last];
+
+                    free_indices.Delete(last);
+
+                    const Slot &probe = At(static_cast<int>(candidate));
+                    if (probe.sealed || probe.reserved)
+                        continue;   // 防御：这两类槽都不应出现在空闲表
+
+                    index  = candidate;
+                    reused = true;
+                    break;
+                }
+
+                if (!reused)
+                {
+                    const int count = slot_index.GetCount();
+
+                    if (static_cast<uint32>(count) >= slot_capacity_limit)
+                    {
+                        ++stats.registration_rejected;
+                        return reservation;
+                    }
+
+                    try
+                    {
+                        if (inject_acquire_failure)
+                            throw int(0);
+
+                        slot_index.Reserve(count + 1);
+                    }
+                    catch (...)
+                    {
+                        ++stats.registration_rejected;
+                        return reservation;
+                    }
+
+                    Slot *created = nullptr;
+                    try
+                    {
+                        created = blocks.Create();
+                    }
+                    catch (...)
+                    {
+                        ++stats.registration_rejected;
+                        return reservation;
+                    }
+
+                    try
+                    {
+                        slot_index.Add(created);
+                    }
+                    catch (...)
+                    {
+                        const int last = blocks.GetCount() - 1;
+                        if (last >= 0)
+                            blocks.DeleteAt(last);
+
+                        ++stats.registration_rejected;
+                        return reservation;
+                    }
+
+                    index = static_cast<uint32>(count);
+                }
+
+                Slot &slot = At(static_cast<int>(index));
+
+                const uint32 next = slot.generation + 1u;
+                if (next == 0u)
+                {
+                    slot.sealed          = true;
+                    slot.alive           = false;
+                    slot.reserved        = false;
+                    slot.payload         = nullptr;
+                    slot.borrow_count    = 0;
+                    slot.release_pending = false;
+
+                    ++stats.generation_wrap_count;
+                    continue;
+                }
+
+                slot.generation      = next;
+                slot.payload         = payload;
+                slot.alive           = false;
+                slot.reserved        = true;
+                slot.borrow_count    = 0;
+                slot.release_pending = false;
+
+                ++stats.reserved_count;
+                ++stats.registration_prepared;
+
+                reservation.index      = index;
+                reservation.generation = slot.generation;
+                reservation.valid      = true;
+                return reservation;
+            }
+        }
+
+        /**
+         * 提交预留（rh2-registry-commit）：**不分配**。
+         *
+         * 唯一的非成功路径是「准备与提交之间域被关闭 / 设备换代」——那是生命周期
+         * 否决而非分配失败，此时就地取消预留，绝不在死域里发出可解析身份。
+         */
+        Handle CommitRegistration(const RegistrationReservation &reservation) noexcept
+        {
+            Slot *slot = FindReservedSlot(reservation);
+
+            if (!slot)
+            {
+                ++stats.registration_rejected;
+                return Handle();
+            }
+
+            if ((domain_authority && !domain_authority->IsAlive(domain))
+                || !DeviceGenerationMatches())
+            {
+                CancelReservedSlot(*slot, reservation.index);
+                ++stats.registration_rejected;
+                return Handle();
+            }
+
+            slot->reserved = false;
+            slot->alive    = true;
+
+            if (stats.reserved_count > 0)
+                --stats.reserved_count;
+
+            ++stats.live_count;
+            ++stats.total_acquired;
+            ++stats.registration_committed;
+
+            return Handle::Make(domain,
+                typename Handle::SlotRef{reservation.index, slot->generation});
+        }
+
+        /// 取消预留（rh2-registry-commit）：**不分配**，载荷所有权交回调用方。
+        void CancelRegistration(const RegistrationReservation &reservation) noexcept
+        {
+            Slot *slot = FindReservedSlot(reservation);
+            if (!slot)
+                return;
+
+            CancelReservedSlot(*slot, reservation.index);
         }
 
         /**
@@ -621,7 +845,7 @@ namespace hgl
             for (int i = 0; i < SlotCount(); ++i)
             {
                 const Slot &slot = At(i);
-                if (!slot.alive && !slot.sealed && !slot.release_pending)
+                if (!slot.alive && !slot.sealed && !slot.release_pending && !slot.reserved)
                     ++snapshot.free_count;
             }
 
@@ -681,6 +905,15 @@ namespace hgl
             for (int i = 0; i < SlotCount(); ++i)
             {
                 Slot &slot = At(i);
+
+                // 在途预留同样必须作废：否则控制块里会一直留着调用方的载荷指针，
+                // 而调用方早已按「准备失败/取消」把它销毁了。
+                if (slot.reserved)
+                {
+                    CancelReservedSlot(slot, static_cast<uint32>(i));
+                    continue;
+                }
+
                 if (!slot.alive)
                     continue;
 
@@ -866,6 +1099,40 @@ namespace hgl
                 // 容量已预留仍失败属极端情况：槽位不复用（占位），但身份已失效。
                 ++stats.reject_count;
             }
+        }
+
+        /// 凭据 → 预留槽。代际/标志任一不符即视为凭据失效（重复提交/取消）。
+        Slot *FindReservedSlot(const RegistrationReservation &reservation) noexcept
+        {
+            if (!reservation.valid || domain == 0)
+                return nullptr;
+
+            if (static_cast<int>(reservation.index) >= SlotCount())
+                return nullptr;
+
+            Slot *slot = &At(static_cast<int>(reservation.index));
+
+            if (!slot->reserved || slot->alive || slot->generation != reservation.generation)
+                return nullptr;
+
+            return slot;
+        }
+
+        /// 预留槽就地作废：清载荷、归还空闲位。不分配（容量已在预留时备妥）。
+        void CancelReservedSlot(Slot &slot, const uint32 index) noexcept
+        {
+            slot.reserved        = false;
+            slot.payload         = nullptr;
+            slot.borrow_count    = 0;
+            slot.release_pending = false;
+
+            if (stats.reserved_count > 0)
+                --stats.reserved_count;
+
+            ++stats.registration_cancelled;
+
+            if (!slot.sealed)
+                PushFreeSlot(index);
         }
 
         /// 最后一次借用归还：把载荷移入推迟释放表，并回收槽位。

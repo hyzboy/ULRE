@@ -1,5 +1,6 @@
 ﻿#include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
+#include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/DomainEntrySource.h>
@@ -423,9 +424,20 @@ namespace hgl::graph::mtl
 
         asset->SetSource(source_label);
 
-        // 代际句柄（P2-4）：入表即登记身份。失败记录会在下面的推进里被摘掉，
-        // 摘除点会先让本句柄失效。
-        slot_map.Acquire(asset);
+        // 代际句柄（P2-4 / rh2-registry-commit）：两阶段登记，身份预留 + 提交全部
+        // 成功才算入表。失败时把刚建的记录摘掉，绝不留下「表里有记录、身份没发」
+        // 的半登记。
+        ResourceRegistryTransaction<MaterialRecipeTag, MaterialRecipeAsset> tx;
+
+        if (tx.PrepareUnnamed(slot_map, asset) != RegistryPrepareResult::Ok
+            || !tx.Commit().IsValid())
+        {
+            GLogError(u8"[MaterialRecipeRegistry] 配方身份登记失败，记录已摘除: source=%ls",
+                      source_label);
+            files.Remove(asset);
+            return false;
+        }
+
         GetResourceTelemetryLedger().Publish(slot_map, sizeof(mtl::MaterialRecipeAsset));
 
         // 名字取注册时定下的值：`ResolvePending` 可能摘掉别的记录（含本条的失败态），

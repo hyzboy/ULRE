@@ -1,6 +1,7 @@
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
+#include<hgl/core/ResourceRegistryTransaction.h>
 #include<hgl/vk/VKDevice.h>
 #include<cstdint>
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
@@ -186,6 +187,39 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
 
     if(p)
     {
+        // 两阶段登记（rh2-registry-commit）：容器容量先备齐，身份预留 + 提交全部
+        // 成功后才入表。失败时销毁管线并返回空，绝不留下「表里有管线、身份没发」
+        // 的半登记。
+        bool capacity_ready = true;
+        try
+        {
+            pipeline_list.Reserve(pipeline_list.GetCount()+1);
+            pipeline_memo.Reserve(pipeline_memo.GetCount()+1);
+        }
+        catch(...)
+        {
+            capacity_ready = false;
+        }
+
+        ResourceRegistryTransaction<PipelineTag,Pipeline> tx;
+
+        if(!capacity_ready
+         ||tx.PrepareUnnamed(pipeline_slots,p)!=RegistryPrepareResult::Ok)
+        {
+            GLogError(u8"[RenderPass] 管线身份预留失败，管线未入表");
+            delete p;
+            return(nullptr);
+        }
+
+        const auto pipeline_handle = tx.Commit();
+
+        if(!pipeline_handle.IsValid())
+        {
+            GLogError(u8"[RenderPass] 管线身份提交被否决，管线未入表");
+            delete p;
+            return(nullptr);
+        }
+
         if(!pipeline_list.Contains(p))
             pipeline_list.Add(p);
 
@@ -193,7 +227,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
         entry.program_digest = program_digest;
         entry.strip_fragment_shader = strip_fragment_shader;
         entry.pipeline = p;
-        entry.pipeline_handle = pipeline_slots.Acquire(p);
+        entry.pipeline_handle = pipeline_handle;
         pipeline_memo.Add(entry);
 
         // 遥测（P4-4）：管线按通道分表，账本按大类汇总。

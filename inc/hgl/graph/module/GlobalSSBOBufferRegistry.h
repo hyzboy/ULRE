@@ -10,6 +10,7 @@
 #include <hgl/mtl/MaterialDataBlock.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
+#include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
@@ -298,7 +299,18 @@ public:
             }
             slot->template_id = id;
 
-            model_template_slots.Acquire(slot);
+            // 两阶段登记（rh2-registry-commit）：身份预留 + 提交全部成功后才算登记。
+            // 失败时连行号一起退回，绝不发出无人认领的行号，也不留下没有身份的模板行。
+            ResourceRegistryTransaction<ModelTemplateTag, ModelTemplateSlot> tx;
+
+            if (tx.PrepareUnnamed(model_template_slots, slot) != RegistryPrepareResult::Ok
+                || !tx.Commit().IsValid())
+            {
+                GLogError(u8"[GlobalSSBOBufferRegistry] 模板行身份登记失败，行号已退回");
+                model_template_slot_store.Remove(slot);
+                pool->Release(id);
+                return ActiveRowPool::InvalidRowID;
+            }
 
             // 遥测（P4-4）：把模板行的健康度推给全局账本。
             GetResourceTelemetryLedger().Publish(model_template_slots,

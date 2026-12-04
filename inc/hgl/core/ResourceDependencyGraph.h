@@ -182,6 +182,13 @@ namespace hgl
         uint64                   serial  = 0;
     };
 
+    /// 登记事务给出的一条依赖：被依赖方身份 + 诊断原因（只存静态字面量）。
+    struct ResourceDependencySpec
+    {
+        ResourceRef dependency;
+        const char *reason = nullptr;
+    };
+
     class ResourceDependencyGraph
     {
     public:
@@ -228,6 +235,18 @@ namespace hgl
             NotCyclic,
             Cyclic,
             AllocationFailed,
+        };
+
+        /// 端点预检的失败归因，与 `rejected_*` 一一对应（Register 与登记预检共用）。
+        enum class EdgePrecheck
+        {
+            Ok,
+            Closed,
+            Invalid,
+            Self,
+            Kind,
+            Dead,
+            Policy,
         };
 
         /// 反向索引的一条链结点：指向权威边数组的下标 + 同桶下一条链。
@@ -324,6 +343,136 @@ namespace hgl
                  const char *reason = nullptr) noexcept
         {
             return Register(dependent, dependency, reason, false) >= 0;
+        }
+
+        /**
+         * 登记事务的依赖边**预检 + 容量预留**：一条边也不产生。
+         *
+         * `dependent` 允许是尚未提交的预留身份（它此刻还探不活），故只做结构、
+         * 域、kind、策略校验；被依赖方必须已经身份级存活。整批要么全部通过，
+         * 要么一条不动 —— 失败时对应 `rejected_*` 递增，调用方据此回滚整个登记。
+         *
+         * 通过后边表容量已按 `count` 一次性预留到位，`CommitEdgesForRegistration`
+         * 期间不再扩容。
+         */
+        bool ReserveEdgesForRegistration(const ResourceRef dependent,
+                                         const ResourceDependencySpec *specs,
+                                         const uint32 count) noexcept
+        {
+            if (closed)
+            {
+                ++stats.rejected_closed;
+                return false;
+            }
+
+            if (count == 0)
+                return true;
+
+            if (!specs)
+            {
+                ++stats.rejected_invalid;
+                return false;
+            }
+
+            for (uint32 i = 0; i < count; ++i)
+            {
+                const EdgePrecheck precheck =
+                    ValidateEndpoints(dependent, specs[i].dependency, true);
+
+                if (precheck != EdgePrecheck::Ok)
+                {
+                    CountPrecheck(precheck);
+                    return false;
+                }
+
+                // 本批边全部从 dependent 出发，能进入 dependent 的路径只可能来自
+                // 既有边，故对既有图逐条做可达性检查即可覆盖整批的成环风险。
+                switch (CheckCycle(specs[i].dependency, dependent))
+                {
+                    case CycleCheck::Cyclic:
+                        ++stats.rejected_cycle;
+                        return false;
+
+                    case CycleCheck::AllocationFailed:
+                        ++stats.rejected_allocation;
+                        return false;
+
+                    default:
+                        break;
+                }
+            }
+
+            if (!ReserveEdgeCapacityFor(count))
+            {
+                ++stats.rejected_allocation;
+                return false;
+            }
+
+            return true;
+        }
+
+        /**
+         * 提交已预留的登记边：**不分配**（容量由预检阶段备好）。
+         *
+         * 同键边幂等复用。极端情况下追加仍失败时整批回滚，绝不留下半批边。
+         *
+         * @return 实际登记的边数（含幂等复用）；-1 = 前提被破坏，已整批回滚
+         */
+        int CommitEdgesForRegistration(const ResourceRef dependent,
+                                       const ResourceDependencySpec *specs,
+                                       const uint32 count) noexcept
+        {
+            if (count == 0)
+                return 0;
+
+            if (!specs || closed || !dependent.IsValid())
+            {
+                ++stats.rejected_invalid;
+                return -1;
+            }
+
+            const int base = edges.GetCount();
+            uint64 added = 0;
+            int installed = 0;
+
+            for (uint32 i = 0; i < count; ++i)
+            {
+                if (FindEdge(dependent, specs[i].dependency, specs[i].reason))
+                {
+                    ++installed;
+                    continue;
+                }
+
+                Edge edge;
+                edge.dependent  = dependent;
+                edge.dependency = specs[i].dependency;
+                edge.reason     = specs[i].reason;
+                edge.serial     = next_serial++;
+                edge.manual     = true;
+                edge.leases     = 0;
+
+                const int index = edges.Add(edge);
+
+                if (index < 0)
+                {
+                    while (edges.GetCount() > base)
+                        edges.Delete(edges.GetCount() - 1);
+
+                    stats.total_added -= added;
+                    ++stats.rejected_allocation;
+                    OnEdgesChanged();
+                    return -1;
+                }
+
+                ++added;
+                ++stats.total_added;
+                ++installed;
+            }
+
+            if (added > 0)
+                OnEdgesChanged();
+
+            return installed;
         }
 
         /**
@@ -636,63 +785,11 @@ namespace hgl
         int Register(const ResourceRef dependent, const ResourceRef dependency,
                      const char *reason, const bool leased) noexcept
         {
-            if (closed)
-            {
-                ++stats.rejected_closed;
-                return -1;
-            }
+            const EdgePrecheck precheck = ValidateEndpoints(dependent, dependency, false);
 
-            if (!dependent.IsValid() || !dependency.IsValid()
-                || dependent.Generation() == 0 || dependency.Generation() == 0)
+            if (precheck != EdgePrecheck::Ok)
             {
-                ++stats.rejected_invalid;
-                return -1;
-            }
-
-            if (dependent == dependency)
-            {
-                ++stats.rejected_self;
-                return -1;
-            }
-
-            // 未知 kind（不在已定义枚举区间）无法被任何解析器还原，先挡掉。
-            if (!dependent.HasDefinedKind() || !dependency.HasDefinedKind())
-            {
-                ++stats.rejected_kind;
-                return -1;
-            }
-
-            // 先按句柄自带的域 id 取域，再校验句柄自称的 kind 与域一致：不一致就是
-            // 拿错了域的句柄。这一步必须在探活之前——探活本身是按 kind 路由的，
-            // 用一个伪造的 kind 去探活只会得到「不存在」，把误用报成资源已死。
-            ResourceDomainInfo dependent_domain;
-            ResourceDomainInfo dependency_domain;
-
-            if (!GetResourceDomainRegistry().Query(dependent.high, dependent_domain)
-                || !GetResourceDomainRegistry().Query(dependency.high, dependency_domain))
-            {
-                ++stats.rejected_dead;
-                return -1;
-            }
-
-            // 句柄自称的 kind 必须与端点所在域一致：不一致就是拿错了域的句柄，
-            // 之后按 kind 做的策略判断全都不可信。
-            if (dependent.Kind() != dependent_domain.kind
-                || dependency.Kind() != dependency_domain.kind)
-            {
-                ++stats.rejected_kind;
-                return -1;
-            }
-
-            if (!DependentExists(dependent) || !DependentExists(dependency))
-            {
-                ++stats.rejected_dead;
-                return -1;
-            }
-
-            if (!PolicyCompatible(dependent_domain, dependency_domain))
-            {
-                ++stats.rejected_policy;
+                CountPrecheck(precheck);
                 return -1;
             }
 
@@ -1152,21 +1249,95 @@ namespace hgl
             return true;
         }
 
-        /// 先预留一条边容量；失败返回 false，调用方不得改动任何状态。
-        bool ReserveEdgeCapacity() noexcept
+        /**
+         * 端点合法性预检：`Register` 与登记事务的边预留共用同一套判据与顺序，
+         * 避免两条路径对「什么算一条合法边」产生分歧。
+         *
+         * `dependent_pending` 为真时跳过依赖方的身份级探活 —— 它还在预留态，
+         * 此刻本就探不活；结构、域、kind、策略仍逐项校验。被依赖方永远必须探活。
+         */
+        EdgePrecheck ValidateEndpoints(const ResourceRef dependent,
+                                       const ResourceRef dependency,
+                                       const bool dependent_pending) const noexcept
         {
+            if (closed)
+                return EdgePrecheck::Closed;
+
+            if (!dependent.IsValid() || !dependency.IsValid()
+                || dependent.Generation() == 0 || dependency.Generation() == 0)
+                return EdgePrecheck::Invalid;
+
+            if (dependent == dependency)
+                return EdgePrecheck::Self;
+
+            // 未知 kind（不在已定义枚举区间）无法被任何解析器还原，先挡掉。
+            if (!dependent.HasDefinedKind() || !dependency.HasDefinedKind())
+                return EdgePrecheck::Kind;
+
+            // 先按句柄自带的域 id 取域，再校验句柄自称的 kind 与域一致：不一致就是
+            // 拿错了域的句柄。这一步必须在探活之前——探活本身是按 kind 路由的，
+            // 用一个伪造的 kind 去探活只会得到「不存在」，把误用报成资源已死。
+            ResourceDomainInfo dependent_domain;
+            ResourceDomainInfo dependency_domain;
+
+            if (!GetResourceDomainRegistry().Query(dependent.high, dependent_domain)
+                || !GetResourceDomainRegistry().Query(dependency.high, dependency_domain))
+                return EdgePrecheck::Dead;
+
+            if (dependent.Kind() != dependent_domain.kind
+                || dependency.Kind() != dependency_domain.kind)
+                return EdgePrecheck::Kind;
+
+            if (!dependent_pending && !DependentExists(dependent))
+                return EdgePrecheck::Dead;
+
+            if (!DependentExists(dependency))
+                return EdgePrecheck::Dead;
+
+            if (!PolicyCompatible(dependent_domain, dependency_domain))
+                return EdgePrecheck::Policy;
+
+            return EdgePrecheck::Ok;
+        }
+
+        void CountPrecheck(const EdgePrecheck precheck) noexcept
+        {
+            switch (precheck)
+            {
+                case EdgePrecheck::Closed:  ++stats.rejected_closed;  break;
+                case EdgePrecheck::Invalid: ++stats.rejected_invalid; break;
+                case EdgePrecheck::Self:    ++stats.rejected_self;    break;
+                case EdgePrecheck::Kind:    ++stats.rejected_kind;    break;
+                case EdgePrecheck::Dead:    ++stats.rejected_dead;    break;
+                case EdgePrecheck::Policy:  ++stats.rejected_policy;  break;
+                default: break;
+            }
+        }
+
+        /// 先预留 count 条边容量；失败返回 false，调用方不得改动任何状态。
+        bool ReserveEdgeCapacityFor(const uint32 count) noexcept
+        {
+            if (count == 0)
+                return true;
+
             if (inject_edge_growth)
                 return false;
 
             try
             {
-                edges.Reserve(edges.GetCount() + 1);
+                edges.Reserve(edges.GetCount() + static_cast<int>(count));
                 return true;
             }
             catch (...)
             {
                 return false;
             }
+        }
+
+        /// 先预留一条边容量；失败返回 false，调用方不得改动任何状态。
+        bool ReserveEdgeCapacity() noexcept
+        {
+            return ReserveEdgeCapacityFor(1);
         }
 
         /**
