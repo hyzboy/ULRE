@@ -1,0 +1,1127 @@
+{
+  "schema": "ulre-resource-handle-task-graph/v1",
+  "note": "ResourceHandle 整改的权威任务图（rh 编号、种类、完整前置）。与计划附录 §5 同步；修改任务或依赖必须同时改此处。",
+  "tasks": [
+    {
+      "id": "rh0-reaudit",
+      "kind": "investigation",
+      "prerequisites": []
+    },
+    {
+      "id": "rh0-evidence-gate",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh0-reaudit"
+      ]
+    },
+    {
+      "id": "rh0-inventory",
+      "kind": "investigation",
+      "prerequisites": [
+        "rh0-reaudit"
+      ]
+    },
+    {
+      "id": "rh0-baseline",
+      "kind": "investigation",
+      "prerequisites": [
+        "rh0-evidence-gate",
+        "rh0-reaudit"
+      ]
+    },
+    {
+      "id": "rh0-reconcile",
+      "kind": "investigation",
+      "prerequisites": [
+        "rh0-baseline",
+        "rh0-inventory"
+      ]
+    },
+    {
+      "id": "rh0-tool-source",
+      "kind": "investigation",
+      "prerequisites": []
+    },
+    {
+      "id": "rh1-result-contract",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh0-reconcile"
+      ]
+    },
+    {
+      "id": "rh1-domain",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh0-reconcile",
+        "rh1-result-contract"
+      ]
+    },
+    {
+      "id": "rh1-handle128",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-domain"
+      ]
+    },
+    {
+      "id": "rh1-control-store",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-domain",
+        "rh1-result-contract"
+      ]
+    },
+    {
+      "id": "rh1-slot-exhaustion",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-control-store",
+        "rh1-handle128"
+      ]
+    },
+    {
+      "id": "rh1-authority-access",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-control-store",
+        "rh1-handle128"
+      ]
+    },
+    {
+      "id": "rh1-device-resolve",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-authority-access",
+        "rh1-handle128"
+      ]
+    },
+    {
+      "id": "rh1-codec-hash",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-handle128"
+      ]
+    },
+    {
+      "id": "rh1-domain-close",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-device-resolve",
+        "rh1-slot-exhaustion"
+      ]
+    },
+    {
+      "id": "rh2-borrow",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-authority-access",
+        "rh1-domain-close"
+      ]
+    },
+    {
+      "id": "rh2-single-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-borrow"
+      ]
+    },
+    {
+      "id": "rh2-dependencies",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-borrow",
+        "rh2-single-owner"
+      ]
+    },
+    {
+      "id": "rh2-release-context",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-borrow",
+        "rh2-single-owner"
+      ]
+    },
+    {
+      "id": "rh2-registry-commit",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-release-context",
+        "rh2-single-owner"
+      ]
+    },
+    {
+      "id": "rh2-dependency-admission",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit"
+      ]
+    },
+    {
+      "id": "rh2-domain-close-leases",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-borrow",
+        "rh2-release-context",
+        "rh2-single-owner"
+      ]
+    },
+    {
+      "id": "rh2-retire-reserve",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependency-admission",
+        "rh2-registry-commit",
+        "rh2-release-context"
+      ]
+    },
+    {
+      "id": "rh2-retire-transaction",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-domain-close-leases",
+        "rh2-retire-reserve"
+      ]
+    },
+    {
+      "id": "rh2-retirement-pump",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-release-context",
+        "rh2-retire-transaction"
+      ]
+    },
+    {
+      "id": "rh2-interaction-tests",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependency-admission",
+        "rh2-domain-close-leases",
+        "rh2-retirement-pump"
+      ]
+    },
+    {
+      "id": "rh2-core-gate",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh0-evidence-gate",
+        "rh1-codec-hash",
+        "rh2-interaction-tests"
+      ]
+    },
+    {
+      "id": "rh3-recording-uses",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-core-gate"
+      ]
+    },
+    {
+      "id": "rh3-evidence-reserve",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-recording-uses"
+      ]
+    },
+    {
+      "id": "rh3-completion-query",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-evidence-reserve"
+      ]
+    },
+    {
+      "id": "rh3-multi-queue",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-completion-query"
+      ]
+    },
+    {
+      "id": "rh3-close-protocol",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh3-multi-queue"
+      ]
+    },
+    {
+      "id": "rhp-buffer-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-close-protocol"
+      ]
+    },
+    {
+      "id": "rhp-buffer-uses",
+      "kind": "implementation",
+      "prerequisites": [
+        "rhp-buffer-owner"
+      ]
+    },
+    {
+      "id": "rhp-buffer-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rhp-buffer-uses"
+      ]
+    },
+    {
+      "id": "rhp-gate",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh0-evidence-gate",
+        "rhp-buffer-retire"
+      ]
+    },
+    {
+      "id": "rh4-geometry-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-primitive-consumers",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-borrow",
+        "rh4-geometry-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-texture-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-sprite-texture",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-borrow",
+        "rh4-texture-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-material-textures",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh4-texture-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-recipe-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-recipe-consumers",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-material-textures",
+        "rh4-primitive-consumers",
+        "rh4-recipe-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-model-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-model-streaming",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-release-context",
+        "rh4-model-owner",
+        "rh4-primitive-consumers",
+        "rh4-recipe-consumers",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-font-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-text-font",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-release-context",
+        "rh4-font-owner",
+        "rh4-texture-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-shader-program",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-render-pass",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-graphics-pipeline",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-render-pass",
+        "rh4-shader-program",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-compute-pipeline",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rh4-shader-program",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-batches-keys",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-compute-pipeline",
+        "rh4-graphics-pipeline",
+        "rh4-recipe-consumers",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-buffer-refs",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-sampler-refs",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-target-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh4-render-pass",
+        "rh4-texture-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-target-consumers",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-release-context",
+        "rh4-buffer-refs",
+        "rh4-target-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-level-refs",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh4-model-streaming",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-environment-refs",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-buffer-refs",
+        "rh4-material-textures",
+        "rh4-sampler-refs",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-inline-callers",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-batches-keys",
+        "rh4-environment-refs",
+        "rh4-level-refs",
+        "rh4-primitive-consumers",
+        "rh4-recipe-consumers",
+        "rh4-sprite-texture",
+        "rh4-target-consumers",
+        "rh4-text-font",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-reference-gate",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-inline-callers",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh5-template-owner",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-registry-commit",
+        "rh4-model-streaming",
+        "rh4-primitive-consumers",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh5-template-links",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh5-template-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh5-material-runtime",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh4-buffer-refs",
+        "rh4-recipe-consumers",
+        "rh4-shader-program",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh5-custom-data",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-registry-commit",
+        "rh4-buffer-refs",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh5-range-allocations",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh4-buffer-refs",
+        "rh4-geometry-owner",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh5-bindless-slots",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-material-textures",
+        "rh4-sampler-refs",
+        "rh5-range-allocations",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh5-cull-history",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh5-custom-data",
+        "rh5-material-runtime",
+        "rh5-range-allocations",
+        "rh5-template-links",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh5-wire-contract",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh5-bindless-slots",
+        "rh5-cull-history",
+        "rh5-custom-data",
+        "rh5-material-runtime",
+        "rh5-template-links",
+        "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh6-main-draw",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-evidence-reserve",
+        "rh3-recording-uses",
+        "rh4-batches-keys",
+        "rh5-material-runtime"
+      ]
+    },
+    {
+      "id": "rh6-model-indirect",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh5-wire-contract",
+        "rh6-main-draw"
+      ]
+    },
+    {
+      "id": "rh6-shadow",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-target-consumers",
+        "rh5-template-links",
+        "rh6-main-draw"
+      ]
+    },
+    {
+      "id": "rh6-compute",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-multi-queue",
+        "rh4-compute-pipeline",
+        "rh5-wire-contract"
+      ]
+    },
+    {
+      "id": "rh6-upload",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-release-context",
+        "rh3-multi-queue",
+        "rh4-buffer-refs",
+        "rh4-geometry-owner",
+        "rh4-texture-owner"
+      ]
+    },
+    {
+      "id": "rh6-offscreen",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-multi-queue",
+        "rh4-target-consumers",
+        "rh6-main-draw"
+      ]
+    },
+    {
+      "id": "rh6-readback",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-multi-queue",
+        "rh4-buffer-refs",
+        "rh4-target-consumers"
+      ]
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-reference-gate",
+        "rh6-compute",
+        "rh6-model-indirect",
+        "rh6-offscreen",
+        "rh6-readback",
+        "rh6-shadow",
+        "rh6-upload"
+      ]
+    },
+    {
+      "id": "rh7-geometry-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh3-close-protocol",
+        "rh5-range-allocations",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-texture-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh5-bindless-slots",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-template-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh5-template-links",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-material-runtime-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh5-bindless-slots",
+        "rh5-material-runtime",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-material-data-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh5-material-runtime",
+        "rh5-range-allocations",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-custom-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh5-custom-data",
+        "rh5-range-allocations",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-texture-row-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-material-textures",
+        "rh5-bindless-slots",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-graphics-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-graphics-pipeline",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-compute-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-compute-pipeline",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-program-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-shader-program",
+        "rh7-compute-retire",
+        "rh7-graphics-retire"
+      ]
+    },
+    {
+      "id": "rh7-pass-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-render-pass",
+        "rh4-target-owner",
+        "rh7-graphics-retire"
+      ]
+    },
+    {
+      "id": "rh7-buffer-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-buffer-refs",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-font-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-text-font",
+        "rh6-coverage-gate",
+        "rh7-buffer-retire",
+        "rh7-texture-retire"
+      ]
+    },
+    {
+      "id": "rh7-sampler-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-sampler-refs",
+        "rh5-bindless-slots",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-target-retire",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-retirement-pump",
+        "rh4-target-consumers",
+        "rh6-coverage-gate"
+      ]
+    },
+    {
+      "id": "rh7-unpin-gate",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh7-buffer-retire",
+        "rh7-compute-retire",
+        "rh7-custom-retire",
+        "rh7-font-retire",
+        "rh7-geometry-retire",
+        "rh7-graphics-retire",
+        "rh7-material-data-retire",
+        "rh7-material-runtime-retire",
+        "rh7-pass-retire",
+        "rh7-program-retire",
+        "rh7-sampler-retire",
+        "rh7-target-retire",
+        "rh7-template-retire",
+        "rh7-texture-retire",
+        "rh7-texture-row-retire"
+      ]
+    },
+    {
+      "id": "rh8-source-ledger",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-core-gate"
+      ]
+    },
+    {
+      "id": "rh8-lifecycle-metrics",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-multi-queue",
+        "rh8-source-ledger"
+      ]
+    },
+    {
+      "id": "rh8-snapshots",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh8-lifecycle-metrics"
+      ]
+    },
+    {
+      "id": "rh8-reference-snapshot",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-reference-gate",
+        "rh5-wire-contract",
+        "rh8-snapshots"
+      ]
+    },
+    {
+      "id": "rh8-dangling-audit",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh8-reference-snapshot"
+      ]
+    },
+    {
+      "id": "rh8-profile",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh8-snapshots"
+      ]
+    },
+    {
+      "id": "rh9-schema",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh1-codec-hash",
+        "rh8-snapshots"
+      ]
+    },
+    {
+      "id": "rh9-metrics",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh8-profile",
+        "rh8-source-ledger",
+        "rh9-schema"
+      ]
+    },
+    {
+      "id": "rh9-audit",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh8-dangling-audit",
+        "rh9-schema"
+      ]
+    },
+    {
+      "id": "rh9-dispatch-lifecycle",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh3-close-protocol",
+        "rh9-audit",
+        "rh9-metrics"
+      ]
+    },
+    {
+      "id": "rh9-build-matrix",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh8-profile",
+        "rh9-dispatch-lifecycle"
+      ]
+    },
+    {
+      "id": "rh10-tool-metrics",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh0-tool-source",
+        "rh9-metrics"
+      ]
+    },
+    {
+      "id": "rh10-tool-audit",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh0-tool-source",
+        "rh10-tool-metrics",
+        "rh9-audit"
+      ]
+    },
+    {
+      "id": "rh10-tool-contract",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh10-tool-audit",
+        "rh9-dispatch-lifecycle"
+      ]
+    },
+    {
+      "id": "rh10-tool-e2e",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh10-tool-contract",
+        "rh7-unpin-gate",
+        "rh9-build-matrix"
+      ]
+    },
+    {
+      "id": "rh11-gpu-geometry",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh7-unpin-gate"
+      ]
+    },
+    {
+      "id": "rh11-gpu-texture",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh7-unpin-gate"
+      ]
+    },
+    {
+      "id": "rh11-gpu-pipeline",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh7-unpin-gate"
+      ]
+    },
+    {
+      "id": "rh11-multiworld-close",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh11-gpu-geometry",
+        "rh11-gpu-pipeline",
+        "rh11-gpu-texture",
+        "rh3-close-protocol"
+      ]
+    },
+    {
+      "id": "rh11-performance",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh11-multiworld-close",
+        "rh8-profile",
+        "rh9-build-matrix"
+      ]
+    },
+    {
+      "id": "rh11-final-handoff",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh10-tool-e2e",
+        "rh11-performance",
+        "rh4-reference-gate",
+        "rh5-wire-contract",
+        "rh9-build-matrix"
+      ]
+    },
+    {
+      "id": "rh11-push-remotes",
+      "kind": "push",
+      "prerequisites": [
+        "rh0-baseline",
+        "rh0-evidence-gate",
+        "rh0-inventory",
+        "rh0-reaudit",
+        "rh0-reconcile",
+        "rh0-tool-source",
+        "rh1-authority-access",
+        "rh1-codec-hash",
+        "rh1-control-store",
+        "rh1-device-resolve",
+        "rh1-domain",
+        "rh1-domain-close",
+        "rh1-handle128",
+        "rh1-result-contract",
+        "rh1-slot-exhaustion",
+        "rh10-tool-audit",
+        "rh10-tool-contract",
+        "rh10-tool-e2e",
+        "rh10-tool-metrics",
+        "rh11-final-handoff",
+        "rh11-gpu-geometry",
+        "rh11-gpu-pipeline",
+        "rh11-gpu-texture",
+        "rh11-multiworld-close",
+        "rh11-performance",
+        "rh2-borrow",
+        "rh2-core-gate",
+        "rh2-dependencies",
+        "rh2-dependency-admission",
+        "rh2-domain-close-leases",
+        "rh2-interaction-tests",
+        "rh2-registry-commit",
+        "rh2-release-context",
+        "rh2-retire-reserve",
+        "rh2-retire-transaction",
+        "rh2-retirement-pump",
+        "rh2-single-owner",
+        "rh3-close-protocol",
+        "rh3-completion-query",
+        "rh3-evidence-reserve",
+        "rh3-multi-queue",
+        "rh3-recording-uses",
+        "rh4-batches-keys",
+        "rh4-buffer-refs",
+        "rh4-compute-pipeline",
+        "rh4-environment-refs",
+        "rh4-font-owner",
+        "rh4-geometry-owner",
+        "rh4-graphics-pipeline",
+        "rh4-inline-callers",
+        "rh4-level-refs",
+        "rh4-material-textures",
+        "rh4-model-owner",
+        "rh4-model-streaming",
+        "rh4-primitive-consumers",
+        "rh4-recipe-consumers",
+        "rh4-recipe-owner",
+        "rh4-reference-gate",
+        "rh4-render-pass",
+        "rh4-sampler-refs",
+        "rh4-shader-program",
+        "rh4-sprite-texture",
+        "rh4-target-consumers",
+        "rh4-target-owner",
+        "rh4-text-font",
+        "rh4-texture-owner",
+        "rh5-bindless-slots",
+        "rh5-cull-history",
+        "rh5-custom-data",
+        "rh5-material-runtime",
+        "rh5-range-allocations",
+        "rh5-template-links",
+        "rh5-template-owner",
+        "rh5-wire-contract",
+        "rh6-compute",
+        "rh6-coverage-gate",
+        "rh6-main-draw",
+        "rh6-model-indirect",
+        "rh6-offscreen",
+        "rh6-readback",
+        "rh6-shadow",
+        "rh6-upload",
+        "rh7-buffer-retire",
+        "rh7-compute-retire",
+        "rh7-custom-retire",
+        "rh7-font-retire",
+        "rh7-geometry-retire",
+        "rh7-graphics-retire",
+        "rh7-material-data-retire",
+        "rh7-material-runtime-retire",
+        "rh7-pass-retire",
+        "rh7-program-retire",
+        "rh7-sampler-retire",
+        "rh7-target-retire",
+        "rh7-template-retire",
+        "rh7-texture-retire",
+        "rh7-texture-row-retire",
+        "rh7-unpin-gate",
+        "rh8-dangling-audit",
+        "rh8-lifecycle-metrics",
+        "rh8-profile",
+        "rh8-reference-snapshot",
+        "rh8-snapshots",
+        "rh8-source-ledger",
+        "rh9-audit",
+        "rh9-build-matrix",
+        "rh9-dispatch-lifecycle",
+        "rh9-metrics",
+        "rh9-schema",
+        "rhp-buffer-owner",
+        "rhp-buffer-retire",
+        "rhp-buffer-uses",
+        "rhp-gate"
+      ]
+    }
+  ]
+}

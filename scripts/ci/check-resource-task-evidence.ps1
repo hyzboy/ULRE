@@ -30,7 +30,8 @@
 
 param(
     [Parameter(Mandatory = $true)][string]$Evidence,
-    [string]$RepoRoot = ""
+    [string]$RepoRoot = "",
+    [string]$TaskGraph = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,6 +39,10 @@ $ErrorActionPreference = "Stop"
 if ($RepoRoot -eq "") {
     $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
     $RepoRoot  = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
+}
+
+if ($TaskGraph -eq "") {
+    $TaskGraph = Join-Path $RepoRoot "doc\resource-handle-task-graph.json"
 }
 
 $failures = New-Object System.Collections.Generic.List[string]
@@ -114,29 +119,162 @@ else {
     if ($failures.Count -eq 0) { Pass "验收条目 $($acceptance.Count) 项均为 met 且有证据" }
 }
 
-# ── 3. 前置任务 ─────────────────────────────────────────────────────────────
-$prereqs = NonEmptyArray $doc "prerequisites"
-$badPre  = 0
-foreach ($p in $prereqs) {
-    $id     = Text $p "id"
-    $status = Text $p "status"
-    $ev     = Text $p "evidence"
-
-    if ($id -eq "") {
-        Fail "prerequisites 存在缺 id 的条目"
-        ++$badPre
-        continue
+# ── 3. 权威任务图与前置 ─────────────────────────────────────────────────────
+$graphTasks = $null
+if (-not (Test-Path -LiteralPath $TaskGraph)) {
+    Fail "权威任务图不存在：$TaskGraph（前置不得只由证据文件自报）"
+}
+else {
+    try {
+        $graph = Get-Content -LiteralPath $TaskGraph -Raw | ConvertFrom-Json
+        $graphTasks = @{}
+        foreach ($t in @($graph.tasks)) {
+            $tid = Text $t "id"
+            if ($tid -ne "") { $graphTasks[$tid] = $t }
+        }
+        if ($graphTasks.Count -eq 0) { Fail "权威任务图为空：$TaskGraph" }
     }
-    if ($status -ne "done") {
-        Fail "前置 $id 尚未 done（实际 '$status'）：依赖未满足不得声明本任务完成"
-        ++$badPre
-    }
-    if ($ev -eq "") {
-        Fail "前置 $id 标记 done 但没有证据引用"
-        ++$badPre
+    catch {
+        Fail "权威任务图不是合法 JSON：$($_.Exception.Message)"
     }
 }
-if ($badPre -eq 0) { Pass "前置 $($prereqs.Count) 项均 done 且有证据引用" }
+
+$prereqs = NonEmptyArray $doc "prerequisites"
+$badPre  = 0
+
+if ($null -ne $graphTasks) {
+    if (-not $graphTasks.ContainsKey($task)) {
+        Fail "任务 $task 不在权威任务图中：不能声明完成"
+        ++$badPre
+    }
+    else {
+        $graphTask = $graphTasks[$task]
+        $graphKind = Text $graphTask "kind"
+        if ($graphKind -ne "" -and $graphKind -ne $kind) {
+            Fail "任务 $task 的种类应为 $graphKind，证据声明为 $kind"
+            ++$badPre
+        }
+
+        $expected = @(NonEmptyArray $graphTask "prerequisites" |
+                        ForEach-Object { ([string]$_).Trim() } |
+                        Where-Object { $_ -ne "" })
+
+        $declared = @{}
+        foreach ($p in $prereqs) {
+            $preId = Text $p "id"
+            if ($preId -ne "") { $declared[$preId] = $p }
+        }
+
+        foreach ($id in $expected) {
+            if (-not $declared.ContainsKey($id)) {
+                Fail "缺少权威前置 $id（任务图要求，证据文件未声明）：依赖未满足不得声明完成"
+                ++$badPre
+            }
+        }
+
+        foreach ($preId in $declared.Keys) {
+            if (@($expected) -notcontains $preId) {
+                Fail "声明了任务图中不存在的前置 $preId：不得用额外条目替代真实前置"
+                ++$badPre
+            }
+        }
+
+        foreach ($p in $prereqs) {
+            $id     = Text $p "id"
+            $status = Text $p "status"
+            $ev     = Text $p "evidence"
+
+            if ($id -eq "") {
+                Fail "prerequisites 存在缺 id 的条目"
+                ++$badPre
+                continue
+            }
+            if ($status -ne "done") {
+                Fail "前置 $id 尚未 done（实际 '$status'）：依赖未满足不得声明本任务完成"
+                ++$badPre
+                continue
+            }
+            if ($ev -eq "") {
+                Fail "前置 $id 标记 done 但没有证据引用"
+                ++$badPre
+                continue
+            }
+
+            # 证据链：优先按「该任务的证据 JSON 再次通过门禁」验证；
+            # 否则要求直接给出该任务的提交，且提交主题以任务 id 开头。
+            $pc      = Text $p "commit"
+            $chainOk = $false
+
+            if ($pc -ne "") {
+                $exists = RunGit @("cat-file", "-e", "$pc^{commit}")
+                if ($exists.Code -ne 0) {
+                    Fail "前置 $id 的提交 $pc 不存在"
+                }
+                else {
+                    $anc = RunGit @("merge-base", "--is-ancestor", $pc, "HEAD")
+                    if ($anc.Code -ne 0) {
+                        Fail "前置 $id 的提交 $pc 不是 HEAD 祖先"
+                    }
+                    else {
+                        $subject = (RunGit @("log", "-1", "--format=%s", $pc)).Out.Trim()
+                        if (-not $subject.StartsWith($id)) {
+                            Fail "前置 $id 的提交主题未以任务 id 开头（实际：'$subject'）：不能证明该提交属于此任务"
+                        }
+                        else { $chainOk = $true }
+                    }
+                }
+            }
+            else {
+                $path = $ev
+                if (-not [IO.Path]::IsPathRooted($path)) {
+                    $path = Join-Path $RepoRoot $path
+                }
+
+                if (-not (Test-Path -LiteralPath $path)) {
+                    Fail "前置 $id 的证据文件不存在：$ev（需给出可通过门禁的证据 JSON 或 commit）"
+                }
+                else {
+                    $depth = 0
+                    if ($env:RH_GATE_DEPTH) { $depth = [int]$env:RH_GATE_DEPTH }
+                    if ($depth -ge 6) {
+                        Fail "前置 $id 的证据链过深（>6），疑似循环引用"
+                    }
+                    else {
+                        $savedDepth = $env:RH_GATE_DEPTH
+                        $env:RH_GATE_DEPTH = [string]($depth + 1)
+                        try {
+                            & pwsh -NoProfile -File $PSCommandPath -Evidence $path `
+                                   -RepoRoot $RepoRoot -TaskGraph $TaskGraph *> $null
+                            if ($LASTEXITCODE -ne 0) {
+                                Fail "前置 $id 的证据文件未通过门禁：$ev"
+                            }
+                            else {
+                                $prereqDoc = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+                                if ((Text $prereqDoc "task") -ne $id) {
+                                    Fail "前置 $id 的证据文件属于任务 '$(Text $prereqDoc "task")'"
+                                }
+                                else { $chainOk = $true }
+                            }
+                        }
+                        finally {
+                            $env:RH_GATE_DEPTH = $savedDepth
+                        }
+                    }
+                }
+            }
+
+            if (-not $chainOk) { ++$badPre }
+        }
+
+        if ($badPre -eq 0) {
+            Pass "前置 $(@($expected).Count) 项与权威任务图一致，且证据链（提交/子证据）成立"
+        }
+    }
+}
+else {
+    Fail "没有权威任务图：无法校验前置，任务不得标记 done"
+    ++$badPre
+}
 
 # ── 4. 提交与源文件（实现任务）─────────────────────────────────────────────
 $commit  = Text $doc "commit"
@@ -218,6 +356,9 @@ if ($kind -eq "implementation") {
             if ($command -notmatch 'cmake\s+--build') {
                 Fail "build.command 不是 cmake --build 调用，无法证明重新构建：'$command'"
             }
+            if ($command -match '\|') {
+                Fail "build.command 含管道：记录的 exit_code 可能被执行链末端覆盖，不可作为构建证据"
+            }
             if ($null -eq $exitCode -or [int]$exitCode -ne 0) {
                 Fail "build.exit_code 不是 0（实际 '$exitCode'）"
             }
@@ -256,6 +397,10 @@ if ($kind -eq "implementation") {
 
                 if ($name -eq "")    { Fail "tests[$i] 缺 name"; ++$badTests }
                 if ($command -eq "") { Fail "tests[$i] 缺 command（'$name'）"; ++$badTests }
+                if ($command -match '\|') {
+                    Fail "tests[$i] command 含管道（'$name'）：exit_code 可能被覆盖"
+                    ++$badTests
+                }
                 if ($null -eq $code -or [int]$code -ne 0) {
                     Fail "tests[$i] exit_code 不是 0（'$name' → '$code'）"
                     ++$badTests

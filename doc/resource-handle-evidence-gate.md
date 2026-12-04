@@ -12,6 +12,10 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 退出码 0 = 证据结构齐全；1 = 任一项缺失、过期或被绕过，任务不得标记 done。
 没有 `--force`、`--skip` 之类的绕过开关。
 
+权威任务图：`doc/resource-handle-task-graph.json`（114 项 / 439 条依赖）。
+门禁从它读取「本任务应有哪些前置」，**不再采信证据文件自报的前置集合**；
+缺项、多项、未知任务一律 FAIL。
+
 ## 1. 证据格式
 
 ```json
@@ -20,7 +24,7 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
   "kind": "implementation",
   "commit": "<完整 SHA>",
   "prerequisites": [
-    { "id": "rh0-reconcile", "status": "done", "evidence": "提交 2b5f78d58 + doc/..." }
+    { "id": "rh0-reconcile", "status": "done", "evidence": "<证据 JSON 路径或说明>", "commit": "<该任务提交>" }
   ],
   "acceptance": [
     { "item": "Blocked 与准备失败可区分", "status": "met", "evidence": "TestX:42 断言 ..." }
@@ -38,6 +42,14 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 }
 ```
 
+前置的证据必须是**可验证的链**，二选一：
+
+- `commit`：该提交存在、是 HEAD 祖先，且提交主题以任务 id 开头；
+- `evidence` 指向另一份证据 JSON：门禁递归校验它（深度上限 6，防循环），并要求其
+  `task` 与前置 id 一致。
+
+只有自由文本而没有 `commit` / 证据文件时，前置不成立。
+
 调查任务（`kind: "investigation"`）用 `deliverables` 代替 `sources/build/tests`，
 `commit` 可选（只验证对象存在）。推送任务（`kind: "push"`）用 `remotes`：
 
@@ -53,22 +65,29 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 
 | 规则 | 为什么必须自动核对 |
 | :--- | :--- |
-| 前置逐项 `status=done` 且有证据引用 | 过去两项任务在前置 pending 时被标 done |
+| 任务在权威任务图中，且 kind 一致 | 防止自造任务或把实现任务降级为调查 |
+| 前置集合与任务图完全一致，逐项 `status=done` | 过去两项任务在前置 pending 时被标 done |
+| 前置证据链（提交主题/递归子证据）成立 | 「声称 done」不等于完成，必须能追到交付 |
 | 验收条目非空且 `status=met` | 空表曾以「机制已有」通过 |
 | 提交存在、是 HEAD 祖先 | 未提交的改动不能算完成 |
 | 提交确实修改了声明的 sources | 防止证据引用与改动不相干 |
 | sources 工作区内容 == 提交内容 | 验证后又改动会让证据过期 |
 | `cmake --build`、exit 0、时间不早于源文件 | 只跑历史 exe 曾冒充新验证 |
+| 构建/测试命令不含管道 | 管道会让 `$LASTEXITCODE` 被下游命令覆盖 |
 | 至少一条测试且 `passed=true`、`skipped=false` | GPU SKIP 不能当通过 |
 | 推送远端 ref == 期望 SHA | 部分推送成功不等于全部完成 |
+
+`scripts/ci/test-resource-task-evidence.ps1` 自测覆盖上述拒绝路径，并校验任务图
+自身（114 节点 / 439 边 / 无环 / `rh11-push-remotes` 依赖其余全部 113 项）。
 
 ## 3. 明确不校验的部分
 
 - 验收条目写得对不对、测试是否真的覆盖该场景。这仍需人工审查；脚本只保证
   「声称的场景」有对应交付物。
-- 会话 SQL 的真实状态。前置状态由证据文件声明，导出时可追溯；如果有意造假，
-  门禁无法识别，因此每个任务的复核仍按 `rh0-reaudit` 的方式对照源码。
+- 会话 SQL 的真实状态。前置必须经任务图 + 证据链验证，但「证据文件是否真的由
+  该步执行产生」仍需复核；每个任务仍按 `rh0-reaudit` 的方式对照源码。
 - 性能、真实 GPU 行为、外部工具是否实际加载。这些由对应验收步骤与真机证据负责。
+- 外部阻塞（如 `rh0-tool-source`）只传播到真实依赖它的任务，不会让无关任务连坐。
 
 ## 4. 使用纪律
 
