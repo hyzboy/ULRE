@@ -246,6 +246,77 @@ namespace
         Check(!map.Acquire(&payload).IsValid(), "R8 关闭后不得分配");
         Check(map.GetStats().reject_count >= 1, "R8 关闭后的拒绝必须计数");
     }
+
+    // ── R9：墓碑 —— 关闭后 id 永不复用，多轮重建身份持续变化 ─────────────
+    void TestTombstoneNeverReused()
+    {
+        uint64 previous[3] = { 0, 0, 0 };
+
+        for (uint32 round = 0; round < 3; ++round)
+        {
+            GeoMap map = MakeMap();
+            Payload payload;
+
+            previous[round] = map.GetDomain();
+            Check(previous[round] != 0, "R9 每轮必须得到有效域");
+
+            Check(map.Acquire(&payload).IsValid(), "R9 每轮必须可分配");
+            Check(map.CloseDomain(), "R9 每轮必须可关闭");
+
+            Check(!GetResourceDomainRegistry().IsAlive(previous[round]),
+                  "R9 关闭后必须是 tombstone（不再 Alive）");
+        }
+
+        Check(previous[0] != previous[1], "R9 重建后的域身份必须变化");
+        Check(previous[1] != previous[2], "R9 第二次重建同样必须变化");
+        Check(previous[0] != previous[2], "R9 三轮域身份必须互不相同");
+
+        // 墓碑仍可查询（旧句柄需要"确定失败"而不是"查不到"）。
+        ResourceDomainInfo info;
+        Check(GetResourceDomainRegistry().Query(previous[0], info),
+              "R9 已关闭的域必须仍可查询（墓碑保留）");
+        Check(info.state == ResourceDomainState::Closed, "R9 墓碑状态必须是 Closed");
+    }
+
+    // ── R10：同地址新 owner 不得串用身份 ─────────────────────────────────
+    void TestSameAddressDifferentOwner()
+    {
+        // 模拟"同一块内存被新资源复用"：两个域各自在**同一个载荷地址**上登记。
+        Payload shared_storage;
+
+        GeoMap first = MakeMap();
+        const GeometryHandle first_handle = first.Acquire(&shared_storage);
+        Check(first_handle.IsValid(), "R10 首个 owner 必须可登记");
+
+        Check(first.CloseDomain(), "R10 首个 owner 必须可关闭");
+
+        GeoMap second = MakeMap();
+        const GeometryHandle second_handle = second.Acquire(&shared_storage);
+
+        Check(second_handle.IsValid(), "R10 新 owner 必须可登记同一地址");
+        Check(second.Resolve(second_handle) == &shared_storage,
+              "R10 新 owner 必须解析到自己的登记");
+
+        Check(first_handle != second_handle,
+              "R10 同地址新 owner 的句柄必须不同（否则旧句柄会命中新对象）");
+        Check(nullptr == second.Resolve(first_handle),
+              "R10 新 owner 不得解析旧 owner 的句柄");
+        Check(nullptr == first.Resolve(first_handle),
+              "R10 旧 owner 的域已关闭，必须拒绝自己的旧句柄");
+    }
+
+    // ── R11：重复关闭必须可判定 ──────────────────────────────────────────
+    void TestRepeatedCloseIsDeterministic()
+    {
+        GeoMap map = MakeMap();
+
+        Check(map.CloseDomain(), "R11 首次关闭必须成功");
+        Check(!map.CloseDomain(), "R11 重复关闭必须返回 false（已 Closed）");
+        Check(!map.CloseDomain(), "R11 继续重复关闭仍必须为 false");
+
+        Check(!GetResourceDomainRegistry().IsAlive(map.GetDomain()),
+              "R11 重复关闭不得让域重新变活");
+    }
 }//namespace
 
 int main()
@@ -260,6 +331,9 @@ int main()
     TestCpuOnlyDomainIsExplicit();
     TestAuthorityIsolation();
     TestNoAllocationAfterClose();
+    TestTombstoneNeverReused();
+    TestSameAddressDifferentOwner();
+    TestRepeatedCloseIsDeterministic();
 
     if (g_failed != 0)
     {

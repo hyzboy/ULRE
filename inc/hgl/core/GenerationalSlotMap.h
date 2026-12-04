@@ -160,7 +160,7 @@ namespace hgl
          * 语义：先让全部槽位失效，再把域置为 Closing→Closed。此后任何解析都必然失败，
          * 即使表的内存仍可读（那正是"owner 已销毁但指针仍被持有"的形态）。
          *
-         * @return false = 未绑定域
+         * @return false = 未绑定域 / 权威缺失 / 该域已经 Closed（重复关闭）
          */
         bool CloseDomain() noexcept
         {
@@ -168,7 +168,11 @@ namespace hgl
                 return false;
 
             InvalidateAll();
-            domain_authority->BeginClose(domain);
+
+            // BeginClose 对 Alive→Closing 与已 Closing 都返回 true；已 Closed 返回 false，
+            // 此时不再重复 MarkClosed（关闭是单向的，重复调用必须可判定）。
+            if (!domain_authority->BeginClose(domain))
+                return false;
 
             return domain_authority->MarkClosed(domain);
         }
