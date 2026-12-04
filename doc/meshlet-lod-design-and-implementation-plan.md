@@ -1128,6 +1128,13 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 **状态：C1/C2、相机逐 group 选择、共享池真实/非零基址、工作项生成与容量/溢出/探针帧槽、§6.23 运行时阈值矩阵（W1–W7）已实机闭环；C4 生产提交凭据与资源所有权尚未通过，生产接线暂停。**
 
 > 生命周期安全轮（S0–S5-A，本轮）：运行期单资产卸载/替换已改为 fail-closed（拒绝并计数，行号与对象都保留到关闭静默点）；「行号对外可见 ⇒ 几何已发布」由 `Geometry::GetPublishedGeometryID()` 变成结构性约束；提交凭据链（token 产生 → tracker 判定 → 事务绑定 → 选择槽退役）已由 `TestSubmissionEvidenceChain` 固定；对象寿命与池行 pin 已分开验证（含 Primitive 注册表先于几何注册表清空）；选择流接线前提已确认（compute pass 走既有 `FramePassScheduler::AddComputePass`，在 `BeginRendering` 之前录制）。**C4-B/C 仍未完成**：选择槽尚无生产实例，有界退休与热卸载都未实现，本轮不声称 R4 完成。
+>
+> 本机真实设备复验（AMD Radeon RX 6700 XT）：
+> - `GPUDrivenCull` 生产路径 120 帧 + Khronos validation + 同步校验 **PASS**（无 hazard/VUID/SYNC-HAZARD）；复现命令见 `example/Cull/GPUCullSyncValidation.cmake`。该脚本原先缺少 `VK_LOADER_DEBUG`，在干净机器上会把「日志没打印」误报成「validation 未启用」，已在本轮修复。
+> - `ClusterCutProbe` **PASS**：5 档阈值 + §6.23 十七档阈值矩阵 + 5 例相机档 + 批次/多基址/生成链（精确/富余/溢出/非法）与 CPU 参考逐 ID 相等；提交侧报告 `two-slot fence reuse + immutable token verified`。
+> - 新增 `TestSubmissionEvidenceGPU`（41 项，真实设备）：token 产生、伪造凭据拒绝、fence 环复用（含 `SubmissionEvidence` 租约语义），以及驱动失败/不可判定/预留失败三个注入分支的 Failed/Unknown/NotSubmitted 分类与命中计数。
+>
+> 生产接线仍缺的**事实**（不是判断）：生产树中没有 cluster 候选来源（没有 part instance 表，只有探针内有），因此 S5-B 需要先建候选生产与选择缓冲 owner，才能把 `ClusterSelectionSlot` 实例化进 `WorldRenderRunner`。
 
 1. [x] 上传共享 group/cluster 全量表，更新地址及 BufferGen 布局；W3 真实基址、W4 两个 Geometry 的非零不同偏移已对拍（§0.12h）。
 2. [x] 生成实际 PartInstance（W5 `ClusterWorkItemGen` + 逐实例 LocalToWorld），GPU 按相机/group 全扫描判定、传播闭包并压紧 selected 集；W6 把 `gen → NF → 闭包 → cut → 回读` 接成一次探针提交（契约 §4.2h）。C4 拆分见 §0.1b。
