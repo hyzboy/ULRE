@@ -115,7 +115,22 @@ namespace hgl
             graph::DeviceCloseReport close_report_;      ///< 最近一次 Close() 结果（终态缓存）
             bool in_close_ = false;                      ///< 正在 Close() 内（重入 ⇒ 合成 Blocked）
             bool close_was_active_ = false;              ///< 首次进入时世界是否 active（Blocked 重试沿用）
+            /// `close_was_active_` 是否已由本次关闭的第一个进入点定档（修2.5）。
+            bool close_entry_active_recorded_ = false;
             bool close_contributor_registered_ = false;  ///< 已挂到设备的贡献者表（幂等注册/注销）
+
+            /// 定档「进入关闭前世界是否激活」：先到者记录，同一次关闭（含 Blocked 重试）不再覆盖。
+            /// 必须允许 `ContributorStopProducers()` 先于 `Close()` 定档 —— 设备驱动关闭时它先把
+            /// `active` 置假，若等到 `Close()` 才取快照，正常关闭会被误读成「从未激活」，
+            /// 从而跳过 `ShutdownSystems()` / env profile 归还 / GPU 资源释放。
+            void RecordCloseEntryActive()
+            {
+                if (close_entry_active_recorded_)
+                    return;
+
+                close_was_active_ = active;
+                close_entry_active_recorded_ = true;
+            }
 
             // 实体索引的 CPU 渲染派生表；Shutdown 先清理实体，再销毁此状态域。
             WorldEntityRenderState entity_render_state;
@@ -212,7 +227,9 @@ namespace hgl
             virtual const char *CloseContributorName() const override { return "ECSContext"; }
 
             /// 设备 StopProducers 阶段：本世界的生产者由系统/心跳构成，无独立异步线程可证明已停，
-            /// 故只做阶段记账（与 R2-C 的「证据型桩」口径一致）。
+            /// 故只做阶段记账（与 R2-C 的「证据型桩」口径一致）：把 `close_was_active_` 先行定档后停心跳。
+            /// 注意本回调可能先于 `Close()` 发生（设备驱动关闭），置假 `active` 不得让后续 `Close()`
+            /// 误走 inactive 分支（修2.5）。
             virtual bool ContributorStopProducers(AnsiString &io_reason) override;
 
             /// 设备 RetireResources 阶段：设备已静默，此时退休本世界的 GPU 依赖对象。

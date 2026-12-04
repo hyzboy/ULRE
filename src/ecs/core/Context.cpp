@@ -260,6 +260,7 @@ namespace hgl
             auto finish = [this, &report]() -> DeviceCloseReport
             {
                 close_phase = EcsClosePhase::Closed;
+                close_entry_active_recorded_ = false;
                 if (close_contributor_registered_)
                 {
                     if (auto *dev = Environment().GetGPUDevice())
@@ -284,11 +285,12 @@ namespace hgl
             DebugViewController::Reset(this);
 #endif
 
-            // `active=false` 之后 `Tick()` 立即停摆。分支判定用首次进入时的快照：
+            // `active=false` 之后 `Tick()` 立即停摆。分支判定用「进入关闭前」的快照：
             // Blocked 重试时 `active` 已是 false，若据此选路会误走 inactive 的 CPU 直清
-            // 路径，等于绕过 Blocked。
+            // 路径，等于绕过 Blocked。修2.5：设备驱动关闭时快照已由
+            // `ContributorStopProducers()` 先定档，这里不得用置假后的 `active` 覆盖。
             if (first_attempt)
-                close_was_active_ = active;
+                RecordCloseEntryActive();
             const bool was_active = close_was_active_;
             active = false;
 
@@ -441,6 +443,9 @@ namespace hgl
             // 异步线程池可供证明；这里落下 `active=false` 让心跳停摆，但不谎称「全部生产者
             // 已证明停止」—— 那句话由设备侧 StopProducers 阶段的贡献者清单承担。
             (void)io_reason;
+            // 必须在置假之前定档（修2.5）：这一步先于 `Close()` 发生时，
+            // 后面那次 `Close()` 仍要走「曾激活」的完整拆树路径。
+            RecordCloseEntryActive();
             active = false;
             return true;
         }

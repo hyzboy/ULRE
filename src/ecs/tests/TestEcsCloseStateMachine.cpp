@@ -12,7 +12,9 @@
 //         或该 `Blocked` 被写进缓存（外层终态被内层污染 ⇒ 世界永远关不掉）；
 //   C4 红 = 终态后 `CreateEntity` 被拒绝（改变了 R2 之前的宽容语义；该语义由
 //         `IsShutdownInProgress()` 只在 `Stopping` 为真表达，不允许改用 `IsCloseTerminal()`）；
-//   C5 红 = `Shutdown()` 适配器不再推进到终态（外部调用方行为改变）。
+//   C5 红 = `Shutdown()` 适配器不再推进到终态（外部调用方行为改变）；
+//   C6 红 = 设备驱动顺序（先 `ContributorStopProducers()` 再 `Close()`）被误判成「从未激活」，
+//         走 inactive 的 CPU 直清路径 ⇒ 系统 `Shutdown()` 未执行、env profile 与 GPU 资源未归还。
 //
 // 本测试不建设备：设备在场时的 Quiesce/Blocked 分支由 R2-A/R2-B 台架与 R2-E 真机 probe 覆盖。
 #include <hgl/ecs/core/Context.h>
@@ -32,6 +34,7 @@ namespace hgl::ecs
     struct RenderPassSetupTestAccess
     {
         static void Activate(ECSContext &context) { context.active = true; }
+        static bool IsActive(ECSContext &context) { return context.active; }
     };
 }
 
@@ -43,6 +46,22 @@ namespace
     bool g_reentry_seen = false;
     int g_shutdown_count = 0;
     AnsiString g_reentry_reason;
+    int g_counting_shutdown_count = 0;
+
+    /// 只计数的探针系统：`Shutdown()` 只被 `ShutdownSystems()`（曾激活路径）调用，
+    /// inactive 直清路径走的是 `ClearRegistrations()`，不会调它 ⇒ 可用来判别选路（修2.5）。
+    class CountingProbeSystem final : public System
+    {
+    public:
+        CountingProbeSystem() : System("CountingProbeSystem")
+        {
+            SetExecutionPhase(ExecutionPhase::TickInput);
+        }
+
+        void Update(float) override {}
+
+        void Shutdown() override { ++g_counting_shutdown_count; }
+    };
 
     /// 在 `Shutdown()`（即 Close 的 RetireResources 阶段内）重入 `Close()` 的探针系统。
     class ReentryProbeSystem final : public System
@@ -145,6 +164,27 @@ int main()
             return 1;
 
         g_probe_context = nullptr;
+    }
+
+    // ── C6: 设备驱动顺序 —— 贡献者先停生产者，随后 Close() 仍须走完整拆树路径（修2.5）──
+    {
+        ECSContext context("DeviceDrivenOrder");
+        context.RegisterSystem<CountingProbeSystem>();
+        g_counting_shutdown_count = 0;
+
+        RenderPassSetupTestAccess::Activate(context);
+
+        AnsiString reason;
+        if(!Check(context.ContributorStopProducers(reason),"C6a 贡献者桩 StopProducers 返回成功"))
+            return 1;
+        if(!Check(!RenderPassSetupTestAccess::IsActive(context),"C6b 心跳已停"))
+            return 1;
+
+        const graph::DeviceCloseReport report = context.Close();
+        if(!Check(report.IsTerminalSuccess(),"C6c 设备驱动顺序仍达终态"))
+            return 1;
+        if(!Check(g_counting_shutdown_count == 1,"C6d 关闭被识别为「曾激活」，系统 Shutdown 已执行"))
+            return 1;
     }
 
     // ── C5: 适配器仍推进到终态（外部调用方零改动）────────────────────────
