@@ -591,6 +591,7 @@ add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
 
 # 句柄文本编码（R1-5）：32 位小写 hex，长度/字符/类型全部严格。
 add_ulre_unit_test(TestResourceHandleCodec tests/TestResourceHandleCodec.cpp)
+add_ulre_unit_test(TestResourceLifecycle tests/TestResourceLifecycle.cpp)
 
 # CPU 短借用（R2-1）：借用期内载荷不得交还，且必须恰好归还一次。
 add_ulre_unit_test(TestResourceBorrow tests/TestResourceBorrow.cpp)
@@ -1585,6 +1586,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceHandleCodec
         PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
+
+    # 生命周期契约（rh1-result-contract）
+    add_test(
+        NAME TestResourceLifecycle
+        COMMAND TestResourceLifecycle)
+    set_tests_properties(
+        TestResourceLifecycle
+        PROPERTIES LABELS "ecs;resource_handle;lifecycle" TIMEOUT 120)
 
     # CPU 短借用（R2-1）
     add_test(
