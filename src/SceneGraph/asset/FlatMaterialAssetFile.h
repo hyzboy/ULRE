@@ -45,7 +45,7 @@ namespace hgl::graph::detail
         if (!decode(bytes.data(), static_cast<size_t>(size), decoded, error))
             return false;
         asset::AssetID requested;
-        if (uri.IsPack() && asset::ParseAssetIDTarget(ToU8String(uri.target), requested))
+        if (uri.IsMounted() && asset::ParseAssetIDTarget(ToU8String(uri.target), requested))
         {
             asset::AssetID actual;
             if (!asset::AssetID::Parse(decoded.id, actual) || actual != requested)

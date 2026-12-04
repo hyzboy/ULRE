@@ -155,7 +155,7 @@ namespace hgl::graph
         {
             int count = 0;
 
-            if(scene_uri.IsPack())
+            if(scene_uri.IsMounted())
             {
                 ManagedArray<asset::SourceEntry> entries;
 
@@ -301,7 +301,7 @@ namespace hgl::graph
 
         AnsiString base_dir;
 
-        if(uri.IsPack())
+        if(uri.IsMounted())
             base_dir = DirNameOf(AnsiFromOS(uri.target.c_str()));
         else
             base_dir = DirNameOf(scene_ref);

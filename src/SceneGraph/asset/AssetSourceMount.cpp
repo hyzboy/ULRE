@@ -235,6 +235,11 @@ namespace hgl::graph
             v=item->FindFieldExact("save_manifest");
             if(v&&v->GetBool(flag))
                 config.save_manifest=flag;
+            // only_read 过去被这里静默忽略：配置写了也不生效，离线工具写出的
+            // 只读挂载在引擎侧仍按可写登记。补上解析，语义与 struct 默认值一致。
+            v=item->FindFieldExact("only_read");
+            if(v&&v->GetBool(flag))
+                config.only_read=flag;
 
             AnsiString item_error;
 
@@ -289,12 +294,20 @@ namespace hgl::graph
 
         const asset::AssetURI uri=asset::AssetURI::Parse(uri_text,default_type);
 
-        if(uri.IsPack())
+        if(uri.IsMounted())
         {
-            const OSString *root=FindMountRoot(uri.pack_name);
+            // 挂载根优先查本层挂载表；查不到再向目录型后端要物理根
+            // （Android 的 ext / data 段只有后者）。拿不到根说明这一段没挂上，
+            // 或是容器型来源（apk 没有磁盘目录可言）—— 此时必须明确失败，
+            // 静默退回「按原文当路径」只会把错误拖到后面变成「文件打不开」。
+            OSString root;
 
-            if(root==nullptr)
+            if(!GetAssetMountRoot(uri.pack_name,root))
+            {
+                GLogError(u8"[AssetSourceMount] 挂载段无法定位物理根目录（未挂载或容器型）: %s",
+                          uri.pack_name.c_str());
                 return false;
+            }
 
             // 先试索引反查：`id:<32 hex>` 与「不带格式后缀的逻辑路径」在磁盘上
             // 根本没有对应文件名，直接拼路径必然失败。索引里记着真正的包内相对
@@ -313,7 +326,7 @@ namespace hgl::graph
 
                     if(uri.GetIDTarget(id)&&src->ResolvePath(id,pack_path)&&!pack_path.IsEmpty())
                     {
-                        out_path=filesystem::JoinPathWithFilename(*root,ToOSString(pack_path));
+                        out_path=filesystem::JoinPathWithFilename(root,ToOSString(pack_path));
 
                         if(filesystem::FileExist(out_path))
                             return true;
@@ -326,7 +339,7 @@ namespace hgl::graph
 
                 if(uri.HasType()&&src->ResolvePath(uri.type,ToU8String(uri.target),pack_path)&&!pack_path.IsEmpty())
                 {
-                    out_path=filesystem::JoinPathWithFilename(*root,ToOSString(pack_path));
+                    out_path=filesystem::JoinPathWithFilename(root,ToOSString(pack_path));
 
                     if(filesystem::FileExist(out_path))
                         return true;
@@ -336,7 +349,7 @@ namespace hgl::graph
             }
 
             // 原始素材（类型段就是物理后缀，索引里没有它的条目）才走直通拼接。
-            out_path=filesystem::JoinPathWithFilename(*root,uri.target);
+            out_path=filesystem::JoinPathWithFilename(root,uri.target);
 
             if(filesystem::FileExist(out_path))
                 return true;
@@ -409,6 +422,32 @@ namespace hgl::graph
             ++added;
         }
 
+        // 平台保留段（Android 的 apk / ext / data）由资源层自己登记，不写进挂载表；
+        // 对上层来说它们同样是「可用的挂载名」，列目录、报表、GUI 都得看得见。
+        ManagedArray<AnsiString> registered;
+        if (asset::GetAssetsSourceNames(registered) > 0)
+        {
+            for (int i = 0; i < registered.GetCount(); ++i)
+            {
+                bool known = false;
+
+                for (int j = 0; j < out_names.GetCount(); ++j)
+                {
+                    if (*out_names[j] == *registered[i])
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+
+                if (!known)
+                {
+                    out_names.Create(*registered[i]);
+                    ++added;
+                }
+            }
+        }
+
         return added;
     }
 
@@ -439,6 +478,18 @@ namespace hgl::graph
                 out_root=pair.second;
                 return true;
             }
+        }
+
+        // 平台保留段（Android 的 `ext` / `data`）不经 asset_mount.toml，挂载表里没有
+        // 它们的根记录，但后端本身就是目录型 ⇒ 直接向来源要物理根。
+        // `apk` 段是容器（AAssetManager 里的 assets/），拿不到目录 ⇒ 返回 false，
+        // 调用方因此不会把 URI 当磁盘路径拼出误导性的「文件打不开」。
+        if (auto *src = asset::GetSource(name))
+        {
+            if (src->GetPhysicalRoot(out_root))
+                return true;
+
+            out_root.Clear();
         }
 
         return false;

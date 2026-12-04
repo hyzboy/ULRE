@@ -1169,7 +1169,7 @@ bool BuildSelfContainedModelMaterials(
     // （归档型包裹 / 未挂载 / 身份缺失）明确报错，而不是留下误导性的「文件打不开」。
     const hgl::asset::AssetURI uri = hgl::asset::AssetURI::Parse(pack_path);
     OSString model_path = pack_path;
-    if (uri.IsPack())
+    if (uri.IsMounted())
     {
         if (!ResolveAssetPhysicalPath(pack_path, model_path) || model_path.IsEmpty())
         {
@@ -1244,7 +1244,7 @@ bool BuildSelfContainedModelMaterials(
     hgl::ManagedArray<OSString> recipe_paths;
     hgl::ManagedArray<OSString> block_paths;
     if (ProbeIndexedModelDir(model_dir, probe,
-                             uri.IsPack() ? uri.pack_name.c_str() : nullptr))
+                             uri.IsMounted() ? uri.pack_name.c_str() : nullptr))
     {
         hgl::ManagedArray<hgl::asset::AssetIndexEntry> entries;
         probe.src->FindInDirectory(probe.logical_dir,

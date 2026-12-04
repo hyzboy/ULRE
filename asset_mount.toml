@@ -15,6 +15,7 @@
 #   build_index   扫描建索引（可选，默认 true；关掉等于退回按路径摸文件）
 #   load_manifest 挂载前读 <root>/.asset_manifest.toml（可选，默认 true）
 #   save_manifest 对拍不一致时回写清单（可选，默认 false；只应离线做）
+#   only_read     只读挂载（可选，默认 true；当前仅作元信息，写入能力未开放）
 
 [[mount]]
 name = "res"

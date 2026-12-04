@@ -436,11 +436,12 @@ namespace hgl::graph::mtl
             return nullptr;
         }
 
-        // pack 来源的路径段是「包内逻辑/相对路径」，本地磁盘上未必有同名文件：
-        // 先经挂载索引反查出物理路径（顺带裁决 `.toml`/`.fb` 同名），file 来源原样直通。
+        // 挂载来源（pack / apk / ext / data）的路径段是「包内逻辑/相对路径」，
+        // 本地磁盘上未必有同名文件：先经挂载索引反查出物理路径（顺带裁决
+        // `.toml`/`.fb` 同名），file 来源原样直通。
         OSString load_path = parsed.target;
 
-        if (parsed.IsPack())
+        if (parsed.IsMounted())
         {
             if (!ResolveAssetPhysicalPath(uri, hgl::asset::AssetType::MaterialData, load_path) ||
                 load_path.IsEmpty())
@@ -459,7 +460,7 @@ namespace hgl::graph::mtl
         }
 
         hgl::asset::AssetID requested;
-        if (result && !result->IsFailed() && parsed.IsPack() && parsed.GetIDTarget(requested)
+        if (result && !result->IsFailed() && parsed.IsMounted() && parsed.GetIDTarget(requested)
             && result->HasSpec() && !result->GetSpec().id.IsEmpty())
         {
             hgl::asset::AssetID actual;

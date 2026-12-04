@@ -154,7 +154,7 @@ namespace hgl::ecs
                 return;
 
             OSString located = pack_path;
-            if (asset::AssetURI::Parse(pack_path).IsPack())
+            if (asset::AssetURI::Parse(pack_path).IsMounted())
             {
                 if (!graph::ResolveAssetPhysicalPath(pack_path, located)
                     || located.IsEmpty())

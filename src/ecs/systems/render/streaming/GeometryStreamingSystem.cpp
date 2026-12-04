@@ -464,7 +464,7 @@ namespace hgl::ecs
             {
                 const asset::AssetURI uri = asset::AssetURI::Parse(filename);
 
-                if (uri.IsPack())
+                if (uri.IsMounted())
                 {
                     OSString route;             // 挂载根只用于选物理盘；取不到
                     graph::GetAssetMountRoot(uri.pack_name, route);     // 就退回默认通道
