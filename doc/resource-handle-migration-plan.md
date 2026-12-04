@@ -1,9 +1,22 @@
 # 统一 ResourceHandle 基建迁移计划（P0 审计）
 
-本文是「统一代际句柄」重构的**审计基线**与**执行规范**。目标是把渲染链路中
-历史上以**裸指针**或**裸 uint32 行号**表达的资源引用，统一收敛到 64-bit 强类型
-代际句柄 `ResourceHandle<Tag>`，并把资源回收接到已有的 `GpuSubmissionToken`
-完成证明上，同时把健康度暴露给 `DebugBridge` / `ulre-render`。
+> **状态说明（R0-3 订正，2026-12-04）**
+>
+> 本文记录 P0–P5 第一轮实施的**历史过程与结果**，其中 §7.1 的「已交付」只表示
+> 该步的**机制与单测**通过，**不表示**该资源类型已完成全链路迁移，也不表示生产
+> 热卸载已打通。第一轮把 16 项任务全部标为完成，超出了实际覆盖范围，该结论作废。
+>
+> 后续整改的**唯一范围真源**是：
+> - `doc/resource-handle-inventory.md`（资源持有关系实测清单）
+> - `doc/resource-handle-baseline.md`（双构建配置真实基线）
+> - 会话计划 `plan.md`（12 阶段 / 98 步执行编排）
+>
+> 本文中被替代的契约：**64-bit 布局**（原 §3.1）改为 128-bit 身份
+> （`domain_id:64 | kind:8 | slot:24 | generation:32`，域记录独立保存完整
+> `uint64` 设备代际）。原 `ToUint64/FromUint64` 与三参数 `Make` 将被删除，不再
+> 作为对外契约。阅读本文时 §3.1 与 §5 的位宽描述仅作历史记录。
+>
+> 第一轮遗留的具体缺口见 §7.4 与 §7.6。
 
 本文的结论全部来自当前分支 `feat/resource-handle-infrastructure` 的代码实测，
 不引用历史报告。
@@ -80,6 +93,10 @@ UAF。因此句柄化是**放开热卸载的必要前置**，不是可选的整�
 ## 3. 设计：`ResourceHandle<Tag>` 与 `GenerationalSlotMap<T>`
 
 ### 3.1 句柄布局（64-bit，与 `SyncResourceHandle` 语义对齐）
+
+> **R0-3 订正：本小节布局已被 128-bit 方案替代，保留仅作历史记录。**
+> 现行契约见计划 §3.1：`domain_id:64 | kind:8 | slot_index:24 | slot_generation:32`，
+> 设备代际由域记录以完整 `uint64` 保存。原 16 位 `device_gen` 会截断设备代际。
 
 ```
  bit 63..40    39..24      23..8      7..0
@@ -178,6 +195,9 @@ Registry 内部:  GenerationalSlotMap<Payload>  ← 句柄真源
 
 ## 6. 基线（P0-1 实测记录）
 
+> **R0-2/R0-3 订正：本节为第一轮基线。现行基线见
+> `doc/resource-handle-baseline.md`（含双构建配置、失败原文与 git 归属确认）。**
+
 - 分支：`feat/resource-handle-infrastructure`（自 `feat/meshlet-lod-device-lifecycle` 切出）。
 - 构建目录：`E:\ULRE\build`，配置 `Debug`，CTest 共 290 项。
 - 本次改动前运行的相关子集（`ctest -C Debug -R ...`）：
@@ -248,23 +268,47 @@ Registry 内部:  GenerationalSlotMap<Payload>  ← 句柄真源
 
 ### 7.4 明确的未完成项（不得声称已完成）
 
-| 项 | 现状 | 为什么不做 |
+> R0-3 订正：本表原有「为什么不做」列中，凡以「pin 已覆盖」「收益/风险不划算」
+> 「当前无生产写入路径」为理由的项目，都是**执行范围收缩**，不是外部阻塞。第二轮的
+> 完成定义见 `doc/resource-handle-inventory.md` 与计划 §7：旧入口必须删除，
+> 不允许保留隐式回退。
+
+| 项 | 现状 | 真实原因（R0-3 订正） |
 | :--- | :--- | :--- |
-| 几何资产运行期退休门禁 | **仍是 pin**（`BeginRetire` 拒绝单资产卸载） | 生产提交点尚未把真实 token 交给 `GeometryAssetRegistry`；`+3` 启发式不能当完成证明。本轮交付的 `ResourceRetirementRing` 是已被真机证明的机制，接线是独立集成步 |
-| `GeometryAssetRegistry` 接入 `DeferredRetirementQueue` | 未接 | 同上：需要提交侧 token 落地，不能靠事后拼装 |
-| `PrimitiveAsset` 的 `geometry_` / `geometry_asset_` | 仍是裸指针 | 与 `GeometryAsset` 同属一个 `GraphicsContext` 关闭序，风险被 S1/S4 的 pin 覆盖；改造需要同时迁移 `PrimitiveVariant` 之外的几何解析链，收益/风险不划算，留待几何退休真正开放时一并做 |
-| `custom_data_index` | 仍是裸行号 | 当前无生产写入路径；等有消费者时按 P2-3 同一模式处理 |
-| 管线句柄的跨通道聚合 | 账本记最后一次发布 | `RenderPass` 按通道分表；跨通道总数需要聚合层，当前口径已在 P4-4 注释中写明 |
-| `resource.audit_dangling` 的实体级扫描 | 只报账本计数 | 调试服务不持有世界/ECS 上下文；响应体已写 `limitation`，不假装能做 |
+| 几何资产运行期退休门禁 | **仍是 pin**（`BeginRetire` 拒绝单资产卸载） | 生产提交点尚未把真实 token 交给 `GeometryAssetRegistry`；`+3` 启发式不是完成证明。第一轮只交付了机制，**接线属于架构工作，不是独立小步** |
+| `GeometryAssetRegistry` 接入 `DeferredRetirementQueue` | 未接 | 同上：需要提交侧 token 落地，且需要资源的完整使用集合，不能靠事后拼装单枚 token |
+| `PrimitiveAsset` 的 `geometry_` / `geometry_asset_` | 仍是裸指针 | 第一轮以「pin 覆盖」替代了迁移；与本计划「彻底移除旧入口」冲突，必须迁移 |
+| `custom_data_index` | 仍是裸行号 | 以「无生产写入路径」延期，但未从完成范围正式划出；必须删除危险的公开裸行入口 |
+| 管线句柄的跨通道聚合 | 账本记最后一次发布 | 账本以 `kind` 为唯一键导致覆盖；需要「按 source 注册/注销 + 一致快照」，不是加发布点能解决 |
+| `resource.audit_dangling` 的实体级扫描 | 只报账本计数 | 需要世界提供不可变引用快照；仅靠累加计数无法发现**从未被解析**的悬挂持有者 |
+
+### 7.6 第一轮机制层的已知缺陷（R0-3 补充）
+
+| 缺陷 | 位置 | 影响 |
+| :--- | :--- | :--- |
+| 句柄无注册表实例身份 | `GenerationalSlotMap` 默认 `device_generation = 0`，解析只校验类型/索引/槽代际/设备代际 | 同类型不同表的相同分配序列会产生**相同句柄**；注册表销毁重建也可复用身份。单表 ABA 测试不能证明跨表/跨上下文安全 |
+| 设备代际被截断 | 原 64-bit 布局只剩 16 位设备代际 | 完整 `uint64` 设备代际不可表达 |
+| 退役环先失效后入队 | `ResourceRetirementRing::Retire` 先 `slots->Release` 再 `Enqueue` | 入队被拒时句柄已失效且环内无恢复记录，调用方需另行持有裸指针 |
+| 队列只有单枚 plain token | `DeferredRetirementQueue::Record` | 无法表达「资源的全部使用都完成」，某次提交完成 ≠ 该资源可释放 |
+| 完成判定接受裸水位 | `DeviceQueueCompletionOracle` 的 `serial <= proven` 分支 | 身份相同但 fence/serial 组合伪造时可能被判 `Complete` |
+| 保留裸回退 | `MaterialRuntimePipelineTable::ValidatePipeline`、`GPUModelRefComponent::GetTemplateID` | 句柄失效仍可能返回旧缓存/旧行号，与 fail-closed 目标相反 |
+| 遥测按 kind 覆盖 | `ResourceTelemetryLedger::Publish` | 多 pass / 多上下文互相覆盖；峰值不是同时存活峰值 |
+| 机制测试用假载荷 | `TestHotUnloadStressGPU` 提交空命令、载荷为 CPU 计数结构 | 只证明回调时机，不证明真实 GPU 资源热卸载 |
 
 ### 7.5 迁移指南（给后续调用点）
+
+> R0-3 订正：以下第 1–3 条仍然有效；第 4–5 条的目标正确，但**触发条件**被第一轮
+> 低估——没有完整使用集合与真实证据时不得调用 `Retire` 解除 pin。第二轮以计划
+> §3 的借用/依赖/提交证据契约为准。
 
 1. **跨帧持有**资源引用时，**不要**存裸指针或裸行号，存 `ResourceHandle<Tag>`。
 2. 每次使用前经注册表 `Resolve(handle)`；返回 `nullptr` 就 skip，**不要回退到缓存指针**。
 3. 内联/调用方自持的对象（示例里的成员 `PrimitiveAsset`、局部 `MaterialRecipe`）
-   保持借用语义，但必须在注释里写清所有权归属。
+   必须走**显式拥有注册工厂**，不再以「借用语义 + 注释」替代身份。
 4. 运行期卸载走 `ResourceRetirementRing::Retire(handle, token)`：句柄立即失效，
-   物理销毁交给 `Pump()` 与完成证明。
+   物理销毁交给 `Pump()` 与完成证明。**该接口必须先满足** §3.3 的事务前置条件
+   （依赖为空、准备成功），否则应返回 `BlockedByDependents` 而不改状态。
 5. 新资源类型需要：在 `ResourceKind` 登记 + 定义 `Tag` + `ResourceKindOf` 特化 +
-   注册表加槽表并在创建/销毁点调用 `Acquire`/`Release`，最后 `Publish` 到账本。
+   注册表加槽表并在创建/销毁点调用 `Acquire`/`Release`，最后按 **source** 上报账本
+   （不是按 kind 覆盖）。
 
