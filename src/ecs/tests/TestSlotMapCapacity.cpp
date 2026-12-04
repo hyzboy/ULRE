@@ -12,6 +12,7 @@
 // 运行：`TestSlotMapCapacity`，退出码 0 = 全部通过。
 
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -26,6 +27,7 @@ namespace
     };
 
     using GeoMap = GenerationalSlotMap<GeometryAssetTag, Payload>;
+    using GeoBorrow = ResourceBorrow<GeometryAssetTag, Payload>;
 
     int g_passed = 0;
     int g_failed = 0;
@@ -195,18 +197,44 @@ namespace
 
         Check(map.SetFreeSlotGenerationForTesting(index, 0xFFFFFFFFu),
               "C3 必须能把空闲槽推到代际末尾");
-        Check(!map.Acquire(&b).IsValid(), "C3 代际耗尽必须拒绝分配");
+
+        // 封存槽只影响它自己：本次分配必须继续找一个可用槽并成功。
+        const GeometryHandle next = map.Acquire(&b);
+        Check(next.IsValid(), "C3 封存后必须继续在其它槽位分配成功");
+        Check(next.Index() != index, "C3 封存槽绝不能被再次分配");
 
         GeoMap::Stats s = map.GetStats();
         Check(1u == s.sealed_count, "C3 封存槽必须被计数");
-        Check(1u == s.slot_count, "C3 封存不创建新槽位");
+        Check(2u == s.slot_count, "C3 必须新增一个槽位");
+        Check(1u == s.generation_wrap_count, "C3 代际回绕必须计数");
+        Check(0u == s.reject_count, "C3 跳过封存槽不算拒绝");
 
-        // 再分配必须落在新槽位上（封存槽不在空闲表里）。
-        const GeometryHandle next = map.Acquire(&b);
-        Check(next.IsValid(), "C3 封存后仍应能在新槽位分配");
-        Check(next.Index() != index, "C3 封存槽绝不能被再次分配");
-        Check(2u == map.GetStats().slot_count, "C3 必须新增一个槽位");
-        Check(1u == map.GetStats().sealed_count, "C3 封存数只统计被封存的槽位（仍为 1）");
+        Check(nullptr == map.Resolve(first), "C3 封存槽的旧句柄必须仍然失效");
+    }
+
+    // ── C4：测试注入不得篡改活租约 ───────────────────────────────────────
+    void TestInjectionCannotTouchLiveLease()
+    {
+        GeoMap map; InitMap(map);
+        Payload a;
+
+        const GeometryHandle h = map.Acquire(&a);
+
+        // 存活槽：注入必须失败。
+        Check(!map.SetFreeSlotGenerationForTesting(h.Index(), 0xFFFFFFFFu),
+              "C4 存活槽不得被测试注入改代际");
+
+        // 借用中：注入同样必须失败（否则会把借用看到的身份改掉）。
+        GeoBorrow borrow(map, h);
+        Check(borrow.IsValid(), "C4 前置：借用必须成功");
+
+        map.Release(h);   // 有借用 ⇒ release_pending
+        Check(!map.SetFreeSlotGenerationForTesting(h.Index(), 0xFFFFFFFFu),
+              "C4 待释放且仍有借用的槽不得被注入改代际");
+
+        borrow.Reset();
+        Check(map.GetStats().deferred_released == 1,
+              "C4 归还后必须完成推迟释放");
     }
 }//namespace
 
@@ -219,6 +247,7 @@ int main()
     TestReleaseAccounting();
     TestInvalidateAllAccounting();
     TestSealedSlotIsNotFree();
+    TestInjectionCannotTouchLiveLease();
 
     if (g_failed != 0)
     {

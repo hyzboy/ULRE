@@ -260,70 +260,76 @@ namespace hgl
             }
 
             uint32 index = 0;
-            bool   reused = false;
 
-            while (!free_indices.IsEmpty())
+            // 封存槽（代际耗尽）只影响它自己：必须继续找下一个可用槽，
+            // 而不是让整次分配失败。
+            for (;;)
             {
-                const int last = free_indices.GetCount() - 1;
-                const uint32 candidate = free_indices[last];
+                bool reused = false;
 
-                free_indices.Delete(last);
-
-                if (At(static_cast<int>(candidate)).sealed)
-                    continue;   // 封存槽不在空闲表里（防御性跳过）
-
-                index  = candidate;
-                reused = true;
-                break;
-            }
-
-            if (!reused)
-            {
-                const int count = slot_index.GetCount();
-
-                if (static_cast<uint32>(count) >= slot_capacity_limit)
+                while (!free_indices.IsEmpty())
                 {
-                    ++stats.reject_count;
-                    return Handle();
+                    const int last = free_indices.GetCount() - 1;
+                    const uint32 candidate = free_indices[last];
+
+                    free_indices.Delete(last);
+
+                    if (At(static_cast<int>(candidate)).sealed)
+                        continue;   // 封存槽不在空闲表里（防御性跳过）
+
+                    index  = candidate;
+                    reused = true;
+                    break;
                 }
 
-                // 控制块单独分配，地址稳定。HGL 容器在内存不足时抛出异常而不是
-                // 返回半成品，因此这里不需要（也无法）做"软失败回滚"——失败的调用
-                // 不会留下已登记的槽位。
-                Slot *created = blocks.Create();
+                if (!reused)
+                {
+                    const int count = slot_index.GetCount();
 
-                slot_index.Add(created);
+                    if (static_cast<uint32>(count) >= slot_capacity_limit)
+                    {
+                        ++stats.reject_count;
+                        return Handle();
+                    }
 
-                index = static_cast<uint32>(count);
-            }
+                    // 控制块单独分配，地址稳定。HGL 容器在内存不足时抛出异常而不是
+                    // 返回半成品，因此这里不需要（也无法）做"软失败回滚"——失败的调用
+                    // 不会留下已登记的槽位。
+                    Slot *created = blocks.Create();
 
-            Slot &slot = At(static_cast<int>(index));
+                    slot_index.Add(created);
 
-            // 32 位代际；回绕 = 该槽位再也无法安全复用 ⇒ 永久封存。
-            const uint32 next = slot.generation + 1u;
-            if (next == 0u)
-            {
-                slot.sealed          = true;
-                slot.alive           = false;
-                slot.payload         = nullptr;
+                    index = static_cast<uint32>(count);
+                }
+
+                Slot &slot = At(static_cast<int>(index));
+
+                // 32 位代际；回绕 = 该槽位再也无法安全复用 ⇒ 永久封存，
+                // 并继续寻找其它可用槽（新槽或空闲槽）。
+                const uint32 next = slot.generation + 1u;
+                if (next == 0u)
+                {
+                    slot.sealed          = true;
+                    slot.alive           = false;
+                    slot.payload         = nullptr;
+                    slot.borrow_count    = 0;
+                    slot.release_pending = false;
+
+                    ++stats.generation_wrap_count;
+                    continue;
+                }
+
+                slot.generation      = next;
+                slot.payload         = payload;
+                slot.alive           = true;
                 slot.borrow_count    = 0;
                 slot.release_pending = false;
 
-                ++stats.generation_wrap_count;
-                ++stats.reject_count;
-                return Handle();
+                ++stats.live_count;
+                ++stats.total_acquired;
+
+                return Handle::Make(domain, typename Handle::SlotRef{index, slot.generation});
             }
-
-            slot.generation      = next;
-            slot.payload         = payload;
-            slot.alive           = true;
-            slot.borrow_count    = 0;
-            slot.release_pending = false;
-
-            ++stats.live_count;
-            ++stats.total_acquired;
-
-            return Handle::Make(domain, typename Handle::SlotRef{index, slot.generation});
         }
 
         /**
