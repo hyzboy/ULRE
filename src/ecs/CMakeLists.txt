@@ -599,6 +599,9 @@ add_ulre_unit_test(TestResourceBorrow tests/TestResourceBorrow.cpp)
 # 唯一销毁授权（R2-2）：受管载荷在创建失败/替换/Clear/析构每条路径恰好销毁一次。
 add_ecs_test(TestManagedResource tests/TestManagedResource.cpp)
 
+# 释放上下文（R2-3）：稳定身份、有界任务、取消≠完成、迟到结果拒绝。
+add_ulre_unit_test(TestResourceReleaseContext tests/TestResourceReleaseContext.cpp)
+
 # 持久依赖图（R2-2）：反向索引、成环拒绝、已消亡 owner 拒绝。
 add_ulre_unit_test(TestResourceDependencyGraph tests/TestResourceDependencyGraph.cpp)
 
@@ -1604,6 +1607,14 @@ if(BUILD_TESTING)
         COMMAND TestManagedResource)
     set_tests_properties(
         TestManagedResource
+        PROPERTIES LABELS "ecs;resource_handle;lifecycle" TIMEOUT 120)
+
+    # 释放上下文（rh2-release-context）
+    add_test(
+        NAME TestResourceReleaseContext
+        COMMAND TestResourceReleaseContext)
+    set_tests_properties(
+        TestResourceReleaseContext
         PROPERTIES LABELS "ecs;resource_handle;lifecycle" TIMEOUT 120)
 
     # CPU 短借用（R2-1）
