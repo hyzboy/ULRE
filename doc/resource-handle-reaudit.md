@@ -2,10 +2,15 @@
 
 复核范围：`54af7e5613364e4959c1243428e932863599403e..65e8f4a4f3b0ec4f8ff436eae7762990beaf736b`。
 
-结论：**13 个提交均有真实代码或文档产出，但没有一项达到原计划 §4.2 的完整验收。**
-历史提交保留、不回滚；`done` 状态在 SQL 中已重开。下表区分「已确认满足」、
-「部分满足」、「未满足」三类，并给出反例与承接任务。表中结论来自源码与测试
-代码审查；**未做运行时复现**，除非明确标注「已复现」。
+结论（第一轮复核，覆盖 `54af7e56..65e8f4a4f`）：**13 个提交均有真实代码或文档产出。
+其中 `rh0-reconcile`（文档层）与 `rh1-codec-hash` 的自身验收条目成立，其余 11 项
+只达到「部分」或「未满足」**；没有任何一项同时具备「实现 + 本步测试 + 独立提交」
+的完整闭环证据。历史提交保留、不回滚；`done` 状态在 SQL 中已重开。下表区分
+「已确认满足」、「部分满足」、「未满足」三类，并给出反例与承接任务。表中结论来自
+源码与测试代码审查；**未做运行时复现**，除非明确标注「已复现」。
+
+第二轮复核（§5）覆盖其后的 11 个提交，并回到当前 HEAD 重新核对上面两项「满足」
+是否仍成立。
 
 复核方式：逐提交读取 diff，回到当前源码核对实际语义，再与其原验收条目对照。
 不采信提交信息与旧交接文档的完成声明。
@@ -52,7 +57,44 @@
   `rh2-interaction-tests`、`rh2-core-gate`。
 - 修复顺序按修订后的 plan.md；在 `rh2-core-gate` 通过前不进入生产资源试点。
 
-## 4. 推送状态
+## 4. 第二轮复核（HEAD `6e80903f6`）
+
+复核对象：第一轮之后新增的 11 个提交。同样以当前源码为准，不采信提交信息。
+
+| 任务 | 提交 | 当前结论 | 证据 / 反例 |
+| :--- | :--- | :--- | :--- |
+| rh0-reaudit | `fe4f3a67b` | 部分 | 本文件即有产出，但原「13 项均未达到验收」与表中 2 项「满足」矛盾；已在 §1 与本节订正 |
+| rh0-evidence-gate | `b727b02a7` | 部分 | `scripts\ci\check-resource-task-evidence.ps1` 校验结构，但前置来自证据 JSON 自报，空列表可过；构建/测试 exit_code 也是自报值 |
+| rh0-inventory | `e53496c34` | 部分 | §11 已补矩阵，但 Texture 替换/重载、MaterialRuntime refcount 归零、§11.1「其余类型」仍标「未枚举」 |
+| rh0-baseline | `38f06c61b` | 部分 | 已有显式重建记录，但只覆盖当时目标；不能外推为当前 HEAD 全部消费者已重建 |
+| rh0-reconcile | `21038462c` | 满足（文档层） | 迁移计划顶部已作废旧 64 位契约与「全部完成」，并撤回「域 Alive 即安全」的错误结论 |
+| rh1-result-contract | `7c3eb7714` | 部分 | `ResourceResult` 默认构造 `failure=None/state=Invalid`，`IsOk()` 为 true，等于把「未初始化」当成功；`IsResourceDestructible(Quarantined)` 返回 true；线程判定仍由调用方传 `is_owner_role` |
+| rh1-domain | `864aab8f9` | 部分 | 已带 context/world/policy 与条目回收；但 `SetDeviceGeneration` 仍允许修改 Alive 域，与「设备重建必须新域」契约冲突 |
+| rh1-handle128 | `e831536ab` | 部分 | 已拒绝 generation==0/未知 kind 并改受控构造；`low/high` 仍公开（`FromRaw` 可还原任意位模式），要求调用方额外校验完整身份 |
+| rh1-codec-hash | `e7a95bb50` | 满足 | 32 位小写 hex 往返、拒绝错误长度/非法字符/旧 64 位/kind 失配；H2/H5/H7 覆盖 |
+| rh1-control-store | `e1cc5b6c3` | 部分 | 控制块地址已稳定（`ManagedArray` 单独持有），但存储仍由 `GenerationalSlotMap` 成员持有；owner 析构后借用归还仍访问已死对象 |
+| rh1-slot-exhaustion | `6e80903f6` | 部分 | 封存槽跳过与注入防复活已修；`blocks.Create()` 与 `slot_index.Add()` 之间失败未回滚，`free_indices.Add` / `pending_released.Add` 返回值仍未处理 |
+
+### 4.1 结论
+
+- 24 个历史提交中，**2 项（`rh0-reconcile` 文档层、`rh1-codec-hash`）在原验收上成立**；
+  其余为部分或未满足。
+- 所有「部分」项的未满足部分已由修订后计划中的独立任务承接（`rh1-authority-access`、
+  `rh1-control-store` 的 owner 独立保活、`rh2-borrow`、`rh2-retire-transaction`、
+  `rh2-interaction-tests`、`rh0-evidence-gate`、`rh0-inventory` 等），不沿用旧 done。
+- 第一轮表中对 `rh1-handle128`「旧三参 `Make` 静默语义变更」的判断，已由 `e831536ab`
+  的 `SlotRef` 受控构造解决；本条不再作为缺口。
+- `rh1-device-resolve` 的「完全不比较设备代际」判断，已由 `c4df7783e` 之后的
+  `rh1-device-resolve` 提交修复；当前剩余缺口是「解析入口仍是槽表成员函数，
+  经悬空 owner 调用属未定义行为」，承接 `rh1-authority-access`。
+
+### 4.2 不能使用的替代证明
+
+- 「新增测试数量」不等于原验收满足；两处同名弱化测试必须替换为真实场景。
+- 「脚本 PASS」只证明证据结构，不证明前置真已 done、不证明构建/测试真跑过。
+- 「提交存在」不等于验收成立；以本节与 §1 的逐项结论为准。
+
+## 5. 推送状态
 
 - 分支 `feat/resource-handle-infrastructure`，本复核提交之前 HEAD 为
   `65e8f4a4f3b0ec4f8ff436eae7762990beaf736b`。
