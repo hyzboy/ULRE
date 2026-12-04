@@ -193,6 +193,29 @@ namespace
         Check(!DecodeResourceHandleHex(text, out), "H6 domain 为 0 必须拒绝");
     }
 
+    // ── H6b：generation=0 与未知 kind 拒绝 ──────────────────────────────
+    void TestInvalidBitPatternsRejected()
+    {
+        char text[kResourceHandleHexBufferSize] = {};
+
+        // 低字 kind=Geometry(1)，index=1，generation=0 → 代际 0 保留给无效句柄。
+        const uint64 zero_generation_low = 0x0000000000000001ull | (1ull << 8);
+        Check(EncodeResourceHandleWords(zero_generation_low, 9ull, text, sizeof(text)),
+              "H6b 前置：词级编码必须成功");
+
+        GeometryHandle out;
+        Check(!DecodeResourceHandleHex(text, out), "H6b generation=0 必须拒绝");
+        Check(!out.IsValid(), "H6b 失败不得写出句柄");
+
+        // 未知 kind = 200（不在已定义区间内）。
+        const uint64 unknown_kind_low = 200ull | (1ull << 8) | (1ull << 32);
+        Check(EncodeResourceHandleWords(unknown_kind_low, 9ull, text, sizeof(text)),
+              "H6b 前置：未知 kind 的词级编码必须成功");
+
+        Check(!DecodeResourceHandleHex(text, out), "H6b 未知 kind 必须拒绝");
+        Check(!out.IsValid(), "H6b 失败不得写出句柄");
+    }
+
     // ── H7：URI / 文件路径不会被当成句柄 ─────────────────────────────────
     void TestUriShapesAreNotHandles()
     {
@@ -242,6 +265,7 @@ int main()
     TestCharactersAreStrict();
     TestKindMustMatchTag();
     TestZeroDomainRejected();
+    TestInvalidBitPatternsRejected();
     TestUriShapesAreNotHandles();
     TestHashCoversBothWords();
 
