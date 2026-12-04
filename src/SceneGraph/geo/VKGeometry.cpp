@@ -283,8 +283,12 @@ Geometry::~Geometry()
 bool Geometry::HasPoolResourceResidue() const
 {
     // 与 GeometryRetirePayload::HasPoolResources() 同一口径（内容判定，不看记录位）。
+    // 载荷里的 meshlet_descriptor/bounds_count 就是 meshlet_count（同批赋值），本类没有
+    // 对应的独立成员，所以这里补 vertex/triangle 两段计数即可对齐；判定放宽只会偏保守。
     return geometry_id != 0
         || meshlet_count != 0
+        || meshlet_vertex_count != 0
+        || meshlet_triangle_count != 0
         || cluster_count != 0
         || cluster_group_count != 0
         || cluster_member_count != 0

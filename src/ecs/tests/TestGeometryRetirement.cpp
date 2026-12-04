@@ -935,6 +935,16 @@ namespace
             meshlet_descriptor_offset= 11u;
             meshlet_vertex_offset    = 12u;
         }
+
+        /// 只留 meshlet 的顶点/三角形计数（meshlet_count 保持 0）：正常装配下不可达，
+        /// 专门用来验证判定不依赖「计数一定等于 meshlet_count」这条无断言的不变量。
+        void SetMeshletExtentResidue(const uint32_t vertex,const uint32_t triangle)
+        {
+            geometry_id           = 0u;
+            meshlet_count         = 0u;
+            meshlet_vertex_count  = vertex;
+            meshlet_triangle_count= triangle;
+        }
     };
 
     /**
@@ -999,6 +1009,39 @@ namespace
 
             geo.SetResidue(c.gid,c.ml,c.cl,c.gr,c.mb,c.lf);
             Check(geo.HasPoolResourceResidue(),"每类池资源（geometry_id/Meshlet/Cluster 四段）都能被检出");
+        }
+
+        // meshlet 的两段**长度**计数（顶点/三角形）也必须能单独触发判定。
+        {
+            DispositionGeometry geo("dtor-meshlet-extent");
+
+            geo.SetMeshletExtentResidue(3u,0u);
+            Check(geo.HasPoolResourceResidue(),"只有 meshlet 顶点计数 ⇒ 仍算持有池资源");
+
+            geo.SetMeshletExtentResidue(0u,3u);
+            Check(geo.HasPoolResourceResidue(),"只有 meshlet 三角形计数 ⇒ 仍算持有池资源");
+        }
+
+        // 载荷口径与 Geometry 口径必须一致：同为「任一计数非 0」。
+        {
+            GeometryRetirePayload payload{};
+
+            Check(!payload.HasPoolResources(),"默认构造的载荷不持有任何池资源");
+
+            payload.meshlet_descriptor_count = 2u;
+            Check(payload.HasPoolResources(),"meshlet 描述符计数纳入判定");
+
+            GeometryRetirePayload bounds{};
+            bounds.meshlet_bounds_count = 2u;
+            Check(bounds.HasPoolResources(),"meshlet 包围盒计数纳入判定");
+
+            GeometryRetirePayload vertex{};
+            vertex.meshlet_vertex_count = 2u;
+            Check(vertex.HasPoolResources(),"meshlet 顶点计数纳入判定");
+
+            GeometryRetirePayload triangle{};
+            triangle.meshlet_triangle_count = 2u;
+            Check(triangle.HasPoolResources(),"meshlet 三角形计数纳入判定");
         }
     }
 

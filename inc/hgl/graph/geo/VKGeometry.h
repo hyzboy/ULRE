@@ -106,10 +106,22 @@ struct GeometryRetirePayload
     uint32_t cluster_count            = 0;                            ///<Cluster 总数(0 = 无 cluster 段)
 
     /// 是否还持有任何全局池资源（基行/ID/range）。返回 false ⇒ 退休记录只剩「销毁对象」一步。
+    ///
+    /// 口径：**任一 count != 0 就算持有**，包括 meshlet 的四段子计数。meshlet 段本身由
+    /// `VKGeometry.cpp` 的 `if (!meshlet_data.descriptors.IsEmpty())` 守卫写入，且
+    /// `meshlet_descriptor_count = meshlet_bounds_count = meshlet_count`（同批赋值），
+    /// 所以今天 `vertex/triangle_count != 0 ⇒ meshlet_count != 0` 恒成立、四段子计数是冗余的。
+    /// 但这条不变量跨函数、没有任何断言保护；把子计数纳入判定后，即使它哪天被破坏，
+    /// 判据也只是**偏保守**（多走一次归还/pin），不会把还在被 GPU 读的行号当成已释放。
+    /// 只看计数、不看 offset：offset 非 0 而计数为 0 ⇒ 一段行都没拿过，归还 0 行是无意义动作。
     bool    HasPoolResources()const
     {
         return geometry_id != 0 ||
                meshlet_count != 0 ||
+               meshlet_descriptor_count != 0 ||
+               meshlet_bounds_count != 0 ||
+               meshlet_vertex_count != 0 ||
+               meshlet_triangle_count != 0 ||
                cluster_count != 0 ||
                cluster_meta_count != 0 ||
                cluster_descriptor_count != 0 ||
