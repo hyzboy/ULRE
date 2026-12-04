@@ -37,7 +37,8 @@ bool GeometryRetireRecord::PoolGenerationMismatch(const GlobalSSBOBufferRegistry
     return owner_generation != current->GetInstanceGeneration();
 }
 
-GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record)
+GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record,
+                                          const uint64_t proven_completed_epoch)
 {
     // ①~④ 已走完 ⇒ 剩下的只有销毁 CPU 侧对象，不需要任何 GPU 静默证据。
     // 闸门只管「还有没有东西要还」，不能把收尾也拦死，否则记录永远出不了表。
@@ -57,9 +58,15 @@ GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record)
     // 真正的静默点只在 GraphicsContext 关闭序列里出现（CloseAdmissions → SetGPURetireOpen）。
     const bool silent = !record.pool->AreAdmissionsOpen() && record.pool->IsGPURetireOpen();
 
-    if (!silent)                        return GeometryRetireGate::PoolRetireClosed;
+    if (silent)                         return GeometryRetireGate::Ready;
 
-    return GeometryRetireGate::Ready;
+    // R5-c 运行期证据：记录带**有限**阈值，且队列已证明完成到该阈值之后。
+    // 阈值是「引用归零那一刻的提交数 + 宽限」，因此它覆盖了最后一个可能引用本几何体的帧；
+    // pin 行的阈值是 UINT64_MAX，任何有限水印都追不平 ⇒ 运行期永远收不到它们（安全侧不变）。
+    if (GeometryRetireEpochProven(record.ready_epoch, proven_completed_epoch))
+        return GeometryRetireGate::Ready;
+
+    return GeometryRetireGate::PoolRetireClosed;
 }
 
 const char * GeometryRetireGateName(GeometryRetireGate gate)
@@ -256,11 +263,13 @@ bool GeometryRetireFinish(GeometryRetireRecord &record)
     return true;
 }
 
-bool GeometryRetireAdvance(GeometryRetireRecord &record,GeometryRetireGate *out_gate)
+bool GeometryRetireAdvance(GeometryRetireRecord &record,
+                           GeometryRetireGate *out_gate,
+                           const uint64_t proven_completed_epoch)
 {
     ++record.pump_attempts;
 
-    const GeometryRetireGate gate = GeometryRetireProbeGate(record);
+    const GeometryRetireGate gate = GeometryRetireProbeGate(record, proven_completed_epoch);
 
     record.last_gate = static_cast<uint8_t>(gate);
 

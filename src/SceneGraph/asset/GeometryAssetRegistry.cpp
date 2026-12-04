@@ -5,6 +5,7 @@
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
+#include<hgl/vk/VKQueue.h>
 
 namespace hgl::graph
 {
@@ -15,6 +16,13 @@ namespace hgl::graph
             return filename.EndsWithIgnoreCase(OS_TEXT(".toml"));
         }
     }//namespace
+
+    uint64_t GeometryAssetRegistry::GetProvenCompletedEpoch() const
+    {
+        // 未绑定时返回 0：调用方据此退回「只在关闭静默点回收」，
+        // 而不是把 0 当成一个真实水位线（0 会让所有有限阈值都显得「已完成」）。
+        return retire_clock_queue ? retire_clock_queue->GetProvenCompletedSerial() : 0ull;
+    }
 
     GeometryAssetRegistry::GeometryAssetRegistry(VulkanDevice *dev,BufferManager *bm)
         :device(dev),buffer_manager(bm)
@@ -278,6 +286,19 @@ namespace hgl::graph
 
         GeometryRetireRecord record(asset,geometry,pool,generation,payload);
 
+        // 有界退休（R5-c）：把「最早可回收」绑定到引用归零那一刻的提交时钟。
+        // 归零意味着此后不会再有任何新的 GPU 引用被发出，所以「当时提交数 + 宽限」
+        // 就是这条记录在 GPU 时间轴上的安全下界。
+        // 拿不到时钟（未绑定队列 / 队列尚未注册环 ⇒ 计数恒 0）⇒ 保持 UINT64_MAX：
+        // 也就是退回「只在关闭静默点回收」，绝不能凭空造一个 0 或帧计数当凭据。
+        if(retire_clock_queue)
+        {
+            const uint64_t submit_serial = retire_clock_queue->GetSubmitCount();
+
+            if(submit_serial > 0)
+                record.ready_epoch = submit_serial + kGeometryRetireEpochDelay;
+        }
+
         if(!payload.HasPoolResources())
             record.SetBit(RB_POOL_RELEASED_ALL);    //本就无池资源：①②③④ 空转即完成
 
@@ -306,6 +327,10 @@ namespace hgl::graph
 
         int removed = 0;
 
+        // 运行期凭据（R5-c）：取一次本轮的水印，整轮共用 —— 同一次泵内不同记录必须
+        // 看到同一个「已证明完成」视图，否则排在后面的记录会因为前面推进耗时而被多放行。
+        const uint64_t proven_completed_epoch = GetProvenCompletedEpoch();
+
         // 倒序推进：出表用 DeleteSwap，倒序遍历保证被换到当前位置的元素只是延后一轮，
         // 既不会被跳过，也不会被同轮重复推进。
         for(int i=retiring.GetCount(); i>0; )
@@ -315,7 +340,7 @@ namespace hgl::graph
             GeometryRetireRecord &record = retiring[i];
             GeometryRetireGate    gate;
 
-            const bool progressed = GeometryRetireAdvance(record,&gate);
+            const bool progressed = GeometryRetireAdvance(record,&gate,proven_completed_epoch);
 
             if(GeometryRetireGate::Ready != gate)
             {   //⓪ 拦下：没有任何归还发生。可恢复/永久分开记账，供关闭报告分辨「等一下就好」和「永远还不掉」。

@@ -11,6 +11,7 @@ namespace hgl::graph
     class VulkanDevice;
     class BufferManager;
     class GeometryCreater;
+    class DeviceQueue;
 
     /**
      * 几何资产注册器 —— 句柄表的**唯一真值**（对标 `TextureManager` 的纹理句柄表）。
@@ -47,6 +48,20 @@ namespace hgl::graph
         BufferManager * buffer_manager  = nullptr;      ///<不拥有，可为空
 
         GeometryCreater *shared_creater = nullptr;      ///<不拥有，可为空（共享顶点池）
+
+        /**
+         * @brief 有界退休的提交时钟源（R5-c）。非拥有，可为空。
+         *
+         * 指向主图形队列的 `DeviceQueue`：`GetSubmitCount()` 是「已成功提交」计数，
+         * `GetProvenCompletedSerial()` 是「已证明完成」水位线 —— 两者同域，正是
+         * `ActiveRowPool::ReleaseDeferred` 的 R3-G 时钟契约要求的那个时钟。
+         *
+         * 为空 ⇒ 本注册表没有运行期凭据：`BeginRetire` 一律按 `UINT64_MAX`（pin）登记，
+         * 泵也只接受关闭期的成对静默证据（旧行为）。
+         *
+         * 线程约定：由渲染层在主线程装配期设置一次（提前于任何退休）；设置后只读。
+         */
+        DeviceQueue *   retire_clock_queue = nullptr;
 
         ValueArray<GeometryAsset *> assets;             ///<句柄表(拥有)
 
@@ -105,6 +120,22 @@ namespace hgl::graph
          */
         void            SetSharedCreater(GeometryCreater *c){shared_creater=c;}
         GeometryCreater *GetSharedCreater()const{return shared_creater;}
+
+        /**
+         * @brief 绑定有界退休的提交时钟源（R5-c）。
+         *
+         * 传主图形队列的 `DeviceQueue`（渲染层在主线程装配期调用一次）。传 nullptr 解除绑定
+         * ⇒ 退回「只在关闭静默点回收」的旧行为。本表**不拥有**该队列，队列必须比本表活得久。
+         *
+         * 为什么需要它：引用归零点（`GeometryAsset::OnUnloadPayload`）发生在任意线程、
+         * 任何渲染上下文之外，那里拿不到提交序号。把时钟挂在设备级注册表上，让归零点
+         * 只需读一次计数器就能把「最早可回收」绑定到 GPU 时间轴上。
+         */
+        void SetRetireClockQueue(DeviceQueue *queue){retire_clock_queue=queue;}
+        DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
+
+        /// 当前「已证明完成」水位线；未绑定时返回 0（= 没有运行期凭据）。
+        uint64_t GetProvenCompletedEpoch()const;
 
     public:     // 装配入口
 

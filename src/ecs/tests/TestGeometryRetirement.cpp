@@ -1,4 +1,4 @@
-﻿/**
+/**
  * TestGeometryRetirement —— `Geometry` 生命周期状态机的**单向性**（批次 R4-a）
  *                              + 退休记录的分步归还与所有权移交（批次 R4-b）
  *                              + ⓪ 证据闸门与残留记账（批次 R4-c）
@@ -68,6 +68,8 @@ namespace
     using hgl::graph::GeometryRetireIsComplete;
     using hgl::graph::GeometryRetireGate;
     using hgl::graph::GeometryRetireProbeGate;
+    using hgl::graph::GeometryRetireEpochProven;
+    using hgl::graph::kGeometryRetireEpochDelay;
     using hgl::graph::GeometryRetireGateName;
     using hgl::graph::GeometryRetireIsPermanentlyPinned;
     using hgl::graph::GeometryDtorDisposition;
@@ -890,6 +892,102 @@ namespace
     }
 
     // 16：源码契约（无设备环境的 C 层）—— 钉住 ⓪ 的判据与「先推平再收行」的顺序。
+    /**
+     * R5-c：运行期凭据的算术边界（纯函数，无注册表依赖）。
+     *
+     * 这条判据决定「有界退休能不能在运行期放行一条记录」，一旦写松就是 F1 原样复现
+     * （用不可靠的时钟冒充 GPU 完成证据），所以边界必须逐个钉死。
+     */
+    void TestBoundedEpochProofBoundaries()
+    {
+        // 阈值必须有限：pin 的 UINT64_MAX 在任何水位线面前都不成立。
+        Check(!GeometryRetireEpochProven(UINT64_MAX, 0ull),
+              "无阈值（pin）⇒ 未追平：水印 0 不得放行");
+        Check(!GeometryRetireEpochProven(UINT64_MAX, UINT64_MAX - 1ull),
+              "无阈值（pin）⇒ 任何有限水印都不得放行（只有关闭静默点能收 pin 行）");
+        Check(!GeometryRetireEpochProven(UINT64_MAX, UINT64_MAX),
+              "无阈值（pin）⇒ 即使水印等于 UINT64_MAX 也不由本判据放行（pin 只能由成对静默放行）");
+
+        // 追平关系：>= 才算完成，差一帧也不算。
+        Check(!GeometryRetireEpochProven(5ull, 4ull), "水印差一帧 ⇒ 未追平");
+        Check(GeometryRetireEpochProven(5ull, 5ull), "水印等于阈值 ⇒ 追平（ready_epoch 就是最早可回收）");
+        Check(GeometryRetireEpochProven(5ull, 6ull), "水印超过阈值 ⇒ 追平");
+        Check(!GeometryRetireEpochProven(5ull, 0ull), "没有水印（0）⇒ 未追平");
+
+        // 阈值 0 = 「引用归零时队列还没有任何提交」，这是 BeginRetire 明确不肯登记的形态
+        // （submit_serial > 0 才转有界）；这里只钉算术，不做语义背书。
+        Check(GeometryRetireEpochProven(0ull, 0ull), "阈值 0 在算术上恒成立（登记侧负责不产生它）");
+
+        Check(kGeometryRetireEpochDelay > 0ull && kGeometryRetireEpochDelay < 16ull,
+              "宽限必须是小的正数：0 = 不覆盖在飞帧，过大 = 行长期滞留占容量");
+    }
+
+    /**
+     * R5-c：没有提交时钟源时，注册器必须退回无界（UINT64_MAX），并让水印读到 0。
+     *
+     * 这两条是「未装配时钟 ⇒ 旧行为」的全部可观测面：`BeginRetire` 不带凭据、
+     * 泵看不到水印 ⇒ 记录只能等关闭静默点。
+     */
+    void TestRetireClockDefaultsToUnbounded()
+    {
+        GeometryAssetRegistry registry;
+
+        registry.SetGPURetireOpen(true);
+        registry.OpenGeometryUnloadGate();
+
+        Check(nullptr == registry.GetRetireClockQueue(), "默认没有时钟源");
+        Check(0ull == registry.GetProvenCompletedEpoch(),
+              "未绑定队列 ⇒ 水印报 0（不是「已全部完成」）");
+
+        const int geo_live   = CountedGeometry::live;
+        const int asset_live = CountedAsset::live;
+
+        CountedAsset *asset = new CountedAsset(&registry);
+        Geometry     *geo   = new CountedGeometry("clock-default");
+
+        geo->SetGeometryID(9u);
+        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo), "先提交负载");
+        Check(geo->MarkGeometryActive(), "发布过才可退休");
+
+        Check(registry.BeginRetire(asset, "test-clock-default"), "受理成功");
+        Check(1 == registry.GetRetiringCount(), "留下一条记录");
+
+        Check(UINT64_MAX == registry.GetRetiringRecords()[0].ready_epoch,
+              "没有时钟 ⇒ 阈值必须是 UINT64_MAX（绝不能凭空造一个 0 或帧计数）");
+        Check(!GeometryRetireEpochProven(registry.GetRetiringRecords()[0].ready_epoch,
+                                        registry.GetProvenCompletedEpoch()),
+              "自洽：无时钟的记录不可能被运行期凭据放行");
+
+        // 记录必然挂住（无注册表可问），这里只关心它不会被「水印 0」误放行。
+        Check(0 == registry.PumpGeometryRetirement(), "无凭据 ⇒ 不出表");
+        Check(1 == registry.GetRetiringCount(), "记录留在表里等关闭静默点");
+
+        registry.Clear();
+
+        Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
+              "全程没有无证据销毁");
+
+        AnsiString registry_src;
+
+        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"), registry_src))
+        {
+            Check(false, "注册器源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(SegmentContains(registry_src, "if(retire_clock_queue)", "record.SetBit(RB_POOL_RELEASED_ALL)",
+                              "submit_serial + kGeometryRetireEpochDelay"),
+              "有界阈值必须「引用归零时的提交数 + 宽限」");
+        Check(ContainsToken(registry_src, "if(submit_serial > 0)"),
+              "队列还没注册环（计数恒 0）⇒ 不转有界，退回无界");
+        Check(!ContainsToken(registry_src, "GetRenderSubmissionSerial"),
+              "禁止用帧计数当凭据（R3-G：帧计数在录制尾推进，先于提交）");
+        Check(SegmentContains(registry_src, "int GeometryAssetRegistry::PumpGeometryRetirement",
+                              "for(int i=retiring.GetCount()",
+                              "const uint64_t proven_completed_epoch = GetProvenCompletedEpoch();"),
+              "水印必须每轮取一次并在循环外取（同轮所有记录看到同一个视图）");
+    }
+
     void TestRetirementGateSourceContract()
     {
         AnsiString retire_src, registry_src, ctx_src;
@@ -914,19 +1012,24 @@ namespace
               "注册表缺失/换代要排在可恢复结论之前（越靠前越永久）");
         Check(ContainsToken(retire_src,"const bool silent = !record.pool->AreAdmissionsOpen() && record.pool->IsGPURetireOpen();"),
               "⓪ 的静默凭据必须成对（准入已关 + 退休已开）：单看退休位等于没证据 = F1 的老路");
-        Check(SegmentContains(retire_src,"const bool silent","return GeometryRetireGate::Ready;",
-                              "GeometryRetireGate::PoolRetireClosed"),
-              "凭据不足 ⇒ 判为可恢复的阻塞（PoolRetireClosed），而且必须排在 Ready 出口之前");
+        // R5-c 把 Ready 出口从一个变成两个（关闭静默 / 运行期水印），因此判据要分别钉：
+        // ① 关闭静默凭据先命中；② 运行期凭据必须排在它之后；③ 两者都不成立 ⇒ 可恢复阻塞，
+        //    且它是函数的最终出口（不存在第四条隐式放行路径）。
+        Check(OrderedBefore(retire_src,"const bool silent","GeometryRetireEpochProven("),
+              "运行期凭据必须排在关闭静默凭据之后（关闭期先命中，无需依赖水印）");
+        Check(SegmentContains(retire_src,"GeometryRetireEpochProven(","}",
+                              "return GeometryRetireGate::PoolRetireClosed;"),
+              "两条证据都不成立 ⇒ 必须落到 PoolRetireClosed（可恢复阻塞），不得静默放行");
         Check(!ContainsToken(retire_src,"if (!record.pool->IsGPURetireOpen())"),
               "禁止退回「只看退休位」的单证据形式");
-        Check(OrderedBefore(retire_src,"const GeometryRetireGate gate = GeometryRetireProbeGate(record);",
+        Check(OrderedBefore(retire_src,"const GeometryRetireGate gate = GeometryRetireProbeGate(record, proven_completed_epoch);",
                             "if (!GeometryRetireClearBaseRow(record))"),
               "⓪ 必须发生在任何一次池写操作之前");
         Check(SegmentContains(retire_src,"if (GeometryRetireGate::Ready != gate)","const uint32_t before",
                               "return false;"),
               "⓪ 不过 ⇒ 直接返回，不得进入①~④");
 
-        Check(OrderedBefore(registry_src,"const bool progressed = GeometryRetireAdvance(record,&gate);",
+        Check(OrderedBefore(registry_src,"const bool progressed = GeometryRetireAdvance(record,&gate,proven_completed_epoch);",
                             "if(GeometryRetireIsComplete(record))"),
               "泵要先推进再判断出表，并按闸门结论分桶记账");
         Check(ContainsToken(registry_src,"++retire_block_retire;"),"可恢复阻塞单独记账");
@@ -1331,6 +1434,8 @@ int main(int,char **)
     TestDestructorDispositionWithoutPool();
     TestDestructorFailClosedSourceContract();
     TestPinModeRefusesSingleAssetUnload();
+    TestBoundedEpochProofBoundaries();
+    TestRetireClockDefaultsToUnbounded();
     TestAdmissionGateAtomicitySourceContract();
     TestSubmissionTrackerCloseGuardSourceContract();
     TestCloseContributorSymmetrySourceContract();

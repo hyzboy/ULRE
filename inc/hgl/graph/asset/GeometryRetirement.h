@@ -95,11 +95,18 @@ enum class GeometryRetireStage : uint8_t
 };//GeometryRetireStage
 
 /**
- * ⓪ 证据闸门的结论（R4-c）。
+ * ⓪ 证据闸门的结论（R4-c，R5-c 扩展）。
  *
  * 口径与 `GlobalSSBOBufferRegistry::CollectRetiredRowPools(completed_epoch)` 一致：
  * **没有证明静默就什么都不回收**。区别在于这里要证明的是「行号还能不能被安全写」，
  * 所以除闸门位外还要核对注册表的实例代。
+ *
+ * R5-c 追加了**运行期**证据：资产引用归零点把 `ready_epoch` 绑定到当时的提交时钟，
+ * 之后只要 `proven_completed_epoch >= ready_epoch`，这条记录就等价于「它可能在 GPU 上
+ * 出现的最晚一帧已经完成」⇒ 无需等关闭静默点。两条证据互不替代：
+ * - 关闭期成对静默（准入已关 + 退休已开）⇒ 可以回收 `UINT64_MAX` 的 pin；
+ * - 运行期水位线 ⇒ 只能回收**有限** `ready_epoch` 的记录（pin 行阈值是 UINT64_MAX，
+ *   任何有限 `proven_completed_epoch` 都追不平，因此天然收不到它们）。
  */
 enum class GeometryRetireGate : uint8_t
 {
@@ -108,6 +115,15 @@ enum class GeometryRetireGate : uint8_t
     PoolRetireClosed = 2,    ///<静默凭据不足（准入仍开 或 退休位未开）⇒ 下一轮再看
     PoolStale        = 3,    ///<注册表已换代 ⇒ 行号属于上一个实例，绝不能再写，永久挂住
 };//GeometryRetireGate
+
+/**
+ * @brief 有界退休的宽限（R5-c）：以「已成功提交」次数计。
+ *
+ * 引用归零发生在第 N 次提交之后，此时最晚可能引用该几何体的那一帧已经提交；
+ * 再等 3 次提交，`proven_completed >= N + 3` 就能覆盖「提交 → 完成」的全部抖动。
+ * 取 3 与 `MaterialTextureConfigurationRetireEpochDelay = 3u` 同一量级（飞行帧上限）。
+ */
+constexpr uint64_t kGeometryRetireEpochDelay = 3ull;
 
 /// 退休记录（POD）。见文件头注释。
 struct GeometryRetireRecord
@@ -168,14 +184,33 @@ struct GeometryRetireRecord
 /**
  * ⓪ 证据查询：不写任何东西，只回答「现在能不能按 payload 归还」。
  *
- * 三条判据按「越靠前越永久」排序：注册表缺失/换代是**不可恢复**的（只能挂住并计入残留），
- * 静默凭据不足是**可恢复**的（下一轮或关闭静默点再看）。
+ * 四条判据按「越靠前越永久」排序：注册表缺失/换代是**不可恢复**的（只能挂住并计入残留），
+ * 凭据不足是**可恢复**的（下一轮或关闭静默点再看）。
  *
  * 静默凭据是**成对**的：`!AreAdmissionsOpen() && IsGPURetireOpen()`。两位默认都是开的，
  * 所以单看退休位等于没有任何证据（F1 的老路）——只有「准入已关 + 退休已开」才是被证明过的
  * 静默点，即 GraphicsContext 关闭序列内部。口径与 Geometry 析构判据保持一致。
+ *
+ * @param proven_completed_epoch 图形队列「已证明完成」水位线（`GetProvenCompletedSerial`）。
+ *        0 = 调用方没有水印（旧行为）。只有记录带**有限** `ready_epoch` 且水印追平它时，
+ *        运行期才放行；`ready_epoch == UINT64_MAX`（pin）的记录永远走不到这条出口。
  */
-GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record);
+GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record,
+                                          uint64_t proven_completed_epoch = 0);
+
+/**
+ * @brief 运行期凭据判定（R5-c）：纯函数，无注册表依赖 ⇒ 单测可直接钉边界。
+ *
+ * 两个条件缺一不可：
+ * - `ready_epoch` 必须**有限**：`UINT64_MAX` 是 pin 的阈值，只在关闭静默点成立；
+ *   任何有限 `proven_completed_epoch` 都不能让 pin 行通过（否则 F1 原样复现）。
+ * - 水印必须**追平**阈值：`>=` 而不是 `>`，因为 `ready_epoch` 本身就是「最早可回收」。
+ */
+inline bool GeometryRetireEpochProven(const uint64_t ready_epoch,
+                                      const uint64_t proven_completed_epoch)
+{
+    return UINT64_MAX != ready_epoch && proven_completed_epoch >= ready_epoch;
+}
 
 /// 闸门结论的短名（日志/断言用，不进入记录）
 const char * GeometryRetireGateName(GeometryRetireGate gate);
@@ -201,9 +236,12 @@ bool GeometryRetireFinish(GeometryRetireRecord &record);
  * ⓪通过后按 ①→④ 严格推进，遇到第一步失败即停（不跳步，避免部分归还不可描述）。
  *
  * @param out_gate 非空时回填本轮 ⓪ 的结论，便于调用方按原因分桶记账
+ * @param proven_completed_epoch 图形队列已证明完成水位线（口径见 `GeometryRetireProbeGate`）
  * @return 本轮是否有任何推进（`released_bits` 变了，或记录已走完）
  */
-bool GeometryRetireAdvance(GeometryRetireRecord &record,GeometryRetireGate *out_gate=nullptr);
+bool GeometryRetireAdvance(GeometryRetireRecord &record,
+                           GeometryRetireGate *out_gate=nullptr,
+                           uint64_t proven_completed_epoch=0);
 
 /// 记录是否已经可以出表（⑤⑥完成）
 inline bool GeometryRetireIsComplete(const GeometryRetireRecord &record)
