@@ -3,6 +3,7 @@
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
+#include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 
@@ -52,9 +53,15 @@ namespace hgl::graph
 
         hgl::ValueArray<Entry *> entries;
 
+        /// 代际句柄槽表（P2-2）：跨帧引用图元资产必须持句柄，不得持裸指针。
+        GenerationalSlotMap<PrimitiveAssetTag, PrimitiveAsset> slot_map;
+
     private:
 
         Entry *FindEntry(const U8String &resource_id)const;
+
+        /// 统一入表点：维护 `entries` 与句柄槽表的一致性（禁止两处各加一次）
+        void RegisterEntry(Entry *entry);
 
         /// 把规约装配成一条 Entry（几何 + 配方全部解析成功才算数）
         Entry *BuildEntry(const PrimitiveAssetSpec &spec,const U8String &resource_id);
@@ -100,6 +107,35 @@ namespace hgl::graph
 
         /// 按资源身份查（`prmfile:<path>` / `prm:@<name>`）
         const PrimitiveAsset *FindByUri(const U8String &resource_id)const;
+
+    public:     // 代际句柄（P2-2）
+        //
+        // 跨帧持有 `const PrimitiveAsset*` 在本表 `Clear()` 后悬空。改为持有
+        // `PrimitiveHandle`：`Clear()` 先让全部句柄失效，此后 `Resolve()` 返回
+        // nullptr ⇒ 消费方 fail-closed。内联资产（示例里成员自持的 `PrimitiveAsset`）
+        // 不走本表，仍由调用方按所有权约定保证寿命，见 `GeometryData` 的说明。
+
+        /// 由句柄解析资产；失效（已 Clear / 设备换代 / 非本表）返回 nullptr。
+        PrimitiveAsset *Resolve(const PrimitiveHandle handle)
+        {
+            return slot_map.Resolve(handle);
+        }
+
+        const PrimitiveAsset *Resolve(const PrimitiveHandle handle) const
+        {
+            return slot_map.Resolve(handle);
+        }
+
+        /// 由资产反查句柄；不在表中返回无效句柄。
+        PrimitiveHandle HandleOf(const PrimitiveAsset *asset) const
+        {
+            return slot_map.FindHandle(asset);
+        }
+
+        GenerationalSlotMap<PrimitiveAssetTag, PrimitiveAsset>::Stats GetHandleStats() const
+        {
+            return slot_map.GetStats();
+        }
 
     public:
 

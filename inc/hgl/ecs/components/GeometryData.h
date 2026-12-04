@@ -3,6 +3,7 @@
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<cstdint>
 
@@ -46,13 +47,28 @@ namespace hgl::ecs
     {
     private:
 
-        const hgl::graph::PrimitiveAsset *primitiveAsset = nullptr;  // Asset-level geometry+recipe pairing (not owned)
+        /**
+         * 图元资产的**跨帧身份**（P2-2）。
+         *
+         * 两条来源，互斥，`GetPrimitiveAsset()` 是唯一读取入口：
+         *  · `primitive_handle`：注册表发行的代际句柄。`PrimitiveAssetRegistry::Clear()`
+         *    后解析返回 nullptr ⇒ 消费方 fail-closed，不会读到已释放内存。
+         *  · `inline_asset`：**调用方自持**的内联资产（示例里常见的成员对象）。
+         *    它不走注册表，寿命由调用方按所有权契约保证 —— 该契约仍是硬约束，
+         *    只是被显式隔离到这一条路径上，不再与注册表资产混为一谈。
+         */
+        hgl::PrimitiveHandle primitive_handle;
+        const hgl::graph::PrimitiveAsset *inline_asset = nullptr;
+
         uint32_t primitiveVariantIndex = 0;
         hgl::graph::PrimitiveVariantPurpose primitiveVariantPurpose =
             hgl::graph::PrimitiveVariantPurpose::Surface;
 
         /// 几何/变体变化 ⇒ 同实体 slot 上按-pass 解析出的运行期管线不再可信（A5b：管线缓存归 slot）
         void InvalidateOwnerRuntimePipeline();
+
+        /// 资产绑定变化后的统一通知（材质授权代前进 + 主帧拓扑变更）
+        void NotifyAssetBindingChanged();
 
     public:
 
@@ -65,17 +81,35 @@ namespace hgl::ecs
 
         // ── 资产（几何 + 默认配方）──
         /**
-         * @brief 绑定图元资产（非拥有语义）。
+         * @brief 绑定图元资产。
          *
-         * ⚠ 指针稳定性契约：组件只存裸指针，不延长资产寿命。`asset` 必须在
+         * 若 `asset` 属于本实体的 `GraphicsContext` 的 `PrimitiveAssetRegistry`，
+         * 会自动升级为**代际句柄**（此后注册表清空/换代都会让本组件解析失败）；
+         * 否则按**内联资产**处理（`inline_asset`），此时：
+         *
+         * ⚠ 指针稳定性契约：组件只借用，不延长资产寿命。`asset` 必须在
          * 组件生命周期内地址与内容均有效 —— 若资产住在会被增删/扩容的
          * `std::vector<PrimitiveAsset>` 里，vector 搬迁即造成静默悬垂。
          * 装载 `.model` 场景进 ECS 时请使用 `StaticMeshModelInstance`
          * （资产复制进实例自持的 `ManagedArray`，逐项堆分配，地址恒定），
          * 或保证外部容器本身满足同样的稳定性要求。传 `nullptr` 表示解绑。
+         *
+         * 需要显式走注册表句柄时用 `SetPrimitiveAssetHandle()`。
          */
         void SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset);
-        const hgl::graph::PrimitiveAsset *GetPrimitiveAsset() const { return primitiveAsset; }
+
+        /// 直接绑定注册表句柄（不经过指针反查；句柄失效后 `GetPrimitiveAsset()` 返回 nullptr）。
+        void SetPrimitiveAssetHandle(const hgl::PrimitiveHandle handle);
+
+        /// 当前资产的代际句柄；内联资产 / 未绑定时为无效句柄。
+        hgl::PrimitiveHandle GetPrimitiveHandle() const { return primitive_handle; }
+
+        /**
+         * 唯一读取入口：句柄优先经注册表解析（失效返回 nullptr），否则返回内联资产。
+         * 每次都解析而不是缓存裸指针 —— 缓存等于把悬空风险重新请回来。
+         */
+        const hgl::graph::PrimitiveAsset *GetPrimitiveAsset() const;
+
         void ClearPrimitiveAsset() { SetPrimitiveAsset(nullptr); }
 
         // ── 变体选择 ──

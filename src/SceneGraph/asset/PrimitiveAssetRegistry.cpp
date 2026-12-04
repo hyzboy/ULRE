@@ -140,7 +140,7 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        entries.Add(entry);
+        RegisterEntry(entry);
 
         return(entry);
     }
@@ -232,12 +232,25 @@ namespace hgl::graph
         return(entry?&entry->asset:nullptr);
     }
 
+    void PrimitiveAssetRegistry::RegisterEntry(Entry *entry)
+    {
+        if(!entry)
+            return;
+
+        entries.Add(entry);
+        slot_map.Acquire(&entry->asset);
+    }
+
     void PrimitiveAssetRegistry::Clear()
     {
         // R2-C：退休位关闭时保留条目并记账（条目本身是 CPU 数据，但保留可以让
         // 「谁退休了什么」在各注册表之间口径一致，且报告能计入残留）。
         if(!RetireAllowed("PrimitiveAssetRegistry::Clear"))
             return;
+
+        // 先让全部句柄失效，再销毁：反过来的话，delete 与消费者一次 Resolve 之间
+        // 会留下「句柄仍有效、对象已没了」的窗口。
+        slot_map.InvalidateAll();
 
         for(Entry *entry:entries)
             delete entry;

@@ -2,6 +2,8 @@
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/core/Context.h>
+#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/graph/asset/PrimitiveAssetRegistry.h>
 #include<vector>
 #include<memory>
 #include<hgl/graph/asset/PrimitiveAsset.h>
@@ -27,15 +29,8 @@ namespace hgl::ecs
         context->RenderData().InvalidateEntityRuntimePipeline(owner->GetEntityID());
     }
 
-    void GeometryData::SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset)
+    void GeometryData::NotifyAssetBindingChanged()
     {
-        if (primitiveAsset == asset)
-            return;
-
-        InvalidateOwnerRuntimePipeline();
-
-        primitiveAsset = asset;
-
         // asset 默认配方是材质解析的基底来源：换 asset ⇒ 让本实体材质授权记录的
         // 授权代数前进，渲染侧的重解析快路径据此失配（原先由组件级 generation
         // 承担的失效点，A2 随授权状态一并迁入 MaterialData）。
@@ -50,6 +45,84 @@ namespace hgl::ecs
         // P1：换资产 ⇒ 图元→几何 ID 绑定变了，主帧拓扑（成员、材质基底、包围盒行）都变。
         if (context)
             context->MarkTopologyChanged(TopologyChange::GeometryBinding);
+    }
+
+    void GeometryData::SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset)
+    {
+        // 统一入口：先判断它是不是注册表资产 —— 是则升级为句柄，否则按内联资产借用。
+        hgl::PrimitiveHandle handle;
+
+        if (asset)
+        {
+            Entity *owner = GetOwner();
+            ECSContext *context = owner ? owner->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
+
+            if (context)
+            {
+                if (auto *gc = context->Environment().GetGraphicsContext())
+                {
+                    if (auto *registry = gc->GetPrimitiveAssetRegistry())
+                    {
+                        // 表外资产返回无效句柄 ⇒ 自动落到下面的内联资产路径，
+                        // 行为与改造前完全一致（示例里大量成员自持的 asset 走这条）。
+                        handle = registry->HandleOf(asset);
+                    }
+                }
+            }
+        }
+
+        if (handle.IsValid())
+        {
+            SetPrimitiveAssetHandle(handle);
+            return;
+        }
+
+        // 内联资产（或解绑）：重复设置同一指针不得再触发管线失效/拓扑变更，
+        // 否则逐帧调用的调用点会制造假重建。
+        if (inline_asset == asset && !primitive_handle.IsValid())
+            return;
+
+        InvalidateOwnerRuntimePipeline();
+
+        primitive_handle = hgl::PrimitiveHandle();
+        inline_asset = asset;
+
+        NotifyAssetBindingChanged();
+    }
+
+    void GeometryData::SetPrimitiveAssetHandle(const hgl::PrimitiveHandle handle)
+    {
+        // 句柄路径：内联借用必须同时清掉（两条来源互斥）。
+        if (primitive_handle == handle && inline_asset == nullptr)
+            return;
+
+        InvalidateOwnerRuntimePipeline();
+
+        primitive_handle = handle;
+        inline_asset = nullptr;
+
+        NotifyAssetBindingChanged();
+    }
+
+    const hgl::graph::PrimitiveAsset *GeometryData::GetPrimitiveAsset() const
+    {
+        // 句柄优先：每次都解析，缓存裸指针等于把悬空风险请回来。
+        if (primitive_handle.IsValid())
+        {
+            Entity *owner = GetOwner();
+            ECSContext *context = owner ? owner->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
+
+            auto *gc = context ? context->Environment().GetGraphicsContext() : nullptr;
+            auto *registry = gc ? gc->GetPrimitiveAssetRegistry() : nullptr;
+
+            if (registry)
+                return registry->Resolve(primitive_handle);
+
+            // 注册表不可用（设备已关闭 / 换代）：句柄无法证明仍有效 ⇒ 一律返回 nullptr。
+            return nullptr;
+        }
+
+        return inline_asset;
     }
 
     void GeometryData::SetPrimitiveVariantPurpose(const hgl::graph::PrimitiveVariantPurpose purpose)
@@ -94,51 +167,57 @@ namespace hgl::ecs
 
     const hgl::graph::mtl::MaterialRecipe *GeometryData::GetAssetMaterialRecipe() const
     {
-        if (!primitiveAsset)
+        const hgl::graph::PrimitiveAsset *asset = GetPrimitiveAsset();
+        if (!asset)
             return nullptr;
 
         if (const auto *variant =
-                primitiveAsset->FindVariantByPurpose(
+                asset->FindVariantByPurpose(
                     primitiveVariantPurpose,
                     primitiveVariantIndex))
             return variant->material_recipe;
 
-        return primitiveAsset->GetMaterialRecipe();
+        return asset->GetMaterialRecipe();
     }
 
     bool GeometryData::GetLocalAABB(hgl::math::AABB& outAABB) const
     {
-        if (!primitiveAsset || !primitiveAsset->GetGeometry())
+        const hgl::graph::PrimitiveAsset *asset = GetPrimitiveAsset();
+        if (!asset || !asset->GetGeometry())
             return false;
 
-        const auto &bv = primitiveAsset->GetGeometry()->GetBoundingVolumes();
+        const auto &bv = asset->GetGeometry()->GetBoundingVolumes();
         outAABB = bv.aabb;
         return true;
     }
 
     uint32_t GeometryData::GetGeometryID() const
     {
-        if (!primitiveAsset || !primitiveAsset->GetGeometry())
+        const hgl::graph::PrimitiveAsset *asset = GetPrimitiveAsset();
+        if (!asset || !asset->GetGeometry())
             return 0;
 
         // S2：本值会被 collect 写进跨帧快照（MainFrameTopologySnapshot::draw_geometry_id）
         // 并参与缓存哈希，因此只认「已发布」行号（不变量 I1）。
-        return primitiveAsset->GetGeometry()->GetPublishedGeometryID();
+        return asset->GetGeometry()->GetPublishedGeometryID();
     }
 
     float GeometryData::GetBoundingRadius() const
     {
-        if (!primitiveAsset || !primitiveAsset->GetGeometry())
+        const hgl::graph::PrimitiveAsset *asset = GetPrimitiveAsset();
+        if (!asset || !asset->GetGeometry())
             return 0.0f;
 
         // 与 GeometryAABB 行的写入同式：本地 AABB 的半对角线长
-        return primitiveAsset->GetGeometry()->GetBoundingVolumes().aabb.GetDiagonal() * 0.5f;
+        return asset->GetGeometry()->GetBoundingVolumes().aabb.GetDiagonal() * 0.5f;
     }
 
     void GeometryData::OnDetach()
     {
         // 不删几何资源：它们归资源管理器所有。
-        primitiveAsset = nullptr;
+        // 句柄在此失效（组件卸载后不再引用），内联资产借用随之结束 —— 两者都不析构。
+        primitive_handle = hgl::PrimitiveHandle();
+        inline_asset = nullptr;
         primitiveVariantIndex = 0;
 
         // P1：卸载后该实体不再可渲染 ⇒ 主帧成员集合变化。

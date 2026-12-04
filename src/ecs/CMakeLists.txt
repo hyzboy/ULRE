@@ -583,6 +583,9 @@ add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
 # 才能拿到 TextureAssetTable 的真实实现。
 add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
 
+# 图元资产句柄化（P2-2）：内联资产语义不变 + 无注册表时必须 fail-closed。
+add_ecs_test(TestPrimitiveHandleLifecycle tests/TestPrimitiveHandleLifecycle.cpp)
+
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
@@ -1472,6 +1475,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextureHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;texture" TIMEOUT 60)
+
+    # 图元资产句柄化（P2-2）
+    add_test(
+        NAME TestPrimitiveHandleLifecycle
+        COMMAND TestPrimitiveHandleLifecycle)
+    set_tests_properties(
+        TestPrimitiveHandleLifecycle
+        PROPERTIES LABELS "ecs;resource_handle;primitive" TIMEOUT 60)
 
     add_test(
         NAME TestVisibilityStorage

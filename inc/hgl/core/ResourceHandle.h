@@ -44,6 +44,7 @@ namespace hgl
         ModelTemplate = 4,
         Pipeline = 5,
         Font = 6,
+        Primitive = 7,
 
         Count
     };
@@ -58,6 +59,7 @@ namespace hgl
     struct ModelTemplateTag {};
     struct PipelineTag {};
     struct FontSourceTag {};
+    struct PrimitiveAssetTag {};
 
     template<> struct ResourceKindOf<GeometryAssetTag> { static constexpr ResourceKind value = ResourceKind::Geometry; };
     template<> struct ResourceKindOf<TextureAssetTag> { static constexpr ResourceKind value = ResourceKind::Texture; };
@@ -65,6 +67,7 @@ namespace hgl
     template<> struct ResourceKindOf<ModelTemplateTag> { static constexpr ResourceKind value = ResourceKind::ModelTemplate; };
     template<> struct ResourceKindOf<PipelineTag> { static constexpr ResourceKind value = ResourceKind::Pipeline; };
     template<> struct ResourceKindOf<FontSourceTag> { static constexpr ResourceKind value = ResourceKind::Font; };
+    template<> struct ResourceKindOf<PrimitiveAssetTag> { static constexpr ResourceKind value = ResourceKind::Primitive; };
 
     /**
      * 强类型代际句柄。`Tag` 只用于编译期类型区分（见上），运行期唯一载荷是 `value`。
@@ -180,6 +183,7 @@ namespace hgl
     using ModelTemplateHandle   = ResourceHandle<ModelTemplateTag>;
     using PipelineHandle        = ResourceHandle<PipelineTag>;
     using FontHandle            = ResourceHandle<FontSourceTag>;
+    using PrimitiveHandle       = ResourceHandle<PrimitiveAssetTag>;
 
     /**
      * 供 `hgl::UnorderedMap` 等容器显式指定 `Hash` 参数使用（不特化 `std::hash`：
