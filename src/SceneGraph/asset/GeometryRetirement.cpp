@@ -50,7 +50,14 @@ GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record)
 
     if (nullptr == record.pool)         return GeometryRetireGate::PoolMissing;
     if (record.PoolGenerationMismatch(record.pool)) return GeometryRetireGate::PoolStale;
-    if (!record.pool->IsGPURetireOpen())return GeometryRetireGate::PoolRetireClosed;
+
+    // 静默凭据必须**成对**：准入已关 且 退休已开（口径与 Geometry 析构判据一致）。
+    // 两位默认都是开的 ⇒ 单看退休位等于没证据（F1 的老路）：运行时（准入仍开）退休
+    // 一条活动记录，行号随时可能被新生成的实例重新写入，归还就等于把仍在读的段放出去。
+    // 真正的静默点只在 GraphicsContext 关闭序列里出现（CloseAdmissions → SetGPURetireOpen）。
+    const bool silent = !record.pool->AreAdmissionsOpen() && record.pool->IsGPURetireOpen();
+
+    if (!silent)                        return GeometryRetireGate::PoolRetireClosed;
 
     return GeometryRetireGate::Ready;
 }

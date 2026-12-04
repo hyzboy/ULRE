@@ -105,7 +105,7 @@ enum class GeometryRetireGate : uint8_t
 {
     Ready            = 0,    ///<证据齐备（或本就无池资源要归还），允许推进 ①~④
     PoolMissing      = 1,    ///<持有行号却没有注册表 ⇒ 无从归还，永久挂住（leak_and_report）
-    PoolRetireClosed = 2,    ///<注册表退休位未开 ⇒ 此刻没有静默证据，下一轮再看
+    PoolRetireClosed = 2,    ///<静默凭据不足（准入仍开 或 退休位未开）⇒ 下一轮再看
     PoolStale        = 3,    ///<注册表已换代 ⇒ 行号属于上一个实例，绝不能再写，永久挂住
 };//GeometryRetireGate
 
@@ -158,7 +158,11 @@ struct GeometryRetireRecord
  * ⓪ 证据查询：不写任何东西，只回答「现在能不能按 payload 归还」。
  *
  * 三条判据按「越靠前越永久」排序：注册表缺失/换代是**不可恢复**的（只能挂住并计入残留），
- * 退休位未开是**可恢复**的（下一轮或关闭静默点再看）。
+ * 静默凭据不足是**可恢复**的（下一轮或关闭静默点再看）。
+ *
+ * 静默凭据是**成对**的：`!AreAdmissionsOpen() && IsGPURetireOpen()`。两位默认都是开的，
+ * 所以单看退休位等于没有任何证据（F1 的老路）——只有「准入已关 + 退休已开」才是被证明过的
+ * 静默点，即 GraphicsContext 关闭序列内部。口径与 Geometry 析构判据保持一致。
  */
 GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record);
 

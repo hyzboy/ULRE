@@ -874,8 +874,13 @@ namespace
         Check(OrderedBefore(retire_src,"return GeometryRetireGate::PoolMissing;",
                             "return GeometryRetireGate::PoolStale;"),
               "注册表缺失/换代要排在可恢复结论之前（越靠前越永久）");
-        Check(ContainsToken(retire_src,"if (!record.pool->IsGPURetireOpen())return GeometryRetireGate::PoolRetireClosed;"),
-              "退休位未开 = 没有静默证据 ⇒ 必须判为可恢复的阻塞，不能当失败");
+        Check(ContainsToken(retire_src,"const bool silent = !record.pool->AreAdmissionsOpen() && record.pool->IsGPURetireOpen();"),
+              "⓪ 的静默凭据必须成对（准入已关 + 退休已开）：单看退休位等于没证据 = F1 的老路");
+        Check(SegmentContains(retire_src,"const bool silent","return GeometryRetireGate::Ready;",
+                              "GeometryRetireGate::PoolRetireClosed"),
+              "凭据不足 ⇒ 判为可恢复的阻塞（PoolRetireClosed），而且必须排在 Ready 出口之前");
+        Check(!ContainsToken(retire_src,"if (!record.pool->IsGPURetireOpen())"),
+              "禁止退回「只看退休位」的单证据形式");
         Check(OrderedBefore(retire_src,"const GeometryRetireGate gate = GeometryRetireProbeGate(record);",
                             "if (!GeometryRetireClearBaseRow(record))"),
               "⓪ 必须发生在任何一次池写操作之前");
