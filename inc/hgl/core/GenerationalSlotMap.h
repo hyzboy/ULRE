@@ -73,25 +73,48 @@ namespace hgl
         SharedPtr<ResourceAuthority> authority;
         bool authority_registered = false;
 
-        /// 可选的释放上下文：关闭时必须把「仍在途的回收任务」也算作占用。
-        ResourceReleaseContext *release_context = nullptr;
+        /**
+         * 可选的释放上下文：关闭时必须把「仍在途的回收任务」也算作占用。
+         *
+         * 只保留状态块的**弱引用**与稳定 ID：上下文对象先死时这里不会变成
+         * 悬空裸指针，读取在途数时提升为强引用，读完即释放。
+         */
+        WeakPtr<ReleaseContextStore> release_store;
+        uint64                       release_context_id = 0;
 
     public:
 
         /**
-         * 绑定释放上下文（rh2-domain-close-leases）。
+         * 绑定释放上下文（rh2-domain-close-leases / rh2-release-context）。
          *
          * 绑定后 `TryClose` 会同时检查借用与在途释放任务：只要还有任何一种占用，
-         * 关闭返回 `BlockedByUses`，不会强行销毁。
+         * 关闭返回 `BlockedByUses`，不会强行销毁。传 nullptr 解除绑定。
          */
         void BindReleaseContext(ResourceReleaseContext *context) noexcept
         {
-            release_context = context;
+            if (!context)
+            {
+                release_store = WeakPtr<ReleaseContextStore>();
+                release_context_id = 0;
+                return;
+            }
+
+            release_store = WeakPtr<ReleaseContextStore>(context->GetStore());
+            release_context_id = context->GetId();
         }
+
+        /// 已绑定的释放上下文 ID（0 = 未绑定）。身份不是裸地址，同址重建不会串号。
+        uint64 BoundReleaseContextId() const noexcept { return release_context_id; }
 
         uint32 PendingReleaseTaskCount() const noexcept
         {
-            return release_context ? release_context->GetStats().pending : 0;
+            SharedPtr<ReleaseContextStore> store = release_store.lock();
+
+            // 上下文已消亡/已关闭 ⇒ 不存在可等待的在途任务（未完成部分已按 Lost 记）。
+            if (!store || !store->IsAlive())
+                return 0;
+
+            return store->GetStats().pending;
         }
 
     public:
