@@ -440,6 +440,16 @@ int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int co
     if(st!=FrameSubmissionState::Open && st!=FrameSubmissionState::Recording)
         return 0;
 
+    /* 本帧交换链自身的 color/depth 已由 TxOpen 以 Present/Write **独占**取得，而
+     * `Exclusive(usage)==(usage!=Read)` ⇒ 对它们再请求 Read 必然被判
+     * `exclusive-usage-held`。`SetupScheduledTarget` 的 bind_color/bind_depth 又必定
+     * 把这两个纹理登记为本帧 use，于是 `refused` 恒定大于 0，日志退化成每 pass 每帧一条。
+     * 这两笔权威引用本来就在本事务里（强度高于 Read），跳过不损失覆盖，只让 refused
+     * 重新只反映真正的异常。 */
+    const SwapchainImage *self = nullptr;
+    if(swapchain && swapchain->sc_image && acquired_image < swapchain->image_count)
+        self = &swapchain->sc_image[acquired_image];
+
     const CommandOwner owner = TxOwner();
     int merged = 0;
     int refused = 0;
@@ -449,6 +459,9 @@ int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int co
     {
         Texture2D *t = textures[i];
         if(!t)
+            continue;
+
+        if(self && (t==self->color || t==self->depth))
             continue;
 
         ResourceLease lease;
@@ -474,10 +487,10 @@ int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int co
     if(refused>0)
     {
         // 建议性：只汇总一条，绝不逐条刷屏，也绝不阻塞出帧。
-        // 拒绝原因分两类：Rejected=先取者已独占（交换链自身的 Present/Write 引用，属正常）；
-        // Blocked=容量或状态上限（异常信号，须与 R3-E 的注入用例一起看）。
+        // 正常帧在这里应当保持沉默（交换链自身附件已在上面排除）⇒ 剩下两类都是异常：
+        // Rejected=本事务之外的持有者/状态冲突；Blocked=容量或状态上限（须与 R3-E 的注入用例一起看）。
         LogInfo("[WSI] 建议性租约并入 slot=%u merged=%d refused=%d"
-                "（独占已持有=%d 容量/状态受限=%d；权威保护在各自离屏 RT 事务，见 §4.6）",
+                "（独占冲突=%d 容量/状态受限=%d；权威保护在各自离屏 RT 事务，见 §4.6）",
                 current_slot,merged,refused,refused-refused_capacity,refused_capacity);
     }
 
@@ -519,6 +532,14 @@ int SwapchainRenderTarget::MergeAdvisoryBufferLeases(const SwapchainAdvisoryBuff
         if(key.owner_id==0u||key.generation==0u)
             continue;
 
+        // 同一帧内本函数会被多次调用（每个调度 pass 之后一次），而声明表是整帧累积的 ⇒
+        // 已用 Write 落账的 buffer 会在后续调用里被重复请求，必然判 exclusive-usage-requested。
+        // 已独占持有 = 已覆盖（本次请求强度不高于它），跳过不丢覆盖、也不刷日志；
+        // Read 已持有则照常走 AcquireResource 拿 `Already`（仍计入「已覆盖」）。
+        ResourceUsage held_usage;
+        if(tx.QueryReferenceUsage(key,held_usage) && held_usage!=ResourceUsage::Read)
+            continue;
+
         if(tx.GetActiveRefCount()+1u+kAdvisoryBufferRefHeadroom>kFrameSubmissionMaxRefs)
         {
             ++refused;
@@ -547,9 +568,9 @@ int SwapchainRenderTarget::MergeAdvisoryBufferLeases(const SwapchainAdvisoryBuff
 
     if(refused>0)
     {
-        // 同纹理版：一条汇总，不逐条刷屏，不影响出帧。
+        // 同纹理版：一条汇总，不逐条刷屏，不影响出帧。正常帧（独占键已在上面跳过）应当沉默。
         LogInfo("[WSI] buffer 覆盖并入 slot=%u merged=%d refused=%d"
-                "（独占已持有=%d 容量/预留受限=%d；身份取自 SyncResourceRegistry，见 §4.6）",
+                "（独占冲突=%d 容量/预留受限=%d；身份取自 SyncResourceRegistry，见 §4.6）",
                 current_slot,merged,refused,refused-refused_capacity,refused_capacity);
     }
 

@@ -18,6 +18,7 @@
 //  14  cross_queue_coverage   —— 依赖项携带 queue_instance/serial ⇒ 同队列证明判据可判定
 //  15  advisory_lease_refusal —— 容量耗尽后的合并取得被拒 ⇒ 不冻结、退休与关闭仍收敛
 //  16  merged_same_key        —— 同键合并：仅 Read∩Read 共享租约（Already）；非读即独占 ⇒ 拒绝
+//  16b reference_usage_query  —— 键的持有用途可查（建议性合并据此跳过已被独占覆盖的键）
 //  17  fault_injection_matrix —— R3-E：生产注入开关驱动的 A1/A2/A4/A5/A6 矩阵（Hits 必须非零）
 
 #include<hgl/vk/VKFrameSubmission.h>
@@ -1255,6 +1256,39 @@ static int ScenarioMergedSameKeyNotDoubleCounted()
     return 0;
 }
 
+/* ── 16b 引用用途查询：建议性合并据此跳过「已被本事务独占覆盖」的键 ─────────── */
+
+static int ScenarioReferenceUsageQuery()
+{
+    const CommandOwner comp=MakeOwner(675,1);
+    const ResourceKey  read_key =MakeKey(990,1);
+    const ResourceKey  write_key=MakeKey(991,1);
+
+    FrameSubmission fs;
+    expect(fs.Open(7306,7306,8,"sc-query"),"建立事务");
+
+    ResourceUsage held=ResourceUsage::Read;
+    expect(!fs.QueryReferenceUsage(read_key,held),"未持有的键查询为 false");
+
+    ResourceLease read_lease,write_lease;
+    expect(fs.AcquireResource(read_key,comp,ResourceUsage::Read,read_lease).Ok(),"取得读引用");
+    expect(fs.QueryReferenceUsage(read_key,held) && held==ResourceUsage::Read,
+           "读引用回报 Read（可被同键复用成 Already）");
+
+    expect(fs.AcquireResource(write_key,comp,ResourceUsage::Write,write_lease).Ok(),"取得写引用");
+    expect(fs.QueryReferenceUsage(write_key,held) && held==ResourceUsage::Write,
+           "写引用回报 Write（建议性合并必须跳过，重复请求必判 exclusive-usage-requested）");
+
+    expect(fs.ReleaseResource(read_lease).Ok(),"释放读引用");
+    expect(!fs.QueryReferenceUsage(read_key,held),"释放后查询回到 false");
+    expect(fs.ReleaseResource(write_lease).Ok(),"释放写引用");
+
+    fs.Close();
+    expect(ReportOf(fs).Clean(),"只读查询不改变事务事实");
+
+    return 0;
+}
+
 /* ── 17 R3-E 故障注入矩阵（A1/A2/A4/A5/A6）─────────────────────────────────
  *
  * 与场景 2/7/8 的区别：这里的失败**不是台架自造的布尔量**，而是由生产注入开关
@@ -1476,6 +1510,7 @@ int main()
         { "cross_queue_coverage",       ScenarioCrossQueueProofNeedsCoverage },
         { "advisory_lease_refusal",     ScenarioAdvisoryLeaseRefusal     },
         { "merged_same_key",            ScenarioMergedSameKeyNotDoubleCounted },
+        { "reference_usage_query",      ScenarioReferenceUsageQuery },
         { "fault_injection_matrix",     ScenarioFaultInjectionMatrix },
     };
 

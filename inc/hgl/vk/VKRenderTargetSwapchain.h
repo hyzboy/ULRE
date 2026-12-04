@@ -226,6 +226,11 @@ public:
      *   而真正该硬阻塞的是 `PrepareSubmit` 耗尽（决策②）。两者口径不同。
      * 因此：容量不足 / 独占冲突 / 状态不符 ⇒ 计数 + 汇总日志，**不**影响出帧。
      *
+     * 本帧交换链自身的 color/depth（`TxOpen` 以 Present/Write 独占取得）在枚举时被排除：
+     * 它们本来就是本事务的权威引用，再请求 Read 只会得到 `exclusive-usage-held`
+     *（`SetupScheduledTarget` 的 bind_color/bind_depth 必定登记它们）⇒ 不排除就会让
+     * 「被拒才出声」退化为每 pass 每帧一条。排除后正常帧静默。
+     *
      * @return 新并入的事务引用数（`Already` 复用不计入 refs 审计，但计入返回值为「已覆盖」）
      */
     int                 MergeAdvisoryLeases(Texture2D *const *textures,int count);
@@ -245,6 +250,9 @@ public:
      * - 预留 `kAdvisoryBufferRefHeadroom` 个引用槽给交换链自己的附件与 Present 引用：
      *   buffer 数量可以远大于纹理，不能让它把主车道挤到 `PrepareSubmit` 耗尽（owner 决策②
      *   里那才是该硬阻塞的事）。超出预留的部分只计数，出帧不受影响。
+     * - 已被本事务**独占**持有的键直接跳过（`FrameSubmission::QueryReferenceUsage`）：同一帧内
+     *   本函数会被多次调用，而声明表是整帧累积的，写意图的 buffer 会被重复请求并必然判
+     *   `exclusive-usage-requested`。跳过 = 已覆盖，既不丢覆盖也不会把正常帧计入 refused。
      *
      * 计数口径与纹理版一致：`FrameDiag::Ok()` 含 `Already`（同键复用算已覆盖，但不进
      * 引用审计），只有 `Rejected`/`Blocked` 记为被拒。

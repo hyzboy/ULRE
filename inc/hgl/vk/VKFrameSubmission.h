@@ -502,6 +502,10 @@ public:
     /// 该租约当前是否持有已绑定的提交（A2/A3 判定用）。
     bool HasBoundSubmission(const ResourceLease &lease) const;
 
+    /// 该资源键当前被本事务持有时的用途（未持有返回 false）。只读查询，供「建议性合并」
+    /// 跳过已独占覆盖的键：对已独占持有的键重复请求只会得到 `exclusive-*`，那不是异常。
+    bool QueryReferenceUsage(const ResourceKey &key,ResourceUsage &out_usage) const;
+
     void GetReport(FrameSubmissionReport &out) const;
     void AppendReportLine(AnsiString &out) const;
 };//class FrameSubmission

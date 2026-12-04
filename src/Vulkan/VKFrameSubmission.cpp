@@ -968,6 +968,20 @@ bool FrameSubmission::HasBoundSubmission(const ResourceLease &lease) const
     return data[idx].active && data[idx].epoch==lease.epoch && data[idx].bound_count>0u;
 }
 
+bool FrameSubmission::QueryReferenceUsage(const ResourceKey &key,ResourceUsage &out_usage) const
+{
+    out_usage = ResourceUsage::Read;
+
+    hgl::MutexLock lock(&state_lock);
+
+    const int idx=FindSlotLocked(key);
+    if(idx<0)
+        return false;
+
+    out_usage = refs.GetData()[idx].usage;
+    return true;
+}
+
 const FrameSubmission::ResourceRef * FrameSubmission::PeekSlot(int index) const
 {
     hgl::MutexLock lock(&state_lock);
