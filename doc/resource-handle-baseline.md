@@ -97,6 +97,82 @@ git log --oneline b2558778c~1..HEAD -- src/ecs/tests/TestGeometryRetirement.cpp 
 
 - 本文件列出的 10 + 4 项通过与 2 项既有失败，是后续每一步的对照基线。
 - 后续步骤新增的测试必须全绿；不得以「基线本来就有失败」为由放过新失败。
+
+---
+
+## 6. 修订后基线（2026-12-04，显式重建）
+
+§1–§5 只运行了既有 `ctest`，没有重建步骤，不满足 R0-2 的原始验收。本节是补做
+的重建基线，命令、退出码与失败原文均来自本次实际执行。
+
+- 起点：`e53496c341458576a45e56f4ba2cd2b72a3ea152`
+- 环境变量：`MSBUILDDISABLENODEREUSE=1`，且向 MSBuild 传 `/nodeReuse:false`
+  （依据 `doc\backlog.md:366-376`：常驻 worker node 争抢 `.tlog`/`.lib` 会产生假链接错误）
+
+### 6.1 构建命令与结果
+
+```
+cmake --build build --config Debug --parallel 2 --target <20 个资源测试目标> -- /nodeReuse:false
+→ EXIT 0，34 s（2026-12-04T19:37:28）
+```
+
+`build-bridge`：
+
+```
+cmake --build build-bridge --config Debug --parallel 2 --target TestResourceTelemetryJson TestResourceTelemetryLedger TestDebugBridgeLifecycle TestSyncTrace -- /nodeReuse:false
+→ EXIT 1：ULRE.ECS.Render.lib : fatal error LNK1235: corrupt or invalid COFF symbol table（TestDebugBridgeLifecycle 链接时）
+```
+
+**已复现的构建竞态**（本次三次命中，非目标自身缺陷）：
+
+| 范围 | 并行度 | 共享库状态 | 结果 |
+| :--- | :--- | :--- | :--- |
+| build，20 目标 | `--parallel 2` | `ULRE.ECS.Render.lib` 需重链 | 第 1 次 `TestPrimitiveHandleLifecycle` LNK1235，第 2 次 `TestModelTemplateHandleLifecycle` LNK1235（命中目标不同） |
+| build，`ULRE.ECS.Render` 单目标 | `--parallel 1` | 重链 | EXIT 0 |
+| build，20 目标 | `--parallel 2`（库已最新） | 不需重链 | EXIT 0 |
+| build-bridge，4 目标 | `--parallel 2` | 需重链 148 MB 库 | `TestDebugBridgeLifecycle` LNK1235 |
+| build-bridge，4 目标 | `--parallel 1` | 重链 | EXIT 0 |
+
+结论：**当同一次调用既要重链 `ULRE.ECS.Render.lib` 又要并行链接依赖它的测试时，
+会读到写了一半的库**。正确做法是先把共享大库单独构建、再并行构建测试；无法预知时
+用 `--parallel 1`。这不是测试失败，也不得记成测试失败。
+
+### 6.2 测试结果
+
+`build`（20 项，`--timeout 120`，2026-12-04T19:37:32）：
+
+```
+ctest --test-dir build -C Debug -R "^(...20 项...)$" --output-on-failure --timeout 120
+→ 19/20 通过，CTEST_EXIT=8
+```
+
+唯一失败：
+
+| 测试 | 原文 |
+| :--- | :--- |
+| `TestTextureArraySpec` | `打开文件: example/Material/PBRSpheres.cpp ... 失败` → `读不到示例源码（需在仓库根目录运行）` → `示例不再手工装配数组` → `1 项失败`（`TestTextureArraySpec.cpp:506,38,613`） |
+
+`example\Material\PBRSpheres.cpp` 当前不存在，属**夹具缺失**，与资源句柄整改无关；
+`TestTextureArraySpec` 因此只能保持失败，不得为了全绿删断言。
+
+**与 §3.2 的差异**：`TestGeometryRetirement` 本次**通过**，此前记录的 3 项源码文本
+契约失败不再复现。原因尚未查清（该文件不在 `54af7e5..HEAD` 的改动范围内），因此
+本基线**不**声称它已修复，也不把它算作本次整改的成果；后续若再次复现，按新失败处理。
+
+`build-bridge`（4 项，2026-12-04T19:39:16）：
+
+```
+ctest --test-dir build-bridge -C Debug -R "^(TestResourceTelemetryJson|TestResourceTelemetryLedger|TestDebugBridgeLifecycle|TestSyncTrace)$" --output-on-failure --timeout 120
+→ 4/4 通过，CTEST_EXIT=0
+```
+
+### 6.3 本基线的效力与缺口
+
+- 有效：20 + 4 项均在**本次重建**的产物上运行；失败原文与退出码可复核。
+- 未覆盖：GPU 用例（`TestHotUnloadStressGPU`、`TestDeferredRetirementGPU`、
+  `TestSubmissionEvidenceGPU`）本次未运行，不能引用为通过；R7/R11 另行有界执行。
+- 未覆盖：Profile 相关的非桥接配置组合；由 `rh9-build-matrix` 负责。
+- 后续每一步的对照基线以**本节**为准；§1–§5 仅作历史记录。
 - `build` 与 `build-bridge` 的结果不可互相替代：桥接/剖析增量只有在
   `build-bridge` 中编译并通过才算被验证。
 - 全量 302 项不在每一步执行，按计划在阶段门与最终交接时有界执行。
