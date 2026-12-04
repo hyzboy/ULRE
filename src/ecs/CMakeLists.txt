@@ -579,6 +579,10 @@ add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp
 # 纯 CPU，只依赖 CMCore（ValueArray + CoreType）与日志。
 add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
 
+# 注册域身份（R1-1）：跨表/跨上下文身份必须可区分，id 永不复用，耗尽 fail-closed。
+# 纯 CPU，只依赖 CMCore 与日志。
+add_ulre_unit_test(TestResourceDomain tests/TestResourceDomain.cpp)
+
 # 纹理资产句柄化（P2-1）：结构契约 + 空表解析必须失败。需要 ULRE::Engine
 # 才能拿到 TextureAssetTable 的真实实现。
 add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
@@ -1528,6 +1532,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceHandleCore
         PROPERTIES LABELS "ecs;resource_handle" TIMEOUT 300)
+
+    # 注册域身份（R1-1）：跨表/跨上下文可区分，id 永不复用，容量耗尽 fail-closed。
+    add_test(
+        NAME TestResourceDomain
+        COMMAND TestResourceDomain)
+    set_tests_properties(
+        TestResourceDomain
+        PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
 
     # 纹理资产句柄化（P2-1）
     add_test(
