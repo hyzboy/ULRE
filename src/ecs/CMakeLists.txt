@@ -708,6 +708,8 @@ add_ecs_test(TestSubmissionEvidenceChain tests/TestSubmissionEvidenceChain.cpp)
 add_ecs_test(TestSubmissionEvidenceGPU tests/TestSubmissionEvidenceGPU.cpp)
 # P3-2：延迟退役的真机验收（多帧 + fence 环复用 + 伪造凭据隔离）
 add_ecs_test(TestDeferredRetirementGPU tests/TestDeferredRetirementGPU.cpp)
+# P3-3：运行期单资产热卸载的真机压力验收
+add_ecs_test(TestHotUnloadStressGPU tests/TestHotUnloadStressGPU.cpp)
 
 # 材质数据块资产层：三种文件形态 → 同一句柄、坏输入留在表里、无设备上传软失败。
 add_ecs_test(TestMaterialDataBlockAsset tests/TestMaterialDataBlockAsset.cpp)
@@ -1269,6 +1271,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestDeferredRetirementGPU
         PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 300 RUN_SERIAL TRUE)
+
+    # P3-3：热卸载真机压力用例（同样串行）
+    add_test(
+        NAME TestHotUnloadStressGPU
+        COMMAND TestHotUnloadStressGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestHotUnloadStressGPU
+        PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 600 RUN_SERIAL TRUE)
 
     add_test(
         NAME TestMaterialDataBlockAsset
