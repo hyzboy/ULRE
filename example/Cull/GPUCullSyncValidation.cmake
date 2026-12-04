@@ -8,6 +8,14 @@ set(ENV{GC_STATIC} "1")
 unset(ENV{GC_SELFCHECK})
 unset(ENV{GC_DUMP})
 
+# 下面那条断言匹配的 `Inserted device layer "..."` 是 **Vulkan loader** 的日志，
+# 不是应用自己的输出 —— 只有 VK_LOADER_DEBUG 打开 layer 级别才会出现。
+# 不在这里显式设置，脚本在干净机器上必然失败，而且失败信息会被误读成
+# 「validation 未启用」（实际是层已启用、只是没打日志）。层本身由
+# `AppFramework::CreateVulkanInstance` 通过 `CreateInstanceLayerInfo` 打开。
+# 只开 layer 级别：info/debug 会把 120 帧的输出刷得无法审计。
+set(ENV{VK_LOADER_DEBUG} "layer")
+
 execute_process(
     COMMAND "${EXAMPLE}"
     WORKING_DIRECTORY "${RUNTIME_DIR}"
