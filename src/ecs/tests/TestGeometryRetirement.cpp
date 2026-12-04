@@ -1139,6 +1139,37 @@ namespace
         Check(ContainsToken(registry_src,"if(!single_unload_warned.exchange(true))"),
               "pin 拒绝的一次性告警同样走 exchange");
     }
+
+    /**
+     * 修1.3 / 2.6 源码契约：
+     * 1.3 —— closed 只能在 state_lock 之内读（锁外预判会与关闭竞态到已销毁的互斥量）；
+     * 2.6 —— AbandonSubmission 的回退扫描只改判「Reserved 且槽位一致」的记录。
+     */
+    void TestSubmissionTrackerCloseGuardSourceContract()
+    {
+        AnsiString trk_src;
+
+        if(!ReadSource(OS_TEXT("src/Vulkan/VKSubmissionTracker.cpp"),trk_src))
+        {
+            Check(false,"VKSubmissionTracker.cpp 必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // ── 修1.3：AcquireEvidence 里 closed 的读取必须落在加锁之后 ──
+        // 加锁行在函数开头，只要 closed 不再出现在加锁前的那段条件里，判定必然在锁内。
+        Check(OrderedBefore(trk_src,"bool SubmissionTracker::AcquireEvidence","MutexLock lock(&state_lock);")
+              && SegmentContains(trk_src,"bool SubmissionTracker::AcquireEvidence",
+                                 "if(token.device_generation","if(closed)"),
+              "closed 必须在加锁后判定（锁外预判会竞态到已销毁的互斥量）");
+        Check(!ContainsToken(trk_src,"out==nullptr || closed || not token.IsValid()"),
+              "不得保留把 closed 放进加锁前条件的旧写法");
+
+        // ── 2.6：回退扫描必须同时校验状态与槽位 ──
+        Check(SegmentContains(trk_src,"void SubmissionTracker::AbandonSubmission",
+                              "bool SubmissionTracker::AcquireEvidence",
+                              "record.state==SubmissionRecordState::Reserved && record.token.fence_index==slot"),
+              "回退扫描只能处置仍为 Reserved 且槽位一致的记录（在飞提交改判会让 CanClose 误放行）");
+    }
 }//namespace
 
 int main(int,char **)
@@ -1167,6 +1198,7 @@ int main(int,char **)
     TestDestructorFailClosedSourceContract();
     TestPinModeRefusesSingleAssetUnload();
     TestAdmissionGateAtomicitySourceContract();
+    TestSubmissionTrackerCloseGuardSourceContract();
 
     if(g_failed==0)
     {

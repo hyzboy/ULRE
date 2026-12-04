@@ -2404,6 +2404,107 @@ static int ScenarioAdmissionGate()
     return 0;
 }
 
+/**
+ * 修2.6：AbandonSubmission 只处置「仍为 Reserved 且槽位一致」的记录。
+ *
+ * 旧回退扫描按 submit_serial 命中就改判，会把**在飞**（Submitted）提交写成 Abandoned
+ * ⇒ CanClose 误判放行、fence 可能在 pending 时被销毁；槽位对不上的陈旧调用同样误伤他记录。
+ * 当前所有调用点都传刚预留的 (serial,slot)，属潜在缺陷，此处把契约钉住。
+ */
+static int ScenarioAbandonScope()
+{
+    /* 2.6a：在飞记录不得被回退扫描改判 */
+    {
+        SubmissionTracker tracker(kDevGen);
+
+        if(!Check(tracker.RegisterRing(441,MakeQueue(5),4),"注册环 441 必须成功"))
+            return 490;
+
+        uint64_t serial=0;
+        uint32_t slot=0;
+        GpuSubmissionToken tok;
+
+        if(!Check(tracker.ReserveSubmission(441,&serial,&slot),"环 441 预留必须成功"))
+            return 491;
+        if(!Check(tracker.CommitSubmission(441,serial,slot,&tok),"环 441 提交必须成功"))
+            return 492;
+
+        ShutdownBlockage blockage;
+
+        if(!Check(!tracker.CanClose(&blockage),"未证明的在飞提交必须阻塞关闭"))
+            return 493;
+        if(!Check(blockage.unproven_submitted==1u,"应上报 1 条未证明提交"))
+            return 494;
+
+        // Commit 已清零 reserved_serial ⇒ 本次调用只会走回退扫描。
+        tracker.AbandonSubmission(441,serial,slot);
+
+        if(!Check(!tracker.CanClose(&blockage),"回退扫描不得把在飞提交当作已处置"))
+            return 495;
+        if(!Check(blockage.unproven_submitted==1u && blockage.unresolved_reserved==0u,
+                  "在飞提交仍须计为未证明，且不得凭空多出未绑定预留"))
+            return 496;
+        if(!Check(tracker.QueryToken(tok)==SubmissionQueryResult::Pending,
+                  "被误改判的记录会立刻失去 Pending 语义"))
+            return 497;
+    }
+
+    /* 2.6b：槽位不一致的调用不改判；随后正确调用仍能处置 */
+    {
+        SubmissionTracker tracker(kDevGen);
+
+        if(!Check(tracker.RegisterRing(442,MakeQueue(6),4),"注册环 442 必须成功"))
+            return 498;
+
+        uint64_t serial=0;
+        uint32_t slot=0;
+
+        if(!Check(tracker.ReserveSubmission(442,&serial,&slot),"环 442 预留必须成功"))
+            return 499;
+
+        tracker.AbandonSubmission(442,serial,(slot+1u)%4u);
+
+        ShutdownBlockage blockage;
+
+        if(!Check(!tracker.CanClose(&blockage),"槽位不一致时不得误处置在途预留"))
+            return 500;
+        if(!Check(blockage.unresolved_reserved==1u,"未绑定预留必须仍在账"))
+            return 501;
+
+        tracker.AbandonSubmission(442,serial,slot);
+
+        if(!Check(tracker.CanClose(&blockage) && blockage.unresolved_reserved==0u,
+                  "正确槽位的 Abandon 仍必须完成处置"))
+            return 502;
+    }
+
+    /* 修1.3：closed 只能在锁内读；关闭后一律拒绝新租约 */
+    {
+        SubmissionTracker tracker(kDevGen);
+
+        if(!Check(tracker.RegisterRing(443,MakeQueue(7),4),"注册环 443 必须成功"))
+            return 503;
+
+        GpuSubmissionToken tok;
+
+        if(!Check(SubmitOnce(tracker,443,&tok),"环 443 提交必须成功"))
+            return 504;
+
+        SubmissionEvidence ev;
+
+        if(!Check(tracker.AcquireEvidence(tok,&ev),"未关闭时应能取得租约"))
+            return 505;
+
+        ev.Release();
+        tracker.BeginShutdown();
+
+        if(!Check(!tracker.AcquireEvidence(tok,&ev),"已关闭的 tracker 不得再发放租约"))
+            return 506;
+    }
+
+    return 0;
+}
+
 /* 假贡献者：记录被反调的次数与次序（与 GraphicsContext 对设备所做的事同形）。 */
 class BenchTreeContributor:public IDeviceCloseContributor
 {
@@ -2795,6 +2896,7 @@ int main()
         { "close_stage_error",     ScenarioCloseStageErrorAudit },
         { "retire_verdict_rules",  ScenarioRetireVerdictRules },
         { "admission_gate",        ScenarioAdmissionGate },
+        { "abandon_scope",         ScenarioAbandonScope },
         { "contributor_close",     ScenarioContributorCloseContract },
         { "fault_injection",       ScenarioFaultInjection },
     };

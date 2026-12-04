@@ -613,20 +613,28 @@ void SubmissionTracker::AbandonSubmission(const uint64_t ring_id,const uint64_t 
     {
         const int index=ring->records.GetCount()-1;
 
-        if(index>=0 && ring->records[index].token.submit_serial==serial)
+        if(index>=0 && ring->records[index].token.submit_serial==serial &&
+           ring->records[index].state==SubmissionRecordState::Reserved)
             ring->records[index].state=SubmissionRecordState::Abandoned;
 
         ring->reserved_serial=0;
         return;
     }
 
+    // 回退扫描：只处置仍为 Reserved 且槽位一致的同序号记录。
+    // 把在飞（Submitted）记录改判为 Abandoned 会让 CanClose 误判放行、
+    // fence 可能在 pending 时被销毁；身份对不上时一律不改判（fail-closed）。
     for(int i=ring->records.GetCount()-1;i>=ring->head;--i)
     {
-        if(ring->records[i].token.submit_serial==serial)
-        {
-            ring->records[i].state=SubmissionRecordState::Abandoned;
-            return;
-        }
+        SubmissionRecord &record=ring->records[i];
+
+        if(record.token.submit_serial!=serial)
+            continue;
+
+        if(record.state==SubmissionRecordState::Reserved && record.token.fence_index==slot)
+            record.state=SubmissionRecordState::Abandoned;
+
+        return;
     }
 }
 
@@ -635,10 +643,15 @@ bool SubmissionTracker::AcquireEvidence(const GpuSubmissionToken &token,Submissi
     if(out!=nullptr)
         out->Release();
 
-    if(out==nullptr || closed || not token.IsValid())
+    if(out==nullptr || not token.IsValid())
         return false;
 
     MutexLock lock(&state_lock);
+
+    // closed 由 TryBeginShutdown/BeginShutdown 在锁内写入，只能在锁内读：
+    // 与 QueryToken / CanClose 同一范式（锁外预判会与关闭竞态到已销毁的互斥量）。
+    if(closed)
+        return false;
 
     if(token.device_generation!=device_generation)
         return false;

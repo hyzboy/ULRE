@@ -344,6 +344,9 @@ public:
                           GpuSubmissionToken *out_token);
 
     /// `vkQueueSubmit*` 失败或提交前的其它中止路径：释放预留，不推进提交计数。
+    ///
+    /// 只把**仍为 `Reserved` 且槽位一致**的记录改判为 `Abandoned`；在飞（`Submitted`）记录
+    /// 不改判——否则 `CanClose` 会把未完成的提交当作已处置而放行、fence 可能在 pending 时销毁。
     void AbandonSubmission(const uint64_t ring_id,const uint64_t serial,const uint32_t slot);
 
     /* ── 证据租约 ───────────────────────────────────────────────────────── */
