@@ -205,3 +205,34 @@ ctest --test-dir build-bridge -C Debug -R "^(...16 项...)$" --timeout 120 → 1
 - 本次未命中 LNK1235（重链 `ULRE.ECS.Render.lib` 时用 `--parallel 1`，与 §6.1 结论一致）。
 - 这只是**这些目标**在本次重建上的结果，不外推为「全部消费者均已重建」。
 - `TestTextureArraySpec` 的夹具缺失失败（§6.2）与 GPU 用例仍未在本节覆盖。
+
+## 8. R0–R1 安全链整改后的双配置验证（2026-12-04T21:0x）
+
+本次整改共 14 个提交（`6e80903f6..6055607b9`），核心改动：独立控制存储、活目录解析、
+预留-提交退役事务、完整设备代际比较。验证命令与结果：
+
+```
+set MSBUILDDISABLENODEREUSE=1
+（逐目标单独调用，循环 16 项）
+cmake --build build        --config Debug --target <t> --parallel 1 → 全部 EXIT 0
+cmake --build build-bridge --config Debug --target <t> --parallel 1 → 全部 EXIT 0
+
+ctest --test-dir build        -C Debug -R "^(16 项)$" --timeout 120 → 16/16 通过
+ctest --test-dir build-bridge -C Debug -R "^(16 项)$" --timeout 120 → 16/16 通过
+```
+
+### 8.1 LNK1235 的新观察（与 §6.1 结论不完全一致）
+
+本次在 `--parallel 1` 的同一次多目标调用里仍两次命中
+`ULRE.ECS.Render.lib : fatal error LNK1235`（命中 `TestPrimitiveHandleLifecycle`、
+`TestModelTemplateHandleLifecycle`），而把每个目标拆成**独立 cmake 调用**后
+从未复现。因此 §6.1「只要 `--parallel 1` 就安全」不成立：更准确的表述是
+「同一 MSBuild 调用内共享大库的重链与依赖测试的链接并发仍可能读到写了一半的库；
+逐目标单独构建是本机可复现的规避方式」。根因仍未定位，不归因为代码缺陷。
+
+### 8.2 语义变更（与旧基线不同，不是回归）
+
+- `TestResourceHandleCore` G6：设备换代后旧表**拒绝新分配**（设备重建必须新域），
+  原「换代后旧表继续分配」的断言已按契约改掉。
+- `TestResourceHandleCore` G5：封存槽不阻断本次分配，改为断言换新槽且不回绕。
+- `TestResourceDomainResolve` R3：改为真实析构 owner + 同址重建，不再调用活表关闭。
