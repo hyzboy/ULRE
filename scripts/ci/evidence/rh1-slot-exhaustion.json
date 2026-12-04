@@ -1,0 +1,60 @@
+{
+  "task": "rh1-slot-exhaustion",
+  "kind": "implementation",
+  "commit": "91d7ddbbc",
+  "prerequisites": [
+    {
+      "id": "rh1-handle128",
+      "status": "done",
+      "evidence": "commit e831536ab",
+      "commit": "e831536ab"
+    },
+    {
+      "id": "rh1-control-store",
+      "status": "done",
+      "evidence": "commit 91d7ddbbc",
+      "commit": "91d7ddbbc"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "分配点故障注入状态不变",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestSlotMapCapacity.cpp:240-291 C6 对三个分配点做故障注入并逐例断言状态不变：①索引预留失败时拒绝分配、Capacity 仍为 0、live_count 不增、reject_count=1，注入解除后可正常分配且载荷归属未被改动（:247-260）；②空闲表预留失败时 ReleaseSlot 返回 Failed、不交出载荷、句柄仍然 Alive、live_count 不变（:262-270）；③借用存在时推迟释放表预留失败必须回滚为 Alive、blocked_release_count 保持 0、借用载荷仍指向原对象（:273-283）；④恢复后释放成功且载荷恰好交出一次（:286-291）"
+    },
+    {
+      "item": "封存不回绕",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceHandleCore.cpp:141-171 G5：把空闲槽位代际推到 0xFFFFFFFF 后再分配，断言分配成功但落到新槽位（Index 不同）、新身份不为 generation=0、统计 generation_wrap_count=1 且 sealed_count=1（:164-165），后续分配继续换新槽且封存槽位绝不再被发出、新槽位解析到正确载荷（:169-171）"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestSlotMapCapacity.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "ctest --test-dir build -C Debug -R ^TestSlotMapCapacity$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:04:26 在 build 配置运行；构建命令 `cmake --build build --config Debug --target TestSlotMapCapacity --parallel 2` 退出码 0，输出末行「  TestSlotMapCapacity.vcxproj -> E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe」"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSlotMapCapacity$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:04:29 在 build-bridge 配置运行；构建命令 `cmake --build build-bridge --config Debug --target TestSlotMapCapacity --parallel 2` 退出码 0，输出末行「  TestSlotMapCapacity.vcxproj -> E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe」"
+    }
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestSlotMapCapacity --parallel 2",
+    "exit_code": 0,
+    "verified_at": "2026-12-04T23:04:26",
+    "notes": "2026-12-04T23:04:26 实测退出码 0；同一提交另在 build-bridge 配置重复验证（见 tests[1]）"
+  }
+}
