@@ -28,6 +28,7 @@
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceAuthority.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl
@@ -87,7 +88,9 @@ namespace hgl
             uint64 total_removed     = 0;
             uint64 rejected_self     = 0;
             uint64 rejected_cycle    = 0;
-            uint64 rejected_dead     = 0;   ///< 端点域不存在/已关闭
+            uint64 rejected_dead     = 0;   ///< 端点域不存在/已关闭、或具体槽位已失效
+            uint64 rejected_policy   = 0;   ///< 跨设备/跨 world 且策略不允许
+            uint64 rejected_allocation = 0; ///< 边表扩容失败：失败不产生半条边
             uint64 rejected_closed   = 0;   ///< 图本身已关闭
             uint64 rejected_invalid  = 0;   ///< 句柄结构无效
         };
@@ -143,8 +146,24 @@ namespace hgl
                 return false;
             }
 
-            // 幂等：同一条边只记一次。
-            if (FindEdge(dependent, dependency))
+            ResourceDomainInfo dependent_domain;
+            ResourceDomainInfo dependency_domain;
+
+            if (!GetResourceDomainRegistry().Query(dependent.high, dependent_domain)
+                || !GetResourceDomainRegistry().Query(dependency.high, dependency_domain))
+            {
+                ++stats.rejected_dead;
+                return false;
+            }
+
+            if (!PolicyCompatible(dependent_domain, dependency_domain))
+            {
+                ++stats.rejected_policy;
+                return false;
+            }
+
+            // 幂等：同一 (dependent, dependency, reason) 只记一次。
+            if (FindEdge(dependent, dependency, reason))
                 return true;
 
             // 成环检查：dependency 是否（间接）依赖 dependent。
@@ -159,6 +178,13 @@ namespace hgl
             edge.dependency = dependency;
             edge.reason     = reason;
 
+            // 先预留：扩容失败时不得留下「部分添加」的边或计数。
+            if (!ReserveEdgeCapacity())
+            {
+                ++stats.rejected_allocation;
+                return false;
+            }
+
             edges.Add(edge);
 
             ++stats.total_added;
@@ -171,6 +197,25 @@ namespace hgl
         bool Remove(const ResourceRef dependent, const ResourceRef dependency) noexcept
         {
             const int index = FindEdgeIndex(dependent, dependency);
+            if (index < 0)
+                return false;
+
+            edges.Delete(index);
+
+            ++stats.total_removed;
+            stats.edge_count = static_cast<uint32>(edges.GetCount());
+
+            return true;
+        }
+
+        /**
+         * 按字段移除：同一对端点可以带多个 reason（例如同一模板对几何的
+         * 「装配」与「碰撞」两条独立依赖），必须能各自归还，不能一刀切。
+         */
+        bool Remove(const ResourceRef dependent, const ResourceRef dependency,
+                    const char *reason) noexcept
+        {
+            const int index = FindEdgeIndex(dependent, dependency, reason);
             if (index < 0)
                 return false;
 
@@ -318,6 +363,40 @@ namespace hgl
             return -1;
         }
 
+        /// 字段级查找：reason 必须完全相同（包含 nullptr 与同一字面量）。
+        int FindEdgeIndex(const ResourceRef dependent,
+                          const ResourceRef dependency,
+                          const char *reason) const noexcept
+        {
+            for (int i = 0; i < edges.GetCount(); ++i)
+                if (edges[i].dependent == dependent
+                    && edges[i].dependency == dependency
+                    && SameReason(edges[i].reason, reason))
+                    return i;
+
+            return -1;
+        }
+
+        static bool SameReason(const char *a, const char *b) noexcept
+        {
+            if (a == b)
+                return true;
+
+            if (!a || !b)
+                return false;
+
+            while (*a && *b)
+            {
+                if (*a != *b)
+                    return false;
+
+                ++a;
+                ++b;
+            }
+
+            return *a == *b;
+        }
+
         const Edge *FindEdge(const ResourceRef dependent,
                              const ResourceRef dependency) const noexcept
         {
@@ -325,10 +404,76 @@ namespace hgl
             return index < 0 ? nullptr : &edges[index];
         }
 
-        /// 端点所属域必须仍然 Alive（对已消亡 owner 登记依赖毫无意义）。
+        const Edge *FindEdge(const ResourceRef dependent,
+                             const ResourceRef dependency,
+                             const char *reason) const noexcept
+        {
+            const int index = FindEdgeIndex(dependent, dependency, reason);
+            return index < 0 ? nullptr : &edges[index];
+        }
+
+        /// 端点必须**身份级**存活：域 Alive 不够，具体槽位/代际也必须还在。
+        /// 只查域的旧实现会接受任意伪造/陈旧句柄，等于给一个不存在的对象登记依赖。
         static bool DependentExists(const ResourceRef ref) noexcept
         {
-            return GetResourceDomainRegistry().IsAlive(ref.high);
+            if (!GetResourceDomainRegistry().IsAlive(ref.high))
+                return false;
+
+            const SharedPtr<ResourceAuthority> authority =
+                GetResourceAuthorityDirectory().Find(ref.high);
+
+            if (!authority)
+                return false;
+
+            return authority->PeekRaw(ref.low, ref.high) != nullptr;
+        }
+
+        /**
+         * 跨设备/跨 world 的策略兼容性。
+         *
+         * 跨 kind/domain 是**合法**的（模板域依赖几何域是常态）；拒绝的是
+         * 设备或世界语义不一致的边 —— 那样的依赖永远不可能在同一时刻被满足。
+         */
+        static bool PolicyCompatible(const ResourceDomainInfo &a,
+                                     const ResourceDomainInfo &b) noexcept
+        {
+            if (a.policy == ResourceDomainPolicy::Invalid
+                || b.policy == ResourceDomainPolicy::Invalid)
+                return false;
+
+            const bool a_device = a.policy != ResourceDomainPolicy::CpuOnly;
+            const bool b_device = b.policy != ResourceDomainPolicy::CpuOnly;
+
+            if (a_device && b_device)
+            {
+                if (a.device_generation != b.device_generation)
+                    return false;
+
+                if (a.context_id != b.context_id)
+                    return false;
+            }
+
+            // 世界绑定域之间的边必须同世界；设备级共享域（world_id == 0）可跨世界。
+            if (a.policy == ResourceDomainPolicy::WorldBound
+                && b.policy == ResourceDomainPolicy::WorldBound
+                && a.world_id != b.world_id)
+                return false;
+
+            return true;
+        }
+
+        /// 先预留一条边容量；失败返回 false，调用方不得改动任何状态。
+        bool ReserveEdgeCapacity() noexcept
+        {
+            try
+            {
+                edges.Reserve(edges.GetCount() + 1);
+                return true;
+            }
+            catch (...)
+            {
+                return false;
+            }
         }
 
         /**

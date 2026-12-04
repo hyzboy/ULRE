@@ -9,16 +9,19 @@
 //   P3 自环拒绝；
 //   P4 直接成环（A→B 后 B→A）拒绝；
 //   P5 间接成环（A→B→C 后 C→A）拒绝；
-//   P6 重复登记同一对端点幂等，不重复计数；
-//   P7 端点域已关闭时拒绝（不得把依赖挂到已消亡的 owner 上）；
+//   P6 重复登记同一 (端点, 字段) 幂等，不重复计数；
+//   P7 端点域已关闭 / 具体槽位已失效时拒绝（身份级校验，不只查域 Alive）；
 //   P8 RemoveAllAsDependent 只摘出边，不动入边；
 //   P9 Close 丢弃全部边并拒绝后续登记；
-//   P10 结构无效的句柄拒绝，且不消耗任何边。
+//   P10 结构无效的句柄拒绝，且不消耗任何边；
+//   P11 同端点的不同字段可独立归还；
+//   P12 跨设备代际 / 跨 world 的边按 policy 拒绝，跨 kind 合法。
 //
 // 纯 CPU：不依赖设备。
 // 运行：`TestResourceDependencyGraph`，退出码 0 = 全部通过。
 
 #include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -26,6 +29,60 @@ using namespace hgl;
 
 namespace
 {
+    struct Payload
+    {
+        uint32 tag = 0;
+    };
+
+    /// 真实槽表 + 真实载荷：依赖图现在做身份级校验，伪造句柄必须被拒绝。
+    struct Fixture
+    {
+        GenerationalSlotMap<ModelTemplateTag, Payload>  templates;
+        GenerationalSlotMap<GeometryAssetTag, Payload>  geometries;
+        GenerationalSlotMap<MaterialRecipeTag, Payload> recipes;
+
+        ValueArray<Payload *> owned;
+
+        Fixture()
+        {
+            templates.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::ModelTemplate)));
+            geometries.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+            recipes.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::MaterialRecipe)));
+        }
+
+        ~Fixture()
+        {
+            for (int i = 0; i < owned.GetCount(); ++i)
+                delete owned[i];
+        }
+
+        Payload *New(const uint32 tag)
+        {
+            Payload *payload = new Payload;
+            payload->tag = tag;
+            owned.Add(payload);
+            return payload;
+        }
+
+        ResourceRef Template(const uint32 tag = 1)
+        {
+            return ResourceRef::Of(templates.Acquire(New(tag)));
+        }
+
+        ResourceRef Geometry(const uint32 tag = 1)
+        {
+            return ResourceRef::Of(geometries.Acquire(New(tag)));
+        }
+
+        ResourceRef Recipe(const uint32 tag = 1)
+        {
+            return ResourceRef::Of(recipes.Acquire(New(tag)));
+        }
+    };
+
     int g_passed = 0;
     int g_failed = 0;
 
@@ -44,25 +101,14 @@ namespace
         return ok;
     }
 
-    /// 造一个属于存活域的句柄（依赖图只校验域是否 Alive，不关心载荷）。
-    template<typename Tag>
-    ResourceHandle<Tag> MakeLiveHandle(const uint32 index)
-    {
-        const uint64 domain = GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKindOf<Tag>::value));
-        return ResourceHandle<Tag>::Make(domain,
-            typename ResourceHandle<Tag>::SlotRef{index, 1u});
-    }
-
     // ── P1：基本登记与移除 ───────────────────────────────────────────────
     void TestAddRemove()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto template_h = MakeLiveHandle<ModelTemplateTag>(1);
-        const auto geometry_h = MakeLiveHandle<GeometryAssetTag>(1);
-
-        const ResourceRef tpl = ResourceRef::Of(template_h);
-        const ResourceRef geo = ResourceRef::Of(geometry_h);
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
 
         Check(graph.Add(tpl, geo, "template->geometry"), "P1 登记依赖必须成功");
         Check(graph.GetStats().edge_count == 1, "P1 边数必须为 1");
@@ -82,14 +128,13 @@ namespace
     // ── P2：多依赖者与反向索引 ───────────────────────────────────────────
     void TestMultipleDependents()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto geometry_h = MakeLiveHandle<GeometryAssetTag>(7);
-        const ResourceRef geo = ResourceRef::Of(geometry_h);
-
-        const auto tpl1 = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(1));
-        const auto tpl2 = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(2));
-        const auto tpl3 = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(3));
+        const ResourceRef geo  = f.Geometry(7);
+        const ResourceRef tpl1 = f.Template(1);
+        const ResourceRef tpl2 = f.Template(2);
+        const ResourceRef tpl3 = f.Template(3);
 
         Check(graph.Add(tpl1, geo), "P2 第一条边必须成功");
         Check(graph.Add(tpl2, geo), "P2 第二条边必须成功");
@@ -110,10 +155,10 @@ namespace
     // ── P3：自环 ─────────────────────────────────────────────────────────
     void TestSelfEdgeRejected()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto geometry_h = MakeLiveHandle<GeometryAssetTag>(1);
-        const ResourceRef geo = ResourceRef::Of(geometry_h);
+        const ResourceRef geo = f.Geometry();
 
         Check(!graph.Add(geo, geo), "P3 自环必须拒绝");
         Check(graph.GetStats().rejected_self == 1, "P3 自环必须计数");
@@ -123,10 +168,11 @@ namespace
     // ── P4：直接成环 ─────────────────────────────────────────────────────
     void TestDirectCycleRejected()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto a = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(1));
-        const auto b = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(2));
+        const ResourceRef a = f.Template(1);
+        const ResourceRef b = f.Template(2);
 
         Check(graph.Add(a, b), "P4 前置：A→B 必须成功");
         Check(!graph.Add(b, a), "P4 B→A 必须拒绝（直接成环）");
@@ -137,11 +183,12 @@ namespace
     // ── P5：间接成环 ─────────────────────────────────────────────────────
     void TestIndirectCycleRejected()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto a = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(1));
-        const auto b = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(2));
-        const auto c = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(3));
+        const ResourceRef a = f.Template(1);
+        const ResourceRef b = f.Template(2);
+        const ResourceRef c = f.Template(3);
 
         Check(graph.Add(a, b), "P5 前置：A→B 必须成功");
         Check(graph.Add(b, c), "P5 前置：B→C 必须成功");
@@ -150,59 +197,83 @@ namespace
         Check(graph.GetStats().edge_count == 2, "P5 不得留下成环的第三条边");
 
         // 非环的边仍然可以加。
-        const auto d = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(4));
+        const ResourceRef d = f.Template(4);
         Check(graph.Add(c, d), "P5 不成环的边必须仍然可以登记");
     }
 
-    // ── P6：重复登记幂等 ─────────────────────────────────────────────────
+    // ── P6：重复登记幂等（按端点 + 字段）────────────────────────────────
     void TestDuplicateIsIdempotent()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto a = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(1));
-        const auto b = ResourceRef::Of(MakeLiveHandle<GeometryAssetTag>(1));
+        const ResourceRef a = f.Template();
+        const ResourceRef b = f.Geometry();
 
-        Check(graph.Add(a, b), "P6 首次登记必须成功");
-        Check(graph.Add(a, b), "P6 重复登记必须幂等成功");
+        Check(graph.Add(a, b, "assemble"), "P6 首次登记必须成功");
+        Check(graph.Add(a, b, "assemble"), "P6 重复登记必须幂等成功");
         Check(graph.GetStats().edge_count == 1, "P6 重复登记不得产生第二条边");
         Check(graph.DependentCount(b) == 1, "P6 依赖者数不得翻倍");
     }
 
-    // ── P7：端点域已关闭 ─────────────────────────────────────────────────
+    // ── P7a：端点域已关闭 ────────────────────────────────────────────────
     void TestDeadDomainRejected()
     {
         ResourceDependencyGraph graph;
 
-        // 手工分配一个域再关闭它：模拟 owner 已销毁但句柄仍在别处。
-        const uint64 dead_domain =
-            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        // 真实 owner 销毁：域随 owner 关闭，旧句柄不得再登记依赖。
+        ResourceRef dead_geo;
+        {
+            GenerationalSlotMap<GeometryAssetTag, Payload> geometry_map;
+            geometry_map.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
 
-        const auto dead_geo = GeometryHandle::Make(dead_domain, GeometryHandle::SlotRef{1, 1});
-        const auto live_tpl = MakeLiveHandle<ModelTemplateTag>(1);
+            Payload payload;
+            dead_geo = ResourceRef::Of(geometry_map.Acquire(&payload));
+            Check(dead_geo.IsValid(), "P7 前置：必须取得有效句柄");
+        }
 
-        Check(GetResourceDomainRegistry().BeginClose(dead_domain),
-              "P7 前置：必须可关闭域");
-        Check(GetResourceDomainRegistry().MarkClosed(dead_domain),
-              "P7 前置：必须可标记 Closed");
+        Fixture f;
+        const ResourceRef live_tpl = f.Template();
 
-        Check(!graph.Add(ResourceRef::Of(live_tpl), ResourceRef::Of(dead_geo)),
+        Check(!graph.Add(live_tpl, dead_geo),
               "P7 不得把依赖挂到已消亡的 owner 上");
         Check(graph.GetStats().rejected_dead == 1, "P7 必须计入 rejected_dead");
         Check(graph.GetStats().edge_count == 0, "P7 不得留下边");
 
-        // 依赖方已死同样拒绝。
-        Check(!graph.Add(ResourceRef::Of(dead_geo), ResourceRef::Of(live_tpl)),
-              "P7 依赖方已消亡同样必须拒绝");
+        Check(!graph.Add(dead_geo, live_tpl), "P7 依赖方已消亡同样必须拒绝");
+    }
+
+    // ── P7b：域仍活但具体槽位已失效 ──────────────────────────────────────
+    void TestStaleSlotRejected()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef live_tpl = f.Template();
+
+        Payload payload;
+        const auto geometry_handle = f.geometries.Acquire(&payload);
+        const ResourceRef stale_geo = ResourceRef::Of(geometry_handle);
+
+        Check(f.geometries.Release(geometry_handle) == &payload,
+              "P7b 前置：释放必须成功");
+
+        Check(!graph.Add(live_tpl, stale_geo),
+              "P7b 域仍活但槽位已释放的句柄必须被拒绝");
+        Check(graph.GetStats().rejected_dead >= 1, "P7b 必须计入 rejected_dead");
+        Check(graph.GetStats().edge_count == 0, "P7b 不得留下边");
     }
 
     // ── P8：RemoveAllAsDependent 只摘出边 ────────────────────────────────
     void TestRemoveAllAsDependent()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto a = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(1));
-        const auto b = ResourceRef::Of(MakeLiveHandle<GeometryAssetTag>(1));
-        const auto c = ResourceRef::Of(MakeLiveHandle<MaterialRecipeTag>(1));
+        const ResourceRef a = f.Template(1);
+        const ResourceRef b = f.Geometry(1);
+        const ResourceRef c = f.Recipe(1);
 
         Check(graph.Add(a, b), "P8 前置：A→B");
         Check(graph.Add(a, c), "P8 前置：A→C");
@@ -217,10 +288,11 @@ namespace
     // ── P9：Close 丢弃全部边并拒绝登记 ───────────────────────────────────
     void TestCloseRejectsFurtherEdges()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto a = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(1));
-        const auto b = ResourceRef::Of(MakeLiveHandle<GeometryAssetTag>(1));
+        const ResourceRef a = f.Template();
+        const ResourceRef b = f.Geometry();
 
         Check(graph.Add(a, b), "P9 前置：登记必须成功");
 
@@ -238,15 +310,99 @@ namespace
     // ── P10：结构无效的句柄 ──────────────────────────────────────────────
     void TestInvalidHandlesRejected()
     {
+        Fixture f;
         ResourceDependencyGraph graph;
 
-        const auto a = ResourceRef::Of(MakeLiveHandle<ModelTemplateTag>(1));
+        const ResourceRef a = f.Template();
         const ResourceRef invalid;
 
         Check(!graph.Add(a, invalid), "P10 无效依赖端必须拒绝");
         Check(!graph.Add(invalid, a), "P10 无效依赖方必须拒绝");
         Check(graph.GetStats().rejected_invalid == 2, "P10 必须各计一次");
         Check(graph.GetStats().edge_count == 0, "P10 不得留下边");
+    }
+
+    // ── P11：同端点多字段独立归还 ────────────────────────────────────────
+    void TestReasonScopedEdges()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
+
+        Check(graph.Add(tpl, geo, "assemble"), "P11 字段一必须可登记");
+        Check(graph.Add(tpl, geo, "collide"), "P11 字段二必须可登记");
+        Check(graph.GetStats().edge_count == 2, "P11 两个字段必须是两条独立依赖");
+        Check(graph.DependentCount(geo) == 2, "P11 依赖者数必须是 2");
+
+        Check(graph.Remove(tpl, geo, "assemble"), "P11 字段一必须可独立归还");
+        Check(graph.GetStats().edge_count == 1, "P11 归还一个字段后只剩一条");
+        Check(graph.DependentCount(geo) == 1, "P11 另一个字段仍被依赖");
+
+        // 未知字段不得误删。
+        Check(!graph.Remove(tpl, geo, "unknown"), "P11 未知字段不得移除任何边");
+        Check(graph.GetStats().edge_count == 1, "P11 未知字段不得改变边数");
+
+        Check(graph.Remove(tpl, geo, "collide"), "P11 字段二必须可独立归还");
+        Check(graph.GetStats().edge_count == 0, "P11 全部字段归还后无残余边");
+    }
+
+    // ── P12：跨设备 / 跨 world 按 policy 拒绝 ────────────────────────────
+    void TestCrossDeviceAndWorldPolicy()
+    {
+        ResourceDependencyGraph graph;
+
+        Payload payloads[8];
+
+        // 同一设备（代际一致）→ 允许；不同代际 → 拒绝。
+        {
+            GenerationalSlotMap<ModelTemplateTag, Payload> a;
+            GenerationalSlotMap<GeometryAssetTag, Payload> b;
+
+            a.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::Device(ResourceKind::ModelTemplate, 1, 7)));
+            b.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::Device(ResourceKind::Geometry, 1, 7)));
+
+            a.BindDeviceGeneration(7);
+            b.BindDeviceGeneration(7);
+
+            const ResourceRef tpl = ResourceRef::Of(a.Acquire(&payloads[0]));
+            const ResourceRef geo = ResourceRef::Of(b.Acquire(&payloads[1]));
+
+            Check(graph.Add(tpl, geo), "P12 同设备同代际的边必须允许");
+
+            // 不同代际：旧设备句柄不得与新设备资源建立依赖。
+            GenerationalSlotMap<GeometryAssetTag, Payload> old_device;
+            old_device.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::Device(ResourceKind::Geometry, 1, 6)));
+            old_device.BindDeviceGeneration(6);
+
+            const ResourceRef old_geo = ResourceRef::Of(old_device.Acquire(&payloads[2]));
+
+            Check(!graph.Add(tpl, old_geo), "P12 跨设备代际的边必须被拒绝");
+            Check(graph.GetStats().rejected_policy >= 1, "P12 必须计入 rejected_policy");
+        }
+
+        // 不同 world → 拒绝。
+        {
+            GenerationalSlotMap<ModelTemplateTag, Payload> w1;
+            GenerationalSlotMap<ModelTemplateTag, Payload> w2;
+
+            w1.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::World(ResourceKind::ModelTemplate, 2, 100, 9)));
+            w2.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::World(ResourceKind::ModelTemplate, 2, 200, 9)));
+
+            w1.BindDeviceGeneration(9);
+            w2.BindDeviceGeneration(9);
+
+            const ResourceRef a = ResourceRef::Of(w1.Acquire(&payloads[3]));
+            const ResourceRef b = ResourceRef::Of(w2.Acquire(&payloads[4]));
+
+            Check(!graph.Add(a, b), "P12 跨 world 的边必须被拒绝");
+        }
     }
 }//namespace
 
@@ -261,9 +417,12 @@ int main()
     TestIndirectCycleRejected();
     TestDuplicateIsIdempotent();
     TestDeadDomainRejected();
+    TestStaleSlotRejected();
     TestRemoveAllAsDependent();
     TestCloseRejectsFurtherEdges();
     TestInvalidHandlesRejected();
+    TestReasonScopedEdges();
+    TestCrossDeviceAndWorldPolicy();
 
     if (g_failed != 0)
     {
