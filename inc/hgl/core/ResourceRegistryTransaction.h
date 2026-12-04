@@ -137,11 +137,13 @@ namespace hgl
                 return RegistryPrepareResult::Ok;
             }
 
-            NameEntry *entry = new NameEntry();
+            // 托管容器自己分配并登记，避免「裸 new + Add」造成所有权入口分叉。
+            NameEntry *entry = entries.Create();
+            if (!entry)
+                return RegistryPrepareResult::NameCapacity;
+
             entry->name    = AnsiString(name);
             entry->pending = true;
-
-            entries.Add(entry);
 
             out_index = static_cast<uint32>(entries.GetCount() - 1);
             return RegistryPrepareResult::Ok;

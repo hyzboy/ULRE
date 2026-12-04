@@ -11,6 +11,7 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/type/ManagedArray.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/vk/buffer/ActiveRowLease.h>
 #include <hgl/vk/buffer/StructView.h>
@@ -155,18 +156,24 @@ private:
     // 模板行号由 `Acquire(ModelTemplatePool)` 发出、`ReleaseID` 归还，归还后可能被
     // 下一个模板复用（ABA）：旧实体持有旧行号 ⇒ **静默画成别人的模型**，不报错。
     // 因此在发号/归还处维护代际槽表，`ModelTemplateHandle` 成为跨帧身份，
-    // 行号只是「当前解析结果」。载荷单独堆分配以保证地址稳定（槽表存的是裸指针）。
+    // 行号只是「当前解析结果」。
+    //
+    // 托管容器要求元素非平凡可拷贝（`ManagedArray` 会逐个 `delete` 指针），
+    // 因此显式声明析构函数：语义仍是纯数据，但生命周期由容器负责。
     struct ModelTemplateSlot
     {
         uint32_t template_id = 0;
+
+        // 必须是**用户提供**的析构函数（不能 = default）：托管容器以
+        // 「非平凡可拷贝」为前置条件，default 析构仍是平凡的。
+        ~ModelTemplateSlot() {}
     };
 
     GenerationalSlotMap<ModelTemplateTag, ModelTemplateSlot> model_template_slots;
 
-    /// 载荷存储：`ValueArray` 会搬迁、`ManagedArray` 只收非平凡类型 ⇒ 单独堆分配，
-    /// 保证槽表里的指针地址稳定（与 `TextureAssetTable`/`PrimitiveAssetRegistry`
-    /// 的既有做法一致：注册表持有并显式 delete）。
-    ValueArray<ModelTemplateSlot *>                         model_template_slot_store;
+    /// 载荷存储：托管容器持有并发出对象，地址稳定（`Create`/`Remove` 即唯一的
+    /// 分配与释放点，本文件不再出现裸 `new`/`delete`）。
+    ManagedArray<ModelTemplateSlot>                         model_template_slot_store;
 
     GlobalSSBOBufferRegistry(GraphicsContext *);
     ~GlobalSSBOBufferRegistry();
@@ -283,10 +290,14 @@ public:
         // 模板行：登记代际身份（P2-3）。同一行号被复用时旧句柄必然失效。
         if (type == GlobalSSBOType::ModelTemplatePool)
         {
-            auto *slot = new ModelTemplateSlot();
+            auto *slot = model_template_slot_store.Create();
+            if (!slot)
+            {
+                pool->Release(id);   // 绝不发出无人认领的行号
+                return ActiveRowPool::InvalidRowID;
+            }
             slot->template_id = id;
 
-            model_template_slot_store.Add(slot);
             model_template_slots.Acquire(slot);
 
             // 遥测（P4-4）：把模板行的健康度推给全局账本。
@@ -321,11 +332,9 @@ public:
             {
                 if (ModelTemplateSlot *slot = model_template_slots.Release(handle))
                 {
-                    const int index = model_template_slot_store.Find(slot);
-                    if (index >= 0)
-                        model_template_slot_store.Delete(index);
-
-                    delete slot;
+                    // 托管容器负责销毁：「销毁对象 + 移出存储」是一步原子操作，
+                    // 本文件不再出现裸 delete。
+                    model_template_slot_store.Remove(slot);
                 }
 
                 GetResourceTelemetryLedger().Publish(model_template_slots,

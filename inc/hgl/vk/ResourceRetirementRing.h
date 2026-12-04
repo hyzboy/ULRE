@@ -23,6 +23,7 @@
  */
 
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ManagedResource.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
 
 namespace hgl::graph
@@ -35,6 +36,10 @@ namespace hgl::graph
         using Handle = ResourceHandle<Tag>;
         using Map    = GenerationalSlotMap<Tag, Payload>;
         using PendingRelease = typename Map::PendingRelease;
+
+        /// 唯一销毁授权表（按载荷类型全局唯一，比本环活得久）。
+        using Ledger = PayloadLedger<Payload>;
+        using Ticket = typename Ledger::Ticket;
 
         struct Stats
         {
@@ -50,6 +55,14 @@ namespace hgl::graph
             uint64 retired_deferred = 0;  ///< 因 CPU 借用推迟入队的退役
             uint64 committed_deferred = 0;///< 借用归还后成功补交的载荷
             uint64 orphan_kept = 0;       ///< 找不到预留凭据的载荷（fail-closed 保留）
+
+            // ── rh2-single-owner：所有权与销毁授权可判定 ────────────────
+            uint64 adopted = 0;              ///< 登记进授权表的成功次数
+            uint64 rejected_duplicate_owner = 0; ///< 同一载荷已有所有者 ⇒ 拒绝
+            uint64 rollback_destroyed = 0;   ///< 登记后未能交付 ⇒ 当场恰好销毁一次
+            uint64 owner_adopted_late = 0;   ///< 补交时查无登记 ⇒ 先补登记再交给队列
+            uint64 owner_abandoned = 0;      ///< 本环析构时摘除的登记（未销毁）
+            uint64 discarded = 0;            ///< DiscardAll 销毁的载荷数
         };
 
     private:
@@ -82,9 +95,39 @@ namespace hgl::graph
 
         Stats stats;
 
-        static void DestroyPayload(void * /*owner*/, void *payload)
+        /**
+         * 队列回调：参数是**票据**，不是裸指针（rh2-single-owner）。
+         *
+         * CN: 本环不再自己 `delete`：只有授权表认得这张票据，才允许释放一次。
+         *     票据无效/陌生/已消费 ⇒ 什么都不做，绝不误伤同址的新载荷。
+         * EN: The ring never calls `delete`; only the ledger may, and only for a
+         *     ticket it still recognizes.
+         */
+        static void DestroyPayload(void * /*owner*/, void *ticket)
         {
-            delete static_cast<Payload *>(payload);
+            Ledger::Instance().Destroy(Ledger::DecodeFromPointer(ticket));
+        }
+
+        /// 载荷 → 交给队列的票据；查无登记时补登记（保证「仍能释放」）并计数。
+        void *TicketForQueue(Payload *payload)
+        {
+            if (!payload)
+                return nullptr;
+
+            Ticket ticket = Ledger::Instance().Find(payload);
+
+            if (!ticket.IsValid())
+            {
+                ticket = Ledger::Instance().Adopt(payload, source_identity);
+                ++stats.owner_adopted_late;
+            }
+
+            if (!ticket.IsValid())
+                return nullptr;
+
+            Ledger::Instance().MarkInFlight(ticket);
+
+            return Ledger::EncodeToPointer(ticket);
         }
 
     public:
@@ -95,12 +138,27 @@ namespace hgl::graph
             : slots(&slot_map), retirement(&deferred), cpu_only(cpu_only_ring),
               source_identity(reinterpret_cast<void *>(static_cast<uintptr_t>(NextSourceId()))) {}
 
-        ~ResourceRetirementRing() = default;
+        ~ResourceRetirementRing()
+        {
+            // 环没了，本环名下的登记就再也没人能兑现：摘除登记（不销毁），
+            // 把地址还给分配器，避免同址重建被旧记录永久占用。
+            stats.owner_abandoned +=
+                static_cast<uint64>(Ledger::Instance().AbandonByOwner(source_identity, true));
+        }
 
         ResourceRetirementRing(const ResourceRetirementRing &) = delete;
         ResourceRetirementRing &operator=(const ResourceRetirementRing &) = delete;
 
-        /// 登记一个载荷并取得句柄（载荷所有权自此归本环：退役后由 Pump 销毁）。
+        /**
+         * 登记一个载荷并取得句柄。
+         *
+         * CN: 载荷所有权自此归本环（退役后由 Pump 经授权表销毁）。登记即取用
+         *     唯一销毁授权：同一载荷再次登记会被拒（一个载荷只能有一个所有者）；
+         *     槽表分配失败 ⇒ 当场销毁刚登记的载荷并返回无效句柄，调用方无需
+         *     也无法再自行 `delete`（真实创建失败回滚，恰好一次）。
+         * EN: Acquire takes ownership. Duplicate adoption is rejected; a slot-map
+         *     failure rolls back by destroying the payload exactly once.
+         */
         Handle Acquire(Payload *payload)
         {
             if (!payload)
@@ -109,9 +167,30 @@ namespace hgl::graph
                 return Handle();
             }
 
+            const Ticket ticket = Ledger::Instance().Adopt(payload, source_identity);
+
+            if (!ticket.IsValid())
+            {
+                // 已有所有者：绝不覆盖既有拥有关系。
+                ++stats.retire_rejected;
+                ++stats.rejected_duplicate_owner;
+                return Handle();
+            }
+
             const Handle handle = slots->Acquire(payload);
-            if (handle.IsValid())
-                ++stats.live;
+
+            if (!handle.IsValid())
+            {
+                // 登记已成功但槽表拒收：由授权表当场销毁，恰好一次；槽位随即可复用。
+                Ledger::Instance().Destroy(ticket);
+
+                ++stats.rollback_destroyed;
+
+                return handle;
+            }
+
+            ++stats.live;
+            ++stats.adopted;
 
             return handle;
         }
@@ -193,11 +272,18 @@ namespace hgl::graph
 
             if (result == SlotReleaseResult::Released)
             {
-                // ③ 提交：不分配、不失败（容量已预留）。
-                if (!retirement->CommitReservation(handed, source_identity, DestroyPayload,
+                // ③ 提交：不分配、不失败（容量已预留）。交给队列的是**票据**。
+                void *const ticket = TicketForQueue(handed);
+
+                if (!ticket ||
+                    !retirement->CommitReservation(ticket, source_identity, DestroyPayload,
                                                    token, reason))
                 {
-                    // 预留已消费但提交失败属内部违约：载荷所有权不能丢，按泄漏计数。
+                    // 预留已消费但提交失败属内部违约：载荷所有权不能丢，
+                    // 退回 Owned 状态，让关闭路径（DiscardAll/析构）仍能收回。
+                    if (ticket)
+                        Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
+
                     ++stats.retire_rejected;
                     ++stats.rejected_queue;
                     return RetireResult::RejectedQueue;
@@ -251,8 +337,8 @@ namespace hgl::graph
 
             if (result == SlotReleaseResult::Released)
             {
-                // 没有 GPU 使用 ⇒ 无需等待完成证明，当场销毁且只销毁一次。
-                DestroyPayload(nullptr, handed);
+                // 没有 GPU 使用 ⇒ 无需等待完成证明，由授权表当场销毁且只销毁一次。
+                Ledger::Instance().Destroy(handed);
 
                 ++stats.retired;
                 ++stats.destroyed;
@@ -291,6 +377,30 @@ namespace hgl::graph
 
         /// 仍在等待 CPU 借用归还的退役数。
         uint32 WaitingBorrowCount() const { return static_cast<uint32>(waiting.GetCount()); }
+
+        /**
+         * 关闭路径：销毁本环名下**已登记但尚未交给队列**的载荷，返回销毁个数。
+         *
+         * CN: 测试与容器用它代替裸 `delete` —— 环的登记簿里还留着这个地址，
+         *     调用方自行 `delete` 会让同址重建被旧记录永久占用（地址中毒）。
+         *     已交给队列的载荷不在这里处理（那是队列的责任，别双释放）。
+         * EN: Replaces raw `delete` for payloads the ring still owns.
+         */
+        int DiscardAll()
+        {
+            const int destroyed = Ledger::Instance().DiscardByOwner(source_identity);
+
+            stats.destroyed += static_cast<uint64>(destroyed);
+            stats.discarded += static_cast<uint64>(destroyed);
+
+            return destroyed;
+        }
+
+        /// 授权表统计（诊断：唯一销毁授权的可判定性）。
+        typename Ledger::Stats LedgerStats() const { return Ledger::Instance().GetStats(); }
+
+        /// 仍在授权表里存活的载荷数。
+        int LedgerLiveCount() const { return Ledger::Instance().LiveCount(); }
 
         /// 本环的稳定来源身份（诊断/测试：同址重建必须得到不同值）。
         uint64 SourceIdentityForTesting() const noexcept
@@ -331,18 +441,24 @@ namespace hgl::graph
                 const Waiting entry = waiting[found];
                 waiting.DeleteSwap(found);
 
-                // CPU-only 环没有 GPU 完成证明可等：借用归还即销毁。
+                // CPU-only 环没有 GPU 完成证明可等：借用归还即由授权表销毁。
                 if (cpu_only)
                 {
-                    DestroyPayload(nullptr, release.payload);
+                    Ledger::Instance().Destroy(static_cast<Payload *>(release.payload));
                     ++stats.committed_deferred;
                     ++stats.destroyed;
                     continue;
                 }
 
-                if (!retirement->CommitReservation(release.payload, source_identity, DestroyPayload,
+                void *const ticket = TicketForQueue(static_cast<Payload *>(release.payload));
+
+                if (!ticket ||
+                    !retirement->CommitReservation(ticket, source_identity, DestroyPayload,
                                                    entry.token, entry.reason))
                 {
+                    if (ticket)
+                        Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
+
                     ++stats.rejected_queue;
                     continue;
                 }

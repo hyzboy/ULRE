@@ -123,7 +123,9 @@ namespace
         Check(f.ring.GetStats().rejected_stale == 2, "T1 重复退役仍归因为句柄失效");
         Check(f.ring.PendingRetirementCount() == 0, "T1 重复退役不得入队");
 
-        delete payload;   // 本用例自行收回（ring 未接管）
+        // 载荷所有权归环（rh2-single-owner 起），回收走授权表而不是裸 delete。
+        Check(f.ring.DiscardAll() == 1, "T1 环名下载荷必须由授权表恰好销毁一次");
+        Check(Payload::destroyed == 1, "T1 析构必须发生且仅一次");
     }
 
     // ── T2/T7：token 无效 —— 句柄必须保持有效 ────────────────────────────
@@ -174,7 +176,10 @@ namespace
               "T3 拒收必须有明确归因");
 
         f.slots.Release(handle);
-        delete payload;
+
+        // 载荷仍归环所有（槽位释放不等于销毁授权）：由授权表收回。
+        Check(f.ring.DiscardAll() == 1, "T3 载荷必须由授权表恰好销毁一次");
+        Check(!f.slots.IsAlive(handle), "T3 槽位在 DiscardAll 后仍是失效的");
     }
 
     // ── T4：成功退役 ─────────────────────────────────────────────────────
@@ -246,7 +251,7 @@ namespace
         Check(s.retire_rejected == 2, "T5 总拒绝数必须为 2");
 
         f.slots.Release(live);
-        delete payload;
+        Check(f.ring.DiscardAll() == 1, "T5 载荷必须由授权表恰好销毁一次");
     }
 
     // ── T8：借用 + 退役组合：两种完成顺序都不得提前销毁 ────────────────
