@@ -57,7 +57,7 @@ struct SemaphoreSubmit
  * 「预留 → vkQueueSubmit → 绑定（或中止）」三段式，预留失败绝不触碰驱动。
  * 生命周期约束：**wrapper 必须先于 `VulkanDevAttr`（含 tracker）销毁**。
  */
-class DeviceQueue
+class DeviceQueue : public ISubmissionQuerySource
 {
     OBJECT_LOGGER
 
@@ -97,10 +97,10 @@ public:
     bool IsDeviceLost() const { return device_lost; }
 
     /// 提交追踪器（本 wrapper 的环所在）。未注册成功时可能为 nullptr。
-    SubmissionTracker * GetSubmissionTracker() const { return tracker; }
+    SubmissionTracker * GetSubmissionTracker() const override { return tracker; }
 
     /// 本 wrapper 的提交环是否已注册进 tracker（false ⇒ Submit 一律 fail closed）。
-    bool IsRingRegistered() const { return ring_registered; }
+    bool IsRingRegistered() const override { return ring_registered; }
 
     /**
     * 等待Submit的队列完成操作。这个操作会阻塞当前线程，所以在Submit后请不要立即使用它。而是在下一次队列提交前再做这个操作。
@@ -132,10 +132,10 @@ public:
     uint64_t GetProvenCompletedSerial() const;
 
     /// Process-unique wrapper identity; valid completion evidence must also match this queue.
-    uint64_t GetInstanceId() const { return instance_id; }
+    uint64_t GetInstanceId() const override { return instance_id; }
 
     /// 设备实例代际；与 queue instance 一起构成 token 的身份部分。
-    uint64_t GetDeviceGeneration() const { return device_generation; }
+    uint64_t GetDeviceGeneration() const override { return device_generation; }
 
     /// fence 环槽位数。
     uint32_t GetFenceCount() const;

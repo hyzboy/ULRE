@@ -116,6 +116,34 @@ public:
 };
 
 /**
+ * 完成判定所需的**队列身份来源**（R3 `rh3-completion-query`）。
+ *
+ * 把「我是谁 / 我的环还在不在 / 我的记录权威在哪」从 `DeviceQueue` 抽出来，
+ * 使生产判定器 `DeviceQueueCompletionOracle` 只依赖结构化查询，
+ * 且能在无 `VkDevice` 的纯 CPU 台架上被逐条驱动（伪造 token / 注销 / 回收 / 设备丢失）。
+ *
+ * 实现约束：四个方法都必须返回**实时**状态，不得快照——
+ * wrapper 注销、tracker 关闭都可能在两次查询之间发生。
+ */
+class ISubmissionQuerySource
+{
+public:
+    virtual ~ISubmissionQuerySource()=default;
+
+    /// 本 wrapper 的进程内唯一身份（token.queue_instance 必须与之相等）。
+    virtual uint64_t GetInstanceId() const=0;
+
+    /// 设备实例代际（token.device_generation 必须与之相等）。
+    virtual uint64_t GetDeviceGeneration() const=0;
+
+    /// 本 wrapper 的提交环是否仍注册在 tracker 中。
+    virtual bool IsRingRegistered() const=0;
+
+    /// 提交记录权威；未注册成功时可能为 nullptr。
+    virtual SubmissionTracker * GetSubmissionTracker() const=0;
+};
+
+/**
  * 证据租约（RAII，可复制）。
  *
  * 复制 = 追加一次租约；析构或 `Release()` = 释放一次租约。
@@ -365,6 +393,20 @@ public:
 
     /// 无租约的一次性查询：不产生记录引用，供既有 `bool` 适配层使用。
     SubmissionQueryResult QueryToken(const GpuSubmissionToken &token) const;
+
+    /**
+     * 纯结构校验（R3 `rh3-completion-query`）：**不声称任何完成事实**。
+     *
+     * 校验项与 `QueryToken` 的前缀逐字一致：tracker 未关闭、token 有效、
+     * 设备代际相符、环存在、槽位在范围内、序号不超过成功提交总数、
+     * 且 `(serial-1) % fence_count == fence_index`。
+     *
+     * 用途：`QueryToken` 返回 `Invalid` 时区分「伪造 token」与
+     * 「真实 token 但记录已被证明后回收」——前者结构必然不成立，
+     * 后者结构仍然成立。调用方据此决定能否采信已证明水位，
+     * 从而杜绝「裸水位绕过校验」。
+     */
+    bool ValidateTokenStructure(const GpuSubmissionToken &token) const;
 
     /// 无租约的有限等待：先查，未完成再走探针。`timeout_ns==0` 即非阻塞。
     SubmissionQueryResult WaitToken(const GpuSubmissionToken &token,const uint64_t timeout_ns) const;

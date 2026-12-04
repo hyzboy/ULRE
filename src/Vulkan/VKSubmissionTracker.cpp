@@ -737,6 +737,32 @@ void SubmissionTracker::ReleaseEvidence(const uint64_t ring_id,const uint64_t se
     }
 }
 
+bool SubmissionTracker::ValidateTokenStructure(const GpuSubmissionToken &token) const
+{
+    MutexLock lock(&state_lock);
+
+    // 与 QueryToken 的前缀逐字一致：任何一项不成立都意味着这个 token
+    // 不可能是本设备本环真实发出过的凭据（伪造/跨代/跨环/槽位错配）。
+    if(closed)
+        return false;
+
+    if(not token.IsValid() || token.device_generation!=device_generation)
+        return false;
+
+    const SubmissionRing *ring=FindRing(token.queue_instance);
+
+    if(ring==nullptr)
+        return false;
+
+    if(ring->fence_count==0u)
+        return false;
+
+    if(token.fence_index>=ring->fence_count || token.submit_serial>ring->submit_count)
+        return false;
+
+    return ((token.submit_serial-1u)%ring->fence_count)==token.fence_index;
+}
+
 SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &token) const
 {
     SubmissionRecord snapshot;

@@ -3,7 +3,8 @@
 // 与 `TestDeferredRetirementQueue`（纯 CPU 三态纪律）互补：
 //   - 纯 CPU 用例证明「实现里写的是这套语义」；
 //   - 本用例证明「运行时真的是这套语义」—— token 由真实 vkQueueSubmit2 产生，
-//     `DeviceQueueCompletionOracle` 用真实 `GetProvenCompletedSerial()` 判定，
+//     `DeviceQueueCompletionOracle` 走真实结构化 `QueryToken()` 判定，
+//     记录被回收后再由结构校验 + 已证明水位兜底，
 //     fence 环复用后早先的退役记录仍能被正确释放。
 //
 // 判据：
