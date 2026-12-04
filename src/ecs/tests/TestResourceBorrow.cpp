@@ -400,6 +400,33 @@ namespace
         Check(!GetResourceAuthorityDirectory().Find(domain).valid(),
               "B11 owner 析构后目录条目必须注销");
     }
+
+    // ── B12：借用未归还时关闭必须阻塞，归还后可重试（rh2-domain-close-leases）──
+    void TestTryCloseBlockedByBorrow()
+    {
+        GeoMap map; InitMap(map);
+        Payload payload;
+        Payload other;
+
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "B12 前置：登记必须成功");
+
+        GeoBorrow borrow(map, handle);
+        Check(borrow.IsValid(), "B12 前置：借用必须成功");
+
+        Check(map.TryClose() == GeoMap::CloseResult::BlockedByUses,
+              "B12 有借用时关闭必须返回 BlockedByUses");
+        Check(!map.IsAlive(handle), "B12 关闭尝试必须立即禁止新解析");
+        Check(!map.Acquire(&other).IsValid(), "B12 Closing 域禁止新登记");
+        Check(borrow.Get() == &payload, "B12 被阻塞时借用载荷必须仍然有效");
+
+        // 阻塞状态下必须仍可归还，归还后重试成功。
+        borrow.Reset();
+        Check(map.TryClose() == GeoMap::CloseResult::Closed,
+              "B12 归还后重试关闭必须成功");
+        Check(map.TryClose() == GeoMap::CloseResult::AlreadyClosed,
+              "B12 重复关闭必须可判定为 AlreadyClosed");
+    }
 }//namespace
 
 int main()
@@ -417,6 +444,7 @@ int main()
     TestBorrowDoesNotRevive();
     TestOwnerDestructionKeepsBorrowSafe();
     TestAuthorityDirectoryResolution();
+    TestTryCloseBlockedByBorrow();
 
     if (g_failed != 0)
     {

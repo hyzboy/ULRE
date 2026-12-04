@@ -47,6 +47,15 @@ namespace hgl
         using Store  = ResourceControlStore<Tag, Payload>;
         using Stats  = typename Store::Stats;
         using ReleaseResult = SlotReleaseResult;
+
+        /// 显式关闭的结论：借用未归还时必须可判定地阻塞，而不是强行销毁。
+        enum class CloseResult : uint8
+        {
+            Closed = 0,
+            BlockedByUses,   ///< 仍有借用：域已进入 Closing（禁止新生产），可归还后重试
+            AlreadyClosed,
+            Failed,
+        };
         using Authority = SlotMapAuthority<Tag, Payload>;
 
     private:
@@ -179,6 +188,41 @@ namespace hgl
 
         /// 是否仍有借用未归还（上层关闭协议据此返回 Blocked）。
         bool HasOutstandingBorrows() const noexcept { return store->HasOutstandingBorrows(); }
+
+        /**
+         * 显式关闭（rh2-domain-close-leases）。
+         *
+         * 顺序：先 `BeginClose`（禁止新登记/新解析）→ 逻辑失效全部槽位 →
+         * 若仍有借用则返回 `BlockedByUses` 并保留控制状态，等待租约归还后重试；
+         * 无借用才 `MarkClosed`。
+         *
+         * 与 `CloseDomain()` 的区别：后者不做借用准入，仅作为违约析构兜底。
+         */
+        CloseResult TryClose() noexcept
+        {
+            const uint64 domain = store->GetDomain();
+            ResourceDomainRegistry *domain_registry =
+                const_cast<ResourceDomainRegistry *>(store->GetDomainAuthority());
+
+            if (domain == 0 || !domain_registry)
+                return CloseResult::Failed;
+
+            // 已在 Closed：重复关闭可判定。
+            if (!domain_registry->BeginClose(domain))
+                return CloseResult::AlreadyClosed;
+
+            // 关闭尝试立即禁止新生产；已有句柄同时失效。
+            store->InvalidateAll();
+
+            if (store->HasOutstandingBorrows())
+                return CloseResult::BlockedByUses;
+
+            if (!domain_registry->MarkClosed(domain))
+                return CloseResult::AlreadyClosed;
+
+            UnregisterAuthority();
+            return CloseResult::Closed;
+        }
 
         /// 把设备代际同时写入本表与域记录（完整 64 位，不截断）。
         ///
