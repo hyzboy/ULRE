@@ -190,6 +190,12 @@ Registry 内部:  GenerationalSlotMap<Payload>  ← 句柄真源
 | `TestMaterialRuntimeTable` | PASS |
 | `TestPrimitiveAssetFile` | PASS |
 | `TestGeometryRetirement` | **FAIL（既有）** |
+| `TestTextureArraySpec` | **FAIL（既有）** |
+
+`TestTextureArraySpec` 的失败原因是它引用的示例源码 `example/Material/PBRSpheres.cpp`
+**早已被删除**（删除提交 `27daf948d`，是本分支基线的祖先），测试未同步更新，属于
+先于本计划存在的失败；与本轮句柄化无关，本轮不修改（同样的理由：不把无关修复混进
+句柄化提交）。
 
 `TestGeometryRetirement` 的 3 项失败全部是**源码文本契约**断言（`SegmentContains`
 对 `GeometryAssetRegistry.cpp` 的既有段落做字面匹配），生产源码在本轮之前已经
