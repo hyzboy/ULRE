@@ -20,6 +20,7 @@
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
 #include <hgl/graph/asset/AssetSourceMount.h>
+#include <hgl/asset/AssetSourceAndroid.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugBridgeServer.h>
 #include <hgl/vk/DebugCaptureQueue.h>
@@ -356,6 +357,22 @@ namespace hgl
                         GLogWarning("默认资产包裹挂载失败：%s", mount_error.c_str());
                 }
             }
+
+#if defined(__ANDROID__)
+            // Android 的三个平台保留段（apk / ext / data）在这里挂上：它们不需要
+            // asset_mount.toml，根路径由平台决定，URI 拼写与桌面 pack 完全同构，
+            // 因此上层读资源的代码不必分平台。已在位的同名挂载不会被覆盖。
+            // 失败不阻断启动（缺哪个段就只有哪个段寻址不到），但要留下完整原因。
+            {
+                AnsiString android_error;
+
+                if (!hgl::asset::AutoMountAndroidSources(&android_error))
+                {
+                    GLogWarning("Android 资源段挂载不完整：%s",
+                                android_error.IsEmpty() ? "unknown" : android_error.c_str());
+                }
+            }
+#endif
 
             InitNativeWindowSystem();
         }
