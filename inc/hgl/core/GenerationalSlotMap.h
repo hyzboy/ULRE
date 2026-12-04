@@ -34,6 +34,7 @@
 
 #include <hgl/core/ResourceControlStore.h>
 #include <hgl/core/ResourceAuthority.h>
+#include <hgl/core/ResourceReleaseContext.h>
 #include <hgl/type/Smart.h>
 
 namespace hgl
@@ -66,6 +67,27 @@ namespace hgl
         /// 独立活目录中的解析后端（owner 析构即注销）。
         SharedPtr<ResourceAuthority> authority;
         bool authority_registered = false;
+
+        /// 可选的释放上下文：关闭时必须把「仍在途的回收任务」也算作占用。
+        ResourceReleaseContext *release_context = nullptr;
+
+    public:
+
+        /**
+         * 绑定释放上下文（rh2-domain-close-leases）。
+         *
+         * 绑定后 `TryClose` 会同时检查借用与在途释放任务：只要还有任何一种占用，
+         * 关闭返回 `BlockedByUses`，不会强行销毁。
+         */
+        void BindReleaseContext(ResourceReleaseContext *context) noexcept
+        {
+            release_context = context;
+        }
+
+        uint32 PendingReleaseTaskCount() const noexcept
+        {
+            return release_context ? release_context->GetStats().pending : 0;
+        }
 
     public:
 
@@ -214,7 +236,7 @@ namespace hgl
             // 关闭尝试立即禁止新生产；已有句柄同时失效。
             store->InvalidateAll();
 
-            if (store->HasOutstandingBorrows())
+            if (store->HasOutstandingBorrows() || PendingReleaseTaskCount() != 0)
                 return CloseResult::BlockedByUses;
 
             if (!domain_registry->MarkClosed(domain))

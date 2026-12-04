@@ -484,6 +484,36 @@ namespace
         Check(map.TryClose() == GeoMap::CloseResult::Closed,
               "B13 归还后重试关闭必须成功");
     }
+    // ── B14：在途释放任务同样阻塞关闭（rh2-domain-close-leases）────────────
+    void TestTryCloseBlockedByReleaseTask()
+    {
+        GeoMap map; InitMap(map);
+        Payload payload;
+
+        ResourceReleaseContext release_context(4);
+        map.BindReleaseContext(&release_context);
+
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "B14 前置：登记必须成功");
+
+        ReleaseTicket ticket;
+        Check(release_context.Reserve(1, ticket), "B14 前置：释放任务必须预留成功");
+        Check(release_context.Submit(ticket), "B14 前置：释放任务必须提交成功");
+
+        Check(map.TryClose() == GeoMap::CloseResult::BlockedByUses,
+              "B14 有在途释放任务时必须返回 BlockedByUses");
+        Check(!map.IsAlive(handle), "B14 关闭尝试必须立即禁止新解析");
+        Check(map.PendingReleaseTaskCount() == 1, "B14 任务不得被关闭吞掉");
+
+        // 任务完成后重试关闭必须成功。
+        Check(release_context.AcceptResult(ticket, 1) == ReleaseResultCode::Accepted,
+              "B14 任务必须可正常完成");
+        Check(map.PendingReleaseTaskCount() == 0, "B14 完成后不得再有在途任务");
+        Check(map.TryClose() == GeoMap::CloseResult::Closed,
+              "B14 任务完成后重试关闭必须成功");
+
+        map.BindReleaseContext(nullptr);
+    }
 }//namespace
 
 int main()
@@ -503,6 +533,7 @@ int main()
     TestAuthorityDirectoryResolution();
     TestTryCloseBlockedByBorrow();
     TestClosingRejectsNewBorrow();
+    TestTryCloseBlockedByReleaseTask();
 
     if (g_failed != 0)
     {
