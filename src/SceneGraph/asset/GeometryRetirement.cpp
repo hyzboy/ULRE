@@ -99,7 +99,9 @@ static bool ReleaseOneRange(GeometryRetireRecord &record,
         return false;
     }
 
-    if (!record.pool->ReleaseRowRange(type, first, count))
+    // 阈值随记录一起下传（R5-c）：泵放行 ⓪ 的判据与池回收这一段的判据必须是同一个数，
+    // 否则「泵以为还完了、池却按另一套标准又挂一轮」会出现无法解释的行滞留。
+    if (!record.pool->ReleaseRowRange(type, first, count, record.ready_epoch))
     {
         GLogError(u8"[GeometryRetire] %s 归还失败：first=%u count=%u（保持 pin 等待重试）",
                   tag, first, count);
@@ -209,7 +211,8 @@ bool GeometryRetireReleaseID(GeometryRetireRecord &record)
     }
 
     if (record.pool->IsActive(GlobalSSBOType::MeshDrawParams, record.payload.geometry_id)
-     && !record.pool->ReleaseID(record.payload.geometry_id))
+     && !record.pool->ReleaseID(GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,
+                                record.ready_epoch))
     {
         GLogError(u8"[GeometryRetire] MeshDrawParams 行号归还失败：geometry_id=%u",
                   record.payload.geometry_id);

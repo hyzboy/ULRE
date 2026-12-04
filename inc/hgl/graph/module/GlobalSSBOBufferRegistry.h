@@ -201,8 +201,10 @@ public:
      *
      * @param completed_epoch 主图形队列「已成功提交」计数，或在已证明设备静默的
      *        调用点传 UINT64_MAX（口径见 ActiveRowPool::ReleaseDeferred 的 R3-G 契约）。
-     *        pin 用的 ready_epoch 恒为 UINT64_MAX，故只有 UINT64_MAX 能回收它们 ——
-     *        这正是「没证明静默就绝不回收」的实现方式。
+     *        pin（闸门关闭时的拒绝路径）用的 ready_epoch 恒为 UINT64_MAX，故只有
+     *        UINT64_MAX 能回收它们 —— 这正是「没证明静默就绝不回收」的实现方式；
+     *        有界退休（R5-c）登记的是有限阈值，与它们同一个队列、同一次比较，
+     *        但语义独立（有限阈值 ≤ 任何有限 completed_epoch 时有资格被回收）。
      *
      * owner 域 = 本闸门的 pin 域；其它 owner（如世界级的 ModelTemplate 回收）不受影响。
      */
@@ -251,10 +253,11 @@ public:
 
     /// 归还单行。退休未开闸时由池转为 pin（行保持占用、计入退休拒绝），
     /// 返回 true 只表示「归还已受理」。
-    bool ReleaseID(GlobalSSBOType type, uint32_t id)
+    /// `ready_epoch` 有限 ⇒ 有界退休（见 `ActiveRowPool::Release`），与闸门开启状态无关。
+    bool ReleaseID(GlobalSSBOType type, uint32_t id, uint64_t ready_epoch = UINT64_MAX)
     {
         auto *pool = GetPool(type);
-        return pool ? pool->Release(id) : false;
+        return pool ? pool->Release(id, ready_epoch) : false;
     }
 
     bool Write(GlobalSSBOType type, uint32_t id, const void *data, uint32_t bytes)
@@ -294,10 +297,12 @@ public:
     }
 
     /// 归还连续区间。退休未开闸时逐行转为 pin（见 ActiveRowPool::ReleaseRun）。
-    bool ReleaseRowRange(GlobalSSBOType type, uint32_t first, uint32_t count)
+    /// `ready_epoch` 有限 ⇒ 有界退休（同上），与闸门开启状态无关。
+    bool ReleaseRowRange(GlobalSSBOType type, uint32_t first, uint32_t count,
+                         uint64_t ready_epoch = UINT64_MAX)
     {
         auto *pool = GetPool(type);
-        return pool ? pool->ReleaseRun(first, count) : false;
+        return pool ? pool->ReleaseRun(first, count, ready_epoch) : false;
     }
 
     /// 把 count 行原始字节写入区间起点，并整段标脏（一次 MarkDirty，不是 count 次）。
@@ -458,9 +463,9 @@ public:
         return Write(GlobalSSBOType::MeshDrawParams, id, params);
     }
 
-    bool ReleaseID(uint32_t id)
+    bool ReleaseID(uint32_t id, uint64_t ready_epoch = UINT64_MAX)
     {
-        return ReleaseID(GlobalSSBOType::MeshDrawParams, id);
+        return ReleaseID(GlobalSSBOType::MeshDrawParams, id, ready_epoch);
     }
 
     uint64_t GetMeshDrawParamsGPUBase() const

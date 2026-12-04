@@ -215,7 +215,7 @@ ActiveRowPool::RowID ActiveRowPool::Acquire()
     return static_cast<RowID>(id);
 }
 
-bool ActiveRowPool::Release(const RowID id)
+bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)
 {
     if (id == InvalidRowID
      || id > static_cast<RowID>(INT_MAX)
@@ -224,6 +224,26 @@ bool ActiveRowPool::Release(const RowID id)
         GLogError("[ActiveRowPool] Release rejected inactive ID: ssbo_id=%u id=%u",
                   ssbo_id, id);
         return false;
+    }
+
+    // 有界退休（R5-c）：调用方按提交时钟算出了「最早可回收」的阈值 ⇒ 直接进延迟队列，
+    // 与闸门是否已开无关。回收仍只发生在 CollectRecyclable，由 completed_epoch 与
+    // ready_epoch 的比较决定 —— 阈值不可信时行照样留在池里（安全侧不变）。
+    if (UINT64_MAX != ready_epoch)
+    {
+        if (nullptr == retire_gate)
+        {
+            // 没有闸门就没有认领这批 pin 的回收域，登记进去等于永久泄漏：
+            // 明确报错而不是假装受理。
+            GLogError("[ActiveRowPool] Release rejected bounded epoch without retire gate: ssbo_id=%u id=%u",
+                      ssbo_id, id);
+            return false;
+        }
+
+        if (IsPendingRelease(id))
+            return true;                       // 已挂起，幂等（保留首次登记的阈值）
+
+        return ReleaseDeferred(id, ready_epoch, retire_gate);
     }
 
     // 退休 pin：闸门关闭 ⇒ 无法证明 GPU 不再引用该行，行号保持占用并转入延迟回收队列，
@@ -337,7 +357,7 @@ ActiveRowPool::RowID ActiveRowPool::AcquireRun(const uint32_t count)
     return first;
 }
 
-bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count)
+bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const uint64_t ready_epoch)
 {
     if (count == 0
      || first == InvalidRowID
@@ -346,6 +366,37 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count)
         GLogError("[ActiveRowPool] ReleaseRun rejected: ssbo_id=%u first=%u count=%u capacity=%u",
                   ssbo_id, static_cast<uint32_t>(first), count, row_capacity);
         return false;
+    }
+
+    // 有界退休（R5-c）：逐行进延迟队列，阈值由调用方给出（口径见单行 Release）。
+    if (UINT64_MAX != ready_epoch)
+    {
+        if (nullptr == retire_gate)
+        {
+            GLogError("[ActiveRowPool] ReleaseRun rejected bounded epoch without retire gate: ssbo_id=%u first=%u count=%u",
+                      ssbo_id, static_cast<uint32_t>(first), count);
+            return false;
+        }
+
+        uint32_t deferred = 0;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const RowID id = first + i;
+            if (id > static_cast<RowID>(INT_MAX))
+                break;
+
+            if (IsPendingRelease(id))
+            {
+                ++deferred;
+                continue;
+            }
+
+            if (ReleaseDeferred(id, ready_epoch, retire_gate))
+                ++deferred;
+        }
+
+        // 有界回收是**合法排期**，不是退休拒绝 ⇒ 不计 NoteRetireRefusal。
+        return deferred == count;
     }
 
     // 退休 pin：逐行转入延迟回收（已 pin 的行按受理计），语义与 Release 一致。

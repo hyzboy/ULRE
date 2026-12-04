@@ -165,9 +165,18 @@ public:
 
     RowID Acquire();
 
-    /** 归还单行。挂了退休闸门且退休未开闸时转为 pin（见 SetRetireGate），
-     *  返回 true 表示「归还已受理」，不代表行号已可复用。 */
-    bool  Release(RowID id);
+    /**
+     * 归还单行。挂了退休闸门且退休未开闸时转为 pin（见 SetRetireGate），
+     * 返回 true 表示「归还已受理」，不代表行号已可复用。
+     *
+     * @param ready_epoch 最早可回收的主图形队列**已成功提交**计数（R3-G 时钟口径）。
+     *        默认 `UINT64_MAX` = 旧语义（pin 模式转 pin / 否则立即归还）。
+     *        传有限值 ⇒ **无论闸门是否已开**都转入延迟回收队列（owner = 本池的退休闸门），
+     *        由 `CollectRecyclable(completed_epoch)` 在水印追平后统一回收 —— 这就是 R5-c
+     *        的「有界退休」：不需要打开全局退休闸，只要调用方能给出可信的完成阈值。
+     *        有限阈值**必须**有退休闸门（否则无人认领该 pin），缺失按失败处理。
+     */
+    bool  Release(RowID id, uint64_t ready_epoch = UINT64_MAX);
     bool  IsActive(RowID id) const;
 
     /**
@@ -182,7 +191,8 @@ public:
 
     /// 批量归还一个连续区间（非活跃行静默跳过；返回是否**全部**归还成功）。
     /// 退休 pin 模式下逐行转为 pin（已是 pin 状态的行不重复记账）。
-    bool  ReleaseRun(RowID first, uint32_t count);
+    /// `ready_epoch` 语义与单行 `Release` 完全一致：有限值 ⇒ 走有界延迟回收。
+    bool  ReleaseRun(RowID first, uint32_t count, uint64_t ready_epoch = UINT64_MAX);
 
     // ---- 退休 pin（R4-pre-b）----
 
@@ -283,7 +293,7 @@ public:
     /**
      * @brief 区间版（候选集一次下发多行，避免逐行调用）。返回**实际记账行数**。
      *
-     * 越界部分按行计入拒绝数；`serial` 未知（0）时整段一次性拒绝，不逐行计数。
+     * 范围校验失败时整段拒绝，拒绝计数按调用计一次；`serial` 未知（0）时同样整段拒绝。
      */
     uint32_t StampRangeTouch(RowID first, uint32_t count, uint64_t serial);
 

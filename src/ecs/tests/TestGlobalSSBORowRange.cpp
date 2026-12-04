@@ -471,11 +471,11 @@ namespace
 
         // ── 退休 pin（R4-pre-b）：闸门关闭期间，归还点一律不得把行号还给可分配空间 ──
         const bool pool_pins_single = SegmentContains(pool_src,
-            "bool ActiveRowPool::Release(const RowID id)",
+            "bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)",
             "ActiveRowPool::AcquireRun",
             "ReleaseDeferred(id, UINT64_MAX, retire_gate)");
         const bool pool_pins_run = SegmentContains(pool_src,
-            "bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count)",
+            "bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const uint64_t ready_epoch)",
             "ActiveRowPool::CommitRun",
             "ReleaseDeferred(id, UINT64_MAX, retire_gate)");
         const bool pool_counts_refusal = ContainsToken(pool_src, "retire_gate->NoteRetireRefusal(");
@@ -505,7 +505,7 @@ namespace
             "void ActiveRowPool::Reset()", "ActiveRowPool::ActivateAllRows",
             "last_touch_serials.Clear()");
         const bool touch_cleared_on_acquire = SegmentContains(pool_src,
-            "ActiveRowPool::Acquire()", "bool ActiveRowPool::Release(const RowID id)",
+            "ActiveRowPool::Acquire()", "bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)",
             "ClearRowTouch(static_cast<RowID>(id))");
         const bool touch_cleared_on_idle_run = SegmentContains(pool_src,
             "ActiveRowPool::AcquireRun", "bool ActiveRowPool::ReleaseRun",
@@ -514,10 +514,10 @@ namespace
             "ActiveRowPool::AcquireRun", "bool ActiveRowPool::ReleaseRun",
             "ClearRowTouch(first + i)");
         const bool touch_cleared_on_release = SegmentContains(pool_src,
-            "bool ActiveRowPool::Release(const RowID id)", "ActiveRowPool::AcquireRun",
+            "bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)", "ActiveRowPool::AcquireRun",
             "ClearRowTouch(id)");
         const bool touch_cleared_on_release_run = SegmentContains(pool_src,
-            "bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count)",
+            "bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const uint64_t ready_epoch)",
             "ActiveRowPool::CommitRun", "ClearRowTouch(id)");
         const bool touch_cleared_on_collect = SegmentContains(pool_src,
             "uint32_t ActiveRowPool::CollectRecyclable", "ActiveRowPool::GetGPUBuffer",
@@ -541,6 +541,51 @@ namespace
         const bool hdr_declares_unknown = ContainsToken(pool_hdr,
             "static constexpr uint64_t UnknownTouchSerial = 0ull");
         const bool hdr_pins_clock = ContainsToken(pool_hdr, "GetGraphicsSubmitSerial");
+
+        // ── 有界退休（R5-c）：有限 ready_epoch 走延迟队列，且必须早于 pin 分支 ──
+        AnsiString registry_hdr;
+        AnsiString retirement_src;
+        AnsiString retirement_hdr;
+
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), registry_hdr)
+            || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryRetirement.cpp"), retirement_src)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryRetirement.h"), retirement_hdr))
+        {
+            GLogError(u8"TestGlobalSSBORowRange: 无法读取 R5-c 相关源文件（需在仓库根目录运行）");
+            return false;
+        }
+
+        // 顺序即语义：先判有限阈值，再判 pin —— 反过来则有界退休永远被 pin 吞掉，
+        // 运行期一行都收不回来（R5-c 失效但不报错的典型静默形态）。
+        const bool bounded_precedes_pin = OrderedBefore(pool_src,
+            "if (UINT64_MAX != ready_epoch)",
+            "if (IsRetirePinning())");
+        const bool bounded_rejects_no_gate = SegmentContains(pool_src,
+            "bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)",
+            "if (IsRetirePinning())",
+            "Release rejected bounded epoch without retire gate");
+        const bool bounded_lease_owner = SegmentContains(pool_src,
+            "bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)",
+            "if (IsRetirePinning())",
+            "ReleaseDeferred(id, ready_epoch, retire_gate)");
+        const bool bounded_run_owner = SegmentContains(pool_src,
+            "bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const uint64_t ready_epoch)",
+            "if (IsRetirePinning())",
+            "ReleaseDeferred(id, ready_epoch, retire_gate)");
+        // 有界排期是**合法排期**，不是退休拒绝 —— 污染拒绝账会让关闭报告失去含义。
+        const bool bounded_not_refusal = SegmentExcludes(pool_src,
+            "if (UINT64_MAX != ready_epoch)",
+            "if (IsRetirePinning())",
+            "NoteRetireRefusal");
+        // 注册表与退休记录都必须把同一个阈值原样下传，否则泵放行与池回收各走一套标准。
+        const bool registry_forwards_id_epoch = ContainsToken(registry_hdr,
+            "pool->Release(id, ready_epoch)");
+        const bool registry_forwards_run_epoch = ContainsToken(registry_hdr,
+            "pool->ReleaseRun(first, count, ready_epoch)");
+        const bool record_carries_epoch = ContainsToken(retirement_hdr,
+            "uint64_t                   ready_epoch     = UINT64_MAX")
+            && ContainsToken(retirement_src, "count, record.ready_epoch")
+            && ContainsToken(retirement_src, "ReleaseID(GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,");
 
         const struct
         {
@@ -580,6 +625,14 @@ namespace
             { stamping_keeps_versions, "记账不得改动 layout/content 代数" },
             { hdr_declares_unknown, "头文件必须把「无记账」钉成 0，消费端据此退回 pin" },
             { hdr_pins_clock, "头文件必须钉住记账口径 = 图形提交序号（禁止帧计数）" },
+            { bounded_precedes_pin, "有限 ready_epoch 分支必须早于 pin 分支，否则有界退休被 pin 静默吞掉" },
+            { bounded_rejects_no_gate, "有限阈值没有退休闸门时必须明确拒绝，不能登记成无人认领的 pin" },
+            { bounded_lease_owner, "有界单行归还必须进同一闸门 owner 域，否则回收泵永远收不到" },
+            { bounded_run_owner, "有界区间归还必须逐行进同一闸门 owner 域" },
+            { bounded_not_refusal, "有界排期不得计入退休拒绝（拒绝账只统计真正的阻断）" },
+            { registry_forwards_id_epoch, "注册表单行归还必须原样下传 ready_epoch" },
+            { registry_forwards_run_epoch, "注册表区间归还必须原样下传 ready_epoch" },
+            { record_carries_epoch, "退休记录必须持有 ready_epoch 并把同一阈值交给池" },
         };
 
         constexpr uint32 kCount = sizeof(kChecks) / sizeof(kChecks[0]);

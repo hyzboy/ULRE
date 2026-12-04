@@ -125,6 +125,17 @@ struct GeometryRetireRecord
     /// 被泵检查的次数（含证据不足的空转）。用于证明「泵在跑但确实没归还任何东西」。
     uint32_t                   pump_attempts   = 0;
 
+    /**
+     * @brief 有界退休阈值（R5-c）：本记录归还的池行最早可回收的「已成功提交」计数。
+     *
+     * - `UINT64_MAX`（默认）= 无界：只有关闭期成对静默点才能回收（旧行为，pin 模式）。
+     * - 有限值 = 由资产引用归零点绑定的提交时钟给出（`submit_serial + delay`）。
+     *   泵在 `proven_completed >= ready_epoch` 时即可放行 ⓪，且归还池时把该阈值一并
+     *   交给池（`ReleaseRowRange/ReleaseID` 的 `ready_epoch`），使「泵放行」与
+     *   「池回收」用同一个阈值，不会出现泵说完成了、池却按另一套标准再挂一轮。
+     */
+    uint64_t                   ready_epoch     = UINT64_MAX;
+
     /// 默认构造 = 一条空记录（`ValueArray::Resize` 等按值填充路径需要）。
     GeometryRetireRecord() = default;
 
