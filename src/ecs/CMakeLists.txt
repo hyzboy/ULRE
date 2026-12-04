@@ -605,6 +605,9 @@ add_ulre_unit_test(TestResourceReleaseContext tests/TestResourceReleaseContext.c
 # 登记事务（R2-4）：准备失败不留名字/槽/边，提交不分配、不失败。
 add_ulre_unit_test(TestRegistryCommit tests/TestRegistryCommit.cpp)
 
+# 卸载准入（R2-5）：依赖阻塞、解除重试、准备/提交间重验、关闭顺序。
+add_ulre_unit_test(TestUnloadAdmission tests/TestUnloadAdmission.cpp)
+
 # 持久依赖图（R2-2）：反向索引、成环拒绝、已消亡 owner 拒绝。
 add_ulre_unit_test(TestResourceDependencyGraph tests/TestResourceDependencyGraph.cpp)
 
@@ -1627,6 +1630,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestRegistryCommit
         PROPERTIES LABELS "ecs;resource_handle;lifecycle" TIMEOUT 120)
+
+    # 卸载准入（rh2-dependency-admission）
+    add_test(
+        NAME TestUnloadAdmission
+        COMMAND TestUnloadAdmission)
+    set_tests_properties(
+        TestUnloadAdmission
+        PROPERTIES LABELS "ecs;resource_handle;dependency" TIMEOUT 120)
 
     # CPU 短借用（R2-1）
     add_test(
