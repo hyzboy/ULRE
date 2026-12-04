@@ -595,6 +595,9 @@ add_ecs_test(TestMaterialRecipeHandleLifecycle tests/TestMaterialRecipeHandleLif
 # 管线缓存值代际校验（P2-5）：缓存带句柄，无通道登记时语义不变。
 add_ecs_test(TestPipelineHandleLifecycle tests/TestPipelineHandleLifecycle.cpp)
 
+# 延迟退役队列（P3-1）：三态纪律（只有 Complete 允许释放）。纯 CPU，判据可判定。
+add_ecs_test(TestDeferredRetirementQueue tests/TestDeferredRetirementQueue.cpp)
+
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
@@ -1516,6 +1519,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestPipelineHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;pipeline" TIMEOUT 60)
+
+    # 延迟退役队列（P3-1）
+    add_test(
+        NAME TestDeferredRetirementQueue
+        COMMAND TestDeferredRetirementQueue)
+    set_tests_properties(
+        TestDeferredRetirementQueue
+        PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 60)
 
     add_test(
         NAME TestVisibilityStorage
