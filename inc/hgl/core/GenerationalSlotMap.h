@@ -307,7 +307,7 @@ namespace hgl
             ++stats.live_count;
             ++stats.total_acquired;
 
-            return Handle::Make(domain, index, slot.generation);
+            return Handle::Make(domain, typename Handle::SlotRef{index, slot.generation});
         }
 
         /**
@@ -498,7 +498,7 @@ namespace hgl
             {
                 const Slot &slot = slots[i];
                 if (slot.alive && slot.payload == payload)
-                    return Handle::Make(domain, static_cast<uint32>(i), slot.generation);
+                    return Handle::Make(domain, typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
             }
 
             return Handle();
@@ -518,7 +518,7 @@ namespace hgl
                     continue;
 
                 if (pred(*slot.payload))
-                    return Handle::Make(domain, static_cast<uint32>(i), slot.generation);
+                    return Handle::Make(domain, typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
             }
 
             return Handle();

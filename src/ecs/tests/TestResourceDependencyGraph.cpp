@@ -49,7 +49,8 @@ namespace
     ResourceHandle<Tag> MakeLiveHandle(const uint32 index)
     {
         const uint64 domain = GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKindOf<Tag>::value));
-        return ResourceHandle<Tag>::Make(domain, index, 1u);
+        return ResourceHandle<Tag>::Make(domain,
+            typename ResourceHandle<Tag>::SlotRef{index, 1u});
     }
 
     // ── P1：基本登记与移除 ───────────────────────────────────────────────
@@ -176,7 +177,7 @@ namespace
         const uint64 dead_domain =
             GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
 
-        const auto dead_geo = GeometryHandle::Make(dead_domain, 1, 1);
+        const auto dead_geo = GeometryHandle::Make(dead_domain, GeometryHandle::SlotRef{1, 1});
         const auto live_tpl = MakeLiveHandle<ModelTemplateTag>(1);
 
         Check(GetResourceDomainRegistry().BeginClose(dead_domain),

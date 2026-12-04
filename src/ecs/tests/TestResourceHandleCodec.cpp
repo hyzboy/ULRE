@@ -61,7 +61,7 @@ namespace
     void TestEncodeAndRoundtrip()
     {
         const uint64 domain = 0xFFFFFFFFFFFFFFFFull;   // 高位全 1（16 位旧布局必然截断）
-        const GeometryHandle handle = GeometryHandle::Make(domain, 0xABCDEFu, 0x87654321u);
+        const GeometryHandle handle = GeometryHandle::Make(domain, GeometryHandle::SlotRef{0xABCDEFu, 0x87654321u});
 
         Check(handle.IsValid(), "H2 前置：句柄必须有效");
 
@@ -119,7 +119,7 @@ namespace
               "H3 显式长度 16 必须拒绝");
 
         char text[kResourceHandleHexBufferSize] = {};
-        const GeometryHandle handle = GeometryHandle::Make(1, 2, 3);
+        const GeometryHandle handle = GeometryHandle::Make(1, GeometryHandle::SlotRef{2, 3});
         Check(EncodeResourceHandleHex(handle, text, sizeof(text)), "H3 前置：编码必须成功");
         Check(!DecodeResourceHandleHex(text, 31u, out), "H3 显式长度 31 必须拒绝");
         Check(!DecodeResourceHandleHex(text, 33u, out), "H3 显式长度 33 必须拒绝");
@@ -131,7 +131,7 @@ namespace
         GeometryHandle out;
 
         char text[kResourceHandleHexBufferSize] = {};
-        const GeometryHandle handle = GeometryHandle::Make(1, 2, 3);
+        const GeometryHandle handle = GeometryHandle::Make(1, GeometryHandle::SlotRef{2, 3});
         Check(EncodeResourceHandleHex(handle, text, sizeof(text)), "H4 前置：编码必须成功");
 
         // 大写
@@ -166,7 +166,7 @@ namespace
     // ── H5：类型严格 ─────────────────────────────────────────────────────
     void TestKindMustMatchTag()
     {
-        const GeometryHandle geo = GeometryHandle::Make(7, 1, 1);
+        const GeometryHandle geo = GeometryHandle::Make(7, GeometryHandle::SlotRef{1, 1});
 
         char text[kResourceHandleHexBufferSize] = {};
         Check(EncodeResourceHandleHex(geo, text, sizeof(text)), "H5 前置：编码必须成功");
@@ -218,17 +218,17 @@ namespace
         const ResourceHandleHasher hasher;
 
         const uint64 domain = 0x1234567890ABCDEFull;
-        const GeometryHandle base = GeometryHandle::Make(domain, 10, 20);
+        const GeometryHandle base = GeometryHandle::Make(domain, GeometryHandle::SlotRef{10, 20});
 
-        const GeometryHandle other_index      = GeometryHandle::Make(domain, 11, 20);
-        const GeometryHandle other_generation = GeometryHandle::Make(domain, 10, 21);
-        const GeometryHandle other_domain     = GeometryHandle::Make(domain + 1u, 10, 20);
+        const GeometryHandle other_index      = GeometryHandle::Make(domain, GeometryHandle::SlotRef{11, 20});
+        const GeometryHandle other_generation = GeometryHandle::Make(domain, GeometryHandle::SlotRef{10, 21});
+        const GeometryHandle other_domain     = GeometryHandle::Make(domain + 1u, GeometryHandle::SlotRef{10, 20});
 
         Check(hasher(base) != hasher(other_index), "H8 哈希必须对 index 敏感");
         Check(hasher(base) != hasher(other_generation), "H8 哈希必须对 generation 敏感");
         Check(hasher(base) != hasher(other_domain),
               "H8 哈希必须对 domain（高字）敏感 —— 低位相同也不得同桶");
-        Check(hasher(base) == hasher(GeometryHandle::Make(domain, 10, 20)),
+        Check(hasher(base) == hasher(GeometryHandle::Make(domain, GeometryHandle::SlotRef{10, 20})),
               "H8 同一句柄的哈希必须稳定");
     }
 }//namespace

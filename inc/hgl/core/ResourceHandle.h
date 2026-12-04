@@ -181,33 +181,57 @@ namespace hgl
         /// 线格式 word 1：domain_id
         uint64 high = 0;
 
+    private:
+
+        // 内部线格式构造。公开入口只有 Make（受控）与 FromRaw（线格式往返），
+        // 避免出现「两个 uint64 随手一塞」就能伪造身份的路径。
+        constexpr ResourceHandle(const uint64 low_word, const uint64 high_word) noexcept
+            : low(low_word), high(high_word) {}
+
     public:
 
         constexpr ResourceHandle() noexcept = default;
 
-        constexpr ResourceHandle(const uint64 low_word, const uint64 high_word) noexcept
-            : low(low_word), high(high_word) {}
+        /**
+         * 槽位引用：索引 + 代际必须成对出现。
+         *
+         * 存在的理由：旧的 `Make(domain, index, generation)` 与 64 位时代的
+         * `Make(index, generation, device)` 参数个数完全相同，语义却不同；遗留调用
+         * 会静默编译并写出错误身份。把「索引+代际」收成一个类型后，两者的调用形状
+         * 不可能再互相冒充。
+         */
+        struct SlotRef
+        {
+            uint32 index      = 0;
+            uint64 generation = 0;   ///< 故意用 64 位接收：超出 32 位必须被拒绝，而不是静默截断
+        };
 
         /**
          * 由注册表在分配槽位时构造。
          *
-         * `kind` 由 Tag 决定，调用方无法伪造类型；`index` 越界时返回**无效句柄**
-         * （不做掩码截断 —— 那会把越界索引伪装成合法值）。
+         * `kind` 由 Tag 决定，调用方无法伪造类型。以下情况返回**无效句柄**，
+         * 且绝不做掩码截断：
+         *   · domain == 0（没有域身份）
+         *   · index > IndexMask（越界）
+         *   · generation == 0（代际 0 保留给无效句柄）
+         *   · generation > GenerationMask（超出 32 位）
          */
         static constexpr ResourceHandle Make(const uint64 domain,
-                                            const uint32 index,
-                                            const uint32 generation) noexcept
+                                            const SlotRef slot) noexcept
         {
             if (domain == 0)
                 return ResourceHandle();
 
-            if (index > IndexMask)
+            if (slot.index > IndexMask)
+                return ResourceHandle();
+
+            if (slot.generation == 0 || slot.generation > GenerationMask)
                 return ResourceHandle();
 
             return ResourceHandle(
                   (static_cast<uint64>(kind_bits_value()) << KindShift)
-                | (static_cast<uint64>(index & IndexMask) << IndexShift)
-                | (static_cast<uint64>(generation & GenerationMask) << GenerationShift),
+                | (static_cast<uint64>(slot.index) << IndexShift)
+                | (static_cast<uint64>(slot.generation) << GenerationShift),
                   domain);
         }
 

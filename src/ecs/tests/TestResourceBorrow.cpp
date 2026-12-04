@@ -81,7 +81,7 @@ namespace
         Check(map.GetStats().borrow_released == 1, "B1 必须记录一次归还");
 
         // 失效句柄借用失败。
-        GeometryHandle bogus = GeometryHandle::Make(map.GetDomain(), 999, 1);
+        GeometryHandle bogus = GeometryHandle::Make(map.GetDomain(), GeometryHandle::SlotRef{999, 1});
         GeoBorrow failed(map, bogus);
         Check(!failed.IsValid(), "B1 失效句柄借用必须失败");
         Check(map.GetStats().stale_resolve_count >= 1, "B1 失败借用必须计入失配");

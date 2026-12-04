@@ -80,7 +80,7 @@ namespace
     {
         GeometryData data;
 
-        const PrimitiveHandle handle = PrimitiveHandle::Make(0x7FFFFFFF, 2, 5);
+        const PrimitiveHandle handle = PrimitiveHandle::Make(0x7FFFFFFF, PrimitiveHandle::SlotRef{2, 5});
         data.SetPrimitiveAssetHandle(handle);
 
         Check(data.GetPrimitiveHandle() == handle, "P2-2 显式设置的句柄必须原样保存");
@@ -105,7 +105,7 @@ namespace
 
         Check(!registry.HandleOf(nullptr).IsValid(), "P2-2 空指针反查必须无效");
         Check(!registry.HandleOf(&foreign).IsValid(), "P2-2 表外资产反查必须无效");
-        Check(nullptr == registry.Resolve(PrimitiveHandle::Make(0x7FFFFFFF, 0, 1)),
+        Check(nullptr == registry.Resolve(PrimitiveHandle::Make(0x7FFFFFFF, PrimitiveHandle::SlotRef{0, 1})),
               "P2-2 空表必须拒绝解析（不存在凭空有效的句柄）");
         Check(1u == registry.GetHandleStats().stale_resolve_count,
               "P2-2 失败解析必须计入失配拦截");

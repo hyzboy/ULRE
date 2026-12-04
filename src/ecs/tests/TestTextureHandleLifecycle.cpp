@@ -58,7 +58,7 @@ namespace
 
         Check(0 == table.GetAssets().GetCount(), "P2-1 新表必须为空");
 
-        const TextureHandle made_up = TextureHandle::Make(0x7FFFFFFF, 0, 1);
+        const TextureHandle made_up = TextureHandle::Make(0x7FFFFFFF, TextureHandle::SlotRef{0, 1});
         Check(nullptr == table.ResolveAsset(made_up), "P2-1 空表必须拒绝解析（不存在凭空有效的句柄）");
         Check(1u == table.GetHandleStats().stale_resolve_count, "P2-1 失败解析必须计入失配拦截");
 
@@ -79,7 +79,7 @@ namespace
         Check(!sprite.HasTextureOverride(), "P2-1 初始状态不得声称有覆盖");
         Check(!sprite.GetTextureHandle().IsValid(), "P2-1 初始句柄必须无效");
 
-        const TextureHandle h = TextureHandle::Make(0x7FFFFFFF, 3, 7);
+        const TextureHandle h = TextureHandle::Make(0x7FFFFFFF, TextureHandle::SlotRef{3, 7});
 
         sprite.SetTextureHandle(h);
         Check(sprite.GetTextureHandle() == h, "P2-1 设置的句柄必须原样保存");
@@ -89,7 +89,7 @@ namespace
         sprite.SetTextureHandle(h);
         Check(1u == sprite.texture_generation, "P2-1 重复设置同一句柄不得递增授权代（避免重复下发）");
 
-        const TextureHandle h2 = TextureHandle::Make(0x7FFFFFFF, 4, 7);
+        const TextureHandle h2 = TextureHandle::Make(0x7FFFFFFF, TextureHandle::SlotRef{4, 7});
         sprite.SetTextureHandle(h2);
         Check(2u == sprite.texture_generation, "P2-1 换句柄必须递增授权代");
 
@@ -106,7 +106,7 @@ namespace
     {
         ecs::Sprite2DComponent sprite;
 
-        const TextureHandle h = TextureHandle::Make(0x7FFFFFFF, 5, 1);
+        const TextureHandle h = TextureHandle::Make(0x7FFFFFFF, TextureHandle::SlotRef{5, 1});
         sprite.SetTextureHandle(h);
 
         // 切到 URI 路径：句柄必须被清掉（两条来源互斥，不允许同时生效）。

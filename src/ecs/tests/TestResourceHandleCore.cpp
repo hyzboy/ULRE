@@ -216,7 +216,7 @@ namespace
     void TestRawRoundtrip()
     {
         const uint64 domain = 0xDEADBEEFCAFEBABEull;
-        const GeometryHandle h = GeometryHandle::Make(domain, 0xABCDEFu, 0x12345678u);
+        const GeometryHandle h = GeometryHandle::Make(domain, GeometryHandle::SlotRef{0xABCDEFu, 0x12345678u});
 
         Check(h.IsValid(), "G8 合法参数必须得到有效句柄");
         Check(h.Domain() == domain, "G8 域身份必须完整 64 位还原（不得截断）");
@@ -232,11 +232,30 @@ namespace
         Check(!GeometryHandle::FromRaw(0ull, 0ull).IsValid(), "G8 全零必须解析为无效句柄");
 
         // 域为 0 ⇒ 无效；index 越界 ⇒ 无效（不得掩码截断成合法值）。
-        Check(!GeometryHandle::Make(0, 1, 1).IsValid(), "G8 域 0 必须无效");
-        Check(!GeometryHandle::Make(domain, GeometryHandle::MaxSlotCount, 1).IsValid(),
+        Check(!GeometryHandle::Make(0, GeometryHandle::SlotRef{1, 1}).IsValid(), "G8 域 0 必须无效");
+        Check(!GeometryHandle::Make(domain, GeometryHandle::SlotRef{GeometryHandle::MaxSlotCount, 1}).IsValid(),
               "G8 越界 index 必须无效（禁止掩码截断）");
-        Check(GeometryHandle::Make(domain, GeometryHandle::MaxSlotCount - 1u, 1).IsValid(),
+        Check(GeometryHandle::Make(domain, GeometryHandle::SlotRef{GeometryHandle::MaxSlotCount - 1u, 1}).IsValid(),
               "G8 最大合法 index 必须被接受");
+
+        // 代际 0 保留给无效句柄；超出 32 位必须拒绝而不是静默截断。
+        Check(!GeometryHandle::Make(domain, GeometryHandle::SlotRef{1, 0}).IsValid(),
+              "G8 generation 0 必须无效（保留给无效句柄）");
+        Check(!GeometryHandle::Make(domain, GeometryHandle::SlotRef{1, 0x100000000ull}).IsValid(),
+              "G8 generation 超过 32 位必须无效（禁止掩码截断）");
+        Check(GeometryHandle::Make(domain, GeometryHandle::SlotRef{1, GeometryHandle::GenerationMask}).IsValid(),
+              "G8 最大合法 generation 必须被接受");
+
+        // 未知 kind（原始字被篡改）不得被当成有效身份。
+        const GeometryHandle unknown_kind = GeometryHandle::FromRaw(
+            (h.LowWord() & ~static_cast<uint64>(0xFF)) | 200ull, h.HighWord());
+        Check(!unknown_kind.IsValid(), "G8 未知 kind 必须无效");
+        Check(!unknown_kind.IsKindOfTag(), "G8 未知 kind 不得被当成目标类型");
+
+        // 0 代际的原始字同样无效。
+        const GeometryHandle zero_generation = GeometryHandle::FromRaw(
+            h.LowWord() & ~(0xFFFFFFFFull << GeometryHandle::GenerationShift), h.HighWord());
+        Check(!zero_generation.IsValid(), "G8 原始字 generation=0 必须无效");
     }
 
     // ── G9：哈希必须覆盖整个 128 位 ──────────────────────────────────────
@@ -244,16 +263,16 @@ namespace
     {
         const ResourceHandleHasher hasher;
 
-        const GeometryHandle base            = GeometryHandle::Make(100, 2, 3);
-        const GeometryHandle other_index     = GeometryHandle::Make(100, 3, 3);
-        const GeometryHandle other_generation= GeometryHandle::Make(100, 2, 4);
-        const GeometryHandle other_domain    = GeometryHandle::Make(101, 2, 3);
+        const GeometryHandle base            = GeometryHandle::Make(100, GeometryHandle::SlotRef{2, 3});
+        const GeometryHandle other_index     = GeometryHandle::Make(100, GeometryHandle::SlotRef{3, 3});
+        const GeometryHandle other_generation= GeometryHandle::Make(100, GeometryHandle::SlotRef{2, 4});
+        const GeometryHandle other_domain    = GeometryHandle::Make(101, GeometryHandle::SlotRef{2, 3});
 
         Check(hasher(base) != hasher(other_index), "G9 哈希必须对 index 敏感");
         Check(hasher(base) != hasher(other_generation), "G9 哈希必须对 generation 敏感");
         Check(hasher(base) != hasher(other_domain),
               "G9 哈希必须对 domain 敏感（同槽位不同域不得落到同桶）");
-        Check(hasher(base) == hasher(GeometryHandle::Make(100, 2, 3)),
+        Check(hasher(base) == hasher(GeometryHandle::Make(100, GeometryHandle::SlotRef{2, 3})),
               "G9 同一句柄的哈希必须稳定");
     }
 

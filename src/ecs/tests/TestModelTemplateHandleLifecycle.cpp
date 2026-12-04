@@ -85,7 +85,7 @@ namespace
     {
         GPUModelRefComponent ref;
 
-        const ModelTemplateHandle handle = ModelTemplateHandle::Make(0x7FFFFFFF, 1, 3);
+        const ModelTemplateHandle handle = ModelTemplateHandle::Make(0x7FFFFFFF, ModelTemplateHandle::SlotRef{1, 3});
         ref.SetTemplateBindingHandle(handle);
 
         Check(ref.GetTemplateHandle() == handle, "P2-3 显式句柄必须原样保存");
@@ -99,7 +99,7 @@ namespace
     void TestDetachClearsIdentity()
     {
         GPUModelRefComponent ref;
-        ref.SetTemplateBindingHandle(ModelTemplateHandle::Make(0x7FFFFFFF, 2, 4));
+        ref.SetTemplateBindingHandle(ModelTemplateHandle::Make(0x7FFFFFFF, ModelTemplateHandle::SlotRef{2, 4}));
 
         ref.OnDetach();
 

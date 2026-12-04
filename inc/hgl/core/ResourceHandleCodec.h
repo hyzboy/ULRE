@@ -108,7 +108,7 @@ namespace hgl
             words[w] = value;
         }
 
-        const ResourceHandle<Tag> decoded(words[1], words[0]);
+        const ResourceHandle<Tag> decoded = ResourceHandle<Tag>::FromRaw(words[1], words[0]);
 
         // 类型严格 + 域非 0；不做「尽力而为」的转换。
         if (!decoded.IsValid() || !decoded.IsKindOfTag())
