@@ -1,0 +1,640 @@
+{
+  "task": "rh2-retirement-pump",
+  "kind": "implementation",
+  "commit": "cd956f295fa71f85c78acfed0b2fc299bc89a795",
+  "prerequisites": [
+    {
+      "id": "rh2-release-context",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-release-context.json",
+      "commit": "ddff7d38d"
+    },
+    {
+      "id": "rh2-retire-transaction",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retire-transaction.json",
+      "commit": "cb7f1ac7d"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "在 Query 回调触发队列扩容的场景中验证无悬空、无丢记录且恰好一次销毁",
+      "status": "met",
+      "evidence": "缺陷 G1：改造前 inc\\hgl\\vk\\DeferredRetirementQueue.h 的 Pump 以 const Record 引用绑定 records[i] 之后才调用虚回调 oracle->Query，而 Query 的实现可以反过来 Enqueue 或 Reserve 加 CommitReservation，使记录表（ValueArray，内部 std::vector）重分配；引用与已求值的 token 实参双双悬空，而拷贝语句 const Record copy 却写在 Query 之后，注释声称的「先拷贝再删表」并未落实。修法：inc\\hgl\\vk\\DeferredRetirementQueue.h:464 把 Record 拷贝前置到任何回调之前，:469 改传 copy.token，:473 仍先 DeleteSwap(i)、:475 再调 copy.release；回调只追加记录，下标 i 处的条目不会被搬走，倒序加 DeleteSwap 的语义原样保留。实测：src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:313（Q7 TestQueryCallbackGrowsQueue）:316 遍历两条扩容路径（mode 0 走 Enqueue、mode 1 走 Reserve 加 CommitReservation），判定器 GrowingQueryOracle 在 :287 的 Query 内每次追加一条载荷，把表从容量 1 连续扩到 8；:332 断言首轮恰好释放 4 条、:333 断言回调追加的 4 条延后一轮未丢、:343 与 :344 断言首轮四条各一次且追加四条未被触碰、:346 与 :347 断言第二轮释放追加四条后队列清空、:353 断言八条载荷各销毁恰好一次、:354 与 :355 断言入队与释放计数均为 8。红证据：修正前该 exe 在 build 与 build-bridge 两配置均以 0xC0000005（访问违例，退出码 3221225477）中止，日志只剩启动头，全文见会话产物 files/logs/rh2-retirement-pump/red-build-TestDeferredRetirementQueue.log 与 files/logs/rh2-retirement-pump/red-build-bridge-TestDeferredRetirementQueue.log"
+    },
+    {
+      "item": "在释放回调触发队列扩容的场景中验证无悬空、无丢记录且恰好一次销毁",
+      "status": "met",
+      "evidence": "结构依据：inc\\hgl\\vk\\DeferredRetirementQueue.h:473 先 DeleteSwap(i) 把条目移出记录表，:475 才调用释放回调，回调期间不持有任何指向表内元素的指针；本轮 :464 的前置拷贝进一步保证回调拿到的 owner 与 payload 来自栈上副本而非表内存储。实测：src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:388（Q8 TestReleaseCallbackGrowsQueue）的释放回调 GrowingRelease（src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:370）在计数之后重入 Pump、尝试 Drain、再 Enqueue 一条追加载荷；:409 断言首轮恰好释放 4 条、:413 断言追加四条延后一轮、:423 与 :424 断言首轮四条各一次且追加四条未被触碰、:426 与 :427 断言第二轮释放追加四条后清空、:433 断言八条各销毁恰好一次、:434 断言释放计数为 8"
+    },
+    {
+      "item": "在递归 Pump 的场景中验证无悬空、无丢记录且恰好一次销毁",
+      "status": "met",
+      "evidence": "结构依据：inc\\hgl\\vk\\DeferredRetirementQueue.h:453 置 pumping 为 true，重入的 Pump 被守卫挡回返回 0，:492 复位；外层倒序循环按索引继续，不受内层调用影响。实测：src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:410 断言释放回调内重入 Pump 返回 0、:411 断言泵动中的 Drain 被拒、:412 断言被拒的 Drain 不交出任何记录；环侧既有护栏 src\\ecs\\tests\\TestRetirementQueueSource.cpp:205（TestReentrancyAndDrainGuard）:227 与 :228 以 ProbeRelease 在真实环的释放回调里重入 Pump 与 Drain，断言同样为 0 与被拒。递归不得造成重复销毁由 Q8 的 :433（八条各一次）与 :434（释放计数 8）共同钉住"
+    },
+    {
+      "item": "在逆序完成/借用归还的场景中验证无悬空、无丢记录且恰好一次销毁",
+      "status": "met",
+      "evidence": "逆序完成：src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:198（TestPumpDoesNotSkipSwappedRecords）用 SetOracle（src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:203，complete_serials 表 :206）指定完成集合，:229 与 :230 先只让 serial 2 与 4 完成、:240 与 :241 再让 1 与 3 完成，证明倒序加 DeleteSwap 把被换到当前位置的条目延后一轮而不是跳过。借用归还（本轮新增）：src\\ecs\\tests\\TestRetirementQueueSource.cpp:279（S7 TestBorrowReturnDuringPump）在载荷析构钩子（src\\ecs\\tests\\TestRetirementQueueSource.cpp:41 的 ~Payload 于 :46 调用 g_on_payload_destroy）里通过 ResourceBorrow 的 Reset 归还借用，模拟「泵动释放回调内归还」；:303 与 :304 断言带借用退役成功且留在等待表、:306 断言只有无借用的一条进了队列、:312 断言首轮只释放一条、:317 断言首轮恰好销毁一个载荷、:318 断言回调内归还生效、:319 断言等待项留到下一轮（本轮关联已做过，不得重复投递）、:320 断言本轮未把等待项重复投进队列；:324 按环的声明分别断言两条交付路径的返回值（CPU-only 环直接销毁返回 0，否则经队列恰好投递一次返回 1），:326 与 :327 断言等待表与队列清空、:328 断言两个载荷合计各销毁恰好一次、:329 断言无泄漏、:330 断言环的销毁账记满两条。交付路径的分叉点在 inc\\hgl\\vk\\ResourceRetirementRing.h:523（cpu_only 且 DomainProvesNoGpuUses 才走直接销毁）。借用的两种归还顺序另由 src\\ecs\\tests\\TestRetirementTransaction.cpp:275（T8 TestRetireWithActiveBorrowBothOrders）覆盖，本步不重复造用例"
+    },
+    {
+      "item": "在同址重建的场景中验证无悬空、无丢记录且恰好一次销毁",
+      "status": "met",
+      "evidence": "结构依据：inc\\hgl\\vk\\DeferredRetirementQueue.h:177 的 NextQueueId 单调递增，:214 的构造函数取号，:159 与 :220 的 QueueId 暴露身份；身份不是 this，故同一地址上重建的队列必然拿到不同序号，旧票据无法被新队列认领。实测：src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:441（Q9 TestRebuiltQueueRejectsOldTicket）用作用域退出销毁旧队列（沿用本仓既有做法，不使用定位 new），:452 与 :459 断言两个队列的身份都不等于 this、:458 断言重建后身份不同、:463 断言旧票据提交被拒、:465 断言拒绝不入队、:466 断言归因为 rejected_foreign_queue、:468 断言拒绝不作废票据、:471 与 :472 断言新队列可正常预留与提交、:477 与 :478 断言泵动释放一条且恰好一次。环侧同址重建另由 src\\ecs\\tests\\TestRetirementQueueSource.cpp:234（TestSourceIdentityIsStable）覆盖：来源身份同样取递增序号，旧环的记录不被新环认领"
+    },
+    {
+      "item": "在合法线程的场景中验证无悬空、无丢记录且恰好一次销毁",
+      "status": "met",
+      "evidence": "结构依据：线程合法性由释放上下文的来源闸门把关，而不是由泵动自行判断。inc\\hgl\\core\\ResourceReleaseContext.h:254 的 Reserve 在 :265 判定 binding.Matches(origin)，不匹配即在 :267 计 rejected_wrong_origin 并拒绝发票据；没有票据就没有可入队的释放记录，泵动因此无从销毁任何东西。实测：src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:524（Q11 TestIllegalThreadCannotReachPump）:529 绑定寿命域（device 11、allocator 21、thread 31），:532 以 thread 分量改为 32 的来源预留被拒、:534 断言未发出票据、:535 断言归因为 wrong_origin、:536 断言未占用在途名额；:544 断言空队列泵动返回 0、:545 断言队列为空、:546 断言载荷原样存活；随后 :549 合法来源预留成功、:550 入队、:552 泵动释放一条、:553 断言恰好一次且不误伤其他载荷。来源闸门本身的单元覆盖见 TestResourceReleaseContext 的 C10（本步不改动该文件，两配置实测仍为 4210 项）"
+    },
+    {
+      "item": "在凭关闭证据 Drain 的场景中验证无悬空、无丢记录且恰好一次销毁",
+      "status": "met",
+      "evidence": "结构依据：inc\\hgl\\vk\\DeferredRetirementQueue.h:535 的 Drain 只把记录整表移交调用方，不执行任何释放回调，且泵动中返回 false（由 Q8 的 src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:411 与 :412 实测）。实测：src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:482（Q10 TestDrainAfterCloseEvidence）:494 断言关闭前只放已证明完成的两条、:495 与 :496 断言已完成两条各一次且未完成两条原样保留、:499 断言泵动结束后 Drain 成功、:500 断言交出剩余两条、:501 断言队列清空、:502 断言 Drain 未执行释放回调；:507 断言调用方在关闭点自行处置后恰好一次、:510 与 :511 断言二次 Drain 仍成功但不再交出记录（幂等）、:514 断言 Drain 后泵动不再释放、:520 断言四条合计各销毁恰好一次。既有整表移交护栏 src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:178（TestDrainHandsOffEverything）原样保留"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/DeferredRetirementQueue.h",
+    "src/ecs/tests/TestDeferredRetirementQueue.cpp",
+    "src/ecs/tests/TestRetirementQueueSource.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rh2-retirement-pump/build-TestResourceBorrow.log",
+      "log_sha256": "0530fcd03d1ccbe7",
+      "notes": "2026-12-05T04:17:52 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceBorrow.log（4 行 / 206 字节 / sha256 前缀 0530fcd03d1ccbe7）；该目标构建命令 `cmake --build build --config Debug --target TestResourceBorrow --parallel 1` 于 2026-12-05T04:15:16 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceBorrow: 238 项全部通过 ===」，断言 238 项、失败 0 项"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rh2-retirement-pump/build-TestSlotMapCapacity.log",
+      "log_sha256": "59a44246842d7145",
+      "notes": "2026-12-05T04:17:52 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestSlotMapCapacity.log（4 行 / 208 字节 / sha256 前缀 59a44246842d7145）；该目标构建命令 `cmake --build build --config Debug --target TestSlotMapCapacity --parallel 1` 于 2026-12-05T04:15:18 退出码 0；汇总行「[#3][ObjectLogger:1] === TestSlotMapCapacity: 465 项全部通过 ===」，断言 465 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rh2-retirement-pump/build-TestResourceDomainResolve.log",
+      "log_sha256": "89439b786e0858fc",
+      "notes": "2026-12-05T04:17:52 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceDomainResolve.log（4 行 / 219 字节 / sha256 前缀 89439b786e0858fc）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDomainResolve --parallel 1` 于 2026-12-05T04:15:20 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomainResolve: 86 项全部通过 ===」，断言 86 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh2-retirement-pump/build-TestResourceDomain.log",
+      "log_sha256": "416bb0ea7421fbd9",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceDomain.log（4 行 / 206 字节 / sha256 前缀 416bb0ea7421fbd9）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDomain --parallel 1` 于 2026-12-05T04:15:22 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomain: 101 项全部通过 ===」，断言 101 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rh2-retirement-pump/build-TestResourceHandleCore.log",
+      "log_sha256": "3344f3f5baa0b7d3",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceHandleCore.log（4 行 / 214 字节 / sha256 前缀 3344f3f5baa0b7d3）；该目标构建命令 `cmake --build build --config Debug --target TestResourceHandleCore --parallel 1` 于 2026-12-05T04:15:23 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCore: 105 项全部通过 ===」，断言 105 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rh2-retirement-pump/build-TestResourceHandleCodec.log",
+      "log_sha256": "e2c25c808f5c1204",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceHandleCodec.log（4 行 / 215 字节 / sha256 前缀 e2c25c808f5c1204）；该目标构建命令 `cmake --build build --config Debug --target TestResourceHandleCodec --parallel 1` 于 2026-12-05T04:15:25 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCodec: 48 项全部通过 ===」，断言 48 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rh2-retirement-pump/build-TestResourceLifecycle.log",
+      "log_sha256": "2da1cd99b0156247",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceLifecycle.log（4 行 / 219 字节 / sha256 前缀 2da1cd99b0156247）；该目标构建命令 `cmake --build build --config Debug --target TestResourceLifecycle --parallel 1` 于 2026-12-05T04:15:27 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceLifecycle: 94 项通过，0 项失败 ===」，断言 94 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rh2-retirement-pump/build-TestResourceDependencyGraph.log",
+      "log_sha256": "c2e7279dc61c390f",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceDependencyGraph.log（4 行 / 224 字节 / sha256 前缀 c2e7279dc61c390f）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDependencyGraph --parallel 1` 于 2026-12-05T04:15:29 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDependencyGraph: 233 项全部通过 ===」，断言 233 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rh2-retirement-pump/build-TestResourceTelemetryLedger.log",
+      "log_sha256": "3eab41f7d3134061",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceTelemetryLedger.log（4 行 / 223 字节 / sha256 前缀 3eab41f7d3134061）；该目标构建命令 `cmake --build build --config Debug --target TestResourceTelemetryLedger --parallel 1` 于 2026-12-05T04:15:31 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceTelemetryLedger: 22 项全部通过 ===」，断言 22 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rh2-retirement-pump/build-TestResourceReleaseContext.log",
+      "log_sha256": "d240d06e87b0a0a8",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestResourceReleaseContext.log（4 行 / 223 字节 / sha256 前缀 d240d06e87b0a0a8）；该目标构建命令 `cmake --build build --config Debug --target TestResourceReleaseContext --parallel 1` 于 2026-12-05T04:15:33 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceReleaseContext: 4210 项全部通过 ===」，断言 4210 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 130,
+      "log": "logs/rh2-retirement-pump/build-TestRetirementTransaction.log",
+      "log_sha256": "aa3337a51afc95c9",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestRetirementTransaction.log（4 行 / 220 字节 / sha256 前缀 aa3337a51afc95c9）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementTransaction --parallel 1` 于 2026-12-05T04:15:34 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementTransaction: 130 项全部通过 ===」，断言 130 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rh2-retirement-pump/build-TestRetirementQueueSource.log",
+      "log_sha256": "ffa5c0a0b271c580",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestRetirementQueueSource.log（4 行 / 219 字节 / sha256 前缀 ffa5c0a0b271c580）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementQueueSource --parallel 1` 于 2026-12-05T04:15:39 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementQueueSource: 67 项全部通过 ===」，断言 67 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rh2-retirement-pump/build-TestRetirementReservation.log",
+      "log_sha256": "deb994d6f31030ff",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestRetirementReservation.log（4 行 / 220 字节 / sha256 前缀 deb994d6f31030ff）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementReservation --parallel 1` 于 2026-12-05T04:15:41 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementReservation: 100 项全部通过 ===」，断言 100 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh2-retirement-pump/build-TestRetirementCredentialClock.log",
+      "log_sha256": "3e14e07cd5bb2c4c",
+      "notes": "2026-12-05T04:17:53 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestRetirementCredentialClock.log（36 行 / 3743 字节 / sha256 前缀 3e14e07cd5bb2c4c）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementCredentialClock --parallel 1` 于 2026-12-05T04:15:46 退出码 0；汇总行「[#35][ObjectLogger:1] === TestRetirementCredentialClock: 全部测试通过 ===」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rh2-retirement-pump/build-TestUnloadAdmission.log",
+      "log_sha256": "075fdc9eedf22f3c",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestUnloadAdmission.log（4 行 / 208 字节 / sha256 前缀 075fdc9eedf22f3c）；该目标构建命令 `cmake --build build --config Debug --target TestUnloadAdmission --parallel 1` 于 2026-12-05T04:15:48 退出码 0；汇总行「[#3][ObjectLogger:1] === TestUnloadAdmission: 118 项全部通过 ===」，断言 118 项、失败 0 项"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh2-retirement-pump/build-TestRegistryCommit.log",
+      "log_sha256": "1a30533d93833961",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestRegistryCommit.log（4 行 / 206 字节 / sha256 前缀 1a30533d93833961）；该目标构建命令 `cmake --build build --config Debug --target TestRegistryCommit --parallel 1` 于 2026-12-05T04:15:50 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRegistryCommit: 101 项全部通过 ===」，断言 101 项、失败 0 项"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rh2-retirement-pump/build-TestManagedResource.log",
+      "log_sha256": "e177cde2e2f6b6a1",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestManagedResource.log（4 行 / 208 字节 / sha256 前缀 e177cde2e2f6b6a1）；该目标构建命令 `cmake --build build --config Debug --target TestManagedResource --parallel 1` 于 2026-12-05T04:15:52 退出码 0；汇总行「[#3][ObjectLogger:1] === TestManagedResource: 353 项全部通过 ===」，断言 353 项、失败 0 项"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rh2-retirement-pump/build-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "031c0735e32afa32",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestModelTemplateHandleLifecycle.log（4 行 / 234 字节 / sha256 前缀 031c0735e32afa32）；该目标构建命令 `cmake --build build --config Debug --target TestModelTemplateHandleLifecycle --parallel 1` 于 2026-12-05T04:15:56 退出码 0；汇总行「[#3][ObjectLogger:17] === TestModelTemplateHandleLifecycle: 16 项全部通过 ===」，断言 16 项、失败 0 项"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 15,
+      "log": "logs/rh2-retirement-pump/build-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "8b095b5c22b03517",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestPrimitiveHandleLifecycle.log（4 行 / 226 字节 / sha256 前缀 8b095b5c22b03517）；该目标构建命令 `cmake --build build --config Debug --target TestPrimitiveHandleLifecycle --parallel 1` 于 2026-12-05T04:15:58 退出码 0；汇总行「[#3][ObjectLogger:17] === TestPrimitiveHandleLifecycle: 15 项全部通过 ===」，断言 15 项、失败 0 项"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rh2-retirement-pump/build-TestTextureHandleLifecycle.log",
+      "log_sha256": "0a1a1241a3452b97",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestTextureHandleLifecycle.log（4 行 / 222 字节 / sha256 前缀 0a1a1241a3452b97）；该目标构建命令 `cmake --build build --config Debug --target TestTextureHandleLifecycle --parallel 1` 于 2026-12-05T04:16:01 退出码 0；汇总行「[#3][ObjectLogger:14] === TestTextureHandleLifecycle: 20 项全部通过 ===」，断言 20 项、失败 0 项"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rh2-retirement-pump/build-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "dccaef1906fcf74e",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestMaterialRecipeHandleLifecycle.log（4 行 / 235 字节 / sha256 前缀 dccaef1906fcf74e）；该目标构建命令 `cmake --build build --config Debug --target TestMaterialRecipeHandleLifecycle --parallel 1` 于 2026-12-05T04:16:04 退出码 0；汇总行「[#3][ObjectLogger:1] === TestMaterialRecipeHandleLifecycle: 13 项全部通过 ===」，断言 13 项、失败 0 项"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rh2-retirement-pump/build-TestPipelineHandleLifecycle.log",
+      "log_sha256": "f1387cba1595f024",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestPipelineHandleLifecycle.log（4 行 / 222 字节 / sha256 前缀 f1387cba1595f024）；该目标构建命令 `cmake --build build --config Debug --target TestPipelineHandleLifecycle --parallel 1` 于 2026-12-05T04:16:06 退出码 0；汇总行「[#3][ObjectLogger:1] === TestPipelineHandleLifecycle: 8 项全部通过 ===」，断言 8 项、失败 0 项"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 141,
+      "log": "logs/rh2-retirement-pump/build-TestDeferredRetirementQueue.log",
+      "log_sha256": "077175e950114034",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestDeferredRetirementQueue.log（4 行 / 224 字节 / sha256 前缀 077175e950114034）；该目标构建命令 `cmake --build build --config Debug --target TestDeferredRetirementQueue --parallel 1` 于 2026-12-05T04:16:09 退出码 0；汇总行「[#3][ObjectLogger:1] === TestDeferredRetirementQueue: 141 项全部通过 ===」，断言 141 项、失败 0 项"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh2-retirement-pump/build-TestSubmissionTracker.log",
+      "log_sha256": "38a03c5507621903",
+      "notes": "2026-12-05T04:17:54 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestSubmissionTracker.log（259 行 / 32918 字节 / sha256 前缀 38a03c5507621903）；该目标构建命令 `cmake --build build --config Debug --target TestSubmissionTracker --parallel 1` 于 2026-12-05T04:16:11 退出码 0；汇总行「[#258][ObjectLogger:1] [TestSubmissionTracker] PASS」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh2-retirement-pump/build-TestGlobalSSBORowRange.log",
+      "log_sha256": "20180070bb99bbea",
+      "notes": "2026-12-05T04:17:55 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-TestGlobalSSBORowRange.log（26 行 / 2595 字节 / sha256 前缀 20180070bb99bbea）；该目标构建命令 `cmake --build build --config Debug --target TestGlobalSSBORowRange --parallel 1` 于 2026-12-05T04:16:13 退出码 0；汇总行「[#25][ObjectLogger:1] === TestGlobalSSBORowRange: 全部测试通过 ===」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceBorrow.log",
+      "log_sha256": "7ce6e963f2065e26",
+      "notes": "2026-12-05T04:17:55 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceBorrow.log（4 行 / 213 字节 / sha256 前缀 7ce6e963f2065e26）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceBorrow --parallel 1` 于 2026-12-05T04:16:25 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceBorrow: 238 项全部通过 ===」，断言 238 项、失败 0 项"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestSlotMapCapacity.log",
+      "log_sha256": "557729d60a1438c2",
+      "notes": "2026-12-05T04:17:55 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestSlotMapCapacity.log（4 行 / 215 字节 / sha256 前缀 557729d60a1438c2）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSlotMapCapacity --parallel 1` 于 2026-12-05T04:16:27 退出码 0；汇总行「[#3][ObjectLogger:1] === TestSlotMapCapacity: 465 项全部通过 ===」，断言 465 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceDomainResolve.log",
+      "log_sha256": "ae1e1025b62927d3",
+      "notes": "2026-12-05T04:17:55 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceDomainResolve.log（4 行 / 226 字节 / sha256 前缀 ae1e1025b62927d3）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomainResolve --parallel 1` 于 2026-12-05T04:16:28 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomainResolve: 86 项全部通过 ===」，断言 86 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceDomain.log",
+      "log_sha256": "e11f40a0a4dbf5a0",
+      "notes": "2026-12-05T04:17:55 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceDomain.log（4 行 / 213 字节 / sha256 前缀 e11f40a0a4dbf5a0）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomain --parallel 1` 于 2026-12-05T04:16:30 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomain: 101 项全部通过 ===」，断言 101 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceHandleCore.log",
+      "log_sha256": "5511b8e1fd81391e",
+      "notes": "2026-12-05T04:17:55 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceHandleCore.log（4 行 / 221 字节 / sha256 前缀 5511b8e1fd81391e）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceHandleCore --parallel 1` 于 2026-12-05T04:16:32 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCore: 105 项全部通过 ===」，断言 105 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceHandleCodec.log",
+      "log_sha256": "26347cd99fdc58ce",
+      "notes": "2026-12-05T04:17:55 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceHandleCodec.log（4 行 / 222 字节 / sha256 前缀 26347cd99fdc58ce）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceHandleCodec --parallel 1` 于 2026-12-05T04:16:33 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCodec: 48 项全部通过 ===」，断言 48 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceLifecycle.log",
+      "log_sha256": "993c2ccfb26c0b66",
+      "notes": "2026-12-05T04:17:55 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceLifecycle.log（4 行 / 226 字节 / sha256 前缀 993c2ccfb26c0b66）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceLifecycle --parallel 1` 于 2026-12-05T04:16:35 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceLifecycle: 94 项通过，0 项失败 ===」，断言 94 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceDependencyGraph.log",
+      "log_sha256": "58033d614b231331",
+      "notes": "2026-12-05T04:17:55 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceDependencyGraph.log（4 行 / 231 字节 / sha256 前缀 58033d614b231331）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDependencyGraph --parallel 1` 于 2026-12-05T04:16:37 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDependencyGraph: 233 项全部通过 ===」，断言 233 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceTelemetryLedger.log",
+      "log_sha256": "f8e60187a430b13d",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceTelemetryLedger.log（4 行 / 230 字节 / sha256 前缀 f8e60187a430b13d）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceTelemetryLedger --parallel 1` 于 2026-12-05T04:16:38 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceTelemetryLedger: 22 项全部通过 ===」，断言 22 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestResourceReleaseContext.log",
+      "log_sha256": "e567a47633982fe4",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestResourceReleaseContext.log（4 行 / 230 字节 / sha256 前缀 e567a47633982fe4）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceReleaseContext --parallel 1` 于 2026-12-05T04:16:40 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceReleaseContext: 4210 项全部通过 ===」，断言 4210 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 130,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestRetirementTransaction.log",
+      "log_sha256": "8cc6c8aab2eff26f",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestRetirementTransaction.log（4 行 / 227 字节 / sha256 前缀 8cc6c8aab2eff26f）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementTransaction --parallel 1` 于 2026-12-05T04:16:42 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementTransaction: 130 项全部通过 ===」，断言 130 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestRetirementQueueSource.log",
+      "log_sha256": "a0838a4d8c76d85f",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestRetirementQueueSource.log（4 行 / 226 字节 / sha256 前缀 a0838a4d8c76d85f）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementQueueSource --parallel 1` 于 2026-12-05T04:16:46 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementQueueSource: 67 项全部通过 ===」，断言 67 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestRetirementReservation.log",
+      "log_sha256": "7e822ed5ccda6162",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestRetirementReservation.log（4 行 / 227 字节 / sha256 前缀 7e822ed5ccda6162）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementReservation --parallel 1` 于 2026-12-05T04:16:49 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementReservation: 100 项全部通过 ===」，断言 100 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestRetirementCredentialClock.log",
+      "log_sha256": "f498297cc8b4cacd",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestRetirementCredentialClock.log（36 行 / 3750 字节 / sha256 前缀 f498297cc8b4cacd）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementCredentialClock --parallel 1` 于 2026-12-05T04:16:53 退出码 0；汇总行「[#35][ObjectLogger:1] === TestRetirementCredentialClock: 全部测试通过 ===」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestUnloadAdmission.log",
+      "log_sha256": "291b3cbcab192e36",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestUnloadAdmission.log（4 行 / 215 字节 / sha256 前缀 291b3cbcab192e36）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestUnloadAdmission --parallel 1` 于 2026-12-05T04:16:55 退出码 0；汇总行「[#3][ObjectLogger:1] === TestUnloadAdmission: 118 项全部通过 ===」，断言 118 项、失败 0 项"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestRegistryCommit.log",
+      "log_sha256": "7d83e32717d53c28",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestRegistryCommit.log（4 行 / 213 字节 / sha256 前缀 7d83e32717d53c28）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRegistryCommit --parallel 1` 于 2026-12-05T04:16:57 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRegistryCommit: 101 项全部通过 ===」，断言 101 项、失败 0 项"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestManagedResource.log",
+      "log_sha256": "a45e37480cb91a47",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestManagedResource.log（4 行 / 215 字节 / sha256 前缀 a45e37480cb91a47）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestManagedResource --parallel 1` 于 2026-12-05T04:17:00 退出码 0；汇总行「[#3][ObjectLogger:1] === TestManagedResource: 353 项全部通过 ===」，断言 353 项、失败 0 项"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "00d603278b16c492",
+      "notes": "2026-12-05T04:17:56 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestModelTemplateHandleLifecycle.log（4 行 / 241 字节 / sha256 前缀 00d603278b16c492）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestModelTemplateHandleLifecycle --parallel 1` 于 2026-12-05T04:17:03 退出码 0；汇总行「[#3][ObjectLogger:17] === TestModelTemplateHandleLifecycle: 16 项全部通过 ===」，断言 16 项、失败 0 项"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 15,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "922473e2b5e25bf5",
+      "notes": "2026-12-05T04:17:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestPrimitiveHandleLifecycle.log（4 行 / 233 字节 / sha256 前缀 922473e2b5e25bf5）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestPrimitiveHandleLifecycle --parallel 1` 于 2026-12-05T04:17:04 退出码 0；汇总行「[#3][ObjectLogger:17] === TestPrimitiveHandleLifecycle: 15 项全部通过 ===」，断言 15 项、失败 0 项"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestTextureHandleLifecycle.log",
+      "log_sha256": "90ff3de90bf6efbd",
+      "notes": "2026-12-05T04:17:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestTextureHandleLifecycle.log（4 行 / 229 字节 / sha256 前缀 90ff3de90bf6efbd）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestTextureHandleLifecycle --parallel 1` 于 2026-12-05T04:17:06 退出码 0；汇总行「[#3][ObjectLogger:14] === TestTextureHandleLifecycle: 20 项全部通过 ===」，断言 20 项、失败 0 项"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "971db877d33df625",
+      "notes": "2026-12-05T04:17:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestMaterialRecipeHandleLifecycle.log（4 行 / 242 字节 / sha256 前缀 971db877d33df625）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestMaterialRecipeHandleLifecycle --parallel 1` 于 2026-12-05T04:17:08 退出码 0；汇总行「[#3][ObjectLogger:1] === TestMaterialRecipeHandleLifecycle: 13 项全部通过 ===」，断言 13 项、失败 0 项"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestPipelineHandleLifecycle.log",
+      "log_sha256": "02cce8fd278232e1",
+      "notes": "2026-12-05T04:17:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestPipelineHandleLifecycle.log（4 行 / 229 字节 / sha256 前缀 02cce8fd278232e1）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestPipelineHandleLifecycle --parallel 1` 于 2026-12-05T04:17:10 退出码 0；汇总行「[#3][ObjectLogger:1] === TestPipelineHandleLifecycle: 8 项全部通过 ===」，断言 8 项、失败 0 项"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 141,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestDeferredRetirementQueue.log",
+      "log_sha256": "51ee8922e9b75748",
+      "notes": "2026-12-05T04:17:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestDeferredRetirementQueue.log（4 行 / 231 字节 / sha256 前缀 51ee8922e9b75748）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestDeferredRetirementQueue --parallel 1` 于 2026-12-05T04:17:11 退出码 0；汇总行「[#3][ObjectLogger:1] === TestDeferredRetirementQueue: 141 项全部通过 ===」，断言 141 项、失败 0 项"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestSubmissionTracker.log",
+      "log_sha256": "e51b44a1600c8b66",
+      "notes": "2026-12-05T04:17:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestSubmissionTracker.log（229 行 / 29126 字节 / sha256 前缀 e51b44a1600c8b66）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSubmissionTracker --parallel 1` 于 2026-12-05T04:17:13 退出码 0；汇总行「[#228][ObjectLogger:1] [TestSubmissionTracker] PASS」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh2-retirement-pump/build-bridge-TestGlobalSSBORowRange.log",
+      "log_sha256": "43e91d65496ec61e",
+      "notes": "2026-12-05T04:17:57 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh2-retirement-pump/build-bridge-TestGlobalSSBORowRange.log（26 行 / 2602 字节 / sha256 前缀 43e91d65496ec61e）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestGlobalSSBORowRange --parallel 1` 于 2026-12-05T04:17:14 退出码 0；汇总行「[#25][ObjectLogger:1] === TestGlobalSSBORowRange: 全部测试通过 ===」，断言 未计数 项、失败 0 项"
+    }
+  ],
+  "deliverables": [
+    "inc\\hgl\\vk\\DeferredRetirementQueue.h：Pump 的 Record 拷贝前置到任何回调之前，判定改传副本的 token，消除 Query 回调触发记录表重分配后引用与 token 实参双双悬空、进而按野指针调用释放函数的缺陷；Complete 分支仍先 DeleteSwap 再回调，倒序加 DeleteSwap 的「延后一轮、不跳过」语义与对外签名、统计字段均未变；同步修正该处注释，写明拷贝必须早于 Query 的原因与下标稳定性依据",
+    "src\\ecs\\tests\\TestDeferredRetirementQueue.cpp：新增 Q7（Query 回调经 Enqueue 与 Reserve 两条路径触发扩容）、Q8（释放回调扩容加回调内递归 Pump 与 Drain 守卫）、Q9（同址重建拒旧票据、票据不作废、身份不等于 this）、Q10（凭关闭证据 Drain 不回调、调用方处置恰好一次、二次 Drain 幂等）、Q11（非法线程端到端：拿不到票据则泵动无从销毁），并补 HitRelease 计数回调与 GrowingQueryOracle 判定器；Q1 至 Q6 的 60 项基线逐字保留，合计 141 项",
+    "src\\ecs\\tests\\TestRetirementQueueSource.cpp：新增 S7（泵动释放回调内归还借用），遍历 cpu_only_ring 的两种取值，分别覆盖「经队列投递」与「CPU-only 环直接销毁」两条交付路径，断言等待项留到下一轮、恰好一次销毁、无泄漏、环销毁账记满；为此在载荷析构里加可挂接的 g_on_payload_destroy 钩子（默认空，既有用例不受影响）；既有 37 项基线保留，合计 67 项"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestDeferredRetirementQueue --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T04:17:57",
+    "notes": "驱动脚本 files/close_build.py（会话产物，不入库）：两配置各先串行构建 6 个生产库（ULRE.ECS.Core / ULRE.ECS.Render / ULRE.Work / ULRE.WorldAssembly / ULRE.SceneGraph / ULRE.Vulkan），再串行构建 25 个测试目标，任一退出码非 0 立即中止；本轮 62 次构建全部 exit=0。逐目标记录（built_at / build_exit / build_tail）写入 files/rh2-retirement-pump-build-only.json（每配置 25 条），首个生产库构建于 2026-12-05T04:15:16，末次直接运行时间 2026-12-05T04:17:57；每次构建的完整输出另存 files/logs/rh2-retirement-pump/<配置>-build-<目标>.log。测试不经 ctest：files/direct_run.py 直接运行两配置下 25 个可执行文件各一次，共 50 次（tests[] 含 build 与 build-bridge 各 25 条）。"
+  },
+  "notes": [
+    "本步的验收动词是「验证」：以场景测试证明泵动路径无悬空、无丢记录且恰好一次销毁，并修正测试暴露的真实缺陷。审计逐项对照验收场景后，真实缺陷只有一处（G1，Pump 跨 Query 回调持有表内引用），其余场景在改造前即安全，本步为它们补上回归护栏。",
+    "公开头文件改动按门禁要求同时给出 build 与 build-bridge 两配置证据。",
+    "红证据（实测推翻了计划里的保守假设）：plan.md 原以为 MSVC 默认不启用 _CRTDBG_DELAY_FREE_MEM_DF、释放块不填 0xDD，故 G1 的悬空读取可能静默通过、拿不到确定性红，因而准备沿用 rh2-retire-reserve 的「结构性修正加强制重分配回归测试」口径。实测 Q7 在 Query 回调里连续 Enqueue 触发多次重分配后，拷贝语句读到已释放堆块，copy.release 跳到野指针，两个配置的 exe 都以 0xC0000005（退出码 3221225477）中止，日志只剩启动头、连汇总行都打不出。因此本步有真实的红到绿：修正前崩溃，修正后 TestDeferredRetirementQueue 141 项与 TestRetirementQueueSource 67 项两配置全绿。plan.md 的落地设计已按实测改写，不再声称「不引入依赖分配器行为的红」。",
+    "取红过程中修正了两处测试自身的问题，均已记录在案：其一，GrowingQueryOracle 的 Query 是 const override 却要递减 spare_left 与递增 next_serial，MSVC 报 C3490，把这两个成员声明为 mutable 后通过（同文件既有 SetOracle 只读故无此问题）；其二，S7 首轮把第二轮的期望写成 ring.Pump 返回 0，但 inc\\hgl\\vk\\ResourceRetirementRing.h:170 的构造函数第三参 cpu_only_ring 默认 false，:523 的直接销毁快捷路径要求 cpu_only 与 DomainProvesNoGpuUses 同时成立，默认构造的环走 Reserve 加 CommitReservation 投递，故返回 1。改法不是把期望改对了事，而是让 S7 遍历 cpu_only_ring 的两种取值，分别断言两条交付路径各自的返回值，覆盖面反而更全。",
+    "为什么拷贝必须前置而不是只前置 token：Query 返回后 Complete 分支还要读 owner、payload 与 release 三个字段，若只把 token 拷出来、记录本体仍按引用读，重分配后这三个字段同样悬空。整条 Record 前置拷贝是唯一能同时覆盖判定与释放两个阶段的写法。拷贝成本是每条 5 个指针宽度的字段，且 Pending 与 Unknown 分支也各拷一次，这是换取正确性的必要代价。",
+    "为什么下标 i 在回调之后仍然有效：Query 与释放回调能对本队列做的只有 Enqueue、Reserve、CommitReservation 与 CancelReservation，前三者只向记录表尾部追加、后者只动票据表；Drain 在泵动中被守卫拒绝。追加不改变既有元素的下标，重分配保持元素顺序，因此 DeleteSwap(i) 删的仍是本轮判定的那一条。倒序遍历保证被换到当前位置的条目只是延后一轮，不会被跳过——这一点由既有 TestPumpDoesNotSkipSwappedRecords 独立钉住。",
+    "审计中排除的两个候选（不修，理由记录在此以免后续重复讨论）：其一，inc\\hgl\\vk\\DeferredRetirementQueue.h:440 在 pumping 守卫之前就把 released_last_pump 清零，看似会让重入调用污染统计，但外层 Pump 在 :495 循环结束时用本轮 released 覆盖该字段，重入返回 0 且不写统计，故该清零不可观测，不构成缺陷；其二，pumping 标志不是 RAII，抛出异常的回调会让它悬挂，但异常不在本步验收场景清单内，且环侧路径的 Ledger::Destroy 是 noexcept，本步不扩大范围去改异常纪律。",
+    "既有覆盖的复用口径（避免重复造用例、也避免虚报新增）：递归 Pump 与泵动中 Drain 的环侧护栏已由 src\\ecs\\tests\\TestRetirementQueueSource.cpp:205 的 S3 与 S4 覆盖，空判定器与部分完成已由 src\\ecs\\tests\\TestRetirementQueueSource.cpp:175 与 :142 覆盖，逆序完成已由 src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:198 覆盖，整表移交已由 src\\ecs\\tests\\TestDeferredRetirementQueue.cpp:178 覆盖，来源身份的同址重建已由 src\\ecs\\tests\\TestRetirementQueueSource.cpp:234 覆盖，借用的两种归还顺序已由 src\\ecs\\tests\\TestRetirementTransaction.cpp:275 的 T8 覆盖，双队列同号与跨队列票据已由 TestRetirementReservation 覆盖。本步真正新增的是 Q7 至 Q11 与 S7 六组用例；Q9 补的是「队列身份」侧的同址重建（既有只覆盖来源身份侧），Q11 补的是「非法线程拿不到票据到泵动无从销毁」的端到端链接（来源闸门本身已有 C10 单元覆盖）。",
+    "验证方式（按本轮要求不使用 ctest）：两配置逐目标串行构建（--parallel 1，规避基线第 9 节的并发 LNK1163 与 LNK1235，MSBUILDDISABLENODEREUSE=1），脚本 files/close_build.py，记录 files/rh2-retirement-pump-build-only.json；随后 files/direct_run.py 直接执行 E:\\ULRE\\build\\out\\Windows_64_Debug 与 E:\\ULRE\\build-bridge\\out\\Windows_64_Debug 下的 25 个测试可执行文件各一次，共 50 次（cwd=E:\\ULRE），stdout 与 stderr 全量落盘 files/logs/rh2-retirement-pump/。本轮每配置断言合计 6684 项，失败 0 项。相对上一步基线的变化只有两处：TestDeferredRetirementQueue 由 60 项增至 141 项、TestRetirementQueueSource 由 37 项增至 67 项；其余 23 个目标的断言数逐字不变（Borrow 238、SlotMapCapacity 465、DomainResolve 86、Domain 101、HandleCore 105、HandleCodec 48、Lifecycle 94、DependencyGraph 233、TelemetryLedger 22、ReleaseContext 4210、RetirementTransaction 130、Reservation 100、UnloadAdmission 118、RegistryCommit 101、ManagedResource 353、ModelTemplateHandleLifecycle 16、PrimitiveHandleLifecycle 15、TextureHandleLifecycle 20、MaterialRecipeHandleLifecycle 13、PipelineHandleLifecycle 8；CredentialClock、SubmissionTracker、GlobalSSBORowRange 不打印断言计数）。",
+    "TestRetirementTransaction 本步无需迁移：Pump 的对外签名、返回值语义与统计字段均未变，改的只是回调期间的存储纪律，两配置实测仍为 130 项。TestRetirementReservation 同理仍为 100 项。",
+    "代码提交后重新跑了一遍 files/direct_run.py，使 build.verified_at 晚于三个源文件的最后提交时间，满足门禁的时间序要求。",
+    "前置说明：任务图中本步的权威前置是 rh2-release-context 与 rh2-retire-transaction 两项（doc/resource-handle-task-graph.json 的 rh2-retirement-pump 条目），证据按该清单声明。",
+    "范围说明：验收原文后半句「交互测试覆盖依赖阻塞重试、预留失败/取消、重复退休/归还和 owner 关闭」属 rh2-interaction-tests，「R2 原始逐条条件与会话 GPU 门禁均完成后才通过核心门禁」属 rh2-core-gate，均不在本步声明为已满足。"
+  ]
+}
