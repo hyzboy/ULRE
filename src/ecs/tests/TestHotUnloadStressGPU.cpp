@@ -151,18 +151,10 @@ namespace
     };
 }//namespace
 
-int main(int, char **)
+/// 真机检查体。环/oracle/槽表都在本函数作用域内，退出即析构，
+/// 保证提交环 wrapper 的生命周期严格短于设备。
+static int RunHotUnloadChecks(Fixture &f)
 {
-    logger::InitLogger(OS_TEXT("TestHotUnloadStressGPU"));
-
-    Fixture f;
-    if (!f.Setup())
-    {
-        GLogWarning(u8"TestHotUnloadStressGPU: 无可用窗口/Vulkan 设备，跳过真机验收");
-        f.Teardown();
-        return 0;
-    }
-
     GenerationalSlotMap<GeometryAssetTag, Resource> slots;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
         slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
@@ -267,32 +259,80 @@ int main(int, char **)
               "环的销毁计数增量必须与实测一致");
     }
 
-    // ── 3. 无效凭据：退役必须被拒，且不得掩盖句柄已失效 ──────────────────
+    // ── 3. 无效凭据：退役必须被**原子拒绝** ──────────────────────────────
+    //
+    // 拒绝的契约是「什么都没发生」：句柄仍可解析到同一载荷，所有权仍在原主，
+    // 退役计数不变。只有被受理的退役才使句柄当场失效。
     {
         Resource *res = new Resource(999);
         const auto handle = ring.Acquire(res);
 
+        const auto   before           = ring.GetStats();
+        const uint32 pending_before   = ring.PendingRetirementCount();
+
         const bool accepted = ring.Retire(handle, GpuSubmissionToken(), "no-token");
 
         Check(!accepted, "无凭据的退役必须被拒（永远无法证明完成）");
-        Check(ring.Resolve(handle) == nullptr,
-              "退役被拒时句柄**仍然**已失效（这一步不可逆，不能假装没发生）");
-        Check(1 == Resource::alive, "被拒的载荷必须仍然存在（由调用方处置，本环不吞）");
+        Check(ring.Resolve(handle) == res,
+              "退役被拒后句柄必须仍解析到同一载荷（拒绝不得改变任何状态）");
+        Check(1 == Resource::alive, "被拒的载荷必须仍然存在（所有权不变，本环不吞）");
 
-        Check(ring.GetStats().retire_rejected >= 1ull, "被拒的退役必须计数");
+        const auto after = ring.GetStats();
+        Check(after.retired == before.retired, "被拒的退役不得增加 retired 计数");
+        Check(after.retire_rejected > before.retire_rejected, "被拒的退役必须计数");
+        Check(after.rejected_token > before.rejected_token, "拒绝原因必须归到 token 缺失");
+        Check(pending_before == ring.PendingRetirementCount(),
+              "被拒的退役不得留下任何在途记录");
 
-        // 收尾：调用方自己处置（真实生产里这是关闭静默点）
-        delete res;
+        // 收尾：走真实路径销毁，验证被拒后仍能正常退役并恰好销毁一次。
+        GpuSubmissionToken token;
+        Check(f.SubmitOnce(&token).IsSubmitted(), "收尾提交必须成功");
+
+        Check(ring.Retire(handle, token, "after-reject"), "被拒后仍可正常退役");
+        Check(ring.Resolve(handle) == nullptr, "受理后句柄必须当场失效");
+
+        for (int i = 0; i < 1000 && ring.PendingRetirementCount() > 0; ++i)
+        {
+            ring.Pump(&oracle);
+            if (ring.PendingRetirementCount() > 0)
+                SleepSecond(0.005);
+        }
+
+        Check(0u == ring.PendingRetirementCount(), "收尾退役必须完成出队");
+        Check(0 == Resource::alive, "收尾退役必须销毁载荷");
     }
 
-    if (g_failed != 0)
+    Check(0u == ring.PendingRetirementCount(), "结束时不得残留未完成的退役记录");
+    Check(0u == ring.WaitingBorrowCount(), "结束时不得残留等待借用的退役");
+    Check(0 == Resource::alive, "结束时不得残留载荷");
+
+    return g_failed;
+}
+
+int main(int, char **)
+{
+    logger::InitLogger(OS_TEXT("TestHotUnloadStressGPU"));
+
+    Fixture f;
+    if (!f.Setup())
     {
-        GLogError(u8"=== TestHotUnloadStressGPU: %d 项检查，%d 项失败 ===", g_checks, g_failed);
+        GLogWarning(u8"TestHotUnloadStressGPU: 无可用窗口/Vulkan 设备，跳过真机验收");
         f.Teardown();
+        return 0;
+    }
+
+    // 先让环/oracle 析构，再关闭设备。
+    const int failures = RunHotUnloadChecks(f);
+    const int checks   = g_checks;
+
+    f.Teardown();
+
+    if (failures != 0)
+    {
+        GLogError(u8"=== TestHotUnloadStressGPU: %d 项检查，%d 项失败 ===", checks, failures);
         return 1;
     }
 
-    GLogInfo(u8"=== TestHotUnloadStressGPU: %d 项全部通过（真机热卸载压力）===", g_checks);
-    f.Teardown();
+    GLogInfo(u8"=== TestHotUnloadStressGPU: %d 项全部通过（真机热卸载压力）===", checks);
     return 0;
 }
