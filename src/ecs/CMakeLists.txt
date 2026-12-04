@@ -714,6 +714,12 @@ add_ecs_test(TestHotUnloadStressGPU tests/TestHotUnloadStressGPU.cpp)
 # 资源遥测账本（P4-1）：纯 CPU 聚合语义。
 add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp)
 
+# 资源遥测协议（P4-3）：字段契约。实现编在 ULRE_ENABLE_DEBUG_BRIDGE 门控内，
+# 关闭时不注册目标（与 TestSyncShadowContrast 同一口径，避免基线构建 LNK2019）。
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    add_ulre_unit_test(TestResourceTelemetryJson tests/TestResourceTelemetryJson.cpp LIBS ULRE.Vulkan)
+endif()
+
 # 材质数据块资产层：三种文件形态 → 同一句柄、坏输入留在表里、无设备上传软失败。
 add_ecs_test(TestMaterialDataBlockAsset tests/TestMaterialDataBlockAsset.cpp)
 
@@ -1291,6 +1297,16 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceTelemetryLedger
         PROPERTIES LABELS "ecs;resource_handle;telemetry" TIMEOUT 60)
+
+    # 资源遥测协议（P4-3）：仅在开启 DebugBridge 时存在
+    if(ULRE_ENABLE_DEBUG_BRIDGE)
+        add_test(
+            NAME TestResourceTelemetryJson
+            COMMAND TestResourceTelemetryJson)
+        set_tests_properties(
+            TestResourceTelemetryJson
+            PROPERTIES LABELS "ecs;resource_handle;telemetry;debug_bridge" TIMEOUT 60)
+    endif()
 
     add_test(
         NAME TestMaterialDataBlockAsset
