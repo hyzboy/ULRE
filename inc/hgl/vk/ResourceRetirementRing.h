@@ -118,7 +118,9 @@ namespace hgl::graph
             }
 
             // ③ 先入队。被拒时**什么都不变**。
-            if (!retirement->Enqueue(payload, nullptr, DestroyPayload, token, reason))
+            //    `owner` 传本环：共享队列时释放统计必须按来源归属，不能把别人的
+            //    销毁数算到自己头上（也便于 `PendingCount(this)` 精确查询）。
+            if (!retirement->Enqueue(payload, this, DestroyPayload, token, reason))
             {
                 ++stats.retire_rejected;
                 ++stats.rejected_queue;
@@ -138,17 +140,14 @@ namespace hgl::graph
             return true;
         }
 
-        /// 泵一次：只销毁已证明完成的载荷。返回本次销毁数。
+        /// 泵一次：只销毁**本环**已证明完成的载荷。返回本次销毁数。
         int Pump(const SubmissionCompletionOracle *oracle)
         {
-            const uint64 before = retirement->GetStats().total_released;
-            retirement->Pump(oracle);
-            const uint64 after = retirement->GetStats().total_released;
+            const int released = retirement->Pump(oracle, this);
 
-            const uint64 destroyed = after - before;
-            stats.destroyed += destroyed;
+            stats.destroyed += static_cast<uint64>(released);
 
-            return static_cast<int>(destroyed);
+            return released;
         }
 
         Stats GetStats() const
@@ -158,7 +157,7 @@ namespace hgl::graph
             return snapshot;
         }
 
-        /// 仍在等待完成证明的载荷数
-        uint32 PendingRetirementCount() const { return retirement->PendingCount(); }
+        /// 仍在等待完成证明的载荷数（**只算本环**，共享队列时不会串账）。
+        uint32 PendingRetirementCount() const { return retirement->PendingCount(this); }
     };
 }//namespace hgl::graph

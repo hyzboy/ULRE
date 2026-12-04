@@ -601,6 +601,9 @@ add_ulre_unit_test(TestResourceDependencyGraph tests/TestResourceDependencyGraph
 # 退役事务（R2-4）：拒绝不得产生半截状态，句柄必须保持有效。
 add_ecs_test(TestRetirementTransaction tests/TestRetirementTransaction.cpp)
 
+# 退役队列来源归属（R2-6）：共享队列按来源统计，重入与泵动中 Drain 受控。
+add_ecs_test(TestRetirementQueueSource tests/TestRetirementQueueSource.cpp)
+
 # 纹理资产句柄化（P2-1）：结构契约 + 空表解析必须失败。需要 ULRE::Engine
 # 才能拿到 TextureAssetTable 的真实实现。
 add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
@@ -1605,6 +1608,14 @@ if(BUILD_TESTING)
         COMMAND TestRetirementTransaction)
     set_tests_properties(
         TestRetirementTransaction
+        PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
+
+    # 退役队列来源归属（R2-6）
+    add_test(
+        NAME TestRetirementQueueSource
+        COMMAND TestRetirementQueueSource)
+    set_tests_properties(
+        TestRetirementQueueSource
         PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
 
     # 纹理资产句柄化（P2-1）

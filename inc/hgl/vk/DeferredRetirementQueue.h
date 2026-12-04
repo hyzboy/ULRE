@@ -86,6 +86,10 @@ namespace hgl::graph
         ValueArray<Record> records;
         Stats              stats;
 
+        /// 泵动期间的重入计数：回调里再调用 Pump 时**延后**到外层循环，
+        /// 而不是在正在被删除元素的数组上再开一次迭代。
+        bool pumping = false;
+
     public:
 
         DeferredRetirementQueue() = default;
@@ -133,9 +137,13 @@ namespace hgl::graph
          * 泵一次：只释放已**证明完成**的条目。
          *
          * `oracle == nullptr` ⇒ 没有任何判定依据 ⇒ 全部保留（返回 0）。
-         * 返回本次释放数。
+         *
+         * @param owner_filter 非空时只处理 `owner == owner_filter` 的记录，
+         *        返回的也是该来源的释放数 —— 共享队列时每个环只能统计自己的。
+         * @return 本次释放数（已按 owner_filter 过滤）
          */
-        int Pump(const SubmissionCompletionOracle *oracle)
+        int Pump(const SubmissionCompletionOracle *oracle,
+                 const void *owner_filter = nullptr)
         {
             stats.released_last_pump = 0;
 
@@ -145,12 +153,22 @@ namespace hgl::graph
                 return 0;
             }
 
+            // 重入：回调里再次 Pump ⇒ 直接返回 0，由外层循环继续处理剩余记录。
+            // 否则在 DeleteSwap 正在改写的数组上再开一次倒序迭代会漏项/越界。
+            if (pumping)
+                return 0;
+
+            pumping = true;
+
             int released = 0;
 
             // 倒序 + DeleteSwap：被换到当前位置的条目只是延后一轮，不会被跳过。
             for (int i = records.GetCount() - 1; i >= 0; --i)
             {
                 const Record &record = records[i];
+
+                if (owner_filter && record.owner != owner_filter)
+                    continue;
 
                 switch (oracle->Query(record.token))
                 {
@@ -178,6 +196,8 @@ namespace hgl::graph
                 }
             }
 
+            pumping = false;
+
             stats.pending_count = static_cast<uint32>(records.GetCount());
             stats.released_last_pump = static_cast<uint64>(released);
 
@@ -186,6 +206,20 @@ namespace hgl::graph
 
         /// 当前待释放记录数
         uint32 PendingCount() const { return static_cast<uint32>(records.GetCount()); }
+
+        /// 指定来源的待释放记录数（共享队列时用）。
+        uint32 PendingCount(const void *owner_filter) const
+        {
+            if (!owner_filter)
+                return PendingCount();
+
+            uint32 count = 0;
+            for (int i = 0; i < records.GetCount(); ++i)
+                if (records[i].owner == owner_filter)
+                    ++count;
+
+            return count;
+        }
 
         /// 只读视图（关闭期对账 / 诊断）
         const ValueArray<Record> &GetRecords() const { return records; }
@@ -202,14 +236,20 @@ namespace hgl::graph
          *
          * 用于「设备已证明静默」的关闭点：那时逐个回调没有意义，调用方按自己的
          * 销毁顺序统一处理。**未证明静默时不得调用** —— 那等于用关闭掩盖未知。
+         *
+         * @return false = 正在泵动中（不得在迭代期间清表）；调用方应在泵动结束后重试。
          */
-        void Drain(ValueArray<Record> &out)
+        bool Drain(ValueArray<Record> &out)
         {
+            if (pumping)
+                return false;
+
             for (int i = 0; i < records.GetCount(); ++i)
                 out.Add(records[i]);
 
             records.Clear();
             stats.pending_count = 0;
+            return true;
         }
     };
 }//namespace hgl::graph
