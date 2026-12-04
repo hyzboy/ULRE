@@ -118,6 +118,9 @@ namespace hgl::graph
         const PrimitiveAsset *FindByUri(const U8String &resource_id)const;
 
     public:     // 代际句柄（P2-2）
+
+        using HandleSlotMap = GenerationalSlotMap<PrimitiveAssetTag, PrimitiveAsset>;
+
         //
         // 跨帧持有 `const PrimitiveAsset*` 在本表 `Clear()` 后悬空。改为持有
         // `PrimitiveHandle`：`Clear()` 先让全部句柄失效，此后 `Resolve()` 返回
@@ -145,6 +148,40 @@ namespace hgl::graph
         {
             return slot_map.GetStats();
         }
+
+    public:     // 清域（R3-E）
+
+        /**
+         * 准入关闭句柄域：走 `TryClose`，而不是等析构里的违约兜底。
+         *
+         * `Clear()` 只让句柄失效并销毁条目，**不关闭域**；域此前一直由
+         * `~GenerationalSlotMap` 兜底关闭，那条路径不做任何占用准入，于是
+         * 「还有借用没归还」也会被静默关掉并记一次违约。本方法把准入判定
+         * 提前到设备关闭协议的清域阶段，让占用如实阻塞关闭。
+         *
+         * 幂等：已准入关闭过返回 `AlreadyClosed`（同样算成功）。
+         * `out_blockers` 非空时回填占用归因（成功与阻塞路径都会写）。
+         *
+         * @param graph 依赖图；nullptr = 不普查跨域依赖租约，只按表内占用判定
+         */
+        HandleSlotMap::CloseResult CloseHandles(const ResourceDependencyGraph *graph = nullptr,
+                                                HandleSlotMap::CloseBlockers *out_blockers = nullptr)
+        {
+            return slot_map.TryClose(graph,out_blockers);
+        }
+
+        /// 只读占用普查（不进入 Closing，不改任何状态）。
+        void SampleHandleOccupancy(HandleSlotMap::CloseBlockers &out,
+                                   const ResourceDependencyGraph *graph = nullptr) const
+        {
+            out = slot_map.PeekCloseBlockers(graph);
+        }
+
+        /// 本域是否由准入关闭（而非违约兜底）。
+        bool HandlesClosedViaAdmission() const { return slot_map.ClosedViaAdmission(); }
+
+        /// 句柄域身份（0 = 尚未建域）。
+        uint64 GetHandleDomain() const { return slot_map.GetDomain(); }
 
     public:
 

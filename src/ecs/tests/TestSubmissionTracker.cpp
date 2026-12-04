@@ -1840,6 +1840,7 @@ public:
     bool fail_stop_producers     = false;
     bool fail_resolve_recorded   = false;
     bool fail_retire_resources   = false;
+    bool fail_close_domains      = false;   ///< R3-E：清域阶段拒绝
     bool fail_destroy_dependents = false;
     bool fail_destroy_device     = false;
     bool silent_fail             = false;   ///< 失败时不填 reason（测状态机补默认值）
@@ -1850,13 +1851,21 @@ public:
     bool     lost_after_drain     = false;  ///< 过闸后才显现丢失（仍不得进静默点）
 
     ShutdownBlockage residual;              ///< SampleResidual 回填的证据
+    ResourceCloseBlockage resource_residual;        ///< R3-E：静默点前的资源占用
+    ResourceCloseBlockage resource_residual_at_close;///< R3-E：清域阶段重新普查到的占用
 
     // 观测点
     uint32_t stop_admissions=0u, stop_producers=0u, resolve_recorded=0u;
-    uint32_t drain=0u, quiesce=0u, retire=0u;
+    uint32_t drain=0u, quiesce=0u, retire=0u, close_domains=0u;
     uint32_t destroy_dependents=0u, destroy_device=0u, sample_residual=0u;
     bool     drain_ok_happened=false;
     AnsiString order;
+
+    // R3-E：清域时刻的先后事实（用来证明「清域严格晚于回收、早于销毁」）
+    uint32_t quiesce_seen_at_close_domains    = 0u;
+    uint32_t retire_seen_at_close_domains     = 0u;
+    uint32_t dependents_seen_at_close_domains = 0u;
+    uint32_t destroy_seen_at_close_domains    = 0u;
 
     void Mark(const char *tag) { order = order + tag; order = order + ">"; }
 
@@ -1913,6 +1922,35 @@ public:
         return !fail_retire_resources;
     }
 
+    bool CloseDomains(DeviceCloseReport &io) override
+    {
+        ++close_domains; Mark("C");
+
+        quiesce_seen_at_close_domains    = quiesce;
+        retire_seen_at_close_domains     = retire;
+        dependents_seen_at_close_domains = destroy_dependents;
+        destroy_seen_at_close_domains    = destroy_device;
+
+        // 清域阶段重新普查（真实实现同样会重采一次）。
+        io.resource_blockage = resource_residual_at_close;
+
+        if(fail_close_domains)
+        {
+            if(!silent_fail) io.reason = "fake domain close refusal";
+            return false;
+        }
+
+        // 用生产侧同一个纯函数裁决，避免测试里另写一套判定。
+        const DomainCloseVerdict verdict =
+            EvaluateDomainClose(io.resource_blockage,/*quiesce_proven=*/true,IsDeviceLost());
+        if(verdict.can_close)
+            return true;
+
+        io.device_lost = verdict.device_lost;
+        if(!silent_fail) io.reason = verdict.reason;
+        return false;
+    }
+
     bool DestroyDependents(DeviceCloseReport &io) override
     {
         ++destroy_dependents; Mark("N");
@@ -1937,6 +1975,7 @@ public:
         const_cast<FakeCloseHooks*>(this)->Mark("S");
         ++const_cast<FakeCloseHooks*>(this)->sample_residual;
         io.blockage      = residual;
+        io.resource_blockage = resource_residual;
         io.records_left  = residual.unproven_submitted + residual.unresolved_reserved
                          + residual.device_lost_records;
         io.leases_left   = residual.outstanding_leases;
@@ -1971,7 +2010,7 @@ static int ScenarioCloseHappyPath()
         return 395;
     if(!Check(report.attempts==1u,"首次退休尝试即成功"))
         return 396;
-    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>N>X>"),"阶段次序必须严格等于权威次序"))
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>C>N>X>"),"阶段次序必须严格等于权威次序"))
         return 397;
     if(!Check(hooks.quiesce==1u && hooks.retire==1u && hooks.destroy_dependents==1u
               && hooks.destroy_device==1u,"每阶段恰好执行一次，不得重复"))
@@ -2048,7 +2087,7 @@ static int ScenarioCloseBlockedAndRetry()
             return 414;
         if(!Check(report.attempts==2u && hooks.drain==2u,"成功时的尝试数应为 2"))
             return 415;
-        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>T>N>X>"),"重试后次序仍严格"))
+        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>T>C>N>X>"),"重试后次序仍严格"))
             return 416;
     }
 
@@ -3282,6 +3321,491 @@ static int ScenarioRecordAudit()
     return 0;
 }
 
+/* 31：R3-E 清域协议之一 —— 外部持有者占用在静默点前阻塞，且零销毁。rc 580-586
+ *
+ * 缺陷背景：关闭闸门此前只看 `ShutdownBlockage`（提交追踪器一侧），资源句柄域的
+ * 未归还借用/仍在录制/在世依赖租约完全不在其中，设备可以在资源域仍被占用时判
+ * Closed，那些域随后只能由析构里的违约兜底收场。 */
+static int ScenarioCloseDomainPreQuiesceBlock()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 1u;
+    policy.retry_sleep_us = 0ull;
+
+    struct Case { ResourceCloseBlockage occ; const char *tag; };
+    Case cases[3];
+    cases[0].occ.borrow_slots      = 2u; cases[0].tag = "borrow=2";
+    cases[1].occ.recording_units   = 1u; cases[1].tag = "recording=1";
+    cases[2].occ.dependency_leases = 3u; cases[2].tag = "dep_leases=3";
+
+    for(int i=0;i<3;++i)
+    {
+        FakeCloseHooks hooks;
+        hooks.resource_residual = cases[i].occ;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status==DeviceCloseStatus::Blocked,"外部资源占用必须在静默点前阻塞关闭"))
+            return 580+i;
+        if(!Check(hooks.quiesce==0u && hooks.retire==0u && hooks.close_domains==0u,
+                  "资源占用未清时不得静默、回收或清域"))
+            return 580+i;
+        if(!Check(hooks.destroy_dependents==0u && hooks.destroy_device==0u,
+                  "资源占用未清时不得销毁任何东西"))
+            return 580+i;
+        if(!Check(report.reason.Contains(cases[i].tag),"reason 必须逐项归因到具体占用"))
+            return 580+i;
+        if(!Check(report.reason.Contains("close blocked by resource occupancy"),
+                  "纯资源阻塞必须写明是资源占用而不是 tracker 证据"))
+            return 580+i;
+        if(!Check(report.resource_blockage.BlocksBeforeQuiesce(),"报告必须带回资源占用快照"))
+            return 580+i;
+    }
+
+    // tracker 单独阻塞：reason 必须与既有口径逐字一致，不得被资源侧改写
+    {
+        FakeCloseHooks hooks;
+        hooks.residual.unproven_submitted  = 1u;
+        hooks.residual.unresolved_reserved = 2u;
+        hooks.residual.outstanding_leases  = 3u;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Blocked,
+                  "tracker 证据未清仍必须 Blocked"))
+            return 583;
+        if(!Check(report.reason==AnsiString("close blocked by tracker evidence: unproven=1 reserved=2 leases=3"),
+                  "tracker 单独阻塞的 reason 必须逐字不变"))
+            return 583;
+    }
+
+    // 两侧同时阻塞：tracker 原文在前，资源占用追加在后
+    {
+        FakeCloseHooks hooks;
+        hooks.residual.outstanding_leases    = 1u;
+        hooks.resource_residual.borrow_slots = 4u;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Blocked,
+                  "两侧同时阻塞仍是 Blocked"))
+            return 584;
+        if(!Check(report.reason==AnsiString("close blocked by tracker evidence: unproven=0 reserved=0 leases=1"
+                                            "; resource occupancy: borrow=4 recording=0 dep_leases=0"),
+                  "合并归因必须保留 tracker 原文并追加资源占用"))
+            return 584;
+    }
+
+    // 域仅仅存活不算阻塞：否则任何尚未回收的空表都会把关闭永久堵死
+    {
+        FakeCloseHooks hooks;
+        hooks.resource_residual.domains_alive         = 7u;
+        hooks.resource_residual.domains_closing       = 2u;
+        hooks.resource_residual.first_blocking_domain = 0x1234ull;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
+                  "纯诊断字段不得参与闸门判定"))
+            return 585;
+    }
+
+    // 摘要必须把资源侧占用一并日志化，否则线上无从判断「还差什么」
+    {
+        FakeCloseHooks hooks;
+        hooks.resource_residual.borrow_slots = 1u;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Blocked,
+                  "有借用未归还时必须 Blocked"))
+            return 586;
+        const AnsiString s=report.ToString();
+        if(!Check(s.Contains("res_blockage=1/0/0/0"),"摘要必须带上资源占用四项"))
+            return 586;
+        if(!Check(s.Contains("res_domains=0/0"),"摘要必须带上域存活/关闭中计数"))
+            return 586;
+    }
+
+    return 0;
+}
+
+/* 32：R3-E 清域协议之二 —— 在途释放任务不构成静默点前的租约循环。rc 590-596
+ *
+ * 在途释放任务要靠 GPU 完成证明收敛，而完成证明要靠关闭协议推进。把它算进静默点
+ * 前的闸门就是真正的互等；它由贡献者在回收阶段驱动到终态，清域阶段再校验。 */
+static int ScenarioCloseDomainPendingTaskNoCycle()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 1u;
+    policy.retry_sleep_us = 0ull;
+
+    /* 32a：只有在途任务 -> 静默点照常通过，回收照常执行 */
+    {
+        FakeCloseHooks hooks;
+        hooks.resource_residual.pending_release_tasks = 2u;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
+                  "在途释放任务单独存在时不得阻塞关闭"))
+            return 590;
+        if(!Check(hooks.quiesce==1u && hooks.retire==1u,"在途任务不得挡住静默点与回收"))
+            return 590;
+        if(!Check(hooks.close_domains==1u,"必须走到清域阶段"))
+            return 590;
+    }
+
+    /* 32b：回收后在途任务仍未收敛 -> 清域阶段拦住，禁止销毁 */
+    {
+        FakeCloseHooks hooks;
+        hooks.resource_residual.pending_release_tasks        = 2u;
+        hooks.resource_residual_at_close.pending_release_tasks = 2u;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status==DeviceCloseStatus::Error,"过静默点后清域失败只能是 Error"))
+            return 591;
+        if(!Check(report.stage==DeviceCloseStage::CloseDomains,"失败阶段必须归因到清域"))
+            return 591;
+        if(!Check(hooks.destroy_dependents==0u && hooks.destroy_device==0u,
+                  "清域未过不得销毁依赖或设备"))
+            return 591;
+        if(!Check(report.reason.Contains("release_tasks=2"),"清域 reason 必须写明在途任务数"))
+            return 591;
+    }
+
+    /* 32c：回收把在途任务驱动到终态 -> 清域通过 */
+    {
+        FakeCloseHooks hooks;
+        hooks.resource_residual.pending_release_tasks = 5u;
+        // resource_residual_at_close 保持全零：贡献者已在回收里把任务收敛完毕
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
+                  "在途任务收敛后清域必须放行"))
+            return 592;
+        if(!Check(hooks.destroy_device==1u,"清域通过后必须销毁设备"))
+            return 592;
+    }
+
+    /* 32d：清域时新普查到外部占用（回收期间归还失败）-> 同样拦住 */
+    {
+        FakeCloseHooks hooks;
+        hooks.resource_residual_at_close.borrow_slots = 1u;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Error,
+                  "清域时仍有借用未归还必须 Error"))
+            return 593;
+        if(!Check(hooks.destroy_device==0u,"此时不得销毁设备"))
+            return 593;
+        if(!Check(report.reason.Contains("borrow=1"),"必须归因到具体借用数"))
+            return 593;
+    }
+
+    /* 32e：贡献者直接拒绝清域 -> Error，且 reason 不得为空 */
+    {
+        FakeCloseHooks hooks;
+        hooks.fail_close_domains = true;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Error,
+                  "清域钩子拒绝时只能是 Error"))
+            return 594;
+        if(!Check(report.reason.Contains("fake domain close refusal"),"必须保留钩子给出的原因"))
+            return 594;
+        if(!Check(hooks.destroy_dependents==0u && hooks.destroy_device==0u,"拒绝清域后零销毁"))
+            return 594;
+    }
+
+    /* 32f：拒绝却不填原因 -> 状态机补默认原因（禁止「失败但无从追溯」） */
+    {
+        FakeCloseHooks hooks;
+        hooks.fail_close_domains = true;
+        hooks.silent_fail        = true;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Error,
+                  "静默失败同样只能是 Error"))
+            return 595;
+        if(!Check(!report.reason.IsEmpty(),"Blocked/Error 必带非空 reason"))
+            return 595;
+        if(!Check(report.reason.Contains("CloseDomains"),"默认原因必须点名失败阶段"))
+            return 595;
+    }
+
+    /* 32g：清域失败不得退回 Blocked（静默点已过，不可中断） */
+    {
+        FakeCloseHooks hooks;
+        hooks.fail_close_domains = true;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+        if(!Check(status!=DeviceCloseStatus::Blocked,"过静默点后不得再退回 Blocked"))
+            return 596;
+        if(!Check(!report.IsTerminalSuccess(),"清域失败不算终态成功"))
+            return 596;
+        if(!Check(report.attempts==1u,"清域失败不触发重试"))
+            return 596;
+    }
+
+    return 0;
+}
+
+/* 33：R3-E 清域协议之三 —— 阶段序里清域严格晚于回收、早于销毁。rc 600-603 */
+static int ScenarioCloseDomainStageOrder()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 1u;
+    policy.retry_sleep_us = 0ull;
+
+    FakeCloseHooks hooks;
+    hooks.resource_residual.domains_alive = 1u;
+
+    DeviceCloseReport report;
+    if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
+              "干净场景必须关闭成功"))
+        return 600;
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>C>N>X>"),"清域必须插在回收与销毁依赖之间"))
+        return 601;
+    if(!Check(hooks.close_domains==1u,"清域一次调用一次"))
+        return 601;
+    if(!Check(hooks.quiesce_seen_at_close_domains==1u && hooks.retire_seen_at_close_domains==1u,
+              "进入清域时静默点与回收必须都已完成"))
+        return 602;
+    if(!Check(hooks.dependents_seen_at_close_domains==0u && hooks.destroy_seen_at_close_domains==0u,
+              "进入清域时不得已经销毁任何东西"))
+        return 603;
+    if(!Check(report.stage==DeviceCloseStage::DestroyDevice,"成功时停在销毁设备阶段"))
+        return 603;
+
+    return 0;
+}
+
+/* 34：R3-E 清域协议之四 —— device lost 走终态，不清域、不伪造完成。rc 610-614 */
+static int ScenarioCloseDomainDeviceLost()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 1u;
+    policy.retry_sleep_us = 0ull;
+
+    /* 34a：丢失且资源域仍被占用 -> 终态出口，整棵树保活，绝不违约关域 */
+    {
+        FakeCloseHooks hooks;
+        hooks.device_lost = true;
+        hooks.resource_residual.borrow_slots          = 3u;
+        hooks.resource_residual.pending_release_tasks = 4u;
+        hooks.resource_residual.domains_alive         = 2u;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::DeviceLostFinalized,
+                  "丢失场景走终态出口而不是 Blocked"))
+            return 610;
+        if(!Check(hooks.close_domains==0u,"丢失设备上不得清域"))
+            return 610;
+        if(!Check(hooks.quiesce==0u,"丢失后绝不等待不可能的完成证明"))
+            return 610;
+        if(!Check(report.device_lost==true,"报告必须带上丢失事实"))
+            return 610;
+        if(!Check(hooks.destroy_dependents==1u && hooks.destroy_device==1u,"终态出口仍显式拆除"))
+            return 610;
+    }
+
+    /* 34b：纯函数优先级 —— 丢失优先于「未过静默点」与「仍有占用」 */
+    {
+        ResourceCloseBlockage occ;
+        occ.borrow_slots          = 1u;
+        occ.pending_release_tasks = 1u;
+
+        const DomainCloseVerdict v = EvaluateDomainClose(occ,/*quiesce_proven=*/false,/*device_lost=*/true);
+        if(!Check(v.device_lost && !v.can_close,"丢失时不得判定可清域"))
+            return 611;
+        if(!Check(v.status==DeviceCloseStatus::DeviceLostFinalized,"丢失优先于其它一切判定"))
+            return 611;
+        if(!Check(v.reason.Contains("tree retained"),"必须写明整棵树保活"))
+            return 611;
+        if(!Check(v.blockage.borrow_slots==1u,"裁决必须带回原始占用快照"))
+            return 611;
+    }
+
+    /* 34c：丢失后即便宿主拒绝终态拆除，也不得改走清域 */
+    {
+        DeviceClosePolicy refuse;
+        refuse.drain_attempts        = 1u;
+        refuse.retry_sleep_us        = 0ull;
+        refuse.finalize_on_device_lost = false;
+
+        FakeCloseHooks hooks;
+        hooks.device_lost = true;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,refuse,report)==DeviceCloseStatus::Error,
+                  "宿主拒绝终态拆除时只能是 Error"))
+            return 612;
+        if(!Check(hooks.close_domains==0u && hooks.destroy_device==0u,"拒绝终态拆除时零清域零销毁"))
+            return 612;
+    }
+
+    /* 34d：过闸后才显现丢失 -> 终态出口，同样不清域 */
+    {
+        FakeCloseHooks hooks;
+        hooks.lost_after_drain = true;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::DeviceLostFinalized,
+                  "过闸后丢失也走终态出口"))
+            return 613;
+        if(!Check(hooks.close_domains==0u,"过闸后丢失同样不得清域"))
+            return 613;
+    }
+
+    /* 34e：终态出口不得把在途任务伪造成已完成 */
+    {
+        FakeCloseHooks hooks;
+        hooks.device_lost = true;
+        hooks.resource_residual.pending_release_tasks = 9u;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::DeviceLostFinalized,
+                  "丢失终态出口成立"))
+            return 614;
+        if(!Check(report.resource_blockage.pending_release_tasks==9u,
+                  "终态出口必须原样保留在途任务数，不得抹成零来伪造收敛"))
+            return 614;
+        if(!Check(report.resource_blockage.BlocksClose(),
+                  "终态出口的占用快照必须仍显示未收敛"))
+            return 614;
+        if(!Check(report.status!=DeviceCloseStatus::Closed,"丢失不得报成正常 Closed"))
+            return 614;
+    }
+
+    return 0;
+}
+
+/* 35：R3-E 清域协议之五 —— EvaluateDomainClose 优先级与 Accumulate 归因。rc 620-629 */
+static int ScenarioDomainCloseVerdictRules()
+{
+    /* 35a：未过静默点 -> 一律 Blocked（清域必须晚于回收） */
+    {
+        const ResourceCloseBlockage empty;
+        const DomainCloseVerdict v = EvaluateDomainClose(empty,/*quiesce_proven=*/false,/*device_lost=*/false);
+        if(!Check(!v.can_close && v.status==DeviceCloseStatus::Blocked,"未过静默点不得清域"))
+            return 620;
+        if(!Check(v.reason.Contains("quiesce point"),"必须写明卡在静默点"))
+            return 620;
+    }
+
+    /* 35b：过了静默点且无占用 -> 可清域，reason 为空 */
+    {
+        const ResourceCloseBlockage empty;
+        const DomainCloseVerdict v = EvaluateDomainClose(empty,/*quiesce_proven=*/true,/*device_lost=*/false);
+        if(!Check(v.can_close && v.status==DeviceCloseStatus::Closed,"干净域必须可清"))
+            return 621;
+        if(!Check(v.reason.IsEmpty(),"成功裁决不带原因"))
+            return 621;
+        if(!Check(!v.device_lost,"未丢失不得置丢失位"))
+            return 621;
+    }
+
+    /* 35c：四类占用逐一在清域阶段阻塞，且 reason 四项齐全 */
+    {
+        ResourceCloseBlockage cases[4];
+        cases[0].borrow_slots          = 1u;
+        cases[1].recording_units       = 2u;
+        cases[2].dependency_leases     = 3u;
+        cases[3].pending_release_tasks = 4u;
+
+        for(int i=0;i<4;++i)
+        {
+            const DomainCloseVerdict v = EvaluateDomainClose(cases[i],true,false);
+            if(!Check(!v.can_close && v.status==DeviceCloseStatus::Blocked,"清域阶段四类占用都必须阻塞"))
+                return 622+i;
+            if(!Check(v.reason.Contains("borrow=") && v.reason.Contains("recording=") &&
+                      v.reason.Contains("dep_leases=") && v.reason.Contains("release_tasks="),
+                      "清域 reason 必须四项齐全，便于逐项归因"))
+                return 622+i;
+        }
+    }
+
+    /* 35d：纯诊断字段不参与判定 */
+    {
+        ResourceCloseBlockage occ;
+        occ.domains_alive         = 9u;
+        occ.domains_closing       = 3u;
+        occ.first_blocking_domain = 77ull;
+
+        if(!Check(!occ.BlocksBeforeQuiesce() && !occ.BlocksClose(),"诊断字段不得参与任何闸门"))
+            return 626;
+        const DomainCloseVerdict v = EvaluateDomainClose(occ,true,false);
+        if(!Check(v.can_close,"仅存活的域必须可清"))
+            return 626;
+    }
+
+    /* 35e：Accumulate 六个计数求和，首个非零域只认第一个 */
+    {
+        ResourceCloseBlockage a;
+        a.borrow_slots          = 1u;
+        a.recording_units       = 2u;
+        a.dependency_leases     = 3u;
+        a.pending_release_tasks = 4u;
+        a.domains_alive         = 5u;
+        a.domains_closing       = 6u;
+        a.first_blocking_domain = 0xAAAAull;
+
+        ResourceCloseBlockage b;
+        b.borrow_slots          = 10u;
+        b.recording_units       = 20u;
+        b.dependency_leases     = 30u;
+        b.pending_release_tasks = 40u;
+        b.domains_alive         = 50u;
+        b.domains_closing       = 60u;
+        b.first_blocking_domain = 0xBBBBull;
+
+        a.Accumulate(b);
+        if(!Check(a.borrow_slots==11u && a.recording_units==22u && a.dependency_leases==33u &&
+                  a.pending_release_tasks==44u,"四项占用必须求和"))
+            return 627;
+        if(!Check(a.domains_alive==55u && a.domains_closing==66u,"诊断计数同样求和"))
+            return 627;
+        if(!Check(a.first_blocking_domain==0xAAAAull,"首个非零域不得被后来者覆盖"))
+            return 627;
+
+        // 首个为零时才接受后来者的归因
+        ResourceCloseBlockage zero;
+        zero.Accumulate(b);
+        if(!Check(zero.first_blocking_domain==0xBBBBull,"首个为零时接受后来者归因"))
+            return 627;
+
+        // 累加空快照是恒等操作（幂等采样重入时不得改变结论）
+        const ResourceCloseBlockage before=a;
+        a.Accumulate(ResourceCloseBlockage());
+        if(!Check(a.borrow_slots==before.borrow_slots &&
+                  a.first_blocking_domain==before.first_blocking_domain,"累加空快照必须是恒等"))
+            return 627;
+    }
+
+    /* 35f：两个闸门口径必须不同 —— 这正是「无租约循环」的判据 */
+    {
+        ResourceCloseBlockage occ;
+        occ.pending_release_tasks = 1u;
+        if(!Check(!occ.BlocksBeforeQuiesce() && occ.BlocksClose(),
+                  "在途任务只挡清域、不挡静默点"))
+            return 628;
+
+        occ.pending_release_tasks = 0u;
+        occ.recording_units       = 1u;
+        if(!Check(occ.BlocksBeforeQuiesce() && occ.BlocksClose(),"录制占用两个闸门都挡"))
+            return 628;
+    }
+
+    /* 35g：DeviceCloseStageName 必须给清域一个稳定名字（日志/probe 对齐） */
+    {
+        if(!Check(AnsiString(DeviceCloseStageName(DeviceCloseStage::CloseDomains))==AnsiString("CloseDomains"),
+                  "清域阶段名必须稳定"))
+            return 629;
+    }
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -3321,6 +3845,11 @@ int main()
         { "fault_injection",       ScenarioFaultInjection },
         { "ring_teardown_verdict", ScenarioRingTeardownVerdict },
         { "record_audit",          ScenarioRecordAudit },
+        { "domain_pre_quiesce",    ScenarioCloseDomainPreQuiesceBlock },
+        { "domain_pending_task",   ScenarioCloseDomainPendingTaskNoCycle },
+        { "domain_stage_order",    ScenarioCloseDomainStageOrder },
+        { "domain_device_lost",    ScenarioCloseDomainDeviceLost },
+        { "domain_verdict_rules",  ScenarioDomainCloseVerdictRules },
     };
 
     for(auto &c:cases)

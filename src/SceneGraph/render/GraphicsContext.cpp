@@ -405,6 +405,75 @@ namespace hgl::graph
         return false;
     }
 
+    // R3-E：资源句柄域的占用普查与准入关闭。
+    //
+    // 本步只接入图元资产域（`PrimitiveAssetRegistry`）。材质配方 / 纹理 / 模型模板 /
+    // 管线槽表仍走各自既有的关闭路径，等它们的 owner 在 rhp-buffer-retire 与 R4 里
+    // 改造时一并接入 —— 这里不做「看起来全都接了」的假象。
+    //
+    // 依赖图传 nullptr：本上下文不持有 `ResourceDependencyGraph`，因此跨域依赖租约
+    // 无法在此普查，只按表内占用（借用 / 在途释放任务）判定。设备级闸门对依赖租约的
+    // 阻塞语义由 `EvaluateDomainClose` 保证，持有依赖图的贡献者接入时即可生效。
+    //
+    // 刻意**不**用 `primitive_asset_registry_ready_` 短路：该标志只表示「几何/配方
+    // 来源已挂接」，而 `Close()`（即 ContributorRetireResources）在 Clear() 之后就把它
+    // 置回 false。句柄域是值成员的构造期产物，寿命等于本上下文，清域阶段必须照走，
+    // 否则域又落回析构里的违约兜底 —— 那正是本步要消除的缺陷。
+
+    void GraphicsContext::ContributorSampleResources(ResourceCloseBlockage &out) const
+    {
+        out = ResourceCloseBlockage();
+
+        PrimitiveAssetRegistry::HandleSlotMap::CloseBlockers blockers;
+        primitive_asset_registry_.SampleHandleOccupancy(blockers);
+
+        out.borrow_slots          = blockers.borrow_slots;
+        out.pending_release_tasks = blockers.pending_release_tasks;
+        out.dependency_leases     = blockers.dependency_leases;
+
+        // 域仅仅存活不算阻塞：未回收的空表不是泄漏（与 blocking_rings 只作诊断同口径）。
+        if (!primitive_asset_registry_.HandlesClosedViaAdmission())
+        {
+            out.domains_alive = 1u;
+            if (out.BlocksClose())
+                out.first_blocking_domain = primitive_asset_registry_.GetHandleDomain();
+        }
+    }
+
+    bool GraphicsContext::ContributorCloseDomains(ResourceCloseBlockage &out,AnsiString &io_reason)
+    {
+        using HandleSlotMap = PrimitiveAssetRegistry::HandleSlotMap;
+
+        out = ResourceCloseBlockage();
+
+        HandleSlotMap::CloseBlockers blockers;
+        const HandleSlotMap::CloseResult result = primitive_asset_registry_.CloseHandles(nullptr,&blockers);
+
+        out.borrow_slots          = blockers.borrow_slots;
+        out.pending_release_tasks = blockers.pending_release_tasks;
+        out.dependency_leases     = blockers.dependency_leases;
+
+        if (result == HandleSlotMap::CloseResult::Closed ||
+            result == HandleSlotMap::CloseResult::AlreadyClosed)
+        {
+            return true;
+        }
+
+        // BlockedBy* ⇒ TryClose 已让域进入 Closing 但没能 MarkClosed，如实记为「关闭中」。
+        // Failed ⇒ 压根没有域/权威，域状态未变，不能谎报 Closing。
+        if (result != HandleSlotMap::CloseResult::Failed)
+            out.domains_closing = 1u;
+        out.first_blocking_domain = primitive_asset_registry_.GetHandleDomain();
+
+        io_reason = AnsiString("PrimitiveAssetRegistry domain close blocked: borrow=") +
+                    AnsiString::numberOf(blockers.borrow_slots) +
+                    AnsiString(" release_tasks=") +
+                    AnsiString::numberOf(blockers.pending_release_tasks) +
+                    AnsiString(" dep_leases=") +
+                    AnsiString::numberOf(blockers.dependency_leases);
+        return false;
+    }
+
     DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)
     {
         if (IsClosed())

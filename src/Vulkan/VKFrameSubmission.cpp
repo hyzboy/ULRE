@@ -167,6 +167,16 @@ FrameDiag FrameSubmission::MarkRecorded(const CommandOwner &owner)
     if(state!=FrameSubmissionState::Open && state!=FrameSubmissionState::Recording)
         return RejectLocked(FrameSubmitStatus::Rejected,"state-not-recordable",0u);
 
+    // 共享事务允许后来者加入共同录制：`MarkRecording` 会把 Recorded 重开成 Recording，
+    // 于是后来者的 EndRecording 会再次走到这里。状态照常收口，但**授权依据必须锁在
+    // 首个录制者身上** —— 否则「谁最后收口谁就能 reset/discard 整笔事务」，后来者
+    // 可以处置不属于自己的引用（R3-E 验收：非首录制者无 reset/discard 授权）。
+    if(has_recorded_owner)
+    {
+        state = FrameSubmissionState::Recorded;
+        return RejectLocked(FrameSubmitStatus::Already,"already-recorded",recorded_owner.id);
+    }
+
     recorded_owner     = owner;
     has_recorded_owner = true;
     if(!has_build_owner)

@@ -1375,6 +1375,67 @@ void TestMultiQueueOnlyLegitimateCompleteReleases()
     Check(2 == g_released_count, "MQ-5 释放必须恰好一次");
 }
 
+/// MQ-6：贡献者在清域阶段一次性交还全部证据来源 —— 清空后一律 Unknown，
+///        既不伪造完成，也不触碰已交还的来源；重新登记后判定恢复。
+void TestMultiQueueClearDropsAllSources()
+{
+    ResetReleaseProbe();
+
+    MqBench bench;
+    Check(bench.RegisterAll(), "MQ-6 注册三条环并登记三个来源");
+
+    GpuSubmissionToken tg, tc, tu;
+    Check(BenchSubmit(bench.tracker, kMqGraphics, &tg), "MQ-6 graphics 提交");
+    Check(BenchSubmit(bench.tracker, kMqCompute,  &tc), "MQ-6 compute 提交");
+    Check(BenchSubmit(bench.tracker, kMqUpload,   &tu), "MQ-6 upload 提交");
+
+    bench.probe.complete_queue   = kMqGraphics;
+    bench.probe.complete_through = 1;
+    Check(bench.oracle.GetCount() == 3u, "MQ-6 清空前三个来源");
+    Check(bench.oracle.Query(tg) == SubmissionCompletion::Complete,
+          "MQ-6 清空前 graphics 可判完成（缺陷前提：清空必须真的抹掉这条证据）");
+
+    DeferredRetirementQueue queue;
+    int payload[3] = {};
+    int owner      = 0;
+    Check(queue.Enqueue(payload + 0, &owner, CountingRelease, tg, "mq6-g"), "MQ-6 graphics 入队");
+    Check(queue.Enqueue(payload + 1, &owner, CountingRelease, tc, "mq6-c"), "MQ-6 compute 入队");
+    Check(queue.Enqueue(payload + 2, &owner, CountingRelease, tu, "mq6-u"), "MQ-6 upload 入队");
+
+    bench.oracle.Clear();
+    Check(bench.oracle.GetCount() == 0u, "MQ-6 清空后来源数归零");
+    Check(!bench.oracle.Contains(kMqGraphics), "MQ-6 清空后 graphics 身份不在册");
+    Check(!bench.oracle.Contains(kMqCompute),  "MQ-6 清空后 compute 身份不在册");
+    Check(!bench.oracle.Contains(kMqUpload),   "MQ-6 清空后 upload 身份不在册");
+    Check(bench.oracle.GetSource(0) == nullptr, "MQ-6 清空后按序取来源返回空");
+
+    Check(bench.oracle.Query(tg) == SubmissionCompletion::Unknown,
+          "MQ-6 清空后即便 fence 已完成也一律 Unknown（不得沿用旧证据）");
+    Check(bench.oracle.Query(tc) == SubmissionCompletion::Unknown, "MQ-6 清空后 compute 判 Unknown");
+    Check(bench.oracle.Query(tu) == SubmissionCompletion::Unknown, "MQ-6 清空后 upload 判 Unknown");
+
+    const uint64 unknown_before = queue.GetStats().unknown_kept;
+    Check(0 == queue.Pump(&bench.oracle), "MQ-6 清空后泵动不得释放任何记录");
+    Check(3u == queue.PendingCount(), "MQ-6 三条全部保留（不伪造完成）");
+    Check(queue.GetStats().unknown_kept == unknown_before + 3,
+          "MQ-6 三条逐条计入 unknown_kept");
+    Check(0 == g_released_count, "MQ-6 清空后零释放");
+
+    bench.oracle.Clear();
+    Check(bench.oracle.GetCount() == 0u, "MQ-6 重复清空幂等");
+    Check(0 == queue.Pump(&bench.oracle), "MQ-6 重复清空后再泵动仍零释放");
+
+    // 清空不是永久失效：贡献者重新登记后判定必须恢复。
+    Check(bench.oracle.Add(&bench.graphics), "MQ-6 清空后可重新登记 graphics");
+    Check(bench.oracle.GetCount() == 1u, "MQ-6 重新登记后只有一个来源");
+    Check(bench.oracle.Query(tg) == SubmissionCompletion::Complete, "MQ-6 重新登记后 graphics 判定恢复");
+    Check(bench.oracle.Query(tc) == SubmissionCompletion::Unknown, "MQ-6 未重新登记的 compute 仍 Unknown");
+    Check(1 == queue.Pump(&bench.oracle), "MQ-6 重新登记后只释放 graphics 那一条");
+    Check(1 == g_released_count, "MQ-6 恢复后释放恰好一次");
+    Check(g_last_payload == payload + 0, "MQ-6 恢复后释放的是 graphics 的载荷");
+    Check(2u == queue.PendingCount(), "MQ-6 另外两条仍保留");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestDeferredRetirementQueue"));
@@ -1401,6 +1462,7 @@ int main()
     TestMultiQueueRegistrationDiscipline();
     TestMultiQueueDoesNotWeakenSingleQueueGates();
     TestMultiQueueOnlyLegitimateCompleteReleases();
+    TestMultiQueueClearDropsAllSources();
 
     if (g_failed != 0)
     {

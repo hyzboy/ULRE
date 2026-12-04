@@ -2256,7 +2256,76 @@ static int ScenarioUseSetGroupSingleParity()
 
     GroupConverge(s,9551); GroupConverge(s2,9552); fs.Close(); fs2.Close();
     return g_failures==0?0:1;
-}int main()
+}
+
+// 33. R3-E：共享事务下 reset/discard 授权只认首个录制者。
+//
+// 两个命令单元共用一个帧事务时，事务的 recorded_owner 由**首个**收口录制的单元
+// 线性化取得；后来者的 MarkRecorded 只能是 Already，不得改写所有权。丢弃/重置
+// 的授权依据恒为该 recorded_owner，因此后来者即便持有自己的命令缓冲，也无权
+// 处置共享事务里的引用。
+static int ScenarioSharedTxFirstTakerAuthorization()
+{
+    FrameSubmission fs;
+    fs.Open(9561,1,16,"shared-tx-first-taker");
+
+    ResourceUseSet a,b;
+    GroupMakeSet(a,9561,9561,&fs,"first-taker");
+    GroupMakeSet(b,9562,9562,&fs,"late-recorder");
+
+    const CommandOwner first   =MakeOwner(9561,1);
+    const CommandOwner late    =MakeOwner(9562,1);
+    const CommandOwner stranger=MakeOwner(9569,1);
+
+    expect(fs.GetActiveRefCount()==2u,"两个命令单元的引用都在共享事务里");
+
+    // 后来者重复收口录制 ⇒ Already，所有权不被改写。
+    const FrameDiag again=fs.MarkRecorded(late);
+    expect(again.status==FrameSubmitStatus::Already,"共享事务重复收口录制 ⇒ Already");
+    expect(StrEq(again.reason,"already-recorded"),"重复录制原因可审计");
+
+    // 命令单元层：后来者重置自己的命令缓冲会驱动共享事务丢弃 ⇒ 必须被拒。
+    const FrameDiag bad_reset=b.ConfirmReset(late,"late-recorder-reset");
+    expect(bad_reset.status==FrameSubmitStatus::Rejected,"非首录制者不得重置共享事务");
+    expect(StrEq(bad_reset.reason,"not-command-owner"),"命令单元层越权原因可审计");
+    expect(b.GetState()==ResourceUseSetState::Recorded,"被拒的重置不得改写命令单元状态");
+    expect(fs.GetActiveRefCount()==2u,"被拒的重置不得释放任何引用");
+
+    // 请求丢弃是事务级通告（不设授权），确认才是权威动作。
+    expect(fs.GetState()==FrameSubmissionState::DiscardPending,"重置请求已把事务推入待确认丢弃");
+    expect(fs.GetPendingDiscardCount()==1u,"待确认丢弃计数 1");
+
+    const FrameDiag bad_tx=fs.ConfirmDiscard(late,"late-recorder-discard");
+    expect(bad_tx.status==FrameSubmitStatus::Rejected,"非首录制者不得确认共享事务丢弃");
+    expect(StrEq(bad_tx.reason,"not-command-owner"),"事务层越权原因可审计");
+    expect(fs.GetLastDiag().identity==late.id,"越权拒绝必须归因到发起者");
+    expect(fs.GetState()==FrameSubmissionState::DiscardPending,"越权不得改写事务状态");
+    expect(fs.GetActiveRefCount()==2u,"越权不得释放任何引用");
+
+    // 陌生所有者在命令单元层就被挡住，压根到不了事务。
+    expect(b.ConfirmReset(stranger,"stranger").status==FrameSubmitStatus::Rejected,
+           "陌生所有者不得重置他人命令单元");
+    expect(fs.GetActiveRefCount()==2u,"陌生所有者同样不得释放引用");
+
+    // 首录制者确认 ⇒ 一次性释放共享事务里两个单元的引用，且恰好一次。
+    expect(fs.ConfirmDiscard(first,"first-taker-reset").Ok(),"首录制者确认共享事务丢弃");
+    expect(fs.GetState()==FrameSubmissionState::DiscardConfirmed,"事务进入 DiscardConfirmed");
+    expect(fs.GetActiveRefCount()==0u,"两个单元的引用一次性释放");
+    expect(ReportOf(fs).refs_released==2u,"释放记账恰为 2（不重复释放）");
+    expect(fs.GetPendingDiscardCount()==0u,"待确认归零");
+
+    // 事务已终态：各单元只处置自己的本地租约副本，不再触碰事务。
+    expect(a.ConfirmReset(first,"local-reset-after-shared-discard").Ok(),"首录制者本地重置");
+    expect(b.ConfirmReset(late,"local-reset-after-shared-discard").Ok(),"后来者本地重置");
+    expect(!a.HasLiveUses()&&!b.HasLiveUses(),"本地租约副本全部放下");
+    expect(ReportOf(fs).refs_released==2u,"本地重置不得重复释放事务引用");
+    expect(ReportOf(fs).Clean(),"关闭前已收敛");
+
+    fs.Close();
+    return g_failures==0?0:1;
+}
+
+int main()
 {
     // 独立台架：自行初始化日志（Console+File 输出器），否则断言失败信息无处可见。
     hgl::logger::InitLogger(OS_TEXT("TestFrameSubmission"));
@@ -2295,6 +2364,7 @@ static int ScenarioUseSetGroupSingleParity()
         { "useset_group_limits",        ScenarioUseSetGroupLimits },
         { "useset_group_settlement",    ScenarioUseSetGroupSettlement },
         { "useset_group_single_parity", ScenarioUseSetGroupSingleParity },
+        { "shared_tx_first_taker",      ScenarioSharedTxFirstTakerAuthorization },
     };
 
     for(auto &c:cases)

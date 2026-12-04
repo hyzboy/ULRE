@@ -27,6 +27,7 @@ const char * DeviceCloseStageName(DeviceCloseStage stage)
     case DeviceCloseStage::DrainSubmitted:    return "DrainSubmitted";
     case DeviceCloseStage::Quiesce:           return "Quiesce";
     case DeviceCloseStage::RetireResources:   return "RetireResources";
+    case DeviceCloseStage::CloseDomains:      return "CloseDomains";
     case DeviceCloseStage::DestroyDependents: return "DestroyDependents";
     case DeviceCloseStage::DestroyDevice:     return "DestroyDevice";
     }
@@ -78,6 +79,18 @@ AnsiString DeviceCloseReport::ToString() const
     s = s + AnsiString::numberOf(blockage.outstanding_leases);
     s = s + "/";
     s = s + AnsiString::numberOf(blockage.device_lost_records);
+    s = s + " res_blockage=";      // R3-E：借用/录制/依赖租约/在途释放任务
+    s = s + AnsiString::numberOf(resource_blockage.borrow_slots);
+    s = s + "/";
+    s = s + AnsiString::numberOf(resource_blockage.recording_units);
+    s = s + "/";
+    s = s + AnsiString::numberOf(resource_blockage.dependency_leases);
+    s = s + "/";
+    s = s + AnsiString::numberOf(resource_blockage.pending_release_tasks);
+    s = s + " res_domains=";
+    s = s + AnsiString::numberOf(resource_blockage.domains_alive);
+    s = s + "/";
+    s = s + AnsiString::numberOf(resource_blockage.domains_closing);
     s = s + " vk=";
     s = s + AnsiString::numberOf(static_cast<int>(vk_result));
 
@@ -221,6 +234,47 @@ DeviceRetireVerdict EvaluateDeviceRetire(const ShutdownBlockage &blockage,bool h
     return verdict;
 }
 
+DomainCloseVerdict EvaluateDomainClose(const ResourceCloseBlockage &blockage,bool quiesce_proven,bool device_lost)
+{
+    DomainCloseVerdict verdict;
+    verdict.blockage = blockage;
+
+    if(device_lost)
+    {
+        // 与 EvaluateDeviceRetire 同口径：丢失设备上再关域没有意义，整棵树保活上报。
+        verdict.device_lost = true;
+        verdict.status      = DeviceCloseStatus::DeviceLostFinalized;
+        verdict.reason      = "device lost: domain close skipped, tree retained";
+        return verdict;
+    }
+
+    if(!quiesce_proven)
+    {
+        // 清域必须晚于回收：否则会把仍可能在飞的使用从域里抹掉。
+        verdict.status = DeviceCloseStatus::Blocked;
+        verdict.reason = "domain close requires the single quiesce point to be passed";
+        return verdict;
+    }
+
+    if(blockage.BlocksClose())
+    {
+        verdict.status = DeviceCloseStatus::Blocked;
+        verdict.reason = AnsiString("domain close blocked: borrow=") +
+                         AnsiString::numberOf(blockage.borrow_slots) +
+                         AnsiString(" recording=") +
+                         AnsiString::numberOf(blockage.recording_units) +
+                         AnsiString(" dep_leases=") +
+                         AnsiString::numberOf(blockage.dependency_leases) +
+                         AnsiString(" release_tasks=") +
+                         AnsiString::numberOf(blockage.pending_release_tasks);
+        return verdict;
+    }
+
+    verdict.can_close = true;
+    verdict.status    = DeviceCloseStatus::Closed;
+    return verdict;
+}
+
 RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t total_rings)
 {
     RingTeardownVerdict verdict;
@@ -238,6 +292,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     report.stage  = DeviceCloseStage::None;
     report.reason.Clear();
     report.blockage = ShutdownBlockage();
+    report.resource_blockage = ResourceCloseBlockage();
 
     /* ── StopAdmissions ─────────────────────────────────────────────── */
     report.stage = DeviceCloseStage::StopAdmissions;
@@ -295,7 +350,13 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     }
 
     // 闸门：证据不可判定 ⇒ 推迟关闭。此后任何 vkDestroy 都被禁止（§3.3-3）。
-    if(report.blockage.BlocksClose())
+    // 资源侧只计**外部持有者**占用（借用/录制/依赖租约）。在途释放任务要靠完成证明
+    // 收敛，而完成证明要靠本协议推进，在此阻塞就是真正的租约循环；它由贡献者在
+    // RetireResources 里驱动到终态，清域阶段再校验（见 ResourceCloseBlockage）。
+    const bool tracker_blocks  = report.blockage.BlocksClose();
+    const bool resource_blocks = report.resource_blockage.BlocksBeforeQuiesce();
+
+    if(tracker_blocks || resource_blocks)
     {
         if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
             return FinalizeDeviceLost(hooks,report);
@@ -303,12 +364,30 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         report.status = DeviceCloseStatus::Blocked;
         if(report.reason.IsEmpty())
         {
-            report.reason = AnsiString("close blocked by tracker evidence: unproven=") +
-                            AnsiString::numberOf(report.blockage.unproven_submitted) +
-                            AnsiString(" reserved=") +
-                            AnsiString::numberOf(report.blockage.unresolved_reserved) +
-                            AnsiString(" leases=") +
-                            AnsiString::numberOf(report.blockage.outstanding_leases);
+            if(tracker_blocks)
+            {
+                report.reason = AnsiString("close blocked by tracker evidence: unproven=") +
+                                AnsiString::numberOf(report.blockage.unproven_submitted) +
+                                AnsiString(" reserved=") +
+                                AnsiString::numberOf(report.blockage.unresolved_reserved) +
+                                AnsiString(" leases=") +
+                                AnsiString::numberOf(report.blockage.outstanding_leases);
+            }
+
+            if(resource_blocks)
+            {
+                const AnsiString occ = AnsiString("borrow=") +
+                                       AnsiString::numberOf(report.resource_blockage.borrow_slots) +
+                                       AnsiString(" recording=") +
+                                       AnsiString::numberOf(report.resource_blockage.recording_units) +
+                                       AnsiString(" dep_leases=") +
+                                       AnsiString::numberOf(report.resource_blockage.dependency_leases);
+
+                if(report.reason.IsEmpty())
+                    report.reason = AnsiString("close blocked by resource occupancy: ") + occ;
+                else
+                    report.reason = report.reason + "; resource occupancy: " + occ;
+            }
         }
         GLogInfo("[CLOSE] %s",report.ToString().c_str());
         return report.status;
@@ -341,6 +420,15 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     {
         EnsureReason(report,DeviceCloseStageName(report.stage));
         // 已过静默点：无法再退回 Blocked，只能作为 Error 上报（依赖树由宿主保留）。
+        return FailStage(hooks,policy,report,false);
+    }
+
+    /* ── CloseDomains（清域：资源句柄域走准入关闭，不是违约兜底）──────── */
+    report.stage = DeviceCloseStage::CloseDomains;
+    if(!hooks.CloseDomains(report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        // 已过静默点：无法再退回 Blocked，只能作为 Error 上报（域由宿主保留）。
         return FailStage(hooks,policy,report,false);
     }
 

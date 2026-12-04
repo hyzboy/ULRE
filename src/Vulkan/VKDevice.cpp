@@ -208,6 +208,7 @@ namespace
                                  { return dev->CloseDrainSubmitted(p,io); }
         bool Quiesce            (DeviceCloseReport &io) override { return dev->CloseQuiesce(io); }
         bool RetireResources    (DeviceCloseReport &io) override { return dev->CloseRetireResources(io); }
+        bool CloseDomains       (DeviceCloseReport &io) override { return dev->CloseCloseDomains(io); }
         bool DestroyDependents  (DeviceCloseReport &io) override { return dev->CloseDestroyDependents(io); }
         bool DestroyDevice      (DeviceCloseReport &io) override { return dev->CloseDestroyDevice(io); }
 
@@ -474,6 +475,23 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
             return false;
         }
 
+        // R3-E 清域：紧随本贡献者退休成功之后、注销之前驱动。此刻指针仍在表内，
+        // 生命周期无新风险；依赖方向仍是逆注册序（依赖者先清域，基底后清域）。
+        // 放在这里而不是独立遍历，是因为退休成功的贡献者会被摘出表，
+        // 之后再遍历就再也找不到它们了。
+        ResourceCloseBlockage occ;
+        AnsiString domain_reason;
+        if(!c->ContributorCloseDomains(occ,domain_reason))
+        {
+            io.resource_blockage.Accumulate(occ);
+            io.reason = AnsiString("domain close refused by ") +
+                        AnsiString(c->CloseContributorName()) +
+                        AnsiString(": ") + (domain_reason.IsEmpty()?AnsiString("unspecified"):domain_reason);
+            GLogWarning("[CLOSE] CloseDomains: %s（贡献者留在表内，可重试）", io.reason.c_str());
+            return false;
+        }
+        io.resource_blockage.Accumulate(occ);
+
         // 已成功退休：无论它自己有没有注销，都不该再被驱动第二次。
         close_contributors.Remove(c);
     }
@@ -504,6 +522,25 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
     }
 
     return true;
+}
+
+bool VulkanDevice::CloseCloseDomains(DeviceCloseReport &io)
+{
+    // 清域的设备级判定。各贡献者已在 RetireResources 里逐个准入关闭自己的域，
+    // 这里重新普查并做纯函数裁决，让「清域」成为可上报的独立阶段，而不是退休的
+    // 隐式副作用。已过静默点 ⇒ 失败由状态机判 Error（不得退回 Blocked）。
+    CloseSampleResidual(io);
+
+    const DomainCloseVerdict verdict =
+        EvaluateDomainClose(io.resource_blockage,IsQuiesceProven(),IsDeviceLost());
+
+    if(verdict.can_close)
+        return true;
+
+    io.device_lost = verdict.device_lost;
+    io.reason      = verdict.reason;
+    GLogWarning("[CLOSE] CloseDomains: %s",io.reason.c_str());
+    return false;
 }
 
 bool VulkanDevice::CloseDestroyDependents(DeviceCloseReport &io)
@@ -554,6 +591,22 @@ bool VulkanDevice::CloseDestroyDevice(DeviceCloseReport &io)
 
 void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
 {
+    // R3-E：资源句柄域一侧的占用普查。与 tracker 无关，因此两条分支都要采。
+    // 只读、正序（普查与依赖方向无关）；贡献者未实现该钩子时按「无资源域」计。
+    io.resource_blockage = ResourceCloseBlockage();
+    {
+        const int n = static_cast<int>(close_contributors.GetCount());
+        IDeviceCloseContributor *const *data = close_contributors.GetData();
+        for(int i=0;i<n;++i)
+        {
+            if(!data || !data[i])
+                continue;
+            ResourceCloseBlockage occ;
+            data[i]->ContributorSampleResources(occ);
+            io.resource_blockage.Accumulate(occ);
+        }
+    }
+
     if(!attr || !attr->submission_tracker)
     {
         io.blockage = ShutdownBlockage();

@@ -246,6 +246,13 @@ namespace hgl::graph
         /// 内部执行完整 `Close()` 并缓存报告，因此随后宿主再调 `Shutdown()` 是空操作。
         virtual bool ContributorRetireResources(AnsiString &io_reason) override;
 
+        /// 设备关闭闸门：只读普查本上下文资源句柄域的占用（R3-E）。
+        virtual void ContributorSampleResources(ResourceCloseBlockage &out) const override;
+
+        /// 设备清域阶段：对本上下文的资源句柄域走准入关闭（`TryClose`），
+        /// 而不是留给析构里的违约兜底。占用未清 ⇒ 返回 false 并给出归因。
+        virtual bool ContributorCloseDomains(ResourceCloseBlockage &out,AnsiString &io_reason) override;
+
         /// 在 GPU 归寂前幂等停止所有异步生产源。
         void StopAsyncProducers();
 

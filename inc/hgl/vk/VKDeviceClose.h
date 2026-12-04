@@ -39,6 +39,7 @@ enum class DeviceCloseStage:uint8_t
     DrainSubmitted,     ///< 已提交：有限等待 / 推进退休。
     Quiesce,            ///< 唯一的设备级静默点（含 WSI）。此后进入不可逆区。
     RetireResources,    ///< 退休所有 GPU 依赖。
+    CloseDomains,       ///< 清域：资源句柄域走准入关闭（TryClose），不是违约兜底。
     DestroyDependents,  ///< 被拥有对象显式销毁。
     DestroyDevice,      ///< tracker 终态 + vkDestroyDevice。
 };
@@ -60,6 +61,62 @@ struct DeviceClosePolicy
 
     /// 保守默认值：宁可 Blocked 也不销毁未证明的资源。
     static const DeviceClosePolicy & Default();
+};
+
+/**
+ * 资源域占用普查（R3-E）。
+ *
+ * 为什么需要：`ShutdownBlockage` 只覆盖提交追踪器一侧的证据。资源句柄域
+ * （`GenerationalSlotMap`）的未归还借用、仍在录制的命令单元、在世依赖租约
+ * 完全不在其中，于是设备可以在资源域仍被占用时判 `Closed`，那些域随后只能由
+ * `~GenerationalSlotMap` 的**违约兜底**收场。本结构把这一侧的占用变成可上报事实。
+ *
+ * **两类占用必须分开**（无租约循环阻塞的关键）：
+ * - 外部持有者占用（`borrow_slots` / `recording_units` / `dependency_leases`）：
+ *   只有协议之外的持有者能解除。生产者此时已停，协议内部不会再产生新的外部占用，
+ *   因此在静默点之前阻塞它们**不构成循环**。
+ * - 协议自身收敛的占用（`pending_release_tasks`）：在途退休任务要靠 GPU 完成证明
+ *   才能收敛，而完成证明要靠关闭协议推进。若把它也算进静默点前的闸门就是真正的
+ *   互等。它由贡献者在退休阶段驱动到终态，清域阶段再校验。
+ *
+ * 诊断字段不参与任何判定：**域仅仅存活不算阻塞**，否则任何尚未回收的空表都会
+ * 把关闭永久堵死（与 `ShutdownBlockage::blocking_rings` 同口径）。
+ */
+struct ResourceCloseBlockage
+{
+    uint32_t borrow_slots          = 0;   ///< 仍有借用未归还的槽位数
+    uint32_t recording_units       = 0;   ///< 仍处于 Recording 的命令单元数
+    uint32_t dependency_leases     = 0;   ///< 指向本域资源的在世依赖租约数
+    uint32_t pending_release_tasks = 0;   ///< 绑定释放上下文的在途任务数（协议自身收敛）
+
+    uint32_t domains_alive         = 0;   ///< 纯诊断：仍 Alive 的域数
+    uint32_t domains_closing       = 0;   ///< 纯诊断：已 Closing 未 Closed 的域数
+    uint64_t first_blocking_domain = 0;   ///< 纯诊断：首个有占用的域 id（0 = 无）
+
+    /// 静默点之前的闸门：只看外部持有者占用。
+    bool BlocksBeforeQuiesce() const
+    {
+        return borrow_slots!=0 || recording_units!=0 || dependency_leases!=0;
+    }
+
+    /// 清域阶段的闸门：在途释放任务此时也必须已收敛。
+    bool BlocksClose() const
+    {
+        return BlocksBeforeQuiesce() || pending_release_tasks!=0;
+    }
+
+    /// 多贡献者求和；首个非零域只认第一个，避免后来者覆盖归因。
+    void Accumulate(const ResourceCloseBlockage &o)
+    {
+        borrow_slots          += o.borrow_slots;
+        recording_units       += o.recording_units;
+        dependency_leases     += o.dependency_leases;
+        pending_release_tasks += o.pending_release_tasks;
+        domains_alive         += o.domains_alive;
+        domains_closing       += o.domains_closing;
+        if(first_blocking_domain==0)
+            first_blocking_domain = o.first_blocking_domain;
+    }
 };
 
 /**
@@ -93,6 +150,9 @@ struct DeviceCloseReport
     int64_t     resource_discards = 0;
     int64_t     resource_live_tx  = 0;    ///<仍存活的事务数（槽位已分配未销毁）
     ShutdownBlockage blockage;
+
+    /// R3-E：资源句柄域一侧的占用普查（与 blockage 互补，不重叠）。
+    ResourceCloseBlockage resource_blockage;
 
     AnsiString  reason;
 
@@ -129,6 +189,10 @@ public:
     virtual bool Quiesce            (DeviceCloseReport &io)=0;
 
     virtual bool RetireResources    (DeviceCloseReport &io)=0;
+
+    /// 清域阶段：资源句柄域必须已走准入关闭。只读普查 + 纯函数判定，不做 Vk 调用。
+    virtual bool CloseDomains       (DeviceCloseReport &io)=0;
+
     virtual bool DestroyDependents  (DeviceCloseReport &io)=0;
 
     /// 内部必须先通过 tracker 的可重试关闭闸，否则返回 false（§3.3-3）。
@@ -150,7 +214,7 @@ public:
  * 把「谁来停生产者、谁来退休资源」变成**可枚举、可上报**的事实。
  *
  * 约定：
- * - 两个方法都必须是**幂等**的（同一贡献者可能在 Blocked 后被再次推进）。
+ * - 全部方法都必须是**幂等**的（同一贡献者可能在 Blocked 后被再次推进）。
  * - 返回 false 时必须填写 `reason`（空串由仲裁器补默认值）；语义是「本阶段未达成」，
  *   因而整次关闭判为失败，**不得**继续销毁后续依赖。
  * - 贡献者不得自行调用 `vkDeviceWaitIdle` / `vkDestroyDevice`（静默点归设备阶段）。
@@ -171,7 +235,53 @@ public:
     /// RetireResources 阶段：在设备已静默后释放本树持有的 GPU 依赖对象。
     /// false = 未能退休，宿主必须保活整棵树（不得继续销毁依赖）。
     virtual bool ContributorRetireResources(AnsiString &reason)=0;
+
+    /// 只读普查本树资源句柄域的占用（R3-E）。设备在静默点之前用它决定是否阻塞。
+    /// 不得改变任何状态；未实现的贡献者按「无资源域」处理。
+    virtual void ContributorSampleResources(ResourceCloseBlockage &out) const
+    {
+        out = ResourceCloseBlockage();
+    }
+
+    /// 清域（R3-E）：把本树的资源句柄域走**准入关闭**（`TryClose`），而不是留给
+    /// `~GenerationalSlotMap` 的违约兜底。调用时机紧随本贡献者退休成功之后、
+    /// 注销之前，因此依赖方向仍是逆注册序：依赖者先清域，基底后清域。
+    ///
+    /// 实现必须：
+    /// - 先把在途释放任务驱动到终态，再 `TryClose`（否则 `BlockedByUses` 永远不收敛）；
+    /// - 把残留占用如实写回 `out`（设备据此判定清域是否达成）；
+    /// - 幂等；不得调用 `vkDeviceWaitIdle` / `vkDestroyDevice`。
+    ///
+    /// false = 清域未达成。此时已过静默点，整次关闭判 Error（不得退回 Blocked）。
+    virtual bool ContributorCloseDomains(ResourceCloseBlockage &out,AnsiString &reason)
+    {
+        out = ResourceCloseBlockage();
+        (void)reason;
+        return true;
+    }
 };
+
+/**
+ * 清域裁决（R3-E）：把「现在能不能对资源句柄域做准入关闭」做成一处纯函数。
+ *
+ * 判定口径（顺序即优先级）：
+ *  1. 设备已丢失 —— 不清域，走终态出口，整棵树保活（与 `EvaluateDeviceRetire` 同口径）。
+ *  2. 唯一静默点尚未越过 —— 不许清域：清域必须晚于回收，否则会把仍可能在飞的
+ *     使用从域里抹掉。
+ *  3. 仍有占用（含在途释放任务）—— 阻塞，带归因。
+ *  4. 其余 —— 可清域。
+ */
+struct DomainCloseVerdict
+{
+    ResourceCloseBlockage blockage;
+    bool              can_close   = false;
+    bool              device_lost = false;
+    DeviceCloseStatus status      = DeviceCloseStatus::Blocked;
+    AnsiString        reason;               ///< 空串 = 无异议通过
+};
+
+/// 纯函数：不触碰任何设备状态，可被台架直接调用。
+DomainCloseVerdict EvaluateDomainClose(const ResourceCloseBlockage &blockage,bool quiesce_proven,bool device_lost);
 
 /**
  * 依赖树退休裁决（R2-C）：把「现在能不能安全释放 GPU 依赖对象」这件事从散落的
@@ -233,7 +343,9 @@ RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t tota
  *   * 其余返回 Error。
  * - DrainSubmitted 按 policy.drain_attempts 有限重试，每次重试前重新采样证据；
  *   耗尽仍不达标返回 Blocked（Quiesce 及之后的阶段一次都不会被调用）。
- * - 只有 blockage 不阻塞关闭时才会进入 Quiesce（§3.3-3：闸门未过禁止任何 vkDestroy 调用）。
+ * - 只有 blockage 与 resource_blockage 都不阻塞关闭时才会进入 Quiesce
+ *   （§3.3-3：闸门未过禁止任何 vkDestroy 调用）。资源侧只计外部持有者占用，
+ *   在途释放任务由贡献者在退休阶段收敛，避免租约循环（见 ResourceCloseBlockage）。
  * - 本函数无状态：可重入性由调用方缓存终态报告实现。
  */
 DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,DeviceCloseReport &report);

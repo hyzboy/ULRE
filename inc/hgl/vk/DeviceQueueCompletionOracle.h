@@ -202,6 +202,22 @@ namespace hgl::graph
             return false;
         }
 
+        /// 一次性摘掉全部来源指针（R3-E）。
+        ///
+        /// 为什么需要：来源是 `DeviceQueue` wrapper 的裸观察指针，wrapper 先于
+        /// oracle 析构时 `Query` 会解引用悬垂指针。关闭贡献者需要在自己的
+        /// `ContributorStopProducers` 里用**一次有界调用**交出全部来源，而不是
+        /// 逐个 `Remove`（那要求它记住自己登记过哪些）。
+        ///
+        /// 幂等；清空后 `GetCount()==0`，任何 token 都路由不到来源 ⇒ 一律 `Unknown`，
+        /// 退休队列据此保活记录，绝不伪造完成。
+        void Clear()
+        {
+            for (uint32_t i = 0; i < count; ++i)
+                sources[i] = nullptr;
+            count = 0;
+        }
+
         uint32_t GetCount() const { return count; }
 
         /// 诊断：该 wrapper 身份是否已登记。
