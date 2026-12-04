@@ -61,6 +61,37 @@ namespace hgl
 
         /// 仍指向 `domain` 内资源的依赖边条数（含手动登记，含带租约的边）。
         uint32 IncomingEdgesOnDomain(const ResourceDependencyGraph *graph, uint64 domain) noexcept;
+
+        /// 已持有图边界时的同名查询：不再加锁（图的锁非递归）。
+        uint32 LiveLeasesOnDomainUnderBoundary(const ResourceDependencyGraph *graph, uint64 domain) noexcept;
+        uint32 IncomingEdgesOnDomainUnderBoundary(const ResourceDependencyGraph *graph, uint64 domain) noexcept;
+
+        /// 进入/离开图的串行化边界（空图 = 无操作）。必须配对，优先用下面的 `Boundary`。
+        void EnterBoundary(const ResourceDependencyGraph *graph) noexcept;
+        void LeaveBoundary(const ResourceDependencyGraph *graph) noexcept;
+
+        /**
+         * 跨多步持有图串行化边界的 RAII 守卫（rh2-dependency-admission）。
+         *
+         * 域关闭准入靠它把「禁止新生产 → 身份失效 → 普查占用 → 标记关闭」并成
+         * 一个不可插入的步骤；持有期间只能用 `*UnderBoundary` 查询。
+         */
+        class Boundary
+        {
+            const ResourceDependencyGraph *graph;
+
+        public:
+
+            explicit Boundary(const ResourceDependencyGraph *g) noexcept : graph(g)
+            {
+                EnterBoundary(graph);
+            }
+
+            ~Boundary() noexcept { LeaveBoundary(graph); }
+
+            Boundary(const Boundary &) = delete;
+            Boundary &operator=(const Boundary &) = delete;
+        };
     }
 
     template<typename Tag, typename Payload>
@@ -342,6 +373,10 @@ namespace hgl
                 return CloseResult::Failed;
             }
 
+            // 普查与失效必须在同一边界内完成，否则「普查时没人依赖、标记关闭前
+            // 刚好有人登记」会让一个带着在世租约的域被判成可关闭。
+            const dependency_census::Boundary boundary(graph);
+
             // 已在 Closed：重复关闭可判定。
             if (!domain_registry->BeginClose(domain))
                 return CloseResult::AlreadyClosed;
@@ -352,8 +387,8 @@ namespace hgl
             CloseBlockers blockers;
             blockers.borrow_slots          = BorrowedSlotCount();
             blockers.pending_release_tasks = PendingReleaseTaskCount();
-            blockers.dependency_leases     = dependency_census::LiveLeasesOnDomain(graph, domain);
-            blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomain(graph, domain);
+            blockers.dependency_leases     = dependency_census::LiveLeasesOnDomainUnderBoundary(graph, domain);
+            blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomainUnderBoundary(graph, domain);
 
             if (out_blockers)
                 *out_blockers = blockers;
@@ -382,11 +417,13 @@ namespace hgl
         {
             const uint64 domain = store->GetDomain();
 
+            const dependency_census::Boundary boundary(graph);
+
             CloseBlockers blockers;
             blockers.borrow_slots          = BorrowedSlotCount();
             blockers.pending_release_tasks = PendingReleaseTaskCount();
-            blockers.dependency_leases     = dependency_census::LiveLeasesOnDomain(graph, domain);
-            blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomain(graph, domain);
+            blockers.dependency_leases     = dependency_census::LiveLeasesOnDomainUnderBoundary(graph, domain);
+            blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomainUnderBoundary(graph, domain);
 
             return blockers;
         }

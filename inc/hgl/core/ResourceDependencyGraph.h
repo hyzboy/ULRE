@@ -22,7 +22,12 @@
  *   - 任何成环（A→B→…→A），环会让"解除依赖后重试"永远无法到达；
  *   - 表已关闭（设备重建后旧边一律作废，必须重建）。
  *
- * 线程契约：装配期使用（主线程）。
+ * 线程契约（`rh2-dependency-admission`）：本类自带一把**串行化边界** `serial`。
+ * 每个公开入口整体持锁，因此「查依赖 → 判准入 → 关闭」这类多步判断不会被另一
+ * 线程的登记/归还插进来。需要跨多步持有同一边界的外部准入路径（域关闭准入、
+ * 卸载准入）用 `Boundary`（或 `LockBoundary`/`UnlockBoundary`）一次持锁，并在
+ * 持有期间只调用 `*UnderBoundary` 入口 —— `hgl::Mutex` **非递归**，边界内再调
+ * 普通公开入口会自锁死。锁序固定为：本图 `serial` → 域注册表 / 控制块存储。
  *
  * 存储：边本身存在一条线性数组里（`GetEdges()` 是唯一权威顺序）。**反向索引**
  * 是由它派生的只读缓存（`rev_head`/`rev_link`），任何一次改动都会递增
@@ -51,6 +56,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
 #include <hgl/util/hash/FNV1a.h>
+#include <hgl/sync/Mutex.h>
 
 namespace hgl
 {
@@ -224,7 +230,25 @@ namespace hgl
             uint64 reverse_rebuilds  = 0;   ///< 反向索引重建次数
             uint64 reverse_rebuild_failed = 0; ///< 反向索引分配失败，本次退回线性扫描
             uint64 query_failed_allocation = 0; ///< 列表查询预留失败：返回 -1 且不产生部分结果
+            uint64 rejected_commit_revalidated = 0; ///< 提交期复检发现前提已变：整批拒绝
+            uint64 rejected_close_busy = 0; ///< 准入式关闭/清空遇在世租约：拒绝且一字不动
+            uint64 forced_teardown_leases = 0; ///< 强制 Close/Clear 当场摘掉的在世租约条数
             uint32 lease_held        = 0;   ///< 当前尚未归还的租约对象数
+        };
+
+        /**
+         * 依赖集合的**身份级快照**（`rh2-dependency-admission`）。
+         *
+         * 只比条数会漏掉「等量替换」：一条依赖被解除、另一条同时补上，数量不变
+         * 但依赖事实已经换人，卸载准入必须拒绝。`fingerprint` 取每条入边
+         * `(dependent 身份, 边序号)` 的 FNV1a **之和** —— 求和可交换故与边序无关，
+         * 又不是异或故保留重数；整个快照零分配。
+         */
+        struct DependencySet
+        {
+            uint32 count       = 0;
+            uint64 fingerprint = 0;
+            bool   valid       = false;   ///< 目标结构有效且快照确实取自一次原子读
         };
 
     private:
@@ -260,6 +284,10 @@ namespace hgl
         static constexpr uint32 kReverseBucketCount = 1u << kReverseBucketBits;
 
         ValueArray<Edge> edges;
+
+        /// 串行化边界。只读查询也要持锁（它们会重建反向索引、累加诊断计数）。
+        /// Windows 临界区 / pthread 互斥量的初始化都不走堆，构造仍保持零分配。
+        mutable hgl::Mutex serial;
 
         /// 只读查询也会累加诊断计数（反向索引回落次数），故为 mutable。
         mutable Stats stats;
@@ -306,6 +334,65 @@ namespace hgl
     public:
 
         /**
+         * 跨多步持有串行化边界的 RAII 守卫（空图 = 无操作）。
+         *
+         * 持有期间**只能**调用 `*UnderBoundary` 入口：锁非递归，再调普通公开
+         * 入口会自锁死。域关闭准入靠它把「普查 → 身份失效 → 标记关闭」并成一步。
+         */
+        class Boundary
+        {
+            hgl::MutexLock lock;
+
+        public:
+
+            explicit Boundary(const ResourceDependencyGraph *graph) noexcept
+                : lock(graph ? &graph->serial : nullptr)
+            {
+            }
+
+            Boundary(const Boundary &) = delete;
+            Boundary &operator=(const Boundary &) = delete;
+        };
+
+        /// 供不包含本头文件的调用方（域槽位表）经普查函数进入边界；必须配对使用。
+        void LockBoundary() const noexcept { serial.Lock(); }
+        void UnlockBoundary() const noexcept { serial.Unlock(); }
+
+        /**
+         * 取某个被依赖方的身份级依赖快照（一次持锁内完成，零分配）。
+         *
+         * 目标结构无效时返回 `valid == false` 的空快照，调用方据此判 `InvalidTarget`。
+         */
+        DependencySet SnapshotDependents(const ResourceRef dependency) const noexcept
+        {
+            DependencySet out;
+
+            if (!dependency.IsValid())
+                return out;
+
+            hgl::MutexLock lock(&serial);
+
+            for (int i = 0; i < edges.GetCount(); ++i)
+            {
+                const Edge &edge = edges[i];
+
+                if (edge.dependency != dependency)
+                    continue;
+
+                hgl::hash::FNV1aHasher64 hasher;
+                hasher << edge.dependent.low << edge.dependent.high << edge.serial;
+
+                ++out.count;
+                out.fingerprint += static_cast<uint64>(hasher);
+            }
+
+            out.valid = true;
+            return out;
+        }
+
+    public:
+
+        /**
          * 测试专用故障注入：让**下一次经过该分配点**的请求失败（粘滞，传 false 恢复）。
          *
          * 前四个点对应本类四处真实分配：边表扩容、环检测暂存、反向索引、租约信标。
@@ -321,6 +408,8 @@ namespace hgl
                                          const bool beacon_growth,
                                          const bool query_growth = false) noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             inject_edge_growth    = edge_growth;
             inject_scratch_growth = scratch_growth;
             inject_reverse_growth = reverse_growth;
@@ -342,6 +431,7 @@ namespace hgl
                  const ResourceRef dependency,
                  const char *reason = nullptr) noexcept
         {
+            hgl::MutexLock lock(&serial);
             return Register(dependent, dependency, reason, false) >= 0;
         }
 
@@ -359,6 +449,8 @@ namespace hgl
                                          const ResourceDependencySpec *specs,
                                          const uint32 count) noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             if (closed)
             {
                 ++stats.rejected_closed;
@@ -412,9 +504,14 @@ namespace hgl
         }
 
         /**
-         * 提交已预留的登记边：**不分配**（容量由预检阶段备好）。
+         * 提交已预留的登记边：**不分配**（边表与环检测暂存的容量都由预检阶段备好）。
          *
          * 同键边幂等复用。极端情况下追加仍失败时整批回滚，绝不留下半批边。
+         *
+         * 提交期复检（`rh2-dependency-admission`）：预检与提交之间存在窗口，被依赖方
+         * 可能已失效、图可能已关闭、也可能多出了会成环的边。此刻 dependent 已提交，
+         * 故按「已存在」重新逐条校验，任何一条不过就整批拒绝并计
+         * `rejected_commit_revalidated`，一条边也不留。
          *
          * @return 实际登记的边数（含幂等复用）；-1 = 前提被破坏，已整批回滚
          */
@@ -422,6 +519,8 @@ namespace hgl
                                        const ResourceDependencySpec *specs,
                                        const uint32 count) noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             if (count == 0)
                 return 0;
 
@@ -429,6 +528,35 @@ namespace hgl
             {
                 ++stats.rejected_invalid;
                 return -1;
+            }
+
+            for (uint32 i = 0; i < count; ++i)
+            {
+                const EdgePrecheck precheck =
+                    ValidateEndpoints(dependent, specs[i].dependency, false);
+
+                if (precheck != EdgePrecheck::Ok)
+                {
+                    CountPrecheck(precheck);
+                    ++stats.rejected_commit_revalidated;
+                    return -1;
+                }
+
+                switch (CheckCycle(specs[i].dependency, dependent))
+                {
+                    case CycleCheck::Cyclic:
+                        ++stats.rejected_cycle;
+                        ++stats.rejected_commit_revalidated;
+                        return -1;
+
+                    case CycleCheck::AllocationFailed:
+                        ++stats.rejected_allocation;
+                        ++stats.rejected_commit_revalidated;
+                        return -1;
+
+                    default:
+                        break;
+                }
             }
 
             const int base = edges.GetCount();
@@ -493,6 +621,8 @@ namespace hgl
                      const char *reason,
                      ResourceDependencyLease &out_lease) noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             if (out_lease.IsValid())
             {
                 ++stats.rejected_lease_busy;
@@ -530,6 +660,7 @@ namespace hgl
          */
         bool Remove(const ResourceRef dependent, const ResourceRef dependency) noexcept
         {
+            hgl::MutexLock lock(&serial);
             return RemoveAt(FindEdgeIndex(dependent, dependency));
         }
 
@@ -540,16 +671,19 @@ namespace hgl
         bool Remove(const ResourceRef dependent, const ResourceRef dependency,
                     const char *reason) noexcept
         {
+            hgl::MutexLock lock(&serial);
             return RemoveAt(FindEdgeIndex(dependent, dependency, reason));
         }
 
         /// 该资源是否仍有依赖者（卸载闸门的判据）。
         bool HasDependents(const ResourceRef dependency) const noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             if (EnsureReverse())
                 return FirstDependent(dependency) >= 0;
 
-            return DependentCount(dependency) != 0;
+            return CountMatching(dependency, true) != 0;
         }
 
         /**
@@ -560,6 +694,7 @@ namespace hgl
          */
         uint32 DependentCount(const ResourceRef dependency) const noexcept
         {
+            hgl::MutexLock lock(&serial);
             return CountMatching(dependency, true);
         }
 
@@ -572,6 +707,7 @@ namespace hgl
         int ListDependents(const ResourceRef dependency,
                            ValueArray<ResourceRef> &out) const noexcept
         {
+            hgl::MutexLock lock(&serial);
             return ListMatching(dependency, true, out);
         }
 
@@ -579,17 +715,23 @@ namespace hgl
         int ListDependencies(const ResourceRef dependent,
                              ValueArray<ResourceRef> &out) const noexcept
         {
+            hgl::MutexLock lock(&serial);
             return ListMatching(dependent, false, out);
         }
 
         /// 该资源作为依赖方所持有的出边数（诊断：它依赖了别人多少）。
         uint32 DependencyCount(const ResourceRef dependent) const noexcept
         {
+            hgl::MutexLock lock(&serial);
             return CountMatching(dependent, false);
         }
 
         /// 当前未归还的租约对象数（含边已被强制撤销、等待陈旧归还的租约）。
-        uint32 LiveLeaseCount() const noexcept { return stats.lease_held; }
+        uint32 LiveLeaseCount() const noexcept
+        {
+            hgl::MutexLock lock(&serial);
+            return stats.lease_held;
+        }
 
         /**
          * 仍指向某个域内资源、且**尚未归还**的租约条数（rh2-domain-close-leases）。
@@ -600,35 +742,27 @@ namespace hgl
          */
         uint32 LiveLeasesOnDomain(const uint64 domain) const noexcept
         {
-            if (domain == 0)
-                return 0;
-
-            uint32 count = 0;
-
-            for (int i = 0; i < edges.GetCount(); ++i)
-            {
-                if (edges[i].dependency.high == domain)
-                    count += edges[i].leases;
-            }
-
-            return count;
+            hgl::MutexLock lock(&serial);
+            return LiveLeasesOnDomainImpl(domain);
         }
 
         /// 仍指向某个域内资源的依赖边条数（含手动登记，含在世租约）。
         uint32 DependentsOnDomain(const uint64 domain) const noexcept
         {
-            if (domain == 0)
-                return 0;
+            hgl::MutexLock lock(&serial);
+            return DependentsOnDomainImpl(domain);
+        }
 
-            uint32 count = 0;
+        /// 已持有 `Boundary` 时的同名入口：不再加锁（锁非递归）。
+        uint32 LiveLeasesOnDomainUnderBoundary(const uint64 domain) const noexcept
+        {
+            return LiveLeasesOnDomainImpl(domain);
+        }
 
-            for (int i = 0; i < edges.GetCount(); ++i)
-            {
-                if (edges[i].dependency.high == domain)
-                    ++count;
-            }
-
-            return count;
+        /// 已持有 `Boundary` 时的同名入口：不再加锁（锁非递归）。
+        uint32 DependentsOnDomainUnderBoundary(const uint64 domain) const noexcept
+        {
+            return DependentsOnDomainImpl(domain);
         }
 
         /**
@@ -643,6 +777,8 @@ namespace hgl
         int RemoveAllAsDependencyOnDomain(const uint64 domain,
                                           uint32 *out_stale_leases = nullptr) noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             if (domain == 0)
                 return 0;
 
@@ -684,6 +820,8 @@ namespace hgl
         int RemoveAllAsDependent(const ResourceRef dependent,
                                  uint32 *out_stale_leases = nullptr) noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             int removed = 0;
             uint32 stale = 0;
 
@@ -713,6 +851,8 @@ namespace hgl
         int RemoveAllAsDependency(const ResourceRef dependency,
                                   uint32 *out_stale_leases = nullptr) noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             int removed = 0;
             uint32 stale = 0;
 
@@ -744,29 +884,90 @@ namespace hgl
          * 在世租约随之变陈旧：`lease_held` **不**清零（租约对象还活着），
          * 等它们各自归还时计入 `stale_lease_releases` 并逐条减回。关闭前应先
          * 归还租约，剩下的差值就是没还的。
+         *
+         * 这是**强制**路径，只用于设备丢失 / 析构这类「已经没有正常生命周期可言」
+         * 的场合；当场被摘掉的在世租约条数记入 `forced_teardown_leases`，让泄漏
+         * 可归因。正常卸载一律走 `TryCloseAdmitted`。
          */
         void Close() noexcept
         {
-            edges.Clear();
-            stats.edge_count = 0;
-            closed = true;
-            OnEdgesChanged();
+            hgl::MutexLock lock(&serial);
+            stats.forced_teardown_leases += LeasesOnEdges();
+            CloseUnlocked();
         }
 
-        bool IsClosed() const noexcept { return closed; }
+        bool IsClosed() const noexcept
+        {
+            hgl::MutexLock lock(&serial);
+            return closed;
+        }
 
         /// 仅清空边，不关闭（重新装配场景）。租约陈旧化的处理同 Close。
         void Clear() noexcept
         {
-            edges.Clear();
-            stats.edge_count = 0;
-            OnEdgesChanged();
+            hgl::MutexLock lock(&serial);
+            stats.forced_teardown_leases += LeasesOnEdges();
+            ClearUnlocked();
+        }
+
+        /**
+         * 准入式关闭：**仍有依赖边或在世租约对象**时拒绝且一字不动（计 `rejected_close_busy`）。
+         *
+         * 「先 Clear 再 Close」不能绕过关闭准入 —— `Clear()` 只摘边，`lease_held`
+         * 仍在，本函数同时看边数与租约对象数，所以清空之后照样拒绝。
+         *
+         * @return true = 已关闭；false = 被拒，图状态与统计（除拒绝计数）不变
+         */
+        bool TryCloseAdmitted(uint32 *out_edges = nullptr,
+                              uint32 *out_live_leases = nullptr) noexcept
+        {
+            hgl::MutexLock lock(&serial);
+
+            const uint32 edge_count = static_cast<uint32>(edges.GetCount());
+            const uint32 held       = stats.lease_held;
+
+            if (out_edges)
+                *out_edges = edge_count;
+
+            if (out_live_leases)
+                *out_live_leases = held;
+
+            if (edge_count != 0 || held != 0)
+            {
+                ++stats.rejected_close_busy;
+                return false;
+            }
+
+            CloseUnlocked();
+            return true;
+        }
+
+        /// 准入式清空：仍有在世租约对象时拒绝且一字不动（计 `rejected_close_busy`）。
+        bool TryClearAdmitted(uint32 *out_live_leases = nullptr) noexcept
+        {
+            hgl::MutexLock lock(&serial);
+
+            const uint32 held = stats.lease_held;
+
+            if (out_live_leases)
+                *out_live_leases = held;
+
+            if (held != 0)
+            {
+                ++stats.rejected_close_busy;
+                return false;
+            }
+
+            ClearUnlocked();
+            return true;
         }
 
         const ValueArray<Edge> &GetEdges() const noexcept { return edges; }
 
         Stats GetStats() const noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             Stats snapshot = stats;
             snapshot.edge_count = static_cast<uint32>(edges.GetCount());
             return snapshot;
@@ -775,6 +976,64 @@ namespace hgl
     private:
 
         friend class ResourceDependencyLease;
+
+        /// 以下 `*Impl` / `*Unlocked` 一律**不加锁**：只由已持锁的公开入口调用。
+
+        uint32 LiveLeasesOnDomainImpl(const uint64 domain) const noexcept
+        {
+            if (domain == 0)
+                return 0;
+
+            uint32 count = 0;
+
+            for (int i = 0; i < edges.GetCount(); ++i)
+            {
+                if (edges[i].dependency.high == domain)
+                    count += edges[i].leases;
+            }
+
+            return count;
+        }
+
+        uint32 DependentsOnDomainImpl(const uint64 domain) const noexcept
+        {
+            if (domain == 0)
+                return 0;
+
+            uint32 count = 0;
+
+            for (int i = 0; i < edges.GetCount(); ++i)
+            {
+                if (edges[i].dependency.high == domain)
+                    ++count;
+            }
+
+            return count;
+        }
+
+        /// 当前挂在边上的在世租约总数（不含已被摘掉边、等待陈旧归还的那些）。
+        uint32 LeasesOnEdges() const noexcept
+        {
+            uint32 total = 0;
+
+            for (int i = 0; i < edges.GetCount(); ++i)
+                total += edges[i].leases;
+
+            return total;
+        }
+
+        void ClearUnlocked() noexcept
+        {
+            edges.Clear();
+            stats.edge_count = 0;
+            OnEdgesChanged();
+        }
+
+        void CloseUnlocked() noexcept
+        {
+            ClearUnlocked();
+            closed = true;
+        }
 
         /**
          * 建边的唯一实现（手动登记与租约共用）。
@@ -939,6 +1198,8 @@ namespace hgl
         bool ReturnLease(const ResourceRef dependent, const ResourceRef dependency,
                          const char *reason, const uint64 serial) noexcept
         {
+            hgl::MutexLock lock(&this->serial);
+
             if (stats.lease_held > 0)
                 --stats.lease_held;
 
@@ -968,6 +1229,8 @@ namespace hgl
         bool IsLeaseEdgeAlive(const ResourceRef dependent, const ResourceRef dependency,
                               const char *reason, const uint64 serial) const noexcept
         {
+            hgl::MutexLock lock(&this->serial);
+
             const int index = FindEdgeIndex(dependent, dependency, reason);
             return index >= 0 && edges[index].serial == serial && edges[index].leases > 0;
         }
@@ -1520,6 +1783,30 @@ namespace hgl
                                             const uint64 domain) noexcept
         {
             return graph ? graph->DependentsOnDomain(domain) : 0u;
+        }
+
+        inline uint32 LiveLeasesOnDomainUnderBoundary(const ResourceDependencyGraph *graph,
+                                                      const uint64 domain) noexcept
+        {
+            return graph ? graph->LiveLeasesOnDomainUnderBoundary(domain) : 0u;
+        }
+
+        inline uint32 IncomingEdgesOnDomainUnderBoundary(const ResourceDependencyGraph *graph,
+                                                         const uint64 domain) noexcept
+        {
+            return graph ? graph->DependentsOnDomainUnderBoundary(domain) : 0u;
+        }
+
+        inline void EnterBoundary(const ResourceDependencyGraph *graph) noexcept
+        {
+            if (graph)
+                graph->LockBoundary();
+        }
+
+        inline void LeaveBoundary(const ResourceDependencyGraph *graph) noexcept
+        {
+            if (graph)
+                graph->UnlockBoundary();
         }
     }
 }//namespace hgl

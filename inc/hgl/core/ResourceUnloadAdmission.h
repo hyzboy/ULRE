@@ -12,10 +12,16 @@
  *   Commit   重新校验该计数；发生变化 ⇒ `Revalidated`（拒绝），资源身份与
  *            拥有关系保持不变。
  *
+ * 只比数量会漏掉**等量替换**：一条依赖被解除、另一条同时补上，数量不变但依赖
+ * 事实已经换人。因此身份级准入请用 `PrepareSet` / `CommitSet` —— 它们比对的是
+ * 依赖集合的条数**与指纹**（`ResourceDependencyGraph::DependencySet`）。
+ * `Prepare` / `Commit` 保留为只比条数的粗粒度便捷入口，新代码不应据它做卸载决定。
+ *
  * 另外两条边界：
- *   · `TryClose` 在仍有依赖边时拒绝 —— 不允许用「整体清图」绕过逐个资源的
- *     卸载准入；
- *   · `BuildUnloadOrder` 给出「依赖者先、被依赖者后」的明确关闭顺序。
+ *   · `TryClose` 在仍有依赖边**或在世租约**时拒绝 —— 不允许用「整体清图」绕过
+ *     逐个资源的卸载准入（`Clear()` 只摘边，租约对象还在）；
+ *   · `BuildUnloadOrder` 在图的串行化边界内给出「依赖者先、被依赖者后」的明确
+ *     关闭顺序，且该顺序必须真的可执行（逐个 `TryClose` 都能通过）。
  */
 
 #include <hgl/core/ResourceDependencyGraph.h>
@@ -52,7 +58,9 @@ namespace hgl
         }
 
         /**
-         * 第一阶段：观察。返回此刻的依赖者数量；不修改任何状态。
+         * 第一阶段（观察，粗粒度）：返回此刻的依赖者数量；不修改任何状态。
+         *
+         * 只看条数，无法识别等量替换。做真正的卸载决定请用 `PrepareSet`。
          */
         uint32 Prepare(const ResourceRef target, UnloadAdmission &out_result) const noexcept
         {
@@ -71,7 +79,7 @@ namespace hgl
         }
 
         /**
-         * 第二阶段：重新校验并给出最终准入。
+         * 第二阶段（粗粒度）：重新校验条数并给出最终准入。
          *
          * @param prepared_dependents `Prepare` 返回的依赖者数量
          */
@@ -90,6 +98,59 @@ namespace hgl
                                 : UnloadAdmission::BlockedByDependents;
         }
 
+        /**
+         * 第一阶段（身份级）：取依赖集合快照，不修改任何状态。
+         *
+         * 快照在一次持锁内取得，条数与指纹来自同一瞬间，不会出现「数量对得上、
+         * 身份已经换人」的半新半旧读数。
+         */
+        ResourceDependencyGraph::DependencySet PrepareSet(const ResourceRef target,
+                                                          UnloadAdmission &out_result) const noexcept
+        {
+            if (!graph)
+            {
+                out_result = UnloadAdmission::InvalidTarget;
+                return ResourceDependencyGraph::DependencySet();
+            }
+
+            const ResourceDependencyGraph::DependencySet snapshot =
+                graph->SnapshotDependents(target);
+
+            if (!snapshot.valid)
+            {
+                out_result = UnloadAdmission::InvalidTarget;
+                return snapshot;
+            }
+
+            out_result = snapshot.count == 0 ? UnloadAdmission::Allowed
+                                             : UnloadAdmission::BlockedByDependents;
+            return snapshot;
+        }
+
+        /**
+         * 第二阶段（身份级）：条数**或**指纹任一变化即 `Revalidated`，原状保留。
+         *
+         * 等量替换（解除一条、补上另一条）因此也会被拒绝。
+         */
+        UnloadAdmission CommitSet(const ResourceRef target,
+                                  const ResourceDependencyGraph::DependencySet &prepared) const noexcept
+        {
+            if (!graph || !prepared.valid)
+                return UnloadAdmission::InvalidTarget;
+
+            const ResourceDependencyGraph::DependencySet current =
+                graph->SnapshotDependents(target);
+
+            if (!current.valid)
+                return UnloadAdmission::InvalidTarget;
+
+            if (current.count != prepared.count || current.fingerprint != prepared.fingerprint)
+                return UnloadAdmission::Revalidated;
+
+            return current.count == 0 ? UnloadAdmission::Allowed
+                                      : UnloadAdmission::BlockedByDependents;
+        }
+
         /// 解除一条依赖后是否可重试：只剩 0 个依赖者才允许卸载。
         bool CanRetryAfterRelease(const ResourceRef target) const noexcept
         {
@@ -97,26 +158,27 @@ namespace hgl
         }
 
         /**
-         * 关闭准入：仍有依赖边时拒绝。
+         * 关闭准入：仍有依赖边**或在世租约对象**时拒绝，且图一字不动。
          *
-         * 不允许「先清图再关闭」：那会把依赖者的保证悄悄抹掉。
+         * 不允许「先清图再关闭」：`Clear()` 只摘边，租约对象还在，判据看的是
+         * 租约对象数而不是边数，所以清空之后照样拒绝。整段判断在图的同一把
+         * 串行化边界内完成。
          */
         bool TryClose() noexcept
         {
             if (!graph)
                 return true;
 
-            if (graph->GetStats().edge_count != 0)
-                return false;
-
-            graph->Close();
-            return true;
+            return graph->TryCloseAdmitted();
         }
 
         /**
          * 生成明确的卸载/关闭顺序：依赖者在前，被依赖者在后。
          *
          * 只包含仍有入边或出边的资源（孤立资源由调用方自行处理）。返回条目数。
+         *
+         * 整段排序在图的串行化边界内完成：顺序一旦给出就不会被并发登记打乱，
+         * 调用方按序逐个关闭时每一步都应当真的能过准入。
          */
         int BuildUnloadOrder(ValueArray<ResourceRef> &out) const noexcept
         {
@@ -124,6 +186,8 @@ namespace hgl
 
             if (!graph)
                 return 0;
+
+            const ResourceDependencyGraph::Boundary boundary(graph);
 
             // 收集全部端点。
             ValueArray<ResourceRef> nodes;
