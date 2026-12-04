@@ -219,7 +219,38 @@ namespace
               "R6 CPU-only 域必须可用（设备代际只表达是否已绑定设备）");
     }
 
-    // ── R7：域权威可隔离 ─────────────────────────────────────────────────
+    // ── R8：已发身份后不得原地改设备代际（设备重建必须新域）──────────────
+    void TestDeviceGenerationLockedAfterAcquire()
+    {
+        GeoMap map; InitDeviceMap(map, 7);
+        Check(map.BindDeviceGeneration(7), "R8 前置：分配前必须可绑定代际");
+
+        Payload payload;
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "R8 代际一致时必须可分配");
+        Check(map.Resolve(handle) == &payload, "R8 代际一致时必须可解析");
+
+        Check(!map.BindDeviceGeneration(8),
+              "R8 已发身份后原地改设备代际必须被拒");
+        Check(map.GetDeviceGeneration() == 7,
+              "R8 被拒后表侧代际必须保持原值（无半更新）");
+
+        uint64 domain_generation = 0;
+        Check(GetResourceDomainRegistry().GetDeviceGeneration(map.GetDomain(),
+                                                             domain_generation) &&
+              domain_generation == 7,
+              "R8 被拒后域记录不得被改动");
+        Check(map.Resolve(handle) == &payload, "R8 被拒后旧句柄必须仍然可解析");
+
+        // 设备重建模拟：期望值推进 ⇒ 旧句柄与新的分配都必须被拒。
+        map.AdvanceDeviceGeneration();
+        Check(map.Resolve(handle) == nullptr,
+              "R8 代际失配后旧句柄必须拒绝解析");
+        Check(!map.Acquire(&payload).IsValid(),
+              "R8 代际失配后旧表不得接受新分配（必须换新域）");
+    }
+
+    // ── R9：域权威可隔离 ─────────────────────────────────────────────────
     void TestAuthorityIsolation()
     {
         // 局部权威目录：与进程级目录互不承认。
@@ -352,6 +383,7 @@ int main()
     TestTombstoneNeverReused();
     TestSameAddressDifferentOwner();
     TestRepeatedCloseIsDeterministic();
+    TestDeviceGenerationLockedAfterAcquire();
 
     if (g_failed != 0)
     {

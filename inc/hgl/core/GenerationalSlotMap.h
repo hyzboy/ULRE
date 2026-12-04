@@ -58,9 +58,6 @@ namespace hgl
         SharedPtr<ResourceAuthority> authority;
         bool authority_registered = false;
 
-        /// 设备代际（完整 64 位）。
-        uint64 device_generation = 0;
-
     public:
 
         GenerationalSlotMap() = default;
@@ -179,34 +176,44 @@ namespace hgl
         bool HasOutstandingBorrows() const noexcept { return store->HasOutstandingBorrows(); }
 
         /// 把设备代际同时写入本表与域记录（完整 64 位，不截断）。
+        ///
+        /// 只允许在任何资源登记之前绑定一次；设备重建必须建立新域，
+        /// 不允许对已发过身份的存活域原地改代际。
         bool BindDeviceGeneration(const uint64 generation) noexcept
         {
             const uint64 domain = store->GetDomain();
-            ResourceDomainRegistry *authority =
+            ResourceDomainRegistry *domain_registry =
                 const_cast<ResourceDomainRegistry *>(store->GetDomainAuthority());
 
-            if (domain == 0 || !authority)
+            if (domain == 0 || !domain_registry)
                 return false;
 
-            if (!authority->SetDeviceGeneration(domain, generation))
+            const uint64 previous = store->ExpectedDeviceGeneration();
+
+            // 先改本表期望（失败时域记录未动，无部分更新）。
+            if (!store->BindExpectedDeviceGeneration(generation))
                 return false;
 
-            device_generation = generation;
+            if (!domain_registry->SetDeviceGeneration(domain, generation))
+            {
+                store->BindExpectedDeviceGeneration(previous);   // 回滚，保持无部分更新
+                return false;
+            }
+
             return true;
         }
 
-        /// 仅更新本表视角的代际（不改变域记录；设备重建必须新建域）。
-        void SetDeviceGeneration(const uint64 generation) noexcept
+        uint64 GetDeviceGeneration() const noexcept
         {
-            device_generation = generation;
+            return store->ExpectedDeviceGeneration();
         }
 
-        uint64 GetDeviceGeneration() const noexcept { return device_generation; }
-
-        /// 设备代际 +1，并让全部仍存活的句柄失效。
+        /// 设备代际推进（设备重建模拟）：让全部旧句柄失效，且**不再接受**新分配。
+        ///
+        /// 真实设备重建必须建立新域；本接口只用于证明「旧表不会被复用」。
         void AdvanceDeviceGeneration() noexcept
         {
-            ++device_generation;
+            store->AdvanceExpectedDeviceGeneration();
             store->InvalidateAll();
         }
 

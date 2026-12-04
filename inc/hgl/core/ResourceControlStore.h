@@ -126,6 +126,10 @@ namespace hgl
         ResourceDomainRegistry *domain_authority = &GetResourceDomainRegistry();
         uint32 slot_capacity_limit = Handle::MaxSlotCount;
 
+        /// 本表声称的设备代际。解析必须与域记录中的完整值一致（rh1-device-resolve）：
+        /// 设备重建换域后，旧表的期望值与新域记录不同，旧句柄一律拒绝。
+        uint64 expected_device_generation = 0;
+
         /// 测试用故障注入：真实 OOM 无法在单测中稳定触发，但「预留失败时状态不变」
         /// 必须被证明。默认全部关闭，生产路径不受影响。
         bool inject_acquire_failure = false;
@@ -189,6 +193,38 @@ namespace hgl
 
         uint32 SlotCapacityLimit() const noexcept { return slot_capacity_limit; }
 
+        uint64 ExpectedDeviceGeneration() const noexcept { return expected_device_generation; }
+
+        /// 初次绑定（或设备重建前的重置）：一旦发过身份就拒绝原地改代际。
+        bool BindExpectedDeviceGeneration(const uint64 generation) noexcept
+        {
+            if (stats.total_acquired != 0 && generation != expected_device_generation)
+                return false;
+
+            expected_device_generation = generation;
+            return true;
+        }
+
+        /// 本表视角的设备代际推进（仅测试/设备重建模拟）：不改域记录，
+        /// 之后所有旧句柄与新的分配都会被拒绝，必须换新域。
+        void AdvanceExpectedDeviceGeneration() noexcept
+        {
+            ++expected_device_generation;
+        }
+
+        /// 域记录中的完整代际是否与本表期望一致。
+        bool DeviceGenerationMatches() const noexcept
+        {
+            if (domain == 0 || !domain_authority)
+                return false;
+
+            uint64 recorded = 0;
+            if (!domain_authority->GetDeviceGeneration(domain, recorded))
+                return false;
+
+            return recorded == expected_device_generation;
+        }
+
         /// 测试专用故障注入（三个独立分配点）。传入 false 恢复。
         void SetFaultInjectionForTesting(const bool acquire_failure,
                                          const bool free_reserve_failure,
@@ -212,6 +248,13 @@ namespace hgl
             }
 
             if (domain_authority && !domain_authority->IsAlive(domain))
+            {
+                ++stats.reject_count;
+                return Handle();
+            }
+
+            // 设备代际：域记录与期望值不一致（设备重建/跨设备误用）一律拒绝。
+            if (!DeviceGenerationMatches())
             {
                 ++stats.reject_count;
                 return Handle();
@@ -648,6 +691,10 @@ namespace hgl
 
             // 域权威：注册域关闭/设备重建后，本表即便还活着也不得再解析旧身份。
             if (domain_authority && !domain_authority->IsAlive(domain))
+                return nullptr;
+
+            // 完整设备代际必须与域记录一致；不一致 = 旧设备/跨设备句柄。
+            if (!DeviceGenerationMatches())
                 return nullptr;
 
             const uint32 index = handle.Index();

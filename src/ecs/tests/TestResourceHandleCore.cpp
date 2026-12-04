@@ -187,10 +187,17 @@ namespace
         Check(2u == map.GetStats().stale_resolve_count, "G6 两次失效解析都必须计入拦截");
         Check(1ull == map.GetDeviceGeneration(), "G6 设备代际必须推进");
 
+        // 设备重建必须建立**新域**：旧表不得再接受任何分配（fail-closed）。
         const GeometryHandle hc = map.Acquire(&a);
-        Check(hc.IsValid(), "G6 设备换代后新分配的句柄必须有效");
-        Check(map.Resolve(hc) == &a, "G6 新句柄必须解析成功");
-        Check(hc.Generation() != ha.Generation(), "G6 新句柄必须带新的槽位代际");
+        Check(!hc.IsValid(), "G6 设备重建后旧表必须拒绝新分配");
+        Check(map.Resolve(hc) == nullptr, "G6 旧表拒绝分配后不得产生可解析句柄");
+
+        // 新域 + 新表：完全独立的身份空间。
+        GeoMap rebuilt; InitMap(rebuilt);
+        const GeometryHandle hd = rebuilt.Acquire(&a);
+        Check(hd.IsValid(), "G6 新域必须可正常分配");
+        Check(rebuilt.Resolve(hd) == &a, "G6 新域句柄必须解析成功");
+        Check(hd.Domain() != ha.Domain(), "G6 新域身份必须不同（不可原地改代际复用）");
     }
 
     // ── G7：类型防护 —— 跨类型误用必须解析失败 ───────────────────────────
