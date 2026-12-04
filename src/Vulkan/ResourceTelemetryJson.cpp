@@ -4,24 +4,8 @@
 
 namespace hgl::graph
 {
-    namespace
-    {
-        /// 资源大类的稳定文本名（协议字段，勿随枚举重排而变）
-        const char *GetResourceKindName(const ResourceKind kind)
-        {
-            switch (kind)
-            {
-                case ResourceKind::Geometry:       return "geometry";
-                case ResourceKind::Texture:        return "texture";
-                case ResourceKind::MaterialRecipe: return "material_recipe";
-                case ResourceKind::ModelTemplate:  return "model_template";
-                case ResourceKind::Pipeline:       return "pipeline";
-                case ResourceKind::Font:           return "font";
-                case ResourceKind::Primitive:      return "primitive";
-                default:                           return "invalid";
-            }
-        }
-    }//namespace
+    // R1：资源大类的稳定文本名统一由 `hgl::GetResourceKindName` 提供，
+    // 本文件不再维护第二份映射（枚举扩容后两份会静默分叉）。
 
     AnsiString BuildResourceMetricsJSON()
     {

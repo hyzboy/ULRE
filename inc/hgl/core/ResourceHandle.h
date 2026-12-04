@@ -1,32 +1,42 @@
 #pragma once
 
 /**
- * ResourceHandle —— 全引擎统一的 64-bit 强类型代际句柄。
+ * ResourceHandle —— 全引擎统一的 128-bit 强类型代际句柄。
  *
- * 解决的问题（见 `doc/resource-handle-migration-plan.md` P0 审计）：
+ * 解决的问题（见 `doc/resource-handle-inventory.md`）：
  *  - 裸指针持有可能已销毁的资源 ⇒ 悬空引用（只能靠 pin 规避，等于放弃热卸载）；
- *  - 裸 uint32 行号在池内复用后 ⇒ **静默**画错对象（ABA），比崩溃更难定位。
+ *  - 裸 uint32 行号在池内复用后 ⇒ **静默**画错对象（ABA），比崩溃更难定位；
+ *  - 只靠 (kind, slot, generation, device_gen) ⇒ 无法区分**同类型的不同注册表**，
+ *    也无法区分「注册表销毁后重建」，跨表旧句柄会命中别人的对象。
  *
- * 本类型把「资源是谁」从「内存地址是多少 / 行号是多少」里分离出来：
- * 句柄 = (类型, 槽位, 槽位代际, 设备代际)。槽位被复用或设备重建后，旧句柄的
- * 代际不再匹配，任何解析都必然失败 —— 失败是**确定的**，不是"读到别的对象"。
+ * 因此身份由四部分组成：
  *
- * 布局契约（64 位，显式移位而非位域，避免位域次序的实现定义行为）：
+ *   domain_id        —— 注册域（注册表实例/所有权域），进程内唯一且**永不复用**
+ *   kind             —— 资源大类，运行时类型防护
+ *   slot_index       —— 域内槽位
+ *   slot_generation  —— 槽位代际（32 位；耗尽时**封存槽位**，不回绕重用）
  *
- *   bit 63..48 | 47..28     | 27..8    | 7..0
- *   device_gen | generation | index    | kind
- *        16          20         20        8
+ * 线格式（恰好两个 uint64，不用编译器位域，避免位域次序的实现定义行为）：
  *
- * 与 `hgl::graph::SyncResourceHandle`（index / generation / device_generation）
- * 语义一致；本类是**带类型标签的通用版本**，不得再造第二套代际定义。
+ *   low  (word 0):  bit 63..32 slot_generation | bit 31..8 slot_index | bit 7..0 kind
+ *   high (word 1):  bit 63..0  domain_id
  *
- * 为什么 index 只有 20 位：句柄按**资源类型分表**（kind 区分表），单表 1,048,575
- * 槽位对几何/纹理/模板/管线都远超实际规模；超过时应显式分片，不允许静默回绕。
+ * 设备代际**不在句柄内**：它由注册域记录以完整 `uint64` 保存（见
+ * `hgl/core/ResourceDomain.h`）。旧 64 位布局只有 16 位设备代际，会截断高位，
+ * 已删除；本类不再提供 `ToUint64/FromUint64`。
  *
- * 头文件零依赖（只吃 CoreType），可被任意层 include；不含任何业务语义。
+ * 语义约定：
+ *  - 默认构造 = **无效句柄**（domain == 0）；
+ *  - `IsValid()` 只说明"结构上像某个域的资源"，**不**说明该资源仍然存活 ——
+ *    存活判定必须经 `GenerationalSlotMap::Resolve()`；
+ *  - 句柄只在本进程/本引擎实例内有意义，**不是**可持久化资产 URI；
+ *  - 原始字通道只有 `LowWord/HighWord` 与 `FromRaw`，供序列化、协议与遥测。
+ *
+ * 头文件只依赖 CoreType + HGL 的 FNV1a（供容器显式哈希），不含任何业务语义。
  */
 
 #include <hgl/CoreType.h>
+#include <hgl/util/hash/FNV1a.h>
 
 namespace hgl
 {
@@ -45,9 +55,45 @@ namespace hgl
         Pipeline = 5,
         Font = 6,
         Primitive = 7,
+        ModelAsset = 8,
+        RenderPass = 9,
+        Buffer = 10,
+        Sampler = 11,
+        RenderTarget = 12,
+        ShaderProgram = 13,
+        MaterialData = 14,
+        Level = 15,
+        Environment = 16,
 
         Count
     };
+
+    inline const char * GetResourceKindName(const ResourceKind kind) noexcept
+    {
+        switch (kind)
+        {
+            case ResourceKind::Invalid:        return "invalid";
+            case ResourceKind::Geometry:       return "geometry";
+            case ResourceKind::Texture:        return "texture";
+            case ResourceKind::MaterialRecipe: return "material_recipe";
+            case ResourceKind::ModelTemplate:  return "model_template";
+            case ResourceKind::Pipeline:       return "pipeline";
+            case ResourceKind::Font:           return "font";
+            case ResourceKind::Primitive:      return "primitive";
+            case ResourceKind::ModelAsset:     return "model_asset";
+            case ResourceKind::RenderPass:     return "render_pass";
+            case ResourceKind::Buffer:         return "buffer";
+            case ResourceKind::Sampler:        return "sampler";
+            case ResourceKind::RenderTarget:   return "render_target";
+            case ResourceKind::ShaderProgram:  return "shader_program";
+            case ResourceKind::MaterialData:   return "material_data";
+            case ResourceKind::Level:          return "level";
+            case ResourceKind::Environment:    return "environment";
+            case ResourceKind::Count:          return "count";
+        }
+
+        return "invalid";
+    }
 
     /// 编译期把「类型标签」映射到「资源大类」；新类型必须在这里登记，否则编译失败。
     template<typename Tag> struct ResourceKindOf;
@@ -60,24 +106,35 @@ namespace hgl
     struct PipelineTag {};
     struct FontSourceTag {};
     struct PrimitiveAssetTag {};
+    struct ModelAssetTag {};
+    struct RenderPassTag {};
+    struct BufferTag {};
+    struct SamplerTag {};
+    struct RenderTargetTag {};
+    struct ShaderProgramTag {};
+    struct MaterialDataTag {};
+    struct LevelTag {};
+    struct EnvironmentTag {};
 
-    template<> struct ResourceKindOf<GeometryAssetTag> { static constexpr ResourceKind value = ResourceKind::Geometry; };
-    template<> struct ResourceKindOf<TextureAssetTag> { static constexpr ResourceKind value = ResourceKind::Texture; };
-    template<> struct ResourceKindOf<MaterialRecipeTag> { static constexpr ResourceKind value = ResourceKind::MaterialRecipe; };
-    template<> struct ResourceKindOf<ModelTemplateTag> { static constexpr ResourceKind value = ResourceKind::ModelTemplate; };
-    template<> struct ResourceKindOf<PipelineTag> { static constexpr ResourceKind value = ResourceKind::Pipeline; };
-    template<> struct ResourceKindOf<FontSourceTag> { static constexpr ResourceKind value = ResourceKind::Font; };
-    template<> struct ResourceKindOf<PrimitiveAssetTag> { static constexpr ResourceKind value = ResourceKind::Primitive; };
+    template<> struct ResourceKindOf<GeometryAssetTag>   { static constexpr ResourceKind value = ResourceKind::Geometry; };
+    template<> struct ResourceKindOf<TextureAssetTag>    { static constexpr ResourceKind value = ResourceKind::Texture; };
+    template<> struct ResourceKindOf<MaterialRecipeTag>  { static constexpr ResourceKind value = ResourceKind::MaterialRecipe; };
+    template<> struct ResourceKindOf<ModelTemplateTag>   { static constexpr ResourceKind value = ResourceKind::ModelTemplate; };
+    template<> struct ResourceKindOf<PipelineTag>        { static constexpr ResourceKind value = ResourceKind::Pipeline; };
+    template<> struct ResourceKindOf<FontSourceTag>      { static constexpr ResourceKind value = ResourceKind::Font; };
+    template<> struct ResourceKindOf<PrimitiveAssetTag>  { static constexpr ResourceKind value = ResourceKind::Primitive; };
+    template<> struct ResourceKindOf<ModelAssetTag>      { static constexpr ResourceKind value = ResourceKind::ModelAsset; };
+    template<> struct ResourceKindOf<RenderPassTag>      { static constexpr ResourceKind value = ResourceKind::RenderPass; };
+    template<> struct ResourceKindOf<BufferTag>          { static constexpr ResourceKind value = ResourceKind::Buffer; };
+    template<> struct ResourceKindOf<SamplerTag>         { static constexpr ResourceKind value = ResourceKind::Sampler; };
+    template<> struct ResourceKindOf<RenderTargetTag>    { static constexpr ResourceKind value = ResourceKind::RenderTarget; };
+    template<> struct ResourceKindOf<ShaderProgramTag>   { static constexpr ResourceKind value = ResourceKind::ShaderProgram; };
+    template<> struct ResourceKindOf<MaterialDataTag>    { static constexpr ResourceKind value = ResourceKind::MaterialData; };
+    template<> struct ResourceKindOf<LevelTag>           { static constexpr ResourceKind value = ResourceKind::Level; };
+    template<> struct ResourceKindOf<EnvironmentTag>     { static constexpr ResourceKind value = ResourceKind::Environment; };
 
     /**
-     * 强类型代际句柄。`Tag` 只用于编译期类型区分（见上），运行期唯一载荷是 `value`。
-     *
-     * 语义约定：
-     *  - 默认构造 = **无效句柄**（`kind == Invalid`）；
-     *  - `IsValid()` 只说明"曾经指向过某个资源"，**不**说明该资源仍然存活 ——
-     *    存活判定必须经对应注册表的 `Resolve()`；
-     *  - `ToUint64()/FromUint64()` 是**唯一**允许的原始值通道（序列化、协议、
-     *    遥测采集），往返必须逐位一致。
+     * 强类型代际句柄。`Tag` 只用于编译期类型区分，运行期唯一载荷是两个字。
      */
     template<typename Tag>
     struct ResourceHandle
@@ -88,77 +145,94 @@ namespace hgl
 
         static constexpr ResourceKind Kind = ResourceKindOf<Tag>::value;
 
-        // ── 布局常量（改这里必须同步改 P1-3 的断言与迁移文档）──
-        static constexpr uint32 KindShift            = 0;
-        static constexpr uint32 IndexShift           = 8;
-        static constexpr uint32 GenerationShift      = 28;
-        static constexpr uint32 DeviceGenerationShift= 48;
+        // ── 线格式常量（改这里必须同步改 R1 的断言与迁移文档）──
+        static constexpr uint32 KindBits       = 8;
+        static constexpr uint32 IndexBits      = 24;
+        static constexpr uint32 GenerationBits = 32;
 
-        static constexpr uint32 KindBits             = 8;
-        static constexpr uint32 IndexBits            = 20;
-        static constexpr uint32 GenerationBits       = 20;
-        static constexpr uint32 DeviceGenerationBits = 16;
+        static constexpr uint32 KindShift       = 0;
+        static constexpr uint32 IndexShift      = KindBits;                 // 8
+        static constexpr uint32 GenerationShift = KindBits + IndexBits;     // 32
 
-        static constexpr uint32 IndexMask            = (1u << IndexBits) - 1u;
-        static constexpr uint32 GenerationMask       = (1u << GenerationBits) - 1u;
-        static constexpr uint32 DeviceGenerationMask = (1u << DeviceGenerationBits) - 1u;
+        static constexpr uint32 KindMask        = (1u << KindBits) - 1u;    // 0xFF
+        static constexpr uint32 IndexMask       = (1u << IndexBits) - 1u;   // 0xFFFFFF
+        static constexpr uint32 GenerationMask  = 0xFFFFFFFFu;
 
-        /// 槽位索引上限（不含）。超过必须显式分片，不允许回绕。
-        static constexpr uint32 MaxSlotCount         = IndexMask + 1u;
+        /// 槽位索引上限（不含）。超过必须显式分片，不允许静默掩码回绕。
+        static constexpr uint32 MaxSlotCount    = IndexMask + 1u;
 
     public:
 
-        uint64 value = 0;
+        /// 线格式 word 0：kind | slot_index | slot_generation
+        uint64 low  = 0;
+
+        /// 线格式 word 1：domain_id
+        uint64 high = 0;
 
     public:
 
         constexpr ResourceHandle() noexcept = default;
 
-        constexpr explicit ResourceHandle(const uint64 raw) noexcept
-            : value(raw) {}
+        constexpr ResourceHandle(const uint64 low_word, const uint64 high_word) noexcept
+            : low(low_word), high(high_word) {}
 
-        static constexpr ResourceHandle FromUint64(const uint64 raw) noexcept
+        /**
+         * 由注册表在分配槽位时构造。
+         *
+         * `kind` 由 Tag 决定，调用方无法伪造类型；`index` 越界时返回**无效句柄**
+         * （不做掩码截断 —— 那会把越界索引伪装成合法值）。
+         */
+        static constexpr ResourceHandle Make(const uint64 domain,
+                                            const uint32 index,
+                                            const uint32 generation) noexcept
         {
-            return ResourceHandle(raw);
-        }
+            if (domain == 0)
+                return ResourceHandle();
 
-        constexpr uint64 ToUint64() const noexcept { return value; }
+            if (index > IndexMask)
+                return ResourceHandle();
 
-        /// 由注册表在分配槽位时构造；kind 由 Tag 决定，调用方无法伪造类型。
-        static constexpr ResourceHandle Make(const uint32 index,
-                                             const uint32 generation,
-                                             const uint32 device_generation) noexcept
-        {
             return ResourceHandle(
-                  (static_cast<uint64>(static_cast<uint8>(Kind)) << KindShift)
-                | (static_cast<uint64>((index & IndexMask)) << IndexShift)
-                | (static_cast<uint64>((generation & GenerationMask)) << GenerationShift)
-                | (static_cast<uint64>((device_generation & DeviceGenerationMask)) << DeviceGenerationShift));
+                  (static_cast<uint64>(kind_bits_value()) << KindShift)
+                | (static_cast<uint64>(index & IndexMask) << IndexShift)
+                | (static_cast<uint64>(generation & GenerationMask) << GenerationShift),
+                  domain);
         }
+
+        /// 原始双字往返（序列化/协议/遥测的唯一通道）。
+        static constexpr ResourceHandle FromRaw(const uint64 low_word,
+                                                const uint64 high_word) noexcept
+        {
+            return ResourceHandle(low_word, high_word);
+        }
+
+        constexpr uint64 LowWord()  const noexcept { return low; }
+        constexpr uint64 HighWord() const noexcept { return high; }
+
+        /// 注册域身份；0 = 无效。
+        constexpr uint64 Domain() const noexcept { return high; }
 
         constexpr ResourceKind GetKind() const noexcept
         {
-            return static_cast<ResourceKind>(static_cast<uint8>((value >> KindShift) & 0xFFu));
+            return static_cast<ResourceKind>(static_cast<uint8>((low >> KindShift) & KindMask));
         }
 
         constexpr uint32 Index() const noexcept
         {
-            return static_cast<uint32>((value >> IndexShift) & IndexMask);
+            return static_cast<uint32>((low >> IndexShift) & IndexMask);
         }
 
         constexpr uint32 Generation() const noexcept
         {
-            return static_cast<uint32>((value >> GenerationShift) & GenerationMask);
+            return static_cast<uint32>((low >> GenerationShift) & GenerationMask);
         }
 
-        constexpr uint32 DeviceGeneration() const noexcept
-        {
-            return static_cast<uint32>((value >> DeviceGenerationShift) & DeviceGenerationMask);
-        }
-
-        /// 只表示"不是默认构造的空值"；资源是否存活必须经 `Resolve()`。
+        /// 只表示「属于某个域且 kind 合法」；存活必须经 `Resolve()`。
         constexpr bool IsValid() const noexcept
         {
+            if (high == 0)
+                return false;
+
             const ResourceKind k = GetKind();
             return k != ResourceKind::Invalid && k != ResourceKind::Count;
         }
@@ -169,12 +243,34 @@ namespace hgl
             return GetKind() == Kind;
         }
 
-        constexpr bool operator==(const ResourceHandle &rhs) const noexcept { return value == rhs.value; }
-        constexpr bool operator!=(const ResourceHandle &rhs) const noexcept { return value != rhs.value; }
+        constexpr bool operator==(const ResourceHandle &rhs) const noexcept
+        {
+            return low == rhs.low && high == rhs.high;
+        }
+
+        constexpr bool operator!=(const ResourceHandle &rhs) const noexcept
+        {
+            return !(*this == rhs);
+        }
+
+        constexpr bool operator<(const ResourceHandle &rhs) const noexcept
+        {
+            return high != rhs.high ? high < rhs.high : low < rhs.low;
+        }
+
+    private:
+
+        static constexpr uint64 kind_bits_value() noexcept
+        {
+            return static_cast<uint64>(static_cast<uint8>(Kind));
+        }
     };
 
-    static_assert(sizeof(ResourceHandle<GeometryAssetTag>) == 8,
-                  "ResourceHandle 必须恰为 8 字节（零开销句柄）");
+    static_assert(sizeof(ResourceHandle<GeometryAssetTag>) == 16,
+                  "ResourceHandle 必须恰为 16 字节（两个 uint64 的零开销句柄）");
+
+    static_assert(alignof(ResourceHandle<GeometryAssetTag>) == alignof(uint64),
+                  "ResourceHandle 必须是 uint64 对齐，便于原始字拷贝");
 
     // ── 常用强类型别名 ──
     using GeometryHandle        = ResourceHandle<GeometryAssetTag>;
@@ -184,24 +280,33 @@ namespace hgl
     using PipelineHandle        = ResourceHandle<PipelineTag>;
     using FontHandle            = ResourceHandle<FontSourceTag>;
     using PrimitiveHandle       = ResourceHandle<PrimitiveAssetTag>;
+    using ModelAssetHandle      = ResourceHandle<ModelAssetTag>;
+    using RenderPassHandle      = ResourceHandle<RenderPassTag>;
+    using BufferHandle          = ResourceHandle<BufferTag>;
+    using SamplerHandle         = ResourceHandle<SamplerTag>;
+    using RenderTargetHandle    = ResourceHandle<RenderTargetTag>;
+    using ShaderProgramHandle   = ResourceHandle<ShaderProgramTag>;
+    using MaterialDataHandle    = ResourceHandle<MaterialDataTag>;
+    using LevelHandle           = ResourceHandle<LevelTag>;
+    using EnvironmentHandle     = ResourceHandle<EnvironmentTag>;
 
     /**
-     * 供 `hgl::UnorderedMap` 等容器显式指定 `Hash` 参数使用（不特化 `std::hash`：
-     * 本仓库不使用 STL 容器默认哈希，显式传参比全局特化更可控）。
+     * 供 `hgl::UnorderedMap` 等容器显式指定 `Hash` 参数使用（不特化 `std::hash`，
+     * 也不用 STL 容器默认哈希：显式传参比全局特化更可控）。
+     *
+     * 必须覆盖**整个 128 位载荷**：只哈希低位会让「同槽位不同域」碰撞到同一桶，
+     * 那是把两套代际定义重新混在一起的形态。
      */
     struct ResourceHandleHasher
     {
         template<typename Tag>
         uint64 operator()(const ResourceHandle<Tag> &handle) const noexcept
         {
-            // 整个 64 位载荷就是身份，直接按整数混合即可（无需逐字段）。
-            uint64 h = handle.ToUint64();
-            h ^= h >> 33;
-            h *= 0xFF51AFD7ED558CCDull;
-            h ^= h >> 33;
-            h *= 0xC4CEB9FE1A85EC53ull;
-            h ^= h >> 33;
-            return h;
+            hgl::hash::FNV1aHasher64 hasher;
+
+            hasher << handle.HighWord() << handle.LowWord();
+
+            return static_cast<uint64>(hasher.Result());
         }
     };
 }//namespace hgl

@@ -3,6 +3,7 @@
 #include<hgl/graph/asset/TextureAsset.h>
 #include<hgl/graph/asset/TextureURI.h>
 #include<hgl/core/GenerationalSlotMap.h>
+#include<hgl/core/ResourceDomain.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
@@ -38,7 +39,13 @@ namespace hgl::graph
         ValueArray<TextureAsset *> assets;
 
     public:
-        explicit TextureAssetTable(TextureManager *manager) : owner(manager) {}
+        explicit TextureAssetTable(TextureManager *manager) : owner(manager)
+        {
+            // R1：本表是一个**独立的注册域**。同类型的两张表（或表销毁后重建）
+            // 必须得到不同身份，否则跨表旧句柄会静默命中新表的对象。
+            slot_map.BindDomain(
+                GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
+        }
 
         /// 全部句柄只读视图（流式系统逐帧扫描 `MetaOnly` 句柄用）
         const ValueArray<TextureAsset *> &GetAssets() const { return assets; }

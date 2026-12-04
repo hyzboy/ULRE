@@ -1,4 +1,5 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/ssbo/InstanceCustomData.h>
 #include <hgl/graph/ssbo/MeshletRows.h>
@@ -87,6 +88,11 @@ namespace
 GRAPH_MODULE_CONSTRUCT(GlobalSSBOBufferRegistry)
 {
     instance_generation = NextInstanceGeneration();
+
+    // R1：模板行槽表属于**本注册表实例**的独立注册域。实例重建必然换新域，
+    // 因此旧实例发过的 ModelTemplateHandle 不可能命中重建后的行。
+    model_template_slots.BindDomain(
+        GetResourceDomainRegistry().Allocate(ResourceKind::ModelTemplate));
 }
 
 uint64_t GlobalSSBOBufferRegistry::NextInstanceGeneration()

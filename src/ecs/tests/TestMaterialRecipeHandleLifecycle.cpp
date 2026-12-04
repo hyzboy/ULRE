@@ -61,7 +61,7 @@ namespace
 
         Check(0 == registry.GetCount(), "P2-4 新注册表必须为空");
 
-        const MaterialRecipeHandle made_up = MaterialRecipeHandle::Make(0, 1, 0);
+        const MaterialRecipeHandle made_up = MaterialRecipeHandle::Make(0x7FFFFFFF, 0, 1);
         Check(nullptr == registry.Resolve(made_up), "P2-4 空表必须拒绝解析");
         Check(1u == registry.GetHandleStats().stale_resolve_count, "P2-4 失败解析必须计入拦截");
 
@@ -85,7 +85,7 @@ namespace
         a.purpose = b.purpose = PrimitiveVariantPurpose::Surface;
         Check(a == b, "P2-4 两个空变体必须相等");
 
-        b.recipe_handle = MaterialRecipeHandle::Make(1, 1, 0);
+        b.recipe_handle = MaterialRecipeHandle::Make(0x7FFFFFFF, 1, 1);
         Check(a != b, "P2-4 仅句柄不同必须判为不等（否则换配方会被误判为同一个）");
 
         a.recipe_handle = b.recipe_handle;

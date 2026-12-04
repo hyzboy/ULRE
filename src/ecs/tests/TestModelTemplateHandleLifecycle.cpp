@@ -13,6 +13,7 @@
 
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -84,7 +85,7 @@ namespace
     {
         GPUModelRefComponent ref;
 
-        const ModelTemplateHandle handle = ModelTemplateHandle::Make(1, 3, 0);
+        const ModelTemplateHandle handle = ModelTemplateHandle::Make(0x7FFFFFFF, 1, 3);
         ref.SetTemplateBindingHandle(handle);
 
         Check(ref.GetTemplateHandle() == handle, "P2-3 显式句柄必须原样保存");
@@ -98,7 +99,7 @@ namespace
     void TestDetachClearsIdentity()
     {
         GPUModelRefComponent ref;
-        ref.SetTemplateBindingHandle(ModelTemplateHandle::Make(2, 4, 0));
+        ref.SetTemplateBindingHandle(ModelTemplateHandle::Make(0x7FFFFFFF, 2, 4));
 
         ref.OnDetach();
 
@@ -112,6 +113,8 @@ namespace
         struct RowSlot { uint32_t row = 0; };
 
         GenerationalSlotMap<ModelTemplateTag, RowSlot> slots;
+        // R1：必须绑定本表自己的注册域，否则拒绝分配。
+        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::ModelTemplate));
         RowSlot slot_a, slot_b;
 
         slot_a.row = 5;

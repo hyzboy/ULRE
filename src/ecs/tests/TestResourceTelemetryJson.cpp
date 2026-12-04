@@ -15,6 +15,7 @@
 #include <hgl/vk/ResourceTelemetryJson.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/util/json/JsonTool.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -65,7 +66,11 @@ int main()
 
     // 造一份可预期的账本：几何 2 活跃 + 1 次代际失配
     GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        // R1：必须绑定本表自己的注册域，否则拒绝分配。
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
     GenerationalSlotMap<TextureAssetTag, Payload>  tex;
+        // R1：必须绑定本表自己的注册域，否则拒绝分配。
+        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
 
     Payload a, b, c;
     const auto ha = geo.Acquire(&a);
@@ -152,6 +157,8 @@ int main()
         ledger.Reset();
 
         GenerationalSlotMap<TextureAssetTag, Payload> clean;
+        // R1：必须绑定本表自己的注册域，否则拒绝分配。
+        clean.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
         Payload p;
         clean.Acquire(&p);
         ledger.Publish(clean);

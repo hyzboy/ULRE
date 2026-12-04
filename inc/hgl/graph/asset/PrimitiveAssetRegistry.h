@@ -4,6 +4,7 @@
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 
@@ -68,7 +69,12 @@ namespace hgl::graph
 
     public:
 
-        PrimitiveAssetRegistry()=default;
+        PrimitiveAssetRegistry()
+        {
+            // R1：本注册器是一个独立的注册域（跨表/重建后身份必须可区分）。
+            slot_map.BindDomain(
+                GetResourceDomainRegistry().Allocate(ResourceKind::Primitive));
+        }
         ~PrimitiveAssetRegistry();
 
         PrimitiveAssetRegistry(const PrimitiveAssetRegistry &)=delete;

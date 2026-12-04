@@ -29,6 +29,7 @@
 
 #include <hgl/graph/asset/MaterialRecipeAsset.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ManagedArray.h>
 
 namespace hgl::graph
@@ -74,6 +75,13 @@ namespace hgl::graph::mtl
         bool HasParentCycle(const MaterialRecipeAsset &asset) const;
 
     public:
+
+        MaterialRecipeRegistry()
+        {
+            // R1：配方注册表是独立注册域；Handler 与域身份一起构成跨帧身份。
+            slot_map.BindDomain(
+                GetResourceDomainRegistry().Allocate(ResourceKind::MaterialRecipe));
+        }
 
         /**
          * 收尾：把仍然悬在 `Parsed` 的句柄判定为失败（父配方不存在 / 父链成环）

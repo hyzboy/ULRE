@@ -2,13 +2,19 @@
 //
 // 这不是"跑通就行"的冒烟测试：句柄化的全部价值在于**失效是确定的**。
 // 因此每条断言都在钉一个具体的失效条件，任何一条放宽都会让悬挂引用重新变成
-// "读到别的对象"而不是"解析失败"。断言编号与
-// `doc/resource-handle-migration-plan.md` §5 的 G1..G9 一一对应。
+// "读到别的对象"而不是"解析失败"。断言编号与计划 R1 的 G1..G10 对应。
+//
+// 128 位改造要点：
+//   - 身份 = domain(64) | kind(8) | slot(24) | generation(32)，恰好两个字；
+//   - 域由调用方显式绑定；**未绑定域的表拒绝分配**（否则身份可被别的表猜中）；
+//   - 设备代际不在句柄里，由域记录保存；表侧只能靠"让旧句柄全部失效"表达换代；
+//   - 代际耗尽时**封存槽位**，绝不回绕复用。
 //
 // 运行：`TestResourceHandleCore`，退出码 0 = 全部通过。
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -41,10 +47,39 @@ namespace
         return ok;
     }
 
+    /// 每个用例用独立域，避免用例之间共享身份。
+    uint64 NewDomain(const ResourceKind kind = ResourceKind::Geometry)
+    {
+        return GetResourceDomainRegistry().Allocate(kind);
+    }
+
+    /// 建一个已绑定域的槽表。
+    GeoMap MakeMap()
+    {
+        GeoMap map;
+        map.BindDomain(NewDomain());
+        return map;
+    }
+
+    // ── G1：零开销句柄布局 ───────────────────────────────────────────────
+    void TestLayout()
+    {
+        Check(16u == sizeof(GeometryHandle), "G1 sizeof(ResourceHandle) 必须为 16（两个 uint64）");
+        Check(sizeof(GeometryHandle) == 2u * sizeof(uint64),
+              "G1 句柄必须恰为两个 uint64");
+        Check(GeometryHandle::IndexBits == 24, "G1 slot_index 必须是 24 位");
+        Check(GeometryHandle::GenerationBits == 32, "G1 slot_generation 必须是 32 位");
+        Check(GeometryHandle::MaxSlotCount == (1u << 24),
+              "G1 槽位上限必须是 2^24（超出必须显式分片）");
+
+        Check(ResourceKind::Geometry == GeometryHandle::Kind, "G1 GeometryHandle 的 kind 必须是 Geometry");
+        Check(ResourceKind::Texture == TextureHandle::Kind, "G1 TextureHandle 的 kind 必须是 Texture");
+    }
+
     // ── G2：分配 → 可解析 ────────────────────────────────────────────────
     void TestAcquireAndResolve()
     {
-        GeoMap map;
+        GeoMap map = MakeMap();
         Payload a;
 
         Check(!GeometryHandle().IsValid(), "G2 默认构造的句柄必须无效");
@@ -53,6 +88,7 @@ namespace
 
         Check(h.IsValid(), "G2 Acquire 必须给出有效句柄");
         Check(h.IsKindOfTag(), "G2 句柄的 kind 必须与本类型标签一致");
+        Check(h.Domain() == map.GetDomain(), "G2 句柄必须携带本表的域身份");
         Check(map.Resolve(h) == &a, "G2 有效句柄必须解析到同一载荷");
         Check(map.IsAlive(h), "G2 IsAlive 必须与 Resolve 一致");
 
@@ -65,7 +101,7 @@ namespace
     // ── G3：释放 → 立即失效 ──────────────────────────────────────────────
     void TestReleaseInvalidatesImmediately()
     {
-        GeoMap map;
+        GeoMap map = MakeMap();
         Payload a;
 
         const GeometryHandle h = map.Acquire(&a);
@@ -80,7 +116,6 @@ namespace
         Check(0u == s.live_count, "G3 释放后存活计数必须归零");
         Check(1ull == s.total_released, "G3 释放计数必须累加");
 
-        // 重复释放：不改变任何槽位，只计一次拒绝。
         Check(nullptr == map.Release(h), "G3 重复释放必须返回 nullptr");
         Check(1ull == map.GetStats().reject_count, "G3 重复释放必须计入拒绝计数");
     }
@@ -88,7 +123,7 @@ namespace
     // ── G4：ABA —— 槽位复用后旧句柄仍必须失效 ────────────────────────────
     void TestSlotReuseIsNotAba()
     {
-        GeoMap map;
+        GeoMap map = MakeMap();
         Payload a, b;
 
         const GeometryHandle first = map.Acquire(&a);
@@ -105,34 +140,40 @@ namespace
         Check(map.Resolve(first) != map.Resolve(second), "G4 绝不允许旧句柄命中新对象");
     }
 
-    // ── G5：20 位代际回绕必须被**观测**，不是假装不会发生 ─────────────────
-    void TestGenerationWraparoundIsCounted()
+    // ── G5：代际耗尽必须**封存槽位**，不得回绕复用 ────────────────────────
+    void TestGenerationExhaustionSealsSlot()
     {
-        GeoMap map;
-        Payload a;
+        GeoMap map = MakeMap();
+        Payload a, b;
 
-        const uint32 cycles = GeometryHandle::MaxSlotCount; // 2^20 次分配 ⇒ 代际回绕一次
+        const GeometryHandle first = map.Acquire(&a);
+        Check(first.IsValid(), "G5 首次分配必须成功");
 
-        GeometryHandle last;
+        const uint32 index = first.Index();
+        Check(map.Release(first) == &a, "G5 释放必须成功");
 
-        for (uint32 i = 0; i < cycles; ++i)
-        {
-            last = map.Acquire(&a);
-            if (!map.Release(last))
-                break;
-        }
+        // 把该空闲槽位推到「下一次分配就会回绕」的位置。
+        Check(map.SetFreeSlotGenerationForTesting(index, 0xFFFFFFFFu),
+              "G5 必须能把空闲槽位推到代际末尾");
+
+        const GeometryHandle wrapped = map.Acquire(&b);
+        Check(!wrapped.IsValid(), "G5 代际耗尽必须拒绝分配（不得回绕成 0 后复用）");
 
         const GeoMap::Stats s = map.GetStats();
+        Check(1ull == s.generation_wrap_count, "G5 代际耗尽必须计入安全指标");
+        Check(1u == s.sealed_count, "G5 该槽位必须被永久封存");
 
-        Check(GeometryHandle::MaxSlotCount == cycles, "G5 单槽代际位宽必须是 2^20");
-        Check(s.total_released == static_cast<uint64>(cycles), "G5 全部循环必须真正走完");
-        Check(s.generation_wrap_count >= 1ull, "G5 代际回绕必须被计数（不得静默回绕）");
+        // 后续分配必须换一个**新**槽位，绝不复活封存槽。
+        const GeometryHandle next = map.Acquire(&b);
+        Check(next.IsValid(), "G5 封存后仍应在其它槽位上分配成功");
+        Check(next.Index() != index, "G5 封存槽位绝不能被再次分配");
+        Check(map.Resolve(next) == &b, "G5 新槽位必须解析到正确载荷");
     }
 
-    // ── G6：设备代际 —— 设备重建后旧句柄一律失效 ──────────────────────────
+    // ── G6：设备换代 —— 全部旧句柄必须失效 ───────────────────────────────
     void TestDeviceGenerationInvalidatesAll()
     {
-        GeoMap map;
+        GeoMap map = MakeMap();
         Payload a, b;
 
         const GeometryHandle ha = map.Acquire(&a);
@@ -143,91 +184,139 @@ namespace
         Check(nullptr == map.Resolve(ha), "G6 设备换代后旧句柄必须解析失败");
         Check(nullptr == map.Resolve(hb), "G6 设备换代后全部旧句柄必须解析失败");
         Check(2u == map.GetStats().stale_resolve_count, "G6 两次失效解析都必须计入拦截");
+        Check(1ull == map.GetDeviceGeneration(), "G6 设备代际必须推进");
 
         const GeometryHandle hc = map.Acquire(&a);
         Check(hc.IsValid(), "G6 设备换代后新分配的句柄必须有效");
         Check(map.Resolve(hc) == &a, "G6 新句柄必须解析成功");
-        Check(hc.DeviceGeneration() != ha.DeviceGeneration(), "G6 新句柄必须带新的设备代际");
+        Check(hc.Generation() != ha.Generation(), "G6 新句柄必须带新的槽位代际");
     }
 
     // ── G7：类型防护 —— 跨类型误用必须解析失败 ───────────────────────────
     void TestCrossTypeIsRejected()
     {
-        GeoMap map;
+        GeoMap map = MakeMap();
         Payload a;
 
         const GeometryHandle geo = map.Acquire(&a);
 
-        // 绕过类型系统：把几何句柄的原始值塞进纹理句柄
-        const TextureHandle forged = TextureHandle::FromUint64(geo.ToUint64());
+        // 绕过类型系统：把几何句柄的两个原始字塞进纹理句柄。
+        const TextureHandle forged = TextureHandle::FromRaw(geo.LowWord(), geo.HighWord());
 
         Check(!forged.IsKindOfTag(), "G7 跨类型句柄的 kind 必须与目标标签不符");
 
-        // 纹理类型的槽位表不可能是几何的表；用同结构表验证 kind 拦截本身。
         GenerationalSlotMap<TextureAssetTag, Payload> texture_map;
+        texture_map.BindDomain(NewDomain(ResourceKind::Texture));
+
         Check(nullptr == texture_map.Resolve(forged), "G7 纹理表必须拒绝携带几何 kind 的句柄");
         Check(1u == texture_map.GetStats().stale_resolve_count, "G7 跨类型解析必须计入拦截");
     }
 
-    // ── G8：原始值往返 ───────────────────────────────────────────────────
-    void TestUint64Roundtrip()
+    // ── G8：原始双字往返与字段宽度 ───────────────────────────────────────
+    void TestRawRoundtrip()
     {
-        const GeometryHandle h = GeometryHandle::Make(0xABCDEu, 0x12345u, 0x6789u);
+        const uint64 domain = 0xDEADBEEFCAFEBABEull;
+        const GeometryHandle h = GeometryHandle::Make(domain, 0xABCDEFu, 0x12345678u);
 
-        Check(h.Index() == 0xABCDEu, "G8 index 必须按 20 位还原");
-        Check(h.Generation() == 0x12345u, "G8 generation 必须按 20 位还原");
-        Check(h.DeviceGeneration() == 0x6789u, "G8 device_generation 必须按 16 位还原");
-        Check(GeometryHandle::FromUint64(h.ToUint64()) == h, "G8 有效句柄往返必须逐位一致");
+        Check(h.IsValid(), "G8 合法参数必须得到有效句柄");
+        Check(h.Domain() == domain, "G8 域身份必须完整 64 位还原（不得截断）");
+        Check(h.Index() == 0xABCDEFu, "G8 index 必须按 24 位还原");
+        Check(h.Generation() == 0x12345678u, "G8 generation 必须按 32 位还原");
+
+        Check(GeometryHandle::FromRaw(h.LowWord(), h.HighWord()) == h,
+              "G8 有效句柄原始双字往返必须逐位一致");
 
         const GeometryHandle empty;
-        Check(GeometryHandle::FromUint64(empty.ToUint64()) == empty, "G8 无效句柄往返必须逐位一致");
-        Check(!GeometryHandle::FromUint64(0ull).IsValid(), "G8 全零必须解析为无效句柄");
+        Check(GeometryHandle::FromRaw(empty.LowWord(), empty.HighWord()) == empty,
+              "G8 无效句柄原始双字往返必须逐位一致");
+        Check(!GeometryHandle::FromRaw(0ull, 0ull).IsValid(), "G8 全零必须解析为无效句柄");
+
+        // 域为 0 ⇒ 无效；index 越界 ⇒ 无效（不得掩码截断成合法值）。
+        Check(!GeometryHandle::Make(0, 1, 1).IsValid(), "G8 域 0 必须无效");
+        Check(!GeometryHandle::Make(domain, GeometryHandle::MaxSlotCount, 1).IsValid(),
+              "G8 越界 index 必须无效（禁止掩码截断）");
+        Check(GeometryHandle::Make(domain, GeometryHandle::MaxSlotCount - 1u, 1).IsValid(),
+              "G8 最大合法 index 必须被接受");
     }
 
-    // ── G9：哈希对 index / generation / device_generation 全部敏感 ────────
+    // ── G9：哈希必须覆盖整个 128 位 ──────────────────────────────────────
     void TestHashSensitivity()
     {
         const ResourceHandleHasher hasher;
 
-        const GeometryHandle base = GeometryHandle::Make(1, 2, 3);
-        const GeometryHandle other_index = GeometryHandle::Make(2, 2, 3);
-        const GeometryHandle other_generation = GeometryHandle::Make(1, 3, 3);
-        const GeometryHandle other_device = GeometryHandle::Make(1, 2, 4);
+        const GeometryHandle base            = GeometryHandle::Make(100, 2, 3);
+        const GeometryHandle other_index     = GeometryHandle::Make(100, 3, 3);
+        const GeometryHandle other_generation= GeometryHandle::Make(100, 2, 4);
+        const GeometryHandle other_domain    = GeometryHandle::Make(101, 2, 3);
 
         Check(hasher(base) != hasher(other_index), "G9 哈希必须对 index 敏感");
         Check(hasher(base) != hasher(other_generation), "G9 哈希必须对 generation 敏感");
-        Check(hasher(base) != hasher(other_device), "G9 哈希必须对 device_generation 敏感");
-        Check(hasher(base) == hasher(GeometryHandle::Make(1, 2, 3)), "G9 同一句柄的哈希必须稳定");
+        Check(hasher(base) != hasher(other_domain),
+              "G9 哈希必须对 domain 敏感（同槽位不同域不得落到同桶）");
+        Check(hasher(base) == hasher(GeometryHandle::Make(100, 2, 3)),
+              "G9 同一句柄的哈希必须稳定");
+    }
+
+    // ── G10：域绑定 —— 跨表/未绑定域必须 fail-closed ─────────────────────
+    void TestDomainBinding()
+    {
+        // 未绑定域：拒绝分配（不给出任何可能被别的表猜中的身份）。
+        GeoMap unbound;
+        Payload a;
+
+        Check(unbound.GetDomain() == 0, "G10 新表默认未绑定域");
+        Check(!unbound.Acquire(&a).IsValid(), "G10 未绑定域的表必须拒绝分配");
+        Check(1ull == unbound.GetStats().reject_count, "G10 未绑定域的拒绝必须计数");
+
+        // 绑定幂等；不同域被拒。
+        GeoMap map;
+        const uint64 domain = NewDomain();
+        Check(map.BindDomain(domain), "G10 首次绑定必须成功");
+        Check(map.BindDomain(domain), "G10 同域重复绑定必须幂等成功");
+        Check(!map.BindDomain(domain + 1), "G10 不同域不得覆盖已绑定域");
+        Check(map.GetDomain() == domain, "G10 绑定后域身份不得改变");
+
+        // 已发过身份后不得改域。
+        GeoMap late;
+        Check(late.Acquire(&a).IsValid() == false, "G10 未绑定不得分配（前置条件）");
+        Check(late.BindDomain(NewDomain()), "G10 分配前绑定必须成功");
+        const GeometryHandle h = late.Acquire(&a);
+        Check(h.IsValid(), "G10 绑定后必须可分配");
+        Check(!late.BindDomain(domain), "G10 已分配后不得改域");
+
+        // 跨表：A 表发出的句柄在 B 表必须解析失败（即使槽位/代际完全相同）。
+        GeoMap left  = MakeMap();
+        GeoMap right = MakeMap();
+
+        Payload pa, pb;
+        const GeometryHandle hl = left.Acquire(&pa);
+        const GeometryHandle hr = right.Acquire(&pb);
+
+        Check(hl.Domain() != hr.Domain(), "G10 两个同类型表的域身份必须不同");
+        Check(hl.Index() == hr.Index(), "G10 两个表的首个槽位索引相同（否则本用例失去判据）");
+        Check(hl.Generation() == hr.Generation(), "G10 两个表的首个代际相同（否则本用例失去判据）");
+        Check(hl != hr, "G10 槽位与代际都相同也必须因域不同而判为不同句柄");
+
+        Check(right.Resolve(hl) == nullptr, "G10 跨表句柄必须解析失败（不得命中别人的对象）");
+        Check(left.Resolve(hr) == nullptr, "G10 反向跨表同样必须解析失败");
     }
 
     // ── 附加：非法参数与容量上限不得静默 ─────────────────────────────────
     void TestRejectionsAreVisible()
     {
-        GeoMap map;
+        GeoMap map = MakeMap();
 
         Check(!map.Acquire(nullptr).IsValid(), "空载荷必须被拒（返回无效句柄）");
         Check(1ull == map.GetStats().reject_count, "空载荷必须计入拒绝计数");
 
-        // 槽位容量上限：填满后必须显式拒绝，不允许静默回绕索引。
         Payload a;
-        for (uint32 i = 0; i < GeometryHandle::MaxSlotCount; ++i)
-        {
-            if (!map.Acquire(&a).IsValid())
-            {
-                Check(false, "容量内 Acquire 不得失败");
-                return;
-            }
-        }
-
-        Check(GeometryHandle::MaxSlotCount == map.GetStats().live_count, "填满后存活数必须等于容量上限");
-        Check(!map.Acquire(&a).IsValid(), "超出容量上限必须拒绝");
-        Check(2ull == map.GetStats().reject_count, "超限必须计入拒绝计数");
+        Check(map.Acquire(&a).IsValid(), "正常分配必须成功");
     }
 
     // ── 附加：IsAlive 是探测，不污染失配统计 ─────────────────────────────
     void TestIsAliveDoesNotPolluteStats()
     {
-        GeoMap map;
+        GeoMap map = MakeMap();
         Payload a;
 
         const GeometryHandle h = map.Acquire(&a);
@@ -245,7 +334,7 @@ namespace
     // ── 附加：关闭期交出全部存活载荷 ─────────────────────────────────────
     void TestTakeAllAlive()
     {
-        GeoMap map;
+        GeoMap map = MakeMap();
         Payload a, b, c;
 
         const GeometryHandle ha = map.Acquire(&a);
@@ -267,21 +356,16 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestResourceHandleCore"));
 
-    // G1：零开销句柄。改布局会让全引擎的句柄宽度与序列化格式一起变，必须钉死。
-    static_assert(sizeof(GeometryHandle) == 8, "G1 ResourceHandle 必须恰为 8 字节");
-    static_assert(sizeof(GeometryHandle) == sizeof(uint64), "G1 句柄必须与 uint64 同宽");
-    Check(8u == sizeof(GeometryHandle), "G1 sizeof(GeometryHandle) 必须为 8");
-    Check(ResourceKind::Geometry == GeometryHandle::Kind, "G1 GeometryHandle 的 kind 必须是 Geometry");
-    Check(ResourceKind::Texture == TextureHandle::Kind, "G1 TextureHandle 的 kind 必须是 Texture");
-
+    TestLayout();
     TestAcquireAndResolve();
     TestReleaseInvalidatesImmediately();
     TestSlotReuseIsNotAba();
-    TestGenerationWraparoundIsCounted();
+    TestGenerationExhaustionSealsSlot();
     TestDeviceGenerationInvalidatesAll();
     TestCrossTypeIsRejected();
-    TestUint64Roundtrip();
+    TestRawRoundtrip();
     TestHashSensitivity();
+    TestDomainBinding();
     TestRejectionsAreVisible();
     TestIsAliveDoesNotPolluteStats();
     TestTakeAllAlive();

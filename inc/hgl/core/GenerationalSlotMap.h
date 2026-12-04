@@ -4,21 +4,29 @@
  * GenerationalSlotMap —— 代际槽位表：`ResourceHandle` 的**唯一**安全解析后端。
  *
  * 职责刻意做窄（不掺业务、不碰 GPU、不做延迟释放）：
- *   Acquire  分配槽位并给出句柄（代际 +1）
- *   Resolve  **唯一**的安全解引用入口；任何一项不匹配就返回 nullptr 并计数
- *   Release  让句柄立即失效并把槽位交回空闲表（载荷由调用方处置）
+ *   BindDomain 绑定本表所属的注册域（分配前、一次性）
+ *   Acquire    分配槽位并给出句柄（代际 +1）
+ *   Resolve    **唯一**的安全解引用入口；任何一项不匹配就返回 nullptr 并计数
+ *   Release    让句柄立即失效并把槽位交回空闲表（载荷由调用方处置）
  *   设备代际失效 / 统计快照
+ *
+ * 为什么必须绑定域：`(kind, index, generation)` 在两个同类型注册表之间可以完全
+ * 相同。没有域身份时，跨表持有的旧句柄会静默命中别人的对象（R0 审计结论）。
+ * 未绑定域的表**拒绝分配**（fail-closed），不给出任何可以被别人猜中的身份。
  *
  * 为什么 Release 返回载荷，而不是自己 delete：
  * 资源可能仍被上一帧已提交但未完成的 GPU 命令引用。立即析构就是 UAF。
  * 本类型只负责「CPU 侧身份失效」，把「物理回收」留给延迟退役队列（P3-1），
  * 由 `GpuSubmissionToken` 的完成证明决定何时真正释放。
  *
+ * 代际耗尽：槽位代际是 32 位。回绕时该槽位被**永久封存**（`sealed`），不再参与
+ * 分配 —— 宁可少一个槽位，也不让「极旧的句柄」重新命中新对象。封存次数计入
+ * `generation_wrap_count`（遥测安全指标）。
+ *
  * 线程契约：**主线程**。渲染侧所有句柄分配/释放都在主线程录制阶段；跨线程读
  * 由遥测快照（P4-1）在帧边界取副本完成。本类型不加锁，避免给热路径塞锁。
  *
- * 严禁 STL：使用 `<hgl/type/ValueArray.h>`；诊断用 `<hgl/log/Log.h>` 由调用方决定，
- * 本头文件不主动打印（避免在头里拖入日志依赖）。
+ * 严禁 STL：使用 `<hgl/type/ValueArray.h>`；本头文件不主动打印日志。
  */
 
 #include <hgl/core/ResourceHandle.h>
@@ -33,16 +41,17 @@ namespace hgl
 
         using Handle = ResourceHandle<Tag>;
 
-        /// 只读统计快照（供 `ResourceTelemetryLedger` 采集，见 P4-1）
+        /// 只读统计快照（供 `ResourceTelemetryLedger` 采集）
         struct Stats
         {
-            uint32 slot_count            = 0;  ///< 已分配的槽位数（含空闲）
+            uint32 slot_count            = 0;  ///< 已分配的槽位数（含空闲与封存）
             uint32 live_count            = 0;  ///< 当前存活槽位
-            uint32 free_count            = 0;  ///< 空闲槽位
+            uint32 free_count            = 0;  ///< 当前可复用空闲槽位
+            uint32 sealed_count          = 0;  ///< 代际耗尽而永久封存的槽位
             uint64 total_acquired        = 0;  ///< 历史 Acquire 次数
             uint64 total_released        = 0;  ///< 历史 Release 次数
-            uint64 stale_resolve_count   = 0;  ///< Resolve 失败次数（代际/存活/类型失配）
-            uint64 generation_wrap_count = 0;  ///< 单槽代际回绕次数（20 位）
+            uint64 stale_resolve_count   = 0;  ///< Resolve 失败次数（域/代际/存活/类型失配）
+            uint64 generation_wrap_count = 0;  ///< 槽位代际耗尽封存次数
             uint64 reject_count          = 0;  ///< Acquire/Release 的非法参数被拒次数
         };
 
@@ -50,19 +59,24 @@ namespace hgl
 
         struct Slot
         {
-            Payload *payload   = nullptr;
-            uint32   generation= 0;
-            bool     alive     = false;
+            Payload *payload    = nullptr;
+            uint32   generation = 0;
+            bool     alive      = false;
+            bool     sealed     = false;   ///< 代际耗尽：永不复用
         };
 
         ValueArray<Slot>    slots;
         ValueArray<uint32>  free_indices;
 
-        uint32 device_generation = 0;
+        /// 本表所属注册域；0 = 未绑定（拒绝分配）
+        uint64 domain = 0;
 
-        /// `mutable`：失配拦截计数必须在**只读查询**（`const Resolve`）里也能累加 ——
-        /// 探头本身不应改变资源状态，但"被拦下多少次"是必须可见的事实。
-        mutable Stats  stats;
+        /// 设备代际（完整 64 位）。权威值在现代码中来自域记录；
+        /// 本字段保留为「本表视角的代际」，`AdvanceDeviceGeneration` 会同时让全部旧句柄失效。
+        uint64 device_generation = 0;
+
+        /// `mutable`：失配拦截计数必须在**只读查询**（`const Resolve`）里也能累加。
+        mutable Stats stats;
 
     public:
 
@@ -70,42 +84,78 @@ namespace hgl
 
     public:
 
-        /// 设备重建 / 丢卡：全部既有句柄立即失效（新句柄带新设备代际）。
-        void SetDeviceGeneration(const uint32 generation) noexcept
+        /**
+         * 绑定所属注册域。只允许成功一次，且必须在任何 `Acquire` 之前。
+         *
+         * @return false = 已经绑定过（不同域）/ 域非法 / 已经分配过槽位
+         */
+        bool BindDomain(const uint64 domain_id) noexcept
         {
-            device_generation = (generation & Handle::DeviceGenerationMask);
+            if (domain_id == 0)
+                return false;
+
+            if (domain != 0)
+                return domain == domain_id;   // 幂等；不同域一律拒绝
+
+            if (stats.total_acquired != 0)
+                return false;                 // 已发过身份，不允许改域
+
+            domain = domain_id;
+            return true;
         }
 
-        uint32 GetDeviceGeneration() const noexcept { return device_generation; }
+        uint64 GetDomain() const noexcept { return domain; }
 
-        /// 设备代际 +1（仍是同一进程内的表，但所有旧句柄失效）。
+        /// 设备重建 / 丢卡：全部既有句柄立即失效（新句柄带新代际）。
+        void SetDeviceGeneration(const uint64 generation) noexcept
+        {
+            device_generation = generation;
+        }
+
+        uint64 GetDeviceGeneration() const noexcept { return device_generation; }
+
+        /// 设备代际 +1，并让全部仍存活的句柄失效（代际不再写进句柄，只能靠失效保证）。
         void AdvanceDeviceGeneration() noexcept
         {
-            SetDeviceGeneration(device_generation + 1u);
+            ++device_generation;
+            InvalidateAll();
         }
 
         /**
-         * 分配槽位。`payload` 不得为空；重复探测到空载荷时返回无效句柄并计数。
+         * 分配槽位。`payload` 不得为空；未绑定域或槽位耗尽时返回无效句柄并计数。
+         *
          * 代际在**分配时** +1：释放后尚未复用期间 `alive == false` 已使旧句柄失效，
          * 复用时代际再变一次，确保「释放后旧句柄」与「复用后旧句柄」都不会命中新对象。
          */
         Handle Acquire(Payload *payload)
         {
-            if (!payload)
+            if (!payload || domain == 0)
             {
                 ++stats.reject_count;
                 return Handle();
             }
 
-            uint32 index;
+            uint32 index = 0;
+            bool   reused = false;
 
-            if (!free_indices.IsEmpty())
+            // 从空闲表尾部取一个**代际尚未耗尽**的槽位；耗尽的封存并继续找。
+            while (!free_indices.IsEmpty())
             {
                 const int last = free_indices.GetCount() - 1;
-                index = free_indices[last];
+                const uint32 candidate = free_indices[last];
                 free_indices.Delete(last);
+
+                Slot &slot = slots[static_cast<int>(candidate)];
+
+                if (slot.sealed)
+                    continue;   // 封存槽不在空闲表里（防御性跳过）
+
+                index  = candidate;
+                reused = true;
+                break;
             }
-            else
+
+            if (!reused)
             {
                 const int count = slots.GetCount();
 
@@ -127,10 +177,18 @@ namespace hgl
 
             Slot &slot = slots[static_cast<int>(index)];
 
-            // 20 位代际；回绕是**可观测事实**，计数而不是假装不会发生。
-            const uint32 next = (slot.generation + 1u) & Handle::GenerationMask;
-            if (next == 0u && slot.generation != 0u)
+            // 32 位代际；回绕 = 该槽位再也无法安全复用 ⇒ 永久封存。
+            const uint32 next = slot.generation + 1u;
+            if (next == 0u)
+            {
+                slot.sealed     = true;
+                slot.alive      = false;
+                slot.payload    = nullptr;
+
                 ++stats.generation_wrap_count;
+                ++stats.reject_count;
+                return Handle();
+            }
 
             slot.generation = next;
             slot.payload    = payload;
@@ -139,12 +197,12 @@ namespace hgl
             ++stats.live_count;
             ++stats.total_acquired;
 
-            return Handle::Make(index, slot.generation, device_generation);
+            return Handle::Make(domain, index, slot.generation);
         }
 
         /**
          * **唯一**安全解引用入口。全部条件满足才返回指针：
-         * 句柄有效 && 类型匹配 && 索引在界内 && 槽存活 && 代际一致 && 设备代际一致。
+         * 句柄有效 && 域匹配 && 类型匹配 && 索引在界内 && 槽存活 && 代际一致。
          * 任一不满足 ⇒ nullptr（并计一次 stale_resolve）。
          */
         Payload *Resolve(const Handle handle)
@@ -190,7 +248,8 @@ namespace hgl
             slot->alive   = false;
             slot->payload = nullptr;
 
-            free_indices.Add(handle.Index());
+            if (!slot->sealed)
+                free_indices.Add(handle.Index());
 
             --stats.live_count;
             ++stats.total_released;
@@ -202,38 +261,46 @@ namespace hgl
         {
             Stats snapshot = stats;
             snapshot.slot_count = static_cast<uint32>(slots.GetCount());
-            snapshot.free_count = static_cast<uint32>(free_indices.GetCount());
+            snapshot.free_count = 0;
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+                if (!slots[i].alive && !slots[i].sealed)
+                    ++snapshot.free_count;
+
+            snapshot.sealed_count = 0;
+            for (int i = 0; i < slots.GetCount(); ++i)
+                if (slots[i].sealed)
+                    ++snapshot.sealed_count;
+
             return snapshot;
         }
 
         /**
          * 由载荷反查句柄（用于「把已有裸指针语义的调用点迁到句柄」时的一次性转换）。
-         *
-         * 线性扫描：调用点都是创建期/装配期（规模几十到几百），不在每帧热路径。
-         * 找不到返回到无效句柄 —— 不做猜测。
+         * 线性扫描：调用点都是创建期/装配期，不在每帧热路径。
          */
         Handle FindHandle(const Payload *payload) const noexcept
         {
-            if (!payload)
+            if (!payload || domain == 0)
                 return Handle();
 
             for (int i = 0; i < slots.GetCount(); ++i)
             {
                 const Slot &slot = slots[i];
                 if (slot.alive && slot.payload == payload)
-                    return Handle::Make(static_cast<uint32>(i), slot.generation, device_generation);
+                    return Handle::Make(domain, static_cast<uint32>(i), slot.generation);
             }
 
             return Handle();
         }
 
-        /**
-         * 按谓词查找存活槽位（线性）。给「行号 → 句柄」这类反向映射用：
-         * 调用点都在创建/装配期，不在每帧热路径。
-         */
+        /// 按谓词查找存活槽位（线性）。给「行号 → 句柄」这类反向映射用。
         template<typename Predicate>
         Handle FindIf(Predicate &&pred) const noexcept
         {
+            if (domain == 0)
+                return Handle();
+
             for (int i = 0; i < slots.GetCount(); ++i)
             {
                 const Slot &slot = slots[i];
@@ -241,7 +308,7 @@ namespace hgl
                     continue;
 
                 if (pred(*slot.payload))
-                    return Handle::Make(static_cast<uint32>(i), slot.generation, device_generation);
+                    return Handle::Make(domain, static_cast<uint32>(i), slot.generation);
             }
 
             return Handle();
@@ -261,11 +328,12 @@ namespace hgl
                 if (!slot.alive)
                     continue;
 
-                // 不变量：alive == false 的槽位必然已在 free_indices 里 ⇒ 这里不会重复入表。
+                // 不变量：alive == false 的槽位必然已在 free_indices 里（或已封存）。
                 slot.alive   = false;
                 slot.payload = nullptr;
 
-                free_indices.Add(static_cast<uint32>(i));
+                if (!slot.sealed)
+                    free_indices.Add(static_cast<uint32>(i));
 
                 if (stats.live_count > 0)
                     --stats.live_count;
@@ -274,19 +342,35 @@ namespace hgl
             }
         }
 
-        /// 槽位表的原始容量（供遥测展示；不等于存活数）
+        /// 槽位表的原始容量（含空闲与封存；不等于存活数）
         uint32 Capacity() const noexcept { return static_cast<uint32>(slots.GetCount()); }
 
-        /// 仅供关闭流程：清空表并把全部存活载荷交给调用方（按编号顺序）。
-        /// 不析构载荷，不重置统计（关闭期统计需要保留）。
+        /// 仅供关闭流程：把全部存活载荷按槽位序交出（**不**改变存活状态）。
         void TakeAllAlive(ValueArray<Payload *> &out) const
         {
             for (int i = 0; i < slots.GetCount(); ++i)
-            {
-                const Slot &slot = slots[i];
-                if (slot.alive && slot.payload)
-                    out.Add(slot.payload);
-            }
+                if (slots[i].alive && slots[i].payload)
+                    out.Add(slots[i].payload);
+        }
+
+        /**
+         * 测试专用：设定一个**空闲**槽位的代际。
+         *
+         * 存在理由：代际是 32 位，验证「耗尽必须封存」不可能真的循环 2^32 次。
+         * 只允许改空闲且未封存的槽位；对存活槽位调用会失败（不得篡改活对象的身份）。
+         */
+        bool SetFreeSlotGenerationForTesting(const uint32 index,
+                                             const uint32 generation) noexcept
+        {
+            if (static_cast<int>(index) >= slots.GetCount())
+                return false;
+
+            Slot &slot = slots[static_cast<int>(index)];
+            if (slot.alive || slot.sealed)
+                return false;
+
+            slot.generation = generation & Handle::GenerationMask;
+            return true;
         }
 
     private:
@@ -296,7 +380,7 @@ namespace hgl
             if (!handle.IsValid() || !handle.IsKindOfTag())
                 return nullptr;
 
-            if (handle.DeviceGeneration() != device_generation)
+            if (domain == 0 || handle.Domain() != domain)
                 return nullptr;
 
             const uint32 index = handle.Index();

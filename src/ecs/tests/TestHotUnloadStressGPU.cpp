@@ -25,6 +25,7 @@
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/DeviceQueueCompletionOracle.h>
 #include<hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
 #include<hgl/platform/Window.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
@@ -163,6 +164,8 @@ int main(int, char **)
     }
 
     GenerationalSlotMap<GeometryAssetTag, Resource> slots;
+        // R1：必须绑定本表自己的注册域，否则拒绝分配。
+        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
     DeferredRetirementQueue                        deferred;
     ResourceRetirementRing<GeometryAssetTag, Resource> ring(slots, deferred);
 
