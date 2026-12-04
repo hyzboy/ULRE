@@ -1,0 +1,60 @@
+{
+  "task": "rh1-domain",
+  "kind": "implementation",
+  "commit": "864aab8f9",
+  "prerequisites": [
+    {
+      "id": "rh0-reconcile",
+      "status": "done",
+      "evidence": "commit 3ef25dc32",
+      "commit": "3ef25dc32"
+    },
+    {
+      "id": "rh1-result-contract",
+      "status": "done",
+      "evidence": "commit f5d8d3eed",
+      "commit": "f5d8d3eed"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "域身份含来源信息",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceDomain.cpp:93-119 D14 逐字段断言：DeviceBound 记录 policy/context 0x11/设备代际 0x22 且允许 world=0；WorldBound 记录 context 0x33、world 0x44、设备代际 0x55；两个域身份互不相等"
+    },
+    {
+      "item": "关闭条目可回收",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceDomain.cpp:187-202 D6 断言已关闭的 id 绝不能被下一个请求复用、关闭不回收已发出序号、旧 id 仍不是 Alive；:204-245 D7/D15/D12 断言全部条目存活时拒绝新域并计入 ExhaustedCount，关闭一条后条目可回收用于新域但发出全新身份，回收后旧 id 的 IsAlive/Query/BeginClose/MarkClosed 全部失败，显式 ReclaimClosed 亦不复活旧身份"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceDomain.h"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceDomain",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDomain$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T22:59:24 在 build 配置运行；构建命令 `cmake --build build --config Debug --target TestResourceDomain --parallel 2` 退出码 0，输出末行「  TestResourceDomain.vcxproj -> E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomain.exe」"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDomain$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T22:59:25 在 build-bridge 配置运行；构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomain --parallel 2` 退出码 0，输出末行「  TestResourceDomain.vcxproj -> E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomain.exe」"
+    }
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceDomain --parallel 2",
+    "exit_code": 0,
+    "verified_at": "2026-12-04T22:59:24",
+    "notes": "2026-12-04T22:59:24 实测退出码 0；同一提交另在 build-bridge 配置重复验证（见 tests[1]）"
+  }
+}
