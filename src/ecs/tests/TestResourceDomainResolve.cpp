@@ -114,26 +114,45 @@ namespace
               "R8 Closed 域不得再分配新身份");
     }
 
-    // ── R3：所有者必须关闭域（注册表在析构里做），关闭后旧句柄确定失败 ──────
+    // ── R3：所有者**真实析构**后旧句柄确定失败，且不得访问已死表 ────────────
     void TestOwnerDestructionClosesDomain()
     {
-        GeoMap map; InitMap(map);
-        Payload payload;
+        static Payload payload;
 
-        const uint64 domain = map.GetDomain();
-        const GeometryHandle handle = map.Acquire(&payload);
+        AutoDelete<GeoMap> owner(new GeoMap());
+        InitMap(*owner);
+
+        const uint64 domain = owner->GetDomain();
+        const GeometryHandle handle = owner->Acquire(&payload);
 
         Check(handle.IsValid(), "R3 前置：必须已取得句柄");
+        Check(ResolveLiveResource<GeometryAssetTag, Payload>(handle) == &payload,
+              "R3 前置：活目录必须可解析");
 
-        // 所有者消亡时必须关闭域。五个注册表（TextureAssetTable /
-        // PrimitiveAssetRegistry / MaterialRecipeRegistry / GlobalSSBOBufferRegistry /
-        // RenderPass）的析构函数已调用 CloseDomain()；这里用裸槽表直接验证语义。
-        Check(map.CloseDomain(), "R3 关闭域必须成功");
+        // 真实析构（不是"关闭一个仍活着的表"）：目录条目必须随之注销。
+        owner = nullptr;
 
+        Check(!GetResourceAuthorityDirectory().Find(domain).valid(),
+              "R3 owner 析构后活目录条目必须注销");
+        Check(ResolveLiveResource<GeometryAssetTag, Payload>(handle) == nullptr,
+              "R3 owner 析构后旧句柄必须 fail-closed（不访问已死表）");
         Check(!GetResourceDomainRegistry().IsAlive(domain),
-              "R3 关闭后域必须不再是 Alive（供所有持旧句柄的消费者判定）");
-        Check(nullptr == map.Resolve(handle),
-              "R3 域关闭后旧句柄必须确定地解析失败");
+              "R3 owner 析构后域必须关闭（旧句柄不再属于任何活域）");
+
+        // 同址重建：新表的域身份不同，旧句柄不得命中。
+        AutoDelete<GeoMap> rebuilt(new GeoMap());
+        InitMap(*rebuilt);
+
+        static Payload other;
+        const GeometryHandle fresh = rebuilt->Acquire(&other);
+
+        Check(fresh.IsValid(), "R3 同址重建必须可分配");
+        Check(fresh.Domain() != handle.Domain(),
+              "R3 同址重建必须得到不同域身份");
+        Check(ResolveLiveResource<GeometryAssetTag, Payload>(handle) == nullptr,
+              "R3 同址重建后旧句柄不得串用新表");
+        Check(ResolveLiveResource<GeometryAssetTag, Payload>(fresh) == &other,
+              "R3 新域句柄必须解析到新载荷");
     }
 
     // ── R4：设备重建 —— 旧域关闭，旧句柄不得在新域命中 ────────────────────

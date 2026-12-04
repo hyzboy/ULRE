@@ -65,6 +65,11 @@ namespace hgl
         ~GenerationalSlotMap()
         {
             UnregisterAuthority();
+
+            // 所有者析构 = 违约关闭的兜底：域必须关闭，否则旧句柄会一直指向
+            // 一个再也不会有人解析的域。显式关闭过的owner重复调用返回 false。
+            if (store->GetDomain() != 0)
+                CloseDomain();
         }
 
         /// 表持有域绑定与控制块，复制会产生两套「同一身份」的解析后端。
