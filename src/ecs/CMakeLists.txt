@@ -680,6 +680,10 @@ add_ecs_test(TestRetirementCredentialClock tests/TestRetirementCredentialClock.c
 # 纯源码契约：无设备环境下钉住「只在真实成功提交产生、只在能证明完成时消费」。
 add_ecs_test(TestSubmissionEvidenceChain tests/TestSubmissionEvidenceChain.cpp)
 
+# S3-A 真机行为验收：同一凭据链在真实设备上的产生/判定/失败分支。
+# 无 GPU 环境时自行跳过（与 TestBufferSnapshotGPU 同口径）。
+add_ecs_test(TestSubmissionEvidenceGPU tests/TestSubmissionEvidenceGPU.cpp)
+
 # 材质数据块资产层：三种文件形态 → 同一句柄、坏输入留在表里、无设备上传软失败。
 add_ecs_test(TestMaterialDataBlockAsset tests/TestMaterialDataBlockAsset.cpp)
 
@@ -1222,6 +1226,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSubmissionEvidenceChain
         PROPERTIES LABELS "ecs;render;synchronization;contract" TIMEOUT 120)
+
+    # 真机用例：同一时间只允许一个进程持有窗口/设备，避免与其它 GPU 用例交错。
+    add_test(
+        NAME TestSubmissionEvidenceGPU
+        COMMAND TestSubmissionEvidenceGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSubmissionEvidenceGPU
+        PROPERTIES LABELS "ecs;render;synchronization;gpu" TIMEOUT 180 RUN_SERIAL TRUE)
 
     add_test(
         NAME TestMaterialDataBlockAsset
