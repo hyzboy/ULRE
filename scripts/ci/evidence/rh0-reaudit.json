@@ -1,0 +1,23 @@
+{
+  "task": "rh0-reaudit",
+  "kind": "investigation",
+  "commit": "0e17d6116",
+  "prerequisites": [],
+  "acceptance": [
+    {
+      "item": "总论与表项一致",
+      "status": "met",
+      "evidence": "doc\\resource-handle-reaudit.md:18 §1 总表逐个给出 13 个提交的结论（2 项满足、11 项部分或未满足），:36 §2 汇总跨任务缺陷，:50 §3 记录处置"
+    },
+    {
+      "item": "第二轮复核覆盖 11 个后续提交",
+      "status": "met",
+      "evidence": "doc\\resource-handle-reaudit.md:60 §4「第二轮复核（HEAD 6e80903f6）」覆盖其后 11 个提交，:78 §4.1 给出结论，:91 §4.2 列出不能使用的替代证明，:97 §5 记录推送状态"
+    }
+  ],
+  "sources": [],
+  "tests": [],
+  "deliverables": [
+    "doc/resource-handle-reaudit.md"
+  ]
+}
