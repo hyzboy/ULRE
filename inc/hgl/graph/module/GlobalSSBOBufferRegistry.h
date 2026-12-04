@@ -169,7 +169,7 @@ private:
     ValueArray<ModelTemplateSlot *>                         model_template_slot_store;
 
     GlobalSSBOBufferRegistry(GraphicsContext *);
-    ~GlobalSSBOBufferRegistry() = default;
+    ~GlobalSSBOBufferRegistry();
 
     friend class GraphModuleManager;
 

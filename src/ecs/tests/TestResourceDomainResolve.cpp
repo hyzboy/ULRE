@@ -1,0 +1,272 @@
+// TestResourceDomainResolve.cpp —— R1-3：解析必须以「域权威 + 完整设备代际」为前提
+//
+// 背景：句柄带域身份只解决了「身份可区分」；还必须保证**解析时所有者仍然存在**。
+// 经典 UAF 形态是「owner 已销毁，但槽表内存仍可读」——此时如果只看槽位代际，
+// 解析会成功，调用方拿到一块已经被别人接管的内存。
+//
+// 本测试钉住：
+//   R1 Alive 域：正常解析；
+//   R2 域进入 Closing/Closed：即便槽位仍存活、载荷仍非空，解析也必须失败；
+//   R3 所有者销毁（析构即关闭域）后，旧句柄必须确定地解析失败；
+//   R4 设备重建后旧域关闭，旧句柄不得在新域中命中；
+//   R5 设备代际是完整 64 位，写入域记录后可按原值读回；
+//   R6 CPU-only 域（从未绑定设备代际）语义明确：设备代际恒为 0，不伪装已绑定；
+//   R7 域权威可隔离：不同权威目录下的域互不承认；
+//   R8 域关闭后不得再分配新身份。
+//
+// 纯 CPU：不依赖设备。
+// 运行：`TestResourceDomainResolve`，退出码 0 = 全部通过。
+
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+
+namespace
+{
+    struct Payload
+    {
+        uint32 tag = 0;
+    };
+
+    using GeoMap = GenerationalSlotMap<GeometryAssetTag, Payload>;
+
+    int g_passed = 0;
+    int g_failed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestResourceDomainResolve 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    uint64 NewDomain(const ResourceKind kind = ResourceKind::Geometry)
+    {
+        return GetResourceDomainRegistry().Allocate(kind);
+    }
+
+    GeoMap MakeMap()
+    {
+        GeoMap map;
+        map.BindDomain(NewDomain());
+        return map;
+    }
+
+    // ── R1：Alive 域正常解析 ─────────────────────────────────────────────
+    void TestAliveDomainResolves()
+    {
+        GeoMap map = MakeMap();
+        Payload payload;
+
+        const GeometryHandle h = map.Acquire(&payload);
+
+        Check(h.IsValid(), "R1 绑定域后必须可分配");
+        Check(GetResourceDomainRegistry().IsAlive(map.GetDomain()), "R1 域必须是 Alive");
+        Check(map.Resolve(h) == &payload, "R1 Alive 域必须正常解析");
+    }
+
+    // ── R2：Closing / Closed 域必须拒绝解析（即使槽位仍活）───────────────
+    void TestClosingDomainRejectsResolve()
+    {
+        GeoMap map = MakeMap();
+        Payload payload;
+
+        const GeometryHandle h = map.Acquire(&payload);
+        Check(map.Resolve(h) == &payload, "R2 前置：关闭前必须可解析");
+
+        // 只 BeginClose，**不**调用 InvalidateAll —— 槽位与载荷都还在。
+        Check(GetResourceDomainRegistry().BeginClose(map.GetDomain()),
+              "R2 域必须可进入 Closing");
+
+        Check(nullptr == map.Resolve(h),
+              "R2 Closing 域必须拒绝解析（不得因为内存仍可读就放行）");
+        Check(!map.IsAlive(h), "R2 Closing 域下 IsAlive 必须为假");
+
+        Check(GetResourceDomainRegistry().MarkClosed(map.GetDomain()),
+              "R2 域必须可标记 Closed");
+        Check(nullptr == map.Resolve(h), "R2 Closed 域必须继续拒绝解析");
+
+        // R8：关闭后不得再发新身份。
+        Payload another;
+        Check(!map.Acquire(&another).IsValid(),
+              "R8 Closed 域不得再分配新身份");
+    }
+
+    // ── R3：所有者必须关闭域（注册表在析构里做），关闭后旧句柄确定失败 ──────
+    void TestOwnerDestructionClosesDomain()
+    {
+        GeoMap map = MakeMap();
+        Payload payload;
+
+        const uint64 domain = map.GetDomain();
+        const GeometryHandle handle = map.Acquire(&payload);
+
+        Check(handle.IsValid(), "R3 前置：必须已取得句柄");
+
+        // 所有者消亡时必须关闭域。五个注册表（TextureAssetTable /
+        // PrimitiveAssetRegistry / MaterialRecipeRegistry / GlobalSSBOBufferRegistry /
+        // RenderPass）的析构函数已调用 CloseDomain()；这里用裸槽表直接验证语义。
+        Check(map.CloseDomain(), "R3 关闭域必须成功");
+
+        Check(!GetResourceDomainRegistry().IsAlive(domain),
+              "R3 关闭后域必须不再是 Alive（供所有持旧句柄的消费者判定）");
+        Check(nullptr == map.Resolve(handle),
+              "R3 域关闭后旧句柄必须确定地解析失败");
+    }
+
+    // ── R4：设备重建 —— 旧域关闭，旧句柄不得在新域命中 ────────────────────
+    void TestDeviceRebuildRejectsOldHandles()
+    {
+        GeoMap old_map = MakeMap();
+        Payload old_payload;
+
+        const GeometryHandle old_handle = old_map.Acquire(&old_payload);
+
+        // 设备重建 = 旧域关闭 + 新域登记（真实路径由 owning context 关闭时触发）。
+        Check(GetResourceDomainRegistry().BeginClose(old_map.GetDomain()),
+              "R4 旧域必须可关闭");
+        Check(GetResourceDomainRegistry().MarkClosed(old_map.GetDomain()),
+              "R4 旧域必须可标记 Closed");
+
+        GeoMap new_map = MakeMap();
+        Payload new_payload;
+
+        const GeometryHandle new_handle = new_map.Acquire(&new_payload);
+
+        Check(new_handle.IsValid(), "R4 新域必须可分配");
+        Check(new_handle.Index() == old_handle.Index(),
+              "R4 新旧域槽位索引相同（否则本用例失去判据）");
+        Check(new_handle.Generation() == old_handle.Generation(),
+              "R4 新旧域槽位代际相同（否则本用例失去判据）");
+        Check(old_handle != new_handle, "R4 域不同则句柄必须不同");
+
+        Check(nullptr == new_map.Resolve(old_handle),
+              "R4 设备重建后的旧句柄不得在新域命中");
+
+        // 旧表本身也已关闭域，必须拒绝。
+        Check(nullptr == old_map.Resolve(old_handle),
+              "R4 旧表的域已关闭，必须拒绝解析自己的旧句柄");
+    }
+
+    // ── R5：设备代际完整 64 位 ───────────────────────────────────────────
+    void TestDeviceGenerationIsFull64()
+    {
+        GeoMap map = MakeMap();
+
+        // 高位 > 16 位：旧的 16 位布局会把它截断。
+        const uint64 generation = 0xFFFF0000FFFFFFFFull;
+
+        Check(map.BindDeviceGeneration(generation),
+              "R5 绑定设备代际必须成功（同时写入域记录）");
+        Check(map.GetDeviceGeneration() == generation,
+              "R5 表侧设备代际必须是完整 64 位");
+
+        uint64 domain_generation = 0;
+        Check(GetResourceDomainRegistry().GetDeviceGeneration(map.GetDomain(),
+                                                             domain_generation),
+              "R5 域记录必须可读设备代际");
+        Check(domain_generation == generation,
+              "R5 域记录的设备代际必须完整 64 位（不得截断）");
+    }
+
+    // ── R6：CPU-only 域语义明确 ──────────────────────────────────────────
+    void TestCpuOnlyDomainIsExplicit()
+    {
+        GeoMap map = MakeMap();
+        Payload payload;
+
+        // 从未绑定设备 ⇒ 代际恒为 0，不伪装成"某台设备的资源"。
+        Check(map.GetDeviceGeneration() == 0, "R6 未绑定设备时表侧代际必须为 0");
+
+        ResourceDomainInfo info;
+        Check(GetResourceDomainRegistry().Query(map.GetDomain(), info),
+              "R6 域必须可查询");
+        Check(info.device_generation == 0,
+              "R6 CPU-only 域的设备代际必须为 0（显式未绑定，而非猜测）");
+
+        // CPU-only 不等于不可用：资源身份与解析仍然成立。
+        const GeometryHandle h = map.Acquire(&payload);
+        Check(h.IsValid() && map.Resolve(h) == &payload,
+              "R6 CPU-only 域必须可用（设备代际只表达是否已绑定设备）");
+    }
+
+    // ── R7：域权威可隔离 ─────────────────────────────────────────────────
+    void TestAuthorityIsolation()
+    {
+        // 局部权威目录：与进程级目录互不承认。
+        ResourceDomainRegistry local_authority;
+
+        GeoMap map;
+        Check(map.SetDomainAuthority(&local_authority),
+              "R7 分配前必须可指定局部权威");
+        Check(map.GetDomainAuthority() == &local_authority,
+              "R7 权威必须已切换");
+
+        const uint64 local_domain = local_authority.Allocate(ResourceKind::Geometry);
+        Check(local_domain != 0, "R7 局部权威必须可分配域");
+        Check(map.BindDomain(local_domain), "R7 必须可绑定局部权威的域");
+
+        Payload payload;
+        const GeometryHandle h = map.Acquire(&payload);
+
+        Check(h.IsValid(), "R7 局部权威下必须可分配");
+        Check(map.Resolve(h) == &payload, "R7 局部权威下必须可解析");
+
+        // 该域的句柄在**进程级权威**下不存在 ⇒ 任何使用全局权威的表必须拒绝。
+        Check(!GetResourceDomainRegistry().IsAlive(local_domain),
+              "R7 局部域不得出现在全局权威中");
+
+        GeoMap global_map = MakeMap();
+        Check(nullptr == global_map.Resolve(h),
+              "R7 全局权威的表不得解析局部权威发出的句柄");
+
+        // 分配后不得再换权威。
+        Check(!map.SetDomainAuthority(&local_authority),
+              "R7 已绑定域后不得再换权威");
+    }
+
+    // ── R8：关闭域后不得分配（与 R2 重复断言，单独成例便于定位）──────────
+    void TestNoAllocationAfterClose()
+    {
+        GeoMap map = MakeMap();
+        Payload payload;
+
+        Check(map.CloseDomain(), "R8 关闭域必须成功");
+        Check(!map.Acquire(&payload).IsValid(), "R8 关闭后不得分配");
+        Check(map.GetStats().reject_count >= 1, "R8 关闭后的拒绝必须计数");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestResourceDomainResolve"));
+
+    TestAliveDomainResolves();
+    TestClosingDomainRejectsResolve();
+    TestOwnerDestructionClosesDomain();
+    TestDeviceRebuildRejectsOldHandles();
+    TestDeviceGenerationIsFull64();
+    TestCpuOnlyDomainIsExplicit();
+    TestAuthorityIsolation();
+    TestNoAllocationAfterClose();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestResourceDomainResolve: %d 项通过，%d 项失败 ===", g_passed, g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestResourceDomainResolve: %d 项全部通过 ===", g_passed);
+    return 0;
+}

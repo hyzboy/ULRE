@@ -95,13 +95,36 @@ namespace hgl
         };
 
         Entry         entries[kMaxDomains];
-        atom_uint64   next_ordinal   {0};   ///< 已分配序号；id = ordinal + 1
+        atom_uint64   next_ordinal   {0};   ///< 本实例已分配序号；低 32 位 = ordinal + 1
         atom_uint32   capacity       {kMaxDomains};
         atom_uint64   exhausted_count{0};
 
+        /// 本实例的进程内唯一序号（高 32 位）。不同 Registry 实例的同序号域因此不冲突。
+        uint64        instance_serial = 0;
+
+        /**
+         * 进程级实例序号分配器。
+         *
+         * 存在理由：域 id 若只用「本实例 ordinal + 1」，两个 Registry 实例的首个域
+         * 都会得到 1 —— 这正是本类要消除的身份碰撞。把实例序号放进高位，
+         * 不同实例的 id 空间天然不相交，且序号**永不复用**。
+         */
+        static uint64 AllocateInstanceSerial() noexcept
+        {
+            static atom_uint64 counter {1};
+            return counter.fetch_add(1);
+        }
+
     public:
 
-        ResourceDomainRegistry() = default;
+        ResourceDomainRegistry()
+        {
+            instance_serial = AllocateInstanceSerial();
+
+            // 高 32 位耗尽 ⇒ 本实例不可用（fail-closed：绝不退回可碰撞的 id）。
+            if (instance_serial >= (1ull << 32))
+                instance_serial = 0;
+        }
 
         ResourceDomainRegistry(const ResourceDomainRegistry &) = delete;
         ResourceDomainRegistry &operator=(const ResourceDomainRegistry &) = delete;
@@ -138,6 +161,13 @@ namespace hgl
             if (kind == ResourceKind::Invalid || kind == ResourceKind::Count)
                 return kInvalid;
 
+            if (instance_serial == 0)
+            {
+                // 实例序号耗尽：本实例不可用。绝不退回可碰撞的 id 空间。
+                exhausted_count.fetch_add(1);
+                return kInvalid;
+            }
+
             const uint32 cap = capacity.load();
 
             uint64 ordinal = next_ordinal.load();
@@ -164,7 +194,10 @@ namespace hgl
             entry.state.store(static_cast<uint32>(ResourceDomainState::Alive),
                               std::memory_order_release);
 
-            return static_cast<ResourceDomainId>(ordinal) + 1u;
+            // id = 实例序号(高 32) | (ordinal + 1)(低 32)
+            // 不同 Registry 实例的 id 空间因此不相交。
+            return (instance_serial << 32)
+                 | (static_cast<ResourceDomainId>(ordinal) + 1u);
         }
 
         /**
@@ -273,7 +306,11 @@ namespace hgl
             if (id == kInvalid)
                 return nullptr;
 
-            const uint64 ordinal = id - 1u;
+            // 高 32 位必须是本实例序号：其它 Registry 实例的域一律不承认。
+            if ((id >> 32) != instance_serial)
+                return nullptr;
+
+            const uint64 ordinal = (id & 0xFFFFFFFFull) - 1u;
             if (ordinal >= capacity.load())
                 return nullptr;
 

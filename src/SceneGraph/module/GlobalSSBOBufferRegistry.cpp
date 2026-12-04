@@ -95,6 +95,12 @@ GRAPH_MODULE_CONSTRUCT(GlobalSSBOBufferRegistry)
         GetResourceDomainRegistry().Allocate(ResourceKind::ModelTemplate));
 }
 
+GlobalSSBOBufferRegistry::~GlobalSSBOBufferRegistry()
+{
+    // R1：注册表消失后，旧 ModelTemplateHandle 必须确定地解析失败。
+    model_template_slots.CloseDomain();
+}
+
 uint64_t GlobalSSBOBufferRegistry::NextInstanceGeneration()
 {
     static hgl::atom<uint64_t> g_instance_seq{0u};

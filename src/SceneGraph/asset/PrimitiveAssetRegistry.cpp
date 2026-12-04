@@ -34,6 +34,9 @@ namespace hgl::graph
     PrimitiveAssetRegistry::~PrimitiveAssetRegistry()
     {
         Clear();
+
+        // R1：owner 消失后，旧 PrimitiveHandle 必须确定地解析失败。
+        slot_map.CloseDomain();
     }
 
     PrimitiveAssetRegistry::Entry *PrimitiveAssetRegistry::FindEntry(const U8String &resource_id)const

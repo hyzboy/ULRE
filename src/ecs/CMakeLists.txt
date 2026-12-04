@@ -583,6 +583,9 @@ add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
 # 纯 CPU，只依赖 CMCore 与日志。
 add_ulre_unit_test(TestResourceDomain tests/TestResourceDomain.cpp)
 
+# 域权威解析（R1-3）：owner 消失/域关闭/设备重建后旧句柄必须确定失败。
+add_ulre_unit_test(TestResourceDomainResolve tests/TestResourceDomainResolve.cpp)
+
 # 纹理资产句柄化（P2-1）：结构契约 + 空表解析必须失败。需要 ULRE::Engine
 # 才能拿到 TextureAssetTable 的真实实现。
 add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
@@ -1539,6 +1542,14 @@ if(BUILD_TESTING)
         COMMAND TestResourceDomain)
     set_tests_properties(
         TestResourceDomain
+        PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
+
+    # 域权威解析（R1-3）：owner 消失/域关闭/设备重建后旧句柄必须确定失败。
+    add_test(
+        NAME TestResourceDomainResolve
+        COMMAND TestResourceDomainResolve)
+    set_tests_properties(
+        TestResourceDomainResolve
         PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
 
     # 纹理资产句柄化（P2-1）

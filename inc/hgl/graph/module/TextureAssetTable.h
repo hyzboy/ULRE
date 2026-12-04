@@ -47,6 +47,18 @@ namespace hgl::graph
                 GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
         }
 
+        /**
+         * 析构即关闭域：owner 消失后，任何仍被别处持有的 TextureHandle 都必须
+         * 确定地解析失败（而不是读到旧表的槽位内存）。
+         */
+        ~TextureAssetTable()
+        {
+            slot_map.CloseDomain();
+        }
+
+        TextureAssetTable(const TextureAssetTable &) = delete;
+        TextureAssetTable &operator=(const TextureAssetTable &) = delete;
+
         /// 全部句柄只读视图（流式系统逐帧扫描 `MetaOnly` 句柄用）
         const ValueArray<TextureAsset *> &GetAssets() const { return assets; }
 

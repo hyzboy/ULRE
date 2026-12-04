@@ -30,6 +30,7 @@
  */
 
 #include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl
@@ -71,6 +72,10 @@ namespace hgl
         /// 本表所属注册域；0 = 未绑定（拒绝分配）
         uint64 domain = 0;
 
+        /// 域权威目录：`Resolve` 用它确认域仍然 `Alive`。
+        /// 默认指向进程级权威目录；测试可换成局部目录以隔离。
+        ResourceDomainRegistry *domain_authority = &GetResourceDomainRegistry();
+
         /// 设备代际（完整 64 位）。权威值在现代码中来自域记录；
         /// 本字段保留为「本表视角的代际」，`AdvanceDeviceGeneration` 会同时让全部旧句柄失效。
         uint64 device_generation = 0;
@@ -106,6 +111,55 @@ namespace hgl
 
         uint64 GetDomain() const noexcept { return domain; }
 
+        /**
+         * 指定域权威目录。必须在 `BindDomain` 之前调用。
+         *
+         * 传 `nullptr` ⇒ 恢复进程级权威并拒绝本次调用（fail-closed：绝不允许
+         * 「没有权威」= 谁都能解析的状态）。
+         */
+        bool SetDomainAuthority(const ResourceDomainRegistry *authority) noexcept
+        {
+            if (!authority || domain != 0)
+                return false;
+
+            domain_authority = const_cast<ResourceDomainRegistry *>(authority);
+            return true;
+        }
+
+        const ResourceDomainRegistry *GetDomainAuthority() const noexcept
+        {
+            return domain_authority;
+        }
+
+        /**
+         * 关闭本表的域（所有者析构/关闭时调用）。
+         *
+         * 语义：先让全部槽位失效，再把域置为 Closing→Closed。此后任何解析都必然失败，
+         * 即使表的内存仍可读（那正是"owner 已销毁但指针仍被持有"的形态）。
+         *
+         * @return false = 未绑定域
+         */
+        bool CloseDomain() noexcept
+        {
+            if (domain == 0 || !domain_authority)
+                return false;
+
+            InvalidateAll();
+            domain_authority->BeginClose(domain);
+
+            return domain_authority->MarkClosed(domain);
+        }
+
+        /// 把设备代际同时写入本表与域记录（完整 64 位，不截断）。
+        bool BindDeviceGeneration(const uint64 generation) noexcept
+        {
+            if (domain == 0 || !domain_authority)
+                return false;
+
+            device_generation = generation;
+            return domain_authority->SetDeviceGeneration(domain, generation);
+        }
+
         /// 设备重建 / 丢卡：全部既有句柄立即失效（新句柄带新代际）。
         void SetDeviceGeneration(const uint64 generation) noexcept
         {
@@ -130,6 +184,13 @@ namespace hgl
         Handle Acquire(Payload *payload)
         {
             if (!payload || domain == 0)
+            {
+                ++stats.reject_count;
+                return Handle();
+            }
+
+            // 域已 Closing/Closed（关闭中/设备已换代）⇒ 不得再发新身份。
+            if (domain_authority && !domain_authority->IsAlive(domain))
             {
                 ++stats.reject_count;
                 return Handle();
@@ -381,6 +442,11 @@ namespace hgl
                 return nullptr;
 
             if (domain == 0 || handle.Domain() != domain)
+                return nullptr;
+
+            // 域权威：注册域关闭/设备重建后，本表即便还活着也不得再解析旧身份。
+            // 经典 UAF 形态是「owner 已销毁但槽表内存仍可读」——这里是那道闸门。
+            if (domain_authority && !domain_authority->IsAlive(domain))
                 return nullptr;
 
             const uint32 index = handle.Index();

@@ -83,6 +83,15 @@ namespace hgl::graph::mtl
                 GetResourceDomainRegistry().Allocate(ResourceKind::MaterialRecipe));
         }
 
+        /// R1：owner 消失后，旧 MaterialRecipeHandle 必须确定地解析失败。
+        ~MaterialRecipeRegistry()
+        {
+            slot_map.CloseDomain();
+        }
+
+        MaterialRecipeRegistry(const MaterialRecipeRegistry &) = delete;
+        MaterialRecipeRegistry &operator=(const MaterialRecipeRegistry &) = delete;
+
         /**
          * 收尾：把仍然悬在 `Parsed` 的句柄判定为失败（父配方不存在 / 父链成环）
          * 并摘掉，与「校验失败就摘掉」的既有语义一致。

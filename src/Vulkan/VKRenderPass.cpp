@@ -50,6 +50,10 @@ RenderPass::~RenderPass()
     pipeline_memo.Clear();
     pipeline_list.Clear();
 
+    // R1：通道消失后，旧 PipelineHandle 必须确定地解析失败 —— 关闭域，
+    // 而不是只让槽位失效（后者在表内存仍可读时会被误判为「还能问」）。
+    pipeline_slots.CloseDomain();
+
     // 遥测（P4-4）：本通道的管线已全部失效，刷新一次账本（live 归零、峰值保留）。
     GetResourceTelemetryLedger().Publish(pipeline_slots, sizeof(Pipeline));
     LogDebug("[RenderPass::~RenderPass] Pipelines cleared, now destroying VkRenderPass");
