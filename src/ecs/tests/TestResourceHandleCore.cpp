@@ -154,14 +154,17 @@ namespace
         Check(map.SetFreeSlotGenerationForTesting(index, 0xFFFFFFFFu),
               "G5 必须能把空闲槽位推到代际末尾");
 
+        // 封存槽不再阻断本次分配：应换到新槽位，且绝不复活旧代际。
         const GeometryHandle wrapped = map.Acquire(&b);
-        Check(!wrapped.IsValid(), "G5 代际耗尽必须拒绝分配（不得回绕成 0 后复用）");
+        Check(wrapped.IsValid(), "G5 封存槽不能阻断本次分配（应换新槽）");
+        Check(wrapped.Index() != index, "G5 代际耗尽绝不允许回绕复用原槽位");
+        Check(wrapped.Generation() != 0, "G5 新身份不得回绕成 generation=0");
 
         const GeoMap::Stats s = map.GetStats();
         Check(1ull == s.generation_wrap_count, "G5 代际耗尽必须计入安全指标");
         Check(1u == s.sealed_count, "G5 该槽位必须被永久封存");
 
-        // 后续分配必须换一个**新**槽位，绝不复活封存槽。
+        // 后续分配必须继续换**新**槽位，绝不复活封存槽。
         const GeometryHandle next = map.Acquire(&b);
         Check(next.IsValid(), "G5 封存后仍应在其它槽位上分配成功");
         Check(next.Index() != index, "G5 封存槽位绝不能被再次分配");

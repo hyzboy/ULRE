@@ -176,3 +176,32 @@ ctest --test-dir build-bridge -C Debug -R "^(TestResourceTelemetryJson|TestResou
 - `build` 与 `build-bridge` 的结果不可互相替代：桥接/剖析增量只有在
   `build-bridge` 中编译并通过才算被验证。
 - 全量 302 项不在每一步执行，按计划在阶段门与最终交接时有界执行。
+
+## 7. 当前 HEAD 重建基线（2026-12-04T20:3x，rh0-baseline 复跑）
+
+起点 `6e80903f62d667bb5130efb7065db60f9fe3efde`（含 `TestResourceHandleCore` 的
+G5 断言修正：仓库当时把「封存槽阻断本次分配」写进了测试，与本步实现
+`6e80903f6`「封存后继续查可用槽」矛盾，属测试未同步，已改为断言「换新槽且不回绕」）。
+
+命令（两者均未加管道，退出码直接来自 cmake/ctest）：
+
+```
+set MSBUILDDISABLENODEREUSE=1
+cmake --build build        --config Debug --target <16 项资源测试> --parallel 1   → EXIT 0，97 s
+cmake --build build-bridge --config Debug --target <同上 16 项>   --parallel 1   → EXIT 0，42 s
+
+ctest --test-dir build        -C Debug -R "^(...16 项...)$" --timeout 120 → 16/16 通过
+ctest --test-dir build-bridge -C Debug -R "^(...16 项...)$" --timeout 120 → 16/16 通过
+```
+
+16 项：`TestResourceHandleCore` `TestResourceDomain` `TestResourceDomainResolve`
+`TestSlotMapCapacity` `TestResourceHandleCodec` `TestResourceLifecycle`
+`TestResourceBorrow` `TestResourceDependencyGraph` `TestRetirementTransaction`
+`TestRetirementQueueSource` `TestDeferredRetirementQueue`
+`TestTextureHandleLifecycle` `TestPrimitiveHandleLifecycle`
+`TestModelTemplateHandleLifecycle` `TestMaterialRecipeHandleLifecycle`
+`TestPipelineHandleLifecycle`。
+
+- 本次未命中 LNK1235（重链 `ULRE.ECS.Render.lib` 时用 `--parallel 1`，与 §6.1 结论一致）。
+- 这只是**这些目标**在本次重建上的结果，不外推为「全部消费者均已重建」。
+- `TestTextureArraySpec` 的夹具缺失失败（§6.2）与 GPU 用例仍未在本节覆盖。
