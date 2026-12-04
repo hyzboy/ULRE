@@ -248,6 +248,22 @@ namespace hgl::ecs
                                        graph::SyncSubmitStatus *queue_submit = nullptr);
         bool RecreateSwapchainIfNeeded();
 
+        /**
+         * @brief R5-d：帧末退休推进泵（提交之后、下一帧之前）。
+         *
+         * 三件事，全部只做「已经被证明可以做的事」：
+         * 1. 把主图形队列绑到几何注册器上（幂等）⇒ `BeginRetire` 之后的记录才有提交时钟；
+         * 2. `PumpGeometryRetirement(记录预算)` 推进阶段（有界阈值的 ⓪ 依据已证明水位线）；
+         * 3. `CollectRetiredRowPools(水位线, 行预算)` 把到期行真正还给可分配空间。
+         *
+         * 两项预算把突发成本摊到多帧：到上限就停，剩下的下一帧继续（会计入
+         * `GetRetireBudgetHits()`，因此「在分摊」和「卡住」在日志里能分辨）。
+         *
+         * 为什么在提交之后：本帧的 draw 已经录进命令缓冲并交出去，此后 CPU 侧不会再
+         * 为该几何体发新引用；水位线只统计**已证明完成**的提交，所以这里推进是安全的。
+         */
+        void PumpRetirementAfterSubmit();
+
         // ── 系统更新与调度 ──
         void RunRenderPhaseUpdates(ExecutionPhase phase, float deltaTime);
         void RunRenderPhaseUpdates(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime);

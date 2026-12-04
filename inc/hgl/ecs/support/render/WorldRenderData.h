@@ -137,6 +137,9 @@ namespace hgl::ecs
         /// R3-G：行退休/回收完成凭据时钟（主图形队列成功提交数；见 WorldRenderEnvironment）。
         /// 与 GetRenderSubmissionSerial()（帧计数，未提交帧也推进）不同口径，禁止混用。
         uint64_t GetGraphicsSubmitSerial() const;
+        /// R5-c：已证明完成水位线（口径同 `WorldRenderEnvironment::GetProvenCompletedSerial`）。
+        /// 有界退休的回收泵只认它；0 = 没有凭据（此时不得回收任何延迟行）。
+        uint64_t GetProvenCompletedSerial() const;
         const void *GetWorldIdentity() const { return world_identity; }
 
         // ── 相机管理 ──

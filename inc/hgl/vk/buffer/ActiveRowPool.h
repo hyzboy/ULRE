@@ -248,10 +248,14 @@ public:
      *  completed_epoch 口径见 ReleaseDeferred 的时钟契约（R3-G）。
      *  @param out_recycled 非空时收集被回收的行号（持有者据此清自己的生成号/计数）
      *  @param owner 回收域：只回收同一 owner 登记的 pin。退休 pin 用闸门地址
-     *         （ActiveRowPool::retire_gate），因此注册表泵不会误收别处的延迟行 */
+     *         （ActiveRowPool::retire_gate），因此注册表泵不会误收别处的延迟行
+     *  @param max_rows 单次回收上限（R5-d 成本护栏）。到上限即停，剩下的留在队列里
+     *         等下一帧 —— 宁可晚一帧回收，也不要在一次帧末里清零上千行造成卡顿。
+     *         默认 `UINT32_MAX` = 不限（关闭期排空与单测用）。 */
     uint32_t CollectRecyclable(uint64_t completed_epoch,
                                std::vector<RowID> *out_recycled = nullptr,
-                               const void *owner = nullptr);
+                               const void *owner = nullptr,
+                               uint32_t max_rows = UINT32_MAX);
 
     /** 该行是否已在延迟回收队列中（仍占用，但即将失效）。 */
     bool IsPendingRelease(RowID id) const

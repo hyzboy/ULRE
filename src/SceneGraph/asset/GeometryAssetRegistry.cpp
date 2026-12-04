@@ -318,7 +318,7 @@ namespace hgl::graph
         return(true);
     }
 
-    int GeometryAssetRegistry::PumpGeometryRetirement()
+    int GeometryAssetRegistry::PumpGeometryRetirement(const int max_records)
     {
         if(0 == retiring.GetCount())
             return(0);
@@ -326,6 +326,7 @@ namespace hgl::graph
         ++retire_pump_rounds;
 
         int removed = 0;
+        int visited = 0;
 
         // 运行期凭据（R5-c）：取一次本轮的水印，整轮共用 —— 同一次泵内不同记录必须
         // 看到同一个「已证明完成」视图，否则排在后面的记录会因为前面推进耗时而被多放行。
@@ -336,6 +337,16 @@ namespace hgl::graph
         for(int i=retiring.GetCount(); i>0; )
         {
             --i;
+
+            // 成本护栏（R5-d）：到上限即停，剩下的留到下一帧。计数进 budget 桶，
+            // 好让「泵一直在跑但一帧只推进一部分」这件事可观测，而不是看起来像卡住。
+            if(visited >= max_records)
+            {
+                ++retire_budget_hits;
+                break;
+            }
+
+            ++visited;
 
             GeometryRetireRecord &record = retiring[i];
             GeometryRetireGate    gate;

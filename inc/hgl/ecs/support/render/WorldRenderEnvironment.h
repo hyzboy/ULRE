@@ -53,6 +53,11 @@ namespace hgl
             /// （`DeviceQueue::GetSubmitCount`，失败或未提交的帧不推进）。
             /// 无 render_target/队列时返回 0（fail-closed：0+delay 的退休永远等不到到期）。
             uint64_t GetGraphicsSubmitSerial() const;
+
+            /// R5-c 的**已证明完成**水位线（`DeviceQueue::GetProvenCompletedSerial`）：
+            /// 与 `GetGraphicsSubmitSerial` 同一个域，但只统计「连续前缀已由 fence 证明」的提交。
+            /// 有界退休的回收泵只认它；无 render_target/队列时返回 0（= 没有凭据）。
+            uint64_t GetProvenCompletedSerial() const;
             hgl::graph::EnvProfileID CreateEnvProfile(const AnsiString &name,
                                                       const hgl::graph::EnvironmentInfo &init);
             void SetEnvProfileID(hgl::graph::EnvProfileID id, bool take_ownership);

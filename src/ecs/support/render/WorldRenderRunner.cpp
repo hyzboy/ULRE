@@ -875,6 +875,10 @@ namespace hgl::ecs
             }
         }
 
+        // R5-d：帧末退休推进（提交之后）。只推进「已被证明完成」的部分 ⇒ 与 GPU 时间轴同步。
+        // 放在提交块之后而不是之前：本帧 draw 已经交出去，此刻 CPU 不会再产生新引用。
+        PumpRetirementAfterSubmit();
+
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (IsMainFrameTopologyPass())
         {
@@ -2082,6 +2086,40 @@ namespace hgl::ecs
             return;
 
         RunRenderPhaseUpdates(ExecutionPhase::RenderSubmit, deltaTime);
+    }
+
+    void WorldRenderRunner::PumpRetirementAfterSubmit()
+    {
+        if (!context)
+            return;
+
+        graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        if (!graphics)
+            return;
+
+        auto *geometry_registry = graphics->GetGeometryAssetRegistry();
+        auto *row_registry      = graphics->GetGlobalSSBOBufferRegistry();
+        if (!geometry_registry || !row_registry)
+            return;
+
+        // ① 时钟绑定（幂等）：阈值侧（BeginRetire）与回收侧（CollectRetiredRowPools）
+        //    必须看同一个队列，否则「阈值按 A 队列算、水印按 B 队列读」会造出不存在的证据。
+        //    render_target 可能在 resize 后重建 ⇒ 每帧重设，代价是一次指针赋值。
+        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        geometry_registry->SetRetireClockQueue(target ? target->GetQueue() : nullptr);
+
+        // ② 推进退休阶段。记录预算把突发摊到多帧；到上限计数进 budget 桶，
+        //    所以「在分摊」与「卡住」在关闭报告里能分辨。
+        constexpr int kRecordBudgetPerFrame = 64;
+        geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame);
+
+        // ③ 回收到期行。行预算同理。水位线在 ②之后取一次：本轮泵刚刚消费过的
+        //    同一视图，不会因为两次读取之间的提交推进而出现新的放行面。
+        constexpr uint32_t kRowBudgetPerFrame = 1024;
+        const uint64_t proven = geometry_registry->GetProvenCompletedEpoch();
+
+        if (proven != 0ull)
+            row_registry->CollectRetiredRowPools(proven, kRowBudgetPerFrame);
     }
 
     bool WorldRenderRunner::SubmitFrameToRenderTarget(float deltaTime,

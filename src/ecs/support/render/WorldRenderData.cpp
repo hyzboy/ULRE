@@ -164,6 +164,11 @@ namespace hgl::ecs
         return environment ? environment->GetGraphicsSubmitSerial() : 0u;
     }
 
+    uint64_t WorldRenderData::GetProvenCompletedSerial() const
+    {
+        return environment ? environment->GetProvenCompletedSerial() : 0u;
+    }
+
     CameraComponent *WorldRenderData::GetCamera(const uint32_t slot) const
     {
         return camera_info_storage ? camera_info_storage->GetSlotOwner(slot) : nullptr;

@@ -74,6 +74,7 @@ namespace hgl::graph
         uint32_t retire_block_retire     = 0;   ///<⓪=PoolRetireClosed 而停步的记录次数（可恢复）
         uint32_t retire_block_pool       = 0;   ///<⓪=PoolMissing/PoolStale 而停步的记录次数（永久挂住）
         uint32_t retire_block_step       = 0;   ///<⓪放行但①~④某步失败（记一次）
+        uint32_t retire_budget_hits      = 0;   ///<单帧预算被用满的次数（R5-d 成本护栏可观测）
 
         // ── 首版 pin 模式（R4-e，文档 452-455）。修1.2：这三个字段会被非主线程读到
         //    （引用归零线程调用 SingleAssetUnloadAllowed vs 主线程 OpenGeometryUnloadGate），
@@ -220,12 +221,14 @@ namespace hgl::graph
         /**
          * @brief 证据闸门放行的分步泵（R4-c）。尽量推进所有退休记录，走完的出表。
          *
-         * 每条记录先过 ⓪（注册表存在、实例代一致、退休位已开），不通过就整条原样挂住，
+         * 每条记录先过 ⓪（注册表存在、实例代一致、凭据充足），不通过就整条原样挂住，
          * 一个字节都不归还；`BeginRetire` 与 `Clear` 都会调用它。
          *
+         * @param max_records 单次推进的记录数上限（R5-d 成本护栏）。到上限即停，
+         *        剩下的留到下一帧；默认 `INT_MAX` = 不限（`BeginRetire` / 关闭排空用）。
          * @return 本轮出表的记录数
          */
-        int PumpGeometryRetirement();
+        int PumpGeometryRetirement(int max_records = INT_MAX);
 
         /// 退休记录数（诊断/关闭报告用；非 0 表示还有池资源没还完）
         int GetRetiringCount()const{return retiring.GetCount();}
@@ -244,6 +247,9 @@ namespace hgl::graph
 
         /// ⓪ 放行但归还本身失败的次数
         int GetRetireBlockStep()    const{return (int)retire_block_step;}
+
+        /// 单帧记录预算被用满的次数（>0 表示泵在分摊，不是卡住）
+        int GetRetireBudgetHits()   const{return (int)retire_budget_hits;}
 
         // ── R4-e：首版 pin 模式的单资产卸载门禁（文档 452-455）──────────────────
         //

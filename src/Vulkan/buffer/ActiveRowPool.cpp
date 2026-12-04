@@ -651,12 +651,16 @@ bool ActiveRowPool::ReleaseDeferred(const RowID id, const uint64_t ready_epoch, 
 }
 
 uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
-                                          std::vector<RowID> *out_recycled, const void *owner)
+                                          std::vector<RowID> *out_recycled, const void *owner,
+                                          const uint32_t max_rows)
 {
     uint32_t collected = 0;
 
     for (size_t i = 0; i < pending_releases.size();)
     {
+        if (collected >= max_rows)
+            break;                          //成本护栏：剩下的留到下一帧
+
         const PendingRelease pending = pending_releases[i];
         if (pending.owner != owner || pending.ready_epoch > completed_epoch)
         {

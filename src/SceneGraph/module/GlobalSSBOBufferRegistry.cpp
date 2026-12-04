@@ -579,15 +579,30 @@ uint32_t GlobalSSBOBufferRegistry::GetPinnedRowCount() const
     return total;
 }
 
-uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools(const uint64_t completed_epoch)
+uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools(const uint64_t completed_epoch,
+                                                          const uint32_t max_rows)
 {
-    // 未开闸 ⇒ 一行都不收（宁可占着，也不可能在 GPU 还在读的时候清零）。
-    if (!retire_gate.RetireAllowed("GlobalSSBOBufferRegistry::CollectRetiredRowPools"))
-        return 0;
+    // UINT64_MAX 只代表「已证明静默」这一种证据 ⇒ 必须由退休闸门背书。
+    // 未开闸时一律拒绝并记账（调用方的错，不是可以静默忽略的状态）。
+    if (UINT64_MAX == completed_epoch)
+    {
+        if (!retire_gate.RetireAllowed("GlobalSSBOBufferRegistry::CollectRetiredRowPools"))
+            return 0;
+    }
 
-    uint32_t total = 0;
+    uint32_t total  = 0;
+    uint32_t budget = max_rows;
+
     for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
-        total += pools[index].CollectRecyclable(completed_epoch, nullptr, &retire_gate);
+    {
+        if (budget == 0u)
+            break;                      //成本护栏：剩下的池留到下一帧
+
+        const uint32_t got = pools[index].CollectRecyclable(completed_epoch, nullptr, &retire_gate, budget);
+
+        total  += got;
+        budget -= (got < budget) ? got : budget;
+    }
 
     return total;
 }

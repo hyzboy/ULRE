@@ -484,7 +484,7 @@ namespace
         const bool pump_needs_open_gate = ContainsToken(registry_src,
             "if (!retire_gate.RetireAllowed(\"GlobalSSBOBufferRegistry::CollectRetiredRowPools\"))");
         const bool pump_uses_gate_owner = ContainsToken(registry_src,
-            "CollectRecyclable(completed_epoch, nullptr, &retire_gate)");
+            "CollectRecyclable(completed_epoch, nullptr, &retire_gate, budget)");
         const bool ctx_closes_pool_admissions = ContainsToken(ctx_src,
             "global_ssbo_registry->CloseAdmissions(false);");
         const bool ctx_opens_before_pump = OrderedBefore(ctx_src,
@@ -581,11 +581,43 @@ namespace
         const bool registry_forwards_id_epoch = ContainsToken(registry_hdr,
             "pool->Release(id, ready_epoch)");
         const bool registry_forwards_run_epoch = ContainsToken(registry_hdr,
-            "pool->ReleaseRun(first, count, ready_epoch)");
-        const bool record_carries_epoch = ContainsToken(retirement_hdr,
+            "pool->ReleaseRun(first, count, ready_epoch)");        const bool record_carries_epoch = ContainsToken(retirement_hdr,
             "uint64_t                   ready_epoch     = UINT64_MAX")
             && ContainsToken(retirement_src, "count, record.ready_epoch")
             && ContainsToken(retirement_src, "ReleaseID(GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,");
+
+            // ── R5-d：帧末泵与成本护栏 ──
+            AnsiString runner_src;
+
+            if (!ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_src))
+            {
+                GLogError(u8"TestGlobalSSBORowRange: 无法读取 WorldRenderRunner.cpp（需在仓库根目录运行）");
+                return false;
+            }
+
+            // 关闭期的白名单必须只覆盖 UINT64_MAX：有限水印是运行期唯一的合法回收凭据，
+            // 把整段回收都锁在闸门后面等于有界退休永远不生效。
+            const bool pump_uint64_only_needs_gate = SegmentContains(registry_src,
+                "uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools",
+                "GlobalSSBOTypeCount",
+                "UINT64_MAX == completed_epoch");
+            // 行预算：到上限即停，不得把整帧成本堆在一次回收里。
+            const bool pump_row_budget = SegmentContains(registry_src,
+                "uint32_t budget = max_rows;",
+                "return total;",
+                "if (budget == 0u)");
+            // 帧末泵必须排在提交之后（提交前推进 = 用未完成的帧当凭据）。
+            const bool runner_pumps_after_submit = OrderedBefore(runner_src,
+                "submitted = SubmitFrameToRenderTarget(deltaTime, &queue_submit);",
+                "PumpRetirementAfterSubmit();");
+            const bool runner_binds_clock = ContainsToken(runner_src,
+                "geometry_registry->SetRetireClockQueue(target ? target->GetQueue() : nullptr);");
+            const bool runner_has_record_budget = ContainsToken(runner_src,
+                "geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame)");
+            const bool runner_has_row_budget = ContainsToken(runner_src,
+                "CollectRetiredRowPools(proven, kRowBudgetPerFrame)");
+            // 水印为 0（队列未注册环/无凭据）⇒ 一次回收都不做。
+            const bool runner_skips_without_watermark = ContainsToken(runner_src, "if (proven != 0ull)");
 
         const struct
         {
@@ -633,6 +665,13 @@ namespace
             { registry_forwards_id_epoch, "注册表单行归还必须原样下传 ready_epoch" },
             { registry_forwards_run_epoch, "注册表区间归还必须原样下传 ready_epoch" },
             { record_carries_epoch, "退休记录必须持有 ready_epoch 并把同一阈值交给池" },
+            { pump_uint64_only_needs_gate, "只有 UINT64_MAX（关闭静默）才由闸门背书；有限水印不得被锁死" },
+            { pump_row_budget, "回收泵必须受行预算约束，到上限即停并留给下一帧" },
+            { runner_pumps_after_submit, "帧末退休泵必须排在提交之后（提交前推进 = 拿未完成的帧当凭据）" },
+            { runner_binds_clock, "帧末泵必须把主图形队列绑给几何注册器，阈值与水位线同源" },
+            { runner_has_record_budget, "帧末泵必须给记录数预算，避免突发退休卡住一帧" },
+            { runner_has_row_budget, "帧末泵必须给行预算，避免一次清零上千行" },
+            { runner_skips_without_watermark, "没有水位线（0）时一次回收都不做" },
         };
 
         constexpr uint32 kCount = sizeof(kChecks) / sizeof(kChecks[0]);

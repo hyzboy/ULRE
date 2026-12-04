@@ -197,18 +197,22 @@ public:
     uint32_t GetPinnedRowCount() const;
 
     /**
-     * 回收 pin 队列中到期的行：仅在退休已开闸时执行，否则返回 0 并记账。
+     * 回收 pin 队列中到期的行。
      *
-     * @param completed_epoch 主图形队列「已成功提交」计数，或在已证明设备静默的
-     *        调用点传 UINT64_MAX（口径见 ActiveRowPool::ReleaseDeferred 的 R3-G 契约）。
-     *        pin（闸门关闭时的拒绝路径）用的 ready_epoch 恒为 UINT64_MAX，故只有
-     *        UINT64_MAX 能回收它们 —— 这正是「没证明静默就绝不回收」的实现方式；
-     *        有界退休（R5-c）登记的是有限阈值，与它们同一个队列、同一次比较，
-     *        但语义独立（有限阈值 ≤ 任何有限 completed_epoch 时有资格被回收）。
+     * **两条证据路径**（R5-c）：
+     * - `completed_epoch == UINT64_MAX`：只有关闭期（退休已开闸 = 已证明静默）才允许，
+     *   此时可以收 `ready_epoch = UINT64_MAX` 的 pin 行。
+     * - `completed_epoch` 有限：运行期有界回收，**不需要**退休已开闸。有限水印永远
+     *   `< UINT64_MAX`，因此 pin 行在 `CollectRecyclable` 的 `ready_epoch > completed_epoch`
+     *   比较里天然落选 —— 「没证明静默就绝不回收 pin」由数据本身保证，不靠调用方自觉。
+     *
+     * @param completed_epoch 主图形队列「已证明完成」水位线（`GetProvenCompletedSerial`），
+     *        或在已证明设备静默的调用点传 UINT64_MAX（口径见 ReleaseDeferred 的 R3-G 契约）。
+     * @param max_rows 单次回收上限（成本护栏）。默认不限 = 关闭期排空。
      *
      * owner 域 = 本闸门的 pin 域；其它 owner（如世界级的 ModelTemplate 回收）不受影响。
      */
-    uint32_t CollectRetiredRowPools(uint64_t completed_epoch);
+    uint32_t CollectRetiredRowPools(uint64_t completed_epoch, uint32_t max_rows = UINT32_MAX);
 
     ActiveRowPool *GetPool(GlobalSSBOType type)
     {
