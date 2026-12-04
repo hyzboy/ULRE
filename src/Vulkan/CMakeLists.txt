@@ -316,6 +316,8 @@ endif()
 
 # --- 18.1 Debug Bridge (named pipe) ---
 SET(VK_DEBUG_BRIDGE_FILES       ${VK_INCLUDE_PATH}/DebugBridgeServer.h
+                                ${VK_INCLUDE_PATH}/ResourceTelemetryJson.h
+                                ResourceTelemetryJson.cpp
                                 DebugBridgeProtocol.h
                                 DebugBridgeJson.h
                                 DebugBridgeServer.cpp

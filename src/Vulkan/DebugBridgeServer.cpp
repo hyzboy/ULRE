@@ -1,8 +1,9 @@
-#include<hgl/vk/DebugBridgeServer.h>
+﻿#include<hgl/vk/DebugBridgeServer.h>
 #include<hgl/vk/RenderHealthLedger.h>
 #include<hgl/vk/FrameDebugger.h>
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/DebugSnapshotQueue.h>
+#include<hgl/vk/ResourceTelemetryJson.h>
 #if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
 #endif
@@ -15,6 +16,7 @@
 #include<hgl/ecs/support/cull/CullDiagnosticComparator.h>
 #include<hgl/ecs/support/cull/CullAcceptanceRunner.h>
 #include<hgl/common/DebugChannel.h>
+#include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
 #include<hgl/type/ValueArray.h>
@@ -580,7 +582,8 @@ static nlohmann::json MakeSyncTraceJSON(const debug_bridge::Request &request)
         result["next_cursor"]=nullptr;
 
     return result;
-}static const char *CullDiagnosticStatusName(hgl::ecs::CullDiagnosticStatus status)
+}
+static const char *CullDiagnosticStatusName(hgl::ecs::CullDiagnosticStatus status)
 {
     switch(status)
     {
@@ -1448,6 +1451,10 @@ bool DebugBridgeServer::Execute()
             result=debug_bridge::DebugJsonFromText(FrameDebugger::GetCpuProfileJSON());
         else if(method=="get_camera_matrices")
             result=debug_bridge::DebugJsonFromText(FrameDebugger::GetCameraSnapshotJSON());
+        else if(method=="resource.get_metrics" || method=="get_resource_metrics")
+            result=debug_bridge::DebugJsonFromText(BuildResourceMetricsJSON());
+        else if(method=="resource.audit_dangling" || method=="audit_resource_dangling")
+            result=debug_bridge::DebugJsonFromText(BuildResourceDanglingAuditJSON());
         else if(method=="inspect_render_pipeline" || method=="get_pipeline_inspection")
             result=invalid_query_selector
                 ?nlohmann::json{{"valid",false},{"error","invalid_pipeline_snapshot_selector"}}
