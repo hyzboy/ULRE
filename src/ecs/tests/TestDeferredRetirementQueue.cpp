@@ -9,6 +9,8 @@
 // `DeviceQueueCompletionOracle` 的映射在本文件末尾用**真实 SubmissionTracker**
 // 逐支驱动（R3 `rh3-completion-query`）：伪造凭据 / 跨队列 / 代际失配 /
 // wrapper 注销 / 记录回收 / 设备丢失，只有合法 Complete 允许释放。
+// 再往后是 R3 `rh3-multi-queue`：`MultiQueueCompletionOracle` 把同一套判定按
+// 真实 wrapper 身份路由到 graphics/compute/upload 与同物理队列的多个 wrapper。
 //
 // 运行：`TestDeferredRetirementQueue`，退出码 0 = 全部通过。
 
@@ -960,6 +962,419 @@ void TestOracleOnlyLegitimateCompleteReleases()
     Check(4u == queue.PendingCount(), "CQ-5 保留条目不得丢失");
 }
 
+// ── R3 rh3-multi-queue：多物理队列 / 同物理队列多 wrapper 的证据收敛 ──────
+//
+// 钉住的缺陷：`DeviceQueueCompletionOracle` 只绑定一个来源，对别的队列发出的
+// token 一律 Unknown。一个退役队列被 graphics/compute/upload 共用时
+// （`ResourceRetirementRing::Pump` 就是多环共享一个退役队列），只喂单队列判定器
+// 会让其余队列的记录永远停在 Unknown —— 既不释放也不报错，静默泄漏。
+//
+// 下面全部用**真实** SubmissionTracker：身份、序号域、同步域、水位、结构校验
+// 都由生产实现产生，台架只提供可控的 fence 探针。
+
+namespace
+{
+    constexpr uint64_t kMqGraphics = 9101;
+    constexpr uint64_t kMqCompute  = 9102;
+    constexpr uint64_t kMqUpload   = 9103;
+
+    /// 按「队列身份 + 序号」判定的探针：共享 tracker 上必须能只证明一条队列，
+    /// 否则三条环的首次提交都是 serial=1，会被一视同仁地放行。
+    class BenchMultiProbe final : public ISubmissionProbe
+    {
+    public:
+
+        uint64_t complete_queue   = 0;    // 0 = 一条都不证明
+        uint64_t complete_through = 0;
+        int      calls            = 0;
+
+        SubmissionQueryResult Probe(const SubmissionRecord &record) override
+        {
+            ++calls;
+            return Judge(record);
+        }
+
+        SubmissionQueryResult Wait(const SubmissionRecord &record, const uint64_t) override
+        {
+            ++calls;
+            return Judge(record);
+        }
+
+    private:
+
+        SubmissionQueryResult Judge(const SubmissionRecord &record) const
+        {
+            if (complete_queue != 0
+                && record.token.queue_instance == complete_queue
+                && record.token.submit_serial <= complete_through)
+                return SubmissionQueryResult::Complete;
+
+            return SubmissionQueryResult::Pending;
+        }
+    };
+
+    /// 登记三条独立环 + 三个查询源 + 一个多队列判定器。
+    struct MqBench
+    {
+        SubmissionTracker tracker{kOracleGen};
+        BenchMultiProbe   probe;
+        BenchSource       graphics;
+        BenchSource       compute;
+        BenchSource       upload;
+        MultiQueueCompletionOracle oracle;
+
+        MqBench()
+        {
+            tracker.SetProbe(&probe);
+
+            graphics.tracker = &tracker;
+            compute.tracker  = &tracker;
+            upload.tracker   = &tracker;
+
+            graphics.instance = kMqGraphics;
+            compute.instance  = kMqCompute;
+            upload.instance   = kMqUpload;
+        }
+
+        bool RegisterAll()
+        {
+            return tracker.RegisterRing(kMqGraphics, BenchQueue(11), 8)
+                && tracker.RegisterRing(kMqCompute,  BenchQueue(12), 8)
+                && tracker.RegisterRing(kMqUpload,   BenchQueue(13), 8)
+                && oracle.Add(&graphics)
+                && oracle.Add(&compute)
+                && oracle.Add(&upload);
+        }
+    };
+}//namespace
+
+/// MQ-1：graphics/compute/upload 各自 Pending→Complete；三条环首次提交序号都是 1，
+///        完成一条绝不能替另外两条背书（不跨队列比较 serial）。
+void TestMultiQueuePerIdentityConvergence()
+{
+    ResetReleaseProbe();
+
+    MqBench bench;
+    Check(bench.RegisterAll(), "MQ-1 注册三条环并登记三个来源");
+    Check(bench.oracle.GetCount() == 3u, "MQ-1 判定器持有三个来源");
+    Check(bench.oracle.Contains(kMqGraphics) && bench.oracle.Contains(kMqCompute)
+              && bench.oracle.Contains(kMqUpload), "MQ-1 三个身份都在册");
+
+    GpuSubmissionToken tg, tc, tu;
+    Check(BenchSubmit(bench.tracker, kMqGraphics, &tg), "MQ-1 graphics 提交");
+    Check(BenchSubmit(bench.tracker, kMqCompute,  &tc), "MQ-1 compute 提交");
+    Check(BenchSubmit(bench.tracker, kMqUpload,   &tu), "MQ-1 upload 提交");
+
+    Check(tg.submit_serial == 1ull && tc.submit_serial == 1ull && tu.submit_serial == 1ull,
+          "MQ-1 三条队列首次提交序号相同（跨队列序号不可比的构造前提）");
+    Check(tg.queue_instance != tc.queue_instance && tc.queue_instance != tu.queue_instance,
+          "MQ-1 三条队列身份互不相同");
+
+    DeferredRetirementQueue queue;
+    int payload[3] = {};
+    int owner      = 0;
+
+    Check(queue.Enqueue(payload + 0, &owner, CountingRelease, tg, "mq-graphics"), "MQ-1 graphics 入队");
+    Check(queue.Enqueue(payload + 1, &owner, CountingRelease, tc, "mq-compute"),  "MQ-1 compute 入队");
+    Check(queue.Enqueue(payload + 2, &owner, CountingRelease, tu, "mq-upload"),   "MQ-1 upload 入队");
+
+    Check(0 == queue.Pump(&bench.oracle), "MQ-1 三条都在飞时一条都不许释放");
+    Check(3u == queue.PendingCount(), "MQ-1 三条都保留");
+    Check(0 == g_released_count, "MQ-1 在飞期间不得调用释放回调");
+
+    // 只证明 graphics：compute/upload 的 serial 同样是 1，绝不能被顺带放行。
+    bench.probe.complete_queue   = kMqGraphics;
+    bench.probe.complete_through = 1;
+
+    Check(1 == queue.Pump(&bench.oracle), "MQ-1 graphics 完成后只释放它自己那一条");
+    Check(1 == g_released_count, "MQ-1 释放计数为 1");
+    Check(g_last_payload == payload + 0, "MQ-1 释放的必须是 graphics 的载荷");
+    Check(2u == queue.PendingCount(), "MQ-1 compute/upload 仍在飞");
+    Check(bench.tracker.GetProvenCompletedSerial(kMqGraphics) == 1ull, "MQ-1 graphics 水位推进");
+    Check(bench.tracker.GetProvenCompletedSerial(kMqCompute) == 0ull, "MQ-1 compute 水位不得被带推进");
+    Check(bench.tracker.GetProvenCompletedSerial(kMqUpload) == 0ull, "MQ-1 upload 水位不得被带推进");
+
+    bench.probe.complete_queue = kMqCompute;
+    Check(1 == queue.Pump(&bench.oracle), "MQ-1 compute 完成后只释放它自己那一条");
+    Check(2 == g_released_count, "MQ-1 累计释放 2 条");
+    Check(g_last_payload == payload + 1, "MQ-1 第二次释放的必须是 compute 的载荷");
+    Check(1u == queue.PendingCount(), "MQ-1 upload 仍在飞");
+
+    bench.probe.complete_queue = kMqUpload;
+    Check(1 == queue.Pump(&bench.oracle), "MQ-1 upload 完成后释放最后一条");
+    Check(3 == g_released_count, "MQ-1 三条各释放恰好一次");
+    Check(g_last_payload == payload + 2, "MQ-1 第三次释放的必须是 upload 的载荷");
+    Check(0u == queue.PendingCount(), "MQ-1 队列清空");
+    Check(0 == queue.Pump(&bench.oracle), "MQ-1 清空后再泵动不得重复释放");
+    Check(3 == g_released_count, "MQ-1 不得重复释放");
+}
+
+/// MQ-2：同一物理 VkQueue 上的两个 wrapper 仍按真实身份判断；
+///        并钉住「单队列判定器喂共享退役队列 ⇒ 另一条永久 Unknown」这个缺陷。
+void TestMultiQueueSamePhysicalQueueWrappers()
+{
+    ResetReleaseProbe();
+
+    SubmissionTracker tracker(kOracleGen);
+    BenchMultiProbe   probe;
+    tracker.SetProbe(&probe);
+
+    constexpr uint64_t kWrapperX = 9111;
+    constexpr uint64_t kWrapperY = 9112;
+    const VkQueue      physical  = BenchQueue(21);
+
+    Check(tracker.RegisterRing(kWrapperX, physical, 8), "MQ-2 注册 wrapper X");
+    Check(tracker.RegisterRing(kWrapperY, physical, 8), "MQ-2 同物理队列注册 wrapper Y");
+
+    Mutex *domain_x = tracker.GetQueueSyncMutex(physical);
+    Mutex *domain_y = tracker.GetQueueSyncMutex(physical);
+    Check(domain_x != nullptr, "MQ-2 同步域锁存在");
+    Check(domain_x == domain_y, "MQ-2 两个 wrapper 共用同一把物理队列同步域锁");
+    Check(tracker.GetDomainCount() == 1u, "MQ-2 同物理队列归并到同一个同步域");
+
+    BenchSource x, y;
+    x.tracker = &tracker;
+    y.tracker = &tracker;
+    x.instance = kWrapperX;
+    y.instance = kWrapperY;
+
+    Check(kWrapperX != kWrapperY, "MQ-2 两个 wrapper 身份不同（身份是 wrapper 不是 VkQueue）");
+
+    GpuSubmissionToken tx, ty;
+    Check(BenchSubmit(tracker, kWrapperX, &tx), "MQ-2 wrapper X 提交");
+    Check(BenchSubmit(tracker, kWrapperY, &ty), "MQ-2 wrapper Y 提交");
+    Check(tx.submit_serial == 1ull && ty.submit_serial == 1ull,
+          "MQ-2 同物理队列两个 wrapper 各有独立序号域（都是 serial=1）");
+
+    DeferredRetirementQueue queue;
+    int payload[2] = {};
+    int owner      = 0;
+    Check(queue.Enqueue(payload + 0, &owner, CountingRelease, tx, "mq-x"), "MQ-2 X 入队");
+    Check(queue.Enqueue(payload + 1, &owner, CountingRelease, ty, "mq-y"), "MQ-2 Y 入队");
+
+    probe.complete_queue   = kWrapperX;
+    probe.complete_through = 1;
+
+    // 缺陷复现：只绑定 X 的单队列判定器，对 Y 的 token 一律 Unknown。
+    {
+        const DeviceQueueCompletionOracle single(&x);
+        Check(single.Query(tx) == SubmissionCompletion::Complete, "MQ-2 单队列判定器认得 X");
+        Check(single.Query(ty) == SubmissionCompletion::Unknown,
+              "MQ-2 单队列判定器对同物理队列的另一个 wrapper 判 Unknown（缺陷前提）");
+
+        const uint64 unknown_before = queue.GetStats().unknown_kept;
+        Check(1 == queue.Pump(&single), "MQ-2 单队列判定器只能释放 X");
+        Check(1u == queue.PendingCount(), "MQ-2 Y 被永久保留");
+        Check(queue.GetStats().unknown_kept == unknown_before + 1,
+              "MQ-2 Y 每轮都计入 unknown_kept（静默泄漏的可观测信号）");
+        Check(0 == queue.Pump(&single), "MQ-2 再泵动也放不出 Y");
+        Check(1u == queue.PendingCount(), "MQ-2 Y 仍然保留");
+    }
+
+    // 修复：多队列判定器按真实身份路由，两个 wrapper 都能收敛。
+    MultiQueueCompletionOracle oracle;
+    Check(oracle.Add(&x), "MQ-2 登记 wrapper X");
+    Check(oracle.Add(&y), "MQ-2 同物理队列的 wrapper Y 也能登记（去重按身份不按句柄）");
+    Check(oracle.GetCount() == 2u, "MQ-2 两个来源");
+
+    probe.complete_queue = kWrapperY;      // Y 自己的 fence 随后完成
+    Check(1 == queue.Pump(&oracle), "MQ-2 多队列判定器释放 Y");
+    Check(2 == g_released_count, "MQ-2 两条各释放恰好一次");
+    Check(g_last_payload == payload + 1, "MQ-2 释放的是 Y 的载荷");
+    Check(0u == queue.PendingCount(), "MQ-2 队列清空");
+    Check(tracker.GetProvenCompletedSerial(kWrapperY) == 1ull, "MQ-2 Y 自己的水位推进");
+}
+
+/// MQ-3：登记纪律与 fail-closed —— 空指针/零身份/重复/超容量/未登记身份。
+void TestMultiQueueRegistrationDiscipline()
+{
+    ResetReleaseProbe();
+
+    MultiQueueCompletionOracle oracle;
+    Check(oracle.GetCount() == 0u, "MQ-3 初始为空");
+
+    GpuSubmissionToken token = MakeToken(1);
+    token.queue_instance    = kMqGraphics;
+    token.device_generation = kOracleGen;
+    Check(oracle.Query(token) == SubmissionCompletion::Unknown, "MQ-3 空判定器一律 Unknown");
+
+    Check(!oracle.Add(nullptr), "MQ-3 空指针登记被拒");
+
+    BenchSource zero;
+    zero.instance = 0;
+    Check(!oracle.Add(&zero), "MQ-3 零身份登记被拒（不可能是有效 token 的队列）");
+    Check(oracle.GetCount() == 0u, "MQ-3 被拒的登记不改状态");
+
+    BenchSource srcs[kCompletionOracleMaxQueues + 1];
+    for (uint32_t i = 0; i < kCompletionOracleMaxQueues + 1; ++i)
+        srcs[i].instance = 9201ull + i;
+
+    for (uint32_t i = 0; i < kCompletionOracleMaxQueues; ++i)
+        Check(oracle.Add(&srcs[i]), "MQ-3 容量内登记成功");
+
+    Check(oracle.GetCount() == kCompletionOracleMaxQueues, "MQ-3 容量打满");
+    Check(!oracle.Add(&srcs[kCompletionOracleMaxQueues]), "MQ-3 超容量登记被拒");
+    Check(oracle.GetCount() == kCompletionOracleMaxQueues, "MQ-3 超容量不改状态");
+    Check(!oracle.Add(&srcs[0]), "MQ-3 重复身份登记被拒");
+    Check(oracle.GetCount() == kCompletionOracleMaxQueues, "MQ-3 重复登记不改状态");
+
+    Check(oracle.Contains(9201ull), "MQ-3 已登记身份可查");
+    Check(!oracle.Contains(9199ull), "MQ-3 未登记身份查不到");
+    Check(!oracle.Contains(0), "MQ-3 零身份查不到");
+    Check(oracle.GetSource(0) == &srcs[0], "MQ-3 按登记顺序取来源");
+    Check(oracle.GetSource(kCompletionOracleMaxQueues) == nullptr, "MQ-3 越界取来源返回空");
+
+    GpuSubmissionToken unregistered = token;
+    unregistered.queue_instance = 9199ull;
+    Check(oracle.Query(unregistered) == SubmissionCompletion::Unknown,
+          "MQ-3 未登记身份的 token 一律 Unknown（不得猜完成）");
+
+    Check(!oracle.Remove(nullptr), "MQ-3 空指针注销被拒");
+    Check(!oracle.Remove(&zero), "MQ-3 未登记的来源注销被拒");
+    Check(oracle.Remove(&srcs[0]), "MQ-3 注销已登记来源");
+    Check(oracle.GetCount() == kCompletionOracleMaxQueues - 1, "MQ-3 注销后计数减一");
+    Check(!oracle.Contains(9201ull), "MQ-3 注销后身份不再在册");
+    Check(oracle.GetSource(0) == &srcs[1], "MQ-3 注销后其余来源前移（不留空洞）");
+
+    GpuSubmissionToken removed = token;
+    removed.queue_instance = 9201ull;
+    Check(oracle.Query(removed) == SubmissionCompletion::Unknown, "MQ-3 注销后该队列 token 转 Unknown");
+
+    Check(oracle.Add(&srcs[0]), "MQ-3 注销后可重新登记");
+    Check(oracle.Contains(9201ull), "MQ-3 重新登记后身份回到在册");
+
+    GpuSubmissionToken invalid;
+    Check(oracle.Query(invalid) == SubmissionCompletion::Unknown, "MQ-3 无效 token 一律 Unknown");
+}
+
+/// MQ-4：多队列层不放宽任何单队列闸门 —— wrapper 注销 / 设备丢失 / 旧代际。
+void TestMultiQueueDoesNotWeakenSingleQueueGates()
+{
+    ResetReleaseProbe();
+
+    MqBench bench;
+    Check(bench.RegisterAll(), "MQ-4 注册三条环并登记三个来源");
+
+    GpuSubmissionToken tg, tc, tu;
+    Check(BenchSubmit(bench.tracker, kMqGraphics, &tg), "MQ-4 graphics 提交");
+    Check(BenchSubmit(bench.tracker, kMqCompute,  &tc), "MQ-4 compute 提交");
+    Check(BenchSubmit(bench.tracker, kMqUpload,   &tu), "MQ-4 upload 提交");
+
+    DeferredRetirementQueue queue;
+    int payload[3] = {};
+    int owner      = 0;
+    Check(queue.Enqueue(payload + 0, &owner, CountingRelease, tg, "mq4-g"), "MQ-4 graphics 入队");
+    Check(queue.Enqueue(payload + 1, &owner, CountingRelease, tc, "mq4-c"), "MQ-4 compute 入队");
+    Check(queue.Enqueue(payload + 2, &owner, CountingRelease, tu, "mq4-u"), "MQ-4 upload 入队");
+
+    // upload 的 wrapper 注销：来源仍在判定器里，但在册标志为假 ⇒ 必须 Unknown。
+    bench.upload.registered = false;
+    bench.probe.complete_queue   = kMqUpload;
+    bench.probe.complete_through = 1;
+    Check(bench.oracle.Query(tu) == SubmissionCompletion::Unknown,
+          "MQ-4 wrapper 已注销 ⇒ Unknown（多队列层不得绕过在册闸门）");
+    Check(0 == queue.Pump(&bench.oracle), "MQ-4 注销的队列不得释放");
+    Check(3u == queue.PendingCount(), "MQ-4 三条都保留");
+    bench.upload.registered = true;
+
+    // 只证明 graphics，然后让 compute 设备丢失：graphics 仍 Complete，compute 转 Unknown。
+    bench.probe.complete_queue   = kMqGraphics;
+    bench.probe.complete_through = 1;
+    Check(1 == queue.Pump(&bench.oracle), "MQ-4 graphics 完成释放一条");
+    Check(2u == queue.PendingCount(), "MQ-4 compute/upload 保留");
+
+    bench.tracker.MarkDeviceLost(kMqCompute);
+    Check(bench.oracle.Query(tc) == SubmissionCompletion::Unknown,
+          "MQ-4 设备丢失的环 ⇒ Unknown（不得当作完成）");
+    Check(bench.oracle.Query(tg) == SubmissionCompletion::Complete,
+          "MQ-4 一条队列设备丢失不得牵连其他队列的完成判定");
+    Check(bench.tracker.GetProvenCompletedSerial(kMqCompute) == 0ull,
+          "MQ-4 设备丢失的环水位归零");
+    Check(bench.tracker.GetProvenCompletedSerial(kMqUpload) == 0ull,
+          "MQ-4 设备丢失不得牵连其他队列的水位");
+
+    // upload 正常证明 ⇒ 仍能释放；compute 永久保留。
+    bench.probe.complete_queue   = kMqUpload;
+    bench.probe.complete_through = 1;
+    Check(1 == queue.Pump(&bench.oracle), "MQ-4 upload 完成释放一条（不受 compute 丢失牵连）");
+    Check(2 == g_released_count, "MQ-4 累计释放 2 条");
+    Check(1u == queue.PendingCount(), "MQ-4 设备丢失的那条永久保留");
+    Check(0 == queue.Pump(&bench.oracle), "MQ-4 再泵动不得释放设备丢失的记录");
+
+    // 旧代际：身份在册也一律 Unknown。
+    GpuSubmissionToken old_gen = tu;
+    old_gen.device_generation = kOracleGen + 1;
+    Check(bench.oracle.Query(old_gen) == SubmissionCompletion::Unknown,
+          "MQ-4 旧设备代际 ⇒ Unknown");
+
+    // 注销来源后，该队列的 token 立刻失去证据集合归属。
+    Check(bench.oracle.Remove(&bench.upload), "MQ-4 注销 upload 来源");
+    Check(bench.oracle.Query(tu) == SubmissionCompletion::Unknown,
+          "MQ-4 来源被注销后 token 转 Unknown");
+    Check(bench.oracle.GetCount() == 2u, "MQ-4 判定器剩两个来源");
+}
+
+/// MQ-5：端到端 —— 共享退役队列里合法/伪造/未登记/旧代际混排，只释放合法 Complete。
+void TestMultiQueueOnlyLegitimateCompleteReleases()
+{
+    ResetReleaseProbe();
+
+    MqBench bench;
+    Check(bench.RegisterAll(), "MQ-5 注册三条环并登记三个来源");
+
+    GpuSubmissionToken g1, g2, c1;
+    Check(BenchSubmit(bench.tracker, kMqGraphics, &g1), "MQ-5 graphics 首次提交");
+    Check(BenchSubmit(bench.tracker, kMqGraphics, &g2), "MQ-5 graphics 二次提交");
+    Check(BenchSubmit(bench.tracker, kMqCompute,  &c1), "MQ-5 compute 提交");
+
+    // 水位推进到覆盖 graphics 的 serial 1/2：这正是裸水位实现放行伪造凭据的条件。
+    bench.probe.complete_queue   = kMqGraphics;
+    bench.probe.complete_through = 2;
+    bench.tracker.ResolveSubmittedRecords();
+    Check(bench.tracker.GetProvenCompletedSerial(kMqGraphics) == 2ull, "MQ-5 graphics 水位覆盖 2");
+    Check(bench.tracker.GetProvenCompletedSerial(kMqCompute) == 0ull, "MQ-5 compute 水位仍为 0");
+
+    GpuSubmissionToken forged_slot = g1;
+    forged_slot.fence_index = 5;                 // (1-1)%8 == 0，槽位同余不成立
+
+    GpuSubmissionToken unregistered = g1;
+    unregistered.queue_instance = 9199ull;       // 结构合法但身份不在证据集合里
+
+    GpuSubmissionToken old_gen = c1;
+    old_gen.device_generation = kOracleGen + 1;
+
+    DeferredRetirementQueue queue;
+    int payload[5] = {};
+    int owner      = 0;
+
+    Check(queue.Enqueue(payload + 0, &owner, CountingRelease, g1,           "mq5-g1"),     "MQ-5 graphics serial1 入队");
+    Check(queue.Enqueue(payload + 1, &owner, CountingRelease, c1,           "mq5-c1"),     "MQ-5 compute 在飞入队");
+    Check(queue.Enqueue(payload + 2, &owner, CountingRelease, forged_slot,  "mq5-forged"), "MQ-5 伪造槽位入队");
+    Check(queue.Enqueue(payload + 3, &owner, CountingRelease, unregistered, "mq5-foreign"),"MQ-5 未登记身份入队");
+    Check(queue.Enqueue(payload + 4, &owner, CountingRelease, old_gen,      "mq5-oldgen"), "MQ-5 旧代际入队");
+
+    const uint64 unknown_before = queue.GetStats().unknown_kept;
+
+    // graphics serial1 已被证明（记录可能已回收）⇒ 结构 + 水位放行；
+    // compute 仍在飞 ⇒ Pending 保留；其余三条 ⇒ Unknown 保留。
+    Check(1 == queue.Pump(&bench.oracle), "MQ-5 只释放合法 Complete（恰好 1 条）");
+    Check(1 == g_released_count, "MQ-5 伪造/未登记/旧代际不得触发释放");
+    Check(g_last_payload == payload + 0, "MQ-5 释放的是 graphics serial1");
+    Check(4u == queue.PendingCount(), "MQ-5 其余四条保留");
+    Check(queue.GetStats().unknown_kept == unknown_before + 3,
+          "MQ-5 三条不可判定逐条计入 unknown_kept（在飞那条算 Pending 不计）");
+
+    // compute 完成后只释放它自己；graphics 的伪造凭据永远不放。
+    bench.probe.complete_queue   = kMqCompute;
+    bench.probe.complete_through = 1;
+    Check(1 == queue.Pump(&bench.oracle), "MQ-5 compute 完成后释放它自己那一条");
+    Check(2 == g_released_count, "MQ-5 累计释放 2 条");
+    Check(g_last_payload == payload + 1, "MQ-5 第二次释放的是 compute 的载荷");
+    Check(3u == queue.PendingCount(), "MQ-5 三条不可判定永久保留");
+    Check(0 == queue.Pump(&bench.oracle), "MQ-5 再泵动不得释放任何保留条目");
+    Check(2 == g_released_count, "MQ-5 释放必须恰好一次");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestDeferredRetirementQueue"));
@@ -981,6 +1396,11 @@ int main()
     TestOracleRecycledWithoutProofKeeps();
     TestOracleDeviceLostAndAbandoned();
     TestOracleOnlyLegitimateCompleteReleases();
+    TestMultiQueuePerIdentityConvergence();
+    TestMultiQueueSamePhysicalQueueWrappers();
+    TestMultiQueueRegistrationDiscipline();
+    TestMultiQueueDoesNotWeakenSingleQueueGates();
+    TestMultiQueueOnlyLegitimateCompleteReleases();
 
     if (g_failed != 0)
     {

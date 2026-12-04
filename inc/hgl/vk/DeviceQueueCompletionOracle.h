@@ -28,6 +28,11 @@
  * 不取证据租约的理由：完成证明是单调的（一旦证明就不会回退），
  * 判定与释放回调之间记录被回收不会让结论失效；租约反而会阻塞环回收。
  *
+ * R3 `rh3-multi-queue`：`MultiQueueCompletionOracle` 把上面这套单队列判定
+ * 按**真实 wrapper 身份**路由到多个队列，供 graphics/compute/upload 共用一个
+ * 退役队列（或一个 `ResourceRetirementRing` 名下有多条队列的提交）时收敛。
+ * 单队列判定器本身不变，多队列判定器不复制任何判定逻辑。
+ *
  * 本头文件不属于 `hgl/core`：它显式依赖 Vulkan 队列身份，只给渲染侧使用。
  */
 
@@ -99,6 +104,144 @@ namespace hgl::graph
             if (proven != 0 && token.submit_serial <= proven)
                 return SubmissionCompletion::Complete;
 
+            return SubmissionCompletion::Unknown;
+        }
+    };
+
+    /// 多队列判定器的来源上限（与 `kResourceUseSetMaxGroup` 同口径，定长零堆）。
+    constexpr uint32_t kCompletionOracleMaxQueues = 8u;
+
+    /**
+     * 多物理队列 / 多 wrapper 的完成判定器（R3 `rh3-multi-queue`）。
+     *
+     * 为什么需要它：`DeviceQueueCompletionOracle` 只绑定一个来源，对**别的队列**
+     * 发出的 token 一律返回 `Unknown`（这是正确的 fail-closed）。但一个
+     * `DeferredRetirementQueue` 可以被多条队列共用——`ResourceRetirementRing::Pump`
+     * 就是多个环共享一个退役队列、各按 owner 过滤。此时若只喂一个单队列判定器，
+     * 其余队列的记录会永远停在 `Unknown`：既不释放也不报错，表现为静默泄漏。
+     *
+     * 路由规则（唯一一条）：按 `token.queue_instance` 找到**身份相等**的来源，
+     * 然后把 token 原样交给该来源的单队列判定器。因此：
+     *
+     *   - 绝不跨队列比较 `submit_serial`：序号只在它自己的环里有意义。
+     *     两条队列的首次提交都是 serial=1，先完成的那条不得替另一条背书。
+     *   - 身份是 **wrapper**（`DeviceQueue::instance_id`），不是 `VkQueue`。
+     *     同一物理队列上的多个 wrapper 各有独立的环与序号域，必须分别登记；
+     *     去重也按 wrapper 身份，不按物理句柄。
+     *   - 未登记的身份 ⇒ `Unknown`（保留，绝不猜完成），与单队列口径一致。
+     *   - 登记了但环已注销 / 设备丢失 / token 伪造 ⇒ 仍由单队列判定器拒绝，
+     *     多队列层不放宽任何一条结构校验。
+     *
+     * 生命周期约束：来源指针必须在登记期间一直有效。wrapper 销毁前必须先
+     * `Remove`（或先销毁本判定器）。`~DeviceQueue` 会注销环，此后即便指针仍
+     * 可读，单队列判定器也会因在册标志为假而返回 `Unknown`——但指针本身
+     * 悬垂是未定义行为，不能依赖那一层兜底。
+     *
+     * 线程模型：`Add` / `Remove` 与 `Query` 不得并发（登记在所有者线程上完成，
+     * 与单队列判定器的构造同一约定）。`Query` 本身只读，可多线程并发调用。
+     *
+     * 零堆：定长指针数组，可栈构造；每次 `Query` 只在栈上临时构造一个
+     * 单指针的单队列判定器，不分配、不复制判定逻辑。
+     */
+    class MultiQueueCompletionOracle final : public SubmissionCompletionOracle
+    {
+    private:
+
+        const ISubmissionQuerySource *sources[kCompletionOracleMaxQueues] = {};
+        uint32_t count = 0;
+
+    public:
+
+        MultiQueueCompletionOracle() = default;
+
+        /**
+         * 登记一个来源。失败（返回 false）的情形：
+         * 空指针 / 身份为 0（不可能是有效 token 的队列）/ 身份重复 / 容量已满。
+         * 重复登记同一个 wrapper 被拒，避免同身份两条路由互相遮蔽。
+         */
+        bool Add(const ISubmissionQuerySource *source)
+        {
+            if (source == nullptr)
+                return false;
+
+            const uint64_t id = source->GetInstanceId();
+            if (id == 0u)
+                return false;
+
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                if (sources[i]->GetInstanceId() == id)
+                    return false;
+            }
+
+            if (count >= kCompletionOracleMaxQueues)
+                return false;
+
+            sources[count++] = source;
+            return true;
+        }
+
+        /// 注销一个来源（按指针身份）。此后该队列的 token 一律 `Unknown`。
+        bool Remove(const ISubmissionQuerySource *source)
+        {
+            if (source == nullptr)
+                return false;
+
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                if (sources[i] != source)
+                    continue;
+
+                for (uint32_t k = i + 1; k < count; ++k)
+                    sources[k - 1] = sources[k];
+
+                sources[--count] = nullptr;
+                return true;
+            }
+
+            return false;
+        }
+
+        uint32_t GetCount() const { return count; }
+
+        /// 诊断：该 wrapper 身份是否已登记。
+        bool Contains(const uint64_t queue_instance) const
+        {
+            if (queue_instance == 0u)
+                return false;
+
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                if (sources[i]->GetInstanceId() == queue_instance)
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// 诊断：按登记顺序取来源；越界返回 nullptr。
+        const ISubmissionQuerySource *GetSource(const uint32_t index) const
+        {
+            return index < count ? sources[index] : nullptr;
+        }
+
+        SubmissionCompletion Query(const GpuSubmissionToken &token) const override
+        {
+            if (!token.IsValid())
+                return SubmissionCompletion::Unknown;
+
+            // 先按身份路由，再谈序号：跨队列的 serial 不可比。
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                if (sources[i]->GetInstanceId() != token.queue_instance)
+                    continue;
+
+                // 判定逻辑完全复用单队列实现（栈上临时对象，零分配）。
+                const DeviceQueueCompletionOracle single(sources[i]);
+                return single.Query(token);
+            }
+
+            // 身份不在本判定器的证据集合里 ⇒ 无法证明，保留。
             return SubmissionCompletion::Unknown;
         }
     };
