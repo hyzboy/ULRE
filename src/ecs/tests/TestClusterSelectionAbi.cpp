@@ -10,10 +10,12 @@
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include <hgl/ecs/support/cull/ClusterSelectionSlot.h>
 
+#include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace
 {
@@ -74,6 +76,129 @@ namespace
         pools.descriptor_capacity = 22;
         pools.group_capacity = 8;
         return pools;
+    }
+
+    // ── S5-A：接线前提的源码契约工具（源码匹配串必须纯 ASCII） ──
+    bool ReadSource(const hgl::OSString &path, hgl::AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream opener(path);
+        if (!opener || opener->GetSize() <= 0)
+            return false;
+
+        char chunk[4096];
+        char filtered[4096];
+        int64_t got;
+        while ((got = static_cast<int64_t>(opener->Read(chunk, static_cast<int64_t>(sizeof(chunk))))) > 0)
+        {
+            int f = 0;
+            for (int64_t i = 0; i < got; ++i)
+            {
+                if (chunk[i] != '\r')
+                    filtered[f++] = chunk[i];
+            }
+            if (f > 0)
+                out_text.Strcat(filtered, f);
+        }
+
+        return true;
+    }
+
+    bool ContainsToken(const hgl::AnsiString &src, const char *needle)
+    {
+        return strstr(src.c_str(), needle) != nullptr;
+    }
+
+    bool SegmentContains(const hgl::AnsiString &src, const char *begin_needle,
+                         const char *end_needle, const char *needle)
+    {
+        const char *begin = strstr(src.c_str(), begin_needle);
+        if (!begin)
+            return false;
+
+        const char *end = strstr(begin, end_needle);
+        if (!end)
+            return false;
+
+        const hgl::AnsiString segment(begin, static_cast<int>(end - begin));
+        return strstr(segment.c_str(), needle) != nullptr;
+    }
+
+    bool OrderedAfter(const hgl::AnsiString &src, const char *anchor,
+                      const char *first, const char *second)
+    {
+        const char *base = strstr(src.c_str(), anchor);
+        if (!base)
+            return false;
+
+        const char *p1 = strstr(base, first);
+        if (!p1)
+            return false;
+
+        const char *p2 = strstr(base, second);
+        if (!p2)
+            return false;
+
+        return p1 < p2;
+    }
+
+    /**
+     * S5-A：生产选择流的**接线前提**。
+     *
+     * 审计结论（本测试把它固定下来）：
+     * 1. 调度器已支持 compute pass，且 compute 在 `BeginRendering` **之前**录制并
+     *    直接返回 —— 所以选择核不需要改 dynamic rendering 边界，也不需要自建 queue；
+     * 2. 既有 GPU cull 就是走 `AddComputePass` 接线的，选择流必须复用同一条路；
+     * 3. 唯一的合法录制入口是 `WorldRenderRunner` 的调度序列（ResetFrame → 注册
+     *    pass → Execute），选择槽不得自行 submit/reset 外部命令缓冲。
+     */
+    void TestSelectionPassWiringContract()
+    {
+        using hgl::AnsiString;
+        using hgl::OSString;
+
+        AnsiString sched_hdr, sched_src, cull_src, runner_src, slot_src;
+
+        if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/render/FramePassScheduler.h"), sched_hdr)
+            || !ReadSource(OS_TEXT("src/ecs/support/render/FramePassScheduler.cpp"), sched_src)
+            || !ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_src)
+            || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_src)
+            || !ReadSource(OS_TEXT("src/ecs/support/cull/ClusterSelectionSlot.cpp"), slot_src))
+        {
+            Check(false, "S5-A 相关源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // ① 调度器提供 compute 通道
+        Check(ContainsToken(sched_hdr, "bool AddComputePass(const char *name,"),
+              "FramePassScheduler 必须提供 AddComputePass（选择核的唯一合法注册通道）");
+
+        // ② compute 在 BeginRendering 之前录制并返回（不需要 rendering scope）
+        Check(OrderedAfter(sched_src, "bool FramePassScheduler::ExecutePass(",
+                           "if(pass.type==PassType::Compute)",
+                           "cmd->BeginRendering(pass.render_target,&options)"),
+              "compute pass 必须先于 BeginRendering 分支处理");
+        Check(SegmentContains(sched_src, "if(pass.type==PassType::Compute)",
+                              "graphics before_rendering",
+                              "return record_ok;"),
+              "compute 分支必须自行返回（不进入 graphics 的 BeginRendering/EndRendering）");
+
+        // ③ 既有 cull 已走 AddComputePass；选择流必须复用同一路径
+        Check(SegmentContains(cull_src, "bool GPUCullSystem::AddScheduledCull(",
+                              "bool GPUCullSystem::SetupScheduledCull(",
+                              "return scheduler.AddComputePass(pass_name,"),
+              "GPU cull 已经用 AddComputePass 接线（选择流复用同一模式，不自建 queue）");
+
+        // ④ 唯一录制入口：runner 注册 + Execute，选择槽不得自己提交/重置
+        Check(OrderedAfter(runner_src, "bool WorldRenderRunner::ExecuteScheduledGraphicsPass(",
+                           "frame_pass_scheduler.ResetFrame();",
+                           "frame_pass_scheduler.Execute(cmd)"),
+              "runner 必须先 ResetFrame 再注册 pass，最后统一 Execute");
+        Check(!ContainsToken(slot_src, "vkQueueSubmit"),
+              "选择槽不得直接调用 vkQueueSubmit（提交只属于生产调用方）");
+        Check(!ContainsToken(slot_src, "CreateSSBO"),
+              "选择槽不得自行创建 GPU 缓冲（owner 由世界/视图/帧槽持有）");
+        Check(!ContainsToken(slot_src, "AdvanceRenderSubmissionSerial"),
+              "选择槽不得推进提交序号（凭据只能来自真实提交）");
     }
 }//namespace
 
@@ -493,6 +618,8 @@ int main()
         ClusterWorkItemGen::WorstCaseNfWords(64, 256, nf);
         Check(sel >= 64 && nf >= 64, "容量非 0 时上界不得为 0");
     }
+
+    TestSelectionPassWiringContract();
 
     if (g_failed != 0)
     {
