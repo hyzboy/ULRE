@@ -7,12 +7,17 @@
     核对的部分**，不代替人工判断验收语义是否成立：
 
       · 前置任务逐项声明 done 且有证据
-      · 验收条目非空、状态为 met、附具体证据
+      · 验收条目非空、状态为 met、附具体证据（"x"、"略"之类笼统表述一律拒绝）
+      · 命令/测试名/交付路径不含占位符：<each target>、<cfg>、^(16 targets)$ 等一律拒绝
       · 实现任务：提交对象存在、是 HEAD 祖先、改动包含声明的源文件
-      · 实现任务：声明的源文件工作区内容 == 该提交内容（防止验证后又改动）
-      · 实现任务：构建命令为 cmake --build、exit_code 为 0、验证时间不早于源文件
+      · 实现任务：源文件相对 HEAD 无未提交漂移，且在该提交的树中存在
+      · 实现任务：构建命令为 cmake --build、--target 在构建目录中真实存在、exit_code 为 0
+      · 实现任务：verified_at 为本地 ISO 时间、不晚于当前时钟、不早于源文件最后提交
+      · 实现任务：测试命令可复现（ctest 必须带 --test-dir 与锚定的 -R，名称确在 CTest 清单内）
+      · 实现任务：GPU 测试必须有界 --timeout 且记录实际 device 名
+      · 实现任务：改动公共头必须同时提供 build-bridge 配置的测试证据
       · 实现任务：至少一条测试，exit_code 0、passed、未 skip（GPU SKIP 不算通过）
-      · 调查任务：交付文件真实存在
+      · 调查任务：交付文件真实存在、已入库且无未提交漂移；不得记录占位构建
       · 推送任务：每个远端的实际 ref == 期望 SHA，且 ULRE 期望 SHA == HEAD
 
     任何一项不满足即 FAIL 且退出码 1；不提供 --force 之类的绕过开关。
@@ -60,6 +65,8 @@ function Text([object]$obj, [string]$name) {
     if (-not (Has $obj $name)) { return "" }
     $v = $obj.$name
     if ($null -eq $v) { return "" }
+    # PS7 的 ConvertFrom-Json 会把 ISO 字符串自动转成 DateTime，须还原为统一格式再比较
+    if ($v -is [datetime]) { return $v.ToString("yyyy-MM-ddTHH:mm:ss") }
     return ([string]$v).Trim()
 }
 
@@ -71,6 +78,135 @@ function NonEmptyArray([object]$obj, [string]$name) {
 function RunGit([string[]]$gitArgs) {
     $out = & git -C $RepoRoot @gitArgs 2>&1
     return [pscustomobject]@{ Code = $LASTEXITCODE; Out = ($out -join "`n") }
+}
+
+# ── 占位符识别 ──────────────────────────────────────────────────────────────
+# 证据里出现下面任一片段，说明该命令从未被真正执行过：它是「计划要跑什么」的
+# 草稿，而不是「实际跑了什么」的记录。
+$PlaceholderPatterns = @(
+    '<[^>]*>',                       # <each target> / <cfg> / <SHA>
+    '[{]\s*[A-Za-z_]+\s*[}]',        # ${name}
+    '\.\.\.',                        # 省略号
+    [regex]::Escape([char]0x2026),   # …
+    '\bTBD\b', '\bTODO\b', '\bFIXME\b', '\bXXX\b',
+    '\b\d+\s+(resource\s+|affected\s+|unit\s+)?targets?\b',
+    '\beach\s+target\b', '\ball\s+targets\b',
+    '\*\.(h|c|cc|cpp|cxx|hpp|hxx|md|txt|json)',   # 通配符路径不是具体文件
+    '多个目标', '各目标', '每个目标', '全部目标', '同上'
+)
+
+function PlaceholderHit([string]$text) {
+    if ([string]::IsNullOrWhiteSpace($text)) { return "" }
+    foreach ($p in $PlaceholderPatterns) {
+        $m = [regex]::Match($text, $p, 'IgnoreCase')
+        if ($m.Success) { return $m.Value }
+    }
+    return ""
+}
+
+function IsGeneric([string]$text) {
+    $t = ([string]$text).Trim()
+    if ($t.Length -le 3) { return $true }
+    return [bool]($t -imatch '^(x|X|-+|N/?A|无|待定|略|同上|待补|todo|tbd)$')
+}
+
+# ── 构建目录 / 目标 / CTest 清单缓存 ────────────────────────────────────────
+$script:ProjectCache = @{}   # dir -> HashSet[string] 目标名
+$script:TestCache    = @{}   # dir -> HashSet[string] CTest 测试名
+
+function Get-Targets([string]$dir) {
+    if ($script:ProjectCache.ContainsKey($dir)) { return $script:ProjectCache[$dir] }
+    $set = [System.Collections.Generic.HashSet[string]]::new()
+    $root = Join-Path $RepoRoot $dir
+    if (Test-Path -LiteralPath $root) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Filter *.vcxproj -File -ErrorAction SilentlyContinue)) {
+            [void]$set.Add($f.BaseName)
+        }
+    }
+    $script:ProjectCache[$dir] = $set
+    return $set
+}
+
+function Get-CTestNames([string]$dir) {
+    if ($script:TestCache.ContainsKey($dir)) { return $script:TestCache[$dir] }
+    $set = [System.Collections.Generic.HashSet[string]]::new()
+    $root = Join-Path $RepoRoot $dir
+    if (Test-Path -LiteralPath $root) {
+        try {
+            $list = & ctest --test-dir $root -C Debug -N 2>&1
+            foreach ($line in @($list)) {
+                $m = [regex]::Match([string]$line, 'Test\s*#\d+:\s*(.+)$')
+                if ($m.Success) { [void]$set.Add($m.Groups[1].Value.Trim()) }
+            }
+        }
+        catch { }   # 无 ctest 时不判该项，其余规则照常
+    }
+    $script:TestCache[$dir] = $set
+    return $set
+}
+
+# 校验一条测试命令是否「照着就能跑」。返回 $null 表示没问题，否则返回拒绝原因。
+function Assert-TestCommand([string]$name, [string]$command, [string]$field) {
+    if ($command -match '\|') {
+        return "$field command 含管道（'$name'）：exit_code 可能被下游命令覆盖"
+    }
+    $ph = PlaceholderHit $command
+    if ($ph -ne "") {
+        return "$field command 含占位符 '$ph'（'$name'）：该命令从未实际执行"
+    }
+    if ($command -notmatch '^\s*(ctest|cmake|pwsh|powershell)\b' -and
+        $command -notmatch '^\s*"?[A-Za-z]:\\') {
+        return "$field command 不是可直接复现的命令行（'$name'）：'$command'"
+    }
+    if ($command -match '^\s*ctest\b') {
+        $dirM = [regex]::Match($command, '--test-dir\s+(\S+)')
+        if (-not $dirM.Success) {
+            return "$field command 缺 --test-dir，无法确定测的是哪个构建目录（'$name'）"
+        }
+        $tdir = $dirM.Groups[1].Value
+        if (@("build", "build-bridge") -notcontains $tdir) {
+            return "$field command 的 --test-dir 必须是 build/build-bridge，实际 '$tdir'（'$name'）"
+        }
+        $reM = [regex]::Match($command, '(?:-R|--tests-regex)\s+(\S+)')
+        if (-not $reM.Success) {
+            return "$field command 缺 -R <^名$>，实际跑了整个套件而非该测试（'$name'）"
+        }
+        $re = $reM.Groups[1].Value
+        if ($re -notmatch '^\^.+\$$') {
+            return "$field command 的 -R 正则未锚定（'$re'），会误匹配其他测试（'$name'）"
+        }
+        $known = @(Get-CTestNames $tdir)
+        if ($known.Count -gt 0) {
+            $matched = @($known | Where-Object { $_ -match $re })
+            if ($matched.Count -eq 0) {
+                return "$field 的 -R $re 在 $tdir 的 CTest 清单中匹配 0 个测试（'$name'）：测试名不存在"
+            }
+            $byName = @($known | Where-Object { $_ -eq $name })
+            if ($byName.Count -eq 0) {
+                return "$field 声明的测试名 '$name' 不在 $tdir 的 CTest 清单中"
+            }
+        }
+        if ($name -match 'GPU' -and $command -notmatch '--timeout\s+\d+') {
+            return "$field GPU 测试 '$name' 必须有界 --timeout，否则挂死与跳过无法区分"
+        }
+    }
+    elseif ($command -match '^\s*(pwsh|powershell)\b') {
+        $fM = [regex]::Match($command, '-File\s+(\S+)')
+        $scriptPath = ""
+        if ($fM.Success) { $scriptPath = $fM.Groups[1].Value }
+        else {
+            $plain = [regex]::Match($command, '(?im)([\w\./\-]+\.ps1)')
+            if ($plain.Success) { $scriptPath = $plain.Groups[1].Value }
+        }
+        if ($scriptPath -eq "") {
+            return "$field command 用 pwsh 但未指明 -File 脚本（'$name'）"
+        }
+        $abs = if ([IO.Path]::IsPathRooted($scriptPath)) { $scriptPath } else { Join-Path $RepoRoot $scriptPath }
+        if (-not (Test-Path -LiteralPath $abs)) {
+            return "$field command 引用的脚本不存在：$scriptPath（'$name'）"
+        }
+    }
+    return $null
 }
 
 if (-not (Test-Path -LiteralPath $Evidence)) {
@@ -112,6 +248,12 @@ else {
 
         if ($item -eq "")     { Fail "acceptance[$index] 缺 item" }
         if ($evidence -eq "") { Fail "acceptance[$index] 缺 evidence（'$item'）" }
+        elseif ((IsGeneric $evidence)) {
+            Fail "acceptance[$index] 证据过于笼统（'$item' → '$evidence'）：必须指向具体测试/断言/文件"
+        }
+        elseif ((PlaceholderHit $evidence) -ne "") {
+            Fail "acceptance[$index] 证据含占位符（'$(PlaceholderHit $evidence)'）：不能证明实际验证过"
+        }
         if ($status -ne "met") {
             Fail "acceptance[$index] 状态不是 met（'$item' → '$status'）"
         }
@@ -316,8 +458,15 @@ if ($kind -eq "implementation") {
 
         $dirty = 0
         $untouched = 0
+        $commitDates = @{}
         foreach ($src in $sources) {
-            $full = Join-Path $RepoRoot $src
+            $srcGit = ($src -replace '\\', '/')
+            $full = Join-Path $RepoRoot $srcGit
+            if ((PlaceholderHit $srcGit) -ne "") {
+                Fail "source 含占位符（'$(PlaceholderHit $srcGit)'）：$src"
+                ++$dirty
+                continue
+            }
             if (-not (Test-Path -LiteralPath $full)) {
                 Fail "source 不存在：$src"
                 ++$dirty
@@ -325,19 +474,34 @@ if ($kind -eq "implementation") {
             }
 
             if ($commit -ne "") {
-                # 工作区必须与该提交一致；否则说明验证之后又改过，证据已过期。
-                $diff = RunGit @("diff", "--quiet", $commit, "--", $src)
+                # 未提交漂移：验证过的内容必须已落在 HEAD 里，不能只在工作区。
+                $diff = RunGit @("diff", "--quiet", "HEAD", "--", $srcGit)
                 if ($diff.Code -ne 0) {
-                    Fail "source 在当前工作区与提交 $commit 不一致（验证后又被改动）：$src"
+                    Fail "source 有未提交改动，验证对象不在任何提交中：$src"
                     ++$dirty
                 }
-                if ($touched -notcontains $src) {
+                # 该提交必须含此文件（后续任务再改它不影响本步的历史事实）
+                $inTree = RunGit @("cat-file", "-e", "$commit`:$srcGit")
+                if ($inTree.Code -ne 0) {
+                    Fail "提交 $commit 的树中不存在 source：$src"
+                    ++$dirty
+                }
+                # 本步验证时间必须不早于该文件在提交链中的最后改动时间
+                $lastTouch = RunGit @("log", "-1", "--format=%ct", $commit, "--", $srcGit)
+                if ($lastTouch.Code -eq 0 -and $lastTouch.Out -match '^\d+$') {
+                    $commitDates[$srcGit] = [datetime]::ParseExact(
+                        ([DateTimeOffset]::FromUnixTimeSeconds([int64]$lastTouch.Out.Trim())).LocalDateTime.ToString("yyyy-MM-ddTHH:mm:ss"),
+                        "yyyy-MM-ddTHH:mm:ss", [Globalization.CultureInfo]::InvariantCulture)
+                }
+                if ($touched -notcontains $srcGit) {
                     Fail "提交 $commit 未修改声明的 source：$src"
                     ++$untouched
                 }
             }
         }
-        if ($dirty -eq 0 -and $untouched -eq 0) { Pass "源文件 $($sources.Count) 项与提交内容一致且确被该提交修改" }
+        if ($dirty -eq 0 -and $untouched -eq 0) {
+            Pass "源文件 $($sources.Count) 项已提交、无未提交漂移且确被该提交修改"
+        }
 
         # ── 5. 构建证据 ─────────────────────────────────────────────────────
         if (-not (Has $doc "build")) {
@@ -359,25 +523,47 @@ if ($kind -eq "implementation") {
             if ($command -match '\|') {
                 Fail "build.command 含管道：记录的 exit_code 可能被执行链末端覆盖，不可作为构建证据"
             }
+            $ph = PlaceholderHit $command
+            if ($ph -ne "") {
+                Fail "build.command 含占位符 '$ph'：该命令从未实际执行，不能作为构建证据"
+            }
             if ($null -eq $exitCode -or [int]$exitCode -ne 0) {
                 Fail "build.exit_code 不是 0（实际 '$exitCode'）"
             }
 
+            # 声明的目标必须真实存在于构建目录（VS 生成器：每个目标一个 .vcxproj）
+            $tgtMatch = [regex]::Match($command, '--target\s+(\S+)')
+            if (-not $tgtMatch.Success) {
+                Fail "build.command 未使用 --target 指定具体目标：'$command'"
+            }
+            elseif ($config -in @("build", "build-bridge") -and (@(Get-Targets $config).Count -gt 0)) {
+                $tgt = $tgtMatch.Groups[1].Value
+                if (@(Get-Targets $config) -notcontains $tgt) {
+                    Fail "构建目标 '$tgt' 不存在于 $config（不可能是刚构建过的目标）"
+                }
+            }
+
             $verified = $null
-            try { $verified = [datetime]::Parse($verifiedAt, [Globalization.CultureInfo]::InvariantCulture) }
-            catch { Fail "build.verified_at 不是可解析时间：'$verifiedAt'" }
+            if ($verifiedAt -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$') {
+                Fail "build.verified_at 必须是本地 ISO 时间（yyyy-MM-ddTHH:mm:ss），实际 '$verifiedAt'"
+            }
+            else {
+                try { $verified = [datetime]::ParseExact($verifiedAt, "yyyy-MM-ddTHH:mm:ss", [Globalization.CultureInfo]::InvariantCulture) }
+                catch { Fail "build.verified_at 不可解析：'$verifiedAt'" }
+            }
 
             if ($null -ne $verified) {
+                if ($verified -gt (Get-Date).AddMinutes(5)) {
+                    Fail "build.verified_at 晚于当前时间（'$verifiedAt'）：自报时间不可信，需重跑并如实记录"
+                }
                 $stale = 0
-                foreach ($src in $sources) {
-                    $full = Join-Path $RepoRoot $src
-                    if (-not (Test-Path -LiteralPath $full)) { continue }
-                    if ((Get-Item -LiteralPath $full).LastWriteTime -gt $verified) {
-                        Fail "构建早于源文件最后修改，属旧构建：$src"
+                foreach ($srcGit in $commitDates.Keys) {
+                    if ($commitDates[$srcGit] -gt $verified) {
+                        Fail "构建早于源文件 $srcGit 的最后提交，属旧构建"
                         ++$stale
                     }
                 }
-                if ($stale -eq 0) { Pass "构建时间为 $verifiedAt，晚于全部声明源文件" }
+                if ($stale -eq 0) { Pass "构建时间 $verifiedAt 有效且晚于源文件提交时间" }
             }
         }
 
@@ -396,10 +582,14 @@ if ($kind -eq "implementation") {
                 $code    = $t.exit_code
 
                 if ($name -eq "")    { Fail "tests[$i] 缺 name"; ++$badTests }
-                if ($command -eq "") { Fail "tests[$i] 缺 command（'$name'）"; ++$badTests }
-                if ($command -match '\|') {
-                    Fail "tests[$i] command 含管道（'$name'）：exit_code 可能被覆盖"
+                elseif ((PlaceholderHit $name) -ne "") {
+                    Fail "tests[$i] name 含占位符（'$(PlaceholderHit $name)'）：测试名必须是具体 CTest 名"
                     ++$badTests
+                }
+                if ($command -eq "") { Fail "tests[$i] 缺 command（'$name'）"; ++$badTests }
+                else {
+                    $why = Assert-TestCommand $name $command "tests[$i]"
+                    if ($null -ne $why) { Fail $why; ++$badTests }
                 }
                 if ($null -eq $code -or [int]$code -ne 0) {
                     Fail "tests[$i] exit_code 不是 0（'$name' → '$code'）"
@@ -413,8 +603,31 @@ if ($kind -eq "implementation") {
                     Fail "tests[$i] 被 SKIP，不能作为通过证据（'$name'）"
                     ++$badTests
                 }
+                if ($name -match 'GPU') {
+                    $dev = Text $t "device"
+                    if ($dev -eq "") {
+                        Fail "tests[$i] GPU 测试 '$name' 必须记录 device（实际运行到的 GPU 名），否则「通过」可能来自无设备环境"
+                        ++$badTests
+                    }
+                    elseif ((PlaceholderHit $dev) -ne "" -or (IsGeneric $dev)) {
+                        Fail "tests[$i] GPU 测试 '$name' 的 device 记录不合格：'$dev'"
+                        ++$badTests
+                    }
+                }
             }
-            if ($badTests -eq 0) { Pass "测试 $($tests.Count) 条均 exit 0、passed 且未 skip" }
+            if ($badTests -eq 0) { Pass "测试 $($tests.Count) 条均可复现、exit 0、passed 且未 skip" }
+
+            # 公共头改动必须双配置验证（build 与 build-bridge 的编译期宏不同）
+            $publicHeader = @($sources | Where-Object {
+                $_ -match '(?i)^inc[/\\]hgl[/\\](core|vk|ecs|math)[/\\]'
+            })
+            if ($publicHeader.Count -gt 0) {
+                $bridge = @($tests | Where-Object { (Text $_ "command") -match '--test-dir\s+build-bridge' })
+                if ($bridge.Count -eq 0) {
+                    Fail "改动公共头（$($publicHeader -join ', ')）必须提供 build-bridge 配置的测试证据"
+                }
+                else { Pass "含 $($bridge.Count) 条 build-bridge 配置测试证据" }
+            }
         }
     }
 }
@@ -428,17 +641,56 @@ if ($kind -eq "investigation") {
     else {
         $missing = 0
         foreach ($d in $deliverables) {
-            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $d))) {
+            $dGit = ($d -replace '\\', '/')
+            if ((PlaceholderHit $dGit) -ne "") {
+                Fail "交付文件含占位符（'$(PlaceholderHit $dGit)'）：$d"
+                ++$missing
+                continue
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $dGit))) {
                 Fail "交付文件不存在：$d"
+                ++$missing
+                continue
+            }
+            # 交付物必须已入库且与工作区一致，否则「文档已写」只存在于本地
+            $tracked = RunGit @("ls-files", "--error-unmatch", $dGit)
+            if ($tracked.Code -ne 0) {
+                Fail "交付文件未被 git 跟踪（不构成交付）：$d"
+                ++$missing
+                continue
+            }
+            $drift = RunGit @("diff", "--quiet", "HEAD", "--", $dGit)
+            if ($drift.Code -ne 0) {
+                Fail "交付文件相对 HEAD 有未提交改动，证据未固化：$d"
                 ++$missing
             }
         }
-        if ($missing -eq 0) { Pass "交付文件 $($deliverables.Count) 项存在" }
+        if ($missing -eq 0) { Pass "交付文件 $($deliverables.Count) 项存在、已入库且无未提交漂移" }
+    }
+
+    # 调查任务不需要构建；若声称构建，则必须是可核对的真实构建（拒绝 --target x 之类占位）
+    if (Has $doc "build") {
+        $ibc = Text $doc.build "command"
+        $iph = PlaceholderHit $ibc
+        if ($iph -ne "") {
+            Fail "调查任务的 build.command 含占位符 '$iph'：文档类任务不应记录未实际执行的构建"
+        }
+        $iTgt = [regex]::Match($ibc, '--target\s+(\S+)')
+        $iCfg = Text $doc.build "config"
+        if ($iTgt.Success -and @("build", "build-bridge") -contains $iCfg -and
+            (@(Get-Targets $iCfg).Count -gt 0) -and
+            (@(Get-Targets $iCfg) -notcontains $iTgt.Groups[1].Value)) {
+            Fail "调查任务的 build 目标 '$($iTgt.Groups[1].Value)' 不存在于 $iCfg：疑似占位构建记录"
+        }
     }
 
     if ($commit -ne "") {
         $exists = RunGit @("cat-file", "-e", "$commit^{commit}")
         if ($exists.Code -ne 0) { Fail "声明了 commit 但对象不存在：$commit" }
+        else {
+            $anc = RunGit @("merge-base", "--is-ancestor", $commit, "HEAD")
+            if ($anc.Code -ne 0) { Fail "调查任务的 commit $commit 不是 HEAD 祖先：交付未进入当前历史" }
+        }
     }
 }
 

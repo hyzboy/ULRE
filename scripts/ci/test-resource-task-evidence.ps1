@@ -4,18 +4,25 @@
 
 .DESCRIPTION
     门禁脚本本身也必须被测试：它既要拒绝不完整证据，也不能因过度严格而拒绝
-    合法证据。本测试在临时目录构造 5 份证据，逐份运行门禁并断言退出码与关键
-    拒绝原因。任何断言不符即退出码 1。
+    合法证据。本测试在临时目录造一个最小「仓库沙箱」（含 .git、两个构建目录
+    的假目标清单与假 CTest 清单），逐份运行门禁并断言退出码与关键拒绝原因。
 
-    用例：
-      C1 合法调查任务                              → 0
-      C2 前置 pending + 空证据 + 假提交 + 陈旧构建  → 1，且命中各自原因
-      C3 测试被 SKIP                                → 1，且点名 SKIP
-      C4 推送 ref 未到达期望 SHA                    → 1
-      C5 合法实现任务（真实提交 + 新鲜构建 + 测试）  → 0
+    正例（必须 PASS）：
+      P1 调查任务            P2 实现任务（单配置）
+      P3 实现任务（公共头双配置）  P4 推送任务
+      P5 pwsh 脚本测试证据     P6 GPU 测试完整记录
+    负例（必须 REJECT 且点名原因）：
+      N1–N45 覆盖结构、前置、构建、时间戳、占位符、目标真实性、
+      测试可复现性、GPU 有界性与设备记录、未提交漂移、远端 SHA。
+      G1 校验权威任务图自身完整性（114/439/无环/推送全量依赖）。
+    沙箱存在时另跑 `scripts/ci/evidence/rh*.json`（若已入库）作真实样本观察，
+    该部分只打印结论、不参与断言。
+
+    为什么负例比正例多：本门禁存在的唯一理由是防自报完成。凡是「填个大概
+    也能过」的口子，都必须有一个用例把它堵住。
 
 .EXAMPLE
-    pwsh scripts/ci/test-resource-task-evidence.ps1
+    pwsh -NoProfile -File scripts/ci/test-resource-task-evidence.ps1
 #>
 
 $ErrorActionPreference = "Stop"
@@ -23,23 +30,34 @@ $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot  = (Resolve-Path (Join-Path $scriptDir "..\..")).Path
 $gate      = Join-Path $scriptDir "check-resource-task-evidence.ps1"
-$tmp       = Join-Path ([IO.Path]::GetTempPath()) ("rh-gate-selftest-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+$sandbox   = Join-Path ([IO.Path]::GetTempPath()) ("rh-gate-selftest-" + [guid]::NewGuid().ToString("N"))
+$evDir     = Join-Path $sandbox "evidence"
 
 $failures = New-Object System.Collections.Generic.List[string]
 $passed   = 0
 
-function Invoke-Gate([string]$name, [object]$doc) {
-    $path = Join-Path $tmp "$name.json"
-    $doc | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $path -Encoding utf8
+function Setup([string]$rel) {
+    $p = Join-Path $sandbox $rel
+    $dir = Split-Path -Parent $p
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    return $p
+}
 
-    $out = & pwsh -NoProfile -File $gate -Evidence $path 2>&1
+function New-Case([string]$id, [object]$doc) {
+    $path = Join-Path $evDir "$id.json"
+    $doc | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $path -Encoding utf8
+    return $path
+}
+
+function Invoke-Gate([string]$id, [object]$doc) {
+    $path = New-Case $id $doc
+    $out = & pwsh -NoProfile -File $gate -Evidence $path -RepoRoot $sandbox `
+                -TaskGraph (Join-Path $sandbox "graph.json") 2>&1
     return [pscustomobject]@{ Code = $LASTEXITCODE; Out = ($out -join "`n") }
 }
 
 function Expect([string]$case, $result, [int]$exitCode, [string[]]$needles) {
     $ok = $true
-
     if ($result.Code -ne $exitCode) {
         $failures.Add("$case 退出码 $($result.Code)，期望 $exitCode")
         $ok = $false
@@ -50,140 +68,404 @@ function Expect([string]$case, $result, [int]$exitCode, [string[]]$needles) {
             $ok = $false
         }
     }
-
     if ($ok) {
-        Write-Host "  PASS  $case" -ForegroundColor Green
+        $mark = if ($exitCode -eq 0) { "PASS" } else { "REJECTED" }
+        Write-Host ("  OK    {0,-44} {1}" -f $case, $mark) -ForegroundColor Green
         $script:passed++
     }
     else {
-        Write-Host "  FAIL  $case" -ForegroundColor Red
+        Write-Host "  BAD   $case" -ForegroundColor Red
+        Write-Host "        $($result.Out -replace "`n", ' / ')" -ForegroundColor DarkGray
     }
 }
 
-$head = (& git -C $repoRoot rev-parse HEAD).Trim()
+# ── 沙箱：一个最小可核验的「仓库」 ──────────────────────────────────────────
+New-Item -ItemType Directory -Force -Path $evDir | Out-Null
 
-# 需要一个真实提交：取最近一次改动 doc/resource-handle-reaudit.md 的提交。
-$commit = (& git -C $repoRoot log -1 --format=%H -- doc/resource-handle-reaudit.md).Trim()
-if ($commit -eq "") {
-    Write-Host "FAIL: 找不到可用于测试的真实提交" -ForegroundColor Red
-    exit 1
+foreach ($cfg in @("build", "build-bridge")) {
+    Set-Content -LiteralPath (Setup "$cfg\ALIB.vcxproj") -Value "<Project/>" -Encoding ascii
+    Set-Content -LiteralPath (Setup "$cfg\CTestTestfile.cmake") -Encoding ascii -Value @(
+        'CMAKE_MINIMUM_REQUIRED(VERSION 3.16)'
+        'ADD_TEST(TestAlpha "cmd" "/c" "exit 0")'
+        'ADD_TEST(TestBeta "cmd" "/c" "exit 0")'
+        'ADD_TEST(TestGPUAlpha "cmd" "/c" "exit 0")'
+    )
+}
+Set-Content -LiteralPath (Setup "scripts\ci\helper.ps1") -Value "# helper" -Encoding utf8
+
+@'
+{
+  "tasks": [
+    { "id": "rh0-audit",  "kind": "investigation",  "prerequisites": [] },
+    { "id": "rh2-impl",   "kind": "implementation", "prerequisites": ["rh0-audit"] },
+    { "id": "rh2-pub",    "kind": "implementation", "prerequisites": ["rh2-impl"] },
+    { "id": "rh11-push",  "kind": "push",           "prerequisites": ["rh2-pub"] }
+  ]
+}
+'@ | Set-Content -LiteralPath (Setup "graph.json") -Encoding utf8
+
+# 三次提交，主题分别以任务 id 开头（门禁据此核对前置链）
+Set-Content -LiteralPath (Setup "doc\report.md") -Value "裸句柄清单" -Encoding utf8
+& git -C $sandbox init -q | Out-Null
+& git -C $sandbox config user.email "selftest@example.invalid" | Out-Null
+& git -C $sandbox config user.name  "selftest" | Out-Null
+& git -C $sandbox add -A | Out-Null
+& git -C $sandbox -c commit.gpgsign=false commit -q -m "rh0-audit：调查完成" | Out-Null
+$commitA = (& git -C $sandbox rev-parse HEAD).Trim()
+
+Set-Content -LiteralPath (Setup "lib.h") -Value "// lib" -Encoding utf8
+& git -C $sandbox add -A | Out-Null
+& git -C $sandbox -c commit.gpgsign=false commit -q -m "rh2-impl：实现" | Out-Null
+$commitB = (& git -C $sandbox rev-parse HEAD).Trim()
+
+Set-Content -LiteralPath (Setup "inc\hgl\core\Widget.h") -Value "// widget" -Encoding utf8
+& git -C $sandbox add -A | Out-Null
+& git -C $sandbox -c commit.gpgsign=false commit -q -m "rh2-pub：公共头" | Out-Null
+$commitC  = (& git -C $sandbox rev-parse HEAD).Trim()
+$headSha  = $commitC
+$verified = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
+$future   = (Get-Date).AddHours(3).ToString("yyyy-MM-ddTHH:mm:ss")
+
+function ImplBase([string]$task, [string]$commit, [string[]]$sources) {
+    return @{
+        task          = $task
+        kind          = "implementation"
+        commit        = $commit
+        sources       = $sources
+        prerequisites = @(
+            @{ id = "rh0-audit"; status = "done"; evidence = "commit $commitA"; commit = $commitA }
+        )
+        acceptance    = @(@{ item = "首用即成功"; status = "met"; evidence = "TestAlpha 断言 12 项全过" })
+        build         = @{
+            config      = "build"
+            command     = "cmake --build build --config Debug --target ALIB --parallel 1"
+            exit_code   = 0
+            verified_at = $verified
+        }
+        tests = @(@{
+            name      = "TestAlpha"
+            command   = "ctest --test-dir build -C Debug -R ^TestAlpha$ --output-on-failure"
+            exit_code = 0
+            passed    = $true
+            skipped   = $false
+        })
+    }
 }
 
-$verifiedNow = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
+# rh2-impl 的权威前置只有 rh0-audit；rh2-pub 的前置是 rh2-impl
+function ImplBasePub() {
+    $d = ImplBase "rh2-pub" $commitC @("inc/hgl/core/Widget.h")
+    $d.prerequisites = @(
+        @{ id = "rh2-impl"; status = "done"; evidence = "commit $commitB"; commit = $commitB }
+    )
+    $d.tests += @{
+        name      = "TestBeta"
+        command   = "ctest --test-dir build-bridge -C Debug -R ^TestBeta$ --output-on-failure"
+        exit_code = 0
+        passed    = $true
+        skipped   = $false
+    }
+    return $d
+}
 
-Write-Host "== 门禁自测（临时目录 $tmp）=="
+Write-Host "== 证据门禁自测（沙箱 $sandbox）=="
+Write-Host ""
+Write-Host "-- 正例 --"
 
-# ── C1：合法调查任务 ───────────────────────────────────────────────────────
-$c1 = @{
-    task          = "rh0-reaudit"
-    kind          = "investigation"
-    commit        = $commit
+# ── P1：合法调查任务 ──────────────────────────────────────────────────────
+Expect "P1 合法调查任务" (Invoke-Gate "p1" @{
+    task         = "rh0-audit"
+    kind         = "investigation"
+    commit       = $commitA
     prerequisites = @()
-    acceptance    = @(@{ item = "逐项结论"; status = "met"; evidence = "doc/x 表1" })
-    deliverables  = @("doc/resource-handle-reaudit.md")
-}
-Expect "C1 合法调查任务" (Invoke-Gate "c1" $c1) 0 @("RESULT: PASS")
+    acceptance   = @(@{ item = "逐项结论"; status = "met"; evidence = "doc/report.md 第 3 节列出 27 处裸句柄" })
+    deliverables = @("doc/report.md")
+}) 0 @("RESULT: PASS")
 
-# ── C2：前置 pending + 空证据 + 假提交 + 陈旧构建 ──────────────────────────
-$c2 = @{
-    task          = "rh2-borrow"
-    kind          = "implementation"
-    commit        = "0000000000000000000000000000000000000000"
-    prerequisites = @(@{ id = "rh2-domain-close-leases"; status = "pending"; evidence = "" })
-    acceptance    = @(@{ item = "借用租约"; status = "partial"; evidence = "" })
-    sources       = @("inc/hgl/core/ResourceBorrow.h")
-    build         = @{ config = "debug"; command = "ctest -R x"; exit_code = 1; verified_at = "2020-01-01T00:00:00" }
-    tests         = @(@{ name = "TestResourceBorrow"; command = "ctest"; exit_code = 0; passed = $true })
-}
-Expect "C2 前置/证据/提交/构建均不合格" (Invoke-Gate "c2" $c2) 1 @(
-    "前置 rh2-domain-close-leases 尚未 done",
-    "状态不是 met",
-    "不存在于本仓库",
-    "不是 cmake --build 调用",
-    "属旧构建"
-)
+# ── P2：合法实现任务 ──────────────────────────────────────────────────────
+Expect "P2 合法实现任务" (Invoke-Gate "p2" (ImplBase "rh2-impl" $commitB @("lib.h"))) 0 @("RESULT: PASS")
 
-# ── C3：测试 SKIP ─────────────────────────────────────────────────────────
-$c3 = @{
-    task          = "rh2-borrow"
-    kind          = "implementation"
-    commit        = $commit
-    prerequisites = @()
-    acceptance    = @(@{ item = "借用"; status = "met"; evidence = "x" })
-    sources       = @("doc/resource-handle-reaudit.md")
-    build         = @{ config = "build"; command = "cmake --build build --target X"; exit_code = 0; verified_at = $verifiedNow }
-    tests         = @(@{ name = "TestResourceBorrow"; command = "ctest"; exit_code = 0; passed = $true; skipped = $true })
-}
-Expect "C3 SKIP 不能作为通过证据" (Invoke-Gate "c3" $c3) 1 @("被 SKIP")
+# ── P3：公共头改动 + 双配置 ───────────────────────────────────────────────
+Expect "P3 公共头双配置实现任务" (Invoke-Gate "p3" (ImplBasePub)) 0 @("RESULT: PASS")
 
-# ── C4：推送 ref 未到达 ───────────────────────────────────────────────────
-$c4 = @{
-    task          = "rh11-push-remotes"
+# ── P4：推送任务 ──────────────────────────────────────────────────────────
+$pushDoc = @{
+    task          = "rh11-push"
     kind          = "push"
-    prerequisites = @()
-    acceptance    = @(@{ item = "远端"; status = "met"; evidence = "x" })
-    remotes       = @(@{ remote = "github"; ref = "refs/heads/x"; expected_sha = $head; actual_sha = "1" * 40; exit_code = 0 })
+    prerequisites = @(@{ id = "rh2-pub"; status = "done"; evidence = "commit $commitC"; commit = $commitC })
+    acceptance    = @(@{ item = "两远端一致"; status = "met"; evidence = "见 remotes 逐条 ref 核对" })
+    remotes       = @(
+        @{ remote = "github"; ref = "refs/heads/feat/x"; expected_sha = $headSha; actual_sha = $headSha; exit_code = 0 },
+        @{ remote = "hyzgame"; ref = "refs/heads/feat/x"; expected_sha = $headSha; actual_sha = $headSha; exit_code = 0 }
+    )
 }
-Expect "C4 远端未到达期望 SHA" (Invoke-Gate "c4" $c4) 1 @("未到达期望提交")
+Expect "P4 推送任务 SHA 一致" (Invoke-Gate "p4" $pushDoc) 0 @("RESULT: PASS")
 
-# ── C5：合法实现任务 ─────────────────────────────────────────────────────
-$c5 = @{
-    task          = "rh0-evidence-gate"
-    kind          = "implementation"
-    commit        = $commit
-    prerequisites = @(@{ id = "rh0-reaudit"; status = "done"; evidence = "commit $commit"; commit = $commit })
-    acceptance    = @(@{ item = "拒绝不完整证据"; status = "met"; evidence = "C2/C3/C4 用例" })
-    sources       = @("doc/resource-handle-reaudit.md")
-    build         = @{ config = "build"; command = "cmake --build build --target all"; exit_code = 0; verified_at = $verifiedNow }
-    tests         = @(@{ name = "gate-self-test"; command = "pwsh scripts/ci/test-resource-task-evidence.ps1"; exit_code = 0; passed = $true; skipped = $false })
-}
-Expect "C5 合法实现任务" (Invoke-Gate "c5" $c5) 0 @("RESULT: PASS")
+Write-Host "-- 负例：结构与前置 --"
 
-# ── C6：遗漏权威任务图中的前置 ─────────────────────────────────────────────
-$c6 = @{
-    task          = "rh2-borrow"
-    kind          = "implementation"
-    commit        = $commit
-    prerequisites = @(@{ id = "rh1-domain-close"; status = "done"; evidence = "x"; commit = $commit })
-    acceptance    = @(@{ item = "借用"; status = "met"; evidence = "x" })
-    sources       = @("doc/resource-handle-reaudit.md")
-    build         = @{ config = "build"; command = "cmake --build build --target X"; exit_code = 0; verified_at = $verifiedNow }
-    tests         = @(@{ name = "T"; command = "ctest -R T"; exit_code = 0; passed = $true })
-}
-Expect "C6 不得遗漏任务图前置" (Invoke-Gate "c6" $c6) 1 @("缺少权威前置 rh1-authority-access")
+# ── N1：空 acceptance ─────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.acceptance = @()
+Expect "N1 空 acceptance" (Invoke-Gate "n1" $d) 1 @("acceptance 为空")
 
-# ── C7：前置证据链失效 ────────────────────────────────────────────────────
-$c7 = @{
-    task          = "rh0-evidence-gate"
-    kind          = "implementation"
-    commit        = $commit
-    prerequisites = @(@{ id = "rh0-reaudit"; status = "done"; evidence = "不存在的证据.json" })
-    acceptance    = @(@{ item = "x"; status = "met"; evidence = "x" })
-    sources       = @("doc/resource-handle-reaudit.md")
-    build         = @{ config = "build"; command = "cmake --build build --target X"; exit_code = 0; verified_at = $verifiedNow }
-    tests         = @(@{ name = "T"; command = "ctest -R T"; exit_code = 0; passed = $true })
-}
-Expect "C7 前置证据链必须可验证" (Invoke-Gate "c7" $c7) 1 @("证据文件不存在")
+# ── N2：验收未 met ────────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.acceptance = @(@{ item = "首用即成功"; status = "partial"; evidence = "TestAlpha 断言全过" })
+Expect "N2 验收状态非 met" (Invoke-Gate "n2" $d) 1 @("状态不是 met")
 
-# ── C8：未知任务 / 管道掩盖退出码 ─────────────────────────────────────────
-$c8 = @{
-    task          = "rh9-not-in-graph"
-    kind          = "implementation"
-    commit        = $commit
-    prerequisites = @()
-    acceptance    = @(@{ item = "x"; status = "met"; evidence = "x" })
-    sources       = @("doc/resource-handle-reaudit.md")
-    build         = @{ config = "build"; command = "cmake --build build --target X | Out-Null"; exit_code = 0; verified_at = $verifiedNow }
-    tests         = @(@{ name = "T"; command = "ctest -R T | Select-String x"; exit_code = 0; passed = $true })
-}
-Expect "C8 未知任务与管道证据被拒" (Invoke-Gate "c8" $c8) 1 @(
-    "不在权威任务图中",
-    "含管道"
+# ── N3：笼统证据 ──────────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.acceptance = @(@{ item = "首用即成功"; status = "met"; evidence = "已验证" })
+Expect "N3 笼统证据「已验证」" (Invoke-Gate "n3" $d) 1 @("证据过于笼统")
+
+# ── N4：占位符证据 ────────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.acceptance = @(@{ item = "首用即成功"; status = "met"; evidence = "见 <后续补充>" })
+Expect "N4 证据含占位符" (Invoke-Gate "n4" $d) 1 @("证据含占位符")
+
+# ── N5：前置 pending ──────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.prerequisites = @(@{ id = "rh0-audit"; status = "pending"; evidence = "commit $commitA" })
+Expect "N5 前置未 done" (Invoke-Gate "n5" $d) 1 @("尚未 done")
+
+# ── N6：遗漏权威前置 ──────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.prerequisites = @()
+Expect "N6 遗漏任务图前置" (Invoke-Gate "n6" $d) 1 @("缺少权威前置 rh0-audit")
+
+# ── N7：前置提交主题不符 ──────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.prerequisites = @(@{ id = "rh0-audit"; status = "done"; evidence = "commit $commitC"; commit = $commitC })
+Expect "N7 前置提交主题与任务不符" (Invoke-Gate "n7" $d) 1 @("提交主题未以任务 id 开头")
+
+# ── N8：前置证据文件不存在 ────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.prerequisites = @(@{ id = "rh0-audit"; status = "done"; evidence = "no-such-evidence.json" })
+Expect "N8 前置证据文件不存在" (Invoke-Gate "n8" $d) 1 @("证据文件不存在")
+
+# ── N9：任务不在图中 ──────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.task = "rh9-nope"
+Expect "N9 任务不在权威任务图" (Invoke-Gate "n9" $d) 1 @("不在权威任务图中")
+
+Write-Host "-- 负例：构建与时间戳 --"
+
+# ── N10：缺 build ─────────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.Remove("build")
+Expect "N10 实现任务缺构建记录" (Invoke-Gate "n10" $d) 1 @("实现任务缺 build 证据")
+
+# ── N11：构建 exit_code≠0 ─────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.build.exit_code = 2
+Expect "N11 构建 exit_code≠0" (Invoke-Gate "n11" $d) 1 @("build.exit_code 不是 0")
+
+# ── N12：缺 verified_at ───────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.build.Remove("verified_at")
+Expect "N12 构建缺 verified_at" (Invoke-Gate "n12" $d) 1 @("verified_at 必须是本地 ISO 时间")
+
+# ── N13：verified_at 格式非法 ─────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.build.verified_at = "2026/06/01 12:00"
+Expect "N13 verified_at 非 ISO 格式" (Invoke-Gate "n13" $d) 1 @("verified_at 必须是本地 ISO 时间")
+
+# ── N14：verified_at 在未来 ───────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.build.verified_at = $future
+Expect "N14 verified_at 晚于当前时间" (Invoke-Gate "n14" $d) 1 @("晚于当前时间")
+
+# ── N15：构建早于源提交 ───────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.build.verified_at = "2020-01-01T00:00:00"
+Expect "N15 构建早于源文件提交" (Invoke-Gate "n15" $d) 1 @("属旧构建")
+
+# ── N16：伪构建命令 ───────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.build.command = "msbuild build\ALIB.vcxproj /p:Configuration=Debug"
+Expect "N16 伪构建命令" (Invoke-Gate "n16" $d) 1 @("不是 cmake --build 调用")
+
+# ── N17：管道掩盖退出码 ───────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.build.command = "cmake --build build --config Debug --target ALIB | Select-Object -Last 1"
+Expect "N17 构建命令含管道" (Invoke-Gate "n17" $d) 1 @("含管道")
+
+# ── N18：目标占位符 <each target> ─────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.build.command = "cmake --build <cfg> --config Debug --target <each target>"
+Expect "N18 构建目标占位符（复现 rh2-borrow）" (Invoke-Gate "n18" $d) 1 @("build.command 含占位符")
+
+# ── N19：目标不存在 ───────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.build.command = "cmake --build build --config Debug --target NoSuchTarget --parallel 1"
+Expect "N19 构建目标不存在于配置目录" (Invoke-Gate "n19" $d) 1 @("不存在于 build")
+
+# ── N20：未使用 --target ──────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.build.command = "cmake --build build --config Debug"
+Expect "N20 构建未指定 --target" (Invoke-Gate "n20" $d) 1 @("未使用 --target 指定具体目标")
+
+Write-Host "-- 负例：测试可复现性 --"
+
+# ── N21：无测试 ───────────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.tests = @()
+Expect "N21 实现任务无测试证据" (Invoke-Gate "n21" $d) 1 @("至少有一条测试证据")
+
+# ── N22：SKIP ─────────────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].skipped = $true
+Expect "N22 测试被 SKIP" (Invoke-Gate "n22" $d) 1 @("被 SKIP")
+
+# ── N23：缺 command ───────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.tests[0].Remove("command")
+Expect "N23 测试缺 command" (Invoke-Gate "n23" $d) 1 @("缺 command")
+
+# ── N24：缺 exit_code ─────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.tests[0].Remove("exit_code")
+Expect "N24 测试缺 exit_code" (Invoke-Gate "n24" $d) 1 @("exit_code 不是 0")
+
+# ── N25：笼统 -R 正则（复现 ^(16 resource targets)$）─────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].command = "ctest --test-dir build -C Debug -R ^(16 resource targets)$"
+Expect "N25 测试正则含占位计数" (Invoke-Gate "n25" $d) 1 @("含占位符")
+
+# ── N26：缺 --test-dir ────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].command = "ctest -C Debug -R ^TestAlpha$"
+Expect "N26 ctest 缺 --test-dir" (Invoke-Gate "n26" $d) 1 @("缺 --test-dir")
+
+# ── N27：正则未锚定 ───────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].command = "ctest --test-dir build -C Debug -R TestAlpha"
+Expect "N27 ctest -R 未锚定" (Invoke-Gate "n27" $d) 1 @("未锚定")
+
+# ── N28：测试名不在 CTest 清单 ────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "TestGhost"
+$d.tests[0].command = "ctest --test-dir build -C Debug -R ^TestGhost$"
+Expect "N28 测试名不存在于 CTest 清单" (Invoke-Gate "n28" $d) 1 @("匹配 0 个测试")
+
+# ── N29：pwsh 脚本不存在 ──────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].command = "pwsh -NoProfile -File scripts/ci/no-such-script.ps1"
+Expect "N29 pwsh 引用的脚本不存在" (Invoke-Gate "n29" $d) 1 @("引用的脚本不存在")
+
+# ── N30：pwsh 脚本存在（正例补充）────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "gate-helper"
+$d.tests[0].command = "pwsh -NoProfile -File scripts/ci/helper.ps1"
+Expect "P5 pwsh 脚本证据被接受" (Invoke-Gate "p5" $d) 0 @("RESULT: PASS")
+
+Write-Host "-- 负例：GPU 证据 --"
+
+# ── N31：GPU 测试无界 timeout ─────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "TestGPUAlpha"
+$d.tests[0].command = "ctest --test-dir build -C Debug -R ^TestGPUAlpha$"
+$d.tests[0].device = "AMD Radeon RX 6700 XT"
+Expect "N31 GPU 测试缺有界 timeout" (Invoke-Gate "n31" $d) 1 @("有界 --timeout")
+
+# ── N32：GPU 测试未记录 device ────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "TestGPUAlpha"
+$d.tests[0].command = "ctest --test-dir build -C Debug -R ^TestGPUAlpha$ --timeout 120"
+Expect "N32 GPU 测试未记录 device" (Invoke-Gate "n32" $d) 1 @("必须记录 device")
+
+# ── N33：GPU 测试 device 为占位 ───────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "TestGPUAlpha"
+$d.tests[0].command = "ctest --test-dir build -C Debug -R ^TestGPUAlpha$ --timeout 120"
+$d.tests[0].device = "有设备"
+Expect "N33 GPU device 记录笼统" (Invoke-Gate "n33" $d) 1 @("device 记录不合格")
+
+# ── N34：GPU 完整正例 ─────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "TestGPUAlpha"
+$d.tests[0].command = "ctest --test-dir build -C Debug -R ^TestGPUAlpha$ --timeout 120"
+$d.tests[0].device = "AMD Radeon RX 6700 XT"
+Expect "P6 GPU 测试记录齐全" (Invoke-Gate "p6" $d) 0 @("RESULT: PASS")
+
+Write-Host "-- 负例：源文件与提交 --"
+
+# ── N35：缺 commit ────────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h"); $d.commit = ""
+Expect "N35 实现任务缺 commit" (Invoke-Gate "n35" $d) 1 @("必须声明 commit")
+
+# ── N36：commit 不存在 ────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" ("f" * 40) @("lib.h")
+Expect "N36 commit 不存在" (Invoke-Gate "n36" $d) 1 @("不存在于本仓库")
+
+# ── N37：源文件通配符 ─────────────────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("inc/hgl/core/*.h")
+Expect "N37 源文件写成通配符" (Invoke-Gate "n37" $d) 1 @("source 含占位符")
+
+# ── N38：源文件未提交（工作区有、树里没有）───────────────────────────────
+Set-Content -LiteralPath (Setup "ghost.h") -Value "// 从未提交" -Encoding utf8
+$d = ImplBase "rh2-impl" $commitB @("ghost.h")
+Expect "N38 源文件不在任何提交中" (Invoke-Gate "n38" $d) 1 @("树中不存在 source")
+
+# ── N39：验证后私改源文件 ─────────────────────────────────────────────────
+Set-Content -LiteralPath (Setup "lib.h") -Value "// 验证后又改了，未提交" -Encoding utf8
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+Expect "N39 源文件有未提交漂移" (Invoke-Gate "n39" $d) 1 @("未提交改动")
+Set-Content -LiteralPath (Setup "lib.h") -Value "// lib" -Encoding utf8
+
+# ── N40：公共头缺双配置 ───────────────────────────────────────────────────
+$d = ImplBase "rh2-pub" $commitC @("inc/hgl/core/Widget.h")
+$d.prerequisites = @(@{ id = "rh2-impl"; status = "done"; evidence = "commit $commitB"; commit = $commitB })
+Expect "N40 公共头缺 build-bridge 证据" (Invoke-Gate "n40" $d) 1 @("必须提供 build-bridge 配置的测试证据")
+
+Write-Host "-- 负例：调查交付与推送 --"
+
+# ── N41：交付文件不存在 ───────────────────────────────────────────────────
+Expect "N41 交付文件不存在" (Invoke-Gate "n41" @{
+    task = "rh0-audit"; kind = "investigation"; commit = $commitA; prerequisites = @()
+    acceptance = @(@{ item = "逐项结论"; status = "met"; evidence = "见 doc/report.md" })
+    deliverables = @("doc/no-such-report.md")
+}) 1 @("交付文件不存在")
+
+# ── N42：交付文件未入库 ───────────────────────────────────────────────────
+Set-Content -LiteralPath (Setup "doc\local-only.md") -Value "只在本地" -Encoding utf8
+Expect "N42 交付文件未被 git 跟踪" (Invoke-Gate "n42" @{
+    task = "rh0-audit"; kind = "investigation"; commit = $commitA; prerequisites = @()
+    acceptance = @(@{ item = "逐项结论"; status = "met"; evidence = "见 doc/local-only.md" })
+    deliverables = @("doc/local-only.md")
+}) 1 @("未被 git 跟踪")
+
+# ── N43：调查任务记录占位构建（复现 rh0-inventory 的 --target x）─────────
+Expect "N43 调查任务记录占位构建" (Invoke-Gate "n43" @{
+    task = "rh0-audit"; kind = "investigation"; commit = $commitA; prerequisites = @()
+    acceptance = @(@{ item = "逐项结论"; status = "met"; evidence = "见 doc/report.md 第 3 节" })
+    deliverables = @("doc/report.md")
+    build = @{ config = "build"; command = "cmake --build build --config Debug --target x --parallel 1"; exit_code = 0; verified_at = $verified }
+}) 1 @("疑似占位构建记录")
+
+# ── N44：推送远端 SHA 不匹配 ──────────────────────────────────────────────
+$bad = $pushDoc.Clone()
+$bad["remotes"] = @(
+    @{ remote = "github"; ref = "refs/heads/feat/x"; expected_sha = $headSha; actual_sha = $headSha; exit_code = 0 },
+    @{ remote = "hyzgame"; ref = "refs/heads/feat/x"; expected_sha = ("b" * 40); actual_sha = ("a" * 40); exit_code = 0 }
 )
+Expect "N44 远端 ref 未到达期望 SHA" (Invoke-Gate "n44" $bad) 1 @("未到达期望提交")
 
-Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+# ── N45：推送 SHA 短写 ────────────────────────────────────────────────────
+$bad2 = $pushDoc.Clone()
+$bad2["remotes"] = @(@{ remote = "github"; ref = "refs/heads/feat/x"; expected_sha = $headSha.Substring(0, 7); actual_sha = $headSha.Substring(0, 7); exit_code = 0 })
+Expect "N45 expected_sha 非完整 SHA" (Invoke-Gate "n45" $bad2) 1 @("不是完整提交 SHA")
+
+# ── 真实回归：本次审计发现的坏样本必须被拒绝 ─────────────────────────────
+Write-Host "-- 真实历史样本（仅供观察，不参与断言）--"
+$evReal = Join-Path $repoRoot "scripts\ci\evidence"
+if (Test-Path -LiteralPath $evReal) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $evReal -Filter "rh*.json" | Sort-Object Name)) {
+        $out = & pwsh -NoProfile -File $gate -Evidence $f.FullName 2>&1
+        $verdict = if ($LASTEXITCODE -eq 0) { "PASS  " } else { "REJECT" }
+        $why = ""
+        if ($LASTEXITCODE -ne 0) {
+            $why = (@($out | Where-Object { $_ -match '^\s+FAIL\s' } | Select-Object -First 1) -replace '^\s+FAIL\s+', '')
+        }
+        Write-Host ("  {0}  {1,-32} {2}" -f $verdict, $f.BaseName, $why) -ForegroundColor Gray
+    }
+}
+else {
+    Write-Host "  （scripts/ci/evidence 不存在，跳过）" -ForegroundColor DarkGray
+}
+
+Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
 
 # ── G1：权威任务图自身完整性（节点/边/无环/推送依赖全量）─────────────────
+Write-Host ""
+Write-Host "-- 权威任务图 --"
 $graphPath = Join-Path $repoRoot "doc\resource-handle-task-graph.json"
 if (-not (Test-Path -LiteralPath $graphPath)) {
     $failures.Add("权威任务图不存在：doc/resource-handle-task-graph.json")
@@ -205,9 +487,9 @@ else {
     if ($edgeCount -ne 439) { $failures.Add("任务图边数 $edgeCount，期望 439"); $graphOk = $false }
 
     foreach ($k in $deps.Keys) {
-        foreach ($d in @($deps[$k])) {
-            if (-not $ids.ContainsKey($d)) {
-                $failures.Add("任务 $k 依赖不存在的 $d"); $graphOk = $false
+        foreach ($d2 in @($deps[$k])) {
+            if (-not $ids.ContainsKey($d2)) {
+                $failures.Add("任务 $k 依赖不存在的 $d2"); $graphOk = $false
             }
         }
     }
@@ -222,7 +504,7 @@ else {
         foreach ($k in @($remaining.Keys)) {
             if ($done.Contains($k)) { continue }
             $ready = $true
-            foreach ($d in $remaining[$k]) { if (-not $done.Contains($d)) { $ready = $false; break } }
+            foreach ($d2 in $remaining[$k]) { if (-not $done.Contains($d2)) { $ready = $false; break } }
             if ($ready) { [void]$done.Add($k); $progress = $true }
         }
     }
@@ -242,15 +524,15 @@ else {
     }
 
     if ($graphOk) {
-        Write-Host "  PASS  G1 任务图 114 节点 / 439 边 / 无环 / 推送全量依赖" -ForegroundColor Green
+        Write-Host "  OK    G1 任务图 114 节点 / 439 边 / 无环 / 推送全量依赖" -ForegroundColor Green
         $passed++
     }
-    else { Write-Host "  FAIL  G1 任务图完整性" -ForegroundColor Red }
+    else { Write-Host "  BAD   G1 任务图完整性" -ForegroundColor Red }
 }
 
 Write-Host ""
 if ($failures.Count -eq 0) {
-    Write-Host "=== 门禁自测：$passed/9 通过 ===" -ForegroundColor Green
+    Write-Host "=== 门禁自测：$passed 项全部通过 ===" -ForegroundColor Green
     exit 0
 }
 

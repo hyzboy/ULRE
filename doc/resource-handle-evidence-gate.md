@@ -50,14 +50,23 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 
 只有自由文本而没有 `commit` / 证据文件时，前置不成立。
 
-调查任务（`kind: "investigation"`）用 `deliverables` 代替 `sources/build/tests`，
-`commit` 可选（只验证对象存在）。推送任务（`kind: "push"`）用 `remotes`：
+调查任务（`kind: "investigation"`）用 `deliverables` 代替 `sources/tests`；`commit`
+可选，但一旦声明必须存在且是 HEAD 祖先（交付未进入当前历史就不算交付）。若调查
+任务记录了 `build`，该构建同样要真实可核（真实目标、无占位符）。GPU 类测试额外
+要求 `"device": "AMD Radeon RX 6700 XT"` 这样的实际设备名。推送任务
+（`kind: "push"`）用 `remotes`：
 
 ```json
 "remotes": [
   { "remote": "github", "ref": "refs/heads/feat/x", "expected_sha": "<SHA>", "actual_sha": "<SHA>", "exit_code": 0 }
 ]
 ```
+
+> 上面的 `<SHA>`、`<证据 JSON 路径或说明>` 只是本文档的书写约定。**真实证据文件里
+> 出现 `<...>`、`{x}`、`…`、`TBD`、`<each target>`、`16 resource targets` 这类
+> 占位写法会被门禁直接拒绝**——它们意味着该命令从未实际执行。`verified_at` 必须是
+> 本地 ISO 秒级时间（`yyyy-MM-ddTHH:mm:ss`），既不晚于当前时间，也不早于源文件的
+> 最后一次提交。
 
 外部工具工程需显式 `"external": true`，否则要求 `expected_sha == HEAD`。
 
@@ -68,17 +77,29 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 | 任务在权威任务图中，且 kind 一致 | 防止自造任务或把实现任务降级为调查 |
 | 前置集合与任务图完全一致，逐项 `status=done` | 过去两项任务在前置 pending 时被标 done |
 | 前置证据链（提交主题/递归子证据）成立 | 「声称 done」不等于完成，必须能追到交付 |
-| 验收条目非空且 `status=met` | 空表曾以「机制已有」通过 |
+| 验收条目非空、`status=met`、证据具体 | 空表曾以「机制已有」通过；`已验证`/`同表`/`B11` 之类无法复核 |
+| 任何字段不得含占位符 | `<each target>`、`16 resource targets`、`…`、`TBD` 说明命令从未执行 |
 | 提交存在、是 HEAD 祖先 | 未提交的改动不能算完成 |
 | 提交确实修改了声明的 sources | 防止证据引用与改动不相干 |
-| sources 工作区内容 == 提交内容 | 验证后又改动会让证据过期 |
-| `cmake --build`、exit 0、时间不早于源文件 | 只跑历史 exe 曾冒充新验证 |
-| 构建/测试命令不含管道 | 管道会让 `$LASTEXITCODE` 被下游命令覆盖 |
-| 至少一条测试且 `passed=true`、`skipped=false` | GPU SKIP 不能当通过 |
-| 推送远端 ref == 期望 SHA | 部分推送成功不等于全部完成 |
+| sources 相对 HEAD 无未提交漂移 | 验证过却未提交的内容不构成证据 |
+| `--target` 的目标确实存在于该构建目录 | 不存在的目标不可能是「刚构建过的」 |
+| `cmake --build`、exit 0、`verified_at` 为本地 ISO 且不晚于当前时间 | 只跑历史 exe、以及自报的未来时间都不能算新验证 |
+| 构建时间不早于该源文件在提交链中的最后改动 | 用提交代际替代易被 checkout 污染的 mtime |
+| 测试命令可照抄复现：`ctest --test-dir build\|build-bridge -R ^名$` | 缺 `-R` 会跑整个套件；未锚定会误匹配 |
+| 声明的测试名存在于该目录的 CTest 清单 | `TestX (bridge)` 这类自造标签无法与真实测试对应 |
+| 名称含 `GPU` 的测试必须有 `--timeout N` 且记录 `device` | 无界挂死与「无显卡环境跳过」都无法与通过区分 |
+| 改动 `inc/hgl/core|vk|ecs|math` 公共头须有 build-bridge 测试证据 | 公共头的 ABI/桥接影响只在双配置下暴露 |
+| 调查交付文件存在、已被 git 跟踪且无未提交漂移 | 只写在本地磁盘的报告随时可被改写 |
+| 推送远端 ref == 期望完整 SHA 且 `exit_code=0` | 部分推送成功不等于全部完成；短 SHA 无法核对 |
 
-`scripts/ci/test-resource-task-evidence.ps1` 自测覆盖上述拒绝路径，并校验任务图
-自身（114 节点 / 439 边 / 无环 / `rh11-push-remotes` 依赖其余全部 113 项）。
+`scripts/ci/test-resource-task-evidence.ps1` 在临时沙箱（自建 `.git`、假
+`*.vcxproj` 目标清单与假 CTest 清单）里跑 49 个用例 + 任务图完整性共 50 项断言：
+6 个正例（调查、单配置实现、公共头双配置、推送、pwsh 脚本证据、GPU 完整记录）
+必须 PASS，43 个负例必须被拒绝并点名原因，其中多条直接复现本次审计在历史证据里
+发现的写法（`--target <each target>`、`-R ^(16 resource targets)$`、未来
+`verified_at`、`--target x` 的调查构建、`TestX (bridge)` 自造测试名）。
+脚本同时校验任务图自身（114 节点 / 439 边 / 无环 / `rh11-push-remotes`
+依赖其余全部 113 项）。
 
 ## 3. 明确不校验的部分
 
@@ -96,3 +117,7 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
    `verified_at` 与 commit，否则门禁判 FAIL。
 3. 门禁 FAIL 时的正确处理是补证据或把任务留在 pending，不是修改证据字段。
 4. 复核发现反例时，重开该任务及受影响的下游任务。
+5. 每新增一条拒绝能力，必须同时补一个负例；每放宽一条规则，必须同时补一个
+   正例，防止门禁在严格与宽松之间随手漂移。
+6. 证据文件应随任务提交入库（`scripts/ci/evidence/`），否则复核只在本机会话
+   存在，他人无法重跑门禁。
