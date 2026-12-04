@@ -67,6 +67,16 @@ namespace hgl::graph
 
         ValueArray<Waiting> waiting;
 
+        /// 稳定来源身份：用递增序号而不是 `this` 地址。同址重建的两个环因此
+        /// 不会互相认领对方的退役记录（地址相同 ≠ 同一个来源）。
+        void *source_identity = nullptr;
+
+        static uint64 NextSourceId() noexcept
+        {
+            static atom_uint64 counter {1};
+            return counter.fetch_add(1);
+        }
+
         Stats stats;
 
         static void DestroyPayload(void * /*owner*/, void *payload)
@@ -78,7 +88,8 @@ namespace hgl::graph
 
         ResourceRetirementRing(GenerationalSlotMap<Tag, Payload> &slot_map,
                                DeferredRetirementQueue &deferred)
-            : slots(&slot_map), retirement(&deferred) {}
+            : slots(&slot_map), retirement(&deferred),
+              source_identity(reinterpret_cast<void *>(static_cast<uintptr_t>(NextSourceId()))) {}
 
         ~ResourceRetirementRing() = default;
 
@@ -153,7 +164,7 @@ namespace hgl::graph
             if (result == SlotReleaseResult::Released)
             {
                 // ③ 提交：不分配、不失败（容量已预留）。
-                if (!retirement->CommitReservation(handed, this, DestroyPayload,
+                if (!retirement->CommitReservation(handed, source_identity, DestroyPayload,
                                                    token, reason))
                 {
                     // 预留已消费但提交失败属内部违约：载荷所有权不能丢，按泄漏计数。
@@ -180,7 +191,7 @@ namespace hgl::graph
         {
             AssociateDeferredReleases();
 
-            const int released = retirement->Pump(oracle, this);
+            const int released = retirement->Pump(oracle, source_identity);
 
             stats.destroyed += static_cast<uint64>(released);
 
@@ -195,10 +206,16 @@ namespace hgl::graph
         }
 
         /// 仍在等待完成证明的载荷数（**只算本环**）。
-        uint32 PendingRetirementCount() const { return retirement->PendingCount(this); }
+        uint32 PendingRetirementCount() const { return retirement->PendingCount(source_identity); }
 
         /// 仍在等待 CPU 借用归还的退役数。
         uint32 WaitingBorrowCount() const { return static_cast<uint32>(waiting.GetCount()); }
+
+        /// 本环的稳定来源身份（诊断/测试：同址重建必须得到不同值）。
+        uint64 SourceIdentityForTesting() const noexcept
+        {
+            return static_cast<uint64>(reinterpret_cast<uintptr_t>(source_identity));
+        }
 
     private:
 
@@ -233,7 +250,7 @@ namespace hgl::graph
                 const Waiting entry = waiting[found];
                 waiting.DeleteSwap(found);
 
-                if (!retirement->CommitReservation(release.payload, this, DestroyPayload,
+                if (!retirement->CommitReservation(release.payload, source_identity, DestroyPayload,
                                                    entry.token, entry.reason))
                 {
                     ++stats.rejected_queue;
@@ -245,3 +262,4 @@ namespace hgl::graph
         }
     };
 }//namespace hgl::graph
+

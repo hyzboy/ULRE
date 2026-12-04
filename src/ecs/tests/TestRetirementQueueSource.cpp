@@ -218,6 +218,37 @@ namespace
         g_probe_queue  = nullptr;
         g_probe_oracle = nullptr;
     }
+    // ── S6：来源身份稳定，不随同址重建串账 ───────────────────────────────
+    void TestSourceIdentityIsStable()
+    {
+        GeoMap slots;
+        slots.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        DeferredRetirementQueue queue;
+
+        uint64 first_id = 0;
+
+        {
+            ResourceRetirementRing<GeometryAssetTag, Payload> first(slots, queue);
+            first_id = first.SourceIdentityForTesting();
+            Check(first_id != 0, "S6 来源身份必须非 0");
+
+            Payload *p = new Payload();
+            Check(first.Retire(first.Acquire(p), MakeToken(1)), "S6 前置：退役必须成功");
+            Check(first.PendingRetirementCount() == 1, "S6 前置：本环必须看到自己的记录");
+        }
+
+        // 新环（可能与旧环同址）：不得认领旧记录，也不得共用来源身份。
+        ResourceRetirementRing<GeometryAssetTag, Payload> second(slots, queue);
+        Check(second.SourceIdentityForTesting() != first_id,
+              "S6 同址重建必须得到不同来源身份");
+        Check(second.PendingRetirementCount() == 0,
+              "S6 新环不得看到旧环的待退役记录");
+
+        // 旧记录仍可由共享队列观察（不会凭空消失）。
+        Check(queue.PendingCount() == 1, "S6 旧记录必须仍在共享队列中");
+    }
 }//namespace
 
 int main()
@@ -228,6 +259,7 @@ int main()
     TestPartialCompletion();
     TestNullOracleKeepsEverything();
     TestReentrancyAndDrainGuard();
+    TestSourceIdentityIsStable();
 
     if (g_failed != 0)
     {
