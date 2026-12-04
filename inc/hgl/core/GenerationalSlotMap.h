@@ -335,6 +335,19 @@ namespace hgl
         }
 
         /**
+         * **不改状态、不计数**的探测性取载荷。
+         *
+         * 供「先验证、再提交」的事务使用：调用方需要先确认句柄可解析（拿到载荷），
+         * 再决定是否入队/失效。此函数本身不产生任何副作用 —— 探测不该被算成
+         * 「用了失效句柄」，也不该改变任何槽位。
+         */
+        Payload *Peek(const Handle handle) const noexcept
+        {
+            const Slot *slot = ResolveSlot(handle);
+            return slot ? slot->payload : nullptr;
+        }
+
+        /**
          * 取一次 **CPU 借用**（R2-1）。
          *
          * 借用期内载荷在物理上不会被交还：即使期间发生 `Release`/`InvalidateAll`，

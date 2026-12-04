@@ -36,6 +36,11 @@ namespace hgl::graph
             uint64 retired    = 0;   ///< 历史退役次数（句柄已失效）
             uint64 destroyed  = 0;   ///< 历史物理销毁次数
             uint64 retire_rejected = 0; ///< 退役被拒（句柄已失效 / 无 token）
+
+            // ── 拒绝原因细分（R2-4：拒绝必须可归因）──
+            uint64 rejected_stale  = 0;   ///< 句柄已失效（含重复退役）
+            uint64 rejected_token  = 0;   ///< 没有可判定的提交凭据
+            uint64 rejected_queue  = 0;   ///< 退役队列拒收（容量/回调缺失）
         };
 
     private:
@@ -81,28 +86,54 @@ namespace hgl::graph
         /**
          * 运行期退役：句柄**立即**失效，载荷在凭据被证明完成后销毁。
          *
-         * @return false = 没有退役（句柄本就失效 / 无有效 token）⇒ 调用方仍持有载荷，
-         *         必须自己处置；此时绝不允许假装已交给退役环。
+         * 事务顺序（R2-4）：**先准备、后变更**。
+         *   1. 探测句柄可解析（`Peek`，不改状态、不计数）；
+         *   2. 校验 token 可判定；
+         *   3. 先入队；队列拒收 ⇒ 直接返回 false，**句柄仍然有效**、载荷仍归调用方；
+         *   4. 入队成功后才让句柄失效。
+         *
+         * 这样「退役失败」绝不产生半截状态：调用方拿到 false 时可以原样重试或
+         * 走关闭路径，不需要另行保留裸指针来"找回"资源。
+         *
+         * @return false = 没有退役；`GetStats()` 的 `rejected_*` 给出原因。
          */
         bool Retire(const Handle handle, const GpuSubmissionToken &token,
                     const char *reason = nullptr)
         {
-            Payload *payload = slots->Release(handle);
+            // ① 探测：不改状态、不污染失配计数。
+            Payload *payload = slots->Peek(handle);
             if (!payload)
             {
                 ++stats.retire_rejected;
+                ++stats.rejected_stale;
                 return false;
             }
 
+            // ② 凭据：没有可判定的完成证据就永远无法证明可回收。
+            if (!token.IsValid())
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_token;
+                return false;
+            }
+
+            // ③ 先入队。被拒时**什么都不变**。
             if (!retirement->Enqueue(payload, nullptr, DestroyPayload, token, reason))
             {
-                // 队列拒收（通常是 token 无效）：句柄已经失效，但载荷没有被接管。
-                // 这里不能"放回去"，也不能吞掉 —— 计入拒绝，由调用方按关闭点处置。
                 ++stats.retire_rejected;
+                ++stats.rejected_queue;
                 return false;
             }
 
-            --stats.live;
+            // ④ 入队成功后才失效身份。此处失败属于「状态被并发破坏」，
+            //    按 fail-closed 记账（正常单线程契约下不可达）。
+            if (slots->Release(handle) != payload)
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_stale;
+                return false;
+            }
+
             ++stats.retired;
             return true;
         }
