@@ -54,6 +54,13 @@ namespace hgl
             uint64 stale_resolve_count   = 0;  ///< Resolve 失败次数（域/代际/存活/类型失配）
             uint64 generation_wrap_count = 0;  ///< 槽位代际耗尽封存次数
             uint64 reject_count          = 0;  ///< Acquire/Release 的非法参数被拒次数
+
+            // ── CPU 借用（R2-1）──
+            uint32 borrowed_count        = 0;  ///< 当前仍借出的次数总和
+            uint64 borrow_acquired       = 0;  ///< 历史成功借用次数
+            uint64 borrow_released       = 0;  ///< 历史归还借用次数
+            uint64 blocked_release_count = 0;  ///< 因仍有借用而被推迟的释放请求数
+            uint64 deferred_released     = 0;  ///< 推迟释放后真正交还载荷的次数
         };
 
     private:
@@ -62,12 +69,17 @@ namespace hgl
         {
             Payload *payload    = nullptr;
             uint32   generation = 0;
+            uint32   borrow_count = 0;     ///< 当前外部 CPU 借用次数
             bool     alive      = false;
             bool     sealed     = false;   ///< 代际耗尽：永不复用
+            bool     release_pending = false; ///< 已请求释放但仍有借用：载荷暂留
         };
 
         ValueArray<Slot>    slots;
         ValueArray<uint32>  free_indices;
+
+        /// 推迟到「最后一次借用归还」时才交出的载荷（所有者必须取走并销毁）。
+        ValueArray<Payload *> pending_released;
 
         /// 本表所属注册域；0 = 未绑定（拒绝分配）
         uint64 domain = 0;
@@ -283,6 +295,11 @@ namespace hgl
             slot.payload    = payload;
             slot.alive      = true;
 
+            // 复用前保证借用状态干净（正常路径上失败释放/借用已把它清零，
+            // 这里是对「槽位被外部误用」的防御）。
+            slot.borrow_count    = 0;
+            slot.release_pending = false;
+
             ++stats.live_count;
             ++stats.total_acquired;
 
@@ -318,10 +335,90 @@ namespace hgl
         }
 
         /**
-         * 让句柄立即失效，把槽位交回空闲表，并**交出载荷所有权**给调用方。
-         * 载荷不会在这里析构 —— 物理回收由延迟退役队列按 GPU 完成证明决定。
+         * 取一次 **CPU 借用**（R2-1）。
          *
-         * 返回 nullptr 表示句柄已失效（重复释放 / 陈旧句柄），此时不改变任何槽位。
+         * 借用期内载荷在物理上不会被交还：即使期间发生 `Release`/`InvalidateAll`，
+         * 载荷也会先留在槽位里，直到最后一次借用归还（见 `ReturnBorrow`）。
+         *
+         * 借用**不**阻止逻辑失效：失效后新的 `Borrow`/`Resolve` 都会失败，
+         * 已有借用仍可继续读完自己的数据。这正是「短借用」与「长期依赖」的区别。
+         *
+         * @return nullptr = 句柄已失效（并计一次 stale_resolve）
+         */
+        Payload *Borrow(const Handle handle)
+        {
+            Slot *slot = ResolveSlot(handle);
+            if (!slot)
+            {
+                ++stats.stale_resolve_count;
+                return nullptr;
+            }
+
+            ++slot->borrow_count;
+            ++stats.borrow_acquired;
+            ++stats.borrowed_count;
+
+            return slot->payload;
+        }
+
+        /**
+         * 归还一次借用。
+         *
+         * 若该槽位已请求释放且这是最后一次借用，载荷被移入 `pending_released`，
+         * 由所有者 `TakePendingReleased` 取走并销毁（本类从不 delete 载荷）。
+         *
+         * @return false = 没有对应借用（重复归还 / 陈旧句柄）
+         */
+        bool ReturnBorrow(const Handle handle)
+        {
+            // 注意：释放请求已经把 alive 置假，所以这里**不能**用 ResolveSlot。
+            Slot *slot = FindSlotByIdentity(handle);
+            if (!slot || slot->borrow_count == 0)
+            {
+                ++stats.reject_count;
+                return false;
+            }
+
+            --slot->borrow_count;
+            ++stats.borrow_released;
+            if (stats.borrowed_count > 0)
+                --stats.borrowed_count;
+
+            if (slot->borrow_count == 0 && slot->release_pending)
+                CompletePendingRelease(*slot, handle.Index());
+
+            return true;
+        }
+
+        /// 取走「推迟释放」的载荷（调用方负责销毁）。取走后表内不再持有它们。
+        void TakePendingReleased(ValueArray<Payload *> &out)
+        {
+            for (int i = 0; i < pending_released.GetCount(); ++i)
+                out.Add(pending_released[i]);
+
+            pending_released.Clear();
+        }
+
+        /// 仍有借用未归还的槽位数（诊断用）。
+        uint32 BorrowedSlotCount() const noexcept
+        {
+            uint32 count = 0;
+            for (int i = 0; i < slots.GetCount(); ++i)
+                if (slots[i].borrow_count != 0)
+                    ++count;
+
+            return count;
+        }
+
+        /**
+         * 让句柄立即失效并交还载荷所有权。
+         *
+         * 若该槽位仍有外部借用：**不**交还载荷、**不**回收槽位，而是标记
+         * `release_pending`；等最后一次借用归还时才把载荷移入 `pending_released`。
+         * 这样「逻辑失效」立即生效，「物理回收」被借用推迟 —— 两者都不会 UAF。
+         *
+         * @return 载荷；nullptr = 句柄已失效（重复/陈旧释放），或释放被借用推迟
+         *         （后者计入 `blocked_release_count`，调用方应改用 `TakePendingReleased`）
          */
         Payload *Release(const Handle handle)
         {
@@ -332,16 +429,23 @@ namespace hgl
                 return nullptr;
             }
 
-            Payload *payload = slot->payload;
+            slot->alive = false;
+            --stats.live_count;
+            ++stats.total_released;
 
-            slot->alive   = false;
+            if (slot->borrow_count != 0)
+            {
+                // 槽位不回收：借用人仍持有 payload，复用槽位会让它看到别人的对象。
+                slot->release_pending = true;
+                ++stats.blocked_release_count;
+                return nullptr;
+            }
+
+            Payload *payload = slot->payload;
             slot->payload = nullptr;
 
             if (!slot->sealed)
                 free_indices.Add(handle.Index());
-
-            --stats.live_count;
-            ++stats.total_released;
 
             return payload;
         }
@@ -353,7 +457,7 @@ namespace hgl
             snapshot.free_count = 0;
 
             for (int i = 0; i < slots.GetCount(); ++i)
-                if (!slots[i].alive && !slots[i].sealed)
+                if (!slots[i].alive && !slots[i].sealed && !slots[i].release_pending)
                     ++snapshot.free_count;
 
             snapshot.sealed_count = 0;
@@ -407,6 +511,9 @@ namespace hgl
          * 让**全部**句柄立即失效（关闭 / 设备重建）。不交出载荷：调用方按自己的
          * 销毁顺序处置（`TextureAssetTable::ReleaseAll` 就是「先失效、后 delete」）。
          *
+         * 有外部借用的槽位走 `release_pending`：载荷保留到借用归还，
+         * 否则关闭窗口内的借用就是教科书式 UAF。
+         *
          * 统计按「释放」累加，因为从调用方视角这些引用确实终止了。
          */
         void InvalidateAll() noexcept
@@ -417,17 +524,24 @@ namespace hgl
                 if (!slot.alive)
                     continue;
 
-                // 不变量：alive == false 的槽位必然已在 free_indices 里（或已封存）。
-                slot.alive   = false;
-                slot.payload = nullptr;
-
-                if (!slot.sealed)
-                    free_indices.Add(static_cast<uint32>(i));
+                slot.alive = false;
 
                 if (stats.live_count > 0)
                     --stats.live_count;
 
                 ++stats.total_released;
+
+                if (slot.borrow_count != 0)
+                {
+                    slot.release_pending = true;
+                    ++stats.blocked_release_count;
+                    continue;
+                }
+
+                slot.payload = nullptr;
+
+                if (!slot.sealed)
+                    free_indices.Add(static_cast<uint32>(i));
             }
         }
 
@@ -463,6 +577,41 @@ namespace hgl
         }
 
     private:
+
+        /// 按「索引 + 代际」定位槽位，**忽略 alive**（释放请求后仍要能定位到借用中的槽）。
+        Slot *FindSlotByIdentity(const Handle handle) noexcept
+        {
+            if (!handle.IsValid() || !handle.IsKindOfTag())
+                return nullptr;
+
+            if (domain == 0 || handle.Domain() != domain)
+                return nullptr;
+
+            const uint32 index = handle.Index();
+            if (static_cast<int>(index) >= slots.GetCount())
+                return nullptr;
+
+            Slot *slot = &slots[static_cast<int>(index)];
+            if (slot->generation != handle.Generation())
+                return nullptr;
+
+            return slot;
+        }
+
+        /// 最后一次借用归还：把载荷移入推迟释放表，并回收槽位。
+        void CompletePendingRelease(Slot &slot, const uint32 index) noexcept
+        {
+            if (slot.payload)
+                pending_released.Add(slot.payload);
+
+            slot.payload         = nullptr;
+            slot.release_pending = false;
+
+            if (!slot.sealed)
+                free_indices.Add(index);
+
+            ++stats.deferred_released;
+        }
 
         Slot *ResolveSlot(const Handle handle) noexcept
         {

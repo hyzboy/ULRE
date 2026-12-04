@@ -592,6 +592,9 @@ add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
 # 句柄文本编码（R1-5）：32 位小写 hex，长度/字符/类型全部严格。
 add_ulre_unit_test(TestResourceHandleCodec tests/TestResourceHandleCodec.cpp)
 
+# CPU 短借用（R2-1）：借用期内载荷不得交还，且必须恰好归还一次。
+add_ulre_unit_test(TestResourceBorrow tests/TestResourceBorrow.cpp)
+
 # 纹理资产句柄化（P2-1）：结构契约 + 空表解析必须失败。需要 ULRE::Engine
 # 才能拿到 TextureAssetTable 的真实实现。
 add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
@@ -1573,6 +1576,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceHandleCodec
         PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
+
+    # CPU 短借用（R2-1）
+    add_test(
+        NAME TestResourceBorrow
+        COMMAND TestResourceBorrow)
+    set_tests_properties(
+        TestResourceBorrow
+        PROPERTIES LABELS "ecs;resource_handle;borrow" TIMEOUT 120)
 
     # 纹理资产句柄化（P2-1）
     add_test(
