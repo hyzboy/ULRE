@@ -910,6 +910,11 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
 
 FrameDiag ResourceUseSet::PrepareSubmit(UseSetReservation &out_reservation)
 {
+    return PrepareSubmitShared(out_reservation,true);
+}
+
+FrameDiag ResourceUseSet::PrepareSubmitShared(UseSetReservation &out_reservation,bool mirror_tx)
+{
     out_reservation.Clear();
     hgl::MutexLock lock(&state_lock);
 
@@ -948,7 +953,7 @@ FrameDiag ResourceUseSet::PrepareSubmit(UseSetReservation &out_reservation)
         return RejectLocked(FrameSubmitStatus::Blocked,"submit-capacity-exhausted",owner.id);
     }
 
-    if(tx)
+    if(tx && mirror_tx)
     {
         const FrameDiag d=tx->PrepareSubmit(tx_reservation);
         if(!d.Ok())
@@ -967,6 +972,11 @@ FrameDiag ResourceUseSet::PrepareSubmit(UseSetReservation &out_reservation)
 }
 
 void ResourceUseSet::CommitSubmit(const UseSetReservation &reservation,const GpuSubmissionToken &token)
+{
+    CommitSubmitShared(reservation,token,true);
+}
+
+void ResourceUseSet::CommitSubmitShared(const UseSetReservation &reservation,const GpuSubmissionToken &token,bool mirror_tx)
 {
     hgl::MutexLock lock(&state_lock);
 
@@ -1007,14 +1017,23 @@ void ResourceUseSet::CommitSubmit(const UseSetReservation &reservation,const Gpu
 
     if(tx)
     {
-        tx->CommitSubmitted(tx_reservation,token);
-        tx_reservation.Clear();
+        if(mirror_tx)
+        {
+            tx->CommitSubmitted(tx_reservation,token);
+            tx_reservation.Clear();
+        }
+        // 共享模式下事务由组协调者绑定一次；这里只同步终态，不重复绑定。
         if(tx->IsFrozen())
             FreezeLocked("transaction-frozen");
     }
 }
 
 FrameDiag ResourceUseSet::CancelSubmit(const UseSetReservation &reservation,const char *reason)
+{
+    return CancelSubmitShared(reservation,reason,true);
+}
+
+FrameDiag ResourceUseSet::CancelSubmitShared(const UseSetReservation &reservation,const char *reason,bool mirror_tx)
 {
     if(reason==nullptr)
         reason="unspecified";
@@ -1027,7 +1046,7 @@ FrameDiag ResourceUseSet::CancelSubmit(const UseSetReservation &reservation,cons
        || reservation.epoch!=pending_reservation.epoch)
         return RejectLocked(FrameSubmitStatus::Invalid,"stale-reservation",owner.id);
 
-    if(tx)
+    if(tx && mirror_tx)
         tx->CancelReservation(tx_reservation,reason);
 
     pending_reservation.Clear();
@@ -1450,5 +1469,187 @@ void ResourceUseSet::AppendReportLine(AnsiString &out) const
     GetReport(rep);
     out=out+rep.ToString()+AnsiString("\n");
 }
+
+/* ── 共享证据组（R3 rh3-evidence-reserve）───────────────────────────────── */
+
+UseSetSubmitGroup::UseSetSubmitGroup()
+    : set_count(0u), tx_count(0u), prepared(false), settled(false)
+{
+    Clear();
+}
+
+void UseSetSubmitGroup::Clear()
+{
+    for(uint32_t i=0u;i<kResourceUseSetMaxGroup;++i)
+    {
+        sets[i]=nullptr;
+        reservations[i].Clear();
+        transactions[i]=nullptr;
+        tx_reservations[i].Clear();
+    }
+    set_count=0u;
+    tx_count=0u;
+    prepared=false;
+    settled=false;
+}
+
+void UseSetSubmitGroup::RollbackLocked(const char *reason)
+{
+    // 全有或全无：任何一步失败都必须把已经预留的集合与事务退回原状态，
+    // 否则会在驱动从未被触碰的情况下留下永久悬挂的预留。
+    for(uint32_t i=0u;i<set_count;++i)
+        if(sets[i] && reservations[i].IsValid())
+            sets[i]->CancelSubmitShared(reservations[i],reason,false);
+
+    for(uint32_t j=0u;j<tx_count;++j)
+        if(transactions[j] && tx_reservations[j].IsValid())
+            transactions[j]->CancelReservation(tx_reservations[j],reason);
+
+    Clear();
+}
+
+FrameDiag UseSetSubmitGroup::Prepare(ResourceUseSet *const *in_sets,uint32_t in_count)
+{
+    Clear();
+
+    if(in_count==0u)
+        return FrameDiag{};                 // 无参与方：不预留，驱动路径照常
+
+    if(in_sets==nullptr)
+        return FrameDiag{FrameSubmitStatus::Rejected,"null-use-set-array",0u};
+
+    if(in_count>kResourceUseSetMaxGroup)
+    {
+        // 定长组容量不足属于硬阻塞，且必须发生在驱动调用之前。
+        LogError(u8"共享证据组容量不足:count=%u max=%u",in_count,kResourceUseSetMaxGroup);
+        return FrameDiag{FrameSubmitStatus::Blocked,"group-capacity-exhausted",0u};
+    }
+
+    for(uint32_t i=0u;i<in_count;++i)
+    {
+        ResourceUseSet *s=in_sets[i];
+        if(s==nullptr)
+        {
+            RollbackLocked("null-use-set");
+            return FrameDiag{FrameSubmitStatus::Rejected,"null-use-set",0u};
+        }
+        for(uint32_t k=0u;k<i;++k)
+        {
+            if(sets[k]==s)
+            {
+                RollbackLocked("duplicate-use-set");
+                return FrameDiag{FrameSubmitStatus::Rejected,"duplicate-use-set",0u};
+            }
+        }
+
+        UseSetReservation r;
+        const FrameDiag d=s->PrepareSubmitShared(r,false);
+        if(!d.Ok())
+        {
+            RollbackLocked(d.reason);
+            return d;
+        }
+        sets[i]=s;
+        reservations[i]=r;
+        set_count=i+1u;
+
+        // 事务去重：一次驱动提交对每个帧事务只预留一次。
+        FrameSubmission *t=s->GetTransaction();
+        if(t)
+        {
+            bool seen=false;
+            for(uint32_t j=0u;j<tx_count;++j)
+                if(transactions[j]==t){ seen=true; break; }
+
+            if(!seen)
+            {
+                if(tx_count>=kResourceUseSetMaxGroup)
+                {
+                    RollbackLocked("group-transaction-capacity");
+                    return FrameDiag{FrameSubmitStatus::Blocked,"group-transaction-capacity",0u};
+                }
+                SubmitReservation tr;
+                const FrameDiag td=t->PrepareSubmit(tr);
+                if(!td.Ok())
+                {
+                    RollbackLocked(td.reason);
+                    return td;
+                }
+                transactions[tx_count]=t;
+                tx_reservations[tx_count]=tr;
+                ++tx_count;
+            }
+        }
+    }
+
+    prepared=true;
+    return FrameDiag{};
+}
+
+void UseSetSubmitGroup::Commit(const GpuSubmissionToken &token)
+{
+    if(!prepared || settled)
+        return;
+    settled=true;
+
+    if(!token.IsValid())
+    {
+        // 驱动已成功却拿不到有效凭据：不可判定，绝不假装未提交。
+        LogError(u8"共享证据组收到无效 token:sets=%u",set_count);
+        for(uint32_t j=0u;j<tx_count;++j)
+            if(transactions[j]) transactions[j]->MarkSubmitUnknown("group-invalid-token");
+        for(uint32_t i=0u;i<set_count;++i)
+            if(sets[i]) sets[i]->MarkSubmitUnknown("group-invalid-token");
+        Clear();
+        return;
+    }
+
+    // 零分配：事务与集合的槽位都已在驱动前预留完毕。
+    for(uint32_t j=0u;j<tx_count;++j)
+        if(transactions[j])
+            transactions[j]->CommitSubmitted(tx_reservations[j],token);
+
+    for(uint32_t i=0u;i<set_count;++i)
+        if(sets[i])
+            sets[i]->CommitSubmitShared(reservations[i],token,false);
+
+    Clear();
+}
+
+void UseSetSubmitGroup::Cancel(const char *reason)
+{
+    if(!prepared || settled)
+        return;
+    settled=true;
+
+    if(reason==nullptr) reason="unspecified";
+
+    for(uint32_t i=0u;i<set_count;++i)
+        if(sets[i]) sets[i]->CancelSubmitShared(reservations[i],reason,false);
+    for(uint32_t j=0u;j<tx_count;++j)
+        if(transactions[j]) transactions[j]->CancelReservation(tx_reservations[j],reason);
+
+    Clear();
+}
+
+void UseSetSubmitGroup::MarkUnknown(const char *reason)
+{
+    if(!prepared || settled)
+        return;
+    settled=true;
+
+    if(reason==nullptr) reason="unspecified";
+
+    for(uint32_t j=0u;j<tx_count;++j)
+        if(transactions[j]) transactions[j]->MarkSubmitUnknown(reason);
+    for(uint32_t i=0u;i<set_count;++i)
+        if(sets[i]) sets[i]->MarkSubmitUnknown(reason);
+
+    Clear();
+}
+
+uint32_t UseSetSubmitGroup::GetCount() const { return set_count; }
+uint32_t UseSetSubmitGroup::GetTransactionCount() const { return tx_count; }
+bool UseSetSubmitGroup::IsPrepared() const { return prepared && !settled; }
 
 }//namespace hgl::graph

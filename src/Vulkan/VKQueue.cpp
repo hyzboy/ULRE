@@ -672,54 +672,87 @@ SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *cmd_buf,
     if(!cmd_buf)
         return SubmitResult::NotSubmitted(instance_id,"null-command-buffer-object");
 
-    if(cmd_buf->IsBegin()&&!cmd_buf->End())
+    return SubmitDetailed(&cmd_buf,1,waits,wait_count,signals,signal_count);
+}
+
+SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32_t cb_count,
+                                         const SemaphoreSubmit *waits,const uint32_t wait_count,
+                                         const SemaphoreSubmit *signals,const uint32_t signal_count)
+{
+    if(!cmd_bufs||cb_count==0)
+        return SubmitResult::NotSubmitted(instance_id,"null-command-buffer-object");
+
+    // ── 驱动前：收口录制 ────────────────────────────────────────────────
+    for(uint32_t i=0;i<cb_count;i++)
     {
-        LogError("[QUEUE] Submit aborted: vkEndCommandBuffer failed cmd=%p queue=%p",
-                 (void*)(VkCommandBuffer)*cmd_buf,(void*)queue);
-        return SubmitResult::NotSubmitted(instance_id,"end-command-buffer-failed");
-    }
+        if(!cmd_bufs[i])
+            return SubmitResult::NotSubmitted(instance_id,"null-command-buffer-object");
 
-    VkCommandBuffer vk_cmd=*cmd_buf;
-
-    // ── R3：命令单元使用集合的提交前预留 ─────────────────────────────────
-    //
-    // 只有「本命令单元确实登记了用途」或「已进入关闭协议」时才参与提交门禁；
-    // 尚未接入用途登记的生产路径保持原样（零行为变化）。所有可失败判定都发生
-    // 在驱动调用之前：容量超限、Closing 拒绝重提交、一次性 CB 重复提交等。
-    ResourceUseSet &use_set=cmd_buf->GetUseSet();
-    UseSetReservation use_res;
-    bool use_prepared=false;
-
-    if(use_set.GetActiveUseCount()>0u || use_set.IsClosing())
-    {
-        const FrameDiag use_diag=use_set.PrepareSubmit(use_res);
-        if(!use_diag.Ok())
+        if(cmd_bufs[i]->IsBegin()&&!cmd_bufs[i]->End())
         {
-            LogError("[QUEUE] Submit rejected before driver: cmd=%p queue=%p reason=%s",
-                     (void*)vk_cmd,(void*)queue,use_diag.reason);
-            return SubmitResult::NotSubmitted(instance_id,use_diag.reason);
+            LogError("[QUEUE] Submit aborted: vkEndCommandBuffer failed index=%u/%u cmd=%p queue=%p",
+                     i,cb_count,(void*)(VkCommandBuffer)*cmd_bufs[i],(void*)queue);
+            return SubmitResult::NotSubmitted(instance_id,"end-command-buffer-failed");
         }
-        use_prepared=true;
     }
 
-    const SubmitResult result=SubmitDetailed(&vk_cmd,1,waits,wait_count,signals,signal_count);
+    // ── 驱动前：共享证据预留（全有或全无）────────────────────────────────
+    //
+    // 只有「确实登记了用途」或「已进入关闭协议」的命令单元才参与门禁；
+    // 尚未接入用途登记的生产路径保持原样（零行为变化）。
+    ResourceUseSet *active_sets[kResourceUseSetMaxGroup];
+    uint32_t active_count=0;
 
-    if(use_prepared)
+    for(uint32_t i=0;i<cb_count;i++)
+    {
+        ResourceUseSet &us=cmd_bufs[i]->GetUseSet();
+        if(us.GetActiveUseCount()==0u && !us.IsClosing())
+            continue;
+
+        if(active_count>=kResourceUseSetMaxGroup)
+        {
+            LogError("[QUEUE] Submit rejected before driver: too many active use-sets queue=%p count=%u max=%u",
+                     (void*)queue,cb_count,kResourceUseSetMaxGroup);
+            return SubmitResult::NotSubmitted(instance_id,"group-capacity-exhausted");
+        }
+        active_sets[active_count++]=&us;
+    }
+
+    UseSetSubmitGroup group;
+    if(active_count>0)
+    {
+        const FrameDiag gd=group.Prepare(active_sets,active_count);
+        if(!gd.Ok())
+        {
+            LogError("[QUEUE] Submit rejected before driver: use-set group queue=%p reason=%s",
+                     (void*)queue,gd.reason);
+            return SubmitResult::NotSubmitted(instance_id,gd.reason);
+        }
+    }
+
+    // ── 驱动调用（唯一一次）─────────────────────────────────────────────
+    constexpr uint32_t STACK_CMD_COUNT=kResourceUseSetMaxGroup;
+    VkCommandBuffer stack_cmds[STACK_CMD_COUNT];
+    AutoDeleteArray<VkCommandBuffer> heap_cmds;
+    VkCommandBuffer *vk_cmds=stack_cmds;
+
+    if(cb_count>STACK_CMD_COUNT)
+        vk_cmds=heap_cmds.alloc(cb_count);
+
+    for(uint32_t i=0;i<cb_count;i++)
+        vk_cmds[i]=*cmd_bufs[i];
+
+    const SubmitResult result=SubmitDetailed(vk_cmds,cb_count,waits,wait_count,signals,signal_count);
+
+    // ── 驱动后：零分配交接，按真实结果三态分派 ───────────────────────────
+    if(active_count>0)
     {
         if(result.IsSubmitted())
-        {
-            // 成功落地：无失败窗口、零分配，token 与本次驱动调用成对绑定。
-            use_set.CommitSubmit(use_res,result.token);
-        }
+            group.Commit(result.token);
         else if(result.IsDeterministicNotSubmitted())
-        {
-            use_set.CancelSubmit(use_res,result.reason);
-        }
+            group.Cancel(result.reason);
         else
-        {
-            // 驱动可能已发生：不得当作未提交回滚，转不可判定并保守保活。
-            use_set.MarkSubmitUnknown(result.reason);
-        }
+            group.MarkUnknown(result.reason);
     }
 
     return result;

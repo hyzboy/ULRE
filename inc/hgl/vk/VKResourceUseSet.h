@@ -37,6 +37,7 @@ constexpr uint32_t kResourceUseSetDefaultUses  = kFrameSubmissionDefaultMaxRefs;
 constexpr uint32_t kResourceUseSetMaxDeps      = 4u;   ///< 单用途直接依赖键上限
 constexpr uint32_t kResourceUseSetMaxSubmits   = 4u;   ///< 单命令单元同时在飞提交上限
 constexpr uint32_t kResourceUseSetMaxSecondary = 4u;   ///< 单 primary 关联的 secondary 上限
+constexpr uint32_t kResourceUseSetMaxGroup     = 8u;   ///< 一次驱动提交并入的命令单元上限（共享证据组定长）
 
 /// 命令单元使用集合的状态链。
 enum class ResourceUseSetState:uint8_t
@@ -303,6 +304,18 @@ public:
     /// 确定未提交：释放预留，保持原状态。
     FrameDiag CancelSubmit(const UseSetReservation &reservation,const char *reason);
 
+    /* ── 共享证据变体（供 UseSetSubmitGroup 使用）───────────────────
+     *
+     * 一次驱动提交可以并入多个命令单元，它们共用同一个 token；若这些命令单元
+     * 还共用同一个帧事务，该事务只能被预留/绑定**一次**。`mirror_tx=false`
+     * 把事务侧的预留与绑定交给组协调者统一处置，避免第二个命令单元撞上
+     * `FrameSubmission` 的 "reservation-outstanding" 拒绝。
+     * 公开的三个接口等价于 `mirror_tx=true`，单命令单元语义不变。
+     */
+    FrameDiag PrepareSubmitShared(UseSetReservation &out_reservation,bool mirror_tx);
+    void      CommitSubmitShared(const UseSetReservation &reservation,const GpuSubmissionToken &token,bool mirror_tx);
+    FrameDiag CancelSubmitShared(const UseSetReservation &reservation,const char *reason,bool mirror_tx);
+
     /* ── 完成证明 ─────────────────────────────────────────────────── */
 
     /**
@@ -362,4 +375,60 @@ public:
     void GetReport(ResourceUseSetReport &out) const;
     void AppendReportLine(AnsiString &out) const;
 };//class ResourceUseSet
+
+/**
+ * 一次驱动提交的共享证据组（R3 `rh3-evidence-reserve`）。
+ *
+ * 一次 `vkQueueSubmit2` 可以并入多个命令单元，它们共用**同一个** token；
+ * 若这些命令单元还共用同一个帧事务，该事务只被预留/绑定一次。
+ *
+ * 生命周期严格三段：
+ * - `Prepare()`：驱动调用**之前**完成全部可失败判定，全有或全无（任一步失败即回滚）；
+ * - `Commit()`：驱动成功之后绑定，零分配、无失败窗口；
+ * - `Cancel()` / `MarkUnknown()`：确定性未提交 / 可能已发出的处置。
+ *
+ * 定长栈对象，不持有任何堆内存，也不延长任何对象寿命。
+ */
+class UseSetSubmitGroup
+{
+    OBJECT_LOGGER
+
+protected:
+    ResourceUseSet   *sets[kResourceUseSetMaxGroup];
+    UseSetReservation reservations[kResourceUseSetMaxGroup];
+    uint32_t          set_count;
+
+    FrameSubmission  *transactions[kResourceUseSetMaxGroup];
+    SubmitReservation tx_reservations[kResourceUseSetMaxGroup];
+    uint32_t          tx_count;
+
+    bool prepared;
+    bool settled;
+
+    void RollbackLocked(const char *reason);
+    void Clear();
+
+public:
+    UseSetSubmitGroup();
+
+    /**
+     * 驱动前预留。`in_count==0` 视为无参与方（成功但不预留）。
+     * 超过定长、空指针、重复命令单元、任一集合或事务拒绝 ⇒ 返回该拒绝原因，
+     * 且已预留项全部回滚，调用方不得触碰驱动。
+     */
+    FrameDiag Prepare(ResourceUseSet *const *in_sets,uint32_t in_count);
+
+    /// 驱动成功后把同一个 token 绑给全部集合与全部事务。零分配。
+    void Commit(const GpuSubmissionToken &token);
+
+    /// 确定性未提交：释放全部预留，保持原状态。
+    void Cancel(const char *reason);
+
+    /// 驱动可能已发出：不得回滚，全部转不可判定并保守保活。
+    void MarkUnknown(const char *reason);
+
+    uint32_t GetCount() const;
+    uint32_t GetTransactionCount() const;
+    bool IsPrepared() const;
+};//class UseSetSubmitGroup
 }//namespace hgl::graph

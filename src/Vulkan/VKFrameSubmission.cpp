@@ -142,6 +142,13 @@ void FrameSubmission::MarkRecording()
 
     if(frozen) return;
     if(state==FrameSubmissionState::Open) state=FrameSubmissionState::Recording;
+    else if(state==FrameSubmissionState::Recorded)
+    {
+        // 尚未预留提交时，另一个命令单元可以加入同一帧事务共同录制
+        // （一次提交共享证据）。已预留/已提交后不得重开。
+        if(!pending_reservation.IsValid())
+            state=FrameSubmissionState::Recording;
+    }
 }
 
 FrameDiag FrameSubmission::MarkRecorded(const CommandOwner &owner)
@@ -149,6 +156,14 @@ FrameDiag FrameSubmission::MarkRecorded(const CommandOwner &owner)
     hgl::MutexLock lock(&state_lock);
 
     if(frozen) return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+
+    if(state==FrameSubmissionState::Recorded)
+    {
+        // 一个帧事务可被多个命令单元共同录制（一次提交共享证据）。
+        // 首个录制者仍是唯一授权依据，后来者幂等成功，不改写所有权。
+        return RejectLocked(FrameSubmitStatus::Already,"already-recorded",recorded_owner.id);
+    }
+
     if(state!=FrameSubmissionState::Open && state!=FrameSubmissionState::Recording)
         return RejectLocked(FrameSubmitStatus::Rejected,"state-not-recordable",0u);
 

@@ -202,5 +202,16 @@ public:
     SubmitResult SubmitDetailed(VulkanCmdBuffer *cmd_buf,
                                 const SemaphoreSubmit *waits,uint32_t wait_count,
                                 const SemaphoreSubmit *signals,uint32_t signal_count);
+
+    /**
+     * 多命令单元一次提交（R3 `rh3-evidence-reserve`）。
+     *
+     * 全部命令单元共用**同一次**驱动提交与同一个 token：驱动前对每个活跃使用集合
+     * 预留、对去重后的每个帧事务只预留一次；任一步失败即全量回滚并在触碰驱动之前
+     * 返回 `NotSubmitted`。驱动成功后零分配绑定，失败/不可判定按三态分派。
+     */
+    SubmitResult SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,uint32_t cb_count,
+                                const SemaphoreSubmit *waits,uint32_t wait_count,
+                                const SemaphoreSubmit *signals,uint32_t signal_count);
 };//class DeviceQueue
 }//namespace hgl::graph

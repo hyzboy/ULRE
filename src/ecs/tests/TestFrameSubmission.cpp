@@ -1961,7 +1961,302 @@ static int ScenarioUseSetUndecidable()
 }
 };//namespace
 
-int main()
+/* ── R3 rh3-evidence-reserve：一次提交共享证据 ─────────────────────────── */
+
+static void GroupMakeSet(ResourceUseSet &s,const uint64_t id,const uint64_t key_owner,
+                         FrameSubmission *tx,const char *label)
+{
+    s.Open(MakeOwner(id,1),16,true,label);
+    if(tx) s.BindTransaction(tx);
+    s.BeginRecording();
+    ResourceLease lease;
+    expect(s.AddUse(MakeKey(key_owner,1),ResourceUsage::Write,lease).Ok(),"组用例登记用途");
+    expect(s.EndRecording().Ok(),"组用例录制结束");
+}
+
+// 组用例收敛：能收敛的走正常协议，隔离/在飞的保留终态（析构告警属预期）。
+static void GroupConverge(ResourceUseSet &s,const uint64_t id)
+{
+    if(s.IsFrozen()) return;
+    if(s.GetLiveSubmitCount()>0u) return;
+    const CommandOwner o=MakeOwner(id,1);
+    if(s.GetState()==ResourceUseSetState::Submitted)
+    {
+        s.ConfirmReset(o,"group-teardown");
+        return;
+    }
+    s.RequestDiscard("group-teardown");
+    s.ConfirmDiscard(o,"group-teardown");
+}
+
+// 28. 两个命令单元共用同一个帧事务，一次驱动提交只预留/绑定该事务一次。
+static int ScenarioUseSetGroupSharedTransaction()
+{
+    FrameSubmission fs;
+    fs.Open(9501,1,16,"group-shared-tx");
+
+    ResourceUseSet a,b;
+    GroupMakeSet(a,9501,9501,&fs,"cmd-a");
+    // 共享事务已 Recorded：第二个命令单元必须仍能收口录制（幂等）。
+    GroupMakeSet(b,9502,9502,&fs,"cmd-b");
+
+    ResourceUseSet *sets[2]={&a,&b};
+    UseSetSubmitGroup group;
+    const FrameDiag pd=group.Prepare(sets,2);
+    expect(pd.Ok(),"共享事务下两个命令单元都能驱动前预留");
+    expect(group.GetCount()==2u,"两个使用集合入组");
+    expect(group.GetTransactionCount()==1u,"同一事务只预留一次");
+    expect(group.IsPrepared(),"组处于已预留未落地态");
+
+    const FrameSubmissionReport mid=ReportOf(fs);
+    expect(mid.submits_prepared==1u,"事务预留计数恰为 1");
+    expect(mid.refs_active==2u,"两个命令单元的引用都在事务里");
+
+    const GpuSubmissionToken token=MakeToken(kQueueWrite,7001,3);
+    group.Commit(token);
+    expect(!group.IsPrepared(),"落地后组不再持有预留");
+
+    expect(a.GetBoundSubmitCount()==1u,"A 绑定一次");
+    expect(b.GetBoundSubmitCount()==1u,"B 绑定一次");
+    expect(a.GetLiveSubmitCount()==1u&&b.GetLiveSubmitCount()==1u,"两者均在飞");
+
+    const ResourceUseSet::SubmitRecord *sa=a.PeekSubmit(0);
+    const ResourceUseSet::SubmitRecord *sb=b.PeekSubmit(0);
+    expect(sa&&sb,"两侧都有提交记录");
+    if(sa&&sb)
+    {
+        expect(sa->token.submit_serial==sb->token.submit_serial,"共享同一个 serial");
+        expect(sa->token.queue_instance==sb->token.queue_instance,"共享同一个队列身份");
+        expect(sa->token.fence_index==sb->token.fence_index,"共享同一个 fence 槽");
+    }
+
+    const FrameSubmissionReport after=ReportOf(fs);
+    expect(after.submits_prepared==1u,"事务仍只预留过一次");
+    expect(after.submits_bound==1u,"事务只绑定一次（不重复计数）");
+    expect(after.state==FrameSubmissionState::Submitted,"事务进入已提交");
+
+    expect(a.ReportCompletion(kQueueWrite,7001,DependencyCompletion::Complete).Ok(),"A 完成");
+    expect(b.ReportCompletion(kQueueWrite,7001,DependencyCompletion::Complete).Ok(),"B 完成");
+    expect(a.GetLiveSubmitCount()==0u&&b.GetLiveSubmitCount()==0u,"同一凭据释放两侧在飞");
+
+    GroupConverge(a,9501); GroupConverge(b,9502); fs.Close();
+    return g_failures==0?0:1;
+}
+
+// 29. 组内任一集合预留失败 ⇒ 全量回滚，驱动从未被触碰，事务不留悬挂预留。
+static int ScenarioUseSetGroupRollback()
+{
+    FrameSubmission fs;
+    fs.Open(9511,1,16,"group-rollback");
+
+    ResourceUseSet a,b;
+    GroupMakeSet(a,9511,9511,&fs,"cmd-ok");
+    GroupMakeSet(b,9512,9512,&fs,"cmd-closing");
+    expect(b.BeginClosing().Ok(),"B 进入关闭协议");
+
+    ResourceUseSet *sets[2]={&a,&b};
+    UseSetSubmitGroup group;
+    const FrameDiag pd=group.Prepare(sets,2);
+    expect(pd.status==FrameSubmitStatus::Rejected,"Closing 集合拒绝重提交");
+    expect(StrEq(pd.reason,"closing-no-resubmit"),"拒绝原因来自使用集合");
+    expect(group.GetCount()==0u,"失败后组不残留成员");
+    expect(!group.IsPrepared(),"失败后组未处于预留态");
+
+    // A 已经预留过，必须被回滚：可以重新预留成功。
+    UseSetReservation again;
+    expect(a.PrepareSubmit(again).Ok(),"回滚后 A 可重新预留");
+    expect(a.CancelSubmit(again,"test-cleanup").Ok(),"清理 A 的预留");
+
+    const FrameSubmissionReport rep=ReportOf(fs);
+    expect(rep.state==FrameSubmissionState::Recorded,"事务回到已录制态");
+    SubmitReservation probe;
+    expect(fs.PrepareSubmit(probe).Ok(),"回滚后事务可重新预留（无悬挂）");
+    expect(fs.CancelReservation(probe,"test-cleanup").Ok(),"清理探测预留");
+
+    // 事务级失败同样要回滚已入组的集合。
+    FrameSubmission fs2;
+    fs2.Open(9513,1,16,"group-tx-fail");
+    ResourceUseSet c,d;
+    GroupMakeSet(c,9514,9514,&fs2,"cmd-c");
+    GroupMakeSet(d,9515,9515,&fs2,"cmd-d");
+    SubmitReservation hold;
+    expect(fs2.PrepareSubmit(hold).Ok(),"事务先被外部占住预留");
+
+    ResourceUseSet *sets2[2]={&c,&d};
+    UseSetSubmitGroup group2;
+    const FrameDiag pd2=group2.Prepare(sets2,2);
+    expect(pd2.status==FrameSubmitStatus::Rejected,"事务预留冲突必须拒绝");
+    expect(StrEq(pd2.reason,"reservation-outstanding"),"原因来自事务层");
+    UseSetReservation rc;
+    expect(c.PrepareSubmitShared(rc,false).Ok(),"事务失败后 C 的集合预留也被回滚");
+    expect(c.CancelSubmitShared(rc,"test-cleanup",false).Ok(),"清理 C");
+    UseSetReservation rd;
+    expect(d.PrepareSubmitShared(rd,false).Ok(),"D 从未入组，预留仍可用");
+    expect(d.CancelSubmitShared(rd,"test-cleanup",false).Ok(),"清理 D");
+    expect(fs2.CancelReservation(hold,"test-cleanup").Ok(),"释放外部预留");
+
+    GroupConverge(a,9511); GroupConverge(b,9512);
+    GroupConverge(c,9514); GroupConverge(d,9515);
+    fs.Close(); fs2.Close();
+    return g_failures==0?0:1;
+}
+
+// 30. 定长组容量、空指针、重复命令单元都在驱动前拒绝。
+static int ScenarioUseSetGroupLimits()
+{
+    UseSetSubmitGroup group;
+
+    ResourceUseSet *null_sets[1]={nullptr};
+    const FrameDiag nd=group.Prepare(null_sets,1);
+    expect(nd.status==FrameSubmitStatus::Rejected,"空指针入组被拒绝");
+    expect(StrEq(nd.reason,"null-use-set"),"空指针原因");
+
+    const FrameDiag ad=group.Prepare(nullptr,2);
+    expect(ad.status==FrameSubmitStatus::Rejected,"空数组被拒绝");
+
+    ResourceUseSet *over[kResourceUseSetMaxGroup+1];
+    for(uint32_t i=0;i<kResourceUseSetMaxGroup+1;++i) over[i]=nullptr;
+    const FrameDiag cd=group.Prepare(over,kResourceUseSetMaxGroup+1);
+    expect(cd.status==FrameSubmitStatus::Blocked,"超容量是硬阻塞");
+    expect(StrEq(cd.reason,"group-capacity-exhausted"),"容量原因");
+
+    ResourceUseSet s;
+    s.Open(MakeOwner(9521,1),16,true,"dup");
+    s.BeginRecording();
+    ResourceLease lease;
+    expect(s.AddUse(MakeKey(9521,1),ResourceUsage::Write,lease).Ok(),"登记用途");
+    expect(s.EndRecording().Ok(),"录制结束");
+
+    ResourceUseSet *dup[2]={&s,&s};
+    const FrameDiag dd=group.Prepare(dup,2);
+    expect(dd.status==FrameSubmitStatus::Rejected,"重复命令单元被拒绝");
+    expect(StrEq(dd.reason,"duplicate-use-set"),"重复原因");
+    UseSetReservation r;
+    expect(s.PrepareSubmit(r).Ok(),"重复拒绝后未残留预留");
+    expect(s.CancelSubmit(r,"test-cleanup").Ok(),"清理");
+
+    // 零参与方：成功但不预留，驱动路径照常。
+    const FrameDiag zd=group.Prepare(nullptr,0);
+    expect(zd.Ok(),"零参与方视为成功");
+    expect(group.GetCount()==0u&&!group.IsPrepared(),"零参与方不进入预留态");
+
+    // 恰好满容量必须成功。
+    ResourceUseSet full[kResourceUseSetMaxGroup];
+    ResourceUseSet *full_ptrs[kResourceUseSetMaxGroup];
+    for(uint32_t i=0;i<kResourceUseSetMaxGroup;++i)
+    {
+        full[i].Open(MakeOwner(9530u+i,1),8,true,"full");
+        full[i].BeginRecording();
+        ResourceLease l;
+        expect(full[i].AddUse(MakeKey(9530u+i,1),ResourceUsage::Write,l).Ok(),"满容量登记");
+        expect(full[i].EndRecording().Ok(),"满容量收口");
+        full_ptrs[i]=&full[i];
+    }
+    UseSetSubmitGroup fg;
+    expect(fg.Prepare(full_ptrs,kResourceUseSetMaxGroup).Ok(),"恰好满容量可预留");
+    expect(fg.GetCount()==kResourceUseSetMaxGroup,"满容量入组");
+    fg.Cancel("test-cancel");
+    for(uint32_t i=0;i<kResourceUseSetMaxGroup;++i)
+    {
+        expect(full[i].GetBoundSubmitCount()==0u,"取消后无绑定");
+        expect(full[i].GetState()==ResourceUseSetState::Recorded,"取消后回到已录制");
+        GroupConverge(full[i],9530u+i);
+    }
+
+    GroupConverge(s,9521);
+    return g_failures==0?0:1;
+}
+
+// 31. 三态处置：确定性未提交全部回滚；不可判定全部保守隔离。
+static int ScenarioUseSetGroupSettlement()
+{
+    // Cancel：两个集合 + 两个事务全部退回，可重新提交。
+    FrameSubmission t1,t2;
+    t1.Open(9541,1,16,"settle-t1");
+    t2.Open(9542,1,16,"settle-t2");
+    ResourceUseSet a,b;
+    GroupMakeSet(a,9543,9543,&t1,"settle-a");
+    GroupMakeSet(b,9544,9544,&t2,"settle-b");
+
+    ResourceUseSet *sets[2]={&a,&b};
+    UseSetSubmitGroup group;
+    expect(group.Prepare(sets,2).Ok(),"两个独立事务都能预留");
+    expect(group.GetTransactionCount()==2u,"两个事务各预留一次");
+    group.Cancel("driver-not-called");
+    expect(a.GetBoundSubmitCount()==0u&&b.GetBoundSubmitCount()==0u,"取消后无绑定");
+    expect(ReportOf(t1).state==FrameSubmissionState::Recorded,"事务 1 回到已录制");
+    expect(ReportOf(t2).state==FrameSubmissionState::Recorded,"事务 2 回到已录制");
+    expect(group.GetCount()==0u,"取消后组清空");
+    group.Cancel("again");   // 幂等：已落地的组不得重复处置
+    group.Commit(MakeToken(kQueueWrite,7002,1));
+    expect(a.GetBoundSubmitCount()==0u,"已落地的组不会被二次绑定");
+
+    // MarkUnknown：驱动可能已发出，全部转不可判定并保守保活。
+    FrameSubmission t3;
+    t3.Open(9545,1,16,"unknown-t");
+    ResourceUseSet c,d;
+    GroupMakeSet(c,9546,9546,&t3,"unknown-c");
+    GroupMakeSet(d,9547,9547,nullptr,"unknown-d");
+    ResourceUseSet *sets2[2]={&c,&d};
+    UseSetSubmitGroup g2;
+    expect(g2.Prepare(sets2,2).Ok(),"混合事务参与方可预留");
+    expect(g2.GetTransactionCount()==1u,"只有一个事务入组");
+    g2.MarkUnknown("driver-maybe-issued");
+    expect(c.IsFrozen(),"不可判定：绑事务的集合被隔离");
+    expect(d.IsFrozen(),"不可判定：无事务的集合也被隔离");
+    expect(c.HasLiveUses()&&d.HasLiveUses(),"不可判定必须保守保活");
+    expect(ReportOf(t3).state==FrameSubmissionState::Quarantined,"事务同步隔离");
+
+    // 无效 token 落地 ⇒ 不可判定，绝不假装未提交。
+    ResourceUseSet e;
+    GroupMakeSet(e,9548,9548,nullptr,"bad-token");
+    ResourceUseSet *sets3[1]={&e};
+    UseSetSubmitGroup g3;
+    expect(g3.Prepare(sets3,1).Ok(),"单集合预留");
+    g3.Commit(GpuSubmissionToken{});
+    expect(e.IsFrozen(),"无效 token 必须隔离");
+    expect(e.GetBoundSubmitCount()==0u,"无效 token 不产生绑定");
+
+    GroupConverge(a,9543); GroupConverge(b,9544);
+    GroupConverge(c,9546); GroupConverge(d,9547); GroupConverge(e,9548);
+    t1.Close(); t2.Close(); t3.Close();
+    return g_failures==0?0:1;
+}
+
+// 32. 单命令单元路径与组路径语义一致：薄转发不改变既有行为。
+static int ScenarioUseSetGroupSingleParity()
+{
+    FrameSubmission fs;
+    fs.Open(9551,1,16,"single-parity");
+    ResourceUseSet s;
+    GroupMakeSet(s,9551,9551,&fs,"single");
+
+    UseSetReservation r;
+    expect(s.PrepareSubmit(r).Ok(),"单命令单元预留（转发 mirror_tx=true）");
+    expect(ReportOf(fs).submits_prepared==1u,"事务被同步预留");
+    s.CommitSubmit(r,MakeToken(kQueueWrite,7003,2));
+    expect(s.GetBoundSubmitCount()==1u,"单路径绑定一次");
+    expect(ReportOf(fs).submits_bound==1u,"事务同步绑定一次");
+    expect(s.ReportCompletion(kQueueWrite,7003,DependencyCompletion::Complete).Ok(),"完成");
+
+    // 共享接口 mirror_tx=false 时不得重复绑定事务。
+    FrameSubmission fs2;
+    fs2.Open(9552,1,16,"shared-no-mirror");
+    ResourceUseSet s2;
+    GroupMakeSet(s2,9552,9552,&fs2,"shared");
+    SubmitReservation tr;
+    expect(fs2.PrepareSubmit(tr).Ok(),"事务由协调者预留");
+    UseSetReservation r2;
+    expect(s2.PrepareSubmitShared(r2,false).Ok(),"集合不重复预留事务");
+    fs2.CommitSubmitted(tr,MakeToken(kQueueCompute,7004,1));
+    s2.CommitSubmitShared(r2,MakeToken(kQueueCompute,7004,1),false);
+    expect(ReportOf(fs2).submits_bound==1u,"事务只被绑定一次");
+    expect(s2.GetBoundSubmitCount()==1u,"集合绑定一次");
+    expect(!s2.IsFrozen(),"共享落地不应误冻结");
+
+    GroupConverge(s,9551); GroupConverge(s2,9552); fs.Close(); fs2.Close();
+    return g_failures==0?0:1;
+}int main()
 {
     // 独立台架：自行初始化日志（Console+File 输出器），否则断言失败信息无处可见。
     hgl::logger::InitLogger(OS_TEXT("TestFrameSubmission"));
@@ -1995,6 +2290,11 @@ int main()
         { "useset_capacity_driver",     ScenarioUseSetCapacityBeforeDriver },
         { "useset_tx_binding",          ScenarioUseSetTransactionBinding },
         { "useset_undecidable",         ScenarioUseSetUndecidable },
+        { "useset_group_shared_tx",     ScenarioUseSetGroupSharedTransaction },
+        { "useset_group_rollback",      ScenarioUseSetGroupRollback },
+        { "useset_group_limits",        ScenarioUseSetGroupLimits },
+        { "useset_group_settlement",    ScenarioUseSetGroupSettlement },
+        { "useset_group_single_parity", ScenarioUseSetGroupSingleParity },
     };
 
     for(auto &c:cases)
