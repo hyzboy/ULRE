@@ -165,7 +165,7 @@ int main(int, char **)
 
     GenerationalSlotMap<GeometryAssetTag, Resource> slots;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
     DeferredRetirementQueue                        deferred;
     ResourceRetirementRing<GeometryAssetTag, Resource> ring(slots, deferred);
 

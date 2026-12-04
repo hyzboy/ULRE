@@ -50,7 +50,7 @@ namespace
     /// 每个用例用独立域，避免用例之间共享身份。
     uint64 NewDomain(const ResourceKind kind = ResourceKind::Geometry)
     {
-        return GetResourceDomainRegistry().Allocate(kind);
+        return GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(kind));
     }
 
     /// 建一个已绑定域的槽表。

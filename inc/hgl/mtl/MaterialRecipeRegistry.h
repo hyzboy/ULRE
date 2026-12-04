@@ -80,7 +80,7 @@ namespace hgl::graph::mtl
         {
             // R1：配方注册表是独立注册域；Handler 与域身份一起构成跨帧身份。
             slot_map.BindDomain(
-                GetResourceDomainRegistry().Allocate(ResourceKind::MaterialRecipe));
+                GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::MaterialRecipe)));
         }
 
         /// R1：owner 消失后，旧 MaterialRecipeHandle 必须确定地解析失败。

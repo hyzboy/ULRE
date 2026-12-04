@@ -68,6 +68,18 @@ namespace hgl
         Count
     };
 
+    /**
+     * kind 是否落在已定义区间内。
+     *
+     * 只排除 `Invalid` 与 `Count` 不够：`static_cast<ResourceKind>(200)` 这样的
+     * 未知值会绕过登记校验，最终产生一个谁也解析不了的句柄。凡是要写入域记录或
+     * 构造句柄的路径都必须先过这一关。
+     */
+    inline constexpr bool IsValidResourceKind(const ResourceKind kind) noexcept
+    {
+        return kind > ResourceKind::Invalid && kind < ResourceKind::Count;
+    }
+
     inline const char * GetResourceKindName(const ResourceKind kind) noexcept
     {
         switch (kind)
@@ -227,14 +239,16 @@ namespace hgl
             return static_cast<uint32>((low >> GenerationShift) & GenerationMask);
         }
 
-        /// 只表示「属于某个域且 kind 合法」；存活必须经 `Resolve()`。
+        /// 只表示「域非零、kind 已定义、代际非零」；存活必须经 `Resolve()`。
         constexpr bool IsValid() const noexcept
         {
             if (high == 0)
                 return false;
 
-            const ResourceKind k = GetKind();
-            return k != ResourceKind::Invalid && k != ResourceKind::Count;
+            if (Generation() == 0)
+                return false;   // 代际 0 保留给「无效句柄」，不得作为真实身份
+
+            return IsValidResourceKind(GetKind());
         }
 
         /// 类型防护：kind 必须与本 Tag 的登记一致（跨类型误用即假）。

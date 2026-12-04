@@ -55,7 +55,7 @@ namespace
     GeoMap MakeMap()
     {
         GeoMap map;
-        map.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        map.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
         return map;
     }
 

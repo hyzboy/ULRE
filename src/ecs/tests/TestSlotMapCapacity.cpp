@@ -47,7 +47,7 @@ namespace
 
     uint64 NewDomain()
     {
-        return GetResourceDomainRegistry().Allocate(ResourceKind::Geometry);
+        return GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
     }
 
     GeoMap MakeMap()

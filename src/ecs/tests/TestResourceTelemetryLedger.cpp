@@ -46,10 +46,10 @@ namespace
 
         GenerationalSlotMap<GeometryAssetTag, Payload> geo;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
         GenerationalSlotMap<TextureAssetTag, Payload>  tex;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
+        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
 
         Payload a, b, c;
         geo.Acquire(&a);
@@ -73,7 +73,7 @@ namespace
 
         GenerationalSlotMap<GeometryAssetTag, Payload> geo;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
         Payload a, b, c;
 
         const auto ha = geo.Acquire(&a);
@@ -106,7 +106,7 @@ namespace
 
         GenerationalSlotMap<GeometryAssetTag, Payload> geo;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
         Payload a;
 
         const auto h = geo.Acquire(&a);
@@ -130,7 +130,7 @@ namespace
 
         GenerationalSlotMap<TextureAssetTag, Payload> tex;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
+        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
         Payload a, b;
 
         tex.Acquire(&a);
@@ -151,10 +151,10 @@ namespace
 
         GenerationalSlotMap<GeometryAssetTag, Payload> geo;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
         GenerationalSlotMap<MaterialRecipeTag, Payload> mat;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        mat.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::MaterialRecipe));
+        mat.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::MaterialRecipe)));
 
         Payload a, b, c;
         const auto ha = geo.Acquire(&a);
@@ -186,7 +186,7 @@ namespace
 
         GenerationalSlotMap<GeometryAssetTag, Payload> geo;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
         Payload a;
         geo.Acquire(&a);
         ledger.Publish(geo);

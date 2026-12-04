@@ -73,7 +73,7 @@ namespace hgl::graph
         {
             // R1：本注册器是一个独立的注册域（跨表/重建后身份必须可区分）。
             slot_map.BindDomain(
-                GetResourceDomainRegistry().Allocate(ResourceKind::Primitive));
+                GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Primitive)));
         }
         ~PrimitiveAssetRegistry();
 

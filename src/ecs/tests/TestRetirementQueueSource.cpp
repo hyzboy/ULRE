@@ -88,8 +88,8 @@ namespace
         GeoMap left_slots;
         GeoMap right_slots;
 
-        left_slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
-        right_slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        left_slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        right_slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
 
         DeferredRetirementQueue shared;
 
@@ -130,7 +130,7 @@ namespace
     void TestPartialCompletion()
     {
         GeoMap slots;
-        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
 
         DeferredRetirementQueue queue;
         ResourceRetirementRing<GeometryAssetTag, Payload> ring(slots, queue);
@@ -163,7 +163,7 @@ namespace
     void TestNullOracleKeepsEverything()
     {
         GeoMap slots;
-        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
 
         DeferredRetirementQueue queue;
         ResourceRetirementRing<GeometryAssetTag, Payload> ring(slots, queue);

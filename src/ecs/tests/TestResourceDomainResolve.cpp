@@ -53,13 +53,28 @@ namespace
 
     uint64 NewDomain(const ResourceKind kind = ResourceKind::Geometry)
     {
-        return GetResourceDomainRegistry().Allocate(kind);
+        return GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(kind));
+    }
+
+    /// 绑定设备的域：R5 需要「代际 0 不代表未绑定」的显式来源。
+    uint64 NewDeviceDomain(const uint64 generation = 1,
+                           const ResourceKind kind = ResourceKind::Geometry)
+    {
+        return GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::Device(kind, 1, generation));
     }
 
     GeoMap MakeMap()
     {
         GeoMap map;
         map.BindDomain(NewDomain());
+        return map;
+    }
+
+    GeoMap MakeDeviceMap(const uint64 generation = 1)
+    {
+        GeoMap map;
+        map.BindDomain(NewDeviceDomain(generation));
         return map;
     }
 
@@ -162,7 +177,7 @@ namespace
     // ── R5：设备代际完整 64 位 ───────────────────────────────────────────
     void TestDeviceGenerationIsFull64()
     {
-        GeoMap map = MakeMap();
+        GeoMap map = MakeDeviceMap(1);
 
         // 高位 > 16 位：旧的 16 位布局会把它截断。
         const uint64 generation = 0xFFFF0000FFFFFFFFull;
@@ -178,6 +193,13 @@ namespace
               "R5 域记录必须可读设备代际");
         Check(domain_generation == generation,
               "R5 域记录的设备代际必须完整 64 位（不得截断）");
+
+        // CpuOnly 域拒绝设备代际：本地与权威都不得留下半更新。
+        GeoMap cpu_map = MakeMap();
+        Check(!cpu_map.BindDeviceGeneration(generation),
+              "R5 CpuOnly 域不得绑定设备代际");
+        Check(cpu_map.GetDeviceGeneration() == 0,
+              "R5 绑定失败不得留下本地半更新");
     }
 
     // ── R6：CPU-only 域语义明确 ──────────────────────────────────────────
@@ -213,7 +235,7 @@ namespace
         Check(map.GetDomainAuthority() == &local_authority,
               "R7 权威必须已切换");
 
-        const uint64 local_domain = local_authority.Allocate(ResourceKind::Geometry);
+        const uint64 local_domain = local_authority.Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
         Check(local_domain != 0, "R7 局部权威必须可分配域");
         Check(map.BindDomain(local_domain), "R7 必须可绑定局部权威的域");
 

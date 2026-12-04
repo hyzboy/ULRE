@@ -48,7 +48,7 @@ namespace
     template<typename Tag>
     ResourceHandle<Tag> MakeLiveHandle(const uint32 index)
     {
-        const uint64 domain = GetResourceDomainRegistry().Allocate(ResourceKindOf<Tag>::value);
+        const uint64 domain = GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKindOf<Tag>::value));
         return ResourceHandle<Tag>::Make(domain, index, 1u);
     }
 
@@ -174,7 +174,7 @@ namespace
 
         // 手工分配一个域再关闭它：模拟 owner 已销毁但句柄仍在别处。
         const uint64 dead_domain =
-            GetResourceDomainRegistry().Allocate(ResourceKind::Geometry);
+            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
 
         const auto dead_geo = GeometryHandle::Make(dead_domain, 1, 1);
         const auto live_tpl = MakeLiveHandle<ModelTemplateTag>(1);

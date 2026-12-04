@@ -114,7 +114,7 @@ namespace
 
         GenerationalSlotMap<ModelTemplateTag, RowSlot> slots;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::ModelTemplate));
+        slots.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::ModelTemplate)));
         RowSlot slot_a, slot_b;
 
         slot_a.row = 5;

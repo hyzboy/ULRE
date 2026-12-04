@@ -96,7 +96,7 @@ namespace
         {
             // R1：槽表必须绑定自己的注册域，否则拒绝分配。
             slots.BindDomain(
-                GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+                GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
         }
     };
 
@@ -106,7 +106,7 @@ namespace
         Fixture f;
 
         GeometryHandle bogus = GeometryHandle::Make(
-            GetResourceDomainRegistry().Allocate(ResourceKind::Geometry), 5, 1);
+            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)), 5, 1);
 
         Check(!f.ring.Retire(bogus, MakeToken(1)), "T1 失效句柄退役必须被拒");
         Check(f.ring.GetStats().rejected_stale == 1, "T1 必须归因为句柄失效");
@@ -229,7 +229,7 @@ namespace
         Fixture f;
 
         const GeometryHandle stale = GeometryHandle::Make(
-            GetResourceDomainRegistry().Allocate(ResourceKind::Geometry), 3, 1);
+            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)), 3, 1);
 
         Check(!f.ring.Retire(stale, MakeToken(1)), "T5 前置：陈旧句柄被拒");
 

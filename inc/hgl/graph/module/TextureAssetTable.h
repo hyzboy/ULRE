@@ -44,7 +44,7 @@ namespace hgl::graph
             // R1：本表是一个**独立的注册域**。同类型的两张表（或表销毁后重建）
             // 必须得到不同身份，否则跨表旧句柄会静默命中新表的对象。
             slot_map.BindDomain(
-                GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
+                GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
         }
 
         /**

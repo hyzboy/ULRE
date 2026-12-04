@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/VKRenderPass.h>
+#include<hgl/vk/VKRenderPass.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/vk/VKDevice.h>
@@ -21,7 +21,7 @@ RenderPass::RenderPass(VulkanDevice *dev,const AnsiString &n,VkRenderPass rp,con
     // R1：每个 RenderPass 是管线槽表的独立注册域。通道销毁/重建后，
     // 旧 PipelineHandle 不得命中新通道里的同槽位管线。
     pipeline_slots.BindDomain(
-        GetResourceDomainRegistry().Allocate(ResourceKind::Pipeline));
+        GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
 
     vkGetRenderAreaGranularity(*device,render_pass,&granularity);
 

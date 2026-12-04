@@ -190,13 +190,17 @@ namespace hgl
         }
 
         /// 把设备代际同时写入本表与域记录（完整 64 位，不截断）。
+        /// 权威拒绝时不得留下本地半更新。
         bool BindDeviceGeneration(const uint64 generation) noexcept
         {
             if (domain == 0 || !domain_authority)
                 return false;
 
+            if (!domain_authority->SetDeviceGeneration(domain, generation))
+                return false;
+
             device_generation = generation;
-            return domain_authority->SetDeviceGeneration(domain, generation);
+            return true;
         }
 
         /// 设备重建 / 丢卡：全部既有句柄立即失效（新句柄带新代际）。

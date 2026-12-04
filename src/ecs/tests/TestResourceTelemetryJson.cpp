@@ -67,10 +67,10 @@ int main()
     // 造一份可预期的账本：几何 2 活跃 + 1 次代际失配
     GenerationalSlotMap<GeometryAssetTag, Payload> geo;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Geometry));
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
     GenerationalSlotMap<TextureAssetTag, Payload>  tex;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
+        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
 
     Payload a, b, c;
     const auto ha = geo.Acquire(&a);
@@ -158,7 +158,7 @@ int main()
 
         GenerationalSlotMap<TextureAssetTag, Payload> clean;
         // R1：必须绑定本表自己的注册域，否则拒绝分配。
-        clean.BindDomain(GetResourceDomainRegistry().Allocate(ResourceKind::Texture));
+        clean.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
         Payload p;
         clean.Acquire(&p);
         ledger.Publish(clean);
