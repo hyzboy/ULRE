@@ -1,9 +1,10 @@
-#include<hgl/graph/module/TextureAssetTable.h>
+﻿#include<hgl/graph/module/TextureAssetTable.h>
 #include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/module/RenderTargetManager.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/asset/RenderTargetAsset.h>
 #include<hgl/graph/asset/TextureArraySpec.h>
+#include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
 
@@ -41,6 +42,9 @@ namespace hgl::graph
 
         assets.Add(asset);
         slot_map.Acquire(asset);
+
+        // 遥测（P4-4）：把本表的健康度推给全局账本。
+        GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset));
     }
 
     TextureAsset *TextureAssetTable::ResolveAsset(const TextureHandle handle) const

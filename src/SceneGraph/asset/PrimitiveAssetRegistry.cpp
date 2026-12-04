@@ -1,4 +1,5 @@
 ﻿#include<hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/graph/asset/PrimitiveAssetFile.h>
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
 #include<hgl/asset/AssetURI.h>
@@ -241,6 +242,9 @@ namespace hgl::graph
 
         entries.Add(entry);
         slot_map.Acquire(&entry->asset);
+
+        // 遥测（P4-4）
+        GetResourceTelemetryLedger().Publish(slot_map, sizeof(PrimitiveAsset));
     }
 
     void PrimitiveAssetRegistry::Clear()

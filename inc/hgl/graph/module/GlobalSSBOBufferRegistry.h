@@ -9,6 +9,7 @@
 #include <hgl/graph/ubo/GlobalAddresses.h>
 #include <hgl/mtl/MaterialDataBlock.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/vk/buffer/ActiveRowLease.h>
@@ -287,6 +288,10 @@ public:
 
             model_template_slot_store.Add(slot);
             model_template_slots.Acquire(slot);
+
+            // 遥测（P4-4）：把模板行的健康度推给全局账本。
+            GetResourceTelemetryLedger().Publish(model_template_slots,
+                                                 sizeof(ModelTemplateSlot) + sizeof(uint32));
         }
 
         return id;
@@ -322,6 +327,9 @@ public:
 
                     delete slot;
                 }
+
+                GetResourceTelemetryLedger().Publish(model_template_slots,
+                                                     sizeof(ModelTemplateSlot) + sizeof(uint32));
             }
         }
 

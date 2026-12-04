@@ -1,4 +1,5 @@
 ﻿#include<hgl/vk/VKRenderPass.h>
+#include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/vk/VKDevice.h>
 #include<cstdint>
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
@@ -42,6 +43,9 @@ RenderPass::~RenderPass()
     pipeline_slots.InvalidateAll();
     pipeline_memo.Clear();
     pipeline_list.Clear();
+
+    // 遥测（P4-4）：本通道的管线已全部失效，刷新一次账本（live 归零、峰值保留）。
+    GetResourceTelemetryLedger().Publish(pipeline_slots, sizeof(Pipeline));
     LogDebug("[RenderPass::~RenderPass] Pipelines cleared, now destroying VkRenderPass");
 
     if (device)
@@ -181,6 +185,9 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
         entry.pipeline = p;
         entry.pipeline_handle = pipeline_slots.Acquire(p);
         pipeline_memo.Add(entry);
+
+        // 遥测（P4-4）：管线按通道分表，账本按大类汇总。
+        GetResourceTelemetryLedger().Publish(pipeline_slots, sizeof(Pipeline));
     }
 
     return p;
