@@ -875,8 +875,9 @@ namespace hgl::ecs
             }
         }
 
-        // R5-d：帧末退休推进（提交之后）。只推进「已被证明完成」的部分 ⇒ 与 GPU 时间轴同步。
-        // 放在提交块之后而不是之前：本帧 draw 已经交出去，此刻 CPU 不会再产生新引用。
+        // R5-d 引入的帧末退休推进（提交之后）。S1 起它只推进不依赖运行期水印的部分
+        // （无池资源的记录即时完成；带池资源的记录保持 pin，等关闭静默点）。
+        // 放在提交块之后而不是之前：本帧 draw 已经交出去，CPU 侧此刻不再产生新引用。
         PumpRetirementAfterSubmit();
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -2102,33 +2103,27 @@ namespace hgl::ecs
         if (!geometry_registry || !row_registry)
             return;
 
-        // ① 时钟绑定（幂等）：阈值侧（BeginRetire）与回收侧（CollectRetiredRowPools）
-        //    必须看同一个队列，否则「阈值按 A 队列算、水印按 B 队列读」会造出不存在的证据。
-        //    render_target 可能在 resize 后重建 ⇒ 每帧重设，代价是一次指针赋值。
+        // ① 时钟绑定（幂等，**仅为 S3 预留接线**）：render_target 可能在 resize 后重建
+        //    ⇒ 每帧重设，代价是一次指针赋值。绑定动作本身不解引用该队列。
+        //    ⚠ S1：绑定队列**不**构成 GPU 静默证明，所以这里不再解除卸载门禁；
+        //    注册表在门禁未解除时也不会读它（见 GeometryAssetRegistry::IsBoundedRetireEvidenceActive）。
         graph::IRenderTarget *target = context->Environment().GetRenderTarget();
         graph::DeviceQueue    *queue  = target ? target->GetQueue() : nullptr;
 
         geometry_registry->SetRetireClockQueue(queue);
 
-        // 时钟到手才解除单资产卸载门禁（R5-d2）。理由是可判定的，不是「大概可以了」：
-        // 没有队列 ⇒ 没有提交计数 ⇒ 没有有界阈值 ⇒ 记录只能等关闭静默点，
-        // 此时允许卸载只会产生「受理了却永远还不掉」的记录（对外仍表现为泄漏）。
-        // 有时钟 ⇒ 每条记录都带 submit+宽限 的阈值，泵与回收都由已证明完成水位线把关。
-        if (queue && geometry_registry->IsGeometryUnloadGateClosed())
-            geometry_registry->OpenGeometryUnloadGate();
-
         // ② 推进退休阶段。记录预算把突发摊到多帧；到上限计数进 budget 桶，
         //    所以「在分摊」与「卡住」在关闭报告里能分辨。
+        //    首版（S1）运行期只推进「本就无池资源」的记录；带池资源的记录保持 pin，
+        //    由 DeviceOwner 关闭序列在证明静默的点上排空（leak_and_report 口径）。
         constexpr int kRecordBudgetPerFrame = 64;
         geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame);
 
-        // ③ 回收到期行。行预算同理。水位线在 ②之后取一次：本轮泵刚刚消费过的
-        //    同一视图，不会因为两次读取之间的提交推进而出现新的放行面。
-        constexpr uint32_t kRowBudgetPerFrame = 1024;
-        const uint64_t proven = geometry_registry->GetProvenCompletedEpoch();
-
-        if (proven != 0ull)
-            row_registry->CollectRetiredRowPools(proven, kRowBudgetPerFrame);
+        // ③（原 R5-d1 运行期有界回收）已移除：`CollectRetiredRowPools(提交水印, 行预算)`
+        //    会在没有完成凭据的情况下清零并复用行号 —— 提交计数覆盖不了「已录制未提交」的命令，
+        //    而且每个 DeviceQueue wrapper 一套序号，水印与阈值可能不同域。
+        //    到期行改由关闭静默点的 CollectRetiredRowPools(UINT64_MAX) 统一回收；
+        //    S3 交出「不可变提交 token + 完成证明租约」后再按证据接回运行期回收。
     }
 
     bool WorldRenderRunner::SubmitFrameToRenderTarget(float deltaTime,

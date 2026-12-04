@@ -249,18 +249,25 @@ namespace hgl::ecs
         bool RecreateSwapchainIfNeeded();
 
         /**
-         * @brief R5-d：帧末退休推进泵（提交之后、下一帧之前）。
+         * @brief R5-d 引入的帧末退休推进泵（提交之后、下一帧之前）；S1 起改为 fail-closed。
          *
-         * 三件事，全部只做「已经被证明可以做的事」：
-         * 1. 把主图形队列绑到几何注册器上（幂等）⇒ `BeginRetire` 之后的记录才有提交时钟；
-         * 2. `PumpGeometryRetirement(记录预算)` 推进阶段（有界阈值的 ⓪ 依据已证明水位线）；
-         * 3. `CollectRetiredRowPools(水位线, 行预算)` 把到期行真正还给可分配空间。
+         * 做两件事：
+         * 1. 把主图形队列绑到几何注册器上（幂等，仅赋值不解引用）——这是给 S3 的接线预留，
+         *    **不再**因为「拿到了队列」就解除单资产卸载门禁；
+         * 2. `PumpGeometryRetirement(记录预算)` 推进阶段。运行期水印默认不采信
+         *    （`GeometryAssetRegistry::IsBoundedRetireEvidenceActive` 为 false ⇒ 水印按 0 处理），
+         *    所以只有「本就无池资源」的记录能即时完成，其余保持 pin。
          *
-         * 两项预算把突发成本摊到多帧：到上限就停，剩下的下一帧继续（会计入
-         * `GetRetireBudgetHits()`，因此「在分摊」和「卡住」在日志里能分辨）。
+         * 原先的第 3 步 `CollectRetiredRowPools(提交水印, 行预算)` 已移除：提交计数证明不了
+         * GPU 静默（不覆盖已录制未提交的命令，各 `DeviceQueue` wrapper 还各自一套序号域），
+         * 而回收会清零行内容并把行号放回可分配集。到期行改由关闭静默点的
+         * `CollectRetiredRowPools(UINT64_MAX)` 统一回收，对外表现为 leak_and_report。
          *
-         * 为什么在提交之后：本帧的 draw 已经录进命令缓冲并交出去，此后 CPU 侧不会再
-         * 为该几何体发新引用；水位线只统计**已证明完成**的提交，所以这里推进是安全的。
+         * 预算把突发成本摊到多帧：到上限就停，剩下的下一帧继续（计入 `GetRetireBudgetHits()`，
+         * 因此「在分摊」和「卡住」在日志里能分辨）。
+         *
+         * 为什么仍放在提交之后：本帧 draw 已经录进命令缓冲并交出去，此后 CPU 侧不再为该
+         * 几何体发新引用，推进阶段一的成本不会插进 draw 中间。
          */
         void PumpRetirementAfterSubmit();
 

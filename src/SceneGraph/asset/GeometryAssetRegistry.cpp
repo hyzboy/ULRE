@@ -286,9 +286,11 @@ namespace hgl::graph
 
         GeometryRetireRecord record(asset,geometry,pool,generation,payload);
 
-        // 有界退休（R5-c）：把「最早可回收」绑定到引用归零那一刻的提交时钟。
-        // 归零意味着此后不会再有任何新的 GPU 引用被发出，所以「当时提交数 + 宽限」
-        // 就是这条记录在 GPU 时间轴上的安全下界。
+        // 有界退休（R5-c 引入，S1 起仅在门禁被显式解除时才登记）：把「最早可回收」
+        // 绑定到引用归零那一刻的提交时钟。
+        // 注意「归零后不会再有新引用」这个前提**未被证明**：归零时可能仍有已录制未提交的命令，
+        // 其它队列/其它帧槽的提交也不在这个计数器的序号域里。所以真正的把关在泵那侧 ——
+        // `IsBoundedRetireEvidenceActive()` 为 false 时水印恒为 0，有限阈值一律追不平（等价于 pin）。
         // 拿不到时钟（未绑定队列 / 队列尚未注册环 ⇒ 计数恒 0）⇒ 保持 UINT64_MAX：
         // 也就是退回「只在关闭静默点回收」，绝不能凭空造一个 0 或帧计数当凭据。
         if(retire_clock_queue)
@@ -323,9 +325,15 @@ namespace hgl::graph
         int removed = 0;
         int visited = 0;
 
-        // 运行期凭据（R5-c）：取一次本轮的水印，整轮共用 —— 同一次泵内不同记录必须
-        // 看到同一个「已证明完成」视图，否则排在后面的记录会因为前面推进耗时而被多放行。
-        const uint64_t proven_completed_epoch = GetProvenCompletedEpoch();
+        // 运行期凭据（R5-c 引入，S1 起默认不采信）：取一次本轮的水印，整轮共用 —— 同一次泵内
+        // 不同记录必须看到同一个「已证明完成」视图，否则排在后面的记录会因为前面推进耗时而被多放行。
+        //
+        // S1：只有 `IsBoundedRetireEvidenceActive()`（门禁已解除 && 时钟已绑定）时才读水印。
+        // 生产路径没有任何代码解除门禁 ⇒ 运行期恒为 false，此时喂 0：
+        // 有限阈值必然 >= 1（`GeometryRetireEpochFromSubmit` 只在 submit>0 时产有限值），
+        // pin 阈值是 `UINT64_MAX`，两者都不会被 0 追平 ⇒ 本轮只可能由关闭期成对静默证据放行。
+        // 附带收益：门禁未解除时不会解引用那个可能已随 RT 重建失效的裸 `DeviceQueue*`。
+        const uint64_t proven_completed_epoch = IsBoundedRetireEvidenceActive() ? GetProvenCompletedEpoch() : 0ull;
 
         // 倒序推进：出表用 DeleteSwap，倒序遍历保证被换到当前位置的元素只是延后一轮，
         // 既不会被跳过，也不会被同轮重复推进。
@@ -403,9 +411,10 @@ namespace hgl::graph
         // exchange 而非「读后写」：并发下仍然只告警一次，且不会两边都判到未告警
         if(!single_unload_warned.exchange(true))
         {
-            GLogWarning(u8"[GeometryAssetRegistry] 单资产卸载被拒：退休时钟尚未绑定图形队列"
-                        u8"（reason=%s）。几何体随 DeviceOwner 关闭时排空；"
-                        u8"时钟绑定后会自动解除（见 WorldRenderRunner::PumpRetirementAfterSubmit）。",
+            GLogWarning(u8"[GeometryAssetRegistry] 单资产卸载被拒：运行期退休凭据尚未成立"
+                        u8"（reason=%s）。几何体随 DeviceOwner 关闭序列在证明静默的点上排空；"
+                        u8"S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明），"
+                        u8"只有 owner 在凭据（S3）落地后显式调用 OpenGeometryUnloadGate 才会放行。",
                         reason ? reason : "null");
         }
 
@@ -419,10 +428,11 @@ namespace hgl::graph
 
         geometry_unload_gate_open = true;
 
-        GLogWarning(u8"[GeometryAssetRegistry] 单资产卸载门禁已解除：退休时钟已绑定图形队列，"
-                    u8"此后每条退休记录都带「引用归零提交数 + 宽限」的有界阈值，"
-                    u8"由已证明完成水位线（GetProvenCompletedSerial）把关回收。"
-                    u8"没有时钟时仍会自动退回 pin（leak_and_report）。");
+        GLogWarning(u8"[GeometryAssetRegistry] 单资产卸载门禁被显式解除（owner/测试接线）。"
+                    u8"此后 BeginRetire 会登记「归零时提交数 + 宽限」的有界阈值，"
+                    u8"泵按 GetProvenCompletedSerial 放行回收 —— 该证据在 S3 之前**未被证明**"
+                    u8"（不覆盖已录制未提交的命令，也不覆盖其它队列/其它帧槽的序号域）。"
+                    u8"若时钟未绑定或有界证据未生效，记录仍退回 pin（leak_and_report）。");
     }
 
     void GeometryAssetRegistry::Clear()

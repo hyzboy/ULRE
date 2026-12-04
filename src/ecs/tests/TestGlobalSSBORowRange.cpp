@@ -595,8 +595,8 @@ namespace
                 return false;
             }
 
-            // 关闭期的白名单必须只覆盖 UINT64_MAX：有限水印是运行期唯一的合法回收凭据，
-            // 把整段回收都锁在闸门后面等于有界退休永远不生效。
+            // 关闭期的白名单必须只覆盖 UINT64_MAX：那是首版运行期唯一可用的回收凭据
+            // （S1 起帧末泵不再按提交水印做有界回收，见 runner_defers_row_collect）。
             const bool pump_uint64_only_needs_gate = SegmentContains(registry_src,
                 "uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools",
                 "GlobalSSBOTypeCount",
@@ -614,10 +614,13 @@ namespace
                 "geometry_registry->SetRetireClockQueue(queue);");
             const bool runner_has_record_budget = ContainsToken(runner_src,
                 "geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame)");
-            const bool runner_has_row_budget = ContainsToken(runner_src,
-                "CollectRetiredRowPools(proven, kRowBudgetPerFrame)");
-            // 水印为 0（队列未注册环/无凭据）⇒ 一次回收都不做。
-            const bool runner_skips_without_watermark = ContainsToken(runner_src, "if (proven != 0ull)");
+            // S1 fail-closed：提交水印证明不了 GPU 静默（已录制未提交的命令不进计数，
+            // 每个 DeviceQueue wrapper 还各自一套序号域），而回收会清零行内容并放回行号。
+            // ⇒ 帧末泵不得再按水印收行，也不得因为「拿到队列」就解除卸载门禁。
+            const bool runner_defers_row_collect =
+                !ContainsToken(runner_src, "row_registry->CollectRetiredRowPools")
+                && !ContainsToken(runner_src, "GetProvenCompletedEpoch")
+                && !ContainsToken(runner_src, "geometry_registry->OpenGeometryUnloadGate()");
 
         const struct
         {
@@ -670,8 +673,7 @@ namespace
             { runner_pumps_after_submit, "帧末退休泵必须排在提交之后（提交前推进 = 拿未完成的帧当凭据）" },
             { runner_binds_clock, "帧末泵必须把主图形队列绑给几何注册器，阈值与水位线同源" },
             { runner_has_record_budget, "帧末泵必须给记录数预算，避免突发退休卡住一帧" },
-            { runner_has_row_budget, "帧末泵必须给行预算，避免一次清零上千行" },
-            { runner_skips_without_watermark, "没有水位线（0）时一次回收都不做" },
+            { runner_defers_row_collect, "S1：帧末泵不得按提交水印收行，也不得自动解除卸载门禁" },
         };
 
         constexpr uint32 kCount = sizeof(kChecks) / sizeof(kChecks[0]);

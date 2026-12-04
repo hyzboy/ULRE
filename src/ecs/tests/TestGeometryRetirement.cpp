@@ -509,6 +509,78 @@ namespace
         Check(!registry.GetAssets().Contains(asset),"受理后不再出现在 assets 表");
     }
 
+    /**
+     * S1：运行期没有被证明的有界证据 ⇒ 单资产卸载只能保持 pin。
+     *
+     * 钉住四件事：门禁默认关闭且不会因「拿到队列」自行打开；拒绝受理原样保留所有权；
+     * 水印 0 追不平任何有限阈值（`BeginRetire` 造出的有限值都 ≥1）；显式开闸但没有时钟
+     * 时证据依然不成立（二者不再耦合，这是 S3 接线的验收口径）。
+     */
+    void TestRuntimeEntriesStayPinned()
+    {
+        GeometryAssetRegistry registry;
+
+        const int      unload0    = registry.GetRefusedSingleUnloadCount();
+        const int      geo_live   = CountedGeometry::live;
+        const int      asset_live = CountedAsset::live;
+
+        Check(registry.IsGeometryUnloadGateClosed(),"默认门禁关闭（没有任何自动解除路径）");
+        Check(!registry.IsBoundedRetireEvidenceActive(),"默认不成立：没有有界退休证据");
+        Check(0ull == registry.GetProvenCompletedEpoch(),"无时钟 ⇒ 水印读作 0（不是「已完成」）");
+
+        registry.SetGPURetireOpen(true);      //准入开闸，让 pin 模式成为唯一阻断点
+
+        CountedAsset *asset = new CountedAsset(&registry);
+        Geometry     *geo   = new CountedGeometry("stay-pinned");
+
+        geo->SetGeometryID(31u);
+        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(geo->MarkGeometryActive(),"发布过才可退休");
+
+        Check(!registry.BeginRetire(asset,"test-stay-pinned"),"pin 模式 ⇒ 拒绝单资产卸载");
+        Check(unload0 + 1 == registry.GetRefusedSingleUnloadCount(),"pin 拒绝单独计数");
+        Check(0 == registry.GetRetiringCount(),"拒绝 ⇒ 不留半成品记录");
+        Check(geo == asset->GetGeometry(),"负载原样保留在句柄上");
+        Check(!asset->IsClosing(),"被拒不进入退休流程");
+
+        registry.OpenGeometryUnloadGate();
+
+        Check(!registry.IsGeometryUnloadGateClosed(),"owner/测试显式开闸仍然可用（S3 接缝保留）");
+        Check(!registry.IsBoundedRetireEvidenceActive(),"开闸≠有证据：时钟未绑定 ⇒ 仍不采信水印");
+        Check(0ull == registry.GetProvenCompletedEpoch(),"开闸不会凭空造出水位线");
+
+        for(uint64_t submit = 1ull; submit <= 8ull; ++submit)
+        {
+            Check(!GeometryRetireEpochProven(GeometryRetireEpochFromSubmit(submit),0ull),
+                  "水印 0 ⇒ 任何有限阈值都不放行（0 是「什么都不授权」的哨兵）");
+        }
+
+        Check(UINT64_MAX == GeometryRetireEpochFromSubmit(0ull),"未知提交序号 ⇒ 退化为 pin");
+
+        // 开闸后受理：记录持有行号却无池可还 ⇒ 泵一步都不许做（尤其不许清零基行内容）。
+        Check(registry.BeginRetire(asset,"test-stay-pinned-opened"),"开闸后受理成功");
+        Check(1 == registry.GetRetiringCount(),"带行号的记录留在表里");
+
+        const GeometryRetireRecord &record = registry.GetRetiringRecords()[0];
+
+        Check(record.HoldsPoolResources(),"仍持有池资源 ⇒ 对象不许销毁");
+        Check(RB_NONE == record.released_bits,"无凭据 ⇒ 连基行步骤都没走");
+        Check(31u == record.payload.geometry_id,"行号只是快照，未被消费");
+
+        Check(0 == registry.PumpGeometryRetirement(),"泵在无凭据时不推进任何记录");
+        Check(1 == registry.GetRetiringCount(),"记录继续挂到被证明静默的关闭点");
+        Check(geo_live + 1 == CountedGeometry::live && asset_live + 1 == CountedAsset::live,
+              "全程没有无证据销毁");
+
+        registry.Clear();
+
+        // 无凭据的记录不会因关闭而凭空走完：封缄（抹掉注册表指针）后原样保留 = leak_and_report。
+        Check(1 == registry.GetRetiringCount(),"记录封缄保留，不按旧行号归还");
+        Check(nullptr == registry.GetRetiringRecords()[0].pool,"封缄抹掉池指针 ⇒ 再无人能写这段行");
+        Check(geo_live + 1 == CountedGeometry::live && asset_live + 1 == CountedAsset::live,
+              "封缄后对象随注册器保留，不被无证据销毁");
+    }
+
     // 11：受理后所有权归记录；归还不动 ⇒ 记录挂住，句柄对上层不可见且不可复活。
     void TestBeginRetireHandsOverOwnership()
     {
@@ -854,7 +926,9 @@ namespace
         Check(!ContainsToken(asset_src,"OpenGeometryUnloadGate"),
               "GeometryAsset 不得解除卸载门禁");
 
-        // ── R5-d2：门禁解除点与时钟绑定必须同源同序 ──
+        // ── S1：帧末泵不再自动解除门禁，也不再做有界行回收 ──
+        // 提交计数证明不了 GPU 静默（已录制未提交的命令不进计数；每个 DeviceQueue wrapper
+        // 各自一套序号域），而回收会清零行内容并把行号放回可分配集 ⇒ 运行期一律保持 pin。
         AnsiString runner_src;
 
         if(!ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"),runner_src))
@@ -863,11 +937,12 @@ namespace
             return;
         }
 
-        Check(OrderedBefore(runner_src,"geometry_registry->SetRetireClockQueue(queue);",
-                            "geometry_registry->OpenGeometryUnloadGate();"),
-              "必须先绑定时钟再解除门禁（反了会在没有凭据的世界里放开卸载）");
-        Check(ContainsToken(runner_src,"if (queue && geometry_registry->IsGeometryUnloadGateClosed())"),
-              "解除门禁必须以「队列非空」为前提（没有队列就没有有界阈值）");
+        Check(!ContainsToken(runner_src,"geometry_registry->OpenGeometryUnloadGate()"),
+              "帧末泵不得解除卸载门禁（拿到队列不等于证明静默）");
+        Check(!ContainsToken(runner_src,"row_registry->CollectRetiredRowPools"),
+              "帧末泵不得按提交水印回收行（有界证据未证明 ⇒ 行只在关闭静默点回收）");
+        Check(ContainsToken(runner_src,"geometry_registry->SetRetireClockQueue(queue);"),
+              "时钟绑定仍保留（S3 接线用；只赋值不解引用）");
 
         // R5-a：GPU 静默水位线与「关闭可证明」必须同源，否则退休凭据会自造一套更松的口径。
         AnsiString tracker_src, queue_src;
@@ -1020,8 +1095,15 @@ namespace
               "禁止用帧计数当凭据（R3-G：帧计数在录制尾推进，先于提交）");
         Check(SegmentContains(registry_src, "int GeometryAssetRegistry::PumpGeometryRetirement",
                               "for(int i=retiring.GetCount()",
-                              "const uint64_t proven_completed_epoch = GetProvenCompletedEpoch();"),
+                              "const uint64_t proven_completed_epoch = IsBoundedRetireEvidenceActive() ? GetProvenCompletedEpoch() : 0ull;"),
               "水印必须每轮取一次并在循环外取（同轮所有记录看到同一个视图）");
+        // S1：采信水印的前提是「门禁已解除 && 时钟已绑定」，两者齐备才可采信；生产路径恒不采信。
+        Check(SegmentContains(registry_src, "int GeometryAssetRegistry::PumpGeometryRetirement",
+                              "for(int i=retiring.GetCount();",
+                              "IsBoundedRetireEvidenceActive()"),
+              "运行期水印必须被单一可测判据门住（S1 fail-closed：证据未成立时喂 0）");
+        Check(!ContainsToken(registry_src, "const uint64_t proven_completed_epoch = GetProvenCompletedEpoch();"),
+              "禁止回到「无条件读水印」的旧写法");
     }
 
     /**
@@ -1515,6 +1597,7 @@ int main(int,char **)
     TestDetachPayloadFromUnpublished();
     TestRecordStepsAreIdempotentAndOrdered();
     TestBeginRetireRefusedKeepsOwnership();
+    TestRuntimeEntriesStayPinned();
     TestBeginRetireHandsOverOwnership();
     TestDetachForRetireLeavesHandleEmpty();
     TestEvidenceGateBlocksPoolMissing();

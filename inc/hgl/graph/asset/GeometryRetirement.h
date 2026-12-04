@@ -101,12 +101,16 @@ enum class GeometryRetireStage : uint8_t
  * **没有证明静默就什么都不回收**。区别在于这里要证明的是「行号还能不能被安全写」，
  * 所以除闸门位外还要核对注册表的实例代。
  *
- * R5-c 追加了**运行期**证据：资产引用归零点把 `ready_epoch` 绑定到当时的提交时钟，
- * 之后只要 `proven_completed_epoch >= ready_epoch`，这条记录就等价于「它可能在 GPU 上
- * 出现的最晚一帧已经完成」⇒ 无需等关闭静默点。两条证据互不替代：
- * - 关闭期成对静默（准入已关 + 退休已开）⇒ 可以回收 `UINT64_MAX` 的 pin；
- * - 运行期水位线 ⇒ 只能回收**有限** `ready_epoch` 的记录（pin 行阈值是 UINT64_MAX，
- *   任何有限 `proven_completed_epoch` 都追不平，因此天然收不到它们）。
+ * 两条证据的地位**不等价**（S1 修订）：
+ * - 关闭期成对静默（准入已关 + 退休已开）⇒ 唯一可信的证据，可以回收 `UINT64_MAX` 的 pin；
+ * - 运行期水位线（R5-c 引入）⇒ **尚未成立**。`ready_epoch = 归零时的提交数 + 宽限`
+ *   只能说明「第 N+3 次提交已证明完成」，它覆盖不了三类事实：
+ *     1. 归零时已录制但尚未提交的命令（不计入 `GetSubmitCount()`，宽限再大也不覆盖）；
+ *     2. 其它队列/其它 frame-slot 的 `DeviceQueue` 序号域（各 wrapper 独立计数，跨域比较无意义）；
+ *     3. 阈值与水印来自不同实例（RT 重建、帧槽轮转、多世界）。
+ *   因此运行期有界证据默认关闭：只有注册表**显式解除门禁且绑定时钟**时泵才会采信
+ *   （见 `GeometryAssetRegistry::IsBoundedRetireEvidenceActive`）。在生产接线换成
+ *   「不可变提交 token + 完成证明租约」（S3）之前，任何单资产入口都保持 pin。
  */
 enum class GeometryRetireGate : uint8_t
 {
@@ -119,9 +123,14 @@ enum class GeometryRetireGate : uint8_t
 /**
  * @brief 有界退休的宽限（R5-c）：以「已成功提交」次数计。
  *
- * 引用归零发生在第 N 次提交之后，此时最晚可能引用该几何体的那一帧已经提交；
- * 再等 3 次提交，`proven_completed >= N + 3` 就能覆盖「提交 → 完成」的全部抖动。
- * 取 3 与 `MaterialTextureConfigurationRetireEpochDelay = 3u` 同一量级（飞行帧上限）。
+ * 设计意图：引用归零发生在第 N 次提交之后，再等 3 次提交，`proven_completed >= N + 3`
+ * 大概覆盖「提交 → 完成」的抖动（与 `MaterialTextureConfigurationRetireEpochDelay = 3u`
+ * 同一量级）。
+ *
+ * ⚠ S1 结论：**这不是完成证明**，固定宽限也无法变成完成证明 —— 已录制未提交的命令不进
+ * 计数，跨队列/跨帧槽时连比较的基准都没有。本常量连同 `GeometryRetireEpochFromSubmit`
+ * 只在门禁被显式解除时才参与裁决（默认不解除），并在 S3 用真实提交凭据替换。
+ * 不得因为「等得起更多帧」就调大它来换取运行期可卸载。
  */
 constexpr uint64_t kGeometryRetireEpochDelay = 3ull;
 
@@ -134,6 +143,9 @@ constexpr uint64_t kGeometryRetireEpochDelay = 3ull;
  *
  * `submit_serial == 0` ⇒ `UINT64_MAX`：队列还没注册环、或从未成功提交过，此时
  * 「0 + 3」会被误当成一个真实且很容易追平的水位线（假证明 = UAF 方向），必须退回 pin。
+ *
+ * 注意本函数**只在时钟可信的前提下**才有意义：`submit_serial` 必须来自与水印同一个
+ * `DeviceQueue` 实例（同一序号域）。跨域调用属于 S3 要消除的缺陷，不由本函数负责。
  */
 inline uint64_t GeometryRetireEpochFromSubmit(const uint64_t submit_serial)
 {

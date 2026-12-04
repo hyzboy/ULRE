@@ -59,7 +59,12 @@ namespace hgl::graph
          * 为空 ⇒ 本注册表没有运行期凭据：`BeginRetire` 一律按 `UINT64_MAX`（pin）登记，
          * 泵也只接受关闭期的成对静默证据（旧行为）。
          *
+         * ⚠ S1 起它**不再是可信时钟**：序号按 `DeviceQueue` 实例分域，而帧槽 / RT 重建会换
+         * wrapper，所以绑定它并不能证明静默。默认不采信（见 `IsBoundedRetireEvidenceActive`）；
+         * 保留字段只是为了 S3 换上真实提交凭据时不再改接线。绑定本身不解除卸载门禁。
+         *
          * 线程约定：由渲染层在主线程装配期设置一次（提前于任何退休）；设置后只读。
+         * 绑定的是一个**非拥有**指针，目标可能随 RT 重建先于本注册表失效 ⇒ 未开闸时不得解引用。
          */
         DeviceQueue *   retire_clock_queue = nullptr;
 
@@ -251,18 +256,27 @@ namespace hgl::graph
         /// 单帧记录预算被用满的次数（>0 表示泵在分摊，不是卡住）
         int GetRetireBudgetHits()   const{return (int)retire_budget_hits;}
 
-        // ── 单资产卸载门禁（R4-e 引入，R5-d2 改为「时钟驱动」）──────────────────────
+        // ── 单资产卸载门禁（R4-e 引入；R5-d2 曾改为「时钟驱动」；S1 恢复 fail-closed）────
         //
-        // 口径（R5-d2 更新）：门禁的解除条件不再是「帧事务覆盖已证明」，而是
-        // **「退休时钟已绑定图形队列」**。理由是可判定的：
-        // - 没有时钟 ⇒ `BeginRetire` 只能登记 `UINT64_MAX` ⇒ 记录只能等关闭静默点，
-        //   此时允许卸载只会产生「受理了却永远还不掉」的记录（对外仍是泄漏）；
-        // - 有时钟 ⇒ 每条记录都带 `submit + kGeometryRetireEpochDelay` 的有界阈值，
-        //   泵只在 `GetProvenCompletedSerial() >= 阈值` 时推进，回收只发生在
-        //   同一水印之后 ⇒ 卸载的安全性由 GPU 完成证据直接支撑，不依赖帧事务覆盖。
-        // 因此解除点是 `WorldRenderRunner::PumpRetirementAfterSubmit`（绑定时钟之后），
-        // 且队列消失（RT 重建期间）会立刻退回 pin。`GraphicsContext` / `GeometryAsset`
-        // 仍然**不得**解除（它们拿不到时钟，也没有资格声称证据）。
+        // 口径（S1）：解除条件**不再是**「退休时钟已绑定图形队列」。绑定一个队列只证明
+        // 「有数可取」，不证明「GPU 已静默」：
+        // - `submit + kGeometryRetireEpochDelay` 覆盖不了归零时**已录制未提交**的命令，
+        //   也不覆盖归零之后由其它路径发出的提交；
+        // - `GetSubmitCount()` / `GetProvenCompletedSerial()` 以 `instance_id` 分域
+        //   （`VKQueue.cpp`），每个 `DeviceQueue` wrapper 一套序号；`VKRenderTargetData`
+        //   每帧槽各有独立 wrapper，帧槽轮转 / RT 重建 / 多世界会让阈值与水印不同域；
+        // - 一旦采信有限阈值，泵会**真的清零基行**并把行号放回可分配集（不只是 ID 复用，
+        //   还包括在用最数据被改写）。
+        // 因此在 S3 交出「不可变提交 token + 完成证明租约」之前，本门禁保持关闭：
+        // 单资产 unload/replace 一律拒绝并计入 `refuse_single_unload`，几何体随
+        // DeviceOwner 关闭序列在证明静默的点上排空（O1 = leak_and_report）。
+        //
+        // 「已经创建过有限记录怎么办」：有限 `ready_epoch` 只有一个产地 ——
+        // `BeginRetire` 在门禁开启且时钟已绑定时登记。门禁不再自动开启 ⇒ 进程内不存在
+        // 既有的有限记录与有限 deferred 项需要迁移；池里 owner=本闸门的 pending 项
+        // 只可能来自 `UINT64_MAX` 的 pin，回收口仍是关闭静默点（`Clear` 内的
+        // `CollectRetiredRowPools(UINT64_MAX)`）。其它 owner 域（世界标识 / 上下文）
+        // 由各自的收集路径负责，本类无权也不得代为推进。
         //
         // 覆盖面：本类是单资产退休的唯一咽喉。`GeometryAsset::OnUnloadPayload`（负载卸载）
         // 是 `BeginRetire` 的唯一生产调用者，而引用归零策略是 `KeepMetaUnloadPayload`
@@ -271,18 +285,30 @@ namespace hgl::graph
         // 关闭路径不需要豁免：`Clear()` / `~GeometryAssetRegistry()` 直接 delete 句柄，
         // 不经 `BeginRetire`；句柄析构另有 `IsGPURetireOpen()` 兜底（R4-pre-a）。
 
-        /// 门禁是否仍拒绝单资产卸载（默认 true = 拒绝，时钟未绑定前的安全侧）
+        /// 门禁是否仍拒绝单资产卸载（默认 true = 拒绝，证据不足时的安全侧）
         bool IsGeometryUnloadGateClosed()const{return !geometry_unload_gate_open.load();}
 
         /// 被门禁拒绝的单资产卸载次数（关闭报告 / 契约用）
         int GetRefusedSingleUnloadCount()const{return (int)refuse_single_unload.load();}
 
         /**
-         * @brief 解除单资产卸载门禁（**只**在退休时钟已绑定时调用）。
+         * @brief 本轮泵是否有权采信「有限 `ready_epoch` + 运行期水印」这组证据。
          *
-         * 生产调用者是 `WorldRenderRunner::PumpRetirementAfterSubmit`：它手上有主图形队列，
-         * 先 `SetRetireClockQueue(queue)` 再调用本函数。没有队列时不得调用 ——
-         * 那种情况下解除门禁只会让记录永远还不掉。
+         * 恒等于 `门禁已解除 && 时钟已绑定`。生产路径没有任何代码解除门禁 ⇒ 运行期恒 false，
+         * 泵只用关闭期成对静默证据推进，且**不会去读**那个可能随 RT 重建而失效的裸队列指针。
+         * 这是 S1 的可观测不变量：它一旦在生产环境为 true，说明有人接回了未证明的卸载路径。
+         */
+        bool IsBoundedRetireEvidenceActive()const
+        {
+            return geometry_unload_gate_open.load() && nullptr != retire_clock_queue;
+        }
+
+        /**
+         * @brief 解除单资产卸载门禁。S1 起**没有任何生产调用者**。
+         *
+         * 仅保留给：白盒测试（验证开闸后的移交/泵语义），以及 owner 在 S3 凭据落地后
+         * 显式接回的接线点。运行期自动解除（旧 R5-d2 的 `PumpRetirementAfterSubmit`）
+         * 已移除 —— 绑定队列不等于取得 GPU 静默证明。
          */
         void OpenGeometryUnloadGate();
 
