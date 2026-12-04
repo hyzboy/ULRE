@@ -575,6 +575,10 @@ endfunction()
 if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
 add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp)
 
+# 统一代际句柄基建（P1-3）：ResourceHandle / GenerationalSlotMap 的失效语义。
+# 纯 CPU，只依赖 CMCore（ValueArray + CoreType）与日志。
+add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
+
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
@@ -1448,6 +1452,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestEntityHandleGeneration
         PROPERTIES LABELS "ecs;entity" TIMEOUT 120)
+
+    # 统一代际句柄基建（P1-3）：失效必须确定，回绕必须可观测。
+    add_test(
+        NAME TestResourceHandleCore
+        COMMAND TestResourceHandleCore)
+    set_tests_properties(
+        TestResourceHandleCore
+        PROPERTIES LABELS "ecs;resource_handle" TIMEOUT 300)
 
     add_test(
         NAME TestVisibilityStorage
