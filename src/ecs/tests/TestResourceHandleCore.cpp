@@ -54,11 +54,9 @@ namespace
     }
 
     /// 建一个已绑定域的槽表。
-    GeoMap MakeMap()
+    void InitMap(GeoMap &map)
     {
-        GeoMap map;
         map.BindDomain(NewDomain());
-        return map;
     }
 
     // ── G1：零开销句柄布局 ───────────────────────────────────────────────
@@ -79,7 +77,7 @@ namespace
     // ── G2：分配 → 可解析 ────────────────────────────────────────────────
     void TestAcquireAndResolve()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a;
 
         Check(!GeometryHandle().IsValid(), "G2 默认构造的句柄必须无效");
@@ -101,7 +99,7 @@ namespace
     // ── G3：释放 → 立即失效 ──────────────────────────────────────────────
     void TestReleaseInvalidatesImmediately()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a;
 
         const GeometryHandle h = map.Acquire(&a);
@@ -123,7 +121,7 @@ namespace
     // ── G4：ABA —— 槽位复用后旧句柄仍必须失效 ────────────────────────────
     void TestSlotReuseIsNotAba()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b;
 
         const GeometryHandle first = map.Acquire(&a);
@@ -143,7 +141,7 @@ namespace
     // ── G5：代际耗尽必须**封存槽位**，不得回绕复用 ────────────────────────
     void TestGenerationExhaustionSealsSlot()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b;
 
         const GeometryHandle first = map.Acquire(&a);
@@ -173,7 +171,7 @@ namespace
     // ── G6：设备换代 —— 全部旧句柄必须失效 ───────────────────────────────
     void TestDeviceGenerationInvalidatesAll()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b;
 
         const GeometryHandle ha = map.Acquire(&a);
@@ -195,7 +193,7 @@ namespace
     // ── G7：类型防护 —— 跨类型误用必须解析失败 ───────────────────────────
     void TestCrossTypeIsRejected()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a;
 
         const GeometryHandle geo = map.Acquire(&a);
@@ -304,8 +302,8 @@ namespace
         Check(!late.BindDomain(domain), "G10 已分配后不得改域");
 
         // 跨表：A 表发出的句柄在 B 表必须解析失败（即使槽位/代际完全相同）。
-        GeoMap left  = MakeMap();
-        GeoMap right = MakeMap();
+        GeoMap left; InitMap(left);
+        GeoMap right; InitMap(right);
 
         Payload pa, pb;
         const GeometryHandle hl = left.Acquire(&pa);
@@ -323,7 +321,7 @@ namespace
     // ── 附加：非法参数与容量上限不得静默 ─────────────────────────────────
     void TestRejectionsAreVisible()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
 
         Check(!map.Acquire(nullptr).IsValid(), "空载荷必须被拒（返回无效句柄）");
         Check(1ull == map.GetStats().reject_count, "空载荷必须计入拒绝计数");
@@ -335,7 +333,7 @@ namespace
     // ── 附加：IsAlive 是探测，不污染失配统计 ─────────────────────────────
     void TestIsAliveDoesNotPolluteStats()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a;
 
         const GeometryHandle h = map.Acquire(&a);
@@ -353,7 +351,7 @@ namespace
     // ── 附加：关闭期交出全部存活载荷 ─────────────────────────────────────
     void TestTakeAllAlive()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b, c;
 
         const GeometryHandle ha = map.Acquire(&a);

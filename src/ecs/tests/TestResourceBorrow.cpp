@@ -52,17 +52,15 @@ namespace
         return ok;
     }
 
-    GeoMap MakeMap()
+    void InitMap(GeoMap &map)
     {
-        GeoMap map;
         map.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
-        return map;
     }
 
     // ── B1：基本借用 ─────────────────────────────────────────────────────
     void TestBorrowBasics()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const GeometryHandle handle = map.Acquire(&payload);
@@ -90,7 +88,7 @@ namespace
     // ── B2/B3：借用期间释放 -> 推迟，归还后交还 ──────────────────────────
     void TestReleaseDuringBorrowIsDeferred()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const GeometryHandle handle = map.Acquire(&payload);
@@ -133,7 +131,7 @@ namespace
     // ── B4：多次借用必须等到最后一次 ─────────────────────────────────────
     void TestMultipleBorrows()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const GeometryHandle handle = map.Acquire(&payload);
@@ -163,7 +161,7 @@ namespace
     // ── B4：借用期间槽位不得被复用 ───────────────────────────────────────
     void TestSlotNotReusedWhileBorrowed()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b;
 
         const GeometryHandle ha = map.Acquire(&a);
@@ -182,10 +180,54 @@ namespace
         Check(borrow.Get() == &a, "B4 借用载荷不得被替换");
     }
 
+    // ── B4b：控制块在索引扩容后地址不变（rh1-control-store）────────────
+    void TestControlBlockStableAcrossGrowth()
+    {
+        GeoMap map; InitMap(map);
+
+        // 用堆上独立样例值，避免 1000 个局部对象一起析构的顺序干扰。
+        static Payload first_payload;
+        static Payload others[1024];
+
+        const GeometryHandle first = map.Acquire(&first_payload);
+        Check(first.IsValid(), "B4b 首个登记必须成功");
+
+        GeoBorrow borrow(map, first);
+        Check(borrow.IsValid() && borrow.Get() == &first_payload, "B4b 前置：借用可用");
+
+        int acquired = 0;
+        for (int i = 0; i < 1024; ++i)
+        {
+            const GeometryHandle h = map.Acquire(&others[i]);
+            if (!h.IsValid())
+                break;
+            ++acquired;
+        }
+
+        Check(acquired == 1024, "B4b 扩容期间必须全部登记成功");
+        Check(map.Capacity() >= 1025, "B4b 索引必须确实扩容过");
+
+        // 控制块地址稳定：扩容后借用仍指向同一载荷，且归还仍能定位到槽位。
+        Check(borrow.Get() == &first_payload, "B4b 扩容不得搬迁控制块（借用载荷必须不变）");
+        Check(map.Resolve(first) == &first_payload, "B4b 扩容后句柄必须仍可解析");
+
+        Payload *released = map.Release(first);
+        Check(released == nullptr, "B4b 借用中的释放必须被推迟");
+        Check(map.GetStats().blocked_release_count == 1, "B4b 必须计入推迟释放");
+
+        borrow.Reset();
+        Check(map.GetStats().borrow_released == 1, "B4b 归还必须被记录");
+
+        ValueArray<Payload *> pending;
+        map.TakePendingReleased(pending);
+        Check(pending.GetCount() == 1 && pending[0] == &first_payload,
+              "B4b 最后一次归还后必须交出同一载荷");
+    }
+
     // ── B5：移动语义恰好归还一次 ─────────────────────────────────────────
     void TestMoveReturnsExactlyOnce()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const GeometryHandle handle = map.Acquire(&payload);
@@ -216,7 +258,7 @@ namespace
     // ── B6：InvalidateAll 同样推迟 ───────────────────────────────────────
     void TestInvalidateAllDefersForBorrows()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b;
 
         const GeometryHandle ha = map.Acquire(&a);
@@ -245,7 +287,7 @@ namespace
     // ── B7：重复归还必须被拒 ─────────────────────────────────────────────
     void TestDuplicateReturnRejected()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const GeometryHandle handle = map.Acquire(&payload);
@@ -268,7 +310,7 @@ namespace
     // ── B9：借用不得让失效资源重新可解析 ─────────────────────────────────
     void TestBorrowDoesNotRevive()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const GeometryHandle handle = map.Acquire(&payload);
@@ -293,6 +335,7 @@ int main()
     TestReleaseDuringBorrowIsDeferred();
     TestMultipleBorrows();
     TestSlotNotReusedWhileBorrowed();
+    TestControlBlockStableAcrossGrowth();
     TestMoveReturnsExactlyOnce();
     TestInvalidateAllDefersForBorrows();
     TestDuplicateReturnRejected();

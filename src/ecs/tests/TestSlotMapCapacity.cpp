@@ -50,17 +50,15 @@ namespace
         return GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
     }
 
-    GeoMap MakeMap()
+    void InitMap(GeoMap &map)
     {
-        GeoMap map;
         map.BindDomain(NewDomain());
-        return map;
     }
 
     // ── C1：容量上限耗尽必须显式拒绝 ─────────────────────────────────────
     void TestCapacityExhaustionIsExplicit()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
 
         Check(map.SetSlotCapacityForTesting(3), "C1 分配前必须可收缩容量上限");
         Check(map.SlotCapacityLimit() == 3, "C1 上限必须已生效");
@@ -95,7 +93,7 @@ namespace
     // ── C2：扩容不得让已有句柄失效 ───────────────────────────────────────
     void TestGrowthKeepsHandlesValid()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
 
         // ValueArray 的小容量起步，分配足够多会触发多次重分配。
         constexpr uint32 kCount = 200;
@@ -126,7 +124,7 @@ namespace
     // ── C3：Release 对账（含重复释放）────────────────────────────────────
     void TestReleaseAccounting()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b;
 
         const GeometryHandle ha = map.Acquire(&a);
@@ -152,7 +150,7 @@ namespace
     // ── C3：InvalidateAll 对账（含重复调用）───────────────────────────────
     void TestInvalidateAllAccounting()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b, c;
 
         const GeometryHandle ha = map.Acquire(&a);
@@ -188,7 +186,7 @@ namespace
     // ── C3：封存槽不得进入空闲表 ─────────────────────────────────────────
     void TestSealedSlotIsNotFree()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload a, b;
 
         const GeometryHandle first = map.Acquire(&a);

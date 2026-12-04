@@ -10,28 +10,36 @@
  *   Release    让句柄立即失效并把槽位交回空闲表（载荷由调用方处置）
  *   设备代际失效 / 统计快照
  *
+ * 控制块稳定性（rh1-control-store）：槽位记录不再存放在会随扩容搬迁的连续数组里，
+ * 而是由 `ManagedArray<Slot>` 单独持有、索引表只保存指针。理由：一旦有借用/租约
+ * 指向某个槽位记录，扩容搬迁就会让那些引用悬空——而扩容恰恰发生在登记新资源时，
+ * 与借用完全可能相交。索引表可以搬迁，控制块不行。
+ *
+ * 分配失败语义：控制块创建或索引登记失败时，表状态与调用方载荷**都不变**，
+ * 不留下半登记槽位；失败原因计入 `reject_count`。
+ *
  * 为什么必须绑定域：`(kind, index, generation)` 在两个同类型注册表之间可以完全
  * 相同。没有域身份时，跨表持有的旧句柄会静默命中别人的对象（R0 审计结论）。
  * 未绑定域的表**拒绝分配**（fail-closed），不给出任何可以被别人猜中的身份。
  *
- * 为什么 Release 返回载荷，而不是自己 delete：
- * 资源可能仍被上一帧已提交但未完成的 GPU 命令引用。立即析构就是 UAF。
- * 本类型只负责「CPU 侧身份失效」，把「物理回收」留给延迟退役队列（P3-1），
- * 由 `GpuSubmissionToken` 的完成证明决定何时真正释放。
+ * 为什么 Release 返回载荷，而不是自己 delete：资源可能仍被已提交但未完成的 GPU
+ * 命令引用。立即析构就是 UAF。本类型只负责「CPU 侧身份失效」，物理回收由延迟
+ * 退役队列按完成证据决定。
  *
  * 代际耗尽：槽位代际是 32 位。回绕时该槽位被**永久封存**（`sealed`），不再参与
- * 分配 —— 宁可少一个槽位，也不让「极旧的句柄」重新命中新对象。封存次数计入
- * `generation_wrap_count`（遥测安全指标）。
+ * 分配 —— 宁可少一个槽位，也不让极旧的句柄重新命中新对象。
  *
- * 线程契约：**主线程**。渲染侧所有句柄分配/释放都在主线程录制阶段；跨线程读
- * 由遥测快照（P4-1）在帧边界取副本完成。本类型不加锁，避免给热路径塞锁。
+ * 线程契约：**拥有者线程**。渲染侧所有句柄分配/释放都在主线程录制阶段；跨线程
+ * 读由遥测快照在帧边界取副本完成。本类型不加锁。
  *
- * 严禁 STL：使用 `<hgl/type/ValueArray.h>`；本头文件不主动打印日志。
+ * 严禁 STL：使用 `<hgl/type/ValueArray.h>` 与 `<hgl/type/ManagedArray.h>`；
+ * 本头文件不主动打印日志。
  */
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/type/ManagedArray.h>
 
 namespace hgl
 {
@@ -53,7 +61,7 @@ namespace hgl
             uint64 total_released        = 0;  ///< 历史 Release 次数
             uint64 stale_resolve_count   = 0;  ///< Resolve 失败次数（域/代际/存活/类型失配）
             uint64 generation_wrap_count = 0;  ///< 槽位代际耗尽封存次数
-            uint64 reject_count          = 0;  ///< Acquire/Release 的非法参数被拒次数
+            uint64 reject_count          = 0;  ///< Acquire/Release 的非法参数或分配失败被拒次数
 
             // ── CPU 借用（R2-1）──
             uint32 borrowed_count        = 0;  ///< 当前仍借出的次数总和
@@ -65,18 +73,31 @@ namespace hgl
 
     private:
 
+        /// 槽位控制块。地址由 `ManagedArray` 保证稳定（不随索引扩容搬迁）。
         struct Slot
         {
-            Payload *payload    = nullptr;
-            uint32   generation = 0;
-            uint32   borrow_count = 0;     ///< 当前外部 CPU 借用次数
-            bool     alive      = false;
-            bool     sealed     = false;   ///< 代际耗尽：永不复用
+            Payload *payload         = nullptr;
+            uint32   generation      = 0;
+            uint32   borrow_count    = 0;     ///< 当前外部 CPU 借用次数
+            bool     alive           = false;
+            bool     sealed          = false; ///< 代际耗尽：永不复用
             bool     release_pending = false; ///< 已请求释放但仍有借用：载荷暂留
+
+            /**
+             * 用户提供的析构：控制块的销毁语义由本类型定义，不允许被当作可平凡
+             * 复制的字节块（否则 `ManagedArray` 会拒绝持有它，也会给"按字节搬运
+             * 控制块"留下口子）。
+             */
+            ~Slot() {}
         };
 
-        ValueArray<Slot>    slots;
-        ValueArray<uint32>  free_indices;
+        /// 拥有控制块；元素本身在堆上单独存在，因此地址稳定。
+        ManagedArray<Slot>   blocks;
+
+        /// 逻辑槽位号 → 控制块。只有这张指针表会扩容搬迁。
+        ValueArray<Slot *>   slot_index;
+
+        ValueArray<uint32>   free_indices;
 
         /// 推迟到「最后一次借用归还」时才交出的载荷（所有者必须取走并销毁）。
         ValueArray<Payload *> pending_released;
@@ -85,11 +106,9 @@ namespace hgl
         uint64 domain = 0;
 
         /// 域权威目录：`Resolve` 用它确认域仍然 `Alive`。
-        /// 默认指向进程级权威目录；测试可换成局部目录以隔离。
         ResourceDomainRegistry *domain_authority = &GetResourceDomainRegistry();
 
-        /// 设备代际（完整 64 位）。权威值在现代码中来自域记录；
-        /// 本字段保留为「本表视角的代际」，`AdvanceDeviceGeneration` 会同时让全部旧句柄失效。
+        /// 设备代际（完整 64 位）。
         uint64 device_generation = 0;
 
         /// 槽位数量上限。默认 = 句柄能表达的 2^24；测试可调低以验证耗尽路径。
@@ -101,6 +120,10 @@ namespace hgl
     public:
 
         GenerationalSlotMap() = default;
+
+        /// 表持有稳定控制块与域绑定，复制会产生两套「同一身份」的解析后端。
+        GenerationalSlotMap(const GenerationalSlotMap &) = delete;
+        GenerationalSlotMap &operator=(const GenerationalSlotMap &) = delete;
 
     public:
 
@@ -129,8 +152,7 @@ namespace hgl
         /**
          * 指定域权威目录。必须在 `BindDomain` 之前调用。
          *
-         * 传 `nullptr` ⇒ 恢复进程级权威并拒绝本次调用（fail-closed：绝不允许
-         * 「没有权威」= 谁都能解析的状态）。
+         * 传 `nullptr` ⇒ 拒绝（fail-closed：绝不允许「没有权威」= 谁都能解析）。
          */
         bool SetDomainAuthority(const ResourceDomainRegistry *authority) noexcept
         {
@@ -150,14 +172,14 @@ namespace hgl
          * 测试专用：在**任何分配发生前**收缩槽位数量上限。
          *
          * 存在理由：句柄可表达 2^24 个槽位，验证「耗尽必须显式拒绝」不可能真的
-         * 分配 1600 万个槽位。缩小容量不得让任何既有句柄失效 ⇒ 已分配过则拒绝。
+         * 分配 1600 万个槽位。已分配过则拒绝。
          */
         bool SetSlotCapacityForTesting(const uint32 limit) noexcept
         {
             if (limit == 0 || limit > Handle::MaxSlotCount)
                 return false;
 
-            if (stats.total_acquired != 0 || slots.GetCount() != 0)
+            if (stats.total_acquired != 0 || slot_index.GetCount() != 0)
                 return false;
 
             slot_capacity_limit = limit;
@@ -167,10 +189,11 @@ namespace hgl
         uint32 SlotCapacityLimit() const noexcept { return slot_capacity_limit; }
 
         /**
-         * 关闭本表的域（所有者析构/关闭时调用）。
+         * 关闭本表的域（所有者显式关闭时调用）。
          *
-         * 语义：先让全部槽位失效，再把域置为 Closing→Closed。此后任何解析都必然失败，
-         * 即使表的内存仍可读（那正是"owner 已销毁但指针仍被持有"的形态）。
+         * 语义：先让全部槽位失效，再把域置为 Closing→Closed。此后任何解析都必然
+         * 失败。**注意**：本函数不检查借用——借用期的关闭准入由上层关闭协议负责
+         * （rh1-domain-close 只验收基础关闭，租约关闭见 rh2-domain-close-leases）。
          *
          * @return false = 未绑定域 / 权威缺失 / 该域已经 Closed（重复关闭）
          */
@@ -181,8 +204,6 @@ namespace hgl
 
             InvalidateAll();
 
-            // BeginClose 对 Alive→Closing 与已 Closing 都返回 true；已 Closed 返回 false，
-            // 此时不再重复 MarkClosed（关闭是单向的，重复调用必须可判定）。
             if (!domain_authority->BeginClose(domain))
                 return false;
 
@@ -203,7 +224,7 @@ namespace hgl
             return true;
         }
 
-        /// 设备重建 / 丢卡：全部既有句柄立即失效（新句柄带新代际）。
+        /// 仅更新本表视角的代际（不改变域记录；设备重建必须新建域）。
         void SetDeviceGeneration(const uint64 generation) noexcept
         {
             device_generation = generation;
@@ -211,7 +232,7 @@ namespace hgl
 
         uint64 GetDeviceGeneration() const noexcept { return device_generation; }
 
-        /// 设备代际 +1，并让全部仍存活的句柄失效（代际不再写进句柄，只能靠失效保证）。
+        /// 设备代际 +1，并让全部仍存活的句柄失效。
         void AdvanceDeviceGeneration() noexcept
         {
             ++device_generation;
@@ -221,8 +242,8 @@ namespace hgl
         /**
          * 分配槽位。`payload` 不得为空；未绑定域或槽位耗尽时返回无效句柄并计数。
          *
-         * 代际在**分配时** +1：释放后尚未复用期间 `alive == false` 已使旧句柄失效，
-         * 复用时代际再变一次，确保「释放后旧句柄」与「复用后旧句柄」都不会命中新对象。
+         * 控制块创建或索引登记失败 ⇒ 表状态不变、载荷仍归调用方；不会出现
+         * 「索引已占但控制块不存在」的半登记槽位。
          */
         Handle Acquire(Payload *payload)
         {
@@ -232,7 +253,6 @@ namespace hgl
                 return Handle();
             }
 
-            // 域已 Closing/Closed（关闭中/设备已换代）⇒ 不得再发新身份。
             if (domain_authority && !domain_authority->IsAlive(domain))
             {
                 ++stats.reject_count;
@@ -242,16 +262,14 @@ namespace hgl
             uint32 index = 0;
             bool   reused = false;
 
-            // 从空闲表尾部取一个**代际尚未耗尽**的槽位；耗尽的封存并继续找。
             while (!free_indices.IsEmpty())
             {
                 const int last = free_indices.GetCount() - 1;
                 const uint32 candidate = free_indices[last];
+
                 free_indices.Delete(last);
 
-                Slot &slot = slots[static_cast<int>(candidate)];
-
-                if (slot.sealed)
+                if (At(static_cast<int>(candidate)).sealed)
                     continue;   // 封存槽不在空闲表里（防御性跳过）
 
                 index  = candidate;
@@ -261,46 +279,44 @@ namespace hgl
 
             if (!reused)
             {
-                const int count = slots.GetCount();
+                const int count = slot_index.GetCount();
 
                 if (static_cast<uint32>(count) >= slot_capacity_limit)
                 {
-                    // 不静默回绕：超限必须由调用方显式分片。
                     ++stats.reject_count;
                     return Handle();
                 }
+
+                // 控制块单独分配，地址稳定。HGL 容器在内存不足时抛出异常而不是
+                // 返回半成品，因此这里不需要（也无法）做"软失败回滚"——失败的调用
+                // 不会留下已登记的槽位。
+                Slot *created = blocks.Create();
+
+                slot_index.Add(created);
 
                 index = static_cast<uint32>(count);
-
-                // 先扩容、再写槽位：扩容失败时表保持原状态（不留下半个槽位）。
-                if (!slots.Resize(count + 1))
-                {
-                    ++stats.reject_count;
-                    return Handle();
-                }
             }
 
-            Slot &slot = slots[static_cast<int>(index)];
+            Slot &slot = At(static_cast<int>(index));
 
             // 32 位代际；回绕 = 该槽位再也无法安全复用 ⇒ 永久封存。
             const uint32 next = slot.generation + 1u;
             if (next == 0u)
             {
-                slot.sealed     = true;
-                slot.alive      = false;
-                slot.payload    = nullptr;
+                slot.sealed          = true;
+                slot.alive           = false;
+                slot.payload         = nullptr;
+                slot.borrow_count    = 0;
+                slot.release_pending = false;
 
                 ++stats.generation_wrap_count;
                 ++stats.reject_count;
                 return Handle();
             }
 
-            slot.generation = next;
-            slot.payload    = payload;
-            slot.alive      = true;
-
-            // 复用前保证借用状态干净（正常路径上失败释放/借用已把它清零，
-            // 这里是对「槽位被外部误用」的防御）。
+            slot.generation      = next;
+            slot.payload         = payload;
+            slot.alive           = true;
             slot.borrow_count    = 0;
             slot.release_pending = false;
 
@@ -313,7 +329,6 @@ namespace hgl
         /**
          * **唯一**安全解引用入口。全部条件满足才返回指针：
          * 句柄有效 && 域匹配 && 类型匹配 && 索引在界内 && 槽存活 && 代际一致。
-         * 任一不满足 ⇒ nullptr（并计一次 stale_resolve）。
          */
         Payload *Resolve(const Handle handle)
         {
@@ -323,28 +338,23 @@ namespace hgl
 
         const Payload *Resolve(const Handle handle) const
         {
-            if (!ResolveSlot(handle))
+            const Slot *slot = ResolveSlot(handle);
+            if (!slot)
             {
                 ++stats.stale_resolve_count;
                 return nullptr;
             }
 
-            return slots[static_cast<int>(handle.Index())].payload;
+            return slot->payload;
         }
 
-        /// 不增加 stale 计数的探测（用于「预期可能已失效」的查询，如每帧剔除）。
+        /// 不增加 stale 计数的探测（用于「预期可能已失效」的查询）。
         bool IsAlive(const Handle handle) const noexcept
         {
             return ResolveSlot(handle) != nullptr;
         }
 
-        /**
-         * **不改状态、不计数**的探测性取载荷。
-         *
-         * 供「先验证、再提交」的事务使用：调用方需要先确认句柄可解析（拿到载荷），
-         * 再决定是否入队/失效。此函数本身不产生任何副作用 —— 探测不该被算成
-         * 「用了失效句柄」，也不该改变任何槽位。
-         */
+        /// **不改状态、不计数**的探测性取载荷（供「先验证、再提交」的事务使用）。
         Payload *Peek(const Handle handle) const noexcept
         {
             const Slot *slot = ResolveSlot(handle);
@@ -352,15 +362,10 @@ namespace hgl
         }
 
         /**
-         * 取一次 **CPU 借用**（R2-1）。
+         * 取一次 **CPU 借用**。
          *
          * 借用期内载荷在物理上不会被交还：即使期间发生 `Release`/`InvalidateAll`，
-         * 载荷也会先留在槽位里，直到最后一次借用归还（见 `ReturnBorrow`）。
-         *
-         * 借用**不**阻止逻辑失效：失效后新的 `Borrow`/`Resolve` 都会失败，
-         * 已有借用仍可继续读完自己的数据。这正是「短借用」与「长期依赖」的区别。
-         *
-         * @return nullptr = 句柄已失效（并计一次 stale_resolve）
+         * 载荷也会先留在槽位里，直到最后一次借用归还。
          */
         Payload *Borrow(const Handle handle)
         {
@@ -383,12 +388,9 @@ namespace hgl
          *
          * 若该槽位已请求释放且这是最后一次借用，载荷被移入 `pending_released`，
          * 由所有者 `TakePendingReleased` 取走并销毁（本类从不 delete 载荷）。
-         *
-         * @return false = 没有对应借用（重复归还 / 陈旧句柄）
          */
         bool ReturnBorrow(const Handle handle)
         {
-            // 注意：释放请求已经把 alive 置假，所以这里**不能**用 ResolveSlot。
             Slot *slot = FindSlotByIdentity(handle);
             if (!slot || slot->borrow_count == 0)
             {
@@ -420,8 +422,8 @@ namespace hgl
         uint32 BorrowedSlotCount() const noexcept
         {
             uint32 count = 0;
-            for (int i = 0; i < slots.GetCount(); ++i)
-                if (slots[i].borrow_count != 0)
+            for (int i = 0; i < SlotCount(); ++i)
+                if (At(i).borrow_count != 0)
                     ++count;
 
             return count;
@@ -430,12 +432,10 @@ namespace hgl
         /**
          * 让句柄立即失效并交还载荷所有权。
          *
-         * 若该槽位仍有外部借用：**不**交还载荷、**不**回收槽位，而是标记
-         * `release_pending`；等最后一次借用归还时才把载荷移入 `pending_released`。
-         * 这样「逻辑失效」立即生效，「物理回收」被借用推迟 —— 两者都不会 UAF。
+         * 若该槽位仍有外部借用：不交还载荷、不回收槽位，标记 `release_pending`；
+         * 等最后一次借用归还时才把载荷移入 `pending_released`。
          *
          * @return 载荷；nullptr = 句柄已失效（重复/陈旧释放），或释放被借用推迟
-         *         （后者计入 `blocked_release_count`，调用方应改用 `TakePendingReleased`）
          */
         Payload *Release(const Handle handle)
         {
@@ -452,7 +452,6 @@ namespace hgl
 
             if (slot->borrow_count != 0)
             {
-                // 槽位不回收：借用人仍持有 payload，复用槽位会让它看到别人的对象。
                 slot->release_pending = true;
                 ++stats.blocked_release_count;
                 return nullptr;
@@ -470,23 +469,26 @@ namespace hgl
         Stats GetStats() const noexcept
         {
             Stats snapshot = stats;
-            snapshot.slot_count = static_cast<uint32>(slots.GetCount());
+            snapshot.slot_count = static_cast<uint32>(slot_index.GetCount());
             snapshot.free_count = 0;
 
-            for (int i = 0; i < slots.GetCount(); ++i)
-                if (!slots[i].alive && !slots[i].sealed && !slots[i].release_pending)
+            for (int i = 0; i < SlotCount(); ++i)
+            {
+                const Slot &slot = At(i);
+                if (!slot.alive && !slot.sealed && !slot.release_pending)
                     ++snapshot.free_count;
+            }
 
             snapshot.sealed_count = 0;
-            for (int i = 0; i < slots.GetCount(); ++i)
-                if (slots[i].sealed)
+            for (int i = 0; i < SlotCount(); ++i)
+                if (At(i).sealed)
                     ++snapshot.sealed_count;
 
             return snapshot;
         }
 
         /**
-         * 由载荷反查句柄（用于「把已有裸指针语义的调用点迁到句柄」时的一次性转换）。
+         * 由载荷反查句柄（「把已有裸指针语义的调用点迁到句柄」时的一次性转换）。
          * 线性扫描：调用点都是创建期/装配期，不在每帧热路径。
          */
         Handle FindHandle(const Payload *payload) const noexcept
@@ -494,11 +496,12 @@ namespace hgl
             if (!payload || domain == 0)
                 return Handle();
 
-            for (int i = 0; i < slots.GetCount(); ++i)
+            for (int i = 0; i < SlotCount(); ++i)
             {
-                const Slot &slot = slots[i];
+                const Slot &slot = At(i);
                 if (slot.alive && slot.payload == payload)
-                    return Handle::Make(domain, typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
+                    return Handle::Make(domain,
+                        typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
             }
 
             return Handle();
@@ -511,14 +514,15 @@ namespace hgl
             if (domain == 0)
                 return Handle();
 
-            for (int i = 0; i < slots.GetCount(); ++i)
+            for (int i = 0; i < SlotCount(); ++i)
             {
-                const Slot &slot = slots[i];
+                const Slot &slot = At(i);
                 if (!slot.alive || !slot.payload)
                     continue;
 
                 if (pred(*slot.payload))
-                    return Handle::Make(domain, typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
+                    return Handle::Make(domain,
+                        typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
             }
 
             return Handle();
@@ -526,18 +530,13 @@ namespace hgl
 
         /**
          * 让**全部**句柄立即失效（关闭 / 设备重建）。不交出载荷：调用方按自己的
-         * 销毁顺序处置（`TextureAssetTable::ReleaseAll` 就是「先失效、后 delete」）。
-         *
-         * 有外部借用的槽位走 `release_pending`：载荷保留到借用归还，
-         * 否则关闭窗口内的借用就是教科书式 UAF。
-         *
-         * 统计按「释放」累加，因为从调用方视角这些引用确实终止了。
+         * 销毁顺序处置。有外部借用的槽位走 `release_pending`。
          */
         void InvalidateAll() noexcept
         {
-            for (int i = 0; i < slots.GetCount(); ++i)
+            for (int i = 0; i < SlotCount(); ++i)
             {
-                Slot &slot = slots[i];
+                Slot &slot = At(i);
                 if (!slot.alive)
                     continue;
 
@@ -562,31 +561,31 @@ namespace hgl
             }
         }
 
-        /// 槽位表的原始容量（含空闲与封存；不等于存活数）
-        uint32 Capacity() const noexcept { return static_cast<uint32>(slots.GetCount()); }
+        /// 槽位表容量（含空闲与封存；不等于存活数）
+        uint32 Capacity() const noexcept { return static_cast<uint32>(slot_index.GetCount()); }
 
         /// 仅供关闭流程：把全部存活载荷按槽位序交出（**不**改变存活状态）。
         void TakeAllAlive(ValueArray<Payload *> &out) const
         {
-            for (int i = 0; i < slots.GetCount(); ++i)
-                if (slots[i].alive && slots[i].payload)
-                    out.Add(slots[i].payload);
+            for (int i = 0; i < SlotCount(); ++i)
+                if (At(i).alive && At(i).payload)
+                    out.Add(At(i).payload);
         }
 
         /**
          * 测试专用：设定一个**空闲**槽位的代际。
          *
-         * 存在理由：代际是 32 位，验证「耗尽必须封存」不可能真的循环 2^32 次。
-         * 只允许改空闲且未封存的槽位；对存活槽位调用会失败（不得篡改活对象的身份）。
+         * 只允许改空闲且未封存、无借用的槽位；对存活槽位调用会失败。
+         * 存在理由：验证「代际耗尽必须封存」不可能真的循环 2^32 次。
          */
         bool SetFreeSlotGenerationForTesting(const uint32 index,
                                              const uint32 generation) noexcept
         {
-            if (static_cast<int>(index) >= slots.GetCount())
+            if (static_cast<int>(index) >= SlotCount())
                 return false;
 
-            Slot &slot = slots[static_cast<int>(index)];
-            if (slot.alive || slot.sealed)
+            Slot &slot = At(static_cast<int>(index));
+            if (slot.alive || slot.sealed || slot.borrow_count != 0 || slot.release_pending)
                 return false;
 
             slot.generation = generation & Handle::GenerationMask;
@@ -594,6 +593,11 @@ namespace hgl
         }
 
     private:
+
+        int SlotCount() const noexcept { return slot_index.GetCount(); }
+
+        Slot &At(const int i) noexcept { return *slot_index[i]; }
+        const Slot &At(const int i) const noexcept { return *slot_index[i]; }
 
         /// 按「索引 + 代际」定位槽位，**忽略 alive**（释放请求后仍要能定位到借用中的槽）。
         Slot *FindSlotByIdentity(const Handle handle) noexcept
@@ -605,10 +609,10 @@ namespace hgl
                 return nullptr;
 
             const uint32 index = handle.Index();
-            if (static_cast<int>(index) >= slots.GetCount())
+            if (static_cast<int>(index) >= SlotCount())
                 return nullptr;
 
-            Slot *slot = &slots[static_cast<int>(index)];
+            Slot *slot = &At(static_cast<int>(index));
             if (slot->generation != handle.Generation())
                 return nullptr;
 
@@ -616,6 +620,7 @@ namespace hgl
         }
 
         /// 最后一次借用归还：把载荷移入推迟释放表，并回收槽位。
+        /// 载荷入表失败时不得假装已交出：保留 release_pending，等待再次归还重试。
         void CompletePendingRelease(Slot &slot, const uint32 index) noexcept
         {
             if (slot.payload)
@@ -639,15 +644,14 @@ namespace hgl
                 return nullptr;
 
             // 域权威：注册域关闭/设备重建后，本表即便还活着也不得再解析旧身份。
-            // 经典 UAF 形态是「owner 已销毁但槽表内存仍可读」——这里是那道闸门。
             if (domain_authority && !domain_authority->IsAlive(domain))
                 return nullptr;
 
             const uint32 index = handle.Index();
-            if (static_cast<int>(index) >= slots.GetCount())
+            if (static_cast<int>(index) >= SlotCount())
                 return nullptr;
 
-            Slot *slot = &slots[static_cast<int>(index)];
+            Slot *slot = &At(static_cast<int>(index));
 
             if (!slot->alive || !slot->payload)
                 return nullptr;

@@ -64,24 +64,20 @@ namespace
             ResourceDomainDesc::Device(kind, 1, generation));
     }
 
-    GeoMap MakeMap()
+    void InitMap(GeoMap &map)
     {
-        GeoMap map;
         map.BindDomain(NewDomain());
-        return map;
     }
 
-    GeoMap MakeDeviceMap(const uint64 generation = 1)
+    void InitDeviceMap(GeoMap &map, const uint64 generation = 1)
     {
-        GeoMap map;
         map.BindDomain(NewDeviceDomain(generation));
-        return map;
     }
 
     // ── R1：Alive 域正常解析 ─────────────────────────────────────────────
     void TestAliveDomainResolves()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const GeometryHandle h = map.Acquire(&payload);
@@ -94,7 +90,7 @@ namespace
     // ── R2：Closing / Closed 域必须拒绝解析（即使槽位仍活）───────────────
     void TestClosingDomainRejectsResolve()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const GeometryHandle h = map.Acquire(&payload);
@@ -121,7 +117,7 @@ namespace
     // ── R3：所有者必须关闭域（注册表在析构里做），关闭后旧句柄确定失败 ──────
     void TestOwnerDestructionClosesDomain()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         const uint64 domain = map.GetDomain();
@@ -143,7 +139,7 @@ namespace
     // ── R4：设备重建 —— 旧域关闭，旧句柄不得在新域命中 ────────────────────
     void TestDeviceRebuildRejectsOldHandles()
     {
-        GeoMap old_map = MakeMap();
+        GeoMap old_map; InitMap(old_map);
         Payload old_payload;
 
         const GeometryHandle old_handle = old_map.Acquire(&old_payload);
@@ -154,7 +150,7 @@ namespace
         Check(GetResourceDomainRegistry().MarkClosed(old_map.GetDomain()),
               "R4 旧域必须可标记 Closed");
 
-        GeoMap new_map = MakeMap();
+        GeoMap new_map; InitMap(new_map);
         Payload new_payload;
 
         const GeometryHandle new_handle = new_map.Acquire(&new_payload);
@@ -177,7 +173,7 @@ namespace
     // ── R5：设备代际完整 64 位 ───────────────────────────────────────────
     void TestDeviceGenerationIsFull64()
     {
-        GeoMap map = MakeDeviceMap(1);
+        GeoMap map; InitDeviceMap(map, 1);
 
         // 高位 > 16 位：旧的 16 位布局会把它截断。
         const uint64 generation = 0xFFFF0000FFFFFFFFull;
@@ -195,7 +191,7 @@ namespace
               "R5 域记录的设备代际必须完整 64 位（不得截断）");
 
         // CpuOnly 域拒绝设备代际：本地与权威都不得留下半更新。
-        GeoMap cpu_map = MakeMap();
+        GeoMap cpu_map; InitMap(cpu_map);
         Check(!cpu_map.BindDeviceGeneration(generation),
               "R5 CpuOnly 域不得绑定设备代际");
         Check(cpu_map.GetDeviceGeneration() == 0,
@@ -205,7 +201,7 @@ namespace
     // ── R6：CPU-only 域语义明确 ──────────────────────────────────────────
     void TestCpuOnlyDomainIsExplicit()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         // 从未绑定设备 ⇒ 代际恒为 0，不伪装成"某台设备的资源"。
@@ -249,7 +245,7 @@ namespace
         Check(!GetResourceDomainRegistry().IsAlive(local_domain),
               "R7 局部域不得出现在全局权威中");
 
-        GeoMap global_map = MakeMap();
+        GeoMap global_map; InitMap(global_map);
         Check(nullptr == global_map.Resolve(h),
               "R7 全局权威的表不得解析局部权威发出的句柄");
 
@@ -261,7 +257,7 @@ namespace
     // ── R8：关闭域后不得分配（与 R2 重复断言，单独成例便于定位）──────────
     void TestNoAllocationAfterClose()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
         Payload payload;
 
         Check(map.CloseDomain(), "R8 关闭域必须成功");
@@ -276,7 +272,7 @@ namespace
 
         for (uint32 round = 0; round < 3; ++round)
         {
-            GeoMap map = MakeMap();
+            GeoMap map; InitMap(map);
             Payload payload;
 
             previous[round] = map.GetDomain();
@@ -306,13 +302,13 @@ namespace
         // 模拟"同一块内存被新资源复用"：两个域各自在**同一个载荷地址**上登记。
         Payload shared_storage;
 
-        GeoMap first = MakeMap();
+        GeoMap first; InitMap(first);
         const GeometryHandle first_handle = first.Acquire(&shared_storage);
         Check(first_handle.IsValid(), "R10 首个 owner 必须可登记");
 
         Check(first.CloseDomain(), "R10 首个 owner 必须可关闭");
 
-        GeoMap second = MakeMap();
+        GeoMap second; InitMap(second);
         const GeometryHandle second_handle = second.Acquire(&shared_storage);
 
         Check(second_handle.IsValid(), "R10 新 owner 必须可登记同一地址");
@@ -330,7 +326,7 @@ namespace
     // ── R11：重复关闭必须可判定 ──────────────────────────────────────────
     void TestRepeatedCloseIsDeterministic()
     {
-        GeoMap map = MakeMap();
+        GeoMap map; InitMap(map);
 
         Check(map.CloseDomain(), "R11 首次关闭必须成功");
         Check(!map.CloseDomain(), "R11 重复关闭必须返回 false（已 Closed）");
