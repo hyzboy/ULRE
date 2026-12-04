@@ -6,7 +6,8 @@
 //   A3 解除最后一条依赖后可重试并允许；
 //   A4 准备与提交之间插入依赖 ⇒ Revalidated（拒绝），不得放行；
 //   A5 仍有依赖边时关闭被拒（禁止清图绕过逐个准入）；
-//   A6 卸载顺序是「依赖者先、被依赖者后」。
+//   A6 卸载顺序是「依赖者先、被依赖者后」；
+//   A7 字段租约在场时 Blocked，Remove 绕不过去，全部归还后才 Allowed。
 //
 // 纯 CPU：不依赖设备。
 // 运行：`TestUnloadAdmission`，退出码 0 = 全部通过。
@@ -173,6 +174,48 @@ namespace
         Check(graph.IsClosed(), "A5 允许后必须已关闭");
     }
 
+    // ── A7：字段租约拦住卸载，全部归还后才可重试 ────────────────────────
+    void TestLeaseBlocksUnloadUntilReturned()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+        ResourceUnloadAdmission admission(graph);
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef other = f.Template();
+        const ResourceRef geo = f.Geometry();
+
+        ResourceDependencyLease assemble;
+        ResourceDependencyLease collide;
+        Check(graph.Acquire(tpl, geo, "assemble", assemble), "A7 前置：依赖者一租约必须发放");
+        Check(graph.Acquire(other, geo, "collide", collide), "A7 前置：依赖者二租约必须发放");
+
+        UnloadAdmission result;
+        const uint32 prepared = admission.Prepare(geo, result);
+
+        Check(result == UnloadAdmission::BlockedByDependents, "A7 租约在场时必须阻塞卸载");
+        Check(prepared == 2, "A7 依赖者计数必须为 2");
+
+        // 租约撑着的边不是靠 Remove 能绕过去的。
+        Check(!graph.Remove(tpl, geo, "assemble"), "A7 有租约的边不得被 Remove 摘掉");
+        Check(admission.Commit(geo, prepared) == UnloadAdmission::BlockedByDependents,
+              "A7 撤销失败后仍必须阻塞");
+        Check(f.geometries.IsAlive(geo.As<GeometryAssetTag>()),
+              "A7 阻塞期间资源必须仍然有效");
+
+        Check(assemble.Release(), "A7 归还字段一");
+        Check(admission.Commit(geo, 1) == UnloadAdmission::BlockedByDependents,
+              "A7 还剩一条租约时仍不得放行");
+        Check(!admission.CanRetryAfterRelease(geo), "A7 仍有依赖者时不得报告可重试");
+
+        collide.Release();
+        Check(admission.CanRetryAfterRelease(geo), "A7 全部归还后必须报告可重试");
+        Check(admission.Commit(geo, 0) == UnloadAdmission::Allowed,
+              "A7 全部归还后重试必须允许");
+        Check(graph.GetStats().edge_count == 0, "A7 归还后不得残留依赖边");
+        Check(graph.LiveLeaseCount() == 0, "A7 不得残留在世租约");
+    }
+
     // ── A6：卸载顺序 ─────────────────────────────────────────────────────
     void TestUnloadOrder()
     {
@@ -216,6 +259,7 @@ int main()
     TestBlockedThenRetry();
     TestInsertionBetweenPrepareAndCommit();
     TestCloseBlockedByEdges();
+    TestLeaseBlocksUnloadUntilReturned();
     TestUnloadOrder();
 
     if (g_failed != 0)

@@ -22,14 +22,35 @@
  *   - 任何成环（A→B→…→A），环会让"解除依赖后重试"永远无法到达；
  *   - 表已关闭（设备重建后旧边一律作废，必须重建）。
  *
- * 线程契约：装配期使用（主线程）。内部以线性数组存储 —— 边数是几十到几百，
- * 不在每帧热路径；换成哈希表只会增加一份需要同步的复杂度。
+ * 线程契约：装配期使用（主线程）。
+ *
+ * 存储：边本身存在一条线性数组里（`GetEdges()` 是唯一权威顺序）。**反向索引**
+ * 是由它派生的只读缓存（`rev_head`/`rev_link`），任何一次改动都会递增
+ * `mutation_seq` 使其失效并在下一次反向查询时重建；缓存分配失败就退回线性扫描
+ * —— 因此反向查询**永不失败**，也不存在"两份数据不一致"的窗口：索引里的每个
+ * 下标都指向权威数组的同一条边。这样既拿到了反向查询的 O(1) 定位，又不引入
+ * 一份需要手工同步的第二状态。
+ *
+ * 两种登记方式（`rh2-dependencies`）：
+ *
+ *   `Add()`   —— 手动登记。幂等，必须显式 `Remove()` 才消失；即使同时存在租约，
+ *                `Remove()` 也只取消手动登记（边由剩余租约继续持有）。
+ *   `Acquire()` —— 字段级租约 `ResourceDependencyLease`。可移动、可独立归还，
+ *                同一对端点的不同字段用不同 `reason` 区分；每条租约归还一次，
+ *                计数归零且无手动登记时边自动消失。租约对象析构即归还。
+ *
+ * 分配安全：本类的 `noexcept` 接口不会让内存在半途失败 —— 所有可能分配的容器
+ * 操作都先在一处 `try/catch` 里预留，失败只累加 `rejected_allocation`
+ * （或反向索引的 `reverse_rebuild_failed`），已有边与计数一律不变。
+ * 测试可用 `SetFaultInjectionForTesting()` 在每个真实分配点强制失败一次。
  */
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceAuthority.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/type/Smart.h>
+#include <hgl/util/hash/FNV1a.h>
 
 namespace hgl
 {
@@ -52,6 +73,25 @@ namespace hgl
 
         bool IsValid() const noexcept { return high != 0; }
 
+        // ── 裸字读取：布局由 ResourceLineView 单点定义（句柄与图键共用）──
+
+        uint32 KindField() const noexcept { return static_cast<uint32>(ResourceLineView::KindOf(low)); }
+
+        ResourceKind Kind() const noexcept { return ResourceLineView::KindOf(low); }
+
+        uint32 Index() const noexcept { return ResourceLineView::IndexOf(low); }
+
+        uint32 Generation() const noexcept { return ResourceLineView::GenerationOf(low); }
+
+        /// kind 是否落在已定义区间（未知 kind 的引用不能参与依赖登记）。
+        bool HasDefinedKind() const noexcept { return ResourceLineView::KindDefined(low); }
+
+        /// 句柄结构级有效：有 owner、有已定义 kind、代际非 0（0 保留给无效句柄）。
+        bool IsStructureValid() const noexcept
+        {
+            return high != 0 && HasDefinedKind() && Generation() != 0;
+        }
+
         bool operator==(const ResourceRef &rhs) const noexcept
         {
             return low == rhs.low && high == rhs.high;
@@ -70,6 +110,78 @@ namespace hgl
         }
     };
 
+    class ResourceDependencyGraph;
+
+    /**
+     * 内部实现细节（不是给业务用的类型）：图的「存活信标」。
+     *
+     * 图强引用它；租约也强引用它（信标只有几个字节，比图本身长寿）。图析构时把
+     * `graph` 置空，于是租约归还只是空操作。
+     *
+     * 为什么不用弱引用：`hgl::WeakPtr` 的赋值路径（`_Smart::inc_ref_weak`）在替换
+     * 一个非空弱引用时会误用**强**引用释放，会把控制块的强计数凭空减一。租约归还
+     * 恰好要「清空自己持有的引用」，正好踩中这条已存在的库缺陷。这里改用「信标 +
+     * 析构时置空裸指针」达到同样的防悬空效果，且不依赖那条有问题的路径。
+     */
+    struct ResourceDependencyGraphCookie
+    {
+        ResourceDependencyGraph *graph = nullptr;
+
+        explicit ResourceDependencyGraphCookie(ResourceDependencyGraph &owner) noexcept
+            : graph(&owner) {}
+    };
+
+    /**
+     * 字段级持久依赖租约（`ResourceDependencyGraph::Acquire` 的返回物）。
+     *
+     * 语义：一条租约 = 「dependent 的某个字段（`reason`）正在使用 dependency」
+     * 这一份事实。可移动、不可拷贝；每条租约**独立归还**，同一对端点的多条租约
+     * 互不影响 —— 全部归还后该边才消失，卸载闸门随之放开。
+     *
+     * 归还途径：`Release()`、析构、被移动赋值覆盖。若边在此之前已被强制撤销
+     * （`Remove` / `RemoveAllAs*` / `Close` / `Clear`）或图已析构，归还是空操作并
+     * 计入 `stale_lease_releases`；这条租约不会被误记到后来重建的同名边上，
+     * 因为边有序号 `serial`，租约记住的是自己那条边的序号。
+     */
+    class ResourceDependencyLease
+    {
+    public:
+
+        ResourceDependencyLease() = default;
+
+        ResourceDependencyLease(const ResourceDependencyLease &) = delete;
+        ResourceDependencyLease &operator=(const ResourceDependencyLease &) = delete;
+
+        ResourceDependencyLease(ResourceDependencyLease &&rhs) noexcept;
+        ResourceDependencyLease &operator=(ResourceDependencyLease &&rhs) noexcept;
+
+        ~ResourceDependencyLease();
+
+        /// 是否仍持有一条已登记的依赖（被移动走 / 已归还为 false）。
+        bool IsValid() const noexcept { return graph != nullptr; }
+
+        ResourceRef GetDependent() const noexcept { return dependent; }
+        ResourceRef GetDependency() const noexcept { return dependency; }
+        const char *GetReason() const noexcept { return reason; }
+
+        /// 权威边是否还在（图已析构、边被强制撤销 ⇒ false）。
+        bool IsEdgeAlive() const noexcept;
+
+        /// 主动归还。返回 true 表示确实从在世边上是减了一计数。
+        bool Release() noexcept;
+
+    private:
+
+        friend class ResourceDependencyGraph;
+
+        hgl::SharedPtr<ResourceDependencyGraphCookie> beacon;
+        ResourceDependencyGraph *graph   = nullptr;   ///< 仅表「是否持有」；解引用前必须查 graph 非空
+        ResourceRef              dependent;
+        ResourceRef              dependency;
+        const char              *reason  = nullptr;
+        uint64                   serial  = 0;
+    };
+
     class ResourceDependencyGraph
     {
     public:
@@ -79,6 +191,9 @@ namespace hgl
             ResourceRef dependent;      ///< 依赖方（如模板）
             ResourceRef dependency;     ///< 被依赖方（如几何）
             const char *reason = nullptr;   ///< 诊断用；只存静态字面量
+            uint64      serial = 0;     ///< 边的身份号（撤销后重建也是新号）
+            uint32      leases = 0;     ///< 由 Acquire 持有、尚未归还的租约数
+            bool        manual = false; ///< 由 Add 显式登记（必须显式 Remove）
         };
 
         struct Stats
@@ -93,13 +208,65 @@ namespace hgl
             uint64 rejected_allocation = 0; ///< 边表扩容失败：失败不产生半条边
             uint64 rejected_closed   = 0;   ///< 图本身已关闭
             uint64 rejected_invalid  = 0;   ///< 句柄结构无效
+            uint64 rejected_kind     = 0;   ///< kind 未定义，或与端点所在域的 kind 不符
+            uint64 rejected_leased   = 0;   ///< Remove 遇仍在世的租约：只取消手动登记
+            uint64 rejected_lease_busy = 0; ///< 出参租约仍持有上一条边，未先归还/移动走
+            uint64 total_leased      = 0;   ///< Acquire 成功次数
+            uint64 total_lease_returned = 0;///< 归还时命中在世边并减计数成功
+            uint64 stale_lease_releases = 0;///< 归还时边已被强制撤销/图已析构
+            uint64 reverse_rebuilds  = 0;   ///< 反向索引重建次数
+            uint64 reverse_rebuild_failed = 0; ///< 反向索引分配失败，本次退回线性扫描
+            uint64 query_failed_allocation = 0; ///< 列表查询预留失败：返回 -1 且不产生部分结果
+            uint32 lease_held        = 0;   ///< 当前尚未归还的租约对象数
         };
 
     private:
 
+        /// 环检测的三态结果：分配失败必须与「不成环」区分开，不能当成 false 放过。
+        enum class CycleCheck
+        {
+            NotCyclic,
+            Cyclic,
+            AllocationFailed,
+        };
+
+        /// 反向索引的一条链结点：指向权威边数组的下标 + 同桶下一条链。
+        struct ReverseLink
+        {
+            uint32 edge = 0;
+            uint32 next = 0;   ///< rev_link 下标 + 1，0 表示链尾
+        };
+
+        static constexpr uint32 kReverseBucketBits = 6;
+        static constexpr uint32 kReverseBucketCount = 1u << kReverseBucketBits;
+
         ValueArray<Edge> edges;
-        Stats            stats;
-        bool             closed = false;
+
+        /// 只读查询也会累加诊断计数（反向索引回落次数），故为 mutable。
+        mutable Stats stats;
+
+        bool             closed       = false;
+        uint64           next_serial  = 1;   ///< 边序号源，0 保留给「无序号」
+        uint64           mutation_seq = 0;   ///< 任何改动都递增，用于反向索引失效
+
+        /// 存活信标，首次发放租约时才创建（构造函数保持零分配）。
+        hgl::SharedPtr<ResourceDependencyGraphCookie> beacon;
+
+        mutable ValueArray<uint32>      rev_head;   ///< 桶 -> rev_link 下标 + 1
+        mutable ValueArray<ReverseLink> rev_link;   ///< 与建索引时的边序一一对应
+        mutable uint64  rev_built_seq = 0;
+        mutable bool    rev_ready     = false;
+
+        /// 环检测暂存：预留到位后遍历期间不再分配，失败只影响本次登记。
+        /// `CheckCycle` 是 const 只读遍历，故暂存为 mutable。
+        mutable ValueArray<ResourceRef> pending_scratch;
+        mutable ValueArray<ResourceRef> visited_scratch;
+
+        bool inject_edge_growth    = false;
+        bool inject_scratch_growth = false;
+        bool inject_reverse_growth = false;
+        bool inject_beacon_growth  = false;
+        bool inject_query_growth   = false;
 
     public:
 
@@ -107,6 +274,40 @@ namespace hgl
 
         ResourceDependencyGraph(const ResourceDependencyGraph &) = delete;
         ResourceDependencyGraph &operator=(const ResourceDependencyGraph &) = delete;
+        ResourceDependencyGraph(ResourceDependencyGraph &&) = delete;
+        ResourceDependencyGraph &operator=(ResourceDependencyGraph &&) = delete;
+
+        // 析构后所有在世租约的归还自动变成空操作（信标里的 graph 被置空），不会悬空访问。
+        ~ResourceDependencyGraph() noexcept
+        {
+            if (beacon.valid())
+                beacon->graph = nullptr;
+        }
+
+    public:
+
+        /**
+         * 测试专用故障注入：让**下一次经过该分配点**的请求失败（粘滞，传 false 恢复）。
+         *
+         * 前四个点对应本类四处真实分配：边表扩容、环检测暂存、反向索引、租约信标。
+         * 第五个点 `query_growth` 对应反向查询为调用方输出数组预留容量这一步——
+         * 有了它才能验证「预留失败时返回 -1 且不产生部分结果」这条契约。
+         *
+         * 注入只影响新登记/新查询，绝不能破坏已有边（`Rejected*` 计数递增、
+         * `total_added` 与 `GetEdges()` 不变）。
+         */
+        void SetFaultInjectionForTesting(const bool edge_growth,
+                                         const bool scratch_growth,
+                                         const bool reverse_growth,
+                                         const bool beacon_growth,
+                                         const bool query_growth = false) noexcept
+        {
+            inject_edge_growth    = edge_growth;
+            inject_scratch_growth = scratch_growth;
+            inject_reverse_growth = reverse_growth;
+            inject_beacon_growth  = beacon_growth;
+            inject_query_growth   = query_growth;
+        }
 
     public:
 
@@ -122,90 +323,65 @@ namespace hgl
                  const ResourceRef dependency,
                  const char *reason = nullptr) noexcept
         {
-            if (closed)
+            return Register(dependent, dependency, reason, false) >= 0;
+        }
+
+        /**
+         * 登记（或复用）一条依赖边，并领取一个**字段级租约**。
+         *
+         * 与 `Add()` 的区别：租约由 `ResourceDependencyLease` 的持有者负责归还，
+         * 归还一次计一次数；同一对端点的多条租约互不干扰，全部归还后（且没有
+         * `Add()` 的手动登记）边才消失，卸载闸门随之放开。
+         *
+         * `out_lease` 必须当前不持有租约（先 `Release()` 或移动到别处），否则
+         * 本次调用不做任何改动并计入 `rejected_lease_busy` —— 静默覆盖会丢一条
+         * 依赖事实。
+         *
+         * @return false 时 `out_lease` 保持原状，`GetStats()` 的 `rejected_*` 指出原因
+         */
+        bool Acquire(const ResourceRef dependent,
+                     const ResourceRef dependency,
+                     const char *reason,
+                     ResourceDependencyLease &out_lease) noexcept
+        {
+            if (out_lease.IsValid())
             {
-                ++stats.rejected_closed;
+                ++stats.rejected_lease_busy;
                 return false;
             }
 
-            if (!dependent.IsValid() || !dependency.IsValid())
-            {
-                ++stats.rejected_invalid;
-                return false;
-            }
-
-            if (dependent == dependency)
-            {
-                ++stats.rejected_self;
-                return false;
-            }
-
-            if (!DependentExists(dependent) || !DependentExists(dependency))
-            {
-                ++stats.rejected_dead;
-                return false;
-            }
-
-            ResourceDomainInfo dependent_domain;
-            ResourceDomainInfo dependency_domain;
-
-            if (!GetResourceDomainRegistry().Query(dependent.high, dependent_domain)
-                || !GetResourceDomainRegistry().Query(dependency.high, dependency_domain))
-            {
-                ++stats.rejected_dead;
-                return false;
-            }
-
-            if (!PolicyCompatible(dependent_domain, dependency_domain))
-            {
-                ++stats.rejected_policy;
-                return false;
-            }
-
-            // 幂等：同一 (dependent, dependency, reason) 只记一次。
-            if (FindEdge(dependent, dependency, reason))
-                return true;
-
-            // 成环检查：dependency 是否（间接）依赖 dependent。
-            if (Reaches(dependency, dependent))
-            {
-                ++stats.rejected_cycle;
-                return false;
-            }
-
-            Edge edge;
-            edge.dependent  = dependent;
-            edge.dependency = dependency;
-            edge.reason     = reason;
-
-            // 先预留：扩容失败时不得留下「部分添加」的边或计数。
-            if (!ReserveEdgeCapacity())
+            // 信标是本类的第一处真实分配，放在登记之前：失败时图状态一字未动。
+            if (!EnsureBeacon())
             {
                 ++stats.rejected_allocation;
                 return false;
             }
 
-            edges.Add(edge);
+            const int index = Register(dependent, dependency, reason, true);
+            if (index < 0)
+                return false;
 
-            ++stats.total_added;
-            stats.edge_count = static_cast<uint32>(edges.GetCount());
+            const Edge &edge = edges[index];
+
+            out_lease.beacon     = beacon;
+            out_lease.graph      = this;
+            out_lease.dependent  = edge.dependent;
+            out_lease.dependency = edge.dependency;
+            out_lease.reason     = edge.reason;
+            out_lease.serial     = edge.serial;
 
             return true;
         }
 
-        /// 移除一条边（不存在返回 false）。
+        /**
+         * 撤销一条手动登记（不存在返回 false）。
+         *
+         * 该边仍被租约持有时**不会**被摘掉：只取消手动登记并返回 false，计
+         * `rejected_leased`。否则卸载闸门会在有人还在依赖它的时候假性放开。
+         */
         bool Remove(const ResourceRef dependent, const ResourceRef dependency) noexcept
         {
-            const int index = FindEdgeIndex(dependent, dependency);
-            if (index < 0)
-                return false;
-
-            edges.Delete(index);
-
-            ++stats.total_removed;
-            stats.edge_count = static_cast<uint32>(edges.GetCount());
-
-            return true;
+            return RemoveAt(FindEdgeIndex(dependent, dependency));
         }
 
         /**
@@ -215,80 +391,79 @@ namespace hgl
         bool Remove(const ResourceRef dependent, const ResourceRef dependency,
                     const char *reason) noexcept
         {
-            const int index = FindEdgeIndex(dependent, dependency, reason);
-            if (index < 0)
-                return false;
-
-            edges.Delete(index);
-
-            ++stats.total_removed;
-            stats.edge_count = static_cast<uint32>(edges.GetCount());
-
-            return true;
+            return RemoveAt(FindEdgeIndex(dependent, dependency, reason));
         }
 
         /// 该资源是否仍有依赖者（卸载闸门的判据）。
         bool HasDependents(const ResourceRef dependency) const noexcept
         {
+            if (EnsureReverse())
+                return FirstDependent(dependency) >= 0;
+
             return DependentCount(dependency) != 0;
         }
 
+        /**
+         * 依赖者条数（同一被依赖方上的多条字段级边分别计数）。
+         *
+         * 计数是「还剩几条依赖没归还」，卸载闸门只看这个数：手动登记与在世租约
+         * 都算一条。
+         */
         uint32 DependentCount(const ResourceRef dependency) const noexcept
         {
-            uint32 count = 0;
-
-            for (int i = 0; i < edges.GetCount(); ++i)
-                if (edges[i].dependency == dependency)
-                    ++count;
-
-            return count;
+            return CountMatching(dependency, true);
         }
 
-        /// 列出依赖者（卸载被拒时可报告"是谁"）。按登记顺序。
+        /**
+         * 列出依赖者（卸载被拒时可报告"是谁"）。按登记顺序，一条依赖一项。
+         *
+         * 先统计再预留，预留失败返回 -1 且 `out` 一字未动 —— 本函数在 `noexcept`
+         * 里运行，不能让 `Add` 的分配失败变成 `terminate`。
+         */
         int ListDependents(const ResourceRef dependency,
                            ValueArray<ResourceRef> &out) const noexcept
         {
-            int added = 0;
+            return ListMatching(dependency, true, out);
+        }
 
-            for (int i = 0; i < edges.GetCount(); ++i)
-            {
-                if (edges[i].dependency != dependency)
-                    continue;
-
-                out.Add(edges[i].dependent);
-                ++added;
-            }
-
-            return added;
+        /// 正向列出：该资源依赖了谁（出边）。同样保证失败不产生部分结果。
+        int ListDependencies(const ResourceRef dependent,
+                             ValueArray<ResourceRef> &out) const noexcept
+        {
+            return ListMatching(dependent, false, out);
         }
 
         /// 该资源作为依赖方所持有的出边数（诊断：它依赖了别人多少）。
         uint32 DependencyCount(const ResourceRef dependent) const noexcept
         {
-            uint32 count = 0;
-
-            for (int i = 0; i < edges.GetCount(); ++i)
-                if (edges[i].dependent == dependent)
-                    ++count;
-
-            return count;
+            return CountMatching(dependent, false);
         }
+
+        /// 当前未归还的租约对象数（含边已被强制撤销、等待陈旧归还的租约）。
+        uint32 LiveLeaseCount() const noexcept { return stats.lease_held; }
 
         /**
          * 资源被销毁时调用：移除它**作为依赖方**的全部出边。
          *
          * 只需要这一侧 —— 作为被依赖方仍有入边，说明卸载本该被拒（那是缺陷，
          * 不应该被这里的自动清理掩盖）。
+         *
+         * 这是强制路径：仍被租约持有的出边也会被摘掉，`out_stale_leases` 回报
+         * 随之失效的租约条数（它们之后归还是空操作）。域/资源关闭前应先把租约
+         * 归还干净，否则这里的数字就是泄漏报告。
          */
-        int RemoveAllAsDependent(const ResourceRef dependent) noexcept
+        int RemoveAllAsDependent(const ResourceRef dependent,
+                                 uint32 *out_stale_leases = nullptr) noexcept
         {
             int removed = 0;
+            uint32 stale = 0;
 
             for (int i = edges.GetCount() - 1; i >= 0; --i)
             {
                 if (edges[i].dependent != dependent)
                     continue;
 
+                stale += edges[i].leases;
                 edges.Delete(i);
                 ++removed;
             }
@@ -296,22 +471,28 @@ namespace hgl
             if (removed > 0)
             {
                 stats.total_removed += static_cast<uint64>(removed);
-                stats.edge_count = static_cast<uint32>(edges.GetCount());
+                OnEdgesChanged();
             }
+
+            if (out_stale_leases)
+                *out_stale_leases = stale;
 
             return removed;
         }
 
         /// 强制移除某资源的全部入边（只允许在已证明无人使用时的关闭路径调用）。
-        int RemoveAllAsDependency(const ResourceRef dependency) noexcept
+        int RemoveAllAsDependency(const ResourceRef dependency,
+                                  uint32 *out_stale_leases = nullptr) noexcept
         {
             int removed = 0;
+            uint32 stale = 0;
 
             for (int i = edges.GetCount() - 1; i >= 0; --i)
             {
                 if (edges[i].dependency != dependency)
                     continue;
 
+                stale += edges[i].leases;
                 edges.Delete(i);
                 ++removed;
             }
@@ -319,27 +500,38 @@ namespace hgl
             if (removed > 0)
             {
                 stats.total_removed += static_cast<uint64>(removed);
-                stats.edge_count = static_cast<uint32>(edges.GetCount());
+                OnEdgesChanged();
             }
+
+            if (out_stale_leases)
+                *out_stale_leases = stale;
 
             return removed;
         }
 
-        /// 设备重建 / 上下文关闭：丢弃全部边并拒绝后续登记。
+        /**
+         * 设备重建 / 上下文关闭：丢弃全部边并拒绝后续登记。
+         *
+         * 在世租约随之变陈旧：`lease_held` **不**清零（租约对象还活着），
+         * 等它们各自归还时计入 `stale_lease_releases` 并逐条减回。关闭前应先
+         * 归还租约，剩下的差值就是没还的。
+         */
         void Close() noexcept
         {
             edges.Clear();
             stats.edge_count = 0;
             closed = true;
+            OnEdgesChanged();
         }
 
         bool IsClosed() const noexcept { return closed; }
 
-        /// 仅清空边，不关闭（重新装配场景）。
+        /// 仅清空边，不关闭（重新装配场景）。租约陈旧化的处理同 Close。
         void Clear() noexcept
         {
             edges.Clear();
             stats.edge_count = 0;
+            OnEdgesChanged();
         }
 
         const ValueArray<Edge> &GetEdges() const noexcept { return edges; }
@@ -352,6 +544,424 @@ namespace hgl
         }
 
     private:
+
+        friend class ResourceDependencyLease;
+
+        /**
+         * 建边的唯一实现（手动登记与租约共用）。
+         *
+         * @return 边下标；-1 = 合法性拒绝（已计入对应 `rejected_*`）；
+         *         -2 = 分配失败（既有状态一字未动，计入 `rejected_allocation`）
+         */
+        int Register(const ResourceRef dependent, const ResourceRef dependency,
+                     const char *reason, const bool leased) noexcept
+        {
+            if (closed)
+            {
+                ++stats.rejected_closed;
+                return -1;
+            }
+
+            if (!dependent.IsValid() || !dependency.IsValid()
+                || dependent.Generation() == 0 || dependency.Generation() == 0)
+            {
+                ++stats.rejected_invalid;
+                return -1;
+            }
+
+            if (dependent == dependency)
+            {
+                ++stats.rejected_self;
+                return -1;
+            }
+
+            // 未知 kind（不在已定义枚举区间）无法被任何解析器还原，先挡掉。
+            if (!dependent.HasDefinedKind() || !dependency.HasDefinedKind())
+            {
+                ++stats.rejected_kind;
+                return -1;
+            }
+
+            // 先按句柄自带的域 id 取域，再校验句柄自称的 kind 与域一致：不一致就是
+            // 拿错了域的句柄。这一步必须在探活之前——探活本身是按 kind 路由的，
+            // 用一个伪造的 kind 去探活只会得到「不存在」，把误用报成资源已死。
+            ResourceDomainInfo dependent_domain;
+            ResourceDomainInfo dependency_domain;
+
+            if (!GetResourceDomainRegistry().Query(dependent.high, dependent_domain)
+                || !GetResourceDomainRegistry().Query(dependency.high, dependency_domain))
+            {
+                ++stats.rejected_dead;
+                return -1;
+            }
+
+            // 句柄自称的 kind 必须与端点所在域一致：不一致就是拿错了域的句柄，
+            // 之后按 kind 做的策略判断全都不可信。
+            if (dependent.Kind() != dependent_domain.kind
+                || dependency.Kind() != dependency_domain.kind)
+            {
+                ++stats.rejected_kind;
+                return -1;
+            }
+
+            if (!DependentExists(dependent) || !DependentExists(dependency))
+            {
+                ++stats.rejected_dead;
+                return -1;
+            }
+
+            if (!PolicyCompatible(dependent_domain, dependency_domain))
+            {
+                ++stats.rejected_policy;
+                return -1;
+            }
+
+            // 幂等：同一 (dependent, dependency, reason) 只记一次；租约复用同一条边。
+            if (const Edge *existing = FindEdge(dependent, dependency, reason))
+                return ReuseEdge(existing, leased);
+
+            // 成环检查：dependency 是否（间接）依赖 dependent。
+            switch (CheckCycle(dependency, dependent))
+            {
+                case CycleCheck::Cyclic:
+                    ++stats.rejected_cycle;
+                    return -1;
+
+                case CycleCheck::AllocationFailed:
+                    ++stats.rejected_allocation;
+                    return -1;
+
+                default:
+                    break;
+            }
+
+            // 先预留：扩容失败时不得留下「部分添加」的边或计数。
+            if (!ReserveEdgeCapacity())
+            {
+                ++stats.rejected_allocation;
+                return -1;
+            }
+
+            Edge edge;
+            edge.dependent  = dependent;
+            edge.dependency = dependency;
+            edge.reason     = reason;
+            edge.serial     = next_serial++;
+            edge.manual     = !leased;
+            edge.leases     = leased ? 1u : 0u;
+
+            const int index = edges.Add(edge);
+            if (index < 0)
+            {
+                // 预留成功后仍失败：按分配失败处理，不留计数。
+                ++stats.rejected_allocation;
+                return -2;
+            }
+
+            ++stats.total_added;
+
+            if (leased)
+            {
+                ++stats.total_leased;
+                ++stats.lease_held;
+            }
+
+            OnEdgesChanged();
+
+            return index;
+        }
+
+        /**
+         * 复用已有同键边。
+         *
+         * 租约复用要再计一次数；手动登记命中一条只有租约的边时补上 `manual` 标记，
+         * 这样后续 `Remove` 只取消手动登记，不会摘走仍有人持有的边。原本就带手动
+         * 登记的边两种来源各自独立，撤销其中一条不影响另一条。
+         */
+        int ReuseEdge(const Edge *existing, const bool leased) noexcept
+        {
+            const int index = static_cast<int>(existing - edges.GetData());
+
+            if (leased)
+            {
+                ++edges[index].leases;
+                ++stats.total_leased;
+                ++stats.lease_held;
+            }
+            else
+            {
+                edges[index].manual = true;
+            }
+
+            return index;
+        }
+
+        /// 首次发放租约前创建存活信标；失败不改动任何已有状态。
+        bool EnsureBeacon() noexcept
+        {
+            if (beacon)
+                return true;
+
+            if (inject_beacon_growth)
+                return false;
+
+            try
+            {
+                beacon = SharedPtr<ResourceDependencyGraphCookie>(
+                    new ResourceDependencyGraphCookie(*this));
+
+                if (beacon.valid())
+                    return true;
+
+                beacon = nullptr;
+                return false;
+            }
+            catch (...)
+            {
+                beacon = nullptr;
+                return false;
+            }
+        }
+
+        /// 结构性变更：递增失效序号（反向索引据此重建）并同步对外报告的边数。
+        void OnEdgesChanged() noexcept
+        {
+            ++mutation_seq;
+            stats.edge_count = static_cast<uint32>(edges.GetCount());
+        }
+
+        /// 撤销一条手动登记；仍被租约持有时原样不动，只计 `rejected_leased` 并返回 false。
+        bool RemoveAt(const int index) noexcept
+        {
+            if (index < 0 || index >= edges.GetCount())
+                return false;
+
+            if (edges[index].leases > 0)
+            {
+                // 手动登记这个来源不能因此丢失：边此刻被租约撑着，等租约归还后
+                // 调用方仍可再撤销一次把它真正删掉。
+                ++stats.rejected_leased;
+                return false;
+            }
+
+            edges.Delete(index);
+
+            ++stats.total_removed;
+            OnEdgesChanged();
+
+            return true;
+        }
+
+        /**
+         * 归还一条租约（只由 `ResourceDependencyLease` 调用）。
+         *
+         * 命中在世边且序号一致才算有效归还；否则计 `stale_lease_releases`
+         * （边已被强制撤销 / 图已清空 / 序号不符）。两种情况都要把 `lease_held`
+         * 减一 —— 此刻确实少了一个在世租约对象。
+         */
+        bool ReturnLease(const ResourceRef dependent, const ResourceRef dependency,
+                         const char *reason, const uint64 serial) noexcept
+        {
+            if (stats.lease_held > 0)
+                --stats.lease_held;
+
+            const int index = FindEdgeIndex(dependent, dependency, reason);
+
+            if (index < 0 || edges[index].serial != serial || edges[index].leases == 0)
+            {
+                ++stats.stale_lease_releases;
+                return false;
+            }
+
+            --edges[index].leases;
+            ++stats.total_lease_returned;
+
+            // 租约全部归还且没有手动登记：这条字段级依赖到此结束。
+            if (edges[index].leases == 0 && !edges[index].manual)
+            {
+                edges.Delete(index);
+                ++stats.total_removed;
+                OnEdgesChanged();
+            }
+
+            return true;
+        }
+
+        /// 租约的边是否仍在世（同序号）。
+        bool IsLeaseEdgeAlive(const ResourceRef dependent, const ResourceRef dependency,
+                              const char *reason, const uint64 serial) const noexcept
+        {
+            const int index = FindEdgeIndex(dependent, dependency, reason);
+            return index >= 0 && edges[index].serial == serial && edges[index].leases > 0;
+        }
+
+        // ── 反向索引（派生缓存，永不作为权威）──────────────────────────────
+        //
+        // 权威只有 `edges`。索引按 `dependency` 分桶链住边下标；任何结构性变更
+        // 只递增 `mutation_seq`，下次查询惰性重建。分配失败就退回线性扫描 ——
+        // 反向查询因此永不「因为内存不够而失败」，也就不会出现缓存与权威分叉。
+
+        static uint32 BucketOf(const ResourceRef &ref) noexcept
+        {
+            hgl::hash::FNV1aHasher64 hasher;
+            hasher << ref.low << ref.high;
+
+            uint64 hash = hasher;
+            hash >>= 32;   // 低位被 index 字段占据，高位才随 owner 变化
+
+            return static_cast<uint32>(hash & (kReverseBucketCount - 1));
+        }
+
+        /// 索引可用返回 true；重建失败返回 false（本次查询退回线性扫描）。
+        bool EnsureReverse() const noexcept
+        {
+            if (rev_ready && rev_built_seq == mutation_seq)
+                return true;
+
+            if (inject_reverse_growth)
+            {
+                rev_ready = false;
+                ++stats.reverse_rebuild_failed;
+                return false;
+            }
+
+            const int count = edges.GetCount();
+
+            try
+            {
+                rev_head.Resize(kReverseBucketCount);
+                rev_link.Resize(count);
+            }
+            catch (...)
+            {
+                rev_ready = false;
+                ++stats.reverse_rebuild_failed;
+                return false;
+            }
+
+            // 倒序压头：链内自然按登记顺序（边下标递增）排列。
+            for (uint32 b = 0; b < kReverseBucketCount; ++b)
+                rev_head[b] = 0;
+
+            for (int i = count - 1; i >= 0; --i)
+            {
+                const uint32 bucket = BucketOf(edges[i].dependency);
+
+                rev_link[i].edge = static_cast<uint32>(i);
+                rev_link[i].next = rev_head[bucket];
+                rev_head[bucket] = static_cast<uint32>(i + 1);
+            }
+
+            rev_built_seq = mutation_seq;
+            rev_ready     = true;
+
+            ++stats.reverse_rebuilds;
+
+            return true;
+        }
+
+        /// 首个命中边下标（调用前必须 EnsureReverse 成功）。
+        int FirstDependent(const ResourceRef &dependency) const noexcept
+        {
+            for (uint32 slot = rev_head[BucketOf(dependency)]; slot != 0; )
+            {
+                const int e = static_cast<int>(slot) - 1;
+                if (edges[e].dependency == dependency)
+                    return e;
+                slot = rev_link[e].next;
+            }
+
+            return -1;
+        }
+
+        /// 同桶链上的下一个命中边下标，无则 -1。
+        int NextDependent(const ResourceRef &dependency, const int current) const noexcept
+        {
+            for (uint32 slot = rev_link[current].next; slot != 0; )
+            {
+                const int e = static_cast<int>(slot) - 1;
+                if (edges[e].dependency == dependency)
+                    return e;
+                slot = rev_link[e].next;
+            }
+
+            return -1;
+        }
+
+        /// 计数：反向索引可用则走索引，否则扫描。
+        uint32 CountMatching(const ResourceRef &key, const bool reverse) const noexcept
+        {
+            if (reverse && EnsureReverse())
+            {
+                uint32 count = 0;
+                for (int e = FirstDependent(key); e >= 0; e = NextDependent(key, e))
+                    ++count;
+                return count;
+            }
+
+            uint32 count = 0;
+
+            for (int i = 0; i < edges.GetCount(); ++i)
+                if ((reverse ? edges[i].dependency : edges[i].dependent) == key)
+                    ++count;
+
+            return count;
+        }
+
+        /**
+         * 先数后填：预留失败返回 -1 且 `out` 一字未动。
+         *
+         * `reverse` 为 true 收集入边（谁依赖 key），为 false 收集出边。
+         */
+        int ListMatching(const ResourceRef &key, const bool reverse,
+                         ValueArray<ResourceRef> &out) const noexcept
+        {
+            const int total = static_cast<int>(CountMatching(key, reverse));
+            if (total <= 0)
+                return 0;
+
+            if (inject_query_growth)
+            {
+                ++stats.query_failed_allocation;
+                return -1;
+            }
+
+            try
+            {
+                out.Reserve(out.GetCount() + total);
+            }
+            catch (...)
+            {
+                ++stats.query_failed_allocation;
+                return -1;
+            }
+
+            const bool use_index = reverse && rev_ready && rev_built_seq == mutation_seq;
+
+            int added = 0;
+
+            if (use_index)
+            {
+                for (int e = FirstDependent(key); e >= 0; e = NextDependent(key, e))
+                {
+                    out.Add(edges[e].dependent);
+                    ++added;
+                }
+
+                return added;
+            }
+
+            for (int i = 0; i < edges.GetCount(); ++i)
+            {
+                if ((reverse ? edges[i].dependency : edges[i].dependent) != key)
+                    continue;
+
+                out.Add(reverse ? edges[i].dependent : edges[i].dependency);
+                ++added;
+            }
+
+            return added;
+        }
 
         int FindEdgeIndex(const ResourceRef dependent,
                           const ResourceRef dependency) const noexcept
@@ -465,6 +1075,9 @@ namespace hgl
         /// 先预留一条边容量；失败返回 false，调用方不得改动任何状态。
         bool ReserveEdgeCapacity() noexcept
         {
+            if (inject_edge_growth)
+                return false;
+
             try
             {
                 edges.Reserve(edges.GetCount() + 1);
@@ -479,46 +1092,165 @@ namespace hgl
         /**
          * `from` 是否（沿出边，间接）可到达 `target`。
          *
-         * 边数很小，使用显式栈 + 线性查重；不引入递归深度风险。
+         * 显式栈 + 已访问表，无递归深度风险。暂存一次性预留到位：每个节点最多
+         * 被标记一次、每条边最多被压栈一次，故 `边数 * 2 + 4` 是两项各自的上界。
+         * 预留成功后遍历期间不再分配，函数被包在 `try` 里，失败只回报
+         * `AllocationFailed`，调用方据此计 `rejected_allocation`，已有边不受影响。
          */
-        bool Reaches(const ResourceRef from, const ResourceRef target) const noexcept
+        CycleCheck CheckCycle(const ResourceRef from, const ResourceRef target) const noexcept
         {
             if (from == target)
-                return true;
+                return CycleCheck::Cyclic;
 
-            ValueArray<ResourceRef> pending;
-            ValueArray<ResourceRef> visited;
+            if (inject_scratch_growth)
+                return CycleCheck::AllocationFailed;
 
-            pending.Add(from);
+            const int bound = edges.GetCount() * 2 + 4;
 
-            while (!pending.IsEmpty())
+            try
             {
-                const int last = pending.GetCount() - 1;
-                const ResourceRef current = pending[last];
-                pending.Delete(last);
+                pending_scratch.Reserve(bound);
+                visited_scratch.Reserve(bound);
 
-                if (current == target)
-                    return true;
+                pending_scratch.Clear();
+                visited_scratch.Clear();
 
-                bool seen = false;
-                for (int i = 0; i < visited.GetCount(); ++i)
-                    if (visited[i] == current)
-                    {
-                        seen = true;
-                        break;
-                    }
+                pending_scratch.Add(from);
 
-                if (seen)
-                    continue;
+                while (!pending_scratch.IsEmpty())
+                {
+                    // 只删尾元素，不产生搬移。
+                    const int last = pending_scratch.GetCount() - 1;
+                    const ResourceRef current = pending_scratch[last];
+                    pending_scratch.Delete(last);
 
-                visited.Add(current);
+                    if (current == target)
+                        return CycleCheck::Cyclic;
 
-                for (int i = 0; i < edges.GetCount(); ++i)
-                    if (edges[i].dependent == current)
-                        pending.Add(edges[i].dependency);
+                    bool seen = false;
+                    for (int i = 0; i < visited_scratch.GetCount(); ++i)
+                        if (visited_scratch[i] == current)
+                        {
+                            seen = true;
+                            break;
+                        }
+
+                    if (seen)
+                        continue;
+
+                    visited_scratch.Add(current);
+
+                    for (int i = 0; i < edges.GetCount(); ++i)
+                        if (edges[i].dependent == current)
+                            pending_scratch.Add(edges[i].dependency);
+                }
+            }
+            catch (...)
+            {
+                return CycleCheck::AllocationFailed;
             }
 
-            return false;
+            return CycleCheck::NotCyclic;
         }
     };
+
+    // ── 租约的实现体（必须等图定义完整）────────────────────────────────────
+
+    inline ResourceDependencyLease::ResourceDependencyLease(ResourceDependencyLease &&rhs) noexcept
+    {
+        beacon     = rhs.beacon;
+        graph      = rhs.graph;
+        dependent  = rhs.dependent;
+        dependency = rhs.dependency;
+        reason     = rhs.reason;
+        serial     = rhs.serial;
+
+        // 移走后源对象不再持有，析构时不会重复归还。
+        rhs.graph  = nullptr;
+        rhs.beacon = nullptr;
+        rhs.reason = nullptr;
+        rhs.serial = 0;
+        rhs.dependent = ResourceRef();
+        rhs.dependency = ResourceRef();
+    }
+
+    inline ResourceDependencyLease &ResourceDependencyLease::operator=(
+        ResourceDependencyLease &&rhs) noexcept
+    {
+        if (this == &rhs)
+            return *this;
+
+        // 先归还自己原来那条，再接管对方的，否则一次覆盖就丢一条依赖事实。
+        Release();
+
+        beacon     = rhs.beacon;
+        graph      = rhs.graph;
+        dependent  = rhs.dependent;
+        dependency = rhs.dependency;
+        reason     = rhs.reason;
+        serial     = rhs.serial;
+
+        rhs.graph  = nullptr;
+        rhs.beacon = nullptr;
+        rhs.reason = nullptr;
+        rhs.serial = 0;
+        rhs.dependent = ResourceRef();
+        rhs.dependency = ResourceRef();
+
+        return *this;
+    }
+
+    inline ResourceDependencyLease::~ResourceDependencyLease()
+    {
+        Release();
+    }
+
+    /**
+     * 归还：先经存活信标确认图还在，再动图。
+     *
+     * 本地记录一定先摘除，因此重复归还、以及在 `noexcept` 析构里被调用，都不
+     * 可能二次减计数。
+     *
+     * @return true 表示确实从一条在世边上减了计数
+     */
+    inline bool ResourceDependencyLease::Release() noexcept
+    {
+        if (graph == nullptr)
+            return false;
+
+        // 信标由租约强引用，图析构后对象仍活着，只是 graph 被置空。
+        ResourceDependencyGraph *owner = beacon.valid() ? beacon->graph : nullptr;
+
+        const ResourceRef held_dependent  = dependent;
+        const ResourceRef held_dependency = dependency;
+        const char       *held_reason     = reason;
+        const uint64      held_serial     = serial;
+
+        graph      = nullptr;
+        reason     = nullptr;
+        serial     = 0;
+        dependent  = ResourceRef();
+        dependency = ResourceRef();
+        beacon     = nullptr;
+
+        // 图已析构：它的统计随之消失，这里无需（也无法）记账。
+        if (owner == nullptr)
+            return false;
+
+        return owner->ReturnLease(held_dependent, held_dependency,
+                                  held_reason, held_serial);
+    }
+
+    /// 边的身份由序号确定：同端点同 reason 但被撤销重建过，也不算同一条边。
+    inline bool ResourceDependencyLease::IsEdgeAlive() const noexcept
+    {
+        if (graph == nullptr || !beacon.valid())
+            return false;
+
+        ResourceDependencyGraph *owner = beacon->graph;
+        if (owner == nullptr)
+            return false;
+
+        return owner->IsLeaseEdgeAlive(dependent, dependency, reason, serial);
+    }
 }//namespace hgl

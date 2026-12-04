@@ -16,6 +16,14 @@
 //   P10 结构无效的句柄拒绝，且不消耗任何边；
 //   P11 同端点的不同字段可独立归还；
 //   P12 跨设备代际 / 跨 world 的边按 policy 拒绝，跨 kind 合法。
+//   P13 字段级租约的发放、合并与独立归还（全部归还后边自动消失）；
+//   P14 同一端点不同字段是两条独立依赖；租约在场时 Remove 只取消手动登记；
+//   P15 租约可移动，移动/覆盖不丢失也不重复计数；
+//   P16 强制撤销（RemoveAllAs* / Close）后归为空操作，且不误伤同名重建的边；
+//   P17 租约比图长寿时不会悬空访问；
+//   P18 未知 kind、kind 与端点所在域不符必须拒绝（合法性按真实域判定）；
+//   P19 五个真实分配点逐个注入失败，已有边一字不动、查询仍能回落；
+//   P20 反向索引与权威数组的差分一致性（含租约抖动）与计数闭合。
 //
 // 纯 CPU：不依赖设备。
 // 运行：`TestResourceDependencyGraph`，退出码 0 = 全部通过。
@@ -404,6 +412,423 @@ namespace
             Check(!graph.Add(a, b), "P12 跨 world 的边必须被拒绝");
         }
     }
+
+    // ── P13：字段级租约的发放与独立归还 ──────────────────────────────────
+    void TestLeaseAcquireAndReturn()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
+
+        ResourceDependencyLease first;
+        Check(graph.Acquire(tpl, geo, "field_a", first), "P13 发放租约必须成功");
+        Check(first.IsValid(), "P13 租约必须处于持有状态");
+        Check(first.GetDependent() == tpl && first.GetDependency() == geo,
+              "P13 租约必须回报自己的端点");
+        Check(graph.GetStats().edge_count == 1, "P13 租约必须产生一条边");
+        Check(graph.LiveLeaseCount() == 1, "P13 在世租约数必须为 1");
+        Check(graph.DependentCount(geo) == 1, "P13 卸载闸门必须仍然关闭");
+
+        // 同一字段的第二条租约合到同一条边上，但各自独立归还。
+        ResourceDependencyLease second;
+        Check(graph.Acquire(tpl, geo, "field_a", second), "P13 同字段可再发一条租约");
+        Check(graph.GetStats().edge_count == 1, "P13 同字段不得产生第二条边");
+        Check(graph.GetStats().total_leased == 2, "P13 两条租约分别计数");
+        Check(graph.LiveLeaseCount() == 2, "P13 在世租约数必须为 2");
+
+        Check(first.Release(), "P13 归还必须命中在世边");
+        Check(!first.IsValid(), "P13 归还后租约必须空手");
+        Check(graph.GetStats().edge_count == 1, "P13 还有一条租约时边不得消失");
+        Check(graph.DependentCount(geo) == 1, "P13 闸门仍不得放开");
+
+        Check(!first.Release(), "P13 重复归还必须是空操作");
+        Check(graph.GetStats().total_lease_returned == 1, "P13 重复归还不得计数");
+        Check(second.IsEdgeAlive(), "P13 还有一条租约时边必须仍在世");
+
+        Check(second.Release(), "P13 最后一条租约必须可归还");
+        Check(graph.GetStats().edge_count == 0, "P13 全部归还后边必须自动消失");
+        Check(!graph.HasDependents(geo), "P13 全部归还后闸门必须放开");
+        Check(graph.GetStats().total_removed == 1, "P13 自动消失要计入移除");
+        Check(graph.LiveLeaseCount() == 0, "P13 不得残留在世租约");
+    }
+
+    // ── P14：同端点不同字段 = 两条独立依赖 ───────────────────────────────
+    void TestLeasePerFieldIndependence()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
+
+        ResourceDependencyLease a;
+        ResourceDependencyLease b;
+        Check(graph.Acquire(tpl, geo, "assemble", a), "P14 字段一必须可发放");
+        Check(graph.Acquire(tpl, geo, "collide", b), "P14 字段二必须可发放");
+        Check(graph.GetStats().edge_count == 2, "P14 不同字段必须是两条依赖");
+        Check(graph.DependentCount(geo) == 2, "P14 依赖者数必须为 2");
+
+        // 手动登记与租约可共存；Remove 只取消手动登记，不摘走有人持有的边。
+        Check(graph.Add(tpl, geo, "assemble"), "P14 同字段可叠加手动登记");
+        Check(graph.GetStats().edge_count == 2, "P14 手动登记不得新增边");
+        Check(!graph.Remove(tpl, geo, "assemble"), "P14 有租约的边不得被 Remove 摘掉");
+        Check(graph.GetStats().rejected_leased == 1, "P14 必须计 rejected_leased");
+        Check(graph.GetStats().edge_count == 2, "P14 拒绝后边数不得变化");
+
+        Check(a.Release(), "P14 归还字段一");
+        Check(graph.GetStats().edge_count == 2, "P14 手动登记仍在，带手动标记的边不得消失");
+        Check(graph.DependentCount(geo) == 2, "P14 闸门仍不得放开");
+
+        Check(graph.Remove(tpl, geo, "assemble"), "P14 租约走后手动登记才可撤销");
+        Check(graph.GetStats().edge_count == 1, "P14 撤销后只剩另一字段的租约边");
+
+        Check(b.Release(), "P14 归还字段二");
+        Check(graph.GetStats().edge_count == 0, "P14 两条来源都撤销后边才消失");
+        Check(graph.LiveLeaseCount() == 0, "P14 不得残留在世租约");
+    }
+
+    // ── P15：租约可移动 ──────────────────────────────────────────────────
+    void TestLeaseMoveSemantics()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
+        const ResourceRef rec = f.Recipe();
+
+        ResourceDependencyLease src;
+        Check(graph.Acquire(tpl, geo, "move_me", src), "P15 发放必须成功");
+
+        {
+            ResourceDependencyLease moved(static_cast<ResourceDependencyLease &&>(src));
+            Check(!src.IsValid(), "P15 移走后源必须空手");
+            Check(moved.IsValid(), "P15 目标必须持有");
+            Check(moved.IsEdgeAlive(), "P15 移动后仍能指向权威边");
+            Check(graph.LiveLeaseCount() == 1, "P15 移动不得凭空多出一条租约");
+
+            // 移动到已持有的对象上：先归还自己原来那条，再接管。
+            ResourceDependencyLease holder;
+            Check(graph.Acquire(tpl, rec, "other", holder), "P15 第二条租约必须可发放");
+            Check(graph.GetStats().edge_count == 2, "P15 两条不同依赖");
+
+            holder = static_cast<ResourceDependencyLease &&>(moved);
+            Check(!moved.IsValid(), "P15 覆盖后源必须空手");
+            Check(holder.IsValid(), "P15 覆盖后必须接管新的一条");
+            Check(graph.GetStats().edge_count == 1, "P15 被覆盖的租约必须已归还");
+            Check(graph.LiveLeaseCount() == 1, "P15 覆盖不得丢失或凭空增加计数");
+
+            Check(holder.Release(), "P15 接管后可归还");
+            Check(graph.GetStats().edge_count == 0, "P15 全部归还后无残余边");
+        }
+
+        // 离开作用域即归还（此处 src 已空手，无副作用）。
+        Check(graph.GetStats().lease_held == 0, "P15 作用域结束后不得残留在世租约");
+    }
+
+    // ── P16：强制撤销后，陈旧归还不得误伤重建的边 ────────────────────────
+    void TestStaleLeaseRelease()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
+
+        ResourceDependencyLease stale;
+        Check(graph.Acquire(tpl, geo, "field_a", stale), "P16 发放必须成功");
+        Check(stale.IsEdgeAlive(), "P16 撤销前权威边应在世");
+
+        uint32 dropped_leases = 0;
+        Check(graph.RemoveAllAsDependent(tpl, &dropped_leases) == 1,
+              "P16 强制路径必须摘掉出边");
+        Check(dropped_leases == 1, "P16 必须回报随之失效的租约数");
+        Check(graph.GetStats().edge_count == 0, "P16 强制撤销后无边");
+        Check(graph.LiveLeaseCount() == 1, "P16 租约对象仍活着，计数不得清零");
+        Check(!stale.IsEdgeAlive(), "P16 强制撤销后租约必须报告边已失效");
+
+        // 同名边重建后拿到的是新序号，旧租约归还不能误减新边的计数。
+        ResourceDependencyLease fresh;
+        Check(graph.Acquire(tpl, geo, "field_a", fresh), "P16 同名边必须可重建");
+        Check(graph.GetStats().edge_count == 1, "P16 重建后一条边");
+
+        Check(!stale.Release(), "P16 陈旧归还必须是空操作");
+        Check(graph.GetStats().stale_lease_releases == 1, "P16 陈旧归还必须计数");
+        Check(graph.GetStats().edge_count == 1, "P16 陈旧归还不得摘掉重建的边");
+        Check(graph.LiveLeaseCount() == 1, "P16 陈旧归还后只剩新租约");
+        Check(graph.DependentCount(geo) == 1, "P16 闸门仍不得放开");
+
+        Check(fresh.Release(), "P16 新租约仍可正常归还");
+        Check(graph.GetStats().edge_count == 0, "P16 新租约归还后边消失");
+
+        // Close / Clear 同样是强制路径。
+        ResourceDependencyLease doomed;
+        Check(graph.Acquire(tpl, geo, "doomed", doomed), "P16 Close 前必须可发放");
+        graph.Close();
+        Check(graph.GetStats().edge_count == 0, "P16 Close 丢弃全部边");
+        Check(graph.LiveLeaseCount() == 1, "P16 Close 不得凭空消灭租约对象");
+        Check(!doomed.Release(), "P16 Close 后的归还是空操作");
+        Check(graph.GetStats().stale_lease_releases == 2, "P16 两次陈旧归还都要计数");
+        Check(graph.LiveLeaseCount() == 0, "P16 陈旧归还后才减回");
+    }
+
+    // ── P17：图析构后，租约不会悬空访问 ─────────────────────────────────
+    void TestLeaseOutlivingGraph()
+    {
+        Fixture f;
+        ResourceDependencyLease orphan;
+
+        {
+            ResourceDependencyGraph graph;
+            Check(graph.Acquire(f.Template(), f.Geometry(), "escape", orphan),
+                  "P17 发放必须成功");
+            Check(orphan.IsValid(), "P17 租约必须持有");
+        }   // graph 析构；租约比图活得久
+
+        Check(orphan.IsValid(), "P17 租约仍以为自己持有（本地记录未被通知失效）");
+        Check(!orphan.IsEdgeAlive(), "P17 图已析构时必须报告边不在世");
+        Check(!orphan.Release(), "P17 图已析构的归还必须是空操作");
+        orphan.Release();   // 二次归还同样安全
+    }
+
+    // ── P18：kind 合法性（未知 kind、kind 与域不符）─────────────────────
+    void TestKindRejections()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
+
+        // 未知 kind：low 的低 8 位不在 ResourceKind 值域内。
+        ResourceRef unknown_kind = geo;
+        unknown_kind.low = (unknown_kind.low & ~0xFFull) | 200ull;
+        Check(!graph.Add(tpl, unknown_kind), "P18 未知 kind 必须拒绝");
+        Check(!graph.Add(unknown_kind, tpl), "P18 未知 kind 作依赖方也要拒绝");
+        Check(graph.GetStats().rejected_kind == 2, "P18 必须计入 rejected_kind");
+
+        // kind 与端点所在域不符：几何槽位伪造成模板 kind。
+        ResourceRef mismatched = geo;
+        mismatched.low = (mismatched.low & ~0xFFull)
+            | static_cast<uint64>(ResourceKind::MaterialRecipe);
+        Check(!graph.Add(tpl, mismatched), "P18 kind 与域不符必须拒绝");
+        Check(graph.GetStats().rejected_kind == 3, "P18 跨 kind 合法性由真实域判定");
+        Check(graph.GetStats().edge_count == 0, "P18 拒绝不得留下边");
+
+        // 合法的跨 kind 边必须仍然允许（模板依赖几何）。
+        Check(graph.Add(tpl, geo), "P18 跨 kind 的合法边必须允许");
+
+        ResourceDependencyLease lease;
+        Check(!graph.Acquire(tpl, unknown_kind, "bad", lease),
+              "P18 租约路径同样拒绝未知 kind");
+        Check(!lease.IsValid(), "P18 失败的 Acquire 不得绑上租约");
+        Check(graph.GetStats().lease_held == 0, "P18 失败不得增加在世租约");
+    }
+
+    // ── P19：每个真实分配点注入失败，已有边一字不动 ──────────────────────
+    void TestAllocationFailureInjection()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
+        const ResourceRef rec = f.Recipe();
+
+        ResourceDependencyLease baseline_lease;
+        Check(graph.Add(tpl, geo, "keep_me"), "P19 先建立一条基线边");
+        Check(graph.Acquire(tpl, rec, "lease", baseline_lease), "P19 建立基线租约");
+
+        const int baseline_edges = static_cast<int>(graph.GetStats().edge_count);
+        const uint64 baseline_added = graph.GetStats().total_added;
+
+        // 点一：边表扩容失败。
+        graph.SetFaultInjectionForTesting(true, false, false, false);
+        Check(!graph.Add(geo, rec, "grow"), "P19 边表注入必须拒绝新登记");
+        Check(graph.GetStats().rejected_allocation == 1, "P19 必须计 rejected_allocation");
+        Check(graph.GetStats().edge_count == baseline_edges, "P19 失败不得产生半条边");
+
+        // 点二：环检测暂存失败（不能当成「不成环」放过）。
+        graph.SetFaultInjectionForTesting(false, true, false, false);
+        Check(!graph.Add(rec, geo, "scratch"), "P19 暂存注入必须拒绝登记");
+        Check(graph.GetStats().rejected_allocation == 2, "P19 暂存失败也要计拒绝");
+        Check(graph.GetStats().edge_count == baseline_edges, "P19 暂存失败不得留下边");
+
+        // 点三：租约信标失败。信标只在首次发放时分配，必须用没发过租约的新图。
+        {
+            ResourceDependencyGraph fresh;
+            fresh.SetFaultInjectionForTesting(false, false, false, true);
+
+            ResourceDependencyLease refused;
+            Check(!fresh.Acquire(tpl, geo, "beacon", refused), "P19 信标注入必须拒绝发放");
+            Check(!refused.IsValid(), "P19 失败不得绑上租约");
+            Check(fresh.GetStats().rejected_allocation == 1, "P19 信标失败也要计拒绝");
+            Check(fresh.GetStats().edge_count == 0, "P19 信标失败不得留下边");
+
+            fresh.SetFaultInjectionForTesting(false, false, false, false);
+            Check(fresh.Acquire(tpl, geo, "beacon", refused), "P19 解除注入后必须可发放");
+            Check(refused.Release(), "P19 解除注入后可正常归还");
+        }
+
+        // 点四：反向索引分配失败 —— 查询必须退回线性扫描，永不失败。
+        graph.SetFaultInjectionForTesting(false, false, true, false);
+        Check(graph.HasDependents(geo), "P19 索引失败后反向查询仍须正确");
+        Check(graph.DependentCount(geo) == 1, "P19 索引失败后计数仍须正确");
+        Check(graph.GetStats().reverse_rebuild_failed >= 1, "P19 必须记录回落");
+
+        ValueArray<ResourceRef> found;
+        Check(graph.ListDependents(geo, found) == 1, "P19 回落路径仍须列出依赖者");
+        Check(found.GetCount() == 1 && found[0] == tpl, "P19 回落结果必须正确");
+
+        // 点五：输出预留失败 —— 返回 -1 且不得产生部分结果。
+        graph.SetFaultInjectionForTesting(false, false, false, false, true);
+        ValueArray<ResourceRef> untouched;
+        Check(untouched.Add(tpl) >= 0, "P19 预置一项以便验证未被改动");
+        const int pre_count = untouched.GetCount();
+        Check(graph.ListDependents(geo, untouched) == -1, "P19 预留失败必须返回 -1");
+        Check(untouched.GetCount() == pre_count, "P19 失败不得追加部分结果");
+        Check(graph.GetStats().query_failed_allocation == 1, "P19 必须计查询失败");
+
+        // 全部恢复后功能照常，且基线边从未被扰动。
+        graph.SetFaultInjectionForTesting(false, false, false, false, false);
+        Check(graph.Add(geo, rec, "normal"), "P19 解除注入后必须恢复登记能力");
+        Check(graph.GetStats().total_added == baseline_added + 1, "P19 只有成功登记才累加");
+        Check(graph.GetStats().edge_count == baseline_edges + 1, "P19 边数必须自洽");
+        Check(graph.GetEdges().GetCount() == graph.GetStats().edge_count,
+              "P19 权威数组与计数必须一致");
+
+        int baseline_seen = 0;
+        for (int i = 0; i < graph.GetEdges().GetCount(); ++i)
+        {
+            const ResourceDependencyGraph::Edge &edge = graph.GetEdges()[i];
+            if (edge.dependent != tpl || edge.dependency != geo)
+                continue;
+
+            ++baseline_seen;
+            Check(edge.manual && edge.leases == 0, "P19 注入过程不得改动基线边");
+        }
+        Check(baseline_seen == 1, "P19 注入期间基线边必须原样保留且仅一条");
+
+        Check(baseline_lease.Release(), "P19 基线租约仍可正常归还");
+    }
+
+    // ── P20：反向索引与线性扫描的一致性（含租约抖动）────────────────────
+    void TestReverseIndexConsistency()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        // 真实句柄池：8 个模板 / 8 个几何，跨 kind 随机成边。
+        ValueArray<ResourceRef> tpls;
+        ValueArray<ResourceRef> geos;
+        for (int i = 0; i < 8; ++i)
+            tpls.Add(f.Template(static_cast<uint32>(i + 1)));
+        for (int i = 0; i < 8; ++i)
+            geos.Add(f.Geometry(static_cast<uint32>(i + 1)));
+
+        // 租约用定长数组持有：租约不可拷贝，数组只做「还活着」的记录。
+        ResourceDependencyLease leases[32];
+        int lease_count = 0;
+
+        uint32 rng = 0x12345678u;
+        auto Next = [&rng]()
+        {
+            rng = rng * 1664525u + 1013904223u;
+            return (rng >> 16) & 7u;
+        };
+
+        // 建立阶段：交替使用手动登记与租约，制造索引与扫描都要处理的结构。
+        for (int round = 0; round < 24; ++round)
+        {
+            const ResourceRef &a = tpls[Next()];
+            const ResourceRef &b = geos[Next()];
+
+            if (round & 1)
+            {
+                if (lease_count < 32 && graph.Acquire(a, b, "rnd_lease", leases[lease_count]))
+                    ++lease_count;
+            }
+            else
+                graph.Add(a, b, "rnd_manual");
+        }
+
+        // 抖动阶段：强制摘掉一半出边，再释放几条租约。
+        for (int i = 0; i < 8; i += 3)
+            graph.RemoveAllAsDependent(tpls[i]);
+        for (int i = lease_count - 1; i >= 0; i -= 4)
+            leases[i].Release();
+
+        // 差分：索引路径的结果必须与按权威数组线性扫描逐条一致（含顺序）。
+        bool consistent = true;
+        for (int i = 0; i < geos.GetCount(); ++i)
+        {
+            ValueArray<ResourceRef> via_index;
+            const int listed = graph.ListDependents(geos[i], via_index);
+
+            ValueArray<ResourceRef> expected;
+            for (int e = 0; e < graph.GetEdges().GetCount(); ++e)
+                if (graph.GetEdges()[e].dependency == geos[i])
+                    expected.Add(graph.GetEdges()[e].dependent);
+
+            if (listed != expected.GetCount() || via_index.GetCount() != expected.GetCount())
+            {
+                consistent = false;
+                break;
+            }
+
+            for (int k = 0; k < expected.GetCount(); ++k)
+                if (via_index[k] != expected[k])
+                    consistent = false;
+
+            if (graph.DependentCount(geos[i]) != static_cast<uint32>(expected.GetCount()))
+                consistent = false;
+        }
+        Check(consistent, "P20 反向索引必须与权威边逐条一致（含登记顺序）");
+
+        // 正向列表同样必须一致。
+        bool forward_ok = true;
+        for (int i = 0; i < tpls.GetCount(); ++i)
+        {
+            ValueArray<ResourceRef> out;
+            const int listed = graph.ListDependencies(tpls[i], out);
+
+            int expected = 0;
+            for (int e = 0; e < graph.GetEdges().GetCount(); ++e)
+                if (graph.GetEdges()[e].dependent == tpls[i])
+                    ++expected;
+
+            if (listed != expected || out.GetCount() != expected)
+                forward_ok = false;
+        }
+        Check(forward_ok, "P20 正向列表必须与权威边一致");
+
+        // 权威计数自洽；租约全部归还后不留任何在世租约。
+        Check(graph.GetStats().edge_count
+                  == static_cast<uint32>(graph.GetEdges().GetCount()),
+              "P20 抖动后边数仍须自洽");
+        Check(graph.GetStats().total_removed
+                  == graph.GetStats().total_added - graph.GetStats().edge_count,
+              "P20 增删计数必须闭合");
+
+        for (int i = 0; i < lease_count; ++i)
+            leases[i].Release();
+        Check(graph.GetStats().lease_held == 0, "P20 全部归还后不得残留在世租约");
+        Check(graph.GetStats().total_leased
+                  == graph.GetStats().total_lease_returned
+                     + graph.GetStats().stale_lease_releases,
+              "P20 每条发出的租约都必须被记账一次（正常归还或陈旧归还）");
+
+        // 清空后反向查询不得返回陈旧命中（索引必须由 mutation_seq 失效）。
+        graph.Clear();
+        bool empty = true;
+        for (int i = 0; i < geos.GetCount(); ++i)
+            if (graph.HasDependents(geos[i]) || graph.DependentCount(geos[i]) != 0)
+                empty = false;
+        Check(empty, "P20 Clear 后反向查询不得返回陈旧结果");
+        Check(graph.GetStats().edge_count == 0, "P20 Clear 后无边");
+    }
 }//namespace
 
 int main()
@@ -423,6 +848,14 @@ int main()
     TestInvalidHandlesRejected();
     TestReasonScopedEdges();
     TestCrossDeviceAndWorldPolicy();
+    TestLeaseAcquireAndReturn();
+    TestLeasePerFieldIndependence();
+    TestLeaseMoveSemantics();
+    TestStaleLeaseRelease();
+    TestLeaseOutlivingGraph();
+    TestKindRejections();
+    TestAllocationFailureInjection();
+    TestReverseIndexConsistency();
 
     if (g_failed != 0)
     {

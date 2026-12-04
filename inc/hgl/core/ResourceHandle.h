@@ -108,6 +108,49 @@ namespace hgl
         return "invalid";
     }
 
+    /**
+     * 线格式的裸读取入口（rh2-dependencies）。
+     *
+     * 句柄布局与 `Tag` 无关，但依赖图的键、序列化与遥测只有「两个字」而没有 Tag，
+     * 之前只能各写一遍位移常量 —— 一旦布局调整就会静默错位。这里给出唯一一套
+     * 裸字读取常量与函数，`ResourceHandle<Tag>` 的常量也由它派生。
+     */
+    struct ResourceLineView
+    {
+        static constexpr uint32 KindBits       = 8;
+        static constexpr uint32 IndexBits      = 24;
+        static constexpr uint32 GenerationBits = 32;
+
+        static constexpr uint32 KindShift       = 0;
+        static constexpr uint32 IndexShift      = KindBits;                 // 8
+        static constexpr uint32 GenerationShift = KindBits + IndexBits;     // 32
+
+        static constexpr uint32 KindMask        = (1u << KindBits) - 1u;    // 0xFF
+        static constexpr uint32 IndexMask       = (1u << IndexBits) - 1u;   // 0xFFFFFF
+        static constexpr uint32 GenerationMask  = 0xFFFFFFFFu;
+
+        static constexpr ResourceKind KindOf(const uint64 low) noexcept
+        {
+            return static_cast<ResourceKind>(static_cast<uint8>((low >> KindShift) & KindMask));
+        }
+
+        static constexpr uint32 IndexOf(const uint64 low) noexcept
+        {
+            return static_cast<uint32>((low >> IndexShift) & IndexMask);
+        }
+
+        static constexpr uint32 GenerationOf(const uint64 low) noexcept
+        {
+            return static_cast<uint32>((low >> GenerationShift) & GenerationMask);
+        }
+
+        /// kind 字段是否已定义（不含 Invalid/Count）。
+        static constexpr bool KindDefined(const uint64 low) noexcept
+        {
+            return IsValidResourceKind(KindOf(low));
+        }
+    };
+
     /// 编译期把「类型标签」映射到「资源大类」；新类型必须在这里登记，否则编译失败。
     template<typename Tag> struct ResourceKindOf;
 
@@ -159,17 +202,18 @@ namespace hgl
         static constexpr ResourceKind Kind = ResourceKindOf<Tag>::value;
 
         // ── 线格式常量（改这里必须同步改 R1 的断言与迁移文档）──
-        static constexpr uint32 KindBits       = 8;
-        static constexpr uint32 IndexBits      = 24;
-        static constexpr uint32 GenerationBits = 32;
+        // 唯一来源是 ResourceLineView：裸字场景（依赖图键、序列化）读同一套布局。
+        static constexpr uint32 KindBits       = ResourceLineView::KindBits;
+        static constexpr uint32 IndexBits      = ResourceLineView::IndexBits;
+        static constexpr uint32 GenerationBits = ResourceLineView::GenerationBits;
 
-        static constexpr uint32 KindShift       = 0;
-        static constexpr uint32 IndexShift      = KindBits;                 // 8
-        static constexpr uint32 GenerationShift = KindBits + IndexBits;     // 32
+        static constexpr uint32 KindShift       = ResourceLineView::KindShift;
+        static constexpr uint32 IndexShift      = ResourceLineView::IndexShift;
+        static constexpr uint32 GenerationShift = ResourceLineView::GenerationShift;
 
-        static constexpr uint32 KindMask        = (1u << KindBits) - 1u;    // 0xFF
-        static constexpr uint32 IndexMask       = (1u << IndexBits) - 1u;   // 0xFFFFFF
-        static constexpr uint32 GenerationMask  = 0xFFFFFFFFu;
+        static constexpr uint32 KindMask        = ResourceLineView::KindMask;
+        static constexpr uint32 IndexMask       = ResourceLineView::IndexMask;
+        static constexpr uint32 GenerationMask  = ResourceLineView::GenerationMask;
 
         /// 槽位索引上限（不含）。超过必须显式分片，不允许静默掩码回绕。
         static constexpr uint32 MaxSlotCount    = IndexMask + 1u;
