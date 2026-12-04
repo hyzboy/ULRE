@@ -706,6 +706,8 @@ add_ecs_test(TestSubmissionEvidenceChain tests/TestSubmissionEvidenceChain.cpp)
 # S3-A 真机行为验收：同一凭据链在真实设备上的产生/判定/失败分支。
 # 无 GPU 环境时自行跳过（与 TestBufferSnapshotGPU 同口径）。
 add_ecs_test(TestSubmissionEvidenceGPU tests/TestSubmissionEvidenceGPU.cpp)
+# P3-2：延迟退役的真机验收（多帧 + fence 环复用 + 伪造凭据隔离）
+add_ecs_test(TestDeferredRetirementGPU tests/TestDeferredRetirementGPU.cpp)
 
 # 材质数据块资产层：三种文件形态 → 同一句柄、坏输入留在表里、无设备上传软失败。
 add_ecs_test(TestMaterialDataBlockAsset tests/TestMaterialDataBlockAsset.cpp)
@@ -1258,6 +1260,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSubmissionEvidenceGPU
         PROPERTIES LABELS "ecs;render;synchronization;gpu" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # P3-2：延迟退役真机用例（与其它 GPU 用例串行，避免设备/窗口交错）
+    add_test(
+        NAME TestDeferredRetirementGPU
+        COMMAND TestDeferredRetirementGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestDeferredRetirementGPU
+        PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 300 RUN_SERIAL TRUE)
 
     add_test(
         NAME TestMaterialDataBlockAsset
