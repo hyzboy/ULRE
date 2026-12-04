@@ -414,6 +414,39 @@ public:
     /* ── wrapper 状态代理（wrapper 注销后仍可用） ───────────────────────── */
 
     uint64_t GetSubmitCount(const uint64_t ring_id) const;
+
+    /**
+     * @brief 该环「已证明完成」的最高 `submit_serial`（GPU 静默水位线，R5-a）。
+     *
+     * 语义：返回值 `W` 表示**该环上所有 `submit_serial <= W` 的提交都已证明完成**，
+     * 因此以同一序号域记账的资源使用（`ready_epoch` / `last_touch_serial`）凡 `<= W`
+     * 即可安全回收。与 `GetSubmitCount()` 同一序号域（见 `DeviceQueue::GetSubmitCount`），
+     * 可直接喂给 `ActiveRowPool::ReleaseDeferred` 的 `completed_epoch`。
+     *
+     * 「已证明」的判定复用 `IsProvableCompleteLocked`，不新造口径：
+     * - `Complete`（探针/fence 观察已落定）⇒ 已证明；
+     * - `Submitted` 且后续提交已绕过其 fence 槽位 ⇒ 已证明（环复用证明）；
+     * - `Submitted` 但未取得上述证明、或仍处 `Reserved`（预留未绑定）⇒ **中断水位线**；
+     * - `Abandoned` 从未到达 GPU，不阻塞水位线，但**不作为水位线取值**——
+     *   `submit_count` 只在 `CommitSubmission` 推进，被放弃的 serial 会被后续真实提交复用。
+     *
+     * 水位线按环内 FIFO 连续前缀推进（记录按 serial 递增追加，仅队首可被证明后移除），
+     * 因此不存在「跳过中间未证明记录而推进」的可能。
+     *
+     * 与 `CanClose()` 的**有意差异**：本函数**不**把 `lease_count>0` 计入阻塞。租约只表示
+     * 「证据仍被持有、账本暂不可回收」，不表示 GPU 未完成；若按租约停滞水位线，一个长期
+     * 持有证据的提交会让其后所有已完成提交永远无法回收，重新退化成无限 pin。
+     * 关闭仲裁仍需租约清零（`BlocksClose()` 包含 `outstanding_leases`）。
+     *
+     * fail-closed：tracker 已关闭（`BeginShutdown()` 可无证明地终态化）、环未注册、
+     * 或环已 `device_lost` 时一律返回 `0`——本函数**不**声称任何完成事实，
+     * 关闭期的整体回收由调用方显式使用 `UINT64_MAX` 口径完成。
+     *
+     * 纯 CPU 查询：只在状态锁内读账本，**不触碰任何 Vk 对象**、不做 fence 等待；
+     * 未证明的记录需由调用方先经 `ResolveSubmittedRecords()` / `QueryToken()` 观察推进。
+     */
+    uint64_t GetProvenCompletedSerial(const uint64_t ring_id) const;
+
     uint32_t GetFenceCount(const uint64_t ring_id) const;
     uint32_t GetCurrentFenceIndex(const uint64_t ring_id) const;
     uint32_t GetLastSubmittedFenceIndex(const uint64_t ring_id) const;

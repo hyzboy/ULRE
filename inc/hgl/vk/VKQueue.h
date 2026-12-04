@@ -125,6 +125,12 @@ public:
     /// 成功提交总数（单调递增；失败提交不计数）。快照完成证明的代次基准。
     uint64_t GetSubmitCount() const;
 
+    /// 「已证明完成」的最高 submit_serial（GPU 静默水位线，R5-a）。与 GetSubmitCount 同一
+    /// 序号域，可直接作为回收的 completed_epoch。未注册环 / tracker 关闭 / 设备丢失一律
+    /// 返回 0（fail-closed，不声称任何完成事实）。详见
+    /// `SubmissionTracker::GetProvenCompletedSerial` 的口径说明。
+    uint64_t GetProvenCompletedSerial() const;
+
     /// Process-unique wrapper identity; valid completion evidence must also match this queue.
     uint64_t GetInstanceId() const { return instance_id; }
 

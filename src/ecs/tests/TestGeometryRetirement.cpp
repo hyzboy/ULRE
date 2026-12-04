@@ -849,6 +849,44 @@ namespace
               "GraphicsContext 不得解除 pin 模式（解除只能等 R5 的全覆盖证明）");
         Check(!ContainsToken(asset_src,"OpenGeometryUnloadGate"),
               "GeometryAsset 不得解除 pin 模式");
+
+        // R5-a：GPU 静默水位线与「关闭可证明」必须同源，否则退休凭据会自造一套更松的口径。
+        AnsiString tracker_src, queue_src;
+
+        if(!ReadSource(OS_TEXT("src/Vulkan/VKSubmissionTracker.cpp"),tracker_src)
+           || !ReadSource(OS_TEXT("src/Vulkan/VKQueue.cpp"),queue_src))
+        {
+            Check(false,"提交层源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        const char *wm_begin="uint64_t SubmissionTracker::GetProvenCompletedSerial";
+        const char *wm_end  ="uint32_t SubmissionTracker::GetFenceCount";
+
+        Check(SegmentContains(tracker_src,wm_begin,wm_end,"MutexLock lock(&state_lock);"),
+              "水位线只能在持状态锁时读账本（锁序：队列域锁 → tracker 状态锁）");
+        Check(SegmentContains(tracker_src,wm_begin,wm_end,"IsProvableCompleteLocked(*ring,record)"),
+              "「已证明」判定必须复用 IsProvableCompleteLocked，不得另起口径");
+        Check(SegmentContains(tracker_src,wm_begin,wm_end,"if(closed)"),
+              "closed 后必须 fail-closed 返回 0（BeginShutdown 可无证明终态化）");
+        Check(SegmentContains(tracker_src,wm_begin,wm_end,"ring->device_lost"),
+              "device_lost 环必须 fail-closed（终态出口负责，不在此谎称已静默）");
+        Check(SegmentContains(tracker_src,wm_begin,wm_end,"SubmissionRecordState::Abandoned)"),
+              "Abandoned 记录必须被跳过而非取值（其 serial 会被后续提交复用）");
+        Check(OrderedBefore(tracker_src,"SubmissionRecordState::Abandoned)",
+                            "if(!IsProvableCompleteLocked(*ring,record))"),
+              "跳过 Abandoned 必须排在取值之前，否则同 serial 的真实在飞提交会被顶替");
+        // 水位线与退休时钟必须同一序号域，否则凭据无法比对。
+        Check(SegmentContains(queue_src,"uint64_t DeviceQueue::GetProvenCompletedSerial",
+                              "uint32_t DeviceQueue::GetFenceCount",
+                              "tracker->GetProvenCompletedSerial(instance_id)"),
+              "DeviceQueue 必须按 instance_id 代理到同一环（与 GetSubmitCount 同序号域）");
+        Check(SegmentContains(queue_src,"uint64_t DeviceQueue::GetProvenCompletedSerial",
+                              "uint32_t DeviceQueue::GetFenceCount","ring_registered"),
+              "未注册环的队列必须返回 0（与 GetGraphicsSubmitSerial 的 fail-closed 语义一致）");
+        // 与 CanClose 的有意差异：租约只阻塞账本回收，若据此停滞水位线会退化成无限 pin。
+        Check(!SegmentContains(tracker_src,wm_begin,wm_end,"lease_count"),
+              "水位线不得因租约未释放而停滞（租约 ≠ GPU 未完成）");
     }
 
     // 16：源码契约（无设备环境的 C 层）—— 钉住 ⓪ 的判据与「先推平再收行」的顺序。

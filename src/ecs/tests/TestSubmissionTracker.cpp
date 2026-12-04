@@ -2505,6 +2505,229 @@ static int ScenarioAbandonScope()
     return 0;
 }
 
+/* ── R5-a：GPU 静默水位线 GetProvenCompletedSerial ──────────────────────── */
+
+static int ScenarioProvenCompletedSerial()
+{
+    /* A：未注册环与空环都不声称任何完成事实 */
+    {
+        SubmissionTracker tracker(kDevGen);
+
+        if(!Check(tracker.GetProvenCompletedSerial(999)==0ull,"未注册环必须返回 0"))
+            return 510;
+
+        if(!Check(tracker.RegisterRing(451,MakeQueue(11),4),"注册环 451 必须成功"))
+            return 511;
+
+        if(!Check(tracker.GetProvenCompletedSerial(451)==0ull,"空环水位线必须为 0"))
+            return 512;
+    }
+
+    /* B：只有已证明（探针落定）的记录才推进；未证明记录截断连续前缀 */
+    {
+        SubmissionTracker tracker(kDevGen);
+        FakeProbe probe;
+
+        probe.mode=FakeProbe::Mode::AllPending;
+        tracker.SetProbe(&probe);
+
+        if(!Check(tracker.RegisterRing(452,MakeQueue(12),8),"注册环 452 必须成功"))
+            return 513;
+
+        GpuSubmissionToken tok;
+
+        if(!Check(SubmitOnce(tracker,452,&tok),"环 452 首次提交必须成功"))
+            return 514;
+
+        if(!Check(tracker.GetProvenCompletedSerial(452)==0ull,"未证明的在飞提交不得推进水位线"))
+            return 515;
+
+        probe.mode=FakeProbe::Mode::AllComplete;
+
+        if(!Check(tracker.ResolveSubmittedRecords()==1u,"首轮应解析掉 1 条记录"))
+            return 516;
+
+        if(!Check(tracker.GetProvenCompletedSerial(452)==1ull,"已证明完成必须推进到 serial=1"))
+            return 517;
+
+        // 大环（fence_count=8）排除槽位复用证明的干扰：新提交只能靠探针落定。
+        probe.mode=FakeProbe::Mode::AllPending;
+
+        if(!Check(SubmitOnce(tracker,452,&tok),"环 452 第二次提交必须成功"))
+            return 518;
+        if(!Check(SubmitOnce(tracker,452,&tok),"环 452 第三次提交必须成功"))
+            return 519;
+
+        if(!Check(tracker.GetProvenCompletedSerial(452)==1ull,"前缀后的未证明记录必须截断水位线"))
+            return 520;
+
+        probe.mode=FakeProbe::Mode::CompleteBelow;
+        probe.complete_below=4ull;
+
+        if(!Check(tracker.ResolveSubmittedRecords()==2u,"应解析掉 serial 2、3"))
+            return 521;
+
+        if(!Check(tracker.GetProvenCompletedSerial(452)==3ull,"全部证明后水位线等于提交总数"))
+            return 522;
+    }
+
+    /* C：无探针时靠「槽位被后续提交绕过」证明推进，且只推进连续前缀 */
+    {
+        SubmissionTracker tracker(kDevGen);
+
+        if(!Check(tracker.RegisterRing(453,MakeQueue(13),2),"注册环 453 必须成功"))
+            return 523;
+
+        GpuSubmissionToken tok;
+
+        for(int i=0;i<3;++i)
+        {
+            if(!Check(SubmitOnce(tracker,453,&tok),"环 453 提交必须成功"))
+                return 524;
+        }
+
+        // submit_count=3：serial1 绕过 2 槽（>=fence_count）可证明，serial2 仅 1 槽不可证明。
+        if(!Check(tracker.GetProvenCompletedSerial(453)==1ull,"环复用证明只推进到连续前缀末尾"))
+            return 525;
+
+        if(!Check(SubmitOnce(tracker,453,&tok),"环 453 第四次提交必须成功"))
+            return 526;
+
+        if(!Check(tracker.GetProvenCompletedSerial(453)==2ull,"再多一次提交应放行 serial2"))
+            return 527;
+    }
+
+    /* D：被放弃记录的 serial 会被后续提交复用，不得据其推进水位线 */
+    {
+        SubmissionTracker tracker(kDevGen);
+        FakeProbe probe;
+
+        probe.mode=FakeProbe::Mode::AllPending;
+        tracker.SetProbe(&probe);
+
+        if(!Check(tracker.RegisterRing(454,MakeQueue(14),8),"注册环 454 必须成功"))
+            return 528;
+
+        uint64_t serial=0;
+        uint32_t slot=0;
+        GpuSubmissionToken tok;
+
+        if(!Check(tracker.ReserveSubmission(454,&serial,&slot),"环 454 预留必须成功"))
+            return 529;
+
+        tracker.AbandonSubmission(454,serial,slot);
+
+        if(!Check(tracker.GetProvenCompletedSerial(454)==0ull,"仅有放弃记录时水位线仍为 0"))
+            return 530;
+
+        // 复用同一 serial 的真实提交：账本里同时存在 1:Abandoned 与 1:Submitted。
+        if(!Check(SubmitOnce(tracker,454,&tok),"环 454 复用 serial 提交必须成功"))
+            return 531;
+
+        if(!Check(tok.submit_serial==serial,"复用后 serial 应与被放弃记录相同"))
+            return 532;
+
+        if(!Check(tracker.GetProvenCompletedSerial(454)==0ull,
+                  "未证明的真实提交不得被同序号的放弃记录顶替"))
+            return 533;
+
+        probe.mode=FakeProbe::Mode::AllComplete;
+
+        if(!Check(tracker.ResolveSubmittedRecords()==1u,"应解析掉复用后的记录"))
+            return 534;
+
+        if(!Check(tracker.GetProvenCompletedSerial(454)==1ull,"证明落定后应推进到 serial=1"))
+            return 535;
+    }
+
+    /* E：设备丢失与关闭一律回到 0（不声称完成，交关闭仲裁处理） */
+    {
+        SubmissionTracker tracker(kDevGen);
+        FakeProbe probe;
+
+        probe.mode=FakeProbe::Mode::AllComplete;
+        tracker.SetProbe(&probe);
+
+        if(!Check(tracker.RegisterRing(455,MakeQueue(15),4),"注册环 455 必须成功"))
+            return 536;
+        if(!Check(tracker.RegisterRing(456,MakeQueue(16),4),"注册环 456 必须成功"))
+            return 537;
+
+        GpuSubmissionToken tok;
+
+        if(!Check(SubmitOnce(tracker,455,&tok),"环 455 提交必须成功"))
+            return 538;
+        if(!Check(SubmitOnce(tracker,456,&tok),"环 456 提交必须成功"))
+            return 539;
+
+        if(!Check(tracker.ResolveSubmittedRecords()==2u,"两条记录都应解析完成"))
+            return 540;
+        if(!Check(tracker.GetProvenCompletedSerial(455)==1ull,"环 455 水位线应为 1"))
+            return 541;
+
+        tracker.MarkDeviceLost(455);
+
+        if(!Check(tracker.GetProvenCompletedSerial(455)==0ull,"设备丢失环不得声称已完成"))
+            return 542;
+        if(!Check(tracker.GetProvenCompletedSerial(456)==1ull,"丢失判定不得波及其它环"))
+            return 543;
+
+        tracker.BeginShutdown();
+
+        if(!Check(tracker.GetProvenCompletedSerial(456)==0ull,"关闭后一律返回 0"))
+            return 544;
+    }
+
+    /* F：租约只阻塞账本回收，不得停滞水位线
+       （否则一个长期持有证据的提交会让其后全部已完成提交永远无法回收 = 无限 pin） */
+    {
+        SubmissionTracker tracker(kDevGen);
+        FakeProbe probe;
+
+        probe.mode=FakeProbe::Mode::AllComplete;
+        tracker.SetProbe(&probe);
+
+        if(!Check(tracker.RegisterRing(457,MakeQueue(17),8),"注册环 457 必须成功"))
+            return 545;
+
+        GpuSubmissionToken tok;
+        GpuSubmissionToken first;
+
+        for(int i=0;i<3;++i)
+        {
+            if(!Check(SubmitOnce(tracker,457,&tok),"环 457 提交必须成功"))
+                return 546;
+
+            if(i==0)
+                first=tok;
+        }
+
+        if(!Check(tracker.ResolveSubmittedRecords()==3u,"环 457 三条记录都应证明完成"))
+            return 547;
+
+        if(!Check(tracker.GetProvenCompletedSerial(457)==3ull,"环 457 水位线应为 3"))
+            return 548;
+
+        SubmissionEvidence hold;
+
+        if(!Check(tracker.AcquireEvidence(first,&hold),"必须能对 serial=1 取得租约"))
+            return 549;
+
+        if(!Check(tracker.GetProvenCompletedSerial(457)==3ull,"持有租约不得停滞水位线"))
+            return 550;
+
+        if(!Check(!tracker.CanClose(nullptr),"租约未释放时不得允许关闭"))
+            return 551;
+
+        hold.Release();
+
+        if(!Check(tracker.GetProvenCompletedSerial(457)==3ull,"释放租约后水位线保持不变"))
+            return 552;
+    }
+
+    return 0;
+}
+
 /* 假贡献者：记录被反调的次数与次序（与 GraphicsContext 对设备所做的事同形）。 */
 class BenchTreeContributor:public IDeviceCloseContributor
 {
@@ -2897,6 +3120,7 @@ int main()
         { "retire_verdict_rules",  ScenarioRetireVerdictRules },
         { "admission_gate",        ScenarioAdmissionGate },
         { "abandon_scope",         ScenarioAbandonScope },
+        { "proven_completed_serial", ScenarioProvenCompletedSerial },
         { "contributor_close",     ScenarioContributorCloseContract },
         { "fault_injection",       ScenarioFaultInjection },
     };

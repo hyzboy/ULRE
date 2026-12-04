@@ -323,6 +323,11 @@ uint64_t DeviceQueue::GetSubmitCount() const
     return (ring_registered && tracker!=nullptr)?tracker->GetSubmitCount(instance_id):0ull;
 }
 
+uint64_t DeviceQueue::GetProvenCompletedSerial() const
+{
+    return (ring_registered && tracker!=nullptr)?tracker->GetProvenCompletedSerial(instance_id):0ull;
+}
+
 uint32_t DeviceQueue::GetFenceCount() const
 {
     return (ring_registered && tracker!=nullptr)?tracker->GetFenceCount(instance_id):fence_count;

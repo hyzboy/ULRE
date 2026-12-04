@@ -1203,6 +1203,51 @@ uint64_t SubmissionTracker::GetSubmitCount(const uint64_t ring_id) const
     return ring!=nullptr?ring->submit_count:0;
 }
 
+uint64_t SubmissionTracker::GetProvenCompletedSerial(const uint64_t ring_id) const
+{
+    MutexLock lock(&state_lock);
+
+    // BeginShutdown() 允许无证明地终态化，关闭后不再声称任何完成事实。
+    // 环缺失 / 设备丢失同样返回 0：设备丢失的记录永不可能取得证明，
+    // 回收由关闭仲裁（UINT64_MAX 口径）统一处理，不在此处放行。
+    if(closed)
+        return 0;
+
+    const SubmissionRing *ring=FindRing(ring_id);
+
+    if(ring==nullptr || ring->device_lost)
+        return 0;
+
+    uint64_t watermark  =0;
+    bool     all_proven=true;
+
+    // 记录按 serial 递增追加、仅队首在证明后移除，故 FIFO 连续前缀即水位线边界。
+    for(int i=ring->head;i<ring->records.GetCount();++i)
+    {
+        const SubmissionRecord &record=ring->records[i];
+
+        // 放弃的记录从未到达 GPU，不阻塞水位线；但其 serial 会被后续提交复用
+        // （submit_count 只在 CommitSubmission 推进），故不得作为水位线取值。
+        if(record.state==SubmissionRecordState::Abandoned)
+            continue;
+
+        if(!IsProvableCompleteLocked(*ring,record))
+        {
+            all_proven=false;
+            break;
+        }
+
+        if(record.token.submit_serial>watermark)
+            watermark=record.token.submit_serial;
+    }
+
+    // 环内已无未证明记录 ⇒ 已被回收的队首记录同样有证明，水位线可推进到提交总数。
+    if(all_proven && ring->submit_count>watermark)
+        watermark=ring->submit_count;
+
+    return watermark;
+}
+
 uint32_t SubmissionTracker::GetFenceCount(const uint64_t ring_id) const
 {
     MutexLock lock(&state_lock);
