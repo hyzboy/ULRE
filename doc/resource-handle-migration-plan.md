@@ -12,6 +12,14 @@
 > 保证 owner 已销毁但内存仍可读时旧句柄必然安全」不成立**——通过悬空表/owner
 > 指针调用成员函数本身已经是未定义行为，域检查发生在解引用之后，无法挽救。
 >
+> **第三次订正（2026-12-04，rh0-reconcile 复核）**：`doc/resource-handle-reaudit.md`
+> 首轮总论与表项矛盾（总论称 13 项全未达标，表中 2 项为「满足」）已在同一文件
+> 订正为「2 项满足、11 项部分/未满足」，并新增第二轮复核（其后 11 个提交）。
+> 完成判定不再依赖本文任何「已完成」表述，而依赖：
+> `doc/resource-handle-task-graph.json`（权威任务图）+
+> `scripts/ci/check-resource-task-evidence.ps1`（前置/证据链门禁）+
+> `doc/resource-handle-baseline.md` §7（当前 HEAD 重建基线）。
+>
 > 后续整改的**唯一范围真源**是：
 > - `doc/resource-handle-inventory.md`（资源持有关系实测清单）
 > - `doc/resource-handle-baseline.md`（双构建配置真实基线）
