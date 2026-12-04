@@ -1,0 +1,476 @@
+{
+  "task": "rh2-borrow",
+  "kind": "implementation",
+  "commit": "fadf1b2e2",
+  "prerequisites": [
+    {
+      "id": "rh1-domain-close",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh1-domain-close.json",
+      "commit": "9ba155b1e"
+    },
+    {
+      "id": "rh1-authority-access",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh1-authority-access.json",
+      "commit": "fed4435be"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "借用成功即取得租约并可解析到同一载荷；失效句柄被拒且保留原因码",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceBorrow.cpp:528 断言 \"B15 前置：成功借用的结论必须是 Ok\"（`borrow.GetStatus() == BorrowStatus::Ok`）；:552-554 断言 \"B15 失败结论必须保留原因码（不冒充已归还）\"（伪造句柄 `!failed.IsValid()` 且 `GetStatus() != Ok && != Released`）"
+    },
+    {
+      "item": "归还后结论必须是 Released，不得继续报告 Ok（审计缺陷 1）",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceBorrow.cpp:531-534 断言 \"B15 归还后不得仍是有效租约\"、\"B15 归还后结论必须改成 Released（旧实现仍报告 Ok）\"、\"B15 归还后不得再交出载荷\"；:538 断言重复归还后结论不被改写。实现见 inc\\hgl\\core\\ResourceBorrow.h:186（`status = BorrowStatus::Released;`）与 :149-150 手工清场注释（不能用 Reset，否则失败原因被改写）"
+    },
+    {
+      "item": "移动语义不得让被移走对象冒充有效租约，也不得丢失新对象的结论",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceBorrow.cpp:545-547 断言 \"B15 移动后结论必须跟随新租约\"（`second.GetStatus() == Ok`）与 \"B15 被移动走的对象不得冒充有效租约\"（`first.GetStatus() == BorrowStatus::StoreUnavailable`）"
+    },
+    {
+      "item": "无租约裸指针入口收敛为唯一且逐次留痕（审计缺陷 2）",
+      "status": "met",
+      "evidence": "inc\\hgl\\core\\ResourceControlStore.h:737 起为 `private:`，:745/:751 的 `Resolve` 两个重载已移入私有段（:740-742 注明只供计数入口与友元槽表）；公开裸指针入口仅剩 inc\\hgl\\core\\ResourceControlStore.h:391/:396 `PeekUnleased`（:398 `++stats.unleased_peek_count`）与 inc\\hgl\\core\\GenerationalSlotMap.h:306/:307 `PeekForDiagnostics`，计数读取在 :310 `GetUnleasedPeekCount()`。`git grep -n \"\\.Peek(\\|->Peek(\" -- inc src` 实测 0 匹配（原 `Peek` 已删除）。行为断言：src\\ecs\\tests\\TestResourceBorrow.cpp:569 \"B16 前置：新表不得有窥探计数\"、:571-572 \"B16 每次裸指针窥探必须计数\"（0→1）、:575-576 \"B16 常量路径同样必须计数\"（1→2）、:581-582 \"B16 走租约的解析不得计入窥探\"、:590-592 \"B16 对失效句柄的窥探同样必须计数（失败也要可归因）\""
+    },
+    {
+      "item": "生产 registry 的裸指针逃逸必须可归因（审计缺陷 3）",
+      "status": "met",
+      "evidence": "生产侧解析全部经 `PeekForDiagnostics`，故逐次计入 `unleased_peek_count`：inc\\hgl\\graph\\asset\\PrimitiveAssetRegistry.h:127/:132、inc\\hgl\\mtl\\MaterialRecipeRegistry.h:175/:180、inc\\hgl\\graph\\module\\GlobalSSBOBufferRegistry.h:383、inc\\hgl\\vk\\VKRenderPass.h:92。计数入口 inc\\hgl\\core\\ResourceControlStore.h:105 `uint64 unleased_peek_count = 0;   ///< 无租约裸指针窥探次数（rh2-borrow 逃逸可归因）`"
+    },
+    {
+      "item": "借用/归还路径不新增分配，且其他消费者不因入口收敛而回归",
+      "status": "met",
+      "evidence": "归还只经 `store->ReturnBorrow`（inc\\hgl\\core\\ResourceBorrow.h:181，持有控制存储强引用，不访问 Map 指针、无分配）；回归由 TestSlotMapCapacity / TestResourceDomainResolve / TestResourceDomain / TestRetirementTransaction / TestRetirementQueueSource / TestUnloadAdmission / TestResourceTelemetryLedger / TestRegistryCommit 等 25 个受影响目标在双配置逐目标 CTest 全绿佐证（见 tests[]）"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceControlStore.h",
+    "inc/hgl/core/ResourceBorrow.h",
+    "inc/hgl/core/GenerationalSlotMap.h",
+    "inc/hgl/core/ResourceAuthority.h",
+    "inc/hgl/core/ResourceHandle.h",
+    "inc/hgl/vk/ResourceRetirementRing.h",
+    "src/ecs/tests/TestResourceBorrow.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceBorrow$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:56 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceBorrow --parallel 1` 于 2026-12-04T23:38:01 退出码 0；可执行文件输出「[#3][ObjectLogger:1] === TestResourceBorrow: 140 项全部通过 ===」"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "ctest --test-dir build -C Debug -R ^TestSlotMapCapacity$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:56 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestSlotMapCapacity --parallel 1` 于 2026-12-04T23:38:03 退出码 0"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDomainResolve$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:56 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceDomainResolve --parallel 1` 于 2026-12-04T23:38:04 退出码 0"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDomain$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:57 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceDomain --parallel 1` 于 2026-12-04T23:38:06 退出码 0"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceHandleCore$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:57 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceHandleCore --parallel 1` 于 2026-12-04T23:38:07 退出码 0"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceHandleCodec$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:57 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceHandleCodec --parallel 1` 于 2026-12-04T23:38:09 退出码 0"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:57 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceLifecycle --parallel 1` 于 2026-12-04T23:38:11 退出码 0"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDependencyGraph$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:57 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceDependencyGraph --parallel 1` 于 2026-12-04T23:38:12 退出码 0"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:57 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceTelemetryLedger --parallel 1` 于 2026-12-04T23:38:14 退出码 0"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceReleaseContext$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:58 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestResourceReleaseContext --parallel 1` 于 2026-12-04T23:38:16 退出码 0"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementTransaction$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:58 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestRetirementTransaction --parallel 1` 于 2026-12-04T23:38:17 退出码 0"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementQueueSource$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:58 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestRetirementQueueSource --parallel 1` 于 2026-12-04T23:38:20 退出码 0"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementReservation$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:58 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestRetirementReservation --parallel 1` 于 2026-12-04T23:38:23 退出码 0"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:58 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestRetirementCredentialClock --parallel 1` 于 2026-12-04T23:38:26 退出码 0"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "ctest --test-dir build -C Debug -R ^TestUnloadAdmission$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:58 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestUnloadAdmission --parallel 1` 于 2026-12-04T23:38:28 退出码 0"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "ctest --test-dir build -C Debug -R ^TestRegistryCommit$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:58 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestRegistryCommit --parallel 1` 于 2026-12-04T23:38:30 退出码 0"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "ctest --test-dir build -C Debug -R ^TestManagedResource$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:59 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestManagedResource --parallel 1` 于 2026-12-04T23:38:32 退出码 0"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:59 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestModelTemplateHandleLifecycle --parallel 1` 于 2026-12-04T23:38:35 退出码 0"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:59 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestPrimitiveHandleLifecycle --parallel 1` 于 2026-12-04T23:38:38 退出码 0"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:59 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestTextureHandleLifecycle --parallel 1` 于 2026-12-04T23:38:41 退出码 0"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRecipeHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:59 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestMaterialRecipeHandleLifecycle --parallel 1` 于 2026-12-04T23:38:44 退出码 0"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:59 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestPipelineHandleLifecycle --parallel 1` 于 2026-12-04T23:38:46 退出码 0"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:38:59 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestDeferredRetirementQueue --parallel 1` 于 2026-12-04T23:38:49 退出码 0"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionTracker$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:39:00 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestSubmissionTracker --parallel 1` 于 2026-12-04T23:38:52 退出码 0"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:39:00 在 build 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build --config Debug --target TestGlobalSSBORowRange --parallel 1` 于 2026-12-04T23:38:53 退出码 0"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceBorrow$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:04 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceBorrow --parallel 1` 于 2026-12-04T23:39:10 退出码 0；可执行文件输出「[#3][ObjectLogger:1] === TestResourceBorrow: 140 项全部通过 ===」"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSlotMapCapacity$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:04 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSlotMapCapacity --parallel 1` 于 2026-12-04T23:39:11 退出码 0"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDomainResolve$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:04 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomainResolve --parallel 1` 于 2026-12-04T23:39:13 退出码 0"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDomain$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:04 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomain --parallel 1` 于 2026-12-04T23:39:15 退出码 0"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceHandleCore$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:04 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceHandleCore --parallel 1` 于 2026-12-04T23:39:16 退出码 0"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceHandleCodec$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:04 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceHandleCodec --parallel 1` 于 2026-12-04T23:39:18 退出码 0"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:04 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceLifecycle --parallel 1` 于 2026-12-04T23:39:20 退出码 0"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDependencyGraph$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:05 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDependencyGraph --parallel 1` 于 2026-12-04T23:39:21 退出码 0"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:05 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceTelemetryLedger --parallel 1` 于 2026-12-04T23:39:23 退出码 0"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceReleaseContext$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:05 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceReleaseContext --parallel 1` 于 2026-12-04T23:39:24 退出码 0"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementTransaction$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:05 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementTransaction --parallel 1` 于 2026-12-04T23:39:26 退出码 0"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementQueueSource$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:05 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementQueueSource --parallel 1` 于 2026-12-04T23:39:29 退出码 0"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementReservation$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:05 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementReservation --parallel 1` 于 2026-12-04T23:39:31 退出码 0"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:06 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementCredentialClock --parallel 1` 于 2026-12-04T23:39:34 退出码 0"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestUnloadAdmission$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:06 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestUnloadAdmission --parallel 1` 于 2026-12-04T23:39:37 退出码 0"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRegistryCommit$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:06 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRegistryCommit --parallel 1` 于 2026-12-04T23:39:39 退出码 0"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestManagedResource$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:06 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestManagedResource --parallel 1` 于 2026-12-04T23:39:40 退出码 0"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:06 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestModelTemplateHandleLifecycle --parallel 1` 于 2026-12-04T23:39:43 退出码 0"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:06 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestPrimitiveHandleLifecycle --parallel 1` 于 2026-12-04T23:39:46 退出码 0"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:07 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestTextureHandleLifecycle --parallel 1` 于 2026-12-04T23:39:48 退出码 0"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMaterialRecipeHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:07 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestMaterialRecipeHandleLifecycle --parallel 1` 于 2026-12-04T23:39:51 退出码 0"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:07 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestPipelineHandleLifecycle --parallel 1` 于 2026-12-04T23:39:53 退出码 0"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:07 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestDeferredRetirementQueue --parallel 1` 于 2026-12-04T23:39:56 退出码 0"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionTracker$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:07 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSubmissionTracker --parallel 1` 于 2026-12-04T23:39:59 退出码 0"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGlobalSSBORowRange$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T23:40:08 在 build-bridge 配置运行，exit=0 state=Passed；该目标构建命令 `cmake --build build-bridge --config Debug --target TestGlobalSSBORowRange --parallel 1` 于 2026-12-04T23:40:01 退出码 0"
+    }
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.ECS.Render --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-04T23:38:01",
+    "notes": "生产库与测试目标逐目标串行构建（`--parallel 1`，规避基线 §9 的并发 LNK1235）：build 配置 6 个生产库 ULRE.ECS.Core / ULRE.ECS.Render / ULRE.Work / ULRE.WorldAssembly / ULRE.SceneGraph / ULRE.Vulkan 全部退出码 0，25 个测试目标全部退出码 0；build-bridge 配置同样 6 库 + 25 目标全部退出码 0。本轮未触发 LNK1235（缓解逻辑已内置于驱动脚本，命中时删库重建后重试一次）。注意 `ULRE.ECS` 是 INTERFACE 库、无独立构建目标，故未列入。"
+  },
+  "notes": [
+    "范围说明（不得当作已完成）：本任务把「无计数裸指针逃逸」改为「唯一入口 + 逐次计数可归因」，**没有**把 registry 对外签名迁移成 RAII。`PrimitiveAssetRegistry` / `MaterialRecipeRegistry` / `GlobalSSBOBufferRegistry` / `VKRenderPass` 仍返回裸指针，`GeometryData::GetPrimitiveAsset()/GetRecipe()` 把该指针扩散到整条渲染路径。刻意不迁移的理由：改签名波及过大，且隐式转换的 view 会让逃逸更隐蔽。跨帧悬垂的实际防护仍依赖「生产热卸载禁用」与后续 rh2-core-gate，本任务只保证一旦发生可按 `unleased_peek_count` 定位到具体表。",
+    "证据取代关系：本文件取代被静态审计推翻的原 rh2-borrow 完成证据（doc/resource-handle-reaudit.md 列为 R2 返工项）。原证据使用聚合测试名 「Resource suite (build)」等无法复现的条目，已全部替换为 25 目标 × 2 配置的逐目标实测记录。",
+    "断言口径：TestResourceBorrow 原 118 项断言，新增 B15（:518-556）与 B16（:559-592）后为 140 项，双配置可执行文件输出均为「[#3][ObjectLogger:1] === TestResourceBorrow: 140 项全部通过 ===」。",
+    "超时口径统一：本任务全部 CTest 命令使用 `--timeout 600`，与 CMake 中测试属性 （src/ecs/CMakeLists.txt 的 TIMEOUT 600）一致；早期证据里的 `--timeout 120` 属口径不一致，后续任务沿用 600。"
+  ]
+}
