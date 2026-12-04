@@ -6,12 +6,14 @@
  * 两次动作，两个时刻，互不等待：
  *
  *   1. `Retire(handle, token)`
- *        · 先向队列预留记录容量（失败 ⇒ 什么都变）；
+ *        · **先准备**：取销毁票据、向队列预留（绑定 index/generation）、备好
+ *          等待表容量 —— 任一失败 ⇒ 什么都不变（句柄仍 Alive、所有权不变）；
  *        · 再 `ReleaseSlot`：句柄当场失效，载荷要么直接入队，要么因 CPU 借用
  *          推迟到借用归还；
- *        · 提交时不分配、不失败。
+ *        · 提交时不分配、不失败；推迟路径归还队列容量，补交时重新预留。
  *   2. `Pump(oracle)`
- *        · 借用归还后出现的载荷先与它预留的 GPU 凭据重新关联；
+ *        · 借用归还后出现的载荷先挂到它的等待项上，再凭预留重新交给队列；
+ *        · 交付失败**保留载荷与等待项**，下次 Pump 重试（绝不丢载荷）；
  *        · 只有同一凭据被证明完成，才调用销毁回调 `delete`。
  *
  * 旧实现（先 Enqueue 再 Release）的问题是：Release 因借用返回空，于是
@@ -73,6 +75,9 @@ namespace hgl::graph
             uint32             generation = 0;
             GpuSubmissionToken token;
             const char *       reason     = nullptr;
+
+            /// 借用归还后挂上的载荷；交付失败时**留在这里**等下次 Pump 重试。
+            Payload *          payload    = nullptr;
         };
 
         Map *                    slots      = nullptr;
@@ -250,9 +255,54 @@ namespace hgl::graph
                 return RetireResult::RejectedNoToken;
             }
 
-            // ① 预留：失败 ⇒ 资源仍 Alive，所有权不变。
-            if (!retirement->Reserve())
+            // ① 准备阶段：**一切可能失败的分配都发生在身份失效之前**。
+            //    登记/票据、队列预留、等待表容量三者任一失败 ⇒ 资源仍 Alive、
+            //    所有权与索引不变，调用方无需回滚任何东西。
+            Payload *const payload = slots->PeekForDiagnostics(handle);
+
+            if (!payload)
             {
+                ++stats.retire_rejected;
+                ++stats.rejected_stale;
+                return RetireResult::RejectedStale;
+            }
+
+            void *ticket = nullptr;
+
+            try
+            {
+                ticket = TicketForQueue(payload);
+            }
+            catch (...)
+            {
+                ticket = nullptr;   // 授权表分配失败：当作准备失败处理
+            }
+
+            if (!ticket)
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_queue;
+                return RetireResult::RejectedQueue;
+            }
+
+            DeferredRetirementQueue::RetirementReservation reservation;
+
+            if (!retirement->Reserve(reservation, handle.Index(), handle.Generation()))
+            {
+                Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
+                ++stats.retire_rejected;
+                ++stats.rejected_queue;
+                return RetireResult::RejectedQueue;
+            }
+
+            try
+            {
+                waiting.Reserve(waiting.GetCount() + 1);
+            }
+            catch (...)
+            {
+                retirement->CancelReservation(reservation);
+                Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
                 ++stats.retire_rejected;
                 ++stats.rejected_queue;
                 return RetireResult::RejectedQueue;
@@ -264,7 +314,8 @@ namespace hgl::graph
 
             if (result == SlotReleaseResult::Failed)
             {
-                retirement->CancelReservation();
+                retirement->CancelReservation(reservation);
+                Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
                 ++stats.retire_rejected;
                 ++stats.rejected_stale;
                 return RetireResult::RejectedStale;
@@ -273,16 +324,13 @@ namespace hgl::graph
             if (result == SlotReleaseResult::Released)
             {
                 // ③ 提交：不分配、不失败（容量已预留）。交给队列的是**票据**。
-                void *const ticket = TicketForQueue(handed);
-
-                if (!ticket ||
-                    !retirement->CommitReservation(ticket, source_identity, DestroyPayload,
+                if (!retirement->CommitReservation(reservation, handle.Index(), handle.Generation(),
+                                                   ticket, source_identity, DestroyPayload,
                                                    token, reason))
                 {
-                    // 预留已消费但提交失败属内部违约：载荷所有权不能丢，
-                    // 退回 Owned 状态，让关闭路径（DiscardAll/析构）仍能收回。
-                    if (ticket)
-                        Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
+                    // 内部违约兜底：归还容量、退回 Owned，让关闭路径仍能收回。
+                    retirement->CancelReservation(reservation);
+                    Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
 
                     ++stats.retire_rejected;
                     ++stats.rejected_queue;
@@ -294,8 +342,11 @@ namespace hgl::graph
             }
 
             // DeferredUses：句柄已失效，载荷在最后一次借用归还时出现。
-            // 预留保留，凭据记在这里，等待 Pump 关联。
-            waiting.Add(Waiting{handle.Index(), handle.Generation(), token, reason});
+            // 队列容量此刻用不上 ⇒ 归还；登记退回 Owned，关闭路径仍能收回载荷。
+            retirement->CancelReservation(reservation);
+            Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
+
+            waiting.Add(Waiting{handle.Index(), handle.Generation(), token, reason, nullptr});
 
             ++stats.retired;
             ++stats.retired_deferred;
@@ -325,6 +376,18 @@ namespace hgl::graph
                 return RetireResult::RejectedStale;
             }
 
+            // 等待表容量先备好：失效之后不得再有可能失败的分配。
+            try
+            {
+                waiting.Reserve(waiting.GetCount() + 1);
+            }
+            catch (...)
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_queue;
+                return RetireResult::RejectedQueue;
+            }
+
             Payload *handed = nullptr;
             const SlotReleaseResult result = slots->ReleaseSlot(handle, handed);
 
@@ -346,7 +409,7 @@ namespace hgl::graph
             }
 
             // 仍有 CPU 借用：等归还后再销毁（同样无需 GPU 凭据）。
-            waiting.Add(Waiting{handle.Index(), handle.Generation(), GpuSubmissionToken(), reason});
+            waiting.Add(Waiting{handle.Index(), handle.Generation(), GpuSubmissionToken(), reason, nullptr});
 
             ++stats.retired;
             ++stats.retired_deferred;
@@ -390,6 +453,10 @@ namespace hgl::graph
         {
             const int destroyed = Ledger::Instance().DiscardByOwner(source_identity);
 
+            // 等待表里的载荷已由授权表销毁（或仍借出）：留着凭据只会在下次
+            // Pump 时把已销毁的地址再交一次。
+            waiting.Clear();
+
             stats.destroyed += static_cast<uint64>(destroyed);
             stats.discarded += static_cast<uint64>(destroyed);
 
@@ -410,11 +477,62 @@ namespace hgl::graph
 
     private:
 
+        /**
+         * 尝试把一个已挂上载荷的等待项交给队列。
+         *
+         * 失败时**不消费票据、不丢载荷**：容量归还、登记退回 Owned，
+         * 等待项原样留下，下次 Pump 再试。
+         */
+        bool DeliverWaiting(Waiting &entry)
+        {
+            if (cpu_only)
+            {
+                // CPU-only 环没有 GPU 完成证明可等：借用归还即由授权表销毁。
+                Ledger::Instance().Destroy(entry.payload);
+                ++stats.destroyed;
+                return true;
+            }
+
+            DeferredRetirementQueue::RetirementReservation reservation;
+
+            if (!retirement->Reserve(reservation, entry.index, entry.generation))
+                return false;
+
+            void *ticket = nullptr;
+
+            try
+            {
+                ticket = TicketForQueue(entry.payload);
+            }
+            catch (...)
+            {
+                ticket = nullptr;
+            }
+
+            if (!ticket)
+            {
+                retirement->CancelReservation(reservation);
+                return false;
+            }
+
+            if (!retirement->CommitReservation(reservation, entry.index, entry.generation,
+                                               ticket, source_identity, DestroyPayload,
+                                               entry.token, entry.reason))
+            {
+                retirement->CancelReservation(reservation);
+                Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
+                return false;
+            }
+
+            return true;
+        }
+
         void AssociateDeferredReleases()
         {
             ValueArray<PendingRelease> arrived;
             slots->TakePendingReleaseRecords(arrived);
 
+            // ① 先挂载荷：不删除等待项、不消费任何预留。
             for (int a = 0; a < arrived.GetCount(); ++a)
             {
                 const PendingRelease &release = arrived[a];
@@ -431,39 +549,34 @@ namespace hgl::graph
                     }
                 }
 
-                if (found < 0)
+                if (found < 0 || waiting[found].payload)
                 {
-                    // 没有预留凭据：绝不能凭空销毁（可能是流送取消等其它路径）。
+                    // 没有预留凭据（或已挂过载荷）：绝不凭空销毁。
                     ++stats.orphan_kept;
                     continue;
                 }
 
-                const Waiting entry = waiting[found];
-                waiting.DeleteSwap(found);
+                waiting[found].payload = static_cast<Payload *>(release.payload);
+            }
 
-                // CPU-only 环没有 GPU 完成证明可等：借用归还即由授权表销毁。
-                if (cpu_only)
+            // ② 再逐项交付：失败保留载荷与等待项，下次 Pump 重试。
+            for (int i = 0; i < waiting.GetCount(); )
+            {
+                if (!waiting[i].payload)
                 {
-                    Ledger::Instance().Destroy(static_cast<Payload *>(release.payload));
-                    ++stats.committed_deferred;
-                    ++stats.destroyed;
+                    ++i;
                     continue;
                 }
 
-                void *const ticket = TicketForQueue(static_cast<Payload *>(release.payload));
-
-                if (!ticket ||
-                    !retirement->CommitReservation(ticket, source_identity, DestroyPayload,
-                                                   entry.token, entry.reason))
+                if (!DeliverWaiting(waiting[i]))
                 {
-                    if (ticket)
-                        Ledger::Instance().UnmarkInFlight(Ledger::DecodeFromPointer(ticket));
-
                     ++stats.rejected_queue;
+                    ++i;
                     continue;
                 }
 
                 ++stats.committed_deferred;
+                waiting.DeleteSwap(i);
             }
         }
     };

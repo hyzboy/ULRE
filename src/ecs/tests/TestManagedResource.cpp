@@ -346,8 +346,9 @@ namespace
         Check(Ledger::Instance().MarkInFlight(ticket), "S7 交给队列前必须标记在途");
 
         // 预留失败路径：所有权不变。
+        DeferredRetirementQueue::RetirementReservation reservation;
         queue.SetReserveFailureForTesting(true);
-        Check(!queue.Reserve(), "S7 注入的预留失败必须生效");
+        Check(!queue.Reserve(reservation, 20, 1), "S7 注入的预留失败必须生效");
         Check(queue.ReservedCount() == 0, "S7 失败不得留下预留");
         Check(Ledger::Instance().StateOf(ticket) == LState::InFlight,
               "S7 预留失败不得改变登记状态");
@@ -355,15 +356,15 @@ namespace
 
         // 预留后取消：票据仍可兑现（预留不等于消费）。
         queue.SetReserveFailureForTesting(false);
-        Check(queue.Reserve(), "S7 正常预留必须成功");
-        queue.CancelReservation();
+        Check(queue.Reserve(reservation, 20, 1), "S7 正常预留必须成功");
+        Check(queue.CancelReservation(reservation), "S7 取消必须成功");
         Check(queue.ReservedCount() == 0, "S7 取消后不得残留预留");
         Check(Ledger::Instance().Peek(ticket) == handed, "S7 取消后票据仍指向原载荷");
 
         // 提交：交给队列的是票据，所有权转移给队列记录。
-        Check(queue.Reserve(), "S7 提交前必须预留");
-        Check(queue.CommitReservation(Ledger::EncodeToPointer(ticket), &queue, LedgerRelease,
-                                      MakeToken(1), "s7"),
+        Check(queue.Reserve(reservation, 20, 1), "S7 提交前必须预留");
+        Check(queue.CommitReservation(reservation, 20, 1, Ledger::EncodeToPointer(ticket), &queue,
+                                      LedgerRelease, MakeToken(1), "s7"),
               "S7 提交必须成功");
         Check(queue.ReservedCount() == 0, "S7 提交后不得残留预留");
         Check(queue.PendingCount() == 1, "S7 队列必须持有一条记录");
@@ -389,14 +390,15 @@ namespace
               "S7 重复销毁必须可判定为已销毁");
 
         // 空指针与无效票据（编码为 0）都必须被拒；被拒不消耗预留、不入队、不销毁。
-        Check(queue.Reserve(), "S7 追加预留必须成功");
-        Check(!queue.CommitReservation(nullptr, &queue, LedgerRelease, MakeToken(2), "s7-null"),
+        Check(queue.Reserve(reservation, 20, 1), "S7 追加预留必须成功");
+        Check(!queue.CommitReservation(reservation, 20, 1, nullptr, &queue, LedgerRelease,
+                                       MakeToken(2), "s7-null"),
               "S7 空票据必须被拒");
-        Check(!queue.CommitReservation(Ledger::EncodeToPointer(Ticket()), &queue, LedgerRelease,
-                                       MakeToken(3), "s7-invalid"),
+        Check(!queue.CommitReservation(reservation, 20, 1, Ledger::EncodeToPointer(Ticket()), &queue,
+                                       LedgerRelease, MakeToken(3), "s7-invalid"),
               "S7 无效票据编码为 0，同样必须被拒");
         Check(queue.PendingCount() == 0, "S7 被拒的提交不得入队");
-        queue.CancelReservation();
+        Check(queue.CancelReservation(reservation), "S7 收尾取消必须成功");
         Check(queue.ReservedCount() == 0, "S7 收尾不得残留预留");
         Check(Payload::destroyed == destroyed_before + 1, "S7 被拒的票据不得销毁任何载荷");
 
@@ -405,9 +407,9 @@ namespace
         const Ticket dt = Ledger::Instance().Adopt(drainee, &queue);
         Check(dt.IsValid(), "S7 前置：drain 载荷已登记");
         Check(Ledger::Instance().MarkInFlight(dt), "S7 前置：drain 载荷标记在途");
-        Check(queue.Reserve(), "S7 drain 前置预留必须成功");
-        Check(queue.CommitReservation(Ledger::EncodeToPointer(dt), &queue, LedgerRelease,
-                                      MakeToken(4), "s7-drain"),
+        Check(queue.Reserve(reservation, 21, 1), "S7 drain 前置预留必须成功");
+        Check(queue.CommitReservation(reservation, 21, 1, Ledger::EncodeToPointer(dt), &queue,
+                                      LedgerRelease, MakeToken(4), "s7-drain"),
               "S7 有效票据必须入队");
         Check(queue.PendingCount() == 1, "S7 收尾队列持有一条记录");
 

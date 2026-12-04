@@ -269,35 +269,37 @@ void TestReservationContract()
     int dummy = 0;
     auto release = [](void *, void *) {};
 
+    DeferredRetirementQueue::RetirementReservation reservation;
+
     // 没有预留就提交：必须拒绝，且不产生记录。
-    Check(!queue.CommitReservation(&dummy, nullptr, release, MakeToken(1)),
+    Check(!queue.CommitReservation(reservation, 1, 1, &dummy, nullptr, release, MakeToken(1)),
           "Q6 未预留的提交必须被拒");
     Check(queue.PendingCount() == 0, "Q6 未预留不得入队");
 
     // 预留后被取消：不得留下记录或占用预留。
-    Check(queue.Reserve(), "Q6 首次预留必须成功");
+    Check(queue.Reserve(reservation, 1, 1), "Q6 首次预留必须成功");
     Check(queue.ReservedCount() == 1, "Q6 预留计数必须为 1");
-    queue.CancelReservation();
+    Check(queue.CancelReservation(reservation), "Q6 取消必须成功");
     Check(queue.ReservedCount() == 0, "Q6 取消后预留计数必须归零");
     Check(queue.PendingCount() == 0, "Q6 取消不得入队");
 
     // 一次预留只能提交一次（不可重复使用/误提交给两个资源）。
-    Check(queue.Reserve(), "Q6 第二次预留必须成功");
-    Check(queue.CommitReservation(&dummy, nullptr, release, MakeToken(2)),
+    Check(queue.Reserve(reservation, 2, 1), "Q6 第二次预留必须成功");
+    Check(queue.CommitReservation(reservation, 2, 1, &dummy, nullptr, release, MakeToken(2)),
           "Q6 预留后提交必须成功");
     Check(queue.ReservedCount() == 0, "Q6 提交必须消费预留");
     Check(queue.PendingCount() == 1, "Q6 提交必须入队一条");
 
     int second = 0;
-    Check(!queue.CommitReservation(&second, nullptr, release, MakeToken(3)),
+    Check(!queue.CommitReservation(reservation, 2, 1, &second, nullptr, release, MakeToken(3)),
           "Q6 同一预留不得重复提交");
     Check(queue.PendingCount() == 1, "Q6 重复提交不得入队");
 
     // 提交要求有效凭据：无效 token 不得被收下。
-    Check(queue.Reserve(), "Q6 第三次预留必须成功");
-    Check(!queue.CommitReservation(&second, nullptr, release, GpuSubmissionToken()),
+    Check(queue.Reserve(reservation, 3, 1), "Q6 第三次预留必须成功");
+    Check(!queue.CommitReservation(reservation, 3, 1, &second, nullptr, release, GpuSubmissionToken()),
           "Q6 无效凭据的提交必须被拒");
-    queue.CancelReservation();
+    Check(queue.CancelReservation(reservation), "Q6 被拒后票据必须仍可取消");
     Check(queue.PendingCount() == 1, "Q6 无效提交不得入队");
 }
 

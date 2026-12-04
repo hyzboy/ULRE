@@ -26,6 +26,7 @@
 
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/sync/Atomic.h>
 
 namespace hgl::graph
 {
@@ -79,7 +80,9 @@ namespace hgl::graph
             uint64 rejected_no_token = 0;   ///< 因 token 无效被拒（永远无法证明完成）
             uint64 rejected_no_release = 0; ///< 因缺释放回调被拒
             uint64 rejected_capacity = 0;   ///< 预留容量失败（记录数组无法增长）
-            uint64 rejected_reservation = 0;///< 预留票据无效/已消费/不匹配
+            uint64 rejected_reservation = 0;///< 预留票据无效/已消费/查无此票
+            uint64 rejected_foreign_queue = 0;///< 票据由别的队列发出（拒绝且不作废）
+            uint64 rejected_binding = 0;    ///< 票据绑定的资源与提交的资源不一致
             uint64 unknown_kept      = 0;   ///< 因 Unknown 而保留的次数（累计）
         };
 
@@ -88,13 +91,21 @@ namespace hgl::graph
          *
          * 用计数代替票据时，任何调用者都能「借」别人的预留去提交自己的载荷。
          * 票据把预留言明绑定到一次提交：不可复制、移动后源失效、只能消费一次。
+         *
+         * 票据同时绑定**队列身份**与**资源身份**：
+         *  - 队列身份用递增序号而不是 `this` 地址 —— 同址重建的两个队列不得
+         *    互相认领对方的票据（地址相同 ≠ 同一个队列）；
+         *  - 资源身份是槽位 index/generation —— 拿 A 资源的预留去提交 B 资源
+         *    的载荷必须被拒，否则「一次预留对应一次提交」就只是口号。
          */
         class RetirementReservation
         {
         private:
 
-            uint64 id         = 0;
-            uint32 generation = 0;
+            uint64 queue_id            = 0;
+            uint64 id                  = 0;
+            uint32 resource_index      = 0;
+            uint32 resource_generation = 0;
 
             friend class DeferredRetirementQueue;
 
@@ -106,64 +117,84 @@ namespace hgl::graph
             RetirementReservation &operator=(const RetirementReservation &) = delete;
 
             RetirementReservation(RetirementReservation &&other) noexcept
-                : id(other.id), generation(other.generation)
+                : queue_id(other.queue_id), id(other.id),
+                  resource_index(other.resource_index),
+                  resource_generation(other.resource_generation)
             {
-                other.id         = 0;
-                other.generation = 0;
+                other.Reset();
             }
 
+            /**
+             * 移动赋值 = **交换**，不是覆盖。
+             *
+             * 覆盖会把目标原有的票据静默丢弃：那张预留再也无人能取消，容量永久
+             * 泄漏。交换让旧票据转交给源，调用方仍有机会取消它。
+             */
             RetirementReservation &operator=(RetirementReservation &&other) noexcept
             {
                 if (this == &other)
                     return *this;
 
-                id         = other.id;
-                generation = other.generation;
+                const uint64 old_queue_id            = queue_id;
+                const uint64 old_id                  = id;
+                const uint32 old_resource_index      = resource_index;
+                const uint32 old_resource_generation = resource_generation;
 
-                other.id         = 0;
-                other.generation = 0;
+                queue_id            = other.queue_id;
+                id                  = other.id;
+                resource_index      = other.resource_index;
+                resource_generation = other.resource_generation;
+
+                other.queue_id            = old_queue_id;
+                other.id                  = old_id;
+                other.resource_index      = old_resource_index;
+                other.resource_generation = old_resource_generation;
+
                 return *this;
             }
 
             bool IsValid() const noexcept { return id != 0; }
             uint64 Id() const noexcept { return id; }
-            uint32 Generation() const noexcept { return generation; }
+            uint64 QueueId() const noexcept { return queue_id; }
+            uint32 ResourceIndex() const noexcept { return resource_index; }
+            uint32 ResourceGeneration() const noexcept { return resource_generation; }
 
             void Reset() noexcept
             {
-                id         = 0;
-                generation = 0;
+                queue_id            = 0;
+                id                  = 0;
+                resource_index      = 0;
+                resource_generation = 0;
             }
         };
 
     private:
 
+        /// 稳定队列身份：递增序号而不是 `this` 地址（同址重建不得互相认领票据）。
+        const uint64 queue_id;
+
+        static uint64 NextQueueId() noexcept
+        {
+            static atom_uint64 counter {1};
+            return counter.fetch_add(1);
+        }
+
         ValueArray<Record> records;
         Stats              stats;
-
-        /// 已预留但未提交的记录容量数（`Reserve → Commit/Cancel` 成对使用）。
-        uint32 reserved = 0;
 
         /// 票据式预留：本队列发出的未消费票据 ID。
         ValueArray<uint64> active_reservations;
         uint64             next_reservation_id = 1;
 
-        /// 消费一张票据：只有确实由本队列发出且未消费过的票据才返回 true。
-        bool ConsumeReservation(RetirementReservation &reservation) noexcept
+        /// 查找一张本队列发出且未消费的票据；返回下标，查无返回 -1。
+        /// **不消费、不作废** —— 消费只发生在记录确实落地之后。
+        int FindActiveReservation(const uint64 id) const noexcept
         {
-            if (!reservation.IsValid())
-                return false;
-
             for (int i = 0; i < active_reservations.GetCount(); ++i)
-                if (active_reservations[i] == reservation.id)
-                {
-                    active_reservations.Delete(i);
-                    reservation.Reset();
-                    return true;
-                }
+                if (active_reservations[i] == id)
+                    return i;
 
-            reservation.Reset();
-            return false;
+            return -1;
         }
 
         /// 泵动期间的重入计数：回调里再调用 Pump 时**延后**到外层循环，
@@ -175,53 +206,31 @@ namespace hgl::graph
 
     public:
 
-        DeferredRetirementQueue() = default;
+        DeferredRetirementQueue() : queue_id(NextQueueId()) {}
 
-        /**
-         * 预留一条记录容量。成功后可保证 `CommitReservation` 不分配、不失败。
-         *
-         * 这是「先准备、后变更」事务的队列侧一半：退役流程必须先拿到预留，
-         * 才能去让句柄失效；预留失败 ⇒ 资源仍是 Alive、所有权不变。
-         */
-        bool Reserve() noexcept
-        {
-            try
-            {
-                if (inject_reserve_failure)
-                    throw int(0);
+        DeferredRetirementQueue(const DeferredRetirementQueue &) = delete;
+        DeferredRetirementQueue &operator=(const DeferredRetirementQueue &) = delete;
 
-                records.Reserve(records.GetCount() + ReservedCount() + 1);
-            }
-            catch (...)
-            {
-                ++stats.rejected_capacity;
-                return false;
-            }
-
-            ++reserved;
-            return true;
-        }
-
-        /// 取消一次未使用的预留（准备阶段失败/回滚）。
-        void CancelReservation() noexcept
-        {
-            if (reserved > 0)
-                --reserved;
-        }
+        /// 本队列的稳定身份（诊断/测试：同址重建必须得到不同值）。
+        uint64 QueueId() const noexcept { return queue_id; }
 
         /// 已预留但尚未提交的数量（诊断/对账用）。
         uint32 ReservedCount() const noexcept
         {
-            return reserved + static_cast<uint32>(active_reservations.GetCount());
+            return static_cast<uint32>(active_reservations.GetCount());
         }
 
         /**
-         * 票据式预留：返回不可复制的预留票据。
+         * 票据式预留：返回不可复制、绑定队列与资源的预留票据。
          *
-         * 与计数式 `Reserve()` 并存：令牌路径让「哪一次预留」可判定，
-         * 提交时必须带回同一张票据，不能拿别人的预留去提交另一个载荷。
+         * 这是「先准备、后变更」事务的队列侧一半：退役流程必须先拿到预留，
+         * 才能去让句柄失效；预留失败 ⇒ 资源仍是 Alive、所有权不变。
+         *
+         * 计数式预留已删除 —— 计数无法回答「哪一次预留」，任何调用者都能借
+         * 别人的预留提交自己的载荷。
          */
-        bool Reserve(RetirementReservation &out_reservation) noexcept
+        bool Reserve(RetirementReservation &out_reservation,
+                     const uint32 resource_index, const uint32 resource_generation) noexcept
         {
             out_reservation.Reset();
 
@@ -232,6 +241,7 @@ namespace hgl::graph
 
                 records.Reserve(records.GetCount() + ReservedCount() + 1);
                 active_reservations.Reserve(active_reservations.GetCount() + 1);
+                active_reservations.Add(next_reservation_id);   // 容量已预留：不应抛异常
             }
             catch (...)
             {
@@ -239,27 +249,55 @@ namespace hgl::graph
                 return false;
             }
 
-            out_reservation.id         = next_reservation_id++;
-            out_reservation.generation = static_cast<uint32>(out_reservation.id & 0xFFFFFFFFull);
-            active_reservations.Add(out_reservation.id);
+            out_reservation.queue_id            = queue_id;
+            out_reservation.id                  = next_reservation_id++;
+            out_reservation.resource_index      = resource_index;
+            out_reservation.resource_generation = resource_generation;
 
             return true;
         }
 
-        /// 票据式取消：票据作废，容量归还；重复取消或无效票据被拒。
+        /**
+         * 票据式取消：票据作废，容量归还。
+         *
+         * 外来队列的票据**拒绝且不作废** —— 作废别人手里的票据等于替别人回滚。
+         */
         bool CancelReservation(RetirementReservation &reservation) noexcept
         {
-            if (!ConsumeReservation(reservation))
+            if (!reservation.IsValid())
             {
                 ++stats.rejected_reservation;
                 return false;
             }
 
+            if (reservation.queue_id != queue_id)
+            {
+                ++stats.rejected_foreign_queue;
+                return false;
+            }
+
+            const int slot = FindActiveReservation(reservation.id);
+
+            if (slot < 0)
+            {
+                ++stats.rejected_reservation;
+                return false;
+            }
+
+            active_reservations.Delete(slot);
+            reservation.Reset();
             return true;
         }
 
-        /// 票据式提交：必须带回同一张票据；消费后票据失效（不能重复提交）。
+        /**
+         * 票据式提交：必须带回本队列发出、绑定同一资源、且未消费的票据。
+         *
+         * 顺序纪律：**先落地记录，再消费票据**。反过来时 `records.Add` 一旦
+         * 抛出，票据已作废而记录没入队 —— 那份容量就永久消失了。
+         * 任何拒绝路径都不消费、不作废票据，调用方仍可取消它归还容量。
+         */
         bool CommitReservation(RetirementReservation &reservation,
+                               const uint32 resource_index, const uint32 resource_generation,
                                void *payload, void *owner, DeferredReleaseFn release,
                                const GpuSubmissionToken &token,
                                const char *reason = nullptr) noexcept
@@ -270,7 +308,28 @@ namespace hgl::graph
                 return false;
             }
 
-            if (!ConsumeReservation(reservation))
+            if (!reservation.IsValid())
+            {
+                ++stats.rejected_reservation;
+                return false;
+            }
+
+            if (reservation.queue_id != queue_id)
+            {
+                ++stats.rejected_foreign_queue;
+                return false;
+            }
+
+            if (reservation.resource_index != resource_index ||
+                reservation.resource_generation != resource_generation)
+            {
+                ++stats.rejected_binding;
+                return false;
+            }
+
+            const int slot = FindActiveReservation(reservation.id);
+
+            if (slot < 0)
             {
                 ++stats.rejected_reservation;
                 return false;
@@ -292,6 +351,9 @@ namespace hgl::graph
                 ++stats.rejected_capacity;
                 return false;
             }
+
+            active_reservations.Delete(slot);
+            reservation.Reset();
 
             ++stats.total_enqueued;
             stats.pending_count = static_cast<uint32>(records.GetCount());
@@ -303,46 +365,6 @@ namespace hgl::graph
         void SetReserveFailureForTesting(const bool enabled) noexcept
         {
             inject_reserve_failure = enabled;
-        }
-
-        /**
-         * 提交一次预留：把记录并入队列。**不分配、不失败**（容量已预留）。
-         *
-         * @return false = 没有可用预留（调用方顺序错误）；此时记录未入队。
-         */
-        bool CommitReservation(void *payload, void *owner, DeferredReleaseFn release,
-                               const GpuSubmissionToken &token,
-                               const char *reason = nullptr) noexcept
-        {
-            if (reserved == 0 || !payload || !release || !token.IsValid())
-            {
-                ++stats.rejected_capacity;
-                return false;
-            }
-
-            --reserved;
-
-            Record record;
-            record.payload = payload;
-            record.owner   = owner;
-            record.release = release;
-            record.token   = token;
-            record.reason  = reason;
-
-            try
-            {
-                records.Add(record);   // 容量已预留：不应抛异常
-            }
-            catch (...)
-            {
-                ++stats.rejected_capacity;
-                return false;
-            }
-
-            ++stats.total_enqueued;
-            stats.pending_count = static_cast<uint32>(records.GetCount());
-
-            return true;
         }
 
     public:
