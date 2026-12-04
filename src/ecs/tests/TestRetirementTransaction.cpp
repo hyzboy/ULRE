@@ -18,6 +18,12 @@
 //   T15 免票据资格取自真实使用闭包：调用方布尔值不是 GPU 无使用证明。
 //   T16 提交违约：身份已失效就不得谎报 false，载荷转等待重试且恰好一次。
 //
+// 跨子系统交互（rh2-interaction-tests）：把卸载准入闸门接进退役事务。
+//   T17 依赖阻塞重试：阻塞期间环/队列一字未动；重试必须重新准备，不得复用旧快照；
+//   T18 预留失败/取消：拒绝时依赖边原样保留，容量归还后重试成功；推迟必须取消预留；
+//   T19 重复退休/归还：推迟窗口内重复退役与重复归还都不得重复交付；
+//   T20 owner 关闭：等待表在场时关闭被阻塞且可归因，清干净后经准入关闭，关闭后不复活。
+//
 // 纯 CPU：用可控 oracle 驱动完成判定，不依赖设备。
 // 运行：`TestRetirementTransaction`，退出码 0 = 全部通过。
 
@@ -27,6 +33,8 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/ResourceUnloadAdmission.h>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -607,6 +615,289 @@ namespace
         Check(Payload::destroyed == destroyed_before + 1, "T16 载荷必须恰好销毁一次");
         Check(f.ring.Pump(&complete) == 0, "T16 不得重复销毁");
     }
+
+    // ── T17：依赖阻塞重试 —— 准入闸门与退役事务的组合 ────────────────────
+    //
+    // 环自己从不返回 RejectedDependents（「由上层准入保证」），所以「有依赖者就
+    // 不得退役」这条纪律完全落在调用方身上。这里把准入、环、队列、泵动接成一条
+    // 完整流程，钉住阻塞期间零副作用、重试必须重新准备、放行后恰好销毁一次。
+    void TestAdmissionBlockedRetryRetiresOnce()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+        ResourceUnloadAdmission admission(graph);
+
+        Payload *asset_payload = Fresh();
+        const GeometryHandle asset = f.ring.Acquire(asset_payload);
+        const ResourceRef asset_ref = ResourceRef::Of(asset);
+
+        // 依赖方与被依赖方同表同域：图只关心身份，不关心 kind 是否不同。
+        Payload *user_payload = Fresh();
+        const GeometryHandle user = f.ring.Acquire(user_payload);
+        const ResourceRef user_ref = ResourceRef::Of(user);
+
+        Check(graph.Add(user_ref, asset_ref, "assemble"), "T17 前置：登记依赖必须成功");
+
+        UnloadAdmission result;
+        const ResourceDependencyGraph::DependencySet blocked =
+            admission.PrepareSet(asset_ref, result);
+
+        Check(result == UnloadAdmission::BlockedByDependents, "T17 有依赖者时准入必须阻塞");
+        Check(blocked.count == 1, "T17 依赖者计数必须为 1");
+        Check(admission.CommitSet(asset_ref, blocked) == UnloadAdmission::BlockedByDependents,
+              "T17 复核后仍必须阻塞");
+
+        // 阻塞期间退役事务必须一字未动。
+        Check(f.slots.IsAlive(asset), "T17 阻塞后句柄必须仍然有效");
+        Check(f.ring.Resolve(asset) == asset_payload, "T17 阻塞后所有权不得改变");
+        Check(f.ring.GetStats().retired == 0, "T17 阻塞期间不得受理退役");
+        Check(f.ring.PendingRetirementCount() == 0, "T17 阻塞期间不得入队");
+        Check(f.queue.ReservedCount() == 0, "T17 阻塞期间不得留下预留");
+        Check(graph.GetStats().edge_count == 1, "T17 阻塞不得改变依赖集合");
+
+        // 解除最后一条依赖后：旧快照条数已变，复用必须被身份级复核拒绝。
+        Check(graph.Remove(user_ref, asset_ref, "assemble"), "T17 前置：解除依赖必须成功");
+        Check(admission.CanRetryAfterRelease(asset_ref), "T17 解除后必须报告可重试");
+        Check(admission.CommitSet(asset_ref, blocked) == UnloadAdmission::Revalidated,
+              "T17 重试不得复用阻塞期的旧快照");
+
+        UnloadAdmission retry_result;
+        const ResourceDependencyGraph::DependencySet fresh =
+            admission.PrepareSet(asset_ref, retry_result);
+
+        Check(retry_result == UnloadAdmission::Allowed, "T17 重新准备后必须允许");
+        Check(admission.CommitSet(asset_ref, fresh) == UnloadAdmission::Allowed,
+              "T17 重新准备后复核必须允许");
+
+        const int destroyed_before = Payload::destroyed;
+
+        Check(f.ring.RetireDetailed(asset, MakeToken(100), "admitted")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::Retired,
+              "T17 准入放行后退役必须受理");
+        Check(!f.slots.IsAlive(asset), "T17 受理后句柄必须立即失效");
+
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+
+        Check(f.ring.Pump(&complete) == 1, "T17 完成后必须销毁恰好一次");
+        Check(Payload::destroyed == destroyed_before + 1, "T17 载荷必须恰好销毁一次");
+        Check(f.ring.Pump(&complete) == 0, "T17 不得重复销毁");
+
+        Check(f.ring.Retire(user, MakeToken(101)), "T17 依赖方退役必须受理");
+        Check(f.ring.Pump(&complete) == 1, "T17 依赖方必须恰好销毁一次");
+    }
+
+    // ── T18：预留失败/取消 × 依赖阻塞 ────────────────────────────────────
+    void TestReserveFailureKeepsDependencyAndRetries()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+        ResourceUnloadAdmission admission(graph);
+
+        Payload *asset_payload = Fresh();
+        const GeometryHandle asset = f.ring.Acquire(asset_payload);
+        const ResourceRef asset_ref = ResourceRef::Of(asset);
+
+        Payload *user_payload = Fresh();
+        const GeometryHandle user = f.ring.Acquire(user_payload);
+        const ResourceRef user_ref = ResourceRef::Of(user);
+
+        Check(graph.Add(user_ref, asset_ref, "assemble"), "T18 前置：登记依赖必须成功");
+
+        const int destroyed_before = Payload::destroyed;
+
+        // ① 队列预留失败：句柄、载荷、依赖边三者都必须原样保留。
+        f.queue.SetReserveFailureForTesting(true);
+
+        Check(f.ring.RetireDetailed(asset, MakeToken(110), "reserve-fail")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RejectedQueue,
+              "T18 预留失败必须报 RejectedQueue");
+        Check(f.slots.IsAlive(asset), "T18 预留失败后句柄必须仍然有效");
+        Check(f.ring.Resolve(asset) == asset_payload, "T18 载荷必须仍归原 owner");
+        Check(graph.GetStats().edge_count == 1, "T18 预留失败不得摘掉依赖边");
+        Check(f.queue.ReservedCount() == 0, "T18 失败不得留下预留");
+        Check(f.ring.PendingRetirementCount() == 0, "T18 失败不得入队");
+        Check(Payload::destroyed == destroyed_before, "T18 失败不得销毁");
+        Check(f.ring.GetStats().rejected_queue == 1, "T18 拒绝必须可归因");
+
+        f.queue.SetReserveFailureForTesting(false);
+
+        // ② 队列已恢复但依赖仍在：准入仍必须阻塞，不得借恢复之名放行。
+        UnloadAdmission result;
+        const ResourceDependencyGraph::DependencySet blocked =
+            admission.PrepareSet(asset_ref, result);
+
+        Check(result == UnloadAdmission::BlockedByDependents,
+              "T18 依赖未解除时准入必须仍阻塞");
+        Check(admission.CommitSet(asset_ref, blocked) == UnloadAdmission::BlockedByDependents,
+              "T18 复核后仍必须阻塞");
+        Check(f.slots.IsAlive(asset), "T18 阻塞后句柄必须仍然有效");
+
+        // ③ 解除依赖后重试：必须成功且恰好销毁一次。
+        Check(graph.Remove(user_ref, asset_ref, "assemble"), "T18 前置：解除依赖必须成功");
+
+        UnloadAdmission retry_result;
+        const ResourceDependencyGraph::DependencySet fresh =
+            admission.PrepareSet(asset_ref, retry_result);
+
+        Check(retry_result == UnloadAdmission::Allowed, "T18 解除后必须允许");
+        Check(admission.CommitSet(asset_ref, fresh) == UnloadAdmission::Allowed,
+              "T18 复核必须允许");
+        Check(f.ring.Retire(asset, MakeToken(111)), "T18 重试退役必须受理");
+
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+
+        Check(f.ring.Pump(&complete) == 1, "T18 重试后必须恰好销毁一次");
+        Check(Payload::destroyed == destroyed_before + 1, "T18 载荷必须恰好销毁一次");
+
+        // ④ 取消路径：借用未归还 ⇒ 预留必须取消、容量归还，载荷留在等待表。
+        Payload *deferred_payload = Fresh();
+        const GeometryHandle deferred = f.ring.Acquire(deferred_payload);
+
+        ResourceBorrow<GeometryAssetTag, Payload> borrow(f.slots, deferred);
+        Check(borrow.IsValid(), "T18 前置：借用必须成功");
+
+        Check(f.ring.RetireDetailed(deferred, MakeToken(112), "cancel-path")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RetiredPendingUses,
+              "T18 借用未归还必须受理并推迟");
+        Check(f.queue.ReservedCount() == 0, "T18 推迟必须取消预留、归还容量");
+        Check(f.ring.PendingRetirementCount() == 0, "T18 推迟时不得入队");
+        Check(f.ring.WaitingBorrowCount() == 1, "T18 载荷必须留在等待表");
+        Check(Payload::destroyed == destroyed_before + 1, "T18 推迟时不得销毁");
+
+        borrow.Reset();
+
+        Check(f.ring.Pump(&complete) == 1, "T18 归还后必须补交并恰好销毁一次");
+        Check(f.ring.GetStats().committed_deferred == 1, "T18 必须计入补交");
+        Check(f.ring.WaitingBorrowCount() == 0, "T18 等待表必须清空");
+        Check(Payload::destroyed == destroyed_before + 2, "T18 推迟载荷必须恰好销毁一次");
+
+        Check(f.ring.Retire(user, MakeToken(113)), "T18 依赖方退役必须受理");
+        Check(f.ring.Pump(&complete) == 1, "T18 依赖方必须恰好销毁一次");
+    }
+
+    // ── T19：重复退休/归还 × 准入放行 ────────────────────────────────────
+    void TestDuplicateRetireAndReturnDuringDefer()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+        ResourceUnloadAdmission admission(graph);
+
+        Payload *payload = Fresh();
+        const GeometryHandle handle = f.ring.Acquire(payload);
+        const ResourceRef ref = ResourceRef::Of(handle);
+
+        UnloadAdmission result;
+        const ResourceDependencyGraph::DependencySet prepared =
+            admission.PrepareSet(ref, result);
+
+        Check(result == UnloadAdmission::Allowed, "T19 前置：无依赖必须允许");
+        Check(admission.CommitSet(ref, prepared) == UnloadAdmission::Allowed,
+              "T19 前置：复核必须允许");
+
+        ResourceBorrow<GeometryAssetTag, Payload> borrow(f.slots, handle);
+        Check(borrow.IsValid(), "T19 前置：借用必须成功");
+
+        const int destroyed_before = Payload::destroyed;
+
+        Check(f.ring.RetireDetailed(handle, MakeToken(120), "first")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RetiredPendingUses,
+              "T19 首次退役必须受理并推迟");
+        Check(f.ring.WaitingBorrowCount() == 1, "T19 必须记一条等待");
+
+        // ① 推迟窗口内重复退役：句柄已失效 ⇒ RejectedStale，不得重复入队/等待。
+        Check(f.ring.RetireDetailed(handle, MakeToken(121), "dup")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RejectedStale,
+              "T19 重复退役必须被拒");
+        Check(f.ring.GetStats().rejected_stale == 1, "T19 重复退役必须可归因");
+        Check(f.ring.WaitingBorrowCount() == 1, "T19 重复退役不得新增等待项");
+        Check(f.ring.PendingRetirementCount() == 0, "T19 重复退役不得入队");
+        Check(f.queue.ReservedCount() == 0, "T19 重复退役不得留下预留");
+
+        // ② 重复归还：第二次必须报告未归还，且不得提前清掉等待项或重复交付。
+        borrow.Reset();
+        Check(!borrow.IsValid(), "T19 归还后借用必须失效");
+
+        borrow.Reset();
+        Check(!f.slots.ReturnBorrow(handle), "T19 重复归还必须被拒");
+        Check(f.ring.WaitingBorrowCount() == 1, "T19 重复归还不得提前清掉等待项");
+
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+
+        Check(f.ring.Pump(&complete) == 1, "T19 必须恰好交付一次");
+        Check(Payload::destroyed == destroyed_before + 1, "T19 载荷必须恰好销毁一次");
+        Check(f.ring.GetStats().committed_deferred == 1, "T19 补交必须恰好一次");
+        Check(f.ring.Pump(&complete) == 0, "T19 不得重复销毁");
+
+        // ③ 销毁之后再退役同一句柄：仍必须被拒，身份绝不复活。
+        Check(f.ring.RetireDetailed(handle, MakeToken(122), "after-destroy")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RejectedStale,
+              "T19 销毁后重复退役必须被拒");
+        Check(Payload::destroyed == destroyed_before + 1, "T19 销毁计数不得再变");
+    }
+
+    // ── T20：owner 关闭 × 推迟退役 ───────────────────────────────────────
+    void TestOwnerCloseWaitsForDeferredRetirement()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        Payload *payload = Fresh();
+        const GeometryHandle handle = f.ring.Acquire(payload);
+
+        ResourceBorrow<GeometryAssetTag, Payload> borrow(f.slots, handle);
+        Check(borrow.IsValid(), "T20 前置：借用必须成功");
+        Check(f.ring.RetireDetailed(handle, MakeToken(130), "deferred")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RetiredPendingUses,
+              "T20 退役必须受理并推迟");
+
+        const int destroyed_before = Payload::destroyed;
+
+        // ① 等待表在场 ⇒ owner 关闭必须被阻塞，且占用可归因。
+        GeoMap::CloseBlockers blockers;
+
+        Check(f.slots.TryClose(&graph, &blockers) == GeoMap::CloseResult::BlockedByUses,
+              "T20 借用未归还时关闭必须被阻塞");
+        Check(blockers.borrow_slots == 1, "T20 必须报出借用占用");
+        Check(blockers.dependency_leases == 0, "T20 无租约时不得误报租约占用");
+        Check(!f.slots.ClosedViaAdmission(), "T20 阻塞时不得记为经准入关闭");
+        Check(Payload::destroyed == destroyed_before, "T20 关闭被阻塞不得销毁载荷");
+
+        // ② 关闭尝试已让旧句柄失效：此后不得新生产。
+        Check(!f.slots.IsAlive(handle), "T20 关闭尝试后旧句柄必须失效");
+
+        const GeometryHandle rejected = f.ring.Acquire(Fresh());
+        Check(!rejected.IsValid(), "T20 关闭后不得新生产");
+        Check(Payload::destroyed == destroyed_before + 1,
+              "T20 被拒的新载荷必须回滚销毁，不得泄漏");
+
+        // ③ 归还 + 泵动清干净后，关闭必须经准入成功。
+        borrow.Reset();
+
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+
+        Check(f.ring.Pump(&complete) == 1, "T20 归还且完成后必须恰好销毁一次");
+        Check(Payload::destroyed == destroyed_before + 2, "T20 载荷必须恰好销毁一次");
+        Check(f.ring.WaitingBorrowCount() == 0, "T20 等待表必须清空");
+
+        Check(f.slots.TryClose(&graph, &blockers) == GeoMap::CloseResult::Closed,
+              "T20 占用清完后关闭必须成功");
+        Check(f.slots.ClosedViaAdmission(), "T20 必须记为经准入关闭");
+        Check(!blockers.Any(), "T20 成功关闭时不得残留占用");
+
+        // ④ 关闭后：泵动不得复活，重复退役/归还必须被拒，重复关闭可判定。
+        Check(f.ring.Pump(&complete) == 0, "T20 关闭后泵动不得再销毁");
+        Check(Payload::destroyed == destroyed_before + 2, "T20 关闭后销毁计数不得再变");
+        Check(f.ring.RetireDetailed(handle, MakeToken(131), "after-close")
+                  == ResourceRetirementRing<GeometryAssetTag, Payload>::RetireResult::RejectedStale,
+              "T20 关闭后重复退役必须被拒");
+        Check(!f.slots.ReturnBorrow(handle), "T20 关闭后重复归还必须被拒");
+        Check(f.slots.TryClose(&graph, &blockers) == GeoMap::CloseResult::AlreadyClosed,
+              "T20 重复关闭必须可判定");
+    }
 }//namespace
 
 int main()
@@ -627,6 +918,10 @@ int main()
     TestCommitDoesNotAllocate();
     TestCpuOnlyNeedsRealDomainProof();
     TestCommitViolationDefersInsteadOfLying();
+    TestAdmissionBlockedRetryRetiresOnce();
+    TestReserveFailureKeepsDependencyAndRetries();
+    TestDuplicateRetireAndReturnDuringDefer();
+    TestOwnerCloseWaitsForDeferredRetirement();
 
     if (g_failed != 0)
     {
