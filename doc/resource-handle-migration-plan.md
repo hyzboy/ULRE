@@ -6,17 +6,31 @@
 > 该步的**机制与单测**通过，**不表示**该资源类型已完成全链路迁移，也不表示生产
 > 热卸载已打通。第一轮把 16 项任务全部标为完成，超出了实际覆盖范围，该结论作废。
 >
+> **第二次订正（2026-12-04，rh0-reconcile）**：紧随其后的 13 个提交同样没有一项
+> 达到原验收，逐项结论与反例见 `doc/resource-handle-reaudit.md`。本文不再作为
+> 任何「已完成」的证据来源。另须撤回一条错误的安全结论：**「域 Alive 检查可以
+> 保证 owner 已销毁但内存仍可读时旧句柄必然安全」不成立**——通过悬空表/owner
+> 指针调用成员函数本身已经是未定义行为，域检查发生在解引用之后，无法挽救。
+>
 > 后续整改的**唯一范围真源**是：
 > - `doc/resource-handle-inventory.md`（资源持有关系实测清单）
 > - `doc/resource-handle-baseline.md`（双构建配置真实基线）
-> - 会话计划 `plan.md`（12 阶段 / 98 步执行编排）
+> - `doc/resource-handle-reaudit.md`（13 个提交的逐项复核）
+> - `doc/resource-handle-evidence-gate.md`（完成证据门禁）
+> - 会话计划 `plan.md`（13 阶段 / 114 步执行编排，含真实资源试点门禁）
 >
 > 本文中被替代的契约：**64-bit 布局**（原 §3.1）改为 128-bit 身份
 > （`domain_id:64 | kind:8 | slot:24 | generation:32`，域记录独立保存完整
 > `uint64` 设备代际）。原 `ToUint64/FromUint64` 与三参数 `Make` 将被删除，不再
 > 作为对外契约。阅读本文时 §3.1 与 §5 的位宽描述仅作历史记录。
 >
-> 第一轮遗留的具体缺口见 §7.4 与 §7.6。
+> **不保留兼容层**（用户 2026-12-04 确认）：本项目处于 0→1 开发阶段，全部调用者
+> （引擎、示例、测试、诊断协议、工具）随新契约同步迁移；旧接口、别名、兼容重载、
+> 适配 shim、双轨解析与旧版本 fallback 一律删除，不以「保留旧入口方便调用」作为
+> 过渡方案。「未迁移类型继续禁止热卸载」是安全门禁，不是接口兼容。
+>
+> 第一轮遗留的具体缺口见 §7.4 与 §7.6；第二轮（13 个提交）的缺口见
+> `doc/resource-handle-reaudit.md` §1–§2。
 
 本文的结论全部来自当前分支 `feat/resource-handle-infrastructure` 的代码实测，
 不引用历史报告。
@@ -230,7 +244,7 @@ Registry 内部:  GenerationalSlotMap<Payload>  ← 句柄真源
 
 ## 7. 交付结果（P1–P5 实测）
 
-### 7.1 已交付（全部有独立提交与独立验证）
+### 7.1 已交付的机制与单测（**不代表**资源类型迁移完成）
 
 | 步骤 | 提交 | 新增/关键测试 | 结果 |
 | :--- | :--- | :--- | :--- |
@@ -294,6 +308,10 @@ Registry 内部:  GenerationalSlotMap<Payload>  ← 句柄真源
 | 保留裸回退 | `MaterialRuntimePipelineTable::ValidatePipeline`、`GPUModelRefComponent::GetTemplateID` | 句柄失效仍可能返回旧缓存/旧行号，与 fail-closed 目标相反 |
 | 遥测按 kind 覆盖 | `ResourceTelemetryLedger::Publish` | 多 pass / 多上下文互相覆盖；峰值不是同时存活峰值 |
 | 机制测试用假载荷 | `TestHotUnloadStressGPU` 提交空命令、载荷为 CPU 计数结构 | 只证明回调时机，不证明真实 GPU 资源热卸载 |
+| **借用租约持有裸槽表**（第二轮） | `ResourceBorrow.h:37,103` | 表先销毁时归还访问悬空指针；域 Alive 检查无法挽救，因为解引用已发生 |
+| **借用与退休所有权冲突**（第二轮） | `ResourceRetirementRing.h:123-136` + `GenerationalSlotMap.h:452` | 有借用时 `Release` 返回空，环已入队却报失败；队列可因 GPU 完成销毁仍被 CPU 借用的载荷，槽表还会再次交出同一指针 |
+| **依赖图只校验域存活**（第二轮） | `ResourceDependencyGraph.h:329-331` | 域活即接受任意伪造/陈旧句柄；无跨设备策略，且未接入任何卸载准入 |
+| **关闭无租约准入**（第二轮） | `GenerationalSlotMap.h:177-190` | `CloseDomain` 不检查借用、不返回 Blocked，与计划要求的关闭协议冲突 |
 
 ### 7.5 迁移指南（给后续调用点）
 
