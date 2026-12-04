@@ -1,0 +1,66 @@
+{
+  "task": "rh1-device-resolve",
+  "kind": "implementation",
+  "commit": "d8281737a",
+  "prerequisites": [
+    {
+      "id": "rh1-handle128",
+      "status": "done",
+      "evidence": "commit e831536ab",
+      "commit": "e831536ab"
+    },
+    {
+      "id": "rh1-authority-access",
+      "status": "done",
+      "evidence": "commit fed4435be",
+      "commit": "fed4435be"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "完整设备代际比较",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceDomainResolve.cpp:241-262 R8：设备代际一致时可分配可解析；被拒后表侧代际保持原值（不存在半更新）、域记录未被改动、旧句柄仍可解析"
+    },
+    {
+      "item": "禁止原地改代际",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceDomainResolve.cpp:253 断言已发出身份后原地改设备代际被拒绝；:267-269 断言代际失配后旧句柄拒绝解析、旧表拒绝新分配；:111-114 断言 Closed 域不得再分配新身份"
+    },
+    {
+      "item": "设备重建新域",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceHandleCore.cpp:174-200 G6：设备换代后两个旧句柄均解析失败并计入 stale_resolve_count=2、表代际推进到 1、旧表拒绝新分配；重建新域后新句柄可解析到新载荷，且新域身份与原域不同"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceControlStore.h",
+    "src/ecs/tests/TestResourceHandleCore.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDomainResolve$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T22:59:34 在 build 配置运行；构建命令 `cmake --build build --config Debug --target TestResourceDomainResolve --parallel 2` 退出码 0，输出末行「  TestResourceDomainResolve.vcxproj -> E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe」"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDomainResolve$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T22:59:38 在 build-bridge 配置运行；构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomainResolve --parallel 2` 退出码 0，输出末行「  TestResourceDomainResolve.vcxproj -> E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe」"
+    }
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceDomainResolve --parallel 2",
+    "exit_code": 0,
+    "verified_at": "2026-12-04T22:59:34",
+    "notes": "2026-12-04T22:59:34 实测退出码 0；同一提交另在 build-bridge 配置重复验证（见 tests[1]）"
+  }
+}
