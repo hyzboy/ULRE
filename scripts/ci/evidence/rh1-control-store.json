@@ -1,0 +1,60 @@
+{
+  "task": "rh1-control-store",
+  "kind": "implementation",
+  "commit": "91d7ddbbc",
+  "prerequisites": [
+    {
+      "id": "rh1-domain",
+      "status": "done",
+      "evidence": "commit 864aab8f9",
+      "commit": "864aab8f9"
+    },
+    {
+      "id": "rh1-result-contract",
+      "status": "done",
+      "evidence": "commit f5d8d3eed",
+      "commit": "f5d8d3eed"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "控制块独立于 owner 存活",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceBorrow.cpp:341-376 B10：借用期内执行释放被推迟，句柄立即失效但已取到的借用载荷仍有效且内容可读（:360-368），控制块在 owner 已析构的窗口内独立存活"
+    },
+    {
+      "item": "归还安全",
+      "status": "met",
+      "evidence": "src\\ecs\\tests\\TestResourceBorrow.cpp:373-381 B10：借用归还后推迟释放真正完成，统计 borrow_released=1、borrowed_count=0，载荷可被观察者取走，无泄漏也无丢失"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceBorrow.h"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceBorrow$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T22:59:31 在 build 配置运行；构建命令 `cmake --build build --config Debug --target TestResourceBorrow --parallel 2` 退出码 0，输出末行「  TestResourceBorrow.vcxproj -> E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceBorrow.exe」"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceBorrow$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T22:59:33 在 build-bridge 配置运行；构建命令 `cmake --build build-bridge --config Debug --target TestResourceBorrow --parallel 2` 退出码 0，输出末行「  TestResourceBorrow.vcxproj -> E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceBorrow.exe」"
+    }
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceBorrow --parallel 2",
+    "exit_code": 0,
+    "verified_at": "2026-12-04T22:59:31",
+    "notes": "2026-12-04T22:59:31 实测退出码 0；同一提交另在 build-bridge 配置重复验证（见 tests[1]）"
+  }
+}
