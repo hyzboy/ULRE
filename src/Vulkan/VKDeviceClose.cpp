@@ -221,6 +221,17 @@ DeviceRetireVerdict EvaluateDeviceRetire(const ShutdownBlockage &blockage,bool h
     return verdict;
 }
 
+RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t total_rings)
+{
+    RingTeardownVerdict verdict;
+
+    verdict.registered = registered_rings>total_rings ? total_rings : registered_rings;
+    verdict.kept_alive = total_rings-verdict.registered;
+    verdict.wrapper_leak = verdict.registered!=0u;
+
+    return verdict;
+}
+
 DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,DeviceCloseReport &report)
 {
     report.status = DeviceCloseStatus::Error;

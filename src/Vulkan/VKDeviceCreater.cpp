@@ -836,6 +836,16 @@ VulkanDevice *VulkanDeviceCreater::CreateRenderDevice()
 
     VulkanDevice *device = new VulkanDevice(device_attr);
 
+    /* 命令池在 :788/:795 创建，那时包装器尚未构造、g_device_map 未登记，
+     * CreateCommandPool 里的 FromDevice 返回 nullptr，追踪被静默跳过。
+     * 结果是关闭时 UntrackObject 报「未登记/疑似重复销毁」的假阳性。
+     * 这里在包装器就绪后补登记，使创建与销毁的记账对称。 */
+    if(device_attr->cmd_pool)
+        device->TrackObject(VK_OBJECT_TYPE_COMMAND_POOL,(uint64_t)(uintptr_t)device_attr->cmd_pool,"Main Command Pool");
+
+    if(device_attr->transfer_cmd_pool && device_attr->transfer_cmd_pool!=device_attr->cmd_pool)
+        device->TrackObject(VK_OBJECT_TYPE_COMMAND_POOL,(uint64_t)(uintptr_t)device_attr->transfer_cmd_pool,"Transfer Command Pool");
+
 #if ULRE_ENABLE_PROFILING
     GpuQueryProfiler::Create(device);
 #endif

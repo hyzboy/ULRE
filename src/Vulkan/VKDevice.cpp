@@ -482,11 +482,25 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
 
     // 过静默点后仍留有记录并不等于泄漏：tracker 会自行回收 fence 槽位与记录。
     // 因此这里只留证据、不设闸门（真正的资源退休已由上面的贡献者执行）。
+    // 但「留存」必须逐条归因，不能靠静默成功推断：AuditRecords 给出终态分布，
+    // 只有不可归因项或在租证据才是真问题。
     if(io.records_left!=0u || io.leases_left!=0u)
     {
-        GLogWarning("[CLOSE] residual after quiesce: records=%u leases=%u rings=%u untracked=%llu",
-                    io.records_left,io.leases_left,io.rings_left,
-                    static_cast<unsigned long long>(io.untracked_ops));
+        const SubmissionTracker::RecordAudit audit=
+            attr->submission_tracker->AuditRecords();
+
+        if(audit.AllAccounted())
+        {
+            GLogInfo("[CLOSE] residual after quiesce 已逐条归因: records=%u (complete=%u provable=%u abandoned=%u) leases=0 rings=%u untracked=%llu",
+                     audit.total,audit.complete,audit.provable,audit.abandoned,io.rings_left,
+                     static_cast<unsigned long long>(io.untracked_ops));
+        }
+        else
+        {
+            GLogWarning("[CLOSE] residual after quiesce 未收口: records=%u unaccounted=%u (reserved=%u unproven=%u) leases=%u rings=%u untracked=%llu",
+                        audit.total,audit.unaccounted,audit.reserved,audit.unproven,audit.leases,
+                        io.rings_left,static_cast<unsigned long long>(io.untracked_ops));
+        }
     }
 
     return true;
@@ -686,7 +700,9 @@ void VulkanDevice::UntrackObject(VkObjectType type, uint64_t handle)
 #ifdef _DEBUG
     if (it == tracked_objects.end())
     {
-        LogWarning("[DESTROY-WARNING] Object not tracked - possible double destroy");
+        // 必须带上身份：否则「未登记」与「重复销毁」无法区分，也无法归因到具体对象。
+        LogWarning("[DESTROY-WARNING] %s 0x%llx 未在追踪表中（从未登记或已注销，需逐条归因）",
+                   ToString(type), static_cast<unsigned long long>(handle));
     }
 #endif//_DEBUG
 

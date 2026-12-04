@@ -1524,6 +1524,43 @@ uint32_t SubmissionTracker::GetRecordCount() const
     return count;
 }
 
+SubmissionTracker::RecordAudit SubmissionTracker::AuditRecords() const
+{
+    MutexLock lock(&state_lock);
+
+    RecordAudit audit;
+
+    for(int i=0;i<rings.GetCount();++i)
+    {
+        const SubmissionRing *ring=rings[i];
+
+        for(int j=ring->head;j<ring->records.GetCount();++j)
+        {
+            const SubmissionRecord &record=ring->records[j];
+
+            ++audit.total;
+            audit.leases+=record.lease_count;
+
+            switch(record.state)
+            {
+                case SubmissionRecordState::Complete:   ++audit.complete;   break;
+                case SubmissionRecordState::Abandoned:  ++audit.abandoned;  break;
+                case SubmissionRecordState::Reserved:   ++audit.reserved;   break;
+                case SubmissionRecordState::Submitted:
+                    if(IsProvableCompleteLocked(*ring,record))
+                        ++audit.provable;
+                    else
+                        ++audit.unproven;
+                    break;
+            }
+        }
+    }
+
+    audit.unaccounted=audit.reserved+audit.unproven;
+
+    return audit;
+}
+
 uint32_t SubmissionTracker::GetOutstandingLeaseCountLocked() const
 {
     uint32_t count=0;

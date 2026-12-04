@@ -530,9 +530,44 @@ public:
 
     bool IsClosed() const { return closed; }
 
-    /// 诊断：仍在环中的记录数与在租约总数（关闭时应为 0，否则说明租约泄漏）。
+    /**
+     * 诊断：仍在环中（未被回收）的记录数与在租约总数。
+     *
+     * ⚠ 记录数**不要求**关闭时为 0：`UnregisterRing` 只注销身份，记录与 fence 按设计
+     *   保活到环回收或设备销毁，静默点也不清空它们。因此「records!=0」本身不是泄漏，
+     *   必须用 `AuditRecords()` 逐条归因；真正的泄漏判据是租约数与不可归因数。
+     */
     uint32_t GetRecordCount() const;
     uint32_t GetOutstandingLeaseCount() const;
+
+    /**
+     * 逐条记录审计（R2）：把「关闭时仍留存 N 条记录」从聚合计数变成可逐条归因的事实。
+     *
+     * 每条留存记录必须落入下列之一，否则计入 `unaccounted`：
+     * - `Complete` / `Abandoned`：终态，仅待回收；
+     * - `Submitted` 且按环复用可证明完成（`IsProvableCompleteLocked`）：仅待回收。
+     * `Reserved` 与不可证明的 `Submitted` 都是**未收口**项，计入 `unaccounted`。
+     *
+     * 与 `CanClose()` 的 blockage 口径一致，但额外给出终态分布，使「26 条记录是否
+     * 仍需处理」可以被逐条判定，而不是靠 WaitIdle 成功或其他测试日志相同来推断。
+     */
+    struct RecordAudit
+    {
+        uint32_t total      = 0;   ///< 留存记录总数（== GetRecordCount()）
+        uint32_t complete   = 0;   ///< 终态 Complete
+        uint32_t abandoned  = 0;   ///< 终态 Abandoned（从未到达 GPU）
+        uint32_t provable   = 0;   ///< Submitted 但可证明完成
+        uint32_t reserved   = 0;   ///< 预留未绑定：未收口
+        uint32_t unproven   = 0;   ///< Submitted 且不可证明：未收口
+        uint32_t leases     = 0;   ///< 在租证据总数
+        uint32_t unaccounted= 0;   ///< reserved + unproven
+
+        /// 全部留存记录均已归因且无在租证据 —— 留存是设计行为，不是泄漏。
+        bool AllAccounted() const { return unaccounted==0u && leases==0u; }
+    };
+
+    /// 只读：在同一次 state_lock 采样内统计，不推进任何记录状态。
+    RecordAudit AuditRecords() const;
     uint64_t GetTotalReservations() const { return total_reservations; }
     uint64_t GetRejectedReservations() const { return rejected_reservations; }
 };//class SubmissionTracker

@@ -202,6 +202,27 @@ DeviceRetireVerdict EvaluateDeviceRetire(const ShutdownBlockage &blockage,bool h
                                          bool tracker_present,bool device_lost,bool quiesce_proven);
 
 /**
+ * 提交环拆除裁决（R2）：区分「wrapper 未注销」与「环被 tracker 有意保活」。
+ *
+ * 这两个量在 tracker 里是**不同**的口径，混用会制造假阳性告警：
+ * - `GetRegisteredRingCount()`：仍有 wrapper 在册（未注销）的环数 —— 这才是生命周期违规。
+ * - `GetRingCount()`：在册环总数，**含已注销但记录/fence 仍被保活者**。注销只交出身份，
+ *   不销毁 fence；仍在飞或仍被证据引用的记录由 tracker 保活到环回收或设备销毁。
+ *
+ * 因此「总数 != 0」不构成告警理由，只有「未注销数 != 0」才是。本函数把该口径固化成
+ * 一处纯函数，可在纯 CPU 台架逐条覆盖，避免调用点再次取错计数器。
+ */
+struct RingTeardownVerdict
+{
+    uint32_t registered = 0;    ///< 未注销的 wrapper 数：>0 即生命周期违规，也是 rings_left 的口径
+    uint32_t kept_alive = 0;    ///< 已注销但仍保活的环数：中性事实，不是泄漏
+    bool     wrapper_leak=false;///< registered>0
+};
+
+/// 纯函数：registered 超过 total 时按 total 夹紧（防御性，避免负数回绕）。
+RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t total_rings);
+
+/**
  * 按 §3.1 权威次序推进一次关闭仲裁。
  *
  * 语义：

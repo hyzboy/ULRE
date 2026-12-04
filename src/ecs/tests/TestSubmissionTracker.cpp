@@ -3086,6 +3086,202 @@ static int ScenarioFaultInjection()
     return 0;
 }
 
+/* ── R2：提交环拆除口径 / 留存记录逐条归因 ─────────────────────────────────── */
+
+/* 29：EvaluateRingTeardown 把「未注销」与「有意保活」分开。rc 561-566
+ *
+ * 真机缺陷复现口径：DeviceQueue 析构已注销唯一 wrapper，但记录/fence 仍被保活，
+ * 于是 GetRegisteredRingCount()==0 而 GetRingCount()==1。旧代码取后者当告警判据，
+ * 报出「仍有 1 个提交环未注销」的假阳性，并在闸门拒绝路径上夸大 rings_left。 */
+static int ScenarioRingTeardownVerdict()
+{
+    // 真机形状：全部已注销，但环仍保活 —— 不是泄漏，不得告警
+    {
+        const RingTeardownVerdict v=EvaluateRingTeardown(0u,1u);
+        if(!Check(!v.wrapper_leak,"已注销但保活的环不得判为 wrapper 泄漏"))
+            return 561;
+        if(!Check(v.registered==0u,"rings_left 口径必须是未注销数"))
+            return 561;
+        if(!Check(v.kept_alive==1u,"保活环数要作为中性事实带出"))
+            return 561;
+    }
+
+    // 真有 wrapper 没注销 —— 必须告警
+    {
+        const RingTeardownVerdict v=EvaluateRingTeardown(1u,1u);
+        if(!Check(v.wrapper_leak&&v.registered==1u,"未注销的 wrapper 必须判为泄漏"))
+            return 562;
+        if(!Check(v.kept_alive==0u,"未注销的环不算保活"))
+            return 562;
+    }
+
+    // 混合：2 个未注销 + 3 个已注销保活
+    {
+        const RingTeardownVerdict v=EvaluateRingTeardown(2u,5u);
+        if(!Check(v.wrapper_leak&&v.registered==2u&&v.kept_alive==3u,"混合口径必须分别计数"))
+            return 563;
+    }
+
+    // 空 tracker：两者皆 0，无泄漏也无保活
+    {
+        const RingTeardownVerdict v=EvaluateRingTeardown(0u,0u);
+        if(!Check(!v.wrapper_leak&&v.registered==0u&&v.kept_alive==0u,"空 tracker 必须是干净裁决"))
+            return 564;
+    }
+
+    // 防御性夹紧：registered>total 不得让 kept_alive 回绕成巨大无符号数
+    {
+        const RingTeardownVerdict v=EvaluateRingTeardown(7u,3u);
+        if(!Check(v.registered==3u&&v.kept_alive==0u,"registered 超过 total 必须按 total 夹紧"))
+            return 565;
+    }
+
+    // 与真实 tracker 的两个计数器对接：注销前后口径必须一致
+    {
+        SubmissionTracker tracker(kDevGen);
+        tracker.RegisterRing(901,MakeQueue(0x9000),2);
+        tracker.RegisterRing(902,MakeQueue(0x9000),2);
+
+        GpuSubmissionToken tok;
+        if(!Check(SubmitOnce(tracker,901,&tok),"环上提交必须成功"))
+            return 566;
+
+        const RingTeardownVerdict before=
+            EvaluateRingTeardown(tracker.GetRegisteredRingCount(),tracker.GetRingCount());
+        if(!Check(before.wrapper_leak&&before.registered==2u&&before.kept_alive==0u,
+                  "两个 wrapper 都在册时必须判为泄漏"))
+            return 566;
+
+        tracker.UnregisterRing(901);
+        tracker.UnregisterRing(902);
+
+        const RingTeardownVerdict after=
+            EvaluateRingTeardown(tracker.GetRegisteredRingCount(),tracker.GetRingCount());
+        if(!Check(!after.wrapper_leak,"全部注销后不得再判为泄漏（真机假阳性的根因）"))
+            return 566;
+        if(!Check(after.kept_alive==2u&&tracker.GetRingCount()==2u,
+                  "注销只交出身份，环与记录仍保活"))
+            return 566;
+    }
+
+    return 0;
+}
+
+/* 30：AuditRecords 逐条归因留存记录。rc 571-579
+ *
+ * 关闭时 records!=0 是设计行为（静默点不清空记录），因此「是否仍需处理」必须逐条
+ * 判定，不能靠 WaitIdle 成功推断。本场景固定每种状态的归因口径。 */
+static int ScenarioRecordAudit()
+{
+    // 空 tracker：无留存记录，自然全部已归因
+    {
+        SubmissionTracker tracker(kDevGen);
+        const SubmissionTracker::RecordAudit a=tracker.AuditRecords();
+        if(!Check(a.total==0u&&a.AllAccounted(),"空 tracker 的审计必须是干净的"))
+            return 571;
+    }
+
+    SubmissionTracker tracker(kDevGen);
+    tracker.RegisterRing(910,MakeQueue(0x9100),2);
+
+    // 刚提交、环复用不足 —— 不可证明，属于未收口项
+    GpuSubmissionToken t1;
+    if(!Check(SubmitOnce(tracker,910,&t1),"首次提交必须成功"))
+        return 572;
+    {
+        const SubmissionTracker::RecordAudit a=tracker.AuditRecords();
+        if(!Check(a.total==1u&&a.unproven==1u&&a.provable==0u,"新提交在复用证明前必须记为不可证明"))
+            return 572;
+        if(!Check(a.unaccounted==1u&&!a.AllAccounted(),"不可证明的记录不得被判为已归因"))
+            return 572;
+        if(!Check(a.leases==tracker.GetOutstandingLeaseCount(),"审计租约数必须与既有口径一致"))
+            return 572;
+    }
+
+    // 再提交两次：serial=1 的记录获得环复用证明（submit_count-serial>=fence_count）
+    GpuSubmissionToken t2,t3;
+    if(!Check(SubmitOnce(tracker,910,&t2)&&SubmitOnce(tracker,910,&t3),"后续提交必须成功"))
+        return 573;
+    {
+        const SubmissionTracker::RecordAudit a=tracker.AuditRecords();
+        if(!Check(a.total==3u&&a.provable==1u&&a.unproven==2u,"只有获得复用证明的记录才算已归因"))
+            return 573;
+        if(!Check(a.unaccounted==2u,"其余两条仍是未收口项"))
+            return 573;
+        if(!Check(a.total==tracker.GetRecordCount(),"审计总数必须等于 GetRecordCount"))
+            return 573;
+    }
+
+    // 预留未绑定 —— Reserved 也是未收口项，且可被 Abandon 处置
+    {
+        uint64_t serial=0;
+        uint32_t slot=0;
+        if(!Check(tracker.ReserveSubmission(910,&serial,&slot),"预留必须成功"))
+            return 574;
+
+        const SubmissionTracker::RecordAudit before=tracker.AuditRecords();
+        if(!Check(before.reserved==1u&&before.unaccounted==3u,"Reserved 必须计入未收口"))
+            return 574;
+
+        tracker.AbandonSubmission(910,serial,slot);
+
+        const SubmissionTracker::RecordAudit after=tracker.AuditRecords();
+        if(!Check(after.reserved==0u&&after.abandoned==1u,"Abandon 必须把 Reserved 改判为终态"))
+            return 575;
+        if(!Check(after.unaccounted==2u,"Abandoned 从未到达 GPU，属于已归因"))
+            return 575;
+    }
+
+    // 在租证据 —— 即使记录可证明，租约未归还也不得判为全部已归因
+    {
+        SubmissionEvidence held;
+        if(!Check(tracker.AcquireEvidence(t1,&held),"租约必须成功"))
+            return 576;
+
+        const SubmissionTracker::RecordAudit a=tracker.AuditRecords();
+        if(!Check(a.leases==1u&&!a.AllAccounted(),"在租证据必须阻止「全部已归因」结论"))
+            return 576;
+        if(!Check(a.leases==tracker.GetOutstandingLeaseCount(),"租约口径必须一致"))
+            return 576;
+    }
+
+    // 注销后记录仍保活：审计口径不变，且环裁决不得报泄漏（真机形状）
+    {
+        const SubmissionTracker::RecordAudit before=tracker.AuditRecords();
+        tracker.UnregisterRing(910);
+        const SubmissionTracker::RecordAudit after=tracker.AuditRecords();
+
+        if(!Check(after.total==before.total&&after.provable==before.provable&&
+                  after.abandoned==before.abandoned,"注销不得改变留存记录的归因分布"))
+            return 577;
+        if(!Check(tracker.GetRegisteredRingCount()==0u&&tracker.GetRingCount()==1u,
+                  "注销后在册环归零但环仍保活"))
+            return 577;
+
+        const RingTeardownVerdict v=
+            EvaluateRingTeardown(tracker.GetRegisteredRingCount(),tracker.GetRingCount());
+        if(!Check(!v.wrapper_leak&&v.kept_alive==1u,"保活环不得被误报为未注销"))
+            return 577;
+    }
+
+    // 只读性：审计不得推进任何记录状态或改变计数
+    {
+        const uint32_t records=tracker.GetRecordCount();
+        const uint64_t submits=tracker.GetSubmitCount(910);
+        const SubmissionTracker::RecordAudit a=tracker.AuditRecords();
+        const SubmissionTracker::RecordAudit b=tracker.AuditRecords();
+
+        if(!Check(a.total==b.total&&a.provable==b.provable&&a.unproven==b.unproven&&
+                  a.leases==b.leases,"重复审计必须得到同一结果"))
+            return 578;
+        if(!Check(tracker.GetRecordCount()==records&&tracker.GetSubmitCount(910)==submits,
+                  "审计必须是只读的"))
+            return 578;
+    }
+
+    return 0;
+}
+
 }//anonymous namespace
 
 int main()
@@ -3123,6 +3319,8 @@ int main()
         { "proven_completed_serial", ScenarioProvenCompletedSerial },
         { "contributor_close",     ScenarioContributorCloseContract },
         { "fault_injection",       ScenarioFaultInjection },
+        { "ring_teardown_verdict", ScenarioRingTeardownVerdict },
+        { "record_audit",          ScenarioRecordAudit },
     };
 
     for(auto &c:cases)

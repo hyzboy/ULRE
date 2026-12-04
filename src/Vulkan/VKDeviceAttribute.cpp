@@ -52,14 +52,18 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker)
     // VkDevice），因此只能晚于全部 DeviceQueue wrapper 注销、早于 vkDestroyDevice。
     if(submission_tracker)
     {
-        const uint32_t remaining=submission_tracker->GetRingCount();
+        /* 两个口径必须分开：未注销的 wrapper 才是生命周期违规；已注销但仍保活的环
+         * 是 tracker 的设计行为（记录/fence 保活到环回收或设备销毁），不是泄漏。 */
+        const RingTeardownVerdict ring_verdict=
+            EvaluateRingTeardown(submission_tracker->GetRegisteredRingCount(),
+                                 submission_tracker->GetRingCount());
 
         // R2-A 闸门：可判定、可重试。未过闸且非兜底路径时，一个 Vk 句柄都不销毁（§3.3-3）。
         if(!submission_tracker->TryBeginShutdown(&io.blockage))
         {
             if(!force_tracker)
             {
-                io.rings_left   = remaining;
+                io.rings_left   = ring_verdict.registered;
                 io.domains_left = submission_tracker->GetDomainCount();
                 io.records_left = submission_tracker->GetRecordCount();
                 io.leases_left  = submission_tracker->GetOutstandingLeaseCount();
@@ -84,8 +88,14 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker)
             submission_tracker->BeginShutdown();
         }
 
-        if(remaining!=0u)
-            GLogWarning(u8"设备销毁时仍有 %u 个提交环未注销（wrapper 生命周期必须短于设备）",remaining);
+        if(ring_verdict.wrapper_leak)
+        {
+            GLogWarning(u8"设备销毁时仍有 %u 个提交环未注销（wrapper 生命周期必须短于设备）",ring_verdict.registered);
+        }
+        else if(ring_verdict.kept_alive!=0u)
+        {
+            GLogInfo(u8"设备销毁时 %u 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）",ring_verdict.kept_alive);
+        }
 
         delete submission_tracker;
         submission_tracker=nullptr;
