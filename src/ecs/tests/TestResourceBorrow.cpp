@@ -368,6 +368,38 @@ namespace
         Check(1 == pending.GetCount() && pending[0] == &payload,
               "B10 推迟释放的载荷必须可被观察者取走（不 UAF、不丢失）");
     }
+
+    // ── B11：独立活目录解析（rh1-authority-access）─────────────────────────
+    void TestAuthorityDirectoryResolution()
+    {
+        static Payload payload;
+
+        AutoDelete<GeoMap> owner(new GeoMap());
+        InitMap(*owner);
+
+        const GeometryHandle handle = owner->Acquire(&payload);
+        Check(handle.IsValid(), "B11 前置：登记必须成功");
+
+        Check(ResolveLiveResource<GeometryAssetTag, Payload>(handle) == &payload,
+              "B11 活目录必须能只凭句柄解析载荷");
+        Check(GetResourceAuthorityDirectory().Find(handle.Domain()).valid(),
+              "B11 登记后目录必须能查到该域");
+
+        // 用原始字伪造一个「类型不同」的句柄：运行时 kind 校验必须拒绝。
+        const TextureHandle forged =
+            TextureHandle::FromRaw(handle.LowWord(), handle.HighWord());
+        Check(ResolveLiveResource<TextureAssetTag, Payload>(forged) == nullptr,
+              "B11 伪造 kind 的解析必须拒绝");
+
+        // owner 析构：目录条目必须注销，旧句柄不得再解析到任何东西。
+        const uint64 domain = handle.Domain();
+        owner = nullptr;
+
+        Check(ResolveLiveResource<GeometryAssetTag, Payload>(handle) == nullptr,
+              "B11 owner 析构后旧句柄必须 fail-closed（不访问已死表）");
+        Check(!GetResourceAuthorityDirectory().Find(domain).valid(),
+              "B11 owner 析构后目录条目必须注销");
+    }
 }//namespace
 
 int main()
@@ -384,6 +416,7 @@ int main()
     TestDuplicateReturnRejected();
     TestBorrowDoesNotRevive();
     TestOwnerDestructionKeepsBorrowSafe();
+    TestAuthorityDirectoryResolution();
 
     if (g_failed != 0)
     {

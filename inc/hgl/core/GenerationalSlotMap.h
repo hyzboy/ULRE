@@ -33,6 +33,7 @@
  */
 
 #include <hgl/core/ResourceControlStore.h>
+#include <hgl/core/ResourceAuthority.h>
 #include <hgl/type/Smart.h>
 
 namespace hgl
@@ -46,11 +47,16 @@ namespace hgl
         using Store  = ResourceControlStore<Tag, Payload>;
         using Stats  = typename Store::Stats;
         using ReleaseResult = SlotReleaseResult;
+        using Authority = SlotMapAuthority<Tag, Payload>;
 
     private:
 
         /// 独立控制存储：本表与全部借用租约共享所有权。
         SharedPtr<Store> store { new Store() };
+
+        /// 独立活目录中的解析后端（owner 析构即注销）。
+        SharedPtr<ResourceAuthority> authority;
+        bool authority_registered = false;
 
         /// 设备代际（完整 64 位）。
         uint64 device_generation = 0;
@@ -59,9 +65,45 @@ namespace hgl
 
         GenerationalSlotMap() = default;
 
+        ~GenerationalSlotMap()
+        {
+            UnregisterAuthority();
+        }
+
         /// 表持有域绑定与控制块，复制会产生两套「同一身份」的解析后端。
         GenerationalSlotMap(const GenerationalSlotMap &) = delete;
         GenerationalSlotMap &operator=(const GenerationalSlotMap &) = delete;
+
+    private:
+
+        bool RegisterAuthority() noexcept
+        {
+            if (authority_registered)
+                return true;
+
+            const uint64 domain = store->GetDomain();
+            if (domain == 0)
+                return false;
+
+            if (!authority)
+                authority = SharedPtr<ResourceAuthority>(
+                    static_cast<ResourceAuthority *>(new Authority(store)));
+
+            if (!GetResourceAuthorityDirectory().Register(authority))
+                return false;
+
+            authority_registered = true;
+            return true;
+        }
+
+        void UnregisterAuthority() noexcept
+        {
+            if (!authority_registered)
+                return;
+
+            GetResourceAuthorityDirectory().Unregister(store->GetDomain());
+            authority_registered = false;
+        }
 
     public:
 
@@ -73,7 +115,14 @@ namespace hgl
 
         bool BindDomain(const uint64 domain_id) noexcept
         {
-            return store->BindDomain(domain_id);
+            // 幂等重复绑定：同一个域再次调用只补登记。
+            if (store->GetDomain() == domain_id && domain_id != 0)
+                return RegisterAuthority();
+
+            if (!store->BindDomain(domain_id))
+                return false;
+
+            return RegisterAuthority();
         }
 
         uint64 GetDomain() const noexcept { return store->GetDomain(); }
@@ -107,18 +156,23 @@ namespace hgl
         bool CloseDomain() noexcept
         {
             const uint64 domain = store->GetDomain();
-            ResourceDomainRegistry *authority =
+            ResourceDomainRegistry *domain_registry =
                 const_cast<ResourceDomainRegistry *>(store->GetDomainAuthority());
 
-            if (domain == 0 || !authority)
+            if (domain == 0 || !domain_registry)
                 return false;
 
             store->InvalidateAll();
 
-            if (!authority->BeginClose(domain))
+            if (!domain_registry->BeginClose(domain))
                 return false;
 
-            return authority->MarkClosed(domain);
+            const bool closed = domain_registry->MarkClosed(domain);
+
+            // 域已关闭：目录条目不再需要；旧句柄经目录查找直接失败。
+            UnregisterAuthority();
+
+            return closed;
         }
 
         /// 是否仍有借用未归还（上层关闭协议据此返回 Blocked）。
