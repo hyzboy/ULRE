@@ -11,8 +11,10 @@
       P1 调查任务            P2 实现任务（单配置）
       P3 实现任务（公共头双配置）  P4 推送任务
       P5 pwsh 脚本测试证据     P6 GPU 测试完整记录
+      P7 直接运行 exe 的双配置证据（不经 CTest）
     负例（必须 REJECT 且点名原因）：
-      N1–N45 覆盖结构、前置、构建、时间戳、占位符、目标真实性、
+      N1–N49 覆盖结构、前置、构建、时间戳、占位符、目标真实性、
+      测试可复现性（含直接 exe 路径/命名/存在性）、
       测试可复现性、GPU 有界性与设备记录、未提交漂移、远端 SHA。
       G1 校验权威任务图自身完整性（114/439/无环/推送全量依赖）。
     沙箱存在时另跑 `scripts/ci/evidence/rh*.json`（若已入库）作真实样本观察，
@@ -90,6 +92,9 @@ foreach ($cfg in @("build", "build-bridge")) {
         'ADD_TEST(TestBeta "cmd" "/c" "exit 0")'
         'ADD_TEST(TestGPUAlpha "cmd" "/c" "exit 0")'
     )
+    foreach ($t in @("TestAlpha", "TestBeta", "TestGamma")) {
+        Set-Content -LiteralPath (Setup "$cfg\out\Windows_64_Debug\$t.exe") -Value "MZ" -Encoding ascii
+    }
 }
 Set-Content -LiteralPath (Setup "scripts\ci\helper.ps1") -Value "# helper" -Encoding utf8
 
@@ -187,6 +192,16 @@ Expect "P2 合法实现任务" (Invoke-Gate "p2" (ImplBase "rh2-impl" $commitB @
 
 # ── P3：公共头改动 + 双配置 ───────────────────────────────────────────────
 Expect "P3 公共头双配置实现任务" (Invoke-Gate "p3" (ImplBasePub)) 0 @("RESULT: PASS")
+
+# ── P7：不经 CTest、直接运行构建产物 exe 的双配置证据 ─────────────────────
+$d = ImplBasePub
+$d.tests = @(
+    @{ name = "TestGamma"; command = "$sandbox\build-bridge\out\Windows_64_Debug\TestGamma.exe"
+       exit_code = 0; passed = $true; skipped = $false },
+    @{ name = "TestAlpha"; command = "$sandbox\build\out\Windows_64_Debug\TestAlpha.exe"
+       exit_code = 0; passed = $true; skipped = $false }
+)
+Expect "P7 直接运行 exe 的双配置证据" (Invoke-Gate "p7" $d) 0 @("RESULT: PASS")
 
 # ── P4：推送任务 ──────────────────────────────────────────────────────────
 $pushDoc = @{
@@ -345,6 +360,30 @@ $d = ImplBase "rh2-impl" $commitB @("lib.h")
 $d.tests[0].name = "gate-helper"
 $d.tests[0].command = "pwsh -NoProfile -File scripts/ci/helper.ps1"
 Expect "P5 pwsh 脚本证据被接受" (Invoke-Gate "p5" $d) 0 @("RESULT: PASS")
+
+# ── N46：直接运行的 exe 不在构建 out 目录下 ───────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "TestGamma"
+$d.tests[0].command = "$sandbox\build\TestGamma.exe"
+Expect "N46 exe 不在 out 目录下" (Invoke-Gate "n46" $d) 1 @("不在 build/build-bridge 的 out 目录下")
+
+# ── N47：exe 文件名与声明的测试名不一致 ──────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "TestGhost"
+$d.tests[0].command = "$sandbox\build\out\Windows_64_Debug\TestGamma.exe"
+Expect "N47 exe 名与测试名不一致" (Invoke-Gate "n47" $d) 1 @("与声明的测试名")
+
+# ── N48：声明的 exe 实际不存在 ───────────────────────────────────────────
+$d = ImplBase "rh2-impl" $commitB @("lib.h")
+$d.tests[0].name = "TestMissing"
+$d.tests[0].command = "$sandbox\build\out\Windows_64_Debug\TestMissing.exe"
+Expect "N48 引用的 exe 不存在" (Invoke-Gate "n48" $d) 1 @("引用的可执行文件不存在")
+
+# ── N49：公共头只有 build 配置的直接 exe 证据 ────────────────────────────
+$d = ImplBasePub
+$d.tests = @(@{ name = "TestGamma"; command = "$sandbox\build\out\Windows_64_Debug\TestGamma.exe"
+                exit_code = 0; passed = $true; skipped = $false })
+Expect "N49 公共头缺 build-bridge 直接证据" (Invoke-Gate "n49" $d) 1 @("必须提供 build-bridge 配置的测试证据")
 
 Write-Host "-- 负例：GPU 证据 --"
 

@@ -42,6 +42,14 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 }
 ```
 
+测试也可以不经 CTest、直接跑构建产物（本仓库现行做法，避免 CTest 汇总掩盖单个用例输出）：
+`command` 写成绝对 exe 路径，门禁要求它位于 `build` 或 `build-bridge` 的 `out` 目录之下、文件名与
+`name` 一致、且该文件当前确实存在；逐次运行的日志由会话侧脚本留存。
+
+```json
+{ "name": "TestX", "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestX.exe", "exit_code": 0, "passed": true, "skipped": false }
+```
+
 前置的证据必须是**可验证的链**，二选一：
 
 - `commit`：该提交存在、是 HEAD 祖先，且提交主题以任务 id 开头；
@@ -90,18 +98,22 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 | `cmake --build`、exit 0、`verified_at` 为本地 ISO 且不晚于当前时间 | 只跑历史 exe、以及自报的未来时间都不能算新验证 |
 | 构建时间不早于该源文件在提交链中的最后改动 | 用提交代际替代易被 checkout 污染的 mtime |
 | 测试命令可照抄复现：`ctest --test-dir build\|build-bridge -R ^名$` | 缺 `-R` 会跑整个套件；未锚定会误匹配 |
+| 直接跑 exe 时：绝对路径在 `build`/`build-bridge` 的 out 目录下、exe 名 == 测试名、文件确在 | 否则「跑过 exe」无法与「跑过某个旧 exe」区分 |
 | 声明的测试名存在于该目录的 CTest 清单 | `TestX (bridge)` 这类自造标签无法与真实测试对应 |
-| 名称含 `GPU` 的测试必须有 `--timeout N` 且记录 `device` | 无界挂死与「无显卡环境跳过」都无法与通过区分 |
+| 名称含 `GPU` 的测试必须有 `--timeout N` 且记录 `device` | 无界挂死与「无显卡环境跳过」都无法与通过区分；直接跑 exe 无法限时，故被拒绝 |
 | 改动 `inc/hgl/core|vk|ecs|math` 公共头须有 build-bridge 测试证据 | 公共头的 ABI/桥接影响只在双配置下暴露 |
 | 调查交付文件存在、已被 git 跟踪且无未提交漂移 | 只写在本地磁盘的报告随时可被改写 |
 | 推送远端 ref == 期望完整 SHA 且 `exit_code=0` | 部分推送成功不等于全部完成；短 SHA 无法核对 |
 
-`scripts/ci/test-resource-task-evidence.ps1` 在临时沙箱（自建 `.git`、假
-`*.vcxproj` 目标清单与假 CTest 清单）里跑 49 个用例 + 任务图完整性共 50 项断言：
-6 个正例（调查、单配置实现、公共头双配置、推送、pwsh 脚本证据、GPU 完整记录）
-必须 PASS，43 个负例必须被拒绝并点名原因，其中多条直接复现本次审计在历史证据里
+`scripts/ci/test-resource-task-evidence.ps1` 在临时沙箱（自建 `.git`、两个构建目录的假
+`*.vcxproj` 目标清单与假 CTest 清单、以及 `out\Windows_64_Debug` 下的假 exe）里跑
+54 个用例 + 任务图完整性共 55 项断言：7 个正例（调查、单配置实现、公共头双配置、推送、
+pwsh 脚本证据、GPU 完整记录、直接跑 exe 的双配置证据）
+必须 PASS，47 个负例必须被拒绝并点名原因，其中多条直接复现本次审计在历史证据里
 发现的写法（`--target <each target>`、`-R ^(16 resource targets)$`、未来
-`verified_at`、`--target x` 的调查构建、`TestX (bridge)` 自造测试名）。
+`verified_at`、`--target x` 的调查构建、`TestX (bridge)` 自造测试名），另有
+4 条专门堵「直接跑 exe」这条路可能留下的口子（exe 不在 out 目录、exe 名与测试名不符、
+exe 不存在、公共头只有 build 配置的直接证据）。
 脚本同时校验任务图自身（114 节点 / 439 边 / 无环 / `rh11-push-remotes`
 依赖其余全部 113 项）。
 

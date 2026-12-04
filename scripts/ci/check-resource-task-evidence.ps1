@@ -206,6 +206,23 @@ function Assert-TestCommand([string]$name, [string]$command, [string]$field) {
             return "$field command 引用的脚本不存在：$scriptPath（'$name'）"
         }
     }
+    elseif ($command -match '^\s*"?(?<exe>[A-Za-z]:\\.+\.exe)"?\s*$') {
+        # 不经 CTest、直接运行测试可执行文件：必须落在构建输出目录且文件确在，
+        # 否则「跑过 exe」无法与「跑过某个旧 exe」区分。
+        $exe = $Matches['exe']
+        if ($exe -notmatch '(?i)\\(build|build-bridge)\\out\\') {
+            return "$field command 直接运行的 exe 不在 build/build-bridge 的 out 目录下（'$name'）：'$exe'"
+        }
+        if ([IO.Path]::GetFileNameWithoutExtension($exe) -ne $name) {
+            return "$field command 的 exe 名与声明的测试名 '$name' 不一致（'$exe'）"
+        }
+        if (-not (Test-Path -LiteralPath $exe)) {
+            return "$field command 引用的可执行文件不存在：$exe（'$name'）"
+        }
+        if ($name -match 'GPU') {
+            return "$field GPU 测试 '$name' 直接运行时无法加 --timeout，须改用 ctest --timeout 记录"
+        }
+    }
     return $null
 }
 
@@ -622,7 +639,10 @@ if ($kind -eq "implementation") {
                 $_ -match '(?i)^inc[/\\]hgl[/\\](core|vk|ecs|math)[/\\]'
             })
             if ($publicHeader.Count -gt 0) {
-                $bridge = @($tests | Where-Object { (Text $_ "command") -match '--test-dir\s+build-bridge' })
+                $bridge = @($tests | Where-Object {
+                    $c = Text $_ "command"
+                    ($c -match '--test-dir\s+build-bridge') -or ($c -match '(?i)\\build-bridge\\')
+                })
                 if ($bridge.Count -eq 0) {
                     Fail "改动公共头（$($publicHeader -join ', ')）必须提供 build-bridge 配置的测试证据"
                 }
