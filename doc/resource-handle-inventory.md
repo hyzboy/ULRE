@@ -241,3 +241,51 @@
 | 物理回收 | rh7-* 共 16 步 |
 
 新增遗漏时，先补独立任务与依赖，不得直接并入既有步骤以掩盖范围缺口。
+
+---
+
+## 11. 资源类型级闭环矩阵（rh0-inventory 复核补全）
+
+§1–§9 是「字段级」清单；本节的判据是**每种资源是否已能回答四个问题**：谁拥有、
+谁长期持有、全部释放入口在哪、由什么使用证据推迟物理回收。缺任一项即视为该类型
+未闭环，对应行必须指向承接任务，不能因为已有 handle 字段就标完成。
+
+「释放入口」一列按实际代码枚举，包含 `Clear/ReleaseAll/Release/Destroy/
+Unregister/Retire/RefRelease/析构` 与**替换/回滚路径**；只写一个主入口不算枚举完。
+
+| 资源类型 | 拥有方 | 长期持有点 | 全部释放入口（实测） | 使用/提交队列 | 现有测试 | 缺口与承接 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Geometry | `GeometryAssetRegistry` | `PrimitiveAsset.geometry*`、`GeometryData`、模板/部件几何引用 | `Clear()`（`src\SceneGraph\asset\GeometryAssetRegistry.cpp:438`）、析构→`Clear()`（`:34`）、延迟退休 `retiring.DeleteSwap`（`:371`）、`assets.DeleteSwap` 失败回滚（`:309`）；均受 `RetireAllowed` 门禁（`:270,:442`） | 几何退休队列（`retire_clock_queue`）、帧提交 | `TestGeometryRetirement`（3 项源码文本契约既有失败）、`TestPrimitiveHandleLifecycle`、`TestHotUnloadStressGPU` | 模板依赖未建模；`Clear()` 整体拒绝而非逐资源 Blocked；承接 rh4-geometry-owner、rh4-primitive-consumers、rh7-geometry-retire |
+| Texture | `TextureAssetTable` | `Sprite2DComponent.texture_handle`、材质纹理引用、bindless 槽、图集 | `ReleaseAll()`（`inc\hgl\graph\module\TextureAssetTable.h:69`、`src\SceneGraph\module\TextureAssetTable.cpp:13`）、`assets.Clear()`（`:29`）、`to_delete[i]->Release()`（`:33`）；**替换/重载路径未枚举** | 上传队列、bindless descriptor、帧提交 | `TestTextureHandleLifecycle`、`TestTextureArraySpec`（既有失败）、`TestHotUnloadStressGPU` | 逻辑资产与 GPU image 版本未分离；承接 rh4-texture-owner、rh5-bindless-slots、rh7-texture-retire |
+| Primitive | `PrimitiveAssetRegistry` | 模板内容、`GeometryData`、模型装配 | `Clear()`（`PrimitiveAssetRegistry.h:148`、`.cpp:253`）、析构→`Clear()`（`:36`）、`entries.Clear()`（`:267`）、`RetireAllowed`（`:257`） | 模板/绘制集合 | `TestPrimitiveHandleLifecycle` | 内联工厂与错域拒绝未覆盖；承接 rh4-primitive-consumers |
+| MaterialRecipe | `MaterialRecipeRegistry` | `PrimitiveVariant`、`StaticMeshModelInstance`、材质快照 | `Clear()`（`inc\hgl\mtl\MaterialRecipeRegistry.h:210`）、`files.Clear()`（`:215`）、失败记录摘除；**异步在途结果回写未收束** | 异步材质车道、帧提交 | `TestMaterialRecipeHandleLifecycle`、`TestMaterialRecipeFile`、`TestMaterialRecipeInheritance`、`TestMaterialAsyncCompiler`、`TestMaterialAsyncLoadLane` | `Clear` 与在途解析次序未验证；承接 rh4-recipe-owner、rh4-recipe-consumers |
+| ModelTemplate / 部件行 | `GlobalSSBOBufferRegistry` + `ModelTemplateManager` | `GPUModelRefComponent.legacy_template_id`、`RenderItem`、材质绑定表 | `UnregisterModelTemplate`（`inc\hgl\graph\asset\ModelTemplateManager.h:64`）、`RetireModelTemplate`（`:83`）、`ReleaseID`（`GlobalSSBOBufferRegistry.h:303,572`）、`model_template_slots.Release`（`:322`）+ `store.Delete`（`:326`）、`Release()`（`:182`）、`CollectRetiredRowPools`（`.cpp:604` 门禁） | 行池退休 + 帧提交 | `TestModelTemplateHandleLifecycle`、`TestGlobalSSBORowRange`、`TestDeferredRetirementGPU`、`TestHotUnloadStressGPU` | 裸行号回退仍在；`+3` 帧启发式与真实证据未接；承接 rh5-template-owner、rh5-template-links、rh7-template-retire |
+| ShaderProgram | `ShaderProgramManager` | 管线缓存、`ShaderProgramPipelineKey`、`MaterialVariantTable` | `Release(ShaderProgram*)`（`ShaderProgramManager.h:101`）、`Destroy()`（`:103,:110`）、`Release()`（`:115`） | 创建期链接 + 帧提交 | `TestMaterialVariantTable`、`TestPipelineHandleLifecycle` | 以裸地址作缓存键（同址重建误命中）；承接 rh4-shader-program、rh7-program-retire |
+| RenderPass | `RenderPassManager` | `VKRenderPass` 缓存、`MaterialBatch.depth_prepass_pipeline`、`frame_render_pass` | `Release()`（`inc\hgl\graph\module\RenderPassManager.h:17,:35`） | 帧提交 | `TestPipelineHandleLifecycle` | 解析依赖存活 pass；承接 rh4-render-pass、rh7-pass-retire |
+| Graphics/Compute Pipeline | 管线缓存（随 pass/program 存续） | `MaterialRuntimePipelineTable`、批次键 | 随 `RenderPassManager::Release`/`ShaderProgramManager::Destroy` 级联；**无独立身份与独立销毁入口** | 帧提交 | `TestPipelineHandleLifecycle` | 主/深度/阴影/计算四条创建路径未统一；承接 rh4-graphics-pipeline、rh4-compute-pipeline、rh7-graphics-retire |
+| Buffer | `BufferManager` | `MaterialBatch` 的 ICB/参数/L2W 缓冲、`GPUCullSystem` DeviceBuffer、`TransformSystem.transform_buffer` | `Release(BufferOwner*)`（`inc\hgl\graph\module\BufferManager.h:39`）、`ClearAllBuffers()`（`:72`）、`Release()`（`:76`）；行池 `ReleaseRowRange`（`GlobalSSBOBufferRegistry.h:407`）、`GlobalSSBORowRangeLease`（`:623-671`，析构/幂等 `Release`） | 上传队列、间接绘制、帧提交、读回 | `TestGlobalSSBORowRange`、`TestBufferSnapshotQueue` | 无跨帧版本；BDA/映射指针逃逸；**试点资源**，承接 rhp-buffer-*、rh4-buffer-refs、rh7-buffer-retire |
+| Sampler | `SamplerManager` | bindless 预设集合 | `Release(Sampler*)`（`SamplerManager.h:24`）、`Release()`（`:26`）、`rm_samplers.Clear()`（`:29`） | bindless descriptor | `TestBindlessSlotAllocator` | 重建期间在飞描述符未保活；承接 rh4-sampler-refs、rh7-sampler-retire |
+| RenderTarget / 附件 | `RenderTargetManager` | `WorldRenderEnvironment.render_target`、FBO 缓存、捕获请求 | `Destroy(IRenderTarget*)`（`RenderTargetManager.h:151`）、`Release()`（`:160`）、析构兜底（`:93`，注释承认「防止无人调用 Release」） | swapchain present、离屏、读回 | `TestCaptureGroup`、`TestDebugViewLifecycle`、`TestCSMIncrementalPass` | resize/关闭与在飞读回未对账；承接 rh4-target-owner、rh4-target-consumers、rh7-target-retire |
+| Font | 进程级 `FontStorage` 缓存（`FontDataSourceManage.cpp:7`）+ `FontSource`（`FontSource.h:160-186`） | `TextComponent.font_source`、`TextRenderPipeline`、`TextLayoutEngine`（`:29`） | `~FontSource`（`FontSource.h:161`）、`Remove`（`:186`）、引用计数 `RefAcquire/RefRelease`（`:90-91`，键为 `void*`，`ref_object` `:73`）；**未找到缓存中 `FontDataSource` 的销毁点** | 文本构建、图集上传 | `TestMonoBitmapFontSource`、`TestTextRectLayout` | 无句柄、无 owner 关闭；销毁点缺失属未核实风险；承接 rh4-font-owner、rh4-text-font、rh7-font-retire |
+| MaterialRuntime / 授权行 | `MaterialRuntimeTable` / `GlobalSSBOBufferRegistry` 行池 | 材质数据块、变体行 | 行池 `ReleaseID`/`ReleaseRowRange`；`MaterialRuntimeTable` 的 refcount 归零路径**未枚举释放入口** | 帧提交、SSBO 行 | `TestMaterialRuntimeTable`、`TestMaterialDataReferenceSet` | refcount 归零 ≠ GPU 可复用；承接 rh5-material-runtime、rh7-material-runtime-retire |
+
+### 11.1 释放入口分类汇总
+
+| 类别 | 实例 | 风险 |
+| :--- | :--- | :--- |
+| 整表清空 | `GeometryAssetRegistry::Clear`、`PrimitiveAssetRegistry::Clear`、`TextureAssetTable::ReleaseAll`、`MaterialRecipeRegistry::Clear` | 无逐资源 Blocked，只能整体拒绝或整体销毁 |
+| 单个释放 | `BufferManager::Release`、`SamplerManager::Release`、`ShaderProgramManager::Release/Destroy`、`RenderTargetManager::Destroy` | 调用方能否拿到返回值、失败是否无副作用不统一 |
+| 延迟退休 | 几何 retiring 队列、`ResourceRetirementRing`、`DeferredRetirementQueue` | 与借用组合存在所有权冲突（见 `doc\resource-handle-reaudit.md`） |
+| 析构兜底 | `GeometryAssetRegistry`、`PrimitiveAssetRegistry`、`RenderTargetManager` | 析构无法返回 Blocked；顺序靠调用方 |
+| 引用计数 | `FontDataSource::RefAcquire/RefRelease`、材质行 refcount | 键为裸 `void*`，无代际，无法识别同址复用 |
+| 替换/回滚 | `assets.DeleteSwap`、失败登记回滚 | 目前只有几何/图元有显式回滚；其余类型未枚举 |
+
+### 11.2 结论
+
+- 12 类资源中，**没有一类**同时具备「唯一拥有、完整释放入口枚举、使用证据、真实
+  回收验收」四项；只有 Buffer 被选为试点，原因正是它拥有方最少、可用 copy/readback
+  判定。
+- 字体与材质运行行的释放点属**未核实**，不是「已确认安全」；对应任务必须先补
+  调查再迁移，不得以「没有找到删除点」当作无需处理。
+- 本矩阵是 rh4/r5/r7 各项的覆盖基线；任何新增持有点必须回到本表补行，否则
+  `rh4-reference-gate` 判未覆盖。
