@@ -64,6 +64,22 @@ namespace hgl::graph
         static bool UnregisterModelTemplate(GlobalSSBOBufferRegistry *registry,
                                             uint32_t template_id);
 
+        /**
+         * @brief 延迟注销一个模板：模板行与部件行按 `ready_epoch` 进延迟回收队列。
+         *
+         * **与几何退休的顺序不变式（R5-c3）**：部件行把 `geometry_id` 烘进了 VRAM，而
+         * 模板构建过程不持有几何的任何强引用（`PrimitiveAsset` 里是裸指针）。因此
+         * 「模板先注销成功、几何后退休」是硬约束：
+         * - 调用方必须先用本函数注销模板（成功），再放手几何资产；
+         * - 两边阈值同源同宽限（成功提交数 + 3）且几何退休发生在其后
+         *   ⇒ `T_geo >= T_part` ⇒ 部件行永远不晚于几何行被回收。
+         *
+         * 反例（先放几何再做本调用）会让部件行在几何行被回收后指向别的
+         * `MeshDrawParams` —— 那是别名破坏，不是泄漏，且无法在关闭报告里看出。
+         *
+         * @param ready_epoch 最早可回收的「已成功提交」计数（口径见 ReleaseDeferred 的 R3-G 契约）
+         * @param owner       回收域（world 身份），与 `CollectRetiredTemplates` 的 owner 必须一致
+         */
         static bool RetireModelTemplate(GlobalSSBOBufferRegistry *registry,
                                         uint32_t template_id, uint64_t ready_epoch,
                                         const void *owner = nullptr);

@@ -75,15 +75,35 @@ namespace hgl::ecs
             }
         }
 
+        // 实体侧已经处置完 ⇒ 立刻失效，避免下面提前返回后被第二次 Release 重复销毁。
+        root_entity = ecs::EntityID::Invalid();
+        root_transform = ecs::INVALID_TRANSFORM_ID;
+        owns_root_entity = false;
+
+        // 模板必须先注销、**且确实注销成功**，才能放手几何资产。
+        //
+        // 为什么顺序不能含糊：模板的 `ModelPartRow.geometry_id` 是写进 VRAM 的行号，
+        // 而 `owned_assets` 里只有 `PrimitiveAsset`（裸 `Geometry*` / 非拥有句柄），
+        // 一旦 Clear 就等于放弃「这些几何还有人指着」的唯一凭据。若此时模板仍在表里，
+        // 它的部件行会在有界退休（R5-c）回收掉那些行之后指向别人的 MeshDrawParams ——
+        // 那是别名破坏，不是泄漏。
+        //
+        // 失败 ⇒ 保活（O1 = leak_and_report）：几何资产与 world/model_template_id 原样保留，
+        // 由后续 Release 重试注销；这比「模板残留 + 几何已回收」安全得多。
         if (world && model_template_id != 0u)
         {
             graph::GraphicsContext *graphics =
                 world->Environment().GetGraphicsContext();
             graph::GlobalSSBOBufferRegistry *registry =
                 graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+
             if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id))
-                FLogError(u8"Release: GPU 模型模板注销失败（template=%u）",
-                          model_template_id);
+            {
+                FLogError(u8"Release: GPU 模型模板注销失败（template=%u）⇒ 保留 %d 份几何资产"
+                            u8"与模板登记等待重试（先销毁模板再放几何，否则部件行会指向别人的行）",
+                          model_template_id, owned_assets.GetCount());
+                return;
+            }
         }
 
         owned_assets.Clear();
@@ -92,9 +112,6 @@ namespace hgl::ecs
         source_node_count = 0;
         attached_primitive_count = 0;
         model_template_id = 0;
-        root_entity = ecs::EntityID::Invalid();
-        root_transform = ecs::INVALID_TRANSFORM_ID;
-        owns_root_entity = false;
         world = nullptr;
     }
 

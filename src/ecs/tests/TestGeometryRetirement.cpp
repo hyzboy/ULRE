@@ -988,6 +988,60 @@ namespace
               "水印必须每轮取一次并在循环外取（同轮所有记录看到同一个视图）");
     }
 
+    /**
+     * R5-c3：模板与几何的退休顺序不变式。
+     *
+     * 事实链（都是源码锚点，不靠推理）：
+     * 1. 模板部件行把 `geometry_id` 烘进 VRAM（`ModelPartRow.geometry_id`），
+     *    持有者只有「模板登记」本身 —— `PrimitiveAsset` 里是裸 `Geometry*` / 非拥有句柄。
+     * 2. 所以模板必须先注销成功，才能放手几何资产；反过来（先放几何）会让部件行
+     *    在有界退休回收后指向别人的 MeshDrawParams = 别名破坏。
+     * 3. 两边阈值同源同宽限（`GetSubmitCount` / `GetGraphicsSubmitSerial` + 3），
+     *    而几何退休发生在模板注销**之后**，于是 `T_geo >= T_part`：
+     *    部件行永远不晚于几何行被回收。
+     */
+    void TestTemplateOutlivesGeometryOrdering()
+    {
+        AnsiString instance_src, builder_src, manager_src, material_src;
+
+        if(!ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"),instance_src)
+           || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),builder_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/asset/ModelTemplateManager.cpp"),manager_src)
+           || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"),material_src))
+        {
+            Check(false,"R5-c3 相关源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // ① 模板先注销：`DestroyMultiMaterialModelTemplate` 必须早于 `owned_assets.Clear()`。
+        Check(OrderedBefore(instance_src,"DestroyMultiMaterialModelTemplate(registry, world, model_template_id)",
+                            "owned_assets.Clear();"),
+              "必须先注销模板再放手几何资产（反了就只剩部件行指着的行号）");
+
+        // ② 注销失败 ⇒ 保活：失败分支必须 `return;`，不得落到 Clear。
+        Check(SegmentContains(instance_src,"if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id))",
+                              "owned_assets.Clear();","return;"),
+              "模板注销失败必须保活几何资产（O1=leak_and_report），不能静默放掉");
+
+        // ③ 两边阈值同源：模板侧用 GetGraphicsSubmitSerial + 固定延迟，几何侧用提交计数 + 同量级延迟。
+        Check(ContainsToken(material_src,"GetGraphicsSubmitSerial()"),
+              "模板注销的阈值必须取图形提交序号（禁止帧计数）");
+        Check(ContainsToken(material_src,"MaterialTextureConfigurationRetireEpochDelay"),
+              "模板注销必须带固定宽限，不能立刻回收");
+        Check(ContainsToken(manager_src,"ReleaseDeferred(first + p, ready_epoch, owner)"),
+              "模板部件行必须走延迟回收（由调用方给阈值与 owner 域）");
+
+        // ④ 模板池/部件行只能在自己的 owner 域里收：world 级 collector 不得跨域收走别处的行。
+        Check(SegmentContains(material_src,"auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool)",
+                              "single_primitive_cache",
+                              "CollectRecyclable(UINT64_MAX, nullptr, render_data->GetWorldIdentity())"),
+              "模板行回收必须限定在 world 身份域内");
+
+        // ⑤ 部件行写入点必须能从几何句柄拿到行号（有界退休后行号会被复用，写入点不得缓存旧值）。
+        Check(ContainsToken(builder_src,"row.geometry_id = info.geometry_id;"),
+              "模板构建按几何当前行号写部件行");
+    }
+
     void TestRetirementGateSourceContract()
     {
         AnsiString retire_src, registry_src, ctx_src;
@@ -1436,6 +1490,7 @@ int main(int,char **)
     TestPinModeRefusesSingleAssetUnload();
     TestBoundedEpochProofBoundaries();
     TestRetireClockDefaultsToUnbounded();
+    TestTemplateOutlivesGeometryOrdering();
     TestAdmissionGateAtomicitySourceContract();
     TestSubmissionTrackerCloseGuardSourceContract();
     TestCloseContributorSymmetrySourceContract();
