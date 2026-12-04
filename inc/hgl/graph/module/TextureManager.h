@@ -258,6 +258,24 @@ public: // TextureAsset
     /// 句柄表只读视图（流式系统逐帧扫描 `MetaOnly` 句柄用）
     const ValueArray<TextureAsset *> &GetTextureAssets()const{return texture_asset_table.GetAssets();}
 
+    // ── 代际句柄（P2-1）────────────────────────────────────────────────────
+    //
+    // 跨帧持有 `TextureAsset*` 会在句柄表 `ReleaseAll()` 后悬空。改为持有
+    // `TextureHandle`：表释放时先让全部句柄失效，此后 `ResolveTextureAsset()`
+    // 一律返回 nullptr，消费方必须 fail-closed（不强解引用）。
+    //
+    // 注意：句柄只在**本管理器实例**内有意义（kind + 槽位 + 代际 + 设备代际），
+    // 不能跨 GraphicsContext 传递。
+
+    /// 由资产反查句柄；不在表中（或已释放）返回无效句柄。
+    TextureHandle GetTextureHandle(const TextureAsset *asset) const;
+
+    /// 由句柄解析资产；失效（已释放 / 设备换代 / 非本表）返回 nullptr。
+    TextureAsset *ResolveTextureAsset(const TextureHandle handle) const;
+
+    /// 句柄槽表统计快照（P4-1 遥测消费）。
+    GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats GetTextureHandleStats() const;
+
     /**
      * 按文件名查**已就绪**的纹理（`LoadTexture2D`/`LoadTextureCube` 用过的同一张）。
 

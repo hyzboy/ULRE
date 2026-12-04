@@ -206,6 +206,54 @@ namespace hgl
             return snapshot;
         }
 
+        /**
+         * 由载荷反查句柄（用于「把已有裸指针语义的调用点迁到句柄」时的一次性转换）。
+         *
+         * 线性扫描：调用点都是创建期/装配期（规模几十到几百），不在每帧热路径。
+         * 找不到返回到无效句柄 —— 不做猜测。
+         */
+        Handle FindHandle(const Payload *payload) const noexcept
+        {
+            if (!payload)
+                return Handle();
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                const Slot &slot = slots[i];
+                if (slot.alive && slot.payload == payload)
+                    return Handle::Make(static_cast<uint32>(i), slot.generation, device_generation);
+            }
+
+            return Handle();
+        }
+
+        /**
+         * 让**全部**句柄立即失效（关闭 / 设备重建）。不交出载荷：调用方按自己的
+         * 销毁顺序处置（`TextureAssetTable::ReleaseAll` 就是「先失效、后 delete」）。
+         *
+         * 统计按「释放」累加，因为从调用方视角这些引用确实终止了。
+         */
+        void InvalidateAll() noexcept
+        {
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                Slot &slot = slots[i];
+                if (!slot.alive)
+                    continue;
+
+                // 不变量：alive == false 的槽位必然已在 free_indices 里 ⇒ 这里不会重复入表。
+                slot.alive   = false;
+                slot.payload = nullptr;
+
+                free_indices.Add(static_cast<uint32>(i));
+
+                if (stats.live_count > 0)
+                    --stats.live_count;
+
+                ++stats.total_released;
+            }
+        }
+
         /// 槽位表的原始容量（供遥测展示；不等于存活数）
         uint32 Capacity() const noexcept { return static_cast<uint32>(slots.GetCount()); }
 

@@ -654,4 +654,20 @@ TextureAsset *TextureManager::WrapTextureAsset(Texture *texture)
     return texture_asset_table.WrapTexture(texture);
 }
 
+TextureHandle TextureManager::GetTextureHandle(const TextureAsset *asset) const
+{
+    return texture_asset_table.HandleOf(asset);
+}
+
+TextureAsset *TextureManager::ResolveTextureAsset(const TextureHandle handle) const
+{
+    return texture_asset_table.ResolveAsset(handle);
+}
+
+GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats
+    TextureManager::GetTextureHandleStats() const
+{
+    return texture_asset_table.GetHandleStats();
+}
+
 }//namespace hgl::graph

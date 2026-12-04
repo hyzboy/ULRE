@@ -579,6 +579,10 @@ add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp
 # 纯 CPU，只依赖 CMCore（ValueArray + CoreType）与日志。
 add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
 
+# 纹理资产句柄化（P2-1）：结构契约 + 空表解析必须失败。需要 ULRE::Engine
+# 才能拿到 TextureAssetTable 的真实实现。
+add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
+
 # 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
@@ -1460,6 +1464,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceHandleCore
         PROPERTIES LABELS "ecs;resource_handle" TIMEOUT 300)
+
+    # 纹理资产句柄化（P2-1）
+    add_test(
+        NAME TestTextureHandleLifecycle
+        COMMAND TestTextureHandleLifecycle)
+    set_tests_properties(
+        TestTextureHandleLifecycle
+        PROPERTIES LABELS "ecs;resource_handle;texture" TIMEOUT 60)
 
     add_test(
         NAME TestVisibilityStorage

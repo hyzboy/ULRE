@@ -11,6 +11,7 @@
 #include<hgl/graph/module/GeometryManager.h>
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/graph/module/TextureManager.h>
+#include<hgl/graph/asset/TextureAsset.h>
 #include<hgl/graph/geo/GeometryCreater.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/log/Log.h>
@@ -181,23 +182,32 @@ namespace hgl::ecs
             {
                 sprite->synced_generation = sprite->texture_generation;
 
+                auto *gc = world->Environment().GetGraphicsContext();
+                auto *tex_manager = gc ? gc->GetTextureManager() : nullptr;
+
                 // 若声明了 URI 但尚未解析句柄：向 TextureManager 索取/创建（MetaOnly 句柄自动进入流送）
-                if (!sprite->texture_uri.IsEmpty() && !sprite->texture_asset && !sprite->texture)
+                if (!sprite->texture_uri.IsEmpty() && !sprite->texture_handle.IsValid() && tex_manager)
                 {
-                    if (auto *gc = world->Environment().GetGraphicsContext())
-                        if (auto *tex_manager = gc->GetTextureManager())
-                            sprite->texture_asset = tex_manager->CreateTextureAsset(sprite->texture_uri, true);
+                    if (hgl::graph::TextureAsset *created = tex_manager->CreateTextureAsset(sprite->texture_uri, true))
+                        sprite->texture_handle = tex_manager->GetTextureHandle(created);
                 }
 
-                if (sprite->texture)
+                if (sprite->texture_handle.IsValid())
                 {
-                    material_data->SetTextureResource("base_color", sprite->texture,
-                                                      MaterialTextureResourceKind::Texture2D, 0, /*required=*/true);
-                }
-                else if (sprite->texture_asset)
-                {
-                    material_data->SetTextureResource("base_color", sprite->texture_asset,
-                                                      MaterialTextureResourceKind::Texture2D, 0, /*required=*/true);
+                    // 句柄 → 资产必须经表解析：失效（表已 ReleaseAll / 设备换代）时
+                    // 返回 nullptr，此处 fail-closed 跳过下发，绝不强解引用。
+                    hgl::graph::TextureAsset *asset = tex_manager
+                        ? tex_manager->ResolveTextureAsset(sprite->texture_handle)
+                        : nullptr;
+
+                    if (asset)
+                    {
+                        material_data->SetTextureResource("base_color", asset,
+                                                          MaterialTextureResourceKind::Texture2D, 0, /*required=*/true);
+                    }
+                    else
+                        GLogWarning(u8"[Sprite2DSyncSystem] 纹理句柄已失效，跳过下发（entity index=%u）",
+                                    static_cast<uint32>(eid.index));
                 }
             }
         }

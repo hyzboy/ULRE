@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/ecs/core/entity/ComponentRow.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/type/String.h>
 #include<cstdint>
 
@@ -28,16 +29,27 @@ namespace hgl::ecs
      *
      * 纹理来源有三种（都留空 = 用配方默认图）：
      *   · texture_uri   —— 纹理 URI 路径（推荐：全 ECS 异步流式加载，由流送系统在后台读盘与上传）；
-     *   · texture_asset —— 资产句柄（可为 MetaOnly，自动流送）；
-     *   · texture       —— 已就绪的裸纹理（归属 TextureManager，本组件不持所有权）。
+     *   · texture_handle —— 资产代际句柄（可为 MetaOnly，自动流送；`TextureManager` 发出）；
+     *   · （已就绪的裸纹理请先经 `TextureManager::WrapTextureAsset()` 包装成句柄再下发）。
+     *
+     * 为什么不存裸指针：句柄表会在 `ReleaseAll()` 里成批销毁资产，而组件挂在实体上
+     * 可能活得更久。句柄失效后解析返回 nullptr ⇒ 下发 fail-closed，不会读已释放内存。
      */
     class Sprite2DComponent : public ComponentRow
     {
     public:
 
         OSString                  texture_uri;               ///< 覆盖纹理 URI（推荐：全 ECS 异步流式加载），为空 = 不通过 URI 覆盖
-        hgl::graph::Texture      *texture       = nullptr;   ///< 覆盖纹理（已就绪），null = 不覆盖
-        hgl::graph::TextureAsset *texture_asset = nullptr;   ///< 覆盖纹理句柄（可 MetaOnly），null = 不覆盖
+
+        /**
+         * 覆盖纹理的**代际句柄**（`TextureManager` 发出）。
+         *
+         * 为什么不是 `Texture*` / `TextureAsset*`：句柄表在 `ReleaseAll()` 里成批销毁
+         * 资产，而组件挂在实体上可能活得更久。裸指针在这里没有失效感知，是纯粹的
+         * 悬空风险；句柄失效后解析返回 nullptr，消费方 fail-closed（跳过下发），
+         * 不会读到已释放内存。见 `doc/resource-handle-migration-plan.md` P2-1。
+         */
+        hgl::TextureHandle texture_handle;
 
         /// 纹理授权代：每次 Set* 递增；同步系统据此跳过重复下发
         uint32_t texture_generation = 0;
@@ -52,9 +64,8 @@ namespace hgl::ecs
         ~Sprite2DComponent() = default;
 
         const OSString &GetTextureURI() const { return texture_uri; }
-        hgl::graph::Texture *GetTexture() const { return texture; }
-        hgl::graph::TextureAsset *GetTextureAsset() const { return texture_asset; }
-        bool HasTextureOverride() const { return !texture_uri.IsEmpty() || texture != nullptr || texture_asset != nullptr; }
+        hgl::TextureHandle GetTextureHandle() const { return texture_handle; }
+        bool HasTextureOverride() const { return !texture_uri.IsEmpty() || texture_handle.IsValid(); }
 
         /// 设置纹理 URI（推荐模式：全 ECS 异步流式加载）
         /// 传入文件路径或纹理 URI（如 OS_TEXT("res/image/PeachHouse.Tex2D")），
@@ -64,8 +75,7 @@ namespace hgl::ecs
         {
             if (texture_uri == uri) return;
             texture_uri = uri;
-            texture = nullptr;
-            texture_asset = nullptr;
+            texture_handle = hgl::TextureHandle();
             ++texture_generation;
         }
 
@@ -75,24 +85,18 @@ namespace hgl::ecs
             SetTextureURI(uri);
         }
 
-        /// 用已就绪纹理覆盖 base_color（传 null 视为清除意图，见类注释的清除限制）
-        void SetTexture(hgl::graph::Texture *tex)
+        /**
+         * 用**资产句柄**覆盖 base_color（MetaOnly 句柄自动流送；材质侧无移除入口，
+         * 清除/换图后已下发的覆盖在切图完成前保持）。
+         *
+         * 句柄由 `TextureManager::GetTextureHandle()` / `CreateTextureAsset()` 取得；
+         * 已就绪的裸纹理请先用 `TextureManager::WrapTextureAsset()` 包装成句柄。
+         */
+        void SetTextureHandle(const hgl::TextureHandle handle)
         {
-            if (tex == texture && texture_asset == nullptr && texture_uri.IsEmpty()) return;
+            if (texture_handle == handle && texture_uri.IsEmpty()) return;
             texture_uri.Clear();
-            texture = tex;
-            texture_asset = nullptr;
-            ++texture_generation;
-        }
-
-        /// 用资产句柄覆盖 base_color（MetaOnly 句柄自动流送；材质侧无移除入口，
-        /// 清除/换图后已下发的覆盖在切图完成前保持）
-        void SetTextureAsset(hgl::graph::TextureAsset *asset)
-        {
-            if (asset == texture_asset && texture == nullptr && texture_uri.IsEmpty()) return;
-            texture_uri.Clear();
-            texture = nullptr;
-            texture_asset = asset;
+            texture_handle = handle;
             ++texture_generation;
         }
 
@@ -100,10 +104,9 @@ namespace hgl::ecs
         /// （MaterialData 暂无纹理移除入口，限制已记在类注释）
         void ClearTextureOverride()
         {
-            if (!texture && !texture_asset && texture_uri.IsEmpty()) return;
+            if (!texture_handle.IsValid() && texture_uri.IsEmpty()) return;
             texture_uri.Clear();
-            texture = nullptr;
-            texture_asset = nullptr;
+            texture_handle = hgl::TextureHandle();
             ++texture_generation;
         }
     };//class Sprite2DComponent

@@ -2,6 +2,7 @@
 
 #include<hgl/graph/asset/TextureAsset.h>
 #include<hgl/graph/asset/TextureURI.h>
+#include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
@@ -77,5 +78,28 @@ namespace hgl::graph
          * 就绪位置位。返回新置位的句柄数（0 = 调用方还没建过句柄，不是错误）。幂等。
          */
         int MarkRenderTargetContentReady(const OSString &target);
+
+        // ── 代际句柄（P2-1）──────────────────────────────────────────────
+        //
+        // 跨帧持有 `TextureAsset*` 是本类历史上唯一的悬空风险点：句柄表在
+        // `ReleaseAll()` 里成批 delete，而组件里那张裸指针不知道。改为持有
+        // `TextureHandle`：`ReleaseAll()` 先让全部句柄失效，此后 `ResolveAsset()`
+        // 一律返回 nullptr ⇒ 消费方 fail-closed，而不是读已释放内存。
+
+        /// 由句柄解析资产；失效（已释放 / 设备换代 / 非本表）返回 nullptr。
+        TextureAsset *ResolveAsset(const TextureHandle handle) const;
+
+        /// 由资产反查句柄；不在表中返回无效句柄。
+        TextureHandle HandleOf(const TextureAsset *asset) const;
+
+        /// 本表的句柄统计快照（P4-1 遥测会用）
+        GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats GetHandleStats() const;
+
+    private:
+
+        /// 统一入表点：维护 `assets` 与句柄槽表的一致性（禁止两处各加一次）。
+        void RegisterAsset(TextureAsset *asset);
+
+        GenerationalSlotMap<TextureAssetTag, TextureAsset> slot_map;
     };
 }

@@ -11,6 +11,11 @@ namespace hgl::graph
 {
     void TextureAssetTable::ReleaseAll()
     {
+        // 先让**全部句柄失效**，再动手销毁：两者顺序不可换。
+        // 反过来的话，delete 与消费方一次 Resolve 之间会出现"句柄仍然有效、对象已没了"
+        // 的窗口 —— 这正是句柄化要消灭的那种窗口。
+        slot_map.InvalidateAll();
+
         if (assets.GetCount() <= 0)
             return;
 
@@ -27,6 +32,32 @@ namespace hgl::graph
             to_delete[i]->Release();
             delete to_delete[i];
         }
+    }
+
+    void TextureAssetTable::RegisterAsset(TextureAsset *asset)
+    {
+        if (!asset)
+            return;
+
+        assets.Add(asset);
+        slot_map.Acquire(asset);
+    }
+
+    TextureAsset *TextureAssetTable::ResolveAsset(const TextureHandle handle) const
+    {
+        return const_cast<GenerationalSlotMap<TextureAssetTag, TextureAsset> &>(slot_map)
+            .Resolve(handle);
+    }
+
+    TextureHandle TextureAssetTable::HandleOf(const TextureAsset *asset) const
+    {
+        return slot_map.FindHandle(asset);
+    }
+
+    GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats
+        TextureAssetTable::GetHandleStats() const
+    {
+        return slot_map.GetStats();
     }
 
     TextureAsset *TextureAssetTable::CreateFromFilename(const OSString &filename, bool auto_mipmaps)
@@ -82,7 +113,7 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        assets.Add(asset);
+        RegisterAsset(asset);
 
         // 追踪用：句柄入表 = 进入 TextureStreamingSystem 的工作集（之后会被无条件读盘）。
         // 想知道"这个文件是谁要开的"，往上看同一条 URI 的 [MaterialRecipeRegistry] 归属日志。
@@ -132,7 +163,7 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        assets.Add(asset);
+        RegisterAsset(asset);
 
         // 追踪用：数组句柄在**创建期**就同步读盘装配（与文件句柄的异步流送不同）
         GLogDebug(u8"[TextureAssetTable] 纹理数组句柄入表：#%d（total=%d）%s spec=%s",
@@ -208,7 +239,7 @@ namespace hgl::graph
             }
         }
 
-        assets.Add(asset);
+        RegisterAsset(asset);
 
         return(asset);
     }
@@ -229,7 +260,7 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        assets.Add(asset);
+        RegisterAsset(asset);
 
         return(asset);
     }
