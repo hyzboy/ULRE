@@ -22,11 +22,15 @@
 | --- | --- |
 | 仓库 | `E:\ULRE` |
 | 分支 | `feat/resource-handle-infrastructure` |
-| HEAD | `4f6b2a218b95cfeeb1ebcd21106ab7e142d017c9` |
+| 受审代码提交 | `0d8912ca9a6df6b679d7bd602706abda7e701495` |
 | 配置 | `build`、`build-bridge`（均 Windows_64_Debug） |
 | 真实设备 | AMD Radeon RX 6700 XT，Vulkan API 1.4 |
-| 运行方式 | 直接运行可执行文件并落盘全文输出，**不使用 ctest** |
-| GPU 有界性 | 外部 watchdog 取 CTest TIMEOUT 属性（180/300/600 秒），本轮无超时击杀 |
+| CPU 运行方式 | 直接运行可执行文件并落盘全文输出，不经 ctest |
+| GPU 运行方式 | 门禁 `:222` 强制以 ctest `--timeout` 记录证据，加 `-V` 落盘全文（见 6.4）；另保留直接运行 exe 作交叉验证（见 6.3） |
+| GPU 有界性 | ctest `--timeout` 取 CMake TIMEOUT 属性（180/300/600 秒），直接运行侧外部 watchdog 取同值加裕量；本轮两者均未触发 |
+
+表中「受审代码提交」取 `src/` 与 `inc/` 的最后一次变更提交。本文件自身的提交只改动本文件，
+不改变受审代码，故该值在文档提交前后保持一致；本轮全部构建与运行均在该代码状态下执行。
 
 ## 3. 前置链复核
 
@@ -286,6 +290,11 @@
 6 次 ctest 运行同样全部 exit=0、非 SKIP、未触发 `--timeout`，
 设备名逐次从输出中的 `PhysicalDevice[...]` 行提取，均为 AMD Radeon RX 6700 XT。
 直接运行与 ctest 两条路径的归因行、告警计数与退出码一致，互为交叉验证。
+
+结构门禁另要求 `build.verified_at` 不早于 sources 的最后提交时间（`:576`），
+而本文件的 sources 就是本文件自身，故本文件提交后会在同一受审代码状态下再跑一轮确认运行，
+证据 JSON 取该轮时间。上表记录的是提交前那一轮：GPU 日志字节数在两轮间可能相差 1 字节，
+原因是日志内时间戳文本长度变化；退出码、归因行与告警计数逐字一致。
 
 ### 6.5 GPU 关闭期逐条归因
 
