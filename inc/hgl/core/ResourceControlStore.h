@@ -90,6 +90,18 @@ namespace hgl
             uint64 deferred_released     = 0;
         };
 
+        /**
+         * 推迟交出的载荷记录。带上槽位索引/代际，因为退役环需要把「借用归还后
+         * 才可销毁」的载荷与它的 GPU 提交凭据重新关联 —— 只靠 payload 指针无法
+         * 区分同址复用的不同资源。
+         */
+        struct PendingRelease
+        {
+            Payload *payload    = nullptr;
+            uint32   index      = 0;
+            uint32   generation = 0;
+        };
+
     private:
 
         /// 槽位控制块。地址由 `ManagedArray` 保证稳定（不随索引扩容搬迁）。
@@ -108,7 +120,7 @@ namespace hgl
         ManagedArray<Slot> blocks;
         ValueArray<Slot *> slot_index;
         ValueArray<uint32> free_indices;
-        ValueArray<Payload *> pending_released;
+        ValueArray<PendingRelease> pending_released;
 
         uint64 domain = 0;
         ResourceDomainRegistry *domain_authority = &GetResourceDomainRegistry();
@@ -385,9 +397,24 @@ namespace hgl
         void TakePendingReleased(ValueArray<Payload *> &out)
         {
             for (int i = 0; i < pending_released.GetCount(); ++i)
+                out.Add(pending_released[i].payload);
+
+            pending_released.Clear();
+        }
+
+        /// 取走完整记录（含槽位索引/代际），供退役环重新关联提交凭据。
+        void TakePendingReleaseRecords(ValueArray<PendingRelease> &out)
+        {
+            for (int i = 0; i < pending_released.GetCount(); ++i)
                 out.Add(pending_released[i]);
 
             pending_released.Clear();
+        }
+
+        /// 完整记录的只读视图（诊断；不消费）。
+        const ValueArray<PendingRelease> &PeekPendingReleases() const noexcept
+        {
+            return pending_released;
         }
 
         uint32 BorrowedSlotCount() const noexcept
@@ -698,7 +725,7 @@ namespace hgl
             {
                 try
                 {
-                    pending_released.Add(slot.payload);
+                    pending_released.Add(PendingRelease{slot.payload, index, slot.generation});
                 }
                 catch (...)
                 {

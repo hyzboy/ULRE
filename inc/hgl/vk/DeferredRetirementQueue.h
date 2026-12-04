@@ -78,6 +78,7 @@ namespace hgl::graph
             uint64 released_last_pump= 0;   ///< 最近一次泵动的释放数
             uint64 rejected_no_token = 0;   ///< 因 token 无效被拒（永远无法证明完成）
             uint64 rejected_no_release = 0; ///< 因缺释放回调被拒
+            uint64 rejected_capacity = 0;   ///< 预留容量失败（记录数组无法增长）
             uint64 unknown_kept      = 0;   ///< 因 Unknown 而保留的次数（累计）
         };
 
@@ -86,13 +87,100 @@ namespace hgl::graph
         ValueArray<Record> records;
         Stats              stats;
 
+        /// 已预留但未提交的记录容量数（`Reserve → Commit/Cancel` 成对使用）。
+        uint32 reserved = 0;
+
         /// 泵动期间的重入计数：回调里再调用 Pump 时**延后**到外层循环，
         /// 而不是在正在被删除元素的数组上再开一次迭代。
         bool pumping = false;
 
+        /// 测试用：让 `Reserve` 失败（真实 OOM 无法稳定触发）。
+        bool inject_reserve_failure = false;
+
     public:
 
         DeferredRetirementQueue() = default;
+
+        /**
+         * 预留一条记录容量。成功后可保证 `CommitReservation` 不分配、不失败。
+         *
+         * 这是「先准备、后变更」事务的队列侧一半：退役流程必须先拿到预留，
+         * 才能去让句柄失效；预留失败 ⇒ 资源仍是 Alive、所有权不变。
+         */
+        bool Reserve() noexcept
+        {
+            try
+            {
+                if (inject_reserve_failure)
+                    throw int(0);
+
+                records.Reserve(records.GetCount() + reserved + 1);
+            }
+            catch (...)
+            {
+                ++stats.rejected_capacity;
+                return false;
+            }
+
+            ++reserved;
+            return true;
+        }
+
+        /// 取消一次未使用的预留（准备阶段失败/回滚）。
+        void CancelReservation() noexcept
+        {
+            if (reserved > 0)
+                --reserved;
+        }
+
+        /// 已预留但尚未提交的数量（诊断/对账用）。
+        uint32 ReservedCount() const noexcept { return reserved; }
+
+        /// 测试专用：让后续 `Reserve` 失败。
+        void SetReserveFailureForTesting(const bool enabled) noexcept
+        {
+            inject_reserve_failure = enabled;
+        }
+
+        /**
+         * 提交一次预留：把记录并入队列。**不分配、不失败**（容量已预留）。
+         *
+         * @return false = 没有可用预留（调用方顺序错误）；此时记录未入队。
+         */
+        bool CommitReservation(void *payload, void *owner, DeferredReleaseFn release,
+                               const GpuSubmissionToken &token,
+                               const char *reason = nullptr) noexcept
+        {
+            if (reserved == 0 || !payload || !release || !token.IsValid())
+            {
+                ++stats.rejected_capacity;
+                return false;
+            }
+
+            --reserved;
+
+            Record record;
+            record.payload = payload;
+            record.owner   = owner;
+            record.release = release;
+            record.token   = token;
+            record.reason  = reason;
+
+            try
+            {
+                records.Add(record);   // 容量已预留：不应抛异常
+            }
+            catch (...)
+            {
+                ++stats.rejected_capacity;
+                return false;
+            }
+
+            ++stats.total_enqueued;
+            stats.pending_count = static_cast<uint32>(records.GetCount());
+
+            return true;
+        }
 
     public:
 

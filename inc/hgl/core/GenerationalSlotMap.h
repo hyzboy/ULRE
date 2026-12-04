@@ -225,6 +225,18 @@ namespace hgl
 
         void TakePendingReleased(ValueArray<Payload *> &out) { store->TakePendingReleased(out); }
 
+        using PendingRelease = typename Store::PendingRelease;
+
+        void TakePendingReleaseRecords(ValueArray<PendingRelease> &out)
+        {
+            store->TakePendingReleaseRecords(out);
+        }
+
+        const ValueArray<PendingRelease> &PeekPendingReleases() const noexcept
+        {
+            return store->PeekPendingReleases();
+        }
+
         uint32 BorrowedSlotCount() const noexcept { return store->BorrowedSlotCount(); }
 
         /// 三态释放：可区分「已交出」「因借用推迟」「失败且未变」。

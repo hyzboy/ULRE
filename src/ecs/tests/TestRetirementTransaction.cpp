@@ -20,6 +20,7 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/core/ResourceBorrow.h>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -247,6 +248,98 @@ namespace
         f.slots.Release(live);
         delete payload;
     }
+
+    // ── T8：借用 + 退役组合：两种完成顺序都不得提前销毁 ────────────────
+    void TestRetireWithActiveBorrowBothOrders()
+    {
+        // 顺序 A：GPU 先完成，CPU 借用后归还。
+        {
+            Fixture f;
+
+            Payload *payload = new Payload();
+            const GeometryHandle handle = f.ring.Acquire(payload);
+
+            ResourceBorrow<GeometryAssetTag, Payload> borrow(f.slots, handle);
+            Check(borrow.IsValid(), "T8 前置：借用必须成功");
+
+            Check(f.ring.Retire(handle, MakeToken(20)), "T8 借用期间退役必须受理");
+            Check(!f.slots.IsAlive(handle), "T8 受理后句柄必须立即失效");
+            Check(f.ring.WaitingBorrowCount() == 1, "T8 必须记一条等待借用");
+            Check(f.ring.GetStats().retired_deferred == 1, "T8 必须计入推迟退役");
+
+            const int destroyed_before = Payload::destroyed;
+
+            TestOracle complete;
+            complete.result = SubmissionCompletion::Complete;
+
+            Check(f.ring.Pump(&complete) == 0,
+                  "T8 借用未归还时 GPU 完成不得销毁");
+            Check(Payload::destroyed == destroyed_before,
+                  "T8 借用未归还时载荷必须存活");
+            Check(borrow.Get() == payload, "T8 借用期内载荷必须仍然有效");
+
+            borrow.Reset();
+            Check(f.ring.Pump(&complete) == 1,
+                  "T8 归还且完成后必须销毁恰好一次");
+            Check(Payload::destroyed == destroyed_before + 1,
+                  "T8 载荷必须恰好销毁一次");
+            Check(f.ring.GetStats().committed_deferred == 1,
+                  "T8 推迟载荷必须补交入队");
+        }
+
+        // 顺序 B：CPU 借用先归还，GPU 后完成。
+        {
+            Fixture f;
+
+            Payload *payload = new Payload();
+            const GeometryHandle handle = f.ring.Acquire(payload);
+
+            ResourceBorrow<GeometryAssetTag, Payload> borrow(f.slots, handle);
+            Check(f.ring.Retire(handle, MakeToken(21)), "T8b 退役必须受理");
+
+            const int destroyed_before = Payload::destroyed;
+
+            borrow.Reset();
+
+            TestOracle pending;
+            pending.result = SubmissionCompletion::Pending;
+            Check(f.ring.Pump(&pending) == 0, "T8b 完成前不得销毁");
+            Check(Payload::destroyed == destroyed_before, "T8b 载荷必须存活");
+
+            TestOracle complete;
+            complete.result = SubmissionCompletion::Complete;
+            Check(f.ring.Pump(&complete) == 1, "T8b 完成后必须销毁一次");
+        }
+    }
+
+    // ── T9：真实队列预留失败 —— 句柄与载荷都不得改变 ────────────────────
+    void TestQueueReserveFailureKeepsEverything()
+    {
+        Fixture f;
+
+        Payload *payload = new Payload();
+        const GeometryHandle handle = f.ring.Acquire(payload);
+
+        f.queue.SetReserveFailureForTesting(true);
+
+        Check(!f.ring.Retire(handle, MakeToken(30)),
+              "T9 预留失败必须返回 false");
+        Check(f.ring.GetStats().rejected_queue == 1, "T9 必须归因为队列容量");
+        Check(f.slots.IsAlive(handle), "T9 失败后句柄必须仍然有效");
+        Check(f.ring.Resolve(handle) == payload, "T9 失败后载荷所有权不得改变");
+        Check(f.ring.PendingRetirementCount() == 0, "T9 失败不得入队");
+        Check(f.queue.ReservedCount() == 0, "T9 失败必须取消预留");
+
+        f.queue.SetReserveFailureForTesting(false);
+
+        // 恢复后必须可重试，且恰好入队一条。
+        Check(f.ring.Retire(handle, MakeToken(31)), "T9 恢复后必须可重试成功");
+        Check(f.ring.PendingRetirementCount() == 1, "T9 重试必须入队一条");
+
+        TestOracle complete;
+        complete.result = SubmissionCompletion::Complete;
+        Check(f.ring.Pump(&complete) == 1, "T9 收尾必须销毁一次");
+    }
 }//namespace
 
 int main()
@@ -259,6 +352,8 @@ int main()
     TestSuccessfulRetire();
     TestDuplicateRetireRejected();
     TestRejectionAttribution();
+    TestRetireWithActiveBorrowBothOrders();
+    TestQueueReserveFailureKeepsEverything();
 
     if (g_failed != 0)
     {
