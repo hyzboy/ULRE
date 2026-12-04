@@ -67,6 +67,10 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 > 占位写法会被门禁直接拒绝**——它们意味着该命令从未实际执行。`verified_at` 必须是
 > 本地 ISO 秒级时间（`yyyy-MM-ddTHH:mm:ss`），既不晚于当前时间，也不早于源文件的
 > 最后一次提交。
+>
+> 占位符检查覆盖证据的全部字段（含 `acceptance[].evidence` 说明文本），因此**说明
+> 被拒绝的写法时不要原样引用其字面量**，改用描述性说法，否则证据自身会被自己的规则
+> 拦下。
 
 外部工具工程需显式 `"external": true`，否则要求 `expected_sha == HEAD`。
 
