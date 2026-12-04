@@ -16,13 +16,17 @@
  *
  * 设计约束：
  * - 本头文件不依赖任何 Vulkan 类型，可被 ECS / 资产层 / 测试直接 include。
- * - 非线程安全：闸位只在主线程（与 `Close()` 同一线程约束）翻转；读取是原子的
- *   布尔读，允许被其他线程用于尽力拒绝。
+ * - 闸位与计数器全部是 `hgl::atom<>`（修1.2）：翻转仍只在主线程（与 `Close()` 同一
+ *   线程约束），但其他线程的读取与计数递增不再是数据竞争 —— 流送线程的延迟提交、
+ *   引用归零触发的卸载都可能与关闸并发，普通 `bool` / `uint32_t` 在那儿是 UB。
+ *   原子性只保证「不撕裂、可见」，**不提供时序**：本闸门仍是尽力拒绝，
+ *   读取到的开/关只是瞬间快照，真正的顺序仍由主线程的关闭序列负责。
  * - 每一次拒绝都必须**可判定**（返回 nullptr / false / <0），并计数 + 告警一次，
  *   不允许静默吞掉。
  */
 
 #include <hgl/log/Log.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/type/String.h>
 
 namespace hgl::graph{
@@ -39,13 +43,13 @@ class AssetAdmissionGate
 public:
 
     /// 是否还接受新的准入（新建 / 加载 / 提交异步工作）。
-    bool AreAdmissionsOpen() const { return admissions_open_; }
+    bool AreAdmissionsOpen() const { return admissions_open_.load(); }
 
     /// 是否还允许释放 GPU 依赖对象（false = 设备状态未证明可安全退休）。
-    bool IsGPURetireOpen() const { return gpu_retire_open_; }
+    bool IsGPURetireOpen() const { return gpu_retire_open_.load(); }
 
     /// 累计被拒绝的入口调用次数（写进关闭报告，供审计）。
-    uint32_t GetRefusedAdmissionCount() const { return refused_admissions_; }
+    uint32_t GetRefusedAdmissionCount() const { return refused_admissions_.load(); }
 
     /**
      * 关闭准入（幂等）。
@@ -56,7 +60,7 @@ public:
      */
     void CloseAdmissions(bool gpu_retire_open)
     {
-        if(!admissions_open_ && gpu_retire_open_==gpu_retire_open)
+        if(!admissions_open_.load() && gpu_retire_open_.load()==gpu_retire_open)
             return;
 
         admissions_open_  = false;
@@ -64,12 +68,12 @@ public:
     }
 
     /// 仅更新退休位（准入已关时使用；不反向打开准入）。
-    void SetGPURetireOpen(bool open) { gpu_retire_open_ = open; }
+    void SetGPURetireOpen(bool open) { gpu_retire_open_.store(open); }
 
     /// 准入检查：`if(!tree->AdmissionsAllowed("...")) return nullptr;`
     bool AdmissionsAllowed(const char *what)
     {
-        if(admissions_open_)
+        if(admissions_open_.load())
             return true;
 
         Refuse(what);
@@ -84,7 +88,7 @@ public:
     /// 可能被逐帧重访（引用归零 / 重复 Clear），刷屏会埋掉真正的关闭日志。
     bool RetireAllowed(const char *what)
     {
-        if(gpu_retire_open_)
+        if(gpu_retire_open_.load())
             return true;
 
         ++refused_retirements_;
@@ -92,7 +96,7 @@ public:
         return false;
     }
 
-    uint32_t GetRefusedRetirementCount() const { return refused_retirements_; }
+    uint32_t GetRefusedRetirementCount() const { return refused_retirements_.load(); }
 
     /**
      * 退休拒绝的「记账但不刷屏」版本：计数器照常增加，告警只在首次发出。
@@ -111,30 +115,30 @@ protected:
     /// 统一拒绝出口：计数 + 告警，返回 false 便于直接串到调用点。
     bool Refuse(const char *what)
     {
-        ++refused_admissions_;
+        const uint32_t total = static_cast<uint32_t>(++refused_admissions_);
 
         GLogWarning(u8"[CLOSE] 准入/退休已关，拒绝 %s（累计拒绝 %u 次）",
-                    what?what:"(null)",refused_admissions_);
+                    what?what:"(null)",total);
         return false;
     }
 
     /// 同 Refuse()，但同一闸门只告警一次（计数照常累计）。
+    /// exchange 保证并发下也只有一个线程真正发出这一行。
     void RefuseOnce(const char *what)
     {
-        if(refusal_logged_)
+        if(refusal_logged_.exchange(true))
             return;
 
-        refusal_logged_ = true;
         GLogWarning(u8"[CLOSE] 退休已关，拒绝并保留 %s（计数继续累计）",what?what:"(null)");
     }
 
 protected:
 
-    bool     admissions_open_      = true;
-    bool     gpu_retire_open_      = true;
-    bool     refusal_logged_       = false;
-    uint32_t refused_admissions_   = 0;
-    uint32_t refused_retirements_  = 0;
+    hgl::atom_bool    admissions_open_     {true};
+    hgl::atom_bool    gpu_retire_open_     {true};
+    hgl::atom_bool    refusal_logged_      {false};
+    hgl::atom_uint32  refused_admissions_  {0};
+    hgl::atom_uint32  refused_retirements_ {0};
 };
 
 }//namespace hgl::graph

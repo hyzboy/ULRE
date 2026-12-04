@@ -364,14 +364,14 @@ namespace hgl::graph
 
     bool GeometryAssetRegistry::SingleAssetUnloadAllowed(const char *reason)
     {
-        if(geometry_unload_gate_open)
+        if(geometry_unload_gate_open.load())
             return(true);
 
         ++refuse_single_unload;
 
-        if(!single_unload_warned)
+        // exchange 而非「读后写」：并发下仍然只告警一次，且不会两边都判到未告警
+        if(!single_unload_warned.exchange(true))
         {
-            single_unload_warned = true;
             GLogWarning(u8"[GeometryAssetRegistry] 首版 pin 模式：帧事务覆盖未满，拒绝单资产卸载/替换"
                         u8"（reason=%s）。几何体随 DeviceOwner 关闭时排空；解除需要全覆盖证明"
                         u8"（OpenGeometryUnloadGate，R5）。",
@@ -383,7 +383,7 @@ namespace hgl::graph
 
     void GeometryAssetRegistry::OpenGeometryUnloadGate()
     {
-        if(geometry_unload_gate_open)
+        if(geometry_unload_gate_open.load())
             return;
 
         geometry_unload_gate_open = true;

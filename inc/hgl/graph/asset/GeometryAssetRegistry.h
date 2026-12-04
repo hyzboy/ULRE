@@ -3,6 +3,7 @@
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryRetirement.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl::graph
@@ -59,10 +60,12 @@ namespace hgl::graph
         uint32_t retire_block_pool       = 0;   ///<⓪=PoolMissing/PoolStale 而停步的记录次数（永久挂住）
         uint32_t retire_block_step       = 0;   ///<⓪放行但①~④某步失败（记一次）
 
-        // ── 首版 pin 模式（R4-e，文档 452-455）──
-        bool     geometry_unload_gate_open = false; ///<全覆盖前恒 false：单资产卸载/替换拒绝
-        uint32_t refuse_single_unload      = 0;     ///<被 pin 模式拒绝的单资产卸载次数
-        bool     single_unload_warned      = false; ///<一次性告警（避免每帧刷屏）
+        // ── 首版 pin 模式（R4-e，文档 452-455）。修1.2：这三个字段会被非主线程读到
+        //    （引用归零线程调用 SingleAssetUnloadAllowed vs 主线程 OpenGeometryUnloadGate），
+        //    因此用 hgl::atom<>；原子性只保证不撕裂，pin 判定的时序仍由关闭序列负责。──
+        hgl::atom_bool   geometry_unload_gate_open {false}; ///<全覆盖前恒 false：单资产卸载/替换拒绝
+        hgl::atom_uint32 refuse_single_unload      {0};     ///<被 pin 模式拒绝的单资产卸载次数
+        hgl::atom_bool   single_unload_warned      {false}; ///<一次性告警（避免每帧刷屏）
 
     private:
 
@@ -229,10 +232,10 @@ namespace hgl::graph
         // 被 pin 的句柄因此只是留在 `assets` 里，关闭时照常排空，不会额外泄漏。
 
         /// pin 模式是否仍拒绝单资产卸载（默认 true = 拒绝）
-        bool IsGeometryUnloadGateClosed()const{return !geometry_unload_gate_open;}
+        bool IsGeometryUnloadGateClosed()const{return !geometry_unload_gate_open.load();}
 
         /// 被 pin 模式拒绝的单资产卸载次数（关闭报告 / 契约用）
-        int GetRefusedSingleUnloadCount()const{return (int)refuse_single_unload;}
+        int GetRefusedSingleUnloadCount()const{return (int)refuse_single_unload.load();}
 
         /**
          * @brief 解除单资产卸载门禁（**只**在全覆盖证明成立后调用）。

@@ -2302,6 +2302,25 @@ static int ScenarioRetireVerdictRules()
     return 0;
 }
 
+/* 修1.2：闸门字段原子化后，并发记账必须精确（普通 bool/uint32_t 是数据竞争）。 */
+constexpr int kGateRefusalRounds=2000;
+
+class GateRefusalWorker:public hgl::Thread
+{
+    AssetAdmissionGate &gate_ref;
+
+public:
+    explicit GateRefusalWorker(AssetAdmissionGate &g):gate_ref(g) {}
+
+    bool Execute() override
+    {
+        for(int i=0;i<kGateRefusalRounds;++i)
+            gate_ref.NoteRetireRefusal("GeometryAsset::OnUnloadPayload");
+
+        return false;
+    }
+};
+
 /* 24：AssetAdmissionGate —— 幂等关闸、分桶计数、刷屏抑制。rc 451-458 */
 static int ScenarioAdmissionGate()
 {
@@ -2363,6 +2382,24 @@ static int ScenarioAdmissionGate()
         return 458;
     if(!Check(gate.GetRefusedRetirementCount()==6u,"放行不得新增计数"))
         return 458;
+
+    // 修1.2：字段已原子化 —— 并发记账一次都不能丢，闸位读出来也不能是撕裂值。
+    {
+        AssetAdmissionGate shared;
+        shared.CloseAdmissions(false);
+
+        GateRefusalWorker w0(shared), w1(shared), w2(shared), w3(shared);
+
+        if(!Check(w0.Start()&&w1.Start()&&w2.Start()&&w3.Start(),"记账线程必须能启动"))
+            return 459;
+        if(!Check(w0.Join(60.0)&&w1.Join(60.0)&&w2.Join(60.0)&&w3.Join(60.0),"记账线程必须在超时前结束"))
+            return 459;
+        if(!Check(shared.GetRefusedRetirementCount()==(uint32_t)(4*kGateRefusalRounds),
+                  "并发 NoteRetireRefusal 的计数必须精确（普通计数器会丢）"))
+            return 460;
+        if(!Check(!shared.AreAdmissionsOpen()&&!shared.IsGPURetireOpen(),"并发读闸位不得读到回开的状态"))
+            return 461;
+    }
 
     return 0;
 }

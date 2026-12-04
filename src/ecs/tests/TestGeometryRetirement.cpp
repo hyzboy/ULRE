@@ -1089,6 +1089,56 @@ namespace
         Check(ContainsToken(data_src,"vab = nullptr;") && ContainsToken(data_src,"ibo = nullptr;"),
               "~GeometryDataPrivateBufferBM() 归还后置空指针（不留二次释放的入口）");
     }
+
+    // 修1.2 源码契约：闸门与 pin 位必须是指定初始化的原子量，且不得退回普通字段。
+    // 并发场景（引用归零线程 vs 主线程关闸）在单测里造不出来，故钉声明形式 + 一次性
+    // 告警的 exchange 写法；行为侧的「计数不丢」由 TestSubmissionTracker 场景 24 覆盖。
+    void TestAdmissionGateAtomicitySourceContract()
+    {
+        AnsiString gate_hdr, reg_hdr, registry_src;
+
+        if(!ReadSource(OS_TEXT("inc/hgl/graph/core/AssetAdmissionGate.h"),gate_hdr)
+           || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryAssetRegistry.h"),reg_hdr)
+           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),registry_src))
+        {
+            Check(false,"闸门头文件/注册表头文件/注册表实现必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // ── 混入闸门：五个字段全部原子化，且必须显式初值 ──
+        Check(ContainsToken(gate_hdr,"#include <hgl/sync/Atomic.h>"),
+              "闸门必须自带原子设施（不得靠调用方的 include 顺序侥幸成立）");
+        Check(ContainsToken(gate_hdr,"hgl::atom_bool    admissions_open_     {true};")
+              && ContainsToken(gate_hdr,"hgl::atom_bool    gpu_retire_open_     {true};"),
+              "两个闸位必须是 atom_bool 且默认开（默认关会让整棵资源树拒绝工作）");
+        Check(ContainsToken(gate_hdr,"hgl::atom_uint32  refused_admissions_  {0};")
+              && ContainsToken(gate_hdr,"hgl::atom_uint32  refused_retirements_ {0};"),
+              "两个拒绝计数必须是 atom_uint32（非主线程递增，普通计数会丢）");
+
+        // 退回到普通 bool/uint32_t 一定带 "= true/false/0;" 初值，成员区里没有它就没退路。
+        Check(!SegmentContains(gate_hdr,"protected:","}//namespace hgl::graph","= true;")
+              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::graph","= false;")
+              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::graph","= 0;"),
+              "成员区不得出现普通初值写法（对齐方式会变，初值写法不会）");
+
+        // ── 日志参数必须先取标量：把 hgl::atom 直接塞进 varargs 是 UB ──
+        Check(ContainsToken(gate_hdr,"const uint32_t total = static_cast<uint32_t>(++refused_admissions_);"),
+              "计数要先落成 uint32_t 再进格式化日志");
+        Check(ContainsToken(gate_hdr,"if(refusal_logged_.exchange(true))"),
+              "一次性告警要靠 exchange（读后写在并发下会两边都告警）");
+
+        // ── R4-e pin 位：同样会被非主线程读到 ──
+        Check(ContainsToken(reg_hdr,"hgl::atom_bool   geometry_unload_gate_open {false};")
+              && ContainsToken(reg_hdr,"hgl::atom_uint32 refuse_single_unload      {0};")
+              && ContainsToken(reg_hdr,"hgl::atom_bool   single_unload_warned      {false};"),
+              "pin 模式的三位必须是原子量（默认拒绝 + 零计数 + 未告警）");
+        Check(!ContainsToken(reg_hdr,"return !geometry_unload_gate_open;}")
+              && !ContainsToken(reg_hdr,"return (int)refuse_single_unload;"),
+              "读取必须显式 .load()，不能留隐式转换的旧写法");
+
+        Check(ContainsToken(registry_src,"if(!single_unload_warned.exchange(true))"),
+              "pin 拒绝的一次性告警同样走 exchange");
+    }
 }//namespace
 
 int main(int,char **)
@@ -1116,6 +1166,7 @@ int main(int,char **)
     TestDestructorDispositionWithoutPool();
     TestDestructorFailClosedSourceContract();
     TestPinModeRefusesSingleAssetUnload();
+    TestAdmissionGateAtomicitySourceContract();
 
     if(g_failed==0)
     {
