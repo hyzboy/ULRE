@@ -1,0 +1,35 @@
+{
+  "task": "rh0-inventory",
+  "kind": "investigation",
+  "commit": "19f41f8b3",
+  "prerequisites": [
+    {
+      "id": "rh0-reaudit",
+      "status": "done",
+      "evidence": "commit 0e17d6116",
+      "commit": "0e17d6116"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "Texture 入口补全",
+      "status": "met",
+      "evidence": "doc\\resource-handle-inventory.md §11 矩阵 Texture 行：拥有方 TextureAssetTable，长期持有点含 Sprite2DComponent.texture_handle、材质纹理引用、bindless 槽、图集；释放入口逐处给出位置：ReleaseAll（头文件 :69、TextureAssetTable.cpp:13）内的 InvalidateAll 与逐资产 Release/delete（:33）、assets.Clear（:29）、析构 CloseDomain（头文件 :54）、创建失败回滚 delete asset（:116、:166、:221、:263，均在 RegisterAsset 之前）、TextureManager::Release 与 Clear（头文件 :147、:159）"
+    },
+    {
+      "item": "MaterialRuntime 入口补全",
+      "status": "met",
+      "evidence": "doc\\resource-handle-inventory.md §11 矩阵 MaterialRuntime / 授权行：Release(id)（MaterialRuntimeTable.cpp:144，refcount 归零转 RecycleRow :159）、DestroySlot（:292）、Clear（:311）、DetachOwned 的 CoW 分裂对源行 Release（:209）、RecycleRow（:66）内退休纹理配置行（:70）并保留世代，行池侧 ReleaseID/ReleaseRowRange"
+    },
+    {
+      "item": "替换/回滚逐类枚举",
+      "status": "met",
+      "evidence": "§11.1 「替换/回滚」行按类枚举：Geometry assets.DeleteSwap（GeometryAssetRegistry.cpp:309）；Primitive entries 失败回滚；Texture 仅登记前 delete asset 回滚（TextureAssetTable.cpp:116、166、221、263）且无逐资产替换入口；MaterialRecipe 失败记录摘除；MaterialRuntime DetachOwned（:209）与 refcount 归零 RecycleRow（:66）；RenderTarget Destroy 失败路径；Font RefRelease 归零；§11.2 结论明确指出纹理缺逐资产替换/退役入口属迁移缺口"
+    }
+  ],
+  "sources": [],
+  "tests": [],
+  "deliverables": [
+    "doc/resource-handle-inventory.md"
+  ]
+}
