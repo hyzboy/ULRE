@@ -711,6 +711,9 @@ add_ecs_test(TestDeferredRetirementGPU tests/TestDeferredRetirementGPU.cpp)
 # P3-3：运行期单资产热卸载的真机压力验收
 add_ecs_test(TestHotUnloadStressGPU tests/TestHotUnloadStressGPU.cpp)
 
+# 资源遥测账本（P4-1）：纯 CPU 聚合语义。
+add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp)
+
 # 材质数据块资产层：三种文件形态 → 同一句柄、坏输入留在表里、无设备上传软失败。
 add_ecs_test(TestMaterialDataBlockAsset tests/TestMaterialDataBlockAsset.cpp)
 
@@ -1280,6 +1283,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestHotUnloadStressGPU
         PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 600 RUN_SERIAL TRUE)
+
+    # 资源遥测账本（P4-1）
+    add_test(
+        NAME TestResourceTelemetryLedger
+        COMMAND TestResourceTelemetryLedger)
+    set_tests_properties(
+        TestResourceTelemetryLedger
+        PROPERTIES LABELS "ecs;resource_handle;telemetry" TIMEOUT 60)
 
     add_test(
         NAME TestMaterialDataBlockAsset

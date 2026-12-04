@@ -1,0 +1,206 @@
+// TestResourceTelemetryLedger.cpp —— P4-1：资源遥测账本的聚合语义（纯 CPU）
+//
+// 账本只做汇总，但汇总错了就会掩盖真实事故。判据：
+//   T1 不同资源大类分别成行，互不串扰。
+//   T2 峰值只在变高时刷新（历史上同时有多少），不是当前值。
+//   T3 `stale_resolve` / `generation_wrap` 必须如实上抛 —— 它们是句柄化的安全指标，
+//      非 0 就是「有持有者在用失效句柄」。
+//   T4 估算占用 = live × 每条字节数（未提供则为 0，不瞎猜）。
+//   T5 `HasStaleResolve` 是健康检查的一票否决项。
+//   T6 快照的总量与逐行一致。
+//
+// 运行：`TestResourceTelemetryLedger`，退出码 0 = 全部通过。
+
+#include <hgl/core/ResourceTelemetryLedger.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+
+namespace
+{
+    int g_failed = 0;
+    int g_passed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestResourceTelemetryLedger 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    struct Payload { int v = 0; };
+
+    void TestPerKindRows()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        GenerationalSlotMap<TextureAssetTag, Payload>  tex;
+
+        Payload a, b, c;
+        geo.Acquire(&a);
+        geo.Acquire(&b);
+        tex.Acquire(&c);
+
+        ledger.Publish(geo);
+        ledger.Publish(tex);
+
+        Check(2u == ledger.Get(ResourceKind::Geometry).live, "P4-1 几何行活跃数必须为 2");
+        Check(1u == ledger.Get(ResourceKind::Texture).live, "P4-1 纹理行活跃数必须为 1");
+        Check(ResourceKind::Geometry == ledger.Get(ResourceKind::Geometry).kind,
+              "P4-1 行必须记录自己的 kind");
+        Check(0u == ledger.Get(ResourceKind::Pipeline).live,
+              "P4-1 未发布过的大类必须报 0（不得借用别的行）");
+    }
+
+    void TestPeakTracking()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        Payload a, b, c;
+
+        const auto ha = geo.Acquire(&a);
+        const auto hb = geo.Acquire(&b);
+        ledger.Publish(geo);
+        Check(2u == ledger.Get(ResourceKind::Geometry).peak, "P4-1 峰值必须记录到 2");
+
+        geo.Release(ha);
+        ledger.Publish(geo);
+        Check(1u == ledger.Get(ResourceKind::Geometry).live, "P4-1 活跃数必须下降到 1");
+        Check(2u == ledger.Get(ResourceKind::Geometry).peak,
+              "P4-1 活跃数下降时峰值必须保持（它回答的是历史上同时有多少）");
+
+        geo.Acquire(&c);
+        ledger.Publish(geo);
+        Check(2u == ledger.Get(ResourceKind::Geometry).peak, "P4-1 回到同一水位不得改变峰值");
+
+        const auto hc = geo.Acquire(&c);
+        const auto hd = geo.Acquire(&c);
+        geo.Acquire(&c);
+        ledger.Publish(geo);
+        Check(5u == ledger.Get(ResourceKind::Geometry).peak, "P4-1 创新高必须刷新峰值");
+
+        (void)hb; (void)hc; (void)hd;
+    }
+
+    void TestSafetyCountersPropagate()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        Payload a;
+
+        const auto h = geo.Acquire(&a);
+        geo.Release(h);
+
+        // 制造代际失配：对已释放的句柄解析
+        (void)geo.Resolve(h);
+        (void)geo.Resolve(h);
+
+        ledger.Publish(geo);
+
+        const auto row = ledger.Get(ResourceKind::Geometry);
+        Check(2ull == row.stale_resolve, "P4-1 代际失配拦截次数必须如实上抛");
+        Check(0ull == row.rejected, "P4-1 解析失配不得被算成参数拒绝（两类计数不可混）");
+        Check(ledger.HasStaleResolve(), "P4-1 有失配拦截时健康检查必须报警");
+    }
+
+    void TestEstimatedBytes()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<TextureAssetTag, Payload> tex;
+        Payload a, b;
+
+        tex.Acquire(&a);
+        tex.Acquire(&b);
+
+        ledger.Publish(tex, 128);
+        Check(256ull == ledger.Get(ResourceKind::Texture).estimated_bytes,
+              "P4-1 估算占用必须为 live × 每条字节数");
+
+        ledger.Publish(tex);
+        Check(0ull == ledger.Get(ResourceKind::Texture).estimated_bytes,
+              "P4-1 未提供每条字节数时必须报 0（不得沿用上次估算）");
+    }
+
+    void TestSnapshotTotals()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        GenerationalSlotMap<MaterialRecipeTag, Payload> mat;
+
+        Payload a, b, c;
+        const auto ha = geo.Acquire(&a);
+        geo.Acquire(&b);
+        mat.Acquire(&c);
+
+        geo.Release(ha);
+        (void)geo.Resolve(ha);   // 一次失配
+
+        ledger.Publish(geo);
+        ledger.Publish(mat);
+
+        const auto snapshot = ledger.GetSnapshot();
+
+        Check(2 == snapshot.rows.GetCount(), "P4-1 快照只包含发布过的大类");
+        Check(2ull == snapshot.total_live, "P4-1 快照活跃总量必须等于逐行之和");
+        Check(1ull == snapshot.total_stale_resolve, "P4-1 快照失配总量必须等于逐行之和");
+
+        uint64 sum_live = 0;
+        for (int i = 0; i < snapshot.rows.GetCount(); ++i)
+            sum_live += snapshot.rows[i].live;
+
+        Check(sum_live == snapshot.total_live, "P4-1 逐行之和必须与总量一致");
+    }
+
+    void TestReset()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        Payload a;
+        geo.Acquire(&a);
+        ledger.Publish(geo);
+
+        Check(1u == ledger.Get(ResourceKind::Geometry).live, "P4-1 发布后必须有行");
+
+        ledger.Reset();
+
+        Check(0u == ledger.Get(ResourceKind::Geometry).live, "P4-1 Reset 后行必须清空");
+        Check(0 == ledger.GetSnapshot().rows.GetCount(), "P4-1 Reset 后快照必须为空");
+        Check(!ledger.HasStaleResolve(), "P4-1 Reset 后不得继续报警");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestResourceTelemetryLedger"));
+
+    TestPerKindRows();
+    TestPeakTracking();
+    TestSafetyCountersPropagate();
+    TestEstimatedBytes();
+    TestSnapshotTotals();
+    TestReset();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestResourceTelemetryLedger: %d 项通过，%d 项失败 ===", g_passed, g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestResourceTelemetryLedger: %d 项全部通过 ===", g_passed);
+    return 0;
+}
