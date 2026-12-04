@@ -676,6 +676,10 @@ add_ecs_test(TestGlobalSSBORowRange tests/TestGlobalSSBORowRange.cpp)
 # 行退休/回收凭据时钟契约（R3-G）：成功提交数口径、静默门控、帧计数禁用（源码契约）。
 add_ecs_test(TestRetirementCredentialClock tests/TestRetirementCredentialClock.cpp)
 
+# S3-A：提交凭据链端到端契约（token 产生 → tracker 判定 → 事务绑定 → 选择槽退役）。
+# 纯源码契约：无设备环境下钉住「只在真实成功提交产生、只在能证明完成时消费」。
+add_ecs_test(TestSubmissionEvidenceChain tests/TestSubmissionEvidenceChain.cpp)
+
 # 材质数据块资产层：三种文件形态 → 同一句柄、坏输入留在表里、无设备上传软失败。
 add_ecs_test(TestMaterialDataBlockAsset tests/TestMaterialDataBlockAsset.cpp)
 
@@ -1210,6 +1214,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestRetirementCredentialClock
         PROPERTIES LABELS "ecs;lifecycle;contract" TIMEOUT 120)
+
+    add_test(
+        NAME TestSubmissionEvidenceChain
+        COMMAND TestSubmissionEvidenceChain
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSubmissionEvidenceChain
+        PROPERTIES LABELS "ecs;render;synchronization;contract" TIMEOUT 120)
 
     add_test(
         NAME TestMaterialDataBlockAsset
