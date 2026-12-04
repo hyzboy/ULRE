@@ -1,0 +1,743 @@
+{
+  "task": "rh3-evidence-reserve",
+  "kind": "implementation",
+  "commit": "75988015dea05e191857691d3f69b90e723a46de",
+  "prerequisites": [
+    {
+      "id": "rh3-recording-uses",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh3-recording-uses.json",
+      "commit": "24ebfe63c9f569fda4b1839a2e6370f0d7048fb6"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "每个可失败步骤均发生在驱动前",
+      "status": "met",
+      "evidence": "实现锚点：src/Vulkan/VKQueue.cpp 的多命令单元重载 SubmitDetailed(VulkanCmdBuffer *const *,uint32_t) 及其等待/信号参数。调用顺序为：空数组/空元素检查 → 逐个 End() 收口 → 按活跃用途收集使用集合 → UseSetSubmitGroup::Prepare → 原始指针 SubmitDetailed（内部才有 tracker 预留与 vkQueueSubmit2）。所有拒绝分支都返回 SubmitResult::NotSubmitted 并携带原因，驱动不会收到这次提交：null-command-buffer-object、end-command-buffer-failed、group-capacity-exhausted、以及组预留返回的任意 diag.reason。组预留内部的每一步同样在驱动前：src/Vulkan/VKResourceUseSet.cpp 的 UseSetSubmitGroup::Prepare 先 Clear，再逐个 PrepareSubmitShared（不镜像事务），任一步失败立即 RollbackLocked 回滚已预留项并原样返回该 diag；事务去重后逐个 PrepareSubmit，失败同样全量回滚。既有单命令单元路径语义不变：PrepareSubmit/CommitSubmit/CancelSubmit 现在是 mirror_tx=true 的薄转发，拒绝次序逐字保留。测试锚点：TestFrameSubmission 场景 useset_group_rollback 断言一个集合处于 Closing 时 组预留 Rejected(closing-no-resubmit)、组内计数归零、另一个集合仍可独立重新预留、事务回到 Recorded 且可重新预留（无悬挂）；另一组断言外部已持有事务预留时组预留 Rejected(reservation-outstanding) 且 先入组的集合预留被回滚、未入组的集合不受影响。useset_group_limits 断言空元素/空数组/超容量/重复指针四类拒绝，且被拒后原集合仍可正常预留。两配置该测试各 863 项断言全部通过、失败 0 项"
+    },
+    {
+      "item": "成功提交后零分配、无失败窗口",
+      "status": "met",
+      "evidence": "实现锚点：inc/hgl/vk/VKResourceUseSet.h 的 UseSetSubmitGroup 是定长 8 的栈对象，成员为 ResourceUseSet 指针数组、UseSetReservation 数组、FrameSubmission 指针数组、SubmitReservation 数组与计数/布尔标志，无任何动态容器；src/Vulkan/VKResourceUseSet.cpp 的 UseSetSubmitGroup::Commit 只做状态写入：对每个去重事务调用 CommitSubmitted，再对每个集合调用 CommitSubmitShared，全程不申请内存、不返回可失败结果（void），因此驱动成功后不存在失败窗口。唯一异常输入是无效 token：此时 Commit 记录错误日志并把全部事务与集合置为 MarkSubmitUnknown 冻结终态，而不是留下半绑定状态。多 CB 重载中命令缓冲句柄数组使用栈上 VkCommandBuffer 数组（8 项），超过 8 个命令缓冲时才走 AutoDeleteArray 堆回退，且该分配发生在驱动之前；驱动之后只有 group.Commit/Cancel/MarkUnknown 三个无分配分支。测试锚点：useset_group_shared_tx 断言 Commit 后两个集合各绑定 1 次、live 各 1、serial/queue/fence 三元组逐字相同，事务侧 submits_bound==1；useset_group_settlement 断言无效 token 的 Commit 使两个集合同时冻结且 HasLiveUses 为真、已绑定计数为 0（不留半绑定），并断言重复 Cancel/Commit 是幂等空操作。两配置各 863 项断言全部通过"
+    },
+    {
+      "item": "一个提交共享证据",
+      "status": "met",
+      "evidence": "实现锚点：src/Vulkan/VKResourceUseSet.cpp 的 PrepareSubmitShared / CommitSubmitShared / CancelSubmitShared 增加 mirror_tx 开关；组路径以 mirror_tx=false 预留集合，事务由 UseSetSubmitGroup::Prepare 按 GetTransaction() 指针去重后只预留一次，Commit 时把同一个 GpuSubmissionToken 绑给全部集合与全部去重事务。这解决了 FrameSubmission::PrepareSubmit 在 pending_reservation 有效时直接 Rejected(reservation-outstanding) 导致第二个命令单元必然被拒的缺口。共享模式下的只读耦合检查仍然保留：CommitSubmitShared 无论 mirror_tx 与否都会检查 tx->IsFrozen() 并同步 FreezeLocked(transaction-frozen)，不会漏掉事务侧隔离。连带修复共同录制：src/Vulkan/VKFrameSubmission.cpp 的 MarkRecording 允许 Recorded 到 Recording 的回退，但仅当 pending_reservation 无效（尚未预留提交）；MarkRecorded 在已 Recorded 时返回 Already(already-recorded) 且不改写 recorded_owner 与 build_owner，首个录制者仍是唯一丢弃授权依据。测试锚点：useset_group_shared_tx 断言两个集合绑定同一帧事务时组预留 Ok、GetCount()==2 而 GetTransactionCount()==1、事务 submits_prepared==1、refs_active==2，Commit 后两侧 token 三元组一致、submits_bound==1、事务进入 Submitted，两次 ReportCompletion 后 live 归零；useset_group_settlement 断言两个不同事务时 GetTransactionCount()==2；useset_group_single_parity 断言 mirror_tx=true 的转发路径仍只镜像一次，mirror_tx=false 加手工事务预留/绑定同样得到 submits_bound==1 且不冻结。两配置各 863 项断言全部通过"
+    },
+    {
+      "item": "Reserved/Submitted/Abandoned 都正确释放或保留",
+      "status": "met",
+      "evidence": "实现锚点：src/Vulkan/VKResourceUseSet.cpp 的 UseSetSubmitGroup::RollbackLocked / Cancel / MarkUnknown / Commit 四条处置路径，与 src/Vulkan/VKQueue.cpp 多 CB 重载末尾的三态分派：result.IsSubmitted() 走 Commit，result.IsDeterministicNotSubmitted()（即 NotSubmitted，驱动确定未执行）走 Cancel，其余 Failed/Unknown（可能已下发）走 MarkUnknown。Reserved 释放：RollbackLocked 与 Cancel 对每个有效集合预留调用 CancelSubmitShared(reason,false)、对每个有效事务预留调用 CancelReservation(reason)，随后 Clear 归零，集合回到 Recorded 可重新预留，事务回到 Recorded 无悬挂预留。Submitted 保留：Commit 把真实 token 绑进每个集合的提交槽与事务的依赖绑定，活跃用途继续保活，只有 ReportCompletion 精确匹配后才解除该次 live。Abandoned 保留：MarkUnknown 把全部事务与集合置为冻结终态并保留 HasLiveUses，绝不释放可能仍在 GPU 上执行的引用；无效 token 的 Commit 同样降级为 MarkUnknown。所有处置方法以 settled 标志保证幂等，重复调用是空操作。测试锚点：useset_group_rollback（回滚后可重新预留、事务无悬挂）、useset_group_limits（恰好 8 个集合预留成功后 Cancel，全部已绑定计数为 0、状态 Recorded）、useset_group_settlement（Cancel 后两事务均回 Recorded、组计数归零、重复处置幂等；MarkUnknown 后两集合冻结且 HasLiveUses 为真、事务 Quarantined；无效 token 的 Commit 后冻结且已绑定为 0）、useset_group_shared_tx（Submitted 后保活，完成回报才解除）。两配置各 863 项断言全部通过"
+    },
+    {
+      "item": "多命令单元提交不再绕过使用集合门禁",
+      "status": "met",
+      "evidence": "缺口事实：rh3-recording-uses 只在 SubmitDetailed(VulkanCmdBuffer*) 单 CB 重载上挂了使用集合钩子，而生产侧 src/SceneGraph/module/texture/TextureManagerTransfer.cpp:97 走的是 Submit(cmd_bufs,count) 原始指针路径，N 个命令缓冲一次提交时没有任何一个使用集合被预留或绑定。修复锚点：inc/hgl/vk/VKQueue.h 新增 SubmitDetailed(VulkanCmdBuffer *const *,const uint32_t) 重载声明（含等待/信号参数），src/Vulkan/VKQueue.cpp 实现该重载并把单 CB 重载改为委托它（消除重复逻辑）；活跃集合按 GetActiveUseCount()>0 或 IsClosing() 收集，超过 kResourceUseSetMaxGroup（8）在驱动前返回 NotSubmitted(group-capacity-exhausted)。兼容性守卫沿用 rh3-recording-uses 的判定：当前生产代码尚未调用 RecordResourceUse，也没有完成回报来源，无条件启用门禁会让可重提交命令缓冲累计 4 次在飞提交后永久 Blocked，故未接入使用集合的调用路径行为逐字不变。结构守卫：TestSubmissionEvidenceChain 的 40 项源码顺序断言只锚定原始指针重载与 RenderTargetData，本轮重构后两配置各 40 项仍全部通过，证明 reserve 到 driver 到 commit 的顺序不变量未被破坏。GPU 侧佐证：两配置三个 GPU 目标的关闭期残留归因与 R2 基线逐字一致，DESTROY-WARNING 0 条。两配置 CPU 断言合计各 7679 项、失败 0 项"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKResourceUseSet.h",
+    "src/Vulkan/VKResourceUseSet.cpp",
+    "inc/hgl/vk/VKQueue.h",
+    "src/Vulkan/VKQueue.cpp",
+    "src/Vulkan/VKFrameSubmission.cpp",
+    "src/ecs/tests/TestFrameSubmission.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceBorrow.log",
+      "log_sha256": "a3febb76a2b9b984",
+      "notes": "2026-12-05T05:50:11 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceBorrow.log（4 行 / 206 字节 / sha256 前缀 a3febb76a2b9b984）；该目标构建命令 `cmake --build build --config Debug --target TestResourceBorrow --parallel 1` 于 2026-12-05T05:48:01 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceBorrow: 238 项全部通过 ===」，断言 238 项、失败 0 项"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rh3-evidence-reserve/build-TestSlotMapCapacity.log",
+      "log_sha256": "e1340efc536722f2",
+      "notes": "2026-12-05T05:50:11 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestSlotMapCapacity.log（4 行 / 208 字节 / sha256 前缀 e1340efc536722f2）；该目标构建命令 `cmake --build build --config Debug --target TestSlotMapCapacity --parallel 1` 于 2026-12-05T05:48:02 退出码 0；汇总行「[#3][ObjectLogger:1] === TestSlotMapCapacity: 465 项全部通过 ===」，断言 465 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceDomainResolve.log",
+      "log_sha256": "f8e94cf6bd2630f0",
+      "notes": "2026-12-05T05:50:11 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceDomainResolve.log（4 行 / 219 字节 / sha256 前缀 f8e94cf6bd2630f0）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDomainResolve --parallel 1` 于 2026-12-05T05:48:04 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomainResolve: 86 项全部通过 ===」，断言 86 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceDomain.log",
+      "log_sha256": "abe1e293b7fcd30d",
+      "notes": "2026-12-05T05:50:11 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceDomain.log（4 行 / 206 字节 / sha256 前缀 abe1e293b7fcd30d）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDomain --parallel 1` 于 2026-12-05T05:48:06 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomain: 101 项全部通过 ===」，断言 101 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceHandleCore.log",
+      "log_sha256": "1ff864646977ad5a",
+      "notes": "2026-12-05T05:50:11 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceHandleCore.log（4 行 / 214 字节 / sha256 前缀 1ff864646977ad5a）；该目标构建命令 `cmake --build build --config Debug --target TestResourceHandleCore --parallel 1` 于 2026-12-05T05:48:08 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCore: 105 项全部通过 ===」，断言 105 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceHandleCodec.log",
+      "log_sha256": "fc04a46b5a1e95f7",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceHandleCodec.log（4 行 / 215 字节 / sha256 前缀 fc04a46b5a1e95f7）；该目标构建命令 `cmake --build build --config Debug --target TestResourceHandleCodec --parallel 1` 于 2026-12-05T05:48:10 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCodec: 48 项全部通过 ===」，断言 48 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceLifecycle.log",
+      "log_sha256": "b8fbb3e9875fbdf8",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceLifecycle.log（4 行 / 219 字节 / sha256 前缀 b8fbb3e9875fbdf8）；该目标构建命令 `cmake --build build --config Debug --target TestResourceLifecycle --parallel 1` 于 2026-12-05T05:48:11 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceLifecycle: 94 项通过，0 项失败 ===」，断言 94 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceDependencyGraph.log",
+      "log_sha256": "8d2866e95e1e2f3e",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceDependencyGraph.log（4 行 / 224 字节 / sha256 前缀 8d2866e95e1e2f3e）；该目标构建命令 `cmake --build build --config Debug --target TestResourceDependencyGraph --parallel 1` 于 2026-12-05T05:48:13 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDependencyGraph: 233 项全部通过 ===」，断言 233 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceTelemetryLedger.log",
+      "log_sha256": "68a38c67ece7e711",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceTelemetryLedger.log（4 行 / 223 字节 / sha256 前缀 68a38c67ece7e711）；该目标构建命令 `cmake --build build --config Debug --target TestResourceTelemetryLedger --parallel 1` 于 2026-12-05T05:48:15 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceTelemetryLedger: 22 项全部通过 ===」，断言 22 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rh3-evidence-reserve/build-TestResourceReleaseContext.log",
+      "log_sha256": "6f0b0cc19cb00bd6",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestResourceReleaseContext.log（4 行 / 223 字节 / sha256 前缀 6f0b0cc19cb00bd6）；该目标构建命令 `cmake --build build --config Debug --target TestResourceReleaseContext --parallel 1` 于 2026-12-05T05:48:17 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceReleaseContext: 4210 项全部通过 ===」，断言 4210 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 222,
+      "log": "logs/rh3-evidence-reserve/build-TestRetirementTransaction.log",
+      "log_sha256": "272954c2566468dc",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestRetirementTransaction.log（4 行 / 220 字节 / sha256 前缀 272954c2566468dc）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementTransaction --parallel 1` 于 2026-12-05T05:48:18 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementTransaction: 222 项全部通过 ===」，断言 222 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rh3-evidence-reserve/build-TestRetirementQueueSource.log",
+      "log_sha256": "d078a2b8cdc5dd5c",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestRetirementQueueSource.log（4 行 / 219 字节 / sha256 前缀 d078a2b8cdc5dd5c）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementQueueSource --parallel 1` 于 2026-12-05T05:48:21 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementQueueSource: 67 项全部通过 ===」，断言 67 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rh3-evidence-reserve/build-TestRetirementReservation.log",
+      "log_sha256": "e94597e575a8eee2",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestRetirementReservation.log（4 行 / 220 字节 / sha256 前缀 e94597e575a8eee2）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementReservation --parallel 1` 于 2026-12-05T05:48:24 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementReservation: 100 项全部通过 ===」，断言 100 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh3-evidence-reserve/build-TestRetirementCredentialClock.log",
+      "log_sha256": "20492c9d8af648dd",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestRetirementCredentialClock.log（36 行 / 3743 字节 / sha256 前缀 20492c9d8af648dd）；该目标构建命令 `cmake --build build --config Debug --target TestRetirementCredentialClock --parallel 1` 于 2026-12-05T05:48:27 退出码 0；汇总行「[#35][ObjectLogger:1] === TestRetirementCredentialClock: 全部测试通过 ===」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rh3-evidence-reserve/build-TestUnloadAdmission.log",
+      "log_sha256": "75247f34120fe1c6",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestUnloadAdmission.log（4 行 / 208 字节 / sha256 前缀 75247f34120fe1c6）；该目标构建命令 `cmake --build build --config Debug --target TestUnloadAdmission --parallel 1` 于 2026-12-05T05:48:29 退出码 0；汇总行「[#3][ObjectLogger:1] === TestUnloadAdmission: 118 项全部通过 ===」，断言 118 项、失败 0 项"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh3-evidence-reserve/build-TestRegistryCommit.log",
+      "log_sha256": "78f93eb53ef7f6b2",
+      "notes": "2026-12-05T05:50:12 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestRegistryCommit.log（4 行 / 206 字节 / sha256 前缀 78f93eb53ef7f6b2）；该目标构建命令 `cmake --build build --config Debug --target TestRegistryCommit --parallel 1` 于 2026-12-05T05:48:31 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRegistryCommit: 101 项全部通过 ===」，断言 101 项、失败 0 项"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rh3-evidence-reserve/build-TestManagedResource.log",
+      "log_sha256": "e5fff545d629e2d9",
+      "notes": "2026-12-05T05:50:13 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestManagedResource.log（4 行 / 208 字节 / sha256 前缀 e5fff545d629e2d9）；该目标构建命令 `cmake --build build --config Debug --target TestManagedResource --parallel 1` 于 2026-12-05T05:48:33 退出码 0；汇总行「[#3][ObjectLogger:1] === TestManagedResource: 353 项全部通过 ===」，断言 353 项、失败 0 项"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rh3-evidence-reserve/build-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "9535ca00c435a41e",
+      "notes": "2026-12-05T05:50:13 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestModelTemplateHandleLifecycle.log（4 行 / 234 字节 / sha256 前缀 9535ca00c435a41e）；该目标构建命令 `cmake --build build --config Debug --target TestModelTemplateHandleLifecycle --parallel 1` 于 2026-12-05T05:48:36 退出码 0；汇总行「[#3][ObjectLogger:17] === TestModelTemplateHandleLifecycle: 16 项全部通过 ===」，断言 16 项、失败 0 项"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 15,
+      "log": "logs/rh3-evidence-reserve/build-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "8a350ce674861bf0",
+      "notes": "2026-12-05T05:50:13 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestPrimitiveHandleLifecycle.log（4 行 / 226 字节 / sha256 前缀 8a350ce674861bf0）；该目标构建命令 `cmake --build build --config Debug --target TestPrimitiveHandleLifecycle --parallel 1` 于 2026-12-05T05:48:38 退出码 0；汇总行「[#3][ObjectLogger:17] === TestPrimitiveHandleLifecycle: 15 项全部通过 ===」，断言 15 项、失败 0 项"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rh3-evidence-reserve/build-TestTextureHandleLifecycle.log",
+      "log_sha256": "36a76d1df78ac1b5",
+      "notes": "2026-12-05T05:50:13 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestTextureHandleLifecycle.log（4 行 / 222 字节 / sha256 前缀 36a76d1df78ac1b5）；该目标构建命令 `cmake --build build --config Debug --target TestTextureHandleLifecycle --parallel 1` 于 2026-12-05T05:48:41 退出码 0；汇总行「[#3][ObjectLogger:14] === TestTextureHandleLifecycle: 20 项全部通过 ===」，断言 20 项、失败 0 项"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rh3-evidence-reserve/build-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "99c47607e06e937c",
+      "notes": "2026-12-05T05:50:13 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestMaterialRecipeHandleLifecycle.log（4 行 / 235 字节 / sha256 前缀 99c47607e06e937c）；该目标构建命令 `cmake --build build --config Debug --target TestMaterialRecipeHandleLifecycle --parallel 1` 于 2026-12-05T05:48:44 退出码 0；汇总行「[#3][ObjectLogger:1] === TestMaterialRecipeHandleLifecycle: 13 项全部通过 ===」，断言 13 项、失败 0 项"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rh3-evidence-reserve/build-TestPipelineHandleLifecycle.log",
+      "log_sha256": "876cac46fdebf444",
+      "notes": "2026-12-05T05:50:13 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestPipelineHandleLifecycle.log（4 行 / 222 字节 / sha256 前缀 876cac46fdebf444）；该目标构建命令 `cmake --build build --config Debug --target TestPipelineHandleLifecycle --parallel 1` 于 2026-12-05T05:48:46 退出码 0；汇总行「[#3][ObjectLogger:1] === TestPipelineHandleLifecycle: 8 项全部通过 ===」，断言 8 项、失败 0 项"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 141,
+      "log": "logs/rh3-evidence-reserve/build-TestDeferredRetirementQueue.log",
+      "log_sha256": "27d3835919d290e9",
+      "notes": "2026-12-05T05:50:13 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestDeferredRetirementQueue.log（4 行 / 224 字节 / sha256 前缀 27d3835919d290e9）；该目标构建命令 `cmake --build build --config Debug --target TestDeferredRetirementQueue --parallel 1` 于 2026-12-05T05:48:49 退出码 0；汇总行「[#3][ObjectLogger:1] === TestDeferredRetirementQueue: 141 项全部通过 ===」，断言 141 项、失败 0 项"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh3-evidence-reserve/build-TestSubmissionTracker.log",
+      "log_sha256": "238be33f6bc46218",
+      "notes": "2026-12-05T05:50:13 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestSubmissionTracker.log（225 行 / 28615 字节 / sha256 前缀 238be33f6bc46218）；该目标构建命令 `cmake --build build --config Debug --target TestSubmissionTracker --parallel 1` 于 2026-12-05T05:48:52 退出码 0；汇总行「[#224][ObjectLogger:1] [TestSubmissionTracker] PASS」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionEvidenceChain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rh3-evidence-reserve/build-TestSubmissionEvidenceChain.log",
+      "log_sha256": "1d94abba79f5992b",
+      "notes": "2026-12-05T05:50:14 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestSubmissionEvidenceChain.log（14 行 / 1206 字节 / sha256 前缀 1d94abba79f5992b）；该目标构建命令 `cmake --build build --config Debug --target TestSubmissionEvidenceChain --parallel 1` 于 2026-12-05T05:48:54 退出码 0；汇总行「[#13][ObjectLogger:1] === TestSubmissionEvidenceChain: 40 项全部通过 ===」，断言 40 项、失败 0 项。该目标是 VKQueue.cpp 的源码顺序结构测试（40 项），本轮把单 CB 重载改为委托多 CB 重载后重跑，确认 reserve 到 driver 到 commit 的既有顺序不变量逐字未被破坏"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh3-evidence-reserve/build-TestGlobalSSBORowRange.log",
+      "log_sha256": "9c4b9936385137a2",
+      "notes": "2026-12-05T05:50:14 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestGlobalSSBORowRange.log（26 行 / 2595 字节 / sha256 前缀 9c4b9936385137a2）；该目标构建命令 `cmake --build build --config Debug --target TestGlobalSSBORowRange --parallel 1` 于 2026-12-05T05:48:56 退出码 0；汇总行「[#25][ObjectLogger:1] === TestGlobalSSBORowRange: 全部测试通过 ===」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestFrameSubmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 863,
+      "log": "logs/rh3-evidence-reserve/build-TestFrameSubmission.log",
+      "log_sha256": "58a7011d889ae321",
+      "notes": "2026-12-05T05:50:14 在 build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-TestFrameSubmission.log（84 行 / 15415 字节 / sha256 前缀 58a7011d889ae321）；该目标构建命令 `cmake --build build --config Debug --target TestFrameSubmission --parallel 1` 于 2026-12-05T05:48:59 退出码 0；汇总行「[#82][ObjectLogger:1] === TestFrameSubmission: 863 项全部通过 ===」，断言 863 项、失败 0 项。本步新增 5 个提交证据组场景（useset_group_shared_tx / useset_group_rollback / useset_group_limits / useset_group_settlement / useset_group_single_parity），场景总数由 27 增至 32、断言由 726 增至 863；日志中的「销毁时仍未收敛」告警是这些场景刻意保留的冻结/在飞集合，用于证明不可判定路径的终态语义，不是失败项"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceBorrow.log",
+      "log_sha256": "81f6c8582ce09487",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceBorrow.log（4 行 / 213 字节 / sha256 前缀 81f6c8582ce09487）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceBorrow --parallel 1` 于 2026-12-05T05:49:11 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceBorrow: 238 项全部通过 ===」，断言 238 项、失败 0 项"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestSlotMapCapacity.log",
+      "log_sha256": "c0ef17ef047e1ba5",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestSlotMapCapacity.log（4 行 / 215 字节 / sha256 前缀 c0ef17ef047e1ba5）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSlotMapCapacity --parallel 1` 于 2026-12-05T05:49:13 退出码 0；汇总行「[#3][ObjectLogger:1] === TestSlotMapCapacity: 465 项全部通过 ===」，断言 465 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceDomainResolve.log",
+      "log_sha256": "416b0fceaab952a4",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceDomainResolve.log（4 行 / 226 字节 / sha256 前缀 416b0fceaab952a4）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomainResolve --parallel 1` 于 2026-12-05T05:49:15 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomainResolve: 86 项全部通过 ===」，断言 86 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceDomain.log",
+      "log_sha256": "a4a60d016c0ea229",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceDomain.log（4 行 / 213 字节 / sha256 前缀 a4a60d016c0ea229）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDomain --parallel 1` 于 2026-12-05T05:49:16 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDomain: 101 项全部通过 ===」，断言 101 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceHandleCore.log",
+      "log_sha256": "eafc7174bf3c7ebd",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceHandleCore.log（4 行 / 221 字节 / sha256 前缀 eafc7174bf3c7ebd）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceHandleCore --parallel 1` 于 2026-12-05T05:49:18 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCore: 105 项全部通过 ===」，断言 105 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceHandleCodec.log",
+      "log_sha256": "1c07dbd3a27cb043",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceHandleCodec.log（4 行 / 222 字节 / sha256 前缀 1c07dbd3a27cb043）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceHandleCodec --parallel 1` 于 2026-12-05T05:49:20 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceHandleCodec: 48 项全部通过 ===」，断言 48 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceLifecycle.log",
+      "log_sha256": "852901daeaee9fe8",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceLifecycle.log（4 行 / 226 字节 / sha256 前缀 852901daeaee9fe8）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceLifecycle --parallel 1` 于 2026-12-05T05:49:22 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceLifecycle: 94 项通过，0 项失败 ===」，断言 94 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceDependencyGraph.log",
+      "log_sha256": "7dcc3c5b8b4fad8e",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceDependencyGraph.log（4 行 / 231 字节 / sha256 前缀 7dcc3c5b8b4fad8e）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceDependencyGraph --parallel 1` 于 2026-12-05T05:49:23 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceDependencyGraph: 233 项全部通过 ===」，断言 233 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceTelemetryLedger.log",
+      "log_sha256": "3b93725c10f885d1",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceTelemetryLedger.log（4 行 / 230 字节 / sha256 前缀 3b93725c10f885d1）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceTelemetryLedger --parallel 1` 于 2026-12-05T05:49:25 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceTelemetryLedger: 22 项全部通过 ===」，断言 22 项、失败 0 项"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestResourceReleaseContext.log",
+      "log_sha256": "616e903e79f8b0cf",
+      "notes": "2026-12-05T05:50:14 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestResourceReleaseContext.log（4 行 / 230 字节 / sha256 前缀 616e903e79f8b0cf）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestResourceReleaseContext --parallel 1` 于 2026-12-05T05:49:27 退出码 0；汇总行「[#3][ObjectLogger:1] === TestResourceReleaseContext: 4210 项全部通过 ===」，断言 4210 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 222,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestRetirementTransaction.log",
+      "log_sha256": "65623e0c4b880d8d",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestRetirementTransaction.log（4 行 / 227 字节 / sha256 前缀 65623e0c4b880d8d）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementTransaction --parallel 1` 于 2026-12-05T05:49:29 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementTransaction: 222 项全部通过 ===」，断言 222 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestRetirementQueueSource.log",
+      "log_sha256": "827d6e27a6ed344f",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestRetirementQueueSource.log（4 行 / 226 字节 / sha256 前缀 827d6e27a6ed344f）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementQueueSource --parallel 1` 于 2026-12-05T05:49:31 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementQueueSource: 67 项全部通过 ===」，断言 67 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestRetirementReservation.log",
+      "log_sha256": "48ff5fcea3179236",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestRetirementReservation.log（4 行 / 227 字节 / sha256 前缀 48ff5fcea3179236）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementReservation --parallel 1` 于 2026-12-05T05:49:34 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRetirementReservation: 100 项全部通过 ===」，断言 100 项、失败 0 项"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestRetirementCredentialClock.log",
+      "log_sha256": "32f7bfbbe0db675d",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestRetirementCredentialClock.log（36 行 / 3750 字节 / sha256 前缀 32f7bfbbe0db675d）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRetirementCredentialClock --parallel 1` 于 2026-12-05T05:49:37 退出码 0；汇总行「[#35][ObjectLogger:1] === TestRetirementCredentialClock: 全部测试通过 ===」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestUnloadAdmission.log",
+      "log_sha256": "83ee4252cedd30cb",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestUnloadAdmission.log（4 行 / 215 字节 / sha256 前缀 83ee4252cedd30cb）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestUnloadAdmission --parallel 1` 于 2026-12-05T05:49:39 退出码 0；汇总行「[#3][ObjectLogger:1] === TestUnloadAdmission: 118 项全部通过 ===」，断言 118 项、失败 0 项"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestRegistryCommit.log",
+      "log_sha256": "f584c0cf8cbb54cd",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestRegistryCommit.log（4 行 / 213 字节 / sha256 前缀 f584c0cf8cbb54cd）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestRegistryCommit --parallel 1` 于 2026-12-05T05:49:41 退出码 0；汇总行「[#3][ObjectLogger:1] === TestRegistryCommit: 101 项全部通过 ===」，断言 101 项、失败 0 项"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestManagedResource.log",
+      "log_sha256": "518a5b720044121e",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestManagedResource.log（4 行 / 215 字节 / sha256 前缀 518a5b720044121e）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestManagedResource --parallel 1` 于 2026-12-05T05:49:43 退出码 0；汇总行「[#3][ObjectLogger:1] === TestManagedResource: 353 项全部通过 ===」，断言 353 项、失败 0 项"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "b10cf43631b90f80",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestModelTemplateHandleLifecycle.log（4 行 / 241 字节 / sha256 前缀 b10cf43631b90f80）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestModelTemplateHandleLifecycle --parallel 1` 于 2026-12-05T05:49:45 退出码 0；汇总行「[#3][ObjectLogger:17] === TestModelTemplateHandleLifecycle: 16 项全部通过 ===」，断言 16 项、失败 0 项"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 15,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "f65c76db54bd18ac",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestPrimitiveHandleLifecycle.log（4 行 / 233 字节 / sha256 前缀 f65c76db54bd18ac）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestPrimitiveHandleLifecycle --parallel 1` 于 2026-12-05T05:49:48 退出码 0；汇总行「[#3][ObjectLogger:17] === TestPrimitiveHandleLifecycle: 15 项全部通过 ===」，断言 15 项、失败 0 项"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestTextureHandleLifecycle.log",
+      "log_sha256": "db2146962b2bbe02",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestTextureHandleLifecycle.log（4 行 / 229 字节 / sha256 前缀 db2146962b2bbe02）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestTextureHandleLifecycle --parallel 1` 于 2026-12-05T05:49:51 退出码 0；汇总行「[#3][ObjectLogger:14] === TestTextureHandleLifecycle: 20 项全部通过 ===」，断言 20 项、失败 0 项"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "a772d6f68a74694f",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestMaterialRecipeHandleLifecycle.log（4 行 / 242 字节 / sha256 前缀 a772d6f68a74694f）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestMaterialRecipeHandleLifecycle --parallel 1` 于 2026-12-05T05:49:53 退出码 0；汇总行「[#3][ObjectLogger:1] === TestMaterialRecipeHandleLifecycle: 13 项全部通过 ===」，断言 13 项、失败 0 项"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestPipelineHandleLifecycle.log",
+      "log_sha256": "7c965fc5cc04c6ea",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestPipelineHandleLifecycle.log（4 行 / 229 字节 / sha256 前缀 7c965fc5cc04c6ea）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestPipelineHandleLifecycle --parallel 1` 于 2026-12-05T05:49:56 退出码 0；汇总行「[#3][ObjectLogger:1] === TestPipelineHandleLifecycle: 8 项全部通过 ===」，断言 8 项、失败 0 项"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 141,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestDeferredRetirementQueue.log",
+      "log_sha256": "075c2a7514217b54",
+      "notes": "2026-12-05T05:50:15 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestDeferredRetirementQueue.log（4 行 / 231 字节 / sha256 前缀 075c2a7514217b54）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestDeferredRetirementQueue --parallel 1` 于 2026-12-05T05:49:59 退出码 0；汇总行「[#3][ObjectLogger:1] === TestDeferredRetirementQueue: 141 项全部通过 ===」，断言 141 项、失败 0 项"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestSubmissionTracker.log",
+      "log_sha256": "7b2f165b8575ccde",
+      "notes": "2026-12-05T05:50:16 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestSubmissionTracker.log（158 行 / 20180 字节 / sha256 前缀 7b2f165b8575ccde）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSubmissionTracker --parallel 1` 于 2026-12-05T05:50:01 退出码 0；汇总行「[#157][ObjectLogger:1] [TestSubmissionTracker] PASS」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionEvidenceChain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestSubmissionEvidenceChain.log",
+      "log_sha256": "ee3663e4e511cb02",
+      "notes": "2026-12-05T05:50:16 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestSubmissionEvidenceChain.log（14 行 / 1213 字节 / sha256 前缀 ee3663e4e511cb02）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSubmissionEvidenceChain --parallel 1` 于 2026-12-05T05:50:04 退出码 0；汇总行「[#13][ObjectLogger:1] === TestSubmissionEvidenceChain: 40 项全部通过 ===」，断言 40 项、失败 0 项。该目标是 VKQueue.cpp 的源码顺序结构测试（40 项），本轮把单 CB 重载改为委托多 CB 重载后重跑，确认 reserve 到 driver 到 commit 的既有顺序不变量逐字未被破坏"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestGlobalSSBORowRange.log",
+      "log_sha256": "4a2fe812370b5a7f",
+      "notes": "2026-12-05T05:50:16 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestGlobalSSBORowRange.log（26 行 / 2602 字节 / sha256 前缀 4a2fe812370b5a7f）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestGlobalSSBORowRange --parallel 1` 于 2026-12-05T05:50:06 退出码 0；汇总行「[#25][ObjectLogger:1] === TestGlobalSSBORowRange: 全部测试通过 ===」，断言 未计数 项、失败 0 项"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestFrameSubmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 863,
+      "log": "logs/rh3-evidence-reserve/build-bridge-TestFrameSubmission.log",
+      "log_sha256": "c1fb19841aede1cb",
+      "notes": "2026-12-05T05:50:16 在 build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0；输出全文落盘于会话产物 logs/rh3-evidence-reserve/build-bridge-TestFrameSubmission.log（84 行 / 15422 字节 / sha256 前缀 c1fb19841aede1cb）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestFrameSubmission --parallel 1` 于 2026-12-05T05:50:09 退出码 0；汇总行「[#82][ObjectLogger:1] === TestFrameSubmission: 863 项全部通过 ===」，断言 863 项、失败 0 项。本步新增 5 个提交证据组场景（useset_group_shared_tx / useset_group_rollback / useset_group_limits / useset_group_settlement / useset_group_single_parity），场景总数由 27 增至 32、断言由 726 增至 863；日志中的「销毁时仍未收敛」告警是这些场景刻意保留的冻结/在飞集合，用于证明不可判定路径的终态语义，不是失败项"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-TestSubmissionEvidenceGPU.log",
+      "log_sha256": "0c762c6728d79ba0",
+      "notes": "2026-12-05T05:50:37 在 build 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.68 秒，非 SKIP、未触发 --timeout 180 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT（Vulkan API 1.4）。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-TestSubmissionEvidenceGPU.log（616 行 / 59825 字节 / sha256 前缀 0c762c6728d79ba0）；该目标构建命令 `cmake --build build --config Debug --target TestSubmissionEvidenceGPU --parallel 1` 于 2026-12-05T05:50:19 退出码 0。全文扫描 DESTROY-WARNING 0 条、环未注销告警 0 条；残留归因行「224: [#66][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=8 (complete=5 provable=1 abandoned=2) leases=0 rings=0 untracked=1」；保活事实行「224: [#68][ObjectLogger:1] 设备销毁时 1 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）」。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T05:50:34，exit=0，耗时 0.5 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\gate-build-TestSubmissionEvidenceGPU.log），归因行与告警计数与本条一致"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-TestDeferredRetirementGPU.log",
+      "log_sha256": "9792f16049acea85",
+      "notes": "2026-12-05T05:50:37 在 build 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.52 秒，非 SKIP、未触发 --timeout 300 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT（Vulkan API 1.4）。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-TestDeferredRetirementGPU.log（644 行 / 68354 字节 / sha256 前缀 9792f16049acea85）；该目标构建命令 `cmake --build build --config Debug --target TestDeferredRetirementGPU --parallel 1` 于 2026-12-05T05:50:22 退出码 0。全文扫描 DESTROY-WARNING 0 条、环未注销告警 0 条；残留归因行「225: [#78][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=8 (complete=4 provable=4 abandoned=0) leases=0 rings=0 untracked=1」；保活事实行「225: [#80][ObjectLogger:1] 设备销毁时 1 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）」。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T05:50:34，exit=0，耗时 0.3 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\gate-build-TestDeferredRetirementGPU.log），归因行与告警计数与本条一致"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-TestHotUnloadStressGPU.log",
+      "log_sha256": "283c9bb7d8342085",
+      "notes": "2026-12-05T05:50:38 在 build 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.78 秒，非 SKIP、未触发 --timeout 600 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT（Vulkan API 1.4）。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-TestHotUnloadStressGPU.log（588 行 / 52360 字节 / sha256 前缀 283c9bb7d8342085）；该目标构建命令 `cmake --build build --config Debug --target TestHotUnloadStressGPU --parallel 1` 于 2026-12-05T05:50:24 退出码 0。全文扫描 DESTROY-WARNING 0 条、环未注销告警 0 条；残留归因行「226: [#49][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=26 (complete=26 provable=0 abandoned=0) leases=0 rings=0 untracked=1」；保活事实行「226: [#51][ObjectLogger:1] 设备销毁时 1 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）」。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T05:50:35，exit=0，耗时 0.63 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\gate-build-TestHotUnloadStressGPU.log），归因行与告警计数与本条一致"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-bridge-TestSubmissionEvidenceGPU.log",
+      "log_sha256": "3e4931a982588624",
+      "notes": "2026-12-05T05:50:38 在 build-bridge 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.5 秒，非 SKIP、未触发 --timeout 180 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT（Vulkan API 1.4）。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-bridge-TestSubmissionEvidenceGPU.log（621 行 / 60338 字节 / sha256 前缀 3e4931a982588624）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestSubmissionEvidenceGPU --parallel 1` 于 2026-12-05T05:50:27 退出码 0。全文扫描 DESTROY-WARNING 0 条、环未注销告警 0 条；残留归因行「233: [#71][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=8 (complete=5 provable=1 abandoned=2) leases=0 rings=0 untracked=1」；保活事实行「233: [#73][ObjectLogger:1] 设备销毁时 1 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）」。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T05:50:35，exit=0，耗时 0.35 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\gate-build-bridge-TestSubmissionEvidenceGPU.log），归因行与告警计数与本条一致"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-bridge-TestDeferredRetirementGPU.log",
+      "log_sha256": "b4c4bf85aa66674b",
+      "notes": "2026-12-05T05:50:39 在 build-bridge 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.48 秒，非 SKIP、未触发 --timeout 300 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT（Vulkan API 1.4）。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-bridge-TestDeferredRetirementGPU.log（649 行 / 68867 字节 / sha256 前缀 b4c4bf85aa66674b）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestDeferredRetirementGPU --parallel 1` 于 2026-12-05T05:50:30 退出码 0。全文扫描 DESTROY-WARNING 0 条、环未注销告警 0 条；残留归因行「234: [#83][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=8 (complete=4 provable=4 abandoned=0) leases=0 rings=0 untracked=1」；保活事实行「234: [#85][ObjectLogger:1] 设备销毁时 1 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）」。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T05:50:35，exit=0，耗时 0.3 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\gate-build-bridge-TestDeferredRetirementGPU.log），归因行与告警计数与本条一致"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-bridge-TestHotUnloadStressGPU.log",
+      "log_sha256": "86d57c65ae098f9d",
+      "notes": "2026-12-05T05:50:40 在 build-bridge 配置以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.77 秒，非 SKIP、未触发 --timeout 600 秒、未被外层看门狗击杀；device 取自输出中的 PhysicalDevice 行，实际运行到 AMD Radeon RX 6700 XT（Vulkan API 1.4）。按 check-resource-task-evidence.ps1:222 的要求，GPU 测试不得记为直接运行 exe（挂死与跳过无法区分），故本条以 ctest 调用记录，并加 -V 保留测试全文输出；输出全文落盘于会话产物 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\ctest-build-bridge-TestHotUnloadStressGPU.log（593 行 / 52873 字节 / sha256 前缀 86d57c65ae098f9d）；该目标构建命令 `cmake --build build-bridge --config Debug --target TestHotUnloadStressGPU --parallel 1` 于 2026-12-05T05:50:33 退出码 0。全文扫描 DESTROY-WARNING 0 条、环未注销告警 0 条；残留归因行「235: [#54][ObjectLogger:1] [CLOSE] residual after quiesce 已逐条归因: records=26 (complete=26 provable=0 abandoned=0) leases=0 rings=0 untracked=1」；保活事实行「235: [#56][ObjectLogger:1] 设备销毁时 1 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）」。交叉验证：同配置同目标另以直接运行 exe 跑过一次（2026-12-05T05:50:36，exit=0，耗时 0.66 秒，非 SKIP、未被看门狗击杀，全文 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rh3-evidence-reserve\\gate-build-bridge-TestHotUnloadStressGPU.log），归因行与告警计数与本条一致"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/VKResourceUseSet.h：新增 kResourceUseSetMaxGroup（8）与 PrepareSubmitShared / CommitSubmitShared / CancelSubmitShared 三个共享模式接口；新增 UseSetSubmitGroup 定长栈对象，提供 Prepare / Commit / Cancel / MarkUnknown 与只读计数查询，严格三阶段生命周期（预留、驱动、处置）",
+    "src/Vulkan/VKResourceUseSet.cpp：既有三个提交边界方法拆为 mirror_tx 开关的共享实现加薄转发，单命令单元语义逐字不变；UseSetSubmitGroup 完整实现，含事务指针去重、全有或全无回滚、幂等处置与无效 token 降级",
+    "inc/hgl/vk/VKQueue.h 与 src/Vulkan/VKQueue.cpp：新增多命令单元 SubmitDetailed 重载，驱动前收集活跃使用集合并组预留，驱动后按 Submitted / 确定性未提交 / 可能已下发三态分派；单 CB 重载改为委托，原始指针重载的既有顺序不变量逐字保留",
+    "src/Vulkan/VKFrameSubmission.cpp：MarkRecording 允许尚未预留提交时的 Recorded 到 Recording 回退以支持共同录制；MarkRecorded 在已 Recorded 时返回 Already 且保留首录制者归属，不改写 recorded_owner 与 build_owner",
+    "src/ecs/tests/TestFrameSubmission.cpp：新增 5 个提交证据组场景与两个收敛辅助函数，场景总数 27 增至 32、断言 726 增至 863"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestFrameSubmission --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T05:50:40",
+    "notes": "驱动脚本 close_build.py（会话产物，不入库）：两配置各先串行构建 6 个生产库（ULRE.ECS.Core / ULRE.ECS.Render / ULRE.Work / ULRE.WorldAssembly / ULRE.SceneGraph / ULRE.Vulkan），再串行构建 27 个测试目标，任一退出码非 0 立即中止；本轮 66 次构建全部 exit=0。GPU 目标由 gpu_build.py 另行显式重建 6 次全部 exit=0。逐目标记录（built_at / build_exit / build_tail）写入 rh3-evidence-reserve-build-only.json（每配置 27 条），首个生产库构建于 2026-12-05T05:48:01，末次运行时间 2026-12-05T05:50:40；每次构建的完整输出另存 logs/rh3-evidence-reserve/ 下对应配置与目标的 build 日志。CPU 测试不经 ctest：direct_run.py 直接运行两配置下 27 个可执行文件各一次共 54 次；GPU 测试按门禁 :222 的要求以 gpu_ctest.py 的 ctest 有界超时加 -V 运行 6 次，另由 gpu_run.py 直接运行同样 6 次作交叉验证，tests 合计 60 条。"
+  },
+  "notes": [
+    "本步交付提交边界的证据预留与交接：多命令单元组提交、共享帧事务的一次性预留、以及三态处置。设备无关部分不创建 Vulkan 对象，驱动交互仍走既有原始指针路径。",
+    "DeviceQueueCompletionOracle 复用结构化 query/evidence 属 rh3-completion-query；多物理队列证据收敛属 rh3-multi-queue；资源域关闭协议属 rh3-close-protocol。",
+    "本步审计并修复了三个真实缺口：缺口 A 多命令单元提交绕过使用集合门禁；缺口 B 共享帧事务无法为一次驱动提交共享证据（第二个命令单元必然 reservation-outstanding）；缺口 C 共享帧事务连共同录制都做不到（第二个命令单元既取不到租约也收不了口）。缺口 C 的修法是 MarkRecording 允许 Recorded 到 Recording 回退（仅当尚未预留提交），MarkRecorded 在已 Recorded 时返回 Already 且不改写首录制者归属。",
+    "共享事务下非首录制者的 reset/discard 授权仍归首取者，跨命令单元的丢弃归属属 rh3-close-protocol 范围，本步刻意不动，避免在证据层提前决定所有权语义。",
+    "兼容性判定：多 CB 重载仅在集合确有活跃用途或处于 Closing 时启用门禁。当前生产代码尚未调用 RecordResourceUse，也没有完成回报来源，若无条件启用门禁，可重提交命令缓冲会在累计 4 次在飞提交后永久 Blocked，反而破坏既有引擎提交路径。加此守卫后未接入使用集合的调用路径行为逐字不变，已由两配置 GPU 三目标关闭期归因与 R2 基线逐字一致佐证。",
+    "运行矩阵修正：TestSubmissionEvidenceChain（VKQueue.cpp 源码顺序结构测试，40 项）此前不在运行矩阵内，本轮已补入，目标数由 26 增至 27，两配置断言合计由 7502 增至 7679（含 FrameSubmission 由 726 增至 863）。",
+    "实测矩阵：两配置共 66 次构建全部 exit=0（每配置 6 个生产库 + 27 个测试目标）；direct_run.py 直接运行两配置 27 个可执行文件各一次共 54 次，全部 exit=0 且 passed，断言合计各 7679 项、失败 0 项，两配置逐字一致；GPU 三目标由 gpu_build.py 显式重建 6 次全部 exit=0，gpu_ctest.py 以 ctest 有界超时加 -V 运行 6 次全部 exit=0、非 SKIP，gpu_run.py 另直接运行 6 次交叉验证。",
+    "GPU 记录采用 ctest 命令是门禁 check-resource-task-evidence.ps1:222 的强制要求，不是放弃直接运行：-V 保留全文输出，6 次直接运行日志同时落盘作交叉验证。CPU 测试全程不经 ctest，逐个直接运行 exe 并落盘 stdout 与 stderr 全文。",
+    "会话产物：rh3-evidence-reserve-build-only.json、rh3-evidence-reserve-direct.json、rh3-evidence-reserve-gpubuild.json、rh3-evidence-reserve-gpu-gate.json、rh3-evidence-reserve-gpu-ctest.json，全文日志在 logs/rh3-evidence-reserve/。",
+    "时间序：代码提交后重新跑了一遍完整构建与运行矩阵，build.verified_at 取末次运行时间 2026-12-05T05:50:40，晚于 sources 的最后提交时间。",
+    "公共头文件 inc/hgl/vk/VKResourceUseSet.h 与 inc/hgl/vk/VKQueue.h 属消费端可见接口，按门禁要求 tests 中包含 build-bridge 配置的 TestFrameSubmission 与 TestSubmissionEvidenceChain 直接运行记录。"
+  ]
+}
