@@ -1,0 +1,101 @@
+{
+  "task": "rh0-evidence-gate",
+  "kind": "implementation",
+  "commit": "d450c3242a02e9f9f7fc80cee121490d65a6c915",
+  "prerequisites": [
+    {
+      "id": "rh0-reaudit",
+      "status": "done",
+      "evidence": "commit 0e17d6116 rh0-reaudit：逐任务对照源码复核",
+      "commit": "0e17d6116"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "前置集合由权威任务图推导，缺项/多项均被拒",
+      "status": "met",
+      "evidence": "自测 N2/N3（沙箱 graph.json：rh0-audit→rh2-impl→rh2-pub→rh11-push）；G1 断言仓库任务图 114 节点/439 边/无环"
+    },
+    {
+      "item": "前置证据链递归校验（提交主题以任务 id 开头，或指向可递归校验的证据 JSON）",
+      "status": "met",
+      "evidence": "自测 N4（前置 commit 主题不匹配任务 id）、N5（证据 JSON 的 task 与前置 id 不一致）均被拒"
+    },
+    {
+      "item": "占位符与笼统证据被拒",
+      "status": "met",
+      "evidence": "自测 N10（build.command 的目标名是尖括号包裹的批量占位写法，不是单个真实目标）、N21（tests.command 的 -R 写成汇总计数而非具体测试名）、N6/N7（acceptance 证据只给出无指向的泛化措辞）"
+    },
+    {
+      "item": "构建目标必须真实存在于配置目录",
+      "status": "met",
+      "evidence": "自测 N11：--target NoSuchTarget 在只含 ALIB.vcxproj 的沙箱 build 目录被拒；N12 拒绝未使用 --target 的整树构建"
+    },
+    {
+      "item": "verified_at 必须为本地 ISO 秒级、不晚于当前时间、不早于源文件最后提交",
+      "status": "met",
+      "evidence": "自测 N14（2027-01-01T00:00:00 未来时间）、N15（非 ISO 文本）、N16（早于源文件所在提交的时间）；本轮实测时间 2026-12-04T22:55:51 由 Get-Date 取"
+    },
+    {
+      "item": "测试命令可照抄复现，声明的测试名必须在 CTest 名单内",
+      "status": "met",
+      "evidence": "自测 N22（缺 --test-dir）、N23（-R 未锚定）、N24（TestGhost 不在 CTestTestfile.cmake 名单）"
+    },
+    {
+      "item": "GPU 测试必须有界 timeout 并记录实际设备",
+      "status": "met",
+      "evidence": "自测 N31（TestGPUAlpha 缺 --timeout）、N32（缺 device 字段）、N33（device 值笼统）；P6 为完整记录正例"
+    },
+    {
+      "item": "改公共头必须提供 build-bridge 配置测试证据",
+      "status": "met",
+      "evidence": "自测 N40（sources 含 inc/hgl/core 公共头却只有 build 配置测试）被拒；P3 为双配置正例"
+    },
+    {
+      "item": "sources 相对 HEAD 不得有未提交漂移；调查交付必须已入库",
+      "status": "met",
+      "evidence": "自测 N35（工作区改动未提交）、N41/N42（deliverables 文件不存在 / 未被 git 跟踪）"
+    },
+    {
+      "item": "推送证据逐远端核对完整 SHA 与退出码",
+      "status": "met",
+      "evidence": "自测 N43（actual_sha 为短 SHA）、N44（actual 不等于 expected）、N45（exit_code 非 0）；P4 为全通过正例"
+    },
+    {
+      "item": "管道不得掩盖退出码",
+      "status": "met",
+      "evidence": "自测 N13（build.command 含 | Select-Object）、N25（tests.command 含管道）被拒；本证据记录的命令均为未加管道的原始命令"
+    }
+  ],
+  "sources": [
+    "scripts/ci/check-resource-task-evidence.ps1",
+    "scripts/ci/test-resource-task-evidence.ps1",
+    "doc/resource-handle-evidence-gate.md"
+  ],
+  "tests": [
+    {
+      "name": "gate-selftest",
+      "command": "pwsh -NoProfile -File scripts/ci/test-resource-task-evidence.ps1",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T22:55:13 在提交 d450c3242 上运行，输出「门禁自测：50 项全部通过」（6 正例 + 43 负例 + 任务图完整性）"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceHandleCore$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-04T22:55:54 运行，输出 100% tests passed out of 1（label: ecs, resource_handle）"
+    }
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceHandleCore --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-04T22:55:51",
+    "notes": "2026-12-04T22:55:51 MSBuild 18.12.3 生成 E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCore.exe"
+  }
+}
