@@ -1,0 +1,31 @@
+{
+  "task": "rh0-reconcile",
+  "kind": "investigation",
+  "commit": "3ef25dc32",
+  "prerequisites": [
+    {
+      "id": "rh0-inventory",
+      "status": "done",
+      "evidence": "commit 19f41f8b3",
+      "commit": "19f41f8b3"
+    },
+    {
+      "id": "rh0-baseline",
+      "status": "done",
+      "evidence": "commit 40c517df6",
+      "commit": "40c517df6"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "计划引用任务图与门禁",
+      "status": "met",
+      "evidence": "doc\\resource-handle-migration-plan.md:3-28 顶部三段状态说明（R0-3 订正、第二次订正、第三次订正），其中 :15-17 把结论改订为「2 项满足、11 项部分/未满足」并声明新增第二轮复核；:19-28 列出权威任务图 doc\\resource-handle-task-graph.json、门禁脚本 scripts\\ci\\check-resource-task-evidence.ps1、证据门禁文档与会话 plan.md 的引用关系"
+    }
+  ],
+  "sources": [],
+  "tests": [],
+  "deliverables": [
+    "doc/resource-handle-migration-plan.md"
+  ]
+}
