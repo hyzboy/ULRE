@@ -1,0 +1,233 @@
+// TestSlotMapCapacity.cpp —— R1-4：槽位耗尽、扩容稳定性与清理对账
+//
+// 背景：句柄可表达 2^24 个槽位，但真实表可能被容量、内存或业务上限卡住。
+// 三条底线必须确定：
+//   C1 耗尽时必须**显式拒绝**（返回无效句柄并计数），绝不静默回绕索引；
+//   C2 扩容（ValueArray 重新分配）不得让任何已发出的句柄失效 —— 句柄是索引，
+//      不是指针，这条是「稳定控制块」的前提；
+//   C3 清理（Release / InvalidateAll / 重复清理）必须准确对账：live 归零、
+//      空闲计数正确、封存槽不进空闲表、统计不重复累加。
+//
+// 纯 CPU：不依赖设备。
+// 运行：`TestSlotMapCapacity`，退出码 0 = 全部通过。
+
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+
+namespace
+{
+    struct Payload
+    {
+        uint32 tag = 0;
+    };
+
+    using GeoMap = GenerationalSlotMap<GeometryAssetTag, Payload>;
+
+    int g_passed = 0;
+    int g_failed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestSlotMapCapacity 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    uint64 NewDomain()
+    {
+        return GetResourceDomainRegistry().Allocate(ResourceKind::Geometry);
+    }
+
+    GeoMap MakeMap()
+    {
+        GeoMap map;
+        map.BindDomain(NewDomain());
+        return map;
+    }
+
+    // ── C1：容量上限耗尽必须显式拒绝 ─────────────────────────────────────
+    void TestCapacityExhaustionIsExplicit()
+    {
+        GeoMap map = MakeMap();
+
+        Check(map.SetSlotCapacityForTesting(3), "C1 分配前必须可收缩容量上限");
+        Check(map.SlotCapacityLimit() == 3, "C1 上限必须已生效");
+
+        Payload payload;
+        ValueArray<GeometryHandle> handles;
+
+        for (uint32 i = 0; i < 3; ++i)
+        {
+            const GeometryHandle h = map.Acquire(&payload);
+            Check(h.IsValid(), "C1 上限内必须全部分配成功");
+            handles.Add(h);
+        }
+
+        const GeometryHandle overflow = map.Acquire(&payload);
+        Check(!overflow.IsValid(), "C1 超出上限必须返回无效句柄");
+        Check(map.GetStats().reject_count == 1, "C1 超限必须计入拒绝");
+
+        // 上限内已发出的句柄全部仍然有效（拒绝不得破坏既有身份）。
+        for (int i = 0; i < handles.GetCount(); ++i)
+            Check(map.Resolve(handles[i]) == &payload,
+                  "C1 超限拒绝不得让已发出的句柄失效");
+
+        Check(3u == map.GetStats().live_count, "C1 存活数必须恰好等于已分配数");
+        Check(3u == map.GetStats().slot_count, "C1 不得为被拒请求创建槽位");
+
+        // 分配后不得再改上限（否则既有句柄可能指向上限之外）。
+        Check(!map.SetSlotCapacityForTesting(2), "C1 已分配后不得收缩上限");
+        Check(!map.SetSlotCapacityForTesting(0), "C1 上限不得为 0");
+    }
+
+    // ── C2：扩容不得让已有句柄失效 ───────────────────────────────────────
+    void TestGrowthKeepsHandlesValid()
+    {
+        GeoMap map = MakeMap();
+
+        // ValueArray 的小容量起步，分配足够多会触发多次重分配。
+        constexpr uint32 kCount = 200;
+
+        Payload payloads[kCount];
+        ValueArray<GeometryHandle> handles;
+
+        for (uint32 i = 0; i < kCount; ++i)
+        {
+            payloads[i].tag = i;
+            const GeometryHandle h = map.Acquire(&payloads[i]);
+            if (!Check(h.IsValid(), "C2 扩容过程中分配必须成功"))
+                return;
+            handles.Add(h);
+        }
+
+        for (int i = 0; i < handles.GetCount(); ++i)
+        {
+            if (!Check(map.Resolve(handles[i]) == &payloads[i],
+                       "C2 扩容后每个句柄必须仍解析到原载荷"))
+                return;
+        }
+
+        Check(static_cast<uint32>(handles.GetCount()) == kCount, "C2 必须分配满 kCount 个");
+        Check(kCount == map.GetStats().live_count, "C2 存活数必须与分配数一致");
+    }
+
+    // ── C3：Release 对账（含重复释放）────────────────────────────────────
+    void TestReleaseAccounting()
+    {
+        GeoMap map = MakeMap();
+        Payload a, b;
+
+        const GeometryHandle ha = map.Acquire(&a);
+        const GeometryHandle hb = map.Acquire(&b);
+
+        Check(map.Release(ha) == &a, "C3 释放必须交还载荷");
+
+        GeoMap::Stats s = map.GetStats();
+        Check(1u == s.live_count, "C3 释放一个后存活数必须为 1");
+        Check(1u == s.free_count, "C3 空闲数必须为 1");
+        Check(1ull == s.total_released, "C3 释放计数必须为 1");
+
+        Check(map.Release(ha) == nullptr, "C3 重复释放必须返回 nullptr");
+
+        s = map.GetStats();
+        Check(1u == s.live_count, "C3 重复释放不得再减存活数");
+        Check(1ull == s.total_released, "C3 重复释放不得再累加释放计数");
+        Check(1ull == s.reject_count, "C3 重复释放必须计入拒绝");
+
+        Check(map.Resolve(hb) == &b, "C3 未释放的句柄不得受影响");
+    }
+
+    // ── C3：InvalidateAll 对账（含重复调用）───────────────────────────────
+    void TestInvalidateAllAccounting()
+    {
+        GeoMap map = MakeMap();
+        Payload a, b, c;
+
+        const GeometryHandle ha = map.Acquire(&a);
+        const GeometryHandle hb = map.Acquire(&b);
+        const GeometryHandle hc = map.Acquire(&c);
+        map.Release(hb);
+
+        map.InvalidateAll();
+
+        GeoMap::Stats s = map.GetStats();
+        Check(0u == s.live_count, "C3 InvalidateAll 后存活数必须归零");
+        // 已发生的 Release(hb) 计 1 次，InvalidateAll 计仍存活的 2 个 ⇒ 合计 3。
+        Check(3u == s.total_released, "C3 InvalidateAll 只能计仍存活的 2 个（加上已释放的 hb 共 3 次）");
+        Check(3u == s.free_count, "C3 三个槽位都应可复用");
+
+        Check(nullptr == map.Resolve(ha), "C3 InvalidateAll 后 ha 必须失效");
+        Check(nullptr == map.Resolve(hc), "C3 InvalidateAll 后 hc 必须失效");
+
+        // 重复调用不得重复计数、不得把空闲表塞重复项。
+        map.InvalidateAll();
+        s = map.GetStats();
+        Check(0u == s.live_count, "C3 重复 InvalidateAll 不得改变存活数");
+        Check(3u == s.total_released, "C3 重复 InvalidateAll 不得重复累加释放数");
+        Check(3u == s.free_count, "C3 重复 InvalidateAll 不得重复登记空闲槽");
+
+        // 复用后必须仍能正常工作。
+        Payload d;
+        const GeometryHandle hd = map.Acquire(&d);
+        Check(hd.IsValid() && map.Resolve(hd) == &d, "C3 清理后必须可重新分配");
+        Check(hd != ha && hd != hc, "C3 复用必须产生新代际的句柄");
+    }
+
+    // ── C3：封存槽不得进入空闲表 ─────────────────────────────────────────
+    void TestSealedSlotIsNotFree()
+    {
+        GeoMap map = MakeMap();
+        Payload a, b;
+
+        const GeometryHandle first = map.Acquire(&a);
+        const uint32 index = first.Index();
+        map.Release(first);
+
+        Check(map.SetFreeSlotGenerationForTesting(index, 0xFFFFFFFFu),
+              "C3 必须能把空闲槽推到代际末尾");
+        Check(!map.Acquire(&b).IsValid(), "C3 代际耗尽必须拒绝分配");
+
+        GeoMap::Stats s = map.GetStats();
+        Check(1u == s.sealed_count, "C3 封存槽必须被计数");
+        Check(1u == s.slot_count, "C3 封存不创建新槽位");
+
+        // 再分配必须落在新槽位上（封存槽不在空闲表里）。
+        const GeometryHandle next = map.Acquire(&b);
+        Check(next.IsValid(), "C3 封存后仍应能在新槽位分配");
+        Check(next.Index() != index, "C3 封存槽绝不能被再次分配");
+        Check(2u == map.GetStats().slot_count, "C3 必须新增一个槽位");
+        Check(1u == map.GetStats().sealed_count, "C3 封存数只统计被封存的槽位（仍为 1）");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestSlotMapCapacity"));
+
+    TestCapacityExhaustionIsExplicit();
+    TestGrowthKeepsHandlesValid();
+    TestReleaseAccounting();
+    TestInvalidateAllAccounting();
+    TestSealedSlotIsNotFree();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestSlotMapCapacity: %d 项通过，%d 项失败 ===", g_passed, g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestSlotMapCapacity: %d 项全部通过 ===", g_passed);
+    return 0;
+}

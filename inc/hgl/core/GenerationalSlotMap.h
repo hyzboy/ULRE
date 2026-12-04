@@ -80,6 +80,9 @@ namespace hgl
         /// 本字段保留为「本表视角的代际」，`AdvanceDeviceGeneration` 会同时让全部旧句柄失效。
         uint64 device_generation = 0;
 
+        /// 槽位数量上限。默认 = 句柄能表达的 2^24；测试可调低以验证耗尽路径。
+        uint32 slot_capacity_limit = Handle::MaxSlotCount;
+
         /// `mutable`：失配拦截计数必须在**只读查询**（`const Resolve`）里也能累加。
         mutable Stats stats;
 
@@ -130,6 +133,26 @@ namespace hgl
         {
             return domain_authority;
         }
+
+        /**
+         * 测试专用：在**任何分配发生前**收缩槽位数量上限。
+         *
+         * 存在理由：句柄可表达 2^24 个槽位，验证「耗尽必须显式拒绝」不可能真的
+         * 分配 1600 万个槽位。缩小容量不得让任何既有句柄失效 ⇒ 已分配过则拒绝。
+         */
+        bool SetSlotCapacityForTesting(const uint32 limit) noexcept
+        {
+            if (limit == 0 || limit > Handle::MaxSlotCount)
+                return false;
+
+            if (stats.total_acquired != 0 || slots.GetCount() != 0)
+                return false;
+
+            slot_capacity_limit = limit;
+            return true;
+        }
+
+        uint32 SlotCapacityLimit() const noexcept { return slot_capacity_limit; }
 
         /**
          * 关闭本表的域（所有者析构/关闭时调用）。
@@ -220,7 +243,7 @@ namespace hgl
             {
                 const int count = slots.GetCount();
 
-                if (static_cast<uint32>(count) >= Handle::MaxSlotCount)
+                if (static_cast<uint32>(count) >= slot_capacity_limit)
                 {
                     // 不静默回绕：超限必须由调用方显式分片。
                     ++stats.reject_count;
@@ -229,6 +252,7 @@ namespace hgl
 
                 index = static_cast<uint32>(count);
 
+                // 先扩容、再写槽位：扩容失败时表保持原状态（不留下半个槽位）。
                 if (!slots.Resize(count + 1))
                 {
                     ++stats.reject_count;
