@@ -595,6 +595,9 @@ add_ulre_unit_test(TestResourceHandleCodec tests/TestResourceHandleCodec.cpp)
 # CPU 短借用（R2-1）：借用期内载荷不得交还，且必须恰好归还一次。
 add_ulre_unit_test(TestResourceBorrow tests/TestResourceBorrow.cpp)
 
+# 持久依赖图（R2-2）：反向索引、成环拒绝、已消亡 owner 拒绝。
+add_ulre_unit_test(TestResourceDependencyGraph tests/TestResourceDependencyGraph.cpp)
+
 # 纹理资产句柄化（P2-1）：结构契约 + 空表解析必须失败。需要 ULRE::Engine
 # 才能拿到 TextureAssetTable 的真实实现。
 add_ecs_test(TestTextureHandleLifecycle tests/TestTextureHandleLifecycle.cpp)
@@ -1584,6 +1587,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceBorrow
         PROPERTIES LABELS "ecs;resource_handle;borrow" TIMEOUT 120)
+
+    # 持久依赖图（R2-2）
+    add_test(
+        NAME TestResourceDependencyGraph
+        COMMAND TestResourceDependencyGraph)
+    set_tests_properties(
+        TestResourceDependencyGraph
+        PROPERTIES LABELS "ecs;resource_handle;dependency" TIMEOUT 120)
 
     # 纹理资产句柄化（P2-1）
     add_test(
