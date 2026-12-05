@@ -9,7 +9,17 @@
 #include<hgl/sync/Atomic.h>
 #include<hgl/type/Smart.h>
 
+namespace hgl{
+/**
+ * 前向声明即可：令牌里只存它的弱引用（指针语义），完整定义由
+ * `<hgl/core/ResourceControlStore.h>`（经 `<hgl/core/ResourceBorrow.h>`）提供。
+ */
+template<typename Tag, typename Payload> class ResourceControlStore;
+}//namespace hgl
+
 namespace hgl::graph{
+
+class BufferOwner;
 
 /**
  * BufferLiveness —— 载荷存活令牌（无载荷控制块）。
@@ -23,11 +33,20 @@ namespace hgl::graph{
  * 登记成功时由 `BufferOwner::BindHandle` 一次性盖入。绑定方（视图/长期缓存）
  * 复核时把「锁得住」与「令牌里的身份/代际与绑定时一致」两件事一起比对，
  * 于是「取了指针但从未登记」的载荷不再被误判成已登记，同址重建也不会假命中。
+ *
+ * 令牌还携带**登记所在控制存储的弱引用**（`control_store`，由登记事务盖入）：
+ * 视图发起真实租约时要先拿到这张表，而拿到表的唯一安全途径就是令牌 ——
+ * 从视图持有的裸 `buffer` 取表等于「先解引用可能已死的载荷，再指望它保护自己」，
+ * 逻辑上本末倒置。表随注册表一起销毁 ⇒ 弱引用锁不住 ⇒ 视图退化为「只有窗口可用性、
+ * 没有租约」，与未登记数据源同一口径，不会崩。
  */
 struct BufferLiveness
 {
     uint64_t owner_id   = 0;   ///< 登记时的载荷身份（0 = 该载荷从未登记）
     uint32_t generation = 0;   ///< 登记时的槽位代际（0 = 该载荷从未登记）
+
+    /// 登记所在控制存储（弱引用）。未登记 / 表已销毁 ⇒ 锁不住。
+    hgl::WeakPtr<hgl::ResourceControlStore<hgl::BufferTag, BufferOwner>> control_store;
 };//struct BufferLiveness
 
 /**
@@ -176,6 +195,34 @@ public:
     /// 本载荷在句柄表里的句柄；未登记 ⇒ 无效句柄（`IsValid()==false`）。
     BufferHandle GetHandle() const { return handle_; }
     bool         HasHandle() const { return handle_.IsValid(); }
+
+    /**
+     * 盖入登记所在控制存储的弱引用。**只由登记事务调用**
+     * （生产路径见 `hgl::graph::CommitBufferRegistration`，与 `BindHandle` 同处提交点）。
+     *
+     * 一次性写入：已有值时保持不变并返回 false —— 换表意味着句柄身份与解析后端脱节，
+     * 视图会拿着 A 表的租约去 B 表归还。未登记（无令牌）时也返回 false。
+     * 之所以存在这个字段：视图发起真实租约必须先取得控制存储，而安全途径只有存活令牌
+     * （从视图的裸 `buffer` 取表 = 先解引用可能已死的载荷）。
+     */
+    bool BindControlStore(const hgl::SharedPtr<hgl::ResourceControlStore<hgl::BufferTag, BufferOwner>> &store)
+    {
+        if(!store || !liveness_ || liveness_->control_store)
+            return false;
+
+        liveness_->control_store = store;
+        return true;
+    }
+
+    /**
+     * 登记所在的控制存储；未登记或表已销毁 ⇒ 空。**全程不解引用载荷之外的任何东西**
+     * （`this` 已在本函数内被解引用，故调用方必须先过视图级存活门）。
+     */
+    hgl::SharedPtr<hgl::ResourceControlStore<hgl::BufferTag, BufferOwner>> GetControlStore() const
+    {
+        return liveness_ ? liveness_->control_store.lock()
+                         : hgl::SharedPtr<hgl::ResourceControlStore<hgl::BufferTag, BufferOwner>>();
+    }
 
     /**
      * 缓冲代际：登记过的载荷 = 槽位代际（≥1，每次重分配递增）；

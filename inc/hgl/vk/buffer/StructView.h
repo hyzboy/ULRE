@@ -48,6 +48,14 @@ public:
     // 映射基址与脏标记统一由 BufferView 的窗口机制持有：
     // 不再自持 mapped_data / dirty（消除与 L2 的双记账）
 
+private:
+    // 引用型入口（`operator*`）在判死时给不出 nullptr，退而给这块视图自有的零值 scratch：
+    // 写进去只会写进视图自己的内存，既不解引用已释放的映射，也不返回悬垂引用。
+    // （宁可让数据静默丢失并留下判死日志，也不要 UAF。）
+    mutable alignas(T) unsigned char scratch_[sizeof(T)] = {};
+
+public:
+
     /**
      * CN: 内部 Map 操作（窗口 = 整块 buffer）
      * EN: Internal map operation
@@ -146,16 +154,17 @@ public:
 public:
 
     /**
-     * CN: 检查是否有效
-     * EN: Check if valid
+     * CN: 检查是否有效（数据源活着、有上传路径、有可用窗口）
+     * EN: Check if valid (source alive, upload path present, window usable)
      */
-    bool IsValid() const { return gpu_buf && HasWindow(); }
+    bool IsValid() const { return AccessAllowed() && gpu_buf != nullptr; }
     operator bool() const { return IsValid(); }
 
     /**
      * CN: 获取结构体数据指针
      * 修改此指针指向的数据后，需调用 MarkDirty() 或 Commit()
-     * EN: Get struct data pointer
+     * 数据源判死 ⇒ nullptr（写路径因此自然停止）
+     * EN: Get struct data pointer (nullptr when the source is judged dead)
      * After modifying data through this pointer, call MarkDirty() or Commit()
      */
     T* Data() { return static_cast<T*>(GetWindowData()); }
@@ -164,16 +173,36 @@ public:
     /**
      * CN: 箭头操作符 - 直接访问结构体成员
      * EN: Arrow operator - direct struct member access
+     *
+     * 判死时给不出 nullptr，因此返回 scratch 的地址：改它等于改一块永远不上 GPU 的零值。
      */
-    T* operator->() { return Data(); }
-    const T* operator->() const { return static_cast<const T*>(GetWindowData()); }
+    T* operator->()
+    {
+        void *base = GetWindowData();
+        return base ? static_cast<T*>(base) : reinterpret_cast<T*>(scratch_);
+    }
+
+    const T* operator->() const
+    {
+        const void *base = GetWindowData();
+        return base ? static_cast<const T*>(base) : reinterpret_cast<const T*>(scratch_);
+    }
 
     /**
-     * CN: 解引用操作符
-     * EN: Dereference operator
+     * CN: 解引用操作符（判死 ⇒ 零值 scratch 的引用）
+     * EN: Dereference operator (zeroed scratch when dead)
      */
-    T& operator*() { return *Data(); }
-    const T& operator*() const { return *static_cast<const T*>(GetWindowData()); }
+    T& operator*()
+    {
+        void *base = GetWindowData();
+        return base ? *static_cast<T*>(base) : *reinterpret_cast<T*>(scratch_);
+    }
+
+    const T& operator*() const
+    {
+        const void *base = GetWindowData();
+        return base ? *static_cast<const T*>(base) : *reinterpret_cast<const T*>(scratch_);
+    }
 
     /**
      * CN: 标记为 dirty
@@ -186,10 +215,10 @@ public:
     }
 
     /**
-     * CN: 检查是否 dirty
+     * CN: 检查是否 dirty（判死 ⇒ false，不去碰可能已释放的 L2 对象）
      * EN: Check if dirty
      */
-    bool IsDirty() const { return gpu_buf ? gpu_buf->IsDirty() : false; }
+    bool IsDirty() const { return AccessAllowed() && gpu_buf ? gpu_buf->IsDirty() : false; }
 
 public:
 
@@ -214,7 +243,8 @@ public:
      */
     void Commit()
     {
-        if(!gpu_buf || !HasWindow())
+        // 先过生死门再读 gpu_buf（判死 ⇒ 直接返回，不碰可能已释放的 L2 对象）
+        if(!HasWindow() || !gpu_buf)
             return;
 
         MarkWindowDirty();

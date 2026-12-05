@@ -21,12 +21,15 @@
 #include <hgl/vk/VertexBufferAllocator.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/buffer/BufferAccess.h>
+#include <hgl/vk/buffer/BufferView.h>
+#include <hgl/vk/buffer/TypedArrayView.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/geo/VertexDataManager.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/io/FileInputStream.h>
+#include <hgl/thread/Thread.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -1342,6 +1345,372 @@ namespace
         Check(CountOccurrences(bm_src, "BindHandle(") == 0,
               "BO-17 回填句柄只由登记事务负责，工厂不得各写一份");
     }
+
+    // ── 18. 视图访问契约 ──────────────────────────────────────────────────────
+    //
+    // 本用例全程不建 Vulkan 对象，因此窗口一律用「外部窗口」形态：视图指向测试
+    // 自有内存，宿主载荷是 FakeBuffer —— 这正是池行段 / Arena 直写在生产里的形状，
+    // 足以覆盖挂接规则、生死门、门证、访问凭证与身份交叉核对。
+    //
+    // 只驱动受保护入口的派生探针（生产里由 ArrayView / StructView / TypedArrayView 承担）。
+    struct WindowProbeView : public BufferView
+    {
+        void Expose(BufferOwner *host, void *ptr, VkDeviceSize size) { AttachWindow(ptr, size, host); }
+        void BindSource(BufferOwner *host) { SetBuffer(host); }
+        bool Allowed() const { return AccessAllowed(); }
+    };
+
+    struct ProofProbe : public BufferViewProof
+    {
+        void Stamp(const BufferView *view) { SetViewProof(view); }
+        bool Allowed() const { return AccessAllowed(); }
+        bool Stale() const { return HasStaleProof(); }
+    };
+
+    struct StampedAccess : public RawDataAccess<uint32>
+    {
+        StampedAccess(size_t n, uint32 *p) : RawDataAccess<uint32>(n, p) {}
+        void Stamp(const BufferView *view) { SetViewProof(view); }
+    };
+
+    // 跨线程压力：HGL 没有「当前线程 ID」API，所有者线程约束只能靠文档 + 本用例，
+    // 让另一个线程持续过生死门，同时主线程销毁载荷，验证令牌复核不会踩到已释放的载荷。
+    class GateStressThread : public hgl::Thread
+    {
+        const BufferView &view_;
+        uint64 checks_ = 0;
+        uint64 alive_ = 0;
+
+    public:
+        explicit GateStressThread(const BufferView &view) : view_(view) {}
+
+        bool Execute() override
+        {
+            ++checks_;
+            if (view_.IsOwnerAlive())
+                ++alive_;
+            return checks_ < 200000 && !IsStopRequested();
+        }
+
+        uint64 GetChecks() const { return checks_; }
+        uint64 GetAlive() const { return alive_; }
+    };
+
+    void TestViewAccessContract()
+    {
+        alignas(16) uint32 store[16] = {};
+        const VkDeviceSize store_bytes = sizeof(store);
+
+        // ── 18a. AttachWindow 的三条拒绝规则 ────────────────────────────────
+        {
+            int destroyed = 0;
+            FakeBuffer a(BufferKind::Index, &destroyed);
+            FakeBuffer b(BufferKind::Index, &destroyed);
+
+            WindowProbeView view;
+            Check(!view.IsOwnerAlive() && !view.HasWindowRecord(),
+                  "BO-18 空视图（未绑定数据源）必须先判死");
+            Check(!view.GetWindowToken().IsValid(), "BO-18 空视图不得铸出窗口令牌");
+
+            view.Expose(&a, nullptr, 16);
+            Check(!view.HasWindowRecord() && view.GetBuffer() == nullptr,
+                  "BO-18 空指针窗口必须拒绝挂接（不留下半成品状态）");
+
+            view.Expose(&a, store, 0);
+            Check(!view.HasWindowRecord() && view.GetBuffer() == nullptr,
+                  "BO-18 零长度窗口必须拒绝挂接");
+
+            view.Expose(nullptr, store, store_bytes);
+            Check(!view.HasWindowRecord() && view.GetBuffer() == nullptr,
+                  "BO-18 没有宿主的窗口无法判生死，必须拒绝挂接");
+
+            view.Expose(&a, store, store_bytes);
+            Check(view.HasWindowRecord() && view.HasWindow() && view.GetBuffer() == &a,
+                  "BO-18 齐平的宿主必须挂接成功并绑定身份");
+            Check(view.GetBindVersion() == 0 && !view.GetBufferHandle().IsValid(),
+                  "BO-18 未登记宿主仍要有可用的门（临时/暂存缓冲可读写自己的窗口）");
+
+            view.Expose(&b, store, store_bytes);
+            Check(!view.HasWindowRecord() && view.GetBuffer() == &a,
+                  "BO-18 宿主与已绑定身份不一致时必须拒绝并清掉旧窗口（不得静默换主）");
+        }
+
+        // ── 18b. 判死后全线拒绝，但窗口记录仍在（区分「没挂」与「已死」）────────
+        {
+            int destroyed = 0;
+            FakeBuffer *host = new FakeBuffer(BufferKind::Index, &destroyed);
+
+            WindowProbeView view;
+            view.Expose(host, store, store_bytes);
+            Check(view.Allowed() && view.HasWindow() && view.GetWindowData() == store,
+                  "BO-18 宿主存活时门必须开、窗口必须可用");
+            Check(view.GetGPUBuffer() == nullptr, "BO-18 替身载荷没有 IGPUBuffer");
+            Check(view.Write(store, 0, 4) == false, "BO-18 无 IGPUBuffer 时 Write 必须返回 false");
+            Check(view.GetBindOwnerID() == host->GetUniqueID(),
+                  "BO-18 绑定瞬间必须快照宿主身份（后续判据都取它，不再解引用载荷）");
+
+            MappedWindow token = view.GetWindowToken();
+            Check(token.IsValid() && token.Resolve() == store,
+                  "BO-18 存活期铸出的窗口令牌必须可复核且指回同一块内存");
+
+            delete host;
+            host = nullptr;
+            Check(destroyed == 1, "BO-18 测试侧删除宿主必须恰好析构一次");
+
+            Check(!view.Allowed(), "BO-18 宿主判死后生死门必须关闭");
+            Check(!view.IsOwnerAlive(), "BO-18 生死门与 IsOwnerAlive 必须同一口径");
+            Check(!view.IsBindingValid(), "BO-18 宿主判死后长绑定身份必须同样失效");
+            Check(view.HasWindowRecord(), "BO-18 判死不抹窗口记录：视图要能区分「没挂窗口」与「窗口已死」");
+            Check(!view.HasWindow() && view.GetWindowData() == nullptr,
+                  "BO-18 判死后不得再交出窗口基址");
+            Check(view.GetGPUBuffer() == nullptr, "BO-18 判死后不得再交出 IGPUBuffer");
+            Check(view.GetBuffer() != nullptr,
+                  "BO-18 GetBuffer() 按设计保留为身份出口：不做生死复核（消费方自行承担）");
+            Check(!view.Write(store, 0, 4), "BO-18 判死后 Write 必须拒绝");
+            view.Flush(4);   // 判死后必须 no-op 而不是踩已释放的 gpu_buf
+
+            MappedWindow dead = view.GetWindowToken();
+            Check(!dead.IsValid() && dead.Resolve() == nullptr,
+                  "BO-18 判死后不得再铸出可用窗口令牌");
+
+            // 生死门要可重复调用（一次性日志额度不影响判定本身）
+            Check(!view.Allowed() && !view.Allowed(), "BO-18 反复询问生死门结论必须稳定");
+
+            BufferViewAccess access = view.BeginAccess();
+            Check(!access.IsValid() && !access.HasLease(),
+                  "BO-18 判死后 BeginAccess 必须给出不可用凭证（无租约）");
+        }
+
+        // ── 18c. BeginAccess：未登记源有窗口可用性但没有租约 ────────────────────
+        {
+            int destroyed = 0;
+            FakeBuffer host(BufferKind::Index, &destroyed);
+
+            WindowProbeView view;
+            view.Expose(&host, store, store_bytes);
+
+            BufferViewAccess access = view.BeginAccess();
+            Check(access.IsValid(), "BO-18 未登记但存活的源，窗口仍应可用");
+            Check(access.IsRegistered() == false, "BO-18 未登记的源不该声称自己已登记");
+            Check(!access.HasLease(), "BO-18 没有注册表就没有租约，不得假装有");
+            Check(access.GetStatus() == hgl::BorrowStatus::StoreUnavailable,
+                  "BO-18 未登记源的借用结论必须是 StoreUnavailable");
+            Check(access.GetPayload() == nullptr, "BO-18 没有租约就没有可信载荷指针");
+        }
+
+        // ── 18d. BeginAccess：已登记源真的借到租约，并把物理回收推迟到归还之后 ──
+        {
+            BufferSlotMap map;
+            Check(BindDeviceDomain(map, 41), "BO-18 设备域登记必须成功");
+
+            int destroyed = 0;
+            FakeBuffer *host = new FakeBuffer(BufferKind::Index, &destroyed);
+            const BufferHandle handle = Register(map, host);
+            Check(handle.IsValid(), "BO-18 登记必须成功");
+
+            WindowProbeView view;
+            view.Expose(host, store, store_bytes);
+            Check(view.GetBufferHandle() == handle && view.GetBindVersion() == handle.Generation(),
+                  "BO-18 挂接窗口时必须从登记后的载荷取到句柄与代际");
+
+            BufferViewAccess access = view.BeginAccess();
+            Check(access.IsValid() && access.HasLease() && access.IsRegistered(),
+                  "BO-18 已登记源必须借到真实租约");
+            Check(access.GetStatus() == hgl::BorrowStatus::Ok, "BO-18 借用结论必须是 Ok");
+            Check(access.GetPayload() == host, "BO-18 租约交出的载荷必须正是宿主");
+            Check(access->GetBufferKind() == BufferKind::Index, "BO-18 凭证要能安全解引用载荷");
+
+            BufferOwner *handed = nullptr;
+            Check(map.ReleaseSlot(handle, handed) == BufferSlotMap::ReleaseResult::DeferredUses,
+                  "BO-18 视图租约未归还时释放必须被推迟（访问契约与退役流程的接合点）");
+            Check(handed == nullptr && destroyed == 0, "BO-18 推迟期间载荷必须仍存活");
+            Check(!map.IsAlive(handle), "BO-18 推迟释放后旧身份必须已失效");
+            Check(view.IsOwnerAlive(), "BO-18 载荷未真正销毁前生死门仍应开着");
+
+            ValueArray<BufferOwner *> drained;
+            map.TakePendingReleased(drained);
+            Check(drained.GetCount() == 0, "BO-18 租约在手时不得交出载荷");
+
+            access.Return();
+            Check(!access.IsValid() && !access.HasLease(), "BO-18 归还后凭证必须立刻判为不可用");
+            access.Return();   // 幂等
+
+            map.TakePendingReleased(drained);
+            Check(drained.GetCount() == 1 && drained[0] == host,
+                  "BO-18 最后一次归还必须把载荷交进待回收队列");
+            for (int i = 0; i < drained.GetCount(); ++i)
+                delete drained[i];
+            Check(destroyed == 1, "BO-18 载荷必须恰好销毁一次");
+            Check(!view.IsOwnerAlive() && !view.Allowed(),
+                  "BO-18 载荷真正销毁后生死门必须关闭（句柄身份早已失效，此处靠令牌）");
+
+            BufferSlotMap::CloseBlockers blockers;
+            Check(map.TryClose(nullptr, &blockers) == BufferSlotMap::CloseResult::Closed,
+                  "BO-18 租约归还且载荷回收后必须准入关闭");
+        }
+
+        // ── 18e. 门证语义：无证放行、有证判死拒绝、过期证可被识别 ───────────────
+        {
+            int destroyed = 0;
+            FakeBuffer *host = new FakeBuffer(BufferKind::Index, &destroyed);
+
+            WindowProbeView view;
+            view.Expose(host, store, store_bytes);
+
+            ProofProbe proof;
+            Check(proof.Allowed() && !proof.Stale(),
+                  "BO-18 无证访问器放行（生命周期由宿主自证，不假装更强）");
+
+            proof.Stamp(&view);
+            Check(proof.Allowed() && !proof.Stale(), "BO-18 有证且宿主存活时必须放行");
+
+            delete host;
+            Check(!proof.Allowed(), "BO-18 有证且宿主判死后必须拒绝");
+            Check(proof.Stale(), "BO-18 原主已死的证必须可被识别为过期（移动路径据此重盖）");
+
+            StampedAccess access(16, store);
+            access.Stamp(&view);
+            Check(!access.IsValid(), "BO-18 判死的门证要让访问器整条链拒绝");
+
+            ProofProbe fresh;
+            Check(!fresh.Stale(), "BO-18 未挂证的访问器不该声称自己过期");
+        }
+
+        // ── 18f. RawDataAccess 逐入口拒绝，引用型入口退回 scratch ───────────────
+        {
+            int destroyed = 0;
+            FakeBuffer *host = new FakeBuffer(BufferKind::Index, &destroyed);
+
+            WindowProbeView view;
+            view.Expose(host, store, store_bytes);
+
+            StampedAccess access(16, store);
+            access.Stamp(&view);
+
+            Check(access.IsValid() && access.Get() == store, "BO-18 存活期访问器必须正常放行");
+            Check(access.Begin(2) == store + 2, "BO-18 存活期 Begin 带偏移必须可用");
+            Check(access.Seek(1), "BO-18 存活期 Seek 必须可用");
+            Check(access.Write(11u), "BO-18 存活期 Write 必须写入窗口");
+            Check(store[1] == 11u, "BO-18 存活期写入必须落到真实内存");
+            Check(access.WriteData(store, 2), "BO-18 存活期 WriteData 必须可用");
+            Check(&access[0] == store, "BO-18 存活期 operator[] 必须指向窗口");
+
+            access.End();
+            delete host;
+
+            Check(!access.IsValid(), "BO-18 判死后 IsValid 必须为 false");
+            Check(access.Begin() == nullptr && access.Begin(99) == nullptr,
+                  "BO-18 判死后 Begin 必须给 nullptr");
+            Check(access.Get() == nullptr, "BO-18 判死后 Get 必须给 nullptr");
+            Check(static_cast<uint32 *>(access) == nullptr, "BO-18 判死后指针转换必须给 nullptr");
+            Check(!access.Seek(0), "BO-18 判死后 Seek 必须失败");
+            Check(!access.Write(1u), "BO-18 判死后 Write 必须失败");
+            Check(!access.WriteData(store, 1), "BO-18 判死后 WriteData 必须失败");
+
+            const uint32 before = store[0];
+            Check(&access[0] != store, "BO-18 判死后引用型入口必须退回 scratch（不得返回悬垂引用）");
+            access[0] = 7u;
+            Check(store[0] == before,
+                  "BO-18 判死后的写入只能落进 scratch：静默丢弃优于踩已释放内存");
+        }
+
+        // ── 18g. 身份交叉核对：同址重建与「先捕获后登记」都必须失效 ──────────────
+        {
+            int destroyed = 0;
+
+            // 先捕获、后登记：捕获时源未登记（version==0），登记后身份变化必须让旧令牌作废。
+            // 载荷放在固定 slab 上：ABA 的前提是「同一块内存换了一份身份」，
+            // 若靠 new/delete 是否复用同一块的运气，这条用例就会时强时弱（实测约两成跑不到）。
+            alignas(FakeBuffer) unsigned char slab[sizeof(FakeBuffer)];
+            FakeBuffer *late = new (slab) FakeBuffer(BufferKind::Index, &destroyed);
+            WindowProbeView late_view;
+            late_view.Expose(late, store, store_bytes);
+            MappedWindow early = late_view.GetWindowToken();
+            Check(early.IsValid(), "BO-18 未登记但存活的源可以铸出窗口令牌");
+
+            BufferSlotMap map;
+            Check(BindDeviceDomain(map, 42), "BO-18 域登记必须成功");
+            const BufferHandle late_handle = Register(map, late);
+            Check(!early.IsValid() && early.Resolve() == nullptr,
+                  "BO-18 捕获之后才登记 ⇒ 身份中途变化，旧令牌必须作废");
+            Check(late_view.IsBindingValid() == false,
+                  "BO-18 既有视图的绑定快照不会因后来登记而自动更新（按设计）");
+
+            BufferOwner *handed = nullptr;
+            Check(map.ReleaseSlot(late_handle, handed) == BufferSlotMap::ReleaseResult::Released,
+                  "BO-18 无在途借用时释放应立即交出载荷");
+            Check(handed == static_cast<BufferOwner *>(late),
+                  "BO-18 注册表交回的必须正是登记时那一份载荷");
+            handed->~BufferOwner();   // slab 存储 ⇒ 只能显式析构，delete 会踩非法块
+            Check(destroyed == 1, "BO-18 显式析构后计数恰好一次（下面判死断言的前提）");
+
+            // 同址重建（ABA）：同一块 slab 上重新构造 ⇒ 地址相同、身份与存活令牌全新。
+            FakeBuffer *rebuilt = new (slab) FakeBuffer(BufferKind::Index, &destroyed);
+            Check(static_cast<void *>(rebuilt) == static_cast<void *>(late),
+                  "BO-18 ABA 前提：重建载荷与原判死载荷同址（由 slab 保证，不依赖分配器复用）");
+
+            BufferAddress addr(0x1234, rebuilt);
+            Check(addr.IsValid(), "BO-18 新载荷存活期铸出的地址必须可用");
+
+            rebuilt->~FakeBuffer();
+
+            Check(!addr.IsValid() && addr.Resolve() == 0,
+                  "BO-18 同址销毁后旧地址必须拒绝（令牌不复用，旧地址不再代表同一份分配）");
+            Check(!early.IsValid(), "BO-18 旧窗口令牌在同址重建后仍必须判死");
+            Check(destroyed == 2, "BO-18 slab 上的两份生命周期各析构一次");
+        }
+
+        // ── 18h. 跨线程压力：主线程销毁载荷，工作线程持续过生死门 ───────────────
+        {
+            int destroyed = 0;
+            FakeBuffer *host = new FakeBuffer(BufferKind::Index, &destroyed);
+
+            WindowProbeView view;
+            view.Expose(host, store, store_bytes);
+
+            GateStressThread thread(view);
+            Check(thread.Start(), "BO-18 压力线程必须启动成功");
+
+            delete host;   // 与主线程「登记线程销毁载荷」最接近的时序
+            Check(thread.StopAndJoin(), "BO-18 压力线程必须正常收束");
+
+            Check(thread.GetChecks() > 0, "BO-18 压力线程确实反复过生死门");
+            Check(thread.GetAlive() <= thread.GetChecks(), "BO-18 计数自洽");
+            Check(!view.IsOwnerAlive(), "BO-18 收束后主线程读到的一致结论必须是判死");
+        }
+
+        // ── 18i. 源文本契约：生死判据只能有一处实现 ────────────────────────────
+        {
+            AnsiString view_src;
+            if (ReadSource(OS_TEXT("src/Vulkan/buffer/BufferView.cpp"), view_src))
+            {
+                Check(CountOccurrences(view_src, "BufferView::AccessAllowed() const") == 1,
+                      "BO-18 生死门必须只有这一处实现，各处自行复述判据就会漂移");
+                Check(CountOccurrences(view_src, "GetLiveness()") == 1,
+                      "BO-18 存活令牌只在绑定瞬间取一次，之后不得再向载荷索取");
+                Check(CountOccurrences(view_src, "AccessAllowed()") >= 5,
+                      "BO-18 触达窗口/IGPUBuffer 的路径必须都过生死门");
+            }
+            else
+            {
+                Check(false, "BO-18 BufferView.cpp 必须可读（从仓库根运行本测试）");
+            }
+
+            AnsiString view_h;
+            if (ReadSource(OS_TEXT("inc/hgl/vk/buffer/BufferView.h"), view_h))
+                Check(CountOccurrences(view_h, "AccessAllowed()") >= 4,
+                      "BO-18 头文件内联的写路径入口同样要过门（不能只守 .cpp 一侧）");
+            else
+                Check(false, "BO-18 BufferView.h 必须可读（从仓库根运行本测试）");
+
+            AnsiString owner_src;
+            if (ReadSource(OS_TEXT("src/Vulkan/buffer/BufferOwner.cpp"), owner_src))
+                Check(CountOccurrences(owner_src, "liveness_ = nullptr;") == 1,
+                      "BO-18 析构必须先作废存活令牌，否则视图侧的门不再可靠");
+            else
+                Check(false, "BO-18 BufferOwner.cpp 必须可读（从仓库根运行本测试）");
+        }
+    }
 }//namespace
 
 int main()
@@ -1365,6 +1734,7 @@ int main()
     TestFactoryPurityContract();
     TestSelfValidatingAccessValues();
     TestProductionTransactionBindsIdentity();
+    TestViewAccessContract();
 
     if (g_failed != 0)
     {

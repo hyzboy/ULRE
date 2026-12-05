@@ -4,6 +4,43 @@
 
 namespace hgl::graph{
 
+namespace detail{
+
+/**
+ * 令牌与记录身份的一次核对（`BufferAddress` / `MappedWindow` 共用同一判据）。
+ *
+ * 只做「锁一次令牌」这件事，然后要求令牌自带的登记身份与值里记录的完全一致：
+ * 错绑（拿别人的令牌）、半登记（捕获后才 BindHandle）、同址重建（换新令牌）都会在这里露出来。
+ *
+ * 未登记的数据源两边都是 0，此时判据退化为令牌本身 —— 同址重建的新载荷一定带着
+ * 新令牌，旧令牌锁不住，所以这条退化并不削弱「重建即失效」。
+ *
+ * 全过程不解引用载荷（`BufferOwner *` 可能已经是悬垂的，谁都不能拿它做判据）。
+ */
+inline bool LivenessMatches(const hgl::WeakPtr<BufferLiveness> &token,
+                            const BufferHandle &handle,
+                            uint64_t owner_id,
+                            uint32_t version)
+{
+    hgl::SharedPtr<BufferLiveness> alive = token.lock();
+    if(!alive)
+        return false;
+
+    if(version != 0)
+    {
+        // 捕获时已登记 ⇒ 三项身份必须齐平，句柄代际也不能与令牌错代。
+        if(!handle.IsValid() || handle.Generation() != version)
+            return false;
+
+        return alive->owner_id == owner_id && alive->generation == version;
+    }
+
+    // 捕获时未登记 ⇒ 令牌至今仍未被盖过章，才说明身份没有中途变化。
+    return alive->owner_id == 0 && alive->generation == 0;
+}
+
+}//namespace detail
+
 /**
  * BufferAddress —— 自校验的设备地址值类型。
  *
@@ -28,6 +65,7 @@ public:
 
     BufferAddress() = default;
 
+    /// 捕获时数据源必须是活的（本构造函数要读它的身份）。此后靠令牌自校验。
     BufferAddress(const VkDeviceSize address, const BufferOwner *owner)
     {
         if(!owner)
@@ -40,8 +78,11 @@ public:
         liveness_ = owner->GetLiveness();
     }
 
-    /// 来源仍存活时才认为有效；载荷销毁或同址重建都会让旧值失效。
-    bool IsValid() const { return address_ != 0 && bool(liveness_.lock()); }
+    /// 来源仍存活、且身份与捕获瞬间完全一致时才认为有效；销毁或同址重建都会让旧值失效。
+    bool IsValid() const
+    {
+        return address_ != 0 && detail::LivenessMatches(liveness_, handle_, owner_id_, version_);
+    }
 
     /// 有效地址；失效一律给 0，调用方无法把死地址交给 GPU。
     VkDeviceSize Resolve() const { return IsValid() ? address_ : 0; }
@@ -85,7 +126,10 @@ public:
         liveness_ = owner->GetLiveness();
     }
 
-    bool IsValid() const { return ptr_ != nullptr && bool(liveness_.lock()); }
+    bool IsValid() const
+    {
+        return ptr_ != nullptr && detail::LivenessMatches(liveness_, handle_, owner_id_, version_);
+    }
 
     /// 可写指针；失效给 nullptr。
     void *Resolve() const { return IsValid() ? ptr_ : nullptr; }

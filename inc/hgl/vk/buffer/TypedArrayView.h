@@ -6,6 +6,8 @@
 #include<hgl/vk/buffer/BufferView.h>
 #include<hgl/vk/VKDevice.h>
 
+#include<type_traits>
+
 namespace hgl::graph{
 
 /**
@@ -14,9 +16,15 @@ namespace hgl::graph{
  * EN: Lightweight wrapper for single-channel VBO and IndexBuffer
  *
  * 提供与 VertexAttribDataAccess 兼容的接口，但直接返回原始指针
+ *
+ * 访问契约（rh4-buffer-access-contract）：本类只持有从视图窗口里取到的**裸区间**，
+ * 区间本身无法自证生死，因此继承 `BufferViewProof` 借用所属视图的生死门：
+ * 数据源判死 ⇒ 指针型入口（`Get` / 类型转换 / `Begin`）给 nullptr、写型入口（`Write` /
+ * `WriteData` / `Seek`）拒绝、引用型入口（`operator[]`）给自有的零值 scratch。
+ * 门证为空的访问器（视图之外手工铸造）仍然放行 —— 与改造前一致，不假装更强。
  */
 template<typename T>
-class RawDataAccess
+class RawDataAccess : public BufferViewProof
 {
 public:
     using value_type = T;  // 类型别名，用于模板元编程
@@ -26,6 +34,9 @@ private:
     T *data_end;
     T *access;
     size_t count;
+
+    // 引用型入口判死时的退路（理由见 BufferView 的访问契约注释）
+    mutable alignas(T) unsigned char scratch_[sizeof(T)] = {};
 
 public:
     RawDataAccess(size_t _count, T *_data)
@@ -46,11 +57,11 @@ public:
         return new RawDataAccess<T>(count, static_cast<T*>(ptr));
     }
 
-    bool IsValid() const { return data != nullptr; }
+    bool IsValid() const { return AccessAllowed() && data != nullptr; }
 
     T* Begin(size_t offset = 0)
     {
-        if(!data)
+        if(!AccessAllowed() || !data)
             return nullptr;
 
         access = (offset < count) ? (data + offset) : data;
@@ -64,7 +75,7 @@ public:
 
     bool Seek(size_t offset)
     {
-        if(!data || offset >= count)
+        if(!AccessAllowed() || !data || offset >= count)
             return false;
 
         access = data + offset;
@@ -73,7 +84,7 @@ public:
 
     bool Write(const T& value)
     {
-        if(!access || access >= data_end)
+        if(!AccessAllowed() || !access || access >= data_end)
             return false;
 
         *access++ = value;
@@ -82,7 +93,7 @@ public:
 
     bool WriteData(const T *ptr, uint32_t number)
     {
-        if(!access || access + number > data_end || !ptr)
+        if(!AccessAllowed() || !access || access + number > data_end || !ptr)
             return false;
 
         memcpy(access, ptr, number * sizeof(T));
@@ -90,14 +101,27 @@ public:
         return true;
     }
 
-    // 直接访问指针
-    T* Get() { return data; }
-    const T* Get() const { return data; }
-    operator T*() { return data; }
-    operator const T*() const { return data; }
+    // 直接访问指针（判死 ⇒ nullptr，调用方的写路径因此自然停止）
+    T* Get() { return AccessAllowed() ? data : nullptr; }
+    const T* Get() const { return AccessAllowed() ? data : nullptr; }
+    operator T*() { return AccessAllowed() ? data : nullptr; }
+    operator const T*() const { return AccessAllowed() ? data : nullptr; }
 
-    T& operator[](size_t index) { return data[index]; }
-    const T& operator[](size_t index) const { return data[index]; }
+    T& operator[](size_t index)
+    {
+        if(!AccessAllowed() || !data)
+            return *reinterpret_cast<T*>(scratch_);
+
+        return data[index];
+    }
+
+    const T& operator[](size_t index) const
+    {
+        if(!AccessAllowed() || !data)
+            return *reinterpret_cast<const T*>(scratch_);
+
+        return data[index];
+    }
 };
 
 
@@ -138,6 +162,23 @@ private:
 
 
     /**
+     * CN: 给成员访问器盖上门证
+     * EN: Stamp the liveness proof onto the member accessor
+     *
+     * 访问器持有的是从窗口里取到的裸区间，只有视图能判它生死；不盖证就等于没契约。
+     * 非 `BufferViewProof` 派生的访问器（如 `VertexAttribDataAccess` 系）保持原样，
+     * 它们的逐方法证明属于 rh4-buffer-consumer-migration。
+     */
+    void StampProof()
+    {
+        if constexpr(std::is_base_of_v<BufferViewProof, DataAccessType>)
+        {
+            if(data_access)
+                data_access->SetViewProof(this);
+        }
+    }
+
+    /**
      * CN: 内部 Map 操作
      * EN: Internal map operation
      */
@@ -166,7 +207,10 @@ private:
 
         data_access = DataAccessType::Create(count, GetWindowData());
         if(data_access)
+        {
+            StampProof();           // 先盖证再交指针，否则访问器这段时间里没有生死判据
             data_access->Begin();
+        }
     }
 
     /**
@@ -256,6 +300,7 @@ public:
         buffer_total_count = other.buffer_total_count;
         buffer_stride = other.buffer_stride;
         data_access = other.data_access.Finish();   // 转移所有权，析构时不再回收
+        StampProof();                               // 搬过来的证还指着被移空的源视图，必须重盖
         element_offset = other.element_offset;
         element_count = other.element_count;
         other.buffer_total_count = 0;
@@ -306,6 +351,10 @@ public:
     /**
      * CN: 箭头操作符 - 直接访问数据访问器
      * EN: Arrow operator - direct data accessor access
+     *
+     * 这里**刻意不判死给 nullptr**：`view->Write(x)` 会立刻对返回值解引用，给空指针等于当场崩。
+     * 生死判定下放到访问器自身的入口（`RawDataAccess` 带门证，判死即拒绝并给空/scratch）。
+     * `VertexAttribDataAccess` 系还没有门证，那条链的逐方法证明属于 rh4-buffer-consumer-migration。
      */
     DataAccessType* operator->() { return data_access; }
     const DataAccessType* operator->() const { return data_access; }
@@ -342,10 +391,10 @@ public:
     }
 
     /**
-     * CN: 检查是否 dirty
+     * CN: 检查是否 dirty（判死 ⇒ false，不去碰可能已释放的 L2 对象）
      * EN: Check if dirty
      */
-    bool IsDirty() const { return gpu_buf ? gpu_buf->IsDirty() : false; }
+    bool IsDirty() const { return AccessAllowed() && gpu_buf ? gpu_buf->IsDirty() : false; }
 
     /**
      * CN: 包装 Write 方法，自动标记 dirty

@@ -7,6 +7,10 @@ namespace hgl::graph{
 
 BufferOwner::~BufferOwner()
 {
+    // 令牌先于任何成员销毁而失效：此后所有视图/长期缓存的存活复核立刻判死，
+    // 关掉「载荷已在析构、令牌仍被认成可用」的窗口（弱引用锁不住 ⇒ 门自然拒绝）。
+    liveness_ = nullptr;
+
     if(staged_source)
     {
         // StagedBuffer or ReBarBuffer owns device_buffer and device_memory — it cleans them up.

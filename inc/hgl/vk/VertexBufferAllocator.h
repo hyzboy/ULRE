@@ -71,6 +71,11 @@ namespace hgl::graph
         // 提交成功后绑定必然成立：无效句柄与「载荷已绑定」两种失败条件已在上面排除。
         // （`CancelRegistration` 只认预留态，提交后已无回滚入口，故此处不再判返回值。）
         payload->BindHandle(handle);
+
+        // 身份绑定之后再把控制存储挂上，视图才有条不解引用载荷就能借到租约的路
+        // （rh4-buffer-access-contract：`BufferView::BeginAccess()` 只经存活令牌取存储）。
+        // 顺序不能反：BindHandle 失败时句柄无效，租约本就不该能用。
+        payload->BindControlStore(slots.ShareControlStore());
         return handle;
     }
 
