@@ -647,6 +647,67 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
   侧的延迟释放能被纯 CPU 测试驱动（18d 用到 `DeferredUses` → `TakePendingReleased` →
   `TryClose` 的真实三态），没有为 Buffer 单开一条退役路径。
 
+---
+
+## §11 rh4-buffer-family-device — UBO/SSBO/INBO 家族收口
+
+**代码提交** `4d8e7b823` · **证据提交** 待补 · **门禁** 待跑
+
+### 11.1 调用图（迁移前）
+
+| 创建路径 | 入口 | 所有权归属 | 释放路径 |
+|----------|------|-----------|----------|
+| BM 宏 ×3 | `BUFFER_MANAGER_CREATE_BUFFER(UBO/SSBO/INBO)` → `device->CreateXxx` → `AddBuffer` | `rm_buffers`（裸指针） | `bm->Release(buf)` → `rm_buffers.Release(buf,true)` 立即 delete |
+| 外部清理 | `GlobalSSBOBufferRegistry:145`、`EnvironmentManager:74/86/113`、`SSBOBufferRegistry:141/342`、`VKGeometryData:270` | 同上 | 同上 |
+
+### 11.2 生产变更
+
+1. **宏迁移**：`BUFFER_MANAGER_CREATE_BUFFER` 增加 `!buffer_slots` 守卫 +
+   `ReserveSlotCapacityForRegistration()` 容量预检（GPU 分配前），以
+   `CommitBufferRegistration(*buffer_slots, buf)` 替代 `rm_buffers.Add`；
+   登记失败 `delete buf; return nullptr`；保留 `device->TrackBuffer` 调试追踪。
+2. **三入口**：`BorrowDeviceBuffer` / `ReleaseDeviceBuffer` / `RetireDeviceBuffer`，
+   与 IBO/VAB 共用同一张 `BufferSlotMap` 和同一个 `BufferRetireRing`，
+   类型守卫 `BufferKind::Device`。
+3. **Release(BufferOwner\*) 通用化**：从内联移至 .cpp；有句柄且基础设施就绪 →
+   `RetireQuiesced`（静默门控）；未静默 → 警告并保留（后续 pump 收敛）；
+   无句柄 → 旧 `rm_buffers.Release(buf,true)`。
+4. **ReleaseAllocatedBuffer 简化**：统一委托 `Release(buffer)`，不再区分 VAB/Device。
+5. **注释/警告更新**：`rm_buffers` 标注为遗留路径；`Release()` 泄漏警告去除家族限定词。
+
+### 11.3 行为变更安全性
+
+`Release(buf)` 从「立即 delete」变为「静默门控退休」。6 处外部调用者均为
+fire-and-forget 清理路径（析构 / 重置 / 解绑），不依赖「调用后指针立即失效」语义。
+未静默时载荷保留在句柄表中，由 `PumpIBORetirement`（已泵所有家族）或
+`Release()` 终态泵收敛——严格比提前 delete 更安全。
+
+### 11.4 测试（BO-20 TestDeviceFamilyContract，18 条断言）
+
+- 编译期 `static_assert` 钉住 `BorrowDeviceBuffer` / `ReleaseDeviceBuffer` 返回类型。
+- 运行期：登记身份同源、跨家族类型拒绝（BorrowIndexOnly）、借用延迟释放
+  （DeferredUses → TakePendingReleased）、恰好一次销毁、失效句柄拒绝、同址重建失效。
+- 源码契约：宏段含 `CommitBufferRegistration`、不含 `rm_buffers.Add`、含 `->TrackBuffer(`。
+- BO-15 针更新：宏判空含 `!buffer_slots`。
+- BO-17 计数更新：`CommitBufferRegistration(*buffer_slots, buf)` 出现 2 次（CreateIBO + 宏）。
+
+### 11.5 验证
+
+| 测试 | build | build-bridge |
+|------|-------|-------------|
+| TestBufferHandleLifecycle | 446/446 | 446/446 |
+| TestBufferRetireGPU（真实设备） | 180/180 | 180/180 |
+| -L resource_handle | 24/24 | 25/25 |
+
+全套件基线不变（7 项既有无关失败），零新增回归。
+
+### 11.6 有界残余
+
+- **VKDevice 访问面**（`Map` / `Write` / `GetVkBuffer` 等未过门出口）→ `rh4-buffer-family-device-access`。
+- **cull / streaming 消费者**（~40 文件 / 270 bindless 命中）→ `rh4-buffer-family-device-consumers`。
+- **INBO 间接绘制路径** → `rh4-buffer-family-indirect`。
+- **设备直建 DeviceBuffer**（不经 BM 宏的路径，若存在）→ 后续审计步确认。
+
 ### 8.5 过程中踩到的坑（记录以免重犯）
 
 - **ABA 用例不能靠分配器复用**：原先用 `new`/`delete` + `::operator new` 期望新载荷落在同一块

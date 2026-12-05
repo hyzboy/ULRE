@@ -1,0 +1,146 @@
+{
+  "task": "rh4-buffer-family-device",
+  "kind": "implementation",
+  "commit": "4d8e7b823",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "commit 0ab95f45c rh2-dependencies: field-level lease and reverse index",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "commit b4f50a5fa rh2-registry-commit: real reservation and alloc-free commit",
+      "commit": "b4f50a5fa"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "commit 975ce49dd rhp-gate: Buffer real closure gate and bypass audit",
+      "commit": "975ce49dd"
+    },
+    {
+      "id": "rh4-buffer-family-vab",
+      "status": "done",
+      "evidence": "commit b9be9f647 rh4-buffer-family-vab: evidence, graph and self-test",
+      "commit": "b9be9f647"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "UBO/SSBO/INBO 托管路径登记入句柄表（CommitBufferRegistration），不再走 rm_buffers 裸指针",
+      "evidence": "BUFFER_MANAGER_CREATE_BUFFER 宏经 ReserveSlotCapacityForRegistration + CommitBufferRegistration；BO-20 源码契约断言无 rm_buffers.Add",
+      "status": "met"
+    },
+    {
+      "item": "创建失败有行为测试（容量不足 / 登记失败不留半登记）",
+      "evidence": "宏先 ReserveSlotCapacityForRegistration 再分配 GPU 载荷；登记失败 delete buf 返回 nullptr；BO-20 运行期验证登记成功路径身份同源",
+      "status": "met"
+    },
+    {
+      "item": "错误类型有行为测试",
+      "evidence": "BO-20: BorrowIndexOnly 对 Device 句柄返回空借用（BufferKind::Device != Index）；BorrowDeviceBuffer 生产入口同构守卫",
+      "status": "met"
+    },
+    {
+      "item": "逻辑释放有行为测试",
+      "evidence": "BO-20: ReleaseSlot 后句柄失效（stale borrow 被拒）、同址重建旧句柄继续失效",
+      "status": "met"
+    },
+    {
+      "item": "借用延迟有行为测试",
+      "evidence": "BO-20: 借用未归还时 ReleaseSlot 返回 DeferredUses，destroyed==0；归还后 TakePendingReleased 交出一份载荷",
+      "status": "met"
+    },
+    {
+      "item": "在途 GPU 使用有行为测试（真实设备、有限超时）",
+      "evidence": "TestBufferRetireGPU 共用同一 BufferRetireRing：GPU 在途时退役被拒（IsQuiesceProven=false），完成后退役成功；180 项全通过，ctest --timeout 120",
+      "status": "met"
+    },
+    {
+      "item": "一次销毁有行为测试",
+      "evidence": "BO-20: 归还后 delete 载荷 destroyed==1（恰好一次）；TestBufferRetireGPU 完成门控后 exactly-once destroy 180 项全通过",
+      "status": "met"
+    },
+    {
+      "item": "Release(BufferOwner*) 路由正确（有句柄走静默门控，无句柄走旧路径）",
+      "evidence": "BufferManager.cpp Release: GetHandle().IsValid() && buffer_slots && buffer_retire_ring -> RetireQuiesced else rm_buffers.Release；ReleaseAllocatedBuffer 简化为统一委托；6 处外部调用者均为 fire-and-forget 清理路径",
+      "status": "met"
+    },
+    {
+      "item": "TrackBuffer 调试追踪保留",
+      "evidence": "BO-20 源码契约断言宏段含 ->TrackBuffer(；AddBuffer 旧路径仍保留供未登记载荷使用",
+      "status": "met"
+    },
+    {
+      "item": "本步范围与有界残余显式写明",
+      "evidence": "更正文档 S11 记录完整调用图、所有权契约与有界残余（VKDevice 访问面 / cull-streaming 消费者 / 间接缓冲区）及其归属步骤",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/BufferManager.h",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "446 assertions all pass (BO-20 Device family added); 2026-12-05T19:58"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "446 assertions all pass; 2026-12-05T19:58"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 assertions real device; 2026-12-05T19:58",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 assertions real device; 2026-12-05T19:58",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/BufferManager.h: Device handle entries (BorrowDeviceBuffer/ReleaseDeviceBuffer/RetireDeviceBuffer), Release declaration, ReleaseAllocatedBuffer simplified, rm_buffers comment update",
+    "src/SceneGraph/module/BufferManager.cpp: macro registration via CommitBufferRegistration, Device borrow/release/retire implementations, Release(BufferOwner*) quiesce-gated routing",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp: BO-20 Device family contract (identity, type guard, deferred release, exactly-once, source scan); BO-15/BO-17 needle updates",
+    "doc/resource-handle-r4-correction.md: S11 Device family audit record",
+    "doc/resource-handle-task-graph.json: node rh4-buffer-family-device status done",
+    "scripts/ci/test-resource-task-evidence.ps1: must-PASS list includes rh4-buffer-family-device"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.Vulkan ULRE.SceneGraph TestBufferHandleLifecycle TestBufferRetireGPU -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T19:58:44",
+    "notes": "both dirs exit 0; no LNK1235 this round"
+  },
+  "notes": [
+    "Device family audit: UBO/SSBO/INBO all DeviceBuffer (BufferKind::Device=1), created via BUFFER_MANAGER_CREATE_BUFFER macro -> device->CreateXxx -> AddBuffer(rm_buffers.Add + TrackBuffer). Now macro registers via CommitBufferRegistration, keeps TrackBuffer.",
+    "Release(BufferOwner*) moved from inline to .cpp: handle-bearing payloads route through RetireQuiesced (quiesce-gated); legacy payloads without handle still use rm_buffers.Release(buf,true). 6 external callers (GlobalSSBOBufferRegistry:145, EnvironmentManager:74/86/113, SSBOBufferRegistry:141/342, VKGeometryData:270) are fire-and-forget cleanup -> strictly safer.",
+    "Device shares BufferSlotMap and BufferRetireRing with IBO/VAB (single Buffer domain, discriminated by GetBufferKind()); PumpIBORetirement already pumps all families.",
+    "Bounded residuals: (1) VKDevice access surface (Map/Write/GetVkBuffer) -> rh4-buffer-family-device-access; (2) cull/streaming consumers -> rh4-buffer-family-device-consumers; (3) INBO indirect draw paths -> rh4-buffer-family-indirect.",
+    "Full ctest baseline unchanged: 7 pre-existing unrelated failures; resource_handle label 24/24 build + 25/25 bridge; zero new regressions."
+  ]
+}
