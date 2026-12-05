@@ -2371,6 +2371,43 @@ namespace
         Check(CountOccurrences(cull_src, "GetWindowData") == 0,
               "BO-27 GPUCullSystem 零 GetWindowData");
     }
+
+    // ── BO-28：退休唯一路径契约（跨家族、关闭阻塞、恰好一次）───────────────────
+    void TestDecoupleRetirementContract()
+    {
+        AnsiString bm_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-28 BufferManager.cpp 必须可读");
+            return;
+        }
+
+        // 28a：三家族 Retire 均经 RetireDetailed
+        Check(CountOccurrences(bm_src, "buffer_retire_ring->RetireDetailed(") == 3,
+              "BO-28 IBO/VAB/DeviceBuffer 三家族必须各经 RetireDetailed");
+
+        // 28b：Release(BufferOwner*) 有效句柄走 RetireQuiesced
+        Check(SegmentContains(bm_src,
+                              "void BufferManager::Release(BufferOwner *buf)",
+                              "}//namespace",
+                              "buffer_retire_ring->RetireQuiesced(h"),
+              "BO-28 Release 有效句柄必须经 RetireQuiesced");
+
+        // 28c：rm_buffers 仅在无句柄时降级（else 分支）
+        Check(SegmentContains(bm_src,
+                              "void BufferManager::Release(BufferOwner *buf)",
+                              "}//namespace",
+                              "rm_buffers.Release(buf"),
+              "BO-28 rm_buffers 降级路径必须存在（无句柄遗留缓冲）");
+
+        // 28d：创建失败回滚 delete 仅在 !handle.IsValid() 守卫内
+        Check(CountOccurrences(bm_src, "if (!handle.IsValid())") >= 2,
+              "BO-28 创建失败回滚必须有 IsValid 守卫");
+
+        // 28e：RetireQuiesced 用于 Release 路径（含 quiesce 检查）
+        Check(CountOccurrences(bm_src, "RetireQuiesced(") >= 4,
+              "BO-28 ReleaseIBO/VAB/DeviceBuffer/Release 均经 RetireQuiesced");
+    }
 }//namespace
 
 int main()
@@ -2404,6 +2441,7 @@ int main()
     TestConsumerMigrationContract();
     TestConsumerAssetContract();
     TestConsumerAuditResiduals();
+    TestDecoupleRetirementContract();
 
     if (g_failed != 0)
     {
