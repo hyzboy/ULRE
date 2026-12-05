@@ -143,6 +143,9 @@ namespace hgl::graph
         // 几何表换代/退休后旧句柄确定失配，边不会悄悄指向同址重建的新对象。
         entry->geometry_handle=geometry_registry->HandleOf(geometry_asset);
 
+        // rh4-pc-4b：把权威几何身份携带进资产本体（值语义，拷贝/移动随传）。
+        entry->asset.SetGeometryHandle(entry->geometry_handle);
+
         if(!entry->asset.IsDeclared())
         {
             GLogError(u8"[PrimitiveAssetRegistry] 装配出的图元资产非法：%s",

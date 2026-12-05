@@ -2,6 +2,7 @@
 
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/graph/asset/GeometryAsset.h>
+#include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/common/PrimitiveType.h>
@@ -72,6 +73,15 @@ namespace hgl::graph
         /// 几何的**资产句柄**（非拥有，可为空）。为空表示「无从判断就绪度」，
         /// 门禁按「已就绪」放行，保持手工 `PrimitiveAsset(Geometry*,...)` 的既有行为。
         const GeometryAsset *geometry_asset_ = nullptr;
+        /**
+         * 几何的**代际身份**（rh4-pc-4b，非拥有，值语义随拷贝/移动传递）。
+         *
+         * 与 `geometry_asset_` 观察指针不同：句柄在几何退休/清表/换代后确定失配，
+         * 消费门禁可经 `GeometryAssetRegistry::BorrowGeometry` 做 fail-closed 判定。
+         * 无效 = 同步手工来源或未入表资产（过渡期），不证明就绪也不证明失败。
+         * 本字段只携带身份，**不改变**任何既有门禁行为（就绪判定在 4c 迁到消费边界）。
+         */
+        hgl::GeometryHandle geometry_handle_;
         PrimitiveType primitive_type_ = PrimitiveType::Triangles;
         PrimitiveVariant inline_variant_{};
         const PrimitiveVariant *variants_ = nullptr;
@@ -83,6 +93,7 @@ namespace hgl::graph
         {
             geometry_ = src.geometry_;
             geometry_asset_ = src.geometry_asset_;
+            geometry_handle_ = src.geometry_handle_;
             primitive_type_ = src.primitive_type_;
             inline_variant_ = src.inline_variant_;
             variant_count_ = src.variant_count_;
@@ -103,6 +114,7 @@ namespace hgl::graph
 
             src.geometry_ = nullptr;
             src.geometry_asset_ = nullptr;
+            src.geometry_handle_ = {};
             src.primitive_type_ = PrimitiveType::Triangles;
             src.inline_variant_ = {};
             src.variants_ = nullptr;
@@ -133,13 +145,20 @@ namespace hgl::graph
         }
 
         /// 带几何资产句柄的构造：门禁可据此判断几何是否就绪。
+        /// 入表资产经既有 `GetRegistry()` 观察面回填代际身份（rh4-pc-4b）；
+        /// 未入表（栈上）资产 registry 为空 ⇒ 句柄无效，行为与改造前一致。
         PrimitiveAsset(Geometry *geo,
                        const GeometryAsset *geometry_asset,
                        const PrimitiveVariant *variants,
                        const uint32_t variant_count,
                        const PrimitiveType primitive_type = PrimitiveType::Triangles)
             : geometry_(geo), geometry_asset_(geometry_asset),
-              primitive_type_(primitive_type), variants_(variants), variant_count_(variant_count) {}
+              primitive_type_(primitive_type), variants_(variants), variant_count_(variant_count)
+        {
+            if (geometry_asset_)
+                if (GeometryAssetRegistry *reg = geometry_asset_->GetRegistry())
+                    geometry_handle_ = reg->HandleOf(geometry_asset_);
+        }
 
         PrimitiveAsset &operator=(const PrimitiveAsset &src)
         {
@@ -177,6 +196,13 @@ namespace hgl::graph
             return geometry_asset_ ? geometry_asset_->GetGeometry() : geometry_;
         }
         const GeometryAsset *GetGeometryAsset() const { return geometry_asset_; }
+
+        /// 几何代际身份（rh4-pc-4b）。无效 = 同步手工来源 / 未入表资产。
+        hgl::GeometryHandle GetGeometryHandle() const { return geometry_handle_; }
+
+        /// 权威装配定格用（`PrimitiveAssetRegistry` 装配段）；消费端不得改写。
+        void SetGeometryHandle(const hgl::GeometryHandle handle) { geometry_handle_ = handle; }
+
         PrimitiveType GetPrimitiveType() const { return primitive_type_; }
         uint32_t GetVariantCount() const { return variant_count_; }
 

@@ -61,6 +61,10 @@ namespace
     static_assert(PrimitiveHandle::Kind == ResourceKind::Primitive,
                   "P2-2 PrimitiveHandle 的 kind 必须是 Primitive");
 
+    static_assert(std::is_same_v<decltype(((const hgl::graph::PrimitiveAsset *)nullptr)->GetGeometryHandle()),
+                                 GeometryHandle>,
+                  "PC4B PrimitiveAsset 携带的几何身份必须是代际句柄（不是裸指针）");
+
     // ── 内联资产：语义必须与改造前一致 ───────────────────────────────────
     void TestInlineAssetPath()
     {
@@ -447,6 +451,85 @@ namespace
         Check(graph.Remove(ResourceRef::Of(prim_handle), geo_ref), "PC3 收尾摘边必须成功");
     }
 
+    // ── rh4-pc-4b：PrimitiveAsset 携带几何代际身份（只携带，不改门禁）─────────
+    void TestGeometryHandleCarry()
+    {
+        ResourceDependencyGraph graph;
+
+        hgl::graph::GeometryAssetRegistry geo;
+        geo.OpenGeometryUnloadGate();
+        geo.SetDependencyGraph(&graph);
+
+        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
+
+        if (!Check(geo.RegisterOwnedAsset(asset), "PC4B 用例入表必须成功"))
+            return;
+
+        const GeometryHandle geo_handle = geo.HandleOf(asset);
+
+        hgl::graph::mtl::MaterialRecipe recipe;
+        hgl::graph::PrimitiveVariant variant{};
+        variant.material_recipe = &recipe;
+
+        // 1) 5 参构造对**入表**资产经既有 GetRegistry() 观察面回填身份
+        hgl::graph::PrimitiveAsset prim(asset->GetGeometry(), asset, &variant, 1);
+
+        Check(prim.GetGeometryHandle().IsValid(), "PC4B 入表资产的构造必须携带有效几何身份");
+        Check(prim.GetGeometryHandle() == geo_handle, "PC4B 携带的身份必须与表内权威身份同源");
+
+        // 2) 拷贝 / 移动按值语义传递身份
+        hgl::graph::PrimitiveAsset copy(prim);
+        Check(copy.GetGeometryHandle() == geo_handle, "PC4B 拷贝必须携带同一几何身份");
+
+        hgl::graph::PrimitiveAsset moved(std::move(prim));
+        Check(moved.GetGeometryHandle() == geo_handle, "PC4B 移动必须携带同一几何身份");
+        Check(!prim.GetGeometryHandle().IsValid(), "PC4B 移动后源对象身份必须清空");
+
+        // 3) 同步手工来源（default / recipe 构造）没有几何身份 —— 行为不变
+        hgl::graph::PrimitiveAsset manual;
+        Check(!manual.GetGeometryHandle().IsValid(), "PC4B 默认构造不得凭空产生几何身份");
+
+        hgl::graph::PrimitiveAsset recipe_asset(nullptr, &recipe);
+        Check(!recipe_asset.GetGeometryHandle().IsValid(), "PC4B recipe 构造不得产生几何身份");
+
+        // 4) 未入表（栈上）资产 ⇒ registry 为空 ⇒ 句柄无效，行为与改造前一致
+        hgl::graph::GeometryAsset stack_asset(nullptr, nullptr, nullptr);
+        hgl::graph::PrimitiveAsset stack_prim(nullptr, &stack_asset, &variant, 1);
+        Check(!stack_prim.GetGeometryHandle().IsValid(), "PC4B 未入表资产不得产生几何身份");
+
+        // 5) 代不匹配的句柄确定失配（同域同槽、代 +1）
+        const GeometryHandle dead = GeometryHandle::Make(
+            geo_handle.Domain(),
+            GeometryHandle::SlotRef{geo_handle.Index(), geo_handle.Generation() + 1});
+        Check(!geo.IsGeometryHandleAlive(dead), "PC4B 换代后的旧身份必须探不活");
+
+        // 6) 几何退休后，携带的身份确定失配。
+        //    注意：此后**不得**再经 copy/moved 的观察指针解引用（那正是 4c 要消除的
+        //    裸逃逸）；本判据只经注册表探活，验证句柄身份的失效确定性。
+        Check(geo.BeginRetire(asset, "test.pc4b.carry"), "PC4B 无依赖者的几何退休必须成功");
+        Check(!geo.IsGeometryHandleAlive(geo_handle), "PC4B 退休后权威身份必须失效");
+        Check(!geo.IsGeometryHandleAlive(moved.GetGeometryHandle()), "PC4B 退休后携带身份必须失效（移动副本）");
+        Check(!geo.IsGeometryHandleAlive(copy.GetGeometryHandle()), "PC4B 退休后携带身份必须失效（拷贝副本）");
+
+        // 7) 源码契约：权威装配定格 + 拷贝/移动同步携带
+        AnsiString prim_src, asset_hdr;
+
+        if (!ReadSource(OS_TEXT("src/SceneGraph/asset/PrimitiveAssetRegistry.cpp"), prim_src)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/asset/PrimitiveAsset.h"), asset_hdr))
+        {
+            Check(false, "PC4B 相关源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(OrderedBefore(prim_src, "entry->geometry_handle=geometry_registry->HandleOf(geometry_asset);",
+                            "entry->asset.SetGeometryHandle(entry->geometry_handle);"),
+              "PC4B 装配必须先取权威身份再携带进资产本体");
+        Check(ContainsToken(asset_hdr, "geometry_handle_ = src.geometry_handle_;"),
+              "PC4B CopyFrom 必须携带几何身份");
+        Check(ContainsToken(asset_hdr, "src.geometry_handle_ = {};"),
+              "PC4B MoveFrom 必须清空源对象几何身份");
+    }
+
     // ── 层 3：接线与顺序的源码契约（只有接上真宿主才能观察的部分）────────────
     void TestDependencyWireSourceContract()
     {
@@ -524,6 +607,7 @@ int main()
     TestGeometryUnloadCensusBlocksDependents();
     TestUnloadAdmissionRejectsEqualCountSwap();
     TestRegistrationWiresDependencyAtomically();
+    TestGeometryHandleCarry();
     TestDependencyWireSourceContract();
 
     if (g_failed != 0)
