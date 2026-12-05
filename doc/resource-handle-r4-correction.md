@@ -855,3 +855,61 @@ VAB = `VertexAttribBuffer`（`inc/hgl/vk/buffer/VertexAttribBuffer.h:75`），
 |------|------|----------|
 | 设备直建 VAB（VKGeometryData / VDM-device） | 自持析构即销毁，无句柄 | `rh4-buffer-family-device` |
 | VAB::Map/Unmap/Flush/Write/GetVkBuffer 未过门出口 | 借用寿命内安全；消费方迁移时走 BeginAccess | `rh4-buffer-consumer-migration` |
+
+
+## §12 rh4-buffer-family-device-access — Device 家族门控访问面
+
+### 生产调用图
+
+`
+消费者（cull/streaming/bindless/SSBO 行池）
+  │
+  ├─ BufferManager::GetDeviceBufferAddress(handle)
+  │     └─ BorrowDeviceBuffer(handle) → 类型守卫 → dev->GetBufferDeviceAddress(VkBuffer)
+  │           └─ BufferAddress(addr, owner)  ← 自校验值（句柄+UID+令牌）
+  │
+  ├─ BufferManager::MapDeviceBuffer(handle, start, size)
+  │     └─ BorrowDeviceBuffer → static_cast<DeviceBuffer*> → Map(start,size)
+  │           └─ MappedWindow(ptr, size, owner)
+  │
+  ├─ BufferManager::UnmapDeviceBuffer(handle)
+  │     └─ BorrowDeviceBuffer → Unmap()
+  │
+  └─ BufferManager::WriteDeviceBuffer(handle, ptr, start, size)
+        └─ BorrowDeviceBuffer → Write(ptr, start, size)
+`
+
+### 变更清单
+
+| 文件 | 变更 |
+|------|------|
+| inc/hgl/graph/module/BufferManager.h | +#include BufferAccess.h；+4 个门控访问声明 |
+| src/SceneGraph/module/BufferManager.cpp | +4 个门控访问实现（均经 BorrowDeviceBuffer） |
+| src/ecs/tests/TestBufferHandleLifecycle.cpp | +BO-21 TestDeviceAccessContract（24 断言） |
+
+### 安全性论证
+
+- 所有入口前置 BorrowDeviceBuffer：非 Device 种类 ⇒ 空借用 ⇒ 空值/false，一字未改。
+- BufferAddress/MappedWindow 携带 WeakPtr<BufferLiveness>：销毁后 lock() 失败 ⇒ Resolve() 给 0/nullptr。
+- 同址重建（ABA）：新载荷铸新令牌，旧令牌 owner_id/generation 不匹配 ⇒ 继续失效。
+- 映射寿命：Map 后借用结束不 Unmap（Vulkan 映射持续到显式 Unmap 或缓冲销毁）；
+  令牌保证销毁后 Resolve() 立刻失效，消费者无法写入已释放内存。
+- static_cast 安全：BorrowDeviceBuffer 已验证 GetBufferKind()==Device，载荷必为 DeviceBuffer。
+
+### 验证
+
+| 测试 | build | build-bridge |
+|------|-------|--------------|
+| TestBufferHandleLifecycle | 470/470 | 470/470 |
+| TestBufferRetireGPU（真实设备） | 180/180 | 180/180 |
+| -L resource_handle | 24/24 | 25/25 |
+
+### 有界残余
+
+| 残余 | 说明 | 归属步骤 |
+|------|------|----------|
+| 消费者仍直接持 DeviceBuffer* 调 Map/Write | 门控入口已就绪；逐消费者迁移属 device-consumers | 
+h4-buffer-family-device-consumers |
+| VKDevice::CreateBuffer 仍返回 DeviceBuffer* | 设备层工厂不改；BufferManager 宏已登记 | 长期保持 |
+| DeviceBuffer::Map/Write [[deprecated]] 转发器 | 借用寿命内安全；消费者迁移后移除 | 
+h4-buffer-consumer-migration |

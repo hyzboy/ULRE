@@ -1,0 +1,136 @@
+{
+  "task": "rh4-buffer-family-device-access",
+  "kind": "implementation",
+  "commit": "950a6bc3244ecc4ad4e0c4417cb3b10192f334ba",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": ""
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": ""
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": ""
+    },
+    {
+      "id": "rh4-buffer-family-device",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-family-device.json",
+      "commit": "4d8e7b823"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "GetDeviceBufferAddress 经 BorrowDeviceBuffer 类型守卫",
+      "evidence": "BO-21 源码扫描 + 单元铸值/失效",
+      "status": "met"
+    },
+    {
+      "item": "MapDeviceBuffer 经 BorrowDeviceBuffer 铸出 MappedWindow",
+      "evidence": "BO-21 源码扫描 + 单元铸值/失效",
+      "status": "met"
+    },
+    {
+      "item": "UnmapDeviceBuffer 经 BorrowDeviceBuffer",
+      "evidence": "BO-21 源码扫描",
+      "status": "met"
+    },
+    {
+      "item": "WriteDeviceBuffer 经 BorrowDeviceBuffer",
+      "evidence": "BO-21 源码扫描",
+      "status": "met"
+    },
+    {
+      "item": "BDA 从借用 VkBuffer 查询（非裸指针）",
+      "evidence": "BO-21 源码扫描 GetBufferDeviceAddress(borrow->GetBuffer())",
+      "status": "met"
+    },
+    {
+      "item": "MappedWindow 携带载荷身份（句柄+UID+令牌）",
+      "evidence": "BO-21 源码扫描 MappedWindow(ptr, size, db)",
+      "status": "met"
+    },
+    {
+      "item": "销毁后 BufferAddress.Resolve()==0",
+      "evidence": "BO-21 单元断言",
+      "status": "met"
+    },
+    {
+      "item": "销毁后 MappedWindow.Resolve()==nullptr",
+      "evidence": "BO-21 单元断言",
+      "status": "met"
+    },
+    {
+      "item": "同址重建后旧值继续失效（ABA 防护）",
+      "evidence": "BO-21 单元断言",
+      "status": "met"
+    },
+    {
+      "item": "非 Device 载荷被 BorrowDeviceBuffer 拒绝",
+      "evidence": "BO-20 类型守卫 + BO-21 通用 Borrow 对照",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/BufferManager.h",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "470 assertions (BO-21 +24); 2026-12-05T20:08"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "470 assertions bridge; 2026-12-05T20:08"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device; 2026-12-05T20:08",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device bridge; 2026-12-05T20:08",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "BufferManager 四个门控访问入口（GetDeviceBufferAddress/MapDeviceBuffer/UnmapDeviceBuffer/WriteDeviceBuffer）",
+    "BO-21 TestDeviceAccessContract 24 断言"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.Vulkan ULRE.SceneGraph TestBufferHandleLifecycle TestBufferRetireGPU -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T20:08:30",
+    "notes": "both dirs exit 0; no LNK1235"
+  },
+  "notes": "访问面不改变 DeviceBuffer 本身；消费者迁移（cull/streaming/bindless）属 rh4-buffer-family-device-consumers。"
+}
