@@ -320,20 +320,25 @@ namespace gate
         depth_recipe.recipe_name = "Depth";
         MaterialRecipe shadow_recipe{};
         shadow_recipe.recipe_name = "Shadow";
+        // `PrimitiveVariant` 在 `material_recipe` 之后插入了代际身份 `recipe_handle`；
+        // 这里用空初始化（句柄无效）表示配方是调用方自持的内联对象，与裸指针契约一致。
         const PrimitiveVariant variants[] =
         {
             {
                 &surface_recipe,
+                {},
                 PrimitiveVariantPurpose::Surface,
                 0
             },
             {
                 &depth_recipe,
+                {},
                 PrimitiveVariantPurpose::DepthOnly,
                 0
             },
             {
                 &shadow_recipe,
+                {},
                 PrimitiveVariantPurpose::ShadowCaster,
                 0
             }
