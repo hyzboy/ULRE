@@ -943,3 +943,34 @@ BO-23 `TestRegisterExternalBufferContract`（+10 断言，总计 496）：
 | CPUCullReferenceSystem 4 处跨系统借用 | 公共 getter 签名不变（MaterialBatch 消费） | rh4-buffer-consumer-migration |
 | DeclareShadowBuffer 指针逃逸 | 阴影系统接口待审计 | rh4-buffer-consumer-audit |
 | SceneGraph 12 文件 DeviceBuffer* | 非 cull 消费者 | rh4-buffer-consumer-migration |
+
+
+## 14. rh4-buffer-family-indirect — Indirect 家族门控访问
+
+### 范围
+
+BufferManager 新增 Indirect 门控三件套，GPUCullSystem 7 处裸访问全量迁移。
+
+| 提交 | 内容 |
+|------|------|
+| f7db70c15 | BufferManager.h/.cpp Indirect 三件套 + GPUCullSystem 7 处迁移 |
+| 35321af06 | BO-24 TestIndirectBufferAccessContract 15 断言 |
+
+### 新增入口
+
+- `BorrowIndirectBuffer(BufferHandle)` — 类型守卫 `BufferKind::Indirect`
+- `GetIndirectVkBuffer(BufferHandle)` — 无效句柄 → VK_NULL_HANDLE
+- `GetIndirectBufferAddressAligned16(BufferHandle)` — 无效句柄 → 空 BufferAddress
+
+### 测试
+
+BO-24 共 15 断言（源码守卫/委托 3 + 运行期登记/借用/释放 7 + GPUCullSystem 计数 4 + 可读性 1）。
+总计 511 项（原 496 + 15），双配置 ctest exit 0。
+
+### 有界残余
+
+| 残余 | 原因 | 归属 |
+|------|------|------|
+| :981 GetGPUBuffer()->GetSize() | CPU 侧尺寸查询，非 GPU 值 | 不需门控 |
+| :3214 batch->icb_mesh_tasks | 公共 API MaterialBatch 指针逃逸 | rh4-buffer-consumer-migration |
+| DeclareShadowBuffer 指针逃逸 | 阴影系统接口待审计 | rh4-buffer-consumer-audit |

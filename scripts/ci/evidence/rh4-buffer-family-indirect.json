@@ -1,0 +1,127 @@
+{
+  "task": "rh4-buffer-family-indirect",
+  "kind": "implementation",
+  "commit": "f7db70c153ef2e0c4146276b75b5f7fe6ec7bea2",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": ""
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": ""
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": ""
+    },
+    {
+      "id": "rh4-buffer-family-device-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-family-device-consumers.json",
+      "commit": "3d075f64f"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "BorrowIndirectBuffer 类型守卫 BufferKind::Indirect，拒绝 Device/其他",
+      "evidence": "BO-24 源码扫描 + 运行期 FakeBuffer(Indirect) 借用/Device 守卫拒绝",
+      "status": "met"
+    },
+    {
+      "item": "GetIndirectVkBuffer 委托 BorrowIndirectBuffer，无效句柄返回 VK_NULL_HANDLE",
+      "evidence": "BO-24 源码扫描委托链；BufferManager.cpp:425-431",
+      "status": "met"
+    },
+    {
+      "item": "GetIndirectBufferAddressAligned16 委托 BorrowIndirectBuffer，无效句柄返回空 BufferAddress",
+      "evidence": "BO-24 源码扫描委托链；BufferManager.cpp:434-445",
+      "status": "met"
+    },
+    {
+      "item": "GPUCullSystem 7 处 Indirect 裸访问全部迁移至门控入口",
+      "evidence": "BO-24 计数：6 GetIndirectVkBuffer + 1 GetIndirectBufferAddressAligned16；零裸残留",
+      "status": "met"
+    },
+    {
+      "item": "Indirect 登记/释放生命周期不变（RegisterDeviceBuffer + Release）",
+      "evidence": "GPUCullSystem:1330-1331 登记 / :187-188 Shutdown Release 未改",
+      "status": "met"
+    },
+    {
+      "item": "有界残余：CPU 侧 GetSize 查询保持裸指针",
+      "evidence": "GPUCullSystem:981-984 GetGPUBuffer()->GetSize() 非 GPU 值，不需门控",
+      "status": "met"
+    },
+    {
+      "item": "有界残余：batch->icb_mesh_tasks 指针逃逸留待 consumer-migration",
+      "evidence": "GPUCullSystem:3214 公共 API MaterialBatch 消费，签名不变",
+      "status": "met"
+    },
+    {
+      "item": "BO-24 契约测试 15 断言，总计 511 项双配置通过",
+      "evidence": "35321af06 测试代码；ctest build + build-bridge exit 0",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/BufferManager.h",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/ecs/support/cull/GPUCullSystem.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "511 assertions (BO-24 +15); 2026-12-05T20:52"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "511 assertions bridge; 2026-12-05T20:52"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device; 2026-12-05T20:52",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device bridge; 2026-12-05T20:52",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "BufferManager Indirect 门控三件套（Borrow/VkBuffer/BDA-Aligned16）",
+    "GPUCullSystem 7 处 Indirect 访问全量门控迁移",
+    "BO-24 TestIndirectBufferAccessContract 15 断言"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.ECS.Core ULRE.ECS.Render TestBufferHandleLifecycle TestBufferRetireGPU -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T20:52:19",
+    "notes": "both configs exit 0; bridge tests covered in tests[]"
+  },
+  "notes": "有界残余：CPU 侧 GetSize 查询（非 GPU 值）；batch->icb_mesh_tasks 指针逃逸（留待 consumer-migration）；DeclareShadowBuffer 指针逃逸（留待 consumer-audit）。"
+}
