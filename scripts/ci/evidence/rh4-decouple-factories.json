@@ -1,0 +1,849 @@
+{
+  "task": "rh4-decouple-factories",
+  "kind": "implementation",
+  "commit": "81123c5c8",
+  "prerequisites": [
+    {
+      "id": "rh4-decouple-identity",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-decouple-identity.json",
+      "commit": "79dbd28764ba752f6d071a655d21e74fa019eb7f"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "VAB 的 usage 收敛成唯一口径",
+      "status": "met",
+      "evidence": "VertexAttribBuffer.h 新增 inline constexpr VertexAttribBufferUsage() 与 VertexAttribBufferDeviceLocalUsage()，四条 policy 分支（GPUDeviceLocal / StagedUpload-GPUOnly / CPUVisible-Readback）全部改用它们；源码契约断言 VAB 工厂文件中VK_BUFFER_USAGE_STORAGE_BUFFER_BIT 出现次数为 0，编译期断言基础掩码带 STORAGE 与SHADER_DEVICE_ADDRESS、不带 TRANSFER_DST，device-local 变体必须带 TRANSFER_DST。"
+    },
+    {
+      "item": "修复 staged 分支漏写 usage 的真实缺陷",
+      "status": "met",
+      "evidence": "两条 staged 分支手拼 DeviceBufferData（不经 CreateBuffer），此前既不写 buf.usage 也不写 buf.size，导致同一块 VAB 的 usage 随 policy 变成 0；下游按 usage 判 BDA/存储能力时就地失效。现已显式 buf.usage=VertexAttribBufferUsage()|VK_BUFFER_USAGE_TRANSFER_DST_BIT 与 buf.size=size，源码契约断言该赋值恰好出现 2 次（两条 staged 分支各一次）。"
+    },
+    {
+      "item": "不再重复追踪同一份分配",
+      "status": "met",
+      "evidence": "设备工厂在每个分支内部都已 TrackBuffer；BufferManager::CreateVAB 无名重载又用指针派生名字再追一次，使同一载荷在关闭对账里出现两条无法配对的记录。源码契约断言无名 CreateVAB 段内不出现 ->TrackBuffer(。"
+    },
+    {
+      "item": "调试名不再取载荷指针值",
+      "status": "met",
+      "evidence": "旧实现用 reinterpret_cast 把载荷地址拼进调试名（形如 VAB_140712345），既不可复现也不是身份。源码契约断言 BufferManager.cpp 中该转换出现次数为 0。"
+    },
+    {
+      "item": "UBO/SSBO/INBO 创建宏先判空再解引用",
+      "status": "met",
+      "evidence": "宏体此前直接调用 device 的 Create 入口，无设备时是空指针解引用。现已补 if (!device) return(nullptr);，源码契约断言该判断位于宏体内。"
+    },
+    {
+      "item": "负例证明断言咬合",
+      "status": "met",
+      "evidence": "负例 A：删掉一处 staged 的 buf.usage 赋值 ⇒「两条 staged 分支都必须显式补 buf.usage」失败 1 项。负例 B：在无名 CreateVAB 段内加回 device->TrackBuffer 调用 ⇒「不得重复 TrackBuffer」失败 1 项。两处均逐字还原并重编译确认回到全绿。"
+    },
+    {
+      "item": "既有矩阵零回归",
+      "status": "met",
+      "evidence": "两配置各 28 个测试目标直接运行共 56 次全部 exit=0、passed、failed_assertions=0，断言合计各 8243 项（上一步 8237，增量 6 全部来自新增 BO-15），其余目标断言数逐字未变；6 个 GPU 目标两配置共 12 次 ctest 有界超时运行全部 exit=0、非 SKIP、真实设备；DESTROY-WARNING 0 条。"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/buffer/VertexAttribBuffer.h",
+    "src/Vulkan/buffer/VertexAttribBuffer.cpp",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rh4-decouple-factories/build-TestResourceBorrow.log",
+      "log_sha256": "764345a0138a8a60",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 238 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceBorrow.log。"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rh4-decouple-factories/build-TestSlotMapCapacity.log",
+      "log_sha256": "98693ae6d9803767",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 465 项；全文输出落盘 logs/rh4-decouple-factories/build-TestSlotMapCapacity.log。"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rh4-decouple-factories/build-TestResourceDomainResolve.log",
+      "log_sha256": "8ae93734b0833d59",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 86 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceDomainResolve.log。"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh4-decouple-factories/build-TestResourceDomain.log",
+      "log_sha256": "b9ae0c8331a6db8c",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 101 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceDomain.log。"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rh4-decouple-factories/build-TestResourceHandleCore.log",
+      "log_sha256": "0935ca02543d537e",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 105 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceHandleCore.log。"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rh4-decouple-factories/build-TestResourceHandleCodec.log",
+      "log_sha256": "cba40b73b17e1e19",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 48 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceHandleCodec.log。"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rh4-decouple-factories/build-TestResourceLifecycle.log",
+      "log_sha256": "1255ebbe64a159ba",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 94 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceLifecycle.log。"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rh4-decouple-factories/build-TestResourceDependencyGraph.log",
+      "log_sha256": "35ba5e3c3c91ab25",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 233 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceDependencyGraph.log。"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rh4-decouple-factories/build-TestResourceTelemetryLedger.log",
+      "log_sha256": "80faf9b137866584",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 22 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceTelemetryLedger.log。"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rh4-decouple-factories/build-TestResourceReleaseContext.log",
+      "log_sha256": "d74906f745b89c7d",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 4210 项；全文输出落盘 logs/rh4-decouple-factories/build-TestResourceReleaseContext.log。"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 222,
+      "log": "logs/rh4-decouple-factories/build-TestRetirementTransaction.log",
+      "log_sha256": "ea5b9c7cb9997e8d",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 222 项；全文输出落盘 logs/rh4-decouple-factories/build-TestRetirementTransaction.log。"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rh4-decouple-factories/build-TestRetirementQueueSource.log",
+      "log_sha256": "2d29421447052a07",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 67 项；全文输出落盘 logs/rh4-decouple-factories/build-TestRetirementQueueSource.log。"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rh4-decouple-factories/build-TestRetirementReservation.log",
+      "log_sha256": "fae7a9c0b858d322",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 100 项；全文输出落盘 logs/rh4-decouple-factories/build-TestRetirementReservation.log。"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh4-decouple-factories/build-TestRetirementCredentialClock.log",
+      "log_sha256": "5746b386dac1ce43",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 None 项；全文输出落盘 logs/rh4-decouple-factories/build-TestRetirementCredentialClock.log。"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rh4-decouple-factories/build-TestUnloadAdmission.log",
+      "log_sha256": "8c852e30354ef0ed",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 118 项；全文输出落盘 logs/rh4-decouple-factories/build-TestUnloadAdmission.log。"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh4-decouple-factories/build-TestRegistryCommit.log",
+      "log_sha256": "16e5fc4924e8380d",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 101 项；全文输出落盘 logs/rh4-decouple-factories/build-TestRegistryCommit.log。"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rh4-decouple-factories/build-TestManagedResource.log",
+      "log_sha256": "0d26d5ad7026efd5",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 353 项；全文输出落盘 logs/rh4-decouple-factories/build-TestManagedResource.log。"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rh4-decouple-factories/build-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "47839989f257d943",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 16 项；全文输出落盘 logs/rh4-decouple-factories/build-TestModelTemplateHandleLifecycle.log。"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rh4-decouple-factories/build-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "694caeb806d17cef",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 40 项；全文输出落盘 logs/rh4-decouple-factories/build-TestPrimitiveHandleLifecycle.log。"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 264,
+      "log": "logs/rh4-decouple-factories/build-TestBufferHandleLifecycle.log",
+      "log_sha256": "fa6224bcca9ba357",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 264 项；全文输出落盘 logs/rh4-decouple-factories/build-TestBufferHandleLifecycle.log。"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rh4-decouple-factories/build-TestTextureHandleLifecycle.log",
+      "log_sha256": "d2a3cbf2c3fc3369",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 20 项；全文输出落盘 logs/rh4-decouple-factories/build-TestTextureHandleLifecycle.log。"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rh4-decouple-factories/build-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "f21e975b4e23934b",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 13 项；全文输出落盘 logs/rh4-decouple-factories/build-TestMaterialRecipeHandleLifecycle.log。"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rh4-decouple-factories/build-TestPipelineHandleLifecycle.log",
+      "log_sha256": "b9faa4933dce4477",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 8 项；全文输出落盘 logs/rh4-decouple-factories/build-TestPipelineHandleLifecycle.log。"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 386,
+      "log": "logs/rh4-decouple-factories/build-TestDeferredRetirementQueue.log",
+      "log_sha256": "fd1df2554b663e9a",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 386 项；全文输出落盘 logs/rh4-decouple-factories/build-TestDeferredRetirementQueue.log。"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh4-decouple-factories/build-TestSubmissionTracker.log",
+      "log_sha256": "494059386a8c708a",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 None 项；全文输出落盘 logs/rh4-decouple-factories/build-TestSubmissionTracker.log。"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionEvidenceChain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rh4-decouple-factories/build-TestSubmissionEvidenceChain.log",
+      "log_sha256": "2f01e9e1b49b1341",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 40 项；全文输出落盘 logs/rh4-decouple-factories/build-TestSubmissionEvidenceChain.log。"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh4-decouple-factories/build-TestGlobalSSBORowRange.log",
+      "log_sha256": "2ccf0b79e6e8fe9d",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 None 项；全文输出落盘 logs/rh4-decouple-factories/build-TestGlobalSSBORowRange.log。"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestFrameSubmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 893,
+      "log": "logs/rh4-decouple-factories/build-TestFrameSubmission.log",
+      "log_sha256": "0aecb92f557aaf52",
+      "notes": "build 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 893 项；全文输出落盘 logs/rh4-decouple-factories/build-TestFrameSubmission.log。"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceBorrow.log",
+      "log_sha256": "5d63969279f50e41",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 238 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceBorrow.log。"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestSlotMapCapacity.log",
+      "log_sha256": "c5d9c40ba8f7320c",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 465 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestSlotMapCapacity.log。"
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceDomainResolve.log",
+      "log_sha256": "24c38e3715a7fe08",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 86 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceDomainResolve.log。"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceDomain.log",
+      "log_sha256": "77b8b4050876634a",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 101 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceDomain.log。"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceHandleCore.log",
+      "log_sha256": "866061fe4d6e4c35",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 105 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceHandleCore.log。"
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceHandleCodec.log",
+      "log_sha256": "a322cac1513a1836",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 48 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceHandleCodec.log。"
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceLifecycle.log",
+      "log_sha256": "7931adf2c3fb550d",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 94 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceLifecycle.log。"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceDependencyGraph.log",
+      "log_sha256": "d4fd80af030bb813",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 233 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceDependencyGraph.log。"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceTelemetryLedger.log",
+      "log_sha256": "9244d9f9bdab75c1",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 22 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceTelemetryLedger.log。"
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestResourceReleaseContext.log",
+      "log_sha256": "0cbde78749b3fe67",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 4210 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestResourceReleaseContext.log。"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 222,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestRetirementTransaction.log",
+      "log_sha256": "b13618ef93e62ba3",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 222 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestRetirementTransaction.log。"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestRetirementQueueSource.log",
+      "log_sha256": "1d70dbfeaec6d09c",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 67 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestRetirementQueueSource.log。"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestRetirementReservation.log",
+      "log_sha256": "a23fcfb66ba0757b",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 100 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestRetirementReservation.log。"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestRetirementCredentialClock.log",
+      "log_sha256": "d6a554fde6d9a08d",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 None 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestRetirementCredentialClock.log。"
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestUnloadAdmission.log",
+      "log_sha256": "9aef29fe98d3cfd7",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 118 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestUnloadAdmission.log。"
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestRegistryCommit.log",
+      "log_sha256": "5dd47ee694066086",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 101 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestRegistryCommit.log。"
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestManagedResource.log",
+      "log_sha256": "c768d21388a9e737",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 353 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestManagedResource.log。"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "f5e04f07fffc19bc",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 16 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestModelTemplateHandleLifecycle.log。"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "45d5178ce9d12a6d",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 40 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestPrimitiveHandleLifecycle.log。"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 264,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestBufferHandleLifecycle.log",
+      "log_sha256": "c692fce8febed80b",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 264 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestBufferHandleLifecycle.log。"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestTextureHandleLifecycle.log",
+      "log_sha256": "df993570aaf8a1dd",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 20 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestTextureHandleLifecycle.log。"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "2b2234da19ba2129",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 13 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestMaterialRecipeHandleLifecycle.log。"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestPipelineHandleLifecycle.log",
+      "log_sha256": "5ba8c88f1e904c52",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 8 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestPipelineHandleLifecycle.log。"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 386,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestDeferredRetirementQueue.log",
+      "log_sha256": "12598426fb49ce00",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 386 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestDeferredRetirementQueue.log。"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestSubmissionTracker.log",
+      "log_sha256": "dbdb4df2b74d6737",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 None 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestSubmissionTracker.log。"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionEvidenceChain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestSubmissionEvidenceChain.log",
+      "log_sha256": "8106f974ccbffb72",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 40 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestSubmissionEvidenceChain.log。"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestGlobalSSBORowRange.log",
+      "log_sha256": "66a4dba3eed3b953",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 None 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestGlobalSSBORowRange.log。"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestFrameSubmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 893,
+      "log": "logs/rh4-decouple-factories/build-bridge-TestFrameSubmission.log",
+      "log_sha256": "660623c64c349248",
+      "notes": "build-bridge 配置直接运行可执行文件，cwd=E:\\ULRE，exit=0，异常断言=0；汇总断言 893 项；全文输出落盘 logs/rh4-decouple-factories/build-bridge-TestFrameSubmission.log。"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 41,
+      "ctest_timeout": 180,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-TestSubmissionEvidenceGPU.log",
+      "log_sha256": "0210cb7fef418c92",
+      "notes": "build 配置以 ctest 有界超时（--timeout 180 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-TestSubmissionEvidenceGPU.log。"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 128,
+      "ctest_timeout": 300,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-TestDeferredRetirementGPU.log",
+      "log_sha256": "c31f4c3fbea0d364",
+      "notes": "build 配置以 ctest 有界超时（--timeout 300 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-TestDeferredRetirementGPU.log。"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 32,
+      "ctest_timeout": 600,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-TestHotUnloadStressGPU.log",
+      "log_sha256": "b9a18e45033515bb",
+      "notes": "build 配置以 ctest 有界超时（--timeout 600 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-TestHotUnloadStressGPU.log。"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferTransferCapGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 76,
+      "ctest_timeout": 180,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-TestBufferTransferCapGPU.log",
+      "log_sha256": "512bfb788d1089ff",
+      "notes": "build 配置以 ctest 有界超时（--timeout 180 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-TestBufferTransferCapGPU.log。"
+    },
+    {
+      "name": "TestBufferUploadUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferUploadUsesGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 292,
+      "ctest_timeout": 180,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-TestBufferUploadUsesGPU.log",
+      "log_sha256": "81fd8f4d2fca766c",
+      "notes": "build 配置以 ctest 有界超时（--timeout 180 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-TestBufferUploadUsesGPU.log。"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 180,
+      "ctest_timeout": 180,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-TestBufferRetireGPU.log",
+      "log_sha256": "f0d49e75ad1c6516",
+      "notes": "build 配置以 ctest 有界超时（--timeout 180 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-TestBufferRetireGPU.log。"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 41,
+      "ctest_timeout": 180,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-bridge-TestSubmissionEvidenceGPU.log",
+      "log_sha256": "db7c0be8741e7401",
+      "notes": "build-bridge 配置以 ctest 有界超时（--timeout 180 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-bridge-TestSubmissionEvidenceGPU.log。"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 128,
+      "ctest_timeout": 300,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-bridge-TestDeferredRetirementGPU.log",
+      "log_sha256": "3197ddc4aa9cc117",
+      "notes": "build-bridge 配置以 ctest 有界超时（--timeout 300 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-bridge-TestDeferredRetirementGPU.log。"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 32,
+      "ctest_timeout": 600,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-bridge-TestHotUnloadStressGPU.log",
+      "log_sha256": "895e761433c3d9c7",
+      "notes": "build-bridge 配置以 ctest 有界超时（--timeout 600 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-bridge-TestHotUnloadStressGPU.log。"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferTransferCapGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 76,
+      "ctest_timeout": 180,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-bridge-TestBufferTransferCapGPU.log",
+      "log_sha256": "2b6bab782a7fa7bc",
+      "notes": "build-bridge 配置以 ctest 有界超时（--timeout 180 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-bridge-TestBufferTransferCapGPU.log。"
+    },
+    {
+      "name": "TestBufferUploadUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferUploadUsesGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 292,
+      "ctest_timeout": 180,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-bridge-TestBufferUploadUsesGPU.log",
+      "log_sha256": "b82c750e42746edf",
+      "notes": "build-bridge 配置以 ctest 有界超时（--timeout 180 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-bridge-TestBufferUploadUsesGPU.log。"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 180,
+      "ctest_timeout": 180,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "logs/rh4-decouple-factories/s2-build-bridge-TestBufferRetireGPU.log",
+      "log_sha256": "54037ecfc6f280ff",
+      "notes": "build-bridge 配置以 ctest 有界超时（--timeout 180 秒）加 -V 运行，真实设备 AMD Radeon RX 6700 XT，exit=0、非 SKIP、未被看门狗击杀；输出全文落盘 logs/rh4-decouple-factories/s2-build-bridge-TestBufferRetireGPU.log。"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/buffer/VertexAttribBuffer.h：新增 VertexAttribBufferUsage() 与 VertexAttribBufferDeviceLocalUsage() 两个 constexpr 掩码函数，作为 VAB 的唯一出口口径",
+    "src/Vulkan/buffer/VertexAttribBuffer.cpp：四条 policy 分支改用统一掩码；两条 staged 分支补 buf.usage 与 buf.size",
+    "src/SceneGraph/module/BufferManager.cpp：无名 CreateVAB 去掉重复 TrackBuffer 与指针派生调试名；UBO/SSBO/INBO 宏补 device 判空",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp：新增 BO-15（6 项断言 + 4 条编译期断言）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T14:09:14",
+    "notes": "驱动脚本 close_build.py（会话产物，不入库）：每配置先串行构建 6 个生产库，再串行构建 28 个测试目标，任一非 0 立即中止；本轮两配置共 68 次构建全部 exit=0（JSON 中每配置 28 条目标记录）。GPU 目标由 gpu_build.py 显式重建，两配置 12 次全部 exit=0。CPU 测试全程不经 ctest：direct_run.py 直接运行两配置 28 个可执行文件共 56 次。GPU 测试按门禁要求以 ctest 有界超时加 -V 运行 12 次（每目标每配置各一次）。"
+  },
+  "notes": [
+    "本步只做「工厂出口参数不可漂移」，不含句柄化。范围改派已在 plan.md 记录：CreateVAB/Create{UBO,SSBO,INBO} 改返回 BufferHandle、Borrow/Resolve/Release 全族、删除 rm_buffers 与 ClearAllBuffers 必须与约 36 处调用者原子迁移，且这些使用点大多依赖rh4-decouple-access 的自校验地址/窗口类型，故并入 rh4-buffer-refs 执行。",
+    "为什么把 usage 收敛成函数：它是唯一一类「少一个能力位只在真机 copy 时才暴露」的漂移，而 staged 分支本来就是手拼结构体、最容易漏。收敛后 BO-15 能用源码契约把「不许再手写掩码」钉住。",
+    "实测中发现并修正的一处自造错误：给命名重载的 GPUDeviceLocal 分支替换掩码时，把 memory_name 的声明也一并重复插入，编译期 C2374 直接暴露；最终实现保留原有声明顺序。",
+    "范围声明：UBO/SSBO/INBO 的 usage 掩码仍由 VulkanDevice::Create* 内部构造，本步未改动；间接缓冲本来就有 extra_usage 参数与 CreateBuffer 对称，无需收敛。VAB 是当时唯一存在「同一语义三份手写掩码」的家族。"
+  ]
+}
