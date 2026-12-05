@@ -1191,7 +1191,7 @@
     {
       "id": "rh4-correct-baseline",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh2-dependencies",
         "rh2-registry-commit",

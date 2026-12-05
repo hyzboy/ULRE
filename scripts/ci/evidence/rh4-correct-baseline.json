@@ -1,0 +1,97 @@
+{
+  "task": "rh4-correct-baseline",
+  "kind": "implementation",
+  "commit": "f4386980e7cdad0cc8ebb543682dc35dc8a0d55f",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "commit 0ab95f45c rh2-dependencies：依赖图落地字段级持久租约与反向索引",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "commit b4f50a5fa rh2-registry-commit：登记事务改为真实预留 + 无分配提交",
+      "commit": "b4f50a5fa"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "commit 975ce49dd rhp-gate: 新增 Buffer 真实闭环门禁与生产旁路复核文档",
+      "commit": "975ce49dd"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "三个解耦项标为部分实现而非 done，retirement 标未完成",
+      "status": "met",
+      "evidence": "doc/resource-handle-task-graph.json 中 rh4-decouple-identity、rh4-decouple-factories、rh4-decouple-access 的 status 改为 partial，rh4-decouple-retirement 改为 planned；scripts/ci/evidence/rh4-decouple-identity.json 与同目录另外两份标记 status=withdrawn"
+    },
+    {
+      "item": "保留既有提交与记录，用明确的更正记录替代不实验收，不伪造重跑结果",
+      "status": "met",
+      "evidence": "三份证据各追加 9 条 corrections（共 27 条，每条含 scope、verdict、basis、required），basis 指到 inc/hgl/vk/buffer/BufferView.h:132-138、src/ecs/tests/TestBufferHandleLifecycle.cpp:133、inc/hgl/vk/buffer/BufferAccess.h:44 等具体位置；原提交 79dbd2876、81123c5c8、d6c81200b 未被改写，历史结论原文保留在证据文件内"
+    },
+    {
+      "item": "结构门禁识别未完成、缺证、错误依赖及环",
+      "status": "met",
+      "evidence": "scripts/ci/check-resource-task-evidence.ps1 新增五类状态规则：证据 status 合法性与 withdrawn/partial 拒绝、corrections 四字段完整且与 done 互斥、本任务图 status 非法或非 done 拒绝、前置图 status 交叉核验、前置约定路径证据非 done 拒绝；自测 N50 至 N57 八条状态负例与 G1n 三条反例（含环任务图、悬空依赖、重复节点 id）均被拒绝并点名原因"
+    },
+    {
+      "item": "正负例覆盖",
+      "status": "met",
+      "evidence": "scripts/ci/test-resource-task-evidence.ps1 共 73 项断言：正例 P1 至 P8、负例 N1 至 N57 中实际存在的 55 条（N30 与 N34 已并入其他用例）、真实样本 3 项（要求三份 rh4-decouple 证据必须 REJECT）、G1 组 4 项、G2 组 3 项；本次运行见 tests[0] 记录"
+    },
+    {
+      "item": "拓扑无环且依赖完整",
+      "status": "met",
+      "evidence": "G1 断言实测输出「G1 127 节点 / 500 边 / 无环 / 推送依赖 126」；同时校验无重复 id 与无悬空依赖，rh11-push-remotes 依赖其余全部 126 项任务"
+    },
+    {
+      "item": "会话与仓库状态一致，最终集成与退休无法被绕过",
+      "status": "met",
+      "evidence": "反向依赖 rh4-decouple-retirement 指向 rh4-buffer-refs 已删除，改为 rh4-buffer-refs、rh4-reference-gate、rh7-buffer-retire 三项的 prerequisites 均含 rh4-decouple-retirement；G2 断言包含该禁止边不得出现以及 weakptr-fix 至 identity、access-contract、family-ibo 至 family-indirect、consumer-migration 至 retirement 等 10 条必要边必须存在；实测输出「G2 13 个 status 节点与 39 份证据互不矛盾」"
+    },
+    {
+      "item": "不以门禁 PASS 推断语义安全",
+      "status": "met",
+      "evidence": "doc/resource-handle-evidence-gate.md §3 写明门禁 PASS 只代表证据结构完整且可复现，并记录 logs/ 目录因 .gitignore 第 2 行的 *.log 规则从未入库、历史证据中的日志表述不可复核；doc/resource-handle-r4-correction.md §1 说明三步在门禁 PASS 的情况下仍被复核出部分实现的三类原因"
+    }
+  ],
+  "sources": [
+    "doc/resource-handle-evidence-gate.md",
+    "doc/resource-handle-r4-correction.md",
+    "scripts/ci/check-resource-task-evidence.ps1",
+    "scripts/ci/test-resource-task-evidence.ps1",
+    "scripts/ci/evidence/rh4-decouple-identity.json",
+    "scripts/ci/evidence/rh4-decouple-factories.json",
+    "scripts/ci/evidence/rh4-decouple-access.json"
+  ],
+  "tests": [
+    {
+      "name": "gate-selftest",
+      "command": "pwsh -NoProfile -File scripts/ci/test-resource-task-evidence.ps1",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T15:10:21 在提交 f4386980e 上运行完成，输出「门禁自测：73 项全部通过」（8 正例 + 55 负例 + 3 真实样本断言 + G1 4 项 + G2 3 项）"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceHandleCore$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T15:08:53 运行，输出「1/1 Test #258: TestResourceHandleCore Passed 0.02 sec」与「100% tests passed out of 1」（label: ecs, resource_handle）"
+    }
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceHandleCore --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T15:08:48",
+    "notes": "2026-12-05T15:08:48 MSBuild 18.12.3 生成 build/out/Windows_64_Debug/TestResourceHandleCore.exe；本步只改文档、任务图与门禁脚本，未触碰任何头文件，故无需 build-bridge 双配置证据"
+  }
+}
