@@ -1,0 +1,115 @@
+{
+  "task": "rh4-buffer-consumer-audit",
+  "kind": "implementation",
+  "commit": "8352467747fd14a696fb2f3ab3002db19aa29943",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": ""
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": ""
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": ""
+    },
+    {
+      "id": "rh4-buffer-consumer-asset",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-consumer-asset.json",
+      "commit": "f54086d3f"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "全量 ctest -L resource_handle 双配置通过（build 24/24, bridge 25/25）",
+      "evidence": "ctest --test-dir build -L resource_handle -C Debug: 100% passed 24; build-bridge: 100% passed 25",
+      "status": "met"
+    },
+    {
+      "item": "双配置 ULRE.ECS.Core + ULRE.ECS.Render 构建 exit 0",
+      "evidence": "cmake --build build/build-bridge --config Debug --target ULRE.ECS.Core ULRE.ECS.Render exit 0",
+      "status": "met"
+    },
+    {
+      "item": "生产代码 GetWindowData 残留为空集（src/ 排除测试 = 0 命中）",
+      "evidence": "git grep -rn GetWindowData -- src/ | exclude test = 0; inc/ 仅 view headers 自身（已门控）",
+      "status": "met"
+    },
+    {
+      "item": "GetVkBuffer/GetVkDeviceBuffer 残留为封闭等价契约集（3 处：ContextGPU init-time BDA + Line/SimpleLine 注册期 BDA）",
+      "evidence": "BO-27 源码扫描各文件恰好 1 处；§15 已分类",
+      "status": "met"
+    },
+    {
+      "item": "DeclareShadowBuffer 间接路径已经句柄门控（GetIndirectVkBuffer）",
+      "evidence": "BO-27 GPUCullSystem >= 1 处 GetIndirectVkBuffer(indirect_commands_handle_)；其余为系统生命周期自有缓冲",
+      "status": "met"
+    },
+    {
+      "item": "BO-27 审计测试 6 断言，总计 533 项双配置通过",
+      "evidence": "835246774 测试代码；ctest build + build-bridge exit 0",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "533 assertions (BO-27 +6); 2026-12-05T21:19"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "533 assertions bridge; 2026-12-05T21:19"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device; 2026-12-05T21:19",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device bridge; 2026-12-05T21:19",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "BO-27 TestConsumerAuditResiduals 6 断言（残留封闭集源码扫描）",
+    "全量 resource_handle 回归 24+25 通过",
+    "残留审计文档 §17（封闭集分类 + 可复现扫描命令）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.ECS.Core ULRE.ECS.Render TestBufferHandleLifecycle TestBufferRetireGPU -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T21:19:14",
+    "notes": "both configs exit 0; bridge tests covered in tests[]"
+  },
+  "notes": "验证型节点：残留裸指针为封闭等价契约集（系统生命周期 BDA + 注册期缓存 + 同步 API），无未分类逃逸。DeclareShadowBuffer 指针参数为 Vulkan barrier 同步 API 必需，源缓冲均系统自有。"
+}

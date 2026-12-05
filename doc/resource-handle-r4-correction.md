@@ -1051,3 +1051,38 @@ BO-25 `TestConsumerMigrationContract`：9 断言（源码扫描），总计 520 
 ### 16.3 测试
 
 BO-26 `TestConsumerAssetContract`：7 断言（源码扫描），总计 527 项双配置通过。
+
+
+---
+
+## §17 回归与残留扫描（rh4-buffer-consumer-audit）
+
+### 17.1 回归结果
+
+| 配置 | ctest -L resource_handle | 构建 |
+|------|--------------------------|------|
+| build (Debug) | 24/24 passed | ULRE.ECS.Core + Render exit 0 |
+| build-bridge (Debug) | 25/25 passed | ULRE.ECS.Core + Render exit 0 |
+
+### 17.2 残留裸指针封闭集
+
+可复现扫描命令：
+```
+git grep -rn "GetWindowData" -- src/ | findstr /V /I test
+git grep -n "GetVkBuffer()\|GetVkDeviceBuffer()" -- src/ecs/ | findstr /V /I test
+```
+
+| 残留位置 | 分类 | 等价契约 |
+|----------|------|----------|
+| ContextGPU.cpp:30 GetVkDeviceBuffer | init-time l2w BDA | 系统生命周期，一次性解析 |
+| LineRenderPipeline.cpp:739 GetVkBuffer | 注册期 VAB BDA | pool->Write 覆写 + 注销失效 |
+| SimpleLineRenderPipeline.cpp:684 GetVkBuffer | 注册期 VAB BDA | 同上 |
+| GPUCullSystem DeclareShadowBuffer(DeviceBuffer*) | Vulkan barrier 同步 API | 源缓冲系统自有；间接路径已经 GetIndirectVkBuffer 门控 |
+| ClusterCutProbe/ClusterWorkItemGen 局部 DeviceBuffer* | debug-capture 瞬态 | 函数作用域，无跨帧持有 |
+| inc/hgl/vk/buffer/*.h GetWindowData | view 层实现 | AccessAllowed() 生死门控（identity 已关闭） |
+
+**结论**：生产代码 GetWindowData = 空集；GetVkBuffer 残留 = 3 处封闭等价契约集；无未分类逃逸。
+
+### 17.3 测试
+
+BO-27 `TestConsumerAuditResiduals`：6 断言（源码扫描），总计 533 项双配置通过。
