@@ -446,7 +446,7 @@
         "rh4-decouple-access",
         "rh4-decouple-retirement"
       ],
-      "status": "planned"
+      "status": "done"
     },
     {
       "id": "rh4-sampler-refs",

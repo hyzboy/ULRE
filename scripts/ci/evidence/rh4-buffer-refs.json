@@ -1,0 +1,242 @@
+{
+  "task": "rh4-buffer-refs",
+  "kind": "implementation",
+  "commit": "b8fe7377b872a1c0326bcb789a633f4513dac09b",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd"
+    },
+    {
+      "id": "rh4-decouple-identity",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-decouple-identity.json",
+      "commit": "2274e2922"
+    },
+    {
+      "id": "rh4-decouple-factories",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-decouple-factories.json",
+      "commit": "673bbb5b2"
+    },
+    {
+      "id": "rh4-decouple-access",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-decouple-access.json",
+      "commit": "88ba5e78f"
+    },
+    {
+      "id": "rh4-decouple-retirement",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-decouple-retirement.json",
+      "commit": "ef4024b5b"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "全范围普查生产消费者对 Buffer 表裸指针/无租约窥视原语的逃逸",
+      "evidence": "doc/resource-handle-r4-correction.md §21.2 普查表：GetWindowData 生产消费者 0、GetUnleasedPeekCount 生产 0、PeekForDiagnostics(buffer 表) 0、ResolveIBO 0、CreateUBO/CreateINBO 生产 0、GetBufferDeviceAddress 4 处均自持或经借用",
+      "status": "met"
+    },
+    {
+      "item": "消除唯一的无租约 peek 生产入口，使 GetUnleasedPeekCount()==0 成为结构性结论",
+      "evidence": "删除 BufferManager::ResolveIBO 声明与定义（全仓零调用者、非虚、无接口义务）；BO-31a/b/c 源码断言 PeekForDiagnostics=0 且 BorrowIBO 保留",
+      "status": "met"
+    },
+    {
+      "item": "146 处裸指针落点归入封闭等价契约集，无未分类逃逸",
+      "evidence": "§21.4 三类封闭集合：系统自持+注册期 BDA 缓存、几何注册期缓存、Vulkan 同步 API 必需（GPUCullSystem::DeclareShadowBuffer 由 BO-27 钉住）",
+      "status": "met"
+    },
+    {
+      "item": "自持家族析构顺序：先复位视图再释放缓冲",
+      "evidence": "BO-31d/e/f：WorldGPUResources::Release 段内 bm->Release(world_addresses_buffer)；TextRenderPipeline 析构 res.char_info_view.reset() 先于 SAFE_CLEAR",
+      "status": "met"
+    },
+    {
+      "item": "注册期 BDA 缓存均绑定自持缓冲，随缓冲重建原子更新",
+      "evidence": "BO-31g/h/i：ActiveRowPool / SSBOBufferRegistry(null_row) / VKBindlessTextureManager 地址取自各自新建缓冲",
+      "status": "met"
+    },
+    {
+      "item": "双配置（Debug/Release）全量构建与 CPU 套件、有界 GPU 验收",
+      "evidence": "Debug 304/309、Release 305/309，失败项全部⊆既有 7 项历史失败；6 个 GPU 测试 ×2 配置 = 12 次全部 EXIT=0、零 SKIP、真实设备",
+      "status": "met"
+    },
+    {
+      "item": "bridge 配置回归",
+      "evidence": "build-bridge Debug TestBufferHandleLifecycle 575 项全部通过",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/BufferManager.h",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "575 项全部通过（BO-31 新增 20 项，555+20）",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置 575 项全部通过",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge 配置 575 项全部通过",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferTransferCapGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferUploadUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferUploadUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestSubmissionEvidenceGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestHotUnloadStressGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferTransferCapGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferUploadUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferUploadUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferRetireGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/BufferManager.h",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle ULRE.ECS.Core ULRE.ECS.Render -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T22:44:35",
+    "notes": "另做 Debug/Release 全量串行构建（/m 会触发 ULRE.ECS.Render.lib 的 LNK1235 并行竞争，须串行）；两配置均仅剩 2 项既有无关失败：WasmCScriptHost_codegen MSB8066（reflect WinError 2）与 src-evaluate 缺 sndfile.lib"
+  },
+  "notes": "本节点为最终集成门禁（plan :1744 / :1933-1937 第 7 项），非 146 处大规模迁移；:1983-1986 的批量迁移文本位于 :1940 历史标题之下，不具权威性。唯一代码改动是删除 13 行死 API ResolveIBO（全仓零调用者），属外科手术式收口，未触及基础功能语义。GlobalSSBOBufferRegistry.h:404 的 PeekForDiagnostics 作用于 model_template_slots（ModelTemplate 表），归 rh4-model-owner，不在本节点范围。"
+}

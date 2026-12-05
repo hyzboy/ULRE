@@ -1210,3 +1210,64 @@ AccessAllowed 计数、外层 Write/Seek/Begin IsOwnerAlive 门、StampProof if 
 
 - VertexAttribDataAccess 逐方法 BufferViewProof 门（~1265 行 × 4 子类）属后续 API 纯化。
 - GetUnleasedPeekCount() == 0 的运行时验证需 GPU 有界验收（rh4-buffer-refs 最终门禁）。
+
+## §21 rh4-buffer-refs — Buffer 最终集成门禁（全范围普查）
+
+### 21.1 节点语义澄清
+
+`plan.md:1983-1986` 把本节点描述为「集中迁移 GeometryData、VertexDataManager、
+GeometryCreater 以及 ECS 渲染上传系统」的大规模迁移。该段位于
+`### 原 R4 专项设计（历史，遇冲突以当前权威计划为准）`（:1940）之下，**非权威**。
+
+当前权威判据为 `plan.md:1744`「**最终集成门禁**：分家族完成迁移及退休后，全范围
+检查并做双配置与有界 GPU 验收」与 `:1933-1937` 第 7 条「验证所有消费者及约束」。
+故本节点是**验证型门禁**，不是再一次 146 处裸指针的批量改写。
+
+### 21.2 全范围普查：危险逃逸原语
+
+| 原语 | 非测试命中 | 生产消费者命中 | 结论 |
+|------|-----------|---------------|------|
+| `GetWindowData()` | 14 | **0** | 14 处全部在视图头自身（ArrayView/StructView/BufferView/TypedArrayView）内，且经 `AccessAllowed()` 守卫 |
+| `GetUnleasedPeekCount()` | 3 | **0** | 仅 GenerationalSlotMap 自身的文档与定义 |
+| `PeekForDiagnostics`（buffer 表） | 1 | **0** | 唯一命中在零调用者的 `ResolveIBO` 内，本次删除 |
+| `ResolveIBO` | 2 | **0** | 声明+定义，无任何调用者（含测试） |
+| `CreateUBO` / `CreateINBO` | 声明 | **0** | 无生产调用者 |
+| `GetBufferDeviceAddress(` | 8 | 4 | 全部取自**自持**缓冲或经借用路径 |
+
+`PeekForDiagnostics` 的其余命中（PrimitiveAssetRegistry、MaterialRecipeRegistry、
+ResourceRetirementRing、VKRenderPass、TextureAssetTable、GlobalSSBOBufferRegistry
+的 `model_template_slots`）均**不属于 Buffer 表**，归各自 owner 节点。
+
+### 21.3 本次唯一代码手术：删除无租约 `ResolveIBO`
+
+`BufferManager::ResolveIBO` 是 `buffer_slots` 上唯一会累加
+`GetUnleasedPeekCount()` 的生产入口，且零调用者（非虚、无接口义务）。
+删除后「无租约窥探归零」由**结构性事实**保证，而非「碰巧没人调用」。
+取 IBO 只剩带租约的 `BorrowIBO`。
+
+### 21.4 残余裸指针的封闭等价契约集
+
+普查确认 146 处裸缓冲指针全部落入下述三类，**无未分类逃逸**：
+
+| 类别 | 代表持有者 | 安全依据 |
+|------|-----------|---------|
+| 系统生命周期自持 + 注册期 BDA 缓存 | WorldGPUResources、TextRenderPipeline、TransformAssignmentBuffer、SSBOBufferRegistry、GlobalSSBOBufferRegistry、ActiveRowPool、EnvironmentManager、RenderSceneUBOSystem、ColorPaletteSystem、VKBindlessTextureManager | 缓冲由本系统创建并销毁，地址与缓冲在 `BuildWorldRowTable` 等处**原子重建**；拆解时视图先于缓冲释放 |
+| 注册期缓存（几何） | GeometryDataBuffer.vab_list、VKGeometryData、VertexDataManager、GeometryCreater | 所有权在 buffer_slots / 自持路径；观察指针不参与销毁决策 |
+| Vulkan 同步 API 必需 | GPUCullSystem::DeclareShadowBuffer | barrier 需要 `VkBuffer` 裸句柄，源缓冲均系统自有（BO-27 已钉） |
+
+裸工厂（`CreateVAB`/`CreateAllocatorVAB`/`BUFFER_MANAGER_CREATE_FUNC`）保留在
+**分配器层**：其所有权已移交 `buffer_slots`，销毁统一走
+`ReleaseDeviceBuffer` / `RetireDeviceBuffer`（BufferManager.h:276/:300 注释）。
+
+### 21.5 BO-31 集成契约（20 项）
+
+- **运行时**：登记→借用→归还→释放整轮 `GetUnleasedPeekCount() == 0`；
+  并**反证计数器非空转**——`PeekForDiagnostics` 必须使其 +1，否则 0 是假绿。
+- **结构**：`BufferManager.h` 不得再声明 `IndexBuffer *ResolveIBO(`；
+  `BufferManager.cpp` 零 `PeekForDiagnostics`；带租约 `BorrowIBO` 仍在。
+- **拆解次序**：WorldGPUResources 经 `bm->Release` 释放自持缓冲；
+  TextRenderPipeline 先 `reset()` 视图再 `SAFE_CLEAR` 缓冲。
+- **注册期 BDA**：ActiveRowPool / SSBOBufferRegistry / Bindless 地址取自自持缓冲。
+- **零窗口逃逸**：WorldGPUResources、TextRenderPipeline 零 `GetWindowData`。
+
+这补齐了 §20.5 遗留的 `GetUnleasedPeekCount() == 0` 运行时判据。
