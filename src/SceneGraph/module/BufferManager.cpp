@@ -135,19 +135,6 @@ BufferBorrow BufferManager::BorrowIBO(BufferHandle handle)
     return borrow;
 }
 
-IndexBuffer *BufferManager::ResolveIBO(BufferHandle handle)
-{
-    if (!buffer_slots)
-        return nullptr;
-
-    BufferOwner *owner = buffer_slots->PeekForDiagnostics(handle);
-
-    if (!owner || owner->GetBufferKind() != BufferKind::Index)
-        return nullptr;
-
-    return static_cast<IndexBuffer *>(owner);
-}
-
 BufferHandle BufferManager::HandleOfIBO(const IndexBuffer *buf) const
 {
     if (!buffer_slots || !buf)

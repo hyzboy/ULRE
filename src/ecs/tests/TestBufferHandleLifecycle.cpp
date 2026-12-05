@@ -2502,6 +2502,97 @@ namespace
                               "BufferAddress BufferManager::GetDeviceBufferAddressAligned16(", "BorrowDeviceBuffer("),
               "BO-30 MapDeviceBuffer 必须经借用路径");
     }
+
+    // ── 31. Buffer 最终集成门禁：全范围无租约窥探归零 + 自持家族拆解次序 ──
+    void TestBufferRefsIntegrationContract()
+    {
+        // 31a：一整轮「登记 → 借用 → 归还 → 释放」不得产生任何无租约窥探。
+        //      这是 access 阶段遗留的运行时判据：GetUnleasedPeekCount() 必须为 0。
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 31), "BO-31 域登记必须成功");
+
+        int destroyed = 0;
+        FakeBuffer *ibo = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = Register(map, ibo);
+        Check(handle.IsValid(), "BO-31 登记必须成功");
+
+        {
+            BufferBorrow borrow = BorrowIndexOnly(map, handle);
+            Check(bool(borrow) && borrow.Get() == ibo, "BO-31 带租约借用必须拿到同一载荷");
+        }
+        Check(map.GetStats().borrowed_count == 0u, "BO-31 借用析构后租约必须归零");
+        Check(map.GetUnleasedPeekCount() == 0ull, "BO-31 租约路径不得累加无租约窥探计数");
+
+        // 31b：计数器本身必须是活的——否则 31a 的 0 只是「没人统计」的假绿。
+        Check(map.PeekForDiagnostics(handle) == ibo, "BO-31 诊断窥探仍须能看见活载荷");
+        Check(map.GetUnleasedPeekCount() == 1ull, "BO-31 每次诊断窥探都必须被计数（判据非空转）");
+        Check(map.GetStats().borrowed_count == 0u, "BO-31 诊断窥探不得留下租约");
+
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(handle, handed_over) == BufferSlotMap::ReleaseResult::Released,
+              "BO-31 无租约残留时释放必须即时交出载荷");
+        delete handed_over;
+        Check(destroyed == 1, "BO-31 载荷必须恰好销毁一次");
+
+        // 31c：buffer 路径上唯一的无租约生产入口必须已被删除（结构性归零，
+        //      而不是「碰巧没人调用」）。取 IBO 只剩带租约的 BorrowIBO。
+        AnsiString bmh, bm_src;
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/BufferManager.h"), bmh) ||
+            !ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-31 BufferManager 头/源必须可读");
+            return;
+        }
+        Check(CountOccurrences(bmh, "IndexBuffer *ResolveIBO(") == 0,
+              "BO-31 BufferManager.h 不得再声明无租约 ResolveIBO");
+        Check(CountOccurrences(bm_src, "PeekForDiagnostics") == 0,
+              "BO-31 BufferManager.cpp 不得再出现无租约窥探");
+        Check(CountOccurrences(bm_src, "BufferBorrow BufferManager::BorrowIBO(") == 1,
+              "BO-31 带租约的 BorrowIBO 必须仍在（替代入口）");
+
+        // 31d：自持（系统生命周期）家族的拆解次序——视图必须先于缓冲销毁，
+        //      否则视图 Unmap 会摸到已释放的缓冲。
+        AnsiString wgr;
+        if (!ReadSource(OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"), wgr))
+        {
+            Check(false, "BO-31 WorldGPUResources.cpp 必须可读");
+            return;
+        }
+        Check(SegmentContains(wgr, "void WorldGPUResources::Release(",
+                              "void WorldGPUResources::UploadEntityGPUDirtyRows(",
+                              "bm->Release(world_addresses_buffer)"),
+              "BO-31 WorldGPUResources 必须经 BufferManager 释放自持缓冲");
+        Check(CountOccurrences(wgr, "GetWindowData") == 0,
+              "BO-31 WorldGPUResources 不得裸取映射窗口指针");
+
+        AnsiString trp;
+        if (!ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), trp))
+        {
+            Check(false, "BO-31 TextRenderPipeline.cpp 必须可读");
+            return;
+        }
+        Check(SegmentContains(trp, "res.char_info_view.reset();", "SAFE_CLEAR(res.char_instance_buffer);",
+                              "SAFE_CLEAR(res.char_info_buffer);"),
+              "BO-31 TextRenderPipeline 必须先释放视图再释放缓冲");
+        Check(CountOccurrences(trp, "GetWindowData") == 0,
+              "BO-31 TextRenderPipeline 不得裸取映射窗口指针");
+
+        // 31e：长生命周期 BDA 缓存只能取自**自己持有**的缓冲（注册期缓存等价契约）。
+        AnsiString arp, sbr, btm;
+        if (!ReadSource(OS_TEXT("src/Vulkan/buffer/ActiveRowPool.cpp"), arp) ||
+            !ReadSource(OS_TEXT("src/SceneGraph/module/SSBOBufferRegistry.cpp"), sbr) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKBindlessTextureManager.cpp"), btm))
+        {
+            Check(false, "BO-31 自持 BDA 家族源码必须可读");
+            return;
+        }
+        Check(CountOccurrences(arp, "GetBufferDeviceAddress(new_buffer->GetBuffer())") == 1,
+              "BO-31 ActiveRowPool 的设备地址必须取自自持缓冲");
+        Check(CountOccurrences(sbr, "GetBufferDeviceAddress(null_row_buffer->GetBuffer())") == 1,
+              "BO-31 SSBOBufferRegistry 空行地址必须取自自持缓冲");
+        Check(CountOccurrences(btm, "vkGetBufferDeviceAddress(device_") == 1,
+              "BO-31 Bindless 描述缓冲地址必须取自自持缓冲");
+    }
 }//namespace
 
 int main()
@@ -2538,6 +2629,7 @@ int main()
     TestDecoupleRetirementContract();
     TestDecoupleFactoriesContract();
     TestDecoupleAccessContract();
+    TestBufferRefsIntegrationContract();
 
     if (g_failed != 0)
     {

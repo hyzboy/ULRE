@@ -158,8 +158,8 @@ public: // Index Buffer creation（句柄入口）
     /// 取带租约的 IBO 借用（RAII）。句柄失效 / 载荷不是 IBO ⇒ 空借用。
     BufferBorrow BorrowIBO(BufferHandle handle);
 
-    /// 诊断用无租约窥探：**不得跨帧/跨调用持有**，每次调用都计入未租约窥探计数。
-    IndexBuffer *ResolveIBO(BufferHandle handle);
+    // 无租约窥探入口 `ResolveIBO` 已删除：它零调用者，却是 buffer_slots 上唯一
+    // 会累加 GetUnleasedPeekCount() 的生产入口。取 IBO 一律走 BorrowIBO（带租约）。
 
     /// 由 IBO 反查句柄；不在表中返回无效句柄。
     BufferHandle HandleOfIBO(const IndexBuffer *buf) const;
