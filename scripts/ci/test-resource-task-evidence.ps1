@@ -591,6 +591,26 @@ $n57 = ImplBase "rh2-evd" $commitE @("lib.h")
 $n57["prerequisites"] = @(@{ id = "rh2-evi"; status = "done"; evidence = "commit $commitE"; commit = $commitE })
 Expect "N57 撤回证据不得充当已满足前置" (Invoke-Gate "n57" $n57) 1 @("前置 rh2-evi 的证据文件 status='withdrawn'")
 
+# ── P9：C++ 模板类型名不是占位符 ──────────────────────────────────────────
+# 本仓库证据必然要写模板类型名；若把尖括号一律当占位符，撤回说明与验收证据会
+# 被无关理由拒绝，掩盖真正的缺陷。紧跟标识符的尖括号不判为占位符。
+$p9 = ImplBase "rh2-impl" $commitB @("lib.h")
+$p9["acceptance"] = @(@{
+    item     = "令牌保活语义"
+    status   = "met"
+    evidence = "断言覆盖 hgl::SharedPtr<BufferLiveness> 与 BufferHandle<BufferTag> 的 lock 成败分支，共 12 项"
+})
+Expect "P9 模板类型名不判为占位符" (Invoke-Gate "p9" $p9) 0 @("RESULT: PASS")
+
+# ── N58：独立尖括号仍是占位符 ──────────────────────────────────────────────
+$n58 = ImplBase "rh2-impl" $commitB @("lib.h")
+$n58["acceptance"] = @(@{
+    item     = "令牌保活语义"
+    status   = "met"
+    evidence = "断言覆盖了 <每个目标> 的失败分支"
+})
+Expect "N58 空格后的尖括号仍是占位符" (Invoke-Gate "n58" $n58) 1 @("证据含占位符")
+
 # ── 真实回归：本次审计发现的坏样本必须被拒绝 ─────────────────────────────
 Write-Host "-- 真实历史样本 --"
 $evReal = Join-Path $repoRoot "scripts\ci\evidence"

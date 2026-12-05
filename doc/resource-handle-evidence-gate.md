@@ -80,7 +80,9 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 >
 > 占位符检查覆盖证据的全部字段（含 `acceptance[].evidence` 说明文本），因此**说明
 > 被拒绝的写法时不要原样引用其字面量**，改用描述性说法，否则证据自身会被自己的规则
-> 拦下。
+> 拦下。唯一例外是紧跟标识符的尖括号：`hgl::SharedPtr<BufferLiveness>`、
+> `BufferHandle<BufferTag>` 这类 C++ 模板实参是具体类型名，不判为占位符（P9/N58 两侧覆盖）；
+> 独立出现的尖括号（前面是空格、`=` 或括号）仍按占位符拒绝。
 
 外部工具工程需显式 `"external": true`，否则要求 `expected_sha == HEAD`。
 
@@ -134,6 +136,7 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 | 前置证据链（提交主题/递归子证据）成立 | 「声称 done」不等于完成，必须能追到交付 |
 | 验收条目非空、`status=met`、证据具体 | 空表曾以「机制已有」通过；`已验证`/`同表`/`B11` 之类无法复核 |
 | 任何字段不得含占位符 | `<each target>`、`16 resource targets`、`…`、`TBD` 说明命令从未执行 |
+| 占位符判定放过紧跟标识符的尖括号 | C++ 模板实参是具体类型名；一律拒绝会让真实证据被无关理由拦下 |
 | 提交存在、是 HEAD 祖先 | 未提交的改动不能算完成 |
 | 提交确实修改了声明的 sources | 防止证据引用与改动不相干 |
 | sources 相对 HEAD 无未提交漂移 | 验证过却未提交的内容不构成证据 |
@@ -156,14 +159,16 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 
 `scripts/ci/test-resource-task-evidence.ps1` 在临时沙箱（自建 `.git`、两个构建目录的假
 `*.vcxproj` 目标清单与假 CTest 清单、以及 `out\Windows_64_Debug` 下的假 exe）里跑
-**共 73 项断言**：8 个正例（调查、单配置实现、公共头双配置、推送、pwsh 脚本证据、
-GPU 完整记录、直接跑 exe 的双配置证据、带 `status=done` 的实现证据）必须 PASS，
-55 个负例必须被拒绝并点名原因（编号 N1–N57，N30/N34 已并入其他用例），其中多条直接
+**共 75 项断言**：9 个正例（调查、单配置实现、公共头双配置、推送、pwsh 脚本证据、
+GPU 完整记录、直接跑 exe 的双配置证据、带 `status=done` 的实现证据、含 C++ 模板类型名的
+验收说明）必须 PASS，
+56 个负例必须被拒绝并点名原因（编号 N1–N58，N30/N34 已并入其他用例），其中多条直接
 复现本次审计在历史证据里发现的写法（`--target <each target>`、`-R ^(16 resource targets)$`、
 未来 `verified_at`、`--target x` 的调查构建、`TestX (bridge)` 自造测试名），
 另有 4 条专门堵「直接跑 exe」这条路可能留下的口子（exe 不在 out 目录、exe 名与测试名不符、
-exe 不存在、公共头只有 build 配置的直接证据），以及 8 条状态类负例（图内/证据内
-非法状态、撤回证据、`partial` 证据、撤回传染前置、更正字段缺失、更正与 `done` 共存）。
+exe 不存在、公共头只有 build 配置的直接证据），8 条状态类负例（图内/证据内
+非法状态、撤回证据、`partial` 证据、撤回传染前置、更正字段缺失、更正与 `done` 共存），
+以及 1 条独立尖括号占位符负例（与正例成对，证明放宽没有把口子一起放开）。
 另有 3 项断言把仓库内 `scripts/ci/evidence/` 下的真实证据逐个送门禁观察，并要求
 `rh4-decouple-identity` / `-factories` / `-access` 三份必须被拒绝——防止「把证据改到能通过」
 这种自欺式修复。

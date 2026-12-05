@@ -41,7 +41,7 @@
     {
       "item": "正负例覆盖",
       "status": "met",
-      "evidence": "scripts/ci/test-resource-task-evidence.ps1 共 73 项断言：正例 P1 至 P8、负例 N1 至 N57 中实际存在的 55 条（N30 与 N34 已并入其他用例）、真实样本 3 项（要求三份 rh4-decouple 证据必须 REJECT）、G1 组 4 项、G2 组 3 项；本次运行见 tests[0] 记录"
+      "evidence": "scripts/ci/test-resource-task-evidence.ps1 本次运行共 75 项断言全部通过：正例 P1 至 P9、负例 N1 至 N58 中实际存在的 56 条（N30 与 N34 已并入其他用例）、真实样本 3 项（要求三份 rh4-decouple 证据必须 REJECT）、G1 组 4 项、G2 组 3 项；同一脚本在提交 f4386980e 上首跑为 73 项（P1 至 P8、N1 至 N57），差额来自其后按该文档「每放宽一条规则必须成对补例」这条执行规则补入的 P9 与 N58 两侧用例，见 tests[0] 记录"
     },
     {
       "item": "拓扑无环且依赖完整",
@@ -51,7 +51,7 @@
     {
       "item": "会话与仓库状态一致，最终集成与退休无法被绕过",
       "status": "met",
-      "evidence": "反向依赖 rh4-decouple-retirement 指向 rh4-buffer-refs 已删除，改为 rh4-buffer-refs、rh4-reference-gate、rh7-buffer-retire 三项的 prerequisites 均含 rh4-decouple-retirement；G2 断言包含该禁止边不得出现以及 weakptr-fix 至 identity、access-contract、family-ibo 至 family-indirect、consumer-migration 至 retirement 等 10 条必要边必须存在；实测输出「G2 13 个 status 节点与 39 份证据互不矛盾」"
+      "evidence": "反向依赖 rh4-decouple-retirement 指向 rh4-buffer-refs 已删除，改为 rh4-buffer-refs、rh4-reference-gate、rh7-buffer-retire 三项的 prerequisites 均含 rh4-decouple-retirement；G2 断言包含该禁止边不得出现以及 weakptr-fix 至 identity、access-contract、family-ibo 至 family-indirect、consumer-migration 至 retirement 等 10 条必要边必须存在；实测输出「G2 13 个 status 节点与 40 份证据互不矛盾」（本证据文件入库后计数由 39 变为 40）"
     },
     {
       "item": "不以门禁 PASS 推断语义安全",
@@ -75,7 +75,7 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
-      "notes": "2026-12-05T15:10:21 在提交 f4386980e 上运行完成，输出「门禁自测：73 项全部通过」（8 正例 + 55 负例 + 3 真实样本断言 + G1 4 项 + G2 3 项）"
+      "notes": "2026-12-05T15:19:58 运行完成（HEAD 为 653bf4571），输出「门禁自测：75 项全部通过」（9 正例 + 56 负例 + 3 真实样本断言 + G1 4 项 + G2 3 项）；同次运行 G1 报「127 节点 / 500 边 / 无环 / 推送依赖 126」，G2 报「13 个 status 节点与 40 份证据互不矛盾」，三份 rh4-decouple 真实样本均 REJECT。同一脚本在提交 f4386980e 上首跑为 73 项全部通过（2026-12-05T15:10:21），差额是其后成对补入的 P9 与 N58"
     },
     {
       "name": "TestResourceHandleCore",
@@ -83,7 +83,7 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
-      "notes": "2026-12-05T15:08:53 运行，输出「1/1 Test #258: TestResourceHandleCore Passed 0.02 sec」与「100% tests passed out of 1」（label: ecs, resource_handle）"
+      "notes": "2026-12-05T15:08:53 运行，输出「1/1 Test #258: TestResourceHandleCore Passed 0.02 sec」与「100% tests passed out of 1」（label: ecs, resource_handle）；2026-12-05T15:21:08 在提交 653bf4571 之后重跑同一命令，结果不变（1/1 Test #258 TestResourceHandleCore Passed，100% tests passed out of 1）"
     }
   ],
   "deliverables": [],
@@ -91,7 +91,10 @@
     "config": "build",
     "command": "cmake --build build --config Debug --target TestResourceHandleCore --parallel 1",
     "exit_code": 0,
-    "verified_at": "2026-12-05T15:08:48",
-    "notes": "2026-12-05T15:08:48 MSBuild 18.12.3 生成 build/out/Windows_64_Debug/TestResourceHandleCore.exe；本步只改文档、任务图与门禁脚本，未触碰任何头文件，故无需 build-bridge 双配置证据"
-  }
+    "verified_at": "2026-12-05T15:21:02",
+    "notes": "2026-12-05T15:08:48 MSBuild 18.12.3 生成 build/out/Windows_64_Debug/TestResourceHandleCore.exe；本步只改文档、任务图与门禁脚本，未触碰任何头文件，故无需 build-bridge 双配置证据；2026-12-05T15:21:02 在提交 653bf4571 之后重跑同一命令，增量构建仍 exit 0"
+  },
+  "notes": [
+    "本证据声明的提交是 f4386980e，即任务图纠正与三份证据撤回的落点；后续提交 653bf4571 把本文件入库并把任务图节点 rh4-correct-baseline 置为 done。门禁的构建时效规则以证据自身声明的提交为基准，因此后续对同一批源文件的改动不会把本证据判为过期；为免歧义，构建与两条测试在 653bf4571之后重跑过，结果记于 build 与 tests 的 notes。"
+  ]
 }

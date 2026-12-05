@@ -89,7 +89,10 @@ function RunGit([string[]]$gitArgs) {
 # 证据里出现下面任一片段，说明该命令从未被真正执行过：它是「计划要跑什么」的
 # 草稿，而不是「实际跑了什么」的记录。
 $PlaceholderPatterns = @(
-    '<[^>]*>',                       # <each target> / <cfg> / <SHA>
+    # <each target> / <cfg> / <SHA>。前面的 (?<!...) 将紧跟标识符的尖括号排除：
+    # C++ 模板名（hgl::SharedPtr<BufferLiveness>、BufferHandle<BufferTag>）是具体类型，
+    # 不是待填的占位符；本仓库的验收证据无法避免书写模板类型名。
+    '(?<![A-Za-z0-9_:])<[^<>]*>',
     '[{]\s*[A-Za-z_]+\s*[}]',        # ${name}
     '\.\.\.',                        # 省略号
     [regex]::Escape([char]0x2026),   # …

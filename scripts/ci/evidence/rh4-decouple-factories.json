@@ -882,8 +882,8 @@
     {
       "scope": "acceptance[3] 调试名不再取载荷指针值",
       "verdict": "established_narrow",
-      "basis": "代码与用例可核。",
-      "required": "无。"
+      "basis": "改动确实存在且既有测试矩阵无回归，但本轮只复核了 VAB 相关的命名路径；src/SceneGraph/module/BufferManager.cpp 内 UBO/SSBO/INBO 宏工厂的调试名拼装位置未逐一核对，因此该条只能作为已核实的局部事实保留。",
+      "required": "代码无需重做；在 rh4-buffer-family-vab / -device / -indirect 分家族迁移时，逐条核对各工厂调试名是否仍取载荷指针值并留行为断言。"
     },
     {
       "scope": "acceptance[4] UBO/SSBO/INBO 创建宏先判空再解引用",
