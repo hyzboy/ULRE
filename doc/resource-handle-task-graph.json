@@ -1164,7 +1164,7 @@
         "rhp-gate",
         "rh4-weakptr-fix"
       ],
-      "status": "partial"
+      "status": "done"
     },
     {
       "id": "rh4-decouple-factories",

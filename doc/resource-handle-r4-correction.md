@@ -43,6 +43,7 @@
 因此该任务只保留「头文件层身份字段与令牌接口成形」这一部分成果；真正的句柄传播由
 `rh4-buffer-access-contract` 起的缓冲家族解耦链承担，并且它现在显式依赖
 `rh4-weakptr-fix`（见 §2.4 与 §3）。
+本节七项缺口的关闭过程与实测证据见 §7，该任务状态据此回到 done。
 
 ### 2.2 `rh4-decouple-factories`（工厂收敛）→ partial
 
@@ -476,3 +477,80 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
   `ctest --test-dir build-bridge -C Debug -R ^TestSmartWeakRebind$` → Passed（ctest `#314`）。
 - **仍未覆盖**：门禁无法核验子模组交付（见 §6.4），本步用
   `scripts/ci/verify-submodule-commit.ps1` 顶上，门禁规则本身待补，见 §5。
+
+
+---
+
+## 7. `rh4-decouple-identity` 复核与重新完成记录
+
+§2.1 列出的七项缺口，本节记录其关闭过程与实测证据。落点提交
+`2274e2922597195ec36bbb1dea76d6da3d0f89c4`（主题以 `rh4-decouple-identity` 开头，
+5 个源文件同处一次提交，便于「改动」与「证据入库」分离回溯）。
+
+### 7.1 改动的四个层次
+
+1. **登记事务收敛**：新增 `inc/hgl/vk/VertexBufferAllocator.h:49`
+   的 `CommitBufferRegistration(BufferSlotMap&, BufferOwner*)`，把
+   「容量预留 → `ReserveRegistration` → `CommitRegistration`（失败即 `CancelRegistration`）
+   → `BindHandle`」收成一个函数。`src/SceneGraph/module/BufferManager.cpp:95` 的
+   `CreateIBO` 改为调用它，`src/ecs/tests/TestBufferHandleLifecycle.cpp:125` 的
+   测试登记助手 `Register()` 改成薄封装同一函数。这是「与生产同源」得以成立的前提：
+   工厂与测试不可能再各写一份、各自脱节。
+2. **令牌承载身份**：`BufferLiveness`（`inc/hgl/vk/buffer/BufferOwner.h:27-31`）
+   由空标记结构改为 `{owner_id, generation}`，0 恒表示「从未登记」。
+   `BufferOwner::BindHandle`（`:157`）从 `void` 的无条件赋值改为返回 `bool` 的
+   写一次语义：无效句柄拒绝、换值重绑拒绝、同值重复调用幂等；首次成功时把
+   `owner_id_` 与句柄代际盖进令牌（`:169-170`）。
+3. **判据改为同源复核**：`BufferView::IsBindingValid()`
+   （`inc/hgl/vk/buffer/BufferView.h:142-160`）不再只看 `bound_owner_id != 0`
+   加令牌可锁，而是四项同时成立才判有效：快照的身份与代际均非 0；令牌锁得住；
+   快照句柄有效且其代际等于令牌里的代际；令牌里的 `owner_id`/`generation`
+   等于绑定时快照的值。§2.1 前三行（不解引用、ABA、未登记无版本身份）至此才真正成立。
+4. **测试补一层同源断言**：新增 BO-17（`src/ecs/tests/TestBufferHandleLifecycle.cpp:1245`，
+   静态 35 条 `Check`，成功路径执行 34 条）：17a 未登记载荷「活着但绑定无效」；
+   17b 共享事务回填 `handle_`/`HasHandle`/`GetBufferVersion`/`GetResourceKey`
+   与令牌身份；17c 二次登记被拒且不占槽位、原有身份不变；17d `BindHandle`
+   写一次语义（幂等/换值/无效句柄三种输入）；17e `ReleaseSlot` 后
+   `!IsAlive` 且 `PeekForDiagnostics` 为空、令牌仍活、载荷销毁一次后判失效；
+   17f 源码契约：`BufferManager.cpp` 里 `CommitBufferRegistration(*buffer_slots, buf)`
+   出现 1 次、`buffer_slots->CommitRegistration(` 与 `BindHandle(` 出现 0 次。
+
+### 7.2 实测结果
+
+| 项 | 结果 |
+| :--- | :--- |
+| `build` 全量构建（提交后重跑） | exit 0 |
+| `build-bridge` 全量构建 | exit 0 |
+| `TestBufferHandleLifecycle` 直接运行 | 两配置各「320 项全部通过」，exit 0 |
+| `ctest -R ^TestBufferHandleLifecycle$` | 两配置各 100% tests passed out of 1 |
+| `TestResourceHandleCore` / `TestSmartWeakRebind` | 两配置各 4 次运行全部 exit 0 |
+| 断言总数 | 286 → 320（增量 34 全部来自 BO-17，其余用例逐字未变） |
+| `IsBindingValid()` / `BindHandle` 的生产调用方 | 仍为 0 处（grep 复核），故本步无行为回归面 |
+
+### 7.3 反向证明（断言确实咬合）
+
+把三处改动临时退回 §2.1 描述的原状（`BindHandle` 改回无条件赋值且不分盖身份、
+`IsBindingValid` 改回 `bound_owner_id != 0 && lock()`、`CreateIBO` 退回上一版），
+重新构建后恰好 7 条断言转红，且全在 BO-17 之内：17a 的「未登记不得判有效」1 条、
+17b 的身份回填 4 条、17f 的同源契约 2 条。逐字还原后恢复全绿。
+
+### 7.4 本步没做与刻意不做的
+
+- **延迟退役窗口**（载荷已死但句柄仍在环内、`Resolve` 仍成功）不在本步判：
+  `inc/hgl/vk/ResourceRetirementRing.h` 对所有资源族通用，改它属于
+  `rh4-buffer-access-contract`。`BufferView.h:127-141` 的注释已把这条边界写明，
+  BO-17 的 17e 只断言「视图级判据在此窗口内仍成立」这一事实，不冒充退役判据。
+- `src/ecs/tests/TestBufferRetireGPU.cpp:193-201` 自带一份不带 `BindHandle` 的
+  `Register()`。它属 GPU/退役家族，本步不动，留待该家族迁移时改用
+  `CommitBufferRegistration`。
+- `GetGPUBuffer()` 与 `GetWindowData()` 仍交出裸句柄/裸指针，属
+  `rh4-buffer-access-contract` 的访问面收口，本步只把「身份是否可信」做实。
+
+### 7.5 过程中踩到的两处坑（记录以免重犯）
+
+- **`Copy-Item` 保留源文件时间戳**：还原备份后 MSBuild 判定目标「已是最新」而跳过重编，
+  表现为运行期读源码的 17f 转绿、依赖编译产物的 5 条断言仍红。还原备份必须同时更新
+  `LastWriteTime`，并确认真的重新编译过。
+- **`WeakPtr::lock()` 返回强引用**：若把 `auto stamped = raw->GetLiveness().lock()`
+  留在载荷析构之前的作用域里，令牌会被自己续命，销毁/ABA 断言失去意义。凡用于取身份的
+  `lock()` 结果都要用块作用域圈住。
