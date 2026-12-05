@@ -16,7 +16,7 @@
       N1–N49 覆盖结构、前置、构建、时间戳、占位符、目标真实性、
       测试可复现性（含直接 exe 路径/命名/存在性）、
       测试可复现性、GPU 有界性与设备记录、未提交漂移、远端 SHA。
-      G1 校验权威任务图自身完整性（119/453/无环/推送全量依赖）。
+      G1 校验权威任务图自身完整性（119/455/无环/推送全量依赖）。
     沙箱存在时另跑 `scripts/ci/evidence/rh*.json`（若已入库）作真实样本观察，
     该部分只打印结论、不参与断言。
 
@@ -523,7 +523,7 @@ else {
     if ($ids.Count -ne 119) { $failures.Add("任务图节点数 $($ids.Count)，期望 119"); $graphOk = $false }
     $edgeCount = 0
     foreach ($k in $deps.Keys) { $edgeCount += @($deps[$k]).Count }
-    if ($edgeCount -ne 453) { $failures.Add("任务图边数 $edgeCount，期望 453"); $graphOk = $false }
+    if ($edgeCount -ne 455) { $failures.Add("任务图边数 $edgeCount，期望 455"); $graphOk = $false }
 
     foreach ($k in $deps.Keys) {
         foreach ($d2 in @($deps[$k])) {
@@ -563,7 +563,7 @@ else {
     }
 
     if ($graphOk) {
-        Write-Host "  OK    G1 任务图 119 节点 / 453 边 / 无环 / 推送全量依赖" -ForegroundColor Green
+        Write-Host "  OK    G1 任务图 119 节点 / 455 边 / 无环 / 推送全量依赖" -ForegroundColor Green
         $passed++
     }
     else { Write-Host "  BAD   G1 任务图完整性" -ForegroundColor Red }

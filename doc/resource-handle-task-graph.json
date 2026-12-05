@@ -441,7 +441,9 @@
         "rh2-dependencies",
         "rh2-registry-commit",
         "rhp-gate",
-        "rh4-decouple-retirement"
+        "rh4-decouple-identity",
+        "rh4-decouple-factories",
+        "rh4-decouple-access"
       ]
     },
     {
@@ -1164,7 +1166,7 @@
       "id": "rh4-decouple-retirement",
       "kind": "implementation",
       "prerequisites": [
-        "rh4-decouple-access"
+        "rh4-buffer-refs"
       ]
     }
   ]
