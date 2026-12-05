@@ -1126,3 +1126,44 @@ BO-27 `TestConsumerAuditResiduals`：6 断言（源码扫描），总计 533 项
 BO-28 `TestDecoupleRetirementContract`：5 断言（源码扫描），总计 538 项双配置通过。
 运行时行为由 `TestBufferRetireGPU`（180 真机断言）、`TestRetirementTransaction`、
 `TestRetirementReservation` 覆盖。
+
+## §19 rh4-decouple-factories — 唯一所有权重新验收
+
+### 19.1 撤回与重新验收背景
+
+原证据 `81123c5c8` 于 2026-12-05 在 HEAD `ed0767e03` 复核后整体撤回（status=partial），
+原因：工厂产出不回填句柄、rm_buffers 残留、生命周期仍手工 new/delete。
+
+此后逐家族节点（ibo / vab / device / device-access / indirect）完成了真实登记与消费者迁移。
+本次重新验收范围（plan :1741）：**验证唯一所有权与事务回滚，移除 rm_buffers 和 ClearAllBuffers**。
+
+### 19.2 移除清单
+
+| 移除项 | 原位置 | 理由 |
+|--------|--------|------|
+| `rm_buffers` 成员 | BufferManager.h:27 | 零外部调用者；所有家族已迁至 buffer_slots |
+| `AddBuffer` 声明+定义 | .h:40 / .cpp:7-13 | 死 API，无生产调用 |
+| `Add` / `Get` 内联 | .h:51-52 | 仅服务 rm_buffers |
+| `ClearAllBuffers` | .h:97 | 仅内部析构调用；句柄表泄漏已由 Release() 上方报告 |
+| `BufferID` typedef | .h:18 | 仅 rm_buffers 使用 |
+| `#include<ObjectManager.h>` | .h:12 | 仅 AutoIdObjectManager 使用 |
+| Release() 中 rm_buffers 计数块 | .h:133-148 | 恒为 0，死代码 |
+| Release(buf) 中 rm_buffers.Release 降级 | .cpp:518 | 替换为 GLogWarning 拒绝 |
+
+### 19.3 唯一所有权证明
+
+- 所有 BM 工厂（CreateIBO / CreateVAB / CreateUBO / CreateSSBO / CreateINBO）
+  均经 `CommitBufferRegistration(*buffer_slots, buf)` 登记。
+- 两阶段事务 `ReserveSlotCapacityForRegistration()` → 物理创建 → 登记提交；
+  任一步失败 → `if (!handle.IsValid())` 守卫内 delete 回滚。
+- `Release(BufferOwner*)` 查 `buf->GetHandle()`：有效 → 退休环；无效 → 拒绝（warn）。
+- 退休唯一路径（§18）未被破坏：BO-28 全部断言仍通过。
+
+### 19.4 测试
+
+BO-29（7 项源码扫描断言）+ BO-28c 同步更新。总计 **545 assertions**，双配置 ctest PASS。
+
+### 19.5 不在本节点范围
+
+CreateVAB / CreateUBO / SSBO / INBO 仍返回裸指针（所有权已唯一归 buffer_slots）。
+编译期类型强制（返回 BufferHandle）属后续 API 纯化，plan :1741 重新验收条件不含此项。

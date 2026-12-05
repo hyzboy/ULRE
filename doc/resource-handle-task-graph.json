@@ -1173,7 +1173,7 @@
         "rh4-decouple-identity",
         "rh4-buffer-consumer-audit"
       ],
-      "status": "partial"
+      "status": "done"
     },
     {
       "id": "rh4-decouple-access",

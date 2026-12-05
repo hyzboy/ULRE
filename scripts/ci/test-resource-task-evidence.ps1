@@ -631,7 +631,7 @@ if (Test-Path -LiteralPath $evReal) {
         Write-Host ("  {0}  {1,-32} {2}" -f $verdict, $f.BaseName, $why) -ForegroundColor Gray
     }
     # 仍处于撤回状态的证据必须被拒绝（这是本轮更正的核心可验证结果）
-    foreach ($id in @("rh4-decouple-factories", "rh4-decouple-access")) {
+    foreach ($id in @("rh4-decouple-access")) {
         if ($verdicts.ContainsKey($id)) {
             Expect "真实样本 $id 已撤回" $verdicts[$id] 1 @("已撤回或部分完成的证据不能证明任务完成")
         }
@@ -640,7 +640,7 @@ if (Test-Path -LiteralPath $evReal) {
         }
     }
     # 已重新验收为 done 的证据必须通过，否则说明门禁连合法证据一起拒了
-    foreach ($id in @("rh4-decouple-identity", "rh4-weakptr-fix", "rh4-buffer-access-contract", "rh4-buffer-family-ibo", "rh4-buffer-family-vab", "rh4-buffer-family-device", "rh4-buffer-family-device-access", "rh4-buffer-family-device-consumers", "rh4-buffer-family-indirect", "rh4-buffer-consumer-migration", "rh4-buffer-consumer-asset", "rh4-buffer-consumer-audit", "rh4-decouple-retirement")) {
+    foreach ($id in @("rh4-decouple-identity", "rh4-weakptr-fix", "rh4-buffer-access-contract", "rh4-buffer-family-ibo", "rh4-buffer-family-vab", "rh4-buffer-family-device", "rh4-buffer-family-device-access", "rh4-buffer-family-device-consumers", "rh4-buffer-family-indirect", "rh4-buffer-consumer-migration", "rh4-buffer-consumer-asset", "rh4-buffer-consumer-audit", "rh4-decouple-retirement", "rh4-decouple-factories")) {
         if ($verdicts.ContainsKey($id)) {
             Expect "真实样本 $id 已验收" $verdicts[$id] 0 @("RESULT: PASS")
         }
