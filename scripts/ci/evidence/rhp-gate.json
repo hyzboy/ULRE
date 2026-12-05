@@ -1,0 +1,846 @@
+{
+  "task": "rhp-gate",
+  "kind": "implementation",
+  "commit": "975ce49dd68d9da1c267039e97635d6767e2e081",
+  "prerequisites": [
+    {
+      "id": "rh0-evidence-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh0-evidence-gate.json",
+      "commit": "d450c3242a02e9f9f7fc80cee121490d65a6c915"
+    },
+    {
+      "id": "rhp-buffer-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-buffer-retire.json",
+      "commit": "1d214a3d6c0f4fc402f09c8f7d4cf74d656de3bf"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "八段证据链在真实生产路径上成链且有源码锚点",
+      "status": "met",
+      "evidence": "doc/resource-handle-rp-gate.md 第 4 节把「创建→依赖/借用→录制→提交→退休→读回→回收→关闭」拆成 4.1 至 4.9 共 59 条可判定条件，逐条给出源码或测试锚点并标注实测记录，无一条只写结论。链路落在真实生产入口：BufferManager::CreateIBO 与 CreateAllocatorNamedIBO 建句柄、BufferBorrow 借出、ResourceUseSet 录制进 FrameSubmission、VKSubmissionTracker 预留提交证据、RetireQuiesced 入 ResourceRetirementRing、完成查询驱动 Pending 到 Complete、PumpIBORetirement 兑现回收、GraphicsContext::Close 在 SAFE_CLEAR 之前做有界泵。本轮两配置逐目标构建全部 exit=0、58 条 CPU 直跑记录、12 条 GPU 有界超时记录（第 6 节）为锚点提供运行支撑，而非仅静态阅读；GPU 记录设备名为 AMD Radeon RX 6700 XT，非无设备环境。"
+    },
+    {
+      "item": "Clear 与析构无法绕过退休与关闭协议",
+      "status": "met",
+      "evidence": "第 5 节普查表逐条列出 20 个可能旁路点及其判定，结论是未发现静默释放路径：BufferManager::ReleaseIBO 未静默即返回 Failed 且只经 RetireQuiesced 入环；BufferManager::Release 只泵 nullptr 凭据（仅兑现已静默项），IBO 残留只告警不清空；ClearAllBuffers 作用于 rm_buffers 的 VAB/UBO/SSBO/INBO，不含 IBO；~BufferManager 为默认析构，句柄表与退休环均为 GraphicsContext 值成员，声明顺序保证环先亡于表；~GenerationalSlotMap 只失效槽位并计入违约，从不删除载荷；~ResourceRetirementRing 只 AbandonByOwner；DiscardAll 生产侧零调用者。VKGeometryData 的 BufferManager 路径仅 Released 才清句柄，VertexDataManager 析构先重置借用再 ReleaseAllocatorIBO。两条负向对照测试（第 6.6 节）在 Clear 与析构两处注入，实测记录条数为 8 与 4，仍走退休环。"
+    },
+    {
+      "item": "有限 watchdog、Validation 归因与最终引用/分配对账全部有界且可复核",
+      "status": "met",
+      "evidence": "GraphicsContext::Close 的泵上限为 kBufferRetireClosePumpLimit = 1024，未收敛时如实 GLogError 上报而不伪造完成；src/ecs/CMakeLists.txt 为 12 个 GPU 测试设 TIMEOUT 180/300/600 并 RUN_SERIAL TRUE，ctest --timeout 取同值（第 6.4 节逐条列出）。第 6.5 节对 GPU 日志逐条归因：本轮 Validation 相关 VUID 标识共 40 条（CPU 侧 28 条 + GPU 侧 12 条），每条都对应到具体测试与关闭阶段；关闭期无未归因的销毁告警，退休环残留计数为 0，最终对账 res_blockage=0/0/0/0，records 计数 8/4/11/12/26/8 与用例设计一致。TestGeometryRetirement 在两配置各 426/426 通过。"
+    },
+    {
+      "item": "SKIP 不能解锁 R4/R5，其他类型热卸载仍禁用",
+      "status": "met",
+      "evidence": "第 7 节论证判据不依赖跳过项：门禁脚本 scripts/ci/check-resource-task-evidence.ps1 第 19 行要求至少一条非 SKIP 且通过的测试，第 17 与 626 行要求 GPU 测试同时给出有界 --timeout 与真实 device；第 189 至 190 行使缺 --timeout 的 GPU 命令失败，第 222 至 223 行把 GPU 记成直跑可执行文件判为不合格，因此本步以 ctest 有界超时记录充当 GPU 证据（这是用户口头豁免 ctest 的唯一成文偏差，已在文档第 2 节声明）。本轮 12 条 GPU 记录 skipped 字段全为 False，0 条被击杀、0 条触发超时。热卸载方面 GeometryAssetRegistry::SingleAssetUnloadAllowed 默认拒绝，只有显式 OpenGeometryUnloadGate 放行，Clear 前先做 RetireAllowed 自检；其余类型未获得卸载许可。第 8 节把 device 直连路径 delete ibo、VAB 与其余类型、arena 与 BDA 长期绑定等明确列为未证明事项，归入 R4 范围，不用 SKIP 或推断补齐。"
+    }
+  ],
+  "sources": [
+    "doc/resource-handle-rp-gate.md"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rhp-gate/build-TestResourceBorrow.log",
+      "log_sha256": "a3b7ae2b3cc5b882",
+      "notes": "2026-12-05T10:46:17 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 238 项全通过；可执行文件构建时间 2026-12-05T03:07:07；日志 207 字节 / 4 行，SHA256 前缀 a3b7ae2b3cc5b882；汇总行：[#3][ObjectLogger:1] === TestResourceBorrow: 238 项全部通过 ==="
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rhp-gate/build-TestSlotMapCapacity.log",
+      "log_sha256": "18bc212689ef4327",
+      "notes": "2026-12-05T10:46:17 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 465 项全通过；可执行文件构建时间 2026-12-05T03:07:09；日志 209 字节 / 4 行，SHA256 前缀 18bc212689ef4327；汇总行：[#3][ObjectLogger:1] === TestSlotMapCapacity: 465 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rhp-gate/build-TestResourceDomainResolve.log",
+      "log_sha256": "44f02ec65bca4ead",
+      "notes": "2026-12-05T10:46:17 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 86 项全通过；可执行文件构建时间 2026-12-05T03:07:11；日志 220 字节 / 4 行，SHA256 前缀 44f02ec65bca4ead；汇总行：[#3][ObjectLogger:1] === TestResourceDomainResolve: 86 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rhp-gate/build-TestResourceDomain.log",
+      "log_sha256": "67386cd9780f1173",
+      "notes": "2026-12-05T10:46:17 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 101 项全通过；可执行文件构建时间 2026-12-05T01:22:25；日志 207 字节 / 4 行，SHA256 前缀 67386cd9780f1173；汇总行：[#3][ObjectLogger:1] === TestResourceDomain: 101 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rhp-gate/build-TestResourceHandleCore.log",
+      "log_sha256": "41a4abc70aab8b54",
+      "notes": "2026-12-05T10:46:17 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 105 项全通过；可执行文件构建时间 2026-12-05T03:07:13；日志 215 字节 / 4 行，SHA256 前缀 41a4abc70aab8b54；汇总行：[#3][ObjectLogger:1] === TestResourceHandleCore: 105 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rhp-gate/build-TestResourceHandleCodec.log",
+      "log_sha256": "e759c840f7523fce",
+      "notes": "2026-12-05T10:46:17 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 48 项全通过；可执行文件构建时间 2026-12-05T01:20:17；日志 216 字节 / 4 行，SHA256 前缀 e759c840f7523fce；汇总行：[#3][ObjectLogger:1] === TestResourceHandleCodec: 48 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rhp-gate/build-TestResourceLifecycle.log",
+      "log_sha256": "6172d323986f5906",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 94 项全通过；可执行文件构建时间 2026-12-04T20:37:14；日志 220 字节 / 4 行，SHA256 前缀 6172d323986f5906；汇总行：[#3][ObjectLogger:1] === TestResourceLifecycle: 94 项通过，0 项失败 ==="
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rhp-gate/build-TestResourceDependencyGraph.log",
+      "log_sha256": "a53dc22b0545b06b",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 233 项全通过；可执行文件构建时间 2026-12-05T03:07:17；日志 225 字节 / 4 行，SHA256 前缀 a53dc22b0545b06b；汇总行：[#3][ObjectLogger:1] === TestResourceDependencyGraph: 233 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rhp-gate/build-TestResourceTelemetryLedger.log",
+      "log_sha256": "ca9fcef30c3efe5d",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 22 项全通过；可执行文件构建时间 2026-12-05T03:07:19；日志 224 字节 / 4 行，SHA256 前缀 ca9fcef30c3efe5d；汇总行：[#3][ObjectLogger:1] === TestResourceTelemetryLedger: 22 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rhp-gate/build-TestResourceReleaseContext.log",
+      "log_sha256": "f8b8208e1e525e62",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 4210 项全通过；可执行文件构建时间 2026-12-05T00:36:47；日志 224 字节 / 4 行，SHA256 前缀 f8b8208e1e525e62；汇总行：[#3][ObjectLogger:1] === TestResourceReleaseContext: 4210 项全部通过 ==="
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 222,
+      "log": "logs/rhp-gate/build-TestRetirementTransaction.log",
+      "log_sha256": "3167a0566b57f862",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 222 项全通过；可执行文件构建时间 2026-12-05T10:10:51；日志 221 字节 / 4 行，SHA256 前缀 3167a0566b57f862；汇总行：[#3][ObjectLogger:1] === TestRetirementTransaction: 222 项全部通过 ==="
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rhp-gate/build-TestRetirementQueueSource.log",
+      "log_sha256": "631718842b6a5152",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 67 项全通过；可执行文件构建时间 2026-12-05T10:10:56；日志 220 字节 / 4 行，SHA256 前缀 631718842b6a5152；汇总行：[#3][ObjectLogger:1] === TestRetirementQueueSource: 67 项全部通过 ==="
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rhp-gate/build-TestRetirementReservation.log",
+      "log_sha256": "9a599628e4a45600",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 100 项全通过；可执行文件构建时间 2026-12-05T10:11:00；日志 221 字节 / 4 行，SHA256 前缀 9a599628e4a45600；汇总行：[#3][ObjectLogger:1] === TestRetirementReservation: 100 项全部通过 ==="
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-gate/build-TestRetirementCredentialClock.log",
+      "log_sha256": "c87c204429da9007",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，汇总行为全部通过且失败断言数为 0；可执行文件构建时间 2026-12-05T10:11:03；日志 3744 字节 / 36 行，SHA256 前缀 c87c204429da9007；汇总行：[#35][ObjectLogger:1] === TestRetirementCredentialClock: 全部测试通过 ==="
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rhp-gate/build-TestUnloadAdmission.log",
+      "log_sha256": "5f9f149af3e36f24",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 118 项全通过；可执行文件构建时间 2026-12-05T03:07:31；日志 209 字节 / 4 行，SHA256 前缀 5f9f149af3e36f24；汇总行：[#3][ObjectLogger:1] === TestUnloadAdmission: 118 项全部通过 ==="
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rhp-gate/build-TestRegistryCommit.log",
+      "log_sha256": "5cf165ce2bb462f9",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 101 项全通过；可执行文件构建时间 2026-12-05T03:07:33；日志 207 字节 / 4 行，SHA256 前缀 5cf165ce2bb462f9；汇总行：[#3][ObjectLogger:1] === TestRegistryCommit: 101 项全部通过 ==="
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rhp-gate/build-TestManagedResource.log",
+      "log_sha256": "2a6449ea814f894e",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 353 项全通过；可执行文件构建时间 2026-12-05T10:11:12；日志 209 字节 / 4 行，SHA256 前缀 2a6449ea814f894e；汇总行：[#3][ObjectLogger:1] === TestManagedResource: 353 项全部通过 ==="
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rhp-gate/build-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "05462ea3acac6e21",
+      "notes": "2026-12-05T10:46:18 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 16 项全通过；可执行文件构建时间 2026-12-05T10:11:16；日志 235 字节 / 4 行，SHA256 前缀 05462ea3acac6e21；汇总行：[#3][ObjectLogger:17] === TestModelTemplateHandleLifecycle: 16 项全部通过 ==="
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rhp-gate/build-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "78521353034e2b23",
+      "notes": "2026-12-05T10:46:19 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 40 项全通过；可执行文件构建时间 2026-12-05T10:11:21；日志 227 字节 / 4 行，SHA256 前缀 78521353034e2b23；汇总行：[#3][ObjectLogger:17] === TestPrimitiveHandleLifecycle: 40 项全部通过 ==="
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 235,
+      "log": "logs/rhp-gate/build-TestBufferHandleLifecycle.log",
+      "log_sha256": "7d28007fff6f7ebe",
+      "notes": "2026-12-05T10:46:19 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 235 项全通过；可执行文件构建时间 2026-12-05T10:11:27；日志 3085 字节 / 32 行，SHA256 前缀 7d28007fff6f7ebe；汇总行：[#31][ObjectLogger:1] === TestBufferHandleLifecycle: 235 项全部通过 ==="
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rhp-gate/build-TestTextureHandleLifecycle.log",
+      "log_sha256": "e36670685c64f74e",
+      "notes": "2026-12-05T10:46:19 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 20 项全通过；可执行文件构建时间 2026-12-05T10:11:31；日志 223 字节 / 4 行，SHA256 前缀 e36670685c64f74e；汇总行：[#3][ObjectLogger:14] === TestTextureHandleLifecycle: 20 项全部通过 ==="
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rhp-gate/build-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "361077e02de0e2e5",
+      "notes": "2026-12-05T10:46:19 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 13 项全通过；可执行文件构建时间 2026-12-05T10:11:35；日志 236 字节 / 4 行，SHA256 前缀 361077e02de0e2e5；汇总行：[#3][ObjectLogger:1] === TestMaterialRecipeHandleLifecycle: 13 项全部通过 ==="
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rhp-gate/build-TestPipelineHandleLifecycle.log",
+      "log_sha256": "6eedef9f38cd2aeb",
+      "notes": "2026-12-05T10:46:19 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 8 项全通过；可执行文件构建时间 2026-12-05T10:11:38；日志 223 字节 / 4 行，SHA256 前缀 6eedef9f38cd2aeb；汇总行：[#3][ObjectLogger:1] === TestPipelineHandleLifecycle: 8 项全部通过 ==="
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 386,
+      "log": "logs/rhp-gate/build-TestDeferredRetirementQueue.log",
+      "log_sha256": "530481d78e0fd9fe",
+      "notes": "2026-12-05T10:46:19 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 386 项全通过；可执行文件构建时间 2026-12-05T10:11:42；日志 225 字节 / 4 行，SHA256 前缀 530481d78e0fd9fe；汇总行：[#3][ObjectLogger:1] === TestDeferredRetirementQueue: 386 项全部通过 ==="
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-gate/build-TestSubmissionTracker.log",
+      "log_sha256": "04d1842f2bdd15fe",
+      "notes": "2026-12-05T10:46:19 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，汇总行为全部通过且失败断言数为 0；可执行文件构建时间 2026-12-05T09:28:22；日志 51448 字节 / 384 行，SHA256 前缀 04d1842f2bdd15fe；汇总行：[#383][ObjectLogger:1] [TestSubmissionTracker] PASS"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSubmissionEvidenceChain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rhp-gate/build-TestSubmissionEvidenceChain.log",
+      "log_sha256": "1ff5f1bc37befb0e",
+      "notes": "2026-12-05T10:46:19 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 40 项全通过；可执行文件构建时间 2026-12-05T10:11:48；日志 1207 字节 / 14 行，SHA256 前缀 1ff5f1bc37befb0e；汇总行：[#13][ObjectLogger:1] === TestSubmissionEvidenceChain: 40 项全部通过 ==="
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-gate/build-TestGlobalSSBORowRange.log",
+      "log_sha256": "d08c28d4e8a6d1a5",
+      "notes": "2026-12-05T10:46:20 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，汇总行为全部通过且失败断言数为 0；可执行文件构建时间 2026-12-05T10:11:51；日志 2596 字节 / 26 行，SHA256 前缀 d08c28d4e8a6d1a5；汇总行：[#25][ObjectLogger:1] === TestGlobalSSBORowRange: 全部测试通过 ==="
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestFrameSubmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 893,
+      "log": "logs/rhp-gate/build-TestFrameSubmission.log",
+      "log_sha256": "bb6af95da3067d8c",
+      "notes": "2026-12-05T10:46:20 在 build 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 893 项全通过；可执行文件构建时间 2026-12-05T09:28:31；日志 15421 字节 / 84 行，SHA256 前缀 bb6af95da3067d8c；汇总行：[#82][ObjectLogger:1] === TestFrameSubmission: 893 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceBorrow.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 238,
+      "log": "logs/rhp-gate/build-bridge-TestResourceBorrow.log",
+      "log_sha256": "1328087a34ded0d7",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 238 项全通过；可执行文件构建时间 2026-12-05T03:09:17；日志 214 字节 / 4 行，SHA256 前缀 1328087a34ded0d7；汇总行：[#3][ObjectLogger:1] === TestResourceBorrow: 238 项全部通过 ==="
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSlotMapCapacity.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 465,
+      "log": "logs/rhp-gate/build-bridge-TestSlotMapCapacity.log",
+      "log_sha256": "91bd5a74dd4cf9d9",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 465 项全通过；可执行文件构建时间 2026-12-05T03:09:19；日志 216 字节 / 4 行，SHA256 前缀 91bd5a74dd4cf9d9；汇总行：[#3][ObjectLogger:1] === TestSlotMapCapacity: 465 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceDomainResolve",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomainResolve.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 86,
+      "log": "logs/rhp-gate/build-bridge-TestResourceDomainResolve.log",
+      "log_sha256": "f76087ba77ad4066",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 86 项全通过；可执行文件构建时间 2026-12-05T03:09:21；日志 227 字节 / 4 行，SHA256 前缀 f76087ba77ad4066；汇总行：[#3][ObjectLogger:1] === TestResourceDomainResolve: 86 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDomain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rhp-gate/build-bridge-TestResourceDomain.log",
+      "log_sha256": "c713c9fdf7314df2",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 101 项全通过；可执行文件构建时间 2026-12-05T01:32:06；日志 214 字节 / 4 行，SHA256 前缀 c713c9fdf7314df2；汇总行：[#3][ObjectLogger:1] === TestResourceDomain: 101 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCore.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 105,
+      "log": "logs/rhp-gate/build-bridge-TestResourceHandleCore.log",
+      "log_sha256": "69e9fb4b8487e3ef",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 105 项全通过；可执行文件构建时间 2026-12-05T03:09:23；日志 222 字节 / 4 行，SHA256 前缀 69e9fb4b8487e3ef；汇总行：[#3][ObjectLogger:1] === TestResourceHandleCore: 105 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceHandleCodec",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceHandleCodec.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 48,
+      "log": "logs/rhp-gate/build-bridge-TestResourceHandleCodec.log",
+      "log_sha256": "11f8cd155322736c",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 48 项全通过；可执行文件构建时间 2026-12-05T01:32:12；日志 223 字节 / 4 行，SHA256 前缀 11f8cd155322736c；汇总行：[#3][ObjectLogger:1] === TestResourceHandleCodec: 48 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 94,
+      "log": "logs/rhp-gate/build-bridge-TestResourceLifecycle.log",
+      "log_sha256": "76d8b98c50bc67c4",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 94 项全通过；可执行文件构建时间 2026-12-04T21:03:29；日志 227 字节 / 4 行，SHA256 前缀 76d8b98c50bc67c4；汇总行：[#3][ObjectLogger:1] === TestResourceLifecycle: 94 项通过，0 项失败 ==="
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceDependencyGraph.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 233,
+      "log": "logs/rhp-gate/build-bridge-TestResourceDependencyGraph.log",
+      "log_sha256": "ed6ed57cefd47b03",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 233 项全通过；可执行文件构建时间 2026-12-05T03:09:27；日志 232 字节 / 4 行，SHA256 前缀 ed6ed57cefd47b03；汇总行：[#3][ObjectLogger:1] === TestResourceDependencyGraph: 233 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceTelemetryLedger.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 22,
+      "log": "logs/rhp-gate/build-bridge-TestResourceTelemetryLedger.log",
+      "log_sha256": "2eab60145c15bae5",
+      "notes": "2026-12-05T10:46:20 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 22 项全通过；可执行文件构建时间 2026-12-05T03:09:29；日志 231 字节 / 4 行，SHA256 前缀 2eab60145c15bae5；汇总行：[#3][ObjectLogger:1] === TestResourceTelemetryLedger: 22 项全部通过 ==="
+    },
+    {
+      "name": "TestResourceReleaseContext",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestResourceReleaseContext.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 4210,
+      "log": "logs/rhp-gate/build-bridge-TestResourceReleaseContext.log",
+      "log_sha256": "f6eb4f69951d068b",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 4210 项全通过；可执行文件构建时间 2026-12-05T00:41:17；日志 231 字节 / 4 行，SHA256 前缀 f6eb4f69951d068b；汇总行：[#3][ObjectLogger:1] === TestResourceReleaseContext: 4210 项全部通过 ==="
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementTransaction.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 222,
+      "log": "logs/rhp-gate/build-bridge-TestRetirementTransaction.log",
+      "log_sha256": "50aa7ff55d877466",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 222 项全通过；可执行文件构建时间 2026-12-05T10:13:13；日志 228 字节 / 4 行，SHA256 前缀 50aa7ff55d877466；汇总行：[#3][ObjectLogger:1] === TestRetirementTransaction: 222 项全部通过 ==="
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementQueueSource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 67,
+      "log": "logs/rhp-gate/build-bridge-TestRetirementQueueSource.log",
+      "log_sha256": "3dc6e69e24c63a96",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 67 项全通过；可执行文件构建时间 2026-12-05T10:13:17；日志 227 字节 / 4 行，SHA256 前缀 3dc6e69e24c63a96；汇总行：[#3][ObjectLogger:1] === TestRetirementQueueSource: 67 项全部通过 ==="
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementReservation.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 100,
+      "log": "logs/rhp-gate/build-bridge-TestRetirementReservation.log",
+      "log_sha256": "775e4f8ca3ea1089",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 100 项全通过；可执行文件构建时间 2026-12-05T10:13:22；日志 228 字节 / 4 行，SHA256 前缀 775e4f8ca3ea1089；汇总行：[#3][ObjectLogger:1] === TestRetirementReservation: 100 项全部通过 ==="
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRetirementCredentialClock.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-gate/build-bridge-TestRetirementCredentialClock.log",
+      "log_sha256": "8e30114dbc4fe938",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，汇总行为全部通过且失败断言数为 0；可执行文件构建时间 2026-12-05T10:13:26；日志 3751 字节 / 36 行，SHA256 前缀 8e30114dbc4fe938；汇总行：[#35][ObjectLogger:1] === TestRetirementCredentialClock: 全部测试通过 ==="
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestUnloadAdmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 118,
+      "log": "logs/rhp-gate/build-bridge-TestUnloadAdmission.log",
+      "log_sha256": "91c7090ec54f554a",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 118 项全通过；可执行文件构建时间 2026-12-05T03:09:41；日志 216 字节 / 4 行，SHA256 前缀 91c7090ec54f554a；汇总行：[#3][ObjectLogger:1] === TestUnloadAdmission: 118 项全部通过 ==="
+    },
+    {
+      "name": "TestRegistryCommit",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestRegistryCommit.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 101,
+      "log": "logs/rhp-gate/build-bridge-TestRegistryCommit.log",
+      "log_sha256": "1fbbf18971e7d2f2",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 101 项全通过；可执行文件构建时间 2026-12-05T03:09:43；日志 214 字节 / 4 行，SHA256 前缀 1fbbf18971e7d2f2；汇总行：[#3][ObjectLogger:1] === TestRegistryCommit: 101 项全部通过 ==="
+    },
+    {
+      "name": "TestManagedResource",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestManagedResource.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 353,
+      "log": "logs/rhp-gate/build-bridge-TestManagedResource.log",
+      "log_sha256": "39fb4c7d2aa236c7",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 353 项全通过；可执行文件构建时间 2026-12-05T10:13:34；日志 216 字节 / 4 行，SHA256 前缀 39fb4c7d2aa236c7；汇总行：[#3][ObjectLogger:1] === TestManagedResource: 353 项全部通过 ==="
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestModelTemplateHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 16,
+      "log": "logs/rhp-gate/build-bridge-TestModelTemplateHandleLifecycle.log",
+      "log_sha256": "ca44a054f504871d",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 16 项全通过；可执行文件构建时间 2026-12-05T10:13:39；日志 242 字节 / 4 行，SHA256 前缀 ca44a054f504871d；汇总行：[#3][ObjectLogger:17] === TestModelTemplateHandleLifecycle: 16 项全部通过 ==="
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPrimitiveHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rhp-gate/build-bridge-TestPrimitiveHandleLifecycle.log",
+      "log_sha256": "eca657906712c11c",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 40 项全通过；可执行文件构建时间 2026-12-05T10:13:43；日志 234 字节 / 4 行，SHA256 前缀 eca657906712c11c；汇总行：[#3][ObjectLogger:17] === TestPrimitiveHandleLifecycle: 40 项全部通过 ==="
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 235,
+      "log": "logs/rhp-gate/build-bridge-TestBufferHandleLifecycle.log",
+      "log_sha256": "b89e52cde18c4c6c",
+      "notes": "2026-12-05T10:46:21 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 235 项全通过；可执行文件构建时间 2026-12-05T10:13:50；日志 3092 字节 / 32 行，SHA256 前缀 b89e52cde18c4c6c；汇总行：[#31][ObjectLogger:1] === TestBufferHandleLifecycle: 235 项全部通过 ==="
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestTextureHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 20,
+      "log": "logs/rhp-gate/build-bridge-TestTextureHandleLifecycle.log",
+      "log_sha256": "0b95beec26da813f",
+      "notes": "2026-12-05T10:46:22 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 20 项全通过；可执行文件构建时间 2026-12-05T10:13:54；日志 230 字节 / 4 行，SHA256 前缀 0b95beec26da813f；汇总行：[#3][ObjectLogger:14] === TestTextureHandleLifecycle: 20 项全部通过 ==="
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestMaterialRecipeHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 13,
+      "log": "logs/rhp-gate/build-bridge-TestMaterialRecipeHandleLifecycle.log",
+      "log_sha256": "669d22c3c720385a",
+      "notes": "2026-12-05T10:46:22 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 13 项全通过；可执行文件构建时间 2026-12-05T10:13:57；日志 243 字节 / 4 行，SHA256 前缀 669d22c3c720385a；汇总行：[#3][ObjectLogger:1] === TestMaterialRecipeHandleLifecycle: 13 项全部通过 ==="
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestPipelineHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 8,
+      "log": "logs/rhp-gate/build-bridge-TestPipelineHandleLifecycle.log",
+      "log_sha256": "aaf91933949f2d59",
+      "notes": "2026-12-05T10:46:22 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 8 项全通过；可执行文件构建时间 2026-12-05T10:14:00；日志 230 字节 / 4 行，SHA256 前缀 aaf91933949f2d59；汇总行：[#3][ObjectLogger:1] === TestPipelineHandleLifecycle: 8 项全部通过 ==="
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestDeferredRetirementQueue.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 386,
+      "log": "logs/rhp-gate/build-bridge-TestDeferredRetirementQueue.log",
+      "log_sha256": "b74be27f7088e7a8",
+      "notes": "2026-12-05T10:46:22 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 386 项全通过；可执行文件构建时间 2026-12-05T10:14:05；日志 232 字节 / 4 行，SHA256 前缀 b74be27f7088e7a8；汇总行：[#3][ObjectLogger:1] === TestDeferredRetirementQueue: 386 项全部通过 ==="
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionTracker.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-gate/build-bridge-TestSubmissionTracker.log",
+      "log_sha256": "5a017c6991f374cb",
+      "notes": "2026-12-05T10:46:22 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，汇总行为全部通过且失败断言数为 0；可执行文件构建时间 2026-12-05T09:02:48；日志 34175 字节 / 247 行，SHA256 前缀 5a017c6991f374cb；汇总行：[#246][ObjectLogger:1] [TestSubmissionTracker] PASS"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestSubmissionEvidenceChain.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 40,
+      "log": "logs/rhp-gate/build-bridge-TestSubmissionEvidenceChain.log",
+      "log_sha256": "b68ef4df77a3e5b7",
+      "notes": "2026-12-05T10:46:22 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 40 项全通过；可执行文件构建时间 2026-12-05T10:14:10；日志 1214 字节 / 14 行，SHA256 前缀 b68ef4df77a3e5b7；汇总行：[#13][ObjectLogger:1] === TestSubmissionEvidenceChain: 40 项全部通过 ==="
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestGlobalSSBORowRange.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "log": "logs/rhp-gate/build-bridge-TestGlobalSSBORowRange.log",
+      "log_sha256": "bee5094b632cd46e",
+      "notes": "2026-12-05T10:46:22 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，汇总行为全部通过且失败断言数为 0；可执行文件构建时间 2026-12-05T10:14:13；日志 2603 字节 / 26 行，SHA256 前缀 bee5094b632cd46e；汇总行：[#25][ObjectLogger:1] === TestGlobalSSBORowRange: 全部测试通过 ==="
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestFrameSubmission.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 893,
+      "log": "logs/rhp-gate/build-bridge-TestFrameSubmission.log",
+      "log_sha256": "5dcb6551406ae825",
+      "notes": "2026-12-05T10:46:22 在 build-bridge 配置下直接运行可执行文件，cwd=E:\\ULRE，exit=0，断言 893 项全通过；可执行文件构建时间 2026-12-05T09:02:55；日志 15428 字节 / 84 行，SHA256 前缀 5dcb6551406ae825；汇总行：[#82][ObjectLogger:1] === TestFrameSubmission: 893 项全部通过 ==="
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestGeometryRetirement.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 426,
+      "log": "logs/rhp-gate/TestGeometryRetirement-build.log",
+      "log_sha256": "27f6a1daf424f6c9",
+      "notes": "2026-12-05T10:47:40 在 build 配置下由本门禁单独构建（cmake --build build --config Debug --target TestGeometryRetirement --parallel 1，构建日志 logs/rhp-gate/geombuild-build-r2.log，exit=0，见 rhp-gate-matrix-r2.txt）后直接运行可执行文件，cwd=E:\\ULRE，exit=0，426 项断言全通过；可执行文件构建时间 2026-12-05T10:47:39；运行日志 20136 字节 / 182 行，SHA256 前缀 27f6a1daf424f6c9；汇总行：[#181][ObjectLogger:14] === TestGeometryRetirement: 426 项全部通过 ==="
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestGeometryRetirement.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": 426,
+      "log": "logs/rhp-gate/TestGeometryRetirement-build-bridge.log",
+      "log_sha256": "e899f82dbc90be5e",
+      "notes": "2026-12-05T10:47:43 在 build-bridge 配置下由本门禁单独构建（cmake --build build-bridge --config Debug --target TestGeometryRetirement --parallel 1，构建日志 logs/rhp-gate/geombuild-build-bridge-r2.log，exit=0，见 rhp-gate-matrix-r2.txt）后直接运行可执行文件，cwd=E:\\ULRE，exit=0，426 项断言全通过；可执行文件构建时间 2026-12-05T10:47:43；运行日志 20143 字节 / 182 行，SHA256 前缀 e899f82dbc90be5e；汇总行：[#181][ObjectLogger:14] === TestGeometryRetirement: 426 项全部通过 ==="
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-TestSubmissionEvidenceGPU.log",
+      "log_sha256": "598e8fd02ccafe07",
+      "notes": "2026-12-05T10:47:29 在 build 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.88 秒；--timeout 180 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 59863 字节，SHA256 前缀 598e8fd02ccafe07；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-TestDeferredRetirementGPU.log",
+      "log_sha256": "6c9f69faf65d9524",
+      "notes": "2026-12-05T10:47:30 在 build 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.59 秒；--timeout 300 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 69143 字节，SHA256 前缀 6c9f69faf65d9524；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-TestHotUnloadStressGPU.log",
+      "log_sha256": "65e8a8d3c80cfe04",
+      "notes": "2026-12-05T10:47:30 在 build 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.80 秒；--timeout 600 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 52398 字节，SHA256 前缀 65e8a8d3c80cfe04；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferTransferCapGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-TestBufferTransferCapGPU.log",
+      "log_sha256": "a4055e5d06ff791a",
+      "notes": "2026-12-05T10:47:31 在 build 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.54 秒；--timeout 180 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 54027 字节，SHA256 前缀 a4055e5d06ff791a；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestBufferUploadUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferUploadUsesGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-TestBufferUploadUsesGPU.log",
+      "log_sha256": "95567872fd832916",
+      "notes": "2026-12-05T10:47:32 在 build 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.59 秒；--timeout 180 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 57601 字节，SHA256 前缀 95567872fd832916；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-TestBufferRetireGPU.log",
+      "log_sha256": "52a6217a3e8b52ef",
+      "notes": "2026-12-05T10:47:33 在 build 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 1.00 秒；--timeout 180 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 55958 字节，SHA256 前缀 52a6217a3e8b52ef；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-bridge-TestSubmissionEvidenceGPU.log",
+      "log_sha256": "637921e10b9a985d",
+      "notes": "2026-12-05T10:47:33 在 build-bridge 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.83 秒；--timeout 180 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 60376 字节，SHA256 前缀 637921e10b9a985d；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-bridge-TestDeferredRetirementGPU.log",
+      "log_sha256": "0c977a3c1adf282e",
+      "notes": "2026-12-05T10:47:34 在 build-bridge 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.64 秒；--timeout 300 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 69657 字节，SHA256 前缀 0c977a3c1adf282e；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-bridge-TestHotUnloadStressGPU.log",
+      "log_sha256": "50168ffe73f7819e",
+      "notes": "2026-12-05T10:47:36 在 build-bridge 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 1.49 秒；--timeout 600 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 52911 字节，SHA256 前缀 50168ffe73f7819e；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferTransferCapGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-bridge-TestBufferTransferCapGPU.log",
+      "log_sha256": "c9585c91eccdd980",
+      "notes": "2026-12-05T10:47:36 在 build-bridge 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.56 秒；--timeout 180 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 54541 字节，SHA256 前缀 c9585c91eccdd980；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestBufferUploadUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferUploadUsesGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-bridge-TestBufferUploadUsesGPU.log",
+      "log_sha256": "a42cf35b3938684c",
+      "notes": "2026-12-05T10:47:37 在 build-bridge 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.51 秒；--timeout 180 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 58120 字节，SHA256 前缀 a42cf35b3938684c；汇总行：100% tests passed out of 1"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 180 -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "assertions": null,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\logs\\rhp-gate\\ctest-build-bridge-TestBufferRetireGPU.log",
+      "log_sha256": "4cdb65c4efc70de6",
+      "notes": "2026-12-05T10:47:37 在 build-bridge 配置下以 ctest 有界超时运行于真实设备，cwd=E:\\ULRE，exit=0，耗时 0.54 秒；--timeout 180 未触发、外层未被击杀、非 SKIP；device 取自输出中的 PhysicalDevice 行；日志 56474 字节，SHA256 前缀 4cdb65c4efc70de6；汇总行：100% tests passed out of 1"
+    }
+  ],
+  "deliverables": [
+    "doc/resource-handle-rp-gate.md：Buffer 真实闭环门禁与生产旁路复核记录（446 行）。第 1 节 7 条权威退出判据；第 2 节核验环境（HEAD、分支、双配置、AMD Radeon RX 6700 XT 与 Vulkan API 1.4、ctest 作为 GPU 有界超时载体的成文偏差）；第 3 节前置链 10 份证据在当前 HEAD 复核；第 4 节 4.1 至 4.9 共 59 条逐条条件审计并附源码与测试锚点；第 5 节 20 项生产旁路普查与结论；第 6 节实测矩阵（6.1 构建、6.2 CPU 直跑、6.3 GPU 直跑、6.4 TIMEOUT 与有界运行、6.5 Validation 逐条归因、6.6 八环节接线与负向对照、6.7 引用与分配对账）；第 7 节 SKIP 不解锁 R4/R5 的论证；第 8 节未证明事项与假设；第 9 节结论：rhp-gate 判定通过，允许进入 R4。"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestGeometryRetirement --parallel 1",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T10:47:22",
+    "notes": "驱动脚本 files/close_build.py、gpu_build.py、direct_run.py、gpu_run.py、gpu_ctest.py（会话产物，不入库）：两配置各先串行构建 6 个生产库，再串行构建 28 个测试目标，任一退出码非 0 立即中止；构建计数口径见文档第 6.1 节（2 配置 × 每配置 6 个生产库与 28 个测试目标 = 68 次，全部 exit=0），另记录 12 次 GPU 测试目标与 2 次 TestGeometryRetirement 目标的显式重建，同样全部 exit=0。本文件所有测试记录的运行时间在 2026-12-05T10:44:45 至 10:50:35 之间，均晚于审计文档提交 975ce49dd（10:44:26），即在包含该文档的 HEAD 上重跑，非旧产物复用。"
+  },
+  "notes": [
+    "本步是 R3 出口门禁，交付物为 doc/resource-handle-rp-gate.md（446 行），任务图中 kind 为 implementation，故以该审计文档作为唯一 sources 条目；sources 只有文档、不含公共头文件，不触发公共头必须附 build-bridge 测试的规则，但本轮仍收录 build-bridge 配置的 29 次 CPU 运行与 6 次 GPU 运行。",
+    "tests 共 70 条 = 58 条 CPU 直跑（28 个测试目标 × build 与 build-bridge 两配置 = 56 条，另有 TestGeometryRetirement × 两配置 = 2 条，各 426 项断言）+ 12 条 GPU ctest 有界超时记录（6 个 GPU 目标 × 两配置）。GPU 另有 12 次直接运行记录，只写进文档第 6.3 节而不重复进 tests：门禁脚本第 222 至 223 行会把「GPU 记成直跑」判为不合格。",
+    "用户口头要求「不要用 ctest，直接跑 exe 并记录输出日志」；本仓库成文门禁要求 GPU 测试必须带 --timeout 且有真实 device，两者仅在 GPU 载体上冲突，故 CPU 侧 56 条全部为直接运行可执行文件，仅 GPU 侧 12 条改用 ctest --timeout 承载，该偏差及其依据已在文档第 2 节与第 7 节写明。",
+    "第 3 节前置复核为当前 HEAD 上的递归重跑：10 份证据文件（rh0-evidence-gate、R3 核心底座 5 步、R3 试点 4 步）全部 exit=0 且 PASS，验收条目 met 数与声明数一致；门禁脚本第 406 行要求重跑前置证据，本记录不是历史结论的照抄。",
+    "门禁自测 test-resource-task-evidence.ps1 的 55 项用例在本证据文件生成后单独运行，结果与 check 脚本的 PASS 行一并记入文档第 6 节口径。",
+    "本轮 GPU 日志中 Validation 相关 VUID 标识共 40 条（CPU 侧 28 条、GPU 侧 12 条），4 个试点测试无该标识记录属预期（未触发被检测项），已按零值如实列出而非隐去。"
+  ]
+}
