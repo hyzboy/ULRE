@@ -301,7 +301,8 @@
         "rh2-borrow",
         "rh4-geometry-owner",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-texture-owner",

@@ -1531,3 +1531,23 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
 **停下更新计划并汇报**，不得实现时临时决定。本节已授权的唯一公共 API 变更：
 `BorrowPrimitive` 新增、`GeometryData` 获取路径视图化（`PrimitiveAssetView` +
 `BorrowPrimitiveAsset()`，移除裸 `GetPrimitiveAsset()`）、4e/4f 的字段退役。
+
+### 23.9 Step 5 整体验收（rh4-primitive-consumers 收口）
+
+**双配置全量构建**（`scripts/ci/build-baseline.ps1`，A 层=ULRE 自有 src/example/inc/ShaderLibrary）：
+- Debug：首轮 `-Jobs 4` 触发 30 条 `LNK1163 invalid selection for COMDAT section`（并行竞争损坏 obj，跨 ECS.Render/Vulkan）；一次 `-Jobs 1 -SkipConfigure -SkipTest` 串行增量重试即全部修复，**A 层错误归零**，无需删除任何 obj/lib/tlog。
+- Release：直接 `-Jobs 1` 串行，无 COMDAT 损坏，**A 层错误=0**。
+- 两配置均仅剩既有无关错误：`WasmCScriptHost_codegen` MSB8066（reflect 自定义构建 exit 1）、`src-evaluate` 缺 `sndfile.lib`（Debug LNK1104 / Release LNK1181）。基线脚本对未归类的 MSB8066 保守判 rc=1，A 层实质全绿。
+
+**双配置全量 CPU 套件**（`ctest --test-dir build -C Debug/Release --timeout 300`，321 用例）：
+- Debug：315/321 通过，6 项失败（BidirectionalMapStressTest 超时、TestCSMIncrementalPass、TestPbrGridDataBlock、TestTextureArraySpec、TestMultiMaterialModelTemplate SEGFAULT、GPUModelChessboardStress）。
+- Release：316/321 通过，5 项失败（TestCSMIncrementalPass、TestPbrGridDataBlock、TestTextureArraySpec、TestMultiMaterialModelTemplate SEGFAULT、GPUModelChessboardStress）。
+- 两配置失败集合均 ⊆ 既有 7 项历史无关失败，**零新增回归**。
+
+**26 项定向回归**（22 项 + 4f 变体面 4 项，逐条锚定 `-R ^Name$`，双配置）：全部 EXIT=0。
+
+**有界 GPU 验收**（TestSubmissionEvidenceGPU / TestDeferredRetirementGPU / TestHotUnloadStressGPU，`--timeout 180`，双配置共 6 次）：全部 EXIT=0、**零 SKIP**，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4。
+
+**bridge 配置**（ULRE_ENABLE_DEBUG_BRIDGE=ON）：构建 TestPrimitiveHandleLifecycle + ULRE.ECS.Core/Render EXIT=0；`TestPrimitiveHandleLifecycle` **220 项全部通过**。
+
+**核心契约**：`TestPrimitiveHandleLifecycle` 220 项（含 4f 变体自持存储：外部数组销毁后变体仍可读、拷贝/移动独立缓冲、purpose 回退链不变）；红态删 `CopyFrom` 深拷贝 ⇒ 210/10 精确失败（见 §23.6 4f）。

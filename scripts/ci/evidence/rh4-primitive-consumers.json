@@ -1,0 +1,568 @@
+{
+  "task": "rh4-primitive-consumers",
+  "kind": "implementation",
+  "commit": "1a291a04bdcdf2252520c49c52106a9290693e22",
+  "prerequisites": [
+    {
+      "id": "rh2-borrow",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-borrow.json",
+      "commit": "fadf1b2e2"
+    },
+    {
+      "id": "rh4-geometry-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-geometry-owner.json",
+      "commit": "5cc82cbb9"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "4b 几何句柄携带：装配同源、拷贝/移动携带、退休失效、错域不命中",
+      "evidence": "doc/resource-handle-r4-correction.md §23.7 4b：TestPrimitiveHandleLifecycle 断言 GetGeometryHandle() 与 entry->geometry_handle 同源、拷贝/移动携带句柄、几何退休后 IsGeometryHandleAlive 为假、错域/无效句柄不命中、5 参 ctor 对入表资产回填对栈资产无效；Debug/Release 双配置 PH 220 项全部通过",
+      "status": "met"
+    },
+    {
+      "item": "4c 借用就绪门禁：成功放行、失败 fail-closed、归还后退休推进",
+      "evidence": "§23.7 4c：PH 断言借用成功且就绪放行、借用失败（退休/清表）fail-closed、借用归还后退休可立即推进无泄漏占用、无注册表上下文不就绪、同步手工来源行为不变；TestResourceBorrow 双配置回归全绿",
+      "status": "met"
+    },
+    {
+      "item": "4d 几何获取视图化：消费端无裸逃逸、inline 自持不变、空视图 fail-closed",
+      "evidence": "§23.7 4d：GeometryData.h nested PrimitiveAssetView（borrow+inline_asset，禁拷贝可移动，Get() 优先 borrow），消费端零 GetPrimitiveAsset() 裸持源码契约；句柄失效/无注册表返回空视图 fail-closed、租约归还计数正确、拓扑通知/去重回归；TestModelStreamingSystem 双配置全绿",
+      "status": "met"
+    },
+    {
+      "item": "4e geometry_asset_ 观察指针退役（geometry_ 承载字段保留至 rh4-model-owner）",
+      "evidence": "§23.6/§23.7 4e：PrimitiveAsset.h 零 geometry_asset_/GetGeometryAsset()，GetGeometry() 简化为 return geometry_、IsGeometryReady() 简化为 GetGeometry()!=nullptr；流式终态检测经 BorrowGeometry+GetPayloadState()。geometry_ 为 GetGeometry() 承载字段（14+ 处生产消费），依 §23.5 边界保留至 rh4-model-owner，本步不引入全局句柄解析机制",
+      "status": "met"
+    },
+    {
+      "item": "4f 变体自持存储：外部数组销毁后变体仍可读、拷贝/移动独立缓冲、ctor 签名不变",
+      "evidence": "§23.6/§23.7 4f：variants_ 改自持 hgl::ValueArray<PrimitiveVariant>（值语义），4 个数据 ctor 签名一律不变故生产调用点零改动；CopyFrom 按值深拷贝、MoveFrom=CopyFrom+清源且含分配故 move 不标 noexcept；外部数组销毁后变体仍可读、拷贝/移动索引一致且独立缓冲、purpose 回退链不变；PH 186→220 项，红态删 CopyFrom 深拷贝精确捕获 210 通过/10 失败",
+      "status": "met"
+    },
+    {
+      "item": "双配置全量构建 A 层归零 + CPU 套件无新增回归 + 有界 GPU 验收",
+      "evidence": "§23.9：Debug/Release 全量串行构建 A 层错误=0（Debug 首轮 -Jobs 4 触发 30 条 LNK1163 COMDAT 损坏，一次 -Jobs 1 串行增量重试全部修复），仅剩 WasmCScriptHost_codegen MSB8066 与 src-evaluate 缺 sndfile.lib（Debug LNK1104/Release LNK1181）；Debug CPU 315/321（6 失败）、Release 316/321（5 失败），失败集合全部⊆既有 7 项历史失败；GPU 三件套×2 配置=6 次全部 EXIT=0 零 SKIP，AMD Radeon RX 6700 XT Vulkan 1.4",
+      "status": "met"
+    },
+    {
+      "item": "26 项定向回归双配置逐条锚定全绿",
+      "evidence": "§23.9：22 项既有 + 4f 变体面 4 项（TestStaticMeshMultiMaterial/TestStaticMeshModelProgressive/TestGPUModelComponents/TestAssetReflection），逐条 ctest -R ^Name$ 锚定，Debug 与 Release 各 26 次全部 EXIT=0",
+      "status": "met"
+    },
+    {
+      "item": "bridge 配置回归",
+      "evidence": "§23.9：build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）Debug 构建 TestPrimitiveHandleLifecycle + ULRE.ECS.Core/Render EXIT=0 零错误；ctest TestPrimitiveHandleLifecycle 日志确认 220 项全部通过",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/asset/PrimitiveAsset.h",
+    "inc/hgl/graph/asset/PrimitiveAssetRegistry.h",
+    "src/ecs/tests/TestPrimitiveHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestAssetDependencyGraph",
+      "command": "ctest --test-dir build -C Debug -R ^TestAssetDependencyGraph$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGeometryAssetFile",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryAssetFile$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryAssetOwnership$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGeometryPreset",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryPreset$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRecipeHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestModelDependencyExtractor",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelDependencyExtractor$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestModelStreamingSystem",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelStreamingSystem$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：流式终态检测改借用语义（BorrowGeometry+GetPayloadState）未回归"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestPrimitiveAssetFile",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveAssetFile$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：PH 220 项全部通过（含 4f 变体自持存储与拷贝/移动独立缓冲）"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceBorrow$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：借用 RAII/租约归还/嵌套借用安全未回归"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceDependencyGraph$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementQueueSource$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementReservation$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementTransaction$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "ctest --test-dir build -C Debug -R ^TestSlotMapCapacity$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestStaticMeshMultiMaterial",
+      "command": "ctest --test-dir build -C Debug -R ^TestStaticMeshMultiMaterial$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestStaticMeshModelProgressive",
+      "command": "ctest --test-dir build -C Debug -R ^TestStaticMeshModelProgressive$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGPUModelComponents",
+      "command": "ctest --test-dir build -C Debug -R ^TestGPUModelComponents$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 模型组件契约回归；按设计不创建 graphics context，属 CPU 侧判定，真实设备路径由三个 *GPU 测试覆盖",
+      "device": "无 Vulkan 设备（CPU 侧模型契约，日志 graphics context is null）"
+    },
+    {
+      "name": "TestAssetReflection",
+      "command": "ctest --test-dir build -C Debug -R ^TestAssetReflection$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestAssetDependencyGraph",
+      "command": "ctest --test-dir build -C Release -R ^TestAssetDependencyGraph$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementQueue$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGeometryAssetFile",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryAssetFile$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryAssetOwnership$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGeometryPreset",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryPreset$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryRetirement$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialRecipeHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestModelDependencyExtractor",
+      "command": "ctest --test-dir build -C Release -R ^TestModelDependencyExtractor$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestModelStreamingSystem",
+      "command": "ctest --test-dir build -C Release -R ^TestModelStreamingSystem$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：流式终态检测改借用语义（BorrowGeometry+GetPayloadState）未回归"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestModelTemplateHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestPipelineHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestPrimitiveAssetFile",
+      "command": "ctest --test-dir build -C Release -R ^TestPrimitiveAssetFile$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestPrimitiveHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：PH 220 项全部通过（含 4f 变体自持存储与拷贝/移动独立缓冲）"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceBorrow$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：借用 RAII/租约归还/嵌套借用安全未回归"
+    },
+    {
+      "name": "TestResourceDependencyGraph",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceDependencyGraph$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestRetirementQueueSource",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementQueueSource$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestRetirementReservation",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementReservation$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestRetirementTransaction",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementTransaction$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestSlotMapCapacity",
+      "command": "ctest --test-dir build -C Release -R ^TestSlotMapCapacity$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestStaticMeshMultiMaterial",
+      "command": "ctest --test-dir build -C Release -R ^TestStaticMeshMultiMaterial$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestStaticMeshModelProgressive",
+      "command": "ctest --test-dir build -C Release -R ^TestStaticMeshModelProgressive$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestGPUModelComponents",
+      "command": "ctest --test-dir build -C Release -R ^TestGPUModelComponents$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 模型组件契约回归；按设计不创建 graphics context，属 CPU 侧判定，真实设备路径由三个 *GPU 测试覆盖",
+      "device": "无 Vulkan 设备（CPU 侧模型契约，日志 graphics context is null）"
+    },
+    {
+      "name": "TestAssetReflection",
+      "command": "ctest --test-dir build -C Release -R ^TestAssetReflection$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：句柄/退休/依赖/资产路径定向回归未回归"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestSubmissionEvidenceGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestHotUnloadStressGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge 配置（ULRE_ENABLE_DEBUG_BRIDGE=ON）PH 220 项全部通过"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/asset/PrimitiveAsset.h",
+    "inc/hgl/graph/asset/PrimitiveAssetRegistry.h",
+    "src/ecs/tests/TestPrimitiveHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestPrimitiveHandleLifecycle ULRE.ECS.Core ULRE.ECS.Render -- /nologo /v:m /m:1 /p:BuildInParallel=false",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T03:57:08",
+    "notes": "另做 Debug/Release 全量串行构建（-Jobs 1 /p:BuildInParallel=false）；Debug 首轮 -Jobs 4 触发 30 条 LNK1163 COMDAT 并行竞争损坏，一次 -Jobs 1 串行增量重试即全部修复无需删 obj/lib。两配置 A 层错误=0，仅剩既有无关错误：WasmCScriptHost_codegen MSB8066（reflect 自定义构建 exit 1）、src-evaluate 缺 sndfile.lib（Debug LNK1104/Release LNK1181）。bridge 配置另建 TestPrimitiveHandleLifecycle ULRE.ECS.Core ULRE.ECS.Render 通过。"
+  },
+  "notes": "4e 边界澄清（§23.6，F117）：原字面要求删 geometry_ 与 geometry_asset_，但 geometry_ 是 GetGeometry() 承载字段（registry 装配与 §23.3 规则 3 合法手工来源共用，14+ 处生产消费），删它需引入全局句柄解析机制并迁 legacy 手工线（§23.5 明令不在本步），故本步仅退役 geometry_asset_ 观察指针与 GetGeometryAsset()，geometry_ 保留至 rh4-model-owner。4f 最小方案：4 个数据 ctor 签名一律不变故生产端零改动；Entry::variants 保留作装配期来源但 asset 构造即复制进自持存储，寿命依赖解除；MoveFrom 含分配故 move ctor/assign 不标 noexcept（标了会在 bad_alloc 时 terminate）。TestGPUModelComponents 名字含 GPU 但按设计不创建 graphics context，device 如实记录为无设备，真实设备 GPU 证据由 TestSubmissionEvidenceGPU/TestDeferredRetirementGPU/TestHotUnloadStressGPU 提供。"
+}
