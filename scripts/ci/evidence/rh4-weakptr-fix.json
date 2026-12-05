@@ -1,0 +1,153 @@
+{
+  "task": "rh4-weakptr-fix",
+  "kind": "implementation",
+  "commit": "807cd7c545f5cbd63fb7d8864382f8c7582b8790",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "commit 0ab95f45c rh2-dependencies：依赖图落地字段级持久租约与反向索引",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "commit b4f50a5fa rh2-registry-commit：登记事务改为真实预留 + 无分配提交",
+      "commit": "b4f50a5fa"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "commit 975ce49dd rhp-gate: 新增 Buffer 真实闭环门禁与生产旁路复核文档",
+      "commit": "975ce49dd"
+    },
+    {
+      "id": "rh4-correct-baseline",
+      "status": "done",
+      "evidence": "commit f4386980e rh4-correct-baseline：任务图与证据口径更正，本步的弱引用缺陷由该步 §2.4.1/§2.4.2 确认为生产内存安全缺陷",
+      "commit": "f4386980e"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "inc_ref_weak 重绑正确释放旧弱计数而非强计数",
+      "status": "met",
+      "evidence": "CMCore 子模组提交 0a7f37f92cccf4e0aff266c3a69506416fc461f0 把 inc/hgl/type/Smart.h 的 _Smart::inc_ref_weak（:365）中改绑前对旧目标的强释放 unref()（:352）改为弱释放 unref_weak()（:378），父仓提交 807cd7c54 推进 gitlink；原实现在弱持有者赋值路径上会提前销毁旧目标、弱计数不减、控制块永久泄漏、强计数可被推到 -1 而不触发 Delete()"
+    },
+    {
+      "item": "测试先能揭示缺陷，修复后通过",
+      "status": "met",
+      "evidence": "src/ecs/tests/TestSmartWeakRebind.cpp 先于库改动单独入库（commit 7cdf2bd80），在修复前实测 51 项中 29 通过 / 22 失败、exe 退出码 1（W2/W3/W6/W8/W9 五组为红，W1/W4/W5/W7 作为守护项两侧皆绿）；修复后同一 exe 输出「=== TestSmartWeakRebind: 51 项全部通过 ===」退出码 0，见 tests[1]"
+    },
+    {
+      "item": "覆盖活 A 到 B、空值、自赋值、复制、移动、旧强引用释放、最终析构次数、已过期目标、重复重绑",
+      "status": "met",
+      "evidence": "用例分九组：W1 空弱引用赋值守护、W2 活 A→B 改绑（旧目标强计数与弱计数各自核对）、W3 改绑后旧强引用释放与最终析构次数、W4 自赋值无副作用、W5 复制到弱引用、W6 移动语义下的弱计数守恒、W7 弱引用升级（try_lock_from_weak）行为不变、W8 已过期目标赋值不得二次递减、W9 重复重绑 A→B→A 的计数闭合；断言数 51，逐条打印组号，实测记录见 tests[0] 与 tests[1]"
+    },
+    {
+      "item": "不引入项目禁用的手写内存管理与 STL",
+      "status": "met",
+      "evidence": "测试只 include hgl/type/Smart.h 与 hgl/log/Log.h，只用 hgl::SharedPtr / hgl::WeakPtr，无 new/delete、无 STL 头与 STL 容器；控制块计数通过 WeakView<T> : public WeakPtr<T> 读取（sd 在 _Smart 中为 protected，故需该薄壳暴露 WeakRefs() 与 Block()，其定义须 using Base::operator=; 否则派生类赋值会隐藏 WeakPtr::operator=）；日志走 OBJECT_LOGGER + LogXxx 宏，main() 以 InitLogger(OS_TEXT(\"TestSmartWeakRebind\")) 初始化、失败返回 1"
+    },
+    {
+      "item": "核实影响面，只改必要的一处，其余可疑点单列不夹带",
+      "status": "met",
+      "evidence": "doc/resource-handle-r4-correction.md §6.2 记录 inc_ref_weak 的全部 4 个调用点（Smart.h:564、:570、:606、:612）均为弱持有者赋值路径，析构路径（:557、:599）本就正确，强引用升级走 try_lock_from_weak（:393，含 SharedArray::operator=(const WeakPtr<T>&) :526）不受影响；同时记录三处刻意未改的兄弟缺陷（:526 控制块类型不匹配、:305-309 拷贝构造产生第二个控制块、:478 弱→强→弱往返）留待后续步骤，避免把本步扩大为库级重写"
+    },
+    {
+      "item": "回归面无破坏",
+      "status": "met",
+      "evidence": "ctest --test-dir build -C Debug -L resource_handle 实测「100% tests passed out of 24」（含 #258 TestResourceHandleCore、#275 TestBufferHandleLifecycle、#304 TestSmartWeakRebind）；-R 单测三条各自 exit 0；全量 cmake --build build --config Debug 下 537 个可执行文件正常链接，仅剩 CMAudio/libsamplerate/tests/src-evaluate（缺 E:\\vcpkg\\installed\\x64-windows\\debug\\lib\\sndfile.lib）与 CMScript/examples/WasmCScript/WasmCScriptHost_codegen（reflect_codegen 工具缺失）两项环境阻塞，逐项定性与处置记录在 §6.5 与 notes"
+    },
+    {
+      "item": "基础库改动在两套配置下均验证",
+      "status": "met",
+      "evidence": "CMCore/inc/hgl/type/Smart.h 不在门禁双配置规则的正则 ^inc[/\\\\]hgl[/\\\\](core|vk|ecs|math)[/\\\\] 覆盖范围内，故该规则未要求 build-bridge 证据；仍按规则精神补做：重新配置 build-bridge 后 cmake --build build-bridge --config Debug --target TestSmartWeakRebind --parallel 4 exit 0（日志含 CMCore.vcxproj -> build-bridge\\out\\Windows_64_Debug\\CMCore.lib，即第二套配置的基础库确实随改动重编），ctest --test-dir build-bridge -C Debug -R ^TestSmartWeakRebind$ → Passed（ctest #314），见 tests[4]"
+    },
+    {
+      "item": "子模组交付在父仓侧可机械核验",
+      "status": "met",
+      "evidence": "实测 git cat-file -e HEAD:CMCore 返回 1（gitlink 指向的 commit 对象只存在于 .git/modules/CMCore，不在父仓对象库；同一 ref 的 git rev-parse 与 git ls-tree 可正常解析并显示 160000 commit），因此子模组内部路径与 gitlink 本身都不能作为 sources 声明；改用 scripts/ci/verify-submodule-commit.ps1 做四步核对（gitlink 模式、子模组提交存在且为当前 HEAD、父仓指针等于该提交、该提交 diff 改了声明文件并含指定特征），提交后实测全部 PASS，见 tests[5]；限制与后续门禁改法记入 §6.4 与 §5"
+    }
+  ],
+  "sources": [
+    "scripts/ci/verify-submodule-commit.ps1",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "tests": [
+    {
+      "name": "TestSmartWeakRebind",
+      "command": "ctest --test-dir build -C Debug -R ^TestSmartWeakRebind$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T16:25:30 运行（HEAD 已含修复提交 807cd7c54），输出「1/1 Test #304: TestSmartWeakRebind Passed 0.02 sec」与「100% tests passed out of 1」；同批单测 TestBufferHandleLifecycle（#275）与 TestResourceHandleCore（#258）各自 exit 0；标签 ecs, resource_handle, smart"
+    },
+    {
+      "name": "TestSmartWeakRebind",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestSmartWeakRebind.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T16:25:36 从仓库根直接运行以取断言计数，末行「[#3][ObjectLogger:1] === TestSmartWeakRebind: 51 项全部通过 ===」；修复前同一 exe 为 29 通过 / 22 失败、退出码 1，该红色结果由先前提交 7cdf2bd80 的入库记录承载"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T16:25:30 运行，1/1 Test #275 Passed。该测试此前在 ctest 下恒有 5 条断言失败，根因是 add_test 未设 WORKING_DIRECTORY 而用例按仓库相对路径读源文件（断言文案本身要求从仓库根运行）：同一 exe 从 E:\\ULRE 运行 286 项全通过，从 E:\\ULRE\\build 运行 217 通过 / 5 失败。提交 7d38ee19e 按同文件既有惯例把 CMAKE_SOURCE_DIR 写入 WORKING_DIRECTORY 后转绿"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceHandleCore$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T16:25:30 运行，1/1 Test #258 Passed；句柄核心不受本次基础库改动影响，作为旁证复跑"
+    },
+    {
+      "name": "TestSmartWeakRebind",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSmartWeakRebind$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T16:25:36 运行，1/1 Test #314 Passed；build-bridge 的 CMake 缓存早于新用例注册，故本次先重新配置再构建该目标（exit 0，日志含 CMCore.vcxproj -> build-bridge\\out\\Windows_64_Debug\\CMCore.lib）"
+    },
+    {
+      "name": "verify-submodule-commit",
+      "command": "pwsh -NoProfile -File scripts/ci/verify-submodule-commit.ps1 -Submodule CMCore -Commit 0a7f37f92cccf4e0aff266c3a69506416fc461f0 -Files inc/hgl/type/Smart.h -Pattern unref_weak",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T16:25:00 在提交 807cd7c54 之后运行，输出末行「verify-submodule-commit：全部核对通过（CMCore @ 0a7f37f92cccf4e0aff266c3a69506416fc461f0）」，逐项 PASS 含「父仓库 HEAD 的 gitlink 指向该子模组提交」「子模组提交改动了 inc/hgl/type/Smart.h」「diff 中出现声明的特征 'unref_weak'」；该脚本在指针尚未推进时如实报 FAIL（本步提交前实测 gitlink(5e1ce7c) != 提交(0a7f37f)），不是为通过而写的样板"
+    },
+    {
+      "name": "ShaderResourceSchemaRegressionGate",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\ShaderResourceSchemaRegressionGate.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T16:20 左右运行，exit=0 且 V2.primitive-variant-purpose 为 PASS；该工具此前因 PrimitiveVariant 新增 recipe_handle 字段而无法编译（6 处 C2440，用户提交 c81025a71 遗留），由提交 9d0d8b5ec 修复，属本步全量构建暴露的既有断裂，见 §6.5"
+    }
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestSmartWeakRebind --parallel 4",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T16:25:36",
+    "notes": "2026-12-05T16:25:00 在提交 807cd7c54 之后重跑，日志末尾 CMCore.vcxproj -> build\\out\\Windows_64_Debug\\CMCore.lib 与 TestSmartWeakRebind.vcxproj -> build\\out\\Windows_64_Debug\\TestSmartWeakRebind.exe，exit 0；同一 HEAD 下另跑全量 cmake --build build --config Debug，537 个可执行文件链接成功，仅 CMAudio/libsamplerate/tests/src-evaluate（缺 vcpkg sndfile.lib）与 WasmCScriptHost_codegen（缺 reflect_codegen）两项环境阻塞；build-bridge 配置另以 --target TestSmartWeakRebind 构建 exit 0，对应测试见 tests[4]"
+  },
+  "notes": [
+    "本证据声明的提交是 807cd7c54（推进 CMCore gitlink、落地 verify-submodule-commit.ps1、更正说明与任务图状态的落点）；本文件由后续提交入库。按门禁惯例，时效规则以证据自身声明的提交为基准，build 与全部 tests 均在 807cd7c54 之后重跑，时间戳见各条 notes。",
+    "基础库修复的实际内容不在父仓提交里，而在子模组：CMCore @ 0a7f37f92cccf4e0aff266c3a69506416fc461f0（分支 master，改 inc/hgl/type/Smart.h 一处，2026-12-05 16:01:09 +0800）；先前提交 5e1ce7c696 是父仓原指针。gitlink 无法作为 sources（实测 git cat-file -e HEAD:CMCore 返回 1），故 sources 只声明父仓可见的普通文件，子模组信息以本条与 tests[5] 承载，根因与改法建议见 doc/resource-handle-r4-correction.md §6.4 与 §5。",
+    "本步在父仓侧的配套修正各自独立成提交，便于单点回溯：7d38ee19e（src/ecs/CMakeLists.txt 为 TestBufferHandleLifecycle 补 ctest 工作目录）、9d0d8b5ec（src/Tools/ShaderTooling/GatePipeline.cpp 聚合初始化跟随 PrimitiveVariant::recipe_handle）、298235aab（src/ecs/tests/TestCSMIncrementalPass.cpp 的 A5b 源码契约 primitiveAsset → primitive_handle）；回归用例本身更早入库于 7cdf2bd80。",
+    "已知未解决项（不在本步范围，均已定性并记录）：TestCSMIncrementalPass 的 Test 27（标签 csm;pass，ctest #205）从仓库根运行退出码 27——其 A7c 契约禁止 example/ 下出现 CameraComponent，与用户后来新增的 example/Cull/CullAcceptanceFixture.cpp:42 夹具（提交 3944a5285、e0c8a7e67）事实相抵，属 csm/cull 家族的约定取舍，本步既不放宽断言也不改动夹具，留待 rh4-render-pass 前后统一处理；同族的 TestTextureArraySpec 另有一处过期断言，留待 rh4-texture-owner。",
+    "环境阻塞两项与本步无关且未处理：CMAudio/libsamplerate/tests/src-evaluate 报 LNK1104 打不开 E:\\vcpkg\\installed\\x64-windows\\debug\\lib\\sndfile.lib（该 vcpkg 树在本机不存在）；CMScript/examples/WasmCScript 的 reflect_codegen 报 [WinError 2]（外部工具缺失，同 §5 的 rh0-tool-source 阻塞项）。首轮全量构建另有 LNK1235 与 LNK1163 两处增量缓存产物损坏，删除 build\\out\\Windows_64_Debug 下的陈旧 .ilk 与 DeviceBufferFactory.obj 后通过，逐项定性见 §6.5 表格。",
+    "推送顺序变化：由于本步交付含子模组提交，rh11-push-remotes 必须先推 CMCore 的两个远端（github、hyzgame）再推 ULRE，否则父仓记录的指针在远端不可解析；该步仍被 rh0-tool-source 阻塞。res、src/Tools/TexConv、src/Tools/GLTFConvert 在本步之前即存在工作区偏移，全程未暂存、未改动。",
+    "AddressSanitizer 无法用于本步复现（启动即 0xC0000135，本机缺 asan.dll），故 §2.4.2 的实测复现以计数断言（强/弱引用计数与析构次数）为证据，不依赖 ASan 报告。"
+  ]
+}
