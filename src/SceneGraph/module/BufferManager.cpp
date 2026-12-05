@@ -80,7 +80,8 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
         return BufferHandle();
 
     // 容量预检前移：把可失败的扩容放在 GPU 分配之前，缩小「建了又拆」的窗口。
-    // 真正的身份/授权/设备代际准入仍在 ReserveRegistration 里裁决。
+    // 真正的身份/授权/设备代际准入仍在 ReserveRegistration 里裁决；登记事务内部
+    // 的同名调用在容量已够时是空操作（`Reserve` 只在不足时才扩容）。
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return BufferHandle();
 
@@ -89,20 +90,13 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
     if (!buf)
         return BufferHandle();
 
-    const BufferSlotMap::RegistrationReservation reservation = buffer_slots->ReserveRegistration(buf);
-
-    if (!reservation.valid)
-    {
-        // 登记失败 ⇒ 就地销毁刚建的 GPU 缓冲，绝不留下「已创建但未登记」的半登记。
-        delete buf;
-        return BufferHandle();
-    }
-
-    const BufferHandle handle = buffer_slots->CommitRegistration(reservation);
+    // 登记事务（含把提交成功的句柄回填给载荷）统一走 CommitBufferRegistration ——
+    // 工厂与测试用的是同一份代码，句柄身份与载荷身份不会各说各话。
+    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, buf);
 
     if (!handle.IsValid())
     {
-        buffer_slots->CancelRegistration(reservation);
+        // 登记失败 ⇒ 就地销毁刚建的 GPU 缓冲，绝不留下「已创建但未登记」的半登记。
         delete buf;
         return BufferHandle();
     }

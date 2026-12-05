@@ -33,6 +33,9 @@ protected:
     //   handle —— 拥有这份分配的句柄（未登记的数据源为无效句柄）
     //   bound_owner_id / bound_version —— 绑定瞬间的载荷身份与槽位代际
     //   bound_liveness_ —— 载荷存活令牌的弱引用（复核时不解引用载荷）
+    // 复核**以载荷存活令牌为准**（不解引用载荷），并校验令牌自带的登记身份与绑定瞬间
+    // 记录的句柄/身份/代际三者完全一致；句柄本身不能当唯一判据 —— 未登记资源释放后
+    // 槽号与代际都会被复用，而令牌不会。
     BufferHandle handle_;
     uint64_t     bound_owner_id = 0;
     uint32_t     bound_version  = 0;
@@ -124,17 +127,36 @@ public:
      * 现场复核绑定身份是否仍然成立。
      *
      * **不解引用 `buffer`**：载荷可能已销毁（UAF），也可能在同一地址重建（ABA）。
-     * 判定完全依赖载荷存活令牌：
-     *   - `bound_owner_id == 0` ⇒ 数据源未登记，没有可依赖的版本身份；
-     *   - `bound_liveness_.lock()` 为空 ⇒ 载荷已死（或同址重建换了新令牌）。
-     * 两者都成立时才认为视图仍然指向「当初那一份分配的那一代」。
+     * 判据是「载荷存活令牌 + 令牌自带的登记身份」，据此区分以下几种状态：
+     *   1. 未登记、载荷还活着 ⇒ `false`（临时/暂存缓冲；用 `IsOwnerAlive()` 判可用窗口）；
+     *   2. 已登记、载荷还活着、身份与代际都对得上 ⇒ `true`；
+     *   3. 同址重建（新载荷、新令牌）⇒ `false`（旧令牌锁不住，或身份对不上）；
+     *   4. 载荷已死、槽位已释放 ⇒ `false`；
+     *   5. 载荷已死但槽位仍在延迟退役窗口内（句柄仍 Resolve）⇒ 本函数返回 `false`，
+     *      注册表侧要判到这一层需查槽表，或由退役环在失效时反向通知视图 —— 那属于
+     *      `rh4-buffer-access-contract`（退役环对所有资源族通用，本步不改动）。
+     *
+     * `bound_version == 0` 等价于「数据源从未登记」：`BindHandle` 成功后令牌的
+     * owner_id/generation 才会非 0，因此该判据确实把登记状态纳入了。
      */
     bool IsBindingValid() const
     {
-        if(bound_owner_id == 0)
+        // 未登记的数据源没有可依赖的版本身份。
+        if(bound_owner_id == 0 || bound_version == 0)
             return false;
 
-        return bool(bound_liveness_.lock());
+        // 令牌锁不住 ⇒ 载荷已销毁，或同址重建换成了新令牌。
+        auto alive = bound_liveness_.lock();
+        if(!alive)
+            return false;
+
+        // 令牌自带登记身份 ⇒ 错绑/同址重建/未登记都会在这里露出来。
+        // 记录的句柄也必须与令牌同一代，否则绑定本身自相矛盾。
+        if(!handle_.IsValid() || handle_.Generation() != alive->generation)
+            return false;
+
+        return alive->owner_id == bound_owner_id &&
+               alive->generation == bound_version;
     }
 
     /**

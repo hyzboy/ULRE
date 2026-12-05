@@ -7,6 +7,9 @@
 //   2) 生命周期行为（运行期，纯 CPU、无需设备）：在**生产同一个** `BufferSlotMap`
 //      类型上验证唯一所有权、失败不留半登记、借用阻塞准入关闭、DeferredUses 推迟
 //      回收、失效句柄拒绝、错子类拒绝、设备换代拒绝，以及「共享 IBO 只销毁一次」。
+//   3) 身份同源（运行期，BO-17）：登记事务收敛到 `CommitBufferRegistration` 一处，
+//      生产工厂与测试调用同一份代码；提交成功即把句柄与代际回填载荷、并盖进存活令牌，
+//      于是视图的绑定复核能真正区分「未登记 / 已登记 / 同址重建 / 已销毁」四态。
 //
 // 为什么用替身载荷：真实 `IndexBuffer` 的构造必须有 Vulkan 设备与 GPU 分配，
 // 而本步要判定的是**所有权与身份纪律**，与 GPU 无关。替身只置 `buffer_kind`，
@@ -116,23 +119,10 @@ namespace
         }
     };
 
-    // 与生产 `BufferManager::CreateIBO` 同构的两阶段登记（表/域/提交全是生产实现）。
+    // 生产登记事务本身：与 `BufferManager::CreateIBO` 调用的是同一个函数，不是副本。
     BufferHandle Register(BufferSlotMap &map, BufferOwner *payload)
     {
-        if (!map.ReserveSlotCapacityForRegistration())
-            return BufferHandle();
-
-        const BufferSlotMap::RegistrationReservation reservation = map.ReserveRegistration(payload);
-        if (!reservation.valid)
-            return BufferHandle();
-
-        const BufferHandle handle = map.CommitRegistration(reservation);
-
-        // 与生产一致：提交成功后由拥有端把「真实拥有这份分配」的句柄写进载荷一次。
-        if (handle.IsValid())
-            payload->BindHandle(handle);
-
-        return handle;
+        return CommitBufferRegistration(map, payload);
     }
 
     uint64 g_next_context_id = 1;
@@ -1242,6 +1232,116 @@ namespace
         Check(strstr(tav.c_str(), "!IsOwnerAlive()") != nullptr,
               "BO-16 交出自己的指针前必须复核数据源存活");
     }
+
+    // ── 17. 生产登记事务与「登记身份」判据同源 ────────────────────────────
+    //
+    // 反例形态（旧实现全部会误判）：
+    //   · 生产工厂提交句柄后从不回填载荷 ⇒ 生产路径 handle_ 恒无效、GetBufferVersion() 恒 0，
+    //     测试里的身份与生产身份不同源；
+    //   · IsBindingValid() 只看「owner_id 非 0 且令牌锁得住」⇒ 未登记但活着的载荷
+    //     同样判为绑定有效，bound_version 成了没人读的死状态；
+    //   · BindHandle 是无条件赋值 ⇒ 改绑会让旧句柄的全部持有者静默指向另一块分配。
+    // 本用例把三件事一起钉住：登记身份由令牌承载、由生产事务一次性写入、判据真正读它。
+    void TestProductionTransactionBindsIdentity()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 81), "BO-17 域登记必须成功");
+
+        int destroyed = 0;
+
+        // 17a. 未登记的载荷：令牌活着，但没有任何可依赖的版本身份。
+        FakeBuffer *raw = new FakeBuffer(BufferKind::Index, &destroyed);
+        Check(!raw->HasHandle(), "BO-17 新载荷必须处于未登记态");
+        Check(raw->GetBufferVersion() == 0u, "BO-17 未登记载荷的代际必须为 0");
+
+        LivenessProbeView raw_view;
+        raw_view.Bind(raw);
+        Check(raw_view.IsOwnerAlive(), "BO-17 未登记但存活的载荷必须判为活着");
+        Check(!raw_view.IsBindingValid(),
+              "BO-17 未登记的数据源不得被判成绑定有效（版本身份从未建立）");
+
+        // 17b. 生产事务：容量预留 → 两阶段登记 → 回填句柄 → 盖入令牌身份。
+        const BufferHandle h = CommitBufferRegistration(map, raw);
+        Check(h.IsValid(), "BO-17 生产登记事务必须成功");
+        Check(raw->HasHandle() && raw->GetHandle() == h,
+              "BO-17 提交成功的句柄必须回填给载荷");
+        Check(raw->GetBufferVersion() != 0u && raw->GetBufferVersion() == h.Generation(),
+              "BO-17 载荷自报代际必须等于登记槽位的代际");
+        Check(raw->GetResourceKey().generation == h.Generation(),
+              "BO-17 资源键的代际必须随登记一起建立");
+
+        {
+            // 注意：lock() 拿到的是强引用，持有它本身就会让令牌续命 ⇒ 用完立即出作用域。
+            auto stamped = raw->GetLiveness().lock();
+            Check(stamped != nullptr, "BO-17 存活载荷的令牌必须可锁定");
+            Check(stamped && stamped->owner_id == raw->GetUniqueID()
+                  && stamped->generation == h.Generation(),
+                  "BO-17 令牌必须承载登记身份（视图据此不解引用地复核）");
+        }
+
+        raw_view.Bind(raw);       // 同一载荷，登记之后重新快照
+        Check(raw_view.IsBindingValid(),
+              "BO-17 同一载荷登记后必须判为绑定有效（与 17a 构成对照）");
+
+        // 17c. 重复登记必须被拒：不能出现「表里两份身份、载荷只认一份」。
+        const auto live_before = map.GetStats().live_count;
+        Check(!CommitBufferRegistration(map, raw).IsValid(),
+              "BO-17 已登记的载荷不得二次进表");
+        Check(map.GetStats().live_count == live_before,
+              "BO-17 被拒的二次登记不得占用槽位");
+        Check(raw->GetHandle() == h, "BO-17 二次登记被拒后原有身份不得改变");
+
+        // 17d. BindHandle 的一次性语义：同值幂等、异值拒绝、无效句柄拒绝。
+        {
+            int probe_destroyed = 0;
+            FakeBuffer *probe = new FakeBuffer(BufferKind::Index, &probe_destroyed);
+            const BufferHandle h2 = CommitBufferRegistration(map, probe);
+            Check(h2.IsValid() && h2 != h, "BO-17 第二条载荷必须得到不同句柄");
+            Check(probe->BindHandle(h2), "BO-17 同值重复绑定必须幂等成功");
+            Check(!probe->BindHandle(h), "BO-17 换值重绑必须被拒");
+            Check(!probe->BindHandle(BufferHandle()), "BO-17 无效句柄不得写进载荷");
+            Check(probe->GetHandle() == h2 && probe->GetBufferVersion() == h2.Generation(),
+                  "BO-17 被拒的绑定必须一字不改载荷身份");
+
+            BufferOwner *probe_handed = nullptr;
+            Check(map.ReleaseSlot(h2, probe_handed) == BufferSlotMap::ReleaseResult::Released,
+                  "BO-17 探针载荷必须可释放");
+            Check(probe_handed == probe, "BO-17 交出的必须是探针载荷");
+            delete probe;
+            Check(probe_destroyed == 1, "BO-17 探针载荷必须恰好销毁一次");
+        }
+
+        // 17e. 释放槽位后的分界：注册表已不认这个句柄，而令牌在载荷销毁前依旧锁得住。
+        //      视图级判据到此为止 —— 「退役时让视图失效」需要退役环反向通知，属访问契约步。
+        BufferOwner *handed = nullptr;
+        Check(map.ReleaseSlot(h, handed) == BufferSlotMap::ReleaseResult::Released,
+              "BO-17 载荷必须可释放");
+        Check(handed == raw, "BO-17 交出的必须是原载荷");
+        Check(!map.IsAlive(h), "BO-17 释放后注册表不得再认这个句柄");
+        Check(map.PeekForDiagnostics(h) == nullptr, "BO-17 释放后不得再诊断出该载荷");
+        Check(raw->GetLiveness().lock() != nullptr, "BO-17 载荷销毁前令牌必须仍然活着");
+        Check(raw_view.IsBindingValid(),
+              "BO-17 载荷未销毁时视图级判据仍成立（注册表侧失效留给退役环通知）");
+
+        delete raw;
+        Check(destroyed == 1, "BO-17 载荷必须恰好销毁一次");
+        Check(!raw_view.IsBindingValid(), "BO-17 载荷销毁后视图必须判为失效");
+
+        // 17f. 源码契约：生产工厂必须复用同一份登记事务，不得再自带一份提交副本。
+        AnsiString bm_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-17 BufferManager.cpp 必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(CountOccurrences(bm_src, "CommitBufferRegistration(*buffer_slots, buf)") == 1,
+              "BO-17 CreateIBO 必须经共享登记事务提交句柄");
+        Check(CountOccurrences(bm_src, "buffer_slots->CommitRegistration(") == 0,
+              "BO-17 工厂不得再自带一份提交事务（副本会与载荷身份脱节）");
+        Check(CountOccurrences(bm_src, "BindHandle(") == 0,
+              "BO-17 回填句柄只由登记事务负责，工厂不得各写一份");
+    }
 }//namespace
 
 int main()
@@ -1264,6 +1364,7 @@ int main()
     TestBindingIdentityFollowsLivenessToken();
     TestFactoryPurityContract();
     TestSelfValidatingAccessValues();
+    TestProductionTransactionBindsIdentity();
 
     if (g_failed != 0)
     {

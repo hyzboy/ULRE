@@ -28,6 +28,53 @@ namespace hgl::graph
     using BufferBorrow  = ResourceBorrow<BufferTag, BufferOwner>;
 
     /**
+     * 缓冲登记事务的**唯一实现**：把已创建的载荷提交进 Buffer 句柄表，并把提交成功的
+     * 句柄回填给载荷（`BufferOwner::BindHandle`），使「表里的身份」与「载荷自报的身份」同源。
+     *
+     * 为什么需要它：`BufferManager::CreateIBO` 原先只做「容量预留 → Reserve → Commit」，
+     * 提交后从不回填句柄，于是生产路径上每个载荷的 `handle_` 恒为无效句柄、
+     * `GetBufferVersion()` 恒为 0；视图侧的绑定身份判据（版本、代际、同址重建）只在
+     * 「测试自带一份登记代码」时成立，与生产不同源。把整段事务收进本函数后，工厂与
+     * 测试调用的是同一份代码，这个缺口无法再悄悄回来。
+     *
+     * 失败语义与调用方原有约定一致：容量预留/预留凭据/提交任一步失败 ⇒ 就地取消预留并返回
+     * 无效句柄，既有身份与计数一字未动。**载荷所有权始终属于调用方**（本函数绝不销毁它），
+     * 工厂失败后自行 `delete`；已登记过句柄的载荷不允许重复进表（否则旧句柄的持有者会被
+     * 静默指向新槽位），此时取消预留并返回失败。
+     *
+     * @param slots   Buffer 句柄表（已绑定设备代际域）。
+     * @param payload 待登记的载荷，非空。
+     * @return 登记成功且已回填给载荷的句柄；失败 ⇒ 无效句柄。
+     */
+    inline BufferHandle CommitBufferRegistration(BufferSlotMap &slots, BufferOwner *payload)
+    {
+        if (!payload || payload->HasHandle())
+            return BufferHandle();
+
+        // 兼容入口：只保证空闲表有多余容量，不分配身份、不占槽位，失败无需回滚。
+        if (!slots.ReserveSlotCapacityForRegistration())
+            return BufferHandle();
+
+        const BufferSlotMap::RegistrationReservation reservation = slots.ReserveRegistration(payload);
+
+        if (!reservation.valid)
+            return BufferHandle();
+
+        const BufferHandle handle = slots.CommitRegistration(reservation);
+
+        if (!handle.IsValid())
+        {
+            slots.CancelRegistration(reservation);
+            return BufferHandle();
+        }
+
+        // 提交成功后绑定必然成立：无效句柄与「载荷已绑定」两种失败条件已在上面排除。
+        // （`CancelRegistration` 只认预留态，提交后已无回滚入口，故此处不再判返回值。）
+        payload->BindHandle(handle);
+        return handle;
+    }
+
+    /**
      * 顶点/索引缓冲的**分配契约**（下层需要、上层实现）。
      *
      * 为什么需要它：`VertexDataManager`（顶点数据池）与几何数据装配都需要

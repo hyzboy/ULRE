@@ -18,9 +18,16 @@ namespace hgl::graph{
  * 载荷析构 ⇒ 强引用归零 ⇒ `WeakPtr::lock()` 返回空；
  * 载荷在**同一地址**重建 ⇒ 新对象铸造**新令牌** ⇒ 旧视图的弱引用依旧锁不住。
  * 这样「身份复核」不再需要解引用载荷，UAF 与 ABA 假阳性同时被消除。
+ *
+ * 令牌还承载**登记身份**（`owner_id`/`generation`）：载荷未进句柄表时两者恒为 0，
+ * 登记成功时由 `BufferOwner::BindHandle` 一次性盖入。绑定方（视图/长期缓存）
+ * 复核时把「锁得住」与「令牌里的身份/代际与绑定时一致」两件事一起比对，
+ * 于是「取了指针但从未登记」的载荷不再被误判成已登记，同址重建也不会假命中。
  */
 struct BufferLiveness
 {
+    uint64_t owner_id   = 0;   ///< 登记时的载荷身份（0 = 该载荷从未登记）
+    uint32_t generation = 0;   ///< 登记时的槽位代际（0 = 该载荷从未登记）
 };//struct BufferLiveness
 
 /**
@@ -104,7 +111,7 @@ protected:
     uint64_t owner_id_ = NextBufferOwnerID();
 
     /// 句柄表里代表「真实拥有这份分配」的那个句柄。未登记的载荷保持无效句柄。
-    /// 由 `BufferManager` 在槽位提交成功后写入一次，之后只读。
+    /// 由登记事务在槽位提交成功后写入一次（见 `BindHandle`），之后只读。
     BufferHandle handle_;
 
     /// 存活令牌：本对象存在期间一直持有强引用；外部只能取弱引用做存活复核。
@@ -137,9 +144,34 @@ public:
 
     BufferKind        GetBufferKind()                const { return buffer_kind; }
 
-    /// 绑定句柄表身份。**只由 `BufferManager` 在 `CommitRegistration` 成功后调用一次**；
-    /// 登记失败的路径根本不会走到这里（载荷已就地销毁）。
-    void BindHandle(const BufferHandle &handle) { handle_ = handle; }
+    /**
+     * 绑定句柄表身份。**只由登记事务在 `CommitRegistration` 成功后调用**
+     * （生产路径见 `hgl::graph::CommitBufferRegistration`，工厂与调用方共用同一函数）。
+     *
+     * 一次性写入：同值重复调用幂等返回 true（因此工厂内部绑定后调用方再绑一次无害）；
+     * 换值重绑直接拒绝并返回 false —— 若允许改绑，旧句柄的所有持有者会在毫无察觉的
+     * 情况下被指向另一块分配。无效句柄一律拒绝，避免把「未登记」写进载荷。
+     * 绑定成功的同时把登记身份盖进存活令牌，使 `BufferView::IsBindingValid()`
+     * 能真正区分「未登记」与「已登记」（见 `BufferLiveness`）。
+     */
+    bool BindHandle(const BufferHandle &handle)
+    {
+        if(!handle.IsValid())
+            return false;
+
+        if(handle_.IsValid())
+            return handle_ == handle;
+
+        handle_ = handle;
+
+        if(liveness_)
+        {
+            liveness_->owner_id   = owner_id_;
+            liveness_->generation = handle.Generation();
+        }
+
+        return true;
+    }
 
     /// 本载荷在句柄表里的句柄；未登记 ⇒ 无效句柄（`IsValid()==false`）。
     BufferHandle GetHandle() const { return handle_; }
