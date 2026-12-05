@@ -2250,6 +2250,79 @@ namespace
         Check(CountOccurrences(cull_src, "batch->icb_mesh_tasks_handle") == 1,
               "BO-25 GPUCullSystem 必须赋值 batch->icb_mesh_tasks_handle");
     }
+
+    // ── BO-26：资产与几何消费者等价契约 ─────────────────────────────────────────
+    void TestConsumerAssetContract()
+    {
+        // 26a：GeometryDataPrivateBuffer 自持自毁（destructor delete vab + DestroyIBO）
+        AnsiString gd_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), gd_src))
+        {
+            Check(false, "BO-26 VKGeometryData.cpp 必须可读");
+            return;
+        }
+        Check(SegmentContains(gd_src,
+                              "~GeometryDataPrivateBuffer()",
+                              "IndexBuffer *CreateIBO",
+                              "delete vab"),
+              "BO-26 GeometryDataPrivateBuffer 析构必须 delete vab");
+        Check(SegmentContains(gd_src,
+                              "~GeometryDataPrivateBuffer()",
+                              "IndexBuffer *CreateIBO",
+                              "DestroyIBO()"),
+              "BO-26 GeometryDataPrivateBuffer 析构必须调用 DestroyIBO");
+
+        // 26b：GeometryDataPrivateBufferBM 已句柄化
+        Check(SegmentContains(gd_src,
+                              "class GeometryDataPrivateBufferBM",
+                              "class GeometryDataVDM",
+                              "ibo_handle"),
+              "BO-26 GeometryDataPrivateBufferBM 必须持有 ibo_handle");
+
+        // 26c：VertexDataManager 双路径析构（allocator 归还 / device SAFE_CLEAR）
+        AnsiString vdm_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/VertexDataManager.cpp"), vdm_src))
+        {
+            Check(false, "BO-26 VertexDataManager.cpp 必须可读");
+            return;
+        }
+        Check(SegmentContains(vdm_src,
+                              "VertexDataManager::~VertexDataManager()",
+                              "VertexDataManager destroyed.",
+                              "ReleaseAllocatorIBO(ibo_handle)"),
+              "BO-26 VDM 析构 allocator 路径必须归还 IBO 句柄");
+        Check(SegmentContains(vdm_src,
+                              "VertexDataManager::~VertexDataManager()",
+                              "VertexDataManager destroyed.",
+                              "SAFE_CLEAR(ibo)"),
+              "BO-26 VDM 析构 device 路径必须 SAFE_CLEAR ibo");
+
+        // 26d：GeometryLoader staging 任务级瞬态（finalize 时 delete）
+        AnsiString gl_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/GeometryLoader.cpp"), gl_src))
+        {
+            Check(false, "BO-26 GeometryLoader.cpp 必须可读");
+            return;
+        }
+        Check(SegmentContains(gl_src,
+                              "FinalizeStagedGeometryJob",
+                              "on_complete",
+                              "delete job->staging"),
+              "BO-26 GeometryLoader finalize 必须 delete staging");
+
+        // 26e：BufferView::GetWindowData 已含生死判定（liveness 门控）
+        AnsiString bv_hdr;
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/BufferView.h"), bv_hdr))
+        {
+            Check(false, "BO-26 BufferView.h 必须可读");
+            return;
+        }
+        Check(SegmentContains(bv_hdr,
+                              "GetWindowData()",
+                              "HasWindow()",
+                              "AccessAllowed()"),
+              "BO-26 GetWindowData 必须经 AccessAllowed 生死门控");
+    }
 }//namespace
 
 int main()
@@ -2281,6 +2354,7 @@ int main()
     TestRegisterExternalBufferContract();
     TestIndirectBufferAccessContract();
     TestConsumerMigrationContract();
+    TestConsumerAssetContract();
 
     if (g_failed != 0)
     {
