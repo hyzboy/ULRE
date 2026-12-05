@@ -267,7 +267,8 @@ namespace hgl::graph
                 continue;
 
             task->state = UploadTaskState::Cancelled;
-            if (task->on_complete)
+            // 不可判定任务在 Update 里已发过一次终态回调，不重复通知。
+            if (task->on_complete && !task->unknown_notified)
                 task->on_complete(task, task->user_data);
         }
 
@@ -473,6 +474,15 @@ namespace hgl::graph
 
         if (task->state == UploadTaskState::InFlight)
         {
+            if (task->submit_unknown)
+            {
+                // 结果不可判定：队列排空也不构成「本批次完成」的证明，staging 可能
+                // 仍被 GPU 读取。保守保活，交给 Update 的不可判定分支收敛。
+                LogError(u8"[GpuUploadQueue] WaitTask refuses to complete undeterminable task=%llu",
+                         static_cast<unsigned long long>(task->task_id));
+                return;
+            }
+
             if (task->backend == UploadBackendType::GpuTransferDma)
             {
                 if(!transfer_queue_)
@@ -503,6 +513,11 @@ namespace hgl::graph
                          static_cast<unsigned long long>(task->task_id));
                 return;
             }
+
+            // 同步等待只证明「队列空了」，不证明「本批次完成了」。先把本次提交的
+            // 真实凭据回报给用途集合，再释放 staging —— 否则下一轮 Begin 的所有者
+            // 确认重置会因在飞用途未证明而被拒，上传通道就此卡死。
+            ReportBufferTaskCompletion(task);
 
             if (task->staging_buffer)
             {
@@ -1074,6 +1089,11 @@ namespace hgl::graph
         task->owns_staging   = owns_staging;
         task->is_ring_staging = false;
         task->target_buffer  = target;
+        // 终态回调必须原样落到任务上：缓冲支路此前只接了参数却没赋值，
+        // 于是「成功/丢弃/失败」的证据永远交不到发起方手里（纹理支路在
+        // TextureManager 里是显式赋值的）。
+        task->on_complete    = on_complete;
+        task->user_data      = user_data;
         for (int i = 0; i < regions.GetCount(); ++i)
             task->copy_regions.Add(regions[i]);
 
@@ -1160,6 +1180,63 @@ namespace hgl::graph
             return DispatchOutcome::Failed;
         }
 
+        // ── R3：登记源/目标用途 ────────────────────────────────────────────
+        //
+        // 「命令实际读写目标」必须由用途集合证明，而不是靠调用方自觉：
+        //  - 源 = Read（可与他人复用同一槽位）；
+        //  - 目标 = Write（独占），并把源纳入依赖闭包 ⇒ 退休门要等两者都证明完成。
+        //
+        // Begin() 内部已做「所有者确认重置」，但**在飞提交未证明完成前拒绝重置**，
+        // 此时集合停在 Submitted 而非 Recording。绝不猜完成、绝不静默丢弃旧用途：
+        // 收口本轮录制后按 Deferred 交回下一轮 Update（那时完成证明已回报）。
+        if (cmd_buf->GetUseSet().GetState() != ResourceUseSetState::Recording)
+        {
+            cmd_buf->End();
+
+            if (cmd_buf->GetUseSet().IsFrozen())
+            {
+                // 不可判定提交已把本命令单元隔离：用途再也登记不进去，证据链断了。
+                // 诚实终态失败 —— 既不静默无限重试，也不「无证据继续上传」。
+                LogError(u8"[GpuUploadQueue] BufferToBuffer use-set frozen (state=%s); refusing to upload without evidence",
+                         ResourceUseSetStateName(cmd_buf->GetUseSet().GetState()));
+                return DispatchOutcome::Failed;
+            }
+
+            LogDebug(u8"[GpuUploadQueue] BufferToBuffer use-set not recording (state=%s); retry next update",
+                     ResourceUseSetStateName(cmd_buf->GetUseSet().GetState()));
+            return DispatchOutcome::Deferred;
+        }
+
+        task->src_key = task->staging_buffer->GetResourceKey();
+        task->dst_key = task->target_buffer->GetResourceKey();
+
+        const FrameDiag src_diag = cmd_buf->RecordResourceUse(task->src_key, ResourceUsage::Read, task->src_lease);
+        if (!src_diag.Ok())
+        {
+            LogError(u8"[GpuUploadQueue] BufferToBuffer source use rejected task=%llu status=%s reason=%s",
+                     static_cast<unsigned long long>(task->task_id),
+                     FrameSubmitStatusName(src_diag.status), src_diag.reason);
+            cmd_buf->End();
+            cmd_buf->RequestUseDiscard("buffer-copy-source-use-rejected");
+            cmd_buf->ConfirmUseDiscard("buffer-copy-source-use-rejected");
+            return DispatchOutcome::Failed;
+        }
+
+        const ResourceKey copy_deps[1] = { task->src_key };
+        const FrameDiag dst_diag = cmd_buf->RecordResourceUseWithDeps(
+            task->dst_key, ResourceUsage::Write, copy_deps, 1u, task->dst_lease);
+        if (!dst_diag.Ok())
+        {
+            LogError(u8"[GpuUploadQueue] BufferToBuffer target use rejected task=%llu status=%s reason=%s",
+                     static_cast<unsigned long long>(task->task_id),
+                     FrameSubmitStatusName(dst_diag.status), dst_diag.reason);
+            cmd_buf->End();
+            cmd_buf->RequestUseDiscard("buffer-copy-target-use-rejected");
+            cmd_buf->ConfirmUseDiscard("buffer-copy-target-use-rejected");
+            return DispatchOutcome::Failed;
+        }
+        task->uses_recorded = true;
+
         // 目标缓冲可见性屏障。与纹理支路的 ImageMemoryBarrier2 同一套约定：
         // 跨队列次序统一由 upload lane（timeline semaphore）保证，屏障仅描述访问/阶段依赖。
         cmd_buf->BufferMemoryBarrier2(dst,
@@ -1190,22 +1267,65 @@ namespace hgl::graph
         {
             LogError(u8"[GpuUploadQueue] BufferToBuffer command buffer end failed task=%llu",
                      static_cast<unsigned long long>(task->task_id));
+            // 录制收口失败 ⇒ 本批次绝不会进驱动。已登记的用途必须走未提交 discard，
+            // 否则 FailTask 销毁 staging 时用途集合还认为 GPU 在读它。
+            cmd_buf->RequestUseDiscard("buffer-copy-end-failed");
+            cmd_buf->ConfirmUseDiscard("buffer-copy-end-failed");
+            task->uses_recorded = false;
             return DispatchOutcome::Failed;
         }
 
         // 与纹DMA支路一致：预览 signal 值，提交成功后才落地；主帧使用目标缓冲前等待最新值
         const uint64_t lane_signal = upload_lane_ ? upload_lane_->PeekNextValue() : 0;
         SemaphoreSubmit buffer_signal = SemaphoreSubmit::Signal(upload_lane_, lane_signal);
-        if (!queue->Submit(cmd_buf, nullptr, 0, &buffer_signal, 1))
+
+        // 三态提交：`SubmitDetailed` 在驱动返回后按真实结论把本命令单元的用途集合
+        // 推进到 Commit（绑定真实 token）/ Cancel（确定未提交）/ MarkUnknown（可能已发出），
+        // 并把凭据原样交出。旧的布尔 `Submit` 把这三件事压成一个 false：既丢凭据，
+        // 也丢证据交接，于是「源/目标是否还被 GPU 使用」永远不可判定。
+        const SubmitResult submit_result = queue->SubmitDetailed(cmd_buf, nullptr, 0, &buffer_signal, 1);
+
+        if (submit_result.IsSubmitted())
         {
-            LogError(u8"[GpuUploadQueue] BufferToBuffer submit failed task=%llu",
-                     static_cast<unsigned long long>(task->task_id));
+            task->submission_token = submit_result.token;
+            task->submit_queue     = queue;
+            task->submit_cmd_buf   = cmd_buf;
+
+            if (lane_signal != 0)
+            {
+                upload_lane_->CommitSignalValue(lane_signal);
+                upload_lane_value_ = lane_signal;
+            }
+        }
+        else if (submit_result.IsDeterministicNotSubmitted())
+        {
+            // 驱动确定未被调用 ⇒ 这是「未提交」，走 discard 协议而不是「提交失败」。
+            // 预留已由 SubmitDetailed 取消；这里由所有者确认丢弃，使下一轮 Begin
+            // 能重新 Open。lane 信号值绝不提交（没有批次会 signal 它）。
+            cmd_buf->RequestUseDiscard(submit_result.reason);
+            cmd_buf->ConfirmUseDiscard(submit_result.reason);
+            task->uses_recorded = false;
+
+            LogError(u8"[GpuUploadQueue] BufferToBuffer not submitted task=%llu reason=%s",
+                     static_cast<unsigned long long>(task->task_id), submit_result.reason);
             return DispatchOutcome::Failed;
         }
-        if (lane_signal != 0)
+        else
         {
-            upload_lane_->CommitSignalValue(lane_signal);
-            upload_lane_value_ = lane_signal;
+            // Failed / Unknown：驱动可能已发出 ⇒ 用途集合已被 SubmitDetailed 冻结为
+            // Quarantined（绝不回滚成「未提交」）。staging 可能仍被 GPU 读取，
+            // 因此**不在此销毁**：任务登记进在飞表并打不可判定标记，由 Update 保守
+            // 收敛（终态回调照发，缓冲留到设备空闲证明之后随任务一起释放）。
+            task->submit_unknown = true;
+            task->submit_queue   = queue;
+            task->submit_cmd_buf = cmd_buf;
+            task->state = UploadTaskState::InFlight;
+            task_scheduler.MarkInFlight(task);
+
+            LogError(u8"[GpuUploadQueue] BufferToBuffer submit undeterminable task=%llu status=%s reason=%s",
+                     static_cast<unsigned long long>(task->task_id),
+                     SubmitStatusName(submit_result.status), submit_result.reason);
+            return DispatchOutcome::Submitted;
         }
 
         task->state = UploadTaskState::InFlight;
@@ -1219,6 +1339,12 @@ namespace hgl::graph
                            static_cast<unsigned long long>(task->task_id));
                 return DispatchOutcome::Submitted;
             }
+
+            // 同步等待只证明「队列空了」，不证明「本批次完成了」。先把本次提交的
+            // 真实凭据交给用途集合，再释放 staging —— 否则下一轮 Begin 的所有者
+            // 确认重置会因在飞用途未证明而被拒，上传通道就此卡死。
+            ReportBufferTaskCompletion(task);
+
             task_scheduler.ReleaseStagingBytes(task->staging_bytes);
             if (!task->is_ring_staging && task->owns_staging && task->staging_buffer)
                 delete task->staging_buffer;
@@ -1235,6 +1361,33 @@ namespace hgl::graph
         return DispatchOutcome::Submitted;
     }
 
+    void GpuUploadQueue::ReportBufferTaskCompletion(GpuUploadTask *task)
+    {
+        if (!task || task->completion_reported || !task->uses_recorded)
+            return;
+
+        if (!task->submission_token.IsValid() || !task->submit_cmd_buf || !task->submit_queue)
+            return;
+
+        // 只认本次提交的真实凭据：水位说的是「最后一次提交」，不是「这一次提交」。
+        if (!task->submit_queue->IsSubmissionComplete(task->submission_token))
+            return;
+
+        const FrameDiag diag = task->submit_cmd_buf->GetUseSet().ReportCompletion(
+            task->submission_token.queue_instance,
+            task->submission_token.submit_serial,
+            DependencyCompletion::Complete);
+
+        task->completion_reported = true;
+
+        if (!diag.Ok())
+        {
+            LogError(u8"[GpuUploadQueue] BufferToBuffer completion report rejected task=%llu status=%s reason=%s",
+                     static_cast<unsigned long long>(task->task_id),
+                     FrameSubmitStatusName(diag.status), diag.reason);
+        }
+    }
+
     void GpuUploadQueue::Update()
     {
         MutexLock lock(&mutex_);
@@ -1248,7 +1401,38 @@ namespace hgl::graph
             for (int i = task_scheduler.InFlightTasks().GetCount() - 1; i >= 0; --i)
             {
                 GpuUploadTask *task = task_scheduler.InFlightTasks()[i];
-                bool done = (task->backend == UploadBackendType::GpuTransferDma) ? transfer_done : graphics_done;
+
+                if (task->submit_unknown)
+                {
+                    // 驱动可能已发出但结果不可判定：绝不按水位猜完成，也绝不提前
+                    // 销毁 staging。终态回调只发一次（上层不能永久停在 Loading），
+                    // 任务留在在飞表，缓冲随任务在析构 WaitIdle 之后一起释放。
+                    // 预算记账在此退还，避免一次不可判定提交把上传背压永久卡死。
+                    if (!task->unknown_notified)
+                    {
+                        task->unknown_notified = true;
+                        task_scheduler.ReleaseStagingBytes(task->staging_bytes);
+                        task->state = UploadTaskState::Cancelled;
+                        if (task->on_complete)
+                            task->on_complete(task, task->user_data);
+                    }
+                    continue;
+                }
+
+                bool done;
+                if (task->kind == GpuUploadKind::BufferToBuffer && task->uses_recorded)
+                {
+                    // 缓冲支路已接入用途登记：完成判据只认本次提交的真实凭据。
+                    // 水位（IsLastSubmitComplete）说的是「最后一次提交」，多任务
+                    // 共用一条队列时它会把别的批次的完成算到本资源头上。
+                    ReportBufferTaskCompletion(task);
+                    done = task->completion_reported;
+                }
+                else
+                {
+                    done = (task->backend == UploadBackendType::GpuTransferDma) ? transfer_done : graphics_done;
+                }
+
                 if (done)
                 {
                     if (task->staging_buffer)

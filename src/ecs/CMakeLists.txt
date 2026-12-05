@@ -757,6 +757,9 @@ add_ecs_test(TestHotUnloadStressGPU tests/TestHotUnloadStressGPU.cpp)
 # rhp-buffer-transfer-cap：IBO 双向 transfer 能力位的真机验收（四条 policy 各走一次
 # 以 IBO 为源的真实 vkCmdCopyBuffer + 生产提交 + 证明完成 + 内容比对）。
 add_ecs_test(TestBufferTransferCapGPU tests/TestBufferTransferCapGPU.cpp)
+# rhp-buffer-uses：生产上传队列的真机证据交接（用途登记 / 三态提交 / 凭据式完成 /
+# CB 重用收敛 / 未提交 discard / 不可判定保守保活，故障分支用生产注入点确定性触发）。
+add_ecs_test(TestBufferUploadUsesGPU tests/TestBufferUploadUsesGPU.cpp)
 
 # 资源遥测账本（P4-1）：纯 CPU 聚合语义。
 add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp)
@@ -1345,6 +1348,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferTransferCapGPU
         PROPERTIES LABELS "ecs;render;gpu;buffer;transfer" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rhp-buffer-uses：生产上传队列证据交接真机用例（同样串行）
+    add_test(
+        NAME TestBufferUploadUsesGPU
+        COMMAND TestBufferUploadUsesGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBufferUploadUsesGPU
+        PROPERTIES LABELS "ecs;render;gpu;buffer;upload" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # 资源遥测账本（P4-1）
     add_test(

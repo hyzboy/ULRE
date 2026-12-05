@@ -9,11 +9,13 @@
 #include <hgl/vk/VKQueue.h>
 #include <hgl/vk/VKSemaphore.h>
 #include <hgl/vk/VKFence.h>
+#include<hgl/vk/VKFrameSubmission.h>
 
 namespace hgl::graph
 {
     class Texture;
     class BufferOwner;
+    class TextureCmdBuffer;
 
     enum class UploadPriority : uint8_t
     {
@@ -102,6 +104,22 @@ namespace hgl::graph
         VkDeviceSize        dst_offset       = 0;            // 单段拷贝：目标偏移（copy_regions 为空时生效）
         VkDeviceSize        copy_size        = 0;            // 单段拷贝：字节数（0 = 取全部 staging_bytes）
         ValueArray<BufferCopyRegion> copy_regions;           // 多段区域；src_offset 为 Staging 内绝对偏移
+
+        // ── R3 提交证据（BufferToBuffer 支路）──
+        //
+        // 真实凭据只在驱动成功那一瞬间由 `SubmitDetailed` 交出，原样保存；
+        // 禁止事后用 `GetSubmitCount()` / 水位重新组装（那就是假 token）。
+        GpuSubmissionToken  submission_token;                // 本次提交的真实凭据
+        DeviceQueue *       submit_queue     = nullptr;      // 发起提交的 wrapper（队列所有，寿命长于任务）
+        TextureCmdBuffer *  submit_cmd_buf   = nullptr;      // 录制本次拷贝的命令单元（同上）
+        ResourceKey         src_key;                         // 暂存源身份
+        ResourceKey         dst_key;                         // 目标身份
+        ResourceLease       src_lease;                       // 源 Read 租约（值凭据，非资源租约）
+        ResourceLease       dst_lease;                       // 目标 Write 租约
+        bool                uses_recorded    = false;        // 已在命令单元登记源/目标用途
+        bool                completion_reported = false;     // 已把完成证明回报给用途集合
+        bool                submit_unknown   = false;        // 驱动可能已发出但结果不可判定 ⇒ 保守保活
+        bool                unknown_notified = false;        // 不可判定任务的终态回调只发一次
 
         void (*on_complete)(GpuUploadTask *, void *) = nullptr;
         void *              user_data        = nullptr;

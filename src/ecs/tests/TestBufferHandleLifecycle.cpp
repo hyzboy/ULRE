@@ -646,6 +646,161 @@ namespace
         Check(strstr(ibo_hdr.c_str(), "VkBufferUsageFlags  GetUsage") != nullptr,
               "BO-11 IndexBuffer 必须暴露实际 usage 供核对");
     }
+
+    /**
+     * BO-12：rhp-buffer-uses 的生产接线契约（无设备台架）。
+     *
+     * 真机行为由 TestBufferUploadUsesGPU 证明；这里钉住「接线本身不许漂移」：
+     * 用途登记、三态交接、未提交 discard、凭据式完成、不可判定保守保活。
+     * 任何一条被改回旧写法（裸 Submit / 水位判完成 / 失败即销毁 staging），
+     * 真机用例未必每次都命中，但这里必然失败。
+     */
+    void TestBufferUploadEvidenceContract()
+    {
+        AnsiString owner_hdr, upload_src, upload_hdr, task_hdr, owner_src;
+
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/BufferOwner.h"), owner_hdr)
+            || !ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), upload_src)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/module/GpuUploadQueue.h"), upload_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/module/GpuUploadTask.h"), task_hdr)
+            || !ReadSource(OS_TEXT("src/Vulkan/buffer/BufferOwner.cpp"), owner_src))
+        {
+            Check(false, "BO-12 五个源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // ── 资源身份：与 Texture 同一套约定，不是第二套试点注册表 ──
+        Check(strstr(owner_hdr.c_str(), "NextBufferOwnerID()") != nullptr,
+              "BO-12 BufferOwner 必须有进程唯一的身份发号器");
+        Check(strstr(owner_hdr.c_str(), "uint64_t owner_id_ = NextBufferOwnerID();") != nullptr,
+              "BO-12 身份必须在成员初始化处取得（覆盖全部构造函数）");
+        Check(strstr(owner_hdr.c_str(), "GetResourceKey()") != nullptr,
+              "BO-12 BufferOwner 必须能直接交出 ResourceKey");
+        Check(strstr(owner_hdr.c_str(), "key.generation = 0u;") != nullptr,
+              "BO-12 Buffer 无代际字段，generation 恒为 0（与 Texture 同口径）");
+
+        // ── 任务侧证据字段 ──
+        Check(strstr(task_hdr.c_str(), "submission_token;") != nullptr
+              && strstr(task_hdr.c_str(), "GpuSubmissionToken") != nullptr,
+              "BO-12 任务必须携带真实提交凭据");
+        Check(strstr(task_hdr.c_str(), "submit_unknown") != nullptr
+              && strstr(task_hdr.c_str(), "unknown_notified") != nullptr,
+              "BO-12 任务必须能表达「结果不可判定」且终态只通知一次");
+
+        const char *dispatch_begin = "GpuUploadQueue::DispatchBufferToBuffer(GpuUploadTask *task)";
+        const char *dispatch_end   = "void GpuUploadQueue::ReportBufferTaskCompletion(GpuUploadTask *task)";
+        Check(strstr(upload_src.c_str(), dispatch_begin) != nullptr
+              && strstr(upload_src.c_str(), dispatch_end) != nullptr,
+              "BO-12 缓冲派发与完成回报两个函数必须都在");
+
+        // ── 用途登记：源 Read + 目标 Write，且目标把源纳入依赖闭包 ──
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
+                              "task->src_key = task->staging_buffer->GetResourceKey();"),
+              "BO-12 源身份必须取自真实 staging 缓冲");
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
+                              "task->dst_key = task->target_buffer->GetResourceKey();"),
+              "BO-12 目标身份必须取自真实目标缓冲");
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
+                              "RecordResourceUse(task->src_key, ResourceUsage::Read, task->src_lease)"),
+              "BO-12 源必须登记为 Read");
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
+                              "task->dst_key, ResourceUsage::Write, copy_deps, 1u, task->dst_lease"),
+              "BO-12 目标必须登记为 Write 且带上源依赖");
+
+        // ── Begin 成功 ≠ 可登记：必须显式核对 Recording ──
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
+                              "GetState() != ResourceUseSetState::Recording"),
+              "BO-12 必须显式核对用途集合处于 Recording");
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end, "IsFrozen()"),
+              "BO-12 已隔离的命令单元必须终态失败，不得静默无限重试");
+
+        // ── 三态交接：不许退回布尔 Submit ──
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
+                              "queue->SubmitDetailed(cmd_buf, nullptr, 0, &buffer_signal, 1)"),
+              "BO-12 缓冲支路必须走三态 SubmitDetailed");
+        Check(!SegmentContains(upload_src, dispatch_begin, dispatch_end, "queue->Submit("),
+              "BO-12 不得残留把三态压成布尔的旧 Submit");
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end, "submit_result.IsSubmitted()"),
+              "BO-12 必须区分「已提交」");
+        Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
+                              "submit_result.IsDeterministicNotSubmitted()"),
+              "BO-12 必须区分「确定未提交」与「可能已发出」");
+
+        // ── 未提交 ⇒ discard 协议；lane 信号绝不落地 ──
+        Check(SegmentContains(upload_src, "submit_result.IsDeterministicNotSubmitted()",
+                              "task->submit_unknown = true;", "ConfirmUseDiscard(submit_result.reason)"),
+              "BO-12 确定未提交必须由所有者确认丢弃");
+        Check(!SegmentContains(upload_src, "submit_result.IsDeterministicNotSubmitted()",
+                               "task->submit_unknown = true;", "CommitSignalValue"),
+              "BO-12 未提交分支不得提交 lane 信号值");
+        Check(SegmentContains(upload_src, "buffer-copy-end-failed", "const uint64_t lane_signal",
+                              "task->uses_recorded = false;"),
+              "BO-12 收口失败必须清除用途登记标记");
+        Check(SegmentContains(upload_src, "buffer-copy-end-failed", "const uint64_t lane_signal",
+                              "ConfirmUseDiscard(\"buffer-copy-end-failed\")"),
+              "BO-12 录制收口失败也必须丢弃已登记用途");
+
+        // ── 不可判定 ⇒ 保守保活，绝不提前销毁 staging ──
+        Check(!SegmentContains(upload_src, "task->submit_unknown = true;",
+                               "return DispatchOutcome::Submitted;", "delete task->staging_buffer"),
+              "BO-12 不可判定分支不得销毁 staging");
+        Check(SegmentContains(upload_src, "task->submit_unknown = true;",
+                              "return DispatchOutcome::Submitted;", "task_scheduler.MarkInFlight(task)"),
+              "BO-12 不可判定任务必须留在在飞表");
+
+        // ── 完成判据只认真实凭据，且三条同步路径都要回报 ──
+        Check(strstr(upload_hdr.c_str(), "void ReportBufferTaskCompletion(GpuUploadTask *task);") != nullptr,
+              "BO-12 完成回报必须是队列的正式成员");
+        Check(CountOccurrences(upload_src, "ReportBufferTaskCompletion(task);") == 3,
+              "BO-12 Update / WaitTask / Immediate 三条同步路径都必须回报完成");
+        Check(SegmentContains(upload_src, dispatch_end, "void GpuUploadQueue::Update()",
+                              "IsSubmissionComplete(task->submission_token)"),
+              "BO-12 完成判定必须按本次提交的凭据，而不是队列水位");
+        Check(SegmentContains(upload_src, dispatch_end, "void GpuUploadQueue::Update()",
+                              "DependencyCompletion::Complete"),
+              "BO-12 只有证明完成才回报 Complete");
+        Check(SegmentContains(upload_src, "void GpuUploadQueue::Update()",
+                              "// 2. 按优先级由高到低调度就绪任务", "done = task->completion_reported;"),
+              "BO-12 缓冲支路不得沿用水位判完成");
+        Check(SegmentContains(upload_src, "void GpuUploadQueue::Update()",
+                              "// 2. 按优先级由高到低调度就绪任务", "if (task->submit_unknown)"),
+              "BO-12 Update 必须单独收敛不可判定任务");
+        Check(!SegmentContains(upload_src, "task->unknown_notified = true;", "bool done;",
+                               "delete task->staging_buffer"),
+              "BO-12 不可判定任务在 Update 里也不得销毁 staging");
+
+        // ── 无试点专用假 token / 无第二套提交器 ──
+        Check(!SegmentContains(upload_src, dispatch_begin, dispatch_end, "GetSubmitCount()"),
+              "BO-12 不得在提交返回后重新组装凭据");
+        Check(!SegmentContains(upload_src, dispatch_begin, dispatch_end, "GpuSubmissionToken{"),
+              "BO-12 不得手工伪造提交凭据");
+
+        // ── 终态回调必须真的落到任务上（否则成功证据永远交不出去）──
+        const char *enqueue_regions_begin =
+            "GpuUploadQueue::EnqueueBufferCopyRegions(DeviceBuffer *staging, BufferOwner *target,";
+        const char *enqueue_copy_begin =
+            "uint64_t GpuUploadQueue::EnqueueBufferCopy(DeviceBuffer *staging, VkDeviceSize src_offset,";
+        Check(SegmentContains(upload_src, enqueue_regions_begin, enqueue_copy_begin,
+                              "task->on_complete"),
+              "BO-12 缓冲入队必须把完成回调赋给任务");
+        Check(SegmentContains(upload_src, enqueue_regions_begin, enqueue_copy_begin,
+                              "task->user_data"),
+              "BO-12 缓冲入队必须把回调上下文赋给任务");
+        Check(SegmentContains(upload_src, enqueue_copy_begin, dispatch_begin,
+                              "on_complete, user_data"),
+              "BO-12 单区间便捷入口必须把回调透传给多区间入口");
+
+        // ── 纯 device-local 缓冲销毁前必须注销对象台账（否则报假泄漏）──
+        const char *owner_dtor_begin = "BufferOwner::~BufferOwner()";
+        const char *owner_dtor_end   = "}//namespace hgl::graph";
+        Check(SegmentContains(owner_src, owner_dtor_begin, owner_dtor_end,
+                              "UntrackObject(VK_OBJECT_TYPE_BUFFER"),
+              "BO-12 BufferOwner 析构必须注销 BUFFER 台账");
+        Check(SegmentContains(owner_src, owner_dtor_begin,
+                              "if(buf.buffer) vkDestroyBuffer(device, buf.buffer, nullptr);",
+                              "UntrackObject(VK_OBJECT_TYPE_BUFFER"),
+              "BO-12 注销必须发生在 vkDestroyBuffer 之前");
+    }
 }//namespace
 
 int main()
@@ -663,6 +818,7 @@ int main()
     TestSharedIboDestroyedExactlyOnce();
     TestReleaseBeforeReturnIsDeferred();
     TestTransferCapabilityContract();
+    TestBufferUploadEvidenceContract();
 
     if (g_failed != 0)
     {

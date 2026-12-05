@@ -85,6 +85,15 @@ namespace hgl::graph
         /** 暂时不可派发：放回对应优先级队列头部，下一轮 Update 重试 */
         void DeferTask(GpuUploadTask *task);
 
+        /**
+         * 把 BufferToBuffer 任务的完成证明回报给录制它的命令单元用途集合。
+         *
+         * 只认任务自带的真实 token：水位（`IsLastSubmitComplete`）说的是「最后一次
+         * 提交」，不是「这一次提交」，用它回报会把别的批次的完成算到本资源头上。
+         * 幂等：已回报过的任务直接返回。
+         */
+        void ReportBufferTaskCompletion(GpuUploadTask *task);
+
     public:
         GpuUploadQueue(VulkanDevice *device);
         ~GpuUploadQueue();
