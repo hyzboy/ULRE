@@ -24,7 +24,8 @@
       （撤回的证据不得仍标 done、声明 done 的节点必须有证据、关键依赖边存在、
       已撤销的反向依赖不得复现），同样带合成反例。
     沙箱存在时另跑 `scripts/ci/evidence/rh*.json`（若已入库）作真实样本观察，
-    并断言本轮撤回的三份 rh4-decouple 证据必须被拒绝。
+    并断言仍处于撤回状态的两份 rh4-decouple 证据必须被拒绝，
+    已重新验收为 done 的 rh4-decouple-identity 与 rh4-weakptr-fix 必须通过。
 
     为什么负例比正例多：本门禁存在的唯一理由是防自报完成。凡是「填个大概
     也能过」的口子，都必须有一个用例把它堵住。
@@ -628,10 +629,19 @@ if (Test-Path -LiteralPath $evReal) {
         }
         Write-Host ("  {0}  {1,-32} {2}" -f $verdict, $f.BaseName, $why) -ForegroundColor Gray
     }
-    # 撤回过的证据必须被拒绝（这是本轮更正的核心可验证结果）
-    foreach ($id in @("rh4-decouple-identity", "rh4-decouple-factories", "rh4-decouple-access")) {
+    # 仍处于撤回状态的证据必须被拒绝（这是本轮更正的核心可验证结果）
+    foreach ($id in @("rh4-decouple-factories", "rh4-decouple-access")) {
         if ($verdicts.ContainsKey($id)) {
             Expect "真实样本 $id 已撤回" $verdicts[$id] 1 @("已撤回或部分完成的证据不能证明任务完成")
+        }
+        else {
+            $failures.Add("真实样本缺失证据文件：scripts/ci/evidence/$id.json")
+        }
+    }
+    # 已重新验收为 done 的证据必须通过，否则说明门禁连合法证据一起拒了
+    foreach ($id in @("rh4-decouple-identity", "rh4-weakptr-fix")) {
+        if ($verdicts.ContainsKey($id)) {
+            Expect "真实样本 $id 已验收" $verdicts[$id] 0 @("RESULT: PASS")
         }
         else {
             $failures.Add("真实样本缺失证据文件：scripts/ci/evidence/$id.json")
