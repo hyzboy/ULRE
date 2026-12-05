@@ -1190,7 +1190,7 @@
       "prerequisites": [
         "rh4-buffer-consumer-audit"
       ],
-      "status": "planned"
+      "status": "done"
     },
     {
       "id": "rh4-correct-baseline",

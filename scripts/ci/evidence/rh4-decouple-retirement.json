@@ -1,0 +1,79 @@
+{
+  "task": "rh4-decouple-retirement",
+  "kind": "implementation",
+  "commit": "ef4024b5b37b2ca7e2746e9d958eb891f788f8d2",
+  "prerequisites": [
+    {
+      "id": "rh4-buffer-consumer-audit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-consumer-audit.json",
+      "commit": "835246774"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "三家族退休均经 ResourceRetirementRing::RetireDetailed",
+      "evidence": "BO-28a: CountOccurrences == 3",
+      "status": "met"
+    },
+    {
+      "item": "Release(BufferOwner*) 有效句柄走 RetireQuiesced",
+      "evidence": "BO-28b: SegmentContains 确认",
+      "status": "met"
+    },
+    {
+      "item": "rm_buffers 仅为无句柄遗留降级",
+      "evidence": "BO-28c: else 分支确认",
+      "status": "met"
+    },
+    {
+      "item": "创建失败回滚有 IsValid 守卫",
+      "evidence": "BO-28d: CountOccurrences >= 2",
+      "status": "met"
+    },
+    {
+      "item": "RetireQuiesced 覆盖全部 Release 路径",
+      "evidence": "BO-28e: CountOccurrences >= 4",
+      "status": "met"
+    },
+    {
+      "item": "TestBufferHandleLifecycle 538 assertions pass both configs",
+      "evidence": "ctest build + build-bridge exit 0",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "538 assertions all pass",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "538 assertions all pass (bridge config)",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp (BO-28, 5 assertions)"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T21:24:03",
+    "notes": "Debug build exit 0, no errors"
+  },
+  "notes": "Verification-only: retirement ring already sole path for all registered buffers. No code surgery needed."
+}

@@ -1086,3 +1086,43 @@ git grep -n "GetVkBuffer()\|GetVkDeviceBuffer()" -- src/ecs/ | findstr /V /I tes
 ### 17.3 测试
 
 BO-27 `TestConsumerAuditResiduals`：6 断言（源码扫描），总计 533 项双配置通过。
+
+---
+
+## §18 rh4-decouple-retirement — 退休唯一路径
+
+### 18.1 结论
+
+退休基建**已完整接通**，无需代码手术。`ResourceRetirementRing<BufferTag, BufferOwner>`
+是全部已注册缓冲的唯一退休路径：
+
+| 入口 | 路径 | 家族 |
+|------|------|------|
+| `RetireIBO(handle, token)` | `RetireDetailed` | IBO |
+| `RetireVAB(handle, token)` | `RetireDetailed` | VAB |
+| `RetireDeviceBuffer(handle, token)` | `RetireDetailed` | DeviceBuffer |
+| `ReleaseIBO/VAB/DeviceBuffer(handle)` | `RetireQuiesced`（quiesce 门控） | 各家族 |
+| `Release(BufferOwner *buf)` | 有效句柄 → `RetireQuiesced`；无句柄 → `rm_buffers` 降级 | 通用 |
+
+创建失败回滚（`delete vb/buf`）仅在 `!handle.IsValid()` 守卫内，此时缓冲从未注册，
+不存在句柄，直接 delete 是正确语义。
+
+### 18.2 关闭阻塞与恰好一次
+
+- **借用阻塞**：`ResourceBorrow` 持有 `SharedPtr<Store>`；`RetireDetailed` 在仍有
+  活跃借用时返回 `RetiredPendingUses`，物理销毁推迟至借用归还后 Pump。
+- **恰好一次**：`PayloadLedger` 跟踪 payload 生命周期，`rollback_destroyed` /
+  `rejected_duplicate_owner` 计数器保证不重复销毁。
+- **静默门控**：`RetireQuiesced` 在 `!IsQuiesceProven()` 时返回 Failed，句柄保留，
+  等静默点重试（fail-closed）。
+
+### 18.3 遗留降级
+
+`rm_buffers.Release(buf, true)` 仅在 `buf->GetHandle()` 无效时触发——即从未进入
+句柄表的遗留缓冲。此路径由 `rh4-buffer-refs` 后续清理，不属于本节点范围。
+
+### 18.4 测试
+
+BO-28 `TestDecoupleRetirementContract`：5 断言（源码扫描），总计 538 项双配置通过。
+运行时行为由 `TestBufferRetireGPU`（180 真机断言）、`TestRetirementTransaction`、
+`TestRetirementReservation` 覆盖。
