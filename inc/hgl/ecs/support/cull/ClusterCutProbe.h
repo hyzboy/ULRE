@@ -7,12 +7,14 @@
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VK.h>
+#include <hgl/core/ResourceHandle.h>
 
 #include <cstdint>
 
 namespace hgl::graph
 {
     class GraphicsContext;
+    class BufferManager;
     class DeviceBuffer;
     class DeviceQueue;
     class ComputePipeline;
@@ -260,6 +262,15 @@ namespace hgl::ecs
             graph::DeviceBuffer *diag = nullptr;
             graph::DeviceBuffer *l2w = nullptr;
             graph::DeviceBuffer *params = nullptr;
+            BufferHandle work_item_handle;
+            BufferHandle meta_handle;
+            BufferHandle group_handle;
+            BufferHandle selected_handle;
+            BufferHandle header_handle;
+            BufferHandle nf_handle;
+            BufferHandle diag_handle;
+            BufferHandle l2w_handle;
+            BufferHandle params_handle;
             VkCommandBuffer cmd = VK_NULL_HANDLE;
             uint32_t slot = 0;
             bool chain = false;
@@ -305,6 +316,7 @@ namespace hgl::ecs
                     ClusterCutProbeResult &result);
 
         graph::GraphicsContext *context_ = nullptr;
+        graph::BufferManager *buffer_manager_ = nullptr;
         graph::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
         graph::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
         graph::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp

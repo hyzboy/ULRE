@@ -6,6 +6,7 @@
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/graph/module/BufferManager.h>
 
 namespace hgl::ecs
 {
@@ -80,6 +81,7 @@ namespace hgl::ecs
     }
 
     bool PartHistoryVisibilityBuffer::Initialize(graph::VulkanDevice *device,
+                                                 graph::BufferManager *buffer_manager,
                                                  const uint32_t entity_capacity,
                                                  const uint32_t part_row_capacity)
     {
@@ -93,7 +95,7 @@ namespace hgl::ecs
             Shutdown();
         }
 
-        if(!device || !PartHistoryVisibilityLayout::Calculate(
+        if(!device || !buffer_manager || !PartHistoryVisibilityLayout::Calculate(
                           entity_capacity,part_row_capacity,layout_))
         {
             GLogError("[PartHistoryVisibilityBuffer] Invalid device or capacity (entities=%u parts=%u)",
@@ -147,8 +149,17 @@ namespace hgl::ecs
                 return false;
             }
 
+            handles_[i] = buffer_manager->RegisterDeviceBuffer(buffers_[i]);
+            if(!handles_[i].IsValid())
+            {
+                SAFE_CLEAR(buffers_[i]);
+                GLogError("[PartHistoryVisibilityBuffer] Failed to register buffer %u",i);
+                Shutdown();
+                return false;
+            }
+
             addresses_[i] =
-                device->GetBufferDeviceAddressAligned16(buffers_[i]->GetBuffer());
+                buffer_manager->GetDeviceBufferAddressAligned16(handles_[i]).Resolve();
             if(addresses_[i] == 0u)
             {
                 GLogError("[PartHistoryVisibilityBuffer] Buffer %u has no aligned device address",i);
@@ -159,6 +170,7 @@ namespace hgl::ecs
 
         frame_state_ = {};
         device_ = device;
+        buffer_manager_ = buffer_manager;
         initialized_ = true;
         write_buffer_cleared_ = false;
         write_contents_produced_ = false;
@@ -169,12 +181,20 @@ namespace hgl::ecs
 
     void PartHistoryVisibilityBuffer::Shutdown()
     {
-        for(graph::DeviceBuffer *&buffer : buffers_)
-            SAFE_CLEAR(buffer);
+        for(uint32_t i=0;i<2u;++i)
+        {
+            if(buffer_manager_)
+                buffer_manager_->Release(buffers_[i]);
+            else
+                SAFE_CLEAR(buffers_[i]);
+            buffers_[i] = nullptr;
+            handles_[i] = BufferHandle();
+        }
 
         addresses_[0] = 0u;
         addresses_[1] = 0u;
         device_ = nullptr;
+        buffer_manager_ = nullptr;
         layout_ = {};
         frame_state_ = {};
         initialized_ = false;
@@ -191,11 +211,11 @@ namespace hgl::ecs
         }
 
         const uint32_t write_index = GetWriteIndex();
-        graph::DeviceBuffer *buffer = buffers_[write_index];
+        const VkBuffer vk = buffer_manager_->GetDeviceVkBuffer(handles_[write_index]);
         const VkDeviceSize offset = PartHistoryVisibilityLayout::kHeaderBytes;
         const VkDeviceSize size = layout_.total_bytes - offset;
-        cmd->FillBuffer(buffer->GetBuffer(),offset,size,0u);
-        cmd->BufferMemoryBarrier2(buffer->GetBuffer(),
+        cmd->FillBuffer(vk,offset,size,0u);
+        cmd->BufferMemoryBarrier2(vk,
                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                   VK_ACCESS_2_TRANSFER_WRITE_BIT,

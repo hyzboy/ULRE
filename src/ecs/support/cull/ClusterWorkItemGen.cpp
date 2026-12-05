@@ -1,6 +1,7 @@
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
 
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/module/ShaderProgramManager.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/ShaderLibrarySource.h>
@@ -72,6 +73,13 @@ bool ClusterWorkItemGen::Init(graph::GraphicsContext *context)
         return false;
     }
     context_ = context;
+    buffer_manager_ = context->GetBufferManager();
+    if (!buffer_manager_)
+    {
+        GLogError(u8"[ClusterWorkItemGen] Init: BufferManager 不可用");
+        context_ = nullptr;
+        return false;
+    }
 
     auto *shader_manager = context->GetMaterialManager();
     if (!shader_manager)
@@ -227,12 +235,22 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     graph::DeviceBuffer *buf_candidate = nullptr;
     graph::DeviceBuffer *buf_emitted = nullptr;
     graph::DeviceBuffer *buf_count = nullptr;
+    BufferHandle h_candidate, h_emitted, h_count;
 
     auto cleanup = [&]()
     {
-        delete buf_candidate;
-        delete buf_emitted;
-        delete buf_count;
+        if (buffer_manager_)
+        {
+            buffer_manager_->Release(buf_candidate);
+            buffer_manager_->Release(buf_emitted);
+            buffer_manager_->Release(buf_count);
+        }
+        else
+        {
+            delete buf_candidate;
+            delete buf_emitted;
+            delete buf_count;
+        }
     };
 
     buf_candidate = device->CreateBuffer(kUsage,
@@ -259,11 +277,20 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         return reject("生成核缓冲创建失败");
     }
 
+    h_candidate = buffer_manager_->RegisterDeviceBuffer(buf_candidate);
+    h_emitted = buffer_manager_->RegisterDeviceBuffer(buf_emitted);
+    h_count = buffer_manager_->RegisterDeviceBuffer(buf_count);
+    if (!h_candidate.IsValid() || !h_emitted.IsValid() || !h_count.IsValid())
+    {
+        cleanup();
+        return reject("生成核缓冲登记失败");
+    }
+
     ClusterWorkItemGenPush pc{};
-    pc.addr_candidate = device->GetBufferDeviceAddressAligned16(buf_candidate->GetBuffer());
-    pc.addr_emitted = device->GetBufferDeviceAddressAligned16(buf_emitted->GetBuffer());
+    pc.addr_candidate = buffer_manager_->GetDeviceBufferAddressAligned16(h_candidate).Resolve();
+    pc.addr_emitted = buffer_manager_->GetDeviceBufferAddressAligned16(h_emitted).Resolve();
     pc.addr_geom_base = in.addr_geometry_base;
-    pc.addr_count = device->GetBufferDeviceAddressAligned16(buf_count->GetBuffer());
+    pc.addr_count = buffer_manager_->GetDeviceBufferAddressAligned16(h_count).Resolve();
     pc.candidate_count = in.candidate_count;
     pc.geom_base_capacity = in.geometry_base_capacity;
     pc.mode_flags = 0u;
@@ -313,7 +340,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         submitted = queue->Submit(cbs, 1, nullptr, 0, nullptr, 0);
         if (submitted && !queue->WaitLastSubmitFence())
         {
-            pending_run_ = PendingRun{queue, buf_candidate, buf_emitted, buf_count, recorded_cmd};
+            pending_run_ = PendingRun{queue, buf_candidate, buf_emitted, buf_count, h_candidate, h_emitted, h_count, recorded_cmd};
             return reject("compute 完成无法证明，保留队列和缓冲");
         }
     }
@@ -330,14 +357,14 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     uint32_t count_read[kGenCountWords] = { 0u, 0u, 0u, 0u };
     {
         const auto *mapped = static_cast<const uint32_t *>(
-            buf_count->GetGPUBuffer()->Map(0, sizeof(count_read)));
+            buffer_manager_->MapDeviceBuffer(h_count, 0, sizeof(count_read)).Resolve());
         if (!mapped)
         {
             cleanup();
             return reject("count 映射失败");
         }
         std::memcpy(count_read, mapped, sizeof(count_read));
-        buf_count->GetGPUBuffer()->Unmap();
+        buffer_manager_->UnmapDeviceBuffer(h_count);
     }
     result.count = count_read[0];
     result.overflow = count_read[1];
@@ -356,7 +383,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     if (in.capacity != 0)
     {
         const auto *mapped = static_cast<const graph::ssbo::ClusterWorkItem *>(
-            buf_emitted->GetGPUBuffer()->Map(0, sizeof(graph::ssbo::ClusterWorkItem) * in.capacity));
+            buffer_manager_->MapDeviceBuffer(h_emitted, 0, sizeof(graph::ssbo::ClusterWorkItem) * in.capacity).Resolve());
         if (!mapped)
         {
             cleanup();
@@ -364,7 +391,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         }
         std::memcpy(result.emitted.GetData(), mapped,
                     sizeof(graph::ssbo::ClusterWorkItem) * in.capacity);
-        buf_emitted->GetGPUBuffer()->Unmap();
+        buffer_manager_->UnmapDeviceBuffer(h_emitted);
     }
 
     cleanup();
@@ -395,9 +422,18 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
         return false;
     }
     hgl::AutoDelete<graph::DeviceQueue> queue(pending_run_.queue);
-    hgl::AutoDelete<graph::DeviceBuffer> candidate(pending_run_.candidate);
-    hgl::AutoDelete<graph::DeviceBuffer> emitted(pending_run_.emitted);
-    hgl::AutoDelete<graph::DeviceBuffer> count(pending_run_.count);
+    if (buffer_manager_)
+    {
+        buffer_manager_->Release(pending_run_.candidate);
+        buffer_manager_->Release(pending_run_.emitted);
+        buffer_manager_->Release(pending_run_.count);
+    }
+    else
+    {
+        delete pending_run_.candidate;
+        delete pending_run_.emitted;
+        delete pending_run_.count;
+    }
     pending_run_ = PendingRun{};
     return true;
 }
@@ -463,9 +499,18 @@ bool ClusterWorkItemGen::WorstCaseNfWords(uint32_t work_item_capacity,
 
 void ClusterWorkItemGen::ReleaseSlot(StreamSlot &s)
 {
-    delete s.candidate;
-    delete s.emitted;
-    delete s.count;
+    if (buffer_manager_)
+    {
+        buffer_manager_->Release(s.candidate);
+        buffer_manager_->Release(s.emitted);
+        buffer_manager_->Release(s.count);
+    }
+    else
+    {
+        delete s.candidate;
+        delete s.emitted;
+        delete s.count;
+    }
     s = StreamSlot{};
 }
 
@@ -499,16 +544,20 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
     // ── 候选表：分配只增不减，本批只上传 candidate_count 行 ──
     if (!s.candidate || s.candidate_rows < in.candidate_count)
     {
-        delete s.candidate;
+        if (buffer_manager_) buffer_manager_->Release(s.candidate); else delete s.candidate;
         s.candidate = nullptr;
+        s.candidate_handle = BufferHandle();
         s.candidate_rows = 0;
         s.candidate = device->CreateBuffer(kUsage, row_bytes * in.candidate_count, in.candidates,
                                            graph::BufferAllocPolicy::CPUVisible);
         if (!s.candidate)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽候选表分配失败"); return false; }
+        s.candidate_handle = buffer_manager_->RegisterDeviceBuffer(s.candidate);
+        if (!s.candidate_handle.IsValid())
+        { SAFE_CLEAR(s.candidate); GLogError(u8"[ClusterWorkItemGen] 帧槽候选表登记失败"); return false; }
         s.candidate_rows = in.candidate_count;
     }
-    else if (!s.candidate->GetGPUBuffer()->Write(in.candidates, 0,
+    else if (!buffer_manager_->WriteDeviceBuffer(s.candidate_handle, in.candidates, 0,
                                                  row_bytes * in.candidate_count))
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽候选表上传失败");
@@ -527,18 +576,22 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
         uint32_t *sv = sentinel.GetData();
         for (int i = 0; i < words; ++i)
             sv[i] = 0xDEADBEEFu;
-        return s.emitted->GetGPUBuffer()->Write(sv, 0, row_bytes * rows);
+        return buffer_manager_->WriteDeviceBuffer(s.emitted_handle, sv, 0, row_bytes * rows);
     };
 
     if (!s.emitted || s.emitted_rows < in.capacity)
     {
-        delete s.emitted;
+        if (buffer_manager_) buffer_manager_->Release(s.emitted); else delete s.emitted;
         s.emitted = nullptr;
+        s.emitted_handle = BufferHandle();
         s.emitted_rows = 0;
         s.emitted = device->CreateBuffer(kUsage, row_bytes * in.capacity, nullptr,
                                           graph::BufferAllocPolicy::CPUVisible);
         if (!s.emitted)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽发射表分配失败"); return false; }
+        s.emitted_handle = buffer_manager_->RegisterDeviceBuffer(s.emitted);
+        if (!s.emitted_handle.IsValid())
+        { SAFE_CLEAR(s.emitted); GLogError(u8"[ClusterWorkItemGen] 帧槽发射表登记失败"); return false; }
         s.emitted_rows = in.capacity;
         if (!fill_sentinel(in.capacity))
         { GLogError(u8"[ClusterWorkItemGen] 帧槽发射表预置哨兵失败"); return false; }
@@ -557,8 +610,11 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
                                        graph::BufferAllocPolicy::CPUVisible);
         if (!s.count)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽计数表分配失败"); return false; }
+        s.count_handle = buffer_manager_->RegisterDeviceBuffer(s.count);
+        if (!s.count_handle.IsValid())
+        { SAFE_CLEAR(s.count); GLogError(u8"[ClusterWorkItemGen] 帧槽计数表登记失败"); return false; }
     }
-    else if (!s.count->GetGPUBuffer()->Write(count_init, 0, sizeof(count_init)))
+    else if (!buffer_manager_->WriteDeviceBuffer(s.count_handle, count_init, 0, sizeof(count_init)))
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽计数表重置失败");
         return false;
@@ -610,9 +666,9 @@ bool ClusterWorkItemGen::StreamQuery(uint32_t slot, ClusterWorkItemGenStreamDesc
     if (!device)
         return false;
 
-    desc.addr_candidate = device->GetBufferDeviceAddressAligned16(s.candidate->GetBuffer());
-    desc.addr_emitted = device->GetBufferDeviceAddressAligned16(s.emitted->GetBuffer());
-    desc.addr_count = device->GetBufferDeviceAddressAligned16(s.count->GetBuffer());
+    desc.addr_candidate = buffer_manager_->GetDeviceBufferAddressAligned16(s.candidate_handle).Resolve();
+    desc.addr_emitted = buffer_manager_->GetDeviceBufferAddressAligned16(s.emitted_handle).Resolve();
+    desc.addr_count = buffer_manager_->GetDeviceBufferAddressAligned16(s.count_handle).Resolve();
     desc.candidate_count = s.candidate_count;
     desc.capacity = s.capacity;
     desc.prepared = true;
@@ -767,11 +823,11 @@ bool ClusterWorkItemGen::StreamReadback(uint32_t slot, ClusterWorkItemGenResult 
     uint32_t count_read[kGenCountWords] = { 0u, 0u, 0u, 0u };
     {
         const auto *mapped = static_cast<const uint32_t *>(
-            s.count->GetGPUBuffer()->Map(0, sizeof(count_read)));
+            buffer_manager_->MapDeviceBuffer(s.count_handle, 0, sizeof(count_read)).Resolve());
         if (!mapped)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u count 映射失败", slot); return false; }
         std::memcpy(count_read, mapped, sizeof(count_read));
-        s.count->GetGPUBuffer()->Unmap();
+        buffer_manager_->UnmapDeviceBuffer(s.count_handle);
     }
 
     result.candidate_count = s.candidate_count;
@@ -792,11 +848,11 @@ bool ClusterWorkItemGen::StreamReadback(uint32_t slot, ClusterWorkItemGenResult 
     if (s.capacity != 0)
     {
         const auto *mapped = static_cast<const graph::ssbo::ClusterWorkItem *>(
-            s.emitted->GetGPUBuffer()->Map(0, row_bytes * s.capacity));
+            buffer_manager_->MapDeviceBuffer(s.emitted_handle, 0, row_bytes * s.capacity).Resolve());
         if (!mapped)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u emitted 映射失败", slot); return false; }
         std::memcpy(result.emitted.GetData(), mapped, row_bytes * s.capacity);
-        s.emitted->GetGPUBuffer()->Unmap();
+        buffer_manager_->UnmapDeviceBuffer(s.emitted_handle);
     }
 
     result.ran = true;

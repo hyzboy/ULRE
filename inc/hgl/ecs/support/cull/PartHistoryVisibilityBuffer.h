@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/vk/VK.h>
+#include <hgl/core/ResourceHandle.h>
 #include <cstddef>
 #include <cstdint>
 
@@ -9,6 +10,7 @@ namespace hgl::graph
     class DeviceBuffer;
     class RenderCmdBuffer;
     class VulkanDevice;
+    class BufferManager;
 }
 
 namespace hgl::ecs
@@ -70,6 +72,7 @@ namespace hgl::ecs
     {
     public:
         bool Initialize(graph::VulkanDevice *device,
+                        graph::BufferManager *buffer_manager,
                         uint32_t entity_capacity,
                         uint32_t part_row_capacity);
         void Shutdown();
@@ -130,7 +133,9 @@ namespace hgl::ecs
 
     private:
         graph::VulkanDevice *device_ = nullptr;
+        graph::BufferManager *buffer_manager_ = nullptr;
         graph::DeviceBuffer *buffers_[2] = {};
+        BufferHandle handles_[2];
         uint64_t addresses_[2] = {};
         PartHistoryVisibilityLayout layout_;
         PartHistoryFrameState frame_state_;

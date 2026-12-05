@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/common/RenderOptions.h>      // HGL_FRAME_SLOT_TOTAL
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/graph/ssbo/ClusterRows.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
@@ -16,6 +17,7 @@ namespace hgl::graph
     class DeviceBuffer;
     class DeviceQueue;
     class VulkanDevice;
+    class BufferManager;
     struct SemaphoreSubmit;
 }//namespace hgl::graph
 
@@ -218,6 +220,9 @@ namespace hgl::ecs
             graph::DeviceBuffer *candidate = nullptr;
             graph::DeviceBuffer *emitted = nullptr;
             graph::DeviceBuffer *count = nullptr;
+            BufferHandle candidate_handle;
+            BufferHandle emitted_handle;
+            BufferHandle count_handle;
             VkCommandBuffer cmd = VK_NULL_HANDLE;
         };
 
@@ -228,6 +233,9 @@ namespace hgl::ecs
             graph::DeviceBuffer *candidate = nullptr;
             graph::DeviceBuffer *emitted = nullptr;
             graph::DeviceBuffer *count = nullptr;
+            BufferHandle candidate_handle;
+            BufferHandle emitted_handle;
+            BufferHandle count_handle;
             uint32_t candidate_rows = 0;    ///< 候选表已分配行数
             uint32_t emitted_rows = 0;      ///< 发射表已分配行数
             uint32_t candidate_count = 0;   ///< 本批候选行数（≤ candidate_rows）
@@ -243,7 +251,7 @@ namespace hgl::ecs
         };
 
         bool PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInput &in, bool prefill_sentinel);
-        static void ReleaseSlot(StreamSlot &s);
+        void ReleaseSlot(StreamSlot &s);
 
         /// §4.2h：单派 x 维边界检查。`limit` 取不到（0）时**按不通过处理**——
         /// 宁可拒绝提交，也不能派一个可能被设备静默截断的 dispatch。
@@ -252,6 +260,7 @@ namespace hgl::ecs
 
     private:
         graph::GraphicsContext *context_ = nullptr;
+        graph::BufferManager *buffer_manager_ = nullptr;
         graph::ComputePipeline *pipeline_ = nullptr;   ///< cluster_work_item_gen.comp
         PendingRun pending_run_;
         StreamSlot streams_[kStreamSlots];

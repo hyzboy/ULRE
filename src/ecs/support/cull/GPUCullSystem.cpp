@@ -1670,7 +1670,7 @@ namespace hgl::ecs
 
         const uint32_t entity_capacity =
             context_->EntityRenderState().EntityGPU().kCapacity;
-        if(!part_history_buffer_.Initialize(device_,entity_capacity,
+        if(!part_history_buffer_.Initialize(device_,buffer_manager_,entity_capacity,
                                              model_part_pool->GetRowCapacity()))
             return false;
 

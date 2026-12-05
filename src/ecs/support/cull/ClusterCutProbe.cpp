@@ -2,6 +2,7 @@
 
 #include<hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/graph/module/BufferManager.h>
 #include<hgl/graph/module/ShaderProgramManager.h>
 #include<hgl/graph/geo/ClusterSelectionBuilder.h>
 #include<hgl/graph/geo/ClusterReferenceCut.h>
@@ -91,15 +92,30 @@ bool ClusterCutProbe::WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns)
     }
 
     hgl::AutoDelete<graph::DeviceQueue> queue(pending_.queue);
-    hgl::AutoDelete<graph::DeviceBuffer> work_item(pending_.work_item);
-    hgl::AutoDelete<graph::DeviceBuffer> meta(pending_.meta);
-    hgl::AutoDelete<graph::DeviceBuffer> group(pending_.group);
-    hgl::AutoDelete<graph::DeviceBuffer> selected(pending_.selected);
-    hgl::AutoDelete<graph::DeviceBuffer> header(pending_.header);
-    hgl::AutoDelete<graph::DeviceBuffer> nf(pending_.nf);
-    hgl::AutoDelete<graph::DeviceBuffer> diag(pending_.diag);
-    hgl::AutoDelete<graph::DeviceBuffer> l2w(pending_.l2w);
-    hgl::AutoDelete<graph::DeviceBuffer> params(pending_.params);
+    if (buffer_manager_)
+    {
+        buffer_manager_->Release(pending_.work_item);
+        buffer_manager_->Release(pending_.meta);
+        buffer_manager_->Release(pending_.group);
+        buffer_manager_->Release(pending_.selected);
+        buffer_manager_->Release(pending_.header);
+        buffer_manager_->Release(pending_.nf);
+        buffer_manager_->Release(pending_.diag);
+        buffer_manager_->Release(pending_.l2w);
+        buffer_manager_->Release(pending_.params);
+    }
+    else
+    {
+        delete pending_.work_item;
+        delete pending_.meta;
+        delete pending_.group;
+        delete pending_.selected;
+        delete pending_.header;
+        delete pending_.nf;
+        delete pending_.diag;
+        delete pending_.l2w;
+        delete pending_.params;
+    }
     pending_ = PendingDispatch{};
     return true;
 }
@@ -118,6 +134,13 @@ bool ClusterCutProbe::Init(graph::GraphicsContext *context)
     }
 
     context_ = context;
+    buffer_manager_ = context->GetBufferManager();
+    if (!buffer_manager_)
+    {
+        GLogError(u8"[ClusterCutProbe] Init: BufferManager 不可用");
+        context_ = nullptr;
+        return false;
+    }
 
     auto *shader_manager = context->GetMaterialManager();
     if (!shader_manager)
@@ -359,17 +382,35 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     graph::DeviceBuffer *buf_nf = nullptr;
     graph::DeviceBuffer *buf_diag = nullptr;
     graph::DeviceBuffer *buf_l2w = nullptr;
+    graph::DeviceBuffer *buf_params = nullptr;
+    BufferHandle h_work_item, h_meta, h_group, h_selected, h_header, h_nf, h_diag, h_l2w, h_params;
 
     auto cleanup = [&]()
     {
-        delete buf_work_item;
-        delete buf_meta;
-        delete buf_group;
-        delete buf_selected;
-        delete buf_header;
-        delete buf_nf;
-        delete buf_diag;
-        delete buf_l2w;
+        if (buffer_manager_)
+        {
+            buffer_manager_->Release(buf_work_item);
+            buffer_manager_->Release(buf_meta);
+            buffer_manager_->Release(buf_group);
+            buffer_manager_->Release(buf_selected);
+            buffer_manager_->Release(buf_header);
+            buffer_manager_->Release(buf_nf);
+            buffer_manager_->Release(buf_diag);
+            buffer_manager_->Release(buf_l2w);
+            buffer_manager_->Release(buf_params);
+        }
+        else
+        {
+            delete buf_work_item;
+            delete buf_meta;
+            delete buf_group;
+            delete buf_selected;
+            delete buf_header;
+            delete buf_nf;
+            delete buf_diag;
+            delete buf_l2w;
+            delete buf_params;
+        }
     };
 
     graph::ssbo::ClusterSelectionHeader header{};   // 全 0：计数 0、无溢出、stage=Idle
@@ -407,6 +448,19 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         return fail("探针缓冲创建失败");
     }
 
+    if (!chain_mode)
+        h_work_item = buffer_manager_->RegisterDeviceBuffer(buf_work_item);
+    h_selected = buffer_manager_->RegisterDeviceBuffer(buf_selected);
+    h_header = buffer_manager_->RegisterDeviceBuffer(buf_header);
+    h_nf = buffer_manager_->RegisterDeviceBuffer(buf_nf);
+    h_diag = buffer_manager_->RegisterDeviceBuffer(buf_diag);
+    if ((!chain_mode && !h_work_item.IsValid()) || !h_selected.IsValid() || !h_header.IsValid()
+        || !h_nf.IsValid() || !h_diag.IsValid())
+    {
+        cleanup();
+        return fail("探针缓冲登记失败");
+    }
+
     graph::ssbo::ClusterCutParams pc{};
     if (chain_mode)
     {
@@ -422,13 +476,13 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     }
     else
     {
-        pc.addr_work_item = device->GetBufferDeviceAddressAligned16(buf_work_item->GetBuffer());
+        pc.addr_work_item = buffer_manager_->GetDeviceBufferAddressAligned16(h_work_item).Resolve();
         pc.addr_wi_count = 0;   // 0 ⇒ 核内门控关闭，按 pc.work_item_count 全行有效（W5 行为）
     }
-    pc.addr_selected = device->GetBufferDeviceAddressAligned16(buf_selected->GetBuffer());
-    pc.addr_header = device->GetBufferDeviceAddressAligned16(buf_header->GetBuffer());
-    pc.addr_nf = device->GetBufferDeviceAddressAligned16(buf_nf->GetBuffer());
-    pc.addr_diag = device->GetBufferDeviceAddressAligned16(buf_diag->GetBuffer());
+    pc.addr_selected = buffer_manager_->GetDeviceBufferAddressAligned16(h_selected).Resolve();
+    pc.addr_header = buffer_manager_->GetDeviceBufferAddressAligned16(h_header).Resolve();
+    pc.addr_nf = buffer_manager_->GetDeviceBufferAddressAligned16(h_nf).Resolve();
+    pc.addr_diag = buffer_manager_->GetDeviceBufferAddressAligned16(h_diag).Resolve();
 
     if (pool_mode)
     {
@@ -450,8 +504,15 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             cleanup();
             return fail("探针几何缓冲创建失败");
         }
-        pc.addr_meta = device->GetBufferDeviceAddressAligned16(buf_meta->GetBuffer());
-        pc.addr_group = device->GetBufferDeviceAddressAligned16(buf_group->GetBuffer());
+        h_meta = buffer_manager_->RegisterDeviceBuffer(buf_meta);
+        h_group = buffer_manager_->RegisterDeviceBuffer(buf_group);
+        if (!h_meta.IsValid() || !h_group.IsValid())
+        {
+            cleanup();
+            return fail("探针几何缓冲登记失败");
+        }
+        pc.addr_meta = buffer_manager_->GetDeviceBufferAddressAligned16(h_meta).Resolve();
+        pc.addr_group = buffer_manager_->GetDeviceBufferAddressAligned16(h_group).Resolve();
         pc.addr_descriptor = 0;
     }
 
@@ -463,7 +524,13 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
                                        graph::BufferAllocPolicy::CPUVisible);
         if (buf_l2w)
         {
-            pc.addr_l2w = device->GetBufferDeviceAddressAligned16(buf_l2w->GetBuffer());
+            h_l2w = buffer_manager_->RegisterDeviceBuffer(buf_l2w);
+            if (!h_l2w.IsValid())
+            {
+                cleanup();
+                return fail("l2w 缓冲登记失败");
+            }
+            pc.addr_l2w = buffer_manager_->GetDeviceBufferAddressAligned16(h_l2w).Resolve();
             pc.l2w_base_row = pool_.l2w_base_row;
             pc.l2w_capacity = l2w_capacity;
         }
@@ -503,14 +570,19 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         pc.forward_z_bits = FloatBits(static_cast<float>(camera->forward[2]));
     }
 
-    hgl::AutoDelete<graph::DeviceBuffer> buf_params(
-        device->CreateBuffer(kUsage, sizeof(pc), &pc, graph::BufferAllocPolicy::CPUVisible));
+    buf_params = device->CreateBuffer(kUsage, sizeof(pc), &pc, graph::BufferAllocPolicy::CPUVisible);
     if (!buf_params)
     {
         cleanup();
         return fail("选择参数缓冲创建失败");
     }
-    const uint64_t addr_params = device->GetBufferDeviceAddressAligned16(buf_params->GetBuffer());
+    h_params = buffer_manager_->RegisterDeviceBuffer(buf_params);
+    if (!h_params.IsValid())
+    {
+        cleanup();
+        return fail("选择参数缓冲登记失败");
+    }
+    const uint64_t addr_params = buffer_manager_->GetDeviceBufferAddressAligned16(h_params).Resolve();
     if (addr_params == 0)
     {
         cleanup();
@@ -633,7 +705,16 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             pending_.nf = buf_nf;
             pending_.diag = buf_diag;
             pending_.l2w = buf_l2w;
-            pending_.params = buf_params.Finish();
+            pending_.params = buf_params;
+            pending_.work_item_handle = h_work_item;
+            pending_.meta_handle = h_meta;
+            pending_.group_handle = h_group;
+            pending_.selected_handle = h_selected;
+            pending_.header_handle = h_header;
+            pending_.nf_handle = h_nf;
+            pending_.diag_handle = h_diag;
+            pending_.l2w_handle = h_l2w;
+            pending_.params_handle = h_params;
             pending_.cmd = cb;
             pending_.slot = chain_mode ? chain->slot : 0;
             pending_.chain = chain_mode;
@@ -651,7 +732,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
 
     // ── 回读 ──
     const auto *gpu_header = static_cast<const graph::ssbo::ClusterSelectionHeader *>(
-        buf_header->GetGPUBuffer()->Map(0, sizeof(graph::ssbo::ClusterSelectionHeader)));
+        buffer_manager_->MapDeviceBuffer(h_header, 0, sizeof(graph::ssbo::ClusterSelectionHeader)).Resolve());
     if (!gpu_header)
     {
         cleanup();
@@ -659,7 +740,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     }
 
     header_out = *gpu_header;
-    buf_header->GetGPUBuffer()->Unmap();
+    buffer_manager_->UnmapDeviceBuffer(h_header);
 
     const uint32_t gpu_count = (header_out.selected_count < selected_capacity)
         ? header_out.selected_count : selected_capacity;
@@ -668,14 +749,14 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     if (gpu_count != 0)
     {
         const auto *mapped = static_cast<const graph::ssbo::ClusterSelectedRow *>(
-            buf_selected->GetGPUBuffer()->Map(0, sizeof(graph::ssbo::ClusterSelectedRow) * gpu_count));
+            buffer_manager_->MapDeviceBuffer(h_selected, 0, sizeof(graph::ssbo::ClusterSelectedRow) * gpu_count).Resolve());
         if (!mapped)
         {
             cleanup();
             return fail("selected 映射失败");
         }
         std::memcpy(rows_out.GetData(), mapped, sizeof(graph::ssbo::ClusterSelectedRow) * gpu_count);
-        buf_selected->GetGPUBuffer()->Unmap();
+        buffer_manager_->UnmapDeviceBuffer(h_selected);
     }
 
     // diag 只在相机模式下有意义（uniform 模式不跑 NF/闭包两趟）
@@ -686,14 +767,14 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     }
     if (camera_mode && diag_out)
     {
-        const auto *diag = static_cast<const uint32_t *>(buf_diag->GetGPUBuffer()->Map(0, sizeof(uint32_t) * kProbeDiagWords));
+        const auto *diag = static_cast<const uint32_t *>(buffer_manager_->MapDeviceBuffer(h_diag, 0, sizeof(uint32_t) * kProbeDiagWords).Resolve());
         if (!diag)
         {
             cleanup();
             return fail("diag 映射失败");
         }
         std::memcpy(diag_out, diag, sizeof(uint32_t) * kProbeDiagWords);
-        buf_diag->GetGPUBuffer()->Unmap();
+        buffer_manager_->UnmapDeviceBuffer(h_diag);
     }
 
     cleanup();
