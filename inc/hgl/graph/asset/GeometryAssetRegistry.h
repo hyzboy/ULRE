@@ -3,6 +3,9 @@
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryRetirement.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
 
@@ -70,6 +73,15 @@ namespace hgl::graph
 
         ValueArray<GeometryAsset *> assets;             ///<句柄表(拥有)
 
+        /**
+         * @brief 代际身份表（rh4-geometry-owner）。`assets` 仍是**所有权**真源，
+         *        本表只负责「身份」：跨帧持有 `GeometryAsset*` 的消费方改为持有
+         *        `GeometryHandle`，对象一旦被退休/清表，旧句柄确定地解析失败。
+         *
+         * 载荷是**非拥有**指针：登记的是既有堆对象，槽表不复制也不销毁它。
+         */
+        GenerationalSlotMap<GeometryAssetTag,GeometryAsset> slot_map;
+
         /// 退休记录表(拥有记录,间接拥有待销毁的句柄与 Geometry)。由 `PumpGeometryRetirement()` 消费。
         ValueArray<GeometryRetireRecord> retiring;
 
@@ -95,9 +107,24 @@ namespace hgl::graph
         /// pin 模式的单资产卸载判据：放行返回 true；拒绝时计数并一次性告警后返回 false
         bool SingleAssetUnloadAllowed(const char *reason);
 
+        /// 两个构造入口共用的域绑定：本表是一个独立注册域，跨表旧句柄必须解析失败
+        void InitHandleDomain();
+
+        /**
+         * @brief **唯一入表点**（rh4-geometry-owner）：同时维护 `assets` 与身份表。
+         *
+         * 两阶段登记（rh2-registry-commit）：容量预留 + 身份预留 + 提交全部成功后才入表。
+         * 返回 false ⇒ 资产**没有**入表、也没有拿到句柄，所有权仍在调用方手里，
+         * 调用方必须自行销毁；绝不能返回一个「表里查不到」的资产指针。
+         */
+        bool RegisterAsset(GeometryAsset *asset);
+
+        /// 让一个资产的身份失效（退休/替换入口共用）。无句柄时为无害空操作。
+        void InvalidateAssetIdentity(GeometryAsset *asset);
+
     public:
 
-        GeometryAssetRegistry()=default;
+        GeometryAssetRegistry(){InitHandleDomain();}
         explicit GeometryAssetRegistry(VulkanDevice *dev,BufferManager *bm=nullptr);
         ~GeometryAssetRegistry();
 
@@ -201,9 +228,63 @@ namespace hgl::graph
         /// 已就绪句柄数（诊断用）
         int GetResidentCount()const;
 
+    public:     // 代际身份（rh4-geometry-owner）
+
+        using HandleSlotMap = GenerationalSlotMap<GeometryAssetTag,GeometryAsset>;
+        using GeometryBorrow = ResourceBorrow<GeometryAssetTag,GeometryAsset>;
+
+        //
+        // 本表**不提供**无租约的裸指针解析入口。`GetAssets()` / `FindByUri()` 返回的
+        // 裸指针只在「同一次调用内、表未被改动」的前提下有效；跨帧持有必须换成
+        // `GeometryHandle` + `BorrowGeometry()`：借用在归还前保证载荷不被物理回收，
+        // 而句柄本身在退休/清表后确定地解析失败 ⇒ 消费方 fail-closed。
+
+        /// 带租约的短借用（生产唯一解析入口）。失败时 `Get()` 为 nullptr。
+        GeometryBorrow BorrowGeometry(const GeometryHandle handle)
+        {
+            return GeometryBorrow::Borrow(slot_map,handle);
+        }
+
+        /// 句柄此刻是否仍可解析（不取载荷、不计窥探）
+        bool IsGeometryHandleAlive(const GeometryHandle handle)const
+        {
+            return slot_map.IsAlive(handle);
+        }
+
+        /// 由资产反查句柄；不在表中（含已退休）返回无效句柄。
+        GeometryHandle HandleOf(const GeometryAsset *asset)const
+        {
+            return slot_map.FindHandle(asset);
+        }
+
+        /// 本表身份统计快照（遥测 / 契约用）
+        HandleSlotMap::Stats GetHandleStats()const{return slot_map.GetStats();}
+
+    public:     // 清域（R3-E）
+
+        /**
+         * 准入关闭身份域：走 `TryClose`，而不是等析构里的违约兜底。
+         * `Clear()` 只让句柄失效并销毁对象，**不关闭域**。
+         * 幂等：已准入关闭过返回 `AlreadyClosed`（同样算成功）。
+         */
+        HandleSlotMap::CloseResult CloseHandles(const ResourceDependencyGraph *graph=nullptr,
+                                                HandleSlotMap::CloseBlockers *out_blockers=nullptr)
+        {
+            return slot_map.TryClose(graph,out_blockers);
+        }
+
+        /// 只读占用普查（不进入 Closing，不改任何状态）
+        void SampleHandleOccupancy(HandleSlotMap::CloseBlockers &out,
+                                   const ResourceDependencyGraph *graph=nullptr)const
+        {
+            out=slot_map.PeekCloseBlockers(graph);
+        }
+
     public:     // 生命周期
 
         /// 销毁全部句柄（含其 Geometries）。设备销毁前必须调用。
+        /// 顺序固定：先 `slot_map.InvalidateAll()` 让全部身份失效，再 delete 对象。
+        /// 本方法**不关闭域**（清域走 `CloseHandles()`）。
         void Clear();
 
         /**

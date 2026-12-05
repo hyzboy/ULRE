@@ -3,6 +3,8 @@
 #include<hgl/graph/asset/GeometryPreset.h>
 #include<hgl/asset/AssetURI.h>
 #include<hgl/asset/LoadedFile.h>
+#include<hgl/core/ResourceRegistryTransaction.h>
+#include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
 #include<hgl/vk/VKQueue.h>
@@ -24,14 +26,77 @@ namespace hgl::graph
         return retire_clock_queue ? retire_clock_queue->GetProvenCompletedSerial() : 0ull;
     }
 
+    void GeometryAssetRegistry::InitHandleDomain()
+    {
+        // 本表是一个**独立的注册域**。同类型的两张表（或表销毁后重建）必须得到
+        // 不同身份，否则跨表旧句柄会静默命中新表的对象。
+        slot_map.BindDomain(
+            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+    }
+
     GeometryAssetRegistry::GeometryAssetRegistry(VulkanDevice *dev,BufferManager *bm)
         :device(dev),buffer_manager(bm)
     {
+        InitHandleDomain();
     }
 
     GeometryAssetRegistry::~GeometryAssetRegistry()
     {
         Clear();
+
+        // 域随表关闭：表消失后，任何仍被别处持有的 GeometryHandle 都必须确定地
+        // 解析失败，而不是读到旧表的槽位内存。
+        slot_map.CloseDomain();
+    }
+
+    bool GeometryAssetRegistry::RegisterAsset(GeometryAsset *asset)
+    {
+        if(!asset)
+            return(false);
+
+        // 容器容量先备齐：提交之后的入表不允许再分配，否则「身份已发、表里没有」
+        // 的窗口会重新出现。
+        try
+        {
+            assets.Reserve(assets.GetCount()+1);
+        }
+        catch(...)
+        {
+            GLogError(u8"[GeometryAssetRegistry] 资产表扩容失败，资产未入表");
+            return(false);
+        }
+
+        ResourceRegistryTransaction<GeometryAssetTag,GeometryAsset> tx;
+
+        if(tx.PrepareUnnamed(slot_map,asset)!=RegistryPrepareResult::Ok)
+        {
+            GLogError(u8"[GeometryAssetRegistry] 几何身份预留失败，资产未入表");
+            return(false);
+        }
+
+        if(!tx.Commit().IsValid())
+        {
+            GLogError(u8"[GeometryAssetRegistry] 几何身份提交被否决，资产未入表");
+            return(false);
+        }
+
+        assets.Add(asset);
+
+        GetResourceTelemetryLedger().Publish(slot_map,sizeof(GeometryAsset));
+        return(true);
+    }
+
+    void GeometryAssetRegistry::InvalidateAssetIdentity(GeometryAsset *asset)
+    {
+        if(!asset)
+            return;
+
+        // 先让身份失效，再让对象离开 assets：反过来的话，出表与消费方一次借用之间
+        // 会出现「句柄仍然有效、对象已在退休队列里」的窗口。
+        const GeometryHandle handle=slot_map.FindHandle(asset);
+
+        if(handle.IsValid())
+            slot_map.Release(handle);
     }
 
     GeometryAsset *GeometryAssetRegistry::FindByResourceId(const U8String &resource_id)const
@@ -74,7 +139,12 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        assets.Add(asset);
+        // 身份登记失败 ⇒ 资产没有入表，所有权仍在这里，必须自行销毁（失败回滚）。
+        if(!RegisterAsset(asset))
+        {
+            delete asset;
+            return(nullptr);
+        }
 
         return asset;
     }
@@ -168,7 +238,11 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        assets.Add(asset);
+        if(!RegisterAsset(asset))
+        {
+            delete asset;
+            return(nullptr);
+        }
 
         return asset;
     }
@@ -298,6 +372,11 @@ namespace hgl::graph
 
         if(!payload.HasPoolResources())
             record.SetBit(RB_POOL_RELEASED_ALL);    //本就无池资源：①②③④ 空转即完成
+
+        // 身份先失效，再动容器：退休是「卸载/替换」的唯一咽喉，身份表必须与
+        // `assets` 同步进入同一状态真源。仍有借用在手时 Release 只推迟物理交还，
+        // 句柄本身立刻不可解析 ⇒ 新的借用一律失败，旧借用者手上的载荷仍安全。
+        InvalidateAssetIdentity(asset);
 
         // 先入 retiring 再出 assets：反过来会让「已从 assets 删除」的记录无处可寻。
         retiring.Add(record);
@@ -444,6 +523,10 @@ namespace hgl::graph
 
         // R4-e：关闭排空不经 BeginRetire（下面直接 delete 句柄），所以 pin 模式不需要豁免，
         // 被 pin 住的句柄只是留在 `assets` 里，到这里照常销毁。
+
+        // 先让**全部身份失效**，再动手销毁：两者顺序不可换。反过来的话，delete 与
+        // 消费方一次借用之间会出现「句柄仍然有效、对象已没了」的窗口。
+        slot_map.InvalidateAll();
 
         // 句柄析构会把各自的 Geometry 带走（见 GeometryAsset::~GeometryAsset）。
         for(GeometryAsset *asset:assets)
