@@ -219,9 +219,11 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
   在重做完成前，`rh4-decouple-*` 在任务图中保持 `partial`。
 - `rh4-weakptr-fix` 已按 §2.4.1 的可达调用点与 §2.4.2 的实测复现确认为
   **生产内存安全缺陷**（触发入口含
-  `ArrayView::Bind` / `SetBuffer(nullptr)` / `MoveFrom` / `BindReleaseContext`），
-  但修复点在 `CMCore/inc/hgl/type/Smart.h`，属基础层，**等待授权**后才动手；
-  授权后的第一个动作是先写一个必然失败的回归用例，而不是先改库。
+  `ArrayView::Bind` / `SetBuffer(nullptr)` / `MoveFrom` / `BindReleaseContext`）。
+  修复点在 `CMCore/inc/hgl/type/Smart.h`，属基础层，原先**等待授权**；
+  授权已给出（允许改 `CMCore` / `CMCoreType` / `CMMath`），
+  按「先写必然失败的回归用例、再改库」的顺序执行完毕，记录见 §6；
+  任务图中该节点已置 `done`，`rh4-decouple-identity` 可据此开工。
 - 任务图尚未编码 plan 里「R4 内部执行次序」那条链：
   `rh4-texture-owner`、`rh4-geometry-owner`、`rh4-model-owner`、`rh4-recipe-owner`、
   `rh4-render-pass`、`rh4-sampler-refs`、`rh4-shader-program`、`rh4-font-owner`
@@ -252,4 +254,169 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 - `logs/` 不在版本库内，历史证据中的「日志显示 …」一律视为**不可复核**；本轮只补充了
   声明，未新增「log 文件必须存在」这条规则——它会误杀全部使用 `logs/` 表述的历史证据。
   若要让证据真正可复核，需先决定把日志入库还是改用仓库内短摘要文件（延后到 R4 之后决策）。
+- **门禁不支持子模组交付**（本步新发现）。`sources` 的五项核验里，
+  `git cat-file -e <commit>:<source>` 对 gitlink 必然失败（gitlink 指向的 commit 对象只存在于
+  `.git/modules/<name>`，不在父仓对象库），因此子模组内部路径与 gitlink 本身都无法作为
+  `sources` 声明；父仓能声明的只有普通文件，子模组提交号只能落在 `notes` 里，
+  等于「证据无法机械地钉住基础库改动」。可选方向：给证据 schema 增加
+  `submodule_changes` 字段（`submodule` / `commit` / `files` / `pattern`），
+  并在门禁内用 `git -C <submodule>` 与 `git rev-parse <commit>:<path>` 核对父仓指针，
+  同时给自测补一组正/负例。本步先用独立脚本 `scripts/ci/verify-submodule-commit.ps1` 顶上，
+  未改门禁（改门禁属基础功能变动，需单独授权）。
+- 因 `CMCore/inc/hgl/**` 不在门禁「改公共头需双配置证据」的匹配范围内
+  （正则只覆盖 `^inc/hgl/(core|vk|ecs|math)/`），子模组内的头改动不会被要求 `build-bridge` 证据；
+  本步按精神自行补做了（见 §6.6），但规则应把 `CMCore/inc/**` 一并纳入。
 - `rh0-tool-source`（外部工具源码缺失）仍是 `rh11-push-remotes` 的阻塞项。
+
+---
+
+## 6. `rh4-weakptr-fix` 执行记录
+
+### 6.1 授权与顺序
+
+用户授权修改 `CMCore` / `CMCoreType` / `CMMath` 基础层后，本步严格按
+§5 原计划的两段式执行：**先提交必然失败的回归用例，再改库**。
+两步各自独立成提交，因此任何人都能用同一份用例在修复前的提交上复现失败。
+
+| 提交 | 内容 | 实测 |
+|---|---|---|
+| `7cdf2bd80` | 新增 `src/ecs/tests/TestSmartWeakRebind.cpp`（W1–W9，51 项断言）与其 CMake/ctest 注册 | 在**未修改**的 `Smart.h` 上构建运行：**29 项通过 / 22 项失败**，`exit=1`，`ctest` 判定 `Failed` |
+| `0a7f37f92`（`CMCore` 子模组内） | 子模组 `master` 分支上的 `inc/hgl/type/Smart.h` 单行语义修正；ULRE 侧提交 gitlink 指针 | 同一用例：**51 项全部通过**，`exit=0` |
+
+回归用例纯 CPU、不依赖设备与文件系统，失败信息按组编号可直接对照 §2.4.1 的四条后果。
+其中 W1 / W4 / W5 / W7 四组是**修复前后都通过**的护栏（首次绑定、同目标重复绑定、
+`lock()` 升级、析构释放），用于证明失败不是「弱引用一直不可用」，而只在**换目标与清空**时出现。
+
+### 6.2 修复本体
+
+`_Smart::inc_ref_weak`（`Smart.h:365`）在改绑前释放旧目标时调用的是**强**释放
+`unref()`（`:352` → `sd->unref()`），改为弱释放 `unref_weak()`（`:378` → `sd->unref_weak()`）。
+其余逻辑不变，函数签名与所有调用点均未改动。
+
+影响面经逐一核对后确认收敛：`inc_ref_weak(const SelfClass&)` 只有 4 个调用点，
+全部是弱持有者的赋值——`WeakPtr::operator=(const SharedPtr&)`（`:564`）、
+`WeakPtr::operator=(const WeakPtr&)`（`:570`）、
+`WeakArray::operator=` 两处（`:606`、`:612`）。
+强持有者的弱升级路径不走该函数：`SharedPtr::operator=(const WeakPtr&)` 经
+`try_lock_from_weak`（`:393`，内部 `unref()` 对强持有者本就是正确语义），
+`SharedArray::operator=(const WeakPtr&)`（`:526`）同理；
+`WeakPtr` / `WeakArray` 的析构函数（`:557`、`:599`）一直调用 `unref_weak()`，因此原本正确。
+这解释了为什么缺陷只在改绑与清空两条路径上出现。
+
+同族但**本步有意未改**的三处，避免把基础层改动扩散到不可控范围（记录在 §2.4.2 末注与下条）：
+
+- `SharedArray::operator=(const WeakPtr<T>&)`（`:526`）用 `WeakPtr<T>` 的块类型去升级数组块，类型不匹配；
+- `_Smart(const SelfClass&)`（`:305-309`）拷贝构造走 `set(st.get())` 会另建控制块；
+- `SharedPtr::operator=(const WeakPtr<T>&)`（`:478`）的弱→强→弱往返在当前实现下依赖 `data` 指针相等而成立。
+
+三处均无生产调用现场，改动收益低、牵连面广，留给后续按实际需要的步骤单独处理。
+
+### 6.3 顺带实测到的两条与本修复无关的既有缺陷
+
+排查「修复后 `ctest -L resource_handle` 仍有 1 项失败」时定位到根因，分类如下，
+两者都**不是** `Smart.h` 改动引起的：
+
+1. **`TestBufferHandleLifecycle` 的 ctest 注册缺少工作目录**。
+   该测试的 BO-11/12/13/15/16 用 `hgl::io::OpenFileInputStream` 按仓库相对路径读源文件，
+   断言文案本身就写着「从仓库根运行本测试」，但 `src/ecs/CMakeLists.txt` 的
+   `add_test(NAME TestBufferHandleLifecycle ...)` 没有 `WORKING_DIRECTORY`，
+   于是 ctest 以构建目录为工作目录运行它。实测对照：
+
+   - 从 `E:\ULRE` 直接运行可执行文件：**286 项全部通过**，`exit=0`；
+   - 从 `E:\ULRE\build` 直接运行同一可执行文件：**217 项通过 / 5 项失败**，`exit=1`，
+     失败的正是那 5 条源码可读性断言（`打开文件: ... 结果: 失败`）。
+
+   失败集合与 cwd 完全对应、与弱引用语义无关。已按文件内既有惯例补
+   `WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}`（同文件 `:1016` 等处的写法），单独成提交。
+2. **`TestTextureArraySpec` 是一条早已失效的断言**。
+   它在 ctest 下失败，且**从仓库根直接运行也失败**：读不到
+   `example/Material/PBRSpheres.cpp`，而该路径在 git 历史中从未存在过
+   （`git log -- example/Material/PBRSpheres.cpp` 无记录，`example/Material/` 下实际是
+   `PBRMeshTextureArrayGrid.cpp` 等文件）。因此它与工作目录无关，属测试自身的过期引用，
+   未在本步处理，归属 texture 家族（`rh4-texture-owner`）时一并更正。
+
+> 结论：本步之后 `ctest -L resource_handle` 应为 24/24 通过。若仍有失败，
+> 先用「从仓库根直跑同一 exe」区分「注册缺工作目录 / 过期源码引用」与真实语义回归，
+> 不要直接归因于基础层改动。
+
+### 6.4 提交形态：`CMCore` 是子模组
+
+本步改的 `Smart.h` 不在 ULRE 仓内，而在 `CMCore` 子模组
+（`.gitmodules` → `https://git.hyzgame.com/hyzboy/CMCore.git`，本地另配 `github` 远端，分支 `master`）。
+提交因此分成两层：
+
+| 层 | 提交 | 内容 |
+|---|---|---|
+| 子模组 | `0a7f37f92` | `inc/hgl/type/Smart.h` 的 `inc_ref_weak` 语义修正 |
+| ULRE | 本步实现提交 | `CMCore` gitlink 指针 + `scripts/ci/verify-submodule-commit.ps1` + 本文与任务图状态；ctest 注册修正、构建与测试契约修正各自独立成提交（见 §6.3、§6.5），证据文件再后一提交入库 |
+
+这修正了两条此前隐含的假设：
+
+1. **证据口径**：子模组内部路径**和 gitlink 本身都无法作为证据 `sources`**。
+   门禁要求 `git cat-file -e <commit>:<source>` 成功，而 gitlink 指向的是子模组仓库里的
+   commit 对象，父仓对象库中并不存在——实测 `git cat-file -e HEAD:CMCore` 返回 1
+   （`git rev-parse HEAD:CMCore` 与 `git ls-tree HEAD CMCore` 却能正常解析）。
+   原先设想的「把 gitlink 项 `CMCore` 写进 `sources`」因此不成立，本步改用两层口径：
+   `sources` 只声明父仓可见的普通文件，子模组提交号与内部文件路径写进 `notes`，
+   并新增 `scripts/ci/verify-submodule-commit.ps1` 把「指针是否真被推进、推进到的提交
+   是否真含该改动」变成一条可复现的测试记录（四步核对：gitlink 存在 → 子模组提交存在
+   且为当前 HEAD → 父仓 gitlink 值等于该提交 → 该提交的 diff 确实改了声明文件并含指定特征）。
+   该脚本对**尚未推进指针**的状态会如实报 FAIL（实测：`gitlink(5e1ce7c) != 提交(0a7f37f)`），
+   因此它不是为通过而写的样板。
+2. **`rh11-push-remotes` 的顺序**：必须先推子模组（`github` 与 `hyzgame` 两个远端）再推 ULRE，
+   否则父仓记录的指针在远端不可解析，他人克隆后子模组检出失败。
+   `res`、`src/Tools/TexConv`、`src/Tools/GLTFConvert` 等子模组在本步之前就有工作区偏移，
+   暂存与推送一律只针对明确声明过的路径，不得连带提交。
+
+`CMMath` / `CMCoreType` 同样已授权，本步不需要改动它们。
+
+### 6.5 全量构建暴露的既有断裂（均非本修复引起）
+
+改 `Smart.h` 会强制几乎所有目标重编，因此用
+`cmake --build build --config Debug` 全量验证波及面。首轮 6 个项目失败，逐个定性：
+
+| 目标 | 报错 | 定性 | 处置 |
+|---|---|---|---|
+| `CMAudio/libsamplerate/tests/src-evaluate` | LNK1104 打不开 `E:\vcpkg\installed\x64-windows\debug\lib\sndfile.lib` | 环境缺依赖（该 vcpkg 树在本机不存在） | 不动，与引擎无关 |
+| `CMScript/examples/DevilVM_Array`、`DevilVM_Struct` | LNK1235 `CMScript.lib` COFF 头损坏 | 增量缓存产物损坏 | 删 `build/out/Windows_64_Debug/*.ilk` 后通过 |
+| `WasmCScript` / `WasmCScriptHost_codegen` | `reflect_codegen` 报 `[WinError 2]` | 外部工具不在 PATH | 不动，与 §5 `rh0-tool-source` 同类 |
+| `src/ecs/TestGlobalSSBORowRange` | LNK1163 无效 COMDAT | 旧 `DeviceBufferFactory.obj` 与新头不一致 | 删该 obj 后通过 |
+| `src/Tools/ShaderTooling/ShaderResourceSchemaRegressionGate` | 6 处 C2440 | **真实源码断裂** | 已修，见下 |
+
+第二轮全量构建只剩 `src-evaluate` 与 `WasmCScriptHost_codegen` 两项环境阻塞，
+537 个可执行文件正常链接；`ShaderResourceSchemaRegressionGate.exe` 运行 `exit=0`，
+其中 `V2.primitive-variant-purpose` 为 PASS。
+
+真实断裂只有一处：用户提交 `c81025a71`「P2-4：材质配方引用句柄化」在 `PrimitiveVariant`
+第 2 位插入 `hgl::MaterialRecipeHandle recipe_handle`
+（`inc/hgl/graph/asset/PrimitiveAsset.h:22-49`），而
+`src/Tools/ShaderTooling/GatePipeline.cpp:323-340` 的三处聚合初始化没有跟进，导致参数计数不匹配。
+它潜伏至今只因该工具从未因头文件变化被重编。修法取语义正确的一侧：新增字段填 `{}`，
+即无效句柄表示内联/调用方自备配方（该字段自身的注释约定）。
+
+另一处同类过期：`src/ecs/tests/TestCSMIncrementalPass.cpp:4542` 的 Test 24 断言
+`GeometryData.h` 源码中出现字面量 `primitiveAsset`，而用户提交 `5ce976553`
+「P2-2：图元资产引用句柄化」已把它改成 `hgl::PrimitiveHandle primitive_handle` +
+`const PrimitiveAsset *inline_asset`（`inc/hgl/ecs/components/GeometryData.h:60-61`）。
+`5ce976553` 是本步第一个提交的祖先，故该测试自那时起即为红。已按断言原意改为匹配
+`primitive_handle`，实测退出码由 24 变为 27。
+
+退出码 27 是**另一条既有冲突**，不属本步：Test 27（`f1cb851b2`，2026-10-16）禁止
+`example/` 下任何文件出现 `CameraComponent`，而用户后来为 Cull 验收新增的夹具
+`example/Cull/CullAcceptanceFixture.cpp:42`（`3944a5285`、`e0c8a7e67`）include 了
+`inc/hgl/ecs/components/CameraComponent.h`，且该夹具确在构建
+（`example/Cull/CMakeLists.txt:10`，头文件也仍在原位）。即「约定」与「后来的代码」必须二选一，
+属 csm/cull 家族的决策，留给 `rh4-render-pass` 前后统一处理；本步既不擅自放宽该断言，
+也不改动验收夹具行为。该测试标签为 `csm;pass`（ctest `#205`），不在本步的 `resource_handle` 标签内。
+
+### 6.6 双配置验证与仍未覆盖的一处
+
+- 门禁的「改公共头必须给 build-bridge 证据」只匹配 `^inc/hgl/(core|vk|ecs|math)/`，
+  子模组内的 `CMCore/inc/hgl/type/Smart.h` 不在其列，因此规则**没有**要求本步做双配置验证。
+  但改动事实上同时作用于两套配置，所以仍按门禁精神补做了：重新配置 `build-bridge` 后
+  `cmake --build build-bridge --config Debug --target TestSmartWeakRebind --parallel 4` exit 0
+  （日志可见 `CMCore.vcxproj -> build-bridge\out\Windows_64_Debug\CMCore.lib`，
+  即第二套配置下的基础库确实随改动重编），
+  `ctest --test-dir build-bridge -C Debug -R ^TestSmartWeakRebind$` → Passed（ctest `#314`）。
+- **仍未覆盖**：门禁无法核验子模组交付（见 §6.4），本步用
+  `scripts/ci/verify-submodule-commit.ps1` 顶上，门禁规则本身待补，见 §5。
