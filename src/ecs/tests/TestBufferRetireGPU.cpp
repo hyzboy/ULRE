@@ -190,14 +190,7 @@ namespace
 
         BufferHandle Register(BufferOwner *payload)
         {
-            if (!slots.ReserveSlotCapacityForRegistration())
-                return BufferHandle();
-
-            const BufferSlotMap::RegistrationReservation reservation = slots.ReserveRegistration(payload);
-            if (!reservation.valid)
-                return BufferHandle();
-
-            return slots.CommitRegistration(reservation);
+            return CommitBufferRegistration(slots, payload);
         }
 
     private:
