@@ -75,6 +75,35 @@
 修正做法：新增 `rh4-weakptr-fix` 并插在 `rh4-decouple-identity` **之前**。它改的是
 `CMCore` 基础层，影响面覆盖全部资源类型，按会话计划的停止条件需先取得授权再动手。
 
+#### 2.4.1 已核实的可达调用点（把该缺陷从「测试可靠性问题」升级为「生产内存安全问题」）
+
+错误语义是：**清理或改绑一个弱引用，实际做了一次强引用释放**
+（`_Smart::inc_ref_weak` 调 `unref()` 而非 `unref_weak()`，`Smart.h:365-372`）。
+生产代码里存在以下几类可重复触发它的入口：
+
+| 调用点 | 触发方式 | 说明 |
+| :--- | :--- | :--- |
+| `inc/hgl/vk/buffer/ArrayView.h:123 Bind()` | 同一视图改绑另一个数据源 | 注释即「视图可反复指向不同 buffer/段」，旧目标的控制块被强减 |
+| `inc/hgl/vk/buffer/ArrayView.h:150`、`StructView.h:135` | 移动赋值里先 `SetBuffer(nullptr)` | 落到 `BufferView.cpp:28` 的空分支赋值，已绑定时即错误强减 |
+| `inc/hgl/vk/buffer/BufferView.h:64-83 MoveFrom()` | 移动后清空源视图的 `bound_liveness_` | `:83` 用空 `WeakPtr` 覆盖活弱引用，走同一错误路径 |
+| `inc/hgl/core/GenerationalSlotMap.h:177-188 BindReleaseContext()` | 传 `nullptr` 解绑或改绑另一 store | 释放上下文存储被提前强减，属 rh2 关闭租约基建 |
+
+以 `BufferLiveness` 为例的后果链（计数为 1 的唯一强持有者是 owner 自己，
+`BufferOwner.h:112`）：错误 `unref()` 把强计数从 1 减到 0 →
+`RefCount::unref`（`Smart.h:59-68`）立刻 `Delete()` 析构 `BufferLiveness` 对象。之后：
+①`RefCount::lock()`（`Smart.h:203-211`）以 `count<=0` 判失败，所有视图的存活复核
+从此返回空，**活资源被判定为已退休**（假失效）；
+②owner 的 `SharedPtr` 仍指向该控制块，经 `get()` / `operator->` 取到的是已析构对象的悬垂指针；
+③视图侧随后释放弱引用使 `weak` 归零时控制块被 `delete`（`Smart.h:88-102`），
+`~BufferOwner` 的 `unref()` 便在已释放内存上操作；
+④若弱引用先归零而错误强减发生在其后，`weak` 永不归还又会造成控制块泄漏。
+`GetLiveness()`（`BufferOwner.h:161`）返回的即该弱引用。
+
+影响面可被少数回归测试覆盖：`inc/` 与 `src/` 内 `WeakPtr<` / `WeakArray<` 共 9 处、
+分属 5 个文件；`inc/hgl/core/ResourceDependencyGraph.h:127` 已因该缺陷放弃用 `WeakPtr`
+做图信标，改用共同强引用的 Cookie。这说明修复本身是收敛的，但**在修复前不应新增任何
+以 `WeakPtr` 为保活／判活依据的设计**，否则会把错误底座扩散到更多家族。
+
 ## 3. 更正后的执行链
 
 ```
@@ -118,6 +147,26 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 
 - 三份被撤回证据对应的实现需要按 §2 的 `required` 字段重做并重新采集证据；
   在重做完成前，`rh4-decouple-*` 在任务图中保持 `partial`。
+- `rh4-weakptr-fix` 已按 §2.4.1 确认为**生产内存安全缺陷**（可达路径含
+  `ArrayView::Bind` / `SetBuffer(nullptr)` / `MoveFrom` / `BindReleaseContext`），
+  但修复点在 `CMCore/inc/hgl/type/Smart.h`，属基础层，**等待授权**后才动手；
+  授权后的第一个动作是先写一个必然失败的回归用例，而不是先改库。
+- 任务图尚未编码 plan 里「R4 内部执行次序」那条链：
+  `rh4-texture-owner`、`rh4-geometry-owner`、`rh4-model-owner`、`rh4-recipe-owner`、
+  `rh4-render-pass`、`rh4-sampler-refs`、`rh4-shader-program`、`rh4-font-owner`
+  这 8 个节点在图里只挂 `rh2-dependencies` / `rh2-registry-commit` / `rhp-gate`
+  三个公共前置，任何人（或任何自动化）按图取「就绪集合」时都能绕过
+  `rh4-buffer-refs` 直接开工。本轮只在会话侧依赖表里补齐了该次序，**没有改图**，
+  原因见下一条；改图需要单独一步与授权。
+- 结构性问题：**图的精确计数被写进了已提交证据与自测断言**。自测 G1 用
+  `-WantNodes 127 -WantEdges 500 -WantPushDeps 126` 硬性断言，
+  `scripts/ci/evidence/rh4-correct-baseline.json` 的 `:49`、`:54`、`:78` 三处也记录了
+  同一组数字（外加「40 份证据」）。两个脚本都不校验节点字段集合，因此加边本身不会
+  被 schema 拒绝——但**任何后续的加边/加节点都会让一个已完成步骤的证据立刻与仓库现状不符**，
+  要么改动该证据（违背「证据描述其声明提交时的状态」），要么留下过期数字。
+  可选方向：把 G1 的精确计数改为「单调不减」断言；或让 G1 从图自身推导期望值、
+  只校验无环与无悬空依赖；或在证据里把数字明确限定为「本步骤提交时的快照」，
+  并要求每次改图在同一步骤内追加一条更正说明。未定案前不做改图操作。
 - 历史 `done` 证据的「验收语义」并未逐条重测。本轮把语义复核列为对应任务重做时的
   必做项，而不是追溯性地推翻全部历史证据。
 - 线程/锁/原子等**前置构建块**的可复用性按什么时间戳认定：本轮沿用
