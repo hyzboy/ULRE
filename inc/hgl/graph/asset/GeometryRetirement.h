@@ -118,6 +118,7 @@ enum class GeometryRetireGate : uint8_t
     PoolMissing      = 1,    ///<持有行号却没有注册表 ⇒ 无从归还，永久挂住（leak_and_report）
     PoolRetireClosed = 2,    ///<静默凭据不足（准入仍开 或 退休位未开）⇒ 下一轮再看
     PoolStale        = 3,    ///<注册表已换代 ⇒ 行号属于上一个实例，绝不能再写，永久挂住
+    BorrowHeld       = 4,    ///<身份仍被借用持有 ⇒ 载荷未交还，整条记录停步（可恢复，见 identity_deferred）
 };//GeometryRetireGate
 
 /**
@@ -178,6 +179,20 @@ struct GeometryRetireRecord
      *   「池回收」用同一个阈值，不会出现泵说完成了、池却按另一套标准再挂一轮。
      */
     uint64_t                   ready_epoch     = UINT64_MAX;
+
+    /**
+     * @brief 身份已逻辑失效，但载荷仍被借用扣留（`SlotReleaseResult::DeferredUses`）。
+     *
+     * `GenerationalSlotMap::ReleaseSlot` 在有借用在手时**不交出载荷**：槽表把它留到
+     * 最后一次 `ReturnBorrow` 才放进 `pending_released`。此时 `asset`/`geometry` 虽然
+     * 已经「不可再被解析」，却仍然是借用者手上的活对象 —— 在这里 delete 就是直接的
+     * use-after-free，比 GPU 静默证据不足更紧迫。
+     *
+     * 因此本位为真 ⇒ ⓪ 一律给出 `BorrowHeld`，整条记录（含末段销毁）停步。
+     * 解除方式只有一条：注册器每轮泵先 `TakePendingReleased` 接回真正交还的载荷，
+     * 匹配到本记录后清位。它是**可恢复**阻塞，不计入永久挂住。
+     */
+    bool                       identity_deferred = false;
 
     /// 默认构造 = 一条空记录（`ValueArray::Resize` 等按值填充路径需要）。
     GeometryRetireRecord() = default;
@@ -252,7 +267,8 @@ bool GeometryRetireReleaseRanges(GeometryRetireRecord &record);
 /// ④ 归还 MeshDrawParams 行号。前置条件：基行清零 + 全部 range 已归还。
 bool GeometryRetireReleaseID(GeometryRetireRecord &record);
 
-/// ⑤⑥ 销毁 Geometry 与句柄。前置条件：池资源已全部归还（否则对象析构会把未归还的段再还一次）。
+/// ⑤⑥ 销毁 Geometry 与句柄。前置条件：池资源已全部归还（否则对象析构会把未归还的段再还一次），
+/// 且身份不再被借用扣留（`identity_deferred` 为假 —— 借用者手上还指着这两个对象）。
 bool GeometryRetireFinish(GeometryRetireRecord &record);
 
 /**
@@ -277,6 +293,7 @@ inline bool GeometryRetireIsComplete(const GeometryRetireRecord &record)
 }
 
 /// 记录是否因 ⓪ 而永久挂住（注册表缺失/换代）。挂住的记录不会再被泵推进，只能计入残留。
+/// `BorrowHeld` 不在其列：借用归还后载荷会被交还，记录随即可以继续推进。
 inline bool GeometryRetireIsPermanentlyPinned(const GeometryRetireRecord &record)
 {
     const GeometryRetireGate gate = record.LastGate();

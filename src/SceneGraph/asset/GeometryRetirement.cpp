@@ -40,6 +40,12 @@ bool GeometryRetireRecord::PoolGenerationMismatch(const GlobalSSBOBufferRegistry
 GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record,
                                           const uint64_t proven_completed_epoch)
 {
+    // ⓪-a 身份仍被借用持有 ⇒ 载荷根本没交还到本记录手里（槽表扣留到最后一次 ReturnBorrow）。
+    // 这一条必须排在所有「无池资源就放行」的早退**之前**：末段销毁的是 CPU 侧对象，
+    // 与有没有 GPU 行号无关；借用者手上的指针此刻仍然有效，delete 就是直接的 use-after-free。
+    // 可恢复：注册器每轮泵先 TakePendingReleased 接回载荷并清 identity_deferred。
+    if (record.identity_deferred)       return GeometryRetireGate::BorrowHeld;
+
     // ①~④ 已走完 ⇒ 剩下的只有销毁 CPU 侧对象，不需要任何 GPU 静默证据。
     // 闸门只管「还有没有东西要还」，不能把收尾也拦死，否则记录永远出不了表。
     if (!record.HoldsPoolResources())   return GeometryRetireGate::Ready;
@@ -76,6 +82,7 @@ const char * GeometryRetireGateName(GeometryRetireGate gate)
     case GeometryRetireGate::Ready:            return "ready";
     case GeometryRetireGate::PoolMissing:      return "pool_missing";
     case GeometryRetireGate::PoolRetireClosed: return "pool_retire_closed";
+    case GeometryRetireGate::BorrowHeld:       return "borrow_held";
     default:                                   return "pool_stale";
     }
 }
@@ -232,6 +239,9 @@ bool GeometryRetireReleaseID(GeometryRetireRecord &record)
 
 bool GeometryRetireFinish(GeometryRetireRecord &record)
 {
+    if (record.identity_deferred)
+        return false;                             //借用者还指着这两个对象 ⇒ 谁都不许销毁
+
     if (!record.HasBit(RB_POOL_RELEASED_ALL))
         return false;                             //还有池资源没归还 ⇒ 对象不能先销毁
 

@@ -86,17 +86,90 @@ namespace hgl::graph
         return(true);
     }
 
-    void GeometryAssetRegistry::InvalidateAssetIdentity(GeometryAsset *asset)
+    hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity(GeometryAsset *asset)
     {
         if(!asset)
-            return;
+            return(hgl::SlotReleaseResult::Released);
 
         // 先让身份失效，再让对象离开 assets：反过来的话，出表与消费方一次借用之间
         // 会出现「句柄仍然有效、对象已在退休队列里」的窗口。
         const GeometryHandle handle=slot_map.FindHandle(asset);
 
-        if(handle.IsValid())
-            slot_map.Release(handle);
+        if(!handle.IsValid())
+            return(hgl::SlotReleaseResult::Released);   //从未入表：所有权仍在调用方，可自行销毁
+
+        // 三态必须原样交回调用方：`DeferredUses` 意味着载荷被槽表扣留到最后一次 ReturnBorrow，
+        // 此刻 delete 就是借用者手上的 UAF；`Failed` 意味着什么都没变（句柄仍 Alive），
+        // 调用方必须整体放弃本次移交。旧实现用 `Release()` 且丢弃返回值 = 缺陷本身。
+        GeometryAsset *handed_back=nullptr;
+        return(slot_map.ReleaseSlot(handle,handed_back));
+    }
+
+    void GeometryAssetRegistry::RetainDeferredAsset(GeometryAsset *asset)
+    {
+        if(!asset)
+            return;
+
+        // 载荷没交还到本表手里 ⇒ 绝不能 delete。转入退休记录，由泵在槽表真正交还后销毁。
+        // 池资源仍由 asset 自己的 Geometry 持有（末段随 ~GeometryAsset 一并归还），
+        // 所以本记录不重复登记归还清单，直接置 RB_POOL_RELEASED_ALL：
+        // 重复登记会让同一段行号被两个所有者各还一次。
+        GeometryRetirePayload payload;
+        GeometryRetireRecord record(asset,nullptr,nullptr,0,payload);
+
+        record.SetBit(RB_POOL_RELEASED_ALL);
+        record.identity_deferred = true;
+
+        retiring.Add(record);
+    }
+
+    void GeometryAssetRegistry::ReclaimDeferredIdentities()
+    {
+        // 槽表只在「最后一次借用归还」之后才把载荷放进 pending_released。
+        // 注意这与 `PendingReleaseTaskCount()`（GPU 退休环的待办）是两套东西，不可混用。
+        ValueArray<GeometryAsset *> handed_back;
+        slot_map.TakePendingReleased(handed_back);
+
+        for(GeometryAsset *asset:handed_back)
+        {
+            if(!asset)
+                continue;
+
+            bool claimed=false;
+
+            for(GeometryRetireRecord &record:retiring)
+            {
+                if(record.asset==asset)
+                {
+                    record.identity_deferred=false;   //借用已全部归还 ⇒ ⓪ 不再拦，末段可以销毁
+                    claimed=true;
+                    break;
+                }
+            }
+
+            if(claimed)
+                continue;
+
+            // 没有退休记录认领它。若它仍在 assets 里，所有权还在那条路径上（Clear/BeginRetire
+            // 会按三态结论处置），这里绝不能抢先 delete —— 否则就是双重释放。
+            bool still_owned=false;
+
+            for(GeometryAsset *listed:assets)
+            {
+                if(listed==asset)
+                {
+                    still_owned=true;
+                    break;
+                }
+            }
+
+            if(still_owned)
+                continue;
+
+            // 既不在退休表也不在 assets：本表是它唯一的所有者，且借用已全部归还 ⇒ 销毁安全。
+            // 留着不删就是静默泄漏（例如封缄之后才归还的载荷）。
+            delete asset;
+        }
     }
 
     GeometryAsset *GeometryAssetRegistry::FindByResourceId(const U8String &resource_id)const
@@ -348,6 +421,21 @@ namespace hgl::graph
         if(!SingleAssetUnloadAllowed(reason))
             return(false);
 
+        // 身份先失效，再动任何载荷：退休是「卸载/替换」的唯一咽喉，身份表必须与
+        // `assets` 同步进入同一状态真源。三态结论决定本次移交能不能继续：
+        //   Released     ⇒ 载荷已交还本表，照常移交；
+        //   DeferredUses ⇒ 仍有借用在手，载荷被槽表扣留 ⇒ 记录置 identity_deferred，泵停步等归还；
+        //   Failed       ⇒ 什么都没变（句柄仍 Alive）⇒ 整体拒绝，绝不留半移交状态。
+        const hgl::SlotReleaseResult identity = InvalidateAssetIdentity(asset);
+
+        if(hgl::SlotReleaseResult::Failed == identity)
+        {
+            GLogError(u8"[GeometryAssetRegistry] 身份失效失败，拒绝退休（reason=%s）："
+                      u8"句柄仍可解析，资产原样保留在 assets",
+                      reason ? reason : "?");
+            return(false);
+        }
+
         // 移交顺序不能反：`DetachRetirePayload` 会把池字段清空，池指针与代必须在移交前取。
         Geometry *  geometry    = asset->DetachGeometryForRetire();
         GlobalSSBOBufferRegistry *pool = geometry ? geometry->GetMeshDrawParamsRegistry() : nullptr;
@@ -359,6 +447,10 @@ namespace hgl::graph
             geometry->DetachRetirePayload(payload);
 
         GeometryRetireRecord record(asset,geometry,pool,generation,payload);
+
+        // 借用仍在手 ⇒ 槽表扣留了载荷，本记录只是「逻辑上的所有者」。
+        // 末段销毁必须等 ReclaimDeferredIdentities() 接回载荷并清位之后才允许发生。
+        record.identity_deferred = (hgl::SlotReleaseResult::DeferredUses == identity);
 
         // 有界退休（R5-c 引入，S1 起仅在门禁被显式解除时才登记）：把「最早可回收」
         // 绑定到引用归零那一刻的提交时钟。
@@ -372,11 +464,6 @@ namespace hgl::graph
 
         if(!payload.HasPoolResources())
             record.SetBit(RB_POOL_RELEASED_ALL);    //本就无池资源：①②③④ 空转即完成
-
-        // 身份先失效，再动容器：退休是「卸载/替换」的唯一咽喉，身份表必须与
-        // `assets` 同步进入同一状态真源。仍有借用在手时 Release 只推迟物理交还，
-        // 句柄本身立刻不可解析 ⇒ 新的借用一律失败，旧借用者手上的载荷仍安全。
-        InvalidateAssetIdentity(asset);
 
         // 先入 retiring 再出 assets：反过来会让「已从 assets 删除」的记录无处可寻。
         retiring.Add(record);
@@ -396,6 +483,11 @@ namespace hgl::graph
 
     int GeometryAssetRegistry::PumpGeometryRetirement(const int max_records)
     {
+        // 每轮第一步：接回槽表真正交还的载荷（最后一次借用已归还），解除对应记录的
+        // identity_deferred。必须排在「退休表为空就早退」之前 —— 否则封缄之后才归还的
+        // 载荷永远没人接，既是泄漏也让 BorrowHeld 记录无从恢复。
+        ReclaimDeferredIdentities();
+
         if(0 == retiring.GetCount())
             return(0);
 
@@ -438,6 +530,7 @@ namespace hgl::graph
             if(GeometryRetireGate::Ready != gate)
             {   //⓪ 拦下：没有任何归还发生。可恢复/永久分开记账，供关闭报告分辨「等一下就好」和「永远还不掉」。
                 if(GeometryRetireGate::PoolRetireClosed == gate)  ++retire_block_retire;
+                else if(GeometryRetireGate::BorrowHeld == gate)   ++retire_block_borrow;
                 else                                              ++retire_block_pool;
             }
             else if(!progressed && !GeometryRetireIsComplete(record))
@@ -524,15 +617,37 @@ namespace hgl::graph
         // R4-e：关闭排空不经 BeginRetire（下面直接 delete 句柄），所以 pin 模式不需要豁免，
         // 被 pin 住的句柄只是留在 `assets` 里，到这里照常销毁。
 
-        // 先让**全部身份失效**，再动手销毁：两者顺序不可换。反过来的话，delete 与
+        // 逐条让身份失效并取回三态结论，再按结论分流。顺序不可换：反过来的话，delete 与
         // 消费方一次借用之间会出现「句柄仍然有效、对象已没了」的窗口。
-        slot_map.InvalidateAll();
-
-        // 句柄析构会把各自的 Geometry 带走（见 GeometryAsset::~GeometryAsset）。
+        //
+        // 为什么不用一次 `InvalidateAll()` 就动手：它只给出聚合结果，**无法分辨哪一条载荷
+        // 仍被借用扣留**（扣留的载荷留在槽里，既不交出也不进 pending_released）。
+        // 而「借用持有期不得物理销毁」必须按条判定，否则就是 rh4-pc-2 修掉的 UAF。
         for(GeometryAsset *asset:assets)
-            delete asset;
+        {
+            if(!asset)
+                continue;
+
+            const hgl::SlotReleaseResult identity=InvalidateAssetIdentity(asset);
+
+            if(hgl::SlotReleaseResult::Released==identity)
+            {   //句柄析构会把各自的 Geometry 带走（见 GeometryAsset::~GeometryAsset）。
+                delete asset;
+                continue;
+            }
+
+            // DeferredUses：载荷被槽表扣留，最后一次借用归还时才交出；
+            // Failed：身份/容量未能变更，所有权尚未明确交回。
+            // 两者都不得在此 delete —— 转入退休记录，由泵接回载荷后销毁；
+            // 接不回来的（例如 Failed）随注册器消失，计入残留（O1 = leak_and_report）。
+            RetainDeferredAsset(asset);
+        }
 
         assets.Clear();
+
+        // 兜底：在途预留等不在 `assets` 里的槽位同样必须失效。放在按条分流之后，
+        // 因为上面已经逐条判定过所有权，这里不会再产生「谁该销毁」的歧义。
+        slot_map.InvalidateAll();
 
         // R4-b/R4-c：受理过退休的句柄已经不在 `assets` 里，必须单独排空。
         // 走不完的记录（注册表已换代等）封缄后原样留在表里随注册器消失：宁可泄漏也不按旧行号归还。

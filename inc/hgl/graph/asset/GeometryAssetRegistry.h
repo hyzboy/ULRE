@@ -91,6 +91,7 @@ namespace hgl::graph
         uint32_t retire_block_retire     = 0;   ///<⓪=PoolRetireClosed 而停步的记录次数（可恢复）
         uint32_t retire_block_pool       = 0;   ///<⓪=PoolMissing/PoolStale 而停步的记录次数（永久挂住）
         uint32_t retire_block_step       = 0;   ///<⓪放行但①~④某步失败（记一次）
+        uint32_t retire_block_borrow     = 0;   ///<⓪=BorrowHeld 而停步的记录次数（借用归还后可恢复）
         uint32_t retire_budget_hits      = 0;   ///<单帧预算被用满的次数（R5-d 成本护栏可观测）
 
         // ── 首版 pin 模式（R4-e，文档 452-455）。修1.2：这三个字段会被非主线程读到
@@ -119,8 +120,29 @@ namespace hgl::graph
          */
         bool RegisterAsset(GeometryAsset *asset);
 
-        /// 让一个资产的身份失效（退休/替换入口共用）。无句柄时为无害空操作。
-        void InvalidateAssetIdentity(GeometryAsset *asset);
+        /**
+         * @brief 让一个资产的身份失效（退休/清表入口共用），并把槽表的三态结论原样交回。
+         *
+         * - `Released`：身份已失效且载荷已交出（含「从未入表」——所有权仍在调用方）⇒ 可以销毁；
+         * - `DeferredUses`：身份已失效，但仍有借用在手 ⇒ **载荷被槽表扣留**，要等最后一次
+         *   `ReturnBorrow` 才进 `pending_released`。调用方必须把对象转入退休记录并置
+         *   `identity_deferred`，绝不能在借用持有期 delete；
+         * - `Failed`：什么都没变（句柄仍 Alive，或空闲表预留失败）⇒ 调用方必须整体放弃本次移交。
+         *
+         * 忽略这个返回值就是 rh4-pc-2 修掉的缺陷本身：身份失效被当成「物理交还已完成」。
+         */
+        hgl::SlotReleaseResult InvalidateAssetIdentity(GeometryAsset *asset);
+
+        /// 把「载荷未交还」的资产转入退休记录（`identity_deferred=true`），等借用归还后再销毁。
+        void RetainDeferredAsset(GeometryAsset *asset);
+
+        /**
+         * @brief 接回槽表真正交还的载荷（`TakePendingReleased`），解除对应记录的 `identity_deferred`。
+         *
+         * 每轮泵的第一步。不接回来就销毁 = 借用期内 use-after-free；
+         * 接回来不清位 = 记录永远停在 `BorrowHeld`。
+         */
+        void ReclaimDeferredIdentities();
 
     public:
 
@@ -282,8 +304,21 @@ namespace hgl::graph
 
     public:     // 生命周期
 
+        /**
+         * @brief 接管一个**已在堆上构造、尚未入表**的几何资产（owner / 内联资产 / 契约测试入口）。
+         *
+         * 与两个 `GetOr*` 创建入口共用同一个 `RegisterAsset`：两阶段登记，失败不留半登记。
+         * 返回 true ⇒ 所有权归本表（`Clear()` / `BeginRetire()` 负责销毁），调用方不得再 delete；
+         * 返回 false ⇒ 资产**没有**入表也没有身份，所有权仍在调用方，必须自行销毁。
+         *
+         * 只接受堆对象：本表按裸指针 + 显式 delete 持有载荷，登记栈对象会在清表时二次销毁。
+         */
+        bool RegisterOwnedAsset(GeometryAsset *asset){return RegisterAsset(asset);}
+
         /// 销毁全部句柄（含其 Geometries）。设备销毁前必须调用。
-        /// 顺序固定：先 `slot_map.InvalidateAll()` 让全部身份失效，再 delete 对象。
+        /// 顺序固定：**逐条**让身份失效并按三态结论分流 —— 已交还的立即 delete，
+        /// 仍被借用扣留的转入退休记录等归还（借用持有期绝不物理销毁）；
+        /// 最后 `slot_map.InvalidateAll()` 兜住在途预留等不在 `assets` 里的槽位。
         /// 本方法**不关闭域**（清域走 `CloseHandles()`）。
         void Clear();
 
@@ -293,9 +328,15 @@ namespace hgl::graph
          * 做四件事，任何一步失败都不留下「半移交」状态：
          * 1. 闸门检查（先 `RetireAllowed`，再 R4-e pin 模式的单资产卸载门禁）—— 不通过就记账
          *    并返回 false，句柄原样留在 `assets`；
-         * 2. `DetachGeometryForRetire()`：句柄交出 `Geometry*` 并置 `closing`；
-         * 3. `Geometry::DetachRetirePayload()`：池资源清单移交给记录，对象字段清空；
+         * 2. 身份失效（`InvalidateAssetIdentity`）—— `Failed` ⇒ 整体拒绝，句柄原样留在 `assets`；
+         *    `DeferredUses` ⇒ 继续移交，但记录置 `identity_deferred`，泵在借用归还前一律停步；
+         * 3. `DetachGeometryForRetire()`：句柄交出 `Geometry*` 并置 `closing`；
+         *    `Geometry::DetachRetirePayload()`：池资源清单移交给记录，对象字段清空；
          * 4. 句柄从 `assets` 移到 `retiring`（对所有查找/遍历入口立刻不可见），随后立即推进一次。
+         *
+         * 借用契约：`ResourceBorrow` 只保证**物理存活**，不阻止逻辑失效。移交后
+         * `GeometryAsset` 与已移交的 `Geometry` 都由退休记录持有，在借用归还前不会被销毁；
+         * 但句柄已不可解析，`asset->GetGeometry()` 也会变空 —— 借用者必须按失效处理。
          *
          * 幂等：句柄已在退休流程中 ⇒ 直接返回 true，绝不重复快照（重复快照会把已归还的
          * 行号再记一次，等于让同一行号被两个所有者归还）。
@@ -333,6 +374,9 @@ namespace hgl::graph
 
         /// ⓪ 放行但归还本身失败的次数
         int GetRetireBlockStep()    const{return (int)retire_block_step;}
+
+        /// 因借用仍在手而停步的次数（可恢复：归还后泵接回载荷即继续）
+        int GetRetireBlockBorrow()  const{return (int)retire_block_borrow;}
 
         /// 单帧记录预算被用满的次数（>0 表示泵在分摊，不是卡住）
         int GetRetireBudgetHits()   const{return (int)retire_budget_hits;}

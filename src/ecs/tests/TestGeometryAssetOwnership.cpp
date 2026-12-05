@@ -413,6 +413,262 @@ namespace
               "GO-1 另一张表必须能独立清域");
     }
 
+    // ── rh4-pc-2：借用持有期的物理销毁防护 ──────────────────────────────────
+    //
+    // 缺陷：`InvalidateAssetIdentity` 用 `Release()` 且丢弃返回值，把「身份已逻辑失效」
+    // 当成「载荷已物理交还」。槽表在仍有借用时返回 `DeferredUses` —— 载荷被扣留到
+    // 最后一次 `ReturnBorrow`，此刻 `Clear()` 的无条件 delete 与退休末段的销毁都是
+    // 借用者手上的 use-after-free。
+    //
+    // 契约：身份立刻失效（新借用一律失败），但对象在借用归还前绝不销毁；
+    //       归还后由泵接回载荷（`TakePendingReleased`）并**恰好销毁一次**。
+
+    /// 在真实注册表里登记一个带 CountedGeometry 的堆资产（失败自行销毁，不留半登记）。
+    GeometryAsset *RegisterCountedAsset(GeometryAssetRegistry &registry,const char *name)
+    {
+        GeometryAsset   *asset=new GeometryAsset(&registry,nullptr,nullptr);
+        CountedGeometry *geo  =new CountedGeometry(name);
+
+        if(asset->CommitAsyncGeometry(geo)!=GeometryCommit::Committed)
+        {
+            delete asset;
+            return(nullptr);
+        }
+
+        if(!registry.RegisterOwnedAsset(asset))
+        {
+            delete asset;
+            return(nullptr);
+        }
+
+        return(asset);
+    }
+
+    /// 末段销毁的借用守卫：记录级判据，不依赖注册表。
+    void TestBorrowHeldBlocksFinish()
+    {
+        using namespace hgl::graph;
+
+        CountedGeometry *geo  =new CountedGeometry("borrow-finish");
+        GeometryAsset   *asset=new GeometryAsset(nullptr,nullptr,nullptr);
+
+        const int live0=CountedGeometry::live;
+
+        GeometryRetireRecord record(asset,geo,nullptr,0,GeometryRetirePayload{});
+        record.SetBit(RB_POOL_RELEASED_ALL);        //池资源已清 ⇒ 只剩销毁对象
+        record.identity_deferred=true;
+
+        Check(GeometryRetireProbeGate(record,0)==GeometryRetireGate::BorrowHeld,
+              "PC-2 借用仍在手 ⇒ 闸门必须是 BorrowHeld（先于「无池资源就放行」的早退）");
+        Check(!GeometryRetireFinish(record),"PC-2 借用持有期不得销毁对象");
+        Check(!record.HasBit(RB_GEOMETRY_DELETED | RB_ASSET_DETACHED),"PC-2 被拦下不得置销毁位");
+        Check(CountedGeometry::live==live0,"PC-2 被拦下时对象必须原样存活");
+        Check(!hgl::graph::GeometryRetireIsPermanentlyPinned(record),
+              "PC-2 BorrowHeld 是可恢复阻塞，不得冒充永久挂住");
+
+        record.identity_deferred=false;             //等价于泵接回载荷后清位
+
+        Check(GeometryRetireProbeGate(record,0)==GeometryRetireGate::Ready,
+              "PC-2 借用归还后闸门必须放行");
+        Check(GeometryRetireFinish(record),"PC-2 归还后允许销毁");
+        Check(CountedGeometry::live==live0-1,"PC-2 恰好销毁一次");
+        Check(GeometryRetireFinish(record),"PC-2 末步幂等");
+        Check(CountedGeometry::live==live0-1,"PC-2 幂等重入不得二次销毁");
+    }
+
+    /// 真实注册表：借用中受理退休 ⇒ 停步等归还，归还后泵一次恰好销毁。
+    void TestBorrowedRetireDefersDestruction()
+    {
+        using hgl::graph::GeometryRetireGate;
+
+        GeometryAssetRegistry registry;
+        registry.OpenGeometryUnloadGate();          //解除 R4-e pin 模式，否则单资产卸载被拒
+
+        GeometryAsset *asset=RegisterCountedAsset(registry,"borrow-retire");
+
+        if(!Check(asset!=nullptr,"PC-2 前置：资产必须成功入表"))
+            return;
+
+        const GeometryHandle handle=registry.HandleOf(asset);
+        Check(handle.IsValid(),"PC-2 入表后必须拿到身份");
+
+        const int live0=CountedGeometry::live;
+
+        {
+            GeometryBorrow borrow=registry.BorrowGeometry(handle);
+            Check(borrow.Get()==asset,"PC-2 借用必须拿到载荷");
+
+            Check(registry.BeginRetire(asset,"test-borrow-held"),
+                  "PC-2 借用中受理退休仍应成功（逻辑失效与物理销毁是两件事）");
+            Check(!registry.IsGeometryHandleAlive(handle),"PC-2 受理后身份必须立刻失效");
+            Check(registry.BorrowGeometry(handle).Get()==nullptr,"PC-2 失效后新的借用必须失败");
+            Check(registry.GetRetiringCount()==1,"PC-2 记录必须留在退休表里等归还");
+            Check(CountedGeometry::live==live0,"PC-2 借用持有期绝不销毁 Geometry");
+            Check(borrow.Get()==asset,"PC-2 已借出的载荷在归还前仍然安全");
+
+            Check(registry.GetRetiringRecords()[0].LastGate()==GeometryRetireGate::BorrowHeld,
+                  "PC-2 停步原因必须是 BorrowHeld");
+            Check(registry.GetRetireBlockBorrow()>=1,"PC-2 借用停步必须单独记账");
+            Check(registry.GetRetireBlockPool()==0,"PC-2 借用停步不得冒充永久挂住");
+
+            registry.PumpGeometryRetirement();
+            registry.PumpGeometryRetirement();
+
+            Check(CountedGeometry::live==live0,"PC-2 重复泵仍不得销毁");
+            Check(registry.GetRetiringCount()==1,"PC-2 借用未归还 ⇒ 记录不得出表");
+        }
+
+        Check(CountedGeometry::live==live0,"PC-2 归还本身不销毁对象（销毁只发生在泵里）");
+        Check(registry.PumpGeometryRetirement()==1,"PC-2 接回载荷后本轮应出表一条");
+        Check(CountedGeometry::live==live0-1,"PC-2 归还后恰好销毁一次");
+        Check(registry.GetRetiringCount()==0,"PC-2 走完的记录必须出表");
+        Check(registry.PumpGeometryRetirement()==0,"PC-2 再泵不得二次销毁");
+        Check(CountedGeometry::live==live0-1,"PC-2 二次泵不得改变存活数");
+    }
+
+    /// 真实注册表：借用中 Clear ⇒ 只销毁无借用的那条，被扣留的转入退休表等归还。
+    void TestBorrowedClearDefersDestruction()
+    {
+        GeometryAssetRegistry registry;
+
+        GeometryAsset *borrowed=RegisterCountedAsset(registry,"clear-borrowed");
+        GeometryAsset *free    =RegisterCountedAsset(registry,"clear-free");
+
+        if(!Check(borrowed!=nullptr && free!=nullptr,"PC-2 前置：两条资产都必须成功入表"))
+            return;
+
+        const GeometryHandle handle=registry.HandleOf(borrowed);
+        const int live0=CountedGeometry::live;
+
+        {
+            GeometryBorrow borrow=registry.BorrowGeometry(handle);
+            Check(borrow.Get()==borrowed,"PC-2 借用必须拿到载荷");
+
+            registry.Clear();
+
+            Check(CountedGeometry::live==live0-1,"PC-2 无借用的那条必须当场销毁");
+            Check(borrow.Get()==borrowed,"PC-2 被借用扣留的载荷在 Clear 后仍安全");
+            Check(registry.GetRetiringCount()==1,"PC-2 被扣留的资产必须转入退休表而不是被 delete");
+            Check(registry.GetAssets().GetCount()==0,"PC-2 Clear 后 assets 必须清空");
+            Check(!registry.IsGeometryHandleAlive(handle),"PC-2 Clear 必须让身份失效");
+            Check(registry.GetRetireBlockBorrow()>=1,"PC-2 Clear 里的借用停步必须记账");
+        }
+
+        Check(registry.PumpGeometryRetirement()==1,"PC-2 归还后泵一次应出表一条");
+        Check(CountedGeometry::live==live0-2,"PC-2 两条资产最终各销毁一次");
+        Check(registry.GetRetiringCount()==0,"PC-2 退休表必须排空");
+    }
+
+    /// 真实注册表：载荷未交还前槽位不得复用；交还后复用必须换代，旧句柄确定解析失败。
+    void TestBorrowedSlotGenerationGuard()
+    {
+        GeometryAssetRegistry registry;
+        registry.OpenGeometryUnloadGate();
+
+        GeometryAsset *first=RegisterCountedAsset(registry,"gen-first");
+
+        if(!Check(first!=nullptr,"PC-2 前置：首条资产必须成功入表"))
+            return;
+
+        const GeometryHandle old_handle=registry.HandleOf(first);
+        Check(old_handle.IsValid(),"PC-2 前置：首条身份必须有效");
+
+        GeometryAsset *second=nullptr;
+        GeometryAsset *third =nullptr;
+
+        {
+            GeometryBorrow borrow=registry.BorrowGeometry(old_handle);
+
+            Check(registry.BeginRetire(first,"test-gen-held"),"PC-2 借用中受理退休应成功");
+
+            second=RegisterCountedAsset(registry,"gen-second");
+
+            if(!Check(second!=nullptr,"PC-2 借用未归还时仍应能登记新资产"))
+                return;
+
+            const GeometryHandle fresh=registry.HandleOf(second);
+
+            Check(fresh.IsValid(),"PC-2 新资产必须拿到身份");
+            Check(fresh.Index()!=old_handle.Index(),
+                  "PC-2 载荷未交还前槽位不得复用（否则旧句柄会命中新对象）");
+            Check(registry.BorrowGeometry(old_handle).Get()==nullptr,"PC-2 旧身份必须确定解析失败");
+        }
+
+        Check(registry.PumpGeometryRetirement()==1,"PC-2 归还后泵一次应出表一条");
+
+        third=RegisterCountedAsset(registry,"gen-third");
+
+        if(!Check(third!=nullptr,"PC-2 交还后应能登记第三条资产"))
+            return;
+
+        const GeometryHandle reused=registry.HandleOf(third);
+
+        Check(reused.Index()==old_handle.Index(),"PC-2 交还后槽位应被复用");
+        Check(reused.Generation()!=old_handle.Generation(),"PC-2 槽位复用必须换代");
+        Check(registry.BorrowGeometry(old_handle).Get()==nullptr,"PC-2 旧代际句柄不得命中重建对象");
+        Check(registry.BorrowGeometry(reused).Get()==third,"PC-2 新身份必须解析到重建对象");
+
+        registry.Clear();
+    }
+
+    /// 接线契约：三态结论必须被消费，接回必须排在泵的早退之前。
+    void TestBorrowDeferralSourceContract()
+    {
+        AnsiString reg_cpp,retire_cpp,retire_hdr;
+
+        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),reg_cpp)
+           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryRetirement.cpp"),retire_cpp)
+           || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryRetirement.h"),retire_hdr))
+        {
+            Check(false,"PC-2 源码契约：必须能读到注册器与退休实现");
+            return;
+        }
+
+        Check(CountOccurrences(reg_cpp,"slot_map.Release(")==0,
+              "PC-2 不得再用丢弃三态结论的 Release() 包装");
+        Check(SegmentContains(reg_cpp,"hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity",
+                              "void GeometryAssetRegistry::RetainDeferredAsset",
+                              "slot_map.ReleaseSlot(handle,handed_back)"),
+              "PC-2 身份失效必须走 ReleaseSlot 并把三态结论交回调用方");
+        Check(SegmentContains(reg_cpp,"bool GeometryAssetRegistry::BeginRetire",
+                              "int GeometryAssetRegistry::PumpGeometryRetirement",
+                              "hgl::SlotReleaseResult::Failed == identity"),
+              "PC-2 Failed ⇒ 整体拒绝退休，绝不留半移交状态");
+        Check(SegmentContains(reg_cpp,"bool GeometryAssetRegistry::BeginRetire",
+                              "int GeometryAssetRegistry::PumpGeometryRetirement",
+                              "record.identity_deferred = (hgl::SlotReleaseResult::DeferredUses == identity)"),
+              "PC-2 DeferredUses 必须落到记录的 identity_deferred 上");
+        Check(SegmentContains(reg_cpp,"int GeometryAssetRegistry::PumpGeometryRetirement",
+                              "if(0 == retiring.GetCount())",
+                              "ReclaimDeferredIdentities();"),
+              "PC-2 接回载荷必须排在「退休表为空就早退」之前");
+        Check(SegmentContains(reg_cpp,"void GeometryAssetRegistry::ReclaimDeferredIdentities()",
+                              "GeometryAsset *GeometryAssetRegistry::FindByResourceId",
+                              "slot_map.TakePendingReleased(handed_back);"),
+              "PC-2 接回必须用 TakePendingReleased（不是 GPU 退休环的 PendingReleaseTaskCount）");
+        Check(SegmentContains(reg_cpp,"void GeometryAssetRegistry::ReclaimDeferredIdentities()",
+                              "GeometryAsset *GeometryAssetRegistry::FindByResourceId",
+                              "record.identity_deferred=false;"),
+              "PC-2 接回后必须清位，否则记录永远停在 BorrowHeld");
+        Check(CountOccurrences(reg_cpp,"++retire_block_borrow;")==1,
+              "PC-2 借用停步必须单独分桶记账");
+
+        Check(SegmentContains(retire_cpp,"GeometryRetireGate GeometryRetireProbeGate",
+                              "if (!record.HoldsPoolResources())",
+                              "if (record.identity_deferred)"),
+              "PC-2 BorrowHeld 判据必须先于「无池资源就放行」的早退");
+        Check(SegmentContains(retire_cpp,"bool GeometryRetireFinish",
+                              "bool GeometryRetireAdvance",
+                              "if (record.identity_deferred)"),
+              "PC-2 末段销毁必须再挡一次借用持有期");
+        Check(CountOccurrences(retire_cpp,"return \"borrow_held\";")==1,
+              "PC-2 新闸门必须有可诊断短名");
+        Check(CountOccurrences(retire_hdr,"BorrowHeld       = 4,")==1,
+              "PC-2 闸门枚举只允许新增一个 BorrowHeld");
+        Check(CountOccurrences(retire_hdr,"bool                       identity_deferred = false;")==1,
+              "PC-2 记录必须带默认 false 的 identity_deferred（ValueArray 按值填充路径需要）");
+    }
+
     void TestGeometryOwnerSourceContract()
     {
         AnsiString hdr,cpp;
@@ -429,15 +685,15 @@ namespace
         Check(CountOccurrences(cpp,"assets.Add(asset)")==1,
               "GO-1 assets 入表只允许出现在唯一入表点里");
         Check(SegmentContains(cpp,"bool GeometryAssetRegistry::RegisterAsset",
-                              "void GeometryAssetRegistry::InvalidateAssetIdentity",
+                              "hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity",
                               "assets.Add(asset)"),
               "GO-1 那一次入表必须落在 RegisterAsset 内");
         Check(SegmentContains(cpp,"bool GeometryAssetRegistry::RegisterAsset",
-                              "void GeometryAssetRegistry::InvalidateAssetIdentity",
+                              "hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity",
                               "PrepareUnnamed(slot_map,asset)"),
               "GO-1 入表点必须走两阶段登记事务");
         Check(SegmentContains(cpp,"bool GeometryAssetRegistry::RegisterAsset",
-                              "void GeometryAssetRegistry::InvalidateAssetIdentity",
+                              "hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity",
                               "assets.Reserve(assets.GetCount()+1)"),
               "GO-1 提交前必须先备齐容器容量");
 
@@ -458,10 +714,18 @@ namespace
                               "}//namespace hgl::graph",
                               "slot_map.InvalidateAll();"),
               "GO-1 Clear 必须让全部身份失效");
-        Check(SegmentContains(cpp,"slot_map.InvalidateAll();",
+        Check(SegmentContains(cpp,"void GeometryAssetRegistry::Clear()",
+                              "assets.Clear();",
+                              "InvalidateAssetIdentity(asset);"),
+              "GO-1 Clear 必须逐条失效身份：InvalidateAll 只给聚合结论，分不出哪条载荷被借用扣留");
+        Check(SegmentContains(cpp,"void GeometryAssetRegistry::Clear()",
                               "assets.Clear();",
                               "delete asset"),
               "GO-1 Clear 的失效必须先于 delete");
+        Check(SegmentContains(cpp,"void GeometryAssetRegistry::Clear()",
+                              "}//namespace hgl::graph",
+                              "RetainDeferredAsset(asset);"),
+              "GO-1 载荷未交还的资产必须转入退休记录，绝不在借用持有期 delete");
         Check(SegmentContains(cpp,"bool GeometryAssetRegistry::BeginRetire",
                               "int GeometryAssetRegistry::PumpGeometryRetirement",
                               "InvalidateAssetIdentity(asset);"),
@@ -505,6 +769,11 @@ int main(int,char **)
     TestGeometryIdentityBorrow();
     TestGeometryIdentityGeneration();
     TestGeometryRegistryFailClosed();
+    TestBorrowHeldBlocksFinish();
+    TestBorrowedRetireDefersDestruction();
+    TestBorrowedClearDefersDestruction();
+    TestBorrowedSlotGenerationGuard();
+    TestBorrowDeferralSourceContract();
     TestGeometryOwnerSourceContract();
 
     if(g_failed==0)
