@@ -27,6 +27,18 @@ protected:
     BufferOwner *buffer  = nullptr;  // descriptor / GetBuffer() / static_cast — 非拥有
     IGPUBuffer   *gpu_buf = nullptr;   // 写路径专用，SetBuffer() 时同步赋值
 
+    // ---- 绑定身份：视图指向的到底是「哪一块分配的哪一段、第几代」----
+    // 只存裸 buffer 指针的视图无法区分「同一个对象」与「同址重建的新对象」，
+    // 而后者正是旧 BDA / 旧映射窗口静默命中的形态。四者一起记：
+    //   handle —— 拥有这份分配的句柄（未登记的数据源为无效句柄）
+    //   bound_owner_id / bound_version —— 绑定瞬间的载荷身份与槽位代际
+    //   bound_liveness_ —— 载荷存活令牌的弱引用（复核时不解引用载荷）
+    BufferHandle handle_;
+    uint64_t     bound_owner_id = 0;
+    uint32_t     bound_version  = 0;
+
+    hgl::WeakPtr<BufferLiveness> bound_liveness_;
+
     // ---- 窗口：唯一记录的 CPU 可写区域 ----
     void *        window_ptr      = nullptr;    ///< 窗口基址（buffer 映射 或 外部内存）
     VkDeviceSize  window_offset   = 0;          ///< 窗口在 buffer 内的字节偏移
@@ -53,6 +65,10 @@ protected:
     {
         buffer        = other.buffer;
         gpu_buf       = other.gpu_buf;
+        handle_       = other.handle_;
+        bound_owner_id= other.bound_owner_id;
+        bound_version = other.bound_version;
+        bound_liveness_= other.bound_liveness_;
 
         window_ptr      = other.window_ptr;
         window_offset   = other.window_offset;
@@ -61,6 +77,10 @@ protected:
 
         other.buffer    = nullptr;
         other.gpu_buf   = nullptr;
+        other.handle_   = BufferHandle();
+        other.bound_owner_id = 0;
+        other.bound_version  = 0;
+        other.bound_liveness_= hgl::WeakPtr<BufferLiveness>();
         other.window_ptr      = nullptr;
         other.window_offset   = 0;
         other.window_size     = 0;
@@ -76,6 +96,36 @@ public:
 
     BufferOwner *GetBuffer()             { return buffer; }
     const BufferOwner *GetBuffer() const { return buffer; }
+
+    // ===== 绑定身份：子视图必须能说清自己挂在哪一份分配的哪一代上 =====
+    // 这些值在 SetBuffer() 瞬间快照，之后不随数据源变化自动更新；
+    // 消费者（依赖登记、BDA 发布、脏范围上传）据此判定视图是否仍然有效。
+
+    /** 拥有本视图数据源的句柄；未登记的数据源（临时/暂存缓冲）为无效句柄。 */
+    BufferHandle GetBufferHandle() const { return handle_; }
+
+    /** 绑定瞬间的载荷唯一身份（BufferOwner::GetUniqueID()）。 */
+    uint64_t     GetBindOwnerID()  const { return bound_owner_id; }
+
+    /** 绑定瞬间的槽位代际；0 = 数据源未登记，无版本身份。 */
+    uint32_t     GetBindVersion()  const { return bound_version; }
+
+    /**
+     * 现场复核绑定身份是否仍然成立。
+     *
+     * **不解引用 `buffer`**：载荷可能已销毁（UAF），也可能在同一地址重建（ABA）。
+     * 判定完全依赖载荷存活令牌：
+     *   - `bound_owner_id == 0` ⇒ 数据源未登记，没有可依赖的版本身份；
+     *   - `bound_liveness_.lock()` 为空 ⇒ 载荷已死（或同址重建换了新令牌）。
+     * 两者都成立时才认为视图仍然指向「当初那一份分配的那一代」。
+     */
+    bool IsBindingValid() const
+    {
+        if(bound_owner_id == 0)
+            return false;
+
+        return bool(bound_liveness_.lock());
+    }
 
     /**
      * Returns the cached IGPUBuffer* for CPU writes.

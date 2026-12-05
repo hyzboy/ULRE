@@ -5,17 +5,32 @@
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKFrameSubmission.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/sync/Atomic.h>
+#include<hgl/type/Smart.h>
 
 namespace hgl::graph{
+
+/**
+ * BufferLiveness —— 载荷存活令牌（无载荷控制块）。
+ *
+ * 视图/长期缓存**只**持它的 `WeakPtr`，绝不持载荷裸指针。
+ * 载荷析构 ⇒ 强引用归零 ⇒ `WeakPtr::lock()` 返回空；
+ * 载荷在**同一地址**重建 ⇒ 新对象铸造**新令牌** ⇒ 旧视图的弱引用依旧锁不住。
+ * 这样「身份复核」不再需要解引用载荷，UAF 与 ABA 假阳性同时被消除。
+ */
+struct BufferLiveness
+{
+};//struct BufferLiveness
 
 /**
  * Buffer 载荷的进程唯一身份序号（从 1 起，0 保留给「无资源」）。
  *
  * 与 `Texture::unique_id_` 同一口径：用途集合（`ResourceUseSet`）按
- * `(owner_id, generation)` 认资源，而 `BufferOwner` 及其派生类既没有句柄表
- * 槽号（暂存缓冲根本不进表），也没有重建代际字段 —— 缓冲被销毁后重建得到的是
- * **新对象、新序号**，因此 generation 恒为 0 是诚实的，不是省略。
+ * `(owner_id, generation)` 认资源。缓冲被销毁后重建得到的是 **新对象、新序号**；
+ * 而**同槽位复用**（旧载荷已销毁、新载荷拿到同一 slot_index）只靠 owner_id 也能
+ * 区分，却区分不了「缓存键里只存了槽号/地址」的那些长期绑定 —— 因此登记进句柄表
+ * 的载荷额外带上槽位代际（见 `GetBufferVersion()`），代际随每次重分配递增。
  */
 inline uint64_t NextBufferOwnerID()
 {
@@ -46,7 +61,9 @@ struct DeviceBufferData
  * 于是把判别位放在载荷上：按 IBO 解析时必须核对 `GetBufferKind()==Index`，
  * 否则 `static_cast<IndexBuffer *>` 就是把 VAB 当 IBO 用的类型混淆。
  *
- * `Unknown` 是**未迁移**的诚实标记：尚未接入句柄表的子类保持它，接入时才置位。
+ * `Unknown` 是**未纳入所有权**的诚实标记：四个内置子类（VAB/IBO/DeviceBuffer/
+ * 间接缓冲）在构造函数里各自置位，仍留在 `Unknown` 的载荷即「尚未接入句柄表的
+ * 自定义子类」，按句柄解析时一律被 kind 门拒绝。
  */
 enum class BufferKind : uint8
 {
@@ -86,6 +103,14 @@ protected:
     // 资源身份：用途集合/依赖闭包按它认资源（见 NextBufferOwnerID 注释）。
     uint64_t owner_id_ = NextBufferOwnerID();
 
+    /// 句柄表里代表「真实拥有这份分配」的那个句柄。未登记的载荷保持无效句柄。
+    /// 由 `BufferManager` 在槽位提交成功后写入一次，之后只读。
+    BufferHandle handle_;
+
+    /// 存活令牌：本对象存在期间一直持有强引用；外部只能取弱引用做存活复核。
+    /// NSDMI 保证**所有**子类（含默认构造路径）都铸造独立令牌。
+    hgl::SharedPtr<BufferLiveness> liveness_{new BufferLiveness};
+
     BufferOwner() = default;
 
     BufferOwner(VkDevice d, const DeviceBufferData &b) : device(d), buf(b) {}
@@ -112,15 +137,38 @@ public:
 
     BufferKind        GetBufferKind()                const { return buffer_kind; }
 
+    /// 绑定句柄表身份。**只由 `BufferManager` 在 `CommitRegistration` 成功后调用一次**；
+    /// 登记失败的路径根本不会走到这里（载荷已就地销毁）。
+    void BindHandle(const BufferHandle &handle) { handle_ = handle; }
+
+    /// 本载荷在句柄表里的句柄；未登记 ⇒ 无效句柄（`IsValid()==false`）。
+    BufferHandle GetHandle() const { return handle_; }
+    bool         HasHandle() const { return handle_.IsValid(); }
+
+    /**
+     * 缓冲代际：登记过的载荷 = 槽位代际（≥1，每次重分配递增）；
+     * 未登记的载荷 = 0，与「无身份」同义，不会被误当成有效版本。
+     *
+     * 长期绑定缓存（几何绘制参数行、SSBO 行池、子视图）必须把它一起存下，
+     * 否则「同址重建」会让旧 BDA/旧窗口静默命中新缓冲。
+     */
+    uint32_t     GetBufferVersion() const { return handle_.Generation(); }
+
+    /**
+     * 载荷存活令牌的弱引用。绑定方（视图/长期缓存）只保存它，
+     * 复核时 `lock()` 非空即「本对象仍然存活」，全程不接触载荷内存。
+     */
+    hgl::WeakPtr<BufferLiveness> GetLiveness() const { return liveness_; }
+
     /// 进程唯一身份（0 不会出现）；用途集合/依赖闭包的资源键来源。
     uint64_t          GetUniqueID()                  const noexcept { return owner_id_; }
 
-    /// 用途集合资源键。generation 恒 0：重建缓冲即新对象新序号，不存在同代际复用。
+    /// 用途集合资源键。generation = 槽位代际：同槽位复用必然换代际，旧键不再命中。
     ResourceKey       GetResourceKey()               const
     {
         ResourceKey key;
         key.owner_id   = owner_id_;
-        key.generation = 0u;
+        key.generation = handle_.Generation();
         return key;
     }
 

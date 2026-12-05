@@ -28,6 +28,7 @@
 #include <hgl/log/Logger.h>
 
 #include <type_traits>
+#include <new>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -124,7 +125,13 @@ namespace
         if (!reservation.valid)
             return BufferHandle();
 
-        return map.CommitRegistration(reservation);
+        const BufferHandle handle = map.CommitRegistration(reservation);
+
+        // 与生产一致：提交成功后由拥有端把「真实拥有这份分配」的句柄写进载荷一次。
+        if (handle.IsValid())
+            payload->BindHandle(handle);
+
+        return handle;
     }
 
     uint64 g_next_context_id = 1;
@@ -676,8 +683,8 @@ namespace
               "BO-12 身份必须在成员初始化处取得（覆盖全部构造函数）");
         Check(strstr(owner_hdr.c_str(), "GetResourceKey()") != nullptr,
               "BO-12 BufferOwner 必须能直接交出 ResourceKey");
-        Check(strstr(owner_hdr.c_str(), "key.generation = 0u;") != nullptr,
-              "BO-12 Buffer 无代际字段，generation 恒为 0（与 Texture 同口径）");
+        Check(strstr(owner_hdr.c_str(), "key.generation = handle_.Generation();") != nullptr,
+              "BO-12 Buffer 代际必须取自槽位代际，未登记载荷才为 0");
 
         // ── 任务侧证据字段 ──
         Check(strstr(task_hdr.c_str(), "submission_token;") != nullptr
@@ -1036,6 +1043,81 @@ namespace
                               "ibo=CreateIBO(ic,it,name);", "return(nullptr)"),
               "BO-13 旧 IBO 退不掉时重建必须 fail-closed，不得泄漏旧身份");
     }
+
+    // ── 14. 视图绑定身份：存活令牌必须独立于载荷内存 ──────────────────────
+    //
+    // 反例形态（旧实现会误判）：载荷销毁后视图仍持旧裸指针 ⇒ 解引用即 UAF；
+    // 载荷在**同一地址**重建 ⇒ 旧实现按 owner_id/version 复核可能假阳性。
+    // 新实现只凭存活令牌判定，两种形态都必须判失效，且全程不接触载荷内存。
+    struct LivenessProbeView : public BufferView
+    {
+        void Bind(BufferOwner *owner) { SetBuffer(owner); }
+    };
+
+    void TestBindingIdentityFollowsLivenessToken()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 61), "BO-14 域登记必须成功");
+
+        // 预分配一块地址，让新旧载荷严格同址构造，复现 ABA 的真实形态。
+        void *const slot = ::operator new(sizeof(FakeBuffer));
+
+        int destroyed = 0;
+
+        FakeBuffer *first = new (slot) FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle h1 = Register(map, first);
+        Check(h1.IsValid(), "BO-14 首条载荷必须登记成功");
+        Check(bool(first->GetLiveness().lock()), "BO-14 存活载荷必须能锁住自己的令牌");
+
+        const uint64_t first_uid     = first->GetUniqueID();
+        const uint32_t first_version = first->GetBufferVersion();
+
+        LivenessProbeView view;
+        view.Bind(first);
+        Check(view.IsBindingValid(), "BO-14 装载存活载荷时绑定必须有效");
+        Check(view.GetBufferHandle() == h1, "BO-14 视图必须快照真实句柄");
+        Check(view.GetBindOwnerID() == first_uid, "BO-14 视图必须快照载荷唯一身份");
+        Check(view.GetBindVersion() == first_version, "BO-14 视图必须快照槽位代际");
+        Check(!view.HasWindow(), "BO-14 无上传路径的载荷不得凭空出现数据窗口");
+
+        BufferOwner *handed = nullptr;
+        Check(map.ReleaseSlot(h1, handed) == BufferSlotMap::ReleaseResult::Released,
+              "BO-14 载荷必须可立即释放");
+        Check(handed == first, "BO-14 交出的必须是原载荷");
+        first->~FakeBuffer();               // 精确析构：销毁载荷但不释放该地址
+        Check(destroyed == 1, "BO-14 首条载荷必须恰好销毁一次");
+
+        // 关键断言：载荷已死，复核**不得解引用**悬空指针，且必须判失效。
+        Check(!view.IsBindingValid(),
+              "BO-14 载荷销毁后绑定必须失效，且复核不得解引用悬空指针");
+
+        // 同一地址重建一块新载荷：新对象铸造新令牌 ⇒ 旧视图仍必须失效。
+        FakeBuffer *second = new (slot) FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle h2 = Register(map, second);
+        Check(h2.IsValid(), "BO-14 同址重建的载荷必须能重新登记");
+        Check(second->GetUniqueID() != first_uid, "BO-14 同址重建必须得到新载荷身份");
+        Check(bool(second->GetLiveness().lock()), "BO-14 重建载荷必须持有自己的新令牌");
+
+        Check(!view.IsBindingValid(),
+              "BO-14 同址重建后旧视图必须判失效（ABA 不得静默命中）");
+        Check(view.GetBindOwnerID() == first_uid,
+              "BO-14 旧视图快照的身份不得被新载荷改写");
+        Check(!view.HasWindow(), "BO-14 失效视图不得暴露数据窗口");
+
+        // 重新绑定到新载荷后才恢复有效。
+        view.Bind(second);
+        Check(view.IsBindingValid(), "BO-14 重新绑定存活载荷后必须恢复有效");
+        Check(view.GetBufferHandle() == h2, "BO-14 重新绑定必须快照新句柄");
+
+        handed = nullptr;
+        Check(map.ReleaseSlot(h2, handed) == BufferSlotMap::ReleaseResult::Released,
+              "BO-14 重建载荷必须可释放");
+        Check(handed == second, "BO-14 第二次交出的必须是重建载荷");
+        second->~FakeBuffer();
+        Check(destroyed == 2, "BO-14 两条载荷各自恰好销毁一次");
+
+        ::operator delete(slot);
+    }
 }//namespace
 
 int main()
@@ -1055,6 +1137,7 @@ int main()
     TestTransferCapabilityContract();
     TestBufferUploadEvidenceContract();
     TestBufferRetireContract();
+    TestBindingIdentityFollowsLivenessToken();
 
     if (g_failed != 0)
     {

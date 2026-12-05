@@ -24,6 +24,7 @@ private:
     IndirectCommandBuffer(VkDevice d,const DeviceBufferData &vb,const uint32_t mc):BufferOwner(d,vb)
     {
         max_count=mc;
+        buffer_kind=BufferKind::Indirect;
     }
 
 public:

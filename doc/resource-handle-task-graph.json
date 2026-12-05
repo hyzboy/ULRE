@@ -440,7 +440,8 @@
       "prerequisites": [
         "rh2-dependencies",
         "rh2-registry-commit",
-        "rhp-gate"
+        "rhp-gate",
+        "rh4-decouple-retirement"
       ]
     },
     {
@@ -1129,7 +1130,41 @@
         "rhp-buffer-retire",
         "rhp-buffer-transfer-cap",
         "rhp-buffer-uses",
+        "rhp-gate",
+        "rh4-decouple-identity",
+        "rh4-decouple-factories",
+        "rh4-decouple-access",
+        "rh4-decouple-retirement"
+      ]
+    },
+    {
+      "id": "rh4-decouple-identity",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
         "rhp-gate"
+      ]
+    },
+    {
+      "id": "rh4-decouple-factories",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-decouple-identity"
+      ]
+    },
+    {
+      "id": "rh4-decouple-access",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-decouple-factories"
+      ]
+    },
+    {
+      "id": "rh4-decouple-retirement",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh4-decouple-access"
       ]
     }
   ]

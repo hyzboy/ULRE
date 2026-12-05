@@ -27,7 +27,7 @@ private:
     friend class DebugCaptureQueue;
     uint64_t debug_capture_id=0;
 
-    DeviceBuffer(VkDevice d, const DeviceBufferData &b) : BufferOwner(d, b) {}
+    DeviceBuffer(VkDevice d, const DeviceBufferData &b) : BufferOwner(d, b) { buffer_kind = BufferKind::Device; }
 
 public:
 

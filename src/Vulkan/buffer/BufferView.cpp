@@ -18,6 +18,14 @@ void BufferView::SetBuffer(BufferOwner *buf)
 
     buffer  = buf;
     gpu_buf = buf ? buf->GetGPUBuffer() : nullptr;
+
+    // 快照绑定身份：handle_/owner_id/version 三者一起记，
+    // 未登记的数据源（临时/暂存缓冲）handle 无效、version 为 0，
+    // 消费者据此判定"该视图没有可依赖的版本身份"，不得发布 BDA 或登记依赖。
+    handle_        = buf ? buf->GetHandle() : BufferHandle();
+    bound_owner_id = buf ? buf->GetUniqueID() : 0;
+    bound_version  = buf ? buf->GetBufferVersion() : 0;
+    bound_liveness_= buf ? buf->GetLiveness() : hgl::WeakPtr<BufferLiveness>();
 }
 
 bool BufferView::MapWindow(VkDeviceSize offset_bytes, VkDeviceSize size_bytes)
