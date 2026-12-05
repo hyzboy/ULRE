@@ -4540,7 +4540,9 @@ int main(int argc, char** argv)
         const SourceContract kA5bContracts[] =
         {
             { "GeometryData.h", OS_TEXT("inc/hgl/ecs/components/GeometryData.h"),
-              "primitiveAsset",
+              // P2-2 把裸指针字段改为代际句柄 primitive_handle + inline_asset，
+              // 契约要钉的是「GeometryData 仍持几何资产引用」，故跟随改名。
+              "primitive_handle",
               "GeometryData 组件不再持有几何资产（几何状态丢失）" },
             { "GeometryData.h", OS_TEXT("inc/hgl/ecs/components/GeometryData.h"),
               "ComponentTypeOf<GeometryData>",
