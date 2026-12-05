@@ -1182,7 +1182,7 @@
         "rh4-decouple-factories",
         "rh4-buffer-consumer-audit"
       ],
-      "status": "partial"
+      "status": "done"
     },
     {
       "id": "rh4-decouple-retirement",

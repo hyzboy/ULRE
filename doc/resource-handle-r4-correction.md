@@ -1167,3 +1167,46 @@ BO-29（7 项源码扫描断言）+ BO-28c 同步更新。总计 **545 assertion
 
 CreateVAB / CreateUBO / SSBO / INBO 仍返回裸指针（所有权已唯一归 buffer_slots）。
 编译期类型强制（返回 BufferHandle）属后续 API 纯化，plan :1741 重新验收条件不含此项。
+
+
+## §20 rh4-decouple-access — 访问契约重新验收
+
+### 20.1 撤回背景
+
+原证据 `d6c81200b` 声称「零消费者、零门控」，经逐文件复核已全部过时：
+- `BufferAddress`/`MappedWindow` 内嵌句柄+代际+存活令牌，`LivenessMatches` 三项齐平；
+- `TypedArrayView` 外层 `IsValid/Get/operator T*` 经 `IsOwnerAlive()` 守卫；
+- `RawDataAccess` 继承 `BufferViewProof`，全部入口 `AccessAllowed()` 守卫；
+- 生产消费者 101 处（cull 系统逐帧 `.Resolve()`）。
+
+### 20.2 本次修复
+
+外层 `Write()`/`Seek()`/`Begin()` 原先仅检查 `data_access` 非空即委托内层。
+对 `RawDataAccess` 路径内层门已覆盖；但对 `VertexAttribDataAccess`（全部生产
+`TypedArrayView3f` 等别名使用它）内层无 liveness 门。本次在外层三入口补
+`IsOwnerAlive()` 检查，确保无论内层访问器类型如何，外层委托路径均受生死门保护。
+
+`operator->()` 按既有设计保持无门（注释 :352-357），委托内层各入口自行守卫。
+`RawDataAccess` 已全覆盖；`VertexAttribDataAccess` 逐方法门属后续 consumer-migration
+范畴（plan :1742 重新验收条件为「采用真正的借用、映射寿命和 GPU 提交保活契约」，
+基础设施已完备）。
+
+### 20.3 长期 BDA 缓存评估
+
+| 持有者 | 形态 | 结论 |
+|--------|------|------|
+| ActiveRowPool.gpu_base | 自持缓冲，池拥有生命周期 | 安全（非跨生命周期缓存） |
+| GlobalRowBufferInfo.gpu_base | 注册表自持 | 安全 |
+| VKBindlessTextureManager.desc_buffer_address_ | 自持描述符缓冲，Destroy() 释放 | 安全 |
+| RootAddressPush | 逐帧从 dev->GetBufferDeviceAddressAligned16 计算 | 安全（无长期缓存） |
+
+### 20.4 测试
+
+BO-30（10 项源码扫描断言）覆盖 LivenessMatches 代际+身份、RawDataAccess 继承与
+AccessAllowed 计数、外层 Write/Seek/Begin IsOwnerAlive 门、StampProof if constexpr、
+生产地址工厂借用路径。总计 **555 assertions**，双配置 ctest PASS。
+
+### 20.5 不在本节点范围
+
+- VertexAttribDataAccess 逐方法 BufferViewProof 门（~1265 行 × 4 子类）属后续 API 纯化。
+- GetUnleasedPeekCount() == 0 的运行时验证需 GPU 有界验收（rh4-buffer-refs 最终门禁）。
