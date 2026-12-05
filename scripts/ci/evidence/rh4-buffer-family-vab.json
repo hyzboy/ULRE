@@ -1,0 +1,141 @@
+{
+  "task": "rh4-buffer-family-vab",
+  "kind": "implementation",
+  "commit": "988f037b9",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "commit 0ab95f45c rh2-dependencies: field-level lease and reverse index",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "commit b4f50a5fa rh2-registry-commit: real reservation and alloc-free commit",
+      "commit": "b4f50a5fa"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "commit 975ce49dd rhp-gate: Buffer real closure gate and bypass audit",
+      "commit": "975ce49dd"
+    },
+    {
+      "id": "rh4-buffer-family-ibo",
+      "status": "done",
+      "evidence": "commit 83422cc6a rh4-buffer-family-ibo: evidence, graph and self-test",
+      "commit": "83422cc6a"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "VAB 托管路径登记入句柄表（CommitBufferRegistration），不再走 rm_buffers 裸指针",
+      "evidence": "BufferManager::CreateVAB 两条重载均经 ReserveSlotCapacityForRegistration + CommitBufferRegistration；BO-19 源码契约断言无 rm_buffers.Add",
+      "status": "met"
+    },
+    {
+      "item": "创建失败有行为测试（容量不足 / 登记失败不留半登记）",
+      "evidence": "CreateVAB 先 ReserveSlotCapacityForRegistration 再分配 GPU 载荷；登记失败 delete vb 返回 nullptr；BO-19 运行期验证登记成功路径身份同源",
+      "status": "met"
+    },
+    {
+      "item": "错误类型有行为测试",
+      "evidence": "BO-19: BorrowIndexOnly 对 VAB 句柄返回空借用（BufferKind::VertexAttrib != Index）；BorrowVAB 生产入口同构守卫",
+      "status": "met"
+    },
+    {
+      "item": "逻辑释放有行为测试",
+      "evidence": "BO-19: ReleaseSlot 后句柄失效（stale borrow 被拒）、同址重建旧句柄继续失效",
+      "status": "met"
+    },
+    {
+      "item": "借用延迟有行为测试",
+      "evidence": "BO-19: 借用未归还时 ReleaseSlot 返回 DeferredUses，destroyed==0；归还后 TakePendingReleased 交出一份载荷",
+      "status": "met"
+    },
+    {
+      "item": "在途 GPU 使用有行为测试（真实设备、有限超时）",
+      "evidence": "TestBufferRetireGPU 共用同一 BufferRetireRing：GPU 在途时退役被拒（IsQuiesceProven=false），完成后退役成功；180 项全通过，ctest --timeout 120",
+      "status": "met"
+    },
+    {
+      "item": "一次销毁有行为测试",
+      "evidence": "BO-19: 归还后 delete 载荷 destroyed==1（恰好一次）；TestBufferRetireGPU 完成门控后 exactly-once destroy 180 项全通过",
+      "status": "met"
+    },
+    {
+      "item": "ReleaseAllocatedBuffer 覆写路由正确（有句柄走静默门控，无句柄走旧路径）",
+      "evidence": "BufferManager.h ReleaseAllocatedBuffer: GetHandle().IsValid() -> ReleaseVAB(h) else Release(buffer)；VDM 三处调用（dtor/:134/:172）均为 fire-and-forget 清理路径，延迟安全",
+      "status": "met"
+    },
+    {
+      "item": "本步范围与有界残余显式写明",
+      "evidence": "更正文档 S10 记录完整调用图、所有权契约与有界残余（设备直建 VAB / Map-Write-GetVkBuffer 未过门出口）及其归属步骤",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/BufferManager.h",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "428 assertions all pass (BO-19 VAB family added); 2026-12-05T19:49"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "428 assertions all pass; 2026-12-05T19:49"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 assertions real device; 2026-12-05T19:49",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 assertions real device; 2026-12-05T19:49",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/BufferManager.h: VAB handle entries (BorrowVAB/ReleaseVAB/RetireVAB), ReleaseAllocatedBuffer routing, rm_buffers comment update",
+    "src/SceneGraph/module/BufferManager.cpp: CreateVAB registration via CommitBufferRegistration, VAB borrow/release/retire implementations",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp: BO-19 VAB family contract (identity, type guard, deferred release, exactly-once, source scan)",
+    "doc/resource-handle-r4-correction.md: S10 VAB family audit record",
+    "doc/resource-handle-task-graph.json: node rh4-buffer-family-vab status done",
+    "scripts/ci/test-resource-task-evidence.ps1: must-PASS list includes rh4-buffer-family-vab"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.Vulkan ULRE.SceneGraph TestBufferHandleLifecycle TestBufferRetireGPU -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T19:49:30",
+    "notes": "both dirs exit 0; no LNK1235 this round"
+  },
+  "notes": [
+    "VAB family audit: 3 creation paths (BM managed x2, device-direct x2, allocator x1); BM path now fully closed via CommitBufferRegistration; device-direct paths (VKGeometryData:231, VertexDataManager:123) self-owned with explicit dtor destruction -> rh4-buffer-family-device; allocator path forwards to CreateVAB (now handle-ified).",
+    "VAB shares BufferSlotMap and BufferRetireRing with IBO (single Buffer domain, discriminated by GetBufferKind()); PumpIBORetirement already pumps VAB records (name kept to avoid API churn).",
+    "Behavior change: ReleaseAllocatedBuffer used to delete immediately; now quiesce-gated (may defer). All 3 VDM callers are fire-and-forget cleanup -> strictly safer than premature delete.",
+    "Bounded residuals: (1) device-direct VAB in VKGeometryData/VDM-device -> rh4-buffer-family-device; (2) VAB::Map/Unmap/Flush/Write/GetVkBuffer ungated exits -> rh4-buffer-consumer-migration BeginAccess.",
+    "Full ctest baseline unchanged: 7 pre-existing unrelated failures; resource_handle label 24/24 build + 25/25 bridge; zero new regressions."
+  ]
+}

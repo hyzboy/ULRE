@@ -1238,7 +1238,7 @@
     {
       "id": "rh4-buffer-family-vab",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh2-dependencies",
         "rh2-registry-commit",

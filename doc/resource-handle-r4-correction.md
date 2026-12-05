@@ -731,3 +731,66 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 
 试点证据（`rhp-buffer-uses` / `rhp-buffer-retire`）已显式声明上述路径不在其范围，
 本步审计确认所有权契约完整（自持者析构即销毁，不存在无主泄漏），残余有明确接手者。
+
+## 10. `rh4-buffer-family-vab` 执行记录
+
+**代码提交**：`988f037b9`（3 文件，+188/−15）
+**证据提交**：本文件 + 任务图 + 自检 must-PASS + `scripts/ci/evidence/rh4-buffer-family-vab.json`
+
+### 10.1 审计：VAB 调用图
+
+VAB = `VertexAttribBuffer`（`inc/hgl/vk/buffer/VertexAttribBuffer.h:75`），
+`buffer_kind = BufferKind::VertexAttrib`，构造私有（`friend class VulkanDevice`）。
+
+| 创建路径 | 位置 | 所有权（迁移前） | 迁移后 |
+|----------|------|-----------------|--------|
+| BM 托管（unnamed） | `BufferManager::CreateVAB(VkFormat…)` | `rm_buffers.Add`（无句柄） | `CommitBufferRegistration` → 句柄表 |
+| BM 托管（named） | `BufferManager::CreateVAB(ObjectNameBuilder…)` | 同上 | 同上 |
+| 分配器转发 | `CreateAllocatorVAB` / `CreateAllocatorNamedVAB` | 转发至 BM CreateVAB | 自动继承句柄登记 |
+| 设备直建 | `VKGeometryData.cpp:231` | 自持（析构即销毁） | 不变 → `rh4-buffer-family-device` |
+| 设备直建 | `VertexDataManager.cpp:123` | 自持（析构即销毁） | 不变 → `rh4-buffer-family-device` |
+
+释放路径（迁移前）：`VertexDataManager` 三处调用 `ReleaseAllocatedBuffer(BufferOwner*)`
+→ `rm_buffers.Release(buf, true)` 立即 delete，**绕过静默门控与退休环**。
+
+### 10.2 生产改动
+
+1. **CreateVAB 两条重载**：guard 加 `!buffer_slots`；先 `ReserveSlotCapacityForRegistration`
+   再分配 GPU 载荷；`CommitBufferRegistration(*buffer_slots, vb)` 登记；
+   登记失败 `delete vb; return nullptr`（无半登记）。返回 `VAB*`（非拥有观察指针）。
+2. **BorrowVAB / ReleaseVAB / RetireVAB**：与 IBO 同构——类型守卫 `VertexAttrib`、
+   三态释放（Released / DeferredUses / DeferredGPU）、`RetireQuiesced` 入环。
+3. **ReleaseAllocatedBuffer 覆写**：`GetHandle().IsValid()` → `ReleaseVAB(h)`（静默门控）；
+   否则 `Release(buffer)`（UBO/SSBO/INBO 旧路径不变）。
+4. **Release() 泄漏警告**：文案从 "index buffers" 改为 "buffers (IBO/VAB)"。
+5. **PumpIBORetirement 注释**：标明 IBO/VAB 共用（名字保留避免 API 变动）。
+
+### 10.3 行为变化与安全性
+
+`ReleaseAllocatedBuffer` 从立即 delete 变为静默门控（可能延迟）。三处 VDM 调用者
+（dtor `:55`、`:134`、`:172`）均为 fire-and-forget void 清理路径，延迟严格安全于提前删除。
+
+### 10.4 测试（BO-19）
+
+`TestBufferHandleLifecycle` 新增 `TestVABFamilyContract`（+17 assertions → 428 总计）：
+- 编译期：`BorrowVAB` 返回 `BufferBorrow`、`ReleaseVAB` 返回三态。
+- 运行期：登记身份同源、类型守卫拒 IBO 借用、DeferredUses 推迟、
+  归还后 `TakePendingReleased` 恰好一次销毁、失效句柄拒绝、同址重建旧句柄失效。
+- 源码契约：`CreateVAB` 段含 `CommitBufferRegistration`、不含 `rm_buffers.Add`。
+
+### 10.5 验证
+
+| 测试 | build | build-bridge |
+|------|-------|--------------|
+| TestBufferHandleLifecycle | 428/428 | 428/428 |
+| TestBufferRetireGPU（真实设备） | 180/180 | 180/180 |
+| `-L resource_handle` | 24/24 | 25/25 |
+
+全量基线不变（7 项预存无关失败），零新增回归。
+
+### 10.6 有界残余
+
+| 残余 | 说明 | 归属步骤 |
+|------|------|----------|
+| 设备直建 VAB（VKGeometryData / VDM-device） | 自持析构即销毁，无句柄 | `rh4-buffer-family-device` |
+| VAB::Map/Unmap/Flush/Write/GetVkBuffer 未过门出口 | 借用寿命内安全；消费方迁移时走 BeginAccess | `rh4-buffer-consumer-migration` |
