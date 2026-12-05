@@ -1440,12 +1440,34 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
 - `CopyFrom`/`MoveFrom` 同步携带句柄（值语义，代际随拷贝传递）。
 - 句柄本身**不证明就绪**（就绪是载荷状态）；4b 只携带身份，不改任何门禁。
 
-### 23.5 inline 收口决定（4d）
+### 23.5 inline 安全闭环与消费端瞬态解包（4d，2026-12-06 修订）
 
-- inline 资产（来源②）走**显式注册**：由所有者经注册表入口登记（明确 owner
-  与寿命），`GeometryData` 不再静默裸回退。注册入口若需新增，必须是
-  `PrimitiveAssetRegistry` 的 scoped 方法（与 `GetOrCreate` 同族），
-  不得引入全局机制。
+> 修订说明：原「inline 资产显式注册入表」方案与轻量同步来源的定位矛盾
+> （gizmo/sprite 等成员自持资产从不入表，强行注册需改所有者寿命与公共装配
+> API，触发 §23.8 守卫）。经批准改为以下**轻量化闭环**：保留 inline 机制，
+> 封闭消费端裸指针逃逸口。
+
+- `PrimitiveAssetRegistry` 新增 `BorrowPrimitive(handle)`（与 `BorrowGeometry`
+  同形，返回 `ResourceBorrow` 租约）；`Resolve()` 降为诊断/装配窥探，
+  生产消费不再使用。
+- `GeometryData` 新增嵌套视图 `PrimitiveAssetView` 与唯一读取入口
+  `BorrowPrimitiveAsset()`：
+  · 句柄路径 ⇒ 包装 `registry->BorrowPrimitive()` 租约；注册表不可用 /
+    句柄失效 ⇒ 空视图（fail-closed，与旧语义一致）；
+  · inline 路径 ⇒ 转发调用方自持指针（轻量同步来源，**不强行入表**，
+    行为不变）；
+  · 视图只可移动、不可拷贝；`Get()` 取得的裸指针只在视图存活期内有效。
+- 移除裸 `GetPrimitiveAsset()`；内部 4 个值方法（`GetAssetMaterialRecipe` /
+  `GetLocalAABB` / `GetGeometryID` / `GetBoundingRadius`）作用域化，
+  在视图存活期内提取值。
+- 8 处外部消费点全部迁移到 `BorrowPrimitiveAsset()`（PrimitiveState×2、
+  Sprite2DSync、RenderCollectInternal、RenderCollectSystem、
+  PrimitiveNormalize、DebugViewPass）；**不改任何公共签名**。
+- **边界分工（重要）**：本步保证「图元载荷读取全程在租约内、图元裸指针
+  不再逃逸」。几何派生指针（`GeometryVertexFormat` / VAB，指向 `Geometry`
+  子对象）不属于图元载荷，其寿命沿用几何域延迟回收契约（collect 单帧内
+  不跑回收）—— 与改造前完全一致，无回归；几何派生指针的彻底句柄化属
+  `rh4-model-owner`。
 - 同步裸 `Geometry*` 来源（gizmo/sprite/装载器）的几何不在几何表内，
   无几何句柄可携带；其门禁走 23.3 规则 3，**不强行注册几何**
   （legacy `GeometryManager` 线属 `rh4-model-owner` 范围，不在本步顺手改）。
@@ -1475,7 +1497,8 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
   借用归还后退休可立即推进（无泄漏占用）；无注册表上下文 ⇒ 不就绪；
   同步手工来源行为不变。
 - **4d**：`GeometryData` 获取路径无裸逃逸（源码契约：消费端零
-  `GetPrimitiveAsset()` 裸持）；inline 显式注册后走句柄路径；
+  `GetPrimitiveAsset()` 裸持）；inline 自持路径行为不变（转发可读、解绑空）；
+  句柄失效 / 无注册表 ⇒ 空视图 fail-closed；租约归还计数正确（嵌套借用安全）；
   拓扑通知/去重行为回归。
 - **4e**：`PrimitiveAsset.h` 零 `geometry_`/`geometry_asset_`；
   流式终态检测经借用；22 项定向回归全绿。
@@ -1487,5 +1510,5 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
 任一子步若确认需要：改公共 loader API 签名、引入新的全局句柄解析机制、
 跨帧借用、或动到 `ResourceBorrow`/`GenerationalSlotMap` 基础语义 ⇒
 **停下更新计划并汇报**，不得实现时临时决定。本节已授权的唯一公共 API 变更：
-`BorrowPrimitive` 新增、`GeometryData` 获取路径句柄化、inline 显式注册入口、
-4e/4f 的字段退役。
+`BorrowPrimitive` 新增、`GeometryData` 获取路径视图化（`PrimitiveAssetView` +
+`BorrowPrimitiveAsset()`，移除裸 `GetPrimitiveAsset()`）、4e/4f 的字段退役。

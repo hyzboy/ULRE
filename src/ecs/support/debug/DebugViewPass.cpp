@@ -220,7 +220,11 @@ namespace hgl::ecs
                 // 模板载体同样能通过基类转换取到实体几何数据，用作回退。
                 const GeometryData *geometry=primitive
                     ?world->GetGeometryData(primitive->GetEntityID()):nullptr;
-                const PrimitiveAsset *asset=geometry?geometry->GetPrimitiveAsset():nullptr;
+                // 4d：作用域借用 —— 视图活到循环体尾，覆盖下方对 asset 的全部读取；
+                // asset_geometry 指向 Geometry 子对象，寿命沿用几何域延迟回收契约（与改造前一致）。
+                const auto asset_view=geometry?geometry->BorrowPrimitiveAsset()
+                                              :GeometryData::PrimitiveAssetView{};
+                const PrimitiveAsset *asset=asset_view.Get();
                 const auto *asset_geometry=asset?asset->GetGeometry():nullptr;
                 if(template_item)
                 {

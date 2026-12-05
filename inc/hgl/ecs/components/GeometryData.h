@@ -4,8 +4,10 @@
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/core/ResourceHandle.h>
+#include<hgl/core/ResourceBorrow.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<cstdint>
+#include<utility>
 
 // Forward declarations to avoid heavy includes
 namespace hgl
@@ -50,9 +52,9 @@ namespace hgl::ecs
         /**
          * 图元资产的**跨帧身份**（P2-2）。
          *
-         * 两条来源，互斥，`GetPrimitiveAsset()` 是唯一读取入口：
+         * 两条来源，互斥，`BorrowPrimitiveAsset()` 是唯一读取入口：
          *  · `primitive_handle`：注册表发行的代际句柄。`PrimitiveAssetRegistry::Clear()`
-         *    后解析返回 nullptr ⇒ 消费方 fail-closed，不会读到已释放内存。
+         *    后借用失败 ⇒ 消费方 fail-closed，不会读到已释放内存。
          *  · `inline_asset`：**调用方自持**的内联资产（示例里常见的成员对象）。
          *    它不走注册表，寿命由调用方按所有权契约保证 —— 该契约仍是硬约束，
          *    只是被显式隔离到这一条路径上，不再与注册表资产混为一谈。
@@ -98,17 +100,76 @@ namespace hgl::ecs
          */
         void SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset);
 
-        /// 直接绑定注册表句柄（不经过指针反查；句柄失效后 `GetPrimitiveAsset()` 返回 nullptr）。
+        /// 直接绑定注册表句柄（不经过指针反查；句柄失效后 `BorrowPrimitiveAsset()` 借用失败）。
         void SetPrimitiveAssetHandle(const hgl::PrimitiveHandle handle);
 
         /// 当前资产的代际句柄；内联资产 / 未绑定时为无效句柄。
         hgl::PrimitiveHandle GetPrimitiveHandle() const { return primitive_handle; }
 
         /**
-         * 唯一读取入口：句柄优先经注册表解析（失效返回 nullptr），否则返回内联资产。
-         * 每次都解析而不是缓存裸指针 —— 缓存等于把悬空风险重新请回来。
+         * 图元资产的**瞬态读取视图**（rh4-pc-4d）：两种互斥来源的统一包装。
+         *
+         *  · 注册表路径：内含 `ResourceBorrow` 租约 —— 视图存活期间载荷不会被物理
+         *    回收，析构自动归还；句柄失效（Clear / 换代 / 域关闭）⇒ 空视图。
+         *  · 内联路径：转发调用方自持的资产指针，寿命仍由所有权契约保证（见
+         *    `SetPrimitiveAsset` 的指针稳定性说明）。内联资产是轻量同步来源，
+         *    不强行入表，行为与改造前一致。
+         *
+         * 只可移动、不可拷贝（租约不可复制）。`Get()` 取得的裸指针**只在视图存活
+         * 期内有效**，不得留存到视图析构之后 —— 这正是旧 `GetPrimitiveAsset()`
+         * 裸指针逃逸口的封闭方式。
          */
-        const hgl::graph::PrimitiveAsset *GetPrimitiveAsset() const;
+        class PrimitiveAssetView
+        {
+            hgl::ResourceBorrow<hgl::PrimitiveAssetTag, hgl::graph::PrimitiveAsset> borrow;
+            const hgl::graph::PrimitiveAsset *inline_asset = nullptr;
+
+        public:
+
+            PrimitiveAssetView() = default;
+
+            explicit PrimitiveAssetView(hgl::ResourceBorrow<hgl::PrimitiveAssetTag, hgl::graph::PrimitiveAsset> &&lease)
+                : borrow(std::move(lease)) {}
+
+            explicit PrimitiveAssetView(const hgl::graph::PrimitiveAsset *asset)
+                : inline_asset(asset) {}
+
+            PrimitiveAssetView(const PrimitiveAssetView &) = delete;
+            PrimitiveAssetView &operator=(const PrimitiveAssetView &) = delete;
+
+            PrimitiveAssetView(PrimitiveAssetView &&other) noexcept
+                : borrow(std::move(other.borrow)), inline_asset(other.inline_asset)
+            {
+                other.inline_asset = nullptr;
+            }
+
+            PrimitiveAssetView &operator=(PrimitiveAssetView &&other) noexcept
+            {
+                if (this != &other)
+                {
+                    borrow = std::move(other.borrow);
+                    inline_asset = other.inline_asset;
+                    other.inline_asset = nullptr;
+                }
+                return *this;
+            }
+
+            /// 两来源互斥：租约成功时必有载荷，否则只剩内联指针（可为 nullptr）。
+            const hgl::graph::PrimitiveAsset *Get() const
+            {
+                return borrow.Get() ? borrow.Get() : inline_asset;
+            }
+
+            explicit operator bool() const { return Get() != nullptr; }
+            const hgl::graph::PrimitiveAsset *operator->() const { return Get(); }
+        };
+
+        /**
+         * 唯一读取入口：句柄优先经注册表**作用域借用**（失效 ⇒ 空视图），否则
+         * 转发内联资产。每次都解析而不是缓存裸指针 —— 缓存等于把悬空风险重新请回来。
+         * 返回值是瞬态视图：调用方在其存活期内提取所需值，不得留存裸指针。
+         */
+        PrimitiveAssetView BorrowPrimitiveAsset() const;
 
         void ClearPrimitiveAsset() { SetPrimitiveAsset(nullptr); }
 

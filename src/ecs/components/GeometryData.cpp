@@ -104,9 +104,9 @@ namespace hgl::ecs
         NotifyAssetBindingChanged();
     }
 
-    const hgl::graph::PrimitiveAsset *GeometryData::GetPrimitiveAsset() const
+    GeometryData::PrimitiveAssetView GeometryData::BorrowPrimitiveAsset() const
     {
-        // 句柄优先：每次都解析，缓存裸指针等于把悬空风险请回来。
+        // 句柄优先：每次都作用域借用，缓存裸指针等于把悬空风险请回来。
         if (primitive_handle.IsValid())
         {
             Entity *owner = GetOwner();
@@ -116,13 +116,13 @@ namespace hgl::ecs
             auto *registry = gc ? gc->GetPrimitiveAssetRegistry() : nullptr;
 
             if (registry)
-                return registry->Resolve(primitive_handle);
+                return PrimitiveAssetView(registry->BorrowPrimitive(primitive_handle));
 
-            // 注册表不可用（设备已关闭 / 换代）：句柄无法证明仍有效 ⇒ 一律返回 nullptr。
-            return nullptr;
+            // 注册表不可用（设备已关闭 / 换代）：句柄无法证明仍有效 ⇒ 一律空视图。
+            return PrimitiveAssetView();
         }
 
-        return inline_asset;
+        return PrimitiveAssetView(inline_asset);
     }
 
     void GeometryData::SetPrimitiveVariantPurpose(const hgl::graph::PrimitiveVariantPurpose purpose)
@@ -167,7 +167,8 @@ namespace hgl::ecs
 
     const hgl::graph::mtl::MaterialRecipe *GeometryData::GetAssetMaterialRecipe() const
     {
-        const hgl::graph::PrimitiveAsset *asset = GetPrimitiveAsset();
+        const auto view = BorrowPrimitiveAsset();
+        const hgl::graph::PrimitiveAsset *asset = view.Get();
         if (!asset)
             return nullptr;
 
@@ -199,7 +200,8 @@ namespace hgl::ecs
 
     bool GeometryData::GetLocalAABB(hgl::math::AABB& outAABB) const
     {
-        const hgl::graph::PrimitiveAsset *asset = GetPrimitiveAsset();
+        const auto view = BorrowPrimitiveAsset();
+        const hgl::graph::PrimitiveAsset *asset = view.Get();
         if (!asset || !asset->GetGeometry())
             return false;
 
@@ -210,7 +212,8 @@ namespace hgl::ecs
 
     uint32_t GeometryData::GetGeometryID() const
     {
-        const hgl::graph::PrimitiveAsset *asset = GetPrimitiveAsset();
+        const auto view = BorrowPrimitiveAsset();
+        const hgl::graph::PrimitiveAsset *asset = view.Get();
         if (!asset || !asset->GetGeometry())
             return 0;
 
@@ -221,7 +224,8 @@ namespace hgl::ecs
 
     float GeometryData::GetBoundingRadius() const
     {
-        const hgl::graph::PrimitiveAsset *asset = GetPrimitiveAsset();
+        const auto view = BorrowPrimitiveAsset();
+        const hgl::graph::PrimitiveAsset *asset = view.Get();
         if (!asset || !asset->GetGeometry())
             return 0.0f;
 

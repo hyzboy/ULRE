@@ -291,7 +291,11 @@ namespace hgl::ecs
 
         // 单图元实体按自身材质 slot 物化，并共享几何模板。
         GeometryData *geom_comp = FindGeometryOf(entity);
-        const graph::PrimitiveAsset *prim_asset = geom_comp ? geom_comp->GetPrimitiveAsset() : nullptr;
+        // 4d：作用域借用 —— 视图活到函数尾；BuildSinglePrimitiveModelTemplate 是同步
+        // 调用，只把值写进模板行、不留存 asset 指针，租约覆盖即足够。
+        const auto prim_view = geom_comp ? geom_comp->BorrowPrimitiveAsset()
+                                         : GeometryData::PrimitiveAssetView{};
+        const graph::PrimitiveAsset *prim_asset = prim_view.Get();
         graph::Geometry *geo = prim_asset ? prim_asset->GetGeometry() : nullptr;
         if (!geo || !registry)
             return false;

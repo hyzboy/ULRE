@@ -92,7 +92,13 @@ namespace hgl::ecs
                 out_geometry_vertex_format = nullptr;
 
                 const GeometryData *geometry = FindGeometryOf(primitive_comp);
-                if (const auto *asset = geometry ? geometry->GetPrimitiveAsset() : nullptr)
+                // 4d：图元载荷读取（primitive_type）在借用作用域内完成。顶点格式指针
+                // 指向 Geometry 子对象，其寿命由几何域延迟回收契约保证（collect 单帧内
+                // 不跑回收），与图元租约无关 —— 该边界与改造前一致，几何派生指针的
+                // 彻底句柄化属 rh4-model-owner。
+                const auto prim_view = geometry ? geometry->BorrowPrimitiveAsset()
+                                                : GeometryData::PrimitiveAssetView{};
+                if (const auto *asset = prim_view.Get())
                 {
                     if (auto *asset_geometry = asset->GetGeometry())
                         out_geometry_vertex_format =

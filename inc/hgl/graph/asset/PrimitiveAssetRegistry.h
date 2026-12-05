@@ -4,6 +4,7 @@
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ManagedArray.h>
@@ -150,14 +151,22 @@ namespace hgl::graph
     public:     // 代际句柄（P2-2）
 
         using HandleSlotMap = GenerationalSlotMap<PrimitiveAssetTag, PrimitiveAsset>;
+        using PrimitiveBorrow = ResourceBorrow<PrimitiveAssetTag, PrimitiveAsset>;
 
         //
-        // 跨帧持有 `const PrimitiveAsset*` 在本表 `Clear()` 后悬空。改为持有
-        // `PrimitiveHandle`：`Clear()` 先让全部句柄失效，此后 `Resolve()` 返回
-        // nullptr ⇒ 消费方 fail-closed。内联资产（示例里成员自持的 `PrimitiveAsset`）
-        // 不走本表，仍由调用方按所有权约定保证寿命，见 `GeometryData` 的说明。
+        // 跨帧持有 `const PrimitiveAsset*` 在本表 `Clear()` 后悬空。生产消费只经
+        // `BorrowPrimitive()`：借用在归还前保证载荷不被物理回收，句柄在 `Clear()` /
+        // 设备换代后确定地解析失败 ⇒ 消费方 fail-closed。`Resolve()` 只做诊断/装配
+        // 窥探（不取租约）。内联资产（成员自持的 `PrimitiveAsset`）不走本表，仍由
+        // 调用方按所有权约定保证寿命，见 `GeometryData::PrimitiveAssetView` 的说明。
 
-        /// 由句柄解析资产；失效（已 Clear / 设备换代 / 非本表）返回 nullptr。
+        /// 带租约的短借用（生产唯一解析入口，rh4-pc-4d）。失败时 `Get()` 为 nullptr。
+        PrimitiveBorrow BorrowPrimitive(const PrimitiveHandle handle)
+        {
+            return PrimitiveBorrow::Borrow(slot_map,handle);
+        }
+
+        /// 由句柄窥探资产（仅诊断/装配，不取租约）；失效（已 Clear / 设备换代 / 非本表）返回 nullptr。
         PrimitiveAsset *Resolve(const PrimitiveHandle handle)
         {
             return slot_map.PeekForDiagnostics(handle);

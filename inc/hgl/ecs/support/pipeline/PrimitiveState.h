@@ -31,7 +31,7 @@ namespace hgl::ecs
 
     // ── 能力判定（实体现有组件集合；不创建任何组件）──
 
-    /// 实体是否具备可渲染资源（现 = 有 GeometryData 且 `GetPrimitiveAsset() != nullptr`）。
+    /// 实体是否具备可渲染资源（现 = 有 GeometryData 且 `BorrowPrimitiveAsset()` 借用成功）。
     /// A5b：原图元组件 CanRender 的自由函数化（可见性真值在实体级，不在此判据内）。
     bool CanRender(const Entity *entity);
 

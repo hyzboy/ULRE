@@ -2,10 +2,10 @@
 //
 // 判据分两类：
 //   1) 结构契约（编译期）：`GeometryData` 的跨帧身份是 `PrimitiveHandle`；
-//      `GetPrimitiveAsset()` 仍是唯一读取入口（返回解析结果，不缓存裸指针）。
+//      `BorrowPrimitiveAsset()` 是唯一读取入口（返回瞬态视图，不缓存裸指针）。
 //   2) 失效行为（运行期，无需设备）：
 //      · 内联资产（示例里成员自持的 `PrimitiveAsset`）语义必须与改造前**完全一致**；
-//      · 有句柄但**没有注册表可解析**时必须返回 nullptr —— 这正是 fail-closed：
+//      · 有句柄但**没有注册表可解析**时必须给出空视图（Get()==nullptr）—— 这正是 fail-closed：
 //        宁可不画，也不拿一个无法证明有效的指针去解引用。
 //
 // 运行：`TestPrimitiveHandleLifecycle`，退出码 0 = 全部通过。
@@ -23,6 +23,7 @@
 #include <hgl/type/String.h>
 
 #include <type_traits>
+#include <utility>
 
 using namespace hgl;
 using namespace hgl::ecs;
@@ -55,9 +56,21 @@ namespace
     static_assert(!std::is_pointer_v<decltype(((const GeometryData *)nullptr)->GetPrimitiveHandle())>,
                   "P2-2 资产身份不得再以裸指针形式暴露");
 
-    static_assert(std::is_same_v<decltype(((const GeometryData *)nullptr)->GetPrimitiveAsset()),
+    static_assert(std::is_same_v<decltype(((const GeometryData *)nullptr)->BorrowPrimitiveAsset()),
+                                 GeometryData::PrimitiveAssetView>,
+                  "PC4D BorrowPrimitiveAsset 是唯一读取入口（返回瞬态视图）");
+
+    static_assert(std::is_same_v<decltype(((GeometryData::PrimitiveAssetView *)nullptr)->Get()),
                                  const hgl::graph::PrimitiveAsset *>,
-                  "P2-2 GetPrimitiveAsset 仍是唯一读取入口（返回解析结果）");
+                  "PC4D 视图解包必须是 const 图元载荷指针");
+
+    static_assert(!std::is_copy_constructible_v<GeometryData::PrimitiveAssetView>
+                  && !std::is_copy_assignable_v<GeometryData::PrimitiveAssetView>,
+                  "PC4D 租约视图不得拷贝（防双重归还/悬空）");
+
+    static_assert(std::is_move_constructible_v<GeometryData::PrimitiveAssetView>
+                  && std::is_move_assignable_v<GeometryData::PrimitiveAssetView>,
+                  "PC4D 租约视图必须可移动（消费端 auto 持有）");
 
     static_assert(PrimitiveHandle::Kind == ResourceKind::Primitive,
                   "P2-2 PrimitiveHandle 的 kind 必须是 Primitive");
@@ -74,15 +87,15 @@ namespace
 
         GeometryData data;
 
-        Check(nullptr == data.GetPrimitiveAsset(), "P2-2 新组件不得有资产");
+        Check(nullptr == data.BorrowPrimitiveAsset().Get(), "P2-2 新组件不得有资产");
         Check(!data.GetPrimitiveHandle().IsValid(), "P2-2 新组件的句柄必须无效");
 
         data.SetPrimitiveAsset(&asset);
-        Check(data.GetPrimitiveAsset() == &asset, "P2-2 内联资产必须原样可读");
+        Check(data.BorrowPrimitiveAsset().Get() == &asset, "P2-2 内联资产必须原样可读");
         Check(!data.GetPrimitiveHandle().IsValid(), "P2-2 内联资产不得产生句柄");
 
         data.ClearPrimitiveAsset();
-        Check(nullptr == data.GetPrimitiveAsset(), "P2-2 解绑后必须读不到资产");
+        Check(nullptr == data.BorrowPrimitiveAsset().Get(), "P2-2 解绑后必须读不到资产");
         Check(!data.GetPrimitiveHandle().IsValid(), "P2-2 解绑后句柄必须仍无效");
     }
 
@@ -98,7 +111,7 @@ namespace
 
         // 关键判据：拿不到注册表 ⇒ 无法证明句柄仍有效 ⇒ 必须返回 nullptr。
         // 若这里返回非空，说明实现里回退到了某个缓存的裸指针（悬空风险回来了）。
-        Check(nullptr == data.GetPrimitiveAsset(),
+        Check(nullptr == data.BorrowPrimitiveAsset().Get(),
               "P2-2 无注册表可解析时必须返回 nullptr（fail-closed，不得回退到缓存指针）");
 
         data.ClearPrimitiveAsset();
@@ -685,6 +698,162 @@ namespace
                             "primitive_asset_registry_.SetDependencyGraph(nullptr);"),
               "PC3 关闭序必须先断来源再断依赖图");
     }
+    // ── PC4D：图元借用租约（注册表失败路径 + 槽表级 RAII 契约）──────────────
+    // 无设备无法经 GetOrCreate 装配图元条目（几何侧 CreateUniqueFromSpec 需 device），
+    // 故成功路径用与 BorrowPrimitive 同一份底层契约（槽表 + ResourceBorrow 静态工厂）
+    // 直测；真实注册表只测可直测的失败路径。集成成功路径由 Step 5 GPU 验收兜底。
+    void TestPrimitiveBorrowLease()
+    {
+        using SlotMap = hgl::graph::PrimitiveAssetRegistry::HandleSlotMap;
+        using PrimitiveBorrow = hgl::graph::PrimitiveAssetRegistry::PrimitiveBorrow;
+
+        // 1) 真实注册表：无效句柄借用必须 fail-closed 且计入拦截统计。
+        hgl::graph::PrimitiveAssetRegistry registry;
+        const PrimitiveHandle bogus = PrimitiveHandle::Make(0x7FFFFFFF, PrimitiveHandle::SlotRef{3, 7});
+        {
+            const auto rejected = registry.BorrowPrimitive(bogus);
+            Check(!rejected.IsValid(), "PC4D 无效句柄借用必须失败");
+            Check(rejected.Get() == nullptr, "PC4D 失败借用不得交出载荷");
+        }
+        Check(1u == registry.GetHandleStats().borrow_rejected,
+              "PC4D 被拒借用必须计入拦截统计");
+
+        // 2) 槽表级：BorrowPrimitive 委托的正是 PrimitiveBorrow::Borrow(slot_map,handle)。
+        SlotMap slots;
+        Check(BindPrimitiveSlots(slots), "PC4D 槽表建域必须成功");
+
+        hgl::graph::PrimitiveAsset asset;
+        const PrimitiveHandle handle = slots.Acquire(&asset);
+        Check(handle.IsValid(), "PC4D 入表必须给出有效句柄");
+
+        SlotMap::CloseBlockers blockers;
+        {
+            const auto lease = PrimitiveBorrow::Borrow(slots, handle);
+            Check(lease.IsValid(), "PC4D 有效句柄借用必须成功");
+            Check(lease.Get() == &asset, "PC4D 借用必须解析到表内载荷");
+            Check(lease.GetHandle() == handle, "PC4D 租约必须携带被借身份");
+            Check(lease.GetStatus() == BorrowStatus::Ok, "PC4D 成功借用状态必须为 Ok");
+
+            // 嵌套借用（计数制）：同一句柄的第二份租约也必须成功，占用按槽位计。
+            {
+                const auto nested = PrimitiveBorrow::Borrow(slots, handle);
+                Check(nested.IsValid(), "PC4D 嵌套借用必须成功（计数制租约）");
+                Check(1u == slots.PeekCloseBlockers().borrow_slots,
+                      "PC4D 嵌套借用占用同一槽位（普查按槽计）");
+            }
+
+            Check(1u == slots.PeekCloseBlockers().borrow_slots,
+                  "PC4D 未归还租约必须被普查看见");
+            Check(SlotMap::CloseResult::BlockedByUses == slots.TryClose(nullptr, &blockers),
+                  "PC4D 租约未归还时必须拒绝关域");
+        }
+        // 3) 出作用域 ⇒ 租约自动归还 ⇒ 关域准入。
+        Check(0u == slots.PeekCloseBlockers().borrow_slots,
+              "PC4D 租约出作用域必须自动归还");
+        Check(SlotMap::CloseResult::Closed == slots.TryClose(nullptr, &blockers),
+              "PC4D 租约归还后必须准入关域");
+
+        // 4) 关域后借用必须 fail-closed（槽位已失效）。
+        const auto after_close = PrimitiveBorrow::Borrow(slots, handle);
+        Check(!after_close.IsValid(), "PC4D 关域后借用必须失败");
+    }
+
+    // ── PC4D：GeometryData 视图语义（inline 转发 / fail-closed / 移动）────────
+    void TestPrimitiveAssetViewSemantics()
+    {
+        hgl::graph::PrimitiveAsset asset;
+        GeometryData data;
+        data.SetPrimitiveAsset(&asset);
+
+        // inline 转发：无 owner/context ⇒ 自持指针路径，行为与改造前一致。
+        {
+            const auto view = data.BorrowPrimitiveAsset();
+            Check(view.Get() == &asset, "PC4D inline 视图必须原样转发内联资产");
+            Check(static_cast<bool>(view), "PC4D 非空视图 bool 必须为真");
+            Check(view->GetPrimitiveType() == asset.GetPrimitiveType(),
+                  "PC4D 视图 operator-> 必须直达载荷");
+        }
+
+        // 移动构造：目标接管，源置空。
+        {
+            auto src = data.BorrowPrimitiveAsset();
+            const auto dst = std::move(src);
+            Check(dst.Get() == &asset, "PC4D 移动目标必须接管载荷");
+            Check(src.Get() == nullptr, "PC4D 移动源必须置空");
+        }
+
+        // 移动赋值：同样接管 + 置空。
+        {
+            auto src = data.BorrowPrimitiveAsset();
+            GeometryData::PrimitiveAssetView dst;
+            dst = std::move(src);
+            Check(dst.Get() == &asset, "PC4D 移动赋值目标必须接管载荷");
+            Check(src.Get() == nullptr, "PC4D 移动赋值源必须置空");
+        }
+
+        // 空视图：默认构造 ⇒ Get() 空、bool 假。
+        {
+            const GeometryData::PrimitiveAssetView empty;
+            Check(empty.Get() == nullptr, "PC4D 默认视图必须为空");
+            Check(!static_cast<bool>(empty), "PC4D 空视图 bool 必须为假");
+        }
+
+        // 句柄失效 / 无注册表 ⇒ 空视图 fail-closed。
+        GeometryData handle_data;
+        handle_data.SetPrimitiveAssetHandle(
+            PrimitiveHandle::Make(0x7FFFFFFF, PrimitiveHandle::SlotRef{2, 5}));
+        Check(handle_data.BorrowPrimitiveAsset().Get() == nullptr,
+              "PC4D 无注册表句柄必须给出空视图（fail-closed）");
+    }
+
+    // ── PC4D：消费端迁移的源码契约（零裸 getter 持 + 视图借用）────────────────
+    void TestConsumerBorrowSourceContract()
+    {
+        AnsiString reg_hdr, geo_hdr, geo_src;
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/asset/PrimitiveAssetRegistry.h"), reg_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/ecs/components/GeometryData.h"), geo_hdr)
+            || !ReadSource(OS_TEXT("src/ecs/components/GeometryData.cpp"), geo_src))
+        {
+            Check(false, "PC4D 核心源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(ContainsToken(reg_hdr, "PrimitiveBorrow BorrowPrimitive(const PrimitiveHandle handle)"),
+              "PC4D 注册表必须暴露带租约借用入口");
+        Check(ContainsToken(reg_hdr, "PrimitiveBorrow::Borrow(slot_map,handle)"),
+              "PC4D BorrowPrimitive 必须委托槽表租约");
+        Check(!ContainsToken(geo_hdr, "PrimitiveAsset *GetPrimitiveAsset()"),
+              "PC4D GeometryData 必须移除裸 getter 声明");
+        Check(ContainsToken(geo_hdr, "PrimitiveAssetView BorrowPrimitiveAsset() const"),
+              "PC4D GeometryData 必须暴露视图读取入口");
+        Check(ContainsToken(geo_src, "registry->BorrowPrimitive(primitive_handle)"),
+              "PC4D 句柄路径必须经注册表借用");
+        Check(ContainsToken(geo_src, "const auto view = BorrowPrimitiveAsset();"),
+              "PC4D 值方法必须在视图作用域内解包");
+
+        // 6 个消费文件：全部经 BorrowPrimitiveAsset，零 GetPrimitiveAsset( 裸持。
+        const OSString paths[] = {
+            OS_TEXT("src/ecs/support/pipeline/PrimitiveState.cpp"),
+            OS_TEXT("src/ecs/support/hierarchy2d/Sprite2DSyncSystem.cpp"),
+            OS_TEXT("src/ecs/systems/render/collect/RenderCollectInternal.cpp"),
+            OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
+            OS_TEXT("src/ecs/systems/render/collect/RenderCollect_PrimitiveNormalize.cpp"),
+            OS_TEXT("src/ecs/support/debug/DebugViewPass.cpp"),
+        };
+        for (const OSString &path : paths)
+        {
+            AnsiString src;
+            if (!ReadSource(path, src))
+            {
+                Check(false, "PC4D 消费端源文件必须可读（从仓库根运行本测试）");
+                continue;
+            }
+            Check(ContainsToken(src, "BorrowPrimitiveAsset("),
+                  "PC4D 消费端必须经视图借用");
+            Check(!ContainsToken(src, "GetPrimitiveAsset("),
+                  "PC4D 消费端必须零裸 getter 持");
+        }
+    }
 }//namespace
 
 int main()
@@ -702,6 +871,9 @@ int main()
     TestGeometryHandleCarry();
     TestSafeGeometryGate();
     TestDependencyWireSourceContract();
+    TestPrimitiveBorrowLease();
+    TestPrimitiveAssetViewSemantics();
+    TestConsumerBorrowSourceContract();
 
     if (g_failed != 0)
     {

@@ -66,7 +66,10 @@ namespace hgl::ecs
             if (!geometry_comp)
                 return true;
 
-            const auto *asset = geometry_comp->GetPrimitiveAsset();
+            // 4d：作用域借用 —— 视图活到函数尾，覆盖 EnsureMeshDrawParams 与下方复读；
+            // GetGeometryID() 内部对同一句柄的重入借用在计数制租约下安全。
+            const auto prim_view = geometry_comp->BorrowPrimitiveAsset();
+            const auto *asset = prim_view.Get();
             if (!asset || !asset->GetGeometry())
                 return true;
 

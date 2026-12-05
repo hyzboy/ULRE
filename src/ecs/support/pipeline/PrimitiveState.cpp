@@ -85,7 +85,13 @@ namespace hgl::ecs
 
         const GeometryData *geometry = context->GetGeometryData(entity);
 
-        if (!geometry || geometry->GetPrimitiveAsset() == nullptr)
+        if (!geometry)
+            return false;
+
+        // 4d：作用域借用取代裸解析 —— 同一份租约覆盖「资产存在」与下方几何门禁，
+        // 消除两次独立解析之间的不一致窗口。
+        const auto prim_view = geometry->BorrowPrimitiveAsset();
+        if (!prim_view)
             return false;
 
         // 几何侧门禁（4c 安全解析，§23.3）：注册几何经代际句柄作用域借用判就绪，
@@ -94,7 +100,7 @@ namespace hgl::ecs
         graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
         graph::GeometryAssetRegistry *geometry_registry =
             graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
-        if (!graph::IsPrimitiveGeometryReady(*geometry->GetPrimitiveAsset(), geometry_registry))
+        if (!graph::IsPrimitiveGeometryReady(*prim_view.Get(), geometry_registry))
             return false;
 
         // 资源未就绪不渲染：贴图仍在流式加载时该图元不进收集（不占实例槽、不产生 DrawCall），
@@ -116,14 +122,14 @@ namespace hgl::ecs
         if (!geometry)
             return false;
 
-        const hgl::graph::PrimitiveAsset *asset = geometry->GetPrimitiveAsset();
-        if (!asset)
+        const auto prim_view = geometry->BorrowPrimitiveAsset();
+        if (!prim_view)
             return false;
 
         graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
         graph::GeometryAssetRegistry *geometry_registry =
             graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
-        return !graph::IsPrimitiveGeometryReady(*asset, geometry_registry);
+        return !graph::IsPrimitiveGeometryReady(*prim_view.Get(), geometry_registry);
     }
 
     bool HasPendingMaterialResources(const Entity *entity)

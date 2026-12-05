@@ -81,7 +81,7 @@ namespace hgl
             /// 读法 = `WorldSpatialState::IsEntityVisible`，含祖先继承，已算完）
             EntityVisible     = 1u << 0,
             HasOwner          = 1u << 1,   ///< 有 owner 实体
-            Renderable        = 1u << 2,   ///< 具备可渲染资源（现 = `GeometryData::GetPrimitiveAsset() != nullptr`）
+            Renderable        = 1u << 2,   ///< 具备可渲染资源（现 = `GeometryData::BorrowPrimitiveAsset()` 借用成功）
             /// 有材质来源（现 = `HasAnyMaterialSource`：数据层配方覆盖 或 asset 默认配方）。
             /// A7b：**不再是收集判据**，只作 `FallbackMaterial` 的输入 / 诊断上报。
             HasMaterialSource = 1u << 3,

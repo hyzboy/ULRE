@@ -159,7 +159,14 @@ namespace hgl::ecs
 
             // -- 几何/材质载体 --
             auto *geometry_data = world->GetOrCreateGeometryData(entity);
-            if (geometry_data->GetPrimitiveAsset() != &rect_asset)
+            // 4d：指针身份去重在借用作用域内完成；写操作不与租约重叠。
+            // rect_asset 是本系统成员自持（从不入表）⇒ 内联转发，行为与改造前一致。
+            bool bind_rect = true;
+            {
+                const auto prim_view = geometry_data->BorrowPrimitiveAsset();
+                bind_rect = prim_view.Get() != &rect_asset;
+            }
+            if (bind_rect)
                 geometry_data->SetPrimitiveAsset(&rect_asset);
 
             auto *material_data = world->RenderData().GetOrCreateMaterialData(entity);
