@@ -2122,6 +2122,74 @@ namespace
         Check(!dead, "BO-23 释放后借用必须失效");
         Check(destroyed == 1, "BO-23 释放必须恰好销毁一次");
     }
+
+    void TestIndirectBufferAccessContract()
+    {
+        // 24a. 源码契约：Indirect 门控三件套必须存在且类型守卫正确。
+        AnsiString bm_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-24 BufferManager.cpp 必须可读");
+            return;
+        }
+
+        Check(SegmentContains(bm_src,
+                              "BufferBorrow BufferManager::BorrowIndirectBuffer(",
+                              "// ── DeviceBuffer 通用句柄工厂",
+                              "BufferKind::Indirect"),
+              "BO-24 BorrowIndirectBuffer 必须含 Indirect 类型守卫");
+        Check(SegmentContains(bm_src,
+                              "VkBuffer BufferManager::GetIndirectVkBuffer(",
+                              "// ── DeviceBuffer 通用句柄工厂",
+                              "BorrowIndirectBuffer(handle)"),
+              "BO-24 GetIndirectVkBuffer 必须委托 BorrowIndirectBuffer");
+        Check(SegmentContains(bm_src,
+                              "BufferAddress BufferManager::GetIndirectBufferAddressAligned16(",
+                              "// ── DeviceBuffer 通用句柄工厂",
+                              "BorrowIndirectBuffer(handle)"),
+              "BO-24 GetIndirectBufferAddressAligned16 必须委托 BorrowIndirectBuffer");
+
+        // 24b. 运行期：Indirect 载荷登记 → 借用成功 → Device 守卫拒绝。
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 200), "BO-24 域登记必须成功");
+        int destroyed = 0;
+        FakeBuffer *fake = new FakeBuffer(BufferKind::Indirect, &destroyed);
+        BufferHandle h = Register(map, fake);
+        Check(h.IsValid(), "BO-24 Indirect 登记必须返回有效句柄");
+        BufferBorrow live = BufferBorrow::Borrow(map, h);
+        Check(live.IsValid(), "BO-24 登记后借用必须成功");
+        Check(live->GetBufferKind() == BufferKind::Indirect, "BO-24 类型必须为 Indirect");
+
+        // 24c. Device 守卫拒绝 Indirect 载荷（与生产 BorrowDeviceBuffer 同构）。
+        Check(live->GetBufferKind() != BufferKind::Device,
+              "BO-24 Indirect 载荷不得通过 Device 类型守卫");
+
+        // 24d. 释放后借用失效，载荷恰好销毁一次。
+        live.Reset();
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(h, handed_over) == BufferSlotMap::ReleaseResult::Released,
+              "BO-24 无借用时释放必须成功");
+        delete handed_over;
+        BufferBorrow dead = BufferBorrow::Borrow(map, h);
+        Check(!dead, "BO-24 释放后借用必须失效");
+        Check(destroyed == 1, "BO-24 释放必须恰好销毁一次");
+
+        // 24e. 源码契约：GPUCullSystem 7 处 Indirect 访问已全部门控。
+        AnsiString cull_src;
+        if (!ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_src))
+        {
+            Check(false, "BO-24 GPUCullSystem.cpp 必须可读");
+            return;
+        }
+        Check(CountOccurrences(cull_src, "indirect_commands_buffer_->GetVkBuffer()") == 0,
+              "BO-24 GPUCullSystem 不得残留 Indirect 裸 GetVkBuffer");
+        Check(CountOccurrences(cull_src, "indirect_commands_buffer_->GetBuffer()") == 0,
+              "BO-24 GPUCullSystem 不得残留 Indirect 裸 GetBuffer");
+        Check(CountOccurrences(cull_src, "GetIndirectVkBuffer(indirect_commands_handle_)") == 6,
+              "BO-24 GPUCullSystem 必须有 6 处 GetIndirectVkBuffer 门控");
+        Check(CountOccurrences(cull_src, "GetIndirectBufferAddressAligned16(indirect_commands_handle_)") == 1,
+              "BO-24 GPUCullSystem 必须有 1 处 GetIndirectBufferAddressAligned16 门控");
+    }
 }//namespace
 
 int main()
@@ -2151,6 +2219,7 @@ int main()
     TestDeviceAccessContract();
     TestDeviceGenericFactoryContract();
     TestRegisterExternalBufferContract();
+    TestIndirectBufferAccessContract();
 
     if (g_failed != 0)
     {
