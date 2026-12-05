@@ -51,6 +51,7 @@ namespace hgl::ecs
 
         // 2026-10-14（批 D）：四个 per-batch 表指针一律**非拥有** ⇒ 复位无条件置空（不再有 own_* 分支）。
         icb_mesh_tasks                    = nullptr;
+        icb_mesh_tasks_handle             = BufferHandle();
         mesh_draw_params_buffer           = nullptr;
         l2w_index_buffer                  = nullptr;
         material_data_index_rows_buffer   = nullptr;

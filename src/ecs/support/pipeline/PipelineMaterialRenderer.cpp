@@ -26,6 +26,7 @@
 #include<hgl/common/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/vk/FrameDebugger.h>
+#include<hgl/graph/module/BufferManager.h>
 
 namespace hgl::ecs
 {
@@ -41,7 +42,7 @@ namespace hgl::ecs
     {
         // 提交累积的 mesh 间接绘制命令：一条 multi-draw（每命令 {X=组数, Y=实例数, Z=1}）
         //——per-draw 段偏移经 mesh_draw_params 参数表查表（rows[gl_DrawID]）
-        if (cur_owner_batch && cur_owner_batch->icb_mesh_tasks)
+        if (cur_owner_batch && cur_owner_batch->icb_mesh_tasks_handle.IsValid() && cur_owner_batch->buffer_manager)
         {
             // T5（实例化）：绘制条数 = **本批素材桶数**（CPU 已知，`cmd_count`），
             // 每条命令的实例数（`groupCountY`）由 gather 对本桶幸存实例原子累加。
@@ -109,8 +110,13 @@ namespace hgl::ecs
             if (cmd_count == 0)
                 return;     // 本批本 pass 无桶（未接管/被拒）⇒ 不发命令
 
+            const VkBuffer icb_vk = cur_owner_batch->buffer_manager->GetIndirectVkBuffer(
+                cur_owner_batch->icb_mesh_tasks_handle);
+            if (icb_vk == VK_NULL_HANDLE)
+                return;
+
             cmd_buf->DrawMeshTasksIndirect(
-                cur_owner_batch->icb_mesh_tasks->GetVkBuffer(),
+                icb_vk,
                 static_cast<VkDeviceSize>(first) * sizeof(VkDrawMeshTasksIndirectCommandEXT),
                 cmd_count);
         }
@@ -237,7 +243,7 @@ namespace hgl::ecs
                 trace.stream       = static_cast<uint32_t>(stream);
                 trace.pass_index   = cur_pass_index;
                 trace.gpu_driven   = (owner_batch && owner_batch->gpu_driven_override) ? 1u : 0u;
-                trace.has_icb      = (owner_batch && owner_batch->icb_mesh_tasks) ? 1u : 0u;
+                trace.has_icb      = (owner_batch && owner_batch->icb_mesh_tasks_handle.IsValid()) ? 1u : 0u;
                 if (owner_batch)
                 {
                     const MaterialBatch::GpuSlice &s =

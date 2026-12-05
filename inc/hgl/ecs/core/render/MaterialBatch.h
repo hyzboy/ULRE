@@ -9,6 +9,7 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/VK.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/core/ResourceHandle.h>
 
 namespace hgl
 {
@@ -64,7 +65,8 @@ namespace hgl::ecs
         // IndirectMeshDraw：mesh shader 间接命令（{X=组数, Y=实例数, Z=1}）+ per-draw 参数表。
         // ⚠ 本组指针**非拥有**：接管后指向 GPU 剔除的输出（`GPUCullSystem::ApplyGPUCullOverrideHook`），
         //   CPU 侧构建链已随 T4c4-3 的遗留整删（非接管批不画 ⇒ 无需 CPU 表）。
-        graph::IndirectMeshTaskBuffer *          icb_mesh_tasks          = nullptr;          ///<mesh 间接命令缓冲（非拥有）
+        graph::IndirectMeshTaskBuffer *          icb_mesh_tasks          = nullptr;          ///<mesh 间接命令缓冲（非拥有；CPU 侧观测）
+        BufferHandle                             icb_mesh_tasks_handle;                      ///<mesh 间接命令缓冲句柄（GPU 侧门控访问凭证）
         graph::DeviceBuffer *                    icb_count_buffer        = nullptr;          ///<mesh 间接绘制计数缓冲（非拥有；GPU 动态计数）
         graph::DeviceBuffer *                    mesh_draw_params_buffer = nullptr;          ///<mesh per-draw 参数表 SSBO（非拥有）
 

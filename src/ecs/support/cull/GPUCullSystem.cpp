@@ -3212,6 +3212,7 @@ namespace hgl::ecs
         }
 
         batch->icb_mesh_tasks                 = indirect_commands_buffer_;
+        batch->icb_mesh_tasks_handle          = indirect_commands_handle_;
         // T5：实例化后**不再用 GPU 动态绘制条数** —— 命令条数 = 本批桶数（CPU 已知），
         // 桶内实例数由 ICB 的 `groupCountY` 承载（0 实例的桶命令自动无效）。
         // 计数缓冲仍保留（台架逐桶对拍 + overflow 判据），只是不再当 countBuffer 用。
