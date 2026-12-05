@@ -333,6 +333,54 @@ BufferRetireRing::RetireResult BufferManager::RetireDeviceBuffer(BufferHandle ha
     return buffer_retire_ring->RetireDetailed(handle, token, reason);
 }
 
+// ── Device 家族门控访问面 ─────────────────────────────────────────────────────
+
+BufferAddress BufferManager::GetDeviceBufferAddress(BufferHandle handle)
+{
+    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    if (!borrow)
+        return BufferAddress();
+
+    VulkanDevice *dev = GetDevice();
+    if (!dev)
+        return BufferAddress();
+
+    const uint64_t addr = dev->GetBufferDeviceAddress(borrow->GetBuffer());
+    return BufferAddress(addr, borrow.Get());
+}
+
+MappedWindow BufferManager::MapDeviceBuffer(BufferHandle handle, VkDeviceSize start, VkDeviceSize size)
+{
+    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    if (!borrow)
+        return MappedWindow();
+
+    DeviceBuffer *db = static_cast<DeviceBuffer *>(borrow.Get());
+    void *ptr = db->Map(start, size);
+    if (!ptr)
+        return MappedWindow();
+
+    return MappedWindow(ptr, size, db);
+}
+
+void BufferManager::UnmapDeviceBuffer(BufferHandle handle)
+{
+    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    if (!borrow)
+        return;
+
+    static_cast<DeviceBuffer *>(borrow.Get())->Unmap();
+}
+
+bool BufferManager::WriteDeviceBuffer(BufferHandle handle, const void *ptr, uint32_t start, uint32_t size)
+{
+    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    if (!borrow)
+        return false;
+
+    return static_cast<DeviceBuffer *>(borrow.Get())->Write(ptr, start, size);
+}
+
 // ── 通用 Release：有句柄走静默门控，无句柄走旧路径 ─────────────────────────
 
 void BufferManager::Release(BufferOwner *buf)

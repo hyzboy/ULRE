@@ -5,6 +5,7 @@
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/BufferOwner.h>
+#include<hgl/vk/buffer/BufferAccess.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
@@ -252,6 +253,28 @@ public: // DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同�
     BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,
                                                       const GpuSubmissionToken &token,
                                                       const char *reason = nullptr);
+
+    /**
+     * Device 家族门控访问面（rh4-buffer-family-device-access）。
+     *
+     * 消费者不再直接拿 `DeviceBuffer*` 调 Map/Write/GetBufferDeviceAddress：
+     * 一律先借句柄，借用成功才铸出自校验值。缓冲销毁或同址重建后，
+     * 旧 `BufferAddress::Resolve()` 给 0、旧 `MappedWindow::Resolve()` 给 nullptr，
+     * 消费者无法把死地址/死指针交给 GPU 或写入已释放内存。
+     */
+
+    /// 铸出 BDA 自校验值。借用失败或设备不支持 BDA 时返回空值（Resolve()==0）。
+    BufferAddress       GetDeviceBufferAddress(BufferHandle handle);
+
+    /// 铸出映射窗口自校验值。借用失败时返回空值（Resolve()==nullptr）。
+    /// 映射本身持续到 UnmapDeviceBuffer；令牌保证销毁后 Resolve() 立刻失效。
+    MappedWindow        MapDeviceBuffer(BufferHandle handle, VkDeviceSize start, VkDeviceSize size);
+
+    /// 解除映射。借用失败时静默无操作（缓冲已死，映射随销毁自动失效）。
+    void                UnmapDeviceBuffer(BufferHandle handle);
+
+    /// 门控写入。借用失败返回 false；成功路由到 DeviceBuffer::Write。
+    bool                WriteDeviceBuffer(BufferHandle handle, const void *ptr, uint32_t start, uint32_t size);
 
 };//class BufferManager
 

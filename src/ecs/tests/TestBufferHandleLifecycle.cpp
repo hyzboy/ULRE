@@ -1881,6 +1881,118 @@ namespace
         else
             Check(false, "BO-20 BufferManager.cpp 必须可读（从仓库根运行本测试）");
     }
+
+    // ── 21. Device 家族门控访问面 ─────────────────────────────────────────
+    //
+    // 验证 GetDeviceBufferAddress / MapDeviceBuffer / UnmapDeviceBuffer / WriteDeviceBuffer
+    // 的自校验值生命周期（Device 载荷）与源码契约。
+
+    void TestDeviceAccessContract()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 91), "BO-21 域登记必须成功");
+
+        void *const slot = ::operator new(sizeof(FakeBuffer));
+        int destroyed = 0;
+
+        FakeBuffer *dev_buf = new (slot) FakeBuffer(BufferKind::Device, &destroyed);
+        const BufferHandle h = Register(map, dev_buf);
+        Check(h.IsValid(), "BO-21 Device 载荷必须登记成功");
+
+        int backing = 0;
+
+        // 铸出自校验值（模拟 GetDeviceBufferAddress / MapDeviceBuffer 的产出）。
+        BufferAddress addr(0xDEAD0000ULL, dev_buf);
+        MappedWindow  win(&backing, sizeof(backing), dev_buf);
+
+        Check(addr.IsValid(), "BO-21 存活 Device 载荷铸出的地址必须有效");
+        Check(addr.Resolve() == 0xDEAD0000ULL, "BO-21 有效地址必须原样解析");
+        Check(addr.GetHandle() == h, "BO-21 地址必须携带来源句柄");
+        Check(win.IsValid() && win.Resolve() == &backing, "BO-21 存活 Device 载荷的映射窗口必须有效");
+        Check(win.Size() == sizeof(backing), "BO-21 有效窗口必须给回真实字节数");
+
+        // 销毁后自校验失效。
+        BufferOwner *handed = nullptr;
+        Check(map.ReleaseSlot(h, handed) == BufferSlotMap::ReleaseResult::Released,
+              "BO-21 Device 载荷必须可释放");
+        dev_buf->~FakeBuffer();
+
+        Check(!addr.IsValid() && addr.Resolve() == 0,
+              "BO-21 Device 载荷销毁后地址必须失效");
+        Check(!win.IsValid() && win.Resolve() == nullptr && win.Size() == 0,
+              "BO-21 Device 载荷销毁后映射窗口必须失效");
+
+        // 同址重建：旧值继续失效（ABA 防护）。
+        FakeBuffer *rebuilt = new (slot) FakeBuffer(BufferKind::Device, &destroyed);
+        Check(!addr.IsValid() && addr.Resolve() == 0,
+              "BO-21 同址重建后旧 Device 地址仍必须失效");
+        Check(!win.IsValid() && win.Resolve() == nullptr,
+              "BO-21 同址重建后旧 Device 窗口仍必须失效");
+
+        const BufferHandle h2 = Register(map, rebuilt);
+        Check(h2.IsValid(), "BO-21 重建 Device 载荷必须能重新登记");
+
+        BufferAddress fresh(0xBEEF0000ULL, rebuilt);
+        Check(fresh.IsValid() && fresh.Resolve() == 0xBEEF0000ULL,
+              "BO-21 重新铸出的 Device 地址必须有效");
+
+        handed = nullptr;
+        Check(map.ReleaseSlot(h2, handed) == BufferSlotMap::ReleaseResult::Released,
+              "BO-21 重建 Device 载荷必须可释放");
+        rebuilt->~FakeBuffer();
+        Check(destroyed == 2, "BO-21 两条 Device 载荷各自恰好销毁一次");
+
+        ::operator delete(slot);
+
+        // 类型守卫：非 Device 载荷不得通过 BorrowDeviceBuffer（访问面前置条件）。
+        {
+            BufferSlotMap tmap;
+            BindDeviceDomain(tmap, 92);
+            int tc = 0;
+            FakeBuffer *ibo = new FakeBuffer(BufferKind::Index, &tc);
+            const BufferHandle ih = Register(tmap, ibo);
+            Check(ih.IsValid(), "BO-21 IBO 载荷登记成功");
+            BufferBorrow b = BufferBorrow::Borrow(tmap, ih);
+            Check(b && b->GetBufferKind() == BufferKind::Index,
+                  "BO-21 通用 Borrow 可取 IBO（类型守卫在 BorrowDeviceBuffer 层）");
+            b.Reset();
+            BufferOwner *th = nullptr;
+            tmap.ReleaseSlot(ih, th);
+            delete ibo;
+        }
+
+        // 源码契约：四个门控访问入口必须存在且经 BorrowDeviceBuffer。
+        AnsiString bm_src;
+        if (ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(SegmentContains(bm_src, "BufferAddress BufferManager::GetDeviceBufferAddress(",
+                                  "MappedWindow BufferManager::MapDeviceBuffer(",
+                                  "BorrowDeviceBuffer(handle)"),
+                  "BO-21 GetDeviceBufferAddress 必须经 BorrowDeviceBuffer");
+            Check(SegmentContains(bm_src, "MappedWindow BufferManager::MapDeviceBuffer(",
+                                  "void BufferManager::UnmapDeviceBuffer(",
+                                  "BorrowDeviceBuffer(handle)"),
+                  "BO-21 MapDeviceBuffer 必须经 BorrowDeviceBuffer");
+            Check(SegmentContains(bm_src, "void BufferManager::UnmapDeviceBuffer(",
+                                  "bool BufferManager::WriteDeviceBuffer(",
+                                  "BorrowDeviceBuffer(handle)"),
+                  "BO-21 UnmapDeviceBuffer 必须经 BorrowDeviceBuffer");
+            Check(SegmentContains(bm_src, "bool BufferManager::WriteDeviceBuffer(",
+                                  "// ── 通用 Release",
+                                  "BorrowDeviceBuffer(handle)"),
+                  "BO-21 WriteDeviceBuffer 必须经 BorrowDeviceBuffer");
+            Check(SegmentContains(bm_src, "BufferAddress BufferManager::GetDeviceBufferAddress(",
+                                  "MappedWindow BufferManager::MapDeviceBuffer(",
+                                  "GetBufferDeviceAddress(borrow->GetBuffer())"),
+                  "BO-21 BDA 必须从借用的 VkBuffer 查询");
+            Check(SegmentContains(bm_src, "MappedWindow BufferManager::MapDeviceBuffer(",
+                                  "void BufferManager::UnmapDeviceBuffer(",
+                                  "MappedWindow(ptr, size, db)"),
+                  "BO-21 映射窗口必须携带借用载荷身份");
+        }
+        else
+            Check(false, "BO-21 BufferManager.cpp 必须可读（从仓库根运行本测试）");
+    }
 }//namespace
 
 int main()
@@ -1907,6 +2019,7 @@ int main()
     TestViewAccessContract();
     TestVABFamilyContract();
     TestDeviceFamilyContract();
+    TestDeviceAccessContract();
 
     if (g_failed != 0)
     {
