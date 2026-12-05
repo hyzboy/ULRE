@@ -25,7 +25,7 @@
 > - `doc/resource-handle-baseline.md`（双构建配置真实基线）
 > - `doc/resource-handle-reaudit.md`（13 个提交的逐项复核）
 > - `doc/resource-handle-evidence-gate.md`（完成证据门禁）
-> - 会话计划 `plan.md`（13 阶段 / 114 步执行编排，含真实资源试点门禁）
+> - 会话计划 `plan.md`（13 阶段 / 115 步执行编排，含真实资源试点门禁）
 >
 > 本文中被替代的契约：**64-bit 布局**（原 §3.1）改为 128-bit 身份
 > （`domain_id:64 | kind:8 | slot:24 | generation:32`，域记录独立保存完整

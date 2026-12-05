@@ -255,10 +255,18 @@
       ]
     },
     {
-      "id": "rhp-buffer-uses",
+      "id": "rhp-buffer-transfer-cap",
       "kind": "implementation",
       "prerequisites": [
         "rhp-buffer-owner"
+      ]
+    },
+    {
+      "id": "rhp-buffer-uses",
+      "kind": "implementation",
+      "prerequisites": [
+        "rhp-buffer-owner",
+        "rhp-buffer-transfer-cap"
       ]
     },
     {
@@ -1119,6 +1127,7 @@
         "rh9-schema",
         "rhp-buffer-owner",
         "rhp-buffer-retire",
+        "rhp-buffer-transfer-cap",
         "rhp-buffer-uses",
         "rhp-gate"
       ]

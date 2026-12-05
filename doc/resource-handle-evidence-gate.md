@@ -12,7 +12,7 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 退出码 0 = 证据结构齐全；1 = 任一项缺失、过期或被绕过，任务不得标记 done。
 没有 `--force`、`--skip` 之类的绕过开关。
 
-权威任务图：`doc/resource-handle-task-graph.json`（114 项 / 439 条依赖）。
+权威任务图：`doc/resource-handle-task-graph.json`（115 项 / 442 条依赖）。
 门禁从它读取「本任务应有哪些前置」，**不再采信证据文件自报的前置集合**；
 缺项、多项、未知任务一律 FAIL。
 
@@ -114,8 +114,8 @@ pwsh 脚本证据、GPU 完整记录、直接跑 exe 的双配置证据）
 `verified_at`、`--target x` 的调查构建、`TestX (bridge)` 自造测试名），另有
 4 条专门堵「直接跑 exe」这条路可能留下的口子（exe 不在 out 目录、exe 名与测试名不符、
 exe 不存在、公共头只有 build 配置的直接证据）。
-脚本同时校验任务图自身（114 节点 / 439 边 / 无环 / `rh11-push-remotes`
-依赖其余全部 113 项）。
+脚本同时校验任务图自身（115 节点 / 442 边 / 无环 / `rh11-push-remotes`
+依赖其余全部 114 项）。
 
 ## 3. 明确不校验的部分
 
