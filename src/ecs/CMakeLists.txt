@@ -579,6 +579,11 @@ add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp
 # 纯 CPU，只依赖 CMCore（ValueArray + CoreType）与日志。
 add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
 
+# 弱引用改绑/清空的计数语义（R4 前置修复 rh4-weakptr-fix 的回归用例）。
+# 纯 CPU，只依赖 CMCore 的 Smart.h 与日志；钉住 _Smart::inc_ref_weak 释放旧目标的
+# 方式，防止 ArrayView::Bind / BufferView::MoveFrom / BindReleaseContext(nullptr) 回归。
+add_ulre_unit_test(TestSmartWeakRebind tests/TestSmartWeakRebind.cpp)
+
 # 注册域身份（R1-1）：跨表/跨上下文身份必须可区分，id 永不复用，耗尽 fail-closed。
 # 纯 CPU，只依赖 CMCore 与日志。
 add_ulre_unit_test(TestResourceDomain tests/TestResourceDomain.cpp)
@@ -1954,6 +1959,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestPhysicsScenarios
         PROPERTIES LABELS "ecs;physics;jolt" TIMEOUT 120)
+
+    # 追加在末尾：不改动既有用例的 ctest 编号（历史证据里引用过具体编号）。
+    add_test(
+        NAME TestSmartWeakRebind
+        COMMAND TestSmartWeakRebind
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSmartWeakRebind
+        PROPERTIES LABELS "ecs;resource_handle;smart" TIMEOUT 120)
 endif()
 
 endif()  # BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS
