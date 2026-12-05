@@ -403,7 +403,7 @@ public:
     template<typename T>
     bool Write(const T& value)
     {
-        if(!data_access)
+        if(!data_access || !IsOwnerAlive())
             return false;
 
         bool result = data_access->Write(value);
@@ -418,7 +418,7 @@ public:
      */
     bool Seek(size_t offset)
     {
-        if(!data_access)
+        if(!data_access || !IsOwnerAlive())
             return false;
         return data_access->Seek(offset);
     }
@@ -429,7 +429,7 @@ public:
      */
     void Begin()
     {
-        if(data_access)
+        if(data_access && IsOwnerAlive())
             data_access->Begin();
     }
 };

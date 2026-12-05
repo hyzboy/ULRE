@@ -2443,6 +2443,65 @@ namespace
                               "}//namespace", "not managed by this module"),
               "BO-29 Release 无句柄必须拒绝");
     }
+
+    // ── 30. 访问契约重新验收（rh4-decouple-access）─────────────────────────
+    void TestDecoupleAccessContract()
+    {
+        // 30a：LivenessMatches 必须同时核验代际与身份（不得只看令牌锁得住）
+        AnsiString ba;
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/BufferAccess.h"), ba))
+        {
+            Check(false, "BO-30 BufferAccess.h 必须可读");
+            return;
+        }
+        Check(SegmentContains(ba, "inline bool LivenessMatches(",
+                              "}//namespace detail", "handle.Generation() != version"),
+              "BO-30 LivenessMatches 必须比较句柄代际与捕获版本");
+        Check(SegmentContains(ba, "inline bool LivenessMatches(",
+                              "}//namespace detail", "alive->owner_id == owner_id && alive->generation == version"),
+              "BO-30 LivenessMatches 必须同时核验 owner_id 与 generation");
+
+        // 30b：RawDataAccess 继承 BufferViewProof，全部入口 AccessAllowed() 守卫
+        AnsiString tav;
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/TypedArrayView.h"), tav))
+        {
+            Check(false, "BO-30 TypedArrayView.h 必须可读");
+            return;
+        }
+        Check(strstr(tav.c_str(), "class RawDataAccess : public BufferViewProof") != nullptr,
+              "BO-30 RawDataAccess 必须继承 BufferViewProof");
+        Check(CountOccurrences(tav, "AccessAllowed()") >= 10,
+              "BO-30 RawDataAccess 各入口必须经 AccessAllowed() 守卫");
+
+        // 30c：外层 Write/Seek/Begin 必须有 IsOwnerAlive() 门（覆盖 VertexAttribDataAccess 路径）
+        Check(SegmentContains(tav, "bool Write(const T& value)",
+                              "bool Seek(size_t offset)", "!data_access || !IsOwnerAlive()"),
+              "BO-30 外层 Write 必须复核数据源存活");
+        Check(SegmentContains(tav, "bool Seek(size_t offset)",
+                              "void Begin()", "!data_access || !IsOwnerAlive()"),
+              "BO-30 外层 Seek 必须复核数据源存活");
+        Check(SegmentContains(tav, "void Begin()",
+                              "};", "data_access && IsOwnerAlive()"),
+              "BO-30 外层 Begin 必须复核数据源存活");
+
+        // 30d：StampProof 使用 if constexpr 自动为 BufferViewProof 派生类盖证
+        Check(strstr(tav.c_str(), "if constexpr(std::is_base_of_v<BufferViewProof, DataAccessType>)") != nullptr,
+              "BO-30 StampProof 必须用 if constexpr 识别 BufferViewProof 派生");
+
+        // 30e：生产地址工厂必须经借用路径（不得裸 peek）
+        AnsiString bm_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-30 BufferManager.cpp 必须可读");
+            return;
+        }
+        Check(SegmentContains(bm_src, "BufferAddress BufferManager::GetDeviceBufferAddress(",
+                              "MappedWindow BufferManager::MapDeviceBuffer(", "BorrowDeviceBuffer("),
+              "BO-30 GetDeviceBufferAddress 必须经借用路径");
+        Check(SegmentContains(bm_src, "MappedWindow BufferManager::MapDeviceBuffer(",
+                              "BufferAddress BufferManager::GetDeviceBufferAddressAligned16(", "BorrowDeviceBuffer("),
+              "BO-30 MapDeviceBuffer 必须经借用路径");
+    }
 }//namespace
 
 int main()
@@ -2478,6 +2537,7 @@ int main()
     TestConsumerAuditResiduals();
     TestDecoupleRetirementContract();
     TestDecoupleFactoriesContract();
+    TestDecoupleAccessContract();
 
     if (g_failed != 0)
     {
