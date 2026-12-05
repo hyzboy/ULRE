@@ -88,21 +88,91 @@
 | `inc/hgl/vk/buffer/BufferView.h:64-83 MoveFrom()` | 移动后清空源视图的 `bound_liveness_` | `:83` 用空 `WeakPtr` 覆盖活弱引用，走同一错误路径 |
 | `inc/hgl/core/GenerationalSlotMap.h:177-188 BindReleaseContext()` | 传 `nullptr` 解绑或改绑另一 store | 释放上下文存储被提前强减，属 rh2 关闭租约基建 |
 
-以 `BufferLiveness` 为例的后果链（计数为 1 的唯一强持有者是 owner 自己，
-`BufferOwner.h:112`）：错误 `unref()` 把强计数从 1 减到 0 →
-`RefCount::unref`（`Smart.h:59-68`）立刻 `Delete()` 析构 `BufferLiveness` 对象。之后：
-①`RefCount::lock()`（`Smart.h:203-211`）以 `count<=0` 判失败，所有视图的存活复核
-从此返回空，**活资源被判定为已退休**（假失效）；
-②owner 的 `SharedPtr` 仍指向该控制块，经 `get()` / `operator->` 取到的是已析构对象的悬垂指针；
-③视图侧随后释放弱引用使 `weak` 归零时控制块被 `delete`（`Smart.h:88-102`），
-`~BufferOwner` 的 `unref()` 便在已释放内存上操作；
-④若弱引用先归零而错误强减发生在其后，`weak` 永不归还又会造成控制块泄漏。
+以 `BufferLiveness` 为例的后果链（唯一强持有者是 owner 自己，`BufferOwner.h:112`）。
+错误 `unref()` 把强计数从 1 减到 0 → `RefCount::unref`（`Smart.h:59-68`）调用
+`SmartData::Delete()`，而 `Delete()` 用的 `SAFE_CLEAR`（`CMCoreType/inc/hgl/Macro.h:13-19`）
+会 `delete` 对象并把它置空。以下四条已由独立实测程序证实（方法与输出见
+`§2.4.2`）：
+
+①**被引用对象提前析构**——owner 仍自认为持有时，对象已被 `delete`，
+`owner.get()` 变为 `nullptr`；任何别处保存的该对象裸指针或由其派生的状态同时悬垂。
+②**假失效**——`lock()`（`Smart.h:203-212`）以 `count<=0||!data` 判失败、`valid()`
+因 `data==nullptr` 判失败，所有视图都认为「owner 已退休」，而 owner 与真实资源都还活着。
+③**控制块永久泄漏**——`unref()` 只在 `weak==0` 时才 `delete this`，而此刻 `weak>=1`，
+于是控制块留在 `count==0 / weak>=1` 的状态；视图随后释放弱引用时
+`unref_weak()`（`Smart.h:88-102`）看到的已是**别的**控制块，旧块再也无人归还，永不释放。
+④**计数被写成非法值**——owner 自己的 `~SharedPtr` 之后仍对那块控制块 `unref()`，
+`fetch_sub` 把 `count` 从 0 减到 -1（实测未发生二次 `Delete()`，但强计数已不可能再正确）。
+
+另有两种更隐蔽的形态：若改绑时还存在由 `lock()` 得到的活强引用（`count>1`），
+错误强减不会立刻析构对象，只表现为「凭空少了一次强引用」；
+若同一弱引用被反复改绑同一个目标，`if(sd==sc.sd)return` 的短路会掩盖缺陷，
+只在换目标或清空时暴露。
 `GetLiveness()`（`BufferOwner.h:161`）返回的即该弱引用。
 
 影响面可被少数回归测试覆盖：`inc/` 与 `src/` 内 `WeakPtr<` / `WeakArray<` 共 9 处、
 分属 5 个文件；`inc/hgl/core/ResourceDependencyGraph.h:127` 已因该缺陷放弃用 `WeakPtr`
 做图信标，改用共同强引用的 Cookie。这说明修复本身是收敛的，但**在修复前不应新增任何
 以 `WeakPtr` 为保活／判活依据的设计**，否则会把错误底座扩散到更多家族。
+
+#### 2.4.2 实测复现方法与输出（不依赖引擎构建）
+
+复现只需 `CMCore` 的头文件，不必链接引擎，任何审核者都能就地重跑：
+
+```
+cl /nologo /EHsc /std:c++20 /I <repo>\CMCore\inc /I <repo>\CMCoreType\inc repro.cpp
+```
+
+实测程序为会话侧临时文件（未入库），共三段，各自结论如下。
+
+**（1）逐步定位**：`SharedPtr A/B` → `WeakPtr v(A)` → `v.lock()` → 释放升级结果 →
+`v = WeakPtr(B)`。前四步全部正常，只有最后一步改绑产生异常：
+
+```
+3) WeakPtr view(owner_a)   // 首次绑定
+   owner_a.get()=0000023110BFBFA0  alive=2
+4) SharedPtr up = view.lock()   // 弱升级强
+   up.get()=0000023110BFBFA0  owner_a.get()=0000023110BFBFA0  alive=2
+5) 释放 up
+   owner_a.get()=0000023110BFBFA0  alive=2
+6) view = WeakPtr(owner_b)  // 改绑
+    -dtor Probe (alive=1)
+   owner_a.get()=0000000000000000  owner_b.get()=0000023110BFB0A0  alive=1
+```
+
+即：A 仍被 `SharedPtr` 强持有时，仅因一个弱引用换目标就被析构，`get()` 同时变空。
+
+**（2）改绑与清空两条路径**都复现同一结果（清空即生产里的
+`ArrayView/StructView` 移动赋值里的 `SetBuffer(nullptr)`）：
+
+```
+[改绑到另一对象] 重绑后 A 被销毁(owner_a 变空)=1  B 存活=1
+[清空绑定]       重绑后 A 被销毁(owner_a 变空)=1  B 存活=1
+```
+
+**（3）控制块生命周期**：拦截全局 `operator new/delete`，按
+`sizeof(SmartData<T>)==24` 识别控制块。改绑时被释放的是**被管对象**（`Probe A`，4 字节），
+不是控制块；此后直到程序结束，A 的控制块 `#0` 再未被释放（泄漏），
+而 B 的控制块 `#1` 在 `owner_b` 析构时按正常路径释放：
+
+```
+C) view = WeakPtr(owner_b)  改绑（错误强减发生处）
+    [块] delete 其它内存 @00000202637EBFA0        // 这是 Probe A 本身
+   改绑后 owner_a->get()=0000000000000000  (预期仍是 00000202637EBFA0)
+E) 现在销毁 owner_a ...
+   观测到已被 delete 的控制块数：0 / 2             // A 的控制块仍在“活”列表里
+    [块] delete SmartData @00000202637E8710 (#1)   // 只有 B 的块正常释放
+```
+
+A 的控制块因此停在 `count==0 / weak>=1` 的非法状态（对应 §2.4.1 的 ①③）。
+未复现崩溃，因为该形态表现为提前析构与泄漏；对象被提前 `delete` 后，
+任何其它持有者继续访问即悬垂，是否当场崩溃取决于堆是否复用，**不能以「没崩」为无罪**。
+
+> 顺带记一条与本缺陷无关但会影响后续测试设计的事实：`SharedPtr` 的拷贝构造与
+> 拷贝赋值走 `inc_ref`（`Smart.h:305-309`、`:472-476`），语义正确；
+> 而 `_Smart` 基类的拷贝构造用的是 `set(st.get())`（`:305-309`），
+> 会另建控制块。当前所有派生类的拷贝构造都显式先 `SuperClass()` 再 `operator=`，
+> 因此没有被基类那条路径误用的现场；修复弱计数时不要顺手改这条，以免牵连面扩大。
 
 ## 3. 更正后的执行链
 
@@ -147,7 +217,8 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 
 - 三份被撤回证据对应的实现需要按 §2 的 `required` 字段重做并重新采集证据；
   在重做完成前，`rh4-decouple-*` 在任务图中保持 `partial`。
-- `rh4-weakptr-fix` 已按 §2.4.1 确认为**生产内存安全缺陷**（可达路径含
+- `rh4-weakptr-fix` 已按 §2.4.1 的可达调用点与 §2.4.2 的实测复现确认为
+  **生产内存安全缺陷**（触发入口含
   `ArrayView::Bind` / `SetBuffer(nullptr)` / `MoveFrom` / `BindReleaseContext`），
   但修复点在 `CMCore/inc/hgl/type/Smart.h`，属基础层，**等待授权**后才动手；
   授权后的第一个动作是先写一个必然失败的回归用例，而不是先改库。
