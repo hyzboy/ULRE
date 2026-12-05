@@ -28,10 +28,10 @@ VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data,
     if (!vb)
         return nullptr;
 
+    // 设备工厂内部已经 TrackBuffer 过这一份分配；此处再追一次会让同一载荷在
+    // 关闭对账里出现两条无法配对的追踪记录。调试名也不再取载荷指针值 ——
+    // 指针既不可复现、也不是身份（身份由 owner_id / 句柄承担）。
     rm_buffers.Add(vb);
-
-    AnsiString name = "VAB_" + AnsiString::numberOf(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(vb)));
-    device->TrackBuffer(vb, name, loc);
 
     return vb;
 }
@@ -55,6 +55,7 @@ VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, ui
 #define BUFFER_MANAGER_CREATE_BUFFER(name)    DeviceBuffer *BufferManager::Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, SharingMode sharing_mode, const std::source_location &loc) \
                                               {   \
                                                   VulkanDevice *device = GetDevice(); \
+                                                  if (!device) return(nullptr);    \
                                                   DeviceBuffer *buf = device->Create##name(buf_name, size, data, BufferAllocPolicy::Auto, sharing_mode, BufferUpdateClass::Default, loc);   \
                                                   \
                                                   if (!buf) return(nullptr);    \

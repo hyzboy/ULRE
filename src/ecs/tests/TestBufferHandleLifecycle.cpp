@@ -1118,6 +1118,53 @@ namespace
 
         ::operator delete(slot);
     }
+
+    // 编译期钉住：VAB 掩码必须带 BDA，且 device-local 变体才带 TRANSFER_DST。
+    static_assert((VertexAttribBufferUsage() & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0,
+                  "VAB 必须能作 SSBO 查表");
+    static_assert((VertexAttribBufferUsage() & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0,
+                  "VAB 必须能取设备地址");
+    static_assert((VertexAttribBufferUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0,
+                  "基础掩码不该带 TRANSFER_DST（只有 device-local 需要）");
+    static_assert((VertexAttribBufferDeviceLocalUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0,
+                  "device-local VAB 必须可被 DMA 写入");
+
+    // ── 15. 工厂纯化：usage 单一真源 + 不重复追踪 + 不取指针当名字 ─────────
+    void TestFactoryPurityContract()
+    {
+        AnsiString vab_hdr, vab_src, bm_src;
+
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/VertexAttribBuffer.h"), vab_hdr)
+            || !ReadSource(OS_TEXT("src/Vulkan/buffer/VertexAttribBuffer.cpp"), vab_src)
+            || !ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-15 三个源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(strstr(vab_hdr.c_str(), "VertexAttribBufferUsage()") != nullptr
+              && strstr(vab_hdr.c_str(), "VertexAttribBufferDeviceLocalUsage()") != nullptr,
+              "BO-15 VAB 的 usage 必须收敛成命名函数，不得各处手写掩码");
+
+        Check(CountOccurrences(vab_src, "VK_BUFFER_USAGE_STORAGE_BUFFER_BIT") == 0,
+              "BO-15 VAB 工厂不得再手写 STORAGE 掩码（必须走 VertexAttribBufferUsage）");
+
+        Check(CountOccurrences(vab_src, "buf.usage=VertexAttribBufferUsage()") == 2,
+              "BO-15 两条 staged 分支都必须显式补 buf.usage（漏写会让 usage 变 0）");
+
+        Check(CountOccurrences(bm_src, "reinterpret_cast<uintptr_t>(vb)") == 0,
+              "BO-15 调试名不得取载荷指针值（不可复现且不是身份）");
+
+        Check(!SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
+                               "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
+                               "->TrackBuffer("),
+              "BO-15 设备工厂已追踪过，BufferManager 不得重复 TrackBuffer");
+
+        Check(SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER",
+                              "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
+                              "if (!device) return(nullptr);"),
+              "BO-15 UBO/SSBO/INBO 宏必须在解引用 device 之前判空");
+    }
 }//namespace
 
 int main()
@@ -1138,6 +1185,7 @@ int main()
     TestBufferUploadEvidenceContract();
     TestBufferRetireContract();
     TestBindingIdentityFollowsLivenessToken();
+    TestFactoryPurityContract();
 
     if (g_failed != 0)
     {

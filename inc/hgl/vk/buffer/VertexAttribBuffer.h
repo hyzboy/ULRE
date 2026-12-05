@@ -3,6 +3,29 @@
 #include<hgl/vk/buffer/BufferOwner.h>
 
 namespace hgl::graph{
+
+/**
+ * VAB 的 VkBuffer usage 唯一口径 —— VAB 的三条创建路径必须共用本函数。
+ *
+ * STORAGE：顶点数据既作顶点输入、也作 SSBO 查表；SHADER_DEVICE_ADDRESS：BDA 寻址。
+ * GPUDeviceLocal 额外带 TRANSFER_DST（内容只能由 GpuUploadQueue 的 BufferToBuffer DMA 写入）。
+ * CreateStagedBuffer 会再或一次 TRANSFER_DST，与本掩码幂等。
+ *
+ * 收敛成函数而不是各处手写掩码，是因为漂移的代价只在真机上才暴露：staged 分支曾手拼
+ * DeviceBufferData 而漏写 `buf.usage`，导致同一块 VAB 的 usage 随 policy 变成 0。
+ */
+inline constexpr VkBufferUsageFlags VertexAttribBufferUsage()
+{
+    return VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+         | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+}
+
+/// GPUDeviceLocal（无 host 影子）需要的额外能力位：只作为 DMA 上传的目标。
+inline constexpr VkBufferUsageFlags VertexAttribBufferDeviceLocalUsage()
+{
+    return VertexAttribBufferUsage() | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+}
+
 class VertexAttribBuffer:public BufferOwner
 {
     VkFormat format;                    ///<数据格式

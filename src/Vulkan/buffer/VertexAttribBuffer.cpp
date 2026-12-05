@@ -32,7 +32,7 @@ VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,Buf
             LogWarning("GPUDeviceLocal policy ignores inline data; contents must be uploaded via GpuUploadQueue DMA");
 
         DeviceBufferData buf;
-        if(!CreateBuffer(&buf,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,size,size,nullptr,sharing_mode,MemoryUsage::GPUOnly,ObjectNameBuilder("VAB:Memory"),loc))
+        if(!CreateBuffer(&buf,VertexAttribBufferDeviceLocalUsage(),size,size,nullptr,sharing_mode,MemoryUsage::GPUOnly,ObjectNameBuilder("VAB:Memory"),loc))
             return(nullptr);
 
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
@@ -43,7 +43,7 @@ VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,Buf
 
     if(policy==BufferAllocPolicy::StagedUpload||policy==BufferAllocPolicy::GPUOnly)
     {
-        StagedBuffer *staged=CreateStagedBuffer(ObjectNameBuilder("VAB"), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, size, data, sharing_mode, loc);
+        StagedBuffer *staged=CreateStagedBuffer(ObjectNameBuilder("VAB"), VertexAttribBufferUsage(), size, data, sharing_mode, loc);
         if(!staged)
             return(nullptr);
 
@@ -53,6 +53,10 @@ VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,Buf
         buf.info.buffer=buf.buffer;
         buf.info.offset=0;
         buf.info.range=size;
+        // usage 必须与其它分支同口径：staged 分支手拼 DeviceBufferData，漏写会让
+        // 同一块 VAB 的 usage 变成 0（下游按 usage 判能力位时就地失去 BDA/存储语义）。
+        buf.usage=VertexAttribBufferUsage()|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        buf.size=size;
 
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
         vab->SetStagedSource(staged);
@@ -68,7 +72,7 @@ VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,Buf
         mem_usage=MemoryUsage::GPUToCPU;
 
     DeviceBufferData buf;
-    if(!CreateBuffer(&buf,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,size,size,data,sharing_mode,mem_usage,ObjectNameBuilder("VAB:Memory"),loc))
+    if(!CreateBuffer(&buf,VertexAttribBufferUsage(),size,size,data,sharing_mode,mem_usage,ObjectNameBuilder("VAB:Memory"),loc))
         return(nullptr);
 
     // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*
@@ -113,7 +117,7 @@ VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
             : ObjectNameBuilder(AnsiString(name.base_name) + ".Memory");
 
         DeviceBufferData buf;
-        if(!CreateBuffer(&buf,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,size,size,nullptr,sharing_mode,MemoryUsage::GPUOnly,memory_name,loc))
+        if(!CreateBuffer(&buf,VertexAttribBufferDeviceLocalUsage(),size,size,nullptr,sharing_mode,MemoryUsage::GPUOnly,memory_name,loc))
             return(nullptr);
 
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
@@ -124,7 +128,7 @@ VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
 
     if(policy==BufferAllocPolicy::StagedUpload||policy==BufferAllocPolicy::GPUOnly)
     {
-        StagedBuffer *staged=CreateStagedBuffer(name, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, size, data, sharing_mode, loc);
+        StagedBuffer *staged=CreateStagedBuffer(name, VertexAttribBufferUsage(), size, data, sharing_mode, loc);
         if(!staged)
             return(nullptr);
 
@@ -134,6 +138,9 @@ VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
         buf.info.buffer=buf.buffer;
         buf.info.offset=0;
         buf.info.range=size;
+        // 与无名重载同口径：手拼 DeviceBufferData 时必须显式补 usage。
+        buf.usage=VertexAttribBufferUsage()|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        buf.size=size;
 
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
         vab->SetStagedSource(staged);
@@ -153,7 +160,7 @@ VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
         ? ObjectNameBuilder("Memory")
         : ObjectNameBuilder(AnsiString(name.base_name) + ".Memory");
 
-    if(!CreateBuffer(&buf,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,size,size,data,sharing_mode,mem_usage,memory_name,loc))
+    if(!CreateBuffer(&buf,VertexAttribBufferUsage(),size,size,data,sharing_mode,mem_usage,memory_name,loc))
         return(nullptr);
 
     // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*
