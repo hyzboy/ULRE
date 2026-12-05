@@ -1150,7 +1150,9 @@
         "rh4-buffer-family-device-access",
         "rh4-buffer-family-device-consumers",
         "rh4-buffer-family-indirect",
-        "rh4-buffer-consumer-migration"
+        "rh4-buffer-consumer-migration",
+        "rh4-buffer-consumer-asset",
+        "rh4-buffer-consumer-audit"
       ]
     },
     {
@@ -1169,7 +1171,7 @@
       "kind": "implementation",
       "prerequisites": [
         "rh4-decouple-identity",
-        "rh4-buffer-consumer-migration"
+        "rh4-buffer-consumer-audit"
       ],
       "status": "partial"
     },
@@ -1178,7 +1180,7 @@
       "kind": "implementation",
       "prerequisites": [
         "rh4-decouple-factories",
-        "rh4-buffer-consumer-migration"
+        "rh4-buffer-consumer-audit"
       ],
       "status": "partial"
     },
@@ -1186,7 +1188,7 @@
       "id": "rh4-decouple-retirement",
       "kind": "implementation",
       "prerequisites": [
-        "rh4-buffer-consumer-migration"
+        "rh4-buffer-consumer-audit"
       ],
       "status": "planned"
     },
@@ -1297,6 +1299,28 @@
         "rh2-registry-commit",
         "rhp-gate",
         "rh4-buffer-family-indirect"
+      ]
+    },
+    {
+      "id": "rh4-buffer-consumer-asset",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate",
+        "rh4-buffer-consumer-migration"
+      ]
+    },
+    {
+      "id": "rh4-buffer-consumer-audit",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate",
+        "rh4-buffer-consumer-asset"
       ]
     }
   ]

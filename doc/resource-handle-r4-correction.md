@@ -184,7 +184,7 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
         -> rh4-buffer-family-ibo -> rh4-buffer-family-vab -> rh4-buffer-family-device
           -> rh4-buffer-family-device-access -> rh4-buffer-family-device-consumers
             -> rh4-buffer-family-indirect
-              -> rh4-buffer-consumer-migration
+              -> rh4-buffer-consumer-migration -> rh4-buffer-consumer-asset -> rh4-buffer-consumer-audit
                 -> rh4-decouple-retirement
                   -> rh4-buffer-refs / rh4-reference-gate / rh7-buffer-retire
 ```
@@ -205,7 +205,25 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 
 步骤 2 与步骤 3 要改引擎基础层头文件（`inc/hgl/vk/**`、`inc/hgl/ecs/support/**`），
 按会话纪律**开工前须再次取得明确授权**；本仓库对 `CMCore`/`CMCoreType`/`CMMath` 的既有授权不覆盖这些路径。
-任务图随之由 127 节点 / 500 边 / 推送依赖 126 变为 **129 / 510 / 128**，
+
+**2026-12-05 预检后的拆分（偏差 2）**：`rh4-buffer-consumer-migration` 原先一步覆盖全部消费者迁移，
+实测面过宽——计划项 6 点名的地址类缓存就跨 40 个文件，另有 `GetWindowData` 12 处 / 4 文件、
+`Bindless|bindless` 270 处 / 66 文件、`bda|AddressKHR` 164 处 / 71 文件（HEAD `cbeeff22d`，排除 `Tools/`）。
+现按三条独立提交拆开，`rh4-buffer-consumer-migration` 保留为第一条（已撤回证据的 `superseded_by` 引用不受影响）：
+
+1. `rh4-buffer-consumer-migration`：**地址类长期缓存**换型——`RootAddressPush`、
+   `GlobalSSBOBufferRegistry`、`ActiveRowPool`、`storage/*` 内跨帧保存的裸 `uint64_t` 地址
+   改为 `BufferAddress` / `MappedWindow`（§2.3 判据的落点）；
+2. `rh4-buffer-consumer-asset`：**资产与几何消费者**——纹理 / 网格 / 实例装配等对 `BufferView`、
+   `GetWindowData()`、裸 `DeviceBuffer *` 的持有与传递；
+3. `rh4-buffer-consumer-audit`：**回归与残留扫描**——跑全量 `ctest -L resource_handle` 与双配置构建，
+   并用可复现命令证明残留裸地址 / 裸窗口指针为空（按实际判据把
+   `git grep -n "GetWindowData" -- src inc` 一类的扫描收窄到空集）。
+
+下游 `rh4-decouple-factories`、`rh4-decouple-access`、`rh4-decouple-retirement` 的前置
+已从 `rh4-buffer-consumer-migration` 改为 `rh4-buffer-consumer-audit`：三项解耦的验收必须以
+「消费者全部迁移完且残留扫描为空」为依据，而不是只改完第一批缓存。
+两次拆分后任务图为 **131 节点 / 520 边 / 推送依赖 130**，
 `scripts/ci/test-resource-task-evidence.ps1` 的 G1 常量与必需边同步更新。
 
 原先存在的反向依赖 `rh4-decouple-retirement -> rh4-buffer-refs`（退休要等引用治理完成，

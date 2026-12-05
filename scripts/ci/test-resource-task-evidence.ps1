@@ -18,7 +18,7 @@
       测试可复现性（含直接 exe 路径/命名/存在性）、
       测试可复现性、GPU 有界性与设备记录、未提交漂移、远端 SHA、
       证据/任务图 status 与 corrections（N50–N57）。
-      G1 校验权威任务图自身完整性（129/510/无环/推送全量依赖），
+      G1 校验权威任务图自身完整性（131/520/无环/推送全量依赖），
       并用合成图反例证明「含环」「悬空依赖」确实会被点名；
       G2 交叉核验任务图 status 与 scripts/ci/evidence/*.json 是否互相矛盾
       （撤回的证据不得仍标 done、声明 done 的节点必须有证据、关键依赖边存在、
@@ -766,8 +766,8 @@ else {
     $tasks = @($graph.tasks)
 
     Expect-NoProblems "G1 任务图结构完整性" `
-        @(Test-GraphIntegrity -Tasks $tasks -WantNodes 129 -WantEdges 510 -WantPushDeps 128) `
-        "G1 129 节点 / 510 边 / 无环 / 推送依赖 128"
+        @(Test-GraphIntegrity -Tasks $tasks -WantNodes 131 -WantEdges 520 -WantPushDeps 130) `
+        "G1 131 节点 / 520 边 / 无环 / 推送依赖 130"
 
     # G1 反例：证明上述检查不是空转
     $cyclic = @'
@@ -821,7 +821,11 @@ else {
         @{ from = "rh4-buffer-family-device-consumers";  to = "rh4-buffer-family-device-access" },
         @{ from = "rh4-buffer-family-indirect";    to = "rh4-buffer-family-device-consumers" },
         @{ from = "rh4-buffer-consumer-migration"; to = "rh4-buffer-family-indirect" },
-        @{ from = "rh4-decouple-retirement";       to = "rh4-buffer-consumer-migration" },
+        @{ from = "rh4-buffer-consumer-asset";     to = "rh4-buffer-consumer-migration" },
+        @{ from = "rh4-buffer-consumer-audit";     to = "rh4-buffer-consumer-asset" },
+        @{ from = "rh4-decouple-retirement";       to = "rh4-buffer-consumer-audit" },
+        @{ from = "rh4-decouple-factories";        to = "rh4-buffer-consumer-audit" },
+        @{ from = "rh4-decouple-access";           to = "rh4-buffer-consumer-audit" },
         @{ from = "rh4-buffer-refs";               to = "rh4-decouple-retirement" },
         @{ from = "rh4-reference-gate";            to = "rh4-decouple-retirement" },
         @{ from = "rh7-buffer-retire";             to = "rh4-decouple-retirement" }
