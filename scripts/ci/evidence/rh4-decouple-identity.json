@@ -866,6 +866,76 @@
     "实现期踩到的真实工具坑，记录以免重犯：用 Copy-Item 备份、Move-Item 还原文件会保留原 mtime，MSBuild 因此认为 BufferView.cpp 未变、继续用**变异过的** ULRE.Vulkan.lib，导致负例结果自相矛盾。处置：还原后用 Set-ItemProperty 刷新 LastWriteTime 再重编，并在负例前先确认目标 obj/lib 时间戳。本步最终绿测是在显式刷新时间戳并重建之后取得的。",
     "BO-14 的同址重建用 ::operator new 预留原始内存 + placement new，销毁走精确析构（first->~FakeBuffer()）而不是 delete，这样地址不会被释放，第二块载荷必然落在同一地址；若改用 delete 再 placement new，末尾的 ::operator delete 会变成二次释放（首次实现即因此 0xC0000005，已修正）。",
     "范围声明：本步只做身份与存活的解耦，不迁移任何工厂/槽位/消费者。BufferManager 仍保留 rm_buffers 双轨，VAB/UBO/SSBO/INBO/Indirect 仍未进句柄表，BDA 与映射指针仍可裸逃逸，物理退休仍只在 IBO 上验证过——这些分别由 rh4-decouple-factories / -access / -retirement 与 rh4-buffer-refs 承接，不在本步虚报。",
-    "权威任务图变更说明：四个解耦步骤是真实实现步骤且成为 rh4-buffer-refs 的前置，按 rhp-buffer-transfer-cap 的既有先例登记进仓库权威图（而不是只留在会话 SQL），因此 G1 常量从 115/442/114 同步为 119/453/118，自测 55 项重新全绿。"
+    "权威任务图变更说明：四个解耦步骤是真实实现步骤且成为 rh4-buffer-refs 的前置，按 rhp-buffer-transfer-cap 的既有先例登记进仓库权威图（而不是只留在会话 SQL），因此 G1 常量从 115/442/114 同步为 119/453/118，自测 55 项重新全绿。",
+    "本证据为当时（提交内自报）记录，未作改写。2026-12-05 在 HEAD ed0767e03 上做源码级复核后发现若干met 结论超出代码实际支撑，故整体撤回其完成证明效力，任务在 doc/resource-handle-task-graph.json 中重开为 status=partial。逐条结论、代码依据与重验要求见 corrections；背景与新执行链见 doc/resource-handle-r4-correction.md。本文件保留原 acceptance/tests/build/notes 作为历史自报，不得再被任何 done 证据引用为前置。"
+  ],
+  "status": "withdrawn",
+  "withdrawn_at": "2026-12-05T14:42:42",
+  "withdrawn_reason": "结论超出代码支撑：判据、身份、逃逸面的关键前提未成立，且任务在权威任务图中重开为 partial。详见 corrections 与 doc/resource-handle-r4-correction.md。",
+  "superseded_by": [
+    "rh4-correct-baseline",
+    "rh4-weakptr-fix",
+    "rh4-buffer-access-contract",
+    "rh4-buffer-family-ibo",
+    "rh4-buffer-family-vab",
+    "rh4-buffer-family-device",
+    "rh4-buffer-family-indirect",
+    "rh4-buffer-consumer-migration"
+  ],
+  "corrections": [
+    {
+      "scope": "acceptance[0] 绑定身份复核不再解引用载荷裸指针",
+      "verdict": "established_narrow",
+      "basis": "代码事实成立：inc/hgl/vk/buffer/BufferView.h:132-138 的 IsBindingValid() 函数体只读 bound_owner_id 与 bound_liveness_.lock()，不解引用 buffer 成员。但由此推出绑定身份判定已权威则超出实际：见 acceptance[3]。",
+      "required": "无需重验该函数体本身；须重验判据是否覆盖登记状态与代际。"
+    },
+    {
+      "scope": "acceptance[1] 载荷销毁后旧视图判失效且不暴露数据窗口",
+      "verdict": "partial",
+      "basis": "令牌是 BufferOwner 的成员（inc/hgl/vk/buffer/BufferOwner.h:112 的 hgl::SharedPtr<BufferLiveness> liveness_），其析构发生在 src/Vulkan/buffer/BufferOwner.cpp:8 起的 ~BufferOwner() 体之后；该体内已 delete staged_source、UntrackObject 并释放 VkBuffer 与映射。即 GPU 资源已释放而 lock() 仍成功的窗口存在，所以令牌不是资源租约。另 inc/hgl/vk/buffer/BufferView.h:145-147 的 GetWindowData() 直接返回 window_ptr，不经 IsBindingValid() 或 IsOwnerAlive()。",
+      "required": "在 rh4-buffer-access-contract 中把资源在途保活交给 ResourceBorrow 与退休环，并让窗口取回路径带复核；析构顺序需有行为用例覆盖资源已释放而令牌仍可锁这一反例。"
+    },
+    {
+      "scope": "acceptance[2] 同址重建被判失效（ABA 不得静默命中）",
+      "verdict": "not_established",
+      "basis": "该结论依赖 hgl::WeakPtr 的重绑计数正确，而 CMCore/inc/hgl/type/Smart.h:365-372 的 _Smart::inc_ref_weak(const SelfClass &) 在换控制块时调用 unref()（递减强计数）而非 unref_weak()；把一个活 A 的弱指针重绑到 B 会错误销毁 A。测试 BO-14（src/ecs/tests/TestBufferHandleLifecycle.cpp:1071、:1100）用 ::operator new 构造 FakeBuffer，未经生产工厂与注册事务，无法证明真实路径的 ABA 判定。",
+      "required": "先完成 rh4-weakptr-fix，再以生产 CreateIBO 与注册路径重跑正例负例，并补弱指针重绑的行为用例（空值、自赋值、复制、移动、赋空、已过期目标、重复重绑、多弱引用共享控制块）。"
+    },
+    {
+      "scope": "acceptance[3] 未登记数据源没有可依赖的版本身份",
+      "verdict": "not_established",
+      "basis": "src/Vulkan/buffer/BufferView.cpp:26 把 bound_owner_id 取自 BufferOwner::GetUniqueID()（inc/hgl/vk/buffer/BufferOwner.h:104 NextBufferOwnerID()，凡活着的载荷必为非 0），而 IsBindingValid() 不看 bound_version（:132-138 仅两条判据）。因此未登记但活着的载荷同样判为绑定有效，判据并未把登记状态纳入。更关键的是全仓库只有 src/ecs/tests/TestBufferHandleLifecycle.cpp:133 调用过 BindHandle（定义在 inc/hgl/vk/buffer/BufferOwner.h:142），生产工厂（src/SceneGraph/module/BufferManager.cpp:72-112 的 CreateIBO 注册事务）提交句柄后从不回填载荷句柄，故生产路径 handle_ 恒为无效，测试身份与生产身份不同源。",
+      "required": "rh4-decouple-identity 重验：登记事务提交后必须绑定句柄（或由注册表统一持有身份），并新增未登记载荷不得被版本敏感消费者判为有效的行为用例。"
+    },
+    {
+      "scope": "acceptance[4] 令牌铸造覆盖全部构造路径",
+      "verdict": "partial",
+      "basis": "成员默认初始化确实让每个 BufferOwner 都带令牌；但令牌只证明对象内存未被回收，不延长载荷或 GPU 资源寿命，不能当租约使用。真正的寿命与在途保活是 inc/hgl/core/ResourceBorrow.h 与 inc/hgl/vk/ResourceRetirementRing.h 的退休环。",
+      "required": "文档与命名上不得把 BufferLiveness 表述为租约；线程契约见 inc/hgl/core/GenerationalSlotMap.h 与 inc/hgl/core/ResourceControlStore.h 声明的拥有者线程/单线程约束，lock() 不构成跨线程安全证明。"
+    },
+    {
+      "scope": "acceptance[5] 两条负例证明断言确实咬合",
+      "verdict": "narrow",
+      "basis": "负例只扰动判据与快照两处，未覆盖生产路径未绑定句柄、未校验代际、未登记与已登记不区分这三条真实缺口。",
+      "required": "重开时须为每条缺口各配一条会失败的负例。"
+    },
+    {
+      "scope": "acceptance[6] 既有测试矩阵零回归",
+      "verdict": "narrow",
+      "basis": "tests[] 68 条记录形式合规，但矩阵中 Buffer 生命周期用例走测试辅助 Register()，与生产工厂不同源；零回归因此不能外推为生产身份路径无回归。",
+      "required": "用例必须改走生产工厂与注册事务（见 rh4-buffer-family-* 与 rh4-buffer-consumer-migration）。"
+    },
+    {
+      "scope": "结构门禁复核范围",
+      "verdict": "narrow",
+      "basis": "scripts/ci/check-resource-task-evidence.ps1 只校验证据 JSON 的字段完整性、提交可追溯性与测试记录形式；它不解释被测语义。本文件此前得到的 PASS 结论只能证明记录合规，不能证明结论成立。",
+      "required": "后续验收必须以生产调用路径上的行为断言为准，并在 doc/resource-handle-r4-correction.md 的更正项关闭后重跑。"
+    },
+    {
+      "scope": "原始日志可复核性",
+      "verdict": "not_reproducible_from_repo",
+      "basis": "本文件 tests[].log 指向 logs/ 路径。仓库 .gitignore:2 为 *.log，logs/ 目录从未入库（git log -- logs 无记录），因此提交内无法独立复核原始输出；结构门禁只读取 JSON 内的日志路径与摘要字段，不检查文件是否存在。",
+      "required": "后续步骤的证据必须给出可在当前 HEAD 上重放的验证命令（重建并直接运行测试可执行文件，或 pwsh 自测脚本），并优先引用提交内可审的文档与测试源码作为断言依据。"
+    }
   ]
 }

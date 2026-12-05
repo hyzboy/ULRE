@@ -844,6 +844,76 @@
     "本步只交付「值类型 + 视图闸门」这一层地基，不改任何消费者的存储字段。把 GlobalSSBOBufferRegistry / ActiveRowPool / RootAddressPush / bindless 描述符等长期缓存从裸 uint64_t 换成 BufferAddress，必须与句柄化迁移一起做（它们现在拿不到按句柄铸造的地址），因此并入 rh4-buffer-refs。这是范围改派，不是削减：「旧 BDA/映射指针不逃逸」的最终判据仍在 rh4-buffer-refs 验收。",
     "IsOwnerAlive() 与 IsBindingValid() 为什么必须分开：前者回答「现在能不能用」，对未登记数据源（临时/暂存缓冲、device 直连创建的 VAB）必须成立，否则会误杀大量合法用法；后者回答「还是不是当初那一代」，只对进入句柄表的分配有意义（bound_owner_id 非 0）。把两者混成一个函数，要么误杀未登记源，要么对版本漂移失明。",
     "AutoDelete 的赋值语义是「先删旧、再接管新」，所以 UnmapInternal 里的释放写成赋空即可；移动赋值必须用 Finish() 取走指针并置空源端，直接拷贝再置空源端会二次释放。BO-16 用「delete data_access 出现次数为 0」把这条规则钉住，避免以后回退到手写 delete。",
-    "BO-16 与 BO-14 共用同一套「::operator new 预留地址 + placement new 两次 + 精确析构」手法，这是本仓库目前复现 ABA 的唯一可靠方式（delete 后地址可能被复用也可能不被复用，不可控）。"
+    "BO-16 与 BO-14 共用同一套「::operator new 预留地址 + placement new 两次 + 精确析构」手法，这是本仓库目前复现 ABA 的唯一可靠方式（delete 后地址可能被复用也可能不被复用，不可控）。",
+    "本证据为当时（提交内自报）记录，未作改写。2026-12-05 在 HEAD ed0767e03 上做源码级复核后发现若干met 结论超出代码实际支撑，故整体撤回其完成证明效力，任务在 doc/resource-handle-task-graph.json 中重开为 status=partial。逐条结论、代码依据与重验要求见 corrections；背景与新执行链见 doc/resource-handle-r4-correction.md。本文件保留原 acceptance/tests/build/notes 作为历史自报，不得再被任何 done 证据引用为前置。"
+  ],
+  "status": "withdrawn",
+  "withdrawn_at": "2026-12-05T14:42:42",
+  "withdrawn_reason": "结论超出代码支撑：判据、身份、逃逸面的关键前提未成立，且任务在权威任务图中重开为 partial。详见 corrections 与 doc/resource-handle-r4-correction.md。",
+  "superseded_by": [
+    "rh4-correct-baseline",
+    "rh4-weakptr-fix",
+    "rh4-buffer-access-contract",
+    "rh4-buffer-family-ibo",
+    "rh4-buffer-family-vab",
+    "rh4-buffer-family-device",
+    "rh4-buffer-family-indirect",
+    "rh4-buffer-consumer-migration"
+  ],
+  "corrections": [
+    {
+      "scope": "acceptance[0] 长期保存的 BDA 不再是无来源的裸数值",
+      "verdict": "not_established",
+      "basis": "BufferAddress 只在 inc/hgl/vk/buffer/BufferAccess.h:18-52 定义并在测试中实例化；仓库内没有任何生产消费者把长期缓存字段换成该类型（GlobalSSBOBufferRegistry、ActiveRowPool、bindless 描述符仍存裸 uint64_t，例如 src/SceneGraph/render/GraphicsContext.cpp:985 的 b.address）。且 :47 的 Resolve() 复核后返回裸 VkDeviceSize，调用方仍可长期保存返回值。本文件 notes 末段已自陈只交付值类型与视图闸门、不改任何消费者的存储字段。",
+      "required": "真正的不逃逸判据在 rh4-buffer-refs 与 rh4-buffer-consumer-migration 验收；在那之前本项不得记为 met。"
+    },
+    {
+      "scope": "acceptance[1] 长期保存的映射指针同样自校验",
+      "verdict": "not_established",
+      "basis": "MappedWindow（:61-99）同样无生产接入；:88 的 IsValid() 只判 ptr_ 与存活令牌，不覆盖 Unmap、映射撤销、内存归还后的指针失效。",
+      "required": "rh4-buffer-access-contract 把映射生命周期（Map/Unmap/退休）纳入判据后重验。"
+    },
+    {
+      "scope": "acceptance[2] 同址重建不得让旧值静默命中",
+      "verdict": "partial",
+      "basis": "判定建立在弱指针重绑正确之上，而 CMCore/inc/hgl/type/Smart.h:365-372 存在把弱引用重绑写成 unref() 的缺陷；BO-16 用例同样用 ::operator new 构造 FakeBuffer，未经生产登记路径（BindHandle 在生产从未调用）。",
+      "required": "rh4-weakptr-fix 之后用真实工厂路径重跑同址重建正例负例。"
+    },
+    {
+      "scope": "acceptance[3] 数据源存活判定与版本判定分工明确",
+      "verdict": "established_narrow",
+      "basis": "存活令牌与槽位代际的分层在代码中确实成立；但这只是职责划分，不构成访问寿命契约：无租约、无在途计数、未绑定线程契约（inc/hgl/core/GenerationalSlotMap.h 与 inc/hgl/core/ResourceControlStore.h 明确为拥有者线程/单线程）。",
+      "required": "在 rh4-buffer-access-contract 中以 ResourceBorrow 加退休环建立寿命契约并写明线程约束。"
+    },
+    {
+      "scope": "acceptance[4] 类型化视图不再手写 new/delete 且交出指针前复核存活",
+      "verdict": "partial",
+      "basis": "inc/hgl/vk/buffer/TypedArrayView.h:294 的 IsValid() 含 IsOwnerAlive()，:301 注释声明取访问器会复核；但 :310-311 的 operator->() 直接返回缓存 data_access 而不复核，:51/:65/:74 的 Begin()/Seek()/Write() 只比较缓存指针边界；inc/hgl/vk/buffer/BufferView.h:141-147 的 GetGPUBuffer() 与 GetWindowData() 仍交出裸指针与裸窗口，写路径继续使用缓存 gpu_buf。逃逸面并未被封住。",
+      "required": "rh4-buffer-access-contract 统一交出可写指针前必须复核，并在 TypedArrayView 与 BufferView 上落实负例。"
+    },
+    {
+      "scope": "acceptance[5] 负例证明闸门确实生效",
+      "verdict": "narrow",
+      "basis": "两处负例扰动的是 IsValid() 与 IsOwnerAlive() 判据本身，未覆盖 operator->、裸指针出口与消费者缓存字段。",
+      "required": "为每个逃逸入口各配一条会失败的断言。"
+    },
+    {
+      "scope": "acceptance[6] 既有矩阵零回归",
+      "verdict": "narrow",
+      "basis": "无未保活逃逸的计数判据（GetUnleasedPeekCount 归零）只在测试场景内成立；生产消费者尚未接入句柄与租约，矩阵无法覆盖真实逃逸。",
+      "required": "跨家族消费者迁移完成后，用生产场景计数复验。"
+    },
+    {
+      "scope": "结构门禁复核范围",
+      "verdict": "narrow",
+      "basis": "scripts/ci/check-resource-task-evidence.ps1 只校验证据 JSON 的字段完整性、提交可追溯性与测试记录形式；它不解释被测语义。本文件此前得到的 PASS 结论只能证明记录合规，不能证明结论成立。",
+      "required": "后续验收必须以生产调用路径上的行为断言为准，并在 doc/resource-handle-r4-correction.md 的更正项关闭后重跑。"
+    },
+    {
+      "scope": "原始日志可复核性",
+      "verdict": "not_reproducible_from_repo",
+      "basis": "本文件 tests[].log 指向 logs/ 路径。仓库 .gitignore:2 为 *.log，logs/ 目录从未入库（git log -- logs 无记录），因此提交内无法独立复核原始输出；结构门禁只读取 JSON 内的日志路径与摘要字段，不检查文件是否存在。",
+      "required": "后续步骤的证据必须给出可在当前 HEAD 上重放的验证命令（重建并直接运行测试可执行文件，或 pwsh 自测脚本），并优先引用提交内可审的文档与测试源码作为断言依据。"
+    }
   ]
 }

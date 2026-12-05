@@ -844,6 +844,76 @@
     "本步只做「工厂出口参数不可漂移」，不含句柄化。范围改派已在 plan.md 记录：CreateVAB/Create{UBO,SSBO,INBO} 改返回 BufferHandle、Borrow/Resolve/Release 全族、删除 rm_buffers 与 ClearAllBuffers 必须与约 36 处调用者原子迁移，且这些使用点大多依赖rh4-decouple-access 的自校验地址/窗口类型，故并入 rh4-buffer-refs 执行。",
     "为什么把 usage 收敛成函数：它是唯一一类「少一个能力位只在真机 copy 时才暴露」的漂移，而 staged 分支本来就是手拼结构体、最容易漏。收敛后 BO-15 能用源码契约把「不许再手写掩码」钉住。",
     "实测中发现并修正的一处自造错误：给命名重载的 GPUDeviceLocal 分支替换掩码时，把 memory_name 的声明也一并重复插入，编译期 C2374 直接暴露；最终实现保留原有声明顺序。",
-    "范围声明：UBO/SSBO/INBO 的 usage 掩码仍由 VulkanDevice::Create* 内部构造，本步未改动；间接缓冲本来就有 extra_usage 参数与 CreateBuffer 对称，无需收敛。VAB 是当时唯一存在「同一语义三份手写掩码」的家族。"
+    "范围声明：UBO/SSBO/INBO 的 usage 掩码仍由 VulkanDevice::Create* 内部构造，本步未改动；间接缓冲本来就有 extra_usage 参数与 CreateBuffer 对称，无需收敛。VAB 是当时唯一存在「同一语义三份手写掩码」的家族。",
+    "本证据为当时（提交内自报）记录，未作改写。2026-12-05 在 HEAD ed0767e03 上做源码级复核后发现若干met 结论超出代码实际支撑，故整体撤回其完成证明效力，任务在 doc/resource-handle-task-graph.json 中重开为 status=partial。逐条结论、代码依据与重验要求见 corrections；背景与新执行链见 doc/resource-handle-r4-correction.md。本文件保留原 acceptance/tests/build/notes 作为历史自报，不得再被任何 done 证据引用为前置。"
+  ],
+  "status": "withdrawn",
+  "withdrawn_at": "2026-12-05T14:42:42",
+  "withdrawn_reason": "结论超出代码支撑：判据、身份、逃逸面的关键前提未成立，且任务在权威任务图中重开为 partial。详见 corrections 与 doc/resource-handle-r4-correction.md。",
+  "superseded_by": [
+    "rh4-correct-baseline",
+    "rh4-weakptr-fix",
+    "rh4-buffer-access-contract",
+    "rh4-buffer-family-ibo",
+    "rh4-buffer-family-vab",
+    "rh4-buffer-family-device",
+    "rh4-buffer-family-indirect",
+    "rh4-buffer-consumer-migration"
+  ],
+  "corrections": [
+    {
+      "scope": "acceptance[0] VAB 的 usage 收敛成唯一口径",
+      "verdict": "partial",
+      "basis": "VAB 自身的创建路径已收敛；UBO/SSBO/INBO/间接缓冲仍由 src/SceneGraph/module/BufferManager.cpp 的宏工厂各自拼装 usage，双轨追踪仍在：inc/hgl/graph/module/BufferManager.h:26 rm_buffers、:50-52 Add/Get/Release(BufferOwner*)、:93 ClearAllBuffers()，且裸 VAB*/UBO/SSBO/INBO 工厂未删除。",
+      "required": "分家族收敛在 rh4-buffer-family-ibo / -vab / -device / -indirect 完成，双轨删除在 rh4-buffer-consumer-migration 完成。"
+    },
+    {
+      "scope": "acceptance[1] 修复 staged 分支漏写 usage 的真实缺陷",
+      "verdict": "established_narrow",
+      "basis": "该处代码改动与用例可核，属真实缺陷修复；但不构成工厂层已闭环。",
+      "required": "无（保留为已完成的局部事实）。"
+    },
+    {
+      "scope": "acceptance[2] 不再重复追踪同一份分配",
+      "verdict": "not_established",
+      "basis": "BufferManager 仍同时用 rm_buffers（AutoIdObjectManager）与句柄注册表两套容器追踪载荷；本步只避免 VAB 路径的重复登记，容器层的双轨并未消除，Release(BufferOwner*) 与 ClearAllBuffers() 两条清理路径仍与注册表退休路径并存。",
+      "required": "rh4-buffer-consumer-migration 删除 rm_buffers 双轨并统一清理入口后方可声明该项。"
+    },
+    {
+      "scope": "acceptance[3] 调试名不再取载荷指针值",
+      "verdict": "established_narrow",
+      "basis": "代码与用例可核。",
+      "required": "无。"
+    },
+    {
+      "scope": "acceptance[4] UBO/SSBO/INBO 创建宏先判空再解引用",
+      "verdict": "established_narrow",
+      "basis": "判空改动成立，但工厂仍返回裸 BufferOwner*、不进句柄注册表、不做 BindHandle，所以设备缓冲工厂已句柄化并未成立。",
+      "required": "设备缓冲家族迁移（rh4-buffer-family-device）接管后重验。"
+    },
+    {
+      "scope": "acceptance[5] 负例证明断言咬合",
+      "verdict": "narrow",
+      "basis": "负例扰动面局限于 VAB usage 与判空，未覆盖双轨容器与句柄绑定缺失。",
+      "required": "重开时补同一分配被两轨同时追踪、工厂未绑定句柄两条负例。"
+    },
+    {
+      "scope": "acceptance[6] 既有矩阵零回归",
+      "verdict": "narrow",
+      "basis": "src/SceneGraph/module/BufferManager.cpp:84/92/101 的 CreateIBO 注册事务在 CommitRegistration 之后没有 BindHandle 调用（全仓库仅测试辅助调用），因此注册句柄与载荷身份的连接从未在矩阵中被执行；零回归只说明旧行为未被破坏，不说明新契约生效。",
+      "required": "以生产路径断言 handle 有效且与注册表一致（除 GetUnleasedPeekCount 外还需身份断言）。"
+    },
+    {
+      "scope": "结构门禁复核范围",
+      "verdict": "narrow",
+      "basis": "scripts/ci/check-resource-task-evidence.ps1 只校验证据 JSON 的字段完整性、提交可追溯性与测试记录形式；它不解释被测语义。本文件此前得到的 PASS 结论只能证明记录合规，不能证明结论成立。",
+      "required": "后续验收必须以生产调用路径上的行为断言为准，并在 doc/resource-handle-r4-correction.md 的更正项关闭后重跑。"
+    },
+    {
+      "scope": "原始日志可复核性",
+      "verdict": "not_reproducible_from_repo",
+      "basis": "本文件 tests[].log 指向 logs/ 路径。仓库 .gitignore:2 为 *.log，logs/ 目录从未入库（git log -- logs 无记录），因此提交内无法独立复核原始输出；结构门禁只读取 JSON 内的日志路径与摘要字段，不检查文件是否存在。",
+      "required": "后续步骤的证据必须给出可在当前 HEAD 上重放的验证命令（重建并直接运行测试可执行文件，或 pwsh 自测脚本），并优先引用提交内可审的文档与测试源码作为断言依据。"
+    }
   ]
 }

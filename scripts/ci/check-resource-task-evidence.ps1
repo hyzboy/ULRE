@@ -7,6 +7,9 @@
     核对的部分**，不代替人工判断验收语义是否成立：
 
       · 前置任务逐项声明 done 且有证据
+      · 证据文件自身 status 必须是 done（缺省按 done）；声明 withdrawn/partial 即拒绝
+      · corrections 逐条必须写清 scope/verdict/basis/required，且与 status=done 互斥
+      · 本任务与其前置在权威任务图中显式声明的 status 必须是 done（图↔证据交叉核验）
       · 验收条目非空、状态为 met、附具体证据（"x"、"略"之类笼统表述一律拒绝）
       · 命令/测试名/交付路径不含占位符：<each target>、<cfg>、^(16 targets)$ 等一律拒绝
       · 实现任务：提交对象存在、是 HEAD 祖先、改动包含声明的源文件
@@ -22,6 +25,8 @@
 
     任何一项不满足即 FAIL 且退出码 1；不提供 --force 之类的绕过开关。
     门禁通过只表示证据结构齐全，不表示验收结论正确。
+    注意：tests[].log 指向的 logs/ 目录被 .gitignore 的 *.log 排除、从未入库，门禁只校验
+    JSON 内的记录字段，既不读取也不检查这些日志文件是否存在。复核结论请重跑验证命令。
 
 .PARAMETER Evidence
     证据 JSON 文件路径。格式见 doc/resource-handle-evidence-gate.md。
@@ -250,6 +255,40 @@ if (@("implementation", "investigation", "push") -notcontains $kind) {
     Fail "kind 必须是 implementation/investigation/push，实际 '$kind'"
 }
 
+# 证据文件可声明 status（缺省按 done 处理，以兼容既有证据）。一旦显式声明为
+# withdrawn/partial，本文件就不再是「完成证明」：引用它为前置的任务会随之失败。
+$docStatus = Text $doc "status"
+if ($docStatus -eq "") { $docStatus = "done" }
+if (@("done", "withdrawn", "partial") -notcontains $docStatus) {
+    Fail "证据 status '$docStatus' 非法：只能是 done/withdrawn/partial（缺省按 done）"
+}
+elseif ($docStatus -ne "done") {
+    Fail "证据文件 status='$docStatus'：已撤回或部分完成的证据不能证明任务完成"
+}
+
+# corrections 是更正记录：存在就必须逐条写清「针对什么、结论如何、依据、重验要求」。
+if (Has $doc "corrections") {
+    $corrections = @($doc.corrections)
+    if ($corrections.Count -gt 0) {
+        $ci = 0
+        foreach ($c in $corrections) {
+            ++$ci
+            foreach ($field in @("scope", "verdict", "basis", "required")) {
+                $cv = Text $c $field
+                if ($cv -eq "") {
+                    Fail "corrections[$ci] 缺 $field 字段"
+                }
+                elseif ((IsGeneric $cv) -or ((PlaceholderHit $cv) -ne "")) {
+                    Fail "corrections[$ci].$field 过于笼统或含占位符：'$cv'"
+                }
+            }
+        }
+        if ($docStatus -eq "done") {
+            Fail "证据含 $($corrections.Count) 条 corrections 却仍标 done：有更正记录说明原结论不可信"
+        }
+    }
+}
+
 # ── 2. 验收条目 ─────────────────────────────────────────────────────────────
 $acceptance = NonEmptyArray $doc "acceptance"
 if ($acceptance.Count -eq 0) {
@@ -314,6 +353,18 @@ if ($null -ne $graphTasks) {
             ++$badPre
         }
 
+        # 权威任务图里的 status 是交叉核验：证据自报 done 不算，图也须 done。
+        # 缺省视为 done（既有节点未逐一声明）。
+        $graphStatus = Text $graphTask "status"
+        if ($graphStatus -ne "" -and @("planned", "partial", "withdrawn", "done", "blocked") -notcontains $graphStatus) {
+            Fail "任务 $task 的图内 status '$graphStatus' 非法：只能是 planned/partial/withdrawn/done/blocked"
+            ++$badPre
+        }
+        elseif ($graphStatus -ne "" -and $graphStatus -ne "done") {
+            Fail "任务 $task 在权威任务图中 status='$graphStatus'（非 done）：证据不得单方面声明完成"
+            ++$badPre
+        }
+
         $expected = @(NonEmptyArray $graphTask "prerequisites" |
                         ForEach-Object { ([string]$_).Trim() } |
                         Where-Object { $_ -ne "" })
@@ -348,6 +399,20 @@ if ($null -ne $graphTasks) {
                 ++$badPre
                 continue
             }
+            # 交叉核验权威任务图：图中该前置若显式声明非 done，证据自报 done 不成立。
+            if ($graphTasks.ContainsKey($id)) {
+                $preStatus = Text $graphTasks[$id] "status"
+                if ($preStatus -ne "" -and @("planned", "partial", "withdrawn", "done", "blocked") -notcontains $preStatus) {
+                    Fail "前置 $id 的图内 status '$preStatus' 非法：只能是 planned/partial/withdrawn/done/blocked"
+                    ++$badPre
+                    continue
+                }
+                if ($preStatus -ne "" -and $preStatus -ne "done") {
+                    Fail "前置 $id 在权威任务图中 status='$preStatus'（非 done）：自报 done 与任务图冲突"
+                    ++$badPre
+                    continue
+                }
+            }
             if ($status -ne "done") {
                 Fail "前置 $id 尚未 done（实际 '$status'）：依赖未满足不得声明本任务完成"
                 ++$badPre
@@ -357,6 +422,23 @@ if ($null -ne $graphTasks) {
                 Fail "前置 $id 标记 done 但没有证据引用"
                 ++$badPre
                 continue
+            }
+
+            # 撤回过的证据即使被改写成 "commit xxx" 形式引用，也依然是无效前置：
+            # 按约定路径查该任务的证据文件，若其 status 非 done 直接判定依赖未满足。
+            $stdEv = Join-Path $RepoRoot ("scripts\ci\evidence\{0}.json" -f $id)
+            if (Test-Path -LiteralPath $stdEv) {
+                try {
+                    $stdDoc = Get-Content -LiteralPath $stdEv -Raw | ConvertFrom-Json
+                    $stdStatus = Text $stdDoc "status"
+                    if ($stdStatus -eq "") { $stdStatus = "done" }
+                    if ($stdStatus -ne "done") {
+                        Fail "前置 $id 的证据文件 status='$stdStatus'（非 done）：已撤回或部分完成的证据不能充当已满足的依赖"
+                        ++$badPre
+                        continue
+                    }
+                }
+                catch { }   # 解析失败交由下方证据链递归处理
             }
 
             # 证据链：优先按「该任务的证据 JSON 再次通过门禁」验证；

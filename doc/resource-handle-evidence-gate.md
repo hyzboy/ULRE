@@ -12,9 +12,11 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 退出码 0 = 证据结构齐全；1 = 任一项缺失、过期或被绕过，任务不得标记 done。
 没有 `--force`、`--skip` 之类的绕过开关。
 
-权威任务图：`doc/resource-handle-task-graph.json`（115 项 / 442 条依赖）。
+权威任务图：`doc/resource-handle-task-graph.json`（127 项 / 500 条依赖）。
 门禁从它读取「本任务应有哪些前置」，**不再采信证据文件自报的前置集合**；
 缺项、多项、未知任务一律 FAIL。
+任务图同时是任务状态的唯一权威来源：证据文件不得单方面把自己（或它的前置）声明为完成，
+见 §1.1。
 
 ## 1. 证据格式
 
@@ -82,6 +84,47 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 
 外部工具工程需显式 `"external": true`，否则要求 `expected_sha == HEAD`。
 
+## 1.1 状态与更正字段（`rh4-correct-baseline` 引入）
+
+证据文件与任务图节点都可带 `status`。**证据缺省按 `done` 处理**，历史证据不需要回填字段。
+
+```json
+{
+  "task": "rh4-decouple-identity",
+  "status": "withdrawn",
+  "withdrawn_at": "2026-12-05T14:20:00",
+  "withdrawn_reason": "复核发现版本身份未参与判定，句柄绑定仅存在于测试代码",
+  "superseded_by": [ "rh4-weakptr-fix", "rh4-buffer-access-contract" ],
+  "corrections": [
+    {
+      "scope": "验收条款「绑定身份复核不再解引用载荷裸指针」",
+      "verdict": "不成立",
+      "basis": "inc/hgl/vk/buffer/BufferView.h:132-138 只判 owner_id 非零与弱引用可锁",
+      "required": "用版本字段参与判定，并补能区分同址重建的结构测试"
+    }
+  ]
+}
+```
+
+| 字段 | 取值 | 门禁行为 |
+| :--- | :--- | :--- |
+| `status` | 证据：`done` / `withdrawn` / `partial` | 非 `done` 一律拒绝充当完成证据 |
+| `withdrawn_at` | 本地 ISO 秒级时间 | 仅在声明撤回时校验格式 |
+| `withdrawn_reason` | 具体说明 | 过短或写成 `已验证`/`N/A` 之类即拒绝 |
+| `superseded_by` | 任务 id 数组 | 逐项必须存在于权威任务图 |
+| `corrections[]` | 每条含 `scope`/`verdict`/`basis`/`required` | 四字段缺一不可，且各自不得笼统或含占位符 |
+| 任务图节点 `status` | `planned` / `partial` / `withdrawn` / `done` / `blocked` | 非法值拒绝；证据自报完成时该节点必须为 `done` |
+
+三条连带规则，用来堵住「换了个字段继续宣称完成」：
+
+- `corrections` 非空却仍标 `done` → 拒绝（有更正记录说明原结论不可信）；
+- 前置节点在图内 `status` 非 `done` → 拒绝，即使证据自报该前置 `done`；
+- 前置的约定路径证据文件（`scripts/ci/evidence/<id>.json`）为非 `done` → 拒绝，
+  即使证据把该前置的 `evidence` 字段改写成提交引用。
+
+撤回示例见 `scripts/ci/evidence/rh4-decouple-identity.json` 等三份文件，
+更正内容汇总见 `doc/resource-handle-r4-correction.md`。
+
 ## 2. 自动校验的规则
 
 | 规则 | 为什么必须自动核对 |
@@ -104,23 +147,44 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 | 改动 `inc/hgl/core|vk|ecs|math` 公共头须有 build-bridge 测试证据 | 公共头的 ABI/桥接影响只在双配置下暴露 |
 | 调查交付文件存在、已被 git 跟踪且无未提交漂移 | 只写在本地磁盘的报告随时可被改写 |
 | 推送远端 ref == 期望完整 SHA 且 `exit_code=0` | 部分推送成功不等于全部完成；短 SHA 无法核对 |
+| 证据 `status` 合法，`withdrawn` / `partial` 拒绝充当完成证据 | 复核发现结论不实时必须能撤回，而不是留着继续被当成已满足依赖 |
+| `withdrawn_reason` 具体、`superseded_by` 逐项在图中 | 只写「已作废」等于没说，接手者找不到替代路径 |
+| `corrections[]` 四字段齐备且各自具体 | 只写结论不写代码位置与要求的更正无法复核 |
+| `corrections` 非空却标 `done` 即拒绝 | 同一条证据不能既承认有错又宣称完成 |
+| 证据自报完成时，任务图内该节点 `status=done` | 否则「证据单方面宣布完成」可绕开任务图与计划 |
+| 前置节点图内 `status` 合法且为 `done`；前置的约定路径证据非 `done` 亦拒绝 | 把撤回过的证据改写成提交引用，曾是唯一未被堵住的传播路径 |
 
 `scripts/ci/test-resource-task-evidence.ps1` 在临时沙箱（自建 `.git`、两个构建目录的假
 `*.vcxproj` 目标清单与假 CTest 清单、以及 `out\Windows_64_Debug` 下的假 exe）里跑
-54 个用例 + 任务图完整性共 55 项断言：7 个正例（调查、单配置实现、公共头双配置、推送、
-pwsh 脚本证据、GPU 完整记录、直接跑 exe 的双配置证据）
-必须 PASS，47 个负例必须被拒绝并点名原因，其中多条直接复现本次审计在历史证据里
-发现的写法（`--target <each target>`、`-R ^(16 resource targets)$`、未来
-`verified_at`、`--target x` 的调查构建、`TestX (bridge)` 自造测试名），另有
-4 条专门堵「直接跑 exe」这条路可能留下的口子（exe 不在 out 目录、exe 名与测试名不符、
-exe 不存在、公共头只有 build 配置的直接证据）。
-脚本同时校验任务图自身（115 节点 / 442 边 / 无环 / `rh11-push-remotes`
-依赖其余全部 114 项）。
+**共 73 项断言**：8 个正例（调查、单配置实现、公共头双配置、推送、pwsh 脚本证据、
+GPU 完整记录、直接跑 exe 的双配置证据、带 `status=done` 的实现证据）必须 PASS，
+55 个负例必须被拒绝并点名原因（编号 N1–N57，N30/N34 已并入其他用例），其中多条直接
+复现本次审计在历史证据里发现的写法（`--target <each target>`、`-R ^(16 resource targets)$`、
+未来 `verified_at`、`--target x` 的调查构建、`TestX (bridge)` 自造测试名），
+另有 4 条专门堵「直接跑 exe」这条路可能留下的口子（exe 不在 out 目录、exe 名与测试名不符、
+exe 不存在、公共头只有 build 配置的直接证据），以及 8 条状态类负例（图内/证据内
+非法状态、撤回证据、`partial` 证据、撤回传染前置、更正字段缺失、更正与 `done` 共存）。
+另有 3 项断言把仓库内 `scripts/ci/evidence/` 下的真实证据逐个送门禁观察，并要求
+`rh4-decouple-identity` / `-factories` / `-access` 三份必须被拒绝——防止「把证据改到能通过」
+这种自欺式修复。
+
+脚本还包含两组任务图核验：G1 校验图自身（127 节点 / 500 边 / 无环 / 无重复 id /
+无悬空依赖 / `rh11-push-remotes` 依赖其余全部 126 项），并用含环、含悬空依赖、
+含重复 id 的三份合成反例证明检查不是空转；G2 把图内声明了 `status` 的节点与
+`scripts/ci/evidence/` 下的证据文件逐份交叉核验（`done` 节点必须有约定路径证据且证据为
+`done`，非 `done` 节点不得有 `done` 证据，证据不得指向图中不存在的任务，必要边必须在、
+禁止边必须不在），并用两组合成矛盾（状态与证据互斥、孤儿证据、缺边/多边）验证该检查会报错。
 
 ## 3. 明确不校验的部分
 
 - 验收条目写得对不对、测试是否真的覆盖该场景。这仍需人工审查；脚本只保证
-  「声称的场景」有对应交付物。
+  「声称的场景」有对应交付物。**门禁 PASS 只代表证据结构完整且可复现，不代表语义验收
+  通过**——`rh4-decouple-*` 三步正是在门禁 PASS 的情况下被复核出部分实现的。
+- **原始构建/测试日志不可复核**：`.gitignore` 第 2 行是 `*.log`，`logs/` 从未入库，
+  历史证据里「日志显示 0 failed」这类表述在当前工作副本上无法验证。门禁因此**不**新增
+  「log 文件必须存在」这条规则（它会误杀 17 份使用 `logs/` 表述的历史 `done` 证据），
+  而是要求新证据把可复现信息写进 `command` 与 `exit_code`。是否把日志入库（或改用仓库内
+  短摘要文件）留待 R4 之后决策。
 - 会话 SQL 的真实状态。前置必须经任务图 + 证据链验证，但「证据文件是否真的由
   该步执行产生」仍需复核；每个任务仍按 `rh0-reaudit` 的方式对照源码。
 - 性能、真实 GPU 行为、外部工具是否实际加载。这些由对应验收步骤与真机证据负责。

@@ -12,13 +12,19 @@
       P3 实现任务（公共头双配置）  P4 推送任务
       P5 pwsh 脚本测试证据     P6 GPU 测试完整记录
       P7 直接运行 exe 的双配置证据（不经 CTest）
+      P8 显式声明 status=done 的证据
     负例（必须 REJECT 且点名原因）：
-      N1–N49 覆盖结构、前置、构建、时间戳、占位符、目标真实性、
+      N1–N57 覆盖结构、前置、构建、时间戳、占位符、目标真实性、
       测试可复现性（含直接 exe 路径/命名/存在性）、
-      测试可复现性、GPU 有界性与设备记录、未提交漂移、远端 SHA。
-      G1 校验权威任务图自身完整性（119/455/无环/推送全量依赖）。
+      测试可复现性、GPU 有界性与设备记录、未提交漂移、远端 SHA、
+      证据/任务图 status 与 corrections（N50–N57）。
+      G1 校验权威任务图自身完整性（127/500/无环/推送全量依赖），
+      并用合成图反例证明「含环」「悬空依赖」确实会被点名；
+      G2 交叉核验任务图 status 与 scripts/ci/evidence/*.json 是否互相矛盾
+      （撤回的证据不得仍标 done、声明 done 的节点必须有证据、关键依赖边存在、
+      已撤销的反向依赖不得复现），同样带合成反例。
     沙箱存在时另跑 `scripts/ci/evidence/rh*.json`（若已入库）作真实样本观察，
-    该部分只打印结论、不参与断言。
+    并断言本轮撤回的三份 rh4-decouple 证据必须被拒绝。
 
     为什么负例比正例多：本门禁存在的唯一理由是防自报完成。凡是「填个大概
     也能过」的口子，都必须有一个用例把它堵住。
@@ -81,6 +87,39 @@ function Expect([string]$case, $result, [int]$exitCode, [string[]]$needles) {
     }
 }
 
+# 任务图类断言：不经过门禁进程，直接检查函数返回的问题清单
+function Expect-NoProblems([string]$case, [object[]]$problems, [string]$okText) {
+    if (@($problems).Count -eq 0) {
+        Write-Host ("  OK    {0,-44} {1}" -f $case, $okText) -ForegroundColor Green
+        $script:passed++
+        return
+    }
+    Write-Host "  BAD   $case" -ForegroundColor Red
+    foreach ($p in @($problems)) {
+        $failures.Add("$case 意外报告：$p")
+        Write-Host "        - $p" -ForegroundColor DarkGray
+    }
+}
+
+function Expect-Problems([string]$case, [object[]]$problems, [string[]]$needles) {
+    $joined = @($problems) -join "`n"
+    $ok = $true
+    foreach ($n in $needles) {
+        if ($joined -notlike "*$n*") {
+            $failures.Add("$case 未报告：$n")
+            $ok = $false
+        }
+    }
+    if ($ok) {
+        Write-Host ("  OK    {0,-44} REJECTED" -f $case) -ForegroundColor Green
+        $script:passed++
+    }
+    else {
+        Write-Host "  BAD   $case" -ForegroundColor Red
+        Write-Host "        $($joined -replace "`n", ' / ')" -ForegroundColor DarkGray
+    }
+}
+
 # ── 沙箱：一个最小可核验的「仓库」 ──────────────────────────────────────────
 New-Item -ItemType Directory -Force -Path $evDir | Out-Null
 
@@ -101,9 +140,14 @@ Set-Content -LiteralPath (Setup "scripts\ci\helper.ps1") -Value "# helper" -Enco
 @'
 {
   "tasks": [
-    { "id": "rh0-audit",  "kind": "investigation",  "prerequisites": [] },
-    { "id": "rh2-impl",   "kind": "implementation", "prerequisites": ["rh0-audit"] },
-    { "id": "rh2-pub",    "kind": "implementation", "prerequisites": ["rh2-impl"] },
+    { "id": "rh0-audit",  "kind": "investigation",  "prerequisites": [], "status": "done" },
+    { "id": "rh2-impl",   "kind": "implementation", "prerequisites": ["rh0-audit"], "status": "done" },
+    { "id": "rh2-pub",    "kind": "implementation", "prerequisites": ["rh2-impl"], "status": "done" },
+    { "id": "rh2-hold",   "kind": "implementation", "prerequisites": ["rh0-audit"], "status": "partial" },
+    { "id": "rh2-dep",    "kind": "implementation", "prerequisites": ["rh2-hold"], "status": "done" },
+    { "id": "rh2-bad",    "kind": "implementation", "prerequisites": ["rh0-audit"], "status": "completed" },
+    { "id": "rh2-evi",    "kind": "implementation", "prerequisites": ["rh0-audit"] },
+    { "id": "rh2-evd",    "kind": "implementation", "prerequisites": ["rh2-evi"], "status": "done" },
     { "id": "rh11-push",  "kind": "push",           "prerequisites": ["rh2-pub"] }
   ]
 }
@@ -122,6 +166,17 @@ Set-Content -LiteralPath (Setup "lib.h") -Value "// lib" -Encoding utf8
 & git -C $sandbox add -A | Out-Null
 & git -C $sandbox -c commit.gpgsign=false commit -q -m "rh2-impl：实现" | Out-Null
 $commitB = (& git -C $sandbox rev-parse HEAD).Trim()
+
+# 供 status 相关负例使用：主题以 rh2-hold / rh2-evi 开头，且改动了 lib.h
+Set-Content -LiteralPath (Setup "lib.h") -Value "// lib v2" -Encoding utf8
+& git -C $sandbox add -A | Out-Null
+& git -C $sandbox -c commit.gpgsign=false commit -q -m "rh2-hold：部分实现" | Out-Null
+$commitD = (& git -C $sandbox rev-parse HEAD).Trim()
+
+Set-Content -LiteralPath (Setup "lib.h") -Value "// lib v3" -Encoding utf8
+& git -C $sandbox add -A | Out-Null
+& git -C $sandbox -c commit.gpgsign=false commit -q -m "rh2-evi：旧实现（后撤回）" | Out-Null
+$commitE = (& git -C $sandbox rev-parse HEAD).Trim()
 
 Set-Content -LiteralPath (Setup "inc\hgl\core\Widget.h") -Value "// widget" -Encoding utf8
 & git -C $sandbox add -A | Out-Null
@@ -437,7 +492,7 @@ Expect "N38 源文件不在任何提交中" (Invoke-Gate "n38" $d) 1 @("树中�
 Set-Content -LiteralPath (Setup "lib.h") -Value "// 验证后又改了，未提交" -Encoding utf8
 $d = ImplBase "rh2-impl" $commitB @("lib.h")
 Expect "N39 源文件有未提交漂移" (Invoke-Gate "n39" $d) 1 @("未提交改动")
-Set-Content -LiteralPath (Setup "lib.h") -Value "// lib" -Encoding utf8
+& git -C $sandbox checkout -- lib.h | Out-Null   # 恢复到 HEAD，避免污染后续用例
 
 # ── N40：公共头缺双配置 ───────────────────────────────────────────────────
 $d = ImplBase "rh2-pub" $commitC @("inc/hgl/core/Widget.h")
@@ -482,18 +537,85 @@ $bad2 = $pushDoc.Clone()
 $bad2["remotes"] = @(@{ remote = "github"; ref = "refs/heads/feat/x"; expected_sha = $headSha.Substring(0, 7); actual_sha = $headSha.Substring(0, 7); exit_code = 0 })
 Expect "N45 expected_sha 非完整 SHA" (Invoke-Gate "n45" $bad2) 1 @("不是完整提交 SHA")
 
+# ── P8：显式声明 status=done 的证据仍然合法 ──────────────────────────────
+$p8 = ImplBase "rh2-impl" $commitB @("lib.h")
+$p8["status"] = "done"
+Expect "P8 显式 status=done 合法" (Invoke-Gate "p8" $p8) 0 @()
+
+# ── N50：任务图把本任务标为 partial，证据却自报完成 ──────────────────────
+Expect "N50 图内 status=partial 却声明完成" (Invoke-Gate "n50" (ImplBase "rh2-hold" $commitD @("lib.h"))) 1 @("在权威任务图中 status='partial'")
+
+# ── N51：前置在任务图中只是 partial ──────────────────────────────────────
+$n51 = ImplBase "rh2-dep" $commitD @("lib.h")
+$n51["prerequisites"] = @(@{ id = "rh2-hold"; status = "done"; evidence = "commit $commitD"; commit = $commitD })
+Expect "N51 前置图内 status=partial" (Invoke-Gate "n51" $n51) 1 @("前置 rh2-hold 在权威任务图中 status='partial'")
+
+# ── N52：证据自身标记 withdrawn ──────────────────────────────────────────
+$n52 = ImplBase "rh2-impl" $commitB @("lib.h")
+$n52["status"] = "withdrawn"
+Expect "N52 已撤回证据不能证明完成" (Invoke-Gate "n52" $n52) 1 @("已撤回或部分完成的证据不能证明任务完成")
+
+# ── N53：证据 status 取值非法 ────────────────────────────────────────────
+$n53 = ImplBase "rh2-impl" $commitB @("lib.h")
+$n53["status"] = "closed"
+Expect "N53 证据 status 非法取值" (Invoke-Gate "n53" $n53) 1 @("证据 status 'closed' 非法")
+
+# ── N54：写了 corrections 却仍标 done ────────────────────────────────────
+$n54 = ImplBase "rh2-impl" $commitB @("lib.h")
+$n54["corrections"] = @(
+    @{
+        scope    = "验收项 3 的句柄绑定结论"
+        verdict  = "不成立：生产工厂从未回填句柄"
+        basis    = "全仓 BindHandle 调用点仅 src/ecs/tests/TestBufferHandleLifecycle.cpp:133"
+        required = "在生产注册事务内绑定句柄并由测试覆盖"
+    }
+)
+Expect "N54 含 corrections 却标 done" (Invoke-Gate "n54" $n54) 1 @("却仍标 done")
+
+# ── N55：corrections 字段缺失 ────────────────────────────────────────────
+$n55 = ImplBase "rh2-impl" $commitB @("lib.h")
+$n55["status"] = "withdrawn"
+$n55["corrections"] = @(
+    @{ scope = "验收项 4 的绑定版本判据"; verdict = "不成立：IsBindingValid 不比较 bound_version" }
+)
+Expect "N55 corrections 缺 basis/required" (Invoke-Gate "n55" $n55) 1 @("corrections", "缺 basis 字段", "缺 required 字段")
+
+# ── N56：任务图 status 取值非法 ──────────────────────────────────────────
+Expect "N56 图内 status 非法取值" (Invoke-Gate "n56" (ImplBase "rh2-bad" $commitD @("lib.h"))) 1 @("图内 status 'completed' 非法")
+
+# ── N57：撤回过的证据被改写成 commit 引用 ────────────────────────────────
+$staleEv = Join-Path $sandbox "scripts\ci\evidence\rh2-evi.json"
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $staleEv) | Out-Null
+Set-Content -LiteralPath $staleEv -Encoding utf8 -Value (@{ task = "rh2-evi"; status = "withdrawn" } | ConvertTo-Json)
+$n57 = ImplBase "rh2-evd" $commitE @("lib.h")
+$n57["prerequisites"] = @(@{ id = "rh2-evi"; status = "done"; evidence = "commit $commitE"; commit = $commitE })
+Expect "N57 撤回证据不得充当已满足前置" (Invoke-Gate "n57" $n57) 1 @("前置 rh2-evi 的证据文件 status='withdrawn'")
+
 # ── 真实回归：本次审计发现的坏样本必须被拒绝 ─────────────────────────────
-Write-Host "-- 真实历史样本（仅供观察，不参与断言）--"
+Write-Host "-- 真实历史样本 --"
 $evReal = Join-Path $repoRoot "scripts\ci\evidence"
+$verdicts = @{}
 if (Test-Path -LiteralPath $evReal) {
     foreach ($f in @(Get-ChildItem -LiteralPath $evReal -Filter "rh*.json" | Sort-Object Name)) {
         $out = & pwsh -NoProfile -File $gate -Evidence $f.FullName 2>&1
-        $verdict = if ($LASTEXITCODE -eq 0) { "PASS  " } else { "REJECT" }
+        $code = $LASTEXITCODE
+        $verdicts[$f.BaseName] = @{ Code = $code; Out = ($out -join "`n") }
+        $verdict = if ($code -eq 0) { "PASS  " } else { "REJECT" }
         $why = ""
-        if ($LASTEXITCODE -ne 0) {
-            $why = (@($out | Where-Object { $_ -match '^\s+FAIL\s' } | Select-Object -First 1) -replace '^\s+FAIL\s+', '')
+        if ($code -ne 0) {
+            $first = @($out | Where-Object { $_ -match '^\s+FAIL\s' } | Select-Object -First 1)
+            if ($first.Count -gt 0) { $why = ([string]$first[0] -replace '^\s+FAIL\s+', '') }
         }
         Write-Host ("  {0}  {1,-32} {2}" -f $verdict, $f.BaseName, $why) -ForegroundColor Gray
+    }
+    # 撤回过的证据必须被拒绝（这是本轮更正的核心可验证结果）
+    foreach ($id in @("rh4-decouple-identity", "rh4-decouple-factories", "rh4-decouple-access")) {
+        if ($verdicts.ContainsKey($id)) {
+            Expect "真实样本 $id 已撤回" $verdicts[$id] 1 @("已撤回或部分完成的证据不能证明任务完成")
+        }
+        else {
+            $failures.Add("真实样本缺失证据文件：scripts/ci/evidence/$id.json")
+        }
     }
 }
 else {
@@ -502,71 +624,219 @@ else {
 
 Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
 
-# ── G1：权威任务图自身完整性（节点/边/无环/推送依赖全量）─────────────────
+# ── G1/G2：权威任务图完整性 + 图↔证据交叉核验 ─────────────────────────────
 Write-Host ""
 Write-Host "-- 权威任务图 --"
+
+function Get-NodeStatus([object]$node) {
+    $prop = $node.PSObject.Properties['status']
+    if ($null -eq $prop) { return "" }
+    return [string]$prop.Value
+}
+
+# 任务图自身的结构不变量：id 唯一、规模锁定、无悬空引用、无环、推送任务依赖全量。
+function Test-GraphIntegrity {
+    param(
+        [object[]]$Tasks,
+        [int]$WantNodes,
+        [int]$WantEdges,
+        [int]$WantPushDeps,
+        [string]$PushId = "rh11-push-remotes"
+    )
+    $problems = @()
+    $ids      = @{}
+    $deps     = @{}
+    foreach ($t in $Tasks) {
+        $tid = [string]$t.id
+        if ($ids.ContainsKey($tid)) { $problems += "任务 id 重复：$tid" }
+        $ids[$tid] = $true
+        $deps[$tid] = @(@($t.prerequisites) | ForEach-Object { [string]$_ } | Where-Object { $_ -ne "" })
+    }
+    if ($ids.Count -ne $WantNodes) { $problems += "节点数 $($ids.Count)，期望 $WantNodes" }
+    $edgeCount = 0
+    foreach ($k in $deps.Keys) { $edgeCount += @($deps[$k]).Count }
+    if ($edgeCount -ne $WantEdges) { $problems += "边数 $edgeCount，期望 $WantEdges" }
+    foreach ($k in $deps.Keys) {
+        foreach ($d in @($deps[$k])) {
+            if (-not $ids.ContainsKey($d)) { $problems += "任务 $k 依赖不存在的 $d" }
+        }
+    }
+    # Kahn 拓扑排序：无法全部排序 ⇒ 存在环
+    $sorted   = [System.Collections.Generic.HashSet[string]]::new()
+    $progress = $true
+    while ($progress) {
+        $progress = $false
+        foreach ($k in @($deps.Keys)) {
+            if ($sorted.Contains($k)) { continue }
+            $ready = $true
+            foreach ($d in @($deps[$k])) { if (-not $sorted.Contains($d)) { $ready = $false; break } }
+            if ($ready) { [void]$sorted.Add($k); $progress = $true }
+        }
+    }
+    if ($sorted.Count -ne $ids.Count) {
+        $problems += "存在环：仅 $($sorted.Count)/$($ids.Count) 可拓扑排序"
+    }
+    if ($PushId -ne "") {
+        $pushDeps = @($deps[$PushId])
+        if ($pushDeps.Count -ne $WantPushDeps) { $problems += "$PushId 依赖 $($pushDeps.Count) 项，期望 $WantPushDeps" }
+        foreach ($k in $ids.Keys) {
+            if ($k -ne $PushId -and $pushDeps -notcontains $k) { $problems += "$PushId 未依赖 $k" }
+        }
+    }
+    return $problems
+}
+
+# status 是本轮审计对「哪些任务其实没做完」的正式声明：
+# 声明 done 的节点必须有可通过门禁的证据文件；声明非 done 的节点不得存在自报 done 的证据。
+function Test-GraphEvidenceConsistency {
+    param(
+        [object[]]$Tasks,
+        [hashtable]$EvidenceStatus,
+        [object[]]$RequiredEdges = @(),
+        [object[]]$ForbiddenEdges = @()
+    )
+    $allowed  = @("planned", "partial", "withdrawn", "done", "blocked")
+    $problems = @()
+    $ids      = @{}
+    $depsOf   = @{}
+    foreach ($t in $Tasks) {
+        $tid = [string]$t.id
+        $ids[$tid] = $true
+        $depsOf[$tid] = @(@($t.prerequisites) | ForEach-Object { [string]$_ } | Where-Object { $_ -ne "" })
+    }
+    foreach ($k in $EvidenceStatus.Keys) {
+        if (-not $ids.ContainsKey($k)) { $problems += "证据 $k.json 对应的任务不在权威任务图中" }
+    }
+    foreach ($t in $Tasks) {
+        $id = [string]$t.id
+        $st = Get-NodeStatus $t
+        if ($st -ne "" -and $allowed -notcontains $st) { $problems += "节点 $id 的 status '$st' 不在允许集合" }
+        if ($st -eq "done" -and -not $EvidenceStatus.ContainsKey($id)) {
+            $problems += "节点 $id 声明 done 但缺少 scripts/ci/evidence/$id.json"
+        }
+        elseif ($st -eq "done" -and [string]$EvidenceStatus[$id] -ne "done") {
+            $problems += "节点 $id 声明 done 但其证据 status='$($EvidenceStatus[$id])'"
+        }
+        elseif ($st -ne "" -and $st -ne "done" -and $EvidenceStatus.ContainsKey($id) -and [string]$EvidenceStatus[$id] -eq "done") {
+            $problems += "节点 $id 图内 status='$st'，证据却自报 done"
+        }
+    }
+    foreach ($e in $RequiredEdges) {
+        $from = [string]$e.from
+        $to   = [string]$e.to
+        if (-not $depsOf.ContainsKey($from)) { $problems += "必要依赖边的起点 $from 不在任务图中"; continue }
+        if (@($depsOf[$from]) -notcontains $to) { $problems += "缺少必要依赖边：$from → $to" }
+    }
+    foreach ($e in $ForbiddenEdges) {
+        $from = [string]$e.from
+        $to   = [string]$e.to
+        if ($depsOf.ContainsKey($from) -and (@($depsOf[$from]) -contains $to)) {
+            $problems += "出现已撤销的反向依赖：$from → $to"
+        }
+    }
+    return $problems
+}
+
 $graphPath = Join-Path $repoRoot "doc\resource-handle-task-graph.json"
 if (-not (Test-Path -LiteralPath $graphPath)) {
     $failures.Add("权威任务图不存在：doc/resource-handle-task-graph.json")
 }
 else {
     $graph = Get-Content -LiteralPath $graphPath -Raw | ConvertFrom-Json
-    $ids   = @{}
-    $deps  = @{}
-    foreach ($t in @($graph.tasks)) {
-        $tid = [string]$t.id
-        $ids[$tid] = $true
-        $deps[$tid] = @(@($t.prerequisites) | ForEach-Object { [string]$_ } | Where-Object { $_ -ne "" })
-    }
+    $tasks = @($graph.tasks)
 
-    $graphOk = $true
-    if ($ids.Count -ne 119) { $failures.Add("任务图节点数 $($ids.Count)，期望 119"); $graphOk = $false }
-    $edgeCount = 0
-    foreach ($k in $deps.Keys) { $edgeCount += @($deps[$k]).Count }
-    if ($edgeCount -ne 455) { $failures.Add("任务图边数 $edgeCount，期望 455"); $graphOk = $false }
+    Expect-NoProblems "G1 任务图结构完整性" `
+        @(Test-GraphIntegrity -Tasks $tasks -WantNodes 127 -WantEdges 500 -WantPushDeps 126) `
+        "G1 127 节点 / 500 边 / 无环 / 推送依赖 126"
 
-    foreach ($k in $deps.Keys) {
-        foreach ($d2 in @($deps[$k])) {
-            if (-not $ids.ContainsKey($d2)) {
-                $failures.Add("任务 $k 依赖不存在的 $d2"); $graphOk = $false
-            }
+    # G1 反例：证明上述检查不是空转
+    $cyclic = @'
+{ "tasks": [
+  { "id": "rh9-a", "kind": "implementation", "prerequisites": ["rh9-c"] },
+  { "id": "rh9-b", "kind": "implementation", "prerequisites": ["rh9-a"] },
+  { "id": "rh9-c", "kind": "implementation", "prerequisites": ["rh9-b"] }
+] }
+'@ | ConvertFrom-Json
+    Expect-Problems "G1n 含环任务图必须报环" `
+        @(Test-GraphIntegrity -Tasks @($cyclic.tasks) -WantNodes 3 -WantEdges 3 -WantPushDeps 0 -PushId "") `
+        @("存在环")
+
+    $dangling = @'
+{ "tasks": [
+  { "id": "rh9-d", "kind": "implementation", "prerequisites": ["rh9-ghost"] }
+] }
+'@ | ConvertFrom-Json
+    Expect-Problems "G1n 悬空依赖必须点名" `
+        @(Test-GraphIntegrity -Tasks @($dangling.tasks) -WantNodes 1 -WantEdges 1 -WantPushDeps 0 -PushId "") `
+        @("任务 rh9-d 依赖不存在的 rh9-ghost")
+
+    $dup = @'
+{ "tasks": [
+  { "id": "rh9-e", "kind": "implementation", "prerequisites": [] },
+  { "id": "rh9-e", "kind": "implementation", "prerequisites": [] }
+] }
+'@ | ConvertFrom-Json
+    Expect-Problems "G1n 重复节点 id 必须报出" `
+        @(Test-GraphIntegrity -Tasks @($dup.tasks) -WantNodes 2 -WantEdges 0 -WantPushDeps 0 -PushId "") `
+        @("任务 id 重复：rh9-e")
+
+    # G2：读取全部证据文件的 status 并与任务图核对
+    $evidenceStatus = @{}
+    if (Test-Path -LiteralPath $evReal) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $evReal -Filter "rh*.json" | Sort-Object Name)) {
+            $d = Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json
+            $tid = [string]$d.task
+            if ($tid -eq "") { $tid = $f.BaseName }
+            $st = Get-NodeStatus $d
+            if ($st -eq "") { $st = "done" }        # 既有证据缺省按 done
+            if (-not $evidenceStatus.ContainsKey($tid)) { $evidenceStatus[$tid] = $st }
         }
     }
+    $requiredEdges = @(
+        @{ from = "rh4-weakptr-fix";               to = "rh4-correct-baseline" },
+        @{ from = "rh4-decouple-identity";         to = "rh4-weakptr-fix" },
+        @{ from = "rh4-buffer-access-contract";    to = "rh4-decouple-identity" },
+        @{ from = "rh4-buffer-family-ibo";         to = "rh4-buffer-access-contract" },
+        @{ from = "rh4-buffer-family-indirect";    to = "rh4-buffer-family-device" },
+        @{ from = "rh4-buffer-consumer-migration"; to = "rh4-buffer-family-indirect" },
+        @{ from = "rh4-decouple-retirement";       to = "rh4-buffer-consumer-migration" },
+        @{ from = "rh4-buffer-refs";               to = "rh4-decouple-retirement" },
+        @{ from = "rh4-reference-gate";            to = "rh4-decouple-retirement" },
+        @{ from = "rh7-buffer-retire";             to = "rh4-decouple-retirement" }
+    )
+    $forbiddenEdges = @(
+        @{ from = "rh4-decouple-retirement"; to = "rh4-buffer-refs" }
+    )
+    Expect-NoProblems "G2 图↔证据一致性" `
+        @(Test-GraphEvidenceConsistency -Tasks $tasks -EvidenceStatus $evidenceStatus `
+            -RequiredEdges $requiredEdges -ForbiddenEdges $forbiddenEdges) `
+        "G2 13 个 status 节点与 $($evidenceStatus.Count) 份证据互不矛盾"
 
-    # Kahn 拓扑排序：剩余节点 ⇒ 存在环
-    $remaining = @{}
-    foreach ($k in $deps.Keys) { $remaining[$k] = [System.Collections.Generic.HashSet[string]]::new([string[]]@($deps[$k])) }
-    $done = [System.Collections.Generic.HashSet[string]]::new()
-    $progress = $true
-    while ($progress) {
-        $progress = $false
-        foreach ($k in @($remaining.Keys)) {
-            if ($done.Contains($k)) { continue }
-            $ready = $true
-            foreach ($d2 in $remaining[$k]) { if (-not $done.Contains($d2)) { $ready = $false; break } }
-            if ($ready) { [void]$done.Add($k); $progress = $true }
-        }
-    }
-    if ($done.Count -ne $ids.Count) {
-        $failures.Add("任务图存在环：仅 $($done.Count)/$($ids.Count) 可拓扑排序"); $graphOk = $false
-    }
+    # G2 反例：四类矛盾 + 两类依赖错误必须全部点名
+    $syn = @'
+{ "tasks": [
+  { "id": "rh9-x", "kind": "implementation", "prerequisites": [], "status": "done" },
+  { "id": "rh9-y", "kind": "implementation", "prerequisites": ["rh9-x"], "status": "partial" },
+  { "id": "rh9-z", "kind": "implementation", "prerequisites": ["rh9-x"], "status": "completed" }
+] }
+'@ | ConvertFrom-Json
+    Expect-Problems "G2n 图↔证据矛盾必须点名" `
+        @(Test-GraphEvidenceConsistency -Tasks @($syn.tasks) `
+            -EvidenceStatus @{ "rh9-y" = "done"; "rh9-ghost" = "done" } `
+            -RequiredEdges @(@{ from = "rh9-z"; to = "rh9-y" }) `
+            -ForbiddenEdges @(@{ from = "rh9-y"; to = "rh9-x" })) `
+        @("声明 done 但缺少 scripts/ci/evidence/rh9-x.json",
+          "图内 status='partial'，证据却自报 done",
+          "不在允许集合",
+          "不在权威任务图中",
+          "缺少必要依赖边：rh9-z → rh9-y",
+          "出现已撤销的反向依赖：rh9-y → rh9-x")
 
-    $pushDeps = @($deps["rh11-push-remotes"])
-    if ($pushDeps.Count -ne 118) {
-        $failures.Add("rh11-push-remotes 依赖 $($pushDeps.Count) 项，期望 118"); $graphOk = $false
-    }
-    foreach ($k in $ids.Keys) {
-        if ($k -eq "rh11-push-remotes") { continue }
-        if ($pushDeps -notcontains $k) {
-            $failures.Add("rh11-push-remotes 未依赖 $k"); $graphOk = $false
-        }
-    }
-
-    if ($graphOk) {
-        Write-Host "  OK    G1 任务图 119 节点 / 455 边 / 无环 / 推送全量依赖" -ForegroundColor Green
-        $passed++
-    }
-    else { Write-Host "  BAD   G1 任务图完整性" -ForegroundColor Red }
+    Expect-Problems "G2n done 节点证据状态不符必须点名" `
+        @(Test-GraphEvidenceConsistency -Tasks @($syn.tasks) `
+            -EvidenceStatus @{ "rh9-x" = "withdrawn" } `
+            -RequiredEdges @() -ForbiddenEdges @()) `
+        @("rh9-x 声明 done 但其证据 status='withdrawn'")
 }
 
 Write-Host ""
