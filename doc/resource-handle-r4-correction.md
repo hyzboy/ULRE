@@ -226,6 +226,24 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 两次拆分后任务图为 **131 节点 / 520 边 / 推送依赖 130**，
 `scripts/ci/test-resource-task-evidence.ps1` 的 G1 常量与必需边同步更新。
 
+**身份判据（偏差 3 更正）**：`rh4-decouple-identity` 的验收判据以缓冲槽表的
+**登记状态 + 槽位 index + generation**（辅以 `BufferOwner::GetUniqueID()`，
+`inc/hgl/vk/buffer/BufferOwner.h:164`；`:29-31` 的注释说明用途集合按 `(owner_id, generation)`
+认资源）为准，家族区分走 `BufferOwner::GetBufferKind()`（`:138`）。原因：`BufferSlotMap` / `BufferBorrow`
+（`inc/hgl/vk/VertexBufferAllocator.h:16-27`）按设计就是 VAB / IBO / DeviceBuffer / Indirect
+**共用的单一表**，该处注释给出了理由（跨家族借用与退休需要同一张代际表）。
+因此 R4 任何步骤**不得**为缓冲新增「每家族一个域」「按域校验」这类概念——那是范围扩大，
+且会造出第二套身份权威。引擎里已有的 `ResourceDomainPolicy` 与 `slots->GetDomain()`
+服务于退休环 / 台账（`ResourceRetirementRing`、`Ledger::Destroy` 的 CPU-only 取证），
+与缓冲表无关，不得借用为缓冲身份判据。
+
+**STL 约束**：这些缓冲头文件现存 `std::source_location` 默认参数（13 个文件：
+`inc/hgl/graph/module/BufferManager.h` 15 处、`inc/hgl/vk/VKDevice.h` 71 处、
+`inc/hgl/vk/VertexBufferAllocator.h` 5 处等），属既有事实，不在 R4 范围内整改；
+但按项目规范（除 `src/Tools/TexConv` 外禁用 STL），**R4 新增或改写的代码不得再引入
+`std::source_location` 或任何 STL 类型 / 头文件**。若要把调用点改为引擎自有的调用位置类型，
+须另立一步并取得基础层授权，不能夹带在家族迁移提交里。
+
 原先存在的反向依赖 `rh4-decouple-retirement -> rh4-buffer-refs`（退休要等引用治理完成，
 而引用治理又等退休）已删除，改为 `rh4-buffer-refs -> rh4-decouple-retirement`：
 先把保活原语（`inc/hgl/core/ResourceBorrow.h`、
