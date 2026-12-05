@@ -1352,3 +1352,140 @@ ResourceRetirementRing、VKRenderPass、TextureAssetTable、GlobalSSBOBufferRegi
 Debug/Release 全量串行构建（`/m` 会触发 `ULRE.ECS.Render.lib` 的 LNK1235 并行竞争）；
 两配置 CPU 全量套件失败集合仍 ⊆ 既有 7 项；bridge 配置构建 + 测试通过；
 有界 GPU 验收经 ctest（数值 `--timeout`、真实设备）双配置通过。
+
+---
+
+## §23 rh4-primitive-consumers — 图元消费端迁移契约与调用点矩阵（rh4-pc-4a）
+
+Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公共 API 含
+`std::vector<PrimitiveAsset>`），经交叉分析拆为 6 个独立提交子步
+（`rh4-pc-4a…4f`）。本节是 4a 的只读取证结论与后续子步的权威契约；
+**本子步不改任何生产语义**。
+
+### 23.1 四类来源的所有权矩阵
+
+| 来源 | 所有者 / 存储 | 身份 | 几何来源 | 变体存储 | 证据 |
+|---|---|---|---|---|---|
+| ① 注册图元 | `PrimitiveAssetRegistry::Entry`（堆，表拥有） | `PrimitiveHandle`（pc-3 起同事务登记 `primitive.geometry` 依赖边） | `GeometryAsset`（注册几何，代际句柄） | `Entry::variants`（`asset.variants_` 指入其内部） | `PrimitiveAssetRegistry.h` Entry；`.cpp:136` 唯一装配构造 |
+| ② inline 图元 | 系统/工具成员自持（`sky_primitive`、`rect_asset`、`gizmo_mesh[].asset`、`line_asset`、`runtime->primitive`） | 无（`HandleOf` 失败 ⇒ `GeometryData::inline_asset` 裸观察） | 两种：注册几何（sky、LevelLoader 5 参构造）或 `GeometryManager` 同步裸 `Geometry*`（gizmo、sprite） | 成员稳定存储（`sky_variant`、`recipe_copy`、`base_recipe`、`runtime->variant`）或内联单变体 | `EnvironmentSystem.cpp:530-536`；`Sprite2DSyncSystem.cpp:102/163`；`GizmoResource.cpp:63/308`；`EnvSunPicker.cpp:369`；`LevelLoader.cpp:496-504` |
+| ③ 装载器临时值 | `std::vector<PrimitiveAsset>` 输出（`LoadStaticMesh` / `ModelStreamingRequest::Build` / `ModelAssetContent`），随后值拷贝进 `StaticMeshModelInstance::owned_assets`（`ManagedArray` 堆副本） | 无 | `GeometryManager` 同步裸 `Geometry*`（recipe 构造，`geometry_asset_==nullptr`） | 内联单变体（`CopyFrom` 对 `&src.inline_variant_` 重绑定到副本自身，**此路径安全**） | `LoadStaticMesh.cpp:571/575`；`ModelStreaming.cpp:178-203`；`ModelAsset.h:76-80`（容器让步已有注释契约）；`StaticMeshModelInstance.cpp:418` |
+| ④ 变体存储 | 三种：`Entry::variants`（表拥有）/ `inline_variant_`（自持）/ 外部成员数组（②的所有者拥有） | — | — | `CopyFrom` 对外部变体存储**只复制裸指针**（`PrimitiveAsset.h:82-98`）⇒ 副本悬垂风险是 4f 的唯一动因 | `PrimitiveAsset.h:71-79` |
+
+关键取证结论：
+
+- **生产流式内容只有来源③**：`ModelStreamingSystem.cpp:554` 经
+  `ModelStreamingRequest::Build → LoadModelFromMemory`（recipe 构造）填充
+  `content.assets`；`:272` 的 `GetGeometryAsset()` 分支在生产中恒 nullptr，
+  仅被 `TestModelStreamingSystem.cpp:220-223` 的**栈上 `GeometryAsset`**（未入表，
+  `GetRegistry()==nullptr`）覆盖。4e 删 `geometry_asset_` 前必须先迁移这些测试。
+- **`PrimitiveAssetRegistry::Resolve` 两个重载都是 `PeekForDiagnostics`**（无租约），
+  且本表**没有** `BorrowPrimitive` 入口；几何表已有权威范式
+  `GeometryBorrow = ResourceBorrow<GeometryAssetTag,GeometryAsset>` +
+  `BorrowGeometry()`（`GeometryAssetRegistry.h:270/279`）。
+- **`GeometryData::GetPrimitiveAsset()`（cpp:107-124）把无租约解析结果直接返回**，
+  是消费端裸逃逸的唯一源头；其内部配方解析（cpp:187-197）同构。
+- **四处 readiness 门禁全部可取得注册表上下文**：
+  `PrimitiveState.cpp:93/117`（ECSContext 参数）、
+  `StaticMeshModelInstance.cpp:257/439`（`world` 成员）、
+  `ModelStreamingSystem.cpp:266`（`RenderSystem::GetContext()`，`RenderSystem.h:26`）。
+  不需要任何新的全局解析机制。
+- **`GeometryAsset::GetRegistry()`（`GeometryAsset.h:124`）是既有公有 API**：
+  5 参构造可经它回填几何句柄（入表资产），栈上资产返回 nullptr ⇒ 句柄无效，
+  行为与今天一致。这不是新机制，是既有观察面的句柄化复用。
+
+### 23.2 借用边界决定（4c/4d 权威契约）
+
+1. **新增 `PrimitiveAssetRegistry::BorrowPrimitive(PrimitiveHandle)`**，返回
+   `ResourceBorrow<PrimitiveAssetTag,PrimitiveAsset>`，与 `BorrowGeometry` 完全同构
+   （同一 `GenerationalSlotMap` 控制存储，持强引用不持槽表地址）。这是注册表 scoped
+   入口，**不是**全局句柄解析机制；`Resolve` 保留为诊断面，生产消费端禁用。
+2. **`GeometryData` 获取路径改为作用域借用**：新增带租约访问器，消费端在借用作用域内
+   取载荷；裸 `GetPrimitiveAsset()` 在 4d 迁移完 5 个消费文件
+   （collect ×3、`DebugViewPass`、`Sprite2DSyncSystem` 比较点）与
+   `PrimitiveState` ×2、`GeometryData` 内部配方解析后移除。
+   这是计划明确授权的公共 API 变更（「获取路径不再返回可逃逸裸借用」）。
+3. **禁止跨帧借用**：借用只在同帧同调用作用域内有效；跨帧持有必须存句柄
+   （`GeometryData` 已如此）。借用不阻止逻辑失效——`Get()` 非空不代表仍 Alive，
+   就绪判定必须在借用作用域内对载荷做（`ResourceBorrow.h` 既有语义）。
+4. **图元对象自身的读取期存活**由 `BorrowPrimitive` 解决（控制存储强引用保证
+   借用期内载荷不被物理交还）；几何的读取期存活由 `BorrowGeometry` 解决。
+   两级借用嵌套时先借图元、再借几何，归还顺序相反。
+
+### 23.3 就绪门禁契约（4c）
+
+门禁解析顺序（消费边界执行，`PrimitiveAsset` 对象不自行解引用句柄）：
+
+1. `geometry_handle_` 有效 ⇒ `BorrowGeometry`：借用成功且载荷 `IsReady()`
+   （`GeometryAsset.h:146`，几何非空即就绪）才算就绪；**借用失败 ⇒ 一律不就绪
+   （fail-closed），绝不回退裸指针**。
+2. 句柄无效但 `geometry_asset_` 非空（未入表栈资产 / 过渡期）⇒ 保留观察式
+   `geometry_asset_->IsReady()`，**仅限 4e 之前的过渡路径**，4e 随字段一并退役。
+3. 两者皆无 ⇒ 同步手工来源（`geometry_` 非空即就绪）。这是**合法来源类**
+   （`GeometryManager` 同步几何，纯内存无 IO），不是 fail-open 缺陷；
+   真正的 fail-open 缺陷是「注册几何已退休/清表后裸 `geometry_` 仍非空」，
+   由规则 1 的 fail-closed 消除。
+
+`IsGeometryReady()` 保留给来源③与过渡期；门禁不再依赖它做注册几何判定。
+流式终态检测（`ModelStreamingSystem.cpp:272-278` 的 `LoadFailed`）在 4e 前
+维持 `GetGeometryAsset()` 观察；4e 改为借用载荷读 `GetPayloadState()`
+（借用成功即可读，未就绪不影响；借用失败 ⇒ 资产已退休/清表 ⇒ 终态）。
+
+### 23.4 句柄携带决定（4b）
+
+- `PrimitiveAsset` 增量加 `GeometryHandle geometry_handle_` + 只读 getter；
+  **不改既有 4 个 ctor 签名**。
+- 填充点两处：权威装配（`PrimitiveAssetRegistry.cpp:136` 附近，用
+  `entry->geometry_handle`）；5 参 ctor 经 `geometry_asset->GetRegistry()->HandleOf()`
+  （registry 为 nullptr 时句柄无效，行为不变）。
+- `CopyFrom`/`MoveFrom` 同步携带句柄（值语义，代际随拷贝传递）。
+- 句柄本身**不证明就绪**（就绪是载荷状态）；4b 只携带身份，不改任何门禁。
+
+### 23.5 inline 收口决定（4d）
+
+- inline 资产（来源②）走**显式注册**：由所有者经注册表入口登记（明确 owner
+  与寿命），`GeometryData` 不再静默裸回退。注册入口若需新增，必须是
+  `PrimitiveAssetRegistry` 的 scoped 方法（与 `GetOrCreate` 同族），
+  不得引入全局机制。
+- 同步裸 `Geometry*` 来源（gizmo/sprite/装载器）的几何不在几何表内，
+  无几何句柄可携带；其门禁走 23.3 规则 3，**不强行注册几何**
+  （legacy `GeometryManager` 线属 `rh4-model-owner` 范围，不在本步顺手改）。
+- 拓扑通知（`NotifyAssetBindingChanged`）与逐帧重复设置去重
+  （`GeometryData.cpp:80-82`）行为必须保持。
+
+### 23.6 几何观察字段退役（4e）与变体存储（4f）
+
+- **4e 前置条件**：全部生产生产者携带几何句柄（4b/4d 完成）；
+  `TestModelStreamingSystem` 栈资产测试迁移到入表资产或句柄构造；
+  流式终态检测改借用语义（23.3）。满足后删 `geometry_`/`geometry_asset_`，
+  对拷贝/移动/装载器输出路径回归。
+- **4f**：`variants_` 改自持 `hgl::ValueArray<PrimitiveVariant>`（值语义，
+  拷贝/移动安全），装配时从 spec/Entry 复制变体；外部成员变体存储
+  （`sky_variant` 等）改为构造时复制进自持存储。`Entry::variants` 随之
+  冗余化（表内部布局，可同 step 清理）。验证变体索引/purpose 查找
+  （`FindVariantByPurpose`）与装载器输出拷贝路径。
+- **既有 STL 容器（来源③的 `std::vector`）不在本步顺手改**（D10）；
+  `ModelAsset.h:73-78` 已有容器让步契约注释，维持。
+
+### 23.7 各子步验收判据（追加到 `TestPrimitiveHandleLifecycle` 等既有测试）
+
+- **4b**：装配后 `GetGeometryHandle()` 与 `entry->geometry_handle` 同源；
+  拷贝/移动携带句柄；几何退休后句柄 `IsGeometryHandleAlive` 为假；
+  错域/无效句柄不命中；5 参 ctor 对入表资产回填、对栈资产无效。
+- **4c**：借用成功且就绪 ⇒ 放行；借用失败（退休/清表）⇒ fail-closed；
+  借用归还后退休可立即推进（无泄漏占用）；无注册表上下文 ⇒ 不就绪；
+  同步手工来源行为不变。
+- **4d**：`GeometryData` 获取路径无裸逃逸（源码契约：消费端零
+  `GetPrimitiveAsset()` 裸持）；inline 显式注册后走句柄路径；
+  拓扑通知/去重行为回归。
+- **4e**：`PrimitiveAsset.h` 零 `geometry_`/`geometry_asset_`；
+  流式终态检测经借用；22 项定向回归全绿。
+- **4f**：`PrimitiveAsset.h` 零外部 `variants_` 裸指针；拷贝/移动后
+  变体可读且索引一致；装载器输出 → `owned_assets` 副本变体安全。
+
+### 23.8 守卫边界
+
+任一子步若确认需要：改公共 loader API 签名、引入新的全局句柄解析机制、
+跨帧借用、或动到 `ResourceBorrow`/`GenerationalSlotMap` 基础语义 ⇒
+**停下更新计划并汇报**，不得实现时临时决定。本节已授权的唯一公共 API 变更：
+`BorrowPrimitive` 新增、`GeometryData` 获取路径句柄化、inline 显式注册入口、
+4e/4f 的字段退役。
