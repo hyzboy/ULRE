@@ -554,3 +554,110 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 - **`WeakPtr::lock()` 返回强引用**：若把 `auto stamped = raw->GetLiveness().lock()`
   留在载荷析构之前的作用域里，令牌会被自己续命，销毁/ABA 断言失去意义。凡用于取身份的
   `lock()` 结果都要用块作用域圈住。
+
+## 8. `rh4-buffer-access-contract` 执行记录
+
+§2.3 与 §7.4 交给本步的三件事（裸指针访问面收口、跨回收点的访问凭证、自校验地址值类型）
+在本步落地。落点提交主题以 `rh4-buffer-access-contract` 开头，10 个源文件同处一次提交。
+
+### 8.1 改动的层次
+
+1. **令牌回链注册表**：`BufferLiveness`（`inc/hgl/vk/buffer/BufferOwner.h:43-50`）增加
+   `control_store` 弱引用，`BindControlStore()`（`:208-215`，写一次）与 `GetControlStore()`
+   （`:221-224`）配套。盖入点是生产登记事务
+   `inc/hgl/vk/VertexBufferAllocator.h:49-80` 的 `CommitBufferRegistration`（紧跟
+   `BindHandle` 之后）。视图由此能在**不持有任何裸注册表指针**的前提下借用身份 ——
+   注册表比视图先死时，弱引用锁不住，访问自然作废。
+2. **令牌先于载荷死**：`src/Vulkan/buffer/BufferOwner.cpp:12` 在 `~BufferOwner` 首行执行
+   `liveness_ = nullptr;`。生死门只看令牌能否锁住，而「令牌已死」之所以等价于
+   「载荷不可用」，全靠这一行。少了它，门会在析构进行中仍然放行。
+3. **生死门**：`BufferView::AccessAllowed()`（`src/Vulkan/buffer/BufferView.cpp:11-25`）
+   一次 `lock()` 定生死；`ReportDeadOnce()`（`:27-34`）让一个视图一生只记一次拒绝日志，
+   避免逐元素询问把日志刷满、盖掉真正现场。`dead_reported_` 在 `MoveFrom` 里复位。
+4. **跨回收点的访问凭证**：`BufferViewAccess`（`inc/hgl/vk/buffer/BufferView.h:28-95`，
+   move-only，`Return()` 幂等）+ `BufferView::BeginAccess()`
+   （`src/Vulkan/buffer/BufferView.cpp:157-193`）。流程是「门 → 经令牌取控制存储 →
+   `ResourceBorrow` 租约」，借不到时整张凭证作废并把真实 `BorrowStatus` 留下供调用方区分，
+   而不是假装可用。这是本步唯一能安全跨过退役/延迟销毁的句柄。
+5. **门的可传递性**：`BufferViewProof`（`inc/hgl/vk/buffer/BufferView.h:367-383`）让视图把
+   「已复核」这件事交给数据访问器，避免 `ArrayView`/`StructView`/`RawDataAccess` 在每个
+   元素上重复 `lock()`。
+6. **裸指针访问面收口**（§7.4 明列的遗留项）：`GetGPUBuffer()`、`GetWindowData()`、
+   `HasWindow()`、`Write()`、`Flush()` 一律过门；`MapWindow()`（`:58`）与三参
+   `AttachWindow()`（`:85`，两处拒绝见 `:95`/`:102`）要求交出宿主载荷，否则视图无从判定
+   生死；`UnmapWindow()`（`:118`）判死安全（析构路径可重复调用）；`MarkWindowDirty()`（`:137`）、
+   `GetWindowToken()`（`:148`）同门。`ArrayView`/`StructView`/`RawDataAccess` 的每个公共入口
+   各过一次门（每次公开操作一次，不是每元素一次）。
+7. **拒绝时的返回值契约**：返回引用的入口不能吐 nullptr（调用方会立即解引用），改为返回
+   视图自有的零值 scratch 块（`inc/hgl/vk/buffer/ArrayView.h` 的 `scratch_`，
+   `TypedArrayView.h:27-140` 同理）；返回指针的给 nullptr；`void` 操作退化为 no-op。
+   即「拒绝」永远表现为一个可安全读写的哑对象，而不是崩溃点。
+8. **自校验值类型**：`inc/hgl/vk/buffer/BufferAccess.h:20-41` 的 `detail::LivenessMatches`
+   是全族唯一的身份交叉核对实现，`BufferAddress` 与 `MappedWindow` 各自持令牌并在
+   `IsValid()`/`Resolve()` 时复核，三条规则见其注释。
+9. **BO-18 行为用例**（`src/ecs/tests/TestBufferHandleLifecycle.cpp:1399`，静态含 94 条
+   `Check`，成功路径执行 91 条）：
+   18a 空源/错宿主拒绝、18b 判死后全线拒绝但保留「有窗口记录」的事实、18c 未登记源的凭证
+   退化（可用但无租约，`StoreUnavailable`）、18d 登记源的租约与 `DeferredUses` 阻塞、
+   18e proof 的过期判定、18f `RawDataAccess` 逐入口拒绝与 scratch、18g 同址重建与
+   「先捕获后登记」两种身份陷阱、18h 跨线程压力（工作线程持续过门、主线程销毁载荷）、
+   18i 源文本契约（生死判据只能有一处实现）。
+
+### 8.2 实测结果
+
+| 项 | 结果 |
+| :--- | :--- |
+| `build` / `build-bridge` 目标构建 `TestBufferHandleLifecycle` | exit 0 |
+| `ULRE.Vulkan` / `ULRE.SceneGraph` 两配置构建 | 4 次全部 exit 0 |
+| 两配置直接运行 exe | 各「411 项全部通过」，exit 0 |
+| `ctest -C Debug -R ^TestBufferHandleLifecycle$` | 两配置各 100% tests passed out of 1 |
+| 稳定性 | `build` 连跑 30 次 0 失败；`build-bridge` 连跑 20 次 0 失败 |
+| 断言总数 | 320 → 411（增量 91 全部来自新增 BO-18，其余用例逐字未变；该用例块静态含 94 条 Check，其中 3 条位于读源码失败分支与线程异常分支，成功路径不执行） |
+| 拒绝路径确实被执行 | 运行日志出现 `BufferView.cpp:95`、`:102`、`:32` 三类拒绝各≥1 次 |
+
+### 8.3 反向证明（两个探针）
+
+- **探针 A —— 拆掉生死门**：把 `AccessAllowed()` 退化为 `return buffer != nullptr;`
+  （只判空、不判生死）。结果不是「多几条断言变红」，而是 2 条转红后进程以
+  `0xC0000005`（访问违例）终止：门放行后 `GetWindowToken()` 交出了已判死源的窗口，
+  `MappedWindow::Resolve()` 于是解引用悬垂载荷。这正是本契约存在的理由 —— 门关掉之后
+  的表现是踩已释放内存，不是安全地返回空值。
+- **探针 B —— 拆掉身份交叉核对**：把 `detail::LivenessMatches()` 退化为
+  `return token.lock() != nullptr;`（只判存活、不核身份）。恰好 1 条断言转红，正是
+  「先捕获后登记」那条（18g）。这暴露出两段判据各有不可替代的用例：同址重建（ABA）
+  仅靠「旧令牌锁不住」就能挡住，而「捕获时未登记、事后被盖章」这一态必须靠
+  `owner_id`/`generation` 交叉核对才判得出来。
+- 两个探针逐字还原后恢复全绿（还原需刷新 `LastWriteTime`，见 8.5）。探针运行时的断言数为 409，
+  随后把 ABA 前提改确定化又加了 2 条断言，最终态为 411；两者的判据与结论未受影响。
+
+### 8.4 本步没做与刻意不做
+
+- **`GetBuffer()` 仍是未过门的身份出口**（`inc/hgl/vk/buffer/BufferView.h:232`）：它只交出
+  指针、不做生死复核，也不解引用载荷，消费方需自行保证寿命。这是刻意保留的逃生口 ——
+  把它过门会让「判死后仍需比对身份」的既有代码无路可走。需要读载荷内容的场合必须走
+  `BeginAccess()`；BO-18b 因此只用 `bound_*` 快照（`GetBindOwnerID()` 等）而非解引用。
+- **设备层记录**（`VulkanDevice` / 提交路径对 BDA 地址的 keepalive 与使用登记）不在本步，
+  属 `rh4-buffer-family-device-access`；本步只保证「视图侧拿到的地址是自校验的」。
+- **`VertexAttribDataAccess` 的逐方法 proof**（进而 `TypedArrayView<VertexAttribBuffer*>`
+  的全部生产路径）不在本步，属 `rh4-buffer-consumer-migration`；本步把机制建好，
+  消费方迁移时才有东西可接。
+- **owner-thread 强校验**：CMCore 未公开「取当前线程 id」的 API，本步只能以文档约定 +
+  跨线程压力用例（18h）覆盖「别的线程过门」这件事，真正的归属线程准入留待有了该 API 再补。
+- **退役环未改**：`inc/hgl/vk/ResourceRetirementRing.h` 对所有资源族通用，本步只让 BufferView
+  侧的延迟释放能被纯 CPU 测试驱动（18d 用到 `DeferredUses` → `TakePendingReleased` →
+  `TryClose` 的真实三态），没有为 Buffer 单开一条退役路径。
+
+### 8.5 过程中踩到的坑（记录以免重犯）
+
+- **ABA 用例不能靠分配器复用**：原先用 `new`/`delete` + `::operator new` 期望新载荷落在同一块
+  内存上，实测约两成运行拿不到同址，用例表现为**偶发失败**。改为固定 slab 上两次
+  placement-new 后才确定。测试自身的确定性是证据可信度的一部分。
+- **`Copy-Item` 保留源文件时间戳**（§7.5 已记过一次，本步又踩）：还原备份后 MSBuild 判定
+  「已是最新」而跳过重编，跑到的还是探针版二进制。还原后必须刷 `LastWriteTime`，
+  并以「结论真的变了」为证明确认重编发生。
+- **`ctest` 在 VS 多配置生成器下要带 `-C Debug`**：不带时 `$<TARGET_FILE:>` 展开成
+  `NOT_AVAILABLE`，测试报 `Not Run`，看起来像失败但其实根本没执行。
+- **测试辅助函数的名字**：本文件没有 `ContainsText`，源文本断言一律用 `CountOccurrences` /
+  `SegmentContains`；`BufferViewAccess` 只提供 `operator->`（不提供 `operator*`，
+  以免调用方在凭证之外再解引用一次）；`RawDataAccess<T>` 在 `hgl::graph` 且定义在
+  `TypedArrayView.h`，用到它就得 include 该头。

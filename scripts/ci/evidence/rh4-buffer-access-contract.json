@@ -1,0 +1,189 @@
+{
+  "task": "rh4-buffer-access-contract",
+  "kind": "implementation",
+  "commit": "72f498938de7b47caffddec1698351b293bfd96b",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "commit 0ab95f45c rh2-dependencies：依赖图落地字段级持久租约与反向索引",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "commit b4f50a5fa rh2-registry-commit：登记事务改为真实预留与无分配提交",
+      "commit": "b4f50a5fa"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "commit 975ce49dd rhp-gate: 新增 Buffer 真实闭环门禁与生产旁路复核文档",
+      "commit": "975ce49dd"
+    },
+    {
+      "id": "rh4-decouple-identity",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-decouple-identity.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "视图判生死只凭存活令牌，不解引用载荷裸指针",
+      "evidence": "inc/hgl/vk/buffer/BufferOwner.h:43-50 的 BufferLiveness 增 control_store 弱引用，:208-215 的 BindControlStore 写一次并拒绝空存储与重复盖章，:221-224 提供读取；盖入点是 inc/hgl/vk/VertexBufferAllocator.h:49-80 的 CommitBufferRegistration，紧跟 BindHandle 之后，生产与测试同源。src/Vulkan/buffer/BufferOwner.cpp:12 在析构首行执行 liveness_ = nullptr，令牌先于载荷死，这是「令牌锁不住」等价于「载荷不可用」的前提。src/Vulkan/buffer/BufferView.cpp:11-25 的 AccessAllowed 只做一次 lock，:27-34 的 ReportDeadOnce 让单个视图一生只记一次拒绝日志。BO-18b 断言宿主销毁后 Allowed 为假、GetWindowToken 与 GetGPUBuffer 一律拒绝，同时 HasWindowRecord 仍为真——判死不抹掉窗口记录，视图要能区分「没挂窗口」与「窗口已死」这两种完全不同的处置方式。",
+      "status": "met"
+    },
+    {
+      "item": "提供能安全跨过退役与延迟销毁的访问凭证",
+      "evidence": "inc/hgl/vk/buffer/BufferView.h:28-95 的 BufferViewAccess 为 move-only 凭证，Return 幂等，暴露 HasLease、IsRegistered、GetStatus、GetPayload 与 operator->；src/Vulkan/buffer/BufferView.cpp:157-193 的 BeginAccess 依次过门、经令牌取控制存储、发起 ResourceBorrow 租约，借不到时整张凭证作废并保留真实 BorrowStatus 供调用方区分。BO-18c 断言未登记源可用但无租约（StoreUnavailable），BO-18d 断言登记源持有租约期间 ReleaseSlot 返回 DeferredUses、归还后才转 Released，并断言 IsOwnerAlive 与 IsBindingValid 在持有期间稳定为真。",
+      "status": "met"
+    },
+    {
+      "item": "BufferView 裸值与操作入口无绕过路径",
+      "evidence": "src/Vulkan/buffer/BufferView.cpp:58 的 MapWindow 与 :85 的三参 AttachWindow 要求交出宿主载荷，:95 拒绝无宿主、:102 拒绝宿主不匹配；:118 的 UnmapWindow 判死安全（析构路径可重复调用）；:137 的 MarkWindowDirty 与 :148 的 GetWindowToken 过门；GetGPUBuffer、GetWindowData、HasWindow、Write、Flush 全部过门。inc/hgl/vk/buffer/BufferView.h:98-131 写明该契约。BO-18a 断言空源与错宿主被拒，BO-18i 以源文本锁死单一实现：BufferView.cpp 内 AccessAllowed 的定义出现 1 次、GetLiveness 仅出现在登记处 1 次、AccessAllowed 调用不少于 5 处（实测 6），BufferView.h 内声明与调用不少于 4 处，BufferOwner.cpp 内 liveness_ = nullptr 恰好 1 次。",
+      "status": "met"
+    },
+    {
+      "item": "拒绝时返回可安全读写的哑对象而非悬垂引用或空指针解引用",
+      "evidence": "inc/hgl/vk/buffer/ArrayView.h 与 inc/hgl/vk/buffer/StructView.h 各增视图自有的 scratch 成员（四参 Arena 构造携带 host_owner、host_base、count、stride），CommitInternal 分四支处理；inc/hgl/vk/buffer/TypedArrayView.h:27-140 的 RawDataAccess 派生自 BufferViewProof，声明 alignas 的 scratch 缓冲，每个公共入口先过门，写入落到 scratch。返回引用的入口不给 nullptr（调用方会立即解引用），返回指针的给 nullptr，void 操作退化为 no-op。BO-18f 断言源判死后 RawDataAccess 的各入口全部拒绝且 scratch 可读可写不崩。",
+      "status": "met"
+    },
+    {
+      "item": "地址与窗口值类型自校验，身份判据只有一份实现",
+      "evidence": "inc/hgl/vk/buffer/BufferAccess.h:20-41 的 detail::LivenessMatches 是全族唯一交叉核对：令牌必须锁得住；version 非零时要求句柄有效、句柄代际等于快照代际、令牌内 owner_id 与 generation 等于快照值；version 为零时要求令牌至今未盖过章。BufferAddress 与 MappedWindow 各持令牌，Resolve 前复核。BO-18g 用固定 slab 上的两次 placement-new 构造同址重建，断言旧令牌锁不住、新令牌锁得住但身份不同故判无效，并另断言「捕获时未登记、事后被盖章」这一态被零判据捕获。",
+      "status": "met"
+    },
+    {
+      "item": "撤销通知与释放顺序有明确所有者",
+      "evidence": "~BufferView 走 UnmapWindow 且该入口判死安全；视图不持有源的所有权，只持弱令牌，源的销毁顺序由 BufferOwner 侧的析构首行决定；宿主窗口的释放顺序由 AttachWindow 的宿主校验保证（宿主不匹配一律拒绝挂载，宁可没有窗口也不交出错窗口）。BO-18h 用 hgl::Thread 工作线程持续过门与取窗口，主线程销毁载荷，断言线程全程未崩溃且观察到过判死，覆盖并发场景下不存在「撤销通知晚于使用」的窗口。",
+      "status": "met"
+    },
+    {
+      "item": "既有测试矩阵零回归，双配置与相邻套件同绿",
+      "evidence": "断言总数从 320 增至 411，增量 91 全部来自新增 BO-18（该用例块静态含 94 条 Check，其中 3 条位于读源码失败分支与线程异常分支，成功路径不执行），其余用例逐字未变。build 与 build-bridge 两侧目标构建均 exit 0；两配置直接运行各输出「411 项全部通过」exit 0；ctest 锚定运行在两配置各为 100% tests passed out of 1；build 侧连跑 30 次、build-bridge 侧连跑 20 次均 0 失败。ULRE.Vulkan 与 ULRE.SceneGraph 在两配置四次构建全部 exit 0。相邻 CPU 回归 TestResourceHandleCore、TestSmartWeakRebind、TestResourceBorrow、TestRegistryCommit、TestSlotMapCapacity、TestMaterialDataRowBinding、TestExampleMaterialDataBlocks、TestGlobalSSBORowRange、TestRenderableBuilderDataRow 在两配置全部 100% tests passed out of 1，TestBufferSnapshotQueue 在 build-bridge 通过。",
+      "status": "met"
+    },
+    {
+      "item": "反向证明断言确实咬合，且能区分两段判据各自的不可替代性",
+      "evidence": "探针 A：把 src/Vulkan/buffer/BufferView.cpp 的 AccessAllowed 退化为只判 buffer 非空，重建后运行恰好 2 条断言转红（宿主判死后生死门必须关闭、判死后不得再交出窗口基址），随后进程以 0xC0000005 终止——门失效的真实后果是解引用已释放载荷，不是安全返回空值。探针 B：把 inc/hgl/vk/buffer/BufferAccess.h 的 LivenessMatches 两处身份交叉核对退化为只要令牌活着即判相符，重建后运行恰好 1 条断言转红（捕获之后才登记那条），同址重建断言仍绿。逐字还原两份文件并刷新写入时间戳后重新构建，恢复 411 项全通过 exit 0，源文件中 NEGATIVE-PROBE 标记为 0 处。",
+      "status": "met"
+    },
+    {
+      "item": "本步范围与移交边界显式写明，不留悬空半迁移",
+      "evidence": "inc/hgl/vk/buffer/BufferView.h:232 的 GetBuffer 刻意保留为未过门的身份出口（只交指针、不解引用），文档注明需读载荷的场合必须走 BeginAccess。设备层对 BDA 地址的记录与提交保活归 rh4-buffer-family-device-access；TypedArrayView 生产路径的逐方法 proof 归 rh4-buffer-consumer-migration；owner-thread 强校验因 CMCore 无取当前线程 id 的公开 API，本步以文档约定加跨线程压力用例覆盖，真正准入待该 API 就绪；inc/hgl/vk/ResourceRetirementRing.h 未改动。以上四条连同理由记录在 doc/resource-handle-r4-correction.md §8.4。",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VertexBufferAllocator.h",
+    "inc/hgl/vk/buffer/ArrayView.h",
+    "inc/hgl/vk/buffer/BufferAccess.h",
+    "inc/hgl/vk/buffer/BufferOwner.h",
+    "inc/hgl/vk/buffer/BufferView.h",
+    "inc/hgl/vk/buffer/StructView.h",
+    "inc/hgl/vk/buffer/TypedArrayView.h",
+    "src/Vulkan/buffer/BufferOwner.cpp",
+    "src/Vulkan/buffer/BufferView.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T18:44:06 运行：1/1 Test #275: TestBufferHandleLifecycle Passed 0.02 sec；100% tests passed out of 1。该用例覆盖 BufferView 生死门、访问凭证、proof 传递、同址重建与跨线程压力共九个子项。"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T18:44:07 运行：1/1 Test #285: TestBufferHandleLifecycle Passed 0.02 sec；100% tests passed out of 1。本次改动含七个 inc/hgl 头文件，按双配置规则在 build-bridge 侧同样验证。"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T18:49:37 从仓库根目录 E:\\ULRE 运行（BO-18i 需按相对路径读源码），末行输出 === TestBufferHandleLifecycle: 411 项全部通过 ===，exit 0。该时刻在两个反向探针逐字还原并重新构建之后。"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T18:44:11 从仓库根目录运行，末行输出 === TestBufferHandleLifecycle: 411 项全部通过 ===，exit 0。build-bridge 侧另连跑 20 次 0 失败。"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceHandleCore$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T18:44:07 运行：1/1 Test #258: TestResourceHandleCore Passed 0.02 sec；100% tests passed out of 1。确认令牌与槽位语义未被访问面收口破坏。"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceHandleCore$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T18:44:07 运行：1/1 Test #268: TestResourceHandleCore Passed 0.02 sec；100% tests passed out of 1。"
+    },
+    {
+      "name": "TestSmartWeakRebind",
+      "command": "ctest --test-dir build -C Debug -R ^TestSmartWeakRebind$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T18:44:07 运行：1/1 Test #304: TestSmartWeakRebind Passed 0.02 sec；100% tests passed out of 1。生死门与令牌回链依赖 rh4-weakptr-fix 修复后的弱计数行为。"
+    },
+    {
+      "name": "TestSmartWeakRebind",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSmartWeakRebind$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "2026-12-05T18:44:07 运行：1/1 Test #314: TestSmartWeakRebind Passed 0.02 sec；100% tests passed out of 1。"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/buffer/BufferOwner.h：BufferLiveness 回链控制存储（:43-50），BindControlStore 写一次（:208-215）与 GetControlStore（:221-224）",
+    "src/Vulkan/buffer/BufferOwner.cpp：析构首行 liveness_ = nullptr（:12），令牌先于载荷死",
+    "inc/hgl/vk/buffer/BufferView.h：BufferViewAccess 访问凭证（:28-95），契约文档（:98-131），BufferViewProof 复核凭证（:367-383），GetBuffer 逃生口注释（:232）",
+    "src/Vulkan/buffer/BufferView.cpp：AccessAllowed 生死门（:11-25），ReportDeadOnce 一次性日志（:27-34），AttachWindow 宿主校验（:85-:102），BeginAccess 租约（:157-193），判死安全的 UnmapWindow（:118）",
+    "inc/hgl/vk/buffer/BufferAccess.h：detail::LivenessMatches 全族唯一身份交叉核对（:20-41），自校验的 BufferAddress 与 MappedWindow",
+    "inc/hgl/vk/buffer/ArrayView.h 与 inc/hgl/vk/buffer/StructView.h：逐入口过门、四参 Arena 构造、视图自有零值 scratch 回退",
+    "inc/hgl/vk/buffer/TypedArrayView.h：RawDataAccess（:27-140）派生自 BufferViewProof 并逐入口复核，MapInternal 与移动赋值处盖 proof",
+    "inc/hgl/vk/VertexBufferAllocator.h：CommitBufferRegistration 盖入控制存储（:49-80）",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp：新增 BO-18 九个子项（:1399 起，注册于 main()），断言 320 增至 411",
+    "doc/resource-handle-r4-correction.md：新增 §8 执行记录（层次、实测、反向证明、范围边界、踩坑）",
+    "doc/resource-handle-task-graph.json：节点 rh4-buffer-access-contract 状态置为 done"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle --parallel 4",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T18:49:37",
+    "notes": "2026-12-05T18:49:37 在提交 72f498938 之后重跑，日志末行 ULRE.WorldAssembly.lib 与 TestBufferHandleLifecycle.vcxproj -> build\\out\\Windows_64_Debug\\TestBufferHandleLifecycle.exe，exit 0；紧接该次构建运行的可执行文件输出 411 项全通过。build-bridge 侧同一目标于 2026-12-05T18:44:07 之前构建 exit 0，对应测试见 tests 中 build-bridge 条目。库层另跑四次：ULRE.Vulkan 与 ULRE.SceneGraph 在 build 与 build-bridge 两配置均 exit 0，证明七个头的改动没有破坏引擎库的任何消费者。同一 HEAD 下的整目录构建仍因 CMAudio 与 libsamplerate 缺 vcpkg sndfile.lib、以及 WasmCScriptHost_codegen 缺 reflect_codegen 工具而退出 1，两项为已知环境阻塞，与本次改动无关，此前证据已记录同样结论。"
+  },
+  "notes": [
+    "本步交付的是「视图侧」的访问契约：生死判据、可传递的复核凭证、能跨过回收的借用句柄、自校验地址值类型，以及把 ArrayView、StructView、RawDataAccess 的每个公共入口收口到同一判据上。更正文档 §2.3 与 §7.4 交给本步的三项遗留（裸值访问面、跨回收凭证、自校验地址）在此关闭。",
+    "两个反向探针的结果含义不同，值得单独记录。探针 A 只把生死门换成判空，结果不是若干断言变红而是进程访问违例（0xC0000005）：门放行后 GetWindowToken 交出了已判死源的窗口，MappedWindow 的 Resolve 于是解引用悬垂载荷，崩溃点即本契约存在的理由。探针 B 只把身份交叉核对换成判存活，结果恰好一条断言变红且正是它保护的那条（捕获之后才登记）；同址重建子项在探针 B 下仍绿，说明重建可由令牌不可锁单独挡住，而事后盖章必须靠身份交叉核对，两段判据各有不可替代的用例。",
+    "探针 A 与 B 在把 ABA 子项改成确定化之后各重跑一次，结果与首次一致（A：2 条转红后访问违例；B：1 条转红），还原后重新构建恢复 411 项全通过，源文件中探针标记 0 处。",
+    "过程中把测试自身改了一次：同址重建的「新载荷落在同一块内存」原先靠 new 与 delete 是否复用同一块，实测约两成运行拿不到同址，导致该断言偶发失败。改为在 alignas 的固定 slab 上两次 placement-new、显式调用析构而绝不 delete slab 存储，随后 build 侧连跑 30 次、build-bridge 侧连跑 20 次均无失败。规则：任何测试都不得把分配器的复用行为当作前提。",
+    "还原备份时 Copy-Item 会保留源文件写入时间戳（更正文档 §7.5 已记过一次，本步又踩），MSBuild 据此判定目标最新而跳过重编，表现为探针结论残留。修复办法是还原后刷新 LastWriteTime 并确认日志里真的出现编译与链接行；本步两次还原都以「运行结论回到 411 全通过」为证明确认重编发生。",
+    "ctest 在 Visual Studio 多配置生成器下必须带 -C Debug：不带时 add_test 里的目标文件表达式展开为 NOT_AVAILABLE，测试报 Not Run 并在 0.02 秒内退出，看起来像失败其实根本没执行。本步所有 ctest 凭证均采用带 -C Debug 与锚定测试名的形式。",
+    "调试期两次误判记录在案，避免下次照错误信息乱改 API：一是测试报 C7568「假定函数模板缺少参数列表」并连锁出若干未声明标识符错误，实际原因只是没 include 声明 RawDataAccess 与 BufferViewProof 的头文件；二是 BufferViewAccess 只提供 operator-> 不提供 operator*，写成解引用会被当成对裸指针的非法解引用。",
+    "标签 suites 的结果记录为文字而非 tests 条目：门禁的 Assert-TestCommand 要求 ctest 命令带 --test-dir 且用 -R 锚定单个测试名，-L resource_handle 形式不被接受为测试凭证。实测结果为 build 侧 100% tests passed out of 24、build-bridge 侧 100% tests passed out of 25（2026-12-05T18:44:11），两侧差一项来自 build-bridge 额外注册的桥接用例，与此前步骤记录一致。",
+    "TestBufferSnapshotQueue 在 build 目录未注册（ctest 报 No tests were found），在 build-bridge 侧通过。该差异属两侧配置选项不同，与本次改动无关，此前步骤已记录同类现象（build-bridge 侧曾缺 TestGlobalSSBORowRange.exe，重建后恢复）。",
+    "AddressSanitizer 仍不可用（本机缺 asan.dll），与 rh4-weakptr-fix 记录一致，本步未尝试 ASan。跨线程与悬垂访问类风险由 BO-18h 的持续过门压力用例覆盖，探针 A 的访问违例本身也说明未过门时错误会以崩溃而非静默的形式暴露。",
+    "证据与代码分两次提交：代码在 72f498938，本证据文件、任务图状态、更正文档 §8 与门禁自测期望值在紧随其后的提交，与仓内既有惯例一致。sources 引用的提交是代码提交，本文件自身不在其中。",
+    "本步之后的接续范围：设备层在提交与录制期对 BDA 的解析、使用登记与随提交完成保活，归 rh4-buffer-family-device-access 与 rh4-buffer-family-device-consumers；GetBuffer 与 GetBindVersion 之类的身份出口保持未过门，迁移消费者时按 §8.4 的约定走 BeginAccess；跨家族消费者缓存（GlobalSSBOBufferRegistry、ActiveRowPool、RootAddressPush、bindless、几何与上传）归 rh4-buffer-consumer-migration。"
+  ]
+}

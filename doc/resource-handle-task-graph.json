@@ -1216,13 +1216,13 @@
     {
       "id": "rh4-buffer-access-contract",
       "kind": "implementation",
-      "status": "planned",
       "prerequisites": [
         "rh2-dependencies",
         "rh2-registry-commit",
         "rhp-gate",
         "rh4-decouple-identity"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-buffer-family-ibo",

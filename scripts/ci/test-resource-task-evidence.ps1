@@ -25,7 +25,8 @@
       已撤销的反向依赖不得复现），同样带合成反例。
     沙箱存在时另跑 `scripts/ci/evidence/rh*.json`（若已入库）作真实样本观察，
     并断言仍处于撤回状态的两份 rh4-decouple 证据必须被拒绝，
-    已重新验收为 done 的 rh4-decouple-identity 与 rh4-weakptr-fix 必须通过。
+    已重新验收为 done 的 rh4-decouple-identity、rh4-weakptr-fix 与
+rh4-buffer-access-contract 必须通过。
 
     为什么负例比正例多：本门禁存在的唯一理由是防自报完成。凡是「填个大概
     也能过」的口子，都必须有一个用例把它堵住。
@@ -639,7 +640,7 @@ if (Test-Path -LiteralPath $evReal) {
         }
     }
     # 已重新验收为 done 的证据必须通过，否则说明门禁连合法证据一起拒了
-    foreach ($id in @("rh4-decouple-identity", "rh4-weakptr-fix")) {
+    foreach ($id in @("rh4-decouple-identity", "rh4-weakptr-fix", "rh4-buffer-access-contract")) {
         if ($verdicts.ContainsKey($id)) {
             Expect "真实样本 $id 已验收" $verdicts[$id] 0 @("RESULT: PASS")
         }
