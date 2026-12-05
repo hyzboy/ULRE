@@ -6,6 +6,7 @@
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/graph/ssbo/ModelTemplateRows.h>
+#include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 
 namespace hgl::ecs
@@ -87,10 +88,13 @@ namespace hgl::ecs
         if (!geometry || geometry->GetPrimitiveAsset() == nullptr)
             return false;
 
-        // 几何侧门禁：几何资产仍在后台读盘时该图元不进收集。
-        // 没有资产句柄的手工 `PrimitiveAsset(Geometry*, recipe)` 恒放行（`IsGeometryReady`
-        // 在无句柄时返回 true），因此既有示例行为不变。
-        if (!geometry->GetPrimitiveAsset()->IsGeometryReady())
+        // 几何侧门禁（4c 安全解析，§23.3）：注册几何经代际句柄作用域借用判就绪，
+        // 借用失败 / 无注册表上下文一律 fail-closed；手工无句柄来源沿用 IsGeometryReady，
+        // 因此既有示例行为不变。
+        graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        graph::GeometryAssetRegistry *geometry_registry =
+            graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
+        if (!graph::IsPrimitiveGeometryReady(*geometry->GetPrimitiveAsset(), geometry_registry))
             return false;
 
         // 资源未就绪不渲染：贴图仍在流式加载时该图元不进收集（不占实例槽、不产生 DrawCall），
@@ -113,8 +117,13 @@ namespace hgl::ecs
             return false;
 
         const hgl::graph::PrimitiveAsset *asset = geometry->GetPrimitiveAsset();
+        if (!asset)
+            return false;
 
-        return asset && !asset->IsGeometryReady();
+        graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        graph::GeometryAssetRegistry *geometry_registry =
+            graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
+        return !graph::IsPrimitiveGeometryReady(*asset, geometry_registry);
     }
 
     bool HasPendingMaterialResources(const Entity *entity)

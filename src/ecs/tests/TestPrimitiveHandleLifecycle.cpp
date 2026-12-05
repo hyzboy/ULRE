@@ -16,6 +16,7 @@
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -530,6 +531,97 @@ namespace
               "PC4B MoveFrom 必须清空源对象几何身份");
     }
 
+    // ── 4c：安全就绪门禁（消费边界作用域借用，§23.3 / §23.7）──────────────
+    void TestSafeGeometryGate()
+    {
+        ResourceDependencyGraph graph;
+
+        hgl::graph::GeometryAssetRegistry geo;
+        geo.OpenGeometryUnloadGate();
+        geo.SetDependencyGraph(&graph);
+
+        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
+        if (!Check(geo.RegisterOwnedAsset(asset), "PC4C 用例入表必须成功"))
+            return;
+
+        // 发布一份无设备几何 ⇒ Resident（析构走 NothingToRelease，不碰 GPU）。
+        hgl::graph::Geometry *geo_obj = new hgl::graph::Geometry(AnsiString("PC4C/Ready"), nullptr);
+        if (!Check(asset->CommitAsyncGeometry(geo_obj) == hgl::graph::GeometryCommit::Committed,
+                   "PC4C 无设备几何提交必须成功"))
+            return;
+        Check(asset->IsReady(), "PC4C 提交后几何资产必须就绪");
+
+        const GeometryHandle handle = geo.HandleOf(asset);
+
+        hgl::graph::mtl::MaterialRecipe recipe;
+        hgl::graph::PrimitiveVariant variant{};
+        variant.material_recipe = &recipe;
+        hgl::graph::PrimitiveAsset prim(asset->GetGeometry(), asset, &variant, 1);
+        Check(prim.GetGeometryHandle() == handle, "PC4C 图元必须携带表内权威几何身份");
+        Check(prim.GetGeometry() != nullptr, "PC4C 就绪图元的裸几何观察面非空（对照用）");
+
+        // 1) 借用成功且载荷就绪 ⇒ 放行
+        Check(hgl::graph::IsPrimitiveGeometryReady(prim, &geo),
+              "PC4C 借用成功且就绪必须放行");
+
+        // 2) 无注册表上下文 ⇒ fail-closed（即便裸观察面非空、载荷本身就绪）
+        Check(!hgl::graph::IsPrimitiveGeometryReady(prim, nullptr),
+              "PC4C 有效身份但无注册表必须 fail-closed，不得回退裸指针");
+
+        // 3) 借用是作用域内的：上面两次调用归还后，退休必须可立即推进（无残留租约）
+        Check(geo.BeginRetire(asset, "test.pc4c.gate"),
+              "PC4C 借用归还后退休必须可立即推进");
+        Check(!geo.IsGeometryHandleAlive(handle), "PC4C 退休后权威身份必须失效");
+
+        // 4) 退休后借用失败 ⇒ fail-closed。prim 仍携带（已失效的）身份与非空裸观察面，
+        //    门禁只经句柄借用判活，绝不回退解引用可能已退休的观察指针。
+        Check(!hgl::graph::IsPrimitiveGeometryReady(prim, &geo),
+              "PC4C 退休后借用失败必须 fail-closed（不回退裸几何指针）");
+        Check(!hgl::graph::IsPrimitiveGeometryReady(prim, nullptr),
+              "PC4C 退休后无注册表同样 fail-closed");
+
+        // 5) 同步手工来源（无几何身份）行为不变：沿用 IsGeometryReady。
+        hgl::graph::Geometry inline_geo(AnsiString("PC4C/Inline"), nullptr);
+        hgl::graph::PrimitiveAsset inline_prim(&inline_geo, &recipe);
+        Check(!inline_prim.GetGeometryHandle().IsValid(), "PC4C 内联来源不得产生几何身份");
+        Check(hgl::graph::IsPrimitiveGeometryReady(inline_prim, &geo) == inline_prim.IsGeometryReady(),
+              "PC4C 内联来源门禁必须与 IsGeometryReady 一致（有几何即就绪）");
+        Check(hgl::graph::IsPrimitiveGeometryReady(inline_prim, nullptr),
+              "PC4C 内联就绪来源无注册表也放行（合法同步来源，非 fail-closed 对象）");
+
+        hgl::graph::PrimitiveAsset empty_prim;
+        Check(!hgl::graph::IsPrimitiveGeometryReady(empty_prim, &geo),
+              "PC4C 空占位（无几何无身份）必须不就绪");
+
+        // 6) 未入表栈资产（身份无效）⇒ 过渡观察路径，行为与改造前一致。
+        hgl::graph::GeometryAsset stack_asset(nullptr, nullptr, nullptr);
+        hgl::graph::PrimitiveAsset stack_prim(nullptr, &stack_asset, &variant, 1);
+        Check(!stack_prim.GetGeometryHandle().IsValid(), "PC4C 栈资产不得产生几何身份");
+        Check(hgl::graph::IsPrimitiveGeometryReady(stack_prim, &geo) == stack_prim.IsGeometryReady(),
+              "PC4C 栈资产门禁必须沿用 IsGeometryReady（过渡观察）");
+
+        // 7) 源码契约：门禁 helper 存在且经借用解析，消费门禁已接入。
+        AnsiString asset_hdr, prim_state, smi, mss;
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/asset/PrimitiveAsset.h"), asset_hdr)
+            || !ReadSource(OS_TEXT("src/ecs/support/pipeline/PrimitiveState.cpp"), prim_state)
+            || !ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"), smi)
+            || !ReadSource(OS_TEXT("src/ecs/systems/render/streaming/ModelStreamingSystem.cpp"), mss))
+        {
+            Check(false, "PC4C 相关源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+        Check(ContainsToken(asset_hdr, "inline bool IsPrimitiveGeometryReady"),
+              "PC4C 必须提供消费边界就绪门禁 helper");
+        Check(ContainsToken(asset_hdr, "registry->BorrowGeometry(handle)"),
+              "PC4C 门禁必须经注册表作用域借用解析几何");
+        Check(ContainsToken(prim_state, "graph::IsPrimitiveGeometryReady"),
+              "PC4C PrimitiveState 门禁必须接入安全解析");
+        Check(ContainsToken(smi, "graph::IsPrimitiveGeometryReady"),
+              "PC4C StaticMeshModelInstance 门禁必须接入安全解析");
+        Check(ContainsToken(mss, "graph::IsPrimitiveGeometryReady"),
+              "PC4C ModelStreamingSystem 门禁必须接入安全解析");
+    }
+
     // ── 层 3：接线与顺序的源码契约（只有接上真宿主才能观察的部分）────────────
     void TestDependencyWireSourceContract()
     {
@@ -608,6 +700,7 @@ int main()
     TestUnloadAdmissionRejectsEqualCountSwap();
     TestRegistrationWiresDependencyAtomically();
     TestGeometryHandleCarry();
+    TestSafeGeometryGate();
     TestDependencyWireSourceContract();
 
     if (g_failed != 0)

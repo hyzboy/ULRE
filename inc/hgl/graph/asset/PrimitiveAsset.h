@@ -279,4 +279,34 @@ namespace hgl::graph
             return variant ? variant->material_recipe : nullptr;
         }
     };
+
+    /**
+     * 4c 安全就绪门禁（消费边界执行，契约见 doc/resource-handle-r4-correction.md §23.3）。
+     *
+     * 注册表由**持有上下文的消费方**传入，本函数不经 PrimitiveAsset 内可能已退休的
+     * 观察指针取表。解析顺序：
+     *   1. 几何代际句柄有效 ⇒ `BorrowGeometry`：借用成功且载荷 `IsReady()` 才算就绪；
+     *      借用失败（退休/清表）或无注册表上下文 ⇒ **fail-closed**，绝不回退裸几何指针。
+     *   2/3. 句柄无效 ⇒ 沿用 `IsGeometryReady()`（未入表栈资产的过渡观察 / 同步手工来源）。
+     *
+     * 借用是作用域内的：函数返回即归还，不跨帧持有，也不延长载荷的可解析性。
+     */
+    inline bool IsPrimitiveGeometryReady(const PrimitiveAsset &asset,
+                                         GeometryAssetRegistry *registry)
+    {
+        const hgl::GeometryHandle handle = asset.GetGeometryHandle();
+        if (handle.IsValid())
+        {
+            if (!registry)
+                return false;
+
+            const auto borrow = registry->BorrowGeometry(handle);
+            if (!borrow)
+                return false;
+
+            return borrow->IsReady();
+        }
+
+        return asset.IsGeometryReady();
+    }
 }//namespace hgl::graph

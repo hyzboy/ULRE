@@ -217,6 +217,8 @@ namespace hgl::ecs
             world->Environment().GetGraphicsContext();
         graph::GlobalSSBOBufferRegistry *registry =
             graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+        graph::GeometryAssetRegistry *geometry_registry =
+            graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
         MaterialRuntimeTable *runtime_table = world->RenderData().RuntimeMaterials();
         MaterialVariantTable *variant_table = world->RenderData().Variants();
         if (!graphics || !registry || !runtime_table || !variant_table)
@@ -254,7 +256,7 @@ namespace hgl::ecs
                 graph::Geometry *geometry = asset ? asset->GetGeometry() : nullptr;
                 const graph::PrimitiveVariant *variant =
                     asset ? asset->GetDefaultVariant() : nullptr;
-                if (!asset || !asset->IsGeometryReady() || !geometry
+                if (!asset || !graph::IsPrimitiveGeometryReady(*asset, geometry_registry) || !geometry
                     || !variant || !variant->material_recipe)
                 {
                     FLogWarning(u8"BuildTemplate: 图元几何或配方尚未就绪（index=%d）",
@@ -422,6 +424,10 @@ namespace hgl::ecs
             }
         }
 
+        graph::GraphicsContext *attach_graphics = world->Environment().GetGraphicsContext();
+        graph::GeometryAssetRegistry *geometry_registry =
+            attach_graphics ? attach_graphics->GetGeometryAssetRegistry() : nullptr;
+
         bool all_geometry_ready = true;
         for (const graph::StaticMeshNode &node : nodes)
         {
@@ -436,7 +442,7 @@ namespace hgl::ecs
                 }
 
                 const graph::PrimitiveAsset *asset = owned_assets.At(primitive_index);
-                if (!asset || !asset->IsGeometryReady())
+                if (!asset || !graph::IsPrimitiveGeometryReady(*asset, geometry_registry))
                 {
                     all_geometry_ready = false;
                     continue;

@@ -16,6 +16,7 @@ namespace hgl
     namespace graph
     {
         class GeometryManager;
+        class GeometryAssetRegistry;
     }
 }
 
@@ -243,6 +244,7 @@ namespace hgl::ecs
          * 有句柄但仍在 `MetaOnly`/`Loading` 的图元**不算失败**：那是真异步在途。
          */
         static void CountPrimitives(const graph::ModelAssetContent &content,
-                                    int &total, int &ready, int &failed);
+                                    int &total, int &ready, int &failed,
+                                    graph::GeometryAssetRegistry *geometry_registry = nullptr);
     };//class ModelStreamingSystem
 }//namespace hgl::ecs

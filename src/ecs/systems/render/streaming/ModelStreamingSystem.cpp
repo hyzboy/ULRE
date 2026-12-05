@@ -253,7 +253,8 @@ namespace hgl::ecs
     void ModelStreamingSystem::CountPrimitives(const graph::ModelAssetContent &content,
                                                int &total,
                                                int &ready,
-                                               int &failed)
+                                               int &failed,
+                                               graph::GeometryAssetRegistry *geometry_registry)
     {
         total  = 0;
         ready  = 0;
@@ -263,7 +264,7 @@ namespace hgl::ecs
         {
             ++total;
 
-            if (primitive.IsGeometryReady())
+            if (graph::IsPrimitiveGeometryReady(primitive, geometry_registry))
             {
                 ++ready;
                 continue;
@@ -423,6 +424,12 @@ namespace hgl::ecs
         if (!asset)
             return true;
 
+        // 4c 安全门禁（§23.3）：就绪判定经代际句柄作用域借用，注册表取自系统上下文。
+        graph::GeometryAssetRegistry *geometry_registry = nullptr;
+        if (context)
+            if (graph::GraphicsContext *gc = context->Environment().GetGraphicsContext())
+                geometry_registry = gc->GetGeometryAssetRegistry();
+
         graph::ModelAssetState state = asset->GetState();
 
         if (state == graph::ModelAssetState::Failed)
@@ -573,7 +580,7 @@ namespace hgl::ecs
             int ready  = 0;
             int failed = 0;
 
-            CountPrimitives(content, total, ready, failed);
+            CountPrimitives(content, total, ready, failed, geometry_registry);
 
             asset->SetChildTotal(total);
 
@@ -597,7 +604,7 @@ namespace hgl::ecs
         int ready  = 0;
         int failed = 0;
 
-        CountPrimitives(asset->GetContent(), total, ready, failed);
+        CountPrimitives(asset->GetContent(), total, ready, failed, geometry_registry);
 
         const int ready_delta  = ready  - asset->GetReadyChildCount();
         const int failed_delta = failed - asset->GetFailedChildCount();
