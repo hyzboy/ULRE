@@ -55,7 +55,7 @@ IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType in
             : ObjectNameBuilder(AnsiString(name.base_name) + ".Memory");
 
         DeviceBufferData buf;
-        if(!CreateBuffer(&buf,VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,size,size,nullptr,sharing_mode,MemoryUsage::GPUOnly,memory_name,loc))
+        if(!CreateBuffer(&buf,IndexBufferUsage(),size,size,nullptr,sharing_mode,MemoryUsage::GPUOnly,memory_name,loc))
             return(nullptr);
 
         IndexBuffer *ibo = new IndexBuffer(attr->device,buf,index_type,count);
@@ -66,7 +66,7 @@ IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType in
 
     if(policy==BufferAllocPolicy::StagedUpload||policy==BufferAllocPolicy::GPUOnly)
     {
-        StagedBuffer *staged=CreateStagedBuffer(name, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, size, data, sharing_mode, loc);
+        StagedBuffer *staged=CreateStagedBuffer(name, IndexBufferUsage(), size, data, sharing_mode, loc);
         if(!staged)
             return(nullptr);
 
@@ -76,6 +76,11 @@ IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType in
         buf.info.buffer=buf.buffer;
         buf.info.offset=0;
         buf.info.range=size;
+        // 手工组装的 DeviceBufferData 不经私有 CreateBuffer，usage/size 必须自己填准，
+        // 否则 GetUsage() 会报 0，能力位无从核对。CreateStagedBuffer 已或过 TRANSFER_DST，
+        // 与这里的掩码幂等，记录的就是设备侧 VkBuffer 的真实 usage。
+        buf.usage=IndexBufferUsage();
+        buf.size=size;
 
         IndexBuffer *ibo = new IndexBuffer(attr->device,buf,index_type,count);
         ibo->SetStagedSource(staged);
@@ -95,8 +100,8 @@ IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType in
         : ObjectNameBuilder(AnsiString(name.base_name) + ".Memory");
 
     DeviceBufferData buf;
-    // 索引 buffer 同时作顶点索引 SSBO（SSBO 顶点输入——非索引绘制查表）
-    if(!CreateBuffer(&buf,VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,size,size,data,sharing_mode,mem_usage,memory_name,loc))
+    // 索引 buffer 同时作顶点索引 SSBO（SSBO 顶点输入——非索引绘制查表），并可作 copy 源
+    if(!CreateBuffer(&buf,IndexBufferUsage(),size,size,data,sharing_mode,mem_usage,memory_name,loc))
         return(nullptr);
 
     // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*

@@ -22,6 +22,7 @@
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/geo/VertexDataManager.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/io/FileInputStream.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -539,6 +540,112 @@ namespace
               "BO-10 收敛后必须准入关闭成功");
         Check(map.ClosedViaAdmission(), "BO-10 必须记为准入关闭");
     }
+
+    // ── BO-11：IBO 的 transfer 能力位（rhp-buffer-transfer-cap）─────────────
+    //
+    // 为什么这一步必须存在：句柄所有权只证明「谁负责销毁」，不证明「命令能读写它」。
+    // 试点后续要拿真实 copy 命令做判据，而 IBO 此前四条 policy 全都不带 TRANSFER_SRC，
+    // 只能当 copy 的目标。能力位缺失在纯 CPU 侧不会报错，只在真机 copy 时才暴露，
+    // 所以这里把「唯一掩码 + 三条路径都用它」钉成源码契约。
+    // 真机上「IBO 确实能当 copy 源」由 TestBufferTransferCapGPU 判定。
+
+    bool ReadSource(const OSString &path, AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream fis(path);
+
+        if (!fis || fis->GetSize() <= 0)
+            return false;
+
+        char  chunk[4096];
+        int64 got;
+
+        while ((got = fis->Read(chunk, static_cast<int64>(sizeof(chunk)))) > 0)
+            out_text.Strcat(chunk, static_cast<int>(got));
+
+        return true;
+    }
+
+    bool SegmentContains(const AnsiString &src, const char *begin_needle,
+                         const char *end_needle, const char *needle)
+    {
+        const char *begin = strstr(src.c_str(), begin_needle);
+        if (!begin)
+            return false;
+
+        const char *end = strstr(begin, end_needle);
+        if (!end)
+            return false;
+
+        const AnsiString segment(begin, static_cast<int>(end - begin));
+        return strstr(segment.c_str(), needle) != nullptr;
+    }
+
+    int CountOccurrences(const AnsiString &src, const char *needle)
+    {
+        const int   len = static_cast<int>(strlen(needle));
+        const char *p   = src.c_str();
+        int         n   = 0;
+
+        while (p && (p = strstr(p, needle)) != nullptr)
+        {
+            ++n;
+            p += len;
+        }
+        return n;
+    }
+
+    // 编译期就钉住：掩码是常量表达式，且双向 transfer 齐全。
+    static_assert((IndexBufferUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0,
+                  "IBO 必须能作 copy 源");
+    static_assert((IndexBufferUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0,
+                  "IBO 必须能作 copy 目标");
+
+    void TestTransferCapabilityContract()
+    {
+        constexpr VkBufferUsageFlags u = IndexBufferUsage();
+
+        Check((u & VK_BUFFER_USAGE_INDEX_BUFFER_BIT) != 0, "BO-11 索引绘制能力位不得丢");
+        Check((u & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0, "BO-11 SSBO 查表能力位不得丢");
+        Check((u & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0, "BO-11 BDA 能力位不得丢");
+        Check((u & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0, "BO-11 必须可被 DMA 写入");
+        Check((u & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0, "BO-11 必须可作真实 copy 命令的源");
+        Check((u & (VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) == 0,
+              "BO-11 范围仅 IBO：不得顺手带上 VAB/UBO 能力位");
+
+        AnsiString ibo_src, ibo_hdr, staged_src;
+
+        if (!ReadSource(OS_TEXT("src/Vulkan/buffer/IndexBuffer.cpp"), ibo_src)
+            || !ReadSource(OS_TEXT("inc/hgl/vk/buffer/IndexBuffer.h"), ibo_hdr)
+            || !ReadSource(OS_TEXT("src/Vulkan/buffer/StagedBufferFactory.cpp"), staged_src))
+        {
+            Check(false, "BO-11 三个源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(SegmentContains(ibo_src, "if(policy==BufferAllocPolicy::GPUDeviceLocal)",
+                              "if(policy==BufferAllocPolicy::StagedUpload", "IndexBufferUsage()"),
+              "BO-11 GPUDeviceLocal 路径必须用统一掩码");
+        Check(SegmentContains(ibo_src, "if(policy==BufferAllocPolicy::StagedUpload",
+                              "MemoryUsage mem_usage=MemoryUsage::CPUOnly;", "IndexBufferUsage()"),
+              "BO-11 StagedUpload/GPUOnly 路径必须用统一掩码");
+        Check(SegmentContains(ibo_src, "MemoryUsage mem_usage=MemoryUsage::CPUOnly;",
+                              "}//namespace hgl::graph", "IndexBufferUsage()"),
+              "BO-11 ReBar/Readback 路径必须用统一掩码");
+
+        Check(!strstr(ibo_src.c_str(), "VK_BUFFER_USAGE_INDEX_BUFFER_BIT |"),
+              "BO-11 不得残留各路径手写的 INDEX 掩码（漂移就是能力位缺失的来源）");
+        Check(CountOccurrences(ibo_src, "IndexBufferUsage()") == 4,
+              "BO-11 三条创建路径 + staged 侧 usage 记录，共 4 处引用");
+        Check(SegmentContains(ibo_src, "if(policy==BufferAllocPolicy::StagedUpload",
+                              "MemoryUsage mem_usage=MemoryUsage::CPUOnly;",
+                              "buf.usage=IndexBufferUsage();"),
+              "BO-11 手工组装的 DeviceBufferData 必须填准 usage，否则 GetUsage() 报 0");
+
+        Check(strstr(staged_src.c_str(), "usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT") != nullptr,
+              "BO-11 CreateStagedBuffer 仍会或上 TRANSFER_DST（与统一掩码幂等）");
+        Check(strstr(ibo_hdr.c_str(), "VkBufferUsageFlags  GetUsage") != nullptr,
+              "BO-11 IndexBuffer 必须暴露实际 usage 供核对");
+    }
 }//namespace
 
 int main()
@@ -555,6 +662,7 @@ int main()
     TestDeviceGenerationInvalidates();
     TestSharedIboDestroyedExactlyOnce();
     TestReleaseBeforeReturnIsDeferred();
+    TestTransferCapabilityContract();
 
     if (g_failed != 0)
     {
