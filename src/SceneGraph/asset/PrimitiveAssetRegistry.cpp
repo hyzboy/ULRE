@@ -139,6 +139,10 @@ namespace hgl::graph
                                     static_cast<uint32_t>(entry->variants.GetCount()),
                                     spec.primitive_type);
 
+        // rh4-pc-3：几何的**权威身份**在此定格。依赖边登记的是句柄而不是裸指针 ——
+        // 几何表换代/退休后旧句柄确定失配，边不会悄悄指向同址重建的新对象。
+        entry->geometry_handle=geometry_registry->HandleOf(geometry_asset);
+
         if(!entry->asset.IsDeclared())
         {
             GLogError(u8"[PrimitiveAssetRegistry] 装配出的图元资产非法：%s",
@@ -261,17 +265,35 @@ namespace hgl::graph
 
         ResourceRegistryTransaction<PrimitiveAssetTag,PrimitiveAsset> tx;
 
-        if(tx.PrepareUnnamed(slot_map,&entry->asset)!=RegistryPrepareResult::Ok)
+        // rh4-pc-3：几何依赖边与图元身份在**同一次事务**里预留/提交。
+        // 未绑定图、或几何从未入表（内联/测试资产，拿不到身份）⇒ 不登记边，
+        // 行为与接入前一致；一旦要登记，边失败就是整条失败，不留半条目。
+        ResourceDependencySpec geometry_spec;
+        uint32_t dependency_count=0;
+
+        if(dependency_graph&&entry->geometry_handle.IsValid())
+        {
+            geometry_spec.dependency=ResourceRef::Of(entry->geometry_handle);
+            geometry_spec.reason    ="primitive.geometry";
+            dependency_count        =1;
+        }
+
+        if(tx.PrepareUnnamed(slot_map,&entry->asset,
+                             dependency_graph,&geometry_spec,dependency_count)!=RegistryPrepareResult::Ok)
         {
             GLogError(u8"[PrimitiveAssetRegistry] 图元身份预留失败，条目未入表");
             return(false);
         }
 
-        if(!tx.Commit().IsValid())
+        const PrimitiveHandle handle=tx.Commit();
+
+        if(!handle.IsValid())
         {
             GLogError(u8"[PrimitiveAssetRegistry] 图元身份提交被否决，条目未入表");
             return(false);
         }
+
+        entry->handle=handle;
 
         entries.Add(entry);
 
@@ -286,6 +308,18 @@ namespace hgl::graph
         // 「谁退休了什么」在各注册表之间口径一致，且报告能计入残留）。
         if(!RetireAllowed("PrimitiveAssetRegistry::Clear"))
             return;
+
+        // rh4-pc-3：先摘出边，再让身份失效并销毁。不摘的话，几何侧的卸载准入会
+        // 永远普查到一批早已不存在的图元依赖者 ⇒ 几何再也卸载不掉。
+        // 按 dependent 身份整批摘除（而不是逐条 Remove）：一条条目可能不止一条出边。
+        if(dependency_graph)
+        {
+            for(Entry *entry:entries)
+            {
+                if(entry&&entry->handle.IsValid())
+                    dependency_graph->RemoveAllAsDependent(ResourceRef::Of(entry->handle));
+            }
+        }
 
         // 先让全部句柄失效，再销毁：反过来的话，delete 与消费者一次 Resolve 之间
         // 会留下「句柄仍有效、对象已没了」的窗口。

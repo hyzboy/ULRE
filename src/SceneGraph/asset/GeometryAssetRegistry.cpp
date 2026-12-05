@@ -413,6 +413,31 @@ namespace hgl::graph
             return(false);
         }
 
+        // rh4-pc-3：依赖普查（身份级，两段式）。第一段在任何闸门判定之前取快照，
+        // 第二段紧接在身份失效之前复检 —— 中间隔着 `RetireAllowed` /
+        // `SingleAssetUnloadAllowed` 两次会记账并可能告警的调用，那段时间里新插入的
+        // 依赖者（含「解除一个、补上另一个」的等量替换）必须被拒，而不是放行一次
+        // 已经受理的卸载把仍被图元需要的几何拿走。
+        //
+        // 未绑定图 / 资产从未入表 ⇒ 没有可被依赖的身份，跳过普查（接入前行为逐字不变）。
+        const GeometryHandle retire_handle=dependency_graph?HandleOf(asset):GeometryHandle();
+        ResourceDependencyGraph::DependencySet prepared;
+
+        if(retire_handle.IsValid())
+        {
+            hgl::UnloadAdmission admission=hgl::UnloadAdmission::Allowed;
+            prepared=unload_admission.PrepareSet(ResourceRef::Of(retire_handle),admission);
+
+            if(hgl::UnloadAdmission::Allowed!=admission)
+            {
+                ++refuse_dependents;
+                GLogError(u8"[GeometryAssetRegistry] 仍有依赖者，拒绝退休（reason=%s，admission=%d）："
+                          u8"图元等消费者还指着这份几何，身份与载荷原样保留",
+                          reason ? reason : "?",(int)admission);
+                return(false);
+            }
+        }
+
         // 闸门未开 ⇒ 记账（`RetireAllowed` 自带一次性日志）并原样保留句柄，不做任何移交。
         if(!RetireAllowed(reason))
             return(false);
@@ -420,6 +445,17 @@ namespace hgl::graph
         // R4-e：首版 pin 模式。覆盖未满 ⇒ 单资产卸载/替换明确拒绝并计数。
         if(!SingleAssetUnloadAllowed(reason))
             return(false);
+
+        // rh4-pc-3：第二段复检。条数**或**指纹任一变化即拒绝，原状保留（此刻尚未
+        // 触碰身份与载荷，拒绝是零代价的）。
+        if(retire_handle.IsValid()&&
+           hgl::UnloadAdmission::Allowed!=unload_admission.CommitSet(ResourceRef::Of(retire_handle),prepared))
+        {
+            ++refuse_dependents;
+            GLogError(u8"[GeometryAssetRegistry] 普查与移交之间依赖集合发生变化，拒绝退休（reason=%s）",
+                      reason ? reason : "?");
+            return(false);
+        }
 
         // 身份先失效，再动任何载荷：退休是「卸载/替换」的唯一咽喉，身份表必须与
         // `assets` 同步进入同一状态真源。三态结论决定本次移交能不能继续：

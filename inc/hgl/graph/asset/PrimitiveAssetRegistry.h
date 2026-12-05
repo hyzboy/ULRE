@@ -4,6 +4,7 @@
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
@@ -36,6 +37,12 @@ namespace hgl::graph
      * - 表里的几何/配方指针都是**裸观察指针**，指向两个注册器 —— 因此本表必须在
      *   那两个注册器清空之前清空（`GraphicsContext::Shutdown` 里顺序已保证）。
      *
+     * 依赖约定（rh4-pc-3）：绑定 `ResourceDependencyGraph` 后，每条条目在**身份提交的
+     * 同一次事务里**登记一条 `图元 → 几何` 的权威持久边（reason = `primitive.geometry`）。
+     * 于是几何侧的卸载准入能普查到「还有图元指着我」并拒绝卸载，而不是靠关闭顺序的
+     * 君子协定。条目销毁（`Clear()`）时按 dependent 身份摘掉自己的出边 —— 不摘的话
+     * 几何将永远卸载不掉。未绑定图（nullptr）时行为与接入前完全一致。
+     *
      * 线程约定：只在主线程使用（首次装配可能触发几何创建）。
      */
     class PrimitiveAssetRegistry : public AssetAdmissionGate
@@ -47,10 +54,19 @@ namespace hgl::graph
             hgl::ValueArray<PrimitiveVariant> variants; ///<变体存储(asset 里存的是本数组的裸指针)
             OSString                        source_path;///<来源 `.primitive.toml`(可为空)
             U8String                        resource_id;
+
+            /// 本条目的权威身份（提交成功后回填）；摘出边时按它定位 dependent。
+            PrimitiveHandle                 handle;
+
+            /// 装配时解析到的几何身份；登记依赖边的 dependency 端。
+            GeometryHandle                  geometry_handle;
         };
 
         GeometryAssetRegistry *                 geometry_registry = nullptr;
         hgl::graph::mtl::MaterialRecipeRegistry *recipe_registry = nullptr;
+
+        /// 跨域依赖图（rh4-pc-3）。不拥有；nullptr = 不登记依赖边（接入前行为）。
+        ResourceDependencyGraph *               dependency_graph = nullptr;
 
         hgl::ValueArray<Entry *> entries;
 
@@ -65,6 +81,10 @@ namespace hgl::graph
         ///
         /// 两阶段登记（rh2-registry-commit）：身份预留 + 提交全部成功后才入表。
         /// 返回 false ⇒ 条目没有入表也没有句柄，所有权仍在调用方手里。
+        ///
+        /// rh4-pc-3：绑定了依赖图且 `entry->geometry_handle` 有效时，几何依赖边与
+        /// 身份在**同一次事务**里预留/提交；边预留或提交被否决 ⇒ 整条拒绝，
+        /// 绝不留「有身份但没有依赖边」的半条目。
         bool RegisterEntry(Entry *entry);
 
         /// 把规约装配成一条 Entry（几何 + 配方全部解析成功才算数）
@@ -93,6 +113,16 @@ namespace hgl::graph
         }
 
         bool IsReady()const{return geometry_registry&&recipe_registry;}
+
+        /**
+         * @brief 绑定跨域依赖图（rh4-pc-3）。不拥有；传 nullptr 解绑。
+         *
+         * 必须在装配任何条目**之前**绑定：已入表的条目不会补登记边。
+         * 图由 `GraphicsContext` 持有，寿命长于本表与几何表。
+         */
+        void SetDependencyGraph(ResourceDependencyGraph *graph){dependency_graph=graph;}
+
+        ResourceDependencyGraph *GetDependencyGraph()const{return dependency_graph;}
 
     public:     // 装配入口
 
@@ -185,6 +215,8 @@ namespace hgl::graph
 
     public:
 
+        /// 清空条目：先摘掉每条条目在依赖图里的出边，再让身份失效并销毁。
+        /// 顺序不可换 —— 先销毁的话，摘边所需的 dependent 身份已经无从取回。
         void Clear();
     };//class PrimitiveAssetRegistry
 }//namespace hgl::graph

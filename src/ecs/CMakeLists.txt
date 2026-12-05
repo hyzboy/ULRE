@@ -1737,7 +1737,8 @@ if(BUILD_TESTING)
     # 图元资产句柄化（P2-2）
     add_test(
         NAME TestPrimitiveHandleLifecycle
-        COMMAND TestPrimitiveHandleLifecycle)
+        COMMAND TestPrimitiveHandleLifecycle
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestPrimitiveHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;primitive" TIMEOUT 60)

@@ -20,6 +20,7 @@
 
 #include <hgl/vk/VKDevice.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
+#include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/type/ValueArray.h>
@@ -137,6 +138,12 @@ namespace hgl::graph
         /// 也供外部查询）。R2-C 起：设备静默失败不再用局部标志表达，
         /// 统一由 `close_report_.status == Blocked` 承载（缺陷 N1/N5）。
         bool shutdown_started_ = false;
+
+        /// 跨域资源依赖图（rh4-pc-3）：图元→几何等**跨注册域**的权威持久边。
+        /// 声明在两个资产表**之前** ⇒ 逆序析构时它最后亡：图元表/几何表在清空与
+        /// 析构时都要摘边，图必须比它们活得久。域内占用仍由各槽表自己判定，
+        /// 本图只承载跨域事实，不重复表达域内引用。
+        ResourceDependencyGraph resource_dependency_graph_;
 
         /// 几何资产句柄表（设备级，拥有句柄及其 Geometry）。
         /// 必须在 `GeometryManager` 之后创建、在其之前销毁：句柄里的 Geometry
@@ -348,6 +355,10 @@ namespace hgl::graph
         /// 表仍归 GraphicsContext 所有，调用方只观察不持有。
         mtl::MaterialRecipeRegistry *GetMaterialRecipeRegistry() { return &material_recipe_registry_; }
         const mtl::MaterialRecipeRegistry *GetMaterialRecipeRegistry() const { return &material_recipe_registry_; }
+
+        /// 跨域资源依赖图（设备级；`Initialize` 里绑给几何表与图元表）。
+        ResourceDependencyGraph *GetResourceDependencyGraph() { return &resource_dependency_graph_; }
+        const ResourceDependencyGraph *GetResourceDependencyGraph() const { return &resource_dependency_graph_; }
 
         /// 几何资产句柄表（`Initialize` 成功后可用；设备级，拥有句柄及其 Geometry）。
         GeometryAssetRegistry *GetGeometryAssetRegistry() { return &geometry_asset_registry_; }

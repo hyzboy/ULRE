@@ -282,6 +282,12 @@ namespace hgl::graph
         geometry_asset_registry_.SetTargets(device, buffer_manager);
         geometry_asset_registry_ready_ = true;
 
+        // rh4-pc-3：跨域依赖图先于任何装配绑定给两张表 —— 图元条目入表时登记
+        // `图元 → 几何` 持久边，几何侧卸载/退休前据此普查依赖者。晚绑就会漏掉
+        // 那段时间里装配的条目，它们的几何将没有依赖保护。
+        geometry_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);
+        primitive_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);
+
         // 图元资产绑定表：几何来自上面的句柄表，配方来自本上下文的配方注册器。
         primitive_asset_registry_.SetSources(&geometry_asset_registry_,
                                              &material_recipe_registry_);
@@ -463,9 +469,12 @@ namespace hgl::graph
     // 两个域必须**一起**判定：任一域被挡住就整体返回 false，且占用计数相加、
     // 阻塞域取第一个、原因串接。只关成功一个域会让设备带着另一个活域继续往下走。
     //
-    // 依赖图传 nullptr：本上下文不持有 `ResourceDependencyGraph`，因此跨域依赖租约
-    // 无法在此普查，只按表内占用（借用 / 在途释放任务）判定。设备级闸门对依赖租约的
-    // 阻塞语义由 `EvaluateDomainClose` 保证，持有依赖图的贡献者接入时即可生效。
+    // 依赖图（rh4-pc-3）：本上下文持有 `resource_dependency_graph_`，图元域已接入
+    // （条目入表时登记 `图元 → 几何` 持久边）。因此图元域的普查/关闭按真实依赖事实
+    // 判定，不再只按表内占用。注意这些边是**手动强边**（无租约），且被依赖方在几何域
+    // ⇒ 它们不会把图元域自己挡住，挡的是几何的卸载准入。
+    // Buffer 域仍传 nullptr：它还没有任何跨域边，接入是 rhp-buffer-owner 后续节点的事，
+    // 这里不做「看起来全都接了」的假象。
     //
     // 刻意**不**用 `primitive_asset_registry_ready_` 短路：该标志只表示「几何/配方
     // 来源已挂接」，而 `Close()`（即 ContributorRetireResources）在 Clear() 之后就把它
@@ -479,7 +488,7 @@ namespace hgl::graph
         out = ResourceCloseBlockage();
 
         PrimitiveAssetRegistry::HandleSlotMap::CloseBlockers blockers;
-        primitive_asset_registry_.SampleHandleOccupancy(blockers);
+        primitive_asset_registry_.SampleHandleOccupancy(blockers,&resource_dependency_graph_);
 
         out.borrow_slots          = blockers.borrow_slots;
         out.pending_release_tasks = blockers.pending_release_tasks;
@@ -533,7 +542,8 @@ namespace hgl::graph
         out = ResourceCloseBlockage();
 
         HandleSlotMap::CloseBlockers blockers;
-        const HandleSlotMap::CloseResult result = primitive_asset_registry_.CloseHandles(nullptr,&blockers);
+        const HandleSlotMap::CloseResult result =
+            primitive_asset_registry_.CloseHandles(&resource_dependency_graph_,&blockers);
 
         out.borrow_slots          = blockers.borrow_slots;
         out.pending_release_tasks = blockers.pending_release_tasks;
@@ -777,6 +787,7 @@ namespace hgl::graph
         {
             primitive_asset_registry_.Clear();
             primitive_asset_registry_.SetSources(nullptr, nullptr);
+            primitive_asset_registry_.SetDependencyGraph(nullptr);
             primitive_asset_registry_ready_ = false;
         }
 

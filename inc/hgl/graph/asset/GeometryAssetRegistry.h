@@ -6,6 +6,7 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
 
@@ -100,6 +101,19 @@ namespace hgl::graph
         hgl::atom_bool   geometry_unload_gate_open {false}; ///<全覆盖前恒 false：单资产卸载/替换拒绝
         hgl::atom_uint32 refuse_single_unload      {0};     ///<被 pin 模式拒绝的单资产卸载次数
         hgl::atom_bool   single_unload_warned      {false}; ///<一次性告警（避免每帧刷屏）
+
+        // ── 跨域依赖准入（rh4-pc-3）──────────────────────────────────────────
+        //
+        // 图元资产在装配时把「我依赖这份几何」登记成权威持久边。几何卸载/退休前
+        // 必须普查这些边：仍有依赖者 ⇒ `BlockedByDependents`，身份与载荷原样保留。
+        // 没有这道普查，关闭顺序就是唯一的君子协定，运行期一次 `OnUnloadPayload`
+        // 就能把仍被图元引用的几何拿走。
+        //
+        // 不拥有；nullptr = 未接入依赖图，普查恒放行（接入前行为，逐字不变）。
+        ResourceDependencyGraph *dependency_graph = nullptr;
+        ResourceUnloadAdmission  unload_admission;          ///<绑到上面那张图；未绑定时恒 InvalidTarget
+
+        hgl::atom_uint32 refuse_dependents {0};             ///<因仍有依赖者而被拒的单资产卸载次数
 
     private:
 
@@ -281,6 +295,53 @@ namespace hgl::graph
 
         /// 本表身份统计快照（遥测 / 契约用）
         HandleSlotMap::Stats GetHandleStats()const{return slot_map.GetStats();}
+
+    public:     // 跨域依赖准入（rh4-pc-3）
+
+        /**
+         * @brief 绑定跨域依赖图。不拥有；传 nullptr 解绑（解绑后普查恒放行）。
+         *
+         * 图由 `GraphicsContext` 持有，寿命长于本表与图元表。必须在任何卸载请求
+         * 之前绑定，否则那段时间里的卸载没有依赖普查。
+         */
+        void SetDependencyGraph(ResourceDependencyGraph *graph)
+        {
+            dependency_graph=graph;
+
+            if(graph)
+                unload_admission.Bind(*graph);
+        }
+
+        ResourceDependencyGraph *GetDependencyGraph()const{return dependency_graph;}
+
+        /**
+         * @brief 只读普查：这份几何此刻能不能被卸载/退休。不修改任何状态。
+         *
+         * - 未绑定图、资产为空、或资产从未入表（拿不到身份，也就不可能被依赖）
+         *   ⇒ `Allowed`，与接入前行为一致；
+         * - 仍有依赖者 ⇒ `BlockedByDependents`；
+         * - 图自身异常（快照无效）⇒ `InvalidTarget`，调用方按拒绝处理（安全侧）。
+         *
+         * 身份级判定：比对的是依赖集合的条数**与指纹**，等量替换（解除一个、
+         * 补上另一个）同样会被后续的 `CommitSet` 复检拒绝。
+         */
+        hgl::UnloadAdmission ProbeUnloadAdmission(const GeometryAsset *asset)const
+        {
+            if(!dependency_graph||!asset)
+                return hgl::UnloadAdmission::Allowed;
+
+            const GeometryHandle handle=slot_map.FindHandle(asset);
+
+            if(!handle.IsValid())
+                return hgl::UnloadAdmission::Allowed;
+
+            hgl::UnloadAdmission result=hgl::UnloadAdmission::Allowed;
+            unload_admission.PrepareSet(ResourceRef::Of(handle),result);
+            return(result);
+        }
+
+        /// 因仍有依赖者而被拒的单资产卸载次数（关闭报告 / 契约用）
+        int GetRefusedDependentsCount()const{return (int)refuse_dependents.load();}
 
     public:     // 清域（R3-E）
 

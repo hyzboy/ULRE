@@ -10,10 +10,16 @@
 //
 // 运行：`TestPrimitiveHandleLifecycle`，退出码 0 = 全部通过。
 
+#include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/ResourceRegistryTransaction.h>
+#include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/ecs/components/GeometryData.h>
+#include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/type/String.h>
 
 #include <type_traits>
 
@@ -200,6 +206,310 @@ namespace
               "R3-E 借用归还后必须准入关闭成功");
         Check(slots.ClosedViaAdmission(), "R3-E 归还后关域必须记为准入关闭");
     }
+
+    /* ── rh4-pc-3：图元→几何的权威持久依赖 ────────────────────────────────
+     * 依赖边不是装饰：它是几何卸载/退休的**否决权**。下面三层判据分别钉住
+     *   · 普查运行期：有图元依赖者时几何必须拒绝退休，且拒绝不留半移交状态；
+     *   · 登记原子性：身份与依赖边同时成立，死依赖整条拒绝；
+     *   · 源码契约：只有接上真宿主才能观察的接线与顺序。
+     */
+
+    bool ReadSource(const OSString &path, AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream fis(path);
+
+        if (!fis || fis->GetSize() <= 0)
+            return false;
+
+        char  chunk[4096];
+        int64 got;
+
+        while ((got = fis->Read(chunk, static_cast<int64>(sizeof(chunk)))) > 0)
+            out_text.Strcat(chunk, static_cast<int>(got));
+
+        return true;
+    }
+
+    bool ContainsToken(const AnsiString &src, const char *needle)
+    {
+        return strstr(src.c_str(), needle) != nullptr;
+    }
+
+    bool SegmentContains(const AnsiString &src, const char *begin_needle,
+                         const char *end_needle, const char *needle)
+    {
+        const char *begin = strstr(src.c_str(), begin_needle);
+
+        if (!begin)
+            return false;
+
+        const char *end = strstr(begin, end_needle);
+
+        if (!end)
+            return false;
+
+        const AnsiString segment(begin, static_cast<int>(end - begin));
+
+        return strstr(segment.c_str(), needle) != nullptr;
+    }
+
+    bool OrderedBefore(const AnsiString &src, const char *first, const char *second)
+    {
+        const char *a = strstr(src.c_str(), first);
+
+        if (!a)
+            return false;
+
+        return strstr(a, second) != nullptr;
+    }
+
+    /// 建一个真实存活的图元身份（依赖边的 dependent 端必须探得活）
+    bool BindPrimitiveSlots(hgl::graph::PrimitiveAssetRegistry::HandleSlotMap &slots)
+    {
+        return slots.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Primitive)));
+    }
+
+    // ── 层 1：有图元依赖者时几何退休必须被拒，且不留下任何半移交状态 ────────
+    void TestGeometryUnloadCensusBlocksDependents()
+    {
+        ResourceDependencyGraph graph;
+
+        hgl::graph::GeometryAssetRegistry registry;
+        registry.OpenGeometryUnloadGate();
+        registry.SetDependencyGraph(&graph);
+        Check(registry.GetDependencyGraph() == &graph, "PC3 几何表必须持有接线后的依赖图");
+
+        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&registry, nullptr, nullptr);
+
+        if (!Check(registry.RegisterOwnedAsset(asset), "PC3 无设备入表必须成功"))
+            return;
+
+        const GeometryHandle geo_handle = registry.HandleOf(asset);
+        Check(geo_handle.IsValid(), "PC3 入表几何必须拿到有效身份");
+
+        const ResourceRef geo_ref = ResourceRef::Of(geo_handle);
+
+        Check(registry.ProbeUnloadAdmission(asset) == UnloadAdmission::Allowed,
+              "PC3 没有依赖者时必须放行（普查不得凭空拒绝）");
+
+        hgl::graph::PrimitiveAsset prim;
+        hgl::graph::PrimitiveAssetRegistry::HandleSlotMap slots;
+
+        if (!Check(BindPrimitiveSlots(slots), "PC3 图元槽表建域必须成功"))
+            return;
+
+        const PrimitiveHandle prim_handle = slots.Acquire(&prim);
+        Check(prim_handle.IsValid(), "PC3 图元身份必须有效");
+
+        const ResourceRef prim_ref = ResourceRef::Of(prim_handle);
+
+        Check(graph.Add(prim_ref, geo_ref, "primitive.geometry"),
+              "PC3 图元→几何依赖边必须登记成功");
+
+        Check(registry.ProbeUnloadAdmission(asset) == UnloadAdmission::BlockedByDependents,
+              "PC3 只读普查必须归因到「仍有依赖者」");
+        Check(!registry.BeginRetire(asset, "test.dependents"),
+              "PC3 仍有图元依赖者时退休必须被拒");
+        Check(0 == registry.GetRetiringCount(), "PC3 被拒的退休不得留下退休记录");
+        Check(registry.IsGeometryHandleAlive(geo_handle),
+              "PC3 被拒的退休不得让几何身份失效");
+        Check(1 == registry.GetRefusedDependentsCount(), "PC3 拒绝必须计入依赖否决计数");
+        Check(1u == graph.DependentCount(geo_ref), "PC3 拒绝不得改动依赖图");
+        Check(registry.HandleOf(asset) == geo_handle, "PC3 拒绝后资产仍在表内");
+
+        // 依赖解除后同一条路径必须放行 —— 否则普查就成了永久拒绝
+        Check(graph.Remove(prim_ref, geo_ref), "PC3 解除依赖边必须成功");
+        Check(registry.ProbeUnloadAdmission(asset) == UnloadAdmission::Allowed,
+              "PC3 依赖清空后必须放行");
+        Check(registry.BeginRetire(asset, "test.released"),
+              "PC3 依赖清空后退休必须受理");
+        // 本用例的资产无池资源 ⇒ 受理末尾的泵当轮就把它回收，故判据落在身份上而非记录数
+        Check(!registry.IsGeometryHandleAlive(geo_handle),
+              "PC3 受理后几何身份必须失效（不再可被任何消费者解析）");
+        Check(1 == registry.GetRefusedDependentsCount(), "PC3 放行不得重复计入否决计数");
+    }
+
+    // ── 层 1b：等量替换依赖者仍必须被拒（指纹复核，不是只数条数）────────────
+    void TestUnloadAdmissionRejectsEqualCountSwap()
+    {
+        ResourceDependencyGraph graph;
+
+        hgl::graph::GeometryAssetRegistry registry;
+        registry.OpenGeometryUnloadGate();
+        registry.SetDependencyGraph(&graph);
+
+        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&registry, nullptr, nullptr);
+
+        if (!Check(registry.RegisterOwnedAsset(asset), "PC3 等量替换用例入表必须成功"))
+            return;
+
+        const ResourceRef geo_ref = ResourceRef::Of(registry.HandleOf(asset));
+
+        hgl::graph::PrimitiveAsset first, second;
+        hgl::graph::PrimitiveAssetRegistry::HandleSlotMap slots;
+
+        if (!Check(BindPrimitiveSlots(slots), "PC3 等量替换用例建域必须成功"))
+            return;
+
+        const ResourceRef first_ref  = ResourceRef::Of(slots.Acquire(&first));
+        const ResourceRef second_ref = ResourceRef::Of(slots.Acquire(&second));
+
+        Check(graph.Add(first_ref, geo_ref, "primitive.geometry"), "PC3 首个依赖者必须登记成功");
+
+        ResourceUnloadAdmission admission(graph);
+        UnloadAdmission         verdict = UnloadAdmission::Allowed;
+
+        const ResourceDependencyGraph::DependencySet prepared =
+            admission.PrepareSet(geo_ref, verdict);
+
+        Check(verdict == UnloadAdmission::BlockedByDependents && prepared.valid && 1u == prepared.count,
+              "PC3 预检必须给出可复核的依赖快照");
+
+        Check(graph.Remove(first_ref, geo_ref) && graph.Add(second_ref, geo_ref, "primitive.geometry"),
+              "PC3 等量替换必须能构造出来");
+        Check(1u == graph.DependentCount(geo_ref), "PC3 替换后条数确实不变");
+
+        Check(admission.CommitSet(geo_ref, prepared) == UnloadAdmission::Revalidated,
+              "PC3 条数不变但依赖者换人时提交必须被否决");
+        Check(registry.ProbeUnloadAdmission(asset) == UnloadAdmission::BlockedByDependents,
+              "PC3 替换后的新依赖者同样必须挡住卸载");
+        Check(!registry.BeginRetire(asset, "test.swap"), "PC3 替换后退休必须仍被拒");
+
+        Check(graph.Remove(second_ref, geo_ref), "PC3 收尾解除依赖必须成功");
+    }
+
+    // ── 层 2：身份与依赖边原子登记；死依赖整条拒绝，零边零槽 ────────────────
+    void TestRegistrationWiresDependencyAtomically()
+    {
+        ResourceDependencyGraph graph;
+
+        hgl::graph::GeometryAssetRegistry geo;
+        geo.OpenGeometryUnloadGate();
+        geo.SetDependencyGraph(&graph);
+
+        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
+
+        if (!Check(geo.RegisterOwnedAsset(asset), "PC3 原子登记用例入表必须成功"))
+            return;
+
+        const GeometryHandle geo_handle = geo.HandleOf(asset);
+        const ResourceRef    geo_ref    = ResourceRef::Of(geo_handle);
+
+        hgl::graph::PrimitiveAsset prim;
+        hgl::graph::PrimitiveAssetRegistry::HandleSlotMap slots;
+
+        if (!Check(BindPrimitiveSlots(slots), "PC3 原子登记用例建域必须成功"))
+            return;
+
+        ResourceDependencySpec spec;
+        spec.dependency = geo_ref;
+        spec.reason     = "primitive.geometry";
+
+        // 与 PrimitiveAssetRegistry::RegisterEntry 完全同一调用形态
+        ResourceRegistryTransaction<PrimitiveAssetTag, hgl::graph::PrimitiveAsset> tx;
+
+        Check(tx.PrepareUnnamed(slots, &prim, &graph, &spec, 1) == RegistryPrepareResult::Ok,
+              "PC3 带几何依赖的身份预留必须成功");
+
+        const PrimitiveHandle prim_handle = tx.Commit();
+
+        Check(prim_handle.IsValid(), "PC3 带依赖的身份提交必须成功");
+        Check(1u == graph.DependentCount(geo_ref), "PC3 提交后几何必须恰有一个依赖者");
+        Check(1u == graph.DependencyCount(ResourceRef::Of(prim_handle)),
+              "PC3 提交后图元必须恰有一条出边");
+        Check(geo.ProbeUnloadAdmission(asset) == UnloadAdmission::BlockedByDependents,
+              "PC3 登记出来的边必须立刻具备卸载否决权");
+        Check(!geo.BeginRetire(asset, "test.atomic"), "PC3 登记后几何退休必须被拒");
+
+        const uint32 edges_after_ok = graph.GetEdges().GetCount();
+
+        // 结构有效但探不活的几何身份（同域、同槽、代不匹配）⇒ 整条拒绝
+        const GeometryHandle dead = GeometryHandle::Make(
+            geo_handle.Domain(),
+            GeometryHandle::SlotRef{geo_handle.Index(), geo_handle.Generation() + 1});
+
+        Check(dead.IsValid(), "PC3 死依赖用例的句柄必须结构有效");
+
+        ResourceDependencySpec dead_spec;
+        dead_spec.dependency = ResourceRef::Of(dead);
+        dead_spec.reason     = "primitive.geometry";
+
+        hgl::graph::PrimitiveAsset orphan;
+        ResourceRegistryTransaction<PrimitiveAssetTag, hgl::graph::PrimitiveAsset> bad;
+
+        Check(bad.PrepareUnnamed(slots, &orphan, &graph, &dead_spec, 1) != RegistryPrepareResult::Ok,
+              "PC3 依赖已死的几何身份时预留必须失败");
+        Check(edges_after_ok == graph.GetEdges().GetCount(),
+              "PC3 被拒的登记不得留下任何新边");
+        Check(1u == graph.DependentCount(geo_ref), "PC3 被拒的登记不得改动既有边");
+
+        Check(graph.Remove(ResourceRef::Of(prim_handle), geo_ref), "PC3 收尾摘边必须成功");
+    }
+
+    // ── 层 3：接线与顺序的源码契约（只有接上真宿主才能观察的部分）────────────
+    void TestDependencyWireSourceContract()
+    {
+        AnsiString prim_src, prim_hdr, geo_src, geo_hdr, ctx_src, ctx_hdr;
+
+        if (!ReadSource(OS_TEXT("src/SceneGraph/asset/PrimitiveAssetRegistry.cpp"), prim_src)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/asset/PrimitiveAssetRegistry.h"), prim_hdr)
+            || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"), geo_src)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryAssetRegistry.h"), geo_hdr)
+            || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr))
+        {
+            Check(false, "PC3 依赖接线相关源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // 装配期取几何身份，登记期把边与身份放进同一笔事务
+        Check(ContainsToken(prim_src, "entry->geometry_handle=geometry_registry->HandleOf(geometry_asset);"),
+              "PC3 条目装配必须记下几何身份（而不是只留裸指针）");
+        Check(SegmentContains(prim_src, "bool PrimitiveAssetRegistry::RegisterEntry",
+                              "entries.Add(entry);", "\"primitive.geometry\""),
+              "PC3 登记边必须带可归因的 reason");
+        Check(SegmentContains(prim_src, "bool PrimitiveAssetRegistry::RegisterEntry",
+                              "entries.Add(entry);", "dependency_graph,&geometry_spec,dependency_count"),
+              "PC3 依赖边必须走身份事务的原子预留，不得事后补边");
+
+        // Clear：先摘出边，再让身份失效 —— 反了会在图里留下探不活的 dependent
+        Check(OrderedBefore(prim_src, "dependency_graph->RemoveAllAsDependent",
+                            "slot_map.InvalidateAll()"),
+              "PC3 清表必须先摘出边再失效身份");
+
+        // 几何退休：预检在闸门之后、任何移交之前；提交复核紧贴身份失效之前
+        const char *begin_retire = "bool GeometryAssetRegistry::BeginRetire";
+
+        Check(SegmentContains(geo_src, begin_retire, "if(!RetireAllowed(reason))",
+                              "unload_admission.PrepareSet"),
+              "PC3 退休预检必须排在准入闸门之前（拒绝要能归因到依赖者）");
+        Check(SegmentContains(geo_src, begin_retire, "asset->DetachGeometryForRetire()",
+                              "unload_admission.CommitSet"),
+              "PC3 提交复核必须排在任何移交动作之前");
+        Check(SegmentContains(geo_src, begin_retire, "asset->DetachGeometryForRetire()",
+                              "InvalidateAssetIdentity(asset)"),
+              "PC3 身份失效必须排在移交之前");
+        Check(ContainsToken(geo_hdr, "void SetDependencyGraph(ResourceDependencyGraph *graph)"),
+              "PC3 几何表必须暴露依赖图接线入口");
+
+        // 宿主：图必须比两张表活得久（声明在前 ⇒ 逆序析构时最后亡）
+        Check(OrderedBefore(ctx_hdr, "ResourceDependencyGraph resource_dependency_graph_;",
+                            "GeometryAssetRegistry geometry_asset_registry_;"),
+              "PC3 依赖图必须声明在几何表之前（析构时最后销毁）");
+        Check(ContainsToken(ctx_src, "geometry_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);")
+              && ContainsToken(ctx_src, "primitive_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);"),
+              "PC3 宿主必须把同一张图接给几何域与图元域");
+        Check(ContainsToken(ctx_src, "SampleHandleOccupancy(blockers,&resource_dependency_graph_)"),
+              "PC3 占用普查必须带上依赖图（否则看不见跨域边）");
+        Check(ContainsToken(ctx_src, "CloseHandles(&resource_dependency_graph_,&blockers)"),
+              "PC3 关域必须带上依赖图做准入");
+        Check(!ContainsToken(ctx_src, "CloseHandles(nullptr,&blockers)"),
+              "PC3 关域不得再退回「无图」路径");
+        Check(OrderedBefore(ctx_src, "primitive_asset_registry_.SetSources(nullptr, nullptr);",
+                            "primitive_asset_registry_.SetDependencyGraph(nullptr);"),
+              "PC3 关闭序必须先断来源再断依赖图");
+    }
 }//namespace
 
 int main()
@@ -211,6 +521,10 @@ int main()
     TestRegistryHandleMechanics();
     TestRegistryDomainAdmittedClose();
     TestRegistryDomainCloseRefusesOccupancy();
+    TestGeometryUnloadCensusBlocksDependents();
+    TestUnloadAdmissionRejectsEqualCountSwap();
+    TestRegistrationWiresDependencyAtomically();
+    TestDependencyWireSourceContract();
 
     if (g_failed != 0)
     {
