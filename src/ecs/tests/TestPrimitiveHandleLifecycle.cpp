@@ -854,6 +854,37 @@ namespace
                   "PC4D 消费端必须零裸 getter 持");
         }
     }
+
+    void TestGeometryObservationRetired()
+    {
+        AnsiString asset_hdr, mss;
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/asset/PrimitiveAsset.h"), asset_hdr)
+            || !ReadSource(OS_TEXT("src/ecs/systems/render/streaming/ModelStreamingSystem.cpp"), mss))
+        {
+            Check(false, "PC4E 核心源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // 观察指针退役：PrimitiveAsset 不再携带 geometry_asset_ / GetGeometryAsset()。
+        Check(!ContainsToken(asset_hdr, "geometry_asset_"),
+              "PC4E PrimitiveAsset 必须零 geometry_asset_ 观察指针");
+        Check(!ContainsToken(asset_hdr, "GetGeometryAsset()"),
+              "PC4E PrimitiveAsset 必须移除 GetGeometryAsset() 裸观察入口");
+
+        // geometry_ 是 GetGeometry() 的承载字段（§23.5 保留至 rh4-model-owner）。
+        Check(ContainsToken(asset_hdr, "Geometry *GetGeometry() const { return geometry_; }"),
+              "PC4E GetGeometry 必须直接返回承载字段 geometry_");
+        Check(ContainsToken(asset_hdr, "bool IsGeometryReady() const { return GetGeometry() != nullptr; }"),
+              "PC4E IsGeometryReady 必须简化为同步手工来源判定");
+
+        // 流式终态检测经几何代际身份借用读载荷状态，不再经观察指针。
+        Check(!ContainsToken(mss, "GetGeometryAsset()"),
+              "PC4E 流式终态检测必须零 GetGeometryAsset() 观察");
+        Check(ContainsToken(mss, "geometry_registry->BorrowGeometry(geo_handle)"),
+              "PC4E 流式终态检测必须经注册表借用几何");
+        Check(ContainsToken(mss, "geo_borrow->GetPayloadState()"),
+              "PC4E 流式终态检测必须经借用载荷读状态");
+    }
 }//namespace
 
 int main()
@@ -874,6 +905,7 @@ int main()
     TestPrimitiveBorrowLease();
     TestPrimitiveAssetViewSemantics();
     TestConsumerBorrowSourceContract();
+    TestGeometryObservationRetired();
 
     if (g_failed != 0)
     {

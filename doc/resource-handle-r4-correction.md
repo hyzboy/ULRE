@@ -1478,8 +1478,13 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
 
 - **4e 前置条件**：全部生产生产者携带几何句柄（4b/4d 完成）；
   `TestModelStreamingSystem` 栈资产测试迁移到入表资产或句柄构造；
-  流式终态检测改借用语义（23.3）。满足后删 `geometry_`/`geometry_asset_`，
-  对拷贝/移动/装载器输出路径回归。
+  流式终态检测改借用语义（23.3）。满足后**仅退役 `geometry_asset_` 观察指针
+  与 `GetGeometryAsset()`**，对拷贝/移动/装载器输出路径回归。
+  **`geometry_` 保留**：它是 `GetGeometry()` 的承载字段（registry 装配与
+  §23.3 规则 3 合法手工来源共用），有 14+ 处生产消费；删它需引入全局句柄
+  解析机制（§23.8 守卫）并迁 legacy 手工线（§23.5 明令不在本步），故依
+  §23.5 边界保留至 `rh4-model-owner`。`GetGeometry()` 简化为 `return geometry_;`，
+  `IsGeometryReady()` 简化为 `GetGeometry() != nullptr`（仅服务同步手工来源）。
 - **4f**：`variants_` 改自持 `hgl::ValueArray<PrimitiveVariant>`（值语义，
   拷贝/移动安全），装配时从 spec/Entry 复制变体；外部成员变体存储
   （`sky_variant` 等）改为构造时复制进自持存储。`Entry::variants` 随之
@@ -1500,8 +1505,9 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
   `GetPrimitiveAsset()` 裸持）；inline 自持路径行为不变（转发可读、解绑空）；
   句柄失效 / 无注册表 ⇒ 空视图 fail-closed；租约归还计数正确（嵌套借用安全）；
   拓扑通知/去重行为回归。
-- **4e**：`PrimitiveAsset.h` 零 `geometry_`/`geometry_asset_`；
-  流式终态检测经借用；22 项定向回归全绿。
+- **4e**：`PrimitiveAsset.h` 零 `geometry_asset_`/`GetGeometryAsset()`
+  （`geometry_` 为承载字段，依 §23.5 保留至 `rh4-model-owner`）；
+  流式终态检测经 `BorrowGeometry` + `GetPayloadState()`；22 项定向回归全绿。
 - **4f**：`PrimitiveAsset.h` 零外部 `variants_` 裸指针；拷贝/移动后
   变体可读且索引一致；装载器输出 → `owned_assets` 副本变体安全。
 

@@ -270,22 +270,34 @@ namespace hgl::ecs
                 continue;
             }
 
-            const graph::GeometryAsset *geometry_asset = primitive.GetGeometryAsset();
+            // 终态检测经几何代际身份作用域借用（rh4-pc-4e，§23.3）：不再经可能已退休
+            // 的观察指针取表。借用成功即可读载荷状态（未就绪不影响读取）；借用失败
+            // ⇒ 几何已退休/清表 ⇒ 终态。
+            const hgl::GeometryHandle geo_handle = primitive.GetGeometryHandle();
 
-            if (geometry_asset)
+            if (geo_handle.IsValid() && geometry_registry)
             {
-                // 几何读盘/解析失败是终态：`GeometryStreamingSystem` 不自动重试，
-                // 不按失败落定的话子项永远等不到 ⇒ 场景恒停在 `Assembling`。
-                if (geometry_asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
-                    ++failed;
+                const auto geo_borrow = geometry_registry->BorrowGeometry(geo_handle);
 
-                // 其余状态（MetaOnly / Loading / Unloading）是真异步在途：
-                // 一律判失败会把「还在读盘」误杀成终态，必须继续等。
+                if (geo_borrow)
+                {
+                    // 几何读盘/解析失败是终态：`GeometryStreamingSystem` 不自动重试，
+                    // 不按失败落定的话子项永远等不到 ⇒ 场景恒停在 `Assembling`。
+                    if (geo_borrow->GetPayloadState() == hgl::PayloadState::LoadFailed)
+                        ++failed;
+
+                    // 其余状态（MetaOnly / Loading / Unloading）是真异步在途：
+                    // 一律判失败会把「还在读盘」误杀成终态，必须继续等。
+                    continue;
+                }
+
+                // 借用失败 ⇒ 几何已退休/清表 ⇒ 终态。
+                ++failed;
                 continue;
             }
 
-            // 没有任何几何来源。`PrimitiveAsset` 是**不可变**配对：构造期既没有内联
-            // 几何也没有资产句柄，之后就没有任何路径能让它就绪 —— `LoadStaticMesh`
+            // 没有可解析的几何来源。`PrimitiveAsset` 是**不可变**配对：构造期既没有内联
+            // 几何也没有可借用的资产身份，之后就没有任何路径能让它就绪 —— `LoadStaticMesh`
             // 对读盘失败的图元塞的正是这样一个默认构造占位（`out_assets.emplace_back()`）。
             // 它既不算就绪也不算失败的话，`GetPendingChildCount()` 永远归不了零，
             // `CommitModel()` 永远返回 false ⇒ 场景永久停在 `Assembling`。

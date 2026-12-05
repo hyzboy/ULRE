@@ -2,6 +2,7 @@
 #include<hgl/ecs/core/system/System.h>
 #include<hgl/graph/asset/ModelAsset.h>
 #include<hgl/graph/asset/GeometryAsset.h>
+#include<hgl/graph/asset/GeometryAssetRegistry.h>
 #include<hgl/graph/geo/VKGeometry.h>
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialRecipe.h>
@@ -161,7 +162,8 @@ namespace
     // `Geometry(name,nullptr)` 没有池资源，析构走 `NothingToRelease`。
 
     /// 复刻 `AdvanceOne` 阶段 C 的逐帧收敛循环；返回是否在限帧内离开「还在装」。
-    bool PumpUntilSettled(graph::ModelAsset &asset, int max_frames)
+    bool PumpUntilSettled(graph::ModelAsset &asset, int max_frames,
+                          graph::GeometryAssetRegistry *geometry_registry = nullptr)
     {
         for (int frame = 0; frame < max_frames; ++frame)
         {
@@ -169,7 +171,7 @@ namespace
                 return true;    ///<Ready / Failed 都是终态
 
             int total = 0, ready = 0, failed = 0;
-            ModelStreamingSystem::CountPrimitives(asset.GetContent(), total, ready, failed);
+            ModelStreamingSystem::CountPrimitives(asset.GetContent(), total, ready, failed, geometry_registry);
 
             const int ready_delta  = ready  - asset.GetReadyChildCount();
             const int failed_delta = failed - asset.GetFailedChildCount();
@@ -209,21 +211,28 @@ namespace
 
     void TestPrimitiveTerminalCensus()
     {
-        graph::GeometryAsset pending(nullptr, nullptr, nullptr);    ///<MetaOnly：真异步在途
-        graph::GeometryAsset broken (nullptr, nullptr, nullptr);
-        broken.FailAsyncLoad("Probe: geometry read failed");
+        // rh4-pc-4e：终态检测经几何代际身份借用，故在途/失败资产必须**入表**携带
+        // 有效句柄（栈资产无注册表上下文，借用拿不到载荷状态会被误判终态）。
+        graph::GeometryAssetRegistry geo;
+        geo.OpenGeometryUnloadGate();
+
+        graph::GeometryAsset *pending = new graph::GeometryAsset(&geo, nullptr, nullptr); ///<MetaOnly：真异步在途
+        graph::GeometryAsset *broken  = new graph::GeometryAsset(&geo, nullptr, nullptr);
+        EXPECT(geo.RegisterOwnedAsset(pending));
+        EXPECT(geo.RegisterOwnedAsset(broken));
+        broken->FailAsyncLoad("Probe: geometry read failed");
 
         graph::Geometry            inline_geo(AnsiString("Probe/Inline"), nullptr);
         graph::mtl::MaterialRecipe recipe;
 
         graph::ModelAssetContent content;
         content.assets.emplace_back();                                  ///<空占位 ⇒ 终态
-        content.assets.emplace_back(nullptr, &pending, nullptr, 0);     ///<在途 ⇒ 继续等
-        content.assets.emplace_back(nullptr, &broken,  nullptr, 0);     ///<LoadFailed ⇒ 终态
+        content.assets.emplace_back(nullptr, pending, nullptr, 0);      ///<在途 ⇒ 继续等
+        content.assets.emplace_back(nullptr, broken,  nullptr, 0);      ///<LoadFailed ⇒ 终态
         content.assets.emplace_back(&inline_geo, &recipe);              ///<内联几何 ⇒ 就绪
 
         int total = 0, ready = 0, failed = 0;
-        ModelStreamingSystem::CountPrimitives(content, total, ready, failed);
+        ModelStreamingSystem::CountPrimitives(content, total, ready, failed, &geo);
 
         EXPECT(total  == 4);
         EXPECT(ready  == 1);
@@ -275,7 +284,11 @@ namespace
         graph::ModelAssetRegistry registry;
         graph::SetDefaultModelAssetRegistry(&registry);
 
-        graph::GeometryAsset pending(nullptr, nullptr, nullptr);
+        // rh4-pc-4e：在途资产入表携带有效句柄，settle 循环经注册表借用读载荷状态。
+        graph::GeometryAssetRegistry geo;
+        geo.OpenGeometryUnloadGate();
+        graph::GeometryAsset *pending = new graph::GeometryAsset(&geo, nullptr, nullptr);
+        EXPECT(geo.RegisterOwnedAsset(pending));
 
         graph::ModelAsset *asset =
             BeginAssembling("pack(res):Probe/AsyncGeometry.Scene.model", 2);
@@ -285,22 +298,22 @@ namespace
         {
             graph::ModelAssetContent &content = asset->GetMutableContent();
             content.assets.emplace_back();                                ///<终态占位
-            content.assets.emplace_back(nullptr, &pending, nullptr, 0);   ///<真异步在途
+            content.assets.emplace_back(nullptr, pending, nullptr, 0);    ///<真异步在途
 
             int total = 0, ready = 0, failed = 0;
-            ModelStreamingSystem::CountPrimitives(content, total, ready, failed);
+            ModelStreamingSystem::CountPrimitives(content, total, ready, failed, &geo);
             asset->SetChildTotal(total);
 
             // 只有占位能落定；在途那一项**不得**被误判成失败。
-            EXPECT(!PumpUntilSettled(*asset, 4));
+            EXPECT(!PumpUntilSettled(*asset, 4, &geo));
             EXPECT(asset->GetState() == graph::ModelAssetState::Assembling);
             EXPECT(asset->GetFailedChildCount()  == 1);
             EXPECT(asset->GetPendingChildCount() == 1);
 
             // 几何流送落定失败 ⇒ 下一帧必须收敛，而不是继续无限等。
-            pending.FailAsyncLoad("Probe: async geometry failed");
+            pending->FailAsyncLoad("Probe: async geometry failed");
 
-            EXPECT(PumpUntilSettled(*asset, 4));
+            EXPECT(PumpUntilSettled(*asset, 4, &geo));
             EXPECT(asset->GetState() == graph::ModelAssetState::Ready);
             EXPECT(asset->GetPendingChildCount() == 0);
             EXPECT(asset->GetFailedChildCount()  == 2);

@@ -69,16 +69,16 @@ namespace hgl::graph
     class PrimitiveAsset
     {
     private:
+        /// 实际几何指针（承载字段）：装配图元由 registry 设为几何资产的载荷，
+        /// 同步手工来源（gizmo/sprite/天空盒）直接传入，是 `GetGeometry()` 的唯一数据源。
+        /// 裸 `Geometry*` 来源的句柄化属 rh4-model-owner（§23.5），本步保留。
         Geometry *geometry_ = nullptr;
-        /// 几何的**资产句柄**（非拥有，可为空）。为空表示「无从判断就绪度」，
-        /// 门禁按「已就绪」放行，保持手工 `PrimitiveAsset(Geometry*,...)` 的既有行为。
-        const GeometryAsset *geometry_asset_ = nullptr;
         /**
          * 几何的**代际身份**（rh4-pc-4b，非拥有，值语义随拷贝/移动传递）。
          *
-         * 与 `geometry_asset_` 观察指针不同：句柄在几何退休/清表/换代后确定失配，
+         * 句柄在几何退休/清表/换代后确定失配，
          * 消费门禁可经 `GeometryAssetRegistry::BorrowGeometry` 做 fail-closed 判定。
-         * 无效 = 同步手工来源或未入表资产（过渡期），不证明就绪也不证明失败。
+         * 无效 = 同步手工来源，不证明就绪也不证明失败。
          * 本字段只携带身份，**不改变**任何既有门禁行为（就绪判定在 4c 迁到消费边界）。
          */
         hgl::GeometryHandle geometry_handle_;
@@ -92,7 +92,6 @@ namespace hgl::graph
         void CopyFrom(const PrimitiveAsset &src)
         {
             geometry_ = src.geometry_;
-            geometry_asset_ = src.geometry_asset_;
             geometry_handle_ = src.geometry_handle_;
             primitive_type_ = src.primitive_type_;
             inline_variant_ = src.inline_variant_;
@@ -113,7 +112,6 @@ namespace hgl::graph
             CopyFrom(src);
 
             src.geometry_ = nullptr;
-            src.geometry_asset_ = nullptr;
             src.geometry_handle_ = {};
             src.primitive_type_ = PrimitiveType::Triangles;
             src.inline_variant_ = {};
@@ -152,12 +150,12 @@ namespace hgl::graph
                        const PrimitiveVariant *variants,
                        const uint32_t variant_count,
                        const PrimitiveType primitive_type = PrimitiveType::Triangles)
-            : geometry_(geo), geometry_asset_(geometry_asset),
+            : geometry_(geo),
               primitive_type_(primitive_type), variants_(variants), variant_count_(variant_count)
         {
-            if (geometry_asset_)
-                if (GeometryAssetRegistry *reg = geometry_asset_->GetRegistry())
-                    geometry_handle_ = reg->HandleOf(geometry_asset_);
+            if (geometry_asset)
+                if (GeometryAssetRegistry *reg = geometry_asset->GetRegistry())
+                    geometry_handle_ = reg->HandleOf(geometry_asset);
         }
 
         PrimitiveAsset &operator=(const PrimitiveAsset &src)
@@ -187,15 +185,11 @@ namespace hgl::graph
          */
         bool IsDeclared() const
         {
-            return (geometry_ != nullptr || geometry_asset_ != nullptr)
+            return geometry_ != nullptr
                 && variant_count_ > 0 && variants_ != nullptr && variants_[0].IsValid();
         }
 
-        Geometry *GetGeometry() const
-        {
-            return geometry_asset_ ? geometry_asset_->GetGeometry() : geometry_;
-        }
-        const GeometryAsset *GetGeometryAsset() const { return geometry_asset_; }
+        Geometry *GetGeometry() const { return geometry_; }
 
         /// 几何代际身份（rh4-pc-4b）。无效 = 同步手工来源 / 未入表资产。
         hgl::GeometryHandle GetGeometryHandle() const { return geometry_handle_; }
@@ -212,16 +206,12 @@ namespace hgl::graph
         void SetMaterialIndex(const int32_t material_index) { material_index_ = material_index; }
 
         /**
-         * 几何是否**已就绪可画**。
+         * 同步手工来源的就绪判定（§23.3 规则 3）：几何指针非空即就绪。
          *
-         * 没有几何资产句柄（手工 `PrimitiveAsset(Geometry*, recipe)` 构造）⇒ 视为就绪，
-         * 保持既有行为；有句柄则以句柄状态为准 —— 这正是异步流送的门禁依据。
+         * 注册几何的就绪门禁由消费边界的 `IsPrimitiveGeometryReady()` 经
+         * `BorrowGeometry` 做 fail-closed 判定，不再依赖本函数（rh4-pc-4e）。
          */
-        bool IsGeometryReady() const
-        {
-            return GetGeometry() != nullptr
-                && (!geometry_asset_ || geometry_asset_->IsReady());
-        }
+        bool IsGeometryReady() const { return GetGeometry() != nullptr; }
 
         const PrimitiveVariant *GetVariant(const uint32_t index) const
         {
@@ -287,7 +277,7 @@ namespace hgl::graph
      * 观察指针取表。解析顺序：
      *   1. 几何代际句柄有效 ⇒ `BorrowGeometry`：借用成功且载荷 `IsReady()` 才算就绪；
      *      借用失败（退休/清表）或无注册表上下文 ⇒ **fail-closed**，绝不回退裸几何指针。
-     *   2/3. 句柄无效 ⇒ 沿用 `IsGeometryReady()`（未入表栈资产的过渡观察 / 同步手工来源）。
+     *   2/3. 句柄无效 ⇒ 沿用 `IsGeometryReady()`（同步手工来源，§23.3 规则 3）。
      *
      * 借用是作用域内的：函数返回即归还，不跨帧持有，也不延长载荷的可解析性。
      */
