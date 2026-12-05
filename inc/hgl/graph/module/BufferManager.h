@@ -283,6 +283,18 @@ public: // DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同�
     /// 16B 对齐校验版 BDA（buffer_reference_align=16 承诺）。
     BufferAddress       GetDeviceBufferAddressAligned16(BufferHandle handle);
 
+public: // Indirect 家族门控访问（BufferKind::Indirect 类型守卫）
+
+    /// 借用 Indirect 缓冲。类型不匹配或句柄失效返回空借用。
+    BufferBorrow        BorrowIndirectBuffer(BufferHandle handle);
+
+    /// 门控 VkBuffer 取值（供 FillBuffer / barrier / ReadbackBuffer）。
+    /// 借用失败返回 VK_NULL_HANDLE；调用方不得缓存返回值跨帧。
+    VkBuffer            GetIndirectVkBuffer(BufferHandle handle);
+
+    /// 16B 对齐 BDA（Indirect 缓冲同样承诺 buffer_reference_align=16）。
+    BufferAddress       GetIndirectBufferAddressAligned16(BufferHandle handle);
+
 public: // DeviceBuffer 通用句柄工厂（任意 usage，供 cull/streaming 等外部消费者）
 
     /**

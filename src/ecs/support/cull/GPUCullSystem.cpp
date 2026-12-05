@@ -983,7 +983,7 @@ namespace hgl::ecs
                                               ? static_cast<uint64_t>(gpu->GetSize())
                                               : static_cast<uint64_t>(indirect_commands_buffer_->GetSize());
 
-                if(!scheduler.DeclareShadowBuffer(indirect_commands_buffer_->GetVkBuffer(),
+                if(!scheduler.DeclareShadowBuffer(buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_),
                                                   indirect_bytes,
                                                   CullCommandOffset(stream),
                                                   CullCommandBytes(),
@@ -1329,7 +1329,7 @@ namespace hgl::ecs
         if (!indirect_commands_buffer_) return false;
         indirect_commands_handle_ = buffer_manager_->RegisterDeviceBuffer(indirect_commands_buffer_);
         if (!indirect_commands_handle_.IsValid()) { SAFE_CLEAR(indirect_commands_buffer_); return false; }
-        indirect_commands_addr_ = device_->GetBufferDeviceAddressAligned16(indirect_commands_buffer_->GetBuffer());
+        indirect_commands_addr_ = buffer_manager_->GetIndirectBufferAddressAligned16(indirect_commands_handle_).Resolve();
 
         // 可见计数（每个 CullOutputStream 一个 u32，末尾填充到 16B 对齐）
         // ⚠ usage 必带 TRANSFER_DST：T3g 起计数清零走 `vkCmdFillBuffer`
@@ -2488,9 +2488,9 @@ namespace hgl::ecs
                                       counter_offset,counter_bytes);
 
             const VkDeviceSize command_offset = CullCommandOffset(stream);
-            cmd->FillBuffer(indirect_commands_buffer_->GetVkBuffer(),
+            cmd->FillBuffer(buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_),
                             command_offset,command_bytes,0);
-            cmd->BufferMemoryBarrier2(indirect_commands_buffer_->GetVkBuffer(),
+            cmd->BufferMemoryBarrier2(buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_),
                                       VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                       VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -2975,9 +2975,9 @@ namespace hgl::ecs
 
             if (icb_clear_bytes > 0)
             {
-                cmd->FillBuffer(indirect_commands_buffer_->GetVkBuffer(),
+                cmd->FillBuffer(buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_),
                                 icb_clear_offset, icb_clear_bytes, 0);
-                cmd->BufferMemoryBarrier2(indirect_commands_buffer_->GetVkBuffer(),
+                cmd->BufferMemoryBarrier2(buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_),
                                           VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                           VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -3385,7 +3385,7 @@ namespace hgl::ecs
         {
             constexpr uint32_t kDumpCmds = 8;
             VkDrawMeshTasksIndirectCommandEXT cmds[kDumpCmds] = {};
-            if (graph::ReadbackBuffer(device_, indirect_commands_buffer_->GetVkBuffer(), 0,
+            if (graph::ReadbackBuffer(device_, buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_), 0,
                                       sizeof(cmds), cmds))
             {
                 for (uint32_t i = 0; i < kDumpCmds; ++i)

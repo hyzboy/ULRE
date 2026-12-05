@@ -404,6 +404,47 @@ BufferAddress BufferManager::GetDeviceBufferAddressAligned16(BufferHandle handle
     return BufferAddress(addr, borrow.Get());
 }
 
+// ── Indirect 家族门控访问 ─────────────────────────────────────────────────────
+
+BufferBorrow BufferManager::BorrowIndirectBuffer(BufferHandle handle)
+{
+    if (!buffer_slots || !handle.IsValid())
+        return BufferBorrow();
+
+    BufferBorrow borrow = BufferBorrow::Borrow(*buffer_slots, handle);
+
+    if (!borrow.IsValid())
+        return BufferBorrow();
+
+    if (borrow->GetBufferKind() != BufferKind::Indirect)
+        return BufferBorrow();
+
+    return borrow;
+}
+
+VkBuffer BufferManager::GetIndirectVkBuffer(BufferHandle handle)
+{
+    BufferBorrow borrow = BorrowIndirectBuffer(handle);
+    if (!borrow)
+        return VK_NULL_HANDLE;
+
+    return borrow->GetBuffer();
+}
+
+BufferAddress BufferManager::GetIndirectBufferAddressAligned16(BufferHandle handle)
+{
+    BufferBorrow borrow = BorrowIndirectBuffer(handle);
+    if (!borrow)
+        return BufferAddress();
+
+    VulkanDevice *dev = GetDevice();
+    if (!dev)
+        return BufferAddress();
+
+    const uint64_t addr = dev->GetBufferDeviceAddressAligned16(borrow->GetBuffer());
+    return BufferAddress(addr, borrow.Get());
+}
+
 // ── DeviceBuffer 通用句柄工厂 ─────────────────────────────────────────────────
 
 BufferHandle BufferManager::CreateDeviceBuffer(const ObjectNameBuilder &name,
