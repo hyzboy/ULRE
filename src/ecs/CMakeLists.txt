@@ -1745,7 +1745,8 @@ if(BUILD_TESTING)
     # Buffer 句柄化（rhp-buffer-owner）
     add_test(
         NAME TestBufferHandleLifecycle
-        COMMAND TestBufferHandleLifecycle)
+        COMMAND TestBufferHandleLifecycle
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBufferHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 60)
