@@ -2393,12 +2393,12 @@ namespace
                               "buffer_retire_ring->RetireQuiesced(h"),
               "BO-28 Release 有效句柄必须经 RetireQuiesced");
 
-        // 28c：rm_buffers 仅在无句柄时降级（else 分支）
+        // 28c：无句柄缓冲必须拒绝（rm_buffers 已移除）
         Check(SegmentContains(bm_src,
                               "void BufferManager::Release(BufferOwner *buf)",
                               "}//namespace",
-                              "rm_buffers.Release(buf"),
-              "BO-28 rm_buffers 降级路径必须存在（无句柄遗留缓冲）");
+                              "not managed by this module"),
+              "BO-28 无句柄缓冲必须拒绝而非走旧路径");
 
         // 28d：创建失败回滚 delete 仅在 !handle.IsValid() 守卫内
         Check(CountOccurrences(bm_src, "if (!handle.IsValid())") >= 2,
@@ -2407,6 +2407,41 @@ namespace
         // 28e：RetireQuiesced 用于 Release 路径（含 quiesce 检查）
         Check(CountOccurrences(bm_src, "RetireQuiesced(") >= 4,
               "BO-28 ReleaseIBO/VAB/DeviceBuffer/Release 均经 RetireQuiesced");
+    }
+
+    // ── BO-29：工厂唯一所有权契约（rm_buffers 已移除、登记事务完整）─────────
+    void TestDecoupleFactoriesContract()
+    {
+        AnsiString bm_h, bm_src;
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/BufferManager.h"), bm_h))
+        { Check(false, "BO-29 BufferManager.h 必须可读"); return; }
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        { Check(false, "BO-29 BufferManager.cpp 必须可读"); return; }
+
+        // 29a：rm_buffers 彻底移除
+        Check(CountOccurrences(bm_h, "rm_buffers") == 0,
+              "BO-29 BufferManager.h 不得残留 rm_buffers");
+        Check(CountOccurrences(bm_src, "rm_buffers") == 0,
+              "BO-29 BufferManager.cpp 不得残留 rm_buffers");
+
+        // 29b：AddBuffer / ClearAllBuffers 已删除
+        Check(CountOccurrences(bm_h, "AddBuffer") == 0,
+              "BO-29 AddBuffer 必须已删除");
+        Check(CountOccurrences(bm_h, "ClearAllBuffers") == 0,
+              "BO-29 ClearAllBuffers 必须已删除");
+
+        // 29c：所有 BM 工厂仍经 CommitBufferRegistration（唯一所有权）
+        Check(CountOccurrences(bm_src, "CommitBufferRegistration(") >= 4,
+              "BO-29 IBO/VAB/UBO/SSBO/INBO 工厂均经 CommitBufferRegistration");
+
+        // 29d：两阶段事务预留仍存在
+        Check(CountOccurrences(bm_src, "ReserveSlotCapacityForRegistration()") >= 2,
+              "BO-29 CreateVAB/CreateIBO 必须有容量预留");
+
+        // 29e：Release 无句柄时拒绝（不走旧路径）
+        Check(SegmentContains(bm_src, "void BufferManager::Release(BufferOwner *buf)",
+                              "}//namespace", "not managed by this module"),
+              "BO-29 Release 无句柄必须拒绝");
     }
 }//namespace
 
@@ -2442,6 +2477,7 @@ int main()
     TestConsumerAssetContract();
     TestConsumerAuditResiduals();
     TestDecoupleRetirementContract();
+    TestDecoupleFactoriesContract();
 
     if (g_failed != 0)
     {

@@ -4,15 +4,6 @@
 
 namespace hgl::graph{
 
-void BufferManager::AddBuffer(const AnsiString &buf_name, BufferOwner *buf, const std::source_location &loc)
-{
-    rm_buffers.Add(buf);
-
-    VulkanDevice *device = GetDevice();
-    if (device)
-        device->TrackBuffer(buf, buf_name, loc);
-}
-
 GRAPH_MODULE_CONSTRUCT(BufferManager)
 {
 }
@@ -490,7 +481,7 @@ BufferHandle BufferManager::RegisterDeviceBuffer(BufferOwner *buf)
     return CommitBufferRegistration(*buffer_slots, buf);
 }
 
-// ── 通用 Release：有句柄走静默门控，无句柄走旧路径 ─────────────────────────
+// ── 通用 Release：有句柄走静默门控，无句柄拒绝（所有 BM 创建的缓冲均已登记）──
 
 void BufferManager::Release(BufferOwner *buf)
 {
@@ -515,7 +506,7 @@ void BufferManager::Release(BufferOwner *buf)
     }
     else
     {
-        rm_buffers.Release(buf, true);
+        GLogWarning("[BufferManager::Release] buffer has no valid handle; not managed by this module.");
     }
 }
 

@@ -9,13 +9,10 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
-#include<hgl/type/ObjectManager.h>
 #include<hgl/log/Log.h>
 #include<source_location>
 
 namespace hgl::graph{
-
-using BufferID = int;
 
 /// IBO 退休环：与句柄表同一对 Tag/Payload，直接绑上下文的值成员，无需适配层。
 using BufferRetireRing = ResourceRetirementRing<BufferTag, BufferOwner>;
@@ -23,8 +20,6 @@ using BufferRetireRing = ResourceRetirementRing<BufferTag, BufferOwner>;
 GRAPH_MODULE_CLASS(BufferManager), public VertexBufferAllocator
 {
 private:
-
-    AutoIdObjectManager<BufferID, BufferOwner> rm_buffers;                 ///<遗留缓冲区合集（仅未登记句柄的旧路径；IBO/VAB/UBO/SSBO/INBO 已迁出至句柄表）
 
     /// Buffer 句柄表。**非拥有**：寿命归 `GraphicsContext` 的值成员，本模块只是
     /// 唯一的创建/释放操作方。模块在 `ContributorRetireResources` 阶段即被销毁，
@@ -37,8 +32,6 @@ private:
 
     // TODO: Split into specialized sub-managers (UBO/SSBO/VBO/IBO) while keeping BufferManager as the single entry point.
 
-    void AddBuffer(const AnsiString &buf_name, BufferOwner *buf, const std::source_location &loc);
-
 private:
 
     BufferManager(GraphicsContext *);
@@ -46,10 +39,8 @@ private:
 
     friend class GraphModuleManager;
 
-public: //Add/Get/Release
+public: //Release
 
-    BufferID        Add(BufferOwner *buf) { return rm_buffers.Add(buf); }
-    BufferOwner * Get(const BufferID &id) { return rm_buffers.Get(id); }
     void            Release(BufferOwner *buf);
 
     /// 由 `GraphicsContext` 在模块创建后挂接句柄表（表归上下文所有）。
@@ -89,13 +80,6 @@ public: //Add/Get/Release
         if (buffer) Release(buffer);
     }
 
-    /**
-     * @brief 清理所有残留的缓冲区，防止销毁设备时出现资源泄漏
-     * 此方法由GraphModuleManager自动调用，用于清理模块持有的所有GPU资源
-     * @warning 必须在销毁设备之前调用
-     */
-    void            ClearAllBuffers() { rm_buffers.Clear(); }
-
 public:
 
     void Release() override
@@ -128,22 +112,11 @@ public:
             }
         }
 
-        // 清理所有残留的缓冲区
-        // 如果Release()被调用时还有缓冲区未清理，说明有资源泄漏
         VulkanDevice *device = GetDevice();
-        const int buffer_count = rm_buffers.GetCount();
-
         if (device && device->GetTrackedObjectCount() > 0)
         {
             GLogWarning("[BufferManager::Release] WARNING: Found tracked Vulkan objects still alive before cleanup.");
             device->DumpTrackedObjects();
-        }
-
-        if (buffer_count > 0)
-        {
-            GLogWarning("[BufferManager::Release] WARNING: Found %d undestroyed buffers, cleaning up...", buffer_count);
-            ClearAllBuffers();
-            GLogWarning("[BufferManager::Release] Cleanup complete");
         }
     }
 
