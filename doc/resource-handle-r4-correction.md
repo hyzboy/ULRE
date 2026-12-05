@@ -661,3 +661,73 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
   `SegmentContains`；`BufferViewAccess` 只提供 `operator->`（不提供 `operator*`，
   以免调用方在凭证之外再解引用一次）；`RawDataAccess<T>` 在 `hgl::graph` 且定义在
   `TypedArrayView.h`，用到它就得 include 该头。
+
+## 9. `rh4-buffer-family-ibo` 执行记录
+
+本步从现有 IBO 试点（`rhp-buffer-uses` / `rhp-buffer-retire`）核实登记、使用证据与退休
+的完整性，审计真实生产调用图与所有权，收口两处残余后关闭家族。代码提交 `e23ae82e9`。
+
+### 9.1 生产调用图（审计结果）
+
+**创建路径（3 条）：**
+
+| 路径 | 入口 | 身份登记 | 所有权 |
+| :--- | :--- | :--- | :--- |
+| BM 托管 | `BufferManager::CreateIBO` | `CommitBufferRegistration` → `BindHandle` + `BindControlStore` | 句柄 + 借用；退役经 `ReleaseIBO` → `RetireQuiesced` |
+| 设备直建 | `VulkanDevice::CreateIBO` | 无槽位登记 | 调用方自持自毁（`delete ibo`） |
+| VDM 分配器 | `VertexDataManager::Init` allocator 分支 | `CreateAllocatorIBO` + `BorrowAllocatorIBO` | 句柄 + 借用；析构 `ReleaseAllocatorIBO` |
+
+**消费者（裸 `IndexBuffer*` 观测，不持有所有权）：**
+`GeometryData::GetIBO()` → `Geometry::GetIBO()` → `Primitive::GetIBO()` /
+`GeometryDataBuffer`；`GeometryCreater` Map/Write；`GeometryLoader` Write；
+`LineBufferCommon`；`TypedArrayView`（已过门）；`VertexDataManager` GetType/GetCount。
+
+**GPU 到达方式：** 全仓无 `vkCmdBindIndexBuffer`。IBO 经 BDA（`params.addr_index`）
+与 `TypedArrayView`/`IndexArrayView` 到达 GPU；CPU 上传经 `Map`/`Write`（借用寿命内）。
+
+**BDA 缓存：** `VKGeometry.cpp:922-924` 在网格绘制参数注册时计算
+`dev->GetBufferDeviceAddressAligned16(ibo->GetVkBuffer())`，写入 `ActiveRowPool` 行。
+代际守卫（`:870-878`）阻止过期行复用。Line/Text 管线设 `addr_index = null_addr`。
+
+### 9.2 本步改动
+
+1. **删除死重载**：`VKDevice.h` 的 `CreateIBO8` ×2、`CreateIBO16` ×2、`CreateIBO32` ×2
+   共 6 个内联转发（全仓零调用者；U8/U16 被 `IsSupport` 拒绝）。保留 4 个真实
+   `CreateIBO` 重载。`BufferManager` 侧同名死接口已在此前步骤删除，本步对齐设备层。
+2. **测试登记同源**：`TestBufferRetireGPU::RetireFixture::Register` 原来自做三步
+   （ReserveSlotCapacity → ReserveRegistration → CommitRegistration），绕过
+   `BindHandle` 与 `BindControlStore`。改为调用 `CommitBufferRegistration`
+   （`VertexBufferAllocator.h:49-80`），与生产同源。这是 §8.4 显式移交的待办。
+
+### 9.3 六项必测场景覆盖
+
+| 场景 | 覆盖来源 | 断言数 |
+| :--- | :--- | :--- |
+| 创建失败 | BO-13（TestBufferHandleLifecycle） | 411 中的一部分 |
+| 错误类型 | BO-13（ResolveIBO 类型守卫） | 同上 |
+| 逻辑释放 | BO-13 / BO-18 | 同上 |
+| 借用延迟 | BO-18d（DeferredUses） | 同上 |
+| 在途 GPU 使用 | TestBufferRetireGPU A 轮（真实设备） | 180 |
+| 一次销毁 | TestBufferRetireGPU（完成门控后 exactly-once） | 180 |
+
+### 9.4 实测结果
+
+| 项 | 结果 |
+| :--- | :--- |
+| 两配置目标构建（ULRE.Vulkan + 2 测试） | exit 0（LNK1235 删 .ilk 后修复） |
+| TestBufferHandleLifecycle 两配置 exe | 各 411 项全通过 |
+| TestBufferRetireGPU 两配置 exe | 各 180 项全通过（真实设备） |
+| TestBufferUploadUsesGPU | 通过 |
+| resource_handle 标签套件 | build 24/24、build-bridge 25/25 |
+| 全套 ctest（321 项） | 7 项既有无关失败，零新增回归 |
+
+### 9.5 有界残余（显式归属，非悬空半迁移）
+
+| 残余 | 现状 | 归属步骤 |
+| :--- | :--- | :--- |
+| 设备直建 IBO（GeometryDataPrivateBuffer / VDM device / GeometryLoader） | 自持自毁，无槽位登记；GeometryLoader 签名只有 `VulkanDevice*`，无法触达 BM | `rh4-buffer-family-device` + `rh4-buffer-consumer-asset` |
+| MeshDrawParams.addr_index BDA 缓存 | 原始 uint64 写入 ActiveRowPool 行，代际守卫保护 | `rh4-buffer-consumer-migration` |
+| IndexBuffer::Map/Write/GetVkBuffer 未过门出口 | 借用寿命内安全；消费方迁移时走 BeginAccess | `rh4-buffer-consumer-migration` |
+
+试点证据（`rhp-buffer-uses` / `rhp-buffer-retire`）已显式声明上述路径不在其范围，
+本步审计确认所有权契约完整（自持者析构即销毁，不存在无主泄漏），残余有明确接手者。

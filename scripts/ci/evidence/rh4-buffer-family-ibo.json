@@ -1,0 +1,153 @@
+{
+  "task": "rh4-buffer-family-ibo",
+  "kind": "implementation",
+  "commit": "e23ae82e9",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "commit 0ab95f45c rh2-dependencies: field-level lease and reverse index",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "commit b4f50a5fa rh2-registry-commit: real reservation and alloc-free commit",
+      "commit": "b4f50a5fa"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "commit 975ce49dd rhp-gate: Buffer real closure gate and bypass audit",
+      "commit": "975ce49dd"
+    },
+    {
+      "id": "rh4-buffer-access-contract",
+      "status": "done",
+      "evidence": "commit 001310b53 rh4-buffer-access-contract: evidence, graph and self-test",
+      "commit": "001310b53"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "IBO 托管路径的登记、使用证据与退休已从 rhp-buffer-uses / rhp-buffer-retire 试点核实完整",
+      "evidence": "rhp-buffer-uses.json 证明 Prepare/Commit/Cancel/MarkUnknown 四态；rhp-buffer-retire.json 证明完成门控销毁与 exactly-once；本步审计确认 BufferManager::CreateIBO -> CommitBufferRegistration -> BindHandle -> BindControlStore -> borrow -> ReleaseIBO -> RetireQuiesced 全链无缺口",
+      "status": "met"
+    },
+    {
+      "item": "创建失败有行为测试",
+      "evidence": "TestBufferHandleLifecycle BO-13: CreateIBO 失败回滚（CancelRegistration + delete），411 项全通过",
+      "status": "met"
+    },
+    {
+      "item": "错误类型有行为测试",
+      "evidence": "TestBufferHandleLifecycle BO-13: ResolveIBO 类型守卫（BufferKind 不匹配返回无效句柄），411 项全通过",
+      "status": "met"
+    },
+    {
+      "item": "逻辑释放有行为测试",
+      "evidence": "TestBufferHandleLifecycle BO-13/BO-18: ReleaseIBO 后句柄失效、borrow.Reset 先于 ReleaseIBO，411 项全通过",
+      "status": "met"
+    },
+    {
+      "item": "借用延迟有行为测试",
+      "evidence": "TestBufferHandleLifecycle BO-18d: DeferredUses 阻塞退役直到借用归还，411 项全通过",
+      "status": "met"
+    },
+    {
+      "item": "在途 GPU 使用有行为测试（真实设备、有限超时）",
+      "evidence": "TestBufferRetireGPU A 轮：GPU 在途时退役被拒（IsQuiesceProven=false），完成后退役成功；180 项全通过，ctest --timeout 120",
+      "status": "met"
+    },
+    {
+      "item": "一次销毁有行为测试（真实设备）",
+      "evidence": "TestBufferRetireGPU: 完成门控后 exactly-once destroy，设备关闭报告 IsTerminalSuccess；180 项全通过",
+      "status": "met"
+    },
+    {
+      "item": "死接口 CreateIBO8/16/32 已删除（全仓零调用者）",
+      "evidence": "git grep CreateIBO8/16/32 在 src/ inc/ example/ 返回 0 命中（VKDevice.h 声明本身除外）；本步删除 6 个内联重载，保留 4 个真实 CreateIBO",
+      "status": "met"
+    },
+    {
+      "item": "测试登记与生产同源（共享 CommitBufferRegistration）",
+      "evidence": "TestBufferRetireGPU::RetireFixture::Register 改为调用 CommitBufferRegistration（VertexBufferAllocator.h:49-80），含 BindHandle + BindControlStore；180 项全通过证明行为不变",
+      "status": "met"
+    },
+    {
+      "item": "本步范围与有界残余显式写明，不留悬空半迁移",
+      "evidence": "更正文档 S9 记录完整调用图、所有权契约与三项有界残余（设备直建 IBO / BDA 缓存 / Map-Write 未过门出口）及其归属步骤",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKDevice.h",
+    "src/ecs/tests/TestBufferRetireGPU.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "411 assertions all pass; 2026-12-05T19:35"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "411 assertions all pass; 2026-12-05T19:36"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 assertions real device; 2026-12-05T19:36",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 assertions real device; 2026-12-05T19:37",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferUploadUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferUploadUsesGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "pass; 2026-12-05T19:37",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/VKDevice.h: remove 6 dead CreateIBO8/16/32 inline overloads (zero callers repo-wide)",
+    "src/ecs/tests/TestBufferRetireGPU.cpp: RetireFixture::Register delegates to shared CommitBufferRegistration",
+    "doc/resource-handle-r4-correction.md: S9 IBO family audit record (call graph, ownership, bounded residuals)",
+    "doc/resource-handle-task-graph.json: node rh4-buffer-family-ibo status done",
+    "scripts/ci/test-resource-task-evidence.ps1: must-PASS list includes rh4-buffer-family-ibo"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.Vulkan TestBufferRetireGPU TestBufferHandleLifecycle -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T19:39:54",
+    "notes": "LNK1235 after lib re-archive fixed by deleting stale .ilk; both dirs exit 0"
+  },
+  "notes": [
+    "IBO family audit: 3 creation paths (BM managed, device-direct, VDM allocator); BM path fully closed by pilot; device-direct self-owned with explicit dtor destruction; VDM allocator path handle-ified.",
+    "No traditional vkCmdBindIndexBuffer anywhere; IBO reaches GPU via BDA (params.addr_index) and TypedArrayView/IndexArrayView; CPU uploads via Map/Write within borrow lifetime.",
+    "Bounded residuals: (1) device-direct IBO in GeometryDataPrivateBuffer/VDM-device/GeometryLoader -> rh4-buffer-family-device + consumer-asset; (2) MeshDrawParams.addr_index BDA cache (generation-guarded) -> consumer-migration; (3) IndexBuffer::Map/Write/GetVkBuffer ungated exits -> consumer-migration BeginAccess.",
+    "Full ctest 321 tests: 7 pre-existing unrelated failures (BidirectionalMap timeouts, CSM, PBR, TextureArray, MultiMaterial SEGFAULT, ChessboardStress); resource_handle label 24/24 build + 25/25 bridge; zero new regressions.",
+    "LNK1235 corrupt COFF after ULRE.Vulkan.lib re-archive: delete target .ilk then rebuild (known issue from pilot, documented in S8.5)."
+  ]
+}
