@@ -136,6 +136,8 @@ namespace hgl::ecs
         graph::IndirectMeshTaskBuffer* GetIndirectCommandsBuffer() const { return indirect_commands_buffer_; }
         graph::DeviceBuffer* GetDrawCountBuffer() const { return draw_count_buffer_; }
 
+        BufferHandle GetVisibleIndicesHandle() const { return visible_indices_handle_; }
+
         uint64_t GetVisibleIndicesAddress() const { return visible_indices_addr_; }
         uint64_t GetIndirectCommandsAddress() const { return indirect_commands_addr_; }
         uint64_t GetDrawCountAddress() const { return draw_count_addr_; }

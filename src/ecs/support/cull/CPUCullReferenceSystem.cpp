@@ -12,6 +12,7 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/ShaderBufferSources.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/common/DebugChannel.h>
@@ -490,13 +491,17 @@ namespace hgl::ecs
         const uint32_t gpu_count = gpu_cull_system->GetGPUVisibleCount();
         if (gpu_count == 0) return;
 
-        // 读取 visible_indices buffer
-        auto* buffer = gpu_cull_system->GetVisibleIndicesBuffer();
-        if (!buffer) return;
+        // 读取 visible_indices buffer（经句柄门控映射）
+        const BufferHandle vi_handle = gpu_cull_system->GetVisibleIndicesHandle();
+        if (!vi_handle.IsValid()) return;
+
+        auto* bm = context_->Environment().GetGraphicsContext()->GetBufferManager();
+        if (!bm) return;
 
         const uint32_t read_count = (gpu_count < kMaxVisible) ? gpu_count : kMaxVisible;
 
-        void* mapped = buffer->Map(0, read_count * sizeof(uint32_t));
+        graph::MappedWindow window = bm->MapDeviceBuffer(vi_handle, 0, read_count * sizeof(uint32_t));
+        void* mapped = window.Resolve();
         if (mapped)
         {
             const uint32_t* indices = static_cast<const uint32_t*>(mapped);
@@ -509,7 +514,7 @@ namespace hgl::ecs
                     ++gpu_count_;
                 }
             }
-            buffer->Unmap();
+            bm->UnmapDeviceBuffer(vi_handle);
         }
     }
 
