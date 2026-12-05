@@ -2190,6 +2190,66 @@ namespace
         Check(CountOccurrences(cull_src, "GetIndirectBufferAddressAligned16(indirect_commands_handle_)") == 1,
               "BO-24 GPUCullSystem 必须有 1 处 GetIndirectBufferAddressAligned16 门控");
     }
+
+    // ── BO-25：消费者迁移契约（跨系统借用 + 间接绘制逃逸消除）──────────────────
+    void TestConsumerMigrationContract()
+    {
+        // 25a：PipelineMaterialRenderer 间接绘制必须经门控，不得残留裸指针逃逸
+        AnsiString pmr_src;
+        if (!ReadSource(OS_TEXT("src/ecs/support/pipeline/PipelineMaterialRenderer.cpp"), pmr_src))
+        {
+            Check(false, "BO-25 PipelineMaterialRenderer.cpp 必须可读");
+            return;
+        }
+        Check(CountOccurrences(pmr_src, "icb_mesh_tasks->GetVkBuffer()") == 0,
+              "BO-25 PipelineMaterialRenderer 不得残留 icb_mesh_tasks 裸 GetVkBuffer");
+        Check(CountOccurrences(pmr_src, "GetIndirectVkBuffer(") == 1,
+              "BO-25 PipelineMaterialRenderer 必须有 1 处 GetIndirectVkBuffer 门控");
+        Check(CountOccurrences(pmr_src, "icb_mesh_tasks_handle.IsValid()") == 2,
+              "BO-25 PipelineMaterialRenderer 必须有 2 处句柄有效性守卫");
+
+        // 25b：CPUCullReferenceSystem 跨系统借用必须经 MapDeviceBuffer/UnmapDeviceBuffer
+        AnsiString cpu_src;
+        if (!ReadSource(OS_TEXT("src/ecs/support/cull/CPUCullReferenceSystem.cpp"), cpu_src))
+        {
+            Check(false, "BO-25 CPUCullReferenceSystem.cpp 必须可读");
+            return;
+        }
+        Check(CountOccurrences(cpu_src, "MapDeviceBuffer(vi_handle") == 1,
+              "BO-25 CPUCullReferenceSystem 必须有 1 处 MapDeviceBuffer 门控");
+        Check(CountOccurrences(cpu_src, "UnmapDeviceBuffer(vi_handle") == 1,
+              "BO-25 CPUCullReferenceSystem 必须有 1 处 UnmapDeviceBuffer 门控");
+        Check(CountOccurrences(cpu_src, "GetVisibleIndicesBuffer()->Map(") == 0,
+              "BO-25 CPUCullReferenceSystem 不得残留跨系统裸 Map");
+
+        // 25c：MaterialBatch 句柄字段存在且 Clear 复位
+        AnsiString mb_hdr;
+        if (!ReadSource(OS_TEXT("inc/hgl/ecs/core/render/MaterialBatch.h"), mb_hdr))
+        {
+            Check(false, "BO-25 MaterialBatch.h 必须可读");
+            return;
+        }
+        Check(SegmentContains(mb_hdr, "icb_mesh_tasks", "icb_count_buffer", "icb_mesh_tasks_handle"),
+              "BO-25 MaterialBatch.h 必须声明 icb_mesh_tasks_handle");
+        AnsiString mb_src;
+        if (!ReadSource(OS_TEXT("src/ecs/core/render/MaterialBatch.cpp"), mb_src))
+        {
+            Check(false, "BO-25 MaterialBatch.cpp 必须可读");
+            return;
+        }
+        Check(SegmentContains(mb_src, "icb_mesh_tasks", "gpu_driven_override", "icb_mesh_tasks_handle"),
+              "BO-25 MaterialBatch::Clear 必须复位 icb_mesh_tasks_handle");
+
+        // 25d：GPUCullSystem 赋值句柄
+        AnsiString cull_src;
+        if (!ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_src))
+        {
+            Check(false, "BO-25 GPUCullSystem.cpp 必须可读");
+            return;
+        }
+        Check(CountOccurrences(cull_src, "batch->icb_mesh_tasks_handle") == 1,
+              "BO-25 GPUCullSystem 必须赋值 batch->icb_mesh_tasks_handle");
+    }
 }//namespace
 
 int main()
@@ -2220,6 +2280,7 @@ int main()
     TestDeviceGenericFactoryContract();
     TestRegisterExternalBufferContract();
     TestIndirectBufferAccessContract();
+    TestConsumerMigrationContract();
 
     if (g_failed != 0)
     {
