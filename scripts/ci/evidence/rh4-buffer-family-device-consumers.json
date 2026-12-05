@@ -1,0 +1,147 @@
+{
+  "task": "rh4-buffer-family-device-consumers",
+  "kind": "implementation",
+  "commit": "8832f5213c0b0759c0d761f578f34685842c1ae3",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": ""
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": ""
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": ""
+    },
+    {
+      "id": "rh4-buffer-family-device-access",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-family-device-access.json",
+      "commit": "950a6bc32"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "RegisterDeviceBuffer 外部登记经容量预留+共享事务，失败不销毁载荷",
+      "evidence": "BO-23 源码扫描 + 运行期登记/借用/释放",
+      "status": "met"
+    },
+    {
+      "item": "GPUCullSystem 持久缓冲登记与 Shutdown Release 回收",
+      "evidence": "614748527 代码；BO-17 CommitBufferRegistration 计数 4",
+      "status": "met"
+    },
+    {
+      "item": "GPUCullSystem BDA/Map/VkBuffer 经句柄门控",
+      "evidence": "199f12349 代码；BO-21/BO-22 门控契约",
+      "status": "met"
+    },
+    {
+      "item": "PartHistoryVisibilityBuffer 登记+BDA+FillBuffer+Shutdown 经句柄",
+      "evidence": "8832f5213 代码；双配置编译通过",
+      "status": "met"
+    },
+    {
+      "item": "ClusterWorkItemGen StreamSlot 持久缓冲 grow-release-register 事务",
+      "evidence": "8832f5213 代码；双配置编译通过",
+      "status": "met"
+    },
+    {
+      "item": "ClusterWorkItemGen PendingRun 临时缓冲登记+Release 回收",
+      "evidence": "8832f5213 代码；cleanup/reclaim 均经 Release",
+      "status": "met"
+    },
+    {
+      "item": "ClusterCutProbe 9 缓冲登记+17 错误路径 Release+AutoDelete 替换",
+      "evidence": "8832f5213 代码；双配置编译通过",
+      "status": "met"
+    },
+    {
+      "item": "ClusterCutProbe BDA/Map/Unmap 经句柄门控",
+      "evidence": "8832f5213 代码；9 BDA + 3 组 Map/Unmap",
+      "status": "met"
+    },
+    {
+      "item": "Indirect 缓冲访问保持裸指针（类型守卫拒绝 Indirect）",
+      "evidence": "有界残余：7 处 indirect 访问留待 rh4-buffer-family-indirect",
+      "status": "met"
+    },
+    {
+      "item": "CPUCullReferenceSystem 跨系统借用保持裸指针",
+      "evidence": "有界残余：4 处公共 getter 借用留待 consumer-migration",
+      "status": "met"
+    },
+    {
+      "item": "公共 getter 签名不变（MaterialBatch 消费）",
+      "evidence": "GPUCullSystem.h:134-147 / PartHistoryVisibilityBuffer::GetWriteBuffer 未改",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/support/cull/ClusterCutProbe.h",
+    "inc/hgl/ecs/support/cull/ClusterWorkItemGen.h",
+    "inc/hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h",
+    "src/ecs/support/cull/ClusterCutProbe.cpp",
+    "src/ecs/support/cull/ClusterWorkItemGen.cpp",
+    "src/ecs/support/cull/GPUCullSystem.cpp",
+    "src/ecs/support/cull/PartHistoryVisibilityBuffer.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "496 assertions (BO-23 +10); 2026-12-05T20:42"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "496 assertions bridge; 2026-12-05T20:42"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device; 2026-12-05T20:42",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device bridge; 2026-12-05T20:42",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "RegisterDeviceBuffer 外部登记入口 + BO-23 契约测试",
+    "GPUCullSystem 全量持久缓冲句柄化（登记/生命周期/访问门控）",
+    "PartHistoryVisibilityBuffer / ClusterWorkItemGen / ClusterCutProbe 句柄化",
+    "BO-23 TestRegisterExternalBufferContract 10 断言"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.ECS.Core ULRE.ECS.Render TestBufferHandleLifecycle TestBufferRetireGPU -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T20:42:45",
+    "notes": "both configs exit 0; bridge tests covered in tests[]"
+  },
+  "notes": "有界残余：indirect_commands_buffer_ 7 处裸访问（类型守卫拒绝 Indirect，留待 rh4-buffer-family-indirect）；CPUCullReferenceSystem 4 处跨系统借用（公共 getter 签名不变，留待 consumer-migration）；DeclareShadowBuffer 指针逃逸（留待 consumer-audit）。"
+}

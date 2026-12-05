@@ -911,5 +911,35 @@ VAB = `VertexAttribBuffer`（`inc/hgl/vk/buffer/VertexAttribBuffer.h:75`），
 | 消费者仍直接持 DeviceBuffer* 调 Map/Write | 门控入口已就绪；逐消费者迁移属 device-consumers | 
 h4-buffer-family-device-consumers |
 | VKDevice::CreateBuffer 仍返回 DeviceBuffer* | 设备层工厂不改；BufferManager 宏已登记 | 长期保持 |
-| DeviceBuffer::Map/Write [[deprecated]] 转发器 | 借用寿命内安全；消费者迁移后移除 | 
-h4-buffer-consumer-migration |
+| DeviceBuffer::Map/Write [[deprecated]] 转发器 | 借用寿命内安全；消费者迁移后移除 | rh4-buffer-consumer-migration |
+
+## §13 rh4-buffer-family-device-consumers — Device 家族消费者句柄化
+
+### 范围
+
+将 cull 子系统的 DeviceBuffer 消费者迁移到 BufferManager 句柄门控：
+
+- **GPUCullSystem**：持久缓冲登记 + Shutdown Release + BDA/Map/VkBuffer 门控（3 提交：fe949a345 / 614748527 / 199f12349）
+- **PartHistoryVisibilityBuffer**：2 ping-pong 缓冲登记 + BDA/FillBuffer/barrier 门控
+- **ClusterWorkItemGen**：StreamSlot 3 持久缓冲 grow-release-register + PendingRun 3 临时缓冲登记/Release
+- **ClusterCutProbe**：PendingDispatch 9 临时缓冲登记 + 17 错误路径 Release + 9 BDA + 3 组 Map/Unmap 门控
+
+### 新增入口
+
+`BufferManager::RegisterDeviceBuffer(BufferOwner*)` — 外部已创建缓冲的登记入口，
+经 ReserveSlotCapacityForRegistration + CommitBufferRegistration 共享事务；
+失败返回无效句柄，**不销毁载荷**（所有权仍归调用方）。
+
+### 测试
+
+BO-23 `TestRegisterExternalBufferContract`（+10 断言，总计 496）：
+源码契约（容量预留 / 共享事务 / 不销毁）+ 运行期登记/借用/释放/失效。
+
+### 有界残余
+
+| 残余 | 说明 | 归属步骤 |
+|------|------|----------|
+| indirect_commands_buffer_ 7 处裸访问 | BorrowDeviceBuffer 类型守卫拒绝 Indirect | rh4-buffer-family-indirect |
+| CPUCullReferenceSystem 4 处跨系统借用 | 公共 getter 签名不变（MaterialBatch 消费） | rh4-buffer-consumer-migration |
+| DeclareShadowBuffer 指针逃逸 | 阴影系统接口待审计 | rh4-buffer-consumer-audit |
+| SceneGraph 12 文件 DeviceBuffer* | 非 cull 消费者 | rh4-buffer-consumer-migration |

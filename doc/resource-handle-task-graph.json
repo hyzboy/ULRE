@@ -1271,7 +1271,7 @@
     {
       "id": "rh4-buffer-family-device-consumers",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh2-dependencies",
         "rh2-registry-commit",
