@@ -760,6 +760,9 @@ add_ecs_test(TestBufferTransferCapGPU tests/TestBufferTransferCapGPU.cpp)
 # rhp-buffer-uses：生产上传队列的真机证据交接（用途登记 / 三态提交 / 凭据式完成 /
 # CB 重用收敛 / 未提交 discard / 不可判定保守保活，故障分支用生产注入点确定性触发）。
 add_ecs_test(TestBufferUploadUsesGPU tests/TestBufferUploadUsesGPU.cpp)
+# rhp-buffer-retire：IBO 生产退休路径的真机验收（GPU 在飞时退休 / 借用与完成两种次序 /
+# 拒绝可重试 / 无证明保守保留 / 关闭 Blocked 后收敛，全部走生产退休环与完成预言机）。
+add_ecs_test(TestBufferRetireGPU tests/TestBufferRetireGPU.cpp)
 
 # 资源遥测账本（P4-1）：纯 CPU 聚合语义。
 add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp)
@@ -1357,6 +1360,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferUploadUsesGPU
         PROPERTIES LABELS "ecs;render;gpu;buffer;upload" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rhp-buffer-retire：IBO 退休路径真机用例（同样串行）
+    add_test(
+        NAME TestBufferRetireGPU
+        COMMAND TestBufferRetireGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBufferRetireGPU
+        PROPERTIES LABELS "ecs;render;gpu;buffer;retire" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # 资源遥测账本（P4-1）
     add_test(

@@ -80,6 +80,10 @@ namespace hgl::graph
 
             /// 挂上的载荷（借用归还，或提交违约转重试）；交付失败时**留在这里**。
             Payload *          payload    = nullptr;
+
+            /// 本条的免票据依据是「设备级静默已证明」而不是「域内无 GPU 使用」。
+            /// 由 `RetireQuiesced` 置位；`DeliverWaiting` 据此走静默销毁分支。
+            bool               quiesced   = false;
         };
 
         Map *                    slots      = nullptr;
@@ -451,6 +455,89 @@ namespace hgl::graph
             return RetireResult::RetiredPendingUses;
         }
 
+        /**
+         * 设备级静默已证明时的无票据退役（rhp-buffer-retire）。
+         *
+         * CN: 与 `RetireCpuOnly` 的区别在于免票据的**依据**：那条靠「域内确实
+         *     没有 GPU 使用」，本条靠「整台设备已经静默」——后者只能由设备自己
+         *     证明（`VulkanDevice::IsQuiesceProven()`，`vkDeviceWaitIdle` 成功后
+         *     置位的单调事实位）。本环与设备无关，无法自行取证，因此调用方必须
+         *     把读到的事实传进来；传 false 一律拒绝，绝不凭空调用方一句声明就
+         *     免掉 GPU 完成证明。销毁仍然只经授权表，恰好一次。
+         * EN: Quiesce-gated retirement. The proof is a device-level monotonic
+         *     fact supplied by the caller; a false claim is rejected outright.
+         *     Destruction still goes through the ledger, exactly once.
+         */
+        RetireResult RetireQuiesced(const Handle handle, const bool quiesce_proven,
+                                    const char *reason = nullptr)
+        {
+            if (!quiesce_proven)
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_token;
+                return RetireResult::RejectedNoToken;
+            }
+
+            if (!slots->IsAlive(handle))
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_stale;
+                return RetireResult::RejectedStale;
+            }
+
+            // 等待表容量先备好：失效之后不得再有可能失败的分配。
+            try
+            {
+                waiting.Reserve(waiting.GetCount() + 1);
+            }
+            catch (...)
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_queue;
+                return RetireResult::RejectedQueue;
+            }
+
+            Payload *handed = nullptr;
+            const SlotReleaseResult result = slots->ReleaseSlot(handle, handed);
+
+            if (result == SlotReleaseResult::Failed)
+            {
+                ++stats.retire_rejected;
+                ++stats.rejected_stale;
+                return RetireResult::RejectedStale;
+            }
+
+            Waiting entry;
+            entry.index      = handle.Index();
+            entry.generation = handle.Generation();
+            entry.reason     = reason;
+            entry.quiesced   = true;
+            entry.payload    = (result == SlotReleaseResult::Released) ? handed : nullptr;
+
+            waiting.Add(entry);
+
+            ++stats.retired;
+
+            if (!entry.payload)
+            {
+                // 仍有 CPU 借用：归还后由 Pump 走同一条静默销毁分支。
+                ++stats.retired_deferred;
+                return RetireResult::RetiredPendingUses;
+            }
+
+            const int last = waiting.GetCount() - 1;
+
+            if (!DeliverWaiting(waiting[last]))
+            {
+                // 授权表此刻不可用（进程收尾）：载荷原样留下，绝不裸 delete。
+                ++stats.retired_deferred;
+                return RetireResult::RetiredPendingUses;
+            }
+
+            waiting.DeleteSwap(last);
+            return RetireResult::Retired;
+        }
+
         /// 泵一次：先关联借用归还的载荷，再销毁**本环**已证明完成的载荷。
         int Pump(const SubmissionCompletionOracle *oracle)
         {
@@ -520,6 +607,30 @@ namespace hgl::graph
          */
         bool DeliverWaiting(Waiting &entry)
         {
+            if (entry.quiesced)
+            {
+                // 设备级静默已证明 ⇒ 不必等 GPU 完成凭据；但销毁授权仍然唯一：
+                // 创建端没走 Acquire 的载荷在这里补登记，再经授权表恰好销毁一次。
+                auto ticket = Ledger::Instance().Find(entry.payload);
+
+                if (!ticket.IsValid())
+                {
+                    ticket = Ledger::Instance().Adopt(entry.payload, source_identity);
+
+                    if (ticket.IsValid())
+                        ++stats.owner_adopted_late;
+                }
+
+                if (!ticket.IsValid())
+                    return false;
+
+                if (Ledger::Instance().Destroy(ticket) != ManagedDestroyResult::Destroyed)
+                    return false;
+
+                ++stats.destroyed;
+                return true;
+            }
+
             if (cpu_only && DomainProvesNoGpuUses())
             {
                 // CPU-only 环没有 GPU 完成证明可等：借用归还即由授权表销毁。

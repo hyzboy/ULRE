@@ -801,6 +801,241 @@ namespace
                               "UntrackObject(VK_OBJECT_TYPE_BUFFER"),
               "BO-12 注销必须发生在 vkDestroyBuffer 之前");
     }
+
+    // ── 13. rhp-buffer-retire：退休时机纪律（静默点 / 凭据 / 两种次序 / 可重试）──
+    //
+    // 为什么这一步必须存在：句柄表只回答「谁负责销毁」，退休环回答「什么时候
+    // 才允许销毁」。生产此前在 `BufferManager::ReleaseIBO` 里就地 delete，等于
+    // 把「请求释放」当成「可以销毁」—— GPU 还在读就销毁是 use-after-free。
+    // 这里在**生产同一个**环与队列上钉住：未静默一律拒绝且一字未改；静默后
+    // 恰好销毁一次；「先退休后归还」与「先归还后退休」两种次序都不提前销毁；
+    // Unknown / Pending / 无预言机一律保留；预留失败可重试。
+    // 真机上「GPU 确实 Pending 时资源仍存活、解除等待后读回正确」由
+    // TestBufferRetireGPU 判定。
+
+    struct StubOracle : public SubmissionCompletionOracle
+    {
+        SubmissionCompletion verdict = SubmissionCompletion::Unknown;
+
+        SubmissionCompletion Query(const GpuSubmissionToken &) const override { return verdict; }
+    };
+
+    GpuSubmissionToken MakeToken(const uint64 serial)
+    {
+        GpuSubmissionToken t;
+        t.queue_instance    = 0x5151u;
+        t.device_generation = 7u;
+        t.submit_serial     = serial;
+        t.fence_index       = 1u;
+        t.submitted         = 1u;
+        return t;
+    }
+
+    bool OrderedBefore(const AnsiString &src, const char *first, const char *second)
+    {
+        const char *a = strstr(src.c_str(), first);
+        const char *b = strstr(src.c_str(), second);
+        return a && b && a < b;
+    }
+
+    void TestBufferRetireContract()
+    {
+        // ── 13a/13b. 未静默拒绝（一字未改）→ 静默后恰好销毁一次 ──
+        {
+            BufferSlotMap map;
+            Check(BindDeviceDomain(map, 7), "BO-13 DeviceBound 域必须登记成功");
+
+            DeferredRetirementQueue queue;
+            BufferRetireRing        ring(map, queue, false);
+
+            int         destroyed = 0;
+            FakeBuffer *payload   = new FakeBuffer(BufferKind::Index, &destroyed);
+            const BufferHandle h  = Register(map, payload);
+            Check(h.IsValid(), "BO-13 载荷必须登记成功");
+
+            Check(ring.RetireQuiesced(h, false, "not-quiesced")
+                      == BufferRetireRing::RetireResult::RejectedNoToken,
+                  "BO-13 未证明静默必须拒绝退休");
+            Check(map.IsAlive(h), "BO-13 拒绝后句柄必须仍活");
+            Check(map.PeekForDiagnostics(h) == payload, "BO-13 拒绝后载荷必须仍可解析");
+            Check(destroyed == 0, "BO-13 拒绝后不得销毁");
+            Check(ring.PendingRetirementCount() == 0u && ring.WaitingBorrowCount() == 0u,
+                  "BO-13 拒绝不得留下任何记录");
+
+            Check(ring.RetireQuiesced(h, true, "quiesced") == BufferRetireRing::RetireResult::Retired,
+                  "BO-13 静默已证明且无借用必须受理并销毁");
+            Check(!map.IsAlive(h), "BO-13 受理后身份必须立即失效");
+            Check(destroyed == 1, "BO-13 静默销毁必须恰好一次");
+            Check(ring.GetStats().destroyed == 1u, "BO-13 销毁计数必须如实累加");
+            Check(ring.WaitingBorrowCount() == 0u, "BO-13 已销毁不得残留等待项");
+
+            Check(ring.RetireQuiesced(h, true, "again") == BufferRetireRing::RetireResult::RejectedStale,
+                  "BO-13 失效句柄再退休必须拒绝");
+            Check(destroyed == 1, "BO-13 二次退休不得再销毁");
+        }
+
+        // ── 13c. 次序一：先退休、后归还借用 ⇒ 归还前绝不销毁 ──
+        {
+            BufferSlotMap map;
+            Check(BindDeviceDomain(map, 7), "BO-13 次序一域必须登记成功");
+
+            DeferredRetirementQueue queue;
+            BufferRetireRing        ring(map, queue, false);
+
+            int         destroyed = 0;
+            FakeBuffer *payload   = new FakeBuffer(BufferKind::Index, &destroyed);
+            const BufferHandle h  = Register(map, payload);
+
+            {
+                BufferBorrow borrow = BorrowIndexOnly(map, h);
+                Check(bool(borrow), "BO-13 次序一借用必须成立");
+
+                Check(ring.RetireQuiesced(h, true, "retire-before-return")
+                          == BufferRetireRing::RetireResult::RetiredPendingUses,
+                      "BO-13 仍有借用必须推迟而不是销毁");
+                Check(!map.IsAlive(h), "BO-13 推迟也必须先失效身份（杜绝新借用）");
+                Check(destroyed == 0, "BO-13 借用未归还不得销毁");
+                Check(ring.WaitingBorrowCount() == 1u, "BO-13 必须挂一条等待项");
+
+                ring.Pump(nullptr);
+                Check(destroyed == 0, "BO-13 借用未归还时泵不得销毁");
+                Check(ring.WaitingBorrowCount() == 1u, "BO-13 泵不得丢弃等待项");
+
+                borrow.Reset();
+            }
+
+            Check(destroyed == 0, "BO-13 归还本身不销毁（销毁只经环的交付）");
+            ring.Pump(nullptr);
+            Check(destroyed == 1, "BO-13 归还后泵必须恰好销毁一次");
+            Check(ring.WaitingBorrowCount() == 0u, "BO-13 收敛后不得残留等待项");
+        }
+
+        // ── 13d. 次序二：先归还借用、后退休 ⇒ 立即恰好销毁一次 ──
+        {
+            BufferSlotMap map;
+            Check(BindDeviceDomain(map, 7), "BO-13 次序二域必须登记成功");
+
+            DeferredRetirementQueue queue;
+            BufferRetireRing        ring(map, queue, false);
+
+            int         destroyed = 0;
+            FakeBuffer *payload   = new FakeBuffer(BufferKind::Index, &destroyed);
+            const BufferHandle h  = Register(map, payload);
+
+            {
+                BufferBorrow borrow = BorrowIndexOnly(map, h);
+                Check(bool(borrow), "BO-13 次序二借用必须成立");
+            }
+
+            Check(destroyed == 0, "BO-13 归还借用不得顺手销毁");
+            Check(ring.RetireQuiesced(h, true, "return-before-retire")
+                      == BufferRetireRing::RetireResult::Retired,
+                  "BO-13 借用已清时退休必须立即销毁");
+            Check(destroyed == 1, "BO-13 次序二必须恰好销毁一次");
+            Check(ring.WaitingBorrowCount() == 0u, "BO-13 次序二不得残留等待项");
+        }
+
+        // ── 13e. 带凭据退休：预留失败可重试；无证明一律保留 ──
+        {
+            BufferSlotMap map;
+            Check(BindDeviceDomain(map, 7), "BO-13 凭据路径域必须登记成功");
+
+            DeferredRetirementQueue queue;
+            BufferRetireRing        ring(map, queue, false);
+
+            int         destroyed = 0;
+            FakeBuffer *payload   = new FakeBuffer(BufferKind::Index, &destroyed);
+            const BufferHandle h  = Register(map, payload);
+
+            queue.SetReserveFailureForTesting(true);
+            Check(ring.RetireDetailed(h, MakeToken(1), "reserve-oom")
+                      == BufferRetireRing::RetireResult::RejectedQueue,
+                  "BO-13 队列预留失败必须拒绝");
+            Check(map.IsAlive(h) && destroyed == 0, "BO-13 预留失败后必须一字未改");
+            Check(ring.PendingRetirementCount() == 0u, "BO-13 预留失败不得留下记录");
+            queue.SetReserveFailureForTesting(false);
+
+            Check(ring.RetireDetailed(h, MakeToken(2), "retry") == BufferRetireRing::RetireResult::Retired,
+                  "BO-13 解除失败后重试必须成功");
+            Check(!map.IsAlive(h), "BO-13 受理后身份必须失效");
+            Check(ring.PendingRetirementCount() == 1u, "BO-13 必须留下一条待完成记录");
+            Check(destroyed == 0, "BO-13 受理不等于销毁");
+
+            StubOracle oracle;
+            oracle.verdict = SubmissionCompletion::Unknown;
+            Check(ring.Pump(&oracle) == 0 && destroyed == 0, "BO-13 Unknown 必须保留（fail-closed）");
+            oracle.verdict = SubmissionCompletion::Pending;
+            Check(ring.Pump(&oracle) == 0 && destroyed == 0, "BO-13 Pending 必须保留");
+            Check(ring.Pump(nullptr) == 0 && destroyed == 0, "BO-13 无预言机必须保留");
+            Check(ring.PendingRetirementCount() == 1u, "BO-13 保留期间记录不得丢");
+
+            oracle.verdict = SubmissionCompletion::Complete;
+            Check(ring.Pump(&oracle) == 1, "BO-13 证明完成后必须释放一条");
+            Check(destroyed == 1, "BO-13 凭据路径必须恰好销毁一次");
+            Check(ring.PendingRetirementCount() == 0u, "BO-13 释放后记录必须清空");
+            Check(ring.Pump(&oracle) == 0 && destroyed == 1, "BO-13 再泵不得二次销毁");
+        }
+
+        // ── 13f. 源码契约：生产路径不得再有就地销毁 / 双排水口 ──
+        AnsiString bm_src, bm_hdr, ring_hdr, ctx_src, ctx_hdr, data_src;
+
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/module/BufferManager.h"), bm_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/vk/ResourceRetirementRing.h"), ring_hdr)
+            || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr)
+            || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), data_src))
+        {
+            Check(false, "BO-13 必须能读到退休路径源码（请从仓库根运行）");
+            return;
+        }
+
+        const char *release_begin = "BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(BufferHandle handle)";
+        const char *release_end   = "BufferRetireRing::RetireResult BufferManager::RetireIBO(";
+
+        Check(CountOccurrences(bm_src, "DrainReleasedIBO") == 0
+                  && CountOccurrences(bm_hdr, "DrainReleasedIBO") == 0,
+              "BO-13 第二套无凭据排水口必须彻底删除");
+        Check(!SegmentContains(bm_src, release_begin, release_end, "delete payload"),
+              "BO-13 请求释放不得就地销毁");
+        Check(SegmentContains(bm_src, release_begin, release_end, "IsQuiesceProven()"),
+              "BO-13 免票据释放必须由设备级静默事实把关");
+        Check(SegmentContains(bm_src, release_begin, release_end, "RetireQuiesced(handle, quiesce_proven"),
+              "BO-13 静默释放必须走生产退休环");
+        Check(SegmentContains(bm_src, release_begin, release_end, "ReleaseResult::Failed"),
+              "BO-13 未静默必须回 Failed 让调用方保留句柄重试");
+
+        Check(SegmentContains(ring_hdr, "RetireResult RetireQuiesced(", "int Pump(",
+                              "if (!quiesce_proven)"),
+              "BO-13 环自身也必须 fail-closed 复核静默事实");
+        Check(SegmentContains(ring_hdr, "bool DeliverWaiting(", "void AssociateDeferredReleases(",
+                              "Ledger::Instance().Destroy(ticket)"),
+              "BO-13 静默交付必须经唯一授权销毁点");
+        Check(OrderedBefore(ring_hdr, "if (entry.quiesced)", "if (cpu_only && DomainProvesNoGpuUses())"),
+              "BO-13 静默分支必须在 CPU-only 分支之前（DeviceBound 表不得走错支路）");
+
+        Check(OrderedBefore(ctx_hdr, "BufferSlotMap buffer_slots_;",
+                            "ResourceRetirementRing<BufferTag, BufferOwner> buffer_retire_ring_;"),
+              "BO-13 环必须声明在槽表之后（析构先弃登记、后毁表）");
+        Check(SegmentContains(ctx_src, "uint32 GraphicsContext::PumpBufferRetirement()",
+                              "return released > 0 ? static_cast<uint32>(released) : 0;",
+                              "MultiQueueCompletionOracle oracle;"),
+              "BO-13 泵必须现场装配真实多队列预言机");
+        Check(CountOccurrences(ctx_src, "oracle.Add(upload->GetTransferQueue());") == 1
+                  && CountOccurrences(ctx_src, "oracle.Add(upload->GetGraphicsQueue());") == 1,
+              "BO-13 两条上传通道都必须纳入判定（单源会把另一条判成 Unknown）");
+        Check(OrderedBefore(ctx_src, "PumpBufferRetirement();", "SAFE_CLEAR(module_manager)"),
+              "BO-13 关闭必须在清模块之前先泵退休环");
+
+        const char *bm_class_begin = "class GeometryDataPrivateBufferBM";
+        const char *bm_class_end   = "};//class GeometryDataPrivateBufferBM";
+        Check(SegmentContains(data_src, bm_class_begin, bm_class_end,
+                              "!= BufferSlotMap::ReleaseResult::Released"),
+              "BO-13 只有真的销毁了才允许置空句柄与观察指针");
+        Check(SegmentContains(data_src, "IndexBuffer *GeometryData::InitIBO",
+                              "ibo=CreateIBO(ic,it,name);", "return(nullptr)"),
+              "BO-13 旧 IBO 退不掉时重建必须 fail-closed，不得泄漏旧身份");
+    }
 }//namespace
 
 int main()
@@ -819,6 +1054,7 @@ int main()
     TestReleaseBeforeReturnIsDeferred();
     TestTransferCapabilityContract();
     TestBufferUploadEvidenceContract();
+    TestBufferRetireContract();
 
     if (g_failed != 0)
     {

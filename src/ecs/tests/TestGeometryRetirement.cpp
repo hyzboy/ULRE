@@ -1675,7 +1675,9 @@ namespace
         Check(!SegmentContains(data_src,"class GeometryDataPrivateBufferBM","};//class GeometryDataPrivateBufferBM",
                                "delete ibo"),
               "BM 路径不得就地 delete IBO：所有权在 BufferManager 的句柄表里");
-        Check(OrderedBefore(data_src,"ibo_borrow.Reset();","buffer_manager->ReleaseIBO(ibo_handle);"),
+        // rhp-buffer-retire：释放结果现在被消费（只有 Released 才置空观察指针），
+        // 语句不再以 `);` 收尾，故钉到调用本身而不是整条语句。
+        Check(OrderedBefore(data_src,"ibo_borrow.Reset();","buffer_manager->ReleaseIBO(ibo_handle)"),
               "必须先归还借用再请求释放，否则只能拿到 DeferredUses（观察指针会被当成已销毁）");
         Check(ContainsToken(data_src,"void DestroyIBO() override"),
               "释放入口必须是可被各所有权路径覆写的 DestroyIBO()，而不是基类里的无条件 delete");

@@ -149,7 +149,14 @@ VAB *GeometryData::InitVAB(const int vab_index,const void *data,const AnsiString
 IndexBuffer *GeometryData::InitIBO(const int ic,IndexType it,const AnsiString &name)
 {
     if(ibo)
+    {
         DestroyIBO();
+
+        // 旧 IBO 没能退休（设备未静默 / 仍有别的借用）⇒ 绝不覆盖观察指针去建新的：
+        // 那会让旧缓冲失去唯一的退休入口。fail-closed：本次重建失败，调用方可重试。
+        if(ibo)
+            return(nullptr);
+    }
 
     ibo=CreateIBO(ic,it,name);
 
@@ -283,12 +290,19 @@ namespace
 
         /// 先归还借用再请求释放：次序颠倒会让 ReleaseSlot 只置失效并推迟销毁，
         /// 而基类的观察指针会在借用仍有效时被当成已销毁 —— 这正是要消除的缺陷。
+        ///
+        /// rhp-buffer-retire：释放**只在设备静默已证明时**才成功。未静默 ⇒ 返回
+        /// Failed 且句柄仍活，这里就**保留句柄与观察指针**，等静默点重试；绝不
+        /// 提前置空（那会让一块仍在飞的缓冲失去唯一的退休入口，变成永久泄漏）。
         void DestroyIBO() override
         {
             ibo_borrow.Reset();
 
             if(buffer_manager && ibo_handle.IsValid())
-                buffer_manager->ReleaseIBO(ibo_handle);
+            {
+                if(buffer_manager->ReleaseIBO(ibo_handle) != BufferSlotMap::ReleaseResult::Released)
+                    return;
+            }
 
             ibo_handle=BufferHandle();
             ibo=nullptr;

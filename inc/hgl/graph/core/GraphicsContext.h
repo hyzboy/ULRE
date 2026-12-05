@@ -30,6 +30,7 @@
 #include <hgl/graph/asset/ModelAsset.h>
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/ResourceRetirementRing.h>
 
 namespace hgl
 {
@@ -158,6 +159,17 @@ namespace hgl::graph
          */
         BufferSlotMap buffer_slots_;
         bool buffer_slots_ready_ = false;
+
+        /**
+         * IBO 退休基座（rhp-buffer-retire）。**声明顺序即寿命顺序**：环与队列都
+         * 排在 `buffer_slots_` 之后，逆序析构时先亡于句柄表 —— 环析构要按来源
+         * 身份摘除授权登记，那时表里的载荷指针必须仍然可解析。
+         *
+         * 队列是设备无关的纯 CPU 记录簿；环把「句柄失效」与「载荷销毁」分成两步，
+         * 销毁只经 `PayloadLedger` 恰好一次。`BufferManager` 只拿非拥有指针。
+         */
+        DeferredRetirementQueue buffer_retirement_;
+        ResourceRetirementRing<BufferTag, BufferOwner> buffer_retire_ring_;
 
         /// 场景资产只持有纯数据规格；实例实体及 GPU 资源仍由 LevelInstance/其它注册器管理。
         LevelAssetRegistry level_asset_registry_;
@@ -298,6 +310,20 @@ namespace hgl::graph
         /// Buffer 句柄表（本上下文拥有；`Initialize()` 之后才绑定域）。
         BufferSlotMap *GetBufferSlots() { return buffer_slots_ready_ ? &buffer_slots_ : nullptr; }
         uint64 GetBufferHandleDomain() const { return buffer_slots_.GetDomain(); }
+
+        /// IBO 退休环 / 记录簿（本上下文拥有，寿命短于句柄表）。
+        ResourceRetirementRing<BufferTag, BufferOwner> *GetBufferRetireRing() { return &buffer_retire_ring_; }
+        DeferredRetirementQueue *GetBufferRetirementQueue() { return &buffer_retirement_; }
+
+        /**
+         * 泵一次 IBO 退休：完成预言机按**上传队列包装器身份**现场装配。
+         *
+         * 为什么在调用栈上装配而不是长期持有：预言机存的是 `DeviceQueue*` 裸观察
+         * 指针，而两条派发队列归 `TextureManager` 的 `GpuUploadQueue` 所有，随时
+         * 可能先亡。栈上装配保证「登记期间来源一定存活」，无需任何注销协议。
+         * 未登记身份的凭据一律 Unknown（fail-closed 保留，不销毁）。
+         */
+        uint32 PumpBufferRetirement();
 
         /// 全局地址表基址（push constant 的根入口 addr_global_addresses 取址来源；未初始化 = 0）
         /// 定义在 .cpp（此处只有 GlobalSSBOBufferRegistry 前置声明，不能取成员）

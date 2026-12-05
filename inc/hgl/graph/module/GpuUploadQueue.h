@@ -155,5 +155,16 @@ namespace hgl::graph
 
         /** 提取当前已完成的任务列表（移交给外部进行 Bindless 更新） */
         void ExtractCompletedTasks(ValueArray<GpuUploadTask *> &out_completed);
+
+        /**
+         * 两条派发队列的**包装器**（未 EnsureResources 时为 nullptr）。
+         *
+         * 退休环的完成预言机按包装器身份（`DeviceQueue::instance_id`）路由凭据，
+         * 拿裸 `VkQueue` 无法查证。拥有者据此把本队列登记进
+         * `MultiQueueCompletionOracle`；指针寿命归本对象，登记方必须在析构前
+         * 交出（或只在调用栈上临时装配预言机）。
+         */
+        DeviceQueue *GetTransferQueue() const { return transfer_queue_; }
+        DeviceQueue *GetGraphicsQueue() const { return graphics_queue_; }
     };
 }

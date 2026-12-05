@@ -13,6 +13,7 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/module/EnvironmentManager.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
+#include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/asset/AssetCPUTaskPool.h>
@@ -44,7 +45,8 @@ namespace hgl::graph
     }
 
     GraphicsContext::GraphicsContext(VulkanDevice *dev)
-        : device(dev)
+        : device(dev),
+          buffer_retire_ring_(buffer_slots_, buffer_retirement_, false)
     {
         material_recipe_resolver_.Bind(&material_recipe_registry_,
                                        &GetTextureManagerThunk, this);
@@ -71,6 +73,27 @@ namespace hgl::graph
     uint64_t GraphicsContext::GetGlobalAddressesAddress(uint32_t frame_slot) const
     {
         return global_ssbo_registry ? global_ssbo_registry->GetGlobalAddressesAddress(frame_slot) : 0;
+    }
+
+    uint32 GraphicsContext::PumpBufferRetirement()
+    {
+        // 预言机只在本次调用期间存在：两条派发队列归 TextureManager 的上传队列
+        // 所有，长期持有裸指针会在它先亡时变成野指针。栈上装配 ⇒ 登记期间来源必活。
+        MultiQueueCompletionOracle oracle;
+
+        if (tex_manager)
+        {
+            if (GpuUploadQueue *upload = tex_manager->GetUploadQueue())
+            {
+                // Add 拒绝 nullptr / 重复身份 / 容量满；失败即该身份查不到 ⇒ Unknown。
+                oracle.Add(upload->GetTransferQueue());
+                oracle.Add(upload->GetGraphicsQueue());
+            }
+        }
+
+        const int released = buffer_retire_ring_.Pump(&oracle);
+
+        return released > 0 ? static_cast<uint32>(released) : 0;
     }
 
     TextureManager *GraphicsContext::GetTextureManager()
@@ -237,6 +260,7 @@ namespace hgl::graph
                 return false;
 
             buffer_manager->SetBufferSlots(&buffer_slots_);
+            buffer_manager->SetBufferRetireRing(&buffer_retire_ring_);
             buffer_slots_ready_ = true;
         }
 
@@ -480,13 +504,22 @@ namespace hgl::graph
         out.pending_release_tasks += buffer_blockers.pending_release_tasks;
         out.dependency_leases     += buffer_blockers.dependency_leases;
 
+        // 退休环里未收敛的记录同样是「未完成的释放任务」：它们已被
+        // AssociateDeferredReleases 从句柄表的推迟表取走，不在这里补计的话，
+        // 关闭就会在仍有载荷没销毁时报告成功。
+        const uint32 buffer_retire_residual =
+            buffer_retire_ring_.PendingRetirementCount() + buffer_retire_ring_.WaitingBorrowCount();
+
+        out.pending_release_tasks += buffer_retire_residual;
+
         if (buffer_domain_bound && !buffer_slots_.ClosedViaAdmission())
         {
             out.domains_alive += 1u;
             if (out.first_blocking_domain == 0 &&
                 (buffer_blockers.borrow_slots != 0 ||
                  buffer_blockers.pending_release_tasks != 0 ||
-                 buffer_blockers.dependency_leases != 0))
+                 buffer_blockers.dependency_leases != 0 ||
+                 buffer_retire_residual != 0))
             {
                 out.first_blocking_domain = buffer_slots_.GetDomain();
             }
@@ -510,6 +543,12 @@ namespace hgl::graph
         // 否则先关的那个域已 MarkClosed、后关的还活着，设备会带着活域往下走。
         const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
         BufferSlotMap::CloseBlockers buffer_blockers;
+
+        // 模块销毁阶段（BufferManager::Release / ~VertexDataManager）可能又产生
+        // 静默点退役；关域之前再泵一次，把「借用已归还」的载荷收干净。
+        if (buffer_domain_bound)
+            PumpBufferRetirement();
+
         const BufferSlotMap::CloseResult buffer_result =
             buffer_domain_bound ? buffer_slots_.TryClose(nullptr,&buffer_blockers)
                                 : BufferSlotMap::CloseResult::AlreadyClosed;
@@ -517,6 +556,11 @@ namespace hgl::graph
         out.borrow_slots          += buffer_blockers.borrow_slots;
         out.pending_release_tasks += buffer_blockers.pending_release_tasks;
         out.dependency_leases     += buffer_blockers.dependency_leases;
+
+        // 与采样口径一致：环里未收敛的记录必须计入阻塞，否则关域会在仍有载荷
+        // 没销毁时报告成功。
+        out.pending_release_tasks +=
+            buffer_retire_ring_.PendingRetirementCount() + buffer_retire_ring_.WaitingBorrowCount();
 
         const bool primitive_closed = (result == HandleSlotMap::CloseResult::Closed ||
                                        result == HandleSlotMap::CloseResult::AlreadyClosed);
@@ -785,6 +829,32 @@ namespace hgl::graph
             // 有数据块被保活 ⇒ 行区间租约没还回全局池。O1：宁可泄漏并上报，
             // 也不在证据不足时把可能在途的池行交给别人复用。
             GLogError(u8"GraphicsContext::Close：%d 个材质数据块被保活（行区间未归还）", retained);
+        }
+
+        // ── IBO 退休收敛（rhp-buffer-retire）──────────────────────────────
+        // 静默已证明 ⇒ 「无需 GPU 凭据」的等待项此刻可以兑现；带凭据的记录用
+        // 真实完成预言机泵。**必须在模块销毁之前**：上传队列一亡，它名下的
+        // 凭据身份就再也查不到，那些记录只能永久保留（fail-closed，不销毁）。
+        {
+            constexpr int kBufferRetireClosePumpLimit = 1024;
+
+            for (int i = 0; i < kBufferRetireClosePumpLimit; ++i)
+            {
+                PumpBufferRetirement();
+
+                if (buffer_retire_ring_.PendingRetirementCount() == 0 &&
+                    buffer_retire_ring_.WaitingBorrowCount() == 0)
+                    break;
+            }
+
+            const uint32 retire_pending = buffer_retire_ring_.PendingRetirementCount();
+            const uint32 retire_waiting = buffer_retire_ring_.WaitingBorrowCount();
+
+            if (retire_pending != 0 || retire_waiting != 0)
+            {
+                GLogError(u8"GraphicsContext::Close：IBO 退休未收敛（待完成 %u，待借用 %u）",
+                          retire_pending, retire_waiting);
+            }
         }
 
         // ── 阶段 DestroyDependents：GPU 依赖资源已退休，才可以销毁模块与池。

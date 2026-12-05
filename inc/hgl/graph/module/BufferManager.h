@@ -2,6 +2,7 @@
 
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/vk/VertexBufferAllocator.h>
+#include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/BufferOwner.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
@@ -15,6 +16,9 @@ namespace hgl::graph{
 
 using BufferID = int;
 
+/// IBO 退休环：与句柄表同一对 Tag/Payload，直接绑上下文的值成员，无需适配层。
+using BufferRetireRing = ResourceRetirementRing<BufferTag, BufferOwner>;
+
 GRAPH_MODULE_CLASS(BufferManager), public VertexBufferAllocator
 {
 private:
@@ -25,6 +29,10 @@ private:
     /// 唯一的创建/释放操作方。模块在 `ContributorRetireResources` 阶段即被销毁，
     /// 表若随模块析构就会在准入关闭之前落进违约兜底。为空 ⇒ IBO 创建一律失败。
     BufferSlotMap *buffer_slots = nullptr;
+
+    /// IBO 退休环。**非拥有**：与句柄表一样归 `GraphicsContext` 的值成员。
+    /// 为空 ⇒ 带凭据的退休与静默点释放一律失败（fail-closed，绝不裸 delete）。
+    BufferRetireRing *buffer_retire_ring = nullptr;
 
     // TODO: Split into specialized sub-managers (UBO/SSBO/VBO/IBO) while keeping BufferManager as the single entry point.
 
@@ -46,6 +54,10 @@ public: //Add/Get/Release
     /// 由 `GraphicsContext` 在模块创建后挂接句柄表（表归上下文所有）。
     void SetBufferSlots(BufferSlotMap *slots) { buffer_slots = slots; }
     BufferSlotMap *GetBufferSlots() const { return buffer_slots; }
+
+    /// 由 `GraphicsContext` 挂接退休环（环归上下文所有，寿命短于句柄表）。
+    void SetBufferRetireRing(BufferRetireRing *ring) { buffer_retire_ring = ring; }
+    BufferRetireRing *GetBufferRetireRing() const { return buffer_retire_ring; }
 
     // ── VertexBufferAllocator（下层契约；见 inc/hgl/vk/VertexBufferAllocator.h）──
     // 方法名刻意与既有 CreateVAB/CreateIBO/Release 区分：本类同时继承 GraphModule
@@ -84,9 +96,10 @@ public:
 
     void Release() override
     {
-        // IBO 走句柄表：先把「借用已归还」的推迟载荷收干净。这一步是正常回收，
-        // 不是兜底 —— 真正的违约判定由 GraphicsContext 的准入关闭承担。
-        DrainReleasedIBO();
+        // IBO 走句柄表 + 退休环：这里没有完成预言机可用（模块析构时上传队列可能
+        // 已经先亡），所以只泵「无需 GPU 凭据」的那部分 —— 借用已归还的静默项。
+        // 带凭据的记录由 GraphicsContext 在静默点用真实预言机泵；泵不掉的如实报告。
+        PumpIBORetirement(nullptr);
 
         // IBO 泄漏只**如实报告**，不在这里偷偷清空：句柄表的关闭由 GraphicsContext
         // 的准入关闭承担，模块析构里再加一层兜底就把违约证据抹掉了。
@@ -96,6 +109,18 @@ public:
             if (ibo_alive != 0)
             {
                 GLogWarning("[BufferManager::Release] WARNING: Found %u undestroyed index buffers in the handle map.", ibo_alive);
+            }
+        }
+
+        if (buffer_retire_ring)
+        {
+            const uint32 pending = buffer_retire_ring->PendingRetirementCount();
+            const uint32 waiting_borrow = buffer_retire_ring->WaitingBorrowCount();
+
+            if (pending != 0 || waiting_borrow != 0)
+            {
+                GLogWarning("[BufferManager::Release] WARNING: %u IBO retirement records and %u borrow waits remain unconverged.",
+                            pending, waiting_borrow);
             }
         }
 
@@ -162,12 +187,42 @@ public: // Index Buffer creation（句柄入口）
     /// 由 IBO 反查句柄；不在表中返回无效句柄。
     BufferHandle HandleOfIBO(const IndexBuffer *buf) const;
 
-    /// 三态释放：Released=已交出并销毁；DeferredUses=身份已失效但仍有借用，
-    /// 载荷在最后一次归还后由 `DrainReleasedIBO()` 销毁；Failed=什么都没变。
+    /**
+     * 静默点释放（**唯一**的无凭据入口）。
+     *
+     * 只有设备级静默已被证明（`VulkanDevice::IsQuiesceProven()`）才允许销毁：
+     * 那时不可能还有 GPU 在读这块缓冲。未静默 ⇒ 返回 `Failed` 且**一字未改**
+     * （句柄仍活、载荷仍在），调用方可以稍后重试；绝不提前 delete。
+     *
+     * 三态：Released=已交出并经授权表恰好销毁一次；DeferredUses=身份已失效但
+     * 仍有 CPU 借用，载荷在最后一次归还后由 `PumpIBORetirement()` 销毁；
+     * Failed=什么都没变。
+     *
+     * 带 GPU 凭据的退休请走 `RetireIBO`，不要指望本接口在飞行中释放。
+     */
     BufferSlotMap::ReleaseResult ReleaseIBO(BufferHandle handle);
 
-    /// 取走并销毁「借用已全部归还」的推迟载荷。返回销毁条数。
-    uint32 DrainReleasedIBO();
+    /**
+     * 带提交凭据的退休：身份立即失效，载荷等 GPU 完成证明后由授权表销毁。
+     *
+     * `token` 必须是**最后一次写这块缓冲**的真实提交凭据（禁止提交后重新组装）。
+     * 无凭据 / 凭据不属于已登记队列 / 容量不足 ⇒ 拒绝且什么都没变，可重试。
+     */
+    BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,
+                                             const GpuSubmissionToken &token,
+                                             const char *reason = nullptr);
+
+    /// 泵一次退休环：先收「借用已归还」的载荷，再销毁已证明完成的载荷。返回销毁条数。
+    uint32 PumpIBORetirement(const SubmissionCompletionOracle *oracle);
+
+    /// 仍在等 GPU 完成证明的退休记录数（本环来源）。
+    uint32 PendingIBORetirementCount() const;
+
+    /// 仍在等 CPU 借用归还的退休项数。
+    uint32 WaitingIBOBorrowCount() const;
+
+    /// 退休环统计（诊断/验收对账）。环未挂接时返回全零。
+    BufferRetireRing::Stats GetIBORetireStats() const;
 
 };//class BufferManager
 

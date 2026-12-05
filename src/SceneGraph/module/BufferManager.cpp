@@ -155,34 +155,64 @@ BufferHandle BufferManager::HandleOfIBO(const IndexBuffer *buf) const
 
 BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(BufferHandle handle)
 {
-    if (!buffer_slots)
+    if (!buffer_slots || !buffer_retire_ring)
         return BufferSlotMap::ReleaseResult::Failed;
 
-    BufferOwner *payload = nullptr;
-    const BufferSlotMap::ReleaseResult result = buffer_slots->ReleaseSlot(handle, payload);
+    VulkanDevice *device = GetDevice();
+    const bool quiesce_proven = device && device->IsQuiesceProven();
 
-    if (result == BufferSlotMap::ReleaseResult::Released && payload)
-        delete payload;
+    if (!quiesce_proven)
+    {
+        // 设备还在飞：此刻 delete 就是 GPU 使用中的资源被提前销毁。
+        // 拒绝且一字未改 —— 调用方保留句柄，等静默点重试（或改走 RetireIBO）。
+        GLogWarning("[BufferManager::ReleaseIBO] refused: device quiesce not proven; handle kept for retry.");
+        return BufferSlotMap::ReleaseResult::Failed;
+    }
 
-    // DeferredUses：身份已失效但仍有借用，载荷在最后一次归还后进入推迟表，
-    // 由 DrainReleasedIBO() 销毁 —— 这里绝不提前 delete。
-    return result;
+    const BufferRetireRing::RetireResult result =
+        buffer_retire_ring->RetireQuiesced(handle, quiesce_proven, "ibo-quiesced-release");
+
+    switch (result)
+    {
+        case BufferRetireRing::RetireResult::Retired:            return BufferSlotMap::ReleaseResult::Released;
+        case BufferRetireRing::RetireResult::RetiredPendingUses: return BufferSlotMap::ReleaseResult::DeferredUses;
+        default:                                                 return BufferSlotMap::ReleaseResult::Failed;
+    }
 }
 
-uint32 BufferManager::DrainReleasedIBO()
+BufferRetireRing::RetireResult BufferManager::RetireIBO(BufferHandle handle,
+                                                        const GpuSubmissionToken &token,
+                                                        const char *reason)
 {
-    if (!buffer_slots)
+    if (!buffer_retire_ring)
+        return BufferRetireRing::RetireResult::RejectedQueue;
+
+    return buffer_retire_ring->RetireDetailed(handle, token, reason);
+}
+
+uint32 BufferManager::PumpIBORetirement(const SubmissionCompletionOracle *oracle)
+{
+    if (!buffer_retire_ring)
         return 0;
 
-    ValueArray<BufferOwner *> released;
-    buffer_slots->TakePendingReleased(released);
+    const int released = buffer_retire_ring->Pump(oracle);
 
-    const int count = released.GetCount();
+    return released > 0 ? static_cast<uint32>(released) : 0;
+}
 
-    for (int i = 0; i < count; i++)
-        delete released[i];
+uint32 BufferManager::PendingIBORetirementCount() const
+{
+    return buffer_retire_ring ? buffer_retire_ring->PendingRetirementCount() : 0;
+}
 
-    return static_cast<uint32>(count);
+uint32 BufferManager::WaitingIBOBorrowCount() const
+{
+    return buffer_retire_ring ? buffer_retire_ring->WaitingBorrowCount() : 0;
+}
+
+BufferRetireRing::Stats BufferManager::GetIBORetireStats() const
+{
+    return buffer_retire_ring ? buffer_retire_ring->GetStats() : BufferRetireRing::Stats();
 }
 
 }//namespace hgl::graph
