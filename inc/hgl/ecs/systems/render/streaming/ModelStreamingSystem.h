@@ -72,6 +72,13 @@ namespace hgl::ecs
      * 几何 `LoadFailed` 是终态（`GeometryStreamingSystem` 不重试），必须按**失败**落定，
      * 否则该图元永远等不到，场景同样卡在 `Assembling`。
      *
+     * 还有一类同样致命、但更容易被漏掉的终态：**没有任何几何来源的图元**。
+     * `LoadStaticMesh` 对读盘失败的图元会塞一个默认构造的 `PrimitiveAsset` 占位
+     * （既无 `Geometry*` 也无 `GeometryAsset*`）。`PrimitiveAsset` 是不可变配对，
+     * 这种占位之后没有任何路径能就绪，因此必须与 `LoadFailed` 一样按失败落定 ——
+     * 否则 `total` 里永远有一项既不 ready 也不 failed，场景永久停在 `Assembling`。
+     * 判据集中在 `CountPrimitives()`，收敛口径以它为准。
+     *
      * ## 外部设定
      *
      * `GraphicsContext` 不持有几何顶点格式与材质配方 —— 那是调用方（示例/工具）
@@ -189,10 +196,6 @@ namespace hgl::ecs
         /// 推进单个句柄；返回 false 表示本帧不再需要关注它
         bool AdvanceOne(AssetStream *stream);
 
-        /// 解析产物里有多少图元、其中几何已就绪多少、永久失败多少
-        void CountPrimitives(const graph::ModelAssetContent &content,
-                             int &total, int &ready, int &failed)const;
-
     public:
 
         ModelStreamingSystem();
@@ -224,5 +227,22 @@ namespace hgl::ecs
 
         /// 本系统登记过的子项落定总数（诊断用）
         int GetReadyModelCount()const;
+
+        /**
+         * @brief 解析产物里有多少图元、其中几何已就绪多少、**永久失败**多少。
+         *
+         * 这是场景收敛的唯一判据，因此对外可见（诊断与契约测试都按它对齐）：
+         * `total - ready - failed` 就是「还在途、值得再等一帧」的图元数。
+         *
+         * 失败口径有两类，缺一不可：
+         *   · 有几何资产句柄且 `LoadFailed` —— 流送系统不重试，是终态；
+         *   · **没有任何几何来源**（既无内联几何也无资产句柄）—— `PrimitiveAsset`
+         *     是不可变配对，`LoadStaticMesh` 对读盘失败的图元塞的就是这种默认构造
+         *     占位，之后没有任何路径能让它就绪，同样是终态。
+         *
+         * 有句柄但仍在 `MetaOnly`/`Loading` 的图元**不算失败**：那是真异步在途。
+         */
+        static void CountPrimitives(const graph::ModelAssetContent &content,
+                                    int &total, int &ready, int &failed);
     };//class ModelStreamingSystem
 }//namespace hgl::ecs

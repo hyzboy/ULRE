@@ -253,7 +253,7 @@ namespace hgl::ecs
     void ModelStreamingSystem::CountPrimitives(const graph::ModelAssetContent &content,
                                                int &total,
                                                int &ready,
-                                               int &failed)const
+                                               int &failed)
     {
         total  = 0;
         ready  = 0;
@@ -269,12 +269,26 @@ namespace hgl::ecs
                 continue;
             }
 
-            // 几何读盘/解析失败是终态：`GeometryStreamingSystem` 不自动重试，
-            // 不按失败落定的话子项永远等不到 ⇒ 场景恒停在 `Assembling`。
             const graph::GeometryAsset *geometry_asset = primitive.GetGeometryAsset();
 
-            if (geometry_asset && geometry_asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
-                ++failed;
+            if (geometry_asset)
+            {
+                // 几何读盘/解析失败是终态：`GeometryStreamingSystem` 不自动重试，
+                // 不按失败落定的话子项永远等不到 ⇒ 场景恒停在 `Assembling`。
+                if (geometry_asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
+                    ++failed;
+
+                // 其余状态（MetaOnly / Loading / Unloading）是真异步在途：
+                // 一律判失败会把「还在读盘」误杀成终态，必须继续等。
+                continue;
+            }
+
+            // 没有任何几何来源。`PrimitiveAsset` 是**不可变**配对：构造期既没有内联
+            // 几何也没有资产句柄，之后就没有任何路径能让它就绪 —— `LoadStaticMesh`
+            // 对读盘失败的图元塞的正是这样一个默认构造占位（`out_assets.emplace_back()`）。
+            // 它既不算就绪也不算失败的话，`GetPendingChildCount()` 永远归不了零，
+            // `CommitModel()` 永远返回 false ⇒ 场景永久停在 `Assembling`。
+            ++failed;
         }
     }
 

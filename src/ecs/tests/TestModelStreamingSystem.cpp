@@ -1,6 +1,8 @@
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
 #include<hgl/ecs/core/system/System.h>
 #include<hgl/graph/asset/ModelAsset.h>
+#include<hgl/graph/asset/GeometryAsset.h>
+#include<hgl/graph/geo/VKGeometry.h>
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
@@ -13,6 +15,10 @@
  * 本文件刻意**不碰设备**：流送系统的危险边界在「设备/上下文尚未就绪」那一侧
  * —— 那里最容易写出「拿空指针去查状态」的崩溃，而它离出事点很远。
  * 真机路径（读盘 → 解析 → 建 buffer）由阶段六的示例回归覆盖。
+ *
+ * 判据 5~8 同样不碰设备，但覆盖的是另一侧的危险边界：**收敛**。
+ * 子项计数只要有一项既不落定也不失败，场景就永久停在 `Assembling` ——
+ * 那不会崩溃、不会报错，只是永远画不出来，比崩溃更难查。
  */
 
 static int g_fail = 0;
@@ -141,6 +147,201 @@ namespace
 
         graph::SetDefaultModelAssetRegistry(nullptr);
     }
+
+    // ── 判据 5~8：空几何占位不得让场景永久停在 Assembling ────────────────
+    //
+    // `LoadStaticMesh` 对读盘失败的图元塞的是**默认构造**的 `PrimitiveAsset`
+    // （`out_assets.emplace_back()`）：既无内联几何，也无几何资产句柄。
+    // `PrimitiveAsset` 是不可变配对 ⇒ 这种占位之后没有任何路径能就绪。
+    // 它若既不计就绪也不计失败，`GetPendingChildCount()` 永远归不了零，
+    // `CommitModel()` 永远返回 false，场景就永久卡在 `Assembling`。
+    //
+    // 这几条判据同样不碰设备：`GeometryAsset(nullptr,nullptr,nullptr)` 停在
+    // `MetaOnly`（真异步在途），`FailAsyncLoad` 造终态失败，未发布的
+    // `Geometry(name,nullptr)` 没有池资源，析构走 `NothingToRelease`。
+
+    /// 复刻 `AdvanceOne` 阶段 C 的逐帧收敛循环；返回是否在限帧内离开「还在装」。
+    bool PumpUntilSettled(graph::ModelAsset &asset, int max_frames)
+    {
+        for (int frame = 0; frame < max_frames; ++frame)
+        {
+            if (!asset.IsLoading())
+                return true;    ///<Ready / Failed 都是终态
+
+            int total = 0, ready = 0, failed = 0;
+            ModelStreamingSystem::CountPrimitives(asset.GetContent(), total, ready, failed);
+
+            const int ready_delta  = ready  - asset.GetReadyChildCount();
+            const int failed_delta = failed - asset.GetFailedChildCount();
+
+            if (ready_delta > 0 || failed_delta > 0)
+            {
+                if (asset.SettleAllChildren(ready_delta  > 0 ? ready_delta  : 0,
+                                            failed_delta > 0 ? failed_delta : 0))
+                {
+                    asset.CommitModel();
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// 造一个已进入 `Assembling`、子任务数按 plan 估算的句柄（与阶段 B-1 一致）。
+    graph::ModelAsset *BeginAssembling(const char *uri, int planned_children)
+    {
+        graph::ModelAsset *asset = graph::RequestModelAsset(AnsiString(uri));
+        if (!asset || !asset->BeginStreaming(1))
+            return nullptr;
+
+        graph::ModelLoadPlan plan;
+        graph::ModelLoadTask task;
+        task.kind      = graph::AssetDepKind::Geometry;
+        task.ref_count = 1;
+
+        for (int i = 0; i < planned_children; ++i)
+            plan.tasks.Add(task);
+
+        asset->SetPlan(plan);
+        return asset;
+    }
+
+    void TestPrimitiveTerminalCensus()
+    {
+        graph::GeometryAsset pending(nullptr, nullptr, nullptr);    ///<MetaOnly：真异步在途
+        graph::GeometryAsset broken (nullptr, nullptr, nullptr);
+        broken.FailAsyncLoad("Probe: geometry read failed");
+
+        graph::Geometry            inline_geo(AnsiString("Probe/Inline"), nullptr);
+        graph::mtl::MaterialRecipe recipe;
+
+        graph::ModelAssetContent content;
+        content.assets.emplace_back();                                  ///<空占位 ⇒ 终态
+        content.assets.emplace_back(nullptr, &pending, nullptr, 0);     ///<在途 ⇒ 继续等
+        content.assets.emplace_back(nullptr, &broken,  nullptr, 0);     ///<LoadFailed ⇒ 终态
+        content.assets.emplace_back(&inline_geo, &recipe);              ///<内联几何 ⇒ 就绪
+
+        int total = 0, ready = 0, failed = 0;
+        ModelStreamingSystem::CountPrimitives(content, total, ready, failed);
+
+        EXPECT(total  == 4);
+        EXPECT(ready  == 1);
+        EXPECT(failed == 2);
+
+        // 只剩真异步那一项值得再等一帧：其余三项都必须已落定。
+        EXPECT(total - ready - failed == 1);
+    }
+
+    void TestEmptyGeometryPlaceholderConverges()
+    {
+        graph::ModelAssetRegistry registry;
+        graph::SetDefaultModelAssetRegistry(&registry);
+
+        graph::ModelAsset *asset =
+            BeginAssembling("pack(res):Probe/EmptyGeometry.Scene.model", 2);
+        EXPECT(asset != nullptr);
+
+        if (asset)
+        {
+            EXPECT(asset->GetState() == graph::ModelAssetState::Assembling);
+
+            graph::ModelAssetContent &content = asset->GetMutableContent();
+            content.assets.emplace_back();
+            content.assets.emplace_back();
+
+            int total = 0, ready = 0, failed = 0;
+            ModelStreamingSystem::CountPrimitives(content, total, ready, failed);
+            asset->SetChildTotal(total);    ///<与阶段 B-2 一样换成真实图元口径
+
+            EXPECT(asset->GetChildCount() == 2);
+
+            // 缺陷复现点：修复前 failed 恒为 0，这里永远落不定。
+            EXPECT(PumpUntilSettled(*asset, 8));
+            EXPECT(asset->GetState() == graph::ModelAssetState::Ready);
+            EXPECT(asset->GetPendingChildCount() == 0);
+            EXPECT(asset->GetFailedChildCount()  == 2);
+
+            // 降级语义不变：子项失败只告警，不把整场景判死。
+            EXPECT(asset->GetFailReason().IsEmpty());
+        }
+
+        graph::SetDefaultModelAssetRegistry(nullptr);
+        registry.Clear();
+    }
+
+    void TestAsyncGeometryKeepsWaiting()
+    {
+        graph::ModelAssetRegistry registry;
+        graph::SetDefaultModelAssetRegistry(&registry);
+
+        graph::GeometryAsset pending(nullptr, nullptr, nullptr);
+
+        graph::ModelAsset *asset =
+            BeginAssembling("pack(res):Probe/AsyncGeometry.Scene.model", 2);
+        EXPECT(asset != nullptr);
+
+        if (asset)
+        {
+            graph::ModelAssetContent &content = asset->GetMutableContent();
+            content.assets.emplace_back();                                ///<终态占位
+            content.assets.emplace_back(nullptr, &pending, nullptr, 0);   ///<真异步在途
+
+            int total = 0, ready = 0, failed = 0;
+            ModelStreamingSystem::CountPrimitives(content, total, ready, failed);
+            asset->SetChildTotal(total);
+
+            // 只有占位能落定；在途那一项**不得**被误判成失败。
+            EXPECT(!PumpUntilSettled(*asset, 4));
+            EXPECT(asset->GetState() == graph::ModelAssetState::Assembling);
+            EXPECT(asset->GetFailedChildCount()  == 1);
+            EXPECT(asset->GetPendingChildCount() == 1);
+
+            // 几何流送落定失败 ⇒ 下一帧必须收敛，而不是继续无限等。
+            pending.FailAsyncLoad("Probe: async geometry failed");
+
+            EXPECT(PumpUntilSettled(*asset, 4));
+            EXPECT(asset->GetState() == graph::ModelAssetState::Ready);
+            EXPECT(asset->GetPendingChildCount() == 0);
+            EXPECT(asset->GetFailedChildCount()  == 2);
+        }
+
+        graph::SetDefaultModelAssetRegistry(nullptr);
+        registry.Clear();
+    }
+
+    void TestMixedReadyAndFailedConverges()
+    {
+        graph::ModelAssetRegistry registry;
+        graph::SetDefaultModelAssetRegistry(&registry);
+
+        graph::Geometry            inline_geo(AnsiString("Probe/Mixed"), nullptr);
+        graph::mtl::MaterialRecipe recipe;
+
+        graph::ModelAsset *asset =
+            BeginAssembling("pack(res):Probe/MixedGeometry.Scene.model", 2);
+        EXPECT(asset != nullptr);
+
+        if (asset)
+        {
+            graph::ModelAssetContent &content = asset->GetMutableContent();
+            content.assets.emplace_back(&inline_geo, &recipe);    ///<就绪
+            content.assets.emplace_back();                        ///<终态占位
+
+            int total = 0, ready = 0, failed = 0;
+            ModelStreamingSystem::CountPrimitives(content, total, ready, failed);
+            asset->SetChildTotal(total);
+
+            EXPECT(PumpUntilSettled(*asset, 8));
+            EXPECT(asset->GetState() == graph::ModelAssetState::Ready);
+            EXPECT(asset->GetReadyChildCount()   == 1);
+            EXPECT(asset->GetFailedChildCount()  == 1);
+            EXPECT(asset->GetPendingChildCount() == 0);
+        }
+
+        graph::SetDefaultModelAssetRegistry(nullptr);
+        registry.Clear();
+    }
 }
 
 int main(int argc, char **argv)
@@ -154,6 +355,10 @@ int main(int argc, char **argv)
     TestBuildSettings();
     TestUpdateWithoutContext();
     TestRegistryClearWhileStreaming();
+    TestPrimitiveTerminalCensus();
+    TestEmptyGeometryPlaceholderConverges();
+    TestAsyncGeometryKeepsWaiting();
+    TestMixedReadyAndFailedConverges();
 
     if (g_fail > 0)
     {
