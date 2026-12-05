@@ -182,11 +182,31 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
     -> rh4-decouple-identity（partial -> done）
       -> rh4-buffer-access-contract
         -> rh4-buffer-family-ibo -> rh4-buffer-family-vab -> rh4-buffer-family-device
-          -> rh4-buffer-family-indirect
-            -> rh4-buffer-consumer-migration
-              -> rh4-decouple-retirement
-                -> rh4-buffer-refs / rh4-reference-gate / rh7-buffer-retire
+          -> rh4-buffer-family-device-access -> rh4-buffer-family-device-consumers
+            -> rh4-buffer-family-indirect
+              -> rh4-buffer-consumer-migration
+                -> rh4-decouple-retirement
+                  -> rh4-buffer-refs / rh4-reference-gate / rh7-buffer-retire
 ```
+
+**2026-12-05 预检后的拆分（偏差 1）**：`rh4-buffer-family-device` 原先一步跨三类改动
+（改工厂返回类型、改设备层访问面、改全部消费者），与「每步独立提交、单步可审阅」的纪律不符。
+量化依据（HEAD `cbeeff22d`，排除 `Tools/`）：`DeviceBuffer *` 出现 148 处 / 29 个文件，
+其中 `inc/hgl/vk/VKDevice.h` 单文件 39 处、`inc/hgl/ecs/support/cull/GPUCullSystem.h` 28 处、
+`TextureStreamingSystem.cpp` 与 `GeometryStreamingSystem.cpp` 各 13 处。
+现按三条独立提交拆开：
+
+1. `rh4-buffer-family-device`：`BUFFER_MANAGER_CREATE_FUNC` 宏（`inc/hgl/graph/module/BufferManager.h:155-156`）
+   与 `src/Vulkan/buffer/DeviceBufferFactory.cpp` 的工厂返回 `BufferHandle`，含注册与失败回滚；
+2. `rh4-buffer-family-device-access`：设备层访问面（`VKDevice` 的 `GetDeviceBuffer` 族、
+   `IGPUBuffer*` / 裸地址出口按 §2.3 的判据收敛）；
+3. `rh4-buffer-family-device-consumers`：消费者迁移（cull / cluster-cut / texture & geometry streaming /
+   `WorldGPUResources` 等对裸 `DeviceBuffer *` 的直接持有与跨帧缓存）。
+
+步骤 2 与步骤 3 要改引擎基础层头文件（`inc/hgl/vk/**`、`inc/hgl/ecs/support/**`），
+按会话纪律**开工前须再次取得明确授权**；本仓库对 `CMCore`/`CMCoreType`/`CMMath` 的既有授权不覆盖这些路径。
+任务图随之由 127 节点 / 500 边 / 推送依赖 126 变为 **129 / 510 / 128**，
+`scripts/ci/test-resource-task-evidence.ps1` 的 G1 常量与必需边同步更新。
 
 原先存在的反向依赖 `rh4-decouple-retirement -> rh4-buffer-refs`（退休要等引用治理完成，
 而引用治理又等退休）已删除，改为 `rh4-buffer-refs -> rh4-decouple-retirement`：

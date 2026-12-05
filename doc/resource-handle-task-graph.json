@@ -1147,6 +1147,8 @@
         "rh4-buffer-family-ibo",
         "rh4-buffer-family-vab",
         "rh4-buffer-family-device",
+        "rh4-buffer-family-device-access",
+        "rh4-buffer-family-device-consumers",
         "rh4-buffer-family-indirect",
         "rh4-buffer-consumer-migration"
       ]
@@ -1254,7 +1256,7 @@
       ]
     },
     {
-      "id": "rh4-buffer-family-indirect",
+      "id": "rh4-buffer-family-device-access",
       "kind": "implementation",
       "status": "planned",
       "prerequisites": [
@@ -1262,6 +1264,28 @@
         "rh2-registry-commit",
         "rhp-gate",
         "rh4-buffer-family-device"
+      ]
+    },
+    {
+      "id": "rh4-buffer-family-device-consumers",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate",
+        "rh4-buffer-family-device-access"
+      ]
+    },
+    {
+      "id": "rh4-buffer-family-indirect",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh2-dependencies",
+        "rh2-registry-commit",
+        "rhp-gate",
+        "rh4-buffer-family-device-consumers"
       ]
     },
     {
