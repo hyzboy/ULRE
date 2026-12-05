@@ -1156,7 +1156,7 @@ namespace
 
         Check(SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER",
                               "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
-                              "if (!device) return(nullptr);"),
+                              "if (!device || !buffer_slots) return(nullptr);"),
               "BO-15 UBO/SSBO/INBO 宏必须在解引用 device 之前判空");
     }
 
@@ -1338,8 +1338,8 @@ namespace
             return;
         }
 
-        Check(CountOccurrences(bm_src, "CommitBufferRegistration(*buffer_slots, buf)") == 1,
-              "BO-17 CreateIBO 必须经共享登记事务提交句柄");
+        Check(CountOccurrences(bm_src, "CommitBufferRegistration(*buffer_slots, buf)") == 2,
+              "BO-17 CreateIBO 与 DeviceBuffer 宏必须经共享登记事务提交句柄");
         Check(CountOccurrences(bm_src, "buffer_slots->CommitRegistration(") == 0,
               "BO-17 工厂不得再自带一份提交事务（副本会与载荷身份脱节）");
         Check(CountOccurrences(bm_src, "BindHandle(") == 0,
@@ -1794,6 +1794,93 @@ namespace
         else
             Check(false, "BO-19 BufferManager.cpp 必须可读（从仓库根运行本测试）");
     }
+
+    void TestDeviceFamilyContract()
+    {
+        // 编译期钉住 DeviceBuffer 句柄入口的类型口径
+        static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->BorrowDeviceBuffer(BufferHandle())),
+                                     BufferBorrow>,
+                      "BO-20 BorrowDeviceBuffer 必须返回带租约借用");
+        static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->ReleaseDeviceBuffer(BufferHandle())),
+                                     BufferSlotMap::ReleaseResult>,
+                      "BO-20 ReleaseDeviceBuffer 必须是三态结论");
+
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 91), "BO-20 域登记必须成功");
+
+        int destroyed = 0;
+
+        // ── 创建与登记（身份同源）──
+        FakeBuffer *dev = new FakeBuffer(BufferKind::Device, &destroyed);
+        const BufferHandle h = Register(map, dev);
+        Check(h.IsValid(), "BO-20 DeviceBuffer 登记必须成功");
+        Check(dev->HasHandle() && dev->GetHandle() == h, "BO-20 登记后载荷必须持有同源句柄");
+        Check(dev->GetBufferKind() == BufferKind::Device, "BO-20 判别位必须是 Device");
+
+        // ── 类型守卫：Device 不得被当 IBO 借用 ──
+        {
+            BufferBorrow wrong = BorrowIndexOnly(map, h);
+            Check(!wrong, "BO-20 按 IBO 借用 DeviceBuffer 必须被拒");
+        }
+
+        // ── 正确借用 ──
+        BufferBorrow borrow(map, h);
+        Check(borrow.IsValid(), "BO-20 DeviceBuffer 借用必须成功");
+        Check(borrow->GetBufferKind() == BufferKind::Device, "BO-20 借用载荷必须是 Device");
+
+        // ── 借用未归还时释放 ⇒ DeferredUses ──
+        BufferOwner *handed = nullptr;
+        auto rr = map.ReleaseSlot(h, handed);
+        Check(rr == BufferSlotMap::ReleaseResult::DeferredUses,
+              "BO-20 借用未归还时释放必须推迟（DeferredUses）");
+        Check(destroyed == 0, "BO-20 推迟期间不得销毁");
+
+        // ── 归还借用后取走待回收载荷 ⇒ 恰好一次销毁 ──
+        borrow.Reset();
+        ValueArray<BufferOwner *> drained;
+        map.TakePendingReleased(drained);
+        Check(drained.GetCount() == 1, "BO-20 归还后必须交出一份载荷");
+        for (int i = 0; i < drained.GetCount(); ++i)
+            delete drained[i];
+        Check(destroyed == 1, "BO-20 载荷必须恰好销毁一次");
+
+        // ── 失效句柄拒绝 ──
+        BufferBorrow stale(map, h);
+        Check(!stale, "BO-20 已释放句柄不得再借出");
+
+        // ── 同址重建：旧句柄继续失效 ──
+        FakeBuffer *dev2 = new FakeBuffer(BufferKind::Device, &destroyed);
+        const BufferHandle h2 = Register(map, dev2);
+        Check(h2.IsValid() && h2 != h, "BO-20 重建必须获得新句柄");
+        BufferBorrow old(map, h);
+        Check(!old, "BO-20 旧句柄在同址重建后仍必须失效");
+
+        // 清理
+        BufferOwner *out = nullptr;
+        map.ReleaseSlot(h2, out);
+        Check(out == dev2, "BO-20 释放必须交出原载荷");
+        delete dev2;
+
+        // ── 源码契约：宏必须走 CommitBufferRegistration，不得 rm_buffers.Add ──
+        AnsiString bm_src;
+        if (ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
+                                  "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
+                                  "CommitBufferRegistration("),
+                  "BO-20 DeviceBuffer 宏必须经共享登记事务");
+            Check(!SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
+                                   "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
+                                   "rm_buffers.Add("),
+                  "BO-20 DeviceBuffer 宏不得再走 rm_buffers");
+            Check(SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
+                                  "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
+                                  "->TrackBuffer("),
+                  "BO-20 DeviceBuffer 宏必须保留 TrackBuffer 调试追踪");
+        }
+        else
+            Check(false, "BO-20 BufferManager.cpp 必须可读（从仓库根运行本测试）");
+    }
 }//namespace
 
 int main()
@@ -1819,6 +1906,7 @@ int main()
     TestProductionTransactionBindsIdentity();
     TestViewAccessContract();
     TestVABFamilyContract();
+    TestDeviceFamilyContract();
 
     if (g_failed != 0)
     {

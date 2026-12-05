@@ -70,11 +70,13 @@ VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, ui
 #define BUFFER_MANAGER_CREATE_BUFFER(name)    DeviceBuffer *BufferManager::Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, SharingMode sharing_mode, const std::source_location &loc) \
                                               {   \
                                                   VulkanDevice *device = GetDevice(); \
-                                                  if (!device) return(nullptr);    \
+                                                  if (!device || !buffer_slots) return(nullptr);    \
+                                                  if (!buffer_slots->ReserveSlotCapacityForRegistration()) return(nullptr);    \
                                                   DeviceBuffer *buf = device->Create##name(buf_name, size, data, BufferAllocPolicy::Auto, sharing_mode, BufferUpdateClass::Default, loc);   \
-                                                  \
                                                   if (!buf) return(nullptr);    \
-                                                  AddBuffer(#name ":" + buf_name, buf, loc);    \
+                                                  const BufferHandle handle = CommitBufferRegistration(*buffer_slots, buf);    \
+                                                  if (!handle.IsValid()) { delete buf; return(nullptr); }    \
+                                                  device->TrackBuffer(buf, #name ":" + buf_name, loc);    \
                                                   return(buf);    \
                                               }
 
@@ -276,6 +278,88 @@ BufferRetireRing::RetireResult BufferManager::RetireVAB(BufferHandle handle,
         return BufferRetireRing::RetireResult::RejectedQueue;
 
     return buffer_retire_ring->RetireDetailed(handle, token, reason);
+}
+
+// ── DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）──
+
+BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
+{
+    if (!buffer_slots || !handle.IsValid())
+        return BufferBorrow();
+
+    BufferBorrow borrow = BufferBorrow::Borrow(*buffer_slots, handle);
+
+    if (!borrow.IsValid())
+        return BufferBorrow();
+
+    if (borrow->GetBufferKind() != BufferKind::Device)
+        return BufferBorrow();
+
+    return borrow;
+}
+
+BufferSlotMap::ReleaseResult BufferManager::ReleaseDeviceBuffer(BufferHandle handle)
+{
+    if (!buffer_slots || !buffer_retire_ring)
+        return BufferSlotMap::ReleaseResult::Failed;
+
+    VulkanDevice *device = GetDevice();
+    const bool quiesce_proven = device && device->IsQuiesceProven();
+
+    if (!quiesce_proven)
+    {
+        GLogWarning("[BufferManager::ReleaseDeviceBuffer] refused: device quiesce not proven; handle kept for retry.");
+        return BufferSlotMap::ReleaseResult::Failed;
+    }
+
+    const BufferRetireRing::RetireResult result =
+        buffer_retire_ring->RetireQuiesced(handle, quiesce_proven, "device-buffer-quiesced-release");
+
+    switch (result)
+    {
+        case BufferRetireRing::RetireResult::Retired:            return BufferSlotMap::ReleaseResult::Released;
+        case BufferRetireRing::RetireResult::RetiredPendingUses: return BufferSlotMap::ReleaseResult::DeferredUses;
+        default:                                                 return BufferSlotMap::ReleaseResult::Failed;
+    }
+}
+
+BufferRetireRing::RetireResult BufferManager::RetireDeviceBuffer(BufferHandle handle,
+                                                                 const GpuSubmissionToken &token,
+                                                                 const char *reason)
+{
+    if (!buffer_retire_ring)
+        return BufferRetireRing::RetireResult::RejectedQueue;
+
+    return buffer_retire_ring->RetireDetailed(handle, token, reason);
+}
+
+// ── 通用 Release：有句柄走静默门控，无句柄走旧路径 ─────────────────────────
+
+void BufferManager::Release(BufferOwner *buf)
+{
+    if (!buf)
+        return;
+
+    const BufferHandle h = buf->GetHandle();
+
+    if (h.IsValid() && buffer_slots && buffer_retire_ring)
+    {
+        VulkanDevice *device = GetDevice();
+        const bool quiesce_proven = device && device->IsQuiesceProven();
+
+        if (quiesce_proven)
+        {
+            buffer_retire_ring->RetireQuiesced(h, true, "buffer-quiesced-release");
+        }
+        else
+        {
+            GLogWarning("[BufferManager::Release] device quiesce not proven; buffer kept in handle map for later pump.");
+        }
+    }
+    else
+    {
+        rm_buffers.Release(buf, true);
+    }
 }
 
 }//namespace hgl::graph

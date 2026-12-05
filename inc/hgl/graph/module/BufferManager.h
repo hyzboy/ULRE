@@ -23,7 +23,7 @@ GRAPH_MODULE_CLASS(BufferManager), public VertexBufferAllocator
 {
 private:
 
-    AutoIdObjectManager<BufferID, BufferOwner> rm_buffers;                 ///<缓冲区合集（UBO/SSBO/INBO；IBO/VAB 已迁出至句柄表）
+    AutoIdObjectManager<BufferID, BufferOwner> rm_buffers;                 ///<遗留缓冲区合集（仅未登记句柄的旧路径；IBO/VAB/UBO/SSBO/INBO 已迁出至句柄表）
 
     /// Buffer 句柄表。**非拥有**：寿命归 `GraphicsContext` 的值成员，本模块只是
     /// 唯一的创建/释放操作方。模块在 `ContributorRetireResources` 阶段即被销毁，
@@ -49,7 +49,7 @@ public: //Add/Get/Release
 
     BufferID        Add(BufferOwner *buf) { return rm_buffers.Add(buf); }
     BufferOwner * Get(const BufferID &id) { return rm_buffers.Get(id); }
-    void            Release(BufferOwner *buf) { rm_buffers.Release(buf, true); }
+    void            Release(BufferOwner *buf);
 
     /// 由 `GraphicsContext` 在模块创建后挂接句柄表（表归上下文所有）。
     void SetBufferSlots(BufferSlotMap *slots) { buffer_slots = slots; }
@@ -85,12 +85,7 @@ public: //Add/Get/Release
 
     void ReleaseAllocatedBuffer(BufferOwner *buffer) override
     {
-        if (!buffer) return;
-        const BufferHandle h = buffer->GetHandle();
-        if (h.IsValid())
-            ReleaseVAB(h);
-        else
-            Release(buffer);
+        if (buffer) Release(buffer);
     }
 
     /**
@@ -116,7 +111,7 @@ public:
             const uint32 alive = buffer_slots->GetStats().live_count;
             if (alive != 0)
             {
-                GLogWarning("[BufferManager::Release] WARNING: Found %u undestroyed buffers (IBO/VAB) in the handle map.", alive);
+                GLogWarning("[BufferManager::Release] WARNING: Found %u undestroyed buffers in the handle map.", alive);
             }
         }
 
@@ -127,7 +122,7 @@ public:
 
             if (pending != 0 || waiting_borrow != 0)
             {
-                GLogWarning("[BufferManager::Release] WARNING: %u IBO retirement records and %u borrow waits remain unconverged.",
+                GLogWarning("[BufferManager::Release] WARNING: %u retirement records and %u borrow waits remain unconverged.",
                             pending, waiting_borrow);
             }
         }
@@ -244,6 +239,19 @@ public: // VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）
     BufferRetireRing::RetireResult RetireVAB(BufferHandle handle,
                                              const GpuSubmissionToken &token,
                                              const char *reason = nullptr);
+
+public: // DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）
+
+    /// 取带租约的 DeviceBuffer 借用（RAII）。句柄失效 / 载荷不是 Device ⇒ 空借用。
+    BufferBorrow BorrowDeviceBuffer(BufferHandle handle);
+
+    /// 静默点释放 DeviceBuffer（语义同 ReleaseIBO：未静默 ⇒ Failed 且一字未改）。
+    BufferSlotMap::ReleaseResult ReleaseDeviceBuffer(BufferHandle handle);
+
+    /// 带提交凭据的 DeviceBuffer 退休（语义同 RetireIBO）。
+    BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,
+                                                      const GpuSubmissionToken &token,
+                                                      const char *reason = nullptr);
 
 };//class BufferManager
 
