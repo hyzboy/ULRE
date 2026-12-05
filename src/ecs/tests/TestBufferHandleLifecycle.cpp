@@ -2074,6 +2074,54 @@ namespace
         Check(!dead, "BO-22 释放后借用必须失效");
         Check(destroyed == 1, "BO-22 释放必须恰好销毁一次");
     }
+
+    void TestRegisterExternalBufferContract()
+    {
+        // 23a. 源码契约：外部登记必须经容量预留 + 共享事务，失败不销毁载荷。
+        AnsiString bm_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-23 BufferManager.cpp 必须可读");
+            return;
+        }
+
+        Check(SegmentContains(bm_src,
+                              "BufferHandle BufferManager::RegisterDeviceBuffer(",
+                              "// ── 通用 Release",
+                              "ReserveSlotCapacityForRegistration()"),
+              "BO-23 外部登记必须经容量预留");
+        Check(SegmentContains(bm_src,
+                              "BufferHandle BufferManager::RegisterDeviceBuffer(",
+                              "// ── 通用 Release",
+                              "CommitBufferRegistration(*buffer_slots, buf)"),
+              "BO-23 外部登记必须经共享登记事务");
+        Check(!SegmentContains(bm_src,
+                               "BufferHandle BufferManager::RegisterDeviceBuffer(",
+                               "// ── 通用 Release",
+                               "delete buf"),
+              "BO-23 登记失败不得销毁载荷（所有权仍归调用方）");
+
+        // 23b. 运行期：FakeBuffer 外部登记 → 借用成功 → 释放后失效。
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 100), "BO-23 域登记必须成功");
+        int destroyed = 0;
+        FakeBuffer *fake = new FakeBuffer(BufferKind::Device, &destroyed);
+        BufferHandle h = Register(map, fake);
+        Check(h.IsValid(), "BO-23 外部登记必须返回有效句柄");
+        BufferBorrow live = BufferBorrow::Borrow(map, h);
+        Check(live.IsValid(), "BO-23 登记后借用必须成功");
+        Check(live->GetBufferKind() == BufferKind::Device, "BO-23 类型必须为 Device");
+
+        // 23c. 释放后借用失效，载荷恰好销毁一次。
+        live.Reset();
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(h, handed_over) == BufferSlotMap::ReleaseResult::Released,
+              "BO-23 无借用时释放必须成功");
+        delete handed_over;
+        BufferBorrow dead = BufferBorrow::Borrow(map, h);
+        Check(!dead, "BO-23 释放后借用必须失效");
+        Check(destroyed == 1, "BO-23 释放必须恰好销毁一次");
+    }
 }//namespace
 
 int main()
@@ -2102,6 +2150,7 @@ int main()
     TestDeviceFamilyContract();
     TestDeviceAccessContract();
     TestDeviceGenericFactoryContract();
+    TestRegisterExternalBufferContract();
 
     if (g_failed != 0)
     {
