@@ -381,6 +381,63 @@ bool BufferManager::WriteDeviceBuffer(BufferHandle handle, const void *ptr, uint
     return static_cast<DeviceBuffer *>(borrow.Get())->Write(ptr, start, size);
 }
 
+VkBuffer BufferManager::GetDeviceVkBuffer(BufferHandle handle)
+{
+    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    if (!borrow)
+        return VK_NULL_HANDLE;
+
+    return borrow->GetBuffer();
+}
+
+BufferAddress BufferManager::GetDeviceBufferAddressAligned16(BufferHandle handle)
+{
+    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    if (!borrow)
+        return BufferAddress();
+
+    VulkanDevice *dev = GetDevice();
+    if (!dev)
+        return BufferAddress();
+
+    const uint64_t addr = dev->GetBufferDeviceAddressAligned16(borrow->GetBuffer());
+    return BufferAddress(addr, borrow.Get());
+}
+
+// ── DeviceBuffer 通用句柄工厂 ─────────────────────────────────────────────────
+
+BufferHandle BufferManager::CreateDeviceBuffer(const ObjectNameBuilder &name,
+                                               VkBufferUsageFlags usage,
+                                               VkDeviceSize size,
+                                               const void *data,
+                                               BufferAllocPolicy policy,
+                                               SharingMode sm)
+{
+    VulkanDevice *device = GetDevice();
+    if (!device || !buffer_slots)
+        return BufferHandle();
+
+    if (size == 0)
+        return BufferHandle();
+
+    if (!buffer_slots->ReserveSlotCapacityForRegistration())
+        return BufferHandle();
+
+    DeviceBuffer *buf = device->CreateBuffer(name, usage, size, size, data, policy, sm);
+    if (!buf)
+        return BufferHandle();
+
+    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, buf);
+    if (!handle.IsValid())
+    {
+        delete buf;
+        return BufferHandle();
+    }
+
+    device->TrackBuffer(buf, "DeviceBuffer:" + name.ToString(), std::source_location::current());
+    return handle;
+}
+
 // ── 通用 Release：有句柄走静默门控，无句柄走旧路径 ─────────────────────────
 
 void BufferManager::Release(BufferOwner *buf)

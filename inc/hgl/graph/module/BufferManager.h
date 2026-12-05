@@ -276,6 +276,40 @@ public: // DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同�
     /// 门控写入。借用失败返回 false；成功路由到 DeviceBuffer::Write。
     bool                WriteDeviceBuffer(BufferHandle handle, const void *ptr, uint32_t start, uint32_t size);
 
+    /// 门控 VkBuffer 取值（供 barrier / FillBuffer 等命令录制）。
+    /// 借用失败返回 VK_NULL_HANDLE；调用方不得缓存返回值跨帧。
+    VkBuffer            GetDeviceVkBuffer(BufferHandle handle);
+
+    /// 16B 对齐校验版 BDA（buffer_reference_align=16 承诺）。
+    BufferAddress       GetDeviceBufferAddressAligned16(BufferHandle handle);
+
+public: // DeviceBuffer 通用句柄工厂（任意 usage，供 cull/streaming 等外部消费者）
+
+    /**
+     * 创建并登记一条任意 usage 的 DeviceBuffer，返回句柄。
+     * 失败（无设备/无表/GPU 分配失败/登记失败）返回无效句柄，不留半登记。
+     * 所有权归 buffer_slots；销毁走 ReleaseDeviceBuffer / RetireDeviceBuffer。
+     */
+    BufferHandle CreateDeviceBuffer(const ObjectNameBuilder &name,
+                                    VkBufferUsageFlags usage,
+                                    VkDeviceSize size,
+                                    const void *data,
+                                    BufferAllocPolicy policy,
+                                    SharingMode sm = SharingMode::Exclusive);
+
+    BufferHandle CreateDeviceBuffer(VkBufferUsageFlags usage,
+                                    VkDeviceSize size,
+                                    const void *data,
+                                    BufferAllocPolicy policy,
+                                    SharingMode sm = SharingMode::Exclusive)
+    { return CreateDeviceBuffer(ObjectNameBuilder("DeviceBuffer"), usage, size, data, policy, sm); }
+
+    BufferHandle CreateDeviceBuffer(VkBufferUsageFlags usage,
+                                    VkDeviceSize size,
+                                    BufferAllocPolicy policy,
+                                    SharingMode sm = SharingMode::Exclusive)
+    { return CreateDeviceBuffer(ObjectNameBuilder("DeviceBuffer"), usage, size, nullptr, policy, sm); }
+
 };//class BufferManager
 
 }//namespace hgl::graph

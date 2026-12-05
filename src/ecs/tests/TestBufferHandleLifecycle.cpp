@@ -1338,8 +1338,8 @@ namespace
             return;
         }
 
-        Check(CountOccurrences(bm_src, "CommitBufferRegistration(*buffer_slots, buf)") == 2,
-              "BO-17 CreateIBO 与 DeviceBuffer 宏必须经共享登记事务提交句柄");
+        Check(CountOccurrences(bm_src, "CommitBufferRegistration(*buffer_slots, buf)") == 3,
+              "BO-17 CreateIBO / DeviceBuffer 宏 / CreateDeviceBuffer 必须经共享登记事务提交句柄");
         Check(CountOccurrences(bm_src, "buffer_slots->CommitRegistration(") == 0,
               "BO-17 工厂不得再自带一份提交事务（副本会与载荷身份脱节）");
         Check(CountOccurrences(bm_src, "BindHandle(") == 0,
@@ -1993,6 +1993,87 @@ namespace
         else
             Check(false, "BO-21 BufferManager.cpp 必须可读（从仓库根运行本测试）");
     }
+    // ── 22. 通用 Device 工厂与 VkBuffer 门控（rh4-dc-infra）────────────────────
+    void TestDeviceGenericFactoryContract()
+    {
+        // 22a. 源码契约：通用工厂必须经共享登记事务，失败就地销毁。
+        AnsiString bm_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-22 BufferManager.cpp 必须可读");
+            return;
+        }
+
+        Check(SegmentContains(bm_src,
+                              "BufferHandle BufferManager::CreateDeviceBuffer(",
+                              "device->TrackBuffer(",
+                              "CommitBufferRegistration(*buffer_slots, buf)"),
+              "BO-22 通用工厂必须经共享登记事务");
+        Check(SegmentContains(bm_src,
+                              "BufferHandle BufferManager::CreateDeviceBuffer(",
+                              "device->TrackBuffer(",
+                              "delete buf;"),
+              "BO-22 登记失败必须就地销毁，不留半登记");
+        Check(SegmentContains(bm_src,
+                              "BufferHandle BufferManager::CreateDeviceBuffer(",
+                              "device->TrackBuffer(",
+                              "return BufferHandle();"),
+              "BO-22 失败路径必须返回无效句柄");
+
+        // 22b. VkBuffer 门控：借用失败 ⇒ VK_NULL_HANDLE。
+        Check(SegmentContains(bm_src,
+                              "VkBuffer BufferManager::GetDeviceVkBuffer(",
+                              "BufferAddress BufferManager::GetDeviceBufferAddressAligned16(",
+                              "return VK_NULL_HANDLE;"),
+              "BO-22 GetDeviceVkBuffer 借用失败必须返回 VK_NULL_HANDLE");
+        Check(SegmentContains(bm_src,
+                              "VkBuffer BufferManager::GetDeviceVkBuffer(",
+                              "BufferAddress BufferManager::GetDeviceBufferAddressAligned16(",
+                              "borrow->GetBuffer()"),
+              "BO-22 GetDeviceVkBuffer 成功路径必须取借用载荷的 VkBuffer");
+
+        // 22c. Aligned16 BDA 门控。
+        Check(SegmentContains(bm_src,
+                              "BufferAddress BufferManager::GetDeviceBufferAddressAligned16(",
+                              "// ── DeviceBuffer 通用句柄工厂",
+                              "GetBufferDeviceAddressAligned16(borrow->GetBuffer())"),
+              "BO-22 Aligned16 必须路由到设备的对齐校验版");
+        Check(SegmentContains(bm_src,
+                              "BufferAddress BufferManager::GetDeviceBufferAddressAligned16(",
+                              "// ── DeviceBuffer 通用句柄工厂",
+                              "BufferAddress(addr, borrow.Get())"),
+              "BO-22 Aligned16 必须携带借用载荷身份");
+
+        // 22d. 运行期：无效句柄 ⇒ 空借用 ⇒ 门控值全空。
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 99), "BO-22 域登记必须成功");
+        BufferHandle invalid;
+        BufferBorrow borrow = BufferBorrow::Borrow(map, invalid);
+        Check(!borrow, "BO-22 无效句柄必须产生空借用");
+
+        // 22e. 运行期：FakeBuffer 登记后借用成功，GetBuffer() 为 VK_NULL_HANDLE（替身无真实 VkBuffer）。
+        int destroyed = 0;
+        FakeBuffer *fake = new FakeBuffer(BufferKind::Device, &destroyed);
+        BufferHandle h = Register(map, fake);
+        Check(h.IsValid(), "BO-22 替身登记必须成功");
+        BufferBorrow live = BufferBorrow::Borrow(map, h);
+        Check(live.IsValid(), "BO-22 登记后借用必须成功");
+        if (live)
+        {
+            Check(live->GetBuffer() == VK_NULL_HANDLE, "BO-22 替身 VkBuffer 为空（无真实 GPU 分配）");
+            Check(live->GetBufferKind() == BufferKind::Device, "BO-22 替身类型必须为 Device");
+        }
+
+        // 22f. 释放后借用失效。
+        live.Reset();
+        BufferOwner *handed_over = nullptr;
+        Check(map.ReleaseSlot(h, handed_over) == BufferSlotMap::ReleaseResult::Released,
+              "BO-22 无借用时释放必须成功");
+        delete handed_over;
+        BufferBorrow dead = BufferBorrow::Borrow(map, h);
+        Check(!dead, "BO-22 释放后借用必须失效");
+        Check(destroyed == 1, "BO-22 释放必须恰好销毁一次");
+    }
 }//namespace
 
 int main()
@@ -2020,6 +2101,7 @@ int main()
     TestVABFamilyContract();
     TestDeviceFamilyContract();
     TestDeviceAccessContract();
+    TestDeviceGenericFactoryContract();
 
     if (g_failed != 0)
     {
