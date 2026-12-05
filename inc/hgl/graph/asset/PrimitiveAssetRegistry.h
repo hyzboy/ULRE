@@ -52,7 +52,7 @@ namespace hgl::graph
         struct Entry
         {
             PrimitiveAsset                  asset;      ///<对外可见的绑定
-            hgl::ValueArray<PrimitiveVariant> variants; ///<变体存储(asset 里存的是本数组的裸指针)
+            hgl::ValueArray<PrimitiveVariant> variants; ///<装配期变体来源；asset 构造时复制进自持存储(rh4-pc-4f)，不再裸借本数组
             OSString                        source_path;///<来源 `.primitive.toml`(可为空)
             U8String                        resource_id;
 

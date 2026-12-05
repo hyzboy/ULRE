@@ -79,6 +79,11 @@ namespace
                                  GeometryHandle>,
                   "PC4B PrimitiveAsset 携带的几何身份必须是代际句柄（不是裸指针）");
 
+    static_assert(std::is_trivially_copyable_v<hgl::graph::PrimitiveVariant>,
+                  "PC4F PrimitiveVariant 必须平凡可拷贝（ValueArray 元素约束，自持存储的前提）");
+    static_assert(!std::is_nothrow_move_constructible_v<hgl::graph::PrimitiveAsset>,
+                  "PC4F ValueArray 无缓冲窃取移动 ⇒ MoveFrom 会分配 ⇒ 移动不得是 noexcept");
+
     // ── 内联资产：语义必须与改造前一致 ───────────────────────────────────
     void TestInlineAssetPath()
     {
@@ -885,6 +890,131 @@ namespace
         Check(ContainsToken(mss, "geo_borrow->GetPayloadState()"),
               "PC4E 流式终态检测必须经借用载荷读状态");
     }
+
+    // ── 4f：变体自持存储（拷贝/移动按值，外部数组销毁后仍可读）──────────────
+    void TestVariantSelfOwnership()
+    {
+        hgl::graph::mtl::MaterialRecipe recipe_a;
+        hgl::graph::mtl::MaterialRecipe recipe_b;
+
+        // 1) 外部变体数组销毁后资产仍可读 —— 自持存储消除寿命依赖（4f 核心）。
+        //    改造前 variants_ 裸借此栈数组，出作用域即悬垂；改造后构造时已复制。
+        hgl::graph::PrimitiveAsset prim;
+        {
+            hgl::graph::PrimitiveVariant arr[2]{};
+            arr[0].material_recipe = &recipe_a;
+            arr[0].purpose = hgl::graph::PrimitiveVariantPurpose::Surface;
+            arr[1].material_recipe = &recipe_b;
+            arr[1].purpose = hgl::graph::PrimitiveVariantPurpose::ShadowCaster;
+            prim = hgl::graph::PrimitiveAsset(nullptr, arr, 2);
+        }
+        Check(prim.GetVariantCount() == 2, "PC4F 外部数组销毁后变体计数必须保持");
+        Check(prim.GetVariant(0) != nullptr && prim.GetVariant(0)->material_recipe == &recipe_a,
+              "PC4F 外部数组销毁后变体 0 必须仍可读（自持存储）");
+        Check(prim.GetVariant(1) != nullptr && prim.GetVariant(1)->material_recipe == &recipe_b,
+              "PC4F 外部数组销毁后变体 1 必须仍可读（自持存储）");
+        Check(prim.GetVariant(99) == nullptr, "PC4F 越界索引必须返回 nullptr");
+
+        // 2) 拷贝：变体可读、索引/用途一致，且缓冲独立（深拷贝，非共享裸指针）。
+        hgl::graph::PrimitiveAsset copy(prim);
+        Check(copy.GetVariantCount() == 2, "PC4F 拷贝必须保持变体计数");
+        Check(copy.GetVariant(0) != nullptr
+              && copy.GetVariant(0)->material_recipe == &recipe_a
+              && copy.GetVariant(0)->purpose == hgl::graph::PrimitiveVariantPurpose::Surface,
+              "PC4F 拷贝变体 0 配方/用途必须一致");
+        Check(copy.GetVariant(1) != nullptr
+              && copy.GetVariant(1)->material_recipe == &recipe_b
+              && copy.GetVariant(1)->purpose == hgl::graph::PrimitiveVariantPurpose::ShadowCaster,
+              "PC4F 拷贝变体 1 配方/用途必须一致");
+        Check(copy.GetVariant(0) != prim.GetVariant(0),
+              "PC4F 拷贝必须自持独立缓冲（不得与源共享变体地址）");
+
+        // 3) purpose 查找回退链不变：精确命中 / 非 Surface 回退 Surface / preferred_index。
+        Check(copy.FindVariantByPurpose(hgl::graph::PrimitiveVariantPurpose::ShadowCaster)
+                  == copy.GetVariant(1),
+              "PC4F FindVariantByPurpose 必须精确命中 ShadowCaster 变体");
+        Check(copy.FindVariantByPurpose(hgl::graph::PrimitiveVariantPurpose::Picking)
+                  == copy.GetVariant(0),
+              "PC4F 无 Picking 变体时必须回退到 Surface");
+        Check(copy.FindVariantByPurpose(hgl::graph::PrimitiveVariantPurpose::ShadowCaster, 1)
+                  == copy.GetVariant(1),
+              "PC4F preferred_index 命中时必须优先返回该变体");
+
+        // 4) 移动：目标可读，源清空（ValueArray 深拷贝+清源）。
+        hgl::graph::PrimitiveAsset moved(std::move(prim));
+        Check(moved.GetVariantCount() == 2, "PC4F 移动后目标变体计数必须保持");
+        Check(moved.GetVariant(0) != nullptr && moved.GetVariant(0)->material_recipe == &recipe_a,
+              "PC4F 移动后目标变体必须可读");
+        Check(prim.GetVariantCount() == 0 && prim.GetVariant(0) == nullptr,
+              "PC4F 移动后源变体必须清空");
+
+        // 5) 单配方构造：恰好 1 个 Surface 变体。
+        hgl::graph::PrimitiveAsset recipe_asset(nullptr, &recipe_a);
+        Check(recipe_asset.GetVariantCount() == 1, "PC4F 单配方构造必须产生 1 个变体");
+        Check(recipe_asset.GetMaterialRecipe() == &recipe_a,
+              "PC4F 单配方构造 GetMaterialRecipe 必须返回该配方");
+        Check(recipe_asset.GetDefaultVariant() != nullptr
+              && recipe_asset.GetDefaultVariant()->purpose == hgl::graph::PrimitiveVariantPurpose::Surface,
+              "PC4F 单配方变体用途必须为 Surface");
+
+        // 6) 空变体：计数 0、首变体空、IsValid/IsDeclared 假。
+        hgl::graph::PrimitiveAsset empty(nullptr, nullptr, 0);
+        Check(empty.GetVariantCount() == 0 && empty.GetVariant(0) == nullptr,
+              "PC4F 空变体资产计数必须为 0 且首变体为空");
+        Check(!empty.IsValid() && !empty.IsDeclared(),
+              "PC4F 无变体资产必须判为无效/未声明");
+    }
+
+    void TestVariantOwnershipSourceContract()
+    {
+        AnsiString asset_hdr, reg_hdr;
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/asset/PrimitiveAsset.h"), asset_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/asset/PrimitiveAssetRegistry.h"), reg_hdr))
+        {
+            Check(false, "PC4F 核心源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // 自持存储字段取代裸借指针 + 内联特判 + 外置计数。
+        Check(ContainsToken(asset_hdr, "hgl::ValueArray<PrimitiveVariant> variants_;"),
+              "PC4F 变体存储必须是自持 ValueArray");
+        Check(ContainsToken(asset_hdr, "#include <hgl/type/ValueArray.h>"),
+              "PC4F 必须引入 HGL ValueArray 头");
+        Check(!ContainsToken(asset_hdr, "const PrimitiveVariant *variants_"),
+              "PC4F 必须零外部变体裸借指针");
+        Check(!ContainsToken(asset_hdr, "inline_variant_"),
+              "PC4F 必须移除内联单变体特判字段");
+        Check(!ContainsToken(asset_hdr, "variant_count_"),
+              "PC4F 必须移除外置变体计数字段（计数由 ValueArray 自持）");
+
+        // 构造即复制；拷贝深拷贝；移动清源。
+        Check(ContainsToken(asset_hdr, "variants_.Add(variants, static_cast<int>(variant_count));"),
+              "PC4F 数组构造必须复制入自持存储");
+        Check(ContainsToken(asset_hdr, "variants_.Add(variant);"),
+              "PC4F 单配方构造必须复制入自持存储");
+        Check(ContainsToken(asset_hdr, "variants_ = src.variants_;"),
+              "PC4F CopyFrom 必须按值深拷贝变体");
+        Check(ContainsToken(asset_hdr, "src.variants_.ClearAndDeallocate();"),
+              "PC4F MoveFrom 必须清空源变体存储");
+
+        // 访问器经自持缓冲，不再经裸指针/外置计数。
+        Check(ContainsToken(asset_hdr, "return static_cast<uint32_t>(variants_.GetCount());"),
+              "PC4F GetVariantCount 必须取自持存储计数");
+        Check(ContainsToken(asset_hdr, "return variants_.GetData() + index;"),
+              "PC4F GetVariant 必须经自持缓冲寻址");
+
+        // ValueArray 无缓冲窃取移动 ⇒ 移动会分配 ⇒ 不得标 noexcept。
+        Check(ContainsToken(asset_hdr, "PrimitiveAsset(PrimitiveAsset &&src) { MoveFrom(src); }"),
+              "PC4F 移动构造必须经 MoveFrom（深拷贝+清源）");
+        Check(!ContainsToken(asset_hdr, "PrimitiveAsset(PrimitiveAsset &&src) noexcept"),
+              "PC4F 移动构造不得标 noexcept（MoveFrom 会分配）");
+
+        // 注册表 Entry::variants 仍是装配来源，但 asset 不再裸借（注释已精确化）。
+        Check(!ContainsToken(reg_hdr, "asset 里存的是本数组的裸指针"),
+              "PC4F Entry 注释不得再声称 asset 裸借本数组");
+        Check(ContainsToken(reg_hdr, "asset 构造时复制进自持存储"),
+              "PC4F Entry 注释必须说明 asset 构造时已复制");
+    }
 }//namespace
 
 int main()
@@ -906,6 +1036,8 @@ int main()
     TestPrimitiveAssetViewSemantics();
     TestConsumerBorrowSourceContract();
     TestGeometryObservationRetired();
+    TestVariantSelfOwnership();
+    TestVariantOwnershipSourceContract();
 
     if (g_failed != 0)
     {

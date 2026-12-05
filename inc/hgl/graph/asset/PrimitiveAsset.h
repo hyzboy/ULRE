@@ -6,6 +6,7 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/common/PrimitiveType.h>
+#include <hgl/type/ValueArray.h>
 
 namespace hgl::graph
 {
@@ -83,9 +84,10 @@ namespace hgl::graph
          */
         hgl::GeometryHandle geometry_handle_;
         PrimitiveType primitive_type_ = PrimitiveType::Triangles;
-        PrimitiveVariant inline_variant_{};
-        const PrimitiveVariant *variants_ = nullptr;
-        uint32_t variant_count_ = 0;
+        /// 变体**自持存储**（rh4-pc-4f）：构造时从入参数组复制，拷贝/移动按值传递。
+        /// 不再裸借外部数组（`Entry::variants` / `sky_variant` 等），消除「外部存储
+        /// 先于资产销毁 ⇒ 变体悬垂」的寿命依赖；装配与装载器副本（`owned_assets`）随之安全。
+        hgl::ValueArray<PrimitiveVariant> variants_;
         int32_t material_index_ = -1;
 
     private:
@@ -94,17 +96,8 @@ namespace hgl::graph
             geometry_ = src.geometry_;
             geometry_handle_ = src.geometry_handle_;
             primitive_type_ = src.primitive_type_;
-            inline_variant_ = src.inline_variant_;
-            variant_count_ = src.variant_count_;
             material_index_ = src.material_index_;
-
-            if (!src.variants_ || src.variant_count_ == 0)
-            {
-                variants_ = nullptr;
-                return;
-            }
-
-            variants_ = (src.variants_ == &src.inline_variant_) ? &inline_variant_ : src.variants_;
+            variants_ = src.variants_;   // ValueArray 替换式深拷贝
         }
 
         void MoveFrom(PrimitiveAsset &src)
@@ -114,22 +107,25 @@ namespace hgl::graph
             src.geometry_ = nullptr;
             src.geometry_handle_ = {};
             src.primitive_type_ = PrimitiveType::Triangles;
-            src.inline_variant_ = {};
-            src.variants_ = nullptr;
-            src.variant_count_ = 0;
             src.material_index_ = -1;
+            src.variants_.ClearAndDeallocate();
         }
 
     public:
         PrimitiveAsset() = default;
         PrimitiveAsset(const PrimitiveAsset &src) { CopyFrom(src); }
-        PrimitiveAsset(PrimitiveAsset &&src) noexcept { MoveFrom(src); }
+        // ValueArray 无缓冲窃取移动，MoveFrom 实为深拷贝+清源（会分配）⇒ 不标 noexcept。
+        PrimitiveAsset(PrimitiveAsset &&src) { MoveFrom(src); }
 
         PrimitiveAsset(Geometry *geo,
                        const PrimitiveVariant *variants,
                        const uint32_t variant_count,
                        const PrimitiveType primitive_type = PrimitiveType::Triangles)
-            : geometry_(geo), primitive_type_(primitive_type), variants_(variants), variant_count_(variant_count) {}
+            : geometry_(geo), primitive_type_(primitive_type)
+        {
+            if (variants && variant_count > 0)
+                variants_.Add(variants, static_cast<int>(variant_count));
+        }
 
         PrimitiveAsset(Geometry *geo,
                        const mtl::MaterialRecipe *recipe,
@@ -137,9 +133,12 @@ namespace hgl::graph
                        const int32_t material_index = -1)
             : geometry_(geo), primitive_type_(primitive_type), material_index_(material_index)
         {
-            inline_variant_.material_recipe = recipe;
-            variants_ = recipe ? &inline_variant_ : nullptr;
-            variant_count_ = recipe ? 1u : 0u;
+            if (recipe)
+            {
+                PrimitiveVariant variant{};
+                variant.material_recipe = recipe;
+                variants_.Add(variant);
+            }
         }
 
         /// 带几何资产句柄的构造：门禁可据此判断几何是否就绪。
@@ -150,9 +149,11 @@ namespace hgl::graph
                        const PrimitiveVariant *variants,
                        const uint32_t variant_count,
                        const PrimitiveType primitive_type = PrimitiveType::Triangles)
-            : geometry_(geo),
-              primitive_type_(primitive_type), variants_(variants), variant_count_(variant_count)
+            : geometry_(geo), primitive_type_(primitive_type)
         {
+            if (variants && variant_count > 0)
+                variants_.Add(variants, static_cast<int>(variant_count));
+
             if (geometry_asset)
                 if (GeometryAssetRegistry *reg = geometry_asset->GetRegistry())
                     geometry_handle_ = reg->HandleOf(geometry_asset);
@@ -166,7 +167,7 @@ namespace hgl::graph
            return *this;
         }
 
-        PrimitiveAsset &operator=(PrimitiveAsset &&src) noexcept
+        PrimitiveAsset &operator=(PrimitiveAsset &&src)
         {
            if (this != &src)
                MoveFrom(src);
@@ -174,7 +175,11 @@ namespace hgl::graph
            return *this;
         }
 
-        bool IsValid() const { return geometry_ != nullptr && variant_count_ > 0 && variants_ != nullptr && variants_[0].IsValid(); }
+        bool IsValid() const
+        {
+            const PrimitiveVariant *first = GetVariant(0);
+            return geometry_ != nullptr && first != nullptr && first->IsValid();
+        }
 
         /**
          * 是否**已声明**（配方与变体齐全），但几何可能还没就绪。
@@ -185,8 +190,8 @@ namespace hgl::graph
          */
         bool IsDeclared() const
         {
-            return geometry_ != nullptr
-                && variant_count_ > 0 && variants_ != nullptr && variants_[0].IsValid();
+            const PrimitiveVariant *first = GetVariant(0);
+            return geometry_ != nullptr && first != nullptr && first->IsValid();
         }
 
         Geometry *GetGeometry() const { return geometry_; }
@@ -198,7 +203,7 @@ namespace hgl::graph
         void SetGeometryHandle(const hgl::GeometryHandle handle) { geometry_handle_ = handle; }
 
         PrimitiveType GetPrimitiveType() const { return primitive_type_; }
-        uint32_t GetVariantCount() const { return variant_count_; }
+        uint32_t GetVariantCount() const { return static_cast<uint32_t>(variants_.GetCount()); }
 
         /// 源场景（glTF/`.scene`）材质表下标；-1 = 未提供（单材质场景等既有情形）。
         /// 多材质场景装载时由 loader 填入，供实例化层按材质下标绑定数据行。
@@ -215,10 +220,10 @@ namespace hgl::graph
 
         const PrimitiveVariant *GetVariant(const uint32_t index) const
         {
-            if (!variants_ || index >= variant_count_)
+            if (index >= static_cast<uint32_t>(variants_.GetCount()))
                 return nullptr;
 
-            return variants_ + index;
+            return variants_.GetData() + index;
         }
 
         const PrimitiveVariant *GetDefaultVariant() const
@@ -230,6 +235,7 @@ namespace hgl::graph
             const PrimitiveVariantPurpose purpose,
             const uint32_t preferred_index = 0) const
         {
+            const uint32_t variant_count = GetVariantCount();
             const PrimitiveVariant *preferred =
                 GetVariant(preferred_index);
             if (preferred
@@ -237,7 +243,7 @@ namespace hgl::graph
              && preferred->purpose == purpose)
                 return preferred;
 
-            for (uint32_t i = 0; i < variant_count_; ++i)
+            for (uint32_t i = 0; i < variant_count; ++i)
             {
                 const PrimitiveVariant *variant = GetVariant(i);
                 if (variant
@@ -248,7 +254,7 @@ namespace hgl::graph
 
             if (purpose != PrimitiveVariantPurpose::Surface)
             {
-                for (uint32_t i = 0; i < variant_count_; ++i)
+                for (uint32_t i = 0; i < variant_count; ++i)
                 {
                     const PrimitiveVariant *variant = GetVariant(i);
                     if (variant

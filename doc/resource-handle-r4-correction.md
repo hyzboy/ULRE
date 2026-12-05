@@ -1485,11 +1485,21 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
   解析机制（§23.8 守卫）并迁 legacy 手工线（§23.5 明令不在本步），故依
   §23.5 边界保留至 `rh4-model-owner`。`GetGeometry()` 简化为 `return geometry_;`，
   `IsGeometryReady()` 简化为 `GetGeometry() != nullptr`（仅服务同步手工来源）。
-- **4f**：`variants_` 改自持 `hgl::ValueArray<PrimitiveVariant>`（值语义，
-  拷贝/移动安全），装配时从 spec/Entry 复制变体；外部成员变体存储
-  （`sky_variant` 等）改为构造时复制进自持存储。`Entry::variants` 随之
-  冗余化（表内部布局，可同 step 清理）。验证变体索引/purpose 查找
-  （`FindVariantByPurpose`）与装载器输出拷贝路径。
+- **4f（已落地，最小方案）**：`variants_` 改自持 `hgl::ValueArray<PrimitiveVariant>`
+  （值语义，拷贝/移动安全）。**4 个数据 ctor 签名一律不变** ⇒ 生产调用点
+  （`PrimitiveAssetRegistry.cpp` 装配、`EnvironmentSystem.cpp` sky_variant、
+  装载器输出）零改动：构造时把外部变体数组/单配方复制进自持存储。
+  `CopyFrom` 按值深拷贝（`variants_ = src.variants_`，ValueArray 替换式）；
+  `MoveFrom` = `CopyFrom` + 清源（`src.variants_.ClearAndDeallocate()`），
+  **含分配 ⇒ move ctor/assign 不标 `noexcept`**（标了会在 bad_alloc 时 terminate；
+  `std::vector<PrimitiveAsset>` 扩容因此退化为拷贝构造，功能正确）。
+  `GetVariantCount/GetVariant/FindVariantByPurpose/IsValid/IsDeclared` 改读自持数组，
+  语义不变。**`Entry::variants` 不清理**：仍作装配期来源（`Reserve`+`Add` 后传入 ctor），
+  但 asset 构造即复制进自持存储 ⇒ 寿命依赖已解除，原「裸指针指入 Entry 内部」
+  悬垂隐患消除（§23.2 来源④动因）。`PrimitiveVariant` trivially copyable 由
+  编译期 static_assert 钉住（ValueArray 元素约束）。验证：PH 186→220 项
+  （+2 static_assert、`TestVariantSelfOwnership` 19、`TestVariantOwnershipSourceContract` 15），
+  26 项定向回归全绿；红态突变（删 `CopyFrom` 变体深拷贝）精确捕获 210 通过/10 失败。
 - **既有 STL 容器（来源③的 `std::vector`）不在本步顺手改**（D10）；
   `ModelAsset.h:73-78` 已有容器让步契约注释，维持。
 
@@ -1508,8 +1518,11 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
 - **4e**：`PrimitiveAsset.h` 零 `geometry_asset_`/`GetGeometryAsset()`
   （`geometry_` 为承载字段，依 §23.5 保留至 `rh4-model-owner`）；
   流式终态检测经 `BorrowGeometry` + `GetPayloadState()`；22 项定向回归全绿。
-- **4f**：`PrimitiveAsset.h` 零外部 `variants_` 裸指针；拷贝/移动后
-  变体可读且索引一致；装载器输出 → `owned_assets` 副本变体安全。
+- **4f**：`PrimitiveAsset.h` 零外部 `variants_` 裸指针（`inline_variant_`/
+  `variant_count_`/`const PrimitiveVariant *variants_` 全退役）；外部数组销毁后
+  变体仍可读（自持存储核心判据）；拷贝/移动后变体可读且索引一致、拷贝独立缓冲；
+  purpose 回退链（preferred_index → Surface 回退）不变；装载器输出 → `owned_assets`
+  副本变体安全。PH 220 项 + 26 项定向回归全绿；红态删 `CopyFrom` 深拷贝 ⇒ 210/10 精确失败。
 
 ### 23.8 守卫边界
 
