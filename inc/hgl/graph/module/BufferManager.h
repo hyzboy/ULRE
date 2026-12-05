@@ -23,7 +23,7 @@ GRAPH_MODULE_CLASS(BufferManager), public VertexBufferAllocator
 {
 private:
 
-    AutoIdObjectManager<BufferID, BufferOwner> rm_buffers;                 ///<缓冲区合集（VAB/UBO/SSBO/INBO；IBO 已迁出）
+    AutoIdObjectManager<BufferID, BufferOwner> rm_buffers;                 ///<缓冲区合集（UBO/SSBO/INBO；IBO/VAB 已迁出至句柄表）
 
     /// Buffer 句柄表。**非拥有**：寿命归 `GraphicsContext` 的值成员，本模块只是
     /// 唯一的创建/释放操作方。模块在 `ContributorRetireResources` 阶段即被销毁，
@@ -83,7 +83,15 @@ public: //Add/Get/Release
     bool ReleaseAllocatorIBO(BufferHandle handle) override
     { return ReleaseIBO(handle) == BufferSlotMap::ReleaseResult::Released; }
 
-    void ReleaseAllocatedBuffer(BufferOwner *buffer) override { Release(buffer); }
+    void ReleaseAllocatedBuffer(BufferOwner *buffer) override
+    {
+        if (!buffer) return;
+        const BufferHandle h = buffer->GetHandle();
+        if (h.IsValid())
+            ReleaseVAB(h);
+        else
+            Release(buffer);
+    }
 
     /**
      * @brief 清理所有残留的缓冲区，防止销毁设备时出现资源泄漏
@@ -96,19 +104,19 @@ public:
 
     void Release() override
     {
-        // IBO 走句柄表 + 退休环：这里没有完成预言机可用（模块析构时上传队列可能
+        // IBO/VAB 走句柄表 + 退休环：这里没有完成预言机可用（模块析构时上传队列可能
         // 已经先亡），所以只泵「无需 GPU 凭据」的那部分 —— 借用已归还的静默项。
         // 带凭据的记录由 GraphicsContext 在静默点用真实预言机泵；泵不掉的如实报告。
         PumpIBORetirement(nullptr);
 
-        // IBO 泄漏只**如实报告**，不在这里偷偷清空：句柄表的关闭由 GraphicsContext
+        // 句柄表泄漏只**如实报告**，不在这里偷偷清空：句柄表的关闭由 GraphicsContext
         // 的准入关闭承担，模块析构里再加一层兜底就把违约证据抹掉了。
         if (buffer_slots)
         {
-            const uint32 ibo_alive = buffer_slots->GetStats().live_count;
-            if (ibo_alive != 0)
+            const uint32 alive = buffer_slots->GetStats().live_count;
+            if (alive != 0)
             {
-                GLogWarning("[BufferManager::Release] WARNING: Found %u undestroyed index buffers in the handle map.", ibo_alive);
+                GLogWarning("[BufferManager::Release] WARNING: Found %u undestroyed buffers (IBO/VAB) in the handle map.", alive);
             }
         }
 
@@ -212,7 +220,7 @@ public: // Index Buffer creation（句柄入口）
                                              const GpuSubmissionToken &token,
                                              const char *reason = nullptr);
 
-    /// 泵一次退休环：先收「借用已归还」的载荷，再销毁已证明完成的载荷。返回销毁条数。
+    /// 泵一次退休环（IBO/VAB 共用）：先收「借用已归还」的载荷，再销毁已证明完成的载荷。返回销毁条数。
     uint32 PumpIBORetirement(const SubmissionCompletionOracle *oracle);
 
     /// 仍在等 GPU 完成证明的退休记录数（本环来源）。
@@ -223,6 +231,19 @@ public: // Index Buffer creation（句柄入口）
 
     /// 退休环统计（诊断/验收对账）。环未挂接时返回全零。
     BufferRetireRing::Stats GetIBORetireStats() const;
+
+public: // VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）
+
+    /// 取带租约的 VAB 借用（RAII）。句柄失效 / 载荷不是 VAB ⇒ 空借用。
+    BufferBorrow BorrowVAB(BufferHandle handle);
+
+    /// 静默点释放 VAB（语义同 ReleaseIBO：未静默 ⇒ Failed 且一字未改）。
+    BufferSlotMap::ReleaseResult ReleaseVAB(BufferHandle handle);
+
+    /// 带提交凭据的 VAB 退休（语义同 RetireIBO）。
+    BufferRetireRing::RetireResult RetireVAB(BufferHandle handle,
+                                             const GpuSubmissionToken &token,
+                                             const char *reason = nullptr);
 
 };//class BufferManager
 

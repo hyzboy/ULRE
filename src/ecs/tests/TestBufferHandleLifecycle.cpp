@@ -1711,6 +1711,89 @@ namespace
                 Check(false, "BO-18 BufferOwner.cpp 必须可读（从仓库根运行本测试）");
         }
     }
+    // ── 19. VAB 家族：登记、类型守卫、释放、借用延迟、恰好一次销毁 ────────
+    void TestVABFamilyContract()
+    {
+        // 编译期钉住 VAB 句柄入口的类型口径
+        static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->BorrowVAB(BufferHandle())),
+                                     BufferBorrow>,
+                      "BO-19 BorrowVAB 必须返回带租约借用");
+        static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->ReleaseVAB(BufferHandle())),
+                                     BufferSlotMap::ReleaseResult>,
+                      "BO-19 ReleaseVAB 必须是三态结论");
+
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 90), "BO-19 域登记必须成功");
+
+        int destroyed = 0;
+
+        // ── 创建与登记（身份同源）──
+        FakeBuffer *vab = new FakeBuffer(BufferKind::VertexAttrib, &destroyed);
+        const BufferHandle h = Register(map, vab);
+        Check(h.IsValid(), "BO-19 VAB 登记必须成功");
+        Check(vab->HasHandle() && vab->GetHandle() == h, "BO-19 登记后载荷必须持有同源句柄");
+        Check(vab->GetBufferKind() == BufferKind::VertexAttrib, "BO-19 判别位必须是 VertexAttrib");
+
+        // ── 类型守卫：VAB 不得被当 IBO 借用 ──
+        {
+            BufferBorrow wrong = BorrowIndexOnly(map, h);
+            Check(!wrong, "BO-19 按 IBO 借用 VAB 必须被拒");
+        }
+
+        // ── 正确借用 ──
+        BufferBorrow borrow(map, h);
+        Check(borrow.IsValid(), "BO-19 VAB 借用必须成功");
+        Check(borrow->GetBufferKind() == BufferKind::VertexAttrib, "BO-19 借用载荷必须是 VAB");
+
+        // ── 借用未归还时释放 ⇒ DeferredUses ──
+        BufferOwner *handed = nullptr;
+        auto rr = map.ReleaseSlot(h, handed);
+        Check(rr == BufferSlotMap::ReleaseResult::DeferredUses,
+              "BO-19 借用未归还时释放必须推迟（DeferredUses）");
+        Check(destroyed == 0, "BO-19 推迟期间不得销毁");
+
+        // ── 归还借用后取走待回收载荷 ⇒ 恰好一次销毁 ──
+        borrow.Reset();
+        ValueArray<BufferOwner *> drained;
+        map.TakePendingReleased(drained);
+        Check(drained.GetCount() == 1, "BO-19 归还后必须交出一份载荷");
+        for (int i = 0; i < drained.GetCount(); ++i)
+            delete drained[i];
+        Check(destroyed == 1, "BO-19 载荷必须恰好销毁一次");
+
+        // ── 失效句柄拒绝 ──
+        BufferBorrow stale(map, h);
+        Check(!stale, "BO-19 已释放句柄不得再借出");
+
+        // ── 同址重建：旧句柄继续失效 ──
+        FakeBuffer *vab2 = new FakeBuffer(BufferKind::VertexAttrib, &destroyed);
+        const BufferHandle h2 = Register(map, vab2);
+        Check(h2.IsValid() && h2 != h, "BO-19 重建必须获得新句柄");
+        BufferBorrow old(map, h);
+        Check(!old, "BO-19 旧句柄在同址重建后仍必须失效");
+
+        // 清理
+        BufferOwner *out = nullptr;
+        map.ReleaseSlot(h2, out);
+        Check(out == vab2, "BO-19 释放必须交出原载荷");
+        delete vab2;
+
+        // ── 源码契约：CreateVAB 必须走 CommitBufferRegistration，不得 rm_buffers.Add ──
+        AnsiString bm_src;
+        if (ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
+                                  "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
+                                  "CommitBufferRegistration("),
+                  "BO-19 CreateVAB 必须经共享登记事务（不得绕过句柄表）");
+            Check(!SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
+                                   "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
+                                   "rm_buffers.Add("),
+                  "BO-19 CreateVAB 不得再走 rm_buffers（所有权已迁至句柄表）");
+        }
+        else
+            Check(false, "BO-19 BufferManager.cpp 必须可读（从仓库根运行本测试）");
+    }
 }//namespace
 
 int main()
@@ -1735,6 +1818,7 @@ int main()
     TestSelfValidatingAccessValues();
     TestProductionTransactionBindsIdentity();
     TestViewAccessContract();
+    TestVABFamilyContract();
 
     if (g_failed != 0)
     {

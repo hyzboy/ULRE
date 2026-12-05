@@ -20,7 +20,10 @@ GRAPH_MODULE_CONSTRUCT(BufferManager)
 VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, const std::source_location &loc)
 {
     VulkanDevice *device = GetDevice();
-    if (!device)
+    if (!device || !buffer_slots)
+        return nullptr;
+
+    if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return nullptr;
 
     VAB *vb = device->CreateVAB(format, count, data, policy, sharing_mode, BufferUpdateClass::Default, loc);
@@ -28,10 +31,13 @@ VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data,
     if (!vb)
         return nullptr;
 
-    // 设备工厂内部已经 TrackBuffer 过这一份分配；此处再追一次会让同一载荷在
-    // 关闭对账里出现两条无法配对的追踪记录。调试名也不再取载荷指针值 ——
-    // 指针既不可复现、也不是身份（身份由 owner_id / 句柄承担）。
-    rm_buffers.Add(vb);
+    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, vb);
+
+    if (!handle.IsValid())
+    {
+        delete vb;
+        return nullptr;
+    }
 
     return vb;
 }
@@ -39,7 +45,10 @@ VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data,
 VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, const std::source_location &loc)
 {
     VulkanDevice *device = GetDevice();
-    if (!device)
+    if (!device || !buffer_slots)
+        return nullptr;
+
+    if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return nullptr;
 
     VAB *vb = device->CreateVAB(name, format, count, data, policy, sharing_mode, BufferUpdateClass::Default, loc);
@@ -47,7 +56,13 @@ VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, ui
     if (!vb)
         return nullptr;
 
-    rm_buffers.Add(vb);
+    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, vb);
+
+    if (!handle.IsValid())
+    {
+        delete vb;
+        return nullptr;
+    }
 
     return vb;
 }
@@ -208,6 +223,59 @@ uint32 BufferManager::WaitingIBOBorrowCount() const
 BufferRetireRing::Stats BufferManager::GetIBORetireStats() const
 {
     return buffer_retire_ring ? buffer_retire_ring->GetStats() : BufferRetireRing::Stats();
+}
+
+// ── VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）─────────────────────
+
+BufferBorrow BufferManager::BorrowVAB(BufferHandle handle)
+{
+    if (!buffer_slots || !handle.IsValid())
+        return BufferBorrow();
+
+    BufferBorrow borrow = BufferBorrow::Borrow(*buffer_slots, handle);
+
+    if (!borrow.IsValid())
+        return BufferBorrow();
+
+    if (borrow->GetBufferKind() != BufferKind::VertexAttrib)
+        return BufferBorrow();
+
+    return borrow;
+}
+
+BufferSlotMap::ReleaseResult BufferManager::ReleaseVAB(BufferHandle handle)
+{
+    if (!buffer_slots || !buffer_retire_ring)
+        return BufferSlotMap::ReleaseResult::Failed;
+
+    VulkanDevice *device = GetDevice();
+    const bool quiesce_proven = device && device->IsQuiesceProven();
+
+    if (!quiesce_proven)
+    {
+        GLogWarning("[BufferManager::ReleaseVAB] refused: device quiesce not proven; handle kept for retry.");
+        return BufferSlotMap::ReleaseResult::Failed;
+    }
+
+    const BufferRetireRing::RetireResult result =
+        buffer_retire_ring->RetireQuiesced(handle, quiesce_proven, "vab-quiesced-release");
+
+    switch (result)
+    {
+        case BufferRetireRing::RetireResult::Retired:            return BufferSlotMap::ReleaseResult::Released;
+        case BufferRetireRing::RetireResult::RetiredPendingUses: return BufferSlotMap::ReleaseResult::DeferredUses;
+        default:                                                 return BufferSlotMap::ReleaseResult::Failed;
+    }
+}
+
+BufferRetireRing::RetireResult BufferManager::RetireVAB(BufferHandle handle,
+                                                        const GpuSubmissionToken &token,
+                                                        const char *reason)
+{
+    if (!buffer_retire_ring)
+        return BufferRetireRing::RetireResult::RejectedQueue;
+
+    return buffer_retire_ring->RetireDetailed(handle, token, reason);
 }
 
 }//namespace hgl::graph
