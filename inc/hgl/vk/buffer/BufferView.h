@@ -111,6 +111,16 @@ public:
     uint32_t     GetBindVersion()  const { return bound_version; }
 
     /**
+     * 数据源本身是否仍然活着（只看存活令牌，**不解引用载荷**）。
+     *
+     * 与 `IsBindingValid()` 的区别：本函数对**未登记**的数据源同样成立
+     * （临时/暂存缓冲没有句柄，但它们确实是活的）。因此它是「能不能安全使用
+     * 这条视图持有的窗口/地址」的正确判据；而 `IsBindingValid()` 回答的是
+     * 「它还是不是当初登记的那一份分配的那一代」，用于版本敏感的长期绑定。
+     */
+    bool IsOwnerAlive() const { return bool(bound_liveness_.lock()); }
+
+    /**
      * 现场复核绑定身份是否仍然成立。
      *
      * **不解引用 `buffer`**：载荷可能已销毁（UAF），也可能在同一地址重建（ABA）。

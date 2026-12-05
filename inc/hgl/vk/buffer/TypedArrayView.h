@@ -130,7 +130,7 @@ class TypedArrayView:public BufferView
 private:
      uint32_t buffer_total_count;        ///< 总元素数量 / Total element count
      uint32_t buffer_stride;             ///< 单元素字节数 / Stride in bytes
-     DataAccessType *data_access;        ///< 数据访问器 / Data accessor
+     hgl::AutoDelete<DataAccessType> data_access;  ///< 数据访问器（自管理生命周期）/ Data accessor
      int32_t element_offset;             ///< 元素偏移(单位:元素) / Element offset
      uint32_t element_count;             ///< 访问元素数量 / Element count
      // 映射基址与脏标记统一由 BufferView 的窗口机制持有：
@@ -175,11 +175,8 @@ private:
      */
     void UnmapInternal()
     {
-        if(data_access)
-        {
-            delete data_access;
-            data_access = nullptr;
-        }
+        // AutoDelete 的赋值语义是「先删旧、再接管新指针」，赋空即释放。
+        data_access = nullptr;
 
         UnmapWindow();
     }
@@ -258,12 +255,11 @@ public:
         MoveFrom(static_cast<BufferView &&>(other));
         buffer_total_count = other.buffer_total_count;
         buffer_stride = other.buffer_stride;
-        data_access = other.data_access;
+        data_access = other.data_access.Finish();   // 转移所有权，析构时不再回收
         element_offset = other.element_offset;
         element_count = other.element_count;
         other.buffer_total_count = 0;
         other.buffer_stride = 0;
-        other.data_access = nullptr;
         other.element_offset = 0;
         other.element_count = 0;
         return *this;
@@ -290,16 +286,22 @@ public:
     /**
      * CN: 检查是否有效
      * EN: Check if valid
+     *
+     * 三个条件缺一不可：窗口在、访问器在、**数据源本身还活着**。
+     * 最后一条是 rh4-decouple-access 补的：数据源被销毁（或同址重建）后，
+     * 窗口与访问器可能还留着旧指针，只有存活令牌能识别出来。
      */
-    bool IsValid() const { return HasWindow() && data_access; }
+    bool IsValid() const { return HasWindow() && data_access && IsOwnerAlive(); }
     operator bool() const { return IsValid(); }
 
     /**
      * CN: 获取数据访问器
      * EN: Get data accessor
+     *
+     * 数据源已死时返回 nullptr —— 不再把指向已释放缓冲的访问器交出去。
      */
-    DataAccessType* Get() { return data_access; }
-    const DataAccessType* Get() const { return data_access; }
+    DataAccessType* Get() { return (data_access && IsOwnerAlive()) ? static_cast<DataAccessType *>(data_access) : nullptr; }
+    const DataAccessType* Get() const { return (data_access && IsOwnerAlive()) ? static_cast<const DataAccessType *>(data_access) : nullptr; }
 
     /**
      * CN: 箭头操作符 - 直接访问数据访问器
@@ -315,13 +317,17 @@ public:
     template<typename T = DataAccessType>
     operator typename T::value_type*()
     {
-        return data_access ? static_cast<typename T::value_type*>(*data_access) : nullptr;
+        if(!data_access || !IsOwnerAlive())
+            return nullptr;
+        return static_cast<typename T::value_type*>(*data_access);
     }
 
     template<typename T = DataAccessType>
     operator const typename T::value_type*() const
     {
-        return data_access ? static_cast<const typename T::value_type*>(*data_access) : nullptr;
+        if(!data_access || !IsOwnerAlive())
+            return nullptr;
+        return static_cast<const typename T::value_type*>(*data_access);
     }
 
     /**

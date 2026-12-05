@@ -17,6 +17,7 @@
 
 #include <hgl/vk/VertexBufferAllocator.h>
 #include <hgl/vk/buffer/BufferOwner.h>
+#include <hgl/vk/buffer/BufferAccess.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/core/GraphicsContext.h>
@@ -1165,6 +1166,82 @@ namespace
                               "if (!device) return(nullptr);"),
               "BO-15 UBO/SSBO/INBO 宏必须在解引用 device 之前判空");
     }
+
+    // ── 16. 自校验访问值类型与类型化视图的失效闸门 ───────────────────────
+    void TestSelfValidatingAccessValues()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 71), "BO-16 域登记必须成功");
+
+        void *const slot = ::operator new(sizeof(FakeBuffer));
+        int destroyed = 0;
+
+        FakeBuffer *first = new (slot) FakeBuffer(BufferKind::VertexAttrib, &destroyed);
+        const BufferHandle h1 = Register(map, first);
+        Check(h1.IsValid(), "BO-16 载荷必须登记成功");
+
+        int backing = 0;
+
+        BufferAddress addr(0x1000, first);
+        MappedWindow  win(&backing, sizeof(backing), first);
+
+        Check(addr.IsValid(), "BO-16 存活载荷铸出的设备地址必须有效");
+        Check(addr.Resolve() == 0x1000, "BO-16 有效地址必须原样解析");
+        Check(addr.GetHandle() == h1, "BO-16 地址必须携带来源句柄");
+        Check(addr.GetOwnerID() == first->GetUniqueID(), "BO-16 地址必须携带来源身份");
+        Check(win.IsValid() && win.Resolve() == &backing, "BO-16 存活载荷的映射窗口必须有效");
+        Check(win.Size() == sizeof(backing), "BO-16 有效窗口必须给回真实字节数");
+
+        BufferOwner *handed = nullptr;
+        Check(map.ReleaseSlot(h1, handed) == BufferSlotMap::ReleaseResult::Released,
+              "BO-16 载荷必须可释放");
+        Check(handed == first, "BO-16 交出的必须是原载荷");
+        first->~FakeBuffer();
+
+        Check(!addr.IsValid() && addr.Resolve() == 0,
+              "BO-16 来源销毁后不得再解析出可用设备地址");
+        Check(!win.IsValid() && win.Resolve() == nullptr && win.Size() == 0,
+              "BO-16 来源销毁后不得再解析出可写窗口");
+
+        // 同一地址重建：旧值必须继续失效。
+        FakeBuffer *second = new (slot) FakeBuffer(BufferKind::VertexAttrib, &destroyed);
+        Check(!addr.IsValid() && addr.Resolve() == 0,
+              "BO-16 同址重建后旧地址值仍必须失效（ABA 不得静默命中）");
+        Check(!win.IsValid() && win.Resolve() == nullptr,
+              "BO-16 同址重建后旧窗口值仍必须失效");
+
+        const BufferHandle h2 = Register(map, second);
+        Check(h2.IsValid(), "BO-16 重建载荷必须能重新登记");
+
+        BufferAddress fresh(0x2000, second);
+        Check(fresh.IsValid() && fresh.Resolve() == 0x2000,
+              "BO-16 重新铸出的地址必须有效");
+
+        handed = nullptr;
+        Check(map.ReleaseSlot(h2, handed) == BufferSlotMap::ReleaseResult::Released,
+              "BO-16 重建载荷必须可释放");
+        second->~FakeBuffer();
+        Check(destroyed == 2, "BO-16 两条载荷各自恰好销毁一次");
+
+        ::operator delete(slot);
+
+        // 类型化视图的失效闸门与内存所有权（源码契约）。
+        AnsiString tav;
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/TypedArrayView.h"), tav))
+        {
+            Check(false, "BO-16 TypedArrayView.h 必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(CountOccurrences(tav, "delete data_access") == 0,
+              "BO-16 类型化视图不得再手写 delete 释放访问器");
+        Check(strstr(tav.c_str(), "hgl::AutoDelete<DataAccessType> data_access;") != nullptr,
+              "BO-16 访问器必须由 HGL 所有权工具持有");
+        Check(strstr(tav.c_str(), "IsValid() const { return HasWindow() && data_access && IsOwnerAlive(); }") != nullptr,
+              "BO-16 视图有效性必须包含数据源存活判定");
+        Check(strstr(tav.c_str(), "!IsOwnerAlive()") != nullptr,
+              "BO-16 交出自己的指针前必须复核数据源存活");
+    }
 }//namespace
 
 int main()
@@ -1186,6 +1263,7 @@ int main()
     TestBufferRetireContract();
     TestBindingIdentityFollowsLivenessToken();
     TestFactoryPurityContract();
+    TestSelfValidatingAccessValues();
 
     if (g_failed != 0)
     {
