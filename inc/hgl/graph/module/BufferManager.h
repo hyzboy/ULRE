@@ -310,6 +310,13 @@ public: // DeviceBuffer 通用句柄工厂（任意 usage，供 cull/streaming �
                                     SharingMode sm = SharingMode::Exclusive)
     { return CreateDeviceBuffer(ObjectNameBuilder("DeviceBuffer"), usage, size, nullptr, policy, sm); }
 
+    /**
+     * 登记一条外部创建的缓冲（如 VulkanDevice 类型化工厂的产物）。
+     * 所有权移交 buffer_slots；销毁走 Release / ReleaseDeviceBuffer。
+     * 失败返回无效句柄，不销毁载荷（调用方仍持有所有权）。
+     */
+    BufferHandle RegisterDeviceBuffer(BufferOwner *buf);
+
 };//class BufferManager
 
 }//namespace hgl::graph

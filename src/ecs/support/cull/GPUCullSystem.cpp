@@ -181,9 +181,15 @@ namespace hgl::ecs
         }
 
         AbortBatchTagWrite();
-        SAFE_CLEAR(visible_indices_buffer_);
-        SAFE_CLEAR(indirect_commands_buffer_);
-        SAFE_CLEAR(draw_count_buffer_);
+        if (buffer_manager_) buffer_manager_->Release(visible_indices_buffer_);
+        visible_indices_buffer_ = nullptr;
+        visible_indices_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(indirect_commands_buffer_);
+        indirect_commands_buffer_ = nullptr;
+        indirect_commands_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(draw_count_buffer_);
+        draw_count_buffer_ = nullptr;
+        draw_count_handle_ = BufferHandle();
         draw_count_capture_id_ = 0;
         draw_count_capture_serial_ = 0;
         hzb_capture_id_ = 0;
@@ -195,16 +201,36 @@ namespace hgl::ecs
 #endif
         cull_diagnostic_capture_id_ = 0;
         cull_diagnostic_capture_serial_ = 0;
-        SAFE_CLEAR(l2w_out_buffer_);
-        SAFE_CLEAR(cmds_out_buffer_);
-        SAFE_CLEAR(mtl_out_buffer_);
-        SAFE_CLEAR(custom_data_out_buffer_);
-        SAFE_CLEAR(meshlet_work_item_buffer_);
-        SAFE_CLEAR(meshlet_work_item_count_buffer_);
-        SAFE_CLEAR(late_meshlet_work_item_buffer_);
-        SAFE_CLEAR(late_meshlet_work_item_count_buffer_);
-        SAFE_CLEAR(cull_diagnostic_buffer_);
-        SAFE_CLEAR(hzb_depth_buffer_);
+        if (buffer_manager_) buffer_manager_->Release(l2w_out_buffer_);
+        l2w_out_buffer_ = nullptr;
+        l2w_out_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(cmds_out_buffer_);
+        cmds_out_buffer_ = nullptr;
+        cmds_out_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(mtl_out_buffer_);
+        mtl_out_buffer_ = nullptr;
+        mtl_out_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(custom_data_out_buffer_);
+        custom_data_out_buffer_ = nullptr;
+        custom_data_out_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(meshlet_work_item_buffer_);
+        meshlet_work_item_buffer_ = nullptr;
+        meshlet_work_item_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(meshlet_work_item_count_buffer_);
+        meshlet_work_item_count_buffer_ = nullptr;
+        meshlet_work_item_count_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(late_meshlet_work_item_buffer_);
+        late_meshlet_work_item_buffer_ = nullptr;
+        late_meshlet_work_item_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(late_meshlet_work_item_count_buffer_);
+        late_meshlet_work_item_count_buffer_ = nullptr;
+        late_meshlet_work_item_count_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(cull_diagnostic_buffer_);
+        cull_diagnostic_buffer_ = nullptr;
+        cull_diagnostic_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(hzb_depth_buffer_);
+        hzb_depth_buffer_ = nullptr;
+        hzb_depth_handle_ = BufferHandle();
         scheduled_hzb_depth_ = nullptr;
         meshlet_work_item_addr_ = 0;
         meshlet_work_item_count_addr_ = 0;
@@ -220,10 +246,18 @@ namespace hgl::ecs
         history_visibility_buffer_.Invalidate();
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
-        SAFE_CLEAR(batch_tag_buffer_);
-        SAFE_CLEAR(batch_info_buffer_);
-        SAFE_CLEAR(batch_counter_buffer_);
-        SAFE_CLEAR(expansion_arena_buffer_);
+        if (buffer_manager_) buffer_manager_->Release(batch_tag_buffer_);
+        batch_tag_buffer_ = nullptr;
+        batch_tag_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(batch_info_buffer_);
+        batch_info_buffer_ = nullptr;
+        batch_info_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(batch_counter_buffer_);
+        batch_counter_buffer_ = nullptr;
+        batch_counter_handle_ = BufferHandle();
+        if (buffer_manager_) buffer_manager_->Release(expansion_arena_buffer_);
+        expansion_arena_buffer_ = nullptr;
+        expansion_arena_handle_ = BufferHandle();
         expansion_arena_addr_ = 0;
         model_group_routes.Release();
 
@@ -281,6 +315,13 @@ namespace hgl::ecs
         if (!device_) 
         {
             return false;  // 设备还没准备好，继续等待
+        }
+
+        buffer_manager_ = context_->Environment().GetGraphicsContext()->GetBufferManager();
+        if (!buffer_manager_)
+        {
+            GLogError(u8"[GPUCullSystem] BufferManager unavailable");
+            return false;
         }
 
         GLogInfo(u8"[GPUCullSystem] Deferred initialization started");
@@ -653,6 +694,8 @@ namespace hgl::ecs
             graph::BufferAllocPolicy::GPUOnly, graph::SharingMode::Exclusive);
         if (!hzb_depth_buffer_)
             return false;
+        hzb_depth_handle_ = buffer_manager_->RegisterDeviceBuffer(hzb_depth_buffer_);
+        if (!hzb_depth_handle_.IsValid()) { SAFE_CLEAR(hzb_depth_buffer_); return false; }
 
         // P2-2 诊断台架：整条 Mip 链是普通 SSBO，按区间读回即可与 CPU Oracle 逐层对拍。
         // 只在 DebugBridge 打开时注册（生产路径不产生额外注册表项）。
@@ -1267,6 +1310,8 @@ namespace hgl::ecs
             graph::SharingMode::Exclusive
         );
         if (!visible_indices_buffer_) return false;
+        visible_indices_handle_ = buffer_manager_->RegisterDeviceBuffer(visible_indices_buffer_);
+        if (!visible_indices_handle_.IsValid()) { SAFE_CLEAR(visible_indices_buffer_); return false; }
         visible_indices_addr_ = device_->GetBufferDeviceAddressAligned16(visible_indices_buffer_->GetBuffer());
 
         // 间接绘制命令表（IndirectMeshTaskBuffer）
@@ -1282,6 +1327,8 @@ namespace hgl::ecs
             | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
         );
         if (!indirect_commands_buffer_) return false;
+        indirect_commands_handle_ = buffer_manager_->RegisterDeviceBuffer(indirect_commands_buffer_);
+        if (!indirect_commands_handle_.IsValid()) { SAFE_CLEAR(indirect_commands_buffer_); return false; }
         indirect_commands_addr_ = device_->GetBufferDeviceAddressAligned16(indirect_commands_buffer_->GetBuffer());
 
         // 可见计数（每个 CullOutputStream 一个 u32，末尾填充到 16B 对齐）
@@ -1298,6 +1345,8 @@ namespace hgl::ecs
             graph::SharingMode::Exclusive
         );
         if (!draw_count_buffer_) return false;
+        draw_count_handle_ = buffer_manager_->RegisterDeviceBuffer(draw_count_buffer_);
+        if (!draw_count_handle_.IsValid()) { SAFE_CLEAR(draw_count_buffer_); return false; }
         draw_count_addr_ = device_->GetBufferDeviceAddressAligned16(draw_count_buffer_->GetBuffer());
 
         // ── 形态 B（T3f-2）gather 输出表：输入 pass 两块 + MainLate 独立第三扇区 ──
@@ -1319,18 +1368,24 @@ namespace hgl::ecs
             "GPUCullSystem.L2WOut", gather_usage, l2w_bytes, l2w_bytes, nullptr,
             graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
         if (!l2w_out_buffer_) return false;
+        l2w_out_handle_ = buffer_manager_->RegisterDeviceBuffer(l2w_out_buffer_);
+        if (!l2w_out_handle_.IsValid()) { SAFE_CLEAR(l2w_out_buffer_); return false; }
         l2w_out_addr_ = device_->GetBufferDeviceAddressAligned16(l2w_out_buffer_->GetBuffer());
 
         cmds_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.CmdsOut", gather_usage, cmds_bytes, cmds_bytes, nullptr,
             graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
         if (!cmds_out_buffer_) return false;
+        cmds_out_handle_ = buffer_manager_->RegisterDeviceBuffer(cmds_out_buffer_);
+        if (!cmds_out_handle_.IsValid()) { SAFE_CLEAR(cmds_out_buffer_); return false; }
         cmds_out_addr_ = device_->GetBufferDeviceAddressAligned16(cmds_out_buffer_->GetBuffer());
 
         mtl_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.MtlOut", gather_usage, mtl_bytes, mtl_bytes, nullptr,
             graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
         if (!mtl_out_buffer_) return false;
+        mtl_out_handle_ = buffer_manager_->RegisterDeviceBuffer(mtl_out_buffer_);
+        if (!mtl_out_handle_.IsValid()) { SAFE_CLEAR(mtl_out_buffer_); return false; }
         mtl_out_addr_ = device_->GetBufferDeviceAddressAligned16(mtl_out_buffer_->GetBuffer());
 
         // ⚠ usage 必带 TRANSFER_DST：首帧派发时用 `vkCmdFillBuffer` 把整表充填为中性色
@@ -1341,6 +1396,8 @@ namespace hgl::ecs
             custom_data_bytes, custom_data_bytes, nullptr,
             graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
         if (!custom_data_out_buffer_) return false;
+        custom_data_out_handle_ = buffer_manager_->RegisterDeviceBuffer(custom_data_out_buffer_);
+        if (!custom_data_out_handle_.IsValid()) { SAFE_CLEAR(custom_data_out_buffer_); return false; }
         custom_data_out_addr_ = device_->GetBufferDeviceAddressAligned16(custom_data_out_buffer_->GetBuffer());
 
         // Meshlet work-item pool（每帧槽一份，32 B/项，初值全零）。
@@ -1365,6 +1422,8 @@ namespace hgl::ecs
                 graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
             if (!meshlet_work_item_buffer_)
                 return false;
+            meshlet_work_item_handle_ = buffer_manager_->RegisterDeviceBuffer(meshlet_work_item_buffer_);
+            if (!meshlet_work_item_handle_.IsValid()) { SAFE_CLEAR(meshlet_work_item_buffer_); return false; }
             meshlet_work_item_addr_ =
                 device_->GetBufferDeviceAddressAligned16(meshlet_work_item_buffer_->GetBuffer());
 
@@ -1394,6 +1453,8 @@ namespace hgl::ecs
                 graph::SharingMode::Exclusive);
             if (!meshlet_work_item_count_buffer_)
                 return false;
+            meshlet_work_item_count_handle_ = buffer_manager_->RegisterDeviceBuffer(meshlet_work_item_count_buffer_);
+            if (!meshlet_work_item_count_handle_.IsValid()) { SAFE_CLEAR(meshlet_work_item_count_buffer_); return false; }
             meshlet_work_item_count_addr_ =
                 device_->GetBufferDeviceAddressAligned16(meshlet_work_item_count_buffer_->GetBuffer());
         }
@@ -1420,6 +1481,8 @@ namespace hgl::ecs
                 graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
             if(!late_meshlet_work_item_buffer_)
                 return false;
+            late_meshlet_work_item_handle_ = buffer_manager_->RegisterDeviceBuffer(late_meshlet_work_item_buffer_);
+            if (!late_meshlet_work_item_handle_.IsValid()) { SAFE_CLEAR(late_meshlet_work_item_buffer_); return false; }
             late_meshlet_work_item_addr_ =
                 device_->GetBufferDeviceAddressAligned16(late_meshlet_work_item_buffer_->GetBuffer());
 
@@ -1443,6 +1506,8 @@ namespace hgl::ecs
                 graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
             if(!late_meshlet_work_item_count_buffer_)
                 return false;
+            late_meshlet_work_item_count_handle_ = buffer_manager_->RegisterDeviceBuffer(late_meshlet_work_item_count_buffer_);
+            if (!late_meshlet_work_item_count_handle_.IsValid()) { SAFE_CLEAR(late_meshlet_work_item_count_buffer_); return false; }
             late_meshlet_work_item_count_addr_ =
                 device_->GetBufferDeviceAddressAligned16(
                     late_meshlet_work_item_count_buffer_->GetBuffer());
@@ -1461,6 +1526,8 @@ namespace hgl::ecs
                 graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
             if (!cull_diagnostic_buffer_)
                 return false;
+            cull_diagnostic_handle_ = buffer_manager_->RegisterDeviceBuffer(cull_diagnostic_buffer_);
+            if (!cull_diagnostic_handle_.IsValid()) { SAFE_CLEAR(cull_diagnostic_buffer_); return false; }
             cull_diagnostic_addr_ =
                 device_->GetBufferDeviceAddressAligned16(
                     cull_diagnostic_buffer_->GetBuffer());
@@ -1513,6 +1580,8 @@ namespace hgl::ecs
             tag_slot_bytes * batch_slots, tag_slot_bytes * batch_slots, tag_init.data(),
             graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
         if (!batch_tag_buffer_) return false;
+        batch_tag_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_tag_buffer_);
+        if (!batch_tag_handle_.IsValid()) { SAFE_CLEAR(batch_tag_buffer_); return false; }
         batch_tag_addr_ = device_->GetBufferDeviceAddressAligned16(batch_tag_buffer_->GetBuffer());
 
         batch_info_buffer_ = device_->CreateBuffer(
@@ -1520,6 +1589,8 @@ namespace hgl::ecs
             info_slot_bytes * batch_slots, info_slot_bytes * batch_slots, zero_init.data(),
             graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
         if (!batch_info_buffer_) return false;
+        batch_info_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_info_buffer_);
+        if (!batch_info_handle_.IsValid()) { SAFE_CLEAR(batch_info_buffer_); return false; }
         batch_info_addr_ = device_->GetBufferDeviceAddressAligned16(batch_info_buffer_->GetBuffer());
 
         // ⚠ 必带 INDIRECT_BUFFER：本缓冲当 `vkCmdDrawMeshTasksIndirectCountEXT` 的
@@ -1531,6 +1602,8 @@ namespace hgl::ecs
             counter_slot_bytes * batch_slots, counter_slot_bytes * batch_slots, counter_zero_init.data(),
             graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
         if (!batch_counter_buffer_) return false;
+        batch_counter_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_counter_buffer_);
+        if (!batch_counter_handle_.IsValid()) { SAFE_CLEAR(batch_counter_buffer_); return false; }
         batch_counter_addr_ = device_->GetBufferDeviceAddressAligned16(batch_counter_buffer_->GetBuffer());
 
         GLogInfo(u8"[GPUCullSystem] T3i batch buffers ready: tag=%p info=%p counter=%p（slots=%u, max_batches=%u）",
@@ -1570,6 +1643,8 @@ namespace hgl::ecs
                 arena_bytes, arena_bytes, arena_init.data(),
                 graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
             if (!expansion_arena_buffer_) return false;
+            expansion_arena_handle_ = buffer_manager_->RegisterDeviceBuffer(expansion_arena_buffer_);
+            if (!expansion_arena_handle_.IsValid()) { SAFE_CLEAR(expansion_arena_buffer_); return false; }
             expansion_arena_addr_ = device_->GetBufferDeviceAddressAligned16(expansion_arena_buffer_->GetBuffer());
 
             model_group_routes.Create();

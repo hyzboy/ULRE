@@ -1338,8 +1338,8 @@ namespace
             return;
         }
 
-        Check(CountOccurrences(bm_src, "CommitBufferRegistration(*buffer_slots, buf)") == 3,
-              "BO-17 CreateIBO / DeviceBuffer 宏 / CreateDeviceBuffer 必须经共享登记事务提交句柄");
+        Check(CountOccurrences(bm_src, "CommitBufferRegistration(*buffer_slots, buf)") == 4,
+              "BO-17 CreateIBO / DeviceBuffer 宏 / CreateDeviceBuffer / RegisterDeviceBuffer 必须经共享登记事务提交句柄");
         Check(CountOccurrences(bm_src, "buffer_slots->CommitRegistration(") == 0,
               "BO-17 工厂不得再自带一份提交事务（副本会与载荷身份脱节）");
         Check(CountOccurrences(bm_src, "BindHandle(") == 0,

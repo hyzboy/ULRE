@@ -24,6 +24,7 @@
 namespace hgl::graph
 {
     class Texture2D;
+    class BufferManager;
 }
 
 namespace hgl::ecs
@@ -558,6 +559,7 @@ namespace hgl::ecs
     private:
         ECSContext* context_ = nullptr;
         graph::VulkanDevice* device_ = nullptr;
+        graph::BufferManager* buffer_manager_ = nullptr;
         bool initialized_ = false;
 
         // Compute pipeline
@@ -741,6 +743,26 @@ namespace hgl::ecs
         /// 的同类配置错误被永久静默，排查时看不见。
         bool reported_misaligned_rows_ = false;
         bool reported_unsynced_map_    = false;
+
+        // ── 句柄登记（rh4-dc-cull：身份 + 生命周期门控）──────────────────
+        // 与上方 DeviceBuffer* 一一对应；Shutdown 走 ReleaseDeviceBuffer。
+        BufferHandle visible_indices_handle_;
+        BufferHandle indirect_commands_handle_;
+        BufferHandle draw_count_handle_;
+        BufferHandle batch_tag_handle_;
+        BufferHandle batch_info_handle_;
+        BufferHandle batch_counter_handle_;
+        BufferHandle expansion_arena_handle_;
+        BufferHandle l2w_out_handle_;
+        BufferHandle cmds_out_handle_;
+        BufferHandle mtl_out_handle_;
+        BufferHandle custom_data_out_handle_;
+        BufferHandle meshlet_work_item_handle_;
+        BufferHandle meshlet_work_item_count_handle_;
+        BufferHandle late_meshlet_work_item_handle_;
+        BufferHandle late_meshlet_work_item_count_handle_;
+        BufferHandle cull_diagnostic_handle_;
+        BufferHandle hzb_depth_handle_;
 
         // 设备地址（BDA）
         uint64_t visible_indices_addr_ = 0;

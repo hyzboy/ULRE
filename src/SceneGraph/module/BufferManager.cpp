@@ -438,6 +438,17 @@ BufferHandle BufferManager::CreateDeviceBuffer(const ObjectNameBuilder &name,
     return handle;
 }
 
+BufferHandle BufferManager::RegisterDeviceBuffer(BufferOwner *buf)
+{
+    if (!buf || !buffer_slots)
+        return BufferHandle();
+
+    if (!buffer_slots->ReserveSlotCapacityForRegistration())
+        return BufferHandle();
+
+    return CommitBufferRegistration(*buffer_slots, buf);
+}
+
 // ── 通用 Release：有句柄走静默门控，无句柄走旧路径 ─────────────────────────
 
 void BufferManager::Release(BufferOwner *buf)
