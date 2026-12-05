@@ -640,7 +640,7 @@ if (Test-Path -LiteralPath $evReal) {
         }
     }
     # 已重新验收为 done 的证据必须通过，否则说明门禁连合法证据一起拒了
-    foreach ($id in @("rh4-decouple-identity", "rh4-weakptr-fix", "rh4-buffer-access-contract", "rh4-buffer-family-ibo", "rh4-buffer-family-vab", "rh4-buffer-family-device", "rh4-buffer-family-device-access", "rh4-buffer-family-device-consumers", "rh4-buffer-family-indirect", "rh4-buffer-consumer-migration")) {
+    foreach ($id in @("rh4-decouple-identity", "rh4-weakptr-fix", "rh4-buffer-access-contract", "rh4-buffer-family-ibo", "rh4-buffer-family-vab", "rh4-buffer-family-device", "rh4-buffer-family-device-access", "rh4-buffer-family-device-consumers", "rh4-buffer-family-indirect", "rh4-buffer-consumer-migration", "rh4-buffer-consumer-asset")) {
         if ($verdicts.ContainsKey($id)) {
             Expect "真实样本 $id 已验收" $verdicts[$id] 0 @("RESULT: PASS")
         }

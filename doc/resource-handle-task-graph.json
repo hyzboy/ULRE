@@ -1304,7 +1304,7 @@
     {
       "id": "rh4-buffer-consumer-asset",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh2-dependencies",
         "rh2-registry-commit",

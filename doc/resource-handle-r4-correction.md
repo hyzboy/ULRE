@@ -1022,3 +1022,32 @@ BO-24 共 15 断言（源码守卫/委托 3 + 运行期登记/借用/释放 7 + 
 ### 15.5 测试
 
 BO-25 `TestConsumerMigrationContract`：9 断言（源码扫描），总计 520 项双配置通过。
+
+
+---
+
+## §16 资产与几何消费者等价契约（rh4-buffer-consumer-asset）
+
+### 16.1 审计结论
+
+资产/几何子系统**无需代码手术**——所有裸缓冲持有均已具备等价安全契约：
+
+| 消费者 | 持有形态 | 等价契约 | 失效机制 |
+|--------|----------|----------|----------|
+| BufferView / TypedArrayView / StructView / ArrayView | GetWindowData() | 已经 AccessAllowed() 生死门控 | identity decoupling 已关闭 |
+| GeometryDataPrivateBuffer | 自持 VAB[] + IBO* | 析构 delete 全部；Geometry 生命周期绑定 | Geometry 注销 → 析构 |
+| GeometryDataPrivateBufferBM | ibo_handle (BufferHandle) | 已句柄化，buffer_manager->CreateIBO | BM 句柄表管理 |
+| VertexDataManager (allocator) | ibo_handle + ibo_borrow | 析构 Reset borrow → ReleaseAllocatorIBO | allocator 生命周期 |
+| VertexDataManager (device) | 自持 VAB[] + IBO* | 析构 SAFE_CLEAR | Geometry 生命周期绑定 |
+| GeometryLoader staging | DeviceBuffer* 任务级 | FinalizeStagedGeometryJob Unmap+delete | fence 同步后 finalize |
+| src/SceneGraph/asset/ | 零 DeviceBuffer* | 无裸指针持有 | N/A |
+
+### 16.2 残留 TODO 归属
+
+- `GeometryDataPrivateBuffer` 注释「由 R4 承接」→ 归属 `rh4-decouple-factories`（工厂路由统一）
+- `CreateGeometryData(VulkanDevice*,…)` TODO「Route through BufferManager」→ 同上
+- 本节点不做工厂路由变更，避免动到基础功能
+
+### 16.3 测试
+
+BO-26 `TestConsumerAssetContract`：7 断言（源码扫描），总计 527 项双配置通过。

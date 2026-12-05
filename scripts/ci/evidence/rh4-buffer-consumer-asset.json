@@ -1,0 +1,119 @@
+{
+  "task": "rh4-buffer-consumer-asset",
+  "kind": "implementation",
+  "commit": "f54086d3f2dbdcbc9295f981a1237284df146ce1",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": ""
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": ""
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": ""
+    },
+    {
+      "id": "rh4-buffer-consumer-migration",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-consumer-migration.json",
+      "commit": "4188eb299"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "BufferView::GetWindowData() 已含 AccessAllowed() 生死门控；SceneGraph 生产代码零 BufferView/GetWindowData 使用",
+      "evidence": "BO-26 源码扫描 BufferView.h:306；git grep BufferView src/SceneGraph/ = 0",
+      "status": "met"
+    },
+    {
+      "item": "GeometryDataPrivateBuffer 自持自毁：析构 delete vab_list + DestroyIBO；Geometry 生命周期绑定",
+      "evidence": "BO-26 SegmentContains 析构段含 delete vab 与 DestroyIBO()",
+      "status": "met"
+    },
+    {
+      "item": "GeometryDataPrivateBufferBM 已句柄化（ibo_handle = buffer_manager->CreateIBO）",
+      "evidence": "BO-26 SegmentContains BM 类段含 ibo_handle；VKGeometryData.cpp:281",
+      "status": "met"
+    },
+    {
+      "item": "VertexDataManager 析构双路径：allocator ReleaseAllocatorIBO / device SAFE_CLEAR",
+      "evidence": "BO-26 SegmentContains 析构段含两路径",
+      "status": "met"
+    },
+    {
+      "item": "GeometryLoader staging 任务级瞬态：FinalizeStagedGeometryJob Unmap+delete",
+      "evidence": "BO-26 SegmentContains finalize 段含 delete job->staging",
+      "status": "met"
+    },
+    {
+      "item": "src/SceneGraph/asset/ 零裸 DeviceBuffer* 持有",
+      "evidence": "git grep DeviceBuffer* src/SceneGraph/asset/ = 0 命中",
+      "status": "met"
+    },
+    {
+      "item": "BO-26 契约测试 7 断言，总计 527 项双配置通过",
+      "evidence": "f54086d3f 测试代码；ctest build + build-bridge exit 0",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "527 assertions (BO-26 +7); 2026-12-05T21:14"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "527 assertions bridge; 2026-12-05T21:14"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device; 2026-12-05T21:14",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device bridge; 2026-12-05T21:14",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "BO-26 TestConsumerAssetContract 7 断言（资产/几何等价契约源码扫描）",
+    "等价契约审计文档 §16（7 消费者分类表）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle TestBufferRetireGPU -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T21:14:00",
+    "notes": "both configs exit 0; bridge tests covered in tests[]"
+  },
+  "notes": "验证型节点（无生产代码手术）：所有资产/几何消费者已具备等价安全契约。残留工厂路由 TODO 归属 rh4-decouple-factories。"
+}
