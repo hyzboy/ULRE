@@ -2323,6 +2323,54 @@ namespace
                               "AccessAllowed()"),
               "BO-26 GetWindowData 必须经 AccessAllowed 生死门控");
     }
+
+    // ── BO-27：残留裸指针审计（等价契约封闭集）─────────────────────────────────
+    void TestConsumerAuditResiduals()
+    {
+        // 27a：ContextGPU 仅 1 处 GetVkDeviceBuffer（l2w init-time BDA）
+        AnsiString ctx_src;
+        if (!ReadSource(OS_TEXT("src/ecs/core/ContextGPU.cpp"), ctx_src))
+        {
+            Check(false, "BO-27 ContextGPU.cpp 必须可读");
+            return;
+        }
+        Check(CountOccurrences(ctx_src, "GetVkDeviceBuffer()") == 1,
+              "BO-27 ContextGPU 仅允许 1 处 init-time BDA");
+        Check(CountOccurrences(ctx_src, "GetWindowData") == 0,
+              "BO-27 ContextGPU 零 GetWindowData");
+
+        // 27b：LineRenderPipeline 仅 1 处 GetVkBuffer（注册期 BDA）
+        AnsiString line_src;
+        if (!ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"), line_src))
+        {
+            Check(false, "BO-27 LineRenderPipeline.cpp 必须可读");
+            return;
+        }
+        Check(CountOccurrences(line_src, "GetVkBuffer()") == 1,
+              "BO-27 LineRenderPipeline 仅允许 1 处注册期 BDA");
+
+        // 27c：SimpleLineRenderPipeline 仅 1 处 GetVkBuffer
+        AnsiString sline_src;
+        if (!ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"), sline_src))
+        {
+            Check(false, "BO-27 SimpleLineRenderPipeline.cpp 必须可读");
+            return;
+        }
+        Check(CountOccurrences(sline_src, "GetVkBuffer()") == 1,
+              "BO-27 SimpleLineRenderPipeline 仅允许 1 处注册期 BDA");
+
+        // 27d：GPUCullSystem DeclareShadowBuffer 间接路径已经句柄门控
+        AnsiString cull_src;
+        if (!ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_src))
+        {
+            Check(false, "BO-27 GPUCullSystem.cpp 必须可读");
+            return;
+        }
+        Check(CountOccurrences(cull_src, "GetIndirectVkBuffer(indirect_commands_handle_)") >= 1,
+              "BO-27 DeclareShadowBuffer 间接路径必须经 GetIndirectVkBuffer 门控");
+        Check(CountOccurrences(cull_src, "GetWindowData") == 0,
+              "BO-27 GPUCullSystem 零 GetWindowData");
+    }
 }//namespace
 
 int main()
@@ -2355,6 +2403,7 @@ int main()
     TestIndirectBufferAccessContract();
     TestConsumerMigrationContract();
     TestConsumerAssetContract();
+    TestConsumerAuditResiduals();
 
     if (g_failed != 0)
     {
