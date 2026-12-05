@@ -1,0 +1,130 @@
+{
+  "task": "rh4-buffer-consumer-migration",
+  "kind": "implementation",
+  "commit": "951164bc6a4485a98df7cffbadc923475c51679b",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": ""
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": ""
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": ""
+    },
+    {
+      "id": "rh4-buffer-family-indirect",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-family-indirect.json",
+      "commit": "fd2ade4df"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "CPUCullReferenceSystem 跨系统借用迁移至 MapDeviceBuffer/UnmapDeviceBuffer",
+      "evidence": "2be66769d 提交；BO-25 源码扫描 1×MapDeviceBuffer + 1×UnmapDeviceBuffer + 0×裸 Map",
+      "status": "met"
+    },
+    {
+      "item": "PipelineMaterialRenderer icb_mesh_tasks 绘制逃逸消除，经 GetIndirectVkBuffer 门控",
+      "evidence": "951164bc6 提交；BO-25 源码扫描 0×裸 GetVkBuffer + 1×GetIndirectVkBuffer + 2×IsValid 守卫",
+      "status": "met"
+    },
+    {
+      "item": "MaterialBatch 句柄字段声明 + Clear 复位 + GPUCullSystem 赋值",
+      "evidence": "BO-25 SegmentContains 验证 header/cpp/assignment 三处",
+      "status": "met"
+    },
+    {
+      "item": "GlobalSSBOBufferRegistry 等价契约：init-time 内部访问 + generation 失效",
+      "evidence": "5 处裸访问均为 CreatePool/DebugCapture/BDA-init/内部校验；Release 推进 instance_generation",
+      "status": "met"
+    },
+    {
+      "item": "Primitive/GeometryDataBuffer 等价契约：注册期缓存 + Geometry 生命周期绑定",
+      "evidence": "VKGeometry:924 BDA 注册期缓存；Primitive:96/143 vab_list 填充随 Geometry 注销失效",
+      "status": "met"
+    },
+    {
+      "item": "RootAddressPush 等价契约：逐调用新鲜 BDA 解析 + null 守卫 + 持久源缓冲",
+      "evidence": "fill lambda 每次 PushRootAddresses 调用时解析；if(gpu) null 守卫；源缓冲为系统生命周期",
+      "status": "met"
+    },
+    {
+      "item": "GpuUploadQueue/TextureManager 等价契约：任务级瞬态 + fence 同步",
+      "evidence": "staging buffer 按任务创建，GPU 完成后释放；无跨帧复用",
+      "status": "met"
+    },
+    {
+      "item": "BO-25 契约测试 9 断言，总计 520 项双配置通过",
+      "evidence": "27f0fe786 测试代码；ctest build + build-bridge exit 0",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/core/render/MaterialBatch.h",
+    "src/ecs/core/render/MaterialBatch.cpp",
+    "src/ecs/support/cull/GPUCullSystem.cpp",
+    "src/ecs/support/pipeline/PipelineMaterialRenderer.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "520 assertions (BO-25 +9); 2026-12-05T21:08"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "520 assertions bridge; 2026-12-05T21:08"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device; 2026-12-05T21:08",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "180 real device bridge; 2026-12-05T21:08",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "deliverables": [
+    "CPUCullReferenceSystem 跨系统 Map/Unmap 门控迁移",
+    "PipelineMaterialRenderer icb_mesh_tasks 句柄化门控绘制",
+    "MaterialBatch icb_mesh_tasks_handle 字段 + Clear 复位",
+    "BO-25 TestConsumerMigrationContract 9 断言",
+    "余下消费者等价契约审计文档（§15）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target ULRE.ECS.Core ULRE.ECS.Render TestBufferHandleLifecycle TestBufferRetireGPU -- /nologo /v:m",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T21:08:12",
+    "notes": "both configs exit 0; bridge tests covered in tests[]"
+  },
+  "notes": "有界残余：GeometryDataBuffer.vab_list 注册期缓存（动到基础功能，等价契约）；RootAddressPush 逐调用解析（等价契约）；DeclareShadowBuffer 指针逃逸（留待 consumer-audit）。"
+}

@@ -974,3 +974,51 @@ BO-24 共 15 断言（源码守卫/委托 3 + 运行期登记/借用/释放 7 + 
 | :981 GetGPUBuffer()->GetSize() | CPU 侧尺寸查询，非 GPU 值 | 不需门控 |
 | :3214 batch->icb_mesh_tasks | 公共 API MaterialBatch 指针逃逸 | rh4-buffer-consumer-migration |
 | DeclareShadowBuffer 指针逃逸 | 阴影系统接口待审计 | rh4-buffer-consumer-audit |
+
+
+## §15 rh4-buffer-consumer-migration：余下跨家族消费者迁移与等价契约
+
+### 15.1 已迁移的不安全逃逸
+
+| 子步 | 提交 | 变更 |
+|------|------|------|
+| 1 | `2be66769d` | CPUCullReferenceSystem 跨系统 visible_indices 借用 → MapDeviceBuffer/UnmapDeviceBuffer |
+| 2 | `951164bc6` | PipelineMaterialRenderer icb_mesh_tasks 绘制 → GetIndirectVkBuffer 门控；MaterialBatch 句柄字段 |
+
+### 15.2 余下消费者等价契约审计
+
+计划要求「遇到其他资源独立拥有而非 BufferManager 所有的情况，先建立明确的等价契约」。
+以下消费者经审计确认不存在逐帧不安全逃逸，其生命周期由既有机制保证：
+
+| 消费者 | 裸访问位置 | 等价契约 | 失效机制 |
+|--------|-----------|----------|----------|
+| GlobalSSBOBufferRegistry | :182/:214/:255/:476/:485 | init-time 内部访问；系统生命周期 | Release() 推进 instance_generation + InvalidateAll |
+| SSBOBufferRegistry | :109 | init-time null_row BDA | 系统生命周期 |
+| EnvironmentManager | :82/:108/:260 | 系统生命周期 UBO/segments | 系统 Shutdown 释放 |
+| VKGeometry (IBO BDA) | :924 | 注册期缓存至 MeshDrawParams pool row | Geometry 注销 → pool row 失效 |
+| Primitive/GeometryDataBuffer | :96/:143 | 注册期 vab_list 填充 | Geometry 生命周期绑定；注销即失效 |
+| LineRenderPipeline | :739 | 注册期 BDA 缓存至 pool row | pool->Write 覆写 + geometry 注销 |
+| SimpleLineRenderPipeline | :684 | 同上 | 同上 |
+| RootAddressPush | fill lambda | 逐调用新鲜 BDA 解析 + null 守卫 | 源缓冲为系统生命周期；MaterialBatch::Clear 置 null |
+| GpuUploadQueue | :662/:763/:885/:954/:1005/:1149/:1150 | 任务级瞬态 staging | fence 同步后释放；无跨帧复用 |
+| TextureManager2D/Cube/2DArray | 多处 | 任务级上传 staging | 同上 |
+
+### 15.3 不动基础功能的决策
+
+- `GeometryDataBuffer.vab_list`（VkBuffer*）是核心绘制批处理结构，含 `mem_compare` 排序。
+  改为句柄存储将波及整个 draw-batching 路径 ⇒ 动到基础功能，以等价契约收口。
+- `RootAddressPush` 是全局 push-constant 入口，签名改为句柄将波及所有渲染路径。
+  其 fill lambda 已逐调用解析（无长期缓存），null 守卫提供 fail-closed ⇒ 等价契约充分。
+- `Geometry::GetVkBuffer()` 唯一调用者为 Primitive.cpp 注册期填充，无逐帧 GPU 命令调用。
+
+### 15.4 有界残余
+
+| 残余 | 原因 | 归属 |
+|------|------|------|
+| GeometryDataBuffer.vab_list 裸 VkBuffer | 注册期缓存，动到基础功能 | 等价契约（§15.2） |
+| RootAddressPush IGPUBuffer* 参数 | 逐调用解析，动到基础功能 | 等价契约（§15.2） |
+| DeclareShadowBuffer 指针逃逸 | 阴影系统接口待审计 | rh4-buffer-consumer-audit |
+
+### 15.5 测试
+
+BO-25 `TestConsumerMigrationContract`：9 断言（源码扫描），总计 520 项双配置通过。
