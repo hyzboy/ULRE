@@ -291,7 +291,8 @@
         "rh2-dependencies",
         "rh2-registry-commit",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-primitive-consumers",

@@ -1271,3 +1271,84 @@ ResourceRetirementRing、VKRenderPass、TextureAssetTable、GlobalSSBOBufferRegi
 - **零窗口逃逸**：WorldGPUResources、TextRenderPipeline 零 `GetWindowData`。
 
 这补齐了 §20.5 遗留的 `GetUnleasedPeekCount() == 0` 运行时判据。
+
+## §22 rh4-geometry-owner — 几何资产代际身份表
+
+### 22.1 范围界定：两条所有权线，只动一条
+
+`GeometryAssetRegistry`（`assets` + `retiring`）是 R4 的资产所有权线，本次为它补上
+代际身份表。`GeometryManager`（`inc/hgl/graph/module/GeometryManager.h`）是**另一条
+遗留线**：`AutoIdObjectManager<GeometryID,Geometry>`，仍挂在 `GraphicsContext`、
+`ModelAsset`、`LoadStaticMesh` 上，文档明确禁止与 `GeometryAsset` 混用。
+它归 `rh4-model-owner` 与退休节点处置，**本节点不动**——否则会把「补身份」变成
+「重写几何所有权」，触发大规模改动退出条件。
+
+### 22.2 身份与所有权分离
+
+| 成员 | 职责 | 拥有载荷？ |
+|------|------|-----------|
+| `ValueArray<GeometryAsset*> assets` | **所有权真源**（创建、去重、销毁） | 是 |
+| `GenerationalSlotMap<GeometryAssetTag,GeometryAsset> slot_map` | **身份**（句柄↔对象、代际、借用计数） | 否（非拥有指针） |
+
+槽表登记的是调用方既有的堆对象，不复制也不销毁它。这样 `GeometryAsset` 的构造/析构
+语义完全不变，身份只是叠加的一层索引。
+
+### 22.3 唯一入表点 `RegisterAsset`
+
+`CreateUniqueFromSpec` 与 `GetOrLoad`（裸 `.geo` 分支）此前各自 `assets.Add(asset)`。
+现在两处都改为 `if(!RegisterAsset(asset)){delete asset;return nullptr;}`，
+`assets.Add` 在全文件**只出现一次**，且落在 `RegisterAsset` 内：
+
+1. `assets.Reserve(GetCount()+1)` —— 容量先备齐，提交之后不再分配；
+2. `ResourceRegistryTransaction::PrepareUnnamed(slot_map,asset)` —— 身份预留；
+3. `tx.Commit()` —— 提交被否决即失败；
+4. `assets.Add(asset)` + 遥测 `Publish`。
+
+任何一步失败 ⇒ 资产**没有**入表、也没有拿到句柄，所有权仍在调用方手里并由其销毁。
+不存在「身份已发、表里查不到」的窗口。
+
+### 22.4 失效顺序：先身份，后容器
+
+- `BeginRetire`：`DetachGeometryForRetire` → `DetachRetirePayload` →
+  **`InvalidateAssetIdentity(asset)`** → `retiring.Add(record)` → `assets.DeleteSwap(i)`。
+- `Clear`：`RetireAllowed` 门 → **`slot_map.InvalidateAll()`** → `delete asset` 循环 →
+  `assets.Clear()` → 排空退休。
+
+反过来的话，出表/销毁与消费方一次借用之间会出现「句柄仍有效、对象已没了」的窗口。
+`InvalidateAssetIdentity` 走 `FindHandle` + `Release`（槽表无单句柄 `Invalidate`）。
+
+### 22.5 域与清域
+
+两个构造入口共用 `InitHandleDomain()`，按 `ResourceKind::Geometry` 分配**独立注册域**：
+同类型两张表（或表销毁后重建）得到不同身份，跨表旧句柄确定地解析失败。
+析构 `Clear()` 后 `CloseDomain()`。`CloseHandles()` 走 `TryClose` 准入（幂等，
+`AlreadyClosed` 同样算成功），`SampleHandleOccupancy()` 只读普查；`Clear()` **不关闭域**。
+
+### 22.6 不提供无租约解析入口
+
+与 §21.3 删除 `ResolveIBO` 同一纪律：本表**不新增** `Resolve()` 之类裸指针窥探。
+生产唯一解析入口是带租约的 `BorrowGeometry()`（RAII，失败 `Get()==nullptr`），
+辅以 `IsGeometryHandleAlive` / `HandleOf` / `GetHandleStats`。
+`GetAssets()` / `FindByUri()` 的裸指针只在「同一次调用内、表未改动」前提下有效，
+跨帧持有必须换成句柄 + 借用。头文件零 `PeekForDiagnostics`。
+
+### 22.7 GO-1 契约（`TestGeometryAssetOwnership`，100 项）
+
+真实 `GeometryAsset` 入表必须有 Vulkan 设备，故分三层判定（与 BO 系列同法）：
+
+- **身份机制**（生产同一个 `GenerationalSlotMap<GeometryAssetTag,GeometryAsset>`，
+  载荷是空设备构造的真实 `GeometryAsset`）：两阶段登记、反查同源、借用期内
+  `ReleaseSlot` 返回 `DeferredUses` 且**身份立刻失效**而载荷仍安全、无借用时立即交还、
+  槽位复用必须换代且旧代际不得命中重建对象、`Abort` 回滚不留存活身份、
+  `InvalidateAll` 后反查为空且存活数归零。
+- **注册器 fail-closed**：空句柄/空资产/未入表对象一律无效；空域 `CloseHandles` 放行、
+  幂等返回 `AlreadyClosed`；两张表独立清域互不影响。
+- **源码契约**：唯一 `assets.Add`、两个创建入口都经 `RegisterAsset`、
+  `InvalidateAll` 先于 `delete`、`InvalidateAssetIdentity` 先于 `retiring.Add`、
+  域绑定一处实现 + 两个构造入口、析构 `CloseDomain`、头文件零 `PeekForDiagnostics`。
+
+### 22.8 验收
+
+Debug/Release 全量串行构建（`/m` 会触发 `ULRE.ECS.Render.lib` 的 LNK1235 并行竞争）；
+两配置 CPU 全量套件失败集合仍 ⊆ 既有 7 项；bridge 配置构建 + 测试通过；
+有界 GPU 验收经 ctest（数值 `--timeout`、真实设备）双配置通过。

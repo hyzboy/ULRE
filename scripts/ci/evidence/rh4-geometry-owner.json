@@ -1,0 +1,250 @@
+{
+  "task": "rh4-geometry-owner",
+  "kind": "implementation",
+  "commit": "5cc82cbb9aba4c02b76d9c3a145b39d27762bb32",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "GeometryHandle 登记：唯一入表点，身份与所有权同事务生效",
+      "evidence": "doc/resource-handle-r4-correction.md §22.3：assets.Add 全文件仅 1 处且落在 RegisterAsset 内；CreateUniqueFromSpec 与 GetOrLoad 两个创建入口均改为 if(!RegisterAsset(asset)){delete asset;return nullptr;}；GO-1 源码契约断言 assets.Add=1、if(!RegisterAsset(asset))=2",
+      "status": "met"
+    },
+    {
+      "item": "GeometryHandle 查找：带租约解析，反查与句柄同源，无无租约裸指针窥视入口",
+      "evidence": "§22.6：生产唯一解析入口 BorrowGeometry()（RAII，失败 Get()==nullptr），辅以 IsGeometryHandleAlive/HandleOf/GetHandleStats；头文件 PeekForDiagnostics 出现 0 次（GO-1 断言）；未新增 Resolve() 之类 peek",
+      "status": "met"
+    },
+    {
+      "item": "GeometryHandle 关闭：TryClose 准入、幂等、注册域独立",
+      "evidence": "§22.5：CloseHandles 走 TryClose（AlreadyClosed 同样算成功），SampleHandleOccupancy 只读普查；InitHandleDomain 一处实现 + 两个构造入口共用，析构 Clear() 后 CloseDomain()；GO-1 断言空域放行、幂等、两表独立清域互不影响",
+      "status": "met"
+    },
+    {
+      "item": "失败回滚：提交被否决或 Abort 后既不入表也不发句柄",
+      "evidence": "§22.3：Reserve→PrepareUnnamed→Commit→Add 顺序，任一步失败则资产未入表、未拿到句柄，所有权仍归调用方；GO-1 身份机制组断言 Abort 回滚不留存活身份、空句柄/空资产/未入表对象一律无效",
+      "status": "met"
+    },
+    {
+      "item": "对象/载荷重建的版本明确：槽位复用必须换代，旧代际不得命中重建对象",
+      "evidence": "§22.7 身份机制组：槽位复用换代且旧代际解析失败；借用期内 ReleaseSlot 返回 DeferredUses 且身份立刻失效而载荷仍安全；无借用时立即交还；InvalidateAll 后反查为空、存活数归零",
+      "status": "met"
+    },
+    {
+      "item": "所有卸载/替换入口进入同一状态真源：先身份失效，后容器出表/销毁",
+      "evidence": "§22.4：BeginRetire 中 InvalidateAssetIdentity 先于 retiring.Add 与 assets.DeleteSwap；Clear 中 slot_map.InvalidateAll() 先于 delete 循环与 assets.Clear()；全文件 assets 变更点恰 3 处（Add:83 / DeleteSwap:388 / Clear:535），GO-1 源码契约逐条钉住顺序",
+      "status": "met"
+    },
+    {
+      "item": "双配置（Debug/Release）全量构建与 CPU 套件、有界 GPU 验收",
+      "evidence": "Debug/Release 全量串行构建 0 次 LNK1235，仅剩 3 项既有无关失败；Debug CPU 套件 315/321（6 项失败）、Release 316/321（5 项失败），失败集合全部⊆既有 7 项历史失败；3 个真实设备 GPU 测试 ×2 配置 = 6 次全部 EXIT=0、零 SKIP",
+      "status": "met"
+    },
+    {
+      "item": "bridge 配置回归",
+      "evidence": "build-bridge Debug 构建 TestGeometryAssetOwnership + ULRE.SceneGraph 通过，ctest TestGeometryAssetOwnership 100 项全部通过",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/asset/GeometryAssetRegistry.h",
+    "src/SceneGraph/asset/GeometryAssetRegistry.cpp",
+    "src/ecs/tests/TestGeometryAssetOwnership.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryAssetOwnership$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "GO-1 契约 100 项全部通过，残留对象 0（直接运行 exe 复核计数）"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryAssetOwnership$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置 GO-1 契约 100 项全部通过，残留对象 0"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryAssetOwnership$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge 配置（ULRE_ENABLE_DEBUG_BRIDGE=ON）GO-1 契约 100 项全部通过"
+    },
+    {
+      "name": "TestGeometryAssetFile",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryAssetFile$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：.geo 资产文件加载/去重路径未回归"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：几何退休路径未回归（先身份失效后出表）"
+    },
+    {
+      "name": "TestGeometryPreset",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryPreset$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 配置：几何预设路径未回归"
+    },
+    {
+      "name": "TestGeometryAssetFile",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryAssetFile$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：.geo 资产文件加载/去重路径未回归"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryRetirement$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：几何退休路径未回归（先身份失效后出表）"
+    },
+    {
+      "name": "TestGeometryPreset",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryPreset$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 配置：几何预设路径未回归"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGPUModelComponents",
+      "command": "ctest --test-dir build -C Debug -R ^TestGPUModelComponents$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 模型组件/模板契约回归；该测试按设计不创建 graphics context（日志 graphics context is null），属 CPU 侧判定，真实设备路径由同组三个 *GPU 测试覆盖",
+      "device": "无 Vulkan 设备（CPU 侧模型契约，日志 graphics context is null）"
+    },
+    {
+      "name": "TestGPUModelTemplate",
+      "command": "ctest --test-dir build -C Debug -R ^TestGPUModelTemplate$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 模型组件/模板契约回归；该测试按设计不创建 graphics context（日志 graphics context is null），属 CPU 侧判定，真实设备路径由同组三个 *GPU 测试覆盖",
+      "device": "无 Vulkan 设备（CPU 侧模型契约，日志 graphics context is null）"
+    },
+    {
+      "name": "TestSubmissionEvidenceGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestSubmissionEvidenceGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestHotUnloadStressGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 有界 GPU 验收，日志零 SKIP，PhysicalDevice[AMD Radeon RX 6700 XT v1.4] Vulkan API 1.4",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGPUModelComponents",
+      "command": "ctest --test-dir build -C Release -R ^TestGPUModelComponents$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 模型组件/模板契约回归；该测试按设计不创建 graphics context（日志 graphics context is null），属 CPU 侧判定，真实设备路径由同组三个 *GPU 测试覆盖",
+      "device": "无 Vulkan 设备（CPU 侧模型契约，日志 graphics context is null）"
+    },
+    {
+      "name": "TestGPUModelTemplate",
+      "command": "ctest --test-dir build -C Release -R ^TestGPUModelTemplate$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 模型组件/模板契约回归；该测试按设计不创建 graphics context（日志 graphics context is null），属 CPU 侧判定，真实设备路径由同组三个 *GPU 测试覆盖",
+      "device": "无 Vulkan 设备（CPU 侧模型契约，日志 graphics context is null）"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/asset/GeometryAssetRegistry.h",
+    "src/SceneGraph/asset/GeometryAssetRegistry.cpp",
+    "src/ecs/tests/TestGeometryAssetOwnership.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestGeometryAssetOwnership ULRE.SceneGraph -- /nologo /v:m /m:1 /p:BuildInParallel=false",
+    "exit_code": 0,
+    "verified_at": "2026-12-05T23:36:31",
+    "notes": "另做 Debug/Release 全量串行构建（/m 会触发 ULRE.ECS.Render.lib 的 LNK1235 并行竞争，须 /m:1 /p:BuildInParallel=false）；两配置均仅剩 3 项既有无关失败：WasmCScriptHost_codegen MSB8066（reflect WinError 2）、src-evaluate 缺 sndfile.lib（Debug LNK1104 / Release LNK1181）、ALL_BUILD 聚合 MSB4181。bridge 配置另建 TestGeometryAssetOwnership ULRE.SceneGraph 通过。"
+  },
+  "notes": "范围收窄（已在 §22.1 记录并向用户汇报）：plan :1724 的「主要修改位置」列出 GeometryAssetRegistry/GeometryAsset/GeometryManager，本节点只动 GeometryAssetRegistry 与其测试。GeometryManager 是另一条遗留 AutoIdObjectManager<GeometryID,Geometry> 线，仍挂在 GraphicsContext.h:112/306/475、ModelAsset.h:294/313/320、LoadStaticMesh.h:41，归 rh4-model-owner 与退休节点处置；在本节点合并两条线会把「补身份」变成「重写几何所有权」，触发大规模改动退出条件。GeometryAsset 本身构造/析构语义未改（槽表登记非拥有指针，不复制不销毁载荷）。TestGPUModelComponents/TestGPUModelTemplate 名字含 GPU 但按设计不创建 graphics context，device 字段如实记录为无设备，真实设备 GPU 证据由 TestSubmissionEvidenceGPU/TestDeferredRetirementGPU/TestHotUnloadStressGPU 提供。"
+}
