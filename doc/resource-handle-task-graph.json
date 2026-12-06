@@ -607,6 +607,7 @@
     {
       "id": "rh5-range-allocations",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-dependencies",
         "rh4-buffer-refs",

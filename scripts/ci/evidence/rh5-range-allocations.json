@@ -1,0 +1,129 @@
+{
+  "task": "rh5-range-allocations",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "ff6e24180164e4a3be6a83fb988a9a4be15b78bf",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh4-buffer-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-refs.json",
+      "commit": "b8fe7377b872a1c0326bcb789a633f4513dac09b"
+    },
+    {
+      "id": "rh4-geometry-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-geometry-owner.json",
+      "commit": "5cc82cbb9aba4c02b76d9c3a145b39d27762bb32"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "连续性：AcquireRun(count) 返回的区间内第 i 行恒为 first+i 且全部 Active",
+      "evidence": "correction §36.2 RR-2/§36.4：真实设备上 AcquireRun(4) 后逐行 IsActive 且 row==first+i；TestRowRangeAllocationGPU 三配置通过",
+      "status": "met"
+    },
+    {
+      "item": "不重叠：两次已发放区间无交集",
+      "evidence": "correction §36.2 RR-3：range_a=[first_a,first_a+4) 与 range_b=[first_b,first_b+2) 断言无交集，第二段各行 Active",
+      "status": "met"
+    },
+    {
+      "item": "复用：整段归还后可再申请同样大小连续段，并优先复用刚归还的段",
+      "evidence": "correction §36.2 RR-4：ReleaseRun(first_b,2) 后活跃数下降，再次 AcquireRun(2) 得 first_c==first_b 且连续 Active",
+      "status": "met"
+    },
+    {
+      "item": "全有或全无：容量不足时整段拒绝，活跃行数一格不变（无半截回滚）",
+      "evidence": "correction §36.2 RR-5：已占用 6 行时 AcquireRun(64) 返回 InvalidRowID，GetActiveCount 保持不变",
+      "status": "met"
+    },
+    {
+      "item": "fail-closed：count 0 / 超容量 / 非法起点 / 越界起点一律拒绝且不改变状态",
+      "evidence": "correction §36.2 RR-6：AcquireRun(0)、AcquireRun(65)、ReleaseRun(InvalidRowID,2)、ReleaseRun(64,1) 全部失败，活跃数不变",
+      "status": "met"
+    },
+    {
+      "item": "预留行语义：发放行号全部 >= 预留行数，预留行按设计占位为 Active",
+      "evidence": "correction §36.2 RR-1/RR-7：创建后 GetActiveCount()==GetReservedRowCount()==1；任何发放首行 >= kReserved",
+      "status": "met"
+    },
+    {
+      "item": "重置：Reset 后回到未创建状态，申请被拒",
+      "evidence": "correction §36.2 RR-8：Reset() 后 IsReady()==false 且 AcquireRun(1)==InvalidRowID",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestRowRangeAllocationGPU.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestRowRangeAllocationGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：RR-1..RR-8 共 29 项断言全部通过（真实设备 AMD RX 6700 XT，标准 validation 全开）"
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestRowRangeAllocationGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：29 项断言全部通过（真实设备）"
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRowRangeAllocationGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：29 项断言全部通过（真实设备）"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：既有 CPU 契约回归（无效租约 fail-closed、Release 幂等、分配策略源码契约）"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：真机退休回归（行池/缓冲区退休次序）"
+    }
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestRowRangeAllocationGPU.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRowRangeAllocationGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T16:26:29",
+    "notes": "提交 ff6e24180 后重建 EXIT=0；Debug/Release/bridge 三配置 TestRowRangeAllocationGPU 逐项 ctest 全过（真实设备 AMD RX 6700 XT）；TestGlobalSSBORowRange 与 TestBufferRetireGPU 回归通过。"
+  },
+  "notes": "验证型节点（无生产代码改动）：源码复核确认 ActiveRowPool::AcquireRun 保证区间连续且全有或全无、ReleaseRun 对非法起点/越界/0 计数 fail-closed、GlobalSSBORowRangeLease 为 move-only RAII 且 Release 幂等（其 CPU 语义已由既有 TestGlobalSSBORowRange 覆盖）。缺口是没有真实设备证据：连续性/复用/整段回滚只有真机行池（CreateArenaBuffer+BDA+映射）成立。本步新增 TestRowRangeAllocationGPU（RR-1..RR-8，29 断言）在真实设备上钉住连续性、不重叠、归还后复用同段、容量不足整段回滚、非法参数拒绝、预留行不参与分配、Reset 回未创建态。测试要点：ActiveRowPool 的预留行按设计是 Active 的（Create 用 CreateActive 占位），故创建后活跃数 == 预留行数，而非 0。边界：行区间 GPU 退休（pin→CollectRecyclable）归 rh7-buffer-retire/rh7-texture-row-retire；注册表退休闸门联动归 rh5-bindless-slots/rh5-cull-history；跨帧版本与 ABA 归 rh5-wire-contract；custom_data 行身份归 rh5-custom-data。"
+}
