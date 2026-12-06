@@ -549,7 +549,8 @@
         "rh4-material-textures",
         "rh4-sampler-refs",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-inline-callers",

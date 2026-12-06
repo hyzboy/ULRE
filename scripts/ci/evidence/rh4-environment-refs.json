@@ -1,0 +1,105 @@
+{
+  "task": "rh4-environment-refs",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "31a1a52249eccc634ae36c6ce207603e15ba459b",
+  "prerequisites": [
+    {
+      "id": "rh4-buffer-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-refs.json"
+    },
+    {
+      "id": "rh4-material-textures",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-material-textures.json"
+    },
+    {
+      "id": "rh4-sampler-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-sampler-refs.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "环境侧不得跨帧持有裸纹理指针",
+      "evidence": "EnvironmentSystem 删除 sky_irradiance_tex / sky_prefilter_tex 两个 const graph::Texture * 成员（它们除了装载当次读格式之外无消费者）。ER-4 断言头文件中这两条声明已不存在，ER-5 断言实现里不再出现 sky_irradiance_tex",
+      "status": "met"
+    },
+    {
+      "item": "环境记录的必须是身份而不是 bindless 槽号",
+      "evidence": "新增 SkyTextureBinding，身份取 Texture::GetUniqueID()（进程级单调、永不复用），同时记录 bindless 槽、mip 级数与装载期格式。ER-3 在真实槽表上断言「释放后同槽重发必须换代、旧身份解析为空」，说明槽号不能当身份。ER-4 断言绑定四个字段齐备",
+      "status": "met"
+    },
+    {
+      "item": "绑定是否仍指向同一张贴图必须可判定，且判据单点",
+      "evidence": "新增 static IsBindingCurrent(binding, unique_id)：身份相同且槽有效才算当前。ER-1 断言同槽不同身份不算当前、同图不同槽仍属同一张图、槽无效与未绑定都不算当前；ER-4 断言该判据存在于头文件",
+      "status": "met"
+    },
+    {
+      "item": "装载器不得再向调用方交出裸指针，且绑定四项必须写实",
+      "evidence": "LoadSkyTexture 改为 bool LoadSkyTexture(uri, SkyTextureBinding *binding_out)，装载后写 unique_id/bindless/mips/format。ER-5 逐条断言四行赋值存在、*tex_out = texture 已消失、ER-4 断言新签名。装载时若同一张图的槽号被重新分配（身份相同但返回不同槽）记一条 Warning",
+      "status": "met"
+    },
+    {
+      "item": "消费点必须按绑定判断且销毁必须清空",
+      "evidence": "env_tex 由三枚绑定的 bindless 与预滤波 mips 组成；LDR 判据读 sky_irradiance_binding.format；provider 选择改判 IsBound()；DestroySkyEnvironment 清空三枚绑定。ER-5 对四处逐条断言；ER-2 断言默认构造即未绑定且不伪造 mip/格式",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h",
+    "src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp",
+    "src/ecs/tests/TestEnvironmentRefs.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestEnvironmentRefs",
+      "command": "ctest --test-dir build -C Debug -R ^TestEnvironmentRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：ER-1 绑定判据、ER-2 默认未绑定、ER-3 真实槽表槽号重发换代、ER-4 头文件契约、ER-5 实现契约全部通过"
+    },
+    {
+      "name": "TestEnvironmentRefs",
+      "command": "ctest --test-dir build -C Release -R ^TestEnvironmentRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestEnvironmentRefs",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestEnvironmentRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 EnvironmentSystem.h 改动后的第二配置验证"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h",
+    "src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp",
+    "src/ecs/tests/TestEnvironmentRefs.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestEnvironmentRefs",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:11:07",
+    "notes": "提交 31a1a5224 之后重建 EXIT=0；ULRE.ECS.Render 随之重建通过；build Debug、build Release、build-bridge Debug 三套 ctest 均通过。"
+  },
+  "notes": "本节点只改「环境怎么引用纹理」，不接管纹理生命周期：天空贴图仍由 TextureManager 按 URI 持有并可能被材质共用，环境不拥有它，因此刻意不注销它的 bindless 槽（注销会替别人销毁登记）。纹理被卸载后自动重注册归 rh6-* 流式任务。回归：唯一引用 EnvironmentSystem 的既有测试 TestCSMIncrementalPass 改动后仍可构建，其运行失败是 321 项基线里已记录的既有失败，本步未引入新失败（故不作为通过的测试条目登记）。"
+}
