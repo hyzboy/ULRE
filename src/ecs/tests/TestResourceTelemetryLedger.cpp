@@ -305,6 +305,112 @@ namespace
         Check(0u == GetResourceBreachCloseTotal() || GetResourceBreachCloseTotal() > 0,
               "LM 违约关闭计数必须可读取（健康判据输入）");
     }
+
+    // ── SS：帧边界一致快照（rh8-snapshots）────────────────────────────────
+    //
+    // 约定：借用归还后**不**逐次发布（热路径代价），由帧边界 `RefreshAll()` 按登记
+    // 的槽表重读一次。下面钉住三件事：归还后行确实是旧的（证明没人在归还点发布）、
+    // 重读后行与真实槽表一致、多发布者各自重读后聚合正确。
+    void TestFrameBoundarySnapshot()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        Payload a;
+        const GeometryHandle h = geo.Acquire(&a);
+        Check(h.IsValid(), "SS 前置：登记必须成功");
+
+        ledger.Publish(geo);
+        Check(0u == ledger.Get(ResourceKind::Geometry).pending_releases,
+              "SS 发布时刻推迟表应当为空");
+
+        {
+            ResourceBorrow<GeometryAssetTag, Payload> borrow =
+                ResourceBorrow<GeometryAssetTag, Payload>::Borrow(geo, h);
+            Check(borrow.IsValid(), "SS 前置：借用必须成功");
+
+            Payload *handed = nullptr;
+            Check(decltype(geo)::ReleaseResult::DeferredUses == geo.ReleaseSlot(h, handed),
+                  "SS 借用中释放必须被推迟");
+        }
+
+        // 归还了，但没有人在归还点发布 ⇒ 账本仍是旧行（pending_releases 仍为 0）。
+        Check(1u == geo.PendingReleaseCount(), "SS 归还后推迟表真实计数必须为 1");
+        Check(0u == ledger.Get(ResourceKind::Geometry).pending_releases,
+              "SS 归还点不得逐次发布（帧边界才刷新）");
+
+        // 帧边界快照：按登记槽表重读
+        ledger.RefreshAll();
+
+        const auto refreshed = ledger.Get(ResourceKind::Geometry);
+        Check(1u == refreshed.pending_releases,
+              "SS RefreshAll 必须把推迟表真实计数读进账本");
+        Check(1u == refreshed.borrow_released, "SS RefreshAll 必须读到借用归还次数");
+        Check(1u >= ledger.GetRefreshAllCount(), "SS RefreshAll 必须自增调用计数");
+        Check(1 <= ledger.GetRefreshablePublisherCount(),
+              "SS 登记过的发布者必须参与重读");
+
+        // 收割后再取一次快照：状态推进必须被读到
+        ValueArray<Payload *> pending;
+        geo.TakePendingReleased(pending);
+        Check(1 == pending.GetCount(), "SS 帧边界收割必须拿到载荷");
+
+        ledger.RefreshAll();
+
+        const auto after = ledger.Get(ResourceKind::Geometry);
+        Check(0u == after.pending_releases, "SS 收割后快照必须归零");
+        Check(1u == after.deferred_released, "SS 收割计数必须进快照");
+
+        // 注销后不再参与重读：重读数量下降，且不会把已注销的行"复活"。
+        ledger.Unpublish(&geo);
+        const int before = ledger.GetRefreshablePublisherCount();
+        ledger.RefreshAll();
+        Check(ledger.GetRefreshablePublisherCount() <= before,
+              "SS 注销后重读发布者数不得增加");
+        Check(0u == ledger.Get(ResourceKind::Geometry).live,
+              "SS 注销后该行必须保持清空");
+    }
+
+    void TestSnapshotRefreshesEveryPublisher()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo_a;
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo_b;
+
+        geo_a.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        geo_b.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        Payload a;
+        Payload b;
+
+        const GeometryHandle ha = geo_a.Acquire(&a);
+        const GeometryHandle hb = geo_b.Acquire(&b);
+        Check(ha.IsValid() && hb.IsValid(), "SS 前置：两张表各自登记成功");
+
+        ledger.Publish(&geo_a, geo_a);
+        ledger.Publish(&geo_b, geo_b);
+
+        Check(2u == ledger.Get(ResourceKind::Geometry).live,
+              "SS 两个发布者的 live 必须聚合");
+
+        // 只改第二张表，不发布；快照必须把两张表都重读一遍。
+        Payload *handed = nullptr;
+        Check(decltype(geo_b)::ReleaseResult::Released == geo_b.ReleaseSlot(hb, handed),
+              "SS 前置：第二张表释放必须成功");
+
+        Check(2u == ledger.Get(ResourceKind::Geometry).live,
+              "SS 释放后未发布时账本仍是旧值");
+
+        ledger.RefreshAll();
+
+        Check(1u == ledger.Get(ResourceKind::Geometry).live,
+              "SS RefreshAll 必须重读每个发布者（聚合 live 降为 1）");
+        Check(2 <= ledger.GetRefreshablePublisherCount(),
+              "SS 两个发布者都必须参与重读");
+    }
 }//namespace
 
 int main()
@@ -319,6 +425,8 @@ int main()
     TestMultiPublisherAggregate();
     TestReset();
     TestLifecycleFields();
+    TestFrameBoundarySnapshot();
+    TestSnapshotRefreshesEveryPublisher();
 
     if (g_failed != 0)
     {

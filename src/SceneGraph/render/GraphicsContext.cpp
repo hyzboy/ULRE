@@ -1,4 +1,5 @@
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKPhysicalDevice.h>
 #include <hgl/graph/module/GraphModuleManager.h>
@@ -973,6 +974,13 @@ namespace hgl::graph
 
         if (rt_manager)
             rt_manager->DrainDeferredTargets();
+
+        // ── 帧边界一致快照（rh8-snapshots）────────────────────────────────
+        //
+        // 借用归还与推迟收割都发生在槽表内部，那里拿不到账本；在归还点逐次发布会让
+        // 代价随借用次数线性增长。约定「归还后不发布」，由这里统一重读一次已登记
+        // 发布者的槽表统计 —— 读到的是「本帧收割做完」之后的同一时刻状态。
+        GetResourceTelemetryLedger().RefreshAll();
     }
 
     void GraphicsContext::OnResize(const VkExtent2D &extent)

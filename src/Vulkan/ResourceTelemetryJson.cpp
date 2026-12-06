@@ -58,6 +58,8 @@ namespace hgl::graph
             {"total_borrowed_slots", snapshot.total_borrowed_slots},
             {"breach_close", GetResourceBreachCloseTotal()},
             {"publisher_rejected", GetResourceTelemetryLedger().GetPublishRejected()},
+            {"snapshot_refresh_count", GetResourceTelemetryLedger().GetRefreshAllCount()},
+            {"snapshot_refreshable_publishers", GetResourceTelemetryLedger().GetRefreshablePublisherCount()},
             {"rows", rows}};
 
         return AnsiString(document.dump().c_str());

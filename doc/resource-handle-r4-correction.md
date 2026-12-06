@@ -3713,3 +3713,72 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 | Release | 同目标 Release | 1/1 通过 |
 | bridge | `ctest --test-dir build-bridge -C Debug -R ^TestModelStreamingRefs$` | 1/1 通过 |
 | 回归 | `TestModelAsset` / `TestModelAssetOwnership` / `TestModelStreamingSystem` / `TestModelAutoInstantiate` / `TestStaticMeshModelProgressive` / `TestPrimitiveHandleLifecycle` | 6/6 通过（`TestModelAutoInstantiate` 的断言已同步改成身份形式） |
+
+## 61. rh8-snapshots：帧边界一致快照
+
+### 61.1 缺口
+
+`rh8-lifecycle-metrics`（§55）把 12 个生命周期字段接进了账本，但**发布时机**仍是
+「创建/释放/关闭后各刷一次」（B0.4 冻结口径明确把借用归还后的发布时机留给本节点）。
+后果：
+
+- 借用归还、推迟收割都发生在槽表内部，那些路径拿不到账本 ⇒ 归还后账本仍然显示
+  「借用中」或「推迟表里还有载荷」，读数与真实状态偏离；
+- 若改在归还点逐次发布，代价随借用次数线性增长（借用是热路径，不可接受）；
+- 各发布者上一次推送的时刻彼此不同，`GetSnapshot()` 拼出来的行**不是同一时刻**的状态，
+  拿它判断「回收链是否推进」会误判。
+
+### 61.2 改动
+
+`inc/hgl/core/ResourceTelemetryLedger.h`：
+
+- 行填充收成单点 `FillRow`（`PublishFor` 与重读共用一份，避免两处口径漂移）；
+- `Publisher` 增加**重读凭据**：槽表地址、`bytes_per_slot`、按类型实例化的 `refresh`；
+  存槽表地址而不是行内容 —— 行内容是某一刻的拷贝，拿它当快照永远落后；
+- 新增 `RefreshAll()`：遍历已登记发布者重读一次统计并重建受影响大类；
+  代价是每个发布者一次 `GetStats()`（O(1)，上限 `kMaxPublishers`）；
+- 新增诊断计数 `GetRefreshAllCount()` / `GetRefreshablePublisherCount()`；
+- `Unpublish` 一并清掉重读凭据（注销后不得被"复活"）。
+
+`src/SceneGraph/render/GraphicsContext.cpp`：
+
+- `DrainDeferredResources()` 在所有推迟收割之后调用 `RefreshAll()`。这是帧边界唯一
+  收口点（主帧在 `WorldRenderRunner::FinishManagedFrame`，关闭前在 `Shutdown`），
+  因此读到的就是「本帧收割做完」之后的同一时刻状态。
+
+`src/Vulkan/ResourceTelemetryJson.cpp`：
+
+- `resource.get_metrics` 顶层追加 `snapshot_refresh_count` 与
+  `snapshot_refreshable_publishers`：调试侧据此判断快照是否真的在取，
+  以及有没有发布者登记（0 = 账本没人推，读数是空的）。
+
+### 61.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 借用归还点发布 | 不做（刻意） | 热路径，代价随借用次数线性增长 |
+| 「受影响 kind 增量重读」 | 可后续优化 | 当前全量重读 ≤64 个发布者、每次 O(1)；先正确再谈增量 |
+| 实体级（per-resource）快照 | `rh8-dangling-audit` | 需要 world 访问，账本只有按 kind 聚合 |
+| 协议 schema 版本化 | `rh9-schema` | 本步只加字段，不动 schema 版本 |
+
+### 61.4 验收用例
+
+`TestResourceTelemetryLedger` 追加两组（纯 CPU）：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| SS-1 行为 | 归还点不发布 ⇒ 账本仍是旧行（`pending_releases` 仍为 0）而槽表真实计数为 1；`RefreshAll()` 后账本读到真实计数、借用归还次数；收割后再取快照归零且收割计数进账本 |
+| SS-2 行为 | 两个发布者：只改第二张表不发布 ⇒ 账本仍是旧聚合值；`RefreshAll()` 后两张表都被重读，聚合 live 降为 1 |
+| SS-3 行为 | `Unpublish` 后不再参与重读（重读数量不增加），且该行保持清空；`RefreshAllCount` 递增 |
+
+### 61.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$` | 1/1 通过（含 SS-1..SS-3） |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$` | 1/1 通过 |
+| 协议 | `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$` | 1/1 通过（新字段不影响既有字段契约） |
+| 回归 | `TestDeferredDrainWiring` | Debug 与 bridge 均 1/1 通过（帧边界收口顺序未变，快照在收割之后） |
+
+> `TestResourceTelemetryJson` 只在 `ULRE_ENABLE_DEBUG_BRIDGE=ON` 时存在（协议实现由该
+> 开关门控），因此只能在 `build-bridge` 里验证 —— 与既有口径一致。

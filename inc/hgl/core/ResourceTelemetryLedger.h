@@ -82,12 +82,21 @@ namespace hgl
         /// 同一 `ResourceKind` 可能有多个发布者（例如每个 RenderPass 各有一张
         /// 管线槽表）。旧实现直接按 kind 覆盖，后发的把先发的顶掉，账本显示的
         /// live 只是「最后一个通道」的数。这里按键登记，读取时再聚合。
+        ///
+        /// `slots` / `refresh` 是「帧边界一致快照」所需的**重读凭据**（rh8-snapshots）：
+        /// 借用归还不逐次发布（每帧逐次代价过高），因此由 `RefreshAll()` 在帧边界
+        /// 按这里登记的槽表重读一次统计。存的是槽表地址而不是行内容 —— 行内容是
+        /// 某一刻的拷贝，拿它当快照永远落后于真实状态。
         struct Publisher
         {
             const void  *owner = nullptr;
             ResourceKind kind  = ResourceKind::Invalid;
             Row          row;
             bool         used  = false;
+
+            const void  *slots = nullptr;              ///< 槽表地址（重读用）
+            uint64       bytes_per_slot = 0;           ///< 估算占用口径
+            void       (*refresh)(Publisher &self) = nullptr;   ///< 按槽表重读本行
         };
 
         static constexpr int kMaxPublishers = 64;
@@ -95,6 +104,8 @@ namespace hgl
         Entry     entries[static_cast<int>(ResourceKind::Count)];
         Publisher publishers[kMaxPublishers];
         uint64    publish_rejected = 0;   ///< 发布者表满被拒次数（不静默丢数据）
+        int       refreshable_publishers = 0;   ///< 最近一次 RefreshAll 重读的发布者数
+        uint64    refresh_all_count = 0;        ///< RefreshAll 调用次数
 
         void Rebuild(const ResourceKind kind)
         {
@@ -188,6 +199,56 @@ namespace hgl
         }
 
         template<typename Tag, typename Payload>
+        static void FillRow(Row &row, const ResourceKind kind,
+                            const GenerationalSlotMap<Tag, Payload> &slots,
+                            const uint64 bytes_per_slot)
+        {
+            const auto stats = slots.GetStats();
+
+            row.kind            = kind;
+            row.live            = stats.live_count;
+            row.capacity        = stats.slot_count;
+            row.total_acquired  = stats.total_acquired;
+            row.total_released  = stats.total_released;
+            row.stale_resolve   = stats.stale_resolve_count;
+            row.generation_wrap = stats.generation_wrap_count;
+            row.rejected        = stats.reject_count;
+            row.estimated_bytes = bytes_per_slot
+                ? static_cast<uint64>(stats.live_count) * bytes_per_slot
+                : 0;
+            row.peak            = stats.live_count;
+
+            // 生命周期字段（rh8-lifecycle-metrics）：全部直接来自槽表统计，
+            // 发布者不需要额外参数（调用点签名不变）。
+            row.borrowed_slots        = stats.borrowed_count;
+            row.borrow_acquired       = stats.borrow_acquired;
+            row.borrow_released       = stats.borrow_released;
+            row.borrow_rejected       = stats.borrow_rejected;
+            row.borrow_rejected_stale = stats.borrow_rejected_stale;
+            row.borrow_rejected_closing = stats.borrow_rejected_closing;
+            row.blocked_release       = stats.blocked_release_count;
+            row.deferred_released     = stats.deferred_released;
+            row.pending_releases      = slots.PendingReleaseCount();
+            row.unleased_peek         = stats.unleased_peek_count;
+            row.reserved_slots        = stats.reserved_count;
+            row.registration_rejected = stats.registration_rejected;
+        }
+
+        template<typename Tag, typename Payload>
+        static void RefreshPublisher(Publisher &self)
+        {
+            const auto *slots = static_cast<const GenerationalSlotMap<Tag, Payload> *>(self.slots);
+
+            if (!slots)
+            {
+                self.refresh = nullptr;
+                return;
+            }
+
+            FillRow(self.row, self.kind, *slots, self.bytes_per_slot);
+        }
+
+        template<typename Tag, typename Payload>
         void PublishFor(const void *owner, const ResourceKind kind,
                         const GenerationalSlotMap<Tag, Payload> &slots,
                         const uint64 bytes_per_slot)
@@ -196,8 +257,6 @@ namespace hgl
 
             if (index <= 0 || index >= static_cast<int>(ResourceKind::Count))
                 return;
-
-            const auto stats = slots.GetStats();
 
             Publisher *free_slot = nullptr;
             Publisher *target    = nullptr;
@@ -235,38 +294,64 @@ namespace hgl
                 target->row   = Row();
             }
 
-            target->row.kind            = kind;
-            target->row.live            = stats.live_count;
-            target->row.capacity        = stats.slot_count;
-            target->row.total_acquired  = stats.total_acquired;
-            target->row.total_released  = stats.total_released;
-            target->row.stale_resolve   = stats.stale_resolve_count;
-            target->row.generation_wrap = stats.generation_wrap_count;
-            target->row.rejected        = stats.reject_count;
-            target->row.estimated_bytes = bytes_per_slot
-                ? static_cast<uint64>(stats.live_count) * bytes_per_slot
-                : 0;
-            target->row.peak            = stats.live_count;
+            // 行内容按槽表重读（单一实现：`FillRow`）。登记重读凭据 ——
+            // 帧边界快照要按它们重读一遍，见 `RefreshAll()`。
+            FillRow(target->row, kind, slots, bytes_per_slot);
 
-            // 生命周期字段（rh8-lifecycle-metrics）：全部直接来自槽表统计，
-            // 发布者不需要额外参数（调用点签名不变）。
-            target->row.borrowed_slots        = stats.borrowed_count;
-            target->row.borrow_acquired       = stats.borrow_acquired;
-            target->row.borrow_released       = stats.borrow_released;
-            target->row.borrow_rejected       = stats.borrow_rejected;
-            target->row.borrow_rejected_stale = stats.borrow_rejected_stale;
-            target->row.borrow_rejected_closing = stats.borrow_rejected_closing;
-            target->row.blocked_release       = stats.blocked_release_count;
-            target->row.deferred_released     = stats.deferred_released;
-            target->row.pending_releases      = slots.PendingReleaseCount();
-            target->row.unleased_peek         = stats.unleased_peek_count;
-            target->row.reserved_slots        = stats.reserved_count;
-            target->row.registration_rejected = stats.registration_rejected;
+            target->slots          = &slots;
+            target->bytes_per_slot = bytes_per_slot;
+            target->refresh        = &RefreshPublisher<Tag, Payload>;
 
             Rebuild(kind);
         }
 
     public:
+
+        /**
+         * 帧边界一致快照（rh8-snapshots）：按已登记发布者的槽表**重读**一遍统计。
+         *
+         * 为什么需要：借用归还、推迟收割都发生在槽表内部，那些路径拿不到账本，
+         * 若在那里逐次发布，代价随借用次数线性增长（热路径上是不可接受的）。
+         * 因此约定「归还后不发布」，由帧边界统一重读一次 —— 读到的就是
+         * 「本帧所有推迟收割已做完」之后的真实状态，而不是各发布者上一次推送时刻
+         * 拼起来的、彼此不同步的旧行。
+         *
+         * 代价：每个已登记发布者一次 `GetStats()`（O(1)），上限 `kMaxPublishers`。
+         */
+        void RefreshAll()
+        {
+            bool touched[static_cast<int>(ResourceKind::Count)] = {};
+
+            int refreshed = 0;
+
+            for (int i = 0; i < kMaxPublishers; ++i)
+            {
+                Publisher &p = publishers[i];
+
+                if (!p.used || !p.refresh)
+                    continue;
+
+                p.refresh(p);
+
+                touched[static_cast<int>(p.kind)] = true;
+                ++refreshed;
+            }
+
+            for (int i = 1; i < static_cast<int>(ResourceKind::Count); ++i)
+            {
+                if (touched[i])
+                    Rebuild(static_cast<ResourceKind>(i));
+            }
+
+            refreshable_publishers = refreshed;
+            ++refresh_all_count;
+        }
+
+        /// 最近一次 `RefreshAll()` 实际重读的发布者数（诊断：0 = 没有任何发布者登记）
+        int GetRefreshablePublisherCount() const { return refreshable_publishers; }
+
+        /// `RefreshAll()` 被调用的次数（诊断：帧边界是否真的在取快照）
+        uint64 GetRefreshAllCount() const { return refresh_all_count; }
 
         /**
          * 用一张代际槽表的统计刷新某资源大类（单发布者 / 兼容入口）。
@@ -309,9 +394,12 @@ namespace hgl
 
                 const ResourceKind kind = p.kind;
 
-                p.used  = false;
-                p.owner = nullptr;
-                p.row   = Row();
+                p.used     = false;
+                p.owner    = nullptr;
+                p.row      = Row();
+                p.slots    = nullptr;
+                p.refresh  = nullptr;
+                p.bytes_per_slot = 0;
 
                 Rebuild(kind);
             }
