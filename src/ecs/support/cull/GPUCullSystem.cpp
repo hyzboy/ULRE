@@ -160,14 +160,14 @@ namespace hgl::ecs
         // 幂等：每个成员释放后置空，Shutdown 与析构可重复进入（ECSContext 的 active
         // 路径先调 Shutdown 再销毁系统对象，析构里的调用此时全是空操作）。
         //
-        // compute_pipeline_ 的所有权：`ShaderProgramManager::CreateComputePipeline` 走的是
-        // `device->CreateComputePipeline()` 的裸 new（owns_pipeline_layout=true，专用
-        // VkPipelineLayout 随它一起销毁）。ShaderProgramManager 只缓存 **ShaderModule**，
-        // **不缓存也不持有** ComputePipeline ⇒ 必须由这里 delete，否则 VkPipeline 与
-        // VkPipelineLayout 双双泄漏（旧注释「由 MaterialManager 管理」是错的）。
+        // compute_pipeline_ 的所有权（rh4-compute-pipeline）：由 ShaderProgramManager 拥有，
+        // 创建时即发放代际身份。本系统只断引用，**不得** delete —— 否则管理器在
+        // Release() 里会二次销毁。需要提前释放时调 DestroyComputePipeline（借用中会被拒绝）。
+        // 旧注释写的「必须由这里 delete」与 ClusterCutProbe / ClusterWorkItemGen 的
+        // 「归 ShaderProgramManager 所有」互相矛盾，正是两条约定并存导致的泄漏/双重释放风险。
         const bool had_pipeline = (compute_pipeline_ != nullptr);
-        SAFE_CLEAR(compute_pipeline_);
-        SAFE_CLEAR(hzb_compute_pipeline_);
+        compute_pipeline_ = nullptr;
+        hzb_compute_pipeline_ = nullptr;
 
         // 派发资源显式释放（T3g 泄漏修复的另一半：与 CreateDispatchResources 一次
         // new 对应；fence/cmd 的最终归属由 DeviceQueue/DeviceBuffer 析构链处理）
@@ -419,6 +419,20 @@ namespace hgl::ecs
         }
 
         const AnsiString kProgramName("GPUCullSystem.Pipeline");
+
+        // 重入保护（rh4-compute-pipeline）：管线归 ShaderProgramManager 所有，覆盖指针前
+        // 必须先把旧管线交回，否则管理器表里会累积再也无人引用的孤儿（借用中会被拒绝，
+        // 此时管理器仍持有它，由 Release()/帧边界收割）。
+        if (compute_pipeline_)
+        {
+            shader_manager->DestroyComputePipeline(compute_pipeline_);
+            compute_pipeline_ = nullptr;
+        }
+        if (hzb_compute_pipeline_)
+        {
+            shader_manager->DestroyComputePipeline(hzb_compute_pipeline_);
+            hzb_compute_pipeline_ = nullptr;
+        }
 
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
         // 开发形态：GLSL 单源是唯一事实源，现编并顺手把 SPV 烘焙进 shader-cache。

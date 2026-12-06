@@ -239,6 +239,10 @@ bool SelectCurrentScenePassProfileRequest(
 
 GRAPH_MODULE_CONSTRUCT(ShaderProgramManager)
 {
+    // compute 管线身份表：独立注册域 ⇒ 管理器重建后旧句柄必然解析失败，
+    // 不会在同址新表里静默命中另一条管线（rh4-compute-pipeline）。
+    compute_pipeline_slots.BindDomain(
+        GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
 }
 
 void ShaderProgramManager::Release()
@@ -249,6 +253,32 @@ void ShaderProgramManager::Release()
 
     shader_program_cache.Clear();
     variant_program_cache.Clear();
+
+    // compute 管线（rh4-compute-pipeline）：管理器是唯一所有者。
+    //
+    // 必须先回收管线、再销毁 ShaderModule 与 layout —— 管线依赖两者；
+    // 关闭走原子「准入关闭 + 载荷移交」，借用中的载荷按 fail-closed 保留
+    // （宁可关停期泄漏，也不 UAF）。旧实现完全不管这些管线，等 VkDevice 销毁时
+    // 由驱动报 VUID-05137。
+    {
+        ComputePipelineSlotMap::CloseBlockers blockers;
+        ValueArray<ComputePipeline *> alive;
+
+        const ComputePipelineSlotMap::CloseResult result =
+            compute_pipeline_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
+
+        for (int i = 0; i < alive.GetCount(); ++i)
+            delete alive[i];
+
+        if (result == ComputePipelineSlotMap::CloseResult::BlockedByUses)
+        {
+            GLogWarning(u8"[ShaderProgramManager] 关闭时仍有 %u 条 compute 管线被借用；"
+                        u8"余下载荷按 fail-closed 保留（不 UAF，仅关停期泄漏）",
+                        blockers.borrow_slots);
+        }
+
+        DrainDeferredComputePipelines();
+    }
 
     ValueArray<ShaderModule *> shader_modules;
     shader_module_cache.GetValues(shader_modules);
@@ -477,9 +507,76 @@ ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString &na
     ComputePipeline *cp=device->CreateComputePipeline(name,*sm,layout,true);
 
     if(!cp)
+    {
         vkDestroyPipelineLayout(device->GetDevice(),layout,nullptr);
+        return(nullptr);
+    }
+
+    // 身份发放是创建的一部分：失败则销毁本次新建（连同专用 layout），不留
+    // 「有对象无身份」的半登记 —— 否则它永远不会被 Release() 回收。
+    if(!compute_pipeline_slots.Acquire(cp).IsValid())
+    {
+        GLogError(u8"[ShaderProgramManager] compute 管线身份分配失败，创建回滚: %s",name.c_str());
+        delete cp;
+        return(nullptr);
+    }
 
     return(cp);
+}
+
+bool ShaderProgramManager::ReleaseComputePipeline(const ComputePipelineHandle handle)
+{
+    if (!handle.IsValid())
+        return false;
+
+    ComputePipeline *payload = nullptr;
+
+    switch (compute_pipeline_slots.ReleaseSlot(handle, payload))
+    {
+        case ComputePipelineSlotMap::ReleaseResult::Released:
+            delete payload;
+            return true;
+
+        case ComputePipelineSlotMap::ReleaseResult::DeferredUses:
+            return true;    // 身份已失效，载荷等借用归还后由 DrainDeferredComputePipelines 收割
+
+        default:
+            return false;
+    }
+}
+
+bool ShaderProgramManager::DestroyComputePipeline(ComputePipeline *cp)
+{
+    if (!cp)
+        return false;
+
+    const ComputePipelineHandle handle = compute_pipeline_slots.FindHandle(cp);
+
+    if (!handle.IsValid())
+    {
+        GLogError(u8"[ShaderProgramManager] DestroyComputePipeline：管线不属于本管理器，拒绝销毁");
+        return false;
+    }
+
+    // 借用中整体拒绝：与 RenderTarget 同口径 —— 调用方还能按句柄表达「我还要它」，
+    // 而「先失效再推迟」会让它失去这种表达。
+    if (compute_pipeline_slots.BorrowCountOf(handle) != 0)
+    {
+        GLogWarning(u8"[ShaderProgramManager] 拒绝销毁正在被借用的 compute 管线（borrow=%u）",
+                    compute_pipeline_slots.BorrowCountOf(handle));
+        return false;
+    }
+
+    return ReleaseComputePipeline(handle);
+}
+
+void ShaderProgramManager::DrainDeferredComputePipelines()
+{
+    ValueArray<ComputePipeline *> pending;
+    compute_pipeline_slots.TakePendingReleased(pending);
+
+    for (int i = 0; i < pending.GetCount(); ++i)
+        delete pending[i];
 }
 
 ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiString &name,

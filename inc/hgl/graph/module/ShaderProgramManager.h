@@ -5,6 +5,8 @@
 #include<hgl/graph/module/ShaderStageModuleCache.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/VKShaderModule.h>
+#include<hgl/core/GenerationalSlotMap.h>
+#include<hgl/core/ResourceBorrow.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ObjectManager.h>
 
@@ -12,6 +14,9 @@ namespace hgl::graph{
 
 class GeometryVertexFormat;
 class ComputePipeline;
+
+/// compute 管线身份（与图形管线同一资源大类 `Pipeline`，域独立）。
+using ComputePipelineHandle = ResourceHandle<PipelineTag>;
 
 namespace mtl
 {
@@ -177,10 +182,12 @@ public: //Compute
      * 用户数据一律走 BDA：push constant 里下发 buffer 设备地址，shader 侧用
      *   layout(buffer_reference, ...) 解引用——不再有第三集用户描述符集
      *  push constant：COMPUTE stage、offset 0、大小由 push_constant_size 指定（≤128B，spec 保证值）
-     * 返回的 ComputePipeline 由调用方 delete（析构时连带销毁专用 layout，不影响共享全局 layout）
      *
-     * 仅在生成器在编时有意义：它现编 GLSL，并把结果顺手烘焙进 shader-cache，
-     * 使同一份工程代码在开发形态跑一次就留下发行形态要用的 compute 产物。
+     * **所有权（rh4-compute-pipeline）**：管线归本管理器所有，创建时即发放代际身份。
+     * 调用方**不得** delete；不再使用时用 `DestroyComputePipeline()` 交回（借用中会被拒绝），
+     * 或直接丢弃指针由 `Release()` 统一回收。历史上这里写的是「由调用方 delete」，
+     * 而 ClusterCutProbe / ClusterWorkItemGen 已按「归管理器所有」只断引用，
+     * 两种约定并存 ⇒ 一边泄漏、一边潜在 double free。
      */
     ComputePipeline *CreateComputePipeline(const AnsiString &name,
                                            const AnsiString &glsl_source,
@@ -197,6 +204,60 @@ public: //Compute
      */
     ComputePipeline *CreateComputePipelineFromCache(const AnsiString &name,
                                                     const uint32_t push_constant_size = 0);
+
+public: //Compute 身份与借用（rh4-compute-pipeline）
+
+    /// compute 管线身份表：与图形管线共用 `PipelineTag`（同一资源大类），
+    /// 但域独立 —— 图形管线身份在各自的 `RenderPass` 里，compute 管线归本管理器。
+    using ComputePipelineSlotMap = GenerationalSlotMap<PipelineTag,ComputePipeline>;
+    using ComputePipelineBorrow  = ResourceBorrow<PipelineTag,ComputePipeline>;
+
+    /// 管线 → 身份；不在本管理器内返回无效句柄。
+    ComputePipelineHandle HandleOfComputePipeline(const ComputePipeline *cp) const
+    {
+        return compute_pipeline_slots.FindHandle(cp);
+    }
+    bool IsComputePipelineAlive(const ComputePipelineHandle handle) const
+    {
+        return compute_pipeline_slots.IsAlive(handle);
+    }
+
+    /// 诊断用无租约解析（计入 unleased_peek）：不得跨帧持有返回值。
+    ComputePipeline *ResolveComputePipelineForDiagnostics(const ComputePipelineHandle handle)
+    {
+        return handle.IsValid() ? compute_pipeline_slots.PeekForDiagnostics(handle) : nullptr;
+    }
+
+    /// 生产解析入口：借用期内即使被销毁，载荷也推迟到归还后才回收。
+    ComputePipelineBorrow BorrowComputePipeline(const ComputePipelineHandle handle)
+    {
+        return ComputePipelineBorrow::Borrow(compute_pipeline_slots, handle);
+    }
+
+    /// 按身份销毁：身份立即失效；有借用则推迟，无借用当场销毁。
+    /// @return true = 已受理（含推迟）；false = 身份无效/槽位不可关闭
+    bool ReleaseComputePipeline(const ComputePipelineHandle handle);
+
+    /**
+     * 按指针销毁（消费者关闭路径用）。
+     *
+     * @return true = 已受理；false = 不属于本管理器、或仍有借用未归还（此时**不改任何状态**，
+     *         调用方应在借用退出后重试，或在模块 `Release()` 时统一回收）
+     */
+    bool DestroyComputePipeline(ComputePipeline *cp);
+
+    /// 取走借用已归还的推迟载荷并销毁（帧边界调用）。
+    void DrainDeferredComputePipelines();
+
+    uint32 GetComputePipelineLiveCount() const
+    {
+        return static_cast<uint32>(compute_pipeline_slots.GetStats().live_count);
+    }
+
+private:
+
+    /// compute 管线身份表（拥有载荷）。构造时绑定独立注册域。
+    ComputePipelineSlotMap compute_pipeline_slots;
 
 private:
     /** 拿 ShaderModule 之后的公共尾段：layout → VkPipeline。两条 compute 路径（现编/查表）

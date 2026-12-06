@@ -3142,3 +3142,61 @@ using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
 | `ReleasePipeline` 无生产调用者 | 通道内单条管线释放只在测试中发生 | `rh7-pass-retire`（随 `MaterialRuntimePipelineTable` 淘汰接线） |
 | 通道存活期的 `DrainDeferredPipelines` 调用点 | 未接线；通道析构时才原子关闭并回收 | `rh7-pass-retire` |
 | `rh4-target-consumers` 尚未按句柄消费 | `IRenderTarget*` 全仓约 125 处 | `rh4-target-consumers` |
+
+## 51. rh4-compute-pipeline：compute 管线身份与管理器所有权
+
+### 51.1 缺陷：所有权约定自相矛盾
+
+`ShaderProgramManager::BuildComputePipeline` 直接 `device->CreateComputePipeline()` 建裸对象，
+头文件注释写「返回的 ComputePipeline 由调用方 delete」；而两个消费者写的是相反的约定：
+
+| 位置 | 原文 | 实际行为 |
+|---|---|---|
+| `GPUCullSystem::Shutdown` | 「不缓存也不持有 ⇒ 必须由这里 delete」 | `SAFE_CLEAR(compute_pipeline_)` |
+| `ClusterCutProbe::Shutdown` | 「pipeline 由 ShaderProgramManager 拥有…不在这里 delete」 | 只置空 |
+| `ClusterWorkItemGen::Shutdown` | 「管线归 ShaderProgramManager 所有，这里只断引用」 | 只置空 |
+
+管理器实际**不持有也不销毁**任何 compute 管线。于是 `ClusterCutProbe`（3 条）与
+`ClusterWorkItemGen`（1 条）的管线永久泄漏到 `vkDestroyDevice`；而一旦有人在别处
+按注释 delete，就会与 `GPUCullSystem` 的写法冲突成双重释放。
+
+### 51.2 改动
+
+- **身份**：`ComputePipelineSlotMap`（`GenerationalSlotMap<PipelineTag,ComputePipeline>`）
+  绑定独立注册域。与图形管线共用 `PipelineTag`（同一资源大类），但域独立 ——
+  图形管线身份在各 `RenderPass` 内，compute 管线归本管理器，跨域句柄不会互撞。
+  创建即「建对象 + 发放身份」一步：身份分配失败则销毁本次新建（连带专用
+  `VkPipelineLayout`），不留「有对象无身份」的半登记（那种对象永远不会被回收）。
+- **销毁**：
+  - `ReleaseComputePipeline(handle)`：身份立即失效；无借用当场销毁，有借用推迟。
+  - `DestroyComputePipeline(cp)`：按指针，借用中**整体拒绝且不改状态**（与
+    `RenderTargetManager::Destroy` 同口径），供消费者关闭路径使用。
+  - `Release()`：先原子关闭 compute 身份域并销毁无借用载荷，**再**销毁
+    `ShaderModule` 与共享 layout —— 管线依赖两者，顺序反了就是 UAF。
+- **消费者**：
+  - `GPUCullSystem::Shutdown` 不再 delete，只断引用；
+  - `GPUCullSystem::CreateComputePipeline` 重入时先把旧管线交回管理器（否则表里
+    累积无人引用的孤儿）；
+  - `ClusterCutProbe` / `ClusterWorkItemGen` 保持「只断引用」，现在这条注释才成立。
+
+### 51.3 边界
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 消费方改用句柄 + 借用记录期 | `rh6-compute` / `rh7-compute-retire` | 本步提供身份/借用入口，消费者仍按指针使用 |
+| 借用归还后的收割生产接线 | 本步已提供 `DrainDeferredComputePipelines`；帧边界接入归 `rh8-snapshots` 之前的指标接线或 `rh7-compute-retire` | 与 B0.2 同构，但当前没有「通道存活期释放 compute 管线」的生产路径 |
+| `ClusterCutProbe` / `ClusterWorkItemGen` 的重入清理 | 未加 | 二者 Init 只走一次；重复 Init 会覆盖指针（管理器仍持有旧对象，不会 UAF，但会短暂累积） |
+
+### 51.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestComputePipelineOwnership$` | 1/1 通过（公共头 `ShaderProgramManager.h` 的第二配置） |
+| 模块构建 | `ULRE.SceneGraph`、`ULRE.ECS.Render` Debug | 通过 |
+
+`TestComputePipelineOwnership`：CP-1 行为（身份解析、借用中销毁推迟且不交出、归还后
+恰好交出一份、重复收割不重复交出）；CP-2 契约（身份表与借用类型、创建发放身份与
+失败回滚、`Release` 用原子关闭+移交且先于 `ShaderModule` 回收、`Destroy` 借用中整体拒绝、
+三个消费者都不 delete）。

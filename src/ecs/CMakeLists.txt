@@ -659,6 +659,9 @@ add_ecs_test(TestFontSourceOwnership tests/TestFontSourceOwnership.cpp)
 # rh-deferred-drain-wiring：借用归还后推迟载荷的收割语义与帧边界/关闭前接线（纯 CPU）。
 add_ecs_test(TestDeferredDrainWiring tests/TestDeferredDrainWiring.cpp)
 
+# rh4-compute-pipeline：compute 管线身份、借用与管理器所有权（纯 CPU）。
+add_ecs_test(TestComputePipelineOwnership tests/TestComputePipelineOwnership.cpp)
+
 # rh8-source-ledger：资源来源账本（纯 CPU，运行期语义）。
 add_ecs_test(TestResourceSourceLedger tests/TestResourceSourceLedger.cpp)
 
@@ -1863,6 +1866,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestDeferredDrainWiring
         PROPERTIES LABELS "ecs;resource_handle;lifecycle" TIMEOUT 60)
+
+    # rh4-compute-pipeline：compute 管线身份/借用/管理器所有权（读源码做契约校验）
+    add_test(
+        NAME TestComputePipelineOwnership
+        COMMAND TestComputePipelineOwnership
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestComputePipelineOwnership
+        PROPERTIES LABELS "ecs;resource_handle;compute" TIMEOUT 60)
 
     # 延迟退役队列（P3-1）
     add_test(
