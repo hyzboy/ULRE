@@ -1,0 +1,112 @@
+{
+  "task": "rh4-render-pass",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "2e8c63eb57766e7e18a095e77308340c13018a5f",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "注册往返：同一渲染缓冲格式（键相同）重复获取返回同一实例，键由格式/布局派生而非地址",
+      "evidence": "correction §33.1/§33.4 RP-3 TestKeyIsFormatDerived：键名按 RenderPass_%d_%d_%u_%u_%u 生成，读深度格式/颜色布局/颜色附件数/subpass 数；键生成段内无 reinterpret_cast、无 (uintptr_t)；命中分支 if(RenderPassList.Get(key,rp)) return rp 保持不变",
+      "status": "met"
+    },
+    {
+      "item": "失败回滚：创建失败不进入缓存（不留空条目、不把瞬时失败固化为永久不可用），可原地重试",
+      "evidence": "correction §33.2/§33.4 RP-1 TestFailureNotAdmitted：创建 → if(!rp) 失败守卫 → RenderPassList.Add(key,rp) 的顺序被断言固定；失败分支含 return nullptr 与 Failed to create RenderPass 诊断；全文件 RenderPassList.Add(key,rp) 唯一",
+      "status": "met"
+    },
+    {
+      "item": "登记冲突：不泄漏本次新建实例，回退到既有实例，不产生同键双实例",
+      "evidence": "correction §33.4 RP-2 TestConflictDoesNotLeak：if(!RenderPassList.Add(key,rp)) 分支含 if(RenderPassList.Get(key,existing))、delete rp;、return existing; 三步",
+      "status": "met"
+    },
+    {
+      "item": "关闭/重建：Release() 逐条销毁全部缓存实例后清表，单点销毁无重复 delete",
+      "evidence": "correction §33.4 RP-4 TestReleaseAndTracking：Release() 体内 delete kv.second; 后 RenderPassList.Clear();，全文件 delete kv.second; 仅出现一次",
+      "status": "met"
+    },
+    {
+      "item": "调试追踪与身份一致：TrackObject 只在成功准入之后调用",
+      "evidence": "correction §33.2/§33.4 RP-4：REQUIRED 顺序 RenderPassList.Add(key,rp) 早于 GetDevice()->TrackObject(",
+      "status": "met"
+    },
+    {
+      "item": "诊断准确：创建失败与登记失败不再混为同一错误信息",
+      "evidence": "correction §33.1 第 3 点 + §33.4 RP-1：失败分支消息为 Failed to create RenderPass '%s'，不再打印 add_success",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/SceneGraph/module/RenderPassManager.cpp",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：RP-1..RP-4 共 21 项断言全部通过（新增准入契约测试，纯 CPU 无设备）"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：21 项断言全部通过"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：21 项断言全部通过"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：同层缓存代际校验回归（管线缓存值带句柄语义）"
+    }
+  ],
+  "deliverables": [
+    "src/SceneGraph/module/RenderPassManager.cpp",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRenderPassOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T16:07:12",
+    "notes": "提交 2e8c63eb5 后重建 EXIT=0；Debug/Release/bridge 三配置 TestRenderPassOwnership 逐项 ctest 全过，TestPipelineHandleLifecycle（Debug）回归通过。"
+  },
+  "notes": "收口型节点：键本身已由渲染缓冲格式/布局派生（非地址），inventory 记的「解析依赖存活 pass」属消费方问题（rh4-target-owner / rh7-pass-retire）。本步收口准入段三个缺陷：创建失败仍 Add(key,nullptr) 导致该 key 恒命中 nullptr（瞬时失败被固化为永久不可用且无法重试）、登记冲突时新建实例既不返回也不释放（泄漏）、失败诊断混入 add_success。改法为三段式（失败不入缓存 / 冲突删新建回退既有 / TrackObject 移到成功之后）。未加运行时用例的理由：vkCreateRenderPass 失败无法在进程内可靠注入，无效格式在 IsColorAttachmentOptimal 预检即被拒，走不到登记段；故用准入顺序 + 唯一登记点 + 冲突分支结构的契约钉死。边界：通道整体释放后的消费方裸指针归 rh4-target-owner/rh7-pass-retire；在飞帧保活需 R6 真实提交证据。"
+}

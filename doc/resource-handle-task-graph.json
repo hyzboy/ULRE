@@ -442,6 +442,7 @@
     {
       "id": "rh4-render-pass",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-dependencies",
         "rh2-registry-commit",
