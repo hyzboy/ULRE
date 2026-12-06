@@ -222,9 +222,9 @@ namespace hgl::graph::mtl
                 return false;
             }
 
-            // 装配边界就地借用：材质侧仍按裸指针消费（T3a 换成句柄），
-            // 解析失败说明表已换代，按创建失败处理。
-            hgl::graph::TextureAsset *texture_asset =
+            // T3a：句柄直接进配方；资产只作为**装配期临时借用**用于推导资源身份，
+            // 不写入绑定字段。解析失败说明表已换代，按创建失败处理。
+            const hgl::graph::TextureAsset *texture_asset =
                 texture_manager->ResolveTextureAsset(texture_handle);
 
             if (!texture_asset)
@@ -237,6 +237,7 @@ namespace hgl::graph::mtl
             }
 
             if (!recipe.AddTexture(binding.texture_name,
+                                   texture_handle,
                                    texture_asset,
                                    binding.required,
                                    binding.array_layer))

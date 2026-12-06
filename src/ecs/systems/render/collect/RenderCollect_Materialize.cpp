@@ -7,6 +7,7 @@
 #include <hgl/graph/module/ShaderProgramManager.h>
 #include <hgl/graph/module/SSBOBufferRegistry.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/graph/module/TextureManager.h>
 #include <hgl/graph/ssbo/MaterialSSBOLayout.h>
 #include <hgl/graph/render/RenderContext.h>
 #include <hgl/mtl/MaterialResolver.h>
@@ -217,6 +218,10 @@ namespace hgl::ecs
                 ? graphics_context->
                     GetManager<graph::BindlessTextureManager>()
                 : nullptr;
+            // T3a：材质绑定只存句柄；指针必须现场借用，这里取一次管理器供整段使用。
+            auto *texture_manager = graphics_context
+                ? graphics_context->GetTextureManager()
+                : nullptr;
             if (!rdbs)
                 return false;
 
@@ -234,12 +239,16 @@ namespace hgl::ecs
                     ? material_data->GetTextureResource(binding.texture_name)
                     : nullptr;
                 // 纹理来源两条，语义同一套：实体级 `SetTextureResource`（同名覆盖）优先，
-                // 其次配方级 `RecipeTextureBinding::asset`（材质原型固有属性，多数场景只用这条）。
+                // 其次配方级 `RecipeTextureBinding::texture` 句柄（材质原型固有属性，多数场景只用这条）。
                 // 未就绪的句柄（只有文件名 / RT 尚未出图）不该走到这里 —— `CanRender` 会先把图元
                 // 拦下；走到这里说明就绪判定与收集判定脱节，直接报错更容易定位。
                 // 采样器不参与判据：Bindless 预设（`contract/sampler.toml` → `samplers[]`）统一管理。
-                graph::TextureAsset *binding_asset =
-                    resource ? resource->asset : binding.asset;
+                const graph::TextureAsset *binding_asset =
+                    resource
+                    ? resource->Borrow(texture_manager)
+                    : (texture_manager && binding.texture.IsValid()
+                        ? texture_manager->ResolveTextureAsset(binding.texture)
+                        : nullptr);
                 graph::Texture *resource_texture =
                     (binding_asset && binding_asset->IsReady())
                     ? binding_asset->GetTexture()
@@ -461,6 +470,10 @@ namespace hgl::ecs
         auto *texture_registry = texture_graphics_context
             ? texture_graphics_context->GetSSBOBufferRegistry()
             : nullptr;
+        // T3a：配方/授权里只剩句柄，取一次管理器供本段借用。
+        auto *texture_manager = texture_graphics_context
+            ? texture_graphics_context->GetTextureManager()
+            : nullptr;
 
         graph::mtl::ResolvedMaterial texture_definition{};
         graph::mtl::MaterialTextureReferenceLayout texture_layout{};
@@ -555,10 +568,13 @@ namespace hgl::ecs
                         const auto *authoring = material_data
                             ? material_data->GetTextureResource(declaration.name)
                             : nullptr;
-                        graph::TextureAsset *fallback_asset =
-                            (authoring && authoring->IsReady())
-                            ? authoring->asset
-                            : recipe_binding->asset;
+                        // T3a：两条来源都只存句柄，指针现场借用。
+                        const graph::TextureAsset *fallback_asset =
+                            authoring
+                            ? authoring->Borrow(texture_manager)
+                            : (texture_manager && recipe_binding->texture.IsValid()
+                                ? texture_manager->ResolveTextureAsset(recipe_binding->texture)
+                                : nullptr);
                         if (fallback_asset
                          && fallback_asset->IsReady())
                         {
@@ -576,13 +592,16 @@ namespace hgl::ecs
                     // 若照样硬失败，一个坏文件就会让整个图元永远进不了收集（画面里静默少一块）。
                     // 这里改为留句柄 0 —— shader 侧 `SampleOptional()` / `if (handle == 0u)`
                     // 会取 fallback（白基色、未扰动法线），图元照常画出来。
-                    graph::TextureAsset *slot_asset = recipe_binding->asset;
+                    const graph::TextureAsset *slot_asset =
+                        (texture_manager && recipe_binding->texture.IsValid())
+                        ? texture_manager->ResolveTextureAsset(recipe_binding->texture)
+                        : nullptr;
                     if (const MaterialData *slot_material =
                             FindMaterialDataOf(primitive_comp))
                     {
                         if (const auto *slot_authoring =
                                 slot_material->GetTextureResource(declaration.name))
-                            slot_asset = slot_authoring->asset;
+                            slot_asset = slot_authoring->Borrow(texture_manager);
                     }
 
                     if (!slot_asset

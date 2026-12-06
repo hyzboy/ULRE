@@ -26,15 +26,21 @@ namespace hgl::ecs
         bool AppendTextureBinding(
             hgl::graph::mtl::MaterialRecipe &recipe,
             const std::string &name,
-            const MaterialTextureAuthoringResource &resource)
+            const MaterialTextureAuthoringResource &resource,
+            const hgl::graph::TextureManager *textures)
         {
             // 统一句柄语义：只要有来源就产出绑定 —— 只有文件名的句柄同样产出绑定，
             // 身份用 `texfile:<path>`（就绪前后不变），图元就绪后即可直接命中 bindless 资源。
             // 采样器不参与绑定（Bindless 预设集中管理），故这里没有任何 sampler 判据。
-            if (!resource.HasSource())
+            if (!resource.HasSource(textures))
                 return true;
 
-            const std::string resource_id = BuildTextureResourceId(resource.asset);
+            // 装配边界就地借用：只用来推 `resource_id`，落库的仍然是句柄。
+            const hgl::graph::TextureAsset *borrowed = resource.Borrow(textures);
+            if (!borrowed)
+                return false;
+
+            const std::string resource_id = BuildTextureResourceId(borrowed);
             if (resource_id.empty())
                 return false;
 
@@ -44,7 +50,7 @@ namespace hgl::ecs
                 resource_id,
                 resource.required,
                 resource.array_layer,
-                resource.asset);
+                resource.texture);
         }
     }
 
@@ -89,7 +95,7 @@ namespace hgl::ecs
         // 统一句柄：只拒绝「根本没表达纹理」（无句柄 / 句柄既无纹理也无文件名）。
         // **只有文件名的句柄是合法状态** —— 由 ECS 侧驱动异步加载。
         // 采样器不是授权数据（Bindless 预设统一管理）⇒ 这里不再校验。
-        if (!resource.HasSource())
+        if (!resource.HasSource(GetTextureManager()))
         {
             GLogError(
                 "[MaterialData] Texture authoring rejected empty handle name=%s",
@@ -141,9 +147,8 @@ namespace hgl::ecs
         }
 
         const hgl::TextureHandle handle = tex_manager->WrapTextureAsset(texture);
-        hgl::graph::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle);
 
-        if (!asset)
+        if (!handle.IsValid())
         {
             GLogError(
                 "[MaterialData] Texture authoring rejected wrap failed name=%s",
@@ -152,7 +157,7 @@ namespace hgl::ecs
         }
 
         MaterialTextureAuthoringResource resource{};
-        resource.asset        = asset;
+        resource.texture      = handle;
         resource.kind         = kind;
         resource.array_layer  = array_layer;
         resource.required     = required;
@@ -162,15 +167,15 @@ namespace hgl::ecs
 
     bool MaterialData::SetTextureResource(
         const std::string &name,
-        hgl::graph::TextureAsset *asset,
+        hgl::TextureHandle texture,
         MaterialTextureResourceKind kind,
         const uint32_t array_layer,
         const bool required)
     {
-        if (!asset)
+        if (!texture.IsValid() || !GetTextureManager())
         {
             GLogError(
-                "[MaterialData] Texture authoring rejected null asset name=%s",
+                "[MaterialData] Texture authoring rejected invalid handle name=%s",
                 name.c_str());
             return false;
         }
@@ -178,12 +183,18 @@ namespace hgl::ecs
         // 与 Texture* 重载同理：不新增行为路径，只是把句柄直接落库。
         // 「只有文件名」的句柄在这里是**合法**的 —— 加载由 ECS 侧驱动。
         MaterialTextureAuthoringResource resource{};
-        resource.asset        = asset;
+        resource.texture      = texture;
         resource.kind         = kind;
         resource.array_layer  = array_layer;
         resource.required     = required;
 
         return SetTextureResource(name, resource);
+    }
+
+    const hgl::graph::TextureManager *
+        MaterialData::GetTextureManager() const
+    {
+        return render_data ? render_data->GetTextureManager() : nullptr;
     }
 
     const MaterialTextureAuthoringResource *
@@ -196,9 +207,9 @@ namespace hgl::ecs
         const hgl::AnsiString key(name.c_str());
         if (const auto *entry = named_texture_resources.GetValuePointer(key))
         {
-            // 只要求「表达了某个纹理」：只有文件名的句柄也要能被看到（渲染层据 IsReady()
+            // 只要求「表达了某个纹理」：只有文件名的句柄也要能被看到（渲染层据 IsReady(...)
             // 判断可否绑定，未就绪的图元由 CanRender 拦截，不会走到绑定路径）。
-            if (entry->HasSource())
+            if (entry->HasSource(GetTextureManager()))
                 return entry;
         }
         return nullptr;
@@ -223,7 +234,7 @@ namespace hgl::ecs
     {
         // 规则本体在旁表头文件的自由函数里（可被单元测试直接钉住）；限定名调用，
         // 避免与同名成员的重载遮蔽纠缠。
-        return hgl::ecs::EvaluateRequiredTextureReadiness(this);
+        return hgl::ecs::EvaluateRequiredTextureReadiness(this, GetTextureManager());
     }
 
     // ── 内容行绑定（2026-11 收敛：真源 = 本记录字段；设备组件行池已退役）───────────
@@ -360,7 +371,8 @@ namespace hgl::ecs
                  && !AppendTextureBinding(
                         out_recipe,
                         declaration.name,
-                        *resource))
+                        *resource,
+                        GetTextureManager()))
                     return false;
 
                 bool has_recipe_binding = false;

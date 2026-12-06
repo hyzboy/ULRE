@@ -21,9 +21,11 @@
 #include <string>
 #include <vector>
 
-// 纹理资源统一句柄。配方的纹理绑定直接持有它（`RecipeTextureBinding::asset`），
-// `MaterialRecipe::AddTexture` 需要调 `GetResourceId()` 推出资源身份，故必须完整类型。
+// 纹理资源统一句柄。配方的纹理绑定持 `TextureHandle`（`RecipeTextureBinding::texture`），
+// `MaterialRecipe::AddTexture` 需要从**装配期临时借用**的资产调 `GetResourceId()` 推出
+// 资源身份，故必须完整类型（借用不进字段，见该函数的参数说明）。
 // `TextureAsset.h` 的依赖链止于 `MetaObject` / `String` / `TextureURI`，不反向包含 mtl，无环。
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/graph/asset/TextureAsset.h>
 
 namespace hgl::graph::mtl
@@ -46,10 +48,12 @@ namespace hgl::graph::mtl
         ///   推出（`texfile:` / `rtex:`，就绪前后同一值），因此异步加载完成也不需要改写配方；
         /// - 二者等价时（句柄推出的身份 == `resource_id`）收集路径直接命中 bindless 句柄。
         ///
-        /// 生命周期：句柄归 `TextureManager` 的句柄表所有，配方只持裸观察指针。
+        /// 生命周期：`texture` 是**跨帧身份**（资产归 `TextureManager` 的句柄表所有）。
+        /// 需要指针时在使用处 `ResolveTextureAsset()` 取**临时借用**，解析失败即视为没有来源；
+        /// **不得**把解析结果存回配方 —— 表释放后裸指针悬空，而句柄会确定性失效。
         /// 未就绪（`MetaOnly` / `Loading`）是合法状态 —— `TextureStreamingSystem` 负责驱动，
         /// 就绪度由 `PrimitiveState::CanRender` 门禁判定。
-        hgl::graph::TextureAsset *asset = nullptr;
+        hgl::TextureHandle texture;
         bool required = false;                     // true 时缺失应触发显式错误
         uint32_t array_layer = 0;                 // Texture2DArray layer; non-array must be zero.
         bool auto_mipmaps = false;                 // 源无 mip 链时是否自动生成
@@ -619,21 +623,25 @@ namespace hgl::graph::mtl
          * 这是纹理绑定的推荐写法 —— 纹理属于材质原型，不是每个实体的属性：
          *
          * @code
-         *   recipe.AddTexture("base_color", tex_base);      // 必需（默认）
-         *   recipe.AddTexture("detail_mask", tex_mask, false); // 可选
+         *   const TextureHandle handle = textures.CreateTextureAsset(OS_TEXT("a.Tex2D"));
+         *   recipe.AddTexture("base_color", handle, textures.ResolveTextureAsset(handle));
          * @endcode
          *
          * 句柄未就绪（`MetaOnly`/`Loading`）是合法状态：`TextureStreamingSystem` 会驱动加载，
-         * 就绪度由 `PrimitiveState::CanRender` 门禁；`resource_id` 由句柄身份推出
+         * 就绪度由 `PrimitiveState::CanRender` 门禁；`resource_id` 由借用资产的身份推出
          * （`texfile:` / `rtex:`，加载前后同一值），因此异步完成后无需改写配方。
          *
          * 实体级 `MaterialData::SetTextureResource` 同名绑定仍是**覆盖**（优先级更高），
          * 用于「同一配方下少数实体换图」。
          *
-         * @return false = 参数非法（空名 / 空句柄）
+         * @param texture        **落库的跨帧身份**；配方不再保存裸指针
+         * @param borrowed_asset 装配期临时借用，只用于推导 `resource_id` / `auto_mipmaps`
+         *
+         * @return false = 参数非法（空名 / 无效句柄 / 借用资产取不到来源身份）
          */
         bool AddTexture(const std::string &texture_name,
-                        hgl::graph::TextureAsset *asset,
+                        hgl::TextureHandle texture,
+                        const hgl::graph::TextureAsset *borrowed_asset,
                         bool required = true,
                         uint32_t array_layer = 0);
     };
@@ -727,13 +735,13 @@ namespace hgl::graph::mtl
     }
 
     // 纹理绑定 upsert：texture_name 已存在则原位更新，否则追加。
-    // `asset` 非空时同时记录配方级句柄（identity 由调用方保证与 `resource_id` 一致）。
+    // `texture` 有效时同时记录配方级句柄（identity 由调用方保证与 `resource_id` 一致）。
     inline bool UpsertRecipeTextureBinding(MaterialRecipe &recipe,
                                            const std::string &texture_name,
                                            const std::string &resource_id,
                                            const bool required,
                                            const uint32_t array_layer = 0,
-                                           hgl::graph::TextureAsset *asset = nullptr,
+                                           const hgl::TextureHandle texture = {},
                                            const bool auto_mipmaps = false)
     {
         if (texture_name.empty())
@@ -749,8 +757,8 @@ namespace hgl::graph::mtl
             binding.required = required;
             binding.auto_mipmaps = auto_mipmaps;
 
-            if (asset)
-                binding.asset = asset;
+            if (texture.IsValid())
+                binding.texture = texture;
 
             return true;
         }
@@ -760,22 +768,24 @@ namespace hgl::graph::mtl
         binding.resource_id = resource_id;
         binding.array_layer = array_layer;
         binding.required = required;
-        binding.asset = asset;
+        binding.texture = texture;
         binding.auto_mipmaps = auto_mipmaps;
         recipe.textures.emplace_back(std::move(binding));
         return true;
     }
 
     inline bool MaterialRecipe::AddTexture(const std::string &texture_name,
-                                           hgl::graph::TextureAsset *asset,
+                                           const hgl::TextureHandle texture,
+                                           const hgl::graph::TextureAsset *borrowed_asset,
                                            const bool required,
                                            const uint32_t array_layer)
     {
-        if (!asset)
+        // 句柄是跨帧身份；借用资产只用来推导身份，**不落库**。
+        if (!texture.IsValid() || !borrowed_asset)
             return false;
 
         // 身份来自句柄的来源（文件路径 / RT 目标+附件 / 包装纹理的纹理 ID），加载前后一致。
-        const U8String resource_id = asset->GetResourceId();
+        const U8String resource_id = borrowed_asset->GetResourceId();
 
         if (resource_id.IsEmpty())
             return false;
@@ -786,8 +796,8 @@ namespace hgl::graph::mtl
             std::string(reinterpret_cast<const char *>(resource_id.c_str()), resource_id.Length()),
             required,
             array_layer,
-            asset,
-            asset->GetAutoMipmaps());
+            texture,
+            borrowed_asset->GetAutoMipmaps());
     }
 
     /**

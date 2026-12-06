@@ -1738,3 +1738,64 @@ T1 的取证教训（§24.4）是「先提交测试、再改生产」才能得�
 `.tlog`/`.obj`。此时再起第二个同配置构建，会得到 MSB6003「file being used by another process」
 与 LNK1104「cannot open …obj」这类**看似代码错误实为并发争抢**的报错。
 处置：先按 PID 结束遗留进程树（或等其自然结束），再跑唯一一次干净构建复核。
+
+## 26. T3a 执行记录：材质家族纹理借用化
+
+### 26.1 落地面（把「跨帧裸指针」换成句柄 + 现场借用）
+
+| 载体 | 改前 | 改后 |
+|---|---|---|
+| `RecipeTextureBinding`（`inc/hgl/mtl/MaterialRecipe.h`） | `TextureAsset *asset` | `hgl::TextureHandle texture` |
+| `MaterialTextureAuthoringResource`（`inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h`） | `TextureAsset *asset` | `hgl::TextureHandle texture` + `Borrow(textures)` |
+| `MaterialRecipe::AddTexture` | `(name, TextureAsset*, required, layer)` | `(name, TextureHandle, const TextureAsset *borrowed_asset, required, layer)` |
+| `MaterialData::SetTextureResource` | 接受 `TextureAsset*` | 接受 `hgl::TextureHandle` |
+| `MaterialRecipeAsset::AreTexturesResident/GetPendingTextureCount` | 无参 | 需 `const TextureManager *` |
+| `EvaluateRequiredTextureReadiness(record)` | 单参 | `(record, const TextureManager *)` |
+
+**为什么 `AddTexture` 还要一个借用指针**：资源身份（`resource_id`）与 `auto_mipmaps` 只能从资产
+推出（`GetResourceId()` / `GetAutoMipmaps()`），而 `hgl::TextureHandle` 本身不含这些信息。因此
+签名里保留一个**显式标注为临时借用、不会落库**的指针；字段里只写句柄。这样既满足「材质不再
+存 `asset*`」，又不把 `mtl` 反向依赖到 `TextureManager`（`MaterialRecipe` 会被 AssetGen 等
+不需要图形运行时的工具编译，故 `mtl` 只保留 `TextureAsset.h` 这层数据依赖）。
+
+**为什么 `mtl` 不能收 `TextureManager&`**：`TextureManager.h` 会拉进 `GraphModule` / `VKTexture` /
+`GpuUploadQueue`，等于把图形运行时塞进只读配方层。判据因此落在调用方（装配端）——它们本来就有
+管理器。
+
+### 26.2 借用与 fail-closed
+
+- 记录侧统一入口：`MaterialTextureAuthoringResource::Borrow(textures)`，解析失败（无管理器 /
+  表已释放 / 设备换代 / 跨表句柄）返回 `nullptr`；`GetTexture` / `IsReady` / `HasSource` /
+  `IsTerminallyFailed` 全部经它判断。
+- `MaterialData` 经 `render_data->GetTextureManager()` 取管理器（新增
+  `GetTextureManager() const`）；未挂世界的独立装配记录 ⇒ `nullptr` ⇒ 一律「没有来源」。
+- 收集端（`RenderCollect_Materialize`）、门禁端（`PrimitiveState`）、流式入口
+  （`MaterialRecipeAsset`）都改成就地解析，**不缓存指针**。
+- `PrimitiveState::IsMaterialResourceReady` 的 `context` 参数由 `const ECSContext*` 改为非 const
+  —— 需要经 `RenderData().GetTextureManager()` 解析句柄；`CanRender(const Entity*)` 的签名不变。
+
+### 26.3 同步迁移的消费端
+
+引擎：`MaterialRecipeRegistry`（装配期借用推导身份后只存句柄）、`LevelLoader`（同上）、
+`MaterialData`、`RenderCollect_Materialize`（2 处来源选择 + 1 处失败槽判据）、`PrimitiveState`、
+`Sprite2DSyncSystem`（下发的改成句柄本身）。
+示例：`AsyncTextureUpload`（2 处）、`TextureArrayStreaming`、`TextureMipLevels`、`SingleSphereMaterialSwitch`、
+`GPUModelMultiMaterial`（自查夹具的 5 处状态读写改走 `BorrowRecipeTexture` 辅助函数）。
+测试：`TestMaterialTextureFallback` 整体改为经真实 `TextureManager` 造句柄（含新增的
+「跨表句柄 ⇒ 解析失败 ⇒ 不参与门禁」用例），`TestMaterialRecipeFile` 的聚合就绪度改传 `nullptr`
+（该配方无纹理）。
+
+### 26.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug 构建 | `ULRE.SceneGraph` `ULRE.ECS.Core` `ULRE.ECS.Render` `ULRE.WorldAssembly` | EXIT=0 |
+| Debug 测试 | `TestMaterialTextureFallback` / `TestMaterialTextureConfiguration` / `TestTextureHandleLifecycle` / `TestMaterialRecipeFile` 直跑 | 全 EXIT=0（`TestTextureHandleLifecycle` 仍 82 项） |
+| Debug 邻近面 | `TestRenderStrategyTable` `TestMaterialDataReferenceSet` `TestPrimitiveAssetFile` `TestMaterialDataRowBinding` `TestLevelFile` `TestPrimitiveHandleLifecycle` `TestModelTemplateHandleLifecycle` `TestModelAsset` `TestModelStreamingSystem` | 全 EXIT=0 |
+| Debug 示例 | `SingleSphereMaterialSwitch` `TextureMipLevels` `AsyncTextureUpload` `TextureArrayStreaming` `GPUModelMultiMaterial` | 全部产出 exe，EXIT=0 |
+| Release | 同上引擎/测试/示例目标重建 + 8 项测试直跑 | 构建 EXIT=0，测试全 EXIT=0 |
+| bridge | `build-bridge` 重建 `ULRE.ECS.Render` `ULRE.SceneGraph` 与 3 项测试 | 构建 EXIT=0，3 项测试 EXIT=0 |
+| 策略守卫 | `ulre-policy-guard` std::string / cstring / logging + 新增行扫描 | 0 新增违规（命中项均为既有 `std::string` 材质 API 签名） |
+| 构建坑 | 再次命中 LNK1235（`ULRE.ECS.Render.lib`）：删该 lib 与 `build\src\ecs\ULRE.ECS.Render.dir\Debug` 后重建即恢复 | 同 §25.4 |
+
+**未覆盖**：T3a 不涉及异步上传生命周期（T4）、流式系统 `request_id` 反查（T3c）与示例/过期契约收口（T5）。

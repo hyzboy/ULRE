@@ -24,6 +24,7 @@
 #include<hgl/graph/geo/GeometryCreater.h>
 #include<hgl/graph/module/GeometryManager.h>
 #include<hgl/graph/module/BufferManager.h>
+#include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/asset/TextureAsset.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/graph/ubo/ViewportInfo.h>
@@ -167,11 +168,25 @@ private:
 
         Texture *row_texture[3]{};
 
+        // T3a：配方只存句柄，指针现场借用；解析失败按「还没就绪」处理（下次再试）。
+        auto *tex_manager = GetManager<TextureManager>();
+
+        if (!tex_manager)
+            return;
+
         for (uint32_t row = 0; row < 3; row++)
         {
             for (const mtl::RecipeTextureBinding &binding : ruler_recipe[row].textures)
-                if (binding.texture_name == "base_color")
-                    row_texture[row] = binding.asset ? binding.asset->GetTexture() : nullptr;
+            {
+                if (binding.texture_name != "base_color")
+                    continue;
+
+                const TextureAsset *asset = binding.texture.IsValid()
+                    ? tex_manager->ResolveTextureAsset(binding.texture)
+                    : nullptr;
+
+                row_texture[row] = asset ? asset->GetTexture() : nullptr;
+            }
 
             if (!row_texture[row])
                 return;

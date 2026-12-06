@@ -38,36 +38,53 @@ namespace
     using namespace hgl;
     using namespace hgl::ecs;
 
+    using TextureTable = hgl::graph::TextureManager;
+
     /// 只用作「句柄已就绪」的标记值：没有任何代码路径会解引用它
     /// （`IsReady()`/`GetTexture()` 只比较与返回指针）。
     graph::Texture *const kReadySentinel = reinterpret_cast<graph::Texture *>(uintptr_t(1));
 
+    // T3a：授权记录只存 `TextureHandle`，因此样本必须**真的登记在表里**才有身份。
+    // 表拥有资产，用例只经句柄借用 —— 这也顺带钉住「跨帧身份唯一来源是句柄表」。
+
     /// 造一个**只有来源、尚未加载**的句柄（`MetaOnly`）
-    void MakeMetaOnly(graph::TextureAsset &asset)
+    TextureHandle MakeMetaOnly(TextureTable &textures,
+                               const os_char *uri = OS_TEXT("texfile:missing.Tex2D"))
     {
-        asset.GetMeta().source_path = OS_TEXT("texfile:missing.png");
-        asset.GetMeta().asset_type  = OS_TEXT("Texture2D");
+        return textures.CreateTextureAsset(OSString(uri), false);
     }
 
     /// 造一个**已就绪**的句柄（`Resident`）
-    void MakeReady(graph::TextureAsset &asset)
+    TextureHandle MakeReady(TextureTable &textures)
     {
-        MakeMetaOnly(asset);
-        asset.SetupFromTexture(kReadySentinel);
+        return textures.WrapTextureAsset(kReadySentinel);
+    }
+
+    /// 造一个**在途**的句柄（`Loading`）
+    TextureHandle MakeLoading(TextureTable &textures,
+                              const os_char *uri = OS_TEXT("texfile:loading.Tex2D"))
+    {
+        const TextureHandle handle = MakeMetaOnly(textures, uri);
+        if (graph::TextureAsset *asset = textures.ResolveTextureAsset(handle))
+            asset->MarkAsyncRequested(1);
+        return handle;
     }
 
     /// 造一个**永久失败**的句柄（`LoadFailed`，流送系统不会重试）
-    void MakeFailed(graph::TextureAsset &asset)
+    TextureHandle MakeFailed(TextureTable &textures,
+                             const os_char *uri = OS_TEXT("texfile:failed.Tex2D"))
     {
-        MakeMetaOnly(asset);
-        asset.FailAsyncLoad("判据构造的失败样本");
+        const TextureHandle handle = MakeMetaOnly(textures, uri);
+        if (graph::TextureAsset *asset = textures.ResolveTextureAsset(handle))
+            asset->FailAsyncLoad("判据构造的失败样本");
+        return handle;
     }
 
-    MaterialTextureAuthoringResource Bind(graph::TextureAsset *asset,
+    MaterialTextureAuthoringResource Bind(TextureHandle texture,
                                          bool required)
     {
         MaterialTextureAuthoringResource resource;
-        resource.asset    = asset;
+        resource.texture  = texture;
         resource.required = required;
         return resource;
     }
@@ -78,73 +95,83 @@ namespace
 
     void TestNoResources()
     {
+        TextureTable textures(nullptr);
+
         // 无水材质 / 无授权资源：不该把图元钉死。
-        EXPECT(EvaluateRequiredTextureReadiness(nullptr) == Readiness::Ready);
+        EXPECT(EvaluateRequiredTextureReadiness(nullptr, &textures) == Readiness::Ready);
 
         MaterialData empty_entry;
-        EXPECT(EvaluateRequiredTextureReadiness(&empty_entry) == Readiness::Ready);
+        EXPECT(EvaluateRequiredTextureReadiness(&empty_entry, &textures) == Readiness::Ready);
     }
 
     // ── 判据 2：单个条目的三种结论 ────────────────────────────────────────
 
     void TestSingleResource()
     {
-        graph::TextureAsset meta_only(nullptr);
-        graph::TextureAsset ready(nullptr);
-        graph::TextureAsset failed(nullptr);
+        TextureTable textures(nullptr);
 
-        MakeMetaOnly(meta_only);
-        MakeReady(ready);
-        MakeFailed(failed);
+        const TextureHandle meta_only = MakeMetaOnly(textures);
+        const TextureHandle ready     = MakeReady(textures);
+        const TextureHandle failed    = MakeFailed(textures);
 
         // 前提自检：造出来的样本确实是三种状态，否则后面全是空测。
-        EXPECT(!meta_only.IsReady() && meta_only.GetPayloadState() == PayloadState::MetaOnly);
-        EXPECT(ready.IsReady());
-        EXPECT(!failed.IsReady() && failed.GetPayloadState() == PayloadState::LoadFailed);
+        const graph::TextureAsset *meta_asset = textures.ResolveTextureAsset(meta_only);
+        const graph::TextureAsset *ready_asset = textures.ResolveTextureAsset(ready);
+        const graph::TextureAsset *failed_asset = textures.ResolveTextureAsset(failed);
+
+        EXPECT(meta_asset && !meta_asset->IsReady()
+            && meta_asset->GetPayloadState() == PayloadState::MetaOnly);
+        EXPECT(ready_asset && ready_asset->IsReady());
+        EXPECT(failed_asset && !failed_asset->IsReady()
+            && failed_asset->GetPayloadState() == PayloadState::LoadFailed);
 
         {
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(&meta_only, true));
+            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(meta_only, true));
 
             // 已声明来源但还没读到 ⇒ 等它，本帧不渲染（这是原语义，不能退化成占位）。
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Pending);
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Pending);
         }
 
         {
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(&ready, true));
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Ready);
+            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(ready, true));
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Ready);
         }
 
         {
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(&failed, true));
+            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(failed, true));
 
             // 核心判据：终态失败 ⇒ 降级占位保底，而不是永久阻断。
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Degraded);
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Degraded);
         }
 
         {
             // 非必需（optional）不参与门禁：失败与否都算 Ready。
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("detail"), Bind(&failed, false));
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Ready);
+            entry.named_texture_resources.Add(AnsiString("detail"), Bind(failed, false));
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Ready);
         }
 
         {
-            // 空条目（既无句柄也无文件名）：本来就收集不到绑定，不该影响门禁。
+            // 空条目（无有效句柄）：本来就收集不到绑定，不该影响门禁。
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("ghost"), Bind(nullptr, true));
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Ready);
+            entry.named_texture_resources.Add(AnsiString("ghost"), Bind(TextureHandle{}, true));
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Ready);
         }
 
         {
-            // 「有句柄但无来源」：`HasSource()` 为假 ⇒ 同样不参与门禁。
-            graph::TextureAsset blank(nullptr);
+            // 跨表句柄（另一份管理器签发）⇒ 本表解析失败。这条钉住 T3a 的核心：
+            // 身份只在**签发它的表**内有意义，解析失败必须 fail-closed，不能当成「已就绪」。
+            TextureTable other(nullptr);
+            const TextureHandle foreign = MakeMetaOnly(other);
+
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("blank"), Bind(&blank, true));
-            EXPECT(!blank.IsReady());
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Ready);
+            entry.named_texture_resources.Add(AnsiString("blank"), Bind(foreign, true));
+
+            EXPECT(textures.ResolveTextureAsset(foreign) == nullptr);
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Ready);
         }
     }
 
@@ -152,50 +179,47 @@ namespace
 
     void TestMixedResources()
     {
-        graph::TextureAsset loading(nullptr);
-        graph::TextureAsset failed_a(nullptr);
-        graph::TextureAsset failed_b(nullptr);
-        graph::TextureAsset ready(nullptr);
+        TextureTable textures(nullptr);
 
-        MakeMetaOnly(loading);
-        loading.MarkAsyncRequested(1);      // MetaOnly ⇒ Loading
-        MakeFailed(failed_a);
-        MakeFailed(failed_b);
-        MakeReady(ready);
+        const TextureHandle loading  = MakeLoading(textures);
+        const TextureHandle failed_a = MakeFailed(textures, OS_TEXT("texfile:failed_a.Tex2D"));
+        const TextureHandle failed_b = MakeFailed(textures, OS_TEXT("texfile:failed_b.Tex2D"));
+        const TextureHandle ready    = MakeReady(textures);
 
-        EXPECT(loading.GetPayloadState() == PayloadState::Loading);
+        const graph::TextureAsset *loading_asset = textures.ResolveTextureAsset(loading);
+        EXPECT(loading_asset && loading_asset->GetPayloadState() == PayloadState::Loading);
 
         {
             // 一张失败挂在另一张在途上：仍应等 —— 在途那张可能马上就好，
             // 现在就画出来会在它到位后继续用旧占位（材质链已 clean，不会自动重算）。
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(&failed_a, true));
-            entry.named_texture_resources.Add(AnsiString("normal"), Bind(&loading,    true));
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Pending);
+            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(failed_a, true));
+            entry.named_texture_resources.Add(AnsiString("normal"),     Bind(loading,  true));
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Pending);
         }
 
         {
             // 全部有结论、且至少一张失败 ⇒ 降级。
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(&failed_a, true));
-            entry.named_texture_resources.Add(AnsiString("normal"),     Bind(&failed_b, true));
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Degraded);
+            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(failed_a, true));
+            entry.named_texture_resources.Add(AnsiString("normal"),     Bind(failed_b, true));
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Degraded);
         }
 
         {
             // 失败 + 就绪（无在途）⇒ 仍是降级，不是 Ready：不能让失败被就绪掩盖掉。
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(&failed_a, true));
-            entry.named_texture_resources.Add(AnsiString("normal"),     Bind(&ready,    true));
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Degraded);
+            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(failed_a, true));
+            entry.named_texture_resources.Add(AnsiString("normal"),     Bind(ready,    true));
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Degraded);
         }
 
         {
             // 非必需的失败不得把整体拖进 Degraded。
             MaterialData entry;
-            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(&ready,    true));
-            entry.named_texture_resources.Add(AnsiString("detail"),     Bind(&failed_a, false));
-            EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Ready);
+            entry.named_texture_resources.Add(AnsiString("base_color"), Bind(ready,    true));
+            entry.named_texture_resources.Add(AnsiString("detail"),     Bind(failed_a, false));
+            EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Ready);
         }
     }
 
@@ -203,24 +227,29 @@ namespace
 
     void TestStateTransitions()
     {
-        graph::TextureAsset asset(nullptr);
-        MakeMetaOnly(asset);
+        TextureTable textures(nullptr);
+        const TextureHandle handle = MakeMetaOnly(textures);
 
         MaterialData entry;
-        entry.named_texture_resources.Add(AnsiString("base_color"), Bind(&asset, true));
+        entry.named_texture_resources.Add(AnsiString("base_color"), Bind(handle, true));
 
-        EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Pending);
+        EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Pending);
 
-        asset.MarkAsyncRequested(7);
-        EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Pending);
+        graph::TextureAsset *asset = textures.ResolveTextureAsset(handle);
+        EXPECT(asset != nullptr);
+        if (!asset)
+            return;
 
-        asset.FailAsyncLoad("判据构造的失败样本");
-        EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Degraded);
+        asset->MarkAsyncRequested(7);
+        EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Pending);
+
+        asset->FailAsyncLoad("判据构造的失败样本");
+        EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Degraded);
 
         // 失败后被外部重试并成功（`LoadFailed` 只是流送系统「不自动重试」，
         // 不是「不可重试」）⇒ 门禁必须立刻回到 Ready。
-        EXPECT(asset.CommitAsyncTexture(kReadySentinel));
-        EXPECT(EvaluateRequiredTextureReadiness(&entry) == Readiness::Ready);
+        EXPECT(asset->CommitAsyncTexture(kReadySentinel));
+        EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Ready);
     }
 }//namespace
 

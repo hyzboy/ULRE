@@ -301,11 +301,14 @@ namespace hgl::graph
                     texture_manager
                         ? texture_manager->CreateTextureAsset(texture_uri, true)
                         : TextureHandle();
-                TextureAsset *asset =
-                    texture_manager ? texture_manager->ResolveTextureAsset(handle) : nullptr;
+                // T3a：落库的是句柄；资产只是装配期临时借用（推导资源身份用）。
+                const TextureAsset *asset =
+                    (texture_manager && handle.IsValid())
+                        ? texture_manager->ResolveTextureAsset(handle)
+                        : nullptr;
                 if (!asset
                     || !runtime->recipe.AddTexture(
-                        texture.name.c_str(), asset, texture.required))
+                        texture.name.c_str(), handle, asset, texture.required))
                 {
                     MLogError(LevelLoader, "Instantiate: scene texture could not be added to recipe");
                     return false;

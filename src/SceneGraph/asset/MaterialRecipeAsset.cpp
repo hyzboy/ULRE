@@ -2,6 +2,7 @@
 
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
 #include <hgl/graph/asset/TextureAsset.h>
+#include <hgl/graph/module/TextureManager.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/utf.h>
@@ -80,29 +81,35 @@ namespace hgl::graph::mtl
             failure_reason.Clear();
     }
 
-    int MaterialRecipeAsset::GetPendingTextureCount() const
+    int MaterialRecipeAsset::GetPendingTextureCount(const TextureManager *textures) const
     {
         int pending = 0;
 
         for (const RecipeTextureBinding &binding : recipe.textures)
         {
-            if (!binding.asset)
+            // 跨帧只存句柄；就绪度必须现场解析成借用再判断（解析失败 = 表已释放/换代）。
+            const TextureAsset *asset =
+                (textures && binding.texture.IsValid())
+                ? textures->ResolveTextureAsset(binding.texture)
+                : nullptr;
+
+            if (!asset)
             {
-                // 没给句柄：必需槽 ⇒ 永远等不到就绪；可选槽 ⇒ 不参与门禁。
+                // 没有可解析的资产：必需槽 ⇒ 永远等不到就绪；可选槽 ⇒ 不参与门禁。
                 if (binding.required)
                     ++pending;
                 continue;
             }
 
-            if (!binding.asset->IsPayloadResident())
+            if (!asset->IsPayloadResident())
                 ++pending;
         }
 
         return pending;
     }
 
-    bool MaterialRecipeAsset::AreTexturesResident() const
+    bool MaterialRecipeAsset::AreTexturesResident(const TextureManager *textures) const
     {
-        return GetPendingTextureCount() == 0;
+        return GetPendingTextureCount(textures) == 0;
     }
 }//namespace hgl::graph::mtl

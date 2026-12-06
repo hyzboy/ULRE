@@ -7,19 +7,24 @@
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/graph/ssbo/ModelTemplateRows.h>
 #include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/graph/module/TextureManager.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 
 namespace hgl::ecs
 {
     // ── 能力判定 ──
 
-    /// 配方级纹理就绪度：材质原型在 `MaterialRecipe::textures` 里声明的绑定（含 `asset`）
+    /// 配方级纹理就绪度：材质原型在 `MaterialRecipe::textures` 里声明的绑定（含 `texture` 句柄）
     /// 同样要等就绪才能画。实体级同名覆盖优先 —— 覆盖了就以覆盖句柄为准，不再看配方句柄。
     ///
     /// 配方来源两级：实体 `SetRecipe` 覆盖 > 几何默认资产的材质配方（与 `BuildResolvedRecipe`
     /// 的基底选择一致）。
+    ///
+    /// 句柄是跨帧身份，就绪度必须经 `textures` 现场解析成借用再判断；解析失败
+    /// （无管理器 / 表已释放 / 换代）按「没有绑定」处理，与历史 `!texture.asset` 同义。
     static bool IsRecipeTextureReady(const MaterialData *material_data,
-                                     const GeometryData *geometry)
+                                     const GeometryData *geometry,
+                                     const hgl::graph::TextureManager *textures)
     {
         const hgl::graph::mtl::MaterialRecipe *recipe =
             (material_data && material_data->GetRecipeOverride())
@@ -31,19 +36,27 @@ namespace hgl::ecs
 
         for (const auto &texture : recipe->textures)
         {
-            if (!texture.required || !texture.asset)
+            if (!texture.required)
                 continue;
 
             if (material_data
              && material_data->GetTextureResource(texture.texture_name))
                 continue;
 
-            if (texture.asset->IsReady())
+            const hgl::graph::TextureAsset *asset =
+                (textures && texture.texture.IsValid())
+                ? textures->ResolveTextureAsset(texture.texture)
+                : nullptr;
+
+            if (!asset)
+                continue;
+
+            if (asset->IsReady())
                 continue;
 
             // 永久失败（`LoadFailed` 是终态）⇒ 不再等它：该槽位留句柄 0，
             // 由 GLSL 侧 fallback 兜底（与实体级 `HasPendingRequiredTexture` 同口径）。
-            if (texture.asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
+            if (asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
                 continue;
 
             return false;
@@ -54,7 +67,7 @@ namespace hgl::ecs
 
     /// 材质侧资源就绪度：任一**必需**纹理尚未加载完毕 ⇒ 本图元暂不可渲染。
     /// 没有材质数据覆盖时不做限制（由几何默认资产决定），保持既有行为。
-    static bool IsMaterialResourceReady(const ECSContext *context, const Entity *entity)
+    static bool IsMaterialResourceReady(ECSContext *context, const Entity *entity)
     {
         const MaterialData *material_data = context->RenderData().GetMaterialData(entity);
 
@@ -67,7 +80,8 @@ namespace hgl::ecs
         // 配方（材质原型）里声明的纹理同样参与门禁 —— 用 `AddTexture` 挂在配方上的
         // 资源未就绪时，图元一样不该进收集。
         return IsRecipeTextureReady(material_data,
-                                    context->GetGeometryData(entity));
+                                    context->GetGeometryData(entity),
+                                    context->RenderData().GetTextureManager());
     }
 
     bool CanRender(const Entity *entity)

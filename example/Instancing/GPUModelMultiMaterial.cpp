@@ -68,6 +68,17 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     PrimitiveAsset ground_asset;
     mtl::MaterialRecipe lit_recipes[2];
     mtl::MaterialRecipe ground_recipe;
+
+    /// T3a：配方绑定只存句柄（表所有）。自查需要读就绪/改状态时必须现场借用；
+    /// 解析失败返回 nullptr（表已换代 / 未就绪），调用点一律按「不可用」处理。
+    TextureAsset *BorrowRecipeTexture(mtl::MaterialRecipe &recipe, size_t index)
+    {
+        auto *textures = GetManager<TextureManager>();
+        return (textures && index < recipe.textures.size())
+            ? textures->ResolveTextureAsset(recipe.textures[index].texture)
+            : nullptr;
+    }
+
     GlobalSSBOBinding data[3]{};
     ModelTemplatePartInput parts[3];
     uint32_t template_id = 0;
@@ -165,8 +176,13 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             models[2]->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(template_id);
             const auto *row = world->RenderData().RuntimeMaterials()->Get(EntityRow(lit_seeds[0]));
             placeholder_hash = row->material_texture_configuration_hash;
-            if (lit_recipes[0].textures[0].asset->IsReady())
-                Fail("streaming fixture must start with an unresolved texture");
+            if (const TextureAsset *rec0 = BorrowRecipeTexture(lit_recipes[0], 0))
+            {
+                if (rec0->IsReady())
+                    Fail("streaming fixture must start with an unresolved texture");
+            }
+            else
+                Fail("streaming fixture recipe texture handle is invalid");
             GLogInfo(u8"[GMM] TEXTURE placeholder template=%u row=%u", lit_templates[0], EntityRow(lit_seeds[0]));
         }
         return true;
@@ -772,7 +788,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             CheckFailedPublication();
             if (core_only) { BeginLifecycle(); return; }
             for (auto &recipe : lit_recipes)
-                recipe.textures[0].asset->ClearAsyncRequest();
+                if (TextureAsset *texture = BorrowRecipeTexture(recipe, 0))
+                    texture->ClearAsyncRequest();
             auto streaming = world->GetSystem<TextureStreamingSystem>();
             streaming->SetEnabled(true);
             streaming->Update(0.0f);
@@ -970,7 +987,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             if (!recipe) return false;
             lit_recipes[i] = *recipe;
             if (selfcheck && !core_only)
-                lit_recipes[i].textures[0].asset->FailAsyncLoad("GMM expected placeholder retry fixture");
+                if (TextureAsset *texture = BorrowRecipeTexture(lit_recipes[i], 0))
+                    texture->FailAsyncLoad("GMM expected placeholder retry fixture");
             lit_recipes[i].material_ssbo_binding = lit_data;
             lit_assets[i] = PrimitiveAsset(cube, &lit_recipes[i], PrimitiveType::Triangles);
             lit_seeds[i] = CreatePrimitive("LitPreparation", {1100.0f + float(i) * 2.0f, 0.0f, 0.0f}, &lit_assets[i]);
@@ -1050,9 +1068,14 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 mipmap_checked = true;
                 GLogInfo(u8"[GMM] MIPMAP variants ready");
             }
-            if (phase >= 9u && (!lit_recipes[0].textures[0].asset->IsReady()
-                            || !lit_recipes[1].textures[0].asset->IsReady()))
-                return;
+            if (phase >= 9u)
+            {
+                const TextureAsset *first  = BorrowRecipeTexture(lit_recipes[0], 0);
+                const TextureAsset *second = BorrowRecipeTexture(lit_recipes[1], 0);
+
+                if (!first || !second || !first->IsReady() || !second->IsReady())
+                    return;
+            }
             if (warmup) { --warmup; return; }
             auto *rt = dynamic_cast<SwapchainRenderTarget *>(world->Environment().GetRenderTarget());
             if (!rt) Fail("self-check requires a swapchain");

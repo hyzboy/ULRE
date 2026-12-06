@@ -202,13 +202,14 @@ namespace hgl::ecs
                 {
                     // 句柄 → 资产必须经表解析：失效（表已 ReleaseAll / 设备换代）时
                     // 返回 nullptr，此处 fail-closed 跳过下发，绝不强解引用。
+                    // T3a：落库的是句柄本身，解析只用来确认它仍可借用。
                     hgl::graph::TextureAsset *asset = tex_manager
                         ? tex_manager->ResolveTextureAsset(sprite->texture_handle)
                         : nullptr;
 
                     if (asset)
                     {
-                        material_data->SetTextureResource("base_color", asset,
+                        material_data->SetTextureResource("base_color", sprite->texture_handle,
                                                           MaterialTextureResourceKind::Texture2D, 0, /*required=*/true);
                     }
                     else

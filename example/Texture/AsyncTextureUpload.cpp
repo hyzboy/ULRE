@@ -132,7 +132,7 @@ public:
             // 运行期换图 = 换配方绑定：纹理是配方（材质原型）的固有属性，
             // 因此这里给实体挂一份**配方覆盖**（与共享 recipe 同名 upsert），
             // 而不是回到实体级的裸纹理授权。采样器由 Bindless 预设统一管理。
-            // T2：入口只给句柄，配方仍是裸指针消费者 ⇒ 就地解析一次取临时借用。
+            // T3a：配方落库的是句柄；资产只在本次装配里临时借用。
             auto *tex_manager = GetManager<TextureManager>();
 
             if (!tex_manager)
@@ -143,10 +143,18 @@ public:
             if (!switched.IsValid())
                 return;
 
+            const TextureAsset *switched_asset =
+                tex_manager->ResolveTextureAsset(switched);
+
+            if (!switched_asset)
+                return;
+
             mtl::MaterialRecipe switched_recipe = quad_recipe;
 
             if (!switched_recipe.AddTexture("base_color",
-                                            tex_manager->ResolveTextureAsset(switched), true))
+                                            switched,
+                                            switched_asset,
+                                            true))
                 return;
 
             quad_material_data->SetRecipe(switched_recipe);
@@ -250,15 +258,17 @@ private:
         quad_recipe = *loaded_recipe;
 
         // 纹理是材质原型固有属性 ⇒ 写进配方（**必须在配方赋值之后**，否则被整体覆盖）。
-        // T2：持有的是句柄，用之前就地解析一次临时借用（解析失败 = 表已换代）。
+        // T3a：配方落库的是句柄，资产只在本次装配里临时借用。
         auto *tex_manager = GetManager<TextureManager>();
-        TextureAsset *placeholder =
-            tex_manager ? tex_manager->ResolveTextureAsset(placeholder_asset) : nullptr;
+        const TextureAsset *placeholder =
+            (tex_manager && placeholder_asset.IsValid())
+                ? tex_manager->ResolveTextureAsset(placeholder_asset)
+                : nullptr;
 
         if (!placeholder)
             return false;
 
-        if (!quad_recipe.AddTexture("base_color", placeholder, true))
+        if (!quad_recipe.AddTexture("base_color", placeholder_asset, placeholder, true))
             return false;
 
         quad_asset = PrimitiveAsset(geometry, &quad_recipe, PrimitiveType::Triangles);

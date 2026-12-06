@@ -148,3 +148,18 @@
   （读源码文本断言签名，不引用新签名），转绿后再补 `static_assert` 永久钉死。
   与 §24.4 记下的 T1 教训（`Copy-Item` 保留时间戳导致「假红/假绿」）一致。
 
+
+## 6. T3a 执行后对本清单的修正
+
+- **§3 表中 T3a「材质家族借用化」已落地**，落地面与判据见
+  `doc/resource-handle-r4-correction.md` §26：`RecipeTextureBinding` 与
+  `MaterialTextureAuthoringResource` 只存 `TextureHandle`，指针一律现场借用。
+- **`MaterialRecipe::AddTexture` 多一个 `borrowed_asset` 参数**：资源身份只能由资产推出，
+  该指针显式标注为装配期临时借用、**不落库**。`mtl` 因此不需要包含 `TextureManager.h`
+  （否则会把图形运行时拉进只读配方层，AssetGen 也受牵连）。
+- **就绪度查询需要管理器**：`MaterialRecipeAsset::AreTexturesResident` /
+  `GetPendingTextureCount` 与自由函数 `EvaluateRequiredTextureReadiness` 均改为接收
+  `const TextureManager *`；`nullptr` 时所有句柄都无法解析，按「没有来源」处理。
+- **跨表句柄是 fail-closed 的正例**：`TestMaterialTextureFallback` 新增一条用例，
+  用另一份管理器签发的句柄在本表解析 ⇒ `nullptr` ⇒ 不参与门禁。
+  这与 T2 的 `TextureHandle` 只在签发实例内有效的结论一致。

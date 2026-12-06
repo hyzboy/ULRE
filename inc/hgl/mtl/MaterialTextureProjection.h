@@ -54,7 +54,7 @@ namespace hgl::graph::mtl
     /// 从配方取 `base_color` / `sky_cube` 槽的投影表示。配方没有这两个槽 ⇒ Texture2D
     /// （历史行为：纯 2D 材质与纯解析天空都不发射投影 include）。
     ///
-    /// 只看 `resource_id`。用**句柄**（`RecipeTextureBinding::asset`）绑定且没有
+    /// 只看 `resource_id`。用**句柄**（`RecipeTextureBinding::texture`）绑定且没有
     /// `resource_id` 的配方一律判为 Texture2D —— 句柄路径拿到的是 OSString，跨平台
     /// 宽度不同，且在烘焙/发行两条路径上的就绪时机不一致；需要八面体时请在配方里
     /// 写明确的 URI（`texfile:...TexOct`），这是**显式标记**本来就要求的。

@@ -42,6 +42,11 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/type/String.h>
 
+namespace hgl::graph
+{
+    class TextureManager;
+}
+
 namespace hgl::graph::mtl
 {
     /**
@@ -154,12 +159,15 @@ namespace hgl::graph::mtl
         /**
          * 所有**已声明**的纹理句柄是否都已驻留。
          *
-         * 未绑定句柄的槽（`asset == nullptr`）按 `required` 判定：必需 ⇒ 未就绪，
-         * 可选 ⇒ 视作就绪。无纹理的配方恒为 `true`。
+         * 绑定里存的是 `TextureHandle`（跨帧身份），就绪度必须经 `textures` 解析成真实借用后
+         * 才能判断；解析失败（表已释放 / 换代）按「没有来源」处理。
+         * 未绑定句柄的槽按 `required` 判定：必需 ⇒ 未就绪，可选 ⇒ 视作就绪。
+         * 无纹理的配方恒为 `true`。`textures` 为 `nullptr` 时所有句柄都无法解析，
+         * 因此只有「无纹理 / 只有可选槽」的配方仍为 `true`。
          */
-        bool AreTexturesResident() const;
+        bool AreTexturesResident(const TextureManager *textures) const;
 
         /// 尚未驻留的纹理槽数量（0 ⇒ `AreTexturesResident()` 为真）
-        int GetPendingTextureCount() const;
+        int GetPendingTextureCount(const TextureManager *textures) const;
     };//class MaterialRecipeAsset
 }//namespace hgl::graph::mtl

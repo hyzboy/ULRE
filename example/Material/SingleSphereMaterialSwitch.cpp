@@ -21,6 +21,7 @@
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/graph/module/ShaderProgramManager.h>
 #include<hgl/graph/module/BufferManager.h>
+#include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include<hgl/graph/ssbo/MaterialDataRows.h>
 #include<hgl/color/ColorPacking.h>
@@ -114,12 +115,22 @@ private:
         // near/far 两套纹理都在配方文件的 `[[textures]]` 里声明（near 走 texarray 数组 URI，
         // far 走文件 URI）。far 的句柄由注册表创建后停在 MetaOnly，而远距材质在第 1 帧
         // 就可能被切到，不能等 TextureStreamingSystem 异步完成 ⇒ 这里显式同步读盘。
+        // T3a：配方只存句柄，指针现场借用（解析失败 = 表已换代）。
+        auto *tex_manager = GetManager<TextureManager>();
+
+        if (!tex_manager)
+            return LogFail("InitTextures", "no TextureManager");
 
         for (mtl::RecipeTextureBinding &binding : far_recipe.textures)
         {
-            if (!binding.asset)
-                return LogFail("InitTextures", "far recipe texture handle is null");
-            if (!binding.asset->LoadPayload() || !binding.asset->GetTexture())
+            TextureAsset *asset = binding.texture.IsValid()
+                ? tex_manager->ResolveTextureAsset(binding.texture)
+                : nullptr;
+
+            if (!asset)
+                return LogFail("InitTextures", "far recipe texture handle is invalid");
+
+            if (!asset->LoadPayload() || !asset->GetTexture())
                 return LogFail("InitTextures", "failed to load far material texture");
         }
 

@@ -439,7 +439,8 @@ namespace
             return false;
 
         // 无纹理 ⇒ 就绪度聚合恒为真（异步轴在纹理句柄上，这里只做汇总）。
-        if (!asset->AreTexturesResident() || asset->GetPendingTextureCount() != 0)
+        // 无绑定句柄时不需要管理器解析，传 `nullptr` 即可（不会碰任何句柄）。
+        if (!asset->AreTexturesResident(nullptr) || asset->GetPendingTextureCount(nullptr) != 0)
             return false;
 
         if (registry.RegisterRecipeSource(

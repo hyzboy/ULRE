@@ -18,7 +18,9 @@
 #include<hgl/CoreType.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/graph/asset/TextureAsset.h>
+#include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/ssbo/GlobalSSBOTypes.h>       // hgl::graph::GlobalSSBOBinding（内容行三元组）
 #include<hgl/graph/ssbo/MaterialSSBOLayout.h>    // SetMaterialDataRow 的行类型特征/版本
 #include<hgl/graph/module/GlobalSSBOBufferRegistry.h> // hgl::graph::GlobalSSBODataAccessor
@@ -51,10 +53,14 @@ namespace hgl::ecs
     /// 具名纹理授权资源（B4-iii-b：原为 `MaterialData` 的嵌套类型；随重类型整体移入旁表，
     /// 组件不再持有它 —— 类型名与限定名在 `hgl::ecs` 内保持不变，调用点零改动）。
     ///
-    /// **统一句柄（2026-10 定稿）**：纹理来源只有一个字段 `asset`（`TextureAsset*`）。
+    /// **统一句柄（2026-10 定稿 / T3a 收口）**：纹理来源只有一个字段 `texture`（`TextureHandle`）。
     /// 未加载时句柄停在 `MetaOnly`（只带文件名），已加载时带完整 `Texture`；作者不再需要
     /// 在「自己先同步加载」与「异步回填」之间二选一 —— ECS 侧判断 `IsReady()`，未就绪就自动
     /// 驱动异步加载，等就绪后再让图元进入可渲染状态。
+    ///
+    /// **为什么不是裸指针**：资产归 `TextureManager` 的句柄表所有。表释放/换代后裸指针悬空，
+    /// 而句柄确定性失效。因此本结构只存跨帧身份，所有指针都经下面带 `textures` 的访问器
+    /// **现场借用**；解析失败一律按「没有来源」处理（fail-closed）。
     ///
     /// **没有 `sampler` 字段（2026-10-29 解耦）**：Vulkan 侧是 Bindless —— 采样器由
     /// `contract/sampler.toml` 的预设集中写入 `binding=1` 的 `samplers[]`，片元着色器按预设名字
@@ -62,17 +68,28 @@ namespace hgl::ecs
     /// 因此本结构只表达「哪张纹理」，采样状态不是每纹理的授权数据。
     struct MaterialTextureAuthoringResource
     {
-        /// 纹理句柄（由 `TextureManager` 的句柄表拥有；本结构只持裸观察指针）
-        hgl::graph::TextureAsset *asset = nullptr;
+        /// 纹理句柄（跨帧身份；`TextureManager` 的句柄表是所有权的唯一真源）
+        hgl::TextureHandle texture;
         /// 注：kind/array_layer/required 是**选择器**（不是每实体 GPU 数据）——
         /// 留在旁表条目里即可，不进设备级行。
         MaterialTextureResourceKind kind = MaterialTextureResourceKind::Texture2D;
         uint32_t array_layer = 0;
         bool required = false;
 
-        /// 句柄是否带了可绑定的纹理（= 已就绪）
-        hgl::graph::Texture *GetTexture() const
+        /// 现场借用资产；`nullptr` = 句柄无效 / 表已释放 / 换代 / 没有管理器
+        const hgl::graph::TextureAsset *Borrow(
+            const hgl::graph::TextureManager *textures) const
         {
+            return (textures && texture.IsValid())
+                ? textures->ResolveTextureAsset(texture)
+                : nullptr;
+        }
+
+        /// 句柄是否带了可绑定的纹理（= 已就绪）
+        hgl::graph::Texture *GetTexture(
+            const hgl::graph::TextureManager *textures) const
+        {
+            const hgl::graph::TextureAsset *asset = Borrow(textures);
             return asset ? asset->GetTexture() : nullptr;
         }
 
@@ -81,11 +98,16 @@ namespace hgl::ecs
         /// RT 来源的句柄在附件纹理创建后就已经有 `GetTexture()`，但此时离屏 pass 还
         /// 没画过任何东西。若这里只看容器，主世界会在离屏 pass 产出内容之前就采样
         /// 一张只有清屏色的纹理，且此后永远不重画 ⇒ 改用句柄的 `IsReady()`。
-        bool IsReady() const { return asset && asset->IsReady(); }
+        bool IsReady(const hgl::graph::TextureManager *textures) const
+        {
+            const hgl::graph::TextureAsset *asset = Borrow(textures);
+            return asset && asset->IsReady();
+        }
 
         /// 是否表达了「某个纹理」（已就绪的纹理，或只有来源待加载/待绘制）
-        bool HasSource() const
+        bool HasSource(const hgl::graph::TextureManager *textures) const
         {
+            const hgl::graph::TextureAsset *asset = Borrow(textures);
             return asset && (asset->GetTexture() || !asset->GetFilename().IsEmpty());
         }
 
@@ -98,10 +120,11 @@ namespace hgl::ecs
          * `if (handle == 0u)` 的 fallback 兜底（白色基色、未扰动法线），
          * 而不是让整条材质链失败、把整个图元永久藏在收集之外。
          */
-        bool IsTerminallyFailed() const
+        bool IsTerminallyFailed(const hgl::graph::TextureManager *textures) const
         {
+            const hgl::graph::TextureAsset *asset = Borrow(textures);
             return asset
-                && !IsReady()
+                && !asset->IsReady()
                 && asset->GetPayloadState() == hgl::PayloadState::LoadFailed;
         }
     };
@@ -213,14 +236,14 @@ namespace hgl::ecs
         uint64_t GetRecipeGeneration() const { return recipe_generation; }
 
         // ── 具名纹理资源 ──
-        /// **统一入口**：`resource.asset` 是唯一纹理来源（`TextureAsset*` 句柄）。
+        /// **统一入口**：`resource.texture` 是唯一纹理来源（`TextureHandle`）。
         /// 句柄只有文件名（`MetaOnly`）时也接受 —— ECS 侧会自动驱动加载，就绪后再渲染。
         bool SetTextureResource(const std::string &name,
                                 const MaterialTextureAuthoringResource &resource);
 
         /// 便捷重载：把一张**已就绪**的纹理包成句柄后走同一个统一入口
         /// （`WrapTextureAsset` 不接管纹理所有权，纹理仍归 `TextureManager`）。
-        /// 它不构成第二条行为路径 —— 落库的同样是一个 `TextureAsset*`。
+        /// 它不构成第二条行为路径 —— 落库的同样是句柄。
         ///
         /// 采样器由 Vulkan Bindless 预设（`contract/sampler.toml` → `samplers[]`）统一管理，
         /// 材质侧**不存在**采样器参数（2026-10-29 起彻底移除）。
@@ -237,14 +260,20 @@ namespace hgl::ecs
         /// 注意：纹理的推荐归属地是**配方**（`MaterialRecipe::AddTexture`）；本入口只用于
         /// 「同一配方下少数实例换图」的同名覆盖场景。
         bool SetTextureResource(const std::string &name,
-                                hgl::graph::TextureAsset *asset,
+                                hgl::TextureHandle texture,
                                 MaterialTextureResourceKind kind = MaterialTextureResourceKind::Texture2D,
                                 uint32_t array_layer = 0,
                                 bool required = false);
 
         /// 查具名纹理资源。返回条目只要求「表达了某个纹理」（已就绪或只有文件名）；
-        /// 是否可绑定由调用方看 `resource.GetTexture()`/`IsReady()`。
+        /// 是否可绑定由调用方看 `resource.GetTexture(...)`/`IsReady(...)`。
+        ///
+        /// 解析经本记录所属渲染数据域的 `TextureManager`；记录未挂世界（独立装配测试）
+        /// 或表已换代 ⇒ 一律视为「没有来源」并返回 `nullptr`。
         const MaterialTextureAuthoringResource *GetTextureResource(const std::string &name) const;
+
+        /// 本记录解析纹理句柄用的管理器（未挂世界 ⇒ `nullptr`）
+        const hgl::graph::TextureManager *GetTextureManager() const;
 
         /// 是否仍有**必需的**纹理句柄未就绪（`required && !IsReady()`）。
         /// 渲染决策据此判定「资源未加载完成时不渲染」：任一必需贴图缺席 ⇒ 整个图元暂不进入收集。
@@ -383,10 +412,13 @@ namespace hgl::ecs
      * 单独成函数（不吃设备、不吃行号）是为了让渲染门禁的判定规则可被单元测试直接钉住
      * —— 这条规则一旦写错，坏一个贴图就能让整个图元永久消失，且现场只表现为「东西不见了」。
      *
-     * @param record 授权记录（`nullptr` ⇒ 没有任何授权资源 ⇒ Ready）
+     * @param record   授权记录（`nullptr` ⇒ 没有任何授权资源 ⇒ Ready）
+     * @param textures 解析纹理句柄用的管理器；`nullptr` ⇒ 所有句柄都无法解析，
+     *                 按「没有来源」处理（必需槽位在此视为不参与门禁，与历史语义一致）
      */
     inline RequiredTextureReadiness EvaluateRequiredTextureReadiness(
-        const MaterialData *record)
+        const MaterialData *record,
+        const hgl::graph::TextureManager *textures)
     {
         if (!record)
             return RequiredTextureReadiness::Ready;
@@ -400,10 +432,12 @@ namespace hgl::ecs
         {
             // 只对「必需 + 确实声明了来源」的条目把关：既无纹理又无文件名的空条目
             // 本来就不会被收集路径当作有效绑定，不该把图元永久钉在不可渲染状态。
-            if (!resource.required || !resource.HasSource() || resource.IsReady())
+            if (!resource.required
+             || !resource.HasSource(textures)
+             || resource.IsReady(textures))
                 continue;
 
-            if (resource.IsTerminallyFailed())
+            if (resource.IsTerminallyFailed(textures))
             {
                 failed = true;
                 continue;
