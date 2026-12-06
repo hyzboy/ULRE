@@ -1,0 +1,106 @@
+{
+  "task": "rh4-target-consumers",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "e38de8c35d67f24a954efac65e558ac68af9037f",
+  "prerequisites": [
+    {
+      "id": "rh2-release-context",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-release-context.json",
+      "commit": "ddff7d38d"
+    },
+    {
+      "id": "rh4-buffer-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-refs.json"
+    },
+    {
+      "id": "rh4-target-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-target-owner.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "跨帧持有的目标必须可判定身份：环境保存当前目标的代际句柄，并在设置时刷新",
+      "evidence": "WorldRenderEnvironment.h 新增 hgl::RenderTargetHandle render_target_handle；SetRenderTarget 由内联改为出线，实现中调用 GraphicsContext::GetRenderTargetManager()->HandleOf(target) 刷新身份，无目标时清空句柄；TestTargetConsumers TC-2 断言环境保留身份字段、SetRenderTarget 不再是内联赋值、且实现中出现 HandleOf(target) 刷新",
+      "status": "met"
+    },
+    {
+      "item": "按身份借用：借用期内目标不会被销毁，归还后才交出载荷",
+      "evidence": "WorldRenderEnvironment 新增 BorrowRenderTarget()（走 manager->BorrowRenderTarget(handle)）与 ResolveRenderTargetForDiagnostics()；TestTargetConsumers TC-1 用同类型槽表验证：借用中 ReleaseSlot 返回 DeferredUses 且 handed 为空、借用载荷仍可读，归还后 TakePendingReleased 恰好交出一份；TC-2 断言借用实现走管理器身份入口",
+      "status": "met"
+    },
+    {
+      "item": "swapchain 目标没有身份是正常结果，不得为其伪造身份",
+      "evidence": "SetRenderTarget 只在 HandleOf 命中时填句柄（swapchain 目标归 SwapchainModule 所有、不在 RenderTargetManager 注册表内）；BorrowRenderTarget 在句柄无效时返回空租约并注明调用方退回使用外部拥有指针",
+      "status": "met"
+    },
+    {
+      "item": "拥有者用租约而不是裸指针；按 id 索引的消费者不存目标指针",
+      "evidence": "TestTargetConsumers TC-2 断言 OffscreenWorld.h 含 RenderTargetLease rt_、MainLightShadowSystem.h 含 graph::RenderTargetLease cascade_rts[graph::kMaxShadowCascades]、DebugCaptureQueue.h 只前置声明 class IRenderTarget 并以 owner_world/代次 索引",
+      "status": "met"
+    },
+    {
+      "item": "其余使用点必须有明确分类依据，不得以「全量迁移」名义改动帧内临时解析",
+      "evidence": "记录于 correction §54.1 的分类表：拥有者（租约）、跨帧持有（环境，本次补身份）、帧内临时解析（WorldRenderRunner 的 6 处读取、FramePassScheduler 附件取用、VKCommandBuffer::BeginRenderPass）、id 索引（DebugCaptureQueue）、帧内守卫（DebugViewPass::recorded_main 同帧写入同帧比较）；§54.3 明确 swapchain 身份与帧内读取不改",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/support/render/WorldRenderEnvironment.h",
+    "src/ecs/support/render/WorldRenderEnvironment.cpp",
+    "src/ecs/tests/TestTargetConsumers.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestTargetConsumers",
+      "command": "ctest --test-dir build -C Debug -R ^TestTargetConsumers$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：TC-1 借用中销毁推迟/不交出载荷/归还后恰好交出；TC-2 环境、拥有者、捕获队列三方的形式契约。纯 CPU，无设备"
+    },
+    {
+      "name": "TestTargetConsumers",
+      "command": "ctest --test-dir build -C Release -R ^TestTargetConsumers$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestTargetConsumers",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTargetConsumers$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 WorldRenderEnvironment.h 改动后的第二配置验证"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/ecs/support/render/WorldRenderEnvironment.h",
+    "src/ecs/support/render/WorldRenderEnvironment.cpp",
+    "src/ecs/tests/TestTargetConsumers.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTargetConsumers",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T21:26:58",
+    "notes": "提交 e38de8c35 后重建 EXIT=0；build Debug/Release 与 build-bridge Debug 三套 ctest 均通过；ULRE.ECS.Render Debug 构建通过。"
+  },
+  "notes": "分类型节点。全仓约 125 处 IRenderTarget* 里，真正跨帧持有的只有 WorldRenderEnvironment::render_target（设置一次、跨帧读）；拥有者（OffscreenWorld / MainLightShadowSystem）在 rh4-target-owner 已改成 RenderTargetLease；DebugCaptureQueue 本来就是 id/代次索引；其余是帧内临时解析或同帧守卫，改成借用只会增加每帧计数开销而没有安全收益。因此本次只给环境补身份与借用入口，并把分类依据写进 correction §54.1，避免后续以「全量迁移」的名义改帧内路径。已知边界：swapchain 目标归 SwapchainModule 所有、不在 RenderTargetManager 注册表内，句柄无效是正常结果（BorrowRenderTarget 返回空租约，调用方退回外部拥有指针）；目标物理回收时序归 rh7-target-retire。"
+}
