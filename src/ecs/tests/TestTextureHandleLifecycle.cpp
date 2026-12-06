@@ -7,12 +7,20 @@
 //   2) **失效行为**（运行期）：句柄表释放/换代后 `ResolveAsset()` 必须返回 nullptr，
 //      消费方因此 fail-closed。这条不需要设备：空表本身就是"全部句柄失效"的状态。
 //
+// T1（rh4-texture-owner）追加第三类判据：**在途壳体不得被销毁**。GPU 上传任务的
+// `user_data` 直接就是 `TextureAsset*`（回调内不再二次解析），而
+// `GpuUploadQueue::~GpuUploadQueue` 会为在途任务补发 `on_complete` —— 因此
+// 「先删壳体、后清队列」必然是 use-after-free。T1 从两侧收口：
+// 表侧门禁（在途壳体延迟释放）+ 管理器侧顺序（先排空上传队列，后释放句柄表）。
+//
 // 运行：`TestTextureHandleLifecycle`，退出码 0 = 全部通过。
 
 #include <hgl/ecs/components/Sprite2DComponent.h>
 #include <hgl/graph/module/TextureAssetTable.h>
+#include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/type/String.h>
 
 #include <type_traits>
 
@@ -115,6 +123,137 @@ namespace
         Check(!sprite.GetTextureHandle().IsValid(), "P2-1 设置 URI 必须清空句柄（两条来源互斥）");
         Check(sprite.HasTextureOverride(), "P2-1 URI 本身也是覆盖意图");
     }
+
+    // ── T1（rh4-texture-owner）：表侧在途门禁 ────────────────────────────────
+    //
+    // 缺陷：`ReleaseAll()` 对在途（`IsAsyncRequested()`）的壳体一样 `Release()+delete`。
+    // GPU 上传任务的 `user_data` 就是这枚裸指针，回调（`OnTextureUploadFinished`）
+    // 拿到后直接 `FailAsyncLoad()/CommitAsyncTexture()`，不再二次解析；而
+    // `GpuUploadQueue::~GpuUploadQueue` 会给在途任务补发一次 `on_complete`
+    // —— 只要关机时还有上传在途，回调必然踩在已释放内存上。
+    //
+    // 收口语义：身份一律先失效（消费方 fail-closed），壳体则在途期间**不销毁**，
+    // 留到下一次 `ReleaseAll()`（在途解除后）再真正回收。
+    void TestReleaseAllHoldsInFlightAsset()
+    {
+        TextureAssetTable table(nullptr);
+
+        TextureAsset *asset = table.GetOrCreateRenderTarget(OS_TEXT("T1Gate"), OS_TEXT("color"));
+        if (!Check(nullptr != asset, "T1 用例前提：无设备也能登记一个 RenderTarget 句柄"))
+            return;
+
+        const TextureHandle handle = table.HandleOf(asset);
+        Check(handle.IsValid(), "T1 入表资产必须已拿到句柄");
+
+        asset->MarkAsyncRequested(0xABCDULL);   // MetaOnly ⇒ LoadFailed/Loading 之外：置为在途
+        Check(asset->IsAsyncRequested(), "T1 用例前提：标记后必须处于在途状态");
+
+        table.ReleaseAll();
+
+        // 1) 身份必须已失效 —— 消费方从此拿不到指针，不会误用。
+        Check(nullptr == table.ResolveAsset(handle), "T1 ReleaseAll 后旧句柄必须解析失败");
+
+        // 2) 壳体不得被销毁 —— 在途回调回来时必须有活对象可落。
+        Check(1 == table.GetAssets().GetCount(), "T1 在途句柄的壳体不得在 ReleaseAll 中销毁");
+
+        if (1 != table.GetAssets().GetCount())
+            return;   // 红态下指针已悬垂，后续断言不再执行
+
+        TextureAsset *held = table.GetAssets()[0];
+        Check(asset == held, "T1 延迟释放的必须是同一枚壳体");
+        Check(nullptr != held && held->IsAsyncRequested(), "T1 隔离期间不得提前抹掉在途标记");
+        Check(nullptr != held && 0xABCDULL == held->GetAsyncRequestID(), "T1 隔离期间必须保留请求号");
+
+        // 3) 在途解除后必须真正收尾，否则门禁退化成纯泄漏。
+        held->ClearAsyncRequest();
+        table.ReleaseAll();
+        Check(0 == table.GetAssets().GetCount(), "T1 在途解除后下一次 ReleaseAll 必须回收壳体");
+    }
+
+    void TestReleaseAllFreesSettledAssetsOnly()
+    {
+        TextureAssetTable table(nullptr);
+
+        TextureAsset *settled = table.GetOrCreateRenderTarget(OS_TEXT("T1Settled"), OS_TEXT("color"));
+        TextureAsset *flight = table.GetOrCreateRenderTarget(OS_TEXT("T1InFlight"), OS_TEXT("color"));
+
+        if (!Check(settled && flight && 2 == table.GetAssets().GetCount(),
+                   "T1 用例前提：登记 2 个句柄"))
+            return;
+
+        const TextureHandle settled_handle = table.HandleOf(settled);
+        const TextureHandle flight_handle = table.HandleOf(flight);
+
+        flight->MarkAsyncRequested(0x1234ULL);
+
+        table.ReleaseAll();
+
+        // 无论是否销毁，两条身份都必须失效：门禁不是"保住可用"，只是"保住不悬垂"。
+        Check(nullptr == table.ResolveAsset(settled_handle), "T1 已了结句柄必须失效");
+        Check(nullptr == table.ResolveAsset(flight_handle), "T1 在途句柄同样必须失效");
+
+        Check(1 == table.GetAssets().GetCount(), "T1 只有在途的那一枚壳体允许留下");
+
+        if (1 != table.GetAssets().GetCount())
+            return;
+
+        Check(flight == table.GetAssets()[0], "T1 留下的必须正是在途的那一枚");
+
+        table.ReleaseAll();
+        Check(1 == table.GetAssets().GetCount(), "T1 在途未解除时重复 ReleaseAll 不得销毁壳体");
+
+        table.GetAssets()[0]->ClearAsyncRequest();
+        table.ReleaseAll();
+        Check(0 == table.GetAssets().GetCount(), "T1 全部了结后必须清空表");
+    }
+
+    /// 读取源码文本（ctest 工作目录 = 仓库根）。
+    bool ReadSource(const OSString &path, AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream fis(path);
+
+        if (!fis || fis->GetSize() <= 0)
+            return false;
+
+        char  chunk[4096];
+        int64 got;
+
+        while ((got = fis->Read(chunk, static_cast<int64>(sizeof(chunk)))) > 0)
+            out_text.Strcat(chunk, static_cast<int>(got));
+
+        return out_text.Length() > 0;
+    }
+
+    /// 在 `begin` 之后的窗口内，`first` 必须先于 `second` 出现。
+    bool OrderAfter(const AnsiString &src, const char *begin, const char *first, const char *second)
+    {
+        const int head = src.FindString(AnsiString(begin));
+
+        if (head < 0)
+            return false;
+
+        const AnsiString seg = src.SubString(head, 3000);
+        const int p1 = seg.FindString(AnsiString(first));
+        const int p2 = seg.FindString(AnsiString(second));
+
+        return p1 >= 0 && p2 >= 0 && p1 < p2;
+    }
+
+    void TestShutdownOrderContract()
+    {
+        AnsiString src;
+
+        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), src),
+                   "T1 源码契约：必须能读到 TextureManager 实现"))
+            return;
+
+        // 上传队列必须先于句柄表排空：队列析构会给在途任务补发回调，
+        // 回调要落在**仍然存活**的壳体上。顺序反过来就是关机 UAF。
+        Check(OrderAfter(src, "void TextureManager::Release()",
+                         "SAFE_CLEAR(upload_queue);",
+                         "texture_asset_table.ReleaseAll();"),
+              "T1 关机顺序：必须先销毁上传队列，再释放纹理句柄表");
+    }
 }//namespace
 
 int main()
@@ -124,6 +263,9 @@ int main()
     TestEmptyTableResolvesNothing();
     TestComponentSetterSemantics();
     TestUriClearsHandle();
+    TestReleaseAllHoldsInFlightAsset();
+    TestReleaseAllFreesSettledAssetsOnly();
+    TestShutdownOrderContract();
 
     if (g_failed != 0)
     {

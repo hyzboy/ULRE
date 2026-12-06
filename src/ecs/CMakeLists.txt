@@ -1727,9 +1727,11 @@ if(BUILD_TESTING)
         PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
 
     # 纹理资产句柄化（P2-1）
+    # T1 起含源码顺序契约，需要仓库根作为工作目录（与 TestGeometryAssetOwnership 一致）。
     add_test(
         NAME TestTextureHandleLifecycle
-        COMMAND TestTextureHandleLifecycle)
+        COMMAND TestTextureHandleLifecycle
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestTextureHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;texture" TIMEOUT 60)
