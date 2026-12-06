@@ -138,7 +138,10 @@ namespace hgl::ecs
         /// 每个句柄一份在途状态。句柄本身归 `ModelAssetRegistry`，这里只借指针。
         struct AssetStream
         {
-            graph::ModelAsset *asset = nullptr;
+            /// 资产**身份**（rh4-model-streaming）：裸指针只在同一次调用内有效，
+            /// 流送跨帧 ⇒ 只存身份，每处使用经 `BorrowModelAsset()` 解析，
+            /// 解析不到就按「已被 registry 回收」收口（`PruneStreams` 同判据）。
+            ModelAssetHandle handle;
 
             graph::ModelStreamingRequest request;   ///<阶段 A：读盘 + 持字节
 
@@ -167,9 +170,9 @@ namespace hgl::ecs
         /// 把场景目录的配方 + 数据块整目录投给材质车道（每个句柄只做一次）
         void FanOutMaterialDeps(AssetStream *stream);
 
-        AssetStream *FindStream(const graph::ModelAsset *asset)const;
+        AssetStream *FindStream(const ModelAssetHandle handle)const;
         AssetStream *FindStreamByRequest(uint64 request_id)const;
-        AssetStream *EnsureStream(graph::ModelAsset *asset);
+        AssetStream *EnsureStream(const ModelAssetHandle handle);
 
         /**
          * @brief 装配段：推进所有 `ModelRefComponent` 的请求与三段实例化。

@@ -445,4 +445,17 @@ namespace hgl::graph
      * 默认表未登记（设备尚未初始化）时返回 nullptr。
      */
     ModelAsset *RequestModelAsset(const AnsiString &uri);
+
+    /**
+     * @brief 身份版统一入口（rh4-model-streaming）：请求场景句柄并**立刻换成身份**。
+     *
+     * 为什么必须提供：`RequestModelAsset` 交出的裸指针只在「同一次调用内、表未被改动」
+     * 的前提下有效（见 `ModelAssetRegistry` 的身份层契约）。异步流送天然跨帧 ——
+     * 拿到指针就存起来，等于把「表被清空/重建」变成悬垂。本入口把指针当场折成
+     * `ModelAssetHandle`，后续每一次使用都经 `BorrowModelAsset()` 解析，解析不到
+     * 就是 fail-closed。
+     *
+     * @return 有效句柄 = 表已受理；无效 = 默认表未登记或 URI 为空
+     */
+    ModelAssetHandle RequestModelAssetHandle(const AnsiString &uri);
 }//namespace hgl::graph

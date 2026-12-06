@@ -1,4 +1,4 @@
-﻿#include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
+#include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
 
 #include<hgl/ecs/core/Context.h>
 #include<hgl/graph/core/GraphicsContext.h>
@@ -132,12 +132,17 @@ namespace hgl::ecs
     {
         stream->material_fanout = true;
 
-        if (!context || !stream || !stream->asset)
+        if (!context || !stream)
             return;
 
         graph::GraphicsContext *gc = context->Environment().GetGraphicsContext();
 
         if (!gc)
+            return;
+
+        // 身份解析只为确认「这条流对应的资产还在表里」；解析不到就没有同目录可扇出。
+        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+        if (!registry || !registry->BorrowModelAsset(stream->handle))
             return;
 
         // 场景目录：优先取调用方给的基准目录，否则退到模型包所在目录。
@@ -212,13 +217,13 @@ namespace hgl::ecs
         return load_manager != nullptr;
     }
 
-    ModelStreamingSystem::AssetStream *ModelStreamingSystem::FindStream(const graph::ModelAsset *asset)const
+    ModelStreamingSystem::AssetStream *ModelStreamingSystem::FindStream(const ModelAssetHandle handle)const
     {
-        if (!asset)
+        if (!handle.IsValid())
             return nullptr;
 
         for (AssetStream *stream : streams)
-            if (stream && stream->asset == asset)
+            if (stream && stream->handle == handle)
                 return stream;
 
         return nullptr;
@@ -237,14 +242,17 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    ModelStreamingSystem::AssetStream *ModelStreamingSystem::EnsureStream(graph::ModelAsset *asset)
+    ModelStreamingSystem::AssetStream *ModelStreamingSystem::EnsureStream(const ModelAssetHandle handle)
     {
-        if (AssetStream *found = FindStream(asset))
+        if (!handle.IsValid())
+            return nullptr;
+
+        if (AssetStream *found = FindStream(handle))
             return found;
 
         AssetStream *stream = new AssetStream;
 
-        stream->asset = asset;
+        stream->handle = handle;
         streams.Add(stream);
 
         return stream;
@@ -318,8 +326,6 @@ namespace hgl::ecs
             return;
         }
 
-        const ValueArray<graph::ModelAsset *> &assets = registry->GetAssets();
-
         for (int i = streams.GetCount() - 1; i >= 0; --i)
         {
             AssetStream *stream = streams[i];
@@ -330,7 +336,8 @@ namespace hgl::ecs
                 continue;
             }
 
-            if (assets.Contains(stream->asset))
+            // 身份判活（而不是「指针还在表里」）：表被清空/重建后旧身份必然解析失败。
+            if (registry->IsModelAssetHandleAlive(stream->handle))
                 continue;
 
             stream->request.Cancel();
@@ -369,7 +376,7 @@ namespace hgl::ecs
             if (!asset || asset->GetState() != graph::ModelAssetState::Unloaded)
                 continue;
 
-            AssetStream *stream = EnsureStream(asset);
+            AssetStream *stream = EnsureStream(registry->HandleOf(asset));
 
             if (!stream)
                 continue;
@@ -431,10 +438,17 @@ namespace hgl::ecs
 
     bool ModelStreamingSystem::AdvanceOne(AssetStream *stream)
     {
-        graph::ModelAsset *asset = stream->asset;
+        // 身份 → 载荷：整段推进期间持租约（推进里会改资产状态、登记计划单与产物）。
+        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+
+        graph::ModelAssetRegistry::ModelAssetBorrow asset_borrow =
+            registry ? registry->BorrowModelAsset(stream->handle)
+                     : graph::ModelAssetRegistry::ModelAssetBorrow();
+
+        graph::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
 
         if (!asset)
-            return true;
+            return true;                    ///< 身份已失效：本流收口（PruneStreams 会清掉）
 
         // 4c 安全门禁（§23.3）：就绪判定经代际句柄作用域借用，注册表取自系统上下文。
         graph::GeometryAssetRegistry *geometry_registry = nullptr;
@@ -674,12 +688,12 @@ namespace hgl::ecs
         assembly::MaterialRowsProvider provider;
         provider.user = this;
         provider.resolve = [](void *user,
-                              graph::ModelAsset *asset,
+                              ModelAssetHandle handle,
                               const graph::GlobalSSBOBinding *&out_rows,
                               uint32_t &out_row_count) -> bool
         {
             auto *self = static_cast<ModelStreamingSystem *>(user);
-            AssetStream *st = self ? self->FindStream(asset) : nullptr;
+            AssetStream *st = self ? self->FindStream(handle) : nullptr;
 
             if (!st || st->mats.bindings.empty())
                 return false;

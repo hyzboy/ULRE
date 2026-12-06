@@ -7,7 +7,9 @@
 // 每段落定触发 `ModelLoadPolicy` 对应回调。示例侧不再手写逐帧轮询。
 //
 // 所有权口径：
-//   · `asset` 句柄归 `ModelAssetRegistry`（进程默认表），组件只借观察指针；
+//   · `asset_handle` 是 `ModelAssetRegistry` 里那条资产的**身份**（registry 拥有载荷）；
+//     装配跨帧进行，因此组件只存身份、每段推进时借用解析，解析不到即 fail-closed
+//     —— 裸指针只在同一次调用内有效，存起来等于把「表被清空/重建」变成悬垂；
 //   · `instance` 由组件自持，复用宿主实体作为根锚点；GPU 模板在 `OnDetach()` 归还；
 //   · `policy` 由挂组件的一方持有，可为空（⇒ 只推进、不回调）。
 //
@@ -16,6 +18,7 @@
 #include <hgl/ecs/core/entity/ComponentRow.h>
 #include <hgl/ecs/systems/render/streaming/ModelLoadPolicy.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/type/String.h>
 
 namespace hgl::graph
@@ -26,14 +29,14 @@ namespace hgl::graph
 namespace hgl::ecs
 {
     /**
-     * @brief 模型引用组件：URI 请求原文 + 句柄观察 + 自持实例 + 三段进度。
+     * @brief 模型引用组件：URI 请求原文 + 句柄身份 + 自持实例 + 三段进度。
      */
     struct ModelRefComponent : public ComponentRow
     {
         // ── 请求 ──────────────────────────────────────────────────────────
-        AnsiString uri;                       ///< 请求原文（同时是句柄去重身份）
-        graph::ModelAsset *asset = nullptr;   ///< 句柄（registry 拥有，不拥有）
-        ModelLoadPolicy *policy  = nullptr;   ///< 拦截/优先级策略（可空，不拥有）
+        AnsiString uri;                            ///< 请求原文（同时是句柄去重身份）
+        ModelAssetHandle asset_handle;      ///< 资产身份（registry 拥有载荷，不拥有）
+        ModelLoadPolicy *policy  = nullptr;        ///< 拦截/优先级策略（可空，不拥有）
 
         // ── 装配产物与设定快照 ────────────────────────────────────────────
         StaticMeshModelInstance instance;                  ///< 单根实体上的 GPU 模板实例

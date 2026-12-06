@@ -45,7 +45,7 @@ namespace hgl::ecs::assembly
 
         ref.instance.Release();
         ref.failed_reported = true;
-        ref.asset = nullptr;        ///< 句柄归 registry；组件不再观察它
+        ref.asset_handle = ModelAssetHandle();   ///< 身份归 registry；组件不再观察它
 
         if (ref.policy)
             ref.policy->OnModelFailed(ref, reason);
@@ -59,9 +59,19 @@ namespace hgl::ecs::assembly
         if (ref.IsSettled())
             return false;
 
-        graph::ModelAsset *asset = ref.asset;
+        // ── 身份 → 载荷：整段装配期间持租约 ────────────────────────────────
+        //
+        // 借用把载荷钉住：装配途中 `registry->Clear()` 只能推迟销毁，本帧读到的
+        // `asset` 与 `content` 不会在脚下被释放。租约解析失败（表被清空/重建、
+        // 域已关闭）⇒ 身份陈旧，按失败收口，绝不用裸指针兜底。
+        graph::ModelAssetRegistry::ModelAssetBorrow asset_borrow =
+            (registry && ref.asset_handle.IsValid())
+                ? registry->BorrowModelAsset(ref.asset_handle)
+                : graph::ModelAssetRegistry::ModelAssetBorrow();
 
-        if (asset && (!registry || !registry->GetAssets().Contains(asset)))
+        graph::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
+
+        if (ref.asset_handle.IsValid() && !asset)
         {
             FailModelAssembly(ref, "句柄已被 registry 回收（Clear?）");
             return true;
@@ -80,10 +90,18 @@ namespace hgl::ecs::assembly
                 return false;   ///< 策略压下了：下帧再问（宿主自己控制节奏）
 
             ref.request_started = true;
-            asset = ref.asset = graph::RequestModelAsset(ref.uri);
-            if (!asset)
+            ref.asset_handle = graph::RequestModelAssetHandle(ref.uri);
+            if (!ref.asset_handle.IsValid())
             {
                 FailModelAssembly(ref, "句柄表未受理请求（默认表未登记？）");
+                return true;
+            }
+
+            asset_borrow = registry->BorrowModelAsset(ref.asset_handle);
+            asset = asset_borrow ? asset_borrow.Get() : nullptr;
+            if (!asset)
+            {
+                FailModelAssembly(ref, "句柄表受理后身份不可解析");
                 return true;
             }
         }
@@ -130,7 +148,7 @@ namespace hgl::ecs::assembly
             {
                 const graph::GlobalSSBOBinding *rows = nullptr;
                 uint32_t row_count = 0;
-                if (provider.resolve(provider.user, asset, rows, row_count))
+                if (provider.resolve(provider.user, ref.asset_handle, rows, row_count))
                 {
                     ref.options.material_rows = rows;
                     ref.options.material_row_count = row_count;
@@ -194,7 +212,7 @@ namespace hgl::ecs
                 render_ref->SetTemplateBinding(0u);
 
         instance.Release(true);
-        asset = nullptr;
+        asset_handle = ModelAssetHandle();
         policy = nullptr;
     }
 }

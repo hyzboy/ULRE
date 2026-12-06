@@ -484,4 +484,21 @@ namespace hgl::graph
 
         return registry->Request(uri);
     }
+
+    ModelAssetHandle RequestModelAssetHandle(const AnsiString &uri)
+    {
+        ModelAssetRegistry *registry = g_default_model_asset_registry;
+        if (!registry)
+        {
+            FLogError(u8"请求场景句柄失败：默认句柄表未登记（设备尚未初始化？）");
+            return ModelAssetHandle();
+        }
+
+        ModelAsset *asset = registry->Request(uri);
+        if (!asset)
+            return ModelAssetHandle();
+
+        // 当场折成身份：调用方不得把这张裸指针存起来跨帧用。
+        return registry->HandleOf(asset);
+    }
 }//namespace hgl::graph

@@ -95,7 +95,7 @@ namespace
         system->Update(0.0f);
         EXPECT(policy.before_calls == 1);
         EXPECT(!ref->request_started);
-        EXPECT(ref->asset == nullptr);
+        EXPECT(!ref->asset_handle.IsValid());
         EXPECT(!ref->IsSettled());
 
         // 负数只是「本帧压下」：不置 request_started、不判失败，下帧继续问。
@@ -106,9 +106,9 @@ namespace
         policy.allow_priority = 3;
         system->Update(0.0f);
         EXPECT(ref->request_started);
-        EXPECT(ref->asset != nullptr);
+        EXPECT(ref->asset_handle.IsValid());
         // 无设备 ⇒ 泵不跑：句柄只进表停在 Unloaded，不该被误判失败。
-        EXPECT(ref->asset->GetState() == graph::ModelAssetState::Unloaded);
+        EXPECT(registry.BorrowModelAsset(ref->asset_handle)->GetState() == graph::ModelAssetState::Unloaded);
         EXPECT(!ref->failed_reported);
 
         // 已提交 ⇒ 请求段封口：OnBeforeRequest 不再被问。
@@ -141,9 +141,9 @@ namespace
 
         system->Update(0.0f);
         EXPECT(ref1->request_started);
-        EXPECT(ref1->asset != nullptr);
+        EXPECT(ref1->asset_handle.IsValid());
         EXPECT(!ref2->request_started);
-        EXPECT(ref2->asset == nullptr);
+        EXPECT(!ref2->asset_handle.IsValid());
         EXPECT(!ref2->failed_reported);
 
         system->Update(0.0f);
@@ -170,7 +170,7 @@ namespace
         ref->policy = &policy;
 
         system->Update(0.0f);
-        EXPECT(ref->asset != nullptr);
+        EXPECT(ref->asset_handle.IsValid());
 
         // Clear() 直接析构句柄；组件只剩观察指针 —— 下一帧必须先对表。
         registry.Clear();
@@ -179,7 +179,7 @@ namespace
         EXPECT(policy.failed_calls == 1);
         EXPECT(!policy.last_reason.IsEmpty());
         EXPECT(ref->failed_reported);
-        EXPECT(ref->asset == nullptr);
+        EXPECT(!ref->asset_handle.IsValid());
         EXPECT(ref->IsSettled());
 
         // 终态不重试：不再询问策略、不再重复上报。
@@ -211,7 +211,7 @@ namespace
         system->Update(0.0f);
         EXPECT(policy.failed_calls == 1);
         EXPECT(ref->failed_reported);
-        EXPECT(ref->asset == nullptr);
+        EXPECT(!ref->asset_handle.IsValid());
         EXPECT(ref->request_started);    ///< 已封口：即使没拿到句柄也不得反复重投
 
         system->Update(0.0f);

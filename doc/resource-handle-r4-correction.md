@@ -3633,3 +3633,83 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 | Release | 同目标 Release | 1/1 通过 |
 | bridge | `ctest --test-dir build-bridge -C Debug -R ^TestEnvironmentRefs$` | 1/1 通过 |
 | 回归 | `TestCSMIncrementalPass`（唯一引用 `EnvironmentSystem` 的既有测试） | 构建通过；运行失败与其基线一致（321 项基线里已记录为既有失败） |
+
+## 60. rh4-model-streaming：流送只持身份，按借用解析
+
+### 60.1 缺陷
+
+模型装配是**异步跨帧**的（读盘 → 计划单 → 骨架 → 几何 → 材质），而两处状态都保存了
+`ModelAssetRegistry` 的**裸指针**：
+
+- `ModelRefComponent::asset`（组件跨帧存，供装配段逐帧推进）；
+- `ModelStreamingSystem::AssetStream::asset`（流结构随系统长期存在）。
+
+身份层落地（`rh4-model-owner`）时已经把规则写在表上：`GetAssets()` / `Find()` 返回的
+裸指针只在「同一次调用内、表未被改动」的前提下有效，跨帧持有必须换成
+`ModelAssetHandle` + `BorrowModelAsset()`。
+
+存裸指针的真实后果不是"偶尔崩"，而是**判活语义是错的**：旧实现只能用
+`registry->GetAssets().Contains(ptr)` 兜悬垂，这等于「拿一个可能已失效的地址去查表」——
+地址恰好被判等（同址重建）就通过，恰好不相等就当作已被回收。两种结论都不可靠。
+
+### 60.2 改动
+
+`inc/hgl/graph/asset/ModelAsset.h` + `src/SceneGraph/asset/ModelAsset.cpp`：
+
+- 新增 `RequestModelAssetHandle(uri)`：请求后**当场折成身份**再返回，不给调用方
+  存裸指针的机会；默认表未登记 / URI 为空 ⇒ 无效句柄（不伪造身份）。
+
+`inc/hgl/ecs/components/ModelRefComponent.h`：
+
+- `graph::ModelAsset *asset` → `ModelAssetHandle asset_handle`；头注释写明「跨帧只存身份」。
+
+`src/ecs/support/assembly/ModelAssemblyStage.cpp`：
+
+- 装配整段**持租约**：`ModelAssetBorrow asset_borrow = registry->BorrowModelAsset(handle)`，
+  载荷在整段（骨架/几何/材质/就绪上报）期间被钉住 —— 装配途中 `Clear()` 只能推迟销毁；
+- 租约解析失败 ⇒ 按「已被回收」收口，不用裸指针兜底；
+- 请求段改用 `RequestModelAssetHandle` 并重新借用；
+- 失败/`OnDetach` 清空身份而不是置空指针。
+
+`inc/hgl/ecs/support/assembly/ModelAssemblyStage.h`：
+
+- `MaterialRowsProvider::resolve` 改收 `ModelAssetHandle`：驱动已持租约，宿主按身份在
+  自己的表里查同一条资产即可，不必再被递一个裸指针。
+
+`inc/hgl/ecs/systems/render/streaming/ModelStreamingSystem.h` / `.cpp`：
+
+- `AssetStream::asset` → `AssetStream::handle`；`FindStream` / `EnsureStream` 收身份；
+- `PruneStreams` 改按 `IsModelAssetHandleAlive` 判活（不再 `GetAssets().Contains(ptr)`）；
+- `AdvanceOne` 每帧按身份借用解析，解析不到即收口；`FanOutMaterialDeps` 同；
+- `AcquireOneFrame` 建流时用 `registry->HandleOf(asset)` 当场折成身份；
+- 材质行来源 lambda 改收身份。
+
+### 60.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 借用跨帧常驻 | 刻意不持 | 逐帧借用已足够（载荷由表拥有）；常驻借用会让 `Clear()` 长期推迟 |
+| 资产内容（几何/配方/纹理）的引用 | 各自节点 | 本步只改「资产句柄怎么被持有」 |
+| `ModelAsset` 内部观察指针（`registry` / `device` 等） | 已由 `rh4-model-owner` 界定 | 这些是「表→管理器」的反向引用，不是消费方引用 |
+| 装配失败重试 | 不做（既有语义） | 失败是终态，不重试 |
+
+### 60.4 验收用例
+
+`TestModelStreamingRefs`（新增，纯 CPU）：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| MR-1 行为 | 身份可解析；借用期内 `Clear()` 只推迟销毁、载荷仍可读；`Clear()` 后身份立即失效 |
+| MR-2 行为 | 清表后旧身份借用失败（fail-closed）、不得报告存活；重新请求换代且新身份可借用 |
+| MR-3 行为 | 默认表未登记时身份入口返回无效句柄（不伪造身份） |
+| MR-4 契约 | 组件/流结构只存身份；流管理按身份判活与建流；推进与装配按身份借用且租约活到整段；请求当场折身份 |
+| MR-5 契约 | 材质行来源回调收身份而不是裸指针；宿主按身份找流 |
+
+### 60.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestModelStreamingRefs$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestModelStreamingRefs$` | 1/1 通过 |
+| 回归 | `TestModelAsset` / `TestModelAssetOwnership` / `TestModelStreamingSystem` / `TestModelAutoInstantiate` / `TestStaticMeshModelProgressive` / `TestPrimitiveHandleLifecycle` | 6/6 通过（`TestModelAutoInstantiate` 的断言已同步改成身份形式） |

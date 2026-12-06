@@ -58,13 +58,16 @@ namespace hgl
              *
              * 驱动本身不认识流送车道（`AssetStream`）的内部结构：调用方自己决定
              * 「哪个 asset 的行绑定在哪」，驱动只在组件还没有显式绑定行时问一次。
+             *
+             * 传的是**身份**而不是裸指针（rh4-model-streaming）：驱动自己已经持有
+             * 载荷租约，宿主按身份在自己的表里查同一条资产即可，不必再解引用一次。
              * @return true = 已填入 out_rows/out_row_count
              */
             struct MaterialRowsProvider
             {
                 void *user = nullptr;
                 bool (*resolve)(void *user,
-                                graph::ModelAsset *asset,
+                                ModelAssetHandle handle,
                                 const graph::GlobalSSBOBinding *&out_rows,
                                 uint32_t &out_row_count) = nullptr;
             };
