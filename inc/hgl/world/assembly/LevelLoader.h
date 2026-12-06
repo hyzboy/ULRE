@@ -36,8 +36,24 @@ namespace hgl
             {
                 AnsiString name;
                 ecs::EntityID entity_id = ecs::EntityID::Invalid();
+
+                /// 本节点**自建**的几何（`presets:` 节点，由 `GeometryManager` 托管）：
+                /// 归本实例所有，`Release()` 里逐条归还。
                 Geometry *geometry = nullptr;
-                const GeometryAsset *geometry_asset = nullptr;
+
+                /**
+                 * `geo:` 节点引用的几何资产**身份**（rh4-level-refs）。
+                 *
+                 * 这里此前存的是 `const GeometryAsset*` —— 资产表按 URI 持有并可能在
+                 * 关卡存续期间被清表/重建，裸指针既不能自证有效也无从核对。关卡实例
+                 * 跨帧存活，因此只记身份：需要资产时当次 `BorrowGeometry(handle)` 解析，
+                 * 解析不到即 fail-closed（装配阶段失败、运行期跳过该节点）。
+                 *
+                 * 与 `primitive` 里的几何身份同源（`PrimitiveAsset` 自己也算了一份），
+                 * 这里的是「本节点引用了哪份资产」的直接记录，供退休核对与诊断使用。
+                 */
+                hgl::GeometryHandle geometry_handle;
+
                 mtl::MaterialRecipe recipe;
                 PrimitiveVariant variant;
                 PrimitiveAsset primitive;

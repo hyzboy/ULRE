@@ -337,6 +337,12 @@ namespace hgl::graph
             const bool uses_geometry_asset = HasPrefix(node_spec.geometry, "geo:");
             const bool uses_primitive_asset = HasPrefix(node_spec.geometry, "primitive:");
             const bool uses_model = !node_spec.model.IsEmpty();
+
+            /// `geo:` 节点解析出的几何资产：**只在本次装配内借用**。
+            /// 跨帧只记身份（`RuntimeNode::geometry_handle`），不记这个指针 ——
+            /// 资产表清表/重建后裸指针既不能自证有效也无从核对（rh4-level-refs）。
+            GeometryAsset *node_geometry_asset = nullptr;
+
             const mtl::MaterialRecipe *recipe = nullptr;
             if (!uses_primitive_asset)
                 recipe = gc->FindOrLoadMaterialRecipe(node_spec.recipe.c_str());
@@ -443,16 +449,25 @@ namespace hgl::graph
                 const OSString asset_path = ResolveLevelPath(
                     level_filename,
                     ToOSString(AnsiString(node_spec.geometry.c_str() + 4)));
-                runtime->geometry_asset =
+                node_geometry_asset =
                     registry ? registry->GetOrLoad(asset_path) : nullptr;
-                if (!runtime->geometry_asset)
+                if (!node_geometry_asset)
                 {
                     MLogError(LevelLoader, "Instantiate: geometry asset could not be loaded");
                     out_instance.Release();
                     return false;
                 }
-            }
 
+                // 当场折成身份：装配产物里要留的是「哪份几何资产」，不是它的地址。
+                // 表已清空/重建后这个身份必然解析失败 ⇒ 消费方 fail-closed；
+                // 拿不到身份说明这份资产没走身份登记，记警告但保留旧行为（装配本身仍成功）。
+                runtime->geometry_handle = registry->HandleOf(node_geometry_asset);
+                if (!runtime->geometry_handle.IsValid())
+                {
+                    MLogWarning(LevelLoader,
+                                "Instantiate: geometry asset has no registry identity; retirement checks will be unavailable");
+                }
+            }
             ecs::RenderableBuilder builder(world, node_spec.name.c_str());
             const NodeTRS trs = MakeNodeTRS(node_spec);
             builder.WithTransform(
@@ -497,10 +512,10 @@ namespace hgl::graph
             else
             {
                 runtime->variant.material_recipe = &runtime->recipe;
-                if (runtime->geometry_asset)
+                if (node_geometry_asset)
                     runtime->primitive = PrimitiveAsset(
-                        runtime->geometry_asset->GetGeometry(),
-                        runtime->geometry_asset,
+                        node_geometry_asset->GetGeometry(),
+                        node_geometry_asset,
                         &runtime->variant,
                         1);
                 else

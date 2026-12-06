@@ -885,6 +885,9 @@ add_ecs_test(TestGeometryPreset tests/TestGeometryPreset.cpp)
 # TOML LevelSpec parser: schema, references, type-specific keys, and parent cycles.
 add_ecs_test(TestLevelFile tests/TestLevelFile.cpp)
 
+# rh4-level-refs：关卡实例只持几何身份、不跨帧持裸资产指针（行为 + 源码契约）
+add_ecs_test(TestLevelRefs tests/TestLevelRefs.cpp)
+
 # 阶段二：多材质场景装载的资产级材质下标透传 + 实例化行选择逻辑（纯数据用例）。
 add_ecs_test(TestStaticMeshMultiMaterial tests/TestStaticMeshMultiMaterial.cpp)
 
@@ -1605,6 +1608,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestLevelFile
         PROPERTIES LABELS "scene;asset")
+
+    add_test(
+        NAME TestLevelRefs
+        COMMAND TestLevelRefs
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestLevelRefs
+        PROPERTIES LABELS "ecs;resource_handle;scene" TIMEOUT 60)
 
     add_test(
         NAME TestStaticMeshMultiMaterial

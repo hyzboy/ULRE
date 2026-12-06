@@ -3842,3 +3842,61 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 
 > 协议实现由 `ULRE_ENABLE_DEBUG_BRIDGE` 门控，测试目标只在 `build-bridge` 存在，
 > 因此本节点只有 bridge 配置的测试证据（与既有口径一致）。
+
+## 63. rh4-level-refs：关卡实例只持几何身份
+
+### 63.1 缺陷
+
+`LevelLoader::Instantiate()` 把 `geo:` 节点解析出的 `const GeometryAsset*` 存进
+`LevelInstance::RuntimeNode::geometry_asset`。关卡实例**跨帧存活**（装载一次、卸载才
+释放），而几何资产由 `GeometryAssetRegistry` 按 URI 持有、可能在关卡存续期间被清表或
+重建 —— 那个裸指针既不能自证有效，也无从核对。
+
+更关键的是它**内部并不需要跨帧**：唯一消费者是同一次 `Instantiate()` 里构造
+`PrimitiveAsset`，而 `PrimitiveAsset` 自己会把资产折成 `geometry_handle`
+（`PrimitiveAsset.h` 的构造体）。所以旧形态只提供悬垂风险，没有提供任何跨帧收益。
+
+### 63.2 改动
+
+`inc/hgl/world/assembly/LevelLoader.h`：
+
+- `RuntimeNode::geometry_asset`（`const GeometryAsset *`）→ `geometry_handle`
+  （`hgl::GeometryHandle`）；
+- 同时把两类几何的**归属差异**写进注释：`geometry`（`presets:` 自建，归本实例、
+  `Release()` 逐条归还）vs `geometry_handle`（`geo:` 引用，表拥有，只记身份）。
+
+`src/WorldAssembly/asset/LevelLoader.cpp`：
+
+- 该分支改用当次局部 `GeometryAsset *node_geometry_asset`；
+- 装载成功即 `registry->HandleOf(node_geometry_asset)` 折身份；拿不到身份记 **warning**
+  但不改变装配结果（这类资产没走身份登记，旧行为保留，只是退休核对不可用）；
+- 构造 `PrimitiveAsset` 改用局部指针，不再经成员取。
+
+### 63.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 关卡资产自身的身份 | `LevelAssetRegistry` 无需句柄 | `LevelAsset*` 只在同一次调用内使用（`GetOrLoad` → `Instantiate`），无跨帧面 |
+| `presets:` 自建几何 | 本实例拥有 | 非引用，随 `Release()` 归还 `GeometryManager` |
+| `primitive` 里的几何身份 | `PrimitiveAsset` 自带 | 与本节点记录同源；本节点记录的是「本节点引用了哪份资产」 |
+| 几何资产退休核对接线 | `rh7-geometry-retire` | 本步只保证身份可核对，不接管退休时机 |
+
+### 63.4 验收用例
+
+`TestLevelRefs`（新增，纯 CPU）：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| LR-1 契约 | 装配产物无 `const GeometryAsset *` 成员、有几何身份；自建几何仍归实例所有且归属差异有注释 |
+| LR-2 契约 | 装载当场 `HandleOf` 折身份；无身份被显式识别并留 warning；实现里不再经成员取指针 |
+| LR-3 契约 | 指针是当次局部量；`PrimitiveAsset` 用当次解析结果构造 |
+| LR-4 行为 | 真实槽表上：释放→清表后旧身份不可解析、借用失败、同址重建换代且旧身份不命中新对象 |
+
+### 63.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestLevelRefs$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestLevelRefs$` | 1/1 通过 |
+| 回归 | `ctest --test-dir build -C Debug -R ^TestLevelFile$` | 1/1 通过 |
