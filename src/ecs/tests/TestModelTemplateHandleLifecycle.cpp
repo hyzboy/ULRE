@@ -15,6 +15,10 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/graph/module/GraphModuleManager.h>
+#include <hgl/graph/asset/ModelTemplateManager.h>
+#include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -132,6 +136,141 @@ namespace
         Check(nullptr == slots.PeekForDiagnostics(first), "P2-3 旧句柄解析必须失败（不得命中新模板）");
         Check(slots.PeekForDiagnostics(second) == &slot_b, "P2-3 新句柄必须解析到新模板");
     }
+
+    // ── 4. 真实退休链路（缺陷 1）：身份必须在退休受理时立即失效 ──────────
+    // 真实注册表 + 真实 RetireModelTemplate / 收割 / 复用全链路。旧句柄必须在
+    // 「退休受理」时立即失效（而非等到行号被复用），否则构成行号 ABA。
+    void TestRetireInvalidatesIdentityAcrossReuse()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        Check(registry && registry->InitializeHostBackedForTest(),
+            "P0-1 host-backed 注册表无设备可初始化");
+        if (!registry)
+            return;
+
+        auto *templates = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
+        auto *parts = registry->GetPool(graph::GlobalSSBOType::ModelPartPool);
+        const void *owner = reinterpret_cast<const void *>(0x1234);
+        const uint64_t ready_epoch = 100;
+
+        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t p0 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        const uint32_t p1 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        Check(tid != kInvalid && p0 != kInvalid && p1 == p0 + 1, "P0-1 行已登记");
+
+        graph::ssbo::ModelTemplateRow row{};
+        row.part_offset = p0;
+        row.part_count = 2;
+        Check(registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row),
+            "P0-1 模板行已写入");
+
+        const ModelTemplateHandle old_handle = registry->GetModelTemplateHandle(tid);
+        Check(old_handle.IsValid() && registry->ResolveModelTemplateID(old_handle) == tid,
+            "P0-1 存活句柄解析到本行");
+
+        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, ready_epoch, owner),
+            "P0-1 退休受理成功");
+
+        // 缺陷 A 红点：退休受理即须失效身份（当前实现绕过 ReleaseID，旧句柄仍可解析）。
+        Check(registry->ResolveModelTemplateID(old_handle) == kInvalid,
+            "P0-1 退休后旧句柄必须立即停止解析（身份已失效）");
+        Check(!registry->GetModelTemplateHandle(tid).IsValid(),
+            "P0-1 已退休行不得再有存活身份");
+        // 行仍在（延迟退休，未到期不回收）。
+        Check(templates->IsActive(tid) && templates->IsPendingRelease(tid),
+            "P0-1 收割前行仍存活且处于 pending");
+        Check(parts->IsPendingRelease(p0) && parts->IsPendingRelease(p1),
+            "P0-1 两个部件行均 pending");
+
+        // owner / epoch 隔离：错 owner 或未到期都不得回收。
+        Check(templates->CollectRecyclable(UINT64_MAX, nullptr,
+                reinterpret_cast<const void *>(0x9999)) == 0,
+            "P0-1 错 owner 不回收");
+        Check(templates->CollectRecyclable(ready_epoch - 1, nullptr, owner) == 0,
+            "P0-1 未到期不回收");
+
+        // 到期收割：模板 1 行 + 部件 2 行。
+        Check(templates->CollectRecyclable(ready_epoch, nullptr, owner) == 1,
+            "P0-1 到期收割模板行");
+        Check(parts->CollectRecyclable(ready_epoch, nullptr, owner) == 2,
+            "P0-1 到期收割两个部件行");
+        Check(!templates->IsActive(tid), "P0-1 收割后模板行失活");
+
+        // FIFO 复用同行号：新身份必须与旧身份不同，旧句柄仍不得解析（ABA）。
+        const uint32_t tid2 = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        Check(tid2 == tid, "P0-1 收割后的行号被复用（FIFO）");
+        const ModelTemplateHandle new_handle = registry->GetModelTemplateHandle(tid2);
+        Check(new_handle.IsValid() && new_handle != old_handle,
+            "P0-1 复用身份必须不同于退休身份");
+        Check(registry->ResolveModelTemplateID(old_handle) == kInvalid,
+            "P0-1 旧句柄不得解析到复用行（ABA）");
+        Check(registry->ResolveModelTemplateID(new_handle) == tid2,
+            "P0-1 新句柄解析到复用行");
+    }
+
+    // ── 5. 退休原子性（缺陷 1）：任何拒绝都不得留下部分退休中间态 ─────────
+    void TestRetireIsAllOrNothing()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        // 部件池预留 3 行（0/1/2），使「非 0 但预留」的部件行可被构造。
+        Check(registry && registry->InitializeHostBackedForTest(3),
+            "P0-1b host-backed 注册表无设备可初始化");
+        if (!registry)
+            return;
+
+        auto *templates = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
+        auto *parts = registry->GetPool(graph::GlobalSSBOType::ModelPartPool);
+        const void *owner = reinterpret_cast<const void *>(0x2345);
+        const uint64_t epoch = 50;
+
+        // 预留部件行：part_offset=1（预留但非 0），区间 [1,3) 全为预留行。
+        const uint32_t reserved_tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        graph::ssbo::ModelTemplateRow reserved_row{};
+        reserved_row.part_offset = 1;
+        reserved_row.part_count = 2;
+        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, reserved_tid, reserved_row);
+        const ModelTemplateHandle reserved_handle = registry->GetModelTemplateHandle(reserved_tid);
+        Check(!graph::ModelTemplateManager::RetireModelTemplate(registry, reserved_tid, epoch, owner),
+            "P0-1b 预留部件行必须被拒绝");
+        Check(!parts->IsPendingRelease(1) && !parts->IsPendingRelease(2),
+            "P0-1b 预留行拒绝不得部分退休部件");
+        Check(!templates->IsPendingRelease(reserved_tid),
+            "P0-1b 预留行拒绝不得退休模板");
+        Check(registry->ResolveModelTemplateID(reserved_handle) == reserved_tid,
+            "P0-1b 被拒绝的模板身份必须完好");
+
+        // 无效部件：part_count 超出已登记部件（区间内存在 inactive 行）。
+        const uint32_t bad_tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t good_part = registry->Acquire(graph::GlobalSSBOType::ModelPartPool); // 首个非预留行=3
+        graph::ssbo::ModelTemplateRow bad_row{};
+        bad_row.part_offset = good_part;
+        bad_row.part_count = 2; // good_part+1 未登记 ⇒ inactive
+        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, bad_tid, bad_row);
+        Check(!graph::ModelTemplateManager::RetireModelTemplate(registry, bad_tid, epoch, owner),
+            "P0-1b inactive 部件行必须被拒绝");
+        Check(!parts->IsPendingRelease(good_part),
+            "P0-1b 后续部件 inactive 时不得部分退休");
+        Check(!templates->IsPendingRelease(bad_tid), "P0-1b 无效部件不得退休模板");
+
+        // 正常退休 + 重复退休：第二次必须整体拒绝，不产生重复 pending。
+        const uint32_t ok_tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t q0 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        const uint32_t q1 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        graph::ssbo::ModelTemplateRow ok_row{};
+        ok_row.part_offset = q0;
+        ok_row.part_count = 2;
+        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, ok_tid, ok_row);
+        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, ok_tid, epoch, owner),
+            "P0-1b 合法退休受理成功");
+        const uint32_t pending_before = templates->GetPendingReleaseCount();
+        Check(!graph::ModelTemplateManager::RetireModelTemplate(registry, ok_tid, epoch, owner),
+            "P0-1b 重复退休必须被拒绝");
+        Check(templates->GetPendingReleaseCount() == pending_before,
+            "P0-1b 重复退休不得新增 pending 行");
+        Check(q1 == q0 + 1, "P0-1b 部件行连续");
+    }
 }//namespace
 
 int main()
@@ -142,6 +281,8 @@ int main()
     TestHandleWithoutRegistryFailsClosed();
     TestDetachClearsIdentity();
     TestReissuedRowInvalidatesOldHandle();
+    TestRetireInvalidatesIdentityAcrossReuse();
+    TestRetireIsAllOrNothing();
 
     if (g_failed != 0)
     {

@@ -182,6 +182,47 @@ void GlobalSSBOBufferRegistry::Release()
     instance_generation = NextInstanceGeneration();
 }
 
+bool GlobalSSBOBufferRegistry::InitializeHostBackedForTest(uint32_t part_reserve_rows)
+{
+    if (initialized)
+        return false;
+
+    // 离屏测试支点：仅建模型模板/部件两池的 CPU 宿主行空间（无 VkDevice）。
+    // 行生命周期 / 身份 / 延迟退休 / 收割与真机同源；不建全局地址表、不接诊断快照。
+    const GlobalSSBOType types[] = { GlobalSSBOType::ModelTemplatePool, GlobalSSBOType::ModelPartPool };
+    for (const GlobalSSBOType type : types)
+    {
+        const GlobalSSBOConfig &config = kGlobalSSBOConfigs[static_cast<uint32_t>(type)];
+        auto *pool = GetPool(type);
+        if (!pool)
+            return false;
+
+        const uint32_t reserve = (type == GlobalSSBOType::ModelPartPool)
+            ? part_reserve_rows : config.reserve_rows;
+
+        // 与 CreatePool 同口径：先挂闸门再建池，归还点受退休 pin 保护。
+        pool->SetRetireGate(&retire_gate);
+        const uint32_t ssbo_id = mtl::MakeRecipeSSBOId(static_cast<uint32_t>(type) + 1u);
+        if (!pool->CreateHostBacked(AnsiString("Global:") + config.name,
+                                    config.row_bytes,
+                                    config.default_capacity,
+                                    ssbo_id,
+                                    reserve))
+        {
+            GLogError("[GlobalSSBOBufferRegistry] Host-backed pool creation failed: %s", config.name);
+            return false;
+        }
+        if (!pool->IsReady())
+        {
+            GLogError("[GlobalSSBOBufferRegistry] Host-backed pool not ready: %s", config.name);
+            return false;
+        }
+    }
+
+    initialized = true;
+    return true;
+}
+
 bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
 {
     auto *pool = GetPool(config.type);

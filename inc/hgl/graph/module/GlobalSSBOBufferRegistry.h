@@ -187,8 +187,32 @@ private:
     bool CreatePool(const GlobalSSBOConfig &config);
     bool InitializeGlobalAddressesTable();
 
+    /// 模板行身份失效（P2-3）单点：让该行号对应的句柄立即失效，再销毁载荷。
+    /// `ReleaseID` 与延迟退休（`RetireModelTemplateDeferred`）共用此入口，
+    /// 保证「身份失效」与「行退休」同源 —— 先失效、后销毁，避免「句柄有效、对象已没了」。
+    void InvalidateModelTemplateIdentity(uint32_t template_id)
+    {
+        const ModelTemplateHandle handle = model_template_slots.FindIf(
+            [template_id](const ModelTemplateSlot &slot) { return slot.template_id == template_id; });
+
+        if (!handle.IsValid())
+            return;
+
+        if (ModelTemplateSlot *slot = model_template_slots.Release(handle))
+            model_template_slot_store.Remove(slot);
+
+        GetResourceTelemetryLedger().Publish(this, model_template_slots,
+                                             sizeof(ModelTemplateSlot) + sizeof(uint32));
+    }
+
 public:
     void Release() override;
+
+    /// 离屏测试支点：无 VkDevice 时仅建模型模板/部件两池的 CPU 宿主行空间。
+    /// 行生命周期 / 身份 / 延迟退休 / 收割与真机完全同源；不建全局地址表、不接诊断快照。
+    /// 仅供测试构造真实注册表使用（经 `GraphModuleManager::GetOrCreate`，gc=nullptr）。
+    /// `part_reserve_rows` 默认取生产配置（1）；测试可上调以验证预留行的退休原子性。
+    bool InitializeHostBackedForTest(uint32_t part_reserve_rows = 1);
 
     bool IsInitialized() const { return initialized; }
 
@@ -337,24 +361,28 @@ public:
         // 模板行：让该行号对应的句柄立即失效（P2-3）。先失效、后销毁载荷 ——
         // 反过来的话，释放与消费方一次 Resolve 之间会出现「句柄有效、对象已没了」。
         if (type == GlobalSSBOType::ModelTemplatePool)
-        {
-            const ModelTemplateHandle handle = model_template_slots.FindIf(
-                [id](const ModelTemplateSlot &slot) { return slot.template_id == id; });
+            InvalidateModelTemplateIdentity(id);
 
-            if (handle.IsValid())
-            {
-                if (ModelTemplateSlot *slot = model_template_slots.Release(handle))
-                {
-                    // 托管容器负责销毁：「销毁对象 + 移出存储」是一步原子操作，
-                    // 本文件不再出现裸 delete。
-                    model_template_slot_store.Remove(slot);
-                }
+        return true;
+    }
 
-                GetResourceTelemetryLedger().Publish(this, model_template_slots,
-                                                     sizeof(ModelTemplateSlot) + sizeof(uint32));
-            }
-        }
+    /// 延迟退休模板行：有界退休 + 身份失效**同源**（P2-3 / 模型模板退休 P0）。
+    ///
+    /// 与 `ReleaseID` 的区别：`ReleaseID` 走 `pool->Release`，有限 epoch 时 owner 取
+    /// 本池退休闸门；本方法保留**显式 owner**（世界级 ModelTemplate 回收域），由
+    /// `ModelTemplateManager::RetireModelTemplate` 传入，收割时按同一 owner 匹配。
+    /// 受理成功即让旧句柄失效；行号要等 `CollectRecyclable(completed_epoch, …, owner)`
+    /// 追平水印后才真正清零复用 —— 旧句柄在此期间恒不可解析，杜绝行号 ABA。
+    bool RetireModelTemplateDeferred(uint32_t template_id, uint64_t ready_epoch, const void *owner)
+    {
+        auto *pool = GetPool(GlobalSSBOType::ModelTemplatePool);
+        if (!pool)
+            return false;
 
+        if (!pool->ReleaseDeferred(template_id, ready_epoch, owner))
+            return false;
+
+        InvalidateModelTemplateIdentity(template_id);
         return true;
     }
 

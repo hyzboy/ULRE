@@ -103,6 +103,72 @@ bool ActiveRowPool::Create(VulkanDevice *device,
     return true;
 }
 
+bool ActiveRowPool::CreateHostBacked(const AnsiString &name,
+                                     const uint32_t in_row_bytes,
+                                     const uint32_t in_capacity,
+                                     const uint32_t in_ssbo_id,
+                                     const uint32_t reserve_rows)
+{
+    if (buffer || host_backed)
+    {
+        GLogError("[ActiveRowPool] CreateHostBacked rejected: pool already created (name=%s)", name.c_str());
+        return false;
+    }
+
+    if (in_row_bytes == 0 || in_capacity == 0)
+    {
+        GLogError("[ActiveRowPool] CreateHostBacked rejected: row_bytes=%u capacity=%u",
+                  in_row_bytes, in_capacity);
+        return false;
+    }
+
+    const uint64_t buffer_bytes = uint64_t(in_row_bytes) * in_capacity;
+    if (buffer_bytes > uint64_t(INT_MAX))
+    {
+        GLogError("[ActiveRowPool] CreateHostBacked rejected: bytes exceed host array (name=%s)", name.c_str());
+        return false;
+    }
+
+    if (!host_storage.Resize(static_cast<int>(buffer_bytes)))
+    {
+        GLogError("[ActiveRowPool] host storage allocation failed: name=%s bytes=%llu",
+                  name.c_str(), static_cast<unsigned long long>(buffer_bytes));
+        return false;
+    }
+    memset(host_storage.GetData(), 0, static_cast<size_t>(buffer_bytes));
+
+    host_backed  = true;
+    buffer       = nullptr;
+    cpu_base     = host_storage.GetData();
+    gpu_base     = 0;
+    ssbo_id      = in_ssbo_id;
+    row_bytes    = in_row_bytes;
+    row_capacity = in_capacity;
+
+    ids.Clear(true);
+    pending_releases.clear();
+
+    last_touch_serials.Clear();
+    last_touch_serials.Resize(static_cast<int>(in_capacity));
+    if (void *touch_base = last_touch_serials.GetData())
+        memset(touch_base, 0, sizeof(uint64_t) * static_cast<size_t>(in_capacity));
+    touched_row_count = 0;
+
+    reserved_rows = (reserve_rows < in_capacity) ? reserve_rows : in_capacity;
+    for (uint32_t i = 0; i < reserved_rows; ++i)
+    {
+        int reserved_id = -1;
+        if (ids.CreateActive(&reserved_id) != 1)
+        {
+            GLogError("[ActiveRowPool] host-backed reserve row failed: name=%s i=%u", name.c_str(), i);
+            Reset();
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void ActiveRowPool::Reset()
 {
     ids.Clear(true);
@@ -125,6 +191,8 @@ void ActiveRowPool::Reset()
     buffer       = nullptr;
     cpu_base     = nullptr;
     gpu_base     = 0;
+    host_backed  = false;
+    host_storage.Clear();
     ssbo_id      = 0;
     row_bytes    = 0;
     row_capacity = 0;
@@ -484,7 +552,7 @@ bool ActiveRowPool::CommitRun(const RowID first, const uint32_t count)
 {
     auto *gpu_buffer = GetGPUBuffer();
 
-    if (!gpu_buffer
+    if ((!gpu_buffer && !host_backed)
      || count == 0
      || first == InvalidRowID
      || static_cast<uint64_t>(first) + count > static_cast<uint64_t>(row_capacity))
@@ -532,7 +600,8 @@ bool ActiveRowPool::CommitRun(const RowID first, const uint32_t count)
         return false;
     }
 
-    gpu_buffer->MarkDirty(VkDeviceSize(first) * row_bytes, VkDeviceSize(count) * row_bytes);
+    if (gpu_buffer)
+        gpu_buffer->MarkDirty(VkDeviceSize(first) * row_bytes, VkDeviceSize(count) * row_bytes);
     ++content_version;   // 行字节已变，但归属不变
     return true;
 }
@@ -547,7 +616,7 @@ bool ActiveRowPool::IsActive(const RowID id) const
 bool ActiveRowPool::CommitRow(const RowID id)
 {
     auto *gpu_buffer = GetGPUBuffer();
-    if (!gpu_buffer
+    if ((!gpu_buffer && !host_backed)
      || id >= row_capacity
      || !IsActive(id))
     {
@@ -558,7 +627,8 @@ bool ActiveRowPool::CommitRow(const RowID id)
         return false;
     }
 
-    gpu_buffer->MarkDirty(VkDeviceSize(id) * row_bytes, row_bytes);
+    if (gpu_buffer)
+        gpu_buffer->MarkDirty(VkDeviceSize(id) * row_bytes, row_bytes);
     ++content_version;   // 行字节已变，但归属不变
     return true;
 }

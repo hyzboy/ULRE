@@ -264,6 +264,7 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
     if (!templates || !parts || template_id == 0u || !templates->IsActive(template_id)
      || templates->IsPendingRelease(template_id) || !row || row->part_count == 0u
      || row->part_offset == 0u
+     || template_id < templates->GetReservedRowCount()
      || uint64_t(row->part_offset) + row->part_count > parts->GetRowCapacity())
     {
         GLogError(u8"[ModelTemplateManager] Retirement rejected: invalid template=%u", template_id);
@@ -271,9 +272,12 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
     }
     const uint32_t first = row->part_offset;
     const uint32_t count = row->part_count;
+    // 全有或全无：把 ReleaseDeferred 的每一类拒绝（inactive / 已 pending / 预留行）
+    // 都在提交前逐行预校验，确保下面的提交循环必然全成功，不会留下部分退休中间态。
     for (uint32_t p = 0; p < count; ++p)
     {
-        if (parts->IsActive(first + p) && !parts->IsPendingRelease(first + p))
+        if (parts->IsActive(first + p) && !parts->IsPendingRelease(first + p)
+         && first + p >= parts->GetReservedRowCount())
             continue;
         GLogError(u8"[ModelTemplateManager] Retirement rejected: invalid part=%u", first + p);
         return false;
@@ -281,7 +285,9 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
     for (uint32_t p = 0; p < count; ++p)
         if (!parts->ReleaseDeferred(first + p, ready_epoch, owner))
             return false;
-    return templates->ReleaseDeferred(template_id, ready_epoch, owner);
+    // 模板行经注册表退休：受理延迟回收的同时**立即失效身份**（旧句柄解析为 0），
+    // 杜绝「行号被复用后旧句柄仍解析到同行」的 ABA。owner 显式保留，不机械换成 ReleaseID。
+    return registry->RetireModelTemplateDeferred(template_id, ready_epoch, owner);
 }
 
 bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *registry,

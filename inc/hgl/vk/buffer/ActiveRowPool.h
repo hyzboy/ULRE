@@ -40,6 +40,13 @@ protected:
     DeviceBuffer *buffer       = nullptr;
     void         *cpu_base     = nullptr;   ///< 持久映射的宿主基址（行直写）
     uint64_t      gpu_base     = 0;         ///< 设备地址基址（shader 侧 BDA 寻址）
+
+    // ── 离屏测试支点（CreateHostBacked）─────────────────────────────────────
+    // 无 VkDevice 时用 CPU 宿主字节存储承载行内容；行生命周期 / 身份 / 延迟退休 /
+    // 收割逻辑与真机**完全同源**（同一套 ids / pending_releases / ReleaseDeferred /
+    // CollectRecyclable）。仅 CommitRow/CommitRun 跳过 MarkDirty（无 GPU 缓冲）。
+    bool                host_backed = false;
+    ValueArray<uint8_t> host_storage;
     uint32_t      ssbo_id      = 0;
     uint32_t      row_bytes    = 0;
     uint32_t      row_capacity = 0;
@@ -150,12 +157,27 @@ public:
                 uint32_t reserve_rows = 0,
                 bool bda_align16 = false);
 
+    /**
+     * 离屏测试支点：无 VkDevice 的 CPU 宿主行池。
+     *
+     * 行号空间 / 身份 / 延迟退休 / 收割与 `Create` 完全同源（同一套 ids /
+     * pending_releases / ReleaseDeferred / CollectRecyclable），仅以 CPU 字节存储
+     * 替代 VkBuffer，`CommitRow/CommitRun` 跳过 MarkDirty。**不创建任何 GPU 资源**，
+     * 仅供离屏测试构造真实注册表、驱动真实退休/登记逻辑使用。
+     */
+    bool CreateHostBacked(const AnsiString &name,
+                          uint32_t in_row_bytes,
+                          uint32_t in_capacity,
+                          uint32_t in_ssbo_id,
+                          uint32_t reserve_rows = 0);
+
     /** 释放 Buffer + 行号空间（回到未创建状态）。 */
     void Reset();
 
     bool IsReady() const
     {
-        return buffer && cpu_base && gpu_base && row_bytes && row_capacity;
+        return cpu_base && row_bytes && row_capacity
+            && (host_backed || (buffer && gpu_base));
     }
 
     template<typename T>
