@@ -325,11 +325,35 @@ namespace hgl::graph
                 && preset_lib.LoadFromText(sampler_text, sampler_origin))
             {
                 const uint32 count = preset_lib.GetCount();
-                if (count > 0
-                    && !bindless_texture_manager_->RegisterSamplers(
-                        preset_lib.GetCreateInfo(0), count))
+
+                // 预设采样器由 SamplerManager 创建并持有（引用计数 + 调试追踪），
+                // bindless 只登记句柄、不拥有：重注册时不会销毁在飞帧仍引用的采样器。
+                ValueArray<VkSampler> preset_samplers;
+
+                bool created = (count > 0);
+
+                for (uint32 i = 0; created && i < count; ++i)
                 {
-                    GLogError("[GraphicsContext] RegisterSamplers failed");
+                    VkSamplerCreateInfo sci = *preset_lib.GetCreateInfo(i);
+                    Sampler *sampler = sampler_manager->CreateSampler(&sci);
+
+                    if (!sampler)
+                    {
+                        GLogError("[GraphicsContext] CreateSampler failed idx=%u", i);
+                        created = false;
+                        break;
+                    }
+
+                    VkSampler vk_sampler = *sampler;
+                    preset_samplers.Add(vk_sampler);
+                }
+
+                if (!created
+                    || (count > 0
+                        && !bindless_texture_manager_->RegisterSamplerHandles(
+                               preset_samplers.GetData(), count)))
+                {
+                    GLogError("[GraphicsContext] RegisterSamplerHandles failed");
                     return false;
                 }
             }

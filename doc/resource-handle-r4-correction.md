@@ -2665,3 +2665,62 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 | Release | 同目标 Release 重建 + ctest（含 2 项回归） | 3/3 通过 |
 | bridge | `build-bridge` Debug 重建 + ctest | 3/3 通过 |
 | 回归 | 全量 68 个资源测试（Debug） | 100% 通过 |
+
+## 41. preflight S5：采样器拥有权收敛到 SamplerManager
+
+### 41.1 缺陷：真实采样器根本不走 SamplerManager
+
+全仓检索确认 `SamplerManager::CreateSampler` **没有生产调用者**；真正创建采样器的是
+`BindlessTextureManager::RegisterSamplers`：它直接 `vkCreateSampler`，重注册时
+先 `vkDestroySampler` 掉上一批句柄。于是：
+
+- `rh4-sampler-refs` 收口的「归还到零才销毁」作用在一条没人使用的路径上；
+- 真实路径在重建期**立即销毁**可能仍被在飞帧/描述符引用的采样器——正是
+  `inventory` 记的「重建期间在飞描述符未保活」。
+
+### 41.2 改动
+
+`inc/hgl/vk/VKBindlessTextureManager.h` / `src/Vulkan/VKBindlessTextureManager.cpp`：
+
+- 抽出 `WriteSamplerDescriptor(index, samp)`：只写 binding=1 描述符（池/描述符缓冲两条分支）。
+- 新增 `RegisterSamplerHandles(const VkSampler*, count)`：**非拥有**登记——只记录句柄
+  并写描述符，重注册时**不销毁任何句柄**，`samplers_owned_ = false`。
+- `RegisterSamplers`（自建自毁兼容入口）保留，但只有 `samplers_owned_` 为真时才销毁
+  旧句柄；置 `samplers_owned_ = true`。
+- `Destroy()` 只在拥有时销毁句柄；新增 `OwnsSamplers()` 查询。
+
+`src/SceneGraph/render/GraphicsContext.cpp`：
+
+- 预设采样器改为经 `sampler_manager->CreateSampler(&sci)` 逐个创建（`VkSamplerCreateInfo`
+  仍原样来自 `contract/sampler.toml`，不注入默认值），再把 `VkSampler` 句柄交给
+  `RegisterSamplerHandles`。创建或登记失败即整体失败，不留半套预设。
+
+结果：采样器由 `SamplerManager` 引用计数持有，直到模块释放在设备静默后销毁；
+bindless 重注册只换描述符内容，不再销毁在飞句柄。
+
+### 41.3 边界声明
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 描述符集/缓冲重建的帧同步 | rh5-bindless-slots / rh6-* | 本步只保证句柄不被提前销毁 |
+| 采样器句柄化（`SamplerHandle` + 借用） | rh7-sampler-retire | 生命周期仍随 manager，ID 单调不复用 |
+| 预设矩阵不变性 | 保持 | `VkSamplerCreateInfo` 逐字段原样透传 |
+
+### 41.4 验收用例（SM-7 新增）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| SM-7 | 预设路径经 `SamplerManager::CreateSampler` 创建、经 `RegisterSamplerHandles` 登记，不再走 `RegisterSamplers`；`RegisterSamplerHandles` 体内无 `vkDestroySampler` 且置 `samplers_owned_ = false`；`RegisterSamplers`/`Destroy` 只在 `${samplers_owned_}` 为真时销毁 |
+
+### 41.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestSamplerOwnership$` | 1/1 通过 |
+| Release | 同目标 Release 重建 + ctest（含回归） | 2/2 通过 |
+| bridge | `build-bridge` Debug 重建 + ctest | 2/2 通过 |
+| 回归（含真机） | 全量 68 个资源测试（Debug，7 项真实 GPU 用例走新预设路径） | 100% 通过 |
+
+真机 GPU 用例（`TestBufferRetireGPU`、`TestRowRangeAllocationGPU`、`TestSubmissionEvidenceGPU`、
+`TestHotUnloadStressGPU` 等）现在都会经过「SamplerManager 创建 → bindless 登记句柄」的
+新路径并正常关闭，说明拥有权迁移没有破坏设备初始化/关闭。

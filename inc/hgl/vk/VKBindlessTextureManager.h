@@ -77,11 +77,16 @@ namespace hgl::graph
         BindlessSlotAllocator slot_allocator_{kMax};
         uint64_t frame_serial_=0;
 
-        // 统一注册机制：由 RegisterSamplers 创建的 VkSampler 句柄，index = 预设索引。
+        // 统一注册机制：samplers_[i] = 预设 i 的 VkSampler 句柄。
+        // `samplers_owned_` 决定本管理器是否负责销毁它们（见 RegisterSamplers /
+        // RegisterSamplerHandles）：生产路径由 SamplerManager 拥有。
         hgl::ValueArray<VkSampler> samplers_;
+        bool                       samplers_owned_ = false;
 
     private:
         bool InitDescriptorBuffer();
+        /// 写 binding=1 的第 index 个 sampler 描述符（不触碰句柄所有权）。
+        bool WriteSamplerDescriptor(uint32_t index, VkSampler samp);
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
         bool InitDescriptorPool();
 #endif//HGL_VK_DESCRIPTOR_POOL_FALLBACK
@@ -154,11 +159,25 @@ namespace hgl::graph
          * 按预设顺序创建并注册所有 sampler（写 binding=1，index=数组顺序）。
          * 若之前已注册过 sampler，会先销毁旧句柄再重建。
          * 需在描述符集绑定前调用（binding=1 无 UPDATE_AFTER_BIND）。
+         *
+         * @note 本入口**拥有**这些 `VkSampler`（销毁时负责 `vkDestroySampler`）。
+         *       生产路径请改用 `RegisterSamplerHandles`，由 `SamplerManager` 持有。
          */
         bool RegisterSamplers(const VkSamplerCreateInfo *infos, uint32_t count);
 
-        /** 已注册的 sampler 数量。 */
+        /**
+         * 只登记**已存在**的 sampler 句柄（非拥有）：仅写 binding=1 的描述符。
+         *
+         * 采样器由 `SamplerManager` 创建并持有 ⇒ 重建/重注册时**不会**销毁旧句柄，
+         * 在飞帧或描述符里引用它们的窗口自然消失；销毁由持有者在设备静默后进行。
+         */
+        bool RegisterSamplerHandles(const VkSampler *handles, uint32_t count);
+
+        /// 已注册的 sampler 数量。
         uint32_t GetSamplerCount() const { return static_cast<uint32_t>(samplers_.GetCount()); }
+
+        /// 本管理器是否拥有已登记的 sampler 句柄（true 才负责销毁）。
+        bool OwnsSamplers() const { return samplers_owned_; }
 
         /**
          * 仅设置描述符缓冲区偏移（在描述符缓冲区已统一通过 vkCmdBindDescriptorBuffersEXT 绑定后使用）。

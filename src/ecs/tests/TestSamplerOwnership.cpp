@@ -171,6 +171,46 @@ namespace
               "SM-5 本层不注入默认 create info");
     }
 
+    // ── SM-7 生产路径：SamplerManager 拥有，bindless 只登记句柄 ──────────
+    void TestProductionOwnershipPath(const AnsiString &ctx, const AnsiString &bindless_hdr,
+                                     const AnsiString &bindless_cpp)
+    {
+        if (ctx.IsEmpty() || bindless_hdr.IsEmpty() || bindless_cpp.IsEmpty())
+        {
+            Check(false, "SM-7 读取 GraphicsContext / VKBindlessTextureManager 源文件");
+            return;
+        }
+
+        Check(SegmentContains(ctx, "SamplerPresetLibrary::Instance()", "material_manager->SetBindlessLayout",
+                              "sampler_manager->CreateSampler("),
+              "SM-7 预设采样器经 SamplerManager 创建（拥有权归管理器）");
+        Check(SegmentContains(ctx, "SamplerPresetLibrary::Instance()", "material_manager->SetBindlessLayout",
+                              "RegisterSamplerHandles("),
+              "SM-7 bindless 只登记已有句柄，不再自建自毁");
+        Check(!SegmentContains(ctx, "SamplerPresetLibrary::Instance()", "material_manager->SetBindlessLayout",
+                               "RegisterSamplers("),
+              "SM-7 预设路径不得再走自建自毁入口");
+
+        Check(strstr(bindless_hdr.c_str(), "bool RegisterSamplerHandles(") != nullptr,
+              "SM-7 暴露非拥有登记入口");
+        Check(strstr(bindless_hdr.c_str(), "bool OwnsSamplers()") != nullptr,
+              "SM-7 暴露拥有权查询（销毁只对自有句柄）");
+
+        Check(SegmentContains(bindless_cpp, "BindlessTextureManager::RegisterSamplerHandles", "\n}",
+                              "samplers_owned_ = false"),
+              "SM-7 非拥有登记把拥有权置假（重建时不销毁旧句柄）");
+        Check(!SegmentContains(bindless_cpp, "BindlessTextureManager::RegisterSamplerHandles", "\n}",
+                               "vkDestroySampler("),
+              "SM-7 非拥有登记不得销毁任何句柄");
+
+        Check(SegmentContains(bindless_cpp, "bool BindlessTextureManager::RegisterSamplers", "\n}",
+                              "if (samplers_owned_)"),
+              "SM-7 自建自毁入口只销毁自己拥有的旧句柄");
+        Check(SegmentContains(bindless_cpp, "void BindlessTextureManager::Destroy()", "\n}",
+                              "if (samplers_owned_)"),
+              "SM-7 销毁时只清理自有句柄（非拥有登记不越权）");
+    }
+
     // ── SM-6 模块释放 ────────────────────────────────────────────────────
     void TestModuleRelease(const AnsiString &hdr)
     {
@@ -201,6 +241,19 @@ int main(int, char **)
     g_phase = 3; TestCreateFailureAndRollback(cpp);
     g_phase = 4; TestPresetPassthrough(cpp);
     g_phase = 5; TestModuleRelease(hdr);
+
+    AnsiString ctx;
+    AnsiString bindless_hdr;
+    AnsiString bindless_cpp;
+
+    if (!ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx))
+        GLogError(u8"TestSamplerOwnership: 读取 GraphicsContext.cpp 失败");
+    if (!ReadSource(OS_TEXT("inc/hgl/vk/VKBindlessTextureManager.h"), bindless_hdr))
+        GLogError(u8"TestSamplerOwnership: 读取 VKBindlessTextureManager.h 失败");
+    if (!ReadSource(OS_TEXT("src/Vulkan/VKBindlessTextureManager.cpp"), bindless_cpp))
+        GLogError(u8"TestSamplerOwnership: 读取 VKBindlessTextureManager.cpp 失败");
+
+    g_phase = 6; TestProductionOwnershipPath(ctx, bindless_hdr, bindless_cpp);
 
     if (g_failed == 0)
     {

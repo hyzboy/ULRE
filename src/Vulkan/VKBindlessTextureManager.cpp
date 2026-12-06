@@ -364,12 +364,16 @@ void BindlessTextureManager::Destroy()
         layout_ = VK_NULL_HANDLE;
     }
 
-    for (int i = 0; i < samplers_.GetCount(); ++i)
+    if (samplers_owned_)
     {
-        if (samplers_[i] != VK_NULL_HANDLE)
-            vkDestroySampler(device_, samplers_[i], nullptr);
+        for (int i = 0; i < samplers_.GetCount(); ++i)
+        {
+            if (samplers_[i] != VK_NULL_HANDLE)
+                vkDestroySampler(device_, samplers_[i], nullptr);
+        }
     }
     samplers_.Clear();
+    samplers_owned_ = false;
 
     device_                = VK_NULL_HANDLE;
     attr_                  = nullptr;
@@ -511,6 +515,77 @@ void BindlessTextureManager::ReclaimRetiredSlots(uint64_t current_frame)
     slot_allocator_.Reclaim(current_frame);
 }
 
+bool BindlessTextureManager::WriteSamplerDescriptor(uint32_t index, VkSampler samp)
+{
+    if (samp == VK_NULL_HANDLE || index >= kMaxSampler)
+        return false;
+
+#if HGL_VK_DESCRIPTOR_POOL_FALLBACK
+    if (!use_descriptor_buffer_)
+    {
+        VkDescriptorImageInfo samp_info{};
+        samp_info.sampler = samp;
+
+        VkWriteDescriptorSet write{};
+        write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet          = set_;
+        write.dstBinding      = 1;
+        write.dstArrayElement = index;          // index = 预设索引
+        write.descriptorCount = 1;
+        write.descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER;
+        write.pImageInfo      = &samp_info;
+
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        return true;
+    }
+#endif//HGL_VK_DESCRIPTOR_POOL_FALLBACK
+
+    VkDescriptorGetInfoEXT get_info{};
+    get_info.sType          = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT;
+    get_info.type           = VK_DESCRIPTOR_TYPE_SAMPLER;
+    get_info.data.pSampler  = &samp;
+
+    const VkDeviceSize item_offset = binding_offset_1_ + index * sampler_desc_size_;
+    attr_->get_descriptor(device_, &get_info, sampler_desc_size_, mapped_ptr_ + item_offset);
+
+    return true;
+}
+
+bool BindlessTextureManager::RegisterSamplerHandles(const VkSampler *handles, uint32_t count)
+{
+    if (!handles || count == 0)
+        return false;
+    if (!IsValid())
+        return false;
+    if (count > kMaxSampler)
+    {
+        LogError(u8"[BindlessTextureManager] sampler count %u exceeds max %u", count, kMaxSampler);
+        return false;
+    }
+
+    // 非拥有：句柄由 SamplerManager 创建并持有。这里只登记 + 写描述符，
+    // **绝不**销毁旧句柄 —— 在飞帧/描述符可能仍引用它们。
+    samplers_.Clear();
+    samplers_owned_ = false;
+
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (handles[i] == VK_NULL_HANDLE)
+        {
+            LogError(u8"[BindlessTextureManager] null sampler handle idx=%u", i);
+            return false;
+        }
+
+        samplers_.Add(handles[i]);
+
+        if (!WriteSamplerDescriptor(i, handles[i]))
+            return false;
+    }
+
+    LogInfo(u8"[BindlessTextureManager] Registered %u sampler handles (non-owning)", count);
+    return true;
+}
+
 bool BindlessTextureManager::RegisterSamplers(const VkSamplerCreateInfo *infos, uint32_t count)
 {
     if (!infos || count == 0)
@@ -523,13 +598,18 @@ bool BindlessTextureManager::RegisterSamplers(const VkSamplerCreateInfo *infos, 
         return false;
     }
 
-    // 销毁旧句柄（若已注册）
-    for (int i = 0; i < samplers_.GetCount(); ++i)
+    // 只销毁自己拥有的旧句柄；若上一轮是非拥有登记（句柄归 SamplerManager），
+    // 直接丢弃登记值即可，不得越权销毁。
+    if (samplers_owned_)
     {
-        if (samplers_[i] != VK_NULL_HANDLE)
-            vkDestroySampler(device_, samplers_[i], nullptr);
+        for (int i = 0; i < samplers_.GetCount(); ++i)
+        {
+            if (samplers_[i] != VK_NULL_HANDLE)
+                vkDestroySampler(device_, samplers_[i], nullptr);
+        }
     }
     samplers_.Clear();
+    samplers_owned_ = true;
 
     for (uint32_t i = 0; i < count; ++i)
     {
@@ -541,37 +621,11 @@ bool BindlessTextureManager::RegisterSamplers(const VkSamplerCreateInfo *infos, 
         }
         samplers_.Add(samp);
 
-#if HGL_VK_DESCRIPTOR_POOL_FALLBACK
-        if (!use_descriptor_buffer_)
-        {
-            VkDescriptorImageInfo samp_info{};
-            samp_info.sampler = samp;
-
-            VkWriteDescriptorSet write{};
-            write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            write.dstSet          = set_;
-            write.dstBinding      = 1;
-            write.dstArrayElement = i;             // index = 预设索引
-            write.descriptorCount = 1;
-            write.descriptorType  = VK_DESCRIPTOR_TYPE_SAMPLER;
-            write.pImageInfo      = &samp_info;
-
-            vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-        }
-        else
-#endif//HGL_VK_DESCRIPTOR_POOL_FALLBACK
-        {
-            VkDescriptorGetInfoEXT get_info{};
-            get_info.sType          = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT;
-            get_info.type           = VK_DESCRIPTOR_TYPE_SAMPLER;
-            get_info.data.pSampler  = &samp;
-
-            const VkDeviceSize item_offset = binding_offset_1_ + i * sampler_desc_size_;
-            attr_->get_descriptor(device_, &get_info, sampler_desc_size_, mapped_ptr_ + item_offset);
-        }
+        if (!WriteSamplerDescriptor(i, samp))
+            return false;
     }
 
-    LogInfo(u8"[BindlessTextureManager] Registered %u samplers", count);
+    LogInfo(u8"[BindlessTextureManager] Registered %u samplers (owning)", count);
     return true;
 }
 
