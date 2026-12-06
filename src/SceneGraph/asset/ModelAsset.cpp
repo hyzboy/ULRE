@@ -235,6 +235,10 @@ namespace hgl::graph
 
     ModelAssetRegistry::~ModelAssetRegistry()
     {
+        // 遥测：本表以「无 owner」入口登记，身份就是槽表地址。必须在槽表销毁前
+        // 注销 —— 否则帧边界 `RefreshAll()` 会按已释放地址重读。
+        GetResourceTelemetryLedger().Unpublish(&slot_map);
+
         Clear();
 
         // 保活名单里剩下的载荷：借用比表活得久（归还时表已不在，无人接回），

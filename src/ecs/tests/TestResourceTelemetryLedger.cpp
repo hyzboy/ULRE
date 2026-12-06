@@ -16,6 +16,8 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/sync/Atomic.h>
+#include <hgl/thread/Thread.h>
 
 using namespace hgl;
 
@@ -348,8 +350,8 @@ namespace
         Check(1u == refreshed.pending_releases,
               "SS RefreshAll 必须把推迟表真实计数读进账本");
         Check(1u == refreshed.borrow_released, "SS RefreshAll 必须读到借用归还次数");
-        Check(1u >= ledger.GetRefreshAllCount(), "SS RefreshAll 必须自增调用计数");
-        Check(1 <= ledger.GetRefreshablePublisherCount(),
+        Check(1u == ledger.GetRefreshAllCount(), "SS RefreshAll 必须自增调用计数");
+        Check(1 == ledger.GetRefreshablePublisherCount(),
               "SS 登记过的发布者必须参与重读");
 
         // 收割后再取一次快照：状态推进必须被读到
@@ -362,15 +364,138 @@ namespace
         const auto after = ledger.Get(ResourceKind::Geometry);
         Check(0u == after.pending_releases, "SS 收割后快照必须归零");
         Check(1u == after.deferred_released, "SS 收割计数必须进快照");
+        Check(2u == ledger.GetRefreshAllCount(), "SS RefreshAll 计数必须逐次自增");
 
-        // 注销后不再参与重读：重读数量下降，且不会把已注销的行"复活"。
+        // 注销后不再参与重读：发布者必须真的被移除（不是「数量没增加」这种恒真断言）。
+        // `Publish(geo)` 走无 owner 兼容入口，因此身份必须是槽表地址本身，
+        // `Unpublish(&geo)` 才能配对注销。
         ledger.Unpublish(&geo);
-        const int before = ledger.GetRefreshablePublisherCount();
+        Check(0 == ledger.GetPublisherCount(), "SS 注销后发布者必须被移除");
+
         ledger.RefreshAll();
-        Check(ledger.GetRefreshablePublisherCount() <= before,
-              "SS 注销后重读发布者数不得增加");
+        Check(0 == ledger.GetRefreshablePublisherCount(),
+              "SS 注销后不得再参与重读");
+        Check(3u == ledger.GetRefreshAllCount(), "SS RefreshAll 计数必须逐次自增");
         Check(0u == ledger.Get(ResourceKind::Geometry).live,
               "SS 注销后该行必须保持清空");
+
+        // 重复注销必须幂等，不能影响别的发布者。
+        ledger.Unpublish(&geo);
+        Check(0 == ledger.GetPublisherCount(), "SS 重复注销必须幂等");
+    }
+
+    // ── PL：发布者身份与注销（生命周期）────────────────────────────────────
+    //
+    // 契约：每个已登记的槽表都必须有**可注销的身份**，且注销后不得再有任何刷新
+    // 回调能访问该槽表。`Publish(slots)` 是「无 owner」兼容入口（`ModelAssetRegistry`
+    // 在用），它的身份必须是槽表地址本身 —— 否则这条入口登记后就永远无法注销，
+    // 槽表销毁后帧边界的 `RefreshAll()` 仍会按旧地址重读。
+    void TestSlotAddressPublisherRevocable()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        Payload a;
+        geo.Acquire(&a);
+
+        ledger.Publish(geo);
+
+        ledger.RefreshAll();
+        Check(1 == ledger.GetPublisherCount(), "PL 发布后必须登记一个发布者");
+        Check(1 == ledger.GetRefreshablePublisherCount(), "PL 帧边界必须重读该发布者");
+        Check(1u == ledger.Get(ResourceKind::Geometry).live, "PL 重读必须看到 1 条存活");
+
+        // 无 owner 入口必须能以槽表地址配对注销
+        ledger.Unpublish(&geo);
+        Check(0 == ledger.GetPublisherCount(), "PL 无 owner 入口必须能被槽表地址注销");
+
+        ledger.RefreshAll();
+        Check(0 == ledger.GetRefreshablePublisherCount(), "PL 注销后不得再参与重读");
+        Check(0u == ledger.Get(ResourceKind::Geometry).live, "PL 注销后该行必须清零");
+
+        // 重复注销必须安全，且不得误伤其他发布者
+        GenerationalSlotMap<TextureAssetTag, Payload> tex;
+        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
+        Payload b;
+        tex.Acquire(&b);
+
+        ledger.Publish(&tex, tex);
+
+        ledger.Unpublish(&geo);
+        Check(1 == ledger.GetPublisherCount(), "PL 重复注销不得移除他人");
+
+        ledger.RefreshAll();
+        Check(1u == ledger.Get(ResourceKind::Texture).live, "PL 重复注销不得影响存活发布者");
+        Check(1 == ledger.GetRefreshablePublisherCount(), "PL 只剩存活发布者参与重读");
+    }
+
+    // ── TH：调试线程读取 × 主线程写入 ───────────────────────────────────────
+    //
+    // `DebugBridge` 的服务线程在任意时刻调用 `GetSnapshot()`，主线程同时在
+    // 发布/注销/帧边界重读。判据：任何一次读取都必须落在某一次写入之后的**完整**
+    // 状态上 —— 半更新的 `entries[]` 会立刻破坏「总量 == 逐行之和」。
+    //
+    // 线程内不做断言（`Check` 不线程安全），只记录被破坏的次数，由主线程判定。
+    class SnapshotReader : public hgl::Thread
+    {
+        const ResourceTelemetryLedger &ledger_ref;
+
+    public:
+
+        hgl::atom<uint64> reads{0};
+        hgl::atom_bool    torn{false};
+
+        explicit SnapshotReader(const ResourceTelemetryLedger &ledger) : ledger_ref(ledger) {}
+
+        bool Execute() override
+        {
+            const auto snapshot = ledger_ref.GetSnapshot();
+
+            uint64 sum = 0;
+            for (int i = 0; i < snapshot.rows.GetCount(); ++i)
+                sum += snapshot.rows[i].live;
+
+            if (sum != snapshot.total_live)
+                torn.store(true);
+
+            reads.fetch_add(1);
+            return true;
+        }
+    };
+
+    void TestConcurrentSnapshotRead()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        Payload payloads[4];
+        for (Payload &payload : payloads)
+            geo.Acquire(&payload);
+
+        ledger.Publish(&geo, geo);
+
+        SnapshotReader reader(ledger);
+        Check(reader.Start(), "TH 前置：读取线程必须能启动");
+
+        for (int i = 0; i < 3000; ++i)
+        {
+            ledger.RefreshAll();
+            ledger.Publish(&geo, geo);
+
+            if (0 == (i % 128))
+            {
+                ledger.Unpublish(&geo);
+                ledger.Publish(&geo, geo);
+            }
+        }
+
+        Check(reader.StopAndJoin(10.0), "TH 读取线程必须能退出");
+        Check(!reader.torn.load(), "TH 快照读取不得看到半更新的行/总量");
+        Check(reader.reads.load() > 0, "TH 读取线程必须真正取过快照");
     }
 
     void TestSnapshotRefreshesEveryPublisher()
@@ -426,6 +551,8 @@ int main()
     TestReset();
     TestLifecycleFields();
     TestFrameBoundarySnapshot();
+    TestSlotAddressPublisherRevocable();
+    TestConcurrentSnapshotRead();
     TestSnapshotRefreshesEveryPublisher();
 
     if (g_failed != 0)

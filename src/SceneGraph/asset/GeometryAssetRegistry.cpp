@@ -42,6 +42,9 @@ namespace hgl::graph
 
     GeometryAssetRegistry::~GeometryAssetRegistry()
     {
+        // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
+        GetResourceTelemetryLedger().Unpublish(this);
+
         Clear();
 
         // 域随表关闭：表消失后，任何仍被别处持有的 GeometryHandle 都必须确定地

@@ -29,6 +29,7 @@
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -463,6 +464,53 @@ namespace
                               "Clear();"),
               "MO-3 析构必须先 Clear 再关域");
     }
+
+    // ── RL：遥测发布者必须随槽表一起注销（生命周期）──────────────────────
+    //
+    // `ModelAssetRegistry` 是唯一走「无 owner」兼容入口的生产发布者
+    // （`Publish(slot_map, sizeof(ModelAsset))`）。槽表随注册表析构，若账本里仍留着
+    // 它的地址，下一次帧边界 `RefreshAll()` 就会按旧地址重读已释放的内存。
+    // 这里反复创建/销毁，验证：登记 → 注销 → 再刷新，且发布者表不被耗尽。
+    void TestTelemetryPublisherLifetime()
+    {
+        auto &ledger = GetResourceTelemetryLedger();
+
+        ledger.RefreshAll();
+        const int    baseline          = ledger.GetPublisherCount();
+        const uint64 baseline_rejected = ledger.GetPublishRejected();
+
+        for (int i = 0; i < 100; ++i)
+        {
+            {
+                ModelAssetRegistry registry;
+                const AnsiString   uri = AnsiString("test://telemetry/") + AnsiString::numberOf(i);
+
+                Check(registry.Request(uri) != nullptr, "RL 前置：场景句柄必须登记成功");
+                Check(baseline + 1 == ledger.GetPublisherCount(),
+                      "RL 登记后账本必须多一个发布者");
+            }
+
+            if (ledger.GetPublisherCount() != baseline)
+            {
+                // 残留发布者指向已释放的槽表：继续 RefreshAll 就是解引用悬垂地址。
+                Check(false, "RL 注册表销毁后发布者必须注销（不得残留）");
+                break;
+            }
+        }
+
+        const int leaked = ledger.GetPublisherCount() - baseline;
+
+        Check(0 == leaked, "RL 全部销毁后不得残留发布者");
+        Check(baseline_rejected == ledger.GetPublishRejected(),
+              "RL 反复创建销毁不得耗尽发布者表");
+
+        // 有残留发布者时不得再刷新：它的槽表已经释放，重读就是解引用悬垂地址。
+        if (0 == leaked)
+            ledger.RefreshAll();
+
+        Check(baseline == ledger.GetRefreshablePublisherCount(),
+              "RL 帧边界不得再重读已销毁的槽表");
+    }
 }//namespace
 
 int main(int, char **)
@@ -476,6 +524,7 @@ int main(int, char **)
     TestModelClearBorrowDeferral();
     TestModelRegisterRollback();
     TestModelOwnerSourceContract();
+    TestTelemetryPublisherLifetime();
 
     if (g_failed == 0)
     {

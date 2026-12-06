@@ -97,6 +97,9 @@ GRAPH_MODULE_CONSTRUCT(GlobalSSBOBufferRegistry)
 
 GlobalSSBOBufferRegistry::~GlobalSSBOBufferRegistry()
 {
+    // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
+    GetResourceTelemetryLedger().Unpublish(this);
+
     // R1：注册表消失后，旧 ModelTemplateHandle 必须确定地解析失败。
     model_template_slots.CloseDomain();
 }
@@ -120,6 +123,9 @@ void GlobalSSBOBufferRegistry::OnGraphicsContextChanged(GraphicsContext *gc)
 
 void GlobalSSBOBufferRegistry::Release()
 {
+    // 遥测：池拆完后模板行槽表不再有真实内容，发布者必须先注销（幂等）。
+    GetResourceTelemetryLedger().Unpublish(this);
+
     // 池即将拆除：模板行句柄必须整体失效（此后再解析一律 0，消费方 fail-closed）。
     model_template_slots.InvalidateAll();
 

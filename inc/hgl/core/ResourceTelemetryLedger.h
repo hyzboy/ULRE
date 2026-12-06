@@ -16,11 +16,18 @@
  * 崩溃或错画，而是表现为这个计数上涨。把它做成全局可见量，才能让
  * `DebugBridge` / `ulre-render` 主动发现而不是等美术说"模型不对"。
  *
- * 线程契约：主线程写入（帧边界），调试侧读取时取快照（`GetSnapshot`）。
+ * 线程契约：主线程写入（发布/注销/帧边界 `RefreshAll`），调试侧在
+ * `DebugBridge` 服务线程读取快照（`GetSnapshot`）。两者确实并发，因此账本自身
+ * 状态由内部互斥量串行化：任何一次读取看到的都是某一次写入完成后的完整状态，
+ * 不会读到半更新的 `entries[]` / 发布者表。
+ *
+ * 注意锁的边界：锁只保护**账本**。槽表内容由主线程修改，`RefreshAll()` 也在主线程
+ * 执行，因此重读槽表不会与槽表修改并发；调试线程不接触任何槽表。
  */
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/sync/Mutex.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl
@@ -106,6 +113,9 @@ namespace hgl
         uint64    publish_rejected = 0;   ///< 发布者表满被拒次数（不静默丢数据）
         int       refreshable_publishers = 0;   ///< 最近一次 RefreshAll 重读的发布者数
         uint64    refresh_all_count = 0;        ///< RefreshAll 调用次数
+
+        /// 调试线程（`GetSnapshot`/`Get`）与主线程（Publish/Unpublish/RefreshAll）的串行化。
+        mutable hgl::Mutex lock;
 
         void Rebuild(const ResourceKind kind)
         {
@@ -258,6 +268,8 @@ namespace hgl
             if (index <= 0 || index >= static_cast<int>(ResourceKind::Count))
                 return;
 
+            hgl::MutexLock guard(&lock);
+
             Publisher *free_slot = nullptr;
             Publisher *target    = nullptr;
 
@@ -316,10 +328,13 @@ namespace hgl
          * 「本帧所有推迟收割已做完」之后的真实状态，而不是各发布者上一次推送时刻
          * 拼起来的、彼此不同步的旧行。
          *
-         * 代价：每个已登记发布者一次 `GetStats()`（O(1)），上限 `kMaxPublishers`。
+         * 代价：每个已登记发布者一次 `GetStats()`（按槽位数线性，与表容量同阶），
+         * 发布者上限 `kMaxPublishers`。
          */
         void RefreshAll()
         {
+            hgl::MutexLock guard(&lock);
+
             bool touched[static_cast<int>(ResourceKind::Count)] = {};
 
             int refreshed = 0;
@@ -348,22 +363,48 @@ namespace hgl
         }
 
         /// 最近一次 `RefreshAll()` 实际重读的发布者数（诊断：0 = 没有任何发布者登记）
-        int GetRefreshablePublisherCount() const { return refreshable_publishers; }
+        int GetRefreshablePublisherCount() const
+        {
+            hgl::MutexLock guard(&lock);
+            return refreshable_publishers;
+        }
+
+        /// 当前仍登记在册的发布者数（不触发重读；注销/泄漏诊断用）
+        int GetPublisherCount() const
+        {
+            hgl::MutexLock guard(&lock);
+
+            int count = 0;
+
+            for (int i = 0; i < kMaxPublishers; ++i)
+                if (publishers[i].used)
+                    ++count;
+
+            return count;
+        }
 
         /// `RefreshAll()` 被调用的次数（诊断：帧边界是否真的在取快照）
-        uint64 GetRefreshAllCount() const { return refresh_all_count; }
+        uint64 GetRefreshAllCount() const
+        {
+            hgl::MutexLock guard(&lock);
+            return refresh_all_count;
+        }
 
         /**
          * 用一张代际槽表的统计刷新某资源大类（单发布者 / 兼容入口）。
          *
          * `bytes_per_slot` 非 0 时同时更新估算占用（live × bytes）。
          * 峰值只在变高时刷新 —— 它回答的是「历史上同时有多少」，不是当前值。
+         *
+         * 身份就是**槽表地址本身**：同一张表重复推送只更新自己那一行，
+         * 注销用 `Unpublish(&slots)`（与带 owner 的重载同一个注销入口）。
+         * 槽表销毁前必须注销，否则帧边界仍会按旧地址重读。
          */
         template<typename Tag, typename Payload>
         void Publish(const GenerationalSlotMap<Tag, Payload> &slots,
                      const uint64 bytes_per_slot = 0)
         {
-            PublishFor(nullptr, ResourceKindOf<Tag>::value, slots, bytes_per_slot);
+            PublishFor(&slots, ResourceKindOf<Tag>::value, slots, bytes_per_slot);
         }
 
         /**
@@ -371,6 +412,9 @@ namespace hgl
          *
          * `owner` 必须是稳定且唯一的地址（通常传注册表 `this`），同一 owner 重复
          * 推送只更新自己那一行；`Unpublish(owner)` 用于注销。
+         *
+         * 注销必须发生在槽表内存失效之前：发布者登记的是槽表地址（重读凭据），
+         * 账本无法得知该地址何时被释放。
          */
         template<typename Tag, typename Payload>
         void Publish(const void *owner, const GenerationalSlotMap<Tag, Payload> &slots,
@@ -384,6 +428,8 @@ namespace hgl
         {
             if (!owner)
                 return;
+
+            hgl::MutexLock guard(&lock);
 
             for (int i = 0; i < kMaxPublishers; ++i)
             {
@@ -412,6 +458,7 @@ namespace hgl
             if (index <= 0 || index >= static_cast<int>(ResourceKind::Count))
                 return Row();
 
+            hgl::MutexLock guard(&lock);
             return entries[index].used ? entries[index].row : Row();
         }
 
@@ -419,6 +466,8 @@ namespace hgl
         Snapshot GetSnapshot() const
         {
             Snapshot snapshot;
+
+            hgl::MutexLock guard(&lock);
 
             for (int i = 1; i < static_cast<int>(ResourceKind::Count); ++i)
             {
@@ -437,11 +486,17 @@ namespace hgl
         }
 
         /// 账本发布者表满被拒次数（不静默丢数；健康判据的一票否决项）。
-        uint64 GetPublishRejected() const { return publish_rejected; }
+        uint64 GetPublishRejected() const
+        {
+            hgl::MutexLock guard(&lock);
+            return publish_rejected;
+        }
 
         /// 是否有任何一类报告过「代际失配拦截」。健康检查的一票否决项。
         bool HasStaleResolve() const
         {
+            hgl::MutexLock guard(&lock);
+
             for (int i = 1; i < static_cast<int>(ResourceKind::Count); ++i)
                 if (entries[i].used && entries[i].row.stale_resolve != 0)
                     return true;
@@ -451,6 +506,8 @@ namespace hgl
 
         void Reset()
         {
+            hgl::MutexLock guard(&lock);
+
             for (int i = 0; i < static_cast<int>(ResourceKind::Count); ++i)
                 entries[i] = Entry();
 
@@ -458,10 +515,11 @@ namespace hgl
                 publishers[i] = Publisher();
 
             publish_rejected = 0;
+            refreshable_publishers = 0;
         }
 
         /// 发布者表满导致的丢弃次数（诊断用；正常恒为 0）
-        uint64 GetPublishRejectedCount() const { return publish_rejected; }
+        uint64 GetPublishRejectedCount() const { return GetPublishRejected(); }
     };
 
     /// 进程级账本（注册表在帧边界推送；调试侧只读快照）

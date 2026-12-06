@@ -31,6 +31,7 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/type/ManagedArray.h>
 
 namespace hgl::graph
@@ -87,6 +88,9 @@ namespace hgl::graph::mtl
         /// R1：owner 消失后，旧 MaterialRecipeHandle 必须确定地解析失败。
         ~MaterialRecipeRegistry()
         {
+            // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
+            GetResourceTelemetryLedger().Unpublish(this);
+
             // 先做「关闭 + 载荷移交」：借用中的资产按 fail-closed 保留（宁可关停期泄漏，
             // 也不在借用方仍持有指针时销毁），其余在此精确销毁。
             CloseAll();
