@@ -68,10 +68,29 @@ private:
 private: // Helper methods with integrated DebugUtils
 
     ShaderProgram *AcquireShaderProgram(const mtl::ShaderProgramKey &, const mtl::ShaderBuildContext *);
-    ShaderProgram *TryGetCachedShaderProgram(
-        const mtl::ShaderProgramKey &key);
+    /// 缓存命中并**取一次引用**（与 `Release` 成对）。
+    ///
+    /// 同一 program link 键可能有多个消费者：命中直接返回而不计数时，
+    /// 任一消费者 `Destroy` 都会把仍被他人使用的实例删掉。因此命中路径必须
+    /// 经注册表把引用加一，只有最后一个归还者才摘缓存并销毁。
+    /// 缓存里有、注册表里没有属于脏条目：就地摘除后按 miss 处理。
+    ShaderProgram *AcquireCachedShaderProgram(const mtl::ShaderProgramKey &key)
+    {
+        ShaderProgram *program = shader_program_cache.Find(key);
+
+        if (!program)
+            return nullptr;
+
+        if (!rm_material.GetKeyByValue(program, nullptr, nullptr, true))
+        {
+            shader_program_cache.Remove(key);   // 脏条目：缓存有、注册表无
+            return nullptr;
+        }
+
+        return program;
+    }
     /// L1 变体键命中：变体键 → program link 键 → 内存缓存里的 ShaderProgram。
-    ShaderProgram *TryGetCachedByVariantKey(const uint64 variant_key) const;
+    ShaderProgram *TryGetCachedByVariantKey(const uint64 variant_key);
     /// 登记变体键 → program link 键（幂等；同键重复登记直接覆盖）。
     void RecordVariantProgramKey(const uint64 variant_key,
                                  const mtl::ShaderProgramKey &program_key);
@@ -98,20 +117,29 @@ public: //Get
 
 public: //Release
 
-    /// 归还一次引用，并让该 program 不再作为缓存命中对象对外发放。
+    /// 归还一次引用；**最后一个归还者**才让该 program 不再作为缓存命中对象。
     ///
-    /// 必须先摘缓存再释放：`shader_program_cache` 的键是 program link 键，
-    /// 若只做引用计数归还，同一 program key 后续 `AcquireShaderProgram` 仍会
-    /// 命中缓存，把已经交出所有权的实例继续发给调用方——与 `Destroy` 的终态
-    /// 分叉。摘除后引用计数归零即销毁并注销，不存在「已释放又被复活」的窗口。
+    /// 缓存命中路径会为每个消费者各取一次引用（`AcquireCachedShaderProgram`），
+    /// 因此归还必须「先减计数，减到 0 再摘缓存并销毁」：
+    /// - 先摘缓存再减计数会让仍持有引用的消费者在下一次取用时重建出第二个实例，
+    ///   同键出现两份 program，管线与变体表会指向不同对象；
+    /// - 只在计数归零时摘除，才不会把「已交出所有权」的实例继续发给调用方——
+    ///   归零即销毁并注销，不存在「已释放又被复活」的窗口。
     void Release(ShaderProgram *mtl)
     {
         if (!mtl)
             return;
 
-        shader_program_cache.Remove(mtl->GetProgramKey());
+        ShaderProgramID id = -1;
 
-        rm_material.Release(mtl, true);
+        if (!rm_material.GetKeyByValue(mtl, &id, nullptr, false))
+            return;                         // 未登记：不误删他人实例
+
+        // 键必须在销毁前取出：Release 归零时会 delete 掉 mtl。
+        const mtl::ShaderProgramKey program_key = mtl->GetProgramKey();
+
+        if (rm_material.Release(id, true) == 0)
+            shader_program_cache.Remove(program_key);
     }
 
     /// 与 `Release` 同终态，保留名字供「显式销毁」语义的调用方使用。

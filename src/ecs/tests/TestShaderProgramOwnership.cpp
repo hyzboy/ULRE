@@ -1,20 +1,20 @@
 // TestShaderProgramOwnership.cpp —— rh4-shader-program：program 级缓存的身份与释放语义
 //
 // 背景（inventory「程序/管线/通道」行）：`ShaderProgramManager` 以 program link 键
-// 缓存 `ShaderProgram*`，`Destroy()` 摘缓存后释放。历史缺口是「以裸地址作缓存键
-// （同址重建误命中）」——现缓存键已改为 `mtl::ShaderProgramKey` 派生的字符串，
-// 指针只作值。剩余的所有权缺口在归还路径：`Release()` 只做引用计数归还、
-// **不摘缓存**，于是同一 program key 后续仍会命中缓存，把已交出所有权的实例
-// 继续发放出去，与 `Destroy()` 的终态分叉。
+// 缓存 `ShaderProgram*`。`rh4-shader-program` 先修掉了「以裸地址作缓存键」与
+// 「归还只减计数不摘缓存」。本步（preflight S1）补的是**共享持有**：
+// 缓存命中必须取一次引用，归还只由最后一个持有者摘缓存并销毁——否则任一消费者
+// `Destroy` 都会删掉他人仍在使用的实例。
 //
-// 本测试钉住四类语义（全部无需 GPU / Vulkan 设备）：
+// 本测试钉住五类语义（全部无需 GPU / Vulkan 设备）：
 //   SP-1 缓存往返：Add → Find/FindName 同一对象，计数正确
 //   SP-2 摘除后不残留：Remove 后查不到；同键重登记是新值，不复活旧值
 //   SP-3 键隔离：不同 link 键各自独立，摘一个不动另一个
 //   SP-4 身份来自键而非地址：两个不同键可挂同一指针；同键换指针不产生地址混淆
 //   SP-5 id 单调不复用：注销后新对象拿新 id，旧 id 不再解析（同址重建的 ABA 守卫）
-//   SP-6 源码契约：Release 先摘缓存再释放、Destroy 委托、缓存键/值类型非指针、
-//                 唯一入表点、模块释放在释放实例前清空两张缓存
+//   SP-6 源码契约：命中经 AcquireCachedShaderProgram 取引用、Release 先减计数后摘缓存、
+//                 归零才销毁、Destroy 委托、唯一入表点、模块释放顺序
+//   SP-7 共享引用：命中取引用 ⇒ 计数 2；归还一次不销毁；归零才销毁并注销
 //
 // 运行：`TestShaderProgramOwnership`，退出码 0 = 全部通过。
 
@@ -23,6 +23,7 @@
 #include <hgl/type/ObjectManager.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
+#include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 
 namespace
@@ -36,12 +37,20 @@ namespace
     int g_passed = 0;
     int g_phase  = 0;   ///< 当前用例序号：失败时作为退出码，便于无日志环境定位
 
+    AnsiString g_fail_log;   ///< 失败明细：无日志 sink 时落盘，便于定位
+
     bool Check(const bool ok, const char *what)
     {
         if (!ok)
         {
             ++g_failed;
             GLogError(u8"TestShaderProgramOwnership 失败（阶段 %d）: %s", g_phase, what);
+
+            g_fail_log += AnsiString("[phase ");
+            g_fail_log += AnsiString::numberOf(g_phase);
+            g_fail_log += "] ";
+            g_fail_log += what;
+            g_fail_log += "\n";
         }
         else
         {
@@ -49,6 +58,18 @@ namespace
         }
 
         return ok;
+    }
+
+    void DumpFailures()
+    {
+        if (g_fail_log.IsEmpty())
+            return;
+
+        AutoDelete<hgl::io::FileOutputStream> fos(
+            hgl::io::CreateFileOutputStream(OS_TEXT("TestShaderProgramOwnership.failures.txt")));
+
+        if (fos)
+            fos->Write(g_fail_log.c_str(), static_cast<int64>(g_fail_log.Length()));
     }
 
     bool ReadSource(const OSString &path, AnsiString &out_text)
@@ -244,25 +265,43 @@ namespace
             return;
         }
 
-        // 归还路径：先摘缓存，再释放实例——顺序不能反。
+        // 归还路径：先减引用计数，归零后才摘缓存——顺序不能反，也不能先摘。
         const bool release_body_ok = SegmentContains(
-            hdr, "void Release(ShaderProgram *mtl)", "}", "shader_program_cache.Remove(");
-        Check(release_body_ok, "SP-6 Release 体内摘除缓存条目");
+            hdr, "void Release(ShaderProgram *mtl)", "}", "rm_material.Release(id, true)");
+        Check(release_body_ok, "SP-6 Release 体内按 id 归还引用计数");
 
-        const bool release_order_ok = SegmentContains(
-            hdr, "void Release(ShaderProgram *mtl)", "}", "rm_material.Release(mtl, true)");
-        Check(release_order_ok, "SP-6 Release 体内引用计数归零即销毁");
+        const bool release_remove_ok = SegmentContains(
+            hdr, "void Release(ShaderProgram *mtl)", "}", "shader_program_cache.Remove(program_key)");
+        Check(release_remove_ok, "SP-6 Release 体内归零后摘除缓存条目");
 
-        const char *remove_at = strstr(hdr.c_str(), "shader_program_cache.Remove(");
-        const char *release_at = strstr(hdr.c_str(), "rm_material.Release(mtl, true)");
-        Check(remove_at && release_at && remove_at < release_at,
-              "SP-6 先摘缓存后释放实例（顺序钉死）");
+        const char *release_at = strstr(hdr.c_str(), "rm_material.Release(id, true)");
+        const char *remove_at  = strstr(hdr.c_str(), "shader_program_cache.Remove(program_key)");
+        Check(release_at && remove_at && release_at < remove_at,
+              "SP-6 先减计数后摘缓存（顺序钉死）");
 
-        Check(CountOccurrences(hdr, "shader_program_cache.Remove(") == 1,
-              "SP-6 归还路径只有一处摘缓存（Destroy 委托，不复制）");
+        Check(SegmentContains(hdr, "void Release(ShaderProgram *mtl)", "}",
+                              "== 0)"),
+              "SP-6 仅当剩余引用计数为 0 才摘缓存");
+
+        // 未登记指针直接返回，避免误删他人实例。
+        Check(SegmentContains(hdr, "void Release(ShaderProgram *mtl)", "}",
+                              "GetKeyByValue(mtl, &id, nullptr, false)"),
+              "SP-6 Release 按指针取 id（不增计数、未登记即返回）");
+
+        Check(CountOccurrences(hdr, "shader_program_cache.Remove(") == 2,
+              "SP-6 摘缓存只有两处：脏条目清理与归零销毁（Destroy 委托，不复制）");
 
         Check(SegmentContains(hdr, "void Destroy(ShaderProgram *mtl)", "}", "Release(mtl)"),
               "SP-6 Destroy 委托给 Release（同终态，单实现）");
+
+        // 缓存命中必须取引用：两条查表路径都要经 AcquireCachedShaderProgram。
+        Check(SegmentContains(hdr, "ShaderProgram *AcquireCachedShaderProgram", "}",
+                              "GetKeyByValue(program, nullptr, nullptr, true)"),
+              "SP-6 命中时对注册表增加引用（add_ref=true）");
+        Check(CountOccurrences(cpp, "AcquireCachedShaderProgram(") == 3,
+              "SP-6 三处 program 查表（键/变体解析/变体回填）都取引用");
+        Check(CountOccurrences(cpp, "shader_program_cache.Find(") == 0,
+              "SP-6 cpp 不再绕过取引用直接查缓存");
 
         // 唯一入表点。
         Check(CountOccurrences(hdr, "rm_material.Add(") == 1,
@@ -286,6 +325,37 @@ namespace
         Check(CountOccurrences(cpp, "rm_material.Clear()") == 1,
               "SP-6 模块释放销毁全部实例");
     }
+    // ── SP-7 共享引用：命中取引用，归零才销毁 ────────────────────────────
+    void TestSharedReferenceLifetime()
+    {
+        AutoIdObjectManager<uint32, Probe> manager;
+
+        Probe *program = new Probe{7};
+        const uint32 id = manager.Add(program);
+
+        Check(manager.GetRefCount(id) == 1, "SP-7 入表后引用计数为 1（manager 持有）");
+
+        // 缓存命中 = 再取一次引用（与 AcquireCachedShaderProgram 同一条路径）。
+        uint32 hit_id = 0xFFFFFFFFu;
+        uint   hit_count = 0;
+
+        Check(manager.GetKeyByValue(program, &hit_id, &hit_count, true),
+              "SP-7 命中时可按指针定位并发起取引用");
+        Check(hit_id == id, "SP-7 命中定位到同一 id");
+        Check(hit_count == 1, "SP-7 取引用前的计数被如实报告");
+        Check(manager.GetRefCount(id) == 2, "SP-7 命中后引用计数为 2");
+
+        // 第一个归还者：计数降到 1，实例不得销毁。
+        Check(manager.Release(id, true) == 1, "SP-7 归还一次后剩余引用为 1");
+        Check(manager.Find(id) == program, "SP-7 仍有他人持有时实例不得销毁");
+
+        // 最后一个归还者：归零即销毁并注销。
+        Check(manager.Release(id, true) == 0, "SP-7 最后一个归还者使计数归零");
+        Check(manager.Find(id) == nullptr, "SP-7 归零后旧 id 不再解析");
+        Check(manager.GetKeyByValue(program, nullptr, nullptr, false) == false,
+              "SP-7 归零后未登记指针不再可定位");
+    }
+
 }//namespace
 
 int main(int, char **)
@@ -296,6 +366,7 @@ int main(int, char **)
     g_phase = 4; TestIdentityComesFromKeyNotAddress();
     g_phase = 5; TestIdentityIsMonotonic();
     g_phase = 6; TestOwnerSourceContract();
+    g_phase = 7; TestSharedReferenceLifetime();
 
     if (g_failed == 0)
     {
@@ -305,6 +376,8 @@ int main(int, char **)
 
     GLogError(u8"TestShaderProgramOwnership 失败 %d 项（通过 %d 项），最后阶段 %d",
               g_failed, g_passed, g_phase);
+
+    DumpFailures();
 
     // 退出码 = 失败阶段号（非零即失败）：无日志 sink 的环境也能定位。
     return g_phase;

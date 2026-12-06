@@ -536,22 +536,17 @@ ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const Ansi
     return BuildComputePipeline(name,sm,push_constant_size);
 }
 
-ShaderProgram *ShaderProgramManager::TryGetCachedShaderProgram(
-    const mtl::ShaderProgramKey &key)
-{
-    return shader_program_cache.Find(key);
-}
-
 ShaderProgram *ShaderProgramManager::TryGetCachedByVariantKey(
-    const uint64 variant_key) const
+    const uint64 variant_key)
 {
     mtl::ShaderProgramKey program_key{};
     if (!variant_program_cache.Get(variant_key, program_key))
         return nullptr;
 
-    // 变体键命中后再走一次 program link 查表：program 被 Destroy 时只从
+    // 变体键命中后再走一次 program link 查表：program 归还到零时从
     // shader_program_cache 摘除，这里自然 miss，无需维护反向索引。
-    return shader_program_cache.Find(program_key);
+    // 命中同样要取引用——两条缓存路径的持有语义必须一致。
+    return AcquireCachedShaderProgram(program_key);
 }
 
 void ShaderProgramManager::RecordVariantProgramKey(
@@ -682,11 +677,11 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     }
 
     // B9：program 级缓存先查——此前只 Add 不查（TryGetCachedShaderProgram
-    // 无调用者，缓存从不命中，同 key 每次全新构建）。命中返回共享实例
-    // （调用方不释放——manager 拥有；同 key = 同构建输入——P1-7 后
-    // build_context_hash 含 purpose/profile/vertex_format，材质差异走
-    // batch 级 descriptor override/bindless 索引）。
-    if (auto *cached = TryGetCachedShaderProgram(program_key))
+    // 无调用者，缓存从不命中，同 key 每次全新构建）。命中返回共享实例，并
+    // **为本次调用取一次引用**（与 Release/Destroy 成对）：同 key 可能有多个
+    // 消费者，只由最后一个归还者摘缓存并销毁；不取引用会让任一方 Destroy
+    // 删掉他人仍在使用的实例。
+    if (auto *cached = AcquireCachedShaderProgram(program_key))
         return cached;
 
     const AnsiString mtl_name = program_key.ToString();
@@ -858,7 +853,7 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     }
     const mtl::ShaderProgramKey program_key =
         ctx->GetProgramLink().BuildKey();
-    if (ShaderProgram *cached = TryGetCachedShaderProgram(program_key))
+    if (ShaderProgram *cached = AcquireCachedShaderProgram(program_key))
     {
         // 内容键（program link）命中时也必须回填清单：清单键是**变体**键，与
         // 内容键不是一一对应 —— 两个变体只要发射出的 GLSL 相同就共用一条

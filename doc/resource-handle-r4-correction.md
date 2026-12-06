@@ -2420,3 +2420,64 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 **测试落地一个坑（新增）**：`ActiveRowPool` 的**预留行按设计是 Active 的**
 （`Create` 里用 `CreateActive` 占位）。因此「创建后活跃数 == 0」是错误期望，
 正确口径是「活跃数 == 预留行数」；后续所有活跃数断言都要加上预留基数。
+
+## 37. preflight S1：program 缓存命中取引用，归零才摘销毁
+
+### 37.1 缺陷：共享命中不计数，任一消费者销毁即删掉他人实例
+
+`ShaderProgramManager` 的 program 级缓存在 `rh4-shader-program` 后已能命中，
+但命中路径 `TryGetCachedShaderProgram` 只返回裸指针、**不增加引用计数**；
+而 `Release/Destroy` 走 `rm_material.Release(..., zero_clear=true)`，计数归零即
+`delete`。于是同一 program link 键被两个消费者同时持有时，先退出的一方
+（`LineRenderPipeline.cpp:920`、`SimpleLineRenderPipeline.cpp:854`）会把另一方
+仍在使用中的实例删掉——悬垂指针，绘制期解引用即 UAF。
+
+当前两条线的顶点格式不同（`CreateLineGeometryVertexFormat` vs
+`CreateSimpleLineGeometryVertexFormat`），折进 mesh stage 摘要后键不相等，
+因此**尚未**在现有调用组合上复现；这是契约级缺陷，不是已观测到的崩溃。
+
+### 37.2 改动
+
+`inc/hgl/graph/module/ShaderProgramManager.h`：
+
+- 新增 `AcquireCachedShaderProgram(key)`：命中时经
+  `rm_material.GetKeyByValue(program, nullptr, nullptr, true)` 取一次引用；
+  缓存里有而注册表无（脏条目）时就地 `Remove` 并按 miss 处理。
+- `Release(ShaderProgram*)`：`GetKeyByValue(mtl, &id, nullptr, false)` 定位 id
+  （未登记直接返回，不误删）→ **先取出 program key**（归零会 `delete` 对象）
+  → `rm_material.Release(id, true)` → 仅当返回 0 才 `shader_program_cache.Remove(key)`。
+- `Destroy` 继续委托 `Release`；删除已无调用者的 `TryGetCachedShaderProgram`。
+
+`src/SceneGraph/module/ShaderProgramManager.cpp`：
+
+- 三处查表（program 键、变体键解析、变体回填）统一改走
+  `AcquireCachedShaderProgram`；`TryGetCachedByVariantKey` 由 `const` 改为非 const。
+
+语义结果：从未销毁的调用方（`RenderCollect_*`）等价于长期持有一份引用，行为不变；
+显式 `Destroy` 的一方只归还自己那一份，最后一个归还者才摘缓存并销毁。
+
+### 37.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| `ShaderProgramHandle` 句柄化与借用 | rh7-program-retire 前置复核 | 本步只修共享引用契约，生命周期仍随 manager |
+| 管线（`VkPipeline`）持有 program 的保活 | rh4-graphics-pipeline / rh6-* | 管线只持 `VkPipeline`，不持 program 指针 |
+| 变体缓存的失效 | 无需 | 变体键 → link 键，再查 link 缓存，自然 miss |
+
+### 37.4 验收用例（SP 系列补充）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| SP-6 源码契约（改写） | 命中经 `AcquireCachedShaderProgram` 且 `add_ref=true`；`Release` 先 `rm_material.Release(id, true)` 后按 `== 0` 摘缓存；按指针取 id 不增计数；`Destroy` 委托；三处查表全走取引用；cpp 不再直接 `shader_program_cache.Find(` |
+| SP-7 `TestSharedReferenceLifetime` | 入表计数 1 → 命中取引用变 2 → 归还一次仍可解析 → 归零才销毁并注销、指针不再可定位 |
+
+失败明细落盘 `TestShaderProgramOwnership.failures.txt`（无日志 sink 时定位用），通过时不留文件。
+
+### 37.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestShaderProgramOwnership$` | 1/1 通过 |
+| Release | `ctest --test-dir build -C Release -R ^TestShaderProgramOwnership$` | 1/1 通过 |
+| bridge | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
+| 回归 | `TestPipelineHandleLifecycle`、`TestMaterialVariantTable`（三配置） | 各 1/1 通过 |
