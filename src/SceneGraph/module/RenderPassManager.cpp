@@ -303,18 +303,34 @@ RenderPass *RenderPassManager::AcquireRenderPass(const RenderbufferInfo *rbi,con
 
     rp=CreateRenderPass(key,atta_desc_list,subpass_desc_list,subpass_dependency_list,rbi);
 
-    bool add_success = RenderPassList.Add(key,rp);
+    if (!rp)
+    {
+        // 创建失败绝不入缓存：登记空条目会让同一个 key 之后恒命中 nullptr，
+        // 把一次瞬时失败固化成永久的「该格式不可用」。不入表则可原地重试。
+        GLogError("[RenderPassManager::AcquireRenderPass] Failed to create RenderPass '%s'",
+                  key.c_str());
+        return nullptr;
+    }
 
-    if (rp)
+    if (!RenderPassList.Add(key, rp))
     {
-        GetDevice()->TrackObject(VK_OBJECT_TYPE_RENDER_PASS, (uint64_t)(uintptr_t)rp->GetVkRenderPass(), ObjectNameBuilder(key).Append(ObjectTypeTag::VKRenderPass));
+        // 键已被占用（并发或重复登记）：保留既有实例，丢弃本次新建，
+        // 既不泄漏也不产生同键双实例。
+        RenderPass *existing = nullptr;
+
+        if (RenderPassList.Get(key, existing))
+        {
+            delete rp;
+            return existing;
+        }
+
+        delete rp;
+        return nullptr;
     }
-    else
-    {
-        GLogError("[RenderPassManager::AcquireRenderPass] Failed to create RenderPass '%s' (add_success=%d)",
-                  key.c_str(),
-                  add_success ? 1 : 0);
-    }
+
+    GetDevice()->TrackObject(VK_OBJECT_TYPE_RENDER_PASS,
+                             (uint64_t)(uintptr_t)rp->GetVkRenderPass(),
+                             ObjectNameBuilder(key).Append(ObjectTypeTag::VKRenderPass));
 
     return rp;
 }

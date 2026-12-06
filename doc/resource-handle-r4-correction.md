@@ -2145,3 +2145,73 @@ inventory 记载的「以裸地址作缓存键（同址重建误命中）」在�
 | Release | `ctest --test-dir build -C Release -R ^TestShaderProgramOwnership$` | 1/1 通过 |
 | bridge | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
 | 回归 | `TestPipelineHandleLifecycle`（Debug）、`TestMaterialVariantTable`（Debug） | 1/1、1/1 通过 |
+
+
+## 33. rh4-render-pass：通道缓存准入与释放语义
+
+### 33.1 缺陷：创建失败被固化成永久不可用，登记冲突泄漏
+
+`RenderPassManager::AcquireRenderPass` 的登记段原为：
+
+```
+rp = CreateRenderPass(...);
+bool add_success = RenderPassList.Add(key, rp);   // rp 可能为 nullptr
+if (rp) { TrackObject(...); } else { GLogError(...); }
+return rp;
+```
+
+三个问题：
+
+1. **失败入缓存（毒化条目）**：`rp == nullptr` 时仍然 `Add(key, nullptr)` 成功插入空值。
+   同一 key 之后 `RenderPassList.Get(key, rp)` 恒命中，`if (Get(...)) return rp;`
+   直接返回 `nullptr` —— 一次瞬时失败被固化为「该格式永久不可用」，也无法原地重试。
+2. **登记冲突泄漏**：`Add` 返回 false（键已被占用）时，本次新建的 `RenderPass`
+   既不返回也不释放，直接泄漏（并已在 device 上创建了 `VkRenderPass`）。
+3. **失败诊断混入无关字段**：错误信息打印 `add_success`，把「创建失败」与
+   「登记失败」两种原因糊在一起。
+
+键本身没有问题：`GenerateRenderPassKey` 只读渲染缓冲的颜色/深度格式、布局、
+颜色附件数与 subpass 数，**不把地址当身份**，因此 inventory 记的
+「解析依赖存活 pass」在本步之外（通道整体释放的消费方归 rh4-target-owner /
+rh7-pass-retire）。
+
+### 33.2 改动（准入三段式）
+
+`src/SceneGraph/module/RenderPassManager.cpp`：
+
+- 创建失败：**不入缓存**，`GLogError` 说明是创建失败，`return nullptr`（可原地重试）。
+- 登记冲突：重新读取既有实例 → `delete rp`（释放本次新建，含其 `VkRenderPass`）→
+  返回既有实例；读不到既有值则同样 `delete rp` 后返回 `nullptr`。既不泄漏也不双实例。
+- `TrackObject` 移到成功准入**之后**，只对真正入表的实例登记调试名。
+
+### 33.3 边界声明（本步不做，归后续节点）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 通道被整体释放后消费方裸指针失效 | rh4-target-owner / rh7-pass-retire | 本步只收口缓存准入，不改消费方持有方式 |
+| `RenderPass` 句柄化（对外只发句柄+借用） | rh7-pass-retire 前置复核 | 通道生命周期仍随 manager，`Release()` 全量销毁 |
+| 在飞帧/命令缓冲对通道的保活 | rh6-* / rh7-pass-retire | 需真实提交证据，本步不宣称 |
+| 预检（`IsColorAttachmentOptimal`）拒绝路径 | 保持原样 | 预检在登记段之前，不产生缓存副作用 |
+
+### 33.4 验收用例（RP 系列，`TestRenderPassOwnership`，纯 CPU）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| RP-1 `TestFailureNotAdmitted` | 创建 → 失败守卫 → 登记 的先后顺序固定；失败分支 `return nullptr` 且记录诊断；`RenderPassList.Add(key, rp)` 全文件唯一 |
+| RP-2 `TestConflictDoesNotLeak` | 登记失败分支含 `delete rp;`、`return existing;` 与「重新读取既有实例」三步 |
+| RP-3 `TestKeyIsFormatDerived` | 键名按 `RenderPass_%d_%d_%u_%u_%u` 生成，读深度格式/颜色布局/颜色数；键生成内无 `reinterpret_cast`、无 `(uintptr_t)` |
+| RP-4 `TestReleaseAndTracking` | `Release()` 逐条 `delete kv.second;` 后 `Clear()`，单点销毁；`TrackObject` 在 `Add` 之后 |
+
+**为何没有运行时用例**：`vkCreateRenderPass` 的失败无法在进程内可靠注入——
+无效格式会在 `IsColorAttachmentOptimal` 预检处被拒，根本走不到登记段；
+其余失败只可能来自驱动 OOM/设备丢失，不适合作为常规回归。因此该分支用
+**准入顺序 + 唯一登记点 + 冲突分支结构**的结构契约钉死，判据可判定且不依赖设备。
+
+### 33.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$` | 1/1 通过（21 项断言） |
+| Release | `ctest --test-dir build -C Release -R ^TestRenderPassOwnership$` | 1/1 通过 |
+| bridge | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
+| 回归 | `TestPipelineHandleLifecycle`（Debug，同层缓存代际校验） | 1/1 通过 |
