@@ -1,6 +1,7 @@
 {
   "task": "rh1-authority-access",
   "kind": "implementation",
+  "status": "done",
   "commit": "fed4435be",
   "prerequisites": [
     {

@@ -1,6 +1,7 @@
 {
   "task": "rh0-reaudit",
   "kind": "investigation",
+  "status": "done",
   "commit": "0e17d6116",
   "prerequisites": [],
   "acceptance": [

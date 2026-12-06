@@ -1,6 +1,7 @@
 {
   "task": "rh0-baseline",
   "kind": "investigation",
+  "status": "done",
   "commit": "cc2ae8d40",
   "prerequisites": [
     {

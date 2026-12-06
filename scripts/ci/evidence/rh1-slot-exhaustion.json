@@ -1,6 +1,7 @@
 {
   "task": "rh1-slot-exhaustion",
   "kind": "implementation",
+  "status": "done",
   "commit": "91d7ddbbc",
   "prerequisites": [
     {

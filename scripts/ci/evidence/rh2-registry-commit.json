@@ -1,6 +1,7 @@
 {
   "task": "rh2-registry-commit",
   "kind": "implementation",
+  "status": "done",
   "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba",
   "prerequisites": [
     {

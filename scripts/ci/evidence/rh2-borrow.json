@@ -1,6 +1,7 @@
 {
   "task": "rh2-borrow",
   "kind": "implementation",
+  "status": "done",
   "commit": "fadf1b2e2",
   "prerequisites": [
     {

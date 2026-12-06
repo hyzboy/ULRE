@@ -1,6 +1,7 @@
 {
   "task": "rh2-release-context",
   "kind": "implementation",
+  "status": "done",
   "commit": "ddff7d38d",
   "prerequisites": [
     {

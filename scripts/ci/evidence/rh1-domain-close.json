@@ -1,6 +1,7 @@
 {
   "task": "rh1-domain-close",
   "kind": "implementation",
+  "status": "done",
   "commit": "9ba155b1e",
   "prerequisites": [
     {

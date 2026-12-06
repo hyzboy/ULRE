@@ -1,6 +1,7 @@
 {
   "task": "rh4-decouple-identity",
   "kind": "implementation",
+  "status": "done",
   "commit": "2274e2922597195ec36bbb1dea76d6da3d0f89c4",
   "prerequisites": [
     {

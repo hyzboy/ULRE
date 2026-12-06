@@ -1,6 +1,7 @@
 {
   "task": "rhp-buffer-owner",
   "kind": "implementation",
+  "status": "done",
   "commit": "6d53f40bbe1fcb5a44b02a53175eb87186236372",
   "prerequisites": [
     {

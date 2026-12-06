@@ -1,6 +1,7 @@
 {
   "task": "rh4-correct-baseline",
   "kind": "implementation",
+  "status": "done",
   "commit": "f4386980e7cdad0cc8ebb543682dc35dc8a0d55f",
   "prerequisites": [
     {

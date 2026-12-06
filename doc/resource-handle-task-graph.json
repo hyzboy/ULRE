@@ -5,21 +5,24 @@
     {
       "id": "rh0-reaudit",
       "kind": "investigation",
-      "prerequisites": []
+      "prerequisites": [],
+      "status": "done"
     },
     {
       "id": "rh0-evidence-gate",
       "kind": "implementation",
       "prerequisites": [
         "rh0-reaudit"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh0-inventory",
       "kind": "investigation",
       "prerequisites": [
         "rh0-reaudit"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh0-baseline",
@@ -27,7 +30,8 @@
       "prerequisites": [
         "rh0-evidence-gate",
         "rh0-reaudit"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh0-reconcile",
@@ -35,7 +39,8 @@
       "prerequisites": [
         "rh0-baseline",
         "rh0-inventory"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh0-tool-source",
@@ -48,7 +53,8 @@
       "kind": "implementation",
       "prerequisites": [
         "rh0-reconcile"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh1-domain",
@@ -56,14 +62,16 @@
       "prerequisites": [
         "rh0-reconcile",
         "rh1-result-contract"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh1-handle128",
       "kind": "implementation",
       "prerequisites": [
         "rh1-domain"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh1-control-store",
@@ -71,7 +79,8 @@
       "prerequisites": [
         "rh1-domain",
         "rh1-result-contract"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh1-slot-exhaustion",
@@ -79,7 +88,8 @@
       "prerequisites": [
         "rh1-control-store",
         "rh1-handle128"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh1-authority-access",
@@ -87,7 +97,8 @@
       "prerequisites": [
         "rh1-control-store",
         "rh1-handle128"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh1-device-resolve",
@@ -95,14 +106,16 @@
       "prerequisites": [
         "rh1-authority-access",
         "rh1-handle128"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh1-codec-hash",
       "kind": "implementation",
       "prerequisites": [
         "rh1-handle128"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh1-domain-close",
@@ -110,7 +123,8 @@
       "prerequisites": [
         "rh1-device-resolve",
         "rh1-slot-exhaustion"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-borrow",
@@ -118,14 +132,16 @@
       "prerequisites": [
         "rh1-authority-access",
         "rh1-domain-close"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-single-owner",
       "kind": "implementation",
       "prerequisites": [
         "rh2-borrow"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-dependencies",
@@ -133,7 +149,8 @@
       "prerequisites": [
         "rh2-borrow",
         "rh2-single-owner"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-release-context",
@@ -141,7 +158,8 @@
       "prerequisites": [
         "rh2-borrow",
         "rh2-single-owner"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-registry-commit",
@@ -150,7 +168,8 @@
         "rh2-dependencies",
         "rh2-release-context",
         "rh2-single-owner"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-dependency-admission",
@@ -158,7 +177,8 @@
       "prerequisites": [
         "rh2-dependencies",
         "rh2-registry-commit"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-domain-close-leases",
@@ -167,7 +187,8 @@
         "rh2-borrow",
         "rh2-release-context",
         "rh2-single-owner"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-retire-reserve",
@@ -176,7 +197,8 @@
         "rh2-dependency-admission",
         "rh2-registry-commit",
         "rh2-release-context"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-retire-transaction",
@@ -184,7 +206,8 @@
       "prerequisites": [
         "rh2-domain-close-leases",
         "rh2-retire-reserve"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-retirement-pump",
@@ -192,7 +215,8 @@
       "prerequisites": [
         "rh2-release-context",
         "rh2-retire-transaction"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-interaction-tests",
@@ -201,7 +225,8 @@
         "rh2-dependency-admission",
         "rh2-domain-close-leases",
         "rh2-retirement-pump"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh2-core-gate",
@@ -210,35 +235,40 @@
         "rh0-evidence-gate",
         "rh1-codec-hash",
         "rh2-interaction-tests"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh3-recording-uses",
       "kind": "implementation",
       "prerequisites": [
         "rh2-core-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh3-evidence-reserve",
       "kind": "implementation",
       "prerequisites": [
         "rh3-recording-uses"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh3-completion-query",
       "kind": "implementation",
       "prerequisites": [
         "rh3-evidence-reserve"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh3-multi-queue",
       "kind": "implementation",
       "prerequisites": [
         "rh3-completion-query"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh3-close-protocol",
@@ -246,21 +276,24 @@
       "prerequisites": [
         "rh2-retirement-pump",
         "rh3-multi-queue"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rhp-buffer-owner",
       "kind": "implementation",
       "prerequisites": [
         "rh3-close-protocol"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rhp-buffer-transfer-cap",
       "kind": "implementation",
       "prerequisites": [
         "rhp-buffer-owner"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rhp-buffer-uses",
@@ -268,14 +301,16 @@
       "prerequisites": [
         "rhp-buffer-owner",
         "rhp-buffer-transfer-cap"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rhp-buffer-retire",
       "kind": "implementation",
       "prerequisites": [
         "rhp-buffer-uses"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rhp-gate",
@@ -283,7 +318,8 @@
       "prerequisites": [
         "rh0-evidence-gate",
         "rhp-buffer-retire"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-geometry-owner",

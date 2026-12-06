@@ -1,6 +1,7 @@
 {
   "task": "rh2-retire-transaction",
   "kind": "implementation",
+  "status": "done",
   "commit": "8ef814d6b99cffc39d91a943b3a8d27e1c8ce61e",
   "prerequisites": [
     {

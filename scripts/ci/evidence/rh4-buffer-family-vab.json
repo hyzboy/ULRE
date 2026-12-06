@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-family-vab",
   "kind": "implementation",
+  "status": "done",
   "commit": "988f037b9",
   "prerequisites": [
     {

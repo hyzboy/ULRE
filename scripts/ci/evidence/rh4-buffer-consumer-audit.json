@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-consumer-audit",
   "kind": "implementation",
+  "status": "done",
   "commit": "8352467747fd14a696fb2f3ab3002db19aa29943",
   "prerequisites": [
     {

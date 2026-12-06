@@ -1,6 +1,7 @@
 {
   "task": "rh2-domain-close-leases",
   "kind": "implementation",
+  "status": "done",
   "commit": "105f0783c",
   "prerequisites": [
     {

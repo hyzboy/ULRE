@@ -1,6 +1,7 @@
 {
   "task": "rh0-tool-source",
   "kind": "investigation",
+  "status": "done",
   "commit": "93c7e9a1b4359009354a27e9a7fa8d6c1ed62b8a",
   "prerequisites": [],
   "acceptance": [

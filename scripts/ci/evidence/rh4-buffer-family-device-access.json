@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-family-device-access",
   "kind": "implementation",
+  "status": "done",
   "commit": "950a6bc3244ecc4ad4e0c4417cb3b10192f334ba",
   "prerequisites": [
     {

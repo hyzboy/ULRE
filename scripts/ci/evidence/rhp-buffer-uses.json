@@ -1,6 +1,7 @@
 {
   "task": "rhp-buffer-uses",
   "kind": "implementation",
+  "status": "done",
   "commit": "30a47c8916963134415bce450d0e26f16e85d14d",
   "prerequisites": [
     {

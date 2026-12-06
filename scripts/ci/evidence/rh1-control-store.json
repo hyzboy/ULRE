@@ -1,6 +1,7 @@
 {
   "task": "rh1-control-store",
   "kind": "implementation",
+  "status": "done",
   "commit": "91d7ddbbc",
   "prerequisites": [
     {

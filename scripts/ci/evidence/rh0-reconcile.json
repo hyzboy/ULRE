@@ -1,6 +1,7 @@
 {
   "task": "rh0-reconcile",
   "kind": "investigation",
+  "status": "done",
   "commit": "3ef25dc32",
   "prerequisites": [
     {

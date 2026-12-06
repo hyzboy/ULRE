@@ -1,6 +1,7 @@
 {
   "task": "rh0-inventory",
   "kind": "investigation",
+  "status": "done",
   "commit": "19f41f8b3",
   "prerequisites": [
     {

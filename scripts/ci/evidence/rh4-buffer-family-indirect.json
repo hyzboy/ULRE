@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-family-indirect",
   "kind": "implementation",
+  "status": "done",
   "commit": "f7db70c153ef2e0c4146276b75b5f7fe6ec7bea2",
   "prerequisites": [
     {

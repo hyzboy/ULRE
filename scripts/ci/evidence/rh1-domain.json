@@ -1,6 +1,7 @@
 {
   "task": "rh1-domain",
   "kind": "implementation",
+  "status": "done",
   "commit": "864aab8f9",
   "prerequisites": [
     {

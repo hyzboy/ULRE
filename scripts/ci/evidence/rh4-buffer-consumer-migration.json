@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-consumer-migration",
   "kind": "implementation",
+  "status": "done",
   "commit": "951164bc6a4485a98df7cffbadc923475c51679b",
   "prerequisites": [
     {

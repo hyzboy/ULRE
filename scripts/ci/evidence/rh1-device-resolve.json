@@ -1,6 +1,7 @@
 {
   "task": "rh1-device-resolve",
   "kind": "implementation",
+  "status": "done",
   "commit": "d8281737a",
   "prerequisites": [
     {

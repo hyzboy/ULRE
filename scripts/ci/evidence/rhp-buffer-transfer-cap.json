@@ -1,6 +1,7 @@
 {
   "task": "rhp-buffer-transfer-cap",
   "kind": "implementation",
+  "status": "done",
   "commit": "5526cc63c7098364b9bf50a71d3e753d480500ca",
   "prerequisites": [
     {

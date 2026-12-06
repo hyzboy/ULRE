@@ -1,6 +1,7 @@
 {
   "task": "rh4-geometry-owner",
   "kind": "implementation",
+  "status": "done",
   "commit": "5cc82cbb9aba4c02b76d9c3a145b39d27762bb32",
   "prerequisites": [
     {

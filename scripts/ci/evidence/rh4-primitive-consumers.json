@@ -1,6 +1,7 @@
 {
   "task": "rh4-primitive-consumers",
   "kind": "implementation",
+  "status": "done",
   "commit": "1a291a04bdcdf2252520c49c52106a9290693e22",
   "prerequisites": [
     {

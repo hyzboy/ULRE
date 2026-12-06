@@ -1,6 +1,7 @@
 {
   "task": "rh2-interaction-tests",
   "kind": "implementation",
+  "status": "done",
   "commit": "143a7adea398d6df7fdba4f76d67b10da78c7e68",
   "prerequisites": [
     {

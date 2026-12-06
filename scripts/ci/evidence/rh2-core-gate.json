@@ -1,6 +1,7 @@
 {
   "task": "rh2-core-gate",
   "kind": "implementation",
+  "status": "done",
   "commit": "1edb382e0530122a5e8abf9f7f33588f3375aacb",
   "prerequisites": [
     {

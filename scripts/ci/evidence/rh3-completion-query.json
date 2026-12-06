@@ -1,6 +1,7 @@
 {
   "task": "rh3-completion-query",
   "kind": "implementation",
+  "status": "done",
   "commit": "d8a3c66524b0aaed51a34a2cbbd7cf951e2362bb",
   "prerequisites": [
     {

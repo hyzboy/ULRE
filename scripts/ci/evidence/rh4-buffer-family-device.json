@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-family-device",
   "kind": "implementation",
+  "status": "done",
   "commit": "4d8e7b823",
   "prerequisites": [
     {

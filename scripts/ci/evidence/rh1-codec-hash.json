@@ -1,6 +1,7 @@
 {
   "task": "rh1-codec-hash",
   "kind": "implementation",
+  "status": "done",
   "commit": "e7a95bb50",
   "prerequisites": [
     {

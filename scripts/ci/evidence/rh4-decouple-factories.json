@@ -1,6 +1,7 @@
 {
   "task": "rh4-decouple-factories",
   "kind": "implementation",
+  "status": "done",
   "commit": "673bbb5b2cd8af9bcb059a588690f1f5c2e518f5",
   "prerequisites": [
     {

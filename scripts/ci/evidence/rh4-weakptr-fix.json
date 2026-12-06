@@ -1,6 +1,7 @@
 {
   "task": "rh4-weakptr-fix",
   "kind": "implementation",
+  "status": "done",
   "commit": "807cd7c545f5cbd63fb7d8864382f8c7582b8790",
   "prerequisites": [
     {

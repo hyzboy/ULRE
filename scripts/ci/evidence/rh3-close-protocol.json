@@ -1,6 +1,7 @@
 {
   "task": "rh3-close-protocol",
   "kind": "implementation",
+  "status": "done",
   "commit": "bb7cb0e3808ae3726d12420cf4c2adda903b779f",
   "prerequisites": [
     {

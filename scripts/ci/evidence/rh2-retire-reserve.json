@@ -1,6 +1,7 @@
 {
   "task": "rh2-retire-reserve",
   "kind": "implementation",
+  "status": "done",
   "commit": "675cf1ff1e12d373738ebae00c88874b02ec0c1d",
   "prerequisites": [
     {

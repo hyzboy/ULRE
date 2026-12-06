@@ -1,6 +1,7 @@
 {
   "task": "rh2-retirement-pump",
   "kind": "implementation",
+  "status": "done",
   "commit": "cd956f295fa71f85c78acfed0b2fc299bc89a795",
   "prerequisites": [
     {

@@ -1,6 +1,7 @@
 {
   "task": "rhp-buffer-retire",
   "kind": "implementation",
+  "status": "done",
   "commit": "1d214a3d6c0f4fc402f09c8f7d4cf74d656de3bf",
   "prerequisites": [
     {

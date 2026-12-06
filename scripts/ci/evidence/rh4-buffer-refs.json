@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-refs",
   "kind": "implementation",
+  "status": "done",
   "commit": "b8fe7377b872a1c0326bcb789a633f4513dac09b",
   "prerequisites": [
     {

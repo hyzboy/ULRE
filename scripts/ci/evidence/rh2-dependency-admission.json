@@ -1,6 +1,7 @@
 {
   "task": "rh2-dependency-admission",
   "kind": "implementation",
+  "status": "done",
   "commit": "04a6569d91e00c4a04a39e6b00ce34762773a268",
   "prerequisites": [
     {

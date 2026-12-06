@@ -1,6 +1,7 @@
 {
   "task": "rh0-evidence-gate",
   "kind": "implementation",
+  "status": "done",
   "commit": "d450c3242a02e9f9f7fc80cee121490d65a6c915",
   "prerequisites": [
     {

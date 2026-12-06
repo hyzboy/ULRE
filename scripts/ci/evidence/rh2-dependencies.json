@@ -1,6 +1,7 @@
 {
   "task": "rh2-dependencies",
   "kind": "implementation",
+  "status": "done",
   "commit": "0ab95f45c",
   "prerequisites": [
     {

@@ -1,6 +1,7 @@
 {
   "task": "rh4-decouple-access",
   "kind": "implementation",
+  "status": "done",
   "commit": "88ba5e78fbb3e5604a25e0dfefc5cc3d5dca52bc",
   "prerequisites": [
     {

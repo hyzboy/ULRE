@@ -1,6 +1,7 @@
 {
   "task": "rh1-result-contract",
   "kind": "implementation",
+  "status": "done",
   "commit": "f5d8d3eed",
   "prerequisites": [
     {

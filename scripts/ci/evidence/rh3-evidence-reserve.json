@@ -1,6 +1,7 @@
 {
   "task": "rh3-evidence-reserve",
   "kind": "implementation",
+  "status": "done",
   "commit": "75988015dea05e191857691d3f69b90e723a46de",
   "prerequisites": [
     {

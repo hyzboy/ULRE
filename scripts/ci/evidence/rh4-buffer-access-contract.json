@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-access-contract",
   "kind": "implementation",
+  "status": "done",
   "commit": "72f498938de7b47caffddec1698351b293bfd96b",
   "prerequisites": [
     {

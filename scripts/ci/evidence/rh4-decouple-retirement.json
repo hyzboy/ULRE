@@ -1,6 +1,7 @@
 {
   "task": "rh4-decouple-retirement",
   "kind": "implementation",
+  "status": "done",
   "commit": "ef4024b5b37b2ca7e2746e9d958eb891f788f8d2",
   "prerequisites": [
     {

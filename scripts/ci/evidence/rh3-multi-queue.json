@@ -1,6 +1,7 @@
 {
   "task": "rh3-multi-queue",
   "kind": "implementation",
+  "status": "done",
   "commit": "d939af281c4cded5bf6432f682f125050917afa3",
   "prerequisites": [
     {

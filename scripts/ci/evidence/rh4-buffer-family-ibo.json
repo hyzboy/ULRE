@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-family-ibo",
   "kind": "implementation",
+  "status": "done",
   "commit": "e23ae82e9",
   "prerequisites": [
     {

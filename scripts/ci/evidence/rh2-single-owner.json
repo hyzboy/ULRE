@@ -1,6 +1,7 @@
 {
   "task": "rh2-single-owner",
   "kind": "implementation",
+  "status": "done",
   "commit": "7bff78aef",
   "prerequisites": [
     {

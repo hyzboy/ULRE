@@ -1,6 +1,7 @@
 {
   "task": "rh4-buffer-consumer-asset",
   "kind": "implementation",
+  "status": "done",
   "commit": "f54086d3f2dbdcbc9295f981a1237284df146ce1",
   "prerequisites": [
     {

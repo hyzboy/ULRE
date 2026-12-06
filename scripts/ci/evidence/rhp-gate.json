@@ -1,6 +1,7 @@
 {
   "task": "rhp-gate",
   "kind": "implementation",
+  "status": "done",
   "commit": "975ce49dd68d9da1c267039e97635d6767e2e081",
   "prerequisites": [
     {
