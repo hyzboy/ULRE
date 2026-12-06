@@ -4,17 +4,16 @@ This directory contains a small MCP server for logger/hash/C-string/ULRE-string 
 
 ## Quick Start
 
-### Option 1: TypeScript/Node (recommended)
+### Build and use the shared project configuration
 
-```bash
-cd .ai/mcp/policy-guard-ts
-npm install
-npm run dev
+```powershell
+npm ci --prefix .ai/mcp/policy-guard-ts
+npm run build --prefix .ai/mcp/policy-guard-ts
 ```
 
-### Option 2: From VS Code
-
-Press **Ctrl+Shift+D**, select **"Run ULRE Policy Guard MCP Server"**, and the server starts automatically in a terminal.
+`.github/mcp.json` registers this server for compatible Copilot CLI project
+clients. Run the client from the repository root. See [SETUP.md](SETUP.md)
+for trust, client-specific configuration, and validation.
 
 ## What It Does
 
@@ -42,16 +41,19 @@ The server uses stdio transport.
 
 Install Node dependencies for the TypeScript server:
 
-```bash
-cd .ai/mcp/policy-guard-ts
-npm install
+```powershell
+npm ci --prefix .ai/mcp/policy-guard-ts
+npm run build --prefix .ai/mcp/policy-guard-ts
 ```
 
 ## Run
 
-```bash
-npm run dev --prefix .ai/mcp/policy-guard-ts
+```powershell
+node .ai/mcp/policy-guard-ts/dist/index.js
 ```
+
+This is an MCP stdio process; an ordinary terminal launch does not register it
+with a client. The client should normally launch and manage the process.
 
 ## Resources and Tools
 

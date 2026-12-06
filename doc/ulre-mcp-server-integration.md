@@ -102,7 +102,7 @@ debugbridge = true   # 引擎内命名管道诊断桥接服务（显式启用）
 | 管道名 | `\\.\pipe\ulre_render_debug` | `inc/hgl/vk/DebugBridgeServer.h` 默认构造参数 |
 | 类型 | 双工、消息型（`PIPE_TYPE_MESSAGE`）、 overlapped | `CreateNamedPipeA` |
 | 实例数 | **1**（同一时刻只有一个引擎进程能持有该管道名） | 同上 |
-| 请求上限 | 4095 字节（超出返回 `-32600 Request too large`） | 服务端读缓冲 4096−1；MCP 侧同限 |
+| 请求上限 | 1 MiB − 1 字节（超出返回 `-32600 Request too large`） | 引擎和 MCP 侧同限 |
 | 响应上限 | MCP 侧累计读取上限 1 MiB | `MAX_PIPE_RESPONSE_BYTES` |
 | 读请求超时 | 5 秒（连接后等待请求） | `TransferPipe` |
 | MCP 往返时限 | 3 秒 | 连接、写入、读取的完整工具调用超时；超时返回 `ULRE bridge call timeout` |
@@ -166,31 +166,22 @@ MCP 侧连接管道时有 **2 秒重试窗口**（容忍 `ERROR_FILE_NOT_FOUND`/
   `tools\ulre-mcp-server`（小写 `tools`）。
 - `tools: ["*"]` 暴露全部工具；也可改为白名单数组按需收敛。
 - 修改配置后**重启 Copilot 会话**使 MCP Server 重新加载。
+- 本仓库的项目级 `.github/mcp.json` 包含同名 `ulre-render`；支持该文件的客户端
+  可能优先采用项目级配置。两处不要保留互相矛盾的配置。
 - 在 Copilot 应用中这些工具可能以**延迟加载（deferred）**形式出现：Agent 需要先经
   工具搜索加载定义再调用，属正常行为，不是配置错误。
 - 也可在应用内 Customize > Installed（全局）或项目设置 > Repository customizations >
   MCP servers（仓库级）管理该服务器。
 
-### 4.2 仓库级配置（Copilot coding agent / CLI 项目范围）
+### 4.2 仓库级配置（Copilot CLI 项目范围）
 
-在仓库根目录放 `.mcp.json`（或 `.github/mcp.json`），随仓库分发给其他协作者：
+仓库已提供 `.github/mcp.json`，注册 `ulre-render` 和 `ulre-policy-guard`。
+从仓库根目录启动客户端，使相对路径指向对应入口；`python` 和 `node` 需在
+PATH 中可用。Policy Guard 还需先按 [安装指南](../.ai/mcp/SETUP.md)安装依赖并构建。
 
-```json
-{
-  "mcpServers": {
-    "ulre-render": {
-      "type": "local",
-      "command": "python",
-      "args": ["-B", "tools/ulre-mcp-server/mcp_server.py"],
-      "tools": ["*"]
-    }
-  }
-}
-```
-
-相对路径以仓库根为基准；`python` 需在 PATH 中可用，否则同样改绝对路径。
-注意：云端 coding agent 运行环境没有本机引擎进程与命名管道，引擎类工具不可用，
-只有离线图像分析工具有意义。
+Copilot CLI 需要信任工作区才加载项目配置；更靠近工作目录的配置以及同目录的
+`.mcp.json` 可覆盖共享配置。GitHub 网页端 coding agent 使用其独立的仓库 MCP
+设置，不应假定自动读取该文件；云端环境没有本机引擎命名管道，引擎类工具不可用。
 
 ### 4.3 其它 MCP 客户端（Claude Desktop / Cursor / VS Code 等）
 
@@ -463,7 +454,7 @@ Vulkan RH、世界 Z-up、NDC 深度 ZO `[0,1]`；默认正高度 viewport 下 `
 | --- | --- |
 | `ULRE bridge unavailable`（detail 含 winerror 2/231） | 引擎未运行；`debugbridge` 未开或启动后改的 toml（需重启）；Vulkan 设备尚未创建；另一引擎进程持有管道（单实例）。MCP 已含 2 秒重试，仍失败按此清单排查 |
 | `ULRE named pipe is available on Windows only` | 非 Windows 平台，引擎类工具不可用；图像分析工具仍可用 |
-| `ULRE bridge request exceeds the size limit` / `-32600 Request too large` | 请求超过 4095 字节；减小参数（如实体名长度） |
+| `ULRE bridge request exceeds the size limit` / `-32600 Request too large` | 请求超过 1 MiB − 1 字节；减小请求参数 |
 | `Invalid ULRE bridge response ID` | 多为**引擎侧版本早于 id 回显契约**：老引擎在 `-32600` 时不回显 `id`。确认引擎与 MCP Server 同批更新；否则是管道对端异常/陈旧进程，关闭多余引擎进程后重试 |
 | `unknown_target`（刚开过调试视图） | 目标在下一渲染帧才注册且 `target_id` 会变；重试 `list_capture_targets` 取新 id，不要复用旧 id |
 | `attachment_capability_undeclared` | 该目标未声明逐附件能力（交换链目标刻意不声明），或附件超出实际存在集合；换 `color`/`depth`，或对 `world_position` 调试视图用 `color1` |

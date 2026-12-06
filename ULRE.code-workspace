@@ -18,11 +18,6 @@
 			"xutility": "cpp"
 		},
 		
-		// ===== AI Skills Configuration =====
-		"copilot.chat.customSkills": {
-			"enabled": true,
-			"path": ".ai/skills"
-		},
 		"copilot.enable": {
 			"*": true,
 			"plaintext": false,

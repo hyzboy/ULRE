@@ -1,6 +1,6 @@
 # ECS Render System SKILL合集
 
-本目录包含21个SKILL文档，涵盖HGL自有库类型参考、CMCoreType底层库完整参考、CMCore线程/并发与异步文件IO、**CMMath数学库参考**、HGL日志系统、文件系统与IO流、添加新Component/System、系统分组、ExecutionPhase、PhaseGraph、**级联阴影CSM**、**ECS架构解耦设计规范**、**渲染诊断与资源同步追踪**、材质配方 TOML 资产规范、**CMAudio STL 豁免边界**和快速参考。
+本目录包含20个专题SKILL文档和本索引，涵盖HGL自有库、线程与异步IO、数学、日志、文件系统、ECS、渲染诊断、资产规范和GUI文本排版。
 
 ## ⚠️ 首先必读
 
@@ -110,6 +110,8 @@
 ```
 
 ---
+### 0.4.0 [SKILL_CMCORETYPE_REFERENCE.md](SKILL_CMCORETYPE_REFERENCE.md)
+
 **适用：查找CMCoreType底层库的基础类型、内存/对齐/枚举工具、数学、颜色、时间常量等**
 - 🧹 内存安全宏（SAFE_CLEAR, SAFE_FREE 等）
 - 🏗️ 平台宏（NO_COPY, NO_MOVE, OS/CPU 检测）
@@ -494,7 +496,7 @@ CMAudio 里要打印调试信息？         → 第三节日志模式
 5. 尝试3个不同Element Type - 45 min
 
 ### 🟡 进阶路线（3小时）
-1. 阅读所有6个SKILL - 60 min
+1. 阅读上述相关专题SKILL - 60 min
 2. 创建多系统元素（如Particle例子）- 60 min
 3. 尝试自定义PhaseGraph和质量预设 - 60 min
 
@@ -509,7 +511,7 @@ CMAudio 里要打印调试信息？         → 第三节日志模式
 
 ```
 .ai/skills/ 目录结构
-├── SKILL_*.md (本集合，15个指南文档)
+├── SKILL_*.md (20个专题文档和本索引，完整清单见 manifest.json)
 │   ├── SKILL_HGL_TYPES_REFERENCE.md  ← HGL类型参考（必读）
 │   ├── SKILL_CMCORETYPE_REFERENCE.md ← CMCoreType底层库完整参考
 │   ├── SKILL_CMCORE_REFERENCE.md     ← CMCore完整参考（线程/时间/队列等）
@@ -711,7 +713,7 @@ A: 可能。这些SKILL针对ULRE的ECS系统设计。如果修改了架构，�
 
 ## ✨ 总结
 
-这9个SKILL文档提供了从零到精通的**完整路径**，支持：
+这些SKILL文档提供了从零到实践的参考，支持：
 
 - ✅ 快速上手（QUICK_REFERENCE）
 - ✅ 详细学习（各topic SKILL）

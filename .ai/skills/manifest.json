@@ -92,6 +92,94 @@
       "tags": ["math", "matrix", "vector", "projection", "camera", "vulkan", "z-up", "right-hand", "quaternion", "aabb", "frustum", "transform", "reference"],
       "difficulty": "intermediate",
       "estimated_time_minutes": 10
+    },
+    {
+      "id": "cmcore-reference",
+      "name": "CMCore Reference",
+      "path": "SKILL_CMCORE_REFERENCE.md",
+      "description": "CMCore concurrency, time, encoding, containers, memory, and smart pointers.",
+      "tags": ["cmcore", "thread", "time", "containers", "reference"],
+      "difficulty": "intermediate"
+    },
+    {
+      "id": "cmcoretype-reference",
+      "name": "CMCoreType Reference",
+      "path": "SKILL_CMCORETYPE_REFERENCE.md",
+      "description": "CMCoreType primitives, memory, alignment, enums, colors, and utilities.",
+      "tags": ["cmcoretype", "types", "memory", "reference"],
+      "difficulty": "beginner"
+    },
+    {
+      "id": "ecs-decoupling",
+      "name": "ECS Decoupling and Design Principles",
+      "path": "SKILL_ECS_DECOUPLING_AND_DESIGN_PRINCIPLES.md",
+      "description": "ECS architecture and module decoupling principles.",
+      "tags": ["ecs", "architecture", "design"],
+      "difficulty": "intermediate"
+    },
+    {
+      "id": "filesystem-io-reference",
+      "name": "Filesystem and IO Reference",
+      "path": "SKILL_FILESYSTEM_IO_REFERENCE.md",
+      "description": "HGL filesystem, paths, files, memory streams, and text IO.",
+      "tags": ["filesystem", "io", "streams", "reference"],
+      "difficulty": "beginner"
+    },
+    {
+      "id": "geometry-asset-toml",
+      "name": "Geometry Asset TOML",
+      "path": "SKILL_GEOMETRY_ASSET_TOML.md",
+      "description": "Geometry asset TOML format and usage.",
+      "tags": ["geometry", "asset", "toml"],
+      "difficulty": "intermediate"
+    },
+    {
+      "id": "gui-text-layout",
+      "name": "GUI Text Layout",
+      "path": "SKILL_GUI_TEXT_LAYOUT.md",
+      "description": "Editor GUI text layout, wrapping, alignment, measurement, and cursor positioning.",
+      "tags": ["gui", "text", "layout"],
+      "difficulty": "intermediate"
+    },
+    {
+      "id": "hgl-type-naming",
+      "name": "HGL Type Naming and Ownership",
+      "path": "SKILL_HGL_TYPE_NAMING.md",
+      "description": "HGL container naming, constness, ownership, and deletion conventions.",
+      "tags": ["hgl", "types", "ownership", "naming"],
+      "difficulty": "beginner"
+    },
+    {
+      "id": "logging-reference",
+      "name": "HGL Logging Reference",
+      "path": "SKILL_LOGGING_REFERENCE.md",
+      "description": "HGL logger macros, logging modes, and levels.",
+      "tags": ["logging", "hgl", "reference"],
+      "difficulty": "beginner"
+    },
+    {
+      "id": "material-recipe-toml",
+      "name": "Material Recipe TOML",
+      "path": "SKILL_MATERIAL_RECIPE_TOML.md",
+      "description": "Material recipe TOML assets and usage.",
+      "tags": ["material", "asset", "toml"],
+      "difficulty": "intermediate"
+    },
+    {
+      "id": "render-diagnostics",
+      "name": "Render Diagnostics",
+      "path": "SKILL_RENDER_DIAGNOSTICS.md",
+      "description": "Render health, capture analysis, GPU metrics, and resource synchronization diagnostics.",
+      "tags": ["rendering", "diagnostics", "mcp", "capture"],
+      "difficulty": "advanced"
+    },
+    {
+      "id": "task-system-async-io",
+      "name": "Task System and Async IO",
+      "path": "SKILL_TASK_SYSTEM_AND_ASYNC_IO.md",
+      "description": "Task system architecture and priority-based asynchronous file IO.",
+      "tags": ["tasks", "async", "io", "concurrency"],
+      "difficulty": "intermediate"
     }
   ],
   "learning_paths": [

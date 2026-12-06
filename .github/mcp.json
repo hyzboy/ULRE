@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "ulre-render": {
+      "type": "local",
+      "command": "python",
+      "args": ["-B", "tools/ulre-mcp-server/mcp_server.py"],
+      "tools": ["*"]
+    },
+    "ulre-policy-guard": {
+      "type": "local",
+      "command": "node",
+      "args": [".ai/mcp/policy-guard-ts/dist/index.js"],
+      "tools": ["*"]
+    }
+  }
+}
