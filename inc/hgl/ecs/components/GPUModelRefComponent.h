@@ -44,34 +44,31 @@ namespace hgl::ecs
 
     public:
         /**
-         * 「无句柄时怎么取值」的判据结果（rh5-template-links）。
+         * 「无句柄时怎么取值」的判据结果（rh5-template-links / 模型模板身份 P0）。
          *
-         * 旧实现无条件返回 `legacy_template_id`：只要当初绑定时拿不到注册表，这个裸行号
-         * 就**永远**被当成有效模板 —— 即使注册表已经就绪、行号早已被归还复用。
-         * 判据改成三态：
-         *   · `UseLegacyID`   —— 当前仍拿不到注册表（离屏装配/无图形上下文的测试）：
-         *                        沿用改造前「调用方保证行号有效」的约定；
-         *   · `UseResolvedID` —— 注册表可用且该行号能升级为身份：按身份解析；
-         *   · `NoTemplate`    —— 注册表可用但行号解析不出身份（已被归还/从未登记）：
-         *                        视为无模板、该实体跳过（fail-closed）。
+         * 裸行号 `legacy_template_id` **不含代际**：一旦注册表就绪，按该行号查到的当前
+         * 身份可能是**复用同一行号的别的模板**（ABA），无法证明它仍指原模板。因此绝不能
+         * 靠「旧行号查当前句柄」来延后升级。判据为两态：
+         *   · `UseLegacyID` —— 当前仍拿不到注册表（离屏装配 / 无图形上下文的测试）：
+         *                        沿用改造前「调用方保证行号有效」的离屏约定（非生产兼容桥）；
+         *   · `NoTemplate`  —— 注册表可用：裸行号无法证明历史归属 ⇒ 视为无模板、该实体跳过
+         *                        （fail-closed）。生产持久引用应在绑定时即携带原始句柄。
          */
         enum class LegacyTemplateDecision : uint8_t
         {
             UseLegacyID = 0,
-            UseResolvedID,
             NoTemplate,
         };
 
-        /// 纯判据（不碰注册表）：输入是「注册表是否可用」与「行号能否升级为身份」
-        static LegacyTemplateDecision DecideLegacyTemplate(const uint32_t legacy_id,
+        /// 纯判据（不碰注册表）：取值来源只取决于「注册表是否可用」。
+        /// `legacy_id` / `upgraded_handle` 刻意不参与判据 —— 当前行 occupant 的身份
+        /// 不能证明历史归属（见上），保留参数仅为调用点签名稳定。
+        static LegacyTemplateDecision DecideLegacyTemplate(const uint32_t /*legacy_id*/,
                                                            const bool registry_available,
-                                                           const ModelTemplateHandle upgraded_handle)
+                                                           const ModelTemplateHandle /*upgraded_handle*/)
         {
-            if (!registry_available)
-                return LegacyTemplateDecision::UseLegacyID;
-
-            return upgraded_handle.IsValid() ? LegacyTemplateDecision::UseResolvedID
-                                             : LegacyTemplateDecision::NoTemplate;
+            return registry_available ? LegacyTemplateDecision::NoTemplate
+                                      : LegacyTemplateDecision::UseLegacyID;
         }
 
         /// 是否仍停留在旧语义行号（诊断：非 0 说明有绑定从未升级为身份）

@@ -10,10 +10,11 @@
 // 模板（ABA）。后果与模板行号的其他 ABA 一样：静默画成别人的模型。
 //
 // 本测试钉住的语义：
-//   TL-1 行为：判据三态 —— 无注册表用旧行号；有注册表且能升级用身份；有注册表但升级失败
-//              视为无模板（fail-closed）；
+//   TL-1 行为：判据两态 —— 无注册表用旧行号（离屏约定，调用方保证有效）；注册表就绪
+//              一律视为无模板（fail-closed）。裸行号不含代际，按当前行 occupant 延后
+//              「升级」查到的可能是复用该行号的别的模板（ABA），无法证明历史归属；
 //   TL-2 行为：`UsesLegacyTemplateID()` 只对「有行号且无身份」为真；
-//   TL-3 契约：`GetTemplateID` 走三态判据，且不再无条件返回旧行号。
+//   TL-3 契约：`GetTemplateID` 走判据，不再无条件返回旧行号，也不再用旧行号查当前身份。
 //
 // 运行：`TestTemplateLinkFallback`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
@@ -91,7 +92,7 @@ namespace
         uint32_t template_id = 0;
     };
 
-    // ── TL-1 判据三态 ─────────────────────────────────────────────────────
+    // ── TL-1 判据两态 ─────────────────────────────────────────────────────
     void TestDecision()
     {
         g_phase = 1;
@@ -110,15 +111,18 @@ namespace
         if (!Check(handle.IsValid(), "TL-1 前置：登记给出有效身份"))
             return;
 
+        // 无注册表（离屏装配 / 无图形上下文的测试）：沿用「调用方保证行号有效」的旧语义约定。
         Check(Decision::UseLegacyID == GPUModelRefComponent::DecideLegacyTemplate(900, false, ModelTemplateHandle()),
-              "TL-1 无注册表时必须沿用旧语义行号");
+              "TL-1 无注册表时必须沿用旧语义行号（离屏约定）");
         Check(Decision::UseLegacyID == GPUModelRefComponent::DecideLegacyTemplate(900, false, handle),
               "TL-1 无注册表时即使能拿到身份也不改变取值来源（注册表不可用）");
 
-        Check(Decision::UseResolvedID == GPUModelRefComponent::DecideLegacyTemplate(900, true, handle),
-              "TL-1 注册表就绪且能升级时必须按身份解析");
+        // 注册表就绪：裸行号不含代际，即使该行当前有身份，也可能是别的模板复用了同一行号
+        // （ABA）。不得按当前行 occupant 延后升级 ⇒ 必须 fail-closed。
+        Check(Decision::NoTemplate == GPUModelRefComponent::DecideLegacyTemplate(900, true, handle),
+              "TL-1 注册表就绪时旧行号必须 fail-closed（不得按当前 occupant 延后升级）");
         Check(Decision::NoTemplate == GPUModelRefComponent::DecideLegacyTemplate(900, true, ModelTemplateHandle()),
-              "TL-1 注册表就绪但行号升级失败时必须视为无模板（不得回退到裸行号）");
+              "TL-1 注册表就绪但行号无身份时同样视为无模板");
 
         FakeTemplateSlot *handed = nullptr;
         map.ReleaseSlot(handle, handed);
@@ -130,23 +134,27 @@ namespace
         g_phase = 2;
 
         Check(Contains(header, "enum class LegacyTemplateDecision"),
-              "TL-3 必须显式声明三态判据");
+              "TL-3 必须显式声明判据");
         Check(Contains(header, "static LegacyTemplateDecision DecideLegacyTemplate"),
               "TL-3 判据必须是可单独测试的纯函数");
         Check(Contains(header, "bool UsesLegacyTemplateID() const"),
               "TL-3 必须能诊断「仍停留在旧语义行号」");
         Check(Contains(header, "NoTemplate"),
-              "TL-3 必须表达「有注册表但升级失败 ⇒ 无模板」");
+              "TL-3 必须表达「注册表就绪 ⇒ 无模板」（fail-closed）");
+        Check(!Contains(header, "UseResolvedID"),
+              "TL-3 不得保留按当前行 occupant 延后升级的不安全判据");
 
-        const int upgrade = IndexOf(impl, "registry ? registry->GetModelTemplateHandle(legacy_template_id)");
-        const int decide  = IndexOf(impl, "DecideLegacyTemplate(legacy_template_id, registry != nullptr, upgraded)");
+        // 实现不得再用旧行号查当前身份来证明历史归属（ABA）。
+        Check(!Contains(impl, "GetModelTemplateHandle(legacy_template_id)"),
+              "TL-3 不得用旧行号查当前句柄延后升级");
+
+        const int decide  = IndexOf(impl, "DecideLegacyTemplate(legacy_template_id, registry != nullptr");
         const int invalid = IndexOf(impl, "return graph::ssbo::kInvalidModelTemplateID;");
         const int bare    = IndexOf(impl, "return legacy_template_id;");
 
-        Check(upgrade >= 0, "TL-3 旧行号必须先尝试升级为身份");
-        Check(decide > upgrade, "TL-3 升级之后必须走三态判据");
+        Check(decide >= 0, "TL-3 旧行号取值必须走判据");
         Check(invalid > decide, "TL-3 判据为无模板时必须返回无效模板行号");
-        Check(bare < 0 || bare > decide, "TL-3 旧行号只能经三态判据返回，不得无条件返回");
+        Check(bare < 0 || bare > decide, "TL-3 旧行号只能经判据返回，不得无条件返回");
     }
 }
 

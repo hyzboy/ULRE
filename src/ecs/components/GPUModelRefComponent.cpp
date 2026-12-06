@@ -31,17 +31,14 @@ namespace hgl::ecs
 
         if (!template_handle.IsValid())
         {
-            // 旧语义行号（rh5-template-links）：注册表就绪后必须先升级为身份，
-            // 绝不能继续把可能已被复用的裸行号当成有效模板。
-            const ModelTemplateHandle upgraded =
-                registry ? registry->GetModelTemplateHandle(legacy_template_id)
-                         : ModelTemplateHandle();
-
-            switch (DecideLegacyTemplate(legacy_template_id, registry != nullptr, upgraded))
+            // 旧语义行号不含代际（rh5-template-links / 模型模板身份 P0）：注册表就绪后
+            // 无法证明该行仍归本模板（可能已被别的模板复用 ⇒ ABA），一律 fail-closed；
+            // 仅无注册表的离屏装配沿用「调用方保证行号有效」的旧语义约定。
+            // 不再用旧行号查当前句柄来延后升级 —— 那只会拿到当前 occupant 的身份。
+            switch (DecideLegacyTemplate(legacy_template_id, registry != nullptr, ModelTemplateHandle()))
             {
-                case LegacyTemplateDecision::UseLegacyID:  return legacy_template_id;
-                case LegacyTemplateDecision::UseResolvedID: return registry->ResolveModelTemplateID(upgraded);
-                case LegacyTemplateDecision::NoTemplate:    break;
+                case LegacyTemplateDecision::UseLegacyID: return legacy_template_id;
+                case LegacyTemplateDecision::NoTemplate:  break;
             }
 
             return graph::ssbo::kInvalidModelTemplateID;
