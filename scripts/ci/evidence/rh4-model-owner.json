@@ -1,0 +1,202 @@
+{
+  "task": "rh4-model-owner",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "13d184f9020fdd56b625dc6ec4aebd5e7ad02ae7",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "注册：登记成功即得句柄，HandleOf 与 BorrowModelAsset 解引用一致，无 stale 解析",
+      "evidence": "correction §31.3 MO-1 TestModelIdentityBorrow：注册→HandleOf→BorrowModelAsset 解引用 GetURI() 与请求 URI 一致（UAF 守卫）；归还后 SampleHandleOccupancy 占用归零",
+      "status": "met"
+    },
+    {
+      "item": "失败回滚：登记失败资产未入表、未拿到身份，所有权仍在调用方",
+      "evidence": "correction §31.1/§31.3 MO-2 TestModelRegisterRollback：RegisterAsset 先 assets.Reserve→PrepareUnnamed→Commit→assets.Add，任一步失败回滚；Request 失败 delete，资产未入表未拿身份",
+      "status": "met"
+    },
+    {
+      "item": "关闭/重建：Clear 后旧句柄确定性失效，同名重建不复用旧世代身份",
+      "evidence": "correction §31.3 MO-1 TestModelIdentityGeneration：Clear 后 IsModelAssetHandleAlive true→false，同名重建新句柄!=旧句柄、旧句柄仍死",
+      "status": "met"
+    },
+    {
+      "item": "跨域失效：每表独立注册域，跨表旧句柄 fail-closed，同名资产不跨表互认",
+      "evidence": "correction §31.3 MO-2 TestModelRegistryFailClosed + TestModelCrossDomainAndRebuild：空表 B 拒表 A 句柄、B 同名注册后仍拒、B 自己的句柄正常解析；重建后旧世代确定失败",
+      "status": "met"
+    },
+    {
+      "item": "Clear 借用推迟：借用持有期 Clear 不物理销毁载荷，归还后 drain 接回恰好销毁一次，二次泵幂等",
+      "evidence": "correction §31.3 MO-2 TestModelClearBorrowDeferral：借用持有期 Clear 后 borrow->GetURI() 仍可读（未 UAF）；归还后 SampleHandleOccupancy 占用归零，二次泵仍为 0（不二次销毁）",
+      "status": "met"
+    },
+    {
+      "item": "域关闭与 O1 保活：析构 CloseDomain，保活名单残留按 leak_and_report 上报；单 delete 结构源码契约钉死",
+      "evidence": "correction §31.3 MO-3 TestModelOwnerSourceContract：构造 CpuOnly(ModelAsset)+BindDomain、析构 CloseDomain+Clear、唯一入表点、Clear 三态分流先于 assets.Clear、失效先于 delete；§31.1 O1=leak_and_report",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/asset/ModelAsset.h",
+    "src/SceneGraph/asset/ModelAsset.cpp",
+    "src/ecs/tests/TestModelAssetOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestModelAssetOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelAssetOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：MO-1/2/3 共 100 项断言全部通过（新增所有权契约测试）"
+    },
+    {
+      "name": "TestModelAssetOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestModelAssetOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：100 项断言全部通过"
+    },
+    {
+      "name": "TestModelAssetOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelAssetOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：100 项断言全部通过"
+    },
+    {
+      "name": "TestModelAsset",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelAsset$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：模型句柄表请求去重与状态机回归"
+    },
+    {
+      "name": "TestModelAsset",
+      "command": "ctest --test-dir build -C Release -R ^TestModelAsset$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：模型句柄表回归"
+    },
+    {
+      "name": "TestModelAsset",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelAsset$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge：模型句柄表回归"
+    },
+    {
+      "name": "TestModelStreamingSystem",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelStreamingSystem$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：模型流送系统逐帧泵送回归"
+    },
+    {
+      "name": "TestModelStreamingSystem",
+      "command": "ctest --test-dir build -C Release -R ^TestModelStreamingSystem$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：模型流送系统回归"
+    },
+    {
+      "name": "TestModelStreamingSystem",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelStreamingSystem$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge：模型流送系统回归"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：模型模板句柄生命周期回归"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestModelTemplateHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：模型模板句柄生命周期回归"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge：模型模板句柄生命周期回归"
+    },
+    {
+      "name": "TestModelAutoInstantiate",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Debug\\TestModelAutoInstantiate.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：仅 add_ecs_test 未注册 CTest，直跑 exe；ModelRef 自动装配（含句柄表未受理 fail-closed 路径）全部通过 EXIT=0"
+    },
+    {
+      "name": "TestModelAutoInstantiate",
+      "command": "E:\\ULRE\\build\\out\\Windows_64_Release\\TestModelAutoInstantiate.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：直跑 exe 全部通过 EXIT=0"
+    },
+    {
+      "name": "TestModelAutoInstantiate",
+      "command": "E:\\ULRE\\build-bridge\\out\\Windows_64_Debug\\TestModelAutoInstantiate.exe",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge：直跑 exe 全部通过 EXIT=0"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/asset/ModelAsset.h",
+    "src/SceneGraph/asset/ModelAsset.cpp",
+    "src/ecs/tests/TestModelAssetOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestModelAssetOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T15:23:26",
+    "notes": "提交 13d184f90 后重建 EXIT=0；Debug/Release/bridge 三配置模型系（TestModelAsset/TestModelAssetOwnership/TestModelStreamingSystem/TestModelTemplateHandleLifecycle）逐项 ctest 全过，TestModelAutoInstantiate 三配置直跑 EXIT=0。bridge Debug 遇 LNK1235（ULRE.ECS.Render.lib 陈旧 COFF 符号表损坏），清空 build-bridge/src/ecs/ULRE.ECS.Render.dir/Debug 全部 .obj 重建即解，属增量产物损坏，与本节点无关。"
+  },
+  "notes": "身份层落地型节点：ModelAssetRegistry 在 rh2-registry-commit 已有 assets 所有权数组与请求去重，本步补齐代际身份层，结构与 GeometryAssetRegistry/MaterialRecipeRegistry 逐条对称（独立注册域 CpuOnly、唯一入表点两阶段事务、对外只发句柄+RAII 借用、Clear 三态分流+保活名单 drain、O1=leak_and_report）。新增 TestModelAssetOwnership（MO-1/2/3，100 断言）三配置全绿。边界：GraphicsContext 普查接线延后（几何先例）、legacy GeometryManager 线 §22.1、geometry_ 承载字段句柄化 §23.5/23.6/23.8、ModelRefComponent.asset 消费者迁移归 rh4-model-streaming、ModelAssetContent std::vector 既有让步不动。下游 rh4-model-streaming 仍需 rh4-template-owner 等关键路径节点。"
+}
