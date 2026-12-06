@@ -132,6 +132,10 @@ namespace
 
         // ── RR-2 连续性 ──────────────────────────────────────────────
         g_phase = 2;
+        bool active_snapshot[kCapacity] = {};
+        for (uint32_t row = 0; row < kCapacity; ++row)
+            active_snapshot[row] = pool.IsActive(row);
+
         const uint32_t first_a = pool.AcquireRun(4);
 
         Check(first_a != kInvalid, "RR-2 4 行区间申请成功");
@@ -142,14 +146,35 @@ namespace
         bool all_active = true;
         for (uint32_t i = 0; i < 4; ++i)
         {
-            const uint32_t row = first_a + i;
-            if (!pool.IsActive(row))
+            // 逐行核对「首行 + i」确实 Active；连续性由下面的新增行集合证明，
+            // 不能再写成 `row != first_a + i` 这种同一表达式自比（恒假不成立）。
+            if (!pool.IsActive(first_a + i))
                 all_active = false;
-            if (row != first_a + i)
-                contiguous = false;
         }
-        Check(contiguous, "RR-2 区间内第 i 行恒为 first+i");
         Check(all_active, "RR-2 区间内全部行 Active");
+
+        // 连续性实证：与申请前的活跃快照求差，新增活跃行必须恰好是
+        // first_a .. first_a+3 这 4 行，且没有别的行被牵连。
+        uint32_t added = 0;
+        bool     only_run_rows = true;
+        for (uint32_t row = 0; row < kCapacity; ++row)
+        {
+            const bool now_active  = pool.IsActive(row);
+            const bool was_active  = active_snapshot[row];
+
+            if (now_active == was_active)
+                continue;
+
+            ++added;
+
+            if (!now_active || row < first_a || row >= first_a + 4)
+                only_run_rows = false;
+        }
+        if (added != 4)
+            contiguous = false;
+        if (!only_run_rows)
+            contiguous = false;
+        Check(contiguous, "RR-2 新增活跃行恰为连续区间 first+i");
 
         const uint32_t first_b = pool.AcquireRun(2);
         Check(first_b != kInvalid, "RR-2 第二段 2 行申请成功");
@@ -197,8 +222,44 @@ namespace
         Check(!pool.ReleaseRun(kCapacity, 1), "RR-6 越界起点归还被拒");
         Check(pool.GetActiveCount() == active_before, "RR-6 拒绝操作不改变活跃行数");
 
+        // ── RR-9 原子归还：区间含非活跃行时整段拒绝 ─────────────────
+        g_phase = 8;
+        const uint32_t before_atomic = pool.GetActiveCount();
+
+        Check(pool.Release(first_a + 1), "RR-9 前提：单行归还成功");
+        Check(pool.GetActiveCount() == before_atomic - 1, "RR-9 前提：活跃数减少 1");
+
+        const uint32_t before_reject = pool.GetActiveCount();
+        Check(!pool.ReleaseRun(first_a, 4),
+              "RR-9 区间含非活跃行必须整段拒绝");
+        Check(pool.GetActiveCount() == before_reject,
+              "RR-9 拒绝时不得部分释放（活跃数一格不变）");
+        Check(pool.IsActive(first_a) && pool.IsActive(first_a + 2) && pool.IsActive(first_a + 3),
+              "RR-9 拒绝后同区间其他行必须仍然 Active");
+
+        // ── RR-10 预留行不可归还、不会被发放 ─────────────────────────
+        g_phase = 9;
+        for (uint32_t row = 0; row < kReserved; ++row)
+        {
+            Check(!pool.Release(row), "RR-10 预留行归还被拒");
+            Check(pool.IsActive(row), "RR-10 预留行仍保持占用");
+        }
+        Check(!pool.ReleaseRun(0, kReserved), "RR-10 预留区间批量归还被拒");
+
+        bool never_hands_out_reserved = true;
+        for (uint32_t attempt = 0; attempt < 8; ++attempt)
+        {
+            const uint32_t row = pool.AcquireRun(1);
+
+            if (row == kInvalid)
+                continue;
+            if (row < kReserved)
+                never_hands_out_reserved = false;
+        }
+        Check(never_hands_out_reserved, "RR-10 后续发放绝不包括预留行");
+
         // ── RR-8 重置 ────────────────────────────────────────────────
-        g_phase = 7;
+        g_phase = 10;
         pool.Reset();
         Check(!pool.IsReady(), "RR-8 Reset 后回到未创建状态");
         Check(pool.AcquireRun(1) == kInvalid, "RR-8 未创建时申请被拒");

@@ -189,8 +189,10 @@ public:
      */
     RowID AcquireRun(uint32_t count);
 
-    /// 批量归还一个连续区间（非活跃行静默跳过；返回是否**全部**归还成功）。
+    /// 批量归还一个连续区间。**原子**：先整体校验（容量、预留行、每行 Active 且未挂起），
+    /// 任一不满足即整段拒绝且不改动任何行；全部通过才逐行归还。
     /// 退休 pin 模式下逐行转为 pin（已是 pin 状态的行不重复记账）。
+    /// 预留行（行 0 等哨兵）永不参与分配，也不可归还。
     /// `ready_epoch` 语义与单行 `Release` 完全一致：有限值 ⇒ 走有界延迟回收。
     bool  ReleaseRun(RowID first, uint32_t count, uint64_t ready_epoch = UINT64_MAX);
 

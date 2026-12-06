@@ -2481,3 +2481,49 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 | Release | `ctest --test-dir build -C Release -R ^TestShaderProgramOwnership$` | 1/1 通过 |
 | bridge | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
 | 回归 | `TestPipelineHandleLifecycle`、`TestMaterialVariantTable`（三配置） | 各 1/1 通过 |
+
+## 38. preflight S2：行区间归还是原子的，预留行不可归还
+
+### 38.1 缺陷
+
+`ActiveRowPool::ReleaseRun` 逐行 `ids.Release`，循环里遇到非活跃行就跳过，
+最后用 `released == count` 决定返回值。后果是**已经放回 Idle 的行不会回滚**：
+调用方看到 `false`（"归还失败"），但区间前半段已经能被别人 `Acquire` 走，
+再按失败重试就是二次释放。`ActiveRowPool.h` 原注释「非活跃行静默跳过」
+把这一行为写成了契约。
+
+其次，预留行（`reserve_rows`，典型是行 0 哨兵）在 `Create` 里用 `CreateActive`
+占位，因此它们**是 Active 的**，单行 `Release` 与 `ReleaseRun` 都没有排除它们：
+一旦释放，行 0 进入 Idle，下一次 `Acquire/AcquireRun` 就会把哨兵发给普通消费者。
+
+第三，`TestRowRangeAllocationGPU` 的 RR-2 连续性断言写成
+`const uint32_t row = first_a + i; if (row != first_a + i)`——同一表达式自比，
+恒为假条件成立，从未真正验证过区间连续。
+
+### 38.2 改动
+
+- `ReleaseRun`：容量校验后增加两条前置——`first >= reserved_rows`；
+  随后**整体预校验**区间内每行（不越 `INT_MAX`、`IsActive`、未挂起延迟回收），
+  任一不满足即整段拒绝且不改动任何行；全部通过才进入原有的立即/pin/有界三条路径。
+- `Release`：拒绝 `id < reserved_rows`。
+- `ReleaseDeferred`：同样拒绝预留行（防止绕过 `Release` 直接登记）。
+- 头文件 `ReleaseRun` 注释改为「原子 + 预留行不可归还」。
+- 测试：RR-2 改为「申请前后活跃快照求差，新增活跃行必须恰好是 first..first+3」；
+  新增 RR-9（区间含非活跃行整段拒绝、活跃数不变、其他行仍 Active）、
+  RR-10（预留行归还被拒、预留区间批量归还被拒、后续发放绝不含预留行）。
+
+### 38.3 边界声明
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 退休 pin 后真实物理回收 | rh7-buffer-retire | 本步不改 `CollectRecyclable` 的时钟语义 |
+| 跨帧版本 / ABA 行号 | rh5-wire-contract | 行号复用仍按既有 layout/content 代数 |
+
+### 38.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug（真机） | `ctest --test-dir build -C Debug -R ^TestRowRangeAllocationGPU$` | 1/1 通过（含 RR-9/RR-10） |
+| Release（真机） | 同目标 Release 重建 + ctest | 1/1 通过 |
+| bridge（真机） | `build-bridge` Debug 重建 + ctest | 1/1 通过 |
+| 回归 | `TestGlobalSSBORowRange`、`TestBufferHandleLifecycle`、全量 68 个资源测试（Debug） | 100% 通过 |

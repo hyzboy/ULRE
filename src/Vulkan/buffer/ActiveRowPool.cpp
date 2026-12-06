@@ -226,6 +226,14 @@ bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)
         return false;
     }
 
+    // 预留行（行 0 等哨兵）永不参与分配，也不得被归还；放回 Idle 会被再发放。
+    if (id < static_cast<RowID>(reserved_rows))
+    {
+        GLogError("[ActiveRowPool] Release rejected reserved row: ssbo_id=%u id=%u reserved=%u",
+                  ssbo_id, id, reserved_rows);
+        return false;
+    }
+
     // 有界退休（R5-c）：调用方按提交时钟算出了「最早可回收」的阈值 ⇒ 直接进延迟队列，
     // 与闸门是否已开无关。回收仍只发生在 CollectRecyclable，由 completed_epoch 与
     // ready_epoch 的比较决定 —— 阈值不可信时行照样留在池里（安全侧不变）。
@@ -366,6 +374,32 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const ui
         GLogError("[ActiveRowPool] ReleaseRun rejected: ssbo_id=%u first=%u count=%u capacity=%u",
                   ssbo_id, static_cast<uint32_t>(first), count, row_capacity);
         return false;
+    }
+
+    // 预留行永不参与分配，也不允许被归还：行 0 这类哨兵一旦进入 Idle，
+    // 下一次 Acquire/AcquireRun 就会把它发给普通消费者，哨兵语义当场失效。
+    if (first < static_cast<RowID>(reserved_rows))
+    {
+        GLogError("[ActiveRowPool] ReleaseRun rejected reserved range: ssbo_id=%u first=%u count=%u reserved=%u",
+                  ssbo_id, static_cast<uint32_t>(first), count, reserved_rows);
+        return false;
+    }
+
+    // 原子性：**先整体校验、再变更**。区间里任何一行越界、非活跃或已挂起延迟
+    // 回收，都整段拒绝；旧实现逐行释放，遇到坏行时已经把前面的行放回 Idle，
+    // 却仍返回 false —— 调用方看到失败，行号却已经被别人拿走。
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const RowID id = first + i;
+
+        if (id > static_cast<RowID>(INT_MAX)
+         || !ids.IsActive(static_cast<int>(id))
+         || IsPendingRelease(id))
+        {
+            GLogError("[ActiveRowPool] ReleaseRun rejected range with unusable row: ssbo_id=%u first=%u count=%u bad_row=%u",
+                      ssbo_id, static_cast<uint32_t>(first), count, static_cast<uint32_t>(id));
+            return false;
+        }
     }
 
     // 有界退休（R5-c）：逐行进延迟队列，阈值由调用方给出（口径见单行 Release）。
@@ -633,6 +667,14 @@ bool ActiveRowPool::ReleaseDeferred(const RowID id, const uint64_t ready_epoch, 
     {
         GLogError("[ActiveRowPool] ReleaseDeferred rejected inactive ID: ssbo_id=%u id=%u",
                   ssbo_id, id);
+        return false;
+    }
+
+    // 预留行不允许进入延迟回收：回收后同样会被再发放。
+    if (id < static_cast<RowID>(reserved_rows))
+    {
+        GLogError("[ActiveRowPool] ReleaseDeferred rejected reserved row: ssbo_id=%u id=%u reserved=%u",
+                  ssbo_id, id, reserved_rows);
         return false;
     }
 
