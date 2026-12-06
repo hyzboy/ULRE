@@ -540,7 +540,8 @@
         "rh2-dependencies",
         "rh4-model-streaming",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-environment-refs",

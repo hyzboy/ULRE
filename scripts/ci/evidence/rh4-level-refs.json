@@ -1,0 +1,108 @@
+{
+  "task": "rh4-level-refs",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "809d0297d31c1fdfe1de6ca4835146dca2b5600c",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json"
+    },
+    {
+      "id": "rh4-model-streaming",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-model-streaming.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "关卡实例不得跨帧持有几何资产裸指针",
+      "evidence": "RuntimeNode 的 const GeometryAsset * geometry_asset 换成 hgl::GeometryHandle geometry_handle。LR-1 断言头文件中该指针声明已不存在且身份字段存在；LR-2 断言实现里不再出现 runtime->geometry_asset",
+      "status": "met"
+    },
+    {
+      "item": "装载时必须当场把资产折成身份，无身份必须留痕",
+      "evidence": "装载分支成功后立即 registry->HandleOf(node_geometry_asset)，拿不到身份记 warning 且不改变装配结果（旧行为保留、退休核对不可用）。LR-2 断言该赋值语句、IsValid 判据与 warning 文本都在实现里",
+      "status": "met"
+    },
+    {
+      "item": "指针只作当次调用的局部借用，装配产物用当次解析结果构造",
+      "evidence": "引入局部 GeometryAsset * node_geometry_asset，PrimitiveAsset 由 node_geometry_asset->GetGeometry() 构造。LR-3 断言局部声明与构造点存在、且不再经成员取指针",
+      "status": "met"
+    },
+    {
+      "item": "自建几何与引用几何的归属差异必须明确",
+      "evidence": "头文件注释写清 geometry（presets 自建，归本实例、Release 逐条归还）与 geometry_handle（geo: 引用，表拥有、只记身份）。LR-1 断言两类字段与归属注释都在",
+      "status": "met"
+    },
+    {
+      "item": "身份在清表后必须不可解析（消费方 fail-closed 的依据）",
+      "evidence": "LR-4 在真实 GenerationalSlotMap 上断言：释放→清表后旧身份不得报告存活、解析为空、借用失败；同址重建必须换代且旧身份不得命中新对象。这与 LevelLoader 记录的 geometry_handle 语义一致",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/world/assembly/LevelLoader.h",
+    "src/WorldAssembly/asset/LevelLoader.cpp",
+    "src/ecs/tests/TestLevelRefs.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestLevelRefs",
+      "command": "ctest --test-dir build -C Debug -R ^TestLevelRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：LR-1 头文件契约、LR-2 折身份与无身份留痕、LR-3 指针为当次局部、LR-4 清表后失效与同址重建换代全部通过"
+    },
+    {
+      "name": "TestLevelRefs",
+      "command": "ctest --test-dir build -C Release -R ^TestLevelRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestLevelRefs",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestLevelRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 LevelLoader.h 改动后的第二配置验证"
+    },
+    {
+      "name": "TestLevelFile",
+      "command": "ctest --test-dir build -C Debug -R ^TestLevelFile$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：关卡文件装载与句柄复用（LevelAssetRegistry 按 URI 去重），确认本步未改变装载语义"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/world/assembly/LevelLoader.h",
+    "src/WorldAssembly/asset/LevelLoader.cpp",
+    "src/ecs/tests/TestLevelRefs.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestLevelRefs",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:33:07",
+    "notes": "提交 809d0297d 之后重建 EXIT=0；ULRE.WorldAssembly 随之重建通过；build Debug、build Release、build-bridge Debug 三套 ctest 均通过。"
+  },
+  "notes": "关卡资产本身（LevelAsset）无需句柄：LevelAsset* 只在同一次调用内使用（GetOrLoad → Instantiate），没有跨帧面。presets 自建几何归本实例所有，随 Release 归还 GeometryManager，不属于引用。几何资产退休核对接线归 rh7-geometry-retire；本步只保证身份可核对，不接管退休时机。"
+}
