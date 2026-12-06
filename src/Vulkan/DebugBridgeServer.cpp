@@ -1455,6 +1455,8 @@ bool DebugBridgeServer::Execute()
             result=debug_bridge::DebugJsonFromText(BuildResourceMetricsJSON());
         else if(method=="resource.audit_dangling" || method=="audit_resource_dangling")
             result=debug_bridge::DebugJsonFromText(BuildResourceDanglingAuditJSON());
+        else if(method=="resource.get_profile" || method=="get_resource_profile")
+            result=debug_bridge::DebugJsonFromText(BuildResourceProfileJSON());
         else if(method=="inspect_render_pipeline" || method=="get_pipeline_inspection")
             result=invalid_query_selector
                 ?nlohmann::json{{"valid",false},{"error","invalid_pipeline_snapshot_selector"}}

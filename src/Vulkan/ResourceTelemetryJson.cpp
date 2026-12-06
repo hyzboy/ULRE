@@ -39,6 +39,36 @@ namespace hgl::graph
         "suspects",
     };
 
+    // ── 资源画像（rh8-profile）────────────────────────────────────────────
+    //
+    // 报告什么：「本帧快照下，哪些资源大类的**回收链**最值得看」。
+    // 排序口径固定为**瞬时**量之和：pending_releases（推迟表未收割）
+    // + borrowed_slots（当前被借走）。
+    //
+    // 两条刻意的排除：
+    //   · 不按 live 排序 —— 用量大只说明忙，说明不了有没有卡住；
+    //   · 不把 blocked_release / deferred_released 计入分数 —— 那是**累计**计数，
+    //     计入后分数永不归零，「已恢复正常」的大类会永远挂在画像顶部。
+    //     它们仍随行输出，作为诊断上下文。
+    static const char *const kProfileTopFields[] = {
+        "valid", "healthy",
+        "snapshot_refresh_count", "snapshot_refreshable_publishers",
+        "kind_count", "pressure_total",
+        "kinds",
+    };
+
+    static const char *const kProfileRowFields[] = {
+        "kind", "pressure", "live", "borrowed_slots", "pending_releases",
+        "blocked_release", "deferred_released", "unleased_peek",
+    };
+
+    /// 单行的「回收链压力」分数：只累加**瞬时**量（累计计数会让分数永不归零）。
+    static uint64 ProfilePressureOf(const ResourceTelemetryLedger::Row &row)
+    {
+        return static_cast<uint64>(row.pending_releases)
+             + static_cast<uint64>(row.borrowed_slots);
+    }
+
     template<int N>
     static uint64 HashFieldNames(const char *const (&fields)[N])
     {
@@ -63,6 +93,13 @@ namespace hgl::graph
     uint64 GetResourceDanglingSchemaHash()
     {
         static const uint64 hash = HashFieldNames(kDanglingTopFields);
+        return hash;
+    }
+
+    uint64 GetResourceProfileSchemaHash()
+    {
+        static const uint64 hash = HashFieldNames(kProfileTopFields)
+                                 ^ (HashFieldNames(kProfileRowFields) * 0x9E3779B97F4A7C15ull);
         return hash;
     }
 
@@ -147,6 +184,74 @@ namespace hgl::graph
                                           static_cast<int>(sizeof(kMetricsTopFields) / sizeof(kMetricsTopFields[0])))},
             {"row_fields", MakeFieldNameArray(kMetricsRowFields,
                                               static_cast<int>(sizeof(kMetricsRowFields) / sizeof(kMetricsRowFields[0])))}};
+
+        return AnsiString(document.dump().c_str());
+    }
+
+    AnsiString BuildResourceProfileJSON()
+    {
+        const auto snapshot = GetResourceTelemetryLedger().GetSnapshot();
+
+        // ── 收集「有压力」的大类（插入排序：上限就是资源大类数，明确小于 32）─────
+        ValueArray<ResourceTelemetryLedger::Row> ranked;
+        uint64 pressure_total = 0;
+
+        for (int i = 0; i < snapshot.rows.GetCount(); ++i)
+        {
+            const auto &row = snapshot.rows[i];
+
+            if (ProfilePressureOf(row) == 0)
+                continue;   // 没压力的不进画像：画像只回答「哪里卡着」
+
+            const uint64 pressure = ProfilePressureOf(row);
+            pressure_total += pressure;
+
+            int at = ranked.GetCount();
+
+            while (at > 0 && ProfilePressureOf(ranked[at - 1]) < pressure)
+                --at;
+
+            ranked.Insert(at, row);
+        }
+
+        nlohmann::json kinds = nlohmann::json::array();
+
+        for (int i = 0; i < ranked.GetCount(); ++i)
+        {
+            const auto &row = ranked[i];
+
+            kinds.push_back({
+                {"kind", GetResourceKindName(row.kind)},
+                {"pressure", ProfilePressureOf(row)},
+                {"live", row.live},
+                {"borrowed_slots", row.borrowed_slots},
+                {"pending_releases", row.pending_releases},
+                {"blocked_release", row.blocked_release},
+                {"deferred_released", row.deferred_released},
+                {"unleased_peek", row.unleased_peek}});
+        }
+
+        // 健康判据沿用指标口径（代际失配 / 违约关闭 / 账本丢数）；
+        // 画像本身不新增判据 —— 它是排序视图，不是第二个健康定义。
+        const bool healthy = !GetResourceTelemetryLedger().HasStaleResolve()
+                          && GetResourceBreachCloseTotal() == 0
+                          && GetResourceTelemetryLedger().GetPublishRejected() == 0;
+
+        const nlohmann::json document{
+            {"valid", true},
+            {"healthy", healthy},
+            {"snapshot_refresh_count", GetResourceTelemetryLedger().GetRefreshAllCount()},
+            {"snapshot_refreshable_publishers", GetResourceTelemetryLedger().GetRefreshablePublisherCount()},
+            {"kind_count", static_cast<uint32>(ranked.GetCount())},
+            {"pressure_total", pressure_total},
+            {"kinds", kinds},
+            {"schema", kResourceProfileSchemaName},
+            {"schema_version", kResourceProtocolSchemaVersion},
+            {"schema_hash", GetResourceProfileSchemaHash()},
+            {"fields", MakeFieldNameArray(kProfileTopFields,
+                                          static_cast<int>(sizeof(kProfileTopFields) / sizeof(kProfileTopFields[0])))},
+            {"row_fields", MakeFieldNameArray(kProfileRowFields,
+                                              static_cast<int>(sizeof(kProfileRowFields) / sizeof(kProfileRowFields[0])))}};
 
         return AnsiString(document.dump().c_str());
     }

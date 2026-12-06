@@ -17,6 +17,7 @@
 #include <hgl/vk/ResourceTelemetryJson.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/util/json/JsonTool.h>
 #include <hgl/log/Log.h>
@@ -275,6 +276,87 @@ int main()
             Check(static_cast<size_t>(row.size()) == row_fields->size(),
                   "J7 行字段数必须与 row_fields 长度一致");
         }
+    }
+
+    // ── J8：资源画像（rh8-profile）──────────────────────────────────────────
+    //
+    // 画像只回答「哪里回收链卡着」：排序口径固定为
+    // pending_releases + borrowed_slots + blocked_release，只列非 0 的大类。
+    // 用 live 排序会让真正的阻塞被用量淹没，因此下面显式构造两种情形。
+    {
+        ledger.Reset();
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> busy;
+        busy.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        GenerationalSlotMap<TextureAssetTag, Payload> calm;
+        calm.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
+
+        Payload g0, g1, t0;
+        const GeometryHandle hg0 = busy.Acquire(&g0);
+        busy.Acquire(&g1);
+        calm.Acquire(&t0);
+
+        {
+            ResourceBorrow<GeometryAssetTag, Payload> hold =
+                ResourceBorrow<GeometryAssetTag, Payload>::Borrow(busy, hg0);
+
+            Payload *handed = nullptr;
+            busy.ReleaseSlot(hg0, handed);
+
+            ledger.Publish(busy);
+            // 纹理：只有存活、没有任何回收压力 ⇒ 应当**不**进画像
+            ledger.Publish(calm);
+
+            ledger.RefreshAll();
+
+            const nlohmann::json profile = Parse(BuildResourceProfileJSON());
+
+            Check(!profile.is_discarded(), "J8 画像 JSON 必须可解析");
+            Check(profile.value("valid", false), "J8 画像必须带 valid=true");
+            Check(profile.value("schema", "") == std::string(kResourceProfileSchemaName),
+                  "J8 画像必须声明自己的 schema 名");
+            Check(profile.value("schema_hash", 0ull) == GetResourceProfileSchemaHash(),
+                  "J8 schema_hash 必须与导出函数一致");
+            Check(profile.value("kind_count", 0) >= 1, "J8 至少列出有压力的大类");
+
+            const auto kinds = profile.find("kinds");
+            Check(kinds != profile.end() && kinds->is_array(), "J8 kinds 必须是数组");
+
+            bool has_geometry = false;
+
+            if (kinds != profile.end() && kinds->is_array())
+            {
+                for (size_t i = 0; i < kinds->size(); ++i)
+                {
+                    const nlohmann::json &k = (*kinds)[i];
+
+                    Check(HasNumber(k, "pressure"), "J8 每行必须有数字 pressure");
+                    Check(k.value("pressure", 0ull) > 0ull, "J8 画像不得列出零压力的大类");
+
+                    if (k.value("kind", "") == std::string("geometry"))
+                        has_geometry = true;
+
+                    Check(k.value("kind", "") != std::string("texture"),
+                          "J8 没有回收压力的大类不得进画像（不按 live 排序）");
+                }
+            }
+
+            Check(has_geometry, "J8 有借用/被拒释放的几何大类必须出现在画像里");
+            Check(profile.value("pressure_total", 0ull) >= 1ull,
+                  "J8 pressure_total 必须与列出的大类一致");
+        }
+
+        // 借用归还 + 收割之后压力消失：画像不得再列出该大类。
+        ValueArray<Payload *> pending;
+        busy.TakePendingReleased(pending);
+        ledger.RefreshAll();
+
+        const nlohmann::json after = Parse(BuildResourceProfileJSON());
+        Check(after.value("kind_count", -1) == 0,
+              "J8 借用归还且载荷收割后压力清零，画像不得再列出该大类");
+
+        ledger.Reset();
     }
 
     if (g_failed != 0)

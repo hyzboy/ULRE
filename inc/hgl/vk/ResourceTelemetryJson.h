@@ -32,12 +32,15 @@ namespace hgl::graph
      */
     constexpr const char *kResourceMetricsSchemaName  = "ulre.resource.metrics";
     constexpr const char *kResourceDanglingSchemaName = "ulre.resource.dangling";
+    constexpr const char *kResourceProfileSchemaName  = "ulre.resource.profile";
     constexpr uint32      kResourceProtocolSchemaVersion = 1;
 
     /// `resource.get_metrics` 的字段名清单摘要（口径见上）
     uint64 GetResourceMetricsSchemaHash();
     /// `resource.audit_dangling` 的字段名清单摘要
     uint64 GetResourceDanglingSchemaHash();
+    /// `resource.get_profile` 的字段名清单摘要
+    uint64 GetResourceProfileSchemaHash();
 
     /**
      * 句柄的对外文本形式（32 字符小写 hex，见 `rh1-codec-hash`）。
@@ -67,4 +70,19 @@ namespace hgl::graph
      * 无法逐实体扫描句柄；这里给出的是代际失配与回绕的归属统计。
      */
     AnsiString BuildResourceDanglingAuditJSON();
+
+    /**
+     * `resource.get_profile`：资源**生命周期画像**（rh8-profile）。
+     *
+     * 只回答一个问题：「本帧快照里，哪些资源大类的回收链最卡」。排序口径固定为
+     * **瞬时**量之和 `pending_releases + borrowed_slots`，只列出分数非 0 的大类。
+     *
+     * 两条刻意的排除：不按 `live` 排序（用量大不等于有问题，会让真正的回收阻塞被淹没）；
+     * 不把 `blocked_release` / `deferred_released` 计入分数（累计量会让分数永不归零，
+     * 「已恢复正常」的大类会一直挂在画像顶部）—— 它们仍随行输出，作为诊断上下文。
+     *
+     * 数据来自 `ResourceTelemetryLedger` 的**帧边界一致快照**（rh8-snapshots），
+     * 因此各行的时刻相同，可以直接横向比较。
+     */
+    AnsiString BuildResourceProfileJSON();
 }//namespace hgl::graph

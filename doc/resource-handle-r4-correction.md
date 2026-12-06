@@ -4027,3 +4027,55 @@ if (!template_handle.IsValid())
 | Release | 同目标 Release | 1/1 通过 |
 | bridge | `ctest --test-dir build-bridge -C Debug -R ^TestTemplateLinkFallback$` | 1/1 通过 |
 | 回归 | `TestPrimitiveHandleLifecycle` / `TestTemplateBindingIdentity`（另在本地跑通 `TestGPUModelComponents`、`TestCullOutputStreamContract`，因是 GPU 目标未登记进证据） | 全通过 |
+
+## 66. rh8-profile：资源画像（`resource.get_profile`）
+
+### 66.1 缺口
+
+生命周期字段（§55）与帧边界一致快照（§61）让「资源卡在哪」**可读出**，但读的人仍需逐个
+大类扫数字：`resource.get_metrics` 是按 kind 的字典序排列，没有一个「哪里最值得看」的视图。
+调试时最常问的恰恰是这句，而每次靠人肉比对既慢又容易漏。
+
+### 66.2 改动
+
+`inc/hgl/vk/ResourceTelemetryJson.h` / `src/Vulkan/ResourceTelemetryJson.cpp`：
+
+- 新增 `BuildResourceProfileJSON()`（协议方法 `resource.get_profile` / `get_resource_profile`）；
+- 排序口径冻结为**瞬时**量之和：`pending_releases + borrowed_slots`，只列出分数非 0 的
+  大类，按压力降序（插入排序：上限就是资源大类数）；
+- 两条刻意的排除：
+  · **不按 `live` 排序** —— 用量大只说明忙，说明不了有没有卡住，用它排序会让真正的
+    回收阻塞被淹没；
+  · **不把 `blocked_release` / `deferred_released` 计入分数** —— 那是累计计数，计入后
+    分数永不归零，「已恢复正常」的大类会永远挂在画像顶部。它们仍随行输出作为上下文。
+- 健康判据沿用指标口径（代际失配 / 违约关闭 / 账本丢数），**不新增第二个健康定义**；
+- 数据取自帧边界一致快照，因此各行时刻相同、可直接横向比较；
+- 按 §62 的口径输出 `schema` / `schema_version` / `schema_hash` / `fields` / `row_fields`。
+
+`src/Vulkan/DebugBridgeServer.cpp`：登记协议方法。
+
+### 66.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 耗时画像（`FrameProfiler` 的槽位耗时） | 已有独立通道 | 本步只画像**生命周期**，不重复采集耗时 |
+| 采样窗口与历史曲线 | 可后续 | 当前只给「本帧快照」的排序视图 |
+| 实体级归因 | `rh8-dangling-audit` | 画像仍按资源大类 |
+
+### 66.4 验收用例
+
+`TestResourceTelemetryJson` 追加 J8：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| J8 | 画像可解析、带 schema/hash；只列有压力的大类（构造一个「只有存活、无压力」的纹理大类必须**不出现**）；借用中的几何必须出现且 pressure > 0；借用归还并收割后 pressure 归零、该大类不再被列出 |
+
+### 66.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 协议 | `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$` | 1/1 通过（J1..J8） |
+| 账本 | `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$` | 1/1 通过 |
+| 账本 | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$` | 1/1 通过 |
+
+> 协议实现受 `ULRE_ENABLE_DEBUG_BRIDGE` 门控，协议测试只在 `build-bridge` 存在。
