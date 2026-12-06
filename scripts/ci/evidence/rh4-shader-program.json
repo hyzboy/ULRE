@@ -1,0 +1,128 @@
+{
+  "task": "rh4-shader-program",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "f591a0d6fe4ac07bcf8b3a438fcfef3a1c5d3510",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "注册往返：按 program link 键登记后可解析到同一实例，且重复登记被拒绝（不静默覆盖）",
+      "evidence": "correction §32.4 SP-1 TestCacheRoundTrip：Add 后 Find(key)/FindName(key.ToString()) 均返回同一对象、计数为 1；同键再次 Add 返回 false 且计数不变",
+      "status": "met"
+    },
+    {
+      "item": "关闭/重建：摘除后不再命中，同键重登记返回新实例而非旧实例（旧实例不被复活）",
+      "evidence": "correction §32.4 SP-2 TestRemoveLeavesNoStale：Remove 后 Find 为空、计数归零；同键重登记解析到新对象 0x3000 而非旧对象 0x2000",
+      "status": "met"
+    },
+    {
+      "item": "失败回滚/隔离：不同 link 键互不干扰，摘除一个不影响另一个",
+      "evidence": "correction §32.4 SP-3 TestKeyIsolation：两键各占一条、键名不同；摘除 A 后 A 为空、B 仍解析、计数降为 1",
+      "status": "met"
+    },
+    {
+      "item": "身份来自键而非地址：同一指针可挂多个键，同键换地址后不产生地址混淆",
+      "evidence": "correction §32.4 SP-4 TestIdentityComesFromKeyNotAddress：同一指针挂两个不同键共 2 条（未按地址去重）；同键换新地址后解析到新地址、另一键不变",
+      "status": "met"
+    },
+    {
+      "item": "id 单调不复用：注销后新对象拿新 id，旧 id 不再解析（同址重建 ABA 守卫）",
+      "evidence": "correction §32.4 SP-5 TestIdentityIsMonotonic：Add→id 0；Release(id,true) 归零注销后 Find(id) 为空；新对象 id=1（单调递增）且旧 id 仍为空",
+      "status": "met"
+    },
+    {
+      "item": "归还语义收口：Release 先摘 program link 缓存再释放（计数归零即销毁并注销），Destroy 委托同终态；缓存键/值非裸指针",
+      "evidence": "correction §32.2/§32.4 SP-6 TestOwnerSourceContract：hdr 中 shader_program_cache.Remove( 早于 rm_material.Release(mtl, true) 且摘缓存仅一处、Destroy 体内委托 Release(mtl)、rm_material.Add( 唯一入表点、无 UnorderedMap<ShaderProgram */<void * 键、variant_program_cache 值为 mtl::ShaderProgramKey；cpp 中两缓存各 Clear 一次、shader_program_cache.Add( 唯一写入点",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/ShaderProgramManager.h",
+    "src/ecs/tests/TestShaderProgramOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：SP-1..SP-6 共 53 项断言全部通过（新增所有权契约测试，纯 CPU 无设备）"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：53 项断言全部通过"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：53 项断言全部通过"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：管线缓存值代际校验回归（同属程序/管线缓存层）"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：管线缓存值代际校验回归"
+    },
+    {
+      "name": "TestMaterialVariantTable",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialVariantTable$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：inventory 列为 ShaderProgram 消费者的变体表回归"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/ShaderProgramManager.h",
+    "src/ecs/tests/TestShaderProgramOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestShaderProgramOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T15:59:18",
+    "notes": "提交 f591a0d6f 后重建 EXIT=0；Debug/Release/bridge 三配置 TestShaderProgramOwnership 逐项 ctest 全过，TestPipelineHandleLifecycle（Debug/Release）与 TestMaterialVariantTable（Debug）回归通过。因 Release 目标与 bridge 目标均在各自构建目录重建，未出现陈旧 COFF 问题。"
+  },
+  "notes": "收口型节点：inventory 记载的「以裸地址作缓存键（同址重建误命中）」经源码复核已不成立（program link 键派生名称作键，变体缓存存键不存指针，ShaderProgramID 来自 id_count 只增的 AutoIdObjectManager）。实际缺口在归还路径：Release(ShaderProgram*) 只做计数归还、不摘缓存，已交出所有权的实例仍会被缓存命中继续发放，且引用计数归零的条目仍可被 GetShaderProgram(id) 解析（已释放又被复活），与 Destroy 终态分叉。本步让 Release 先摘缓存再释放、计数归零即销毁并注销，Destroy 委托 Release；Release 在当前仓库无调用者，Destroy 的既有调用点（LineRenderPipeline/SimpleLineRenderPipeline）行为逐字等价。边界：program 句柄化（对外只发句柄+借用）归 rh7-program-retire 前置复核；管线 VkPipeline 创建/销毁归 rh4-graphics-pipeline / rh4-compute-pipeline；GraphicsContext 域普查接线延后（几何/模型先例）。"
+}
