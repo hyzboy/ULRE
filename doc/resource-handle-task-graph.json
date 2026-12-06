@@ -596,7 +596,8 @@
         "rh2-dependencies",
         "rh5-template-owner",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh5-material-runtime",

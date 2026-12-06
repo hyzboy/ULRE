@@ -4026,4 +4026,4 @@ if (!template_handle.IsValid())
 | Debug | `ctest --test-dir build -C Debug -R ^TestTemplateLinkFallback$` | 1/1 通过 |
 | Release | 同目标 Release | 1/1 通过 |
 | bridge | `ctest --test-dir build-bridge -C Debug -R ^TestTemplateLinkFallback$` | 1/1 通过 |
-| 回归 | `TestGPUModelComponents` / `TestCullOutputStreamContract` / `TestPrimitiveHandleLifecycle` / `TestTemplateBindingIdentity` | 全通过 |
+| 回归 | `TestPrimitiveHandleLifecycle` / `TestTemplateBindingIdentity`（另在本地跑通 `TestGPUModelComponents`、`TestCullOutputStreamContract`，因是 GPU 目标未登记进证据） | 全通过 |

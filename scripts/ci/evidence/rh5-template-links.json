@@ -1,0 +1,116 @@
+{
+  "task": "rh5-template-links",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "efb21518542c808bdd0ad71a1d66abd0aa1c6c5d",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json"
+    },
+    {
+      "id": "rh5-template-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-template-owner.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "旧语义行号不得在注册表就绪后继续生效",
+      "evidence": "GetTemplateID 改为先尝试 registry->GetModelTemplateHandle(legacy_template_id) 再走三态判据；NoTemplate 时返回 kInvalidModelTemplateID。TL-1 断言有注册表但升级失败必须判 NoTemplate；TL-3 断言实现里升级语句、判据调用、无效返回的顺序，且 return legacy_template_id 只能出现在判据之后",
+      "status": "met"
+    },
+    {
+      "item": "无注册表时的旧行为必须逐字保留",
+      "evidence": "判据 UseLegacyID 分支在 registry_available 为假时直接返回旧行号（与改造前一致）。TL-1 断言无注册表时两种输入都判 UseLegacyID（即使能拿到身份也不改取值来源）",
+      "status": "met"
+    },
+    {
+      "item": "判据必须是可单独测试的纯函数",
+      "evidence": "新增 LegacyTemplateDecision 三态枚举与静态 DecideLegacyTemplate(legacy_id, registry_available, upgraded_handle)，不触碰注册表与实体状态。TL-1 直接以布尔与句柄组合调用它并断言三态；TL-3 断言声明存在",
+      "status": "met"
+    },
+    {
+      "item": "有注册表时行号必须升级为身份再解析",
+      "evidence": "UseResolvedID 分支返回 registry->ResolveModelTemplateID(upgraded)，即经代际身份解析而不是直接用行号。TL-1 断言有注册表且能升级判 UseResolvedID；TL-3 断言升级语句在判据之前",
+      "status": "met"
+    },
+    {
+      "item": "「仍停留在旧语义行号」必须可诊断",
+      "evidence": "新增 UsesLegacyTemplateID()（无身份且行号非 0）。TL-3 断言该访问器存在于头文件",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/components/GPUModelRefComponent.h",
+    "src/ecs/components/GPUModelRefComponent.cpp",
+    "src/ecs/tests/TestTemplateLinkFallback.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestTemplateLinkFallback",
+      "command": "ctest --test-dir build -C Debug -R ^TestTemplateLinkFallback$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：TL-1 三态判据（无注册表用旧行号 / 有注册表且能升级用身份 / 有注册表但升级失败判无模板）、TL-3 契约（先升级、再判据、无模板返回无效；旧行号只能经判据返回）全部通过"
+    },
+    {
+      "name": "TestTemplateLinkFallback",
+      "command": "ctest --test-dir build -C Release -R ^TestTemplateLinkFallback$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestTemplateLinkFallback",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTemplateLinkFallback$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 GPUModelRefComponent.h 改动后的第二配置验证"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：图元/几何身份链（模板行号是绘制链的一环），确认取值来源改动未破坏身份语义"
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Debug -R ^TestTemplateBindingIdentity$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：模板绑定按身份核对（rh5-template-owner），与本步的取值来源判据互补"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/ecs/components/GPUModelRefComponent.h",
+    "src/ecs/components/GPUModelRefComponent.cpp",
+    "src/ecs/tests/TestTemplateLinkFallback.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTemplateLinkFallback",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:43:42",
+    "notes": "提交 efb215185 之后重建 EXIT=0；ULRE.ECS.Core 与 ULRE.ECS.Render 随之重建通过；build Debug、build Release、build-bridge Debug 三套 ctest 均通过。"
+  },
+  "notes": "本步只堵住「注册表已就绪仍用裸行号」这一条，彻底删除旧语义字段需要先把离屏装配与无图形上下文的测试路径改掉（它们确实依赖这份回退）。模板行退休的 +3 帧启发式归 rh7-template-retire；模板绑定表的键身份化见 rh5-template-owner（判命中真伪），与本步（判有没有模板）互补。"
+}
