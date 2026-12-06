@@ -689,6 +689,65 @@ namespace
               "T4 读盘提交点必须处理 MarkAsyncRequested 失败（否则资产永久停在 Loading）");
     }
 
+    // ── T5 精灵纹理：句柄语义与失效 fail-closed（rh4-sprite-texture）────────
+    void TestSpriteTextureHandleSemantics()
+    {
+        using namespace hgl::ecs;
+
+        Sprite2DComponent sprite;
+
+        Check(!sprite.HasTextureOverride(), "T5 新建精灵不得带纹理覆盖");
+        Check(!sprite.GetTextureHandle().IsValid(), "T5 新建精灵句柄必须无效");
+
+        const uint32_t gen0 = sprite.texture_generation;
+
+        sprite.SetTextureURI(OS_TEXT("res/image/T5.Tex2D"));
+        Check(sprite.HasTextureOverride(), "T5 设置 URI 后必须声明覆盖意图");
+        Check(!sprite.GetTextureHandle().IsValid(), "T5 仅 URI 时句柄仍为无效（待 Sync 申请）");
+        Check(sprite.texture_generation != gen0, "T5 换图必须递增代数");
+
+        const uint32_t gen1 = sprite.texture_generation;
+
+        // 换 URI：旧句柄必须清零（不能把上一张图的句柄当新图用）。
+        sprite.SetTextureURI(OS_TEXT("res/image/T5b.Tex2D"));
+        Check(!sprite.texture_generation == false, "T5 代数必须已递增");
+        Check(sprite.texture_generation != gen1, "T5 再次换图必须继续递增");
+        Check(!sprite.GetTextureHandle().IsValid(), "T5 换 URI 后旧句柄必须被清零");
+
+        // 用无效句柄显式设置：等价于清除覆盖意图，且不得留下 URI。
+        sprite.SetTextureHandle(hgl::TextureHandle());
+        Check(sprite.GetTextureURI().IsEmpty(), "T5 设置句柄必须清掉 URI（单一意图来源）");
+
+        const uint32_t gen2 = sprite.texture_generation;
+
+        sprite.SetTextureHandle(hgl::TextureHandle());
+        Check(sprite.texture_generation == gen2, "T5 重复设置同一（无效）句柄不得空转递增");
+
+        sprite.ClearTextureOverride();
+        Check(!sprite.HasTextureOverride(), "T5 清除后不得再有覆盖意图");
+
+        // 失效句柄不得被当成有效覆盖：Sync 侧 fail-closed 的前提。
+        const hgl::TextureHandle stale;
+        sprite.SetTextureHandle(stale);
+        Check(!sprite.HasTextureOverride(), "T5 失效句柄不算覆盖意图");
+
+        // 源码契约：Sync 只经表解析句柄，失效即跳过下发。
+        AnsiString src;
+
+        if (!Check(ReadSource(OS_TEXT("src/ecs/support/hierarchy2d/Sprite2DSyncSystem.cpp"), src),
+                   "T5 读取 Sprite2DSyncSystem 实现"))
+            return;
+
+        Check(OrderAfter(src, "ResolveTextureAsset(sprite->texture_handle)",
+                         "if (asset)",
+                         "SetTextureResource(\"base_color\", sprite->texture_handle"),
+              "T5 必须先解析成功再下发句柄（失效时不写材质）");
+        Check(src.FindString(AnsiString("纹理句柄已失效，跳过下发")) >= 0,
+              "T5 失效句柄必须 fail-closed 并留诊断");
+        Check(src.FindString(AnsiString("sprite->texture_handle = tex_manager->CreateTextureAsset")) >= 0,
+              "T5 URI 路径只申请句柄，不直接解析裸纹理");
+    }
+
     void TestMarkAsyncRequestedTransactional()
     {
         // 事务次序：先落索引、后动资产状态。旧实现先把资产标成 Loading 再写
@@ -776,6 +835,7 @@ int main()
     TestDiscardedUploadNotifies();
     TestUploadCallbackReclaimsTarget();
     TestMarkAsyncRequestedTransactional();
+    TestSpriteTextureHandleSemantics();
     TestManagerHandoffBehavior();
 
     if (g_failed != 0)

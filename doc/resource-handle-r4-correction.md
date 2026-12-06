@@ -2939,3 +2939,38 @@ DebugView / Line / SimpleLine / Text / RenderCollect / Depth 全部经
 | Release | 同目标 Release 重建 + ctest（含 2 项 GPU 模型回归） | 3/3 通过 |
 | bridge | `build-bridge` Debug 重建 + ctest | 3/3 通过 |
 | 回归 | 全量资源测试（Debug，69 项） | 100% 通过 |
+
+## 46. rh4-sprite-texture：精灵纹理覆盖的句柄语义与失效 fail-closed
+
+### 46.1 复核结论：实现已达标，缺验收
+
+`Sprite2DComponent` 已不暴露裸 `Texture*`（`TestTextureHandleLifecycle` 的
+`static_assert` 早已钉住），`texture_handle` 是 `hgl::TextureHandle`；
+`Sprite2DSyncSystem` 走 `ResolveTextureAsset(handle)`，解析失败只告警并跳过下发。
+本步补的是**行为与顺序**验收，不改生产代码。
+
+### 46.2 补的验收（T5 新增，`TestTextureHandleLifecycle`）
+
+| 判据 | 钉住的语义 |
+|---|---|
+| 新建精灵 | 无覆盖意图、句柄无效 |
+| `SetTextureURI` | 声明意图、句柄仍无效（等 Sync 申请）、代数递增 |
+| 换 URI | 旧句柄**必须清零**、代数继续递增 |
+| `SetTextureHandle` | 清掉 URI（单一意图来源）；重复设置同一无效句柄不空转递增 |
+| 失效句柄 | `HasTextureOverride` 必须为假（不能把失效句柄当覆盖） |
+| 源码顺序 | 先 `ResolveTextureAsset` → `if (asset)` 才 `SetTextureResource`；失效分支有诊断；URI 路径只申请句柄 |
+
+### 46.3 边界声明
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 纹理资产在飞/取消 | rh6-upload / 纹理主节点 | 本步不重复验证上传时序 |
+| 材质侧覆盖无法回退 | 既有已知限制（类注释已记） | 需 MaterialData 纹理移除入口，不在本节点 |
+
+### 46.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$` | 1/1 通过（161 项断言） |
+| Release | 同目标 Release 重建 + ctest（含回归） | 2/2 通过 |
+| bridge | `build-bridge` Debug 重建 + ctest | 2/2 通过 |
