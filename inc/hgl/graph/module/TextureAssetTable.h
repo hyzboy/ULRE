@@ -217,8 +217,9 @@ namespace hgl::graph
 
     private:
 
-        /// 摘掉映射到该句柄的全部索引项（同一句柄换 request_id 时用）
-        void EraseRequestOf(TextureHandle handle);
+        /// 摘掉映射到该句柄的全部索引项（同一句柄换 request_id 时用）；
+        /// keep_request_id 为本次刚写入的新条目，不得误删（0 = 不保留）
+        void EraseRequestOf(TextureHandle handle, uint64_t keep_request_id = 0);
 
         hgl::UnorderedMap<uint64_t, TextureHandle> async_requests;
         hgl::UnorderedMap<uint64_t, TextureHandle> upload_handles;

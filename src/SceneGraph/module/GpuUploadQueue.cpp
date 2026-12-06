@@ -1460,6 +1460,10 @@ namespace hgl::graph
                     }
                     else if (task->state == UploadTaskState::Discarded)
                     {
+                        // 撤销也是终态：恰好通知一次（与 FailTask/析构同口径），
+                        // 否则上层资产永停 Loading、目标纹理无人回收。
+                        if (task->on_complete)
+                            task->on_complete(task, task->user_data);
                         task_scheduler.PushCompleted(task);
                     }
 
@@ -1478,6 +1482,10 @@ namespace hgl::graph
                 GpuUploadTask *task = task_scheduler.QueuedHead(size_t(p));
                 if (task->state == UploadTaskState::Cancelled)
                 {
+                    // 就绪任务尚未派发：无 staging 记账、无环形占用，析构会释放
+                    // 自持的独立 staging。终态回调必须恰好补发一次。
+                    if (task->on_complete)
+                        task->on_complete(task, task->user_data);
                     task_scheduler.Unregister(task);
                     delete task;
                     task_scheduler.PopQueued(size_t(p));

@@ -23,6 +23,7 @@
 #include <hgl/ecs/components/Sprite2DComponent.h>
 #include <hgl/graph/module/TextureAssetTable.h>
 #include <hgl/graph/module/TextureManager.h>
+#include <hgl/graph/module/GpuUploadQueue.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -305,7 +306,9 @@ namespace
         if (head < 0)
             return false;
 
-        const AnsiString seg = src.SubString(head, 3000);
+        // SubString 越界返回空串：窗口必须钳制到文件尾，否则靠近 EOF 的标记恒判假。
+        const int remain = src.Length() - head;
+        const AnsiString seg = src.SubString(head, remain < 3000 ? remain : 3000);
         const int p1 = seg.FindString(AnsiString(first));
         const int p2 = seg.FindString(AnsiString(second));
 
@@ -549,6 +552,142 @@ namespace
               "T4 ReleaseAll 后索引必须清空");
     }
 
+    // ── T4 收口：取消/丢弃必须是**可观测的终态** ────────────────────────────
+    //
+    // 缺陷：`CancelUpload` 把就绪任务置 Cancelled 后，`Update()` 直接
+    // `Unregister+delete`，**不发 on_complete**；在飞任务被置 Discarded 完成后
+    // 也只 `PushCompleted` 不通知。上层资产因此永久停在 Loading，上传索引
+    // （task_id → 句柄）永远无人取走，目标纹理无人回收。
+    // 契约：任何终态（Completed/Cancelled/Discarded）都恰好通知一次，
+    // 与 FailTask / 析构补发路径同一口径。
+
+    struct UploadTerminalRecorder
+    {
+        int             calls     = 0;
+        UploadTaskState last_state = UploadTaskState::Queued;
+        uint64_t        last_id    = 0;
+    };
+
+    void RecordUploadTerminal(GpuUploadTask *task, void *user_data)
+    {
+        auto *rec = static_cast<UploadTerminalRecorder *>(user_data);
+
+        if (!rec || !task)
+            return;
+
+        ++rec->calls;
+        rec->last_state = task->state;
+        rec->last_id    = task->task_id;
+    }
+
+    void TestCancelledQueuedUploadNotifies()
+    {
+        // 无设备即可构造：Normal 任务只入就绪队列，不触发任何 Vulkan 派发。
+        GpuUploadQueue queue(nullptr);
+        UploadTerminalRecorder rec;
+
+        GpuUploadTask *task = new GpuUploadTask();   // 所有权随 Enqueue 移交队列
+        task->priority    = UploadPriority::Normal;
+        task->on_complete = RecordUploadTerminal;
+        task->user_data   = &rec;
+
+        const uint64_t id = queue.Enqueue(task);
+
+        if (!Check(id != 0, "T4 取消用例前提：入队必须成功"))
+            return;
+
+        Check(queue.CancelUpload(id), "T4 就绪任务必须可撤销");
+        Check(queue.GetTaskState(id) == UploadTaskState::Cancelled,
+              "T4 撤销后就绪任务必须处于 Cancelled");
+
+        queue.Update();
+
+        Check(rec.calls == 1, "T4 就绪任务被取消后 Update 必须补发一次终态回调");
+        Check(rec.last_state == UploadTaskState::Cancelled,
+              "T4 取消终态回调必须携带 Cancelled 状态");
+        Check(rec.last_id == id, "T4 终态回调必须落在被取消的任务上");
+        Check(nullptr == queue.FindTask(id), "T4 取消回收后任务对象不得再可查");
+
+        // 终态只发一次：再轮询不得重复通知。
+        queue.Update();
+        Check(rec.calls == 1, "T4 取消终态回调不得重复派发");
+    }
+
+    void TestDiscardedUploadNotifies()
+    {
+        // 在飞→Discarded 的完成分支需要真实 GPU 派发才能进入，这里按本文件
+        // 既有「源码契约」模式钉死：Discarded 分支必须先发终态回调再进完成表。
+        AnsiString src;
+
+        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), src),
+                   "T4 源码契约：必须能读到 GpuUploadQueue 实现"))
+            return;
+
+        Check(OrderAfter(src, "else if (task->state == UploadTaskState::Discarded)",
+                         "task->on_complete(task, task->user_data)",
+                         "task_scheduler.PushCompleted(task)"),
+              "T4 在飞任务被撤销完成后必须先发终态回调，再进完成表");
+    }
+
+    void TestUploadCallbackReclaimsTarget()
+    {
+        // 非 Completed 终态（取消/丢弃/失败）回到回调时，任务可能已带着建好的
+        // 目标纹理。旧实现只 FailAsyncLoad 不销毁 ⇒ 真实 GPU 纹理泄漏。
+        AnsiString src;
+
+        if (!Check(ReadSource(OS_TEXT("src/ecs/systems/render/streaming/TextureStreamingSystem.cpp"), src),
+                   "T4 源码契约：必须能读到 TextureStreamingSystem 实现"))
+            return;
+
+        Check(OrderAfter(src, "if (task->state != graph::UploadTaskState::Completed",
+                         "tm->Destory(task->target_texture)",
+                         "asset->FailAsyncLoad"),
+              "T4 非完成终态必须先销毁本趟上传的目标纹理，再置资产失败");
+
+        // 读盘索引写入失败不得把资产标成在途：提交点必须检查返回值。
+        Check(src.FindString(AnsiString("if (!tex_manager->MarkTextureAssetAsyncRequested")) >= 0,
+              "T4 读盘提交点必须处理 MarkAsyncRequested 失败（否则资产永久停在 Loading）");
+    }
+
+    void TestMarkAsyncRequestedTransactional()
+    {
+        // 事务次序：先落索引、后动资产状态。旧实现先把资产标成 Loading 再写
+        // 索引，索引失败仅 warning 仍返回 true ⇒ 回调永远反查不到句柄，
+        // 资产永久停在 Loading。
+        AnsiString src;
+
+        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), src),
+                   "T4 源码契约：必须能读到 TextureAssetTable 实现"))
+            return;
+
+        Check(OrderAfter(src, "bool TextureAssetTable::MarkAsyncRequested",
+                         "async_requests.Add",
+                         "asset->MarkAsyncRequested"),
+              "T4 MarkAsyncRequested 必须先写入索引，再标记资产在途");
+
+        // 行为面：失败入口不得改动资产状态（保持可重排）。
+        TextureAssetTable table(nullptr);
+        const TextureHandle handle = table.GetOrCreateRenderTarget(OS_TEXT("T4Tx"), OS_TEXT("color"));
+        TextureAsset *asset = handle.IsValid() ? table.ResolveAsset(handle) : nullptr;
+
+        if (!Check(nullptr != asset, "T4 事务用例前提：句柄可解析"))
+            return;
+
+        Check(!table.MarkAsyncRequested(handle, 0), "T4 请求号 0 必须拒绝");
+        Check(!asset->IsAsyncRequested(), "T4 拒绝后资产不得被标成在途");
+        Check(asset->GetPayloadState() == hgl::PayloadState::MetaOnly,
+              "T4 拒绝后资产必须保持 MetaOnly");
+
+        Check(table.MarkAsyncRequested(handle, 77), "T4 正常标记必须成功");
+        Check(table.FindHandleByRequest(77) == handle, "T4 标记后必须可反查");
+
+        // 换请求号：旧索引失效、新索引生效，资产请求号同步更新。
+        Check(table.MarkAsyncRequested(handle, 78), "T4 换请求号必须成功");
+        Check(!table.FindHandleByRequest(77).IsValid(), "T4 换号后旧请求必须失效");
+        Check(table.FindHandleByRequest(78) == handle, "T4 换号后新请求必须可反查");
+        Check(asset->GetAsyncRequestID() == 78, "T4 换号后资产请求号必须同步");
+    }
+
     void TestManagerHandoffBehavior()
     {
         TextureManager manager(nullptr);
@@ -593,6 +732,10 @@ int main()
     TestTableHandoffBehavior();
     TestAsyncRequestIndexBehavior();
     TestUploadTaskIndexBehavior();
+    TestCancelledQueuedUploadNotifies();
+    TestDiscardedUploadNotifies();
+    TestUploadCallbackReclaimsTarget();
+    TestMarkAsyncRequestedTransactional();
     TestManagerHandoffBehavior();
 
     if (g_failed != 0)

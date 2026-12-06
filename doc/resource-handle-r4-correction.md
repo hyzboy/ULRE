@@ -1874,6 +1874,53 @@ T1 的取证教训（§24.4）是「先提交测试、再改生产」才能得�
 **未覆盖**：T4 不含真实「上传中关机」的程序化竞态注入（按 census 需要「先失败后通过」的用例）；
 现有 `TestHotUnloadStressGPU` 覆盖的是热卸载/退休与关闭对账路径。若后续要钉住「迟到的
 on_complete 在表清空后才到」这一时刻序，应在 `GpuUploadQueue` 提供可控派发点后单独补用例。
+
+### 28.4 T4 验收闭环：终态回调与事务性读盘索引
+
+复核 §28.3 的「未覆盖」与验收清单时发现三处真实缺口 + 一处提交点疏漏，按「先红后绿」补齐。
+
+**红→绿**：新增 4 个用例后 bridge Debug 首跑 **128 通过 / 8 失败**（红证据
+`t4-close-red-bridge-debug.log`）；修复后 **136 项全部通过**（绿证据
+`t4-close-green-bridge-debug.log`）。
+
+| 缺口 | 改前 | 改后 |
+|---|---|---|
+| 读盘索引非事务性 | `MarkAsyncRequested` 先标记资产再写 `async_requests` 索引；索引写失败时资产永久停在 `Loading` | 先 `Add` 索引（失败即 `return false`，资产不动）→ `EraseRequestOf(handle, keep_request_id)` 只清旧号 → 再标记资产。`EraseRequestOf` 新增 `keep_request_id` 参数（默认 0 = 全清，行为不变） |
+| 取消/丢弃无终态回调 | `Update` 的 Discarded 分支与 Cancelled-Queued 分支直接清理任务，`on_complete` 永不触发 ⇒ 流式侧资产卡死、目标纹理无人回收 | 两个分支在清理前各**恰好补发一次** `on_complete`（与 `FailTask`/析构补发同语义）；`CancelUpload` 与 `UploadTaskScheduler::Cancel` 的契约注释同步改写，删除「静默丢弃」表述 |
+| 非完成态回调泄漏目标纹理 | `OnTextureUploadFinished` 非完成态只 `FailAsyncLoad`；`~GpuUploadTask` **不删** `target_texture` ⇒ 真实 GPU 纹理泄漏 | 非完成态分支先 `tm->Destory(task->target_texture)` 并置空，再 `FailAsyncLoad`。回收责任明确归回调方 |
+| 提交点不查返回值 | `AcquireOneFrame` 忽略 `MarkTextureAssetAsyncRequested` 的布尔结果 | 失败记 warning 并 `continue`：资产留 `MetaOnly` 下帧重试；该趟 IO 回调因反查不到句柄走 staging 自弃分支，收敛无泄漏 |
+
+**新增用例**（`TestTextureHandleLifecycle`，111 → 136 项）：
+
+- `TestCancelledQueuedUploadNotifies`：纯 CPU（`GpuUploadQueue(nullptr)`，Normal 优先级
+  Enqueue 不触 Vulkan），钉住 Queued 取消恰好补发一次终态回调、任务表清空。
+- `TestDiscardedUploadNotifies` / `TestUploadCallbackReclaimsTarget`：Discarded/InFlight
+  需真实设备派发，按既有源码契约方式（`OrderAfter`）钉住「补发先于清理」「非完成态先销毁
+  target 再 FailAsyncLoad」的时刻序。
+- `TestMarkAsyncRequestedTransactional`：索引写失败不得标记资产、换号旧号立即失效且新号保留。
+
+**测试助手缺陷修复**：`OrderAfter` 的 `SubString(head, 3000)` 在 `head + 3000 > Length()`
+时返回空串（`CMCore/inc/hgl/type/String.h` 的 `SubString` 越界不钳制），靠近 EOF 的标记恒判假。
+已改为窗口钳制（`remain < 3000 ? remain : 3000`）。红态有效性另用两条证据确认：文件探针证明
+标记本身满足契约；grep 证明旧代码在窗口内不存在补发字面量（旧实现必红）。
+
+**语义决策**：
+
+- 取消/丢弃/失败统一收敛 `LoadFailed`，**不自动重试**（与 `FailTask` 一致），避免坏任务每帧重提。
+- Queued 任务未派发 ⇒ `is_ring_staging=false`、staging 未记账；`~GpuUploadTask` 会删
+  `owns_staging` 的独立 staging，取消分支无需额外退账。
+- 几何支路 `OnGeometryUploadDone(Geometry*, bool, void*)` 是 bool 适配层，运行期新增的
+  Cancelled/Discarded 回调对其兼容（success=false 路径）。
+
+**验收记录**：
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 红 | bridge Debug 首跑新用例 | 128 通过 / 8 失败 |
+| 绿 | `ctest --test-dir build/build-bridge -C Debug/Release -R ^TestTextureHandleLifecycle$ --timeout 300` | Debug / Release / bridge Debug 三次均 136 项全部通过，EXIT=0 |
+| CPU 回归 | `TestUploadTaskScheduler` `TestGeometryAssetOwnership` `TestGeometryRetirement` `TestModelStreamingSystem` `TestModelTemplateHandleLifecycle`（各 `-R ^名$ --timeout 300`） | 全部 Passed，BufferToBuffer/几何支路无回归 |
+| GPU 真机 | `TestHotUnloadStressGPU` `TestBufferUploadUsesGPU`（各 `--timeout 600`） | 均 Passed |
+
 ## 29. T5 执行记录：示例/过期契约收口
 
 ### 29.1 活跃调用者清查

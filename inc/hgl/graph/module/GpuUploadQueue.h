@@ -131,7 +131,9 @@ namespace hgl::graph
         /**
          * 撤销指定任务。
          * 若任务在 Queued 状态：直接从队列移除并标记 Cancelled；
-         * 若任务在 InFlight 状态：标记为 Discarded，GPU 完成后静默销毁，不更新描述符。
+         * 若任务在 InFlight 状态：标记为 Discarded，GPU 完成后不更新描述符。
+         * 两种终态都会在 Update 中恰好补发一次 on_complete（携带 Cancelled/Discarded）；
+         * 上传结果（如 target_texture）的回收由回调方负责，队列不代为销毁。
          */
         bool CancelUpload(uint64_t task_id);
 

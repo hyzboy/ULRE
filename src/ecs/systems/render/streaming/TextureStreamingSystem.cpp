@@ -72,6 +72,15 @@ namespace hgl::ecs
 
             if (task->state != graph::UploadTaskState::Completed || !task->target_texture)
             {
+                // 取消/丢弃/失败同为终态：这趟上传的目标纹理尚未登记 filename
+                // 缓存，必须显式销毁，否则是真实 GPU 纹理泄漏。失败不自动重试
+                // （与 FailTask 口径一致），避免坏任务每帧重提刷屏。
+                if (task->target_texture)
+                {
+                    tm->Destory(task->target_texture);
+                    task->target_texture = nullptr;
+                }
+
                 asset->FailAsyncLoad("GPU 上传未完成");
                 return;
             }
@@ -537,7 +546,14 @@ namespace hgl::ecs
                 handler->RegisterDirectBuffer(id, staging, payload);
 
             // T3c：状态与索引一起经表写入，保证 request_id → 句柄 可反查。
-            tex_manager->MarkTextureAssetAsyncRequested(handle_table[handle_index], id);
+            // 索引写失败：不标在途，资产留 MetaOnly 下帧重试；这趟 IO 回调因
+            // 反查不到句柄会自行丢弃 staging 结果（收敛，无泄漏）。
+            if (!tex_manager->MarkTextureAssetAsyncRequested(handle_table[handle_index], id))
+            {
+                LogWarning(u8"[TextureStreaming] 异步请求索引写入失败，下帧重试（request=%llu）",
+                           static_cast<unsigned long long>(id));
+                continue;
+            }
             ++submitted;
 
             const U8String u8_filename = ToU8String(filename);

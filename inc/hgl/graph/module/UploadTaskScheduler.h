@@ -174,7 +174,8 @@ namespace hgl::graph
             return UploadTaskState::Cancelled;
         }
 
-        /// 撤销：就绪 ⇒ Cancelled；在飞 ⇒ Discarded（GPU 完成后静默丢弃）；其余 ⇒ false
+        /// 撤销：就绪 ⇒ Cancelled；在飞 ⇒ Discarded（GPU 完成后不更新描述符）；其余 ⇒ false。
+        /// 两种终态都由 GpuUploadQueue::Update 恰好补发一次 on_complete，不做静默丢弃。
         bool Cancel(uint64_t task_id)
         {
             GpuUploadTask *task = Find(task_id);

@@ -69,7 +69,7 @@ namespace hgl::graph
 
     // ── T3c：异步读盘请求索引 ───────────────────────────────────────────────
 
-    void TextureAssetTable::EraseRequestOf(const TextureHandle handle)
+    void TextureAssetTable::EraseRequestOf(const TextureHandle handle, const uint64_t keep_request_id)
     {
         if (async_requests.GetCount() <= 0)
             return;
@@ -80,7 +80,7 @@ namespace hgl::graph
 
         for (const auto &[request_id, mapped] : async_requests)
         {
-            if (mapped == handle)
+            if (mapped == handle && request_id != keep_request_id)
                 stale.Add(request_id);
         }
 
@@ -95,18 +95,19 @@ namespace hgl::graph
         if (!asset || request_id == 0)
             return(false);
 
-        EraseRequestOf(handle);
-
-        asset->MarkAsyncRequested(request_id);
-
-        async_requests.DeleteByKey(request_id);
-
+        // 事务次序：先落索引、后动资产状态。request_id 单调唯一，新条目不会与
+        // 旧项冲突；Add 失败则保持原状返回 false，由调用方下帧重试 —— 绝不能
+        // 把资产标成在途而回调反查不到句柄（那会让它永久停在 Loading）。
         if (!async_requests.Add(request_id, handle))
         {
-            // 索引只是加速结构：加不进也绝不能影响状态机（资产已正确进入 Loading）
             GLogWarning(u8"[TextureAssetTable] 异步请求索引写入失败：request=%llu",
                         static_cast<unsigned long long>(request_id));
+            return(false);
         }
+
+        EraseRequestOf(handle, request_id);
+
+        asset->MarkAsyncRequested(request_id);
 
         return(true);
     }
