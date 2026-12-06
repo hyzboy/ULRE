@@ -2295,3 +2295,71 @@ Sampler *CreateSampler(VkSamplerCreateInfo *sci)
 **测试落地一个坑（新增）**：源码契约 needle 里不要跨行写 `\n` —— 仓库工作区是 CRLF，
 实际字节是 `\r\n`，`"if (!dev)\n        return nullptr;"` 永远匹配不到。改为
 「同一段内分别匹配 `if (!dev)` 与 `return nullptr;`」，或把 needle 限制在单行内。
+
+
+## 35. rh8-source-ledger：资源来源账本
+
+### 35.1 缺口：汇总账本没有「来源」维度
+
+`ResourceTelemetryLedger`（`inc/hgl/core/ResourceTelemetryLedger.h`）按
+`ResourceKind` 汇总 `live/peak/capacity/total_acquired/total_released/stale_resolve`，
+能发现「某一类资源多了一百个」，但**说不出是哪个来源多出来的**。
+R8 后续节点（`rh8-lifecycle-metrics`、`rh8-snapshots`、`rh8-dangling-audit`）
+需要的正是这条「资源 ← 来源」的对应关系：没有它，只能看到计数上涨，
+无法定位到具体解析器/装配器/编译器，也谈不上悬挂审计。
+
+### 35.2 改动（新增基础设施，header-only）
+
+`inc/hgl/core/ResourceSourceLedger.h`：
+
+- **来源身份**：`RegisterSource(ResourceKind, name) → source_id`（1 起，单调）。
+  以 `"kind:name"` 去重 ⇒ 同 kind 同名幂等返回同一 id；不同 kind 同名是不同来源。
+- **计数**：`RecordAcquire(id, n)` / `RecordRelease(id, n)` 维护
+  `acquired/released/live`。`live = acquired - released`，**下限 0**；
+  归还多于取用时把差额累进 `over_release`（重复归还的直接症状，不静默 clamp）。
+- **查询**：`Get(id)` 单行；`GetSnapshot()` 全量；`GetByKind(kind)` 按大类过滤；
+  `HasLiveLeak()` 是否仍有未归还来源；`GetRejectedCount()` 账本自身拒绝计数；`Reset()`。
+- **行是 POD**（来源名固定 64 字节）：快照按值拷贝，调用方得到的快照与账本
+  后续变化完全解耦，可跨线程交给调试协议序列化。
+- **拒绝口径**：非法 kind、空名、未登记 id、count 0 一律拒绝并计数，
+  账本不会被脏输入污染。
+- 进程级入口 `GetResourceSourceLedger()`，与 `GetResourceTelemetryLedger()` 同构。
+
+HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`，
+无 STL 直接使用（`ValueArray` 的行类型是 POD，满足其 `trivially_copyable` 约束）。
+
+### 35.3 边界声明（本步不做，归后续节点）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 各注册表接入本账本（P4-4「5 处注册点上报」） | rh8-lifecycle-metrics | 本步交付账本本体与语义验收；接线时需在注册/归还路径成对上报 |
+| 指标聚合与协议字段 | rh8-lifecycle-metrics / rh9-metrics | 本步不定义协议字段 |
+| 快照落盘/对比 | rh8-snapshots | 本步只提供 `Snapshot` 结构 |
+| 悬挂审计判定 | rh8-dangling-audit | 本步只提供 `HasLiveLeak()` 候选信号，不做判定 |
+
+### 35.4 验收用例（SL 系列，`TestResourceSourceLedger`，纯 CPU）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| SL-1 `TestRegisterIdempotent` | 同 kind 同名返回同一 id；不同名不同 id；不同 kind 同名不同 id；行的 kind 正确 |
+| SL-2 `TestCounters` | acquired/released/live 随取用归还推进；默认单次；恰好归还时 over_release 为 0 |
+| SL-3 `TestOverRelease` | 归还多于取用：live 不被压成负数、over_release 记差额、released 如实累计、快照聚合一致 |
+| SL-4 `TestRejects` | 非法 kind / `Count` 哨兵 / 空名 / id 0 / 越界 id / count 0 全部被拒，拒绝计数准确，且不产生来源行 |
+| SL-5 `TestSnapshotAndFilters` | total_sources / total_live 与逐行一致；`GetByKind` 只返回目标大类；无匹配返回空 |
+| SL-6 同上 | 过滤结果逐行校验 kind |
+| SL-7 同上 | 有未归还来源时 `HasLiveLeak` 为真；全部归还后为假 |
+| SL-8 `TestReset` | Reset 后旧 id 不解析、无来源行、拒绝计数归零，且可重新登记 |
+| SL-9 `TestSnapshotIsDetached` | 已取出的快照不随后续计数变化（POD 按值拷贝）；账本当前值正常推进 |
+
+### 35.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestResourceSourceLedger$` | 1/1 通过（53 项断言） |
+| Release | `ctest --test-dir build -C Release -R ^TestResourceSourceLedger$` | 1/1 通过 |
+| bridge | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
+| 回归 | `TestResourceTelemetryLedger`、`TestPipelineHandleLifecycle`（Debug） | 2/2 通过 |
+
+说明：`TestResourceTelemetryJson` 不在本构建的 CTest 清单内（`ctest -N -R Telemetry`
+仅列出 `TestResourceTelemetryLedger`），故未列入回归；`TestBindlessSlotAllocator`
+同为 `add_ulre_unit_test` 未注册项。

@@ -653,6 +653,9 @@ add_ecs_test(TestRenderPassOwnership tests/TestRenderPassOwnership.cpp)
 # rh4-sampler-refs：采样器注册表归还与预设语义（纯 CPU，源码契约）。
 add_ecs_test(TestSamplerOwnership tests/TestSamplerOwnership.cpp)
 
+# rh8-source-ledger：资源来源账本（纯 CPU，运行期语义）。
+add_ecs_test(TestResourceSourceLedger tests/TestResourceSourceLedger.cpp)
+
 # 延迟退役队列（P3-1）：三态纪律（只有 Complete 允许释放）。纯 CPU，判据可判定。
 add_ecs_test(TestDeferredRetirementQueue tests/TestDeferredRetirementQueue.cpp)
 
@@ -1816,6 +1819,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSamplerOwnership
         PROPERTIES LABELS "ecs;resource_handle;sampler" TIMEOUT 60)
+
+    # rh8-source-ledger：资源来源账本（纯 CPU）
+    add_test(
+        NAME TestResourceSourceLedger
+        COMMAND TestResourceSourceLedger)
+    set_tests_properties(
+        TestResourceSourceLedger
+        PROPERTIES LABELS "ecs;resource_handle;telemetry" TIMEOUT 60)
 
     # 延迟退役队列（P3-1）
     add_test(
