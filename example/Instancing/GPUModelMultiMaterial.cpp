@@ -850,7 +850,9 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             for (uint32_t n = 0; n < 2; ++n)
             {
                 const uint32_t i = reverse_creation ? 1u - n : n;
-                mipmap_variants[i] = textures->CreateTextureAsset(async_path, i != 0u);
+                // T2：入口返回句柄，本用例只在同一帧内使用解析出的临时借用。
+                mipmap_variants[i] = textures->ResolveTextureAsset(
+                    textures->CreateTextureAsset(async_path, i != 0u));
             }
             if (!mipmap_variants[0] || !mipmap_variants[1] || mipmap_variants[0] == mipmap_variants[1])
                 return false;

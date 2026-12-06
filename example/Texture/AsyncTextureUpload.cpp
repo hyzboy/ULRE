@@ -132,14 +132,21 @@ public:
             // 运行期换图 = 换配方绑定：纹理是配方（材质原型）的固有属性，
             // 因此这里给实体挂一份**配方覆盖**（与共享 recipe 同名 upsert），
             // 而不是回到实体级的裸纹理授权。采样器由 Bindless 预设统一管理。
-            TextureAsset *switched = GetManager<TextureManager>()->WrapTextureAsset(tex);
+            // T2：入口只给句柄，配方仍是裸指针消费者 ⇒ 就地解析一次取临时借用。
+            auto *tex_manager = GetManager<TextureManager>();
 
-            if (!switched)
+            if (!tex_manager)
+                return;
+
+            const TextureHandle switched = tex_manager->WrapTextureAsset(tex);
+
+            if (!switched.IsValid())
                 return;
 
             mtl::MaterialRecipe switched_recipe = quad_recipe;
 
-            if (!switched_recipe.AddTexture("base_color", switched, true))
+            if (!switched_recipe.AddTexture("base_color",
+                                            tex_manager->ResolveTextureAsset(switched), true))
                 return;
 
             quad_material_data->SetRecipe(switched_recipe);
@@ -158,7 +165,7 @@ private:
     hgl::ecs::MaterialData *quad_material_data = nullptr;
 
     Texture2D *         placeholder_tex     = nullptr;
-    TextureAsset *      placeholder_asset   = nullptr;   ///< 占位纹理句柄（配方 base_color 的初值）
+    TextureHandle placeholder_asset;              ///< 占位纹理句柄（配方 base_color 的初值）
     mtl::MaterialRecipe quad_recipe{};
     PrimitiveAsset      quad_asset{};
 
@@ -195,7 +202,7 @@ private:
 
         // 纹理绑定写进配方（材质原型固有属性）；采样器由 Bindless 预设统一管理。
         placeholder_asset = tex_manager->WrapTextureAsset(placeholder_tex);
-        if (!placeholder_asset)
+        if (!placeholder_asset.IsValid())
             return false;
 
         // ⚠ 绑定本体放在 `InitVBO()`（配方从 `.recipe.toml` 整体赋值之后）：
@@ -243,7 +250,15 @@ private:
         quad_recipe = *loaded_recipe;
 
         // 纹理是材质原型固有属性 ⇒ 写进配方（**必须在配方赋值之后**，否则被整体覆盖）。
-        if (!quad_recipe.AddTexture("base_color", placeholder_asset, true))
+        // T2：持有的是句柄，用之前就地解析一次临时借用（解析失败 = 表已换代）。
+        auto *tex_manager = GetManager<TextureManager>();
+        TextureAsset *placeholder =
+            tex_manager ? tex_manager->ResolveTextureAsset(placeholder_asset) : nullptr;
+
+        if (!placeholder)
+            return false;
+
+        if (!quad_recipe.AddTexture("base_color", placeholder, true))
             return false;
 
         quad_asset = PrimitiveAsset(geometry, &quad_recipe, PrimitiveType::Triangles);

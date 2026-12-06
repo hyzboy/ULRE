@@ -11,19 +11,27 @@ namespace
 {
     bool TestMipmapHandleIdentity()
     {
+        // T2：入口只交句柄。同一 (文件名, mipmap) 必须命中同一句柄，
+        // 不同 mipmap 选项必须是不同句柄；指针只作就地解析出的临时借用。
         TextureManager manager(nullptr);
-        TextureAsset *plain = manager.CreateTextureAsset(OS_TEXT("mipmap-test-a.Tex2D"), false);
-        TextureAsset *generated = manager.CreateTextureAsset(OS_TEXT("mipmap-test-a.Tex2D"), true);
-        TextureAsset *generated_first = manager.CreateTextureAsset(OS_TEXT("mipmap-test-b.Tex2D"), true);
-        TextureAsset *plain_second = manager.CreateTextureAsset(OS_TEXT("mipmap-test-b.Tex2D"), false);
+        const TextureHandle plain_handle = manager.CreateTextureAsset(OS_TEXT("mipmap-test-a.Tex2D"), false);
+        const TextureHandle generated_handle = manager.CreateTextureAsset(OS_TEXT("mipmap-test-a.Tex2D"), true);
+        const TextureHandle generated_first_handle = manager.CreateTextureAsset(OS_TEXT("mipmap-test-b.Tex2D"), true);
+        const TextureHandle plain_second_handle = manager.CreateTextureAsset(OS_TEXT("mipmap-test-b.Tex2D"), false);
+        TextureAsset *plain = manager.ResolveTextureAsset(plain_handle);
+        TextureAsset *generated = manager.ResolveTextureAsset(generated_handle);
+        TextureAsset *generated_first = manager.ResolveTextureAsset(generated_first_handle);
+        TextureAsset *plain_second = manager.ResolveTextureAsset(plain_second_handle);
         const bool ok = plain && generated && generated_first && plain_second
-            && plain != generated && generated_first != plain_second
+            && plain_handle.IsValid() && generated_handle.IsValid()
+            && generated_first_handle.IsValid() && plain_second_handle.IsValid()
+            && plain_handle != generated_handle && generated_first_handle != plain_second_handle
             && !plain->GetAutoMipmaps() && generated->GetAutoMipmaps()
             && generated_first->GetAutoMipmaps() && !plain_second->GetAutoMipmaps()
             && plain->GetResourceId() != generated->GetResourceId()
             && generated_first->GetResourceId() != plain_second->GetResourceId()
-            && manager.CreateTextureAsset(OS_TEXT("mipmap-test-a.Tex2D"), false) == plain
-            && manager.CreateTextureAsset(OS_TEXT("mipmap-test-a.Tex2D"), true) == generated;
+            && manager.CreateTextureAsset(OS_TEXT("mipmap-test-a.Tex2D"), false) == plain_handle
+            && manager.CreateTextureAsset(OS_TEXT("mipmap-test-a.Tex2D"), true) == generated_handle;
         manager.Release();
         return ok;
     }

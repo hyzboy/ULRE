@@ -297,10 +297,12 @@ namespace hgl::graph
                 if (texture_uri.StartsWithIgnoreCase(OS_TEXT("tex:")))
                     texture_uri = OSString(texture_uri.c_str() + 4);
                 texture_uri = ResolveLevelPath(level_filename, texture_uri);
-                TextureAsset *asset =
+                const TextureHandle handle =
                     texture_manager
                         ? texture_manager->CreateTextureAsset(texture_uri, true)
-                        : nullptr;
+                        : TextureHandle();
+                TextureAsset *asset =
+                    texture_manager ? texture_manager->ResolveTextureAsset(handle) : nullptr;
                 if (!asset
                     || !runtime->recipe.AddTexture(
                         texture.name.c_str(), asset, texture.required))

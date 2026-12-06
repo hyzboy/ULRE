@@ -195,8 +195,7 @@ namespace hgl::ecs
                 // 若声明了 URI 但尚未解析句柄：向 TextureManager 索取/创建（MetaOnly 句柄自动进入流送）
                 if (!sprite->texture_uri.IsEmpty() && !sprite->texture_handle.IsValid() && tex_manager)
                 {
-                    if (hgl::graph::TextureAsset *created = tex_manager->CreateTextureAsset(sprite->texture_uri, true))
-                        sprite->texture_handle = tex_manager->GetTextureHandle(created);
+                    sprite->texture_handle = tex_manager->CreateTextureAsset(sprite->texture_uri, true);
                 }
 
                 if (sprite->texture_handle.IsValid())

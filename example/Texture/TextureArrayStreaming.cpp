@@ -129,7 +129,7 @@ private:
     ECSContext *        ecs_world  = nullptr;
 
     Texture2DArray *    icon_array = nullptr;
-    TextureAsset *      icon_handle = nullptr;  ///< 数组纹理的统一句柄（材质侧只认句柄）
+    TextureHandle   icon_handle;        ///< 数组纹理的统一句柄（T2：入口只交句柄，材质侧按需用临时借用）
     graph::mtl::MaterialRecipe icon_recipe{};
     PrimitiveAsset      icon_asset{};
 
@@ -194,7 +194,7 @@ private:
 
         // 数组纹理一次建满：句柄也只建一次，图层号在每格的配方里给。
         icon_handle = tex_manager->WrapTextureAsset(icon_array);
-        if (!icon_handle)
+        if (!icon_handle.IsValid())
             return false;
 
         GLogInfo(u8"[IconWall] Texture2DArray 已建：%ux%u × %u 层 PF_BC7UN",
@@ -452,7 +452,15 @@ bool TextureArrayStreamingApp::AttachIcon(const uint32_t index,const U8String &i
     // 采样器由 Bindless 预设统一管理，这里不再有 sampler。
     graph::mtl::MaterialRecipe layer_recipe = icon_recipe;
 
-    if (!layer_recipe.AddTexture("base_color", icon_handle, true, index))
+    // T2：持有句柄，喂给配方前就地解析一次临时借用（解析失败 = 表已换代）。
+    auto *tex_manager = GetManager<TextureManager>();
+    TextureAsset *icon_asset_ptr =
+        tex_manager ? tex_manager->ResolveTextureAsset(icon_handle) : nullptr;
+
+    if (!icon_asset_ptr)
+        return false;
+
+    if (!layer_recipe.AddTexture("base_color", icon_asset_ptr, true, index))
         return false;
 
     ecs_world->RenderData().GetOrCreateMaterialData(entity)->SetRecipe(layer_recipe);

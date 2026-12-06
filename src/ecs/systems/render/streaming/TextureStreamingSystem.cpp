@@ -327,8 +327,17 @@ namespace hgl::ecs
         if (!tex_manager || request_id == 0)
             return nullptr;
 
-        for (graph::TextureAsset *asset : tex_manager->GetTextureAssets())
+        // T2：表不再交出裸指针数组。取回同序句柄后逐条解析（解析是 O(1)）。
+        // 本函数只在读盘回调里按 request_id 命中一次，不在每帧循环内。
+        hgl::ValueArray<hgl::TextureHandle> handles;
+
+        if (tex_manager->GetTextureAssetHandles(handles) <= 0)
+            return nullptr;
+
+        for (const hgl::TextureHandle handle : handles)
         {
+            graph::TextureAsset *asset=tex_manager->ResolveTextureAsset(handle);
+
             if (asset && asset->IsAsyncRequested() && asset->GetAsyncRequestID() == request_id)
                 return asset;
         }
@@ -338,7 +347,11 @@ namespace hgl::ecs
 
     void TextureStreamingSystem::AcquireOneFrame()
     {
-        const auto & handle_table = tex_manager->GetTextureAssets();
+        // T2：表只交句柄，不再交出裸指针数组。下面逐条解析成临时借用
+        // （ResolveTextureAsset 是 O(1)），解析结果绝不存进任何跨帧字段。
+        hgl::ValueArray<hgl::TextureHandle> handle_table;
+
+        tex_manager->GetTextureAssetHandles(handle_table);
 
         int submitted = 0;
         int scanned   = 0;   ///< 句柄表里有效的句柄数
@@ -351,7 +364,7 @@ namespace hgl::ecs
 
         for (int handle_index = 0; handle_index < handle_table.GetCount(); ++handle_index)
         {
-            graph::TextureAsset *asset = handle_table[handle_index];
+            graph::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle_table[handle_index]);
 
             if (!asset)
                 continue;
@@ -552,8 +565,14 @@ namespace hgl::ecs
 
         int count = 0;
 
-        for (graph::TextureAsset *asset : tex_manager->GetTextureAssets())
+        hgl::ValueArray<hgl::TextureHandle> handles;
+
+        tex_manager->GetTextureAssetHandles(handles);
+
+        for (const hgl::TextureHandle handle : handles)
         {
+            graph::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle);
+
             if (asset && asset->IsAsyncRequested())
                 ++count;
         }

@@ -40,7 +40,10 @@ namespace hgl::graph
 
             if (asset->IsAsyncRequested())
             {
-                assets[kept++] = asset;
+                // T2：handles 与 assets 必须一起压缩，失配即缺陷
+                assets[kept] = asset;
+                handles[kept] = handles[i];
+                ++kept;
                 continue;
             }
 
@@ -49,7 +52,10 @@ namespace hgl::graph
         }
 
         if (kept < assets.GetCount())
+        {
             assets.Delete(kept, assets.GetCount() - kept);
+            handles.Delete(kept, handles.GetCount() - kept);
+        }
 
         if (kept > 0)
         {
@@ -58,16 +64,17 @@ namespace hgl::graph
         }
     }
 
-    bool TextureAssetTable::RegisterAsset(TextureAsset *asset)
+    bool TextureAssetTable::RegisterAsset(TextureAsset *asset, TextureHandle *out_handle)
     {
         if (!asset)
             return false;
 
         // 容器容量先备齐：提交之后的入表不允许再分配，否则「身份已发、表里没有」
-        // 的窗口会重新出现。
+        // 的窗口会重新出现。handles 与 assets 同序增长，两枚都得预留。
         try
         {
             assets.Reserve(assets.GetCount() + 1);
+            handles.Reserve(handles.GetCount() + 1);
         }
         catch (...)
         {
@@ -83,13 +90,19 @@ namespace hgl::graph
             return false;
         }
 
-        if (!tx.Commit().IsValid())
+        const TextureHandle handle = tx.Commit();
+
+        if (!handle.IsValid())
         {
             GLogError(u8"[TextureAssetTable] 纹理身份提交被否决，资产未入表");
             return false;
         }
 
         assets.Add(asset);
+        handles.Add(handle);
+
+        if (out_handle)
+            *out_handle = handle;
 
         // 遥测（P4-4）：把本表的健康度推给全局账本。
         GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset));
@@ -113,12 +126,12 @@ namespace hgl::graph
         return slot_map.GetStats();
     }
 
-    TextureAsset *TextureAssetTable::CreateFromFilename(const OSString &filename, bool auto_mipmaps)
+    TextureHandle TextureAssetTable::CreateFromFilename(const OSString &filename, bool auto_mipmaps)
     {
         if (filename.IsEmpty())
         {
             GLogError(u8"[TextureAssetTable] CreateTextureAsset 收到空文件名");
-            return(nullptr);
+            return(TextureHandle());
         }
 
         // 作者可以直接写 `rt:GBuffer:depth`：解析后落到 RenderTarget 句柄表，
@@ -130,7 +143,7 @@ namespace hgl::graph
         if (!uri.IsValid())
         {
             GLogError(OS_TEXT("[TextureAssetTable] 纹理 URI 非法：%s"), filename.c_str());
-            return(nullptr);
+            return(TextureHandle());
         }
 
         if (uri.IsRenderTarget())
@@ -154,7 +167,8 @@ namespace hgl::graph
                 // 追踪用：命中已有句柄 ⇒ 谁在引用它（配方名由调用方 MaterialRecipeRegistry 打）
                 GLogVerbose(u8"[TextureAssetTable] 纹理句柄命中已有：#%d %s",
                             i, ToU8String(uri.raw).c_str());
-                return(exist);
+                // 按下标取句柄：handles 与 assets 同序，省掉 HandleOf 的第二次线性扫描
+                return(handles[i]);
             }
         }
 
@@ -163,13 +177,15 @@ namespace hgl::graph
         if (!asset->SetupFromFilename(uri.raw, auto_mipmaps))
         {
             delete asset;
-            return(nullptr);
+            return(TextureHandle());
         }
 
-        if (!RegisterAsset(asset))
+        TextureHandle handle;
+
+        if (!RegisterAsset(asset, &handle))
         {
             delete asset;
-            return(nullptr);
+            return(TextureHandle());
         }
 
         // 追踪用：句柄入表 = 进入 TextureStreamingSystem 的工作集（之后会被无条件读盘）。
@@ -178,10 +194,10 @@ namespace hgl::graph
                   assets.GetCount()-1, assets.GetCount(),
                   ToU8String(uri.raw).c_str(), auto_mipmaps?1:0);
 
-        return(asset);
+        return(handle);
     }
 
-    TextureAsset *TextureAssetTable::GetOrCreateTextureArray(const TextureURI &uri)
+    TextureHandle TextureAssetTable::GetOrCreateTextureArray(const TextureURI &uri)
     {
         const OSString uri_text=uri.ToString();
 
@@ -190,7 +206,7 @@ namespace hgl::graph
             TextureAsset *exist=assets[i];
 
             if (exist && exist->IsTextureArray() && exist->GetTextureArrayURI() == uri_text)
-                return(exist);
+                return(handles[i]);
         }
 
         const OSString spec_path=ResolveTextureArraySpecPath(uri);
@@ -198,7 +214,7 @@ namespace hgl::graph
         if (spec_path.IsEmpty())
         {
             GLogError(OS_TEXT("[TextureAssetTable] 纹理数组 URI 无法解析出规约路径：%s"), uri.raw.c_str());
-            return(nullptr);
+            return(TextureHandle());
         }
 
         TextureArraySpec            spec;
@@ -209,7 +225,7 @@ namespace hgl::graph
             GLogError(OS_TEXT("[TextureAssetTable] 纹理数组规约解析失败：%s（%s）"),
                       spec_path.c_str(),
                       ToU8String(spec_error.Format()).c_str());
-            return(nullptr);
+            return(TextureHandle());
         }
 
         TextureAsset *asset=new TextureAsset(owner);
@@ -217,13 +233,15 @@ namespace hgl::graph
         if (!asset->SetupFromTextureArray(spec, uri_text))
         {
             delete asset;
-            return(nullptr);
+            return(TextureHandle());
         }
 
-        if (!RegisterAsset(asset))
+        TextureHandle handle;
+
+        if (!RegisterAsset(asset, &handle))
         {
             delete asset;
-            return(nullptr);
+            return(TextureHandle());
         }
 
         // 追踪用：数组句柄在**创建期**就同步读盘装配（与文件句柄的异步流送不同）
@@ -231,13 +249,13 @@ namespace hgl::graph
                   assets.GetCount()-1, assets.GetCount(),
                   ToU8String(uri_text).c_str(), ToU8String(spec_path).c_str());
 
-        return(asset);
+        return(handle);
     }
 
-    TextureAsset *TextureAssetTable::FindRenderTarget(const OSString &target, const OSString &attachment) const
+    TextureHandle TextureAssetTable::FindRenderTarget(const OSString &target, const OSString &attachment) const
     {
         if (target.IsEmpty())
-            return(nullptr);
+            return(TextureHandle());
 
         const OSString &att=attachment.IsEmpty()?OSString(kTextureURIAttachmentColor):attachment;
 
@@ -250,25 +268,25 @@ namespace hgl::graph
 
             if (exist->GetRenderTargetName() == target
                 && exist->GetRenderTargetAttachment() == att)
-                return(exist);
+                return(handles[i]);
         }
 
-        return(nullptr);
+        return(TextureHandle());
     }
 
-    TextureAsset *TextureAssetTable::GetOrCreateRenderTarget(const OSString &target, const OSString &attachment)
+    TextureHandle TextureAssetTable::GetOrCreateRenderTarget(const OSString &target, const OSString &attachment)
     {
         if (target.IsEmpty())
         {
             GLogError(u8"[TextureAssetTable] GetOrCreateRenderTargetAsset 收到空 RenderTarget 名");
-            return(nullptr);
+            return(TextureHandle());
         }
 
         const OSString &att=attachment.IsEmpty()?OSString(kTextureURIAttachmentColor):attachment;
 
-        TextureAsset *exist=FindRenderTarget(target, att);
+        const TextureHandle exist=FindRenderTarget(target, att);
 
-        if (exist)
+        if (exist.IsValid())
             return(exist);
 
         TextureAsset *asset=new TextureAsset(owner);
@@ -276,7 +294,7 @@ namespace hgl::graph
         if (!asset->SetupFromRenderTarget(target, att))
         {
             delete asset;
-            return(nullptr);
+            return(TextureHandle());
         }
 
         // 句柄可能先于 RT 创建（材质装配期引用了一个还没建的 RT）。若此刻 RT 已存在，
@@ -300,21 +318,23 @@ namespace hgl::graph
             }
         }
 
-        if (!RegisterAsset(asset))
+        TextureHandle handle;
+
+        if (!RegisterAsset(asset, &handle))
         {
             delete asset;
-            return(nullptr);
+            return(TextureHandle());
         }
 
-        return(asset);
+        return(handle);
     }
 
-    TextureAsset *TextureAssetTable::WrapTexture(Texture *texture)
+    TextureHandle TextureAssetTable::WrapTexture(Texture *texture)
     {
         if (!texture)
         {
             GLogError(u8"[TextureAssetTable] WrapTextureAsset 收到空纹理");
-            return(nullptr);
+            return(TextureHandle());
         }
 
         TextureAsset *asset=new TextureAsset(owner);
@@ -322,16 +342,18 @@ namespace hgl::graph
         if (!asset->SetupFromTexture(texture))
         {
             delete asset;
-            return(nullptr);
+            return(TextureHandle());
         }
 
-        if (!RegisterAsset(asset))
+        TextureHandle handle;
+
+        if (!RegisterAsset(asset, &handle))
         {
             delete asset;
-            return(nullptr);
+            return(TextureHandle());
         }
 
-        return(asset);
+        return(handle);
     }
 
     int TextureAssetTable::BindRenderTarget(const OSString &target, Texture *texture, const OSString &attachment)

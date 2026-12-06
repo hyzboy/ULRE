@@ -37,6 +37,9 @@ namespace hgl::graph
      * - 在途判据是 `TextureAsset::IsAsyncRequested()`：为真表示仍有一次读盘/上传回调
      *   会回到这枚壳体（`GpuUploadQueue` 的 `user_data` 就是裸壳体指针，回调内不再
      *   二次解析），此时任何路径都不得销毁它。
+     *
+     * T2 契约（生产入口句柄化）：5 个工厂/查询入口一律返回 `TextureHandle`，
+     * 遍历整表只能走 `SnapshotHandles()`；`GetAssets()` 只保留给表内诊断与用例。
      */
     class TextureAssetTable
     {
@@ -45,6 +48,20 @@ namespace hgl::graph
         TextureManager *owner = nullptr;
 
         ValueArray<TextureAsset *> assets;
+
+        /**
+         * T2 契约：与 `assets` **严格同序同长**的句柄数组。
+         *
+         * 存在的理由有两个：
+         * - 工厂命中已有资产时，要按扫描到的下标 O(1) 取回句柄。改走
+         *   `HandleOf()` 是 `FindHandle` 的线性扫描，等于把每次命中翻成两遍扫描；
+         * - 句柄必须在登记点从 `tx.Commit()` 直接拿住 —— 事后再反查就只是这个代价问题，
+         *   但「拿不住」是真的没有别的入口（槽表不提供枚举）。
+         *
+         * 维护点只有两处：`RegisterAsset` 追加、`ReleaseAll` 与 `assets` 同步压缩。
+         * 不做反查、不做去重，任何一处与 `assets` 失配都是缺陷。
+         */
+        ValueArray<TextureHandle> handles;
 
     public:
         explicit TextureAssetTable(TextureManager *manager) : owner(manager)
@@ -67,8 +84,28 @@ namespace hgl::graph
         TextureAssetTable(const TextureAssetTable &) = delete;
         TextureAssetTable &operator=(const TextureAssetTable &) = delete;
 
-        /// 全部句柄只读视图（流式系统逐帧扫描 `MetaOnly` 句柄用）
+        /// 全部句柄（裸指针）只读视图：仅供表内诊断与用例使用。
+        /// 需要跨帧持有的消费方请改取句柄 —— 见 `SnapshotHandles`。
         const ValueArray<TextureAsset *> &GetAssets() const { return assets; }
+
+        /// T2：在表资产数量（等价于 `GetAssets().GetCount()`，避免外露容器）
+        int GetAssetCount() const { return assets.GetCount(); }
+
+        /**
+         * T2：把当前全部句柄拷入调用方缓冲（复用缓冲可避免逐帧分配），返回句柄数。
+         *
+         * 这是生产代码唯一允许的「遍历整表」入口：返回的是句柄而不是裸指针，
+         * 调用方用 `ResolveAsset()` 取临时借用，指针不外存。
+         */
+        int SnapshotHandles(ValueArray<TextureHandle> &out) const
+        {
+            out.Clear();
+
+            for (int i = 0; i < handles.GetCount(); ++i)
+                out.Add(handles[i]);
+
+            return out.GetCount();
+        }
 
         /**
          * 释放全部句柄：先让全部身份失效，再逐个 `Release` + delete；**在途**
@@ -86,20 +123,24 @@ namespace hgl::graph
         void ReleaseAll();
 
         // ── 文件句柄（按文件去重；`rt:` / 数组 URI 会转到对应分支） ──
-        TextureAsset *CreateFromFilename(const OSString &filename, bool auto_mipmaps = false);
+        //
+        // T2：表侧工厂一律以 `TextureHandle` 交付，失败返回**无效句柄**。
+        // 需要指针的消费方只能紧接着 `ResolveAsset()` 取临时借用，不得把指针存下来
+        // —— 否则「注册即拿到裸指针」又把所有权边界打穿了。
+        TextureHandle CreateFromFilename(const OSString &filename, bool auto_mipmaps = false);
 
         // ── 纹理数组句柄（按规范化 URI 去重；装配在创建期同步完成） ──
-        TextureAsset *GetOrCreateTextureArray(const TextureURI &uri);
+        TextureHandle GetOrCreateTextureArray(const TextureURI &uri);
 
         // ── RenderTarget 句柄（按 target+attachment 去重） ──
-        TextureAsset *FindRenderTarget(const OSString &target, const OSString &attachment) const;
-        TextureAsset *GetOrCreateRenderTarget(const OSString &target, const OSString &attachment);
+        TextureHandle FindRenderTarget(const OSString &target, const OSString &attachment) const;
+        TextureHandle GetOrCreateRenderTarget(const OSString &target, const OSString &attachment);
 
         /**
          * 把一张已就绪的纹理包装成句柄（**不入文件名去重表**：按一次性句柄处理）。
          * 仍归本表所有。
          */
-        TextureAsset *WrapTexture(Texture *texture);
+        TextureHandle WrapTexture(Texture *texture);
 
         // ── RenderTarget 生命周期通知（写者 = RenderTargetManager） ──
 
@@ -126,6 +167,9 @@ namespace hgl::graph
         TextureAsset *ResolveAsset(const TextureHandle handle) const;
 
         /// 由资产反查句柄；不在表中返回无效句柄。
+        ///
+        /// 注意：`FindHandle` 是**线性扫描**。表内工厂命中已有资产时请按下标取
+        /// `handles[i]`，不要拿本函数在循环里转换（整表遍历会翻成 O(n²)）。
         TextureHandle HandleOf(const TextureAsset *asset) const;
 
         /// 本表的句柄统计快照（P4-1 遥测会用）
@@ -133,12 +177,15 @@ namespace hgl::graph
 
     private:
 
-        /// 统一入表点：维护 `assets` 与句柄槽表的一致性（禁止两处各加一次）。
+        /// 统一入表点：维护 `assets`、`handles` 与句柄槽表的一致性（禁止两处各加一次）。
         ///
         /// 两阶段登记（rh2-registry-commit）：身份预留 + 提交全部成功后才入表。
         /// 返回 false ⇒ 资产**没有**入表、也没有拿到句柄，所有权仍在调用方手里，
         /// 调用方必须自行销毁，绝不能返回一个「表里查不到」的资产指针。
-        bool RegisterAsset(TextureAsset *asset);
+        ///
+        /// `out_handle` 直接取 `tx.Commit()` 返回的那枚句柄：登记点是唯一能 O(1)
+        /// 拿到身份的地方（槽表不提供枚举，`HandleOf()` 是线性扫描）。
+        bool RegisterAsset(TextureAsset *asset, TextureHandle *out_handle = nullptr);
 
         GenerationalSlotMap<TextureAssetTag, TextureAsset> slot_map;
     };

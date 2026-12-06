@@ -22,12 +22,15 @@
 
 #include <hgl/ecs/components/Sprite2DComponent.h>
 #include <hgl/graph/module/TextureAssetTable.h>
+#include <hgl/graph/module/TextureManager.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/type/String.h>
+#include <hgl/type/ValueArray.h>
 
 #include <type_traits>
+#include <utility>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -62,6 +65,69 @@ namespace
 
     static_assert(!std::is_pointer_v<decltype(ecs::Sprite2DComponent::texture_handle)>,
                   "P2-1 覆盖纹理不得再以裸指针持有");
+
+    // ── T2 结构契约（编译期）：生产入口以句柄交付 ──────────────────────────
+    //
+    // 源码契约用例能防止「悄悄加回裸指针重载」，但签名本身必须由编译期钉死：
+    // 否则一次改动就把跨帧持有的裸指针重新放回公共 API。
+    static_assert(std::is_same_v<decltype(std::declval<TextureAssetTable &>()
+                                              .CreateFromFilename(std::declval<const OSString &>(), false)),
+                                 TextureHandle>,
+                  "T2 TextureAssetTable::CreateFromFilename 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<TextureAssetTable &>()
+                                              .GetOrCreateTextureArray(std::declval<const TextureURI &>())),
+                                 TextureHandle>,
+                  "T2 TextureAssetTable::GetOrCreateTextureArray 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<const TextureAssetTable &>()
+                                              .FindRenderTarget(std::declval<const OSString &>(),
+                                                                std::declval<const OSString &>())),
+                                 TextureHandle>,
+                  "T2 TextureAssetTable::FindRenderTarget 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<TextureAssetTable &>()
+                                              .GetOrCreateRenderTarget(std::declval<const OSString &>(),
+                                                                       std::declval<const OSString &>())),
+                                 TextureHandle>,
+                  "T2 TextureAssetTable::GetOrCreateRenderTarget 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<TextureAssetTable &>()
+                                              .WrapTexture((Texture *)nullptr)),
+                                 TextureHandle>,
+                  "T2 TextureAssetTable::WrapTexture 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<TextureManager &>()
+                                              .CreateTextureAsset(std::declval<const OSString &>(), false)),
+                                 TextureHandle>,
+                  "T2 TextureManager::CreateTextureAsset 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<TextureManager &>().WrapTextureAsset((Texture *)nullptr)),
+                                 TextureHandle>,
+                  "T2 TextureManager::WrapTextureAsset 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<TextureManager &>()
+                                              .GetOrCreateRenderTargetAsset(std::declval<const OSString &>(),
+                                                                            std::declval<const OSString &>())),
+                                 TextureHandle>,
+                  "T2 TextureManager::GetOrCreateRenderTargetAsset 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<TextureManager &>()
+                                              .GetOrCreateTextureArrayAsset(std::declval<const TextureURI &>())),
+                                 TextureHandle>,
+                  "T2 TextureManager::GetOrCreateTextureArrayAsset 必须返回 TextureHandle");
+
+    static_assert(std::is_same_v<decltype(std::declval<const TextureManager &>()
+                                              .FindRenderTargetAsset(std::declval<const OSString &>(),
+                                                                     std::declval<const OSString &>())),
+                                 TextureHandle>,
+                  "T2 TextureManager::FindRenderTargetAsset 必须返回 TextureHandle");
+
+    /// 只读句柄视图必须返回「解析得动的句柄」而不是指针容器。
+    static_assert(std::is_same_v<decltype(std::declval<const TextureManager &>()
+                                              .GetTextureAssetHandles(std::declval<ValueArray<TextureHandle> &>())),
+                                 int>,
+                  "T2 TextureManager::GetTextureAssetHandles 必须返回句柄条数");
 
     // ── 失效行为（运行期）────────────────────────────────────────────────
     void TestEmptyTableResolvesNothing()
@@ -143,12 +209,14 @@ namespace
     {
         TextureAssetTable table(nullptr);
 
-        TextureAsset *asset = table.GetOrCreateRenderTarget(OS_TEXT("T1Gate"), OS_TEXT("color"));
+        // T2：表侧工厂只交句柄；壳体指针是就地解析出的临时借用。
+        const TextureHandle handle = table.GetOrCreateRenderTarget(OS_TEXT("T1Gate"), OS_TEXT("color"));
+        TextureAsset *asset = handle.IsValid() ? table.ResolveAsset(handle) : nullptr;
+
         if (!Check(nullptr != asset, "T1 用例前提：无设备也能登记一个 RenderTarget 句柄"))
             return;
 
-        const TextureHandle handle = table.HandleOf(asset);
-        Check(handle.IsValid(), "T1 入表资产必须已拿到句柄");
+        Check(handle == table.HandleOf(asset), "T1 HandleOf 必须反查回登记时的同一句柄");
 
         asset->MarkAsyncRequested(0xABCDULL);   // MetaOnly ⇒ LoadFailed/Loading 之外：置为在途
         Check(asset->IsAsyncRequested(), "T1 用例前提：标记后必须处于在途状态");
@@ -179,15 +247,15 @@ namespace
     {
         TextureAssetTable table(nullptr);
 
-        TextureAsset *settled = table.GetOrCreateRenderTarget(OS_TEXT("T1Settled"), OS_TEXT("color"));
-        TextureAsset *flight = table.GetOrCreateRenderTarget(OS_TEXT("T1InFlight"), OS_TEXT("color"));
+        // T2：表侧工厂只交句柄（命中已有资产时按登记序返回同一句柄）。
+        const TextureHandle settled_handle = table.GetOrCreateRenderTarget(OS_TEXT("T1Settled"), OS_TEXT("color"));
+        const TextureHandle flight_handle = table.GetOrCreateRenderTarget(OS_TEXT("T1InFlight"), OS_TEXT("color"));
+        TextureAsset *settled = settled_handle.IsValid() ? table.ResolveAsset(settled_handle) : nullptr;
+        TextureAsset *flight = flight_handle.IsValid() ? table.ResolveAsset(flight_handle) : nullptr;
 
-        if (!Check(settled && flight && 2 == table.GetAssets().GetCount(),
+        if (!Check(settled && flight && 2 == table.GetAssetCount(),
                    "T1 用例前提：登记 2 个句柄"))
             return;
-
-        const TextureHandle settled_handle = table.HandleOf(settled);
-        const TextureHandle flight_handle = table.HandleOf(flight);
 
         flight->MarkAsyncRequested(0x1234ULL);
 
@@ -330,6 +398,90 @@ namespace
         Check(src.Contains("SnapshotHandles"),
               "T2 契约：表侧必须提供 SnapshotHandles 只读句柄视图");
     }
+
+    // ── T2 行为用例：入口交付 + 只读视图自洽 ──────────────────────────────
+    //
+    // 签名对了还不够：必须验证「失败交付无效句柄且不留半登记」「命中返回同一句柄」
+    // 「快照与容器严格同序」「ReleaseAll 后旧句柄确定失效」四条语义，
+    // 否则调用方在关机/换代时仍会拿到能解析出旧对象的身份。
+    void TestTableHandoffBehavior()
+    {
+        TextureAssetTable table(nullptr);
+
+        // 1) 失败路径：无效句柄，且表内不得留下半登记。
+        Check(!table.CreateFromFilename(OS_TEXT(""), false).IsValid(),
+              "T2 空文件名必须返回无效句柄");
+        Check(!table.GetOrCreateRenderTarget(OS_TEXT(""), OS_TEXT("color")).IsValid(),
+              "T2 空 RenderTarget 名必须返回无效句柄");
+        Check(!table.WrapTexture(nullptr).IsValid(), "T2 空纹理必须返回无效句柄");
+        Check(0 == table.GetAssetCount(), "T2 失败的入口不得在表内留下半登记");
+
+        // 2) 命中已有资产：返回登记时的同一句柄，而不是再来一枚。
+        const TextureHandle first = table.GetOrCreateRenderTarget(OS_TEXT("T2Rt"), OS_TEXT("color"));
+        TextureAsset *asset = first.IsValid() ? table.ResolveAsset(first) : nullptr;
+
+        if (!Check(nullptr != asset, "T2 用例前提：登记成功且句柄可解析"))
+            return;
+
+        const TextureHandle again = table.GetOrCreateRenderTarget(OS_TEXT("T2Rt"), OS_TEXT("color"));
+        Check(first == again, "T2 命中已有资产必须返回同一句柄");
+        Check(1 == table.GetAssetCount(), "T2 命中已有资产不得重复登记");
+        Check(first == table.FindRenderTarget(OS_TEXT("T2Rt"), OS_TEXT("color")),
+              "T2 FindRenderTarget 必须返回同一句柄");
+        Check(!table.FindRenderTarget(OS_TEXT("T2Rt"), OS_TEXT("depth")).IsValid(),
+              "T2 未登记的附件必须返回无效句柄");
+
+        // 3) 快照：条数与计数一致，且与 assets 严格同序（诊断按下标配对）。
+        ValueArray<TextureHandle> snapshot;
+        bool ordered = true;
+
+        Check(table.SnapshotHandles(snapshot) == table.GetAssetCount(),
+              "T2 句柄快照条数必须等于在表数量");
+
+        for (int i = 0; i < snapshot.GetCount(); ++i)
+        {
+            if (table.ResolveAsset(snapshot[i]) != table.GetAssets()[i])
+                ordered = false;
+        }
+
+        Check(1 == snapshot.GetCount() && ordered, "T2 快照必须与 assets 严格同序同长");
+
+        // 4) 收尾：身份全部失效，快照为空。
+        table.ReleaseAll();
+
+        Check(0 == table.SnapshotHandles(snapshot), "T2 ReleaseAll 后句柄快照必须为空");
+        Check(nullptr == table.ResolveAsset(first), "T2 ReleaseAll 后旧句柄必须解析失败");
+        Check(0 == table.GetAssetCount(), "T2 ReleaseAll 后在表数量必须归零");
+    }
+
+    void TestManagerHandoffBehavior()
+    {
+        TextureManager manager(nullptr);
+
+        const TextureHandle handle = manager.CreateTextureAsset(OS_TEXT("t2-manager.Tex2D"), false);
+        TextureAsset *asset = manager.ResolveTextureAsset(handle);
+
+        if (!Check(handle.IsValid() && nullptr != asset, "T2 管理器入口必须交付可解析的句柄"))
+        {
+            manager.Release();
+            return;
+        }
+
+        ValueArray<TextureHandle> handles;
+
+        Check(1 == manager.GetTextureAssetHandles(handles), "T2 句柄视图必须返回条数");
+        Check(1 == handles.GetCount() && handles[0] == handle, "T2 句柄视图必须能取回登记时的句柄");
+        Check(1 == manager.GetTextureAssetCount(), "T2 计数入口必须与在表数量一致");
+        Check(handle == manager.CreateTextureAsset(OS_TEXT("t2-manager.Tex2D"), false),
+              "T2 同名同参数必须命中同一句柄");
+        Check(1 == manager.GetTextureAssetCount(), "T2 命中不得重复登记");
+
+        manager.Release();
+
+        Check(0 == manager.GetTextureAssetCount(), "T2 释放后在表数量必须归零");
+        Check(0 == manager.GetTextureAssetHandles(handles), "T2 释放后句柄视图必须为空");
+        Check(nullptr == manager.ResolveTextureAsset(handle), "T2 释放后旧句柄必须解析失败");
+    }
 }//namespace
 
 int main()
@@ -344,6 +496,8 @@ int main()
     TestShutdownOrderContract();
     TestProductionEntryHandleContract();
     TestAssetTableHandleContract();
+    TestTableHandoffBehavior();
+    TestManagerHandoffBehavior();
 
     if (g_failed != 0)
     {

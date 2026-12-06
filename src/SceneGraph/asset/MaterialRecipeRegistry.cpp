@@ -208,13 +208,28 @@ namespace hgl::graph::mtl
             const OSString resource_path =
                 ResolveTextureResourcePath(ToOSString(binding.resource_id.c_str()),
                                            asset.GetSourcePath());
-            hgl::graph::TextureAsset *texture_asset =
+            const hgl::TextureHandle texture_handle =
                 texture_manager->CreateTextureAsset(
                     resource_path,
                     binding.auto_mipmaps);
-            if (!texture_asset)
+
+            if (!texture_handle.IsValid())
             {
                 GLogError(u8"[MaterialRecipeRegistry] 创建纹理句柄失败: recipe=%s slot=%s resource=%s",
+                          recipe.recipe_name.c_str(),
+                          binding.texture_name.c_str(),
+                          binding.resource_id.c_str());
+                return false;
+            }
+
+            // 装配边界就地借用：材质侧仍按裸指针消费（T3a 换成句柄），
+            // 解析失败说明表已换代，按创建失败处理。
+            hgl::graph::TextureAsset *texture_asset =
+                texture_manager->ResolveTextureAsset(texture_handle);
+
+            if (!texture_asset)
+            {
+                GLogError(u8"[MaterialRecipeRegistry] 纹理句柄解析失败: recipe=%s slot=%s resource=%s",
                           recipe.recipe_name.c_str(),
                           binding.texture_name.c_str(),
                           binding.resource_id.c_str());
@@ -335,7 +350,7 @@ namespace hgl::graph::mtl
 
         // 整目录扫描 = 目录里**每个**配方的纹理槽都会建句柄（不管本次运行有没有用到）。
         const int tex_handles_before =
-            texture_manager ? texture_manager->GetTextureAssets().GetCount() : 0;
+            texture_manager ? texture_manager->GetTextureAssetCount() : 0;
         GLogDebug(u8"[MaterialRecipeRegistry] 开始加载配方目录: directory=%ls entries=%d tex_handles_before=%d",
                   directory.c_str(), file_list.GetCount(), tex_handles_before);
 
@@ -362,7 +377,7 @@ namespace hgl::graph::mtl
             *out_error_count = error_count;
 
         const int tex_handles_after =
-            texture_manager ? texture_manager->GetTextureAssets().GetCount() : 0;
+            texture_manager ? texture_manager->GetTextureAssetCount() : 0;
         GLogInfo(u8"[MaterialRecipeRegistry] 配方目录加载完成: directory=%ls loaded=%d errors=%d total=%d "
                  u8"tex_handles_after=%d（新增=%d）",
                  directory.c_str(), file_count, error_count, files.GetCount(),

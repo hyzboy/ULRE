@@ -140,7 +140,8 @@ namespace hgl::ecs
             return false;
         }
 
-        hgl::graph::TextureAsset *asset = tex_manager->WrapTextureAsset(texture);
+        const hgl::TextureHandle handle = tex_manager->WrapTextureAsset(texture);
+        hgl::graph::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle);
 
         if (!asset)
         {

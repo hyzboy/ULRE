@@ -214,12 +214,14 @@ public: // TextureAsset
      * 返回的句柄**初始为 `MetaOnly`**（只有文件名），由 `TextureStreamingSystem`
      * 驱动异步加载；也可以直接调用 `LoadPayload()` 走同步路径。
      *
-     * 句柄归本表所有，调用方只持有裸观察指针（不要 delete）。
+     * T2：入口只交付 `TextureHandle`，失败返回**无效句柄**（不建半成品）。
+     * 资产始终归本表所有；需要指针就地 `ResolveTextureAsset()` 取临时借用，
+     * **不得**把解析出的裸指针存进字段跨帧持有（要跨帧就存句柄）。
      */
-    TextureAsset *CreateTextureAsset(const OSString &filename,bool auto_mipmaps=false);
+    TextureHandle CreateTextureAsset(const OSString &filename,bool auto_mipmaps=false);
 
     /// 把一张已就绪的纹理包装成句柄（不入文件名去重表：按一次性句柄处理，仍归本表所有）
-    TextureAsset *WrapTextureAsset(Texture *texture);
+    TextureHandle WrapTextureAsset(Texture *texture);
 
     /**
      * 取（无则建）某个 RenderTarget 附件对应的纹理句柄（`rt:<target>[:<attachment>]`）。
@@ -228,18 +230,18 @@ public: // TextureAsset
      * 与 `RenderTargetManager` 内部按 (target, attachment) 查找走的是**同一个句柄**，
      * 因此附件重建后不需要任何一方重新装配材质。
      */
-    TextureAsset *GetOrCreateRenderTargetAsset(const OSString &target,const OSString &attachment);
+    TextureHandle GetOrCreateRenderTargetAsset(const OSString &target,const OSString &attachment);
 
     /**
      * @brief 按层装配规约取/建一张 2D 数组句柄。
      *
      * 同一 URI 文本只建一个句柄；装配（读 TOML + 逐层上传）在**第一次调用时就完成**，
-     * 因此返回的句柄已经是 `Resident`。装配失败返回 `nullptr`（不建半成品句柄）。
+     * 因此返回的句柄已经是 `Resident`。装配失败返回无效句柄（不建半成品句柄）。
      */
-    TextureAsset *GetOrCreateTextureArrayAsset(const TextureURI &uri);
+    TextureHandle GetOrCreateTextureArrayAsset(const TextureURI &uri);
 
     /// 按 (target, attachment) 查已有句柄（不做规范化，名字与 `RenderTargetDesc::name` 一致）
-    TextureAsset *FindRenderTargetAsset(const OSString &target,const OSString &attachment)const;
+    TextureHandle FindRenderTargetAsset(const OSString &target,const OSString &attachment)const;
 
     /// 附件纹理已创建/重建：绑定到所有相关句柄。返回绑定的句柄数。
     int BindRenderTargetTextures(const OSString &target,Texture *texture,const OSString &attachment);
@@ -255,8 +257,22 @@ public: // TextureAsset
      */
     int MarkRenderTargetContentReady(const OSString &target);
 
-    /// 句柄表只读视图（流式系统逐帧扫描 `MetaOnly` 句柄用）
-    const ValueArray<TextureAsset *> &GetTextureAssets()const{return texture_asset_table.GetAssets();}
+    /**
+     * T2：句柄表的只读**句柄**视图（流式系统逐帧扫描 `MetaOnly` 句柄用），返回句柄数。
+     *
+     * 传入复用缓冲可避免逐帧分配；表**独占**这些指针，调用方需要资产时逐条
+     * `ResolveTextureAsset()` 取临时借用，不得把解析结果存下来跨帧使用。
+     */
+    int GetTextureAssetHandles(ValueArray<TextureHandle> &out)const
+    {
+        return texture_asset_table.SnapshotHandles(out);
+    }
+
+    /// T2：在表句柄数（诊断/记账用）。原先取整个容器只为了 `.GetCount()` 的写法改走这里。
+    int GetTextureAssetCount()const
+    {
+        return texture_asset_table.GetAssetCount();
+    }
 
     // ── 代际句柄（P2-1）────────────────────────────────────────────────────
     //

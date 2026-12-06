@@ -622,22 +622,22 @@ void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)
 
 // ── TextureAsset：材质侧统一纹理句柄 ──────────────────────────────────────────
 
-TextureAsset *TextureManager::CreateTextureAsset(const OSString &filename,bool auto_mipmaps)
+TextureHandle TextureManager::CreateTextureAsset(const OSString &filename,bool auto_mipmaps)
 {
     return texture_asset_table.CreateFromFilename(filename,auto_mipmaps);
 }
 
-TextureAsset *TextureManager::GetOrCreateTextureArrayAsset(const TextureURI &uri)
+TextureHandle TextureManager::GetOrCreateTextureArrayAsset(const TextureURI &uri)
 {
     return texture_asset_table.GetOrCreateTextureArray(uri);
 }
 
-TextureAsset *TextureManager::FindRenderTargetAsset(const OSString &target,const OSString &attachment)const
+TextureHandle TextureManager::FindRenderTargetAsset(const OSString &target,const OSString &attachment)const
 {
     return texture_asset_table.FindRenderTarget(target,attachment);
 }
 
-TextureAsset *TextureManager::GetOrCreateRenderTargetAsset(const OSString &target,const OSString &attachment)
+TextureHandle TextureManager::GetOrCreateRenderTargetAsset(const OSString &target,const OSString &attachment)
 {
     return texture_asset_table.GetOrCreateRenderTarget(target,attachment);
 }
@@ -657,7 +657,7 @@ int TextureManager::MarkRenderTargetContentReady(const OSString &target)
     return texture_asset_table.MarkRenderTargetContentReady(target);
 }
 
-TextureAsset *TextureManager::WrapTextureAsset(Texture *texture)
+TextureHandle TextureManager::WrapTextureAsset(Texture *texture)
 {
     return texture_asset_table.WrapTexture(texture);
 }
