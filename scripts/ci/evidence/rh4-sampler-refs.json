@@ -1,0 +1,114 @@
+{
+  "task": "rh4-sampler-refs",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "bf69068bf9be486a888f078e967d125af3041434",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "注册往返：创建成功即登记并可按 ID 解析；ID 来自单调不复用的注册表",
+      "evidence": "correction §34.1/§34.2：CreateSampler 成功后 TrackObject + Add；SamplerID 来自 AutoIdObjectManager（rh4-shader-program SP-5 已钉住同一模板类「注销后旧 id 不解析、新对象拿新 id」）",
+      "status": "met"
+    },
+    {
+      "item": "失败回滚：创建失败不入表可重试；登记失败释放已创建采样器",
+      "evidence": "correction §34.4 SM-3/SM-4 TestCreateFailureAndRollback：!dev 早退、if(!sampler) 早退、dev->CreateSampler(sci) 早于 Add(sampler)；if(Add(sampler) < 0) 分支含 delete sampler; 与 return nullptr;",
+      "status": "met"
+    },
+    {
+      "item": "关闭/注销：归还到引用计数 0 即销毁并摘除，已交还实例不再被解析（不复活）",
+      "evidence": "correction §34.4 SM-1 TestReleaseDeregisters：Release 体含 GetKeyByValue(s,&id,nullptr,false) 与 rm_samplers.Release(id,true)，不含旧路径 rm_samplers.Release(s)，全文件唯一归还点",
+      "status": "met"
+    },
+    {
+      "item": "在飞保活：归还保留引用计数语义，持有者未归还时不会提前销毁",
+      "evidence": "correction §34.2/§34.4 SM-2 TestKeepsRefCountSemantics：Release 只减一次引用并按键归还，销毁条件由注册表计数决定；绑定侧持有归 rh5-bindless-slots（本步不改变语义）",
+      "status": "met"
+    },
+    {
+      "item": "预设行为不变：sci 原样透传，本层不注入默认值；nullptr 仍由设备侧取默认预设",
+      "evidence": "correction §34.4 SM-5 TestPresetPassthrough：dev->CreateSampler(sci) 为唯一创建点且原样透传，源中无默认 create info 构造",
+      "status": "met"
+    },
+    {
+      "item": "模块释放：Release() 全量销毁并清表，单点清理",
+      "evidence": "correction §34.4 SM-6 TestModuleRelease：Release() override 内含 GetCount()>0 守卫与 rm_samplers.Clear();，全文件唯一",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/SamplerManager.h",
+    "src/SceneGraph/module/SamplerManager.cpp",
+    "src/ecs/tests/TestSamplerOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：SM-1..SM-6 共 18 项断言全部通过（新增所有权契约测试，纯 CPU 无设备）"
+    },
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：18 项断言全部通过"
+    },
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：18 项断言全部通过"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：同层缓存代际校验回归"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/SamplerManager.h",
+    "src/SceneGraph/module/SamplerManager.cpp",
+    "src/ecs/tests/TestSamplerOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestSamplerOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T16:13:07",
+    "notes": "提交 bf69068bf 后重建 EXIT=0；Debug/Release/bridge 三配置 TestSamplerOwnership 逐项 ctest 全过，TestPipelineHandleLifecycle（Debug）回归通过。TestBindlessSlotAllocator 属 add_ulre_unit_test，本构建未注册进 CTest，故未列入。"
+  },
+  "notes": "收口型节点：inventory 记的「重建期间在飞描述符未保活」属 bindless 槽位侧（rh5-bindless-slots），本步收口采样器自身所有权。三个缺陷：Release(Sampler*) 走 zero_clear=false 只减计数从不删除（已交还的采样器被 Get(id) 复活、VkSampler 永久占住直到模块释放）、CreateSampler 无空设备守卫、Add 失败时创建的采样器既不返回也不释放。改为 GetKeyByValue 定位 + Release(id,true)（保留计数语义，在飞持有者不提前销毁），创建/登记双回滚，sci 原样透传保证预设行为不变。未加运行时用例的理由：Sampler 构造需真实 VkDevice，而本节点要钉的是本层 zero_clear 传参与失败回滚形态，结构契约判定确定。边界：bindless 保活归 rh5-bindless-slots；Sampler 句柄化归 rh7-sampler-retire 前置复核。"
+}
