@@ -1959,3 +1959,46 @@ on_complete 在表清空后才到」这一时刻序，应在 `GpuUploadQueue` �
 | GPU 真机 | `TestHotUnloadStressGPU`（T4 已跑，Debug/Release 各一次） | Passed，32 项全过 |
 | 双配置 | Debug/Release 引擎、测试、示例重建 | EXIT=0 |
 | bridge | `build-bridge` 重建与测试 | EXIT=0 |
+
+## 30. rh4-recipe-owner 执行记录：配方注册表所有权语义验收闭环
+
+### 30.1 现状结论：基础设施已正确，缺口是验收未验证
+
+`MaterialRecipeRegistry` 的所有权基础设施在 rh2-registry-commit 已就位：
+两阶段事务登记（`PrepareUnnamed` + `Commit`，失败 `files.Remove` 回滚）、
+摘除 Failed 记录先 `slot_map.Release(handle)` 再 `DeleteAt`、`Clear` 先
+`InvalidateAll`、每表独立域 fail-closed。inventory §11.2 记载的缺口
+（「异步在途结果回写未收束」「Clear 与在途解析次序未验证」）经源码核对
+属于**验收未验证**而非代码缺陷：
+
+- `MaterialAsyncCompiler` 不跨帧持有注册表指针；任务构造时拷贝字节，
+  `Pump(recipes, blocks, tm)` 调用时才接收表。因此 `Clear` 之后在途结果
+  落地走完整 `RegisterParsedRecipe`（重名检查在落地时做），是**新注册**，
+  不存在回写旧对象的路径。
+- `FinalizePending` 先标记后摘除（环判定需完整父链）；父缺失的配方在
+  登记时已发句柄（事务先于解析推进），摘除时同步失效。
+
+本步在 `TestMaterialRecipeHandleLifecycle` 增补 R1–R6 验收用例
+（16 → 64 项断言），首跑全绿，**无生产代码改动**。
+
+### 30.2 验收用例（R 系列）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| R1 `TestRegistrationRoundTrip` | 注册 → `HandleOf` → `Resolve == asset` → `HandleOfRecipe == handle`；`stale_resolve_count == 0` |
+| R2 `TestFailureRollback` | 坏 TOML 拒绝且 count 0；重名拒绝并回填已存在名字，count 1，原句柄不受影响 |
+| R3 `TestClearAndRebuild` | `Clear` 后旧句柄解析 nullptr 且 stale ≥ 1；同名重建新句柄 ≠ 旧句柄，旧句柄仍死 |
+| R4 `TestCrossRegistryFailClosed` | 空表 B 拒表 A 句柄并计拦截；B 同名注册后仍拒；B 自己的句柄正常解析 |
+| R5 `TestFinalizeInvalidatesHandle` | 父缺失登记即发句柄（等待态）→ `FinalizePending() == 1` → 句柄失效；再登记后 `Clear` 使等待态句柄失效且 `FinalizePending() == 0` |
+| R6 `TestAsyncInflightVersusClear` | 同步注册拿旧句柄 → 异步投递同名 → 解析完成但不 Pump → `Clear` → Pump 至 idle：`committed == 1`、count 1、Ready、新 ≠ 旧、旧句柄仍 nullptr（在途落地是新注册，不复活旧世代） |
+
+### 30.3 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 双配置 | `TestMaterialRecipeHandleLifecycle` build Debug/Release 重建直跑 | 64 项全部通过 EXIT=0 |
+| bridge | `build-bridge` Debug 同目标重建 + ctest | 64 项全部通过 EXIT=0 |
+| 回归 | `TestMaterialRecipeFile` / `TestMaterialRecipeInheritance` / `TestMaterialAsyncCompiler` / `TestMaterialAsyncLoadLane` Debug + Release | 4/4 全过 EXIT=0 |
+
+构建备注：两配置均遇既有 LNK1163（`TextureManager.obj` 陈旧 COMDAT），
+删除对应 `.obj` 重建即解，与本节点改动无关。
