@@ -961,7 +961,8 @@
       "prerequisites": [
         "rh1-codec-hash",
         "rh8-snapshots"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh9-metrics",

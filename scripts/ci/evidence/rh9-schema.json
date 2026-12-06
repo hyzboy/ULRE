@@ -1,0 +1,84 @@
+{
+  "task": "rh9-schema",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "fcc6fe053a4c7806c4aecf288f40280338b8b687",
+  "prerequisites": [
+    {
+      "id": "rh1-codec-hash",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh1-codec-hash.json"
+    },
+    {
+      "id": "rh8-snapshots",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-snapshots.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "协议必须声明自己的 schema 名与版本，并给出升版规则",
+      "evidence": "新增 kResourceMetricsSchemaName / kResourceDanglingSchemaName / kResourceProtocolSchemaVersion 常量，注释冻结规则：追加可选字段升 minor，改名/删除/改语义升 major（换 schema 名）。J6 断言两份文档的 schema 名与 schema_version 与常量一致",
+      "status": "met"
+    },
+    {
+      "item": "字段集合的变化必须可在不解析取值的情况下被检测",
+      "evidence": "新增 GetResourceMetricsSchemaHash / GetResourceDanglingSchemaHash，对字段名清单做 FNV1a-64（带 | 分隔避免拼接歧义）；两份文档输出 schema_hash。J6 断言 hash 与导出函数一致、两份文档 hash 互不相同、同一清单连算两次一致（稳定）",
+      "status": "met"
+    },
+    {
+      "item": "实际输出的键必须与登记的字段清单完全一致（加字段忘登记即失败）",
+      "evidence": "字段名清单提到实现文件顶部作为契约本体，并原样输出为 fields / row_fields。J7 双向比对：清单里每个名字都真实存在，doc 里每个键要么在清单里要么是 schema 块自身的键，且键数等于清单长度加 schema 键数；行字段数与 row_fields 长度一致",
+      "status": "met"
+    },
+    {
+      "item": "协议内表达身份必须用句柄的标准文本形式",
+      "evidence": "新增 FormatResourceHandleText(handle)，走 rh1-codec-hash 的 32 字符小写 hex，无效句柄返回全 0 文本；头文件注明裸指针不得出现在响应里、十进制拼接无法区分 index/generation/domain",
+      "status": "met"
+    },
+    {
+      "item": "审计文档的健康结论必须有可核对的顶层数字",
+      "evidence": "audit_dangling 顶层补 total_stale_resolve / total_generation_wrap（此前只有 suspects 数组）。J4/J5 既有断言仍通过；J7 断言这两项已在登记清单内且真实输出",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/ResourceTelemetryJson.h",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/ecs/tests/TestResourceTelemetryJson.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：J1..J5 既有字段契约 + 新增 J6（schema 名/版本/hash 与常量一致、两份 hash 不同且稳定）与 J7（输出键集合与登记清单双向一致、行字段数匹配）全部通过。该目标只在开启 DebugBridge 时存在，故只能在此配置运行"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：账本字段口径未变（本步只加 schema 描述与两个顶层数字）"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/ResourceTelemetryJson.h",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/ecs/tests/TestResourceTelemetryJson.cpp",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestResourceTelemetryJson",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:26:18",
+    "notes": "提交 fcc6fe053 之后重建 EXIT=0；build-bridge 下协议测试与账本回归均通过。协议实现由 ULRE_ENABLE_DEBUG_BRIDGE 门控，因此 build 配置没有该目标。"
+  },
+  "notes": "本步只让协议可自描述、可检测字段漂移，不提供字段语义变更的兼容层（按升版规则整体切换，不双写），也不改前端读取端（ulre-render 侧）。实体级审计仍归 rh8-dangling-audit（limitation 字段保持原文），二进制/压缩编码归 rh10-tool-contract。"
+}
