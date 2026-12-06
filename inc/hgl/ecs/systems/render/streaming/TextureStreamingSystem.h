@@ -71,7 +71,9 @@ namespace hgl::ecs
 
         bool EnsureManagers();                          ///< 惰性抓取上下文里的两个管理器
         void AcquireOneFrame();                         ///< 提交本帧该发起的读取
-        graph::TextureAsset * FindAssetByRequest(uint64 request_id)const;
+        /// T3c：按 request_id 反查**句柄**（索引在句柄表里）；陈旧/已完成返回无效句柄。
+        /// 调用方需要指针时自行 `ResolveTextureAsset()` 取临时借用。
+        hgl::TextureHandle FindHandleByRequest(uint64 request_id)const;
 
     public:
 

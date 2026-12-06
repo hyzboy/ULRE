@@ -1799,3 +1799,40 @@ T1 的取证教训（§24.4）是「先提交测试、再改生产」才能得�
 | 构建坑 | 再次命中 LNK1235（`ULRE.ECS.Render.lib`）：删该 lib 与 `build\src\ecs\ULRE.ECS.Render.dir\Debug` 后重建即恢复 | 同 §25.4 |
 
 **未覆盖**：T3a 不涉及异步上传生命周期（T4）、流式系统 `request_id` 反查（T3c）与示例/过期契约收口（T5）。
+## 27. T3c 执行记录：流式系统按请求号反查（消除每帧整表快照）
+
+### 27.1 改动
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| `TextureAssetTable` | 无请求索引 | 新增 `async_requests`（`request_id → TextureHandle`）与 `MarkAsyncRequested` / `ClearAsyncRequest` / `FindHandleByRequest` / `GetAsyncRequestCount` / `GetHandles()` |
+| `TextureManager` | — | 转发 4 个入口 + `GetTextureAssetHandlesView()` |
+| `TextureStreamingSystem::FindAssetByRequest` | 快照整表后逐条解析（O(n) + 一次容器分配） | `FindHandleByRequest` 返回**句柄**（表侧 O(1) 哈希 + 回表核验） |
+| `AcquireOneFrame` | 每帧 `GetTextureAssetHandles()` 拷一份快照 | 用 `GetTextureAssetHandlesView()` 只读视图，**零拷贝零分配** |
+| `GetPendingRequestCount` | 快照整表逐条解析计数（O(n)） | `GetTextureAssetAsyncRequestCount()`（O(在途数)） |
+
+### 27.2 一致性设计（为什么索引可以「陈旧」）
+
+上传完成/失败由 `TextureAsset` 自己置位（GPU 上传任务的 `user_data` 就是壳体裸指针，
+这一层改为句柄属 T4），表无法被通知。因此索引**不做**「写入即真理」的假设：
+
+- 标记/撤销走表（`MarkAsyncRequested` / `ClearAsyncRequest`），索引精确；
+- 反查与计数一律**回表核验** `IsAsyncRequested() && GetAsyncRequestID() == id`；
+- 陈旧条目只占位（不误命中、不误计数），下次同句柄标记或 `ReleaseAll` 清掉；
+- `ReleaseAll` 先 `InvalidateAll()` 再 `async_requests.Clear()` —— 身份失效后索引无意义。
+
+这条设计与 T2 的结论一致：**句柄只在签发实例内有效**，跨表/换代一律解析失败。
+
+### 27.3 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 新增用例 | `TestTextureHandleLifecycle::TestAsyncRequestIndexBehavior`（20 项断言） | 82 → **102 项全部通过** |
+| 用例覆盖 | 请求号 0 反查失败 / 无效句柄标记失败 / 标记→反查同一句柄 / 换号旧号立即失效 / 撤销退回 `MetaOnly` / 失败后陈旧索引不命中且不计入 / `ReleaseAll` 清空索引 | 全过 |
+| Debug | `ULRE.SceneGraph` `ULRE.ECS.Render` `ULRE.WorldAssembly` + 9 项测试直跑 + 5 个示例 | EXIT=0 |
+| Release | 引擎/测试/示例重建 + 4 项测试直跑 | EXIT=0 |
+| bridge | `build-bridge` 重建 `ULRE.SceneGraph` `ULRE.ECS.Render` `TestTextureHandleLifecycle` | EXIT=0，测试 EXIT=0 |
+| 构建坑 | 又命中一次 LNK1235（`ULRE.ECS.Render.lib`），按 §25.4 处置后恢复 | 已记录 |
+
+**未覆盖**：上传任务的 `user_data` 仍是壳体裸指针（T4 改为句柄 + 借用判活）；
+`AcquireOneFrame` 仍需单趟遍历（要发现 `MetaOnly` 待办），本次只去掉每帧快照拷贝。

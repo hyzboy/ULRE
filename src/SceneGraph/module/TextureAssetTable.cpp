@@ -18,6 +18,9 @@ namespace hgl::graph
         // 的窗口 —— 这正是句柄化要消灭的那种窗口。
         slot_map.InvalidateAll();
 
+        // T3c：身份已全部失效 ⇒ 请求索引也随之作废（在途壳体仍留在表里，但已不可达）。
+        async_requests.Clear();
+
         if (assets.GetCount() <= 0)
             return;
 
@@ -62,6 +65,102 @@ namespace hgl::graph
             GLogWarning(u8"[TextureAssetTable] %d 个纹理仍在途，壳体延迟到下次 ReleaseAll 回收", kept);
             GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset));
         }
+    }
+
+    // ── T3c：异步读盘请求索引 ───────────────────────────────────────────────
+
+    void TextureAssetTable::EraseRequestOf(const TextureHandle handle)
+    {
+        if (async_requests.GetCount() <= 0)
+            return;
+
+        // 同一句柄换请求号的场景极少（取消后重提交），按在途数线性扫即可；
+        // 这里不做「句柄 → request_id」反向表，避免为一条冷路径再存一份镜像。
+        ValueArray<uint64_t> stale;
+
+        for (const auto &[request_id, mapped] : async_requests)
+        {
+            if (mapped == handle)
+                stale.Add(request_id);
+        }
+
+        for (int i = 0; i < stale.GetCount(); ++i)
+            async_requests.DeleteByKey(stale[i]);
+    }
+
+    bool TextureAssetTable::MarkAsyncRequested(const TextureHandle handle, const uint64_t request_id)
+    {
+        TextureAsset *asset = ResolveAsset(handle);
+
+        if (!asset || request_id == 0)
+            return(false);
+
+        EraseRequestOf(handle);
+
+        asset->MarkAsyncRequested(request_id);
+
+        async_requests.DeleteByKey(request_id);
+
+        if (!async_requests.Add(request_id, handle))
+        {
+            // 索引只是加速结构：加不进也绝不能影响状态机（资产已正确进入 Loading）
+            GLogWarning(u8"[TextureAssetTable] 异步请求索引写入失败：request=%llu",
+                        static_cast<unsigned long long>(request_id));
+        }
+
+        return(true);
+    }
+
+    bool TextureAssetTable::ClearAsyncRequest(const TextureHandle handle)
+    {
+        TextureAsset *asset = ResolveAsset(handle);
+
+        if (!asset)
+            return(false);
+
+        asset->ClearAsyncRequest();
+        EraseRequestOf(handle);
+
+        return(true);
+    }
+
+    TextureHandle TextureAssetTable::FindHandleByRequest(const uint64_t request_id) const
+    {
+        if (request_id == 0)
+            return(TextureHandle());
+
+        const TextureHandle *mapped = async_requests.GetValuePointer(request_id);
+
+        if (!mapped || !mapped->IsValid())
+            return(TextureHandle());
+
+        // 回表核验：完成/失败路径由资产自己置位（上传任务持有壳体），索引可能是陈旧的。
+        // 陈旧项只留在索引里占位，不在这里改容器（本函数是 const 查询路径）。
+        const TextureAsset *asset = ResolveAsset(*mapped);
+
+        if (!asset
+         || !asset->IsAsyncRequested()
+         || asset->GetAsyncRequestID() != request_id)
+            return(TextureHandle());
+
+        return(*mapped);
+    }
+
+    int TextureAssetTable::GetAsyncRequestCount() const
+    {
+        int count = 0;
+
+        for (const auto &[request_id, mapped] : async_requests)
+        {
+            const TextureAsset *asset = mapped.IsValid() ? ResolveAsset(mapped) : nullptr;
+
+            if (asset
+             && asset->IsAsyncRequested()
+             && asset->GetAsyncRequestID() == request_id)
+                ++count;
+        }
+
+        return(count);
     }
 
     bool TextureAssetTable::RegisterAsset(TextureAsset *asset, TextureHandle *out_handle)

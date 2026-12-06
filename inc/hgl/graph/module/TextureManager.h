@@ -289,6 +289,29 @@ public: // TextureAsset
     /// 由句柄解析资产；失效（已释放 / 设备换代 / 非本表）返回 nullptr。
     TextureAsset *ResolveTextureAsset(const TextureHandle handle) const;
 
+    // ── 异步读盘请求索引（T3c）──────────────────────────────────────────
+    //
+    // 消费者（`TextureStreamingSystem`）按 request_id 反查句柄，并按在途数判定工作量；
+    // 索引本体在表里（身份权威处），这些口只是转发。
+
+    /// 标记「已提交异步读取」并登记 request_id → 句柄
+    bool MarkTextureAssetAsyncRequested(TextureHandle handle, uint64_t request_id);
+
+    /// 撤销「已提交」标记（失败或取消）并摘掉索引
+    bool ClearTextureAssetAsyncRequest(TextureHandle handle);
+
+    /// 按 request_id 反查仍在途的句柄；陈旧返回无效句柄
+    TextureHandle FindTextureAssetByRequest(uint64_t request_id) const;
+
+    /// 在途请求数（O(在途数)）
+    int GetTextureAssetAsyncRequestCount() const;
+
+    /// T3c：整表句柄的只读视图（不拷贝、不分配）；消费方逐帧扫描用它
+    const ValueArray<TextureHandle> &GetTextureAssetHandlesView() const
+    {
+        return texture_asset_table.GetHandles();
+    }
+
     /// 句柄槽表统计快照（P4-1 遥测消费）。
     GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats GetTextureHandleStats() const;
 

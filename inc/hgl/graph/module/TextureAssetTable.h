@@ -6,6 +6,7 @@
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/type/UnorderedMap.h>
 
 namespace hgl::graph
 {
@@ -174,6 +175,40 @@ namespace hgl::graph
 
         /// 本表的句柄统计快照（P4-1 遥测会用）
         GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats GetHandleStats() const;
+
+        // ── 异步读盘请求索引（T3c）────────────────────────────────────────
+        //
+        // 为什么放在表里：请求号是**资产状态**，而资产身份由本表独占。放在这里才能
+        // 让消费者按 request_id **O(1)** 反查句柄、并按在途数判定工作量，而不是每帧
+        // 快照整表逐条解析（那是 O(n) 且带一次容器分配）。
+        //
+        // 一致性：`MarkAsyncRequested` / `ClearAsyncRequest` 走本类（写索引）；
+        // 完成/失败路径仍由 `TextureAsset` 自己置位（上传任务持有壳体），因此索引
+        // 条目可能变陈旧 —— 查询一律**回表核验**资产仍是同一请求，陈旧项只是占位，
+        // 下次 `MarkAsyncRequested` 或 `ReleaseAll` 清掉。
+
+        /// 标记「已提交异步读取」并记录 request_id → 句柄索引；解析失败返回 false
+        bool MarkAsyncRequested(TextureHandle handle, uint64_t request_id);
+
+        /// 撤销「已提交」标记（失败或取消），并从索引里摘掉该句柄；解析失败返回 false
+        bool ClearAsyncRequest(TextureHandle handle);
+
+        /// 按 request_id 反查仍在途的句柄；陈旧（资产已完成/已失败/已换代）返回无效句柄
+        TextureHandle FindHandleByRequest(uint64_t request_id) const;
+
+        /// 在途请求数（回表核验后的真实数量；O(在途数)，不是 O(整表)）
+        int GetAsyncRequestCount() const;
+
+        /// T3c：整表句柄的**只读视图**（不拷贝、不分配）。
+        /// 逐帧扫描（`TextureStreamingSystem`）用它，避免每帧一份快照容器。
+        const ValueArray<TextureHandle> &GetHandles() const { return handles; }
+
+    private:
+
+        /// 摘掉映射到该句柄的全部索引项（同一句柄换 request_id 时用）
+        void EraseRequestOf(TextureHandle handle);
+
+        hgl::UnorderedMap<uint64_t, TextureHandle> async_requests;
 
     private:
 

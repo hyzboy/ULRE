@@ -177,7 +177,13 @@ namespace hgl::ecs
     {
         graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id);
 
-        graph::TextureAsset *asset = (owner && file) ? owner->FindAssetByRequest(ticket.id) : nullptr;
+        // T3c：按 request_id 反查句柄，指针只在本次回调内借用。
+        const hgl::TextureHandle handle = (owner && file)
+            ? owner->FindHandleByRequest(ticket.id)
+            : hgl::TextureHandle();
+        graph::TextureAsset *asset = (handle.IsValid() && owner->tex_manager)
+            ? owner->tex_manager->ResolveTextureAsset(handle)
+            : nullptr;
 
         if (asset)
         {
@@ -225,19 +231,23 @@ namespace hgl::ecs
 
         if (owner && owner->tex_manager)
         {
-            if (graph::TextureAsset *asset = owner->FindAssetByRequest(ticket.id))
+            if (const hgl::TextureHandle handle = owner->FindHandleByRequest(ticket.id);
+                handle.IsValid())
             {
                 if (error == io::AsyncFileLoadError::BufferTooSmall)
                 {
                     // 查询大小之后文件变大了：临时且可恢复，退回待办集合，下帧重新查尺寸再提交
-                    asset->ClearAsyncRequest();
+                    owner->tex_manager->ClearTextureAssetAsyncRequest(handle);
                 }
-                else
+                else if (graph::TextureAsset *asset =
+                            owner->tex_manager->ResolveTextureAsset(handle))
                 {
                     const AnsiString reason = AnsiString("文件读取失败(AsyncFileLoadError=")
                                             + AnsiString::numberOf(static_cast<int>(error))
                                             + ")";
 
+                    // 失败是终态：直接置 `LoadFailed`。索引项随之陈旧，
+                    // 下次反查按「资产已不在此请求上」判假，不会误命中。
                     asset->FailAsyncLoad(reason.c_str());
                 }
             }
@@ -258,8 +268,9 @@ namespace hgl::ecs
         {
             // 取消只回退"已提交"标记（Loading ⇒ MetaOnly），句柄留在待办集合里，
             // 下一帧重新排队 —— 取消不该把资源变成永久不可用。
-            if (graph::TextureAsset *asset = owner->FindAssetByRequest(ticket.id))
-                asset->ClearAsyncRequest();
+            if (const hgl::TextureHandle handle = owner->FindHandleByRequest(ticket.id);
+                handle.IsValid())
+                owner->tex_manager->ClearTextureAssetAsyncRequest(handle);
         }
 
         Release();
@@ -322,36 +333,21 @@ namespace hgl::ecs
         return load_manager && tex_manager;
     }
 
-    graph::TextureAsset *TextureStreamingSystem::FindAssetByRequest(uint64 request_id)const
+    hgl::TextureHandle TextureStreamingSystem::FindHandleByRequest(const uint64 request_id)const
     {
         if (!tex_manager || request_id == 0)
-            return nullptr;
+            return hgl::TextureHandle();
 
-        // T2：表不再交出裸指针数组。取回同序句柄后逐条解析（解析是 O(1)）。
-        // 本函数只在读盘回调里按 request_id 命中一次，不在每帧循环内。
-        hgl::ValueArray<hgl::TextureHandle> handles;
-
-        if (tex_manager->GetTextureAssetHandles(handles) <= 0)
-            return nullptr;
-
-        for (const hgl::TextureHandle handle : handles)
-        {
-            graph::TextureAsset *asset=tex_manager->ResolveTextureAsset(handle);
-
-            if (asset && asset->IsAsyncRequested() && asset->GetAsyncRequestID() == request_id)
-                return asset;
-        }
-
-        return nullptr;
+        // T3c：表侧按 request_id 反查（O(1)），不再快照整表逐条解析。
+        return tex_manager->FindTextureAssetByRequest(request_id);
     }
 
     void TextureStreamingSystem::AcquireOneFrame()
     {
-        // T2：表只交句柄，不再交出裸指针数组。下面逐条解析成临时借用
-        // （ResolveTextureAsset 是 O(1)），解析结果绝不存进任何跨帧字段。
-        hgl::ValueArray<hgl::TextureHandle> handle_table;
-
-        tex_manager->GetTextureAssetHandles(handle_table);
+        // T3c：表交出**只读句柄视图**（不拷贝、不分配）。逐条解析是 O(1)，
+        // 解析结果只是临时借用，绝不存进任何跨帧字段。
+        const hgl::ValueArray<hgl::TextureHandle> &handle_table =
+            tex_manager->GetTextureAssetHandlesView();
 
         int submitted = 0;
         int scanned   = 0;   ///< 句柄表里有效的句柄数
@@ -517,7 +513,8 @@ namespace hgl::ecs
             if (staging)
                 handler->RegisterDirectBuffer(id, staging, payload);
 
-            asset->MarkAsyncRequested(id);
+            // T3c：状态与索引一起经表写入，保证 request_id → 句柄 可反查。
+            tex_manager->MarkTextureAssetAsyncRequested(handle_table[handle_index], id);
             ++submitted;
 
             const U8String u8_filename = ToU8String(filename);
@@ -563,20 +560,8 @@ namespace hgl::ecs
         if (!tex_manager)
             return 0;
 
-        int count = 0;
-
-        hgl::ValueArray<hgl::TextureHandle> handles;
-
-        tex_manager->GetTextureAssetHandles(handles);
-
-        for (const hgl::TextureHandle handle : handles)
-        {
-            graph::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle);
-
-            if (asset && asset->IsAsyncRequested())
-                ++count;
-        }
-
-        return count;
+        // T3c：在途计数由表给出（回表核验后的真实数量，O(在途数)），
+        // 不再为了一次计数快照整表。
+        return tex_manager->GetTextureAssetAsyncRequestCount();
     }
 }//namespace hgl::ecs

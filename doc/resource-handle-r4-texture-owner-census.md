@@ -174,3 +174,14 @@
   `synced_generation`、失败/卸载后清旧绑定并允许重试。当前 `Sprite2DSyncSystem`
   在下发前就把 `synced_generation` 前移到 `texture_generation`，句柄无效时不会重试，
   这是主节点要修的判据。
+## 8. T3c 执行记录：请求号反查与在途计数（census §5 的补充判据已闭合）
+
+- census §5 列的「`FindAssetByRequest` / `CountPendingAsync` / `AcquireOneFrame` 三处全表快照」
+  已按原判据处理：
+  - 反查：表侧新增 `request_id → 句柄` 索引，`FindHandleByRequest()` 是 O(1) 哈希 + 回表核验；
+  - 在途计数：`GetAsyncRequestCount()` 只遍历在途条目（O(在途数)），不再整表；
+  - `AcquireOneFrame`：**保留单趟遍历**（它必须发现 `MetaOnly` 待办），但改用
+    `GetTextureAssetHandlesView()` 只读视图，去掉每帧一次快照容器分配。
+- 索引允许陈旧：完成/失败由 `TextureAsset` 自己置位（上传任务持有壳体，归 T4 改句柄），
+  因此反查与计数一律回表核验，陈旧条目只占位、不误命中、不误计数。
+- 详见 `doc/resource-handle-r4-correction.md` §27。

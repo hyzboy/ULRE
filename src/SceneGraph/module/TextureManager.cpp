@@ -678,4 +678,25 @@ GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats
     return texture_asset_table.GetHandleStats();
 }
 
+bool TextureManager::MarkTextureAssetAsyncRequested(const TextureHandle handle,
+                                                   const uint64_t request_id)
+{
+    return texture_asset_table.MarkAsyncRequested(handle, request_id);
+}
+
+bool TextureManager::ClearTextureAssetAsyncRequest(const TextureHandle handle)
+{
+    return texture_asset_table.ClearAsyncRequest(handle);
+}
+
+TextureHandle TextureManager::FindTextureAssetByRequest(const uint64_t request_id) const
+{
+    return texture_asset_table.FindHandleByRequest(request_id);
+}
+
+int TextureManager::GetTextureAssetAsyncRequestCount() const
+{
+    return texture_asset_table.GetAsyncRequestCount();
+}
+
 }//namespace hgl::graph

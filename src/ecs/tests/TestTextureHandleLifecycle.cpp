@@ -454,6 +454,62 @@ namespace
         Check(0 == table.GetAssetCount(), "T2 ReleaseAll 后在表数量必须归零");
     }
 
+    // ── T3c 行为用例：异步读盘请求索引（request_id → 句柄） ────────────────
+    //
+    // 判据：反查必须 O(1) 命中同一句柄；换请求号后旧号立即失效；完成/失败使索引陈旧时
+    // 反查与计数都必须判假（不能凭陈旧条目把已完成的资产当成「在途」）。
+    void TestAsyncRequestIndexBehavior()
+    {
+        // 用管理器（而非裸表）：既覆盖表侧索引，也覆盖管理器转发层；
+        // `nullptr` 设备下登记/解析都成立（同 T2 的 manager 用例）。
+        TextureManager manager(nullptr);
+
+        const TextureHandle handle =
+            manager.CreateTextureAsset(OS_TEXT("t3c-index.Tex2D"), false);
+
+        if (!Check(handle.IsValid() && nullptr != manager.ResolveTextureAsset(handle),
+                   "T3c 用例前提：登记成功且句柄可解析"))
+        {
+            manager.Release();
+            return;
+        }
+
+        Check(!manager.FindTextureAssetByRequest(0).IsValid(), "T3c 请求号 0 必须反查失败");
+        Check(!manager.MarkTextureAssetAsyncRequested(TextureHandle(), 7),
+              "T3c 无效句柄标记必须失败");
+
+        // 1) 登记后可按请求号反查；在途计数为 1。
+        Check(manager.MarkTextureAssetAsyncRequested(handle, 42), "T3c 标记在途必须成功");
+        Check(manager.FindTextureAssetByRequest(42) == handle, "T3c 必须按请求号反查到同一句柄");
+        Check(1 == manager.GetTextureAssetAsyncRequestCount(), "T3c 在途计数必须为 1");
+
+        // 2) 同一句柄换请求号：旧号必须立刻失效（否则一次读盘会被两处认领）。
+        Check(manager.MarkTextureAssetAsyncRequested(handle, 43), "T3c 换请求号必须成功");
+        Check(!manager.FindTextureAssetByRequest(42).IsValid(), "T3c 旧请求号必须立即失效");
+        Check(manager.FindTextureAssetByRequest(43) == handle, "T3c 新请求号必须可反查");
+        Check(1 == manager.GetTextureAssetAsyncRequestCount(), "T3c 换号后在途数仍为 1");
+
+        // 3) 撤销在途标记（取消语义）：状态回到 MetaOnly，索引同时摘除。
+        Check(manager.ClearTextureAssetAsyncRequest(handle), "T3c 撤销在途标记必须成功");
+        Check(!manager.FindTextureAssetByRequest(43).IsValid(), "T3c 撤销后必须反查失败");
+        Check(0 == manager.GetTextureAssetAsyncRequestCount(), "T3c 撤销后在途数必须归零");
+        Check(manager.ResolveTextureAsset(handle)->GetPayloadState() == hgl::PayloadState::MetaOnly,
+              "T3c 撤销后必须退回 MetaOnly");
+
+        // 4) 失败是终态：资产自己置 LoadFailed（上传任务持有壳体，表不介入），
+        //    索引条目变陈旧 ⇒ 反查与计数都必须判假。
+        Check(manager.MarkTextureAssetAsyncRequested(handle, 44), "T3c 重新在途必须成功");
+        manager.ResolveTextureAsset(handle)->FailAsyncLoad("T3c 用例构造的失败");
+        Check(!manager.FindTextureAssetByRequest(44).IsValid(), "T3c 失败后陈旧索引不得命中");
+        Check(0 == manager.GetTextureAssetAsyncRequestCount(), "T3c 失败后不得再计入在途");
+
+        // 5) 整表释放：索引随身份一起作废。
+        Check(manager.MarkTextureAssetAsyncRequested(handle, 45), "T3c 释放前重新在途必须成功");
+        manager.Release();
+        Check(0 == manager.GetTextureAssetAsyncRequestCount(), "T3c ReleaseAll 后索引必须清空");
+        Check(!manager.FindTextureAssetByRequest(45).IsValid(), "T3c ReleaseAll 后必须反查失败");
+    }
+
     void TestManagerHandoffBehavior()
     {
         TextureManager manager(nullptr);
@@ -497,6 +553,7 @@ int main()
     TestProductionEntryHandleContract();
     TestAssetTableHandleContract();
     TestTableHandoffBehavior();
+    TestAsyncRequestIndexBehavior();
     TestManagerHandoffBehavior();
 
     if (g_failed != 0)
