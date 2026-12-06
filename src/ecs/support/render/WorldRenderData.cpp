@@ -43,15 +43,16 @@ namespace hgl::ecs
         return true;
     }
 
-    void WorldRenderData::Clear()
+    bool WorldRenderData::Clear()
     {
-        if (model_template_material_table)
-            model_template_material_table->Clear();
+        if (model_template_material_table && !model_template_material_table->Clear())
+            return false;
 
         if (camera_info_storage)
             camera_info_storage->Reset();
 
         fallback_camera = nullptr;
+        return true;
     }
 
     void WorldRenderData::DestroyEntityData(EntityID id)

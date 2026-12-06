@@ -292,45 +292,97 @@ namespace hgl::ecs
         template_to_single_key.Add(template_id, key);
     }
 
-    void ModelTemplateMaterialTable::Clear()
+    bool ModelTemplateMaterialTable::Clear()
+    {
+        auto *graphics = render_data ? render_data->GetGraphicsContext() : nullptr;
+        return Clear(graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr);
+    }
+
+    bool ModelTemplateMaterialTable::Clear(graph::GlobalSSBOBufferRegistry *registry)
     {
         if (bindings.IsEmpty() && retired_bindings.IsEmpty())
-            return;
+            return true;
         if (!IsGPUQuiescent())
         {
             GLogError(u8"[ModelTemplateMaterialTable] Clear requires completed GPU submissions");
-            return;
+            return false;
         }
-        auto *graphics = render_data ? render_data->GetGraphicsContext() : nullptr;
-        auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
-        for (auto &pair : bindings)
+
+        ValueArray<uint32_t> ids;
+        for (const auto &pair : bindings)
         {
-            if (pair.second)
+            if (ids.Add(pair.first) < 0)
             {
-                if (registry && pair.second->owns_gpu_rows)
-                {
-                    // 退休失败不得伪装成完整成功（模型模板身份 P0）：记录错误，材质引用仍须释放
-                    // 以免泄漏，但行退休失败会留待 CollectRetiredTemplates / 下一轮处置。
-                    if (!graph::ModelTemplateManager::RetireModelTemplate(
-                            registry, pair.first, render_data->GetGraphicsSubmitSerial()
-                                                + graph::MaterialTextureConfigurationRetireEpochDelay,
-                            render_data->GetWorldIdentity()))
-                        GLogError(u8"[ModelTemplateMaterialTable] Clear: RetireModelTemplate failed for row=%u",
-                                  pair.first);
-                }
-                ReleaseBindingRows(*pair.second);
+                GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot snapshot bindings");
+                return false;
             }
         }
-        bindings.Clear();
+
+        bool complete = true;
+        for (const uint32_t id : ids)
+        {
+            TemplateRenderBinding *binding = FindBindingRaw(id);
+            if (!binding)
+                continue;
+
+            if (binding->owns_gpu_rows)
+            {
+                if (!registry || !binding->template_handle.IsValid())
+                {
+                    GLogError(u8"[ModelTemplateMaterialTable] Clear: missing registry or identity for row=%u", id);
+                    complete = false;
+                    continue;
+                }
+                if (binding->template_handle.Domain() != registry->GetModelTemplateDomain())
+                {
+                    GLogError(u8"[ModelTemplateMaterialTable] Clear: wrong registry domain for row=%u", id);
+                    complete = false;
+                    continue;
+                }
+
+                if (registry->ResolveModelTemplateID(binding->template_handle) == id)
+                {
+                    if (!graph::ModelTemplateManager::RetireModelTemplate(
+                            registry, id, render_data->GetGraphicsSubmitSerial()
+                                          + graph::MaterialTextureConfigurationRetireEpochDelay,
+                            render_data->GetWorldIdentity()))
+                    {
+                        GLogError(u8"[ModelTemplateMaterialTable] Clear: RetireModelTemplate failed for row=%u", id);
+                        complete = false;
+                        continue;
+                    }
+                }
+                else
+                {
+                    auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
+                    const auto current = registry->GetModelTemplateHandle(id);
+                    if (!pool || (!current.IsValid() && pool->IsActive(id) && !pool->IsPendingRelease(id)))
+                    {
+                        GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot account for stale row=%u", id);
+                        complete = false;
+                        continue;
+                    }
+                }
+            }
+
+            if (!UnregisterBinding(id))
+                complete = false;
+        }
         for (auto *binding : retired_bindings)
+        {
             ReleaseBindingRows(*binding);
+            binding_storage.Remove(binding);
+        }
         retired_bindings.Clear();
-        binding_storage.Clear();
-        single_primitive_cache.Clear();
-        template_to_single_key.Clear();
-        stale_binding_rejects = 0;
+        if (complete)
+        {
+            single_primitive_cache.Clear();
+            template_to_single_key.Clear();
+            stale_binding_rejects = 0;
+        }
         CollectRetiredTemplates();
         if (render_data)
             render_data->NotifyModelTemplateChanged();
+        return complete;
     }
 }

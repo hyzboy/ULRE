@@ -364,7 +364,14 @@ namespace hgl
                 LogDebug("[ECSContext] Shutdown(inactive) - releasing material batches");
                 render_runner.ClearMaterialBatches();
 
-                render_data.Clear();
+                if (!render_data.Clear())
+                {
+                    report.status = DeviceCloseStatus::Blocked;
+                    report.reason = "model template retirement incomplete";
+                    close_report_ = report;
+                    in_close_ = false;
+                    return close_report_;
+                }
                 render_runner.Shutdown();
 
                 report.stage = DeviceCloseStage::DestroyDependents;
@@ -390,7 +397,14 @@ namespace hgl
             render_runner.ClearMaterialBatches();
             LogDebug("[ECSContext] Shutdown - material batches cleared");
 
-            render_data.Clear();
+            if (!render_data.Clear())
+            {
+                report.status = DeviceCloseStatus::Blocked;
+                report.reason = "model template retirement incomplete";
+                close_report_ = report;
+                in_close_ = false;
+                return close_report_;
+            }
             render_runner.Shutdown();
 
             // 相机槽拥有者的安全网由 **弱引用** 提供：`CameraSlotGuard` 只持

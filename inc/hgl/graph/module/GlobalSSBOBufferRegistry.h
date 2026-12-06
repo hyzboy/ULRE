@@ -412,6 +412,8 @@ public:
 
     // ---- 模型模板行的代际身份（P2-3）----
 
+    uint64 GetModelTemplateDomain() const { return model_template_slots.GetDomain(); }
+
     /// 行号 → 句柄；不是当前存活模板行（含 0 / 已归还）返回无效句柄。
     ModelTemplateHandle GetModelTemplateHandle(const uint32_t template_id) const
     {

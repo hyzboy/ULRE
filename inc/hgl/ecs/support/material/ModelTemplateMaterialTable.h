@@ -191,6 +191,9 @@ namespace hgl::ecs
         uint32_t GetStaleBindingRejects() const { return stale_binding_rejects; }
 
         void CollectRetiredTemplates();
-        void Clear();
+        // Partial cleanup is possible on failure; failed bindings remain for retry.
+        bool Clear();
+        // The supplied registry must own every retained GPU-row identity.
+        bool Clear(graph::GlobalSSBOBufferRegistry *registry);
     };
 }

@@ -85,7 +85,7 @@ namespace hgl::ecs
 
         bool InitializeDeviceResources(graph::VulkanDevice *device, const AnsiString &world_name);
 
-        void Clear();
+        bool Clear();
         void DestroyEntityData(EntityID id);
 
         // ── 光源行表 ──
