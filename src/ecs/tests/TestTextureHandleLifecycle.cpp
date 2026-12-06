@@ -13,6 +13,11 @@
 // 「先删壳体、后清队列」必然是 use-after-free。T1 从两侧收口：
 // 表侧门禁（在途壳体延迟释放）+ 管理器侧顺序（先排空上传队列，后释放句柄表）。
 //
+// T2（rh4-texture-owner）追加第四类判据：**生产入口一律以句柄交付**。6 个工厂/查询
+// 入口（含表侧同名工厂）不得再返回裸 `TextureAsset*`，`GetTextureAssets` 这类
+// 「直接外露拥有容器」的入口改为只读句柄视图 —— 否则调用方只要把返回值存进字段，
+// 悬空风险就绕过句柄回来了。
+//
 // 运行：`TestTextureHandleLifecycle`，退出码 0 = 全部通过。
 
 #include <hgl/ecs/components/Sprite2DComponent.h>
@@ -254,6 +259,77 @@ namespace
                          "texture_asset_table.ReleaseAll();"),
               "T1 关机顺序：必须先销毁上传队列，再释放纹理句柄表");
     }
+
+    // ── T2（rh4-texture-owner）：生产入口句柄化 ───────────────────────────
+    //
+    // 为什么这里用「源码契约」而不是编译期断言：T2 的交付物**就是签名本身**。若用例
+    // 直接 `TextureHandle h = manager.CreateTextureAsset(...)`，旧实现下整个可执行文件
+    // 编译不过，红态会连带吞掉同批其它用例的证据。因此本用例先在旧实现上**确定地
+    // 运行失败**，实现转绿；实现提交里再补 `static_assert` 把签名永久钉死。
+    void TestProductionEntryHandleContract()
+    {
+        AnsiString src;
+
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/TextureManager.h"), src),
+                   "T2 源码契约：必须能读到 TextureManager 头文件"))
+            return;
+
+        // 6 个生产入口（`ResolveTextureAsset` 本来就是句柄入参，不在改造名单里）
+        Check(src.Contains("TextureHandle CreateTextureAsset"),
+              "T2 契约：CreateTextureAsset 必须返回 TextureHandle");
+        Check(src.Contains("TextureHandle WrapTextureAsset"),
+              "T2 契约：WrapTextureAsset 必须返回 TextureHandle");
+        Check(src.Contains("TextureHandle GetOrCreateRenderTargetAsset"),
+              "T2 契约：GetOrCreateRenderTargetAsset 必须返回 TextureHandle");
+        Check(src.Contains("TextureHandle GetOrCreateTextureArrayAsset"),
+              "T2 契约：GetOrCreateTextureArrayAsset 必须返回 TextureHandle");
+        Check(src.Contains("TextureHandle FindRenderTargetAsset"),
+              "T2 契约：FindRenderTargetAsset 必须返回 TextureHandle");
+
+        // 裸指针返回入口必须彻底消失（不留兼容重载，避免双轨解析）
+        Check(!src.Contains("TextureAsset *CreateTextureAsset"),
+              "T2 契约：不得残留返回裸指针的 CreateTextureAsset");
+        Check(!src.Contains("TextureAsset *WrapTextureAsset"),
+              "T2 契约：不得残留返回裸指针的 WrapTextureAsset");
+        Check(!src.Contains("TextureAsset *GetOrCreateRenderTargetAsset"),
+              "T2 契约：不得残留返回裸指针的 GetOrCreateRenderTargetAsset");
+        Check(!src.Contains("TextureAsset *GetOrCreateTextureArrayAsset"),
+              "T2 契约：不得残留返回裸指针的 GetOrCreateTextureArrayAsset");
+        Check(!src.Contains("TextureAsset *FindRenderTargetAsset"),
+              "T2 契约：不得残留返回裸指针的 FindRenderTargetAsset");
+
+        // 拥有容器不得再外露：只给只读句柄视图 + 计数
+        Check(!src.Contains("GetTextureAssets"),
+              "T2 契约：必须移除暴露拥有容器的 GetTextureAssets");
+        Check(src.Contains("GetTextureAssetHandles"),
+              "T2 契约：必须提供只读句柄视图 GetTextureAssetHandles");
+        Check(src.Contains("GetTextureAssetCount"),
+              "T2 契约：必须提供 GetTextureAssetCount 供诊断/记账");
+    }
+
+    void TestAssetTableHandleContract()
+    {
+        AnsiString src;
+
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/TextureAssetTable.h"), src),
+                   "T2 源码契约：必须能读到 TextureAssetTable 头文件"))
+            return;
+
+        // 表侧工厂同样以句柄交付：装配期需要指针时只能经 ResolveAsset 取临时借用，
+        // 否则「注册即拿到裸指针」会把所有权边界重新打穿。
+        Check(src.Contains("TextureHandle CreateFromFilename"),
+              "T2 契约：CreateFromFilename 必须返回 TextureHandle");
+        Check(src.Contains("TextureHandle GetOrCreateTextureArray"),
+              "T2 契约：GetOrCreateTextureArray 必须返回 TextureHandle");
+        Check(src.Contains("TextureHandle GetOrCreateRenderTarget"),
+              "T2 契约：GetOrCreateRenderTarget 必须返回 TextureHandle");
+        Check(src.Contains("TextureHandle FindRenderTarget"),
+              "T2 契约：FindRenderTarget 必须返回 TextureHandle");
+        Check(src.Contains("TextureHandle WrapTexture"),
+              "T2 契约：WrapTexture 必须返回 TextureHandle");
+        Check(src.Contains("SnapshotHandles"),
+              "T2 契约：表侧必须提供 SnapshotHandles 只读句柄视图");
+    }
 }//namespace
 
 int main()
@@ -266,6 +342,8 @@ int main()
     TestReleaseAllHoldsInFlightAsset();
     TestReleaseAllFreesSettledAssetsOnly();
     TestShutdownOrderContract();
+    TestProductionEntryHandleContract();
+    TestAssetTableHandleContract();
 
     if (g_failed != 0)
     {
