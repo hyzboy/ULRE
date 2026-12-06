@@ -3967,3 +3967,63 @@ rh2 轮次落地），但绑定表从未使用它：
 | bridge | `ctest --test-dir build-bridge -C Debug -R ^TestTemplateBindingIdentity$` | 1/1 通过 |
 | 回归 | `TestPrimitiveHandleLifecycle` / `TestDeferredRetirementQueue` | 2/2 通过 |
 | 基线 | `TestMultiMaterialModelTemplate` | 构建通过；运行 SEGFAULT 为改造前既有失败（321 项基线已记录），本步未引入新失败 |
+
+## 65. rh5-template-links：旧语义行号不得在注册表就绪后继续生效
+
+### 65.1 缺陷
+
+`GPUModelRefComponent` 的权威身份是 `ModelTemplateHandle`，但保留了一条旧语义回退
+`legacy_template_id`：绑定发生在拿不到注册表的时候（离屏装配、无图形上下文的测试），
+那时无法把行号升级成可失效的身份，只能沿用改造前「调用方保证行号有效」的约定。
+
+缺陷在于 `GetTemplateID()` 的实现是**无条件**返回 `legacy_template_id`：
+
+```text
+if (!template_handle.IsValid())
+    return legacy_template_id;
+```
+
+只要当初没升级，这个裸行号就**永远**被当成有效模板 —— 即使注册表随后就绪、该行号早已
+被归还并复用给别的模板。后果与模板行号的其他 ABA 完全一样：静默画成别人的模型。
+
+### 65.2 改动
+
+`inc/hgl/ecs/components/GPUModelRefComponent.h`：
+
+- 新增三态判据 `LegacyTemplateDecision { UseLegacyID, UseResolvedID, NoTemplate }` 与
+  纯函数 `DecideLegacyTemplate(legacy_id, registry_available, upgraded_handle)`：
+  · 无注册表 ⇒ 沿用旧行号（离屏/测试，与改造前逐字一致）；
+  · 有注册表且行号能升级为身份 ⇒ 按身份解析；
+  · 有注册表但升级失败（行号已归还/从未登记）⇒ **无模板**，该实体跳过；
+- 新增 `UsesLegacyTemplateID()` 诊断（非 0 ⇒ 有绑定从未升级）。
+
+`src/ecs/components/GPUModelRefComponent.cpp`：
+
+- `GetTemplateID()` 改为先尝试 `GetModelTemplateHandle(legacy_template_id)`，再走三态判据；
+  `NoTemplate` 时返回 `kInvalidModelTemplateID`。
+
+### 65.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 彻底删除旧语义字段 | 需先把「无注册表也能装配」的路径改掉 | 离屏装配与无图形上下文的测试仍依赖它；本步只堵住「注册表已就绪仍用裸行号」 |
+| 模板行退休的 `+3` 帧启发式 | `rh7-template-retire` | 本步只判别取值来源，不改退休时机 |
+| 模板绑定表的键身份化 | 见 §64 边界（12 处消费点） | 与本步互补：§64 判命中真伪，本步判「有没有模板」 |
+
+### 65.4 验收用例
+
+`TestTemplateLinkFallback`（新增，纯 CPU）：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| TL-1 行为 | 无注册表 ⇒ 旧行号（即使能拿到身份也不改来源）；有注册表且能升级 ⇒ 按身份解析；有注册表但升级失败 ⇒ 无模板（不回退裸行号） |
+| TL-3 契约 | 三态判据与纯函数存在；实现先升级再走判据、无模板返回无效行号；`return legacy_template_id;` 只能出现在判据之后 |
+
+### 65.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestTemplateLinkFallback$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestTemplateLinkFallback$` | 1/1 通过 |
+| 回归 | `TestGPUModelComponents` / `TestCullOutputStreamContract` / `TestPrimitiveHandleLifecycle` / `TestTemplateBindingIdentity` | 全通过 |

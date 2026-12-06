@@ -27,12 +27,28 @@ namespace hgl::ecs
 
     uint32_t GPUModelRefComponent::GetTemplateID() const
     {
+        auto *registry = ResolveTemplateRegistry(owner);
+
         if (!template_handle.IsValid())
-            return legacy_template_id;
+        {
+            // 旧语义行号（rh5-template-links）：注册表就绪后必须先升级为身份，
+            // 绝不能继续把可能已被复用的裸行号当成有效模板。
+            const ModelTemplateHandle upgraded =
+                registry ? registry->GetModelTemplateHandle(legacy_template_id)
+                         : ModelTemplateHandle();
+
+            switch (DecideLegacyTemplate(legacy_template_id, registry != nullptr, upgraded))
+            {
+                case LegacyTemplateDecision::UseLegacyID:  return legacy_template_id;
+                case LegacyTemplateDecision::UseResolvedID: return registry->ResolveModelTemplateID(upgraded);
+                case LegacyTemplateDecision::NoTemplate:    break;
+            }
+
+            return graph::ssbo::kInvalidModelTemplateID;
+        }
 
         // 句柄路径：每次解析。行号被归还/复用后解析返回 0 ⇒ 本实体不画，
         // 而不是拿旧行号去画成别人的模型（ABA）。
-        auto *registry = ResolveTemplateRegistry(owner);
         if (!registry)
             return graph::ssbo::kInvalidModelTemplateID;
 

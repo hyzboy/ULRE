@@ -43,6 +43,43 @@ namespace hgl::ecs
         bool automatically_normalized = false; ///< Collector owns the primitive-to-template binding.
 
     public:
+        /**
+         * 「无句柄时怎么取值」的判据结果（rh5-template-links）。
+         *
+         * 旧实现无条件返回 `legacy_template_id`：只要当初绑定时拿不到注册表，这个裸行号
+         * 就**永远**被当成有效模板 —— 即使注册表已经就绪、行号早已被归还复用。
+         * 判据改成三态：
+         *   · `UseLegacyID`   —— 当前仍拿不到注册表（离屏装配/无图形上下文的测试）：
+         *                        沿用改造前「调用方保证行号有效」的约定；
+         *   · `UseResolvedID` —— 注册表可用且该行号能升级为身份：按身份解析；
+         *   · `NoTemplate`    —— 注册表可用但行号解析不出身份（已被归还/从未登记）：
+         *                        视为无模板、该实体跳过（fail-closed）。
+         */
+        enum class LegacyTemplateDecision : uint8_t
+        {
+            UseLegacyID = 0,
+            UseResolvedID,
+            NoTemplate,
+        };
+
+        /// 纯判据（不碰注册表）：输入是「注册表是否可用」与「行号能否升级为身份」
+        static LegacyTemplateDecision DecideLegacyTemplate(const uint32_t legacy_id,
+                                                           const bool registry_available,
+                                                           const ModelTemplateHandle upgraded_handle)
+        {
+            if (!registry_available)
+                return LegacyTemplateDecision::UseLegacyID;
+
+            return upgraded_handle.IsValid() ? LegacyTemplateDecision::UseResolvedID
+                                             : LegacyTemplateDecision::NoTemplate;
+        }
+
+        /// 是否仍停留在旧语义行号（诊断：非 0 说明有绑定从未升级为身份）
+        bool UsesLegacyTemplateID() const
+        {
+            return !template_handle.IsValid() && legacy_template_id != 0u;
+        }
+
         /// 模板行号（**每次解析**）：句柄失效 / 无注册表 ⇒ `kInvalidModelTemplateID`。
         uint32_t GetTemplateID() const;
 
