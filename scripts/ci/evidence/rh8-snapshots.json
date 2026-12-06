@@ -1,0 +1,97 @@
+{
+  "task": "rh8-snapshots",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "742677029945e4bd09a2dd5be79315196a6e58a0",
+  "prerequisites": [
+    {
+      "id": "rh8-lifecycle-metrics",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-lifecycle-metrics.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "借用归还点不得逐次发布，必须由帧边界统一重读",
+      "evidence": "RefreshAll() 按已登记发布者的槽表重读统计；GraphicsContext::DrainDeferredResources 在所有推迟收割之后调用它。SS-1 断言归还后账本 pending_releases 仍为 0 而槽表真实计数为 1（证明没人在归还点发布），RefreshAll 后账本读到 1 与借用归还次数",
+      "status": "met"
+    },
+    {
+      "item": "快照必须是同一时刻的状态：多发布者各自重读而不是各推各的旧行",
+      "evidence": "Publisher 保存重读凭据（槽表地址、bytes_per_slot、按类型实例化的 refresh），RefreshAll 遍历全部已登记发布者重读并重建受影响大类。SS-2 断言只改第二张表不发布时账本仍是旧聚合值，RefreshAll 后聚合 live 由 2 降为 1 且两个发布者都参与重读",
+      "status": "met"
+    },
+    {
+      "item": "重读与发布的行填充必须同一份实现，不得两处口径漂移",
+      "evidence": "行填充收成静态模板 FillRow，PublishFor 与 RefreshPublisher 共用；RefreshPublisher 通过 Publisher 里登记的 refresh 函数指针按 Tag/Payload 还原槽表类型。SS-1 与 SS-2 的读数与发布路径读数逐字段一致（同一 FillRow）",
+      "status": "met"
+    },
+    {
+      "item": "注销后不得被重读复活，且快照是否存在必须可观察",
+      "evidence": "Unpublish 清空 slots/refresh/bytes_per_slot；SS-3 断言注销后重读发布者数不增加且该行保持清空。新增 GetRefreshAllCount() 与 GetRefreshablePublisherCount()，SS-1 断言重读计数自增、登记过的发布者参与重读；协议顶层追加 snapshot_refresh_count 与 snapshot_refreshable_publishers",
+      "status": "met"
+    },
+    {
+      "item": "帧边界收口顺序不变：先收割再取快照",
+      "evidence": "RefreshAll 在 DrainDeferredTargets/DrainDeferredDestroy 之后调用；SS-1 断言收割后再次 RefreshAll 时 pending_releases 归零且 deferred_released 进账本。TestDeferredDrainWiring 在 Debug 与 bridge 两配置均通过，确认收口时机未被改变",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceTelemetryLedger.h",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/ecs/tests/TestResourceTelemetryLedger.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：既有 46 项加新增 SS-1..SS-3（归还点不发布而槽表计数为 1、RefreshAll 读到真实计数、收割后归零、两发布者均被重读、注销后不再参与）全部通过"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 ResourceTelemetryLedger.h 改动后的第二配置验证"
+    },
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "协议契约：resource.get_metrics 顶层新增两个快照字段后既有字段不变。该目标只在 ULRE_ENABLE_DEBUG_BRIDGE=ON 时存在（协议实现由该开关门控），故只能在 build-bridge 运行"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：帧边界收口（快照必须排在收割之后），确认调用顺序未被改变"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/core/ResourceTelemetryLedger.h",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/ecs/tests/TestResourceTelemetryLedger.cpp",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceTelemetryLedger",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:24:16",
+    "notes": "提交 742677029 之后重建 EXIT=0；ULRE.ECS.Render 与 ULRE.Vulkan 随之重建通过；Debug/bridge 账本测试、bridge 协议测试、Debug 与 bridge 的 DrainWiring 回归均通过。"
+  },
+  "notes": "本步只把「读数什么时候取」做对，不改字段口径（沿用 B0.4 冻结）。刻意不在借用归还点发布：那是热路径，代价随借用次数线性增长；全量重读每个发布者只有一次 GetStats（O(1)，上限 64）。受影响 kind 的增量重读属可后续优化项；实体级快照归 rh8-dangling-audit（需要 world 访问）；schema 版本化归 rh9-schema。"
+}

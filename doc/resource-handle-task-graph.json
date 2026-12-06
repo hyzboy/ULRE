@@ -929,7 +929,8 @@
       "kind": "implementation",
       "prerequisites": [
         "rh8-lifecycle-metrics"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh8-reference-snapshot",
