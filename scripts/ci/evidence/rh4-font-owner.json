@@ -1,0 +1,47 @@
+{
+  "task": "rh4-font-owner",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "a50e111d381f58db91d68b0b656fbf1eb32b0aee",
+  "prerequisites": [
+    { "id": "rh2-dependencies", "status": "done", "evidence": "scripts/ci/evidence/rh2-dependencies.json", "commit": "0ab95f45c" },
+    { "id": "rh2-registry-commit", "status": "done", "evidence": "scripts/ci/evidence/rh2-registry-commit.json", "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json", "commit": "975ce49dd68d9da1c267039e97635d6767e2e081" }
+  ],
+  "acceptance": [
+    { "item": "注册往返：缓存命中/新建都给出可解析的代际身份，键仍是 Font 值结构", "evidence": "correction §43.2/§43.4：Font->FontHandle 索引 + GenerationalSlotMap 身份表；F1 断言两条身份互异、解析到登记对象、反查同一身份、存活数为 2", "status": "met" },
+    { "item": "失败回滚：创建失败不缓存空值；身份分配失败销毁新建；登记冲突交回槽位", "evidence": "correction §43.4 F2 TestCacheSourceContract：if(!source) 分支直接返回、if(!handle.IsValid()) 分支 delete source; 回滚、登记冲突分支含 ReleaseSlot(handle, handed) 与 delete handed;", "status": "met" },
+    { "item": "关闭/重建：单条关闭与整域关闭后旧句柄必然失效，同址重建不串用", "evidence": "correction §43.4 F1：ReleaseSlot 后句柄失效、Peek 失败；重建身份不等于任一旧身份，若复用槽位则代际必须改变；F2 整域关闭走 TryClose + TakeAllAlive", "status": "met" },
+    { "item": "借用保活：借用期间物理销毁推迟，载荷在归还后才交出", "evidence": "correction §43.4 F1：借用期 ReleaseSlot 返回 DeferredUses、handed 为空、身份立即失效但载荷仍可读；借用退出后 TakePendingReleased 交出载荷", "status": "met" },
+    { "item": "跨域/独立注册域：缓存绑定自己的 Font 注册域，关闭可判定", "evidence": "correction §43.4 F2：BindDomainOnce 含 CpuOnly(ResourceKind::Font)；F3 断言别名使用 FontSourceTag", "status": "met" },
+    { "item": "兼容入口不破坏既有调用方：AcquireFontDataSource 仍返回裸指针，但经身份层取用", "evidence": "correction §43.4 F2：AcquireFontDataSource(const Font&) 体内首句为 AcquireFontSourceHandle(f)，裸指针仅由诊断解析给出；全量 69 项资源测试回归通过", "status": "met" }
+  ],
+  "sources": [
+    "inc/hgl/graph/font/FontSource.h",
+    "src/SceneGraph/font/FontDataSourceManage.cpp",
+    "src/ecs/tests/TestFontSourceOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    { "name": "TestFontSourceOwnership", "command": "ctest --test-dir build -C Debug -R ^TestFontSourceOwnership$ --timeout 300 --output-on-failure", "exit_code": 0, "passed": true, "skipped": false, "notes": "Debug：F1 行为 22 项 + F2 契约 12 项 + F3 头文件 7 项，全部通过（纯 CPU）" },
+    { "name": "TestFontSourceOwnership", "command": "ctest --test-dir build -C Release -R ^TestFontSourceOwnership$ --timeout 300 --output-on-failure", "exit_code": 0, "passed": true, "skipped": false, "notes": "Release：同一目标重建后全部通过" },
+    { "name": "TestFontSourceOwnership", "command": "ctest --test-dir build-bridge -C Debug -R ^TestFontSourceOwnership$ --timeout 300 --output-on-failure", "exit_code": 0, "passed": true, "skipped": false, "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：同一目标重建后全部通过" },
+    { "name": "TestPipelineHandleLifecycle", "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure", "exit_code": 0, "passed": true, "skipped": false, "notes": "Debug：同层句柄代际校验回归" }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/font/FontSource.h",
+    "src/SceneGraph/font/FontDataSourceManage.cpp",
+    "src/ecs/tests/TestFontSourceOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestFontSourceOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T18:17:23",
+    "notes": "提交 a50e111d3 后重建 EXIT=0；Debug/Release/bridge 三配置 TestFontSourceOwnership 逐项 ctest 全过；全量资源测试（Debug，69 项）100% 通过。"
+  },
+  "notes": "原 FontStorage 以 Font->FontDataSource* 缓存：无销毁点（进程级泄漏）、RefAcquire 被注释、创建失败仍缓存 nullptr（瞬时失败固化为永久不可用）。改为 Font->FontHandle 索引 + GenerationalSlotMap 身份表 + 独立 Font 注册域；三种失败回滚；新增借用/单条关闭/整域关闭/推迟收割；兼容裸指针入口经身份层，消费者迁移归 rh4-text-font。进程退出自动关闭接线未强挂到 GraphicsContext（字体缓存是进程级），由 rh4-text-font 处理。"
+}
