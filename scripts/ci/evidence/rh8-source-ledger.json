@@ -8,7 +8,7 @@
       "id": "rh2-core-gate",
       "status": "done",
       "evidence": "scripts/ci/evidence/rh2-core-gate.json",
-      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+      "commit": "1edb382e0530122a5e8abf9f7f33588f3375aacb"
     }
   ],
   "acceptance": [
