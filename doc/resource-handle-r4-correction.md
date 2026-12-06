@@ -2076,3 +2076,72 @@ on_complete 在表清空后才到」这一时刻序，应在 `GpuUploadQueue` �
 2. **源码契约 needle 子串碰撞**：`"assets.Add(asset)"` 同时匹配 `deferred_assets.Add(asset)`
    （任何以 `assets` 结尾的容器名都会碰撞）⇒ 计数 2 误判。改用前导空格 `" assets.Add(asset)"`
    区分（`deferred_assets` 以 `_` 紧邻 `assets` 故不匹配）。几何模板无此问题因其保活容器名不同。
+
+## 32. rh4-shader-program：program 级缓存身份与归还语义
+
+### 32.1 现状核对：缓存键已非裸地址，缺口在归还路径
+
+inventory 记载的「以裸地址作缓存键（同址重建误命中）」在源码复核时**已不成立**：
+`ShaderProgramManager` 的 program 级缓存（`shader_program_cache`）以
+`mtl::ShaderProgramKey`（两个 stage 摘要 + link 契约摘要）派生名称为键，
+变体缓存（`variant_program_cache`）存 `uint64 变体键 → mtl::ShaderProgramKey`，
+**存键不存指针**；`ShaderProgramID` 来自 `AutoIdObjectManager`，`id_count` 只增不复用。
+
+实际缺口出现在**归还路径**：
+
+- `Release(ShaderProgram *mtl)` 只做 `rm_material.Release(mtl)`（默认 `zero_clear=false`），
+  既不摘 `shader_program_cache`，也不在引用计数归零时注销。
+- 后果：同一 program key 后续 `AcquireShaderProgram` 仍会命中缓存，把**已交出所有权**
+  的实例继续发给调用方；引用计数归零的条目还留在 `rm_material` 里，
+  可被 `GetShaderProgram(id)` 重新解析——存在「已释放又被复活」的窗口，
+  且与 `Destroy()` 的终态分叉（`Destroy` 摘缓存 + `zero_clear=true`）。
+
+`Release` 在仓库内当前无调用者（`Destroy` 有：`LineRenderPipeline` /
+`SimpleLineRenderPipeline`），属**健全性缺陷**而非活跃故障——但仍必须收口，
+否则任何新增归还路径都会制造悬垂/复活。
+
+### 32.2 改动（单点，语义收敛）
+
+`inc/hgl/graph/module/ShaderProgramManager.h`：
+
+- `Release(ShaderProgram*)` 改为：`if(!mtl) return;` → `shader_program_cache.Remove(mtl->GetProgramKey())`
+  → `rm_material.Release(mtl, true)`。**先摘缓存后释放**，且引用计数归零即销毁并注销。
+- `Destroy(ShaderProgram*)` 直接委托 `Release(mtl)`，两者同终态、单实现，
+  避免将来只改一边再次分叉。
+- 既有调用点语义不变：`Destroy` 前后行为逐字等价（同一摘除 + 同一 `zero_clear=true`）。
+
+### 32.3 边界声明（本步不做，归后续节点）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| `ShaderProgram` 句柄化（对外只发句柄 + 借用） | rh7-program-retire 前置复核 | 本节点不引入新句柄类型：program 生命周期仍随 manager，身份由 link 键 + 单调 id 保证 |
+| `variant_program_cache` 反向索引 | 无需 | 变体键命中后再查 link 缓存，`Remove` 即自然 miss（既有设计） |
+| `GraphicsContext` 域普查接线 | 普查接线延后（几何/模型先例） | 本步不改 `GraphicsContext.cpp` 编排 |
+| 管线（`VkPipeline`）创建/销毁 | rh4-graphics-pipeline / rh4-compute-pipeline | 本步只收口 program 对象身份 |
+
+### 32.4 验收用例（SP 系列，`TestShaderProgramOwnership`，纯 CPU 无设备）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| SP-1 `TestCacheRoundTrip` | Add → `Find(key)` / `FindName(key.ToString())` 同一对象；同键重复 `Add` 返回 false 且不覆盖、计数不变 |
+| SP-2 `TestRemoveLeavesNoStale` | `Remove` 后查不到、计数归零；同键重登记返回**新**对象而非旧对象（旧实例不被「同键」复活） |
+| SP-3 `TestKeyIsolation` | 两键各自独立；摘 A 不影响 B；键名不同 |
+| SP-4 `TestIdentityComesFromKeyNotAddress` | 同一指针挂两个不同键可共存（未按地址去重）；同键换地址后解析到新地址、另一键不变 |
+| SP-5 `TestIdentityIsMonotonic` | `AutoIdObjectManager` 注销后新对象拿新 id（`id_count` 单调），旧 id 不再解析（同址重建 ABA 守卫） |
+| SP-6 `TestOwnerSourceContract` | hdr：`Release` 体内先 `shader_program_cache.Remove(`、后 `rm_material.Release(mtl, true)` 且顺序钉死、摘缓存仅一处、`Destroy` 委托；`rm_material.Add(` 唯一入表点；无 `UnorderedMap<ShaderProgram *` / `<void *` 键；`variant_program_cache` 值为 `mtl::ShaderProgramKey`；cpp：两缓存各清空一次、`rm_material.Clear()` 一次、`shader_program_cache.Add(` 唯一写入点 |
+
+测试落地两个要点（供后续节点参照）：
+
+1. **引用计数口径**：`Get(id)` 会 `++ref_count`，用 `Get` 核对身份会让随后
+   `Release(id, true)` 返回 1 而非 0（不注销）。身份核对用 `Find(id)`（不增计数）。
+2. **无日志 sink 时的定位**：GLog 输出在未初始化 sink 的测试进程里不可见，
+   故 `Check` 记录阶段号、失败时 `main` 以**阶段号**作退出码，ctest 只看非零。
+
+### 32.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestShaderProgramOwnership$` | 1/1 通过（53 项断言全过；另有 1 项「读源码失败」早退断言未触发） |
+| Release | `ctest --test-dir build -C Release -R ^TestShaderProgramOwnership$` | 1/1 通过 |
+| bridge | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
+| 回归 | `TestPipelineHandleLifecycle`（Debug）、`TestMaterialVariantTable`（Debug） | 1/1、1/1 通过 |

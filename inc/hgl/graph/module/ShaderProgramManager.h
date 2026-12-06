@@ -98,9 +98,13 @@ public: //Get
 
 public: //Release
 
-    void Release(ShaderProgram *mtl) { rm_material.Release(mtl); }
-
-    void Destroy(ShaderProgram *mtl)
+    /// 归还一次引用，并让该 program 不再作为缓存命中对象对外发放。
+    ///
+    /// 必须先摘缓存再释放：`shader_program_cache` 的键是 program link 键，
+    /// 若只做引用计数归还，同一 program key 后续 `AcquireShaderProgram` 仍会
+    /// 命中缓存，把已经交出所有权的实例继续发给调用方——与 `Destroy` 的终态
+    /// 分叉。摘除后引用计数归零即销毁并注销，不存在「已释放又被复活」的窗口。
+    void Release(ShaderProgram *mtl)
     {
         if (!mtl)
             return;
@@ -109,6 +113,9 @@ public: //Release
 
         rm_material.Release(mtl, true);
     }
+
+    /// 与 `Release` 同终态，保留名字供「显式销毁」语义的调用方使用。
+    void Destroy(ShaderProgram *mtl) { Release(mtl); }
 
 public: // Override Release from GraphModule - cleanup all resources
 
