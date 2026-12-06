@@ -483,7 +483,8 @@
         "rh4-graphics-pipeline",
         "rh4-recipe-consumers",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-buffer-refs",

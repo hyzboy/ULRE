@@ -1,0 +1,131 @@
+{
+  "task": "rh4-batches-keys",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "90a45dccdcaa3724cd0b7bb452b559639cf5121e",
+  "prerequisites": [
+    {
+      "id": "rh4-compute-pipeline",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-compute-pipeline.json",
+      "commit": "03418d1e7b53f6e6fd8f23468e8a2d30796e26a4"
+    },
+    {
+      "id": "rh4-graphics-pipeline",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-graphics-pipeline.json"
+    },
+    {
+      "id": "rh4-recipe-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-recipe-consumers.json",
+      "commit": "839fe83ec29902a426542c8f59f7c19a2af4d7d0"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "批键不得只用裸指针作身份：同一指针的不同代必须是不同的键",
+      "evidence": "ShaderProgramPipelineKey 新增 pipeline_handle 与 depth_prepass_pipeline_handle，两者进入 operator==、operator< 与 ShaderProgramPipelineKeyHash。BK-1 断言同指针不同句柄的两个键不判等、哈希不同、可分序；指针与句柄都相同才判等；无句柄的旧路径保持纯指针语义。BK-3 对三个键两两断言小于互斥、与判等一致、自比等价",
+      "status": "met"
+    },
+    {
+      "item": "键的管线身份必须能向通道核对，且主/深预两条走同一判据",
+      "evidence": "VKRenderPass 新增 IsPipelineCurrent(handle, expected)，实现为 ResolvePipeline(handle)==expected，无句柄时返回 true 沿用旧语义。ShaderProgramPipelineKey::IsCurrent(pass) 对主管线与深度预通道管线各调一次同一函数。BK-4 断言通道暴露该判据、其实现是解析结果与缓存值比较、键的两条管线都调它",
+      "status": "met"
+    },
+    {
+      "item": "批计划重放必须在建批之前逐键核对，陈旧时整份计划作废",
+      "evidence": "MaterialBatchPlanCache::TryReplay 新增本帧通道参数，在建任何 MaterialBatch 之前遍历 slot.batches 调 key.IsCurrent(render_pass)，任一不成立即 Reset() 并计未命中。BK-4 断言 IsCurrent 的偏移小于 new MaterialBatch 的偏移（核对在建批之前），且 TryReplay 体内 Reset 出现在建批之后的位置之外（作废路径存在）",
+      "status": "met"
+    },
+    {
+      "item": "计划槽的通道引用不得被类型擦除",
+      "evidence": "Slot::render_pass 由 const void * 改为 const graph::RenderPass *，Find/Acquire 同步改签名。BK-4 断言头文件中存在强类型声明且不再出现 const void * render_pass；生产路径断言 Acquire(current_render_pass) 存在、static_cast<const void *>(current_render_pass) 已消失",
+      "status": "met"
+    },
+    {
+      "item": "生产路径建键与重放都经过通道，且拓扑快照的批身份包含管线身份",
+      "evidence": "RenderBatchPipeline 建键改用带通道的构造器（首参 current_render_pass），重放调用传入 *current_render_pass，无当前通道时不重放。MainFrameTopologySnapshot 的批身份折叠加入 pipeline_handle 的两个字。BK-4 对这三处逐条断言；BK-2 在真实槽表上断言释放后同址重建会换代、旧身份解析为空、陈旧键与当前键不同",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKRenderPass.h",
+    "inc/hgl/ecs/core/render/ShaderProgramPipelineKey.h",
+    "inc/hgl/ecs/support/pipeline/MaterialBatchPlanCache.h",
+    "src/ecs/support/pipeline/MaterialBatchPlanCache.cpp",
+    "src/ecs/support/pipeline/RenderBatchPipeline.cpp",
+    "src/ecs/support/storage/MainFrameTopologySnapshot.cpp",
+    "src/ecs/tests/TestBatchPlanKeys.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestBatchPlanKeys",
+      "command": "ctest --test-dir build -C Debug -R ^TestBatchPlanKeys$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：BK-1 键身份（同指针不同句柄不判等/哈希不同/可分序、相等键互不小于、无句柄保持纯指针语义）、BK-2 陈旧判定（真实槽表释放后同址重建换代、旧身份解析为空、陈旧键与当前键不同）、BK-3 严格弱序两两比较、BK-4 源码契约全部通过"
+    },
+    {
+      "name": "TestBatchPlanKeys",
+      "command": "ctest --test-dir build -C Release -R ^TestBatchPlanKeys$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过，确认键的身份比较不是靠 Debug 断言宏"
+    },
+    {
+      "name": "TestBatchPlanKeys",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBatchPlanKeys$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 ShaderProgramPipelineKey.h、MaterialBatchPlanCache.h、VKRenderPass.h 改动后的第二配置验证"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：管线缓存值的代际校验，与本次键身份改动同面"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：通道身份与管线独立销毁入口（IsPipelineCurrent 依赖的 ResolvePipeline 语义）"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/VKRenderPass.h",
+    "inc/hgl/ecs/core/render/ShaderProgramPipelineKey.h",
+    "inc/hgl/ecs/support/pipeline/MaterialBatchPlanCache.h",
+    "src/ecs/support/pipeline/MaterialBatchPlanCache.cpp",
+    "src/ecs/support/pipeline/RenderBatchPipeline.cpp",
+    "src/ecs/support/storage/MainFrameTopologySnapshot.cpp",
+    "src/ecs/tests/TestBatchPlanKeys.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBatchPlanKeys",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:05:28",
+    "notes": "提交 90a45dccd 之后重建 EXIT=0；build Debug、build Release、build-bridge Debug 三套 ctest 均通过；ULRE.ECS.Render 与 ULRE.WorldAssembly 随改动重建通过。"
+  },
+  "notes": "缺陷与 rh5-bindless-slots 同类：身份被地址冒充。管线已有代际身份，但批键仍只比指针，而本批新增的独立销毁入口让「同址换管线」成为可能路径。修法分两层：键里带上身份（同指针不同代即不同键），重放前再向通道核对（身份仍指向同一根管线），缺任一层都可能命中陈旧计划。IsPipelineCurrent 收成单点是为了避免两处校验口径不一致。未覆盖：ShaderProgram 仍是裸指针入键（无单条释放入口，暂无 ABA 面，归 rh7-program-retire）；谁在何时淘汰跨帧管线归 rh7-pass-retire；GPU 在飞保活归 rh6-*。TestMultiMaterialModelTemplate 的 SEGFAULT 是改造前既有失败（321 项基线记录过），与本步无关。"
+}
