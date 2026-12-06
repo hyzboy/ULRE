@@ -182,22 +182,19 @@ namespace hgl::ecs
         }
     }
 
-    uint32 EnvironmentSystem::LoadSkyTexture(const OSString &uri, uint32 *mip_out, const graph::Texture **tex_out)
+    bool EnvironmentSystem::LoadSkyTexture(const OSString &uri, SkyTextureBinding *binding_out)
     {
-        if (mip_out)
-            *mip_out = 0;
-
-        if (tex_out)
-            *tex_out = nullptr;
+        if (binding_out)
+            *binding_out = SkyTextureBinding{};
 
         if (uri.IsEmpty())
-            return 0;
+            return false;
 
         auto *gc = ResolveGraphicsContext();
         if (!gc)
         {
             GLogError(u8"[EnvironmentSystem] 没有图形上下文，无法装载天空贴图");
-            return 0;
+            return false;
         }
 
         auto *texture_manager = gc->GetTextureManager();
@@ -205,7 +202,7 @@ namespace hgl::ecs
         if (!texture_manager || !bindless)
         {
             GLogError(u8"[EnvironmentSystem] TextureManager / BindlessTextureManager 不可用");
-            return 0;
+            return false;
         }
 
         const U8String u8_uri = ToU8String(uri);
@@ -229,23 +226,34 @@ namespace hgl::ecs
         if (!texture)
         {
             GLogError(u8"[EnvironmentSystem] 天空贴图装载失败：%s", u8_uri.c_str());
-            return 0;
+            return false;
         }
+
+        // 槽号不是身份（可被退休后重发），`unique_id` 才是。两者一起记：
+        //   身份相同、槽号变了 ⇒ 说明这张图曾被注销又重注册，旧的 env_tex 数字已失效。
+        const uint64 unique_id = texture->GetUniqueID();
 
         const uint32 handle = bindless->RegisterTexture(texture);
         if (handle == 0)
         {
             GLogError(u8"[EnvironmentSystem] 天空贴图 bindless 注册失败：%s", u8_uri.c_str());
-            return 0;
+            return false;
         }
 
-        if (mip_out)
-            *mip_out = texture->GetMipLevel();
+        if (SkyTextureBinding *prev = binding_out;
+            prev && IsBindingCurrent(*prev, unique_id) && prev->bindless != handle)
+        {
+            GLogWarning(u8"[EnvironmentSystem] 天空贴图槽号已被重新分配（旧 %u → 新 %u，%s）："
+                        u8"上一帧写进 env_tex 的槽号已失效",
+                        prev->bindless, handle, u8_uri.c_str());
+        }
 
-        if (tex_out)
-            *tex_out = texture;
+        binding_out->unique_id = unique_id;
+        binding_out->bindless  = handle;
+        binding_out->mips      = texture->GetMipLevel();
+        binding_out->format    = texture->GetFormat();
 
-        return handle;
+        return true;
     }
 
     void EnvironmentSystem::SetDefaultSkyGradientSH()
@@ -558,23 +566,25 @@ namespace hgl::ecs
             return false;
         }
 
-        uint32 irradiance_handle = 0;
-        uint32 prefilter_handle  = 0;
-        uint32 brdf_lut_handle   = 0;
-        uint32 prefilter_mips    = 0;
-
         if (sky_config.HasIBLData())
         {
-            irradiance_handle = LoadSkyTexture(sky_config.irradiance_texture, nullptr, &sky_irradiance_tex);
-            prefilter_handle  = LoadSkyTexture(sky_config.prefilter_texture, &prefilter_mips, &sky_prefilter_tex);
-            brdf_lut_handle   = LoadSkyTexture(
+            // 先清旧绑定：任何一张装载失败都会走 DestroySkyEnvironment，不能让上一次
+            // 热切留下的绑定被当成本次的结果。
+            sky_irradiance_binding = SkyTextureBinding{};
+            sky_prefilter_binding  = SkyTextureBinding{};
+            sky_brdf_lut_binding   = SkyTextureBinding{};
+
+            const bool ok_irradiance = LoadSkyTexture(sky_config.irradiance_texture,
+                                                      &sky_irradiance_binding);
+            const bool ok_prefilter  = LoadSkyTexture(sky_config.prefilter_texture,
+                                                      &sky_prefilter_binding);
+            const bool ok_brdf_lut   = LoadSkyTexture(
                 sky_config.brdf_lut_texture.IsEmpty()
                     ? OSString(OS_TEXT("res/image/brdflut.Tex2D"))
                     : sky_config.brdf_lut_texture,
-                nullptr,
-                nullptr);
+                &sky_brdf_lut_binding);
 
-            if (!irradiance_handle || !prefilter_handle || !brdf_lut_handle)
+            if (!ok_irradiance || !ok_prefilter || !ok_brdf_lut)
             {
                 GLogError(u8"[EnvironmentSystem] IBL 天光贴图未全部就绪");
                 DestroySkyEnvironment();
@@ -585,10 +595,10 @@ namespace hgl::ecs
         // 句柄槽位 x=辐照度 / y=预滤波 / z=BRDF LUT / w=预滤波 mip 级数。
         // w 是 shader 把 roughness 换成 LOD 的唯一依据：lod = roughness × (w-1)，与
         // TexConv 的「第 i 级 = i/(级数-1)」互逆 ⇒ 级数取自贴图自身头部，重烘不用改这里。
-        ambient_env->env_tex = math::Vector4u(irradiance_handle,
-                                              prefilter_handle,
-                                              brdf_lut_handle,
-                                              prefilter_mips);
+        ambient_env->env_tex = math::Vector4u(sky_irradiance_binding.bindless,
+                                              sky_prefilter_binding.bindless,
+                                              sky_brdf_lut_binding.bindless,
+                                              sky_prefilter_binding.mips);
 
         // ── 3. LDR / HDR：只有 "丢了高光动态范围" 的数据才提亮 ──
         bool ldr_enable = (sky_config.ldr == SkyAmbientLDR::On);
@@ -601,11 +611,7 @@ namespace hgl::ecs
 
             if (sky_config.HasIBLData())
             {
-                const VkFormat fmt = sky_irradiance_tex
-                    ? sky_irradiance_tex->GetFormat()
-                    : VK_FORMAT_UNDEFINED;
-
-                ldr_enable = !IsHDRTextureFormat(fmt);
+                ldr_enable = !IsHDRTextureFormat(sky_irradiance_binding.format);
             }
         }
 
@@ -635,7 +641,7 @@ namespace hgl::ecs
             // 显式系数也参与"太阳动了要不要重算"的记账，避免之后的 Update 把它覆盖掉。
             sky_sh_written = true;
         }
-        else if (!irradiance_handle && !prefilter_handle
+        else if (!sky_irradiance_binding.IsBound() && !sky_prefilter_binding.IsBound()
                  && sky_config.mode != SkyMode::Atmosphere)
         {
             SetDefaultSkyGradientSH();      // 既无 IBL 也无显式系数 ⇒ 兜底成解析天空梯度，避免黑球
@@ -646,7 +652,7 @@ namespace hgl::ecs
 
         if (provider.IsEmpty())
         {
-            if (irradiance_handle && prefilter_handle)
+            if (sky_irradiance_binding.IsBound() && sky_prefilter_binding.IsBound())
             {
                 // 立方体与八面体共用同一套句柄语义，只换算法模块名；材质与光照模型一行不改。
                 const U8String u8_prefilter = ToU8String(sky_config.prefilter_texture);
@@ -683,7 +689,7 @@ namespace hgl::ecs
                  sky_config.sky_recipe.IsEmpty() ? "(none)" : sky_config.sky_recipe.c_str(),
                  provider.c_str(),
                  ldr_enable ? 1 : 0,
-                 prefilter_mips);
+                 sky_prefilter_binding.mips);
 
         return true;
     }
@@ -702,8 +708,9 @@ namespace hgl::ecs
         sky_primitive = graph::PrimitiveAsset{};
         sky_variant   = graph::PrimitiveVariant{};
 
-        sky_irradiance_tex = nullptr;
-        sky_prefilter_tex  = nullptr;
+        sky_irradiance_binding = SkyTextureBinding{};
+        sky_prefilter_binding  = SkyTextureBinding{};
+        sky_brdf_lut_binding   = SkyTextureBinding{};
 
         sky_managed     = false;
         sky_sh_written  = false;

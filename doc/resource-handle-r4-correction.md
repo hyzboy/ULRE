@@ -3564,3 +3564,72 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 | bridge | `ctest --test-dir build-bridge -C Debug -R ^TestBatchPlanKeys$` | 1/1 通过 |
 | 回归 | `TestPipelineHandleLifecycle` / `TestRenderPassOwnership` / `TestCullOutputStreamContract` / `TestGPUModelComponents` / `TestMaterialRuntimeTable` | 全通过 |
 | 基线 | `TestMultiMaterialModelTemplate` | SEGFAULT，改造前既有失败（321 项基线里已记录），与本步无关 |
+
+## 59. rh4-environment-refs：环境侧只持身份，不跨帧持裸纹理指针
+
+### 59.1 缺陷
+
+`EnvironmentSystem` 装载天空贴图后把 `const Texture*` 存进成员
+（`sky_irradiance_tex` / `sky_prefilter_tex`），注释写的是「阶段 3 复用」。核查结果：
+
+- 这两个成员在装载之外的调用里**没有任何消费者**（唯一用途是在同一次
+  `SetupSkyEnvironment` 内读格式判断 LDR）⇒ 只提供悬垂风险，没有提供复用收益；
+- 它们违反 T1 契约（`rh4-texture-owner`）的明文要求：「跨帧持有请改持身份
+  并按解析结果 fail-closed」——纹理被 `TextureManager` 释放/重载后，裸指针既不能
+  自证有效，也无从核对；
+- 环境真正写进 GPU 的是**bindless 槽号**（`ambient_env.env_tex`），而槽号会被
+  退休后重新发给别的纹理（§57 的状态机与回收路径）⇒ **槽号不是身份**。原实现既
+  不记录「这个槽号当时是哪张贴图」，也不记录它的格式/级数，热切后无法判断
+  「上一帧写进去的数字是否还指向同一张图」。
+
+### 59.2 改动
+
+`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h`：
+
+- 删除两个跨帧裸指针成员；
+- 新增 `SkyTextureBinding { unique_id, bindless, mips, format }`：身份取
+  `Texture::GetUniqueID()`（进程级单调、**永不复用**），槽号与装载期读到的
+  mip/格式一起记录；
+- 新增单点判据 `IsBindingCurrent(binding, unique_id)`：身份相同且槽有效才算当前。
+  「同槽不同图」不算当前，「同图不同槽」算同一张图（只需刷新槽）；
+- `LoadSkyTexture` 改为回填绑定记录并返回成功与否，**不再交出裸指针**；
+- 新增三枚绑定的只读访问器（诊断 / 热切核对用）。
+
+`src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp`：
+
+- `LoadSkyTexture` 装载后取 `GetUniqueID()`、注册 bindless、写 mip 与格式；
+  若同一张图的槽号被重新分配过（身份相同、`RegisterTexture` 返回不同槽）记一条
+  Warning —— 那意味着上一帧写进 `env_tex` 的数字已失效；
+- `env_tex` 直接由三枚绑定的 `bindless` 与预滤波 `mips` 组成；
+- LDR 判据改读 `sky_irradiance_binding.format`（装载期记录，不再解引用指针）；
+- provider 选择改判 `IsBound()`；`DestroySkyEnvironment` 清空三枚绑定。
+
+### 59.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 天空贴图 bindless 槽的**归还** | 不归还（刻意） | 纹理由 `TextureManager` 按 URI 持有并可能被材质共用；环境不拥有它，注销会替别人销毁登记 |
+| 纹理卸载后自动重注册 | 后续（`rh6-*` 流式） | 本步让「槽号是否仍指向同一张图」可判定，不接管纹理生命周期 |
+| 天空实体的 `PrimitiveAsset`/`PrimitiveVariant` | 本系统拥有 | 非引用，不在本节点范围 |
+| `EnvironmentManager::Profile::ambient_env_ubo` | `EnvironmentManager` 拥有 | 管理器内 `SharedPtr` 承载，无外部裸引用 |
+
+### 59.4 验收用例
+
+`TestEnvironmentRefs`（新增，纯 CPU）：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| ER-1 行为 | 判据看身份：同槽不同身份不算当前；同身份不同槽仍属同一张图；槽无效/未绑定不算当前 |
+| ER-2 行为 | 默认构造即未绑定：身份与槽为 0，不伪造 mip 级数与格式 |
+| ER-3 行为 | 真实槽表上「释放 → 同槽重发」必须换代，旧身份解析为空 ⇒ 槽号不能当身份 |
+| ER-4 契约 | 头文件不再有裸纹理成员；绑定含身份/槽/级数/格式；装载器回填绑定 |
+| ER-5 契约 | 装载写四项、不再交出裸指针；`env_tex` 由绑定组成；销毁清绑定；LDR 判据读装载期格式；provider 选择按 `IsBound()` |
+
+### 59.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestEnvironmentRefs$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestEnvironmentRefs$` | 1/1 通过 |
+| 回归 | `TestCSMIncrementalPass`（唯一引用 `EnvironmentSystem` 的既有测试） | 构建通过；运行失败与其基线一致（321 项基线里已记录为既有失败） |

@@ -6,6 +6,7 @@
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/EnvironmentAssetRegistry.h>
 #include<hgl/graph/ubo/EnvironmentInfo.h>
+#include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
 #include<memory>
 
@@ -52,9 +53,48 @@ namespace hgl
             graph::PrimitiveVariant sky_variant{};
             graph::PrimitiveAsset   sky_primitive{};
 
-            /// 非拥有：由 `TextureManager` 持有，这里只借来看格式 / mip 级数（阶段 3 复用）。
-            const graph::Texture *sky_irradiance_tex = nullptr;
-            const graph::Texture *sky_prefilter_tex  = nullptr;
+        public:
+
+            /**
+             * 一张天空贴图的**引用形态**（rh4-environment-refs）。
+             *
+             * 环境侧原先跨帧保存 `const Texture*`（非拥有裸指针），违反 T1 契约
+             * （「跨帧持有请改持身份并按解析结果 fail-closed」）：纹理被 `TextureManager`
+             * 释放/重载后，那两个指针既不能自证有效，也没有任何消费者 —— 它们唯一的用途
+             * （读格式判断 LDR）发生在装载的同一次调用里。
+             *
+             * 现在只记「哪张贴图 + 它在 bindless 表里的槽 + 该图自身的格式与 mip」：
+             *   · `unique_id` 是 `Texture::GetUniqueID()`（进程级单调，**永不复用**）；
+             *   · `bindless` 是 1-based 槽号，槽号会被回收再分配 ⇒ **槽号不是身份**；
+             *   · 需要纹理对象时当场装/解析并只在本调用内借用，指针不外存。
+             */
+            struct SkyTextureBinding
+            {
+                uint64_t unique_id = 0;                     ///< 纹理唯一身份；0 = 未绑定
+                uint32_t bindless  = 0;                     ///< 1-based bindless 槽；0 = 未注册
+                uint32_t mips      = 0;                     ///< mip 级数（仅预滤波图有意义）
+                VkFormat format    = VK_FORMAT_UNDEFINED;    ///< 装载期读到的格式（LDR 判据）
+
+                bool IsBound() const { return unique_id != 0 && bindless != 0; }
+            };
+
+            /**
+             * 记录下来的绑定是否仍指向**同一张**贴图。
+             *
+             * 只比槽号不够：槽会被退休并重新发给另一张图 ⇒ 同槽号可以是不同的图。
+             * 判据是身份相同且槽有效；槽号变了但身份相同 ⇒ 仍视为同图（只需刷新槽）。
+             */
+            static bool IsBindingCurrent(const SkyTextureBinding &binding, const uint64_t unique_id)
+            {
+                return unique_id != 0 && binding.unique_id == unique_id && binding.bindless != 0;
+            }
+
+        private:
+
+            /// 三张天空贴图的绑定记录（无 IBL 数据时为默认值 = 未绑定）。
+            SkyTextureBinding sky_irradiance_binding;
+            SkyTextureBinding sky_prefilter_binding;
+            SkyTextureBinding sky_brdf_lut_binding;
 
             /// 本次托管的完整配置（阶段 3 的太阳耦合 / SH 重算要回读）。
             SkyEnvironmentConfig sky_config;
@@ -67,9 +107,10 @@ namespace hgl
             graph::EnvironmentManager *ResolveManager();
             graph::GraphicsContext *ResolveGraphicsContext();
 
-            /// 装载单张贴图并按投影形态注册 bindless；失败返回 0。
-            /// `mip_out` 回填实际 mip 级数，`tex_out` 回填非拥有的纹理指针（都可为空）。
-            uint32 LoadSkyTexture(const OSString &uri, uint32 *mip_out, const graph::Texture **tex_out);
+            /// 装载单张贴图并按投影形态注册 bindless。
+            /// 成功时把「身份 + 槽 + mip + 格式」写进 `binding_out`（失败置默认值并返回 false）；
+            /// **不再回填裸指针**：调用方需要纹理对象时当次解析、当次使用。
+            bool LoadSkyTexture(const OSString &uri, SkyTextureBinding *binding_out);
 
             /// 上一次参与 SH 合成的太阳快照（方向 / 颜色 / 强度）：三者都没变就不重算、不标脏。
             math::Vector4f sky_last_sun_dir = math::Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
@@ -96,6 +137,11 @@ namespace hgl
             ~EnvironmentSystem() override;
 
             void SetRenderContext(graph::RenderContext *ctx) { render_context = ctx; }
+
+            /// 三张天空贴图的绑定记录（诊断 / 热切核对用；无 IBL 数据时皆为未绑定）。
+            const SkyTextureBinding &GetSkyIrradianceBinding() const { return sky_irradiance_binding; }
+            const SkyTextureBinding &GetSkyPrefilterBinding()  const { return sky_prefilter_binding; }
+            const SkyTextureBinding &GetSkyBRDFLutBinding()    const { return sky_brdf_lut_binding; }
 
             // 环境光 provider 槽（`ambient_light_provider`）的参数块。
             // 修改后需调用 MarkAmbientEnvDirty()。
