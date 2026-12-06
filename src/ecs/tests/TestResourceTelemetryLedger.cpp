@@ -431,6 +431,57 @@ namespace
         Check(1 == ledger.GetRefreshablePublisherCount(), "PL 只剩存活发布者参与重读");
     }
 
+    // ── NO：空 owner 拒绝（交接复核 ①）─────────────────────────────────────
+    //
+    // `Unpublish(nullptr)` 是空操作，空 owner 的发布者一旦登记就永远无法注销，
+    // 帧边界 `RefreshAll()` 会反复重读一张可能已销毁的槽表。契约：显式 owner
+    // 入口必须在登记前拒绝空 owner，计入 publish_rejected（不静默丢数据），
+    // 且不得扰动已登记的合法发布者；兼容入口（owner=槽表地址）不受影响。
+    void TestNullOwnerRejected()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload a;
+        geo.Acquire(&a);
+
+        ledger.Publish(nullptr, geo);
+
+        Check(0 == ledger.GetPublisherCount(), "NO 空 owner 发布不得登记发布者");
+        Check(0 == ledger.GetRefreshablePublisherCount(), "NO 空 owner 发布不得留下可刷新发布者");
+        Check(1u == ledger.GetPublishRejected(), "NO 空 owner 发布必须计入拒绝（不静默丢数据）");
+
+        ledger.RefreshAll();
+        Check(0u == ledger.Get(ResourceKind::Geometry).live, "NO 空 owner 发布不得产出行数据");
+
+        // 拒绝不得扰动已登记的合法发布者
+        GenerationalSlotMap<PrimitiveAssetTag, Payload> prim;
+        prim.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Primitive)));
+        Payload b;
+        prim.Acquire(&b);
+
+        ledger.Publish(&prim, prim);
+        ledger.RefreshAll();
+        const uint64 live_before = ledger.Get(ResourceKind::Primitive).live;
+
+        ledger.Publish(nullptr, geo);
+        Check(1 == ledger.GetPublisherCount(), "NO 空 owner 被拒后合法发布者必须原样保留");
+        Check(2u == ledger.GetPublishRejected(), "NO 再次空 owner 发布必须再次计入拒绝");
+
+        ledger.RefreshAll();
+        Check(live_before == ledger.Get(ResourceKind::Primitive).live,
+              "NO 空 owner 拒绝不得改变合法发布者的行数据");
+
+        // 兼容入口不受影响，且两类发布者都能精确注销
+        ledger.Publish(geo);
+        Check(2 == ledger.GetPublisherCount(), "NO 兼容入口必须照常登记");
+
+        ledger.Unpublish(&geo);
+        ledger.Unpublish(&prim);
+        Check(0 == ledger.GetPublisherCount(), "NO 注销后发布者表必须清空");
+    }
+
     // ── TH：调试线程读取 × 主线程写入 ───────────────────────────────────────
     //
     // `DebugBridge` 的服务线程在任意时刻调用 `GetSnapshot()`，主线程同时在
@@ -552,6 +603,7 @@ int main()
     TestLifecycleFields();
     TestFrameBoundarySnapshot();
     TestSlotAddressPublisherRevocable();
+    TestNullOwnerRejected();
     TestConcurrentSnapshotRead();
     TestSnapshotRefreshesEveryPublisher();
 

@@ -110,7 +110,7 @@ namespace hgl
 
         Entry     entries[static_cast<int>(ResourceKind::Count)];
         Publisher publishers[kMaxPublishers];
-        uint64    publish_rejected = 0;   ///< 发布者表满被拒次数（不静默丢数据）
+        uint64 publish_rejected = 0;    ///< 发布被拒次数（表满 / 空 owner；不静默丢数据）
         int       refreshable_publishers = 0;   ///< 最近一次 RefreshAll 重读的发布者数
         uint64    refresh_all_count = 0;        ///< RefreshAll 调用次数
 
@@ -263,6 +263,15 @@ namespace hgl
                         const GenerationalSlotMap<Tag, Payload> &slots,
                         const uint64 bytes_per_slot)
         {
+            // 空 owner 的发布者永远无法注销（Unpublish(nullptr) 是空操作），
+            // 登记即留下悬空发布者 ⇒ 必须在触碰发布者表之前拒绝并计数。
+            if (!owner)
+            {
+                hgl::MutexLock guard(&lock);
+                ++publish_rejected;
+                return;
+            }
+
             const int index = static_cast<int>(kind);
 
             if (index <= 0 || index >= static_cast<int>(ResourceKind::Count))
@@ -412,6 +421,7 @@ namespace hgl
          *
          * `owner` 必须是稳定且唯一的地址（通常传注册表 `this`），同一 owner 重复
          * 推送只更新自己那一行；`Unpublish(owner)` 用于注销。
+         * 空 owner 被拒绝并计入 publish_rejected —— 无法注销的发布者不得登记。
          *
          * 注销必须发生在槽表内存失效之前：发布者登记的是槽表地址（重读凭据），
          * 账本无法得知该地址何时被释放。
