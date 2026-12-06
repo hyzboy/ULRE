@@ -56,15 +56,157 @@ namespace hgl
         struct Entry
         {
             Row  row;
+            uint32 peak = 0;        ///< 聚合峰值：跨发布者、跨时间的最大 simultaneous live
             bool used = false;
         };
 
-        Entry entries[static_cast<int>(ResourceKind::Count)];
+        /// 单个发布者最近一次推送的原始行。
+        ///
+        /// 同一 `ResourceKind` 可能有多个发布者（例如每个 RenderPass 各有一张
+        /// 管线槽表）。旧实现直接按 kind 覆盖，后发的把先发的顶掉，账本显示的
+        /// live 只是「最后一个通道」的数。这里按键登记，读取时再聚合。
+        struct Publisher
+        {
+            const void  *owner = nullptr;
+            ResourceKind kind  = ResourceKind::Invalid;
+            Row          row;
+            bool         used  = false;
+        };
+
+        static constexpr int kMaxPublishers = 64;
+
+        Entry     entries[static_cast<int>(ResourceKind::Count)];
+        Publisher publishers[kMaxPublishers];
+        uint64    publish_rejected = 0;   ///< 发布者表满被拒次数（不静默丢数据）
+
+        void Rebuild(const ResourceKind kind)
+        {
+            const int index = static_cast<int>(kind);
+
+            if (index <= 0 || index >= static_cast<int>(ResourceKind::Count))
+                return;
+
+            uint64 live = 0, capacity = 0;
+            uint64 acquired = 0, released = 0;
+            uint64 stale = 0, wrap = 0, rejected = 0, bytes = 0;
+            bool   any = false;
+
+            for (int i = 0; i < kMaxPublishers; ++i)
+            {
+                const Publisher &p = publishers[i];
+
+                if (!p.used || p.kind != kind)
+                    continue;
+
+                any       = true;
+                live      += p.row.live;
+                capacity  += p.row.capacity;
+                acquired  += p.row.total_acquired;
+                released  += p.row.total_released;
+                stale     += p.row.stale_resolve;
+                wrap      += p.row.generation_wrap;
+                rejected  += p.row.rejected;
+                bytes     += p.row.estimated_bytes;
+            }
+
+            Entry &entry = entries[index];
+
+            if (!any)
+            {
+                // 没有发布者了：live/容量归零，但峰值是历史事实，保留可读。
+                entry.row  = Row();
+                entry.row.kind = kind;
+                entry.row.peak = entry.peak;
+                entry.used = (entry.peak != 0);
+                return;
+            }
+
+            entry.used = true;
+
+            entry.row.kind             = kind;
+            entry.row.live             = static_cast<uint32>(live > 0xFFFFFFFFull ? 0xFFFFFFFFull : live);
+            entry.row.capacity         = static_cast<uint32>(capacity > 0xFFFFFFFFull ? 0xFFFFFFFFull : capacity);
+            entry.row.total_acquired   = acquired;
+            entry.row.total_released   = released;
+            entry.row.stale_resolve    = stale;
+            entry.row.generation_wrap  = wrap;
+            entry.row.rejected         = rejected;
+            entry.row.estimated_bytes  = bytes;
+
+            if (entry.row.live > entry.peak)
+                entry.peak = entry.row.live;
+
+            entry.row.peak = entry.peak;
+        }
+
+        template<typename Tag, typename Payload>
+        void PublishFor(const void *owner, const ResourceKind kind,
+                        const GenerationalSlotMap<Tag, Payload> &slots,
+                        const uint64 bytes_per_slot)
+        {
+            const int index = static_cast<int>(kind);
+
+            if (index <= 0 || index >= static_cast<int>(ResourceKind::Count))
+                return;
+
+            const auto stats = slots.GetStats();
+
+            Publisher *free_slot = nullptr;
+            Publisher *target    = nullptr;
+
+            for (int i = 0; i < kMaxPublishers; ++i)
+            {
+                Publisher &p = publishers[i];
+
+                if (!p.used)
+                {
+                    if (!free_slot)
+                        free_slot = &p;
+                    continue;
+                }
+
+                if (p.owner == owner && p.kind == kind)
+                {
+                    target = &p;
+                    break;
+                }
+            }
+
+            if (!target)
+            {
+                if (!free_slot)
+                {
+                    ++publish_rejected;   // 表满：宁可报错也不覆盖别人的行
+                    return;
+                }
+
+                target        = free_slot;
+                target->used  = true;
+                target->owner = owner;
+                target->kind  = kind;
+                target->row   = Row();
+            }
+
+            target->row.kind            = kind;
+            target->row.live            = stats.live_count;
+            target->row.capacity        = stats.slot_count;
+            target->row.total_acquired  = stats.total_acquired;
+            target->row.total_released  = stats.total_released;
+            target->row.stale_resolve   = stats.stale_resolve_count;
+            target->row.generation_wrap = stats.generation_wrap_count;
+            target->row.rejected        = stats.reject_count;
+            target->row.estimated_bytes = bytes_per_slot
+                ? static_cast<uint64>(stats.live_count) * bytes_per_slot
+                : 0;
+            target->row.peak            = stats.live_count;
+
+            Rebuild(kind);
+        }
 
     public:
 
         /**
-         * 用一张代际槽表的统计刷新某资源大类。
+         * 用一张代际槽表的统计刷新某资源大类（单发布者 / 兼容入口）。
          *
          * `bytes_per_slot` 非 0 时同时更新估算占用（live × bytes）。
          * 峰值只在变高时刷新 —— 它回答的是「历史上同时有多少」，不是当前值。
@@ -73,29 +215,43 @@ namespace hgl
         void Publish(const GenerationalSlotMap<Tag, Payload> &slots,
                      const uint64 bytes_per_slot = 0)
         {
-            const auto stats = slots.GetStats();
+            PublishFor(nullptr, ResourceKindOf<Tag>::value, slots, bytes_per_slot);
+        }
 
-            const int index = static_cast<int>(ResourceKindOf<Tag>::value);
-            if (index <= 0 || index >= static_cast<int>(ResourceKind::Count))
+        /**
+         * 带发布者身份的推送：同一 kind 的多个发布者各自登记一行，读取时聚合。
+         *
+         * `owner` 必须是稳定且唯一的地址（通常传注册表 `this`），同一 owner 重复
+         * 推送只更新自己那一行；`Unpublish(owner)` 用于注销。
+         */
+        template<typename Tag, typename Payload>
+        void Publish(const void *owner, const GenerationalSlotMap<Tag, Payload> &slots,
+                     const uint64 bytes_per_slot = 0)
+        {
+            PublishFor(owner, ResourceKindOf<Tag>::value, slots, bytes_per_slot);
+        }
+
+        /// 注销某发布者的全部行（注册表/通道析构时调用），并重算受影响的大类。
+        void Unpublish(const void *owner)
+        {
+            if (!owner)
                 return;
 
-            Entry &entry = entries[index];
-            entry.used = true;
+            for (int i = 0; i < kMaxPublishers; ++i)
+            {
+                Publisher &p = publishers[i];
 
-            entry.row.kind            = ResourceKindOf<Tag>::value;
-            entry.row.live            = stats.live_count;
-            entry.row.capacity        = stats.slot_count;
-            entry.row.total_acquired  = stats.total_acquired;
-            entry.row.total_released  = stats.total_released;
-            entry.row.stale_resolve   = stats.stale_resolve_count;
-            entry.row.generation_wrap = stats.generation_wrap_count;
-            entry.row.rejected        = stats.reject_count;
-            entry.row.estimated_bytes = bytes_per_slot
-                ? static_cast<uint64>(stats.live_count) * bytes_per_slot
-                : 0;
+                if (!p.used || p.owner != owner)
+                    continue;
 
-            if (stats.live_count > entry.row.peak)
-                entry.row.peak = stats.live_count;
+                const ResourceKind kind = p.kind;
+
+                p.used  = false;
+                p.owner = nullptr;
+                p.row   = Row();
+
+                Rebuild(kind);
+            }
         }
 
         /// 取某大类的当前行（未发布过则返回空白行）
@@ -141,7 +297,15 @@ namespace hgl
         {
             for (int i = 0; i < static_cast<int>(ResourceKind::Count); ++i)
                 entries[i] = Entry();
+
+            for (int i = 0; i < kMaxPublishers; ++i)
+                publishers[i] = Publisher();
+
+            publish_rejected = 0;
         }
+
+        /// 发布者表满导致的丢弃次数（诊断用；正常恒为 0）
+        uint64 GetPublishRejectedCount() const { return publish_rejected; }
     };
 
     /// 进程级账本（注册表在帧边界推送；调试侧只读快照）

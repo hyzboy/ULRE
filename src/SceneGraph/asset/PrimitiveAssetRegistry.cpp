@@ -301,7 +301,7 @@ namespace hgl::graph
         entries.Add(entry);
 
         // 遥测（P4-4）
-        GetResourceTelemetryLedger().Publish(slot_map, sizeof(PrimitiveAsset));
+        GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(PrimitiveAsset));
         return(true);
     }
 

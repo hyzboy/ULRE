@@ -313,7 +313,7 @@ public:
             }
 
             // 遥测（P4-4）：把模板行的健康度推给全局账本。
-            GetResourceTelemetryLedger().Publish(model_template_slots,
+            GetResourceTelemetryLedger().Publish(this, model_template_slots,
                                                  sizeof(ModelTemplateSlot) + sizeof(uint32));
         }
 
@@ -349,7 +349,7 @@ public:
                     model_template_slot_store.Remove(slot);
                 }
 
-                GetResourceTelemetryLedger().Publish(model_template_slots,
+                GetResourceTelemetryLedger().Publish(this, model_template_slots,
                                                      sizeof(ModelTemplateSlot) + sizeof(uint32));
             }
         }

@@ -454,7 +454,7 @@ namespace hgl::graph::mtl
             return false;
         }
 
-        GetResourceTelemetryLedger().Publish(slot_map, sizeof(mtl::MaterialRecipeAsset));
+        GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(mtl::MaterialRecipeAsset));
 
         // 名字取注册时定下的值：`ResolvePending` 可能摘掉别的记录（含本条的失败态），
         // 之后指针不再可信，只按名字回查。

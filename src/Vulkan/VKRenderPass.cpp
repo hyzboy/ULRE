@@ -56,7 +56,11 @@ RenderPass::~RenderPass()
     pipeline_slots.CloseDomain();
 
     // 遥测（P4-4）：本通道的管线已全部失效，刷新一次账本（live 归零、峰值保留）。
-    GetResourceTelemetryLedger().Publish(pipeline_slots, sizeof(Pipeline));
+    GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
+
+    // 本通道的发布者行随之注销：通道会反复创建/销毁，不注销会把发布者表占满，
+    // 让后续通道的管线统计被丢弃。
+    GetResourceTelemetryLedger().Unpublish(this);
     LogDebug("[RenderPass::~RenderPass] Pipelines cleared, now destroying VkRenderPass");
 
     if (device)
@@ -231,7 +235,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
         pipeline_memo.Add(entry);
 
         // 遥测（P4-4）：管线按通道分表，账本按大类汇总。
-        GetResourceTelemetryLedger().Publish(pipeline_slots, sizeof(Pipeline));
+        GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
     }
 
     return p;

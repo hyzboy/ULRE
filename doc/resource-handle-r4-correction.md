@@ -2527,3 +2527,72 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 | Release（真机） | 同目标 Release 重建 + ctest | 1/1 通过 |
 | bridge（真机） | `build-bridge` Debug 重建 + ctest | 1/1 通过 |
 | 回归 | `TestGlobalSSBORowRange`、`TestBufferHandleLifecycle`、全量 68 个资源测试（Debug） | 100% 通过 |
+
+## 39. preflight S3：来源 ID 永不复用、拒绝口径与 live 公式、遥测多发布者聚合
+
+### 39.1 三处口径缺陷
+
+1. **来源 ID 会复活**：`ResourceSourceLedger::Reset()` 只清表，`source_id` 仍从
+   `entries.GetCount()+1` 起算 ⇒ Reset 后第一个新来源拿到 1，与 Reset 前那个
+   已被观测/记录的 `1` 撞号；调试侧沿用旧 id 就会把旧计数读成新来源的。
+2. **`count==0` 不计拒绝**：`RecordAcquire/Release(count==0)` 直接 `return false`
+   而不动 `rejected_total`，与 §35 声明的「count 0 一律计数拒绝」不符；
+   原 `SL-4` 断言把它固化成了 +5（应为 +7）。
+3. **`live = acquired - released` 不成立**：超额归还后 `live` 停在 0 并累加
+   `over_release`，此后再次取用时 `acquired-released` 是负数。正确关系是
+   `live = acquired - released + over_release`。
+
+### 39.2 遥测：同 kind 多发布者会互相覆盖
+
+`ResourceTelemetryLedger::Publish` 把整行写进 `entries[kind]`。每个 `RenderPass`
+都持有一张 `pipeline_slots` 并各自推送 ⇒ 账本上的 Pipeline 行只是「最后一个
+发布的通道」，其余通道的在飞管线不可见。
+
+### 39.3 改动
+
+`inc/hgl/core/ResourceSourceLedger.h`：
+
+- 新增 `id_offset`：`source_id = id_offset + 序号`；`Reset()` 时
+  `id_offset += entries.GetCount()`，旧 id 一律 `FindEntry` 判否（永不复活）；
+  id 空间将耗尽时拒绝登记并计拒绝，绝不回绕复用。
+- `RecordAcquire/Release(count==0)` 计入 `rejected_total`。
+- 顶部口径注释改为 `live = acquired - released + over_release`。
+
+`inc/hgl/core/ResourceTelemetryLedger.h`：
+
+- 新增 `Publisher` 表（`owner + kind + 最近一次原始行`，上限 64）与
+  `PublishFor`；读取时按 kind 聚合（live/capacity/总量/安全计数/字节数求和，
+  峰值取跨时间最大的聚合 live）。
+- 新增 `Publish(owner, slots, bytes)` 重载与 `Unpublish(owner)`；原有单参数
+  重载保持兼容（owner = nullptr）。发布者表满时计 `publish_rejected` 并保留
+  既有行，不覆盖别人。
+- `Reset()` 同时清发布者表。
+
+调用方：
+
+- `VKRenderPass` 的两次推送改为 `Publish(this, ...)`，析构末尾 `Unpublish(this)`
+  —— 通道会反复创建/销毁，不注销会把 64 个发布者槽占满。
+- `TextureAssetTable`、`GeometryAssetRegistry`、`PrimitiveAssetRegistry`、
+  `MaterialRecipeRegistry`、`GlobalSSBOBufferRegistry` 改为带 `this` 推送。
+- `ModelAsset.cpp` 的推送点在自由函数里，保持无 owner 的兼容重载。
+
+### 39.4 验收用例
+
+| 用例 | 钉住的语义 |
+|---|---|
+| SL-4（改写） | 7 次非法操作（含两次 count 0）全部计入拒绝 |
+| SL-8（补充） | Reset 后重新登记拿到**新** id，旧 id 仍不解析 |
+| SL-10（新增） | 超额归还后 live 回到 1，且满足 `acquired-released+over_release` |
+| T7 `TestMultiPublisherAggregate` | 同 kind 两发布者聚合为 5（不是覆盖成 2）；单方更新只影响自己；注销一方后 live 下降、峰值保留；全部注销后 live 0、峰值仍可读 |
+
+### 39.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | 两目标重建 + ctest | 各 1/1 通过 |
+| Release | 两目标重建 + ctest（含 3 项回归） | 5/5 通过 |
+| bridge | `build-bridge` Debug 两目标重建 + ctest | 5/5 通过 |
+| 回归 | 全量 68 个资源测试（Debug，全量 Debug 构建后） | 100% 通过 |
+
+已知无关构建失败（与本次改动无关，历史记录一致）：`WasmCScriptHost_codegen`
+（MSB8066）、`CMAudio/src-evaluate`（缺 `sndfile.lib`）。

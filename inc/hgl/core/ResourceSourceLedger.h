@@ -16,10 +16,13 @@
  *
  *   · **登记幂等**：同 kind 同名重复登记返回同一个 source_id；
  *     不同 kind 即使同名也是不同来源。
- *   · **live = acquired - released（下限 0）**：归还多于取用时不产生负值，
- *     而是累加 `over_release` —— 它本身就是「有人重复归还」的直接症状，
- *     必须能被调试侧看到，不能被静默 clamp 掉。
- *   · **rejected**：非法 kind / 空来源名 / 未登记 id 的操作一律计数拒绝，
+ *   · **ID 永不复活**：source_id 单调分配，`Reset()` 之后已发出的 id 也绝不会
+ *     指向新来源（`id_offset` 前移，旧 id 一律判为未登记）——否则一次 Reset
+ *     就会把旧计数嫁接到一个毫不相干的来源上。
+ *   · **live = acquired - released + over_release**（下限 0）：归还多于取用时
+ *     差额累加进 `over_release`，`live` 停在 0 而不是负数；此后再次取用时，
+ *     用这条公式才能还原真实未归还量 —— 单看 `acquired-released` 会得到负值。
+ *   · **rejected**：非法 kind / 空来源名 / 未登记 id / count 0 的操作一律计数拒绝，
  *     保证账本自身不会被脏输入污染。
  *   · **行是 POD**：快照行按值拷贝（固定长度来源名），调用方拿到的快照
  *     与账本后续变化完全解耦，适合跨线程交给调试协议序列化。
@@ -70,9 +73,10 @@ namespace hgl
             bool used = false;
         };
 
-        ValueArray<Entry>              entries;       ///< index + 1 == source_id
+        ValueArray<Entry>              entries;       ///< index == source_id - id_offset - 1
         UnorderedMap<AnsiString,uint32> name_index;   ///< "kind:name" → source_id
         uint64                         rejected_total = 0;
+        uint32                         id_offset      = 0;   ///< Reset 累计：已发出 id 永不复用
 
         static bool IsValidKind(const ResourceKind kind)
         {
@@ -82,20 +86,30 @@ namespace hgl
 
         Entry * FindEntry(const uint32 source_id)
         {
-            if (source_id == kInvalidSource || source_id > static_cast<uint32>(entries.GetCount()))
+            if (source_id == kInvalidSource || source_id <= id_offset)
                 return nullptr;
 
-            Entry &entry = entries[static_cast<int>(source_id) - 1];
+            const uint32 index = source_id - id_offset - 1;
+
+            if (index >= static_cast<uint32>(entries.GetCount()))
+                return nullptr;
+
+            Entry &entry = entries[static_cast<int>(index)];
 
             return entry.used ? &entry : nullptr;
         }
 
         const Entry * FindEntry(const uint32 source_id) const
         {
-            if (source_id == kInvalidSource || source_id > static_cast<uint32>(entries.GetCount()))
+            if (source_id == kInvalidSource || source_id <= id_offset)
                 return nullptr;
 
-            const Entry &entry = entries[static_cast<int>(source_id) - 1];
+            const uint32 index = source_id - id_offset - 1;
+
+            if (index >= static_cast<uint32>(entries.GetCount()))
+                return nullptr;
+
+            const Entry &entry = entries[static_cast<int>(index)];
 
             return entry.used ? &entry : nullptr;
         }
@@ -120,6 +134,13 @@ namespace hgl
             if (name_index.Get(key, existing))
                 return existing;
 
+            // id 空间用尽（Reset 太多次）：明确拒绝而不是回绕复用旧 id。
+            if (id_offset >= 0xFFFFFFFFu - static_cast<uint32>(entries.GetCount()))
+            {
+                ++rejected_total;
+                return kInvalidSource;
+            }
+
             Entry * entry = entries.Add();
             if (!entry)
             {
@@ -128,7 +149,7 @@ namespace hgl
             }
 
             entry->used                    = true;
-            entry->row.source_id           = static_cast<uint32>(entries.GetCount());
+            entry->row.source_id           = id_offset + static_cast<uint32>(entries.GetCount());
             entry->row.kind                = kind;
             hgl::strcpy(entry->row.name, kNameCapacity, name);
 
@@ -137,11 +158,14 @@ namespace hgl
             return entry->row.source_id;
         }
 
-        /// 从该来源取得资源。未登记 id 计为拒绝。
+        /// 从该来源取得资源。未登记 id 或 count 0 计为拒绝。
         bool RecordAcquire(const uint32 source_id, const uint64 count = 1)
         {
             if (count == 0)
+            {
+                ++rejected_total;
                 return false;
+            }
 
             Entry * entry = FindEntry(source_id);
 
@@ -157,11 +181,14 @@ namespace hgl
             return true;
         }
 
-        /// 归还到该来源。归还多于取用时累加 over_release，live 不低于 0。
+        /// 归还到该来源。未登记 id 或 count 0 计为拒绝；归还多于取用时累加 over_release。
         bool RecordRelease(const uint32 source_id, const uint64 count = 1)
         {
             if (count == 0)
+            {
+                ++rejected_total;
                 return false;
+            }
 
             Entry * entry = FindEntry(source_id);
 
@@ -262,6 +289,8 @@ namespace hgl
 
         void Reset()
         {
+            // 已发出的 id 必须全部作废且永不复用：把 id_offset 前移到本段末尾。
+            id_offset     += static_cast<uint32>(entries.GetCount());
             entries.Clear();
             name_index.Clear();
             rejected_total = 0;

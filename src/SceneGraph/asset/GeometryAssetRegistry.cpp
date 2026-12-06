@@ -82,7 +82,7 @@ namespace hgl::graph
 
         assets.Add(asset);
 
-        GetResourceTelemetryLedger().Publish(slot_map,sizeof(GeometryAsset));
+        GetResourceTelemetryLedger().Publish(this, slot_map,sizeof(GeometryAsset));
         return(true);
     }
 

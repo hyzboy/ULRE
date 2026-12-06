@@ -137,7 +137,7 @@ namespace
         Check(!ledger.RecordAcquire(1, 0), "SL-4 取用计数 0 不成立");
         Check(!ledger.RecordRelease(1, 0), "SL-4 归还计数 0 不成立");
 
-        Check(ledger.GetRejectedCount() == before + 5, "SL-4 拒绝计数准确累计 5 次");
+        Check(ledger.GetRejectedCount() == before + 7, "SL-4 拒绝计数准确累计 7 次（含两次 count 0）");
         Check(ledger.GetSnapshot().total_sources == 0, "SL-4 被拒操作不产生来源行");
     }
 
@@ -202,6 +202,29 @@ namespace
 
         const uint32 again = ledger.RegisterSource(ResourceKind::Geometry, AnsiString("geo:/quad"));
         Check(again != ResourceSourceLedger::kInvalidSource, "SL-8 Reset 后可重新登记");
+        Check(again != id, "SL-8 Reset 后重新登记不得复用旧 id（旧计数不得嫁接给新来源）");
+        Check(!ledger.Has(id), "SL-8 新来源登记后旧 id 仍不解析");
+    }
+
+    // ── SL-10 超额归还后的 live 公式 ─────────────────────────────────────
+    void TestLiveFormulaAfterOverRelease()
+    {
+        ResourceSourceLedger ledger;
+
+        const uint32 id = ledger.RegisterSource(ResourceKind::Texture, AnsiString("asset:/t"));
+        ledger.RecordAcquire(id, 2);
+        ledger.RecordRelease(id, 5);          // over_release = 3，live 停在 0
+
+        Check(ledger.Get(id).live == 0, "SL-10 超额归还后 live 不为负");
+        Check(ledger.Get(id).over_release == 3, "SL-10 超额部分被记录");
+
+        ledger.RecordAcquire(id, 1);
+
+        // 公式：live = acquired - released + over_release
+        Check(ledger.Get(id).live == 1, "SL-10 再次取用后 live 必须回到 1");
+        Check(ledger.Get(id).acquired - ledger.Get(id).released + ledger.Get(id).over_release
+                  == ledger.Get(id).live,
+              "SL-10 live 必须满足 acquired - released + over_release");
     }
 
     // ── SL-9 快照解耦 ────────────────────────────────────────────────────
@@ -233,6 +256,7 @@ int main(int, char **)
     g_phase = 5; TestSnapshotAndFilters();
     g_phase = 6; TestReset();
     g_phase = 7; TestSnapshotIsDetached();
+    g_phase = 8; TestLiveFormulaAfterOverRelease();
 
     if (g_failed == 0)
     {

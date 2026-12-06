@@ -180,6 +180,44 @@ namespace
         Check(sum_live == snapshot.total_live, "P4-1 逐行之和必须与总量一致");
     }
 
+    // ── T7 多发布者聚合 ──────────────────────────────────────────────────
+    void TestMultiPublisherAggregate()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<PipelineTag, Payload> pass_a;
+        pass_a.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+        GenerationalSlotMap<PipelineTag, Payload> pass_b;
+        pass_b.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+
+        Payload pa[3], pb[2];
+        pass_a.Acquire(&pa[0]); pass_a.Acquire(&pa[1]); pass_a.Acquire(&pa[2]);
+        pass_b.Acquire(&pb[0]); pass_b.Acquire(&pb[1]);
+
+        // 同一 kind 的两个发布者（= 每个 RenderPass 各一张管线槽表）。
+        ledger.Publish(&pass_a, pass_a, sizeof(Payload));
+        ledger.Publish(&pass_b, pass_b, sizeof(Payload));
+
+        Check(5u == ledger.Get(ResourceKind::Pipeline).live,
+              "P4-1 同 kind 多发布者必须聚合，而不是后发覆盖先发");
+        Check(3u + 2u == ledger.Get(ResourceKind::Pipeline).capacity,
+              "P4-1 容量同样按发布者求和");
+
+        // 单方更新只影响自己那一行。
+        pass_b.Release(pass_b.FindHandle(&pb[0]));
+        ledger.Publish(&pass_b, pass_b, sizeof(Payload));
+        Check(4u == ledger.Get(ResourceKind::Pipeline).live, "P4-1 单方更新后聚合值随之下降");
+
+        // 注销一方：只剩另一方，且峰值保留。
+        ledger.Unpublish(&pass_a);
+        Check(1u == ledger.Get(ResourceKind::Pipeline).live, "P4-1 注销发布者后其行必须移除");
+        Check(5u == ledger.Get(ResourceKind::Pipeline).peak, "P4-1 注销发布者后历史峰值必须保留");
+
+        ledger.Unpublish(&pass_b);
+        Check(0u == ledger.Get(ResourceKind::Pipeline).live, "P4-1 全部注销后聚合归零");
+        Check(5u == ledger.Get(ResourceKind::Pipeline).peak, "P4-1 全部注销后峰值仍保留");
+    }
+
     void TestReset()
     {
         ResourceTelemetryLedger ledger;
@@ -210,6 +248,7 @@ int main()
     TestSafetyCountersPropagate();
     TestEstimatedBytes();
     TestSnapshotTotals();
+    TestMultiPublisherAggregate();
     TestReset();
 
     if (g_failed != 0)

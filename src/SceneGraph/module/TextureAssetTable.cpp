@@ -63,7 +63,7 @@ namespace hgl::graph
         if (kept > 0)
         {
             GLogWarning(u8"[TextureAssetTable] %d 个纹理仍在途，壳体延迟到下次 ReleaseAll 回收", kept);
-            GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset));
+            GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(TextureAsset));
         }
     }
 
@@ -245,7 +245,7 @@ namespace hgl::graph
             *out_handle = handle;
 
         // 遥测（P4-4）：把本表的健康度推给全局账本。
-        GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset));
+        GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(TextureAsset));
         return true;
     }
 
