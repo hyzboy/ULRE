@@ -1,0 +1,164 @@
+{
+  "task": "rh4-recipe-owner",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "66e347323f18b160dc80cf080af2eca8b558d1b9",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "注册往返：登记成功即得句柄，HandleOf/Resolve/HandleOfRecipe 三者一致，无 stale 解析",
+      "evidence": "correction §30.2 R1：TestRegistrationRoundTrip 断言 Resolve==asset、HandleOfRecipe==handle、stale_resolve_count==0",
+      "status": "met"
+    },
+    {
+      "item": "失败回滚：坏 TOML 与重名拒绝均不留半登记，重名回填已存在名字且原句柄不受影响",
+      "evidence": "correction §30.2 R2：TestFailureRollback 断言坏配方 count 0、重名 out_name 回填、count 1、原句柄仍解析",
+      "status": "met"
+    },
+    {
+      "item": "Clear 与重建：旧句柄确定性失效，同名重建不复用旧世代身份",
+      "evidence": "correction §30.2 R3：TestClearAndRebuild 断言 Clear 后 Resolve nullptr 且 stale>=1，新句柄!=旧句柄、旧句柄仍死",
+      "status": "met"
+    },
+    {
+      "item": "跨表句柄 fail-closed：每表独立域，同名资产不跨表互认",
+      "evidence": "correction §30.2 R4：TestCrossRegistryFailClosed 断言空表拒他表句柄并计拦截、同名注册后仍拒、本表句柄正常",
+      "status": "met"
+    },
+    {
+      "item": "失败摘除同步失效句柄：FinalizePending 摘除等待态配方先 Release 句柄；Clear 清等待态同样不留可解析句柄",
+      "evidence": "correction §30.2 R5：TestFinalizeInvalidatesHandle 断言登记即发句柄、FinalizePending()==1 后句柄失效、Clear 后 FinalizePending()==0",
+      "status": "met"
+    },
+    {
+      "item": "异步在途结果与 Clear 次序收束：编译器不跨帧持表，Clear 后在途落地是新注册而非回写旧对象，不复活旧世代句柄",
+      "evidence": "correction §30.1/§30.2 R6：源码核对 MaterialAsyncCompiler 任务自持字节、Pump 时才接收表；TestAsyncInflightVersusClear 断言 committed==1、count==1、Ready、新!=旧、旧句柄仍 nullptr",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestMaterialRecipeHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRecipeHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：64 项全部通过（M 系列 16 → R 系列新增 48；首跑即绿，基础设施已正确，本步为验收闭环）"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialRecipeHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：64 项全部通过（双配置验证）"
+    },
+    {
+      "name": "TestMaterialRecipeHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMaterialRecipeHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge 配置（ULRE_ENABLE_DEBUG_BRIDGE=ON）：64 项全部通过"
+    },
+    {
+      "name": "TestMaterialRecipeFile",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRecipeFile$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：配方解析与聚合就绪度回归"
+    },
+    {
+      "name": "TestMaterialRecipeInheritance",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRecipeInheritance$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：配方继承链回归"
+    },
+    {
+      "name": "TestMaterialAsyncCompiler",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialAsyncCompiler$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：异步编译器 Pump/IsIdle 契约回归"
+    },
+    {
+      "name": "TestMaterialAsyncLoadLane",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialAsyncLoadLane$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：异步材质车道（池+编译器+泵送）回归"
+    },
+    {
+      "name": "TestMaterialRecipeFile",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialRecipeFile$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：配方解析回归"
+    },
+    {
+      "name": "TestMaterialRecipeInheritance",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialRecipeInheritance$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：配方继承链回归"
+    },
+    {
+      "name": "TestMaterialAsyncCompiler",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialAsyncCompiler$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：异步编译器回归"
+    },
+    {
+      "name": "TestMaterialAsyncLoadLane",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialAsyncLoadLane$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：异步材质车道回归"
+    }
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestMaterialRecipeHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestMaterialRecipeHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T14:50:35",
+    "notes": "提交 66e347323 后重建 EXIT=0；Debug/Release/bridge 三配置均已重建并 ctest 全过，4 项配方家族回归双配置全过。两配置遇既有 LNK1163（TextureManager.obj 陈旧 COMDAT），删 .obj 重建即解，与本节点无关。"
+  },
+  "notes": "验收闭环型节点：注册表所有权基础设施（两阶段事务登记、失败回滚、摘除先 Release 句柄、Clear 先 InvalidateAll、独立域 fail-closed）在 rh2-registry-commit 已就位；inventory §11.2 的「异步在途回写未收束」「Clear 与在途次序未验证」经源码核对属验收未验证而非代码缺陷。R1-R6 首跑全绿（16→64 断言），无生产代码改动。下游 rh4-recipe-consumers 仍需 rh4-material-textures（已随纹理闭环解阻）。"
+}
