@@ -1,0 +1,97 @@
+{
+  "task": "rh8-lifecycle-metrics",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "49ef519cba3b6ff66b78335b79044b83c55d62c1",
+  "prerequisites": [
+    {
+      "id": "rh3-multi-queue",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh3-multi-queue.json",
+      "commit": "d939af281c4cded5bf6432f682f125050917afa3"
+    },
+    {
+      "id": "rh8-source-ledger",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-source-ledger.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "借用/推迟/关闭的生命周期字段可从账本读出，且来源是槽表真实计数而不是估算",
+      "evidence": "ResourceTelemetryLedger::Row 新增 borrowed_slots/borrow_acquired/borrow_released/borrow_rejected(+_stale/_closing)/blocked_release/deferred_released/pending_releases/unleased_peek/reserved_slots/registration_rejected；PublishFor 从 slots.GetStats() 与 slots.PendingReleaseCount() 直接填充。TestResourceTelemetryLedger 新增 LM 断言借用中 borrowed_slots==1、borrow_acquired==1",
+      "status": "met"
+    },
+    {
+      "item": "推迟表计数必须是只读采集，不能消费载荷",
+      "evidence": "新增 ResourceControlStore::PendingReleaseCount()（返回 pending_released.GetCount()）并在槽表转发；PublishFor 只用它。LM 断言：借用中释放后 blocked_release==1 而 pending_releases==0（载荷仍在槽位、推迟表未动），归还后 pending_releases==1，收割后归零且 deferred_released==1",
+      "status": "met"
+    },
+    {
+      "item": "多发布者聚合与顶层总量一致",
+      "evidence": "Rebuild 对新增字段逐发布者求和（含瞬时字段）；Snapshot 增加 total_pending_releases/total_borrowed_slots 并在 GetSnapshot 中累加。LM 断言顶层两个总量与行一致",
+      "status": "met"
+    },
+    {
+      "item": "健康判据按冻结口径：代际失配 / 违约关闭 / 账本丢数 任一命中即不健康，借用与推迟属正常中间态",
+      "evidence": "ResourceTelemetryJson 的 healthy 改为 !HasStaleResolve() && GetResourceBreachCloseTotal()==0 && GetPublishRejected()==0；新增进程级 GetResourceBreachCloseTotal()（与按表类型的 BreachCloseCount 同点自增，因为后者每个模板实例一份、协议需要跨类型总数）；LM 断言 GetPublishRejected() 为 0 且 breach 总数可读",
+      "status": "met"
+    },
+    {
+      "item": "协议输出新字段，且发布者调用点签名不变",
+      "evidence": "resource.get_metrics 的 rows 追加 12 个字段，顶层追加 total_pending_releases / total_borrowed_slots / breach_close / publisher_rejected；PublishFor 只读 stats 与 PendingReleaseCount，未改任何 Publish 调用点签名（ResourcePassManager/Geometry/Texture 等 6 处发布者无需改动）",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceControlStore.h",
+    "inc/hgl/core/GenerationalSlotMap.h",
+    "inc/hgl/core/ResourceTelemetryLedger.h",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/ecs/tests/TestResourceTelemetryLedger.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：46 项，含新增 LM（借用计数、借用中释放只计 blocked_release、归还后 pending=1、收割后 deferred_released=1、顶层聚合、publisher_rejected/breach 可读）。纯 CPU"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 ResourceTelemetryLedger.h / GenerationalSlotMap.h / ResourceControlStore.h 改动后的第二配置验证"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/core/ResourceControlStore.h",
+    "inc/hgl/core/GenerationalSlotMap.h",
+    "inc/hgl/core/ResourceTelemetryLedger.h",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/ecs/tests/TestResourceTelemetryLedger.cpp",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceTelemetryLedger",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T21:50:12",
+    "notes": "提交 49ef519cb 后重建 EXIT=0；build Debug/Release 与 build-bridge Debug 三套 ctest 均通过；ULRE.Vulkan 随目标构建通过。"
+  },
+  "notes": "按会话前置 B0.4 冻结的字段口径实现。此前账本只有 live/peak/capacity/acquired/released/stale/wrap/rejected/bytes —— 只能回答「有多少活着」，回答不了「为什么没回收」，而本次改造的核心（借用、推迟释放、关闭准入）全在这张表之外。本次把 12 个生命周期字段接出来，来源是槽表真实统计与只读的 PendingReleaseCount（不得用消费式 TakePendingReleased 采集，否则快照会破坏回收链）；healthy 按冻结口径加入 breach_close 与 publisher_rejected。新增进程级 GetResourceBreachCloseTotal，因为按表类型的 BreachCloseCount 是每个模板实例一份。未覆盖：audit_handles 的 suspects 追加字段与判据顺序归 rh9-audit；实体级审计仍需 world 访问（limitation 不变）；借用归还后立即发布的时机优化归 rh8-snapshots。"
+}

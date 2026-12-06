@@ -917,7 +917,8 @@
       "prerequisites": [
         "rh3-multi-queue",
         "rh8-source-ledger"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh8-snapshots",
