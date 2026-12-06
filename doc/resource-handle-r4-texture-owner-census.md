@@ -1,0 +1,115 @@
+# 纹理家族迁移边界普查（rh4-texture-owner）
+
+本文件是 `rh4-texture-owner` 开工前的**只读普查结果与拆分依据**，不改变任何生产行为。
+所有数字来自当前 HEAD 的 `git grep` 统计与源码阅读，可在同提交上复现。
+
+## 0. 结论摘要
+
+纹理句柄表已经把「身份」和「登记」做完了，缺的是**消费端借用化**与**生命周期联动**：
+
+| 缺口 | 规模 | 归入子步 |
+| :--- | :--- | :--- |
+| 消费端跨帧持裸 `TextureAsset*` 并调用返回裸指针的工厂 | 19 个文件 47 处调用点（含 6 个示例 7 处） | T2、T3a–T3d、T5 |
+| 引用计数壳体与「表独占销毁」的契约未写清 | `TextureAsset` 为 `RefObject` 派生，全仓无一处 `RefInc`/`SharedPtr` | T1 |
+| 异步上传在途任务与句柄释放无联动 | `upload_queue` 与句柄表各自独立 | T4 |
+| 过期测试引用不存在的示例路径 | `TestTextureArraySpec` | T5 |
+
+因此**不能**把 `rh4-texture-owner` 当作单步完成；按 T1 → T2 → T3a–T3d → T4 → T5 分步验证。
+
+## 1. 已具备的能力（可直接复用，不重做）
+
+| 能力 | 位置 | 说明 |
+| :--- | :--- | :--- |
+| 代际身份表 | `inc/hgl/graph/module/TextureAssetTable.h` 的 `GenerationalSlotMap<TextureAssetTag,TextureAsset>` | 表销毁即 `CloseDomain()`，旧句柄确定性解析失败 |
+| 唯一入表点 | `src/SceneGraph/module/TextureAssetTable.cpp` 的 `RegisterAsset` | 两阶段登记：容量预留 → 身份预留 → 提交；失败即不入表，所有权退回调用方 |
+| 释放顺序 | 同文件 `ReleaseAll` | 先逐个 `Release()` 再统一 `delete`，保证 `OnUnloadPayload` 在纹理仍有效时运行 |
+| 句柄解析与反查 | `ResolveAsset` / `HandleOf` / `GetHandleStats` | 失效、跨表、设备换代一律 `nullptr` |
+| 准入与退休闸门 | `src/SceneGraph/module/TextureManager.cpp` 的 `AdmissionsAllowed` / `RetireAllowed` | 委托 `GraphicsContext`；未放行时 `Release()` 整体保留并计入残留（O1） |
+| 已有的句柄化消费样例 | `inc/hgl/ecs/components/Sprite2DComponent.h` | 组件只存 `TextureHandle`，不存裸指针 |
+| 已有验收样例 | `src/ecs/tests/TestTextureHandleLifecycle.cpp` | 24 处句柄用例（设置/清空/URI 互斥/失效解析） |
+
+对照已验收的 `rh4-geometry-owner`：几何侧用 `GeometryAssetRegistry` 混入 `AssetAdmissionGate`，
+并带 `retiring` 记录表；纹理侧闸门经 `GraphicsContext` 转发、没有独立退休表。
+**语义等价、接线不同**，纹理迁移不需要照抄几何的退休表结构，只需要补齐消费端借用。
+
+## 2. 缺口与风险
+
+### 2.1 引用计数壳体是死字段，但契约没写
+
+`TextureAsset : hgl::MetaObject : hgl::RefObject`，`MetaObject` 默认策略为
+`KeepMetaUnloadPayload`（引用归零只卸载荷，**壳体由外部销毁**）。
+全仓检索结果：没有任何 `RefInc` / `RefDec` / `SharedPtr<TextureAsset>` 使用，
+唯一销毁点是 `TextureAssetTable` 的 `delete`。
+
+风险：读者会以为「持有 `TextureAsset*` 时引用计数保活」，而实际是表随时可 `delete`。
+必须在头文件契约里明确**表独占壳体、禁止 AddRef、禁止 delete**；否则后续消费端可能加一次
+`RefInc` 就制造 use-after-free。
+
+### 2.2 跨帧裸指针消费（迁移主体）
+
+返回裸 `TextureAsset*` 的入口共 6 个（`CreateTextureAsset`、`WrapTextureAsset`、
+`GetOrCreateRenderTargetAsset`、`GetOrCreateTextureArrayAsset`、`FindRenderTargetAsset`、
+`ResolveTextureAsset`），另有 `GetTextureAssets` 直接暴露拥有容器。
+
+长期字段与跨帧使用点（生产端）：
+
+| 位置 | 形态 |
+| :--- | :--- |
+| `inc/hgl/mtl/MaterialRecipe.h` | 3 处 `TextureAsset *asset` 字段/参数 |
+| `inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h` | 2 处 `asset` 字段与入口 |
+| `src/SceneGraph/asset/MaterialRecipeRegistry.cpp` | 1 处取用后长期保存 |
+| `src/ecs/components/MaterialData.cpp` | 2 处包装/回填 |
+| `src/ecs/systems/render/collect/RenderCollect_Materialize.cpp` | 1 处装配期绑定 |
+| `src/ecs/support/hierarchy2d/Sprite2DSyncSystem.cpp` | 2 处创建/解析 |
+| `inc/hgl/ecs/systems/render/streaming/TextureStreamingSystem.h` | `FindAssetByRequest` 返回裸指针 |
+| `src/ecs/support/pipeline/RenderResource.cpp` | 以裸指针构造资源 id |
+| `src/WorldAssembly/asset/LevelLoader.cpp` | 1 处装配 |
+
+示例端 6 个文件 7 处：`AsyncTextureUpload`、`TextureArrayStreaming`、
+`PBRMeshTextureArrayGrid`、`RenderToTextureColorDepth`、`GPUModelMultiMaterial`、
+`_Obsolete/WallsFromPolyline`（后者属废旧目录，迁移时删除引用即可，不追加维护）。
+
+### 2.3 异步上传在途与释放无联动
+
+`TextureAsset` 有完整状态机（`MetaOnly` / `Loading` / `Resident` / `LoadFailed`，
+`MarkAsyncRequested` / `ClearAsyncRequest` / `FailAsyncLoad` / `CommitAsyncTexture`）；
+`TextureManager` 侧有 `CreateTexture2DAsync`、`upload_queue`、`CancelUpload`、`WaitUpload`、
+`UpdateUploadQueue`。两者之间**没有生命周期绑定**：句柄表 `ReleaseAll()` 不会通知上传队列，
+仍在途的任务完成后会回调已释放的对象。
+
+必须在 T4 给出判据：要么在 `ReleaseAll()` 前取消/等待在途任务，要么让任务持句柄且借用失败时丢弃结果。
+两者都要求「先失败后通过」的用例，不能只靠代码阅读。
+
+### 2.4 RenderTarget 重建与内容就绪
+
+`BindRenderTarget` / `UnbindRenderTarget` / `MarkRenderTargetContentReady`（表）与
+`BindRenderTargetTexture` / `UnbindRenderTargetTexture` / `MarkContentReady`（句柄）成对存在。
+风险与 2.2 同类但触发更频繁：RT 重建会解绑旧纹理，缓存过 `Texture*` 的消费方会读到已销毁对象。
+
+### 2.5 过期测试
+
+`TestTextureArraySpec` 读取 `example/Material/PBRSpheres.cpp`，该路径在 git 历史中从未存在
+（`example/Material/` 下实际是 `PBRMeshTextureArrayGrid.cpp` 等）。从仓库根直跑同样失败，
+与工作目录无关，属测试自身过期引用，归属本节点修正。
+
+## 3. 拆分与验收判据
+
+| 子步 | 内容 | 独立验收 |
+| :--- | :--- | :--- |
+| T1 | 表侧契约收口：写明壳独占/禁止 AddRef/禁止 delete；为「在途上传任务的句柄」建立拒绝释放或延迟释放的门禁；不加新 API | 用例：`ReleaseAll` 时存在在途任务 ⇒ 任务不得回调已释放对象；事件后旧句柄解析失败 |
+| T2 | 6 个生产入口改为返回 `TextureHandle`；内部装配期临时指针不外泄；`GetTextureAssets` 改为只读句柄视图 | 双配置构建；`TestTextureHandleLifecycle` 扩充；调用点编译期收敛（无裸指针返回） |
+| T3a | 材质家族借用化：`MaterialRecipe`、`MaterialAuthoringSideTable`、`MaterialRecipeRegistry`、`MaterialData`、`RenderCollect_Materialize` | 配方装配与多材质示例回归；借用在表关闭后失败而非崩溃 |
+| T3b | 精灵家族：`Sprite2DSyncSystem` 解析改借用（组件已存句柄） | `TestTextureHandleLifecycle` + 精灵同步回归 |
+| T3c | 流式家族：`TextureStreamingSystem::FindAssetByRequest` 返回句柄，驱动序列改借用 | 异步上传示例 + 状态机回归 |
+| T3d | 关卡装配：`LevelLoader` 改借用 | 关卡加载回归 |
+| T4 | 异步上传与取消：任务持句柄并用借用判活；取消/失败路径与代际对齐 | 先失败后通过的竞态用例；GPU 上传回归（有界 `--timeout` + device） |
+| T5 | 6 处示例改句柄；修正 `TestTextureArraySpec` 的失效路径引用；汇总证据 | 全量 ctest 定向回归；证据门禁 PASS |
+
+**不宣称范围**：本节点不做真实 GPU 热卸载与物理回收（属 `rh6-*` / `rh7-*`），
+也不把 `Texture*` 本身句柄化（`Texture` 是设备对象，不是注册表条目）。
+
+## 4. 对下游的影响
+
+`rh4-material-textures`、`rh4-sprite-texture`、`rh4-target-owner`、`rh4-text-font`、
+`rh6-upload` 的硬前置仍是整个 `rh4-texture-owner` 节点。T1–T5 只是执行拆分，
+**不改变**任务图的依赖边；在 T5 通过前不得声称该节点完成。
