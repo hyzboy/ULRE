@@ -1,0 +1,114 @@
+{
+  "task": "rh4-compute-pipeline",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "03418d1e7b53f6e6fd8f23468e8a2d30796e26a4",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    },
+    {
+      "id": "rh4-shader-program",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-shader-program.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "身份：compute 管线创建时发放代际身份；身份分配失败必须回滚本次创建（连同专用 VkPipelineLayout），不留「有对象无身份」的半登记",
+      "evidence": "ShaderProgramManager.h 定义 using ComputePipelineSlotMap = GenerationalSlotMap<PipelineTag,ComputePipeline> 与 using ComputePipelineHandle = ResourceHandle<PipelineTag>；ShaderProgramManager.cpp 的 GRAPH_MODULE_CONSTRUCT 中 compute_pipeline_slots.BindDomain(CpuOnly(ResourceKind::Pipeline))；BuildComputePipeline 在 device->CreateComputePipeline 之后执行 compute_pipeline_slots.Acquire(cp).IsValid() 检查，失败即 delete cp 并返回 nullptr。TestComputePipelineOwnership CP-2 断言以上三处",
+      "status": "met"
+    },
+    {
+      "item": "唯一所有权：管线归 ShaderProgramManager 所有，消费者不得 delete；消除「注释说归管理器、实现却由消费者删」的矛盾",
+      "evidence": "GPUCullSystem::Shutdown 改为 compute_pipeline_ = nullptr / hzb_compute_pipeline_ = nullptr（不再 SAFE_CLEAR）；ClusterCutProbe::Shutdown 与 ClusterWorkItemGen::Shutdown 保持只断引用。TestComputePipelineOwnership CP-2 断言：GPUCullSystem::Shutdown 体内不再出现 SAFE_CLEAR(compute_pipeline_)，两个消费者 Shutdown 体内不出现 delete pipeline_",
+      "status": "met"
+    },
+    {
+      "item": "借用：借用期内按指针销毁整体拒绝且不改任何状态；按身份销毁则身份立即失效、载荷推迟到归还",
+      "evidence": "DestroyComputePipeline 先用 BorrowCountOf(handle) != 0 整体拒绝，再走 ReleaseComputePipeline；后者用 compute_pipeline_slots.ReleaseSlot 三态处理，DeferredUses 直接受理。TestComputePipelineOwnership CP-1 行为断言（借用中 ReleaseSlot 返回 DeferredUses、handed 为空、身份立即失效、借用载荷仍可读）与 CP-2 契约断言（DestroyComputePipeline 体内含 BorrowCountOf(handle) != 0）",
+      "status": "met"
+    },
+    {
+      "item": "回收顺序：模块 Release 必须先回收 compute 管线，再销毁 ShaderModule 与共享 layout（管线依赖两者）",
+      "evidence": "ShaderProgramManager::Release 先执行 compute_pipeline_slots.TryCloseAndTakeAlive 并 delete 无借用载荷，再销毁 shader_module_cache 与 shared_pipeline_layout_。TestComputePipelineOwnership CP-2 用顺序断言：Release 体内 TryCloseAndTakeAlive 位置早于 shader_module_cache.GetValues",
+      "status": "met"
+    },
+    {
+      "item": "借用归还后的推迟载荷可被收割，且恰好交出一次",
+      "evidence": "ShaderProgramManager::DrainDeferredComputePipelines 调用 compute_pipeline_slots.TakePendingReleased 并 delete。TestComputePipelineOwnership CP-1 断言：借用归还后 TakePendingReleased 恰好返回一份，再次收割返回 0",
+      "status": "met"
+    },
+    {
+      "item": "重入安全：GPUCullSystem 重新创建管线时必须先把旧管线交回管理器，避免表内累积无人引用的孤儿",
+      "evidence": "GPUCullSystem::CreateComputePipeline 在创建前对 compute_pipeline_ / hzb_compute_pipeline_ 调用 shader_manager->DestroyComputePipeline 并置空。TestComputePipelineOwnership CP-2 断言该函数体内出现 DestroyComputePipeline(",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/ShaderProgramManager.h",
+    "src/SceneGraph/module/ShaderProgramManager.cpp",
+    "src/ecs/support/cull/GPUCullSystem.cpp",
+    "src/ecs/tests/TestComputePipelineOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：CP-1（身份/借用推迟/恰好交出一次）+ CP-2（管理器与三个消费者的所有权契约）全部通过；纯 CPU，无设备"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 ShaderProgramManager.h 改动后的第二配置编译与运行验证"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/ShaderProgramManager.h",
+    "src/SceneGraph/module/ShaderProgramManager.cpp",
+    "src/ecs/support/cull/GPUCullSystem.cpp",
+    "src/ecs/tests/TestComputePipelineOwnership.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestComputePipelineOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T20:38:12",
+    "notes": "提交 03418d1e7 后重建 EXIT=0；build 的 Debug/Release 与 build-bridge 的 Debug 三套 ctest 均通过；ULRE.SceneGraph 与 ULRE.ECS.Render 构建通过。"
+  },
+  "notes": "收口型节点。此前 compute 管线既没有身份也没有所有者：头文件写「由调用方 delete」，而 ClusterCutProbe / ClusterWorkItemGen 写「归 ShaderProgramManager 所有，只断引用」并只置空 ⇒ 这 4 条管线泄漏到 vkDestroyDevice；GPUCullSystem 则按注释 delete，两种约定并存。本步让管理器成为唯一所有者并发放身份（与图形管线共用 PipelineTag，但域独立，因为图形管线身份在各 RenderPass 内），创建失败连同专用 VkPipelineLayout 一起回滚，Release 先回收管线再销毁 ShaderModule/layout。消费者仍按指针使用（记录期借用入口已提供但未接线），把管线句柄化与记录期借用留给 rh6-compute / rh7-compute-retire —— 那需要改 GPUCullSystem 的 78 处使用点，超出本节点的「身份 + 独立销毁入口」范围。DrainDeferredComputePipelines 当前无生产调用点（没有在通道存活期释放 compute 管线的路径），同 B0.2 的缺口，随 R7 接线。"
+}

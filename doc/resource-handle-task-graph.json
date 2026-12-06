@@ -469,7 +469,8 @@
         "rh2-registry-commit",
         "rh4-shader-program",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-batches-keys",
