@@ -10,9 +10,53 @@
  */
 
 #include <hgl/type/String.h>
+#include <hgl/core/ResourceHandleCodec.h>
 
 namespace hgl::graph
 {
+    /**
+     * 协议 schema 标识（rh9-schema）。
+
+     * 为什么要显式声明：这两份文档是 `ulre-render` / 调试前端的**取值契约**。
+     * 字段改动过去只能靠读源码发现，前端要么静默读到旧字段，要么在字段改名后
+     * 把「取值失败」当成「计数为 0」——两者都表现为错误的健康结论。
+     *
+     * 版本规则（冻结）：
+     *   · **追加**可选字段 ⇒ 升 minor（`schema_version` +1 不改变既有字段语义）；
+     *   · **改名 / 删除 / 改语义** ⇒ 升 major（`schema` 的名字换掉，例如
+     *     `ulre.resource.metrics/2`），消费方按名字整体切换而不是猜。
+     *
+     * `schema_hash` 是**字段名清单**的 FNV1a-64 摘要：它不反映字段取值，只反映
+     * 「这一版都输出哪些名字」。新增/删除/改名任一发生都会改变它，因此前端可以在
+     * 不解析取值的情况下判断自己手上的读取代码是否还匹配。
+     */
+    constexpr const char *kResourceMetricsSchemaName  = "ulre.resource.metrics";
+    constexpr const char *kResourceDanglingSchemaName = "ulre.resource.dangling";
+    constexpr uint32      kResourceProtocolSchemaVersion = 1;
+
+    /// `resource.get_metrics` 的字段名清单摘要（口径见上）
+    uint64 GetResourceMetricsSchemaHash();
+    /// `resource.audit_dangling` 的字段名清单摘要
+    uint64 GetResourceDanglingSchemaHash();
+
+    /**
+     * 句柄的对外文本形式（32 字符小写 hex，见 `rh1-codec-hash`）。
+     *
+     * 协议里凡表达**身份**一律用这个形式：裸指针不能出现在响应里（地址即内部状态，
+     * 且跨进程无意义），十进制拼接则无法区分 index / generation / domain。
+     * 无效句柄返回全 0 的 32 个 `0`，调用方无需特判。
+     */
+    template<typename Tag>
+    AnsiString FormatResourceHandleText(const ResourceHandle<Tag> &handle)
+    {
+        char text[kResourceHandleHexBufferSize];
+
+        if (!EncodeResourceHandleHex(handle, text, sizeof(text)))
+            return AnsiString("00000000000000000000000000000000");
+
+        return AnsiString(text);
+    }
+
     /// `resource.get_metrics`：资源健康账本全量快照
     AnsiString BuildResourceMetricsJSON();
 

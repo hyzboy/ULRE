@@ -9,6 +9,8 @@
 //   J3 `healthy` 与 stale_resolve 一致（有失配就必须报 unhealthy）。
 //   J4 `resource.audit_dangling` 必含健康度、能力边界说明与 suspects 数组。
 //   J5 有失配时 suspects 必须列出对应大类；无失配时为空。
+//   J6 schema 标识 / 版本 / hash 与导出常量一致，两份文档 hash 互不相同且稳定。
+//   J7 实际输出的键与登记的字段清单完全一致（加字段忘登记即失败）。
 //
 // 依赖 ULRE_ENABLE_DEBUG_BRIDGE（协议实现编在该门控内），关闭时不注册本目标。
 
@@ -171,6 +173,108 @@ int main()
         Check(audit["suspects"].empty(), "P4-3 无失配时 suspects 必须为空");
 
         ledger.Reset();
+    }
+
+    // ── J6/J7：schema 契约（rh9-schema）────────────────────────────────────
+    //
+    // 这两个文档是前端的取值契约。字段改动过去只能靠读源码发现 ⇒ 前端要么静默读到
+    // 旧字段，要么把「取值失败」当成「计数为 0」。下面钉住三件事：schema 标识与版本
+    // 正确、hash 与字段清单稳定、**实际输出的键与登记的清单完全一致**（加了字段忘了
+    // 登记会被抓住，而不是等前端读出异常值）。
+    {
+        const nlohmann::json metrics = Parse(BuildResourceMetricsJSON());
+        const nlohmann::json audit   = Parse(BuildResourceDanglingAuditJSON());
+
+        Check(metrics.value("schema", "") == std::string(kResourceMetricsSchemaName),
+              "J6 指标文档必须声明自己的 schema 名");
+        Check(metrics.value("schema_version", 0u) == kResourceProtocolSchemaVersion,
+              "J6 指标文档 schema_version 必须与常量一致");
+        Check(metrics.value("schema_hash", 0ull) == GetResourceMetricsSchemaHash(),
+              "J6 指标文档 schema_hash 必须与导出函数一致");
+        Check(metrics.value("schema_hash", 0ull) != 0ull, "J6 schema_hash 不得为 0");
+
+        Check(audit.value("schema", "") == std::string(kResourceDanglingSchemaName),
+              "J6 审计文档必须声明自己的 schema 名");
+        Check(audit.value("schema_hash", 0ull) == GetResourceDanglingSchemaHash(),
+              "J6 审计文档 schema_hash 必须与导出函数一致");
+        Check(GetResourceMetricsSchemaHash() != GetResourceDanglingSchemaHash(),
+              "J6 两份文档的字段集合不同 ⇒ hash 必须不同");
+
+        // hash 稳定：同一字段清单连算两次必须一致（不是随机数）
+        Check(GetResourceMetricsSchemaHash() == GetResourceMetricsSchemaHash(),
+              "J6 schema_hash 必须稳定");
+
+        // 实际键集合 ⇔ 登记的 fields（外加 schema 块自身）
+        const auto compare_keys = [](const nlohmann::json &doc, const char *const *extra_schema_keys,
+                                     const int extra_count, const char *what) -> bool
+        {
+            const auto fields = doc.find("fields");
+            if (fields == doc.end() || !fields->is_array())
+                return false;
+
+            int listed = 0;
+
+            for (const auto &name : *fields)
+            {
+                if (!name.is_string())
+                    return false;
+
+                if (doc.find(name.get<std::string>()) == doc.end())
+                    return false;
+
+                ++listed;
+            }
+
+            // doc 里的每个键要么在 fields 里，要么是 schema 块自身的键。
+            int actual = 0;
+
+            for (auto it = doc.begin(); it != doc.end(); ++it)
+            {
+                ++actual;
+
+                const std::string &key = it.key();
+
+                bool known = false;
+
+                for (const auto &name : *fields)
+                    if (name.is_string() && name.get<std::string>() == key)
+                    {
+                        known = true;
+                        break;
+                    }
+
+                for (int i = 0; !known && i < extra_count; ++i)
+                    if (key == extra_schema_keys[i])
+                        known = true;
+
+                if (!known)
+                {
+                    GLogError(u8"%s: 输出键未登记进字段清单：%s", what, key.c_str());
+                    return false;
+                }
+            }
+
+            return listed > 0 && actual == listed + extra_count;
+        };
+
+        const char *const schema_keys[] = { "schema", "schema_version", "schema_hash", "fields", "row_fields" };
+
+        Check(compare_keys(metrics, schema_keys, 5, "J7 指标文档"),
+              "J7 指标文档输出的键必须与登记的字段清单完全一致");
+        Check(compare_keys(audit, schema_keys, 4, "J7 审计文档"),
+              "J7 审计文档输出的键必须与登记的字段清单完全一致");
+
+        // 行字段清单也必须与实际行一致
+        const auto row_fields = metrics.find("row_fields");
+        Check(row_fields != metrics.end() && row_fields->is_array() && row_fields->size() > 0,
+              "J7 行字段清单必须以非空数组输出");
+
+        if (metrics.find("rows") != metrics.end() && metrics["rows"].is_array() && metrics["rows"].size() > 0)
+        {
+            const auto &row = metrics["rows"][0];
+            Check(static_cast<size_t>(row.size()) == row_fields->size(),
+                  "J7 行字段数必须与 row_fields 长度一致");
+        }
     }
 
     if (g_failed != 0)

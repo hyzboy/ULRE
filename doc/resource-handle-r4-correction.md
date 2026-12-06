@@ -3782,3 +3782,63 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 
 > `TestResourceTelemetryJson` 只在 `ULRE_ENABLE_DEBUG_BRIDGE=ON` 时存在（协议实现由该
 > 开关门控），因此只能在 `build-bridge` 里验证 —— 与既有口径一致。
+
+## 62. rh9-schema：遥测协议的 schema 自描述
+
+### 62.1 缺口
+
+`resource.get_metrics` / `resource.audit_dangling` 是 `ulre-render` 与调试前端的
+**取值契约**，但协议本身不声明版本：字段改名或删除时，前端要么静默读到旧字段（拿到
+`undefined`），要么把「取值失败」当成「计数为 0」——两者都表现为**错误的健康结论**。
+字段的权威清单只存在于源码里，`snapshot_refresh_*` 这类新字段就是在没有契约声明的情况下
+加进来的。
+
+### 62.2 改动
+
+`inc/hgl/vk/ResourceTelemetryJson.h`：
+
+- 新增 schema 名与版本常量（`kResourceMetricsSchemaName` /
+  `kResourceDanglingSchemaName` / `kResourceProtocolSchemaVersion`），并把升版规则
+  写进注释：**追加**可选字段升 minor；**改名/删除/改语义**升 major（换 schema 名，
+  消费方整体切换而不是猜）；
+- 新增 `GetResourceMetricsSchemaHash()` / `GetResourceDanglingSchemaHash()`：
+  对**字段名清单**做 FNV1a-64（带 `|` 分隔，避免 `["ab","c"]` 与 `["a","bc"]` 撞车）。
+  它不反映取值，只反映「这一版输出哪些名字」，前端据此判断读取代码是否还匹配；
+- 新增 `FormatResourceHandleText(handle)`：协议里表达身份一律用 `rh1-codec-hash`
+  的 32 字符小写 hex；无效句柄给出全 0 文本，调用方无需特判。
+
+`src/Vulkan/ResourceTelemetryJson.cpp`：
+
+- 两份文档的字段名清单提到文件顶部作为**契约本体**（顺序即输出顺序）；
+- 指标文档输出 `schema` / `schema_version` / `schema_hash` / `fields` / `row_fields`；
+- 审计文档输出 `schema` / `schema_version` / `schema_hash` / `fields`，并把
+  `total_stale_resolve` / `total_generation_wrap` 提到顶层（此前只有 suspects 数组，
+  顶层健康结论缺少可核对的数字）。
+
+### 62.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 字段语义变更的兼容层 | 不做 | 按升版规则整体切换，不维护双写 |
+| 前端读取端适配 | `ulre-render` 侧 | 协议只负责声明，不负责让旧前端继续工作 |
+| `audit_dangling` 的实体级扫描 | `rh8-dangling-audit` | 能力边界仍写在 `limitation` 里 |
+| 二进制/压缩编码 | `rh10-tool-contract` | 本步只管 JSON 契约 |
+
+### 62.4 验收用例
+
+`TestResourceTelemetryJson` 追加 J6/J7：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| J6 | 两份文档的 `schema` 名、`schema_version`、`schema_hash` 与导出常量/函数一致；两份 hash 互不相同；同清单连算两次一致（稳定） |
+| J7 | 实际输出的键集合 ⇔ 登记的字段清单（外加 schema 块自身）；清单里的每个名字都真实存在；行字段数与 `row_fields` 长度一致 |
+
+### 62.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 协议 | `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$` | 1/1 通过（J1..J7） |
+| 回归 | `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$` | 1/1 通过（字段口径未变） |
+
+> 协议实现由 `ULRE_ENABLE_DEBUG_BRIDGE` 门控，测试目标只在 `build-bridge` 存在，
+> 因此本节点只有 bridge 配置的测试证据（与既有口径一致）。
