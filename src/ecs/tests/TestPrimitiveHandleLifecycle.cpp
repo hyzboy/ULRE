@@ -293,6 +293,104 @@ namespace
             ResourceDomainDesc::CpuOnly(ResourceKind::Primitive)));
     }
 
+    // ── WD1：错域拒绝（同 kind 两张表，句柄不得跨表认亲）─────────────────────
+    // inventory 缺口：Primitive「错域拒绝未覆盖」。同 ResourceKind 的两个注册表
+    // 各持独立域；最危险形态是「同槽同代、仅域不同」—— 域检查若缺失，B 表会把
+    // A 表的句柄静默解析成自己的载荷（跨表 ABA）。本用例钉住该形态必须 fail-closed。
+    void TestWrongDomainRejected()
+    {
+        using SlotMap = hgl::graph::PrimitiveAssetRegistry::HandleSlotMap;
+        using PrimitiveBorrow = hgl::graph::PrimitiveAssetRegistry::PrimitiveBorrow;
+
+        // 1) 真实注册表：同 kind 两表必须各持独立非零域。
+        hgl::graph::PrimitiveAssetRegistry registry_a;
+        hgl::graph::PrimitiveAssetRegistry registry_b;
+        Check(registry_a.GetHandleDomain() != 0 && registry_b.GetHandleDomain() != 0,
+              "WD1 注册表构造即须绑定非零域");
+        Check(registry_a.GetHandleDomain() != registry_b.GetHandleDomain(),
+              "WD1 同 kind 两表不得共享域");
+
+        // 2) 槽表级（BorrowPrimitive 委托的同一份底层契约）：两表各入表一个载荷，
+        //    构造「同槽同代、仅域不同」的危险形态。
+        SlotMap slots_a, slots_b;
+        if (!Check(BindPrimitiveSlots(slots_a), "WD1 A 表建域必须成功")
+            || !Check(BindPrimitiveSlots(slots_b), "WD1 B 表建域必须成功"))
+            return;
+
+        hgl::graph::PrimitiveAsset asset_a, asset_b;
+        const PrimitiveHandle handle_a = slots_a.Acquire(&asset_a);
+        const PrimitiveHandle handle_b = slots_b.Acquire(&asset_b);
+        Check(handle_a.IsValid() && handle_b.IsValid(), "WD1 入表必须给出有效句柄");
+        Check(handle_a.Domain() != handle_b.Domain(), "WD1 两表句柄必须携带不同域");
+        Check(handle_a.Index() == handle_b.Index() && handle_a.Generation() == handle_b.Generation(),
+              "WD1 用例必须构造出同槽同代（仅域不同）的危险形态");
+
+        // 3) 诊断窥探：B 不得把 A 的句柄解析成 B 的载荷。
+        Check(slots_b.PeekForDiagnostics(handle_a) == nullptr,
+              "WD1 跨域窥探必须返回 nullptr（不得解析到本表同槽载荷）");
+        Check(1u == slots_b.GetStats().stale_resolve_count,
+              "WD1 跨域窥探必须计入陈旧解析统计");
+
+        // 4) 借用：跨域必须以 StaleIdentity 失败（不是 Closing），且不交出载荷。
+        hgl::graph::PrimitiveAsset *wrong = nullptr;
+        Check(slots_b.TryBorrow(handle_a, wrong) == BorrowStatus::StaleIdentity,
+              "WD1 跨域借用必须归因为身份陈旧");
+        Check(wrong == nullptr, "WD1 被拒借用不得交出载荷");
+        Check(1u == slots_b.GetStats().borrow_rejected
+              && 1u == slots_b.GetStats().borrow_rejected_stale
+              && 0u == slots_b.GetStats().borrow_rejected_closing,
+              "WD1 跨域拒绝必须计入 stale 而非 closing");
+
+        {
+            const auto lease = PrimitiveBorrow::Borrow(slots_b, handle_a);
+            Check(!lease.IsValid() && lease.Get() == nullptr,
+                  "WD1 跨域 RAII 租约必须失败");
+            Check(lease.GetStatus() == BorrowStatus::StaleIdentity,
+                  "WD1 跨域租约失败必须归因为身份陈旧");
+        }
+        Check(2u == slots_b.GetStats().borrow_rejected
+              && 2u == slots_b.GetStats().borrow_rejected_stale,
+              "WD1 每次被拒借用都必须留痕");
+        Check(0u == slots_b.PeekCloseBlockers().borrow_slots,
+              "WD1 被拒借用不得留下租约");
+
+        // 对称：A 同样不得认 B 的句柄。
+        Check(slots_a.PeekForDiagnostics(handle_b) == nullptr,
+              "WD1 反向跨域窥探必须同样返回 nullptr");
+        Check(slots_a.TryBorrow(handle_b, wrong) == BorrowStatus::StaleIdentity && wrong == nullptr,
+              "WD1 反向跨域借用必须同样被拒");
+
+        // 5) 拒绝不得污染任何一张表：各自身份仍正常解析/借用。
+        Check(slots_a.PeekForDiagnostics(handle_a) == &asset_a,
+              "WD1 拒绝后 A 表自身身份必须仍解析到自己的载荷");
+        {
+            const auto lease = PrimitiveBorrow::Borrow(slots_b, handle_b);
+            Check(lease.IsValid() && lease.Get() == &asset_b,
+                  "WD1 拒绝后 B 表自身身份必须仍正常借用");
+        }
+
+        // 6) 真实注册表失败路径：伪造 A 域句柄在 B 上必须 fail-closed 且留痕。
+        const PrimitiveHandle foreign = PrimitiveHandle::Make(
+            registry_a.GetHandleDomain(), PrimitiveHandle::SlotRef{0, 1});
+        Check(foreign.IsValid(), "WD1 错域用例句柄必须结构有效");
+        Check(registry_b.Resolve(foreign) == nullptr,
+              "WD1 真实注册表跨域解析必须返回 nullptr");
+        Check(1u == registry_b.GetHandleStats().stale_resolve_count,
+              "WD1 真实注册表跨域解析必须计入陈旧统计");
+        {
+            const auto rejected = registry_b.BorrowPrimitive(foreign);
+            Check(!rejected.IsValid() && rejected.Get() == nullptr,
+                  "WD1 真实注册表跨域借用必须失败");
+        }
+        Check(1u == registry_b.GetHandleStats().borrow_rejected
+              && 1u == registry_b.GetHandleStats().borrow_rejected_stale
+              && 0u == registry_b.GetHandleStats().borrow_rejected_closing,
+              "WD1 真实注册表跨域借用必须计入拦截统计");
+        Check(0u == registry_a.GetHandleStats().borrow_rejected
+              && 0u == registry_a.GetHandleStats().stale_resolve_count,
+              "WD1 跨域拒绝不得污染来源表统计");
+    }
+
     // ── 层 1：有图元依赖者时几何退休必须被拒，且不留下任何半移交状态 ────────
     void TestGeometryUnloadCensusBlocksDependents()
     {
@@ -1026,6 +1124,7 @@ int main()
     TestRegistryHandleMechanics();
     TestRegistryDomainAdmittedClose();
     TestRegistryDomainCloseRefusesOccupancy();
+    TestWrongDomainRejected();
     TestGeometryUnloadCensusBlocksDependents();
     TestUnloadAdmissionRejectsEqualCountSwap();
     TestRegistrationWiresDependencyAtomically();
