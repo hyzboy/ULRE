@@ -2,6 +2,8 @@
 
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/shader/contract/GpuCullContract.h>
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/vk/VKRenderPass.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
 
@@ -42,6 +44,21 @@ namespace hgl::ecs
         hgl::graph::mtl::MaterialPipelineConfig pipeline_config;
         hgl::shader::contract::MaterialDepthPrepassRole depth_prepass_role;
 
+        /**
+         * 管线的代际身份（rh4-batches-keys）。
+         *
+         * 裸指针**不是身份**：管线可经 `RenderPass::ReleasePipeline` 单独释放
+         * （`rh4-graphics-pipeline` 新增），之后同地址完全可能落一根新管线。
+         * 键里的指针若只做字节比较，两次不同的管线会得到**相同的键** ⇒ 批计划
+         * 缓存命中旧计划、合批把两种形态并进同一 draw（原地静默错渲染）。
+         *
+         * 把身份并进键后，「同指针不同代」是**不同的键**；重放前再用
+         * `IsCurrent()` 向通道核对一次，两层合起来才堵住 ABA。
+         * 无句柄 = 未走本通道身份分配的旧路径，行为与改造前一致。
+         */
+        PipelineHandle pipeline_handle;
+        PipelineHandle depth_prepass_pipeline_handle;
+
         ShaderProgramPipelineKey(hgl::graph::ShaderProgram* m = nullptr,
                             hgl::graph::Pipeline* p = nullptr,
                             const hgl::graph::mtl::MaterialPipelineConfig& cfg = {},
@@ -56,14 +73,53 @@ namespace hgl::ecs
               pipeline_config(cfg),
               depth_prepass_role(depth_role) {}
 
+        /// 生产路径构造：管线指针与它们的身份**同源取自通道**，不给调用方漏填的机会。
+        ShaderProgramPipelineKey(const hgl::graph::RenderPass* pass,
+                            hgl::graph::ShaderProgram* m,
+                            hgl::graph::Pipeline* p,
+                            const hgl::graph::mtl::MaterialPipelineConfig& cfg,
+                            hgl::graph::Pipeline* depth_p = nullptr,
+                            hgl::graph::ShaderProgram* depth_m = nullptr,
+                            hgl::shader::contract::MaterialDepthPrepassRole depth_role =
+                                hgl::shader::contract::MaterialDepthPrepassRole::None)
+            : shader_program(m),
+              pipeline(p),
+              depth_prepass_pipeline(depth_p),
+              depth_prepass_program(depth_m),
+              pipeline_config(cfg),
+              depth_prepass_role(depth_role)
+        {
+            if(pass)
+            {
+                pipeline_handle               = pass->HandleOfPipeline(pipeline);
+                depth_prepass_pipeline_handle = pass->HandleOfPipeline(depth_prepass_pipeline);
+            }
+        }
+
+        /**
+         * 本键携带的管线身份是否仍指向**同一根**管线。
+         *
+         * 只对「有身份」的键作判定：句柄无效（未走通道身份分配）时沿用旧语义。
+         * 返回 false ⇒ 键已陈旧，任何基于它的缓存（批计划、拓扑快照）都必须作废。
+         */
+        bool IsCurrent(const hgl::graph::RenderPass& pass) const
+        {
+            return pass.IsPipelineCurrent(pipeline_handle, pipeline)
+                && pass.IsPipelineCurrent(depth_prepass_pipeline_handle, depth_prepass_pipeline);
+        }
+
         bool operator<(const ShaderProgramPipelineKey& other) const
         {
             if (shader_program < other.shader_program) return true;
             if (shader_program > other.shader_program) return false;
             if (pipeline < other.pipeline) return true;
             if (pipeline > other.pipeline) return false;
+            if (pipeline_handle < other.pipeline_handle) return true;
+            if (pipeline_handle != other.pipeline_handle) return false;
             if (depth_prepass_pipeline < other.depth_prepass_pipeline) return true;
             if (depth_prepass_pipeline > other.depth_prepass_pipeline) return false;
+            if (depth_prepass_pipeline_handle < other.depth_prepass_pipeline_handle) return true;
+            if (depth_prepass_pipeline_handle != other.depth_prepass_pipeline_handle) return false;
             if (depth_prepass_program < other.depth_prepass_program) return true;
             if (depth_prepass_program > other.depth_prepass_program) return false;
             if (hgl::graph::mtl::LessMaterialPipelineConfig(pipeline_config,
@@ -79,7 +135,9 @@ namespace hgl::ecs
         {
             return shader_program == other.shader_program
                 && pipeline == other.pipeline
+                && pipeline_handle == other.pipeline_handle
                 && depth_prepass_pipeline == other.depth_prepass_pipeline
+                && depth_prepass_pipeline_handle == other.depth_prepass_pipeline_handle
                 && depth_prepass_program == other.depth_prepass_program
                 && pipeline_config == other.pipeline_config
                 && depth_prepass_role == other.depth_prepass_role;
@@ -94,7 +152,11 @@ namespace hgl::ecs
 
             h << reinterpret_cast<uintptr_t>(key.shader_program)
               << reinterpret_cast<uintptr_t>(key.pipeline)
+              << key.pipeline_handle.LowWord()
+              << key.pipeline_handle.HighWord()
               << reinterpret_cast<uintptr_t>(key.depth_prepass_pipeline)
+              << key.depth_prepass_pipeline_handle.LowWord()
+              << key.depth_prepass_pipeline_handle.HighWord()
               << reinterpret_cast<uintptr_t>(key.depth_prepass_program)
               << hgl::graph::mtl::HashMaterialPipelineConfig(key.pipeline_config)
               << static_cast<uint32_t>(key.depth_prepass_role);

@@ -676,11 +676,12 @@ namespace hgl::ecs
         auto* current_render_pass = rt ? rt->GetRenderPass() : nullptr;
 
         // ── P4：稳态重放（拓扑/材质/项序列都未变 ⇒ 一个字都不解析管线）─────────
-        MaterialBatchPlanCache::Slot *plan_slot = batch_plan_cache.Acquire(static_cast<const void *>(current_render_pass));
+        MaterialBatchPlanCache::Slot *plan_slot = batch_plan_cache.Acquire(current_render_pass);
 
-        if (plan_slot && batch_plan_cache.TryReplay(cache, *plan_slot,
-                                                    world->Runner().GetMainFrameTopology().Ledger(),
-                                                    shared_transform_buffer, buffer_manager, device))
+        if (plan_slot && current_render_pass
+         && batch_plan_cache.TryReplay(cache, *plan_slot, *current_render_pass,
+                                       world->Runner().GetMainFrameTopology().Ledger(),
+                                       shared_transform_buffer, buffer_manager, device))
         {
             return;
         }
@@ -755,7 +756,8 @@ namespace hgl::ecs
             // ⇒ 键必须再带上「本实例在本 pass 下解析出的动态渲染状态」，否则双面/单面、
             // 混合/不透明等形态不同的图元会落进同一批，后者套用前者的状态（历史 bug）。
             // 深度预通道角色与管线也进入批键，避免不同 prepass 程序被合入同一 draw batch。
-            ShaderProgramPipelineKey key(shader_prog,
+            ShaderProgramPipelineKey key(current_render_pass,
+                                         shader_prog,
                                          pipeline,
                                          prim_item
                                             ? prim_item->GetPipelineConfig(current_render_pass)

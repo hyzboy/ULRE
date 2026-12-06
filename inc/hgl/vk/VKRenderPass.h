@@ -99,6 +99,24 @@ public:
         return const_cast<GenerationalSlotMap<PipelineTag, Pipeline> &>(pipeline_slots).PeekForDiagnostics(handle);
     }
 
+    /**
+     * 「这份缓存值是不是还是本通道里那根管线」的**单点判据**（rh4-batches-keys）。
+     *
+     * 批键与批计划缓存都跨帧保存 `Pipeline*`；管线被释放后同地址可能落一根新管线
+     * （ABA）。`ResolvePipeline` 只回答「句柄还在不在」，调用方还要再比一次指针，
+     * 两处漏一处就等于没校验 ⇒ 收成一个入口，所有缓存侧只调它。
+     *
+     * 无句柄表示该管线未走本通道的身份分配（旧路径/外部管线），沿用改造前的
+     * 直接读缓存语义 —— 有身份才校验，是既有 `MaterialRuntimePipelineTable` 的口径。
+     */
+    bool IsPipelineCurrent(const PipelineHandle handle, const Pipeline *expected) const
+    {
+        if(!handle.IsValid())
+            return true;
+
+        return ResolvePipeline(handle)==expected;
+    }
+
     /// 管线借用：借用期内即使显式释放，包装对象也推迟到归还后才销毁。
     using PipelineBorrow = ResourceBorrow<PipelineTag, Pipeline>;
 

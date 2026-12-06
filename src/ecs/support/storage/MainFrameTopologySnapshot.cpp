@@ -143,9 +143,13 @@ namespace hgl::ecs
             const MaterialBatch *batch = ordered[bi];
 
             // 指针值只作身份令牌折叠，**不解引用、不保存可转回指针的原始值组合**。
+            // 管线身份一并折叠（rh4-batches-keys）：同地址的新管线是不同的身份，
+            // 只用指针折叠会让「释放后重建」看起来拓扑未变。
             hgl::hash::FNV1aHasher64 key_hasher;
             key_hasher << PointerIdentity(batch->key.shader_program)
-                       << PointerIdentity(batch->key.pipeline);
+                       << PointerIdentity(batch->key.pipeline)
+                       << batch->key.pipeline_handle.LowWord()
+                       << batch->key.pipeline_handle.HighWord();
 
             SnapshotBatchRecord record;
             record.key_identity = key_hasher.Result();

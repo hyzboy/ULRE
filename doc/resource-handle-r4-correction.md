@@ -3486,3 +3486,81 @@ TC-2 契约（环境保留身份与借用/诊断入口、`SetRenderTarget` 出�
 
 顺带修正：该测试此前**只有可执行目标、没有 `add_test`**（`ctest -R` 匹配 0 项），
 本次补注册。
+
+## 58. rh4-batches-keys：批键的管线身份与批计划重放校验
+
+### 58.1 缺陷
+
+`MaterialBatchPlanCache` 按 pass 缓存「程序 → 管线 → 动态状态 → 材质行」的解析结果，
+稳态帧按计划**重放**，一个字都不重新解析。计划里的批键 `ShaderProgramPipelineKey`
+当时只有裸指针（`ShaderProgram*` / `Pipeline*`）：
+
+- 管线可经 `RenderPass::ReleasePipeline` 单独释放（§44 新增），释放后同地址完全可能
+  落一根**新**管线；
+- 键只做指针字节比较 ⇒ 新旧管线得到**相同的键**，而计划里存的就是旧指针；
+- 重放路径既不重新解析、也不向通道核对 ⇒ 用新管线的指针配旧计划的渲染状态，
+  或者直接解引用已析构对象。
+
+这与 §57 的绑定槽 ABA 是同一类缺陷（身份被指针地址冒充），只是发生在批键一侧。
+inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const void *`
+（类型被抹掉，编译器无从保护）——同一个槽要拿 pass 去核对身份，类型抹掉就没法核对。
+
+### 58.2 改动
+
+`inc/hgl/vk/VKRenderPass.h`：
+
+- 新增单点判据 `IsPipelineCurrent(handle, expected)` = `ResolvePipeline(handle)==expected`；
+  无句柄（未走本通道身份分配的旧路径）返回 true，沿用改造前语义。
+  收成一个入口是为了避免「一处比指针、一处只看句柄」的半校验。
+
+`inc/hgl/ecs/core/render/ShaderProgramPipelineKey.h`：
+
+- 键新增 `pipeline_handle` / `depth_prepass_pipeline_handle`，并进入 `operator<`、
+  `operator==`、`ShaderProgramPipelineKeyHash` ⇒ **同指针不同代是不同的键**；
+- 新增带 pass 的构造器：管线指针与它们的身份**同源取自通道**，不给调用方漏填的机会；
+- 新增 `IsCurrent(pass)`：主/深预两条管线都走同一判据，任一不成立即视为键陈旧。
+
+`inc/hgl/ecs/support/pipeline/MaterialBatchPlanCache.h` / `.cpp`：
+
+- `Slot::render_pass` 由 `const void *` 收成 `const graph::RenderPass *`；
+- `TryReplay` 增加本帧通道参数，命中前**逐键** `IsCurrent`；任一陈旧 ⇒ `Reset()` +
+  未命中。核对发生在建批之前，不会在批表上留半成品。
+
+`src/ecs/support/pipeline/RenderBatchPipeline.cpp`：
+
+- 计划槽用 `Acquire(current_render_pass)`（不再擦成 `void*`）；
+- 键改用带 pass 的构造器；重放传入本帧通道；无当前通道时不重放（无从核对）。
+
+`src/ecs/support/storage/MainFrameTopologySnapshot.cpp`：
+
+- 批身份折叠加入 `pipeline_handle`——「释放后同址重建」不再被当成拓扑未变。
+
+### 58.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| `ShaderProgram*` 的身份 | rh4-shader-program 后续 / rh7-program-retire | 程序仍以裸指针入键；程序只在管理器销毁路径整体释放，无单条释放入口，尚无 ABA 面 |
+| 谁在何时淘汰跨帧管线 | rh7-pass-retire / rh7-graphics-retire | 本步只保证「淘汰后键与计划不会静默复用」 |
+| GPU 在飞保活 | rh6-* | 键只覆盖 CPU 侧解析结果 |
+| 批对象跨 pass 共享的切片（`GpuSlice`） | 既有实现 | 与键身份无关 |
+
+### 58.4 验收用例
+
+`TestBatchPlanKeys`（新增，纯 CPU）：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| BK-1 行为 | 同指针不同句柄：不判等、哈希不同、可分序；指针与句柄都同才是同键；无句柄保留纯指针语义 |
+| BK-2 行为 | 真实槽表上「释放 → 同址重建」后旧身份解析为空、复用槽位必换代；陈旧键与当前键不同且陈旧身份解析不到当前对象 |
+| BK-3 行为 | 三键两两比较：小于互斥、与判等一致、自比等价 |
+| BK-4 契约 | 计划槽 pass 强类型且无 `void*`；重放逐键核对且核对在建批之前；陈旧时 `Reset`；生产路径用强类型通道与带 pass 的构造器；通道暴露单点判据；键哈希/判等与拓扑快照都折叠管线身份 |
+
+### 58.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestBatchPlanKeys$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestBatchPlanKeys$` | 1/1 通过 |
+| 回归 | `TestPipelineHandleLifecycle` / `TestRenderPassOwnership` / `TestCullOutputStreamContract` / `TestGPUModelComponents` / `TestMaterialRuntimeTable` | 全通过 |
+| 基线 | `TestMultiMaterialModelTemplate` | SEGFAULT，改造前既有失败（321 项基线里已记录），与本步无关 |

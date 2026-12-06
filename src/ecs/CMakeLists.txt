@@ -650,6 +650,9 @@ add_ecs_test(TestShaderProgramOwnership tests/TestShaderProgramOwnership.cpp)
 # rh4-render-pass：渲染通道缓存的准入与释放语义（纯 CPU，源码契约）。
 add_ecs_test(TestRenderPassOwnership tests/TestRenderPassOwnership.cpp)
 
+# rh4-batches-keys：批键的管线身份与批计划重放校验（纯 CPU，源码契约）。
+add_ecs_test(TestBatchPlanKeys tests/TestBatchPlanKeys.cpp)
+
 # rh4-sampler-refs：采样器注册表归还与预设语义（纯 CPU，源码契约）。
 add_ecs_test(TestSamplerOwnership tests/TestSamplerOwnership.cpp)
 
@@ -1928,6 +1931,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBindlessSlotAllocator
         PROPERTIES LABELS "ecs;resource_handle;bindless" TIMEOUT 60)
+
+    # rh4-batches-keys：批键管线身份 + 批计划重放校验（行为 + 源码契约）
+    add_test(
+        NAME TestBatchPlanKeys
+        COMMAND TestBatchPlanKeys
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBatchPlanKeys
+        PROPERTIES LABELS "ecs;resource_handle;batching" TIMEOUT 60)
 
     # rh4-recipe-consumers：配方消费者借用与清理语义（读源码做契约校验）
     add_test(

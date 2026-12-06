@@ -21,7 +21,7 @@ namespace hgl::ecs
         }
     }
 
-    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Find(const void *render_pass)
+    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Find(const graph::RenderPass *render_pass)
     {
         for (Slot &slot : plans)
         {
@@ -32,7 +32,7 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Acquire(const void *render_pass)
+    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Acquire(const graph::RenderPass *render_pass)
     {
         if (Slot *slot = Find(render_pass))
             return slot;
@@ -85,6 +85,7 @@ namespace hgl::ecs
 
     bool MaterialBatchPlanCache::TryReplay(RenderFrameCache &cache,
                                            Slot &slot,
+                                           const graph::RenderPass &render_pass,
                                            const PrimitiveTopologyLedger &ledger,
                                            TransformAssignmentBuffer *shared_transform_buffer,
                                            graph::BufferManager *buffer_manager,
@@ -101,6 +102,20 @@ namespace hgl::ecs
         {
             ++misses;
             return false;
+        }
+
+        // 管线身份预校验（rh4-batches-keys）：代数与指纹只能说明「拓扑没变」，
+        // 说明不了「计划里那几根管线还是本帧这几根」。管线可经
+        // `RenderPass::ReleasePipeline` 单独释放，之后同地址可能落一根新管线；
+        // 不核对就重放 ⇒ 拿新管线的指针配旧计划的渲染状态。
+        for (const CachedBatchPlan &plan : slot.batches)
+        {
+            if (!plan.key.IsCurrent(render_pass))
+            {
+                Reset();
+                ++misses;
+                return false;
+            }
         }
 
         uint32_t visible_count = 0;
