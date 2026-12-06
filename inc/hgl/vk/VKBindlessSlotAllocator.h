@@ -61,15 +61,49 @@ namespace hgl::graph
 
         bool MarkLive(uint32_t handle)
         {
-            if(handle==0||handle>high_water_mark_) return false;
-            slot_states_[static_cast<int>(handle-1)]=State::Live;
+            if(handle==0||handle>high_water_mark_)
+                return false;
+
+            // 只允许 Reserved → Live：重复 MarkLive、或对已退休/已空的槽标记存活，
+            // 都说明调用方状态机错乱（继续放行会让 Retire 把同一个槽二次入空闲表）。
+            State &state=slot_states_[static_cast<int>(handle-1)];
+
+            if(state!=State::Reserved)
+                return false;
+
+            state=State::Live;
             return true;
         }
 
+        /// 当前状态（0/越界返回空槽状态，调用方据此判活）
+        State GetState(uint32_t handle) const
+        {
+            if(handle==0||handle>high_water_mark_)
+                return State::Empty;
+
+            return slot_states_[static_cast<int>(handle-1)];
+        }
+
+        bool IsLive(uint32_t handle) const {return GetState(handle)==State::Live;}
+
+        /**
+         * 退休一个**存活**槽：Live → Retiring。
+         *
+         * 只接受 Live：对 Reserved（还没上传完）/Retiring（已退休）/Empty 退休，
+         * 都会让同一个槽进两次空闲表 —— 之后 `Allocate` 会把同一 handle 发给两个
+         * 纹理，shader 静默采到别人的图（bindless 的 ABA，比崩溃更难查）。
+         */
         bool Retire(uint32_t handle,uint64_t current_frame)
         {
-            if(handle==0||handle>high_water_mark_) return false;
-            slot_states_[static_cast<int>(handle-1)]=State::Retiring;
+            if(handle==0||handle>high_water_mark_)
+                return false;
+
+            State &state=slot_states_[static_cast<int>(handle-1)];
+
+            if(state!=State::Live)
+                return false;
+
+            state=State::Retiring;
             RetiringSlot item;
             item.handle=handle;
             item.retire_frame=current_frame+HGL_FRAME_SLOT_TOTAL;
@@ -80,7 +114,15 @@ namespace hgl::graph
         uint32_t Reclaim(uint64_t current_frame)
         {
             uint32_t reclaimed=0;
+            uint32_t still_retiring=0;
+
+            for(int i=0;i<retiring_slots_.GetCount();++i)
+                if(retiring_slots_[i].retire_frame>current_frame)
+                    ++still_retiring;
+
             hgl::ValueArray<RetiringSlot> remain;
+            remain.Reserve(static_cast<int>(still_retiring));
+
             for(int i=0;i<retiring_slots_.GetCount();++i)
             {
                 RetiringSlot item=retiring_slots_[i];
@@ -88,9 +130,15 @@ namespace hgl::graph
                 {
                     if(item.handle!=0&&item.handle<=high_water_mark_)
                     {
-                        slot_states_[static_cast<int>(item.handle-1)]=State::Empty;
-                        free_slots_.Add(item.handle);
-                        ++reclaimed;
+                        State &state=slot_states_[static_cast<int>(item.handle-1)];
+
+                        // 防御：只有仍处于 Retiring 的槽才能回空闲表（否则就是二次归还）
+                        if(state==State::Retiring)
+                        {
+                            state=State::Empty;
+                            free_slots_.Add(item.handle);
+                            ++reclaimed;
+                        }
                     }
                 }
                 else
@@ -104,5 +152,7 @@ namespace hgl::graph
 
         uint32_t GetHighWaterMark() const noexcept {return high_water_mark_;}
         uint32_t GetMaxSlots() const noexcept {return max_slots_;}
+        uint32_t GetFreeCount() const noexcept {return static_cast<uint32_t>(free_slots_.GetCount());}
+        uint32_t GetRetiringCount() const noexcept {return static_cast<uint32_t>(retiring_slots_.GetCount());}
     };
 }

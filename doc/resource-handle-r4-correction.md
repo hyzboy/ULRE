@@ -3441,3 +3441,48 @@ TC-2 契约（环境保留身份与借用/诊断入口、`SetRenderTarget` 出�
 - 实体级（per-resource）审计仍需 world 访问，`audit_handles` 的 `limitation` 保持不变；
 - `audit_handles` 的 suspects 追加字段与判据顺序属 `rh9-audit`，本节点只保证数据可读；
 - 借用归还后立即发布（每帧逐次）未做，发布时机优化归 `rh8-snapshots`。
+
+## 57. rh5-bindless-slots：绑定槽分配器状态机收紧
+
+### 57.1 缺陷
+
+`BindlessSlotAllocator` 的三个状态转移都不校验当前状态：
+
+- `MarkLive(handle)` 无条件置 `Live` —— 对已在 `Retiring` 的槽也能"复活"；
+- `Retire(handle)` 无条件入退休表 —— **同一槽重复退休会入表两次**，`Reclaim` 到期后
+  把同一个 handle 两次放进空闲表，`Allocate` 随即把同一槽发给两个纹理。bindless 槽号
+  就是 shader 的数组下标，后果是**静默采到别人的图**（ABA），比崩溃更难定位；
+- `Reclaim` 只要到期就放回空闲表，不看状态。
+
+### 57.2 改动
+
+严格状态机 `Reserved → Live → Retiring → Empty`：
+
+- `MarkLive`：只接受 `Reserved`；重复标记、对 `Retiring`/`Empty` 标记一律拒绝；
+- `Retire`：只接受 `Live`；对 `Reserved`（上传未完成）/`Retiring`（重复退休）/`Empty`
+  一律拒绝；
+- `Reclaim`：只有到期**且仍处于 `Retiring`** 的槽才回空闲表（防御二次归还）；
+- 新增 `GetState` / `IsLive` / `GetFreeCount` / `GetRetiringCount` 供诊断与测试。
+
+生产调用顺序（`VKBindlessTextureManager`：`Allocate → MarkLive → Retire → Reclaim`）
+与收紧后的契约一致，无需改动调用点。
+
+### 57.3 验收
+
+`TestBindlessSlotAllocator` 重写为 SB-1..SB-3 三组：
+
+- **SB-1**：连续分配得到 1..8192、超出返回 0、高水位等于容量；
+- **SB-2**：刚分配不报告存活；`Reserved` 直接退休被拒；`Reserved → Live` 允许；
+  重复 `MarkLive` 被拒；`Live → Retiring` 允许；**重复退休被拒**；`Retiring` 不得再标活；
+  退休表只有一条；句柄 0/越界被拒；
+- **SB-3**：未到期不回收；到期回收一条；**重复回收不再交回任何槽**；
+  回收的槽优先复用且同一时刻不会发两次；复用后空闲表为空。
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestBindlessSlotAllocator$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestBindlessSlotAllocator$` | 1/1 通过 |
+
+顺带修正：该测试此前**只有可执行目标、没有 `add_test`**（`ctest -R` 匹配 0 项），
+本次补注册。

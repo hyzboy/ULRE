@@ -1920,6 +1920,15 @@ if(BUILD_TESTING)
         TestTargetConsumers
         PROPERTIES LABELS "ecs;resource_handle;target" TIMEOUT 60)
 
+    # rh5-bindless-slots：绑定槽分配器状态机（Reserved→Live→Retiring→Empty）
+    add_test(
+        NAME TestBindlessSlotAllocator
+        COMMAND TestBindlessSlotAllocator
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBindlessSlotAllocator
+        PROPERTIES LABELS "ecs;resource_handle;bindless" TIMEOUT 60)
+
     # rh4-recipe-consumers：配方消费者借用与清理语义（读源码做契约校验）
     add_test(
         NAME TestRecipeConsumers
