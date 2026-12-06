@@ -33,7 +33,13 @@ class RenderPass
 
 protected:
 
-    ManagedArray<Pipeline> pipeline_list;
+    /// 管线包装对象的**非拥有索引**（只断开关联，不 delete）。
+    ///
+    /// 所有权唯一归 `pipeline_slots`：身份与物理生命周期同源，回收走
+    /// `TryCloseAndTakeAlive` / `TakePendingReleased`。历史上这里是
+    /// `ManagedArray<Pipeline>`（拥有型），于是通道析构会绕过借用计数直接
+    /// `delete` 仍被 `PipelineBorrow` 借用的管线（rh-close-handout）。
+    ValueArray<Pipeline *> pipeline_list;
 
     /**
      * 已解析 pipeline 包装对象的旁表（**上层早退**，区别于 PipelineResolver 的

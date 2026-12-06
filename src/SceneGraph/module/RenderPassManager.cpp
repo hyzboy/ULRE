@@ -200,6 +200,7 @@ GRAPH_MODULE_CONSTRUCT(RenderPassManager)
 
 RenderPassManager::~RenderPassManager()
 {
+    // Release 已一次完成「准入关闭 + 无借用载荷回收」；此处只剩违约收尾。
     Release();
 
     // 析构兜底：仍有借用在手时（属违约收尾）强制关闭域并销毁载荷，
@@ -212,12 +213,8 @@ RenderPassManager::~RenderPassManager()
         render_pass_slots.CloseDomain();
     }
 
-    ValueArray<RenderPass *> leftovers;
-    render_pass_slots.TakeAllAlive(leftovers);
-
-    for (int i = 0; i < leftovers.GetCount(); ++i)
-        delete leftovers[i];
-
+    // 借用已归还的推迟载荷：此处取走并销毁。仍被借用方持有的载荷由控制存储
+    // 在最后一个租约归还时 fail-closed 保留（宁可泄漏也不 UAF）。
     DrainDeferredDestroy();
 
     RenderPassIndex.Clear();
@@ -247,29 +244,43 @@ void RenderPassManager::Release()
 {
     RenderPassSlotMap::CloseBlockers blockers;
 
-    const RenderPassSlotMap::CloseResult result = render_pass_slots.TryClose(nullptr, &blockers);
-
-    if (result != RenderPassSlotMap::CloseResult::Closed)
-    {
-        // 仍有借用/在途回收任务：槽表已进入 Closing，身份全部失效；载荷留到
-        // 借用归还后再回收，绝不在这里强删。
-        GLogWarning("[RenderPassManager] 关闭被占用阻塞：borrow=%u pending=%u closed=%u",
-                    blockers.borrow_slots,
-                    blockers.pending_release_tasks,
-                    static_cast<uint32>(result));
-
-        RenderPassIndex.Clear();
-        DrainDeferredDestroy();
-        return;
-    }
-
+    // 关闭与载荷移交必须是**一次原子操作**：`TryClose` 内部会先清空无借用槽位的
+    // 载荷指针，之后再 `TakeAllAlive` 恒为空 —— 旧写法把全部通道漏掉（rh-close-handout）。
     ValueArray<RenderPass *> alive;
-    render_pass_slots.TakeAllAlive(alive);
+
+    const RenderPassSlotMap::CloseResult result =
+        render_pass_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
+
+    RenderPassIndex.Clear();
 
     for (int i = 0; i < alive.GetCount(); ++i)
         delete alive[i];
 
-    RenderPassIndex.Clear();
+    switch (result)
+    {
+        case RenderPassSlotMap::CloseResult::BlockedByUses:
+            // 仍有借用/在途回收任务：槽表已进入 Closing，身份全部失效；无借用载荷
+            // 已在上方回收，借出部分等归还后由 DrainDeferredDestroy 收割。
+            GLogWarning("[RenderPassManager] 关闭被占用阻塞：borrow=%u pending=%u 已回收=%d",
+                        blockers.borrow_slots,
+                        blockers.pending_release_tasks,
+                        alive.GetCount());
+            break;
+
+        case RenderPassSlotMap::CloseResult::BlockedByLeases:
+            GLogWarning("[RenderPassManager] 关闭被依赖租约阻塞：leases=%u 已回收=%d",
+                        blockers.dependency_leases,
+                        alive.GetCount());
+            break;
+
+        case RenderPassSlotMap::CloseResult::Failed:
+            GLogError("[RenderPassManager] 关闭准入失败（域未绑定）——通道身份未失效");
+            break;
+
+        default:
+            break;
+    }
+
     DrainDeferredDestroy();
 }
 

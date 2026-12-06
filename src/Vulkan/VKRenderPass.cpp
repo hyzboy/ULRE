@@ -44,16 +44,41 @@ RenderPass::~RenderPass()
             LogInfo("  [RenderPass::~RenderPass] Clearing Pipeline [%zu]: '%s'", i, p->GetName().c_str());
     }
 
-    LogDebug("[RenderPass::~RenderPass] Clearing pipeline_list...");
-    // 先让全部管线句柄失效，再清表：跨帧缓存持着句柄，销毁顺序反了会留下
-    // 「句柄仍有效、管线已没了」的窗口（P2-5）。
-    pipeline_slots.InvalidateAll();
-    pipeline_memo.Clear();
-    pipeline_list.Clear();
+    LogDebug("[RenderPass::~RenderPass] Closing pipeline domain...");
 
-    // R1：通道消失后，旧 PipelineHandle 必须确定地解析失败 —— 关闭域，
-    // 而不是只让槽位失效（后者在表内存仍可读时会被误判为「还能问」）。
-    pipeline_slots.CloseDomain();
+    // 管线回收 = 准入关闭 + 载荷移交的**一次原子操作**。
+    //
+    // 旧写法是 `pipeline_slots.InvalidateAll()` + `pipeline_list.Clear()`：
+    //   · InvalidateAll 先清空无借用槽位的载荷指针 ⇒ 所有权凭空丢失；
+    //   · ManagedArray::Clear 又无条件 delete ⇒ 仍被 PipelineBorrow 借用的管线被提前
+    //     销毁（UAF），与「借用期内推迟回收」的承诺相反。
+    // 现在无借用载荷由槽表移交、在此精确销毁；借出载荷留在 pending_released，
+    // 只能等借用归还后由控制存储 fail-closed 保留（通道对象已析构，无人收割）。
+    ValueArray<Pipeline *> alive;
+    decltype(pipeline_slots)::CloseBlockers close_blockers;
+
+    const auto close_result = pipeline_slots.TryCloseAndTakeAlive(alive, nullptr, &close_blockers);
+
+    pipeline_memo.Clear();
+    pipeline_list.Clear();      // 非拥有索引：只断开关联
+
+    for (int i = 0; i < alive.GetCount(); ++i)
+        delete alive[i];
+
+    if (close_result == decltype(pipeline_slots)::CloseResult::BlockedByUses)
+    {
+        LogWarning("[RenderPass::~RenderPass] 通道析构时仍有 %u 个管线借用未归还、%u 个在途任务；"
+                   "已回收 %d 条，借出部分将在归还后无人收割（fail-closed 泄漏，不 UAF）",
+                   close_blockers.borrow_slots,
+                   close_blockers.pending_release_tasks,
+                   alive.GetCount());
+    }
+    else if (close_result == decltype(pipeline_slots)::CloseResult::BlockedByLeases)
+    {
+        LogWarning("[RenderPass::~RenderPass] 通道析构时仍有 %u 个在世依赖租约指向管线域；已回收 %d 条",
+                   close_blockers.dependency_leases,
+                   alive.GetCount());
+    }
 
     // 遥测（P4-4）：本通道的管线已全部失效，刷新一次账本（live 归零、峰值保留）。
     GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
@@ -124,6 +149,19 @@ Pipeline *RenderPass::CreatePipeline(const AnsiString &name,
         Pipeline *existing_pipeline = pipeline_list[i];
         if(existing_pipeline && VkPipeline(*existing_pipeline) == graphicsPipeline)
         {
+            // 唯一所有权：同一个 VkPipeline 只能有一个包装对象（两个包装对象 =
+            // 双重 vkDestroyPipeline）。因此不能在这里为「正在退休」的旧包装对象
+            // 再造一个替身 —— 它的身份已释放（ReleasePipeline 的推迟分支），
+            // 归还借用后由 DrainDeferredPipelines 回收。此帧明确拒绝交付，
+            // 下一帧重建，而不是把死身份交出去。
+            if(!HandleOfPipeline(existing_pipeline).IsValid())
+            {
+                GLogWarning("[RenderPass::CreatePipeline] 管线 '%s' 正在退休（身份已释放），"
+                            "本帧不重建同 VkPipeline 的第二个包装对象；等 DrainDeferredPipelines 回收后重试",
+                            existing_pipeline->GetName().c_str());
+                return nullptr;
+            }
+
             PipelineResolver::ReleaseFinalPipeline(device, graphicsPipeline);
             if (ULRE_DEBUG_ON(Pipeline))
                 LogDebug("[RenderPass::CreatePipeline] Reuse existing Pipeline wrapper '%s' in RenderPass '%s' (VkPipeline=0x%llx, Pipeline*=0x%llx)",
@@ -308,7 +346,8 @@ bool RenderPass::ReleasePipeline(const PipelineHandle handle)
             if (payload)
             {
                 // 先断开所有旁表引用，再销毁：否则 memo 里会留下指向已删对象的条目。
-                pipeline_list.DetachByValue(payload);
+                // 非拥有索引：只断开关联，物理销毁在下面统一做。
+                pipeline_list.Remove(payload);
 
                 for (int i = pipeline_memo.GetCount() - 1; i >= 0; --i)
                 {
@@ -324,7 +363,21 @@ bool RenderPass::ReleasePipeline(const PipelineHandle handle)
         }
 
         case GenerationalSlotMap<PipelineTag, Pipeline>::ReleaseResult::DeferredUses:
-            return true;    // 身份已失效，载荷等借用归还后由 DrainDeferredPipelines 收割
+        {
+            // 身份已失效，载荷等借用归还后由 DrainDeferredPipelines 收割。
+            //
+            // 包装对象此时仍在 pipeline_list 里（唯一所有者仍是槽表），但它的身份已死。
+            // 必须同步摘掉 memo 条目：否则下一次同程序请求会从 memo 里拿到一个
+            // **句柄已失效**的对象，调用方既无法缓存也无法解析它（静默交付死身份）。
+            for (int i = pipeline_memo.GetCount() - 1; i >= 0; --i)
+            {
+                if (pipeline_memo[i].pipeline_handle == handle)
+                    pipeline_memo.Delete(i);
+            }
+
+            GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
+            return true;
+        }
 
         default:
             return false;
@@ -346,7 +399,7 @@ void RenderPass::DrainDeferredPipelines()
         if (!pipeline)
             continue;
 
-        pipeline_list.DetachByValue(pipeline);
+        pipeline_list.Remove(pipeline);
 
         for (int m = pipeline_memo.GetCount() - 1; m >= 0; --m)
         {

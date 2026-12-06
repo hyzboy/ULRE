@@ -197,22 +197,29 @@ namespace
     // ── RP-4 关闭路径与追踪顺序 ──────────────────────────────────────────
     void TestReleaseAndTracking(const AnsiString &cpp)
     {
-        const char *close_at = strstr(cpp.c_str(), "render_pass_slots.TryClose(nullptr, &blockers)");
-        const char *take_at  = strstr(cpp.c_str(), "render_pass_slots.TakeAllAlive(alive)");
+        const char *close_at = strstr(cpp.c_str(),
+            "render_pass_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers)");
 
-        Check(close_at != nullptr, "RP-4 Release 走准入关闭");
-        Check(take_at != nullptr, "RP-4 关闭后取走存活载荷");
-        Check(close_at && take_at && close_at < take_at,
-              "RP-4 先关闭域（身份全失效）再销毁载荷");
+        Check(close_at != nullptr, "RP-4 Release 走「关闭 + 载荷移交」原子入口");
+        Check(CountOccurrences(cpp, "render_pass_slots.TryClose(nullptr, &blockers)") == 0,
+              "RP-4 不得再用「先关闭再取载荷」的丢失式组合");
+        Check(CountOccurrences(cpp, "render_pass_slots.TakeAllAlive") == 0,
+              "RP-4 关闭后 TakeAllAlive 恒为空，不得再作为回收来源");
 
         Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}",
                               "delete alive[i];"),
-              "RP-4 关闭成功后逐条销毁载荷");
+              "RP-4 移交的载荷逐条销毁");
         Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}",
                               "RenderPassIndex.Clear();"),
               "RP-4 释放后清空名称索引");
         Check(CountOccurrences(cpp, "delete alive[i];") == 1,
               "RP-4 单点销毁，无重复 delete");
+
+        // 被阻塞（BlockedByUses / BlockedByLeases）不等于「什么都不回收」：
+        // 无借用载荷在三种结论下都已被移交，必须照常销毁。
+        for (const char *outcome : {"BlockedByUses", "BlockedByLeases"})
+            Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}", outcome),
+                  "RP-4 Release 必须显式处理阻塞结论");
 
         const char *add_at   = strstr(cpp.c_str(), "RenderPassIndex.Add(key, handle)");
         const char *track_at = strstr(cpp.c_str(), "GetDevice()->TrackObject(");
@@ -334,8 +341,8 @@ namespace
               "RP-7 头文件暴露管线借用类型");
 
         Check(SegmentContains(cpp, "bool RenderPass::ReleasePipeline", "\n}",
-                              "pipeline_list.DetachByValue(payload)"),
-              "RP-7 销毁前先从 owning 列表断开");
+                              "pipeline_list.Remove(payload)"),
+              "RP-7 销毁前先从非拥有索引断开");
         Check(SegmentContains(cpp, "bool RenderPass::ReleasePipeline", "\n}",
                               "pipeline_memo.Delete(i)"),
               "RP-7 销毁前先摘掉 memo 条目（不留悬垂）");
@@ -345,9 +352,21 @@ namespace
         Check(SegmentContains(cpp, "bool RenderPass::ReleasePipeline", "\n}",
                               "DeferredUses"),
               "RP-7 借用期返回已受理而不是失败");
+
+        // 推迟分支必须同时摘 memo：否则下一次同程序请求会从 memo 拿到「句柄已失效」
+        // 的包装对象（静默交付死身份）。
+        Check(SegmentContains(cpp, "ReleaseResult::DeferredUses", "return true;",
+                              "pipeline_memo[i].pipeline_handle == handle"),
+              "RP-7 推迟分支按句柄摘掉 memo 条目");
+
         Check(SegmentContains(cpp, "void RenderPass::DrainDeferredPipelines()", "\n}",
                               "TakePendingReleased(pending)"),
               "RP-7 推迟载荷按借用归还收割");
+
+        // 唯一所有权：同一 VkPipeline 不得出现第二个包装对象（会双重 vkDestroyPipeline）。
+        Check(SegmentContains(cpp, "Pipeline *RenderPass::CreatePipeline(", "\n}",
+                              "!HandleOfPipeline(existing_pipeline).IsValid()"),
+              "RP-7 复用扫描拒绝交付正在退休的包装对象");
     }
 
     // ── RP-6 头文件契约 ──────────────────────────────────────────────────
@@ -372,6 +391,51 @@ namespace
         Check(SegmentContains(cpp, "void RenderPassManager::DrainDeferredDestroy()", "\n}",
                               "TakePendingReleased(pending)"),
               "RP-6 推迟销毁按借用归还收割");
+    }
+
+    // ── RP-8 通道析构的管线回收（行为回归） ─────────────────────────────
+    // 回归：旧析构先 `InvalidateAll()`（清空无借用载荷指针）再让 owning
+    // `ManagedArray::Clear()` 物理删除 —— 既漏掉「移交」关系，又会删除仍被
+    // `PipelineBorrow` 借用的管线（UAF）。现在必须走原子关闭+移交。
+    void TestPassDestructorHandout(const AnsiString &pass_cpp, const AnsiString &pass_hdr)
+    {
+        Check(strstr(pass_hdr.c_str(), "ValueArray<Pipeline *> pipeline_list;") != nullptr,
+              "RP-8 管线列表降级为非拥有索引");
+        Check(strstr(pass_hdr.c_str(), "ManagedArray<Pipeline> pipeline_list;") == nullptr,
+              "RP-8 不得再由容器独立拥有管线");
+
+        Check(SegmentContains(pass_cpp, "RenderPass::~RenderPass()", "\n}",
+                              "pipeline_slots.TryCloseAndTakeAlive(alive, nullptr, &close_blockers)"),
+              "RP-8 析构走原子关闭+载荷移交");
+        Check(SegmentContains(pass_cpp, "RenderPass::~RenderPass()", "\n}",
+                              "delete alive[i];"),
+              "RP-8 移交载荷逐条销毁");
+        Check(!SegmentContains(pass_cpp, "RenderPass::~RenderPass()", "\n}",
+                               "pipeline_slots.InvalidateAll();"),
+              "RP-8 析构不得再用会丢弃载荷的 InvalidateAll");
+
+        // 行为：借用中的载荷绝不能随关闭被交出。
+        FakePipelineMap map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+
+        FakePipeline kept;
+        FakePipeline borrowed;
+        const auto h_kept     = map.Acquire(&kept);
+        const auto h_borrowed = map.Acquire(&borrowed);
+
+        FakePipelineBorrow borrow(map, h_borrowed);
+
+        ValueArray<FakePipeline *> handed;
+        FakePipelineMap::CloseBlockers blockers;
+        Check(FakePipelineMap::CloseResult::BlockedByUses ==
+                  map.TryCloseAndTakeAlive(handed, nullptr, &blockers),
+              "RP-8 有借用时通道关闭必须被阻塞而不是强删");
+        Check(1 == handed.GetCount() && handed[0] == &kept,
+              "RP-8 无借用管线随关闭移交，借用中的不得移交");
+        Check(borrow.Get() == &borrowed, "RP-8 借用中的管线在归还前必须仍可读");
+        Check(!map.IsAlive(h_kept) && !map.IsAlive(h_borrowed),
+              "RP-8 关闭尝试后两个身份都必须失效");
     }
 }//namespace
 
@@ -409,6 +473,7 @@ int main(int, char **)
     }
 
     g_phase = 7; TestPipelineIndependentRelease(pass_hdr, pass_cpp);
+    g_phase = 8; TestPassDestructorHandout(pass_cpp, pass_hdr);
 
     if (g_failed == 0)
     {
