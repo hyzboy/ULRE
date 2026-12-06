@@ -1,0 +1,113 @@
+{
+  "task": "rh8-source-ledger",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "90c8258717f11fe5e4de436f9020fb93a9f9bb2a",
+  "prerequisites": [
+    {
+      "id": "rh2-core-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-core-gate.json",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "来源身份：RegisterSource 按 (kind,name) 幂等发放单调 source_id，不同 kind 同名互不混淆",
+      "evidence": "correction §35.2/§35.4 SL-1 TestRegisterIdempotent：同 kind 同名返回同一 id、不同名不同 id、不同 kind 同名不同 id、行 kind 正确",
+      "status": "met"
+    },
+    {
+      "item": "取用/归还计数：acquired/released/live 随操作推进，默认单次计数",
+      "evidence": "correction §35.4 SL-2 TestCounters：取用 3 → live 3；归还 1 → live 2；默认单次取用；恰好归还后 live 0 且 over_release 0",
+      "status": "met"
+    },
+    {
+      "item": "过度归还：live 下限 0 且差额计入 over_release（重复归还症状可见，不静默 clamp）",
+      "evidence": "correction §35.4 SL-3 TestOverRelease：取用 2、归还 5 后 live 0、over_release 3、released 5；快照 total_over_release 3",
+      "status": "met"
+    },
+    {
+      "item": "输入拒绝：非法 kind / Count 哨兵 / 空名 / 未登记或越界 id / count 0 全被拒且计数，不污染账本",
+      "evidence": "correction §35.4 SL-4 TestRejects：6 类非法输入均返回失败，拒绝计数精确累计 5（其中 count 0 不计入拒绝），快照无来源行",
+      "status": "met"
+    },
+    {
+      "item": "快照与过滤：全量快照聚合一致、GetByKind 只返回目标大类、无匹配返回空",
+      "evidence": "correction §35.4 SL-5/SL-6 TestSnapshotAndFilters：total_sources=3、rows=3、total_live=4；纹理过滤 2 条且 total_live=3，逐行 kind 校验；Pipeline 过滤为空",
+      "status": "met"
+    },
+    {
+      "item": "泄漏候选与重置：任一来源 live>0 时 HasLiveLeak 为真，全部归还后为假；Reset 后旧 id 不解析、拒绝计数归零、可重新登记",
+      "evidence": "correction §35.4 SL-7/SL-8：HasLiveLeak 真→假；Reset 后 Has(id)=false、无来源行、GetRejectedCount=0、可重新登记",
+      "status": "met"
+    },
+    {
+      "item": "快照解耦：已取出的快照不随后续计数变化（POD 按值拷贝，可跨线程交给调试侧）",
+      "evidence": "correction §35.4 SL-9 TestSnapshotIsDetached：先取快照 live=2，随后再取用 5、归还 1，快照仍为 2 而账本当前值为 6",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceSourceLedger.h",
+    "src/ecs/tests/TestResourceSourceLedger.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceSourceLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceSourceLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：SL-1..SL-9 共 53 项断言全部通过（新增来源账本运行期语义测试，纯 CPU）"
+    },
+    {
+      "name": "TestResourceSourceLedger",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceSourceLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：53 项断言全部通过"
+    },
+    {
+      "name": "TestResourceSourceLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceSourceLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：53 项断言全部通过"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：相邻遥测账本回归（同类基础设施）"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：句柄/缓存层回归"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/core/ResourceSourceLedger.h",
+    "src/ecs/tests/TestResourceSourceLedger.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceSourceLedger",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T16:18:52",
+    "notes": "提交 90c825871 后重建 EXIT=0；Debug/Release/bridge 三配置 TestResourceSourceLedger 逐项 ctest 全过；TestResourceTelemetryLedger 与 TestPipelineHandleLifecycle（Debug）回归通过。TestResourceTelemetryJson 与 TestBindlessSlotAllocator 未注册进本构建 CTest（ctest -N -R Telemetry 仅列出 1 项），故未列入。"
+  },
+  "notes": "新增基础设施型节点（R8 链起点，仓库内无既有实现与文档定义）。缺口是 ResourceTelemetryLedger 只有按 ResourceKind 的汇总，没有「资源 ← 来源」维度，后续 lifecycle-metrics/snapshots/dangling-audit 无法定位计数上涨的具体来源。本步交付 header-only 的 ResourceSourceLedger：(kind,name) 幂等发放单调 source_id、acquire/release 计数、live 下限 0 + over_release 记录重复归还、全量/按 kind 快照、HasLiveLeak 候选信号、拒绝计数与 Reset；行类型为 POD（定长 64 字节来源名）以满足 ValueArray 的 trivially_copyable 约束并让快照与账本解耦。HGL 规约仅用 AnsiString/UnorderedMap/ValueArray/hgl::strcpy。边界：各注册表接线与指标聚合（P4-4「5 处注册点上报」）归 rh8-lifecycle-metrics；协议字段归 rh9-metrics；快照落盘归 rh8-snapshots；悬挂判定归 rh8-dangling-audit。"
+}
