@@ -1,0 +1,101 @@
+{
+  "task": "rh5-custom-data",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "4f762186d8dada7f017dc11740fe0aff2b0bf0ae",
+  "prerequisites": [
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json"
+    },
+    {
+      "id": "rh4-buffer-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-refs.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "行身份：自定义数据行以整行租约发放，构造即占用、析构整段归还",
+      "evidence": "correction §45.2/§45.4：AcquireCustomDataRow 返回 GlobalSSBORowRangeLease，内部为 AcquireRowRangeLease(InstanceCustomDataPool,1)；契约用例断言这一调用形态",
+      "status": "met"
+    },
+    {
+      "item": "行 0 哨兵语义：0 表示引擎缺省，绝不当可用行",
+      "evidence": "correction §45.4：kInstanceCustomDataNone 必须为 0，且 IsCustomDataRowUsable 首先拒绝 0",
+      "status": "met"
+    },
+    {
+      "item": "可用性判据：池未就绪 / 超容量 / 非 Active 一律不可用",
+      "evidence": "correction §45.4：IsCustomDataRowUsable 依次检查 IsReady、GetRowCapacity、IsActive；契约用例逐条钉住",
+      "status": "met"
+    },
+    {
+      "item": "发布校验：发布 custom_data_index 前必须证明行可用，陈旧行号按缺省 0 发布",
+      "evidence": "correction §45.2：RenderCollect_FactPublish 在 SetModelFacts 前过 IsCustomDataRowUsable，不可用则告警并写 0；契约用例断言守卫与回退存在、且不再直接写裸行号",
+      "status": "met"
+    },
+    {
+      "item": "CPU→shader→GPU 既有数据流不回归",
+      "evidence": "correction §45.1：池/地址/剔除 shader 写入/绘制读取路径未改动；全量 69 项资源测试（含 TestGPUModelComponents、TestGPUModelTemplate）回归通过",
+      "status": "met"
+    },
+    {
+      "item": "失败不占用：申请失败返回空租约，不留下半占用的行",
+      "evidence": "correction §45.2：AcquireRowRangeLease 失败即返回默认租约（无 registry/first）；ActiveRowPool 侧全有或全无由 rr5-range-allocations 已证明",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/GlobalSSBOBufferRegistry.h",
+    "src/ecs/systems/render/collect/RenderCollect_FactPublish.cpp",
+    "src/ecs/tests/TestGlobalSSBORowRange.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：新增 TestCustomDataRowContract（哨兵/可用性/发布校验 10 项判据）随既有用例全部通过"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一目标重建后全部通过"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：同一目标重建后全部通过"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/GlobalSSBOBufferRegistry.h",
+    "src/ecs/systems/render/collect/RenderCollect_FactPublish.cpp",
+    "src/ecs/tests/TestGlobalSSBORowRange.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestGlobalSSBORowRange",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T19:20:24",
+    "notes": "提交 4f762186d 后重建 EXIT=0；三配置 TestGlobalSSBORowRange 逐项 ctest 全过；全量资源测试（Debug，69 项，含 TestGPUModelComponents/TestGPUModelTemplate 回归）100% 通过。后两项为纯 CPU 用例（无设备），故不列入 tests[] 的 GPU 记录。"
+  },
+  "notes": "复核确认 CPU→shader→GPU 数据流已通（池/地址/剔除写入/绘制读取），缺口是 custom_data_index 裸行号无生命周期：发布时未校验，陈旧行号会让剔除 shader 读到别人的行（错色）。新增 AcquireCustomDataRow（RAII 整行租约，行号恒 >=1）与 IsCustomDataRowUsable（拒 0/未就绪/超容量/非 Active），并在发布点做校验与 0 回退。组件仍存行号（存储改造属独立工作量），退休归 rh7-custom-retire。"
+}

@@ -600,6 +600,7 @@
     {
       "id": "rh5-custom-data",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-registry-commit",
         "rh4-buffer-refs",
