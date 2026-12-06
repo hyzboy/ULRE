@@ -1,29 +1,31 @@
-// TestRenderPassOwnership.cpp —— rh4-render-pass：渲染通道缓存的身份与准入语义
+// TestRenderPassOwnership.cpp —— rh4-render-pass / preflight S4：通道身份、借用与关闭
 //
 // 背景（inventory「程序/管线/通道」行）：`RenderPassManager` 以渲染缓冲格式派生的
-// 名称键缓存 `RenderPass*`，`Release()` 统一销毁全部条目。历史缺口是「解析依赖存活
-// pass」——通道被整体释放后，缓存里的裸指针既不自证有效、也无法区分同址重建。
+// 名称键缓存 `RenderPass*`。`rh4-render-pass` 修掉了「创建失败入缓存」与
+// 「登记冲突泄漏」；本步（preflight S4）补的是**身份**：缓存里存的不再是裸指针，
+// 而是代际句柄；通道被释放/重建后旧句柄必然失效，借用期间物理销毁被推迟。
 //
-// 源码复核发现的**准入缺陷**在 `AcquireRenderPass` 的登记段：
-//   `rp=CreateRenderPass(...); bool add_success=RenderPassList.Add(key,rp);`
-// 创建失败（`rp==nullptr`）时仍把空条目写进缓存 —— 同一个 key 之后恒命中
-// `nullptr`，把一次瞬时失败固化成永久的「该格式不可用」，且无法重试；
-// 登记冲突（同键已存在）时本次新建的实例既不返回也不释放，直接泄漏。
-//
-// 本测试钉住的语义（无需 GPU / Vulkan 设备）：
-//   RP-1 失败不入缓存：失败分支在登记之前返回，创建失败不会留下空条目
-//   RP-2 冲突不泄漏：登记失败时释放本次新建并回退到既有实例
+// 本测试钉住的语义：
+//   RP-1 失败不入缓存：创建失败在身份准入之前返回，不留下空条目
+//   RP-2 准入失败回滚：身份分配失败/索引冲突时释放本次新建，不留半登记
 //   RP-3 键来自格式而非地址：键生成只读渲染缓冲格式/布局，无指针转整数
-//   RP-4 释放路径：逐条销毁后清表；TrackObject 只在成功准入之后调用
+//   RP-4 关闭语义：Release 走准入关闭 + 取走存活载荷销毁，TrackObject 在准入之后
+//   RP-5 身份/借用（行为）：借用期关闭推迟、身份立即失效、归还后载荷交出
+//   RP-6 头文件契约：索引存身份不存指针、暴露借用与关闭入口、绑定注册域
 //
 // 说明：`vkCreateRenderPass` 失败无法在进程内可靠注入（无效格式在
-// `IsColorAttachmentOptimal` 预检即被拒，根本走不到登记段），因此该分支用
-// **结构契约**钉死，而不是伪造运行时失败。
+// `IsColorAttachmentOptimal` 预检即被拒），因此准入段用结构契约钉死；
+// 身份/借用语义则用真实 `GenerationalSlotMap` 行为验证。
 //
 // 运行：`TestRenderPassOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/type/String.h>
+#include <hgl/type/ValueArray.h>
 #include <hgl/io/FileInputStream.h>
+#include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 
 namespace
@@ -34,12 +36,20 @@ namespace
     int g_passed = 0;
     int g_phase  = 0;   ///< 当前用例序号：失败时作为退出码，便于无日志环境定位
 
+    AnsiString g_fail_log;
+
     bool Check(const bool ok, const char *what)
     {
         if (!ok)
         {
             ++g_failed;
             GLogError(u8"TestRenderPassOwnership 失败（阶段 %d）: %s", g_phase, what);
+
+            g_fail_log += AnsiString("[phase ");
+            g_fail_log += AnsiString::numberOf(g_phase);
+            g_fail_log += "] ";
+            g_fail_log += what;
+            g_fail_log += "\n";
         }
         else
         {
@@ -98,42 +108,48 @@ namespace
     // ── RP-1 失败不入缓存 ────────────────────────────────────────────────
     void TestFailureNotAdmitted(const AnsiString &cpp)
     {
-        const char *create_at = strstr(cpp.c_str(), "rp=CreateRenderPass(");
-        const char *guard_at  = strstr(cpp.c_str(), "if (!rp)");
-        const char *add_at    = strstr(cpp.c_str(), "RenderPassList.Add(key, rp)");
+        // 从 AcquireRenderPass 函数体起找，避免命中其它函数里的同名守卫。
+        const char *fn_at = strstr(cpp.c_str(), "RenderPass *RenderPassManager::AcquireRenderPass(");
+        if (!fn_at)
+        {
+            Check(false, "RP-1 找到 AcquireRenderPass 实现");
+            return;
+        }
+
+        const char *create_at = strstr(fn_at, "rp=CreateRenderPass(");
+        const char *guard_at  = strstr(fn_at, "if (!rp)");
+        const char *identity_at = strstr(fn_at, "render_pass_slots.Acquire(rp)");
 
         Check(create_at != nullptr, "RP-1 找到创建调用");
         Check(guard_at != nullptr, "RP-1 创建结果有显式失败守卫");
-        Check(add_at != nullptr, "RP-1 找到缓存登记调用");
+        Check(identity_at != nullptr, "RP-1 找到身份准入调用");
 
         Check(create_at && guard_at && create_at < guard_at,
               "RP-1 失败守卫位于创建之后");
-        Check(guard_at && add_at && guard_at < add_at,
-              "RP-1 失败守卫位于登记之前（失败不入缓存）");
+        Check(guard_at && identity_at && guard_at < identity_at,
+              "RP-1 失败守卫位于身份准入之前（失败不留身份）");
 
-        Check(SegmentContains(cpp, "if (!rp)", "RenderPassList.Add(key, rp)", "return nullptr;"),
+        Check(SegmentContains(cpp, "if (!rp)", "render_pass_slots.Acquire(rp)", "return nullptr;"),
               "RP-1 失败分支直接返回，不留空条目");
-
-        Check(SegmentContains(cpp, "if (!rp)", "RenderPassList.Add(key, rp)",
+        Check(SegmentContains(cpp, "if (!rp)", "render_pass_slots.Acquire(rp)",
                               "Failed to create RenderPass"),
               "RP-1 失败分支记录诊断");
-
-        Check(CountOccurrences(cpp, "RenderPassList.Add(key, rp)") == 1,
-              "RP-1 唯一登记点，且只在成功分支");
     }
 
-    // ── RP-2 冲突不泄漏 ──────────────────────────────────────────────────
-    void TestConflictDoesNotLeak(const AnsiString &cpp)
+    // ── RP-2 准入失败回滚 ────────────────────────────────────────────────
+    void TestAdmissionRollback(const AnsiString &cpp)
     {
-        Check(SegmentContains(cpp, "if (!RenderPassList.Add(key, rp))", "\n    }",
+        Check(SegmentContains(cpp, "if (!handle.IsValid())", "RenderPassIndex.Add(key, handle)",
                               "delete rp;"),
-              "RP-2 登记冲突时释放本次新建实例");
-        Check(SegmentContains(cpp, "if (!RenderPassList.Add(key, rp))", "\n    }",
-                              "return existing;"),
-              "RP-2 登记冲突时回退到既有实例");
-        Check(SegmentContains(cpp, "if (!RenderPassList.Add(key, rp))", "\n    }",
-                              "if (RenderPassList.Get(key, existing))"),
-              "RP-2 冲突分支重新读取既有实例");
+              "RP-2 身份分配失败时释放本次新建");
+        Check(SegmentContains(cpp, "if (!RenderPassIndex.Add(key, handle))", "return existing;",
+                              "ReleaseSlot(handle, handed)"),
+              "RP-2 索引冲突时交回本次占用的槽位");
+        Check(SegmentContains(cpp, "if (!RenderPassIndex.Add(key, handle))", "return existing;",
+                              "delete handed;"),
+              "RP-2 交回的载荷必须销毁（不泄漏）");
+        Check(CountOccurrences(cpp, "render_pass_slots.Acquire(rp)") == 1,
+              "RP-2 唯一身份发放点");
     }
 
     // ── RP-3 键来自格式而非地址 ──────────────────────────────────────────
@@ -162,38 +178,143 @@ namespace
               "RP-3 键生成不把地址当身份");
     }
 
-    // ── RP-4 释放路径与追踪顺序 ──────────────────────────────────────────
+    // ── RP-4 关闭路径与追踪顺序 ──────────────────────────────────────────
     void TestReleaseAndTracking(const AnsiString &cpp)
     {
+        const char *close_at = strstr(cpp.c_str(), "render_pass_slots.TryClose(nullptr, &blockers)");
+        const char *take_at  = strstr(cpp.c_str(), "render_pass_slots.TakeAllAlive(alive)");
+
+        Check(close_at != nullptr, "RP-4 Release 走准入关闭");
+        Check(take_at != nullptr, "RP-4 关闭后取走存活载荷");
+        Check(close_at && take_at && close_at < take_at,
+              "RP-4 先关闭域（身份全失效）再销毁载荷");
+
         Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}",
-                              "delete kv.second;"),
-              "RP-4 释放逐条销毁缓存实例");
+                              "delete alive[i];"),
+              "RP-4 关闭成功后逐条销毁载荷");
         Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}",
-                              "RenderPassList.Clear();"),
-              "RP-4 释放后清空缓存表");
-        Check(CountOccurrences(cpp, "delete kv.second;") == 1,
+                              "RenderPassIndex.Clear();"),
+              "RP-4 释放后清空名称索引");
+        Check(CountOccurrences(cpp, "delete alive[i];") == 1,
               "RP-4 单点销毁，无重复 delete");
 
-        const char *add_at   = strstr(cpp.c_str(), "RenderPassList.Add(key, rp)");
+        const char *add_at   = strstr(cpp.c_str(), "RenderPassIndex.Add(key, handle)");
         const char *track_at = strstr(cpp.c_str(), "GetDevice()->TrackObject(");
         Check(add_at && track_at && add_at < track_at,
               "RP-4 TrackObject 只在成功准入后调用");
+    }
+
+    // ── RP-5 身份/借用（行为） ───────────────────────────────────────────
+    struct FakePass
+    {
+        int tag = 0;
+    };
+
+    using FakeSlotMap = GenerationalSlotMap<RenderPassTag, FakePass>;
+    using FakeBorrow  = ResourceBorrow<RenderPassTag, FakePass>;
+
+    void TestIdentityBorrowDeferral()
+    {
+        FakeSlotMap map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::RenderPass)));
+
+        FakePass a;
+        FakePass b;
+
+        const RenderPassHandle ha = map.Acquire(&a);
+        const RenderPassHandle hb = map.Acquire(&b);
+
+        Check(ha.IsValid() && hb.IsValid(), "RP-5 两条通道各自拿到有效身份");
+        Check(ha != hb, "RP-5 两个身份互不相同");
+        Check(map.PeekForDiagnostics(ha) == &a, "RP-5 身份解析到登记对象");
+        Check(map.FindHandle(&a) == ha, "RP-5 反查给出同一身份");
+        Check(map.GetStats().live_count == 2, "RP-5 存活数为 2");
+
+        {
+            FakeBorrow borrow = FakeBorrow::Borrow(map, ha);
+            Check(borrow.Get() == &a, "RP-5 借用拿到载荷");
+
+            FakePass *handed = nullptr;
+            Check(map.ReleaseSlot(ha, handed) == FakeSlotMap::ReleaseResult::DeferredUses,
+                  "RP-5 有借用在手时物理销毁必须推迟");
+            Check(handed == nullptr, "RP-5 推迟时不得交出载荷");
+            Check(!map.IsAlive(ha), "RP-5 推迟不等于仍可解析：身份立即失效");
+            Check(map.PeekForDiagnostics(ha) == nullptr, "RP-5 失效后新解析必须失败");
+            Check(borrow.Get() == &a, "RP-5 已借出载荷在归还前仍然安全");
+            Check(borrow->tag == 0, "RP-5 借用期载荷内容可读");
+        }
+
+        Check(map.IsAlive(hb), "RP-5 关闭一条不得波及另一条");
+
+        ValueArray<FakePass *> pending;
+        map.TakePendingReleased(pending);
+        Check(pending.GetCount() == 1 && pending[0] == &a,
+              "RP-5 借用归还后推迟载荷被交出（可安全销毁）");
+
+        FakePass *handed_b = nullptr;
+        Check(map.ReleaseSlot(hb, handed_b) == FakeSlotMap::ReleaseResult::Released,
+              "RP-5 无借用时必须立即交出载荷");
+        Check(handed_b == &b, "RP-5 交出的必须是登记对象");
+
+        // 同址重建：槽位复用但必须换代，旧句柄不得命中新对象。
+        const RenderPassHandle rebuilt = map.Acquire(&a);
+        Check(rebuilt.IsValid(), "RP-5 重建后必须给出有效身份");
+        Check(rebuilt != ha && rebuilt != hb, "RP-5 重建身份不得等于任一旧身份");
+        Check(map.PeekForDiagnostics(ha) == nullptr, "RP-5 旧句柄 ha 不得命中重建对象");
+        Check(map.PeekForDiagnostics(hb) == nullptr, "RP-5 旧句柄 hb 不得命中重建对象");
+        Check(map.PeekForDiagnostics(rebuilt) == &a, "RP-5 新身份解析到重建对象");
+
+        // 若复用了某个旧槽位，代际必须换新（否则旧句柄会静默命中新对象）。
+        if (rebuilt.Index() == ha.Index())
+            Check(rebuilt.Generation() != ha.Generation(), "RP-5 复用 ha 槽位必须换代");
+        if (rebuilt.Index() == hb.Index())
+            Check(rebuilt.Generation() != hb.Generation(), "RP-5 复用 hb 槽位必须换代");
+    }
+
+    // ── RP-6 头文件契约 ──────────────────────────────────────────────────
+    void TestHeaderContract(const AnsiString &hdr, const AnsiString &cpp)
+    {
+        Check(strstr(hdr.c_str(), "UnorderedMap<AnsiString,RenderPassHandle>") != nullptr,
+              "RP-6 名称索引存身份而不是裸指针");
+        Check(strstr(hdr.c_str(), "RenderPassSlotMap render_pass_slots") != nullptr,
+              "RP-6 管理器持有代际身份表");
+        Check(strstr(hdr.c_str(), "RenderPassBorrow BorrowRenderPass(") != nullptr,
+              "RP-6 暴露借用入口");
+        Check(strstr(hdr.c_str(), "bool ReleaseRenderPass(") != nullptr,
+              "RP-6 暴露单条关闭入口");
+        Check(strstr(hdr.c_str(), "void DrainDeferredDestroy();") != nullptr,
+              "RP-6 暴露推迟销毁回收入口");
+        Check(strstr(hdr.c_str(), "UnorderedMap<AnsiString,RenderPass *>") == nullptr,
+              "RP-6 不得再以裸指针作缓存值");
+
+        Check(SegmentContains(cpp, "GRAPH_MODULE_CONSTRUCT(RenderPassManager)", "\n}",
+                              "render_pass_slots.BindDomain("),
+              "RP-6 构造时绑定独立注册域（跨域失效可判定）");
+        Check(SegmentContains(cpp, "void RenderPassManager::DrainDeferredDestroy()", "\n}",
+                              "TakePendingReleased(pending)"),
+              "RP-6 推迟销毁按借用归还收割");
     }
 }//namespace
 
 int main(int, char **)
 {
     AnsiString cpp;
-    if (!ReadSource(OS_TEXT("src/SceneGraph/module/RenderPassManager.cpp"), cpp))
+    AnsiString hdr;
+
+    if (!ReadSource(OS_TEXT("src/SceneGraph/module/RenderPassManager.cpp"), cpp)
+        || !ReadSource(OS_TEXT("inc/hgl/graph/module/RenderPassManager.h"), hdr))
     {
-        GLogError(u8"TestRenderPassOwnership: 读取 RenderPassManager.cpp 失败");
+        GLogError(u8"TestRenderPassOwnership: 读取 RenderPassManager 源文件失败");
         return 9;
     }
 
     g_phase = 1; TestFailureNotAdmitted(cpp);
-    g_phase = 2; TestConflictDoesNotLeak(cpp);
+    g_phase = 2; TestAdmissionRollback(cpp);
     g_phase = 3; TestKeyIsFormatDerived(cpp);
     g_phase = 4; TestReleaseAndTracking(cpp);
+    g_phase = 5; TestIdentityBorrowDeferral();
+    g_phase = 6; TestHeaderContract(hdr, cpp);
 
     if (g_failed == 0)
     {
@@ -203,5 +324,14 @@ int main(int, char **)
 
     GLogError(u8"TestRenderPassOwnership 失败 %d 项（通过 %d 项），最后阶段 %d",
               g_failed, g_passed, g_phase);
+
+    {
+        AutoDelete<hgl::io::FileOutputStream> fos(
+            hgl::io::CreateFileOutputStream(OS_TEXT("TestRenderPassOwnership.failures.txt")));
+
+        if (fos)
+            fos->Write(g_fail_log.c_str(), static_cast<int64>(g_fail_log.Length()));
+    }
+
     return g_phase;
 }

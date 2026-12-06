@@ -1,21 +1,36 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
+#include<hgl/core/GenerationalSlotMap.h>
+#include<hgl/core/ResourceBorrow.h>
+#include<hgl/core/ResourceDomain.h>
 #include<hgl/type/UnorderedMap.h>
+#include<hgl/type/ValueArray.h>
 
 namespace hgl::graph{
 
+class RenderPass;
+
+using RenderPassSlotMap = GenerationalSlotMap<RenderPassTag,RenderPass>;
+
+/// 通道借用：借用期间通道身份失效也不会物理销毁，载荷在最后一次归还时交出。
+using RenderPassBorrow = ResourceBorrow<RenderPassTag,RenderPass>;
+
 GRAPH_MODULE_CLASS(RenderPassManager)
 {
-    UnorderedMap<AnsiString,RenderPass *> RenderPassList;
+private:
+
+    /// 名称 → 身份。缓存命中的是**身份**而不是裸指针：通道被释放/重建后，
+    /// 旧条目要么解析失败，要么指向新代际，不会静默命中同址新对象。
+    UnorderedMap<AnsiString,RenderPassHandle> RenderPassIndex;
+
+    /// 通道身份表（拥有载荷）。每个通道是独立代际；销毁/重建后旧句柄必然失效。
+    RenderPassSlotMap render_pass_slots;
 
 private:
 
     RenderPassManager(GraphicsContext *);
-    ~RenderPassManager()
-    {
-        Release();
-    }
+    ~RenderPassManager();
 
     friend class GraphModuleManager;
 
@@ -27,10 +42,56 @@ private:
                                         const ValueArray<VkSubpassDependency> &dependency,
                                         const RenderbufferInfo *);
 
+    /// 从索引里摘掉指向该通道的条目（只摘名字，不碰槽位）。
+    void EraseIndexByPayload(const RenderPass *);
+
 public:
 
     RenderPass *    AcquireRenderPass(   const RenderbufferInfo *,const uint subpass_count=2);
     RenderPass *    AcquireDepthOnlyRenderPass(VkFormat depth_format);
+
+public: // 身份与借用
+
+    /// 通道 → 身份；不在本管理器内返回无效句柄。
+    RenderPassHandle HandleOf(const RenderPass *rp) const { return render_pass_slots.FindHandle(rp); }
+
+    bool IsHandleAlive(const RenderPassHandle handle) const { return render_pass_slots.IsAlive(handle); }
+
+    /// 诊断用无租约解析（计入 unleased_peek 统计）：不得跨帧持有返回值。
+    RenderPass *ResolveForDiagnostics(const RenderPassHandle handle)
+    {
+        return handle.IsValid() ? render_pass_slots.PeekForDiagnostics(handle) : nullptr;
+    }
+
+    /// 生产解析入口：拿到带租约的借用，借用期内物理回收被推迟。
+    RenderPassBorrow BorrowRenderPass(const RenderPassHandle handle)
+    {
+        return RenderPassBorrow::Borrow(render_pass_slots, handle);
+    }
+
+    /// 关闭单条通道：身份立即失效；无借用则当场销毁载荷，有借用则推迟到归还。
+    /// @return true = 已受理（含推迟）；false = 句柄无效/槽位不可关闭
+    bool ReleaseRenderPass(const RenderPassHandle handle);
+
+    /// 取走「借用已全部归还」的推迟载荷并销毁（帧边界调用）。
+    void DrainDeferredDestroy();
+
+    RenderPassSlotMap::CloseResult CloseAll(const ResourceDependencyGraph *graph = nullptr,
+                                           RenderPassSlotMap::CloseBlockers *out_blockers = nullptr)
+    {
+        return render_pass_slots.TryClose(graph, out_blockers);
+    }
+
+    RenderPassSlotMap::CloseBlockers PeekCloseBlockers(const ResourceDependencyGraph *graph = nullptr) const
+    {
+        return render_pass_slots.PeekCloseBlockers(graph);
+    }
+
+    uint32 GetLiveCount() const { return static_cast<uint32>(render_pass_slots.GetStats().live_count); }
+
+    uint32 GetBorrowedCount() const { return render_pass_slots.BorrowedSlotCount(); }
+
+public: // Override Release from GraphModule - cleanup all resources
 
     void Release() override;
 };//class RenderPassManager

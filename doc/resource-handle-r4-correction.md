@@ -2596,3 +2596,72 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 
 已知无关构建失败（与本次改动无关，历史记录一致）：`WasmCScriptHost_codegen`
 （MSB8066）、`CMAudio/src-evaluate`（缺 `sndfile.lib`）。
+
+## 40. preflight S4：渲染通道代际身份、借用与关闭推迟
+
+### 40.1 缺陷
+
+`RenderPassManager` 以 `UnorderedMap<AnsiString,RenderPass*>` 缓存通道，
+`Release()` 直接 `delete kv.second`。后果：
+
+- 缓存值是裸指针，通道释放/重建后旧的持有者既无法自证有效，也无法区分
+  「同址重建的新通道」——`TextRenderPipeline::pipeline_render_pass` 之类的
+  跨帧缓存会静默命中错误对象。
+- 没有任何准入：无论是否还有借用/在飞使用者，`Release()` 一律立刻销毁并
+  `vkDestroyRenderPass`，与 R2 的借用/关闭协议脱节。
+- `RenderPassTag`/`RenderPassHandle`/`ResourceKind::RenderPass` 早已定义，
+  但管理器从未使用，等于两套身份模型并存。
+
+### 40.2 改动
+
+`inc/hgl/graph/module/RenderPassManager.h`：
+
+- 名称索引改为 `UnorderedMap<AnsiString,RenderPassHandle>`（存身份，不存指针）；
+  新增 `RenderPassSlotMap render_pass_slots`（`GenerationalSlotMap<RenderPassTag,RenderPass>`）
+  拥有载荷。
+- 新增身份面：`HandleOf` / `IsHandleAlive` / `ResolveForDiagnostics`（计入
+  `unleased_peek` 统计）/ `BorrowRenderPass`（RAII 租约）/ `ReleaseRenderPass`
+  （单条关闭，借用期推迟）/ `DrainDeferredDestroy` / `CloseAll` /
+  `PeekCloseBlockers` / `GetLiveCount` / `GetBorrowedCount`。
+- `RenderPassBorrow` 用 `ResourceBorrow<RenderPassTag,RenderPass>`。
+
+`src/SceneGraph/module/RenderPassManager.cpp`：
+
+- 构造时 `render_pass_slots.BindDomain(CpuOnly(RenderPass))` —— 每个管理器一张
+  独立注册域，设备/上下文重建后旧句柄必然失效。
+- `AcquireRenderPass`：命中索引后经身份解析（失效条目就地摘除再重建）；
+  创建成功后 `render_pass_slots.Acquire(rp)` 发身份，再登记名称索引；身份分配
+  失败或索引冲突时交回槽位并销毁本次新建，绝不留半登记；`TrackObject` 移到
+  准入成功之后。
+- `Release()`：走 `TryClose` 准入关闭；成功则 `TakeAllAlive` 后逐条销毁并清索引；
+  被借用/在途任务阻塞时只清索引、保留载荷，等 `DrainDeferredDestroy` 收割。
+- 析构：`Release()` 被阻塞且仍有借用时强制 `CloseDomain()` 并销毁残留
+  （违约收尾，记 warning，不置位 `ClosedViaAdmission`）。
+
+### 40.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 消费者改用 `RenderPassBorrow` | rh4-target-owner / rh4-text-font / rh7-pass-retire | 本步提供入口，消费者迁移按各自节点 |
+| GPU 在飞保活 | rh6-* / rh7-pass-retire | 借用只覆盖 CPU 侧持有，提交证据另测 |
+| 通道跨帧缓存失效通知 | rh7-pass-retire | 句柄可判定，但通知策略未定 |
+
+### 40.4 验收用例（RP 系列改写）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| RP-1 | 创建 → 失败守卫 → 身份准入 顺序固定；失败分支返回并记录诊断 |
+| RP-2 | 身份分配失败销毁本次新建；索引冲突交回槽位并销毁交回的载荷；唯一身份发放点 |
+| RP-3 | 键仍按格式模板生成，无 `reinterpret_cast` / `(uintptr_t)` |
+| RP-4 | Release 走 `TryClose` → `TakeAllAlive` → 逐条销毁；TrackObject 在准入后 |
+| RP-5（行为） | 借用期 `ReleaseSlot` 返回 `DeferredUses`、身份立即失效、载荷仍可读；归还后 `TakePendingReleased` 交出载荷；槽位复用换代，旧句柄不命中重建对象 |
+| RP-6 | 头文件存身份不存裸指针、暴露借用/关闭/收割入口、构造绑定注册域 |
+
+### 40.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$` | 1/1 通过 |
+| Release | 同目标 Release 重建 + ctest（含 2 项回归） | 3/3 通过 |
+| bridge | `build-bridge` Debug 重建 + ctest | 3/3 通过 |
+| 回归 | 全量 68 个资源测试（Debug） | 100% 通过 |

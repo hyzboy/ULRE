@@ -192,18 +192,128 @@ bool CreateDepthAttachment( ValueArray<VkAttachmentReference> &ref_list,ValueArr
 
 GRAPH_MODULE_CONSTRUCT(RenderPassManager)
 {
+    // 每个管理器是一张独立的通道身份表：设备/上下文重建后旧句柄必然失效，
+    // 而不是在同址新表里静默命中。
+    render_pass_slots.BindDomain(
+        GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::RenderPass)));
+}
+
+RenderPassManager::~RenderPassManager()
+{
+    Release();
+
+    // 析构兜底：仍有借用在手时（属违约收尾）强制关闭域并销毁载荷，
+    // 否则设备关闭时通道会泄漏。违约路径不置位 ClosedViaAdmission。
+    if (render_pass_slots.BorrowedSlotCount() > 0)
+    {
+        GLogWarning("[RenderPassManager] 析构时仍有 %u 个借用在手，强制关闭通道域",
+                    render_pass_slots.BorrowedSlotCount());
+
+        render_pass_slots.CloseDomain();
+    }
+
+    ValueArray<RenderPass *> leftovers;
+    render_pass_slots.TakeAllAlive(leftovers);
+
+    for (int i = 0; i < leftovers.GetCount(); ++i)
+        delete leftovers[i];
+
+    DrainDeferredDestroy();
+
+    RenderPassIndex.Clear();
+}
+
+void RenderPassManager::EraseIndexByPayload(const RenderPass *rp)
+{
+    if (!rp)
+        return;
+
+    for (auto &kv : RenderPassIndex)
+    {
+        RenderPassHandle handle = kv.second;
+
+        if (!handle.IsValid())
+            continue;
+
+        if (render_pass_slots.PeekForDiagnostics(handle) == rp)
+        {
+            RenderPassIndex.DeleteByKey(kv.first);
+            return;
+        }
+    }
 }
 
 void RenderPassManager::Release()
 {
-    if (RenderPassList.GetCount() > 0)
+    RenderPassSlotMap::CloseBlockers blockers;
+
+    const RenderPassSlotMap::CloseResult result = render_pass_slots.TryClose(nullptr, &blockers);
+
+    if (result != RenderPassSlotMap::CloseResult::Closed)
     {
-        for (auto &kv : RenderPassList)
+        // 仍有借用/在途回收任务：槽表已进入 Closing，身份全部失效；载荷留到
+        // 借用归还后再回收，绝不在这里强删。
+        GLogWarning("[RenderPassManager] 关闭被占用阻塞：borrow=%u pending=%u closed=%u",
+                    blockers.borrow_slots,
+                    blockers.pending_release_tasks,
+                    static_cast<uint32>(result));
+
+        RenderPassIndex.Clear();
+        DrainDeferredDestroy();
+        return;
+    }
+
+    ValueArray<RenderPass *> alive;
+    render_pass_slots.TakeAllAlive(alive);
+
+    for (int i = 0; i < alive.GetCount(); ++i)
+        delete alive[i];
+
+    RenderPassIndex.Clear();
+    DrainDeferredDestroy();
+}
+
+void RenderPassManager::DrainDeferredDestroy()
+{
+    ValueArray<RenderPass *> pending;
+    render_pass_slots.TakePendingReleased(pending);
+
+    for (int i = 0; i < pending.GetCount(); ++i)
+    {
+        RenderPass *rp = pending[i];
+
+        EraseIndexByPayload(rp);
+        delete rp;
+    }
+}
+
+bool RenderPassManager::ReleaseRenderPass(const RenderPassHandle handle)
+{
+    if (!handle.IsValid())
+        return false;
+
+    RenderPass *payload = nullptr;
+
+    const RenderPassSlotMap::ReleaseResult result =
+        render_pass_slots.ReleaseSlot(handle, payload);
+
+    switch (result)
+    {
+        case RenderPassSlotMap::ReleaseResult::Released:
         {
-            delete kv.second;
+            EraseIndexByPayload(payload);
+            delete payload;
+            return true;
         }
 
-        RenderPassList.Clear();
+        case RenderPassSlotMap::ReleaseResult::DeferredUses:
+        {
+            // 身份已失效、载荷仍被借用持有：等最后一次归还后由 DrainDeferredDestroy 回收。
+            return true;
+        }
+
+        default:
+            return false;
     }
 }
 
@@ -273,10 +383,17 @@ RenderPass *RenderPassManager::AcquireRenderPass(const RenderbufferInfo *rbi,con
     }
 
     AnsiString key=GenerateRenderPassKey(rbi,subpass_count);
-    RenderPass *rp=nullptr;
 
-    if(RenderPassList.Get(key,rp))
-        return rp;
+    RenderPassHandle cached_handle;
+
+    if (RenderPassIndex.Get(key, cached_handle))
+    {
+        if (RenderPass *cached = render_pass_slots.PeekForDiagnostics(cached_handle))
+            return cached;
+
+        // 索引里是已失效身份（通道被释放/域已关）：摘掉后按 miss 重建。
+        RenderPassIndex.DeleteByKey(key);
+    }
 
     ValueArray<VkAttachmentReference> color_ref_list;
     VkAttachmentReference depth_ref;
@@ -301,7 +418,7 @@ RenderPass *RenderPassManager::AcquireRenderPass(const RenderbufferInfo *rbi,con
 
     CreateSubpassDependency(subpass_dependency_list,subpass_count);
 
-    rp=CreateRenderPass(key,atta_desc_list,subpass_desc_list,subpass_dependency_list,rbi);
+    RenderPass *rp=CreateRenderPass(key,atta_desc_list,subpass_desc_list,subpass_dependency_list,rbi);
 
     if (!rp)
     {
@@ -312,20 +429,37 @@ RenderPass *RenderPassManager::AcquireRenderPass(const RenderbufferInfo *rbi,con
         return nullptr;
     }
 
-    if (!RenderPassList.Add(key, rp))
+    // 身份准入：先发代际身份，再登记名称索引。发不出身份就丢弃本次新建，
+    // 绝不留下「有对象、无身份」的半登记。
+    const RenderPassHandle handle = render_pass_slots.Acquire(rp);
+
+    if (!handle.IsValid())
     {
-        // 键已被占用（并发或重复登记）：保留既有实例，丢弃本次新建，
-        // 既不泄漏也不产生同键双实例。
-        RenderPass *existing = nullptr;
-
-        if (RenderPassList.Get(key, existing))
-        {
-            delete rp;
-            return existing;
-        }
-
+        GLogError("[RenderPassManager::AcquireRenderPass] 身份分配失败，通道未入表：'%s'",
+                  key.c_str());
         delete rp;
         return nullptr;
+    }
+
+    if (!RenderPassIndex.Add(key, handle))
+    {
+        // 键已被占用（并发或重复登记）：保留既有实例，丢弃本次新建。
+        // 槽位必须显式交回，否则会留下一个永远无人认领的身份。
+        RenderPassHandle existing_handle;
+        RenderPass     *existing = nullptr;
+
+        if (RenderPassIndex.Get(key, existing_handle))
+            existing = render_pass_slots.PeekForDiagnostics(existing_handle);
+
+        RenderPass *handed = nullptr;
+        render_pass_slots.ReleaseSlot(handle, handed);
+
+        if (handed)
+            delete handed;
+
+        // 索引读不到既有值（并发窗口内被摘除）：本次同样不入表，交给调用方重试，
+        // 绝不把已交回槽位的对象再当作已登记返回。
+        return existing;
     }
 
     GetDevice()->TrackObject(VK_OBJECT_TYPE_RENDER_PASS,
