@@ -907,6 +907,78 @@ namespace
         Check(breaches_before + 1 == GeoMap::BreachCloseCount(),
               "B20 干净收尾的析构不得计入违约关闭");
     }
+
+    // ── B21：准入关闭必须同时移交载荷（否则「关闭成功」与「全部泄漏」并存）────────
+    // 回归：`TryClose` 内部 InvalidateAll 会清掉无借用槽位的载荷指针，之后的
+    // `TakeAllAlive` 恒为空 —— 任何「先 TryClose 再 TakeAllAlive」的所有者回收
+    // 都会把载荷全部漏掉。本用例钉死原子接管入口的语义。
+    void TestCloseHandsOutPayloads()
+    {
+        static Payload a;
+        static Payload b;
+
+        // (1) 无占用：关闭成功，全部载荷一次移交
+        {
+            GeoMap map;
+            InitMap(map);
+
+            const auto ha = map.Acquire(&a);
+            const auto hb = map.Acquire(&b);
+            Check(ha.IsValid() && hb.IsValid(), "B21 前置：两条登记必须成功");
+
+            ValueArray<Payload *> handed;
+            GeoMap::CloseBlockers blockers;
+
+            Check(GeoMap::CloseResult::Closed == map.TryCloseAndTakeAlive(handed, nullptr, &blockers),
+                  "B21 无占用时必须准入关闭成功");
+            Check(2 == handed.GetCount(), "B21 关闭必须把两个载荷全部移交（不得漏）");
+            Check(2 == handed.GetCount() && handed[0] == &a && handed[1] == &b,
+                  "B21 移交必须按槽位序给出原载荷");
+            Check(!map.IsAlive(ha) && !map.IsAlive(hb), "B21 移交同时身份必须失效");
+            Check(map.ClosedViaAdmission(), "B21 移交路径必须记为准入关闭");
+
+            ValueArray<Payload *> leftover;
+            map.TakeAllAlive(leftover);
+            Check(0 == leftover.GetCount(), "B21 移交后不得再有「存活但未交出」的载荷");
+        }
+
+        // (2) 有借用：关闭被阻塞，但无借用载荷仍须移交，被借载荷绝不提前交出
+        {
+            GeoMap map;
+            InitMap(map);
+
+            const auto ha = map.Acquire(&a);
+            const auto hb = map.Acquire(&b);
+            Check(ha.IsValid() && hb.IsValid(), "B21 前置：两条登记必须成功");
+
+            GeoBorrow borrow(map, ha);
+            Check(borrow.IsValid(), "B21 前置：借用必须成功");
+
+            ValueArray<Payload *> handed;
+            GeoMap::CloseBlockers blockers;
+
+            Check(GeoMap::CloseResult::BlockedByUses == map.TryCloseAndTakeAlive(handed, nullptr, &blockers),
+                  "B21 有借用时关闭必须被阻塞");
+            Check(1 == blockers.borrow_slots, "B21 阻塞必须归因到借用数");
+            Check(1 == handed.GetCount() && handed[0] == &b,
+                  "B21 被阻塞时无借用载荷仍须移交（不能漏）");
+
+            ValueArray<Payload *> pending;
+            map.TakePendingReleased(pending);
+            Check(0 == pending.GetCount(), "B21 借用未归还前不得提前交出被借载荷");
+            Check(borrow.Get() == &a, "B21 借用载荷在归还前必须仍可读");
+
+            borrow.Reset();
+            map.TakePendingReleased(pending);
+            Check(1 == pending.GetCount() && pending[0] == &a,
+                  "B21 借用归还后推迟载荷必须恰好交出一次");
+
+            ValueArray<Payload *> again;
+            Check(GeoMap::CloseResult::Closed == map.TryCloseAndTakeAlive(again, nullptr, &blockers),
+                  "B21 占用清空后重试关闭必须成功");
+            Check(0 == again.GetCount(), "B21 重试不得重复移交已回收的载荷");
+        }
+    }
 }//namespace
 
 int main()
@@ -933,6 +1005,7 @@ int main()
     TestLeaseOnlyBlocksAndEdgesArePurgeable();
     TestCrossOwnerSurvivalAndRebuild();
     TestBreachCloseIsAttributableAndSafe();
+    TestCloseHandsOutPayloads();
 
     if (g_failed != 0)
     {

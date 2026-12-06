@@ -897,6 +897,10 @@ namespace hgl
          * 让**全部**句柄立即失效。不交出载荷：调用方按自己的销毁顺序处置。
          * 有外部借用的槽位走 `release_pending`。
          *
+         * ⚠ 本函数会丢弃无借用槽位的载荷指针，之后 `TakeAllAlive` 恒为空。
+         * **所有者销毁路径必须用 `InvalidateAllAndTakeAlive`**；本函数只用于
+         * 「载荷由别处持有」的注册表（例如资产表按外部键回收）与诊断。
+         *
          * 空闲表/推迟表预留失败只会让对应槽位无法复用（安全但占位），不会让
          * 身份继续可解析，也不会丢载荷。
          */
@@ -942,6 +946,90 @@ namespace hgl
                 if (!slot.sealed)
                     PushFreeSlot(static_cast<uint32>(i));
             }
+        }
+
+        /**
+         * 让**全部**句柄立即失效，并把**无借用**的载荷移交给调用方。
+         *
+         * 与 `InvalidateAll` 的唯一区别：无借用槽位的 `payload` 不是被丢掉，而是
+         * 追加进 `out_alive`，由唯一所有者决定物理销毁顺序。
+         *
+         * 为什么必须成对提供：`InvalidateAll` 之后 `TakeAllAlive` **恒为空** ——
+         * 载荷指针已在失效时清掉，所有者再也拿不到它。任何「先关闭域、再取存活
+         * 载荷销毁」的写法都会把全部载荷漏掉；这不是理论风险，`RenderPassManager`
+         * 与字体缓存都曾这样写（rh-close-handout）。
+         *
+         * 有借用的槽位仍走 `release_pending`：身份立即失效，载荷**不**在此移交，
+         * 而是在最后一次借用归还时进入 `pending_released`（`TakePendingReleased`）。
+         * 因此本函数不会提前销毁借用中的对象。
+         *
+         * 移交失败（容量追加失败）时槽位保持原样：身份已失效、载荷仍挂在槽位上，
+         * 宁可让所有者按残留清单处置，也不丢指针。
+         *
+         * @return 本次移交的载荷数量（不含借用中推迟的部分）
+         */
+        uint32 InvalidateAllAndTakeAlive(ValueArray<Payload *> &out_alive) noexcept
+        {
+            uint32 taken = 0;
+
+            for (int i = 0; i < SlotCount(); ++i)
+            {
+                Slot &slot = At(i);
+
+                // 在途预留同样必须作废：否则控制块里会一直留着调用方的载荷指针，
+                // 而调用方早已按「准备失败/取消」把它销毁了。
+                if (slot.reserved)
+                {
+                    CancelReservedSlot(slot, static_cast<uint32>(i));
+                    continue;
+                }
+
+                if (!slot.alive)
+                    continue;
+
+                slot.alive = false;
+
+                if (stats.live_count > 0)
+                    --stats.live_count;
+
+                ++stats.total_released;
+
+                if (slot.borrow_count != 0)
+                {
+                    slot.release_pending = true;
+                    ++stats.blocked_release_count;
+
+                    if (!ReserveOnePendingRelease())
+                    {
+                        // 预留失败：载荷仍留在槽位里（不丢），只是无法自动交出。
+                        ++stats.reject_count;
+                    }
+                    continue;
+                }
+
+                if (slot.payload)
+                {
+                    try
+                    {
+                        out_alive.Add(slot.payload);
+                    }
+                    catch (...)
+                    {
+                        // 追加失败：保留载荷与槽位（身份已失效），不丢指针。
+                        ++stats.reject_count;
+                        continue;
+                    }
+
+                    ++taken;
+                }
+
+                slot.payload = nullptr;
+
+                if (!slot.sealed)
+                    PushFreeSlot(static_cast<uint32>(i));
+            }
+
+            return taken;
         }
 
         uint32 Capacity() const noexcept { return static_cast<uint32>(slot_index.GetCount()); }

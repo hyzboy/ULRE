@@ -357,6 +357,10 @@ namespace hgl
          *
          * @param graph        依赖图；nullptr = 无法普查租约，只按表内占用判定
          * @param out_blockers 非空时写入本次采集的占用归因（阻塞与成功路径都会写）
+         *
+         * ⚠ 本函数**不交出载荷**：无借用槽位的载荷指针在 `InvalidateAll` 中被清空，
+         * 之后的 `TakeAllAlive` 恒为空。所有者销毁路径必须用
+         * `TryCloseAndTakeAlive`，否则会同时出现「关闭成功」与「载荷全部泄漏」。
          */
         CloseResult TryClose(const ResourceDependencyGraph *graph = nullptr,
                              CloseBlockers *out_blockers = nullptr) noexcept
@@ -383,6 +387,78 @@ namespace hgl
 
             // 关闭尝试立即禁止新生产；已有句柄同时失效。
             store->InvalidateAll();
+
+            CloseBlockers blockers;
+            blockers.borrow_slots          = BorrowedSlotCount();
+            blockers.pending_release_tasks = PendingReleaseTaskCount();
+            blockers.dependency_leases     = dependency_census::LiveLeasesOnDomainUnderBoundary(graph, domain);
+            blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomainUnderBoundary(graph, domain);
+
+            if (out_blockers)
+                *out_blockers = blockers;
+
+            if (blockers.dependency_leases != 0)
+                return CloseResult::BlockedByLeases;
+
+            if (blockers.borrow_slots != 0 || blockers.pending_release_tasks != 0)
+                return CloseResult::BlockedByUses;
+
+            if (!domain_registry->MarkClosed(domain))
+                return CloseResult::AlreadyClosed;
+
+            UnregisterAuthority();
+            close_admitted = true;
+
+            return CloseResult::Closed;
+        }
+
+        /**
+         * 准入关闭 + 载荷移交（rh-close-handout）：**所有者销毁路径的唯一入口**。
+         *
+         * 与 `TryClose` 的步骤顺序完全一致，唯一区别在第 2 步：无借用槽位的载荷
+         * 不是被丢弃，而是追加进 `out_alive` 交回所有者。
+         *
+         * 为什么不能用 `TryClose` + `TakeAllAlive` 组合：
+         * `TryClose` 内部的 `InvalidateAll` 已经把无借用槽位的 `payload` 清空，
+         * 之后的 `TakeAllAlive` 必然返回空表 —— 「关闭成功」与「载荷一个都没回收」
+         * 同时成立，闭合关系（标识销毁 ⇔ 载荷回收）被静默破坏。
+         *
+         * 结论语义与移交的关系：
+         * - `Closed` / `BlockedByUses` / `BlockedByLeases`：**三种结论下 `out_alive`
+         *   都可能非空**，调用方无论结论如何都必须处置它（销毁或转交下游）；
+         *   被阻塞时域停留在 Closing，载荷身份已失效，不会再被解析。
+         * - `AlreadyClosed` / `Failed`：没有任何槽位被失效，`out_alive` 保持不变。
+         *
+         * 借用中的载荷永不在此移交：借用归还时才进入 `pending_released`，
+         * 由 `TakePendingReleased` 收割，因此本函数不会提前销毁借用中的对象。
+         *
+         * @param out_alive    接收本次移交的载荷（追加，不覆盖）
+         * @param graph        依赖图；nullptr = 只按表内占用判定
+         * @param out_blockers 非空时写入本次采集的占用归因
+         */
+        CloseResult TryCloseAndTakeAlive(ValueArray<Payload *> &out_alive,
+                                         const ResourceDependencyGraph *graph = nullptr,
+                                         CloseBlockers *out_blockers = nullptr) noexcept
+        {
+            const uint64 domain = store->GetDomain();
+            ResourceDomainRegistry *domain_registry =
+                const_cast<ResourceDomainRegistry *>(store->GetDomainAuthority());
+
+            if (domain == 0 || !domain_registry)
+            {
+                if (out_blockers)
+                    *out_blockers = CloseBlockers();
+
+                return CloseResult::Failed;
+            }
+
+            const dependency_census::Boundary boundary(graph);
+
+            if (!domain_registry->BeginClose(domain))
+                return CloseResult::AlreadyClosed;
+
+            // 禁止新生产、既有句柄失效，并把无借用载荷交给调用方。
+            store->InvalidateAllAndTakeAlive(out_alive);
 
             CloseBlockers blockers;
             blockers.borrow_slots          = BorrowedSlotCount();
