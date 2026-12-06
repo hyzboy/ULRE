@@ -194,9 +194,18 @@ namespace
         Check(SegmentContains(cpp, "bool ReleaseFontSource(const FontHandle handle)", "\n    }",
                               "DeferredUses"),
               "F2 单条关闭识别借用推迟");
+        Check(SegmentContains(cpp, "bool ReleaseFontSource(const FontHandle handle)", "\n    }",
+                              "current->RefCount() > 0"),
+              "F2 单条关闭拒绝仍被 FontSource 引用的数据源");
         Check(SegmentContains(cpp, "CloseFontSourceCache(", "return result;",
-                              "TakeAllAlive(alive)"),
-              "F2 整域关闭后取走存活载荷销毁");
+                              "TryCloseAndTakeAlive(handed, nullptr, out_blockers)"),
+              "F2 整域关闭走原子「关闭 + 载荷移交」");
+        Check(!SegmentContains(cpp, "CloseFontSourceCache(", "return result;",
+                               "TakeAllAlive(alive)"),
+              "F2 不得再用关闭后取载荷的丢失式组合");
+        Check(SegmentContains(cpp, "CloseFontSourceCache(", "return result;",
+                              "RefCount() > 0"),
+              "F2 整域关闭前普查聚合体引用（不删在用数据源）");
         Check(SegmentContains(cpp, "FontDataSource *AcquireFontDataSource(const Font &f)",
                               "\n    }", "AcquireFontSourceHandle(f)"),
               "F2 兼容入口经身份层（裸指针仅作诊断解析）");

@@ -168,6 +168,17 @@ namespace hgl::graph
 
         FontSourceCache &cache = GetFontSourceCache();
 
+        // `FontSource` 聚合体只持裸 `FontDataSource*`，用 RefAcquire/RefRelease 登记引用，
+        // 并不计入槽表借用。释放前必须单独核对：仍有聚合体在用时物理销毁就是悬垂指针。
+        FontDataSource *current = cache.slots.PeekForDiagnostics(handle);
+
+        if (current && current->RefCount() > 0)
+        {
+            GLogWarning(u8"[FontSourceCache] 拒绝释放仍被 FontSource 引用的数据源（ref=%d）",
+                        current->RefCount());
+            return false;
+        }
+
         FontDataSource *payload = nullptr;
 
         switch (cache.slots.ReleaseSlot(handle, payload))
@@ -194,18 +205,44 @@ namespace hgl::graph
     {
         FontSourceCache &cache = GetFontSourceCache();
 
-        const FontSourceSlotMap::CloseResult result = cache.slots.TryClose(nullptr, out_blockers);
+        // 关闭前普查聚合体引用：`FontSource` 用 RefAcquire/RefRelease 登记，不进入
+        // 槽表借用计数。若跳过这一步，关闭会删掉仍在被使用的数据源（悬垂），而
+        // 且那是**不可回退**的：聚合体只有裸指针，没有句柄可重解析。
+        {
+            ValueArray<FontDataSource *> live;
+            cache.slots.TakeAllAlive(live);
+
+            uint32 referenced = 0;
+
+            for (int i = 0; i < live.GetCount(); ++i)
+                if (live[i] && live[i]->RefCount() > 0)
+                    ++referenced;
+
+            if (referenced != 0)
+            {
+                // 身份必须保持有效（不进入 Closing）：引用方只持裸指针。
+                if (out_blockers)
+                {
+                    *out_blockers = FontSourceSlotMap::CloseBlockers();
+                    out_blockers->borrow_slots = referenced;
+                }
+
+                GLogWarning(u8"[FontSourceCache] 关闭被 %u 个仍在使用的数据源阻塞", referenced);
+                return FontSourceSlotMap::CloseResult::BlockedByUses;
+            }
+        }
+
+        // 关闭与移交必须一次完成：先 TryClose 再 TakeAllAlive 恒为空（载荷已清），
+        // 等于把所有数据源漏掉。
+        ValueArray<FontDataSource *> handed;
+
+        const FontSourceSlotMap::CloseResult result =
+            cache.slots.TryCloseAndTakeAlive(handed, nullptr, out_blockers);
 
         cache.index.Clear();
 
-        if (result == FontSourceSlotMap::CloseResult::Closed)
-        {
-            ValueArray<FontDataSource *> alive;
-            cache.slots.TakeAllAlive(alive);
-
-            for (int i = 0; i < alive.GetCount(); ++i)
-                delete alive[i];
-        }
+        for (int i = 0; i < handed.GetCount(); ++i)
+            delete handed[i];
 
         cache.DrainDeferred();
 
