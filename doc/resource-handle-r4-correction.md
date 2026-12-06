@@ -3355,3 +3355,50 @@ B0.3 D2 原写「持 `ValueArray<FontHandle>` + 单个缓存借用」，未说�
 `TestTargetConsumers`：TC-1 行为（借用中请求销毁必须推迟、载荷不交出、归还后恰好交出）；
 TC-2 契约（环境保留身份与借用/诊断入口、`SetRenderTarget` 出线并刷新身份、借用走管理器、
 两个拥有者用租约、捕获队列只前置声明并按 id 索引）。
+
+## 55. rh4-recipe-consumers：配方消费者改用借用，清理不再绕过借用
+
+### 55.1 缺陷
+
+`MaterialRecipeRegistry` 只有 `Resolve(handle)`，内部走 `PeekForDiagnostics`（无租约、计数）。
+消费方（`PrimitiveVariant` 持 `MaterialRecipeHandle`）拿到的是裸指针，而：
+
+- `Clear()` 是 `slot_map.InvalidateAll()` + `files.Clear()` —— 前者**丢掉**无借用载荷指针，
+  后者由 `ManagedArray` 无条件 `delete`，**无视借用**；
+- 析构只 `slot_map.CloseDomain()`，载荷归属与借用关系没有任何交汇点。
+
+结论：句柄失效后的 `Resolve` 确实 fail-closed，但「已解析出指针的借用方」在整个使用期内
+得不到任何保护 —— 清理随时可以把对象删掉。
+
+### 55.2 改动
+
+- 新增 `MaterialRecipeBorrow` / `RecipeSlotMap` 别名与 `Borrow(handle)` 生产入口；
+  `Resolve()` 明确标注为**诊断用途**（无租约）。
+- 新增 `CloseAll(out_blockers)`：
+  1. 先从拥有型 `files` **Detach**（不 delete）——否则移交出去会变成双份所有权；
+  2. `slot_map.TryCloseAndTakeAlive` 一次完成「身份全失效 + 无借用载荷移交」；
+  3. 移交出来的载荷在此销毁；借用中的留推迟表，归还后由 `DrainDeferredDestroy()` 收割。
+  仍被借用时返回 `BlockedByUses`（身份已失效、物理销毁推迟）。
+- `Clear()` 改走 `CloseAll()`；析构先 `CloseAll()` 再 `CloseDomain()` ——
+  借用中的资产按 fail-closed 保留（宁可关停期泄漏，也不在借用方持有指针时销毁）。
+
+### 55.3 边界
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 消费方把 `const MaterialRecipe*` 换成 `MaterialRecipeBorrow` | `rh4-primitive-consumers`（已 done，持句柄）/ 后续消费者 | 本节点提供入口；`PrimitiveVariant` 已持 `MaterialRecipeHandle` |
+| 配方资产的物理回收时序 | `rh7-material-data-retire` 等 | 本节点只做 CPU 侧身份与借用 |
+| 失败记录摘除路径（非 Clear） | 本节点未改 | 摘除单条时仍走既有逻辑，属下次审查 |
+
+### 55.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestRecipeConsumers$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestRecipeConsumers$` | 1/1 通过（公共头改动的第二配置） |
+| 模块构建 | `ULRE.SceneGraph` Debug | 通过 |
+
+`TestRecipeConsumers`：RC-1 行为（借用中清理被阻塞、无借用载荷照常移交、借用载荷归还后
+恰好交出一份、重复收割不重复交出）；RC-2 契约（暴露借用/关闭/收割入口、清理走原子
+「关闭+移交」、移交前先 Detach、`Clear`/析构都走 `CloseAll`）。

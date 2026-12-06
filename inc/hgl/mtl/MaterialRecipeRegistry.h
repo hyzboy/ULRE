@@ -29,6 +29,7 @@
 
 #include <hgl/graph/asset/MaterialRecipeAsset.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ManagedArray.h>
 
@@ -86,6 +87,10 @@ namespace hgl::graph::mtl
         /// R1：owner 消失后，旧 MaterialRecipeHandle 必须确定地解析失败。
         ~MaterialRecipeRegistry()
         {
+            // 先做「关闭 + 载荷移交」：借用中的资产按 fail-closed 保留（宁可关停期泄漏，
+            // 也不在借用方仍持有指针时销毁），其余在此精确销毁。
+            CloseAll();
+            files.Clear();
             slot_map.CloseDomain();
         }
 
@@ -169,7 +174,21 @@ namespace hgl::graph::mtl
         // `PrimitiveVariant` 跨帧持有 `const MaterialRecipe*`；本表 `Clear()` 或摘除
         // 失败记录时那个指针就悬空。句柄在失效后解析为 nullptr，消费方 fail-closed。
 
+        /// 配方借用（rh4-recipe-consumers）：借用期内即使 `Clear()`/关闭，载荷也推迟到
+        /// 归还后才销毁，借用方手里的指针在整个租约期内恒有效。
+        using MaterialRecipeBorrow = ResourceBorrow<MaterialRecipeTag,MaterialRecipeAsset>;
+        using RecipeSlotMap        = GenerationalSlotMap<MaterialRecipeTag,MaterialRecipeAsset>;
+
+        /// 生产借用入口：跨帧/跨调用的消费方用这个，而不是 `Resolve()`。
+        MaterialRecipeBorrow Borrow(const MaterialRecipeHandle handle)
+        {
+            return MaterialRecipeBorrow::Borrow(slot_map, handle);
+        }
+
         /// 句柄 → 配方资产；失效（已 Clear / 已摘除 / 非本表）返回 nullptr。
+        ///
+        /// **诊断用途**：内部走 `PeekForDiagnostics`（计入 unleased_peek）。需要跨调用
+        /// 保活的消费方必须用 `Borrow()`，否则关闭/清理会让返回值悬空。
         MaterialRecipeAsset *Resolve(const MaterialRecipeHandle handle)
         {
             return slot_map.PeekForDiagnostics(handle);
@@ -207,12 +226,61 @@ namespace hgl::graph::mtl
             return slot_map.GetStats();
         }
 
+        /**
+         * 清理全表（rh4-recipe-consumers）。
+         *
+         * 顺序与所有权都必须精确：
+         * 1. 先从**拥有型** `files` 摘掉引用（不 delete），否则紧接着的移交会变成双份所有权；
+         * 2. `TryCloseAndTakeAlive` 一次完成「身份全部失效 + 无借用载荷移交」
+         *    （不能用 `InvalidateAll` + `files.Clear()`：前者丢掉载荷指针，后者无视借用，
+         *    仍被借用的资产会被提前销毁）；
+         * 3. 移交出来的载荷在此销毁；借用中的留在推迟表，归还后由
+         *    `DrainDeferredDestroy()` 收割；域关闭时仍被借用的按 fail-closed 保留。
+         *
+         * 若仍有借用，身份依然全部失效（调用方再解析必然失败），但物理销毁推迟 ——
+         * 调用方拿到的是「关不掉」的可判定结论，而不是被偷偷 UAF。
+         */
+        RecipeSlotMap::CloseResult CloseAll(RecipeSlotMap::CloseBlockers *out_blockers = nullptr)
+        {
+            const int count = files.GetCount();
+
+            for (int i = 0; i < count; ++i)
+            {
+                MaterialRecipeAsset *asset = files.At(i);
+
+                if (asset)
+                    files.DetachByValue(asset);
+            }
+
+            ValueArray<MaterialRecipeAsset *> handed;
+
+            const RecipeSlotMap::CloseResult result =
+                slot_map.TryCloseAndTakeAlive(handed, nullptr, out_blockers);
+
+            for (int i = 0; i < handed.GetCount(); ++i)
+                delete handed[i];
+
+            // 借用已归还的推迟载荷
+            DrainDeferredDestroy();
+
+            return result;
+        }
+
+        /// 取走「借用已归还」的推迟载荷并销毁（帧边界/关闭后调用）
+        void DrainDeferredDestroy()
+        {
+            ValueArray<MaterialRecipeAsset *> pending;
+            slot_map.TakePendingReleased(pending);
+
+            for (int i = 0; i < pending.GetCount(); ++i)
+                delete pending[i];
+        }
+
         void Clear()
         {
-            // 先失效、后销毁：反过来的话，释放与消费方一次 Resolve 之间会留下
-            // 「句柄仍有效、对象已没了」的窗口。
-            slot_map.InvalidateAll();
-            files.Clear();
+            // 先失效、后销毁；借用中的推迟（见 CloseAll）
+            CloseAll();
+            files.Clear();      // 已 Detach 过，此处只剩空表语义
         }
     };
 }
