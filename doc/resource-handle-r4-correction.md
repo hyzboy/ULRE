@@ -2215,3 +2215,83 @@ rh7-pass-retire）。
 | Release | `ctest --test-dir build -C Release -R ^TestRenderPassOwnership$` | 1/1 通过 |
 | bridge | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
 | 回归 | `TestPipelineHandleLifecycle`（Debug，同层缓存代际校验） | 1/1 通过 |
+
+
+## 34. rh4-sampler-refs：采样器归还与预设语义
+
+### 34.1 缺陷：归还只减计数不删除，已交还的采样器被复活
+
+`SamplerManager`（`inc/hgl/graph/module/SamplerManager.h`）以
+`AutoIdObjectManager<SamplerID,Sampler>` 持有采样器，ID 单调不复用。原实现：
+
+```
+void Release(Sampler *s) { rm_samplers.Release(s); }         // zero_clear 默认 false
+Sampler *CreateSampler(VkSamplerCreateInfo *sci)
+{
+    auto dev = GetDevice();
+    Sampler *sampler = dev->CreateSampler(sci);              // 无空设备守卫
+    if (sampler) { TrackObject(...); Add(sampler); }         // Add 失败即泄漏
+    return sampler;
+}
+```
+
+三个问题：
+
+1. **归还只减计数（`zero_clear=false`）**：引用计数归零后实例仍留在表里，
+   `Get(id)` 会把它重新解析出来——已交还的采样器被复活；直到模块 `Release()`
+   才真正销毁，等于把 `VkSampler` 永久占住。
+2. **无空设备守卫**：`GetDevice()` 返回空时直接解引用。
+3. **登记失败泄漏**：`CreateSampler` 成功但 `Add` 失败（返回 -1）时，
+   既没返回也没释放采样器，且设备侧已 `TrackObject` 登记了调试名。
+
+「重建期间在飞描述符未保活」属 bindless 槽位侧的持有语义（rh5-bindless-slots），
+本节点先收口**采样器自身**的所有权。
+
+### 34.2 改动
+
+- `Release(Sampler*)`：空指针守卫 → `GetKeyByValue` 定位 ID（未登记直接返回，
+  不误删他人）→ `rm_samplers.Release(id, true)`。保留**引用计数语义**
+  （在飞持有者仍持引用时不会提前销毁），但归零时**必须**销毁并摘除。
+  同时避开按指针释放的已废弃重载。
+- `CreateSampler`：`!dev` 早退；创建失败早退（不入表，可原地重试）；
+  `Add` 失败时 `delete sampler` 回滚并返回空。
+- 预设行为不变：`sci` 原样透传给 `dev->CreateSampler(sci)`，本层不注入任何默认值；
+  `sci == nullptr` 仍由设备侧使用其默认预设。
+
+### 34.3 边界声明（本步不做，归后续节点）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| bindless 描述符在采样器重建期的保活 | rh5-bindless-slots | 槽位侧持引用（`Get(id)` +1），本步只保证归还到 0 才销毁 |
+| `Sampler` 句柄化（对外只发句柄+借用） | rh7-sampler-retire 前置复核 | 生命周期仍随 manager，ID 已单调不复用 |
+| 预设矩阵（各向异性/过滤/mip 组合）不变性 | 保持原样 | 本步不动任何 `VkSamplerCreateInfo` 构造 |
+
+### 34.4 验收用例（SM 系列，`TestSamplerOwnership`，纯 CPU）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| SM-1 `TestReleaseDeregisters` | `Release` 体含 `GetKeyByValue(s, &id, nullptr, false)` 与 `rm_samplers.Release(id, true)`；不含 `rm_samplers.Release(s)`（旧只减计数路径）；全文件唯一归还点 |
+| SM-2 `TestKeepsRefCountSemantics` | 空指针守卫；未登记指针直接返回；显式按键归还（计数由注册表维护） |
+| SM-3 `TestCreateFailureAndRollback` | `!dev` 早退；创建失败早退；`dev->CreateSampler(sci)` 早于 `Add(sampler)` |
+| SM-4 `TestCreateFailureAndRollback` | `if (Add(sampler) < 0)` 分支含 `delete sampler;` 与 `return nullptr;` |
+| SM-5 `TestPresetPassthrough` | `dev->CreateSampler(sci)` 唯一创建点、原样透传；不构造默认 create info |
+| SM-6 `TestModuleRelease` | `Release() override` 内 `GetCount()>0` 守卫 + `rm_samplers.Clear()`，单点全量清理 |
+
+**为何没有运行时用例**：`Sampler` 的构造需要真实 `VkDevice`（`dev->CreateSampler`），
+引用计数语义由 `AutoIdObjectManager` 提供（SP-5 已在 `rh4-shader-program`
+用同一模板类钉住「注销后旧 id 不解析、id 单调不复用」）。本节点真正要钉的是
+**本层是否把 `zero_clear` 传对、失败路径是否回滚**——两者都是本层调用形态，
+用结构契约判定确定且不需要设备。
+
+### 34.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestSamplerOwnership$` | 1/1 通过（18 项断言） |
+| Release | `ctest --test-dir build -C Release -R ^TestSamplerOwnership$` | 1/1 通过 |
+| bridge | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
+| 回归 | `TestPipelineHandleLifecycle`（Debug，同层缓存代际校验） | 1/1 通过 |
+
+**测试落地一个坑（新增）**：源码契约 needle 里不要跨行写 `\n` —— 仓库工作区是 CRLF，
+实际字节是 `\r\n`，`"if (!dev)\n        return nullptr;"` 永远匹配不到。改为
+「同一段内分别匹配 `if (!dev)` 与 `return nullptr;`」，或把 needle 限制在单行内。
