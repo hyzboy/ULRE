@@ -122,9 +122,9 @@ bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,Fr
     return(true);
 }
 
-RenderTargetHandle RenderTargetManager::Create(const RenderTargetDesc &desc)
+RenderTargetLease RenderTargetManager::Create(const RenderTargetDesc &desc)
 {
-    RenderTargetHandle empty_handle;
+    RenderTargetLease empty_handle;
 
     if(!desc.IsValid())
         return(empty_handle);
@@ -168,10 +168,10 @@ RenderTargetHandle RenderTargetManager::Create(const RenderTargetDesc &desc)
     RenderTargetDeleter deleter;
     deleter.manager = this;
 
-    return RenderTargetHandle(rt, deleter);
+    return RenderTargetLease(rt, deleter);
 }
 
-RenderTargetHandle RenderTargetManager::CreateFromSpec(const RenderTargetAssetSpec &spec,
+RenderTargetLease RenderTargetManager::CreateFromSpec(const RenderTargetAssetSpec &spec,
                                                        const uint32_t window_width,
                                                        const uint32_t window_height)
 {
@@ -180,27 +180,27 @@ RenderTargetHandle RenderTargetManager::CreateFromSpec(const RenderTargetAssetSp
     if(!spec.ToDesc(window_width, window_height, desc))
     {
         GLogError("[RenderTargetManager] CreateFromSpec: 规约非法（name=%s）", spec.name.c_str());
-        return RenderTargetHandle();
+        return RenderTargetLease();
     }
 
     // 名字是 rt: 的寻址键，重名会让「这张纹理来自哪个 RT」变得不确定 ⇒ fail-fast
     if(Find(desc.name))
     {
         GLogError("[RenderTargetManager] CreateFromSpec: 同名 RenderTarget 已存在（%s）", desc.name.c_str());
-        return RenderTargetHandle();
+        return RenderTargetLease();
     }
 
     return Create(desc);
 }
 
-RenderTargetHandle RenderTargetManager::CreateFromSpecFile(const OSString &filename,
+RenderTargetLease RenderTargetManager::CreateFromSpecFile(const OSString &filename,
                                                            const uint32_t window_width,
                                                            const uint32_t window_height)
 {
     RenderTargetAssetSpec spec;
 
     if(!LoadRenderTargetAssetSpecFromTOML(filename, spec))
-        return RenderTargetHandle();
+        return RenderTargetLease();
 
     return CreateFromSpec(spec, window_width, window_height);
 }
@@ -319,7 +319,7 @@ OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserv
         if(register_debug_capture && ULRE_DEBUG_ON(DebugBridge))
             rt->RegisterDebugCapture(name.c_str());
 
-        // 登记入注册表：所有权归本 Manager，推荐用 RenderTargetHandle（RAII），
+        // 登记入注册表：所有权归本 Manager，推荐用 RenderTargetLease（RAII），
         // 裸指针场景用 Destroy()，不得手动 delete。带信息一并登记 ⇒ Destroy 时归还。
         RenderTargetEntry entry;
         entry.name       = name;

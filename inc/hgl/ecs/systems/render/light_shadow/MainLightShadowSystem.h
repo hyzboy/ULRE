@@ -45,7 +45,7 @@ namespace hgl
             // controller 由本系统独占持有（unique_ptr）；类型在此仅前向声明，
             // 析构在 .cpp 中定义以支持不完整类型成员。
             std::unique_ptr<graph::CascadedShadowController> shadow_controller;
-            graph::RenderTargetHandle cascade_rts[graph::kMaxShadowCascades]{};
+            graph::RenderTargetLease cascade_rts[graph::kMaxShadowCascades]{};
             std::shared_ptr<CameraComponent> light_camera;
 
             /// 光相机占的**本世界**相机槽的 RAII 拥有者（C3）：Enable 申请、Disable/系统销毁归还

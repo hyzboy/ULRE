@@ -31,7 +31,13 @@ struct RenderTargetDeleter
     void operator()(IRenderTarget *rt) const;   // 定义见 RenderTargetManager.cpp
 };
 
-using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
+/// 拥有型租约：独占 IRenderTarget，析构即向 RenderTargetManager 注销并销毁。
+///
+/// 历史命名是 `RenderTargetHandle`，但它**不是**代际句柄，而是独占所有权租约；
+/// 该名字同时遮蔽了 `hgl::RenderTargetHandle`（`ResourceHandle<RenderTargetTag>`），
+/// 在 `hgl::graph` 作用域里写 `RenderTargetHandle` 会静默拿到这个 unique_ptr。
+/// 改名后两者不再冲突：身份用 `hgl::RenderTargetHandle`，所有权用本类型。
+using RenderTargetLease = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
 
 /**
  * 渲染目标管理器
@@ -42,7 +48,7 @@ using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
  *
  * 所有权约定：
  * - 由本 Manager 创建的 RenderTarget 归 Manager 所有
- * - 推荐使用 RenderTargetHandle（RAII）；裸指针场景用 Destroy()，不得手动 delete
+ * - 推荐使用 RenderTargetLease（RAII）；裸指针场景用 Destroy()，不得手动 delete
  */
 GRAPH_MODULE_CLASS(RenderTargetManager)
 {
@@ -104,7 +110,7 @@ public: // 创建
     /// [标准入口] 按描述子创建离屏渲染目标，返回 RAII 句柄
     /// @param desc 描述子；未指定的格式字段由本函数按设备默认值解析
     /// @return 成功返回非空句柄；失败返回空句柄（desc 非法、设备/管理器缺失、附件创建失败）
-    RenderTargetHandle Create(const RenderTargetDesc &desc);
+    RenderTargetLease Create(const RenderTargetDesc &desc);
 
     /**
      * [声明式入口] 按 RT 资产规约创建离屏渲染目标。
@@ -115,12 +121,12 @@ public: // 创建
      *
      * 同名 RT 已存在时拒绝创建（名字是 `rt:` 的寻址键，重名会让寻址有歧义）。
      */
-    RenderTargetHandle CreateFromSpec(const RenderTargetAssetSpec &spec,
+    RenderTargetLease CreateFromSpec(const RenderTargetAssetSpec &spec,
                                       uint32_t window_width,
                                       uint32_t window_height);
 
     /// 读 TOML 规约再 `CreateFromSpec`（便于外部调参而不改代码）
-    RenderTargetHandle CreateFromSpecFile(const OSString &filename,
+    RenderTargetLease CreateFromSpecFile(const OSString &filename,
                                           uint32_t window_width,
                                           uint32_t window_height);
 

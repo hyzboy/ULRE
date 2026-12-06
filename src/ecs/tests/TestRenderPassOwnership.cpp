@@ -20,6 +20,7 @@
 // 运行：`TestRenderPassOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/graph/module/RenderTargetManager.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/type/String.h>
@@ -104,6 +105,21 @@ namespace
 
         return n;
     }
+
+    // ── RP-0 目标句柄不再被拥有型租约遮蔽（rh4-target-owner）─────────────
+    // 历史：`hgl::graph::RenderTargetHandle` 是 unique_ptr 租约，遮蔽了
+    // `hgl::RenderTargetHandle`（ResourceHandle<RenderTargetTag>）⇒ 在 graph 作用域
+    // 里写 `RenderTargetHandle` 静默拿到所有权类型，代际身份根本无法表达。
+    namespace target_probe
+    {
+        using namespace hgl::graph;
+        using ResolvedRenderTargetHandle = RenderTargetHandle;
+    }
+
+    static_assert(std::is_same_v<target_probe::ResolvedRenderTargetHandle, hgl::RenderTargetHandle>,
+                  "RP-0 graph 作用域的 RenderTargetHandle 必须解析为代际句柄");
+    static_assert(!std::is_same_v<hgl::graph::RenderTargetLease, hgl::RenderTargetHandle>,
+                  "RP-0 拥有型租约必须是独立类型，不得与代际句柄同名");
 
     // ── RP-1 失败不入缓存 ────────────────────────────────────────────────
     void TestFailureNotAdmitted(const AnsiString &cpp)

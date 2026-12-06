@@ -2974,3 +2974,43 @@ DebugView / Line / SimpleLine / Text / RenderCollect / Depth 全部经
 | Debug | `ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$` | 1/1 通过（161 项断言） |
 | Release | 同目标 Release 重建 + ctest（含回归） | 2/2 通过 |
 | bridge | `build-bridge` Debug 重建 + ctest | 2/2 通过 |
+
+## 47. rh4-target-owner：拥有型租约改名，解除与代际句柄的遮蔽
+
+### 47.1 缺陷：同名两种语义
+
+`inc/hgl/graph/module/RenderTargetManager.h` 里
+
+```
+using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
+```
+
+在 `hgl::graph` 作用域内**遮蔽**了 `hgl::RenderTargetHandle`
+（`ResourceHandle<RenderTargetTag>`）。后果是写 `RenderTargetHandle` 得不到代际身份，
+只能拿到独占所有权类型 —— target 侧的身份语义根本无法表达，任何「句柄是否仍指向
+同一目标」的判断都退化成裸指针比较。
+
+### 47.2 改动
+
+- 更名为 `RenderTargetLease`（语义准确：这是所有权租约，不是句柄）。
+- `RenderTargetManager::Create` / `CreateFromSpec` / `CreateFromSpecFile` 返回类型同步。
+- `OffscreenWorld`、`MainLightShadowSystem` 的成员类型与注释同步改名。
+- 新增编译期断言（`TestRenderPassOwnership` RP-0）：在 `using namespace hgl::graph`
+  作用域里 `RenderTargetHandle` 必须解析为 `hgl::RenderTargetHandle`，且
+  `RenderTargetLease` 与它不是同一类型。
+
+### 47.3 边界声明
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| target 的代际身份表（slot_map + 借用） | 后续 target-owner 工作 / rh7-target-retire | 本步只解除命名遮蔽；身份表需要 `IRenderTarget` 拥有关系改造 |
+| `rh4-target-consumers` 改用句柄 | 该节点 | 依赖上面的身份表 |
+
+### 47.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$` | 1/1 通过（含 RP-0 编译期断言） |
+| Release | 同目标 Release 重建 + ctest | 1/1 通过 |
+| bridge | `build-bridge` Debug 重建 + ctest | 1/1 通过 |
+| 回归 | 全量资源测试（Debug，69 项）+ 全量 Debug 构建 | 100% 通过；仅既有无关失败（WasmCScript codegen、src-evaluate 缺 sndfile.lib） |
