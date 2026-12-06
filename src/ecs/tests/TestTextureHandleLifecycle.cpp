@@ -615,8 +615,48 @@ namespace
 
     void TestDiscardedUploadNotifies()
     {
-        // 在飞→Discarded 的完成分支需要真实 GPU 派发才能进入，这里按本文件
-        // 既有「源码契约」模式钉死：Discarded 分支必须先发终态回调再进完成表。
+        // 在飞任务被撤销后走 Discarded 终态。完整链路现在可以**执行**：
+        // 队列在无设备时把「在飞 + 队列完成」判为完成，进入 Discarded 分支。
+        GpuUploadQueue queue(nullptr);
+        UploadTerminalRecorder rec;
+
+        GpuUploadTask *task = new GpuUploadTask();   // 所有权随 Enqueue 移交队列
+        task->priority    = UploadPriority::Normal;
+        task->on_complete = RecordUploadTerminal;
+        task->user_data   = &rec;
+
+        const uint64_t id = queue.Enqueue(task);
+
+        if (!Check(id != 0, "T4 丢弃用例前提：入队必须成功"))
+            return;
+
+        if (!Check(queue.MarkTaskInFlightForTesting(id),
+                   "T4 丢弃用例前提：任务必须能被置为在飞"))
+            return;
+
+        Check(queue.GetTaskState(id) == UploadTaskState::InFlight,
+              "T4 丢弃用例前提：任务处于 InFlight");
+        Check(queue.CancelUpload(id), "T4 在飞任务必须可撤销");
+        Check(queue.GetTaskState(id) == UploadTaskState::Discarded,
+              "T4 在飞任务撤销后必须处于 Discarded");
+
+        queue.Update();
+
+        Check(rec.calls == 1, "T4 在飞任务被撤销后 Update 必须补发一次终态回调");
+        Check(rec.last_state == UploadTaskState::Discarded,
+              "T4 终态回调必须携带 Discarded 状态");
+        Check(rec.last_id == id, "T4 终态回调必须落在被撤销的任务上");
+
+        queue.Update();
+        Check(rec.calls == 1, "T4 丢弃终态回调不得重复派发");
+
+        ValueArray<GpuUploadTask *> completed;
+        queue.ExtractCompletedTasks(completed);
+        Check(completed.GetCount() == 1 && completed[0]->task_id == id,
+              "T4 撤销任务必须先发回调、再进完成表");
+        delete completed[0];
+
+        // 源码契约保留为顺序护栏：回调必须早于 PushCompleted。
         AnsiString src;
 
         if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), src),

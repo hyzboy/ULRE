@@ -430,6 +430,23 @@ namespace hgl::graph
         return task_scheduler.Find(task_id);
     }
 
+    bool GpuUploadQueue::MarkTaskInFlightForTesting(uint64_t task_id)
+    {
+        MutexLock lock(&mutex_);
+
+        GpuUploadTask *task = task_scheduler.Find(task_id);
+
+        if (!task || task->state != UploadTaskState::Queued)
+            return false;
+
+        // 与真实派发路径同序：先从就绪队列摘除，置状态，再进在飞表。
+        task_scheduler.RemoveFromQueues(task);
+        task->state = UploadTaskState::InFlight;
+        task_scheduler.MarkInFlight(task);
+
+        return true;
+    }
+
     void GpuUploadQueue::WaitTask(uint64_t task_id)
     {
         GpuUploadTask *task = FindTask(task_id);

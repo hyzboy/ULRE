@@ -779,6 +779,92 @@ namespace
         return true;
     }
 
+    /**
+     * 轮次 E：真实设备上「上传在飞时撤销」的终态收敛。
+     *
+     * 大块 DMA 在提交后仍处于 InFlight（与 RunPendingRound 同一可观测事实）；
+     * 此时 CancelUpload 必须把任务置为 Discarded，随后 Update 补发**恰好一次**
+     * 终态回调（携带 Discarded），并释放 staging 记账。之后设备关闭必须收敛，
+     * 不能因为撤销留下悬挂的提交/缓冲。
+     */
+    bool RunCancelledInflightRound(Fixture &f, GpuUploadQueue &upload)
+    {
+        const uint32_t seed = 20261u;
+
+        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("CancelInflightIBO"),
+                                               IndexType::U32, kBigCount, nullptr,
+                                               BufferAllocPolicy::GPUDeviceLocal);
+        if (!Check(ibo != nullptr, "撤销轮 IBO 必须创建成功"))
+            return false;
+
+        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("CancelInflightSrc"),
+                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                                       kBigBytes, kBigBytes, nullptr,
+                                                       BufferAllocPolicy::CPUVisible);
+        if (!Check(staging != nullptr, "撤销轮 staging 必须创建成功"))
+        {
+            delete ibo;
+            return false;
+        }
+
+        upload.SetMaxStagingMemory(VkDeviceSize(512) * 1024 * 1024);
+
+        Completion c;
+        const uint64_t id = upload.EnqueueBufferCopy(staging, 0, ibo, 0, kBigBytes,
+                                                     UploadPriority::Normal, OnComplete, &c, false);
+        if (!Check(id != 0, "撤销轮入队必须返回有效任务号"))
+        {
+            delete staging;
+            delete ibo;
+            return false;
+        }
+
+        if (!Check(Drive(upload, [&] { return upload.GetTaskState(id) == UploadTaskState::InFlight; }) >= 0,
+                   "撤销轮大块拷贝必须进入在飞状态"))
+        {
+            delete ibo;
+            return false;
+        }
+
+        Check(c.calls == 0, "撤销前不得已经回调完成");
+        Check(upload.CancelUpload(id), "在飞任务必须可撤销");
+        Check(upload.GetTaskState(id) == UploadTaskState::Discarded,
+              "在飞撤销后必须处于 Discarded");
+
+        Check(Drive(upload, [&] { return c.calls > 0; }) >= 0,
+              "撤销后必须在有限步内补发终态回调");
+        Check(c.calls == 1, "终态回调必须恰好一次");
+        Check(c.state == UploadTaskState::Discarded, "终态回调必须携带 Discarded");
+
+        // 再轮询不得重复通知。
+        for (int i = 0; i < 8; ++i)
+            upload.Update();
+        Check(c.calls == 1, "撤销终态回调不得重复派发");
+
+        ValueArray<GpuUploadTask *> completed;
+        upload.ExtractCompletedTasks(completed);
+
+        bool found = false;
+        for (int i = 0; i < completed.GetCount(); ++i)
+        {
+            if (completed[i] && completed[i]->task_id == id)
+                found = true;
+
+            delete completed[i];
+        }
+
+        Check(found, "撤销任务必须进入完成表");
+        Check(upload.FindTask(id) == nullptr, "完成表提取后任务必须从任务表注销");
+
+        if (!Check(f.device->WaitIdleResult() == VK_SUCCESS, "撤销后设备必须能静默收敛"))
+            return false;
+
+        // staging 由本用例持有（入队时未移交所有权）：设备静默后自行释放。
+        delete staging;
+        delete ibo;
+        return true;
+    }
+
 }//namespace
 
 int main()
@@ -825,6 +911,9 @@ int main()
             if (Check(rf.Bind(f.device), "关闭收敛轮的句柄域必须绑定成功"))
                 Check(RunCloseConvergenceRound(f, upload, rf), "关闭 Blocked 后必须收敛");
         }
+
+        // 撤销轮不需要退休夹具，直接用同一上传队列。
+        Check(RunCancelledInflightRound(f, upload), "真机在飞上传撤销必须恰好通知一次并收敛");
     }
 
     f.Teardown();

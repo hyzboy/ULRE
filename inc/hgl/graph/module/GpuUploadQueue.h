@@ -143,6 +143,15 @@ namespace hgl::graph
         /** 查找任务对象指针（注意多线程生命周期） */
         GpuUploadTask *FindTask(uint64_t task_id);
 
+        /**
+         * 测试专用：把已入队的任务直接置为在飞（不经过 Vulkan 提交路径）。
+         *
+         * 在飞→Discarded 的完成分支只取决于「任务在在飞表里 + 队列完成判据成立」，
+         * 与真实 GPU 派发无关；有了这个入口，撤销的终态通知顺序可以用可执行用例
+         * 验证，而不是只对源码做字符串匹配。
+         */
+        bool MarkTaskInFlightForTesting(uint64_t task_id);
+
         /** 同步等待某个任务完成（通常用于 Immediate 任务） */
         void WaitTask(uint64_t task_id);
 

@@ -2724,3 +2724,47 @@ bindless 重注册只换描述符内容，不再销毁在飞句柄。
 真机 GPU 用例（`TestBufferRetireGPU`、`TestRowRangeAllocationGPU`、`TestSubmissionEvidenceGPU`、
 `TestHotUnloadStressGPU` 等）现在都会经过「SamplerManager 创建 → bindless 登记句柄」的
 新路径并正常关闭，说明拥有权迁移没有破坏设备初始化/关闭。
+
+## 42. preflight S6：上传撤销的终态由可执行用例证明（含真机）
+
+### 42.1 缺口
+
+`TestTextureHandleLifecycle` 的 `TestDiscardedUploadNotifies` 原本**只做源码字符串
+匹配**：断言 `GpuUploadQueue.cpp` 里 Discarded 分支「先回调、后 PushCompleted」。
+注释写的是「需要真实 GPU 派发才能进入」。实际上进入该分支只取决于两件事——
+任务在在飞表里、队列完成判据成立——与是否真的提交过 GPU 命令无关，因此这个
+分支完全可以用可执行用例覆盖。
+
+### 42.2 改动
+
+- `GpuUploadQueue` 新增测试入口 `MarkTaskInFlightForTesting(task_id)`：从就绪队列
+  摘除 → 置 `InFlight` → 进在飞表，与真实派发路径同序，不触碰 Vulkan 提交。
+- `TestTextureHandleLifecycle::TestDiscardedUploadNotifies` 升级为执行链路：
+  入队 → 置在飞 → `CancelUpload` → 断言 `Discarded` → `Update()` → 回调恰好一次
+  且携带 `Discarded` → 再 `Update()` 不重复 → `ExtractCompletedTasks` 找到该任务
+  → 源码顺序护栏保留。
+- `TestBufferRetireGPU` 新增真机轮次 `RunCancelledInflightRound`：128 MiB DMA
+  提交后处于 `InFlight`（与既有退休轮同一可观测事实）→ `CancelUpload` →
+  `Update` 补发恰好一次 `Discarded` 回调 → 再轮询不重复 → 提取完成表 → 设备
+  `WaitIdle` 收敛 → 释放本用例持有的 staging/IBO。该轮次无泄漏报告。
+
+### 42.3 边界声明
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 纹理资产在飞 + `ReleaseAll` 的壳体推迟 | 已由 `TestReleaseAllHoldsInFlightAsset`（CPU）覆盖 | 本步补的是"真机在飞撤销"这一环 |
+| 真实纹理上传取消后的目标纹理回收 | `TestUploadCallbackReclaimsTarget` 源码契约 + rh6-upload | 端到端纹理上传需纹理夹具，归上传节点 |
+| 设备关闭收敛 | 本步真机轮次已断言 `WaitIdle` 成功、无 LEAK | 更强证明归 rh11 真机验收 |
+
+### 42.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug（CPU） | `ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$` | 1/1 通过（含新执行链路） |
+| Debug（真机） | `ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$` | 1/1 通过（195 项检查，含撤销轮） |
+| Release | 两目标 Release 重建 + ctest | 3/3 通过 |
+| bridge | `build-bridge` Debug 重建 + ctest | 3/3 通过 |
+| 回归 | 全量 68 个资源测试（Debug） | 100% 通过 |
+
+真机设备：AMD Radeon RX 6700 XT（Vulkan 1.4）。本地校验层报 `amdvlk64.dll` 无
+`vkGetDeviceProcAddr`，属驱动层提示，测试退出码 0、无 LEAK。
