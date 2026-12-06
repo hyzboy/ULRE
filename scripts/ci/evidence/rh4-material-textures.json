@@ -1,0 +1,98 @@
+{
+  "task": "rh4-material-textures",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "79109046d8ae4ed61c24935e646e4c4d882af582",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh4-texture-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-texture-owner.json",
+      "commit": "8d1712579c804cbe2ad07c8a4145fc5f0f7e56cd"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "配方级纹理绑定只存跨帧身份：RecipeTextureBinding 只有 hgl::TextureHandle，没有任何纹理裸指针或缓存的资产指针",
+      "evidence": "inc/hgl/mtl/MaterialRecipe.h 的 struct RecipeTextureBinding 成员为 texture_name / resource_id / hgl::TextureHandle texture / required / array_layer / auto_mipmaps；TestMaterialTextureHandles MT-2 断言该结构体段内不含 Texture2D * 与 TextureAsset *，且含 hgl::TextureHandle texture;",
+      "status": "met"
+    },
+    {
+      "item": "实体级授权资源只存身份，指针仅经 const 访问器瞬时借用",
+      "evidence": "MaterialAuthoringSideTable.h 的 struct MaterialTextureAuthoringResource 只有 hgl::TextureHandle texture 与 kind/array_layer/required，指针仅出现在 const hgl::graph::TextureAsset *Borrow(const TextureManager *) const 的返回值；TestMaterialTextureHandles MT-2 断言含句柄字段、不含 Texture2D *、且存在该 const 借用访问器",
+      "status": "met"
+    },
+    {
+      "item": "装配期借用不得落库：AddTexture 只从借用资产读取派生身份与 mipmap 设置",
+      "evidence": "MaterialRecipe::AddTexture 实现体内只调用 borrowed_asset->GetResourceId() 与 borrowed_asset->GetAutoMipmaps() 后转 UpsertRecipeTextureBinding；TestMaterialTextureHandles MT-2 断言该函数段内含 borrowed_asset->GetResourceId() 且不含 binding.texture = borrowed_asset",
+      "status": "met"
+    },
+    {
+      "item": "行为：句柄进入配方/旁表后仍是同一身份；纹理表 Release 后同一句柄解析失败而不是返回旧指针",
+      "evidence": "TestMaterialTextureHandles MT-1 用真实 TextureManager（manager(nullptr)，无设备）：CreateTextureAsset 取句柄 → AddTexture → 断言 recipe.textures[0].texture == handle 且 resource_id 非空；旁表 Borrow 解析到同一资产；manager.Release() 后 ResolveTextureAsset(handle) 与 authoring.Borrow(&manager) 均返回 nullptr、HasSource 为假、已登记的配方身份未被改写",
+      "status": "met"
+    },
+    {
+      "item": "收集路径现场借用：两条来源（实体级覆盖 / 配方级句柄）都在使用点解析，不跨帧缓存指针",
+      "evidence": "RenderCollect_Materialize.cpp 的 binding_asset 由 resource->Borrow(texture_manager) 或 texture_manager->ResolveTextureAsset(binding.texture) 现场取得；TestMaterialTextureHandles MT-2 对这两种取法分别断言",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestMaterialTextureHandles.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestMaterialTextureHandles",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialTextureHandles$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：MT-1 行为（句柄身份、Release 后 fail-closed）+ MT-2 契约（两结构体无纹理指针、AddTexture 不落库、收集路径现场借用）；纯 CPU，无设备"
+    },
+    {
+      "name": "TestMaterialTextureHandles",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialTextureHandles$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestMaterialTextureHandles",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMaterialTextureHandles$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：第二配置编译与运行验证"
+    }
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestMaterialTextureHandles.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestMaterialTextureHandles",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T20:58:45",
+    "notes": "提交 79109046d 后重建 EXIT=0；build Debug/Release 与 build-bridge Debug 三套 ctest 均通过。"
+  },
+  "notes": "验收固化型节点。核对结论：材质纹理的两条来源（配方级 RecipeTextureBinding、实体级 MaterialTextureAuthoringResource）在 T3a（rh4-texture-owner）里已经句柄化，生产代码没有遗留裸指针——两个结构体只存 hgl::TextureHandle，指针只作 const 访问器的瞬时返回值；AddTexture 只从借用资产读派生字段；RenderCollect_Materialize 两条来源都现场借用。因此本节点的实际缺口是「没有回归保护」：下一次把现场借用改成缓存指针不会有任何测试失败。本次新增 TestMaterialTextureHandles 用真实 TextureManager（无设备）验证句柄身份与 Release 后 fail-closed 行为，并断言结构与收集路径的契约。未覆盖：材质行的 GPU 复用与 bindless 槽位（rh5-material-runtime / rh5-bindless-slots）、纹理物理回收（rh7-texture-retire）；不把 Texture2D 本身句柄化（它是设备对象，不是注册表条目）。"
+}

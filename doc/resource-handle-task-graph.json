@@ -368,7 +368,8 @@
         "rh2-dependencies",
         "rh4-texture-owner",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-recipe-owner",
