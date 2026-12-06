@@ -1,0 +1,89 @@
+{
+  "task": "rh8-profile",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "64e77023488739dfa02910728ea7983a91b23cd8",
+  "prerequisites": [
+    {
+      "id": "rh8-snapshots",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-snapshots.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "必须提供「哪里回收链最卡」的排序视图",
+      "evidence": "新增 BuildResourceProfileJSON（协议方法 resource.get_profile / get_resource_profile），按压力降序输出 kinds 数组与 kind_count / pressure_total。J8 断言可解析、kind_count 与实际列出一致、pressure_total 不小于 1",
+      "status": "met"
+    },
+    {
+      "item": "排序口径必须是瞬时量，累计计数不得计入",
+      "evidence": "ProfilePressureOf 只累加 pending_releases + borrowed_slots；blocked_release / deferred_released 仍随行输出作为上下文。J8 断言借用归还并收割后压力归零、该大类不再被列出（若把累计量计入则永不归零，该断言会失败）",
+      "status": "met"
+    },
+    {
+      "item": "没有回收压力的大类不得出现在画像里（不按 live 排序）",
+      "evidence": "只收集 ProfilePressureOf != 0 的行。J8 显式构造一个只有存活、无任何压力的纹理大类并断言其不出现在 kinds 中",
+      "status": "met"
+    },
+    {
+      "item": "画像必须沿用既有健康判据，不新增第二个定义",
+      "evidence": "healthy 仍由 stale_resolve / GetResourceBreachCloseTotal / GetPublishRejected 三项决定（与 resource.get_metrics 同口径），画像只做排序视图",
+      "status": "met"
+    },
+    {
+      "item": "数据必须来自帧边界一致快照，并自描述 schema",
+      "evidence": "数据取自 GetResourceTelemetryLedger().GetSnapshot()（§61 的帧边界一致快照），并输出 snapshot_refresh_count / snapshot_refreshable_publishers；按 §62 口径输出 schema / schema_version / schema_hash / fields / row_fields。J8 断言 schema 名与 schema_hash 与导出函数一致",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/ResourceTelemetryJson.h",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/Vulkan/DebugBridgeServer.cpp",
+    "src/ecs/tests/TestResourceTelemetryJson.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：J1..J7 既有契约 + J8 画像（schema/hash、只列有压力的大类、借用中几何必须出现、归还并收割后压力归零不再列出）全部通过。协议实现受该开关门控，build 配置无此目标"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：账本字段与快照语义（本步只读，不改账本）"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：第二配置下账本语义一致"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/ResourceTelemetryJson.h",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/Vulkan/DebugBridgeServer.cpp",
+    "src/ecs/tests/TestResourceTelemetryJson.cpp",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestResourceTelemetryJson",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:46:54",
+    "notes": "提交 64e770234 之后重建 EXIT=0；bridge 下协议测试与账本测试、Debug 下账本测试均通过。"
+  },
+  "notes": "画像只覆盖生命周期（回收链压力），不重复采集 FrameProfiler 的耗时画像（那已有独立通道）。刻意不把 blocked_release / deferred_released 计入分数：它们是累计计数，计入后分数永不归零，「已恢复正常」的大类会永远挂在顶部——这一点在实现时先按累计量写、被 J8 的「归还后应归零」断言抓出来并改掉。采样窗口与历史曲线、实体级归因分别属后续与 rh8-dangling-audit。"
+}

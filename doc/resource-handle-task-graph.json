@@ -956,7 +956,8 @@
       "kind": "implementation",
       "prerequisites": [
         "rh8-snapshots"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh9-schema",
