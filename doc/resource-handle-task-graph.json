@@ -354,6 +354,7 @@
     {
       "id": "rh4-sprite-texture",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-borrow",
         "rh4-texture-owner",

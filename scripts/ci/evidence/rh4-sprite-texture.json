@@ -1,0 +1,41 @@
+{
+  "task": "rh4-sprite-texture",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "17304a94de8f4230ac091b26c268ed274938e275",
+  "prerequisites": [
+    { "id": "rh2-borrow", "status": "done", "evidence": "scripts/ci/evidence/rh2-borrow.json" },
+    { "id": "rh4-texture-owner", "status": "done", "evidence": "scripts/ci/evidence/rh4-texture-owner.json" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json" }
+  ],
+  "acceptance": [
+    { "item": "组件只以 TextureHandle 暴露覆盖纹理，不出现裸 Texture*", "evidence": "correction §46.1：既有 static_assert 已钉住 text_handle 类型；T5 进一步断言新建/失效句柄语义", "status": "met" },
+    { "item": "换图语义：换 URI 必须清零旧句柄，避免把上一张图的句柄当新图用", "evidence": "correction §46.2：T5 断言 SetTextureURI 后句柄无效、再次换 URI 代数递增且句柄仍无效", "status": "met" },
+    { "item": "单一意图来源：设置句柄必须清掉 URI", "evidence": "correction §46.2：T5 断言 SetTextureHandle 后 GetTextureURI 为空", "status": "met" },
+    { "item": "失效句柄 fail-closed：失效句柄不算覆盖意图，Sync 解析失败不得下发", "evidence": "correction §46.2：T5 断言失效句柄 HasTextureOverride 为假；源码顺序钉住先 ResolveTextureAsset → if(asset) → SetTextureResource，失效分支有诊断", "status": "met" },
+    { "item": "URI 路径不解析裸纹理：只申请资产句柄", "evidence": "correction §46.2：T5 断言 Sync 中 URI 路径只调用 CreateTextureAsset 赋给 texture_handle", "status": "met" },
+    { "item": "空转防护：重复设置同一无效句柄不递增代数", "evidence": "correction §46.2：T5 对 texture_generation 前后比较", "status": "met" }
+  ],
+  "sources": [
+    "src/ecs/tests/TestTextureHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    { "name": "TestTextureHandleLifecycle", "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure", "exit_code": 0, "passed": true, "skipped": false, "notes": "Debug：161 项断言全过（含新增 T5）" },
+    { "name": "TestTextureHandleLifecycle", "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure", "exit_code": 0, "passed": true, "skipped": false, "notes": "Release：同一目标重建后全部通过" },
+    { "name": "TestTextureHandleLifecycle", "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure", "exit_code": 0, "passed": true, "skipped": false, "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：同一目标重建后全部通过" },
+    { "name": "TestPrimitiveHandleLifecycle", "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure", "exit_code": 0, "passed": true, "skipped": false, "notes": "Debug：精灵桥接既有契约回归" }
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestTextureHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTextureHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T19:27:26",
+    "notes": "提交 17304a94d 后重建 EXIT=0；Debug/Release/bridge 三配置 TestTextureHandleLifecycle 全过，TestPrimitiveHandleLifecycle 回归通过。"
+  },
+  "notes": "收口型节点：实现此前已达标（组件只用 TextureHandle、Sync 经表解析并 fail-closed），本步只补充行为与顺序验收，无生产代码改动。边界：纹理在飞/取消属 rh6-upload；材质侧覆盖无法回退是既有已知限制。"
+}
