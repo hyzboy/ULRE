@@ -11,6 +11,8 @@
 //   J5 有失配时 suspects 必须列出对应大类；无失配时为空。
 //   J6 schema 标识 / 版本 / hash 与导出常量一致，两份文档 hash 互不相同且稳定。
 //   J7 实际输出的键与登记的字段清单完全一致（加字段忘登记即失败）。
+//   J9 并发下每份指标响应内部自洽（行求和==总量、healthy⇔判据字段全零），
+//      且读写窗口经握手保证真正重叠。
 //
 // 依赖 ULRE_ENABLE_DEBUG_BRIDGE（协议实现编在该门控内），关闭时不注册本目标。
 
@@ -22,6 +24,9 @@
 #include <hgl/util/json/JsonTool.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/sync/Atomic.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/time/Time.h>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -58,6 +63,71 @@ namespace
         const auto it = node.find(key);
         return it != node.end() && it->is_number();
     }
+
+    // ── J9 读取线程：持续取完整指标响应并核对内部自洽 ──────────────────────
+    //
+    // 线程内不做断言（Check 不线程安全），只把违例记进原子量，由主线程判定。
+    class MetricsReader : public hgl::Thread
+    {
+    public:
+
+        hgl::atom<uint64> reads{0};
+        hgl::atom_bool    torn{false};          ///< 行求和 != 总量 / 响应不可解析
+        hgl::atom_bool    inconsistent{false};  ///< healthy 与同响应内的判据字段不自洽
+        hgl::atom_bool    stop{false};
+
+        bool Execute() override
+        {
+            while (!stop.load())
+            {
+                const nlohmann::json doc = Parse(BuildResourceMetricsJSON());
+
+                if (doc.is_discarded() || !doc.value("valid", false))
+                {
+                    torn.store(true);
+                    reads.fetch_add(1);
+                    continue;
+                }
+
+                uint64 live = 0, stale = 0, wrap = 0, pending = 0, borrowed = 0;
+
+                const auto rows = doc.find("rows");
+                if (rows != doc.end() && rows->is_array())
+                {
+                    for (size_t i = 0; i < rows->size(); ++i)
+                    {
+                        const nlohmann::json &row = (*rows)[i];
+                        live     += row.value("live", 0ull);
+                        stale    += row.value("stale_resolve", 0ull);
+                        wrap     += row.value("generation_wrap", 0ull);
+                        pending  += row.value("pending_releases", 0ull);
+                        borrowed += row.value("borrowed_slots", 0ull);
+                    }
+                }
+
+                if (live     != doc.value("total_live", 0ull)
+                    || stale    != doc.value("total_stale_resolve", 0ull)
+                    || wrap     != doc.value("total_generation_wrap", 0ull)
+                    || pending  != doc.value("total_pending_releases", 0ull)
+                    || borrowed != doc.value("total_borrowed_slots", 0ull))
+                    torn.store(true);
+
+                // 健康判据必须与**同一响应**里的字段自洽。旧实现分行加锁读取：
+                // 拒绝落在两次读取之间就会产出 healthy=true 且 publisher_rejected>0。
+                const bool healthy = doc.value("healthy", false);
+                const bool expect  = doc.value("total_stale_resolve", 0ull) == 0
+                                  && doc.value("breach_close", 0u) == 0
+                                  && doc.value("publisher_rejected", 0ull) == 0;
+
+                if (healthy != expect)
+                    inconsistent.store(true);
+
+                reads.fetch_add(1);
+            }
+
+            return true;
+        }
+    };
 }//namespace
 
 int main()
@@ -356,6 +426,60 @@ int main()
         Check(after.value("kind_count", -1) == 0,
               "J8 借用归还且载荷收割后压力清零，画像不得再列出该大类");
 
+        ledger.Reset();
+    }
+
+    // ── J9：协议并发一致（交接复核 ②③）─────────────────────────────────────
+    //
+    // 调试服务线程持续取完整指标 JSON，主线程同时发布/拒绝/帧边界重读。
+    // 握手保证读写窗口真正重叠；每份响应必须内部自洽（行求和==总量、
+    // healthy⇔判据字段全零）。只消费快照的实现恒满足；分行加锁的旧实现
+    // 会在拒绝计数落在两次读取之间时产出撕裂响应，被第二判据直接抓住。
+    {
+        ledger.Reset();
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload p;
+        geo.Acquire(&p);
+        ledger.Publish(&geo, geo);
+
+        MetricsReader reader;
+        Check(reader.Start(), "J9 前置：读取线程必须能启动");
+
+        bool started = false;
+        for (int i = 0; i < 10000 && !started; ++i)
+        {
+            started = reader.reads.load() > 0;
+            if (!started)
+                hgl::SleepSecond(0.001);
+        }
+        Check(started, "J9 握手：写入开始前读取线程必须已产出首份响应");
+
+        const uint64 reads_before = reader.reads.load();
+
+        for (int i = 0; i < 2000; ++i)
+        {
+            ledger.Publish(nullptr, geo);   // 拒绝：只抬计数，不占发布者表
+            ledger.RefreshAll();
+            ledger.Publish(&geo, geo);
+
+            if (0 == (i % 256))
+            {
+                ledger.Unpublish(&geo);
+                ledger.Publish(&geo, geo);
+            }
+        }
+
+        const uint64 reads_after = reader.reads.load();
+        reader.stop.store(true);
+
+        Check(reader.StopAndJoin(10.0), "J9 读取线程必须能退出");
+        Check(reads_after > reads_before, "J9 写入期间读取必须持续发生（读写窗口真正重叠）");
+        Check(!reader.torn.load(), "J9 响应内行求和必须与总量一致");
+        Check(!reader.inconsistent.load(), "J9 healthy 必须与同一响应内的 stale/breach/rejected 自洽");
+
+        ledger.Unpublish(&geo);
         ledger.Reset();
     }
 

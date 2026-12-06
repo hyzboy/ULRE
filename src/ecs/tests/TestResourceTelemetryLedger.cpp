@@ -18,6 +18,7 @@
 #include <hgl/log/Logger.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/thread/Thread.h>
+#include <hgl/time/Time.h>
 
 using namespace hgl;
 
@@ -530,7 +531,15 @@ namespace
     // 发布/注销/帧边界重读。判据：任何一次读取都必须落在某一次写入之后的**完整**
     // 状态上 —— 半更新的 `entries[]` 会立刻破坏「总量 == 逐行之和」。
     //
-    // 线程内不做断言（`Check` 不线程安全），只记录被破坏的次数，由主线程判定。
+    // 证明力度要求（交接复核 ③）：
+    //   · 读取线程必须**持续循环**读取，而不是取一次快照就退出；
+    //   · 主线程先等首次读取完成（握手），再开始写入，写完后核对读取计数仍在
+    //     增长 —— 保证读写窗口真正重叠，而不是各跑各的；
+    //   · 除行/总量一致外，还要核对单调计数（refresh_all_count / publish_rejected）
+    //     在相邻快照间不得回退 —— 它们只增不减，回退即撕裂。
+    //
+    // 线程内不做断言（`Check` 不线程安全），只把被破坏的次数记进原子量，由主线程判定。
+    // 槽表的一切变更与 `RefreshAll()` 都留在主线程：读取线程只消费快照。
     class SnapshotReader : public hgl::Thread
     {
         const ResourceTelemetryLedger &ledger_ref;
@@ -538,22 +547,52 @@ namespace
     public:
 
         hgl::atom<uint64> reads{0};
-        hgl::atom_bool    torn{false};
+        hgl::atom_bool    torn{false};        ///< 行求和 != 总量
+        hgl::atom_bool    regressed{false};   ///< 单调计数在相邻快照间回退
+        hgl::atom_bool    stop{false};
 
         explicit SnapshotReader(const ResourceTelemetryLedger &ledger) : ledger_ref(ledger) {}
 
         bool Execute() override
         {
-            const auto snapshot = ledger_ref.GetSnapshot();
+            uint64 last_refresh  = 0;
+            uint64 last_rejected = 0;
+            bool   first = true;
 
-            uint64 sum = 0;
-            for (int i = 0; i < snapshot.rows.GetCount(); ++i)
-                sum += snapshot.rows[i].live;
+            while (!stop.load())
+            {
+                const auto snapshot = ledger_ref.GetSnapshot();
 
-            if (sum != snapshot.total_live)
-                torn.store(true);
+                uint64 live = 0, stale = 0, wrap = 0, pending = 0, borrowed = 0;
 
-            reads.fetch_add(1);
+                for (int i = 0; i < snapshot.rows.GetCount(); ++i)
+                {
+                    const auto &row = snapshot.rows[i];
+                    live     += row.live;
+                    stale    += row.stale_resolve;
+                    wrap     += row.generation_wrap;
+                    pending  += row.pending_releases;
+                    borrowed += row.borrowed_slots;
+                }
+
+                if (live     != snapshot.total_live
+                    || stale    != snapshot.total_stale_resolve
+                    || wrap     != snapshot.total_generation_wrap
+                    || pending  != snapshot.total_pending_releases
+                    || borrowed != snapshot.total_borrowed_slots)
+                    torn.store(true);
+
+                if (!first && (snapshot.refresh_all_count < last_refresh
+                               || snapshot.publish_rejected < last_rejected))
+                    regressed.store(true);
+
+                last_refresh  = snapshot.refresh_all_count;
+                last_rejected = snapshot.publish_rejected;
+                first = false;
+
+                reads.fetch_add(1);
+            }
+
             return true;
         }
     };
@@ -574,10 +613,23 @@ namespace
         SnapshotReader reader(ledger);
         Check(reader.Start(), "TH 前置：读取线程必须能启动");
 
+        // 握手：等读取线程真正完成首次读取再开始写入，保证重叠窗口存在。
+        bool started = false;
+        for (int i = 0; i < 10000 && !started; ++i)
+        {
+            started = reader.reads.load() > 0;
+            if (!started)
+                hgl::SleepSecond(0.001);
+        }
+        Check(started, "TH 握手：写入开始前读取线程必须已完成首次读取");
+
+        const uint64 reads_before = reader.reads.load();
+
         for (int i = 0; i < 3000; ++i)
         {
             ledger.RefreshAll();
             ledger.Publish(&geo, geo);
+            ledger.Publish(nullptr, geo);   // 拒绝计数：读取线程观察的单调量之一
 
             if (0 == (i % 128))
             {
@@ -586,8 +638,13 @@ namespace
             }
         }
 
+        const uint64 reads_after = reader.reads.load();
+        reader.stop.store(true);
+
         Check(reader.StopAndJoin(10.0), "TH 读取线程必须能退出");
+        Check(reads_after > reads_before, "TH 写入期间读取必须持续发生（读写窗口真正重叠）");
         Check(!reader.torn.load(), "TH 快照读取不得看到半更新的行/总量");
+        Check(!reader.regressed.load(), "TH 单调计数不得在相邻快照间回退");
         Check(reader.reads.load() > 0, "TH 读取线程必须真正取过快照");
     }
 
