@@ -1,0 +1,109 @@
+{
+  "task": "rh4-graphics-pipeline",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "8b595b551071518266e21c1811178f08dcbbf962",
+  "prerequisites": [
+    {
+      "id": "rh4-render-pass",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-render-pass.json"
+    },
+    {
+      "id": "rh4-shader-program",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-shader-program.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "创建路径统一：图形管线只经 RenderPass::CreatePipeline* 汇入单一漏斗",
+      "evidence": "correction §44.1：全仓（不含 Tools/GLTFConvert）仅 VKPipelineResolver.cpp:368 调用 vkCreateGraphicsPipelines；DebugView/Line/SimpleLine/Text/RenderCollect/Depth 均经 RenderPass::CreatePipeline*",
+      "status": "met"
+    },
+    {
+      "item": "代际身份：每条图形管线有可判定的 PipelineHandle，通道销毁后旧句柄必然失效",
+      "evidence": "correction §44.2：沿用 pipeline_slots 与 Publish；RP-7 断言借用/释放后身份立即失效、旧句柄不解析",
+      "status": "met"
+    },
+    {
+      "item": "独立销毁入口：可单条释放管线，身份先失效、包装对象随后销毁",
+      "evidence": "correction §44.4 RP-7：ReleasePipeline 三态处理，Released 分支 delete payload 并刷新遥测；DeferredUses 返回已受理",
+      "status": "met"
+    },
+    {
+      "item": "无悬垂旁表：销毁前必须从 owning 列表与 memo 断开",
+      "evidence": "correction §44.4 RP-7 契约断言：pipeline_list.DetachByValue(payload) 与 pipeline_memo.Delete(i) 均先于 delete payload",
+      "status": "met"
+    },
+    {
+      "item": "借用保活：借用期内物理销毁推迟，载荷在归还后才交出",
+      "evidence": "correction §44.4 RP-7 行为：借用期 ReleaseSlot 返回 DeferredUses、handed 为空、身份失效但载荷可读；归还后 TakePendingReleased 交出",
+      "status": "met"
+    },
+    {
+      "item": "既有语义不回归：通道路径与管线复用逻辑保持原样",
+      "evidence": "correction §44.3 边界：本步只在 RenderPass 增加入口，不改 CreatePipelineForProgram 的 memo 早退与 duplicate-VkPipeline 复用；全量 69 项资源测试回归通过",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKRenderPass.h",
+    "src/Vulkan/VKRenderPass.cpp",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：RP-1..RP-7 全部通过（RP-7 为管线独立释放行为 + 契约）"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一目标重建后全部通过"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：同一目标重建后全部通过"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：跨帧管线表句柄语义回归"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/VKRenderPass.h",
+    "src/Vulkan/VKRenderPass.cpp",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRenderPassOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T18:58:26",
+    "notes": "提交 8b595b551 后重建 EXIT=0；三配置 TestRenderPassOwnership 逐项 ctest 全过；全量资源测试（Debug，69 项）100% 通过。"
+  },
+  "notes": "inventory 记的「主/深度/阴影/计算四条创建路径未统一」在图形侧已不成立：全仓唯一 vkCreateGraphicsPipelines 在 VKPipelineResolver。真实缺口是没有单条销毁入口。补 ReleasePipeline/DrainDeferredPipelines/BorrowPipeline，销毁前先断开 pipeline_list 与 pipeline_memo，避免野指针被 CreatePipelineForProgram 早退命中。compute 独立性与淘汰时机分属 rh4-compute-pipeline / rh4-batches-keys。"
+}
