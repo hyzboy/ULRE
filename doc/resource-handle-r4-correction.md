@@ -1836,3 +1836,41 @@ T1 的取证教训（§24.4）是「先提交测试、再改生产」才能得�
 
 **未覆盖**：上传任务的 `user_data` 仍是壳体裸指针（T4 改为句柄 + 借用判活）；
 `AcquireOneFrame` 仍需单趟遍历（要发现 `MetaOnly` 待办），本次只去掉每帧快照拷贝。
+## 28. T4 执行记录：异步上传生命周期与句柄联动
+
+### 28.1 改动
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| `TextureAssetTable` | — | 新增 `upload_handles`（`task_id → TextureHandle`）与 `RegisterUploadTask` / `TakeUploadHandle`；`ReleaseAll` 清空 |
+| `TextureManager` | — | 转发 `RegisterTextureUploadTask` / `TakeTextureUploadHandle` |
+| `OnTextureUploadFinished` | `user_data` 是 `TextureAsset*`，回调内解引用壳体 | `user_data` 只放 `TextureManager*`；按 `task->task_id` 回表取**句柄**，再 `ResolveTextureAsset()` 取临时借用 |
+| `StreamHandler::OnFileLoaded` | 提交上传时把 `asset` 当 `user_data` | 提交成功（`task_id != 0`）后 `RegisterTextureUploadTask(task_id, handle)`；索引写入失败 ⇒ 资产退回可重试态 |
+
+### 28.2 关闭与竞态语义
+
+- **壳体不可达**：`ReleaseAll` 先 `InvalidateAll()` + 清空两张索引，因此关机时补发的
+  `on_complete` 解析失败。此时回调**销毁** `task->target_texture`（`Destory`）并记 warning，
+  不触碰任何旧对象 —— 既不 UAF，也不留下无人拥有的真实 GPU 纹理。
+- **迟到完成**：句柄失效即丢弃结果；句柄有效但资产已换请求（`IsAsyncRequested` 判假）时，
+  仍按上传结果回填（语义与改前一致：上传就是这份内容）。
+- **索引写不进**：`RegisterTextureUploadTask` 失败时立刻 `ClearAsyncRequest()`，让资产回到
+  `MetaOnly` 下帧重排，而不是永久停在 `Loading`；该趟上传结果由回调按「句柄取不到」丢弃。
+- **`~GpuUploadQueue` 先于 `ReleaseAll` 的次序保留**（`TextureManager::Release`）：现在不再
+  因为 UAF 才需要它，而是避免把这批已完成的上传白扔掉。
+
+### 28.3 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 新增用例 | `TestTextureHandleLifecycle::TestUploadTaskIndexBehavior`（9 项断言） | 102 → **111 项全部通过** |
+| 用例覆盖 | `task_id 0` 拒绝 / 无效句柄拒绝 / 登记→按 id 取回同一句柄 / 取走即注销 / 未登记返回无效 / `ReleaseAll` 清空 | 全过 |
+| Debug | `ULRE.SceneGraph` `ULRE.ECS.Render` `ULRE.WorldAssembly` 重建 + 9 项测试直跑 + 示例重建 | EXIT=0 |
+| Release | 引擎/测试/示例重建 + 4 项测试直跑 | EXIT=0 |
+| bridge | `build-bridge` 重建 `ULRE.SceneGraph` `TestTextureHandleLifecycle` | EXIT=0，测试 EXIT=0 |
+| GPU 真机 | `TestHotUnloadStressGPU`（`ctest --timeout 600`，Debug 与 Release 各一次） | 两次均 Passed，32 项全部通过，`status=Closed lost=0`、`No live objects at device destruction` |
+| 构建坑 | 两次 LNK1163（`TextureManager.obj` COMDAT 选择非法，Debug 与 bridge 各一次）：删该 .obj 后重建即恢复 | 记入本节 |
+
+**未覆盖**：T4 不含真实「上传中关机」的程序化竞态注入（按 census 需要「先失败后通过」的用例）；
+现有 `TestHotUnloadStressGPU` 覆盖的是热卸载/退休与关闭对账路径。若后续要钉住「迟到的
+on_complete 在表清空后才到」这一时刻序，应在 `GpuUploadQueue` 提供可控派发点后单独补用例。

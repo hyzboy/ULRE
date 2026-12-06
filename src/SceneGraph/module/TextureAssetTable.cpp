@@ -20,18 +20,18 @@ namespace hgl::graph
 
         // T3c：身份已全部失效 ⇒ 请求索引也随之作废（在途壳体仍留在表里，但已不可达）。
         async_requests.Clear();
+        upload_handles.Clear();
 
         if (assets.GetCount() <= 0)
             return;
 
         // T1（rh4-texture-owner）：在途壳体一律不销毁。
         //
-        // GPU 上传任务的 user_data 就是这枚裸指针，回调内不做二次解析；此刻 delete
-        // 等于给回调留下悬垂指针。因此凡 IsAsyncRequested() 为真的一律留在表里
-        // （身份已失效，消费方不可达），等它自己了结后的下一次 ReleaseAll 再回收。
-        // 本表只在关机/重载时调用 ReleaseAll，且 Release 每进程只走一次，故这里
-        // 只做"保留 + 记账"，不引入后台排空；保留量按壳体计（不含纹理本体），
-        // 属有界可观测残留，符合 O1 的 leak_and_report 口径。
+        // T4 起上传/读盘回调都不再持裸壳体指针（按 request_id / task_id 回表取句柄再
+        // 解析），因此「此刻 delete」在安全上已可行；但本表只在关机/重载时调用
+        // ReleaseAll，保留这些壳体不增加可达性风险，却保留了 T1 验收时的内存对账口径
+        // （O1 的 leak_and_report）。故此处不改变行为，只把理由更正为现状。
+        // 身份已在上面 InvalidateAll，消费方与回调都不可达 ⇒ 等下一次 ReleaseAll 回收。
         int kept = 0;
 
         for (int i = 0; i < assets.GetCount(); ++i)
@@ -161,6 +161,46 @@ namespace hgl::graph
         }
 
         return(count);
+    }
+
+    // ── T4：GPU 上传任务索引 ────────────────────────────────────────────────
+
+    bool TextureAssetTable::RegisterUploadTask(const uint64_t task_id, const TextureHandle handle)
+    {
+        if (task_id == 0 || !handle.IsValid())
+            return(false);
+
+        // 同一 task_id 不可能重复使用（单调递增），但 ReleaseAll 之前旧条目可能还在：
+        // 覆盖语义由先删后加保证。
+        upload_handles.DeleteByKey(task_id);
+
+        if (!upload_handles.Add(task_id, handle))
+        {
+            // 索引只是回填路径的加速结构：加不进也绝不能影响上传本身，
+            // 但要把语义说清楚 —— 回调将解析不到句柄，从而销毁这趟上传结果。
+            GLogError(u8"[TextureAssetTable] GPU 上传任务索引写入失败：task=%llu",
+                      static_cast<unsigned long long>(task_id));
+            return(false);
+        }
+
+        return(true);
+    }
+
+    TextureHandle TextureAssetTable::TakeUploadHandle(const uint64_t task_id)
+    {
+        if (task_id == 0)
+            return(TextureHandle());
+
+        const TextureHandle *mapped = upload_handles.GetValuePointer(task_id);
+
+        if (!mapped)
+            return(TextureHandle());
+
+        const TextureHandle handle = *mapped;
+
+        upload_handles.DeleteByKey(task_id);
+
+        return(handle);
     }
 
     bool TextureAssetTable::RegisterAsset(TextureAsset *asset, TextureHandle *out_handle)

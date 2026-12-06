@@ -312,6 +312,17 @@ public: // TextureAsset
         return texture_asset_table.GetHandles();
     }
 
+    // ── GPU 上传任务索引（T4）────────────────────────────────────────────
+    //
+    // 上传任务的 `user_data` 只放本管理器；任务带 `task_id`，回调按 id 回表取句柄，
+    // 再解析成**临时借用**。回调因此不持裸壳体指针。
+
+    /// 登记「task_id 这趟上传完成后回填哪个句柄」
+    bool RegisterTextureUploadTask(uint64_t task_id, TextureHandle handle);
+
+    /// 取走（并注销）task_id 对应的句柄；未登记返回无效句柄
+    TextureHandle TakeTextureUploadHandle(uint64_t task_id);
+
     /// 句柄槽表统计快照（P4-1 遥测消费）。
     GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats GetTextureHandleStats() const;
 

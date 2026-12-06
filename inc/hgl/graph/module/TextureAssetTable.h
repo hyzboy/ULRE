@@ -203,12 +203,25 @@ namespace hgl::graph
         /// 逐帧扫描（`TextureStreamingSystem`）用它，避免每帧一份快照容器。
         const ValueArray<TextureHandle> &GetHandles() const { return handles; }
 
+        // ── GPU 上传任务索引（T4）──────────────────────────────────────────
+        //
+        // 上传任务的 `user_data` 只放管理器（比任何世界都活得久），任务本身只带
+        // `task_id`；回调按 id 回表取句柄再借用资产。这样回调**不持裸壳体指针**：
+        // `ReleaseAll` 让身份失效后，回调解析失败 ⇒ 直接销毁上传结果，绝不触碰旧对象。
+
+        /// 登记「task_id 这一趟上传要回填哪个句柄」
+        bool RegisterUploadTask(uint64_t task_id, TextureHandle handle);
+
+        /// 取走（并注销）task_id 对应的句柄；未登记返回无效句柄
+        TextureHandle TakeUploadHandle(uint64_t task_id);
+
     private:
 
         /// 摘掉映射到该句柄的全部索引项（同一句柄换 request_id 时用）
         void EraseRequestOf(TextureHandle handle);
 
         hgl::UnorderedMap<uint64_t, TextureHandle> async_requests;
+        hgl::UnorderedMap<uint64_t, TextureHandle> upload_handles;
 
     private:
 

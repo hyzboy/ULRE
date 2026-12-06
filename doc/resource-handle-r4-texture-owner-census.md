@@ -194,3 +194,13 @@
   因此 T3d **没有额外的功能改动**，不制造空提交。
 - 仍未做（属 `rh4-level-refs` 主节点）：`LevelAssetRegistry` / `LevelInstance` 的模型与图元
   观察边句柄化、失败/销毁/异步回填后的悬空判据。超出 T3d 范围。
+## 10. T4 执行记录：异步上传任务只持 task_id
+
+- 上传任务的 `user_data` 不再放 `TextureAsset*`，改为只放 `TextureManager*`；回填目标按
+  `task->task_id` 回表取**句柄**再解析（`TextureAssetTable` 新增 `upload_handles` 索引，
+  `TakeUploadHandle` 取走即注销）。
+- `ReleaseAll` 清空上传索引 + `InvalidateAll` 之后，关机时补发的 `on_complete` 解析失败，
+  回调改为**销毁** `task->target_texture` 并记 warning：既不 UAF，也不泄漏真实 GPU 纹理。
+- 索引写入失败 ⇒ 资产 `ClearAsyncRequest()` 退回 `MetaOnly` 重排，不会永久停在 `Loading`。
+- census §2.3 要求的「上传在途与句柄释放联动」已闭环；§3 表里 T4 的判据全部有对应用例或
+  真机证据（见 `doc/resource-handle-r4-correction.md` §28）。

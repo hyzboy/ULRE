@@ -38,25 +38,41 @@ namespace hgl::ecs
         }
 
         /// GPU 上传完成回调：句柄的唯一"转正"点。
-        /// user_data 就是句柄本身（归 TextureManager 所有，活得比任何世界都久），
-        /// 因此这里不需要系统指针，也就不存在系统先死、回调后到的悬垂。
+        ///
+        /// T4：`user_data` 只放 `TextureManager*`（比任何世界都活得久），上传任务本身
+        /// 只带 `task_id`。回填目标按 id 回表取**句柄**再解析成临时借用 ——
+        /// 回调**不持裸壳体指针**，因此 `ReleaseAll()` 让身份失效后，这里解析失败，
+        /// 直接销毁这趟上传的结果（否则就是真实 GPU 纹理泄漏），绝不触碰旧对象。
         void OnTextureUploadFinished(graph::GpuUploadTask *task, void *user_data)
         {
-            auto *asset = static_cast<graph::TextureAsset *>(user_data);
+            auto *tm = static_cast<graph::TextureManager *>(user_data);
 
-            if (!task || !asset)
+            if (!task || !tm)
                 return;
+
+            const hgl::TextureHandle handle = tm->TakeTextureUploadHandle(task->task_id);
+            graph::TextureAsset *asset = handle.IsValid()
+                ? tm->ResolveTextureAsset(handle)
+                : nullptr;
+
+            if (!asset)
+            {
+                // 表已 ReleaseAll / 设备换代：没有壳体接收这趟上传。
+                // 目标纹理已由上传队列创建并归本管理器记账，必须显式销毁。
+                if (task->target_texture)
+                {
+                    tm->Destory(task->target_texture);
+                    task->target_texture = nullptr;
+
+                    GLogWarning(u8"[TextureStreaming] 上传完成但句柄已失效，丢弃目标纹理（task=%llu）",
+                                static_cast<unsigned long long>(task->task_id));
+                }
+                return;
+            }
 
             if (task->state != graph::UploadTaskState::Completed || !task->target_texture)
             {
                 asset->FailAsyncLoad("GPU 上传未完成");
-                return;
-            }
-
-            graph::TextureManager *tm = asset->GetTextureManager();
-            if (!tm)
-            {
-                asset->FailAsyncLoad("纹理管理器不可用");
                 return;
             }
 
@@ -187,6 +203,7 @@ namespace hgl::ecs
 
         if (asset)
         {
+            // T4：user_data 只放管理器（活得比任何世界都久），回填目标靠 task_id 回表取句柄。
             const uint64 task_id = staging
                 ? owner->committer.CommitTexture2DDirect(file,
                                                          staging,
@@ -194,19 +211,25 @@ namespace hgl::ecs
                                                          graph::UploadPriority::Normal,
                                                          0,
                                                          OnTextureUploadFinished,
-                                                         asset)
+                                                         owner->tex_manager)
                 : owner->committer.CommitTexture2D(file,
                                                    asset->GetAutoMipmaps(),
                                                    graph::UploadPriority::Normal,
                                                    0,
                                                    OnTextureUploadFinished,
-                                                   asset);
+                                                   owner->tex_manager);
             if (task_id == 0)
             {
                 if (staging)
                     delete staging;     ///< CommitTexture2DDirect 各口径都已内部 Unmap，这里只回收内存
 
                 asset->FailAsyncLoad("GPU 上传任务提交失败");
+            }
+            else if (!owner->tex_manager->RegisterTextureUploadTask(task_id, handle))
+            {
+                // 索引写不进 ⇒ 回调会判「句柄已失效」并销毁上传结果，这里同步把资产
+                // 退回可重试态，避免它永远停在 Loading。
+                asset->ClearAsyncRequest();
             }
         }
         else if (staging)

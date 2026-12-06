@@ -510,10 +510,48 @@ namespace
         Check(!manager.FindTextureAssetByRequest(45).IsValid(), "T3c ReleaseAll 后必须反查失败");
     }
 
-    void TestManagerHandoffBehavior()
+    // ── T4 行为用例：GPU 上传任务索引（task_id → 句柄，取走即注销） ──────────
+    //
+    // 判据：回调只按 task_id 回表取句柄，因此索引必须「写一次、取一次」；
+    // 取不到（未登记 / 已取走 / ReleaseAll 清空）就是「壳体已不可达」，
+    // 回调据此销毁上传结果而不是触碰旧对象。
+    void TestUploadTaskIndexBehavior()
     {
         TextureManager manager(nullptr);
 
+        const TextureHandle handle =
+            manager.CreateTextureAsset(OS_TEXT("t4-upload.Tex2D"), false);
+
+        if (!Check(handle.IsValid(), "T4 用例前提：登记成功且句柄有效"))
+        {
+            manager.Release();
+            return;
+        }
+
+        Check(!manager.RegisterTextureUploadTask(0, handle), "T4 task_id 0 必须拒绝登记");
+        Check(!manager.RegisterTextureUploadTask(1001, TextureHandle()),
+              "T4 无效句柄必须拒绝登记");
+
+        Check(manager.RegisterTextureUploadTask(1001, handle), "T4 登记上传任务必须成功");
+        Check(manager.TakeTextureUploadHandle(1001) == handle,
+              "T4 必须按 task_id 取回登记时的句柄");
+
+        // 取走即注销：第二个回调（理论上不存在）不得再命中。
+        Check(!manager.TakeTextureUploadHandle(1001).IsValid(),
+              "T4 取走后同一 task_id 必须失效");
+        Check(!manager.TakeTextureUploadHandle(2002).IsValid(),
+              "T4 未登记的 task_id 必须返回无效句柄");
+
+        // ReleaseAll 清空索引 ⇒ 关机时在途任务回调取不到句柄（转丢弃上传结果）。
+        Check(manager.RegisterTextureUploadTask(1003, handle), "T4 释放前登记必须成功");
+        manager.Release();
+        Check(!manager.TakeTextureUploadHandle(1003).IsValid(),
+              "T4 ReleaseAll 后索引必须清空");
+    }
+
+    void TestManagerHandoffBehavior()
+    {
+        TextureManager manager(nullptr);
         const TextureHandle handle = manager.CreateTextureAsset(OS_TEXT("t2-manager.Tex2D"), false);
         TextureAsset *asset = manager.ResolveTextureAsset(handle);
 
@@ -554,6 +592,7 @@ int main()
     TestAssetTableHandleContract();
     TestTableHandoffBehavior();
     TestAsyncRequestIndexBehavior();
+    TestUploadTaskIndexBehavior();
     TestManagerHandoffBehavior();
 
     if (g_failed != 0)

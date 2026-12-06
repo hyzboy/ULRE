@@ -71,10 +71,10 @@ void TextureManager::Release()
     pending_texture_deletes_.Clear();
 
     // T1（rh4-texture-owner）：顺序必须是「先排空上传队列，后释放句柄表」。
-    // 上传任务的 user_data 直接就是 TextureAsset*，回调（TextureStreamingSystem::
-    // OnTextureUploadFinished）拿到后不再二次解析；而 ~GpuUploadQueue 会给在途任务
-    // 补发一次 on_complete。若先 ReleaseAll，回调就会落在已 delete 的壳体上（关机 UAF）。
-    // 先销毁队列可把在途数压到 0；表侧的在途门禁只是漏网时的失败安全网。
+    // T4 起上传回调不再持裸壳体指针（user_data 只放本管理器，回填目标按 task_id
+    // 回表取句柄再解析），但 ~GpuUploadQueue 仍会给在途任务补发一次 on_complete：
+    // 若先 ReleaseAll，回调会因句柄失效而销毁这趟上传结果 —— 结果不丢，但白白丢掉
+    // 一次已完成的 GPU 上传。先销毁队列可把在途数压到 0，避免这批无谓重传。
     // 注意：上传队列不拥有纹理本体（纹理由下方 texture_set 循环销毁），本行仍在
     // texture_set 清理之前，故「OnUnloadPayload 必须跑在纹理仍有效时」的既有不变式不变。
     SAFE_CLEAR(upload_queue);
@@ -697,6 +697,16 @@ TextureHandle TextureManager::FindTextureAssetByRequest(const uint64_t request_i
 int TextureManager::GetTextureAssetAsyncRequestCount() const
 {
     return texture_asset_table.GetAsyncRequestCount();
+}
+
+bool TextureManager::RegisterTextureUploadTask(const uint64_t task_id, const TextureHandle handle)
+{
+    return texture_asset_table.RegisterUploadTask(task_id, handle);
+}
+
+TextureHandle TextureManager::TakeTextureUploadHandle(const uint64_t task_id)
+{
+    return texture_asset_table.TakeUploadHandle(task_id);
 }
 
 }//namespace hgl::graph
