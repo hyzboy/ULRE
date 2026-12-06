@@ -288,6 +288,20 @@ namespace hgl::graph
         void StopAsyncProducers();
 
         /**
+         * 帧边界：收割「借用已全部归还」的推迟销毁载荷（渲染通道、离屏目标）。
+         *
+         * 为什么必须存在：`ReleaseRenderPass` / `RenderPass::ReleasePipeline` /
+         * `RenderTargetManager::Destroy` 在借用未归还时只让身份失效、把载荷扣在槽表里；
+         * 没有任何入口去取走它们的话，「借用退出后实际回收」永远不成立，最终以
+         * 违约关闭的形式在关停时才暴露为泄漏。
+         *
+         * 语义边界：只处理已进入推迟表的载荷。仍在借用中的对象不在推迟表里，
+         * 因此本函数**在任何位置调用都不会提前销毁在借用中的资源**；
+         * 调用时机只需「不持有借用」，帧结束与关闭前都满足。
+         */
+        void DrainDeferredResources();
+
+        /**
          * 通知所有模块窗口尺寸改变
          * @param extent 新的窗口尺寸
          */

@@ -3075,3 +3075,70 @@ using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
 | 模块构建 | `ULRE.SceneGraph`、`ULRE.ECS.Render` Debug | 通过 |
 
 证据：`scripts/ci/evidence/rh4-target-owner.json`（G1 PASS，结构证据齐全，不代表验收语义已被证明）。
+
+## 49. rh-deferred-drain-wiring：推迟销毁载荷的帧边界收割（会话前置 B0.2）
+
+### 49.1 缺陷
+
+`RenderPassManager::ReleaseRenderPass`、`RenderPass::ReleasePipeline`、
+`RenderTargetManager::Destroy` 在借用未归还时都只让身份失效，把载荷扣在槽表里
+（`release_pending`），等最后一次借用归还后移入 `pending_released`。
+**但全仓没有任何入口去取走 `pending_released`**：
+
+- `DrainDeferredPipelines` / `DrainDeferredTargets` / `DrainDeferredDestroy`
+  只在测试里被引用；
+- `ReleasePipeline` 甚至没有生产调用者。
+
+结果是「借用退出后实际回收」永远不成立：对象一直挂在推迟表里，直到模块析构才以
+违约关闭的形式计为泄漏。R7 的所有退休节点都以这条链路为前提，所以必须在 R7 之前接线。
+
+### 49.2 改动
+
+- `GraphicsContext::DrainDeferredResources()`：单一收割入口，转发到
+  `rp_manager->DrainDeferredDestroy()` 与 `rt_manager->DrainDeferredTargets()`。
+- 帧边界：`WorldRenderRunner::FinishManagedFrame` 在**最外层帧**收口时调用。
+  选这里的理由：此时本帧全部 RAII 借用已随栈退出，扣留的载荷已进入推迟表；
+  嵌套帧（CSM / 离屏）不调用，由外层收口统一处理，避免同一帧重复收割。
+  成功与失败帧都调用——回收不依赖提交结果，失败帧的借用同样已归还。
+- 关闭前：`GraphicsContext::Shutdown()` 在 `Close()` **之前**调用一次，
+  把已归还的推迟载荷收干净，而不是留给析构的违约兜底（那里只报泄漏、不回收）。
+
+### 49.3 语义边界
+
+- 收割只处理**已进入推迟表**的载荷。仍在借用中的对象停留在槽位里，不在推迟表中，
+  因此本函数在**任何位置**调用都不会提前销毁在借用中的资源；唯一的时机要求是
+  「调用点本身不持有借用」，帧收口与关闭前都满足。
+- 只覆盖渲染通道与离屏目标两类载荷。管线载荷的推迟表属于各自的 `RenderPass`，
+  由通道析构时的原子关闭 + `DrainDeferredPipelines` 处理；通道级接线（通道关闭序列里
+  调用 `DrainDeferredPipelines`）在本步未加，因为当前没有生产路径在通道存活期释放单条
+  管线——`ReleasePipeline` 也还没有调用者。该缺口在 R7（`rh7-pass-retire`）随消费者
+  一起接线。
+
+### 49.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 新增测试 Debug | `ctest --test-dir build -C Debug -R ^TestDeferredDrainWiring$` | 1/1 通过 |
+| 新增测试 Release | 同目标 Release | 1/1 通过 |
+| 新增测试 bridge | `ctest --test-dir build-bridge -C Debug -R ^TestDeferredDrainWiring$` | 1/1 通过（公共头 `GraphicsContext.h` 改动的第二配置） |
+| 模块构建 | `ULRE.SceneGraph`、`ULRE.ECS.Render` Debug | 通过 |
+
+`TestDeferredDrainWiring` 钉住两件事：
+
+- **DW-1 行为**：借用未归还时收割为空（不得提前交出）；归还后恰好交出一次；
+  再收割一次不重复交出（防 double free）。
+- **DW-2 接线**：`GraphicsContext` 暴露收割入口并转发到两个管理器；
+  `Shutdown` 中收割位置早于 `Close`；帧收口调用收割且限定最外层帧。
+
+**G1 不适用于本节点**：`rh-deferred-drain-wiring` 是会话新增的前置（B0.2），
+不在权威任务图 `doc/resource-handle-task-graph.json` 的 131 个节点内，
+而门禁要求「任务在图中有 done 声明」，故本节点以本节记录 + 上述 ctest 结果为验收依据，
+不写入 `scripts/ci/evidence/`，也不改动任务图结构。
+
+## 50. B0.2 之后的剩余缺口（作为 R7 的显式前置）
+
+| 缺口 | 现状 | 归属 |
+|---|---|---|
+| `ReleasePipeline` 无生产调用者 | 通道内单条管线释放只在测试中发生 | `rh7-pass-retire`（随 `MaterialRuntimePipelineTable` 淘汰接线） |
+| 通道存活期的 `DrainDeferredPipelines` 调用点 | 未接线；通道析构时才原子关闭并回收 | `rh7-pass-retire` |
+| `rh4-target-consumers` 尚未按句柄消费 | `IRenderTarget*` 全仓约 125 处 | `rh4-target-consumers` |

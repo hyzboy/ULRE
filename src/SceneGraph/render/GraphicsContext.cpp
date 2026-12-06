@@ -941,6 +941,10 @@ namespace hgl::graph
 
     void GraphicsContext::Shutdown()
     {
+        // 关闭前先把「借用已归还」的推迟载荷收干净：不做这一步，Close 的成功路径
+        // 会把它们留到模块析构的违约兜底里（那只会报泄漏，不会再回收）。
+        DrainDeferredResources();
+
         const DeviceCloseReport report = Close();
         if (!report.IsTerminalSuccess())
         {
@@ -958,6 +962,17 @@ namespace hgl::graph
                 callback();
             shutdown_callbacks_.Clear();
         }
+    }
+
+    void GraphicsContext::DrainDeferredResources()
+    {
+        // 只收割「借用已全部归还」的推迟载荷；借用未归还的对象停留在槽表里，
+        // 不会被这里碰到。因此本函数在任何位置调用都不会提前销毁在借用中的资源。
+        if (rp_manager)
+            rp_manager->DrainDeferredDestroy();
+
+        if (rt_manager)
+            rt_manager->DrainDeferredTargets();
     }
 
     void GraphicsContext::OnResize(const VkExtent2D &extent)

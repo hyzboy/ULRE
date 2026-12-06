@@ -679,6 +679,19 @@ namespace hgl::ecs
         const bool outermost = (managed_frame_depth == 1);
         if (managed_frame_depth > 0)
             --managed_frame_depth;
+
+        // 帧边界收割推迟销毁载荷（rh-deferred-drain-wiring）。
+        //
+        // 放在最外层帧收口：此时本帧所有 RAII 借用都已退出，`ReleaseRenderPass` /
+        // `ReleasePipeline` / `Destroy` 因借用而扣留的载荷已经进入推迟表。
+        // 嵌套帧（CSM / 离屏）不做——外层帧还会再进来一次，没有必要提前回收。
+        // 成功与失败都要做：失败帧的借用同样已随栈展开归还，回收不依赖提交结果。
+        if (outermost && context && context->IsActive())
+        {
+            if (auto *gc = context->Environment().GetGraphicsContext())
+                gc->DrainDeferredResources();
+        }
+
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (outermost)
         {
