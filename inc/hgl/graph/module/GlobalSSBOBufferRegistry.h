@@ -4,6 +4,7 @@
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/graph/module/GraphModule.h>
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include <hgl/graph/ssbo/InstanceCustomData.h>
 #include <hgl/graph/ssbo/MaterialSSBOLayout.h>
 #include <hgl/graph/ShaderBufferSources.h>
 #include <hgl/graph/ubo/GlobalAddresses.h>
@@ -432,6 +433,40 @@ public:
         return pool ? pool->ReleaseRun(first, count, ready_epoch) : false;
     }
 
+    // ---- 逐实例自定义数据行（rh5-custom-data）----
+
+    /**
+     * 申请一行 `InstanceCustomDataPool` 行号，结果由 RAII 租约持有。
+     *
+     * 行 0 是哨兵（`kInstanceCustomDataNone`），池以 `reserve_rows=1` 建，
+     * 因此租约拿到的行号恒 >= 1；失败返回空租约（不占用任何行）。
+     */
+    GlobalSSBORowRangeLease AcquireCustomDataRow();
+
+    /**
+     * 行号是否**当前可用**作为 `custom_data_index`：
+     * - 0 = 哨兵（引擎缺省，不读表）⇒ 不可用；
+     * - 超出容量 ⇒ 不可用；
+     * - 未处于 Active（已归还/从未分配）⇒ 不可用。
+     *
+     * 用途：发布 `custom_data_index` 前把陈旧行号挡掉，避免 GPU 侧读到别人的行。
+     */
+    bool IsCustomDataRowUsable(uint32_t row) const
+    {
+        if (row == ssbo::kInstanceCustomDataNone)
+            return false;
+
+        const ActiveRowPool *pool = GetPool(GlobalSSBOType::InstanceCustomDataPool);
+
+        if (!pool || !pool->IsReady())
+            return false;
+
+        if (row >= pool->GetRowCapacity())
+            return false;
+
+        return pool->IsActive(row);
+    }
+
     /// 把 count 行原始字节写入区间起点，并整段标脏（一次 MarkDirty，不是 count 次）。
     bool WriteRowRange(GlobalSSBOType type, uint32_t first, const void *data, uint32_t count)
     {
@@ -756,6 +791,11 @@ inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireRowRangeLease(co
     }
 
     return GlobalSSBORowRangeLease(this, type, first, count);
+}
+
+inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireCustomDataRow()
+{
+    return AcquireRowRangeLease(GlobalSSBOType::InstanceCustomDataPool, 1);
 }
 
 

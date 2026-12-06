@@ -430,6 +430,56 @@ namespace
         return true;
     }
 
+
+    // ── 逐实例自定义数据行（rh5-custom-data）──────────────────────────────
+    bool TestCustomDataRowContract()
+    {
+        // 行 0 是哨兵：任何「0 也算可用」的实现都会让 GPU 侧读到缺省行当真实行用。
+        if (ssbo::kInstanceCustomDataNone != 0u)
+        {
+            GLogError(u8"rh5-custom-data: 行 0 必须是缺省哨兵");
+            return false;
+        }
+
+        AnsiString hdr;
+        AnsiString publish;
+
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), hdr)
+            || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_FactPublish.cpp"), publish))
+            return false;
+
+        const bool acquire_uses_pool =
+            SegmentContains(hdr, "inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireCustomDataRow()",
+                            "\n}", "AcquireRowRangeLease(GlobalSSBOType::InstanceCustomDataPool, 1)");
+        const bool usable_rejects_zero =
+            SegmentContains(hdr, "bool IsCustomDataRowUsable(uint32_t row) const", "\n    }",
+                            "row == ssbo::kInstanceCustomDataNone");
+        const bool usable_checks_capacity =
+            SegmentContains(hdr, "bool IsCustomDataRowUsable(uint32_t row) const", "\n    }",
+                            "row >= pool->GetRowCapacity()");
+        const bool usable_checks_active =
+            SegmentContains(hdr, "bool IsCustomDataRowUsable(uint32_t row) const", "\n    }",
+                            "pool->IsActive(row)");
+        const bool usable_checks_ready =
+            SegmentContains(hdr, "bool IsCustomDataRowUsable(uint32_t row) const", "\n    }",
+                            "!pool->IsReady()");
+
+        // 发布点必须把不可用行号挡成 0，且不得把原始行号直接写进 GPU 行。
+        const bool publish_guards =
+            SegmentContains(publish, "custom_data_row != 0u", "custom_data_row = 0u;",
+                            "IsCustomDataRowUsable(custom_data_row)");
+        const bool publish_falls_back =
+            ContainsToken(publish, "custom_data_row = 0u;");
+        const bool publish_uses_sanitized =
+            ContainsToken(publish, "custom_data_row,");
+        const bool publish_no_raw_index =
+            !ContainsToken(publish, "model_ref->custom_data_index,");
+
+        return acquire_uses_pool && usable_rejects_zero && usable_checks_capacity
+            && usable_checks_active && usable_checks_ready
+            && publish_guards && publish_falls_back && publish_uses_sanitized && publish_no_raw_index;
+    }
+
     bool TestSourceContracts()
     {
         AnsiString pool_src;
@@ -703,6 +753,7 @@ int main()
     Check(TestRetirePinFailClosed(), "退休 pin：无池时 fail-closed，不开回收后门");
     Check(TestRowTouchFailClosed(), "行触碰记账：无池/未知序号一律拒绝，只答「未知」");
     Check(TestSourceContracts(), "分配策略源码契约");
+    Check(TestCustomDataRowContract(), "自定义数据行：哨兵/可用性/发布校验契约");
 
     if (g_failed > 0)
     {

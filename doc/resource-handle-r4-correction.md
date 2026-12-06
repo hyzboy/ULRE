@@ -2888,3 +2888,54 @@ DebugView / Line / SimpleLine / Text / RenderCollect / Depth 全部经
 | Release | 同目标 Release 重建 + ctest | 2/2 通过 |
 | bridge | `build-bridge` Debug 重建 + ctest | 2/2 通过 |
 | 回归 | 全量资源测试（Debug，69 项） | 100% 通过 |
+
+## 45. rh5-custom-data：逐实例自定义数据行的租约与发布校验
+
+### 45.1 现状：数据流已通，缺行号生命周期
+
+复核确认 CPU→shader→GPU 数据流已存在：`GlobalSSBOBufferRegistry` 以
+`InstanceCustomDataPool`（16 B/行、`reserve_rows=1`）建池，`GPUCullSystem` 把表地址
+写进 `ModelExpansionArena::custom_data_addr`，剔除 shader 从
+`instance_custom_data_pool[entity.custom_data_index]` 取色再写到输出行，
+绘制侧 `ResolveInstanceCustomColor` 按实例行读回。
+
+缺口是**行号本身没有生命周期**：`GPUModelRefComponent::custom_data_index` 是裸
+`uint32`，发布时被原样写进 `EntityGPU` 行。若该行已被归还、越界、或仍是 0 哨兵之外
+的陈旧值，剔除 shader 会读到别人的行 —— 表现为错色而不是崩溃，最难定位。
+
+### 45.2 改动
+
+`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`：
+
+- `AcquireCustomDataRow()`：以 `AcquireRowRangeLease(InstanceCustomDataPool, 1)` 发放
+  一行，返回 RAII `GlobalSSBORowRangeLease`（构造即占用、析构整段归还、失败为空租约）。
+  因池以 `reserve_rows=1` 建，发放行号恒 >= 1。
+- `IsCustomDataRowUsable(row)`：行 0 哨兵/池未就绪/超容量/已非 Active 一律判不可用。
+
+`src/ecs/systems/render/collect/RenderCollect_FactPublish.cpp`：
+
+- 发布 `custom_data_index` 前先过 `IsCustomDataRowUsable`；不可用则记 warning 并按
+  缺省 0 发布，**不再**把裸行号直接写进 GPU 行。
+
+### 45.3 边界声明
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 组件侧持有租约（`GPUModelRefComponent` 存活期自带 lease） | 需要组件存储改造 | 本步只提供租约与发布校验；组件仍存行号，但陈旧行号已被挡在发布点 |
+| 退休/在飞回收 | rh7-custom-retire | 依赖 rh6-coverage-gate 的提交证据 |
+| 行内容与实例行的对应（`inst_row`） | rh5-wire-contract | 本步只保证行号可用 |
+
+### 45.4 验收用例（`TestGlobalSSBORowRange` 新增）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| `TestCustomDataRowContract` | 行 0 必须是 `kInstanceCustomDataNone`；`AcquireCustomDataRow` 走 `AcquireRowRangeLease(InstanceCustomDataPool,1)`；`IsCustomDataRowUsable` 依次拒绝 0 / 池未就绪 / 超容量 / 非 Active；发布点必含可用性守卫与 0 回退，且不再直接写 `model_ref->custom_data_index` |
+
+### 45.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$` | 1/1 通过 |
+| Release | 同目标 Release 重建 + ctest（含 2 项 GPU 模型回归） | 3/3 通过 |
+| bridge | `build-bridge` Debug 重建 + ctest | 3/3 通过 |
+| 回归 | 全量资源测试（Debug，69 项） | 100% 通过 |
