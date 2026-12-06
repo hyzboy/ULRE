@@ -272,6 +272,68 @@ namespace
             Check(rebuilt.Generation() != hb.Generation(), "RP-5 复用 hb 槽位必须换代");
     }
 
+    // ── RP-7 管线独立销毁与借用（行为 + 契约） ───────────────────────────
+    struct FakePipeline
+    {
+        int tag = 0;
+    };
+
+    using FakePipelineMap    = GenerationalSlotMap<PipelineTag, FakePipeline>;
+    using FakePipelineBorrow = ResourceBorrow<PipelineTag, FakePipeline>;
+
+    void TestPipelineIndependentRelease(const AnsiString &hdr, const AnsiString &cpp)
+    {
+        // 行为：身份先失效、借用期推迟、归还后交出载荷。
+        FakePipelineMap map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+
+        FakePipeline a;
+        const PipelineHandle h = map.Acquire(&a);
+
+        Check(h.IsValid(), "RP-7 管线身份有效");
+
+        {
+            FakePipelineBorrow borrow = FakePipelineBorrow::Borrow(map, h);
+
+            FakePipeline *handed = nullptr;
+            Check(map.ReleaseSlot(h, handed) == FakePipelineMap::ReleaseResult::DeferredUses,
+                  "RP-7 借用期独立释放必须推迟销毁");
+            Check(handed == nullptr, "RP-7 推迟时不得交出载荷");
+            Check(!map.IsAlive(h), "RP-7 独立释放后身份立即失效");
+            Check(borrow.Get() == &a, "RP-7 借用期载荷仍安全");
+        }
+
+        ValueArray<FakePipeline *> pending;
+        map.TakePendingReleased(pending);
+        Check(pending.GetCount() == 1 && pending[0] == &a,
+              "RP-7 借用归还后载荷被交出（可安全销毁）");
+
+        // 契约：独立入口存在、旁表先断开再销毁、归还后收割。
+        Check(strstr(hdr.c_str(), "bool ReleasePipeline(const PipelineHandle handle);") != nullptr,
+              "RP-7 头文件暴露管线独立销毁入口");
+        Check(strstr(hdr.c_str(), "void DrainDeferredPipelines();") != nullptr,
+              "RP-7 头文件暴露推迟收割入口");
+        Check(strstr(hdr.c_str(), "using PipelineBorrow = ResourceBorrow<PipelineTag, Pipeline>;") != nullptr,
+              "RP-7 头文件暴露管线借用类型");
+
+        Check(SegmentContains(cpp, "bool RenderPass::ReleasePipeline", "\n}",
+                              "pipeline_list.DetachByValue(payload)"),
+              "RP-7 销毁前先从 owning 列表断开");
+        Check(SegmentContains(cpp, "bool RenderPass::ReleasePipeline", "\n}",
+                              "pipeline_memo.Delete(i)"),
+              "RP-7 销毁前先摘掉 memo 条目（不留悬垂）");
+        Check(SegmentContains(cpp, "bool RenderPass::ReleasePipeline", "\n}",
+                              "delete payload;"),
+              "RP-7 断开后销毁包装对象");
+        Check(SegmentContains(cpp, "bool RenderPass::ReleasePipeline", "\n}",
+                              "DeferredUses"),
+              "RP-7 借用期返回已受理而不是失败");
+        Check(SegmentContains(cpp, "void RenderPass::DrainDeferredPipelines()", "\n}",
+                              "TakePendingReleased(pending)"),
+              "RP-7 推迟载荷按借用归还收割");
+    }
+
     // ── RP-6 头文件契约 ──────────────────────────────────────────────────
     void TestHeaderContract(const AnsiString &hdr, const AnsiString &cpp)
     {
@@ -315,6 +377,22 @@ int main(int, char **)
     g_phase = 4; TestReleaseAndTracking(cpp);
     g_phase = 5; TestIdentityBorrowDeferral();
     g_phase = 6; TestHeaderContract(hdr, cpp);
+
+    AnsiString pass_cpp;
+    if (!ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), pass_cpp))
+    {
+        GLogError(u8"TestRenderPassOwnership: 读取 VKRenderPass.cpp 失败");
+        return 9;
+    }
+
+    AnsiString pass_hdr;
+    if (!ReadSource(OS_TEXT("inc/hgl/vk/VKRenderPass.h"), pass_hdr))
+    {
+        GLogError(u8"TestRenderPassOwnership: 读取 VKRenderPass.h 失败");
+        return 9;
+    }
+
+    g_phase = 7; TestPipelineIndependentRelease(pass_hdr, pass_cpp);
 
     if (g_failed == 0)
     {

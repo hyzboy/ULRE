@@ -4,6 +4,7 @@
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/core/GenerationalSlotMap.h>
+#include<hgl/core/ResourceBorrow.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
@@ -91,6 +92,30 @@ public:
     {
         return const_cast<GenerationalSlotMap<PipelineTag, Pipeline> &>(pipeline_slots).PeekForDiagnostics(handle);
     }
+
+    /// 管线借用：借用期内即使显式释放，包装对象也推迟到归还后才销毁。
+    using PipelineBorrow = ResourceBorrow<PipelineTag, Pipeline>;
+
+    PipelineBorrow BorrowPipeline(const PipelineHandle handle)
+    {
+        return PipelineBorrow::Borrow(pipeline_slots, handle);
+    }
+
+    /**
+     * 独立销毁入口（rh4-graphics-pipeline）。
+     *
+     * 此前管线只能随通道析构「级联销毁」，没有单条释放入口：跨帧缓存
+     * （`MaterialRuntimePipelineTable`）一旦要淘汰某条管线，只能留下悬垂句柄。
+     * 本入口让身份先失效、包装对象随后销毁，语义与通道侧一致。
+     *
+     * @return true = 已受理（含因借用推迟）；false = 句柄无效/槽位不可关闭
+     */
+    bool ReleasePipeline(const PipelineHandle handle);
+
+    /// 取走借用已归还的推迟载荷并销毁（帧边界调用）。
+    void DrainDeferredPipelines();
+
+    uint32 GetPipelineLiveCount() const { return static_cast<uint32>(pipeline_slots.GetStats().live_count); }
 
     /**
      * 程序 → pipeline 包装对象的解析入口（两个 program 重载的唯一实现）。

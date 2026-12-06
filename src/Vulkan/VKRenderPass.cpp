@@ -294,4 +294,69 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const mtl::MaterialRecip
 
     return CreatePipelineForProgram(mtl, render_state.pipeline_config, keep_fragment_shader);
 }
+bool RenderPass::ReleasePipeline(const PipelineHandle handle)
+{
+    if (!handle.IsValid())
+        return false;
+
+    Pipeline *payload = nullptr;
+
+    switch (pipeline_slots.ReleaseSlot(handle, payload))
+    {
+        case GenerationalSlotMap<PipelineTag, Pipeline>::ReleaseResult::Released:
+        {
+            if (payload)
+            {
+                // 先断开所有旁表引用，再销毁：否则 memo 里会留下指向已删对象的条目。
+                pipeline_list.DetachByValue(payload);
+
+                for (int i = pipeline_memo.GetCount() - 1; i >= 0; --i)
+                {
+                    if (pipeline_memo[i].pipeline == payload)
+                        pipeline_memo.Delete(i);
+                }
+
+                delete payload;
+            }
+
+            GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
+            return true;
+        }
+
+        case GenerationalSlotMap<PipelineTag, Pipeline>::ReleaseResult::DeferredUses:
+            return true;    // 身份已失效，载荷等借用归还后由 DrainDeferredPipelines 收割
+
+        default:
+            return false;
+    }
+}
+
+void RenderPass::DrainDeferredPipelines()
+{
+    ValueArray<Pipeline *> pending;
+    pipeline_slots.TakePendingReleased(pending);
+
+    if (pending.GetCount() == 0)
+        return;
+
+    for (int i = 0; i < pending.GetCount(); ++i)
+    {
+        Pipeline *pipeline = pending[i];
+
+        if (!pipeline)
+            continue;
+
+        pipeline_list.DetachByValue(pipeline);
+
+        for (int m = pipeline_memo.GetCount() - 1; m >= 0; --m)
+        {
+            if (pipeline_memo[m].pipeline == pipeline)
+                pipeline_memo.Delete(m);
+        }
+
+        delete pipeline;
+    }
+
+    GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
+}
 }//namespace hgl::graph

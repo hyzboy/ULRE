@@ -2830,3 +2830,61 @@ bindless 重注册只换描述符内容，不再销毁在飞句柄。
 | Release | 同目标 Release 重建 + ctest | 2/2 通过 |
 | bridge | `build-bridge` Debug 重建 + ctest | 2/2 通过 |
 | 回归 | 全量资源测试（Debug，含新增共 69 项） | 100% 通过 |
+
+## 44. rh4-graphics-pipeline：图形管线独立销毁入口
+
+### 44.1 来源核对：创建路径已统一，缺的是销毁入口
+
+复核确认图形侧已无第二套创建路径：全仓（不含 `src/Tools/GLTFConvert`）只有
+`src/Vulkan/pipeline/VKPipelineResolver.cpp:368` 调用 `vkCreateGraphicsPipelines`，
+DebugView / Line / SimpleLine / Text / RenderCollect / Depth 全部经
+`RenderPass::CreatePipeline*` 汇入同一漏斗，`pipeline_slots` 代际身份与
+`Publish` 遥测已就位。inventory 记的「四条创建路径未统一」在图形侧不成立。
+
+真实缺口是**没有单条销毁入口**：管线只能随通道析构级联销毁
+（`~RenderPass` 里 `pipeline_slots.InvalidateAll()` + `pipeline_list.Clear()`），
+跨帧缓存（`MaterialRuntimePipelineTable`）要淘汰某条管线时只能留下悬垂句柄。
+
+### 44.2 改动
+
+`inc/hgl/vk/VKRenderPass.h`：
+
+- 新增 `using PipelineBorrow = ResourceBorrow<PipelineTag,Pipeline>`、
+  `BorrowPipeline(handle)`、`ReleasePipeline(handle)`、`DrainDeferredPipelines()`、
+  `GetPipelineLiveCount()`。
+
+`src/Vulkan/VKRenderPass.cpp`：
+
+- `ReleasePipeline`：`ReleaseSlot` 三态处理——`Released` 时先
+  `pipeline_list.DetachByValue`、再摘除 `pipeline_memo` 中所有指向它的条目、
+  最后 `delete`，并刷新遥测；`DeferredUses` 返回已受理（载荷等借用归还）；
+  其余返回失败且不改状态。
+- `DrainDeferredPipelines`：`TakePendingReleased` 收割推迟载荷，按同一顺序断开
+  旁表再销毁，刷新遥测。
+
+顺序是安全前提：`pipeline_memo`/`pipeline_list` 若残留指向已删对象的条目，
+下一次 `CreatePipelineForProgram` 的早退就会把野指针当缓存命中返回。
+
+### 44.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| compute 管线独立性 | rh4-compute-pipeline | 另一节点，`ComputePipeline` 无身份 |
+| 跨帧缓存淘汰策略（何时调用 `ReleasePipeline`） | rh4-batches-keys / rh7-graphics-retire | 本步提供入口，不替调用方决定淘汰时机 |
+| GPU 在飞保活 | rh6-* / rh7-graphics-retire | 借用只覆盖 CPU 侧持有 |
+
+### 44.4 验收用例（RP-7 新增）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| RP-7 行为 | 管线身份有效；借用期独立释放返回 `DeferredUses`、不交载荷、身份立即失效、载荷仍可读；归还后 `TakePendingReleased` 交出载荷 |
+| RP-7 契约 | 头文件暴露 `ReleasePipeline`/`DrainDeferredPipelines`/`PipelineBorrow`；实现里先 `pipeline_list.DetachByValue(payload)` 与 `pipeline_memo.Delete(i)`、再 `delete payload`；`DeferredUses` 返回已受理；收割走 `TakePendingReleased` |
+
+### 44.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$` | 1/1 通过 |
+| Release | 同目标 Release 重建 + ctest | 2/2 通过 |
+| bridge | `build-bridge` Debug 重建 + ctest | 2/2 通过 |
+| 回归 | 全量资源测试（Debug，69 项） | 100% 通过 |
