@@ -163,3 +163,14 @@
 - **跨表句柄是 fail-closed 的正例**：`TestMaterialTextureFallback` 新增一条用例，
   用另一份管理器签发的句柄在本表解析 ⇒ `nullptr` ⇒ 不参与门禁。
   这与 T2 的 `TextureHandle` 只在签发实例内有效的结论一致。
+## 7. T3b 执行记录：精灵路径核对（功能已随 T3a 落地）
+
+- `Sprite2DComponent` 本来只存 `texture_uri` / `texture_handle`（无裸指针字段），
+  `Sprite2DSyncSystem` 的下发入口随 T3a 改为直接落 `TextureHandle`，资产解析只用于
+  「确认句柄仍可借用」的 fail-closed 判断，不再把指针写进材质记录。
+  因此 T3b **没有额外的功能改动**，不制造空提交；本步只订正组件头里仍描述
+  「`texture` / `texture_asset` 字段」的过期注释（这两个字段已不存在）。
+- 仍未做（属 `rh4-sprite-texture` 主节点，不在 T3b 范围）：异步未就绪时不提前完成
+  `synced_generation`、失败/卸载后清旧绑定并允许重试。当前 `Sprite2DSyncSystem`
+  在下发前就把 `synced_generation` 前移到 `texture_generation`，句柄无效时不会重试，
+  这是主节点要修的判据。

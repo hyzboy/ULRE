@@ -21,8 +21,8 @@ namespace hgl::ecs
      *   · 几何：共享单位矩形 [0,1]²（ZeroOneToNDC 映射进 NDC）；
      *   · 位置/尺寸：world_bounds（世界像素 AABB，原点左下角 +Y 向上）换算成
      *     NDC 的 TRS（在 TickPostCamera 写入，先于 RenderCollect 读取世界矩阵）；
-     *   · 纹理：配方 Sprite2D.UnlitTexture 提供默认图；本组件的 texture /
-     *     texture_asset 覆盖同名 base_color 槽（同一配方下的实例换图）。
+     *   · 纹理：配方 Sprite2D.UnlitTexture 提供默认图；本组件的 texture_uri /
+     *     texture_handle 覆盖同名 base_color 槽（同一配方下的实例换图）。
      *
      * 限制（Route A 桥接形态）：精灵本体不随 2D 旋转而旋转（TRS 只携带
      * 平移+各向异性缩放）；父子旋转仅影响世界位置与 AABB。
