@@ -1,0 +1,139 @@
+{
+  "task": "rh4-model-streaming",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "b1091f9475258c1e6aaa283424eb169dc309b6e1",
+  "prerequisites": [
+    {
+      "id": "rh2-release-context",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-release-context.json"
+    },
+    {
+      "id": "rh4-model-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-model-owner.json"
+    },
+    {
+      "id": "rh4-primitive-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-primitive-consumers.json"
+    },
+    {
+      "id": "rh4-recipe-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-recipe-consumers.json",
+      "commit": "839fe83ec29902a426542c8f59f7c19a2af4d7d0"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "跨帧状态不得保存资产裸指针：组件与流结构都只存身份",
+      "evidence": "ModelRefComponent 的 ModelAsset * asset 换成 ModelAssetHandle asset_handle；AssetStream 的 asset 换成 handle。MR-4 断言组件头不再出现 graph::ModelAsset *asset 且必须出现 ModelAssetHandle asset_handle，流结构头不再出现裸指针成员且必须出现 ModelAssetHandle handle",
+      "status": "met"
+    },
+    {
+      "item": "请求必须当场折成身份，不给调用方存裸指针的机会",
+      "evidence": "新增 RequestModelAssetHandle(uri)：请求后立即 registry->HandleOf(asset) 折身份，默认表未登记或空 URI 返回无效句柄。MR-3 断言无默认表时返回无效身份；MR-4 断言装配实现用 ref.asset_handle = graph::RequestModelAssetHandle(ref.uri)",
+      "status": "met"
+    },
+    {
+      "item": "每次使用必须按身份借用解析，解析不到即 fail-closed",
+      "evidence": "AdvanceOne / FanOutMaterialDeps 每帧 registry->BorrowModelAsset(stream->handle)；装配段整段持 ModelAssetBorrow，租约失败按已被回收收口。MR-1 断言 Clear 后身份立即失效而借用期内载荷仍可读；MR-2 断言清表后旧身份借用失败且不得报告存活、重新请求换代；MR-4 断言推进与装配都按身份借用且租约变量存在",
+      "status": "met"
+    },
+    {
+      "item": "流淘汰必须按身份判活，而不是拿指针去查表",
+      "evidence": "PruneStreams 由 GetAssets().Contains(stream->asset) 改为 registry->IsModelAssetHandleAlive(stream->handle)；EnsureStream 由 AcquireOneFrame 用 registry->HandleOf(asset) 建流。MR-4 对两处逐条断言，并断言实现里不再出现 stream->asset",
+      "status": "met"
+    },
+    {
+      "item": "注入回调不得再被递裸指针",
+      "evidence": "MaterialRowsProvider::resolve 形参由 graph::ModelAsset * 改为 ModelAssetHandle，装配侧传 ref.asset_handle。MR-5 断言回调签名收身份、头里不再有裸指针形参、装配把身份交给回调、宿主按身份找流。TestModelAutoInstantiate 的断言同步改为身份形式并全部通过",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/asset/ModelAsset.h",
+    "src/SceneGraph/asset/ModelAsset.cpp",
+    "inc/hgl/ecs/components/ModelRefComponent.h",
+    "inc/hgl/ecs/support/assembly/ModelAssemblyStage.h",
+    "src/ecs/support/assembly/ModelAssemblyStage.cpp",
+    "inc/hgl/ecs/systems/render/streaming/ModelStreamingSystem.h",
+    "src/ecs/systems/render/streaming/ModelStreamingSystem.cpp",
+    "src/ecs/tests/TestModelStreamingRefs.cpp",
+    "src/ecs/tests/TestModelAutoInstantiate.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestModelStreamingRefs",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelStreamingRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：MR-1 借用扣留载荷、MR-2 清表后 fail-closed 与换代、MR-3 无默认表不伪造身份、MR-4 结构与借用契约、MR-5 回调收身份全部通过"
+    },
+    {
+      "name": "TestModelStreamingRefs",
+      "command": "ctest --test-dir build -C Release -R ^TestModelStreamingRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestModelStreamingRefs",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelStreamingRefs$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 ModelAsset.h、ModelRefComponent.h、ModelAssemblyStage.h、ModelStreamingSystem.h 改动后的第二配置验证"
+    },
+    {
+      "name": "TestModelAutoInstantiate",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelAutoInstantiate$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：装配段守卫与终态；断言已同步改成身份形式（asset_handle.IsValid / registry.BorrowModelAsset），覆盖策略压下、投递、清表后防悬垂落终态、不重试"
+    },
+    {
+      "name": "TestModelAssetOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelAssetOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：句柄表身份层（借用/关闭/交接），本步消费的正是这套语义"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/asset/ModelAsset.h",
+    "src/SceneGraph/asset/ModelAsset.cpp",
+    "inc/hgl/ecs/components/ModelRefComponent.h",
+    "inc/hgl/ecs/support/assembly/ModelAssemblyStage.h",
+    "src/ecs/support/assembly/ModelAssemblyStage.cpp",
+    "inc/hgl/ecs/systems/render/streaming/ModelStreamingSystem.h",
+    "src/ecs/systems/render/streaming/ModelStreamingSystem.cpp",
+    "src/ecs/tests/TestModelStreamingRefs.cpp",
+    "src/ecs/tests/TestModelAutoInstantiate.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestModelStreamingRefs",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:20:03",
+    "notes": "提交 b1091f947 之后重建 EXIT=0；ULRE.ECS.Render 与 ULRE.WorldAssembly 随之重建通过；build Debug、build Release、build-bridge Debug 三套 ctest 均通过；模型/资产/装配 6 项回归 100% 通过。"
+  },
+  "notes": "本步只改「资产句柄怎么被持有」，不动资产内容（几何/配方/纹理）各自的引用形态。借用是逐帧的、不常驻：载荷本来就由表拥有，常驻借用只会让 Clear 长期推迟。ModelAsset 内部的 registry/device 反向引用已由 rh4-model-owner 界定，不属消费方引用。装配失败重试仍按既有语义处理（失败即终态）。"
+}

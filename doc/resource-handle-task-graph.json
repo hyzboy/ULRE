@@ -411,7 +411,8 @@
         "rh4-primitive-consumers",
         "rh4-recipe-consumers",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-font-owner",
