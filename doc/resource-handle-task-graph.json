@@ -40,7 +40,8 @@
     {
       "id": "rh0-tool-source",
       "kind": "investigation",
-      "prerequisites": []
+      "prerequisites": [],
+      "status": "done"
     },
     {
       "id": "rh1-result-contract",

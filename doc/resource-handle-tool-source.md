@@ -1,0 +1,56 @@
+# 工具源码权威归属核定（rh0-tool-source）
+
+## 1. 结论
+
+`tools/ulre-mcp-server`（渲染诊断 MCP Server，对外名 `ulre-render`）的权威源码
+**就是本仓库**，不是需要另行获取的外部工程。此前「源码归属未知」的判断来自按
+`Tools\ulre-mcp-server` 大写路径检索：Windows 大小写不敏感掩盖了实际入库路径
+`tools/ulre-mcp-server`，而 `.gitignore` 又整体忽略 `/Tools`，两条线索叠加造成了
+「本地有副本、仓库无权威版本」的错误印象。
+
+## 2. 归属证据链
+
+| 事实 | 位置 | 说明 |
+|---|---|---|
+| 18 个 Python 文件已入库 | `git ls-files tools/ulre-mcp-server` | 首个入库提交为 `d82485f44`（2026-12-02，P4 快照原始字节离线解析/比较工具） |
+| 仓库级 MCP 注册 | `.github/mcp.json:3-8` | `ulre-render` 以 `python -B tools/ulre-mcp-server/mcp_server.py` 启动，使用仓库相对路径 |
+| 忽略规则只针对缓存 | `.gitignore:42-48` | `/Tools/*` 之后用 `!/Tools/ulre-mcp-server/` 反排除，仅忽略 `__pycache__` 与 `.pyc` |
+| 对外契约文档 | `doc/ulre-mcp-server-integration.md` | 客户端配置、协议上限、测试入口与工具清单 |
+| 配置与忽略规则收敛提交 | `f297c04a5`（2026-12-06） | 新增 `.github/mcp.json`，并把 `/Tools` 的整体忽略改为反排除本工具目录 |
+
+结论口径：源码、注册、契约文档、忽略规则四者同在本仓库，且由同一份提交历史维护，
+不存在「主仓库之外还有权威版本」的未决问题。因此不需要额外的仓库、版本号或外部权限。
+
+## 3. 验证入口
+
+工具自带两套离线验证，均不依赖引擎进程或 GPU：
+
+- 单元测试：`python -B -m unittest discover -s tools/ulre-mcp-server -p "test_*.py"`
+- 服务器自检：`python -B tools/ulre-mcp-server/selftest.py`
+
+## 4. 本轮实测
+
+环境：Windows，Python 3.14.7；日志与会话文件 `tool-source-verify.log` 对应。
+
+| 时间 | 命令 | 结果 |
+|---|---|---|
+| 2026-12-06T11:09:52 至 11:09:59 | `python -B -m unittest discover -s tools/ulre-mcp-server -p "test_*.py"` | `Ran 223 tests in 6.315s`，`OK (skipped=11)`，退出码 0 |
+| 2026-12-06T11:09:59 | `python -B tools/ulre-mcp-server/selftest.py` | 7 项 `[PASS]`，末行 `ULRE MCP selftest complete`，退出码 0 |
+
+11 项 skip 均为既有环境相关跳过（无 GPU / 无引擎进程时该用例不成立），不是本轮引入。
+
+## 5. 未覆盖范围
+
+本任务只解除「源码归属未知」这一外部阻塞，**不**代表工具链功能验收完成：
+
+- `rh10-tool-metrics`、`rh10-tool-audit`、`rh10-tool-contract`、`rh10-tool-e2e`
+  仍须在真实引擎进程与 GPU 上完成指标、审计、契约与端到端验收。
+- 引擎侧管道对端 `src/Vulkan/DebugBridgeServer.cpp` 的协议一致性属 R10 范围。
+- `rh11-push-remotes` 仍依赖全部节点完成，不因本任务解除而可执行。
+
+## 6. 对计划的影响
+
+- `rh0-tool-source` 的硬前置已满足，`rh10-tool-metrics` 与 `rh10-tool-audit`
+  在其余依赖（`rh9-metrics`、`rh9-audit`）完成后即可开工。
+- 后续新增工具文件不再需要「先确认归属再入库」的前置讨论，直接按仓库既有规范提交，
+  但必须保持 `.gitignore` 中反排除条目与 `.github/mcp.json` 的路径一致。
