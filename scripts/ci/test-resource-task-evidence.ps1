@@ -613,6 +613,23 @@ $n58["acceptance"] = @(@{
 })
 Expect "N58 空格后的尖括号仍是占位符" (Invoke-Gate "n58" $n58) 1 @("证据含占位符")
 
+# ── N59：前置证据文件损坏，不能靠提交捷径通过 ────────────────────────────
+# 旧实现把「证据无法解析」静默交给 commit 捷径，等于把损坏/被截断的证据当作 done。
+# fail-closed 之后必须点名拒绝。
+$brokenEv = Join-Path $sandbox "scripts\ci\evidence\rh2-evi.json"
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $brokenEv) | Out-Null
+Set-Content -LiteralPath $brokenEv -Encoding utf8 -NoNewline -Value '{"task": "rh2-evi", "status": "do'
+$n59 = ImplBase "rh2-evd" $commitE @("lib.h")
+$n59["prerequisites"] = @(@{ id = "rh2-evi"; status = "done"; evidence = "commit $commitE"; commit = $commitE })
+Expect "N59 损坏的前置证据不得靠提交捷径通过" (Invoke-Gate "n59" $n59) 1 @("无法解析为 JSON")
+
+# ── N60：前置证据文件为空，同样不得视为 done ──────────────────────────────
+Set-Content -LiteralPath $brokenEv -Encoding utf8 -NoNewline -Value ''
+$n60 = ImplBase "rh2-evd" $commitE @("lib.h")
+$n60["prerequisites"] = @(@{ id = "rh2-evi"; status = "done"; evidence = "commit $commitE"; commit = $commitE })
+Expect "N60 空的前置证据不得视为 done" (Invoke-Gate "n60" $n60) 1 @("为空或不含 JSON 对象")
+Remove-Item -LiteralPath $brokenEv -Force -ErrorAction SilentlyContinue
+
 # ── 真实回归：本次审计发现的坏样本必须被拒绝 ─────────────────────────────
 Write-Host "-- 真实历史样本 --"
 $evReal = Join-Path $repoRoot "scripts\ci\evidence"

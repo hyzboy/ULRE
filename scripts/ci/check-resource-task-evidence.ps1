@@ -431,17 +431,29 @@ if ($null -ne $graphTasks) {
             # 按约定路径查该任务的证据文件，若其 status 非 done 直接判定依赖未满足。
             $stdEv = Join-Path $RepoRoot ("scripts\ci\evidence\{0}.json" -f $id)
             if (Test-Path -LiteralPath $stdEv) {
+                # fail-closed：解析不出来既不能证明 done，也不能证明撤回，只能算未满足。
+                # 旧实现把解析失败静默让给下方提交捷径，等于「损坏的证据 + 任意提交」即可通过。
+                $stdDoc = $null
                 try {
                     $stdDoc = Get-Content -LiteralPath $stdEv -Raw | ConvertFrom-Json
-                    $stdStatus = Text $stdDoc "status"
-                    if ($stdStatus -eq "") { $stdStatus = "done" }
-                    if ($stdStatus -ne "done") {
-                        Fail "前置 $id 的证据文件 status='$stdStatus'（非 done）：已撤回或部分完成的证据不能充当已满足的依赖"
-                        ++$badPre
-                        continue
-                    }
                 }
-                catch { }   # 解析失败交由下方证据链递归处理
+                catch {
+                    Fail "前置 $id 的证据文件无法解析为 JSON：$stdEv（损坏的证据不能充当已满足的依赖）"
+                    ++$badPre
+                    continue
+                }
+                if ($null -eq $stdDoc) {
+                    Fail "前置 $id 的证据文件为空或不含 JSON 对象：$stdEv（空证据不能充当已满足的依赖）"
+                    ++$badPre
+                    continue
+                }
+                $stdStatus = Text $stdDoc "status"
+                if ($stdStatus -eq "") { $stdStatus = "done" }
+                if ($stdStatus -ne "done") {
+                    Fail "前置 $id 的证据文件 status='$stdStatus'（非 done）：已撤回或部分完成的证据不能充当已满足的依赖"
+                    ++$badPre
+                    continue
+                }
             }
 
             # 证据链：优先按「该任务的证据 JSON 再次通过门禁」验证；

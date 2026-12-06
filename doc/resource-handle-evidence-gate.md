@@ -122,7 +122,9 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 - `corrections` 非空却仍标 `done` → 拒绝（有更正记录说明原结论不可信）；
 - 前置节点在图内 `status` 非 `done` → 拒绝，即使证据自报该前置 `done`；
 - 前置的约定路径证据文件（`scripts/ci/evidence/<id>.json`）为非 `done` → 拒绝，
-  即使证据把该前置的 `evidence` 字段改写成提交引用。
+  即使证据把该前置的 `evidence` 字段改写成提交引用；
+- 前置的约定路径证据文件**无法解析为 JSON 或为空** → 拒绝（fail-closed）。损坏的证据
+  既不能证明 `done`，也不能证明撤回，不得静默让给提交捷径。
 
 撤回示例见 `scripts/ci/evidence/rh4-decouple-identity.json` 等三份文件，
 更正内容汇总见 `doc/resource-handle-r4-correction.md`。
@@ -156,19 +158,21 @@ pwsh scripts/ci/check-resource-task-evidence.ps1 -Evidence <证据.json>
 | `corrections` 非空却标 `done` 即拒绝 | 同一条证据不能既承认有错又宣称完成 |
 | 证据自报完成时，任务图内该节点 `status=done` | 否则「证据单方面宣布完成」可绕开任务图与计划 |
 | 前置节点图内 `status` 合法且为 `done`；前置的约定路径证据非 `done` 亦拒绝 | 把撤回过的证据改写成提交引用，曾是唯一未被堵住的传播路径 |
+| 前置的约定路径证据无法解析或为空即拒绝 | 静默跳过解析等于把「损坏/空文件 + 任意提交」当成已满足依赖 |
 
 `scripts/ci/test-resource-task-evidence.ps1` 在临时沙箱（自建 `.git`、两个构建目录的假
 `*.vcxproj` 目标清单与假 CTest 清单、以及 `out\Windows_64_Debug` 下的假 exe）里跑
-**共 75 项断言**：9 个正例（调查、单配置实现、公共头双配置、推送、pwsh 脚本证据、
+**共 93 项断言**：9 个正例（调查、单配置实现、公共头双配置、推送、pwsh 脚本证据、
 GPU 完整记录、直接跑 exe 的双配置证据、带 `status=done` 的实现证据、含 C++ 模板类型名的
 验收说明）必须 PASS，
-56 个负例必须被拒绝并点名原因（编号 N1–N58，N30/N34 已并入其他用例），其中多条直接
+58 个负例必须被拒绝并点名原因（编号 N1–N60，N30/N34 已并入其他用例），其中多条直接
 复现本次审计在历史证据里发现的写法（`--target <each target>`、`-R ^(16 resource targets)$`、
 未来 `verified_at`、`--target x` 的调查构建、`TestX (bridge)` 自造测试名），
 另有 4 条专门堵「直接跑 exe」这条路可能留下的口子（exe 不在 out 目录、exe 名与测试名不符、
 exe 不存在、公共头只有 build 配置的直接证据），8 条状态类负例（图内/证据内
 非法状态、撤回证据、`partial` 证据、撤回传染前置、更正字段缺失、更正与 `done` 共存），
-以及 1 条独立尖括号占位符负例（与正例成对，证明放宽没有把口子一起放开）。
+1 条独立尖括号占位符负例（与正例成对，证明放宽没有把口子一起放开），
+2 条前置证据损坏/为空的 fail-closed 负例（N59/N60，防止「坏证据 + 提交捷径」通过）。
 另有 3 项断言把仓库内 `scripts/ci/evidence/` 下的真实证据逐个送门禁观察，并要求
 `rh4-decouple-identity` / `-factories` / `-access` 三份必须被拒绝——防止「把证据改到能通过」
 这种自欺式修复。
