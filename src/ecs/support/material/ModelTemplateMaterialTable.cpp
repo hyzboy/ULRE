@@ -106,15 +106,29 @@ namespace hgl::ecs
         auto *copy = binding_storage.Create();
         copy->template_id = binding.template_id;
 
-        // 记录模板行号的代际身份（rh5-template-owner）：行号会被归还并复用，
-        // 有身份才能在命中时判断「这条绑定还是不是同一个模板」。
+        // 身份必须由调用方在绑定时携带（模型模板身份 P0）：不得用「当前行号查当前句柄」
+        // 补身份 —— 那只会拿到当前 occupant 的身份，行号被复用后会把别人的模板认作本绑定
+        // （ABA）。身份源可用时缺身份 / 解析不到本行 ⇒ fail-closed 拒绝登记。
         copy->template_handle = binding.template_handle;
-        if (!copy->template_handle.IsValid())
-            if (const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource())
-                copy->template_handle = identity->GetModelTemplateHandle(binding.template_id);
+        if (const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource())
+        {
+            if (!copy->template_handle.IsValid()
+             || identity->ResolveModelTemplateID(copy->template_handle) != binding.template_id)
+            {
+                GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: missing/mismatched template identity for row=%u",
+                          binding.template_id);
+                binding_storage.Remove(copy);
+                return false;
+            }
+        }
 
+        // 所有权不得跨代际继承：仅当上一份绑定与本绑定是同一代际身份时才合并 owns_gpu_rows，
+        // 否则行号复用后会把上一个模板的 GPU 行退休责任错记到新模板头上。
         const auto *previous = FindBindingRaw(binding.template_id);
-        copy->owns_gpu_rows = binding.owns_gpu_rows || (previous && previous->owns_gpu_rows);
+        const bool same_generation = previous
+            && ((previous->template_handle.IsValid() && previous->template_handle == copy->template_handle)
+             || (!previous->template_handle.IsValid() && !copy->template_handle.IsValid()));
+        copy->owns_gpu_rows = binding.owns_gpu_rows || (same_generation && previous->owns_gpu_rows);
         copy->uses_instance_material = binding.uses_instance_material;
         copy->owned_part_rows = binding.owned_part_rows;
         for (int i = 0; i < binding.groups.GetCount(); ++i)
@@ -166,14 +180,16 @@ namespace hgl::ecs
         if (!ptr || !*ptr)
             return nullptr;
 
-        // 身份核对（rh5-template-owner）：行号会被归还并复用，裸 id 命中可能是
-        // **别人的**模板。有身份就要求「身份仍解析到同一个行号」，否则按未命中处理
-        // （宁可让调用方走「没有绑定」的既有降级路径，也不把别人的材质行画上去）。
+        // 身份核对（模型模板身份 P0）：行号会被归还并复用，裸 id 命中可能是**别人的**模板。
+        // 身份源可用时绑定必须携带有效身份且仍解析到本行，缺身份一律 fail-closed；
+        // 宁可让调用方走「没有绑定」的既有降级路径，也不把别人的材质行画上去。
+        // 无身份源（离屏 / 无图形上下文）才沿用直接命中语义。
         const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource();
 
-        if (identity && (*ptr)->template_handle.IsValid())
+        if (identity)
         {
-            if (!TemplateRenderBinding::IsCurrent(**ptr,
+            if (!(*ptr)->template_handle.IsValid()
+             || !TemplateRenderBinding::IsCurrent(**ptr,
                     identity->ResolveModelTemplateID((*ptr)->template_handle)))
             {
                 ++const_cast<ModelTemplateMaterialTable *>(this)->stale_binding_rejects;
@@ -192,9 +208,10 @@ namespace hgl::ecs
 
         const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource();
 
-        if (identity && (*ptr)->template_handle.IsValid())
+        if (identity)
         {
-            if (!TemplateRenderBinding::IsCurrent(**ptr,
+            if (!(*ptr)->template_handle.IsValid()
+             || !TemplateRenderBinding::IsCurrent(**ptr,
                     identity->ResolveModelTemplateID((*ptr)->template_handle)))
             {
                 ++stale_binding_rejects;
@@ -247,8 +264,18 @@ namespace hgl::ecs
 
     uint32_t ModelTemplateMaterialTable::FindSinglePrimitiveTemplate(const SinglePrimitiveTemplateKey &key) const
     {
-        const uint32_t *id_ptr = single_primitive_cache.GetValuePointer(key);
-        return id_ptr ? *id_ptr : 0u;
+        const SinglePrimitiveCacheEntry *entry = single_primitive_cache.GetValuePointer(key);
+        if (!entry || entry->template_id == 0u)
+            return 0u;
+        // 缓存命中必须核对身份（模型模板身份 P0）：行号被复用后旧缓存会指向别人的模板
+        // （ABA）。身份源可用时缺身份 / 解析不到本行 ⇒ fail-closed 视为未命中。
+        if (const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource())
+        {
+            if (!entry->template_handle.IsValid()
+             || identity->ResolveModelTemplateID(entry->template_handle) != entry->template_id)
+                return 0u;
+        }
+        return entry->template_id;
     }
 
     void ModelTemplateMaterialTable::RegisterSinglePrimitiveTemplate(const SinglePrimitiveTemplateKey &key, uint32_t template_id)
@@ -256,7 +283,12 @@ namespace hgl::ecs
         if (template_id == 0)
             return;
 
-        single_primitive_cache.Add(key, template_id);
+        // 缓存身份取自刚登记的绑定（创建时捕获的权威句柄），不是按行号事后猜测。
+        SinglePrimitiveCacheEntry entry;
+        entry.template_id = template_id;
+        if (const auto *binding = FindBindingRaw(template_id))
+            entry.template_handle = binding->template_handle;
+        single_primitive_cache.Add(key, entry);
         template_to_single_key.Add(template_id, key);
     }
 
@@ -276,10 +308,16 @@ namespace hgl::ecs
             if (pair.second)
             {
                 if (registry && pair.second->owns_gpu_rows)
-                    graph::ModelTemplateManager::RetireModelTemplate(
-                        registry, pair.first, render_data->GetGraphicsSubmitSerial()
-                                            + graph::MaterialTextureConfigurationRetireEpochDelay,
-                        render_data->GetWorldIdentity());
+                {
+                    // 退休失败不得伪装成完整成功（模型模板身份 P0）：记录错误，材质引用仍须释放
+                    // 以免泄漏，但行退休失败会留待 CollectRetiredTemplates / 下一轮处置。
+                    if (!graph::ModelTemplateManager::RetireModelTemplate(
+                            registry, pair.first, render_data->GetGraphicsSubmitSerial()
+                                                + graph::MaterialTextureConfigurationRetireEpochDelay,
+                            render_data->GetWorldIdentity()))
+                        GLogError(u8"[ModelTemplateMaterialTable] Clear: RetireModelTemplate failed for row=%u",
+                                  pair.first);
+                }
                 ReleaseBindingRows(*pair.second);
             }
         }

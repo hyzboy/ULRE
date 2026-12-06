@@ -10,20 +10,28 @@
 // `ResolveModelTemplateID`），本节点把它接进绑定表：有身份时命中必须核对
 // 「身份仍解析到同一行号」。
 //
-// 本测试钉住的语义：
-//   TB-1 行为：判定看「身份解析出的行号」，不看身份相等（表重建后整份绑定作废）；
+// 本测试钉住的语义（模型模板身份 P0）：
+//   TB-1 行为：无身份 fail-closed；有身份看「解析出的行号」，不看身份相等；
 //   TB-2 行为：真实槽表上「归还 → 复用」换代，旧身份解析不到旧行号；
-//   TB-3 契约：表头暴露身份、判据与陈旧计数；实现里命中先核对、注册补身份、Clear 归零。
+//   TB-3 契约：表头暴露身份/判据/陈旧计数；命中缺身份 fail-closed、登记核对调用方身份、
+//            不得按行号补身份、所有权不跨代际、缓存核身份、Clear 检查退休返回值；
+//   TB-4 行为：真实 host-backed 注册表退休 → 复用，绑定判据（FindBinding 所用）fail-closed；
+//   TB-5 契约：构建/实例/收集调用点携带权威身份，销毁用原始句柄守卫防 ABA 误杀。
 //
 // 运行：`TestTemplateBindingIdentity`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/graph/module/GraphModuleManager.h>
+#include <hgl/graph/asset/ModelTemplateManager.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
 
 namespace
 {
@@ -111,11 +119,12 @@ namespace
         TemplateRenderBinding binding;
         binding.template_id = 77;
 
-        // 无身份 = 旧路径：沿用改造前的直接命中语义。
-        Check(TemplateRenderBinding::IsCurrent(binding, 77),
-              "TB-1 无身份时必须视为成立（旧路径兼容）");
-        Check(TemplateRenderBinding::IsCurrent(binding, 0),
-              "TB-1 无身份时不因解析失败而判陈旧");
+        // 无身份 ⇒ fail-closed（模型模板身份 P0）：裸行号不含代际，行号被复用后
+        // 无法证明历史归属，不得沿用「直接命中」把别人的材质行画上去。
+        Check(!TemplateRenderBinding::IsCurrent(binding, 77),
+              "TB-1 无身份必须 fail-closed（裸行号不含代际）");
+        Check(!TemplateRenderBinding::IsCurrent(binding, 0),
+              "TB-1 无身份时解析失败同样 fail-closed");
 
         // 有身份：解析出的行号必须与记录一致。
         binding.template_handle = handle;
@@ -192,8 +201,18 @@ namespace
               "TB-3 命中时必须向注册表核对身份解析出的行号");
         Check(Contains(impl, "++stale_binding_rejects"),
               "TB-3 陈旧命中必须计数");
-        Check(Contains(impl, "copy->template_handle = identity->GetModelTemplateHandle(binding.template_id)"),
-              "TB-3 注册时必须在身份源可用的情况下补全身份");
+        Check(!Contains(impl, "copy->template_handle = identity->GetModelTemplateHandle(binding.template_id)"),
+              "TB-3 不得按当前行号补身份（只会拿到当前 occupant，行号复用即 ABA）");
+        Check(Contains(impl, "if (!(*ptr)->template_handle.IsValid()"),
+              "TB-3 身份源可用时缺身份必须 fail-closed");
+        Check(Contains(impl, "identity->ResolveModelTemplateID(copy->template_handle) != binding.template_id"),
+              "TB-3 登记必须核对调用方携带的身份仍解析到本行");
+        Check(Contains(impl, "same_generation && previous->owns_gpu_rows"),
+              "TB-3 所有权不得跨代际继承");
+        Check(Contains(impl, "identity->ResolveModelTemplateID(entry->template_handle) != entry->template_id"),
+              "TB-3 单图元缓存命中必须核对身份");
+        Check(Contains(impl, "if (!graph::ModelTemplateManager::RetireModelTemplate("),
+              "TB-3 Clear 必须检查退休返回值，不得把失败伪装成成功");
         Check(Contains(impl, "const auto *previous = FindBindingRaw(binding.template_id)"),
               "TB-3 合并上一份绑定必须用原始命中（陈旧行也要能摘掉）");
         Check(Contains(impl, "stale_binding_rejects = 0"),
@@ -204,10 +223,93 @@ namespace
         Check(raw_lookup >= 0 && identity_chk > raw_lookup,
               "TB-3 必须先取原始命中再做身份核对");
     }
+
+    // ── TB-4 行为：真实 host-backed 注册表上退休 → 复用，绑定判据必须 fail-closed ──
+    // 与生产共享同一退休/登记代码路径（ModelTemplateManager::RetireModelTemplate +
+    // 注册表身份失效），并用 FindBinding 实际采用的 IsCurrent 判据核对，不是重写替身。
+    void TestBindingIdentityAcrossRealRetirement()
+    {
+        g_phase = 4;
+
+        graph::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        if (!Check(registry && registry->InitializeHostBackedForTest(1),
+                   "TB-4 host-backed 注册表无设备可初始化"))
+            return;
+
+        auto *templates = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
+        auto *parts = registry->GetPool(graph::GlobalSSBOType::ModelPartPool);
+        const void *owner = reinterpret_cast<const void *>(0x3456);
+        const uint64_t ready_epoch = 80;
+
+        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t p0 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        graph::ssbo::ModelTemplateRow row{};
+        row.part_offset = p0;
+        row.part_count = 1;
+        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row);
+
+        const ModelTemplateHandle old_handle = registry->GetModelTemplateHandle(tid);
+        if (!Check(old_handle.IsValid(), "TB-4 创建时捕获权威身份"))
+            return;
+
+        TemplateRenderBinding binding;
+        binding.template_id = tid;
+        binding.template_handle = old_handle;
+
+        // 存活：身份解析到本行 ⇒ 判据成立（FindBinding 会放行）。
+        Check(TemplateRenderBinding::IsCurrent(binding, registry->ResolveModelTemplateID(old_handle)),
+              "TB-4 存活绑定身份解析到本行必须成立");
+
+        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, ready_epoch, owner),
+              "TB-4 退休受理成功");
+
+        // 退休即失效身份：同一判据必须 fail-closed（FindBinding 会拒绝并计陈旧）。
+        Check(!TemplateRenderBinding::IsCurrent(binding, registry->ResolveModelTemplateID(old_handle)),
+              "TB-4 退休后旧绑定必须 fail-closed（身份已失效）");
+
+        templates->CollectRecyclable(ready_epoch, nullptr, owner);
+        parts->CollectRecyclable(ready_epoch, nullptr, owner);
+
+        // 行号被复用给新模板：旧绑定仍不得成立，新身份才成立。
+        const uint32_t tid2 = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        Check(tid2 == tid, "TB-4 收割后行号被复用（FIFO）");
+        const ModelTemplateHandle new_handle = registry->GetModelTemplateHandle(tid2);
+        Check(new_handle.IsValid() && new_handle != old_handle, "TB-4 复用身份必须换代");
+        Check(!TemplateRenderBinding::IsCurrent(binding, registry->ResolveModelTemplateID(old_handle)),
+              "TB-4 行号复用后旧绑定仍 fail-closed（ABA 防护）");
+
+        TemplateRenderBinding fresh;
+        fresh.template_id = tid2;
+        fresh.template_handle = new_handle;
+        Check(TemplateRenderBinding::IsCurrent(fresh, registry->ResolveModelTemplateID(new_handle)),
+              "TB-4 新身份绑定必须成立");
+    }
+
+    // ── TB-5 契约：生产创建/销毁/收集调用点必须携带权威身份 ─────────────────
+    void TestProductionPlumbingContract(const AnsiString &builder_impl,
+                                       const AnsiString &instance_impl,
+                                       const AnsiString &collect_impl)
+    {
+        g_phase = 5;
+
+        Check(Contains(builder_impl, "binding.template_handle = registry->GetModelTemplateHandle(template_id)"),
+              "TB-5 构建绑定必须在创建时捕获权威身份");
+        Check(Contains(builder_impl, "registry->ResolveModelTemplateID(expected_handle) != template_id"),
+              "TB-5 销毁必须用原始句柄守卫，行号被复用即拒绝");
+        Check(Contains(instance_impl, "model_template_handle = registry->GetModelTemplateHandle(template_id)"),
+              "TB-5 实例必须在创建时保存代际身份");
+        Check(Contains(instance_impl, "DestroyMultiMaterialModelTemplate(registry, world, model_template_id, model_template_handle)"),
+              "TB-5 实例销毁必须携带原始身份");
+        Check(Contains(collect_impl, "binding.template_handle = ref->GetTemplateHandle()"),
+              "TB-5 收集重建绑定必须携带实体权威身份");
+    }
 }
 
 int main(int, char **)
 {
+    hgl::logger::InitLogger(OS_TEXT("TestTemplateBindingIdentity"));
+
     AnsiString header;
     AnsiString impl;
 
@@ -218,9 +320,18 @@ int main(int, char **)
         return 9;
     }
 
+    AnsiString builder_impl;
+    AnsiString instance_impl;
+    AnsiString collect_impl;
+    ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"), builder_impl);
+    ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"), instance_impl);
+    ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_PrimitiveNormalize.cpp"), collect_impl);
+
     TestBindingCurrentRule();
     TestSlotGenerationalIdentity();
     TestContract(header, impl);
+    TestBindingIdentityAcrossRealRetirement();
+    TestProductionPlumbingContract(builder_impl, instance_impl, collect_impl);
 
     if (g_failed > 0)
     {

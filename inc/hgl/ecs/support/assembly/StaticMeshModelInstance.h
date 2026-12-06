@@ -82,6 +82,7 @@ namespace hgl
             ecs::EntityID root_entity = ecs::EntityID::Invalid();
             ecs::TransformID root_transform = ecs::INVALID_TRANSFORM_ID;
             uint32_t model_template_id = 0;
+            hgl::ModelTemplateHandle model_template_handle;   ///< 创建时捕获的代际身份，销毁时据此防 ABA 误杀
             int source_node_count = 0;
             int attached_primitive_count = 0;
             bool owns_root_entity = false;

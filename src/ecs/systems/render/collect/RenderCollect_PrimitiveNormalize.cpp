@@ -213,6 +213,8 @@ namespace hgl::ecs
 
             TemplateRenderBinding binding;
             binding.template_id = ref->GetTemplateID();
+            // 携带实体持有的权威代际身份（SetTemplateBinding 时捕获），登记时据此 fail-closed。
+            binding.template_handle = ref->GetTemplateHandle();
             if (material_slot.row != INVALID_MATERIAL_RUNTIME_ROW_ID)
                 binding.owned_part_rows.Add(material_slot.row);
 

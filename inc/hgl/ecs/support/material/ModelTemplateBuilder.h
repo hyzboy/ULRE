@@ -118,8 +118,13 @@ namespace hgl::ecs
 
     /**
      * @brief 注销多材质/单图元模型模板（同时注销材质绑定并归还 GPU 模板池行与部件区间）
+     *
+     * @param expected_handle 调用方在创建时捕获的原始代际身份。有效时必须仍解析到
+     *        `template_id` 才允许退休；行号被复用后旧句柄失效 ⇒ 拒绝，避免误杀新模板。
+     *        缺省（无效）用于刚构建、尚无复用风险的清理路径。
      */
     bool DestroyMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
                                           ECSContext *context,
-                                          uint32_t template_id);
+                                          uint32_t template_id,
+                                          hgl::ModelTemplateHandle expected_handle = hgl::ModelTemplateHandle());
 }

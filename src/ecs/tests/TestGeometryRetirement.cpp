@@ -1133,12 +1133,12 @@ namespace
         }
 
         // ① 模板先注销：`DestroyMultiMaterialModelTemplate` 必须早于 `owned_assets.Clear()`。
-        Check(OrderedBefore(instance_src,"DestroyMultiMaterialModelTemplate(registry, world, model_template_id)",
+        Check(OrderedBefore(instance_src,"DestroyMultiMaterialModelTemplate(registry, world, model_template_id, model_template_handle)",
                             "owned_assets.Clear();"),
               "必须先注销模板再放手几何资产（反了就只剩部件行指着的行号）");
 
         // ② 注销失败 ⇒ 保活：失败分支必须 `return;`，不得落到 Clear。
-        Check(SegmentContains(instance_src,"if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id))",
+        Check(SegmentContains(instance_src,"if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id, model_template_handle))",
                               "owned_assets.Clear();","return;"),
               "模板注销失败必须保活几何资产（O1=leak_and_report），不能静默放掉");
 

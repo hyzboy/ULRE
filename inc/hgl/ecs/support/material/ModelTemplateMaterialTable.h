@@ -47,6 +47,16 @@ namespace hgl::ecs
     };
 
     /**
+     * 单图元缓存项：行号 + 代际身份（模型模板身份 P0）。
+     * 只存行号会在行号被复用后命中别人的模板（ABA）；命中时必须核对身份仍解析到本行。
+     */
+    struct SinglePrimitiveCacheEntry
+    {
+        uint32_t template_id = 0;
+        hgl::ModelTemplateHandle template_handle;
+    };
+
+    /**
      * 模板内一个 Shading Group 的渲染元数据描述
      */
     struct TemplateShadingGroupDesc
@@ -100,8 +110,9 @@ namespace hgl::ecs
          * 归还后会被下一个模板复用（ABA）。本表以裸行号为键 ⇒ 旧绑定会在行号被复用后
          * **命中别人的模板**（材质行与 Shading Group 全错，且不报错）。
          *
-         * 有身份时，`FindBinding` 会向注册表核对「这个身份是否仍解析到同一个行号」；
-         * 无效身份表示该绑定未走身份登记（旧路径），沿用改造前的直接命中语义。
+         * 身份源可用时，`FindBinding` 要求绑定**携带有效身份**且注册表按该身份解析出的
+         * 行号仍等于本绑定记录的行号；缺身份或解析失败一律 fail-closed（裸行号无法证明
+         * 历史归属）。仅当世界没有身份源（离屏/无图形上下文）时才沿用直接命中语义。
          */
         hgl::ModelTemplateHandle template_handle;
 
@@ -113,15 +124,16 @@ namespace hgl::ecs
         /**
          * 绑定是否仍对应当前解析出的行号。
          *
-         * 判据：无身份（旧路径）⇒ 视为成立；有身份 ⇒ 注册表按身份解析出的行号必须
-         * 等于本绑定记录的行号。**不比身份本身**：注册表重建后所有身份都失效，那时
-         * 正确结论是「整份绑定作废」，而不是「换了个模板」。
+         * 判据：绑定必须**携带有效身份**，且注册表按身份解析出的行号等于本绑定记录的行号。
+         * 无身份 ⇒ 不成立（fail-closed）：裸行号不含代际，行号被复用后无法证明历史归属。
+         * **不比身份本身**：注册表重建后所有身份都失效，那时正确结论是「整份绑定作废」，
+         * 而不是「换了个模板」。
          */
         static bool IsCurrent(const TemplateRenderBinding &binding,
                               const uint32_t resolved_template_id)
         {
-            return !binding.template_handle.IsValid()
-                || resolved_template_id == binding.template_id;
+            return binding.template_handle.IsValid()
+                && resolved_template_id == binding.template_id;
         }
     };
 
@@ -139,7 +151,7 @@ namespace hgl::ecs
         ManagedArray<TemplateRenderBinding> binding_storage;
         ValueArray<TemplateRenderBinding *> retired_bindings;
         UnorderedMap<uint32_t, TemplateRenderBinding *> bindings;
-        UnorderedMap<SinglePrimitiveTemplateKey, uint32_t, SinglePrimitiveTemplateKeyHash> single_primitive_cache;
+        UnorderedMap<SinglePrimitiveTemplateKey, SinglePrimitiveCacheEntry, SinglePrimitiveTemplateKeyHash> single_primitive_cache;
         UnorderedMap<uint32_t, SinglePrimitiveTemplateKey> template_to_single_key;
 
         void ReleaseBindingRows(const TemplateRenderBinding &binding);

@@ -97,13 +97,16 @@ namespace hgl::ecs
             graph::GlobalSSBOBufferRegistry *registry =
                 graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
 
-            if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id))
+            if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id, model_template_handle))
             {
                 FLogError(u8"Release: GPU 模型模板注销失败（template=%u）⇒ 保留 %d 份几何资产"
                             u8"与模板登记等待重试（先销毁模板再放几何，否则部件行会指向别人的行）",
                           model_template_id, owned_assets.GetCount());
                 return;
             }
+            // 注销成功 ⇒ 清空身份，避免重复 Release 拿已失效句柄去退休被复用的行。
+            model_template_id = 0u;
+            model_template_handle = hgl::ModelTemplateHandle();
         }
 
         owned_assets.Clear();
@@ -388,6 +391,7 @@ namespace hgl::ecs
         }
 
         model_template_id = template_id;
+        model_template_handle = registry->GetModelTemplateHandle(template_id);
         model_ref->SetTemplateBinding(model_template_id);
         attached_primitive_count = parts.GetCount();
         FLogInfo(u8"BuildTemplate: 单根实体绑定 GPU 模型（template=%u, parts=%d, meshlet_geometries=%u, meshlets=%llu）",

@@ -364,6 +364,8 @@ namespace hgl::ecs
         // 9. 登记 TemplateRenderBinding 到 ModelTemplateMaterialTable
         TemplateRenderBinding binding;
         binding.template_id = template_id;
+        // 创建时捕获权威代际身份（Acquire 刚发出本行），不是事后按行号猜测。
+        binding.template_handle = registry->GetModelTemplateHandle(template_id);
         binding.owns_gpu_rows = true;
 
         for (int g = 0; g < groups.GetCount(); ++g)
@@ -511,6 +513,8 @@ namespace hgl::ecs
         // 注册 TemplateRenderBinding
         TemplateRenderBinding binding;
         binding.template_id = template_id;
+        // 创建时捕获权威代际身份（Acquire 刚发出本行），缓存命中时据此核对 ABA。
+        binding.template_handle = registry->GetModelTemplateHandle(template_id);
         binding.owns_gpu_rows = true;
         binding.uses_instance_material = true;
 
@@ -569,7 +573,8 @@ namespace hgl::ecs
 
     bool DestroyMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
                                           ECSContext *context,
-                                          uint32_t template_id)
+                                          uint32_t template_id,
+                                          hgl::ModelTemplateHandle expected_handle)
     {
         if (template_id == 0)
             return false;
@@ -577,6 +582,15 @@ namespace hgl::ecs
         if (!registry || !context)
         {
             GLogError(u8"[DestroyMultiMaterialModelTemplate] Missing registry/context");
+            return false;
+        }
+        // 身份守卫（模型模板身份 P0）：调用方携带原始句柄时，必须仍解析到本行才允许退休。
+        // 行号已被别的模板复用（句柄失效 / 解析到别处）⇒ 拒绝，避免旧销毁误杀新模板。
+        if (expected_handle.IsValid()
+         && registry->ResolveModelTemplateID(expected_handle) != template_id)
+        {
+            GLogError(u8"[DestroyMultiMaterialModelTemplate] Stale template identity for row=%u; refuse to retire reused row",
+                      template_id);
             return false;
         }
         bool referenced = false;
