@@ -1,0 +1,261 @@
+// TestFontSourceOwnership.cpp —— rh4-font-owner / preflight：字体数据源的身份与借用
+//
+// 背景（inventory 字体行）：进程级 `FontStorage` 以 `Font` 值结构为键缓存
+// `FontDataSource*`，`RefAcquire` 被注释掉，整表没有销毁点 —— 既无法判定
+// 「同址重建」，也等于进程级永久泄漏。本步给缓存加身份层：键仍是 `Font`，
+// 值改为代际句柄；借用期间物理销毁推迟；整个缓存可判定地关闭。
+//
+// 本测试钉住：
+//   F1 身份/借用（行为）：借用期关闭推迟、身份立即失效、归还后载荷交出、
+//      槽位复用换代、旧句柄不命中重建对象
+//   F2 缓存实现契约：绑定独立 Font 注册域、值存句柄不存指针、三种失败回滚、
+//      单条关闭与整域关闭路径、兼容入口经身份层
+//   F3 头文件契约：暴露身份/借用/关闭入口，类型别名指向 FontSourceTag
+//
+// 运行：`TestFontSourceOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
+
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/type/String.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/io/FileInputStream.h>
+#include <hgl/io/FileOutputStream.h>
+#include <hgl/log/Log.h>
+
+namespace
+{
+    using namespace hgl;
+
+    int g_failed = 0;
+    int g_passed = 0;
+    int g_phase  = 0;
+
+    AnsiString g_fail_log;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestFontSourceOwnership 失败（阶段 %d）: %s", g_phase, what);
+
+            g_fail_log += AnsiString("[phase ");
+            g_fail_log += AnsiString::numberOf(g_phase);
+            g_fail_log += "] ";
+            g_fail_log += what;
+            g_fail_log += "\n";
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    bool ReadSource(const OSString &path, AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream fis(path);
+
+        if (!fis || fis->GetSize() <= 0)
+            return false;
+
+        char  chunk[4096];
+        int64 got;
+
+        while ((got = fis->Read(chunk, static_cast<int64>(sizeof(chunk)))) > 0)
+            out_text.Strcat(chunk, static_cast<int>(got));
+
+        return true;
+    }
+
+    bool SegmentContains(const AnsiString &src, const char *begin_needle,
+                         const char *end_needle, const char *needle)
+    {
+        const char *begin = strstr(src.c_str(), begin_needle);
+        if (!begin)
+            return false;
+
+        const char *end = strstr(begin, end_needle);
+        if (!end)
+            return false;
+
+        const AnsiString segment(begin, static_cast<int>(end - begin));
+        return strstr(segment.c_str(), needle) != nullptr;
+    }
+
+    int CountOccurrences(const AnsiString &src, const char *needle)
+    {
+        const int   len = static_cast<int>(strlen(needle));
+        const char *p   = src.c_str();
+        int         n   = 0;
+
+        while (p && (p = strstr(p, needle)) != nullptr)
+        {
+            ++n;
+            p += len;
+        }
+
+        return n;
+    }
+
+    // ── F1 身份/借用（行为） ────────────────────────────────────────────
+    struct FakeSource
+    {
+        int height = 16;
+    };
+
+    using FakeSlotMap = GenerationalSlotMap<FontSourceTag, FakeSource>;
+    using FakeBorrow  = ResourceBorrow<FontSourceTag, FakeSource>;
+
+    void TestIdentityBorrowDeferral()
+    {
+        FakeSlotMap map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Font)));
+
+        FakeSource latin;
+        FakeSource cjk;
+
+        const FontHandle hl = map.Acquire(&latin);
+        const FontHandle hc = map.Acquire(&cjk);
+
+        Check(hl.IsValid() && hc.IsValid(), "F1 两个数据源各自拿到有效身份");
+        Check(hl != hc, "F1 两个身份互不相同");
+        Check(map.PeekForDiagnostics(hl) == &latin, "F1 身份解析到登记对象");
+        Check(map.FindHandle(&latin) == hl, "F1 反查给出同一身份");
+        Check(map.GetStats().live_count == 2, "F1 存活数为 2");
+
+        {
+            FakeBorrow borrow = FakeBorrow::Borrow(map, hl);
+            Check(borrow.Get() == &latin, "F1 借用拿到数据源");
+
+            FakeSource *handed = nullptr;
+            Check(map.ReleaseSlot(hl, handed) == FakeSlotMap::ReleaseResult::DeferredUses,
+                  "F1 有借用在手时物理销毁必须推迟");
+            Check(handed == nullptr, "F1 推迟时不得交出载荷");
+            Check(!map.IsAlive(hl), "F1 推迟不等于仍可解析：身份立即失效");
+            Check(map.PeekForDiagnostics(hl) == nullptr, "F1 失效后新解析必须失败");
+            Check(borrow.Get() == &latin, "F1 已借出数据源在归还前仍然安全");
+            Check(borrow->height == 16, "F1 借用期载荷内容可读");
+        }
+
+        Check(map.IsAlive(hc), "F1 关闭一条不得波及另一条");
+
+        ValueArray<FakeSource *> pending;
+        map.TakePendingReleased(pending);
+        Check(pending.GetCount() == 1 && pending[0] == &latin,
+              "F1 借用归还后推迟载荷被交出（可安全销毁）");
+
+        FakeSource *handed_c = nullptr;
+        Check(map.ReleaseSlot(hc, handed_c) == FakeSlotMap::ReleaseResult::Released,
+              "F1 无借用时必须立即交出载荷");
+        Check(handed_c == &cjk, "F1 交出的必须是登记对象");
+
+        // 同址重建：槽位复用但必须换代，旧句柄不得命中新对象（否则字形缓存串用）。
+        const FontHandle rebuilt = map.Acquire(&latin);
+        Check(rebuilt.IsValid(), "F1 重建后必须给出有效身份");
+        Check(rebuilt != hl && rebuilt != hc, "F1 重建身份不得等于任一旧身份");
+        Check(map.PeekForDiagnostics(hl) == nullptr, "F1 旧句柄 hl 不得命中重建对象");
+        Check(map.PeekForDiagnostics(hc) == nullptr, "F1 旧句柄 hc 不得命中重建对象");
+        Check(map.PeekForDiagnostics(rebuilt) == &latin, "F1 新身份解析到重建对象");
+
+        if (rebuilt.Index() == hl.Index())
+            Check(rebuilt.Generation() != hl.Generation(), "F1 复用 hl 槽位必须换代");
+        if (rebuilt.Index() == hc.Index())
+            Check(rebuilt.Generation() != hc.Generation(), "F1 复用 hc 槽位必须换代");
+    }
+
+    // ── F2 缓存实现契约 ─────────────────────────────────────────────────
+    void TestCacheSourceContract(const AnsiString &cpp)
+    {
+        Check(SegmentContains(cpp, "void BindDomainOnce()", "\n            }",
+                              "CpuOnly(ResourceKind::Font)"),
+              "F2 缓存绑定独立 Font 注册域（跨域/重建失效可判定）");
+        Check(strstr(cpp.c_str(), "UnorderedMap<Font,FontHandle>") != nullptr,
+              "F2 缓存值存身份而不是裸指针");
+        Check(strstr(cpp.c_str(), "UnorderedMap<Font,FontDataSource *>") == nullptr,
+              "F2 不得再以裸指针作缓存值");
+
+        Check(SegmentContains(cpp, "if (!source)", "const FontHandle handle",
+                              "return FontHandle();"),
+              "F2 创建失败不入缓存（不固化瞬时失败）");
+        Check(SegmentContains(cpp, "if (!handle.IsValid())", "cache.index.Add(f, handle)",
+                              "delete source;"),
+              "F2 身份分配失败销毁新建并回滚");
+        Check(SegmentContains(cpp, "if (!cache.index.Add(f, handle))", "return existing_source",
+                              "ReleaseSlot(handle, handed)"),
+              "F2 登记冲突交回槽位");
+        Check(SegmentContains(cpp, "if (!cache.index.Add(f, handle))", "return existing_source",
+                              "delete handed;"),
+              "F2 交回的载荷必须销毁");
+
+        Check(SegmentContains(cpp, "bool ReleaseFontSource(const FontHandle handle)", "\n    }",
+                              "DeferredUses"),
+              "F2 单条关闭识别借用推迟");
+        Check(SegmentContains(cpp, "CloseFontSourceCache(", "return result;",
+                              "TakeAllAlive(alive)"),
+              "F2 整域关闭后取走存活载荷销毁");
+        Check(SegmentContains(cpp, "FontDataSource *AcquireFontDataSource(const Font &f)",
+                              "\n    }", "AcquireFontSourceHandle(f)"),
+              "F2 兼容入口经身份层（裸指针仅作诊断解析）");
+        Check(CountOccurrences(cpp, "slots.Acquire(") == 1,
+              "F2 唯一身份发放点");
+    }
+
+    // ── F3 头文件契约 ───────────────────────────────────────────────────
+    void TestHeaderContract(const AnsiString &hdr)
+    {
+        Check(strstr(hdr.c_str(), "using FontSourceSlotMap = GenerationalSlotMap<FontSourceTag,FontDataSource>") != nullptr,
+              "F3 身份表用 FontSourceTag 承载 FontDataSource");
+        Check(strstr(hdr.c_str(), "using FontSourceBorrow = ResourceBorrow<FontSourceTag,FontDataSource>") != nullptr,
+              "F3 借用类型以 FontSourceTag 为标签");
+        Check(strstr(hdr.c_str(), "FontHandle AcquireFontSourceHandle(") != nullptr,
+              "F3 暴露身份获取入口");
+        Check(strstr(hdr.c_str(), "FontSourceBorrow BorrowFontSource(") != nullptr,
+              "F3 暴露借用入口");
+        Check(strstr(hdr.c_str(), "bool ReleaseFontSource(") != nullptr,
+              "F3 暴露单条关闭入口");
+        Check(strstr(hdr.c_str(), "CloseFontSourceCache(") != nullptr,
+              "F3 暴露整域关闭入口");
+        Check(strstr(hdr.c_str(), "DrainFontSourceDestroy();") != nullptr,
+              "F3 暴露推迟销毁收割入口");
+    }
+}//namespace
+
+int main(int, char **)
+{
+    AnsiString cpp;
+    AnsiString hdr;
+
+    if (!ReadSource(OS_TEXT("src/SceneGraph/font/FontDataSourceManage.cpp"), cpp)
+        || !ReadSource(OS_TEXT("inc/hgl/graph/font/FontSource.h"), hdr))
+    {
+        GLogError(u8"TestFontSourceOwnership: 读取字体缓存源文件失败");
+        return 9;
+    }
+
+    g_phase = 1; TestIdentityBorrowDeferral();
+    g_phase = 2; TestCacheSourceContract(cpp);
+    g_phase = 3; TestHeaderContract(hdr);
+
+    if (g_failed == 0)
+    {
+        GLogInfo(u8"TestFontSourceOwnership 全部通过：%d 项断言", g_passed);
+        return 0;
+    }
+
+    GLogError(u8"TestFontSourceOwnership 失败 %d 项（通过 %d 项），最后阶段 %d",
+              g_failed, g_passed, g_phase);
+
+    {
+        AutoDelete<hgl::io::FileOutputStream> fos(
+            hgl::io::CreateFileOutputStream(OS_TEXT("TestFontSourceOwnership.failures.txt")));
+
+        if (fos)
+            fos->Write(g_fail_log.c_str(), static_cast<int64>(g_fail_log.Length()));
+    }
+
+    return g_phase;
+}

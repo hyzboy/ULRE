@@ -2768,3 +2768,65 @@ bindless 重注册只换描述符内容，不再销毁在飞句柄。
 
 真机设备：AMD Radeon RX 6700 XT（Vulkan 1.4）。本地校验层报 `amdvlk64.dll` 无
 `vkGetDeviceProcAddr`，属驱动层提示，测试退出码 0、无 LEAK。
+
+## 43. rh4-font-owner：字体数据源缓存的身份、借用与关闭
+
+### 43.1 缺陷
+
+`src/SceneGraph/font/FontDataSourceManage.cpp` 的进程级缓存是
+`UnorderedMap<Font,FontDataSource*>`：
+
+- 缓存值是裸指针，数据源被替换/重建后旧持有者无法自证有效，也无法区分
+  「同址新建的另一个字体」——字形缓存会串用。
+- `RefAcquire()` 被注释掉，`FontDataSource::ref_object` 从不增长；
+  `FontSource::~FontSource` 的 `RefRelease` 因此只减不增。
+- **整表没有销毁点**：进程退出前创建的数据源永不释放，等于进程级永久泄漏。
+- `CreateFontSource` 失败时仍会把 `nullptr` 写进缓存 —— 一次瞬时失败被固化成
+  「该字体永久不可用」，且 `FontSource(nullptr)` 会带着空缺省源继续构造。
+
+### 43.2 改动
+
+`inc/hgl/graph/font/FontSource.h`：
+
+- 新增 `FontSourceSlotMap = GenerationalSlotMap<FontSourceTag,FontDataSource>`
+  与 `FontSourceBorrow = ResourceBorrow<FontSourceTag,FontDataSource>`；
+- 新增身份面：`AcquireFontSourceHandle` / `FindFontSourceHandle` /
+  `IsFontSourceHandleAlive` / `ResolveFontSourceForDiagnostics` /
+  `BorrowFontSource` / `ReleaseFontSource` / `DrainFontSourceDestroy` /
+  `CloseFontSourceCache` / `GetFontSourceCount`。
+
+`src/SceneGraph/font/FontDataSourceManage.cpp`：
+
+- 缓存改为「`Font` → `FontHandle` 索引 + 代际身份表 + 独立 `CpuOnly(Font)` 注册域」。
+- 新建失败**不入缓存**并记诊断；身份分配失败 `delete` 回滚；登记冲突交回槽位并
+  销毁本次新建，回退到既有身份 —— 三种失败都不留半登记。
+- `ReleaseFontSource` 无借用当场销毁、有借用只让身份失效并推迟；`DrainFontSourceDestroy`
+  收割推迟载荷；`CloseFontSourceCache` 走 `TryClose` 准入关闭，成功则
+  `TakeAllAlive` 逐条销毁。
+- 兼容入口 `AcquireFontDataSource(const Font&)` 改为经身份层取用、用诊断解析返回
+  裸指针（消费者迁移归 `rh4-text-font`）。
+
+### 43.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| `TextComponent.font_source` 等消费者改用 `FontHandle` | rh4-text-font | 本步只提供身份与借用 |
+| `FontSource`（多 Unicode 块聚合体）自身的所有权 | rh4-text-font | 它已自带 `RefAcquire/RefRelease`，但持有点在生产代码里 |
+| 进程退出时的自动关闭接线 | rh4-text-font / 上下文生命周期 | 本步提供 `CloseFontSourceCache`，未强行挂到 `GraphicsContext`（字体缓存是进程级，误关会影响后续上下文） |
+
+### 43.4 验收用例（F 系列，`TestFontSourceOwnership`，纯 CPU）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| F1 `TestIdentityBorrowDeferral` | 两条数据源身份互异；借用期 `ReleaseSlot` 返回 `DeferredUses`、身份立即失效、载荷仍可读；归还后 `TakePendingReleased` 交出载荷；槽位复用换代，旧句柄不命中重建对象 |
+| F2 `TestCacheSourceContract` | 绑定 `CpuOnly(Font)` 域；缓存值存 `FontHandle`；创建失败/身份失败/登记冲突三种回滚；单条关闭识别推迟；整域关闭后取存活销毁；兼容入口经身份层；唯一身份发放点 |
+| F3 `TestHeaderContract` | 别名指向 `FontSourceTag`，暴露身份/借用/关闭/收割入口 |
+
+### 43.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestFontSourceOwnership$` | 1/1 通过 |
+| Release | 同目标 Release 重建 + ctest | 2/2 通过 |
+| bridge | `build-bridge` Debug 重建 + ctest | 2/2 通过 |
+| 回归 | 全量资源测试（Debug，含新增共 69 项） | 100% 通过 |

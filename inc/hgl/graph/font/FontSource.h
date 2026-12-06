@@ -3,6 +3,9 @@
 #include<hgl/type/StrChar.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/OrderedSet.h>
+#include<hgl/core/GenerationalSlotMap.h>
+#include<hgl/core/ResourceBorrow.h>
+#include<hgl/core/ResourceDomain.h>
 #include<hgl/graph/font/Font.h>
 #include<hgl/type/UnicodeBlocks.h>
 
@@ -202,6 +205,48 @@ namespace hgl::graph
     * @param size 字体象素高度
     */
     FontDataSource *AcquireFontDataSource(const os_char *name,const uint32_t size);
+
+    // ── 字体数据源身份（preflight 前置：rh4-font-owner）────────────────────
+    //
+    // 缓存键仍是 `Font` 值结构，但缓存**值**改为代际句柄：数据源被关闭/重建后
+    // 旧句柄必然解析失败，不会与同址新建的数据源混淆；借用期间物理销毁推迟。
+
+    /// 字体数据源身份表：载荷是缓存里的数据源本体（`ResourceKind::Font`）。
+    using FontSourceSlotMap = GenerationalSlotMap<FontSourceTag,FontDataSource>;
+
+    /// 字体数据源借用：借用期内即使关闭缓存也不会提前析构已借出的数据源。
+    using FontSourceBorrow = ResourceBorrow<FontSourceTag,FontDataSource>;
+
+    /**
+     * 取一个字体数据源的**身份**（缓存命中或新建）。
+     *
+     * 新建失败或身份分配失败都会回滚：不缓存空值、不留「有对象无身份」的半登记。
+     */
+    FontHandle AcquireFontSourceHandle(const Font &f);
+
+    /// 只查身份，不创建（未缓存返回无效句柄）。
+    FontHandle FindFontSourceHandle(const Font &f);
+
+    bool IsFontSourceHandleAlive(const FontHandle handle);
+
+    /// 诊断用无租约解析（计入 unleased_peek 统计）：不得跨帧持有返回值。
+    FontDataSource *ResolveFontSourceForDiagnostics(const FontHandle handle);
+
+    /// 生产解析入口：带租约借用，借用期内物理回收被推迟。
+    FontSourceBorrow BorrowFontSource(const FontHandle handle);
+
+    /// 关闭单条缓存项：身份立即失效；无借用当场销毁，有借用推迟到归还。
+    bool ReleaseFontSource(const FontHandle handle);
+
+    /// 取走借用已全部归还的推迟载荷并销毁。
+    void DrainFontSourceDestroy();
+
+    /// 关闭整个缓存域（引擎/上下文收尾）：身份全部失效，载荷在借用退出后销毁。
+    FontSourceSlotMap::CloseResult CloseFontSourceCache(FontSourceSlotMap::CloseBlockers *out_blockers = nullptr);
+
+    /// 缓存中仍在世的数据源数量。
+    uint32 GetFontSourceCount();
+
 
     /**
     * 创建一个字体源
