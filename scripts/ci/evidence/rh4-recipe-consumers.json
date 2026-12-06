@@ -1,0 +1,104 @@
+{
+  "task": "rh4-recipe-consumers",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "839fe83ec29902a426542c8f59f7c19a2af4d7d0",
+  "prerequisites": [
+    {
+      "id": "rh4-material-textures",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-material-textures.json",
+      "commit": "79109046d8ae4ed61c24935e646e4c4d882af582"
+    },
+    {
+      "id": "rh4-primitive-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-primitive-consumers.json"
+    },
+    {
+      "id": "rh4-recipe-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-recipe-owner.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "消费者有生产借用入口：注册表暴露借用类型与 Borrow(handle)，Resolve 明确降级为诊断用途",
+      "evidence": "inc/hgl/mtl/MaterialRecipeRegistry.h 新增 using MaterialRecipeBorrow = ResourceBorrow<MaterialRecipeTag,MaterialRecipeAsset> 与 RecipeSlotMap 别名；提供 MaterialRecipeBorrow Borrow(const MaterialRecipeHandle)；Resolve 注释写明「诊断用途，内部走 PeekForDiagnostics，需要跨调用保活的消费方必须用 Borrow」。TestRecipeConsumers RC-2 断言借用类型与 Borrow 入口存在",
+      "status": "met"
+    },
+    {
+      "item": "清理不得绕过借用：有借用时清理被阻塞，身份仍全部失效，物理销毁推迟",
+      "evidence": "新增 CloseAll(out_blockers) 走 slot_map.TryCloseAndTakeAlive：有借用时返回 BlockedByUses、无借用载荷照常移交、借用中的留推迟表。TestRecipeConsumers RC-1 行为断言（BlockedByUses + blockers.borrow_slots==1 + 只移交无借用那条 + 借用载荷仍可读 + 两个身份都失效）与 RC-2 契约断言（CloseAll 体内出现 TryCloseAndTakeAlive、且不出现 InvalidateAll）",
+      "status": "met"
+    },
+    {
+      "item": "移交与拥有型容器不产生双份所有权",
+      "evidence": "CloseAll 在关闭前对 files 逐条 DetachByValue（不 delete），再移交并销毁移交出来的载荷。TestRecipeConsumers RC-2 断言 CloseAll 体内出现 files.DetachByValue(asset)",
+      "status": "met"
+    },
+    {
+      "item": "Clear 与析构都必须走关闭+移交，借用中的按 fail-closed 保留",
+      "evidence": "Clear() 改调 CloseAll()；~MaterialRecipeRegistry() 先 CloseAll() 再 files.Clear() 与 slot_map.CloseDomain()。TestRecipeConsumers RC-2 断言两个函数体内都出现 CloseAll();",
+      "status": "met"
+    },
+    {
+      "item": "借用归还后的推迟载荷可被收割，且恰好交出一次",
+      "evidence": "新增 DrainDeferredDestroy()（TakePendingReleased + delete），CloseAll 末尾调用。TestRecipeConsumers RC-1 断言借用归还后 TakePendingReleased 恰好返回一份、再次收割返回 0",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/mtl/MaterialRecipeRegistry.h",
+    "src/ecs/tests/TestRecipeConsumers.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestRecipeConsumers",
+      "command": "ctest --test-dir build -C Debug -R ^TestRecipeConsumers$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：RC-1 借用中清理被阻塞/无借用载荷照常移交/归还后恰好交出/重复收割不重复交出；RC-2 入口与清理路径契约。纯 CPU，无设备"
+    },
+    {
+      "name": "TestRecipeConsumers",
+      "command": "ctest --test-dir build -C Release -R ^TestRecipeConsumers$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestRecipeConsumers",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRecipeConsumers$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 MaterialRecipeRegistry.h 改动后的第二配置验证"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/mtl/MaterialRecipeRegistry.h",
+    "src/ecs/tests/TestRecipeConsumers.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRecipeConsumers",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T21:40:12",
+    "notes": "提交 839fe83ec 后重建 EXIT=0；build Debug/Release 与 build-bridge Debug 三套 ctest 均通过；ULRE.SceneGraph Debug 构建通过。"
+  },
+  "notes": "收口型节点。此前注册表只有 Resolve(handle)，内部是 PeekForDiagnostics（无租约、只计数），而 Clear() 是 InvalidateAll() + files.Clear()：前者丢掉无借用载荷指针，后者由 ManagedArray 无条件 delete、无视借用；析构只 CloseDomain()。所以句柄失效后 Resolve 虽然 fail-closed，但「已经把指针解析出来、正在用」的消费方在整个使用期内得不到保护。改法：新增 Borrow 生产入口（Resolve 降级为诊断）、新增借用感知的 CloseAll（先 Detach 拥有型容器 → 原子关闭+移交 → 销毁移交载荷 → 收割推迟载荷），Clear 与析构都走它。未覆盖：消费方把 const MaterialRecipe* 换成 MaterialRecipeBorrow 归各自消费者（PrimitiveVariant 已持 MaterialRecipeHandle，见 rh4-primitive-consumers）；单条失败记录摘除路径未改；配方资产物理回收时序归 R7。"
+}

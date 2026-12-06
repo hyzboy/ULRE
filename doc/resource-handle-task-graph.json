@@ -389,7 +389,8 @@
         "rh4-primitive-consumers",
         "rh4-recipe-owner",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-model-owner",
