@@ -204,3 +204,12 @@
 - 索引写入失败 ⇒ 资产 `ClearAsyncRequest()` 退回 `MetaOnly` 重排，不会永久停在 `Loading`。
 - census §2.3 要求的「上传在途与句柄释放联动」已闭环；§3 表里 T4 的判据全部有对应用例或
   真机证据（见 `doc/resource-handle-r4-correction.md` §28）。
+## 11. T5 执行记录：收口
+
+- 活跃调用者清查：引擎与 ECS 侧已无跨帧裸 `TextureAsset*` 字段；`_Obsolete` 下的
+  `WallsFromPolyline` 不生成 target，按 census §5 结论不修改。
+- 过期契约：`TestTextureArraySpec` / `TestPbrGridDataBlock` 的示例路径由已删除的
+  `example/Material/PBRSpheres.cpp` 改为当前所有者
+  `example/Material/PBRMeshTextureArrayGrid.cpp`，判据文本与强度不变，两条用例转通过。
+- 至此 T1–T5 全部完成（T1 表侧契约、T2 生产入口、T3a–T3d 消费端借用、T4 上传联动、
+  T5 收口），`rh4-texture-owner` 可按证据门禁置 done。

@@ -471,7 +471,10 @@ namespace
                 }
             },
             {
-                "example/Material/PBRSpheres.cpp",
+                // 2026-12 修正：`example/Material/PBRSpheres.cpp` 已不存在，使用同一份
+                // `PBRSpheres` 配方与 `pbr_10x10_grid` 数据文件的示例现为
+                // `PBRMeshTextureArrayGrid`。判据意图不变：该示例不得自己拼数组层。
+                "example/Material/PBRMeshTextureArrayGrid.cpp",
                 {
                     "ShaderLibrary/asset/recipe/PBRSpheres.recipe.toml",
                     "ShaderLibrary/asset/recipe/Examples/Material/PBRSpheres.LitBillboard.recipe.toml",

@@ -43,7 +43,10 @@ namespace
     const char *kGridDataURI =
         "mtldata:pack(ShaderLibrary):asset/material_data/pbr_10x10_grid";
 
-    const char *kDemoSourcePath = "example/Material/PBRSpheres.cpp";
+    /// 2026-12 修正：原 `example/Material/PBRSpheres.cpp` 已不存在；持有这份 10x10 网格
+    /// 数据与 `PBRSpheres` 配方的示例现为 `PBRMeshTextureArrayGrid`。判据意图不变 ——
+    /// 「用这份数据的演示不得逐行硬编码，只留一条 URI 引用」。
+    const char *kDemoSourcePath = "example/Material/PBRMeshTextureArrayGrid.cpp";
 
     constexpr int   kGridSize       = 10;
     constexpr int   kRowCount       = kGridSize * kGridSize;

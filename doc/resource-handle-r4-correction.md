@@ -1874,3 +1874,41 @@ T1 的取证教训（§24.4）是「先提交测试、再改生产」才能得�
 **未覆盖**：T4 不含真实「上传中关机」的程序化竞态注入（按 census 需要「先失败后通过」的用例）；
 现有 `TestHotUnloadStressGPU` 覆盖的是热卸载/退休与关闭对账路径。若后续要钉住「迟到的
 on_complete 在表清空后才到」这一时刻序，应在 `GpuUploadQueue` 提供可控派发点后单独补用例。
+## 29. T5 执行记录：示例/过期契约收口
+
+### 29.1 活跃调用者清查
+
+全仓检索 `TextureAsset *`：除句柄表/管理器内部（`assets[i]`、`ResolveAsset`）之外，
+只剩**函数内临时借用**（`Borrow()` / `ResolveTextureAsset()` 的返回值），没有任何
+成员字段或跨帧容器保存裸指针。`example/Geometry/_Obsolete/WallsFromPolyline.cpp:60`
+仍有一个 `base_color_asset` 字段，但该文件不生成 target、不参与编译（census §5 已记录），
+按既有结论不「顺手」改。
+
+示例侧：T2 已迁移 3 个活跃示例（`AsyncTextureUpload` / `TextureArrayStreaming` /
+`GPUModelMultiMaterial`），T3a 又迁移了 `TextureMipLevels` / `SingleSphereMaterialSwitch`
+（它们直接读 `binding.asset`）。至此活跃示例零裸指针消费。
+
+### 29.2 过期契约修正（T2 记录的 7 项基线失败中的 2 项）
+
+`TestTextureArraySpec` 与 `TestPbrGridDataBlock` 都读 `example/Material/PBRSpheres.cpp`
+断言「用这份数据的示例不得自己拼数组层 / 逐行硬编码」，而该文件已不存在
+（持有同一份 `pbr_10x10_grid` 数据与 `PBRSpheres` 配方的示例现为
+`example/Material/PBRMeshTextureArrayGrid.cpp`）。
+
+修正方式：**只把示例路径改成当前所有者，判据文本与强度一律不改** ——
+新源码逐条满足原判据（`no CreateTexture2DArray` / `no LoadTexture2DArray` /
+`no PBR_FOLDER` / `texarray:@` 引用 / `.WithMaterialDataRow(` /
+`row * GRID_SIZE + col` / 无 `CreateLitMaterialData`、`sphere_material_data`、
+`sphere_slot_accessors`、`.WithMaterialRow(`）。两条用例因此由失败转通过，
+不是把断言语义放宽。
+
+### 29.3 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 过期契约 | `TestTextureArraySpec` / `TestPbrGridDataBlock` 重建后直跑 | 两项均 EXIT=0（T2 时均为失败） |
+| 其余基线失败 | `TestCSMIncrementalPass`（EXIT=27，示例作者流程契约）、`TestMultiMaterialModelTemplate`（SEGFAULT，`EntityManager` 路径） | 与 T2 记录一致，属其他节点的范围，未因本节点改变 |
+| 单元/定向 | `TestTextureHandleLifecycle`（111 项）、`TestMaterialTextureFallback`、`TestMaterialTextureConfiguration`、`TestMaterialRecipeFile`、`TestMaterialDataReferenceSet`、`TestRenderStrategyTable`、`TestPrimitiveAssetFile`、`TestLevelFile`、`TestModelStreamingSystem` | 全 EXIT=0 |
+| GPU 真机 | `TestHotUnloadStressGPU`（T4 已跑，Debug/Release 各一次） | Passed，32 项全过 |
+| 双配置 | Debug/Release 引擎、测试、示例重建 | EXIT=0 |
+| bridge | `build-bridge` 重建与测试 | EXIT=0 |
