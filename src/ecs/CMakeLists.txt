@@ -781,6 +781,9 @@ add_ecs_test(TestBufferUploadUsesGPU tests/TestBufferUploadUsesGPU.cpp)
 # 拒绝可重试 / 无证明保守保留 / 关闭 Blocked 后收敛，全部走生产退休环与完成预言机）。
 add_ecs_test(TestBufferRetireGPU tests/TestBufferRetireGPU.cpp)
 
+# rh5-range-allocations：连续行区间在真实设备上的分配/复用/全有或全无语义。
+add_ecs_test(TestRowRangeAllocationGPU tests/TestRowRangeAllocationGPU.cpp)
+
 # 资源遥测账本（P4-1）：纯 CPU 聚合语义。
 add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp)
 
@@ -1389,6 +1392,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;buffer;retire" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rh5-range-allocations：连续行区间真机分配语义
+    add_test(
+        NAME TestRowRangeAllocationGPU
+        COMMAND TestRowRangeAllocationGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestRowRangeAllocationGPU
+        PROPERTIES LABELS "ecs;render;gpu;rows;range" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # 资源遥测账本（P4-1）
     add_test(

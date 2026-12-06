@@ -2363,3 +2363,60 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 说明：`TestResourceTelemetryJson` 不在本构建的 CTest 清单内（`ctest -N -R Telemetry`
 仅列出 `TestResourceTelemetryLedger`），故未列入回归；`TestBindlessSlotAllocator`
 同为 `add_ulre_unit_test` 未注册项。
+
+
+## 36. rh5-range-allocations：连续行区间在真实设备上的分配语义
+
+### 36.1 现状结论：行池与租约已正确，缺口是真实设备证据
+
+源码复核（`src/Vulkan/buffer/ActiveRowPool.cpp`、`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`）：
+
+- `AcquireRun(count)` 保证返回区间 `[first, first+count)` **连续**；优先复用已回收的
+  连续 Idle 段，否则推进水位；**全有或全无**（容量不足或编号偏移整段回滚）。
+- `ReleaseRun(first,count)` 对非法起点/越界/计数 0 一律拒绝；退休闸门关闭期间逐行转 pin。
+- `GlobalSSBORowRangeLease` 构造即占用、析构整段归还、`Release()` 幂等、move-only、
+  `RowIDAt(i) == first+i`（越界返回 `InvalidRowID`）——其 CPU 侧语义已由既有
+  `TestGlobalSSBORowRange`（无效租约 fail-closed + Release 幂等）与源码契约覆盖。
+
+缺口不在实现，而在**没有一条在真实设备上跑过的证据**：连续性、复用、全有或全无
+只有真实行池（`CreateArenaBuffer` + BDA + 映射）才成立，纯 CPU 只能钉接口形状。
+
+本步**无生产代码改动**，只补真机验收用例。
+
+### 36.2 验收用例（RR 系列，`TestRowRangeAllocationGPU`，真实设备）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| RR-1 | 池创建成功、`IsReady`、容量与申请一致、预留行数一致、创建后活跃数 = 预留数（预留行按设计直接占位） |
+| RR-2 | `AcquireRun(4)` 返回有效首行，区间内第 i 行恒为 `first+i` 且全部 `IsActive`；再申请 2 行后累计活跃数正确 |
+| RR-3 | 两个已发放区间**无交集**；第二段各行 Active |
+| RR-4 | `ReleaseRun` 归还后活跃数下降；再次申请得到**同样大小**的连续段，且优先复用刚归还的同一首行 |
+| RR-5 | 容量不足时整段拒绝并返回 `InvalidRowID`，活跃行数一格不变（无半截回滚） |
+| RR-6 | `count 0` / 超过容量 / 非法起点 / 越界起点一律拒绝，且不改变活跃行数 |
+| RR-7 | 任何发放行号都 `>= 预留行数`（预留行不参与分配） |
+| RR-8 | `Reset()` 后 `IsReady` 为假，`AcquireRun` 拒绝（回到未创建状态） |
+
+运行口径：真实 GPU（本机 AMD RX 6700 XT）、标准 validation 全开、
+`RUN_SERIAL` 有界超时；无设备环境直接失败（不伪装 SKIP）。
+
+### 36.3 边界声明（本步不做，归后续节点）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 行区间的 GPU 退休（pin → CollectRecyclable） | rh7-buffer-retire / rh7-texture-row-retire | 需在飞提交证据，本步只证明分配/复用/拒绝 |
+| 注册表层 `AcquireRowRangeLease` 与注册表退休闸门联动 | rh5-bindless-slots / rh5-cull-history | 本步直接测行池本体，不经注册表 |
+| 跨帧版本与 ABA 行号语义 | rh5-wire-contract | 需 wire 契约与真实绘制证据 |
+| `custom_data` 行身份 | rh5-custom-data | 独立节点 |
+
+### 36.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug（真机） | `ctest --test-dir build -C Debug -R ^TestRowRangeAllocationGPU$` | 1/1 通过（29 项断言，真实设备） |
+| Release（真机） | `ctest --test-dir build -C Release -R ^TestRowRangeAllocationGPU$` | 1/1 通过 |
+| bridge（真机） | `build-bridge` Debug 重建同目标 + ctest | 1/1 通过 |
+| 回归 | `TestGlobalSSBORowRange`（CPU 契约）、`TestBufferRetireGPU`（真机退休） | 2/2 通过 |
+
+**测试落地一个坑（新增）**：`ActiveRowPool` 的**预留行按设计是 Active 的**
+（`Create` 里用 `CreateActive` 占位）。因此「创建后活跃数 == 0」是错误期望，
+正确口径是「活跃数 == 预留行数」；后续所有活跃数断言都要加上预留基数。
