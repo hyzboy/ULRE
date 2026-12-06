@@ -586,7 +586,8 @@
         "rh4-model-streaming",
         "rh4-primitive-consumers",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh5-template-links",

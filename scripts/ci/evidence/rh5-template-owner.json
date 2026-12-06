@@ -1,0 +1,121 @@
+{
+  "task": "rh5-template-owner",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "0f054b97a78cfe9d9a75ce5aa8ad4b064e5448d9",
+  "prerequisites": [
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json"
+    },
+    {
+      "id": "rh4-model-streaming",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-model-streaming.json"
+    },
+    {
+      "id": "rh4-primitive-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-primitive-consumers.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "模板绑定必须记录行号的身份，命中时按身份核对",
+      "evidence": "TemplateRenderBinding 增加 template_handle；FindBinding（const 与非 const）命中后向注册表 ResolveModelTemplateID 核对，不一致即计数并返回 nullptr。TB-1 断言判据四种情形；TB-3 断言表头有身份字段、实现里有核对语句且核对发生在取原始命中之后",
+      "status": "met"
+    },
+    {
+      "item": "判定必须是「身份解析出的行号」而不是「身份相等」",
+      "evidence": "IsCurrent 的判据是 resolved_template_id == binding.template_id（无身份视为成立），不比 handle 相等。TB-1 断言同号成立、异号判陈旧、解析失败（0）判陈旧；头文件注释写明表重建后正确结论是整份绑定作废",
+      "status": "met"
+    },
+    {
+      "item": "陈旧命中必须可观察，注册合并必须用不经校验的原始命中",
+      "evidence": "新增 stale_binding_rejects 计数与 GetStaleBindingRejects()，命中陈旧时自增；新增 FindBindingRaw() 供注册合并/注销使用，RegisterBinding 改为 FindBindingRaw 取上一份（陈旧行也要能摘掉）。TB-3 断言计数、访问器、原始命中与合并语句都在；Clear 归零计数并被断言",
+      "status": "met"
+    },
+    {
+      "item": "身份来源必须单点解析，不新增接线点",
+      "evidence": "ResolveTemplateIdentitySource() 由世界→GraphicsContext→GlobalSSBOBufferRegistry 单点解析，RegisterBinding 在身份源可用时补全身份（GetModelTemplateHandle）。TB-3 断言补全语句；表格没有新增成员指针",
+      "status": "met"
+    },
+    {
+      "item": "行号复用必须换代（身份判据成立的前提）",
+      "evidence": "TB-2 在真实 GenerationalSlotMap 上断言：归还后复用同一槽必须换代、旧身份解析为空、新身份解析到新对象与新行号",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/support/material/ModelTemplateMaterialTable.h",
+    "src/ecs/support/material/ModelTemplateMaterialTable.cpp",
+    "src/ecs/tests/TestTemplateBindingIdentity.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Debug -R ^TestTemplateBindingIdentity$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：TB-1 判据四情形、TB-2 真实槽表换代、TB-3 头文件与实现契约全部通过"
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Release -R ^TestTemplateBindingIdentity$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTemplateBindingIdentity$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 ModelTemplateMaterialTable.h 改动后的第二配置验证"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：图元/几何身份与模板绑定同源路径，确认绑定表改动未破坏身份链"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "回归：退休队列（模板行退休经同一队列），确认本步未改变退休语义"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/ecs/support/material/ModelTemplateMaterialTable.h",
+    "src/ecs/support/material/ModelTemplateMaterialTable.cpp",
+    "src/ecs/tests/TestTemplateBindingIdentity.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTemplateBindingIdentity",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T22:39:57",
+    "notes": "提交 0f054b97a 之后重建 EXIT=0；ULRE.ECS.Render 随之重建通过；build Debug、build Release、build-bridge Debug 三套 ctest 均通过。"
+  },
+  "notes": "本步让「命中」可判真伪，键仍是行号：把表键整体换成 ModelTemplateHandle 需要改 12 处消费点（collect 系列 + builder），属于更大改动，且该域唯一的既有回归测试 TestMultiMaterialModelTemplate 在改造前就是 SEGFAULT，因此先做「命中核对」这一层，风险与收益比更好。单图元模板缓存的身份化、陈旧绑定的自动清除、模板行退休时机分别归后续节点与 rh7-template-retire。"
+}
