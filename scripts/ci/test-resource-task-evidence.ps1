@@ -864,7 +864,7 @@ else {
     Expect-NoProblems "G2 图↔证据一致性" `
         @(Test-GraphEvidenceConsistency -Tasks $tasks -EvidenceStatus $evidenceStatus `
             -RequiredEdges $requiredEdges -ForbiddenEdges $forbiddenEdges) `
-        "G2 13 个 status 节点与 $($evidenceStatus.Count) 份证据互不矛盾"
+        "G2 $(@($tasks | Where-Object { $_.PSObject.Properties.Name -contains 'status' }).Count) 个 status 节点与 $($evidenceStatus.Count) 份证据互不矛盾"
 
     # G2 反例：四类矛盾 + 两类依赖错误必须全部点名
     $syn = @'
