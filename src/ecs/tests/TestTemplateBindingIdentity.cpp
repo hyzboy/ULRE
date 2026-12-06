@@ -21,6 +21,8 @@
 // 运行：`TestTemplateBindingIdentity`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
+#include <hgl/ecs/support/material/ModelTemplateBuilder.h>
+#include <hgl/ecs/core/Context.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
@@ -303,6 +305,61 @@ namespace
               "TB-5 实例销毁必须携带原始身份");
         Check(Contains(collect_impl, "binding.template_handle = ref->GetTemplateHandle()"),
               "TB-5 收集重建绑定必须携带实体权威身份");
+
+        const int binding_lookup = IndexOf(builder_impl, "const bool has_binding = table && table->HasBinding(template_id)");
+        const int retire = IndexOf(builder_impl, "if (!graph::ModelTemplateManager::RetireModelTemplate(");
+        const int unregister = IndexOf(builder_impl, "return table->UnregisterBinding(template_id)");
+        Check(binding_lookup >= 0 && binding_lookup < retire && retire < unregister,
+              "TB-5 注销判定必须在退休失效身份之前，实际注销必须在受理之后");
+    }
+
+    void TestDestroyUnregistersBinding()
+    {
+        g_phase = 6;
+        graph::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        if (!Check(registry && registry->InitializeHostBackedForTest(),
+                   "TB-6 注册表初始化"))
+            return;
+
+        ECSContext context("TemplateDestroy");
+        auto *table = context.RenderData().TemplateMaterials();
+        auto *runtime = context.RenderData().RuntimeMaterials();
+        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t part = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        graph::ssbo::ModelTemplateRow row{};
+        row.part_offset = part;
+        row.part_count = 1;
+        if (!Check(registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row),
+                   "TB-6 模板行写入"))
+            return;
+
+        const auto handle = registry->GetModelTemplateHandle(tid);
+        const auto material = runtime->Intern(MaterialRuntimeKey{1u, 991u, 0u});
+        const uint32_t refs = runtime->GetRefCount(material);
+        TemplateRenderBinding binding;
+        binding.template_id = tid;
+        binding.template_handle = handle;
+        binding.owned_part_rows.Add(material);
+        TemplateShadingGroupDesc group;
+        group.runtime_row = material;
+        group.slot_geometry.Add(1u);
+        group.slot_count.Add(1u);
+        binding.groups.Add(group);
+        if (!Check(table->RegisterBinding(binding), "TB-6 登记绑定"))
+            return;
+
+        SinglePrimitiveTemplateKey key;
+        key.geometry_id = 1u;
+        table->RegisterSinglePrimitiveTemplate(key, tid);
+        Check(DestroyMultiMaterialModelTemplate(registry, &context, tid, handle),
+              "TB-6 模板退休成功");
+        Check(registry->ResolveModelTemplateID(handle) == 0u,
+              "TB-6 退休后身份失效");
+        Check(table->GetCount() == 0 && table->FindSinglePrimitiveTemplate(key) == 0u,
+              "TB-6 绑定与缓存均被注销");
+        Check(runtime->GetRefCount(material) == refs, "TB-6 归还材质行引用");
+        runtime->Release(material);
     }
 }
 
@@ -332,6 +389,7 @@ int main(int, char **)
     TestContract(header, impl);
     TestBindingIdentityAcrossRealRetirement();
     TestProductionPlumbingContract(builder_impl, instance_impl, collect_impl);
+    TestDestroyUnregistersBinding();
 
     if (g_failed > 0)
     {

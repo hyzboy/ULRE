@@ -604,12 +604,13 @@ namespace hgl::ecs
             GLogError(u8"[DestroyMultiMaterialModelTemplate] Template still has live instances: %u", template_id);
             return false;
         }
+        auto *table = context->RenderData().TemplateMaterials();
+        const bool has_binding = table && table->HasBinding(template_id);
         if (!graph::ModelTemplateManager::RetireModelTemplate(
                 registry, template_id, context->RenderData().GetGraphicsSubmitSerial()
                                        + graph::MaterialTextureConfigurationRetireEpochDelay, context))
             return false;
-        auto *table = context->RenderData().TemplateMaterials();
-        if (table && table->HasBinding(template_id))
+        if (has_binding)
             return table->UnregisterBinding(template_id);
         return true;
     }
