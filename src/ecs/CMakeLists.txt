@@ -665,6 +665,9 @@ add_ecs_test(TestComputePipelineOwnership tests/TestComputePipelineOwnership.cpp
 # rh4-material-textures：材质纹理只存句柄、指针现场借用（纯 CPU，无需设备）。
 add_ecs_test(TestMaterialTextureHandles tests/TestMaterialTextureHandles.cpp)
 
+# rh4-target-consumers：目标消费者的身份/借用形式（纯 CPU，无需设备）。
+add_ecs_test(TestTargetConsumers tests/TestTargetConsumers.cpp)
+
 # rh8-source-ledger：资源来源账本（纯 CPU，运行期语义）。
 add_ecs_test(TestResourceSourceLedger tests/TestResourceSourceLedger.cpp)
 
@@ -1904,6 +1907,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestDeferredRetirementQueue
         PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 60)
+
+    # rh4-target-consumers：目标消费者的身份/借用形式（读源码做契约校验）
+    add_test(
+        NAME TestTargetConsumers
+        COMMAND TestTargetConsumers
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTargetConsumers
+        PROPERTIES LABELS "ecs;resource_handle;target" TIMEOUT 60)
 
     add_test(
         NAME TestVisibilityStorage

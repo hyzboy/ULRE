@@ -3305,3 +3305,53 @@ B0.3 D2 原写「持 `ValueArray<FontHandle>` + 单个缓存借用」，未说�
 `CloseFontSourceCache()` 必须返回 `BlockedByUses` 且 `borrow_slots >= 1`；聚合体销毁后
 同一调用返回 `Closed` 且 `GetFontSourceCount() == 0`。若运行环境无该字体，测试显式记录
 跳过原因而不是假装通过（本机实际执行，`TestTextRectLayout` 同样依赖该字体且通过）。
+
+## 54. rh4-target-consumers：目标消费者按「跨帧持有 / 帧内临时解析」分类
+
+### 54.1 分类结论（125 处 `IRenderTarget*` 的实际归属)
+
+| 类别 | 代表位置 | 结论 |
+|---|---|---|
+| 拥有者 | `OffscreenWorld::rt_`（`RenderTargetLease`）、`MainLightShadowSystem::cascade_rts[]` | 已是租约，无需句柄 |
+| 跨帧持有 | `WorldRenderEnvironment::render_target`（设置一次、跨帧读） | **本次补身份 + 借用入口** |
+| 帧内临时解析 | `WorldRenderRunner` 的 6 处 `Environment().GetRenderTarget()`、`FramePassScheduler` 的附件取用、`VKCommandBuffer::BeginRenderPass(rt)` | 同一帧内取用即弃，不需要句柄 |
+| 按 id 索引 | `DebugCaptureQueue`（`owner_world`/`generation`/`world_id`，注册时临时用指针） | 已是 id 形式 |
+| 帧内守卫 | `DebugViewPass::recorded_main`（写入与比较都在同一帧，`recorded_frame` 把关） | 非跨帧持有 |
+
+### 54.2 改动
+
+`WorldRenderEnvironment`：
+- 新增 `hgl::RenderTargetHandle render_target_handle`；
+- `SetRenderTarget()` 由内联改为出线实现，设置指针时向
+  `GraphicsContext::GetRenderTargetManager()->HandleOf(target)` 刷新身份。
+  **swapchain 目标没有身份**（它归 `SwapchainModule` 所有、不在注册表内），
+  句柄保持无效是正常结果，不是失败；
+- 新增 `BorrowRenderTarget()`：按身份借用，借用期内 `Destroy` 会被整体拒绝；
+  swapchain 目标返回空租约，调用方退回使用 `GetRenderTarget()` 的外部拥有指针；
+- 新增 `ResolveRenderTargetForDiagnostics()`（无租约、计数）。
+
+类型说明：`WorldRenderEnvironment.h` 用 `using RenderTargetBorrow = hgl::ResourceBorrow<RenderTargetTag, IRenderTarget>`
+声明同义别名，避免为一个返回类型引入管理器的重量级头文件（与
+`hgl::graph::RenderTargetBorrow` 是同一类型）。
+
+### 54.3 边界
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| swapchain 目标的身份 | 不做 | 它不在 `RenderTargetManager` 注册表内，强行造身份等于把非注册资源塞进域 |
+| `WorldRenderRunner` 的 6 处读取 | 保留指针 | 帧内临时解析；改成借用只会增加每帧计数开销而无安全收益 |
+| 帧内守卫 `recorded_main` | 保留指针 | 同帧写入同帧比较，跨帧由 `recorded_frame` 判定 |
+| 目标物理回收时序 | `rh7-target-retire` | 本节点只解决「谁需要身份」 |
+
+### 54.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestTargetConsumers$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestTargetConsumers$` | 1/1 通过（公共头 `WorldRenderEnvironment.h` 的第二配置） |
+| 模块构建 | `ULRE.ECS.Render` Debug | 通过 |
+
+`TestTargetConsumers`：TC-1 行为（借用中请求销毁必须推迟、载荷不交出、归还后恰好交出）；
+TC-2 契约（环境保留身份与借用/诊断入口、`SetRenderTarget` 出线并刷新身份、借用走管理器、
+两个拥有者用租约、捕获队列只前置声明并按 id 索引）。

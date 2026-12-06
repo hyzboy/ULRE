@@ -3,6 +3,7 @@
 #include <hgl/vk/VKQueue.h>
 #include <hgl/graph/render/RenderContext.h>
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/RenderTargetManager.h>
 #include <hgl/graph/module/EnvironmentManager.h>
 
 namespace hgl::ecs
@@ -23,8 +24,49 @@ namespace hgl::ecs
         return render_context ? render_context->GetGraphicsContext() : nullptr;
     }
 
-    hgl::graph::EnvironmentManager *WorldRenderEnvironment::ResolveEnvManager() const
+    void WorldRenderEnvironment::SetRenderTarget(hgl::graph::IRenderTarget *target)
     {
+        render_target = target;
+        render_target_handle = hgl::RenderTargetHandle();
+
+        if (!target)
+            return;
+
+        // 只有 RenderTargetManager 注册的离屏目标才有身份；swapchain 目标归
+        // SwapchainModule 所有，HandleOf 返回无效句柄 —— 那是**正常**结果，
+        // 不是失败（调用方用 GetRenderTarget() 的外部拥有指针）。
+        if (hgl::graph::GraphicsContext *gc = GetGraphicsContext())
+            if (hgl::graph::RenderTargetManager *rtm = gc->GetRenderTargetManager())
+                render_target_handle = rtm->HandleOf(target);
+    }
+
+    RenderTargetBorrow WorldRenderEnvironment::BorrowRenderTarget()
+    {
+        hgl::graph::GraphicsContext *gc = GetGraphicsContext();
+
+        if (!gc || !render_target_handle.IsValid())
+            return RenderTargetBorrow();
+
+        if (hgl::graph::RenderTargetManager *rtm = gc->GetRenderTargetManager())
+            return rtm->BorrowRenderTarget(render_target_handle);
+
+        return RenderTargetBorrow();
+    }
+
+    hgl::graph::IRenderTarget *WorldRenderEnvironment::ResolveRenderTargetForDiagnostics()
+    {
+        hgl::graph::GraphicsContext *gc = GetGraphicsContext();
+
+        if (!gc || !render_target_handle.IsValid())
+            return nullptr;
+
+        if (hgl::graph::RenderTargetManager *rtm = gc->GetRenderTargetManager())
+            return rtm->ResolveForDiagnostics(render_target_handle);
+
+        return nullptr;
+    }
+
+    hgl::graph::EnvironmentManager *WorldRenderEnvironment::ResolveEnvManager() const    {
         hgl::graph::GraphicsContext *graphics = nullptr;
         if (render_context)
             graphics = render_context->GetGraphicsContext();
