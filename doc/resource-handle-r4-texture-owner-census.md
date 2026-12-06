@@ -185,3 +185,12 @@
 - 索引允许陈旧：完成/失败由 `TextureAsset` 自己置位（上传任务持有壳体，归 T4 改句柄），
   因此反查与计数一律回表核验，陈旧条目只占位、不误命中、不误计数。
 - 详见 `doc/resource-handle-r4-correction.md` §27。
+## 9. T3d 执行记录：关卡装配核对（功能已随 T3a 落地）
+
+- `src/WorldAssembly/asset/LevelLoader.cpp` 的纹理装配已改为「句柄落库 + 装配期临时借用」：
+  `CreateTextureAsset()` 拿句柄，`ResolveTextureAsset()` 只用于给 `AddTexture` 推导
+  `resource_id` / `auto_mipmaps`，`LevelMaterialRuntime::recipe.textures[].texture` 存的是句柄。
+- 全目录检索 `TextureAsset` 只剩这一处借用（`LevelLoader.cpp:305`），没有任何跨帧裸指针字段。
+  因此 T3d **没有额外的功能改动**，不制造空提交。
+- 仍未做（属 `rh4-level-refs` 主节点）：`LevelAssetRegistry` / `LevelInstance` 的模型与图元
+  观察边句柄化、失败/销毁/异步回填后的悬空判据。超出 T3d 范围。
