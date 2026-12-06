@@ -7,6 +7,28 @@
 
 namespace hgl::ecs
 {
+    namespace
+    {
+        /// 模板行号身份的来源：世界 → 图形上下文 → 全局 SSBO 注册表。
+        /// 单点解析，避免每个消费点各自记一份注册表指针（多一份就多一处可能过期）。
+        /// 取非 const 指针：`GetGraphicsContext` / `GetGlobalSSBOBufferRegistry` 都未声明
+        /// const 版本，而这里只读它们的表 —— 不为一行查询去改那两个公共接口的签名。
+        const graph::GlobalSSBOBufferRegistry *ResolveTemplateIdentitySourceOf(
+            WorldRenderData *render_data)
+        {
+            if (!render_data)
+                return nullptr;
+
+            graph::GraphicsContext *gc = render_data->GetGraphicsContext();
+            return gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
+        }
+    }
+
+    const graph::GlobalSSBOBufferRegistry *ModelTemplateMaterialTable::ResolveTemplateIdentitySource() const
+    {
+        return ResolveTemplateIdentitySourceOf(render_data);
+    }
+
     ModelTemplateMaterialTable::~ModelTemplateMaterialTable()
     {
         Clear();
@@ -32,8 +54,7 @@ namespace hgl::ecs
     }
 
     bool ModelTemplateMaterialTable::RegisterBinding(const TemplateRenderBinding &binding)
-    {
-        if (binding.template_id == 0)
+    {        if (binding.template_id == 0)
         {
             GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding failed: template_id is 0");
             return false;
@@ -84,7 +105,15 @@ namespace hgl::ecs
         // The source may itself belong to this table; copy before releasing it.
         auto *copy = binding_storage.Create();
         copy->template_id = binding.template_id;
-        const auto *previous = FindBinding(binding.template_id);
+
+        // 记录模板行号的代际身份（rh5-template-owner）：行号会被归还并复用，
+        // 有身份才能在命中时判断「这条绑定还是不是同一个模板」。
+        copy->template_handle = binding.template_handle;
+        if (!copy->template_handle.IsValid())
+            if (const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource())
+                copy->template_handle = identity->GetModelTemplateHandle(binding.template_id);
+
+        const auto *previous = FindBindingRaw(binding.template_id);
         copy->owns_gpu_rows = binding.owns_gpu_rows || (previous && previous->owns_gpu_rows);
         copy->uses_instance_material = binding.uses_instance_material;
         copy->owned_part_rows = binding.owned_part_rows;
@@ -134,18 +163,57 @@ namespace hgl::ecs
     const TemplateRenderBinding *ModelTemplateMaterialTable::FindBinding(uint32_t template_id) const
     {
         TemplateRenderBinding *const *ptr = bindings.GetValuePointer(template_id);
-        return ptr ? *ptr : nullptr;
+        if (!ptr || !*ptr)
+            return nullptr;
+
+        // 身份核对（rh5-template-owner）：行号会被归还并复用，裸 id 命中可能是
+        // **别人的**模板。有身份就要求「身份仍解析到同一个行号」，否则按未命中处理
+        // （宁可让调用方走「没有绑定」的既有降级路径，也不把别人的材质行画上去）。
+        const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource();
+
+        if (identity && (*ptr)->template_handle.IsValid())
+        {
+            if (!TemplateRenderBinding::IsCurrent(**ptr,
+                    identity->ResolveModelTemplateID((*ptr)->template_handle)))
+            {
+                ++const_cast<ModelTemplateMaterialTable *>(this)->stale_binding_rejects;
+                return nullptr;
+            }
+        }
+
+        return *ptr;
     }
 
     TemplateRenderBinding *ModelTemplateMaterialTable::FindBinding(uint32_t template_id)
     {
         TemplateRenderBinding **ptr = bindings.GetValuePointer(template_id);
+        if (!ptr || !*ptr)
+            return nullptr;
+
+        const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource();
+
+        if (identity && (*ptr)->template_handle.IsValid())
+        {
+            if (!TemplateRenderBinding::IsCurrent(**ptr,
+                    identity->ResolveModelTemplateID((*ptr)->template_handle)))
+            {
+                ++stale_binding_rejects;
+                return nullptr;
+            }
+        }
+
+        return *ptr;
+    }
+
+    TemplateRenderBinding *ModelTemplateMaterialTable::FindBindingRaw(uint32_t template_id) const
+    {
+        TemplateRenderBinding *const *ptr = bindings.GetValuePointer(template_id);
         return ptr ? *ptr : nullptr;
     }
 
     bool ModelTemplateMaterialTable::HasBinding(uint32_t template_id) const
     {
-        return bindings.ContainsKey(template_id);
+        return FindBinding(template_id) != nullptr;
     }
 
     bool ModelTemplateMaterialTable::IsGPUQuiescent() const
@@ -222,6 +290,7 @@ namespace hgl::ecs
         binding_storage.Clear();
         single_primitive_cache.Clear();
         template_to_single_key.Clear();
+        stale_binding_rejects = 0;
         CollectRetiredTemplates();
         if (render_data)
             render_data->NotifyModelTemplateChanged();

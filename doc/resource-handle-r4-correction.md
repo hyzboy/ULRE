@@ -3900,3 +3900,70 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 | Release | 同目标 Release | 1/1 通过 |
 | bridge | `ctest --test-dir build-bridge -C Debug -R ^TestLevelRefs$` | 1/1 通过 |
 | 回归 | `ctest --test-dir build -C Debug -R ^TestLevelFile$` | 1/1 通过 |
+
+## 64. rh5-template-owner：模板绑定按身份核对
+
+### 64.1 缺陷
+
+`ModelTemplateMaterialTable` 以**裸行号** `uint32_t template_id` 为键。行号由
+`GlobalSSBOBufferRegistry::Acquire(ModelTemplatePool)` 发出、`ReleaseID` 归还，
+归还后会被下一个模板复用（ABA）。注册表早已提供代际身份
+（`ModelTemplateHandle` / `GetModelTemplateHandle` / `ResolveModelTemplateID`，
+rh2 轮次落地），但绑定表从未使用它：
+
+- `FindBinding(old_id)` 直接按键命中 ⇒ 拿到**别人的**模板绑定：材质行、Shading Group
+  划分、`owned_part_rows` 全是别人的，绘制不报错、只是画错；
+- `RegisterBinding` 合并上一份绑定时同样按裸 id 取，可能把别人的 `owns_gpu_rows`
+  一并继承；
+- 唯一能发现问题的信号（解析失败）没有任何地方记录。
+
+### 64.2 改动
+
+`inc/hgl/ecs/support/material/ModelTemplateMaterialTable.h`：
+
+- `TemplateRenderBinding` 增加 `hgl::ModelTemplateHandle template_handle`（行号的代际
+  身份），并新增单点判据 `IsCurrent(binding, resolved_template_id)`：
+  **无身份**（未走身份登记的旧路径）视为成立；**有身份**则要求「注册表按身份解析出的
+  行号」等于本绑定记录的行号。刻意**不比身份相等** —— 注册表重建后所有身份都失效，
+  那时正确结论是「整份绑定作废」，而不是「换了个模板」；
+- 新增 `stale_binding_rejects` 计数与 `GetStaleBindingRejects()`；`FindBindingRaw()`
+  供注册合并/注销使用（不经身份校验）。
+
+`src/ecs/support/material/ModelTemplateMaterialTable.cpp`：
+
+- `FindBinding`（const 与非 const）命中后先核对身份，陈旧则计数并返回 `nullptr`
+  —— 调用方走既有的「没有绑定」降级路径，而不是把别人的材质行画上去；
+- `RegisterBinding` 在身份源可用时补全身份（`GetModelTemplateHandle(template_id)`），
+  合并上一份绑定改用 `FindBindingRaw`（陈旧行也要能被摘掉）；
+- 身份源单点解析：世界 → `GraphicsContext` → `GlobalSSBOBufferRegistry`，不新增成员、
+  不新增接线点（多个消费点各记一份指针就多一处可能过期）；
+- `Clear()` 归零陈旧计数。
+
+### 64.3 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 把表键整体换成 `ModelTemplateHandle` | 可后续（需改 12 处消费点） | 本步让**命中**可判真伪，键仍是行号 |
+| 单图元模板缓存（`single_primitive_cache`）的身份化 | 同上 | 它保存行号用于复用，命中路径已由 `FindBinding` 把关 |
+| 模板行退休时机 | `rh7-template-retire` | 本步只判别真伪，不接管释放 |
+| 陈旧绑定的自动清除 | 可后续 | 目前只计数 + 未命中；清除需要 GPU 静默判定，属退休路径 |
+
+### 64.4 验收用例
+
+`TestTemplateBindingIdentity`（新增，纯 CPU）：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| TB-1 行为 | 无身份视为成立（旧路径）；有身份时同号成立、异号判陈旧、解析失败判陈旧 |
+| TB-2 行为 | 真实槽表上「归还 → 复用」换代，旧身份解析不到新对象/新行号 |
+| TB-3 契约 | 表头有身份字段/判据/陈旧计数/原始命中；实现里命中先核对再返回、注册补身份、合并用原始命中、Clear 归零 |
+
+### 64.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestTemplateBindingIdentity$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestTemplateBindingIdentity$` | 1/1 通过 |
+| 回归 | `TestPrimitiveHandleLifecycle` / `TestDeferredRetirementQueue` | 2/2 通过 |
+| 基线 | `TestMultiMaterialModelTemplate` | 构建通过；运行 SEGFAULT 为改造前既有失败（321 项基线已记录），本步未引入新失败 |

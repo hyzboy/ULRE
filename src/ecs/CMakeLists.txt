@@ -888,6 +888,9 @@ add_ecs_test(TestLevelFile tests/TestLevelFile.cpp)
 # rh4-level-refs：关卡实例只持几何身份、不跨帧持裸资产指针（行为 + 源码契约）
 add_ecs_test(TestLevelRefs tests/TestLevelRefs.cpp)
 
+# rh5-template-owner：模板绑定按身份核对（行号会被复用）——行为 + 源码契约
+add_ecs_test(TestTemplateBindingIdentity tests/TestTemplateBindingIdentity.cpp)
+
 # 阶段二：多材质场景装载的资产级材质下标透传 + 实例化行选择逻辑（纯数据用例）。
 add_ecs_test(TestStaticMeshMultiMaterial tests/TestStaticMeshMultiMaterial.cpp)
 
@@ -1616,6 +1619,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestLevelRefs
         PROPERTIES LABELS "ecs;resource_handle;scene" TIMEOUT 60)
+
+    add_test(
+        NAME TestTemplateBindingIdentity
+        COMMAND TestTemplateBindingIdentity
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTemplateBindingIdentity
+        PROPERTIES LABELS "ecs;resource_handle;template" TIMEOUT 60)
 
     add_test(
         NAME TestStaticMeshMultiMaterial

@@ -4,12 +4,13 @@
 #include <hgl/type/PtrArray.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/UnorderedMap.h>
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/common/PrimitiveType.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
 
-namespace hgl::graph { class GeometryVertexFormat; }
+namespace hgl::graph { class GeometryVertexFormat; class GlobalSSBOBufferRegistry; }
 
 namespace hgl::ecs
 {
@@ -90,10 +91,38 @@ namespace hgl::ecs
     struct TemplateRenderBinding
     {
         uint32_t template_id = 0;
+
+        /**
+         * 模板行号的**代际身份**（rh5-template-owner）。
+         *
+         * `template_id` 只是「当前解析结果」：行号由
+         * `GlobalSSBOBufferRegistry::Acquire(ModelTemplatePool)` 发出、`ReleaseID` 归还，
+         * 归还后会被下一个模板复用（ABA）。本表以裸行号为键 ⇒ 旧绑定会在行号被复用后
+         * **命中别人的模板**（材质行与 Shading Group 全错，且不报错）。
+         *
+         * 有身份时，`FindBinding` 会向注册表核对「这个身份是否仍解析到同一个行号」；
+         * 无效身份表示该绑定未走身份登记（旧路径），沿用改造前的直接命中语义。
+         */
+        hgl::ModelTemplateHandle template_handle;
+
         bool owns_gpu_rows = false;           ///< 模板和部件 GPU 行由表负责退休
         bool uses_instance_material = false;  ///< 单组模板从实体事实读取材质，不持有材质行
         ValueArray<MaterialRuntimeRowID> owned_part_rows; ///< 本模板持有的全部部件 MaterialRuntimeRowID（管理 AddRef/Release）
         PtrArray<TemplateShadingGroupDesc> groups;        ///< 长度 == ModelTemplateRow.shading_group_count
+
+        /**
+         * 绑定是否仍对应当前解析出的行号。
+         *
+         * 判据：无身份（旧路径）⇒ 视为成立；有身份 ⇒ 注册表按身份解析出的行号必须
+         * 等于本绑定记录的行号。**不比身份本身**：注册表重建后所有身份都失效，那时
+         * 正确结论是「整份绑定作废」，而不是「换了个模板」。
+         */
+        static bool IsCurrent(const TemplateRenderBinding &binding,
+                              const uint32_t resolved_template_id)
+        {
+            return !binding.template_handle.IsValid()
+                || resolved_template_id == binding.template_id;
+        }
     };
 
     /**
@@ -116,6 +145,15 @@ namespace hgl::ecs
         void ReleaseBindingRows(const TemplateRenderBinding &binding);
         bool IsGPUQuiescent() const;
 
+        /// 命中但身份已陈旧（行号被复用）的拒绝次数（诊断：非 0 说明有残留绑定）
+        uint32_t stale_binding_rejects = 0;
+
+        /// 未经身份校验的原始命中（注册合并/注销用）
+        TemplateRenderBinding *FindBindingRaw(uint32_t template_id) const;
+
+        /// 模板行号身份的来源（世界 → 图形上下文 → 全局 SSBO 注册表；未就绪为 nullptr）
+        const graph::GlobalSSBOBufferRegistry *ResolveTemplateIdentitySource() const;
+
     public:
         explicit ModelTemplateMaterialTable(WorldRenderData *data = nullptr) : render_data(data) {}
         ~ModelTemplateMaterialTable();
@@ -136,6 +174,10 @@ namespace hgl::ecs
         void RegisterSinglePrimitiveTemplate(const SinglePrimitiveTemplateKey &key, uint32_t template_id);
 
         uint32_t GetCount() const { return static_cast<uint32_t>(bindings.GetCount()); }
+
+        /// 因身份陈旧被拒绝的命中次数（rh5-template-owner 诊断；`Clear` 归零）
+        uint32_t GetStaleBindingRejects() const { return stale_binding_rejects; }
+
         void CollectRetiredTemplates();
         void Clear();
     };
