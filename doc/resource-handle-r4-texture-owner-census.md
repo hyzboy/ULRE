@@ -97,8 +97,7 @@
 | 子步 | 内容 | 独立验收 |
 | :--- | :--- | :--- |
 | T1 | 表侧契约收口：写明壳独占/禁止 AddRef/禁止 delete；为「在途上传任务的句柄」建立拒绝释放或延迟释放的门禁；不加新 API | 用例：`ReleaseAll` 时存在在途任务 ⇒ 任务不得回调已释放对象；事件后旧句柄解析失败 |
-| T2 | 6 个生产入口改为返回 `TextureHandle`；内部装配期临时指针不外泄；`GetTextureAssets` 改为只读句柄视图 | 双配置构建；`TestTextureHandleLifecycle` 扩充；调用点编译期收敛（无裸指针返回） |
-| T3a | 材质家族借用化：`MaterialRecipe`、`MaterialAuthoringSideTable`、`MaterialRecipeRegistry`、`MaterialData`、`RenderCollect_Materialize` | 配方装配与多材质示例回归；借用在表关闭后失败而非崩溃 |
+| T2 | 6 个生产入口改为返回 `TextureHandle`；内部装配期临时指针不外泄；`GetTextureAssets` 改为只读句柄视图 | 双配置构建；`TestTextureHandleLifecycle` 扩充；调用点编译期收敛（无裸指针返回） || T3a | 材质家族借用化：`MaterialRecipe`、`MaterialAuthoringSideTable`、`MaterialRecipeRegistry`、`MaterialData`、`RenderCollect_Materialize` | 配方装配与多材质示例回归；借用在表关闭后失败而非崩溃 |
 | T3b | 精灵家族：`Sprite2DSyncSystem` 解析改借用（组件已存句柄） | `TestTextureHandleLifecycle` + 精灵同步回归 |
 | T3c | 流式家族：`TextureStreamingSystem::FindAssetByRequest` 返回句柄，驱动序列改借用 | 异步上传示例 + 状态机回归 |
 | T3d | 关卡装配：`LevelLoader` 改借用 | 关卡加载回归 |
@@ -113,3 +112,39 @@
 `rh4-material-textures`、`rh4-sprite-texture`、`rh4-target-owner`、`rh4-text-font`、
 `rh6-upload` 的硬前置仍是整个 `rh4-texture-owner` 节点。T1–T5 只是执行拆分，
 **不改变**任务图的依赖边；在 T5 通过前不得声称该节点完成。
+
+## 5. T2 执行后对本清单的修正
+
+只修口径，不改依赖边；改动的权威描述以本节为准。
+
+- **活跃示例并入 T2，不再属于 T5**。根 `CMakeLists.txt:269-271` 在
+  `ULRE_ENABLE_SHADER_PROGRAM_BUILD`（发行形态才关闭）下 `add_subdirectory(example)`，
+  入口签名一变，`example/Texture/AsyncTextureUpload.cpp`、
+  `example/Texture/TextureArrayStreaming.cpp`、
+  `example/Instancing/GPUModelMultiMaterial.cpp` 就编译不过 —— 若把示例留在 T5，
+  T2 无法通过构建。T5 剩下的示例侧工作只有 `TestTextureArraySpec` 失效路径修正与证据汇总。
+- **`_Obsolete` 目录有意不改**：`example/Geometry/CMakeLists.txt:3-6` 把
+  `ExtrudedPolygonTest` / `WallsFromPolyline` / `WallsFromPolyline_Texture` 的
+  `CreateProject` 注释掉了，`example/ApiValidation/CMakeLists.txt:5-8` 只留退役说明，
+  所以 `WallsFromPolyline.cpp:166` 的 `WrapTextureAsset` 裸指针用法不生成 target、
+  不参与编译，不作为解耦漏点计入，也不要「顺手」改。
+- **表侧新增的不止 6 个入口**：`TextureAssetTable` 的 5 个公开工厂
+  （`CreateFromFilename` `GetOrCreateTextureArray` `FindRenderTarget`
+  `GetOrCreateRenderTarget` `WrapTexture`）与 `RegisterAsset` 同步改为句柄；
+  管理器侧新增 `GetTextureAssetHandles` / `GetTextureAssetCount` 取代
+  `GetTextureAssets`（后者唯一活跃消费者是 `MaterialRecipeRegistry` 与
+  `TextureStreamingSystem`，均已迁移）。
+- **`TextureHandle` 属于 `hgl` 而非 `hgl::graph`**：别名定义在
+  `inc/hgl/core/ResourceHandle.h:360`（`namespace hgl`）。跨命名空间必须写
+  `hgl::TextureHandle`；写成 `hgl::graph::TextureHandle` 或 `graph::TextureHandle`
+  会触发 C2039。§2 里的「6 入口」口径不受影响。
+- **T3c 的补充判据**：`TextureStreamingSystem` 现在靠
+  `GetTextureAssetHandles` 全表快照 + 逐条解析来定位在途资产
+  （`FindAssetByRequest`、`CountPendingAsync`、`AcquireOneFrame` 三处）。
+  解析本身是 O(1)，但快照是 O(n) 且每帧执行。T3c 应在表侧提供按
+  `request_id` 反查与在途计数，替换这三处全表扫描。
+- **红绿节奏改为「先测试后实现」**：签名变更类改动若让生产代码先落在工作树，
+  测试目录会直接编译失败，拿不到任何用例级证据。T2 因此先提交纯检查的红色用例
+  （读源码文本断言签名，不引用新签名），转绿后再补 `static_assert` 永久钉死。
+  与 §24.4 记下的 T1 教训（`Copy-Item` 保留时间戳导致「假红/假绿」）一致。
+

@@ -1640,3 +1640,101 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
 | 策略守卫 | `ulre-policy-guard` 的 std::string / cstring 文件级检查 + `git diff -U0` 新增行扫描 | 0 命中 |
 
 构建命令统一带 `set MSBUILDDISABLENODEREUSE=1` 与 `/m:1 /p:BuildInParallel=false`（§23.9 的 COMDAT 教训）。
+
+## 25. T2 执行记录：生产入口句柄化（纹理）
+
+### 25.1 范围与做法
+
+census（`doc/resource-handle-r4-texture-owner-census.md`）原判据是「TextureManager 6 个入口返回
+`TextureHandle`，全仓 `TextureAsset *` 消费者改造」。执行后落地为：
+
+- `TextureAssetTable` 新增与 `assets` **严格同序**的 `hgl::ValueArray<TextureHandle> handles`，
+  由 `RegisterAsset` 出参回吐句柄、`ReleaseAll` 双数组同步压缩维护；
+  另提供 `SnapshotHandles()` / `GetAssetCount()` 供外部按句柄遍历。
+  **不动 `inc/hgl/core/`**（Approach A）：句柄已在表内登记，无需给 `TextureAsset` 加成员。
+- `TextureManager` 5 个生产入口改为返回 `TextureHandle`：
+  `CreateTextureAsset` / `CreateFromFilename` / `GetOrCreateTextureArray` /
+  `GetOrCreateRenderTarget` / `WrapTextureAsset`；
+  **删除 `GetTextureAssets()`**（返回裸指针数组，是活跃泄漏面），
+  新增 `GetTextureAssetHandles()` + `GetTextureAssetCount()`。
+- 引擎侧调用点迁移 5 文件 9 处：`MaterialRecipeRegistry.cpp`（3：1 处入口 + 2 处改用
+  `GetTextureAssetCount()`）、`MaterialData.cpp`（1）、`LevelLoader.cpp`（1）、
+  `Sprite2DSyncSystem.cpp`（1）、`TextureStreamingSystem.cpp`（3）+ 头文件声明与转发实现。
+- 活跃示例 3 个（`AsyncTextureUpload`、`TextureArrayStreaming`、`GPUModelMultiMaterial`）
+  与测试 2 个（`TestTextureHandleLifecycle`、`TestMaterialTextureConfiguration`）同步迁移。
+
+### 25.2 红→绿节奏（本轮改成「先测试后实现」）
+
+T1 的取证教训（§24.4）是「先提交测试、再改生产」才能得到可信红态，本轮照做：
+
+| 阶段 | 提交 | 结果 |
+|---|---|---|
+| 红色契约用例 | `0f631183a` | `TestTextureHandleLifecycle` 40 通过 / **19 失败**，EXIT=1 |
+| 生产实现 + 调用点迁移 | T2 提交 | 同一用例 **82 项全部通过**，EXIT=0 |
+
+用例从 T1 的 38 项涨到 82 项，新增部分含 11 条 `static_assert`（入口返回类型契约）、
+`TestProductionEntryHandleContract`、`TestAssetTableHandleContract`，
+以及接入 `main()` 的 `TestTableHandoffBehavior` / `TestManagerHandoffBehavior` 两个行为用例。
+日志侧确认语义正确：无设备（`manager(nullptr)`）场景 `CreateTextureAsset` 仍完成表登记并返回
+有效句柄（`纹理句柄入表：#0（total=1）`），同参二次调用命中同一句柄；
+空名 / 空纹理走 `TextureAssetTable.cpp:133/281/336` 的 `GLogError` 并返回无效句柄。
+
+### 25.3 两条必须记住的教训
+
+**① `TextureHandle` 属于 `hgl`，不属于 `hgl::graph`。**
+带命名空间限定的查找（`N::name`）**不会**回溯到外层命名空间——回溯规则只适用于类基类。
+`TextureHandle` 定义在 `inc/hgl/core/ResourceHandle.h:360` 的 `namespace hgl`，
+所以 `graph::TextureHandle` 一律 C2039（而 `hgl::graph::TextureAsset` 合法）。
+在 `hgl::graph` / `hgl::ecs` 内部写裸名 `TextureHandle` 是安全的（非限定查找会向外回溯）。
+本项共修正 7 处误写：`MaterialData.cpp:143`、`TextureStreamingSystem.cpp:332/337/352/568/572`、
+`MaterialRecipeRegistry.cpp:211`。
+
+**② `FindHandle` / `HandleOf` 是 O(n) 线性扫描**（`inc/hgl/core/ResourceControlStore.h:860-875`），
+禁止在循环里做「指针 → 句柄」转换。相反 `ResolveAsset` / `ResolveTextureAsset` 走
+`PeekForDiagnostics`，是 O(1)，所以「遍历句柄 + 逐个解析」是安全形态。
+`TextureStreamingSystem` 的 `FindAssetByRequest` / `AcquireOneFrame` / `CountPendingAsync`
+目前用全表句柄快照（O(n)），列入 T3c 判据（见 census §5）。
+
+### 25.4 构建坑：LNK1235 corrupt COFF symbol table
+
+三示例首次构建时 `ULRE.ECS.Render.lib` 报 LNK1235。删除该 lib 与其
+`build\src\ecs\ULRE.ECS.Render.dir\Debug` 后单目标重建即恢复（EXIT=0）。
+这是 MSBuild 增量产物受损，与代码无关；复现条件：刚成功构建过仍可能损坏。
+规避仍沿用 §23.9：`MSBUILDDISABLENODEREUSE=1` + `/m:1 /p:BuildInParallel=false`。
+
+### 25.5 示例为何必须并入 T2
+
+根 `CMakeLists.txt:269-271` 在 `ULRE_ENABLE_SHADER_PROGRAM_BUILD`（仅发行形态关闭）下
+`add_subdirectory(example)`，入口签名一变示例就编译不过。
+`example/Geometry/CMakeLists.txt:3-6` 中 `ExtrudedPolygonTest` / `WallsFromPolyline` /
+`WallsFromPolyline_Texture` 的 `CreateProject` 已被注释，`example/ApiValidation/CMakeLists.txt:5-8`
+只有退役说明，所以 `_Obsolete/` 下的裸指针用法不生成 target、不参与编译，
+不计入解耦漏点，也不要「顺手」改。
+
+### 25.6 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug 定向回归 | 先把 24 个测试目标全部列入 `--target` 重链（防陈旧二进制假绿），再 `ctest -C Debug -R '^(…24…)$' --timeout 120` | EXIT=0，`100% tests passed out of 24` |
+| Release 定向回归 | 同上，`--config Release` 构建 24 目标 + `ULRE.SceneGraph` + 3 示例 | 构建 EXIT=0；ctest EXIT=0，`100% tests passed out of 24` |
+| 单测直跑 | `TestTextureHandleLifecycle.exe` / `TestMaterialTextureConfiguration.exe` | EXIT=0，`82 项全部通过` / EXIT=0 |
+| 活跃示例 | `TextureArrayStreaming` `AsyncTextureUpload` `GPUModelMultiMaterial`，Debug + Release | 均产出 exe，EXIT=0 |
+| bridge 配置 | `build-bridge`（`ULRE_ENABLE_DEBUG_BRIDGE=ON`）构建 `ULRE.SceneGraph` `TestTextureHandleLifecycle` `ULRE.ECS.Core` `ULRE.ECS.Render` | 构建 EXIT=0；ctest EXIT=0，2/2 |
+| 全量 Debug 构建 | `cmake --build build --config Debug`（全部 1042 个 vcxproj） | 仅剩既有环境阻塞两项：`WasmCScriptHost_codegen` MSB8066、`src-evaluate` 缺 `sndfile.lib`（同 §5 表），引擎与示例侧 0 error |
+| 全量 Debug ctest | `ctest -C Debug --timeout 180 -j 4`（321 项） | `98% tests passed, 7 tests failed`，7 项全部与 T2 无关（见下） |
+| 策略守卫 | `ulre-policy-guard` 对 6 个改动文件做 std::string / cstring 检查 + `git diff -U0` 新增 407 行扫描 | 0 命中（新增行里唯二的 `#include` 命中是合法的 `<hgl/graph/module/TextureManager.h>` 与 `<hgl/type/ValueArray.h>`） |
+
+全量 321 项的 7 项失败逐条归因，均非本项引入：
+
+| 失败项 | 原因 | 判定 |
+|---|---|---|
+| `BidirectionalMapDebugTest` / `BidirectionalMapStressTest` | CMCore 容器用例，`-j 4` 并发争抢下超时 | 与渲染无关，基线已知 |
+| `TestPbrGridDataBlock` / `TestTextureArraySpec` | 源码契约用例读 `example/Material/PBRSpheres.cpp`，该示例已被删除（文件确实不存在） | 基线既有失败，非签名变更所致 |
+| `TestCSMIncrementalPass` | 基线既有失败（§23 记录） | 不变 |
+| `TestMultiMaterialModelTemplate` | 基线既有 SEGFAULT（`EntityManager` 路径） | 不变 |
+| `GPUModelChessboardStress` | 需 `ULRE_ENABLE_PROFILING=ON`，本机缓存 OFF ⇒ 报表不打印 | 构建配置门控，见 meshlet 文档 |
+
+**工具坑（新增）**：一次被打断的 `cmake --build` 会留下**存活的 cmake/MSBuild/cl 子进程**继续写
+`.tlog`/`.obj`。此时再起第二个同配置构建，会得到 MSB6003「file being used by another process」
+与 LNK1104「cannot open …obj」这类**看似代码错误实为并发争抢**的报错。
+处置：先按 PID 结束遗留进程树（或等其自然结束），再跑唯一一次干净构建复核。
