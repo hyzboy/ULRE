@@ -41,6 +41,21 @@ namespace hgl
             uint64 generation_wrap   = 0;   ///< 代际回绕（安全指标）
             uint64 rejected          = 0;   ///< 非法参数被拒
             uint64 estimated_bytes   = 0;   ///< 估算占用（live × 每条字节数；0 = 未提供）
+
+            // ── 生命周期（rh8-lifecycle-metrics，字段口径见
+            //    doc/resource-handle-lifecycle-metrics-fields.md）────────────
+            uint32 borrowed_slots    = 0;   ///< 瞬时：当前持有借用的槽位数
+            uint64 borrow_acquired   = 0;
+            uint64 borrow_released   = 0;
+            uint64 borrow_rejected   = 0;   ///< 含下列两类
+            uint64 borrow_rejected_stale   = 0;
+            uint64 borrow_rejected_closing = 0;
+            uint64 blocked_release   = 0;   ///< 释放因借用被推迟的次数
+            uint64 deferred_released = 0;   ///< 推迟载荷真正被收割的次数
+            uint32 pending_releases  = 0;   ///< 瞬时：推迟表里尚未收割的载荷数
+            uint64 unleased_peek     = 0;   ///< 无租约裸指针窥探次数
+            uint32 reserved_slots    = 0;   ///< 瞬时：已预留未提交的登记槽
+            uint64 registration_rejected = 0;
         };
 
         struct Snapshot
@@ -49,6 +64,8 @@ namespace hgl
             uint64 total_live          = 0;
             uint64 total_stale_resolve = 0;
             uint64 total_generation_wrap = 0;
+            uint64 total_pending_releases = 0;
+            uint64 total_borrowed_slots   = 0;
         };
 
     private:
@@ -89,6 +106,11 @@ namespace hgl
             uint64 live = 0, capacity = 0;
             uint64 acquired = 0, released = 0;
             uint64 stale = 0, wrap = 0, rejected = 0, bytes = 0;
+            uint64 borrow_acquired = 0, borrow_released = 0, borrow_rejected = 0;
+            uint64 borrow_rejected_stale = 0, borrow_rejected_closing = 0;
+            uint64 blocked_release = 0, deferred_released = 0, unleased_peek = 0;
+            uint64 registration_rejected = 0;
+            uint64 borrowed_slots = 0, pending_releases = 0, reserved_slots = 0;
             bool   any = false;
 
             for (int i = 0; i < kMaxPublishers; ++i)
@@ -107,6 +129,19 @@ namespace hgl
                 wrap      += p.row.generation_wrap;
                 rejected  += p.row.rejected;
                 bytes     += p.row.estimated_bytes;
+
+                borrowed_slots       += p.row.borrowed_slots;
+                borrow_acquired      += p.row.borrow_acquired;
+                borrow_released      += p.row.borrow_released;
+                borrow_rejected      += p.row.borrow_rejected;
+                borrow_rejected_stale   += p.row.borrow_rejected_stale;
+                borrow_rejected_closing += p.row.borrow_rejected_closing;
+                blocked_release      += p.row.blocked_release;
+                deferred_released    += p.row.deferred_released;
+                pending_releases     += p.row.pending_releases;
+                unleased_peek        += p.row.unleased_peek;
+                reserved_slots       += p.row.reserved_slots;
+                registration_rejected+= p.row.registration_rejected;
             }
 
             Entry &entry = entries[index];
@@ -132,6 +167,19 @@ namespace hgl
             entry.row.generation_wrap  = wrap;
             entry.row.rejected         = rejected;
             entry.row.estimated_bytes  = bytes;
+
+            entry.row.borrowed_slots       = static_cast<uint32>(borrowed_slots > 0xFFFFFFFFull ? 0xFFFFFFFFull : borrowed_slots);
+            entry.row.borrow_acquired      = borrow_acquired;
+            entry.row.borrow_released      = borrow_released;
+            entry.row.borrow_rejected      = borrow_rejected;
+            entry.row.borrow_rejected_stale   = borrow_rejected_stale;
+            entry.row.borrow_rejected_closing = borrow_rejected_closing;
+            entry.row.blocked_release      = blocked_release;
+            entry.row.deferred_released    = deferred_released;
+            entry.row.pending_releases     = static_cast<uint32>(pending_releases > 0xFFFFFFFFull ? 0xFFFFFFFFull : pending_releases);
+            entry.row.unleased_peek        = unleased_peek;
+            entry.row.reserved_slots       = static_cast<uint32>(reserved_slots > 0xFFFFFFFFull ? 0xFFFFFFFFull : reserved_slots);
+            entry.row.registration_rejected= registration_rejected;
 
             if (entry.row.live > entry.peak)
                 entry.peak = entry.row.live;
@@ -199,6 +247,21 @@ namespace hgl
                 ? static_cast<uint64>(stats.live_count) * bytes_per_slot
                 : 0;
             target->row.peak            = stats.live_count;
+
+            // 生命周期字段（rh8-lifecycle-metrics）：全部直接来自槽表统计，
+            // 发布者不需要额外参数（调用点签名不变）。
+            target->row.borrowed_slots        = stats.borrowed_count;
+            target->row.borrow_acquired       = stats.borrow_acquired;
+            target->row.borrow_released       = stats.borrow_released;
+            target->row.borrow_rejected       = stats.borrow_rejected;
+            target->row.borrow_rejected_stale = stats.borrow_rejected_stale;
+            target->row.borrow_rejected_closing = stats.borrow_rejected_closing;
+            target->row.blocked_release       = stats.blocked_release_count;
+            target->row.deferred_released     = stats.deferred_released;
+            target->row.pending_releases      = slots.PendingReleaseCount();
+            target->row.unleased_peek         = stats.unleased_peek_count;
+            target->row.reserved_slots        = stats.reserved_count;
+            target->row.registration_rejected = stats.registration_rejected;
 
             Rebuild(kind);
         }
@@ -278,10 +341,15 @@ namespace hgl
                 snapshot.total_live += entries[i].row.live;
                 snapshot.total_stale_resolve += entries[i].row.stale_resolve;
                 snapshot.total_generation_wrap += entries[i].row.generation_wrap;
+                snapshot.total_pending_releases += entries[i].row.pending_releases;
+                snapshot.total_borrowed_slots   += entries[i].row.borrowed_slots;
             }
 
             return snapshot;
         }
+
+        /// 账本发布者表满被拒次数（不静默丢数；健康判据的一票否决项）。
+        uint64 GetPublishRejected() const { return publish_rejected; }
 
         /// 是否有任何一类报告过「代际失配拦截」。健康检查的一票否决项。
         bool HasStaleResolve() const

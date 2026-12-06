@@ -3402,3 +3402,42 @@ TC-2 契约（环境保留身份与借用/诊断入口、`SetRenderTarget` 出�
 `TestRecipeConsumers`：RC-1 行为（借用中清理被阻塞、无借用载荷照常移交、借用载荷归还后
 恰好交出一份、重复收割不重复交出）；RC-2 契约（暴露借用/关闭/收割入口、清理走原子
 「关闭+移交」、移交前先 Detach、`Clear`/析构都走 `CloseAll`）。
+
+## 56. rh8-lifecycle-metrics：按 B0.4 冻结口径接出生命周期字段
+
+### 56.1 改动
+
+- `ResourceControlStore::PendingReleaseCount()` + 槽表同名转发：只读的推迟表计数。
+  **不得**用 `TakePendingReleased` 采集 —— 那会消费掉载荷、破坏回收链。
+- `ResourceTelemetryLedger::Row` 新增 12 个生命周期字段（borrowed_slots / borrow_* /
+  blocked_release / deferred_released / pending_releases / unleased_peek /
+  reserved_slots / registration_rejected），`PublishFor` 从 `GetStats()` 与
+  `PendingReleaseCount()` 直接填充，**发布者调用点签名不变**。
+- `Rebuild` 对新增字段同样按发布者求和（瞬时字段也求和），`Snapshot` 增加
+  `total_pending_releases` / `total_borrowed_slots`；新增 `GetPublishRejected()`。
+- 新增进程级 `GetResourceBreachCloseTotal()`：`GenerationalSlotMap` 的
+  `BreachCloseCount()` 是每个模板实例各一份，指标/协议需要跨类型的总数；
+  两者在同一点自增。
+- `resource.get_metrics` JSON：rows 追加上述字段；顶层追加
+  `total_pending_releases` / `total_borrowed_slots` / `breach_close` / `publisher_rejected`；
+  `healthy` 改为 `!stale_resolve && breach_close==0 && publisher_rejected==0`
+  （`borrowed_slots` 与 `pending_releases` 是正常中间态，不参与判据）。
+
+### 56.2 验收
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$` | 1/1 通过（46 项，含新增 LM） |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$` | 1/1 通过（公共头改动的第二配置） |
+
+新增 **LM** 断言：借用中 `borrowed_slots==1`/`borrow_acquired==1`；借用中释放
+`blocked_release==1` 且**推迟表仍为空**（载荷还在槽位里）；借用归还后
+`pending_releases==1`、收割后归零且 `deferred_released==1`；顶层聚合与
+`publisher_rejected`/`breach_close` 可读。
+
+### 56.3 边界
+
+- 实体级（per-resource）审计仍需 world 访问，`audit_handles` 的 `limitation` 保持不变；
+- `audit_handles` 的 suspects 追加字段与判据顺序属 `rh9-audit`，本节点只保证数据可读；
+- 借用归还后立即发布（每帧逐次）未做，发布时机优化归 `rh8-snapshots`。

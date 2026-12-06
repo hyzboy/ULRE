@@ -27,15 +27,37 @@ namespace hgl::graph
                 {"stale_resolve", row.stale_resolve},
                 {"generation_wrap", row.generation_wrap},
                 {"rejected", row.rejected},
-                {"estimated_bytes", row.estimated_bytes}});
+                {"estimated_bytes", row.estimated_bytes},
+                {"borrowed_slots", row.borrowed_slots},
+                {"borrow_acquired", row.borrow_acquired},
+                {"borrow_released", row.borrow_released},
+                {"borrow_rejected", row.borrow_rejected},
+                {"borrow_rejected_stale", row.borrow_rejected_stale},
+                {"borrow_rejected_closing", row.borrow_rejected_closing},
+                {"blocked_release", row.blocked_release},
+                {"deferred_released", row.deferred_released},
+                {"pending_releases", row.pending_releases},
+                {"unleased_peek", row.unleased_peek},
+                {"reserved_slots", row.reserved_slots},
+                {"registration_rejected", row.registration_rejected}});
         }
+
+        // 健康判据（B0.4 冻结）：代际失配 / 违约关闭 / 账本丢数 任一命中即不健康。
+        // borrowed_slots 与 pending_releases 是正常中间态，不参与判据。
+        const bool healthy = !GetResourceTelemetryLedger().HasStaleResolve()
+                          && GetResourceBreachCloseTotal() == 0
+                          && GetResourceTelemetryLedger().GetPublishRejected() == 0;
 
         const nlohmann::json document{
             {"valid",true},
-            {"healthy", !GetResourceTelemetryLedger().HasStaleResolve()},
+            {"healthy", healthy},
             {"total_live", snapshot.total_live},
             {"total_stale_resolve", snapshot.total_stale_resolve},
             {"total_generation_wrap", snapshot.total_generation_wrap},
+            {"total_pending_releases", snapshot.total_pending_releases},
+            {"total_borrowed_slots", snapshot.total_borrowed_slots},
+            {"breach_close", GetResourceBreachCloseTotal()},
+            {"publisher_rejected", GetResourceTelemetryLedger().GetPublishRejected()},
             {"rows", rows}};
 
         return AnsiString(document.dump().c_str());

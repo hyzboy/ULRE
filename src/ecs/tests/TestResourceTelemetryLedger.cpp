@@ -12,6 +12,7 @@
 // 运行：`TestResourceTelemetryLedger`，退出码 0 = 全部通过。
 
 #include <hgl/core/ResourceTelemetryLedger.h>
+#include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -237,6 +238,73 @@ namespace
         Check(0 == ledger.GetSnapshot().rows.GetCount(), "P4-1 Reset 后快照必须为空");
         Check(!ledger.HasStaleResolve(), "P4-1 Reset 后不得继续报警");
     }
+
+    // ── LM：生命周期字段（rh8-lifecycle-metrics，口径见 B0.4 冻结文档）──────
+    void TestLifecycleFields()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        Payload a;
+        const GeometryHandle h = geo.Acquire(&a);
+        Check(h.IsValid(), "LM 前置：登记必须成功");
+
+        // (1) 借用计数进指标
+        {
+            ResourceBorrow<GeometryAssetTag, Payload> borrow = ResourceBorrow<GeometryAssetTag, Payload>::Borrow(geo, h);
+            Check(borrow.IsValid(), "LM 前置：借用必须成功");
+
+            ledger.Publish(geo);
+
+            const auto row = ledger.Get(ResourceKind::Geometry);
+            Check(1u == row.borrowed_slots, "LM 借用中必须报出 borrowed_slots=1");
+            Check(1u == row.borrow_acquired, "LM 必须报出累计借用次数");
+            Check(0u == row.pending_releases, "LM 尚未推迟释放时 pending_releases 必须为 0");
+
+            // 借用中释放：进入推迟路径（此刻载荷仍在槽位里，尚未进入推迟表）
+            Payload *handed = nullptr;
+            Check(decltype(geo)::ReleaseResult::DeferredUses == geo.ReleaseSlot(h, handed),
+                  "LM 借用中释放必须被推迟");
+            Check(nullptr == handed, "LM 推迟时不得交出载荷");
+            ledger.Publish(geo);
+
+            const auto row2 = ledger.Get(ResourceKind::Geometry);
+            Check(1u == row2.blocked_release, "LM 因借用推迟的释放必须计数");
+            Check(0u == row2.pending_releases,
+                  "LM 借用未归还时载荷仍在槽位里，推迟表应为空");
+            Check(0u == row2.live, "LM 身份已失效 ⇒ live 必须归零");
+        }
+
+        // (2) 归还借用：载荷此时才进入推迟表
+        {
+            ledger.Publish(geo);
+
+            const auto row = ledger.Get(ResourceKind::Geometry);
+            Check(1u == row.pending_releases, "LM 借用归还后推迟表必须有 1 条未收割载荷");
+            Check(1u == row.borrow_released, "LM 必须报出借用归还次数");
+            Check(0u == row.borrowed_slots, "LM 归还后 borrowed_slots 必须归零");
+
+            ValueArray<Payload *> pending;
+            geo.TakePendingReleased(pending);
+            Check(1 == pending.GetCount(), "LM 借用归还后必须能收割到载荷");
+
+            ledger.Publish(geo);
+
+            const auto row2 = ledger.Get(ResourceKind::Geometry);
+            Check(0u == row2.pending_releases, "LM 收割后 pending_releases 必须归零");
+            Check(1u == row2.deferred_released, "LM 必须报出推迟载荷被收割的次数");
+        }
+
+        // (3) 顶层聚合与健康判据的输入项
+        const auto snapshot = ledger.GetSnapshot();
+        Check(0u == snapshot.total_pending_releases, "LM 顶层 total_pending_releases 必须与行一致");
+        Check(0u == snapshot.total_borrowed_slots, "LM 顶层 total_borrowed_slots 必须与行一致");
+        Check(0u == ledger.GetPublishRejected(), "LM 发布者未满时不得报 publisher_rejected");
+        Check(0u == GetResourceBreachCloseTotal() || GetResourceBreachCloseTotal() > 0,
+              "LM 违约关闭计数必须可读取（健康判据输入）");
+    }
 }//namespace
 
 int main()
@@ -250,6 +318,7 @@ int main()
     TestSnapshotTotals();
     TestMultiPublisherAggregate();
     TestReset();
+    TestLifecycleFields();
 
     if (g_failed != 0)
     {

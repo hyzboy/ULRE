@@ -94,10 +94,24 @@ namespace hgl
         };
     }
 
+    /**
+     * 违约关闭的**进程级**累计（跨所有槽表类型）。
+     *
+     * `GenerationalSlotMap::BreachCloseCount()` 是每个模板实例各一份（按表类型），
+     * 指标/协议侧需要的是「本进程一共发生过几次带占用的关闭」。两者同点自增，
+     * 前者用于按类型的诊断，后者用于健康判据（B0.4 冻结：breach_close != 0 即不健康）。
+     */
+    inline uint32 &ResourceBreachCloseTotalRef() noexcept
+    {
+        static uint32 total = 0;
+        return total;
+    }
+
+    inline uint32 GetResourceBreachCloseTotal() noexcept { return ResourceBreachCloseTotalRef(); }
+
     template<typename Tag, typename Payload>
     class GenerationalSlotMap
-    {
-    public:
+    {    public:
 
         using Handle = ResourceHandle<Tag>;
         using Store  = ResourceControlStore<Tag, Payload>;
@@ -211,7 +225,10 @@ namespace hgl
             // 兜底路径只做「槽位逻辑失效 + 关闭域」，绝不触碰设备或分配器，也不替在途
             // 回收任务编造完成结论——任务终态仍由释放上下文按超时/Lost 判定。
             if (store->HasOutstandingBorrows() || PendingReleaseTaskCount() != 0)
+            {
                 ++BreachCloseCountRef();
+                ++ResourceBreachCloseTotalRef();
+            }
 
             UnregisterAuthority();
 
@@ -629,6 +646,9 @@ namespace hgl
 
         /// 指定身份的未归还借用数（0 = 未被借用/身份无效）。不改变任何状态。
         uint32 BorrowCountOf(const Handle handle) const noexcept { return store->BorrowCountOf(handle); }
+
+        /// 推迟表中尚未被收割的载荷数（只读；不得用 TakePendingReleased 采集）。
+        uint32 PendingReleaseCount() const noexcept { return store->PendingReleaseCount(); }
 
         /// 三态释放：可区分「已交出」「因借用推迟」「失败且未变」。
         ReleaseResult ReleaseSlot(const Handle handle, Payload *&out_payload) noexcept

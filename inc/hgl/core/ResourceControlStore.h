@@ -776,6 +776,12 @@ namespace hgl
         /// 是否仍有借用未归还（`TryClose` 的准入判据）。
         bool HasOutstandingBorrows() const noexcept { return BorrowedSlotCount() != 0; }
 
+        /// 推迟表中尚未被收割的载荷数（只读；指标采集用，不得用消费式接口代替）。
+        uint32 PendingReleaseCount() const noexcept
+        {
+            return static_cast<uint32>(pending_released.GetCount());
+        }
+
         /**
          * 指定身份当前未归还的借用数（0 = 未被借用，也包含「身份无效/已失效」）。
          *
