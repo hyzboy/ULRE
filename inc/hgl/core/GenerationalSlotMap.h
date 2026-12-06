@@ -40,6 +40,7 @@
 #include <hgl/core/ResourceControlStore.h>
 #include <hgl/core/ResourceAuthority.h>
 #include <hgl/core/ResourceReleaseContext.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/type/Smart.h>
 
 namespace hgl
@@ -100,14 +101,17 @@ namespace hgl
      * `GenerationalSlotMap::BreachCloseCount()` 是每个模板实例各一份（按表类型），
      * 指标/协议侧需要的是「本进程一共发生过几次带占用的关闭」。两者同点自增，
      * 前者用于按类型的诊断，后者用于健康判据（B0.4 冻结：breach_close != 0 即不健康）。
+     *
+     * 进程级计数会被任意线程的槽表析构自增、被调试线程读取，必须是原子量：
+     * 普通 uint32 的并发读改写是数据竞争（UB），不是「偶尔读到旧值」。
      */
-    inline uint32 &ResourceBreachCloseTotalRef() noexcept
+    inline hgl::atom_uint32 &ResourceBreachCloseTotalRef() noexcept
     {
-        static uint32 total = 0;
+        static hgl::atom_uint32 total{0};
         return total;
     }
 
-    inline uint32 GetResourceBreachCloseTotal() noexcept { return ResourceBreachCloseTotalRef(); }
+    inline uint32 GetResourceBreachCloseTotal() noexcept { return ResourceBreachCloseTotalRef().load(); }
 
     template<typename Tag, typename Payload>
     class GenerationalSlotMap
@@ -227,7 +231,7 @@ namespace hgl
             if (store->HasOutstandingBorrows() || PendingReleaseTaskCount() != 0)
             {
                 ++BreachCloseCountRef();
-                ++ResourceBreachCloseTotalRef();
+                ResourceBreachCloseTotalRef().fetch_add(1u);
             }
 
             UnregisterAuthority();

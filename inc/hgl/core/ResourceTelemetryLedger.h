@@ -73,6 +73,13 @@ namespace hgl
             uint64 total_generation_wrap = 0;
             uint64 total_pending_releases = 0;
             uint64 total_borrowed_slots   = 0;
+
+            // 健康/诊断字段与行数据在**同一把锁**内读出：协议侧一次响应只能
+            // 来自同一时刻的账本状态，分行加锁再拼装会混入不同瞬间的计数。
+            uint64 publish_rejected       = 0;   ///< 发布被拒次数（表满 / 空 owner）
+            uint64 refresh_all_count      = 0;   ///< RefreshAll 调用次数
+            int    refreshable_publishers = 0;   ///< 最近一次 RefreshAll 重读的发布者数
+            uint32 breach_close           = 0;   ///< 进程级违约关闭累计（原子量读取）
         };
 
     private:
@@ -492,6 +499,11 @@ namespace hgl
                 snapshot.total_borrowed_slots   += entries[i].row.borrowed_slots;
             }
 
+            snapshot.publish_rejected       = publish_rejected;
+            snapshot.refresh_all_count      = refresh_all_count;
+            snapshot.refreshable_publishers = refreshable_publishers;
+            snapshot.breach_close           = GetResourceBreachCloseTotal();
+
             return snapshot;
         }
 
@@ -526,6 +538,7 @@ namespace hgl
 
             publish_rejected = 0;
             refreshable_publishers = 0;
+            refresh_all_count = 0;
         }
 
         /// 发布者表满导致的丢弃次数（诊断用；正常恒为 0）

@@ -158,9 +158,10 @@ namespace hgl::graph
 
         // 健康判据（B0.4 冻结）：代际失配 / 违约关闭 / 账本丢数 任一命中即不健康。
         // borrowed_slots 与 pending_releases 是正常中间态，不参与判据。
-        const bool healthy = !GetResourceTelemetryLedger().HasStaleResolve()
-                          && GetResourceBreachCloseTotal() == 0
-                          && GetResourceTelemetryLedger().GetPublishRejected() == 0;
+        // 全部取自同一份快照：行数据与健康计数必须来自同一时刻，不得再各自加锁读取。
+        const bool healthy = snapshot.total_stale_resolve == 0
+                          && snapshot.breach_close == 0
+                          && snapshot.publish_rejected == 0;
 
         const nlohmann::json document{
             {"valid",true},
@@ -170,10 +171,10 @@ namespace hgl::graph
             {"total_generation_wrap", snapshot.total_generation_wrap},
             {"total_pending_releases", snapshot.total_pending_releases},
             {"total_borrowed_slots", snapshot.total_borrowed_slots},
-            {"breach_close", GetResourceBreachCloseTotal()},
-            {"publisher_rejected", GetResourceTelemetryLedger().GetPublishRejected()},
-            {"snapshot_refresh_count", GetResourceTelemetryLedger().GetRefreshAllCount()},
-            {"snapshot_refreshable_publishers", GetResourceTelemetryLedger().GetRefreshablePublisherCount()},
+            {"breach_close", snapshot.breach_close},
+            {"publisher_rejected", snapshot.publish_rejected},
+            {"snapshot_refresh_count", snapshot.refresh_all_count},
+            {"snapshot_refreshable_publishers", snapshot.refreshable_publishers},
             {"rows", rows},
             // schema 块放最后：它自描述的字段清单列在 `fields` 里，
             // 读者先看数据、再看契约（顺序不影响 JSON 语义，只影响人读）。
@@ -233,15 +234,16 @@ namespace hgl::graph
 
         // 健康判据沿用指标口径（代际失配 / 违约关闭 / 账本丢数）；
         // 画像本身不新增判据 —— 它是排序视图，不是第二个健康定义。
-        const bool healthy = !GetResourceTelemetryLedger().HasStaleResolve()
-                          && GetResourceBreachCloseTotal() == 0
-                          && GetResourceTelemetryLedger().GetPublishRejected() == 0;
+        // 与指标一样只消费同一份快照，保证单次响应内部时刻一致。
+        const bool healthy = snapshot.total_stale_resolve == 0
+                          && snapshot.breach_close == 0
+                          && snapshot.publish_rejected == 0;
 
         const nlohmann::json document{
             {"valid", true},
             {"healthy", healthy},
-            {"snapshot_refresh_count", GetResourceTelemetryLedger().GetRefreshAllCount()},
-            {"snapshot_refreshable_publishers", GetResourceTelemetryLedger().GetRefreshablePublisherCount()},
+            {"snapshot_refresh_count", snapshot.refresh_all_count},
+            {"snapshot_refreshable_publishers", snapshot.refreshable_publishers},
             {"kind_count", static_cast<uint32>(ranked.GetCount())},
             {"pressure_total", pressure_total},
             {"kinds", kinds},

@@ -482,6 +482,48 @@ namespace
         Check(0 == ledger.GetPublisherCount(), "NO 注销后发布者表必须清空");
     }
 
+    // ── SH：快照健康字段（交接复核 ②）─────────────────────────────────────
+    //
+    // 协议侧只允许消费一份 `GetSnapshot()`：行数据与健康/诊断计数必须在同一把
+    // 锁内读出。判据：快照各健康字段与独立 getter 同刻一致，并随发布拒绝 /
+    // 帧边界重读 / Reset 同步变化 —— 分行加锁拼装的旧实现无法保证这一点。
+    void TestSnapshotHealthFields()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload a;
+        geo.Acquire(&a);
+
+        const auto snap0 = ledger.GetSnapshot();
+        Check(0u == snap0.publish_rejected, "SH 初始快照拒绝计数必须为 0");
+        Check(0u == snap0.refresh_all_count, "SH 初始快照刷新计数必须为 0");
+        Check(0 == snap0.refreshable_publishers, "SH 初始快照可刷新发布者必须为 0");
+        Check(GetResourceBreachCloseTotal() == snap0.breach_close, "SH 快照必须携带进程级违约关闭计数");
+
+        ledger.Publish(nullptr, geo);   // 拒绝：不登记，只计数
+        ledger.Publish(geo);
+        ledger.RefreshAll();
+        ledger.RefreshAll();
+
+        const auto snap = ledger.GetSnapshot();
+        Check(1u == snap.publish_rejected, "SH 快照必须携带发布拒绝计数");
+        Check(snap.publish_rejected == ledger.GetPublishRejected(), "SH 快照拒绝计数必须与 getter 同刻一致");
+        Check(2u == snap.refresh_all_count, "SH 快照必须携带刷新计数");
+        Check(snap.refresh_all_count == ledger.GetRefreshAllCount(), "SH 快照刷新计数必须与 getter 同刻一致");
+        Check(1 == snap.refreshable_publishers, "SH 快照必须携带可刷新发布者数");
+        Check(snap.refreshable_publishers == ledger.GetRefreshablePublisherCount(),
+              "SH 快照可刷新发布者数必须与 getter 同刻一致");
+        Check(GetResourceBreachCloseTotal() == snap.breach_close, "SH 快照违约关闭计数必须与全局同刻一致");
+
+        ledger.Reset();
+        const auto snap2 = ledger.GetSnapshot();
+        Check(0u == snap2.publish_rejected, "SH Reset 必须清空拒绝计数");
+        Check(0u == snap2.refresh_all_count, "SH Reset 必须清空刷新计数");
+        Check(0 == snap2.refreshable_publishers, "SH Reset 必须清空可刷新发布者数");
+    }
+
     // ── TH：调试线程读取 × 主线程写入 ───────────────────────────────────────
     //
     // `DebugBridge` 的服务线程在任意时刻调用 `GetSnapshot()`，主线程同时在
@@ -604,6 +646,7 @@ int main()
     TestFrameBoundarySnapshot();
     TestSlotAddressPublisherRevocable();
     TestNullOwnerRejected();
+    TestSnapshotHealthFields();
     TestConcurrentSnapshotRead();
     TestSnapshotRefreshesEveryPublisher();
 
