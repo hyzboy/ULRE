@@ -1,0 +1,134 @@
+{
+  "task": "rh4-target-owner",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "e79419b002ea2f0734ed9da42c0b73f550d0f12c",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh4-render-pass",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-render-pass.json"
+    },
+    {
+      "id": "rh4-texture-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-texture-owner.json",
+      "commit": "8d1712579c804cbe2ad07c8a4145fc5f0f7e56cd"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "身份：离屏目标在创建时获得代际句柄；创建是「发放身份 + 登记」一步，身份分配失败必须回滚（不登记、销毁对象、槽带由 guard 归还）",
+      "evidence": "RenderTargetManager.h 定义 RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,IRenderTarget>，RenderTargetEntry 携带 RenderTargetHandle handle；RenderTargetManager.cpp 构造中 target_slots.BindDomain(CpuOnly(ResourceKind::RenderTarget))；CreateOffscreenRT 内 entry.handle = target_slots.Acquire(rt) 后紧跟 if(!entry.handle.IsValid()){ GLogError; delete rt; return(nullptr);}，全文件 target_slots.Acquire(rt) 仅一处。TestRenderPassOwnership RP-9 断言以上契约（RP-9 唯一身份发放点 / 身份分配失败回滚 / 构造绑定独立域）",
+      "status": "met"
+    },
+    {
+      "item": "借用：借用期内 Destroy 整体拒绝，任何状态都不变（身份仍有效、设备资源不动）；因此借用方载荷在整个租约期内恒有效",
+      "evidence": "RenderTargetManager::Destroy 首先执行借用检查 if(it->handle.IsValid() && target_slots.BorrowCountOf(it->handle) != 0) 并 return false，该检查位于 WaitIdle 与槽带归还之前；BorrowCountOf 由 ResourceControlStore 提供且不改变任何状态。TestRenderPassOwnership RP-9 断言 Destroy 内出现 BorrowCountOf(it->handle) != 0；TestResourceBorrow B21 验证同一原语在借用未归还时关闭被阻塞且被借载荷不被交出",
+      "status": "met"
+    },
+    {
+      "item": "销毁顺序与可重试：无借用时先让身份失效再回收；设备静默失败返回 false 且登记与身份保持不变",
+      "evidence": "RenderTargetManager::Destroy 在借用检查之后才做 WaitIdle（失败分支 return false，此时尚未调用 ReleaseSlot、尚未 erase registry）；随后 target_slots.ReleaseSlot(it->handle, released) 使身份失效，再归还槽带、解绑并销毁附件。TestRenderPassOwnership RP-9 断言 Destroy 内 target_slots.ReleaseSlot(it->handle, released) 存在（先失效身份）",
+      "status": "met"
+    },
+    {
+      "item": "重建：借用中拒绝 Resize 与 follow-window 重建（重建会替换附件，借用方的 GetColorTexture 结果会立刻失效）",
+      "evidence": "RenderTargetManager::Resize 在 resizable 检查之前加入 BorrowCountOf(entry.handle) != 0 即 false；OnResize 对 follow_window 条目在借用中跳过并记录诊断。TestRenderPassOwnership RP-9 断言 Resize 内出现 BorrowCountOf(entry.handle) != 0",
+      "status": "met"
+    },
+    {
+      "item": "统一回收：Release 不得绕过 Destroy 直接 delete（否则漏掉槽带与附件纹理），并逐条走 Destroy 后再处理剩余",
+      "evidence": "RenderTargetManager::Release 先对 registry 快照逐条调用 Destroy(snapshot[i])，再对剩余登记使用 target_slots.TryCloseAndTakeAlive(leftover, nullptr, &blockers) 原子关闭并移交，最后 DrainDeferredTargets 与 slot_bands.Reset()。TestRenderPassOwnership RP-9 断言 Release 内不再出现 delete entry.rt;、包含 Destroy(snapshot[i]); 与 TryCloseAndTakeAlive(leftover, nullptr, &blockers)",
+      "status": "met"
+    },
+    {
+      "item": "失败可见：租约析构（deleter）不得静默吞掉 Destroy 失败",
+      "evidence": "RenderTargetDeleter::operator() 在 manager->Destroy(rt) 返回 false 时 GLogError 说明对象仍由管理器登记、不会在此销毁。TestRenderPassOwnership RP-9 断言该函数体内出现 GLogError(",
+      "status": "met"
+    },
+    {
+      "item": "行为回归：关闭/移交原语在「有借用」与「无借用」两种结论下都交出无借用载荷，且绝不提前交出被借载荷",
+      "evidence": "TestResourceBorrow B21 TestCloseHandsOutPayloads：无占用时 TryCloseAndTakeAlive 交出全部 2 个载荷且身份失效；有借用时返回 BlockedByUses、仍交出无借用载荷、被借载荷在归还前不出现在 pending_released、归还后恰好交出一次；重试关闭不重复移交",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/RenderTargetManager.h",
+    "src/SceneGraph/module/RenderTargetManager.cpp",
+    "inc/hgl/core/GenerationalSlotMap.h",
+    "inc/hgl/core/ResourceControlStore.h",
+    "src/ecs/tests/TestRenderPassOwnership.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：RP-0..RP-9 全绿，含新增 RP-8 通道析构行为回归与 RP-9 目标身份/借用契约"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同上断言集全绿"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头改动后的第二配置编译与运行验证，全绿"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceBorrow$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：255 项断言全绿，含新增 B21 关闭+移交语义（纯 CPU 无设备）"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceBorrow$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge：关闭/移交原语在第二配置下同样全绿"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/RenderTargetManager.h",
+    "src/SceneGraph/module/RenderTargetManager.cpp",
+    "inc/hgl/core/GenerationalSlotMap.h",
+    "inc/hgl/core/ResourceControlStore.h",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "doc/resource-handle-task-graph.json",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRenderPassOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T20:17:39",
+    "notes": "提交 e79419b00 后重建 EXIT=0；build 的 Debug/Release 与 build-bridge 的 Debug 三套 ctest 均通过。ULRE.SceneGraph、ULRE.ECS.Render 目标构建通过。"
+  },
+  "notes": "收口型节点。此前 rh4-target-owner 只完成了 RenderTargetLease 改名（2cdf6a82c）以解除与 hgl::RenderTargetHandle 的遮蔽；本步补上真正的身份与借用语义，并同时修掉三处会绕过借用的回收缺陷：(1) 目标没有身份，消费方无法判定指针是否仍指向同一目标；(2) Destroy 失败被 deleter 静默吞掉，调用方以为已销毁；(3) Release 直接 delete entry.rt，绕过 Destroy 导致槽带与附件纹理泄漏、也不等设备静默。语义边界：目标与管线不同——目标没有第二份所有权记录，因此借用中「整体拒绝销毁」而不是「先失效再推迟」，否则调用方无法再按句柄表达「我还要这个目标」。未覆盖：消费方迁移（IRenderTarget* 全仓约 125 处）归 rh4-target-consumers；借用归还后的推迟回收入口 DrainDeferredTargets 目前无生产调用点，接线归会话 B0.2（rh-deferred-drain-wiring），不作为本节点的完成前提。Resize 仍是先删旧附件再建新附件，重建失败会留下无附件目标，属既有语义未在本步改变。"
+}

@@ -3014,3 +3014,64 @@ using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
 | Release | 同目标 Release 重建 + ctest | 1/1 通过 |
 | bridge | `build-bridge` Debug 重建 + ctest | 1/1 通过 |
 | 回归 | 全量资源测试（Debug，69 项）+ 全量 Debug 构建 | 100% 通过；仅既有无关失败（WasmCScript codegen、src-evaluate 缺 sndfile.lib） |
+
+## 48. rh4-target-owner 收口：目标身份、借用与不绕过借用的回收
+
+§47 只解除了 `RenderTargetLease` 与 `hgl::RenderTargetHandle` 的命名遮蔽，目标本身仍
+没有代际身份，回收路径也仍会绕过借用。本节补上身份与借用语义，并修掉三处实际缺陷。
+
+### 48.1 三处缺陷
+
+1. **无身份**：目标只有裸指针 + 独占 `unique_ptr`。消费方无法判定「手里的指针还指向
+   同一个目标吗」；`Resize` 只换附件、对象不变，而销毁后同址重建又会静默混淆。
+2. **销毁失败被吞**：`RenderTargetLease` 的 deleter 调用 `Destroy` 后丢弃返回值。
+   `Destroy` 在设备静默失败时 `return false` 并保留登记，deleter 却当作已销毁 ——
+   调用方与实现各持一套「是否销毁」的结论。
+3. **回收绕过 Destroy**：`Release()` 直接 `delete entry.rt`，既不归还 `slot_bands`
+   占用的数据槽带，也不销毁附件纹理，且不等设备静默（在飞命令仍可能写这些附件）。
+
+### 48.2 改动
+
+- **身份**：`RenderTargetSlotMap`（`GenerationalSlotMap<RenderTargetTag,IRenderTarget>`）
+  作为目标身份表，载荷即目标对象本身；构造时绑定独立 `ResourceKind::RenderTarget`
+  注册域。`RenderTargetEntry` 携带 `RenderTargetHandle`。创建即「发放身份 + 登记」
+  一步：身份分配失败则销毁对象返回空（槽带由 `band_guard` 归还），不留半登记。
+- **借用**：`RenderTargetBorrow`（`ResourceBorrow<RenderTargetTag,IRenderTarget>`）。
+  对外暴露 `HandleOf / IsHandleAlive / ResolveForDiagnostics / BorrowRenderTarget /
+  DrainDeferredTargets / GetLiveIdentityCount`。
+- **销毁**（`Destroy`）：
+  - 仍有借用 ⇒ **整体拒绝**，身份与设备资源都不动。目标与管线不同：目标没有第二份
+    所有权记录，若「先失效再推迟」，调用方再也无法按句柄表达「我还要这个目标」。
+    拒绝销毁、等借用归还后重试，是唯一可判定且不留残废状态的语义。
+  - 无借用 ⇒ 先 `ReleaseSlot` 让身份失效，再静默设备、归还槽带、解绑并销毁附件。
+  - 设备静默失败 ⇒ 返回 `false` 且**在身份失效之前**返回，登记与身份保持不变，可重试。
+- **重建**：`Resize` 与 `OnResize` 在借用中拒绝/跳过 —— 重建会替换附件纹理，
+  借用方手里的 `GetColorTexture()` 结果会立刻失效。
+- **统一回收**（`Release`）：对快照逐条走 `Destroy`；剩余登记用
+  `TryCloseAndTakeAlive` 原子关闭并移交；借用中的按 fail-closed 保留并报数。
+- **失败可见**：deleter 在 `Destroy` 返回 `false` 时 `GLogError`，说明对象仍归管理器登记。
+- **核心小改动**：`ResourceControlStore::BorrowCountOf`（及槽表同名包装）提供
+  「不改变状态」的身份级借用普查，供 `Destroy`/`Resize` 做前置判定 ——
+  `ReleaseSlot` 只能事后给出 `DeferredUses`，那时身份已失效，太晚。
+
+### 48.3 边界声明
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 消费方迁移（`IRenderTarget*` 全仓约 125 处） | `rh4-target-consumers` | 本步只提供身份与借用入口 |
+| `DrainDeferredTargets` / `DrainDeferredPipelines` 的生产接线 | 会话 B0.2（`rh-deferred-drain-wiring`） | 目前无调用点；不影响本节点的「销毁不绕过借用」语义 |
+| `Resize` 的重建事务性 | 未在本步改变 | 仍是「先删旧附件再建新附件」，重建失败会留下无附件目标 |
+| 在飞帧保活（真实提交证据） | R6 | 本步只负责 CPU 侧身份与借用 |
+
+### 48.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$` | 1/1 通过（RP-0..RP-9） |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestRenderPassOwnership$` | 1/1 通过（公共头改动的第二配置） |
+| 关闭移交原语 | `ctest --test-dir build -C Debug -R ^TestResourceBorrow$` | 1/1 通过（255 项，含 B21） |
+| bridge 回归 | `ctest --test-dir build-bridge -C Debug -R ^TestResourceBorrow$` | 1/1 通过 |
+| 模块构建 | `ULRE.SceneGraph`、`ULRE.ECS.Render` Debug | 通过 |
+
+证据：`scripts/ci/evidence/rh4-target-owner.json`（G1 PASS，结构证据齐全，不代表验收语义已被证明）。

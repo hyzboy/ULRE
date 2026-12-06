@@ -513,7 +513,8 @@
         "rh4-render-pass",
         "rh4-texture-owner",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-target-consumers",
