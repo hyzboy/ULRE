@@ -1551,3 +1551,92 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
 **bridge 配置**（ULRE_ENABLE_DEBUG_BRIDGE=ON）：构建 TestPrimitiveHandleLifecycle + ULRE.ECS.Core/Render EXIT=0；`TestPrimitiveHandleLifecycle` **220 项全部通过**。
 
 **核心契约**：`TestPrimitiveHandleLifecycle` 220 项（含 4f 变体自持存储：外部数组销毁后变体仍可读、拷贝/移动独立缓冲、purpose 回退链不变）；红态删 `CopyFrom` 深拷贝 ⇒ 210/10 精确失败（见 §23.6 4f）。
+
+---
+
+## §24 rh4-texture-owner T1 — 纹理壳体生命周期契约收口与关机次序
+
+对应 `doc/resource-handle-r4-texture-owner-census.md` 拆分的第一个子步 `rh4-texture-owner-t1`。
+本步**不改公共 API 签名**（改签名从 T2 起），只做三件事：把已证实的关机 UAF 变成可复现的红色用例、
+修正 `TextureManager::Release()` 的销毁次序、在表侧加一道 fail-safe 门禁，并把契约写进头文件注释。
+
+### 24.1 缺陷证据链（先取证后动手）
+
+关机时纹理壳体被销毁在在途回调之前，回调落在已释放内存上：
+
+1. `src/SceneGraph/module/TextureManager.cpp` `Release()` 原次序：
+   `AdmissionsAllowed`/`RetireAllowed` 门禁 → delete `pending_texture_deletes_` →
+   `texture_asset_table.ReleaseAll()` → `SAFE_CLEAR(upload_queue)`。
+   即**壳体先没了，上传队列后清**。
+2. `src/SceneGraph/module/GpuUploadQueue.cpp:238` 析构函数在销毁前给在途任务补发完成回调，
+   `:258-259` 与 `:271-272` 两处派发点执行 `task->on_complete(task, task->user_data)`。
+3. `user_data` 是裸 `TextureAsset*`：`TextureManager::CreateTexture2DAsync()`
+   （`src/SceneGraph/module/TextureManager.cpp:467-544`）登记任务时直接塞壳体指针，
+   **没有携带句柄**。
+4. 回调 `TextureStreamingSystem::OnTextureUploadFinished()`
+   （`src/ecs/systems/render/streaming/TextureStreamingSystem.cpp:43-45`）把它
+   `static_cast<TextureAsset*>` 后直接调 `FailAsyncLoad()`（:52,:57）/ `CommitAsyncTexture()`（:80），
+   **不做二次解析**。
+5. 全链路都在主线程 ⇒ 不是竞态，是确定性的 use-after-free。
+
+对照另一条异步线：读盘回调经 `FindAssetByRequest(request_id)`（`TextureAssetTable.cpp:325`）
+重扫当前表，`ReleaseAll()` 已让全部身份失效 ⇒ 返回 `nullptr`，天然 fail-closed。
+**真正的洞只有上传回调的裸 `user_data` 一条**。
+
+### 24.2 三点改动
+
+- **主修：关机次序**（`TextureManager.cpp:55-80`）。`SAFE_CLEAR(upload_queue)` 前移到
+  `texture_asset_table.ReleaseAll()` **之前**：先让队列在壳体还活着的时候把在途回调发完，
+  再销毁壳体。仍在 `texture_set` 清理之前 ⇒ 既有不变式（队列的 GPU 资源依赖 texture_set 存活）不破。
+- **fail-safe：表侧门禁**（`TextureAssetTable.cpp:13-59`）。`ReleaseAll()` 改为
+  `InvalidateAll()` 后逐条判定：`IsAsyncRequested()` 为真的壳体**保留**（既不 `Release()` 也不 `delete`），
+  其余照常回收；用 `assets` 就地稳定压缩 + `assets.Delete(kept, count-kept)` 裁尾（保序，
+  `ValueArray` 无 `PopBack`）。有保留时 `GLogWarning` 计数并按 `RegisterAsset`（:95）同款写法
+  `GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset))` 记账。
+- **契约注释**（`inc/hgl/graph/module/TextureAssetTable.h:29-39`、`inc/hgl/graph/asset/TextureAsset.h`
+  生命周期段）：表**独占**销毁路径；消费方四条禁令（不得跨 `ReleaseAll()` 持裸指针、
+  不得自行 `delete` 壳体、不得绕过 `IsAsyncRequested()` 判在途、不得在 `ReleaseAll()` 之后再解析旧句柄）；
+  并说明「在途壳体跳过 `Release()`」的理由——`Release()` 会抹掉 `async_requested`，让回调误判已就绪。
+
+### 24.3 明确不做与取舍
+
+- **不让表等待上传队列**：`MarkAsyncRequested(id)` 的 `id` 是 **FileLoadId**
+  （`TextureStreamingSystem.cpp:507`），不是 GPU 上传任务 id，两侧无共同键，
+  表侧无法据此排空队列。能做的只有「次序修正 + 门禁」。
+- **`~TextureAssetTable()` 不强杀在途壳体**：析构只 `slot_map.CloseDomain()`，不调 `ReleaseAll()`。
+  理由：析构点无法证明队列已消失，强杀等于把 UAF 换个地方复现；
+  保守的代价是**有界且可记账的残留**（数量进 warning 与 telemetry），符合 census 里 O1 的
+  `leak_and_report` 策略。
+- **`Release()` 每进程只走一次**（`GraphicsContext.cpp:875`，GraphModuleManager 析构统一调用）
+  ⇒ 被门禁留下的壳体不会被后续 `ReleaseAll()` 自动排空，这是「次序修正是主修、门禁只是兜底」的依据。
+
+### 24.4 红→绿实测
+
+红色用例（`src/ecs/tests/TestTextureHandleLifecycle.cpp`，+142 行，3 个用例）：
+`TestReleaseAllHoldsInFlightAsset`（在途壳体必须活下来、请求号与标记不被抹掉、解除后下次 `ReleaseAll()` 真回收）、
+`TestReleaseAllFreesSettledAssetsOnly`（只有在途那一枚允许留下）、
+`TestShutdownOrderContract`（源码契约：`SAFE_CLEAR(upload_queue)` 必须出现在 `ReleaseAll()` 之前）。
+配套 `src/ecs/CMakeLists.txt` 给 `TestTextureHandleLifecycle` 补
+`WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}`——ctest 默认工作目录是 exe 所在目录，源码契约类用例读不到仓库文件。
+
+- **红态**（把 4 个生产文件回退到 `b42f74ed1` 后重新编译）：
+  `TestTextureHandleLifecycle` **28 项通过 / 3 项失败**，ctest EXIT=8，三条判据各命中一次，无崩溃。
+- **绿态**（生产改动在位、`ULRE.SceneGraph` 与测试目标重新编译）：Debug 与 Release 均
+  **38 项全部通过**（Release 输出里可见 `[TextureAssetTable] 1 个纹理仍在途，壳体延迟到下次 ReleaseAll 回收`，
+  证明门禁确实生效）。
+- **取证过程的坑（记录以免重犯）**：用 `Copy-Item` 还原生产文件会**保留备份的 LastWriteTime**，
+  MSBuild 增量判定据此跳过 `ULRE.SceneGraph` 重编，exe 仍链接回退态的旧库，出现
+  「29 通过 / 2 失败」这种既非红也非绿的假象。还原后必须把源文件时间戳刷到当前
+  （或直接把被改库目标列入 `--target`）再复验。更稳妥的红态取法是「先提交测试、再改生产」。
+
+### 24.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug 单测 | `ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$` | EXIT=0，38/38 |
+| Release 单测 | 同上 `-C Release` | EXIT=0，38/38 |
+| 24 项定向回归 | 16 项资源基线（`doc/resource-handle-baseline.md:185-205`）+ 8 项纹理/材质/退休邻近面，双配置逐条锚定 | Debug `100% tests passed out of 24`；Release 同 |
+| bridge 配置 | `build-bridge`（`ULRE_ENABLE_DEBUG_BRIDGE=ON`）构建 `ULRE.SceneGraph` `TestTextureHandleLifecycle` `ULRE.ECS.Core` `ULRE.ECS.Render` | 构建 EXIT=0；ctest EXIT=0 |
+| 策略守卫 | `ulre-policy-guard` 的 std::string / cstring 文件级检查 + `git diff -U0` 新增行扫描 | 0 命中 |
+
+构建命令统一带 `set MSBUILDDISABLENODEREUSE=1` 与 `/m:1 /p:BuildInParallel=false`（§23.9 的 COMDAT 教训）。

@@ -27,8 +27,16 @@ namespace hgl::graph
      * 线性扫描是有意选择：句柄只在材质装配期创建，规模几十到几百；换哈希表还要为
      * `OSString` 造一套哈希，收益不成比例。
      *
-     * 所有权：句柄由本表拥有（裸指针 + 显式 delete）。`TextureManager` 必须比任何
+     * 所有权：句柄由本表**独占**拥有（裸指针 + 显式 delete）。`TextureManager` 必须比任何
      * 持有句柄观察指针的消费者活得久。
+     *
+     * T1 契约（消费方必须遵守）：
+     * - 观察指针只可读取，**不得** `AddRef`/`Release` 壳体来延长寿命 —— 生命周期由表决定；
+     * - **不得** `delete` 壳体，也不得把它交给任何智能指针托管；
+     * - 需要跨帧持有的，一律持有 `TextureHandle` 并按句柄解析结果 fail-closed；
+     * - 在途判据是 `TextureAsset::IsAsyncRequested()`：为真表示仍有一次读盘/上传回调
+     *   会回到这枚壳体（`GpuUploadQueue` 的 `user_data` 就是裸壳体指针，回调内不再
+     *   二次解析），此时任何路径都不得销毁它。
      */
     class TextureAssetTable
     {
@@ -63,8 +71,17 @@ namespace hgl::graph
         const ValueArray<TextureAsset *> &GetAssets() const { return assets; }
 
         /**
-         * 释放全部句柄：先按稳定快照逐个 `Release`，再统一 delete，最后清表。
-         * 顺序不可换 —— 句柄的 `OnUnloadPayload` 必须跑在纹理对象仍然有效的时候。
+         * 释放全部句柄：先让全部身份失效，再逐个 `Release` + delete；**在途**
+         * （`IsAsyncRequested()`）的壳体例外 —— 只保留不销毁，等它在途解除后的下一次
+         * 调用回收，并记一条 warning。
+         *
+         * 两条顺序都不可换：
+         * - 身份失效必须先于销毁，否则出现"句柄有效、对象已没"的窗口；
+         * - 不得销毁在途壳体，否则尚未回来的读盘/上传回调会踩在已释放内存上
+         *   （上传任务的 `user_data` 就是壳体裸指针）。
+         *
+         * 表独占销毁路径里的 `Release()` 是"归还引用"的收尾步骤，不是给消费方用的。
+         * 在途壳体跳过 `Release()`：那会抹掉 `async_requested`，让回调误判为已就绪。
          */
         void ReleaseAll();
 

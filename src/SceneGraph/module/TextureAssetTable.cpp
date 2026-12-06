@@ -21,18 +21,40 @@ namespace hgl::graph
         if (assets.GetCount() <= 0)
             return;
 
-        ValueArray<TextureAsset *> to_delete;
+        // T1（rh4-texture-owner）：在途壳体一律不销毁。
+        //
+        // GPU 上传任务的 user_data 就是这枚裸指针，回调内不做二次解析；此刻 delete
+        // 等于给回调留下悬垂指针。因此凡 IsAsyncRequested() 为真的一律留在表里
+        // （身份已失效，消费方不可达），等它自己了结后的下一次 ReleaseAll 再回收。
+        // 本表只在关机/重载时调用 ReleaseAll，且 Release 每进程只走一次，故这里
+        // 只做"保留 + 记账"，不引入后台排空；保留量按壳体计（不含纹理本体），
+        // 属有界可观测残留，符合 O1 的 leak_and_report 口径。
+        int kept = 0;
 
         for (int i = 0; i < assets.GetCount(); ++i)
-            if (assets[i])
-                to_delete.Add(assets[i]);
-
-        assets.Clear();
-
-        for (int i = 0; i < to_delete.GetCount(); ++i)
         {
-            to_delete[i]->Release();
-            delete to_delete[i];
+            TextureAsset *asset = assets[i];
+
+            if (!asset)
+                continue;
+
+            if (asset->IsAsyncRequested())
+            {
+                assets[kept++] = asset;
+                continue;
+            }
+
+            asset->Release();
+            delete asset;
+        }
+
+        if (kept < assets.GetCount())
+            assets.Delete(kept, assets.GetCount() - kept);
+
+        if (kept > 0)
+        {
+            GLogWarning(u8"[TextureAssetTable] %d 个纹理仍在途，壳体延迟到下次 ReleaseAll 回收", kept);
+            GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset));
         }
     }
 

@@ -69,11 +69,19 @@ void TextureManager::Release()
         if(pending_texture_deletes_[i].texture)
             delete pending_texture_deletes_[i].texture;
     pending_texture_deletes_.Clear();
+
+    // T1（rh4-texture-owner）：顺序必须是「先排空上传队列，后释放句柄表」。
+    // 上传任务的 user_data 直接就是 TextureAsset*，回调（TextureStreamingSystem::
+    // OnTextureUploadFinished）拿到后不再二次解析；而 ~GpuUploadQueue 会给在途任务
+    // 补发一次 on_complete。若先 ReleaseAll，回调就会落在已 delete 的壳体上（关机 UAF）。
+    // 先销毁队列可把在途数压到 0；表侧的在途门禁只是漏网时的失败安全网。
+    // 注意：上传队列不拥有纹理本体（纹理由下方 texture_set 循环销毁），本行仍在
+    // texture_set 清理之前，故「OnUnloadPayload 必须跑在纹理仍有效时」的既有不变式不变。
+    SAFE_CLEAR(upload_queue);
+
     // 纹理句柄表归本管理器所有：先按稳定快照逐个 Release + delete，再动纹理本体，
     // 这样句柄的 OnUnloadPayload 一定跑在纹理对象仍然有效的时候。
     texture_asset_table.ReleaseAll();
-
-    SAFE_CLEAR(upload_queue);
 
     // Delete using a stable snapshot so destructor-side unregister is safe.
     if (texture_set.GetCount() > 0)

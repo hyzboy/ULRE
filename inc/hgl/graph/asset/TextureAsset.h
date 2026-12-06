@@ -48,6 +48,16 @@ namespace hgl::graph
      * 生命周期：句柄由 `TextureManager` 的句柄表**拥有并销毁**（`TextureManager` 比任何
      * 世界/材质都活得久），材质侧只持有裸观察指针 ⇒ 不存在引用计数竞态，也不会出现
      * 「材质先释放把句柄带走、后台表还指向它」的悬垂。
+     *
+     * T1 契约（`rh4-texture-owner`，消费方必须遵守）：
+     * - 观察指针只可读取：不得 `AddRef`/`Release` 来延长寿命，不得 `delete`，
+     *   不得交给任何智能指针托管；跨帧持有请改持 `TextureHandle` 并按解析结果 fail-closed。
+     * - 唯一的"在途"判据是 `IsAsyncRequested()`（等价于 `GetPayloadState()==Loading`
+     *   且 `GetAsyncRequestID()` 有效）。为真表示仍有一次回调会回到这枚壳体：
+     *   读盘侧经 `FindAssetByRequest()` 重新解析（表已失效 ⇒ 自然落空），
+     *   **上传侧的 `GpuUploadQueueTask::user_data` 则是壳体裸指针且不再解析**。
+     *   因此任何释放路径都不得销毁在途壳体（见 `TextureAssetTable::ReleaseAll()`）。
+     * - 关机顺序由 `TextureManager::Release()` 保证：先排空上传队列，再释放句柄表。
      */
     class TextureAsset : public hgl::MetaObject
     {
