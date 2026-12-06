@@ -4,6 +4,8 @@
 #include<hgl/graph/module/OffscreenSlotBands.h>
 #include<hgl/graph/render/RenderTargetDesc.h>
 #include<hgl/graph/asset/RenderTargetAsset.h>
+#include<hgl/core/GenerationalSlotMap.h>
+#include<hgl/core/ResourceBorrow.h>
 #include<memory>
 #include<vector>
 
@@ -17,6 +19,13 @@ class OffscreenRenderTarget;
 struct RenderTargetData;
 
 class RenderTargetManager;
+
+/// 离屏目标身份表：载荷是目标对象本身，管理器是唯一物理所有者。
+using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,IRenderTarget>;
+
+/// 目标借用：借用期内即便显式 Destroy，也会被拒绝（不改变任何状态），
+/// 因此借用方手里的载荷在整个租约期内恒有效。
+using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,IRenderTarget>;
 
 /**
  * RenderTarget 的 RAII 句柄
@@ -63,6 +72,7 @@ public:
     {
         AnsiString       name;
         IRenderTarget    *rt=nullptr;
+        RenderTargetHandle handle;                                        ///<代际身份（槽表载荷 = rt 本身）
         RenderTargetDesc desc;
         uint32_t         slot_base  = OffscreenSlotBands::kInvalidBase;  ///<本 RT 占用的数据槽带起点
         uint32_t         slot_count = 0;                                 ///<带内槽数（Destroy 归还用）
@@ -71,6 +81,13 @@ public:
 private:
 
     std::vector<RenderTargetEntry> registry;
+
+    /// 目标身份表：**唯一物理所有者**。载荷就是 `IRenderTarget*`，
+    /// 槽位身份在创建时发放，`Destroy` 时先失效再物理回收。
+    ///
+    /// 为什么需要它：此前目标只有裸指针 + 独占 unique_ptr，消费方无法判定
+    /// 「我手里的指针还指向同一个目标吗」，resize/重建后同址复用会静默画错。
+    RenderTargetSlotMap target_slots;
 
     /// 离屏 RT 的 per-frame 数据槽带分配器（主帧槽之上整带分配，见 RenderOptions.h）。
     /// first-fit 分配 + `Destroy` 归还 ⇒ 带随 RT 生命周期回收（历史只增游标让 CSM
@@ -154,7 +171,38 @@ public: // 生命周期
     bool Resize(IRenderTarget *rt,const uint32_t width,const uint32_t height);
 
     /// 销毁并注销指定的 RenderTarget（幂等；未登记者返回 false）
+    ///
+    /// 语义（rh4-target-owner）：
+    /// - **仍有借用未归还 ⇒ 整体拒绝，任何状态都不变**（身份仍有效、设备资源不动）。
+    ///   借用方手里的载荷在整个租约期内恒有效，不需要靠 pin。
+    /// - 无借用 ⇒ 先让身份失效（此后任何句柄解析失败），再静默设备并回收。
+    /// - 失败（在飞无法静默）⇒ 返回 false，登记与身份保持不变，可重试。
     bool Destroy(IRenderTarget *rt);
+
+    /// 目标 → 身份；不在本管理器内返回无效句柄。
+    RenderTargetHandle HandleOf(const IRenderTarget *rt) const { return target_slots.FindHandle(rt); }
+
+    bool IsHandleAlive(const RenderTargetHandle handle) const { return target_slots.IsAlive(handle); }
+
+    /// 诊断用无租约解析（计入 unleased_peek 统计）：不得跨帧持有返回值。
+    IRenderTarget *ResolveForDiagnostics(const RenderTargetHandle handle)
+    {
+        return handle.IsValid() ? target_slots.PeekForDiagnostics(handle) : nullptr;
+    }
+
+    /// 生产解析入口：拿到带租约的借用。借用期内 `Destroy` 一律被拒绝，载荷恒有效。
+    RenderTargetBorrow BorrowRenderTarget(const RenderTargetHandle handle)
+    {
+        return RenderTargetBorrow::Borrow(target_slots, handle);
+    }
+
+    /// 取走「借用已全部归还」的推迟载荷并销毁（帧边界调用）。
+    void DrainDeferredTargets();
+
+    uint32 GetLiveIdentityCount() const
+    {
+        return static_cast<uint32>(target_slots.GetStats().live_count);
+    }
 
     /// 当前仍存活（未销毁）的 RT 数量，用于泄漏追踪
     uint32_t GetAliveCount()const{return static_cast<uint32_t>(registry.size());}

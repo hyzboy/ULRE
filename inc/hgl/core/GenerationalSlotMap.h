@@ -627,6 +627,9 @@ namespace hgl
 
         uint32 BorrowedSlotCount() const noexcept { return store->BorrowedSlotCount(); }
 
+        /// 指定身份的未归还借用数（0 = 未被借用/身份无效）。不改变任何状态。
+        uint32 BorrowCountOf(const Handle handle) const noexcept { return store->BorrowCountOf(handle); }
+
         /// 三态释放：可区分「已交出」「因借用推迟」「失败且未变」。
         ReleaseResult ReleaseSlot(const Handle handle, Payload *&out_payload) noexcept
         {

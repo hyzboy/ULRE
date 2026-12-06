@@ -35,6 +35,11 @@ RenderTargetManager::RenderTargetManager(GraphicsContext *gc,RenderTargetObserve
     rp_manager=rpm;
     target_observer=observer;
 
+    // 目标身份表绑定独立注册域：管理器重建后旧句柄必然解析失败，而不是在同址新表里
+    // 静默命中另一个目标（rh4-target-owner）。
+    target_slots.BindDomain(
+        GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::RenderTarget)));
+
     // 离屏 RT 的 per-frame 数据槽带由 slot_bands 分配（带空间 = [HGL_FRAME_SLOT_MAIN,
     // HGL_FRAME_SLOT_TOTAL)，见 OffscreenSlotBands.h）；Destroy 归还 ⇒ 带随 RT 生命周期回收。
     // 回设到 GraphicsContext：其余 manager 由 module_manager->GetOrCreate 创建并
@@ -80,10 +85,18 @@ void RenderTargetDeleter::operator()(IRenderTarget *rt)const
     if(!rt)
         return;
 
-    if(manager)
-        manager->Destroy(rt);
-    else
+    if(!manager)
+    {
         delete rt;      // Manager 不可达时的兜底
+        return;
+    }
+
+    // Destroy 会拒绝「仍有借用」与「设备静默失败」两种情况。租约在这里交出
+    // 独占权，已经没有第二次机会表达「我还要它」，所以失败必须可见：
+    // 目标仍登记在管理器里（身份也仍有效），由管理器在关闭时统一回收或报泄漏。
+    if(!manager->Destroy(rt))
+        GLogError(u8"[RenderTargetLease] 目标析构未被受理（借用未归还或设备未静默）："
+                  u8"对象仍由 RenderTargetManager 登记，不会在此销毁");
 }
 
 bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,FramebufferInfo &fbi)
@@ -326,6 +339,18 @@ OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserv
         entry.rt         = rt;
         entry.slot_base  = band_base;
         entry.slot_count = slots;
+
+        // 身份发放是登记的一部分：发放失败则不登记、不留半成品（带由 band_guard 归还，
+        // 目标对象在此销毁）。
+        entry.handle = target_slots.Acquire(rt);
+
+        if(!entry.handle.IsValid())
+        {
+            GLogError("[RenderTargetManager] %s: 目标身份分配失败，创建回滚", name.c_str());
+            delete rt;
+            return(nullptr);
+        }
+
         registry.push_back(entry);
 
         band_guard.Dismiss();   // 带的所有权移交 registry（由 Destroy 归还）
@@ -520,6 +545,16 @@ bool RenderTargetManager::Resize(IRenderTarget *rt,const uint32_t width,const ui
         if(entry.rt != rt)
             continue;
 
+        // 借用中不得重建：Rebuild 会替换附件纹理，借用方手里的 GetColorTexture()
+        // 结果会立刻失效。与 Destroy 同口径 —— 拒绝而不改变状态。
+        if(entry.handle.IsValid() && target_slots.BorrowCountOf(entry.handle) != 0)
+        {
+            GLogWarning("[RenderTargetManager] 拒绝重建正在被借用的目标 %s（borrow=%u）",
+                        entry.name.c_str(),
+                        target_slots.BorrowCountOf(entry.handle));
+            return false;
+        }
+
         if(!entry.desc.resizable)
             return(false);
 
@@ -556,6 +591,20 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
         if(it->rt != rt)
             continue;
 
+        // 借用中 ⇒ 整体拒绝：身份与设备资源都不动。
+        //
+        // 为什么不是「先让身份失效再推迟销毁」：目标没有第二份所有权记录，一旦身份
+        // 失效而销毁又因借用没能完成，调用方再也无法按句柄表达「我还要这个目标」。
+        // 拒绝销毁、等借用归还后重试，是唯一可判定且不留残废状态的语义
+        // （与管线不同：管线是可重建的派生资源）。
+        if(it->handle.IsValid() && target_slots.BorrowCountOf(it->handle) != 0)
+        {
+            GLogWarning("[RenderTargetManager] 拒绝销毁正在被借用的目标 %s（borrow=%u）",
+                        it->name.c_str(),
+                        target_slots.BorrowCountOf(it->handle));
+            return false;
+        }
+
         if(VulkanDevice *device=rt->GetDevice())
         {
             /* R3-D（§4.6）：与 RT 自身析构同一口径 —— 销毁前的设备级静默走 RunRawQueueOp，
@@ -570,6 +619,27 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
             {
                 GLogError("[RenderTargetManager] Cannot destroy in-use target %s (WaitIdle result=%d)",
                           it->name.c_str(),(int)idle);
+                return false;
+            }
+        }
+
+        // 设备已静默 ⇒ 现在让身份失效。此后再无句柄能解析到这个目标。
+        if(it->handle.IsValid())
+        {
+            IRenderTarget *released = nullptr;
+
+            const RenderTargetSlotMap::ReleaseResult release_result =
+                target_slots.ReleaseSlot(it->handle, released);
+
+            it->handle = RenderTargetHandle();
+
+            if(release_result == RenderTargetSlotMap::ReleaseResult::DeferredUses)
+            {
+                // 借用检查与释放之间被抢到借用（拥有者线程之外的误用）。
+                // 身份已失效，不能物理销毁：保留登记，等借用归还后由
+                // DrainDeferredTargets 回收。
+                GLogError("[RenderTargetManager] 目标 %s 在销毁过程中出现新借用，推迟回收",
+                          it->name.c_str());
                 return false;
             }
         }
@@ -615,23 +685,129 @@ IRenderTarget *RenderTargetManager::Find(const AnsiString &name)const
 
 void RenderTargetManager::Release()
 {
-    // 统一回收所有仍登记的 RT（GraphModuleManager 销毁前调用）
-    for(RenderTargetEntry &entry : registry)
+    // 统一回收所有仍登记的 RT（GraphModuleManager 销毁前调用）。
+    //
+    // 必须逐条走 Destroy：它会归还数据槽带、解绑并销毁附件纹理、让身份失效，
+    // 并且在设备未静默时拒绝销毁。旧写法直接 `delete entry.rt`，附件纹理与带
+    // 信息一起漏掉，也不等设备静默（在飞命令仍可能写这些附件）。
     {
-        if(entry.rt)
-        {
-            if(tex_manager)
-                tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(entry.name));
+        ValueArray<IRenderTarget *> snapshot;
 
-            delete entry.rt;
-        }
+        for (const RenderTargetEntry &entry : registry)
+            if (entry.rt)
+                snapshot.Add(entry.rt);
+
+        for (int i = 0; i < snapshot.GetCount(); ++i)
+            Destroy(snapshot[i]);
     }
 
-    registry.clear();
+    // 仍有登记 ⇒ 被借用（Destroy 拒绝）或走了推迟回收。关闭身份域并取走
+    // 无借用载荷；借用中的按 fail-closed 保留（宁可关停期泄漏，也不 UAF）。
+    if (!registry.empty())
+    {
+        RenderTargetSlotMap::CloseBlockers blockers;
 
-    // 全部 RT 已销毁 ⇒ 带记账整体归零（与逐条 ReleaseBand 等价；此处不走 Destroy，
-    // 若漏掉这行，Release 后管理器若被复用（理论上不会）会带着假占用的位图）
+        ValueArray<IRenderTarget *> leftover;
+        const RenderTargetSlotMap::CloseResult result =
+            target_slots.TryCloseAndTakeAlive(leftover, nullptr, &blockers);
+
+        for (int i = 0; i < leftover.GetCount(); ++i)
+        {
+            IRenderTarget *rt = leftover[i];
+
+            for (auto it = registry.begin(); it != registry.end(); ++it)
+            {
+                if (it->rt != rt)
+                    continue;
+
+                if (it->slot_base != OffscreenSlotBands::kInvalidBase && it->slot_count > 0)
+                    slot_bands.ReleaseBand(it->slot_base, it->slot_count);
+
+                if (tex_manager)
+                    tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
+
+                ValueArray<Texture2D *> attachments;
+
+                if (tex_manager)
+                {
+                    for (uint32_t c = 0; c < rt->GetColorCount(); ++c)
+                        if (Texture2D *texture = rt->GetColorTexture(c))
+                            attachments.Add(texture);
+                    if (Texture2D *texture = rt->GetDepthTexture())
+                        attachments.Add(texture);
+                }
+
+                registry.erase(it);
+                delete rt;
+
+                if (tex_manager)
+                    for (Texture2D *texture : attachments)
+                        tex_manager->Destory(texture);
+
+                break;
+            }
+        }
+
+        if (result == RenderTargetSlotMap::CloseResult::BlockedByUses)
+        {
+            GLogWarning("[RenderTargetManager] 关闭时仍有 %u 个目标借用未归还；"
+                        "剩余 %u 个目标按 fail-closed 保留（不 UAF，仅在关停期泄漏）",
+                        blockers.borrow_slots,
+                        static_cast<uint32>(registry.size()));
+        }
+
+        registry.clear();
+    }
+
+    // 借用已归还的推迟载荷：此时才可能真正回收。
+    DrainDeferredTargets();
+
+    // 全部 RT 已销毁 ⇒ 带记账整体归零（与逐条 ReleaseBand 等价；若漏掉这行，
+    // Release 后管理器若被复用（理论上不会）会带着假占用的位图）
     slot_bands.Reset();
+}
+
+void RenderTargetManager::DrainDeferredTargets()
+{
+    ValueArray<IRenderTarget *> pending;
+    target_slots.TakePendingReleased(pending);
+
+    for (int i = 0; i < pending.GetCount(); ++i)
+    {
+        IRenderTarget *rt = pending[i];
+
+        for (auto it = registry.begin(); it != registry.end(); ++it)
+        {
+            if (it->rt != rt)
+                continue;
+
+            if (it->slot_base != OffscreenSlotBands::kInvalidBase && it->slot_count > 0)
+                slot_bands.ReleaseBand(it->slot_base, it->slot_count);
+
+            if (tex_manager)
+                tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
+
+            ValueArray<Texture2D *> attachments;
+
+            if (tex_manager)
+            {
+                for (uint32_t c = 0; c < rt->GetColorCount(); ++c)
+                    if (Texture2D *texture = rt->GetColorTexture(c))
+                        attachments.Add(texture);
+                if (Texture2D *texture = rt->GetDepthTexture())
+                    attachments.Add(texture);
+            }
+
+            registry.erase(it);
+            delete rt;
+
+            if (tex_manager)
+                for (Texture2D *texture : attachments)
+                    tex_manager->Destory(texture);
+
+            break;
+        }
+    }
 }
 
 void RenderTargetManager::OnResize(const VkExtent2D &extent)
@@ -649,6 +825,13 @@ void RenderTargetManager::OnResize(const VkExtent2D &extent)
 
         if(!entry.desc.follow_window || !entry.desc.resizable)
             continue;
+
+        if(entry.handle.IsValid() && target_slots.BorrowCountOf(entry.handle) != 0)
+        {
+            GLogWarning("[RenderTargetManager] follow-window 目标 %s 正在被借用，跳过本次重建",
+                        entry.name.c_str());
+            continue;
+        }
 
         RenderTargetDesc desc = entry.desc;
 

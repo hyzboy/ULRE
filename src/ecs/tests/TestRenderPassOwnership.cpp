@@ -437,6 +437,51 @@ namespace
         Check(!map.IsAlive(h_kept) && !map.IsAlive(h_borrowed),
               "RP-8 关闭尝试后两个身份都必须失效");
     }
+
+    // ── RP-9 目标身份与借用契约（rh4-target-owner） ─────────────────────
+    void TestRenderTargetIdentityContract(const AnsiString &rt_hdr, const AnsiString &rt_cpp)
+    {
+        Check(strstr(rt_hdr.c_str(), "using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,IRenderTarget>") != nullptr,
+              "RP-9 目标管理持有代际身份表（载荷即目标对象）");
+        Check(strstr(rt_hdr.c_str(), "using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,IRenderTarget>") != nullptr,
+              "RP-9 暴露目标借用类型");
+        Check(strstr(rt_hdr.c_str(), "RenderTargetHandle handle;") != nullptr,
+              "RP-9 登记条目携带身份");
+        Check(strstr(rt_hdr.c_str(), "RenderTargetBorrow BorrowRenderTarget(") != nullptr,
+              "RP-9 暴露借用入口");
+        Check(strstr(rt_hdr.c_str(), "void DrainDeferredTargets();") != nullptr,
+              "RP-9 暴露推迟回收入口");
+
+        Check(SegmentContains(rt_cpp, "RenderTargetManager::RenderTargetManager(", "\n}",
+                              "target_slots.BindDomain("),
+              "RP-9 构造时绑定独立 RenderTarget 注册域");
+        Check(CountOccurrences(rt_cpp, "target_slots.Acquire(rt)") == 1,
+              "RP-9 唯一身份发放点");
+        Check(SegmentContains(rt_cpp, "if(!entry.handle.IsValid())", "return(nullptr);",
+                              "delete rt;"),
+              "RP-9 身份分配失败必须回滚本次创建");
+        Check(SegmentContains(rt_cpp, "bool RenderTargetManager::Destroy(", "\n}",
+                              "target_slots.BorrowCountOf(it->handle) != 0"),
+              "RP-9 借用中的目标必须整体拒绝销毁（不改状态）");
+        Check(SegmentContains(rt_cpp, "bool RenderTargetManager::Destroy(", "\n}",
+                              "target_slots.ReleaseSlot(it->handle, released)"),
+              "RP-9 销毁前先让身份失效");
+        Check(SegmentContains(rt_cpp, "bool RenderTargetManager::Resize(", "\n}",
+                              "target_slots.BorrowCountOf(entry.handle) != 0"),
+              "RP-9 借用中的目标必须拒绝重建（附件会被换掉）");
+        Check(!SegmentContains(rt_cpp, "void RenderTargetManager::Release()", "\n}",
+                               "delete entry.rt;"),
+              "RP-9 统一回收不得绕过 Destroy 直接 delete（会漏附件纹理与槽带）");
+        Check(SegmentContains(rt_cpp, "void RenderTargetManager::Release()", "\n}",
+                              "Destroy(snapshot[i]);"),
+              "RP-9 统一回收必须逐条走 Destroy");
+        Check(SegmentContains(rt_cpp, "void RenderTargetManager::Release()", "\n}",
+                              "target_slots.TryCloseAndTakeAlive(leftover, nullptr, &blockers)"),
+              "RP-9 关闭身份域必须用原子「关闭 + 移交」");
+        Check(SegmentContains(rt_cpp, "void RenderTargetDeleter::operator()(IRenderTarget *rt)const",
+                              "\n}", "GLogError("),
+              "RP-9 租约销毁失败必须可见（不得静默泄漏）");
+    }
 }//namespace
 
 int main(int, char **)
@@ -474,6 +519,18 @@ int main(int, char **)
 
     g_phase = 7; TestPipelineIndependentRelease(pass_hdr, pass_cpp);
     g_phase = 8; TestPassDestructorHandout(pass_cpp, pass_hdr);
+
+    AnsiString rt_hdr;
+    AnsiString rt_cpp;
+
+    if (!ReadSource(OS_TEXT("inc/hgl/graph/module/RenderTargetManager.h"), rt_hdr)
+        || !ReadSource(OS_TEXT("src/SceneGraph/module/RenderTargetManager.cpp"), rt_cpp))
+    {
+        GLogError(u8"TestRenderPassOwnership: 读取 RenderTargetManager 源文件失败");
+        return 9;
+    }
+
+    g_phase = 9; TestRenderTargetIdentityContract(rt_hdr, rt_cpp);
 
     if (g_failed == 0)
     {

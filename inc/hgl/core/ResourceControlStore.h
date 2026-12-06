@@ -777,6 +777,22 @@ namespace hgl
         bool HasOutstandingBorrows() const noexcept { return BorrowedSlotCount() != 0; }
 
         /**
+         * 指定身份当前未归还的借用数（0 = 未被借用，也包含「身份无效/已失效」）。
+         *
+         * 用途：所有者要在**不改变任何状态**的前提下判定「这条载荷能否物理销毁」。
+         * `ReleaseSlot` 只能事后告诉你 `DeferredUses`，而那时身份已经失效 —— 对
+         * 「借用中就该整体拒绝销毁」的语义（例如 RenderTarget 的 Destroy）来说太晚。
+         */
+        uint32 BorrowCountOf(const Handle handle) const noexcept
+        {
+            if (!handle.IsValid())
+                return 0;
+
+            const Slot *slot = ResolveSlot(handle);
+            return slot ? slot->borrow_count : 0;
+        }
+
+        /**
          * 让句柄立即失效并交出载荷。三态结论见 `SlotReleaseResult`。
          *
          * 失败（句柄无效 / 空闲表预留失败）时**资源仍 Alive、所有权不变**。
