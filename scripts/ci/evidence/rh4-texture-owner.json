@@ -2,7 +2,7 @@
   "task": "rh4-texture-owner",
   "kind": "implementation",
   "status": "done",
-  "commit": "bc2e1c0372ae328d00ef795ae46b408cf1975b5d",
+  "commit": "8d1712579c804cbe2ad07c8a4145fc5f0f7e56cd",
   "prerequisites": [
     {
       "id": "rh2-dependencies",
@@ -46,7 +46,7 @@
     },
     {
       "item": "异步上传在途与句柄释放联动：任务只持 task_id，ReleaseAll 后回调不触碰旧对象",
-      "evidence": "correction §28：upload_handles 索引 + TakeUploadHandle；句柄失效时回调销毁 target_texture 并记 warning，既不 UAF 也不泄漏",
+      "evidence": "correction §28：upload_handles 索引 + TakeUploadHandle；句柄失效时回调销毁 target_texture 并记 warning，既不 UAF 也不泄漏。§28.4 闭环：Discarded/Cancelled-Queued 清理前各恰好补发一次 on_complete（TestCancelledQueuedUploadNotifies 纯 CPU 钉死、TestDiscardedUploadNotifies 源码契约钉时刻序）；非完成态回调先 Destory(target_texture) 再 FailAsyncLoad（TestUploadCallbackReclaimsTarget）；MarkAsyncRequested 事务化（TestMarkAsyncRequestedTransactional）；红 128/8 → 绿 136/0",
       "status": "met"
     },
     {
@@ -56,10 +56,14 @@
     }
   ],
   "sources": [
-    "src/ecs/tests/TestTextureArraySpec.cpp",
-    "src/ecs/tests/TestPbrGridDataBlock.cpp",
-    "doc/resource-handle-r4-correction.md",
-    "doc/resource-handle-r4-texture-owner-census.md"
+    "inc/hgl/graph/module/GpuUploadQueue.h",
+    "inc/hgl/graph/module/TextureAssetTable.h",
+    "inc/hgl/graph/module/UploadTaskScheduler.h",
+    "src/SceneGraph/module/GpuUploadQueue.cpp",
+    "src/SceneGraph/module/TextureAssetTable.cpp",
+    "src/ecs/systems/render/streaming/TextureStreamingSystem.cpp",
+    "src/ecs/tests/TestTextureHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
   ],
   "tests": [
     {
@@ -68,7 +72,15 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
-      "notes": "Debug：111 项全部通过（T2 82 → T3c 102 → T4 111）"
+      "notes": "Debug：136 项全部通过（T2 82 → T3c 102 → T4 111 → T4 闭环 136；红态 128/8 见会话证据 t4-close-red-bridge-debug.log）"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：136 项全部通过（T4 闭环双配置验证）"
     },
     {
       "name": "TestMaterialTextureFallback",
@@ -156,8 +168,49 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
-      "notes": "Debug 真机热卸载压力：32 项全部通过，status=Closed lost=0，无存活对象",
+      "notes": "Debug 真机热卸载压力：32 项全部通过，status=Closed lost=0，无存活对象；T4 闭环后复跑仍 Passed",
       "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferUploadUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferUploadUsesGPU$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 真机：BufferToBuffer 上传支路在队列级终态回调改动后无回归",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestUploadTaskScheduler",
+      "command": "ctest --test-dir build -C Debug -R ^TestUploadTaskScheduler$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：调度器层回归（Cancel 契约注释与终态补发改动后）"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryAssetOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：几何资产所有权回归（几何支路 bool 适配层兼容新增终态回调）"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：几何退休路径回归"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：模型模板句柄生命周期邻近面回归"
     },
     {
       "name": "TestTextureHandleLifecycle",
@@ -165,7 +218,7 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
-      "notes": "bridge 配置（ULRE_ENABLE_DEBUG_BRIDGE=ON）：111 项全部通过"
+      "notes": "bridge 配置（ULRE_ENABLE_DEBUG_BRIDGE=ON）：136 项全部通过（T4 闭环红→绿主战场）"
     }
   ],
   "deliverables": [
@@ -176,14 +229,17 @@
     "inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h",
     "src/ecs/components/MaterialData.cpp",
     "src/ecs/systems/render/streaming/TextureStreamingSystem.cpp",
-    "src/ecs/tests/TestTextureHandleLifecycle.cpp"
+    "src/ecs/tests/TestTextureHandleLifecycle.cpp",
+    "inc/hgl/graph/module/GpuUploadQueue.h",
+    "src/SceneGraph/module/GpuUploadQueue.cpp",
+    "inc/hgl/graph/module/UploadTaskScheduler.h"
   ],
   "build": {
     "config": "build",
     "command": "cmake --build build --config Debug --target TestTextureHandleLifecycle",
     "exit_code": 0,
-    "verified_at": "2026-12-06T13:37:06",
-    "notes": "T5 提交后重建；另在 Debug/Release 双配置重建引擎（ULRE.SceneGraph / ULRE.ECS.Core / ULRE.ECS.Render / ULRE.WorldAssembly）与 5 个活跃示例，并在 build-bridge 重建 SceneGraph 与 TestTextureHandleLifecycle，全部 EXIT=0。已知无关阻塞：WasmCScriptHost_codegen MSB8066、src-evaluate 缺 sndfile.lib。"
+    "verified_at": "2026-12-06T14:40:28",
+    "notes": "T4 闭环提交（8d1712579）后重建 TestTextureHandleLifecycle EXIT=0；此前 Debug/Release/bridge 三配置均已重建并直跑 136 项全过，5 项 CPU 回归与 2 项有界 GPU 验证（--timeout 600）全过。已知无关阻塞：WasmCScriptHost_codegen MSB8066、src-evaluate 缺 sndfile.lib。"
   },
-  "notes": "T1–T5 分步落地：T1 表侧契约（6b05e2d4f/3c3bff7de）、T2 生产入口句柄化（0f631183a/76bb43d16）、T3a 材质与实体授权句柄化（ba713a75f）、T3b/T3d 核对（f5a2304a4/a274e75cc）、T3c 请求号反查（77ec15e6e）、T4 上传任务只持 task_id（ab7a073d4）、T5 收口（bc2e1c037）。本地既有失败不属本节点：TestCSMIncrementalPass（示例作者流程契约，EXIT=27）与 TestMultiMaterialModelTemplate（EntityManager 路径 SEGFAULT），与 T2 记录一致。"
+  "notes": "T1–T5 分步落地：T1 表侧契约（6b05e2d4f/3c3bff7de）、T2 生产入口句柄化（0f631183a/76bb43d16）、T3a 材质与实体授权句柄化（ba713a75f）、T3b/T3d 核对（f5a2304a4/a274e75cc）、T3c 请求号反查（77ec15e6e）、T4 上传任务只持 task_id（ab7a073d4）、T5 收口（bc2e1c037）、T4 验收闭环（8d1712579：终态回调补发、事务性读盘索引、非完成态目标纹理回收、OrderAfter 窗口钳制；correction §28.4）。取消/丢弃/失败统一收敛 LoadFailed 不自动重试。本地既有失败不属本节点：TestCSMIncrementalPass（示例作者流程契约，EXIT=27）与 TestMultiMaterialModelTemplate（EntityManager 路径 SEGFAULT），与 T2 记录一致。"
 }
