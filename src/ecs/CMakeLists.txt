@@ -1879,6 +1879,15 @@ if(BUILD_TESTING)
         TestComputePipelineOwnership
         PROPERTIES LABELS "ecs;resource_handle;compute" TIMEOUT 60)
 
+    # rh4-text-font：字体聚合体的借用保活与租约所有权（读源码做契约校验 + 真实字体行为）
+    add_test(
+        NAME TestTextRectLayout
+        COMMAND TestTextRectLayout
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextRectLayout
+        PROPERTIES LABELS "ecs;resource_handle;font" TIMEOUT 120)
+
     # rh4-material-textures：材质纹理只存句柄（读源码做契约校验 + 无设备行为）
     add_test(
         NAME TestMaterialTextureHandles

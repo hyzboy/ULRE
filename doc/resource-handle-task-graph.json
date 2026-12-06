@@ -430,7 +430,8 @@
         "rh4-font-owner",
         "rh4-texture-owner",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-shader-program",

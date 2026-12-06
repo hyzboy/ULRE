@@ -1,0 +1,153 @@
+{
+  "task": "rh4-text-font",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "5b25108961f727be5106e3a165b719d399f6869c",
+  "prerequisites": [
+    {
+      "id": "rh2-release-context",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-release-context.json",
+      "commit": "ddff7d38d"
+    },
+    {
+      "id": "rh4-font-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-font-owner.json"
+    },
+    {
+      "id": "rh4-texture-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-texture-owner.json",
+      "commit": "8d1712579c804cbe2ad07c8a4145fc5f0f7e56cd"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "聚合体只持跨帧身份：FontSource 不缓存任何 FontDataSource 裸指针，default 与各 UnicodeBlock 都存 FontHandle",
+      "evidence": "inc/hgl/graph/font/FontSource.h 的 FontSource 成员为 FontHandle default_handle、UnorderedMap<UnicodeBlock,FontHandle> source_map、mutable FontHandle active_handle + mutable FontSourceBorrow active_borrow，没有 FontDataSource * 成员（非缓存路径单独由 adopted_direct + AdoptDirectSourceTag 表达）；src/SceneGraph/font/FontSource.cpp 的 GetFontDataSource 解析出的目标也是 FontHandle，再经 BorrowFontSource 取指针",
+      "status": "met"
+    },
+    {
+      "item": "存活期语义：聚合体存活期间数据源不可回收（缓存关闭必须被借用阻塞），不依赖调用方自觉或 RefCount 兜底",
+      "evidence": "FontSource::FontSource(FontHandle) 构造即 active_borrow = BorrowFontSource(default_handle) 并保持到析构；TestFontSourceOwnership 新增 F4 用真实字体（微软雅黑 32）断言：聚合体存活时 CloseFontSourceCache 返回 BlockedByUses 且 blockers.borrow_slots >= 1；聚合体销毁后同一调用返回 Closed 且 GetFontSourceCount() == 0",
+      "status": "met"
+    },
+    {
+      "item": "热路径不逐字符借用：同一数据源的连续字符查询复用同一借用，仅在源切换时重新借用",
+      "evidence": "FontSource::GetFontDataSource 先算目标 FontHandle，再判断 if(target == active_handle && active_borrow) 直接返回 active_borrow.Get()，否则才重建借用；注释明确「典型文本只用 1~2 个源，切换次数与字符数无关」。选择单缓存借用的原因也写在 FontSource 类注释里：ResourceBorrow 可移动不可拷贝，无法放进要求平凡拷贝的 ValueArray",
+      "status": "met"
+    },
+    {
+      "item": "所有权显式化：Create* 返回租约并删除裸指针签名；删除聚合体即归还借用并销毁对象",
+      "evidence": "FontSource.h 定义 FontSourceLease（不可拷贝、可移动、析构 delete、Get/Release/operator->），CreateFontSource/CreateCJKFontSource 返回 FontSourceLease；FontDataSourceManage.cpp 改走 AcquireFontSourceHandle 身份入口后 new FontSource(handle)；TestTextRectLayout 与 8 个 example（10 处）全部改为 FontSourceLease 且构建通过",
+      "status": "met"
+    },
+    {
+      "item": "非缓存数据源路径有明确且互斥的表达，不与缓存来源混淆",
+      "evidence": "新增 FontSource(FontDataSource *adopted, AdoptDirectSourceTag)：仅用于示例/调试直接构造的 MonoBitmap 源，由聚合体接管并在析构时 delete；TextDrawMonoBitmap 与 ProfOverlaySystem 都改用该 tag 构造并持租约（ProfOverlaySystem 顺带消除此前的永久泄漏）",
+      "status": "met"
+    },
+    {
+      "item": "组件侧契约写清：TextComponent 不拥有聚合体，所有者必须比组件活得久",
+      "evidence": "inc/hgl/ecs/components/TextComponent.h 的 font_source 成员注释声明「不拥有：所有权在创建方持有的 graph::FontSourceLease 上」，并给出推荐持有者（TextRenderPipeline 的 resources 或场景资源）",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/font/FontSource.h",
+    "src/SceneGraph/font/FontSource.cpp",
+    "src/SceneGraph/font/FontDataSourceManage.cpp",
+    "inc/hgl/ecs/components/TextComponent.h",
+    "inc/hgl/ecs/support/debug/ProfOverlaySystem.h",
+    "src/ecs/support/debug/ProfOverlaySystem.cpp",
+    "src/ecs/tests/TestFontSourceOwnership.cpp",
+    "src/ecs/tests/TestTextRectLayout.cpp",
+    "example/2D/Hierarchy2DShowcase.cpp",
+    "example/2D/Sprite2DShowcase.cpp",
+    "example/Text/DrawMultiLineText.cpp",
+    "example/Text/MultiFontSource.cpp",
+    "example/Text/SDFTextEffects.cpp",
+    "example/Text/TextDraw.cpp",
+    "example/Text/TextRectLayout.cpp",
+    "example/Text/TextVertical.cpp",
+    "example/Text/TextDrawMonoBitmap.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestFontSourceOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestFontSourceOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：F1 身份/借用推迟、F2 缓存契约、F3 头文件契约、F4 聚合体借用保活（真实字体，实际执行未跳过）"
+    },
+    {
+      "name": "TestTextRectLayout",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextRectLayout$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：真实字体排版回归（Measure/BreakLines/光标定位），验证聚合体改造后 GetCLA/GetCharHeight 路径"
+    },
+    {
+      "name": "TestFontSourceOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestFontSourceOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过"
+    },
+    {
+      "name": "TestTextRectLayout",
+      "command": "ctest --test-dir build -C Release -R ^TestTextRectLayout$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：排版回归全部通过"
+    },
+    {
+      "name": "TestFontSourceOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestFontSourceOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 FontSource.h / TextComponent.h 改动后的第二配置验证"
+    },
+    {
+      "name": "TestTextRectLayout",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextRectLayout$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge：排版回归第二配置通过"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/font/FontSource.h",
+    "src/SceneGraph/font/FontSource.cpp",
+    "src/SceneGraph/font/FontDataSourceManage.cpp",
+    "inc/hgl/ecs/components/TextComponent.h",
+    "inc/hgl/ecs/support/debug/ProfOverlaySystem.h",
+    "src/ecs/support/debug/ProfOverlaySystem.cpp",
+    "src/ecs/tests/TestFontSourceOwnership.cpp",
+    "src/ecs/tests/TestTextRectLayout.cpp",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestFontSourceOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T21:10:59",
+    "notes": "提交 5b2510896 后重建 EXIT=0。另：9 个受影响示例（TextDraw / TextVertical / MultiFontSource / SDFTextEffects / TextRectLayout / DrawMultiLineText / TextDrawMonoBitmap / Sprite2DShowcase / Hierarchy2DShowcase）Debug 全部构建通过；ULRE.SceneGraph 与 ULRE.ECS.Render 在 build Debug/Release 与 build-bridge Debug 三配置构建通过。"
+  },
+  "notes": "本节点按会话前置 B0.3 的定稿实施，同时修掉三处真实缺陷：(1) 聚合体只持裸 FontDataSource*，其 RefAcquire/RefRelease 不进入槽表借用计数，缓存关闭看到的是「没人借」；(2) CreateFontSource/CreateCJKFontSource 返回裸指针而全仓没有任何 delete FontSource，聚合体永久泄漏（ProfOverlaySystem 亦如此）；(3) 一旦有人 delete，RefCount 就从防御变成唯一防线。改法：聚合体只存 FontHandle，构造即借用 default 并保持到析构（关闭返回 BlockedByUses 成为客观事实）；热路径只缓存一个 active_borrow 按源切换重建（ResourceBorrow 不可拷贝，放不进 ValueArray）；新增 FontSourceLease 取代裸指针返回；非缓存的 MonoBitmap 源用 AdoptDirectSourceTag 明确表达并与缓存来源互斥。与 B0.3 的偏差已记录在 correction §53.3：新增 adopted 路径、RefCount 降级为纯防御。未覆盖：TileFont/TextRenderPipeline 仍以非拥有 FontSource* 使用（契约已写入 TextComponent 注释）；字体数据源的物理回收时序验证归 rh7-font-retire；ProfOverlay 的 MonoBitmapFont 路径不走缓存，按 D5 单独处理。"
+}
