@@ -1,0 +1,189 @@
+{
+  "task": "rh4-texture-owner",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "bc2e1c0372ae328d00ef795ae46b408cf1975b5d",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-registry-commit.json",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "逻辑资产与 GPU image 版本区分：表登记成功即得句柄，ReleaseAll 后旧句柄确定性失效",
+      "evidence": "correction §25/§26：TextureAssetTable 的 assets/handles 严格同序；TestTextureHandleLifecycle 断言 ReleaseAll 后 ResolveAsset 返回 nullptr、快照为空",
+      "status": "met"
+    },
+    {
+      "item": "纹理创建/替换/ReleaseAll 一致：登记失败不留半登记、不留无句柄对象",
+      "evidence": "correction §25.2/§26：RegisterAsset 两阶段登记，失败所有权退回调用方；用例断言失败入口返回无效句柄且 GetAssetCount 不增",
+      "status": "met"
+    },
+    {
+      "item": "生产入口句柄化：管理器 5 个工厂返回 TextureHandle，删除暴露拥有容器的 GetTextureAssets",
+      "evidence": "correction §25.1/§25.2：72→82 断言，11 条 static_assert 钉住入口返回类型；GetTextureAssetHandles/GetTextureAssetCount 取代 GetTextureAssets",
+      "status": "met"
+    },
+    {
+      "item": "材质/精灵/流式/关卡消费端借用化，材质记录不再存裸 TextureAsset*",
+      "evidence": "correction §26/§27/§29：RecipeTextureBinding 与 MaterialTextureAuthoringResource 只存句柄，Borrow(textures) 现场解析，解析失败 fail-closed；全仓无跨帧裸字段",
+      "status": "met"
+    },
+    {
+      "item": "异步上传在途与句柄释放联动：任务只持 task_id，ReleaseAll 后回调不触碰旧对象",
+      "evidence": "correction §28：upload_handles 索引 + TakeUploadHandle；句柄失效时回调销毁 target_texture 并记 warning，既不 UAF 也不泄漏",
+      "status": "met"
+    },
+    {
+      "item": "高代际/多管理器与跨表句柄 fail-closed",
+      "evidence": "correction §26.2/§27.3：TestMaterialTextureFallback 新增跨表句柄用例（另一管理器签发的句柄在本表解析为 nullptr）；表析构 CloseDomain 后旧句柄解析失败",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestTextureArraySpec.cpp",
+    "src/ecs/tests/TestPbrGridDataBlock.cpp",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-r4-texture-owner-census.md"
+  ],
+  "tests": [
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：111 项全部通过（T2 82 → T3c 102 → T4 111）"
+    },
+    {
+      "name": "TestMaterialTextureFallback",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialTextureFallback$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：必需纹理就绪判据（经真实 TextureManager 造句柄 + 跨表句柄 fail-closed）"
+    },
+    {
+      "name": "TestMaterialTextureConfiguration",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialTextureConfiguration$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：mipmap 句柄身份唯一性"
+    },
+    {
+      "name": "TestMaterialRecipeFile",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRecipeFile$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：配方解析与聚合就绪度"
+    },
+    {
+      "name": "TestMaterialDataReferenceSet",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialDataReferenceSet$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：材质数据行引用面回归"
+    },
+    {
+      "name": "TestRenderStrategyTable",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderStrategyTable$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：配方/投影策略表回归"
+    },
+    {
+      "name": "TestPrimitiveAssetFile",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveAssetFile$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：图元资产配方绑定"
+    },
+    {
+      "name": "TestLevelFile",
+      "command": "ctest --test-dir build -C Debug -R ^TestLevelFile$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：关卡装配纹理"
+    },
+    {
+      "name": "TestModelStreamingSystem",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelStreamingSystem$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：流式系统邻近面"
+    },
+    {
+      "name": "TestTextureArraySpec",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureArraySpec$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：过期示例契约修正后转通过（T2 时为失败）"
+    },
+    {
+      "name": "TestPbrGridDataBlock",
+      "command": "ctest --test-dir build -C Debug -R ^TestPbrGridDataBlock$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：过期示例契约修正后转通过（T2 时为失败）"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug 真机热卸载压力：32 项全部通过，status=Closed lost=0，无存活对象",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge 配置（ULRE_ENABLE_DEBUG_BRIDGE=ON）：111 项全部通过"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/TextureAssetTable.h",
+    "src/SceneGraph/module/TextureAssetTable.cpp",
+    "inc/hgl/graph/module/TextureManager.h",
+    "src/SceneGraph/module/TextureManager.cpp",
+    "inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h",
+    "src/ecs/components/MaterialData.cpp",
+    "src/ecs/systems/render/streaming/TextureStreamingSystem.cpp",
+    "src/ecs/tests/TestTextureHandleLifecycle.cpp"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTextureHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T13:37:06",
+    "notes": "T5 提交后重建；另在 Debug/Release 双配置重建引擎（ULRE.SceneGraph / ULRE.ECS.Core / ULRE.ECS.Render / ULRE.WorldAssembly）与 5 个活跃示例，并在 build-bridge 重建 SceneGraph 与 TestTextureHandleLifecycle，全部 EXIT=0。已知无关阻塞：WasmCScriptHost_codegen MSB8066、src-evaluate 缺 sndfile.lib。"
+  },
+  "notes": "T1–T5 分步落地：T1 表侧契约（6b05e2d4f/3c3bff7de）、T2 生产入口句柄化（0f631183a/76bb43d16）、T3a 材质与实体授权句柄化（ba713a75f）、T3b/T3d 核对（f5a2304a4/a274e75cc）、T3c 请求号反查（77ec15e6e）、T4 上传任务只持 task_id（ab7a073d4）、T5 收口（bc2e1c037）。本地既有失败不属本节点：TestCSMIncrementalPass（示例作者流程契约，EXIT=27）与 TestMultiMaterialModelTemplate（EntityManager 路径 SEGFAULT），与 T2 记录一致。"
+}
