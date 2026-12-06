@@ -1,0 +1,522 @@
+// 资源遥测生产注销点逐项验收（交接评审④，纯 CPU，无需设备）
+//
+// 评审④指出：行为测试只覆盖了 ModelAssetRegistry，其余新增注销点的真实销毁、
+// 跨上下文与地址复用尚未逐项验证。本测试把每个生产发布者都走一遍
+// 「登记 → 发布 → 销毁 → 注销 → 再刷新安全」：
+//
+//   PL1  TextureAssetTable       表侧工厂登记即发布；析构注销；帧边界不再重读旧表
+//   PL2  MaterialRecipeRegistry  配方登记连带纹理表发布（2 行）；反复创建/销毁
+//                                超过发布者表容量（64）不得产生拒绝
+//   PL3  GeometryAssetRegistry   两阶段登记即发布；析构注销
+//   PL4  PrimitiveAssetRegistry  装配失败不得泄漏发布者（运行时）+ 注销/发布点
+//                                顺序（源码契约；几何创建设备绑定，CPU 无法装配）
+//   PL5  跨上下文                同类两表销毁其一不影响另一行；跨类销毁互不影响
+//   PL6  地址复用                同一地址 placement-new 重建，旧行不得复活，
+//                                新发布必须按新行登记
+//   PL7  源码契约                GlobalSSBOBufferRegistry / RenderPass（设备绑定，
+//                                CPU 无法实例化）钉住「注销先于槽表失效」顺序
+//
+// ModelAssetRegistry 已由 TestModelAssetOwnership 的 RL 用例覆盖（100 轮创建/销毁），
+// 此处不重复。
+//
+// 限制记录：GlobalSSBOBufferRegistry 构造函数私有（friend GraphModuleManager），
+// RenderPass 析构需要 vkDestroyRenderPass，PrimitiveAssetRegistry 的装配链需要
+// 绑定设备创建几何 —— 三者无法在 CPU 测试中真实发布/销毁，只能以源码契约钉住
+// 注销点与顺序（图元另加失败路径运行时检查）；真机验收留给 GPU 交接。
+//
+// 运行要求：工作目录为仓库根（PL4 的 builtin 解析读 res/geo/presets/，
+// PL7 读生产源码），ctest 注册已提供 WORKING_DIRECTORY。
+
+#include <hgl/graph/module/TextureAssetTable.h>
+#include <hgl/graph/module/TextureManager.h>
+#include <hgl/graph/asset/GeometryAsset.h>
+#include <hgl/graph/asset/GeometryAssetRegistry.h>
+#include <hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include <hgl/graph/asset/PrimitiveAssetSpec.h>
+#include <hgl/graph/geo/VKGeometry.h>
+#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/core/ResourceTelemetryLedger.h>
+#include <hgl/io/FileInputStream.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+#include <hgl/type/String.h>
+
+#include <new>      // placement-new：PL6 地址复用（栈缓冲重建，不是堆管理）
+#include <cstring>  // strstr：PL7 源码契约
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace
+{
+    int g_failed = 0;
+    int g_passed = 0;
+
+    bool Check(bool condition, const char *message)
+    {
+        if (condition)
+        {
+            ++g_passed;
+            return true;
+        }
+
+        ++g_failed;
+        GLogError(u8"[FAIL] %s", message);
+        return false;
+    }
+
+    bool ReadSource(const OSString &path, AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream fis(path);
+
+        if (!fis || fis->GetSize() <= 0)
+            return false;
+
+        char  chunk[4096];
+        int64 got;
+
+        while ((got = fis->Read(chunk, static_cast<int64>(sizeof(chunk)))) > 0)
+            out_text.Strcat(chunk, static_cast<int>(got));
+
+        return true;
+    }
+
+    bool SegmentContains(const AnsiString &src, const char *begin_needle,
+                         const char *end_needle, const char *needle)
+    {
+        const char *begin = strstr(src.c_str(), begin_needle);
+        if (!begin)
+            return false;
+
+        const char *end = strstr(begin, end_needle);
+        if (!end)
+            return false;
+
+        const AnsiString segment(begin, static_cast<int>(end - begin));
+        return strstr(segment.c_str(), needle) != nullptr;
+    }
+
+    /// 段内顺序契约：first 必须出现在 second 之前（两者都须在段内）。
+    bool SegmentOrdered(const AnsiString &src, const char *begin_needle,
+                        const char *end_needle, const char *first, const char *second)
+    {
+        const char *begin = strstr(src.c_str(), begin_needle);
+        if (!begin)
+            return false;
+
+        const char *end = strstr(begin, end_needle);
+        if (!end)
+            return false;
+
+        const AnsiString segment(begin, static_cast<int>(end - begin));
+        const char *a = strstr(segment.c_str(), first);
+        const char *b = strstr(segment.c_str(), second);
+
+        return a && b && a < b;
+    }
+
+    int CountOccurrences(const AnsiString &src, const char *needle)
+    {
+        const int   len = static_cast<int>(strlen(needle));
+        const char *p   = src.c_str();
+        int         n   = 0;
+
+        while (p && (p = strstr(p, needle)) != nullptr)
+        {
+            ++n;
+            p += len;
+        }
+
+        return n;
+    }
+
+    // 与 TestMaterialRecipeHandleLifecycle 的 R1 同一份最小合法配方（CPU 可登记）。
+    constexpr char kOwnerRecipe[] =
+        "schema = 1\n"
+        "name = \"Owner.Base\"\n"
+        "domain = \"UnlitTexture\"\n"
+        "\n"
+        "[render_state]\n"
+        "alpha_cutoff = 0.5\n"
+        "\n"
+        "[[textures]]\n"
+        "name = \"base_color\"\n"
+        "asset = \"res/image/owner.Tex2D\"\n"
+        "layer = 2\n";
+
+    bool RegisterOwnerRecipe(mtl::MaterialRecipeRegistry &registry, TextureManager &tm)
+    {
+        return registry.RegisterRecipeSource(OS_TEXT("pl-owner-test"),
+                                             kOwnerRecipe,
+                                             static_cast<int>(strlen(kOwnerRecipe)),
+                                             &tm);
+    }
+
+    class TestGeometry : public Geometry
+    {
+    public:
+        explicit TestGeometry(const char *name)
+            : Geometry(AnsiString(name), nullptr) {}
+    };
+
+    /// 与生产 RegisterAsset 同一套两阶段登记（参照 TestGeometryAssetOwnership）。
+    bool RegisterTestGeometry(GeometryAssetRegistry &registry, const char *name)
+    {
+        GeometryAsset *asset = new GeometryAsset(&registry, nullptr, nullptr);
+        TestGeometry  *geo   = new TestGeometry(name);
+
+        if (asset->CommitAsyncGeometry(geo) != GeometryCommit::Committed)
+        {
+            delete asset;
+            return false;
+        }
+
+        if (!registry.RegisterOwnedAsset(asset))
+        {
+            delete asset;
+            return false;
+        }
+
+        return true;
+    }
+
+    // ── PL1：TextureAssetTable ────────────────────────────────────────────
+    void TestTextureTableLifetime()
+    {
+        auto &ledger = GetResourceTelemetryLedger();
+        ledger.Reset();
+
+        {
+            TextureAssetTable table(nullptr);
+            const TextureHandle handle =
+                table.GetOrCreateRenderTarget(OS_TEXT("PL1Rt"), OS_TEXT("color"));
+
+            if (!Check(handle.IsValid(), "PL1 前置：无设备也能登记 RenderTarget 句柄"))
+                return;
+
+            Check(1 == ledger.GetPublisherCount(), "PL1 登记后账本必须恰有一个发布者");
+
+            ledger.RefreshAll();
+            Check(1 == ledger.GetRefreshablePublisherCount(), "PL1 帧边界必须能重读该发布者");
+        }
+
+        Check(0 == ledger.GetPublisherCount(), "PL1 表析构后发布者必须注销");
+
+        ledger.RefreshAll();   // 若残留悬垂行，这一步会按旧地址重读已释放内存
+        Check(0 == ledger.GetRefreshablePublisherCount(), "PL1 析构后帧边界不得再重读旧表");
+        Check(0 == ledger.GetPublishRejected(), "PL1 正常登记不得产生拒绝");
+    }
+
+    // ── PL2：MaterialRecipeRegistry（含发布者表耗尽回归）─────────────────
+    void TestRecipeRegistryLifetime()
+    {
+        auto &ledger = GetResourceTelemetryLedger();
+        ledger.Reset();
+
+        {
+            TextureManager tm(nullptr);
+            mtl::MaterialRecipeRegistry registry;
+
+            if (!Check(RegisterOwnerRecipe(registry, tm), "PL2 前置：配方注册必须成功"))
+                return;
+
+            // 配方登记连带在 TextureManager 的表里创建纹理资产 ⇒ 两行发布者。
+            Check(2 == ledger.GetPublisherCount(), "PL2 配方与纹理表必须各登记一行发布者");
+
+            ledger.RefreshAll();
+            Check(2 == ledger.GetRefreshablePublisherCount(), "PL2 帧边界必须能重读两行");
+
+            tm.Release();
+        }
+
+        Check(0 == ledger.GetPublisherCount(), "PL2 配方注册器与纹理管理器析构后必须全部注销");
+        ledger.RefreshAll();
+        Check(0 == ledger.GetRefreshablePublisherCount(), "PL2 析构后帧边界不得再重读旧表");
+
+        // 反复创建/销毁超过发布者表容量（kMaxPublishers=64）：
+        // 若注销缺失，表会被占满，后续发布开始被拒绝。
+        for (int i = 0; i < 80; ++i)
+        {
+            TextureManager tm(nullptr);
+            mtl::MaterialRecipeRegistry registry;
+            RegisterOwnerRecipe(registry, tm);
+            tm.Release();
+        }
+
+        Check(0 == ledger.GetPublisherCount(), "PL2 反复创建/销毁后不得残留发布者");
+        Check(0 == ledger.GetPublishRejected(), "PL2 反复创建/销毁不得耗尽发布者表");
+
+        ledger.RefreshAll();
+        Check(0 == ledger.GetRefreshablePublisherCount(), "PL2 耗尽回归后帧边界必须干净");
+    }
+
+    // ── PL3：GeometryAssetRegistry ────────────────────────────────────────
+    void TestGeometryRegistryLifetime()
+    {
+        auto &ledger = GetResourceTelemetryLedger();
+        ledger.Reset();
+
+        {
+            GeometryAssetRegistry registry;
+
+            if (!Check(RegisterTestGeometry(registry, "pl3"), "PL3 前置：几何资产必须登记成功"))
+                return;
+
+            Check(1 == ledger.GetPublisherCount(), "PL3 登记后账本必须恰有一个发布者");
+
+            ledger.RefreshAll();
+            Check(1 == ledger.GetRefreshablePublisherCount(), "PL3 帧边界必须能重读该发布者");
+        }
+
+        Check(0 == ledger.GetPublisherCount(), "PL3 注册器析构后发布者必须注销");
+        ledger.RefreshAll();
+        Check(0 == ledger.GetRefreshablePublisherCount(), "PL3 析构后帧边界不得再重读旧表");
+        Check(0 == ledger.GetPublishRejected(), "PL3 正常登记不得产生拒绝");
+    }
+
+    // ── PL4：PrimitiveAssetRegistry 失败路径卫生 + 源码契约 ───────────────
+    //
+    // 装配链（BuildEntry → GetOrLoadURI）的几何创建设备绑定，CPU 无法真实发布
+    // 图元行。这里验证两件事：
+    //   1. 运行时：装配失败不得泄漏发布者（发布点若被挪到几何解析之前即红）；
+    //   2. 源码契约：析构注销先于槽表关域，发布点在身份提交之后。
+    // 真机装配验收留给 GPU 交接。
+    void TestPrimitiveChainLifetime()
+    {
+        auto &ledger = GetResourceTelemetryLedger();
+        ledger.Reset();
+
+        {
+            GeometryAssetRegistry geo;
+            TextureManager tm(nullptr);
+            mtl::MaterialRecipeRegistry recipes;
+
+            if (!Check(RegisterOwnerRecipe(recipes, tm), "PL4 前置：配方注册必须成功"))
+                return;
+
+            PrimitiveAssetRegistry prims;
+            prims.SetSources(&geo, &recipes);
+
+            PrimitiveAssetSpec spec;
+            spec.schema        = 1;
+            spec.name          = "Telemetry.Primitive";
+            spec.geometry_path = OS_TEXT("geo:builtin:cube");
+            spec.recipe_name   = "Owner.Base";
+
+            const auto before = ledger.GetPublisherCount();
+
+            // 无设备 ⇒ 几何解析必须失败 ⇒ 装配必须失败。
+            PrimitiveAsset *prim = prims.GetOrCreate(spec);
+            Check(prim == nullptr, "PL4 无设备装配必须失败（几何创建设备绑定）");
+
+            // 失败路径不得泄漏发布者：计数与装配前一致（配方 + 纹理表）。
+            Check(before == ledger.GetPublisherCount(), "PL4 装配失败不得泄漏发布者");
+            Check(0 == ledger.GetPublishRejected(), "PL4 装配失败不得产生发布拒绝");
+
+            tm.Release();
+        }
+
+        Check(0 == ledger.GetPublisherCount(), "PL4 全链销毁后发布者必须全部注销");
+        ledger.RefreshAll();
+        Check(0 == ledger.GetRefreshablePublisherCount(), "PL4 销毁后帧边界必须干净");
+
+        AnsiString prim_cpp;
+
+        if (!ReadSource(OS_TEXT("src/SceneGraph/asset/PrimitiveAssetRegistry.cpp"), prim_cpp))
+        {
+            Check(false, "PL4 源码契约：必须能读到 PrimitiveAssetRegistry.cpp");
+            return;
+        }
+
+        Check(SegmentOrdered(prim_cpp,
+                             "PrimitiveAssetRegistry::~PrimitiveAssetRegistry()",
+                             "PrimitiveAssetRegistry::Entry *PrimitiveAssetRegistry::FindEntry",
+                             "GetResourceTelemetryLedger().Unpublish(this)",
+                             "slot_map.CloseDomain()"),
+              "PL4 析构必须先注销发布者再关闭槽表域");
+        Check(SegmentOrdered(prim_cpp,
+                             "PrimitiveAssetRegistry::Entry *PrimitiveAssetRegistry::BuildEntry",
+                             "void PrimitiveAssetRegistry::Clear()",
+                             "const PrimitiveHandle handle=tx.Commit();",
+                             "GetResourceTelemetryLedger().Publish(this, slot_map"),
+              "PL4 发布点必须在身份提交之后");
+    }
+
+    // ── PL5：跨上下文独立性 ───────────────────────────────────────────────
+    void TestCrossContextIndependence()
+    {
+        auto &ledger = GetResourceTelemetryLedger();
+        ledger.Reset();
+
+        {
+            GeometryAssetRegistry outer;
+
+            if (!Check(RegisterTestGeometry(outer, "pl5-outer"), "PL5 前置：外层几何登记"))
+                return;
+
+            Check(1 == ledger.GetPublisherCount(), "PL5 外层登记后恰有一行");
+
+            {
+                GeometryAssetRegistry inner;
+
+                if (!Check(RegisterTestGeometry(inner, "pl5-inner"), "PL5 前置：内层几何登记"))
+                    return;
+
+                Check(2 == ledger.GetPublisherCount(), "PL5 同类两表必须各占一行");
+            }
+
+            Check(1 == ledger.GetPublisherCount(), "PL5 销毁内层表不得注销外层发布者");
+
+            ledger.RefreshAll();
+            Check(1 == ledger.GetRefreshablePublisherCount(), "PL5 帧边界只重读幸存表");
+            Check(1u == outer.GetHandleStats().live_count, "PL5 幸存表的身份必须不受影响");
+        }
+
+        Check(0 == ledger.GetPublisherCount(), "PL5 外层销毁后必须归零");
+
+        // 跨类：销毁纹理表不得影响几何注册器的行。
+        {
+            GeometryAssetRegistry geo;
+
+            if (!Check(RegisterTestGeometry(geo, "pl5-cross"), "PL5 前置：跨类几何登记"))
+                return;
+
+            {
+                TextureAssetTable tex(nullptr);
+                tex.GetOrCreateRenderTarget(OS_TEXT("PL5Rt"), OS_TEXT("color"));
+                Check(2 == ledger.GetPublisherCount(), "PL5 跨类两表必须各占一行");
+            }
+
+            Check(1 == ledger.GetPublisherCount(), "PL5 跨类销毁不得互相影响");
+            ledger.RefreshAll();
+            Check(1 == ledger.GetRefreshablePublisherCount(), "PL5 跨类销毁后帧边界只读幸存行");
+        }
+
+        Check(0 == ledger.GetPublisherCount(), "PL5 跨类用例结束后必须归零");
+    }
+
+    // ── PL6：地址复用 ─────────────────────────────────────────────────────
+    //
+    // 账本按 owner 地址索引发布者行。若析构不注销，同一地址重建的新注册器会
+    // 「复活」旧行：发布被当成更新，帧边界按旧域/旧代际重读。这里用 placement-new
+    // 强制两次构造落在同一地址，验证旧行确实被移除、新发布按新行登记。
+    void TestAddressReuse()
+    {
+        auto &ledger = GetResourceTelemetryLedger();
+        ledger.Reset();
+
+        alignas(GeometryAssetRegistry) unsigned char storage[sizeof(GeometryAssetRegistry)];
+
+        GeometryAssetRegistry *first = new (storage) GeometryAssetRegistry();
+
+        if (!Check(RegisterTestGeometry(*first, "pl6-a"), "PL6 前置：第一次构造登记"))
+        {
+            first->~GeometryAssetRegistry();
+            return;
+        }
+
+        Check(1 == ledger.GetPublisherCount(), "PL6 第一次发布必须登记一行");
+
+        first->~GeometryAssetRegistry();
+        Check(0 == ledger.GetPublisherCount(), "PL6 析构后旧行必须注销");
+
+        GeometryAssetRegistry *second = new (storage) GeometryAssetRegistry();
+
+        Check(static_cast<void *>(first) == static_cast<void *>(second),
+              "PL6 前置：重建必须落在同一地址");
+        Check(0 == ledger.GetPublisherCount(), "PL6 同地址重建不得复活旧行");
+
+        if (!Check(RegisterTestGeometry(*second, "pl6-b"), "PL6 前置：第二次构造登记"))
+        {
+            second->~GeometryAssetRegistry();
+            return;
+        }
+
+        Check(1 == ledger.GetPublisherCount(), "PL6 新表发布必须按新行登记");
+
+        ledger.RefreshAll();
+        Check(1 == ledger.GetRefreshablePublisherCount(), "PL6 帧边界必须重读新行");
+        Check(1u == second->GetHandleStats().live_count, "PL6 重读必须只见新表的一条身份");
+
+        second->~GeometryAssetRegistry();
+        Check(0 == ledger.GetPublisherCount(), "PL6 第二次析构后必须归零");
+
+        ledger.RefreshAll();
+        Check(0 == ledger.GetRefreshablePublisherCount(), "PL6 结束后帧边界必须干净");
+    }
+
+    // ── PL7：设备绑定发布者的源码契约 ─────────────────────────────────────
+    //
+    // GlobalSSBOBufferRegistry（构造函数私有，friend GraphModuleManager）与
+    // RenderPass（析构调用 vkDestroyRenderPass）无法在 CPU 测试中实例化。
+    // 这里钉住注销点存在性与「注销先于槽表失效」的顺序；真机验收留给 GPU 交接。
+    void TestDeviceBoundSourceContracts()
+    {
+        AnsiString ssbo_cpp, ssbo_hdr, rp_cpp;
+
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"), ssbo_cpp)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), ssbo_hdr)
+            || !ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), rp_cpp))
+        {
+            Check(false, "PL7 源码契约：必须能读到两个设备绑定发布者的源码");
+            return;
+        }
+
+        // GlobalSSBOBufferRegistry：析构与 Release 各注销一次（幂等），且先于槽表失效。
+        Check(CountOccurrences(ssbo_cpp, "GetResourceTelemetryLedger().Unpublish(this)") == 2,
+              "PL7 SSBO 析构与 Release 必须各注销一次");
+        Check(SegmentOrdered(ssbo_cpp,
+                             "GlobalSSBOBufferRegistry::~GlobalSSBOBufferRegistry()",
+                             "uint64_t GlobalSSBOBufferRegistry::NextInstanceGeneration()",
+                             "GetResourceTelemetryLedger().Unpublish(this)",
+                             "model_template_slots.CloseDomain()"),
+              "PL7 SSBO 析构必须先注销发布者再关闭槽表域");
+        Check(SegmentOrdered(ssbo_cpp,
+                             "void GlobalSSBOBufferRegistry::Release()",
+                             "bool GlobalSSBOBufferRegistry::CreatePool",
+                             "GetResourceTelemetryLedger().Unpublish(this)",
+                             "model_template_slots.InvalidateAll()"),
+              "PL7 SSBO Release 必须先注销发布者再失效槽表");
+        Check(CountOccurrences(ssbo_hdr, "GetResourceTelemetryLedger().Publish(this, model_template_slots") == 2,
+              "PL7 SSBO 两个发布点必须都推送模板槽表");
+
+        // RenderPass：析构里最后一次 Publish（live 归零）之后立即注销，再销毁 Vk 对象。
+        Check(CountOccurrences(rp_cpp, "GetResourceTelemetryLedger().Unpublish(this)") == 1,
+              "PL7 通道只在析构注销一次发布者");
+        Check(SegmentOrdered(rp_cpp,
+                             "RenderPass::~RenderPass()",
+                             "Pipeline *RenderPass::CreatePipeline",
+                             "GetResourceTelemetryLedger().Publish(this, pipeline_slots",
+                             "GetResourceTelemetryLedger().Unpublish(this)"),
+              "PL7 通道析构必须先推送终态再注销发布者");
+        Check(SegmentOrdered(rp_cpp,
+                             "RenderPass::~RenderPass()",
+                             "Pipeline *RenderPass::CreatePipeline",
+                             "GetResourceTelemetryLedger().Unpublish(this)",
+                             "vkDestroyRenderPass"),
+              "PL7 通道注销必须先于 VkRenderPass 销毁");
+    }
+}//namespace
+
+int main(int, char **)
+{
+    hgl::logger::InitLogger(OS_TEXT("TestResourceTelemetryProductionLifetime"));
+
+    TestTextureTableLifetime();
+    TestRecipeRegistryLifetime();
+    TestGeometryRegistryLifetime();
+    TestPrimitiveChainLifetime();
+    TestCrossContextIndependence();
+    TestAddressReuse();
+    TestDeviceBoundSourceContracts();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestResourceTelemetryProductionLifetime: %d 项通过, %d 项失败 ===",
+                  g_passed, g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestResourceTelemetryProductionLifetime: %d 项全部通过 ===", g_passed);
+    return 0;
+}

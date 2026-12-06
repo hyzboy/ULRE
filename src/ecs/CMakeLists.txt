@@ -817,6 +817,9 @@ if(ULRE_ENABLE_DEBUG_BRIDGE)
     add_ulre_unit_test(TestResourceTelemetryJson tests/TestResourceTelemetryJson.cpp LIBS ULRE.Vulkan)
 endif()
 
+# 资源遥测生产注销点（交接评审④）：真实销毁/跨上下文/地址复用，纯 CPU。
+add_ecs_test(TestResourceTelemetryProductionLifetime tests/TestResourceTelemetryProductionLifetime.cpp)
+
 # 材质数据块资产层：三种文件形态 → 同一句柄、坏输入留在表里、无设备上传软失败。
 add_ecs_test(TestMaterialDataBlockAsset tests/TestMaterialDataBlockAsset.cpp)
 
@@ -1455,6 +1458,15 @@ if(BUILD_TESTING)
             TestResourceTelemetryJson
             PROPERTIES LABELS "ecs;resource_handle;telemetry;debug_bridge" TIMEOUT 60)
     endif()
+
+    # 资源遥测生产注销点（交接评审④）：builtin 预设与源码契约需要仓库根作为工作目录。
+    add_test(
+        NAME TestResourceTelemetryProductionLifetime
+        COMMAND TestResourceTelemetryProductionLifetime
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestResourceTelemetryProductionLifetime
+        PROPERTIES LABELS "ecs;resource_handle;telemetry;lifecycle" TIMEOUT 120)
 
     add_test(
         NAME TestMaterialDataBlockAsset
