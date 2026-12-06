@@ -1,0 +1,102 @@
+{
+  "task": "rh5-bindless-slots",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "20ffacd4646ac7289a171a197b3629985b49b444",
+  "prerequisites": [
+    {
+      "id": "rh4-material-textures",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-material-textures.json"
+    },
+    {
+      "id": "rh4-sampler-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-sampler-refs.json"
+    },
+    {
+      "id": "rh5-range-allocations",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-range-allocations.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "同一槽不得被发两次：重复退休与重复回收都必须被拒绝",
+      "evidence": "BindlessSlotAllocator::Retire 只接受 Live 状态的槽，对 Reserved 与 Retiring 一律返回 false 且不入退休表；Reclaim 只把「已到期且仍处于 Retiring」的槽读回空闲表，已回到 Empty 的槽不再交回。SB-3 断言重复 Reclaim 返回 0 条、空闲表不再增长；SB-2 断言重复 Retire 被拒且退休表只有一条记录",
+      "status": "met"
+    },
+    {
+      "item": "状态转移必须严格单向 Reserved → Live → Retiring → Empty",
+      "evidence": "MarkLive 只接受 Reserved（重复标记、标记 Retiring/Empty 均拒绝）；Retire 只接受 Live（Reserved 上传未完成时不得退休）；Reclaim 只处理 Retiring。SB-2 逐条断言：刚分配 IsLive 为假、Reserved 直接退休被拒、Reserved 标活允许、重复 MarkLive 被拒、Live 退休允许、Retiring 不得再标活",
+      "status": "met"
+    },
+    {
+      "item": "分配语义与容量不变：编号从 1 起、耗尽返回 0、高水位等于容量",
+      "evidence": "SB-1 连续分配得到 1..8192 且无重复，超出容量返回 0，高水位等于容量；GetCapacity/GetHighWaterMark 语义未变，Allocate 仍是空闲表优先复用",
+      "status": "met"
+    },
+    {
+      "item": "回收后的槽优先复用，且复用不影响在飞槽的身份",
+      "evidence": "SB-3 断言到期回收一条后该槽在下一次 Allocate 被优先取回、复用瞬间空闲表为空、同一 handle 不会同时出现在两处；新增 GetState/IsLive/GetFreeCount/GetRetiringCount 供诊断读取，均为只读查询不推进状态",
+      "status": "met"
+    },
+    {
+      "item": "生产调用点无需改动即满足收紧后的契约",
+      "evidence": "VKBindlessTextureManager 的调用顺序是 Allocate → MarkLive → Retire → Reclaim，每一步都发生在上一状态成立之后，与严格状态机一致；本次未修改任何生产调用点（提交只触及 VKBindlessSlotAllocator.h、测试、CMake 与文档）",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKBindlessSlotAllocator.h",
+    "src/ecs/tests/TestBindlessSlotAllocator.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestBindlessSlotAllocator",
+      "command": "ctest --test-dir build -C Debug -R ^TestBindlessSlotAllocator$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：SB-1 容量与编号、SB-2 状态机（含重复退休拒绝）、SB-3 回收与复用（含重复回收不交回）三组断言全部通过；纯 CPU，无 GPU 依赖"
+    },
+    {
+      "name": "TestBindlessSlotAllocator",
+      "command": "ctest --test-dir build -C Release -R ^TestBindlessSlotAllocator$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集全部通过，确认状态拒绝逻辑没有依赖 Debug 断言宏"
+    },
+    {
+      "name": "TestBindlessSlotAllocator",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBindlessSlotAllocator$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 VKBindlessSlotAllocator.h 改动后的第二配置验证；该测试此前只有可执行目标没有 add_test，本次补注册后在此配置首次可被 ctest 选中"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/VKBindlessSlotAllocator.h",
+    "src/ecs/tests/TestBindlessSlotAllocator.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBindlessSlotAllocator",
+    "exit_code": 0,
+    "verified_at": "2026-12-06T21:53:17",
+    "notes": "提交 20ffacd46 之后重建 EXIT=0；build Debug、build Release、build-bridge Debug 三套 ctest 均 1/1 通过。"
+  },
+  "notes": "本节点只收口槽分配器自身的状态机，不涉及描述符写回与帧同步：bindless 重注册只换描述符内容、不销毁在飞句柄这件事归 rh5-material-runtime，描述符集/缓冲重建的帧同步归 rh6-* 系列。缺陷根因是三个转移都不校验当前状态，其中重复退休 + 到期回收会让同一槽号被发给两个纹理，而 bindless 槽号就是 shader 数组下标，症状是静默采错图而不是崩溃，故按「状态机严格单向」而不是「补 if 兜底」修。"
+}
