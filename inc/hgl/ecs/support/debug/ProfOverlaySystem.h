@@ -2,6 +2,7 @@
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/type/String.h>
+#include<hgl/graph/font/FontSource.h>
 
 #include<vector>
 
@@ -72,7 +73,7 @@ namespace hgl
         private:
             std::vector<Line> lines;                   ///< 行池（Size = kMaxLines）
             graph::MonoBitmapFontSource * data_source = nullptr;
-            graph::FontSource     * font_source  = nullptr;
+            graph::FontSourceLease font_source;   ///< 租约：接管非缓存点阵数据源，随系统销毁
             bool   active  = false;                    ///< 已完成懒初始化
             bool   failed  = false;                    ///< 初始化失败 ⇒ 永久停用
             uint64_t window_t0    = 0;                 ///< 窗口起点（GetUptimeUs）

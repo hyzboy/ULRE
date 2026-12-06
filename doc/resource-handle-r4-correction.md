@@ -3243,3 +3243,65 @@ using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
 | Debug | `ctest --test-dir build -C Debug -R ^TestMaterialTextureHandles$` | 1/1 通过 |
 | Release | 同目标 Release | 1/1 通过 |
 | bridge | `ctest --test-dir build-bridge -C Debug -R ^TestMaterialTextureHandles$` | 1/1 通过 |
+
+## 53. rh4-text-font：聚合体只持身份，所有权改为租约
+
+### 53.1 缺陷
+
+`FontSource`（聚合体）此前：
+- 只持裸 `FontDataSource*`（default + 每个 UnicodeBlock），靠 `RefAcquire/RefRelease`
+  登记引用 —— 这些引用**不进入槽表借用计数**，所以缓存关闭看到的是「没人借」；
+- `CreateFontSource()` / `CreateCJKFontSource()` 返回 `new FontSource(...)` 的裸指针，
+  而**全仓没有任何 `delete FontSource`** ⇒ 聚合体永久泄漏；
+- 一旦有人开始 delete，`RefCount` 就从「防御」变成「唯一防线」，跨域重建仍会出错。
+
+### 53.2 改动（按 B0.3 定稿）
+
+| 项 | 实现 |
+|---|---|
+| 身份 | `FontSource` 只持 `FontHandle`（default + 每块），不缓存任何数据源裸指针 |
+| 保活 | 构造即 `BorrowFontSource(default)` 并保持到析构 ⇒ 聚合体存活期间缓存关闭返回 `BlockedByUses`（客观事实，不靠自觉） |
+| 热路径 | 缓存**一个** `active_borrow`，按当前使用源切换时重新借用；典型文本只用 1~2 个源，切换次数与字符数无关 |
+| 所有权 | 新增 `FontSourceLease`（不可拷贝、可移动、析构即释放）；`Create*` 返回它，**删除**裸指针签名 |
+| 非缓存源 | 新增 `FontSource(FontDataSource*, AdoptDirectSourceTag)`：示例/调试用的直接构造数据源由聚合体接管并在析构时销毁 |
+| 组件契约 | `TextComponent::font_source` 保持不拥有，头部注释写明「所有者必须比组件活得久」 |
+
+### 53.3 与 B0.3 的偏差（已核实，记录在案）
+
+B0.3 D2 原写「持 `ValueArray<FontHandle>` + 单个缓存借用」，未说明非缓存源与热路径细节；
+本次补充两点：
+
+1. **`AdoptDirectSourceTag` 路径**：`TextDrawMonoBitmap` 与 `ProfOverlaySystem` 直接构造
+   `MonoBitmapFontSource`/`MonoBitmapFont`，它们**不在**缓存里、没有句柄。强行为它们造
+   身份等于把非资源对象塞进注册域；改为「聚合体独占并在析构时销毁」，用 tag 明确区分，
+   避免与缓存来源混淆。
+2. **`RefAcquire/RefRelease` 不再参与正确性**：聚合体的存活改由借用保证（构造即借
+   default），因此关闭/单条释放只以借用计数为准；`268e1ec05` 的 `RefCount` 普查保留为
+   防御层（对非缓存路径无意义，对缓存路径恒 0）。
+
+### 53.4 迁移点
+
+- `FontDataSourceManage`：`CreateFontSource` / `CreateCJKFontSource` 改走身份入口并返回租约；
+- 示例 8 个文件共 10 处（`2D/Hierarchy2DShowcase`、`2D/Sprite2DShowcase`、
+  `Text/DrawMultiLineText`、`Text/MultiFontSource`×3、`Text/SDFTextEffects`、`Text/TextDraw`、
+  `Text/TextRectLayout`、`Text/TextVertical`）改为 `FontSourceLease`；
+  `TextRectLayout` / `Hierarchy2DShowcase` 的成员由裸指针改为租约，传组件时用 `.Get()`；
+- `TextDrawMonoBitmap` 改 `FontSourceLease` + `AdoptDirectSourceTag`；
+- `ProfOverlaySystem` 的 `font_source` 成员改租约（顺带消除它此前的永久泄漏）；
+- `TestTextRectLayout` 改用租约。
+
+### 53.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestFontSourceOwnership$` | 1/1 通过（含新增 F4） |
+| Debug | `ctest --test-dir build -C Debug -R ^TestTextRectLayout$` | 1/1 通过（真实字体排版） |
+| Release | 同上两目标 | 1/1 + 1/1 通过 |
+| bridge | 同上两目标（`build-bridge` Debug） | 1/1 + 1/1 通过 |
+| 示例构建 | `TextDraw` / `TextVertical` / `MultiFontSource` / `SDFTextEffects` / `TextRectLayout` / `DrawMultiLineText` / `TextDrawMonoBitmap` / `Sprite2DShowcase` / `Hierarchy2DShowcase` | 全部构建通过 |
+| 模块构建 | `ULRE.SceneGraph` / `ULRE.ECS.Render`（Debug、Release、bridge） | 通过 |
+
+新增 **F4**（`TestFontSourceOwnership`，真实字体 `微软雅黑` 32）：聚合体存活时
+`CloseFontSourceCache()` 必须返回 `BlockedByUses` 且 `borrow_slots >= 1`；聚合体销毁后
+同一调用返回 `Closed` 且 `GetFontSourceCount() == 0`。若运行环境无该字体，测试显式记录
+跳过原因而不是假装通过（本机实际执行，`TestTextRectLayout` 同样依赖该字体且通过）。

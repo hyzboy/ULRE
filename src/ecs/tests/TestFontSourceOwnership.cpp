@@ -17,6 +17,7 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/graph/font/FontSource.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/io/FileInputStream.h>
@@ -231,6 +232,39 @@ namespace
         Check(strstr(hdr.c_str(), "DrainFontSourceDestroy();") != nullptr,
               "F3 暴露推迟销毁收割入口");
     }
+    // ── F4 聚合体借用保活（行为，真实字体） ─────────────────────────────
+    // 回归：聚合体只持句柄、不持裸指针后，「聚合体活着 ⇒ 数据源不可回收」必须由
+    // **槽表借用计数**保证，而不是靠调用方自觉或 RefCount 兜底。
+    void TestAggregateHoldsBorrow()
+    {
+        using namespace hgl::graph;
+
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr uint32_t       kSize = 32;
+
+        FontSourceLease source = CreateFontSource(kFont, kSize);
+
+        if (!source)
+        {
+            // 字体不可用（无字体文件的运行环境）：不能假装通过，明确记为跳过原因。
+            GLogWarning(u8"F4 跳过：本机无法创建测试字体（%ls %u）", kFont, kSize);
+            return;
+        }
+
+        Check(source->GetCharHeight() > 0, "F4 聚合体必须读到缺省源高度（借用成功）");
+
+        FontSourceSlotMap::CloseBlockers blockers;
+        Check(FontSourceSlotMap::CloseResult::BlockedByUses == CloseFontSourceCache(&blockers),
+              "F4 聚合体存活时关闭缓存必须被借用阻塞");
+        Check(blockers.borrow_slots >= 1, "F4 阻塞必须归因到借用槽数");
+
+        // 聚合体销毁 ⇒ 借用归还 ⇒ 关闭成功且载荷被销毁
+        source = FontSourceLease();
+
+        Check(FontSourceSlotMap::CloseResult::Closed == CloseFontSourceCache(&blockers),
+              "F4 聚合体销毁后关闭必须成功");
+        Check(0 == GetFontSourceCount(), "F4 关闭后缓存不得再有存活数据源");
+    }
 }//namespace
 
 int main(int, char **)
@@ -248,6 +282,7 @@ int main(int, char **)
     g_phase = 1; TestIdentityBorrowDeferral();
     g_phase = 2; TestCacheSourceContract(cpp);
     g_phase = 3; TestHeaderContract(hdr);
+    g_phase = 4; TestAggregateHoldsBorrow();
 
     if (g_failed == 0)
     {

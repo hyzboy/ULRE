@@ -1,4 +1,4 @@
-﻿// 矩形(RECT)排版回归测试：折行 / 对齐 / 截断 / 纯测量 / TextComponent 接口。
+// 矩形(RECT)排版回归测试：折行 / 对齐 / 截断 / 纯测量 / TextComponent 接口。
 //
 // 只走 CPU 路径（MeasureTextLayout + 组件 setter），不建 Vulkan 设备、不碰字形图集，
 // 因此可在 CI 或本地控制台直接跑：退出码 0 表示全部通过。
@@ -37,7 +37,7 @@ int main(int argc,char **argv)
     (void)argc;
     (void)argv;
 
-    FontSource *fs=CreateFontSource(TEST_FONT,TEST_SIZE);
+    FontSourceLease fs = CreateFontSource(TEST_FONT,TEST_SIZE);
 
     if(!fs)
     {

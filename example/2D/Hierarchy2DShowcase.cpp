@@ -1,4 +1,4 @@
-﻿// Hierarchy2DShowcase —— 2D World 层级管理基础框架演示
+// Hierarchy2DShowcase —— 2D World 层级管理基础框架演示
 //
 // 覆盖点：
 //   1) Transform2D 父子级联：旋转根节点，子/孙文本随动（TextRenderPipeline bridge 同步世界坐标）
@@ -25,7 +25,7 @@ class Hierarchy2DShowcaseApp:public WorkObject
 private:
 
     ECSContext *    world       = nullptr;
-    FontSource *    font        = nullptr;
+    FontSourceLease     font;
 
     // 演示句柄（实体由 world 持有，指针稳定）
     Transform2DComponent *  root_t2     = nullptr;  // 旋转根
@@ -59,7 +59,7 @@ private:
         layer->SetLayer(layer_id, order);
 
         tc->SetText(content);
-        tc->SetFontSource(font);
+        tc->SetFontSource(font.Get());
 
         hgl::graph::layout::CharStyle cs{};
         cs.text_color = color;

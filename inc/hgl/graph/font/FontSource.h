@@ -132,15 +132,90 @@ namespace hgl::graph
 
     FontDataSource *AcquireFontDataSource(const Font &f);
 
+    // ── 字体数据源身份表 / 借用（rh4-font-owner）──────────────────────────
+    // 定义必须早于 `FontSource`：聚合体只持句柄，并缓存一个借用。
+
+    /// 字体数据源身份表：载荷是缓存里的数据源本体（`ResourceKind::Font`）。
+    using FontSourceSlotMap = GenerationalSlotMap<FontSourceTag,FontDataSource>;
+
+    /// 字体数据源借用：借用期内即使关闭缓存也不会提前析构已借出的数据源。
+    using FontSourceBorrow = ResourceBorrow<FontSourceTag,FontDataSource>;
+
+    class FontSource;
+
+    /**
+     * 字体聚合体所有权租约（rh4-text-font / B0.3 D4）。
+     *
+     * 为什么不是裸指针：`CreateFontSource` 返回 `new FontSource(...)`，而全仓没有任何
+     * `delete FontSource` —— 聚合体永久泄漏；同时它替数据源登记的引用成了缓存唯一的
+     * 存活判据。改成租约后所有权唯一且可判定。
+     *
+     * 语义：不可拷贝、可移动；析构即释放；`Get()/operator->` 交给调用方**非拥有**指针，
+     * 与 `TextComponent::font_source`（不拥有）对齐。
+     */
+    class FontSourceLease
+    {
+        FontSource *source = nullptr;
+
+    public:
+
+        FontSourceLease() = default;
+        explicit FontSourceLease(FontSource *s) : source(s) {}
+        ~FontSourceLease();
+
+        FontSourceLease(const FontSourceLease &) = delete;
+        FontSourceLease &operator=(const FontSourceLease &) = delete;
+
+        FontSourceLease(FontSourceLease &&other) noexcept : source(other.source)
+        {
+            other.source = nullptr;
+        }
+
+        FontSourceLease &operator=(FontSourceLease &&other) noexcept;
+
+        FontSource *Get() const { return source; }
+        FontSource *operator->() const { return source; }
+        operator FontSource *() const { return source; }
+
+        explicit operator bool() const { return source != nullptr; }
+
+        /// 交出所有权（调用方负责销毁）
+        FontSource *Release()
+        {
+            FontSource *s = source;
+            source = nullptr;
+            return s;
+        }
+    };
+
+    /// 「本对象独占一个**非缓存**数据源」的标记（示例直接构造 MonoBitmapFont 时使用）。
+    struct AdoptDirectSourceTag {};
+
     /**
     * 统一字体数据源
+    *
+    * 所有权模型（rh-text-font）：
+    * - 缓存来源：只持 `FontHandle`（跨帧身份），**不缓存裸指针**；使用时经
+    *   `BorrowFontSource` 取借用。构造时即借用 default 源并保持到析构 ⇒
+    *   聚合体存活期间该数据源不可被缓存回收（关闭返回 BlockedByUses）。
+    * - 非缓存来源（`AdoptDirectSourceTag`）：仅用于示例/测试直接构造的数据源，
+    *   由本对象独占并在析构时销毁。
+    *
+    * 为什么只缓存**一个**借用：`ResourceBorrow` 可移动不可拷贝，放不进
+    * `ValueArray`（要求平凡拷贝）；而逐字符借用会进入排版热路径。
+    * 因此按「当前使用源」缓存一个借用，源切换时才重新借用。
     */
     class FontSource
     {
         using FontSourcePointer=FontDataSource *;
 
-        FontDataSource *default_source;
-        UnorderedMap<UnicodeBlock,FontSourcePointer> source_map;
+        FontHandle default_handle;                                  ///<缺省源身份（无效 ⇒ 见 adopted_direct）
+        FontDataSource *adopted_direct = nullptr;                    ///<非缓存、本对象独占的源
+        UnorderedMap<UnicodeBlock,FontHandle> source_map;            ///<块 → 身份
+
+        /// 当前缓存的借用（源切换时替换）；借用失败 ⇒ 不指向任何对象
+        mutable FontHandle        active_handle;
+        mutable FontSourceBorrow  active_borrow;
 
         std::vector<UnicodeBlock> key_array_cache;    ///<source_map 键数组缓存：GetFontDataSource 逐字符调用，避免每次现取键数组堆分配
         bool keys_cache_dirty = true;                 ///<键集合增删后置脏，下次查询时重建缓存
@@ -153,19 +228,19 @@ namespace hgl::graph
 
         FontDataSource *GetFontDataSource(const u32char &ch);
 
-        bool IsSourceReferenced(FontSourcePointer fs);                        ///<数据源是否仍被 default 项或任一 Unicode 块引用
-
     public:
 
-        /**
-        * @param dfs 缺省字符数据源
-        */
-        FontSource(FontDataSource *dfs);
+        /// 缓存来源：从数据源身份构造（借用 default 源并保持到析构）
+        explicit FontSource(FontHandle dfs);
+
+        /// 非缓存来源：接管一个直接构造的数据源（示例/测试专用），析构时销毁
+        FontSource(FontDataSource *adopted, AdoptDirectSourceTag);
+
         virtual ~FontSource();
 
-        void Add(UnicodeBlock,FontDataSource *);
+        void Add(UnicodeBlock,FontHandle);
 
-        void AddCJK(FontDataSource *chs_fs)
+        void AddCJK(FontHandle chs_fs)
         {
             Add(UnicodeBlock::cjk_radicals_supplement,chs_fs);
             Add(UnicodeBlock::cjk_symbols_and_punctuation,chs_fs);
@@ -186,7 +261,7 @@ namespace hgl::graph
         }
 
         void Remove(UnicodeBlock);
-        void Remove(FontDataSource *);
+        void Remove(FontHandle);
 
         void SetSDFEnabled(bool enabled);                                                       ///<切换所有数据源的SDF距离场开关
         bool IsSDFEnabled()const;                                                               ///<缺省数据源的SDF距离场是否启用
@@ -210,12 +285,7 @@ namespace hgl::graph
     //
     // 缓存键仍是 `Font` 值结构，但缓存**值**改为代际句柄：数据源被关闭/重建后
     // 旧句柄必然解析失败，不会与同址新建的数据源混淆；借用期间物理销毁推迟。
-
-    /// 字体数据源身份表：载荷是缓存里的数据源本体（`ResourceKind::Font`）。
-    using FontSourceSlotMap = GenerationalSlotMap<FontSourceTag,FontDataSource>;
-
-    /// 字体数据源借用：借用期内即使关闭缓存也不会提前析构已借出的数据源。
-    using FontSourceBorrow = ResourceBorrow<FontSourceTag,FontDataSource>;
+    // 类型别名（`FontSourceSlotMap` / `FontSourceBorrow`）定义在 `FontSource` 之前。
 
     /**
      * 取一个字体数据源的**身份**（缓存命中或新建）。
@@ -252,8 +322,11 @@ namespace hgl::graph
     * 创建一个字体源
     * @param fontname 字体名称
     * @param size 字体象素高度
+    *
+    * 所有权（rh4-text-font / B0.3 D4）：返回租约，**删除**了返回裸指针的旧签名。
+    * 聚合体只持数据源句柄并通过借用保活；不再有「无人 delete 的进程级泄漏」。
     */
-    FontSource *CreateFontSource(const os_char *fontname,const uint32_t size);
+    FontSourceLease CreateFontSource(const os_char *fontname,const uint32_t size);
 
     /**
     * 创建一个CJK字体源
@@ -261,5 +334,5 @@ namespace hgl::graph
     * @param cjk_font CJK字体名称
     * @param size 字体象素高度
     */
-    FontSource *CreateCJKFontSource(const os_char *latin_font,const os_char *cjk_font,const uint32_t size);
+    FontSourceLease CreateCJKFontSource(const os_char *latin_font,const os_char *cjk_font,const uint32_t size);
 }//namespace hgl::graph

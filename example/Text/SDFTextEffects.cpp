@@ -1,4 +1,4 @@
-﻿#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/graph/font/FontSource.h>
 #include<hgl/graph/font/TextLayout.h>
@@ -53,7 +53,7 @@ protected:
             return(false);
 
         // Create font source (微软雅黑支持中文，字号48独立于其它示例)
-        FontSource *fs = CreateFontSource(OS_TEXT("微软雅黑"), FONT_SIZE);
+        FontSourceLease fs = CreateFontSource(OS_TEXT("微软雅黑"), FONT_SIZE);
         if(!fs)
             return(false);
 

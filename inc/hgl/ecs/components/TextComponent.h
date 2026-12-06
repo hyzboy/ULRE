@@ -47,6 +47,11 @@ namespace hgl::ecs
 
         ValueArray<graph::layout::TextDecorationSpan> decoration_spans;
 
+        /// 字体聚合体。**不拥有**（rh4-text-font / B0.3 D4）：
+        /// 所有权在创建方持有的 `graph::FontSourceLease` 上，本组件只引用。
+        /// 因此组件（及其所在世界）的存活期必须落在所有者之内；所有者先被销毁时，
+        /// 组件会拿到悬垂指针 —— 这不是句柄能救的场景（聚合体没有身份）。
+        /// 推荐：由 `TextRenderPipeline` 的 resources 或场景资源持有 lease。
         graph::FontSource* font_source = nullptr;   // Not owned
 
         // 渲染分段：决定该文本由哪个 phase 的系统提交（UI2D → TextRenderSystem，

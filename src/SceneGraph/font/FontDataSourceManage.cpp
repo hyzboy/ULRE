@@ -272,32 +272,33 @@ namespace hgl::graph
         return AcquireFontDataSource(fnt);
     }
 
-    FontSource *CreateFontSource(const os_char *fontname,const uint32_t size)
+    FontSourceLease CreateFontSource(const os_char *fontname,const uint32_t size)
     {
-        Font fnt(fontname,0,size);
+        const Font fnt(fontname,0,size);
 
-        FontDataSource *fds=AcquireFontDataSource(fnt);
+        // 走身份入口而不是裸指针：聚合体只持句柄，构造时借用 default 源保活。
+        const FontHandle handle = AcquireFontSourceHandle(fnt);
 
-        if(!fds)
-            return(nullptr);
+        if(!handle.IsValid())
+            return FontSourceLease();
 
-        return(new FontSource(fds));
+        return FontSourceLease(new FontSource(handle));
     }
 
-    FontSource *CreateCJKFontSource(const os_char *latin_fontname,const os_char *cjk_fontname,const uint32_t size)
+    FontSourceLease CreateCJKFontSource(const os_char *latin_fontname,const os_char *cjk_fontname,const uint32_t size)
     {
-        Font latin_fnt(latin_fontname,0,size);
-        Font cjk_fnt(cjk_fontname,0,size);
+        const Font latin_fnt(latin_fontname,0,size);
+        const Font cjk_fnt(cjk_fontname,0,size);
 
-        FontDataSource *latin_fs=AcquireFontDataSource(latin_fnt);
-        FontDataSource *cjk_fs=AcquireFontDataSource(cjk_fnt);
+        const FontHandle latin_handle = AcquireFontSourceHandle(latin_fnt);
+        const FontHandle cjk_handle   = AcquireFontSourceHandle(cjk_fnt);
 
-        if(!latin_fs||!cjk_fs)
-            return(nullptr);
+        if(!latin_handle.IsValid() || !cjk_handle.IsValid())
+            return FontSourceLease();
 
-        FontSource *font_source=new FontSource(latin_fs);
+        FontSourceLease font_source(new FontSource(latin_handle));
 
-        font_source->AddCJK(cjk_fs);
+        font_source->AddCJK(cjk_handle);
 
         return font_source;
     }

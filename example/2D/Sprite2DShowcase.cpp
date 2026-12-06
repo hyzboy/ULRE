@@ -1,4 +1,4 @@
-﻿// Sprite2DShowcase —— Sprite2DComponent + Sprite2DSyncSystem 演示
+// Sprite2DShowcase —— Sprite2DComponent + Sprite2DSyncSystem 演示
 //
 // 覆盖点：
 //   1) 最小精灵：挂 Transform2D + Sprite2D 即出图（纹理来自配方默认图 lena）
@@ -80,7 +80,8 @@ public:
         scaler_sp = MakeSprite(math::Vector2f(1100.0f, 180.0f), 200.0f, 200.0f, peach_uri, nullptr);
 
         // ── HUD：说明文字 ──
-        if(FontSource *font = CreateFontSource(OS_TEXT("微软雅黑"), 22))
+        FontSourceLease font = CreateFontSource(OS_TEXT("微软雅黑"), 22);
+        if (font)
         {
             Entity *hud_e = world->CreateEntity();
             if(hud_e)
@@ -92,7 +93,7 @@ public:
                 {
                     t2->SetLocalPosition(math::Vector2f(60.0f, 940.0f));
                     tc->SetText(U16_TEXT("Sprite2D：默认图 | 纯 URI 异步流送覆盖 | 父子随动 | 呼吸缩放"));
-                    tc->SetFontSource(font);
+                    tc->SetFontSource(font.Get());
                 }
             }
         }

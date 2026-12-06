@@ -1,4 +1,4 @@
-﻿#include<hgl/io/LoadString.h>
+#include<hgl/io/LoadString.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/graph/font/FontSource.h>
@@ -41,7 +41,7 @@ class TextRectLayoutApp:public WorkObject
 private:
 
     ECSContext *        ecs_world   = nullptr;
-    FontSource *        font        = nullptr;
+    FontSourceLease     font;
 
 protected:
 
@@ -72,7 +72,7 @@ protected:
         cs.text_color=color.packUnorm4x8();
 
         text_comp->SetText(text);
-        text_comp->SetFontSource(font);
+        text_comp->SetFontSource(font.Get());
         text_comp->SetCharStyle(cs);
 
         // 矩形排版：左/上即起始位置，宽/高为内容区约束
@@ -103,7 +103,7 @@ protected:
         cs.text_color=color.packUnorm4x8();
 
         text_comp->SetText(text);
-        text_comp->SetFontSource(font);
+        text_comp->SetFontSource(font.Get());
         text_comp->SetStartPosition(pos);
         text_comp->SetCharStyle(cs);
 

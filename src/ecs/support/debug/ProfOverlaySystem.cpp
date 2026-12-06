@@ -97,7 +97,7 @@ namespace hgl::ecs
             return false;
         }
 
-        font_source = new graph::FontSource(data_source);   // 只接管引用计数，数据源须同寿命
+        font_source = graph::FontSourceLease(new graph::FontSource(data_source, graph::AdoptDirectSourceTag{}));   // 非缓存点阵源：租约接管所有权
 
         // 点阵字体的字格是 char_width × char_height 的固定格子（metrics.adv_x = char_width）。
         // 但 ParagraphStyle::space_size 默认 0.5（字高系数）⇒ 空格只推进半格，
@@ -132,7 +132,7 @@ namespace hgl::ecs
                 return false;
             }
 
-            l.comp->SetFontSource(font_source);
+            l.comp->SetFontSource(font_source.Get());
             l.comp->SetParagraphStyle(para);
             l.comp->SetStartPosition(graph::layout::TEXT_COORD_VEC{ 6, 6 + i * 10 });
             l.comp->SetRenderLayer(graph::mtl::RenderLayer::Overlay);

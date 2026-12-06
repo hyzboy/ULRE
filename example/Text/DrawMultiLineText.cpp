@@ -1,4 +1,4 @@
-﻿#include<hgl/type/StringViewList.h>
+#include<hgl/type/StringViewList.h>
 #include<hgl/graph/asset/AssetSourceMount.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
@@ -45,7 +45,7 @@ protected:
             return(false);
 
         // Create CJK font source
-        FontSource *fs = CreateCJKFontSource(OS_TEXT("Consolas"), OS_TEXT("楷体"), FONT_SIZE);
+        FontSourceLease fs = CreateCJKFontSource(OS_TEXT("Consolas"), OS_TEXT("楷体"), FONT_SIZE);
         if(!fs)
             return(false);
 

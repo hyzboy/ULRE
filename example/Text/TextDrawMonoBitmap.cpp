@@ -39,18 +39,18 @@ private:
     * @param height 字符高度(像素)
     * @return 字体源，失败返回 nullptr
     */
-    static FontSource *CreateMonoBitmapFontSource(const OSString &filename, const int width, const int height)
+    static FontSourceLease CreateMonoBitmapFontSource(const OSString &filename, const int width, const int height)
     {
         MonoBitmapFontSource *ds=new MonoBitmapFontSource(width, height);
 
         if(!ds->Init(filename))
         {
             delete ds;
-            return(nullptr);
+            return FontSourceLease();
         }
 
-        //FontSource 只接管引用计数，不接管所有权，故数据源与字体源同生命周期
-        return new FontSource(ds);
+        // 非缓存数据源：由 FontSource 接管所有权，随租约一起销毁（AdoptDirectSourceTag 明确这条路径）
+        return FontSourceLease(new FontSource(ds, AdoptDirectSourceTag{}));
     }
 
     bool CreateTextLine(FontSource *fs,const layout::CharStyle &cs,const os_char *text,const math::Vector2i &position)
@@ -127,12 +127,12 @@ protected:
             return(false);
 
         // 1. 8x16 点阵字体：VGA8.F16
-        FontSource *fs_vga16=CreateMonoBitmapFontSource(OS_TEXT("res/font/VGA8.F16"), 8, 16);
+        FontSourceLease fs_vga16=CreateMonoBitmapFontSource(OS_TEXT("res/font/VGA8.F16"), 8, 16);
         if(!fs_vga16)
             return(false);
 
         // 2. 8x8 点阵字体：FM-T-437.F08
-        FontSource *fs_fmt08=CreateMonoBitmapFontSource(OS_TEXT("res/font/FM-T-437.F08"), 8, 8);
+        FontSourceLease fs_fmt08=CreateMonoBitmapFontSource(OS_TEXT("res/font/FM-T-437.F08"), 8, 8);
         if(!fs_fmt08)
             return(false);
 
@@ -142,10 +142,10 @@ protected:
 
         math::Vector2i pos={40, 40};
 
-        if(!AddFontShowcase(fs_vga16, OS_TEXT("=== MonoBitmapFontSource: VGA8.F16 (8x16) ==="), pos))
+        if(!AddFontShowcase(fs_vga16.Get(), OS_TEXT("=== MonoBitmapFontSource: VGA8.F16 (8x16) ==="), pos))
             return(false);
 
-        if(!AddFontShowcase(fs_fmt08, OS_TEXT("=== MonoBitmapFontSource: FM-T-437.F08 (8x8) ==="), pos))
+        if(!AddFontShowcase(fs_fmt08.Get(), OS_TEXT("=== MonoBitmapFontSource: FM-T-437.F08 (8x8) ==="), pos))
             return(false);
 
         return(true);

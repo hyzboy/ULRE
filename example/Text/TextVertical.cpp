@@ -1,4 +1,4 @@
-﻿#include<hgl/io/LoadString.h>
+#include<hgl/io/LoadString.h>
 #include<hgl/graph/asset/AssetSourceMount.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
@@ -42,7 +42,7 @@ protected:
             return(false);
 
         // Create font source
-        FontSource *fs = CreateFontSource(OS_TEXT("微软雅黑"), 24);
+        FontSourceLease fs = CreateFontSource(OS_TEXT("微软雅黑"), 24);
         if(!fs)
             return(false);
 
