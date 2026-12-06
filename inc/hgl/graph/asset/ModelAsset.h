@@ -42,6 +42,9 @@
 #include <hgl/graph/mesh/LoadStaticMesh.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDomain.h>
 
 #include <vector>
 
@@ -285,6 +288,12 @@ namespace hgl::graph
      * 表拥有句柄，句柄不拥有 GPU 资源（GPU 资源在 `GeometryManager` 等原处）。
      *
      * 线程约定：只在主线程使用。
+     *
+     * **身份层（rh4-model-owner）**：每条入表资产经两阶段事务登记进独立注册域的
+     * `GenerationalSlotMap`，对外只发 `ModelAssetHandle` 与 RAII 借用租约。槽表是
+     * **非拥有**索引 —— `assets` 仍是所有权真源。载荷是纯 CPU 表（GPU 资源在
+     * `GeometryManager` 原处），因此不混 `AssetAdmissionGate`、不做退休泵；
+     * 借用扣留的载荷由 `DrainDeferredReleases()` 在自然泵点接回销毁。
      */
     class ModelAssetRegistry
     {
@@ -295,13 +304,25 @@ namespace hgl::graph
 
         ValueArray<ModelAsset *> assets;                ///<句柄表（拥有）
 
+        GenerationalSlotMap<ModelAssetTag,ModelAsset> slot_map;   ///<非拥有身份表（独立注册域）
+        ValueArray<ModelAsset *> deferred_assets;                 ///<载荷未交回的资产（O1 保活，见 Clear）
+
     private:
 
         ModelAsset *FindByURI(const AnsiString &request_uri)const;
 
+        /// 唯一入表点：所有权数组预留 → 身份两阶段事务 → 入表 → 遥测。
+        /// 任一步失败即回滚：资产未入表、未拿到身份，所有权仍在调用方。
+        bool RegisterAsset(ModelAsset *asset);
+
+        /// 取回槽表在「最后一次借用归还」后交出的载荷并恰好销毁一次。
+        /// 主线程自然泵点：Request 开头、Clear 末尾。
+        void DrainDeferredReleases();
+
     public:
 
-        ModelAssetRegistry() = default;
+        /// 构造即绑定独立注册域：重建后的新表与旧表域身份不同，跨表旧句柄必失败。
+        ModelAssetRegistry();
         ~ModelAssetRegistry();
 
         ModelAssetRegistry(const ModelAssetRegistry &) = delete;
@@ -345,9 +366,65 @@ namespace hgl::graph
         /// 已登记的子任务总数（所有句柄合计，诊断用）
         int GetChildTaskCount()const;
 
+    public:     // 代际身份（rh4-model-owner）
+
+        using HandleSlotMap = GenerationalSlotMap<ModelAssetTag,ModelAsset>;
+        using ModelAssetBorrow = ResourceBorrow<ModelAssetTag,ModelAsset>;
+
+        //
+        // 本表**不提供**无租约的裸指针解析入口。`GetAssets()` / `Find()` 返回的
+        // 裸指针只在「同一次调用内、表未被改动」的前提下有效；跨帧持有必须换成
+        // `ModelAssetHandle` + `BorrowModelAsset()`：借用在归还前保证载荷不被物理
+        // 回收，而句柄本身在清表/重建后确定地解析失败 ⇒ 消费方 fail-closed。
+
+        /// 带租约的短借用（生产唯一解析入口）。失败时 `Get()` 为 nullptr。
+        ModelAssetBorrow BorrowModelAsset(const ModelAssetHandle handle)
+        {
+            return ModelAssetBorrow::Borrow(slot_map,handle);
+        }
+
+        /// 句柄此刻是否仍可解析（不取载荷、不计窥探）
+        bool IsModelAssetHandleAlive(const ModelAssetHandle handle)const
+        {
+            return slot_map.IsAlive(handle);
+        }
+
+        /// 由资产反查句柄；不在表中（含已清表）返回无效句柄。
+        ModelAssetHandle HandleOf(const ModelAsset *asset)const
+        {
+            return slot_map.FindHandle(asset);
+        }
+
+        /// 本表身份统计快照（遥测 / 契约用）
+        HandleSlotMap::Stats GetHandleStats()const{return slot_map.GetStats();}
+
+    public:     // 域关闭（rh2-domain-close）
+
+        /// 显式关闭本表注册域（幂等：AlreadyClosed 视为成功）。
+        /// 仍有借用/依赖租约时返回 Blocked* 并写回占用归因，不强拆。
+        HandleSlotMap::CloseResult CloseHandles(const ResourceDependencyGraph *graph=nullptr,
+                                                HandleSlotMap::CloseBlockers *out_blockers=nullptr)
+        {
+            return slot_map.TryClose(graph,out_blockers);
+        }
+
+        /// 只读采样关闭占用（不改变任何状态，诊断/契约用）
+        void SampleHandleOccupancy(HandleSlotMap::CloseBlockers &out,
+                                   const ResourceDependencyGraph *graph=nullptr)const
+        {
+            out=slot_map.PeekCloseBlockers(graph);
+        }
+
     public:
 
-        /// 销毁全部句柄（设备销毁前必须调用）
+        /// 测试/受控入口：登记一个已构造的资产（所有权移交本表）。
+        /// 失败时资产未入表、未拿到身份，所有权仍在调用方。
+        bool RegisterOwnedAsset(ModelAsset *asset){return RegisterAsset(asset);}
+
+        /// 销毁全部句柄（设备销毁前必须调用）。
+        /// 顺序固定：**逐条**让身份失效并按三态结论分流 —— 已交还的立即 delete，
+        /// 仍被借用扣留/移交失败的转入保活名单，由 `DrainDeferredReleases()` 接回。
+        /// 本方法**不关闭域**（清域走 `CloseHandles()`）。
         void Clear();
     };//class ModelAssetRegistry
 

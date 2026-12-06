@@ -2002,3 +2002,77 @@ on_complete 在表清空后才到」这一时刻序，应在 `GpuUploadQueue` �
 
 构建备注：两配置均遇既有 LNK1163（`TextureManager.obj` 陈旧 COMDAT），
 删除对应 `.obj` 重建即解，与本节点改动无关。
+
+## 31. rh4-model-owner：场景句柄表代际身份层
+
+### 31.1 落地内容（与几何 / 配方完全对称）
+
+`ModelAssetRegistry` 在 rh2-registry-commit 已有 `assets` 所有权数组与请求去重，
+但缺代际身份层。本步补齐，结构与 `GeometryAssetRegistry` / `MaterialRecipeRegistry`
+逐条对称：
+
+- **独立注册域**：构造即 `slot_map.BindDomain(ResourceDomainDesc::CpuOnly(ResourceKind::ModelAsset))`；
+  析构 `Clear()` 后 `slot_map.CloseDomain()`。重建后的新表与旧表域身份不同，
+  跨表旧句柄必失败（fail-closed）。
+- **唯一入表点** `RegisterAsset`：先 `assets.Reserve(count+1)`（try/catch，提交后不再分配）
+  → `tx.PrepareUnnamed(slot_map,asset)` → `tx.Commit()` → `assets.Add(asset)` → 遥测 `Publish`。
+  任一步失败即回滚：资产未入表、未拿到身份，所有权仍在调用方。
+- **生产解析入口** `Request`：开头 `DrainDeferredReleases()`（自然泵点）→ 去重 →
+  `new ModelAsset` → `RegisterAsset`，失败 `delete` 回滚。
+- **对外只发句柄 + RAII 借用**：`BorrowModelAsset` / `IsModelAssetHandleAlive` /
+  `HandleOf` / `GetHandleStats`；域关闭面 `CloseHandles` / `SampleHandleOccupancy`。
+  **不提供**无租约裸指针解析入口（`GetAssets()`/`Find()` 的裸指针仅同调用内有效）。
+- **Clear 三态分流**：逐条 `FindHandle` → `ReleaseSlot(handle,handed_back)`：
+  `Released` 立即 `delete`；`DeferredUses`/`Failed` 转入 `deferred_assets` 保活名单，
+  由 `DrainDeferredReleases()` 在最后一次借用归还后接回恰好销毁一次。
+  顺序固定：逐条分流 → `assets.Clear()` → `InvalidateAll()`（兜底在途预留）→ drain。
+- **O1 保活口径 = leak_and_report**：析构时保活名单仍有载荷（借用比表活得久 / 移交失败）
+  一律不 `delete`（前者 UAF、后者无法与扣留区分），计入残留并 `FLogError` 告警。
+
+### 31.2 边界声明（本步不做，归后续节点）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| `GraphicsContext` 模型表普查接线（Sample/CloseDomains/注销） | 普查接线延后（几何先例） | 本步只建表内身份层，不改 `GraphicsContext.cpp` 的域普查编排 |
+| legacy `GeometryManager` 线 | §22.1 | 模型载荷是纯 CPU 表，GPU 资源仍在 `GeometryManager` 原处，不混 `AssetAdmissionGate`、不做退休泵 |
+| `geometry_` 承载字段句柄化 | §23.5 / 23.6 / 23.8 | 承载字段迁移不在本步 |
+| `ModelRefComponent.asset` 消费者迁移 | rh4-model-streaming | 消费方从裸指针换句柄 + 借用归后续流送节点 |
+| `ModelAssetContent` 的 `std::vector` | 既有让步契约 | 解析产物容器是已登记的 STL 让步，本步**不动** |
+| `PrimitiveAssetRegistry::Clear` 借用张力 | 几何节点已述 | 模型表用三态分流 + 保活名单化解，口径与几何一致 |
+
+### 31.3 验收用例（MO 系列，`TestModelAssetOwnership`，100 项断言）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| MO-1 `TestModelIdentityBorrow` | 注册 → `HandleOf` → `BorrowModelAsset` 解引用 `GetURI()` 一致（UAF 守卫）；归还后 `SampleHandleOccupancy` 占用归零 |
+| MO-1 `TestModelIdentityGeneration` | 清表后旧句柄 `IsAlive` true→false；同名重建新句柄 ≠ 旧句柄，旧句柄仍死 |
+| MO-2 `TestModelRegistryFailClosed` | 空表 B 拒表 A 句柄；B 同名注册后仍拒；B 自己的句柄正常解析 |
+| MO-2 `TestModelCrossDomainAndRebuild` | 跨域 / 重建后旧世代确定失败，新表独立域 |
+| MO-2 `TestModelClearBorrowDeferral` | 借用持有期 `Clear`：载荷被扣留不物理销毁（`borrow->GetURI()` 仍可读）；归还后 drain 接回，二次泵幂等不二次销毁 |
+| MO-2 `TestModelRegisterRollback` | 登记失败资产未入表、未拿身份，所有权仍在调用方 |
+| MO-3 `TestModelOwnerSourceContract` | 源码契约：hdr 唯一 `slot_map` / 零 `PeekForDiagnostics` / `RegisterOwnedAsset` 存在；cpp 唯一入表点 / 两阶段事务 / 先备容量 / Clear 三态分流先于 `assets.Clear` / 失效先于 delete / 构造 `CpuOnly`+`BindDomain` / 析构 `CloseDomain`+`Clear` |
+
+判据说明：`ModelAsset` 析构 `= default`、非虚、纯 CPU，无析构计数器，
+故不照抄几何的 `CountedGeometry::live`，改用「身份失效 + 借用持有期解引用 UAF 守卫 +
+接回正面证据（占用归零且二次泵幂等）+ Debug CRT 双重释放即 abort + MO-3 源码契约钉死单 delete 结构」组合。
+
+### 31.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest -C Debug -R "^(TestModelAsset\|TestModelAssetOwnership\|TestModelStreamingSystem\|TestModelTemplateHandleLifecycle)$"` | 4/4 全过；`TestModelAssetOwnership` 100 项断言 |
+| Release | 同 alternation `-C Release` | 4/4 全过 |
+| bridge | `build-bridge` Debug 同目标重建 + 同 alternation ctest | 4/4 全过 |
+| AutoInstantiate | `TestModelAutoInstantiate.exe` 直跑（仅 `add_ecs_test`，未注册 CTest） | Debug / Release / bridge 三配置 EXIT=0 |
+
+构建备注：bridge Debug 遇 **LNK1235**（`ULRE.ECS.Render.lib` 陈旧 COFF 符号表损坏），
+删除该 `.lib` 仍复现 ⇒ 进一步清空 `build-bridge\src\ecs\ULRE.ECS.Render.dir\Debug` 全部 `.obj`
+重建即解，属增量产物损坏，与本节点改动无关。
+
+### 31.5 测试落地两个坑（已修复，供后续节点参照）
+
+1. **日志宏破坏无花括号 if/else**：`if(cond) GLogInfo(...); else GLogError(...);`
+   展开后 `error C2181: illegal else without matching if`。**所有 `GLogXxx` 调用必须在花括号块内**。
+2. **源码契约 needle 子串碰撞**：`"assets.Add(asset)"` 同时匹配 `deferred_assets.Add(asset)`
+   （任何以 `assets` 结尾的容器名都会碰撞）⇒ 计数 2 误判。改用前导空格 `" assets.Add(asset)"`
+   区分（`deferred_assets` 以 `_` 紧邻 `assets` 故不匹配）。几何模板无此问题因其保活容器名不同。

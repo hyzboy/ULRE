@@ -924,6 +924,9 @@ add_ecs_test(TestModelLoadPlan tests/TestModelLoadPlan.cpp)
 # 阶段四判据：异步场景句柄的状态机与句柄表去重（不碰设备）
 add_ecs_test(TestModelAsset tests/TestModelAsset.cpp)
 
+# rh4-model-owner：场景句柄表代际身份层的所有权契约（无需 GPU）。
+add_ecs_test(TestModelAssetOwnership tests/TestModelAssetOwnership.cpp)
+
 # 阶段四判据：流送系统在无设备时的守卫与外部设定（不碰设备）
 add_ecs_test(TestModelStreamingSystem tests/TestModelStreamingSystem.cpp)
 
@@ -1870,6 +1873,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestModelAsset
         PROPERTIES LABELS "ecs;asset" TIMEOUT 60)
+
+    add_test(
+        NAME TestModelAssetOwnership
+        COMMAND TestModelAssetOwnership
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestModelAssetOwnership
+        PROPERTIES LABELS "ecs;lifecycle;asset")
 
     add_test(
         NAME TestModelStreamingSystem
