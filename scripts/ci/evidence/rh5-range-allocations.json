@@ -78,6 +78,7 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
       "notes": "Debug：RR-1..RR-8 共 29 项断言全部通过（真实设备 AMD RX 6700 XT，标准 validation 全开）"
     },
     {
@@ -86,6 +87,7 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
       "notes": "Release：29 项断言全部通过（真实设备）"
     },
     {
@@ -94,6 +96,7 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
       "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：29 项断言全部通过（真实设备）"
     },
     {
@@ -102,6 +105,7 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
       "notes": "Debug：既有 CPU 契约回归（无效租约 fail-closed、Release 幂等、分配策略源码契约）"
     },
     {
@@ -110,6 +114,7 @@
       "exit_code": 0,
       "passed": true,
       "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
       "notes": "Debug：真机退休回归（行池/缓冲区退休次序）"
     }
   ],
