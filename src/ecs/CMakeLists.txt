@@ -662,6 +662,9 @@ add_ecs_test(TestDeferredDrainWiring tests/TestDeferredDrainWiring.cpp)
 # rh4-compute-pipeline：compute 管线身份、借用与管理器所有权（纯 CPU）。
 add_ecs_test(TestComputePipelineOwnership tests/TestComputePipelineOwnership.cpp)
 
+# rh4-material-textures：材质纹理只存句柄、指针现场借用（纯 CPU，无需设备）。
+add_ecs_test(TestMaterialTextureHandles tests/TestMaterialTextureHandles.cpp)
+
 # rh8-source-ledger：资源来源账本（纯 CPU，运行期语义）。
 add_ecs_test(TestResourceSourceLedger tests/TestResourceSourceLedger.cpp)
 
@@ -1875,6 +1878,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestComputePipelineOwnership
         PROPERTIES LABELS "ecs;resource_handle;compute" TIMEOUT 60)
+
+    # rh4-material-textures：材质纹理只存句柄（读源码做契约校验 + 无设备行为）
+    add_test(
+        NAME TestMaterialTextureHandles
+        COMMAND TestMaterialTextureHandles
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestMaterialTextureHandles
+        PROPERTIES LABELS "ecs;resource_handle;material" TIMEOUT 60)
 
     # 延迟退役队列（P3-1）
     add_test(

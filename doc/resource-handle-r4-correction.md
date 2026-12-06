@@ -3200,3 +3200,46 @@ using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
 恰好交出一份、重复收割不重复交出）；CP-2 契约（身份表与借用类型、创建发放身份与
 失败回滚、`Release` 用原子关闭+移交且先于 `ShaderModule` 回收、`Destroy` 借用中整体拒绝、
 三个消费者都不 delete）。
+
+## 52. rh4-material-textures：材质纹理只存句柄（验收固化）
+
+### 52.1 现状核对
+
+材质纹理的两条来源在此前的 T3a（`rh4-texture-owner`）里已经句柄化，本次逐项核对确认：
+
+| 结构 | 字段 | 结论 |
+|---|---|---|
+| `RecipeTextureBinding`（`inc/hgl/mtl/MaterialRecipe.h`） | `hgl::TextureHandle texture` + 纯输入字段 | 无任何纹理裸指针 |
+| `MaterialTextureAuthoringResource`（`MaterialAuthoringSideTable.h`） | `hgl::TextureHandle texture` + 选择器字段；指针只作 `const ... Borrow()` 的瞬时返回值 | 无成员指针 |
+| `MaterialRecipe::AddTexture` | 借用资产只读 `GetResourceId()` / `GetAutoMipmaps()` | 借用结果不落库 |
+| `RenderCollect_Materialize` | 两条来源分别 `resource->Borrow(texture_manager)` 与 `ResolveTextureAsset(binding.texture)` | 现场借用，不缓存 |
+
+因此本节点**没有遗留的生产缺陷**，缺的是把这条约定固化成可执行验收 —— 否则下一次
+重构把「现场借用」改成「缓存指针」不会有任何测试失败。
+
+### 52.2 本次改动
+
+新增 `TestMaterialTextureHandles`（纯 CPU，`TextureManager manager(nullptr)` 即可）：
+
+- **MT-1 行为**：句柄进入配方后仍是同一身份、`resource_id` 由句柄资产推导；
+  旁表 `Borrow` 解析到同一资产；`manager.Release()` 后同一句柄解析失败、
+  旁表 `Borrow` 返回 `nullptr`（fail-closed 而不是旧指针）、已登记的配方身份不被改写。
+- **MT-2 契约**：两个结构体都不含 `Texture2D *` 成员；配方绑定不含 `TextureAsset *`；
+  旁表只能经 `const ... Borrow(` 瞬时借用；`AddTexture` 只从借用资产读派生字段；
+  收集路径两条来源都现场借用。
+
+### 52.3 边界
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 材质行的 GPU 复用与 bindless 槽位 | `rh5-material-runtime` / `rh5-bindless-slots` | 本节点只覆盖「身份怎么存」 |
+| 纹理资产本身的物理回收 | `rh7-texture-retire` | 本节点不涉及退役 |
+| `Texture2D` 句柄化 | 不做 | `Texture` 是设备对象，不是注册表条目 |
+
+### 52.4 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| Debug | `ctest --test-dir build -C Debug -R ^TestMaterialTextureHandles$` | 1/1 通过 |
+| Release | 同目标 Release | 1/1 通过 |
+| bridge | `ctest --test-dir build-bridge -C Debug -R ^TestMaterialTextureHandles$` | 1/1 通过 |
