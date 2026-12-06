@@ -183,6 +183,7 @@ namespace hgl::ecs
         bool HasBinding(uint32_t template_id) const;
 
         uint32_t FindSinglePrimitiveTemplate(const SinglePrimitiveTemplateKey &key) const;
+        // A key and a template each have at most one cache mapping; registration replaces either.
         void RegisterSinglePrimitiveTemplate(const SinglePrimitiveTemplateKey &key, uint32_t template_id);
 
         uint32_t GetCount() const { return static_cast<uint32_t>(bindings.GetCount()); }

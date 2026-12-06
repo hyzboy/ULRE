@@ -462,6 +462,78 @@ namespace
         Check(context.Close().IsTerminalSuccess(), "TB-7 关闭可在退休后重试");
         runtime->Release(material);
     }
+
+    void TestSinglePrimitiveCacheReplacement()
+    {
+        g_phase = 8;
+        graph::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        if (!Check(registry && registry->InitializeHostBackedForTest(), "TB-8 注册表初始化"))
+            return;
+
+        ECSContext context("TemplateCache");
+        auto *table = context.RenderData().TemplateMaterials();
+        const uint32_t first = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t second = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t third = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        TemplateRenderBinding binding;
+        binding.uses_instance_material = true;
+        TemplateShadingGroupDesc group;
+        binding.groups.Add(group);
+        binding.template_id = first;
+        binding.template_handle = registry->GetModelTemplateHandle(first);
+        Check(table->RegisterBinding(binding), "TB-8 登记第一绑定");
+        binding.template_id = second;
+        binding.template_handle = registry->GetModelTemplateHandle(second);
+        Check(table->RegisterBinding(binding), "TB-8 登记第二绑定");
+        binding.template_id = third;
+        binding.template_handle = registry->GetModelTemplateHandle(third);
+        Check(table->RegisterBinding(binding), "TB-8 登记第三绑定");
+
+        SinglePrimitiveTemplateKey triangle;
+        triangle.geometry_id = 42u;
+        SinglePrimitiveTemplateKey line = triangle;
+        line.primitive_type = graph::PrimitiveType::Lines;
+        SinglePrimitiveTemplateKey other = triangle;
+        other.geometry_id = 43u;
+
+        table->RegisterSinglePrimitiveTemplate(triangle, first);
+        table->RegisterSinglePrimitiveTemplate(triangle, first);
+        table->RegisterSinglePrimitiveTemplate(line, third);
+        table->RegisterSinglePrimitiveTemplate(triangle, second);
+        Check(table->FindSinglePrimitiveTemplate(triangle) == second
+           && table->FindSinglePrimitiveTemplate(line) == third,
+              "TB-8 同键替换不影响不同拓扑");
+        Check(table->UnregisterBinding(first)
+           && table->FindSinglePrimitiveTemplate(triangle) == second,
+              "TB-8 注销旧绑定不删除新缓存");
+
+        table->RegisterSinglePrimitiveTemplate(other, second);
+        Check(table->FindSinglePrimitiveTemplate(triangle) == 0u
+           && table->FindSinglePrimitiveTemplate(other) == second
+           && table->FindSinglePrimitiveTemplate(line) == third,
+              "TB-8 模板换键时删除旧正向索引");
+        Check(table->UnregisterBinding(third)
+           && table->FindSinglePrimitiveTemplate(line) == 0u
+           && table->FindSinglePrimitiveTemplate(other) == second,
+              "TB-8 不同键独立清理");
+
+        const auto old_handle = registry->GetModelTemplateHandle(second);
+        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, second);
+        const uint32_t reused = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        binding.template_id = reused;
+        binding.template_handle = registry->GetModelTemplateHandle(reused);
+        Check(reused == second && binding.template_handle != old_handle, "TB-8 行号换代复用");
+        Check(table->RegisterBinding(binding), "TB-8 登记复用行的新绑定");
+        table->RegisterSinglePrimitiveTemplate(other, reused);
+        Check(table->FindSinglePrimitiveTemplate(other) == reused, "TB-8 新代际缓存可命中");
+        Check(table->UnregisterBinding(reused)
+           && table->FindSinglePrimitiveTemplate(other) == 0u,
+              "TB-8 新代际注销清理缓存");
+        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, first);
+        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, third);
+        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, reused);
+    }
 }
 
 int main(int, char **)
@@ -492,6 +564,7 @@ int main(int, char **)
     TestProductionPlumbingContract(builder_impl, instance_impl, collect_impl);
     TestDestroyUnregistersBinding();
     TestClearRetirementIdentityAndRetry();
+    TestSinglePrimitiveCacheReplacement();
 
     if (g_failed > 0)
     {

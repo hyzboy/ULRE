@@ -167,7 +167,9 @@ namespace hgl::ecs
 
         if (const SinglePrimitiveTemplateKey *k = template_to_single_key.GetValuePointer(template_id))
         {
-            single_primitive_cache.DeleteByKey(*k);
+            const auto *entry = single_primitive_cache.GetValuePointer(*k);
+            if (entry && entry->template_id == template_id)
+                single_primitive_cache.DeleteByKey(*k);
             template_to_single_key.DeleteByKey(template_id);
         }
 
@@ -288,8 +290,24 @@ namespace hgl::ecs
         entry.template_id = template_id;
         if (const auto *binding = FindBindingRaw(template_id))
             entry.template_handle = binding->template_handle;
-        single_primitive_cache.Add(key, entry);
-        template_to_single_key.Add(template_id, key);
+
+        if (const auto *previous_key = template_to_single_key.GetValuePointer(template_id))
+        {
+            const auto *previous_entry = single_primitive_cache.GetValuePointer(*previous_key);
+            if (previous_entry && previous_entry->template_id == template_id)
+                single_primitive_cache.DeleteByKey(*previous_key);
+            template_to_single_key.DeleteByKey(template_id);
+        }
+
+        if (const auto *previous_entry = single_primitive_cache.GetValuePointer(key))
+        {
+            const uint32_t previous_id = previous_entry->template_id;
+            const auto *previous_key = template_to_single_key.GetValuePointer(previous_id);
+            if (previous_key && *previous_key == key)
+                template_to_single_key.DeleteByKey(previous_id);
+        }
+        single_primitive_cache[key] = entry;
+        template_to_single_key[template_id] = key;
     }
 
     bool ModelTemplateMaterialTable::Clear()
