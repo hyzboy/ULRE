@@ -4917,3 +4917,127 @@ fail-open 为真。因此 `TestBoundedPumpHonoursProvenWatermark` 用 `owner = (
   与 `pwsh -NoProfile -File scripts/ci/test-resource-task-evidence.ps1`（111 份证据逐个送门禁，耗时较长）。
 - 实测结果（本次结构修复提交后复跑）：节点门 6/6 PASS（exit 0）；全量自检 93 项全部通过（exit 0），日志无任何 FAIL 行，输出 `G1 132 节点 / 522 边 / 无环 / 推送依赖 131` 与 `G2 106 个 status 节点与 105 份证据互不矛盾`。
   75.2 中 6 个「真实样本」时间性失败全部消失，验证了「先提交再送门禁」的顺序结论。
+## 76 rh7-material-runtime-retire：纹理配置行退休改走每帧有界泵
+
+### 76.1 缺口
+
+`MaterialTextureReferencePool` 的到期行收割此前**只有两个调用点**，且都被「整机 GPU 全静默」门控：
+`src\ecs\systems\render\collect\RenderCollect_Materialize.cpp` 在物化路径末尾
+`if (texture_registry && world->Environment().IsGPUQuiescent()) → CollectRetiredMaterialTextureConfigurations(graphics_submit_serial)`
+（删除前 `:500-502`，门控注释 `:495-496`），`src\ecs\support\text\TextRenderPipeline.cpp` 有一份等价内联清扫
+（删除前 `:544-546`，门控注释 `:540-541`）。两层缺陷叠加：
+
+1. **驱动不到**。连续渲染循环里 `IsGPUQuiescent()`（`src\ecs\support\render\WorldRenderEnvironment.cpp:78-97`，
+   要求图形/异步/呈现队列全无未决提交）几乎恒为假，退休行实际**永不回收**——与 §74 修掉的模板池同一缺陷类。
+2. **口径错**。静默点真的出现时，传进去的水位线是 `graphics_submit_serial`（**已发放**的提交数）而不是
+   `GetProvenCompletedSerial()`（**已证明完成**数）。发放数大于完成数，等价于在飞提交引用的行会被提前回收，
+   与 `src\ecs\support\render\WorldRenderData.h:140-142` 写明的契约（0 = 无凭据，非 0 才是可回收水位线）冲突。
+
+同时 `MaterialRuntimeTable` 没有任何每帧回收入口：`src\ecs\systems\render\collect\RenderCollectSystem.cpp:354-355`
+只驱动模板泵 `CollectRetiredTemplates()`，材质运行时侧没有对等物。
+
+### 76.2 实现（7 文件 +152/−24，单轨，无双路径回退）
+
+提交 `211e90cfc`。收割从「调用方就地顺带清扫」收敛为「表内一个每帧驱动的有界泵」。
+
+| 文件 | 改动 |
+|---|---|
+| `src\ecs\support\material\MaterialRuntimeTable.cpp` | 新增泵 `:66-90`：`:68-71` 经 `render_data->GetGraphicsContext()->GetSSBOBufferRegistry()` 取表，`:74-75` 表为空即返回（故 `:82` 解引用 `render_data` 安全），`:82-84` `completed = render_data->IsGPUQuiescent() ? UINT64_MAX : render_data->GetProvenCompletedSerial()`，`:86-87` `completed == 0ull` 整轮跳过，`:89` `registry->CollectRetiredMaterialTextureConfigurations(completed)`；`Clear()` `:337-352` 在 `:351` 兜底驱动泵；`:57-60` 退休基准**不变**（`GetGraphicsSubmitSerial() + MaterialTextureConfigurationRetireEpochDelay`） |
+| `inc\hgl\ecs\support\material\MaterialRuntimeTable.h` | `:389-394` 声明 `CollectRetiredTextureConfigurations()` 并写明水位线契约（0 = 无凭据 ⇒ 一行都不收；静默态用 `UINT64_MAX` 清场；退休基准仍是提交数，本函数只负责收割） |
+| `src\ecs\systems\render\collect\RenderCollectSystem.cpp` | `:356-359` 每帧 collect 阶段驱动该泵，紧邻模板泵 `:354-355`，保证有界回收一定被推进 |
+| `src\ecs\systems\render\collect\RenderCollect_Materialize.cpp` | 删除 `:500-502` 的静默门控内联清扫（原门控注释 `:495-496` 改写为移交说明 `:498-500`）；保留 `:501-502` 的 `graphics_submit_serial`、`:504-506` 的 `retire_epoch`，`:693`、`:703`、`:761` 三处 `RetireMaterialTextureConfiguration` 照旧 |
+| `src\ecs\support\text\TextRenderPipeline.cpp` | 删除 `:544-546` 的等价内联清扫（原门控注释 `:540-541` 改写为移交说明 `:539-542`）；保留 `:133`、`:404` 的退休与 `:100-102`、`:543-544`、`:547-549` 的基准与 epoch 计算 |
+| `src\ecs\tests\TestRetirementCredentialClock.cpp` | `:180-241` 重写 check 6 并扩为 6/6b/6c/6d：`:183-188` 断言两个源文件已不含 `CollectRetiredMaterialTextureConfigurations`；`:191-213` 用 `SegmentContains`（起锚泵函数名、止锚收割调用）分别钉住静默判定、`UINT64_MAX` 同段、`GetProvenCompletedSerial`、`completed == 0ull` 四个前提；`:217-224` 钉每帧接线与 `Clear()` 接线 |
+| `src\ecs\tests\TestMaterialRuntimeTable.cpp` | `:621-657` Test 10：无设备连续三次调泵后行仍可取、行数与世代不变（`:633-644`）；`Clear()` 后再调一次并要求 `GetCount() == 0`（`:646-654`） |
+
+不引入「水位线取不到就退回全量清扫」的双轨逻辑：无凭据即本轮不回收。
+原「静默 + 发放数」组合的两个错误各自被独立钉住（`:191-201` 与 `:203-213`）。
+
+### 76.3 四个强制点
+
+1. **收割水位线只有一个来源，禁止手搓**：`SubmissionTracker::GetProvenCompletedSerial`
+   （`src\Vulkan\VKSubmissionTracker.cpp:1232`）→ `DeviceQueue::GetProvenCompletedSerial`
+   （`src\Vulkan\VKQueue.cpp:326`）→ `WorldRenderEnvironment::GetProvenCompletedSerial`
+   （`src\ecs\support\render\WorldRenderEnvironment.cpp:93-96`）→ `WorldRenderData::GetProvenCompletedSerial`
+   （`src\ecs\support\render\WorldRenderData.cpp:173-175`，0 = 无凭据）。有界推导成立的前提仍是
+   「已证明完成数 ≤ 已发放数」：`ready_epoch = GetGraphicsSubmitSerial() + 3`（宽限量 `3u` 定义于
+   `inc\hgl\graph\module\MaterialTextureReferencePool.h:17`；写入点 `MaterialRuntimeTable.cpp:57-60`、
+   `RenderCollect_Materialize.cpp:504-506`、`TextRenderPipeline.cpp:100-102`）要求基准之后再**完成** 3 次提交，
+   故 `completed` 达到 `ready_epoch` 时在飞引用必然已收敛。
+2. **两个时钟不得互换**：退休**基准**用提交序号（写入点），收割**水位线**用已证明完成数（读取点），二者共享
+   `DeviceQueue` 的同一时钟单位（`src\ecs\support\render\WorldRenderEnvironment.cpp:78-97`）才可直接比较。
+   `render_submission_serial` 是帧计数且在录制尾先于 RenderSubmit 推进，自 R3-G 起禁止用于回收
+   （`doc\ecs-layer-architecture-and-frame-flow.md:566`）——这正是被删除的内联清扫犯的错。
+3. **两张 SSBO 注册表分域，不得混扫**：本泵取 `GraphicsContext::GetSSBOBufferRegistry()`（材质纹理配置池所在），
+   与 `ModelTemplateMaterialTable.cpp` 用的 `GetGlobalSSBOBufferRegistry()` 不是同一张表。
+   另因 `MaterialTextureReferencePool::Retire/RetireByEvidence` 以 `ReleaseDeferred(row_index, epoch)` 且 owner 为
+   `nullptr`、`CollectRetired` 无 owner 过滤，本域**不需要** `GetWorldIdentity()` 参数（与 §74 的模板池口径不同）。
+4. **证据通道刻意不接线**（见 76.5）：宁可保留「保守宽限延迟」也不引入半接的证据通道。
+
+### 76.4 验证
+
+**新回归是前提级而非端到端**，原因如实记录：泵需要真实注册表，`registry` 取自
+`render_data->GetGraphicsContext()`，headless 时是空指针并在 `:74-75` 早退，因此 Test 10
+（`src\ecs\tests\TestMaterialRuntimeTable.cpp:621-657`）钉的是「每帧被调用的泵在无世界/无注册表场景下必须
+安全、幂等、不改动行状态」这一**接线前提**，它不能证明设备上的水位线推进。设备侧回收由
+`TestDeferredRetirementGPU` 与 `TestRowRangeAllocationGPU` 覆盖（8 条记录附实际设备
+`AMD Radeon RX 6700 XT`，两个目录两种配置各有该两条）；水位线与凭据口径本身由
+`TestRetirementCredentialClock` 的源码契约钉住（6/6b/6c/6d 共 11 项断言）。
+
+**有意的 pin 改写**（不是回归被削弱）：check 6 原钉「物化路径在静默点就地收割」，该口径即被修复的缺陷本身，
+现改为钉「就地收割已消失 + 泵按水位线收割 + 每帧接线」；新增 6d（`:226-241`）把「证据通道未接线」这一决定
+固化成回归门槛，防止后来者半接。
+
+**矩阵取证**：三段执行，**合计 54 条记录**（14 个测试名），全部 exit 0 且 Passed，FAIL=0、SKIP=0：
+
+| 段 | 目录 × 配置 | 记录 |
+|---|---|---|
+| 1 | build-bridge × Debug / Release（13 项目标） | 26 |
+| 2 | build × Debug / Release（12 项目标） | 24 |
+| 3 | 两目录 × 两配置的 `TestMaterialRuntimeTable` | 4 |
+
+矩阵前单跑：`build` × Debug 的 5 个直接受影响测试（`TestRetirementCredentialClock`、`TestMaterialRuntimeTable`、
+`TestTextureRetirement`、`TestTextureRowEvidenceRetire`、`TestMaterialDataReferenceSet`）均 exit 0。
+
+**分三段的原因（`build` 目录首轮整段无记录）**：`TestDebugBridgeLifecycle` 的工程存在，但
+`build\ULRE.slnx` 不引用它（`Select-String` 命中 0，`build-bridge\ULRE.slnx` 命中 2；VS 18 2026 生成器只写
+`slnx`），`cmake --build build --target TestDebugBridgeLifecycle` 报 `MSB1009`。而脚本用**一次** `cmake --build`
+传全部目标（`scripts\ci\run-evidence-matrix.ps1:222`），一个目标不可解析即整段构建失败并 `continue`，
+该目录一条测试都不记录；`-Parallel` 合并片段时又不校验子进程退出码（§74.4 已记录同类风险），首轮只落出
+build-bridge 的 26 条。修复办法是按目录拆段重跑并**逐目录核对条数**（26/24/4），而不是只看合并总数。
+该目标只在 build-bridge 注册，因此第 2 段 `-Targets` 中排除它，属合法拆分而非漏测。
+
+**被排除的记录**：`TestDebugBridgeLifecycle` 在 `build` 目录（`ULRE_ENABLE_DEBUG_BRIDGE=OFF`，`ctest -N` 计数 0），
+按 `scripts\ci\check-resource-task-evidence.ps1:516-524` 的「声明的测试名必须在该目录 CTest 清单内」规则不作为
+该目录证据；脚本片段里的 `config` / `log` 字段非本仓证据契约字段，写入前已剔除。
+多配置 VS 构建目录下 ctest 必须带 `-C <config>`，否则 exit 8 `***Not Run`；源码契约类测试要求 cwd 为仓库根，
+由 CTest 的 `WORKING_DIRECTORY` 保证。
+
+**前置链的一处口径偏差**：门禁对「声明了 `commit` 字段的前置」只校验该提交主题是否以任务 id 开头
+（`scripts\ci\check-resource-task-evidence.ps1:459-482`），走该分支时**不再**递归校验该任务的证据 JSON。
+前置 `rh5-material-runtime` 的提交 `453febd00…` 用的是当时的 tag 式主题约定
+（`fix(bindless): … [rh5-material-runtime]`），不以任务 id 开头，因此本节点证据里该条目**不声明 `commit`**，
+改走门禁注释所声明的首选通道——递归校验 `scripts\ci\evidence\rh5-material-runtime.json`（单独运行该门禁为 PASS）。
+其余三条前置（`rh2-retirement-pump`、`rh5-bindless-slots`、`rh6-coverage-gate`）主题均以任务 id 开头，照旧带 `commit`。
+偏差已写入证据 `note` 字段，不改门禁规则、不用空提交伪造主题前缀。
+
+### 76.5 范围收敛与未闭环
+
+- **证据通道刻意未接线**：`RetireMaterialTextureConfigurationByEvidence` 取 `epoch = touch_serial` 且**无宽限**，
+  `UnknownTouchSerial` 时返回 false；而 `NoteMaterialTextureConfigurationReferenced` 在生产路径**零调用者**。
+  写时登记也不成立——配置行会被**未来**的提交读取，按写入点记账会让行永久不可回收（泄漏）。
+  正确顺序是先补「按提交记账」再接证据通道，本节点保留 `GetGraphicsSubmitSerial() + 宽限` 的保守估计，
+  并以 `TestRetirementCredentialClock.cpp:226-241` 的 pin 钉住边界；三件套 API 的存在性回归仍在
+  `src\ecs\tests\TestTextureRowEvidenceRetire.cpp:301-345`。
+- **行身份仍是裸 `uint32` + 世代**：`inc\hgl\ecs\support\material\MaterialRuntimeTable.h:82`、`:229`
+  （0 = 死行、正奇数 = 活、复用时 `+= 2`），`Get(id)` 不校验世代 ⇒ 陈旧 ID 静默换主（现状契约，
+  `src\ecs\tests\TestMaterialRuntimeTable.cpp:520-575` Test 8 钉死），亦无域/设备隔离。
+  该残留由本节点**如实记录但不改语义**，闭合在 `rh7-material-data-retire` 与 `rh7-unpin-gate`。
+- **refcount 归零 ≠ GPU 可复用**：`Release`（`:170`，`RecycleRow` 于 `:185`）与 `RecycleRow`（`:92`，
+  内部 `RetireRowTextureConfiguration` 于 `:96`）只做 CPU 侧记账，本节点未改；改的只是到期行的**收割驱动**。
+- **不承诺热卸载**，只承诺有界回收与关闭期收敛（`Clear()` `:337-351`）。
+- **全量构建不作为放行依据**：仓库存在与本节点无关的既有破损（`sndfile.lib`、`WasmCScriptHost_codegen` MSB8066、
+  `TestCaptureGroup` 未解析符号），因此以「改动文件所在的可构建子集 + 矩阵逐条记录」为准。
+- `rh7-*` 其余退休节点（material-data、custom、sampler、target、program、pass、font、shader-resource-view）
+  与依赖全部 15 个 retire 节点的 `rh7-unpin-gate` 未开工；
+  `RenderPass::DrainDeferredPipelines()`（`src\Vulkan\VKRenderPass.cpp:388`）的调用点是否都是真帧边界，仍待 `rh7-pass-retire` 核实。

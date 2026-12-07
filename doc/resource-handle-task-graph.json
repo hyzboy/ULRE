@@ -803,7 +803,8 @@
         "rh5-bindless-slots",
         "rh5-material-runtime",
         "rh6-coverage-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh7-material-data-retire",
