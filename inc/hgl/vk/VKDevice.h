@@ -67,6 +67,12 @@ class VulkanDevice
     /// R2-C：挂靠到本设备关闭状态机的依赖树（`GraphicsContext` 等）。
     /// 有序数组而非集合：贡献者数量是个位数，且日志需要稳定的输出顺序。
     ValueArray<IDeviceCloseContributor *> close_contributors;
+
+    /// rh6-readback：帧外读回专用的持久托管提交 wrapper（懒创建，绑定图形物理队列）。
+    /// 读回提交由此进入 SubmissionTracker 三段式记录，完成判定走 token 证据而非自持 fence。
+    /// 生命周期：必须早于 `VulkanDevAttr`（含 tracker）销毁 —— 由 `CloseDestroyDependents` 负责。
+    DeviceQueue *readback_queue = nullptr;
+    mutable Mutex readback_queue_mutex;
     std::vector<IGPUBuffer*> gpu_buffer_registry;  // All Layer2 buffers, iterated by ECS UploadSystem
 
     struct ObjectDebugRecord
@@ -576,6 +582,14 @@ public:
 
     DeviceQueue *CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_count=1, const bool create_signaled=false, const std::source_location &loc = std::source_location::current());
     DeviceQueue *CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t fence_count=1, const bool create_signaled=false, const std::source_location &loc = std::source_location::current());
+
+    /// 帧外读回（buffer/texture/批量）共用的持久托管提交 wrapper。
+    ///
+    /// 懒创建并缓存在设备内；绑定图形物理队列，fence 环容量覆盖批量退休队列上限
+    /// （环满时 `Submit` 内部有界等待旧槽，绝不无界阻塞创建路径）。
+    /// 返回的 wrapper 所有权属于设备：调用方不得删除，也不得缓存跨设备关闭使用。
+    /// 设备未注册 tracker 或创建失败时返回 nullptr（fail closed，调用方须按失败处理）。
+    DeviceQueue *GetReadbackQueue(const std::source_location &loc = std::source_location::current());
 
 public: // Compute Pipeline相关
 

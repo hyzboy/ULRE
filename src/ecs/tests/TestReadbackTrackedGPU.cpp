@@ -1,0 +1,503 @@
+// TestReadbackTrackedGPU.cpp —— rh6-readback：帧外读回托管化与 token 证据退休的真机证据
+//
+// 判据分两层：
+//   S1 源码契约（无设备也判红）：VKTextureReadback.cpp / VKBufferReadback.cpp 不再出现
+//      任何自持 fence / 裸队列旁路（vkCreateFence、vkWaitForFences、vkGetFenceStatus、
+//      return vkQueueSubmit、vkQueueWaitIdle、UINT64_MAX），提交/等待全部走
+//      GetReadbackQueue + SubmitDetailed + WaitSubmissionComplete；退休判据落在
+//      ReadbackRetirement.h 的 token 证据上；设备关闭路径在销毁读回 wrapper 之前
+//      先 DiscardAllRetiredReadbacks（顺序钉死）。
+//   S2 真机端到端（无设备 ⇒ [SKIP]，不算通过）：
+//      A 同步纹理读回：生产上传链落图 → ReadbackTexture 逐字节一致 → 零挂账；
+//      B buffer 读回：host 可见 buffer 写图样 → ReadbackBuffer 逐字节一致 → 零挂账；
+//      C 批量读回：同一纹理两条目 → ReadbackTextureBatch 内容一致 → 零挂账；
+//      D 失败注入（kSubmissionFaultSubmitDriverFail）：批量提交判 Failed → 残局挂账
+//        （count==1、reject 原因稳定）→ 清障后批量链仍可用 → Close 后挂账清零、
+//        设备追踪对象归零、验证层 0 错误。
+//
+// 运行：仓库根目录（ctest 已注册 WORKING_DIRECTORY），退出码 0 = 全部通过或仅环境跳过。
+
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/GpuUploadQueue.h>
+#include <hgl/graph/module/GpuUploadTask.h>
+#include <hgl/graph/module/TextureManager.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+#include <hgl/io/FileInputStream.h>
+#include <hgl/platform/Window.h>
+#include <hgl/type/Smart.h>
+#include <hgl/type/String.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/vk/VKBufferReadback.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/VKDeviceCreater.h>
+#include <hgl/vk/VKFormat.h>
+#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/VKSubmissionFaults.h>
+#include <hgl/vk/VKTexture.h>
+#include <hgl/vk/VKTextureCreateInfo.h>
+#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/vk/buffer/DeviceBuffer.h>
+
+#include "TestVKValidationCount.h"
+
+#include <cstring>
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace
+{
+    int g_passed = 0;
+    int g_failed = 0;
+    int g_skipped = 0;
+
+    void Skip(const char *reason)
+    {
+        ++g_skipped;
+        GLogInfo(u8"[SKIP] %s", reason);
+    }
+
+    bool Check(bool condition, const char *message)
+    {
+        if (condition)
+        {
+            ++g_passed;
+            return true;
+        }
+
+        ++g_failed;
+        GLogError(u8"[FAIL] %s", message);
+        return false;
+    }
+
+    // ── S1：源码契约 ────────────────────────────────────────────────────────
+    // 注意：所有 needle 必须是纯 ASCII，且避开注释里的 API 提及（如 VUID 文案）。
+
+    bool ReadSource(const OSString &path, AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream opener(path);
+        if (!opener || opener->GetSize() <= 0)
+            return false;
+
+        char chunk[4096];
+        char filtered[4096];
+        int64 got;
+        while ((got = opener->Read(chunk, static_cast<int64>(sizeof(chunk)))) > 0)
+        {
+            int f = 0;
+            for (int64 i = 0; i < got; ++i)
+            {
+                if (chunk[i] != '\r')
+                    filtered[f++] = chunk[i];
+            }
+            if (f > 0)
+                out_text.Strcat(filtered, f);
+        }
+
+        return true;
+    }
+
+    bool Contains(const AnsiString &src, const char *needle)
+    {
+        return strstr(src.c_str(), needle) != nullptr;
+    }
+
+    void TestSourceContract()
+    {
+        AnsiString tex, buf, retire, dev;
+        if (!ReadSource(OS_TEXT("src/Vulkan/VKTextureReadback.cpp"), tex)
+            || !ReadSource(OS_TEXT("src/Vulkan/VKBufferReadback.cpp"), buf)
+            || !ReadSource(OS_TEXT("src/Vulkan/ReadbackRetirement.h"), retire)
+            || !ReadSource(OS_TEXT("src/Vulkan/VKDevice.cpp"), dev))
+        {
+            Check(false, "读回源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        // 旁路彻底消除：自持 fence / 裸队列提交 / 无界等待一条都不许回来。
+        const char *kForbidden[] = {
+            "vkCreateFence", "vkWaitForFences", "vkGetFenceStatus",
+            "return vkQueueSubmit", "vkQueueWaitIdle", "UINT64_MAX"
+        };
+        for (const char *needle : kForbidden)
+        {
+            Check(!Contains(tex, needle), "VKTextureReadback.cpp 不得再出现自持提交/无界等待旁路");
+            Check(!Contains(buf, needle), "VKBufferReadback.cpp 不得再出现自持提交/无界等待旁路");
+        }
+
+        // 托管链必须真实在场（不是仅删除旧码）。
+        const char *kRequiredTex[] = {
+            "GetReadbackQueue()", "SubmitDetailed(", "WaitSubmissionComplete(",
+            "IsDeterministicNotSubmitted()", "RetireReadbackResources(",
+            "HarvestRetiredReadbacks()", "CountRetiredReadbacks()"
+        };
+        for (const char *needle : kRequiredTex)
+            Check(Contains(tex, needle), "VKTextureReadback.cpp 必须走托管提交+token 证据退休");
+
+        const char *kRequiredBuf[] = {
+            "GetReadbackQueue()", "SubmitDetailed(", "WaitSubmissionComplete(",
+            "IsDeterministicNotSubmitted()", "RetireReadbackResources("
+        };
+        for (const char *needle : kRequiredBuf)
+            Check(Contains(buf, needle), "VKBufferReadback.cpp 必须走托管提交+有界等待+残局挂账");
+
+        // 退休队列：token 证据判据 + 有界容量 + 关闭清空。
+        Check(Contains(retire, "IsSubmissionComplete(e.token)"),
+              "退休回收判据必须是托管提交 token 的完成证明");
+        Check(Contains(retire, "QueryToken(e.token) == SubmissionQueryResult::DeviceLost"),
+              "device lost 必须经 QueryToken/IsDeviceLost 判定回收");
+        Check(Contains(retire, "kMaxRetiredReadbacks = 8"),
+              "退休队列必须有界（容量 8）");
+        Check(Contains(retire, "DiscardAllRetiredReadbacks()"),
+              "必须提供设备关闭路径的残局清空");
+
+        // 关闭顺序：先清空挂账（此时 wrapper 与设备尚存活），再 delete wrapper。
+        const char *discard = strstr(dev.c_str(), "DiscardAllRetiredReadbacks();");
+        const char *delq = strstr(dev.c_str(), "delete readback_queue;");
+        Check(discard != nullptr && delq != nullptr && discard < delq,
+              "VKDevice 关闭必须先 DiscardAllRetiredReadbacks 再销毁读回 wrapper");
+    }
+
+    // ── S2：真机端到端 ──────────────────────────────────────────────────────
+
+    uint32_t PixelAt(uint32_t i, uint32_t seed)
+    {
+        return (0xC0FFEE00u ^ (i * 2246822519u)) + seed;
+    }
+
+    void FillPattern(uint32_t *out, uint32_t count, uint32_t seed)
+    {
+        for (uint32_t i = 0; i < count; ++i)
+            out[i] = PixelAt(i, seed);
+    }
+
+    struct UploadRecord
+    {
+        int             calls   = 0;
+        UploadTaskState state   = UploadTaskState::Queued;
+        Texture        *texture = nullptr;
+    };
+
+    void OnUpload(GpuUploadTask *task, void *user)
+    {
+        UploadRecord *rec = static_cast<UploadRecord *>(user);
+        if (!rec || !task)
+            return;
+
+        ++rec->calls;
+        rec->state   = task->state;
+        rec->texture = task->target_texture;
+    }
+
+    TextureCreateInfo *MakeRGBA8TCI(const void *pixels, uint32_t w, uint32_t h,
+                                    const char *name)
+    {
+        ColorTextureCreateInfo *tci = new ColorTextureCreateInfo(
+            PF_RGBA8UN, VkExtent2D{ w, h }, U8String((const u8char *)name));
+
+        tci->pixels         = const_cast<void *>(pixels);
+        tci->total_bytes    = VkDeviceSize(w) * h * 4;
+        tci->origin_mipmaps = 1;
+        tci->target_mipmaps = 1;
+        tci->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+
+        return tci;
+    }
+
+    struct DeviceProbe
+    {
+        Window         *win    = nullptr;
+        VulkanInstance *inst   = nullptr;
+        VulkanDevice   *device = nullptr;
+
+        vk_validation_test::ValidationCountOut *validation = nullptr;
+        uint32_t validation_errors       = 0;
+        size_t   device_residual_objects = 0;
+        bool     device_close_terminal   = false;
+
+        bool Setup()
+        {
+            InitNativeWindowSystem();
+
+            win = CreateRenderWindow(OS_TEXT("ReadbackTrackedProbe"));
+            if (!win || !win->Create(64, 64))
+                return false;
+
+            CreateInstanceLayerInfo cili{};
+            cili.lunarg.standard_validation = true;
+            cili.khronos.validation         = true;
+
+            InitVulkanInstanceProperties();
+
+            validation = new vk_validation_test::ValidationCountOut;
+            inst = CreateInstance(U8_TEXT("ReadbackTrackedProbe"), validation, &cili);
+            if (!inst)
+            {
+                delete validation;
+                validation = nullptr;
+                return false;
+            }
+
+            device = CreateRenderDevice(inst, win, nullptr);
+            return device != nullptr;
+        }
+
+        void Teardown()
+        {
+            if (device)
+            {
+                device->WaitIdle();
+                SubmissionFaults::Clear();
+
+                const DeviceCloseReport report = device->Close(DeviceClosePolicy::Default());
+                device_close_terminal   = report.IsTerminalSuccess();
+                device_residual_objects = device->GetTrackedObjectCount();
+                GLogInfo(u8"[rh6-readback] 设备关闭报告：%s", report.ToString().c_str());
+
+                delete device;
+                device = nullptr;
+            }
+
+            if (validation) validation_errors = validation->TotalErrors();
+
+            if (inst) { delete inst; inst = nullptr; }
+            if (win)  { delete win;  win  = nullptr; }
+        }
+    };
+
+    void TestReadbackTracked()
+    {
+        DeviceProbe probe;
+        if (!probe.Setup())
+        {
+            probe.Teardown();
+            Skip("建不出真实 Vulkan 设备（窗口/实例/设备任一环失败），读回托管链未验证");
+            return;
+        }
+
+        hgl::AutoDelete<GraphicsContext> graphics { new GraphicsContext(probe.device) };
+
+        auto close_terminal = [&graphics]() -> bool
+        {
+            for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
+                graphics->Close();
+
+            if (graphics->IsClosed())
+                return true;
+
+            const DeviceCloseReport &report = graphics->GetCloseReport();
+            GLogError(u8"rh6-readback 关闭未到终态：status=%d stage=%d，丢弃上下文所有权以免中止套件",
+                      static_cast<int>(report.status), static_cast<int>(report.stage));
+            graphics.Discard();
+            return false;
+        };
+
+        if (!graphics->Initialize())
+        {
+            Check(false, "设备已就位，GraphicsContext::Initialize() 必须完成（失败即缺陷）");
+            Check(close_terminal(), "上下文必须关闭到终态（Initialize 失败退出路径）");
+            probe.Teardown();
+            return;
+        }
+
+        TextureManager *tm = graphics->GetTextureManager();
+        if (!tm || !tm->GetUploadQueue())
+        {
+            Check(false, "设备已就位，TextureManager 与上传队列必须就绪（失败即缺陷）");
+            Check(close_terminal(), "上下文必须关闭到终态（管理器未就绪退出路径）");
+            probe.Teardown();
+            return;
+        }
+
+        VulkanDevice *device = probe.device;
+
+        auto pump_until = [&](const UploadRecord &rec, int max_rounds) -> bool
+        {
+            for (int i = 0; i < max_rounds; ++i)
+            {
+                device->WaitIdle();
+                tm->UpdateUploadQueue();
+                if (rec.calls > 0)
+                    return true;
+            }
+            return rec.calls > 0;
+        };
+
+        // 上传一张 16x16 RGBA8（生产入口），返回回调记录里的目标纹理。
+        static uint32_t px[16 * 16];
+        FillPattern(px, 16 * 16, 0x2B4Du);
+
+        UploadRecord rec;
+        const uint64_t id = tm->CreateTexture2DAsync(
+            MakeRGBA8TCI(px, 16, 16, "RH6RB_Tex"), UploadPriority::High, 0, OnUpload, &rec);
+        tm->UpdateUploadQueue();
+
+        if (!Check(id != 0 && pump_until(rec, 100), "纹理必须经生产队列上传完成")
+            || !rec.texture)
+        {
+            Check(close_terminal(), "上下文必须关闭到终态（上传失败退出路径）");
+            probe.Teardown();
+            return;
+        }
+
+        // ── A 同步纹理读回：内容一致 + 零挂账 ──
+        {
+            ValueArray<uint8_t> rb;
+            TextureReadbackInfo info;
+            const bool ok = ReadbackTexture(device, rec.texture, rb, &info);
+            Check(ok, "A 托管同步纹理读回必须成功");
+            Check(info.valid && info.width == 16 && info.height == 16
+                      && info.pixel_size == 4 && info.format == VK_FORMAT_R8G8B8A8_UNORM,
+                  "A 读回描述必须与创建的 16x16 RGBA8 一致");
+            Check(rb.GetCount() == int(16 * 16 * 4)
+                      && std::memcmp(rb.GetData(), px, rb.GetCount()) == 0,
+                  "A 读回像素必须与源图样逐字节一致（托管提交+有界等待真实生效）");
+            Check(GetPendingReadbackRetirementCount() == 0u,
+                  "A 同步成功路径不得留下退休挂账");
+        }
+
+        // ── B buffer 读回：host 写图样 → GPU copy → 读回比对 ──
+        {
+            constexpr VkDeviceSize bytes = 16 * 16 * sizeof(uint32_t);
+            DeviceBuffer *src = device->CreateBuffer(
+                ObjectNameBuilder(AnsiString("ReadbackTrackedSrc")),
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes, bytes, nullptr,
+                BufferAllocPolicy::Readback, SharingMode::Exclusive);
+            Check(src != nullptr, "B 源 buffer（host 可见 + TRANSFER_SRC）必须创建成功");
+
+            bool content_ok = false;
+            if (src && src->GetGPUBuffer())
+            {
+                src->GetGPUBuffer()->Write(px, 0, bytes);
+                src->Flush(0, bytes);   // HOST_CACHED：确保 GPU copy 看到 CPU 写入
+
+                static uint32_t out[16 * 16];
+                std::memset(out, 0, sizeof(out));
+                // 走 (device, VkBuffer) 重载 ⇒ 真实的 GPU copy + 托管提交路径
+                content_ok = ReadbackBuffer(device, src->GetBuffer(), 0, bytes, out)
+                          && std::memcmp(out, px, sizeof(out)) == 0;
+                delete src;
+            }
+            Check(content_ok, "B buffer 读回必须与源图样逐字节一致");
+            Check(GetPendingReadbackRetirementCount() == 0u,
+                  "B buffer 成功路径不得留下退休挂账");
+        }
+
+        // ── C 批量读回：同一纹理两条目，合并缓冲 + 256 对齐 ──
+        {
+            TextureBatchReadbackItem items[2];
+            items[0].texture = rec.texture;
+            items[1].texture = rec.texture;
+
+            ValueArray<uint8_t> pool;
+            const char *err = nullptr;
+            const bool ok = ReadbackTextureBatch(device, items, 2, pool,
+                                                 16ull * 1024 * 1024, 5000, &err);
+            Check(ok, "C 批量读回必须整批成功");
+            if (ok)
+            {
+                const int expect = 16 * 16 * 4;
+                bool match = items[0].byte_count == uint64_t(expect)
+                          && items[1].byte_count == uint64_t(expect)
+                          && items[0].error == nullptr && items[1].error == nullptr
+                          && pool.GetCount() >= int(items[1].offset + items[1].byte_count);
+                if (match)
+                {
+                    match = std::memcmp(pool.GetData() + items[0].offset, px, expect) == 0
+                         && std::memcmp(pool.GetData() + items[1].offset, px, expect) == 0;
+                }
+                Check(match, "C 批量两条目像素必须各自与源图样逐字节一致（区间/对齐正确）");
+            }
+            Check(GetPendingReadbackRetirementCount() == 0u,
+                  "C 批量成功路径不得留下退休挂账");
+        }
+
+        // ── D 失败注入：Failed ⇒ 残局挂账；清障后队列仍可用；Close 后挂账清零 ──
+        {
+            const size_t tracked0 = device->GetTrackedObjectCount();
+
+            TextureBatchReadbackItem items[1];
+            items[0].texture = rec.texture;
+
+            ValueArray<uint8_t> pool;
+            const char *err = nullptr;
+            SubmissionFaults::Arm(kSubmissionFaultSubmitDriverFail, 1);
+            const uint32_t hits_before = SubmissionFaults::Hits(kSubmissionFaultSubmitDriverFail);
+            const bool first = ReadbackTextureBatch(device, items, 1, pool,
+                                                    16ull * 1024 * 1024, 5000, &err);
+            const uint32_t hits_after = SubmissionFaults::Hits(kSubmissionFaultSubmitDriverFail);
+            SubmissionFaults::Clear();   // Clear 会清零 hits，必须先读后清
+
+            Check(hits_after > hits_before,
+                  "D 注入点必须真实命中（批量提交走了托管路径）");
+            Check(!first, "D 驱动失败时批量读回必须拒绝");
+            Check(err != nullptr && std::strcmp(err, "readback_submit_failed") == 0,
+                  "D 失败原因必须保持稳定字符串 readback_submit_failed");
+            Check(GetPendingReadbackRetirementCount() == 1u,
+                  "D 可能已发出的失败残局必须整体挂账（禁止立即回收）");
+
+            // 清障后同参数重试：一次性失败不得打坏读回链。
+            pool.Clear();
+            err = nullptr;
+            const bool retry = ReadbackTextureBatch(device, items, 1, pool,
+                                                    16ull * 1024 * 1024, 5000, &err);
+            Check(retry && items[0].error == nullptr
+                      && pool.GetCount() >= int(items[0].byte_count)
+                      && std::memcmp(pool.GetData() + items[0].offset, px, 16 * 16 * 4) == 0,
+                  "D 清障后批量读回必须恢复可用且内容正确");
+
+            // 挂账条目持有 Invalid token（Failed 无法证明完成）：正常收割不回收，
+            // 必须靠关闭路径 DiscardAllRetiredReadbacks 清空 ⇒ 此处仍应恰为 1。
+            Check(RetirePendingReadbacks() >= 0u, "D 收割调用必须安全");
+            Check(GetPendingReadbackRetirementCount() == 1u,
+                  "D Failed 残局在完成无法证明时必须持续挂账（不得提前回收）");
+            (void)tracked0;
+
+            tm->Destory(rec.texture);
+            for (int i = 0; i < 4; ++i)
+                tm->UpdateUploadQueue();
+
+            Check(close_terminal(), "上下文必须关闭到终态");
+            graphics = nullptr;   // 模块 Release 先于设备关闭
+
+            probe.Teardown();
+
+            Check(GetPendingReadbackRetirementCount() == 0u,
+                  "D 设备 Close 后退休挂账必须被清空（无关闭期泄漏）");
+            Check(probe.device_close_terminal, "真机设备必须经正式 Close 到达终态");
+            Check(probe.device_residual_objects == 0,
+                  "设备 Close 后追踪对象数必须为 0（读回链不得残留存活 Vk 对象）");
+            Check(probe.validation_errors == 0u,
+                  "0 Validation Error：验证层全程（含关闭路径）不得报任何错误");
+            GLogInfo(u8"[rh6-readback] 真机轮次跑完：A 同步、B buffer、C 批量、D 失败注入+关闭清零");
+            return;
+        }
+    }
+}//namespace
+
+int main(int, char **)
+{
+    hgl::logger::InitLogger(OS_TEXT("TestReadbackTrackedGPU"));
+
+    TestSourceContract();
+    TestReadbackTracked();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestReadbackTrackedGPU: %d 项通过, %d 项失败 ===",
+                  g_passed, g_failed);
+        return 1;
+    }
+
+    if (g_skipped != 0)
+    {
+        GLogWarning(u8"=== TestReadbackTrackedGPU: %d 项通过, "
+                    u8"%d 项跳过（真机读回链未验证，不计入通过）===",
+                    g_passed, g_skipped);
+        return 0;
+    }
+
+    GLogInfo(u8"=== TestReadbackTrackedGPU: %d 项全部通过 ===", g_passed);
+    return 0;
+}

@@ -5,6 +5,7 @@
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKRenderTargetData.h>
 #include<hgl/vk/VKCommandBuffer.h>
+#include "ReadbackRetirement.h"
 #include<hgl/vk/pipeline/VKComputePipeline.h>
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
 #include<hgl/vk/VKObjectName.h>
@@ -568,6 +569,15 @@ bool VulkanDevice::CloseDestroyDependents(DeviceCloseReport &io)
     // 设备级缓存的管线依赖 VkDevice：同样必须早于 vkDestroyDevice 释放。
     PipelineResolver::ClearCacheForDevice(this);
 
+    // rh6-readback：先释放读回退休挂账（此时 GPU 已停、设备与 wrapper 尚存活），
+    // 再销毁 wrapper，避免条目中的 queue 指针悬空与关闭期泄漏。
+    DiscardAllRetiredReadbacks();
+    {
+        MutexLock lock(&readback_queue_mutex);
+        delete readback_queue;
+        readback_queue = nullptr;
+    }
+
     (void)io;
     return true;
 }
@@ -1105,6 +1115,25 @@ DeviceQueue *VulkanDevice::CreateTransferQueue(const ObjectNameBuilder &name, co
     VkQueue q = attr->transfer_queue ? attr->transfer_queue : attr->graphics_queue;
     DeviceQueue *result = new DeviceQueue(attr, q, fence_list, fence_count);
     return result;
+}
+
+DeviceQueue *VulkanDevice::GetReadbackQueue(const std::source_location &loc)
+{
+    // 双检锁：读回路径低频（帧外），首个调用者承担创建成本，之后是无锁快路径的慢路径。
+    if(readback_queue)
+        return readback_queue;
+
+    MutexLock lock(&readback_queue_mutex);
+    if(readback_queue)
+        return readback_queue;
+
+    // 环容量取 kMaxRetiredReadbacks(8)+批量在途 1+同步读回并发余量 ⇒ 16。
+    // 环满时 DeviceQueue::Submit 在复用前有界等待旧槽，不会无限阻塞。
+    readback_queue = CreateQueue(ObjectNameBuilder(AnsiString("ReadbackQueue")), 16, false, loc);
+    if(!readback_queue)
+        GLogError(u8"[QUEUE] 读回托管队列创建失败：读回路径将 fail closed");
+
+    return readback_queue;
 }
 
 ComputePipeline *VulkanDevice::CreateComputePipeline(const AnsiString &name, VkShaderModule shader_module, VkPipelineLayout pipeline_layout, const bool owns_pipeline_layout)

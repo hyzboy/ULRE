@@ -8,6 +8,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
+#include "ReadbackRetirement.h"
 
 namespace hgl::graph
 {
@@ -155,31 +156,14 @@ namespace hgl::graph
             return true;
         }
 
-        /// 批次提交后 GPU 仍可能引用、因而不能立即销毁的资源（有界退休队列）
-        struct RetiredReadback
-        {
-            VulkanDevice      *device = nullptr;
-            VkFence            fence   = nullptr;
-            TextureCmdBuffer  *cmd     = nullptr;
-            DeviceBuffer      *staging = nullptr;
-        };
-
-        constexpr uint32_t kMaxRetiredReadbacks = 8;
+        // 退休队列（RetiredReadback / RetirementState）已迁至 ReadbackRetirement.h：
+        // rh6-readback 起完成证据来自托管提交 token，且 buffer 同步路径的超时残局共用同一队列。
         constexpr uint64_t kReadbackOffsetAlign = 256;
 
-        /// 退休队列状态：上限固定，永不增长；仅在渲染线程与调用线程之间由 lock 保护
-        struct RetirementState
-        {
-            hgl::Mutex      lock;
-            RetiredReadback entries[kMaxRetiredReadbacks];
-            uint32_t        count = 0;
-        };
-
-        RetirementState &Retirement()
-        {
-            static RetirementState state;
-            return state;
-        }
+        /// 同步读回的有界等待预算（与批量路径的 kDefaultBatchTimeoutMs 同量级）：
+        /// 分片等待以便周期收割退休队列；总预算耗尽仍未完工 ⇒ 残局移交退休队列。
+        constexpr uint64_t kSyncReadbackTimeoutMs = 30000;
+        constexpr uint64_t kSyncReadbackSliceMs = 100;
     }//namespace
 
     bool ReadbackTexture(VulkanDevice *device, Texture *tex,
@@ -218,17 +202,15 @@ namespace hgl::graph
         const VkImageSubresourceRange range{aspect, 0, 1, 0, 1};
 
         // 读回在帧外进行：先把图形队列排空，避免与在途帧竞争同一张图（内容也会更确定）。
-        // R1-4：本路径以自持临时 fence 证明完成，不进 tracker 记录（显式记为「未追踪」），
-        // 但必须与 tracker 管理的提交共用同一物理 VkQueue 同步域。
-        SubmissionTracker *tracker=device->GetSubmissionTracker();
-        const VkQueue graphics_queue=device->GetGraphicsQueue();
+        // rh6-readback：排空与提交统一走持久托管 wrapper（同物理队列、同 tracker 同步域），
+        // 完成由提交 token 的有界等待证明，不再自持临时 fence / 无界等待。
+        DeviceQueue *readback_queue = device->GetReadbackQueue();
+        if(!readback_queue)
+            return false;
 
-        VkResult queue_wait_result=RunRawQueueOp(tracker,graphics_queue,
-            [graphics_queue](){ return vkQueueWaitIdle(graphics_queue); });
-        if(queue_wait_result!=VK_SUCCESS)
+        if(!readback_queue->WaitQueue())
         {
-            GLogError("[TextureReadback] vkQueueWaitIdle failed result=%d",
-                      static_cast<int>(queue_wait_result));
+            GLogError("[TextureReadback] queue idle failed");
             return false;
         }
 
@@ -275,46 +257,38 @@ namespace hgl::graph
 
         if (ok)
         {
-            const VkCommandBuffer raw_cmd = *cmd;
-
-            VkFenceCreateInfo fi{};
-            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-
-            VkFence fence = VK_NULL_HANDLE;
-
-            if (vkCreateFence(device->GetDevice(), &fi, nullptr, &fence) != VK_SUCCESS)
+            // 托管提交：token 进入 tracker 三段式记录；有界等待证明完成后才允许回收。
+            const SubmitResult res = readback_queue->SubmitDetailed(
+                cmd, nullptr, 0, nullptr, 0);
+            if(res.IsSubmitted())
             {
-                GLogError("[TextureReadback] vkCreateFence failed cmd=%p", (void*)raw_cmd);
+                if(!readback_queue->WaitSubmissionComplete(res.token,
+                        kSyncReadbackTimeoutMs * 1000000ull))
+                {
+                    // 超时或设备丢失：GPU 可能仍引用 cmd/staging，移交退休队列
+                    GLogWarning("[TextureReadback] sync readback not complete in %llums, retired (device_lost=%d)",
+                                (unsigned long long)kSyncReadbackTimeoutMs,
+                                readback_queue->IsDeviceLost() ? 1 : 0);
+                    RetireReadbackResources(readback_queue, res.token, cmd, staging);
+                    cmd = nullptr;
+                    staging = nullptr;
+                    ok = false;
+                }
+            }
+            else if(!res.IsDeterministicNotSubmitted())
+            {
+                // Failed/Unknown：驱动调用可能已发生，禁止按未提交立即回收
+                GLogError("[TextureReadback] managed submit indeterminate (%s), retired", res.reason);
+                RetireReadbackResources(readback_queue, res.token, cmd, staging);
+                cmd = nullptr;
+                staging = nullptr;
                 ok = false;
             }
             else
             {
-                VkSubmitInfo si{};
-                si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-                si.commandBufferCount = 1;
-                si.pCommandBuffers = &raw_cmd;
-
-                VkResult submit_result=RunRawQueueOp(tracker,graphics_queue,
-                    [graphics_queue,&si,&fence](){ return vkQueueSubmit(graphics_queue,1,&si,fence); });
-                if(submit_result!=VK_SUCCESS)
-                {
-                    GLogError("[TextureReadback] vkQueueSubmit failed result=%d cmd=%p fence=%p",
-                              static_cast<int>(submit_result),(void*)raw_cmd,(void*)fence);
-                    ok=false;
-                }
-
-                if (ok)
-                {
-                    VkResult wait_result=vkWaitForFences(device->GetDevice(), 1, &fence, VK_TRUE, UINT64_MAX);
-                    if(wait_result!=VK_SUCCESS)
-                    {
-                        GLogError("[TextureReadback] vkWaitForFences failed result=%d cmd=%p fence=%p",
-                                  static_cast<int>(wait_result),(void*)raw_cmd,(void*)fence);
-                        ok=false;
-                    }
-                }
-
-                vkDestroyFence(device->GetDevice(), fence, nullptr);
+                // 确定性未提交（含 device lost 前置拦截）：资源无在途引用，走统一回收路径
+                GLogError("[TextureReadback] managed submit rejected (%s)", res.reason);
+                ok = false;
             }
         }
 
@@ -411,23 +385,8 @@ namespace hgl::graph
             return false;
         };
 
-        // GPU 仍可能引用时把整条资源挂到有界退休队列，不在此处无限等待、也不销毁在途资源
-        auto retire=[&](VkFence fence,TextureCmdBuffer *cmd,DeviceBuffer *staging)
-        {
-            hgl::MutexLock lock(&Retirement().lock);
-            if(Retirement().count<kMaxRetiredReadbacks)
-            {
-                RetiredReadback &slot=Retirement().entries[Retirement().count++];
-                slot.device=device;
-                slot.fence=fence;
-                slot.cmd=cmd;
-                slot.staging=staging;
-                return;
-            }
-            if(fence!=nullptr) vkDestroyFence(device->GetDevice(),fence,nullptr);
-            delete cmd;
-            delete staging;
-        };
+        // 提交后 GPU 仍可能引用时把整条资源挂到有界退休队列（ReadbackRetirement.h 共享），
+        // 完成证据为托管提交 token；不在此处无限等待、也不销毁在途资源。
 
         for(uint32_t i=0;i<count;++i)
         {
@@ -514,59 +473,55 @@ namespace hgl::graph
             ok=cmd->End()&&ok;
         }
 
-        VkFence fence=nullptr;
-        if(ok)
-        {
-            VkFenceCreateInfo fi{};
-            fi.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-            if(vkCreateFence(device->GetDevice(),&fi,nullptr,&fence)!=VK_SUCCESS)
-            {
-                fence=nullptr;
-                ok=false;
-            }
-        }
+        // rh6-readback：提交经持久托管 wrapper 进入 tracker 三段式记录；
+        // 完成由 token 的有界等待证明；残局（超时/丢失/不可判定）移交退休队列。
+        DeviceQueue *readback_queue=device->GetReadbackQueue();
+        if(ok && !readback_queue)
+            ok=false;
 
+        GpuSubmissionToken token;
         bool submitted=false;
+        bool indeterminate=false;
+        bool submit_attempted=false;
         if(ok)
         {
-            const VkCommandBuffer raw_cmd=*cmd;
-            VkSubmitInfo si{};
-            si.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO;
-            si.commandBufferCount=1;
-            si.pCommandBuffers=&raw_cmd;
-            // 与帧提交同队列：提交顺序即执行顺序，因此不需要 vkQueueWaitIdle。
-            // R1-4：批量路径由自持 fence + RetirePendingReadbacks 有界等待证明完成，
-            // 不进 tracker 记录（显式记为「未追踪」），但共用同一物理 VkQueue 同步域。
-            SubmissionTracker *tracker=device->GetSubmissionTracker();
-            const VkQueue graphics_queue=device->GetGraphicsQueue();
-            const VkResult submit=RunRawQueueOp(tracker,graphics_queue,
-                [graphics_queue,&si,&fence](){ return vkQueueSubmit(graphics_queue,1,&si,fence); });
-            if(submit!=VK_SUCCESS)
+            submit_attempted=true;
+            // 与帧提交同物理队列（CreateQueue 绑定 graphics_queue）：提交顺序即执行顺序，
+            // 因此不需要排空；同步域由 wrapper 与 tracker 统一维护。
+            const SubmitResult res=readback_queue->SubmitDetailed(cmd,nullptr,0,nullptr,0);
+            if(res.IsSubmitted())
             {
-                GLogError(u8"[Readback] 批量提交失败 result=%d",static_cast<int>(submit));
-                ok=false;
+                token=res.token;
+                submitted=true;
             }
-            else submitted=true;
+            else
+            {
+                ok=false;
+                indeterminate=!res.IsDeterministicNotSubmitted();
+                GLogError(u8"[Readback] 批量托管提交未成功 reason=%s",res.reason);
+            }
         }
 
         if(!submitted)
         {
-            if(fence) vkDestroyFence(device->GetDevice(),fence,nullptr);
-            delete cmd;
-            delete staging;
-            return reject(ok?"readback_submit_failed":"readback_record_failed");
+            if(indeterminate)
+                RetireReadbackResources(readback_queue,token,cmd,staging);
+            else
+            {
+                delete cmd;
+                delete staging;
+            }
+            // 稳定契约：记录失败=readback_record_failed；确定性提交被拒=readback_submit_failed
+            return reject(submit_attempted?"readback_submit_failed":"readback_record_failed");
         }
 
         const uint64_t ns=(timeout_ms>0?timeout_ms:kTextureBatchReadbackTimeoutMs)*1000000ull;
-        const VkResult wait=vkWaitForFences(device->GetDevice(),1,&fence,VK_TRUE,ns);
-        if(wait!=VK_SUCCESS)
+        if(!readback_queue->WaitSubmissionComplete(token,ns))
         {
-            retire(fence,cmd,staging);
-            return reject(wait==VK_TIMEOUT?"readback_timeout":
-                          wait==VK_ERROR_DEVICE_LOST?"device_lost":"readback_wait_failed");
+            RetireReadbackResources(readback_queue,token,cmd,staging);
+            return reject(readback_queue->IsDeviceLost()?"device_lost":"readback_timeout");
         }
 
-        vkDestroyFence(device->GetDevice(),fence,nullptr);
         delete cmd;
 
         const void *mapped=staging->GetGPUBuffer()->Map(0,VkDeviceSize(total));
@@ -591,31 +546,12 @@ namespace hgl::graph
 
     uint32_t RetirePendingReadbacks()
     {
-        hgl::MutexLock lock(&Retirement().lock);
-        RetirementState &state=Retirement();
-        uint32_t released=0;
-        for(uint32_t i=0;i<state.count;)
-        {
-            const RetiredReadback &entry=state.entries[i];
-            const VkResult status=vkGetFenceStatus(entry.device->GetDevice(),entry.fence);
-            if(status==VK_SUCCESS||status==VK_ERROR_DEVICE_LOST)
-            {
-                vkDestroyFence(entry.device->GetDevice(),entry.fence,nullptr);
-                delete entry.cmd;
-                delete entry.staging;
-                --state.count;
-                if(i<state.count) state.entries[i]=state.entries[state.count];
-                ++released;
-                continue;
-            }
-            ++i;
-        }
-        return released;
+        // rh6-readback：收割判据从自持 fence 轮询改为托管提交 token 证据（共享退休队列）。
+        return HarvestRetiredReadbacks();
     }
 
     uint32_t GetPendingReadbackRetirementCount()
     {
-        hgl::MutexLock lock(&Retirement().lock);
-        return Retirement().count;
+        return CountRetiredReadbacks();
     }
 }//namespace hgl::graph

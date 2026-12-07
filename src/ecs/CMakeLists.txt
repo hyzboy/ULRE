@@ -813,6 +813,10 @@ add_ecs_test(TestBufferRetireGPU tests/TestBufferRetireGPU.cpp)
 # 派发失败注入+清障重试，内容读回逐字节比对，宽限泵回收后追踪对象回基线）。
 add_ecs_test(TestTextureUploadRetireGPU tests/TestTextureUploadRetireGPU.cpp)
 
+# rh6-readback：帧外读回托管化的真机证据（源码契约禁旁路 + 同步/buffer/批量读回内容
+# 逐字节一致 + 失败注入残局挂账 + 清障恢复 + Close 后挂账与追踪对象清零）。
+add_ecs_test(TestReadbackTrackedGPU tests/TestReadbackTrackedGPU.cpp)
+
 # rh5-range-allocations：连续行区间在真实设备上的分配/复用/全有或全无语义。
 add_ecs_test(TestRowRangeAllocationGPU tests/TestRowRangeAllocationGPU.cpp)
 
@@ -1448,6 +1452,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextureUploadRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;texture;upload" TIMEOUT 300 RUN_SERIAL TRUE)
+
+    # rh6-readback：帧外读回托管化真机用例（同样串行）
+    add_test(
+        NAME TestReadbackTrackedGPU
+        COMMAND TestReadbackTrackedGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestReadbackTrackedGPU
+        PROPERTIES LABELS "ecs;render;gpu;texture;readback" TIMEOUT 300 RUN_SERIAL TRUE)
 
     # rh5-range-allocations：连续行区间真机分配语义
     add_test(

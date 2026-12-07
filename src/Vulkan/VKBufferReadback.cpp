@@ -5,27 +5,29 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/buffer/BufferMemory.h>
 #include<hgl/log/Log.h>
+#include "ReadbackRetirement.h"
 #include<string.h>
 
 namespace hgl::graph
 {
+    /// 同步读回的有界等待预算：总预算耗尽仍未证明完成 ⇒ 残局移交共享退休队列。
+    constexpr uint64_t kBufferReadbackTimeoutMs = 30000;
+
     bool ReadbackBuffer(VulkanDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, void *out_data)
     {
         if (!device || buffer == VK_NULL_HANDLE || size == 0 || !out_data)
             return false;
 
         // 读回前先排空图形队列，避免读到进行中的写入。
-        // R1-4：本路径以自持临时 fence 证明完成，不产生可退休证据（显式记为「未追踪」），
-        // 但必须与 tracker 管理的提交共用同一物理 VkQueue 同步域。
-        SubmissionTracker *tracker=device->GetSubmissionTracker();
-        const VkQueue graphics_queue=device->GetGraphicsQueue();
+        // rh6-readback：排空与提交统一走持久托管 wrapper（同物理队列、同 tracker 同步域），
+        // 完成由提交 token 的有界等待证明，不再自持临时 fence / 无界等待。
+        DeviceQueue *readback_queue = device->GetReadbackQueue();
+        if(!readback_queue)
+            return false;
 
-        VkResult queue_wait_result=RunRawQueueOp(tracker,graphics_queue,
-            [graphics_queue](){ return vkQueueWaitIdle(graphics_queue); });
-        if(queue_wait_result!=VK_SUCCESS)
+        if(!readback_queue->WaitQueue())
         {
-            GLogError("[BufferReadback] vkQueueWaitIdle failed result=%d",
-                      static_cast<int>(queue_wait_result));
+            GLogError("[BufferReadback] queue idle failed");
             return false;
         }
 
@@ -77,47 +79,38 @@ namespace hgl::graph
 
         if (ok)
         {
-            const VkCommandBuffer raw_cmd = *cmd;
-
-            VkFenceCreateInfo fi{};
-            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-
-            VkFence fence = VK_NULL_HANDLE;
-
-            if (vkCreateFence(device->GetDevice(), &fi, nullptr, &fence) != VK_SUCCESS)
+            // 托管提交：token 进入 tracker 三段式记录；有界等待证明完成后才允许回收。
+            const SubmitResult res = readback_queue->SubmitDetailed(
+                cmd, nullptr, 0, nullptr, 0);
+            if(res.IsSubmitted())
             {
-                GLogError("[BufferReadback] vkCreateFence failed cmd=%p", (void*)raw_cmd);
+                if(!readback_queue->WaitSubmissionComplete(res.token,
+                        kBufferReadbackTimeoutMs * 1000000ull))
+                {
+                    // 超时或设备丢失：GPU 可能仍引用 cmd/staging，移交共享退休队列
+                    GLogWarning("[BufferReadback] readback not complete in %llums, retired (device_lost=%d)",
+                                (unsigned long long)kBufferReadbackTimeoutMs,
+                                readback_queue->IsDeviceLost() ? 1 : 0);
+                    RetireReadbackResources(readback_queue, res.token, cmd, staging);
+                    cmd = nullptr;
+                    staging = nullptr;
+                    ok = false;
+                }
+            }
+            else if(!res.IsDeterministicNotSubmitted())
+            {
+                // Failed/Unknown：驱动调用可能已发生，禁止按未提交立即回收
+                GLogError("[BufferReadback] managed submit indeterminate (%s), retired", res.reason);
+                RetireReadbackResources(readback_queue, res.token, cmd, staging);
+                cmd = nullptr;
+                staging = nullptr;
                 ok = false;
             }
             else
             {
-                VkSubmitInfo si{};
-                si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-                si.commandBufferCount = 1;
-                si.pCommandBuffers = &raw_cmd;
-
-                VkResult submit_result=RunRawQueueOp(tracker,graphics_queue,
-                    [graphics_queue,&si,&fence](){ return vkQueueSubmit(graphics_queue,1,&si,fence); });
-                if(submit_result!=VK_SUCCESS)
-                {
-                    GLogError("[BufferReadback] vkQueueSubmit failed result=%d cmd=%p fence=%p",
-                              static_cast<int>(submit_result),(void*)raw_cmd,(void*)fence);
-                    ok=false;
-                }
-
-                if (ok)
-                {
-                    // 等临时 fence 不属于 VkQueue 操作，故不持域锁（R1-4）
-                    VkResult wait_result=vkWaitForFences(device->GetDevice(), 1, &fence, VK_TRUE, UINT64_MAX);
-                    if(wait_result!=VK_SUCCESS)
-                    {
-                        GLogError("[BufferReadback] vkWaitForFences failed result=%d cmd=%p fence=%p",
-                                  static_cast<int>(wait_result),(void*)raw_cmd,(void*)fence);
-                        ok=false;
-                    }
-                }
-
-                vkDestroyFence(device->GetDevice(), fence, nullptr);
+                // 确定性未提交（含 device lost 前置拦截）：资源无在途引用，走统一回收路径
+                GLogError("[BufferReadback] managed submit rejected (%s)", res.reason);
+                ok = false;
             }
         }
 

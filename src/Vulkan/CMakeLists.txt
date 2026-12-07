@@ -262,7 +262,8 @@ SOURCE_GROUP("HighLevelHeaders" FILES ${VK_HIGH_LEVEL_HEADERS})
 
 # --- 15. Texture / RenderTarget Readback (GPU → CPU) ---
 SET(VK_TEXTURE_READBACK_FILES   ${VK_INCLUDE_PATH}/VKTextureReadback.h
-                                VKTextureReadback.cpp)
+                                VKTextureReadback.cpp
+                                ReadbackRetirement.h)
 
 SOURCE_GROUP("TextureReadback" FILES ${VK_TEXTURE_READBACK_FILES})
 
