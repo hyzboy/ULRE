@@ -731,7 +731,8 @@
         "rh3-multi-queue",
         "rh4-buffer-refs",
         "rh4-target-consumers"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh6-coverage-gate",

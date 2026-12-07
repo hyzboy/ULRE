@@ -1,0 +1,120 @@
+{
+  "task": "rh6-readback",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "3fde875e025fe611a4c8d5de1be904db1af8c48d",
+  "prerequisites": [
+    {
+      "id": "rh3-multi-queue",
+      "status": "done",
+      "commit": "d939af281",
+      "evidence": "scripts/ci/evidence/rh3-multi-queue.json"
+    },
+    {
+      "id": "rh4-buffer-refs",
+      "status": "done",
+      "commit": "b8fe7377b",
+      "evidence": "scripts/ci/evidence/rh4-buffer-refs.json"
+    },
+    {
+      "id": "rh4-target-consumers",
+      "status": "done",
+      "commit": "e38de8c35",
+      "evidence": "scripts/ci/evidence/rh4-target-consumers.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "R0 源码契约：帧外读回禁止自持临时 fence / 裸 vkQueueSubmit / 无界等待，必须经托管 wrapper 提交",
+      "evidence": "TestReadbackTrackedGPU S1 源码契约断言：VKTextureReadback.cpp/VKBufferReadback.cpp 含 GetReadbackQueue/WaitQueue/SubmitDetailed/RetireReadbackResources/HarvestRetiredReadbacks 且禁 UINT64_MAX/vkCreateFence/return vkQueueSubmit 旁路字样；VKDevice.cpp 中 DiscardAllRetiredReadbacks(); 必须先于 delete readback_queue;（顺序断言钉死关闭边界）。",
+      "status": "met"
+    },
+    {
+      "item": "R1 同步纹理读回端到端：托管提交+有界等待后数据逐字节正确，完成即回收零挂账",
+      "evidence": "真机 RGBA8 纹理经 ReadbackTexture 同步读回，像素与生成图案逐字节比对一致；轮末 RetirePendingReadbacks 收割后 GetPendingReadbackRetirementCount==0。Release+Debug+bridge 双目录真机均过。",
+      "status": "met"
+    },
+    {
+      "item": "R2 buffer 读回：DeviceBuffer(TRANSFER_SRC+Readback) 经 (device,VkBuffer) 重载走真实 GPU copy 托管路径，内容一致",
+      "evidence": "host 写入图样并 Flush 后，ReadbackBuffer(device, vkbuffer, 0, bytes, out) 的 GPU copy+托管提交结果与源数据逐字节一致；提交/等待/回收全程无自持 fence。",
+      "status": "met"
+    },
+    {
+      "item": "R3 批量读回：ReadbackTextureBatch 多条目区间数据各自正确，挂账不因成功路径增长",
+      "evidence": "同纹理两条目批量读回，各区间字节比对一致；批量成功路径 retire 计数保持 0。",
+      "status": "met"
+    },
+    {
+      "item": "R4 失败注入与残局移交：提交被拒/残局挂账可观测，清障后重试成功，Close 后挂账与追踪对象清零",
+      "evidence": "SubmissionFaults::Arm(kSubmissionFaultSubmitDriverFail,1) 注入批量提交拒绝，error 稳定字符串 readback_submit_failed（本次修复：确定性提交被拒不再误报 readback_record_failed），挂账==1；Clear 清障后重试批量成功且 Invalid-token 残局仍挂账==1；close_terminal 后 Teardown，挂账==0、residual_objects==0、validation_errors==0。注入命中日志 VKQueue.cpp:529 injected-driver-fail。",
+      "status": "met"
+    },
+    {
+      "item": "关闭边界：退休队列残留不得在 wrapper 析构后触碰 queue 方法",
+      "evidence": "CloseDestroyDependents 先 DiscardAllRetiredReadbacks()（加锁遍历 entries 直接释放 cmd/staging，不调用 queue 任何方法）再 delete readback_queue；测试以源码顺序断言 + 真机 Teardown 后 residual_objects==0 双重钉死。",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestReadbackTrackedGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Release 真机（Vulkan 1.4）：52/52 断言通过，EXIT=0，无泄漏报告"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestReadbackTrackedGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Debug 真机：同一断言集 52/52 通过，EXIT=0"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestReadbackTrackedGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "build-bridge Release 真机复验通过（改了 inc/hgl/vk/VKDevice.h 公共头，双目录核验）"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestReadbackTrackedGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "build-bridge Debug 真机复验通过"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKDevice.h",
+    "src/Vulkan/VKDevice.cpp",
+    "src/Vulkan/ReadbackRetirement.h",
+    "src/Vulkan/VKTextureReadback.cpp",
+    "src/Vulkan/VKBufferReadback.cpp",
+    "src/Vulkan/CMakeLists.txt",
+    "src/ecs/CMakeLists.txt",
+    "src/ecs/tests/TestReadbackTrackedGPU.cpp"
+  ],
+  "deliverables": [
+    "VulkanDevice::GetReadbackQueue：持久 readback DeviceQueue wrapper（双检锁懒创建，fence_count=16，绑定 graphics 队列），关闭路径先 DiscardAllRetiredReadbacks 再 delete",
+    "ReadbackRetirement.h：帧外读回残局共享退休队列（kMaxRetiredReadbacks=8，IsSubmissionComplete/QueryToken(DeviceLost) 证据收割，满队当场回收）",
+    "VKTextureReadback/VKBufferReadback 迁移至 SubmitDetailed 三态提交 + WaitSubmissionComplete 有界等待，旁路 fence/裸提交/无界等待清零；批量 reject 契约修正（确定性提交被拒稳定返回 readback_submit_failed）",
+    "TestReadbackTrackedGPU：源码契约 + 真机四场景（A 同步纹理、B buffer GPU copy、C 批量区间、D 失败注入+挂账观测+关闭清零）+ CMake 双段注册（LABELS ecs;render;gpu;texture;readback、TIMEOUT 300、RUN_SERIAL）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Release --target TestReadbackTrackedGPU && cmake --build build --config Debug --target TestReadbackTrackedGPU && cmake --build build-bridge --config Release --target TestReadbackTrackedGPU && cmake --build build-bridge --config Debug --target TestReadbackTrackedGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T18:48:38",
+    "notes": "四配置（build/build-bridge × Debug/Release）构建 EXIT=0；ULRE.Vulkan 库级构建此前已四配置通过。全量 Release ctest -j4 回归 349 项，失败集 {TestCSMIncrementalPass, GPUModelChessboardStress} 与本节点前基线完全一致，无新增回归，TestReadbackTrackedGPU 在全量中通过（GPU 测试 RUN_SERIAL 保序，日志 build/ctest-rh6-readback-full.log）；测试须在仓库根运行（WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}）"
+  },
+  "notes": "关键语义真机证实：与帧提交同物理队列（CreateQueue 绑定 graphics_queue）故提交顺序即执行顺序；SubmitDetailed 三态（IsSubmitted→有界等待，超时/不可判定→retire，确定性拒绝→直接 delete 并返回稳定 reject 字符串）；Invalid token 残局不可即时回收（QueryToken 非 DeviceLost 时保留挂账，由设备丢失或退休收割兜底）。HOST_CACHED 非 coherent 内存的 host 写入需 Flush 后 GPU copy 方可见（测试 B 场景已钉死）。SubmissionFaults::Clear/Arm 清零 hits，验收先读 Hits 再 Clear。下一节点 rh6-coverage-gate。"
+}
