@@ -7,8 +7,8 @@
 //
 // 本测试钉住：
 //   RC-1 行为：借用期内清理被阻塞、载荷不被销毁；归还后（或再次清理）载荷恰好交出一次
-//   RC-2 契约：注册表暴露借用/关闭/收割入口；Clear 与析构都走「关闭 + 移交」而不是
-//        `InvalidateAll` + owning 容器直接删除
+//   RC-2 契约：注册表暴露借用/关闭/收割入口；析构走「关闭 + 移交」，Clear（rh-p2-4）
+//        保持域 admitted：先整体 DetachAll 断开所有权，再逐条三态分流 + InvalidateAll
 //
 // 运行：`TestRecipeConsumers`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
@@ -146,14 +146,21 @@ namespace
                               "slot_map.TryCloseAndTakeAlive(handed, nullptr, out_blockers)"),
               "RC-2 清理必须走原子「关闭 + 移交」");
         Check(SegmentContains(hdr, "RecipeSlotMap::CloseResult CloseAll(", "\n        }",
-                              "files.DetachByValue(asset)"),
-              "RC-2 移交前必须先从拥有型容器摘引用（否则双重所有权）");
+                              "files.DetachAll()"),
+              "RC-2 移交前必须一次性断开全部所有权（否则双重所有权）");
+        Check(!SegmentContains(hdr, "RecipeSlotMap::CloseResult CloseAll(", "\n        }",
+                               "files.DetachByValue("),
+              "RC-2 CloseAll 不得前向逐条摘（erase 左移跳项 → 残留双份释放）");
         Check(!SegmentContains(hdr, "RecipeSlotMap::CloseResult CloseAll(", "\n        }",
                                "slot_map.InvalidateAll()"),
               "RC-2 清理不得再用会丢弃载荷的 InvalidateAll");
 
-        Check(SegmentContains(hdr, "void Clear()", "\n        }", "CloseAll();"),
-              "RC-2 Clear 必须走 CloseAll");
+        Check(!SegmentContains(hdr, "void Clear()", "\n        }", "CloseAll();"),
+              "RC-2 Clear 不得走 CloseAll（关闭域会破坏同名重建 R3 / 在途落地 R6）");
+        Check(SegmentContains(hdr, "void Clear()", "\n        }", "files.DetachAll()"),
+              "RC-2 Clear 必须先整体断开所有权（否则 delete 与 files.Clear 双份销毁）");
+        Check(SegmentContains(hdr, "void Clear()", "\n        }", "slot_map.InvalidateAll()"),
+              "RC-2 Clear 必须失效全部旧身份");
         Check(SegmentContains(hdr, "~MaterialRecipeRegistry()", "\n        }", "CloseAll();"),
               "RC-2 析构必须先做关闭+移交（借用中的按 fail-closed 保留）");
     }

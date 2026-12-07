@@ -246,15 +246,11 @@ namespace hgl::graph::mtl
          */
         RecipeSlotMap::CloseResult CloseAll(RecipeSlotMap::CloseBlockers *out_blockers = nullptr)
         {
-            const int count = files.GetCount();
-
-            for (int i = 0; i < count; ++i)
-            {
-                MaterialRecipeAsset *asset = files.At(i);
-
-                if (asset)
-                    files.DetachByValue(asset);
-            }
+            // 与 Clear() 同纪律：一次性断开全部所有权（不 delete）。
+            // 不能固定 count 前向逐条 DetachByValue —— 它 erase 左移会跳项，
+            // 残留条目随后被移交销毁，析构 files.Clear() 再删一次（双份释放）；
+            // 残留条目若仍被借用，则会被 files.Clear() 提前销毁（借用方 UAF）。
+            files.DetachAll();
 
             ValueArray<MaterialRecipeAsset *> handed;
 

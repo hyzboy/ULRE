@@ -4,7 +4,8 @@
  * 覆盖三层语义：
  *   1. 纯函数层：`MergeMaterialRecipeSpec` 的逐字段/整表/按名合并口径；
  *   2. 引用解析层：`ParseMaterialRecipeParentRef` 认哪些写法；
- *   3. 注册表层：两阶段加载（子先注册、父后注册）、父缺失、父链成环。
+ *   3. 注册表层：两阶段加载（子先注册、父后注册）、父缺失、父链成环、
+ *      CloseAll 多条所有权移交与借用残留条目（双份释放回归）。
  *
  * 为什么这一层必须单独测：合并只能在**规约层**做（`MaterialRecipe` 是压平结果，
  * 没有「这一项写没写」的信息）。因此这里的断言全部打在 `MaterialRecipeSpec` 上，
@@ -600,6 +601,85 @@ namespace
 
         texture_manager.Release();
     }
+
+    // ── 11. 注册表：CloseAll 多条所有权移交 ─────────────────────────────────
+    //
+    // 回归锚点：旧实现固定 count 前向逐条 DetachByValue（erase 左移）会跳项，
+    // 原奇数下标条目残留在拥有型 files；移交销毁后析构 files.Clear() 再删一次
+    // （双份释放，真机 0xC0000005）。单条表不触发，必须 ≥2 条。
+    void TestRegistryCloseAllMultiEntry()
+    {
+        constexpr char kA[] = "schema = 1\nname = \"Close.A\"\ndomain = \"UnlitSolid\"\n";
+        constexpr char kB[] = "schema = 1\nname = \"Close.B\"\ndomain = \"UnlitSolid\"\n";
+        constexpr char kC[] = "schema = 1\nname = \"Close.C\"\ndomain = \"UnlitSolid\"\n";
+
+        hgl::graph::TextureManager texture_manager(nullptr);
+        MaterialRecipeRegistry registry;
+
+        Check(registry.RegisterRecipeSource(OS_TEXT("close-a"), kA,
+                                            static_cast<int>(strlen(kA)), &texture_manager)
+              && registry.RegisterRecipeSource(OS_TEXT("close-b"), kB,
+                                               static_cast<int>(strlen(kB)), &texture_manager)
+              && registry.RegisterRecipeSource(OS_TEXT("close-c"), kC,
+                                               static_cast<int>(strlen(kC)), &texture_manager),
+              "CloseAll：三条独立配方注册成功");
+        Check(registry.GetCount() == 3, "CloseAll：关闭前表项数");
+
+        const hgl::MaterialRecipeHandle handle_b =
+            registry.HandleOf(registry.FindAssetByName("Close.B"));
+        Check(handle_b.IsValid(), "CloseAll：句柄反查有效");
+
+        const MaterialRecipeRegistry::RecipeSlotMap::CloseResult result = registry.CloseAll();
+        Check(result == MaterialRecipeRegistry::RecipeSlotMap::CloseResult::Closed,
+              "CloseAll：无借用应关闭成功");
+        Check(registry.GetCount() == 0,
+              "CloseAll：拥有型数组必须全部断开（残留条目会被析构二次 delete）");
+        Check(registry.Resolve(handle_b) == nullptr, "CloseAll：旧句柄解析失败");
+
+        texture_manager.Release();
+    }
+
+    // ── 12. 注册表：CloseAll 借用中的残留条目不得提前销毁 ───────────────────
+    //
+    // 借用刻意打在索引 1（旧实现的跳项残留位）：旧实现里它残留在 files，
+    // 归还 + DrainDeferredDestroy 销毁后，析构 files.Clear() 再删一次。
+    void TestRegistryCloseAllBorrowedSurvivor()
+    {
+        constexpr char kA[] = "schema = 1\nname = \"Borrow.A\"\ndomain = \"UnlitSolid\"\n";
+        constexpr char kB[] = "schema = 1\nname = \"Borrow.B\"\ndomain = \"UnlitSolid\"\n";
+        constexpr char kC[] = "schema = 1\nname = \"Borrow.C\"\ndomain = \"UnlitSolid\"\n";
+
+        hgl::graph::TextureManager texture_manager(nullptr);
+        MaterialRecipeRegistry registry;
+
+        Check(registry.RegisterRecipeSource(OS_TEXT("borrow-a"), kA,
+                                            static_cast<int>(strlen(kA)), &texture_manager)
+              && registry.RegisterRecipeSource(OS_TEXT("borrow-b"), kB,
+                                               static_cast<int>(strlen(kB)), &texture_manager)
+              && registry.RegisterRecipeSource(OS_TEXT("borrow-c"), kC,
+                                               static_cast<int>(strlen(kC)), &texture_manager),
+              "CloseAll 借用：三条独立配方注册成功");
+
+        const MaterialRecipeAsset *asset_b = registry.FindAssetByName("Borrow.B");
+        const hgl::MaterialRecipeHandle handle_b = registry.HandleOf(asset_b);
+        MaterialRecipeRegistry::MaterialRecipeBorrow borrow = registry.Borrow(handle_b);
+        Check(borrow.IsValid() && borrow.Get() == asset_b, "CloseAll 借用：借用建立");
+
+        const MaterialRecipeRegistry::RecipeSlotMap::CloseResult result = registry.CloseAll();
+        Check(result == MaterialRecipeRegistry::RecipeSlotMap::CloseResult::BlockedByUses,
+              "CloseAll 借用：有借用时关闭被阻塞");
+        Check(registry.GetCount() == 0,
+              "CloseAll 借用：所有权同样必须全部断开（残留会被析构提前销毁）");
+        Check(borrow.IsValid() && borrow.Get() == asset_b
+              && borrow->GetRecipe().domain == MaterialDomain::UnlitSolid,
+              "CloseAll 借用：租约期内载荷恒有效可读");
+        Check(registry.Resolve(handle_b) == nullptr, "CloseAll 借用：身份仍全部失效");
+
+        borrow.Reset();
+        registry.DrainDeferredDestroy();    // 归还后恰好收割一次；析构不得再删
+
+        texture_manager.Release();
+    }
 }
 
 int main()
@@ -616,6 +696,8 @@ int main()
     TestRegistryChildBeforeParent();
     TestRegistryMissingParent();
     TestRegistryParentCycle();
+    TestRegistryCloseAllMultiEntry();
+    TestRegistryCloseAllBorrowedSurvivor();
 
     if (g_failed > 0)
     {
