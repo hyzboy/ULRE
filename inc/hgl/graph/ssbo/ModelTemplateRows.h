@@ -132,11 +132,17 @@ namespace hgl::graph::ssbo
         Vector4f local_bound_center_radius = Vector4f(0.0f, 0.0f, 0.0f, 0.0f); ///< xyz 中心，w 半径
         Vector4f local_bound_extents       = Vector4f(0.0f, 0.0f, 0.0f, 0.0f); ///< AABB 半长
 
-        uint32_t _pad1[12] = { 0u };                     ///< 补足 128B 行
+        /// 注册代际戳（rh5-cull-history）：`GlobalSSBOBufferRegistry::Write` 在写入模板池时
+        /// 统一盖写为该行号当前句柄的 slot generation，行内容无需自己维护。
+        /// 消费侧（GPU 历史可见性 epoch 检查）用它锚定「同一行号是否仍是同一次注册」，
+        /// 行号回收复用后旧历史位不再被误继承。0 = 未登记身份（哨兵行 0 / 登记失败）。
+        uint32_t template_generation = 0;
+        uint32_t _pad1[11] = { 0u };                     ///< 补足 128B 行
     };
 
     static_assert(sizeof(ModelTemplateRow) == 128, "ModelTemplateRow 必须恰为 128 字节");
     static_assert(alignof(ModelTemplateRow) == 16, "ModelTemplateRow 必须 alignas(16)");
+    static_assert(offsetof(ModelTemplateRow, template_generation) == 80, "template_generation @80");
     static_assert(offsetof(ModelTemplateRow, lod_proxy_template_ids) == 8,  "lod_proxy_template_ids @8");
     static_assert(offsetof(ModelTemplateRow, lod_screen_ratios) == 20,      "lod_screen_ratios @20");
     static_assert(offsetof(ModelTemplateRow, shadow_proxy_template_id) == 32, "shadow_proxy_template_id @32");

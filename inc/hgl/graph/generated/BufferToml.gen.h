@@ -729,6 +729,10 @@ namespace hgl::graph::generated
         {
             if (!detail::AsFloatArray(*v, &out.local_bound_extents.x, 4)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "template_generation"))
+        {
+            if (!detail::AsUnsigned(*v, out.template_generation)) return false;
+        }
         return true;
     }
 
@@ -1495,6 +1499,7 @@ namespace hgl::graph::generated
         t["shading_group_count"] = detail::FromInteger(in.shading_group_count);
         t["local_bound_center_radius"] = detail::FromFloatArray(&in.local_bound_center_radius.x, 4);
         t["local_bound_extents"] = detail::FromFloatArray(&in.local_bound_extents.x, 4);
+        t["template_generation"] = detail::FromInteger(in.template_generation);
         return toml::value(std::move(t));
     }
 

@@ -5,6 +5,7 @@
 #include <hgl/graph/module/GraphModule.h>
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include <hgl/graph/ssbo/InstanceCustomData.h>
+#include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/ssbo/MaterialSSBOLayout.h>
 #include <hgl/graph/ShaderBufferSources.h>
 #include <hgl/graph/ubo/GlobalAddresses.h>
@@ -395,6 +396,17 @@ public:
         if (!dst || bytes > pool->GetRowBytes())
             return false;
         memcpy(dst, data, bytes);
+
+        // 模板行代际戳（rh5-cull-history）：所有模板行写入都在此唯一收口盖写，
+        // 调用方新构造 / 读改写都不需要（也不应该）自己维护该字段。身份已失效
+        // （退休窗口内）或未登记时盖 0，消费侧的 epoch 锚定据此保守失效。
+        if (type == GlobalSSBOType::ModelTemplatePool
+            && bytes == sizeof(ssbo::ModelTemplateRow))
+        {
+            static_cast<ssbo::ModelTemplateRow *>(dst)->template_generation =
+                GetModelTemplateHandle(id).Generation();
+        }
+
         return pool->CommitRow(id);
     }
 

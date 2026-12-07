@@ -21,7 +21,8 @@ struct ModelTemplateRowData
     uint shading_group_count;
     vec4 local_bound_center_radius;
     vec4 local_bound_extents;
-    uint _pad1[12];
+    uint template_generation;
+    uint _pad1[11];
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer ModelTemplateRowBufferRef

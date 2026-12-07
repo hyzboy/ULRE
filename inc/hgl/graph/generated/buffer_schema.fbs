@@ -224,6 +224,7 @@ table ModelTemplateRow
   shading_group_count: uint;
   local_bound_center_radius: Float4;
   local_bound_extents: Float4;
+  template_generation: uint;
 }
 
 // inc/hgl/graph/ssbo/ModelTemplateRows.h → ModelPartRow
