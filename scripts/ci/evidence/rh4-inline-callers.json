@@ -1,0 +1,119 @@
+{
+ "task": "rh4-inline-callers",
+ "kind": "implementation",
+ "status": "done",
+ "commit": "a0d0eb4a3aa281ec2a955ab9eb8998e5efb3835f",
+ "prerequisites": [
+  {
+   "id": "rh4-batches-keys",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rh4-batches-keys.json"
+  },
+  {
+   "id": "rh4-environment-refs",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rh4-environment-refs.json"
+  },
+  {
+   "id": "rh4-level-refs",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rh4-level-refs.json"
+  },
+  {
+   "id": "rh4-primitive-consumers",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rh4-primitive-consumers.json"
+  },
+  {
+   "id": "rh4-recipe-consumers",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rh4-recipe-consumers.json"
+  },
+  {
+   "id": "rh4-sprite-texture",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rh4-sprite-texture.json"
+  },
+  {
+   "id": "rh4-target-consumers",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rh4-target-consumers.json"
+  },
+  {
+   "id": "rh4-text-font",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rh4-text-font.json"
+  },
+  {
+   "id": "rhp-gate",
+   "status": "done",
+   "evidence": "scripts/ci/evidence/rhp-gate.json",
+   "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+  }
+ ],
+ "acceptance": [
+  {
+   "item": "内联图元的生命周期归属必须显式声明（不得默认落到不受控指针）",
+   "evidence": "全量审计 SetPrimitiveAsset 89 处调用点：example/测试 84 处均为成员或局部自持对象；生产 5 处（EnvironmentSystem sky 占位、Sprite2DSync 矩形、EnvSunPicker 线段、GizmoResource 三角体单例、LevelLoader 无资产路径回落）均为组件内嵌/容器内嵌自持形态，无越权内联。TestInlineCallerBindingContract 对五处生产点逐条钉桩（取址成员形态、返回容器内嵌资产），公共契约被削弱即变红。§23.10 决议记录。",
+   "status": "met"
+  },
+  {
+   "item": "「显式拥有注册工厂」的口径冲突必须收口",
+   "evidence": "migration-plan 原文要求内联工厂显式注册入表，与 §23.5 修订（单例图元入共享表违反跨场景域不变式）直接冲突。§23.10 裁定：不新增任何注册 API，口径改为「自持 + 互斥 + 审计」；inventory Primitive 行缺口列同步改为已闭环表述。",
+   "status": "met"
+  },
+  {
+   "item": "句柄与内联必须互斥且可观测",
+   "evidence": "行为用例三条路径：置合法句柄清内联；置无效句柄必须清空内联（BorrowPrimitiveAsset 返回空视图证明 inline_asset 已清零，不回退内联）；置内联清句柄。另有 SetPrimitiveAsset 分类次序（先 HandleOf 查表、命中短路、查不到才落 inline_asset）与两处去重短路的源契约断言。",
+   "status": "met"
+  },
+  {
+   "item": "装载器有资产路径必须走注册表句柄",
+   "evidence": "LevelLoader.cpp SegmentContains 断言 uses_primitive_asset 分支内 registry->GetOrLoad + builder.WithPrimitiveAsset 在场（装载期临时值即第二类合法来源）；runtime->geometry_handle=HandleOf 无身份警告路径归 rh7-pipeline-consumers 盘点，不在本节点范围。",
+   "status": "met"
+  }
+ ],
+ "tests": [
+  {
+   "name": "TestPrimitiveHandleLifecycle",
+   "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 120 --output-on-failure",
+   "exit_code": 0,
+   "passed": true,
+   "skipped": false,
+   "notes": "Debug：264 项全部通过（含本节点新增 TestInlineCallerBindingContract 18 项生效断言）"
+  },
+  {
+   "name": "TestPrimitiveHandleLifecycle",
+   "command": "ctest --test-dir build -C Release -R ^TestPrimitiveHandleLifecycle$ --timeout 120 --output-on-failure",
+   "exit_code": 0,
+   "passed": true,
+   "skipped": false,
+   "notes": "Release：同一断言集全部通过"
+  },
+  {
+   "name": "TestPrimitiveHandleLifecycle",
+   "command": "ctest --test-dir build-bridge -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 120 --output-on-failure",
+   "exit_code": 0,
+   "passed": true,
+   "skipped": false,
+   "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：同一断言集全部通过"
+  }
+ ],
+ "sources": [
+  "src/ecs/tests/TestPrimitiveHandleLifecycle.cpp"
+ ],
+ "deliverables": [
+  "src/ecs/tests/TestPrimitiveHandleLifecycle.cpp",
+  "doc/resource-handle-r4-correction.md",
+  "doc/resource-handle-inventory.md",
+  "doc/resource-handle-task-graph.json"
+ ],
+ "build": {
+  "config": "build",
+  "command": "cmake --build build --config Debug --target TestPrimitiveHandleLifecycle",
+  "exit_code": 0,
+  "verified_at": "2026-12-07T16:16:40",
+  "notes": "提交 a0d0eb4a3 之后 Debug/Release 重建 EXIT=0，三套 ctest（build Debug/Release、build-bridge Debug）复跑通过；build-bridge 为提交前构建但工作树与提交内容零漂移（sources 未提交漂移校验通过）。本节点无公共头改动（保留 inline 机制，零 API 变更）。"
+ },
+ "notes": "89 处调用点全量审计无越权内联；§23.10 裁定内联工厂不入表（与 §23.5 修订同口径），「显式拥有注册工厂」由统一入口所有权契约 + 审计 + 源契约测试替代。WorldAssembly 手工组装 runtime->primitive 一处移交 rh7-pipeline-consumers 盘点。"
+}

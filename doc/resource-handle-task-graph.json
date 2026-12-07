@@ -567,7 +567,8 @@
         "rh4-target-consumers",
         "rh4-text-font",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh4-reference-gate",
