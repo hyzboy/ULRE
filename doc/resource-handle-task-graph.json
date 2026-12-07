@@ -667,7 +667,8 @@
         "rh5-material-runtime",
         "rh5-template-links",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh6-main-draw",

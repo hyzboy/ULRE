@@ -1,0 +1,74 @@
+{
+  "task": "rh5-wire-contract",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "38eb762b2",
+  "prerequisites": [
+    { "id": "rh5-bindless-slots", "status": "done", "evidence": "scripts/ci/evidence/rh5-bindless-slots.json" },
+    { "id": "rh5-cull-history", "status": "done", "evidence": "scripts/ci/evidence/rh5-cull-history.json" },
+    { "id": "rh5-custom-data", "status": "done", "evidence": "scripts/ci/evidence/rh5-custom-data.json" },
+    { "id": "rh5-material-runtime", "status": "done", "evidence": "scripts/ci/evidence/rh5-material-runtime.json" },
+    { "id": "rh5-template-links", "status": "done", "evidence": "scripts/ci/evidence/rh5-template-links.json" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json" }
+  ],
+  "acceptance": [
+    {
+      "item": "WC-C 分步证据：SyncResourceHandle 与 ResourceHandle 显式映射层落地（无损转换、不造第二套代际、device_generation 由域记录 64 位承载不进线格式、fail-closed 拒绝 24 位越界与无效句柄），ResourceKind::SyncResource=17 域注册",
+      "evidence": "inc/hgl/vk/SyncResourceHandleMapping.h（MakeSyncResourceHandle/ToSyncResourceHandle/MakeSyncResourceDomainDesc 三函数与头注契约）、inc/hgl/core/ResourceHandle.h（映射支撑）、src/ecs/tests/TestSyncResourceHandleMapping.cpp 23 检查点（双向 round-trip、无效/越界拒绝、槽位复用代际严格增大、设备代际不截断），build 与 build-bridge 双配置 exit 0",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceHandle.h",
+    "inc/hgl/vk/SyncResourceHandleMapping.h",
+    "src/ecs/tests/TestSyncResourceHandleMapping.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "tests": [
+    {
+      "name": "TestSyncResourceHandleMapping",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSyncResourceHandleMapping$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#342（build-bridge）；build 配置另跑 exit 0（23 检查点全绿）。公共头改动（ResourceHandle.h/新头）故本步 build-bridge 双配置验证"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceHandleCore$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#277（build-bridge）；W1 对核心句柄域零回归"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDomain$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#278（build-bridge）；域注册 kind=17 回归"
+    },
+    {
+      "name": "TestSyncPlan",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSyncPlan$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#213（build-bridge）；同步规划域回归"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/SyncResourceHandleMapping.h：Sync↔统一句柄无损映射三函数（WC-C 契约本体）",
+    "inc/hgl/core/ResourceHandle.h：映射支撑与 ResourceKind::SyncResource=17",
+    "src/ecs/tests/TestSyncResourceHandleMapping.cpp：23 检查点 CPU 契约钉（唯一递增退出码 1..23）"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestSyncResourceHandleMapping TestResourceHandleCore TestResourceDomain TestSyncPlan",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T20:56:31",
+    "notes": "W1 提交时 build 与 build-bridge 双配置 target 级构建均 exit 0；本记录时间戳为收尾复跑实测。"
+  },
+  "notes": "rh5-wire-contract 节点（分步提交 W1-W3）的分步补充证据 1/2，绑定 W1 提交 38eb762b2。实测契约：SyncResourceRegistry destroy+重注册净 +2 代际（Register ++counter、Destroy 双 ++），槽位复用成立；故测试钉「复用 index 且代际严格增大」不钉步长。主证据见 scripts/ci/evidence/rh5-wire-contract.json。"
+}

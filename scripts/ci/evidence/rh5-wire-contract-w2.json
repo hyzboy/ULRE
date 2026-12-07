@@ -1,0 +1,57 @@
+{
+  "task": "rh5-wire-contract",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "320cc3278",
+  "prerequisites": [
+    { "id": "rh5-bindless-slots", "status": "done", "evidence": "scripts/ci/evidence/rh5-bindless-slots.json" },
+    { "id": "rh5-cull-history", "status": "done", "evidence": "scripts/ci/evidence/rh5-cull-history.json" },
+    { "id": "rh5-custom-data", "status": "done", "evidence": "scripts/ci/evidence/rh5-custom-data.json" },
+    { "id": "rh5-material-runtime", "status": "done", "evidence": "scripts/ci/evidence/rh5-material-runtime.json" },
+    { "id": "rh5-template-links", "status": "done", "evidence": "scripts/ci/evidence/rh5-template-links.json" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json" }
+  ],
+  "acceptance": [
+    {
+      "item": "WC-A1/WC-A2/WC-B 分步证据：ActiveRowPool layout/content 双代数与真机 ABA「新占用者胜出」回读、PollDeviceRowPools 代数折算与 R5-b 触碰时钟、AcquireRun 连续区间 marker 回读与 shader/C++ 字段契约钉",
+      "evidence": "src/ecs/tests/TestWireContractGPU.cpp 5 phase/204 断言点（WC-A1 1xx、WC-B 真机 2xx、WC-A2 时钟 3xx、WC-A2 折算 4xx、WC-B 源码钉 5xx；Setup 失败=9 无假绿路径）；src/ecs/CMakeLists.txt 注册 #233（build）/#242（build-bridge），LABELS ecs;render;gpu;handle，RUN_SERIAL",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestWireContractGPU.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "tests": [
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestWireContractGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "#242（build-bridge）真机 Passed 1.08s；build 配置 #233 Passed 0.99s（W2 提交前实机复验）。双代数、真机 vkCmdCopyBuffer 回读、触碰时钟、区间 marker、GLSL 源码钉全部真机闭合"
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRowRangeAllocationGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "既有区间分配契约回归，fixture 复刻源，不受 W2 影响"
+    }
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestWireContractGPU.cpp：真机线契约测试（WC-A1 双代数 ABA 回读、WC-A2 PollDeviceRowPools 折算+R5-b 时钟、WC-B 连续区间 marker+源码/字段契约钉）",
+    "src/ecs/CMakeLists.txt：add_ecs_test 注册与 ctest 条目（WORKING_DIRECTORY=仓库根供源码钉，TIMEOUT 180，RUN_SERIAL）"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestWireContractGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T20:56:31",
+    "notes": "W2 提交前 build 配置真机全绿（含 4 项 GPU 回归）；本记录为收尾 build-bridge target 级构建+ctest 实跑。"
+  },
+  "notes": "rh5-wire-contract 节点的分步补充证据 2/2，绑定 W2 提交 320cc3278。真机回读走独立 DeviceQueue+RenderCommandBuffer+vkCmdCopyBuffer→Readback 缓冲（非 host 别名捷径）。疑点登记（NoteRowTouch 小 serial 返回 true、CollectRecyclable 公开签名含 std::vector、Create 不校验 ssbo_id 冲突、VulkanDevice 无设备名访问器）见 doc/resource-handle-r5-wire-contract.md §4。主证据见 scripts/ci/evidence/rh5-wire-contract.json。"
+}

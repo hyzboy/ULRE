@@ -1,0 +1,107 @@
+{
+  "task": "rh5-wire-contract",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "320cc3278",
+  "prerequisites": [
+    { "id": "rh5-bindless-slots", "status": "done", "evidence": "scripts/ci/evidence/rh5-bindless-slots.json" },
+    { "id": "rh5-cull-history", "status": "done", "evidence": "scripts/ci/evidence/rh5-cull-history.json" },
+    { "id": "rh5-custom-data", "status": "done", "evidence": "scripts/ci/evidence/rh5-custom-data.json" },
+    { "id": "rh5-material-runtime", "status": "done", "evidence": "scripts/ci/evidence/rh5-material-runtime.json" },
+    { "id": "rh5-template-links", "status": "done", "evidence": "scripts/ci/evidence/rh5-template-links.json" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json" }
+  ],
+  "acceptance": [
+    {
+      "item": "WC-C：SyncResourceHandle↔ResourceHandle 显式映射，语义对齐且不造第二套代际；device_generation 不进线格式、由域记录以完整 64 位承载（消除旧 16 位截断缺陷）；无效句柄/24 位越界/域不匹配全部 fail-closed",
+      "evidence": "W1 提交 38eb762b2：inc/hgl/vk/SyncResourceHandleMapping.h（无损转换三函数）、inc/hgl/core/ResourceHandle.h（ResourceKind::SyncResource=17）、src/ecs/tests/TestSyncResourceHandleMapping.cpp 23 检查点双向 round-trip/越界拒绝/槽位复用代际严格增大钉，build+build-bridge 双配置通过（见分步证据 rh5-wire-contract-w1.json）",
+      "status": "met"
+    },
+    {
+      "item": "WC-A1：ActiveRowPool layout/content 双代数线契约，行回收复用不产生 ABA 假胜，真机回读证明新占用者胜出",
+      "evidence": "W2 提交 320cc3278：TestWireContractGPU.cpp WC-A1 phase（1xx 号段）——双代数独立推进、CommitRow 不推 layout、同槽重注册后 vkCmdCopyBuffer→Readback 独立通道回读 B 胜出、持久映射侧同步可见、Reset 回未就绪；真机 RX 6700 XT build #233 与 build-bridge #242 Passed",
+      "status": "met"
+    },
+    {
+      "item": "WC-A2：PollDeviceRowPools 基线/topology/fact 三级折算正确且未归类池跳过；R5-b 触碰时钟 max 不回退、区间整段拒绝、归属变更清零、非法行号与 UnknownTouchSerial(0) 拒绝",
+      "evidence": "W2：TestWireContractGPU.cpp WC-A2 clock（3xx）与 ledger（4xx）号段 204 断言点内闭合；折算对象 src/ecs/support/storage/PrimitiveTopologyLedger.cpp:126 PollDeviceRowPools；build-bridge Passed",
+      "status": "met"
+    },
+    {
+      "item": "WC-B：连续区间 AcquireRun 全有或全且在 GPU 可见（区间 marker 回读），stage_common_head.glsl 区间契约与 MaterialBatch::GpuSlice{inst_base,inst_rows} 字段有源码钉防漂移",
+      "evidence": "W2：TestWireContractGPU.cpp WC-B 真机 phase（2xx，二次读回证明区间连续可见）+ 源码钉 phase（5xx，ShaderLibrary/module/stage/stage_common_head.glsl:62-65 与 model_expansion_arena.glsl 文本锚 + GpuSlice 字段钉）；WORKING_DIRECTORY=仓库根保证源码钉可复跑",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestWireContractGPU.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "tests": [
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestWireContractGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "#242（build-bridge）真机 Passed 1.08s；build 配置 #233 Passed 0.99s（W2 提交前实机复验）"
+    },
+    {
+      "name": "TestSyncResourceHandleMapping",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSyncResourceHandleMapping$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#342；W1 映射层 23 检查点（公共头改动，build-bridge 证据齐备）"
+    },
+    {
+      "name": "TestResourceHandleCore",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceHandleCore$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#277；核心句柄域回归"
+    },
+    {
+      "name": "TestResourceDomain",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceDomain$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#278；域注册回归"
+    },
+    {
+      "name": "TestSyncPlan",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSyncPlan$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#213；同步规划域回归"
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRowRangeAllocationGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "区间分配既有契约回归（W2 fixture 复刻源），双配置通过"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/vk/SyncResourceHandleMapping.h + inc/hgl/core/ResourceHandle.h：WC-C 映射层与 kind=17 域（W1，38eb762b2）",
+    "src/ecs/tests/TestWireContractGPU.cpp：真机线契约测试 5 phase/204 断言（W2，320cc3278）",
+    "src/ecs/tests/TestSyncResourceHandleMapping.cpp：映射层 CPU 契约钉 23 检查点（W1）",
+    "doc/resource-handle-r5-wire-contract.md：契约定义、+2 代际实测语义、六项疑点登记、覆盖矩阵（W3）",
+    "src/ecs/CMakeLists.txt：两测试注册（GPU 条目 RUN_SERIAL + 仓库根 WORKING_DIRECTORY）"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestWireContractGPU TestSyncResourceHandleMapping TestResourceHandleCore TestResourceDomain TestSyncPlan TestRowRangeAllocationGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T20:58:00",
+    "notes": "W1 公共头改动触发 build-bridge 双配置要求：本节点 6 个测试目标在 build-bridge 全部 target 级构建 exit 0 并 ctest 通过；build 配置另全程验证（W1 提交前 4 项、W2 提交前含 3 项既有 GPU 回归）。"
+  },
+  "notes": "rh5-wire-contract 主证据，绑定收尾源码提交 320cc3278（W2）；分步证据 rh5-wire-contract-w1.json（38eb762b2）与 -w2.json（320cc3278）链式补充。关键实测语义：SyncResourceRegistry destroy+重注册净 +2 代际（Register ++counter、Destroy 双 ++，free_indices 栈复用槽位），契约只钉「复用 index 且严格增大」不钉步长（doc §3）。疑点登记六项含 ActiveRowPool::CollectRecyclable 公开签名含 std::vector（生产头违反禁 STL 规范，本节点不修，doc §4）。本节点为 R5 域收尾：完成后 rh6-model-indirect/rh6-compute 前置齐备；TestTextureUploadRetireGPU build-bridge 既有失败归 rh6-texture-retire（doc §6）。"
+}
