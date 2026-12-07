@@ -15,7 +15,7 @@
 // 为什么必须有真机这一段：「GPU 是否真的还在读这块缓冲」「读回内容是否真的正确」
 // 「VkBuffer 是否真的恰好销毁一次」只有真实设备能证；纯 CPU 侧只能钉次序与契约。
 //
-// 全程开标准 validation（lunarg + khronos）：日志出现 Validation Error 即不通过。
+// 全程开标准 validation（lunarg + khronos）：注入计数器在收尾断言验证层错误为 0。
 //
 // 运行：`TestBufferRetireGPU`（仓库根），退出码 0 = 全部通过；无设备环境时自行跳过。
 
@@ -43,6 +43,8 @@
 #include <hgl/utf.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+
+#include "TestVKValidationCount.h"
 
 #include <cstdint>
 
@@ -112,6 +114,9 @@ namespace
         // 的提交槽上限影响多轮读回（观测通道不参与被测退休路径）。
         DeviceQueue *obs_queue = nullptr;
 
+        vk_validation_test::ValidationCountOut *validation = nullptr;
+        uint32_t validation_errors = 0;
+
         bool Setup()
         {
             InitNativeWindowSystem();
@@ -126,9 +131,14 @@ namespace
 
             InitVulkanInstanceProperties();
 
-            inst = CreateInstance(U8_TEXT("TestBufferRetireGPU"), nullptr, &cili);
+            validation = new vk_validation_test::ValidationCountOut;
+            inst = CreateInstance(U8_TEXT("TestBufferRetireGPU"), validation, &cili);
             if (!inst)
+            {
+                delete validation;   // CreateInstance 失败时不接管所有权
+                validation = nullptr;
                 return false;
+            }
 
             device = CreateRenderDevice(inst, win, nullptr);
             if (!device)
@@ -159,6 +169,9 @@ namespace
                 delete device;
                 device = nullptr;
             }
+
+            // validation 归实例所有，销毁实例前取快照（含关闭路径的错误）。
+            if (validation) validation_errors = validation->TotalErrors();
 
             if (inst) { delete inst; inst = nullptr; }
             if (win)  { delete win;  win  = nullptr; }
@@ -917,6 +930,9 @@ int main()
     }
 
     f.Teardown();
+
+    Check(f.validation_errors == 0u,
+          "0 Validation Error：验证层全程（含关闭路径）不得报任何错误");
 
     if (g_failed == 0)
     {

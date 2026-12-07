@@ -17,6 +17,7 @@
 //   6. R3 `rh3-multi-queue`：graphics/compute/upload 四条 wrapper（含同物理队列的两个
 //      wrapper）各提交一次 ⇒ 序号都是 1；共用一个退役队列时，`MultiQueueCompletionOracle`
 //      按真实身份路由，完成一条只释放一条，其余在飞记录不得被跨队列背书。
+//   7. 0 Validation Error：全程验证层错误计数必须为 0（注入计数器断言，不靠人眼看日志）。
 //
 // 运行：`TestDeferredRetirementGPU`，退出码 0 = 通过或跳过。
 
@@ -29,6 +30,8 @@
 #include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/vk/DeviceQueueCompletionOracle.h>
 #include<hgl/platform/Window.h>
+
+#include"TestVKValidationCount.h"
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -157,9 +160,17 @@ namespace
         VulkanInstance *inst   = nullptr;
         VulkanDevice *  device = nullptr;
         DeviceQueue *   queue  = nullptr;
-        RenderCmdBuffer*cmd    = nullptr;
 
-        static constexpr uint32_t kFenceCount = 4;
+        static constexpr uint32_t kFenceCount  = 4;
+        static constexpr int      kSubmitTotal = static_cast<int>(kFenceCount) + 4;
+
+        // 每次提交一个命令缓冲：同一 CB 不等完成就连续提交会处于 pending 态，
+        // 违反 VUID-vkBeginCommandBuffer-00049 / VUID-vkQueueSubmit2-commandBuffer-03875。
+        // fence 环复用判据不受影响 —— 复用的是队列的 fence 槽，不是命令缓冲。
+        RenderCmdBuffer *cmds[kSubmitTotal] = {};
+
+        vk_validation_test::ValidationCountOut *validation = nullptr;
+        uint32_t validation_errors = 0;
 
         bool Setup()
         {
@@ -175,24 +186,38 @@ namespace
             cili.khronos.validation = true;
             InitVulkanInstanceProperties();
 
-            inst = CreateInstance(U8_TEXT("TestDeferredRetirementGPU"), nullptr, &cili);
+            validation = new vk_validation_test::ValidationCountOut;
+            inst = CreateInstance(U8_TEXT("TestDeferredRetirementGPU"), validation, &cili);
             if (!inst)
+            {
+                delete validation;   // CreateInstance 失败时不接管所有权
+                validation = nullptr;
                 return false;
+            }
 
             device = CreateRenderDevice(inst, win, nullptr);
             if (!device)
                 return false;
 
             queue = device->CreateQueue(ObjectNameBuilder("RetireTestQueue"), kFenceCount);
-            cmd   = device->CreateRenderCommandBuffer(ObjectNameBuilder("RetireTestCmd"));
-            return queue != nullptr && cmd != nullptr;
+            if (!queue)
+                return false;
+
+            for (int i = 0; i < kSubmitTotal; ++i)
+            {
+                cmds[i] = device->CreateRenderCommandBuffer(ObjectNameBuilder("RetireTestCmd"));
+                if (!cmds[i])
+                    return false;
+            }
+            return true;
         }
 
-        SubmitResult SubmitOnce(GpuSubmissionToken *out_token)
+        SubmitResult SubmitOnce(int index, GpuSubmissionToken *out_token)
         {
             if (out_token)
                 out_token->Reset();
 
+            RenderCmdBuffer *cmd = cmds[index];
             if (!cmd->Begin())
                 return SubmitResult::NotSubmitted(queue ? queue->GetInstanceId() : 0,
                                                   "cmdbuf-begin-failed");
@@ -231,7 +256,10 @@ namespace
                     GLogWarning("[TestDeferredRetirementGPU] Teardown WaitIdle result=%d", int(idle));
             }
 
-            if (cmd)   delete cmd;
+            for (int i = 0; i < kSubmitTotal; ++i)
+            {
+                if (cmds[i]) { delete cmds[i]; cmds[i] = nullptr; }
+            }
             if (queue) delete queue;
 
             if (device)
@@ -243,6 +271,10 @@ namespace
             }
 
             if (device) delete device;
+
+            // validation 归实例所有，销毁实例前取快照（含关闭路径的错误）。
+            if (validation) validation_errors = validation->TotalErrors();
+
             if (inst)   delete inst;
             if (win)    delete win;
         }
@@ -265,16 +297,16 @@ int main(int, char **)
     const DeviceQueueCompletionOracle oracle(f.queue);
 
     // 静态存储的"资源"：本用例只关心释放时机，不涉及真实 GPU 资源。
-    static uint64_t payload_storage[Fixture::kFenceCount + 4];
+    static uint64_t payload_storage[Fixture::kSubmitTotal];
 
     // ── 1. 提交 > fence_count 次（触发槽位复用），逐条入队 ──
-    const int submit_total = static_cast<int>(Fixture::kFenceCount) + 4;
+    const int submit_total = Fixture::kSubmitTotal;
     int enqueued = 0;
 
     for (int i = 0; i < submit_total; ++i)
     {
         GpuSubmissionToken token;
-        const SubmitResult res = f.SubmitOnce(&token);
+        const SubmitResult res = f.SubmitOnce(i, &token);
 
         Check(res.IsSubmitted(), "每次提交都必须成功（否则环复用判据失去前提）");
         Check(token.IsValid(), "成功提交必须交出有效 token");
@@ -563,14 +595,17 @@ int main(int, char **)
         }
     }
 
+    f.Teardown();
+
+    Check(f.validation_errors == 0u,
+          "0 Validation Error：验证层全程（含关闭路径）不得报任何错误");
+
     if (g_failed != 0)
     {
         GLogError(u8"=== TestDeferredRetirementGPU: %d 项检查，%d 项失败 ===", g_checks, g_failed);
-        f.Teardown();
         return 1;
     }
 
     GLogInfo(u8"=== TestDeferredRetirementGPU: %d 项全部通过（真机多帧 + fence 环复用）===", g_checks);
-    f.Teardown();
     return 0;
 }
