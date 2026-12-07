@@ -1,0 +1,91 @@
+{
+  "task": "rh4-reference-gate",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "5e8f7e87bc7bb386feec6b7677bec1d8116629c4",
+  "prerequisites": [
+    {
+      "id": "rh4-decouple-retirement",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-decouple-retirement.json"
+    },
+    {
+      "id": "rh4-inline-callers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-inline-callers.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "R4 每个持有点映射 handle/合法拥有/短借用证据",
+      "evidence": "doc/resource-handle-r4-reference-gate.md §A-§E：inventory §1-§6 全部持有点逐行映射至 H/O/B/I/V/G→r5 六类之一，每行给出承接节点+证据测试；关键行（GeometryData.h:58-160、ModelRefComponent.h:38、GPUModelRefComponent.h:33/:77、ShaderProgramPipelineKey.h:59-108、MaterialBatchPlanCache.h:58-112、FixedPathConfig.h:202、TextRenderPipeline.h、StaticMeshModelInstance.h:62）审计日对 HEAD 现状重新核实",
+      "status": "met"
+    },
+    {
+      "item": "行池项显式关联 R5 任务",
+      "evidence": "§F 表：§6 全部 11 项行池载体逐条标注承接任务（template-links/template-owner、material-runtime、custom-data、bindless-slots、range-allocations 已 done；cull-history、wire-contract 及 rh6 提交登记 pending 并注明责任节点）",
+      "status": "met"
+    },
+    {
+      "item": "扫描辅以真实销毁/同址重建测试",
+      "evidence": "§G 表列出 15 组销毁/重建/ABA 场景测试并映射到资源类型；本次审计另复跑 TestTemplateLinkFallback/TestResourceBorrow/TestMaterialRuntimeTable（ctest -C Debug 3/3 通过）佐证行号换代、借用、行池归属三条关键结论",
+      "status": "met"
+    },
+    {
+      "item": "遗漏类型先补独立任务",
+      "evidence": "§H：inventory §11 十二类资源闭环矩阵全部有承接任务，逐行审计未发现矩阵外新增长期持有类型，无需补任务",
+      "status": "met"
+    },
+    {
+      "item": "G3 仍须等待 R5 和 R6 全部覆盖",
+      "evidence": "§I-1 明确本 gate 只裁决覆盖性映射，不关闭 rh6-coverage-gate；后者前置保持 R5+R6 全量",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "doc/resource-handle-r4-reference-gate.md"
+  ],
+  "tests": [
+    {
+      "name": "TestTemplateLinkFallback",
+      "command": "ctest --test-dir build -C Debug -R ^TestTemplateLinkFallback$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "审计复跑：模板注册表就绪后旧裸行号失效语义（legacy_template_id 判定基准）"
+    },
+    {
+      "name": "TestResourceBorrow",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceBorrow$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "审计复跑：借用合同与销毁/重建场景（B 类判定基准）"
+    },
+    {
+      "name": "TestMaterialRuntimeTable",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRuntimeTable$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "审计复跑：MaterialRuntimeTable 行号复用归属唯一（G→rh5-material-runtime 判定基准）"
+    }
+  ],
+  "deliverables": [
+    "doc/resource-handle-r4-reference-gate.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTemplateLinkFallback TestResourceBorrow TestMaterialRuntimeTable",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T19:02:54",
+    "notes": "纯文档审计节点：无源码改动，构建仅为佐证三枚复跑测试目标在 HEAD 可编译；verified_at 晚于实现提交 5e8f7e87b（19:00:24）。"
+  },
+  "notes": "审计范围=handoff 表格行「R0盘点矩阵与新增生命周期测试」。V 类（保留决议）仅 inline_asset 与 legacy_template_id 两处，均由契约测试钉死；行池 pending 关联项的责任节点在 §F 表中显式列出，供 rh5-cull-history / rh5-wire-contract 关闭时引用。"
+}

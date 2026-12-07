@@ -577,7 +577,8 @@
         "rh4-decouple-retirement",
         "rh4-inline-callers",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh5-template-owner",
