@@ -294,7 +294,13 @@ void ShaderProgramManager::Release()
     if (shared_pipeline_layout_ != VK_NULL_HANDLE)
     {
         if (VulkanDevice *device = GetDevice())
+        {
             vkDestroyPipelineLayout(device->GetDevice(), shared_pipeline_layout_, nullptr);
+            // 布局在 _DEBUG 经 DebugUtils::SetPipelineLayout 登记追踪；裸销毁必须
+            // 配套注销，否则追踪表留下残影，设备销毁时误报「存活 Vk 对象」。
+            device->UntrackObject(VK_OBJECT_TYPE_PIPELINE_LAYOUT,
+                                  (uint64_t)(uintptr_t)shared_pipeline_layout_);
+        }
 
         shared_pipeline_layout_ = VK_NULL_HANDLE;
     }
