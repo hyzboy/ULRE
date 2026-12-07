@@ -753,6 +753,7 @@
     {
       "id": "rh6-coverage-gate",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh4-reference-gate",
         "rh6-compute",

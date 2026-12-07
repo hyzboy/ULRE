@@ -240,6 +240,13 @@ namespace
                  queue->GetTransferQueue() ? "有" : "无(回落 graphics)",
                  queue->GetGraphicsQueue() ? "有" : "无");
 
+        // 读回托管 wrapper 是设备级懒创建常驻设施（GetReadbackQueue 的 16 个 fence 环，
+        // 直到设备 Close 才销毁）。若留给 R1 的首次读回触发创建，这 16 个 VkFence 会
+        // 永久落在 R1 基线之外，使「轮次追踪数回到基线」永远不成立。此处先预热，
+        // 让各轮的 tracked0 只度量该轮自己创建的纹理/上传资源。
+        Check(device->GetReadbackQueue() != nullptr,
+              "读回托管队列必须可在真机设备上创建（轮次基线预热，失败即缺陷）");
+
         // 有界泵：每轮先排空设备再 Update，直到谓词成立或轮次耗尽。
         auto pump_until = [&](const UploadRecord &rec, int max_rounds) -> bool
         {

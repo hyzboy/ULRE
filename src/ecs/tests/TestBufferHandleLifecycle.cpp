@@ -3087,6 +3087,102 @@ namespace
         Check(CountOccurrences(sc, "TxConvergeUseSet") == 0,
               "BO-36 交换链侧尚未接入用途收敛（本节点范围外，改动须另立节点）");
     }
+
+    // ── CG：生产 choke point 覆盖闭合契约（rh6-coverage-gate）─────────────────────
+    // BO-30..36 钉的是各路径**内部**语义；这里钉的是**清单本身**：每个生产登记入口
+    // 出现几次、有没有活的生产调用点、哪些路径不属于用途登记家族、每条路径的真机
+    // 用例是否仍注册在 CTest 里。新增/挪动登记点会让计数失配 ⇒ 强制更新覆盖矩阵，
+    // 而不是让新路径悄悄绕过门禁。诚实边界：只能覆盖已枚举文件，全新文件需人工入表。
+    void TestChokeCoverageContract()
+    {
+        AnsiString pmr, shadow, cull_use, cull_sys, upload, rtd, sc, fps, wr, rb_tex, rb_buf, cmake, up_test;
+        if (!ReadSource(OS_TEXT("src/ecs/support/pipeline/PipelineMaterialRenderer.cpp"), pmr) ||
+            !ReadSource(OS_TEXT("src/ecs/support/render/ShadowPassUse.cpp"), shadow) ||
+            !ReadSource(OS_TEXT("src/ecs/support/cull/CullComputeUse.cpp"), cull_use) ||
+            !ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_sys) ||
+            !ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), upload) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"), rtd) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKSwapchainRenderTarget.cpp"), sc) ||
+            !ReadSource(OS_TEXT("src/ecs/support/render/FramePassScheduler.cpp"), fps) ||
+            !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), wr) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKTextureReadback.cpp"), rb_tex) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKBufferReadback.cpp"), rb_buf) ||
+            !ReadSource(OS_TEXT("src/ecs/CMakeLists.txt"), cmake) ||
+            !ReadSource(OS_TEXT("src/ecs/tests/TestTextureUploadRetireGPU.cpp"), up_test))
+        {
+            Check(false, "CG choke 清单相关源文件必须全部可读");
+            return;
+        }
+
+        // CG-1：命令缓冲用途登记家族的入口计数（main-draw / model-indirect / shadow / compute / upload）。
+        Check(CountOccurrences(pmr, "RecordResourceUse(") == 2,
+              "CG-1 主绘制与模型间接各只有一处 Read 登记（共 2 处，新增须更新覆盖矩阵）");
+        Check(CountOccurrences(shadow, "RecordResourceUse(") == 1,
+              "CG-1 阴影附件用途登记必须只有一处实现");
+        Check(CountOccurrences(cull_use, "RecordDispatchUse(") == 1,
+              "CG-1 计算派发用途登记必须只有一处实现");
+        Check(CountOccurrences(upload, "RecordResourceUse(") == 1,
+              "CG-1 上传源纹理 Read 登记必须只有一处");
+        Check(CountOccurrences(upload, "RecordResourceUseWithDeps(") == 1,
+              "CG-1 上传目标 Write 登记必须只有一处且走带依赖版本");
+
+        // CG-2：登记入口必须有活的生产调用点（防「钉了入口却没人调」的假覆盖）。
+        Check(CountOccurrences(pmr, "RecordIndirectDrawUse(cmd_buf,") == 1,
+              "CG-2 主绘制必须有且只有一处生产调用点");
+        Check(CountOccurrences(pmr, "RecordModelIndirectUses(cmd_buf,") == 1,
+              "CG-2 模型间接必须有且只有一处生产调用点");
+        Check(CountOccurrences(wr, "RecordShadowTargetUses(") == 1,
+              "CG-2 阴影用途必须由 WorldRenderRunner 实际调用一次");
+        Check(CountOccurrences(cull_sys, "RecordCullDispatchUses(cmd);") == 2,
+              "CG-2 剔除两条派发路径都必须登记用途");
+        Check(CountOccurrences(cull_sys, "void GPUCullSystem::RecordCullDispatchUses(") == 1,
+              "CG-2 剔除用途登记必须只有一份实现");
+
+        // CG-3：渲染目标家族走事务引用取得（不是 RecordResourceUse），计数同样钉死。
+        Check(CountOccurrences(rtd, "tx.AcquireResource(MakeAttachmentResourceKey(") == 2,
+              "CG-3 离屏颜色/深度附件各一处 Write 引用取得");
+        Check(CountOccurrences(sc, "tx.AcquireResource(") == 4,
+              "CG-3 交换链四处引用取得（颜色/深度/present 读/复用租约）现状固定");
+        Check(CountOccurrences(rtd, "RecordResourceUse(") == 0 &&
+              CountOccurrences(sc, "RecordResourceUse(") == 0,
+              "CG-3 渲染目标不得混用命令缓冲登记家族（两套账不得交叉）");
+
+        // CG-4：不属于用途登记的路径必须保持为零，避免被误计入覆盖矩阵。
+        Check(CountOccurrences(fps, "RecordResourceUse(") == 0 &&
+              CountOccurrences(fps, "RecordDispatchUse(") == 0,
+              "CG-4 FramePassScheduler 走 sync-trace，不是用途登记 choke");
+        Check(CountOccurrences(wr, "RecordResourceUse(") == 0,
+              "CG-4 WorldRenderRunner 只经 ShadowPassUse 登记，不得自行登记");
+        Check(CountOccurrences(rb_tex, "RecordResourceUse(") == 0 &&
+              CountOccurrences(rb_buf, "RecordResourceUse(") == 0,
+              "CG-4 读回是托管提交+退休挂账，不是用途登记 choke");
+
+        // CG-5：每条路径的真机用例必须仍注册在 CTest（标签过滤不可用，只能按名锚定）。
+        const char *gpu_cases[] = {
+            "TestMainDrawUsesGPU", "TestModelIndirectUsesGPU", "TestShadowUsesGPU",
+            "TestComputeUsesGPU", "TestOffscreenUsesGPU", "TestTextureUploadRetireGPU",
+            "TestReadbackTrackedGPU",
+        };
+        for (const char *name : gpu_cases)
+        {
+            const AnsiString add = AnsiString("add_ecs_test(") + name + " ";
+            const AnsiString reg = AnsiString("NAME ") + name;
+            const AnsiString msg_add = AnsiString("CG-5 ") + name + " 必须注册构建目标";
+            const AnsiString msg_reg = AnsiString("CG-5 ") + name + " 必须注册为 CTest 项（否则覆盖矩阵失真）";
+            Check(CountOccurrences(cmake, add.c_str()) == 1, msg_add.c_str());
+            Check(CountOccurrences(cmake, reg.c_str()) == 1, msg_reg.c_str());
+        }
+
+        // CG-6：上传轮次基线口径——读回常驻设施必须先预热，再采样 tracked0。
+        // 这是本节点捕获的跨节点回归：读回队列懒创建的 16 个 VkFence 若落在基线之外，
+        // 「轮次追踪数回到基线」永远不成立。预热必须早于第一轮基线采样。
+        Check(CountOccurrences(up_test, "Check(device->GetReadbackQueue() != nullptr,") == 1,
+              "CG-6 上传用例必须预热读回托管队列（轮次基线只度量本轮资源）");
+        Check(SegmentContains(up_test, "Check(device->GetReadbackQueue() != nullptr,",
+                              "int main(",
+                              "const size_t     tracked0  = device->GetTrackedObjectCount();"),
+              "CG-6 读回预热必须排在首轮基线采样之前");
+    }
 }//namespace
 
 int main()
@@ -3129,6 +3225,7 @@ int main()
     TestModelIndirectUseContract();
     TestShadowUseContract();
     TestOffscreenUseConvergeContract();
+    TestChokeCoverageContract();
 
     if (g_failed != 0)
     {
