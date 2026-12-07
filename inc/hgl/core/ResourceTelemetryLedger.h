@@ -24,11 +24,13 @@
  * 2. 读侧任意线程：`GetSnapshot` / `Get` / `GetPublisherCount` / `HasStaleResolve`
  *    只读，可从 `DebugBridge` 服务线程调用；一次快照的行与顶层合计取自**同一次加锁**，
  *    因此协议响应内部自洽（不会出现「行加起来不等于合计」）。
- * 3. 槽表寿命：发布者行登记的是**槽表地址**（重读凭据），账本无从得知该地址何时失效。
- *    `Unpublish` 会做最后一次重读以便归档终值，所以注销必须发生在槽表内存失效之前
- *    —— 即在属主析构函数体内、成员被销毁之前调用。若控制存储已消亡（属主忘了注销、
- *    或析构顺序倒置），`Unpublish` 保留**最后一次有效重读**的行并归档，不再解引用
- *    该地址：越界访问不可接受，宁可少一次刷新。
+ * 3. 槽表寿命：发布者行登记的**槽表地址只作身份**，账本不再解引用它。重读凭据是一份
+ *    **同步租约**：提升控制存储的弱引用 + 校验槽表寿命凭据（`IsTableAlive()`），两者都
+ *    成立才可读，且读的是被强引用钉住的**存储本体**（控制存储刻意比 facade 活得久：
+ *    借用租约各持一份强引用）。检查与使用作用在同一对象上，故不存在 check-then-destroy
+ *    窗口。`Unpublish` 仍应在属主析构函数体内、成员销毁之前调用以定格终值；若属主违约
+ *    （表已析构而未注销），账本判定租约失效：保留**最后一次有效重读**的行并归档，
+ *    就地收回该发布者，绝不触碰已释放内存 —— 越界访问不可接受，宁可少一次刷新。
  * 4. 只读不消费：遥测只用 `GetStats()` / `PendingReleaseCount()`，绝不使用
  *    `TakePendingReleased()` 之类会**取走**状态的接口 —— 采集不得改变被采集对象。
  * 5. 安全计数按「控制存储身份」归档，不按发布者行：同一 kind 的两张表各有自己的
@@ -120,7 +122,15 @@ namespace hgl
             explicit SafetySource(ResourceKind k) : kind(k) {}
             virtual ~SafetySource() = default;
             virtual bool Matches(const void *store) const = 0;
-            virtual bool IsAlive() const = 0;
+
+            /**
+             * 重读租约是否有效（rh-p1c-table-lifetime）。
+             *
+             * 名字刻意不叫 `IsAlive()`：账本要判的是「**槽表 facade** 是否仍在世」，
+             * 而控制存储会因借用租约的强引用活得更久，「存储可达」是错误的判据 ——
+             * 正是它把已析构的 facade 当成可用对象（悬空读）。
+             */
+            virtual bool IsTableAlive() const = 0;
         };
 
         template<typename Tag, typename Payload>
@@ -143,9 +153,25 @@ namespace hgl
                 return self.valid() && self.get() == other;
             }
 
-            bool IsAlive() const override
+            /**
+             * 提升弱引用并校验槽表寿命凭据，成功即返回一份**同步读取租约**。
+             *
+             * 返回的强引用把控制存储钉住在位，读取期间不会有人释放它，因此租约本身
+             * 就是内存安全的保证 —— 不需要额外的栅栏或互斥量。失败（存储已释放，或
+             * facade 已析构）返回空租约。
+             */
+            SharedPtr<Store> AcquireLease() const
             {
-                return store.lock().valid();
+                const auto pinned = store.lock();
+                if (!pinned.valid() || !pinned->IsTableAlive())
+                    return SharedPtr<Store>();
+
+                return pinned;
+            }
+
+            bool IsTableAlive() const override
+            {
+                return AcquireLease().valid();
             }
         };
 
@@ -155,10 +181,10 @@ namespace hgl
         /// 管线槽表）。旧实现直接按 kind 覆盖，后发的把先发的顶掉，账本显示的
         /// live 只是「最后一个通道」的数。这里按键登记，读取时再聚合。
         ///
-        /// `slots` / `refresh` 是「帧边界一致快照」所需的**重读凭据**（rh8-snapshots）：
-        /// 借用归还不逐次发布（每帧逐次代价过高），因此由 `RefreshAll()` 在帧边界
-        /// 按这里登记的槽表重读一次统计。存的是槽表地址而不是行内容 —— 行内容是
-        /// 某一刻的拷贝，拿它当快照永远落后于真实状态。
+        /// 帧边界一致快照（rh8-snapshots）需要「重读」：借用归还不逐次发布（每帧逐次
+        /// 代价过高），由 `RefreshAll()` 统一重读一次。重读**不走** `slots` 地址，
+        /// 走 `safety_source` 持有的控制存储租约（rh-p1c-table-lifetime）—— 见下面
+        /// 边界契约第 3 条。
         struct Publisher
         {
             const void  *owner = nullptr;
@@ -166,9 +192,14 @@ namespace hgl
             Row          row;
             bool         used  = false;
 
-            const void  *slots = nullptr;              ///< 槽表地址（重读用）
+            /// 槽表地址：仅作身份与诊断输出，**禁止解引用**（寿命不受账本控制）。
+            const void  *slots_identity = nullptr;
             uint64       bytes_per_slot = 0;           ///< 估算占用口径
-            void       (*refresh)(Publisher &self) = nullptr;   ///< 按槽表重读本行
+            /**
+             * 按租约重读本行；置空表示「该发布者的槽表已析构，永久失去重读能力」，
+             * 由 `RefreshAll` / `DetachPublisher` 负责收尾注销。
+             */
+            void       (*refresh)(Publisher &self) = nullptr;
             SafetySource *safety_source = nullptr;
         };
 
@@ -180,6 +211,13 @@ namespace hgl
         uint64 publish_rejected = 0;    ///< 发布被拒次数（表满 / 空 owner；不静默丢数据）
         int       refreshable_publishers = 0;   ///< 最近一次 RefreshAll 重读的发布者数
         uint64    refresh_all_count = 0;        ///< RefreshAll 调用次数
+        /**
+         * 因「槽表已析构而发布者未注销」被收回的重读租约次数（rh-p1c-table-lifetime）。
+         *
+         * 这是**属主违约计数**：正常路径下恒为 0（注销发生在属主析构函数体内）。
+         * 非 0 说明某处让槽表先于 `Unpublish` 死了 —— 账本已挡住悬空读，但缺陷在调用方。
+         */
+        uint64    stale_publisher_retire = 0;
 
         /// 调试线程（`GetSnapshot`/`Get`）与主线程（Publish/Unpublish/RefreshAll）的串行化。
         mutable hgl::Mutex lock;
@@ -291,12 +329,20 @@ namespace hgl
             entry.row.peak = entry.peak;
         }
 
+        /**
+         * 从**已钉住的控制存储**取一行（重读的唯一取数路径）。
+         *
+         * 参数刻意是 `Store` 而不是 `GenerationalSlotMap`：facade 的 `GetStats()` 与
+         * `PendingReleaseCount()` 本来就只是转发到存储，按存储取数与按表取数结果完全等价，
+         * 却不再依赖 facade 的寿命。调用方必须先取得租约（`AcquireLease()`），
+         * 于是「检查」与「使用」作用在同一个被强引用钉住的对象上。
+         */
         template<typename Tag, typename Payload>
-        static void FillRow(Row &row, const ResourceKind kind,
-                            const GenerationalSlotMap<Tag, Payload> &slots,
-                            const uint64 bytes_per_slot)
+        static void FillRowFromStore(Row &row, const ResourceKind kind,
+                                     const ResourceControlStore<Tag, Payload> &store,
+                                     const uint64 bytes_per_slot)
         {
-            const auto stats = slots.GetStats();
+            const auto stats = store.GetStats();
 
             row.kind            = kind;
             row.live            = stats.live_count;
@@ -321,36 +367,58 @@ namespace hgl
             row.borrow_rejected_closing = stats.borrow_rejected_closing;
             row.blocked_release       = stats.blocked_release_count;
             row.deferred_released     = stats.deferred_released;
-            row.pending_releases      = slots.PendingReleaseCount();
+            row.pending_releases      = store.PendingReleaseCount();
             row.unleased_peek         = stats.unleased_peek_count;
             row.reserved_slots        = stats.reserved_count;
             row.registration_rejected = stats.registration_rejected;
         }
 
+        /**
+         * 帧边界重读：只经 `safety_source` 的**同步租约**取数（rh-p1c-table-lifetime）。
+         *
+         * 旧实现解引用 `self.slots`（facade 地址）。当借用把控制存储的寿命续得比表更长时，
+         * 「地址非空」与「存储可达」都不构成该地址仍可读的证据，属主违约未注销就会读到
+         * 已析构对象（已复现 0xC0000005）。现在租约失败即置空 `refresh` 并保留上一次
+         * 有效行，交由 `RefreshAll` / `DetachPublisher` 收尾注销，本函数绝不再碰 facade。
+         *
+         * 下面的向下转型不是猜测：`refresh` 与 `safety_source` 只会在 `PublishFor` 的
+         * 同一个模板实例、同一次调用里配对建立（换来源时先 `DetachPublisher` 再重建），
+         * 故 `refresh == &RefreshPublisher<Tag,Payload>` 蕴含来源类型为
+         * `SafetySourceFor<Tag,Payload>`。
+         */
         template<typename Tag, typename Payload>
         static void RefreshPublisher(Publisher &self)
         {
-            const auto *slots = static_cast<const GenerationalSlotMap<Tag, Payload> *>(self.slots);
+            using Source = SafetySourceFor<Tag, Payload>;
 
-            if (!slots)
+            Source *source = self.safety_source
+                ? static_cast<Source *>(self.safety_source)
+                : nullptr;
+
+            const auto store = source ? source->AcquireLease() : SharedPtr<typename Source::Store>();
+
+            if (!store.valid())
             {
+                // 表已析构（或存储已释放）：失去重读能力，保留最后一次有效重读的行。
                 self.refresh = nullptr;
                 return;
             }
 
-            FillRow(self.row, self.kind, *slots, self.bytes_per_slot);
+            FillRowFromStore(self.row, self.kind, *store, self.bytes_per_slot);
 
-            if (self.safety_source)
+            if (source)
             {
-                self.safety_source->stale = self.row.stale_resolve;
-                self.safety_source->wrap = self.row.generation_wrap;
+                source->stale = self.row.stale_resolve;
+                source->wrap = self.row.generation_wrap;
             }
         }
 
         void PruneSafetySources()
         {
+            // 判据是「槽表是否仍在世」，不是「存储是否可达」：表已析构后来源不再能
+            // 产生新数值，其值已在最后一个发布者注销时并入 retired_*，可以安全丢弃。
             for (int i = safety_sources.GetCount() - 1; i >= 0; --i)
-                if (safety_sources[i]->publishers == 0 && !safety_sources[i]->IsAlive())
+                if (safety_sources[i]->publishers == 0 && !safety_sources[i]->IsTableAlive())
                     safety_sources.DeleteAt(i);
         }
 
@@ -360,10 +428,15 @@ namespace hgl
             const ResourceKind kind = publisher.kind;
 
             // 注销前做最后一次重读，把「表还在时的终值」定格进归档。
-            // 控制存储已消亡 ⇒ 槽表地址随时可能是悬空的，此时保留上一次重读的行，
+            // 租约失效（槽表已析构）⇒ refresh 自行置空，此处保留上一次重读的行，
             // 绝不为了补一条计数去解引用已释放内存（宁可少一次刷新，不可越界访问）。
-            if (publisher.refresh && (!source || source->IsAlive()))
+            if (publisher.refresh)
+            {
                 publisher.refresh(publisher);
+
+                if (!publisher.refresh)
+                    ++stale_publisher_retire;   // 属主违约：表先于 Unpublish 死亡
+            }
 
             if (source)
             {
@@ -485,15 +558,15 @@ namespace hgl
                 target->safety_source = source;
             }
 
-            // 行内容按槽表重读（单一实现：`FillRow`）。登记重读凭据 ——
-            // 帧边界快照要按它们重读一遍，见 `RefreshAll()`。
-            FillRow(target->row, kind, slots, bytes_per_slot);
+            // 行内容取自控制存储（单一取数实现：`FillRowFromStore`）。此后每次帧边界
+            // 重读都重新走租约，见 `RefreshAll()`；`slots_identity` 只留作身份/诊断。
+            FillRowFromStore(target->row, kind, *store, bytes_per_slot);
             source->stale = target->row.stale_resolve;
             source->wrap = target->row.generation_wrap;
 
-            target->slots          = &slots;
-            target->bytes_per_slot = bytes_per_slot;
-            target->refresh        = &RefreshPublisher<Tag, Payload>;
+            target->slots_identity   = &slots;
+            target->bytes_per_slot   = bytes_per_slot;
+            target->refresh          = &RefreshPublisher<Tag, Payload>;
 
             Rebuild(kind);
         }
@@ -509,8 +582,12 @@ namespace hgl
          * 「本帧所有推迟收割已做完」之后的真实状态，而不是各发布者上一次推送时刻
          * 拼起来的、彼此不同步的旧行。
          *
-         * 代价：每个已登记发布者一次 `GetStats()`（按槽位数线性，与表容量同阶），
+         * 代价：每个已登记发布者一次控制存储统计读取（按槽位数线性，与表容量同阶），
          * 发布者上限 `kMaxPublishers`。
+         *
+         * 重读经**同步租约**取数（rh-p1c-table-lifetime）：租约失败的发布者（属主的槽表
+         * 已析构却没注销）就地注销 —— 保留它最后一次有效重读的行并归档安全计数，腾出表槽，
+         * 并计入 `GetStalePublisherRetireCount()`。因此本函数一旦能跑，就绝不会读到悬空地址。
          */
         void RefreshAll()
         {
@@ -529,6 +606,14 @@ namespace hgl
 
                 p.refresh(p);
 
+                if (!p.refresh)
+                {
+                    // 租约失效：槽表已析构而未注销。就地收回，不再让它占着发布者表槽。
+                    ++stale_publisher_retire;
+                    DetachPublisher(p);
+                    continue;
+                }
+
                 touched[static_cast<int>(p.kind)] = true;
                 ++refreshed;
             }
@@ -539,8 +624,20 @@ namespace hgl
                     Rebuild(static_cast<ResourceKind>(i));
             }
 
+            // 收回过租约就把已失效来源一并清掉，避免泄漏型发布者攒着不放。
+            if (stale_publisher_retire != 0)
+                PruneSafetySources();
+
             refreshable_publishers = refreshed;
             ++refresh_all_count;
+        }
+
+        /// 因「槽表已析构而未注销」被收回的重读租约次数。
+        /// 诊断用：正常恒为 0，非 0 即某个属主违反了注销时序契约（边界契约第 3 条）。
+        uint64 GetStalePublisherRetireCount() const
+        {
+            hgl::MutexLock guard(&lock);
+            return stale_publisher_retire;
         }
 
         /// 最近一次 `RefreshAll()` 实际重读的发布者数（诊断：0 = 没有任何发布者登记）
@@ -579,7 +676,8 @@ namespace hgl
          *
          * 身份就是**槽表地址本身**：同一张表重复推送只更新自己那一行，
          * 注销用 `Unpublish(&slots)`（与带 owner 的重载同一个注销入口）。
-         * 槽表销毁前必须注销，否则帧边界仍会按旧地址重读。
+         * 仍应在槽表析构前注销以定格终值；漏注销不会再变成悬空读，代价是那一行
+         * 停在最后一次有效重读的值并被立即收回（见 `GetStalePublisherRetireCount()`）。
          */
         template<typename Tag, typename Payload>
         void Publish(const GenerationalSlotMap<Tag, Payload> &slots,
@@ -595,8 +693,9 @@ namespace hgl
          * 推送只更新自己那一行；`Unpublish(owner)` 用于注销。
          * 空 owner 被拒绝并计入 publish_rejected —— 无法注销的发布者不得登记。
          *
-         * 注销必须发生在槽表内存失效之前：发布者登记的是槽表地址（重读凭据），
-         * 账本无法得知该地址何时被释放。
+         * 注销应发生在属主析构函数体内（成员销毁之前），这样归档进 `retired_*` 的才是
+         * 该表的真实终值。漏注销是安全的：重读走控制存储租约，表一死就收回该发布者，
+         * 账本不再解引用该地址 —— 但会留下 `stale_publisher_retire` 计数作为违约证据。
          */
         template<typename Tag, typename Payload>
         void Publish(const void *owner, const GenerationalSlotMap<Tag, Payload> &slots,
@@ -697,6 +796,7 @@ namespace hgl
             publish_rejected = 0;
             refreshable_publishers = 0;
             refresh_all_count = 0;
+            stale_publisher_retire = 0;
         }
 
         /// 发布者表满导致的丢弃次数（诊断用；正常恒为 0）
