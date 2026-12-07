@@ -81,6 +81,30 @@ public:
         return use_set.AddUseWithDeps(key,usage,deps,dep_count,out_lease);
     }
 
+    /**
+     * rh6-compute：dispatch 前登记本命令单元在 compute 阶段读写的资源用途（状态门版）。
+     *
+     * 口径与 `PipelineMaterialRenderer::RecordIndirectDrawUse` 一致，只是资源来自 compute：
+     *   * 键无效（owner_id==0）⇒ `Invalid`，不触碰集合；
+     *   * 集合不在 `Recording` ⇒ 如实 `Rejected`，reason 取当前状态名（不猜完成、
+     *     不替调用方丢弃上一轮仍在飞的用途）；
+     *   * 其余交 `ResourceUseSet::AddUse`：同键去重与租约计数由集合负责，
+     *     用途保活到真实提交证据到达（由命令所有者确认 reset/discard 才释放）。
+     *
+     * 出参租约只是槽位凭据（≠ 完成证明），调用方无需跨帧持有。
+     */
+    FrameDiag RecordDispatchUse(const ResourceKey &key,ResourceUsage usage)
+    {
+        if(0==key.owner_id)
+            return FrameDiag{FrameSubmitStatus::Invalid,"dispatch-use-key-invalid",0};
+
+        if(ResourceUseSetState::Recording!=use_set.GetState())
+            return FrameDiag{FrameSubmitStatus::Rejected,ResourceUseSetStateName(use_set.GetState()),0};
+
+        ResourceLease lease;
+        return use_set.AddUse(key,usage,lease);
+    }
+
     /// 把已录制完成的 secondary 命令单元用途并入本 primary（按值合并，无寿命耦合）。
     FrameDiag ExecuteSecondaryUseSet(const ResourceUseSet &secondary)
     {
