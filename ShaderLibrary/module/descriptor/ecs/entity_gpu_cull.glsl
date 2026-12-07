@@ -202,7 +202,7 @@ struct PartHistoryVisibilityHeaderData
     uint generation_offset;
     uint total_bytes;
     uint overflow_words_per_entity;
-    uint reserved;
+    uint part_epoch_offset;   // 模板注册代际（epoch）区起点（rh5-cull-history）
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16)
@@ -228,7 +228,8 @@ bool part_history_was_visible(const uint64_t history_addr,
                               const uint entity_slot,
                               const uint entity_generation,
                               const uint part_index,
-                              const uint part_row)
+                              const uint part_row,
+                              const uint part_epoch)
 {
     if (history_addr == 0ul
         || (history_flags & MODEL_EXPANSION_HISTORY_FLAG_VALID) == 0u
@@ -244,6 +245,15 @@ bool part_history_was_visible(const uint64_t history_addr,
         PartHistoryVisibilityReadWordsRef(
             history_addr + uint64_t(header.generation_offset));
     if (generations.values[entity_slot] != entity_generation)
+        return false;
+
+    // 模板注册代际锚定（rh5-cull-history）：实体上次写历史所用的模板行代际
+    // 与本次请求不一致 ⇒ 历史来自另一个模板（行号复用/重建），保守失配。
+    // 严格相等语义：双侧同为 0（legacy 路径）自然放行。
+    PartHistoryVisibilityReadWordsRef epochs =
+        PartHistoryVisibilityReadWordsRef(
+            history_addr + uint64_t(header.part_epoch_offset));
+    if (epochs.values[entity_slot] != part_epoch)
         return false;
 
     uint word_index = 0u;
@@ -273,7 +283,8 @@ void part_history_mark_visible(const uint64_t history_addr,
                                const uint entity_slot,
                                const uint entity_generation,
                                const uint part_index,
-                               const uint part_row)
+                               const uint part_row,
+                               const uint part_epoch)
 {
     if (history_addr == 0ul || entity_generation == 0u)
         return;
@@ -287,6 +298,12 @@ void part_history_mark_visible(const uint64_t history_addr,
         PartHistoryVisibilityWriteWordsRef(
             history_addr + uint64_t(header.generation_offset));
     generations.values[entity_slot] = entity_generation;
+
+    // 与 was 侧同源锚定：记录本次可见性写入所用的模板行代际。
+    PartHistoryVisibilityWriteWordsRef epochs =
+        PartHistoryVisibilityWriteWordsRef(
+            history_addr + uint64_t(header.part_epoch_offset));
+    epochs.values[entity_slot] = part_epoch;
 
     uint word_index = 0u;
     uint bit_index = 0u;
@@ -870,7 +887,8 @@ void expand_template_entity(const uint blk,
                                            entity_slot,
                                            entity.entity_generation,
                                            p,
-                                           part_row)
+                                          part_row,
+                                          tpl.template_generation)
                 : false;
 
         if (part.geometry_id == 0u)
@@ -1026,7 +1044,8 @@ void expand_template_entity(const uint blk,
                                       entity_slot,
                                       entity.entity_generation,
                                       p,
-                                      part_row);
+                                      part_row,
+                                      tpl.template_generation);
             if (was_visible)
                 continue;
         }
@@ -1372,7 +1391,8 @@ void main()
                                            entity_index,
                                            entity.entity_generation,
                                            0u,
-                                           0u)
+                                          0u,
+                                          0u)   // legacy 路径无模板代际上下文：0==0 放行
                 : false;
 
         if (two_phase_main_early)
@@ -1417,7 +1437,8 @@ void main()
                                           entity_index,
                                           entity.entity_generation,
                                           0u,
-                                          0u);
+                                          0u,
+                                          0u);   // legacy 路径：epoch 恒 0
                 if (was_visible)
                     return;
             }
