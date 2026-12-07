@@ -33,6 +33,23 @@ struct RenderingAttachment
     const bool IsValid()const{return image_view!=VK_NULL_HANDLE;}
 };
 
+/**
+ * 附件的资源身份。Texture 没有代际字段（重建纹理会得到新的 unique_id_），
+ * 因此 generation 恒为 0 —— 与 FillDebugAttachment 用 image_serial=0 同一理由。
+ *
+ * rh6-shadow：本规则此前只存在于 VKRenderTargetData.cpp 的匿名 namespace，
+ * 只有「事务引用」一套账在用。命令单元用途集合（RecordResourceUse）也要登记
+ * 附件时，若各自另算一份键，同一个附件在两套账上就是两个身份，退休闸门无法对齐。
+ * 故在此唯一导出，事务侧与用途侧共用同一实现。
+ */
+inline ResourceKey MakeAttachmentResourceKey(Texture2D *tex)
+{
+    ResourceKey key;
+    key.owner_id   = tex ? tex->GetUniqueID() : 0u;
+    key.generation = 0u;
+    return key;
+}
+
 class IRenderTarget
 {
 protected:

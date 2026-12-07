@@ -1,4 +1,5 @@
 ﻿#include<hgl/vk/VKRenderTargetData.h>
+#include<hgl/vk/VKRenderTarget.h>     // MakeAttachmentResourceKey：事务与用途共用的附件身份
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKFramebuffer.h>
@@ -30,19 +31,8 @@ int64_t RenderTargetData::GetAuditResourceRefs()     { return TxAuditRefs(); }
 int64_t RenderTargetData::GetAuditPendingDiscards()  { return TxAuditDiscards(); }
 int64_t RenderTargetData::GetAuditLiveTransactions() { return TxAuditLive(); }
 
-namespace{
-
-/// 附件的资源身份。Texture 没有代际字段（重建纹理会得到新的 unique_id_），
-/// 因此 generation 恒为 0 —— 与 FillDebugAttachment 用 image_serial=0 同一理由。
-ResourceKey MakeAttachmentKey(Texture2D *tex)
-{
-    ResourceKey key;
-    key.owner_id   = tex ? tex->GetUniqueID() : 0u;
-    key.generation = 0u;
-    return key;
-}
-
-}//namespace
+// 附件身份规则已上移到 VKRenderTarget.h 的 MakeAttachmentResourceKey：
+// 事务引用与命令单元用途集合必须用同一套附件键（rh6-shadow）。
 
 bool RenderTargetData::Submit(const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count,
                               GpuSubmissionToken *out_token)
@@ -420,7 +410,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
                 continue;
 
             ResourceLease lease;
-            const FrameDiag ad = tx.AcquireResource(MakeAttachmentKey(color_textures[i]),owner,
+            const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceKey(color_textures[i]),owner,
                                                     ResourceUsage::Write,lease);
             if(ad.Ok())
             {
@@ -441,7 +431,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
     if(depth_texture)
     {
         ResourceLease lease;
-        const FrameDiag ad = tx.AcquireResource(MakeAttachmentKey(depth_texture),owner,
+        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceKey(depth_texture),owner,
                                                 ResourceUsage::Write,lease);
         if(ad.Ok())
         {

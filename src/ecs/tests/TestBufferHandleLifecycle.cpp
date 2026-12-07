@@ -2884,6 +2884,122 @@ namespace
         Check(CountOccurrences(src, "model_indirect_use_refused_logged_ = true;") == 1,
               "BO-34 告警闩必须恰好置位一处");
     }
+
+    // ── BO-35：阴影 pass 附件写用途登记契约（rh6-shadow）──────────────────────────
+    // 运行时行为由真机用例 TestShadowUsesGPU 覆盖（真实离屏目标 + 真实提交 + 完成证明
+    // + 收敛 + 多 strip 全新集合）。这里钉的是**结构**：附件身份全仓只有一份实现、
+    // 登记语义只在 ShadowPassUse 落地一次、生产接线在 RenderDrawOnly 之前且只告警一次。
+    void TestShadowUseContract()
+    {
+        AnsiString key_hdr, use_hdr, use_src, rtd, sc, runner_hdr, runner;
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/VKRenderTarget.h"), key_hdr) ||
+            !ReadSource(OS_TEXT("inc/hgl/ecs/support/render/ShadowPassUse.h"), use_hdr) ||
+            !ReadSource(OS_TEXT("src/ecs/support/render/ShadowPassUse.cpp"), use_src) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"), rtd) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKSwapchainRenderTarget.cpp"), sc) ||
+            !ReadSource(OS_TEXT("inc/hgl/ecs/support/render/WorldRenderRunner.h"), runner_hdr) ||
+            !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner))
+        {
+            Check(false, "BO-35 阴影登记相关头/源必须可读");
+            return;
+        }
+
+        // 35a：附件身份只有一份实现，事务侧两处调用方都用它（不得再有私有副本）。
+        Check(CountOccurrences(key_hdr, "inline ResourceKey MakeAttachmentResourceKey(Texture2D *tex)") == 1,
+              "BO-35 附件身份必须只有一处导出实现");
+        Check(SegmentContains(key_hdr, "inline ResourceKey MakeAttachmentResourceKey(Texture2D *tex)",
+                              "class IRenderTarget",
+                              "key.owner_id   = tex ? tex->GetUniqueID() : 0u;"),
+              "BO-35 附件身份必须取纹理唯一 ID（空纹理归零键）");
+        Check(CountOccurrences(rtd, "MakeAttachmentResourceKey(") == 2,
+              "BO-35 离屏事务必须对颜色与深度各用一次统一身份");
+        Check(CountOccurrences(rtd, "MakeAttachmentKey(") == 0,
+              "BO-35 离屏侧不得保留私有附件键副本");
+        Check(CountOccurrences(sc, "MakeSwapchainAttachmentKey") == 0,
+              "BO-35 交换链侧不得保留私有附件键副本");
+        Check(CountOccurrences(sc, "MakeAttachmentResourceKey(") == 5,
+              "BO-35 交换链事务必须全部改用统一身份");
+
+        // 35b：两个入口（单附件身份 / 目标聚合）+ 生产告警闩，不多不少。
+        Check(CountOccurrences(use_hdr, "graph::FrameDiag RecordShadowAttachmentUse(graph::RenderCmdBuffer *cmd,") == 1,
+              "BO-35 必须声明唯一的单附件身份入口");
+        Check(CountOccurrences(use_hdr, "graph::FrameDiag RecordShadowTargetUses(graph::RenderCmdBuffer *cmd,") == 1,
+              "BO-35 必须声明唯一的目标聚合入口");
+        Check(CountOccurrences(use_hdr, "uint32_t *refused_count = nullptr);") == 1,
+              "BO-35 聚合入口必须可回填被拒条数（默认参数不强制调用方接收）");
+        Check(CountOccurrences(runner_hdr, "bool shadow_use_refused_logged_ = false;") == 1,
+              "BO-35 必须有每实例一次性「阴影附件用途被拒」告警闩");
+
+        // 35c：参数门口径与次序——先 cmd 再 attachment / target，再空目标门。
+        Check(CountOccurrences(use_src, "\"shadow-use-cmd-null\"") == 2,
+              "BO-35 两个入口都必须点名 shadow-use-cmd-null");
+        Check(CountOccurrences(use_src, "\"shadow-use-attachment-null\"") == 1,
+              "BO-35 单附件入口必须点名 shadow-use-attachment-null");
+        Check(CountOccurrences(use_src, "\"shadow-use-target-null\"") == 1,
+              "BO-35 聚合入口必须点名 shadow-use-target-null");
+        Check(CountOccurrences(use_src, "\"shadow-target-no-attachment\"") == 1,
+              "BO-35 无附件目标必须 fail-closed（不静默当成成功）");
+        Check(SegmentContains(use_src, "graph::FrameDiag RecordShadowAttachmentUse(graph::RenderCmdBuffer *cmd,",
+                              "graph::FrameDiag RecordShadowTargetUses(",
+                              "\"shadow-use-attachment-null\""),
+              "BO-35 单附件入口必须先验 cmd 再验 attachment");
+        Check(SegmentContains(use_src, "graph::FrameDiag RecordShadowTargetUses(graph::RenderCmdBuffer *cmd,",
+                              "graph::FrameDiag first_refusal{",
+                              "\"shadow-use-target-null\""),
+              "BO-35 聚合入口必须先验 cmd 再验 target");
+        Check(SegmentContains(use_src, "const uint32_t color_count = target->GetColorCount();",
+                              "graph::FrameDiag first_refusal{",
+                              "if (0 == color_count && nullptr == depth)"),
+              "BO-35 空目标门必须同时看颜色数与深度");
+
+        // 35d：状态门 reason 取当前状态名（不猜完成、不替调用方丢弃旧用途）。
+        Check(SegmentContains(use_src, "graph::FrameDiag RecordShadowAttachmentUse(graph::RenderCmdBuffer *cmd,",
+                              "graph::FrameDiag RecordShadowTargetUses(",
+                              "graph::ResourceUseSetState::Recording != use_set.GetState()"),
+              "BO-35 单附件入口必须先过 Recording 状态门");
+        Check(SegmentContains(use_src, "graph::FrameDiag RecordShadowAttachmentUse(graph::RenderCmdBuffer *cmd,",
+                              "graph::FrameDiag RecordShadowTargetUses(",
+                              "graph::ResourceUseSetStateName(use_set.GetState())"),
+              "BO-35 状态门拒绝的 reason 必须是当前状态名");
+
+        // 35e：身份→用途登记只有一处，且与事务侧同一身份实现。
+        Check(CountOccurrences(use_src, "cmd->RecordResourceUse(graph::MakeAttachmentResourceKey(attachment), usage, lease)") == 1,
+              "BO-35 身份→用途登记必须只有一处，且用统一附件身份");
+        Check(CountOccurrences(use_src, "RecordShadowAttachmentUse(cmd, color, graph::ResourceUsage::Write)") == 1,
+              "BO-35 颜色附件必须逐槽委托单附件入口且口径为 Write");
+        Check(CountOccurrences(use_src, "RecordShadowAttachmentUse(cmd, depth, graph::ResourceUsage::Write)") == 1,
+              "BO-35 深度附件必须委托同一入口且口径为 Write");
+
+        // 35f：缺省附件跳过不计失败；失败逐条计数并保留首个诊断。
+        Check(SegmentContains(use_src, "for (uint32_t i = 0; i < color_count; ++i)",
+                              "if (depth)",
+                              "if (nullptr == color)"),
+              "BO-35 空颜色槽必须跳过（该槽位没有附件）");
+        Check(SegmentContains(use_src, "if (nullptr == color)",
+                              "if (depth)",
+                              "continue;"),
+              "BO-35 空颜色槽必须 continue 而不是计入被拒");
+        Check(CountOccurrences(use_src, "if (1 == refused)") == 2,
+              "BO-35 颜色与深度两路都必须只保留首个非 Ok 诊断");
+        Check(CountOccurrences(use_src, "\"shadow-uses-registered\"") == 1,
+              "BO-35 全部成功必须返回 shadow-uses-registered");
+        Check(SegmentContains(use_src, "uint32_t refused = 0;",
+                              "if (nullptr == cmd)",
+                              "*refused_count = 0;"),
+              "BO-35 出参必须先清零（参数门失败时不得留残值）");
+
+        // 35g：生产接线必须在 RenderDrawOnly 之前登记，并消费结果（告警一次、不阻断绘制）。
+        Check(CountOccurrences(runner, "RecordShadowTargetUses(render_core->GetRenderCmd(), current_target, &shadow_use_refused)") == 1,
+              "BO-35 生产下发点必须经目标聚合入口登记");
+        Check(SegmentContains(runner, "if (req.is_shadow_pass)",
+                              "RenderDrawOnly(render_core->GetRenderCmd(), req.delta_time);",
+                              "RecordShadowTargetUses("),
+              "BO-35 登记必须只在阴影 pass 且先于绘制下发");
+        Check(CountOccurrences(runner, "if (!shadow_use_diag.Ok() && !shadow_use_refused_logged_)") == 1,
+              "BO-35 登记失败必须被消费（告警一次且不跳过绘制）");
+        Check(CountOccurrences(runner, "shadow_use_refused_logged_ = true;") == 1,
+              "BO-35 告警闩必须恰好置位一处");
+    }
 }//namespace
 
 int main()
@@ -2924,6 +3040,7 @@ int main()
     TestIndirectDrawUseContract();
     TestComputeUseContract();
     TestModelIndirectUseContract();
+    TestShadowUseContract();
 
     if (g_failed != 0)
     {

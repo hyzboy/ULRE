@@ -98,19 +98,8 @@ Semaphore *SwapchainRenderTarget::EnsureMainLane()
  *     （A3：已提交是既成事实）。
  */
 
-namespace{
-
-/// 交换链附件的资源身份。Texture 没有代际字段（重建纹理得到新的 unique_id_），
-/// 因此 generation 恒为 0 —— 与离屏 `MakeAttachmentKey` 同一口径。
-ResourceKey MakeSwapchainAttachmentKey(Texture2D *tex)
-{
-    ResourceKey key;
-    key.owner_id   = tex ? tex->GetUniqueID() : 0u;
-    key.generation = 0u;
-    return key;
-}
-
-}//namespace
+// 交换链附件与离屏附件共用同一身份规则：MakeAttachmentResourceKey（VKRenderTarget.h）。
+// rh6-shadow 之前这里另有一份同规则的私有副本，两份实现随时可能漂移。
 
 uint64_t SwapchainRenderTarget::PeekMainLaneSignalValue()
 {
@@ -380,7 +369,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
     if(img.color)
     {
         ResourceLease lease;
-        const FrameDiag ad = tx.AcquireResource(MakeSwapchainAttachmentKey(img.color),owner,
+        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceKey(img.color),owner,
                                                 ResourceUsage::Present,lease);
         if(ad.Ok())
         {
@@ -399,7 +388,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
     if(img.depth)
     {
         ResourceLease lease;
-        const FrameDiag ad = tx.AcquireResource(MakeSwapchainAttachmentKey(img.depth),owner,
+        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceKey(img.depth),owner,
                                                 ResourceUsage::Write,lease);
         if(ad.Ok())
         {
@@ -465,7 +454,7 @@ int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int co
             continue;
 
         ResourceLease lease;
-        const FrameDiag d = tx.AcquireResource(MakeSwapchainAttachmentKey(t),owner,
+        const FrameDiag d = tx.AcquireResource(MakeAttachmentResourceKey(t),owner,
                                               ResourceUsage::Read,lease);
         if(!d.Ok())
         {
@@ -634,8 +623,8 @@ void SwapchainRenderTarget::TxYieldImageHolders()
         return;
 
     const SwapchainImage &img = swapchain->sc_image[acquired_image];
-    const ResourceKey color_key = MakeSwapchainAttachmentKey(img.color);
-    const ResourceKey depth_key = MakeSwapchainAttachmentKey(img.depth);
+    const ResourceKey color_key = MakeAttachmentResourceKey(img.color);
+    const ResourceKey depth_key = MakeAttachmentResourceKey(img.depth);
 
     if(color_key.owner_id==0u && depth_key.owner_id==0u)
         return;

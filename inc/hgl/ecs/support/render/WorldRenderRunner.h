@@ -59,6 +59,9 @@ namespace hgl::ecs
         FramePassScheduler frame_pass_scheduler;
         graph::RenderPassOptions frame_render_options;
 
+        /// rh6-shadow：阴影附件用途登记被拒的 warn-once 闩（每进程一次，不阻断绘制）。
+        bool shadow_use_refused_logged_ = false;
+
         MainFrameTopologyState main_frame_topology;
         RenderPassScopeState pass_scope;
         ScenePipelineMode scene_pipeline_mode = ScenePipelineMode::StandardLitCSM;

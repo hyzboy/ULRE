@@ -697,7 +697,8 @@
         "rh4-target-consumers",
         "rh5-template-links",
         "rh6-main-draw"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh6-compute",
