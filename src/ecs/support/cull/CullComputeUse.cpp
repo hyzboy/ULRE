@@ -71,6 +71,17 @@ namespace hgl::ecs
             return graph::FrameDiag{graph::FrameSubmitStatus::Ok,"settle-nothing",0};
         }
 
+        // 身份不符（换了队列 wrapper / 设备重建过）⇒ 这不是本队列的提交。
+        // 必须先按身份拒绝：跨队列比 submit_serial 会让先完成的那条替别的队列背书。
+        if(token.queue_instance!=queue->GetInstanceId()
+           || token.device_generation!=queue->GetDeviceGeneration())
+        {
+            GLogWarning(u8"[CullComputeUse] compute 提交凭据不属于本队列（凭据队列=%llu 本队列=%llu），拒绝收敛",
+                        (unsigned long long)token.queue_instance,
+                        (unsigned long long)queue->GetInstanceId());
+            return graph::FrameDiag{graph::FrameSubmitStatus::Rejected,"settle-unknown-submission",0};
+        }
+
         if(!queue->IsSubmissionComplete(token))
         {
             if(!wait_for_completion || !queue->WaitSubmissionComplete(token))

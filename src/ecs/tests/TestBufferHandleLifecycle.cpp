@@ -2663,6 +2663,122 @@ namespace
         Check(CountOccurrences(src, "if (false == use_diag.Ok() && false == indirect_use_refused_logged_)") == 1,
               "BO-32 登记失败必须被消费（告警一次且不跳过绘制）");
     }
+
+    // ── BO-33：compute（cull）用途登记与提交收敛契约（rh6-compute）──────────────
+    // 运行时行为由真机用例 TestComputeUsesGPU 覆盖（真实 ComputeCmdBuffer + 真实
+    // 提交 + 完成证明 + 收敛 + 读回）。这里钉的是**结构**：统一 helper 是唯一入口、
+    // 三处 dispatch 都经它登记、提交凭据被保存并在两条复用路径上收敛、失败路径走
+    // 丢弃协议。BufferManager 构造受 GraphModuleManager 友元限制，句柄借取分支
+    // 无法在台架构造，只能在此钉源码。
+    void TestComputeUseContract()
+    {
+        AnsiString hdr, src, cull;
+        if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/cull/CullComputeUse.h"), hdr) ||
+            !ReadSource(OS_TEXT("src/ecs/support/cull/CullComputeUse.cpp"), src) ||
+            !ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull))
+        {
+            Check(false, "BO-33 CullComputeUse 头/源与 GPUCullSystem 源必须可读");
+            return;
+        }
+
+        // 33a：两个登记入口（身份 / 句柄）+ 一个收敛入口，不多不少。
+        Check(CountOccurrences(hdr, "graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,") == 2,
+              "BO-33 必须声明身份入口与句柄入口两个登记函数");
+        Check(CountOccurrences(hdr, "graph::FrameDiag SettleComputeSubmission(graph::VulkanCmdBuffer *cmd,") == 1,
+              "BO-33 必须声明唯一的提交收敛入口");
+        Check(CountOccurrences(src, "return cmd->RecordDispatchUse(owner->GetResourceKey(),usage);") == 1,
+              "BO-33 身份→用途登记必须只有一处（compute 走 RecordDispatchUse）");
+        Check(CountOccurrences(src, "return RecordComputeUse(cmd,borrow.Get(),usage);") == 1,
+              "BO-33 句柄入口必须委托身份入口（不得存在两套登记语义）");
+        Check(CountOccurrences(src, "buffer_manager->BorrowDeviceBuffer(handle)") == 1,
+              "BO-33 句柄解析必须经 BufferManager 借用（不得裸取载荷）");
+
+        // 33b：参数门口径与次序——空句柄是正常形态（Ok 静默跳过），且先于 manager 判空。
+        Check(CountOccurrences(src, "\"compute-use-cmd-null\"") == 2,
+              "BO-33 两个登记入口都必须点名 compute-use-cmd-null");
+        Check(CountOccurrences(src, "\"compute-use-owner-null\"") == 1,
+              "BO-33 身份入口必须点名 compute-use-owner-null");
+        Check(SegmentContains(src, "const BufferHandle &handle,",
+                              "return RecordComputeUse(cmd,borrow.Get(),usage);",
+                              "\"compute-use-handle-empty\""),
+              "BO-33 空句柄必须静默跳过并点名 compute-use-handle-empty");
+        Check(SegmentContains(src, "\"compute-use-handle-empty\"",
+                              "return RecordComputeUse(cmd,borrow.Get(),usage);",
+                              "\"compute-use-buffer-manager-null\""),
+              "BO-33 空句柄门必须先于 buffer_manager 判空");
+        Check(SegmentContains(src, "\"compute-use-handle-empty\"",
+                              "return RecordComputeUse(cmd,borrow.Get(),usage);",
+                              "\"compute-use-buffer-borrow-failed\""),
+              "BO-33 借用失败必须如实点名 compute-use-buffer-borrow-failed");
+
+        // 33c：收敛入口的拒绝口径齐备，且身份门先于完成查询（不得跨队列比序号）。
+        Check(CountOccurrences(src, "\"settle-cmd-null\"") == 1, "BO-33 收敛必须点名 settle-cmd-null");
+        Check(CountOccurrences(src, "\"settle-queue-null\"") == 1, "BO-33 收敛必须点名 settle-queue-null");
+        Check(CountOccurrences(src, "\"settle-token-missing\"") == 1,
+              "BO-33 凭据缺失但有活跃用途必须点名 settle-token-missing");
+        Check(CountOccurrences(src, "\"settle-nothing\"") == 1,
+              "BO-33 无凭据无用途必须幂等返回 settle-nothing");
+        Check(CountOccurrences(src, "\"settle-unknown-submission\"") == 1,
+              "BO-33 身份不符必须点名 settle-unknown-submission");
+        Check(SegmentContains(src, "\"settle-unknown-submission\"",
+                              "const graph::FrameDiag diag = use_set.ReportCompletion(",
+                              "queue->IsSubmissionComplete(token)"),
+              "BO-33 身份门必须先于完成查询");
+        Check(SegmentContains(src, "if(token.queue_instance!=queue->GetInstanceId()",
+                              "\"settle-unknown-submission\"",
+                              "token.device_generation!=queue->GetDeviceGeneration()"),
+              "BO-33 身份门必须同时核验队列实例与设备代际");
+        Check(CountOccurrences(src, "wait_for_completion?\"settle-wait-failed\":\"settle-in-flight\"") == 1,
+              "BO-33 未证明完成必须按等待模式区分 settle-wait-failed / settle-in-flight");
+        Check(CountOccurrences(src, "token = graph::GpuSubmissionToken{};") == 1,
+              "BO-33 收敛成功必须恰好一处作废凭据（拒绝路径不得作废）");
+
+        // 33d：生产侧统一登记函数——写表 7 条、读表 4 条 + HZB 读 1 条，全部经 helper。
+        Check(CountOccurrences(cull, "void GPUCullSystem::RecordCullDispatchUses(graph::VulkanCmdBuffer *cmd)") == 1,
+              "BO-33 cull 必须有唯一的统一登记函数定义");
+        Check(CountOccurrences(cull, "RecordCullDispatchUses(cmd);") == 2,
+              "BO-33 主 cull 与 shadow cull 两处 dispatch 都必须经统一登记函数");
+        Check(SegmentContains(cull, "void GPUCullSystem::RecordCullDispatchUses(graph::VulkanCmdBuffer *cmd)",
+                              "bool GPUCullSystem::RecordInlineMainCull(",
+                              "if (!cmd || !buffer_manager_)"),
+              "BO-33 统一登记函数必须先过 cmd / buffer_manager 门");
+        Check(CountOccurrences(cull, "RecordComputeUse(cmd,buffer_manager_,") == 13,
+              "BO-33 cull 全部用途必须经 RecordComputeUse 句柄入口（13 条）");
+        Check(CountOccurrences(cull, "graph::ResourceUsage::Write);") == 8,
+              "BO-33 写用途必须是 7 条输出表 + 1 条 HZB");
+        Check(CountOccurrences(cull, "hzb_depth_handle_,graph::ResourceUsage::Write);") == 1,
+              "BO-33 HZB 压缩站点必须登记写用途");
+        Check(CountOccurrences(cull, "hzb_depth_handle_,graph::ResourceUsage::Read);") == 1,
+              "BO-33 HZB 读用途只在 cull dispatch 登记一次（写独占已覆盖压缩站点的读）");
+
+        // 33e：提交凭据必须被保存，且两条槽位复用路径都收敛（关闭路径阻塞等待）。
+        Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot]=cull_token;") == 1,
+              "BO-33 提交成功必须保存凭据（不得丢在局部变量里）");
+        Check(CountOccurrences(cull, "SettleComputeSubmission(cull_cmds_[") == 2,
+              "BO-33 关闭与槽位复用两条路径都必须收敛提交");
+        Check(SegmentContains(cull, "if (!cull_cmd_submitted_[i])",
+                              "SAFE_CLEAR(cull_queue_);",
+                              "true);"),
+              "BO-33 关闭路径必须阻塞等待完成证明");
+        Check(SegmentContains(cull, "bool GPUCullSystem::WaitForCullSlot(uint32_t slot)",
+                              "cull_cmd_submitted_[slot] = false;",
+                              "false);"),
+              "BO-33 槽位复用路径必须非阻塞查询（fence 已证明完成）");
+        Check(CountOccurrences(cull, "cull_submit_tokens_[i] = graph::GpuSubmissionToken{};") == 1,
+              "BO-33 关闭收尾必须清零全部槽位凭据");
+        Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot] = graph::GpuSubmissionToken{};") == 1,
+              "BO-33 提交失败必须清零该槽位凭据");
+
+        // 33f：End / Submit 失败必须走丢弃协议并点名原因（不留悬挂用途）。
+        Check(CountOccurrences(cull, "cmd->RequestUseDiscard(\"cull-end-failed\");") == 1,
+              "BO-33 End 失败必须请求丢弃用途");
+        Check(CountOccurrences(cull, "cmd->ConfirmUseDiscard(\"cull-end-failed\");") == 1,
+              "BO-33 End 失败必须确认丢弃用途");
+        Check(CountOccurrences(cull, "cmd->RequestUseDiscard(\"cull-submit-failed\");") == 1,
+              "BO-33 Submit 失败必须请求丢弃用途");
+        Check(CountOccurrences(cull, "cmd->ConfirmUseDiscard(\"cull-submit-failed\");") == 1,
+              "BO-33 Submit 失败必须确认丢弃用途");
+    }
 }//namespace
 
 int main()
@@ -2701,6 +2817,7 @@ int main()
     TestDecoupleAccessContract();
     TestBufferRefsIntegrationContract();
     TestIndirectDrawUseContract();
+    TestComputeUseContract();
 
     if (g_failed != 0)
     {

@@ -814,6 +814,11 @@ add_ecs_test(TestBufferRetireGPU tests/TestBufferRetireGPU.cpp)
 # GPU 侧真实读取（fill→barrier→copy→读回比对）+ 真实提交绑定与完成证明逐轮收敛）。
 add_ecs_test(TestMainDrawUsesGPU tests/TestMainDrawUsesGPU.cpp)
 
+# rh6-compute：compute dispatch 的资源用途登记与提交完成收敛真机验收（参数/状态门 +
+# 读写用途去重 + GPU 侧真实读写（fill→barrier→copy→读回比对）+ 在飞保活与身份拒绝 +
+# 一次性单元自动收敛 + 多队列 wrapper 凭据不得互相背书）。
+add_ecs_test(TestComputeUsesGPU tests/TestComputeUsesGPU.cpp)
+
 # rh6-upload：纹理上传端到端与三态回收的真机证据（完成/Queued 取消/InFlight 撤销/
 # 派发失败注入+清障重试，内容读回逐字节比对，宽限泵回收后追踪对象回基线）。
 add_ecs_test(TestTextureUploadRetireGPU tests/TestTextureUploadRetireGPU.cpp)
@@ -1498,6 +1503,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestMainDrawUsesGPU
         PROPERTIES LABELS "ecs;render;gpu;buffer;indirect" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rh6-compute：compute 用途登记真机用例（建真实设备并提交，故串行执行）
+    add_test(
+        NAME TestComputeUsesGPU
+        COMMAND TestComputeUsesGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestComputeUsesGPU
+        PROPERTIES LABELS "ecs;render;gpu;buffer;compute" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # 资源遥测账本（P4-1）
     add_test(

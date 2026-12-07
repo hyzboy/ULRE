@@ -32,7 +32,9 @@ namespace hgl::graph
  *   * 命令单元不在 `Recording` 态 ⇒ `Rejected`，reason 是**当前状态名**
  *     （`ResourceUseSetStateName`），调用方据此判断该走丢弃/关闭协议；
  *   * 其余交 `VulkanCmdBuffer::RecordDispatchUse` → `ResourceUseSet::AddUse`：
- *     同键去重由集合负责（去重返回 `Already` 并递增复用计数）。
+ *     同键去重由集合负责：读用途共享，重复读返回 `Already`（`read-reused`）并递增
+ *     复用计数；写用途独占，同键再登记（读或写）在预检阶段返回 `Rejected`
+ *     （`dependency-cycle-or-conflict`），既有写槽不变——写独占已覆盖同资源的读保活。
  *
  * 注意：登记只覆盖「句柄可解析成 owner」的资源。经 `GetDeviceBufferAddress...`
  * 裸设备地址访问的资源同样受生命周期约束，接线处必须一并登记（见
