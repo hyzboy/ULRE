@@ -21,7 +21,9 @@ namespace hgl::graph
      * - 返回值 0（`ssbo::kInvalidModelTemplateID`）= 注册失败 / 无可用部件；
      * - 同一份 content 重复注册会得到**多个** template_id（每份独立部件段）；
      *   去重缓存是调用方（模型就绪回调 / 场景层）的职责，本类不持有任何 CPU 侧表；
-     * - 注册后的行数据终身驻留 VRAM，直到显式 `UnregisterModelTemplate`。
+     * - 注册后的行数据驻留 VRAM，直到显式 `RetireModelTemplate` 退休；退休只是**受理**
+     *   延迟回收，行号要等回收泵用「已证明完成」水位线追平 `ready_epoch` 才真正归还
+     *   （见 `GetProvenCompletedSerial` 契约），且必须在同一 owner 域内被收割。
      *
      * 线程约定：与 registry 其余写口一致 —— 仅主线程（模型流送提交路径）调用。
      */
@@ -58,14 +60,12 @@ namespace hgl::graph
                                               const ModelAssetContent &content);
 
         /**
-         * @brief 注销一个模板：还回模板行与其部件区间。
-         * @note 行号读回越界 / 行内容为空壳（part_count==0）都返回 false 且不做任何归还。
-         */
-        static bool UnregisterModelTemplate(GlobalSSBOBufferRegistry *registry,
-                                            uint32_t template_id);
-
-        /**
          * @brief 延迟注销一个模板：模板行与部件行按 `ready_epoch` 进延迟回收队列。
+         *
+         * **模板与其部件行的唯一退休入口。**曾经的 `UnregisterModelTemplate` 走
+         * `ReleaseRowRange` + `ReleaseID`（默认 `UINT64_MAX` = 永久 pin，直到关闭闸门
+         * 打开），既不经水位线收割也不按正确顺序失效身份，且全仓零调用者，已删除 ——
+         * 留着它等于留下第二条退休轨道。
          *
          * **与几何退休的顺序不变式（R5-c3）**：部件行把 `geometry_id` 烘进了 VRAM，而
          * 模板构建过程不持有几何的任何强引用（`PrimitiveAsset` 里是裸指针）。因此
@@ -78,11 +78,14 @@ namespace hgl::graph
          * `MeshDrawParams` —— 那是别名破坏，不是泄漏，且无法在关闭报告里看出。
          *
          * @param ready_epoch 最早可回收的「已成功提交」计数（口径见 ReleaseDeferred 的 R3-G 契约）
-         * @param owner       回收域（world 身份），与 `CollectRetiredTemplates` 的 owner 必须一致
+         * @param owner       回收域（world 身份），**必须**与 `CollectRetiredTemplates` 收割时用的
+         *                    owner 同一个表达式。`ActiveRowPool::CollectRecyclable` 按 owner 指针
+         *                    精确相等过滤，域不一致 ⇒ 这批行永远不会被收割（永久 pin），
+         *                    因此这里不给默认值：漏传必须编译失败，而不是静默退化成 nullptr 域。
          */
         static bool RetireModelTemplate(GlobalSSBOBufferRegistry *registry,
                                         uint32_t template_id, uint64_t ready_epoch,
-                                        const void *owner = nullptr);
+                                        const void *owner);
 
         /**
          * @brief 回填一个模板的 LOD / 阴影代理（T4.1 + T4.2）。

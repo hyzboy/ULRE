@@ -1155,10 +1155,16 @@ namespace
               "模板部件行必须走延迟回收（由调用方给阈值与 owner 域）");
 
         // ④ 模板池/部件行只能在自己的 owner 域里收：world 级 collector 不得跨域收走别处的行。
+        //    rh7-template-retire 起回收水位线改成「已证明完成」凭据（不再只在静默态用
+        //    UINT64_MAX 清场），故此处钉的是同源 owner + 凭据水位线两个 token。
         Check(SegmentContains(material_src,"auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool)",
                               "single_primitive_cache",
-                              "CollectRecyclable(UINT64_MAX, nullptr, render_data->GetWorldIdentity())"),
+                              "CollectRecyclable(completed, nullptr, render_data->GetWorldIdentity())"),
               "模板行回收必须限定在 world 身份域内");
+        Check(ContainsToken(material_src,"render_data->GetProvenCompletedSerial()"),
+              "有界退休泵只认已证明完成水位线（禁止帧计数/提交计数当凭据）");
+        Check(ContainsToken(material_src,"if (completed != 0ull)"),
+              "无凭据（水位线 0）时必须一行都不收，不得退化为立即回收");
 
         // ⑤ 部件行写入点必须能从几何句柄拿到行号（有界退休后行号会被复用，写入点不得缓存旧值）。
         Check(ContainsToken(builder_src,"row.geometry_id = info.geometry_id;"),

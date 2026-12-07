@@ -151,7 +151,9 @@ namespace
         LoadedSource runtime{ "src/ecs/support/material/MaterialRuntimeTable.cpp" };
         LoadedSource table{ "src/ecs/support/material/ModelTemplateMaterialTable.cpp" };
         LoadedSource builder{ "src/ecs/support/material/ModelTemplateBuilder.cpp" };
-        if (!Load(collect) || !Load(text) || !Load(runtime) || !Load(table) || !Load(builder))
+        LoadedSource sys{ "src/ecs/systems/render/collect/RenderCollectSystem.cpp" };
+        if (!Load(collect) || !Load(text) || !Load(runtime) || !Load(table) || !Load(builder)
+         || !Load(sys))
             return false;
 
         bool ok = true;
@@ -205,12 +207,36 @@ namespace
                    "ModelTemplateBuilder 退休基准必须是 GetGraphicsSubmitSerial"))
             ok = false;
 
-        // 8) UINT64_MAX 收集（正确模式）必须仍然受静默门保护。
+        // 8) 有界退休泵：UINT64_MAX 只允许在静默证明下使用；非静默态必须改用
+        //    「已证明完成」水位线，且无凭据（0）时一行都不收。
+        //    绑定行归还没有回收入口，仍须受静默门保护。
         if (!Check(SegmentContains(table.text,
                      "ModelTemplateMaterialTable::CollectRetiredTemplates",
                      "FindSinglePrimitiveTemplate",
-                     "if (!IsGPUQuiescent())"),
-                   "CollectRetiredTemplates 的 UINT64_MAX 收集必须由静默门保护"))
+                     "quiescent ? UINT64_MAX"),
+                   "CollectRetiredTemplates 的全量收集必须由静默证明限定"))
+            ok = false;
+        if (!Check(SegmentContains(table.text,
+                     "ModelTemplateMaterialTable::CollectRetiredTemplates",
+                     "FindSinglePrimitiveTemplate",
+                     "render_data->GetProvenCompletedSerial()"),
+                   "CollectRetiredTemplates 必须用已证明完成水位线做有界回收"))
+            ok = false;
+        if (!Check(SegmentContains(table.text,
+                     "ModelTemplateMaterialTable::CollectRetiredTemplates",
+                     "FindSinglePrimitiveTemplate",
+                     "completed != 0ull"),
+                   "无完成凭据时不得回收任何延迟行"))
+            ok = false;
+        if (!Check(SegmentContains(table.text,
+                     "ModelTemplateMaterialTable::CollectRetiredTemplates",
+                     "FindSinglePrimitiveTemplate",
+                     "if (!quiescent)"),
+                   "退休绑定行的归还仍须受静默门保护"))
+            ok = false;
+        // 8b) 泵必须接在每帧的 collect 阶段，否则有界回收永远不会被驱动。
+        if (!Check(ContainsToken(sys.text, "CollectRetiredTemplates();"),
+                   "RenderCollectSystem 每帧必须驱动模板退休泵"))
             ok = false;
         if (!Check(SegmentContains(table.text,
                      "ModelTemplateMaterialTable::Clear",

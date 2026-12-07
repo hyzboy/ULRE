@@ -227,32 +227,6 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
     return template_id;
 }
 
-bool ModelTemplateManager::UnregisterModelTemplate(GlobalSSBOBufferRegistry *registry,
-                                                   const uint32_t template_id)
-{
-    if (!registry || template_id == ssbo::kInvalidModelTemplateID)
-        return false;
-
-    const ssbo::ModelTemplateRow *row = registry->GetTypedRow<ssbo::ModelTemplateRow>(
-        GlobalSSBOType::ModelTemplatePool, template_id);
-
-    if (!row || row->part_count == 0u || row->part_offset == 0u)
-    {
-        GLogWarning(u8"[ModelTemplateManager] 注销被拒：模板行无效或为空壳 id=%u", template_id);
-        return false;
-    }
-
-    const bool parts_ok = registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool,
-                                                    row->part_offset, row->part_count);
-    const bool self_ok  = registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
-
-    if (parts_ok && self_ok)
-        GLogInfo(u8"[ModelTemplateManager] 模板注销 id=%u 区间归还 [%u,%u]",
-                 template_id, row->part_offset, row->part_offset + row->part_count - 1u);
-
-    return parts_ok && self_ok;
-}
-
 bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registry,
                                                const uint32_t template_id,
                                                const uint64_t ready_epoch, const void *owner)

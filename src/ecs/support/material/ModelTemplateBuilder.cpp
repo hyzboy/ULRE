@@ -674,9 +674,15 @@ namespace hgl::ecs
         }
         auto *table = context->RenderData().TemplateMaterials();
         const bool has_binding = table && table->HasBinding(template_id);
+        // owner 必须与 CollectRetiredTemplates 的回收域取同一个表达式：
+        // 这里用 GetWorldIdentity() 而不是裸 context —— 今天二者相等只因为
+        // ECSContext 构造 render_data 时把 this 当世界身份传了进去
+        // （src/ecs/core/Context.cpp）。写成同源表达式后，身份口径若被改动，
+        // 退休与回收会一起漂移，不会静默留下无人清扫的域（= 永久 pin）。
         if (!graph::ModelTemplateManager::RetireModelTemplate(
                 registry, template_id, context->RenderData().GetGraphicsSubmitSerial()
-                                       + graph::MaterialTextureConfigurationRetireEpochDelay, context))
+                                       + graph::MaterialTextureConfigurationRetireEpochDelay,
+                context->RenderData().GetWorldIdentity()))
             return false;
         if (has_binding)
             return table->UnregisterBinding(template_id);

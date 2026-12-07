@@ -273,6 +273,72 @@ namespace
     }
 }//namespace
 
+// ── 6. 有界退休泵的前提（rh7-template-retire）：回收只认水位线 ─────────
+// 每帧泵在「未静默」态用 GetProvenCompletedSerial() 作为 completed 去收行，
+// 因此行池必须满足两条：无凭据（0）一行都不收；有限水位线追平即收，
+// 不需要 GPU 整体静默。同时，无时钟时退化的 pin（UINT64_MAX）在任何
+// 有限水位线面前都不得松动 —— 否则等于凭空造凭据。
+static void TestBoundedPumpHonoursProvenWatermark()
+{
+    graph::GraphModuleManager mgr;
+    auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+    Check(registry && registry->InitializeHostBackedForTest(),
+        "P0-2 host-backed 注册表无设备可初始化");
+    if (!registry)
+        return;
+
+    auto *templates = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
+    auto *parts = registry->GetPool(graph::GlobalSSBOType::ModelPartPool);
+    const void *owner = reinterpret_cast<const void *>(0x3456);
+    constexpr uint64_t ready_epoch = 100;
+
+    const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+    const uint32_t p0 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+    const uint32_t p1 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+    graph::ssbo::ModelTemplateRow row{};
+    row.part_offset = p0;
+    row.part_count = 2;
+    Check(tid != kInvalid && p1 == p0 + 1 && registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row),
+        "P0-2 模板与两个部件行已登记");
+    Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, ready_epoch, owner),
+        "P0-2 有限阈值退休受理成功");
+
+    // 无凭据（水位线 0）⇒ 一行都不许收，行仍 pending。
+    Check(templates->CollectRecyclable(0ull, nullptr, owner) == 0,
+        "P0-2 水位线 0 不得回收模板行");
+    Check(parts->CollectRecyclable(0ull, nullptr, owner) == 0,
+        "P0-2 水位线 0 不得回收部件行");
+    Check(templates->IsPendingRelease(tid) && parts->IsPendingRelease(p0) && parts->IsPendingRelease(p1),
+        "P0-2 无凭据时行仍处 pending");
+    Check(templates->CollectRecyclable(ready_epoch - 1ull, nullptr, owner) == 0,
+        "P0-2 水位线未追平不回收");
+
+    // 有限水位线追平即回收：这正是「不必等静默」的有界泵语义。
+    Check(templates->CollectRecyclable(ready_epoch, nullptr, owner) == 1,
+        "P0-2 水位线追平收割模板行（无需 GPU 静默）");
+    Check(parts->CollectRecyclable(ready_epoch, nullptr, owner) == 2,
+        "P0-2 水位线追平收割两个部件行");
+    Check(!templates->IsActive(tid), "P0-2 收割后模板行失活");
+
+    // 没有时钟源时阈值退化为 pin（UINT64_MAX）：任何有限水位线都不得松动它。
+    const uint32_t pinned_tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+    const uint32_t pinned_p0 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+    const uint32_t pinned_p1 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+    graph::ssbo::ModelTemplateRow pinned_row{};
+    pinned_row.part_offset = pinned_p0;
+    pinned_row.part_count = 2;
+    Check(pinned_tid == tid && pinned_p1 == pinned_p0 + 1
+      && registry->Write(graph::GlobalSSBOType::ModelTemplatePool, pinned_tid, pinned_row)
+      && graph::ModelTemplateManager::RetireModelTemplate(registry, pinned_tid, UINT64_MAX, owner),
+        "P0-2 无凭据退休行已受理（pin）");
+    Check(templates->CollectRecyclable(ready_epoch, nullptr, owner) == 0
+      && parts->CollectRecyclable(ready_epoch, nullptr, owner) == 0,
+        "P0-2 pin 行不得被有限水位线回收");
+    Check(templates->CollectRecyclable(UINT64_MAX, nullptr, owner) == 1
+      && parts->CollectRecyclable(UINT64_MAX, nullptr, owner) == 2,
+        "P0-2 pin 行只在静默清场时回收");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestModelTemplateHandleLifecycle"));
@@ -283,6 +349,7 @@ int main()
     TestReissuedRowInvalidatesOldHandle();
     TestRetireInvalidatesIdentityAcrossReuse();
     TestRetireIsAllOrNothing();
+    TestBoundedPumpHonoursProvenWatermark();
 
     if (g_failed != 0)
     {

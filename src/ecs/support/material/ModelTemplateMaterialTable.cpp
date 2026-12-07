@@ -249,7 +249,29 @@ namespace hgl::ecs
 
     void ModelTemplateMaterialTable::CollectRetiredTemplates()
     {
-        if (!IsGPUQuiescent())
+        auto *graphics = render_data ? render_data->GetGraphicsContext() : nullptr;
+        auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+        const bool quiescent = IsGPUQuiescent();
+        // rh7-template-retire：有界退休泵。模板池/部件行的回收只认「已证明完成」水位线
+        // （口径见 WorldRenderData.h 的 GetProvenCompletedSerial 契约：0 = 无凭据，
+        // 此时一行都不许收）。退休阈值取「成功提交数 + 宽限」，水位线追平即回收，
+        // 不必等 GPU 整体静默 —— 此前只在静默态用 UINT64_MAX 清场，长时间连续的
+        // 渲染循环里退休行会一直被 pin 住。图形提交已等待剔除，完成的 fence 同时
+        // 覆盖了这些模板读取；world 本地帧计数不是完成凭据。
+        if (registry)
+        {
+            const uint64_t completed = quiescent ? UINT64_MAX
+                                                 : render_data->GetProvenCompletedSerial();
+            if (completed != 0ull)
+            {
+                if (auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool))
+                    pool->CollectRecyclable(completed, nullptr, render_data->GetWorldIdentity());
+                if (auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelPartPool))
+                    pool->CollectRecyclable(completed, nullptr, render_data->GetWorldIdentity());
+            }
+        }
+        // 材质运行时行没有延迟回收入口（Release 立即生效），仍只在静默态归还。
+        if (!quiescent)
             return;
         for (auto *binding : retired_bindings)
         {
@@ -257,16 +279,6 @@ namespace hgl::ecs
             binding_storage.Remove(binding);
         }
         retired_bindings.Clear();
-        auto *graphics = render_data ? render_data->GetGraphicsContext() : nullptr;
-        auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
-        if (!registry)
-            return;
-        // The graphics submission waits for culling; a completed fence also covers
-        // those template reads. World-local frame counters are not completion epochs.
-        if (auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool))
-            pool->CollectRecyclable(UINT64_MAX, nullptr, render_data->GetWorldIdentity());
-        if (auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelPartPool))
-            pool->CollectRecyclable(UINT64_MAX, nullptr, render_data->GetWorldIdentity());
     }
 
     uint32_t ModelTemplateMaterialTable::FindSinglePrimitiveTemplate(const SinglePrimitiveTemplateKey &key) const
