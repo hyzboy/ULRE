@@ -19,6 +19,10 @@
 //   SM-4 登记回滚：Add 失败时释放已创建的采样器
 //   SM-5 预设行为不变：sci 原样透传给设备，本层不注入默认值
 //   SM-6 模块释放：Release() 全量 Clear，单点销毁
+//   SM-7 生产路径：预设采样器经 SamplerManager 创建、bindless 只登记非拥有句柄；
+//        且这段注册必须晚于 `module_manager->SetGraphicsContext(this)` —— 
+//        SamplerManager 是 GraphModule，取设备的唯一路径是上下文，绑定前建采样器
+//        必然失败并让整个 `Initialize()` 返回 false（rh-p1c-device-evidence 修掉的次序）。
 //
 // 运行：`TestSamplerOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
@@ -181,15 +185,28 @@ namespace
             return;
         }
 
-        Check(SegmentContains(ctx, "SamplerPresetLibrary::Instance()", "material_manager->SetBindlessLayout",
+        // 窗口取「上下文绑定 → 登记关闭贡献者」：预设采样器注册必须落在两者之间。
+        // 上界只是把窗口收口在 Initialize() 尾部；下界（绑定）是有语义的：绑定之前
+        // `GraphModule::GetDevice()` 必为空，`CreateSampler` 必然失败。
+        Check(SegmentContains(ctx, "module_manager->SetGraphicsContext(this);",
+                              "device->RegisterCloseContributor(this);",
                               "sampler_manager->CreateSampler("),
               "SM-7 预设采样器经 SamplerManager 创建（拥有权归管理器）");
-        Check(SegmentContains(ctx, "SamplerPresetLibrary::Instance()", "material_manager->SetBindlessLayout",
+        Check(SegmentContains(ctx, "module_manager->SetGraphicsContext(this);",
+                              "device->RegisterCloseContributor(this);",
                               "RegisterSamplerHandles("),
               "SM-7 bindless 只登记已有句柄，不再自建自毁");
-        Check(!SegmentContains(ctx, "SamplerPresetLibrary::Instance()", "material_manager->SetBindlessLayout",
+        Check(!SegmentContains(ctx, "module_manager->SetGraphicsContext(this);",
+                               "device->RegisterCloseContributor(this);",
                                "RegisterSamplers("),
               "SM-7 预设路径不得再走自建自毁入口");
+
+        // 次序回归防护：bindless 初始化到上下文绑定之间不得再出现采样器创建。
+        // 这段区间是历史错位处（先建后绑），一旦回退，Initialize() 会直接返回 false。
+        Check(!SegmentContains(ctx, "bindless_texture_manager_->Init(device)",
+                               "module_manager->SetGraphicsContext(this);",
+                               "sampler_manager->CreateSampler("),
+              "SM-7 预设采样器不在上下文绑定之前创建");
 
         Check(strstr(bindless_hdr.c_str(), "bool RegisterSamplerHandles(") != nullptr,
               "SM-7 暴露非拥有登记入口");

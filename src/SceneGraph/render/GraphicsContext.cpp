@@ -323,56 +323,8 @@ namespace hgl::graph
         if (!bindless_texture_manager_->Init(device))
             return false;
 
-        // 统一 Sampler 注册：解析 contract/sampler.toml → 按序 vkCreateSampler 写 binding=1。
-        // 此处与 ShaderGen 的 SamplerPresetLibrary 同源，保证 name→index 唯一一致。
-        {
-            // 包内访问：经 pack(ShaderLibrary) 读取 contract/sampler.toml；
-            // 包未挂载时由 ReadShaderLibraryText 回退物理根直读（工具形态）。
-            AnsiString sampler_text;
-            const OSString sampler_origin(OS_TEXT("pack(ShaderLibrary):contract/sampler.toml"));
-
-            auto &preset_lib = mtl::SamplerPresetLibrary::Instance();
-            if (mtl::ReadShaderLibraryText(OS_TEXT("contract/sampler.toml"), sampler_text)
-                && preset_lib.LoadFromText(sampler_text, sampler_origin))
-            {
-                const uint32 count = preset_lib.GetCount();
-
-                // 预设采样器由 SamplerManager 创建并持有（引用计数 + 调试追踪），
-                // bindless 只登记句柄、不拥有：重注册时不会销毁在飞帧仍引用的采样器。
-                ValueArray<VkSampler> preset_samplers;
-
-                bool created = (count > 0);
-
-                for (uint32 i = 0; created && i < count; ++i)
-                {
-                    VkSamplerCreateInfo sci = *preset_lib.GetCreateInfo(i);
-                    Sampler *sampler = sampler_manager->CreateSampler(&sci);
-
-                    if (!sampler)
-                    {
-                        GLogError("[GraphicsContext] CreateSampler failed idx=%u", i);
-                        created = false;
-                        break;
-                    }
-
-                    VkSampler vk_sampler = *sampler;
-                    preset_samplers.Add(vk_sampler);
-                }
-
-                if (!created
-                    || (count > 0
-                        && !bindless_texture_manager_->RegisterSamplerHandles(
-                               preset_samplers.GetData(), count)))
-                {
-                    GLogError("[GraphicsContext] RegisterSamplerHandles failed");
-                    return false;
-                }
-            }
-            else
-            {
-                GLogWarning("[GraphicsContext] contract/sampler.toml 加载失败，sampler 将不可用");
-            }
-        }
+        // 预设采样器的注册挪到了模块上下文绑定之后（见本函数尾部）：
+        // SamplerManager 只能经 graphics_context 取设备，绑定前必然建不出采样器。
 
         material_manager->SetBindlessLayout(bindless_texture_manager_->GetLayout());
 
@@ -431,6 +383,61 @@ namespace hgl::graph
             GLogError(
                 "[GraphicsContext] GlobalSSBOBufferRegistry initialization failed");
             return false;
+        }
+
+        // 统一 Sampler 注册：解析 contract/sampler.toml → 按序 vkCreateSampler 写 binding=1。
+        // 此处与 ShaderGen 的 SamplerPresetLibrary 同源，保证 name→index 唯一一致。
+        //
+        // 位置约束：必须晚于 `module_manager->SetGraphicsContext(this)`。SamplerManager
+        // 是 GraphModule，取设备的唯一路径是 graphics_context->GetDevice()；绑定前调用
+        // CreateSampler 必然拿到空设备而失败，进而让整个 Initialize() 返回 false。
+        {
+            // 包内访问：经 pack(ShaderLibrary) 读取 contract/sampler.toml；
+            // 包未挂载时由 ReadShaderLibraryText 回退物理根直读（工具形态）。
+            AnsiString sampler_text;
+            const OSString sampler_origin(OS_TEXT("pack(ShaderLibrary):contract/sampler.toml"));
+
+            auto &preset_lib = mtl::SamplerPresetLibrary::Instance();
+            if (mtl::ReadShaderLibraryText(OS_TEXT("contract/sampler.toml"), sampler_text)
+                && preset_lib.LoadFromText(sampler_text, sampler_origin))
+            {
+                const uint32 count = preset_lib.GetCount();
+
+                // 预设采样器由 SamplerManager 创建并持有（引用计数 + 调试追踪），
+                // bindless 只登记句柄、不拥有：重注册时不会销毁在飞帧仍引用的采样器。
+                ValueArray<VkSampler> preset_samplers;
+
+                bool created = (count > 0);
+
+                for (uint32 i = 0; created && i < count; ++i)
+                {
+                    VkSamplerCreateInfo sci = *preset_lib.GetCreateInfo(i);
+                    Sampler *sampler = sampler_manager->CreateSampler(&sci);
+
+                    if (!sampler)
+                    {
+                        GLogError("[GraphicsContext] CreateSampler failed idx=%u", i);
+                        created = false;
+                        break;
+                    }
+
+                    VkSampler vk_sampler = *sampler;
+                    preset_samplers.Add(vk_sampler);
+                }
+
+                if (!created
+                    || (count > 0
+                        && !bindless_texture_manager_->RegisterSamplerHandles(
+                               preset_samplers.GetData(), count)))
+                {
+                    GLogError("[GraphicsContext] RegisterSamplerHandles failed");
+                    return false;
+                }
+            }
+            else
+            {
+                GLogWarning("[GraphicsContext] contract/sampler.toml 加载失败，sampler 将不可用");
+            }
         }
 
         // R2-C：向设备登记为关闭贡献者（幂等）。此后设备走关闭流程时，
