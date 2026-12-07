@@ -1,0 +1,138 @@
+{
+  "task": "rh5-material-runtime",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "453febd009ec40103372ca48b06c716eb4e7d4af",
+  "prerequisites": [
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-dependencies.json"
+    },
+    {
+      "id": "rh4-buffer-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-buffer-refs.json"
+    },
+    {
+      "id": "rh4-recipe-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-recipe-consumers.json"
+    },
+    {
+      "id": "rh4-shader-program",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-shader-program.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081",
+      "evidence": "scripts/ci/evidence/rhp-gate.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "占位/失败纹理完成不得误退休在飞槽（句柄归属唯一化）",
+      "evidence": "新增 VKBindlessHandleOwnership 反查索引（TextureBase*→槽+世代），Bindless 发布槽时登记、槽转终态时注销；WriteTextureToSlot 增加 handleOwnership 参数，写后核对与失败路径按句柄+世代（CAS）注销归属。TestBindlessHandleOwnership BH-1（登记/命中/错句柄不注销）、BH-2（注销后不误删新归属）、BH-3（Release 终态注销归属）、BH-4（占位纹理失败路径仅命中自身句柄归属）全过。r4-correction §67。",
+      "status": "met"
+    },
+    {
+      "item": "同句柄多槽在飞时 RequestTexture 不得触发双补货风暴",
+      "evidence": "RequestTexture 对账改为按句柄归属索引：同句柄已在其他槽在飞则让位复用既有上传，不再各自发起补货；BH-2/BH-4 钉住归属让位与回收语义。",
+      "status": "met"
+    },
+    {
+      "item": "纹理上传完成回调失败路径不得泄漏在飞记录",
+      "evidence": "TextureManager.cpp Completed 失败分支补发终态回调，槽归属随终态注销，在飞记录可被后续请求正确复用或重发。",
+      "status": "met"
+    },
+    {
+      "item": "MaterialRuntime 行池复用与退休边界语义钉死",
+      "evidence": "TestMaterialRuntimeTable Test 8：Clear 后行号复用（LIFO）命中同槽、Get 不校验世代为现状契约、复用行无上一代残留（refcount/owned/key 重置换）、键索引随新行重建；Test 9：无渲染上下文/无效配置下 RetireRowTextureConfiguration 为安全 no-op，不改世代/refcount/存活。",
+      "status": "met"
+    },
+    {
+      "item": "残留槽内 ABA（Get 不校验世代）已显式移交",
+      "evidence": "GpuUploadTask 无占位 id 字段，读取侧世代校验需跨模块改造，超出本节点边界；inventory 两处缺口行与 r4-correction §67.3 已标注移交 rh7 承接。",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestBindlessHandleOwnership$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：BH-1..BH-4 全过。Debug 全量 ctest 345 项失败集 5 项全部属历史无关集合（BidirectionalMapStress 超时、CSM/ModelTemplate/MultiMaterial NotRun、GPUModelChessboard Failed），无本节点引入回归"
+    },
+    {
+      "name": "TestMaterialRuntimeTable",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialRuntimeTable$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：Test 1..9 全过（含新增 Test 8 行复用边界、Test 9 退休 no-op）"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestBindlessHandleOwnership$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集通过"
+    },
+    {
+      "name": "TestMaterialRuntimeTable",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialRuntimeTable$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集通过"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBindlessHandleOwnership$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：本节点改动公共头 inc/hgl/vk/*，第二配置构建+运行通过"
+    },
+    {
+      "name": "TestMaterialRuntimeTable",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMaterialRuntimeTable$ --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "build-bridge：同一断言集通过"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKBindlessHandleOwnership.h",
+    "inc/hgl/vk/VKBindlessTextureManager.h",
+    "src/Vulkan/VKBindlessTextureManager.cpp",
+    "src/SceneGraph/module/TextureManager.cpp",
+    "src/ecs/tests/TestBindlessHandleOwnership.cpp",
+    "src/ecs/tests/TestMaterialRuntimeTable.cpp",
+    "src/ecs/CMakeLists.txt",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-inventory.md"
+  ],
+  "deliverables": [
+    "VKBindlessHandleOwnership 句柄归属反查索引（登记/注销/让位复用）",
+    "WriteTextureToSlot/Release/RequestTexture 四处归属接线",
+    "TextureManager Completed 失败路径终态回调",
+    "TestBindlessHandleOwnership（BH-1..BH-4）",
+    "TestMaterialRuntimeTable Test 8/9 边界钉死",
+    "r4-correction §67 决议与 inventory 缺口行更新"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBindlessHandleOwnership -- /t:Rebuild /m",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T17:56:41",
+    "notes": "提交 453febd00 之后 Debug 双目标重建 EXIT=0（日志 rh5-postcommit-build.log）；Debug/Release 全量构建仅 src-evaluate LNK1104 sndfile.lib 环境噪音（vcpkg 无 libsndfile，前节点 pc1-full-debug 同样失败），引擎全部目标构建成功；build-bridge 双目标构建+ctest 通过"
+  },
+  "notes": "根因：bindless 槽以槽位身份而非句柄归属对账，占位/失败纹理完成时会误退休仍在飞的正牌槽并诱发同句柄双补货。修复：TextureBase*→(槽,世代) 反查索引统一归属，发布登记、终态注销（CAS 防误删），RequestTexture 让位复用。边界决策：MaterialRuntime::Get 不校验世代为现状契约已钉死，槽内 ABA 的读取侧世代校验因 GpuUploadTask 无占位 id 字段移交 rh7。"
+}

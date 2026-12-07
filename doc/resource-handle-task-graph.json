@@ -609,7 +609,8 @@
         "rh4-recipe-consumers",
         "rh4-shader-program",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh5-custom-data",
