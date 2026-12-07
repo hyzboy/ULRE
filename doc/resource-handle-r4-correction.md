@@ -4760,3 +4760,116 @@ build / build-bridge × Debug / Release × {`TestTemplateBindingIdentity`, `Test
   本步只闭合「模板依赖未建模」；inventory 该行已就地标记第一缺口闭合。
 - 政策 grep 仅剩 `StaticMeshModelInstance.cpp` 既有 `std::vector` 签名（`:123/:124/:213/:406/:407/:473-475`），
   属既有对外接口，非本节点引入，已记入证据 `notes`。
+
+## 74 rh7-template-retire：模板退休改走「已证明完成」水位线的有界泵
+
+### 74.1 缺口
+
+`ModelTemplateMaterialTable::CollectRetiredTemplates()` 是 R7 唯一的每帧模板回收入口，但它此前
+只在 **整机 GPU 全静默** 时才工作：`src\ecs\support\material\ModelTemplateMaterialTable.cpp:244-248`
+早退于 `IsGPUQuiescent()`，静默分支又用 `UINT64_MAX` 一次性清扫两个行池，**从不查询**
+`render_data->GetProvenCompletedSerial()`。这与 `src\ecs\support\render\WorldRenderData.h:140-142`
+写明的契约（0 表示无完成凭据，非 0 才是可回收水位线）直接冲突，也与
+`doc\resource-handle-migration-plan.md:288` 要求的「每帧有界推进」不符：在飞提交期间退休的模板行
+只能等到画面完全停住才回收，实际运行中约等于不回收。
+
+第二条通道同样成问题：`UnregisterModelTemplate` 把行做成**永久 pin**（无 epoch、无 owner 过滤），
+全仓**零调用者**，却与 `RetireModelTemplate` 并存，构成第二套所有权；而 `RetireModelTemplate` 的
+`owner` 参数可选，调用方留空时该行进入 pending 后永远不会被按 owner 过滤的池扫描受理。
+
+调查中曾提出「所有者域泄漏」假设（`ModelTemplateBuilder` 传 `&context`、池扫传世界身份，二者不等价
+ ⇒ 退休行落在错误域）。该假设**已被推翻**：`src\ecs\core\Context.cpp:60` 直接把 `this` 作为世界身份
+传入渲染侧，`ECSContext*` 本身就是世界身份，TB-6/TB-7 里 `&context` 的写法在生产口径下是正确的。
+真实缺陷只有上述「早退 ＋ 全量清扫」，不是跨域失配。
+
+### 74.2 实现（8 文件 +148/−54，单轨，无双路径回退）
+
+| 文件 | 改动 |
+|---|---|
+| `src\ecs\support\material\ModelTemplateMaterialTable.cpp` | 泵重写为有界回收：`:250-282`；`:254` 取 `quiescent`；`:263-264` `completed = quiescent ? UINT64_MAX : render_data->GetProvenCompletedSerial()`；`:265` `completed == 0` 时整轮跳过；`:267-270` 两个池（`ModelTemplatePool` / `ModelPartPool`）`CollectRecyclable(completed, nullptr, render_data->GetWorldIdentity())`；`:274-275` 非静默时在此返回，`:276-281` 才排空 `retired_bindings`；`:379-382` 退休用 `GetGraphicsSubmitSerial() + MaterialTextureConfigurationRetireEpochDelay` 作 `ready_epoch` |
+| `src\ecs\support\material\ModelTemplateBuilder.cpp` | 退休 owner 改为世界身份同源：`:678` 注释说明为何不用裸 `context`，`:682-685` 传 `context->RenderData().GetWorldIdentity()` |
+| `inc\hgl\graph\asset\ModelTemplateManager.h` | 删除 `UnregisterModelTemplate` 声明；`:21-24` 与 `:59-69` 改写退休契约（受理而非完成、`:65` 记录被删通道的历史、`:74` 阈值同源同宽限）；`:86` `RetireModelTemplate` 的 owner 变为必填 |
+| `src\SceneGraph\asset\ModelTemplateManager.cpp` | 删除 `UnregisterModelTemplate` 实现；`:230-264` 保留唯一入口：`template_id != 0`、`IsActive && !IsPendingRelease`、`part_count/part_offset` 合法且不越预留行与容量、区间内每行 `IsActive`（全有或全无），随后 `:260` 逐行 `ReleaseDeferred(..., ready_epoch, owner)`、`:264` `RetireModelTemplateDeferred` 失效身份 |
+| `src\ecs\tests\TestModelTemplateHandleLifecycle.cpp` | 新增 `TestBoundedPumpHonoursProvenWatermark()`（`:281-340`，注册于 `:352`） |
+| `src\ecs\tests\TestRetirementCredentialClock.cpp` | pin ⑧ 由 1 项扩为 4 项水位线检查（`:214-236`），新增 pin ⑧b 钉每帧接线（`:237-243`） |
+| `src\ecs\tests\TestGeometryRetirement.cpp` | 来源钉 ④ 重指向新口径（`:1164`、`:1166`） |
+| `doc\resource-handle-inventory.md` | `:266` ModelTemplate 行改写：唯一退休入口 ＋ 每帧有界泵 ＋ 回收只认 `GetProvenCompletedSerial` |
+
+不引入任何「水位线不可用就退回全量清扫」的双轨逻辑：无凭据即本轮不回收。
+
+### 74.3 四个强制点
+
+1. **水位线只有一个来源，禁止手搓**：`SubmissionTracker::GetProvenCompletedSerial`
+   （`src\Vulkan\VKSubmissionTracker.cpp:1232`）→ `DeviceQueue::GetProvenCompletedSerial`
+   （`src\Vulkan\VKQueue.cpp:326`）→ `WorldRenderEnvironment::GetProvenCompletedSerial`
+   （`src\ecs\support\render\WorldRenderEnvironment.cpp:93-96`）→ `WorldRenderData::GetProvenCompletedSerial`
+   （`src\ecs\support\render\WorldRenderData.cpp:173-175`）。有界推导成立的前提是「已证明完成数 ≤ 已发放数」，
+   而 `ready_epoch = GetGraphicsSubmitSerial() + 3` 要求在其之后再**完成** 3 次提交，因此 `completed` 达到
+   `ready_epoch` 时在飞引用必然已收敛。`ActiveRowPool::CollectRecyclable`
+   （`src\Vulkan\buffer\ActiveRowPool.cpp:796+`）跳过 `pending.owner != owner || pending.ready_epoch > completed_epoch`。
+2. **不使用帧计数做回收依据**：`render_submission_serial` 自 R3-G 起禁止用于回收
+   （`doc\ecs-layer-architecture-and-frame-flow.md:566`），它只用于计算 `ready_epoch` 的上界。
+3. **绑定表与模板池不同域，不得混扫**：`ReleaseBindingRows`（`:42-59`）释放的是**材质运行时**池的行，
+   因此 `:274-275` 非静默时先返回，只有静默证明后才 `:276-281` 排空 `retired_bindings` 并 `binding_storage.Remove`；
+   材质运行时行的正式退休归 `rh7-material-runtime-retire`。
+4. **owner 同源且必填**：退休侧（`ModelTemplateBuilder.cpp:682-685`）与扫描侧
+   （`ModelTemplateMaterialTable.cpp:267-270`）都取 `GetWorldIdentity()`，`ModelTemplateManager.cpp:230`
+   拒绝空 owner，永久 pin 通道删除后不存在第二条能把行留在域外的路径。
+
+### 74.4 验证
+
+**新测试是前提级而非端到端**，原因如实记录：泵无法在无设备环境跑通——`registry` 取自
+`render_data->GetGraphicsContext()`，没有 `render_data` 时它是空指针，而 `IsGPUQuiescent()` 在无渲染数据时
+fail-open 为真。因此 `TestBoundedPumpHonoursProvenWatermark` 用 `owner = (const void*)0x3456`、
+`ready_epoch = 100` 直接钉 `CollectRecyclable` 的两个前提（owner 过滤、`ready_epoch > completed` 不回收），
+即「水位线推进才放行」的池侧语义；泵在真实设备上的行为由 `TestDeferredRetirementGPU` 与
+`TestRowRangeAllocationGPU` 覆盖（记录附设备 `AMD Radeon RX 6700 XT`）。
+
+**有意的测试改写**（不是回归被削弱）：几何来源钉 ④ 原钉「退休走 `UnregisterModelTemplate`」，该通道已删除，
+钉的内容改为新口径；退休时钟 pin ⑧ 从 1 项扩为 4 项（静默判定、取值、跳过、按 owner 扫池）并新增 ⑧b
+钉住 `src\ecs\systems\render\collect\RenderCollectSystem.cpp:355` 的每帧调用确实存在。
+
+**矩阵取证**（`scripts\ci\run-evidence-matrix.ps1 -Task rh7-template-retire -Commit 2d1e6b8ae -Parallel
+-Dirs build,build-bridge -Configs Debug,Release -Timeout 600`）：12 项测试 × 4 组合 = 48 条记录，另有
+`TestDebugBridgeLifecycle` 在 build-bridge × Debug / Release 手工执行 2 条（build 目录
+`ULRE_ENABLE_DEBUG_BRIDGE=OFF` 故未注册，`ctest -N` 计数 0），**合计 50 条，全部 exit 0 且 Passed，FAIL=0**。
+矩阵前单跑：Debug 13/13、Release 13/13 均 exit 0。多配置 VS 构建目录下 ctest 必须带 `-C <config>`，否则 exit 8
+`***Not Run`；源码契约类测试（`TestGeometryRetirement`、`TestRetirementCredentialClock`、
+`TestTemplateBindingIdentity`、`TestRetireCallSites`）要求 cwd 为仓库根，由 CTest 的 `WORKING_DIRECTORY` 保证。
+
+**采证过程中暴露的两个工具缺陷（未改脚本，记为口径风险）**：
+`-Parallel` 分支（`scripts\ci\run-evidence-matrix.ps1:104-108`）用 `Start-Process` 起子任务后只
+`WaitForExit()` 而不读 `ExitCode`，父进程退出码只反映自身 `$failures`，因此 `MATRIX_EXIT=0` **不等于**覆盖完整；
+另有一处数组参数以带引号形式传给 `pwsh -File`，`Expand-List` 收到字面引号导致 git 路径查不到，
+产生 16 条虚假的源码预检 FAIL。本节点按组合逐条核对记录数（12/12/12/12）后才采信。
+
+**LNK1235 事件**：首轮 build-bridge × Debug 整配置无记录，根因是陈旧的
+`build-bridge\out\Windows_64_Debug\ULRE.Vulkan.lib` 在链接 `TestRowRangeAllocationGPU` 时报
+`LNK1235 corrupt or invalid COFF symbol table`（构建失败即 `Add-Fail` 后 `continue`，该组合一条测试都不会记录）。
+用 `cmake --build build-bridge --config Debug --target ULRE.Vulkan` 重建该库（exit 0）后单独复跑矩阵补齐 12 条。
+注意：`cmd /c call vcvars64.bat && cmake --build ...` 这一包装在本环境会返回 exit 1 且日志为空，
+应直接使用 `cmake --build`（CMake 自行定位 MSBuild）。
+
+**被排除的记录**：`TestGPUModelTemplate` 与 `TestMultiMaterialModelTemplate` 名称含 GPU 但在 Debug 下不创建设备；
+4 个组合的日志里都**没有** `PhysicalDevice[` 行（脚本对设备采用「同目录同配置内首次命中后沿用」的规则，
+曾给 `build` × Release 的那条挂上设备名，属误归属），且 `build-bridge` 的 CMake 存在同名测试重复注册
+（`Duplicate test ... overwritten`）。该测试在无设备下也走完整断言（`src\ecs\tests\TestGPUModelTemplate.cpp:558`
+记录了该契约），因此不作为 GPU 证据，相关记录不写入 `tests`。
+
+### 74.5 范围收敛与未闭环
+
+- **`DestroyMultiMaterialModelTemplate` 的失败残留**：`src\ecs\support\material\ModelTemplateBuilder.cpp:686`
+  在 `RetireModelTemplate` 失败时直接返回，`:688` 的 `UnregisterBinding` 不会执行，绑定项留在表内。
+  本节点只如实记录，不静默改语义（改动属绑定表生命周期口径）。
+- **绑定行池属于材质运行时域**：本步只让模板与部件行按水位线有界回收，`retired_bindings` 的排空仍需静默，
+  正式闭合在 `rh7-material-runtime-retire`。
+- **裸行号回退仍在**：`doc\resource-handle-inventory.md:266` 该行标注的「裸行号回退仍在」未由本节点消除，
+  `FindSinglePrimitiveTemplate` 的 ABA 防护（`ModelTemplateMaterialTable.cpp:284-298`）属既有实现。
+- 本节点**不承诺热卸载**，只承诺有界回收与关闭期收敛；`Clear()` 路径（`:326`、`:394-406`）口径未改。
+- 全量构建不作为放行依据：仓库存在与本节点无关的既有破损（`sndfile.lib`、`WasmCScriptHost_codegen` MSB8066、
+  `TestCaptureGroup` 未解析符号），另有本会话先前步骤引入的两处待修问题
+  （`src\ecs\tests\TestMonoBitmapFontSource.cpp:49/:87` 的 C2665、
+  `example\Geometry\LoadModel\LoadModel.cpp` 的 C2882/C2530 陈旧 `ref.asset`），另行修复。
+- `rh7-*` 其余退休节点（material-runtime、material-data、custom、sampler、target、program、pass、font）
+  与 `rh7-unpin-gate` 未开工；`RenderPass::DrainDeferredPipelines()`（`src\Vulkan\VKRenderPass.cpp:388`）
+  的 8 个调用点是否都是真帧边界，仍待 `rh7-pass-retire` 核实。

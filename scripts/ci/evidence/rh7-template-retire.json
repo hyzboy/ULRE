@@ -1,0 +1,468 @@
+{
+  "task": "rh7-template-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "2d1e6b8aed81e2a8d6cc58dcc1b917a853e6e81d",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json",
+      "commit": "b49232e73b4bc52e78260e145b09c4cb7ba47a9a"
+    },
+    {
+      "id": "rh5-template-links",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-template-links.json",
+      "commit": "efb21518542c808bdd0ad71a1d66abd0aa1c6c5d"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "7f1b137e5071c40c3f5f9ffc574670a591900cd2"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "已退休的模板行在非静默期也能被回收：每帧泵改用已证明完成水位线，不再只在 GPU 全静默时一次性清扫",
+      "evidence": "src/ecs/support/material/ModelTemplateMaterialTable.cpp:264 取 render_data->GetProvenCompletedSerial() 作为 completed；:268 与 :270 用该水位线分别扫 ModelTemplatePool 与 ModelPartPool；src/ecs/tests/TestModelTemplateHandleLifecycle.cpp:281 TestBoundedPumpHonoursProvenWatermark 为新增可执行回归",
+      "status": "met"
+    },
+    {
+      "item": "非静默路径不再以 UINT64_MAX 越过尚未完成的提交",
+      "evidence": "src/ecs/support/material/ModelTemplateMaterialTable.cpp:254 先求 quiescent，:263 至 :264 仅在 quiescent 时用 UINT64_MAX，:274 非静默时在绑定表排空前提前返回；src/ecs/tests/TestRetirementCredentialClock.cpp:220 与 :222 钉住该口径",
+      "status": "met"
+    },
+    {
+      "item": "无任何完成凭据（水位线为 0）时本轮跳过回收，不发放假收敛",
+      "evidence": "src/ecs/support/material/ModelTemplateMaterialTable.cpp:265 的 completed != 0 前置；口径定义见 src/ecs/support/render/WorldRenderData.h:140 至 :142",
+      "status": "met"
+    },
+    {
+      "item": "第二条退休通道 UnregisterModelTemplate（永久 pin 且无调用者）已删除，退休入口唯一且 owner 必填",
+      "evidence": "inc/hgl/graph/asset/ModelTemplateManager.h:86 只保留 RetireModelTemplate 声明；src/SceneGraph/asset/ModelTemplateManager.cpp:230 实现校验 owner；git grep UnregisterModelTemplate 仅命中 doc/resource-handle-inventory.md:266 与 inc/hgl/graph/asset/ModelTemplateManager.h:65 两处说明文字，无代码引用",
+      "status": "met"
+    },
+    {
+      "item": "退休 owner 与 pool 扫描 owner 同源（世界身份指针），跨世界不会互相回收行",
+      "evidence": "src/ecs/support/material/ModelTemplateBuilder.cpp:682 至 :685 以 context->RenderData().GetWorldIdentity() 退休；src/ecs/support/material/ModelTemplateMaterialTable.cpp:268 与 :270 用 render_data->GetWorldIdentity() 扫池；src/ecs/core/Context.cpp:60 证明 ECSContext 自身即世界身份指针，早先的所有者域泄漏假设已被推翻",
+      "status": "met"
+    },
+    {
+      "item": "保留 +3 提交宽限，且身份失效发生在行归还之后（先受理再退休）",
+      "evidence": "src/ecs/support/material/ModelTemplateMaterialTable.cpp:379 至 :382 以 GetGraphicsSubmitSerial() 加 MaterialTextureConfigurationRetireEpochDelay 作为 ready_epoch；src/SceneGraph/asset/ModelTemplateManager.cpp:260 逐行 ReleaseDeferred，:264 转 RetireModelTemplateDeferred 失效身份",
+      "status": "met"
+    },
+    {
+      "item": "绑定表行的排空仍只在静默时发生（其行属材质运行时 pool，与模板 pool 不同域，不能混扫）",
+      "evidence": "src/ecs/support/material/ModelTemplateMaterialTable.cpp:274 非静默提前返回，:278 与 :279 才 ReleaseBindingRows 并移出 binding_storage；:42 为 ReleaseBindingRows 定义",
+      "status": "met"
+    },
+    {
+      "item": "该泵接在每帧 collect 阶段，不会只在关闭期被驱动",
+      "evidence": "src/ecs/systems/render/collect/RenderCollectSystem.cpp:355 每帧调用 CollectRetiredTemplates()；src/ecs/tests/TestRetirementCredentialClock.cpp:238 钉住接线存在",
+      "status": "met"
+    },
+    {
+      "item": "回归覆盖模板生命周期、退休时钟与几何退休，且在两个构建目录两种配置全绿",
+      "evidence": "见 tests 清单：build 与 build-bridge 各 Debug 与 Release，TestModelTemplateHandleLifecycle、TestGeometryRetirement、TestRetirementCredentialClock、TestTemplateBindingIdentity 等 50 条记录全部 exit_code 0 且 passed",
+      "status": "met"
+    },
+    {
+      "item": "文档与资产清单同步该口径",
+      "evidence": "doc/resource-handle-inventory.md:266 的 ModelTemplate 行改写为唯一退休入口加有界泵；doc/resource-handle-r4-correction.md §74 记录缺口、实现、强制点、验证与未闭环项",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMaterialTextureHandles",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialTextureHandles$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMultiMaterialModelTemplate",
+      "command": "ctest --test-dir build -C Debug -R ^TestMultiMaterialModelTemplate$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestRowRangeAllocationGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Debug -R ^TestTemplateBindingIdentity$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateLinkFallback",
+      "command": "ctest --test-dir build -C Debug -R ^TestTemplateLinkFallback$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementQueue$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryRetirement$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Release -R ^TestGlobalSSBORowRange$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMaterialTextureHandles",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialTextureHandles$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestModelTemplateHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMultiMaterialModelTemplate",
+      "command": "ctest --test-dir build -C Release -R ^TestMultiMaterialModelTemplate$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestPipelineHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestRowRangeAllocationGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Release -R ^TestTemplateBindingIdentity$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateLinkFallback",
+      "command": "ctest --test-dir build -C Release -R ^TestTemplateLinkFallback$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDebugBridgeLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDebugBridgeLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetirement$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGlobalSSBORowRange$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMaterialTextureHandles",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMaterialTextureHandles$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMultiMaterialModelTemplate",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMultiMaterialModelTemplate$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRowRangeAllocationGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTemplateBindingIdentity$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateLinkFallback",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTemplateLinkFallback$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDebugBridgeLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDebugBridgeLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDeferredRetirementGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDeferredRetirementQueue$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGeometryRetirement$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGlobalSSBORowRange$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMaterialTextureHandles",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestMaterialTextureHandles$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestModelTemplateHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMultiMaterialModelTemplate",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestMultiMaterialModelTemplate$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestPipelineHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRetirementCredentialClock$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRowRangeAllocationGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTemplateBindingIdentity$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateLinkFallback",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTemplateLinkFallback$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    }
+  ],
+  "sources": [
+    "src/ecs/support/material/ModelTemplateMaterialTable.cpp",
+    "src/ecs/support/material/ModelTemplateBuilder.cpp",
+    "inc/hgl/graph/asset/ModelTemplateManager.h",
+    "src/SceneGraph/asset/ModelTemplateManager.cpp",
+    "src/ecs/tests/TestGeometryRetirement.cpp",
+    "src/ecs/tests/TestRetirementCredentialClock.cpp",
+    "src/ecs/tests/TestModelTemplateHandleLifecycle.cpp",
+    "doc/resource-handle-inventory.md"
+  ],
+  "deliverables": [
+    "src/ecs/support/material/ModelTemplateMaterialTable.cpp",
+    "src/ecs/support/material/ModelTemplateBuilder.cpp",
+    "inc/hgl/graph/asset/ModelTemplateManager.h",
+    "src/SceneGraph/asset/ModelTemplateManager.cpp",
+    "src/ecs/tests/TestGeometryRetirement.cpp",
+    "src/ecs/tests/TestRetirementCredentialClock.cpp",
+    "src/ecs/tests/TestModelTemplateHandleLifecycle.cpp",
+    "doc/resource-handle-inventory.md",
+    "doc/resource-handle-r4-correction.md §74",
+    "scripts/ci/evidence/rh7-template-retire.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestModelTemplateHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T05:45:30",
+    "notes": "scripts/ci/run-evidence-matrix.ps1 -Task rh7-template-retire -Commit 2d1e6b8ae -Parallel -Dirs build,build-bridge -Configs Debug,Release 在实现提交之后重放通过；build.command 是该矩阵中实际执行并成功的单目标构建命令（build 乘 Debug）。build-bridge 乘 Debug 因陈旧 out\\Windows_64_Debug\\ULRE.Vulkan.lib 触发 LNK1235 首轮无记录，重建 cmake --build build-bridge --config Debug --target ULRE.Vulkan 后单独复跑矩阵补齐，该组合的 build 记录 verified_at 为 2026-12-08T05:48:58。"
+  },
+  "notes": "范围与根因：本节点只处理模型模板与其部件行的退休回收。原实现 CollectRetiredTemplates 在 src/ecs/support/material/ModelTemplateMaterialTable.cpp 里早退于 IsGPUQuiescent() 为假，静默时又用 UINT64_MAX 全量清扫，从不查询 render_data->GetProvenCompletedSerial()，违反 src/ecs/support/render/WorldRenderData.h:140 至 :142 的水位线契约，导致在飞提交期间退休的模板行只能等到整机静默才回收。调查过程中曾提出“退休所有者域泄漏”假设（认为 ModelTemplateBuilder 传 &context 而池扫传世界身份导致跨域失配），该假设已被推翻：src/ecs/core/Context.cpp:60 直接把 this 作为世界身份传入，ECSContext 指针本身就是世界身份，两侧取值等价；真实缺陷只有上述早退加全量清扫。修复为单轨口径：completed = quiescent ? UINT64_MAX : GetProvenCompletedSerial()，completed 为 0 时整轮跳过；该推导成立是因为已证明完成数恒不大于已发放数，而 ready_epoch 取 GetGraphicsSubmitSerial() + 3 需要再完成 3 次提交；不使用 render_submission_serial 作回收依据（doc/ecs-layer-architecture-and-frame-flow.md:566 自 R3-G 起禁止用于回收）。同时删除无调用者的 UnregisterModelTemplate 永久 pin 通道（git grep 仅剩两处说明文字），并把 RetireModelTemplate 的 owner 改为必填；退休与池扫统一取 render_data->GetWorldIdentity()。验证口径：新测试 TestBoundedPumpHonoursProvenWatermark 钉的是 ActiveRowPool::CollectRecyclable 的前提条件（owner 过滤与 ready_epoch 与水位线的比较），因为该泵无法在无设备环境端到端跑通：registry 来自 render_data->GetGraphicsContext()，无 render_data 时 registry 为空而 IsGPUQuiescent() 会 fail-open 为真。泵在真实设备上的行为由 TestDeferredRetirementGPU 与 TestRowRangeAllocationGPU 覆盖（记录中附设备名 AMD Radeon RX 6700 XT）。有意的测试改写：TestGeometryRetirement 的 pin ④ 原先钉“退休入口走 UnregisterModelTemplate”，该通道已删除，pin 重指向 RetireModelTemplate；TestRetirementCredentialClock 的 pin ⑧ 由 1 项扩为 4 项水位线检查并新增 pin ⑧b（每帧接线）。证据采集：tests 由 scripts/ci/run-evidence-matrix.ps1 在提交 2d1e6b8aed81e2a8d6cc58dcc1b917a853e6e81d 之后重放生成，覆盖 build 与 build-bridge 两个构建目录的 Debug 与 Release 共 4 组合 12 项测试；TestDebugBridgeLifecycle 两条记录由同参数的 ctest 命令手工执行（build-bridge 的 ULRE_ENABLE_DEBUG_BRIDGE 为 ON，build 目录为 OFF 故未注册，ctest -N 计数为 0）。矩阵首轮 build-bridge 乘 Debug 整配置无记录，原因是陈旧 out\\Windows_64_Debug\\ULRE.Vulkan.lib 触发 LNK1235（corrupt or invalid COFF symbol table）；用 cmake --build build-bridge --config Debug --target ULRE.Vulkan 重建后单独复跑补齐 12 条。注意该矩阵脚本的 -Parallel 分支不检查子进程退出码，MATRIX_EXIT 为 0 不代表覆盖完整，须逐组合核对记录条数；向 pwsh -File 传数组参数时不能带引号，否则 Expand-List 收到字面引号导致源码预检误报。被排除的记录：TestGPUModelTemplate 名称含 GPU，但 4 个组合的日志里都没有 PhysicalDevice 行（脚本按首次匹配后沿用的规则曾给 build 乘 Release 的那条挂上设备名，属误归属），且 build-bridge 的 CMake 存在同名测试重复注册（Duplicate test overwritten）；该测试在无设备下也走完整断言（src/ecs/tests/TestGPUModelTemplate.cpp:558 记录了该契约），因此不列入 GPU 证据，TestMultiMaterialModelTemplate 同理不在无设备配置记录 GPU 归属。全量构建不作为本节点放行依据：仓库存在与本节点无关的既有破损（sndfile.lib、WasmCScriptHost_codegen MSB8066、TestCaptureGroup），另有本会话先前步骤引入的两处待修问题（src/ecs/tests/TestMonoBitmapFontSource.cpp:49 与 :87 的 C2665、example/Geometry/LoadModel/LoadModel.cpp 的 C2882 与 C2530 陈旧 ref.asset），均另行修复，不在本提交范围内。已知未闭环（记录不改判）：src/ecs/support/material/ModelTemplateBuilder.cpp:686 在 RetireModelTemplate 失败时直接返回，:688 的 UnregisterBinding 不会被执行，留下已登记的绑定，留下已登记的绑定；绑定行的 pool 属材质运行时域，其退休由 rh7-material-runtime-retire 承接；本节点不承诺热卸载，只承诺有界回收。"
+}

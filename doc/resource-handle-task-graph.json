@@ -788,6 +788,7 @@
     {
       "id": "rh7-template-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh5-template-links",
