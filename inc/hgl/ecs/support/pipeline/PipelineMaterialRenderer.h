@@ -18,6 +18,8 @@
 #include<hgl/mtl/MeshShaderLimits.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include<hgl/graph/geo/VKGeometry.h>
+#include <hgl/core/ResourceHandle.h>
+#include<hgl/vk/VKFrameSubmission.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 
 namespace hgl
@@ -28,6 +30,7 @@ namespace hgl
         class ShaderProgram;
         class Pipeline;
         class RenderCmdBuffer;
+        class BufferManager;
     }
 
     namespace ecs
@@ -77,6 +80,7 @@ namespace hgl::ecs
         uint32_t cur_pass_index = RenderPassSlot::Main;     ///<T4c3c：当前 render pass（切片按 pass 取）
         CullOutputStreamMask cur_output_stream_mask = CullOutputStreamMask::EarlyOnly;
         bool engaged_logged_ = false;                       ///<批 1.3 C5：一次性「间接 flush 已启用」日志闩（每实例，非进程级）
+        bool indirect_use_refused_logged_ = false;           ///<rh6-main-draw：一次性「ICB 用途登记被拒」日志闩（每实例）
 
         /**
          * 处理间接渲染（mesh：一条 vkCmdDrawMeshTasksIndirectEXT multi-draw）
@@ -104,5 +108,28 @@ namespace hgl::ecs
                     CullOutputStreamMask output_stream_mask = CullOutputStreamMask::EarlyOnly,
                     const graph::mtl::MaterialPipelineConfig *pipeline_config_override = nullptr,
                     bool enable_meshlet_hiz = false);
+
+        /**
+         * rh6-main-draw「提交登记」：把本次间接绘制对 ICB 的**读依赖**登记进命令缓冲的资源用途集合。
+         *
+         * 为什么必须登记：`DrawMeshTasksIndirect` 只吃裸 `VkBuffer`，资源身份（owner_id +
+         * generation）只有在还持有 `BufferHandle` 的这里才取得到。登记之后 `VKQueue` 提交时
+         * 才会把该用途与真实提交 token 绑定，退休闸门才可能拿到「已证明完成」的证据；
+         * 不登记则提交证据覆盖不到 icb，行号/缓冲复用只能继续靠启发式
+         * （见 doc/resource-handle-r4-reference-gate.md §B/§F）。
+         *
+         * 口径（与 `GpuUploadQueue` 的登记路径同语义）：
+         *  - 同键 `Read` 去重并累加复用计数 ⇒ 返回 `Already`（多流/多批共用一个 ICB 时天然幂等）；
+         *  - 用途集合不在 `Recording` ⇒ `Rejected`；槽位用满 ⇒ `Blocked` 且不改动任何状态；
+         *  - 句柄借不到（已失效/被回收）⇒ `Invalid`。
+         *
+         * 失败**不阻断绘制**：三种失败都只让本轮证据缺失，不影响这条绘制命令本身的有效性；
+         * 跳过绘制换来的是画面缺失而非安全。调用方按返回值记账告警即可。
+         *
+         * 公开为静态入口，是为了让契约测试跑**同一份实现**，而不是复刻一份语义。
+         */
+        static graph::FrameDiag RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
+                                                     graph::BufferManager *buffer_manager,
+                                                     BufferHandle icb_handle);
     };
 }//namespace hgl::ecs

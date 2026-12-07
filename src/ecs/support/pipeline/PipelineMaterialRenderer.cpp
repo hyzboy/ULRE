@@ -19,6 +19,7 @@
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/buffer/IndirectCommandBuffer.h>
+#include<hgl/vk/buffer/BufferOwner.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/graph/RootAddressPush.h>
 #include<hgl/graph/ShaderBufferSources.h>
@@ -35,6 +36,37 @@ namespace hgl::ecs
         , pipeline(p)
         , cmd_buf(nullptr)
     {
+    }
+
+    graph::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
+                                                                     graph::BufferManager *buffer_manager,
+                                                                     BufferHandle icb_handle)
+    {
+        if (nullptr == cmd)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-cmd-null", 0 };
+
+        if (nullptr == buffer_manager)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-buffer-manager-null", 0 };
+
+        // 集合不在 Recording ⇒ 上一轮用途仍在飞（Submitted）或被不可判定提交隔离（Quarantined）。
+        // 这里不猜完成、也不替调用方丢弃旧用途：如实报 Rejected，由证据链自己解释缺口。
+        graph::ResourceUseSet &use_set = cmd->GetUseSet();
+        if (graph::ResourceUseSetState::Recording != use_set.GetState())
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Rejected,
+                                     graph::ResourceUseSetStateName(use_set.GetState()), 0 };
+
+        const auto borrow = buffer_manager->BorrowIndirectBuffer(icb_handle);
+        if (false == borrow.IsValid())
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-borrow-failed", 0 };
+
+        graph::BufferOwner *owner = borrow.Get();
+        if (nullptr == owner)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-owner-null", 0 };
+
+        // 出参租约只是槽位值凭据（≠ 完成证明）；用途本身由集合保活到提交完成证据到达，
+        // 因此不需要在这里跨帧持有它。
+        graph::ResourceLease lease;
+        return cmd->RecordResourceUse(owner->GetResourceKey(), graph::ResourceUsage::Read, lease);
     }
 
     void PipelineMaterialRenderer::ProcIndirectRender(
@@ -114,6 +146,20 @@ namespace hgl::ecs
                 cur_owner_batch->icb_mesh_tasks_handle);
             if (icb_vk == VK_NULL_HANDLE)
                 return;
+
+            // rh6-main-draw：这条 multi-draw 实际读 ICB ⇒ 先把读用途登记进本命令单元的
+            // 使用集合，提交时才可能绑定真实 token、退休时才可能拿到完成证据。
+            // 一个 ICB 被全批共享 ⇒ 同键 Read 去重（Already），每帧每 CB 只占一个槽位。
+            // 登记失败只让本轮证据缺失，不影响本条命令有效性，故告警一次并继续绘制。
+            const graph::FrameDiag use_diag = RecordIndirectDrawUse(cmd_buf,
+                                                                    cur_owner_batch->buffer_manager,
+                                                                    cur_owner_batch->icb_mesh_tasks_handle);
+            if (false == use_diag.Ok() && false == indirect_use_refused_logged_)
+            {
+                indirect_use_refused_logged_ = true;
+                GLogWarning(u8"[IndirectMeshDraw] ICB use registration refused: status=%s reason=%s",
+                            graph::FrameSubmitStatusName(use_diag.status), use_diag.reason);
+            }
 
             cmd_buf->DrawMeshTasksIndirect(
                 icb_vk,
