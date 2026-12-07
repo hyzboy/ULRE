@@ -1,0 +1,408 @@
+{
+  "task": "rh7-texture-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "64517034888de0fe54ec2612db866bd89ef52d2a",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json",
+      "commit": "b49232e73b4bc52e78260e145b09c4cb7ba47a9a"
+    },
+    {
+      "id": "rh5-bindless-slots",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-bindless-slots.json",
+      "commit": "48051a760d7507114a925ec7543b5a5eb390d5c8"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "7f1b137e5071c40c3f5f9ffc574670a591900cd2"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "逐资产退役入口存在且要求 GPU 提交凭据：无效句柄、陈旧载荷、全零 token 一律拒绝且不改变任何状态",
+      "evidence": "TestTextureHandleLifecycle T5-a（无效句柄 + 全零 token 两次拒绝后 ResolveAsset 非空、GetAssetCount()==2、Pending==0）；源码钉『T5 必须暴露逐资产 GPU 在飞退役入口』",
+      "status": "met"
+    },
+    {
+      "item": "在途上传壳体不得被摘除：IsAsyncRequested 门禁先于环受理，避免上传回调按 request_id/task_id 回表踩空",
+      "evidence": "T5-b（MarkAsyncRequested 后退役被拒且 Pending 恒 0，ClearAsyncRequest 后放行）；源码钉 OrderAfter(RetireTextureAsset, IsAsyncRequested(), RetireDetailed())",
+      "status": "met"
+    },
+    {
+      "item": "受理后句柄身份立刻失效，两张回调索引同步摘除，且摘除先于归还引用",
+      "evidence": "T5-c（ResolveAsset(a)==nullptr、GetAssetCount()==1、TakeUploadHandle(0x77) 无效）；源码钉 OrderAfter(RetireTextureAsset, EraseRequestOf(handle), asset->Release())",
+      "status": "met"
+    },
+    {
+      "item": "未获 GPU 完成证明不得物理销毁：Unknown / Pending / 无预言机三种情形均不释放",
+      "evidence": "T5-d（三种预言机各泵一次返回 0，Pending 恒 1、total_released 恒 0）",
+      "status": "met"
+    },
+    {
+      "item": "获证明后恰好释放一次，重复泵不重复释放",
+      "evidence": "T5-e（Complete 泵返回 1，Pending==0、total_released==1；再泵返回 0 且 total_released 仍 1）",
+      "status": "met"
+    },
+    {
+      "item": "与独立 CPU 收割者 ReleaseAll 隔离：泵只消费本环入队记录，不吞 pending_released",
+      "evidence": "T5-f（ReleaseAll 后 GetAssetCount()==0 而 total_released 仍 1）；源码钉正向 PumpEnqueued( 与负向 Pump( 各一条",
+      "status": "met"
+    },
+    {
+      "item": "环按 cpu_only=false 保守装配，CpuOnly 域不授予免票据捷径；声明序保证环先于槽表销毁",
+      "evidence": "源码钉『T5 环必须绑定本表槽表与队列，且按保守口径装配』匹配 texture_retire_ring_(slot_map, texture_retirement_, false)；成员声明在 slot_map 之后",
+      "status": "met"
+    },
+    {
+      "item": "TextureManager 四个薄转发到位，Destory / UpdateUploadQueue 的帧计数回收路径一字未改",
+      "evidence": "源码钉两条管理器转发声明；git diff 显示 TextureManager.cpp 仅新增 21 行转发，帧计数三消费点（Release / Destory / UpdateUploadQueue）未出现在 diff 中",
+      "status": "met"
+    },
+    {
+      "item": "红绿双向取证：实现回退后源码契约钉全红，恢复后全绿",
+      "evidence": "红证 BUILD_EXIT=0 / CTEST_EXIT=8（11 条 T5 钉全部失败）→ 绿证 BUILD_EXIT=0 / CTEST_EXIT=0（19 用例全通过）；4 个实现文件按 git cat-file blob 字节回退与还原，git diff --stat 校验无残留",
+      "status": "met"
+    },
+    {
+      "item": "inc/hgl/graph 改动经 build-bridge Debug+Release 双配置构建与测试验证",
+      "evidence": "矩阵 build-bridge-Debug/Release 建全目标 exit=0（86s / 89s）+ 各 10 测试 passed=true",
+      "status": "met"
+    },
+    {
+      "item": "既有契约与政策钉不破：CP-1/2/3、CG 32 项、S1 三重负向钉、R3-G 帧计数禁令 token、GeometryRetirement pin 顺序钉全绿",
+      "evidence": "四配置 40 测试 exit=0 passed=true（TestComputePipelineOwnership / TestBufferHandleLifecycle / TestGlobalSSBORowRange / TestRetirementCredentialClock / TestGeometryRetirement 等 10 项）",
+      "status": "met"
+    },
+    {
+      "item": "改动文件政策定向 grep 0 命中（STL 类型/头文件、printf/fprintf/puts）",
+      "evidence": "Select-String 对 5 个改动源码文件扫描 std::string/vector/map/chrono 等类型与禁用头文件、printf 系列，POLICY_HITS=0",
+      "status": "met"
+    },
+    {
+      "item": "文档 §71 诚实声明新 API 暂零生产调用者、Texture 本体帧计数时钟替换与生产开闸归 rh7-unpin-gate，并写明关闭不排空的边界",
+      "evidence": "doc/resource-handle-r4-correction.md §71.3/§71.4/§71.5",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMaterialTextureConfiguration",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialTextureConfiguration$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestWireContractGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMaterialTextureConfiguration",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialTextureConfiguration$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferRetireGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestWireContractGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMaterialTextureConfiguration",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMaterialTextureConfiguration$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestWireContractGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMaterialTextureConfiguration",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestMaterialTextureConfiguration$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferRetireGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestWireContractGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/TextureAssetTable.h",
+    "src/SceneGraph/module/TextureAssetTable.cpp",
+    "inc/hgl/graph/module/TextureManager.h",
+    "src/SceneGraph/module/TextureManager.cpp",
+    "src/ecs/tests/TestTextureHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/TextureAssetTable.h",
+    "src/SceneGraph/module/TextureAssetTable.cpp",
+    "inc/hgl/graph/module/TextureManager.h",
+    "src/SceneGraph/module/TextureManager.cpp",
+    "src/ecs/tests/TestTextureHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-r4-correction.md §71"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTextureHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T02:49:04",
+    "notes": "build/build-bridge × Debug/Release 四配置矩阵于实现提交 645170348 之后顺序重放通过（40 测试全绿 FAIL=0 WARN=0，实测 device：AMD Radeon RX 6700 XT）；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）。本轮无 LNK1235。红绿取证阶段曾遇 LNK2019（Copy-Item 还原保留旧 LastWriteTime 致 MSBuild 跳过重编），触碰 5 个源文件时间戳后重建 exit=0，属构建缓存问题非代码缺陷。"
+  },
+  "notes": "rh7-texture-retire 按 additive 范式落地：TextureAssetTable 此前只增不减，除 ReleaseAll() 外无逐资产摘除入口（doc/resource-handle-inventory.md L263 Texture 行明文缺口『逻辑资产与 GPU image 版本未分离；无逐资产退役入口』）。本步在表内补 DeferredRetirementQueue + ResourceRetirementRing 与 RetireTextureAsset / PumpTextureRetirement / PendingTextureRetirementCount / GetTextureRetirementStats 四个入口，TextureManager 四个薄转发。关键设计决策：(1) 环按 cpu_only=false 保守装配 —— 域虽注册 ResourceDomainDesc::CpuOnly(ResourceKind::Texture)，但 RetireCpuOnly 首行即拒，CpuOnly 域不授予免票据捷径，token 恒必需；(2) 成员声明序在 slot_map 之后，析构时环先于槽表销毁，避免环 dtor 的 AbandonByOwner 触碰已销毁槽表；(3) 泵必须用 PumpEnqueued 而非 Pump —— 本表另有独立 CPU 收割者 ReleaseAll()，Pump 会吞下整个 pending_released，无匹配 waiting 者只 ++orphan_kept 造成永久泄漏，反向若 ReleaseAll 先跑则无证明 delete 在飞载荷造成 UAF；源码钉以正向 PumpEnqueued( 加负向 Pump( 双向锁死；(4) 在途上传壳体（IsAsyncRequested）一律拒绝退役，与 ReleaseAll 的在途例外同口径，否则上传回调按 request_id/task_id 回表踩空；(5) 受理后必须同步摘除 async_requests（EraseRequestOf）与 upload_handles 两张索引，且摘除先于 asset->Release()；(6) 必须显式 asset->Release() 归还表持有的那一份引用 —— MetaObject 默认策略 KeepMetaUnloadPayload 只卸载负载，而 TextureAsset::OnUnloadPayload 仅放弃观察权不销毁 Texture 本体，PayloadLedger 又只 delete 不调 Release，故不先 Release 会泄漏一份引用；物理 delete 由退役队列在 GPU 证明完成后经 Ledger 执行，本函数绝不 delete；(7) assets/handles 严格同序同长，按句柄定位后用保序 ValueArray::Delete(i,1) 删除，不用 DeleteSwap。ResolveAsset 是 PeekForDiagnostics 语义不产生借用，故借用门禁用 BorrowCountOf(handle)>0 判定。不动 Texture 本体帧计数路径：TextureManager 的 PendingTextureDelete/texture_frame_serial_ 与三个消费点（Release / Destory / UpdateUploadQueue）违反 R3-G，替换需同步改 BindlessTextureManager::UnregisterTexture/ReclaimRetiredSlots，属大基建，归 rh7-unpin-gate；本节点生产调用者为 0，与 §68/§69/§70 同范式。关闭不排空是已声明边界（§71.5），与 compute 环 §69.5 第 3 行同口径。红绿取证方法：先用 python git cat-file blob 按字节把 4 个实现文件回退到 HEAD（3ce31721e），保留 T5 源码契约钉、用 #if 0 RED-PROOF-TEMP 临时屏蔽调用尚不存在 API 的行为钉函数体与其 main 调用，得 BUILD_EXIT=0 / CTEST_EXIT=8（ctest 失败码为 8）11 条钉逐条失败；随后 Copy-Item 还原并移除全部临时屏蔽，得 CTEST_EXIT=0。取证中两处环境坑已如实记录：git show | Set-Content 会改写行尾/BOM 导致整文件重写，必须用 git cat-file blob 字节回退；Copy-Item 保留源 LastWriteTime 致 MSBuild 跳过重编而报 LNK2019，触碰时间戳后重建通过。测试台架另补直接 #include <hgl/vk/DeferredRetirementQueue.h>，不再依赖被测头的传递包含（回退态曾报 C2504 SubmissionCompletionOracle base class undefined）。7 项回归一次全绿 REG_EXIT=0。本轮 policy-guard 仅提供 guide/scan/review 类工具、无逐文件检查器，故以等价定向 grep 取证（POLICY_HITS=0），未谎称跑过 policy-guard 逐文件扫描。矩阵用顺序执行规避 run-evidence-matrix.ps1 -Parallel 对多词 -Device 值未加引号的缺陷。三条前置提交主题均以任务 id 开头，全部用 commit 捷径规避深度守卫。"
+}

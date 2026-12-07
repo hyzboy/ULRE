@@ -4576,9 +4576,22 @@ N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLe
 | 行池/时钟回归 | `ctest --test-dir build -C Debug -R "^(TestGlobalSSBORowRange|TestRetirementCredentialClock)$"` | 2/2 通过（S1 负向钉与「禁止使用帧计数」token 保留） |
 | 遥测/几何/模板回归 | `ctest --test-dir build -C Debug -R "^(TestResourceTelemetryProductionLifetime|TestGeometryRetirement|TestModelTemplateHandleLifecycle)$"` | 3/3 通过 |
 | 政策检查 | 改动 5 文件 grep 禁用 STL 头/类型与 `printf`/`fprintf`/`puts`/`std::cout`/`std::cerr` | 0 命中（本轮 policy-guard 无逐文件检查器，以等价定向 grep 取证） |
-| 四配置矩阵 | `run-evidence-matrix.ps1 -Task rh7-texture-retire -Dirs build,build-bridge -Configs Debug,Release` | 待 §71.8 记录 |
-| 证据门禁 | `check-resource-task-evidence.ps1 -Evidence scripts/ci/evidence/rh7-texture-retire.json` | 待 §71.8 记录 |
+| 四配置矩阵 | `run-evidence-matrix.ps1 -Task rh7-texture-retire -Dirs build,build-bridge -Configs Debug,Release` | tests=40 FAIL=0 WARN=0（见 §71.8） |
+| 证据门禁 | `check-resource-task-evidence.ps1 -Evidence scripts/ci/evidence/rh7-texture-retire.json` | `RESULT: PASS`（见 §71.8） |
 
 ### 71.8 矩阵与门禁
 
-待矩阵与门禁执行后补齐。
+实现提交 `64517034888de0fe54ec2612db866bd89ef52d2a`，矩阵在其之后顺序重放（`-Parallel` 对多词 `-Device` 值未加引号，故不用并行）。
+
+| 配置 | 建全目标 | 主目标重放 | 10 测试 |
+|---|---|---|---|
+| build-Debug | exit=0 | exit=0（2s） | 10/10 passed，无 skip |
+| build-Release | exit=0 | exit=0（2s） | 10/10 passed，无 skip |
+| build-bridge-Debug | exit=0（86s） | exit=0（2s） | 10/10 passed，无 skip |
+| build-bridge-Release | exit=0（89s） | exit=0（2s） | 10/10 passed，无 skip |
+
+10 项：`TestTextureHandleLifecycle`（主）、`TestComputePipelineOwnership`、`TestBufferHandleLifecycle`、`TestGlobalSSBORowRange`、`TestRetirementCredentialClock`、`TestGeometryRetirement`、`TestResourceTelemetryProductionLifetime`、`TestMaterialTextureConfiguration`、`TestBufferRetireGPU`、`TestWireContractGPU`。合计 **tests=40 FAIL=0 WARN=0**，实测 device：`AMD Radeon RX 6700 XT`。本轮未出现 LNK1235。
+
+门禁 6 条全 PASS（验收 13 项均 met 且有证据 / 前置 3 项与任务图一致且证据链成立 / 提交存在且是 HEAD 祖先 / 源文件 6 项已提交无漂移且确被该提交修改 / 构建时间晚于源文件提交时间 / 40 测试可复现 exit 0 passed 未 skip），`RESULT: PASS`。证据落 `scripts/ci/evidence/rh7-texture-retire.json`。
+
+取证环境备注（非代码缺陷，已如实记入证据 `build.notes`）：红绿阶段 `Copy-Item` 还原保留源文件旧 `LastWriteTime`，MSBuild 判定源未变更跳过重编，链接报 `LNK2019`；触碰 5 个源文件时间戳后重建 exit=0。另 `git show | Set-Content` 会改写行尾与 BOM，回退必须用 `git cat-file blob` 按字节写回。

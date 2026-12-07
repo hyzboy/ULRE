@@ -777,6 +777,7 @@
     {
       "id": "rh7-texture-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh5-bindless-slots",
