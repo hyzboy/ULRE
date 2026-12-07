@@ -819,6 +819,11 @@ add_ecs_test(TestMainDrawUsesGPU tests/TestMainDrawUsesGPU.cpp)
 # 一次性单元自动收敛 + 多队列 wrapper 凭据不得互相背书）。
 add_ecs_test(TestComputeUsesGPU tests/TestComputeUsesGPU.cpp)
 
+# rh6-model-indirect：模型间接绘制的数据缓冲读用途登记真机验收（参数/状态门 +
+# 批级聚合登记与同键去重 + 缺省跳过 + GPU 侧真实读取（fill→barrier→copy→读回比对）+
+# 提交绑定与完成证明逐轮收敛 + 在飞拒绝 + 一次性单元自动退休）。
+add_ecs_test(TestModelIndirectUsesGPU tests/TestModelIndirectUsesGPU.cpp)
+
 # rh6-upload：纹理上传端到端与三态回收的真机证据（完成/Queued 取消/InFlight 撤销/
 # 派发失败注入+清障重试，内容读回逐字节比对，宽限泵回收后追踪对象回基线）。
 add_ecs_test(TestTextureUploadRetireGPU tests/TestTextureUploadRetireGPU.cpp)
@@ -1512,6 +1517,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestComputeUsesGPU
         PROPERTIES LABELS "ecs;render;gpu;buffer;compute" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rh6-model-indirect：模型数据缓冲读用途登记真机用例（建真实设备并提交，故串行执行）
+    add_test(
+        NAME TestModelIndirectUsesGPU
+        COMMAND TestModelIndirectUsesGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestModelIndirectUsesGPU
+        PROPERTIES LABELS "ecs;render;gpu;buffer;indirect" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # 资源遥测账本（P4-1）
     add_test(

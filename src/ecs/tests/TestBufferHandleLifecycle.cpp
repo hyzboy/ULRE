@@ -2649,9 +2649,11 @@ namespace
                               "graph::ResourceUseSetStateName(use_set.GetState())"),
               "BO-32 状态门拒绝的 reason 必须是当前状态名");
 
-        // 32f：use_set 只在身份入口取一次、登记只有一处（绕开 RecordResourceUse 的裸写归零）。
-        Check(CountOccurrences(src, "graph::ResourceUseSet &use_set = cmd->GetUseSet();") == 1,
-              "BO-32 取用途集合必须只在身份入口一处（批路径不得各自开集合）");
+        // 32f：use_set 只在身份入口取（绕开 RecordResourceUse 的裸写归零）。
+        // rh6-model-indirect 起有**两个**身份入口（ICB / 模型数据缓冲），各取一次；
+        // 批路径仍不得各自开集合，故总数钉为 2（新增身份入口必须同步此数）。
+        Check(CountOccurrences(src, "graph::ResourceUseSet &use_set = cmd->GetUseSet();") == 2,
+              "BO-32 取用途集合必须只在身份入口（ICB / 模型数据各一处，批路径不得各自开集合）");
         Check(CountOccurrences(src, "cmd->RecordResourceUse(icb_owner->GetResourceKey(), graph::ResourceUsage::Read, lease)") == 1,
               "BO-32 身份→用途登记必须只有一处，且口径为 Read");
         Check(CountOccurrences(src, "cmd->GetUseSet().RecordUse") == 0,
@@ -2779,6 +2781,109 @@ namespace
         Check(CountOccurrences(cull, "cmd->ConfirmUseDiscard(\"cull-submit-failed\");") == 1,
               "BO-33 Submit 失败必须确认丢弃用途");
     }
+
+    // ── BO-34：模型间接绘制的数据缓冲读用途登记契约（rh6-model-indirect）────────
+    // 运行时行为由真机用例 TestModelIndirectUsesGPU 覆盖（真实 RenderCmdBuffer + 真实
+    // 提交 + 完成证明 + 收敛 + GPU 读回）。这里钉的是**结构**：单缓冲入口是唯一登记点、
+    // 批级聚合覆盖四类数据且空指针跳过不计失败、生产下发点在 PushRootAddresses 之前
+    // 消费登记结果且只告警一次。聚合入口的第四类（L2W 变换表）由 BufferManager 创建，
+    // 台架取不到真实缓冲，其取值来源只能在此钉源码。
+    void TestModelIndirectUseContract()
+    {
+        AnsiString hdr, src;
+        if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/pipeline/PipelineMaterialRenderer.h"), hdr) ||
+            !ReadSource(OS_TEXT("src/ecs/support/pipeline/PipelineMaterialRenderer.cpp"), src))
+        {
+            Check(false, "BO-34 PipelineMaterialRenderer 头/源必须可读");
+            return;
+        }
+
+        // 34a：两个入口（单缓冲身份 / 批级聚合）+ 每实例一次性告警闩，不多不少。
+        Check(CountOccurrences(hdr, "static graph::FrameDiag RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,") == 1,
+              "BO-34 必须声明唯一的单缓冲身份入口");
+        Check(CountOccurrences(hdr, "static graph::FrameDiag RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,") == 1,
+              "BO-34 必须声明唯一的批级聚合入口");
+        Check(CountOccurrences(hdr, "bool model_indirect_use_refused_logged_ = false;") == 1,
+              "BO-34 必须有每实例一次性「模型数据用途被拒」告警闩");
+        Check(CountOccurrences(hdr, "uint32_t *refused_count = nullptr);") == 1,
+              "BO-34 聚合入口必须可回填被拒条数（默认参数不强制调用方接收）");
+
+        // 34b：参数门口径与次序——先 cmd 再 owner；聚合先 cmd 再 batch。
+        Check(CountOccurrences(src, "\"model-indirect-cmd-null\"") == 2,
+              "BO-34 两个入口都必须点名 model-indirect-cmd-null");
+        Check(CountOccurrences(src, "\"model-indirect-owner-null\"") == 1,
+              "BO-34 单缓冲入口必须点名 model-indirect-owner-null");
+        Check(CountOccurrences(src, "\"model-indirect-batch-null\"") == 1,
+              "BO-34 聚合入口必须点名 model-indirect-batch-null");
+        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,",
+                              "PipelineMaterialRenderer::RecordModelIndirectUses(",
+                              "\"model-indirect-owner-null\""),
+              "BO-34 单缓冲入口必须先验 cmd 再验 owner");
+        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,",
+                              "void PipelineMaterialRenderer::ProcIndirectRender(",
+                              "\"model-indirect-batch-null\""),
+              "BO-34 聚合入口必须先验 cmd 再验 batch");
+
+        // 34c：状态门 reason 取当前状态名（不猜、不静默接受）。
+        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,",
+                              "PipelineMaterialRenderer::RecordModelIndirectUses(",
+                              "graph::ResourceUseSetState::Recording != use_set.GetState()"),
+              "BO-34 单缓冲入口必须先过 Recording 状态门");
+        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,",
+                              "PipelineMaterialRenderer::RecordModelIndirectUses(",
+                              "graph::ResourceUseSetStateName(use_set.GetState())"),
+              "BO-34 状态门拒绝的 reason 必须是当前状态名");
+
+        // 34d：身份→用途登记只有一处，口径为 Read（间接绘制只读模型数据）。
+        Check(CountOccurrences(src, "cmd->RecordResourceUse(data_owner->GetResourceKey(), graph::ResourceUsage::Read, lease)") == 1,
+              "BO-34 身份→用途登记必须只有一处，且口径为 Read");
+        Check(CountOccurrences(src, "RecordModelIndirectUse(cmd, owner)") == 1,
+              "BO-34 聚合入口必须逐条委托单缓冲入口（不得存在两套登记语义）");
+
+        // 34e：聚合覆盖四类数据，第四类取自 TransformAssignmentBuffer 的 L2W 表。
+        Check(SegmentContains(src, "const graph::BufferOwner *owners[4] =",
+                              "graph::FrameDiag first_refusal{",
+                              "batch->mesh_draw_params_buffer,"),
+              "BO-34 聚合必须覆盖 per-draw 参数表");
+        Check(SegmentContains(src, "const graph::BufferOwner *owners[4] =",
+                              "graph::FrameDiag first_refusal{",
+                              "batch->l2w_index_buffer,"),
+              "BO-34 聚合必须覆盖 L2W 索引表");
+        Check(SegmentContains(src, "const graph::BufferOwner *owners[4] =",
+                              "graph::FrameDiag first_refusal{",
+                              "batch->material_data_index_rows_buffer,"),
+              "BO-34 聚合必须覆盖 DataIndex 行表");
+        Check(SegmentContains(src, "const graph::BufferOwner *owners[4] =",
+                              "graph::FrameDiag first_refusal{",
+                              "transform_buffer ? transform_buffer->GetTransformDataBuffer() : nullptr"),
+              "BO-34 聚合必须覆盖 L2W 变换表，且 transform_buffer 为空时取空");
+
+        // 34f：空指针跳过不计失败；失败逐条计数并保留首个诊断。
+        Check(SegmentContains(src, "for (const graph::BufferOwner *owner : owners)",
+                              "if (refused_count)",
+                              "if (nullptr == owner)"),
+              "BO-34 空数据指针必须跳过（批本来就可能没有该类数据）");
+        Check(SegmentContains(src, "if (nullptr == owner)",
+                              "if (refused_count)",
+                              "continue;"),
+              "BO-34 空数据指针必须 continue 而不是计入被拒");
+        Check(CountOccurrences(src, "if (1 == refused)") == 1,
+              "BO-34 必须保留首个非 Ok 诊断（不得用末次覆盖）");
+        Check(CountOccurrences(src, "\"model-indirect-uses-registered\"") == 1,
+              "BO-34 全部成功必须返回 model-indirect-uses-registered");
+
+        // 34g：生产下发点必须在 PushRootAddresses 之前登记，并消费结果（告警一次、不阻断绘制）。
+        Check(CountOccurrences(src, "RecordModelIndirectUses(cmd_buf, owner_batch, transform_buffer, &model_use_refused)") == 1,
+              "BO-34 生产下发点必须经批级聚合入口登记");
+        Check(SegmentContains(src, "uint32_t model_use_refused = 0;",
+                              "owner_batch->material_data_index_rows_buffer",
+                              "graph::PushRootAddresses("),
+              "BO-34 登记必须先于根地址下发（下发即产生 GPU 读依赖）");
+        Check(CountOccurrences(src, "if (0 != model_use_refused && false == model_indirect_use_refused_logged_)") == 1,
+              "BO-34 登记失败必须被消费（告警一次且不跳过绘制）");
+        Check(CountOccurrences(src, "model_indirect_use_refused_logged_ = true;") == 1,
+              "BO-34 告警闩必须恰好置位一处");
+    }
 }//namespace
 
 int main()
@@ -2818,6 +2923,7 @@ int main()
     TestBufferRefsIntegrationContract();
     TestIndirectDrawUseContract();
     TestComputeUseContract();
+    TestModelIndirectUseContract();
 
     if (g_failed != 0)
     {
