@@ -1248,7 +1248,8 @@
         "rh4-buffer-family-indirect",
         "rh4-buffer-consumer-migration",
         "rh4-buffer-consumer-asset",
-        "rh4-buffer-consumer-audit"
+        "rh4-buffer-consumer-audit",
+        "cluster-bare-cb-migration"
       ]
     },
     {

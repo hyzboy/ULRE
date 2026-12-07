@@ -4873,3 +4873,47 @@ fail-open 为真。因此 `TestBoundedPumpHonoursProvenWatermark` 用 `owner = (
 - `rh7-*` 其余退休节点（material-runtime、material-data、custom、sampler、target、program、pass、font）
   与 `rh7-unpin-gate` 未开工；`RenderPass::DrainDeferredPipelines()`（`src\Vulkan\VKRenderPass.cpp:388`）
   的 8 个调用点是否都是真帧边界，仍待 `rh7-pass-retire` 核实。
+
+## 75. G1/G2 自检失败复盘与 `rh11-push-remotes` 推送边补全
+
+### 75.1 现象
+
+- `scripts/ci/test-resource-task-evidence.ps1` 首跑报 9 项：G2 通过（106 个声明 status 的节点与
+  105 个证据 task id 互不矛盾；目录下 `rh*.json` 共 111 份，按 task id 去重后为 105），
+  G1 结构性断言 3 项失败，另有 3 份真实样本
+  （`rh4-weakptr-fix`、`rh4-decouple-identity`、`rh4-buffer-access-contract`）失败。
+- 本节点的证据门 `check-resource-task-evidence.ps1 -Evidence scripts/ci/evidence/rh7-template-retire.json`
+  仍是 6/6 PASS，说明失败与 `rh7-template-retire` 的证据内容无关。
+
+### 75.2 样本失败是时序性的，不是证据损坏
+
+- 门禁把「证据引用的源文件」与 HEAD 逐一比对，任何未提交漂移即 FAIL；当时
+  `doc/resource-handle-r4-correction.md`（§74）与 `doc/resource-handle-task-graph.json`（标记 done）
+  正被修改，而 `rh4-weakptr-fix.json` 恰好引用了这两个文件。
+- `rh4-decouple-identity`、`rh4-buffer-access-contract` 自身没有漂移，只是沿前置链递归复核时被连带拒绝。
+- 结论：**先提交证据与文档，再跑 G1/G2**；提交后这 6 项自然消失（本轮已复现确认）。
+
+### 75.3 结构性失败是既有缺陷，源自 `eec683e39`
+
+- `Test-GraphIntegrity` 要求节点数、边数**精确相等**，且 `rh11-push-remotes` 依赖其余全部节点。
+- `cluster-bare-cb-migration` 是在 `[rh6-compute] M4 文档、证据与任务图收口`（`eec683e39`）中加入的，
+  只声明了 `rh6-compute` 前置，既没进 `rh11-push-remotes` 的前置清单，也没同步自检里的 131/520/130。
+- 所以 HEAD 的图（132 节点 / 521 边）早就与自检期望不一致，本节点只是第一个把它跑出来的。
+
+### 75.4 取舍：补边而不是放宽判据
+
+- 该不变量的原意是「最终推送节点覆盖全部已声明工作」，逐任务提交后的推送另有约定，不受该节点约束。
+- 采用方案：补 `cluster-bare-cb-migration → rh11-push-remotes`（判据更严，语义不变）。
+- 未采用：为「刻意阻塞的大基建节点」开豁免清单——那会削弱闭合门禁。
+- 改动范围：任务图 +1 边（132 节点 / 522 边，推送依赖 131）；自检期望同步为 132/522/131（含脚本头部说明）；
+  `doc/resource-handle-evidence-gate.md` 描述当前状态的计数改为 132/522、推送依赖 131、证据 111 份。
+- 历史条目（「两次拆分后任务图为 131 节点 / 520 边 / 推送依赖 130」与「不在权威任务图的 131 个节点内」）
+  是当时的快照，保留不回改。
+
+### 75.5 复检
+
+- 结构修复后重新执行节点门与全量自检：
+  `pwsh -NoProfile -File scripts/ci/check-resource-task-evidence.ps1 -Evidence scripts/ci/evidence/rh7-template-retire.json`
+  与 `pwsh -NoProfile -File scripts/ci/test-resource-task-evidence.ps1`（111 份证据逐个送门禁，耗时较长）。
+- 实测结果（本次结构修复提交后复跑）：节点门 6/6 PASS（exit 0）；全量自检 93 项全部通过（exit 0），日志无任何 FAIL 行，输出 `G1 132 节点 / 522 边 / 无环 / 推送依赖 131` 与 `G2 106 个 status 节点与 105 份证据互不矛盾`。
+  75.2 中 6 个「真实样本」时间性失败全部消失，验证了「先提交再送门禁」的顺序结论。
