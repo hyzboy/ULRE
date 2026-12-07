@@ -28,7 +28,8 @@ int main()
             && offsetof(PartHistoryVisibilityHeader,entity_capacity)==0u
             && offsetof(PartHistoryVisibilityHeader,overflow_words_offset)==12u
             && offsetof(PartHistoryVisibilityHeader,generation_offset)==16u
-            && offsetof(PartHistoryVisibilityHeader,overflow_words_per_entity)==24u,
+            && offsetof(PartHistoryVisibilityHeader,overflow_words_per_entity)==24u
+            && offsetof(PartHistoryVisibilityHeader,part_epoch_offset)==28u,
               "GPU history header fields must retain their byte layout")
      || !Check(PartHistoryVisibilityLayout::Calculate(4096u,16384u,layout),
               "standard entity and template-part capacities must produce a layout")
@@ -38,8 +39,9 @@ int main()
             && layout.fast_words_offset==32u
             && layout.overflow_words_offset==32800u
             && layout.generation_offset==8421408u
-            && layout.total_bytes==8437792u,
-               "per-entity fast/overflow bits and generations must have aligned non-overlapping ranges")
+            && layout.part_epoch_offset==8437792u
+            && layout.total_bytes==8454176u,
+               "per-entity fast/overflow bits, generations and epochs must have aligned non-overlapping ranges")
      || !Check(!PartHistoryVisibilityLayout::Calculate(0u,16384u,layout),
                "zero entity capacity must be rejected")
      || !Check(PartHistoryVisibilityBuffer::IsFastPartIndex(63u)
@@ -53,7 +55,16 @@ int main()
      || !Check(PartHistoryVisibilityBuffer::GenerationMatches(7u,7u)
             && !PartHistoryVisibilityBuffer::GenerationMatches(7u,8u)
             && !PartHistoryVisibilityBuffer::GenerationMatches(0u,0u),
-               "reused entity slots must not inherit history from another generation"))
+               "reused entity slots must not inherit history from another generation")
+     // rh5-cull-history：epoch 锚定区分"同一实体的模板换代"与"行号被新注册复用"的 ABA。
+     // 与 generation 不同，0 在这里是合法的 legacy/无模板上下文值 ⇒ 双侧同 0 必须放行；
+     // 任何不等（含旧行 epoch=3、实体槽位复用后模板 epoch=4）都必须判失配。
+     || !Check(PartHistoryVisibilityBuffer::PartEpochMatches(0u,0u)
+            && PartHistoryVisibilityBuffer::PartEpochMatches(7u,7u)
+            && !PartHistoryVisibilityBuffer::PartEpochMatches(7u,8u)
+            && !PartHistoryVisibilityBuffer::PartEpochMatches(3u,0u)
+            && !PartHistoryVisibilityBuffer::PartEpochMatches(0u,4u),
+               "part epochs must match strictly, with zero as a valid legacy epoch value"))
         return 1;
 
     PartHistoryFrameState state;

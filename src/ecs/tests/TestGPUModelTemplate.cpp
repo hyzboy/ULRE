@@ -186,6 +186,8 @@ namespace
               "ModelTemplateRow.local_bound_center_radius @48（16B 对齐）" },
             { offsetof(ssbo::ModelTemplateRow, local_bound_extents) == 64,
               "ModelTemplateRow.local_bound_extents @64" },
+            { offsetof(ssbo::ModelTemplateRow, template_generation) == 80,
+              "ModelTemplateRow.template_generation @80（rh5-cull-history R1，行戳盖写源）" },
 
             { offsetof(ssbo::ModelPartRow, local_matrix) == 0,
               "ModelPartRow.local_matrix @0（mat4 = 64B）" },
@@ -699,8 +701,8 @@ namespace
             const char       *why;
         } kCases[] =
         {
-            { &tpl_src,   "ModelTemplateRowData",    uint32_t(sizeof(ssbo::ModelTemplateRow)), 16u, 11u,
-              "ModelTemplateRowData 镜像字段总宽必须 == 128B 且字段数不变" },
+            { &tpl_src,   "ModelTemplateRowData",    uint32_t(sizeof(ssbo::ModelTemplateRow)), 16u, 12u,
+              "ModelTemplateRowData 镜像字段总宽必须 == 128B 且含 template_generation（rh5-cull-history R1）" },
             { &part_src,  "ModelPartRowData",        uint32_t(sizeof(ssbo::ModelPartRow)),    16u, 11u,
               "ModelPartRowData 镜像字段总宽必须 == 128B 且 meshlet_offset/count 取代尾部填充" },
             { &arena_src, "ModelExpansionArenaData", uint32_t(sizeof(ModelExpansionArena)),   16u, 16u,
