@@ -16,9 +16,10 @@
 //                                新发布必须按新行登记
 //   PL7  源码契约                GlobalSSBOBufferRegistry / RenderPass 注销点的
 //                                文本顺序（注销先于槽表失效、先于 Vk 对象销毁）
-//   PL8  真机有界探针            在真实 VkDevice 上把上述两个发布者跑一遍
-//                                「创建 → 使用 → 销毁 → 关闭」，并用上下文与设备的
-//                                正式 Close 协议给关闭顺序的运行证据
+//   PL8  真机有界探针            在真实 VkDevice 上把 SSBO/RenderPass 发布者跑一遍
+//                                「创建 → 使用 → 销毁 → 关闭」，§2b 再走完整材质链
+//                                建出存活管线验证 pipeline_slots 账本发布；用上下文
+//                                与设备的正式 Close 协议给关闭顺序的运行证据
 //
 // ModelAssetRegistry 已由 TestModelAssetOwnership 的 RL 用例覆盖（100 轮创建/销毁），
 // 此处不重复。
@@ -28,9 +29,12 @@
 //     守卫，PL8 证的是这条实现在真机上跑通且未留下悬空发布者；两者互补，缺一口径就漏。
 //   · PrimitiveAssetRegistry 的装配链需要绑定设备创建真实几何（含上传与在飞信号），
 //     本探针不跑帧循环、不等完成信号，故图元仍以源码契约 + 失败路径运行时检查为准。
-//   · RenderPass 只有管线（`pipeline_slots`）才在生产里发布；建管线需要真实
-//     ShaderProgram，本探针只覆盖「通道建/销 + 析构终态发布与注销」这一段，
-//     **不**覆盖带存活管线的通道。在飞 GPU 退休由 GPU 专项测试负责，此处不声称。
+//   · RenderPass 只有管线（`pipeline_slots`）才在生产里发布。PL8 §2 覆盖「通道
+//     建/销 + 析构终态发布与注销」；§2b（开发形态）走完整材质链（领域后端 + GLSL
+//     现编 + pass-profile 选择 → AcquireShaderProgram → CreatePipeline）在真机上
+//     建出存活管线，验证 pipeline_slots 身份/账本发布/跨通道隔离/释放收割。
+//     发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）无编译器，§2b 不编入，管线
+//     发布退回 PL7 源码契约。在飞 GPU 退休由 GPU 专项测试负责，此处不声称。
 //   · 无设备 / 无驱动（窗口/实例/设备任一环建不起来）⇒ 记 [SKIP] 并按验收口径
 //     **不算通过**；设备一旦就位，其后任何失败一律判红，不再折算成跳过。
 //   · 本探针要求「预设采样器注册晚于 `module_manager->SetGraphicsContext(this)`」：
@@ -54,7 +58,15 @@
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/module/RenderPassManager.h>
+#include <hgl/graph/module/ShaderProgramManager.h>
+#include <hgl/graph/geo/GeometryVertexFormat.h>
 #include <hgl/graph/ssbo/SSBOTypes.h>
+#include <hgl/common/RenderOptions.h>
+#include <hgl/mtl/MaterialResolver.h>
+#include <hgl/mtl/PipelineConfig.h>
+#include <hgl/ShaderCompilerAPI.h>
+#include <hgl/vk/VKRenderPass.h>
+#include <hgl/vk/VKRenderbufferInfo.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/io/FileInputStream.h>
@@ -74,6 +86,16 @@
 #include "TestVKValidationCount.h"
 
 #include <cstring>  // strstr：PL7 源码契约
+
+#if ULRE_ENABLE_SHADER_PROGRAM_BUILD
+namespace hgl::graph::mtl
+{
+    // 领域构建后端显式接线（定义在 ULRE.ShaderProgramBuild）。与 AppFramework 同款
+    // 前向声明：探针自行安装/复原，不依赖框架生命周期钩子。
+    void InstallDomainShaderBuildBackend();
+    void UninstallDomainShaderBuildBackend();
+}
+#endif
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -781,6 +803,160 @@ namespace
         ledger.RefreshAll();
         Check(0 == ledger.GetStalePublisherRetireCount() - base_stale,
               "PL8 通道析构的 Publish/Unpublish 序列不得留下失效租约");
+
+        // ── 2b. 真机管线：ShaderProgram → pipeline_slots 账本发布（C1）──────────
+        // 生产里唯一把管线登记进 pipeline_slots 并发布账本的入口是
+        // RenderPass::CreatePipeline(ShaderProgram*, config)。这里走完整材质链
+        // （领域后端 + GLSL 现编 + pass-profile 选择）在真机上建出一根管线，验证
+        // 身份/账本发布/跨通道隔离/释放收割，补齐 PL7 仅源码契约的管线缺口。
+        // 发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）无编译器，整段不编入。
+#if ULRE_ENABLE_SHADER_PROGRAM_BUILD
+        do
+        {
+            auto *spm = graphics->GetMaterialManager();
+            if (!spm)
+            {
+                Check(false, "PL8 设备已就位，ShaderProgramManager 必须就绪（失败即缺陷）");
+                break;
+            }
+
+            ShaderProgram *program     = nullptr;
+            RenderPass    *pass        = nullptr;
+            bool           compiler_up = false;
+            bool           backend_up  = false;
+
+            // 任一失败分支统一收尾：先通道（析构连带销毁其管线）→ 程序 → 后端 → 编译器。
+            auto cleanup = [&]()
+            {
+                if (pass)
+                {
+                    rpm->ReleaseRenderPass(rpm->HandleOf(pass));
+                    rpm->DrainDeferredDestroy();
+                    pass = nullptr;
+                }
+                if (program) { spm->Release(program); program = nullptr; }
+                if (backend_up) { mtl::UninstallDomainShaderBuildBackend(); backend_up = false; }
+                if (compiler_up) { CloseShaderCompiler(); compiler_up = false; }
+            };
+
+            // 编译器插件 + 领域后端：生产由 AppFramework 显式安装，
+            // GraphicsContext::Initialize 不装，探针必须自己接线（cwd=仓库根）。
+            compiler_up = InitShaderCompiler();
+            if (!Check(compiler_up, "PL8 GLSLCompiler 插件必须可加载（失败即缺陷，不算环境跳过）"))
+            {
+                cleanup();
+                break;
+            }
+            mtl::InstallDomainShaderBuildBackend();
+            backend_up = true;
+
+            // 最小零资源配方：UnlitSolid 纯色。领域契约编译期内建（MaterialDomain.cpp
+            // constexpr 表），无需挂载 ShaderLibrary 包裹即可解析；GLSL 发射读物理根。
+            mtl::MaterialRecipe recipe;
+            recipe.domain = mtl::MaterialDomain::UnlitSolid;
+            mtl::NormalizeRecipe(recipe);
+
+            const GeometryVertexFormat gvf = GetStandardGeometryVertexFormat();
+
+            mtl::MaterialBuildRequest request;
+            request.recipe                 = recipe;
+            request.primitive_type         = PrimitiveType::Triangles;
+            request.geometry_vertex_format = &gvf;
+            request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
+
+            mtl::ResolvedMaterial definition{};
+            if (!Check(mtl::ResolveMaterialFromRecipe(recipe, definition),
+                       "PL8 UnlitSolid 配方必须可解析（领域契约编译期内建，失败即缺陷）"))
+            {
+                cleanup();
+                break;
+            }
+            // pass-profile 必须由调用方预选：AcquireShaderProgram 内部
+            // ResolveRuntimePassProfileRequest 拒绝 profile_id==Unknown。
+            if (!Check(SelectCurrentScenePassProfileRequest(definition, request, request.render_template_request),
+                       "PL8 ForwardColor pass-profile 选择必须成功（失败即缺陷）"))
+            {
+                cleanup();
+                break;
+            }
+
+            program = spm->AcquireShaderProgram(request);
+            if (!Check(program != nullptr,
+                       "PL8 真机必须能现编出 UnlitSolid ShaderProgram（失败即缺陷）"))
+            {
+                cleanup();
+                break;
+            }
+
+            const int publishers_before_pass = ledger.GetPublisherCount();
+
+            // ForwardColor 需颜色附件：1 color(R8G8B8A8) + depth(D32)。
+            RenderbufferInfo rbi(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_D32_SFLOAT);
+            pass = rpm->AcquireRenderPass(&rbi);
+            if (!Check(pass != nullptr,
+                       "PL8 真机必须能建 R8G8B8A8+D32 颜色通道（失败即缺陷）"))
+            {
+                cleanup();
+                break;
+            }
+
+            mtl::MaterialPipelineConfig config;
+            Pipeline *pipeline = pass->CreatePipeline(program, config);
+            if (!Check(pipeline != nullptr,
+                       "PL8 真机必须能由 ShaderProgram 建出管线（失败即缺陷）"))
+            {
+                cleanup();
+                break;
+            }
+
+            // 身份 + 账本发布（生产入口，非手工喂数）。
+            const PipelineHandle ph = pass->HandleOfPipeline(pipeline);
+            Check(ph.IsValid() && pass->ResolvePipeline(ph) == pipeline,
+                  "PL8 真机管线必须有存活身份且可解析回原指针");
+            Check(1 == pass->GetPipelineLiveCount(),
+                  "PL8 真机通道管线存活数必须为 1");
+            Check(pass->IsPipelineCurrent(ph, pipeline),
+                  "PL8 真机管线 IsPipelineCurrent 必须命中");
+
+            ledger.RefreshAll();
+            const auto pipe_view = ledger.Get(ResourceKind::Pipeline);
+            Check(ResourceKind::Pipeline == pipe_view.kind && pipe_view.live >= 1,
+                  "PL8 真机管线必须在账本留下存活 Pipeline 发布者行");
+            Check(ledger.GetPublisherCount() > publishers_before_pass,
+                  "PL8 真机通道（pipeline_slots）发布后发布者计数必须上升");
+
+            // 跨通道身份隔离（defect-5 真机口径）：它通道查同一管线指针必须无身份。
+            RenderPass *other = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+            if (other)
+            {
+                Check(!other->HandleOfPipeline(pipeline).IsValid(),
+                      "PL8 跨通道 HandleOfPipeline 必须隔离（它通道管线无身份）");
+                rpm->ReleaseRenderPass(rpm->HandleOf(other));
+                rpm->DrainDeferredDestroy();
+            }
+
+            // 释放 ⇒ 身份失效 ⇒ 收割 ⇒ 账本归零。
+            Check(pass->ReleasePipeline(ph), "PL8 真机管线释放必须被受理");
+            Check(pass->ResolvePipeline(ph) == nullptr,
+                  "PL8 管线身份必须在释放后解析不到（代际失效）");
+            pass->DrainDeferredPipelines();
+            Check(0 == pass->GetPipelineLiveCount(),
+                  "PL8 收割后通道管线存活数必须归零");
+            ledger.RefreshAll();
+            Check(0 == ledger.Get(ResourceKind::Pipeline).live,
+                  "PL8 管线释放收割后账本 Pipeline 存活数必须归零");
+
+            // 归还程序 + 通道 + 后端 + 编译器，恢复 §2b 前的发布者水平。
+            // 注意：此时 GraphicsContext 仍存活，其管理器槽表发布者本就在
+            // base_publishers（建上下文之前的快照）之上，故以 §2b 前水平为基线。
+            cleanup();
+            ledger.RefreshAll();
+            Check(publishers_before_pass == ledger.GetPublisherCount(),
+                  "PL8 真机管线全生命周期结束后发布者必须回到 §2b 前水平");
+            Check(0 == ledger.GetStalePublisherRetireCount() - base_stale,
+                  "PL8 真机管线生命周期不得留下失效租约");
+        } while (false);
+#endif
 
         // ── 3. 关闭：注销必须先于槽表/设备对象死亡 ─────────────────────────
         Check(close_terminal(), "PL8 上下文必须关闭到终态");
