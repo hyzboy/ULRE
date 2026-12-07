@@ -31,15 +31,14 @@
 //   · RenderPass 只有管线（`pipeline_slots`）才在生产里发布；建管线需要真实
 //     ShaderProgram，本探针只覆盖「通道建/销 + 析构终态发布与注销」这一段，
 //     **不**覆盖带存活管线的通道。在飞 GPU 退休由 GPU 专项测试负责，此处不声称。
-//   · 无设备 / 无驱动 / 池建不起来 ⇒ 记 [SKIP] 并按验收口径**不算通过**。
+//   · 无设备 / 无驱动（窗口/实例/设备任一环建不起来）⇒ 记 [SKIP] 并按验收口径
+//     **不算通过**；设备一旦就位，其后任何失败一律判红，不再折算成跳过。
 //   · 本探针要求「预设采样器注册晚于 `module_manager->SetGraphicsContext(this)`」：
 //     在此之前 SamplerManager 取不到设备，`CreateSampler` 必然失败并让
 //     `GraphicsContext::Initialize()` 直接返回 false，整段真机验证无从谈起。
-//   · 真机残留（与遥测口径无关，仅记录）：设备正式 `Close()` 已达
-//     `status=Closed`，但随后 `delete device` 仍报 4 个存活对象
-//     （`SSBO:GlobalAddressesTable` / `SSBO:AmbientEnvUBO:default` 及其显存）。
-//     这两个 SSBO 既不在上下文的 DestroyDependents 里销毁，也不在设备退休阶段
-//     被收走，属既有资源树缺口；本测试不据此判定失败，留待专项处理。
+//   · 真机残留现为硬判据：设备正式 `Close()` 到终态后 `GetTrackedObjectCount()`
+//     必须为 0（此前 4 个 SSBO 残留已由 rh-p2-1 关闭修复堵上）；验证层错误
+//     由注入计数器计数，全程必须为 0。
 //
 // 运行要求：工作目录为仓库根（PL4 的 builtin 解析读 res/geo/presets/，
 // PL7 读生产源码），ctest 注册已提供 WORKING_DIRECTORY。PL8 需要可用的
@@ -72,6 +71,8 @@
 #include <hgl/vk/VKInstance.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 
+#include "TestVKValidationCount.h"
+
 #include <cstring>  // strstr：PL7 源码契约
 
 using namespace hgl;
@@ -83,7 +84,7 @@ namespace
     int g_passed = 0;
     int g_skipped = 0;
 
-    // PL8 专用：环境拿不到设备/驱动/池时记跳过，绝不折算成通过。
+    // PL8 专用：环境拿不到设备/驱动时记跳过，绝不折算成通过；设备就位后失败一律判红。
     void Skip(const char *reason)
     {
         ++g_skipped;
@@ -597,12 +598,16 @@ namespace
     //      的另一个方向。
     //
     // 覆盖不到的（见文件头限制记录）：带存活管线的 RenderPass、真机在飞 GPU 退休。
-    // 拿不到设备/池 ⇒ [SKIP]，按验收口径不算通过。
+    // 拿不到设备 ⇒ [SKIP]，按验收口径不算通过；设备就位后任何失败一律判红。
     struct DeviceProbe
     {
         Window         *win    = nullptr;
         VulkanInstance *inst   = nullptr;
         VulkanDevice   *device = nullptr;
+
+        vk_validation_test::ValidationCountOut *validation = nullptr;
+        uint32_t validation_errors       = 0;
+        size_t   device_residual_objects = 0;
 
         bool Setup()
         {
@@ -618,9 +623,14 @@ namespace
 
             InitVulkanInstanceProperties();
 
-            inst = CreateInstance(U8_TEXT("TelemetryDeviceProbe"), nullptr, &cili);
+            validation = new vk_validation_test::ValidationCountOut;
+            inst = CreateInstance(U8_TEXT("TelemetryDeviceProbe"), validation, &cili);
             if (!inst)
+            {
+                delete validation;   // CreateInstance 失败时不接管所有权
+                validation = nullptr;
                 return false;
+            }
 
             device = CreateRenderDevice(inst, win, nullptr);
             return device != nullptr;
@@ -639,11 +649,15 @@ namespace
                 // 会绕过 Close，真机关闭路径上的退休/注销顺序就只剩源码契约而没有证据。
                 const DeviceCloseReport report = device->Close(DeviceClosePolicy::Default());
                 device_close_terminal = report.IsTerminalSuccess();
+                device_residual_objects = device->GetTrackedObjectCount();
                 GLogInfo(u8"[PL8] 设备关闭报告：%s", report.ToString().c_str());
 
                 delete device;
                 device = nullptr;
             }
+
+            // validation 归实例所有，销毁实例前取快照（含关闭路径的错误）。
+            if (validation) validation_errors = validation->TotalErrors();
 
             if (inst) { delete inst; inst = nullptr; }
             if (win)  { delete win;  win  = nullptr; }
@@ -675,7 +689,8 @@ namespace
 
         auto close_terminal = [&graphics]() -> bool
         {
-            // Blocked 不算终态，重试几次再判定；仍未终态则丢弃所有权。
+            // Blocked 不算终态，重试几次再判定；仍未终态则丢弃所有权（避免 fail-fast
+            // abort），调用方必须 Check 返回值判红 —— 泄漏不折算成通过。
             for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
                 graphics->Close();
 
@@ -691,9 +706,9 @@ namespace
 
         if (!graphics->Initialize())
         {
-            close_terminal();
+            Check(false, "PL8 设备已就位，GraphicsContext::Initialize() 必须完成（失败即缺陷，不算环境跳过）");
+            Check(close_terminal(), "PL8 上下文必须关闭到终态（Initialize 失败退出路径）");
             probe.Teardown();
-            Skip("GraphicsContext::Initialize() 未完成，真机生命周期未验证");
             return;
         }
 
@@ -702,9 +717,9 @@ namespace
 
         if (!ssbo || !ssbo->IsInitialized() || !rpm)
         {
-            close_terminal();
+            Check(false, "PL8 设备已就位，GlobalSSBO 行池与 RenderPassManager 必须就绪（失败即缺陷，不算环境跳过）");
+            Check(close_terminal(), "PL8 上下文必须关闭到终态（池未就绪退出路径）");
             probe.Teardown();
-            Skip("GlobalSSBO 行池或 RenderPassManager 未在真机就位，未验证");
             return;
         }
 
@@ -712,9 +727,9 @@ namespace
         const uint32_t template_row = ssbo->Acquire(GlobalSSBOType::ModelTemplatePool);
         if (template_row == ActiveRowPool::InvalidRowID)
         {
-            close_terminal();
+            Check(false, "PL8 设备池已初始化，ModelTemplate 行申请必须成功（失败即缺陷，不算环境跳过）");
+            Check(close_terminal(), "PL8 上下文必须关闭到终态（行申请失败退出路径）");
             probe.Teardown();
-            Skip("真实 ModelTemplate 行申请失败（设备池未就绪），未验证");
             return;
         }
 
@@ -747,9 +762,9 @@ namespace
         RenderPass *rp = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
         if (!rp)
         {
-            close_terminal();
+            Check(false, "PL8 真实设备必须能建 D32_SFLOAT depth-only 通道（失败即缺陷，不算环境跳过）");
+            Check(close_terminal(), "PL8 上下文必须关闭到终态（通道创建失败退出路径）");
             probe.Teardown();
-            Skip("真实 depth-only 通道创建失败（驱动/格式不支持），未验证");
             return;
         }
 
@@ -781,6 +796,10 @@ namespace
 
         probe.Teardown();
         Check(probe.device_close_terminal, "PL8 真机设备必须经正式 Close 到达终态");
+        Check(probe.device_residual_objects == 0,
+              "PL8 设备 Close 后追踪对象数必须为 0（不得残留存活 Vk 对象）");
+        Check(probe.validation_errors == 0u,
+              "PL8 0 Validation Error：验证层全程（含关闭路径）不得报任何错误");
     }
 }//namespace
 
