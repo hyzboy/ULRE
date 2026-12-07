@@ -678,7 +678,8 @@
         "rh3-recording-uses",
         "rh4-batches-keys",
         "rh5-material-runtime"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh6-model-indirect",

@@ -1,0 +1,163 @@
+{
+  "task": "rh6-main-draw",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "737d4ebabd0dc9ea8cbd2ce9ff3b9af8363af055",
+  "prerequisites": [
+    { "id": "rh3-evidence-reserve", "status": "done", "evidence": "scripts/ci/evidence/rh3-evidence-reserve.json" },
+    { "id": "rh3-recording-uses", "status": "done", "evidence": "scripts/ci/evidence/rh3-recording-uses.json" },
+    { "id": "rh4-batches-keys", "status": "done", "evidence": "scripts/ci/evidence/rh4-batches-keys.json" },
+    { "id": "rh5-material-runtime", "status": "done", "evidence": "scripts/ci/evidence/rh5-material-runtime.json" }
+  ],
+  "acceptance": [
+    {
+      "item": "MD-A 生产下发点登记 ICB 读用途：main draw 每次下发间接网格任务前，把 IndirectCommandBuffer 以 Read 用途登记进当前命令单元用途集合",
+      "evidence": "提交 87d8ab6bf 在 PipelineMaterialRenderer::ProcIndirectRender 下发点调用 RecordIndirectDrawUse（src/ecs/support/pipeline/PipelineMaterialRenderer.cpp:162-169），登记返回值只用于 log-once 证据；TestBufferHandleLifecycle 的 BO-32 源码钉（16 项）核对下发点确实存在该调用且登记失败不产生跳过绘制的分支。",
+      "status": "met"
+    },
+    {
+      "item": "MD-B 句柄入口与身份入口共用同一「身份 → 用途」实现，不存在两套登记语义",
+      "evidence": "提交 737d4eba 把入口拆为两层：RecordIndirectDrawUse(cmd, BufferManager*, BufferHandle) 只做 BorrowIndirectBuffer 借用（失败报 indirect-draw-icb-borrow-failed）后委托 RecordIndirectDrawUse(cmd, const BufferOwner*)；后者才做状态门与 cmd->RecordResourceUse(owner->GetResourceKey(), Read, lease)。真机用例走身份入口，CPU 用例走句柄入口，同一断言口径成立。",
+      "status": "met"
+    },
+    {
+      "item": "MD-C 参数与状态门 fail-closed：cmd/owner 为空、集合非 Recording 一律如实拒绝，不猜完成也不替调用方丢弃旧用途",
+      "evidence": "TestMainDrawUsesGPU::PhaseArgAndStateGate 真机断言：cmd==nullptr → Invalid/indirect-draw-cmd-null；owner==nullptr → Invalid/indirect-draw-icb-owner-null；集合处于 Submitted 时登记 → Rejected 且 reason 为 ResourceUseSetStateName 给出的状态名（不是静默成功），登记后 GetReport().uses_active 未增加。",
+      "status": "met"
+    },
+    {
+      "item": "MD-D 同键同用途去重、跨键独立、集合上限拒绝，登记语义与 rh3-recording-uses 一致",
+      "evidence": "TestMainDrawUsesGPU::PhaseRegisterAndDedupe 断言：同一 ICB 键 + Read 重复登记合并为一条用途（uses_active 不增长、uses_acquired 计入命中），不同键各自独立计数；填满 kResourceUseSetMaxUses=48 槽位后再登记返回 Rejected 且 uses_rejected 递增、已有用途不被覆盖。",
+      "status": "met"
+    },
+    {
+      "item": "MD-E 提交-证明-收敛闭环按 resubmittable 口径钉死：证明到达后可重提交命令单元保活，所有者确认 reset 后才清零",
+      "evidence": "TestMainDrawUsesGPU::PhaseSubmitAndConverge 三轮「登记-提交-证明-读回」：WaitProven + ReportCompletion(Complete) 后 GetReport() 满足 submits_proven>=1、submits_live==0、uses_active>=1（引擎 VKResourceUseSet.cpp:320-334 SettleCompletionLocked 对 resubmittable==true 提前返回不释放用途），QueryUse 仍命中、GetState()==Submitted；随后 RenderCmdBuffer::ConfirmUseReset(\"bench-converge\") 返回 Ok()，此时 uses_active==0、键不再命中、GetReport().Clean() 为真。",
+      "status": "met"
+    },
+    {
+      "item": "MD-F 退休闸门可依赖的「完成即自动收敛」口径在一次性命令单元上成立，无需所有者额外确认",
+      "evidence": "TestMainDrawUsesGPU::PhaseOneShotConverge：CreateRenderCommandBuffer 后在 Begin() 之前 SetUseResubmittable(false)，登记 ICB 读用途 → FillBuffer 写魔数 → TransferWriteBarrier → End → SubmitDetailed → WaitProven → ReportCompletion(Complete)；断言 uses_active==0、submits_live==0、GetReport().Clean()、GetState()==Retired 且 QueryUse 不再命中（全程未调用 ConfirmUseReset）；随后读回缓冲区内容与写入魔数逐字节一致，证明用途确已随该提交收敛。",
+      "status": "met"
+    },
+    {
+      "item": "MD-G 在飞提交不可被 reset 抹掉：确认被拒时不得静默释放用途，证明到达后才收敛",
+      "evidence": "TestMainDrawUsesGPU::PhaseInFlightKeepsUses：提交后不回报完成，cmd->ConfirmUseReset(\"bench-in-flight\") 返回 Rejected 且 reason==\"in-flight-submission\"（VKResourceUseSet.cpp:1210-1246 拒绝序列），且被拒后 uses_active 保持不变（无静默释放）；WaitProven + ReportCompletion(Complete) 后仍保活（resubmittable 口径），最后 ConfirmUseReset(\"bench-in-flight-done\") 返回 Ok() 且 GetReport().Clean()。",
+      "status": "met"
+    },
+    {
+      "item": "MD-H 收尾硬判据：真实设备、校验层零错误、双构建目录双配置全绿，且既有回归无新增失败",
+      "evidence": "ctest -V 输出显示 PhysicalDevice[AMD Radeon RX 6700 XT v1.4] 且 VK_LAYER_KHRONOS_validation 已插入设备；末行「=== TestMainDrawUsesGPU: 154 项全部通过（真实设备） ===」，EXIT=0，无 validation 错误报告。build 与 build-bridge 各 Debug/Release 四组 ctest（TestMainDrawUsesGPU / TestBufferHandleLifecycle / TestBufferTransferCapGPU）全 Passed，TestBufferHandleLifecycle 末行「591 项全部通过」，TestBufferTransferCapGPU 作为受影响邻近回归无失败。",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestMainDrawUsesGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 154 项断言全通过；-V 日志显示校验层插入、3 轮登记-提交-证明-读回闭环 + 一次性命令单元自动收敛 + 在飞 reset 被拒"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestMainDrawUsesGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Release 真机同一断言集 154/154 通过，EXIT=0"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMainDrawUsesGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "bridge 配置（编译期宏不同）真机直跑末行「=== TestMainDrawUsesGPU: 154 项全部通过（真实设备） ===」，EXIT=0"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestMainDrawUsesGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "bridge Release 真机通过，公共头 inc/hgl/ecs/support/pipeline/PipelineMaterialRenderer.h 改动双配置验证"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "CPU 用例 591 项全通过，含新增 BO-32 源码钉 16 项（三层入口、下发点调用、登记失败不跳过绘制）"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release 同一断言集 591/591 通过"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge Debug 配置 CPU 回归通过"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge Release 配置 CPU 回归通过"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferTransferCapGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归（transfer 上限与写屏障路径，本用例复用其 TransferWriteBarrier 语义）无新增失败"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferTransferCapGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "bridge Release 补建目标后同一回归通过"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/support/pipeline/PipelineMaterialRenderer.h",
+    "src/ecs/support/pipeline/PipelineMaterialRenderer.cpp",
+    "src/ecs/tests/TestMainDrawUsesGPU.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "deliverables": [
+    "PipelineMaterialRenderer::RecordIndirectDrawUse 两层入口：句柄借用层（生产下发点使用）与 BufferOwner 身份层（可脱离 BufferManager/GraphicsContext 真机验证），两层共享同一段「身份 → 用途」逻辑",
+    "TestMainDrawUsesGPU：真实设备 + Khronos 校验层的 main-draw ICB 读用途生命周期用例，5 相位 154 项断言（参数与状态门、登记去重与 48 槽上限、resubmittable 保活收敛、在飞 reset 被拒、一次性命令单元自动收敛）",
+    "TestBufferHandleLifecycle 新增 BO-32 源码钉 TestIndirectDrawUseContract（16 项）：钉住三层入口签名、生产下发点调用、登记失败只使证据缺失而不跳过绘制",
+    "src/ecs/CMakeLists.txt 双段注册：add_ecs_test(TestMainDrawUsesGPU) 与 GPU 属性块（LABELS ecs;render;gpu;buffer;indirect、TIMEOUT 180、RUN_SERIAL TRUE、WORKING_DIRECTORY 仓库根）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestMainDrawUsesGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T21:52:26",
+    "notes": "提交 737d4ebabd 之后验证：cmake --build build --config Release --target TestMainDrawUsesGPU 与 --target TestBufferHandleLifecycle、--target TestBufferTransferCapGPU 均 EXIT=0；cmake --build build-bridge --config Debug --target TestMainDrawUsesGPU 与 cmake --build build-bridge --config Release --target TestBufferTransferCapGPU 均 EXIT=0。GPU 用例须以仓库根为工作目录（ctest WORKING_DIRECTORY 已设为 CMAKE_SOURCE_DIR）"
+  },
+  "notes": "关键语义（本轮真机钉住，非缺陷）：VulkanCmdBuffer::use_resubmittable 默认 true，SettleCompletionLocked 对此类命令单元「完成后保活，直到所有者确认 reset/discard」，因此「证明即释放」只在一次性命令单元（Begin() 之前 SetUseResubmittable(false)）成立——退休闸门要依赖的正是这一口径，本轮已用 PhaseOneShotConverge 直接钉住。ConfirmReset 仅在无在飞提交时成功（否则 Rejected/in-flight-submission），成功即 state=Reset；Begin() 内部先 ConfirmUseReset(\"cmd-begin\")，故台架可每轮末尾手动 reset 后复用同一命令缓冲。诚实边界：本用例不执行 vkCmdDrawMeshTasksIndirectEXT 本身（需完整 mesh 管线与渲染目标，属 GPUModelChessboardStress 等既有用例覆盖范围），本节点验收对象是「ICB 作为读用途进入命令单元、并随提交证据收敛」；BufferHandle → BorrowIndirectBuffer 一段未在真机覆盖（BufferManager 构造函数 private 且仅 friend GraphModuleManager，台架取不到真实例），由既有 Indirect 类型守卫测试、BO-26/BO-32 源码钉与两层入口共享同一身份实现这三点代偿。下一节点 rh6-compute 承接计算管线对 ICB/SSBO 的用途登记。"
+}
