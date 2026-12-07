@@ -238,6 +238,7 @@ bool SelectCurrentScenePassProfileRequest(
 }
 
 GRAPH_MODULE_CONSTRUCT(ShaderProgramManager)
+    , compute_pipeline_retire_ring_(compute_pipeline_slots, compute_pipeline_retirement_, false)
 {
     // compute 管线身份表：独立注册域 ⇒ 管理器重建后旧句柄必然解析失败，
     // 不会在同址新表里静默命中另一条管线（rh4-compute-pipeline）。
@@ -580,9 +581,36 @@ void ShaderProgramManager::DrainDeferredComputePipelines()
 {
     ValueArray<ComputePipeline *> pending;
     compute_pipeline_slots.TakePendingReleased(pending);
-
     for (int i = 0; i < pending.GetCount(); ++i)
         delete pending[i];
+}
+
+bool ShaderProgramManager::RetireComputePipeline(const ComputePipelineHandle handle,
+                                                 const GpuSubmissionToken &token,
+                                                 const char *reason)
+{
+    // fail-closed：无身份或有活动 CPU 借用一律拒绝。CPU 借用的延迟收割归
+    // ReleaseComputePipeline/DrainDeferredComputePipelines 独占；本环只处理无借用的
+    // GPU 在飞退役，故环等待表恒空，PumpEnqueued 无需（也不得）关联借用归还。
+    if (!handle.IsValid() || compute_pipeline_slots.BorrowCountOf(handle) > 0)
+        return false;
+
+    using ComputeRing = ResourceRetirementRing<PipelineTag, ComputePipeline>;
+    const ComputeRing::RetireResult result =
+        compute_pipeline_retire_ring_.RetireDetailed(handle, token, reason);
+
+    if (result != ComputeRing::RetireResult::Retired &&
+        result != ComputeRing::RetireResult::RetiredPendingUses)
+        return false;
+
+    // 身份已失效。compute 管线无独立 list/memo（身份与载荷全归槽表），环退休即完成
+    // 移交；物理销毁由退役队列在凭据证明完成后执行，这里绝不 delete。
+    return true;
+}
+
+int ShaderProgramManager::PumpComputePipelineRetirement(const SubmissionCompletionOracle *oracle)
+{
+    return compute_pipeline_retire_ring_.PumpEnqueued(oracle);
 }
 
 ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiString &name,

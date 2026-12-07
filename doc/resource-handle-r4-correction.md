@@ -4270,3 +4270,80 @@ bindless 槽 S，真实纹理 T 经上传完成回调 `UpdateTextureHandle(S, T)
 | 真机回归 | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$` | 1/1 通过（PL8 真机管线段，ReleasePipeline/DrainDeferredPipelines 语义不变） |
 | 政策门禁 | ulre-policy-guard 扫描改动生产文件 | 无禁用日志、无手写哈希 |
 | 四配置矩阵 | `run-evidence-matrix.ps1 -Dirs build,build-bridge -Configs Debug,Release`（顺序执行） | 12/12 通过、FAIL=0 WARN=0；公共头改动经 build-bridge Debug+Release 双配置验证（含 6 条 bridge 测试证据），证据门禁 RESULT: PASS |
+
+## 69. rh7-compute-retire：计算管线 GPU 在飞保活退役环
+
+### 69.1 目标与机制
+
+compute 管线归 `ShaderProgramManager`（**不是** `ComputePass`）。`rh4-compute-pipeline`
+只解决了「CPU 借用归还」的推迟收割（`ReleaseComputePipeline` /
+`DrainDeferredComputePipelines`）。GPU 仍在引用管线时若物理销毁 `VkPipeline` 即 UAF。
+本步把已在图形侧（§68）验证的退役环（`ResourceRetirementRing` +
+`DeferredRetirementQueue`）装配到 `ShaderProgramManager`：句柄当场失效，物理
+`ComputePipeline` 包装的销毁推迟到 `GpuSubmissionToken` 所指提交被预言机证明
+`Complete`（`Pending`/`Unknown`/无预言机一律保留，fail-closed）。
+
+### 69.2 改动
+
+`inc/hgl/graph/module/ShaderProgramManager.h` /
+`src/SceneGraph/module/ShaderProgramManager.cpp`（additive，不改既有签名/行为）：
+
+- 新增 `#include<hgl/vk/ResourceRetirementRing.h>`（链式带入
+  `DeferredRetirementQueue` / `GpuSubmissionToken` / `SubmissionCompletionOracle`）。
+- 新增成员 `DeferredRetirementQueue compute_pipeline_retirement_;` 与
+  `ResourceRetirementRing<PipelineTag,ComputePipeline> compute_pipeline_retire_ring_;`
+  （声明序在 `compute_pipeline_slots` 之后 ⇒ 析构时环先于槽表销毁）。ctor 在
+  `GRAPH_MODULE_CONSTRUCT` 之后追加初始化项，以 `cpu_only=false` 装配环。
+- 新增 `RetireComputePipeline(handle, token, reason)`：无身份或**有活动 CPU 借用**
+  一律拒绝；受理后经环的预留→提交事务，身份立即失效，**绝不 `delete`**。compute
+  管线**无独立 `list`/`memo`**（身份与载荷全归槽表），环退休即完成移交，无需旁表摘除
+  （较图形侧更简）。
+- 新增 `PumpComputePipelineRetirement(oracle)`（走 `PumpEnqueued`）、
+  `PendingComputePipelineRetirementCount()`、`GetComputePipelineRetirementStats()`。
+- `ReleaseComputePipeline` / `DestroyComputePipeline` / `DrainDeferredComputePipelines` /
+  `Release()` / `BuildComputePipeline` **一字未改**。
+- **不引入遥测 `Publish`**：`ShaderProgramManager` 既有 compute 路径零遥测调用，保持
+  一致；环内部 `Ledger` 自行记账销毁计量，不受影响。
+- `ResourceRetirementRing.h` **不改**（`PumpEnqueued` 已由 §68 提供）。
+
+### 69.3 双向收割冲突与隔离
+
+同 §68.3：compute 侧 `DrainDeferredComputePipelines` 用 `TakePendingReleased` 独占
+收割 CPU 推迟载荷；环若走 `Pump`→`AssociateDeferredReleases` 会吞下整个槽表
+`pending_released` 并对无匹配等待项的载荷只 `++orphan_kept` ⇒ 永久泄漏。故
+`PumpComputePipelineRetirement` **必须走 `PumpEnqueued`**。CP-3b 钉死此隔离。
+
+### 69.4 借用即拒的非对称性
+
+同 §68.4：`RetireComputePipeline` 前置拒绝 CPU 借用（`BorrowCountOf>0`），与
+`DestroyComputePipeline` 同口径。借用的延迟收割归
+`ReleaseComputePipeline`/`DrainDeferredComputePipelines` 独占，本环只处理无借用的
+GPU 在飞退役，故环等待表恒空，`PumpEnqueued` 无需（也不得）关联借用归还。调用方
+应在归还借用后重试。
+
+### 69.5 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 生产调用者 | rh7-pass-retire | 全仓 `RetireComputePipeline`/`PumpComputePipelineRetirement` **零生产调用**，与 `RetirePipeline`/`RetireIBO` 同口径（造机制不接线）；token 从提交路径传出归 rh7-pass-retire |
+| 域 policy | 语义债 | 域仍声明 `CpuOnly`；环以 `cpu_only=false` 装配 ⇒ `RetireCpuOnly` 首行即拒，`CpuOnly` 域**不授予免票据捷径**，无 UAF |
+| 通道关闭前排空 | rh7-pass-retire | 关闭通道前应泵至 `PendingComputePipelineRetirementCount()==0`，否则队列 fail-closed 泄漏 |
+| GPU 用途登记键面 | 大基建（不做） | 给 `Pipeline` 加 `ResourceKey`/改用途集合键面属大基建红线，本步不触 |
+
+### 69.6 验收用例（CP-3 新增）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| CP-3 契约 | 管理器持有退役队列与环；暴露带凭据退役入口与泵入口；`RetireComputePipeline` 有 CPU 借用必拒、经环 `RetireDetailed` 受理；泵走 `PumpEnqueued`、**不得**走 `.Pump(`；保留 `ReleaseComputePipeline`/`DrainDeferredComputePipelines` 声明 |
+| CP-3 行为 3a | 无凭据拒绝（一字未改、不留记录）→ 有凭据受理入队（身份立即失效、不销毁）→ Unknown/Pending/无预言机保留 → Complete 恰好销毁一次 → 再泵不二次销毁 |
+| CP-3 行为 3b | 收割隔离：`PumpEnqueued` 只释放已入队 GPU 载荷，CPU 推迟载荷仍在槽表（`PendingReleaseCount` 不变）、环等待表恒空、`orphan_kept==0`；独立收割仍能取到并销毁 CPU 载荷 |
+
+### 69.7 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 归属单测 | `ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$` | 1/1 通过（CP-1/CP-2/CP-3，含 3a/3b 行为）；红证 EXIT=4（7 条 phase 3 失败）→ 绿证 EXIT=0 |
+| 图形回归 | `ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$` | 1/1 通过（RP-1..RP-10，共享环头未破） |
+| buffer 回归 | `ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$` | 1/1 通过（CG 32 钉 + BO-13） |
+| 真机回归 | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$` | 1/1 通过（PL8 真机管线段，语义不变） |
+| 政策门禁 | ulre-policy-guard 扫描改动文件 | 无禁用 std::string、无禁用日志 |

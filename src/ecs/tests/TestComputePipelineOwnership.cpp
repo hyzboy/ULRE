@@ -10,12 +10,15 @@
 //   CP-2 契约：管理器持有独立域的身份表；创建失败回滚；Release 走原子关闭+移交；
 //        Destroy 借用中整体拒绝；Release() 在销毁 ShaderModule/layout 之前回收管线；
 //        消费者不再 delete（GPUCullSystem / ClusterCutProbe / ClusterWorkItemGen）
+//   CP-3 契约+行为（rh7-compute-retire）：GPU 在飞保活退役环；借用即拒；无票据拒绝；
+//        PumpEnqueued 只释放已入队载荷，绝不吞 ReleaseComputePipeline 的借用推迟载荷。
 //
 // 运行：`TestComputePipelineOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/io/FileInputStream.h>
@@ -25,6 +28,7 @@
 namespace
 {
     using namespace hgl;
+    using namespace hgl::graph;
 
     int g_failed = 0;
     int g_passed = 0;
@@ -182,6 +186,148 @@ namespace
                                "delete pipeline_"),
               "CP-2 ClusterWorkItemGen 不得 delete 管线（只断引用）");
     }
+
+    // ── CP-3 GPU 在飞保活退役契约（rh7-compute-retire） ──────────────────
+    void TestComputeRetirementContract(const AnsiString &hdr, const AnsiString &cpp)
+    {
+        Check(strstr(hdr.c_str(), "DeferredRetirementQueue compute_pipeline_retirement_;") != nullptr,
+              "CP-3 管理器持有 compute 退役队列");
+        Check(strstr(hdr.c_str(), "ResourceRetirementRing<PipelineTag, ComputePipeline> compute_pipeline_retire_ring_;") != nullptr,
+              "CP-3 管理器持有 compute 退役环");
+        Check(strstr(hdr.c_str(), "bool RetireComputePipeline(const ComputePipelineHandle handle, const GpuSubmissionToken &token,") != nullptr,
+              "CP-3 暴露 GPU 在飞退役入口");
+        Check(strstr(hdr.c_str(), "int PumpComputePipelineRetirement(const SubmissionCompletionOracle *oracle);") != nullptr,
+              "CP-3 暴露退役泵入口");
+        Check(strstr(hdr.c_str(), "bool ReleaseComputePipeline(const ComputePipelineHandle handle);") != nullptr,
+              "CP-3 保留 CPU 延迟销毁入口");
+        Check(strstr(hdr.c_str(), "void DrainDeferredComputePipelines();") != nullptr,
+              "CP-3 保留 CPU 推迟收割入口");
+
+        Check(SegmentContains(cpp, "bool ShaderProgramManager::RetireComputePipeline(", "\n}",
+                              "compute_pipeline_slots.BorrowCountOf(handle)"),
+              "CP-3 退役借用即拒");
+        Check(SegmentContains(cpp, "bool ShaderProgramManager::RetireComputePipeline(", "\n}",
+                              "compute_pipeline_retire_ring_.RetireDetailed("),
+              "CP-3 退役经环受理");
+        Check(SegmentContains(cpp, "int ShaderProgramManager::PumpComputePipelineRetirement(", "\n}",
+                              "compute_pipeline_retire_ring_.PumpEnqueued("),
+              "CP-3 泵用 PumpEnqueued 隔离");
+        Check(!SegmentContains(cpp, "int ShaderProgramManager::PumpComputePipelineRetirement(", "\n}",
+                               ".Pump("),
+              "CP-3 泵不得走会吞借用载荷的 Pump");
+    }
+
+    // ── CP-3 行为：真实退役环 + 预言机（无设备台架） ─────────────────────
+    struct FakeRetireComputePipeline
+    {
+        int *destroy_counter;
+        explicit FakeRetireComputePipeline(int *c) : destroy_counter(c) {}
+        ~FakeRetireComputePipeline() { if (destroy_counter) ++(*destroy_counter); }
+    };
+    using FakeRetireMap    = GenerationalSlotMap<PipelineTag, FakeRetireComputePipeline>;
+    using FakeRetireRing   = ResourceRetirementRing<PipelineTag, FakeRetireComputePipeline>;
+    using FakeRetireBorrow = ResourceBorrow<PipelineTag, FakeRetireComputePipeline>;
+
+    struct ComputeRetireStubOracle : public SubmissionCompletionOracle
+    {
+        SubmissionCompletion verdict = SubmissionCompletion::Unknown;
+        SubmissionCompletion Query(const GpuSubmissionToken &) const override { return verdict; }
+    };
+
+    GpuSubmissionToken MakeComputeRetireToken(const uint64 serial)
+    {
+        GpuSubmissionToken t;
+        t.queue_instance    = 0x5151u;
+        t.device_generation = 7u;
+        t.submit_serial     = serial;
+        t.fence_index       = 1u;
+        t.submitted         = 1u;
+        return t;
+    }
+
+    void TestComputeRetirementBehavior()
+    {
+        // 3a. 无凭据拒绝 → 有凭据受理入队 → Pending/Unknown 保留 → Complete 恰好一次。
+        {
+            FakeRetireMap map;
+            map.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+            DeferredRetirementQueue queue;
+            FakeRetireRing ring(map, queue, false);
+
+            int destroyed = 0;
+            FakeRetireComputePipeline *payload = new FakeRetireComputePipeline(&destroyed);
+            const PipelineHandle h = map.Acquire(payload);
+            Check(h.IsValid(), "CP-3 载荷登记成功");
+
+            GpuSubmissionToken invalid;   // 全零 ⇒ IsValid()==false
+            Check(ring.RetireDetailed(h, invalid, "no-token") == FakeRetireRing::RetireResult::RejectedNoToken,
+                  "CP-3 无有效凭据必须拒绝退役");
+            Check(map.IsAlive(h) && destroyed == 0, "CP-3 拒绝后一字未改");
+            Check(ring.PendingRetirementCount() == 0u, "CP-3 拒绝不得留下记录");
+
+            Check(ring.RetireDetailed(h, MakeComputeRetireToken(1), "gpu") == FakeRetireRing::RetireResult::Retired,
+                  "CP-3 有凭据且无借用必须受理");
+            Check(!map.IsAlive(h), "CP-3 受理后身份立即失效");
+            Check(ring.PendingRetirementCount() == 1u && destroyed == 0, "CP-3 受理入队但不销毁");
+
+            ComputeRetireStubOracle oracle;
+            oracle.verdict = SubmissionCompletion::Unknown;
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 0, "CP-3 Unknown 保留（fail-closed）");
+            oracle.verdict = SubmissionCompletion::Pending;
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 0, "CP-3 Pending 保留");
+            Check(ring.PumpEnqueued(nullptr) == 0 && destroyed == 0, "CP-3 无预言机保留");
+            Check(ring.PendingRetirementCount() == 1u, "CP-3 保留期间记录不丢");
+
+            oracle.verdict = SubmissionCompletion::Complete;
+            Check(ring.PumpEnqueued(&oracle) == 1 && destroyed == 1, "CP-3 证明完成恰好销毁一次");
+            Check(ring.PendingRetirementCount() == 0u, "CP-3 释放后记录清空");
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 1, "CP-3 再泵不得二次销毁");
+        }
+
+        // 3b. 收割隔离：PumpEnqueued 只销毁已入队 GPU 载荷，绝不吞 CPU 推迟载荷。
+        {
+            FakeRetireMap map;
+            map.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+            DeferredRetirementQueue queue;
+            FakeRetireRing ring(map, queue, false);
+
+            int destroyed = 0;
+
+            // A：GPU 在飞，经环入队。
+            FakeRetireComputePipeline *a = new FakeRetireComputePipeline(&destroyed);
+            const PipelineHandle ha = map.Acquire(a);
+            Check(ring.RetireDetailed(ha, MakeComputeRetireToken(2), "gpu") == FakeRetireRing::RetireResult::Retired,
+                  "CP-3 A 入队成功");
+
+            // B：借用中释放 ⇒ DeferredUses ⇒ 进槽表 pending_released（归 DrainDeferredComputePipelines）。
+            FakeRetireComputePipeline *b = new FakeRetireComputePipeline(&destroyed);
+            const PipelineHandle hb = map.Acquire(b);
+            {
+                FakeRetireBorrow borrow(map, hb);
+                Check(bool(borrow), "CP-3 B 借用成立");
+                FakeRetireComputePipeline *handed = nullptr;
+                Check(map.ReleaseSlot(hb, handed) == FakeRetireMap::ReleaseResult::DeferredUses,
+                      "CP-3 借用中释放必须推迟");
+            }
+            Check(map.PendingReleaseCount() == 1u, "CP-3 B 在槽表推迟存储里");
+
+            ComputeRetireStubOracle oracle;
+            oracle.verdict = SubmissionCompletion::Complete;
+            Check(ring.PumpEnqueued(&oracle) == 1 && destroyed == 1, "CP-3 只释放已入队的 A");
+            Check(map.PendingReleaseCount() == 1u, "CP-3 B 未被环吞掉（仍在槽表）");
+            Check(ring.WaitingBorrowCount() == 0u, "CP-3 环等待表恒空");
+            Check(ring.GetStats().orphan_kept == 0u, "CP-3 不得产生孤儿计数");
+
+            // 对照：独立收割（DrainDeferredComputePipelines 式）仍能取到 B 并销毁。
+            ValueArray<FakeRetireComputePipeline *> pending;
+            map.TakePendingReleased(pending);
+            Check(pending.GetCount() == 1 && pending[0] == b, "CP-3 B 仍可被独立收割");
+            delete b;
+            Check(destroyed == 2, "CP-3 B 由独立收割销毁");
+        }
+    }
 }//namespace
 
 int main(int, char **)
@@ -204,6 +350,8 @@ int main(int, char **)
 
     g_phase = 1; TestIdentityBorrowDeferral();
     g_phase = 2; TestManagerContract(hdr, cpp, cull_cpp, probe_cpp, gen_cpp);
+    g_phase = 3; TestComputeRetirementContract(hdr, cpp);
+    g_phase = 4; TestComputeRetirementBehavior();
 
     if (g_failed == 0)
     {

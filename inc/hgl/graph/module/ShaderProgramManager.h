@@ -7,6 +7,7 @@
 #include<hgl/vk/VKShaderModule.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
+#include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ObjectManager.h>
 
@@ -254,10 +255,25 @@ public: //Compute 身份与借用（rh4-compute-pipeline）
         return static_cast<uint32>(compute_pipeline_slots.GetStats().live_count);
     }
 
+    /// GPU 在飞保活退役（rh7-compute-retire）：身份立即失效，载荷凭提交完成证明回收。
+    /// 借用中整体拒绝（与 DestroyComputePipeline 同口径）；无有效票据拒绝。
+    /// CPU 借用的延迟收割仍归 ReleaseComputePipeline/DrainDeferredComputePipelines 独占。
+    bool RetireComputePipeline(const ComputePipelineHandle handle, const GpuSubmissionToken &token,
+                               const char *reason = nullptr);
+    /// 帧边界泵：仅释放本环入队且 oracle 判 Complete 的载荷（PumpEnqueued 隔离，不吞借用推迟载荷）。
+    int PumpComputePipelineRetirement(const SubmissionCompletionOracle *oracle);
+    uint32 PendingComputePipelineRetirementCount() const { return compute_pipeline_retire_ring_.PendingRetirementCount(); }
+    DeferredRetirementQueue::Stats GetComputePipelineRetirementStats() const { return compute_pipeline_retirement_.GetStats(); }
+
 private:
 
     /// compute 管线身份表（拥有载荷）。构造时绑定独立注册域。
     ComputePipelineSlotMap compute_pipeline_slots;
+
+    /// GPU 在飞保活退役队列与环（rh7-compute-retire）。环只泵自己入队的载荷，
+    /// 不触碰 ReleaseComputePipeline 的借用推迟载荷（PumpEnqueued 隔离）。
+    DeferredRetirementQueue compute_pipeline_retirement_;
+    ResourceRetirementRing<PipelineTag, ComputePipeline> compute_pipeline_retire_ring_;
 
 private:
     /** 拿 ShaderModule 之后的公共尾段：layout → VkPipeline。两条 compute 路径（现编/查表）
