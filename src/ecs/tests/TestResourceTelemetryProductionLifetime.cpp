@@ -27,8 +27,10 @@
 // 限制记录（PL8 补上运行证据后仍然成立的边界）：
 //   · PL7 的源码契约不被 PL8 取代 —— 文本顺序是「注销点写在成员销毁之前」这一实现的
 //     守卫，PL8 证的是这条实现在真机上跑通且未留下悬空发布者；两者互补，缺一口径就漏。
-//   · PrimitiveAssetRegistry 的装配链需要绑定设备创建真实几何（含上传与在飞信号），
-//     本探针不跑帧循环、不等完成信号，故图元仍以源码契约 + 失败路径运行时检查为准。
+//   · PrimitiveAssetRegistry 的成功装配链由 §2c 在真机覆盖（builtin 几何建 GPU
+//     缓冲 + 配方解析 → GetOrCreate 登记「图元→几何」依赖边并发布账本 → Clear
+//     摘边/失效 → 析构注销先于槽表销毁）。仍不跑帧循环、不等在飞完成信号，故
+//     图元的在飞 GPU 退休不在本探针声称范围（PL4 另覆盖失败路径与源码契约）。
 //   · RenderPass 只有管线（`pipeline_slots`）才在生产里发布。PL8 §2 覆盖「通道
 //     建/销 + 析构终态发布与注销」；§2b（开发形态）走完整材质链（领域后端 + GLSL
 //     现编 + pass-profile 选择 → AcquireShaderProgram → CreatePipeline）在真机上
@@ -619,7 +621,8 @@ namespace
     //      所以恒为 0 就是注销顺序成立的真机见证；发布者/可重读计数回到基线是同一事实
     //      的另一个方向。
     //
-    // 覆盖不到的（见文件头限制记录）：带存活管线的 RenderPass、真机在飞 GPU 退休。
+    // 覆盖不到的（见文件头限制记录）：真机在飞 GPU 退休（不跑帧循环/不等完成信号）。
+    // 带存活管线的 RenderPass 已由 §2b 覆盖，图元成功装配链已由 §2c 覆盖。
     // 拿不到设备 ⇒ [SKIP]，按验收口径不算通过；设备就位后任何失败一律判红。
     struct DeviceProbe
     {
@@ -958,8 +961,99 @@ namespace
         } while (false);
 #endif
 
+        // ── 2c. 真机图元装配链：GetOrCreate 成功装配 → 依赖边 + 遥测发布 →
+        //        Clear() 摘边/失效（C2）──────────────────────────────────────
+        // 生产唯一装配入口 PrimitiveAssetRegistry::GetOrCreate(spec)：几何走
+        // GeometryAssetRegistry（builtin 预设需真机建 GPU 缓冲），配方走
+        // MaterialRecipeRegistry::FindByName。RegisterEntry 在同一事务里登记
+        // 「图元→几何」权威边并发布账本；Clear() 先按 dependent 身份摘出边再失效
+        // 身份；析构先 Unpublish 再销毁槽表（后者由 §3 关闭的发布者归零 + 0 残影
+        // 硬判据兜底验证）。本段只依赖设备 + 几何 + 配方，不需要着色程序，
+        // dev/release 均编入。
+        do
+        {
+            auto *prim = graphics->GetPrimitiveAssetRegistry();
+            auto *geo  = graphics->GetGeometryAssetRegistry();
+            auto *rcp  = graphics->GetMaterialRecipeRegistry();
+            auto *dep  = graphics->GetResourceDependencyGraph();
+            if (!prim || !geo || !rcp || !dep)
+            {
+                Check(false, "PL8 设备已就位，图元/几何/配方注册器与依赖图必须就绪（失败即缺陷）");
+                break;
+            }
+
+            // 最小 UnlitSolid 配方（无纹理）：注册进生产配方表，供 FindByName 解析。
+            constexpr char kSolidRecipe[] =
+                "schema = 1\n"
+                "name = \"PL8.Solid\"\n"
+                "domain = \"UnlitSolid\"\n";
+            if (!Check(rcp->RegisterRecipeSource(OS_TEXT("pl8-c2"),
+                                                 kSolidRecipe,
+                                                 static_cast<int>(strlen(kSolidRecipe)),
+                                                 graphics->GetTextureManager()),
+                       "PL8 UnlitSolid 配方必须可注册（失败即缺陷）"))
+                break;
+
+            const int publishers_before_prim = ledger.GetPublisherCount();
+
+            PrimitiveAssetSpec spec;
+            spec.schema         = 1;
+            spec.name           = "pl8cube";
+            spec.geometry_path  = OS_TEXT("geo:builtin:cube");
+            spec.recipe_name    = "PL8.Solid";
+            spec.primitive_type = PrimitiveType::Triangles;
+
+            PrimitiveAsset *asset = prim->GetOrCreate(spec);
+            if (!Check(asset != nullptr,
+                       "PL8 真机必须能经 GetOrCreate 装配图元（几何+配方，失败即缺陷）"))
+                break;
+
+            // 身份 + 依赖边（生产入口，非手工喂数）。
+            const PrimitiveHandle ph = prim->HandleOf(asset);
+            Check(ph.IsValid() && prim->Resolve(ph) == asset,
+                  "PL8 装配出的图元必须有存活身份且可解析回原指针");
+            Check(1 == prim->GetCount(), "PL8 装配后图元表必须恰有一条");
+
+            const GeometryHandle gh = asset->GetGeometryHandle();
+            Check(gh.IsValid(), "PL8 装配必须定格权威几何身份");
+            const ResourceRef geo_ref = ResourceRef::Of(gh);
+            Check(1u == dep->DependentCount(geo_ref),
+                  "PL8 装配必须在同一事务登记「图元→几何」依赖边");
+
+            // 遥测发布：Primitive 大类出现存活行，发布者计数上升。
+            ledger.RefreshAll();
+            const auto prim_view = ledger.Get(ResourceKind::Primitive);
+            Check(ResourceKind::Primitive == prim_view.kind && prim_view.live >= 1,
+                  "PL8 装配必须在账本留下存活 Primitive 发布者行");
+            const int publishers_after_prim = ledger.GetPublisherCount();
+            Check(publishers_after_prim > publishers_before_prim,
+                  "PL8 图元槽表发布后发布者计数必须上升");
+
+            // Clear()：先摘出边（几何卸载准入不再被早已不存在的图元阻塞），再失效身份。
+            prim->Clear();
+            Check(0u == dep->DependentCount(geo_ref),
+                  "PL8 Clear 必须先摘掉图元→几何出边（否则几何永远卸载不掉）");
+            Check(prim->Resolve(ph) == nullptr,
+                  "PL8 Clear 后图元身份必须代际失效");
+            Check(0 == prim->GetCount(), "PL8 Clear 后图元表必须为空");
+
+            // Clear ≠ 注销：槽表发布者仍登记（live 归零），析构才 Unpublish（§3 验证）。
+            ledger.RefreshAll();
+            Check(0 == ledger.Get(ResourceKind::Primitive).live,
+                  "PL8 Clear 后账本 Primitive 存活数必须归零");
+            Check(publishers_after_prim == ledger.GetPublisherCount(),
+                  "PL8 Clear 不得注销发布者（注销在析构，先于槽表销毁）");
+            Check(0 == ledger.GetStalePublisherRetireCount() - base_stale,
+                  "PL8 图元装配/清域不得留下失效租约");
+        } while (false);
+
         // ── 3. 关闭：注销必须先于槽表/设备对象死亡 ─────────────────────────
         Check(close_terminal(), "PL8 上下文必须关闭到终态");
+
+        // 图元/几何注册器非模块，Close() 只 Clear 不注销；其 Unpublish 在析构里
+        // 先于槽表销毁（C2 的「销毁时注销先于槽表销毁」）。显式析构上下文兑现该
+        // 顺序，再验发布者归零——否则 §2c 装配发布的图元行会 linger 到自然析构。
+        graphics = nullptr;
         ledger.RefreshAll();
 
         Check(base_publishers == ledger.GetPublisherCount()
