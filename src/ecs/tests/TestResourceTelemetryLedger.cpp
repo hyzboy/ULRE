@@ -8,6 +8,8 @@
 //   T4 估算占用 = live × 每条字节数（未提供则为 0，不瞎猜）。
 //   T5 `HasStaleResolve` 是健康检查的一票否决项。
 //   T6 快照的总量与逐行一致。
+//   T7 属主违约（槽表先于 Unpublish 析构）时，重读只能走同步租约：不得解引用已析构的
+//      槽表 facade（借用会把控制存储钉得更久），且必须留下可审计的违约计数。
 //
 // 运行：`TestResourceTelemetryLedger`，退出码 0 = 全部通过。
 
@@ -322,6 +324,157 @@ namespace
         ledger.Unpublish(second);
         Check(2 == ledger.Get(ResourceKind::Geometry).stale_resolve,
               "悬空注销后同址重建：新表的安全事件必须独立累加");
+    }
+
+    // ── T7：重读租约（已复现的悬空崩溃路径）──────────────────────────────────
+    //
+    // 借用会把控制存储钉住得比槽表 facade 更久（既有契约：属主可先于借用死亡）。
+    // 旧实现拿「存储能否提升」当「表能否读」的判据，于是槽表析构而未注销时，
+    // `Unpublish` 的守卫照样放行、`RefreshAll` 更是完全没有守卫，两者都解引用已析构的
+    // facade —— 已复现 0xC0000005。现改为同步租约（提升弱引用 + 校验 facade 寿命凭据），
+    // 取数只用租约里的控制存储（facade 的那些读数本就是向它的转发，结果等价）。
+    // 判据：违约不再越界访问，但要留下可见证据，且旧表的归档不被新表覆盖。
+    void TestBorrowOutlivingTableCannotBeReread()
+    {
+        ResourceTelemetryLedger ledger;
+        SlotsFixture fixture;
+        if (!Check(fixture.Init(), "T7A 前置：槽表池初始化"))
+            return;
+
+        Payload payload;
+        auto *first = fixture.Create();
+        first->BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        const auto live_h  = first->Acquire(&payload);
+        const auto stale_h = first->Acquire(&payload);
+        first->Release(stale_h);
+        (void)first->PeekForDiagnostics(stale_h);
+        Check(live_h.IsValid() && stale_h.IsValid(), "T7A 前置：登记必须成功");
+
+        ledger.Publish(*first);
+        ledger.RefreshAll();
+
+        const uint64 live_before = ledger.Get(ResourceKind::Geometry).live;
+        const uint64 peak_before = ledger.Get(ResourceKind::Geometry).peak;
+        Check(1u == live_before, "T7A 前置：重读必须看到 1 条存活");
+        Check(1u == peak_before, "T7A 前置：峰值是已重读观测到的最大存活数（此时首次重读只见 1 条）");
+        Check(1u == ledger.Get(ResourceKind::Geometry).stale_resolve, "T7A 前置：失效解析必须已入账");
+        Check(0u == ledger.GetStalePublisherRetireCount(), "T7A 前置：表在世时不得误报违约");
+
+        ResourceBorrow<GeometryAssetTag, Payload> borrow =
+            ResourceBorrow<GeometryAssetTag, Payload>::Borrow(*first, live_h);
+        Check(borrow.IsValid(), "T7A 前置：借用必须成功（把控制存储钉住）");
+
+        fixture.Clear();   // 违约：facade 析构而未注销，但控制存储因借用仍可达
+
+        ledger.RefreshAll();   // 旧实现在此解引用悬空 facade 直接崩溃
+
+        Check(1u == ledger.GetStalePublisherRetireCount(),
+              "T7A 槽表先于注销析构：RefreshAll 必须收回租约并计违约");
+        Check(0 == ledger.GetPublisherCount(), "T7A 违约发布者必须被就地摘除");
+        Check(0 == ledger.GetRefreshablePublisherCount(), "T7A 摘除后不得再计入重读数");
+        Check(0u == ledger.Get(ResourceKind::Geometry).live,
+              "T7A 无存活来源后该行必须清空，不得沿用已失效的旧值");
+        Check(1u == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "T7A 摘除必须把旧表安全事件归档，不得丢弃");
+        Check(peak_before == ledger.Get(ResourceKind::Geometry).peak,
+              "T7A 摘除不得抹掉历史峰值");
+
+        // 拿着悬垂身份再注销必须幂等，且不得重复计违约。
+        ledger.Unpublish(first);
+        Check(1u == ledger.GetStalePublisherRetireCount(), "T7A 已摘除的发布者再注销不得重复计违约");
+
+        // 归还借用只碰控制存储，不触碰已析构的 facade。
+        borrow.Reset();
+        Check(1u == ledger.GetStalePublisherRetireCount(), "T7A 归还借用不得改变违约计数");
+
+        // 同址重建：新表必须独立计数，既不继承旧表的可读状态，也不覆盖旧表归档。
+        auto *second = fixture.Create();
+        Check(first == second, "T7A 同址重建前置：槽表地址必须复用");
+        second->BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        ledger.Publish(*second);
+        ledger.RefreshAll();
+
+        Check(1u == ledger.GetStalePublisherRetireCount(), "T7A 在世的新表不得被误判为违约");
+        Check(0u == ledger.Get(ResourceKind::Geometry).live, "T7A 新表尚无登记必须报 0，不得沿用旧表行");
+        Check(1u == ledger.Get(ResourceKind::Geometry).stale_resolve, "T7A 新表发布不得覆盖旧表归档");
+
+        const auto next = second->Acquire(&payload);
+        second->Release(next);
+        (void)second->PeekForDiagnostics(next);
+        ledger.RefreshAll();
+        Check(2u == ledger.Get(ResourceKind::Geometry).stale_resolve, "T7A 新表的安全事件必须独立累加");
+
+        ledger.Unpublish(second);
+        Check(1u == ledger.GetStalePublisherRetireCount(), "T7A 收尾：违约计数不随正常注销增长");
+    }
+
+    // 无借用的违约：facade 与控制存储一起消亡。`RefreshAll` 旧实现同样无守卫。
+    void TestStoreDeathRefreshAllRetiresPublisher()
+    {
+        ResourceTelemetryLedger ledger;
+        SlotsFixture fixture;
+        if (!Check(fixture.Init(), "T7B 前置：槽表池初始化"))
+            return;
+
+        Payload payload;
+        auto *first = fixture.Create();
+        first->BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        const auto handle = first->Acquire(&payload);
+        first->Release(handle);
+        (void)first->PeekForDiagnostics(handle);
+
+        ledger.Publish(*first);
+        ledger.RefreshAll();
+        Check(1 == ledger.GetPublisherCount(), "T7B 前置：已登记一个发布者");
+        Check(1u == ledger.Get(ResourceKind::Geometry).stale_resolve, "T7B 前置：失效解析必须已入账");
+
+        fixture.Clear();   // 没注销就析构，且无人钉住存储
+
+        ledger.RefreshAll();   // 旧实现在此解引用已释放内存
+
+        Check(1u == ledger.GetStalePublisherRetireCount(),
+              "T7B 存储随表消亡时必须收回租约并计违约");
+        Check(0 == ledger.GetPublisherCount(), "T7B 发布者必须被摘除");
+        Check(1u == ledger.Get(ResourceKind::Geometry).stale_resolve, "T7B 归档计数必须保留");
+        Check(0u == ledger.Get(ResourceKind::Geometry).live, "T7B 摘除后该行必须清空");
+
+        ledger.Unpublish(first);
+        Check(1u == ledger.GetStalePublisherRetireCount(), "T7B 悬垂身份再注销必须幂等");
+    }
+
+    // 新判据不得误伤正常时序：先注销再析构 ⇒ 违约计数恒为 0。
+    void TestCompliantUnpublishLeavesNoRetire()
+    {
+        ResourceTelemetryLedger ledger;
+        SlotsFixture fixture;
+        if (!Check(fixture.Init(), "T7C 前置：槽表池初始化"))
+            return;
+
+        Payload payload;
+        auto *slots = fixture.Create();
+        slots->BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        const auto handle = slots->Acquire(&payload);
+        ResourceBorrow<GeometryAssetTag, Payload> borrow =
+            ResourceBorrow<GeometryAssetTag, Payload>::Borrow(*slots, handle);
+        Check(borrow.IsValid(), "T7C 前置：借用必须成功");
+
+        ledger.Publish(*slots);
+        ledger.RefreshAll();
+        Check(1 == ledger.GetRefreshablePublisherCount(), "T7C 前置：发布者在册且参与重读");
+
+        ledger.Unpublish(slots);   // 契约时序：先注销，再让槽表析构
+        fixture.Clear();
+        ledger.RefreshAll();
+        borrow.Reset();
+
+        Check(0u == ledger.GetStalePublisherRetireCount(),
+              "T7C 按时序注销后不得留下任何违约计数（新判据不误伤正常路径）");
+        Check(0 == ledger.GetPublisherCount(), "T7C 合规注销后发布者表必须清空");
+        Check(0u == ledger.Get(ResourceKind::Geometry).live, "T7C 注销后该行必须清空");
     }
 
     void TestEstimatedBytes()
@@ -895,6 +1048,9 @@ int main()
     TestSafetySourceIdentity();
     TestSafetySourceAddressReuse();
     TestUnpublishAfterTableDestroyed();
+    TestBorrowOutlivingTableCannotBeReread();
+    TestStoreDeathRefreshAllRetiresPublisher();
+    TestCompliantUnpublishLeavesNoRetire();
     TestEstimatedBytes();
     TestSnapshotTotals();
     TestMultiPublisherAggregate();
