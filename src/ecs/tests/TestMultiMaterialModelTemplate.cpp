@@ -413,52 +413,60 @@ namespace
         const EntityID id = entity->GetEntityID();
         const EntityID other_id = other->GetEntityID();
 
-        // Opaque identity tokens only; no Vulkan objects are created or dereferenced.
-        int tokens[7]{};
-        auto *pass_a = reinterpret_cast<graph::RenderPass *>(&tokens[0]);
-        auto *pass_b = reinterpret_cast<graph::RenderPass *>(&tokens[1]);
-        auto *pipeline_a = reinterpret_cast<graph::Pipeline *>(&tokens[2]);
-        auto *pipeline_b = reinterpret_cast<graph::Pipeline *>(&tokens[3]);
-        auto *pipeline_c = reinterpret_cast<graph::Pipeline *>(&tokens[4]);
-        auto *program_a = reinterpret_cast<graph::ShaderProgram *>(&tokens[5]);
-        auto *program_b = reinterpret_cast<graph::ShaderProgram *>(&tokens[6]);
+        // 纯 CPU 表键隔离 / 配置缓存（rh-p2-5）：pass 一律传 nullptr。
+        // Set 的 `pass ?` 守卫据此跳过 pass->HandleOfPipeline 直调（伪造 RenderPass*
+        // 会被解引用 ⇒ 0xC0000005）；ValidatePipeline 对无效句柄直接返回缓存值，故
+        // Get/GetConfig/GetProgram 语义不变。pipeline/program 仍是不透明身份令牌：
+        // nullptr pass 下 Set/Get 只存取指针、从不解引用，无需真实 Vulkan 对象。
+        // 真实 RenderPass 的管线句柄登记/失效与跨 pass 隔离在 C1 真机夹具中覆盖。
+        int tokens[5]{};
+        auto *pipeline_a = reinterpret_cast<graph::Pipeline *>(&tokens[0]);
+        auto *pipeline_b = reinterpret_cast<graph::Pipeline *>(&tokens[1]);
+        auto *pipeline_c = reinterpret_cast<graph::Pipeline *>(&tokens[2]);
+        auto *program_a = reinterpret_cast<graph::ShaderProgram *>(&tokens[3]);
+        auto *program_b = reinterpret_cast<graph::ShaderProgram *>(&tokens[4]);
         graph::mtl::MaterialPipelineConfig config_a{};
         graph::mtl::MaterialPipelineConfig config_b{};
         config_b.cull_mode = VK_CULL_MODE_NONE;
         config_b.alpha_blend = true;
 
-        table.Set(id, pass_a, pipeline_a, config_a);
-        table.Set(id, pass_a, pipeline_b, config_b, 1, program_a);
-        table.Set(other_id, pass_a, pipeline_c, config_a, 1);
-        if (table.Get(id, pass_a, 0) != pipeline_a
-            || table.Get(id, pass_a, 1) != pipeline_b
-            || table.GetConfig(id, pass_a, 0) != config_a
-            || table.GetConfig(id, pass_a, 1) != config_b
-            || table.Get(id, pass_a, 2) != nullptr
-            || table.Get(id, pass_b, 1) != nullptr)
+        // 每实体 × 每组隔离（nullptr pass 为统一键）。
+        table.Set(id, nullptr, pipeline_a, config_a);               // 组 0
+        table.Set(id, nullptr, pipeline_b, config_b, 1, program_a);  // 组 1
+        table.Set(other_id, nullptr, pipeline_c, config_a, 1);       // 另一实体组 1
+        if (table.Get(id, nullptr, 0) != pipeline_a
+            || table.Get(id, nullptr, 1) != pipeline_b
+            || table.GetConfig(id, nullptr, 0) != config_a
+            || table.GetConfig(id, nullptr, 1) != config_b
+            || table.Get(id, nullptr, 2) != nullptr        // 未登记组
+            || table.Get(other_id, nullptr, 0) != nullptr) // 跨实体隔离
             return false;
 
         TransformAccessor transform;
         ModelTemplateRenderItem item(id, transform, INVALID_MATERIAL_RUNTIME_ROW_ID,
-                                     1, 42, pass_a, nullptr, config_a, &context);
-        if (item.GetPipeline(pass_a) != pipeline_b
-            || item.GetPipelineConfig(pass_a) != config_b)
+                                     1, 42, nullptr, nullptr, config_a, &context);
+        if (item.GetPipeline(nullptr) != pipeline_b
+            || item.GetPipelineConfig(nullptr) != config_b)
             return false;
 
-        table.Set(id, pass_b, pipeline_c, config_a, 1, program_b);
-        if (table.Get(id, pass_a, 1) != pipeline_b
-            || item.GetPipeline(pass_a) != pipeline_b
-            || item.GetPipeline(pass_b) != pipeline_c
-            || item.GetPipelineConfig(pass_b) != config_a
-            || table.GetProgram(id, pass_a, 1) != program_a
+        // 另一组登记不同管线/程序，与组 1 互不覆盖。
+        table.Set(id, nullptr, pipeline_c, config_a, 2, program_b);
+        ModelTemplateRenderItem item2(id, transform, INVALID_MATERIAL_RUNTIME_ROW_ID,
+                                      2, 42, nullptr, nullptr, config_a, &context);
+        if (table.Get(id, nullptr, 1) != pipeline_b
+            || item.GetPipeline(nullptr) != pipeline_b
+            || item2.GetPipeline(nullptr) != pipeline_c
+            || item2.GetPipelineConfig(nullptr) != config_a
+            || table.GetProgram(id, nullptr, 1) != program_a
             || item.GetShaderProgram() != program_a
-            || table.Get(id, pass_a, 0) != pipeline_a)
+            || table.GetProgram(id, nullptr, 2) != program_b
+            || table.Get(id, nullptr, 0) != pipeline_a)
             return false;
 
         table.Clear(id);
-        return table.Get(id, pass_a, 0) == nullptr
-            && table.Get(id, pass_b, 1) == nullptr
-            && table.Get(other_id, pass_a, 1) == pipeline_c;
+        return table.Get(id, nullptr, 0) == nullptr
+            && table.Get(id, nullptr, 2) == nullptr
+            && table.Get(other_id, nullptr, 1) == pipeline_c;
     }
 
     // ── 2b. 模型引用绑定与 GPU 事实测试（无材质覆盖污染）──────────────
@@ -698,7 +706,7 @@ int main()
     Check(TestBindingReplacement(), "Binding replacement preserves overlapping rows and rejects invalid input atomically");
     Check(TestInstanceMaterialBinding(), "Instance-material bindings do not retain runtime rows");
     Check(TestTemplateRenderItemCarrier(), "2. ModelTemplateRenderItem 载体项属性");
-    Check(TestGroupPipelineCache(), "2c. Group pipeline isolation, pass mismatch and entity invalidation");
+    Check(TestGroupPipelineCache(), "2c. Group pipeline isolation, config cache and entity invalidation (nullptr pass; real-pass handle validation in C1)");
     Check(TestGPUModelRefBindingAndFacts(), "2b. 模型引用绑定与 GPU 事实纯净化");
     Check(TestEntityDedicatedMaterialDataRowFact(), "2d. 实体专属材质数据行直通 4-ID 事实表");
     Check(TestSourceContracts(), "3. 收集快线与批处理多组源码契约");
