@@ -48,6 +48,22 @@ namespace hgl::ecs
         if (nullptr == buffer_manager)
             return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-buffer-manager-null", 0 };
 
+        const auto borrow = buffer_manager->BorrowIndirectBuffer(icb_handle);
+        if (false == borrow.IsValid())
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-borrow-failed", 0 };
+
+        return RecordIndirectDrawUse(cmd, borrow.Get());
+    }
+
+    graph::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
+                                                                    const graph::BufferOwner *icb_owner)
+    {
+        if (nullptr == cmd)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-cmd-null", 0 };
+
+        if (nullptr == icb_owner)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-owner-null", 0 };
+
         // 集合不在 Recording ⇒ 上一轮用途仍在飞（Submitted）或被不可判定提交隔离（Quarantined）。
         // 这里不猜完成、也不替调用方丢弃旧用途：如实报 Rejected，由证据链自己解释缺口。
         graph::ResourceUseSet &use_set = cmd->GetUseSet();
@@ -55,18 +71,10 @@ namespace hgl::ecs
             return graph::FrameDiag{ graph::FrameSubmitStatus::Rejected,
                                      graph::ResourceUseSetStateName(use_set.GetState()), 0 };
 
-        const auto borrow = buffer_manager->BorrowIndirectBuffer(icb_handle);
-        if (false == borrow.IsValid())
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-borrow-failed", 0 };
-
-        graph::BufferOwner *owner = borrow.Get();
-        if (nullptr == owner)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-owner-null", 0 };
-
         // 出参租约只是槽位值凭据（≠ 完成证明）；用途本身由集合保活到提交完成证据到达，
         // 因此不需要在这里跨帧持有它。
         graph::ResourceLease lease;
-        return cmd->RecordResourceUse(owner->GetResourceKey(), graph::ResourceUsage::Read, lease);
+        return cmd->RecordResourceUse(icb_owner->GetResourceKey(), graph::ResourceUsage::Read, lease);
     }
 
     void PipelineMaterialRenderer::ProcIndirectRender(

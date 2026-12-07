@@ -2593,6 +2593,76 @@ namespace
         Check(CountOccurrences(btm, "vkGetBufferDeviceAddress(device_") == 1,
               "BO-31 Bindless 描述缓冲地址必须取自自持缓冲");
     }
+
+    // ── BO-32：主 Draw 的 ICB 读用途登记契约（rh6-main-draw r1 拆层）──────────────
+    // 运行时行为由真机用例 TestMainDrawUsesGPU 覆盖；这里钉的是**结构**：
+    // 两层入口（身份 / 句柄）职责不重叠、委托唯一、生产下发点消费登记结果，
+    // 防止后续改动把「身份 → 用途」这段又内联回批处理路径而重新出现两套语义。
+    void TestIndirectDrawUseContract()
+    {
+        AnsiString hdr, src;
+        if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/pipeline/PipelineMaterialRenderer.h"), hdr) ||
+            !ReadSource(OS_TEXT("src/ecs/support/pipeline/PipelineMaterialRenderer.cpp"), src))
+        {
+            Check(false, "BO-32 PipelineMaterialRenderer 头/源必须可读");
+            return;
+        }
+
+        // 32a：头文件只暴露两个入口，且都不再向外吐租约（裸 BufferBorrow 出参已归零）。
+        Check(CountOccurrences(hdr, "static graph::FrameDiag RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,") == 2,
+              "BO-32 必须声明句柄入口与身份入口两个登记函数");
+        Check(CountOccurrences(hdr, "graph::BufferManager *buffer_manager,") == 1,
+              "BO-32 句柄入口必须经 BufferManager 借用");
+        Check(CountOccurrences(hdr, "const graph::BufferOwner *icb_owner);") == 1,
+              "BO-32 身份入口必须以 BufferOwner 取身份");
+        Check(CountOccurrences(hdr, "BufferBorrow *out_borrow") == 0,
+              "BO-32 不得回潮向外泄漏租约出参");
+
+        // 32b：实现侧两个定义 + 唯一委托点（三层只负责「句柄 → 借用 → 委托」）。
+        Check(CountOccurrences(src, "graph::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,") == 2,
+              "BO-32 两个入口都必须有定义");
+        Check(CountOccurrences(src, "return RecordIndirectDrawUse(cmd, borrow.Get());") == 1,
+              "BO-32 句柄入口必须委托身份入口（不得存在两套登记语义）");
+
+        // 32c：借用失败如实返回 Invalid，绝不降级成「静默不登记」。
+        Check(SegmentContains(src, "graph::BufferManager *buffer_manager,",
+                              "return RecordIndirectDrawUse(cmd, borrow.Get());",
+                              "\"indirect-draw-icb-borrow-failed\""),
+              "BO-32 借用失败必须点名 indirect-draw-icb-borrow-failed");
+        // 32d：参数校验次序——先 cmd 再 buffer_manager（三层与两层的失败口径一致）。
+        Check(SegmentContains(src, "graph::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,",
+                              "\"indirect-draw-buffer-manager-null\"",
+                              "\"indirect-draw-cmd-null\""),
+              "BO-32 句柄入口必须先验 cmd 再验 buffer_manager");
+
+        // 32e：身份入口——先验 owner，再按集合状态拒绝，reason 取状态名（不猜、不静默接受）。
+        Check(SegmentContains(src, "const graph::BufferOwner *icb_owner)",
+                              "void PipelineMaterialRenderer::ProcIndirectRender(",
+                              "\"indirect-draw-icb-owner-null\""),
+              "BO-32 身份入口必须点名 indirect-draw-icb-owner-null");
+        Check(SegmentContains(src, "const graph::BufferOwner *icb_owner)",
+                              "void PipelineMaterialRenderer::ProcIndirectRender(",
+                              "graph::ResourceUseSetState::Recording != use_set.GetState()"),
+              "BO-32 身份入口必须先过 Recording 状态门");
+        Check(SegmentContains(src, "const graph::BufferOwner *icb_owner)",
+                              "void PipelineMaterialRenderer::ProcIndirectRender(",
+                              "graph::ResourceUseSetStateName(use_set.GetState())"),
+              "BO-32 状态门拒绝的 reason 必须是当前状态名");
+
+        // 32f：use_set 只在身份入口取一次、登记只有一处（绕开 RecordResourceUse 的裸写归零）。
+        Check(CountOccurrences(src, "graph::ResourceUseSet &use_set = cmd->GetUseSet();") == 1,
+              "BO-32 取用途集合必须只在身份入口一处（批路径不得各自开集合）");
+        Check(CountOccurrences(src, "cmd->RecordResourceUse(icb_owner->GetResourceKey(), graph::ResourceUsage::Read, lease)") == 1,
+              "BO-32 身份→用途登记必须只有一处，且口径为 Read");
+        Check(CountOccurrences(src, "cmd->GetUseSet().RecordUse") == 0,
+              "BO-32 不得绕过 RecordResourceUse 裸写用途集合");
+
+        // 32g：生产下发点必须真的消费登记结果（失败只记一次告警、不阻断绘制）。
+        Check(CountOccurrences(src, "const graph::FrameDiag use_diag = RecordIndirectDrawUse(cmd_buf,") == 1,
+              "BO-32 批处理下发点必须经统一入口登记");
+        Check(CountOccurrences(src, "if (false == use_diag.Ok() && false == indirect_use_refused_logged_)") == 1,
+              "BO-32 登记失败必须被消费（告警一次且不跳过绘制）");
+    }
 }//namespace
 
 int main()
@@ -2630,6 +2700,7 @@ int main()
     TestDecoupleFactoriesContract();
     TestDecoupleAccessContract();
     TestBufferRefsIntegrationContract();
+    TestIndirectDrawUseContract();
 
     if (g_failed != 0)
     {

@@ -31,6 +31,7 @@ namespace hgl
         class Pipeline;
         class RenderCmdBuffer;
         class BufferManager;
+        class BufferOwner;
     }
 
     namespace ecs
@@ -131,5 +132,16 @@ namespace hgl::ecs
         static graph::FrameDiag RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
                                                      graph::BufferManager *buffer_manager,
                                                      BufferHandle icb_handle);
+
+        /**
+         * 同一登记逻辑的身份入口：调用方已经持有 `BufferOwner`（真机测试、或已自行借用的路径）
+         * 时直接用它取 `GetResourceKey()`，省掉一次句柄借用。
+         *
+         * 拆成两层是为了让「身份 → 用途」这段可在没有 `BufferManager`（即没有
+         * `GraphicsContext`）的环境下被真实命令缓冲验证；上面那个入口只负责
+         * 「句柄 → 借用 → 委托」，生产下发点用的仍是它。
+         */
+        static graph::FrameDiag RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
+                                                     const graph::BufferOwner *icb_owner);
     };
 }//namespace hgl::ecs
