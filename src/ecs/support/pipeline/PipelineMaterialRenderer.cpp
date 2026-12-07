@@ -403,6 +403,20 @@ namespace hgl::ecs
                     draw_pass_flags |= static_cast<uint32_t>(
                         hgl::shader::contract::DrawPassFlag::LateStream);
 
+                // rh6-model-indirect：mesh/task 阶段按下面这些根地址读本批模型数据缓冲，
+                // 先把读依赖登记进用途集合，让提交完成证据覆盖它们；被拒只告警一次，不阻断绘制。
+                uint32_t model_use_refused = 0;
+                const graph::FrameDiag model_use_diag =
+                    RecordModelIndirectUses(cmd_buf, owner_batch, transform_buffer, &model_use_refused);
+                if (0 != model_use_refused && false == model_indirect_use_refused_logged_)
+                {
+                    model_indirect_use_refused_logged_ = true;
+                    GLogWarning(u8"[IndirectMeshDraw] model data use registration refused: count=%u status=%s reason=%s",
+                                model_use_refused,
+                                graph::FrameSubmitStatusName(model_use_diag.status),
+                                model_use_diag.reason);
+                }
+
                 graph::PushRootAddresses(
                     cmd_buf,
                     owner_batch->device,
