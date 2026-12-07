@@ -4683,3 +4683,80 @@ N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLe
 ### 72.8 未闭环
 
 新增的 3+3 个入口目前**全仓零生产调用者**：生产仍走 `MaterialRuntimeTable` 的估计水位路径。接线（stamp/retire 生产化、开闸、帧计数时钟替换）归 `rh7-unpin-gate`，本步只做 additive 能力与取证，不改任何既有调用点。
+
+## 73 rh7-geometry-retire：模板→几何边进依赖图，身份失效即摘边
+
+### 73.1 缺口
+
+R5-c3（`inc\hgl\graph\asset\ModelTemplateManager.h:67-85`）原是一条**顺序默契**：调用方必须
+「先注销模板、再放手几何」，因为模板行把 `geometry_id` 烘进 VRAM，而构建过程不持有几何强引用。
+依赖图里此前**没有任何 `template → geometry` 边**：`ResourceDependencyGraph::SnapshotDependents`
+只遍历直接出边、不做传递闭包，因此几何侧的退休普查（`BeginRetire` 的准入判定）根本看不见在用模板。
+只要调用方顺序颠倒，几何就会被放行退休，模板行随之悬空。本节点把该默契升级为**图结构强制**。
+
+另一条硬约束来自身份复用：`GenerationalSlotMap::Release` 之后行号可被下一代际重新发放，若边在
+身份归还**之后**才摘，`Remove` 拿到的是新代际句柄，摘不掉旧边（残留幽灵 pin），或者更糟——误摘
+新模板的边。因此摘边必须与身份失效同点、且**严格在前**。
+
+### 73.2 实现（8 文件 +414/−3，additive）
+
+| 文件 | 改动 |
+|---|---|
+| `inc\hgl\graph\module\GlobalSSBOBufferRegistry.h` | 前置声明 `ResourceDependencyGraph`；`enum class ModelTemplateGeometryBind : uint8_t { Bound, Unavailable, NoIdentity, Rejected }`（`:46`）；成员 `ResourceDependencyGraph *dependency_graph`（`:203-208` 附口径注释）；摘边入口 `RemoveModelTemplateGeometryEdges` / `RemoveAllModelTemplateGeometryEdges`（`:211,:214`）；身份失效单点 `InvalidateModelTemplateIdentity(uint32_t)`（`:229`，摘边 `:242` 先于槽位 `Release` `:244`）；公有 `SetDependencyGraph`（`:473`）/ `GetDependencyGraph` / `BindModelTemplateGeometry`（`:485`） |
+| `src\SceneGraph\module\GlobalSSBOBufferRegistry.cpp` | 边理由常量 `kModelTemplateGeometryReason[] = "template.geometry"`（`:93`）；析构（`:115`）与 `Release()`（`:145`）都在 `CloseDomain()` / `InvalidateAll()` **之前**摘净全部出边；`BindModelTemplateGeometry`（`:205`）按 graph→geometry→template 判序，`RemoveModelTemplateGeometryEdges`（`:237`）走 `RemoveAllAsDependent`，`RemoveAllModelTemplateGeometryEdges`（`:254`）用 `TakeAllAlive` + `FindHandle` 在域关闭前枚举在世身份 |
+| `src\SceneGraph\render\GraphicsContext.cpp` | 接线 `global_ssbo_registry->SetDependencyGraph(&resource_dependency_graph_)`（`:306`），与 `geometry_asset_registry_` / `primitive_asset_registry_`（`:299,:300`）同址同口径 |
+| `src\ecs\support\material\ModelTemplateBuilder.cpp` | 两个构建入口登记边：多材质逐部件（`:417`，`Rejected` 即回滚整次构建，已登记边由身份失效单点自动摘净 `:410`）、单图元重载（`:618`）；`Unavailable` / `NoIdentity` 视为成功（保持接入前行为） |
+| `inc\hgl\ecs\support\material\ModelTemplateBuilder.h` | `ModelTemplatePartInput` 增 `GeometryHandle geometry_handle`，使部件级来源身份可传递 |
+| `src\ecs\support\assembly\StaticMeshModelInstance.cpp` | 装配路径填充 `part.geometry_handle`（`:342` 区），句柄可得即登记 |
+| `src\ecs\tests\TestTemplateBindingIdentity.cpp` | 新增 TB-9 `TestTemplateGeometryEdge`；TB-5 追加三条顺序钉 |
+| `src\ecs\tests\TestGeometryRetirement.cpp` | `TestTemplateOutlivesGeometryOrdering` 来源扩到 7 个 + 源码钉 ⑥-⑨ |
+
+裸 `Geometry*` / `uint32_t geometry_id` 路径**拿不到** `GeometryHandle`（`VKGeometry.h:358-366` 无
+asset 反向指针），因此不登记、行为逐字不变；不做兼容桥，也不给 `GeometryAsset` 加反向指针（S1 禁改区）。
+
+### 73.3 三个强制点（测试钉死）
+
+1. **单点摘边**：`InvalidateModelTemplateIdentity` 是模板身份失效的唯一出口（`:407` 逐行释放与
+   `:428` 整体失效都收敛到它），摘边先于 `Release`，任何调用方都无法留下指向已归还身份的边。
+2. **关闭序**：注册表析构与 `Release()` 都在身份域关闭之前摘净出边，避免设备关闭普查被自己的
+   残留出边拒掉（`rh7-*` 各退休节点共用的失败模式）。清空扫描不依赖仍存活的域：`TakeAllAlive`
+   取在世载荷后 `FindHandle` 复原句柄。
+3. **注册序与 fail-closed 三态**：`BindModelTemplateGeometry` 判序 graph → geometry 身份 → template
+   身份；未接图 `Unavailable`（生产早期/测试台架常态，跳过登记不算错误）、无几何身份 `NoIdentity`
+   （同步手工来源，不经资产表退休）、模板行号非法或端点校验失败 `Rejected`（构建侧回滚整次构建）。
+   同 `(template, geometry, reason)` 三元组重复登记幂等复用同一条边。
+
+`PolicyCompatible` 允许 `CpuOnly(ModelTemplate)` ↔ `CpuOnly(Geometry)`（TB-9 实测可登记），因此本边
+不要求模板侧迁移生命周期语义。
+
+### 73.4 验证
+
+TB-9 覆盖：未接图 `Unavailable` 且零边 → 无效几何 `NoIdentity` → 非法模板行 `Rejected` → 失败判定
+全程零边 → `Bound` 且恰好一条出边 → 模板在世时几何普查 `BlockedByDependents` → 同模板重复绑定幂等
+（仍 1 边）→ 两个模板各自 pin（2 边）→ 摘边在身份失效同点完成（1 边）且另一模板在世时仍阻塞 →
+最后依赖者消失后转为 `Allowed`（R5-c3 由图强制）→ `Release()` 摘净在世边 → 显式解绑后摘边为空操作。
+
+`TestGeometryRetirement` 的 `TestTemplateOutlivesGeometryOrdering` 从既有来源扩到 7 个真实调用点，
+并以源码钉 ⑥-⑨ 钉住三个强制点的**相对次序**（摘边早于 `CloseDomain` / `InvalidateAll` / 槽位 `Release`）。
+
+红绿证明：临时禁用 choke-point 的摘边调用后，`TestGeometryRetirement`（#257）报 1 条顺序钉失败、
+`TestTemplateBindingIdentity`（#263）落 `TestTemplateBindingIdentity.failures.txt` 共 6 条 `[phase 9]`
+断言失败、ctest 退出码 8；还原后两目标双配置全绿。测试承重成立。
+
+矩阵取证（`run-evidence-matrix.ps1 -Task rh7-geometry-retire -Commit d094e5d5`）：
+build / build-bridge × Debug / Release × {`TestTemplateBindingIdentity`, `TestGeometryRetirement`}
+= **8/8 PASS，FAIL=0 WARN=0**；另补跑 `TestGlobalSSBORowRange`、`TestRetirementCredentialClock`、
+`TestUnloadAdmission`、`TestTextureHandleLifecycle`、`TestModelTemplateHandleLifecycle` × Debug/Release
+= **10/10 exit=0**。合计 18 条测试记录。
+
+### 73.5 范围收敛与未闭环
+
+- **不开 Geometry 门禁**：`GeometryAssetRegistry::OpenGeometryUnloadGate` 目前全仓零生产调用者，
+  本节点不接线（开闸属 `rh7-unpin-gate`）；`BeginRetire`（`:399-528`）与 S1 禁改区
+  （`GeometryAssetRegistry.h:451-473/:483-489/:499`、`WorldRenderRunner.cpp:2126-2160`）逐字未动。
+- 单图元缓存命中路径回滚安全：`ModelTemplateMaterialTable.cpp:272+` 命中后仍校验句柄有效并
+  `ResolveModelTemplateID`，失败即 fail-closed，不会把边挂到陈旧身份上。
+- **`Clear()` 逐资源 Blocked 化未纳入本节点**（`resource-handle-inventory.md` Geometry 行的第二个缺口），
+  本步只闭合「模板依赖未建模」；inventory 该行已就地标记第一缺口闭合。
+- 政策 grep 仅剩 `StaticMeshModelInstance.cpp` 既有 `std::vector` 签名（`:123/:124/:213/:406/:407/:473-475`），
+  属既有对外接口，非本节点引入，已记入证据 `notes`。

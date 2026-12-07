@@ -1,0 +1,256 @@
+{
+  "task": "rh7-geometry-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "d094e5d57a8d8dc145e7dc765b25f89b7009c51c",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json",
+      "commit": "b49232e73b4bc52e78260e145b09c4cb7ba47a9a"
+    },
+    {
+      "id": "rh3-close-protocol",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh3-close-protocol.json",
+      "commit": "bb7cb0e3808ae3726d12420cf4c2adda903b779f"
+    },
+    {
+      "id": "rh5-range-allocations",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-range-allocations.json"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "7f1b137e5071c40c3f5f9ffc574670a591900cd2"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "模板→几何出边登记进跨域依赖图，几何退休普查在模板在世期间恒被挡下",
+      "evidence": "TestTemplateBindingIdentity TB-9(c)：BindModelTemplateGeometry 返回 Bound 后 GetStats().edge_count 递增，ResourceUnloadAdmission::Prepare(GeometryHandle) 判为 BlockedByDependents；BeginRetire 未改动即生效",
+      "status": "met"
+    },
+    {
+      "item": "CpuOnly(ModelTemplate) 与 CpuOnly(Geometry) 两域跨 kind 建边策略兼容",
+      "evidence": "TB-9(c) Add 返回非负边下标（ValidateEndpoints/PolicyCompatible 全通过）；离屏台架 InitializeHostBackedForTest 即可复现",
+      "status": "met"
+    },
+    {
+      "item": "InvalidateModelTemplateIdentity 是模板身份失效的唯一出口，且先摘边后归还槽位",
+      "evidence": "TestGeometryRetirement TestTemplateOutlivesGeometryOrdering 钉 ⑧：OrderedBefore(reg_hdr, \"RemoveModelTemplateGeometryEdges(handle);\", \"model_template_slots.Release(handle)\")",
+      "status": "met"
+    },
+    {
+      "item": "注册表析构与 Release 在关域/作废身份前兜底摘净全部模板出边",
+      "evidence": "钉 ⑧：OrderedBefore(reg_src, \"RemoveAllModelTemplateGeometryEdges();\", \"model_template_slots.CloseDomain();\") 与 Release 路径同点；RemoveAllAsDependent 调用存在性钉；TB-9(g) 行为验证 Release 后 edge_count 归零",
+      "status": "met"
+    },
+    {
+      "item": "两条模板发布入口（多材质逐部件与单图元）都登记出边，Rejected 时销毁模板回滚",
+      "evidence": "钉 ⑦：OrderedBefore(builder, \"if (!mat_table->RegisterBinding(binding))\", \"BindModelTemplateGeometry(template_id, parts[p].geometry_handle)\")，两入口各一条；TB-9(b) 覆盖 NoIdentity/Rejected",
+      "status": "met"
+    },
+    {
+      "item": "reason 字面量固定为 template.geometry，参与 Register 幂等键，避免重复边与语义漂移",
+      "evidence": "钉 ⑨：ContainsToken(reg_src, \"kModelTemplateGeometryReason[] = \\\"template.geometry\\\";\")；TB-9(d) 同边重复 Bind 幂等",
+      "status": "met"
+    },
+    {
+      "item": "一个几何被多模板共享时，注销单个模板不应误释放几何",
+      "evidence": "TB-9(e) 两模板指向同一 GeometryHandle，摘掉一条边后 Prepare 仍 BlockedByDependents；TB-9(f) 最后依赖者消失后转 Allowed",
+      "status": "met"
+    },
+    {
+      "item": "SSBO 注册表绑定的依赖图与 primitive/geometry 两处同源，且绑图早于首建模板",
+      "evidence": "钉 ⑥：OrderedBefore(ctx_src, \"primitive_asset_registry_.SetDependencyGraph\", \"global_ssbo_registry->SetDependencyGraph\")",
+      "status": "met"
+    },
+    {
+      "item": "未绑定依赖图时登记入口 fail-closed，不改变既有行为",
+      "evidence": "TB-9(a) graph==nullptr 时返回 Unavailable，不建边、不写行、不报错；与 rh6-coverage-gate 口径一致",
+      "status": "met"
+    },
+    {
+      "item": "裸 Geometry* / uint32_t geometry_id 路径行为逐字不变（该路径无 GeometryHandle 可登记）",
+      "evidence": "TestGeometryRetirement 全 440 项通过；既有钉 row.geometry_id = info.geometry_id、GetPublishedGeometryID、acquired_geometry_id 三条均保绿；VKGeometry 无 asset 反向指针，无需改动",
+      "status": "met"
+    },
+    {
+      "item": "测试承重（非装饰）",
+      "evidence": "红绿证明：注释掉 InvalidateModelTemplateIdentity 内的 RemoveModelTemplateGeometryEdges(handle) 后，TestTemplateBindingIdentity 报 6 条 [phase 9] 失败、TestGeometryRetirement 报 1 条顺序钉失败（439 通过/1 失败，ctest exit 8）；按字节还原后 Debug/Release 双绿",
+      "status": "met"
+    },
+    {
+      "item": "字符串/集合/日志/哈希政策合规",
+      "evidence": "政策 grep 覆盖 8 改动文件：无 STL 头、无 printf/cout、无手写哈希；唯一命中为 src/ecs/support/assembly/StaticMeshModelInstance.cpp 既有函数签名中的 std::vector（L123/124/213/406/407/473/474/475），非本节点引入",
+      "status": "met"
+    },
+    {
+      "item": "既有退休/关闭/覆盖门禁无回归",
+      "evidence": "TestUnloadAdmission / TestModelTemplateHandleLifecycle / TestTextureHandleLifecycle / TestGlobalSSBORowRange / TestRetirementCredentialClock 在提交后 Debug+Release 各跑一次全绿",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Debug -R ^TestTemplateBindingIdentity$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Release -R ^TestTemplateBindingIdentity$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryRetirement$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTemplateBindingIdentity$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetirement$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTemplateBindingIdentity$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGeometryRetirement$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Release -R ^TestGlobalSSBORowRange$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "ctest --test-dir build -C Debug -R ^TestUnloadAdmission$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestUnloadAdmission",
+      "command": "ctest --test-dir build -C Release -R ^TestUnloadAdmission$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestModelTemplateHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/GlobalSSBOBufferRegistry.h",
+    "src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/ecs/support/material/ModelTemplateBuilder.cpp",
+    "inc/hgl/ecs/support/material/ModelTemplateBuilder.h",
+    "src/ecs/support/assembly/StaticMeshModelInstance.cpp",
+    "src/ecs/tests/TestTemplateBindingIdentity.cpp",
+    "src/ecs/tests/TestGeometryRetirement.cpp"
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/GlobalSSBOBufferRegistry.h",
+    "src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/ecs/support/material/ModelTemplateBuilder.cpp",
+    "inc/hgl/ecs/support/material/ModelTemplateBuilder.h",
+    "src/ecs/support/assembly/StaticMeshModelInstance.cpp",
+    "src/ecs/tests/TestTemplateBindingIdentity.cpp",
+    "src/ecs/tests/TestGeometryRetirement.cpp",
+    "doc/resource-handle-r4-correction.md §73",
+    "doc/resource-handle-inventory.md Geometry 行第一缺口闭合"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTemplateBindingIdentity",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T04:30:17",
+    "notes": "build/build-bridge × Debug/Release 矩阵于提交 d094e5d57 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": "rh7-geometry-retire 把 ModelTemplateManager.h R5-c3 的「模板先注销、几何后退休」调用默契升级为依赖图强制。立项根据：ResourceDependencyGraph::SnapshotDependents 只遍历直接边、无传递闭包，故既有 primitive→geometry 边挡不住 geometry 退休，必须登记 template→geometry 直连边；两侧阈值同源同宽限（成功提交数+3）保证 T_geo >= T_part，反例危害是行内 geometry_id 别名破坏而非泄漏。设计要点：(1) 摘边收敛到 InvalidateModelTemplateIdentity 这一唯一身份失效出口（先摘边后 Release），注册表析构与 Release 再各设一道兜底，RemoveAllAsDependent 跑在 CloseDomain/InvalidateAll 之前（GenerationalSlotMap::TakeAllAlive 是纯扫描，此序安全）。(2) BindModelTemplateGeometry 判序为 graph→geometry→template，任一不满足分别返回 Unavailable/NoIdentity/Rejected，Add 失败即 Rejected 并由调用方销毁模板，绝不留下未登记的在世模板；reason 用 constexpr 字面量 template.geometry 钉死，因 reason 参与 Register 幂等键。(3) 仅 PrimitiveAsset 重载（可取 GeometryHandle）登记出边；裸 Geometry* 与 uint32_t geometry_id 路径拿不到句柄（VKGeometry 中 Geometry 无 asset 反向指针），行为逐字不变（gizmo/sprite/天空盒），范围有意收敛，本节点不为其新增基建。(4) 构建侧端到端在离屏跑不通：InitializeHostBackedForTest 只建 ModelTemplatePool/ModelPartPool 两池，缺 MeshDrawParams 等池，故按本仓库既有分工口径处理——注册表侧用 TB-9 全行为验证，builder/manager 侧用 TestGeometryRetirement 源码契约钉（⑥-⑨）取证。(5) 单图元模板缓存的回滚安全无需额外失效：FindSinglePrimitiveTemplate 命中后仍校验 template_handle 与 ResolveModelTemplateID，身份失效即 fail-closed 返回 0u。(6) TB-9 局部变量顺序要求 dep_graph 声明先于 GraphModuleManager（逆序析构保证注册表析构时图仍在世），且验证「归还→身份失效→摘边」链前必须 SetGPURetireOpen(true)，否则 ReleaseID 在退休闸门关闭时转 pin 返回 false。取证环境备注：本仓库源文件为 CRLF，红绿注入/还原必须按 \\r\\n 写 needle 并以字节回写（git show | Set-Content 会改写行尾与 BOM）；还原后需触碰全部改动文件 LastWriteTime，否则 MSBuild 跳过重编报 LNK2019；TestTemplateBindingIdentity 的失败明细写入 cwd 的 TestTemplateBindingIdentity.failures.txt（stdout 无 FAIL 行）；ctest 编号会随新增测试漂移，故一律用 -R ^Name$ 精确匹配。未闭环（留后续节点）：Clear() 对 geometry 域仍是整体拒绝而非逐资源 Blocked（inventory 同列第二缺口）；Geometry 卸载门禁 OpenGeometryUnloadGate 仍零生产调用者，本节点不亦未开闸；S1 禁改区（GeometryAssetRegistry.h 退休段与 WorldRenderRunner 关闭段）未触碰。前置链口径：rh2-retirement-pump / rh3-close-protocol / rh6-coverage-gate 直接给出主题以任务 id 开头的提交；rh5-range-allocations 的三个相关提交主题分别是 \"test(rh5-range-allocations): 连续行区间真机分配语义验收\"、\"test(resource): rh5-range-allocations evidence and task-graph closure\"、\"fix(resource): rh5-range-allocations 证据补 GPU device 字段\"，均不以任务 id 开头，故该前置不附 commit 字段、改由其证据文件 scripts/ci/evidence/rh5-range-allocations.json 递归通过门禁验证；不改写历史提交主题、不伪造归属。"
+}

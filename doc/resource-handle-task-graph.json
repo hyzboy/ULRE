@@ -767,6 +767,7 @@
     {
       "id": "rh7-geometry-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh3-close-protocol",
