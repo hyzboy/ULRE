@@ -38,8 +38,11 @@ namespace hgl::ecs
             Align16(fast_words_offset + fast_word_count * sizeof(uint32_t));
         const uint64_t generation_offset =
             Align16(overflow_words_offset + overflow_word_count * sizeof(uint32_t));
-        const uint64_t total_bytes =
+        // rh5-cull-history: 模板注册代际（epoch）区，布局与 generation 区同构。
+        const uint64_t part_epoch_offset =
             Align16(generation_offset + uint64_t(entity_capacity) * sizeof(uint32_t));
+        const uint64_t total_bytes =
+            Align16(part_epoch_offset + uint64_t(entity_capacity) * sizeof(uint32_t));
 
         if(fast_word_count > 0xFFFFFFFFull
            || overflow_words_per_entity > 0xFFFFFFFFull
@@ -56,6 +59,7 @@ namespace hgl::ecs
         out.fast_words_offset = static_cast<uint32_t>(fast_words_offset);
         out.overflow_words_offset = static_cast<uint32_t>(overflow_words_offset);
         out.generation_offset = static_cast<uint32_t>(generation_offset);
+        out.part_epoch_offset = static_cast<uint32_t>(part_epoch_offset);
         out.total_bytes = static_cast<uint32_t>(total_bytes);
         return true;
     }
@@ -122,7 +126,7 @@ namespace hgl::ecs
             layout_.generation_offset,
             layout_.total_bytes,
             layout_.overflow_words_per_entity,
-            0u
+            layout_.part_epoch_offset
         };
         const auto *header_bytes = reinterpret_cast<const uint8_t *>(&header);
         for(uint32_t i=0;i<sizeof(header);++i)

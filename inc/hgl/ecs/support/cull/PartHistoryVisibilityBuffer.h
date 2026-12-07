@@ -24,7 +24,7 @@ namespace hgl::ecs
         uint32_t generation_offset = 0;
         uint32_t total_bytes = 0;
         uint32_t overflow_words_per_entity = 0;
-        uint32_t reserved = 0;
+        uint32_t part_epoch_offset = 0;   ///< 模板注册代际（epoch）区起点（rh5-cull-history）
     };
 
     static_assert(sizeof(PartHistoryVisibilityHeader) == 32u);
@@ -35,7 +35,7 @@ namespace hgl::ecs
     static_assert(offsetof(PartHistoryVisibilityHeader,generation_offset) == 16u);
     static_assert(offsetof(PartHistoryVisibilityHeader,total_bytes) == 20u);
     static_assert(offsetof(PartHistoryVisibilityHeader,overflow_words_per_entity) == 24u);
-    static_assert(offsetof(PartHistoryVisibilityHeader,reserved) == 28u);
+    static_assert(offsetof(PartHistoryVisibilityHeader,part_epoch_offset) == 28u);
 
     struct PartHistoryVisibilityLayout
     {
@@ -51,6 +51,7 @@ namespace hgl::ecs
         uint32_t fast_words_offset = 0;
         uint32_t overflow_words_offset = 0;
         uint32_t generation_offset = 0;
+        uint32_t part_epoch_offset = 0;
         uint32_t total_bytes = 0;
 
         static bool Calculate(uint32_t entity_capacity,
@@ -129,6 +130,15 @@ namespace hgl::ecs
                                                 uint32_t current)
         {
             return current != 0u && recorded == current;
+        }
+
+        /// 模板注册代际（epoch）锚定：严格相等（rh5-cull-history）。
+        /// 双侧同为 0（legacy 路径 / 无模板代际上下文）自然放行；
+        /// 其余任何不等（含行号被新一次注册复用）⇒ 历史失配，保守不可见继承。
+        static constexpr bool PartEpochMatches(uint32_t recorded,
+                                               uint32_t current)
+        {
+            return recorded == current;
         }
 
     private:
