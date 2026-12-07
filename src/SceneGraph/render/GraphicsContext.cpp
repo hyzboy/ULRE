@@ -731,7 +731,7 @@ namespace hgl::graph
         {
             DeviceRetireVerdict verdict = device->SampleRetireVerdict();
 
-            if (!verdict.can_retire && !verdict.device_lost
+            if (!verdict.device_lost
                 && !device->IsQuiesceProven() && device->AreAdmissionsOpen())
             {
                 // 设备还没静默、也还没开始自己的关闭流程：由本上下文借设备的有界阶段
@@ -739,6 +739,11 @@ namespace hgl::graph
                 // vkDeviceWaitIdle（缺陷 N1）。设备若已在关闭中，这些阶段属于设备的
                 // 序列，本类不越权驱动，等设备的 RetireResources 回调即可（届时
                 // `IsQuiesceProven()` 已为真）。
+                //
+                // 即使裁决已空泛放行（无 tracker / 无在飞阻塞）也必须走完静默点：
+                // can_retire 只说明「没有证据阻止关闭」，并不产生 IsQuiesceProven()
+                // 事实位；BufferManager::Release 等贡献者以该事实位为退休闸门，跳过
+                // 静默会让已静默的 SSBO 被拒绝退休，泄漏到 vkDestroyDevice（VUID-05137）。
                 device->CloseResolveRecorded(report);
                 device->CloseDrainSubmitted(policy, report);
                 device->CloseQuiesce(report);
