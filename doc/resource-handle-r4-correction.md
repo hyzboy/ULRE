@@ -4595,3 +4595,91 @@ N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLe
 门禁 6 条全 PASS（验收 13 项均 met 且有证据 / 前置 3 项与任务图一致且证据链成立 / 提交存在且是 HEAD 祖先 / 源文件 6 项已提交无漂移且确被该提交修改 / 构建时间晚于源文件提交时间 / 40 测试可复现 exit 0 passed 未 skip），`RESULT: PASS`。证据落 `scripts/ci/evidence/rh7-texture-retire.json`。
 
 取证环境备注（非代码缺陷，已如实记入证据 `build.notes`）：红绿阶段 `Copy-Item` 还原保留源文件旧 `LastWriteTime`，MSBuild 判定源未变更跳过重编，链接报 `LNK2019`；触碰 5 个源文件时间戳后重建 exit=0。另 `git show | Set-Content` 会改写行尾与 BOM，回退必须用 `git cat-file blob` 按字节写回。
+
+## 72 rh7-texture-row-retire：纹理配置行按凭据退休
+
+### 72.1 缺口
+
+`MaterialTextureReferencePool` 此前只有 `Retire(allocation, ready_epoch)`：调用方必须自带一个已证明完成水位。行池 `row_pool` **不挂退休闸门**，因此不能借道 `ActiveRowPool::ReleaseByEvidence(id)` —— 该入口在无触碰记账时退化为 `Release(id, UINT64_MAX)`，即**立即归还（fail-open）**；有记账时又因无 gate 直接 `GLogError` + false。生产侧 `MaterialRuntimeTable::RetireRowTextureConfiguration` 用的是「`GetGraphicsSubmitSerial() + MaterialTextureConfigurationRetireEpochDelay`」的估计水位，缺少「这一行最后被哪次提交引用过」的记账。
+
+### 72.2 实现（additive，+120 行 0 删除）
+
+| 文件 | 新增 |
+|---|---|
+| `inc/hgl/graph/module/MaterialTextureReferencePool.h` | `NoteRowReferenced` / `GetRowTouchSerial` / `RetireByEvidence` 三个声明与中文契约注释（+25） |
+| `src/SceneGraph/module/MaterialTextureReferencePool.cpp` | 三个方法体（+38） |
+| `inc/hgl/graph/module/SSBOBufferRegistry.h` | `NoteMaterialTextureConfigurationReferenced` / `GetMaterialTextureConfigurationTouchSerial` / `RetireMaterialTextureConfigurationByEvidence` 转发声明（+18） |
+| `src/SceneGraph/module/SSBOBufferRegistry.cpp` | 三个转发实现，池不存在时 `GLogError` + false（+39） |
+
+语义要点：
+
+1. **fail-closed**：`RetireByEvidence` 先 `IsOwnedAllocation`，再取 `GetRowTouchSerial`；等于 `ActiveRowPool::UnknownTouchSerial` 一律拒绝，绝不退化为立即归还。
+2. **回收域一致**：受理后走 `row_pool.ReleaseDeferred(row_index, touch_serial)`（owner 缺省 nullptr），与既有 `Retire` 同域，由 `CollectRetired(completed_epoch)` 统一收割。
+3. **阈值是受理时快照**：`ReleaseDeferred` 把当时的触碰序号记成 `ready_epoch`；受理后再 `NoteRowReferenced` 抬高记账**不会**改写已排定阈值。
+4. **重复受理拒绝**：`row_pool.IsPendingRelease(row_index)` 为真时拒绝，避免覆盖阈值。
+5. **陈旧分配拒绝**：`IsOwnedAllocation` 校验 `allocation_generation == row_generations[row]`，行号复用后旧载荷一律失效。
+6. 本池**不得**出现 `ActiveRowPool::ReleaseByEvidence(`（负向源码钉 TR-C5）。
+
+### 72.3 两处实测语义纠正（原设计预期有误，已按真机行为修正测试）
+
+- `IsValidAllocation` = `IsOwnedAllocation(...) && !row_pool.IsPendingRelease(row)`：**受理退休那一刻它就变 false**，与是否已收割无关。故「是否尚未收割」不能用它判定，必须用 `GetLiveConfigurationCount()` 与 `GetRowTouchSerial()` 是否被 `ClearRowTouch` 清零来观测（TR-10）。
+- `CollectRetired(UINT64_MAX)` 只收割**已受理退休**的行；从未受理退休的行不受静默水位影响（TR-12）。
+
+### 72.4 台架
+
+`src/ecs/tests/TestTextureRowEvidenceRetire.cpp`（新建 378 行），`src/ecs/CMakeLists.txt` 两处注册（`add_ecs_test` 建目标 + `add_test`/`set_tests_properties` 进 ctest，`LABELS "ecs;render;gpu;texture;retire"`、`TIMEOUT 180`、`RUN_SERIAL TRUE`、`WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}`）。
+
+行为段必须用**真 VulkanDevice**：`ActiveRowPool::CreateHostBacked` 的 `gpu_base == 0`，而 `MaterialTextureConfigurationAllocation::IsValid()` 要求 `gpu_row != 0`，host-backed 下 `Acquire` 必失败。源码契约钉在 Setup 之前无条件执行，无设备时行为段跳过但契约钉仍计入结论。
+
+`SSBOBufferRegistry` 构造函数私有 + `friend class GraphModuleManager`，无法独立实例化，故其三个转发入口以源码钉 TR-C6/C7 取证。
+
+### 72.5 验收
+
+| 项 | 证据 |
+|---|---|
+| 真机行池可建立、整行写入、活跃计数 | TR-0 |
+| 未记账行触碰序号为 Unknown | TR-1 |
+| 无凭据 fail-closed，静默水位也不归还 | TR-2 |
+| 未知提交序号记账被拒且不留痕 | TR-3 |
+| 记账取 max 不回退 | TR-4 |
+| 受理后不立即归还行号 | TR-5 |
+| 未达水位不收割、行号不复用 | TR-6 |
+| 达水位收割、行号复用、分配代推进、触碰清零 | TR-7 |
+| 陈旧分配的记账/查询/退休一律拒绝 | TR-8 |
+| 重复凭据退休拒绝 | TR-9 |
+| 阈值按受理时快照精确生效 | TR-10 |
+| 跨池载荷一律拒绝，本池正常 | TR-11 |
+| 预留零行不可记账/退休；静默水位只收割已受理行 | TR-12 |
+| 池三件套声明存在 | TR-C1 |
+| 无记账 fail-closed 源码形状 | TR-C2 |
+| 阈值取触碰序号并进 `ReleaseDeferred` | TR-C3 |
+| 重复受理拒绝源码形状 | TR-C4 |
+| 池不得转调 fail-open 的 `ReleaseByEvidence` | TR-C5（负向） |
+| 注册表三件套转发存在 | TR-C6 |
+| 转发保留池缺失拒绝语义 | TR-C7 |
+| 既有纹理/缓冲/几何/凭据时钟政策钉保绿 | 7 项回归 100% passed |
+
+### 72.6 红绿取证
+
+先红后绿：按字节备份 4 个实现文件与测试文件 → `git cat-file blob HEAD:<path>` 回退实现 → 用 `#if 0 // RED-PROOF-TEMP` 屏蔽 `RunBehavior` 函数体与调用（回退后新方法不存在，行为段无法编译）→ 构建 exit=0、`ctest` **exit=8**，10 项检查 6 项失败（TR-C1/C2/C3/C4/C6/C7）→ 按字节还原并移除全部屏蔽、触碰 5 个源文件时间戳 → 构建 exit=0、`ctest` **exit=0**（55 项检查全通过）。
+
+### 72.7 矩阵与门禁
+
+实现提交 `0ef8367cad9bfb43fd41568de2c7ffc71e338db3`（6 文件 +510 行 0 删除），矩阵在其之后顺序重放。
+
+| 配置 | 建全目标 | 主目标重放 | 11 测试 |
+|---|---|---|---|
+| build-Debug | exit=0 | exit=0（2s） | 11/11 passed，无 skip |
+| build-Release | exit=0 | exit=0（2s） | 11/11 passed，无 skip |
+| build-bridge-Debug | exit=0 | exit=0（2s） | 11/11 passed，无 skip |
+| build-bridge-Release | exit=0 | exit=0（2s） | 11/11 passed，无 skip |
+
+11 项：`TestTextureRowEvidenceRetire`（主）、`TestTextureHandleLifecycle`、`TestComputePipelineOwnership`、`TestBufferHandleLifecycle`、`TestGlobalSSBORowRange`、`TestRetirementCredentialClock`、`TestGeometryRetirement`、`TestResourceTelemetryProductionLifetime`、`TestMaterialTextureConfiguration`、`TestBufferRetireGPU`、`TestWireContractGPU`。合计 **tests=44 FAIL=0 WARN=0**，实测 device：`AMD Radeon RX 6700 XT`。
+
+首轮矩阵 FAIL=1 的原因是 `build-bridge` 尚未 configure 出新目标（目标存在性预检早于该目录的构建），该目录建全目标后 11 项即全绿；重跑一轮得到 tests=44 FAIL=0，证据取重跑结果。
+
+门禁 6 条全 PASS（验收 20 项均 met 且有证据 / 前置 4 项与任务图一致且证据链成立 / 提交存在且是 HEAD 祖先 / 源文件 6 项已提交无漂移且确被该提交修改 / 构建时间晚于源文件提交时间 / 44 测试可复现 exit 0 passed 未 skip），`RESULT: PASS`。证据落 `scripts/ci/evidence/rh7-texture-row-retire.json`，前置 4 项：`rh2-retirement-pump` / `rh4-material-textures` / `rh5-bindless-slots` / `rh6-coverage-gate`。
+
+### 72.8 未闭环
+
+新增的 3+3 个入口目前**全仓零生产调用者**：生产仍走 `MaterialRuntimeTable` 的估计水位路径。接线（stamp/retire 生产化、开闸、帧计数时钟替换）归 `rh7-unpin-gate`，本步只做 additive 能力与取证，不改任何既有调用点。

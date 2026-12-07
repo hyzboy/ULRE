@@ -826,6 +826,7 @@
     {
       "id": "rh7-texture-row-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-material-textures",
