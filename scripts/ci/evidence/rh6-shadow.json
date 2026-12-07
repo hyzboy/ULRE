@@ -1,0 +1,186 @@
+{
+  "task": "rh6-shadow",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "0322667e77c88672e8659759ea217c28ea911eb0",
+  "prerequisites": [
+    {
+      "id": "rh4-target-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-target-consumers.json"
+    },
+    {
+      "id": "rh5-template-links",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-template-links.json"
+    },
+    {
+      "id": "rh6-main-draw",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-main-draw.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "SH-A 生产下发点登记阴影附件写用途：RenderTo 在 RenderDrawOnly 之前对 is_shadow_pass 请求调用 RecordShadowTargetUses",
+      "evidence": "TestShadowUsesGPU PhaseSubmitAndConverge 在真实离屏目标上登记 Write 并命中用途集合；TestBufferHandleLifecycle BO-35g 钉住生产调用点唯一、位于 RenderDrawOnly 之前且只在阴影 pass 生效",
+      "status": "met"
+    },
+    {
+      "item": "SH-B 句柄入口与身份入口共用同一身份→用途实现：MakeAttachmentResourceKey 全仓唯一，离屏与交换链共 7 处调用统一",
+      "evidence": "BO-35a 钉住 inline 定义唯一、owner_id 取 GetUniqueID、离屏 2 处 / 交换链 5 处调用、两个旧私有名零出现；BO-35e 钉住唯一 RecordResourceUse 调用点用统一身份键",
+      "status": "met"
+    },
+    {
+      "item": "SH-C 参数门与状态门 fail-closed：空 cmd / 空附件 / 空目标 / 无附件目标 / 非 Recording 一律拒绝且 reason 可断言",
+      "evidence": "TestShadowUsesGPU PhaseGates 逐字断言 4 个 Invalid reason 与非 Recording 的状态名 reason，并验证参数门失败时 refused_count 保持 0、用途集合零活跃；BO-35c/35d 钉住门次序与 reason 字面量",
+      "status": "met"
+    },
+    {
+      "item": "SH-D 同键同用途写独占去重、跨键独立、容量上限硬拒",
+      "evidence": "TestShadowUsesGPU PhaseShapeAndCapacity：缺省槽跳过 active=1、第二键 active=2、容量 2 下第三键 Blocked/use-capacity-exhausted 且既有槽不变；PhaseSubmitAndConverge 重复 Write 返回 Rejected/dependency-cycle-or-conflict",
+      "status": "met"
+    },
+    {
+      "item": "SH-E 提交-证明-收敛按 resubmittable 口径成立",
+      "evidence": "TestShadowUsesGPU PhaseSubmitAndConverge：EndRender → SubmitDetailed 取得有效凭据 → WaitProven 后 uses_active=1（在飞保活）→ ReportCompletion → ConfirmUseReset → Clean()",
+      "status": "met"
+    },
+    {
+      "item": "SH-F 完成即收敛在一次性命令单元上成立：下一次 BeginRender 得到全新用途集合",
+      "evidence": "TestShadowUsesGPU PhaseSubmitAndConverge 第二轮 BeginRender 后 uses_active=0，再走一遍登记-提交-证明-收敛闭环；dirty-rect 多 strip 因此互不自冲突",
+      "status": "met"
+    },
+    {
+      "item": "SH-G 在飞提交不可被 reset 抹掉",
+      "evidence": "TestShadowUsesGPU 在 WaitProven 之后、ReportCompletion 之前 uses_active 仍为 1；ConfirmUseReset 仅在完成证明后调用并 Clean()",
+      "status": "met"
+    },
+    {
+      "item": "SH-H 真实设备 + 校验层零错误 + 双目录双配置全绿 + 无新增回归失败",
+      "evidence": "四配置 12 条 ctest 全部 passed（AMD Radeon RX 6700 XT），TestShadowUsesGPU 收尾断言 validation_errors==0；TestBufferHandleLifecycle 与 TestModelIndirectUsesGPU 作为既有回归对照同矩阵通过",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKRenderTarget.h",
+    "src/Vulkan/VKRenderTargetData.cpp",
+    "src/Vulkan/VKSwapchainRenderTarget.cpp",
+    "inc/hgl/ecs/support/render/ShadowPassUse.h",
+    "src/ecs/support/render/ShadowPassUse.cpp",
+    "src/ecs/support/render/WorldRenderRunner.cpp",
+    "inc/hgl/ecs/support/render/WorldRenderRunner.h",
+    "src/ecs/tests/TestShadowUsesGPU.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "deliverables": [
+    "doc/resource-handle-r6-shadow.md（节点文档：问题 / 落地结构 / 关键语义 / 验证 / 诚实边界 / 后续）",
+    "doc/resource-handle-task-graph.json（rh6-shadow 置 done）",
+    "scripts/ci/evidence/rh6-shadow.json（本文件）",
+    "inc/hgl/ecs/support/render/ShadowPassUse.h 与 src/ecs/support/render/ShadowPassUse.cpp（登记入口）",
+    "src/ecs/tests/TestShadowUsesGPU.cpp（真机用例，72 项断言）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestShadowUsesGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T23:45:52",
+    "notes": "build × Debug/Release 矩阵于提交 0322667e7 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 4s）"
+  },
+  "notes": "本节点是纯写入端登记节点：只补阴影 pass 附件的 GPU 写用途登记，不做凭据保存与自动收敛（SubmitFrameToRenderTarget 非交换链分支仍丢弃 SubmitDetailed 凭据，WorldRenderRunner 无 ReportCompletion / SettleComputeSubmission），该部分归 rh6-offscreen。不覆盖阴影图被主 pass 采样的读端登记。仓库内无 .spv 产物，台架不执行真实 mesh draw，证明的是登记→凭据→完成证明→收敛链；RenderTo 生产路径由编译与 BO-35 源码钉覆盖。MakeAttachmentResourceKey 的 generation 恒 0，依赖重建纹理换新 unique_id_ 这一事实。本节点改动含 3 个公共头（VKRenderTarget.h / ShadowPassUse.h / WorldRenderRunner.h），故 build-bridge 两配置为必需项。实现提交与证据落盘提交分两段：门禁 verified_at 判据要求取证时间不早于被验提交时间，amend 会刷新 committer date 导致时序倒置，故证据 JSON 单独成一次提交。"
+}
