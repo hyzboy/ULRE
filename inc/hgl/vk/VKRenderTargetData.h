@@ -171,6 +171,11 @@ protected: // R3-C 事务推进（只在 BeginRender/EndRender/Submit*/Clear 内
     void TxOpen(uint32_t slot);
     /// 把 `tx` 中所有仍活跃的引用走完 BeginRetire→ConfirmPayloadReleased；无法证明 ⇒ false
     bool TxRetireActiveRefs(FrameSubmission &tx,const char *why);
+    /// R6：把同一份完成证明回报给该槽命令单元的用途集合（事务引用与用途是两套账）。
+    /// 不回报则下一轮 Begin() 的 ConfirmReset 会因「在飞未证明」被拒：旧用途永久保活、
+    /// 新一轮用途录制被 not-recording 拒绝。回报被拒 ⇒ false（硬阻塞，不伪造完成）。
+    bool TxConvergeUseSet(uint32_t slot,uint64_t qid,
+                          const hgl::ValueArray<DependencySnapshot> &deps,const char *why);
     /// `vkBeginCommandBuffer` 成功后确认丢弃（命令缓冲被重置 = 「命令已丢弃」证据）
     void TxConfirmPendingDiscard(uint32_t slot);
     /// `EndRender` 结果记账：成功⇒MarkRecorded；失败⇒RequestDiscard（等待重置证据）

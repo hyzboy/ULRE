@@ -242,6 +242,58 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
     return(tx.GetActiveRefCount()==0u);
 }
 
+bool RenderTargetData::TxConvergeUseSet(uint32_t slot,uint64_t qid,
+                                       const hgl::ValueArray<DependencySnapshot> &deps,
+                                       const char *why)
+{
+    RenderCmdBuffer *cmd = (cmd_bufs && slot<slot_count) ? cmd_bufs[slot] : nullptr;
+    if(!cmd)
+        return(true);               // 没有命令单元就没有用途集合，无需收敛
+
+    ResourceUseSet &us = cmd->GetUseSet();
+
+    ResourceUseSetReport rep;
+    us.GetReport(rep);
+
+    // 没有在飞提交 ⇒ 无需回报。三种情形都落在这里：从未接入用途的路径（零行为变化）、
+    // 提交已被证明完成、以及所有者已确认 reset/丢弃导致提交历史被清空。最后一种若仍按
+    // 事务凭据硬回报，会得到 unknown-submission 并把 BeginRender 永久挡死 —— 那不是
+    // fail-closed，是误锁。真正的 fail-closed 由下面的「回报被拒」与「仍有在飞」承担。
+    if(rep.submits_live==0u)
+        return(true);
+
+    if(qid==0u)
+    {
+        LogError("[RenderTargetData] 用途收敛缺少队列身份 slot=%u (%s)",slot,why);
+        return(false);
+    }
+
+    const int dep_count = deps.GetCount();
+    for(int i=0;i<dep_count;i++)
+    {
+        const FrameDiag rd = us.ReportCompletion(qid,deps[i].token.submit_serial,
+                                                 DependencyCompletion::Complete);
+        if(!rd.Ok())
+        {
+            LogError("[RenderTargetData] 用途完成回报被拒 slot=%u serial=%llu status=%s reason=%s (%s)",
+                     slot,(unsigned long long)deps[i].token.submit_serial,
+                     FrameSubmitStatusName(rd.status),rd.reason,why);
+            return(false);
+        }
+    }
+
+    // 事务已证明完成，用途集合却还挂着未证明的提交 ⇒ 两套账不一致，不能当作收敛。
+    us.GetReport(rep);
+    if(rep.submits_live>0u)
+    {
+        LogError("[RenderTargetData] 用途仍有未证明提交 slot=%u live=%u deps=%d (%s)",
+                 slot,rep.submits_live,dep_count,why);
+        return(false);
+    }
+
+    return(true);
+}
+
 bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
 {
     if(!txs||slot>=tx_slot_cap)
@@ -316,6 +368,9 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
                 return(false);
             }
         }
+
+        if(!TxConvergeUseSet(slot,qid,deps,"slot-reuse"))
+            return(false);
 
         if(!TxRetireActiveRefs(tx,"slot-reuse"))
         {
@@ -537,7 +592,24 @@ void RenderTargetData::TxRetireAll(const char *proof)
             }
 
             if(proven)
+                proven = TxConvergeUseSet(slot,qid,deps,why);
+
+            if(proven)
                 proven = TxRetireActiveRefs(tx,why);
+
+            if(proven)
+            {
+                // 关闭路径：设备已静默且完成已证明 ⇒ 所有者此刻确认重置，用途归零。
+                // 拒绝不阻断销毁（结构即将消失），但必须如实报出来，不静默销账。
+                RenderCmdBuffer *cmd = cmd_bufs ? cmd_bufs[slot] : nullptr;
+                if(cmd)
+                {
+                    const FrameDiag rd = cmd->ConfirmUseReset("rt-clear");
+                    if(!rd.Ok())
+                        LogWarning("[RenderTargetData] Clear 用途重置被拒 slot=%u status=%s reason=%s (%s)",
+                                   slot,FrameSubmitStatusName(rd.status),rd.reason,why);
+                }
+            }
 
             if(!proven)
             {

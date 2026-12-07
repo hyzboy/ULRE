@@ -737,7 +737,8 @@
         "rh3-multi-queue",
         "rh4-target-consumers",
         "rh6-main-draw"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh6-readback",

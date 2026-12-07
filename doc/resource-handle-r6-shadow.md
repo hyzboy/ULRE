@@ -161,16 +161,16 @@ if (req.is_shadow_pass)
    证明的是「登记 → 凭据 → 完成证明 → 收敛」链，与 `rh6-main-draw` /
    `rh6-model-indirect` 同构；`RenderTo` 生产路径只编译验证 + 源码钉。
 2. **不覆盖采样读端**：阴影图被主 pass 采样时的 `Read` 登记不在本节点范围。
-3. **不做凭据保存与自动收敛**：`SubmitFrameToRenderTarget` 的非交换链分支目前
-   丢弃 `SubmitDetailed` 的凭据（`submit_ok = target->Submit()`），
-   `WorldRenderRunner` 全文无 `ReportCompletion` / `SettleComputeSubmission`。
-   这部分属 `rh6-offscreen`（其前置含 `rh3-multi-queue`），本节点只补**登记**。
-   因此本节点是**纯写入端登记节点**：用途能被登记、能被证明、能被显式收敛，
-   但生产链上尚未自动收敛。
+3. **不验证生产链上的自动收敛**：本用例手动持凭据、手动回报、手动 reset。
+   生产的自动收敛已由 `rh6-offscreen` 补齐
+   （`RenderTargetData::TxConvergeUseSet`，槽复用与 Clear 两条路径），
+   见 `doc/resource-handle-r6-offscreen.md` 与 `TestOffscreenUsesGPU`。
+   因此本节点仍是**纯写入端登记节点**：只证明用途能被登记、能被证明、能被显式收敛。
 4. **纹理无代际**：`generation` 恒 0 依赖「重建纹理换新 `unique_id_`」这一事实；
    若日后引入纹理原地重建而复用 ID，身份规则需同步改造。
 
 ## 6. 后续
 
-按任务图顺序：`rh6-offscreen`（离屏/阴影提交的凭据保存与完成回报，前置含
-`rh3-multi-queue`）→ `rh6-coverage-gate`（覆盖率门禁与既有回归红点收口）。
+按任务图顺序：`rh6-offscreen`（离屏提交的完成回报与用途收敛，**已完成**）→
+`rh6-coverage-gate`（覆盖率门禁与既有回归红点收口）。
+交换链侧（`SwapchainRenderTarget`）的同构收敛缺口另立节点。

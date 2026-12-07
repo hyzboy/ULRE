@@ -3000,6 +3000,93 @@ namespace
         Check(CountOccurrences(runner, "shadow_use_refused_logged_ = true;") == 1,
               "BO-35 告警闩必须恰好置位一处");
     }
+
+    // ── BO-36：离屏「完成证明 → 用途集合」收敛契约（rh6-offscreen）────────────────
+    // 运行时行为由真机用例 TestOffscreenUsesGPU 覆盖（无手动收敛的多轮槽复用、未提交
+    // 复用、幂等回报、未知凭据 fail-closed、关闭账目归零）。这里钉的是**结构**：收敛
+    // 只有一份实现、两条路径各接一次、无在飞即放行（不误锁）、回报被拒与仍有在飞必须
+    // 硬阻塞，关闭路径由所有者确认重置。交换链侧同构缺口本节点未处理，故一并钉住现状。
+    void TestOffscreenUseConvergeContract()
+    {
+        AnsiString hdr, rtd, sc;
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/VKRenderTargetData.h"), hdr) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"), rtd) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKSwapchainRenderTarget.cpp"), sc))
+        {
+            Check(false, "BO-36 离屏收敛相关头/源必须可读");
+            return;
+        }
+
+        // 36a：收敛入口只声明一次、只实现一次。
+        Check(CountOccurrences(hdr, "bool TxConvergeUseSet(uint32_t slot,uint64_t qid,") == 1,
+              "BO-36 用途收敛必须只声明一处");
+        Check(CountOccurrences(rtd, "bool RenderTargetData::TxConvergeUseSet(uint32_t slot,uint64_t qid,") == 1,
+              "BO-36 用途收敛必须只实现一处");
+
+        // 36b：两条收敛路径各接一次，且都排在引用退休之前（先证明用途，再销事务引用）。
+        Check(CountOccurrences(rtd, "if(!TxConvergeUseSet(slot,qid,deps,\"slot-reuse\"))") == 1,
+              "BO-36 槽复用路径必须接入用途收敛且只接一次");
+        Check(CountOccurrences(rtd, "proven = TxConvergeUseSet(slot,qid,deps,why);") == 1,
+              "BO-36 关闭路径必须接入用途收敛且只接一次");
+        Check(SegmentContains(rtd, "if(!TxConvergeUseSet(slot,qid,deps,\"slot-reuse\"))",
+                              "void RenderTargetData::TxRetireAll(",
+                              "if(!TxRetireActiveRefs(tx,\"slot-reuse\"))"),
+              "BO-36 槽复用必须先收敛用途再退休引用");
+        Check(SegmentContains(rtd, "proven = TxConvergeUseSet(slot,qid,deps,why);",
+                              "// 未提交：设备已静默",
+                              "proven = TxRetireActiveRefs(tx,why);"),
+              "BO-36 关闭路径必须先收敛用途再退休引用");
+
+        // 36c：无命令单元 / 无在飞提交 ⇒ 放行（未接入路径零行为变化；历史已清空不得误锁）。
+        Check(SegmentContains(rtd, "bool RenderTargetData::TxConvergeUseSet(uint32_t slot,uint64_t qid,",
+                              "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
+                              "RenderCmdBuffer *cmd = (cmd_bufs && slot<slot_count) ? cmd_bufs[slot] : nullptr;"),
+              "BO-36 必须按槽取命令单元（越界/空数组不得解引用）");
+        Check(SegmentContains(rtd, "bool RenderTargetData::TxConvergeUseSet(uint32_t slot,uint64_t qid,",
+                              "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
+                              "if(rep.submits_live==0u)"),
+              "BO-36 无在飞提交必须直接放行（不得按已清空的凭据硬回报）");
+        Check(SegmentContains(rtd, "if(rep.submits_live==0u)",
+                              "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
+                              "if(qid==0u)"),
+              "BO-36 无在飞的放行必须先于队列身份门");
+
+        // 36d：有在飞时缺队列身份必须硬失败，不得伪造完成。
+        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途收敛缺少队列身份 slot=%u (%s)\"") == 1,
+              "BO-36 缺队列身份必须如实报错");
+        Check(SegmentContains(rtd, "if(qid==0u)",
+                              "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
+                              "return(false);"),
+              "BO-36 缺队列身份必须返回 false（硬阻塞）");
+
+        // 36e：逐依赖回报完成，任一被拒即硬失败；回报后仍有在飞也硬失败。
+        Check(SegmentContains(rtd, "bool RenderTargetData::TxConvergeUseSet(uint32_t slot,uint64_t qid,",
+                              "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
+                              "us.ReportCompletion(qid,deps[i].token.submit_serial,"),
+              "BO-36 必须用事务凭据的 submit_serial 回报用途完成");
+        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途完成回报被拒 slot=%u serial=%llu status=%s reason=%s (%s)\"") == 1,
+              "BO-36 回报被拒必须如实报出状态与原因");
+        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途仍有未证明提交 slot=%u live=%u deps=%d (%s)\"") == 1,
+              "BO-36 两套账不一致必须如实报出");
+        Check(SegmentContains(rtd, "// 事务已证明完成，用途集合却还挂着未证明的提交",
+                              "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
+                              "if(rep.submits_live>0u)"),
+              "BO-36 回报后必须复查在飞数（不一致不得当作收敛）");
+
+        // 36f：关闭路径由所有者确认重置；被拒不阻断销毁但必须报出来。
+        Check(CountOccurrences(rtd, "cmd->ConfirmUseReset(\"rt-clear\")") == 1,
+              "BO-36 关闭路径必须确认用途重置且只确认一次");
+        Check(CountOccurrences(rtd, "\"[RenderTargetData] Clear 用途重置被拒 slot=%u status=%s reason=%s (%s)\"") == 1,
+              "BO-36 关闭重置被拒必须告警（不静默销账）");
+        Check(SegmentContains(rtd, "proven = TxRetireActiveRefs(tx,why);",
+                              "// 未提交：设备已静默",
+                              "cmd->ConfirmUseReset(\"rt-clear\")"),
+              "BO-36 确认重置必须排在引用退休成功之后");
+
+        // 36g：诚实边界——交换链侧仍是同构缺口，本节点未接线（后续节点处理）。
+        Check(CountOccurrences(sc, "TxConvergeUseSet") == 0,
+              "BO-36 交换链侧尚未接入用途收敛（本节点范围外，改动须另立节点）");
+    }
 }//namespace
 
 int main()
@@ -3041,6 +3128,7 @@ int main()
     TestComputeUseContract();
     TestModelIndirectUseContract();
     TestShadowUseContract();
+    TestOffscreenUseConvergeContract();
 
     if (g_failed != 0)
     {

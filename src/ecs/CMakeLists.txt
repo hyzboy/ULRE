@@ -828,6 +828,10 @@ add_ecs_test(TestModelIndirectUsesGPU tests/TestModelIndirectUsesGPU.cpp)
 # 两入口共用同一附件身份 + 空槽容忍与容量门 + 真实提交绑定与完成证明收敛 + 多 strip 全新集合）。
 add_ecs_test(TestShadowUsesGPU tests/TestShadowUsesGPU.cpp)
 
+# rh6-offscreen：离屏提交的完成回报与用途收敛真机验收（无手动收敛的多轮槽复用 +
+# 未提交槽丢弃协议 + 幂等回报 + 未知凭据/零队列 fail-closed + 带未回报提交的关闭收敛）。
+add_ecs_test(TestOffscreenUsesGPU tests/TestOffscreenUsesGPU.cpp)
+
 # rh6-upload：纹理上传端到端与三态回收的真机证据（完成/Queued 取消/InFlight 撤销/
 # 派发失败注入+清障重试，内容读回逐字节比对，宽限泵回收后追踪对象回基线）。
 add_ecs_test(TestTextureUploadRetireGPU tests/TestTextureUploadRetireGPU.cpp)
@@ -1539,6 +1543,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestShadowUsesGPU
         PROPERTIES LABELS "ecs;render;gpu;shadow;target" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rh6-offscreen：离屏完成回报与用途收敛真机用例（真实设备与离屏提交，故串行执行）
+    add_test(
+        NAME TestOffscreenUsesGPU
+        COMMAND TestOffscreenUsesGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestOffscreenUsesGPU
+        PROPERTIES LABELS "ecs;render;gpu;target;offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # 资源遥测账本（P4-1）
     add_test(

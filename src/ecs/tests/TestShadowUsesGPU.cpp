@@ -26,9 +26,10 @@
 //     证明的是「附件写依赖被登记、提交证据可绑定可收敛」，不是阴影图像正确；
 //   * 不覆盖**采样读端**（bindless 阴影图 Read）：其余 bindless 纹理读用途至今全未登记，
 //     只给阴影读端登记会造成任意口径，留给后续节点统一处理；
-//   * 不做凭据保存与自动收敛：`WorldRenderRunner::SubmitFrameToRenderTarget` 的离屏分支
-//     目前丢弃 SubmitDetailed 的 token，那属 rh6-offscreen 的范围。本用例自己持 token
-//     并显式回报完成，只证明「登记出来的用途可以被真实提交证据收敛」。
+//   * 不做自动收敛的验证：本用例自己持 token 并显式回报完成，只证明「登记出来的用途
+//     可以被真实提交证据收敛」。生产链上的**自动**收敛由 rh6-offscreen 补齐
+//     （RenderTargetData::TxConvergeUseSet，槽复用与 Clear 两条路径），
+//     其真机验收见 TestOffscreenUsesGPU 与 doc/resource-handle-r6-offscreen.md。
 //
 // 运行：`TestShadowUsesGPU`，退出码 0 = 全部通过；无设备/无窗口环境自行跳过并返回 0。
 
