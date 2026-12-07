@@ -19,6 +19,8 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/thread/Thread.h>
 #include <hgl/time/Time.h>
+#include <hgl/type/FixedValuePool.h>
+#include <hgl/type/ObjectUtil.h>
 
 using namespace hgl;
 
@@ -43,6 +45,47 @@ namespace
     }
 
     struct Payload { int v = 0; };
+
+    using TestGeometrySlots = GenerationalSlotMap<GeometryAssetTag, Payload>;
+
+    struct SlotsStorage
+    {
+        alignas(TestGeometrySlots) unsigned char bytes[sizeof(TestGeometrySlots)];
+    };
+
+    class SlotsFixture
+    {
+        FixedValuePool<SlotsStorage> pool;
+        SlotsStorage *storage = nullptr;
+        TestGeometrySlots *slots = nullptr;
+
+    public:
+        ~SlotsFixture() { Clear(); }
+        bool Init()
+        {
+            if (!pool.Init(1))
+                return false;
+            storage = pool.Acquire();
+            return storage != nullptr;
+        }
+        TestGeometrySlots *Create()
+        {
+            if (!storage || slots)
+                return nullptr;
+            auto *target = reinterpret_cast<TestGeometrySlots *>(storage->bytes);
+            hgl::construct_at(target);
+            slots = target;
+            return slots;
+        }
+        void Clear()
+        {
+            if (slots)
+            {
+                hgl::destroy_at(slots);
+                slots = nullptr;
+            }
+        }
+    };
 
     void TestPerKindRows()
     {
@@ -126,6 +169,159 @@ namespace
         Check(2ull == row.stale_resolve, "P4-1 代际失配拦截次数必须如实上抛");
         Check(0ull == row.rejected, "P4-1 解析失配不得被算成参数拒绝（两类计数不可混）");
         Check(ledger.HasStaleResolve(), "P4-1 有失配拦截时健康检查必须报警");
+    }
+
+    void TestRetiredSafetyCounters()
+    {
+        ResourceTelemetryLedger ledger;
+        GenerationalSlotMap<GeometryAssetTag, Payload> first;
+        GenerationalSlotMap<GeometryAssetTag, Payload> second;
+        first.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        second.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload a, b;
+
+        const auto old = first.Acquire(&a);
+        first.Release(old);
+        ledger.Publish(first);
+        (void)first.PeekForDiagnostics(old);
+        Check(first.SetFreeSlotGenerationForTesting(old.Index(), GeometryHandle::GenerationMask),
+              "历史计数前置：设置代际上限");
+        first.Acquire(&a);
+        ledger.Unpublish(&first);
+
+        auto row = ledger.Get(ResourceKind::Geometry);
+        Check(row.stale_resolve == 1 && row.generation_wrap == 1,
+              "注销必须归档上次发布后发生的安全事件");
+        Check(row.live == 0 && ledger.HasStaleResolve(),
+              "注销后活跃数归零且失配告警保留");
+
+        ledger.Unpublish(&first);
+        (void)first.PeekForDiagnostics(old);
+        ledger.Publish(first);
+        ledger.RefreshAll();
+        row = ledger.Get(ResourceKind::Geometry);
+        Check(row.stale_resolve == 2 && row.generation_wrap == 1,
+              "同一槽表重新发布须计入新增事件，但不得重复计算已归档事件");
+
+        const auto other = second.Acquire(&b);
+        second.Release(other);
+        (void)second.PeekForDiagnostics(other);
+        ledger.Publish(second);
+        ledger.Unpublish(&first);
+        Check(3 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "注销一张表时另一张表和历史事件必须同时计入");
+        ledger.Unpublish(&second);
+        const auto snapshot = ledger.GetSnapshot();
+        Check(snapshot.total_stale_resolve == 3 && snapshot.total_generation_wrap == 1,
+              "全部注销后快照仍保留各表安全事件");
+        ledger.Reset();
+        Check(0 == ledger.GetSnapshot().total_stale_resolve
+              && 0 == ledger.GetSnapshot().total_generation_wrap,
+              "Reset 必须清除历史安全计数");
+    }
+
+    void TestSafetySourceIdentity()
+    {
+        ResourceTelemetryLedger ledger;
+        GenerationalSlotMap<GeometryAssetTag, Payload> first;
+        GenerationalSlotMap<GeometryAssetTag, Payload> second;
+        first.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        second.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload a, b;
+        int owner_a = 0, owner_b = 0;
+        const auto old = first.Acquire(&a);
+        first.Release(old);
+        (void)first.PeekForDiagnostics(old);
+
+        ledger.Publish(&owner_a, first);
+        ledger.Publish(&owner_b, first);
+        Check(1 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "同一槽表的多个发布者不得重复计算安全事件");
+        ledger.Unpublish(&owner_a);
+        Check(1 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "注销一个共享发布者不得提前归档或丢失事件");
+
+        const auto other = second.Acquire(&b);
+        second.Release(other);
+        (void)second.PeekForDiagnostics(other);
+        ledger.Publish(&owner_b, second);
+        Check(2 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "发布者更换槽表时必须归档旧表的安全事件");
+        ledger.Unpublish(&owner_b);
+        ledger.Publish(&owner_a, first);
+        Check(2 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "更换发布者后重新发布旧槽表不得重复计算历史");
+        ledger.Unpublish(&owner_a);
+    }
+
+    void TestSafetySourceAddressReuse()
+    {
+        ResourceTelemetryLedger ledger;
+        SlotsFixture fixture;
+        if (!Check(fixture.Init(), "历史计数前置：槽表池初始化"))
+            return;
+
+        auto *first = fixture.Create();
+        first->BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload p;
+        const auto old = first->Acquire(&p);
+        first->Release(old);
+        (void)first->PeekForDiagnostics(old);
+        ledger.Publish(*first);
+        ledger.Unpublish(first);
+        fixture.Clear();
+
+        auto *second = fixture.Create();
+        Check(first == second, "历史计数前置：槽表地址必须复用");
+        second->BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        ledger.Publish(*second);
+        Check(1 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "同址重建不得覆盖先前槽表的安全事件");
+        const auto other = second->Acquire(&p);
+        second->Release(other);
+        (void)second->PeekForDiagnostics(other);
+        ledger.Unpublish(second);
+        Check(2 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "同址重建的新安全事件必须独立计数");
+    }
+
+    // rh-p1b：属主没注销就销毁槽表 —— 账本不得为补一条计数去读已失效的内存。
+    void TestUnpublishAfterTableDestroyed()
+    {
+        ResourceTelemetryLedger ledger;
+        SlotsFixture fixture;
+        if (!Check(fixture.Init(), "悬空注销前置：槽表池初始化"))
+            return;
+
+        auto *first = fixture.Create();
+        first->BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload p;
+        const auto handle = first->Acquire(&p);
+        first->Release(handle);
+        (void)first->PeekForDiagnostics(handle);
+        ledger.Publish(*first);
+        Check(1 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "悬空注销前置：失效解析必须已入账");
+
+        fixture.Clear();   // 没注销就析构 ⇒ 发布者行里的槽表地址已悬空
+
+        ledger.Unpublish(first);
+        Check(1 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "控制存储已消亡时必须保留最后一次有效重读并归档，不得改读悬空地址");
+        Check(0 == ledger.GetPublisherCount(), "悬空注销场景：发布者必须已摘除");
+
+        auto *second = fixture.Create();
+        second->BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        ledger.Publish(*second);
+        Check(1 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "悬空注销后同址重建：归档计数不得被新表的空行覆盖");
+
+        const auto next = second->Acquire(&p);
+        second->Release(next);
+        (void)second->PeekForDiagnostics(next);
+        ledger.Unpublish(second);
+        Check(2 == ledger.Get(ResourceKind::Geometry).stale_resolve,
+              "悬空注销后同址重建：新表的安全事件必须独立累加");
     }
 
     void TestEstimatedBytes()
@@ -695,6 +891,10 @@ int main()
     TestPerKindRows();
     TestPeakTracking();
     TestSafetyCountersPropagate();
+    TestRetiredSafetyCounters();
+    TestSafetySourceIdentity();
+    TestSafetySourceAddressReuse();
+    TestUnpublishAfterTableDestroyed();
     TestEstimatedBytes();
     TestSnapshotTotals();
     TestMultiPublisherAggregate();

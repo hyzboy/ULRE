@@ -16,18 +16,31 @@
  * 崩溃或错画，而是表现为这个计数上涨。把它做成全局可见量，才能让
  * `DebugBridge` / `ulre-render` 主动发现而不是等美术说"模型不对"。
  *
- * 线程契约：主线程写入（发布/注销/帧边界 `RefreshAll`），调试侧在
- * `DebugBridge` 服务线程读取快照（`GetSnapshot`）。两者确实并发，因此账本自身
- * 状态由内部互斥量串行化：任何一次读取看到的都是某一次写入完成后的完整状态，
- * 不会读到半更新的 `entries[]` / 发布者表。
+ * ── 边界契约（rh-p1b，违反任意一条都属于调用方缺陷）─────────────────────
  *
- * 注意锁的边界：锁只保护**账本**。槽表内容由主线程修改，`RefreshAll()` 也在主线程
- * 执行，因此重读槽表不会与槽表修改并发；调试线程不接触任何槽表。
+ * 1. 写侧单线程：`Publish` / `Unpublish` / `RefreshAll` 必须在**拥有该槽表的线程**
+ *    上调用（实践中即主线程）。账本互斥量串行化的是账本自身状态，**不**串行化槽表
+ *    内容：重读（`GetStats()`）发生在账本锁内，但槽表本身的并发修改它管不了。
+ * 2. 读侧任意线程：`GetSnapshot` / `Get` / `GetPublisherCount` / `HasStaleResolve`
+ *    只读，可从 `DebugBridge` 服务线程调用；一次快照的行与顶层合计取自**同一次加锁**，
+ *    因此协议响应内部自洽（不会出现「行加起来不等于合计」）。
+ * 3. 槽表寿命：发布者行登记的是**槽表地址**（重读凭据），账本无从得知该地址何时失效。
+ *    `Unpublish` 会做最后一次重读以便归档终值，所以注销必须发生在槽表内存失效之前
+ *    —— 即在属主析构函数体内、成员被销毁之前调用。若控制存储已消亡（属主忘了注销、
+ *    或析构顺序倒置），`Unpublish` 保留**最后一次有效重读**的行并归档，不再解引用
+ *    该地址：越界访问不可接受，宁可少一次刷新。
+ * 4. 只读不消费：遥测只用 `GetStats()` / `PendingReleaseCount()`，绝不使用
+ *    `TakePendingReleased()` 之类会**取走**状态的接口 —— 采集不得改变被采集对象。
+ * 5. 安全计数按「控制存储身份」归档，不按发布者行：同一 kind 的两张表各有自己的
+ *    `SafetySource`，互不串数；某张表的最后一个发布者注销后，它的
+ *    stale_resolve / generation_wrap 会并入该 kind 的历史累计（`retired_*`）继续可见
+ *    —— 表可以消失，事故记录不能跟着消失。
  */
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/sync/Mutex.h>
+#include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl
@@ -88,7 +101,52 @@ namespace hgl
         {
             Row  row;
             uint32 peak = 0;        ///< 聚合峰值：跨发布者、跨时间的最大 simultaneous live
+            uint64 retired_stale = 0;
+            uint64 retired_wrap = 0;
             bool used = false;
+        };
+
+        // A weak store identity distinguishes a re-published table from a new
+        // table at the same address without retaining the resource itself.
+        struct SafetySource
+        {
+            ResourceKind kind;
+            uint64 stale = 0;
+            uint64 wrap = 0;
+            uint64 archived_stale = 0;
+            uint64 archived_wrap = 0;
+            int publishers = 0;
+
+            explicit SafetySource(ResourceKind k) : kind(k) {}
+            virtual ~SafetySource() = default;
+            virtual bool Matches(const void *store) const = 0;
+            virtual bool IsAlive() const = 0;
+        };
+
+        template<typename Tag, typename Payload>
+        struct SafetySourceFor : SafetySource
+        {
+            using Store = ResourceControlStore<Tag, Payload>;
+            WeakPtr<Store> store;
+
+            SafetySourceFor(ResourceKind kind, const SharedPtr<Store> &s)
+                : SafetySource(kind), store(s) {}
+
+            bool Matches(const void *other) const override
+            {
+                // 空身份不与任何来源匹配：已失效来源的 lock() 同样得到空指针，
+                // 若放任「空 == 空」相等，新表会继承旧表的安全计数。
+                if (!other)
+                    return false;
+
+                const auto self = store.lock();
+                return self.valid() && self.get() == other;
+            }
+
+            bool IsAlive() const override
+            {
+                return store.lock().valid();
+            }
         };
 
         /// 单个发布者最近一次推送的原始行。
@@ -111,12 +169,14 @@ namespace hgl
             const void  *slots = nullptr;              ///< 槽表地址（重读用）
             uint64       bytes_per_slot = 0;           ///< 估算占用口径
             void       (*refresh)(Publisher &self) = nullptr;   ///< 按槽表重读本行
+            SafetySource *safety_source = nullptr;
         };
 
         static constexpr int kMaxPublishers = 64;
 
         Entry     entries[static_cast<int>(ResourceKind::Count)];
         Publisher publishers[kMaxPublishers];
+        ManagedArray<SafetySource> safety_sources;
         uint64 publish_rejected = 0;    ///< 发布被拒次数（表满 / 空 owner；不静默丢数据）
         int       refreshable_publishers = 0;   ///< 最近一次 RefreshAll 重读的发布者数
         uint64    refresh_all_count = 0;        ///< RefreshAll 调用次数
@@ -133,7 +193,9 @@ namespace hgl
 
             uint64 live = 0, capacity = 0;
             uint64 acquired = 0, released = 0;
-            uint64 stale = 0, wrap = 0, rejected = 0, bytes = 0;
+            uint64 stale = entries[index].retired_stale;
+            uint64 wrap = entries[index].retired_wrap;
+            uint64 rejected = 0, bytes = 0;
             uint64 borrow_acquired = 0, borrow_released = 0, borrow_rejected = 0;
             uint64 borrow_rejected_stale = 0, borrow_rejected_closing = 0;
             uint64 blocked_release = 0, deferred_released = 0, unleased_peek = 0;
@@ -153,8 +215,20 @@ namespace hgl
                 capacity  += p.row.capacity;
                 acquired  += p.row.total_acquired;
                 released  += p.row.total_released;
-                stale     += p.row.stale_resolve;
-                wrap      += p.row.generation_wrap;
+                bool first_source = true;
+                for (int j = 0; j < i; ++j)
+                    if (p.safety_source && publishers[j].used
+                        && publishers[j].safety_source == p.safety_source)
+                    {
+                        first_source = false;
+                        break;
+                    }
+                // 来源为空（注册中途失败）时无安全计数可累加。
+                if (first_source && p.safety_source)
+                {
+                    stale += p.safety_source->stale;
+                    wrap  += p.safety_source->wrap;
+                }
                 rejected  += p.row.rejected;
                 bytes     += p.row.estimated_bytes;
 
@@ -176,11 +250,13 @@ namespace hgl
 
             if (!any)
             {
-                // 没有发布者了：live/容量归零，但峰值是历史事实，保留可读。
+                // 没有发布者时只保留峰值与已归档的安全事件。
                 entry.row  = Row();
                 entry.row.kind = kind;
                 entry.row.peak = entry.peak;
-                entry.used = (entry.peak != 0);
+                entry.row.stale_resolve = stale;
+                entry.row.generation_wrap = wrap;
+                entry.used = (entry.peak != 0 || stale != 0 || wrap != 0);
                 return;
             }
 
@@ -263,6 +339,48 @@ namespace hgl
             }
 
             FillRow(self.row, self.kind, *slots, self.bytes_per_slot);
+
+            if (self.safety_source)
+            {
+                self.safety_source->stale = self.row.stale_resolve;
+                self.safety_source->wrap = self.row.generation_wrap;
+            }
+        }
+
+        void PruneSafetySources()
+        {
+            for (int i = safety_sources.GetCount() - 1; i >= 0; --i)
+                if (safety_sources[i]->publishers == 0 && !safety_sources[i]->IsAlive())
+                    safety_sources.DeleteAt(i);
+        }
+
+        void DetachPublisher(Publisher &publisher)
+        {
+            SafetySource *source = publisher.safety_source;
+            const ResourceKind kind = publisher.kind;
+
+            // 注销前做最后一次重读，把「表还在时的终值」定格进归档。
+            // 控制存储已消亡 ⇒ 槽表地址随时可能是悬空的，此时保留上一次重读的行，
+            // 绝不为了补一条计数去解引用已释放内存（宁可少一次刷新，不可越界访问）。
+            if (publisher.refresh && (!source || source->IsAlive()))
+                publisher.refresh(publisher);
+
+            if (source)
+            {
+                --source->publishers;
+
+                if (source->publishers == 0)
+                {
+                    Entry &entry = entries[static_cast<int>(kind)];
+                    source->archived_stale = source->stale;
+                    source->archived_wrap = source->wrap;
+                    entry.retired_stale += source->archived_stale;
+                    entry.retired_wrap += source->archived_wrap;
+                }
+            }
+
+            publisher = Publisher();
+            Rebuild(kind);
         }
 
         template<typename Tag, typename Payload>
@@ -315,16 +433,63 @@ namespace hgl
                     return;
                 }
 
-                target        = free_slot;
-                target->used  = true;
+                target = free_slot;
+            }
+
+            const auto store = slots.ShareControlStore();
+            SafetySource *source = nullptr;
+
+            if (target->used && target->safety_source
+                && target->safety_source->Matches(store.get()))
+                source = target->safety_source;
+            else
+            {
+                PruneSafetySources();
+                for (int i = 0; i < safety_sources.GetCount(); ++i)
+                    if (safety_sources[i]->kind == kind && safety_sources[i]->Matches(store.get()))
+                    {
+                        source = safety_sources[i];
+                        break;
+                    }
+            }
+
+            if (!source)
+                source = safety_sources.CreateDerived<SafetySourceFor<Tag, Payload>>(kind, store);
+
+            // 来源分配失败 ⇒ 拒绝登记这条发布者行：没有来源，安全计数会随发布者
+            // 一起消失（注销时无处归档），宁可显式报错也不要静默丢数。
+            if (!source)
+            {
+                ++publish_rejected;
+                return;
+            }
+
+            if (target->used && target->safety_source != source)
+                DetachPublisher(*target);
+
+            if (!target->used)
+            {
+                if (source->publishers == 0)
+                {
+                    Entry &entry = entries[index];
+                    entry.retired_stale -= source->archived_stale;
+                    entry.retired_wrap -= source->archived_wrap;
+                    source->archived_stale = 0;
+                    source->archived_wrap = 0;
+                }
+
+                ++source->publishers;
+                target->used = true;
                 target->owner = owner;
-                target->kind  = kind;
-                target->row   = Row();
+                target->kind = kind;
+                target->safety_source = source;
             }
 
             // 行内容按槽表重读（单一实现：`FillRow`）。登记重读凭据 ——
             // 帧边界快照要按它们重读一遍，见 `RefreshAll()`。
             FillRow(target->row, kind, slots, bytes_per_slot);
+            source->stale = target->row.stale_resolve;
+            source->wrap = target->row.generation_wrap;
 
             target->slots          = &slots;
             target->bytes_per_slot = bytes_per_slot;
@@ -455,17 +620,9 @@ namespace hgl
                 if (!p.used || p.owner != owner)
                     continue;
 
-                const ResourceKind kind = p.kind;
-
-                p.used     = false;
-                p.owner    = nullptr;
-                p.row      = Row();
-                p.slots    = nullptr;
-                p.refresh  = nullptr;
-                p.bytes_per_slot = 0;
-
-                Rebuild(kind);
+                DetachPublisher(p);
             }
+            PruneSafetySources();
         }
 
         /// 取某大类的当前行（未发布过则返回空白行）
@@ -536,6 +693,7 @@ namespace hgl
             for (int i = 0; i < kMaxPublishers; ++i)
                 publishers[i] = Publisher();
 
+            safety_sources.Clear();
             publish_rejected = 0;
             refreshable_publishers = 0;
             refresh_all_count = 0;

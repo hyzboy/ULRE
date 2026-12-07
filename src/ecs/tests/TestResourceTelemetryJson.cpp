@@ -429,6 +429,31 @@ int main()
         ledger.Reset();
     }
 
+    // 注销后指标、画像与审计仍须报告已发生的失配。
+    {
+        ledger.Reset();
+        GenerationalSlotMap<GeometryAssetTag, Payload> retired;
+        retired.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload p;
+        const auto old = retired.Acquire(&p);
+        retired.Release(old);
+        ledger.Publish(retired);
+        (void)retired.PeekForDiagnostics(old);
+        ledger.Unpublish(&retired);
+
+        const nlohmann::json metrics = Parse(BuildResourceMetricsJSON());
+        const nlohmann::json profile = Parse(BuildResourceProfileJSON());
+        const nlohmann::json audit = Parse(BuildResourceDanglingAuditJSON());
+        Check(metrics.value("total_stale_resolve", 0ull) == 1ull
+              && !metrics.value("healthy", true),
+              "注销后指标必须保留失配并报告 unhealthy");
+        Check(!profile.value("healthy", true), "注销后画像必须报告 unhealthy");
+        Check(audit.value("total_stale_resolve", 0ull) == 1ull
+              && !audit.value("healthy", true) && audit["suspects"].size() == 1,
+              "注销后审计必须保留失配嫌疑");
+        ledger.Reset();
+    }
+
     // ── J9：协议并发一致（交接复核 ②③）─────────────────────────────────────
     //
     // 调试服务线程持续取完整指标 JSON，主线程同时发布/拒绝/帧边界重读。

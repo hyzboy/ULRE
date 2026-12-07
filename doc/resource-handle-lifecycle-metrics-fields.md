@@ -3,6 +3,7 @@
 状态：**定稿**（2026-12-06）。本文件冻结 `resource.get_metrics` / `resource.audit_handles`
 的生命周期字段集，供 `rh8-lifecycle-metrics`、`rh8-snapshots`、`rh9-schema`、
 `rh9-metrics`、`rh9-audit` 共用。实现前不得再改字段名与语义。
+安全计数的注销口径已按后续修复修订，见 §2.3；字段名和健康判据不变。
 
 ## 1. 现状
 
@@ -60,9 +61,19 @@ stale_resolve, generation_wrap, rejected, estimated_bytes
   **瞬时字段求和**（`borrowed_slots` / `pending_releases` / `reserved_slots` 亦然）。
 - `peak` 保持「跨发布者、跨时间的最大 simultaneous live」，仍由 `live` 驱动；
   **不**引入 `peak_borrowed`（会与 `peak` 语义混淆，且当前没有消费者）。
-- 发布者注销（`Unpublish`）后其行不再参与聚合；`peak` 保留为历史事实（现有行为）。
+- 发布者注销（`Unpublish`）前重读槽表并归档 `stale_resolve` 和 `generation_wrap`；
+  这两项在账本 `Reset` 前保留，按控制存储身份去重。同一槽表重新发布不会重复计数，
+  同址重建的新表则独立计数。只保留最后一次注销时可观察到的事件。
+- 其他计数和瞬时字段在发布者注销后不再参与聚合；`peak` 仍保留为历史事实。
+  `Reset` 清除账本历史；仍存活的槽表以后重新发布时，其自身累计统计会再次上报。
 - `pending_releases` 依赖新增的 `ResourceControlStore` 只读查询（见 §3），
   不得通过遍历 `TakePendingReleased` 实现（那会消费掉载荷）。
+- 属主没注销就销毁槽表（析构顺序倒置）时，`Unpublish` **不再**解引用该槽表地址，
+  而是保留最后一次有效重读得到的事件数并归档：宁可少一次刷新，不可越界访问。
+  注销仍应发生在属主析构函数体内、成员销毁之前（见 `ResourceTelemetryLedger.h` 头部契约）。
+- 线程边界：写侧（`Publish` / `Unpublish` / `RefreshAll`）只在拥有该槽表的线程执行；
+  读侧（`GetSnapshot` 等）可从 `DebugBridge` 服务线程调用，一次快照的逐行与顶层合计
+  取自同一次加锁，因此响应内部自洽。
 
 ## 3. 需要的底层只读入口
 

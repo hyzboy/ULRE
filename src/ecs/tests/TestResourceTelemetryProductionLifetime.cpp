@@ -11,7 +11,7 @@
 //   PL4  PrimitiveAssetRegistry  装配失败不得泄漏发布者（运行时）+ 注销/发布点
 //                                顺序（源码契约；几何创建设备绑定，CPU 无法装配）
 //   PL5  跨上下文                同类两表销毁其一不影响另一行；跨类销毁互不影响
-//   PL6  地址复用                同一地址 placement-new 重建，旧行不得复活，
+//   PL6  地址复用                同一池槽重建，旧行不得复活，
 //                                新发布必须按新行登记
 //   PL7  源码契约                GlobalSSBOBufferRegistry / RenderPass（设备绑定，
 //                                CPU 无法实例化）钉住「注销先于槽表失效」顺序
@@ -39,9 +39,11 @@
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/type/FixedValuePool.h>
+#include <hgl/type/ManagedArray.h>
+#include <hgl/type/ObjectUtil.h>
 #include <hgl/type/String.h>
 
-#include <new>      // placement-new：PL6 地址复用（栈缓冲重建，不是堆管理）
 #include <cstring>  // strstr：PL7 源码契约
 
 using namespace hgl;
@@ -162,23 +164,64 @@ namespace
     /// 与生产 RegisterAsset 同一套两阶段登记（参照 TestGeometryAssetOwnership）。
     bool RegisterTestGeometry(GeometryAssetRegistry &registry, const char *name)
     {
-        GeometryAsset *asset = new GeometryAsset(&registry, nullptr, nullptr);
-        TestGeometry  *geo   = new TestGeometry(name);
+        ManagedArray<GeometryAsset> assets;
+        ManagedArray<Geometry> geometries;
+        GeometryAsset *asset = assets.Create(&registry, nullptr, nullptr);
+        TestGeometry *geo = geometries.CreateDerived<TestGeometry>(name);
 
-        if (asset->CommitAsyncGeometry(geo) != GeometryCommit::Committed)
+        const GeometryCommit result = asset->CommitAsyncGeometry(geo);
+        if (result != GeometryCommit::CallerDeletes)
+            geometries.DetachAt(0);
+
+        if (result != GeometryCommit::Committed)
         {
-            delete asset;
+            GLogError(u8"测试几何提交失败");
             return false;
         }
 
         if (!registry.RegisterOwnedAsset(asset))
         {
-            delete asset;
+            GLogError(u8"测试几何登记失败");
             return false;
         }
 
+        assets.DetachAt(0);
         return true;
     }
+
+    struct RegistryStorage
+    {
+        alignas(GeometryAssetRegistry) unsigned char bytes[sizeof(GeometryAssetRegistry)];
+    };
+
+    class RegistrySlot
+    {
+        RegistryStorage *storage;
+        GeometryAssetRegistry *registry = nullptr;
+
+    public:
+        explicit RegistrySlot(RegistryStorage *s) : storage(s) {}
+        ~RegistrySlot() { Clear(); }
+
+        GeometryAssetRegistry *Create()
+        {
+            if (registry)
+                return nullptr;
+            auto *target = reinterpret_cast<GeometryAssetRegistry *>(storage->bytes);
+            hgl::construct_at(target);
+            registry = target;
+            return registry;
+        }
+
+        void Clear()
+        {
+            if (registry)
+            {
+                hgl::destroy_at(registry);
+                registry = nullptr;
+            }
+        }
+    };
 
     // ── PL1：TextureAssetTable ────────────────────────────────────────────
     void TestTextureTableLifetime()
@@ -398,29 +441,33 @@ namespace
     // ── PL6：地址复用 ─────────────────────────────────────────────────────
     //
     // 账本按 owner 地址索引发布者行。若析构不注销，同一地址重建的新注册器会
-    // 「复活」旧行：发布被当成更新，帧边界按旧域/旧代际重读。这里用 placement-new
+    // 「复活」旧行：发布被当成更新，帧边界按旧域/旧代际重读。这里用固定池槽
     // 强制两次构造落在同一地址，验证旧行确实被移除、新发布按新行登记。
     void TestAddressReuse()
     {
         auto &ledger = GetResourceTelemetryLedger();
         ledger.Reset();
 
-        alignas(GeometryAssetRegistry) unsigned char storage[sizeof(GeometryAssetRegistry)];
-
-        GeometryAssetRegistry *first = new (storage) GeometryAssetRegistry();
+        FixedValuePool<RegistryStorage> pool;
+        if (!Check(pool.Init(1), "PL6 前置：固定池初始化必须成功"))
+            return;
+        RegistryStorage *storage = pool.Acquire();
+        if (!Check(storage != nullptr, "PL6 前置：必须取得固定池槽"))
+            return;
+        RegistrySlot slot(storage);
+        GeometryAssetRegistry *first = slot.Create();
 
         if (!Check(RegisterTestGeometry(*first, "pl6-a"), "PL6 前置：第一次构造登记"))
         {
-            first->~GeometryAssetRegistry();
             return;
         }
 
         Check(1 == ledger.GetPublisherCount(), "PL6 第一次发布必须登记一行");
 
-        first->~GeometryAssetRegistry();
+        slot.Clear();
         Check(0 == ledger.GetPublisherCount(), "PL6 析构后旧行必须注销");
 
-        GeometryAssetRegistry *second = new (storage) GeometryAssetRegistry();
+        GeometryAssetRegistry *second = slot.Create();
 
         Check(static_cast<void *>(first) == static_cast<void *>(second),
               "PL6 前置：重建必须落在同一地址");
@@ -428,7 +475,6 @@ namespace
 
         if (!Check(RegisterTestGeometry(*second, "pl6-b"), "PL6 前置：第二次构造登记"))
         {
-            second->~GeometryAssetRegistry();
             return;
         }
 
@@ -438,7 +484,7 @@ namespace
         Check(1 == ledger.GetRefreshablePublisherCount(), "PL6 帧边界必须重读新行");
         Check(1u == second->GetHandleStats().live_count, "PL6 重读必须只见新表的一条身份");
 
-        second->~GeometryAssetRegistry();
+        slot.Clear();
         Check(0 == ledger.GetPublisherCount(), "PL6 第二次析构后必须归零");
 
         ledger.RefreshAll();
