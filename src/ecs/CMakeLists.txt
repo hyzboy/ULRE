@@ -809,6 +809,10 @@ add_ecs_test(TestBufferUploadUsesGPU tests/TestBufferUploadUsesGPU.cpp)
 # 拒绝可重试 / 无证明保守保留 / 关闭 Blocked 后收敛，全部走生产退休环与完成预言机）。
 add_ecs_test(TestBufferRetireGPU tests/TestBufferRetireGPU.cpp)
 
+# rh6-upload：纹理上传端到端与三态回收的真机证据（完成/Queued 取消/InFlight 撤销/
+# 派发失败注入+清障重试，内容读回逐字节比对，宽限泵回收后追踪对象回基线）。
+add_ecs_test(TestTextureUploadRetireGPU tests/TestTextureUploadRetireGPU.cpp)
+
 # rh5-range-allocations：连续行区间在真实设备上的分配/复用/全有或全无语义。
 add_ecs_test(TestRowRangeAllocationGPU tests/TestRowRangeAllocationGPU.cpp)
 
@@ -1435,6 +1439,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;buffer;retire" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rh6-upload：纹理上传端到端真机用例（同样串行）
+    add_test(
+        NAME TestTextureUploadRetireGPU
+        COMMAND TestTextureUploadRetireGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureUploadRetireGPU
+        PROPERTIES LABELS "ecs;render;gpu;texture;upload" TIMEOUT 300 RUN_SERIAL TRUE)
 
     # rh5-range-allocations：连续行区间真机分配语义
     add_test(
