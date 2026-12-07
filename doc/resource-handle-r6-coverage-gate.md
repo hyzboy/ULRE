@@ -128,6 +128,33 @@ CG 钉在**运行时读磁盘源码**，因此扰动被测源文件后**无需�
   逐条命令与退出码见 `scripts/ci/evidence/rh6-coverage-gate.json`。
 - 四个配置的 9 个目标在取证前**全部重新构建**（陈旧产物会给出完全错误的红/绿定性）。
 
+### 4.4 前置证据链深度规范化
+
+本节点是第一个同时前置 `rh6-compute` 与 `rh6-model-indirect` 的节点，
+其最长纯 evidence-path 前置链达 **7 层**
+（`rh6-coverage-gate → rh6-compute → rh5-wire-contract → rh5-cull-history →
+rh5-template-links → rh5-template-owner → rh4-model-streaming → rh2-release-context`），
+超过门禁 `RH_GATE_DEPTH >= 6` 的防循环上限，导致 `rh4-model-streaming` 的
+3 个前置在嵌套第 6 层被误判为「证据链过深」，上卷成两条 FAIL。这是**深度伪失败**，
+不是证据缺失。
+
+门禁的深度守卫只在「无 commit 字段」的递归分支内生效；带 `commit` 的前置走
+git 捷径（`cat-file -e` + `merge-base --is-ancestor` + 主题前缀核验）后即终止递归。
+既有兄弟证据（`rh6-upload`、`rh6-readback`）本就采用 commit 式前置，属通行写法。
+
+因此本节点在 `scripts/ci/evidence/rh5-cull-history.json` 的 `rh5-template-links`
+前置条目补了一行 `commit: 76b5f0b2fafbe4a7c4e4056169ecc5eed6509946`
+（主题 `rh5-template-links: 补齐验收证据与任务图标 done`，已核验为 HEAD 祖先）。
+该节点 `rh5-template-links.json` 的 `status` 仍受 fail-closed 检查，**判据未削弱**。
+
+**未改门禁脚本、未加任何绕过开关、未降低任何判据。**
+之所以不改门禁：`rh0-evidence-gate.json` 把门禁脚本本身列为 source，
+改脚本会让 rh0 自身「取证时间不早于源文件最后提交」的时序判据倒置。
+
+> ⚠️ 后续隐患：R7 全部 16 个退休节点的前置都含 `rh6-coverage-gate`，链深将 ≥8。
+> 届时仍应优先用 commit 式规范化收敛；若确需改门禁防循环算法（如换 visited-set），
+> 属基建改动，须中断汇报。
+
 ---
 
 ## 5. 诚实边界

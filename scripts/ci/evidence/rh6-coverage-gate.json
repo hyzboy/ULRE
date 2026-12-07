@@ -1,0 +1,392 @@
+{
+  "task": "rh6-coverage-gate",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "17b624ec39ea767b7dc582aed6ee0a245abcc0c2",
+  "prerequisites": [
+    {
+      "id": "rh4-reference-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-reference-gate.json"
+    },
+    {
+      "id": "rh6-compute",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-compute.json"
+    },
+    {
+      "id": "rh6-model-indirect",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-model-indirect.json"
+    },
+    {
+      "id": "rh6-offscreen",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-offscreen.json"
+    },
+    {
+      "id": "rh6-readback",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-readback.json"
+    },
+    {
+      "id": "rh6-shadow",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-shadow.json"
+    },
+    {
+      "id": "rh6-upload",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-upload.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "CG-A 覆盖矩阵闭合：R6 的 8 类生产 choke point 全部落到具体用例名上，并逐格区分「真机提交证据」与「仅源码契约钉」，不用一次全量 ctest 的绿冒充覆盖",
+      "evidence": "doc/resource-handle-r6-coverage-gate.md §3 的 8 行矩阵：main-draw / model-indirect / shadow / compute / upload / offscreen / readback 七类为「真机 + 源码钉」，swapchain 一类诚实标注「仅源码钉」（BO-36g、CG-3）；TestBufferHandleLifecycle 734 项全绿，其中 BO-12/BO-32/BO-33/BO-34/BO-35/BO-36 分别钉住 upload / main-draw / compute / model-indirect / shadow / offscreen 家族",
+      "status": "met"
+    },
+    {
+      "item": "CG-B 跨节点回归定性并窄修：rh6-readback 引入的设备级常驻读回队列把 rh6-upload 的轮次基线断言打红，根因是采样时机而非泄漏",
+      "evidence": "VulkanDevice::GetReadbackQueue() 双检锁懒创建 ReadbackQueue:Fence[0..15] 共 16 个 VkFence，实测 base=67 / after=83 差集恰 16 条全 VkFence、设备 Close 后 residual_objects==0；TestTextureUploadRetireGPU.cpp 在首个 tracked0 采样之前插入预热断言后，build 与 build-bridge 两目录各 49 项断言全通过（修复前两目录同时 FAIL）；零生产代码改动",
+      "status": "met"
+    },
+    {
+      "item": "CG-C 命令缓冲登记家族的入口数量与归属被钉死（CG-1 五项 + CG-2 五项）",
+      "evidence": "TestChokeCoverageContract：PipelineMaterialRenderer.cpp RecordResourceUse(==2、ShadowPassUse.cpp==1、CullComputeUse.cpp RecordDispatchUse(==1、GpuUploadQueue.cpp RecordResourceUse(==1 与 RecordResourceUseWithDeps(==1；RecordIndirectDrawUse(cmd_buf,==1、RecordModelIndirectUses(cmd_buf,==1、WorldRenderRunner.cpp RecordShadowTargetUses(==1、GPUCullSystem.cpp RecordCullDispatchUses(cmd);==2 与其定义==1",
+      "status": "met"
+    },
+    {
+      "item": "CG-D 渲染目标家族与命令缓冲家族是两套账，且非用途登记路径保持零出现（CG-3 三项 + CG-4 三项）",
+      "evidence": "VKRenderTargetData.cpp tx.AcquireResource(MakeAttachmentResourceKey(==2、VKSwapchainRenderTarget.cpp tx.AcquireResource(==4，两文件 RecordResourceUse( 均==0；FramePassScheduler.cpp 两个登记 API 均==0（sync-trace）、WorldRenderRunner.cpp RecordResourceUse(==0（advisory lease）、VKTextureReadback.cpp 与 VKBufferReadback.cpp 均==0",
+      "status": "met"
+    },
+    {
+      "item": "CG-E 七个真机用例的 CTest 注册双钉，杜绝「用例写了但没注册 / 注册了但没进 ctest」（CG-5 十四项）",
+      "evidence": "src/ecs/CMakeLists.txt 中 TestMainDrawUsesGPU / TestModelIndirectUsesGPU / TestShadowUsesGPU / TestComputeUsesGPU / TestOffscreenUsesGPU / TestTextureUploadRetireGPU / TestReadbackTrackedGPU 七个用例名逐个统计：add_ecs_test(用例名 恰 1 次且 NAME 用例名 恰 1 次；本节点 36 条 ctest 逐条以 -R ^用例名$ 锚定全部命中并通过，反证注册有效（标签过滤 -L 不可用，见诚实边界）",
+      "status": "met"
+    },
+    {
+      "item": "CG-F 上传轮次基线口径钉住且经真实红证（CG-6 两项）",
+      "evidence": "TestTextureUploadRetireGPU.cpp 中 Check(device->GetReadbackQueue() != nullptr, 恰 1 次，且位于 int main( 与首个 const size_t     tracked0 采样之间；把该断言临时改名 CheckREDPROOF 后直接重跑 lifecycle exe（CG 钉运行时读磁盘源码，无需重建）⇒ 恰好 2 项失败、732 项通过、退出码 1，恢复后 734 项全绿，失败项数与 CG-6 项数完全一致",
+      "status": "met"
+    },
+    {
+      "item": "CG-G 聚合取证矩阵：9 个用例 × 4 个配置 = 36 条 ctest 全绿，R6 第一次把全部路径用例放进同一个矩阵重放",
+      "evidence": "本文件 tests 的 36 条记录（build / build-bridge × Debug / Release），逐条 exit_code==0、passed==true、skipped==false，GPU 用例 device 为 AMD Radeon RX 6700 XT；取证前四个配置的 9 个目标全部重新构建（4 次 cmake --build 退出码均为 0），避免陈旧产物给出错误红绿定性",
+      "status": "met"
+    },
+    {
+      "item": "CG-H 节点文档与任务图收口，且本节点零基建改动",
+      "evidence": "doc/resource-handle-r6-coverage-gate.md 六节（问题 / 落地结构 / 覆盖矩阵 / 验证 / 8 条诚实边界 / 后续）；doc/resource-handle-task-graph.json 中 rh6-coverage-gate 置 done，R7 全部 16 个退休节点的前置均含本节点；改动仅两个测试文件，未触碰 GetReadbackQueue() 懒创建语义、Begin() 语义、交换链收敛或裸命令缓冲迁移",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestComputeUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputeUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestOffscreenUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureUploadRetireGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestReadbackTrackedGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferTransferCapGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestComputeUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestComputeUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestOffscreenUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureUploadRetireGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestReadbackTrackedGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferTransferCapGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestComputeUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputeUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestOffscreenUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureUploadRetireGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestReadbackTrackedGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferTransferCapGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestComputeUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestComputeUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestOffscreenUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureUploadRetireGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestReadbackTrackedGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferTransferCapGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferTransferCapGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "src/ecs/tests/TestTextureUploadRetireGPU.cpp",
+    "doc/resource-handle-r6-coverage-gate.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "deliverables": [
+    "doc/resource-handle-r6-coverage-gate.md（节点文档：问题 / 落地结构 / 8 类 choke 覆盖矩阵 / 验证 / 诚实边界 / 后续）",
+    "doc/resource-handle-task-graph.json（rh6-coverage-gate 置 done）",
+    "scripts/ci/evidence/rh6-coverage-gate.json（本文件，含 36 条聚合矩阵记录）",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp（TestChokeCoverageContract：CG-1..CG-6 共 32 项源码契约钉，总计 734 项）",
+    "src/ecs/tests/TestTextureUploadRetireGPU.cpp（读回队列轮次基线预热，+7 行，49 项断言）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T00:27:22",
+    "notes": "build × Debug/Release 矩阵于提交 17b624ec3 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": "本节点不新增渲染语义，成果是「发现并钉住」而非修复全部已知缺口。开工即撞上一个实证的跨节点回归：TestTextureUploadRetireGPU 的 R1 轮次基线断言在 build 与 build-bridge 两目录同时失败，根因是 VulkanDevice::GetReadbackQueue() 双检锁懒创建的设备级常驻设施在首次读回时新增 16 个 ReadbackQueue:Fence[0..15] VkFence（实测 base=67 / after=83，差集全为 VkFence，无纹理/Image/Memory 增量），而 tracked0 采样早于该轮首次 ReadbackTexture。这不是泄漏：设备 Close 后 residual_objects==0，TestReadbackTrackedGPU 的 D 段刻意 (void)tracked0 只断言 Close 清零，佐证这是设计语义。归属为 rh6-readback 对 rh6-upload 的回归——rh6-readback 的矩阵只跑自己的用例故未捕获，这正是 verify-infra-audit §5 要求覆盖矩阵按各路径自己的用例名汇总的现实理由。修复取测试侧窄修（把常驻设施创建移到所有轮次基线采样之前），不改懒创建语义、不改任何生产代码，因为「设备级常驻设施不计入轮次增量」本身是正确口径，错的是采样时机。CG-1..CG-6 钉的不是「某处代码存在」，而是每条生产 choke point 的登记入口数量与归属家族不许悄悄变化：第 1–5 类走 cmd->RecordResourceUse / RecordResourceUseWithDeps / RecordDispatchUse，第 6/7 类走 tx.AcquireResource(MakeAttachmentResourceKey(...))，是两套账，CG-3 同时钉住渲染目标侧 RecordResourceUse( 必须为 0 防止混账；FramePassScheduler::RecordPassUses 走 SyncTrace::RecordUse、WorldRenderRunner 的 swapchain advisory lease 属 R5 wire-contract、VKResourceUseSet.cpp 内部 Read 合并属依赖闭包实现，三者都不是 choke point，由 CG-4 钉住零出现。第 8 类 readback 不是用途登记家族，其「托管提交 + 退休挂账」语义（禁 vkCreateFence / return vkQueueSubmit / UINT64_MAX 等旁路回流）由 TestReadbackTrackedGPU 自身的 TestSourceContract 正反双向钉住。诚实边界：交换链侧同构收敛缺口（VKSwapchainRenderTarget 的 TxConvergeForReuse / TxRetireAll 未接 TxConvergeUseSet）本节点不修，第 7 类 choke 只有源码钉、没有真机提交证据，留作独立后续节点；CG 钉只能覆盖已枚举的 13 个源文件，新增生产文件必须人工加进清单（钉头注释已写明）；TestCaptureGroup 存在既有链接失败（DebugCaptureQueue 8 符号未解析），不修也不计入任何一格覆盖；CTest 标签过滤不可用（-L resource_handle -N 返回 0 项），所有命令必须 -R ^用例名$ 锚定；全量构建不可作门禁（sndfile.lib 全仓缺失、WasmCScriptHost_codegen 未验证），只记录直接受影响的 9 个目标；不执行真实绘制（仓库无 .spv），真机证据语义是「真实设备 + 真实提交 + 校验层零错误」而非像素正确性；cluster-bare-cb-migration 仍为 planned，出界不触碰。本节点零公共头改动，但仍跑满 build-bridge 两配置，因为聚合矩阵的价值恰在于跨目录重放。实现提交与证据落盘提交分两段：门禁 verified_at 判据要求取证时间不早于被验提交时间，amend 会刷新 committer date 导致时序倒置，故证据 JSON 单独成一次提交。另附一处证据结构规范化：本节点是首个把 rh6-compute 与 rh6-model-indirect 同时列为前置的节点，门禁按证据路径递归校验前置时链深达 7 层，触发 RH_GATE_DEPTH 的 6 层防循环上限而产生伪失败（两个前置单独跑门禁均 PASS）。按仓库既有 80 份证据的通行写法，给 rh5-cull-history 的 rh5-template-links 前置条目补上 commit 引用（76b5f0b2fafbe4a7c4e4056169ecc5eed6509946，主题以任务 id 开头且为 HEAD 祖先），该分支改走门禁的 git 校验捷径不再递归，链深回落到上限内；rh5-template-links.json 的 status 仍受 fail-closed 检查，未改门禁脚本、未加任何绕过开关、未降低任何验收判据。"
+}

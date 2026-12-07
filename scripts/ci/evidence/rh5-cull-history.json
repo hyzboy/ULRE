@@ -22,6 +22,7 @@
     {
       "id": "rh5-template-links",
       "status": "done",
+      "commit": "76b5f0b2fafbe4a7c4e4056169ecc5eed6509946",
       "evidence": "scripts/ci/evidence/rh5-template-links.json"
     },
     {
