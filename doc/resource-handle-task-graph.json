@@ -687,7 +687,8 @@
       "prerequisites": [
         "rh5-wire-contract",
         "rh6-main-draw"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh6-shadow",

@@ -1,0 +1,188 @@
+{
+  "task": "rh6-model-indirect",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "621cfbabc3ff1e705c47b2bab41e7dfaa6dceb7c",
+  "prerequisites": [
+    {
+      "id": "rh5-wire-contract",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-wire-contract.json"
+    },
+    {
+      "id": "rh6-main-draw",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-main-draw.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "MI-A 间接绘制的 4 类模型数据缓冲（mesh_draw_params / l2w_index / material_data_index_rows / L2W 变换表）在下发根地址前全部登记 GPU 读用途",
+      "evidence": "提交 f63355e98 新增 RecordModelIndirectUses，把四类来源摊成 owners[4] 逐个登记；提交 834f63b06 在 PipelineMaterialRenderer::Render() 的 graph::PushRootAddresses 之前调用它。BO-34e/34g 源码钉核对四类来源表达式与「登记先于下发」的段内次序；TestModelIndirectUsesGPU MI-2 真机断言三键 Read 登记成功且 uses_acquired==3",
+      "status": "met"
+    },
+    {
+      "item": "MI-B 生产与台架走同一份「身份 → 用途」实现：批级入口只做聚合，单缓冲入口是唯一的 RecordResourceUse 调用点",
+      "evidence": "src/ecs/support/pipeline/PipelineMaterialRenderer.cpp：批级入口循环内调用 RecordModelIndirectUse(cmd, owner)，单缓冲入口内唯一一次 cmd->RecordResourceUse(data_owner->GetResourceKey(), graph::ResourceUsage::Read, lease)。BO-34d 钉住两个调用点各 1 次；真机用例直接调用同一批级入口",
+      "status": "met"
+    },
+    {
+      "item": "MI-C 参数与状态门 fail-closed：cmd/owner/batch 为空一律 Invalid 且 reason 可断言，非 Recording 态登记被拒且不占用途槽，参数门失败不污染 refused 计数",
+      "evidence": "TestModelIndirectUsesGPU MI-1 在真实设备上逐项断言 model-indirect-cmd-null / model-indirect-owner-null / model-indirect-batch-null、Begin 前登记 Rejected 且槽位不变、参数门失败时 refused_count 保持 0；BO-34b/34c 钉住 reason 字面量出现次数与「参数门先于状态门」的段内次序",
+      "status": "met"
+    },
+    {
+      "item": "MI-D 读共享语义：同键 Read+Read 复用计数递增而不额外占槽，不同键各自占槽，无关身份不混叠",
+      "evidence": "TestModelIndirectUsesGPU MI-2 真机断言重复登记返回 Already/read-reused 且 reuse_count>=1，三个不同键各自命中、未登记键不命中，rep.uses_acquired==3；语义与 src/Vulkan/VKResourceUseSet.cpp 的 PrecheckUseLocked/MergeUseLocked 一致",
+      "status": "met"
+    },
+    {
+      "item": "MI-E 缺省容忍：本批没有某类数据（空指针）时跳过登记，既不算成功也不算失败，部分批与全空批均返回 Ok 且 refused==0",
+      "evidence": "TestModelIndirectUsesGPU MI-3 真机断言部分批/全空批 Ok 且 refused==0；BO-34f 钉住 owners 循环内的空指针 continue 分支与首个失败语义（if (1 == refused)）",
+      "status": "met"
+    },
+    {
+      "item": "MI-F 提交-证明-收敛闭环：登记后的用途随提交凭据保存，完成证明到达后可被所有者收敛，缓冲内容读回逐字一致；在飞提交存在时收敛被拒，一次性命令单元证明即退休",
+      "evidence": "TestModelIndirectUsesGPU MI-4 三轮 FillBuffer→barrier→vkCmdCopyBuffer→Map+InvalidateMapped 逐字比对 kMagic=0x30D1A7E5，SubmitDetailed 保存凭据、WaitProven+ReportCompletion 后 submits_proven>=1、ConfirmUseReset 收敛、伪造身份 Invalid；MI-5 在飞时 ConfirmUseReset Rejected/in-flight-submission；MI-6 SetUseResubmittable(false) 后 active 0 / Retired",
+      "status": "met"
+    },
+    {
+      "item": "MI-G 生产处置：登记被拒只告警一次（每实例闩），不阻断绘制；登记调用点位于根地址下发之前",
+      "evidence": "提交 834f63b06 在 Render() mesh 分支加入 model_use_refused 计数与 model_indirect_use_refused_logged_ 闩，GLogWarning 输出 count/status/reason 后继续绘制；BO-34g 钉住调用点 1 次、warn-once 条件 1 次、闩置位 1 次，并以段内次序核对登记先于 graph::PushRootAddresses",
+      "status": "met"
+    },
+    {
+      "item": "MI-H 结构契约与四配置矩阵：BO-34 源码钉落地并同步修正 BO-32 身份入口计数，新用例双段注册，build/build-bridge × Debug/Release 全绿",
+      "evidence": "提交 621cfbabc：新增 src/ecs/tests/TestModelIndirectUsesGPU.cpp、TestBufferHandleLifecycle 追加 BO-34 与 main 调用、BO-32 的 cmd->GetUseSet() 计数由 1 改为 2（ICB / 模型数据两个身份入口）、src/ecs/CMakeLists.txt 双段注册；本证据 tests 12 条（4 配置 × 3 测试）exit_code 全 0、passed 全 true、skipped 全 false",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 176 项断言全通过：参数与状态门、批级聚合登记与同键读复用、缺省容忍、3 轮提交-证明-收敛-读回闭环、在飞 reset 被拒、一次性命令单元自动收敛；校验层零错误"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "源码钉全通过（含本节点新增 BO-34 TestModelIndirectUseContract 7 组，以及 BO-32 身份入口计数 1→2 的同步修正），总检查数 652"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归：main-draw ICB 读用途用例不受本节点模型数据登记入口与 Render 接线影响，真机断言全通过"
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 176 项断言全通过：参数与状态门、批级聚合登记与同键读复用、缺省容忍、3 轮提交-证明-收敛-读回闭环、在飞 reset 被拒、一次性命令单元自动收敛；校验层零错误"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "源码钉全通过（含本节点新增 BO-34 TestModelIndirectUseContract 7 组，以及 BO-32 身份入口计数 1→2 的同步修正），总检查数 652"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归：main-draw ICB 读用途用例不受本节点模型数据登记入口与 Render 接线影响，真机断言全通过"
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 176 项断言全通过：参数与状态门、批级聚合登记与同键读复用、缺省容忍、3 轮提交-证明-收敛-读回闭环、在飞 reset 被拒、一次性命令单元自动收敛；校验层零错误"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "源码钉全通过（含本节点新增 BO-34 TestModelIndirectUseContract 7 组，以及 BO-32 身份入口计数 1→2 的同步修正），总检查数 652"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归：main-draw ICB 读用途用例不受本节点模型数据登记入口与 Render 接线影响，真机断言全通过"
+    },
+    {
+      "name": "TestModelIndirectUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestModelIndirectUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 176 项断言全通过：参数与状态门、批级聚合登记与同键读复用、缺省容忍、3 轮提交-证明-收敛-读回闭环、在飞 reset 被拒、一次性命令单元自动收敛；校验层零错误"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "源码钉全通过（含本节点新增 BO-34 TestModelIndirectUseContract 7 组，以及 BO-32 身份入口计数 1→2 的同步修正），总检查数 652"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归：main-draw ICB 读用途用例不受本节点模型数据登记入口与 Render 接线影响，真机断言全通过"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestModelIndirectUsesGPU.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "deliverables": [
+    "PipelineMaterialRenderer 登记 seam：RecordModelIndirectUse（单缓冲身份层）与 RecordModelIndirectUses（批级聚合，owners[4] 覆盖 mesh_draw_params / l2w_index / material_data_index_rows / L2W 变换表），全部拒绝路径 fail-closed 且 reason 可断言",
+    "Render() 生产接线：PushRootAddresses 之前登记本批模型数据读用途，被拒只 GLogWarning 一次（model_indirect_use_refused_logged_ 每实例闩），不阻断绘制",
+    "TestModelIndirectUsesGPU：真实设备 + Khronos 校验层的模型数据用途生命周期用例，6 相位 176 项断言（参数状态门、聚合与读复用、缺省容忍、3 轮提交-证明-收敛-读回、在飞保活、一次性自动收敛）",
+    "TestBufferHandleLifecycle 新增 BO-34 源码钉 TestModelIndirectUseContract（7 组）：钉住入口声明与闩、reason 字面量与门次序、唯一 RecordResourceUse 调用点、owners[4] 四类来源、空指针跳过与首个失败语义、生产调用点与登记先于下发、warn-once 协议",
+    "BO-32 身份入口计数同步：cmd->GetUseSet() 由 1 处改为 2 处（ICB / 模型数据），批路径仍不得各自开集合",
+    "src/ecs/CMakeLists.txt 双段注册：add_ecs_test(TestModelIndirectUsesGPU) 与 GPU 属性块（LABELS ecs;render;gpu;buffer;indirect、TIMEOUT 180、RUN_SERIAL TRUE、WORKING_DIRECTORY 仓库根）",
+    "doc/resource-handle-r6-model-indirect.md：问题、落地结构、关键语义、验证与诚实边界（含三提交链口径说明）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestModelIndirectUsesGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T23:17:43",
+    "notes": "build 与 build-bridge × Debug/Release 四配置矩阵于提交 621cfbabc 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug 主目标重放，耗时 2s）。本节点改动含公共头 inc/hgl/ecs/support/pipeline/PipelineMaterialRenderer.h（提交 f63355e98），故矩阵含 build-bridge 两配置"
+  },
+  "notes": "提交口径（三提交链，每步独立提交）：M1 f63355e98 改 inc/hgl/ecs/support/pipeline/PipelineMaterialRenderer.h 与 src/ecs/support/pipeline/PipelineMaterialRenderer.cpp（登记 seam：两个静态入口 + 每实例 warn-once 闩）；M2 834f63b06 改 src/ecs/support/pipeline/PipelineMaterialRenderer.cpp（Render() 内 PushRootAddresses 之前的批级登记与告警）；M3 621cfbabc 改 src/ecs/tests/TestModelIndirectUsesGPU.cpp、src/ecs/tests/TestBufferHandleLifecycle.cpp、src/ecs/CMakeLists.txt。门禁要求单个 commit 修改每一个声明的 source，故 commit 取末次实现提交 621cfbabc、sources 声明其实际修改的 3 个文件；M1/M2 的两个文件已在上列 SHA 中进入历史，且同样被本证据的四配置矩阵构建与测试覆盖（测试目标链接生产库）。关键语义（非缺陷）：Read+Read 走 Already/read-reused 并递增 reuse_count，不额外占槽；参数门失败时 refused_count 保持 0；owners 中的空指针表示本批没有该类数据，跳过而非失败；use_resubmittable 默认 true 时完成证明后用途保活到 ConfirmUseReset，在飞提交存在时收敛一律被拒。BO-32 的身份入口计数由 1 改为 2 是本节点引入的耦合（新增第二个身份入口），批路径仍不得各自开集合。诚实边界：(1) 仓库内无 .spv 产物，台架不执行真实 vkCmdDrawMeshTasksIndirectEXT，证明的是登记→凭据→证明→收敛链，与 rh6-main-draw / rh6-compute 同构；(2) BufferManager 构造 private 且仅 friend GraphModuleManager，台架取不到真实 L2W 变换缓冲，GetTransformDataBuffer() 为空，故第四类来源只覆盖缺省分支，非空分支由 BO-34 源码钉代偿；(3) Render() 生产路径只编译验证 + 源码钉，未跑整帧 mesh 绘制；上传 Write 与登记 Read 若同命令单元同键，Read 会被预检拒并表现为 warn-once 告警，该组合仍待真机确认。下一节点按任务图顺序为 rh6-shadow。"
+}
