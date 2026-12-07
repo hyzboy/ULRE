@@ -82,6 +82,7 @@ namespace hgl::ecs
         CullOutputStreamMask cur_output_stream_mask = CullOutputStreamMask::EarlyOnly;
         bool engaged_logged_ = false;                       ///<批 1.3 C5：一次性「间接 flush 已启用」日志闩（每实例，非进程级）
         bool indirect_use_refused_logged_ = false;           ///<rh6-main-draw：一次性「ICB 用途登记被拒」日志闩（每实例）
+        bool model_indirect_use_refused_logged_ = false;     ///<rh6-model-indirect：一次性「模型数据用途登记被拒」日志闩（每实例）
 
         /**
          * 处理间接渲染（mesh：一条 vkCmdDrawMeshTasksIndirectEXT multi-draw）
@@ -143,5 +144,31 @@ namespace hgl::ecs
          */
         static graph::FrameDiag RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
                                                      const graph::BufferOwner *icb_owner);
+
+        /**
+         * rh6-model-indirect「模型数据登记」：间接绘制除了读 ICB，mesh/task 阶段还按根地址读
+         * 本批的模型数据缓冲（per-draw 参数表、L2W 索引表、DataIndex 行表、L2W 变换表）。
+         * 这些读依赖此前完全不在用途集合里 ⇒ 提交完成证据覆盖不到它们，行/缓冲复用只能靠启发式。
+         *
+         * 与 `RecordIndirectDrawUse` 同语义（Read 共享、同键去重返回 `Already`、非 Recording 拒绝），
+         * 只是 reason 前缀换成 `model-indirect-`，便于证据链区分是哪一类读缺口。
+         */
+        static graph::FrameDiag RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,
+                                                      const graph::BufferOwner *data_owner);
+
+        /**
+         * 批级聚合入口：把本批本次间接绘制会读到的模型数据缓冲逐个登记。
+         *
+         * 覆盖四类（缺省为空指针的跳过，不算失败——批本来就可能没有该类数据）：
+         *  `mesh_draw_params_buffer` / `l2w_index_buffer` / `material_data_index_rows_buffer`
+         *  以及 `transform_buffer->GetTransformDataBuffer()`。
+         *
+         * 返回首个非 Ok 诊断（全部成功时返回 Ok/"model-indirect-uses-registered"）；
+         * `refused_count` 非空时回填被拒条数。失败同样**不阻断绘制**。
+         */
+        static graph::FrameDiag RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,
+                                                       const MaterialBatch *batch,
+                                                       TransformAssignmentBuffer *transform_buffer,
+                                                       uint32_t *refused_count = nullptr);
     };
 }//namespace hgl::ecs

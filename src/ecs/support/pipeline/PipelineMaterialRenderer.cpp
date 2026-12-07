@@ -77,6 +77,67 @@ namespace hgl::ecs
         return cmd->RecordResourceUse(icb_owner->GetResourceKey(), graph::ResourceUsage::Read, lease);
     }
 
+    graph::FrameDiag PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,
+                                                                     const graph::BufferOwner *data_owner)
+    {
+        if (nullptr == cmd)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-cmd-null", 0 };
+
+        if (nullptr == data_owner)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-owner-null", 0 };
+
+        graph::ResourceUseSet &use_set = cmd->GetUseSet();
+        if (graph::ResourceUseSetState::Recording != use_set.GetState())
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Rejected,
+                                     graph::ResourceUseSetStateName(use_set.GetState()), 0 };
+
+        graph::ResourceLease lease;
+        return cmd->RecordResourceUse(data_owner->GetResourceKey(), graph::ResourceUsage::Read, lease);
+    }
+
+    graph::FrameDiag PipelineMaterialRenderer::RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,
+                                                                      const MaterialBatch *batch,
+                                                                      TransformAssignmentBuffer *transform_buffer,
+                                                                      uint32_t *refused_count)
+    {
+        uint32_t refused = 0;
+        if (refused_count)
+            *refused_count = 0;
+
+        if (nullptr == cmd)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-cmd-null", 0 };
+
+        if (nullptr == batch)
+            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-batch-null", 0 };
+
+        const graph::BufferOwner *owners[4] =
+        {
+            batch->mesh_draw_params_buffer,
+            batch->l2w_index_buffer,
+            batch->material_data_index_rows_buffer,
+            transform_buffer ? transform_buffer->GetTransformDataBuffer() : nullptr
+        };
+
+        graph::FrameDiag first_refusal{ graph::FrameSubmitStatus::Ok, "model-indirect-uses-registered", 0 };
+        for (const graph::BufferOwner *owner : owners)
+        {
+            if (nullptr == owner)
+                continue;                       // 本批没有这类数据 ⇒ 无读依赖可登记
+
+            const graph::FrameDiag diag = RecordModelIndirectUse(cmd, owner);
+            if (diag.Ok())
+                continue;
+
+            ++refused;
+            if (1 == refused)
+                first_refusal = diag;
+        }
+
+        if (refused_count)
+            *refused_count = refused;
+        return first_refusal;
+    }
+
     void PipelineMaterialRenderer::ProcIndirectRender(
         const hgl::shader::contract::CullOutputStream stream)
     {
