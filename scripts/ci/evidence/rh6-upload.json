@@ -1,0 +1,106 @@
+{
+  "task": "rh6-upload",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "3c0a27184787f767afc88f72f830e0daf157fb64",
+  "prerequisites": [
+    {
+      "id": "rh2-release-context",
+      "status": "done",
+      "commit": "ddff7d38d",
+      "evidence": "scripts/ci/evidence/rh2-release-context.json"
+    },
+    {
+      "id": "rh3-multi-queue",
+      "status": "done",
+      "commit": "d939af281",
+      "evidence": "scripts/ci/evidence/rh3-multi-queue.json"
+    },
+    {
+      "id": "rh4-buffer-refs",
+      "status": "done",
+      "commit": "b8fe7377b",
+      "evidence": "scripts/ci/evidence/rh4-buffer-refs.json"
+    },
+    {
+      "id": "rh4-geometry-owner",
+      "status": "done",
+      "commit": "5cc82cbb9",
+      "evidence": "scripts/ci/evidence/rh4-geometry-owner.json"
+    },
+    {
+      "id": "rh4-texture-owner",
+      "status": "done",
+      "commit": "8d1712579",
+      "evidence": "scripts/ci/evidence/rh4-texture-owner.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "R1 正常上传端到端：生产 TextureManager/GpuUploadQueue 直传完成后数据正确且资源回收",
+      "evidence": "真机 RGBA8 纹理经 ColorTextureCreateInfo 走生产 Clear/上传路径，读回像素与 MakeRGBA8TCI 生成图案逐字节比对一致；轮次末 staging 退还、管理器 tracked 计数回基线。Release+Debug 真机均过。",
+      "status": "met"
+    },
+    {
+      "item": "R2 Queued 态取消：调度器排队中取消，Cancelled 回调恰一次且在首轮 Update 内发出",
+      "evidence": "Scheduler.Cancel 仅置态、回调由 Update 补发的语义被真机钉死：取消后首轮 UpdateUploadQueue 即收到 Cancelled 恰一次，重复泵不再补发；目标纹理由消费方 Destory，无泄漏报告。",
+      "status": "met"
+    },
+    {
+      "item": "R3 InFlight 态撤销：已提交 GPU 的任务撤销后水位收敛、目标纹理回收",
+      "evidence": "任务进入 InFlight 后撤销，按 serial+8 回收水位持续泵 Update（≥9 轮）至 transfer&&graphics 双水位收敛，Discarded 由管理器自动 Destory；residual_objects==0。",
+      "status": "met"
+    },
+    {
+      "item": "R4 派发失败注入：注入必须真实命中生产提交分支，失败任务走永久失败路径且清障后可重试成功",
+      "evidence": "SubmissionFaults::Arm 注入驱动提交失败，日志证实命中 VKQueue.cpp:529 injected-driver-fail 与 GpuUploadQueue task failed permanently；派发失败按 Cancelled（FailTask）语义通知，清障（Clear）后同名重建重试上传成功。注入命中检查在 Clear 之前执行（Clear/Arm 均清零 hits）。",
+      "status": "met"
+    },
+    {
+      "item": "收尾三硬判据：close_terminal / residual_objects==0 / validation_errors==0",
+      "evidence": "四场景各自结束时断言调度器无存活任务（close_terminal）、跟踪对象数回零（residual_objects==0）、Vulkan 校验无错误（validation_errors==0）；48 项断言全部通过。",
+      "status": "met"
+    },
+    {
+      "item": "r4-correction 移交的端到端上传缺口闭环",
+      "evidence": "r4-correction §42.3 将「真实纹理上传取消后的目标纹理回收」移交 rh6-upload；本节点以真机 R2/R3 轮次闭环该缺口（取消/撤销后目标纹理回收路径均有断言）。",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureUploadRetireGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Release 真机（Vulkan 1.4）：48/48 断言通过，EXIT=0，无泄漏报告"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureUploadRetireGPU$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Debug 真机：同一断言集 48/48 通过，EXIT=0"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestTextureUploadRetireGPU.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "deliverables": [
+    "TestTextureUploadRetireGPU：TextureManager/GpuUploadQueue 生产纹理上传生命周期真机端到端测试（R1 直传完成、R2 Queued 取消、R3 InFlight 撤销、R4 派发失败注入+清障重试、收尾三硬判据）",
+    "src/ecs/CMakeLists.txt 双段注册：add_ecs_test 与 GPU 属性块（LABELS ecs;render;gpu;texture;upload、TIMEOUT 300、RUN_SERIAL TRUE、WORKING_DIRECTORY 仓库根）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Release --target TestTextureUploadRetireGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T18:18:24",
+    "notes": "提交 3c0a27184 之后 Release 与 Debug 双配置重建 EXIT=0，exe 时间戳晚于实现提交；测试须在仓库根运行（WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}）；全量 Release ctest -j4 回归 346 项，失败集 {TestCSMIncrementalPass, GPUModelChessboardStress} 与本节点前基线完全一致，无新增回归，TestTextureUploadRetireGPU 在全量中通过（GPU 测试 RUN_SERIAL 保序，日志 build/ctest-rh6-upload-full.log）"
+  },
+  "notes": "关键语义真机证实：Scheduler.Cancel 仅置态、回调由 Update 补发恰一次；UpdateUploadQueue 回收水位 retire_frame=serial+8；Discarded→管理器自动 Destory、Cancelled→消费方 Destory；图像完成需 transfer&&graphics 双水位；完成与 Discarded 均退还 staging；lane 提交成功才 Commit；派发失败经 FailTask 走 Cancelled 通知。测试脚本坑位记录：SubmissionFaults::Clear/Arm 会清零 hits，验收必须先读 Hits 再 Clear。下一节点 rh6-readback 承接 VKBufferReadback 读回路径（VKBufferReadback.cpp:94-114 仍 RunRawQueueOp+vkQueueSubmit）。"
+}

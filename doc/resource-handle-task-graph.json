@@ -712,7 +712,8 @@
         "rh4-buffer-refs",
         "rh4-geometry-owner",
         "rh4-texture-owner"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh6-offscreen",
