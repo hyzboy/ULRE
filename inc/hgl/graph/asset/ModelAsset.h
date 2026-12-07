@@ -395,6 +395,18 @@ namespace hgl::graph
             return slot_map.FindHandle(asset);
         }
 
+        /**
+         * @brief 身份版请求：在**本表**发起请求并当场折成句柄（rh4-model-streaming）。
+         *
+         * 与进程级 `RequestModelAssetHandle(uri)` 的区别只在**用哪张表**：本入口只用
+         * `this`，因此调用方可以把「请求 / 取身份 / 借用」三件事全部收在同一个注册域里，
+         * 不会出现「向默认表发请求、拿到的句柄交给别的表借用」的跨表错域。
+         *
+         * @return 有效句柄 = 本表已受理；无效 = URI 为空、内存不足或身份登记失败。
+         *         调用方不得把 `Request()` 返回的裸指针存起来跨帧用。
+         */
+        ModelAssetHandle RequestHandle(const AnsiString &uri);
+
         /// 本表身份统计快照（遥测 / 契约用）
         HandleSlotMap::Stats GetHandleStats()const{return slot_map.GetStats();}
 
@@ -454,6 +466,11 @@ namespace hgl::graph
      * 拿到指针就存起来，等于把「表被清空/重建」变成悬垂。本入口把指针当场折成
      * `ModelAssetHandle`，后续每一次使用都经 `BorrowModelAsset()` 解析，解析不到
      * 就是 fail-closed。
+     *
+     * @note 只用默认表。调用方一旦持有的是**别的** `ModelAssetRegistry`（子上下文、
+     *       测试、离线装载），这里拿到的句柄属于默认表，在那个表里 `BorrowModelAsset`
+     *       必然解析不到。装配阶段的「请求 + 借用」必须走
+     *       `ModelAssetRegistry::RequestHandle(uri)`，让三件事落在同一张表。
      *
      * @return 有效句柄 = 表已受理；无效 = 默认表未登记或 URI 为空
      */

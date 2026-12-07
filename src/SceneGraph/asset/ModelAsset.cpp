@@ -371,6 +371,16 @@ namespace hgl::graph
         return asset;
     }
 
+    ModelAssetHandle ModelAssetRegistry::RequestHandle(const AnsiString &uri)
+    {
+        ModelAsset *asset = Request(uri);
+        if (!asset)
+            return ModelAssetHandle();
+
+        // 当场折成**本表**身份：请求与取身份同表，句柄天然属于调用方持有的这张表。
+        return HandleOf(asset);
+    }
+
     int ModelAssetRegistry::GetPendingCount() const
     {
         int count = 0;

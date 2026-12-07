@@ -15,7 +15,11 @@
  *   1. 每帧**至多**推进一段（与历史示例行为一致，避免一帧内跨段跳过回调）；
  *   2. 纹理允许占位并异步流送：材质段不等待纹理就绪；
  *   3. 任一段失败 ⇒ 立刻终态（`failed_reported`），不回退、不重试；
- *   4. 每段回调至多一次（`*_reported` 位）。
+ *   4. 每段回调至多一次（`*_reported` 位）；
+ *   5. **单一注册域**：`registry` 是本次装配唯一认可的句柄表 —— 请求、取身份、
+ *      借用都由它完成（`ModelAssetRegistry::RequestHandle`）。句柄一旦写入
+ *      `ref.asset_handle` 就属于这张表，换表再驱动只会解析失败并落终态；
+ *      `registry` 为空按 fail-closed 收口，不退回进程默认表。
  */
 
 #include <hgl/ecs/components/ModelRefComponent.h>
@@ -74,7 +78,9 @@ namespace hgl
 
             /**
              * @brief 对单个组件推进**至多一段**。
-             * @param registry  默认句柄表（用于识别已被 `Clear()` 回收的句柄）
+             * @param registry  本次装配唯一认可的句柄表：请求、取身份、借用全部用它。
+             *                  传空 ⇒ fail-closed（视作请求失败，只报一次终态），
+             *                  驱动**不会**擅自退回进程默认表。
              * @param provider  材质行来源（可空 ⇒ 只按组件已有设定装配）
              * @return true 表示本次有阶段落定
              */

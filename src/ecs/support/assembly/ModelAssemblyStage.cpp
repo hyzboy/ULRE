@@ -73,7 +73,9 @@ namespace hgl::ecs::assembly
 
         if (ref.asset_handle.IsValid() && !asset)
         {
-            FailModelAssembly(ref, "句柄已被 registry 回收（Clear?）");
+            FailModelAssembly(ref,
+                              registry ? "句柄已被 registry 回收（Clear?）"
+                                       : "句柄无 registry 可解析");
             return true;
         }
 
@@ -90,10 +92,22 @@ namespace hgl::ecs::assembly
                 return false;   ///< 策略压下了：下帧再问（宿主自己控制节奏）
 
             ref.request_started = true;
-            ref.asset_handle = graph::RequestModelAssetHandle(ref.uri);
+
+            // 请求 → 取身份 → 借用，三件事必须落在**同一个** registry（rh4 P1-A）。
+            // 早先这里走进程级默认表入口（只认 `GetDefaultModelAssetRegistry()`），
+            // 而下面的借用认的是参数表：默认表缺席时段先空转、参数表非空时又拿
+            // 参数表去借默认表的句柄 —— 跨注册域必然错域。registry 为空按
+            // fail-closed 收口，不退回默认表兜底。
+            if (!registry)
+            {
+                FailModelAssembly(ref, "未提供 ModelAssetRegistry：无处发起请求");
+                return true;
+            }
+
+            ref.asset_handle = registry->RequestHandle(ref.uri);
             if (!ref.asset_handle.IsValid())
             {
-                FailModelAssembly(ref, "句柄表未受理请求（默认表未登记？）");
+                FailModelAssembly(ref, "句柄表未受理请求（URI 为空或登记失败）");
                 return true;
             }
 

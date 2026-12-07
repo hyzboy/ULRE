@@ -2,6 +2,7 @@
 #include<hgl/ecs/components/ModelRefComponent.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/support/assembly/ModelAssemblyStage.h>
 #include<hgl/graph/asset/ModelAsset.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -14,6 +15,8 @@
  * 本文件刻意**不碰设备**：进程里没有 `GraphicsContext` ⇒ IO 泵（①~⑥）空转，
  * 但装配段守卫必须照常推进 —— 策略拦截、防重复投递、防悬垂、失败不重试，
  * 这些正是「宿主把装配交给系统」后最容易写错的边界。
+ * 判据 6/7 直接驱动 `assembly::AdvanceModelAssembly`：装配只认调用方给的那张表，
+ * 不得退回进程默认表（跨注册域错域是 P1-A 的根因）。
  * 三段产物语义（骨架 → 几何 → 材质）需要真机资产管线，由 LoadModel 示例
  * 的帧哈希回归覆盖。
  */
@@ -218,6 +221,80 @@ namespace
         EXPECT(policy.failed_calls == 1);
         EXPECT(policy.before_calls == 1);
     }
+
+    // ── 判据 6：请求 / 取身份 / 借用必须同表（P1-A 跨注册域回归）────────────
+    //
+    // 旧实现向**进程默认表** A 发请求，却用**参数表** B 借用：A 里多出一条没人认领的
+    // 资产，B 永远解析不到那个身份，装配直接落终态。宿主用非默认表（子上下文、
+    // 离线装载、测试）驱动装配时必现。
+
+    void TestAssemblyKeepsSingleRegistry()
+    {
+        graph::ModelAssetRegistry default_table;   // A：进程默认表，本次不该被碰
+        graph::ModelAssetRegistry owner_table;     // B：宿主交给驱动的表
+        graph::SetDefaultModelAssetRegistry(&default_table);
+
+        ECSContext ctx;
+        Entity *root = ctx.CreateEntity<Entity>("CrossTable");
+        ModelRefComponent *ref = root->AddComponent<ModelRefComponent>();
+        ref->uri = AnsiString("pack(res):Probe/Auto.CrossTable.Scene.model");
+
+        ProbePolicy policy;
+        ref->policy = &policy;
+
+        const assembly::MaterialRowsProvider provider;
+        assembly::AdvanceModelAssembly(ctx, *ref, &owner_table, provider);
+
+        EXPECT(policy.before_calls == 1);
+        EXPECT(ref->request_started);
+        EXPECT(ref->asset_handle.IsValid());
+        EXPECT(!ref->failed_reported);
+        EXPECT(!ref->IsSettled());
+
+        // 资产落在 B，A 保持空 —— 请求没有偷偷跑去默认表。
+        EXPECT(owner_table.GetCount() == 1);
+        EXPECT(default_table.GetCount() == 0);
+        EXPECT(owner_table.Find(ref->uri) != nullptr);
+        EXPECT(default_table.Find(ref->uri) == nullptr);
+
+        // 身份属于 B：B 解得出，A 解不出（跨表借用必须 fail-closed）。
+        EXPECT((bool)owner_table.BorrowModelAsset(ref->asset_handle));
+        EXPECT(!default_table.IsModelAssetHandleAlive(ref->asset_handle));
+
+        graph::SetDefaultModelAssetRegistry(nullptr);
+    }
+
+    // ── 判据 7：registry 传空 ⇒ fail-closed，只报一次终态 ──────────────────
+
+    void TestNullRegistryFailsClosed()
+    {
+        // 即使默认表在场，驱动也不得自行退回它：口径由调用方定。
+        graph::ModelAssetRegistry default_table;
+        graph::SetDefaultModelAssetRegistry(&default_table);
+
+        ECSContext ctx;
+        Entity *root = ctx.CreateEntity<Entity>("NullTable");
+        ModelRefComponent *ref = root->AddComponent<ModelRefComponent>();
+        ref->uri = AnsiString("pack(res):Probe/Auto.NullTable.Scene.model");
+
+        ProbePolicy policy;
+        ref->policy = &policy;
+
+        const assembly::MaterialRowsProvider provider;
+        EXPECT(assembly::AdvanceModelAssembly(ctx, *ref, nullptr, provider));
+        EXPECT(ref->request_started);          ///< 封口：不得逐帧重投
+        EXPECT(ref->failed_reported);
+        EXPECT(!ref->asset_handle.IsValid());
+        EXPECT(policy.failed_calls == 1);
+        EXPECT(default_table.GetCount() == 0);
+
+        // 终态不再询问策略、不再重复上报。
+        EXPECT(!assembly::AdvanceModelAssembly(ctx, *ref, nullptr, provider));
+        EXPECT(policy.failed_calls == 1);
+        EXPECT(policy.before_calls == 1);
+
+        graph::SetDefaultModelAssetRegistry(nullptr);
+    }
 }
 
 int main(int argc, char **argv)
@@ -232,6 +309,8 @@ int main(int argc, char **argv)
     TestRequestGuardsWithoutPolicy();
     TestDanglingHandleFailsOnce();
     TestRequestWithoutRegistryFails();
+    TestAssemblyKeepsSingleRegistry();
+    TestNullRegistryFailsClosed();
 
     if (g_fail > 0)
     {

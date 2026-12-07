@@ -206,8 +206,10 @@ namespace
               "MR-4 装配必须把租约活到整段结束（不是取一次指针就撒手）");
         Check(!Contains(assembly_impl, "graph::ModelAsset *asset = ref.asset"),
               "MR-4 装配不得直接从组件取裸指针");
-        Check(Contains(assembly_impl, "ref.asset_handle = graph::RequestModelAssetHandle(ref.uri)"),
+        Check(Contains(assembly_impl, "ref.asset_handle = registry->RequestHandle(ref.uri)"),
               "MR-4 请求必须当场折成身份");
+        Check(!Contains(assembly_impl, "graph::RequestModelAssetHandle("),
+              "MR-4 装配驱动不得走进程默认表请求：请求/取身份/借用必须同一个 registry");
     }
 
     // ── MR-5 材质行来源回调收身份 ─────────────────────────────────────────
