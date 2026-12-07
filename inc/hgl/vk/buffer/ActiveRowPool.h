@@ -7,7 +7,6 @@
 #include <hgl/graph/core/AssetAdmissionGate.h>
 
 #include <cstdint>
-#include <vector>
 
 namespace hgl::graph
 {
@@ -128,7 +127,7 @@ protected:
         const void *owner = nullptr;       ///< Completion domains must not collect each other's rows.
     };
 
-    std::vector<PendingRelease> pending_releases;   ///< 延迟回收队列（retire 语义）
+    ValueArray<PendingRelease> pending_releases;    ///< 延迟回收队列（retire 语义，保序）
 
     /// 抹掉一行的触碰记账（行归属变更 / 回收生效时）。只在行号合法且数组已建立时生效。
     void ClearRowTouch(RowID id);
@@ -218,6 +217,27 @@ public:
     /// `ready_epoch` 语义与单行 `Release` 完全一致：有限值 ⇒ 走有界延迟回收。
     bool  ReleaseRun(RowID first, uint32_t count, uint64_t ready_epoch = UINT64_MAX);
 
+    // ---- 按触碰记账退休（R7-buffer：行区间的有界退休入口）----
+
+    /**
+     * 用 R5-b 的触碰记账推导 `ready_epoch` 后归还单行。
+     *
+     * `GetRowTouchSerial(id)` 非 0 ⇒ 以该「已成功提交」序号为最早可回收阈值，
+     * 走 `Release` 的有界分支（与闸门是否开闸无关），由 `CollectRecyclable` 在
+     * **已证明完成**水位追平后回收；读到 `UnknownTouchSerial` ⇒ **退回 `UINT64_MAX`**
+     * 维持 pin。因此「没有任何记账」时本入口与 `Release(id)` 完全等价 ——
+     * 缺证据只会退化成不回收，绝不会变成提前回收。
+     */
+    bool ReleaseByEvidence(RowID id);
+
+    /**
+     * 区间版：阈值取区间内**最大**触碰序号（任一行的最后触碰未被证明完成前，
+     * 整段都不回收）；**任一行**没有记账 ⇒ 整段退回 `UINT64_MAX`（fail-closed）。
+     *
+     * 校验与原子性完全复用 `ReleaseRun`：先整体校验再变更，不留半截区间。
+     */
+    bool ReleaseRunByEvidence(RowID first, uint32_t count);
+
     // ---- 退休 pin（R4-pre-b）----
 
     /// 挂上退休闸门（非拥有；生命周期由闸门持有者保证长于本池）。
@@ -277,7 +297,7 @@ public:
      *         等下一帧 —— 宁可晚一帧回收，也不要在一次帧末里清零上千行造成卡顿。
      *         默认 `UINT32_MAX` = 不限（关闭期排空与单测用）。 */
     uint32_t CollectRecyclable(uint64_t completed_epoch,
-                               std::vector<RowID> *out_recycled = nullptr,
+                               ValueArray<RowID> *out_recycled = nullptr,
                                const void *owner = nullptr,
                                uint32_t max_rows = UINT32_MAX);
 
@@ -294,7 +314,7 @@ public:
 
     uint32_t GetPendingReleaseCount() const
     {
-        return static_cast<uint32_t>(pending_releases.size());
+        return static_cast<uint32_t>(pending_releases.GetCount());
     }
 
     // ---- 行触碰记账（R5-b）----

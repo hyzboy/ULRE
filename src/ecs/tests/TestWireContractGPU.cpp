@@ -4,6 +4,7 @@
 // 覆盖三组契约：
 //   WC-A1  ABA 双代数（layout / content 分离）+ 真机回读「新占用者胜出」
 //   WC-A2  PrimitiveTopologyLedger::PollDeviceRowPools 的代数折算 + R5-b 行触碰时钟
+//   WC-A3  按触碰记账退休（R7-buffer）：pin → 有界排期 → 真机物理回收
 //   WC-B   连续区间 marker 回读 + shader/C++ 侧字段契约钉
 //
 // 真机部分严格复刻 TestRowRangeAllocationGPU 的初始化/销毁序列（窗口 + 校验层 +
@@ -19,6 +20,7 @@
 //   3xx = WC-A2（R5-b 行触碰时钟）
 //   4xx = WC-A2（PollDeviceRowPools 折算）
 //   5xx = WC-B（源码/字段契约钉）
+//   6xx = WC-A3（按触碰记账退休）
 //
 // 禁止 STL；字符串/数组/日志/IO 一律走 hgl。
 // =============================================================================
@@ -37,6 +39,7 @@
 #include <hgl/vk/buffer/BufferMemory.h>
 
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/SSBOTypes.h>
 
@@ -85,6 +88,7 @@ namespace
     constexpr uint32_t kSsboABA    = 30u;   // 注册表用 type+1（1..20），此处取独立号段避免混淆
     constexpr uint32_t kSsboRun    = 31u;
     constexpr uint32_t kSsboTouch  = 32u;
+    constexpr uint32_t kSsboEv     = 33u;
     constexpr uint32_t kRunLen     = 8u;
     constexpr uint32_t kSingleRun  = 5u;
     constexpr uint32_t kCapB       = 32u;
@@ -633,6 +637,133 @@ namespace
         return 0;
     }
 
+    // ── WC-A3（按触碰记账退休：pin → 有界排期 → 物理回收）──────────────────
+    int Run_WC_A3_Evidence(Fixture &f)
+    {
+        GLogInfo(u8"[WC-A3] R7-buffer 按触碰记账退休（白盒证据路径，退休闸门全程关闭）");
+
+        // 闸门默认两位皆开；显式关退休位造出 pin 环境。本段**不开闸** ——
+        // 有界退休与开闸无关，正是本节点要证明的事。
+        AssetAdmissionGate gate;
+        gate.CloseAdmissions(false);
+
+        ActiveRowPool pool;
+        WC(pool.Create(f.device, AnsiString("WC-A3-Evidence"), kRowBytes, kCapacity, kSsboEv, 0u, false),
+           601, "WC-A3 证据池必须创建成功");
+        pool.SetRetireGate(&gate);
+        WC(pool.IsRetirePinning(), 602, "WC-A3 关闭退休位后必须处于 pin 模式");
+
+        // ── 1. 无记账 ⇒ fail-closed 退回 pin（与 Release 等价）──
+        const ActiveRowPool::RowID bare = pool.Acquire();
+        WC(bare != ActiveRowPool::InvalidRowID, 603, "WC-A3 必须能占用一行用于无记账对照");
+        WC(pool.ReleaseByEvidence(bare), 604, "WC-A3 无记账的归还必须受理（转 pin）");
+        WC(pool.IsPendingRelease(bare), 605, "WC-A3 无记账归还必须挂进延迟队列");
+        WC(pool.IsActive(bare), 606, "WC-A3 pin 行必须仍占用（行号不得回到可分配空间）");
+        WC(pool.CollectRecyclable(1000000ull, nullptr, &gate) == 0u,
+           607, "WC-A3 无记账行不得被任何有限完成水位回收");
+        WC(pool.IsActive(bare), 608, "WC-A3 有限水位不得动摇无记账的 pin 行");
+        WC(pool.CollectRecyclable(UINT64_MAX, nullptr, &gate) == 1u,
+           609, "WC-A3 已证明静默水位必须能收回无记账的 pin 行");
+        WC(!pool.IsActive(bare), 610, "WC-A3 静默水位回收后行号必须回到可分配空间");
+
+        // ── 2. 有记账 ⇒ 有界排期，退休未开闸也受理；水位追平才物理回收 ──
+        const ActiveRowPool::RowID ev = pool.Acquire();
+        WC(ev != ActiveRowPool::InvalidRowID, 611, "WC-A3 必须能占用一行用于有界退休");
+        uint32_t *cell = static_cast<uint32_t *>(pool.RowCPU(ev));
+        WC(cell != nullptr, 612, "WC-A3 必须能拿到该行的 CPU 映射");
+        for (uint32_t w = 0; w < kRowBytes / sizeof(uint32_t); ++w)
+            cell[w] = kMarkerA;
+
+        WC(pool.NoteRowTouch(ev, 20ull), 613, "WC-A3 记账必须成功");
+        const uint64_t layout_before = pool.GetLayoutVersion();
+        const uint64_t content_before = pool.GetContentVersion();
+        WC(pool.ReleaseByEvidence(ev), 614, "WC-A3 有记账的归还在退休未开闸时也必须受理");
+        WC(!gate.IsGPURetireOpen(), 615, "WC-A3 本段全程退休闸门必须保持关闭");
+        WC(pool.IsPendingRelease(ev), 616, "WC-A3 有界归还必须挂进延迟队列");
+        WC(pool.IsActive(ev), 617, "WC-A3 阈值未追平前必须仍占用");
+        WC(pool.GetLayoutVersion() == layout_before && pool.GetContentVersion() == content_before,
+           618, "WC-A3 受理退休不等于回收，两个代数都不得推进");
+        WC(pool.GetRowTouchSerial(ev) == 20ull, 619, "WC-A3 延迟队列必须把记账保留到回收点");
+
+        WC(pool.CollectRecyclable(19ull, nullptr, &gate) == 0u,
+           620, "WC-A3 完成水位低于阈值必须零回收");
+        WC(pool.IsActive(ev) && pool.IsPendingRelease(ev), 621, "WC-A3 水位不足时行必须原样留在队列里");
+        WC(cell[0] == kMarkerA, 622, "WC-A3 未到期的行内容不得被提前清零");
+
+        ValueArray<ActiveRowPool::RowID> recycled;
+        WC(pool.CollectRecyclable(20ull, &recycled, &gate) == 1u,
+           623, "WC-A3 完成水位追平阈值必须物理回收");
+        WC(recycled.GetCount() == 1 && recycled[0] == ev, 624, "WC-A3 回收清单必须恰好是该行");
+        WC(!pool.IsActive(ev), 625, "WC-A3 回收后行号必须回到可分配空间");
+        WC(!pool.IsPendingRelease(ev), 626, "WC-A3 回收后必须离开延迟队列");
+        WC(pool.GetPendingReleaseCount() == 0u, 627, "WC-A3 回收后延迟队列必须清空");
+        WC(pool.GetRowTouchSerial(ev) == ActiveRowPool::UnknownTouchSerial,
+           628, "WC-A3 回收必须作废该行记账");
+        WC(pool.GetLayoutVersion() > layout_before && pool.GetContentVersion() > content_before,
+           629, "WC-A3 回收必须同时推进 layout 与 content 两个代数");
+        bool zeroed = true;
+        for (uint32_t w = 0; w < kRowBytes / sizeof(uint32_t); ++w)
+            zeroed = zeroed && (cell[w] == kMarkerZero);
+        WC(zeroed, 630, "WC-A3 复用前必须把行内容清零");
+        WC(pool.Acquire() == ev, 631, "WC-A3 回收后的行号必须可被重新占用");
+        pool.Release(ev);
+        pool.CollectRecyclable(UINT64_MAX, nullptr, &gate);
+
+        // ── 3. 区间：阈值取区间内**最大**触碰序号 ──
+        const ActiveRowPool::RowID base = pool.AcquireRun(kRunLen);
+        WC(base != ActiveRowPool::InvalidRowID, 632, "WC-A3 区间申请必须成功");
+        WC(pool.StampRangeTouch(base, kRunLen, 30ull) == kRunLen, 633, "WC-A3 区间记账必须整段成功");
+        WC(pool.NoteRowTouch(base + 2u, 45ull), 634, "WC-A3 区间内单行必须能继续前进");
+        WC(pool.ReleaseRunByEvidence(base, kRunLen), 635, "WC-A3 区间有界退休必须整段受理");
+        WC(pool.GetPendingReleaseCount() == kRunLen, 636, "WC-A3 整段必须逐行挂进延迟队列");
+        for (uint32_t k = 0; k < kRunLen; ++k)
+        {
+            WC(pool.IsActive(base + k) && pool.IsPendingRelease(base + k),
+               637, "WC-A3 区间内每行都必须仍占用且已挂起");
+        }
+        WC(pool.CollectRecyclable(44ull, nullptr, &gate) == 0u,
+           638, "WC-A3 区间阈值必须取最大值：水位 44 不得回收任何行");
+        WC(pool.CollectRecyclable(45ull, nullptr, &gate) == kRunLen,
+           639, "WC-A3 水位追平区间最大阈值必须整段回收");
+        for (uint32_t k = 0; k < kRunLen; ++k)
+        {
+            WC(!pool.IsActive(base + k), 640, "WC-A3 整段回收后每行都必须回到可分配空间");
+        }
+        WC(pool.GetPendingReleaseCount() == 0u, 641, "WC-A3 整段回收后延迟队列必须清空");
+
+        // ── 4. 区间里只要有一行无记账 ⇒ 整段退回 pin ──
+        const ActiveRowPool::RowID mix = pool.AcquireRun(kRunLen);
+        WC(mix != ActiveRowPool::InvalidRowID, 642, "WC-A3 混合记账区间申请必须成功");
+        WC(pool.StampRangeTouch(mix, kRunLen - 1u, 50ull) == kRunLen - 1u,
+           643, "WC-A3 只给前 n-1 行记账必须返回实际行数");
+        WC(pool.ReleaseRunByEvidence(mix, kRunLen), 644, "WC-A3 混合区间必须整段受理（转 pin）");
+        WC(pool.GetPendingReleaseCount() == kRunLen, 645, "WC-A3 混合区间必须整段挂起");
+        WC(pool.CollectRecyclable(1000000ull, nullptr, &gate) == 0u,
+           646, "WC-A3 任一行无记账 ⇒ 整段必须维持 pin，不得按已知行的阈值提前回收");
+        WC(pool.CollectRecyclable(UINT64_MAX, nullptr, &gate) == kRunLen,
+           647, "WC-A3 混合区间只能在已证明静默水位回收");
+
+        // ── 5. 成本护栏（R5-d）与拒绝路径 ──
+        const ActiveRowPool::RowID guard = pool.AcquireRun(kRunLen);
+        WC(guard != ActiveRowPool::InvalidRowID, 648, "WC-A3 护栏区间申请必须成功");
+        WC(pool.StampRangeTouch(guard, kRunLen, 60ull) == kRunLen, 649, "WC-A3 护栏区间记账必须成功");
+        WC(pool.ReleaseRunByEvidence(guard, kRunLen), 650, "WC-A3 护栏区间有界退休必须受理");
+        WC(pool.CollectRecyclable(60ull, nullptr, &gate, 3u) == 3u,
+           651, "WC-A3 max_rows 必须限制单次回收行数");
+        WC(pool.GetPendingReleaseCount() == kRunLen - 3u, 652, "WC-A3 到上限后剩余行必须留在队列里");
+        WC(pool.CollectRecyclable(60ull, nullptr, &gate) == kRunLen - 3u,
+           653, "WC-A3 下一次泵必须收完剩余行");
+
+        WC(!pool.ReleaseRunByEvidence(0u, 0u), 654, "WC-A3 count=0 必须拒绝");
+        WC(!pool.ReleaseRunByEvidence(kCapacity - 4u, 8u), 655, "WC-A3 越界区间必须整段拒绝");
+        WC(pool.GetPendingReleaseCount() == 0u, 656, "WC-A3 被拒的区间不得留下半截延迟行");
+        WC(!pool.ReleaseByEvidence(ActiveRowPool::InvalidRowID), 657, "WC-A3 无效行号必须拒绝");
+        WC(!pool.ReleaseByEvidence(kBadRow), 658, "WC-A3 超过可索引上界的行号必须拒绝");
+
+        pool.Reset();
+        return 0;
+    }
+
     // ── WC-A2（PollDeviceRowPools 折算）────────────────────────────────────
     bool CloseContextTerminal(GraphicsContext *graphics)
     {
@@ -918,6 +1049,7 @@ int main(int, char **)
         if (!code) code = Run_WC_A1(f);
         if (!code) code = Run_WC_B_Run(f);
         if (!code) code = Run_WC_A2_Touch(f);
+        if (!code) code = Run_WC_A3_Evidence(f);
         if (!code) code = Run_WC_A2_Ledger(f);
         if (!code) code = Run_WC_B_Source();
 

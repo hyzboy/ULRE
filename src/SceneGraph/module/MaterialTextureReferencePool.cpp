@@ -2,7 +2,6 @@
 #include <hgl/log/Log.h>
 
 #include <cstring>
-#include <vector>
 
 namespace hgl::graph
 {
@@ -213,7 +212,7 @@ bool MaterialTextureReferencePool::Retire(
 void MaterialTextureReferencePool::CollectRetired(
     const uint64_t completed_epoch)
 {
-    std::vector<ActiveRowPool::RowID> recycled;
+    ValueArray<ActiveRowPool::RowID> recycled;
     const uint32_t collected =
         row_pool.CollectRecyclable(completed_epoch, &recycled);
 

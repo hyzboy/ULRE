@@ -4348,3 +4348,141 @@ GPU 在飞退役，故环等待表恒空，`PumpEnqueued` 无需（也不得）�
 | 真机回归 | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$` | 1/1 通过（PL8 真机管线段，语义不变） |
 | 政策门禁 | ulre-policy-guard 扫描改动文件 | 无禁用 std::string、无禁用日志 |
 | 四配置矩阵 | `run-evidence-matrix.ps1 -Dirs build,build-bridge -Configs Debug,Release`（顺序执行） | 16/16 通过、FAIL=0 WARN=0；`ShaderProgramManager.h` 改动经 build-bridge Debug+Release 双配置验证，证据门禁 RESULT: PASS（首轮 bridge-Debug 因 `ULRE.Vulkan.lib` 增量产物 LNK1235 损坏，删除重链后全绿） |
+
+## 70. rh7-buffer-retire：buffer 行区间按触碰记账退休（白盒证据路径）
+
+### 70.1 目标与范围界定
+
+R5-b 已经把「行触碰记账」（`last_touch_serials` / `NoteRowTouch` /
+`StampRangeTouch` / `GetRowTouchSerial`）与有界回收（`Release(id, ready_epoch)` /
+`ReleaseRun(first, count, ready_epoch)` / `CollectRecyclable(completed_epoch)`）
+两侧都建好了，但**两侧之间没有连接件**：没有任何入口会把「该行已被证明提交到序号
+N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLease`）的归还
+恒传 `UINT64_MAX`，在退休闸门关闭时永久 pin，只有 `GraphicsContext::Close` 的静默
+期才收得回来。
+
+本步补上这个连接件，并给出**真机**的「pin → 有界排期 → 物理回收」全链证据。
+
+范围按裁决界定为**白盒证据路径**：
+
+- 给行/行区间退休接上有限 `ready_epoch` 的来源（触碰记账），并在真机上证明
+  「水位未追平不回收、追平即回收」。
+- **不动生产闸门**：测试内用 `AssetAdmissionGate::CloseAdmissions(false)` 自造 pin
+  环境，**全程不开闸**；`OpenGeometryUnloadGate()` 的生产零调用者状态不变。
+- **不翻 S1 负向钉**：`TestGlobalSSBORowRange` / `TestGeometryRetirement` 里
+  「帧末泵不得按提交水印收行、不得自动解除卸载门禁」的三重取反钉一字未动。
+- **不改 `CollectRecyclable` 的时钟语义**：`ready_epoch`/`completed_epoch` 仍是
+  主图形队列**已证明完成**水位，禁用帧计数（R3-G）。
+
+生产 stamp/retire 接线与开闸归 `rh7-unpin-gate`（见 §70.6）。
+
+### 70.2 附带前置：行池 STL 清理
+
+`ActiveRowPool` 的延迟队列与回收清单此前是 STL 容器，违反「禁止 STL，必须用 HGL
+自有库」。本步作为附带前置小改一并清理（14 处，3 文件）：
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| `ActiveRowPool.h` | `#include <vector>` | 删除（`ValueArray.h` 已在包含链内） |
+| `ActiveRowPool.h` | `std::vector<PendingRelease> pending_releases` | `ValueArray<PendingRelease> pending_releases` |
+| `ActiveRowPool.h` | `CollectRecyclable(..., std::vector<RowID> *out_recycled, ...)` | `ValueArray<RowID> *out_recycled` |
+| `ActiveRowPool.h` | `pending_releases.size()` | `pending_releases.GetCount()` |
+| `ActiveRowPool.cpp` | `push_back` / `size` / `erase(begin()+i)` / `clear()`×3 | `Add` / `GetCount` / `Delete(i)` / `Clear()`×3 |
+| `MaterialTextureReferencePool.cpp` | `#include <vector>` + `std::vector<RowID> recycled` | 删除 + `ValueArray<ActiveRowPool::RowID> recycled` |
+
+两点必须留痕：
+
+- **`Delete(i)` 而非 `DeleteSwap(i)`**：`CollectRecyclable` 是「删除后不 `++i`」的
+  原地压缩循环，`DeleteSwap` 会把尾元素搬到当前位置从而漏检一行。`ValueArray::Delete`
+  是保序 O(n)，与原 `erase` 语义一致。
+- **`Clear()` 是大驼峰**：`ValueArray` 没有小写 STL 别名。首轮编译即因 3 处遗漏的
+  `pending_releases.clear()` 报 `C2039`，已全部改为 `Clear()`。
+
+`PendingRelease{RowID; uint64_t; const void*}` 满足 `ValueArray` 的
+`is_trivially_copyable` 约束（带 NSDMI 仍平凡可拷贝），编译期 `static_assert` 通过。
+
+### 70.3 功能缺口取证
+
+改动前全仓 grep `StampRangeTouch|GetRowTouchSerial|HasRowTouch`（排除 tests）
+**仅 5 命中，全部在 `ActiveRowPool.h/.cpp` 自身**：记账机制零生产调用者，
+`HasRowTouch` 恒 false。另一侧 `GlobalSSBORowRangeLease::Release()` 恒用
+`UINT64_MAX`。⇒ 缺的不是记账、也不是有界回收，而是**两者之间的折算入口**。
+
+### 70.4 改动（4 文件，全部 additive）
+
+`inc/hgl/vk/buffer/ActiveRowPool.h` / `src/Vulkan/buffer/ActiveRowPool.cpp`：
+
+- `bool ReleaseByEvidence(RowID id)`：读 `GetRowTouchSerial(id)`，非
+  `UnknownTouchSerial` ⇒ 以该**已成功提交序号**为阈值走 `Release(id, touch)` 的有界
+  分支；读到 `UnknownTouchSerial` ⇒ 退回 `Release(id, UINT64_MAX)`（pin 模式转 pin /
+  否则立即归还），**绝不猜测阈值**。
+- `bool ReleaseRunByEvidence(RowID first, uint32_t count)`：`count==0` 直接拒；
+  越界/编号溢出**委托** `ReleaseRun(first, count, UINT64_MAX)` 统一拒绝并出声；
+  否则扫全区间的触碰序号取**最大值**作阈值，任一行 `UnknownTouchSerial` ⇒ 整段
+  退回 `UINT64_MAX`。校验与原子性完全复用 `ReleaseRun`，不重写可用性检查。
+
+`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`（全 inline，cpp 无需改）：
+
+- `StampRowRangeTouch(type, first, count, serial)` → `pool->StampRangeTouch`，无池返 `0u`。
+- `RetireRowRangeByEvidence(type, first, count)` → `pool->ReleaseRunByEvidence`，无池返 `false`。
+- `GlobalSSBORowRangeLease::RetireByEvidence()`：调注册表入口、自清
+  registry/first/count（幂等，清空语义同 `Release()`）、返回是否整段受理。
+  **析构仍走 `Release()`**。
+
+### 70.5 设计决策
+
+- **有界阈值与闸门开启无关**：`Release`/`ReleaseRun` 的 `UINT64_MAX != ready_epoch`
+  分支只要求 `retire_gate` **对象存在**（注册表创建即有），不要求
+  `SetGPURetireOpen(true)`。这是「白盒证据路径」成立的技术基础，也是本步能在不动
+  生产闸门的前提下拿到真机回收证据的原因。WC-A3 用 615 号断言把「全程未开闸」钉死。
+- **区间取最大而非最小/平均**：阈值必须是「区间内最后一次被 GPU 读到的提交序号」。
+  取最小或平均会让最晚被读的那行提前判定静默 ⇒ 内容被清零、行号被复用 ⇒ UAF。
+  取最大是保守方向（更晚回收），且让整段复用 `ReleaseRun` 的一次性原子校验。
+- **任一行无记账 ⇒ 整段 fail-closed**：区间是原子的，「半段有界半段 pin」会让
+  `ReleaseRun` 的 `deferred == count` 语义与调用方的整段预期错位。
+- **越界委托而非就地拒绝**：避免两处校验口径漂移，也避免 `first + i` 的 uint32
+  回绕去读错行的记账。
+- **租约析构不变**：按证据退休必须是调用方的显式选择。未记账时
+  `RetireByEvidence()` 等价于 `Release()`，因此接线尚未覆盖的路径可以逐步改用新入口
+  而行为不会变激进。
+
+### 70.6 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 生产 stamp 接线 | rh7-unpin-gate | `StampRowRangeTouch`/`RetireRowRangeByEvidence`/`RetireByEvidence` 全仓**零生产调用**，与 §69.5 已接受的 `RetireIBO`/`RetireVAB`/`RetireDeviceBuffer`/`RetirePipeline`/`RetireComputePipeline` 同口径（造机制不接线）；把提交序号从录制/提交路径传到 stamp 点需要新的 token 出口 |
+| 生产开闸 | rh7-unpin-gate | `OpenGeometryUnloadGate()` 生产零调用者、`IsBoundedRetireEvidenceActive()` 生产恒 false 是可观测不变量，本步不触 |
+| 帧末泵按水位收行 | rh7-unpin-gate | `WorldRenderRunner` 的 S1 注释与三重负向钉保持原样；运行期唯一真实回收点仍是 `GraphicsContext::Close` 的 `CollectRetiredRowPools(UINT64_MAX)` |
+| `CollectRecyclable` 时钟语义 | 禁改 | 已证明完成水位口径（R3-G）与成本护栏（R5-d）一字未动 |
+| 双向收割冲突 | 不涉及 | buffer 侧 `GraphicsContext::PumpBufferRetirement` 用 `.Pump(&oracle)` 已判合规（GraphicsContext 是唯一所有者），本步不改 |
+
+### 70.7 验收用例
+
+真机新增 `WC-A3`（`TestWireContractGPU`，退出码 601-658，`AssetAdmissionGate`
+自造 pin 且全程不开闸）：
+
+| 小节 | 钉住的语义 |
+|---|---|
+| 1 无记账 fail-closed | `ReleaseByEvidence` 受理但转 pin；行仍 Active；任何有限完成水位（1000000）零回收；只有 `UINT64_MAX` 收得回 |
+| 2 有界排期 → 物理回收 | 记账 20 后归还：闸门仍关、进延迟队列、仍 Active、**两代数都不推进**、记账保留；水位 19 零回收且**内容不提前清零**；水位 20 恰回收该行、离开队列、记账归零、**两代数皆增**、**行内容全部清零**、行号可再次 Acquire |
+| 3 区间取 max | 区间 stamp 30 后单行改 45 ⇒ 水位 44 零回收、水位 45 整段回收 |
+| 4 混合记账 | 区间只 stamp 前 `kRunLen-1` 行 ⇒ 整段退回 pin，有限水位零回收，`UINT64_MAX` 整段收回 |
+| 5 护栏与拒绝 | `max_rows=3` 只收 3 行、余量留给下次；`count==0`、越界区间、`InvalidRowID`、超界行号一律拒绝且不污染延迟队列 |
+
+无设备源码契约钉新增 6 条（`TestGlobalSSBORowRange`）：单行无记账退回
+`UINT64_MAX`、区间无记账整段退回、区间取 max、区间复用 `ReleaseRun` 校验
+（且不得重写 `IsPendingRelease`）、注册表原样转发 stamp/retire、租约析构仍走
+`Release()`。
+
+### 70.8 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 真机红绿 | `cmake --build build --config Debug --target TestWireContractGPU` + 直跑 exe | 红证 EXIT=623（临时把两个新入口的阈值强制回 `UINT64_MAX`，即改动前的「无证据」行为，恰在「水位追平必须物理回收」失败）→ 还原后绿证 EXIT=0；`RED-SABOTAGE` 残留 0 处 |
+| 真机单测 | `ctest --test-dir build -C Debug -R ^TestWireContractGPU$` | 1/1 通过（WC-A1 / WC-B / WC-A2 / **WC-A3** 全段） |
+| 源码契约 | `ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$` | 1/1 通过（含新增 6 条按证据退休钉；S1 三重负向钉未破） |
+| 时钟契约 | `ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$` | 1/1 通过（`ActiveRowPool.h` 的 `GetSubmitCount` / 「禁止使用帧计数」token 保留） |
+| 几何回归 | `ctest --test-dir build -C Debug -R ^TestGeometryRetirement$` | 1/1 通过（S1 四条负向钉与 `UINT64_MAX` pin 顺序钉未破） |
+| buffer 回归 | `ctest --test-dir build -C Debug -R "^(TestBufferRetireGPU|TestBufferHandleLifecycle)$"` | 2/2 通过（CG 32 钉 + 退休环语义不变） |
+| 租约/行池回归 | `ctest --test-dir build -C Debug -R "^(TestMaterialDataBlockAsset|TestMaterialTextureConfiguration|TestResourceTelemetryProductionLifetime|TestModelTemplateHandleLifecycle)$"` | 4/4 通过（STL 清理后 `CollectRecyclable` 的 4 个生产调用点全绿） |
+| 政策检查 | 改动 6 文件 grep 禁用 STL 头/类型与 `printf`/`fprintf`/`puts`/`std::cout`/`std::cerr` | 0 命中（本轮 policy-guard 仅提供 guide/scan/review 类工具，无逐文件 std::string/logging 检查器，故以等价定向 grep 取证） |

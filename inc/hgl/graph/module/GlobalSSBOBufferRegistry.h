@@ -475,6 +475,34 @@ public:
         return pool ? pool->ReleaseRun(first, count, ready_epoch) : false;
     }
 
+    /**
+     * 记账入口（R5-b）：登记「本段行在该提交序号仍可能被 GPU 引用」。
+     *
+     * `serial` 必须是主图形队列**已成功提交**计数
+     * （`WorldRenderEnvironment::GetGraphicsSubmitSerial()`），禁止帧计数。
+     * 返回实际记账行数；池缺失 / serial 未知 / 范围非法 ⇒ 0，调用方据此退回 pin。
+     *
+     * 写行与记账必须在同一线程（与 `Write`/`CommitRow` 同规格）。
+     */
+    uint32_t StampRowRangeTouch(GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t serial)
+    {
+        auto *pool = GetPool(type);
+        return pool ? pool->StampRangeTouch(first, count, serial) : 0u;
+    }
+
+    /**
+     * 按触碰记账退休连续区间（R7-buffer）：阈值取区间内最大触碰序号，
+     * 任一行无记账 ⇒ 整段退回 `UINT64_MAX`。见 `ActiveRowPool::ReleaseRunByEvidence`。
+     *
+     * 有界阈值与闸门开启状态**无关**：只要注册表持有退休闸门（创建即有），
+     * 有限阈值就能受理，回收由 `CollectRetiredRowPools(已证明完成水位)` 放行。
+     */
+    bool RetireRowRangeByEvidence(GlobalSSBOType type, uint32_t first, uint32_t count)
+    {
+        auto *pool = GetPool(type);
+        return pool ? pool->ReleaseRunByEvidence(first, count) : false;
+    }
+
     // ---- 逐实例自定义数据行（rh5-custom-data）----
 
     /**
@@ -817,6 +845,26 @@ public:
         registry = nullptr;
         first = ActiveRowPool::InvalidRowID;
         count = 0;
+    }
+
+    /**
+     * 按触碰记账退休本段（R7-buffer），随后清空租约（幂等，清空语义同 `Release()`）。
+     *
+     * 返回是否整段受理。**未记账时等价于 `Release()`**（维持 pin），因此调用方
+     * 可以在记账接线尚未覆盖到的路径上先改用本入口，行为不会变激进。
+     * 析构仍走 `Release()`：租约失效不等于「GPU 已静默」，只有显式退休才带证据。
+     */
+    bool RetireByEvidence()
+    {
+        bool accepted = false;
+
+        if (registry && first != ActiveRowPool::InvalidRowID && count != 0)
+            accepted = registry->RetireRowRangeByEvidence(type, first, count);
+
+        registry = nullptr;
+        first = ActiveRowPool::InvalidRowID;
+        count = 0;
+        return accepted;
     }
 };
 

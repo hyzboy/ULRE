@@ -78,7 +78,7 @@ bool ActiveRowPool::Create(VulkanDevice *device,
     row_capacity = in_capacity;
 
     ids.Clear(true);
-    pending_releases.clear();
+    pending_releases.Clear();
 
     // 触碰记账随行号空间一起建立，初值恒为「未知」。
     last_touch_serials.Clear();
@@ -146,7 +146,7 @@ bool ActiveRowPool::CreateHostBacked(const AnsiString &name,
     row_capacity = in_capacity;
 
     ids.Clear(true);
-    pending_releases.clear();
+    pending_releases.Clear();
 
     last_touch_serials.Clear();
     last_touch_serials.Resize(static_cast<int>(in_capacity));
@@ -172,7 +172,7 @@ bool ActiveRowPool::CreateHostBacked(const AnsiString &name,
 void ActiveRowPool::Reset()
 {
     ids.Clear(true);
-    pending_releases.clear();
+    pending_releases.Clear();
     reserved_rows = 0;
 
     // 行号空间被抹掉 ⇒ 记账一并作废（新池的行号可能重合，但归属是全新的）。
@@ -548,6 +548,41 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const ui
     return released == count;
 }
 
+bool ActiveRowPool::ReleaseByEvidence(const RowID id)
+{
+    const uint64_t touch = GetRowTouchSerial(id);
+
+    // 无证据 ⇒ 维持旧语义（pin 模式转 pin / 否则立即归还），绝不猜测阈值。
+    return Release(id, touch == UnknownTouchSerial ? UINT64_MAX : touch);
+}
+
+bool ActiveRowPool::ReleaseRunByEvidence(const RowID first, const uint32_t count)
+{
+    if (count == 0)
+        return false;
+
+    // 越界/编号溢出交给 ReleaseRun 统一拒绝并出声，避免两处校验口径漂移。
+    if (first > static_cast<RowID>(INT_MAX)
+     || static_cast<uint64_t>(first) + count > static_cast<uint64_t>(row_capacity))
+        return ReleaseRun(first, count, UINT64_MAX);
+
+    uint64_t ready_epoch = 0;
+
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const uint64_t touch = GetRowTouchSerial(first + i);
+
+        // 区间里只要有一行没证据，整段就没有「可证明静默」这回事。
+        if (touch == UnknownTouchSerial)
+            return ReleaseRun(first, count, UINT64_MAX);
+
+        if (touch > ready_epoch)
+            ready_epoch = touch;
+    }
+
+    return ReleaseRun(first, count, ready_epoch);
+}
+
 bool ActiveRowPool::CommitRun(const RowID first, const uint32_t count)
 {
     auto *gpu_buffer = GetGPUBuffer();
@@ -758,17 +793,17 @@ bool ActiveRowPool::ReleaseDeferred(const RowID id, const uint64_t ready_epoch, 
         }
     }
 
-    pending_releases.push_back(PendingRelease{id, ready_epoch, owner});
+    pending_releases.Add(PendingRelease{id, ready_epoch, owner});
     return true;
 }
 
 uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
-                                          std::vector<RowID> *out_recycled, const void *owner,
+                                          ValueArray<RowID> *out_recycled, const void *owner,
                                           const uint32_t max_rows)
 {
     uint32_t collected = 0;
 
-    for (size_t i = 0; i < pending_releases.size();)
+    for (int i = 0; i < pending_releases.GetCount();)
     {
         if (collected >= max_rows)
             break;                          //成本护栏：剩下的留到下一帧
@@ -797,7 +832,7 @@ uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
             ++layout_version;
 
             if (out_recycled)
-                out_recycled->push_back(pending.row_id);
+                out_recycled->Add(pending.row_id);
         }
         else
         {
@@ -805,7 +840,8 @@ uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
                       ssbo_id, pending.row_id);
         }
 
-        pending_releases.erase(pending_releases.begin() + static_cast<ptrdiff_t>(i));
+        // 保序删除：队列顺序即登记顺序，DeleteSwap 会打乱 epoch 语义与段序契约。
+        pending_releases.Delete(i);
     }
 
     return collected;

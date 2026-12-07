@@ -672,6 +672,46 @@ namespace
                 && !ContainsToken(runner_src, "GetProvenCompletedEpoch")
                 && !ContainsToken(runner_src, "geometry_registry->OpenGeometryUnloadGate()");
 
+            // ── R7-buffer：按触碰记账退休（白盒证据路径）──
+            // 无记账 ⇒ 退回 UINT64_MAX（维持 pin）。这是本路径唯一安全的默认值：
+            // 猜一个阈值等于宣布 GPU 已静默，而「没有记账」恰恰意味着无法证明静默。
+            const bool evidence_single_falls_back = SegmentContains(pool_src,
+                "bool ActiveRowPool::ReleaseByEvidence",
+                "bool ActiveRowPool::ReleaseRunByEvidence",
+                "touch == UnknownTouchSerial ? UINT64_MAX : touch");
+            const bool evidence_run_falls_back = SegmentContains(pool_src,
+                "bool ActiveRowPool::ReleaseRunByEvidence",
+                "bool ActiveRowPool::CommitRun",
+                "if (touch == UnknownTouchSerial)")
+                && SegmentContains(pool_src,
+                    "bool ActiveRowPool::ReleaseRunByEvidence",
+                    "bool ActiveRowPool::CommitRun",
+                    "return ReleaseRun(first, count, UINT64_MAX);");
+            // 区间取**最大**触碰序号：取最小/平均会让最晚被 GPU 读到的那行提前回收。
+            const bool evidence_run_takes_max = SegmentContains(pool_src,
+                "bool ActiveRowPool::ReleaseRunByEvidence",
+                "bool ActiveRowPool::CommitRun",
+                "if (touch > ready_epoch)");
+            // 校验与原子性只许有一套口径：整段委托 ReleaseRun，不得在此重写可用性检查。
+            const bool evidence_run_reuses_release_run = SegmentContains(pool_src,
+                "bool ActiveRowPool::ReleaseRunByEvidence",
+                "bool ActiveRowPool::CommitRun",
+                "return ReleaseRun(first, count, ready_epoch);")
+                && SegmentExcludes(pool_src,
+                    "bool ActiveRowPool::ReleaseRunByEvidence",
+                    "bool ActiveRowPool::CommitRun",
+                    "IsPendingRelease");
+            const bool registry_forwards_evidence = ContainsToken(registry_hdr,
+                "pool->ReleaseRunByEvidence(first, count)")
+                && ContainsToken(registry_hdr, "pool->StampRangeTouch(first, count, serial)");
+            // 租约析构必须仍走 Release()：按证据退休是调用方的显式选择，不能变成默认行为。
+            const bool lease_dtor_stays_plain_release = ContainsToken(registry_hdr,
+                "~GlobalSSBORowRangeLease() { Release(); }")
+                && SegmentContains(registry_hdr,
+                    "bool RetireByEvidence()",
+                    "};",
+                    "registry->RetireRowRangeByEvidence(type, first, count)");
+
         const struct
         {
             bool        ok;
@@ -724,6 +764,12 @@ namespace
             { runner_binds_clock, "帧末泵必须把主图形队列绑给几何注册器，阈值与水位线同源" },
             { runner_has_record_budget, "帧末泵必须给记录数预算，避免突发退休卡住一帧" },
             { runner_defers_row_collect, "S1：帧末泵不得按提交水印收行，也不得自动解除卸载门禁" },
+            { evidence_single_falls_back, "单行按证据退休：无记账必须退回 UINT64_MAX，不得猜阈值" },
+            { evidence_run_falls_back, "区间按证据退休：任一行无记账则整段退回 pin（不得半段有界）" },
+            { evidence_run_takes_max, "区间阈值必须取最大触碰序号，否则最晚被读的行提前回收" },
+            { evidence_run_reuses_release_run, "区间按证据退休必须复用 ReleaseRun 的校验与原子性" },
+            { registry_forwards_evidence, "注册表必须把记账与按证据退休原样转发给行池" },
+            { lease_dtor_stays_plain_release, "租约析构仍走 Release()，按证据退休只能是显式选择" },
         };
 
         constexpr uint32 kCount = sizeof(kChecks) / sizeof(kChecks[0]);
