@@ -875,6 +875,7 @@
     {
       "id": "rh7-buffer-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-buffer-refs",

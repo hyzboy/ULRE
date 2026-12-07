@@ -4486,3 +4486,5 @@ N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLe
 | buffer 回归 | `ctest --test-dir build -C Debug -R "^(TestBufferRetireGPU|TestBufferHandleLifecycle)$"` | 2/2 通过（CG 32 钉 + 退休环语义不变） |
 | 租约/行池回归 | `ctest --test-dir build -C Debug -R "^(TestMaterialDataBlockAsset|TestMaterialTextureConfiguration|TestResourceTelemetryProductionLifetime|TestModelTemplateHandleLifecycle)$"` | 4/4 通过（STL 清理后 `CollectRecyclable` 的 4 个生产调用点全绿） |
 | 政策检查 | 改动 6 文件 grep 禁用 STL 头/类型与 `printf`/`fprintf`/`puts`/`std::cout`/`std::cerr` | 0 命中（本轮 policy-guard 仅提供 guide/scan/review 类工具，无逐文件 std::string/logging 检查器，故以等价定向 grep 取证） |
+| 四配置矩阵 | `run-evidence-matrix.ps1 -Task rh7-buffer-retire -Commit 0b6c71aac -Dirs build,build-bridge -Configs Debug,Release`（10 目标 / 10 测试，顺序执行） | 40/40 通过，FAIL=0 WARN=0，实测 device `AMD Radeon RX 6700 XT`。首轮 build-bridge-Debug 因 `ULRE.Vulkan.lib` 增量产物 COFF 符号表损坏（`LNK1235`，非代码错误，同代码 bridge-Release 正常）失败；删除该 lib 强制重链后重跑该配置 exit=0、10 测试全绿 |
+| 证据门禁 | `check-resource-task-evidence.ps1 -Evidence scripts/ci/evidence/rh7-buffer-retire.json` | RESULT: PASS（验收 11 项、前置 4 项、源文件 7 项、测试 40 条含 20 条 build-bridge） |
