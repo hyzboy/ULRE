@@ -111,10 +111,8 @@ namespace hgl::graph
          *
          * @param io_reason false 时填写未拆完的原因
          * @return true = 依赖已全部销毁（幂等，可重复调用）；
-         *         false = 世界关闭被判定为 Blocked，`world_` / `rt_` **有意保活**
-         *                 （O1 = leak_and_report），宿主推进帧后可再次调用。
-         * @note 析构函数也走这条路径，因此析构不再是「唯一」的销毁入口 —— 宿主可以在
-         *       设备关闭序列内显式调用它，而不必依赖 C++ 析构顺序。
+         *         false = 世界关闭未达终态，`world_` / `rt_` 保留，宿主可再次调用。
+         * @note 析构时若关闭仍被阻塞，将报告并终止进程；拥有者应先显式关闭并重试。
          */
         bool DestroyDependents(AnsiString &io_reason);
 

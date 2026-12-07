@@ -1,4 +1,5 @@
 #include <hgl/graph/core/GraphicsContext.h>
+#include <stdlib.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKPhysicalDevice.h>
@@ -56,17 +57,26 @@ namespace hgl::graph
     GraphicsContext::~GraphicsContext()
     {
         Shutdown();
-
-        // 兜底注销：Close() 停在 Blocked 时（证据不足 / 设备先行终态）贡献者仍留在设备表里，
-        // 而拥有者可能照样销毁本对象 —— 那时设备后续阶段回调的就是野指针。
-        // 顺序契约：`AppFramework` 先 `SAFE_CLEAR(graphics_context)` 再 `SAFE_CLEAR(device)`，
-        // 所以此处 `device` 仍有效；若将来改成设备先亡，必须换成存活查询而不是裸指针解引用。
-        if (close_contributor_registered_)
+        if (!IsClosed())
         {
-            if (device)
-                device->UnregisterCloseContributor(this);
-            close_contributor_registered_ = false;
+            GLogFatal(u8"GraphicsContext: destruction after unsuccessful close: %s",
+                      close_report_.ToString().c_str());
+            ::abort();
         }
+    }
+
+    bool GraphicsContext::RegisterCloseDependent(IDeviceCloseContributor *dependent)
+    {
+        if (!dependent || shutdown_started_ || IsClosed())
+            return false;
+        if (close_dependents_.Contains(dependent))
+            return true;
+        return close_dependents_.Add(dependent) >= 0;
+    }
+
+    void GraphicsContext::UnregisterCloseDependent(IDeviceCloseContributor *dependent)
+    {
+        close_dependents_.Remove(dependent);
     }
 
     // 全局地址表基址（pc_root 的根入口 addr_global_addresses 的取址来源）。
@@ -659,6 +669,16 @@ namespace hgl::graph
             return reentrant;
         }
 
+        if (!close_dependents_.IsEmpty())
+        {
+            DeviceCloseReport blocked;
+            blocked.status = DeviceCloseStatus::Blocked;
+            blocked.stage = DeviceCloseStage::StopAdmissions;
+            blocked.reason = "graphics context has live close dependents";
+            close_report_ = blocked;
+            return close_report_;
+        }
+
         in_close_ = true;
 
         DeviceCloseReport report;
@@ -944,7 +964,8 @@ namespace hgl::graph
     {
         // 关闭前先把「借用已归还」的推迟载荷收干净：不做这一步，Close 的成功路径
         // 会把它们留到模块析构的违约兜底里（那只会报泄漏，不会再回收）。
-        DrainDeferredResources();
+        if (close_dependents_.IsEmpty())
+            DrainDeferredResources();
 
         const DeviceCloseReport report = Close();
         if (!report.IsTerminalSuccess())

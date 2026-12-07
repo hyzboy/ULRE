@@ -1644,6 +1644,15 @@ if(BUILD_TESTING)
         PROPERTIES LABELS "ecs;resource_handle;template" TIMEOUT 60)
 
     add_test(
+        NAME TestTemplateBlockedDestructor
+        COMMAND ${CMAKE_COMMAND}
+            "-DTEST_EXECUTABLE=$<TARGET_FILE:TestTemplateBindingIdentity>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ExpectBlockedDestructor.cmake")
+    set_tests_properties(
+        TestTemplateBlockedDestructor
+        PROPERTIES LABELS "ecs;resource_handle;template;lifecycle" TIMEOUT 20)
+
+    add_test(
         NAME TestTemplateLinkFallback
         COMMAND TestTemplateLinkFallback
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

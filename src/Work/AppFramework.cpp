@@ -10,6 +10,7 @@
 #include <hgl/graph/render/RenderContext.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/log/Logger.h>
+#include <stdlib.h>
 #include <hgl/io/event/MouseEvent.h>
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include <hgl/ecs/systems/render/frame/RenderTargetSystem.h>
@@ -74,19 +75,18 @@ namespace hgl
     {
         GLogDebug("================ AppFramework Destructor Start ================");
 
-        // R2-E：析构只是显式 Close() 的兜底适配器。宿主漏调时记一条错误（行为可见），
-        // 但仍走同一仲裁 —— 仲裁自己会决定哪些对象能销毁（O1=leak_and_report）。
+        // 析构兜底走同一仲裁；未达终态时不能继续执行成员析构。
         if (!close_attempted_)
         {
-            GLogError(u8"[AppFramework] 宿主未显式 Close()，析构兜底仲裁："
-                      u8"未达终态时设备与实例将被有意保留（不再无条件销毁）");
+            GLogError(u8"[AppFramework] 宿主未显式 Close()，析构兜底仲裁");
         }
 
         const graph::DeviceCloseReport report = Close();
         if (!report.IsTerminalSuccess())
         {
-            GLogError(u8"[AppFramework] 析构期关闭未达终态，依赖树/设备已保留：%s",
+            GLogFatal(u8"[AppFramework] 析构期关闭未达终态，不能销毁依赖树：%s",
                       report.ToString().c_str());
+            ::abort();
         }
 
         // 窗口不在设备仲裁的管辖内：外部注入的窗口由其创建方管理，
@@ -108,16 +108,6 @@ namespace hgl
             // B-2（R2-F）：最后一个宿主收尾时全量扫描活动设备。本宿主的设备若未达终态，
             // 上面已按自己的报告记过一次；这里补的是「别的宿主建的、没人仲裁的」设备。
             graph::VulkanDevice::ReportUnclosedLiveDevices("AppFramework last host");
-
-            if (!report.IsTerminalSuccess())
-            {
-                // 保留的树仍可能引用已挂载的资产包裹与着色器构建后端，
-                // 此时注销全局状态会把「可重试的 Blocked」变成必崩的悬垂引用。
-                // 泄漏由上面的审计日志承担（O1），进程随即退出。
-                GLogError(u8"[AppFramework] 跳过进程级收尾（着色器编译器/资产挂载）："
-                          u8"依赖树未达终态，注销全局状态会留下悬垂引用");
-                return;
-            }
 
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
             // 先摘后端再关插件（原 on_close 钩子的时序等价）：

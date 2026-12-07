@@ -74,16 +74,25 @@ namespace hgl
 
         ECSContext::~ECSContext()
         {
-            Shutdown();
-
-            // Blocked 出口（设备先死 / 证据不足）下本对象仍要被销毁：必须从设备贡献者表摘掉，
-            // 否则设备后续阶段会回调野指针。设备已先销毁时 `GetGPUDevice()` 返回空，自然跳过。
-            if (close_contributor_registered_)
+            const graph::DeviceCloseReport report = Close();
+            if (!report.IsTerminalSuccess())
             {
-                if (auto *dev = Environment().GetGPUDevice())
-                    dev->UnregisterCloseContributor(this);
-                close_contributor_registered_ = false;
+                GLogFatal(u8"ECSContext: destruction after unsuccessful close: %s",
+                          report.ToString().c_str());
+                ::abort();
             }
+        }
+
+        bool ECSContext::RegisterCloseDependency(graph::GraphicsContext *graphics)
+        {
+            if (!graphics)
+                return false;
+            if (close_dependency_context_ == graphics)
+                return true;
+            if (close_dependency_context_ || !graphics->RegisterCloseDependent(this))
+                return false;
+            close_dependency_context_ = graphics;
+            return true;
         }
 
         void ECSContext::ConfigureSystem(System *system)
@@ -114,6 +123,15 @@ namespace hgl
 
             render_environment.SetGPUDevice(device);
             render_environment.SetRenderTarget(target);
+
+            if (auto *graphics = render_environment.GetGraphicsContext())
+            {
+                if (graphics->GetDevice() != device || !RegisterCloseDependency(graphics))
+                {
+                    LogError("[ECSContext::Initialize] graphics close dependency registration failed");
+                    return false;
+                }
+            }
 
             // Env 随世界（C2）：profile 未显式设置时**按需解析本世界 RT 的 env_profile**
             // （见 GetEnvProfileID）——作者侧可能在世界创建之后才 SetEnvironmentProfile，
@@ -266,6 +284,11 @@ namespace hgl
                     if (auto *dev = Environment().GetGPUDevice())
                         dev->UnregisterCloseContributor(this);
                     close_contributor_registered_ = false;
+                }
+                if (close_dependency_context_)
+                {
+                    close_dependency_context_->UnregisterCloseDependent(this);
+                    close_dependency_context_ = nullptr;
                 }
                 close_report_ = report;
                 in_close_ = false;

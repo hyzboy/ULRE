@@ -120,8 +120,7 @@ namespace hgl
          * - 幂等：已终态时重放缓存报告（设备层自己也是重放语义）。
          * - Blocked/Error：按 O1=leak_and_report 保留依赖树与 VkDevice/VkInstance，
          *   只记审计日志并正常返回；证据被消除后可再次调用重试。
-         * - 未调用本接口就直接析构：析构里记错误（漏显式关闭）后仍走同一仲裁，
-         *   但**拒绝**销毁未达终态的 device/inst。
+         * - 析构兜底仍走同一仲裁；若未达终态则报告并终止进程，避免成员析构破坏依赖树。
          */
         graph::DeviceCloseReport Close(const graph::DeviceClosePolicy &policy = graph::DeviceClosePolicy::Default());
 

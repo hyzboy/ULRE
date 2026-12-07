@@ -15,6 +15,8 @@
 // 正是宿主如何驱动这条链。无 Vulkan/窗口环境时记日志跳过并返回 0
 // （与 `TestBufferSnapshotGPU` 同口径）。
 #include <hgl/framework/AppFramework.h>
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/ecs/core/Context.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceClose.h>
 #include <hgl/platform/Window.h>
@@ -120,12 +122,18 @@ namespace
         if (!Check(device->AreAdmissionsOpen(), "P1d 关闭前设备准入仍开"))
             return 2;
 
+        auto *graphics = app.GetECSContext()->Environment().GetGraphicsContext();
+        if (!Check(graphics && graphics->Close().status == graph::DeviceCloseStatus::Blocked
+                   && !app.GetECSContext()->IsClosed(),
+                   "P1d2 图形上下文必须等待活动世界关闭"))
+            return 2;
+
         const uint64_t identity = device->GetDevAttr() ? device->GetDevAttr()->device_generation : 0ull;
 
         // 非拥有契约：贡献者表里存的是裸指针，设备不负责在对象析构时摘除。
         // watch 是栈对象，必须由它自己的作用域收尾（本用例靠宿主 Close 走终态 + 设备 LIFO 清表）；
-        // 引擎内的 GraphicsContext / ECSContext 另外带 registered 位与析构兜底注销，
-        // 保证 Blocked 出口下被销毁也不会留悬指针。
+        // 引擎内的 GraphicsContext / ECSContext 仅在成功关闭后注销；
+        // Blocked 时拥有者须保留对象，强制析构会终止进程。
         WatchContributor watch(&app, device);
         device->RegisterCloseContributor(&watch);
         if (!Check(device->GetCloseContributorCount() >= 1u, "P1e 台架贡献者已入表"))

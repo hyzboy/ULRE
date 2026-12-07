@@ -9,6 +9,14 @@ namespace
 
     void FirstCallback() { ++first_count; }
     void SecondCallback() { ++second_count; }
+
+    class Dependent final : public hgl::graph::IDeviceCloseContributor
+    {
+    public:
+        const char *CloseContributorName() const override { return "TestDependent"; }
+        bool ContributorStopProducers(hgl::AnsiString &) override { return true; }
+        bool ContributorRetireResources(hgl::AnsiString &) override { return true; }
+    };
 }
 
 int main()
@@ -21,6 +29,16 @@ int main()
         graphics.AddShutdownCallback(&FirstCallback);
         graphics.AddShutdownCallback(&FirstCallback);
         graphics.AddShutdownCallback(&SecondCallback);
+        Dependent dependent;
+        if (!graphics.RegisterCloseDependent(&dependent)
+         || !graphics.RegisterCloseDependent(&dependent)
+         || graphics.Close().status != hgl::graph::DeviceCloseStatus::Blocked
+         || first_count != 0 || second_count != 0)
+        {
+            GLogError(u8"GraphicsContext did not preserve live dependents");
+            return 3;
+        }
+        graphics.UnregisterCloseDependent(&dependent);
         graphics.Shutdown();
         graphics.Shutdown();
 

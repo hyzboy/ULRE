@@ -29,11 +29,16 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/module/GraphModuleManager.h>
 #include <hgl/graph/asset/ModelTemplateManager.h>
+#include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#if defined(_WIN32)
+#include <windows.h>
+#include <stdlib.h>
+#endif
 
 namespace
 {
@@ -52,6 +57,16 @@ namespace
     };
 
     using SlotMap = GenerationalSlotMap<ModelTemplateTag, FakeTemplateSlot>;
+
+    bool RegisterBlockedBinding(ModelTemplateMaterialTable *table)
+    {
+        TemplateRenderBinding binding;
+        binding.template_id = 1u;
+        binding.owns_gpu_rows = true;
+        binding.uses_instance_material = true;
+        binding.groups.Add(TemplateShadingGroupDesc{});
+        return table->RegisterBinding(binding);
+    }
 
     bool Check(const bool ok, const char *what)
     {
@@ -536,9 +551,52 @@ namespace
     }
 }
 
-int main(int, char **)
+int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OS_TEXT("TestTemplateBindingIdentity"));
+
+    if (argc == 2 && hgl::AnsiString(argv[1]).FindString(hgl::AnsiString("--blocked-")) == 0)
+    {
+#if defined(_WIN32)
+        SetErrorMode(SEM_NOGPFAULTERRORBOX);
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+        const hgl::AnsiString mode(argv[1]);
+        if (mode == "--blocked-ecs")
+        {
+            hgl::ecs::ECSContext context("BlockedDestructor");
+            if (!RegisterBlockedBinding(context.RenderData().TemplateMaterials()))
+                return 72;
+            if (context.Close().status != hgl::graph::DeviceCloseStatus::Blocked)
+                return 73;
+            return 0;
+        }
+        if (mode == "--blocked-world")
+        {
+            hgl::ecs::WorldRenderData data;
+            if (!RegisterBlockedBinding(data.TemplateMaterials()) || data.Clear())
+                return 72;
+            return 0;
+        }
+        if (mode == "--blocked-table")
+        {
+            hgl::ecs::WorldRenderData data;
+            hgl::ecs::ModelTemplateMaterialTable table(&data);
+            if (!RegisterBlockedBinding(&table) || table.Clear())
+                return 72;
+            return 0;
+        }
+        if (mode == "--blocked-graphics")
+        {
+            hgl::ecs::ECSContext context("Dependent");
+            hgl::graph::GraphicsContext graphics(nullptr);
+            if (!graphics.RegisterCloseDependent(&context)
+             || graphics.Close().status != hgl::graph::DeviceCloseStatus::Blocked)
+                return 72;
+            return 0;
+        }
+        return 74;
+    }
 
     AnsiString header;
     AnsiString impl;

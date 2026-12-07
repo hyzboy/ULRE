@@ -118,6 +118,9 @@ namespace hgl
             /// `close_was_active_` 是否已由本次关闭的第一个进入点定档（修2.5）。
             bool close_entry_active_recorded_ = false;
             bool close_contributor_registered_ = false;  ///< 已挂到设备的贡献者表（幂等注册/注销）
+            graph::GraphicsContext *close_dependency_context_ = nullptr;
+
+            bool RegisterCloseDependency(graph::GraphicsContext *graphics);
 
             /// 定档「进入关闭前世界是否激活」：先到者记录，同一次关闭（含 Blocked 重试）不再覆盖。
             /// 必须允许 `ContributorStopProducers()` 先于 `Close()` 定档 —— 设备驱动关闭时它先把
@@ -201,8 +204,8 @@ namespace hgl
              * 静默点唯一属于设备阶段，见 §3.1）→ RetireResources（管线 / 系统 / 实体 / 批次）→
              * DestroyDependents（渲染数据、runner、env profile、世界地址表）。
              *
-             * 与 `GraphicsContext::Close()` 同形：证据不足时返回 `Blocked` 并**一个对象都不销毁**，
-             * 宿主推进帧后可重试；无设备或设备已静默则照旧完成清理。
+             * 证据不足时返回 `Blocked`；退休过程中的失败可能已有部分清理完成，
+             * 未完成的绑定保留供宿主修复并重试。析构时仍未达终态则终止进程。
              *
              * @param policy 退休推进预算与设备丢失终态策略（默认值即可）
              */

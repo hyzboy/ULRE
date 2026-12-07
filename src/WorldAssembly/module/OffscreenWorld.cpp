@@ -7,6 +7,7 @@
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/log/Log.h>
+#include<stdlib.h>
 
 namespace hgl::graph
 {
@@ -35,10 +36,9 @@ namespace hgl::graph
         AnsiString reason;
         if(!DestroyDependents(reason))
         {
-            // Blocked 出口：world_ / rt_ 有意保活（O1 = leak_and_report），
-            // 但本对象即将消失 ⇒ 只能记录事实，不能强拆。
-            GLogError("[OffscreenWorld] destroyed with dependents retained (leak_and_report): %s",
+            GLogFatal("[OffscreenWorld] destruction after unsuccessful close: %s",
                       reason.c_str());
+            ::abort();
         }
     }
 
@@ -137,6 +137,7 @@ namespace hgl::graph
         if(!world_)
             return false;
 
+        world_->Environment().SetGraphicsContext(gc);
         if(render_context_)
             world_->Environment().SetRenderContext(render_context_);
 

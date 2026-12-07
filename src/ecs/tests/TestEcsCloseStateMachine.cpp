@@ -20,6 +20,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/system/System.h>
+#include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/vk/VKDeviceClose.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -35,6 +36,11 @@ namespace hgl::ecs
     {
         static void Activate(ECSContext &context) { context.active = true; }
         static bool IsActive(ECSContext &context) { return context.active; }
+        static bool RegisterDependency(ECSContext &context, graph::GraphicsContext *graphics)
+        {
+            context.Environment().SetGraphicsContext(graphics);
+            return context.RegisterCloseDependency(graphics);
+        }
     };
 }
 
@@ -199,6 +205,21 @@ int main()
         // 适配器之后再 Close 必须幂等（不重复拆树）
         const graph::DeviceCloseReport again = context.Close();
         if(!Check(again.IsTerminalSuccess(),"C5c 适配器后 Close 幂等"))
+            return 1;
+    }
+
+    {
+        graph::GraphicsContext graphics(nullptr);
+        ECSContext context("DependencyProbe");
+        if(!Check(RenderPassSetupTestAccess::RegisterDependency(context, &graphics),
+                  "C7a 世界登记图形上下文依赖"))
+            return 1;
+        if(!Check(graphics.Close().status == graph::DeviceCloseStatus::Blocked,
+                  "C7b 活动世界阻止图形上下文关闭"))
+            return 1;
+        if(!Check(context.Close().IsTerminalSuccess(), "C7c 世界关闭成功"))
+            return 1;
+        if(!Check(graphics.Close().IsTerminalSuccess(), "C7d 图形上下文可重试关闭"))
             return 1;
     }
 

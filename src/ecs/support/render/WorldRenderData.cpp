@@ -4,6 +4,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/log/Log.h>
+#include <stdlib.h>
 
 namespace hgl::ecs
 {
@@ -27,7 +28,11 @@ namespace hgl::ecs
 
     WorldRenderData::~WorldRenderData()
     {
-        Clear();
+        if (!Clear())
+        {
+            GLogFatal(u8"WorldRenderData: destruction after unsuccessful clear");
+            ::abort();
+        }
     }
 
     bool WorldRenderData::InitializeDeviceResources(graph::VulkanDevice *device, const AnsiString &world_name)

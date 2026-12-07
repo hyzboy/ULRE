@@ -4,6 +4,7 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/asset/ModelTemplateManager.h>
 #include <hgl/log/Log.h>
+#include <stdlib.h>
 
 namespace hgl::ecs
 {
@@ -31,7 +32,11 @@ namespace hgl::ecs
 
     ModelTemplateMaterialTable::~ModelTemplateMaterialTable()
     {
-        Clear();
+        if (!Clear())
+        {
+            GLogFatal(u8"ModelTemplateMaterialTable: destruction after unsuccessful clear");
+            ::abort();
+        }
     }
 
     void ModelTemplateMaterialTable::ReleaseBindingRows(const TemplateRenderBinding &binding)
