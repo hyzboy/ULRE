@@ -1,0 +1,183 @@
+{
+  "task": "rh6-offscreen",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "8ede33b8a0f3357bcf6714e0c02e709a5b7acc69",
+  "prerequisites": [
+    {
+      "id": "rh3-multi-queue",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh3-multi-queue.json"
+    },
+    {
+      "id": "rh4-target-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-target-consumers.json"
+    },
+    {
+      "id": "rh6-main-draw",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-main-draw.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "OS-A 离屏提交的凭据被保存并被回报给用途集合：RenderTargetData::SubmitDetailed 把凭据记进该槽事务，TxConvergeUseSet 用同一份凭据回报用途集合",
+      "evidence": "TestOffscreenUsesGPU OS-1 每轮 SubmitDetailed 取得有效凭据并 WaitProven，随后断言 submits_bound>=1、submits_live==1、uses_active==2（在飞保活）；BO-36a/36e 钉住收敛入口唯一且按 deps[i].token.submit_serial 回报",
+      "status": "met"
+    },
+    {
+      "item": "OS-B 收敛入口唯一且两条路径各接一次，次序都先于事务引用退休",
+      "evidence": "BO-36a 声明 1 次 / 实现 1 次；BO-36b 钉住 TxConvergeForReuse 与 TxRetireAll 各调用 1 次，且段内位置都在 TxRetireActiveRefs 之前；BO-36c 钉住按槽取命令单元与越界守卫",
+      "status": "met"
+    },
+    {
+      "item": "OS-C fail-closed：缺队列身份 / 回报被拒 / 回报后仍有在飞一律返回 false，不伪造完成",
+      "evidence": "BO-36d 钉住零队列身份的 LogError 与 false；BO-36e 钉住两条硬阻塞 LogError 字面量各 1 次与回报后复查 submits_live>0；TestOffscreenUsesGPU OS-4 真机断言未知凭据 Invalid/unknown-submission、零队列 Invalid/zero-queue 且两次都不释放任何用途",
+      "status": "met"
+    },
+    {
+      "item": "OS-D 无在飞提交时放行的三种情形（未接入 / 已证明 / 所有者已 reset 清历史），不产生误锁",
+      "evidence": "BO-36c 钉住 if(rep.submits_live==0u) 早退且位于队列身份门之前；TestOffscreenUsesGPU OS-3 真机证明 reset 后旧凭据变成 Invalid/unknown-submission（历史确被清空），OS-5 关闭后仍能正常销毁并回到审计基线，全程 BeginRender 未被误锁",
+      "status": "met"
+    },
+    {
+      "item": "OS-E 幂等：同一凭据重复回报返回 Already/already-complete；完成证明本身不释放用途",
+      "evidence": "TestOffscreenUsesGPU OS-3：首次手动回报 Ok，二次回报逐字 Already/already-complete，此时 submits_live==0 而 uses_active 仍为 2，必须 ConfirmUseReset 才归零",
+      "status": "met"
+    },
+    {
+      "item": "OS-F 槽复用无需任何手动收敛即可重新登记：多轮 BeginRender 每轮都是 Recording 且用途从零开始",
+      "evidence": "TestOffscreenUsesGPU OS-1 连跑 8 轮（远超帧槽数），用命令缓冲指针比对确认真发生槽复用，每轮断言 Recording、active==0 起点、RecordShadowTargetUses 成功；红点反证：临时禁用槽复用收敛后第 2 轮即失败（OS-1 两条断言，退出码 1），恢复后 157 项全绿",
+      "status": "met"
+    },
+    {
+      "item": "OS-G 未提交槽复用走丢弃协议；关闭路径收敛后事务账目归零",
+      "evidence": "TestOffscreenUsesGPU OS-2 连跑 8 轮只 Begin/登记/End 不提交，每轮 Recording + 用途归零 + 登记成功；OS-5 留一轮未回报在飞提交后销毁目标，断言 GetAuditResourceRefs 回到基线且设备关闭终态成功；BO-36f 钉住关闭路径 ConfirmUseReset(\"rt-clear\") 1 次、被拒告警 1 次且排在引用退休之后",
+      "status": "met"
+    },
+    {
+      "item": "OS-H 真实设备 + 校验层零错误 + 双目录双配置全绿 + 无新增回归失败",
+      "evidence": "四配置 12 条 ctest 全部 passed（AMD Radeon RX 6700 XT）；TestOffscreenUsesGPU 157 项断言全通过且收尾 validation_errors==0；TestBufferHandleLifecycle（702 项，含 BO-36）与 TestShadowUsesGPU 作为既有回归对照同矩阵通过",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestOffscreenUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestOffscreenUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestOffscreenUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestOffscreenUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestShadowUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestShadowUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKRenderTargetData.h",
+    "src/Vulkan/VKRenderTargetData.cpp",
+    "src/ecs/tests/TestOffscreenUsesGPU.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "src/ecs/tests/TestShadowUsesGPU.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "deliverables": [
+    "doc/resource-handle-r6-offscreen.md（节点文档：问题 / 落地结构 / 关键语义 / 验证 / 诚实边界 / 后续）",
+    "doc/resource-handle-task-graph.json（rh6-offscreen 置 done）",
+    "scripts/ci/evidence/rh6-offscreen.json（本文件）",
+    "inc/hgl/vk/VKRenderTargetData.h 与 src/Vulkan/VKRenderTargetData.cpp（TxConvergeUseSet 与两条路径接线）",
+    "src/ecs/tests/TestOffscreenUsesGPU.cpp（真机用例，157 项断言，OS-1..OS-5）",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp（BO-36 源码钉 7 组）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestOffscreenUsesGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T00:08:43",
+    "notes": "build × Debug/Release 矩阵于提交 8ede33b8a 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": "本节点修复的是真实生产缺口：离屏提交经 DeviceQueue::SubmitDetailed 自动把用途集合绑定到真实凭据，但完成后零回报，导致同一帧槽第二次 BeginRender 时 VulkanCmdBuffer::Begin() 的ConfirmReset(\"cmd-begin\") 被 in-flight-submission 拒、集合停在 Submitted 不再 Open，新一轮 RecordResourceUse 全部 not-recording 被拒——rh6-shadow 的阴影登记因此从第二轮起静默失效。修复只在 RenderTargetData 内新增唯一收敛入口并接两条路径，ECS 层零改动：绑定由队列自动完成、凭据由 RT 事务自持，Submit() 自 R3-C 起只是 SubmitDetailed 的 bool 适配层，故 WorldRenderRunner 离屏分支丢弃返回值不影响收敛（rh6-shadow 文档中「丢弃凭据」的旧措辞已同步更正）。submits_live==0 早退是必需的而非放水：所有者确认 reset/丢弃后提交历史被清空，若仍按事务旧凭据硬回报会得到 unknown-submission 并把 BeginRender 永久挡死（实测过的误锁）。诚实边界：不执行真实绘制（仓库无 .spv）；交换链 SwapchainRenderTarget 的同构缺口本节点不修，由 BO-36g 钉住其零出现；关闭路径的用途归零只由源码钉保证（data 为 private，销毁后不可读）；「在飞未证明拒绝 reset」的时序不由本用例覆盖；不改 Begin() 语义。本节点改动含公共头 inc/hgl/vk/VKRenderTargetData.h，故 build-bridge 两配置为必需项。实现提交与证据落盘提交分两段：门禁 verified_at 判据要求取证时间不早于被验提交时间，amend 会刷新 committer date 导致时序倒置，故证据 JSON 单独成一次提交。"
+}
