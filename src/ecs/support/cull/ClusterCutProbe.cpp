@@ -133,6 +133,11 @@ bool ClusterCutProbe::Init(graph::GraphicsContext *context)
         return false;
     }
 
+    // rh5-cull-history（R4）：本探针是帧槽流的**验证消费者**，非生产帧接线。
+    // ClusterWorkItemGen 的流生产默认关闭（C4 未落地），此处显式 opt-in 后
+    // StreamPrepare/Record/Submit 方对本探针可用。
+    ClusterWorkItemGen::SetStreamProductionEnabled(true);
+
     context_ = context;
     buffer_manager_ = context->GetBufferManager();
     if (!buffer_manager_)

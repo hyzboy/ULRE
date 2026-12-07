@@ -2676,6 +2676,9 @@ protected:
 
 int os_main(int argc, os_char **argv)
 {
+    // rh5-cull-history（R4）：本 example 是帧槽流的验证工程（lifecycle 自测 +
+    // 直调 StreamRun），进程级 opt-in 打开 ClusterWorkItemGen 的流生产门。
+    hgl::ecs::ClusterWorkItemGen::SetStreamProductionEnabled(true);
     const int rc = RunFramework<ClusterCutProbeApp>(OS_TEXT("Cluster Cut Probe"), argc, argv, 1280, 720);
     return rc != 0 ? rc : g_probe_exit;
 }

@@ -5,6 +5,7 @@
 #include <hgl/graph/module/ShaderProgramManager.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/ShaderLibrarySource.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/type/Smart.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKPhysicalDevice.h>
@@ -56,6 +57,11 @@ namespace
         { why = "基址表地址/容量未设置"; return false; }
         return true;
     }
+
+    // rh5-cull-history（R4）：帧槽流生产门。默认关闭——C4 生产帧接线未落地前，
+    // 流路径只允许显式 opt-in 的验证工程（probe/example）驱动。
+    hgl::atom<bool> g_stream_production_enabled{false};
+    hgl::atom<bool> g_stream_gate_logged{false};
 }//namespace
 
 ClusterWorkItemGen::~ClusterWorkItemGen()
@@ -462,6 +468,16 @@ bool ClusterWorkItemGen::CheckDispatchBound(graph::VulkanDevice *device, uint32_
     return true;
 }
 
+void ClusterWorkItemGen::SetStreamProductionEnabled(bool enabled)
+{
+    g_stream_production_enabled.store(enabled);
+}
+
+bool ClusterWorkItemGen::IsStreamProductionEnabled()
+{
+    return g_stream_production_enabled.load();
+}
+
 uint32_t ClusterWorkItemGen::MaxDispatchX() const
 {
     if (!context_)
@@ -632,6 +648,14 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
 bool ClusterWorkItemGen::StreamPrepare(uint32_t slot, const ClusterWorkItemGenInput &in,
                                        bool prefill_sentinel)
 {
+    if (!g_stream_production_enabled.load())
+    {
+        if (!g_stream_gate_logged.exchange(true))
+            GLogError(u8"[ClusterWorkItemGen] 帧槽流生产未启用（C4 接线未落地，rh5-cull-history R4）："
+                      u8"StreamPrepare/StreamRun 拒绝。验证工程需显式调用 "
+                      u8"ClusterWorkItemGen::SetStreamProductionEnabled(true)。");
+        return false;
+    }
     if (!pipeline_ || !context_)
     { GLogError(u8"[ClusterWorkItemGen] 生成核未初始化，StreamPrepare 拒绝"); return false; }
     if (slot >= kStreamSlots)

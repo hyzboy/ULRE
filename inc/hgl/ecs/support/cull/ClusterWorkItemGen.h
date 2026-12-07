@@ -155,6 +155,13 @@ namespace hgl::ecs
         // 取消和退役会重置整个命令缓冲，原队列须活到退役完成。
         // 生产帧接入须先完成 C4。
 
+        /// rh5-cull-history（R4）：帧槽流生产总开关，**默认关闭**。
+        /// C4 生产帧接线落地前，StreamPrepare（及经它覆盖的 StreamRun）一律拒绝，
+        /// 防止调用方把未接管的流路径当成已生产能力使用。
+        /// 验证工程/探针需显式 `SetStreamProductionEnabled(true)` 后才可走流。
+        static void SetStreamProductionEnabled(bool enabled);
+        static bool IsStreamProductionEnabled();
+
         /// 建/扩本槽缓冲并写入输入：候选上传、计数表重置为 `[0,0,capacity,0]`、
         /// 发射表预置 `0xDEADBEEF` 哨兵（`prefill_sentinel=false` 时跳过后一项，生产口径）。
         /// 校验：候选数/容量非 0 且 ≤ `kMaxCandidates`、基址表地址与容量有效、
