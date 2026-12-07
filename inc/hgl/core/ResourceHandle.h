@@ -65,6 +65,7 @@ namespace hgl
         MaterialData = 14,
         Level = 15,
         Environment = 16,
+        SyncResource = 17,
 
         Count
     };
@@ -102,6 +103,7 @@ namespace hgl
             case ResourceKind::MaterialData:   return "material_data";
             case ResourceKind::Level:          return "level";
             case ResourceKind::Environment:    return "environment";
+            case ResourceKind::SyncResource:   return "sync_resource";
             case ResourceKind::Count:          return "count";
         }
 
@@ -171,6 +173,7 @@ namespace hgl
     struct MaterialDataTag {};
     struct LevelTag {};
     struct EnvironmentTag {};
+    struct SyncResourceTag {};
 
     template<> struct ResourceKindOf<GeometryAssetTag>   { static constexpr ResourceKind value = ResourceKind::Geometry; };
     template<> struct ResourceKindOf<TextureAssetTag>    { static constexpr ResourceKind value = ResourceKind::Texture; };
@@ -188,6 +191,7 @@ namespace hgl
     template<> struct ResourceKindOf<MaterialDataTag>    { static constexpr ResourceKind value = ResourceKind::MaterialData; };
     template<> struct ResourceKindOf<LevelTag>           { static constexpr ResourceKind value = ResourceKind::Level; };
     template<> struct ResourceKindOf<EnvironmentTag>     { static constexpr ResourceKind value = ResourceKind::Environment; };
+    template<> struct ResourceKindOf<SyncResourceTag>    { static constexpr ResourceKind value = ResourceKind::SyncResource; };
 
     /**
      * 强类型代际句柄。`Tag` 只用于编译期类型区分，运行期唯一载荷是两个字。
