@@ -280,11 +280,72 @@ namespace hgl::graph::mtl
                 delete pending[i];
         }
 
+        /**
+         * 清表重置（rh-p2-4）：失效全部旧身份、销毁无借用载荷，但**保持域 admitted**，
+         * 使后续同名重建（R3）与异步在途落地（R6）能登记新世代句柄。
+         *
+         * 与析构路径 `CloseAll()` 的本质区别：绝不调用 `TryCloseAndTakeAlive` /
+         * `CloseDomain`（它们 `BeginClose→MarkClosed`，令再登记永久 `NotAdmitted`）。
+         * 这里逐条 `ReleaseSlot` 三态分流 + `InvalidateAll` 兜底 + `DrainDeferredDestroy`
+         * 收割，与 `ModelAssetRegistry::Clear()` 同口径。
+         *
+         * 所有权：`files` 是拥有型数组。先快照指针再 `DetachAll`（仅断开、不 delete）
+         * 摘掉全部所有权，避免「delete 与 files.Clear() 双份销毁」；再按三态结论决定
+         * 是否物理销毁。借用中的载荷由槽表扣留、归还后收割，绝不提前 delete。
+         */
         void Clear()
         {
-            // 先失效、后销毁；借用中的推迟（见 CloseAll）
-            CloseAll();
-            files.Clear();      // 已 Detach 过，此处只剩空表语义
+            // DetachByValue 会 erase 元素，前向逐条摘会跳项；故先快照再整体 DetachAll。
+            ValueArray<MaterialRecipeAsset *> snapshot;
+            const int count = files.GetCount();
+            for (int i = 0; i < count; ++i)
+                snapshot.Add(files.At(i));
+
+            files.DetachAll();
+
+            for (int i = 0; i < snapshot.GetCount(); ++i)
+            {
+                MaterialRecipeAsset *asset = snapshot[i];
+                if (!asset)
+                    continue;
+
+                const MaterialRecipeHandle handle = slot_map.FindHandle(asset);
+                if (!handle.IsValid())
+                {   // 从未入表：所有权从未移交槽表，直接销毁。
+                    delete asset;
+                    continue;
+                }
+
+                MaterialRecipeAsset *handed_back = nullptr;
+                const RecipeSlotMap::ReleaseResult identity = slot_map.ReleaseSlot(handle, handed_back);
+
+                if (RecipeSlotMap::ReleaseResult::Released == identity)
+                {   // 身份失效、载荷交还、无借用：销毁安全。
+                    delete asset;
+                    continue;
+                }
+
+                if (RecipeSlotMap::ReleaseResult::DeferredUses == identity)
+                {   // 载荷被槽表扣留，最后一次借用归还时进入推迟表，由
+                    // DrainDeferredDestroy 收割；此处 delete 会砸在借用者手上（UAF）。
+                    continue;
+                }
+
+                // Failed：身份/容量未能变更，载荷仍 Alive、所有权不变。已从 files 摘出，
+                // 必须在此明确处置，否则下面 InvalidateAll 会丢弃无借用槽位的指针。
+                if (slot_map.BorrowCountOf(handle) == 0)
+                    delete asset;   // 无借用：InvalidateAll 随后只清指针、不解引用，安全。
+                // 有借用：留给 InvalidateAll 走 release_pending，归还时收割。
+            }
+
+            files.Clear();      // 已 DetachAll，此处只剩空表语义
+
+            // 兜底：在途预留等不在 files 里的槽位同样必须失效。放在按条分流之后，
+            // 上面已逐条判定所有权，这里不再产生「谁该销毁」的歧义。
+            slot_map.InvalidateAll();
+
+            // 收割本次 Clear 之前已归还的扣留载荷（恰好销毁一次）。
+            DrainDeferredDestroy();
         }
     };
 }
