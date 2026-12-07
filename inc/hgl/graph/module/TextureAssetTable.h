@@ -5,6 +5,7 @@
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
+#include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/UnorderedMap.h>
@@ -66,7 +67,9 @@ namespace hgl::graph
         ValueArray<TextureHandle> handles;
 
     public:
-        explicit TextureAssetTable(TextureManager *manager) : owner(manager)
+        explicit TextureAssetTable(TextureManager *manager)
+            : owner(manager),
+              texture_retire_ring_(slot_map, texture_retirement_, false)
         {
             // R1：本表是一个**独立的注册域**。同类型的两张表（或表销毁后重建）
             // 必须得到不同身份，否则跨表旧句柄会静默命中新表的对象。
@@ -126,6 +129,36 @@ namespace hgl::graph
          * 在途壳体跳过 `Release()`：那会抹掉 `async_requested`，让回调误判为已就绪。
          */
         void ReleaseAll();
+
+        // ── rh7-texture-retire：逐资产 GPU 在飞保活退役 ──────────────────────
+        //
+        // 本表此前**只增不减**：唯一的释放入口 `ReleaseAll()` 是整体关闭语义，
+        // 「重载同 URI」既不替换旧句柄也不摘除旧条目。这里补的是**单资产**退役：
+        // 凭据化受理 → 身份立即失效 → 壳体经退役队列在 GPU 证明完成后才销毁。
+        //
+        // 与 `ReleaseAll()` 的关系：两者互不替代。已退役壳体在受理时即从
+        // `assets`/`handles` 摘除，因此后续的 `ReleaseAll()` 天然不会二次 delete。
+        //
+        // 拒绝条件（任一成立即返回 false，且**不改变任何状态**）：
+        //   - 句柄无效 / 已失效（`RejectedStale`）；
+        //   - 无有效 GPU 提交凭据（`RejectedNoToken`，fail-closed）；
+        //   - 资产仍在途（`IsAsyncRequested()`）—— 上传回调还会按 request_id 回表；
+        //   - 仍有借用未归还（`BorrowCountOf > 0`）—— 调用方归还后重试。
+        bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token,
+                                const char *reason = nullptr);
+
+        /**
+         * 泵动退役队列：只有预言机判定 `Complete` 的载荷才被销毁。
+         *
+         * 必须走 `PumpEnqueued` 而不是 `Pump`：本表存在独立的 CPU 收割者
+         * （`ReleaseAll()`），`Pump` 会经 `AssociateDeferredReleases` 吞下整个
+         * `pending_released`，无匹配 waiting 者只记 `orphan_kept` ⇒ 永久泄漏。
+         */
+        int PumpTextureRetirement(const SubmissionCompletionOracle *oracle);
+
+        uint32 PendingTextureRetirementCount() const { return texture_retire_ring_.PendingRetirementCount(); }
+
+        DeferredRetirementQueue::Stats GetTextureRetirementStats() const { return texture_retirement_.GetStats(); }
 
         // ── 文件句柄（按文件去重；`rt:` / 数组 URI 会转到对应分支） ──
         //
@@ -241,5 +274,10 @@ namespace hgl::graph
         bool RegisterAsset(TextureAsset *asset, TextureHandle *out_handle = nullptr);
 
         GenerationalSlotMap<TextureAssetTag, TextureAsset> slot_map;
+
+        // rh7-texture-retire：声明序即析构序 —— 环必须先于槽表销毁
+        // （环析构只摘登记不销毁载荷，槽表随后才关域）。
+        DeferredRetirementQueue texture_retirement_;
+        ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_;
     };
 }

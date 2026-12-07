@@ -4488,3 +4488,97 @@ N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLe
 | 政策检查 | 改动 6 文件 grep 禁用 STL 头/类型与 `printf`/`fprintf`/`puts`/`std::cout`/`std::cerr` | 0 命中（本轮 policy-guard 仅提供 guide/scan/review 类工具，无逐文件 std::string/logging 检查器，故以等价定向 grep 取证） |
 | 四配置矩阵 | `run-evidence-matrix.ps1 -Task rh7-buffer-retire -Commit 0b6c71aac -Dirs build,build-bridge -Configs Debug,Release`（10 目标 / 10 测试，顺序执行） | 40/40 通过，FAIL=0 WARN=0，实测 device `AMD Radeon RX 6700 XT`。首轮 build-bridge-Debug 因 `ULRE.Vulkan.lib` 增量产物 COFF 符号表损坏（`LNK1235`，非代码错误，同代码 bridge-Release 正常）失败；删除该 lib 强制重链后重跑该配置 exit=0、10 测试全绿 |
 | 证据门禁 | `check-resource-task-evidence.ps1 -Evidence scripts/ci/evidence/rh7-buffer-retire.json` | RESULT: PASS（验收 11 项、前置 4 项、源文件 7 项、测试 40 条含 20 条 build-bridge） |
+
+## 71. rh7-texture-retire：纹理资产表的逐资产凭据化退役
+
+### 71.1 目标与机制
+
+`doc/resource-handle-inventory.md` 的 Texture 行明文记载：`TextureAssetTable` **只增不减**，除 `ReleaseAll()` 的整体清空外没有任何逐资产摘除入口，「重载同 URI」也不替换旧句柄。本步补上这一缺口：给资产表加一条**逐资产的、要求 GPU 提交凭据的**退役通道，与 §68（graphics）/ §69（compute）/ §70（buffer）同范式。
+
+机制沿用既有两件套：
+
+- `DeferredRetirementQueue texture_retirement_` —— 凭据队列，只接受带合法 `GpuSubmissionToken` 的记录，只在预言机给出 `SubmissionCompletion::Complete` 时才真正释放。
+- `ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_` —— 把槽表的身份失效、借用计数、载荷登记与队列的事务提交串成一次原子操作。
+
+`RetireTextureAsset(handle, token, reason)` 成功即意味着**句柄身份立刻失效**（后续 `ResolveAsset` 返回 `nullptr`），而 `TextureAsset` 本体的物理销毁推迟到 GPU 证明完成之后，由 Ledger 执行。
+
+本步是 **additive**：新增入口的生产调用者为 0，`TextureManager::Destory` / `UpdateUploadQueue` 现有的帧计数回收路径**一字未改**。开闸与接线归 `rh7-unpin-gate`。
+
+### 71.2 改动
+
+| 文件 | 改动 |
+|---|---|
+| `inc/hgl/graph/module/TextureAssetTable.h` | 追加 `#include<hgl/vk/ResourceRetirementRing.h>`；ctor 初始化列表追加 `texture_retire_ring_(slot_map, texture_retirement_, false)`；public 追加 `RetireTextureAsset` / `PumpTextureRetirement` / `PendingTextureRetirementCount` / `GetTextureRetirementStats`；private 尾部追加队列与环两个成员 |
+| `src/SceneGraph/module/TextureAssetTable.cpp` | 新增 `RetireTextureAsset` 与 `PumpTextureRetirement` 两个方法 |
+| `inc/hgl/graph/module/TextureManager.h` | 追加四个转发方法声明 |
+| `src/SceneGraph/module/TextureManager.cpp` | 追加四个一行薄转发 |
+| `src/ecs/tests/TestTextureHandleLifecycle.cpp` | 追加 T5 源码契约钉（11 条）与 T5 行为钉（6 段）；补 `#include <hgl/vk/DeferredRetirementQueue.h>` 使台架不依赖传递包含 |
+
+三个必须说明的实现决定：
+
+1. **声明序即析构序**。两个新成员放在 `slot_map` **之后**：环持有槽表引用，必须先于槽表销毁。ctor 初始化列表顺序与声明序一致，无 `-Wreorder`。
+2. **`cpu_only = false` 的保守装配**。纹理域虽注册为 `ResourceDomainDesc::CpuOnly(ResourceKind::Texture)`，但 `RetireCpuOnly` 首行即拒 —— CpuOnly 域并不授予免票据捷径。此处显式传 `false`，与 §69.5「域 policy 是语义债」同口径：**不因为域标签写着 CpuOnly 就允许无凭据退役**。
+3. **入队前必须 `asset->Release()`**。`MetaObject` 的默认策略是 `KeepMetaUnloadPayload`，而 `TextureAsset::OnUnloadPayload` 只放弃观察权、不销毁 `Texture` 本体；Ledger 侧只做 `delete`、不调 `Release()`。因此表持有的那一份引用必须在入队时归还，否则引用永不归零。
+
+`ReleaseAll()`、五个工厂方法、`RegisterAsset` 的既有实现**一字未改**。
+
+`RetireTextureAsset` 的拒绝条件（任一命中即返回 `false` 且**不改变任何状态**）：
+
+- 句柄无效；
+- `ResolveAsset` 取不到载荷（陈旧句柄）；
+- `asset->IsAsyncRequested()` —— 在途上传壳体，其回调仍会按 `request_id` / `task_id` 回表取句柄；
+- `slot_map.BorrowCountOf(handle) > 0` —— 尚有活跃借用。
+
+受理成功后按固定次序收尾：`EraseRequestOf(handle)` 摘 async 索引 → 遍历摘除 `upload_handles` 中指向该句柄的全部 task → `asset->Release()` → 在严格同序同长的 `assets` / `handles` 中保序 `Delete(i, 1)`。
+
+### 71.3 双向收割冲突与隔离
+
+本表已有一个独立的 CPU 收割者 `ReleaseAll()`。若泵用 `ResourceRetirementRing::Pump`，它会连带吞下整个 `pending_released`，其中没有匹配 waiting 记录的载荷只会 `++orphan_kept` 而**永久泄漏**；反向若 `ReleaseAll` 先跑，则会在无 GPU 证明的情况下 delete 在飞载荷。
+
+因此 `PumpTextureRetirement` **只调 `PumpEnqueued(oracle)`**，只处理本环显式入队的记录。T5 源码钉同时钉正向 `PumpEnqueued(` 与负向 —— `texture_retire_ring_.Pump(` 必须不出现。
+
+行为钉的最后一段直接证明这条隔离：Complete 后泵出 1 条、`total_released == 1`；随后 `ReleaseAll()` 清空剩余的 b 资产，`GetAssetCount() == 0` 而 `total_released` **仍为 1** —— `ReleaseAll` 完全不经过退役队列。
+
+### 71.4 借用即拒的非对称性
+
+`ResolveAsset` 是 `PeekForDiagnostics` 的封装，**不产生借用**，所以退役路径内部调用它不会把自己挡死。而外部持有 `Borrow` 期间 `BorrowCountOf > 0`，退役一律拒绝 —— 与 §69.4 同口径：**宁可拒绝，不可在借用者眼皮底下失效身份**。这与 buffer 侧「借用在途可受理但推迟物理释放」的口径不同，因为纹理句柄一旦失效，材质与 bindless 槽的引用即刻悬空，没有等价的降级路径。
+
+### 71.5 边界声明（本步不做）
+
+| 不做的事 | 理由 | 归属 |
+|---|---|---|
+| 生产调用者接线（谁在何时调 `RetireTextureAsset`） | 需要先有权威的「最后提交 token」取得口径，`VKQueue.h` 目前无此 getter | `rh7-unpin-gate` |
+| 把域 policy 从 `CpuOnly` 改为真实语义 | 域标签与实际 GPU 生命周期不符是既有语义债，改动波及全域 | `rh7-unpin-gate` |
+| 通道关闭前排空退役队列 | 与 §69.5 第 3 行同口径：关闭不排空是已声明边界 | `rh7-unpin-gate` |
+| `Texture` / `Texture2D` 本体句柄化 | §52.3 明文：Texture 是设备对象，不是注册表条目 | 不做 |
+| 替换 `TextureManager` 的帧计数退休时钟（`retire_frame = serial + HGL_FRAME_SLOT_TOTAL`）及其三个消费点，连带 `BindlessTextureManager::UnregisterTexture` / `ReclaimRetiredSlots` 的帧号入参 | 违反 R3-G，但属跨模块时钟替换，**大基建** | `rh7-unpin-gate` |
+| 逻辑资产版本与 GPU image 版本分离（重载同 URI 时替换旧句柄） | 需要资产版本模型 | `rh11-gpu-texture` |
+
+### 71.6 验收用例
+
+| 用例 | 断言要点 |
+|---|---|
+| T5 源码契约（11 条） | 队列/环成员声明、两个 public 入口签名、ctor 保守装配串、`RetireDetailed(` 正向、`PumpEnqueued(` 正向与 `Pump(` 负向、在途门禁先于环受理、回调索引摘除先于归还引用、管理器两条转发声明 |
+| T5-a 无凭据拒 | 无效句柄拒；全零 token 拒；两次拒绝后 `ResolveAsset` 仍非空、`GetAssetCount()==2`、`PendingTextureRetirementCount()==0` |
+| T5-b 在途拒 | `MarkAsyncRequested` 后退役被拒且 Pending 恒 0；`ClearAsyncRequest` 后放行 |
+| T5-c 受理即身份失效 | `RetireTextureAsset` 返回 true；`ResolveAsset(a)==nullptr`；`GetAssetCount()==1`；`TakeUploadHandle(0x77)` 返回无效句柄；Pending==1；`total_released==0` |
+| T5-d 未证明不释放 | `Unknown` / `Pending` / `nullptr` 预言机各泵一次均返回 0，Pending 恒 1、`total_released` 恒 0 |
+| T5-e 证明后恰好一次 | `Complete` 泵返回 1，Pending==0、`total_released==1`；再泵返回 0 且 `total_released` 仍为 1 |
+| T5-f 与 ReleaseAll 隔离 | b 仍可解析；`ReleaseAll()` 后 `GetAssetCount()==0` 而 `total_released` 仍为 1 |
+
+### 71.7 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 红绿 | `cmake --build build --config Debug --target TestTextureHandleLifecycle` + `ctest -R ^TestTextureHandleLifecycle$` | 红证：4 个实现文件按字节回退到 `3ce31721e`、T5 行为钉临时 `#if 0` 屏蔽后，BUILD_EXIT=0 / **CTEST_EXIT=8**，11 条 T5 源码契约钉全部失败 → 恢复实现与屏蔽后绿证 BUILD_EXIT=0 / **CTEST_EXIT=0**，19 个用例全通过 |
+| compute 回归 | `ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$` | 1/1 通过（CP-1/2/3 未破） |
+| buffer 回归 | `ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$` | 1/1 通过（CG 32 钉未破） |
+| 行池/时钟回归 | `ctest --test-dir build -C Debug -R "^(TestGlobalSSBORowRange|TestRetirementCredentialClock)$"` | 2/2 通过（S1 负向钉与「禁止使用帧计数」token 保留） |
+| 遥测/几何/模板回归 | `ctest --test-dir build -C Debug -R "^(TestResourceTelemetryProductionLifetime|TestGeometryRetirement|TestModelTemplateHandleLifecycle)$"` | 3/3 通过 |
+| 政策检查 | 改动 5 文件 grep 禁用 STL 头/类型与 `printf`/`fprintf`/`puts`/`std::cout`/`std::cerr` | 0 命中（本轮 policy-guard 无逐文件检查器，以等价定向 grep 取证） |
+| 四配置矩阵 | `run-evidence-matrix.ps1 -Task rh7-texture-retire -Dirs build,build-bridge -Configs Debug,Release` | 待 §71.8 记录 |
+| 证据门禁 | `check-resource-task-evidence.ps1 -Evidence scripts/ci/evidence/rh7-texture-retire.json` | 待 §71.8 记录 |
+
+### 71.8 矩阵与门禁
+
+待矩阵与门禁执行后补齐。

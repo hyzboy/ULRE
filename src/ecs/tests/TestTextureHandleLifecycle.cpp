@@ -29,6 +29,7 @@
 #include <hgl/log/Logger.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
 
 #include <type_traits>
 #include <utility>
@@ -814,6 +815,139 @@ namespace
         Check(0 == manager.GetTextureAssetHandles(handles), "T2 释放后句柄视图必须为空");
         Check(nullptr == manager.ResolveTextureAsset(handle), "T2 释放后旧句柄必须解析失败");
     }
+    // ── T5（rh7-texture-retire）：逐资产凭据化退役 ─────────────────────────
+    //
+    // 缺陷：本表此前**只增不减** —— 唯一释放入口 `ReleaseAll()` 是整体关闭语义，
+    // 「重载同 URI」既不替换旧句柄也不摘除旧条目，没有单资产退役的路。
+    //
+    // 与 T2 同理由，先用源码契约在旧实现上确定地运行失败（行为用例若直接调新
+    // 签名，旧实现下整个可执行文件编译不过，红态会连带吞掉同批其它用例的证据）。
+    void TestTextureRetireContract()
+    {
+        AnsiString table_h, table_cpp, manager_h;
+
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/TextureAssetTable.h"), table_h),
+                   "T5 源码契约：必须能读到 TextureAssetTable 头文件"))
+            return;
+
+        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), table_cpp),
+                   "T5 源码契约：必须能读到 TextureAssetTable 实现"))
+            return;
+
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/TextureManager.h"), manager_h),
+                   "T5 源码契约：必须能读到 TextureManager 头文件"))
+            return;
+
+        Check(table_h.FindString(AnsiString("DeferredRetirementQueue texture_retirement_;")) >= 0,
+              "T5 表必须持有纹理退役队列");
+        Check(table_h.FindString(AnsiString("ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_;")) >= 0,
+              "T5 表必须持有纹理退役环");
+        Check(table_h.FindString(AnsiString("bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token,")) >= 0,
+              "T5 必须暴露逐资产 GPU 在飞退役入口");
+        Check(table_h.FindString(AnsiString("int PumpTextureRetirement(const SubmissionCompletionOracle *oracle);")) >= 0,
+              "T5 必须暴露退役泵入口");
+        Check(table_h.FindString(AnsiString("texture_retire_ring_(slot_map, texture_retirement_, false)")) >= 0,
+              "T5 环必须绑定本表槽表与队列，且按保守口径装配");
+
+        Check(table_cpp.FindString(AnsiString("texture_retire_ring_.RetireDetailed(")) >= 0,
+              "T5 退役必须经环受理");
+        Check(table_cpp.FindString(AnsiString("texture_retire_ring_.PumpEnqueued(")) >= 0,
+              "T5 泵必须用 PumpEnqueued 与 ReleaseAll 隔离");
+        Check(table_cpp.FindString(AnsiString("texture_retire_ring_.Pump(")) < 0,
+              "T5 泵不得走会吞 CPU 推迟载荷的 Pump");
+
+        // 在途拒绝必须先于环受理：否则身份已失效而上传回调仍会回表。
+        Check(OrderAfter(table_cpp, "bool TextureAssetTable::RetireTextureAsset",
+                         "IsAsyncRequested()", "RetireDetailed("),
+              "T5 在途门禁必须先于环受理");
+        // 索引摘除必须先于归还引用：Release 会抹掉在途标记与观察指针。
+        Check(OrderAfter(table_cpp, "bool TextureAssetTable::RetireTextureAsset",
+                         "EraseRequestOf(handle)", "asset->Release()"),
+              "T5 回调索引摘除必须先于归还引用");
+
+        Check(manager_h.FindString(AnsiString("bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token, const char *reason = nullptr);")) >= 0,
+              "T5 管理器必须转发逐资产退役入口");
+        Check(manager_h.FindString(AnsiString("int PumpTextureRetirement(const SubmissionCompletionOracle *oracle);")) >= 0,
+              "T5 管理器必须转发退役泵入口");
+    }
+
+    struct TextureRetireStubOracle : public SubmissionCompletionOracle
+    {
+        SubmissionCompletion verdict = SubmissionCompletion::Unknown;
+        SubmissionCompletion Query(const GpuSubmissionToken &) const override { return verdict; }
+    };
+
+    GpuSubmissionToken MakeTextureRetireToken(const uint64 serial)
+    {
+        GpuSubmissionToken t;
+        t.queue_instance    = 0x7E7Eu;
+        t.device_generation = 3u;
+        t.submit_serial     = serial;
+        t.fence_index       = 1u;
+        t.submitted         = 1u;
+        return t;
+    }
+
+    void TestTextureRetireBehavior()
+    {
+        TextureAssetTable table(nullptr);
+
+        const TextureHandle a = table.GetOrCreateRenderTarget(OS_TEXT("T5RetireA"), OS_TEXT("color"));
+        const TextureHandle b = table.GetOrCreateRenderTarget(OS_TEXT("T5RetireB"), OS_TEXT("color"));
+
+        if (!Check(a.IsValid() && b.IsValid() && nullptr != table.ResolveAsset(a),
+                   "T5 用例前提：无设备也能登记两枚 RenderTarget 句柄"))
+            return;
+
+        // 1) 无效句柄 / 无凭据一律拒绝，且不改变任何状态。
+        const TextureHandle absent;
+        Check(!table.RetireTextureAsset(absent, MakeTextureRetireToken(1), "absent"),
+              "T5 无效句柄必须拒绝退役");
+
+        GpuSubmissionToken invalid;   // 全零 ⇒ IsValid()==false
+        Check(!table.RetireTextureAsset(a, invalid, "no-token"), "T5 无有效凭据必须拒绝退役");
+        Check(nullptr != table.ResolveAsset(a) && 2 == table.GetAssetCount(), "T5 拒绝后不得改变任何状态");
+        Check(0u == table.PendingTextureRetirementCount(), "T5 拒绝不得留下退役记录");
+
+        // 2) 在途拒绝：上传回调仍会按 request_id / task_id 回表取句柄。
+        Check(table.MarkAsyncRequested(a, 0x5E5EULL), "T5 用例前提：标记在途");
+        Check(!table.RetireTextureAsset(a, MakeTextureRetireToken(1), "in-flight"), "T5 在途资产必须拒绝退役");
+        Check(0u == table.PendingTextureRetirementCount(), "T5 在途拒绝不得留下退役记录");
+        Check(table.ClearAsyncRequest(a), "T5 用例前提：解除在途");
+
+        // 3) 受理：身份立即失效、条目立即摘除、回调索引同步清空，但壳体不销毁。
+        Check(table.RegisterUploadTask(0x77ULL, a), "T5 用例前提：登记一枚上传任务");
+        Check(table.RetireTextureAsset(a, MakeTextureRetireToken(1), "gpu"), "T5 有凭据且无借用必须受理");
+        Check(nullptr == table.ResolveAsset(a), "T5 受理后身份立即失效");
+        Check(1 == table.GetAssetCount(), "T5 受理后条目必须从 assets 摘除");
+        Check(!table.TakeUploadHandle(0x77ULL).IsValid(), "T5 受理后上传索引必须同步摘除");
+        Check(1u == table.PendingTextureRetirementCount(), "T5 受理入队但不销毁");
+        Check(0ull == table.GetTextureRetirementStats().total_released, "T5 未证明完成前不得释放");
+
+        // 4) Unknown / Pending / 无预言机一律保留（fail-closed）。
+        TextureRetireStubOracle oracle;
+        oracle.verdict = SubmissionCompletion::Unknown;
+        Check(0 == table.PumpTextureRetirement(&oracle), "T5 Unknown 必须保留");
+        oracle.verdict = SubmissionCompletion::Pending;
+        Check(0 == table.PumpTextureRetirement(&oracle), "T5 Pending 必须保留");
+        Check(0 == table.PumpTextureRetirement(nullptr), "T5 无预言机必须保留");
+        Check(1u == table.PendingTextureRetirementCount(), "T5 保留期间记录不丢");
+        Check(0ull == table.GetTextureRetirementStats().total_released, "T5 保留期间不得释放");
+
+        // 5) Complete：恰好销毁一次；再泵不得二次销毁。
+        oracle.verdict = SubmissionCompletion::Complete;
+        Check(1 == table.PumpTextureRetirement(&oracle), "T5 证明完成必须恰好释放一次");
+        Check(0u == table.PendingTextureRetirementCount(), "T5 释放后记录清空");
+        Check(1ull == table.GetTextureRetirementStats().total_released, "T5 释放计数必须为一");
+        Check(0 == table.PumpTextureRetirement(&oracle), "T5 再泵不得二次销毁");
+        Check(1ull == table.GetTextureRetirementStats().total_released, "T5 再泵不得累加释放计数");
+
+        // 6) 与 ReleaseAll 隔离：已退役条目不在 assets 里，不会被二次 delete。
+        Check(nullptr != table.ResolveAsset(b), "T5 未退役句柄必须仍可解析");
+        table.ReleaseAll();
+        Check(0 == table.GetAssetCount(), "T5 ReleaseAll 必须回收剩余条目");
+        Check(1ull == table.GetTextureRetirementStats().total_released, "T5 ReleaseAll 不得走退役队列");
+    }
 }//namespace
 
 int main()
@@ -837,6 +971,8 @@ int main()
     TestMarkAsyncRequestedTransactional();
     TestSpriteTextureHandleSemantics();
     TestManagerHandoffBehavior();
+    TestTextureRetireContract();
+    TestTextureRetireBehavior();
 
     if (g_failed != 0)
     {

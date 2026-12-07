@@ -326,6 +326,16 @@ public: // TextureAsset
     /// 句柄槽表统计快照（P4-1 遥测消费）。
     GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats GetTextureHandleStats() const;
 
+    // ── rh7-texture-retire：逐资产凭据化退役（转发到 TextureAssetTable） ──
+    //
+    // 本组是薄封装，语义与拒绝条件见 `TextureAssetTable::RetireTextureAsset`。
+    // 生产调用者尚未接线（归 rh7-unpin-gate）：这里的入口只保证「有路可走」，
+    // 不改变 `Destory` / `UpdateUploadQueue` 现有的帧计数回收路径。
+    bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token, const char *reason = nullptr);
+    int PumpTextureRetirement(const SubmissionCompletionOracle *oracle);
+    uint32 PendingTextureRetirementCount() const;
+    DeferredRetirementQueue::Stats GetTextureRetirementStats() const;
+
     /**
      * 按文件名查**已就绪**的纹理（`LoadTexture2D`/`LoadTextureCube` 用过的同一张）。
 

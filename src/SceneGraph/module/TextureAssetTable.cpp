@@ -69,6 +69,74 @@ namespace hgl::graph
 
     // ── T3c：异步读盘请求索引 ───────────────────────────────────────────────
 
+    bool TextureAssetTable::RetireTextureAsset(const TextureHandle handle, const GpuSubmissionToken &token,
+                                               const char *reason)
+    {
+        using TextureRetireRing = ResourceRetirementRing<TextureAssetTag, TextureAsset>;
+
+        if (!handle.IsValid())
+            return false;
+
+        TextureAsset *asset = ResolveAsset(handle);
+
+        if (!asset)
+            return false;
+
+        // 在途壳体的上传回调仍会按 request_id / task_id 回表取句柄，此刻摘除会让
+        // 回调踩空。与 ReleaseAll 的在途例外同口径：拒绝，等落地后再退役。
+        if (asset->IsAsyncRequested())
+            return false;
+
+        if (slot_map.BorrowCountOf(handle) > 0)
+            return false;
+
+        const TextureRetireRing::RetireResult result = texture_retire_ring_.RetireDetailed(handle, token, reason);
+
+        if (result != TextureRetireRing::RetireResult::Retired &&
+            result != TextureRetireRing::RetireResult::RetiredPendingUses)
+            return false;
+
+        // 身份此刻已失效。两张回调索引必须同步摘除，否则迟到的上传任务会反查到
+        // 一个解析不出对象的句柄（虽 fail-closed，索引却会长期滞留）。
+        EraseRequestOf(handle);
+
+        ValueArray<uint64_t> stale_tasks;
+
+        for (const auto &[task_id, mapped] : upload_handles)
+        {
+            if (mapped == handle)
+                stale_tasks.Add(task_id);
+        }
+
+        for (int i = 0; i < stale_tasks.GetCount(); ++i)
+            upload_handles.DeleteByKey(stale_tasks[i]);
+
+        // 归还表持有的那一份引用：MetaObject 的归零策略只卸载负载，而
+        // TextureAsset::OnUnloadPayload 仅放弃观察权，不销毁 Texture 本体。
+        // 物理 delete 由退役队列在 GPU 证明完成后经 Ledger 执行 —— 这里绝不 delete。
+        asset->Release();
+
+        // assets / handles 严格同序同长：按句柄定位后保序删除。
+        for (int i = 0; i < handles.GetCount(); ++i)
+        {
+            if (handles[i] == handle)
+            {
+                assets.Delete(i, 1);
+                handles.Delete(i, 1);
+                break;
+            }
+        }
+
+        return true;
+    }
+
+    int TextureAssetTable::PumpTextureRetirement(const SubmissionCompletionOracle *oracle)
+    {
+        // PumpEnqueued 而非 Pump：本表另有独立 CPU 收割者 ReleaseAll()，
+        // Pump 会吞下整个 pending_released，无匹配 waiting 者永久泄漏。
+        return texture_retire_ring_.PumpEnqueued(oracle);
+    }
+
     void TextureAssetTable::EraseRequestOf(const TextureHandle handle, const uint64_t keep_request_id)
     {
         if (async_requests.GetCount() <= 0)

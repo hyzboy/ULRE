@@ -717,4 +717,25 @@ TextureHandle TextureManager::TakeTextureUploadHandle(const uint64_t task_id)
     return texture_asset_table.TakeUploadHandle(task_id);
 }
 
+bool TextureManager::RetireTextureAsset(const TextureHandle handle, const GpuSubmissionToken &token,
+                                        const char *reason)
+{
+    return texture_asset_table.RetireTextureAsset(handle, token, reason);
+}
+
+int TextureManager::PumpTextureRetirement(const SubmissionCompletionOracle *oracle)
+{
+    return texture_asset_table.PumpTextureRetirement(oracle);
+}
+
+uint32 TextureManager::PendingTextureRetirementCount() const
+{
+    return texture_asset_table.PendingTextureRetirementCount();
+}
+
+DeferredRetirementQueue::Stats TextureManager::GetTextureRetirementStats() const
+{
+    return texture_asset_table.GetTextureRetirementStats();
+}
+
 }//namespace hgl::graph
