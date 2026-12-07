@@ -7,6 +7,8 @@ namespace hgl::graph
 {
     class BufferManager;
     class BufferOwner;
+    class DeviceQueue;
+    struct GpuSubmissionToken;
 }//namespace hgl::graph
 
 /**
@@ -39,13 +41,44 @@ namespace hgl::graph
 namespace hgl::ecs
 {
     /// 直接面向 owner 的重载（测试与已持有 owner 的调用方使用）。
-    graph::FrameDiag RecordComputeUse(graph::RenderCmdBuffer *cmd,
+    graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,
                                       const graph::BufferOwner *owner,
                                       graph::ResourceUsage usage);
 
     /// 消费方主用入口：句柄 → BufferManager 解析 → 登记用途。
-    graph::FrameDiag RecordComputeUse(graph::RenderCmdBuffer *cmd,
+    graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,
                                       graph::BufferManager *buffer_manager,
                                       const BufferHandle &handle,
                                       graph::ResourceUsage usage);
+
+    /**
+     * 收敛「一次已提交的 compute 命令单元」的用途登记。
+     *
+     * 做什么：拿提交凭据 `token` 向队列求证完成，成功后把结论回报给该命令单元的
+     * `ResourceUseSet`（`ReportCompletion(..., Complete)`）并清空 `token`，使被保活
+     * 的资源随槽位复用自然释放；命令单元自己的 `Begin()` 会完成 reset 确认。
+     *
+     * 为什么需要：`Submit` 只把用途标成「已提交」，**不代替所有者判断完成**。缺这一步
+     * 时槽位环上的旧用途永远悬挂，`rh8-retire-gate` 拿不到干净的退休输入——这正是
+     * `rh6-compute` 要关闭的缺口。做成 cull 层自由函数而非 `GPUCullSystem` 私有成员，
+     * 是为了让 `ClusterWorkItemGen` / `ClusterCutProbe` 迁移到引擎命令缓冲后能直接复用。
+     *
+     * 口径：
+     *   * `cmd` / `queue` 为空 ⇒ `Invalid`（reason 指名缺什么），不动 `token`；
+     *   * `token` 无效：本命令单元仍持有活跃用途 ⇒ `Invalid`，
+     *     reason=`settle-token-missing`（说明提交凭据丢了，必须排查，不能静默放过）；
+     *     无活跃用途 ⇒ `Ok`，reason=`settle-nothing`（幂等空操作）；
+     *   * `wait_for_completion=true`（关闭/析构路径）时有限等待该提交完成；
+     *     `false`（热路径）时只查非阻塞状态；仍在飞 ⇒ `Rejected`，
+     *     reason=`settle-in-flight`，`token` 保留待下次收敛；
+     *   * 队列不认这个 token（设备丢失 / 身份不匹配）⇒ `Rejected`，
+     *     reason=`settle-unknown-submission`，`token` 保留；
+     *   * 其余交 `ResourceUseSet::ReportCompletion`，其去重/隔离语义原样返回。
+     *
+     * 不做什么：不 `WaitIdle`、不销毁命令缓冲、不代替调用方决定是否重录该槽位。
+     */
+    graph::FrameDiag SettleComputeSubmission(graph::VulkanCmdBuffer *cmd,
+                                             graph::DeviceQueue *queue,
+                                             graph::GpuSubmissionToken &token,
+                                             bool wait_for_completion);
 }//namespace hgl::ecs

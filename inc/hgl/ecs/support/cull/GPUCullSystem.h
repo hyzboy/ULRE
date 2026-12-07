@@ -556,6 +556,14 @@ namespace hgl::ecs
 
         /// Wait before either rewriting this slot's CPU inputs or re-recording its command.
         bool WaitForCullSlot(uint32_t slot);
+
+        /// rh6-compute：把 cull dispatch 触碰的 GPU 缓冲用途登记进命令单元的 use set。
+        /// 口径：cull **写**的表（可见索引 / 间接命令 / 绘制计数 / L2W / cmds / mtl /
+        /// 批计数器）记 `Write`；cull **读**的表（批标签 / 批信息 / 逐实例色）记 `Read`。
+        /// 句柄未创建时由 `RecordComputeUse` 静默跳过（可选缓冲不该在接线处漏判空）。
+        /// 经 `GetWorldAddresses...` 裸设备地址访问的帧表不是 `BufferHandle`，
+        /// 其生命周期由 `GPUResources` / `GlobalSSBOBufferRegistry` 自行管理，此处不登记。
+        void RecordCullDispatchUses(graph::VulkanCmdBuffer *cmd);
         void AbortBatchTagWrite();
 
     private:
@@ -654,6 +662,10 @@ namespace hgl::ecs
         graph::ComputeCmdBuffer *cull_cmds_[HGL_FRAME_SLOT_TOTAL] = {};
         uint32_t cull_cmd_fence_slots_[HGL_FRAME_SLOT_TOTAL] = {};
         bool cull_cmd_submitted_[HGL_FRAME_SLOT_TOTAL] = {};
+        /// rh6-compute：本槽上次提交的凭据，槽位复用/关闭时据此向 use set 回报完成。
+        /// 与 `cull_cmd_submitted_` 同步置位/清零——只有 fence 槽号不足以证明完成，
+        /// 队列的 `IsSubmissionComplete` 需要 (queue_instance, submit_serial) 身份。
+        graph::GpuSubmissionToken cull_submit_tokens_[HGL_FRAME_SLOT_TOTAL] = {};
         uint32_t dispatch_count_ = 0;   ///< 成功派发帧数（IsDispatchSettled 判据）
         uint64_t draw_count_capture_id_ = 0;
         uint64_t draw_count_capture_serial_ = 0;

@@ -3,6 +3,7 @@
 #include <hgl/ecs/support/cull/CullDiagnosticComparator.h>
 #include <hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticOracle.h>
+#include <hgl/ecs/support/cull/CullComputeUse.h>
 #include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/PerfTimer.h>
@@ -171,6 +172,23 @@ namespace hgl::ecs
 
         // 派发资源显式释放（T3g 泄漏修复的另一半：与 CreateDispatchResources 一次
         // new 对应；fence/cmd 的最终归属由 DeviceQueue/DeviceBuffer 析构链处理）
+        // rh6-compute：关闭前收敛在飞提交的用途（阻塞等待证据，最多 1 秒/槽）。
+        // 必须在释放 cull_queue_ 之前做——回报完成需要队列的证明链。
+        for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+        {
+            if (!cull_cmd_submitted_[i])
+                continue;
+            const graph::FrameDiag settle = SettleComputeSubmission(cull_cmds_[i],
+                                                                    cull_queue_,
+                                                                    cull_submit_tokens_[i],
+                                                                    true);
+            if(graph::FrameSubmitStatus::Ok!=settle.status
+               && graph::FrameSubmitStatus::Already!=settle.status)
+            {
+                GLogWarning(u8"[GPUCullSystem] shutdown cannot settle cull slot=%u: %s",
+                            i,settle.reason);
+            }
+        }
         SAFE_CLEAR(cull_queue_);
         for (graph::ComputeCmdBuffer *&cmd : cull_cmds_)
             SAFE_CLEAR(cmd);
@@ -178,6 +196,7 @@ namespace hgl::ecs
         {
             cull_cmd_submitted_[i] = false;
             cull_cmd_fence_slots_[i] = 0;
+            cull_submit_tokens_[i] = graph::GpuSubmissionToken{};
         }
 
         AbortBatchTagWrite();
@@ -1255,6 +1274,11 @@ namespace hgl::ecs
                                0,
                                sizeof(pc),
                                &pc);
+            // rh6-compute：HZB 压缩在一个 dispatch 内既写目标 mip 又读上一级 mip，
+            // 同一键记两次由 use set 去重（返回 Already 并递增复用计数）。
+            // 深度纹理是纹理资源而非 BufferHandle，其生命周期由渲染目标自己保证。
+            RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,graph::ResourceUsage::Write);
+            RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,graph::ResourceUsage::Read);
             cmd->Dispatch((dst_width + 7u) >> 3,
                           (dst_height + 7u) >> 3, 1);
 
@@ -2381,8 +2405,48 @@ namespace hgl::ecs
             return false;
         }
 
+        // rh6-compute：槽位即将重录 / CPU 即将重写输入，上一轮的用途必须收敛。
+        // 上面的 WaitFenceAt 已保证该提交完成，因此非阻塞查询就能证明。
+        if (cull_cmds_[slot])
+        {
+            const graph::FrameDiag settle = SettleComputeSubmission(cull_cmds_[slot],
+                                                                   cull_queue_,
+                                                                   cull_submit_tokens_[slot],
+                                                                   false);
+            if(graph::FrameSubmitStatus::Ok!=settle.status
+               && graph::FrameSubmitStatus::Already!=settle.status)
+            {
+                GLogError(u8"[GPUCullSystem] cannot settle cull slot=%u use set: %s",
+                          slot,settle.reason);
+                return false;
+            }
+        }
+
         cull_cmd_submitted_[slot] = false;
         return true;
+    }
+
+    void GPUCullSystem::RecordCullDispatchUses(graph::VulkanCmdBuffer *cmd)
+    {
+        if (!cmd || !buffer_manager_)
+            return;
+
+        // cull 写入的输出表。
+        RecordComputeUse(cmd,buffer_manager_,visible_indices_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,indirect_commands_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,draw_count_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,l2w_out_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,cmds_out_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,mtl_out_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,batch_counter_handle_,graph::ResourceUsage::Write);
+
+        // cull 读取的输入表（CPU 侧 arena / staging 产出，dispatch 只消费）。
+        RecordComputeUse(cmd,buffer_manager_,batch_tag_handle_,graph::ResourceUsage::Read);
+        RecordComputeUse(cmd,buffer_manager_,batch_info_handle_,graph::ResourceUsage::Read);
+        RecordComputeUse(cmd,buffer_manager_,custom_data_out_handle_,graph::ResourceUsage::Read);
+        RecordComputeUse(cmd,buffer_manager_,expansion_arena_handle_,graph::ResourceUsage::Read);
+        // 深度遮挡测试按帧读 HZB Mip 链；该表的 Write 由 HZB 压缩站点自行登记。
+        RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,graph::ResourceUsage::Read);
     }
 
     bool GPUCullSystem::RecordInlineMainCull(graph::RenderCmdBuffer *cmd,
@@ -2597,6 +2661,7 @@ namespace hgl::ecs
                           VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         const uint32_t group_count =
             (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
+        RecordCullDispatchUses(cmd);
         cmd->Dispatch(group_count, 1, 1);
         cmd->MemoryBarrier2(
             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -3063,6 +3128,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         graph::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
 #endif
+        RecordCullDispatchUses(cmd);
         cmd->Dispatch(group_count, 1, 1);
 
         // Draw commands consume both indirect commands and BDA tables in mesh shaders.
@@ -3125,6 +3191,10 @@ namespace hgl::ecs
         {
             GLogError(u8"[GPUCullSystem] command buffer end failed frame=%u slot=%u cmd=%p",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
+            // 录制失败 ⇒ 这些用途永远不会被提交，必须丢弃，否则本槽位上的用途
+            // 永久悬挂，下次 WaitForCullSlot 会拒绝重录（与 GpuUploadQueue 同一口径）。
+            cmd->RequestUseDiscard("cull-end-failed");
+            cmd->ConfirmUseDiscard("cull-end-failed");
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
                 graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
@@ -3148,10 +3218,19 @@ namespace hgl::ecs
             graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
             graph::DebugSnapshotGPU::EndFrame(snapshot_token);
 #endif
+            // 未提交成功 ⇒ 用途没有对应的在飞提交，丢弃以免阻塞后续重录。
+            cmd->RequestUseDiscard("cull-submit-failed");
+            cmd->ConfirmUseDiscard("cull-submit-failed");
+            cull_submit_tokens_[batch_slot] = graph::GpuSubmissionToken{};
+            cull_cmd_submitted_[batch_slot] = false;
             return;
         }
         cull_cmd_fence_slots_[batch_slot]=submit_fence_slot;
         cull_cmd_submitted_[batch_slot]=true;
+        // rh6-compute：保存提交凭据。槽位复用（WaitForCullSlot）时用它向 use set
+        // 回报完成，使被保活的缓冲随轮转自然释放——旧代码把 token 丢在局部变量里，
+        // 用途因此永不收敛。
+        cull_submit_tokens_[batch_slot]=cull_token;
         // P3：独立 ShadowCull 提交证据绑定 + 嵌套作用域收口（外层帧上下文由 runner 统一收口）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
         graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true,&cull_token);

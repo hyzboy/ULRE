@@ -1,11 +1,14 @@
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 
 #include <hgl/graph/module/BufferManager.h>
+#include <hgl/log/Log.h>
+#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 
 namespace hgl::ecs
 {
-    graph::FrameDiag RecordComputeUse(graph::RenderCmdBuffer *cmd,
+    graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,
                                       const graph::BufferOwner *owner,
                                       graph::ResourceUsage usage)
     {
@@ -18,11 +21,19 @@ namespace hgl::ecs
         return cmd->RecordDispatchUse(owner->GetResourceKey(),usage);
     }
 
-    graph::FrameDiag RecordComputeUse(graph::RenderCmdBuffer *cmd,
+    graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,
                                       graph::BufferManager *buffer_manager,
                                       const BufferHandle &handle,
                                       graph::ResourceUsage usage)
     {
+        if(nullptr == cmd)
+            return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"compute-use-cmd-null",0};
+
+        // 句柄未创建（该用途本帧不存在）是正常形态，静默跳过：调用点不必为
+        // 「可选缓冲」逐个加判空，否则接线处必然漏掉某一条。
+        if(!handle.IsValid())
+            return graph::FrameDiag{graph::FrameSubmitStatus::Ok,"compute-use-handle-empty",0};
+
         if(nullptr == buffer_manager)
             return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"compute-use-buffer-manager-null",0};
 
@@ -33,5 +44,61 @@ namespace hgl::ecs
             return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"compute-use-buffer-borrow-failed",0};
 
         return RecordComputeUse(cmd,borrow.Get(),usage);
+    }
+
+    graph::FrameDiag SettleComputeSubmission(graph::VulkanCmdBuffer *cmd,
+                                             graph::DeviceQueue *queue,
+                                             graph::GpuSubmissionToken &token,
+                                             bool wait_for_completion)
+    {
+        if(nullptr == cmd)
+            return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"settle-cmd-null",0};
+
+        if(nullptr == queue)
+            return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"settle-queue-null",0};
+
+        graph::ResourceUseSet &use_set = cmd->GetUseSet();
+
+        if(!token.IsValid())
+        {
+            // 无凭据却仍持有用途 ⇒ 提交事实丢失，必须报出来；否则用途静默悬挂。
+            if(use_set.GetActiveUseCount()>0)
+            {
+                GLogError(u8"[CullComputeUse] compute 提交凭据缺失但仍有 %u 条活跃用途，无法收敛",
+                          use_set.GetActiveUseCount());
+                return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"settle-token-missing",0};
+            }
+            return graph::FrameDiag{graph::FrameSubmitStatus::Ok,"settle-nothing",0};
+        }
+
+        if(!queue->IsSubmissionComplete(token))
+        {
+            if(!wait_for_completion || !queue->WaitSubmissionComplete(token))
+            {
+                // 关闭路径也证明不了 ⇒ 保留凭据，下次再收敛；不伪造完成。
+                const graph::FrameDiag diag{graph::FrameSubmitStatus::Rejected,
+                                            wait_for_completion?"settle-wait-failed":"settle-in-flight",0};
+                GLogWarning(u8"[CullComputeUse] compute 提交尚未证明完成（%s），队列=%p",
+                            diag.reason,(void*)queue);
+                return diag;
+            }
+        }
+
+        const graph::FrameDiag diag = use_set.ReportCompletion(token.queue_instance,
+                                                              token.submit_serial,
+                                                              graph::DependencyCompletion::Complete);
+        if(graph::FrameSubmitStatus::Ok!=diag.status
+           && graph::FrameSubmitStatus::Already!=diag.status)
+        {
+            GLogError(u8"[CullComputeUse] compute 用途完成回报被拒：%s 队列=%llu 序号=%llu",
+                      diag.reason,
+                      (unsigned long long)token.queue_instance,
+                      (unsigned long long)token.submit_serial);
+            return diag;
+        }
+
+        // 收敛成功即作废凭据：同一提交不得二次回报（幂等由上一条守卫保证）。
+        token = graph::GpuSubmissionToken{};
+        return diag;
     }
 }//namespace hgl::ecs
