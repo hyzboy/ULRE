@@ -1,6 +1,6 @@
 {
   "schema": "ulre-resource-handle-task-graph/v1",
-  "note": "ResourceHandle 整改的权威任务图（rh 编号、种类、状态、完整前置）。status 缺省表示未由本轮审计声明；planned=待实施，partial=已有部分实现但未验收，done=已按证据门禁验收。状态与非 done 任务的证据撤回由 scripts/ci/test-resource-task-evidence.ps1 的 G2 组交叉核验。与计划附录 §5 同步；修改任务或依赖必须同时改此处。",
+  "note": "ResourceHandle 整改的权威任务图（rh 编号、种类、状态、完整前置）。status 缺省表示未由本轮审计声明；planned=待实施，partial=已有部分实现但未验收，done=已按证据门禁验收。状态与非 done 任务的证据撤回由 scripts/ci/test-resource-task-evidence.ps1 的 G2 组交叉核验。与计划附录 §5 同步；修改任务或依赖必须同时改此处。取证节奏（rh6 起统一）：每节点只在实现提交之后跑一次全矩阵 scripts/ci/run-evidence-matrix.ps1 -Parallel（预检+建全目标+逐条重放取证），需修正时用 git commit --amend 再重跑该矩阵，不在提交前反复取证；调试期只跑单目录单配置且不写证据；改动 inc/hgl/(core|vk|ecs|math) 公共头会强制 build-bridge 证据并触发 24-48 个目标重链，应尽量把公共头 API 合并进一次早期提交，写大用例前先做小 spike 验证语义假设。",
   "tasks": [
     {
       "id": "rh0-reaudit",
