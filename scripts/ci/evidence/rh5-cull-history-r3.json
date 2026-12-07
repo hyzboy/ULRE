@@ -1,0 +1,53 @@
+{
+  "task": "rh5-cull-history",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "bba86701faa38784a09d0a17a7b03da8098031fb",
+  "prerequisites": [
+    { "id": "rh5-custom-data", "status": "done", "evidence": "scripts/ci/evidence/rh5-custom-data.json" },
+    { "id": "rh5-material-runtime", "status": "done", "evidence": "scripts/ci/evidence/rh5-material-runtime.json" },
+    { "id": "rh5-range-allocations", "status": "done", "evidence": "scripts/ci/evidence/rh5-range-allocations.json" },
+    { "id": "rh5-template-links", "status": "done", "evidence": "scripts/ci/evidence/rh5-template-links.json" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json" }
+  ],
+  "acceptance": [
+    {
+      "item": "R3 分步证据：两阶段剔除历史读写接入模板注册代际锚定——entity_gpu_cull.glsl 在读取行数据前由 template_generation 与 PartHistory epoch 联合校验，CPU 侧 4 调用点 expand 传 tpl.template_generation、legacy 传 0u（对应主证据「GPU索引由发布闭包保护」「CPU历史用资源版本身份」两出口的接线本步）",
+      "evidence": "ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl 校验链；PartHistoryVisibilityBuffer.cpp 调用点展开；TestPartHistoryVisibilityBuffer（#201 Passed，跨代际负例）、TestGPUModelTemplate（#333 Passed，GLSL 镜像偏移钉）",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"
+  ],
+  "tests": [
+    {
+      "name": "TestGPUModelTemplate",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGPUModelTemplate$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "#333；GPU 真机运行，校验链镜像钉"
+    },
+    {
+      "name": "TestPartHistoryVisibilityBuffer",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPartHistoryVisibilityBuffer$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#201；PartEpochMatches expand/legacy/跨代际用例"
+    }
+  ],
+  "deliverables": [
+    "ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl：两阶段剔除历史读写的代际锚定校验链"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestGPUModelTemplate TestPartHistoryVisibilityBuffer",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T20:08:56",
+    "notes": "分步 target 构建实跑 exit 0；GLSL 为嵌入资源随目标重编。主证据 rh5-cull-history.json 记录 11 目标全量 target 构建。"
+  },
+  "notes": "rh5-cull-history 节点（分步提交 R1-R6）的分步补充证据 3/4，绑定 R3 提交 bba86701f。主证据见 scripts/ci/evidence/rh5-cull-history.json。"
+}

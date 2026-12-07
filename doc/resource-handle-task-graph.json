@@ -654,7 +654,8 @@
         "rh5-range-allocations",
         "rh5-template-links",
         "rhp-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh5-wire-contract",

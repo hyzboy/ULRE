@@ -1,0 +1,73 @@
+{
+  "task": "rh5-cull-history",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "f607bd117bc3633c6247a4ca05ca82e3f02b413a",
+  "prerequisites": [
+    { "id": "rh5-custom-data", "status": "done", "evidence": "scripts/ci/evidence/rh5-custom-data.json" },
+    { "id": "rh5-material-runtime", "status": "done", "evidence": "scripts/ci/evidence/rh5-material-runtime.json" },
+    { "id": "rh5-range-allocations", "status": "done", "evidence": "scripts/ci/evidence/rh5-range-allocations.json" },
+    { "id": "rh5-template-links", "status": "done", "evidence": "scripts/ci/evidence/rh5-template-links.json" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json" }
+  ],
+  "acceptance": [
+    {
+      "item": "R4 分步证据：无生产 cluster 消费者路径明确 disabled——ClusterWorkItem 帧槽流生产门默认关闭，C4 接线落地前 Stream 路径拒绝产出，仅验证工程显式 opt-in（对应主证据「不用假路径宣称完成」出口）",
+      "evidence": "src/ecs/support/cull/ClusterWorkItemGen.cpp SetStreamProductionEnabled/IsStreamProductionEnabled 默认 false、StreamPrepare 顶部拒绝+一次性 GLogError；inc/hgl/ecs/support/cull/ClusterWorkItemGen.h 开关声明；src/ecs/support/cull/ClusterCutProbe.cpp 与 example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp 验证工程 opt-in；TestClusterReferenceCut（#197 Passed）、TestClusterSelectionAbi（#196 Passed）、TestCullOutputStreamContract（#221 Passed，关闭态契约）",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp",
+    "inc/hgl/ecs/support/cull/ClusterWorkItemGen.h",
+    "src/ecs/support/cull/ClusterCutProbe.cpp",
+    "src/ecs/support/cull/ClusterWorkItemGen.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestClusterReferenceCut",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterReferenceCut$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#197；cluster 引用切割（opt-in 验证工程路径）"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterSelectionAbi$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#196；cluster 选择 ABI 钉"
+    },
+    {
+      "name": "TestClusterUploadRows",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterUploadRows$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "#195；cluster 上传行真机验证"
+    },
+    {
+      "name": "TestCullOutputStreamContract",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestCullOutputStreamContract$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#221；剔除输出流契约（含 Stream 生产门关闭态拒绝产出钉）"
+    }
+  ],
+  "deliverables": [
+    "src/ecs/support/cull/ClusterWorkItemGen.cpp + inc/hgl/ecs/support/cull/ClusterWorkItemGen.h：帧槽流生产门（默认 false）与 StreamPrepare 拒绝",
+    "src/ecs/support/cull/ClusterCutProbe.cpp + example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp：验证工程显式 opt-in"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestClusterReferenceCut TestClusterSelectionAbi TestClusterUploadRows TestCullOutputStreamContract",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T20:08:56",
+    "notes": "分步 target 构建实跑 exit 0；主证据 rh5-cull-history.json 记录 11 目标全量 target 构建。"
+  },
+  "notes": "rh5-cull-history 节点（分步提交 R1-R6）的分步补充证据 4/4，绑定 R4 提交 f607bd117。R5 文档提交 98f7e764f 见 doc/resource-handle-r5-cull-history.md。主证据见 scripts/ci/evidence/rh5-cull-history.json。"
+}

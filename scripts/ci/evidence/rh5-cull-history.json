@@ -1,0 +1,166 @@
+{
+  "task": "rh5-cull-history",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "98a0774eb0e27435f5f53148431f6185e7ea8430",
+  "prerequisites": [
+    {
+      "id": "rh5-custom-data",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-custom-data.json"
+    },
+    {
+      "id": "rh5-material-runtime",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-material-runtime.json"
+    },
+    {
+      "id": "rh5-range-allocations",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-range-allocations.json"
+    },
+    {
+      "id": "rh5-template-links",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-template-links.json"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rhp-gate.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "CPU历史用资源版本身份：RenderItem/ModelPartRow 对应 CPU 发布路径的历史判定使用模板注册代际+部件 epoch 双身份，generation 校验后严格比较 epochs.values[entity_slot]==part_epoch",
+      "evidence": "R2/R3：inc/hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h 布局新增 epoch 区（header:part_epoch_offset），src/ecs/support/cull/PartHistoryVisibilityBuffer.cpp part_history_was_visible 增 part_epoch 参数、mark 侧同步写 epoch；4 调用点 expand 传 tpl.template_generation、legacy 传 0u；src/ecs/tests/TestPartHistoryVisibilityBuffer.cpp epoch 区布局钉+PartEpochMatches 五用例（#201 Passed）",
+      "status": "met"
+    },
+    {
+      "item": "GPU索引由发布闭包保护：ModelTemplateRow 增 template_generation 代际戳，Registry::Write 统一盖写，GPU 端剔除索引读取行数据前由代际戳与 PartHistory epoch 联合校验",
+      "evidence": "R1/R3：inc/hgl/graph/ssbo/ModelTemplateRows.h（template_generation@80）、ShaderLibrary/module/descriptor/ssbo/model_template_row.glsl 镜像、ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl 校验链、GlobalSSBOBufferRegistry.h 盖写路径、BufferToml.gen.h/buffer_schema.fbs 同步；TestGPUModelTemplate GLSL 镜像 12 字段+偏移钉（#333 Passed，仓库根运行，device AMD Radeon RX 6700 XT）",
+      "status": "met"
+    },
+    {
+      "item": "geometry/cluster区间重用不污染上一帧：历史可见性缓冲按帧双缓冲（HistoryVisibilityBuffer）与部件历史（PartHistoryVisibilityBuffer）隔离跨帧读写，区间重用有回归钉",
+      "evidence": "R3 测试钉：TestHistoryVisibilityBuffer（#200 Passed）、TestPartHistoryVisibilityBuffer（#201 Passed）、TestCullOutputStreamContract（#221 Passed）、TestModelTemplateHandleLifecycle（#294 Passed）、TestTemplateBindingIdentity（#266 Passed）",
+      "status": "met"
+    },
+    {
+      "item": "无生产 cluster 消费者路径明确 disabled，不用假路径宣称完成：ClusterWorkItem 帧槽流生产门默认关闭，仅验证工程显式 opt-in，接线（C4）前 Stream 路径拒绝产出",
+      "evidence": "R4：src/ecs/support/cull/ClusterWorkItemGen.cpp SetStreamProductionEnabled/IsStreamProductionEnabled 静态开关默认 false，StreamPrepare 顶部拒绝+一次性 GLogError；ClusterCutProbe.cpp 与 example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp opt-in；TestClusterReferenceCut（#197 Passed）、TestClusterSelectionAbi（#196 Passed）、TestClusterUploadRows（#195 Passed）；口径详见 doc/resource-handle-r5-cull-history.md §1④/§6",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestGPUModelTemplate.cpp",
+    "src/ecs/tests/TestPartHistoryVisibilityBuffer.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestHistoryVisibilityBuffer",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestHistoryVisibilityBuffer$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#200；帧双缓冲历史可见性回归"
+    },
+    {
+      "name": "TestPartHistoryVisibilityBuffer",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPartHistoryVisibilityBuffer$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#201；R2 epoch 区布局钉 + R3 PartEpochMatches 五用例（expand/legacy/跨代际负例）"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#294；模板注册代际与句柄生命周期联合钉"
+    },
+    {
+      "name": "TestGPUModelTemplate",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGPUModelTemplate$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "#333；GPU 真机，仓库根运行；GLSL 镜像 12 字段 + template_generation@80 偏移钉"
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTemplateBindingIdentity$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#266；模板绑定身份回归"
+    },
+    {
+      "name": "TestCullOutputStreamContract",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestCullOutputStreamContract$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#221；剔除输出流契约（含 Stream 生产门关闭态）"
+    },
+    {
+      "name": "TestDebugViewLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDebugViewLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#208；调试视图生命周期"
+    },
+    {
+      "name": "TestClusterReferenceCut",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterReferenceCut$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#197；cluster 引用切割（opt-in 验证工程路径）"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterSelectionAbi$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#196；cluster 选择 ABI 钉"
+    },
+    {
+      "name": "TestClusterUploadRows",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterUploadRows$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#195；cluster 上传行（device AMD Radeon RX 6700 XT）"
+    },
+    {
+      "name": "TestHZBDiagnosticHistoryGate",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestHZBDiagnosticHistoryGate$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#202；HZB 诊断历史门（device AMD Radeon RX 6700 XT；HZB 生产路径未启用，见文档 §6）"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/ssbo/ModelTemplateRows.h：ModelTemplateRow 增 template_generation 代际戳（@80），Registry::Write 统一盖写（R1）",
+    "ShaderLibrary/module/descriptor/ssbo/model_template_row.glsl + entity_gpu_cull.glsl：GPU 行镜像与剔除校验链（R1/R3）",
+    "inc/hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h + src 实现：epoch 区布局、part_history_was_visible 双身份判定（R2/R3）",
+    "src/ecs/support/cull/ClusterWorkItemGen.cpp：帧槽流生产门 StreamProductionEnabled 默认 false + StreamPrepare 拒绝（R4）",
+    "src/ecs/tests/TestPartHistoryVisibilityBuffer.cpp + TestGPUModelTemplate.cpp：epoch/镜像/偏移测试钉（R6）",
+    "doc/resource-handle-r5-cull-history.md：四出口落点、R1-R6 摘要、命名口径纠正、决策与残余事项（R5）"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestGPUModelTemplate TestPartHistoryVisibilityBuffer TestHistoryVisibilityBuffer TestModelTemplateHandleLifecycle TestTemplateBindingIdentity TestCullOutputStreamContract TestDebugViewLifecycle TestClusterReferenceCut TestClusterSelectionAbi TestClusterUploadRows TestHZBDiagnosticHistoryGate",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T20:08:56",
+    "notes": "记录命令为 target 级构建（20:08:56 实跑 exit 0，覆盖全部证据测试目标及其依赖库级联）。另跑过一次全量 cmake --build build-bridge，全量构建 EXIT=1 为既有基线损坏所致（WasmCScriptHost_codegen MSB8066、LoadModel.cpp C2882、TestMonoBitmapFontSource.cpp C2665，三文件均核实非本节点改动且最后提交早于基线 f5536cd87）；本节点相关产物（ULRE.ECS.Core/ULRE.ECS.Render 及全部目标测试 exe）编译通过。期间修复 LNK1235：首轮孤儿 MSBuild 进程污染 ULRE.ECS.Render.lib，清理残留进程+删除损坏 lib 后 --target 级联重建恢复。"
+  },
+  "notes": "本节点按用户要求分步独立提交（R1-R6 + R5 文档共 6 个源码提交），每提交另附分步证据 rh5-cull-history-r1/r2/r3/r4.json 记录各自 sources；本文件为主证据，commit 绑定收尾提交 98a0774eb（R6 测试钉），sources 即该提交改动文件。四出口全部落地且以真实测试钉闭合（目标 ctest 16/16 全绿，本文件 tests[] 为逐名锚定复跑 11 项）。全量回归 356 项收敛：除本节点 11 项目标外，既有基线失败域为 {TestCSMIncrementalPass（基线）、GPUModelChessboardStress（本次通过）}；两项与文档记录的基线差异均已归因——TestTextureUploadRetireGPU R1 宽限泵追踪对象断言在 build-bridge Debug 稳定失败，本节点区间（f5536cd87..HEAD）零纹理/GpuUpload/readback/device 文件改动，失败链与 rh6-readback（3fde875e0 托管提交+token 退休）时序改动吻合，属 rh6 既有回归，已记 doc §6 移交；BidirectionalMap*Stress/Debug 超时来自 CMCore 子模块 examples，Debug 固有慢速，非本分支测试代码。cluster 生产接线（C4）归 rh6，本节点以默认关闭+验证工程 opt-in 明确禁用假路径。"
+}

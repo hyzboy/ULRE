@@ -1,0 +1,59 @@
+{
+  "task": "rh5-cull-history",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "9280d66f15b3cd0dc2191da5fbe8c4bb3a47b7ce",
+  "prerequisites": [
+    { "id": "rh5-custom-data", "status": "done", "evidence": "scripts/ci/evidence/rh5-custom-data.json" },
+    { "id": "rh5-material-runtime", "status": "done", "evidence": "scripts/ci/evidence/rh5-material-runtime.json" },
+    { "id": "rh5-range-allocations", "status": "done", "evidence": "scripts/ci/evidence/rh5-range-allocations.json" },
+    { "id": "rh5-template-links", "status": "done", "evidence": "scripts/ci/evidence/rh5-template-links.json" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json" }
+  ],
+  "acceptance": [
+    {
+      "item": "R1 分步证据：ModelTemplateRow 增加 template_generation 代际戳（偏移 @80），Registry::Write 统一盖写，fbs/TOML 生成物与 GLSL 行镜像同步（对应主证据「GPU索引由发布闭包保护」出口的本步改动）",
+      "evidence": "inc/hgl/graph/ssbo/ModelTemplateRows.h（template_generation 字段）、inc/hgl/graph/module/GlobalSSBOBufferRegistry.h（盖写路径）、inc/hgl/graph/generated/buffer_schema.fbs 与 BufferToml.gen.h（模式同步）、ShaderLibrary/module/descriptor/ssbo/model_template_row.glsl（GPU 镜像）；TestGPUModelTemplate GLSL 镜像 12 字段 + template_generation@80 偏移钉",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/generated/BufferToml.gen.h",
+    "inc/hgl/graph/generated/buffer_schema.fbs",
+    "inc/hgl/graph/module/GlobalSSBOBufferRegistry.h",
+    "inc/hgl/graph/ssbo/ModelTemplateRows.h",
+    "ShaderLibrary/module/descriptor/ssbo/model_template_row.glsl"
+  ],
+  "tests": [
+    {
+      "name": "TestGPUModelTemplate",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGPUModelTemplate$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "#333；行镜像字段与 template_generation@80 偏移钉；仓库根运行"
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#294；模板注册代际与句柄生命周期联合钉"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/graph/ssbo/ModelTemplateRows.h：ModelTemplateRow 增 template_generation 代际戳（@80）",
+    "inc/hgl/graph/module/GlobalSSBOBufferRegistry.h：Registry::Write 统一盖写代际戳",
+    "ShaderLibrary/module/descriptor/ssbo/model_template_row.glsl + 生成物（fbs/BufferToml.gen.h）：GPU 行镜像与模式同步"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestGPUModelTemplate TestModelTemplateHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T20:08:56",
+    "notes": "分步 target 构建实跑 exit 0；主证据 rh5-cull-history.json 记录 11 目标全量 target 构建。"
+  },
+  "notes": "rh5-cull-history 节点（分步提交 R1-R6）的分步补充证据 1/4，绑定 R1 提交 9280d66f1。主证据见 scripts/ci/evidence/rh5-cull-history.json。"
+}

@@ -1,0 +1,54 @@
+{
+  "task": "rh5-cull-history",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "e6bf58596d55224012de8b92b934aeb376d9a093",
+  "prerequisites": [
+    { "id": "rh5-custom-data", "status": "done", "evidence": "scripts/ci/evidence/rh5-custom-data.json" },
+    { "id": "rh5-material-runtime", "status": "done", "evidence": "scripts/ci/evidence/rh5-material-runtime.json" },
+    { "id": "rh5-range-allocations", "status": "done", "evidence": "scripts/ci/evidence/rh5-range-allocations.json" },
+    { "id": "rh5-template-links", "status": "done", "evidence": "scripts/ci/evidence/rh5-template-links.json" },
+    { "id": "rhp-gate", "status": "done", "evidence": "scripts/ci/evidence/rhp-gate.json" }
+  ],
+  "acceptance": [
+    {
+      "item": "R2 分步证据：PartHistoryVisibilityBuffer 布局增加 per-part epoch 区（header:part_epoch_offset），CPU 历史判定获得模板注册代际+部件 epoch 双身份的结构基础（对应主证据「CPU历史用资源版本身份」出口的本步改动）",
+      "evidence": "inc/hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h（epoch 区布局与 part_epoch_offset）、src/ecs/support/cull/PartHistoryVisibilityBuffer.cpp（part_history_was_visible 增 part_epoch 参数、mark 侧同步写 epoch）；R6 提交 98a0774eb 补 epoch 区布局钉与 PartEpochMatches 用例（TestPartHistoryVisibilityBuffer #201 Passed）",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h",
+    "src/ecs/support/cull/PartHistoryVisibilityBuffer.cpp"
+  ],
+  "tests": [
+    {
+      "name": "TestPartHistoryVisibilityBuffer",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPartHistoryVisibilityBuffer$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#201；epoch 区布局 + PartEpochMatches 判定回归（HEAD 态复跑，含 R3/R6 后续改动）"
+    },
+    {
+      "name": "TestHistoryVisibilityBuffer",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestHistoryVisibilityBuffer$ --timeout 120 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "#200；帧双缓冲历史可见性回归"
+    }
+  ],
+  "deliverables": [
+    "inc/hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h：epoch 区布局（part_epoch_offset）",
+    "src/ecs/support/cull/PartHistoryVisibilityBuffer.cpp：part_history_was_visible 双身份判定与 mark 侧 epoch 写入"
+  ],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestPartHistoryVisibilityBuffer TestHistoryVisibilityBuffer",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T20:08:56",
+    "notes": "分步 target 构建实跑 exit 0；主证据 rh5-cull-history.json 记录 11 目标全量 target 构建。"
+  },
+  "notes": "rh5-cull-history 节点（分步提交 R1-R6）的分步补充证据 2/4，绑定 R2 提交 e6bf58596。主证据见 scripts/ci/evidence/rh5-cull-history.json。"
+}
