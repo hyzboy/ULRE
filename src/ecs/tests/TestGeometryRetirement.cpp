@@ -1765,56 +1765,106 @@ namespace
     }
 
     /**
-     * 修2.7 源码契约：关闭贡献者的注册/注销必须成对且可兜底。
-     * 只靠 `Close()` 成功尾注销 ⇒ `Blocked` 出口下对象被销毁时设备表里留悬指针。
-     * 口径与 `ECSContext` 一致：registered 位 + 析构兜底。
+     * 修2.7 源码契约（rh-p1c-failfast 改写）：注销站点唯一 —— 只在关闭流程的终态出口，
+     * 由 registered 位驱动；析构不再兜底注销，改为**快速失败**。
+     *
+     * 旧写法是两个上下文各留一条「析构里按位兜底注销」，与 §4.4「依赖树显式销毁，
+     * 不靠 C++ 析构兜底」相悖：兜底会把「没走完关闭流程就被销毁」这件事故静默抹平
+     * （设备表里指针确实摘掉了，但资源退休与域关闭都没做），而它本身还要解引用
+     * **非拥有**的 `device` 裸指针 —— 设备完全可能已经先于本对象销毁。
+     * 现在的契约是：终态出口负责注销；析构发现没到终态就记 fatal 并 `abort()`，
+     * 把违约变成响亮且不可忽略的证据。断言同时钉住「兜底不得复活」（负向断言）。
      */
     void TestCloseContributorSymmetrySourceContract()
     {
-        AnsiString gc_src, gc_hdr, ecs_src;
+        AnsiString gc_src, gc_hdr, ecs_src, ecs_hdr;
 
         if(!ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),gc_src)
            || !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"),gc_hdr)
-           || !ReadSource(OS_TEXT("src/ecs/core/Context.cpp"),ecs_src))
+           || !ReadSource(OS_TEXT("src/ecs/core/Context.cpp"),ecs_src)
+           || !ReadSource(OS_TEXT("inc/hgl/ecs/core/Context.h"),ecs_hdr))
         {
-            Check(false,"GraphicsContext 源/头与 ECSContext 源必须可读（从仓库根运行本测试）");
+            Check(false,"GraphicsContext 与 ECSContext 的源/头必须可读（从仓库根运行本测试）");
             return;
         }
 
         // ── 有状态位可用（不是靠 device 指针是否为空来猜注册状态） ──
         Check(ContainsToken(gc_hdr,"bool close_contributor_registered_ = false;"),
               "GraphicsContext 必须有 close_contributor_registered_ 位");
+        Check(ContainsToken(ecs_hdr,"bool close_contributor_registered_ = false;"),
+              "ECSContext 必须有 close_contributor_registered_ 位");
         Check(ContainsToken(gc_hdr,"非拥有"),
-              "头文件必须写明 device 的非拥有契约（决定兜底注销能否解引用裸指针）");
+              "头文件必须写明 device 的非拥有契约（决定析构能否安全解引用设备）");
 
         // ── 注册即置位 ──
         Check(SegmentContains(gc_src,"device->RegisterCloseContributor(this);",
                               "void GraphicsContext::StopAsyncProducers()",
                               "close_contributor_registered_ = true;"),
-              "RegisterCloseContributor 之后必须置位，否则兜底注销永远不触发");
+              "RegisterCloseContributor 之后必须置位，否则终态出口永远不会注销");
+        Check(SegmentContains(ecs_src,"device->RegisterCloseContributor(this);",
+                              "graph::DeviceCloseReport ECSContext::Close",
+                              "close_contributor_registered_ = true;"),
+              "ECSContext 同样必须注册即置位，两个上下文口径一致");
 
-        // ── 成功尾按位注销并清位 ──
+        // ── 注销只发生在关闭终态出口，且按位判定后清位 ──
         Check(SegmentContains(gc_src,"DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)",
                               "void GraphicsContext::Shutdown()",
                               "if (close_contributor_registered_)")
                && SegmentContains(gc_src,"DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)",
                                   "void GraphicsContext::Shutdown()",
+                                  "device->UnregisterCloseContributor(this);")
+               && SegmentContains(gc_src,"DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)",
+                                  "void GraphicsContext::Shutdown()",
                                   "close_contributor_registered_ = false;"),
-              "Close() 成功尾必须按位注销并清位（否则重复注销掩盖真实状态）");
+              "GraphicsContext::Close 终态出口必须按位注销并清位（否则重复注销掩盖真实状态）");
+        Check(SegmentContains(ecs_src,"graph::DeviceCloseReport ECSContext::Close(const graph::DeviceClosePolicy &policy)",
+                              "void ECSContext::Shutdown()",
+                              "if (close_contributor_registered_)")
+               && SegmentContains(ecs_src,"graph::DeviceCloseReport ECSContext::Close(const graph::DeviceClosePolicy &policy)",
+                                  "void ECSContext::Shutdown()",
+                                  "dev->UnregisterCloseContributor(this);")
+               && SegmentContains(ecs_src,"graph::DeviceCloseReport ECSContext::Close(const graph::DeviceClosePolicy &policy)",
+                                  "void ECSContext::Shutdown()",
+                                  "close_contributor_registered_ = false;"),
+              "ECSContext::Close 终态出口必须按位注销并清位");
 
-        // ── 析构兜底：Blocked 出口销毁对象时也要摘掉 ──
+        // ── 兜底注销不得复活：析构里不能再出现第二个注销站点 ──
+        Check(!SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
+                               "bool GraphicsContext::RegisterCloseDependent",
+                               "UnregisterCloseContributor"),
+              "GraphicsContext 析构不得再兜底注销（注销站点必须唯一）");
+        Check(!SegmentContains(ecs_src,"ECSContext::~ECSContext()",
+                               "bool ECSContext::RegisterCloseDependency",
+                               "UnregisterCloseContributor"),
+              "ECSContext 析构不得再兜底注销（与 GraphicsContext 口径一致）");
+
+        // ── 析构改为快速失败：先走关闭入口，没到终态就 fatal + abort ──
         Check(SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
-                              "void GraphicsContext::StopAsyncProducers()",
-                              "device->UnregisterCloseContributor(this);")
+                              "bool GraphicsContext::RegisterCloseDependent",
+                              "Shutdown();")
                && SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
-                                  "void GraphicsContext::StopAsyncProducers()",
-                                  "if (close_contributor_registered_)"),
-              "析构必须有 registered 位驱动的兜底注销（与 ECSContext 对称）");
-
-        // ── 参照实现仍是同一口径：两边不能各修各的 ──
-        Check(SegmentContains(ecs_src,"ECSContext::~ECSContext()","void ECSContext::ConfigureSystem",
-                              "close_contributor_registered_"),
-              "ECSContext 的析构兜底必须保留，两个上下文口径一致");
+                                  "bool GraphicsContext::RegisterCloseDependent",
+                                  "if (!IsClosed())")
+               && SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
+                                  "bool GraphicsContext::RegisterCloseDependent",
+                                  "GLogFatal")
+               && SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
+                                  "bool GraphicsContext::RegisterCloseDependent",
+                                  "::abort();"),
+              "GraphicsContext 析构必须先走 Shutdown()，未到终态即 fatal + abort（不得静默放行）");
+        Check(SegmentContains(ecs_src,"ECSContext::~ECSContext()",
+                              "bool ECSContext::RegisterCloseDependency",
+                              "Close();")
+               && SegmentContains(ecs_src,"ECSContext::~ECSContext()",
+                                  "bool ECSContext::RegisterCloseDependency",
+                                  "if (!report.IsTerminalSuccess())")
+               && SegmentContains(ecs_src,"ECSContext::~ECSContext()",
+                                  "bool ECSContext::RegisterCloseDependency",
+                                  "GLogFatal")
+               && SegmentContains(ecs_src,"ECSContext::~ECSContext()",
+                                  "bool ECSContext::RegisterCloseDependency",
+                                  "::abort();"),
+              "ECSContext 析构必须先走 Close() 并按终态判定，未成功即 fatal + abort");
     }
 }//namespace
 
