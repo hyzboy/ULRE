@@ -1459,14 +1459,16 @@ if(BUILD_TESTING)
             PROPERTIES LABELS "ecs;resource_handle;telemetry;debug_bridge" TIMEOUT 60)
     endif()
 
-    # 资源遥测生产注销点（交接评审④）：builtin 预设与源码契约需要仓库根作为工作目录。
+    # 资源遥测生产注销点（交接评审④）：builtin 预设与源码契约需要仓库根作为工作目录；
+    # PL8 会建真实 Vulkan 设备与全量全局 SSBO 行池，故串行执行并放宽超时。
     add_test(
         NAME TestResourceTelemetryProductionLifetime
         COMMAND TestResourceTelemetryProductionLifetime
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestResourceTelemetryProductionLifetime
-        PROPERTIES LABELS "ecs;resource_handle;telemetry;lifecycle" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;telemetry;lifecycle;gpu"
+                   RUN_SERIAL TRUE TIMEOUT 300)
 
     add_test(
         NAME TestMaterialDataBlockAsset

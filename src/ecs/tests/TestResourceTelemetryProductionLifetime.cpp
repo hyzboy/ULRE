@@ -1,4 +1,5 @@
-// 资源遥测生产注销点逐项验收（交接评审④，纯 CPU，无需设备）
+// 资源遥测生产注销点逐项验收（交接评审④）：PL1–PL7 纯 CPU，PL8 需真实设备
+//（缺设备自行 [SKIP]，不折算成通过）
 //
 // 评审④指出：行为测试只覆盖了 ModelAssetRegistry，其余新增注销点的真实销毁、
 // 跨上下文与地址复用尚未逐项验证。本测试把每个生产发布者都走一遍
@@ -13,19 +14,36 @@
 //   PL5  跨上下文                同类两表销毁其一不影响另一行；跨类销毁互不影响
 //   PL6  地址复用                同一池槽重建，旧行不得复活，
 //                                新发布必须按新行登记
-//   PL7  源码契约                GlobalSSBOBufferRegistry / RenderPass（设备绑定，
-//                                CPU 无法实例化）钉住「注销先于槽表失效」顺序
+//   PL7  源码契约                GlobalSSBOBufferRegistry / RenderPass 注销点的
+//                                文本顺序（注销先于槽表失效、先于 Vk 对象销毁）
+//   PL8  真机有界探针            在真实 VkDevice 上把上述两个发布者跑一遍
+//                                「创建 → 使用 → 销毁 → 关闭」，并用上下文与设备的
+//                                正式 Close 协议给关闭顺序的运行证据
 //
 // ModelAssetRegistry 已由 TestModelAssetOwnership 的 RL 用例覆盖（100 轮创建/销毁），
 // 此处不重复。
 //
-// 限制记录：GlobalSSBOBufferRegistry 构造函数私有（friend GraphModuleManager），
-// RenderPass 析构需要 vkDestroyRenderPass，PrimitiveAssetRegistry 的装配链需要
-// 绑定设备创建几何 —— 三者无法在 CPU 测试中真实发布/销毁，只能以源码契约钉住
-// 注销点与顺序（图元另加失败路径运行时检查）；真机验收留给 GPU 交接。
+// 限制记录（PL8 补上运行证据后仍然成立的边界）：
+//   · PL7 的源码契约不被 PL8 取代 —— 文本顺序是「注销点写在成员销毁之前」这一实现的
+//     守卫，PL8 证的是这条实现在真机上跑通且未留下悬空发布者；两者互补，缺一口径就漏。
+//   · PrimitiveAssetRegistry 的装配链需要绑定设备创建真实几何（含上传与在飞信号），
+//     本探针不跑帧循环、不等完成信号，故图元仍以源码契约 + 失败路径运行时检查为准。
+//   · RenderPass 只有管线（`pipeline_slots`）才在生产里发布；建管线需要真实
+//     ShaderProgram，本探针只覆盖「通道建/销 + 析构终态发布与注销」这一段，
+//     **不**覆盖带存活管线的通道。在飞 GPU 退休由 GPU 专项测试负责，此处不声称。
+//   · 无设备 / 无驱动 / 池建不起来 ⇒ 记 [SKIP] 并按验收口径**不算通过**。
+//   · 本探针要求「预设采样器注册晚于 `module_manager->SetGraphicsContext(this)`」：
+//     在此之前 SamplerManager 取不到设备，`CreateSampler` 必然失败并让
+//     `GraphicsContext::Initialize()` 直接返回 false，整段真机验证无从谈起。
+//   · 真机残留（与遥测口径无关，仅记录）：设备正式 `Close()` 已达
+//     `status=Closed`，但随后 `delete device` 仍报 4 个存活对象
+//     （`SSBO:GlobalAddressesTable` / `SSBO:AmbientEnvUBO:default` 及其显存）。
+//     这两个 SSBO 既不在上下文的 DestroyDependents 里销毁，也不在设备退休阶段
+//     被收走，属既有资源树缺口；本测试不据此判定失败，留待专项处理。
 //
 // 运行要求：工作目录为仓库根（PL4 的 builtin 解析读 res/geo/presets/，
-// PL7 读生产源码），ctest 注册已提供 WORKING_DIRECTORY。
+// PL7 读生产源码），ctest 注册已提供 WORKING_DIRECTORY。PL8 需要可用的
+// Vulkan 设备与窗口系统；缺任一环自行跳过，与其余 GPU 测试同口径。
 
 #include <hgl/graph/module/TextureAssetTable.h>
 #include <hgl/graph/module/TextureManager.h>
@@ -33,16 +51,26 @@
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
+#include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/geo/VKGeometry.h>
+#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/graph/module/RenderPassManager.h>
+#include <hgl/graph/ssbo/SSBOTypes.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/platform/Window.h>
 #include <hgl/type/FixedValuePool.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ObjectUtil.h>
+#include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/VKDeviceCreater.h>
+#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/VKSubmissionFaults.h>
 
 #include <cstring>  // strstr：PL7 源码契约
 
@@ -53,6 +81,14 @@ namespace
 {
     int g_failed = 0;
     int g_passed = 0;
+    int g_skipped = 0;
+
+    // PL8 专用：环境拿不到设备/驱动/池时记跳过，绝不折算成通过。
+    void Skip(const char *reason)
+    {
+        ++g_skipped;
+        GLogInfo(u8"[SKIP] PL8 %s", reason);
+    }
 
     bool Check(bool condition, const char *message)
     {
@@ -494,8 +530,8 @@ namespace
     // ── PL7：设备绑定发布者的源码契约 ─────────────────────────────────────
     //
     // GlobalSSBOBufferRegistry（构造函数私有，friend GraphModuleManager）与
-    // RenderPass（析构调用 vkDestroyRenderPass）无法在 CPU 测试中实例化。
-    // 这里钉住注销点存在性与「注销先于槽表失效」的顺序；真机验收留给 GPU 交接。
+    // RenderPass（析构调用 vkDestroyRenderPass）的注销点写在成员销毁之前，这一
+    // **文本顺序**只能靠源码钉住；PL8 补的是同一实现在真机上的运行证据。
     void TestDeviceBoundSourceContracts()
     {
         AnsiString ssbo_cpp, ssbo_hdr, rp_cpp;
@@ -542,6 +578,210 @@ namespace
                              "vkDestroyRenderPass"),
               "PL7 通道注销必须先于 VkRenderPass 销毁");
     }
+
+    // ── PL8：GlobalSSBO / RenderPass 的真机有界生命周期探针 ─────────────────
+    //
+    // 配方与 TestBufferRetireGPU 同源：64x64 窗口 + 开 validation 的实例 + 真实设备，
+    // 再经 GraphicsContext(device)->Initialize() 拿到**设备背书**的 GlobalSSBO 行池
+    // （GraphModuleManager::GetOrCreate → SetGraphicsContext → OnGraphicsContextChanged
+    // → InitializePools），以及能真正 vkCreateRenderPass 的 RenderPassManager。
+    //
+    // 探针要证的三件事，全部用运行期计数器说话：
+    //   1. 真实发布：申请一行 ModelTemplate ⇒ 账本出现该 kind 的存活行（live==1），
+    //      归还后归零 —— 与 CPU 侧手工 Publish 的 T/PL 用例同口径，但这次是生产入口。
+    //   2. 真实销毁：通道经 Acquire → Release → DrainDeferredDestroy 走完整生命周期，
+    //      其析构里的「最后一次 Publish → Unpublish → vkDestroyRenderPass」真机跑通。
+    //   3. 注销先于槽表失效：Close() 到终态后 `GetStalePublisherRetireCount()` 增量恒为
+    //      0。该计数只在「槽表已析构却仍挂着发布者」时累加（边界契约第 3 条），
+    //      所以恒为 0 就是注销顺序成立的真机见证；发布者/可重读计数回到基线是同一事实
+    //      的另一个方向。
+    //
+    // 覆盖不到的（见文件头限制记录）：带存活管线的 RenderPass、真机在飞 GPU 退休。
+    // 拿不到设备/池 ⇒ [SKIP]，按验收口径不算通过。
+    struct DeviceProbe
+    {
+        Window         *win    = nullptr;
+        VulkanInstance *inst   = nullptr;
+        VulkanDevice   *device = nullptr;
+
+        bool Setup()
+        {
+            InitNativeWindowSystem();
+
+            win = CreateRenderWindow(OS_TEXT("TelemetryDeviceProbe"));
+            if (!win || !win->Create(64, 64))
+                return false;
+
+            CreateInstanceLayerInfo cili{};
+            cili.lunarg.standard_validation = true;
+            cili.khronos.validation         = true;
+
+            InitVulkanInstanceProperties();
+
+            inst = CreateInstance(U8_TEXT("TelemetryDeviceProbe"), nullptr, &cili);
+            if (!inst)
+                return false;
+
+            device = CreateRenderDevice(inst, win, nullptr);
+            return device != nullptr;
+        }
+
+        bool device_close_terminal = false;
+
+        void Teardown()
+        {
+            if (device)
+            {
+                device->WaitIdle();
+                SubmissionFaults::Clear();
+
+                // 设备也走正式关闭协议（与 TestBufferRetireGPU 同口径）：直接 delete
+                // 会绕过 Close，真机关闭路径上的退休/注销顺序就只剩源码契约而没有证据。
+                const DeviceCloseReport report = device->Close(DeviceClosePolicy::Default());
+                device_close_terminal = report.IsTerminalSuccess();
+                GLogInfo(u8"[PL8] 设备关闭报告：%s", report.ToString().c_str());
+
+                delete device;
+                device = nullptr;
+            }
+
+            if (inst) { delete inst; inst = nullptr; }
+            if (win)  { delete win;  win  = nullptr; }
+        }
+    };
+
+    void TestDeviceBoundLifetimeProbe()
+    {
+        auto &ledger = GetResourceTelemetryLedger();
+
+        // 基线：PL1–PL6 已把各自的发布者清干净，账本此刻只剩别处的存量。
+        ledger.RefreshAll();
+
+        const int    base_publishers  = ledger.GetPublisherCount();
+        const int    base_refreshable = ledger.GetRefreshablePublisherCount();
+        const uint64 base_stale       = ledger.GetStalePublisherRetireCount();
+
+        DeviceProbe probe;
+        if (!probe.Setup())
+        {
+            probe.Teardown();
+            Skip("建不出真实 Vulkan 设备（窗口/实例/设备任一环失败），真机生命周期未验证");
+            return;
+        }
+
+        // GraphicsContext 析构按 fail-fast 契约 abort；一旦关闭未到终态，宁可丢弃
+        // 所有权（泄漏一个上下文）也不把一次契约违约升级成整个套件的崩溃。
+        hgl::AutoDelete<GraphicsContext> graphics { new GraphicsContext(probe.device) };
+
+        auto close_terminal = [&graphics]() -> bool
+        {
+            // Blocked 不算终态，重试几次再判定；仍未终态则丢弃所有权。
+            for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
+                graphics->Close();
+
+            if (graphics->IsClosed())
+                return true;
+
+            const DeviceCloseReport &report = graphics->GetCloseReport();
+            GLogError(u8"PL8 关闭未到终态：status=%d stage=%d，丢弃上下文所有权以免中止套件",
+                      static_cast<int>(report.status), static_cast<int>(report.stage));
+            graphics.Discard();
+            return false;
+        };
+
+        if (!graphics->Initialize())
+        {
+            close_terminal();
+            probe.Teardown();
+            Skip("GraphicsContext::Initialize() 未完成，真机生命周期未验证");
+            return;
+        }
+
+        auto *ssbo = graphics->GetGlobalSSBOBufferRegistry();
+        auto *rpm  = graphics->GetRenderPassManager();
+
+        if (!ssbo || !ssbo->IsInitialized() || !rpm)
+        {
+            close_terminal();
+            probe.Teardown();
+            Skip("GlobalSSBO 行池或 RenderPassManager 未在真机就位，未验证");
+            return;
+        }
+
+        // ── 1. 真实 SSBO 发布者 ────────────────────────────────────────────
+        const uint32_t template_row = ssbo->Acquire(GlobalSSBOType::ModelTemplatePool);
+        if (template_row == ActiveRowPool::InvalidRowID)
+        {
+            close_terminal();
+            probe.Teardown();
+            Skip("真实 ModelTemplate 行申请失败（设备池未就绪），未验证");
+            return;
+        }
+
+        Check(ssbo->IsInitialized() && ssbo->AreAdmissionsOpen(),
+              "PL8 真实池必须已初始化且准入开闸");
+
+        const auto template_row_view = ledger.Get(ResourceKind::ModelTemplate);
+        Check(ResourceKind::ModelTemplate == template_row_view.kind
+              && template_row_view.live >= 1,
+              "PL8 真实模板行必须在账本留下存活发布者行");
+        Check(ledger.GetPublisherCount() > base_publishers
+              && ledger.GetRefreshablePublisherCount() >= base_refreshable,
+              "PL8 真实发布后发布者计数必须上升");
+
+        // 归还 ⇒ 身份失效 ⇒ 第二次 Publish 把 live 推回 0（生产入口，非手工喂数）。
+        Check(ssbo->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_row),
+              "PL8 真实模板行归还必须被受理");
+        ledger.RefreshAll();
+        Check(0 == ledger.Get(ResourceKind::ModelTemplate).live,
+              "PL8 归还后真实模板行存活数必须归零");
+
+        // 行区间租约：析构即归还，必须**在关闭之前**结束（生产里由消费者持有）。
+        {
+            GlobalSSBORowRangeLease custom = ssbo->AcquireCustomDataRow();
+            Check(!custom.IsValid() || custom.GetRowCount() >= 1,
+                  "PL8 自定义数据租约要么有效要么干净失败");
+        }
+
+        // ── 2. 真实 RenderPass 生命周期 ────────────────────────────────────
+        RenderPass *rp = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+        if (!rp)
+        {
+            close_terminal();
+            probe.Teardown();
+            Skip("真实 depth-only 通道创建失败（驱动/格式不支持），未验证");
+            return;
+        }
+
+        const RenderPassHandle rp_handle = rpm->HandleOf(rp);
+        Check(rp_handle.IsValid() && rpm->IsHandleAlive(rp_handle) && 1 == rpm->GetLiveCount(),
+              "PL8 真机通道必须有存活身份");
+
+        Check(rpm->ReleaseRenderPass(rp_handle), "PL8 真机通道关闭必须被受理");
+        Check(!rpm->IsHandleAlive(rp_handle), "PL8 通道身份必须在关闭后立即失效");
+        rpm->DrainDeferredDestroy();
+        Check(0 == rpm->GetLiveCount() && 0 == rpm->GetBorrowedCount(),
+              "PL8 收割后不得留下通道载荷或借用");
+
+        ledger.RefreshAll();
+        Check(0 == ledger.GetStalePublisherRetireCount() - base_stale,
+              "PL8 通道析构的 Publish/Unpublish 序列不得留下失效租约");
+
+        // ── 3. 关闭：注销必须先于槽表/设备对象死亡 ─────────────────────────
+        Check(close_terminal(), "PL8 上下文必须关闭到终态");
+        ledger.RefreshAll();
+
+        Check(base_publishers == ledger.GetPublisherCount()
+              && base_refreshable == ledger.GetRefreshablePublisherCount(),
+              "PL8 关闭后真实发布者必须全部注销");
+        Check(0 == ledger.GetStalePublisherRetireCount() - base_stale,
+              "PL8 关闭路径不得出现「槽表已死仍挂发布者」");
+        Check(0 == ledger.Get(ResourceKind::ModelTemplate).live,
+              "PL8 关闭后模板行存活数必须为 0");
+
+        probe.Teardown();
+        Check(probe.device_close_terminal, "PL8 真机设备必须经正式 Close 到达终态");
+    }
 }//namespace
 
 int main(int, char **)
@@ -555,12 +795,22 @@ int main(int, char **)
     TestCrossContextIndependence();
     TestAddressReuse();
     TestDeviceBoundSourceContracts();
+    TestDeviceBoundLifetimeProbe();
 
     if (g_failed != 0)
     {
         GLogError(u8"=== TestResourceTelemetryProductionLifetime: %d 项通过, %d 项失败 ===",
                   g_passed, g_failed);
         return 1;
+    }
+
+    if (g_skipped != 0)
+    {
+        // 跳过 ≠ 通过：无设备环境下真机生命周期这一段就是没有证据。
+        GLogWarning(u8"=== TestResourceTelemetryProductionLifetime: %d 项通过, "
+                    u8"%d 项跳过（设备绑定生命周期未验证，不计入通过）===",
+                    g_passed, g_skipped);
+        return 0;
     }
 
     GLogInfo(u8"=== TestResourceTelemetryProductionLifetime: %d 项全部通过 ===", g_passed);
