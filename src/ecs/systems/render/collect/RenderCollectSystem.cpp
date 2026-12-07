@@ -353,6 +353,10 @@ namespace hgl::ecs
         materialization.BeginFrame();
         if (auto *templates = world->RenderData().TemplateMaterials())
             templates->CollectRetiredTemplates();
+        // rh7-material-runtime-retire：纹理配置行同样要有每帧驱动的回收泵，
+        // 不能只靠物化路径上的静默态顺带清扫。
+        if (auto *runtime = world->RenderData().RuntimeMaterials())
+            runtime->CollectRetiredTextureConfigurations();
 
         // 本 pass 生效相机的 CameraInfo（离屏 pass = pass 相机，主帧 = 主相机）：
         // 每帧现取，**不缓存指针**——pass 之间相机会换（旧实现把指针缓存在安装期，pass 相机一上场就错）。

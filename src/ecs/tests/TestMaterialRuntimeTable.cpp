@@ -618,6 +618,44 @@ int main(int argc, char **argv)
         GLogInfo(u8"Test 9 Passed: 无渲染上下文/无效配置的退休是安全 no-op（两阶段退休前提）。");
     }
 
+    // ─────────────────────────────────────────────────────────────
+    // Test 10: 每帧退休泵在 headless（无世界 / 无图形上下文）下必须是安全 no-op
+    //          （rh7-material-runtime-retire：泵被 RenderCollectSystem 每帧调用，
+    //           CPU 测试与无注册表场景不能崩、也不能改动任何行状态）
+    // ─────────────────────────────────────────────────────────────
+    {
+        table.Clear();
+
+        const MaterialRuntimeRowID row = table.Intern(MaterialRuntimeKey{91, 92, 93});
+        const uint32_t generation_before = table.GetGeneration(row);
+        const uint32_t count_before = table.GetCount();
+
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            table.CollectRetiredTextureConfigurations();
+
+            if (table.Get(row) == nullptr
+             || table.GetCount() != count_before
+             || table.GetGeneration(row) != generation_before)
+            {
+                GLogError(u8"Test 10 Failed: 第 %d 次无上下文收割改动了行状态", frame);
+                return 19;
+            }
+        }
+
+        // Clear 末尾同样驱动泵；泵本身可重复调用（幂等）。
+        table.Clear();
+        table.CollectRetiredTextureConfigurations();
+
+        if (table.GetCount() != 0)
+        {
+            GLogError(u8"Test 10 Failed: Clear 后仍有 %u 行", table.GetCount());
+            return 19;
+        }
+
+        GLogInfo(u8"Test 10 Passed: 无图形上下文时每帧退休泵是安全幂等的 no-op。");
+    }
+
     GLogInfo(u8"=== All MaterialRuntimeTable tests passed successfully! ===");
     return 0;
 }

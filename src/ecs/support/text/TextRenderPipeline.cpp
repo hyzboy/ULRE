@@ -536,13 +536,12 @@ namespace hgl::ecs
                 "[TextRenderPipeline] Texture configuration registry unavailable");
             return nullptr;
         }
-        // R3-G：与 RenderCollect 同口径——只在 GPU 静默点收集，基准为成功提交数；
-        // world 缺失（CPU 测试）时凭据时钟为 0，退休行永不回收（fail-closed）。
+        // R3-G：退休基准与 RenderCollect 同口径（成功提交数，不是帧计数）。
+        // rh7-material-runtime-retire：收割改由每帧退休泵
+        // MaterialRuntimeTable::CollectRetiredTextureConfigurations 按「已证明完成」
+        // 水位线驱动；world 缺失（CPU 测试）时凭据时钟为 0，退休行永不回收（fail-closed）。
         const uint64_t graphics_submit_serial =
             world ? world->Environment().GetGraphicsSubmitSerial() : 0u;
-        if (world && world->Environment().IsGPUQuiescent())
-            texture_registry->CollectRetiredMaterialTextureConfigurations(
-                graphics_submit_serial);
 
         guard.texture_registry = texture_registry;
         guard.texture_retire_epoch =

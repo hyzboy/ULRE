@@ -492,14 +492,14 @@ namespace hgl::ecs
             return false;
         }
 
-        // R3-G：行退休/回收必须用「已成功提交」凭据时钟，且只在 GPU 静默点收集。
-        // render_submission_serial 是帧计数，在录制尾（先于 RenderSubmit 阶段）推进，
+        // R3-G：行退休基准必须用「已成功提交」凭据时钟，不是帧计数。
+        // render_submission_serial 在录制尾（先于 RenderSubmit 阶段）推进，
         // 连续未提交的帧会虚增它——曾导致行在 GPU 仍引用时被清零复用（F1/B-1）。
+        // rh7-material-runtime-retire：收割（CollectRetired...）已移到每帧退休泵
+        // MaterialRuntimeTable::CollectRetiredTextureConfigurations，且改用
+        // 「已证明完成」水位线；这里不再按静默态顺带清场。
         const uint64_t graphics_submit_serial =
             world->Environment().GetGraphicsSubmitSerial();
-        if (texture_registry && world->Environment().IsGPUQuiescent())
-            texture_registry->CollectRetiredMaterialTextureConfigurations(
-                graphics_submit_serial);
 
         const uint64_t retire_epoch =
             graphics_submit_serial

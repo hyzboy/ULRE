@@ -63,6 +63,32 @@ namespace hgl::ecs
         row.material_texture_configuration = {};
     }
 
+    void MaterialRuntimeTable::CollectRetiredTextureConfigurations()
+    {
+        auto *graphics_context = render_data ? render_data->GetGraphicsContext() : nullptr;
+        auto *registry = graphics_context
+            ? graphics_context->GetSSBOBufferRegistry()
+            : nullptr;
+
+        // 单元测试/无注册表：本表不持有真实 GPU 行，没有可收割的东西。
+        if (!registry)
+            return;
+
+        // rh7-material-runtime-retire：此前收割只挂在物化路径的「GPU 静默点」上，
+        // 连续渲染循环几乎永远等不到静默态 ⇒ 已退休的纹理配置行被永久 pin 住
+        // （与 rh7-template-retire 修掉的模板池同一缺陷）。基准不变（仍是
+        // GetGraphicsSubmitSerial()+宽限），改的是驱动方式：每帧按「已证明完成」
+        // 水位线有界回收；没有凭据（0）时一行都不收，保证不会在 GPU 仍引用时复用。
+        const uint64_t completed = render_data->IsGPUQuiescent()
+            ? UINT64_MAX
+            : render_data->GetProvenCompletedSerial();
+
+        if (completed == 0ull)
+            return;
+
+        registry->CollectRetiredMaterialTextureConfigurations(completed);
+    }
+
     void MaterialRuntimeTable::RecycleRow(const MaterialRuntimeRowID id)
     {
         MaterialRuntimeRow &row = rows[id];
@@ -320,6 +346,9 @@ namespace hgl::ecs
         slots.clear();
         live_row_count = 0;
         overflow_warn_count = 0;
+
+        // 顺带把已到期的退休行交还池子（未到期行由注册表整体销毁兜底）。
+        CollectRetiredTextureConfigurations();
     }
     // ── 自检（问题 8 选项 (b)）：行字段与身份键的一致性 ────────────────────────────
     //  语义与调用点见头注；**定义在 .cpp**（不是头内 inline）⇒ 破坏/还原 A/B 不受

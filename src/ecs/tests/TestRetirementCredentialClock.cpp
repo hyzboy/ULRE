@@ -14,8 +14,10 @@
  * 3. 危险 API `AdvanceRenderSubmissionSerial` 必须保持删除；
  * 4. 全部退休/回收调用点禁止出现 `GetRenderSubmissionSerial`（帧计数），
  *    一律以 `GetGraphicsSubmitSerial` 为基准；
- * 5. 两个 CollectRetiredMaterialTextureConfigurations 调用点必须被
- *    IsGPUQuiescent 门控（非静默点不回收）；
+ * 5. 纹理配置行的收割只允许发生在每帧退休泵
+ *    `MaterialRuntimeTable::CollectRetiredTextureConfigurations`（rh7-material-runtime-retire）：
+ *    物化/文本构建路径不得就地收割；泵只认「已证明完成」水位线，
+ *    `UINT64_MAX` 仅在 GPU 静默证明下使用，无凭据（0）时一行都不收；
  * 6. ActiveRowPool.h 必须携带时钟契约注释（防文档漂移）；
  * 7. R4-pre-c 的 buffer 覆盖增量接线（调度器只读身份游标 → runner 并集去重 →
  *    交换链按注册表身份 AcquireResource → 两个提交点显式 AddConsumer），
@@ -175,18 +177,67 @@ namespace
                    "ModelTemplateBuilder 禁止使用帧计数"))
             ok = false;
 
-        // 6) 两个 CollectRetired 调用点必须被 IsGPUQuiescent 门控。
-        if (!Check(SegmentContains(collect.text,
-                     "const uint64_t graphics_submit_serial =",
-                     "CollectRetiredMaterialTextureConfigurations",
-                     "IsGPUQuiescent"),
-                   "RenderCollect 的收集调用必须由 IsGPUQuiescent 门控"))
+        // 6) rh7-material-runtime-retire：纹理配置行的收割集中在每帧退休泵。
+        //    物化/文本构建路径不得再就地收割——此前只在「GPU 静默点」顺带清扫，
+        //    连续渲染循环几乎永远等不到静默态 ⇒ 退休行被永久 pin（与模板池同缺陷）。
+        if (!Check(!ContainsToken(collect.text, "CollectRetiredMaterialTextureConfigurations"),
+                   "RenderCollect_Materialize 不得就地收割纹理配置行"))
             ok = false;
-        if (!Check(SegmentContains(text.text,
-                     "const uint64_t graphics_submit_serial =",
-                     "CollectRetiredMaterialTextureConfigurations",
-                     "IsGPUQuiescent"),
-                   "TextRenderPipeline 的收集调用必须由 IsGPUQuiescent 门控"))
+        if (!Check(!ContainsToken(text.text, "CollectRetiredMaterialTextureConfigurations"),
+                   "TextRenderPipeline 不得就地收割纹理配置行"))
+            ok = false;
+        // 6b) 泵本身：全量清场只允许在静默证明下；非静默态改用「已证明完成」水位线；
+        //     无凭据（0）时一行都不收。
+        if (!Check(SegmentContains(runtime.text,
+                     "MaterialRuntimeTable::CollectRetiredTextureConfigurations",
+                     "CollectRetiredMaterialTextureConfigurations(completed)",
+                     "render_data->IsGPUQuiescent()"),
+                   "纹理配置退休泵的全量清场必须由静默证明限定"))
+            ok = false;
+        if (!Check(SegmentContains(runtime.text,
+                     "MaterialRuntimeTable::CollectRetiredTextureConfigurations",
+                     "CollectRetiredMaterialTextureConfigurations(completed)",
+                     "UINT64_MAX"),
+                   "UINT64_MAX 只允许出现在静默证明分支"))
+            ok = false;
+        if (!Check(SegmentContains(runtime.text,
+                     "MaterialRuntimeTable::CollectRetiredTextureConfigurations",
+                     "CollectRetiredMaterialTextureConfigurations(completed)",
+                     "render_data->GetProvenCompletedSerial()"),
+                   "纹理配置退休泵必须用已证明完成水位线做有界回收"))
+            ok = false;
+        if (!Check(SegmentContains(runtime.text,
+                     "MaterialRuntimeTable::CollectRetiredTextureConfigurations",
+                     "CollectRetiredMaterialTextureConfigurations(completed)",
+                     "completed == 0ull"),
+                   "无完成凭据时纹理配置退休泵不得回收任何延迟行"))
+            ok = false;
+        // 6c) 泵必须接在每帧的 collect 阶段，否则有界回收永远不会被驱动；
+        //     Clear() 顺带收割到期行。
+        if (!Check(ContainsToken(sys.text, "CollectRetiredTextureConfigurations();"),
+                   "RenderCollectSystem 每帧必须驱动纹理配置退休泵"))
+            ok = false;
+        if (!Check(SegmentContains(runtime.text,
+                     "void MaterialRuntimeTable::Clear()",
+                     "VerifyWrittenRecipeHash(const MaterialRuntimeRow &row,",
+                     "CollectRetiredTextureConfigurations();"),
+                   "MaterialRuntimeTable::Clear 必须收割到期退休行"))
+            ok = false;
+        // 6d) 证据通道（Note…Referenced / Retire…ByEvidence）在本节点**刻意保持未接线**：
+        //     生产路径没有「按提交记账」，行_touch_serial 恒为 UnknownTouchSerial，
+        //     RetireByEvidence 会 fail-closed 永久拒收 ⇒ 退休行泄漏。退休必须继续走
+        //     「基准 + 宽限」的延迟回收入口；接证据通道的前置是先补按提交记账。
+        if (!Check(ContainsToken(collect.text, "RetireMaterialTextureConfiguration("),
+                   "RenderCollect 必须沿用带宽限的延迟退休入口"))
+            ok = false;
+        if (!Check(!ContainsToken(collect.text, "RetireMaterialTextureConfigurationByEvidence"),
+                   "RenderCollect 不得半接证据通道（会永久 pin 退休行）"))
+            ok = false;
+        if (!Check(!ContainsToken(text.text, "RetireMaterialTextureConfigurationByEvidence"),
+                   "TextRenderPipeline 不得半接证据通道"))
+            ok = false;
+        if (!Check(!ContainsToken(runtime.text, "NoteMaterialTextureConfigurationReferenced"),
+                   "MaterialRuntimeTable 不得半接证据记账"))
             ok = false;
 
         // 7) 退休基准必须是凭据时钟。

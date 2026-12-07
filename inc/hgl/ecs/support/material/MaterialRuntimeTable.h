@@ -386,6 +386,13 @@ namespace hgl::ecs
         /// 也供"就地重置物化绑定"复用）。世界不可用 / 无有效分配 ⇒ no-op。
         void RetireRowTextureConfiguration(MaterialRuntimeRow &row);
 
+        /// rh7-material-runtime-retire：每帧驱动的**有界退休泵**。
+        /// 纹理配置池行的回收只认「已证明完成」水位线（口径见
+        /// `WorldRenderData::GetProvenCompletedSerial`：0 = 无凭据 ⇒ 一行都不收）；
+        /// GPU 静默态没有未决提交，用 `UINT64_MAX` 直接清场。
+        /// 退休基准（写入点）仍是「成功提交数 + 宽限」，本函数只负责**收割**。
+        void CollectRetiredTextureConfigurations();
+
         // ── 每实例 slot ──
 
         /// 实体 → 运行期 slot（无则创建）。命名向 `ECSContext::GetOrCreateMaterialData` 看齐；
