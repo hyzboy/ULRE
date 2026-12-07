@@ -248,6 +248,45 @@ bool SSBOBufferRegistry::RetireMaterialTextureConfiguration(
     return true;
 }
 
+bool SSBOBufferRegistry::NoteMaterialTextureConfigurationReferenced(
+    const MaterialTextureConfigurationAllocation &allocation,
+    const uint64_t submit_serial)
+{
+    MaterialTextureReferencePool *pool =
+        FindMaterialTextureReferencePool(allocation);
+    return pool && pool->NoteRowReferenced(allocation, submit_serial);
+}
+
+uint64_t SSBOBufferRegistry::GetMaterialTextureConfigurationTouchSerial(
+    const MaterialTextureConfigurationAllocation &allocation)
+{
+    MaterialTextureReferencePool *pool =
+        FindMaterialTextureReferencePool(allocation);
+    return pool ? pool->GetRowTouchSerial(allocation)
+                : ActiveRowPool::UnknownTouchSerial;
+}
+
+bool SSBOBufferRegistry::RetireMaterialTextureConfigurationByEvidence(
+    const MaterialTextureConfigurationAllocation &allocation)
+{
+    MaterialTextureReferencePool *pool =
+        FindMaterialTextureReferencePool(allocation);
+    if (!pool || !pool->RetireByEvidence(allocation))
+    {
+        GLogError(
+            "[MaterialTextureReferencePool] evidence retirement rejected: pool=%llu row=%u generation=%llu touch=%llu",
+            static_cast<unsigned long long>(allocation.pool_key),
+            allocation.row_index,
+            static_cast<unsigned long long>(
+                allocation.allocation_generation),
+            static_cast<unsigned long long>(
+                pool ? pool->GetRowTouchSerial(allocation)
+                     : ActiveRowPool::UnknownTouchSerial));
+        return false;
+    }
+    return true;
+}
+
 void SSBOBufferRegistry::CollectRetiredMaterialTextureConfigurations(
     const uint64_t completed_epoch)
 {

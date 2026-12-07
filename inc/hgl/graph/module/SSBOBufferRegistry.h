@@ -104,6 +104,24 @@ public:
     bool RetireMaterialTextureConfiguration(
         const MaterialTextureConfigurationAllocation &allocation,
         uint64_t retire_epoch);
+
+    /**
+     * R5-b 行触碰记账：submit_serial 必须是主图形队列「已成功提交」计数（R3-G），
+     * 未知（0）或非本注册域分配 ⇒ 拒绝。
+     */
+    bool NoteMaterialTextureConfigurationReferenced(
+        const MaterialTextureConfigurationAllocation &allocation,
+        uint64_t submit_serial);
+    /// 该行最后触碰序号；未记账 / 非本注册域 ⇒ ActiveRowPool::UnknownTouchSerial。
+    uint64_t GetMaterialTextureConfigurationTouchSerial(
+        const MaterialTextureConfigurationAllocation &allocation);
+    /**
+     * 凭据退休：阈值取行触碰序号，无记账 ⇒ fail-closed 拒绝（行保持活跃），
+     * 受理后进与 RetireMaterialTextureConfiguration 相同的回收域。
+     */
+    bool RetireMaterialTextureConfigurationByEvidence(
+        const MaterialTextureConfigurationAllocation &allocation);
+
     void CollectRetiredMaterialTextureConfigurations(uint64_t completed_epoch);
     uint32_t GetMaterialTextureReferencePoolCount() const
     {

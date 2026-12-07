@@ -111,6 +111,31 @@ public:
     bool Retire(
         const MaterialTextureConfigurationAllocation &allocation,
         uint64_t retire_epoch);
+
+    /**
+     * 记「该行在此已成功提交序号仍可能被 GPU 引用」（R5-b 记账，取 max 不回退）。
+     * `submit_serial` 必须是主图形队列「已成功提交」计数（R3-G），未知（0）⇒ 拒绝。
+     * 已转入延迟回收的行仍接受记账：收割前它的历史引用仍需保留。
+     */
+    bool NoteRowReferenced(
+        const MaterialTextureConfigurationAllocation &allocation,
+        uint64_t submit_serial);
+
+    /// 该行最后触碰序号；非本池分配 / 未记账 ⇒ ActiveRowPool::UnknownTouchSerial。
+    uint64_t GetRowTouchSerial(
+        const MaterialTextureConfigurationAllocation &allocation) const noexcept;
+
+    /**
+     * 凭据退休：阈值取该行的触碰序号，而不是「当前提交数 + 固定宽限」的启发式。
+     *
+     * **fail-closed**：无记账 ⇒ 直接拒绝，行保持活跃。本池不挂退休闸门
+     * （owner = nullptr 的回收域），若退回 UINT64_MAX 会被行池当作「立即归还」，
+     * 反而在 GPU 仍引用时把行号交给别人 —— 故这里不得转调 ReleaseByEvidence。
+     * 受理后进的是与 Retire 相同的回收域，由 CollectRetired(已证明完成水位) 收割。
+     */
+    bool RetireByEvidence(
+        const MaterialTextureConfigurationAllocation &allocation);
+
     void CollectRetired(uint64_t completed_epoch);
     bool IsValidAllocation(
         const MaterialTextureConfigurationAllocation &allocation)

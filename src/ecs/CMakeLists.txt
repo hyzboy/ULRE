@@ -810,6 +810,9 @@ add_ecs_test(TestBufferUploadUsesGPU tests/TestBufferUploadUsesGPU.cpp)
 # rhp-buffer-retire：IBO 生产退休路径的真机验收（GPU 在飞时退休 / 借用与完成两种次序 /
 # 拒绝可重试 / 无证明保守保留 / 关闭 Blocked 后收敛，全部走生产退休环与完成预言机）。
 add_ecs_test(TestBufferRetireGPU tests/TestBufferRetireGPU.cpp)
+# rh7-texture-row-retire：纹理配置行的凭据退休（记账取 max / 无凭据 fail-closed /
+# 阈值取触碰序号 / 到期才归还行号并推进分配代 / 陈旧与跨池分配拒绝）。
+add_ecs_test(TestTextureRowEvidenceRetire tests/TestTextureRowEvidenceRetire.cpp)
 # rh6-main-draw：主 Draw 的 ICB 读用途登记真机验收（参数/状态门 + Recording 登记去重 +
 # GPU 侧真实读取（fill→barrier→copy→读回比对）+ 真实提交绑定与完成证明逐轮收敛）。
 add_ecs_test(TestMainDrawUsesGPU tests/TestMainDrawUsesGPU.cpp)
@@ -1470,6 +1473,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;buffer;retire" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rh7-texture-row-retire：纹理配置行凭据退休真机用例（同样串行）
+    add_test(
+        NAME TestTextureRowEvidenceRetire
+        COMMAND TestTextureRowEvidenceRetire
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureRowEvidenceRetire
+        PROPERTIES LABELS "ecs;render;gpu;texture;retire" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # rh6-upload：纹理上传端到端真机用例（同样串行）
     add_test(

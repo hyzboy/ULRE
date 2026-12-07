@@ -209,6 +209,44 @@ bool MaterialTextureReferencePool::Retire(
     return row_pool.ReleaseDeferred(allocation.row_index, retire_epoch);
 }
 
+bool MaterialTextureReferencePool::NoteRowReferenced(
+    const MaterialTextureConfigurationAllocation &allocation,
+    const uint64_t submit_serial)
+{
+    if (!IsOwnedAllocation(allocation))
+        return false;
+
+    return row_pool.NoteRowTouch(allocation.row_index, submit_serial);
+}
+
+uint64_t MaterialTextureReferencePool::GetRowTouchSerial(
+    const MaterialTextureConfigurationAllocation &allocation)
+    const noexcept
+{
+    if (!IsOwnedAllocation(allocation))
+        return ActiveRowPool::UnknownTouchSerial;
+
+    return row_pool.GetRowTouchSerial(allocation.row_index);
+}
+
+bool MaterialTextureReferencePool::RetireByEvidence(
+    const MaterialTextureConfigurationAllocation &allocation)
+{
+    if (!IsOwnedAllocation(allocation)
+     || row_pool.IsPendingRelease(allocation.row_index))
+        return false;
+
+    // 无记账 ⇒ 拒绝受理（fail-closed）。本池无退休闸门，退回 UINT64_MAX 会被
+    // ActiveRowPool::Release 当成立即归还，故绝不能走 ReleaseByEvidence 的退化分支。
+    const uint64_t touch_serial =
+        row_pool.GetRowTouchSerial(allocation.row_index);
+    if (touch_serial == ActiveRowPool::UnknownTouchSerial)
+        return false;
+
+    // 与 Retire 同一回收域（owner = nullptr），由 CollectRetired 在证明完成后收割。
+    return row_pool.ReleaseDeferred(allocation.row_index, touch_serial);
+}
+
 void MaterialTextureReferencePool::CollectRetired(
     const uint64_t completed_epoch)
 {
