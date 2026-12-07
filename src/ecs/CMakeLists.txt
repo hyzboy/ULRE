@@ -822,6 +822,10 @@ add_ecs_test(TestReadbackTrackedGPU tests/TestReadbackTrackedGPU.cpp)
 # rh5-range-allocations：连续行区间在真实设备上的分配/复用/全有或全无语义。
 add_ecs_test(TestRowRangeAllocationGPU tests/TestRowRangeAllocationGPU.cpp)
 
+# r5-wire-contract：GPU 线契约（ABA 双代数 + PollDeviceRowPools 折算 + R5-b 时钟 +
+# 连续区间 marker 回读 + shader/字段契约钉），全部走真实 VulkanDevice 与内容读回。
+add_ecs_test(TestWireContractGPU tests/TestWireContractGPU.cpp)
+
 # 资源遥测账本（P4-1）：纯 CPU 聚合语义。
 add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp)
 
@@ -1472,6 +1476,16 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestRowRangeAllocationGPU
         PROPERTIES LABELS "ecs;render;gpu;rows;range" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # r5-wire-contract：GPU 线契约真机用例（源码钉需要仓库根作工作目录；会建真实设备
+    # 与全量全局 SSBO 行池，故串行执行）
+    add_test(
+        NAME TestWireContractGPU
+        COMMAND TestWireContractGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestWireContractGPU
+        PROPERTIES LABELS "ecs;render;gpu;handle" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # 资源遥测账本（P4-1）
     add_test(
