@@ -39,6 +39,7 @@
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
 
@@ -179,6 +180,23 @@ namespace hgl
 
         mutable Stats stats;
 
+        /**
+         * 槽表 facade 是否仍在世（rh-p1c-table-lifetime）。
+         *
+         * 为什么不能拿「存储还活着」当「表还活着」：本对象**故意**比 facade 活得久 ——
+         * 每个借用租约都持一份强引用，属主析构后仍要能归还（见 `ResourceBorrow`）。
+         * 于是「弱引用提升成功」只证明了控制块内存有效，完全没有证明包裹它的那张
+         * `GenerationalSlotMap` 还没被析构。遥测按前者判定就会在已析构的 facade 上
+         * 取统计（悬空读）。
+         *
+         * 本标志把两件事拆开：由 facade 构造时打开、facade 析构的**第一句**关闭（先于
+         * 任何成员销毁），因此它精确等价于「facade 对象仍在世」。
+         *
+         * 用原子量：写在属主线程（析构），读可能在账本/诊断线程，避免形式化数据竞争。
+         * 它只保证**内存寿命**，不串行化槽位内容 —— 统计读写仍受「属主线程单写」契约约束。
+         */
+        atom_bool table_lifetime_open {false};
+
     public:
 
         ResourceControlStore() = default;
@@ -188,6 +206,35 @@ namespace hgl
         ResourceControlStore &operator=(const ResourceControlStore &) = delete;
 
     public:
+
+        // ── 槽表寿命凭据（rh-p1c-table-lifetime）─────────────────────────────
+        //
+        // 只有 facade 能打开/关闭它：控制存储独立存在（被借用或观察者持有）时恒为关闭，
+        // 表示「这份存储此刻不代表任何在世槽表」。读取方据此取得**同步读取租约**：
+        // 提升强引用 + 判定本标志，两者都成立才可读，且读的是被强引用钉住的存储本体，
+        // 不再解引用 facade 地址 —— 检查与使用作用在同一对象上，不存在
+        // check-then-destroy 的窗口。
+        //
+        // 契约：`OpenTableLifetime()` 只由 `GenerationalSlotMap` 构造调用；
+        //       `EndTableLifetime()` 只由其析构第一句调用。其余一律不得改动。
+
+        /// 打开槽表在世标志（facade 构造）。
+        void OpenTableLifetime() noexcept
+        {
+            table_lifetime_open.store(true, std::memory_order_release);
+        }
+
+        /// 关闭槽表在世标志（facade 析构第一句，先于成员销毁）。
+        void EndTableLifetime() noexcept
+        {
+            table_lifetime_open.store(false, std::memory_order_release);
+        }
+
+        /// 槽表 facade 是否仍在世；false ⇒ 不得再按表读取统计。
+        bool IsTableAlive() const noexcept
+        {
+            return table_lifetime_open.load(std::memory_order_acquire);
+        }
 
         bool BindDomain(const uint64 domain_id) noexcept
         {

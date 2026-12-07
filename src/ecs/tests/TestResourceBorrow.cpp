@@ -17,6 +17,7 @@
 //   B18 仅依赖租约在场也要阻塞关闭，手动边不阻塞但可按域归因清理；
 //   B19 跨 owner 生存与同址（同槽换代、新域新 owner）重建都不得让旧身份复活；
 //   B20 违约关闭（带着占用析构）不 UAF、不吞回收任务，且与准入关闭可区分。
+//   B21 槽表寿命凭据与存储寿命分离：表析构后凭据必须关闭，即使存储仍被借用钉住。
 //
 // 纯 CPU：不依赖设备。
 // 运行：`TestResourceBorrow`，退出码 0 = 全部通过。
@@ -384,6 +385,38 @@ namespace
         store->TakePendingReleased(pending);
         Check(1 == pending.GetCount() && pending[0] == &payload,
               "B10 推迟释放的载荷必须可被观察者取走（不 UAF、不丢失）");
+    }
+
+    // ── B21：槽表寿命凭据必须与「存储还活着」可区分（rh-p1c-table-lifetime）────
+    //
+    // 控制存储被借用租约持着强引用时，`WeakPtr::lock()` 成功只证明控制块内存有效，
+    // 不证明包裹它的 facade 还在世。遥测曾把前者当后者用，导致在已析构的槽表上取统计。
+    void TestTableLifetimeIsDistinctFromStoreLifetime()
+    {
+        static Payload payload;
+
+        AutoDelete<GeoMap> owner(new GeoMap());
+        InitMap(*owner);
+
+        const GeometryHandle handle = owner->Acquire(&payload);
+        Check(handle.IsValid(), "B21 前置：登记必须成功");
+
+        SharedPtr<GeoMap::Store> store = owner->ShareControlStore();
+        Check(store.valid() && store->IsTableAlive(),
+              "B21 槽表在世时寿命凭据必须为真");
+
+        GeoBorrow borrow(*owner, handle);
+        Check(borrow.IsValid(), "B21 前置：借用可用");
+
+        // 所有者先死，借用后还 —— 这条既有契约正是「存储寿命 > 槽表寿命」的来源。
+        owner = nullptr;
+
+        Check(store.valid(), "B21 借用未归还时控制存储必须仍存活");
+        Check(!store->IsTableAlive(),
+              "B21 槽表析构后寿命凭据必须关闭（存储活着不等于表活着）");
+
+        borrow.Reset();
+        Check(!store->IsTableAlive(), "B21 归还不得让已析构的槽表复活");
     }
 
     // ── B11：独立活目录解析（rh1-authority-access）─────────────────────────
@@ -1005,6 +1038,7 @@ int main()
     TestLeaseOnlyBlocksAndEdgesArePurgeable();
     TestCrossOwnerSurvivalAndRebuild();
     TestBreachCloseIsAttributableAndSafe();
+    TestTableLifetimeIsDistinctFromStoreLifetime();
     TestCloseHandsOutPayloads();
 
     if (g_failed != 0)

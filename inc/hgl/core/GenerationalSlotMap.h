@@ -221,10 +221,25 @@ namespace hgl
 
     public:
 
-        GenerationalSlotMap() = default;
+        /**
+         * 构造即打开「槽表在世」凭据（rh-p1c-table-lifetime）。
+         *
+         * 控制存储被拆成独立 `SharedPtr` 对象后，「存储活着」与「本表活着」是两件事：
+         * 借用租约各持一份强引用，本表析构后存储仍可合法存活到最后一次归还。任何按
+         * 「存储是否可达」做的寿命判断都会把已析构的 facade 当成可用对象，故本表在
+         * 自己的构造/析构里维护这个标志，凭据只在构造与析构之间为真。
+         */
+        GenerationalSlotMap() noexcept
+        {
+            store->OpenTableLifetime();
+        }
 
         ~GenerationalSlotMap()
         {
+            // 第一句必须关闭槽表寿命凭据：此后任何按存储取得的读取租约都会被判无效，
+            // 不会再有线程进入本对象的成员。先于日志/域关闭/计数，也不与任何锁交错。
+            store->EndTableLifetime();
+
             // 带着占用析构 = 违约关闭：必须可归因（本头文件不打日志，只留计数）。
             // 兜底路径只做「槽位逻辑失效 + 关闭域」，绝不触碰设备或分配器，也不替在途
             // 回收任务编造完成结论——任务终态仍由释放上下文按超时/Lost 判定。
@@ -292,6 +307,8 @@ namespace hgl
         Store *GetControlStore() const noexcept { return store; }
 
         /// 共享控制存储强引用（`ResourceBorrow` 用它跨越 owner 生命周期）。
+        /// 共享控制存储所有权。**强引用只延长存储寿命，不延长槽表寿命**；
+        /// 需要「表还在世」的判据请看 `ResourceControlStore::IsTableAlive()`。
         SharedPtr<Store> ShareControlStore() const noexcept { return store; }
 
         bool BindDomain(const uint64 domain_id) noexcept
