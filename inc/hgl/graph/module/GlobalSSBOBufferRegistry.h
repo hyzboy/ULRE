@@ -37,6 +37,26 @@ class GlobalSSBOBufferRegistry;
 class GlobalSSBORowRangeLease;
 
 /**
+ * 内容行（材质数据块等）有界退休的排期余量（rh7-material-data-retire）。
+ *
+ * 口径与 `GeometryRetirement.h` / `MaterialTextureReferencePool.h` 的同名常量一致：
+ * 阈值取「退休时的成功提交序号 + 余量」，回收只在**已证明完成水位**越过该阈值时才放行。
+ * 余量 > 0 是给「提交后隔帧才被引用」的窗口留保险，不是靠帧数猜测静默。
+ */
+constexpr uint64_t MaterialDataRowRetireEpochDelay = 3ull;
+
+/**
+ * 把成功提交序号换算成内容行的有界退休阈值。
+ *
+ * `submit_serial == 0` ⇒ `UINT64_MAX`：没有凭据时**不得**排出一个有限阈值，
+ * 否则行会在仍可能被 GPU 引用时回收。此时退化成永久 pin（关闭期才收），fail-closed。
+ */
+inline uint64_t MaterialDataRowRetireEpoch(const uint64_t submit_serial)
+{
+    return (submit_serial > 0ull) ? (submit_serial + MaterialDataRowRetireEpochDelay) : UINT64_MAX;
+}
+
+/**
  * `GlobalSSBOBufferRegistry::BindModelTemplateGeometry` 的结果（rh7-geometry-retire）。
  *
  * 四态而非 bool：调用方（模板构建）必须能区分「图没绑，顺序不变式仍只是默契」与
@@ -539,6 +559,27 @@ public:
     }
 
     /**
+     * 有界归还连续区间（rh7-material-data-retire）：与 `GlobalSSBORowRangeLease::Release()`
+     * 的永久 pin 分开。
+     *
+     * 有限阈值 ⇒ 整段进延迟回收队列，由 `CollectRetiredRowPools(已证明完成水位)` 放行；
+     * 受理与退休闸门**是否开闸无关**（口径同 `RetireRowRangeByEvidence`）。
+     *
+     * fail-closed：`ready_epoch == 0` 或 `UINT64_MAX` 一律按永久 pin 处理 ——
+     * 阈值 0 会被任何水位线立刻越过，等于「没证明静默就回收」。
+     *
+     * 与 `RetireRowRangeByEvidence` 的区别：后者取逐行触碰记账的最大值，任一行未记账
+     * 就整段退回 pin；本入口由调用方直接给出提交序号换算的阈值，不依赖触碰记账接线。
+     */
+    bool RetireRowRangeBounded(GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t ready_epoch)
+    {
+        const uint64_t epoch = (ready_epoch > 0ull && ready_epoch != UINT64_MAX)
+                                 ? ready_epoch
+                                 : UINT64_MAX;
+        return ReleaseRowRange(type, first, count, epoch);
+    }
+
+    /**
      * 记账入口（R5-b）：登记「本段行在该提交序号仍可能被 GPU 引用」。
      *
      * `serial` 必须是主图形队列**已成功提交**计数
@@ -590,6 +631,36 @@ public:
             return false;
 
         const ActiveRowPool *pool = GetPool(GlobalSSBOType::InstanceCustomDataPool);
+
+        if (!pool || !pool->IsReady())
+            return false;
+
+        if (row >= pool->GetRowCapacity())
+            return false;
+
+        return pool->IsActive(row);
+    }
+
+    /**
+     * 行号此刻是否仍属于该类型的活跃分配（rh7-material-data-retire）。
+     *
+     * 用途：材质数据块的行号会以裸 `uint32` 形式外泄（`surface_data_index`、
+     * `GlobalSSBOBinding.row`、模板表里的 `first + i`）。跨帧再引用前用本入口判一次陈旧，
+     * 避免把已归还、已被他人占用的行号继续当自己的行写/读。
+     *
+     * **局限（须如实说明）**：`ActiveRowPool` 的行号空间没有世代位（底层
+     * `ActiveIDManager` 只有 active/idle 两个集合），因此本入口只能证明「此刻该行是活跃的」，
+     * 不能证明「还是我那一行」——归还后被复用同一行号时无法区分。真正的 ABA 免疫需要世代
+     * 身份，属 `rh7-unpin-gate` / 基础库改动，本节点不冒充已闭环。
+     *
+     * 类型无池、池未就绪、越界、非活跃（含已挂起延迟回收）⇒ false。
+     */
+    bool IsRowLive(GlobalSSBOType type, uint32_t row) const
+    {
+        if (row == ActiveRowPool::InvalidRowID)
+            return false;
+
+        const ActiveRowPool *pool = GetPool(type);
 
         if (!pool || !pool->IsReady())
             return false;
@@ -908,6 +979,36 @@ public:
         registry = nullptr;
         first = ActiveRowPool::InvalidRowID;
         count = 0;
+    }
+
+    /**
+     * 有界退休本段（rh7-material-data-retire），随后清空租约（幂等，清空语义同 `Release()`）。
+     *
+     * 三个归还入口的分工，别混用：
+     * - `Release()`：`ready_epoch = UINT64_MAX` ⇒ 永久 pin，只在关闭期已证明静默时回收；
+     *   析构走它（租约失效不等于 GPU 已静默）。
+     * - `RetireByEvidence()`：阈值取逐行触碰记账，任一行未记账就整段退回 pin。
+     * - 本入口：阈值由调用方按**成功提交序号**换算（见 `MaterialDataRowRetireEpoch`），
+     *   不依赖触碰记账接线，运行期即可排期，回收仍只由有限水位线放行。
+     *
+     * fail-closed：`ready_epoch == 0` 等价于 `Release()` 的 pin 语义（无凭据不排有限阈值）。
+     *
+     * 与 `RetireByEvidence()` 的一处刻意差异：**受理成功才清空租约**。区间校验失败时行仍
+     * 处于活跃状态，若此时丢掉租约就再没人归还它们（永久占用，比 pin 更糟）；保留租约让
+     * 调用方还能退回 `Release()`。返回值 = 整段是否受理排期。
+     */
+    bool RetireBounded(const uint64_t ready_epoch)
+    {
+        if (!registry || first == ActiveRowPool::InvalidRowID || count == 0)
+            return false;
+
+        if (!registry->RetireRowRangeBounded(type, first, count, ready_epoch))
+            return false;
+
+        registry = nullptr;
+        first = ActiveRowPool::InvalidRowID;
+        count = 0;
+        return true;
     }
 
     /**

@@ -3,6 +3,7 @@
 #include <hgl/ecs/support/render/WorldRenderRunner.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/log/Log.h>
 #include <stdlib.h>
 
@@ -173,6 +174,26 @@ namespace hgl::ecs
     uint64_t WorldRenderData::GetProvenCompletedSerial() const
     {
         return environment ? environment->GetProvenCompletedSerial() : 0u;
+    }
+
+    uint32_t WorldRenderData::CollectRetiredSSBORowPools(const uint32_t max_rows)
+    {
+        auto *graphics = GetGraphicsContext();
+        if (!graphics)
+            return 0u;
+
+        // 注意取的是 GlobalSSBO 注册表（内容行池所在），不是纹理配置行池的 SSBOBufferRegistry。
+        auto *registry = graphics->GetGlobalSSBOBufferRegistry();
+        if (!registry)
+            return 0u;
+
+        // 只认已证明完成水位：0 ⇒ 没有凭据，一列都不收；有限水位 ⇒ 只放行阈值更小的行，
+        // `Release()` 的永久 pin（UINT64_MAX）天然落选，仍由关闭期收敛路径处理。
+        const uint64_t watermark = GetProvenCompletedSerial();
+        if (0ull == watermark)
+            return 0u;
+
+        return registry->CollectRetiredRowPools(watermark, max_rows);
     }
 
     CameraComponent *WorldRenderData::GetCamera(const uint32_t slot) const

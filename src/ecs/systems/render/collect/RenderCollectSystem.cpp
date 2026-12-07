@@ -357,6 +357,10 @@ namespace hgl::ecs
         // 不能只靠物化路径上的静默态顺带清扫。
         if (auto *runtime = world->RenderData().RuntimeMaterials())
             runtime->CollectRetiredTextureConfigurations();
+        // rh7-material-data-retire：全局 SSBO 内容行池（材质数据块行等）同样需要每帧驱动的
+        // 回收泵。只认已证明完成水位，因此与退休闸门是否开闸无关，也不会动 `Release()` 的
+        // 永久 pin；不接进 WorldRenderRunner（该处有源码钉禁止在此收割行池）。
+        world->RenderData().CollectRetiredSSBORowPools();
 
         // 本 pass 生效相机的 CameraInfo（离屏 pass = pass 相机，主帧 = 主相机）：
         // 每帧现取，**不缓存指针**——pass 之间相机会换（旧实现把指针缓存在安装期，pass 相机一上场就错）。

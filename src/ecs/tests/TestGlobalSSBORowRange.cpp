@@ -431,6 +431,63 @@ namespace
     }
 
 
+    /**
+     * 有界退休的无设备可执行部分（rh7-material-data-retire）。
+     *
+     * 真机才能观察的「有限阈值行确实被回收」由池层既有测试与本文件的源码契约覆盖；
+     * 这里钉的是最容易做错的两件事：阈值换算必须 fail-closed、被拒时租约不得清空
+     * （清空 = 行永久泄漏，比长期 pin 更难发现）。
+     */
+    bool TestBoundedRetireFailClosed()
+    {
+        // 阈值换算：无凭据（0）退化成永久 pin；有凭据时是「序号 + 余量」且单调。
+        if (MaterialDataRowRetireEpoch(0ull) != UINT64_MAX)
+            return false;
+        if (MaterialDataRowRetireEpochDelay < 2ull)
+            return false;
+        if (MaterialDataRowRetireEpoch(1ull) != 1ull + MaterialDataRowRetireEpochDelay)
+            return false;
+        if (MaterialDataRowRetireEpoch(8ull) <= MaterialDataRowRetireEpoch(7ull))
+            return false;
+
+        // 无效租约：有界退休必须报失败，且幂等（不得把「没有租约」当成退休成功）。
+        GlobalSSBORowRangeLease lease;
+        if (lease.RetireBounded(MaterialDataRowRetireEpoch(5ull)))
+            return false;
+        if (lease.RetireBounded(UINT64_MAX) || lease.IsValid())
+            return false;
+        lease.Release();
+        if (lease.RetireBounded(12ull))
+            return false;
+
+        // 未建池：有限阈值同样整段拒绝（先做原子校验），且不留下 pin/拒绝账。
+        AssetAdmissionGate gate;
+        ActiveRowPool pool;
+
+        gate.CloseAdmissions(false);
+        pool.SetRetireGate(&gate);
+
+        if (!pool.ReleaseRun(0u, 4u, MaterialDataRowRetireEpoch(3ull)))
+        {
+            // 预期路径：池未建 ⇒ 拒绝。拒绝不得伪造在途记录。
+            if (pool.GetPendingReleaseCount() != 0u)
+                return false;
+            if (gate.GetRefusedRetirementCount() != 0u)
+                return false;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (pool.CollectRecyclable(MaterialDataRowRetireEpoch(3ull), nullptr, &gate) != 0u)
+            return false;
+        if (pool.IsActive(0u) || pool.GetPendingReleaseCount() != 0u)
+            return false;
+
+        return true;
+    }
+
     // ── 逐实例自定义数据行（rh5-custom-data）──────────────────────────────
     bool TestCustomDataRowContract()
     {
@@ -712,6 +769,97 @@ namespace
                     "};",
                     "registry->RetireRowRangeByEvidence(type, first, count)");
 
+        // ── rh7-material-data-retire：内容行（材质数据块行）有界退休 ──
+        AnsiString mdb_src;
+        AnsiString wrd_src;
+        AnsiString collect_src;
+
+        if (!ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialDataBlockAsset.cpp"), mdb_src)
+            || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"), wrd_src)
+            || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"), collect_src))
+        {
+            GLogError(u8"TestGlobalSSBORowRange: 无法读取有界退休实现（需在仓库根目录运行）");
+            return false;
+        }
+
+        // 阈值换算：没有凭据（提交序号 0）必须退化成永久 pin，不得排出有限阈值。
+        const bool epoch_fails_closed = SegmentContains(registry_hdr,
+            "inline uint64_t MaterialDataRowRetireEpoch(const uint64_t submit_serial)",
+            "\n}",
+            "(submit_serial > 0ull) ? (submit_serial + MaterialDataRowRetireEpochDelay) : UINT64_MAX");
+        // 有界入口必须把 0 / UINT64_MAX 归一成 UINT64_MAX：epoch 0 在池里是「立刻可收」= UAF。
+        const bool bounded_entry_clamps_epoch = SegmentContains(registry_hdr,
+            "bool RetireRowRangeBounded(GlobalSSBOType type", "\n    }",
+            "ready_epoch != UINT64_MAX")
+            && SegmentContains(registry_hdr,
+            "bool RetireRowRangeBounded(GlobalSSBOType type", "\n    }",
+            "ReleaseRowRange(type, first, count, epoch)");
+        // 租约有界退休：只有整段受理才清空；被拒时保留租约（丢了它 = 行永久泄漏，比 pin 更糟）。
+        const bool bounded_lease_clears_only_on_accept = SegmentContains(registry_hdr,
+            "bool RetireBounded(const uint64_t ready_epoch)", "\n    }",
+            "registry->RetireRowRangeBounded(type, first, count, ready_epoch)")
+            && SegmentContains(registry_hdr,
+            "bool RetireBounded(const uint64_t ready_epoch)", "\n    }",
+            "return true;")
+            && SegmentExcludes(registry_hdr,
+            "bool RetireBounded(const uint64_t ready_epoch)", "\n    }",
+            "ReleaseRowRange(");
+        // 行活性判定必须过 IsReady / 容量 / IsActive 三关（无代际 ⇒ 只回答「当前在册」）。
+        const bool row_live_validates_pool = SegmentContains(registry_hdr,
+            "bool IsRowLive(GlobalSSBOType type, uint32_t row) const", "\n    }",
+            "!pool->IsReady()")
+            && SegmentContains(registry_hdr,
+            "bool IsRowLive(GlobalSSBOType type, uint32_t row) const", "\n    }",
+            "row >= pool->GetRowCapacity()")
+            && SegmentContains(registry_hdr,
+            "bool IsRowLive(GlobalSSBOType type, uint32_t row) const", "\n    }",
+            "pool->IsActive(row)");
+        // 无 serial 的 MarkFailed 必须仍然 pin（与引入本特性之前逐字节等价）。
+        const bool failed_without_credential_still_pins = ContainsToken(mdb_src,
+            "MarkFailed(reason, 0ull);");
+        // 带 serial 的失败：先试有界退休，被拒才退回 Release()（不得反过来丢掉保活）。
+        const bool failed_with_credential_retires_bounded = SegmentContains(mdb_src,
+            "void MaterialDataBlockAsset::MarkFailed(const char *reason, uint64_t submit_serial)",
+            "\n    }",
+            "row_lease.RetireBounded(MaterialDataRowRetireEpoch(submit_serial))")
+            && SegmentContains(mdb_src,
+            "void MaterialDataBlockAsset::MarkFailed(const char *reason, uint64_t submit_serial)",
+            "\n    }",
+            "row_lease.Release();");
+        // 未上传（无租约）时退休是「已完成」，不是错误。
+        const bool retire_rows_without_lease_is_success = SegmentContains(mdb_src,
+            "bool MaterialDataBlockAsset::RetireRows(const uint64_t submit_serial)",
+            "\n    }",
+            "return true;");
+        // 运行期泵只认已证明完成水位；用提交序号 = 拿未完成的帧当凭据。
+        const bool pump_uses_proven_watermark = SegmentContains(wrd_src,
+            "uint32_t WorldRenderData::CollectRetiredSSBORowPools(const uint32_t max_rows)",
+            "\n    }",
+            "GetProvenCompletedSerial()")
+            && SegmentExcludes(wrd_src,
+            "uint32_t WorldRenderData::CollectRetiredSSBORowPools(const uint32_t max_rows)",
+            "\n    }",
+            "GetGraphicsSubmitSerial()")
+            && SegmentContains(wrd_src,
+            "uint32_t WorldRenderData::CollectRetiredSSBORowPools(const uint32_t max_rows)",
+            "\n    }",
+            "CollectRetiredRowPools(watermark, max_rows)");
+        // 水位为 0 时必须一列都不收；取的是 GlobalSSBO 注册表（不是纹理配置行池）。
+        const bool pump_zero_watermark_collects_nothing = SegmentContains(wrd_src,
+            "uint32_t WorldRenderData::CollectRetiredSSBORowPools(const uint32_t max_rows)",
+            "\n    }",
+            "if (0ull == watermark)")
+            && SegmentContains(wrd_src,
+            "uint32_t WorldRenderData::CollectRetiredSSBORowPools(const uint32_t max_rows)",
+            "\n    }",
+            "GetGlobalSSBOBufferRegistry()");
+        // 泵由采集系统每帧驱动，且不进 WorldRenderRunner（该处另有禁止收割行池的源码钉）。
+        const bool pump_driven_by_collect_system = SegmentContains(collect_src,
+            "void RenderCollectSystem::Update(float", "\n    }",
+            "CollectRetiredSSBORowPools()");
+        const bool runner_never_pumps_row_pools = !ContainsToken(runner_src,
+            "CollectRetiredSSBORowPools");
+
         const struct
         {
             bool        ok;
@@ -770,6 +918,17 @@ namespace
             { evidence_run_reuses_release_run, "区间按证据退休必须复用 ReleaseRun 的校验与原子性" },
             { registry_forwards_evidence, "注册表必须把记账与按证据退休原样转发给行池" },
             { lease_dtor_stays_plain_release, "租约析构仍走 Release()，按证据退休只能是显式选择" },
+            { epoch_fails_closed, "内容行退休阈值：无提交凭据必须换算成永久 pin" },
+            { bounded_entry_clamps_epoch, "有界退休入口必须把 0/UINT64_MAX 归一成永久 pin" },
+            { bounded_lease_clears_only_on_accept, "租约有界退休：被拒不得清空租约（清空=行永久泄漏）" },
+            { row_live_validates_pool, "IsRowLive 必须过 IsReady/容量/IsActive 三关" },
+            { failed_without_credential_still_pins, "无 serial 的 MarkFailed 必须保持 pin（行为不变）" },
+            { failed_with_credential_retires_bounded, "带 serial 的 MarkFailed：有界退休失败才退回 Release()" },
+            { retire_rows_without_lease_is_success, "无租约时 RetireRows 必须视为已完成" },
+            { pump_uses_proven_watermark, "行池泵只能用已证明完成水位，不得用提交序号" },
+            { pump_zero_watermark_collects_nothing, "水位为 0 不得回收任何行，且必须取 GlobalSSBO 注册表" },
+            { pump_driven_by_collect_system, "行池泵必须由采集系统每帧驱动" },
+            { runner_never_pumps_row_pools, "WorldRenderRunner 不得驱动行池泵（收割入口保持单点）" },
         };
 
         constexpr uint32 kCount = sizeof(kChecks) / sizeof(kChecks[0]);
@@ -797,6 +956,7 @@ int main()
     Check(TestBinaryViewRejectsBadRowBytes(), "坏行距/截断行区必须拒绝");
     Check(TestInvalidLeaseIsFailClosed(), "无效租约 fail-closed 且 Release 幂等");
     Check(TestRetirePinFailClosed(), "退休 pin：无池时 fail-closed，不开回收后门");
+    Check(TestBoundedRetireFailClosed(), "有界退休：阈值 fail-closed 且被拒时租约不丢");
     Check(TestRowTouchFailClosed(), "行触碰记账：无池/未知序号一律拒绝，只答「未知」");
     Check(TestSourceContracts(), "分配策略源码契约");
     Check(TestCustomDataRowContract(), "自定义数据行：哨兵/可用性/发布校验契约");

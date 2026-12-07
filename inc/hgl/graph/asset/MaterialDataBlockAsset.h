@@ -162,6 +162,15 @@ namespace hgl::graph::mtl
         void MarkFailed(const char *reason);
 
         /**
+         * 校验失败 / 解析失败并**有界退休**已占的行：⇒ `Failed`（rh7-material-data-retire）
+         *
+         * 默认重载把行 pin 到关闭期（`ready_epoch = UINT64_MAX`）。手里有主图形队列成功
+         * 提交计数的调用方用本重载，让行在「已证明完成」水位越过后由回收泵放行。
+         * `submit_serial == 0` ⇒ 无凭据 ⇒ 与默认重载同行为（fail-closed）。
+         */
+        void MarkFailed(const char *reason, uint64_t submit_serial);
+
+        /**
          * 落到全局池上：申请整段连续行 → 整段拷贝 → 整段标脏，成功后持有租约。
          *
          * @param registry 全局 SSBO 注册表；**为空即失败**（未绑图形设备时的正常路径），
@@ -169,6 +178,21 @@ namespace hgl::graph::mtl
          * @return 已上传（含重复调用）为 `true`
          */
         bool Upload(GlobalSSBOBufferRegistry *registry);
+
+        /**
+         * 有界退休本块当前持有的行：交出 GPU 层，授权层与内容层不动（可再次 `Upload()`）。
+         *
+         * `~MaterialDataBlockAsset` 只能走 `Release()`（永久 pin），因为「资产析构」不等于
+         * 「GPU 已静默」。运行期主动放弃一块材质数据（重载、淘汰、世界关闭前收敛）必须
+         * 显式给出提交凭据，行才会按有限阈值回收。
+         *
+         * @param submit_serial 主图形队列成功提交计数（`WorldRenderData::GetGraphicsSubmitSerial`），
+         *                      禁止传帧计数。0 ⇒ 无凭据 ⇒ 退化成永久 pin（fail-closed）。
+         * @return 未上传视为成功；否则返回整段是否受理排期（拒绝时租约仍在，可重试或 `Release`）。
+         *
+         * 受理后 `IsUploaded()` 恒为假，`GetFirstRow()` 等行信息失效。
+         */
+        bool RetireRows(uint64_t submit_serial);
     };//class MaterialDataBlockAsset
 }//namespace hgl::graph::mtl
 

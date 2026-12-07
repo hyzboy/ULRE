@@ -142,6 +142,31 @@ namespace hgl::ecs
         uint64_t GetProvenCompletedSerial() const;
         const void *GetWorldIdentity() const { return world_identity; }
 
+        /**
+         * 每帧有界收割全局 SSBO 内容行池的延迟退休（rh7-material-data-retire）。
+         *
+         * 覆盖 `GlobalSSBOBufferRegistry` 域内的**全部**内容行池（材质数据块行，以及模板/几何
+         * 走注册表域排期的有限 pin），不区分调用方；因此不只是材质数据的泵，命名按域取。
+         *
+         * 只认 `GetProvenCompletedSerial()`（已证明完成水位），不认帧计数、不认提交序号：
+         * - 水位为 0 ⇒ 没有任何回收凭据，一列都不收（fail-closed）；
+         * - 有限阈值永远 `< UINT64_MAX`，因此 `Release()` 留下的永久 pin 行**不会**被本泵回收
+         *   （那是关闭期已证明静默 + 退休闸门的职责，见 `GraphicsContext` 的收敛路径）；
+         * - 本泵与闸门是否开闸无关，这正是有界退休能在运行期真正回收的原因。
+         *
+         * 归属 ecs 层：退休时钟只在 `WorldRenderData` 可得；由 `RenderCollectSystem::Update`
+         * 每帧驱动，口径同 `MaterialRuntimeTable::CollectRetiredTextureConfigurations`。
+         * 不接进 `WorldRenderRunner`（该处有源码钉禁止收割行池）。
+         *
+         * @param max_rows 单帧回收行数上限，防一帧内大量归还造成抖动；默认不限。
+         * @return 本帧实际回收（转为可复用）的行数；无注册表/无池时为 0。
+         */
+        uint32_t CollectRetiredSSBORowPools(uint32_t max_rows = UINT32_MAX);
+
+        // owner 域限制：注册表域排期的行以 `retire_gate` 为 owner（见 `ActiveRowPool` 的
+        // PendingRelease.owner），只有同 owner 的收割能放行。以世界身份为 owner 排期的行
+        // （模板域 `RetireModelTemplate`）由 `ModelTemplateMaterialTable` 自己收，本泵不收。
+
         // ── 相机管理 ──
         CameraInfoStorage *CameraRows() { return camera_info_storage.get(); }
         const CameraInfoStorage *CameraRows() const { return camera_info_storage.get(); }

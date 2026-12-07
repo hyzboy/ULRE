@@ -63,6 +63,11 @@ namespace hgl::graph::mtl
 
     void MaterialDataBlockAsset::MarkFailed(const char *reason)
     {
+        MarkFailed(reason, 0ull);
+    }
+
+    void MaterialDataBlockAsset::MarkFailed(const char *reason, uint64_t submit_serial)
+    {
         state = MaterialDataBlockAssetState::Failed;
 
         if (reason && reason[0])
@@ -71,7 +76,28 @@ namespace hgl::graph::mtl
             failure_reason.Clear();
 
         // 失败即放弃已占的行：留下半截区间比失败本身更难查。
-        row_lease.Release();
+        // 无凭据（serial=0）时阈值退化成 UINT64_MAX，与旧的 Release() 完全等价；
+        // 带凭据时整段转为有界退休，运行期即可回收（rh7-material-data-retire）。
+        if (!row_lease.IsValid())
+            return;
+
+        if (!row_lease.RetireBounded(MaterialDataRowRetireEpoch(submit_serial)))
+            row_lease.Release();
+    }
+
+    bool MaterialDataBlockAsset::RetireRows(const uint64_t submit_serial)
+    {
+        // 未上传 ⇒ 没有 GPU 层可退休，不是错误。
+        if (!row_lease.IsValid())
+            return true;
+
+        if (row_lease.RetireBounded(MaterialDataRowRetireEpoch(submit_serial)))
+            return true;
+
+        // 区间校验不过（重复归还等）：保留租约，交回的只是「没排上」。
+        GLogError(u8"[MaterialDataBlockAsset] 行有界退休被拒: %s rows=%u first=%u",
+                  asset_name.c_str(), row_lease.GetRowCount(), row_lease.GetFirstRow());
+        return false;
     }
 
     bool MaterialDataBlockAsset::Upload(GlobalSSBOBufferRegistry *registry)
