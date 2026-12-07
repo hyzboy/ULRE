@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include<hgl/vk/VKBindlessSlotAllocator.h>
+#include<hgl/vk/VKBindlessHandleOwnership.h>
 
 #include <vulkan/vulkan.h>
 #include <hgl/common/RenderOptions.h>
@@ -75,6 +76,9 @@ namespace hgl::graph
         // 纹理 → tex_handle（1-based）去重映射
         hgl::UnorderedMap<uint64_t, uint32_t> tex_cache_;
         BindlessSlotAllocator slot_allocator_{kMax};
+        // 句柄归属唯一化（rh5-material-runtime）：重注册顶替旧主人后，旧主人销毁
+        // 不得再退休这个在飞句柄（防占位纹理销毁引发 ABA 采错图）。
+        BindlessHandleOwnership handle_ownership_{kMax};
         uint64_t frame_serial_=0;
 
         // 统一注册机制：samplers_[i] = 预设 i 的 VkSampler 句柄。

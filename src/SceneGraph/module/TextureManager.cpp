@@ -605,7 +605,15 @@ void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)
         {
             if (bindless_mgr && task->bindless_handle > 0 && task->target_texture)
             {
-                bindless_mgr->UpdateTextureHandle(task->bindless_handle, task->target_texture);
+                // 槽位已因占位纹理销毁而退休/回收 ⇒ 回写被拒绝：目标纹理按
+                // Discarded 同宽限路径销毁，绝不静默丢弃（否则纹理常驻却永不注册）。
+                if (!bindless_mgr->UpdateTextureHandle(task->bindless_handle, task->target_texture))
+                {
+                    GLogWarning(u8"TextureManager: 上传完成但 bindless 句柄 %u 已失效，目标纹理改走销毁宽限",
+                                task->bindless_handle);
+                    Destory(task->target_texture);
+                    task->target_texture = nullptr;
+                }
             }
         }
         else if (task->state == UploadTaskState::Discarded)

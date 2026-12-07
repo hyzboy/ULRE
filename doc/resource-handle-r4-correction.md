@@ -4108,3 +4108,82 @@ if (!template_handle.IsValid())
 | 账本 | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$` | 1/1 通过 |
 
 > 协议实现受 `ULRE_ENABLE_DEBUG_BRIDGE` 门控，协议测试只在 `build-bridge` 存在。
+
+---
+
+## 67. rh5-material-runtime：bindless 句柄归属唯一化，材质行池现状钉死
+
+### 67.1 缺口
+
+复现链（交接文档 `doc/resource-handle-handoff.md` 的 ABA 场景）：占位纹理 P 注册进
+bindless 槽 S，真实纹理 T 经上传完成回调 `UpdateTextureHandle(S, T)` 顶替进同一槽。
+此后 **P 的销毁仍可退休该槽并让在飞帧采到错误图**：`NotifyTextureDestroyed` 只按指针
+反查槽，不校验「槽当前归属谁」。等价地，`UnregisterTexture(T_prev)` 的宽限路径可能把
+已被顶替的句柄再次改写。占位→真实的交接没有唯一的归属登记，属句柄语义缺口而非槽位
+分配缺口（槽位状态机已由 §57 收紧）。
+
+行池侧（`MaterialRuntimeTable`）另有一处现状未钉死：行号回收后 `Get(旧行号)` 在复用
+发生时**静默指向新行**（`Get`/`GetMutable` 只查 `alive`，不校验世代），与 §30 头文件
+「ABA 免疫依赖调用方核对世代」的约定互为表里——需要测试把「免疫不是自动的」钉住，
+防止未来有人未经调用方评估就把 `Get` 改成拒绝陈旧 ID。
+
+### 67.2 改动
+
+新增 `inc/hgl/vk/VKBindlessHandleOwnership.h`：`BindlessHandleOwnership` 类，
+`handle → 主人纹理指针` 的归属表（容量钳制 ≥1、越界/0 句柄 fail-safe、`SetOwner`
+返回 displaced 旧主、`ClearOwner` 仅在主人与之一致时清除、`IsOwner` 判归属、`Clear`
+整表复位；内部 `hgl::ValueArray`，无 STL）。
+
+`inc/hgl/vk/VKBindlessTextureManager.h` / `src/Vulkan/VKBindlessTextureManager.cpp`
+四处接线：
+
+| 位置 | 语义 |
+|---|---|
+| `UpdateTextureHandle` | `SetOwner` 记录归属并返回被顶替旧主；旧主若已从槽反查表摘除则同步处置，防双主 |
+| `UpdateTextureHandle` 入口 | 槽状态守卫：非活跃/已退休槽拒绝改写（`:411-413`） |
+| `NotifyTextureDestroyed` | 仅当 `IsOwner(handle, texture)` 才允许退休该槽（`:510-511`）——主缺陷封堵点 |
+| `UnregisterTexture` | `IsOwner` 守卫（`:527`）+ 清主（`:530`）；`Destroy` 时整表 `Clear`（`:382`） |
+
+`src/SceneGraph/module/TextureManager.cpp`：上传完成回调里 `UpdateTextureHandle`
+返回值不再忽略——失败时 `GLogWarning` + `Destory(task->target_texture)` 并置空，
+与 Discarded 宽限路径对齐，句柄失效时目标纹理不静默常驻。
+
+`MaterialRuntimeTable.cpp` 本轮**零改动**（行池语义为既有契约，只做测试钉死）。
+
+### 67.3 决议与边界声明（本节点不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 「占位先毁 + 槽已复用给 T2」的残留 ABA | `rh7-material-runtime-retire` | `GpuUploadTask` 无占位纹理 id 字段，`bindless_handle` 是裸 `uint32` 由调用方透传；任务完成时无法区分「句柄仍指向占位」还是「已复用给新纹理」。封堵需要在上传链路透传代际/身份，属上传-退休对接面，与 rh7 的 GPU 复用证据链一起做 |
+| 行池 `Get` 增加世代校验 | 不做 | 现状即契约：免疫靠调用方核对 `GetGeneration`（§30 注释）。钉死测试见 Test 8 |
+| `Intern` 超预算拒绝后的调用方降级 | `rh7-material-runtime-retire` | §55 口径不变 |
+| 退休序列与 `GetGraphicsSubmitSerial` 的真机验证 | `rh7-*` | headless 下 `RetireRowTextureConfiguration` 为 no-op，只能钉 no-op 路径（Test 9） |
+
+### 67.4 验收用例
+
+`TestBindlessHandleOwnership.cpp`（新建，CMCore-only，ctest LABELS
+`ecs;resource_handle;bindless`）：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| BH-1 | 归属表基本语义：首绑 displaced=0、幂等重绑、清主返回旧主、`unique_id==0` 哨兵 |
+| BH-2 | 复现场景封堵：占位→真实重注册后，占位指针不再是 Owner（占位销毁无法再退休该槽） |
+| BH-3 | 边界：handle=0/越界 fail-safe、`handle==capacity` 合法、`Clear`、容量 0 自愈为 1 |
+| BH-4 | 十条源契约：VK 管理器四处接线与 TextureManager 失败路径的精确锚点（防静默回退） |
+
+`TestMaterialRuntimeTable.cpp` 追加：
+
+| 用例 | 钉住的语义 |
+|---|---|
+| Test 8 | 行号复用后陈旧 ID 经 `Get` 静默指向新行（现状契约）；复用行无上一代残留（refcount/owned/key 全部重置换）；键索引随新行重建 |
+| Test 9 | 无渲染上下文/无效配置下 `RetireRowTextureConfiguration` 是安全 no-op（两阶段退休的前提），不改世代/refcount/存活 |
+
+### 67.5 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 归属单测 | `.\build\out\Windows_64_Debug\TestBindlessHandleOwnership.exe` | EXIT=0（BH-1..BH-4 全过）；Release ctest passed；build-bridge 构建+运行 passed |
+| 行池回归 | `.\build\out\Windows_64_Debug\TestMaterialRuntimeTable.exe` | EXIT=0（Test 1..9 全过）；Release ctest passed；build-bridge 构建+运行 passed |
+| 政策门禁 | ulre-policy-guard 扫描新头/新测试 | 无 STL 字符串、无危险 C 字符串 API |
+| Debug 全量构建+全量 ctest | `cmake --build build --config Debug` + `ctest -C Debug` | 构建仅 src-evaluate LNK1104 sndfile.lib（环境噪音，vcpkg 无 libsndfile，前节点同样失败）；全量 ctest 失败集 5 项全部属历史无关集合（BidirectionalMapStress 超时、CSM/ModelTemplate/MultiMaterial NotRun、GPUModelChessboard Failed），无本节点引入回归 |
+| Release 全量构建+定向 ctest | `cmake --build build --config Release` + `ctest -C Release -R 双新测试` | 构建同上唯一 sndfile 噪音，ULRE.Vulkan.lib/ULRE.SceneGraph.lib/双新测试 exe 全部重建；定向 ctest 100% passed（Rh5 全部验证 2026-12-07） |

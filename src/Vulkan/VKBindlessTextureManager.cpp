@@ -379,6 +379,7 @@ void BindlessTextureManager::Destroy()
     attr_                  = nullptr;
     use_descriptor_buffer_ = false;
     tex_cache_.Clear();
+    handle_ownership_.Clear();
 }
 
 uint32_t BindlessTextureManager::AllocateHandle(Texture *placeholder_tex)
@@ -404,6 +405,15 @@ bool BindlessTextureManager::UpdateTextureHandle(uint32_t tex_handle, Texture *t
 {
     if (!tex || !IsValid() || tex_handle == 0 || tex_handle > slot_allocator_.GetHighWaterMark())
         return false;
+
+    // 只允许向「在分配或使用中」的槽写描述符：已退休（Retiring）或已回收（Empty）
+    // 的句柄不得被上传完成路径静默回写（fail-closed，防向复用中的槽重绑）。
+    const BindlessSlotAllocator::State slot_state = slot_allocator_.GetState(tex_handle);
+    if (slot_state != BindlessSlotAllocator::State::Reserved
+     && slot_state != BindlessSlotAllocator::State::Live)
+    {
+        return false;
+    }
 
     // Cubemap 纹理写 binding=2(textureCube[])，其余写 binding=0(texture2DArray[])
     const VkImageView cube_view = tex->GetBindlessCubeView();
@@ -435,6 +445,11 @@ bool BindlessTextureManager::UpdateTextureHandle(uint32_t tex_handle, Texture *t
         return false;
     }
 
+    // 句柄归属唯一化：重注册顶替旧主人时摘掉旧主人的正向映射，
+    // 使旧纹理（如占位纹理）销毁时查不到该句柄、无法退休在飞句柄（ABA 根因）。
+    const uint64_t displaced = handle_ownership_.SetOwner(tex_handle, tex->GetUniqueID());
+    if (displaced != 0)
+        tex_cache_.DeleteByKey(displaced);
     tex_cache_.Add(tex->GetUniqueID(), tex_handle);
 
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
@@ -491,6 +506,9 @@ uint32_t BindlessTextureManager::RegisterTexture(Texture *tex)
 
 void BindlessTextureManager::NotifyTextureDestroyed(uint64_t unique_id)
 {
+    const uint32_t *handle = tex_cache_.GetValuePointer(unique_id);
+    if (handle && handle_ownership_.IsOwner(*handle, unique_id))
+        handle_ownership_.SetOwner(*handle, 0);
     tex_cache_.DeleteByKey(unique_id);
 }
 
@@ -505,6 +523,11 @@ void BindlessTextureManager::UnregisterTexture(uint64_t unique_id,uint64_t curre
     if(tex_handle==0)
         return;
 
+    // 非当前主人 ⇒ 该句柄已被重注册顶替给别的纹理：只清自己的映射，不退休。
+    if(!handle_ownership_.IsOwner(tex_handle,unique_id))
+        return;
+
+    handle_ownership_.SetOwner(tex_handle,0);
     slot_allocator_.Retire(tex_handle,current_frame);
     frame_serial_=current_frame;
 }

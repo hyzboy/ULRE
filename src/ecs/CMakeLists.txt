@@ -575,6 +575,10 @@ endfunction()
 if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
 add_ulre_unit_test(TestBindlessSlotAllocator tests/TestBindlessSlotAllocator.cpp)
 
+# rh5-material-runtime：bindless 句柄归属唯一化（占位→真实重注册不得让旧主人退休在飞句柄）。
+# 归属类纯 CPU 可测；manager 接线以源码契约钉死。
+add_ulre_unit_test(TestBindlessHandleOwnership tests/TestBindlessHandleOwnership.cpp)
+
 # 统一代际句柄基建（P1-3）：ResourceHandle / GenerationalSlotMap 的失效语义。
 # 纯 CPU，只依赖 CMCore（ValueArray + CoreType）与日志。
 add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
@@ -1992,6 +1996,15 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBindlessSlotAllocator
+        PROPERTIES LABELS "ecs;resource_handle;bindless" TIMEOUT 60)
+
+    # rh5-material-runtime：句柄归属表行为 + manager/上传完成路径源码契约
+    add_test(
+        NAME TestBindlessHandleOwnership
+        COMMAND TestBindlessHandleOwnership
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBindlessHandleOwnership
         PROPERTIES LABELS "ecs;resource_handle;bindless" TIMEOUT 60)
 
     # rh4-batches-keys：批键管线身份 + 批计划重放校验（行为 + 源码契约）

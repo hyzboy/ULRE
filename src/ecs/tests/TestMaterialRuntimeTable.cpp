@@ -516,6 +516,108 @@ int main(int argc, char **argv)
         GLogInfo(u8"Test 7 Passed: Clear 复位行/索引/slot/告警闩（行号与世代从头开始）。");
     }
 
+    // ─────────────────────────────────────────────────────────────
+    // Test 8: 复用行的行身份现状（钉死：Get 不校验世代 ⇒ 陈旧 ID 静默指向新行）
+    //         Test3 已钉世代 +2 与死行约定；这里钉的是"内容换主"的另一半，
+    //         防止未来在未评估全部调用方的情况下改成"Get 拒绝陈旧句柄"。
+    // ─────────────────────────────────────────────────────────────
+    {
+        table.Clear();
+
+        const MaterialRuntimeKey key_a{81, 82, 83};
+        const MaterialRuntimeKey key_b{91, 92, 93};
+
+        const MaterialRuntimeRowID row = table.Intern(key_a);
+        if (row == INVALID_MATERIAL_RUNTIME_ROW_ID)
+        {
+            GLogError(u8"Test 8 Failed: 前置 Intern(key_a) 被拒");
+            return 17;
+        }
+
+        if (!table.Release(row))
+        {
+            GLogError(u8"Test 8 Failed: 前置 Release 未回收 refcount=1 的行");
+            return 17;
+        }
+
+        // 新键再登记：空闲表 pop_back 必命中刚回收的同一行号
+        const MaterialRuntimeRowID reused = table.Intern(key_b);
+        if (reused != row)
+        {
+            GLogError(u8"Test 8 Failed: 预期复用行号 %u，实得 %u", row, reused);
+            return 17;
+        }
+
+        // 陈旧 ID（与 new ID 同值，语义上是"上一代句柄"）经 Get 仍可用且指向新键
+        const MaterialRuntimeRow *r = table.Get(row);
+        if (!r || !(r->key == key_b))
+        {
+            GLogError(u8"Test 8 Failed: 复用后 Get(旧行号) 必须能取到新内容行（现状钉死）");
+            return 17;
+        }
+
+        // 复用行不得残留上一代状态：refcount 归 1（Intern 自身）、非自有、键已换
+        if (r->refcount != 1 || r->owned)
+        {
+            GLogError(u8"Test 8 Failed: 复用行残留上一代状态（refcount %u owned %d）",
+                      r->refcount, r->owned ? 1 : 0);
+            return 17;
+        }
+
+        // 键索引随新行重建：同键再 Intern 命中本行而非新建
+        if (table.Intern(key_b) != row || table.GetRefCount(row) != 2)
+        {
+            GLogError(u8"Test 8 Failed: 复用行的键索引未重建（refcount %u）",
+                      table.GetRefCount(row));
+            return 17;
+        }
+
+        GLogInfo(u8"Test 8 Passed: 复用行号 %u 静默换主（Get 无世代校验为现状契约），行状态无残留。", row);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Test 9: 配置退休在 headless（无世界 / 配置无效）下的 no-op 路径
+    //         GPU 侧退休口径 = serial + MaterialTextureConfigurationRetireEpochDelay，
+    //         但两阶段（先退休配置、后回收行）在无渲染上下文时必须安全跳过。
+    // ─────────────────────────────────────────────────────────────
+    {
+        table.Clear();
+
+        const MaterialRuntimeRowID row = table.Intern(MaterialRuntimeKey{71, 72, 73});
+        MaterialRuntimeRow *r = table.GetMutable(row);
+        if (!r)
+        {
+            GLogError(u8"Test 9 Failed: 前置 Intern 后行不可取");
+            return 18;
+        }
+
+        if (r->material_texture_configuration.IsValid())
+        {
+            GLogError(u8"Test 9 Failed: 新行的纹理配置应为无效（未物化）");
+            return 18;
+        }
+
+        const uint32_t generation_before = table.GetGeneration(row);
+        const uint32_t refcount_before = table.GetRefCount(row);
+
+        // 无效配置 + 无世界 ⇒ 必须整体 no-op：不崩溃、不改世代/引用、不回收行
+        table.RetireRowTextureConfiguration(*r);
+
+        if (r->material_texture_configuration.IsValid()
+         || table.Get(row) == nullptr
+         || table.GetGeneration(row) != generation_before
+         || table.GetRefCount(row) != refcount_before)
+        {
+            GLogError(u8"Test 9 Failed: no-op 路径改动了行状态（世代 %u→%u refcount %u→%u）",
+                      generation_before, table.GetGeneration(row),
+                      refcount_before, table.GetRefCount(row));
+            return 18;
+        }
+
+        table.Clear();
+        GLogInfo(u8"Test 9 Passed: 无渲染上下文/无效配置的退休是安全 no-op（两阶段退休前提）。");
+    }
+
     GLogInfo(u8"=== All MaterialRuntimeTable tests passed successfully! ===");
     return 0;
 }
