@@ -1,4 +1,5 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/ssbo/InstanceCustomData.h>
@@ -83,6 +84,13 @@ namespace
     }
     static_assert(GlobalSSBOConfigTableValid(),
         "kGlobalSSBOConfigs 必须逐项覆盖 GlobalSSBOType（表序 = 枚举序、row_bytes/capacity 非零）");
+
+    // rh7-geometry-retire：模板→几何出边的原因标签。
+    //
+    // 它参与 `Register` 的幂等键 (dependent, dependency, reason)，因此字面量一旦改动，
+    // 同一次运行内已登记的边就再也摘不掉（摘边走 `RemoveAllAsDependent` 按 dependent
+    // 整体摘，不受影响；但任何按 reason 精确移除的用法会失配）。稳定字符串，勿改。
+    constexpr const char kModelTemplateGeometryReason[] = "template.geometry";
 }
 
 GRAPH_MODULE_CONSTRUCT(GlobalSSBOBufferRegistry)
@@ -99,6 +107,12 @@ GlobalSSBOBufferRegistry::~GlobalSSBOBufferRegistry()
 {
     // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
     GetResourceTelemetryLedger().Unpublish(this);
+
+    // rh7-geometry-retire：域即将关闭 ⇒ 旧句柄此后不再存活，依赖图的关闭普查会把它们
+    // 当作「身份已死的依赖者」而拒关（`Close` 在仍有边时被拒）。这里逐个在世模板身份
+    // 摘边，保证本注册表消失后图上不残留幽灵出边。必须在 `CloseDomain` 之前 ——
+    // 关域之后 `FindHandle` 拿不到可核对的身份。
+    RemoveAllModelTemplateGeometryEdges();
 
     // R1：注册表消失后，旧 ModelTemplateHandle 必须确定地解析失败。
     model_template_slots.CloseDomain();
@@ -125,6 +139,10 @@ void GlobalSSBOBufferRegistry::Release()
 {
     // 遥测：池拆完后模板行槽表不再有真实内容，发布者必须先注销（幂等）。
     GetResourceTelemetryLedger().Unpublish(this);
+
+    // rh7-geometry-retire：与析构同源 —— 行号即将随池 Reset 一起消失，先把在世模板身份
+    // 登记的全部出边摘净，否则旧句柄会在「行已没了」之后继续 pin 住几何（假 blocker）。
+    RemoveAllModelTemplateGeometryEdges();
 
     // 池即将拆除：模板行句柄必须整体失效（此后再解析一律 0，消费方 fail-closed）。
     model_template_slots.InvalidateAll();
@@ -180,6 +198,71 @@ void GlobalSSBOBufferRegistry::Release()
     // 池已 Reset，旧行号失去意义 ⇒ 这是「注册表被重建」的唯一可靠信号，
     // 让 R4-d 的防悬空校验能报错而不是静默空操作。
     instance_generation = NextInstanceGeneration();
+}
+
+// ---- 模板 → 几何 依赖边（rh7-geometry-retire / R5-c3 图强制）----
+
+ModelTemplateGeometryBind GlobalSSBOBufferRegistry::BindModelTemplateGeometry(
+    uint32_t template_id, const hgl::GeometryHandle &geometry_handle)
+{
+    // 判定顺序即优先级：先问「这套机制在不在场」，再问「哪一端缺身份」，最后才是真拒绝。
+    // 未绑定依赖图时必须先返回 Unavailable —— 早期启动阶段 / 未接入图的路径（含全部
+    // 离屏台架）不得因为一条本来就不存在的边而被判成失败。
+    if (dependency_graph == nullptr)
+        return ModelTemplateGeometryBind::Unavailable;
+
+    // 几何没有注册表身份 = 同步手工来源（gizmo / sprite / 天空盒那类裸 Geometry）。
+    // 这类几何不经 GeometryAssetRegistry 退休，也就没有「模板先注销、几何后退休」的
+    // 顺序问题，无需登记；不得把它当错误，否则会把既有可用路径改坏。
+    if (!geometry_handle.IsValid())
+        return ModelTemplateGeometryBind::NoIdentity;
+
+    // 行号非法 / 已归还 / 已换代 ⇒ 模板身份本身不存在，边无处挂靠。
+    // 这是调用方的错误（它声称刚建好了模板），必须让调用方回滚模板而不是静默放过。
+    const ModelTemplateHandle handle = GetModelTemplateHandle(template_id);
+    if (!handle.IsValid())
+        return ModelTemplateGeometryBind::Rejected;
+
+    // 幂等：同三元组已存在时 Register 复用既有边并返回成功（重复构建同一模板不会叠加）。
+    // 跨 kind/domain 登记是常态（模板域依赖几何域），PolicyCompatible 明确放行。
+    if (!dependency_graph->Add(ResourceRef::Of(handle), ResourceRef::Of(geometry_handle),
+                               kModelTemplateGeometryReason))
+    {
+        return ModelTemplateGeometryBind::Rejected;
+    }
+
+    return ModelTemplateGeometryBind::Bound;
+}
+
+void GlobalSSBOBufferRegistry::RemoveModelTemplateGeometryEdges(const ModelTemplateHandle &handle)
+{
+    if (dependency_graph == nullptr || !handle.IsValid())
+        return;
+
+    uint32 stale_leases = 0u;
+    const int removed = dependency_graph->RemoveAllAsDependent(ResourceRef::Of(handle), &stale_leases);
+
+    // 手动登记的边只能由本处摘除，摘不掉就是图与槽表失去同步（模板早于图消失）。
+    // 租约残留说明还有字段借用引用这条边 —— 那是借用者未在模板注销前归还，属真实缺陷。
+    if (stale_leases != 0u)
+    {
+        GLogWarning("[GlobalSSBOBufferRegistry] 模板注销时 %d 条依赖边仍有未归还租约（row=%u）",
+                    removed, ResolveModelTemplateID(handle));
+    }
+}
+
+void GlobalSSBOBufferRegistry::RemoveAllModelTemplateGeometryEdges()
+{
+    if (dependency_graph == nullptr)
+        return;
+
+    // TakeAllAlive 只读扫描（仅把在世槽载荷追加进 out，不改 alive 位、不摘载荷），
+    // 因此可安全地跑在 CloseDomain / InvalidateAll 之前。
+    ValueArray<ModelTemplateSlot *> alive;
+    model_template_slots.TakeAllAlive(alive);
+
+    for (int i = 0; i < alive.GetCount(); ++i)
+        RemoveModelTemplateGeometryEdges(model_template_slots.FindHandle(alive[i]));
 }
 
 bool GlobalSSBOBufferRegistry::InitializeHostBackedForTest(uint32_t part_reserve_rows)

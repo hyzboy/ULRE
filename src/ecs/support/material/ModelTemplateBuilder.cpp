@@ -75,6 +75,8 @@ namespace hgl::ecs
                 }
                 ModelTemplatePartInput part;
                 part.geometry = asset.GetGeometry();
+                // rh7-geometry-retire：资产来源的部件一定带几何身份，据此登记模板→几何边。
+                part.geometry_handle = asset.GetGeometryHandle();
                 part.primitive_type = asset.GetPrimitiveType();
                 part.local_matrix = node.worldMatrix;
                 part.local_bounds.Clear();
@@ -397,6 +399,39 @@ namespace hgl::ecs
             return kInvalidModelTemplateID;
         }
 
+        // rh7-geometry-retire（R5-c3 图强制）：模板行已把 geometry_id 烘进 VRAM，
+        // 从这里起模板就是几何的直接依赖者 —— 几何退休普查（BeginRetire 的 PrepareSet）
+        // 必须因这条边而 BlockedByDependents，顺序不变式不再靠调用方自觉。
+        //
+        // 逐部件登记：同一几何被多个部件引用时三元组 (dependent, dependency, reason) 相同，
+        // Register 复用同一条边，无需去重。geometry_handle 无效 = 手工构造的同步来源
+        // （不经资产表退休），跳过，行为与接入前逐字一致。
+        // 只有 Rejected 是错误（图已绑、模板句柄有效却登记失败）：整体回滚，
+        // 回滚经 InvalidateModelTemplateIdentity 自动摘掉此前已登记成功的边，对称干净。
+        // Unavailable / NoIdentity 静默放过（未接图或测试环境，与既有裸指针路径同源）。
+        for (uint32_t p = 0u; p < part_count; ++p)
+        {
+            if (!parts[p].geometry_handle.IsValid())
+                continue;
+
+            switch (registry->BindModelTemplateGeometry(template_id, parts[p].geometry_handle))
+            {
+                case graph::ModelTemplateGeometryBind::Rejected:
+                    GLogError(u8"[BuildMultiMaterialModelTemplate] 模板→几何依赖边登记失败: template=%u part=%u",
+                              template_id, p);
+                    if (!DestroyMultiMaterialModelTemplate(registry, context, template_id,
+                                                           registry->GetModelTemplateHandle(template_id)))
+                    {
+                        GLogError(u8"[BuildMultiMaterialModelTemplate] 依赖边失败的模板回滚未完成: template=%u",
+                                  template_id);
+                    }
+                    return kInvalidModelTemplateID;
+
+                default:
+                    break;
+            }
+        }
+
         if (status)
             *status = ModelTemplateBuildStatus::Ready;
         return template_id;
@@ -568,7 +603,40 @@ namespace hgl::ecs
 
         auto asset_desc = desc;
         asset_desc.primitive_type = asset->GetPrimitiveType();
-        return BuildSinglePrimitiveModelTemplate(registry, context, asset->GetGeometry(), asset_desc);
+
+        // rh7-geometry-retire（R5-c3 图强制）：这是全仓**唯一**能同时拿到两端身份的入口
+        // —— 裸 Geometry* 重载拿不到 GeometryAsset 反向指针，几何行号也无法反推句柄。
+        // 句柄必须在构建前先抄一份：构建过程本身不改动资产，但把「取身份」和「用身份」
+        // 放在同一处，避免出现构建后资产已被退休的窗口。
+        const hgl::GeometryHandle geometry_handle = asset->GetGeometryHandle();
+
+        const uint32_t template_id =
+            BuildSinglePrimitiveModelTemplate(registry, context, asset->GetGeometry(), asset_desc);
+        if (template_id == graph::ssbo::kInvalidModelTemplateID || !registry)
+            return template_id;
+
+        switch (registry->BindModelTemplateGeometry(template_id, geometry_handle))
+        {
+            case graph::ModelTemplateGeometryBind::Bound:
+            case graph::ModelTemplateGeometryBind::Unavailable:   // 未接入依赖图 ⇒ 维持接入前行为
+            case graph::ModelTemplateGeometryBind::NoIdentity:    // 同步手工来源，不经资产表退休
+                return template_id;
+
+            case graph::ModelTemplateGeometryBind::Rejected:
+                break;
+        }
+
+        // 依赖图在场却登记失败：此时模板引用着一条无法被退休流程看见的几何行，
+        // 顺序不变式既不成立也无法事后补。宁可让本次构建失败（调用方按「无模板」处理），
+        // 也不能留下一个不受保护的模板。
+        GLogError(u8"[BuildSinglePrimitiveModelTemplate] template.geometry 依赖边登记失败，回滚模板 row=%u",
+                  template_id);
+        if (!DestroyMultiMaterialModelTemplate(registry, context, template_id,
+                                              registry->GetModelTemplateHandle(template_id)))
+        {
+            GLogError(u8"[BuildSinglePrimitiveModelTemplate] 回滚失败，模板 row=%u 仍驻留", template_id);
+        }
+        return graph::ssbo::kInvalidModelTemplateID;
     }
 
     bool DestroyMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,

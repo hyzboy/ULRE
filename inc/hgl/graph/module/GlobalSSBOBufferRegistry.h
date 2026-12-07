@@ -11,6 +11,7 @@
 #include <hgl/graph/ubo/GlobalAddresses.h>
 #include <hgl/mtl/MaterialDataBlock.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/type/ValueArray.h>
@@ -22,6 +23,11 @@
 #include <hgl/graph/CameraInfo.h>
 #include <hgl/common/RenderOptions.h>
 
+namespace hgl
+{
+    class ResourceDependencyGraph;
+}//namespace hgl
+
 namespace hgl::graph
 {
 
@@ -29,6 +35,21 @@ class DeviceBuffer;
 class IGPUBuffer;
 class GlobalSSBOBufferRegistry;
 class GlobalSSBORowRangeLease;
+
+/**
+ * `GlobalSSBOBufferRegistry::BindModelTemplateGeometry` 的结果（rh7-geometry-retire）。
+ *
+ * 四态而非 bool：调用方（模板构建）必须能区分「图没绑，顺序不变式仍只是默契」与
+ * 「图在场但这条边登记被否决」—— 后者意味着模板会在无保护的情况下长期引用几何行，
+ * 必须回滚模板；前者必须保持旧行为，不得把早期启动阶段/未接入图的路径变成错误。
+ */
+enum class ModelTemplateGeometryBind : uint8_t
+{
+    Bound,        ///< 边已登记（同三元组已存在时复用，同样算成功）
+    Unavailable,  ///< 未绑定依赖图 ⇒ 不登记，行为与接入前逐字一致
+    NoIdentity,   ///< 几何无注册表身份（同步手工来源）⇒ 不经资产表退休，无需边
+    Rejected,     ///< 图在场但登记被否决（端点已死 / 策略不符 / 容量不足）⇒ 调用方须回滚
+};
 
 /**
  * GlobalSSBODataAccessor —— 全局 SSBO 行的 RAII 访问器。
@@ -178,6 +199,20 @@ private:
     /// 分配与释放点，本文件不再出现裸 `new`/`delete`）。
     ManagedArray<ModelTemplateSlot>                         model_template_slot_store;
 
+    /// 依赖图（rh7-geometry-retire）：与 `GeometryAssetRegistry` / `PrimitiveAssetRegistry`
+    /// 是**同一张图**（`GraphicsContext::resource_dependency_graph_`），由上下文在创建本
+    /// 注册表后绑定。模板行把 `geometry_id` 烘进 VRAM，而构建过程不持有几何的强引用，
+    /// 因此「模板先注销、几何后退休」原先只是调用顺序上的默契（见 ModelTemplateManager.h
+    /// R5-c3）；绑定后它变成图事实：模板在世期间几何退休普查恒 `BlockedByDependents`。
+    /// 为 nullptr ⇒ 完全不触碰依赖图，行为与接入前逐字一致。
+    ResourceDependencyGraph *dependency_graph = nullptr;
+
+    /// 摘掉某个模板身份登记的全部出边（定义在 .cpp：需要依赖图的完整类型）。
+    void RemoveModelTemplateGeometryEdges(const ModelTemplateHandle &handle);
+
+    /// 摘净全部在世模板身份的出边（拆池/析构前的关闭普查兜底）。
+    void RemoveAllModelTemplateGeometryEdges();
+
     GlobalSSBOBufferRegistry(GraphicsContext *);
     ~GlobalSSBOBufferRegistry();
 
@@ -198,6 +233,13 @@ private:
 
         if (!handle.IsValid())
             return;
+
+        // rh7-geometry-retire（R5-c3 图强制）：模板身份失效的**唯一**收口处顺手摘掉
+        // 本模板登记的全部出边（`template.geometry`）。摘边必须排在 `Release` 之前 ——
+        // 依赖图按 dependent 身份定位边，且「模板不再存活」与「不再 pin 住几何」必须
+        // 是同一个瞬间的事实，否则几何会在身份已死之后仍被一条幽灵边长期 pin 住。
+        // 未绑定依赖图时该调用是空操作，行为与接入前逐字一致。
+        RemoveModelTemplateGeometryEdges(handle);
 
         if (ModelTemplateSlot *slot = model_template_slots.Release(handle))
             model_template_slot_store.Remove(slot);
@@ -421,6 +463,27 @@ public:
         const auto *pool = GetPool(type);
         return pool ? pool->IsActive(id) : false;
     }
+
+    // ---- 模板 → 几何 依赖边（rh7-geometry-retire / R5-c3 图强制）----
+
+    /// 绑定依赖图，口径与 `GeometryAssetRegistry::SetDependencyGraph` /
+    /// `PrimitiveAssetRegistry::SetDependencyGraph` 一致：由 `GraphicsContext` 在创建
+    /// 本注册表之后立刻绑定那张进程内唯一的图。**必须在构建任何模板之前绑定**，
+    /// 已建成的模板不会被补登记（与图元表的约定同源）。传 nullptr = 解绑。
+    void SetDependencyGraph(ResourceDependencyGraph *graph) { dependency_graph = graph; }
+
+    /// 当前绑定的依赖图（未绑定返回 nullptr）。
+    ResourceDependencyGraph *GetDependencyGraph() const { return dependency_graph; }
+
+    /// 登记「模板 → 几何」出边（reason = `"template.geometry"`，见 .cpp 的字面量）。
+    ///
+    /// 幂等键是 (dependent, dependency, reason) 三元组，同一模板重复绑定同一几何不会
+    /// 产生第二条边；同一几何被多个模板共享则是多条边（每个模板各自 pin 一次）。
+    /// 摘边不需要调用方负责：`InvalidateModelTemplateIdentity` 是模板身份失效的单点，
+    /// 在那里按 dependent 身份整体摘出，覆盖 `ReleaseID` / `RetireModelTemplateDeferred`
+    /// 两条归还路径与所有回滚分支。
+    ModelTemplateGeometryBind BindModelTemplateGeometry(uint32_t template_id,
+                                                        const hgl::GeometryHandle &geometry_handle);
 
     // ---- 模型模板行的代际身份（P2-3）----
 

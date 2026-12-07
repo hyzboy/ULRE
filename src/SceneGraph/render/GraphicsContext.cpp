@@ -299,6 +299,12 @@ namespace hgl::graph
         geometry_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);
         primitive_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);
 
+        // rh7-geometry-retire（R5-c3 图强制）：同一张图也绑给 SSBO 注册表。模板行把
+        // geometry_id 烘进 VRAM 却不持几何强引用，原先「模板先注销、几何后退休」只是
+        // 调用顺序上的默契；绑定后模板在世期间几何退休普查恒被依赖图挡下。
+        // 必须紧跟上面两行 —— 晚绑会让那段时间构建的模板漏登记出边（同 rh4-pc-3 口径）。
+        global_ssbo_registry->SetDependencyGraph(&resource_dependency_graph_);
+
         // 图元资产绑定表：几何来自上面的句柄表，配方来自本上下文的配方注册器。
         primitive_asset_registry_.SetSources(&geometry_asset_registry_,
                                              &material_recipe_registry_);

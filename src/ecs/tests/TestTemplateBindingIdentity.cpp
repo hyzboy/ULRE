@@ -16,7 +16,10 @@
 //   TB-3 契约：表头暴露身份/判据/陈旧计数；命中缺身份 fail-closed、登记核对调用方身份、
 //            不得按行号补身份、所有权不跨代际、缓存核身份、Clear 检查退休返回值；
 //   TB-4 行为：真实 host-backed 注册表退休 → 复用，绑定判据（FindBinding 所用）fail-closed；
-//   TB-5 契约：构建/实例/收集调用点携带权威身份，销毁用原始句柄守卫防 ABA 误杀。
+//   TB-5 契约：构建/实例/收集调用点携带权威身份，销毁用原始句柄守卫防 ABA 误杀；
+//            模板→几何依赖边在绑定发布成功之后登记（rh7-geometry-retire）；
+//   TB-9 行为：模板身份在世即 pin 住几何（退休普查 BlockedByDependents），身份失效
+//            同点摘边、Release() 兜底摘净，未接图/身份无效分别降级为 Unavailable/NoIdentity。
 //
 // 运行：`TestTemplateBindingIdentity`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
@@ -24,6 +27,9 @@
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
@@ -326,6 +332,19 @@ namespace
         const int unregister = IndexOf(builder_impl, "return table->UnregisterBinding(template_id)");
         Check(binding_lookup >= 0 && binding_lookup < retire && retire < unregister,
               "TB-5 注销判定必须在退休失效身份之前，实际注销必须在受理之后");
+
+        // rh7-geometry-retire（R5-c3 图强制）：两条多材质入口都必须把几何身份带到
+        // 发布之后登记成依赖边 —— 边必须在 RegisterBinding 成功之后登记，否则构建中途
+        // 失败会留下无人回收的出边（回滚路径不经过身份失效收口）。
+        Check(Contains(builder_impl, "part.geometry_handle = asset.GetGeometryHandle()"),
+              "TB-5 content 入口必须填充部件的几何代际身份");
+        Check(Contains(instance_impl, "part.geometry_handle = asset ? asset->GetGeometryHandle() : hgl::GeometryHandle()"),
+              "TB-5 装配入口必须填充部件的几何代际身份");
+        const int binding_publish = IndexOf(builder_impl, "if (!mat_table->RegisterBinding(binding))");
+        const int geometry_bind = IndexOf(builder_impl,
+                                         "registry->BindModelTemplateGeometry(template_id, parts[p].geometry_handle)");
+        Check(binding_publish >= 0 && geometry_bind > binding_publish,
+              "TB-5 模板→几何依赖边必须在绑定发布成功之后登记");
     }
 
     void TestDestroyUnregistersBinding()
@@ -549,6 +568,126 @@ namespace
         registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, third);
         registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, reused);
     }
+
+    // ── TB-9 行为：模板 → 几何 依赖边（rh7-geometry-retire / R5-c3 图强制）──
+    //
+    // R5-c3 原是一条顺序约定：调用方必须「先注销模板、再放手几何」，因为模板行把
+    // `geometry_id` 烘进 VRAM 而构建过程不持有几何强引用。本用例把它升级为图事实：
+    // 只要模板身份在世，几何退休普查（`BeginRetire` 的 `PrepareSet`）必须被拒；
+    // 模板身份一旦失效，边必须同点消失（否则几何被幽灵边永久 pin 住）。
+    void TestTemplateGeometryEdge()
+    {
+        g_phase = 9;
+
+        struct GeoPayload
+        {
+            uint32_t tag = 0;
+            ~GeoPayload() {}
+        };
+
+        // 声明顺序即销毁顺序的反面：图必须活得比注册表模块久（与生产中
+        // `GraphicsContext::resource_dependency_graph_` 晚于模块销毁同源），
+        // 否则注册表析构里的摘边会踩已析构的图。
+        ResourceDependencyGraph dep_graph;
+        ResourceUnloadAdmission admission(dep_graph);
+        GeoPayload geometry_payload;
+        GenerationalSlotMap<GeometryAssetTag, GeoPayload> geometries;
+        graph::GraphModuleManager mgr;
+        graph::GraphModuleManager unbound_mgr;
+
+        geometries.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        const GeometryHandle geometry_handle = geometries.Acquire(&geometry_payload);
+        const ResourceRef geometry_ref = ResourceRef::Of(geometry_handle);
+        if (!Check(geometry_handle.IsValid(), "TB-9 几何身份夹具"))
+            return;
+
+        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        if (!Check(registry && registry->InitializeHostBackedForTest(), "TB-9 注册表初始化"))
+            return;
+        registry->SetDependencyGraph(&dep_graph);
+        Check(registry->GetDependencyGraph() == &dep_graph, "TB-9 图绑定必须可读回");
+
+        auto *unbound = unbound_mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        if (!Check(unbound && unbound->InitializeHostBackedForTest(), "TB-9 未接图注册表初始化"))
+            return;
+
+        UnloadAdmission decision;
+
+        // 未绑定依赖图 ⇒ Unavailable，且绝不产生边（行为与接入前逐字一致）。
+        const uint32_t probe = unbound->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        Check(graph::ModelTemplateGeometryBind::Unavailable
+                  == unbound->BindModelTemplateGeometry(probe, geometry_handle),
+              "TB-9 未绑定依赖图必须返回 Unavailable");
+        Check(dep_graph.GetStats().edge_count == 0, "TB-9 Unavailable 不得产生依赖边");
+
+        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+
+        // fail-closed 判定顺序：图 → 几何身份 → 模板身份。
+        Check(graph::ModelTemplateGeometryBind::NoIdentity
+                  == registry->BindModelTemplateGeometry(tid, GeometryHandle()),
+              "TB-9 无效几何句柄必须是 NoIdentity（跳过登记，不是错误）");
+        Check(graph::ModelTemplateGeometryBind::Rejected
+                  == registry->BindModelTemplateGeometry(0u, geometry_handle),
+              "TB-9 无效模板行必须是 Rejected");
+        Check(dep_graph.GetStats().edge_count == 0, "TB-9 失败判定不得产生依赖边");
+
+        Check(graph::ModelTemplateGeometryBind::Bound
+                  == registry->BindModelTemplateGeometry(tid, geometry_handle),
+              "TB-9 两端身份有效且已接图时必须 Bound");
+        Check(dep_graph.GetStats().edge_count == 1, "TB-9 成功登记必须留下一条出边");
+        Check(1u == admission.Prepare(geometry_ref, decision)
+           && UnloadAdmission::BlockedByDependents == decision,
+              "TB-9 模板在世期间几何退休普查必须 BlockedByDependents");
+
+        // 同一几何被多个部件共享：三元组相同 ⇒ 幂等复用同一条边。
+        Check(graph::ModelTemplateGeometryBind::Bound
+                  == registry->BindModelTemplateGeometry(tid, geometry_handle),
+              "TB-9 同模板重复绑定同一几何必须幂等");
+        Check(dep_graph.GetStats().edge_count == 1, "TB-9 幂等绑定不得产生第二条边");
+
+        // 不同模板共享同一几何：各自一条边，摘掉一条仍被另一条 pin 住。
+        const uint32_t other = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        Check(graph::ModelTemplateGeometryBind::Bound
+                  == registry->BindModelTemplateGeometry(other, geometry_handle),
+              "TB-9 第二个模板必须能各自 pin 同一几何");
+        Check(dep_graph.GetStats().edge_count == 2, "TB-9 不同 dependent 必须是独立的边");
+
+        // 摘边的唯一收口是「模板身份失效」：闸门放开后归还行号即失效身份。
+        registry->SetGPURetireOpen(true);
+        if (!Check(registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, other),
+                   "TB-9 前置：第二个模板行必须能归还"))
+            return;
+        Check(dep_graph.GetStats().edge_count == 1,
+              "TB-9 模板身份失效必须同点摘掉它的全部出边");
+        Check(1u == admission.Prepare(geometry_ref, decision)
+           && UnloadAdmission::BlockedByDependents == decision,
+              "TB-9 另一个模板在世时几何仍必须阻塞");
+
+        Check(registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, tid),
+              "TB-9 前置：模板行必须能归还");
+        Check(dep_graph.GetStats().edge_count == 0, "TB-9 最后一个依赖者消失后不得残留边");
+        Check(0u == admission.Prepare(geometry_ref, decision)
+           && UnloadAdmission::Allowed == decision,
+              "TB-9 模板注销后几何必须转为可退休（R5-c3 由图强制）");
+
+        // 关闭兜底：整表释放必须摘净在世边，否则设备关闭普查会被自己的出边拒掉。
+        const uint32_t third = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        Check(graph::ModelTemplateGeometryBind::Bound
+                  == registry->BindModelTemplateGeometry(third, geometry_handle),
+              "TB-9 前置：关闭兜底需要一条在世边");
+        registry->Release();
+        Check(dep_graph.GetStats().edge_count == 0, "TB-9 Release() 必须摘净全部出边");
+        Check(0u == admission.Prepare(geometry_ref, decision)
+           && UnloadAdmission::Allowed == decision,
+              "TB-9 注册表释放后不得残留 pin 住几何的出边");
+
+        // 解绑后回到「完全不触碰图」的形态（GraphModuleManager 析构里的摘边须为空操作）。
+        registry->SetDependencyGraph(nullptr);
+        Check(nullptr == registry->GetDependencyGraph(), "TB-9 允许显式解绑");
+
+        geometries.Release(geometry_handle);
+    }
 }
 
 int main(int argc, char **argv)
@@ -623,6 +762,7 @@ int main(int argc, char **argv)
     TestDestroyUnregistersBinding();
     TestClearRetirementIdentityAndRetry();
     TestSinglePrimitiveCacheReplacement();
+    TestTemplateGeometryEdge();
 
     if (g_failed > 0)
     {

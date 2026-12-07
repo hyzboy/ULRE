@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/CoreType.h>
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/graph/asset/ModelAsset.h>
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
@@ -59,6 +60,14 @@ namespace hgl::ecs
     struct ModelTemplatePartInput
     {
         graph::Geometry *geometry = nullptr;
+        /**
+         * @brief `geometry` 的注册表代际身份（rh7-geometry-retire / R5-c3 图强制）。
+         *
+         * 模板行把 `geometry_id` 烘进 VRAM 却只持有裸指针，因此模板在世期间几何不得退休。
+         * 本字段有效时，构建成功后据此登记 `模板 → 几何` 依赖边；无效 = 同步手工来源
+         * （不经资产表退休），跳过登记，行为与接入前逐字一致。留空不影响任何既有路径。
+         */
+        hgl::GeometryHandle geometry_handle;
         hgl::math::Matrix4f local_matrix{1.0f};
         hgl::math::AABB local_bounds;
         MultiMaterialPartInput material;

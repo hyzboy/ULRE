@@ -1122,11 +1122,15 @@ namespace
     void TestTemplateOutlivesGeometryOrdering()
     {
         AnsiString instance_src, builder_src, manager_src, material_src;
+        AnsiString reg_hdr, reg_src, ctx_src;
 
         if(!ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"),instance_src)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),builder_src)
            || !ReadSource(OS_TEXT("src/SceneGraph/asset/ModelTemplateManager.cpp"),manager_src)
-           || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"),material_src))
+           || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"),material_src)
+           || !ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
+           || !ReadSource(OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),reg_src)
+           || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"R5-c3 相关源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1159,6 +1163,42 @@ namespace
         // ⑤ 部件行写入点必须能从几何句柄拿到行号（有界退休后行号会被复用，写入点不得缓存旧值）。
         Check(ContainsToken(builder_src,"row.geometry_id = info.geometry_id;"),
               "模板构建按几何当前行号写部件行");
+
+        // ⑥ rh7-geometry-retire：R5-c3 从「调用顺序默契」升级为「依赖图事实」。
+        //    图必须绑到 SSBO 注册表，且紧跟另两张表的绑定 —— 晚绑会让那段时间构建的
+        //    模板漏登记出边，几何在模板在世时就能被退休掉（正是本节点要堵的洞）。
+        Check(ContainsToken(ctx_src,"global_ssbo_registry->SetDependencyGraph(&resource_dependency_graph_);"),
+              "SSBO 注册表必须接入同一张跨域依赖图");
+        Check(OrderedBefore(ctx_src,"primitive_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);",
+                            "global_ssbo_registry->SetDependencyGraph(&resource_dependency_graph_);"),
+              "注册表的图绑定必须紧跟另两张表（中间不得插入构建模板的代码）");
+
+        // ⑦ 两条多材质入口都要在发布成功之后登记出边（发布前失败的回滚不经过身份收口）。
+        Check(ContainsToken(builder_src,"BindModelTemplateGeometry(template_id, geometry_handle)"),
+              "单图元入口必须登记 模板→几何 出边");
+        Check(ContainsToken(builder_src,"BindModelTemplateGeometry(template_id, parts[p].geometry_handle)"),
+              "多材质入口必须逐部件登记 模板→几何 出边");
+        Check(OrderedBefore(builder_src,"if (!mat_table->RegisterBinding(binding))",
+                            "BindModelTemplateGeometry(template_id, parts[p].geometry_handle)"),
+              "出边登记必须排在绑定发布成功之后");
+
+        // ⑧ 摘边只有两个时机，且都必须排在「身份/域还活着」的那一刻之前：
+        //    a) 单点失效 `InvalidateModelTemplateIdentity` 内，先摘边后 Release ——
+        //       否则依赖图按 dependent 身份已查不到边，几何被幽灵边永久 pin 住；
+        //    b) 拆池/析构兜底，先摘净后 CloseDomain/InvalidateAll —— 关域之后身份不可核对。
+        Check(OrderedBefore(reg_hdr,"RemoveModelTemplateGeometryEdges(handle);",
+                            "model_template_slots.Release(handle)"),
+              "模板身份失效必须先摘出边再归还槽位（同点成立）");
+        Check(OrderedBefore(reg_src,"RemoveAllModelTemplateGeometryEdges();",
+                            "model_template_slots.CloseDomain();"),
+              "析构兜底必须在关域之前摘净出边");
+        Check(ContainsToken(reg_src,"dependency_graph->RemoveAllAsDependent(ResourceRef::Of(handle), &stale_leases)"),
+              "摘边必须按 dependent 身份整体摘（覆盖 ReleaseID 与延迟退休两条归还路径）");
+
+        // ⑨ 原因字面量参与 `Register` 的幂等键：改掉它不会编译失败，只会让边的去重
+        //    与按 reason 精确移除的用法失配，因此必须钉住。
+        Check(ContainsToken(reg_src,"kModelTemplateGeometryReason[] = \"template.geometry\";"),
+              "模板→几何出边的 reason 字面量必须稳定");
     }
 
     void TestRetirementGateSourceContract()

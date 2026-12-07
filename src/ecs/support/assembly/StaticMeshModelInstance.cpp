@@ -340,6 +340,8 @@ namespace hgl::ecs
 
                 ModelTemplatePartInput part;
                 part.geometry = geometry;
+                // rh7-geometry-retire：资产来源部件带上几何身份，供构建成功后登记模板→几何边。
+                part.geometry_handle = asset ? asset->GetGeometryHandle() : hgl::GeometryHandle();
                 part.primitive_type = asset->GetPrimitiveType();
                 part.local_matrix = node.worldMatrix;
                 if (node.boundsValid)
