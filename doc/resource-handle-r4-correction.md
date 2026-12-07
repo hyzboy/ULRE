@@ -4347,3 +4347,4 @@ GPU 在飞退役，故环等待表恒空，`PumpEnqueued` 无需（也不得）�
 | buffer 回归 | `ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$` | 1/1 通过（CG 32 钉 + BO-13） |
 | 真机回归 | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$` | 1/1 通过（PL8 真机管线段，语义不变） |
 | 政策门禁 | ulre-policy-guard 扫描改动文件 | 无禁用 std::string、无禁用日志 |
+| 四配置矩阵 | `run-evidence-matrix.ps1 -Dirs build,build-bridge -Configs Debug,Release`（顺序执行） | 16/16 通过、FAIL=0 WARN=0；`ShaderProgramManager.h` 改动经 build-bridge Debug+Release 双配置验证，证据门禁 RESULT: PASS（首轮 bridge-Debug 因 `ULRE.Vulkan.lib` 增量产物 LNK1235 损坏，删除重链后全绿） |

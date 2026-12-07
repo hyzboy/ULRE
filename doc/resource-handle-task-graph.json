@@ -845,6 +845,7 @@
     {
       "id": "rh7-compute-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-compute-pipeline",
