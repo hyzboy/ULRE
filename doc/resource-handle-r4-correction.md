@@ -4269,3 +4269,4 @@ bindless 槽 S，真实纹理 T 经上传完成回调 `UpdateTextureHandle(S, T)
 | buffer 回归 | `ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$` | 1/1 通过（CG 32 钉 + BO-13，共享环头未破） |
 | 真机回归 | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$` | 1/1 通过（PL8 真机管线段，ReleasePipeline/DrainDeferredPipelines 语义不变） |
 | 政策门禁 | ulre-policy-guard 扫描改动生产文件 | 无禁用日志、无手写哈希 |
+| 四配置矩阵 | `run-evidence-matrix.ps1 -Dirs build,build-bridge -Configs Debug,Release`（顺序执行） | 12/12 通过、FAIL=0 WARN=0；公共头改动经 build-bridge Debug+Release 双配置验证（含 6 条 bridge 测试证据），证据门禁 RESULT: PASS |

@@ -835,6 +835,7 @@
     {
       "id": "rh7-graphics-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-graphics-pipeline",

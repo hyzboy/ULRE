@@ -1,0 +1,180 @@
+{
+  "task": "rh7-graphics-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "0dd9ddd0e423f999089acac22102b1845747cdd3",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json",
+      "commit": "cd956f295fa71f85c78acfed0b2fc299bc89a795"
+    },
+    {
+      "id": "rh4-graphics-pipeline",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-graphics-pipeline.json"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "17b624ec39ea767b7dc582aed6ee0a245abcc0c2"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "RP-10 源码契约 10 钉与行为 10a/10b 在 TestRenderPassOwnership 全绿（build/build-bridge × Debug/Release）",
+      "evidence": "ctest -R ^TestRenderPassOwnership$ 四配置 exit=0 passed=true",
+      "status": "met"
+    },
+    {
+      "item": "PumpEnqueued 只泵本环已入队记录，不调 AssociateDeferredReleases，不吞 CPU 推迟载荷（行为 10b：orphan_kept==0、B 载荷仍可被 TakePendingReleased 取回）",
+      "evidence": "TestRenderPassOwnership RP-10 行为 10b；ResourceRetirementRing.h PumpEnqueued 段",
+      "status": "met"
+    },
+    {
+      "item": "RetirePipeline 对 CPU 借用中的句柄借用即拒（BorrowCountOf>0 返回 false），不产生环推迟载荷",
+      "evidence": "TestRenderPassOwnership RP-10 契约钉 + VKRenderPass.cpp RetirePipeline 段",
+      "status": "met"
+    },
+    {
+      "item": "既有 ReleasePipeline/DrainDeferredPipelines/CreatePipelineForProgram/析构语义一字未改，RP-1…RP-9 与 PL8 真机段回归不破",
+      "evidence": "TestRenderPassOwnership 既有钉 + TestResourceTelemetryProductionLifetime PL8 段 exit=0",
+      "status": "met"
+    },
+    {
+      "item": "TestBufferHandleLifecycle CG 32 项与 buffer 退役环回归全绿（四配置）",
+      "evidence": "ctest -R ^TestBufferHandleLifecycle$ 四配置 exit=0 passed=true",
+      "status": "met"
+    },
+    {
+      "item": "公共头 ResourceRetirementRing.h/VKRenderPass.h 改动经 build-bridge Debug+Release 双配置构建与测试验证",
+      "evidence": "矩阵 build-bridge-Debug/Release 建全目标 exit=0 + 三测试 passed=true",
+      "status": "met"
+    },
+    {
+      "item": "policy-guard 字符串/C字符串/日志/哈希四类扫描 0 命中",
+      "evidence": "ulre-policy-guard 四类 scan 0 命中（前段实测）",
+      "status": "met"
+    },
+    {
+      "item": "文档 §68 诚实声明无生产调用者、CpuOnly 域语义债、关闭前排空、不触 ResourceKey 红线",
+      "evidence": "doc/resource-handle-r4-correction.md §68.5 边界声明表",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/ResourceRetirementRing.h",
+    "inc/hgl/vk/VKRenderPass.h",
+    "src/Vulkan/VKRenderPass.cpp",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "deliverables": [
+    "inc/hgl/vk/ResourceRetirementRing.h",
+    "inc/hgl/vk/VKRenderPass.h",
+    "src/Vulkan/VKRenderPass.cpp",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-r4-correction.md §68"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRenderPassOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T01:43:47",
+    "notes": "build/build-bridge × Debug/Release 矩阵于提交 0dd9ddd0e 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": "rh7-graphics-retire 为 RenderPass 管线新增 GPU 在飞保活退役环（附加式路线 B''）。环新增 PumpEnqueued：只调 retirement->Pump 销毁本环已入队记录，绝不调 AssociateDeferredReleases——后者会吞下整个 pending_released 存储并对无匹配 waiting 项的载荷只 ++orphan_kept 后 continue，造成 CPU 推迟载荷永久泄漏；若 DrainDeferredPipelines 先跑又会无完成证明地 delete GPU 在飞载荷导致 UAF。PumpEnqueued 使双向收割冲突不可达。RetirePipeline 借用即拒（BorrowCountOf>0 返回 false）是非对称保护：环永不产生 pending_released，但即便调 ring.Pump 也会吞 ReleasePipeline 载荷，故必须绕开 AssociateDeferredReleases。域 policy 保持 CpuOnly（环 cpu_only=false ⇒ RetireCpuOnly 首行即拒，CpuOnly 域不授予免票据捷径，无 UAF）；改 DeviceBound 需 context_id/device_generation，属额外范围，记为语义债。RetireIBO/RetireVAB/RetireDeviceBuffer 全仓零生产调用者，本节点同属『造机制不接线』既有范式，生产接线归 rh7-pass-retire（token 须从提交路径传出，DeviceQueue 无取最后 token getter）。ReleasePipeline/DrainDeferredPipelines/CreatePipelineForProgram/析构体一字未改，PL8 真机段全程无提交故不能给 ReleasePipeline 加 token 门禁。不触 ResourceKey/用途集合键面/VKCommandBuffer 登记接口等大基建红线。证据矩阵因 run-evidence-matrix.ps1 -Parallel 模式对多词 -Device 值未加引号（AMD Radeon RX 6700 XT 被拆 token）而改用顺序执行规避，四配置 12 测试全绿。前置链：rh2-retirement-pump 与 rh6-coverage-gate 用 commit 捷径（主题以任务 id 开头）规避深度守卫；rh4-graphics-pipeline 提交主题为 feat(...) 前缀不匹配捷径，走证据递归路径（其子链均已 commit 捷径化，深度<=3）。"
+}
