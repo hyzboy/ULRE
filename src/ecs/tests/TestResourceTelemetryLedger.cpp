@@ -1035,6 +1035,28 @@ namespace
         Check(2 <= ledger.GetRefreshablePublisherCount(),
               "SS 两个发布者都必须参与重读");
     }
+
+    // C4（rh-p2-c4）：写侧重入守卫。Debug 下验证守卫确实检出并拦截嵌套写，
+    // 且不误伤正常单线程写侧；Release 下守卫为空操作，无可验证项。
+    void TestWriteReentryGuard()
+    {
+#ifdef _DEBUG
+        ResourceTelemetryLedger ledger;
+        Check(ledger.DebugProbeWriteReentry(),
+              "C4 写侧重入守卫必须检出并拦截嵌套写（边界契约第 1 条）");
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload a;
+        geo.Acquire(&a);
+        ledger.Publish(geo);
+        Check(1 == ledger.GetPublisherCount(), "C4 守卫不得误伤正常单线程 Publish");
+        ledger.RefreshAll();
+        Check(1u == ledger.Get(ResourceKind::Geometry).live, "C4 守卫不得误伤正常 RefreshAll");
+        ledger.Unpublish(&geo);
+        Check(0 == ledger.GetPublisherCount(), "C4 守卫不得误伤正常 Unpublish");
+#endif
+    }
 }//namespace
 
 int main()
@@ -1062,6 +1084,7 @@ int main()
     TestSnapshotHealthFields();
     TestConcurrentSnapshotRead();
     TestSnapshotRefreshesEveryPublisher();
+    TestWriteReentryGuard();
 
     if (g_failed != 0)
     {

@@ -27,6 +27,10 @@
  *    账本锁内，但槽表本身的并发修改它管不了 —— 第 3 条的租约只保证「重读不会解引用已
  *    释放的表」，它把内存安全与线程安全分开：租约治悬垂，不治数据竞争。若将来要把某个
  *    发布者的重读挪离属主线程，必须同时给该槽表配自己的同步，而不是依赖账本锁。
+ *    Debug 下另设写侧重入守卫（rh-p2-c4）：Publish/Unpublish/RefreshAll 入口在加锁前
+ *    以原子 exchange 检出「写侧进行中再次进入写侧」，致命报错并放弃本次写以避免非递归
+ *    锁死锁。CMCore 无公开当前线程身份原语，故守卫只能检出重入/并发这一可观测违反，
+ *    无法判定调用线程是否属主（无跨线程归属检测）；同线程归属仍由本契约约束。Release 为空。
  * 2. 读侧任意线程：`GetSnapshot` / `Get` / `GetPublisherCount` / `HasStaleResolve`
  *    只读，可从 `DebugBridge` 服务线程调用；一次快照的行与顶层合计取自**同一次加锁**，
  *    因此协议响应内部自洽（不会出现「行加起来不等于合计」）。
@@ -49,7 +53,9 @@
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/log/Log.h>
 #include <hgl/sync/Mutex.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 
@@ -229,6 +235,36 @@ namespace hgl
 
         /// 调试线程（`GetSnapshot`/`Get`）与主线程（Publish/Unpublish/RefreshAll）的串行化。
         mutable hgl::Mutex lock;
+
+#ifdef _DEBUG
+        // 写侧重入守卫（rh-p2-c4，边界契约第 1 条）。非递归 mutex 下同线程重入会死锁；
+        // 守卫在加锁前用原子 exchange 检出重入/并发写，致命报错并放弃本次写。仅 Debug。
+        hgl::atom_bool write_in_progress{false};
+        uint64 write_reentrancy_detected = 0;
+
+        struct WriteReentrancyGuard
+        {
+            hgl::atom_bool &flag;
+            uint64 &detected;
+            bool engaged;
+
+            WriteReentrancyGuard(hgl::atom_bool &f, uint64 &d)
+                : flag(f), detected(d), engaged(!f.exchange(true))
+            {
+                if (!engaged)
+                {
+                    ++detected;
+                    GLogFatal(u8"ResourceTelemetryLedger 写侧重入/并发：违反单线程写侧契约（边界契约第 1 条）");
+                }
+            }
+
+            ~WriteReentrancyGuard()
+            {
+                if (engaged)
+                    flag.store(false);
+            }
+        };
+#endif
 
         void Rebuild(const ResourceKind kind)
         {
@@ -469,6 +505,11 @@ namespace hgl
                         const GenerationalSlotMap<Tag, Payload> &slots,
                         const uint64 bytes_per_slot)
         {
+#ifdef _DEBUG
+            WriteReentrancyGuard write_guard(write_in_progress, write_reentrancy_detected);
+            if (!write_guard.engaged)
+                return;
+#endif
             // 空 owner 的发布者永远无法注销（Unpublish(nullptr) 是空操作），
             // 登记即留下悬空发布者 ⇒ 必须在触碰发布者表之前拒绝并计数。
             if (!owner)
@@ -599,8 +640,12 @@ namespace hgl
          */
         void RefreshAll()
         {
+#ifdef _DEBUG
+            WriteReentrancyGuard write_guard(write_in_progress, write_reentrancy_detected);
+            if (!write_guard.engaged)
+                return;
+#endif
             hgl::MutexLock guard(&lock);
-
             bool touched[static_cast<int>(ResourceKind::Count)] = {};
 
             int refreshed = 0;
@@ -639,6 +684,20 @@ namespace hgl
             refreshable_publishers = refreshed;
             ++refresh_all_count;
         }
+
+#ifdef _DEBUG
+        /// 调试/测试专用（rh-p2-c4）：持外层写侧守卫模拟「写侧进行中」，再嵌套调用
+        /// Unpublish，返回重入守卫是否检出并拦截了嵌套写。正常代码不得调用。
+        bool DebugProbeWriteReentry()
+        {
+            WriteReentrancyGuard outer(write_in_progress, write_reentrancy_detected);
+            if (!outer.engaged)
+                return false;
+            const uint64 before = write_reentrancy_detected;
+            Unpublish(reinterpret_cast<const void *>(1));   // 非空 owner ⇒ 命中入口守卫
+            return write_reentrancy_detected == before + 1;
+        }
+#endif
 
         /// 因「槽表已析构而未注销」被收回的重读租约次数。
         /// 诊断用：正常恒为 0，非 0 即某个属主违反了注销时序契约（边界契约第 3 条）。
@@ -718,6 +777,11 @@ namespace hgl
             if (!owner)
                 return;
 
+#ifdef _DEBUG
+            WriteReentrancyGuard write_guard(write_in_progress, write_reentrancy_detected);
+            if (!write_guard.engaged)
+                return;
+#endif
             hgl::MutexLock guard(&lock);
 
             for (int i = 0; i < kMaxPublishers; ++i)
@@ -792,6 +856,11 @@ namespace hgl
 
         void Reset()
         {
+#ifdef _DEBUG
+            WriteReentrancyGuard write_guard(write_in_progress, write_reentrancy_detected);
+            if (!write_guard.engaged)
+                return;
+#endif
             hgl::MutexLock guard(&lock);
 
             for (int i = 0; i < static_cast<int>(ResourceKind::Count); ++i)
