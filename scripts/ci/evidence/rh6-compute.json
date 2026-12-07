@@ -1,0 +1,196 @@
+{
+  "task": "rh6-compute",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "dd134e003bb11b26649fb9691106847507c3f74c",
+  "prerequisites": [
+    {
+      "id": "rh3-multi-queue",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh3-multi-queue.json"
+    },
+    {
+      "id": "rh4-compute-pipeline",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-compute-pipeline.json"
+    },
+    {
+      "id": "rh5-wire-contract",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-wire-contract.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "CP-A 生产下发点登记 cull dispatch 读写用途：主 cull 与 shadow cull 两处 Dispatch 之前，统一由 RecordCullDispatchUses 把 7 张写表与 5 张读表登记进当前 compute 命令单元用途集合",
+      "evidence": "提交 2d9185a0d 在 GPUCullSystem 两处 dispatch 前调用 RecordCullDispatchUses（src/ecs/support/cull/GPUCullSystem.cpp）；HZB 压缩站点单独登记 hzb_depth 写用途。BO-33 源码钉核对两处调用点存在、13 条句柄登记与 8 条 Write 的计数固定。",
+      "status": "met"
+    },
+    {
+      "item": "CP-B 两层入口共享同一段「身份 → 用途」逻辑：句柄层只负责借用解析 owner，身份层负责参数门与 RecordDispatchUse，生产与台架走同一实现",
+      "evidence": "src/ecs/support/cull/CullComputeUse.cpp：句柄重载解析 BufferManager::BorrowDeviceBuffer 后委托 BufferOwner 重载；BO-33 钉住委托结构与唯一 RecordDispatchUse 调用点。真机用例走身份层（BufferManager 构造 private 且仅 friend GraphModuleManager，台架取不到实例）。",
+      "status": "met"
+    },
+    {
+      "item": "CP-C 参数与状态门 fail-closed：cmd/owner/manager 为空一律 Invalid 并给出可断言 reason，非 Recording 态登记被拒且不占用途槽，借用失败绝不降级为静默不登记",
+      "evidence": "TestComputeUsesGPU CU-1 在真实设备上逐项断言 compute-use-cmd-null / compute-use-owner-null / compute-use-buffer-manager-null / Begin 前登记 Rejected(not-recording) 且槽位不变；空句柄返回 Ok/compute-use-handle-empty 的正常形态亦被钉住。借用失败分支由 BO-33 源码钉代偿。",
+      "status": "met"
+    },
+    {
+      "item": "CP-D 用途合并语义：同键 Read+Read 复用计数递增，同键涉及 Write 在预检阶段即被拒且不改动既有槽位",
+      "evidence": "TestComputeUsesGPU CU-2 真机断言：重复 Write 与 Write 后 Read 均 Rejected/dependency-cycle-or-conflict，Read+Read 返回 Already/read-reused 且 reuse_count 递增，未登记键不命中。语义与 src/Vulkan/VKResourceUseSet.cpp 的 PrecheckUseLocked/MergeUseLocked 一致。",
+      "status": "met"
+    },
+    {
+      "item": "CP-E 提交-证明-收敛闭环：提交凭据被保存，完成证明到达后用途可被所有者收敛，缓冲内容经读回逐字节验证",
+      "evidence": "TestComputeUsesGPU CU-3 连续 3 轮 FillBuffer → 写屏障 → vkCmdCopyBuffer → SubmitDetailed → 证明 → SettleComputeSubmission → ConfirmUseReset → 读回校验魔数，全部通过；CU-4 断言在飞时 ConfirmUseReset 返回 Rejected/in-flight-submission 且不释放任何用途。",
+      "status": "met"
+    },
+    {
+      "item": "CP-F 收敛身份守卫：凭据的队列实例或设备代际与本队列不符时拒绝收敛并保留凭据，身份门先于完成查询",
+      "evidence": "提交 dd134e003 在 SettleComputeSubmission 的 IsSubmissionComplete 之前插入身份门（GLogWarning + Rejected/settle-unknown-submission，token 保留）。TestComputeUsesGPU CU-4 伪造 queue_instance 与 device_generation 两种情形均被拒；CU-6 用另一队列真实提交后以错误 wrapper 收敛被拒、正确 wrapper 收敛成功。",
+      "status": "met"
+    },
+    {
+      "item": "CP-G 一次性命令单元自动收敛与幂等：SetUseResubmittable(false) 的命令单元在完成证明后自动清空用途并转 Retired，重复收敛返回 settle-nothing",
+      "evidence": "TestComputeUsesGPU CU-5 真机断言证明后 uses_active==0、状态 Retired、再次 SettleComputeSubmission 返回 Ok/settle-nothing。生产侧 WaitForCullSlot 非阻塞收敛与 Shutdown 阻塞收敛两条路径由 BO-33 源码钉核对，End/Submit 失败的 RequestUseDiscard+ConfirmUseDiscard 协议同样被钉住。",
+      "status": "met"
+    },
+    {
+      "item": "CP-H 收尾硬判据：真实设备 + Khronos 校验层零错误，build 与 build-bridge 双目录、Debug 与 Release 双配置全绿",
+      "evidence": "TestComputeUsesGPU 在 fixture 收尾断言 device->Close 成功且 validation_errors==0；本文件 tests 共 12 条覆盖 TestComputeUsesGPU / TestBufferHandleLifecycle / TestMainDrawUsesGPU 在两目录两配置下的重放，全部 passed=true、skipped=false。改动公共头 CullComputeUse.h 故 build-bridge 证据必须覆盖，已满足。",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestComputeUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputeUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 183 项断言全通过：参数与状态门、写独占冲突与读共享去重、3 轮提交-证明-收敛-读回闭环、在飞 reset 被拒与跨队列身份拒绝、一次性命令单元自动收敛；校验层零错误"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "源码钉全通过（含本节点新增 BO-33 TestComputeUseContract 30 项），总检查数 627"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归：main-draw ICB 读用途用例不受本节点 helper 与 cull 接线影响，真机断言全通过"
+    },
+    {
+      "name": "TestComputeUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestComputeUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 183 项断言全通过：参数与状态门、写独占冲突与读共享去重、3 轮提交-证明-收敛-读回闭环、在飞 reset 被拒与跨队列身份拒绝、一次性命令单元自动收敛；校验层零错误"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "源码钉全通过（含本节点新增 BO-33 TestComputeUseContract 30 项），总检查数 627"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归：main-draw ICB 读用途用例不受本节点 helper 与 cull 接线影响，真机断言全通过"
+    },
+    {
+      "name": "TestComputeUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputeUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 183 项断言全通过：参数与状态门、写独占冲突与读共享去重、3 轮提交-证明-收敛-读回闭环、在飞 reset 被拒与跨队列身份拒绝、一次性命令单元自动收敛；校验层零错误"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "源码钉全通过（含本节点新增 BO-33 TestComputeUseContract 30 项），总检查数 627"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归：main-draw ICB 读用途用例不受本节点 helper 与 cull 接线影响，真机断言全通过"
+    },
+    {
+      "name": "TestComputeUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestComputeUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "真机 183 项断言全通过：参数与状态门、写独占冲突与读共享去重、3 轮提交-证明-收敛-读回闭环、在飞 reset 被拒与跨队列身份拒绝、一次性命令单元自动收敛；校验层零错误"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "源码钉全通过（含本节点新增 BO-33 TestComputeUseContract 30 项），总检查数 627"
+    },
+    {
+      "name": "TestMainDrawUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestMainDrawUsesGPU$ --timeout 180 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "邻近回归：main-draw ICB 读用途用例不受本节点 helper 与 cull 接线影响，真机断言全通过"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/support/cull/CullComputeUse.h",
+    "src/ecs/support/cull/CullComputeUse.cpp",
+    "src/ecs/support/cull/GPUCullSystem.cpp",
+    "src/ecs/tests/TestComputeUsesGPU.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "deliverables": [
+    "CullComputeUse 统一 helper：RecordComputeUse 两层入口（BufferManager 句柄层 / BufferOwner 身份层）与 SettleComputeSubmission 收敛入口，全部拒绝路径 fail-closed 且 reason 可断言",
+    "SettleComputeSubmission 身份守卫：队列实例与设备代际校验先于完成查询，不符即 Rejected/settle-unknown-submission 并保留凭据，杜绝跨队列凭据互相背书",
+    "GPUCullSystem 生产接线：RecordCullDispatchUses 统一登记两处 dispatch 的读写表、cull_submit_tokens_ 保存凭据、WaitForCullSlot 非阻塞收敛与 Shutdown 阻塞收敛、End/Submit 失败的用途丢弃协议",
+    "TestComputeUsesGPU：真实设备 + Khronos 校验层的 compute 用途生命周期用例，6 相位 183 项断言（参数状态门、独占与读复用、3 轮提交-证明-收敛-读回、在飞与身份拒绝、一次性自动收敛、跨队列 wrapper）",
+    "TestBufferHandleLifecycle 新增 BO-33 源码钉 TestComputeUseContract（30 项）：钉住 helper 入口与委托、全部 reason 字面量、身份门次序、生产登记计数与凭据保存/收敛/丢弃协议",
+    "src/ecs/CMakeLists.txt 双段注册：add_ecs_test(TestComputeUsesGPU) 与 GPU 属性块（LABELS ecs;render;gpu;buffer;compute、TIMEOUT 180、RUN_SERIAL TRUE、WORKING_DIRECTORY 仓库根）",
+    "doc/resource-handle-r6-compute.md：接线说明、关键语义与诚实边界；任务图新增 cluster-bare-cb-migration 承接出界项"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestComputeUsesGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-07T22:59:48",
+    "notes": "build × Debug/Release 矩阵于提交 dd134e003 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": "关键语义（非缺陷）：ResourceUsage::Write 是独占用途，同键涉及写的重复登记在 PrecheckUseLocked 阶段即返回 Rejected/dependency-cycle-or-conflict，只有 Read+Read 才走 Already/read-reused。HZB 压缩站点因此只登记 Write——写独占已覆盖同资源的读保活，本节点移除了原先冗余的 Read 登记。use_resubmittable 默认 true 时完成证明后用途保活到 ConfirmUseReset，一次性命令单元才自动收敛；在飞提交存在时 ConfirmUseReset 一律被拒且不释放用途。诚实边界：(1) 仓库内无 .spv/.comp 产物且 CreateComputePipeline 强制 bindless DESCRIPTOR_BUFFER + push constant，台架造不出可运行 compute 管线，故本用例不执行真实 vkCmdDispatch，改以真实 ComputeCmdBuffer + 真实提交 + fill/copy/读回证明「登记 → 凭据 → 证明 → 收敛」链，与 rh6-main-draw 不执行 mesh draw 同构；着色器正确性属既有 run_cull_acceptance / GPUModelChessboardStress 范围。(2) BufferManager 构造函数 private 且仅 friend GraphModuleManager，句柄借用分支未在真机覆盖，由 BO-33 源码钉与既有 Device 家族借用测试代偿。(3) 5 个句柄未登记用途：meshlet_work_item / meshlet_work_item_count / late_meshlet_work_item / late_meshlet_work_item_count 由 Cluster 展开路径消费，cull_diagnostic 由 debug-bridge capture 队列自行同步。(4) Cluster 展开路径仍走裸命令缓冲，已登记为后续节点 cluster-bare-cb-migration。下一节点按任务图顺序为 rh6-model-indirect。"
+}

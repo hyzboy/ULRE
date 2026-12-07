@@ -705,7 +705,16 @@
         "rh3-multi-queue",
         "rh4-compute-pipeline",
         "rh5-wire-contract"
-      ]
+      ],
+      "status": "done"
+    },
+    {
+      "id": "cluster-bare-cb-migration",
+      "kind": "implementation",
+      "prerequisites": [
+        "rh6-compute"
+      ],
+      "status": "planned"
     },
     {
       "id": "rh6-upload",
