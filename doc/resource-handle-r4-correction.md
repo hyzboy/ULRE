@@ -4187,3 +4187,85 @@ bindless 槽 S，真实纹理 T 经上传完成回调 `UpdateTextureHandle(S, T)
 | 政策门禁 | ulre-policy-guard 扫描新头/新测试 | 无 STL 字符串、无危险 C 字符串 API |
 | Debug 全量构建+全量 ctest | `cmake --build build --config Debug` + `ctest -C Debug` | 构建仅 src-evaluate LNK1104 sndfile.lib（环境噪音，vcpkg 无 libsndfile，前节点同样失败）；全量 ctest 失败集 5 项全部属历史无关集合（BidirectionalMapStress 超时、CSM/ModelTemplate/MultiMaterial NotRun、GPUModelChessboard Failed），无本节点引入回归 |
 | Release 全量构建+定向 ctest | `cmake --build build --config Release` + `ctest -C Release -R 双新测试` | 构建同上唯一 sndfile 噪音，ULRE.Vulkan.lib/ULRE.SceneGraph.lib/双新测试 exe 全部重建；定向 ctest 100% passed（Rh5 全部验证 2026-12-07） |
+
+## 68. rh7-graphics-retire：图形管线 GPU 在飞保活退役环
+
+### 68.1 目标与机制
+
+`rh4-graphics-pipeline`（§44）只解决了「CPU 借用归还」的推迟收割
+（`ReleasePipeline` / `DrainDeferredPipelines`）。GPU 仍在引用管线时若物理销毁
+`VkPipeline` 即 UAF。本步把已在 buffer 侧验证的退役环
+（`ResourceRetirementRing` + `DeferredRetirementQueue`）装配到 `RenderPass`：
+句柄当场失效，物理 `Pipeline` 包装的销毁推迟到 `GpuSubmissionToken` 所指提交被
+预言机证明 `Complete`（`Pending`/`Unknown`/无预言机一律保留，fail-closed）。
+
+### 68.2 改动
+
+`inc/hgl/vk/ResourceRetirementRing.h`（additive，不改既有签名/行为）：
+
+- 新增 `PumpEnqueued(oracle)`：只泵**本环已入队**的退役记录
+  （`retirement->Pump(oracle, source_identity)`），**绝不**调
+  `AssociateDeferredReleases()` 收割槽表 `pending_released`。
+
+`inc/hgl/vk/VKRenderPass.h` / `src/Vulkan/VKRenderPass.cpp`：
+
+- 新增成员 `DeferredRetirementQueue pipeline_retirement_;` 与
+  `ResourceRetirementRing<PipelineTag,Pipeline> pipeline_retire_ring_;`
+  （声明序在 `pipeline_slots` 之后 ⇒ 析构时环先于槽表销毁；环析构只摘所有权登记，
+  队列 fail-closed 保留未证明完成的记录）。ctor 以 `cpu_only=false` 装配环。
+- 新增 `RetirePipeline(handle, token, reason)`：无身份或**有活动 CPU 借用**一律拒绝；
+  受理后经环的预留→提交事务，身份立即失效，先断开 `pipeline_list`/`pipeline_memo`
+  旁表引用，**绝不 `delete`**（物理销毁归退役队列）。
+- 新增 `PumpPipelineRetirement(oracle)`（走 `PumpEnqueued`）、
+  `PendingPipelineRetirementCount()`、`GetPipelineRetirementStats()`。
+- `ReleasePipeline` / `DrainDeferredPipelines` / `CreatePipelineForProgram` / 析构体
+  **一字未改**。
+
+### 68.3 双向收割冲突与隔离（设计走向的根因）
+
+`ResourceRetirementRing::AssociateDeferredReleases()` 会
+`TakePendingReleaseRecords()` 吞下**整个**槽表 `pending_released` 存储；对无匹配
+等待项的载荷只 `++orphan_kept` 后 `continue` ⇒ 载荷被取走却既不销毁也不归还，
+**永久泄漏**。而 `RenderPass` 的 CPU 推迟载荷由 `DrainDeferredPipelines` 独占收割：
+
+- 环先跑 ⇒ CPU 推迟载荷被环吞并泄漏；
+- `DrainDeferredPipelines` 先跑 ⇒ 把 GPU 在飞载荷一并 `delete`（无完成证明）⇒ UAF。
+
+故即使 `RetirePipeline` 借用即拒（环永不产生 `pending_released`），只要调
+`ring.Pump` 就会吞掉 `ReleasePipeline` 的载荷。**必须绕开 `AssociateDeferredReleases`**
+⇒ 新增 `PumpEnqueued`。buffer 侧无第二收割面，继续用 `Pump`。
+
+### 68.4 借用即拒的非对称性
+
+`RetirePipeline` 前置拒绝 CPU 借用（`BorrowCountOf>0`），与 buffer 侧
+`RetireDetailed` 可受理借用中退役（`RetiredPendingUses`）不同。这是由
+`RenderPass` 的**双收割面**强制的：借用的延迟收割归
+`ReleasePipeline`/`DrainDeferredPipelines` 独占，本环只处理无借用的 GPU 在飞退役，
+故环等待表恒空，`PumpEnqueued` 无需（也不得）关联借用归还。调用方应在归还借用后重试。
+此非对称性由 RP-7 行为/契约与 PL8 真机用例共同钉死，不得为「对齐 buffer」而放开。
+
+### 68.5 边界声明（本步不做）
+
+| 项 | 归属 | 说明 |
+|---|---|---|
+| 生产调用者 | rh7-pass-retire | 全仓 `RetirePipeline`/`PumpPipelineRetirement` **零生产调用**，与 `RetireIBO`/`RetireVAB` 同口径（造机制不接线）；token 从提交路径传出、`MaterialRuntimePipelineTable` 淘汰调用点均归 rh7-pass-retire |
+| 域 policy | 语义债 | 域仍声明 `CpuOnly`；改 `DeviceBound` 需 context_id/device_generation，属额外范围。环以 `cpu_only=false` 装配 ⇒ `RetireCpuOnly` 首行即拒，`CpuOnly` 域**不授予免票据捷径**，无 UAF |
+| 通道关闭前排空 | rh7-pass-retire | 关闭通道前应泵至 `PendingPipelineRetirementCount()==0`，否则队列 fail-closed 泄漏（无显式析构释放回调） |
+| GPU 用途登记键面 | 大基建（不做） | 给 `Pipeline` 加 `ResourceKey`/改用途集合键面属大基建红线，本步不触 |
+
+### 68.6 验收用例（RP-10 新增）
+
+| 用例 | 钉住的语义 |
+|---|---|
+| RP-10 契约 | 通道持有退役队列与环；暴露带凭据退役入口与泵入口；`RetirePipeline` 有 CPU 借用必拒、经环预留→提交；泵走 `PumpEnqueued`；`PumpEnqueued` 只泵已入队记录、**不得**含 `AssociateDeferredReleases`；保留 `ReleasePipeline`/`DrainDeferredPipelines` 语义不变 |
+| RP-10 行为 10a | 无凭据拒绝（一字未改、不留记录）→ 有凭据受理入队（身份立即失效、不销毁）→ Unknown/Pending/无预言机保留 → Complete 恰好销毁一次 → 再泵不二次销毁 |
+| RP-10 行为 10b | 收割隔离：`PumpEnqueued` 只释放已入队 GPU 载荷，CPU 推迟载荷仍在槽表（`PendingReleaseCount` 不变）、环等待表恒空、`orphan_kept==0`；独立收割仍能取到并销毁 CPU 载荷 |
+
+### 68.7 验收记录
+
+| 项 | 命令要点 | 结果 |
+|---|---|---|
+| 归属单测 | `ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$` | 1/1 通过（RP-1..RP-10，含 10a/10b 行为）；红证 EXIT=10（8 条 phase 10 失败）→ 绿证 EXIT=0 |
+| buffer 回归 | `ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$` | 1/1 通过（CG 32 钉 + BO-13，共享环头未破） |
+| 真机回归 | `ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$` | 1/1 通过（PL8 真机管线段，ReleasePipeline/DrainDeferredPipelines 语义不变） |
+| 政策门禁 | ulre-policy-guard 扫描改动生产文件 | 无禁用日志、无手写哈希 |

@@ -11,6 +11,7 @@
 #include<hgl/log/Log.h>
 namespace hgl::graph{
 RenderPass::RenderPass(VulkanDevice *dev,const AnsiString &n,VkRenderPass rp,const VkFormatList &cf,VkFormat df)
+    : pipeline_retire_ring_(pipeline_slots, pipeline_retirement_, false)
 {
     device=dev;
     name=n;
@@ -411,5 +412,48 @@ void RenderPass::DrainDeferredPipelines()
     }
 
     GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
+}
+
+bool RenderPass::RetirePipeline(const PipelineHandle handle, const GpuSubmissionToken &token,
+                                const char *reason)
+{
+    // fail-closed：无身份或有活动 CPU 借用一律拒绝。CPU 借用的延迟收割归
+    // ReleasePipeline/DrainDeferredPipelines 独占；本环只处理无借用的 GPU 在飞退役，
+    // 故环等待表恒空，PumpEnqueued 无需（也不得）关联借用归还。
+    if (!handle.IsValid() || pipeline_slots.BorrowCountOf(handle) > 0)
+        return false;
+
+    Pipeline *payload = ResolvePipeline(handle);
+
+    using Ring = ResourceRetirementRing<PipelineTag, Pipeline>;
+    const Ring::RetireResult result = pipeline_retire_ring_.RetireDetailed(handle, token, reason);
+
+    if (result != Ring::RetireResult::Retired && result != Ring::RetireResult::RetiredPendingUses)
+        return false;
+
+    // 身份已失效：先断开旁表引用。物理销毁由退役队列在凭据证明完成后执行，这里绝不 delete。
+    if (payload)
+    {
+        pipeline_list.Remove(payload);
+
+        for (int i = pipeline_memo.GetCount() - 1; i >= 0; --i)
+        {
+            if (pipeline_memo[i].pipeline == payload)
+                pipeline_memo.Delete(i);
+        }
+    }
+
+    GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
+    return true;
+}
+
+int RenderPass::PumpPipelineRetirement(const SubmissionCompletionOracle *oracle)
+{
+    const int released = pipeline_retire_ring_.PumpEnqueued(oracle);
+
+    if (released > 0)
+        GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
+
+    return released;
 }
 }//namespace hgl::graph

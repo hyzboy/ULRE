@@ -5,6 +5,7 @@
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
+#include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
@@ -141,6 +142,24 @@ public:
 
     uint32 GetPipelineLiveCount() const { return static_cast<uint32>(pipeline_slots.GetStats().live_count); }
 
+    /// GPU 在飞保活退役（rh7-graphics-retire）。句柄当场失效，物理 `Pipeline`
+    /// 包装的销毁推迟到 `token` 所指提交被证明完成（经 `PumpPipelineRetirement`）。
+    /// 无有效凭据拒绝（fail-closed）；**有活动 CPU 借用时拒绝**——借用的延迟收割
+    /// 仍归 `ReleasePipeline`/`DrainDeferredPipelines` 独占，本环不产生推迟载荷，
+    /// 调用方应在归还借用后重试。返回 true 表示受理（含已入队待完成）。
+    bool RetirePipeline(const PipelineHandle handle, const GpuSubmissionToken &token,
+                        const char *reason = nullptr);
+
+    /// 泵一次管线退役：只销毁已入队且被 `oracle` 证明完成的记录（`Pending`/
+    /// `Unknown`/无预言机一律保留）。返回本次释放条数。不收割 CPU 推迟载荷。
+    int PumpPipelineRetirement(const SubmissionCompletionOracle *oracle);
+
+    /// 已入队待完成的管线退役记录数（关闭通道前应泵至 0，否则 fail-closed 泄漏）。
+    uint32 PendingPipelineRetirementCount() const { return pipeline_retire_ring_.PendingRetirementCount(); }
+
+    /// 管线退役队列统计（普查/门禁用）。
+    DeferredRetirementQueue::Stats GetPipelineRetirementStats() const { return pipeline_retirement_.GetStats(); }
+
     /**
      * 程序 → pipeline 包装对象的解析入口（两个 program 重载的唯一实现）。
      *
@@ -158,9 +177,15 @@ public:
                              bool keep_fragment_shader = false);
 
 private:
+    /// GPU 在飞退役队列与环（rh7-graphics-retire）。声明序在 `pipeline_slots`
+    /// 之后 ⇒ 析构时环先于槽表销毁；环析构只摘所有权登记，队列 fail-closed 保留
+    /// 未证明完成的记录。域仍声明 `CpuOnly`（语义债：改 `DeviceBound` 需
+    /// context_id/device_generation，属额外范围）；环以 `cpu_only=false` 装配，
+    /// 故 `CpuOnly` 域不授予免票据捷径，`RetireCpuOnly` 首行即拒。
+    DeferredRetirementQueue pipeline_retirement_;
+    ResourceRetirementRing<PipelineTag, Pipeline> pipeline_retire_ring_;
 
     friend class RenderPassManager;
-
     RenderPass(VulkanDevice *,const AnsiString &name,VkRenderPass rp,const VkFormatList &cf,VkFormat df);
 
 public:

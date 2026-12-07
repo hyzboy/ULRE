@@ -550,6 +550,23 @@ namespace hgl::graph
             return released;
         }
 
+        /// 只泵**已入队**的退役记录，绝不收割槽表的 `pending_released`。
+        ///
+        /// 供「借用归还的延迟收割另有归属」的容器使用：`RenderPass` 由
+        /// `DrainDeferredPipelines()` 独占 `TakePendingReleased`。此类容器若改用
+        /// `Pump()`，`AssociateDeferredReleases()` 会把那份 CPU 推迟载荷一并取走，
+        /// 却因环等待表无匹配项而当孤儿永久泄漏。故这里只销毁本环已证明完成的
+        /// 记录。使用此入口的容器须在退役前置拒绝 CPU 借用（`BorrowCountOf`），
+        /// 使环等待表恒空，从而无需关联借用归还。
+        int PumpEnqueued(const SubmissionCompletionOracle *oracle)
+        {
+            const int released = retirement->Pump(oracle, source_identity);
+
+            stats.destroyed += static_cast<uint64>(released);
+
+            return released;
+        }
+
         Stats GetStats() const
         {
             Stats snapshot = stats;

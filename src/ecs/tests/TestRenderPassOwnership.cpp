@@ -23,6 +23,7 @@
 #include <hgl/graph/module/RenderTargetManager.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/io/FileInputStream.h>
@@ -32,6 +33,7 @@
 namespace
 {
     using namespace hgl;
+    using namespace hgl::graph;
 
     int g_failed = 0;
     int g_passed = 0;
@@ -482,6 +484,162 @@ namespace
                               "\n}", "GLogError("),
               "RP-9 租约销毁失败必须可见（不得静默泄漏）");
     }
+
+    // ── RP-10 GPU 在飞保活退役（rh7-graphics-retire，契约 + 行为） ────────
+    // 机制：句柄当场失效，物理销毁必须等真实提交凭据证明完成（无 token 拒绝、
+    // Pending/Unknown 保留、Complete 恰好一次）。CPU 借用的延迟收割仍归
+    // `ReleasePipeline`/`DrainDeferredPipelines` 独占；GPU 在飞环只泵已入队记录
+    // （`PumpEnqueued`），绝不收割槽表 `pending_released`，否则会把 CPU 推迟载荷
+    // 当孤儿泄漏。`RetirePipeline` 前置拒绝 CPU 借用，故环等待表恒空。
+    void TestGpuPipelineRetirementContract(const AnsiString &pass_hdr, const AnsiString &pass_cpp,
+                                           const AnsiString &ring_hdr)
+    {
+        Check(strstr(pass_hdr.c_str(), "DeferredRetirementQueue pipeline_retirement_;") != nullptr,
+              "RP-10 通道持有 GPU 退役队列");
+        Check(strstr(pass_hdr.c_str(),
+                     "ResourceRetirementRing<PipelineTag, Pipeline> pipeline_retire_ring_;") != nullptr,
+              "RP-10 通道持有管线退役环");
+        Check(strstr(pass_hdr.c_str(),
+                     "bool RetirePipeline(const PipelineHandle handle, const GpuSubmissionToken &token,") != nullptr,
+              "RP-10 暴露带凭据的管线退役入口");
+        Check(strstr(pass_hdr.c_str(),
+                     "int PumpPipelineRetirement(const SubmissionCompletionOracle *oracle);") != nullptr,
+              "RP-10 暴露管线退役泵入口");
+
+        Check(SegmentContains(pass_cpp, "bool RenderPass::RetirePipeline", "\n}",
+                              "pipeline_slots.BorrowCountOf(handle)"),
+              "RP-10 有 CPU 借用必须拒绝退役（不产生环推迟载荷）");
+        Check(SegmentContains(pass_cpp, "bool RenderPass::RetirePipeline", "\n}",
+                              "pipeline_retire_ring_.RetireDetailed("),
+              "RP-10 退役经环的预留→提交事务");
+        Check(SegmentContains(pass_cpp, "int RenderPass::PumpPipelineRetirement", "\n}",
+                              "pipeline_retire_ring_.PumpEnqueued("),
+              "RP-10 泵只销毁已入队记录");
+
+        Check(SegmentContains(ring_hdr, "int PumpEnqueued(", "\n        }",
+                              "retirement->Pump(oracle, source_identity)"),
+              "RP-10 PumpEnqueued 只泵本环已入队记录");
+        Check(!SegmentContains(ring_hdr, "int PumpEnqueued(", "\n        }",
+                               "AssociateDeferredReleases"),
+              "RP-10 PumpEnqueued 不得吞掉 CPU 推迟载荷（避免孤儿泄漏）");
+
+        Check(strstr(pass_hdr.c_str(), "bool ReleasePipeline(const PipelineHandle handle);") != nullptr,
+              "RP-10 保留 CPU 借用释放入口（语义不变）");
+        Check(strstr(pass_hdr.c_str(), "void DrainDeferredPipelines();") != nullptr,
+              "RP-10 保留 CPU 推迟收割入口（语义不变）");
+    }
+
+    // ── RP-10 行为：真实退役环 + 预言机（无设备台架） ─────────────────────
+    struct FakeRetirePipeline
+    {
+        int *destroy_counter;
+        explicit FakeRetirePipeline(int *c) : destroy_counter(c) {}
+        ~FakeRetirePipeline() { if (destroy_counter) ++(*destroy_counter); }
+    };
+    using FakeRetireMap    = GenerationalSlotMap<PipelineTag, FakeRetirePipeline>;
+    using FakeRetireRing   = ResourceRetirementRing<PipelineTag, FakeRetirePipeline>;
+    using FakeRetireBorrow = ResourceBorrow<PipelineTag, FakeRetirePipeline>;
+
+    struct RetireStubOracle : public SubmissionCompletionOracle
+    {
+        SubmissionCompletion verdict = SubmissionCompletion::Unknown;
+        SubmissionCompletion Query(const GpuSubmissionToken &) const override { return verdict; }
+    };
+
+    GpuSubmissionToken MakeRetireToken(const uint64 serial)
+    {
+        GpuSubmissionToken t;
+        t.queue_instance    = 0x5151u;
+        t.device_generation = 7u;
+        t.submit_serial     = serial;
+        t.fence_index       = 1u;
+        t.submitted         = 1u;
+        return t;
+    }
+
+    void TestGpuPipelineRetirementBehavior()
+    {
+        // 10a. 无凭据拒绝 → 有凭据受理入队 → Pending/Unknown 保留 → Complete 恰好一次。
+        {
+            FakeRetireMap map;
+            map.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+            DeferredRetirementQueue queue;
+            FakeRetireRing ring(map, queue, false);
+
+            int destroyed = 0;
+            FakeRetirePipeline *payload = new FakeRetirePipeline(&destroyed);
+            const PipelineHandle h = map.Acquire(payload);
+            Check(h.IsValid(), "RP-10 载荷登记成功");
+
+            GpuSubmissionToken invalid;   // 全零 ⇒ IsValid()==false
+            Check(ring.RetireDetailed(h, invalid, "no-token") == FakeRetireRing::RetireResult::RejectedNoToken,
+                  "RP-10 无有效凭据必须拒绝退役");
+            Check(map.IsAlive(h) && destroyed == 0, "RP-10 拒绝后一字未改");
+            Check(ring.PendingRetirementCount() == 0u, "RP-10 拒绝不得留下记录");
+
+            Check(ring.RetireDetailed(h, MakeRetireToken(1), "gpu") == FakeRetireRing::RetireResult::Retired,
+                  "RP-10 有凭据且无借用必须受理");
+            Check(!map.IsAlive(h), "RP-10 受理后身份立即失效");
+            Check(ring.PendingRetirementCount() == 1u && destroyed == 0, "RP-10 受理入队但不销毁");
+
+            RetireStubOracle oracle;
+            oracle.verdict = SubmissionCompletion::Unknown;
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 0, "RP-10 Unknown 保留（fail-closed）");
+            oracle.verdict = SubmissionCompletion::Pending;
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 0, "RP-10 Pending 保留");
+            Check(ring.PumpEnqueued(nullptr) == 0 && destroyed == 0, "RP-10 无预言机保留");
+            Check(ring.PendingRetirementCount() == 1u, "RP-10 保留期间记录不丢");
+
+            oracle.verdict = SubmissionCompletion::Complete;
+            Check(ring.PumpEnqueued(&oracle) == 1 && destroyed == 1, "RP-10 证明完成恰好销毁一次");
+            Check(ring.PendingRetirementCount() == 0u, "RP-10 释放后记录清空");
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 1, "RP-10 再泵不得二次销毁");
+        }
+
+        // 10b. 收割隔离：PumpEnqueued 只销毁已入队 GPU 载荷，绝不吞 CPU 推迟载荷。
+        {
+            FakeRetireMap map;
+            map.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+            DeferredRetirementQueue queue;
+            FakeRetireRing ring(map, queue, false);
+
+            int destroyed = 0;
+
+            // A：GPU 在飞，经环入队。
+            FakeRetirePipeline *a = new FakeRetirePipeline(&destroyed);
+            const PipelineHandle ha = map.Acquire(a);
+            Check(ring.RetireDetailed(ha, MakeRetireToken(2), "gpu") == FakeRetireRing::RetireResult::Retired,
+                  "RP-10 A 入队成功");
+
+            // B：借用中释放 ⇒ DeferredUses ⇒ 进槽表 pending_released（归 DrainDeferredPipelines）。
+            FakeRetirePipeline *b = new FakeRetirePipeline(&destroyed);
+            const PipelineHandle hb = map.Acquire(b);
+            {
+                FakeRetireBorrow borrow(map, hb);
+                Check(bool(borrow), "RP-10 B 借用成立");
+                FakeRetirePipeline *handed = nullptr;
+                Check(map.ReleaseSlot(hb, handed) == FakeRetireMap::ReleaseResult::DeferredUses,
+                      "RP-10 借用中释放必须推迟");
+            }
+            Check(map.PendingReleaseCount() == 1u, "RP-10 B 在槽表推迟存储里");
+
+            RetireStubOracle oracle;
+            oracle.verdict = SubmissionCompletion::Complete;
+            Check(ring.PumpEnqueued(&oracle) == 1 && destroyed == 1, "RP-10 只释放已入队的 A");
+            Check(map.PendingReleaseCount() == 1u, "RP-10 B 未被环吞掉（仍在槽表）");
+            Check(ring.WaitingBorrowCount() == 0u, "RP-10 环等待表恒空");
+            Check(ring.GetStats().orphan_kept == 0u, "RP-10 不得产生孤儿计数");
+
+            // 对照：独立收割（DrainDeferredPipelines 式）仍能取到 B 并销毁。
+            ValueArray<FakeRetirePipeline *> pending;
+            map.TakePendingReleased(pending);
+            Check(pending.GetCount() == 1 && pending[0] == b, "RP-10 B 仍可被独立收割");
+            delete b;
+            Check(destroyed == 2, "RP-10 B 由独立收割销毁");
+        }
+    }
 }//namespace
 
 int main(int, char **)
@@ -531,6 +689,16 @@ int main(int, char **)
     }
 
     g_phase = 9; TestRenderTargetIdentityContract(rt_hdr, rt_cpp);
+
+    AnsiString ring_hdr;
+    if (!ReadSource(OS_TEXT("inc/hgl/vk/ResourceRetirementRing.h"), ring_hdr))
+    {
+        GLogError(u8"TestRenderPassOwnership: 读取 ResourceRetirementRing.h 失败");
+        return 9;
+    }
+
+    g_phase = 10; TestGpuPipelineRetirementContract(pass_hdr, pass_cpp, ring_hdr);
+    TestGpuPipelineRetirementBehavior();
 
     if (g_failed == 0)
     {
