@@ -1552,6 +1552,35 @@ Step 4 原单步范围触发守卫（约 120 站点 / 30 文件，装载器公�
 
 **核心契约**：`TestPrimitiveHandleLifecycle` 220 项（含 4f 变体自持存储：外部数组销毁后变体仍可读、拷贝/移动独立缓冲、purpose 回退链不变）；红态删 `CopyFrom` 深拷贝 ⇒ 210/10 精确失败（见 §23.6 4f）。
 
+### 23.10 rh4-inline-callers 决议：内联工厂保留，口径从「入表」改为「自持 + 互斥 + 审计」
+
+migration-plan 原要求「内联工厂显式声明为注册的工厂」。**本节点审计后否决入表路线**，
+与 §23.5 修订（4d 不做单例入表）同口径，理由三条：
+
+1. **单例/成员图元入共享表违反域不变式**：跨场景共享即跨域（§23.5）；
+2. **内联的语义就是「不要求表注册」**：强行入表把 `inline_asset` 的第二类合法来源抽掉，
+   消费面（`BorrowPrimitiveAsset` 兜底回退）反而失去存在依据；
+3. 真正要防的是**所有权悬空**（内联指针指向生命周期不受控的对象），不是「未注册」本身。
+
+**替代口径**（三层，均已闭环）：
+
+- **统一入口**（代码已具备）：`GeometryData::SetPrimitiveAsset` 是唯一分类入口——先查注册表
+  （owner→context→GraphicsContext 解析），命中即转为句柄；查不到才落内联；与
+  `SetPrimitiveAssetHandle` 互斥（§23.2 不变式）。
+- **调用点审计**（本节点，`SetPrimitiveAsset` 全量 89 处）：**无越权内联**。
+  example/测试 84 处全部传成员或局部自持对象；生产 5 处（EnvironmentSystem sky 占位、
+  Sprite2DSyncSystem 矩形、EnvSunPicker 线段、GizmoResource 三角体单例、
+  LevelLoader 无资产路径回落）均为「组件内嵌/容器内嵌」自持形态；
+  LevelLoader 有资产路径走 `registry->GetOrLoad` 句柄路径正确；WorldAssembly 手工组装
+  `runtime->primitive` 一处归 `rh7-pipeline-consumers` 盘点。
+- **源契约测试**：`TestInlineCallerBindingContract`（+11 断言）钉死入口分类次序与互斥
+  （含真行为用例：置无效句柄必须清空内联）、五处生产内联点的自持形态（取址成员/
+  返回内嵌资产）、LevelLoader 注册表路径在场。公共契约若被削弱（如内联清零被删），测试变红。
+
+**验收**：`TestInlineCallerBindingContract` 新增 18 项生效断言；三配置
+（build Debug、build Release、build-bridge Debug）全绿，汇总行 264 项全部通过；
+失败集不变（§23.9 口径）。
+
 ---
 
 ## §24 rh4-texture-owner T1 — 纹理壳体生命周期契约收口与关机次序

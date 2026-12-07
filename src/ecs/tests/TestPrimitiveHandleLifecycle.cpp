@@ -1113,6 +1113,105 @@ namespace
         Check(ContainsToken(reg_hdr, "asset 构造时复制进自持存储"),
               "PC4F Entry 注释必须说明 asset 构造时已复制");
     }
+
+    // ── rh4-inline-callers：内联工厂口径与调用点所有权契约（§23.10）──────────
+    // 行为面：句柄与内联两条来源必须互斥、确定性地互相覆盖。
+    // 接线面：统一入口先试注册表 HandleOf 再落内联；生产/工具内联调用点全部
+    // 是「成员自持」形态（从不入表 ⇒ 恒走内联），注册表来源则经 GetOrLoad 装配
+    // 进统一入口 ⇒ 必然命中 HandleOf 升级为句柄。
+    void TestInlineCallerBindingContract()
+    {
+        hgl::graph::PrimitiveAsset asset;
+        GeometryData data;
+
+        const PrimitiveHandle bogus =
+            PrimitiveHandle::Make(0x7FFFFFFF, PrimitiveHandle::SlotRef{9, 1});
+
+        // 1) 内联→句柄：装载句柄后，句柄优先（无注册表 ⇒ 空视图，不读内联）。
+        data.SetPrimitiveAsset(&asset);
+        data.SetPrimitiveAssetHandle(bogus);
+        Check(data.GetPrimitiveHandle().IsValid(),
+              "IC 句柄装载后组件必须携带句柄身份");
+        Check(data.BorrowPrimitiveAsset().Get() == nullptr,
+              "IC 句柄在场时无注册表必须空视图，不得回退内联裸指针");
+
+        // 2) 失效句柄清空路径：句柄无效 ⇒ 落内联分支；此刻内联必须已被互斥清零。
+        data.SetPrimitiveAssetHandle(PrimitiveHandle());
+        Check(!data.GetPrimitiveHandle().IsValid(),
+              "IC 空句柄装载必须清掉旧句柄");
+        Check(data.BorrowPrimitiveAsset().Get() == nullptr,
+              "IC 句柄路径必须同时清零内联借用（两条来源互斥）");
+
+        // 3) 句柄→内联：表外指针在无注册表上下文下确定落回内联，且旧句柄被清。
+        data.SetPrimitiveAssetHandle(bogus);
+        data.SetPrimitiveAsset(&asset);
+        Check(!data.GetPrimitiveHandle().IsValid(),
+              "IC 内联装载必须同时清掉旧句柄（两条来源互斥）");
+        Check(data.BorrowPrimitiveAsset().Get() == &asset,
+              "IC 内联回落后载荷必须可读");
+
+        // 4) 统一入口的源码契约：先分类后落内联，且双路径各自保留去重短路。
+        AnsiString geo_src, geo_hdr;
+        if (!ReadSource(OS_TEXT("src/ecs/components/GeometryData.cpp"), geo_src)
+            || !ReadSource(OS_TEXT("inc/hgl/ecs/components/GeometryData.h"), geo_hdr))
+        {
+            Check(false, "IC GeometryData 源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(ContainsToken(geo_src, "handle = registry->HandleOf(asset);"),
+              "IC 统一入口必须先试注册表身份（表内资产不得落内联）");
+        Check(SegmentContains(geo_src,
+                              "void GeometryData::SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset)",
+                              "inline_asset = asset;",
+                              "handle = registry->HandleOf(asset);"),
+              "IC 分类探测必须发生在落内联之前");
+        Check(OrderedBefore(geo_src, "if (handle.IsValid())", "inline_asset = asset;"),
+              "IC 句柄命中必须短路，表内资产绝不写入内联字段");
+        Check(ContainsToken(geo_src, "if (inline_asset == asset && !primitive_handle.IsValid())"),
+              "IC 内联路径必须保留同指针去重（逐帧调用不得造假重建）");
+        Check(ContainsToken(geo_src, "if (primitive_handle == handle && inline_asset == nullptr)"),
+              "IC 句柄路径必须保留同句柄去重");
+        Check(ContainsToken(geo_hdr, "void SetPrimitiveAssetHandle("),
+              "IC 头文件必须显式暴露句柄入口（需要注册表身份时的指定路径）");
+
+        // 5) 内联调用点审计收口：生产/工具五处全部为成员自持形态。
+        AnsiString env_src, sprite_src, picker_src, gizmo_inl, gizmo_res;
+        if (!ReadSource(OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"), env_src)
+            || !ReadSource(OS_TEXT("src/ecs/support/hierarchy2d/Sprite2DSyncSystem.cpp"), sprite_src)
+            || !ReadSource(OS_TEXT("src/Tools/EnvSunPicker/EnvSunPicker.cpp"), picker_src)
+            || !ReadSource(OS_TEXT("src/WorldAssembly/gizmo/GizmoUnified.AssetVisual.inl"), gizmo_inl)
+            || !ReadSource(OS_TEXT("src/WorldAssembly/gizmo/GizmoResource.cpp"), gizmo_res))
+        {
+            Check(false, "IC 内联调用点源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(ContainsToken(env_src, "SetPrimitiveAsset(&sky_primitive)"),
+              "IC 环境系统天空图元必须维持成员自持内联绑定");
+        Check(ContainsToken(sprite_src, "SetPrimitiveAsset(&rect_asset)"),
+              "IC Sprite2D 矩形图元必须维持成员自持内联绑定");
+        Check(ContainsToken(picker_src, "SetPrimitiveAsset(&line_asset)"),
+              "IC 太阳拾取射线必须维持成员自持内联绑定");
+        Check(ContainsToken(gizmo_inl, "GetGizmoMeshAsset(shape)")
+              && ContainsToken(gizmo_inl, "SetPrimitiveAsset(asset);"),
+              "IC Gizmo 视觉必须经自持工厂取资产再内联绑定");
+        Check(ContainsToken(gizmo_res, "return &(gizmo_mesh[size_t(shape)].asset);"),
+              "IC Gizmo 资产工厂必须返回成员数组自持资产（来源②锚点）");
+
+        // 6) 注册表来源接线：LevelLoader 的 primitive: 路径必须先 GetOrLoad 再进装配器
+        //    （入表资产经统一入口必然升级为句柄，不得手工内联）。
+        AnsiString loader_src;
+        if (!ReadSource(OS_TEXT("src/WorldAssembly/asset/LevelLoader.cpp"), loader_src))
+        {
+            Check(false, "IC LevelLoader 源文件必须可读（从仓库根运行本测试）");
+            return;
+        }
+        Check(SegmentContains(loader_src, "if (uses_primitive_asset)",
+                              "builder.WithPrimitiveAsset(primitive);",
+                              "registry->GetOrLoad(asset_path)"),
+              "IC 关卡图元资产必须经注册表装载后进装配器（句柄路径在场性契约）");
+    }
 }//namespace
 
 int main()
@@ -1137,6 +1236,7 @@ int main()
     TestGeometryObservationRetired();
     TestVariantSelfOwnership();
     TestVariantOwnershipSourceContract();
+    TestInlineCallerBindingContract();
 
     if (g_failed != 0)
     {
