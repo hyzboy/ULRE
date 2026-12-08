@@ -5872,3 +5872,38 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 4. 改完后重跑全量自检确认 G1/G2 与逐节点门禁无回归。
 
 本条不改变 `cluster-bare-cb-migration` 的功能范围，只声明一个必须先做的机械前置。
+## 84 rh7-pass-retire：通道级管线收割与关闭前可见性
+
+§82 把缺口定在三条：推迟管线无人收割、GPU 在飞退役未接线、关闭前无泵空。本节关闭第一条与第三条的
+一半，并给出第二条的驱动入口；不改变任何既有判据。
+
+### 84.1 改动
+
+| 位置 | 改动 |
+| --- | --- |
+| `inc\hgl\graph\module\RenderPassManager.h` | 新增 `DrainDeferredPipelines()`、`PumpPipelineRetirements(oracle)`、`PendingPipelineRetirementCount()`；前向声明 `SubmissionCompletionOracle` |
+| `src\SceneGraph\module\RenderPassManager.cpp` | 三个入口逐通道遍历 `RenderPassIndex` 并转发；`DrainDeferredDestroy()` 末尾成对调用 `DrainDeferredPipelines()`；`Release()` 在 `TryCloseAndTakeAlive` 之前先收割，并用 `PendingPipelineRetirementCount()` 统计未能证明完成的退役、`GLogWarning` 如实报告 |
+| `src\ecs\tests\TestRenderPassOwnership.cpp` | 新增 RP-11 九条断言（三个入口存在、帧边界成对、遍历全部活通道、泵带预言机、关闭前收割与统计、告警可见） |
+
+为什么遍历 `RenderPassIndex` 而不是槽表内部迭代：索引就是「本管理器发放过的全部活通道」的权威清单，
+通道释放时先摘索引，因此不需要额外过滤失效身份；这也避免了给槽表新增一套迭代 API。
+
+### 84.2 为什么这是「接线」而不是「改判据」
+
+- 收割仍只取 `TakePendingReleased`，借用未归还的载荷不动；没有新增任何绕过借用的删除路径。
+- 泵仍是 `PumpEnqueued(oracle)`，`Pending` / `Unknown` / 无 oracle 一律保留。
+- 关闭前的统计只**报告**，不强行销毁：未证明完成的退役按既有 fail-closed 语义保留。
+
+### 84.3 仍未闭环（明确不属于本节点）
+
+1. `RetirePipeline` 与 `PumpPipelineRetirements` 仍**没有生产调用者**——何时退役、用哪个 token
+   属于 `rh7-production-retire-wiring`；本节点只提供「有 oracle 就能泵」的入口与逐通道遍历。
+2. 通道域仍是 `CpuOnly`。改为 `DeviceBound` 需要 `context_id`/`device_generation`，属既有语义债，
+   归 `rh7-production-token-contract` 之后的接线阶段。
+3. 关闭前不做「泵到 0」的强制重试：没有生产调用者时泵也没有可泵对象，强行重试只会变成空转。
+
+### 84.4 验证
+
+`TestRenderPassOwnership` 在 `build` 的 Debug 与 Release 两配置通过（含新增 RP-11）；
+`TestDeferredDrainWiring`、`TestPipelineHandleLifecycle`、`TestResourceTelemetryProductionLifetime`
+（真机 GPU，含 PL8 的 `ReleaseRenderPass` + `DrainDeferredDestroy` + `ReleasePipeline` 路径）在 Debug 均通过。

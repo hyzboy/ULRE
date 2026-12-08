@@ -642,6 +642,47 @@ namespace
     }
 }//namespace
 
+// ── RP-11 管理器级通道管线收割（rh7-pass-retire，契约） ──────────────
+// 缺口：管理器拥有通道、不拥有通道内管线，帧边界的管理器级收割触及不到
+// `RenderPass::pending_released`；不接这条线，`ReleasePipeline` 的
+// DeferredUses 载荷只能活到通道整体析构（届时若仍有借用则 fail-closed 泄漏）。
+void TestManagerPipelineDrainContract(const AnsiString &hdr, const AnsiString &cpp)
+{
+    Check(strstr(hdr.c_str(), "void DrainDeferredPipelines();") != nullptr,
+          "RP-11 管理器暴露通道级管线收割入口");
+    Check(strstr(hdr.c_str(), "int PumpPipelineRetirements(const SubmissionCompletionOracle *oracle);") != nullptr,
+          "RP-11 管理器暴露逐通道 GPU 退役泵");
+    Check(strstr(hdr.c_str(), "uint32 PendingPipelineRetirementCount();") != nullptr,
+          "RP-11 管理器暴露待证明退役计数");
+
+    // 帧边界：管理器级收割必须与通道级收割成对，否则两套推迟表会各自残留。
+    Check(SegmentContains(cpp, "void RenderPassManager::DrainDeferredDestroy()", "\n}",
+                          "DrainDeferredPipelines();"),
+          "RP-11 管理器收割必须带通道级管线收割");
+
+    // 收割与泵都必须逐通道遍历身份索引（不是只处理「最后一条」）。
+    Check(SegmentContains(cpp, "void RenderPassManager::DrainDeferredPipelines()", "\n}",
+                          "for (auto &kv : RenderPassIndex)"),
+          "RP-11 通道级收割遍历全部活通道");
+    Check(SegmentContains(cpp, "void RenderPassManager::DrainDeferredPipelines()", "\n}",
+                          "rp->DrainDeferredPipelines();"),
+          "RP-11 通道级收割转发到通道自身");
+    Check(SegmentContains(cpp, "int RenderPassManager::PumpPipelineRetirements(", "\n}",
+                          "rp->PumpPipelineRetirement(oracle);"),
+          "RP-11 退役泵逐通道转发且带预言机");
+
+    // 关闭序列：先收割，再如实报告未能证明完成的退役（不静默）。
+    Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}",
+                          "DrainDeferredPipelines();"),
+          "RP-11 关闭前必须收割通道级推迟管线");
+    Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}",
+                          "PendingPipelineRetirementCount()"),
+          "RP-11 关闭前必须统计待证明退役");
+    Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}",
+                          "GLogWarning("),
+          "RP-11 未证明完成的退役必须可见（不得静默泄漏）");
+}
+
 int main(int, char **)
 {
     AnsiString cpp;
@@ -699,6 +740,8 @@ int main(int, char **)
 
     g_phase = 10; TestGpuPipelineRetirementContract(pass_hdr, pass_cpp, ring_hdr);
     TestGpuPipelineRetirementBehavior();
+
+    g_phase = 11; TestManagerPipelineDrainContract(hdr, cpp);
 
     if (g_failed == 0)
     {

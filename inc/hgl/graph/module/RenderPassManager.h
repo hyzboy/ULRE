@@ -11,6 +11,9 @@ namespace hgl::graph{
 
 class RenderPass;
 
+/// 提交完成预言机（GPU 在飞退役的证明来源）。
+class SubmissionCompletionOracle;
+
 using RenderPassSlotMap = GenerationalSlotMap<RenderPassTag,RenderPass>;
 
 /// 通道借用：借用期间通道身份失效也不会物理销毁，载荷在最后一次归还时交出。
@@ -75,6 +78,21 @@ public: // 身份与借用
 
     /// 取走「借用已全部归还」的推迟载荷并销毁（帧边界调用）。
     void DrainDeferredDestroy();
+
+    /// 逐通道收割「借用已归还」的推迟管线（rh7-pass-retire）。
+    ///
+    /// 管理器只拥有通道、不拥有通道内的管线，因此帧边界的管理器级收割无法覆盖
+    /// `RenderPass::pending_released`。不接这条线时，`ReleasePipeline` 的
+    /// `DeferredUses` 载荷会一直活到通道整体析构；若那时仍有借用，则按 fail-closed
+    /// 泄漏而不是 UAF。本入口在**同一帧边界**补上通道级收割。
+    void DrainDeferredPipelines();
+
+    /// 逐通道泵一次 GPU 在飞管线退役（只销毁被 `oracle` 证明完成的记录）。
+    /// 返回本次释放条数。无 oracle / Pending / Unknown 一律保留。
+    int PumpPipelineRetirements(const SubmissionCompletionOracle *oracle);
+
+    /// 全部通道的待证明退役记录总数（通道销毁前应泵至 0，否则 fail-closed 泄漏）。
+    uint32 PendingPipelineRetirementCount();
 
     RenderPassSlotMap::CloseResult CloseAll(const ResourceDependencyGraph *graph = nullptr,
                                            RenderPassSlotMap::CloseBlockers *out_blockers = nullptr)

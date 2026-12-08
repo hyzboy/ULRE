@@ -244,6 +244,18 @@ void RenderPassManager::Release()
 {
     RenderPassSlotMap::CloseBlockers blockers;
 
+    // 关闭前先收割通道级推迟管线（rh7-pass-retire）：此时借用已全部退出
+    // （Shutdown 序列在最外层帧之后），仍留在 pending_released 的只能是违约收尾。
+    DrainDeferredPipelines();
+
+    // GPU 在飞退役若无人证明完成，通道销毁会按 fail-closed 保留而不销毁；
+    // 那属于泄漏而非 UAF，但必须可见，不能静默。
+    const uint32 pending_retirement = PendingPipelineRetirementCount();
+
+    if (pending_retirement > 0)
+        GLogWarning("[RenderPassManager] 关闭时仍有 %u 条管线退役未被证明完成（fail-closed 保留）",
+                    pending_retirement);
+
     // 关闭与载荷移交必须是**一次原子操作**：`TryClose` 内部会先清空无借用槽位的
     // 载荷指针，之后再 `TakeAllAlive` 恒为空 —— 旧写法把全部通道漏掉（rh-close-handout）。
     ValueArray<RenderPass *> alive;
@@ -296,6 +308,53 @@ void RenderPassManager::DrainDeferredDestroy()
         EraseIndexByPayload(rp);
         delete rp;
     }
+
+    // 通道级收割：管理器不拥有通道内的管线，通道的 pending_released 只能由通道自己取走。
+    // 与上面的通道收割在同一帧边界成对完成，避免「通道还在、管线推迟载荷无人认领」。
+    DrainDeferredPipelines();
+}
+
+void RenderPassManager::DrainDeferredPipelines()
+{
+    // 索引是「本管理器发放过的全部活通道」的权威清单：通道被释放时先摘索引，
+    // 故这里不需要额外过滤失效身份。
+    for (auto &kv : RenderPassIndex)
+    {
+        RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
+
+        if (rp)
+            rp->DrainDeferredPipelines();
+    }
+}
+
+int RenderPassManager::PumpPipelineRetirements(const SubmissionCompletionOracle *oracle)
+{
+    int total = 0;
+
+    for (auto &kv : RenderPassIndex)
+    {
+        RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
+
+        if (rp)
+            total += rp->PumpPipelineRetirement(oracle);
+    }
+
+    return total;
+}
+
+uint32 RenderPassManager::PendingPipelineRetirementCount()
+{
+    uint32 total = 0;
+
+    for (auto &kv : RenderPassIndex)
+    {
+        RenderPass *rp = render_pass_slots.PeekForDiagnostics(kv.second);
+
+        if (rp)
+            total += rp->PendingPipelineRetirementCount();
+    }
+
+    return total;
 }
 
 bool RenderPassManager::ReleaseRenderPass(const RenderPassHandle handle)
