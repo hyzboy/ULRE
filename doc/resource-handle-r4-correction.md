@@ -5907,3 +5907,33 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 `TestRenderPassOwnership` 在 `build` 的 Debug 与 Release 两配置通过（含新增 RP-11）；
 `TestDeferredDrainWiring`、`TestPipelineHandleLifecycle`、`TestResourceTelemetryProductionLifetime`
 （真机 GPU，含 PL8 的 `ReleaseRenderPass` + `DrainDeferredDestroy` + `ReleasePipeline` 路径）在 Debug 均通过。
+## 85 rh11-validation-gaps-audit：历史验证缺口的实测复现结果
+
+`doc/resource-handle-r6-coverage-gate.md` 第 5 节列了六条「诚实边界」，其中数条被后续提交修掉或
+本可复核而未复核。本节逐条实测，只记录**本次可复现**的结论。基线 `a926023a8`。
+
+### 85.1 逐条复现
+
+| 边界 | 本次实测 | 判定 |
+| --- | --- | --- |
+| `TestCaptureGroup` 链接失败（`DebugCaptureQueue` 8 个符号未解析） | `build-bridge`（`ULRE_ENABLE_DEBUG_BRIDGE=ON`）`cmake --build build-bridge --config Debug --target TestCaptureGroup` **EXIT=0**；`ctest --test-dir build-bridge -C Debug -R ^TestCaptureGroup$` **1/1 通过** | **已修复，不再复现** |
+| 全量构建不可作门禁（`sndfile.lib` 全仓缺失） | `build` 的 `CMakeCache`/`.sln` 内无 sndfile 目标，`build\out` 下无任何 `sndfile*` 产物；仅在 `CMAudio\src\libsamplerate\cmake\FindSndFile.cmake` 与 `build\.cmake\api\...\target-SndFile__sndfile-*.json` 出现 | **仍成立**，但原因收窄为「ULRE 解决方案未接入 SndFile 目标」，不是无处可得 |
+| `CTest -L resource_handle -N` 返回 0 项 | 同命令实测 **Total Tests: 45** | **已失效**（标签过滤可用）；`-R ^名$` 仍应作为更严的惯例保留，但不再有「过滤不可用」的理由 |
+| 仓库无 `.spv`，故不执行真实绘制 | `git ls-files '*.spv'` = **0**；但 `build\cache-hot\shader-cache\stage\` 下有 **841** 个 `.spv`（运行期着色器缓存生成） | **部分失效**：源树无产物成立，但真机绘制所需 SPIR-V 可由缓存获得，故「不执行真实绘制」是策略选择而非硬阻塞 |
+| CG 源码钉只覆盖已枚举文件 | 本节未改 CG 清单，无新证据 | **仍成立**（人工维护局限不变） |
+| 本节点零生产代码改动 | 本节为文档型调查 | 仍成立 |
+
+### 85.2 对后续节点的影响
+
+1. `rh11-gpu-evidence-harness`：真机取证不再受「无 SPIR-V」限制，应把「先跑一次示例生成 shader cache，
+   再按缓存取 SPIR-V」写进载体流程；`TestCaptureGroup` 可直接作为 debug-bridge 侧的可用覆盖来源。
+2. `rh9-build-matrix`：全量构建仍不能整体作门禁，但可以按「解决方案内已存在的目标」逐目标构建并留证；
+   把 SndFile/CMAudio 是否接入 ULRE 解决方案单独记录，不与本任务混淆。
+3. `rh6-coverage-gate` 第 5 节的第 3/4/6 条应更新为上面的实测结论；该节其余条目保留。
+   本节不直接改那份文档，避免与其证据的 `sources` 快照混淆，改由对应节点收口时同步。
+
+### 85.3 修复与定向构建的边界（交接）
+
+- 不修 `sndfile`：它不是资源生命周期链上的依赖，强行为全量构建补库会引入与本任务无关的构建面。
+- 不把 841 个缓存 SPIR-V 纳入仓库：它们属于构建产物，取证时应记录生成方式与路径，而不是提交二进制。
+- `TestCaptureGroup` 既已通过，后续任何节点都不得再以「它链接失败」为由把它排除在覆盖之外。
