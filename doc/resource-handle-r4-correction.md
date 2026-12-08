@@ -7231,3 +7231,138 @@ Check(compare_keys(audit, audit_schema_keys, 5, "J7 审计文档"), "J7 审计�
 `ClusterCutProbe.h:267`、`ClusterWorkItemGen.h:238`、`GPUCullSystem.h:763`、
 `MaterialAuthoringSideTable.h:72`、`MaterialRuntimePipelineTable.h:83`。
 生产落盘与画像聚合归 `rh9-metrics`，GPU 真机取证归 `rh11-gpu-*`。
+
+## §99 rh9-audit：suspects 四层分级收录与生命周期上下文（schema /3）
+
+本节结案 `rh9-audit`。实现提交 `083483826e8dce611f6c4fa71fefa4a3c242d067`（4 文件 / +245 / -21），
+取证 `scripts/ci/evidence/rh9-audit.json`（20 条测试，四配置）。权威依据是
+`doc/resource-handle-lifecycle-metrics-fields.md` §4（:90-101）与 §5（:103-115）的冻结判据，
+以及 §80.1 验收表（:5548）对 `audit_handles` 明细的要求。
+
+### 99.1 权威范围
+
+冻结契约只要求两件事：每条 suspect 追加 `borrowed_slots` / `pending_releases` /
+`blocked_release` / `deferred_released` 四个上下文字段；suspects 的收录判据按
+`stale_resolve > 0` → breach 相关 → `borrowed_slots > 0 且 live == 0` → `pending_releases > 0`
+的顺序分层。本节点不改 `Publish` 签名、不改发布时机（归 `rh9-metrics`）、不引入 per-resource 指标、
+不改 `peak` 语义、不动 `limitation` 与 `scope` 原文。
+
+### 99.2 四层判据的实现
+
+`src/Vulkan/ResourceTelemetryJson.cpp:95` 的 `DanglingSuspectTierOf(row)` 返回层号：
+
+| 层 | 判据 | 语义 | 参与 healthy |
+|---|---|---|---|
+| 1 | `stale_resolve > 0` 或 `generation_wrap > 0` | 身份被伪冒过 | 是 |
+| 2 | `blocked_release > 0` | 释放曾被借用挡回（行级 breach 痕迹） | 否 |
+| 3 | `borrowed_slots > 0` 且 `live == 0` | 全被借走，消费者可能长期持有 | 否 |
+| 4 | `pending_releases > 0` | 推迟表仍有未收割载荷，回收链未推进 | 否 |
+
+返回 0 表示该行没有值得列出的事实，不收录。`BuildResourceDanglingAuditJSON`（:312）用
+`:321` 起的四遍扫描按层输出，层内保持账本快照行序：一份最多几十行的快照不值得引入排序设施，
+而稳定定序也让「同层两行谁在前」可被测试钉住。
+
+### 99.3 tier2 为什么取 blocked_release
+
+契约把第 2 层写作「breach 相关」，没有指定字段。本节点定为 `blocked_release > 0`：
+
+- 它是行级「释放被借用挡回」的累计痕迹，`inc/hgl/core/ResourceControlStore.h:885` / `:1003` / `:1069`
+  三处递增，语义与 breach 直接对应；
+- 它已经是 suspect 的输出字段，消费方能在同一条明细里自解释为什么这行被收录。
+
+备选 `borrow_rejected_closing > 0` 未采纳：该计数不在输出字段集内，前端看到行被收录却在明细里找不到依据，
+要么补字段（超出冻结的四字段集），要么让判据不可解释。
+
+### 99.4 第 3 / 4 层在 CPU 台架上的可达性
+
+控制存储的口径决定了这两层在当前实现下总被第 2 层抢先：
+
+- `pending_released.Add` 只出现在 `ResourceControlStore.h:1302`，位于 `CompletePendingRelease`（:1296 起），
+  即**最后一次借用归还**时才把载荷移入推迟表；
+- 因此 `pending_releases > 0` 必然伴随 `blocked_release > 0`；
+- `borrowed_slots > 0` 且 `live == 0` 的行同样已经经历过一次被挡回的释放，`blocked_release > 0`。
+
+结论：第 3 / 4 层是契约要求的兜底层（例如将来出现绕过 `ReleaseSlot` 的推迟路径时仍能收录），
+不是当前可达路径。J10 只覆盖第 1 / 2 层与层序，本节如实记录该可达性分析，不以「未覆盖」冒充「已验证」。
+
+### 99.5 healthy 的分工
+
+`:317` 引入 `safety_suspect`，仅在 `:330` 命中第 1 层时置真；`:378` 的判据是
+
+```
+healthy = !safety_suspect && dangling_sites.empty() && !references.truncated
+```
+
+metrics 侧 `healthy`（:213 / :219）一字未动，仍是 `total_stale_resolve`、`breach_close`、
+`publisher_rejected` 三项全零。理由与 §4 一致：借用与推迟释放是正常中间态，算进健康视图会让任何
+正在渲染的进程永远报红。J10 用「只有借用阻塞、无身份痕迹」的场景断言 suspects 非空而 healthy 仍为真，
+再制造一次代际失配断言 healthy 翻假。
+
+### 99.6 pending_releases 的真实来源与借用口径
+
+链路：`ResourceControlStore::PendingReleaseCount()`（:827，返回 `pending_released.GetCount()`）
+→ `ResourceTelemetryLedger.h:414` 的 `row.pending_releases` → 审计输出。只读接口，
+不是消费式的 `TakePendingReleased`，采集不破坏回收链（契约 §7 明禁「解析时估算」）。
+
+J10 钉住两阶段口径：
+
+| 阶段 | borrowed_slots | pending_releases | blocked_release | live |
+|---|---|---|---|---|
+| 释放被借用挡回、借用未归还 | 1 | 0 | 1 | 0 |
+| 借用已归还、载荷未收割 | 0 | 1 | 1 | 0 |
+
+累计量 `blocked_release` 不因归还而清零，`deferred_released` 只在真正收割后抬升。
+
+### 99.7 schema /3 与第三乘子
+
+`inc/hgl/vk/ResourceTelemetryJson.h:40` 的 schema 名由 `ulre.resource.dangling/2` 升为 `/3`。
+升 major 而非 minor 的理由是**收录语义变化**：旧消费方把「出现在 suspects 里」等同于「不安全」，
+扩层后同一份数据会被读错，属破坏性变更。三份文档共享的 `kResourceProtocolSchemaVersion` 仍为 1。
+
+`GetResourceDanglingSchemaHash`（:140）改为三项异或，第三份清单用不同乘子：
+
+```
+HashFieldNames(kDanglingTopFields)
+  ^ (HashFieldNames(kDanglingSiteFields)    * 0x9E3779B97F4A7C15ull)
+  ^ (HashFieldNames(kDanglingSuspectFields) * 0xC2B2AE3D27D4EB4Full)
+```
+
+只改 suspect 明细列也会让 hash 变化，前端能察觉列集合漂移。哈希一律走
+`hgl::hash::FNV1aHasher64`（:118 的 `HashFieldNames`），无手写实现。
+
+### 99.8 18 个文档键的归属
+
+`suspect_fields` 与 `site_fields` 同性质：它们是 schema 块键，**不进** `kDanglingTopFields`（:39 仍 12 项）。
+审计文档键共 18 个 = 12 个业务键 + `schema` / `schema_version` / `schema_hash` / `fields` /
+`site_fields` / `suspect_fields`。这不是风格选择而是硬约束：
+
+- J7 的 `compare_keys` 要求 `实际键数 == fields 项数 + extra_count`，把 `suspect_fields` 同时塞进
+  两处会让恒等式不成立；
+- DA-9 的「剔除 schema 键后顶层键与 fields 逐项一致」也要求它只在剔除清单里出现一次。
+
+`kDanglingSuspectFields`（:55）8 项：`kind` / `stale_resolve` / `generation_wrap` / `live` /
+`borrowed_slots` / `pending_releases` / `blocked_release` / `deferred_released`。
+
+### 99.9 用例判据与实测锚点
+
+- `TestResourceTelemetryJson`（ctest 254，仅 build-bridge）：J4 断言四个新字段与 8 项 `suspect_fields`；
+  J7 的 `audit_schema_keys` 扩为 6 项、`extra_count` 为 6；新增 J10（:544 起）覆盖层序、
+  「只有回收压力时 healthy 仍为真」、归还前后 pending / borrowed / blocked 口径。
+  锚点 `=== TestResourceTelemetryJson: 102 项全部通过 ===`。
+- `TestDanglingReferenceAudit`（仅 build-bridge）：DA-9（:380 起）schema 名跟到 `/3`，
+  剔除清单加入 `suspect_fields`。锚点 `=== TestDanglingReferenceAudit: 70 项全部通过 ===`。
+- J4 / J5 / DA-4 / DA-5 的造场景不含借用与推迟释放，扩层后既有断言逐条保持成立。
+- `src/Vulkan/DebugBridgeServer.cpp` 未改：协议入口仍把 `resource.audit_dangling` 与
+  `audit_resource_dangling` 路由到同一函数。
+
+### 99.10 构建取证处置
+
+`ResourceTelemetryJson.h` / `.cpp` 属 `VK_DEBUG_BRIDGE_FILES`（`src/Vulkan/CMakeLists.txt:321-326`），
+基线 `build` 不编译，两个用例只存在于 `build-bridge`。故分两次矩阵再合并 `tests`：
+
+- `build` 目录 Debug / Release 各 4 条通用用例（`TestResourceTelemetryLedger`、
+  `TestResourceTelemetryProductionLifetime`、`TestTextureHandleLifecycle`、`TestPrimitiveHandleLifecycle`）= 8 条；
+- `build-bridge` 目录 Debug / Release 各 6 条（上述 4 个加两个 bridge-only 用例）= 12 条。
+
+合计 20 条全绿，配置分布 4 / 4 / 6 / 6。`run-evidence-matrix.ps1` 的 `-Parallel` 不传播子进程失败，
+完整性判据取自行统计条数与 `--test-dir` / `-C` 分布，而不是只看退出码。

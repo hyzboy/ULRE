@@ -1,0 +1,260 @@
+{
+  "task": "rh9-audit",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "083483826e8dce611f6c4fa71fefa4a3c242d067",
+  "prerequisites": [
+    {
+      "id": "rh8-dangling-audit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-dangling-audit.json",
+      "commit": "cd0c169997fb67c50d74b83520478950694bddce"
+    },
+    {
+      "id": "rh9-schema",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh9-schema.json",
+      "commit": "a82295bce2a64e1817d9860674f9aa59c74e9f44"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "suspects 按冻结的四层判据有序收录",
+      "status": "met",
+      "evidence": "src/Vulkan/ResourceTelemetryJson.cpp:95 新增 DanglingSuspectTierOf(row)，按 doc/resource-handle-lifecycle-metrics-fields.md:107-110 的冻结顺序返回层号：第 1 层 stale_resolve 大于 0 或 generation_wrap 大于 0；第 2 层 blocked_release 大于 0；第 3 层 borrowed_slots 大于 0 且 live 等于 0；第 4 层 pending_releases 大于 0；否则返回 0 不收录。BuildResourceDanglingAuditJSON（:312）用 :321 起的四遍扫描按层号输出，层内保持账本快照行序，不引入排序设施。判据由 TestResourceTelemetryJson 的 J10（src/ecs/tests/TestResourceTelemetryJson.cpp:544 起）以「身份失配行 + 借用阻塞行」两类同帧共存断言层序：suspects[0].kind 为 geometry、suspects[1].kind 为 texture。"
+    },
+    {
+      "item": "每条 suspect 补齐四个生命周期上下文字段",
+      "status": "met",
+      "evidence": "ResourceTelemetryJson.cpp:55 新增 kDanglingSuspectFields 清单 8 项：kind / stale_resolve / generation_wrap / live / borrowed_slots / pending_releases / blocked_release / deferred_released，与冻结契约 §5 追加的四字段逐字一致。:333 起的 push_back 按该清单逐项写入，取值全部来自 ResourceTelemetryLedger::Row（inc/hgl/core/ResourceTelemetryLedger.h:83 / :89 / :90 / :91），不做任何解析时估算。J4（TestResourceTelemetryJson.cpp:229-251）断言四个新字段存在且为数值、suspect_fields 长度为 8 且逐项与清单一致。"
+    },
+    {
+      "item": "第 2~4 层是正常中间态，不参与 healthy",
+      "status": "met",
+      "evidence": "ResourceTelemetryJson.cpp:317 引入 safety_suspect，仅在 :330 命中第 1 层时置真；:378 的 healthy 判据为 safety_suspect 为否、dangling_sites 为空、references.truncated 为否。metrics 侧 healthy（:213 / :219）一字未动，仍是 total_stale_resolve、breach_close、publisher_rejected 三项全零。J10 用「只有借用阻塞、无任何身份痕迹」的场景断言 suspects 非空而 healthy 仍为真，随后再制造一次代际失配断言 healthy 翻为假，证明健康视图不会被正常回收压力永久染红。"
+    },
+    {
+      "item": "pending_releases 取自控制存储真实计数",
+      "status": "met",
+      "evidence": "字段链路为 ResourceControlStore::PendingReleaseCount()（inc/hgl/core/ResourceControlStore.h:827，返回 pending_released.GetCount()）到 ResourceTelemetryLedger.h:414 的 row.pending_releases，再到审计输出。PendingReleaseCount 是只读接口，不是消费式的 TakePendingReleased，采集不破坏回收链。J10 另钉住口径：借用未归还时载荷仍挂在槽位上，pending_releases 必须为 0；借用归还后 CompletePendingRelease（ResourceControlStore.h:1296）把载荷移入推迟表，pending_releases 抬到 1、borrowed_slots 归零，而累计量 blocked_release 保持 1 不清零。"
+    },
+    {
+      "item": "tier2 取 blocked_release 而非 borrow_rejected_closing",
+      "status": "met",
+      "evidence": "冻结契约把第 2 层写作「breach 相关」。本节点定为 blocked_release 大于 0：它是行级「释放被借用挡回」的累计痕迹（ResourceControlStore.h:885 / :1003 / :1069 三处递增），语义与 breach 直接对应，且已经是 suspect 的输出字段，消费方能在同一条明细里自解释。备选 borrow_rejected_closing 未采纳：它不在输出字段集内，前端看到该行被收录却无法从明细里找到依据。该取舍已写入 doc/resource-handle-r4-correction.md 的 §99。"
+    },
+    {
+      "item": "schema 升 major 到 ulre.resource.dangling/3",
+      "status": "met",
+      "evidence": "inc/hgl/vk/ResourceTelemetryJson.h:40 的 schema 名由 /2 升为 /3。理由是收录语义变化而非单纯加列：旧消费方把「出现在 suspects 里」等同于「不安全」，扩层后同一份数据会被读错，属破坏性变更，按冻结版本规则升 major 而不是 minor。三份文档共享的 kResourceProtocolSchemaVersion 仍为 1，未动。TestDanglingReferenceAudit.cpp:391 的 DA-9 断言同步跟到 /3。"
+    },
+    {
+      "item": "schema hash 覆盖第三份字段清单",
+      "status": "met",
+      "evidence": "ResourceTelemetryJson.cpp:140 的 GetResourceDanglingSchemaHash 改为三项异或：HashFieldNames(kDanglingTopFields) ^ (HashFieldNames(kDanglingSiteFields) * 0x9E3779B97F4A7C15ull) ^ (HashFieldNames(kDanglingSuspectFields) * 0xC2B2AE3D27D4EB4Full)。第三项用与前两项不同的乘子，保证只改 suspect 明细列也会让 hash 变化。哈希一律走 hgl::hash::FNV1aHasher64（:118 的 HashFieldNames），无手写哈希实现。"
+    },
+    {
+      "item": "文档键清单与 limitation 保持自洽",
+      "status": "met",
+      "evidence": "suspect_fields 与 site_fields 一样属 schema 块键，不进 kDanglingTopFields（:39 仍 12 项），审计文档键共 18 个：12 个业务键加 schema / schema_version / schema_hash / fields / site_fields / suspect_fields。limitation 原文 entity_component_holders_only_system_and_table_holders_not_scanned（:388）与 scope 原文 ledger_counters_and_reference_snapshot 均未改动。J7（TestResourceTelemetryJson.cpp:365）的 audit_schema_keys 扩为 6 项、extra_count 同步为 6；DA-9（TestDanglingReferenceAudit.cpp:400-405）的剔除清单加入 suspect_fields 后，顶层业务键仍与 fields 逐项一致。"
+    },
+    {
+      "item": "既有用例判据未被破坏",
+      "status": "met",
+      "evidence": "J4 / J5 的造场景不含借用与推迟释放，扩层后 suspects 仍只有 1 条身份失配行、干净场景仍为空；DA-4 / DA-5 的 textures.Release(dead_handle) 无借用，suspects 仍为空，unhealthy 由 dangling_sites 触发。实测锚点 === TestResourceTelemetryJson: 102 项全部通过 ===（TestResourceTelemetryJson.cpp:681）与 === TestDanglingReferenceAudit: 70 项全部通过 ===（TestDanglingReferenceAudit.cpp:429）。src/Vulkan/DebugBridgeServer.cpp 未改：协议入口仍把 resource.audit_dangling 与 audit_resource_dangling 路由到同一函数。"
+    },
+    {
+      "item": "四配置回归矩阵全绿（20 条）",
+      "status": "met",
+      "evidence": "build 目录 Debug 与 Release 各 4 条通用用例（TestResourceTelemetryLedger、TestResourceTelemetryProductionLifetime、TestTextureHandleLifecycle、TestPrimitiveHandleLifecycle）共 8 条；build-bridge 目录 Debug 与 Release 各 6 条（上述 4 个加 bridge-only 的 TestResourceTelemetryJson 与 TestDanglingReferenceAudit）共 12 条；合计 20 条，全部 exit_code 为 0、passed 为真、未跳过。公共头 inc/hgl/vk/ResourceTelemetryJson.h 的改动已由 build-bridge 两配置测试证据覆盖。逐配置日志锚点见 tests 数组每条的 log 字段。"
+    },
+    {
+      "item": "结案文档归档",
+      "status": "met",
+      "evidence": "doc/resource-handle-r4-correction.md 追加 §99，逐条记述四层判据与层内定序、tier2 的取值取舍、第 3 / 4 层在 CPU 台架上的可达性、第三乘子与 schema /3 的升版理由、18 个文档键的归属，以及 healthy 与 metrics 判据的分工。图节点 rh9-audit 置 status=done。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build\\evidence-logs\\rh9-audit-base/build-Debug-TestResourceTelemetryLedger-010435.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build\\evidence-logs\\rh9-audit-base/build-Debug-TestResourceTelemetryProductionLifetime-010435.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build\\evidence-logs\\rh9-audit-base/build-Debug-TestTextureHandleLifecycle-010436.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build\\evidence-logs\\rh9-audit-base/build-Debug-TestPrimitiveHandleLifecycle-010436.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build\\evidence-logs\\rh9-audit-base/build-Release-TestResourceTelemetryLedger-010438.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build\\evidence-logs\\rh9-audit-base/build-Release-TestResourceTelemetryProductionLifetime-010438.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build\\evidence-logs\\rh9-audit-base/build-Release-TestTextureHandleLifecycle-010438.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build\\evidence-logs\\rh9-audit-base/build-Release-TestPrimitiveHandleLifecycle-010438.log"
+    },
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Debug-TestResourceTelemetryJson-010449.log"
+    },
+    {
+      "name": "TestDanglingReferenceAudit",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDanglingReferenceAudit$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Debug-TestDanglingReferenceAudit-010449.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Debug-TestResourceTelemetryLedger-010449.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Debug-TestResourceTelemetryProductionLifetime-010449.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Debug-TestTextureHandleLifecycle-010450.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Debug-TestPrimitiveHandleLifecycle-010451.log"
+    },
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Release-TestResourceTelemetryJson-010509.log"
+    },
+    {
+      "name": "TestDanglingReferenceAudit",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDanglingReferenceAudit$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Release-TestDanglingReferenceAudit-010510.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Release-TestResourceTelemetryLedger-010510.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Release-TestResourceTelemetryProductionLifetime-010510.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Release-TestTextureHandleLifecycle-010510.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "build-bridge\\evidence-logs\\rh9-audit-bridge/build-bridge-Release-TestPrimitiveHandleLifecycle-010510.log"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/ResourceTelemetryJson.h",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/ecs/tests/TestDanglingReferenceAudit.cpp",
+    "src/ecs/tests/TestResourceTelemetryJson.cpp"
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestResourceTelemetryJson",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T01:04:49",
+    "notes": "build-bridge × Debug/Release 矩阵于提交 083483826 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-bridge-Debug，耗时 1s）"
+  },
+  "notes": [
+    "实现提交 083483826e8dce611f6c4fa71fefa4a3c242d067 只含代码与测试（4 文件 / +245 / -21），取证与文档另一次提交。",
+    "bridge-only 处置：ResourceTelemetryJson.h 与 .cpp 属 VK_DEBUG_BRIDGE_FILES（src/Vulkan/CMakeLists.txt:321-326），基线 build 不编译，TestResourceTelemetryJson 与 TestDanglingReferenceAudit 只存在于 build-bridge。故分两次矩阵：build 目录跑四配置都存在的 4 个通用用例（片段 build/evidence/rh9-audit.base.fragment.json），build-bridge 目录跑 6 个用例（片段 build-bridge/evidence/rh9-audit.bridge.fragment.json），再合并 tests 数组。build 对象取 build-bridge 片段的主目标重放记录。",
+    "第 3 层与第 4 层在 CPU 台架上不可单独构造：pending_releases 大于 0 必然伴随 blocked_release 大于 0，borrowed_slots 大于 0 且 live 等于 0 的行同样已有 blocked_release，两者都会先落第 2 层。它们是契约要求的兜底层（例如未来出现绕过 ReleaseSlot 的推迟路径时仍能收录），J10 只覆盖第 1 / 2 层与层序，该可达性分析写入 §99，不以「未覆盖」冒充「已验证」。",
+    "矩阵编排注意：run-evidence-matrix.ps1 的 -Parallel 父进程只合并子片段、不传播子进程失败，因此本节点的完整性判据是自行统计 tests 条数与 --test-dir/-C 分布（8 + 12 = 20），而不是只看退出码。",
+    "本节点只做读取端与协议输出：不改 Publish 签名、不改发布时机（归 rh9-metrics），不做 GPU 真机取证（归 rh11-gpu-*），不新增节点。"
+  ]
+}

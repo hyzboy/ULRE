@@ -1105,7 +1105,8 @@
       "prerequisites": [
         "rh8-dangling-audit",
         "rh9-schema"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh9-dispatch-lifecycle",
