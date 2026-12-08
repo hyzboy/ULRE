@@ -1,0 +1,50 @@
+{
+  "task": "rh6-cluster-cb-audit",
+  "kind": "investigation",
+  "status": "done",
+  "commit": "de7358a5521013c9df2c1a601ff8a5c9cce92483",
+  "prerequisites": [
+    {
+      "id": "rh6-compute",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-compute.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "提交路径普查：列出 ClusterWorkItemGen 与 ClusterCutProbe 的命令缓冲、队列、提交入口与完成证明",
+      "evidence": "correction 83.1 五行表：ClusterWorkItemGen.cpp:305/:315/:346 与 :894/:900/:754/:915、ClusterCutProbe.cpp:598/:607/:698 及 chain 模式，并对照 GPUCullSystem.cpp:2383 的 CreateComputeCommandBuffer",
+      "status": "met"
+    },
+    {
+      "item": "否证旧说法：确认 Cluster 不是裸 vkQueueSubmit，Stream 路径已有 GpuSubmissionToken",
+      "evidence": "correction 83.1 结论一：两条路径均用 graph::DeviceQueue，StreamSubmit 经 queue.Submit(&cmd,1,waits,signals,&s.token) 取凭据并用 IsSubmissionComplete/StreamTryRetire 判定完成",
+      "status": "met"
+    },
+    {
+      "item": "定位真实缺口：raw VkCommandBuffer 导致无 use set，已登记缓冲区无用途登记",
+      "evidence": "correction 83.1 结论二：VKCommandBuffer.h:39/:59 持有 ResourceUseSet；VKDevice.h:565 CreateCommandBuffer 返回裸 VkCommandBuffer；GetUseSet 在两文件 0 命中；ClusterCutProbe.cpp:457-584 共 9 处 RegisterDeviceBuffer 无用途登记",
+      "status": "met"
+    },
+    {
+      "item": "记录结构问题：私有队列 + 调用内无界等待不适合帧内生产路径",
+      "evidence": "correction 83.1 结论三：每次运行 CreateQueue 新建队列并在提交后当场 WaitLastSubmitFence，无界且不与帧提交共享顺序",
+      "status": "met"
+    },
+    {
+      "item": "拆分 5 个句柄：4 个 meshlet 句柄与 1 个诊断句柄各自归属与验收",
+      "evidence": "correction 83.2 给出 GPUCullSystem.cpp:1463/:1494/:1522/:1547 发放与 :2585/:2999/:3012 消费点位；83.4 交接表把 4 个句柄归 cluster-bare-cb-migration、诊断句柄归 rh6-cull-diagnostic-lifecycle，并列出各自不属于的范围",
+      "status": "met"
+    },
+    {
+      "item": "诊断句柄现状核实：记录已声明的写侧与读回链路，并指出唯一未钉死前提",
+      "evidence": "correction 83.3：GPUCullSystem.cpp:1566 登记、:1050 DeclareShadowBuffer(discard=true)、:2624-2649 录制、:1782 起 ReadbackBuffer 经 VKBufferReadback.cpp:18 的 WaitQueue+SubmitDetailed+WaitSubmissionComplete(30s)；未钉死前提为 VKTextureReadback.cpp:489 注释所述同物理队列假设，VKDevice.cpp:1132 CreateQueue(name,16,false)",
+      "status": "met"
+    }
+  ],
+  "sources": [],
+  "tests": [],
+  "deliverables": [
+    "doc/resource-handle-r4-correction.md"
+  ]
+}

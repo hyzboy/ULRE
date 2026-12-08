@@ -711,9 +711,9 @@
       "status": "done"
     },
     {
-      "id": "cluster-cb-audit",
+      "id": "rh6-cluster-cb-audit",
       "kind": "investigation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh6-compute"
       ]
@@ -723,7 +723,7 @@
       "kind": "implementation",
       "status": "planned",
       "prerequisites": [
-        "cluster-cb-audit",
+        "rh6-cluster-cb-audit",
         "rh6-compute"
       ]
     },
@@ -732,7 +732,7 @@
       "kind": "implementation",
       "status": "planned",
       "prerequisites": [
-        "cluster-cb-audit",
+        "rh6-cluster-cb-audit",
         "rh6-compute"
       ]
     },
@@ -1366,7 +1366,7 @@
         "rh4-buffer-consumer-asset",
         "rh4-buffer-consumer-audit",
         "cluster-bare-cb-migration",
-        "cluster-cb-audit",
+        "rh6-cluster-cb-audit",
         "rh11-validation-gaps-audit",
         "rh6-cull-diagnostic-lifecycle",
         "rh6-swapchain-use-set"
