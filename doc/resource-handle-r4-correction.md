@@ -7564,3 +7564,249 @@ snapshot 为顶层清单异或行清单乘 `0x9E3779B97F4A7C15ull`；sources 再
 遗留边界：kind 上界 256 越界静默丢行（§92.3 已记录）；`Row.rejected` 恒 0；
 基线与真机 GPU 时序的绑定仍由 `rh8-snapshots` 的 `RefreshAll` 位置与
 `TestDeferredDrainWiring` 的顺序契约承担，真机取证归 `rh11-gpu-*`。
+
+## §101 rh9-dispatch-lifecycle：派发窗的生产侧普查、如实阻塞与可上报
+
+本节结案 `rh9-dispatch-lifecycle`。实现提交 `713146758d4b2c807f50f6e9f2d6f64463ba66f0`
+（7 文件 / +337 / -8），取证 `scripts/ci/evidence/rh9-dispatch-lifecycle.json`
+（24 条测试，build 与 build-bridge × Debug 与 Release）。
+
+### 101.1 权威范围：没有前序节点把具体工作显式延后给本节点
+
+本节点在全文中的唯一范围描述是 §80.1 表（`:5549`）的一行：「派发期生命周期实现与取证」。
+与 `rh9-metrics`（§100 兑现三处明写 deferral）不同，本次对全 doc 与全部历史证据 `notes` 做了普查：
+
+- 「归 rh9」「留给 rh9」的延后声明共 6 处，**全部指向 `rh9-metrics`**，已在 §100 结案；
+- 全部证据 `notes` 中检索「派发期」「dispatch-lifecycle」**零命中**。
+
+因此本节点的范围由**已交付事实的缺口**反推确定，而不是由某条 deferral 指定。缺口是实证出来的：
+`ResourceCloseBlockage::recording_units` 自 `rh3-close-protocol` 起就存在，但**从来没有生产侧写入者**——
+唯一真实贡献者 `GraphicsContext::ContributorSampleResources`
+（`src/SceneGraph/render/GraphicsContext.cpp:722`）只填 `borrow_slots` / `pending_release_tasks` /
+`dependency_leases` 与域计数，从不写 `recording_units`；而「已录制未提交」这一派发窗状态
+连字段都没有。本节点补的就是这两件事：**让派发窗在生产侧可数，让残余在静默点之前如实阻塞**。
+
+不在本节点范围：GPU 真机取证（归 `rh11-gpu-*`）、工具侧调用方（归 `rh10-*`）、
+`GraphicsContext.cpp:799` Buffer 域 `TryClose` 的 `nullptr` 依赖普查缺口、跨队列凭据化。
+
+### 101.2 就地更正 rh3-close-protocol 的范围声明：只是部分过时
+
+`scripts/ci/evidence/rh3-close-protocol.json` 的 `notes[5]` 有两句需要分别处置。
+
+**第一句（域迁移）只是部分过时，不得记为「全部过时」。** 逐文件实证：
+
+| 域 | 权威位置 | 现状 |
+|---|---|---|
+| `VKRenderPass::pipeline_slots` | `src/Vulkan/VKRenderPass.cpp:61` | 已迁移：`TryCloseAndTakeAlive(alive, nullptr, &close_blockers)` |
+| `MaterialRecipeRegistry` | `inc/hgl/mtl/MaterialRecipeRegistry.h:258` | 已迁移：`CloseAll()` 走 `slot_map.TryCloseAndTakeAlive(handed, nullptr, out_blockers)` |
+| `TextureAssetTable` | `inc/hgl/graph/module/TextureAssetTable.h:89` | **仍未迁移**：析构只调 `slot_map.CloseDomain()` |
+| `GlobalSSBOBufferRegistry::model_template_slots` | `src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:118` | **仍未迁移**：析构只调 `model_template_slots.CloseDomain()` |
+
+`MaterialRecipeRegistry` 的析构（`:89-99`）先 `CloseAll()` 再 `files.Clear()` 再 `slot_map.CloseDomain()`，
+末尾那次 `CloseDomain` 只是收尾标记，不是准入关闭的替代；`:283-284` 另有注释说明
+`Clear()` 与 `CloseAll()` 的本质区别（`Clear` 绝不调准入关闭，否则再登记会永久 `NotAdmitted`）。
+后两个域的迁移沿用原归属声明，本节点不动。
+
+**第二句（`recording_units` 没有生产侧生产者）在本节点被兑现**：见 101.3 与 101.6。
+历史证据文件本身不改写，更正以本节为准。
+
+### 101.3 普查设计：命令单元自己数，翻转位保证幂等
+
+**口径**：「命令单元」是 `ResourceUseSet`，不是 `FrameSubmission`。依据 `rh3-recording-uses` 的定义
+（本步只交付命令单元粒度的使用集合，设备无关、不创建 Vulkan 对象）；`FrameSubmission` 是**帧事务**，
+可被多个命令单元共享，把派发窗计数挂在它上面会串味。
+
+**与既有蓝本的差异**：`src/Vulkan/VKFrameSubmission.cpp:1-22` 的进程级 `TxAudit` 计数由统一外部持有者维护，
+`FrameSubmission` 自身不改。命令单元没有统一外部持有者（`ResourceUseSet` 大量以栈对象形式存在于
+各录制路径），故本节点让 `ResourceUseSet` **自身**维护计数。这一差异已写进
+`inc/hgl/vk/VKResourceUseSet.h` 的设计注释。
+
+实现（`src/Vulkan/VKResourceUseSet.cpp`）：
+
+- `:2` 新增 `#include<hgl/sync/Atomic.h>`；`:59-60` 两个 `hgl::atom<int64_t>`；
+  `:62-66` 四个自由函数 `UseSetAuditAddRecording` / `UseSetAuditAddRecorded` /
+  `UseSetAuditRecording` / `UseSetAuditRecorded`，导出声明在头文件 `:457-460`。
+- private `uint8_t census_flags`（头 `:207`）记录本对象**已计入**的两个位。
+  `SyncDispatchCensusLocked()`（`:126` 定义）由当前 `state` 算出目标位掩码，
+  与 `census_flags` 相同即直接返回，只对不同位做加一或减一。
+- `DropDispatchCensusLocked()`（`:141` 定义）在析构末尾（`:121`）退还仍在窗内的位，
+  避免栈对象或提前销毁的对象留下永久残余。
+
+**插桩覆盖完全性证明**：对 `\bstate\s*=[^=]` 做正则普查得到**恰好 12 处真实赋值**，逐处紧随其后同步：
+
+| 行 | 迁入状态 | 所在路径 |
+|---|---|---|
+| 306 | `Quarantined` | `FreezeLocked`（`MarkSubmitUnknown` 等未知路径） |
+| 381 | `Retired` | 退休 |
+| 575 | `Open` | `Open` 尾部（`last_diag` 复位之后） |
+| 606 | `Recording` | `BeginRecording` |
+| 629 | `Recorded` | `EndRecording` |
+| 1069 | `Submitted` | 提交观察落地 |
+| 1135 | `Quarantined` | 未知/丢失 |
+| 1201 | `Closing` | `BeginClosing` |
+| 1234 | `DiscardPending` | `RequestDiscard` |
+| 1263 | `DiscardConfirmed` | `ConfirmDiscard` |
+| 1304 | `Reset` | `ConfirmReset` |
+| 1329 | `Quarantined` | `MarkDeviceLost` |
+
+另 3 处含 `state` 与等号的行是 `ToString`、日志格式串与 `out.state=state;` 读出，不是赋值。
+类内无整体赋值，拷贝构造与赋值运算符已删除，故 12 处即全覆盖。
+`CancelSubmit` / `CancelSubmitShared` 不改 `state`，`BindTransaction` 只改 `tx`，均无需插桩。
+
+**幂等性**：`BeginRecording` 的 `already-recording` 与 `EndRecording` 的 `already-recorded`
+走 `Already` 分支不改状态，即使调用者重复调用，翻转位比较也不会重复计数。
+`Open` 允许从 `Invalid` / `Reset` / `DiscardConfirmed` / `Retired` 重入，
+重入时目标位为 0，会先退还旧位再置新位，故 `ConfirmDiscard` 后重开只计一次（DL-7 钉住）。
+
+**锁与依赖**：头 `:31-33` 声明的锁顺序是本类 `state_lock` 先于 `FrameSubmission::state_lock`。
+两个新方法与 12 处插桩都在已持有 `state_lock` 的临界区内执行（方法名以 `Locked` 结尾明示前置条件），
+内部只做 `hgl::atom` 的 `fetch_add` / `load`，不取任何锁、不回调外部 ⇒ **不新增锁边**。
+
+**刻意不做统一 `SetState()` 重构**：`TestProductionTokenContract.cpp:351` 与 `:362`
+钉死两条字面 `state=ResourceUseSetState::...;` 赋值语句，收进 setter 会破坏源码钉。
+两个新方法定义放在析构之后、`FindUseLocked` 之前，落在 PT-1 到 PT-4 全部段界之外；
+插桩语句不含任何被禁 token。该用例四配置均 **199 项全部通过**。
+
+### 101.4 阻塞语义：recorded_units 成为真实闸门（fail-closed）
+
+`inc/hgl/vk/VKDeviceClose.h`：
+
+- `:91` 在 `recording_units` 与 `dependency_leases` 之间新增 `uint32_t recorded_units`
+  ——**已录制未提交**的命令单元数。全库检索确认无 `ResourceCloseBlockage{...}` 聚合初始化，
+  中间插字段不会静默错位。
+- `:100-102` `BlocksBeforeQuiesce()` = `borrow_slots` 或 `recording_units` 或 `recorded_units`
+  或 `dependency_leases` 任一非零。`BlocksClose()` 仍在其之上再或 `pending_release_tasks`。
+- `:112-116` `Accumulate` 逐字段求和并加入新字段；`:77` 设计注释把 `recorded_units`
+  归入**外部持有者占用**。三层分层语义不变：外部持有者占用在静默点前阻塞（不构成循环）；
+  协议自身收敛的 `pending_release_tasks` 只报告不阻塞；域仅仅存活不算阻塞。
+
+**这是一次有意的语义收紧**：原先派发窗未收敛也可能关闭成功，现在会给出 `Blocked`。
+方向是正确的——命令单元必须先于设备关闭收敛。实测 `TestEcsCloseStateMachine` 与
+`TestAppFrameworkClose` 的关闭日志均为 `res_blockage=0/0/0/0/0`，正常关停路径不受影响；
+其余 GPU 关闭路径的真机验证归 `rh11-gpu-*`。
+
+**文本（`src/Vulkan/VKDeviceClose.cpp`）**：
+
+- `ToString()`（`:84-93`）`res_blockage=` 由四段扩为**五段**，顺序
+  `borrow_slots / recording_units / dependency_leases / pending_release_tasks / recorded_units`。
+  **新段一律追加在末尾、前四段位置与取值不变**，因此
+  `doc/resource-handle-rp-gate.md:352-370`、`scripts/ci/evidence/rhp-gate.json:34` 与
+  `rh3-close-protocol.json:742` 内嵌的历史四段样本无需改动，子串断言
+  （如 `TestSubmissionTracker.cpp:3421` 的 `res_blockage=1/0/0/0`）继续成立。
+- `EvaluateDomainClose` 归因（`:270-271`）与静默点前占用串（`:389-390`）在 `recording=`
+  之后插入 `recorded=`，使 `Blocked` 原因能区分「录制中」与「已录制未提交」。
+- 拼接一律走 `AnsiString` 的 `operator+`，避免 `operator+=(StringView)` 的重载歧义。
+
+**踩坑记录（必须记住）**：`TestSubmissionTracker.cpp:3393` 是全库**唯一**对合并归因做
+**精确等值**比较的断言（不是子串匹配），改 reason 格式必须同步它——本次已加 `recorded=0`。
+全库检索 `resource occupancy:` 与 `domain close blocked:` 确认
+`GraphicsContext.cpp:831` / `:847` 是生产侧构造而非断言。
+另需澄清：锚点检索里 `recorded=0` 在 `:1858` 的命中是 `FakeCloseHooks` 观测字段
+`resolve_recorded=0u` 的子串巧合，不是断言钉。
+
+### 101.5 ResolveRecorded 契约更正：不代为放弃录制，也不用返回值表达阻塞
+
+`inc/hgl/vk/VKDeviceClose.h:38-40` 的注释更正为：普查命令单元派发窗 + 把已完成未观察的提交记录
+落到 `Complete`；**设备层不持有首录制者身份，不代为 `ConfirmDiscard`**；
+残余由 `recorded_units` 在静默点之前如实阻塞。
+
+`src/Vulkan/VKDevice.cpp:346` 的 `CloseResolveRecorded` 保留原有
+`ResolveSubmittedRecords()` 调用与 `return true`，只新增更正注释与残余日志（`:360` 读计数，
+非零时 `GLogInfo` 打印 `recording` 与 `recorded`）。
+
+**为什么不能改成返回 false 表达阻塞**：`VKDeviceClose.cpp:151-173` 的 `FailStage` 只在
+`blocked_allowed` 为真时给 `Blocked`；`StopAdmissions` / `StopProducers` / `ResolveRecorded` /
+`Quiesce` / `RetireResources` / `CloseDomains` / `DestroyDependents` / `DestroyDevice`
+**全部传 false**，只有 `DrainSubmitted` 的耗尽重试传 true。所以 `ResolveRecorded` 返回 false
+会被判成 **Error** 而不是 Blocked。正确的阻塞通道是 `io.resource_blockage` 加静默点前闸门
+（`:352-398`），这正是下一节注入点的由来。
+
+### 101.6 设备层注入点：两条分支都覆盖
+
+`src/Vulkan/VKDevice.cpp:7` 新增 `#include<hgl/vk/VKResourceUseSet.h>`。
+`CloseSampleResidual`（`:618` 定义）在遍历 `close_contributors` 并 `Accumulate` 之后、
+在 `if(!attr || !attr->submission_tracker)` 早退分支**之前**（`:639-646`）读一次两个进程级计数，
+大于 0 时按 `uint32_t` 累加进 `io.resource_blockage.recording_units` 与 `.recorded_units`。
+
+注入点刻意放在早退分支之前：**无 tracker 的设备与有 tracker 的设备都能拿到派发窗残余**。
+这是 `recording_units` 的第一个生产侧写入者，补上 101.2 第二句的缺口。
+
+### 101.7 CPU 取证：DL-1 到 DL-8 与 35h / 35i
+
+`src/ecs/tests/TestFrameSubmission.cpp:1970` 新增 `ScenarioUseSetDispatchCensus`，
+main 表驱动在 `:2504` 注册为 `useset_dispatch_census`：
+
+| 段 | 钉住的行为 |
+|---|---|
+| DL-1 | `Open` 不进窗 |
+| DL-2 | `BeginRecording` / `EndRecording` 的幂等分支不重复计数 |
+| DL-3 | `UseSubmitOnce` 后出窗 |
+| DL-4 | `Recording` 与 `Recorded` 两种状态直接 `RequestDiscard` 都出窗 |
+| DL-5 | `MarkDeviceLost` 出窗 |
+| DL-6 | 栈对象析构退还残余 |
+| DL-7 | `ConfirmDiscard` 后重开只计一次 |
+| DL-8 | 两个命令单元同时进窗计数为二（`:2080`） |
+
+全部断言写成相对进入场景时基线的**增量**，场景首尾都校验基线复原，
+故不依赖进程内其它场景的遗留状态（该测试的 `ResourceUseSet` 全为栈对象）。
+
+`src/ecs/tests/TestSubmissionTracker.cpp`：
+
+- **35h**（`:3806`，rc 630）：`recorded_units=1` ⇒ 两个闸门皆真；静默点已证明时
+  `EvaluateDomainClose` 给 `can_close=false` / `Blocked` / reason 含 `recorded=1`；
+  只有 `pending_release_tasks=1` ⇒ `BlocksBeforeQuiesce()` 为假（分层未破）；
+  `Accumulate` 把 2 与 20 累成 22，与空对象累加保持恒等。
+- **35i**（`:3842`，rc 631）：五字段取 1..5 ⇒ 含 `res_blockage=1/2/3/4/5` 且其后紧接 `res_domains=`；
+  只设 `borrow_slots=1` ⇒ 同时含历史四段串 `res_blockage=1/0/0/0` 与新五段串 `res_blockage=1/0/0/0/0`。
+- Scenario 35 头注释（`:3683`）由 rc 620-629 更新为 **rc 620-631**；
+  35c 占用的 rc 622-625 与 35d 的 626 未动（新增段刻意避开编号冲突）。
+
+**四配置矩阵（24 条全绿）**：本节点改动两个公共头，故必须双目录覆盖。
+
+| 用例 | build-Debug | build-Release | bridge-Debug | bridge-Release |
+|---|---|---|---|---|
+| TestFrameSubmission | 944 项 | 944 项 | 944 项 | 944 项 |
+| TestProductionTokenContract | 199 项 | 199 项 | 199 项 | 199 项 |
+| TestSubmissionTracker | PASS | PASS | PASS | PASS |
+| TestEcsCloseStateMachine | PASS | PASS | PASS | PASS |
+| TestRetirementCredentialClock | PASS | PASS | PASS | PASS |
+| TestDeferredRetirementQueue | PASS | PASS | PASS | PASS |
+
+`TestSubmissionTracker` 无项数锚点，只打印 `[TestSubmissionTracker] PASS`。
+含 `ReadSource` 的 `TestProductionTokenContract` 直接运行 exe 时须以仓库根为当前目录，
+经 ctest 运行无此限制，故可纳入双目录矩阵。
+
+### 101.8 先存失败与构建竞态的处置
+
+**`TestAppFrameworkClose` 是先存崩溃，不纳入证据。** Debug 下以 `0xC0000005` 结束，
+停在「Step 5: Deleting ECSContext」之后。判定方法是拿
+`build/out/Windows_64_Debug/TestAppFrameworkClose.exe`（LastWriteTime 2026-12-08 10:50:30，
+改动前二进制）实跑对照：**同样崩溃、同样停在 Step 5**，且其前一条关闭日志为
+`status=Closed` 与 `res_blockage=0/0/0/0/0`，证明与本节点普查无关。
+与 §95.9 的 `TestCSMIncrementalPass` Test 21 同类处置。
+
+**矩阵首跑 LNK1235 与串行预构建规避。** 首次运行在 `build-Debug` 一次构建六个用例时失败
+（105s，exit=1），唯一错误是
+`ULRE.ECS.Render.lib : fatal error LNK1235: corrupt or invalid COFF symbol table`
+（报错项目 `TestEcsCloseStateMachine`）。根因是多项目并行链接同时读写同一静态库，
+`/nodeReuse:false` 不足以规避。
+
+规避方式（已二次实证）：先设 `MSBUILDDISABLENODEREUSE=1`，再对 24 个「目录 × 配置 × 用例」组合
+**逐个串行单目标构建**（附 `/m:1` 与 `/p:BuildInParallel=false`），实测全部 exit=0；
+随后原样重跑矩阵，其「一次建全部用例」的步骤降为增量 no-op（8~9s）并成功，
+主目标重放 1s 产生真实的 `build.command`。
+
+**刻意不用 `-SkipBuild`**：它会跳过整个构建块，从而丢失 `build.command` 的真实执行记录。
+本次矩阵补传了 `-PrimaryTarget TestFrameSubmission`（首跑漏传）。
+构建竞态属工具链问题，不影响本节点的代码结论。
+
+### 101.9 遗留边界
+
+- `TextureAssetTable` 与 `GlobalSSBOBufferRegistry::model_template_slots` 两个域仍只走
+  `CloseDomain`（101.2），沿用原归属声明。
+- `GraphicsContext.cpp:799` Buffer 域 `TryClose(nullptr, &buffer_blockers)` 的依赖普查缺口仍在。
+- 派发窗残余在 GPU 真机多队列时序下的表现未验证，归 `rh11-gpu-*`；
+  工具侧对五段 `res_blockage` 与 `recorded=` 的消费归 `rh10-*`。
+- 普查是**进程级**计数，不区分设备实例。单设备进程下语义精确；多设备共进程时残余会被合并计入
+  每台设备的采样，方向仍是 fail-closed（宁可多阻塞不可漏阻塞），若将来需要按设备分账，
+  应在命令单元上引入设备归属标识，而不是把计数挂回帧事务。

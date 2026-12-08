@@ -1,0 +1,320 @@
+{
+  "task": "rh9-dispatch-lifecycle",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "713146758d4b2c807f50f6e9f2d6f64463ba66f0",
+  "prerequisites": [
+    {
+      "id": "rh3-close-protocol",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh3-close-protocol.json",
+      "commit": "7c9866da6f3dcd94714656536eff50ab71c068b5"
+    },
+    {
+      "id": "rh9-audit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh9-audit.json",
+      "commit": "7debb754cccd720287e84cf6c2b43ac362b63b4e"
+    },
+    {
+      "id": "rh9-metrics",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh9-metrics.json",
+      "commit": "b6a563b35551066cf045333350c05874f16cebee"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "派发窗普查的生产侧生产者：命令单元自身维护 Recording 与 Recorded 两个进程级计数",
+      "status": "met",
+      "evidence": "src/Vulkan/VKResourceUseSet.cpp:59 与 :60 新增两个 hgl::atom<int64_t>（g_use_set_recording 与 g_use_set_recorded），:62 到 :66 导出 UseSetAuditAddRecording / UseSetAuditAddRecorded / UseSetAuditRecording / UseSetAuditRecorded 四个自由函数，声明在 inc/hgl/vk/VKResourceUseSet.h:457 到 :460。口径依据 rh3-recording-uses 的定义：命令单元就是 ResourceUseSet（设备无关、不创建 Vulkan 对象），FrameSubmission 是可被多个命令单元共享的帧事务，不是命令单元，故计数不挂在帧事务上。与 VKFrameSubmission.cpp:1 到 :22 的进程级 TxAudit 蓝本的差异已在头注释写明：帧事务计数由统一外部持有者维护，命令单元没有统一外部持有者，故由 ResourceUseSet 自身维护。这补上了 rh3-close-protocol 证据 notes 第 6 条记录的缺口：recording_units 此前只有纯函数门被证明、没有生产侧生产者。"
+    },
+    {
+      "item": "普查按状态翻转位增减，幂等分支不重复计数，析构退还残余",
+      "status": "met",
+      "evidence": "新增 private 成员 census_flags（inc/hgl/vk/VKResourceUseSet.h:207）记录本对象已计入的两个位，SyncDispatchCensusLocked（src/Vulkan/VKResourceUseSet.cpp:126 定义）先由当前 state 算出目标位掩码，与 census_flags 相同即直接返回，只对不同位做加一或减一，因此 BeginRecording 的 already-recording 分支与 EndRecording 的 already-recorded 分支即使再次调用也不会重复计数。DropDispatchCensusLocked（:141 定义）在析构末尾（:121）把仍在窗内的位退还，避免栈对象或提前销毁的对象留下永久残余。插桩覆盖全表：对 state 赋值做正则普查得到恰好 12 处真实赋值，逐处紧随其后调用 SyncDispatchCensusLocked，行号为 :306（FreezeLocked 置 Quarantined）、:381（Retired）、:575（Open）、:606（Recording）、:629（Recorded）、:1069（Submitted）、:1135（Quarantined）、:1201（Closing）、:1234（DiscardPending）、:1263（DiscardConfirmed）、:1304（Reset）、:1329（MarkDeviceLost 置 Quarantined）。另外三处含 state 与等号的行是 ToString、日志格式串与 out.state 读出，不是赋值，无需插桩。类内无整体赋值、拷贝构造与赋值运算符均已删除，故 12 处覆盖完全。"
+    },
+    {
+      "item": "普查不引入新锁，遵守既有锁顺序",
+      "status": "met",
+      "evidence": "inc/hgl/vk/VKResourceUseSet.h:31 到 :33 声明的锁顺序是本类 state_lock 先于 FrameSubmission::state_lock。两个新方法与全部 12 处插桩都在已持有 state_lock 的临界区内执行，方法名以 Locked 结尾明示这一前置条件；内部只做 hgl::atom 的 fetch_add 与 load，不再取任何锁、不回调外部，故不新增锁边、不改变既有锁顺序。原子类型用 hgl::atom（CMCore/inc/hgl/sync/Atomic.h），src/Vulkan/VKResourceUseSet.cpp:2 新增该 include，未引入任何 STL 同步或时间设施。"
+    },
+    {
+      "item": "ResourceCloseBlockage 新增 recorded_units 并接进两个闸门与累加",
+      "status": "met",
+      "evidence": "inc/hgl/vk/VKDeviceClose.h:91 在 recording_units 与 dependency_leases 之间新增 uint32_t recorded_units，语义是已录制未提交的命令单元数。BlocksBeforeQuiesce（:100 到 :102）改为 borrow_slots 或 recording_units 或 recorded_units 或 dependency_leases 任一非零即为真；BlocksClose 仍在其之上再或 pending_release_tasks，语义分层不变：外部持有者占用在静默点之前阻塞，协议自身收敛的 pending_release_tasks 只报告不阻塞，域仅仅存活不算阻塞（设计注释 :77 已把 recorded_units 加入外部持有者列表）。Accumulate（:112 到 :116）逐字段求和并加入新字段。全库检索确认没有任何 ResourceCloseBlockage 的聚合初始化写法，故在中间插入字段不会静默错位。"
+    },
+    {
+      "item": "关闭摘要与两处阻塞归因文本如实带上已录制未提交的占用",
+      "status": "met",
+      "evidence": "src/Vulkan/VKDeviceClose.cpp:84 到 :93 的 ToString 把 res_blockage 由四段扩为五段，顺序为 borrow_slots、recording_units、dependency_leases、pending_release_tasks、recorded_units，新段一律追加在末尾，前四段位置与取值不变，因此 doc/resource-handle-rp-gate.md:352 到 :370 与 scripts/ci/evidence/rhp-gate.json 及 rh3-close-protocol.json 内嵌的历史四段样本无需改动。EvaluateDomainClose 的阻塞归因（:270 到 :271）与静默点前闸门的占用串（:389 到 :390）都在 recording= 之后插入 recorded= 计数，使 Blocked 的原因文本能直接区分录制中与已录制未提交。拼接一律走 AnsiString 的 operator+，避免 operator+= 对 StringView 的重载歧义。"
+    },
+    {
+      "item": "设备层把两个普查计数注入残余占用，两条分支都覆盖",
+      "status": "met",
+      "evidence": "src/Vulkan/VKDevice.cpp:7 新增 include hgl/vk/VKResourceUseSet.h。CloseSampleResidual（:618 定义）在遍历 close_contributors 并 Accumulate 之后、在 attr 或 submission_tracker 为空的早退分支之前（:639 到 :646）读一次两个进程级计数，大于 0 时按 uint32_t 累加进 io.resource_blockage 的 recording_units 与 recorded_units。注入点刻意放在早退分支之前，因此无 tracker 的设备与有 tracker 的设备都能拿到派发窗残余。这一处是 recording_units 的第一个生产侧写入者：唯一真实贡献者 GraphicsContext::ContributorSampleResources（src/SceneGraph/render/GraphicsContext.cpp:722）只填 borrow_slots、pending_release_tasks、dependency_leases 与域计数，从不写 recording_units。"
+    },
+    {
+      "item": "ResolveRecorded 阶段契约就地更正：普查加如实阻塞，不代为放弃录制",
+      "status": "met",
+      "evidence": "inc/hgl/vk/VKDeviceClose.h:38 到 :40 的 ResolveRecorded 注释改为「普查命令单元派发窗并把已完成未观察的提交记录落到 Complete；设备层不持有首录制者身份，不代为 ConfirmDiscard；残余由 recorded_units 在静默点之前如实阻塞」。src/Vulkan/VKDevice.cpp:346 的 CloseResolveRecorded 保留原有 ResolveSubmittedRecords 调用与返回真的行为，只新增更正注释与残余日志（:360 读计数，非零时 GLogInfo 打印 recording 与 recorded）。刻意不改返回值：src/Vulkan/VKDeviceClose.cpp:151 到 :173 的 FailStage 对 ResolveRecorded 传入的 blocked_allowed 是假，返回假会被判成 Error 而不是 Blocked，用返回值表达阻塞是错的通道；正确的阻塞通道是 io.resource_blockage 加静默点前闸门（:352 到 :398）。"
+    },
+    {
+      "item": "命令单元派发窗的 CPU 取证：DL-1 到 DL-8 覆盖进窗、出窗、幂等、放弃、丢失与析构退还",
+      "status": "met",
+      "evidence": "src/ecs/tests/TestFrameSubmission.cpp:1970 新增 ScenarioUseSetDispatchCensus，main 的表驱动用例在 :2504 注册为 useset_dispatch_census。八段分别是：Open 不进窗；BeginRecording 与 EndRecording 的幂等分支不重复计数；UseSubmitOnce 后出窗；Recording 与 Recorded 两种状态直接 RequestDiscard 都出窗；MarkDeviceLost 出窗；栈对象析构把残余退还；ConfirmDiscard 后重开只计一次；两个命令单元同时进窗计数为二。全部断言写成相对进入场景时基线的增量，场景首尾都校验基线复原，因此不依赖进程内其它场景的遗留状态。四份运行（build 与 build-bridge 各 Debug 与 Release）均打印 944 项全部通过。"
+    },
+    {
+      "item": "关闭协议层取证：35h 钉住新闸门与累加，35i 钉住五段摘要与历史四段兼容",
+      "status": "met",
+      "evidence": "src/ecs/tests/TestSubmissionTracker.cpp:3806 新增 35h（rc 630）：recorded_units 为 1 时 BlocksBeforeQuiesce 与 BlocksClose 都为真；EvaluateDomainClose 在静默点已证明的前提下给出 can_close 为假、status 为 Blocked、reason 含 recorded=1；只有 pending_release_tasks 非零时 BlocksBeforeQuiesce 为假，证明分层语义未被破坏；Accumulate 把 2 与 20 累成 22，与空对象累加保持恒等。:3842 新增 35i（rc 631）：五字段取 1 到 5 时摘要含 res_blockage=1/2/3/4/5 且其后紧接 res_domains=；只设 borrow_slots 为 1 时同时含历史四段串 res_blockage=1/0/0/0 与新五段串 res_blockage=1/0/0/0/0。Scenario 35 的头注释（:3683）由 rc 620-629 更新为 rc 620-631；35c 占用的 rc 622 到 625 与 35d 的 626 未动。"
+    },
+    {
+      "item": "既有精确等值断言同步：合并归因串新增 recorded=0",
+      "status": "met",
+      "evidence": "src/ecs/tests/TestSubmissionTracker.cpp:3393 是全库唯一一处对合并归因做精确等值比较的断言（report.reason 与整串 AnsiString 相等，不是子串匹配），其期望串已同步加入 recorded=0，位于 recording=0 与 dep_leases=0 之间。:3421 的子串断言仍匹配 res_blockage=1/0/0/0，只把 Check 文案改为说明第五段由 35i 覆盖。全库检索 resource occupancy: 与 domain close blocked: 确认另一处 src/SceneGraph/render/GraphicsContext.cpp:831 与 :847 是生产侧构造而非断言。同步后该用例四份运行全部通过。"
+    },
+    {
+      "item": "生产侧源码钉未被破坏：PT-1 到 PT-4 的段界与禁用 token 全部保持",
+      "status": "met",
+      "evidence": "src/ecs/tests/TestProductionTokenContract.cpp:739 与 :740 读取 VKResourceUseSet 的实现与头文件，PT-1 到 PT-4（:122 到 :456）用函数签名作段界并检查段内禁用 token。两个新方法定义刻意放在析构之后、FindUseLocked 之前，落在全部段界之外；12 处插桩语句不含任何被禁 token；:351 与 :362 钉死的两条字面 state 赋值语句原样保留，因此否决了把状态赋值统一收进 SetState 的重构路线。该用例四份运行均打印 199 项全部通过。"
+    },
+    {
+      "item": "rh3-close-protocol 范围声明的域迁移部分就地更正：四个域中两个已迁移、两个仍未",
+      "status": "met",
+      "evidence": "scripts/ci/evidence/rh3-close-protocol.json 的 notes 第 6 条曾声明 MaterialRecipeRegistry、TextureAssetTable、GlobalSSBOBufferRegistry 的 model_template_slots 与 VKRenderPass 的 pipeline_slots 仍走既有 CloseDomain 路径。本次逐文件实证该陈述只是部分过时：src/Vulkan/VKRenderPass.cpp:61 已改为 pipeline_slots.TryCloseAndTakeAlive；inc/hgl/mtl/MaterialRecipeRegistry.h:258 的 CloseAll 已改为 slot_map.TryCloseAndTakeAlive，其析构（:89 到 :99）先 CloseAll 再 Clear 再 CloseDomain，末尾的 CloseDomain 只是收尾标记；而 inc/hgl/graph/module/TextureAssetTable.h:89 的析构仍只调 slot_map.CloseDomain，src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:118 的析构仍只调 model_template_slots.CloseDomain。更正写入 §101，不改历史证据文件本身，避免把部分过时误记为全部过时。"
+    },
+    {
+      "item": "四配置取证矩阵：build 与 build-bridge 各 Debug 与 Release，24 条全绿",
+      "status": "met",
+      "evidence": "本节点改动两个公共头 inc/hgl/vk/VKDeviceClose.h 与 inc/hgl/vk/VKResourceUseSet.h，故矩阵同时覆盖 build 与 build-bridge。六个用例 TestFrameSubmission、TestSubmissionTracker、TestProductionTokenContract、TestEcsCloseStateMachine、TestRetirementCredentialClock、TestDeferredRetirementQueue 经 ctest 枚举确认在两个目录都已注册，六乘二目录乘二配置得 24 条，配置分布 6 / 6 / 6 / 6，全部 exit_code 为 0、passed 为真、未跳过。矩阵在实现提交 713146758 之后重放，七个源文件相对 HEAD 无漂移。矩阵首次运行曾因并行链接同一静态库触发 LNK1235，处置见 notes；本次矩阵的建全目标步骤耗时 8 到 9 秒、主目标重放 1 秒，均为成功。"
+    },
+    {
+      "item": "结案文档归档：§101 记录设计取舍、契约更正、先存失败与构建竞态",
+      "status": "met",
+      "evidence": "doc/resource-handle-r4-correction.md 追加 §101，图节点 rh9-dispatch-lifecycle 置 done。文档记录：recording_units 与 recorded_units 成为真实闸门带来的 fail-closed 语义变化；res_blockage 由四段扩为五段且历史样本前四段位置不变；TestAppFrameworkClose 的 0xC0000005 已用改动前二进制对照证实为先存崩溃，不纳入本节点证据；矩阵首跑 LNK1235 的根因与串行预构建规避方式。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build -C Debug -R ^TestFrameSubmission$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Debug-TestFrameSubmission-034819.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Debug-TestSubmissionTracker-034819.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Debug-TestProductionTokenContract-034819.log"
+    },
+    {
+      "name": "TestEcsCloseStateMachine",
+      "command": "ctest --test-dir build -C Debug -R ^TestEcsCloseStateMachine$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Debug-TestEcsCloseStateMachine-034819.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Debug-TestRetirementCredentialClock-034819.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Debug-TestDeferredRetirementQueue-034819.log"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build -C Release -R ^TestFrameSubmission$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Release-TestFrameSubmission-034829.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Release -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Release-TestSubmissionTracker-034829.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Release -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Release-TestProductionTokenContract-034830.log"
+    },
+    {
+      "name": "TestEcsCloseStateMachine",
+      "command": "ctest --test-dir build -C Release -R ^TestEcsCloseStateMachine$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Release-TestEcsCloseStateMachine-034830.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Release-TestRetirementCredentialClock-034830.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-Release-TestDeferredRetirementQueue-034830.log"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestFrameSubmission$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Debug-TestFrameSubmission-034840.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Debug-TestSubmissionTracker-034840.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Debug-TestProductionTokenContract-034840.log"
+    },
+    {
+      "name": "TestEcsCloseStateMachine",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestEcsCloseStateMachine$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Debug-TestEcsCloseStateMachine-034840.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Debug-TestRetirementCredentialClock-034841.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Debug-TestDeferredRetirementQueue-034841.log"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestFrameSubmission$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Release-TestFrameSubmission-034850.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Release-TestSubmissionTracker-034850.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Release-TestProductionTokenContract-034851.log"
+    },
+    {
+      "name": "TestEcsCloseStateMachine",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestEcsCloseStateMachine$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Release-TestEcsCloseStateMachine-034851.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Release-TestRetirementCredentialClock-034851.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\matrix-dl/build-bridge-Release-TestDeferredRetirementQueue-034851.log"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKDeviceClose.h",
+    "inc/hgl/vk/VKResourceUseSet.h",
+    "src/Vulkan/VKDevice.cpp",
+    "src/Vulkan/VKDeviceClose.cpp",
+    "src/Vulkan/VKResourceUseSet.cpp",
+    "src/ecs/tests/TestFrameSubmission.cpp",
+    "src/ecs/tests/TestSubmissionTracker.cpp"
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestFrameSubmission",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T03:48:19",
+    "notes": "build/build-bridge × Debug/Release 矩阵于提交 713146758 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 1s）"
+  },
+  "notes": [
+    "范围：本节点交付派发期（Recording 到 Recorded 到 Submitted）命令单元生命周期的生产侧普查、如实阻塞与可上报，对应 doc/resource-handle-r4-correction.md:5549 的 §80.1 表条目「派发期生命周期实现与取证」。全 doc 与全部历史证据 notes 检索确认没有任何前序节点把具体工作显式延后给本节点；六处「归 rh9」的延后声明全部指向 rh9-metrics，已在 §100 结案。GPU 真机取证归 rh11-gpu 系列，工具侧调用方归 rh10 系列。",
+    "刻意取舍：不重构状态赋值。TestProductionTokenContract.cpp:351 与 :362 钉死两条字面 state 赋值语句，统一收进 SetState 会破坏源码钉，故采用逐处插桩加翻转位幂等的方案，既保住源码钉又保证幂等分支不重复计数。",
+    "刻意取舍：不改 CloseResolveRecorded 的返回值。VKDeviceClose.cpp 的 FailStage 对该阶段传入的 blocked_allowed 是假，返回假会被判成 Error；阻塞必须走 io.resource_blockage 与静默点前闸门，这是本次把普查计数注入 CloseSampleResidual 而不是改阶段返回值的原因。",
+    "语义变化（fail-closed）：recording_units 与 recorded_units 现在进入 BlocksBeforeQuiesce，原先可能成功的关闭在派发窗未收敛时会给出 Blocked。这是正确方向：命令单元必须先于设备关闭收敛。实测 TestEcsCloseStateMachine 与 TestAppFrameworkClose 的关闭日志均为 res_blockage=0/0/0/0/0，正常关停路径不受影响。其余 GPU 关闭路径的真机验证归 rh11-gpu 系列。",
+    "已知边界（不在本节点范围）：GraphicsContext.cpp:799 的 Buffer 域 TryClose 仍传 nullptr 作为依赖普查参数，跨队列凭据化与 TextureAssetTable、GlobalSSBOBufferRegistry 两个域的准入关闭迁移仍未完成，沿用 rh3-close-protocol 的归属声明。",
+    "先存失败：TestAppFrameworkClose 在 Debug 下以 0xC0000005 结束，停在 Step 5 删除 ECSContext 之后。用 build/out/Windows_64_Debug 下改动前的二进制（LastWriteTime 2026-12-08 10:50:30）实跑对照，同样崩溃、同样停在 Step 5，且其前一条关闭日志为 status=Closed 与 res_blockage=0/0/0/0/0，证明与本节点普查无关，故不纳入证据用例。与 §95.9 记录的 TestCSMIncrementalPass Test 21 同类处置。",
+    "构建竞态与规避：矩阵首次运行在 build-Debug 一次构建六个用例时以 LNK1235 失败（ULRE.ECS.Render.lib 的 COFF 符号表被并行链接破坏，报错项目为 TestEcsCloseStateMachine）。规避方式是先设 MSBUILDDISABLENODEREUSE 为 1，再对 24 个目录配置用例组合逐个串行单目标构建（附 /m:1 与 /p:BuildInParallel=false），实测 24 个组合全部退出码 0；随后原样重跑矩阵，其建全目标步骤变为增量 no-op 并成功。刻意不用 -SkipBuild，因为它会跳过整个构建块从而丢失 build.command 的真实执行记录。",
+    "取证片段落在会话工作目录而非 build/evidence：matrix-dl.fragment.json（24 条），配套日志 matrix-dl.log 与 matrix-dl 目录下的逐用例日志；串行预构建脚本与结果为 prebuild-dl.ps1 与 prebuild-dl.log，逐组合日志前缀为 pre-。",
+    "实测锚点：TestFrameSubmission 四份运行均 944 项全部通过（新增 DL-1 到 DL-8）；TestProductionTokenContract 四份运行均 199 项全部通过；TestSubmissionTracker 无项数锚点，只打印 PASS，四份运行均通过。含 ReadSource 的 TestProductionTokenContract 直接运行 exe 时须以仓库根为当前目录，经 ctest 运行无此限制，故可纳入双目录矩阵。"
+  ]
+}

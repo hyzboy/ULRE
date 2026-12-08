@@ -1116,7 +1116,8 @@
         "rh3-close-protocol",
         "rh9-audit",
         "rh9-metrics"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh9-build-matrix",
