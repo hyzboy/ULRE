@@ -12,9 +12,11 @@
 //   SP-3 键隔离：不同 link 键各自独立，摘一个不动另一个
 //   SP-4 身份来自键而非地址：两个不同键可挂同一指针；同键换指针不产生地址混淆
 //   SP-5 id 单调不复用：注销后新对象拿新 id，旧 id 不再解析（同址重建的 ABA 守卫）
-//   SP-6 源码契约：命中经 AcquireCachedShaderProgram 取引用、Release 先减计数后摘缓存、
-//                 归零才销毁、Destroy 委托、唯一入表点、模块释放顺序
+//   SP-6 源码契约：命中经 AcquireCachedShaderProgram 取借用、Release 先归还借用后摘缓存、
+//                 归零才销毁、Destroy 委托、唯一入表点、模块释放顺序、带凭据退役入口
 //   SP-7 共享引用：命中取引用 ⇒ 计数 2；归还一次不销毁；归零才销毁并注销
+//   SP-8 GPU 在飞保活退役：无凭据必须拒绝；受理后身份立即失效；完成证明到位恰好销毁
+//                 一次；泵只回收已入队载荷，绝不吞借用推迟的载荷
 //
 // 运行：`TestShaderProgramOwnership`，退出码 0 = 全部通过。
 
@@ -22,6 +24,11 @@
 #include <hgl/mtl/ShaderProgramKey.h>
 #include <hgl/type/ObjectManager.h>
 #include <hgl/type/String.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
@@ -29,6 +36,7 @@
 namespace
 {
     using namespace hgl;
+    using namespace hgl::graph;   // 退役环 / 提交凭据 / 预言机均在 hgl::graph（与 compute 先例一致）
     using hgl::graph::ShaderProgramLinkCache;
     using hgl::graph::mtl::ShaderProgramKey;
     using hgl::graph::ShaderProgram;
@@ -267,26 +275,26 @@ namespace
 
         // 归还路径：先减引用计数，归零后才摘缓存——顺序不能反，也不能先摘。
         const bool release_body_ok = SegmentContains(
-            hdr, "void Release(ShaderProgram *mtl)", "}", "rm_material.Release(id, true)");
-        Check(release_body_ok, "SP-6 Release 体内按 id 归还引用计数");
+            hdr, "void Release(ShaderProgram *mtl)", "}", "shader_program_slots.ReturnBorrow(handle)");
+        Check(release_body_ok, "SP-6 Release 体内归还一次借用");
 
         const bool release_remove_ok = SegmentContains(
             hdr, "void Release(ShaderProgram *mtl)", "}", "shader_program_cache.Remove(program_key)");
         Check(release_remove_ok, "SP-6 Release 体内归零后摘除缓存条目");
 
-        const char *release_at = strstr(hdr.c_str(), "rm_material.Release(id, true)");
+        const char *release_at = strstr(hdr.c_str(), "shader_program_slots.ReturnBorrow(handle)");
         const char *remove_at  = strstr(hdr.c_str(), "shader_program_cache.Remove(program_key)");
         Check(release_at && remove_at && release_at < remove_at,
-              "SP-6 先减计数后摘缓存（顺序钉死）");
+              "SP-6 先归还借用后摘缓存（顺序钉死）");
 
         Check(SegmentContains(hdr, "void Release(ShaderProgram *mtl)", "}",
-                              "== 0)"),
-              "SP-6 仅当剩余引用计数为 0 才摘缓存");
+                              "0 != shader_program_slots.BorrowCountOf(handle)"),
+              "SP-6 仅当剩余借用为 0 才摘缓存");
 
         // 未登记指针直接返回，避免误删他人实例。
         Check(SegmentContains(hdr, "void Release(ShaderProgram *mtl)", "}",
-                              "GetKeyByValue(mtl, &id, nullptr, false)"),
-              "SP-6 Release 按指针取 id（不增计数、未登记即返回）");
+                              "shader_program_slots.FindHandle(mtl)"),
+              "SP-6 Release 按指针取身份（不在表内即返回）");
 
         Check(CountOccurrences(hdr, "shader_program_cache.Remove(") == 2,
               "SP-6 摘缓存只有两处：脏条目清理与归零销毁（Destroy 委托，不复制）");
@@ -296,16 +304,18 @@ namespace
 
         // 缓存命中必须取引用：两条查表路径都要经 AcquireCachedShaderProgram。
         Check(SegmentContains(hdr, "ShaderProgram *AcquireCachedShaderProgram", "}",
-                              "GetKeyByValue(program, nullptr, nullptr, true)"),
-              "SP-6 命中时对注册表增加引用（add_ref=true）");
+                              "shader_program_slots.TryBorrow(handle, borrowed) != BorrowStatus::Ok"),
+              "SP-6 命中时必须真正取到一次借用才算数");
         Check(CountOccurrences(cpp, "AcquireCachedShaderProgram(") == 3,
               "SP-6 三处 program 查表（键/变体解析/变体回填）都取引用");
         Check(CountOccurrences(cpp, "shader_program_cache.Find(") == 0,
               "SP-6 cpp 不再绕过取引用直接查缓存");
 
         // 唯一入表点。
-        Check(CountOccurrences(hdr, "rm_material.Add(") == 1,
-              "SP-6 唯一入表点 rm_material.Add");
+        Check(CountOccurrences(hdr, "shader_program_slots.Acquire(") == 0,
+              "SP-6 头文件不直接发身份：入表只在 RegisterShaderProgram 一处");
+        Check(CountOccurrences(cpp, "shader_program_slots.Acquire(") == 1,
+              "SP-6 唯一入表点 shader_program_slots.Acquire");
         Check(CountOccurrences(cpp, "shader_program_cache.Add(") == 1,
               "SP-6 唯一缓存写入点 shader_program_cache.Add");
 
@@ -322,8 +332,49 @@ namespace
               "SP-6 模块释放清空 program link 缓存");
         Check(CountOccurrences(cpp, "variant_program_cache.Clear()") == 1,
               "SP-6 模块释放清空变体键缓存");
-        Check(CountOccurrences(cpp, "rm_material.Clear()") == 1,
-              "SP-6 模块释放销毁全部实例");
+        Check(CountOccurrences(cpp, "rm_material") == 0,
+              "SP-6 cpp 不再使用旧引用计数注册表");
+        Check(CountOccurrences(cpp, "shader_program_retire_ring_.DiscardAll()") == 1,
+              "SP-6 模块释放先丢弃环内待完成退役的载荷");
+        Check(SegmentContains(cpp, "void ShaderProgramManager::Release()", "shader_program_cache.Clear()",
+                              "TryCloseAndTakeAlive"),
+              "SP-6 模块释放关闭身份并取回仍在表内的实例");
+        Check(SegmentContains(cpp, "void ShaderProgramManager::Release()", "shader_program_cache.Clear()",
+                              "DrainDeferredShaderPrograms()"),
+              "SP-6 模块释放收割借用推迟的载荷（不遗漏销毁）");
+
+        // 身份表本体：所有权在管理器，身份带代际。
+        Check(strstr(hdr.c_str(), "using ShaderProgramSlotMap = GenerationalSlotMap<ShaderProgramTag, ShaderProgram>;") != nullptr,
+              "SP-6 身份表用 GenerationalSlotMap");
+        Check(strstr(hdr.c_str(), "ResourceRetirementRing<ShaderProgramTag, ShaderProgram> shader_program_retire_ring_;") != nullptr,
+              "SP-6 管理器持有 program 退役环");
+
+        // 退役入口契约：身份 + GPU 提交凭据，泵只回收自己入队的载荷。
+        Check(strstr(hdr.c_str(), "bool RetireShaderProgram(ShaderProgram *mtl,") != nullptr,
+              "SP-6 暴露带提交凭据的退役入口");
+        Check(strstr(hdr.c_str(), "int PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle);") != nullptr,
+              "SP-6 暴露退役泵入口");
+        Check(strstr(hdr.c_str(), "void DrainDeferredShaderPrograms();") != nullptr,
+              "SP-6 暴露借用推迟载荷的收割入口");
+
+        Check(SegmentContains(cpp, "ShaderProgramHandle ShaderProgramManager::RegisterShaderProgram(", "\n}",
+                              "shader_program_slots.TryBorrow(handle, borrowed)"),
+              "SP-6 登记即发放首次借用（与一次 Release 成对）");
+        Check(SegmentContains(cpp, "bool ShaderProgramManager::RetireShaderProgram(", "\n}",
+                              "shader_program_slots.BorrowCountOf(handle)"),
+              "SP-6 退役前先看剩余借用");
+        Check(SegmentContains(cpp, "bool ShaderProgramManager::RetireShaderProgram(", "\n}",
+                              "shader_program_retire_ring_.RetireDetailed(handle, token, reason)"),
+              "SP-6 退役经环受理");
+        Check(SegmentContains(cpp, "bool ShaderProgramManager::RetireShaderProgram(", "\n}",
+                              "RetireResult::RetiredPendingUses"),
+              "SP-6 他人仍在借用时退役也须受理（只归还引用）");
+        Check(SegmentContains(cpp, "int ShaderProgramManager::PumpShaderProgramRetirement(", "\n}",
+                              "shader_program_retire_ring_.PumpEnqueued("),
+              "SP-6 泵用 PumpEnqueued 隔离");
+        Check(!SegmentContains(cpp, "int ShaderProgramManager::PumpShaderProgramRetirement(", "\n}",
+                               ".Pump("),
+              "SP-6 泵不得走会吞借用载荷的 Pump");
     }
     // ── SP-7 共享引用：命中取引用，归零才销毁 ────────────────────────────
     void TestSharedReferenceLifetime()
@@ -356,6 +407,121 @@ namespace
               "SP-7 归零后未登记指针不再可定位");
     }
 
+
+    // ── SP-8 GPU 在飞保活退役（真实退役环 + 预言机，无设备台架）───────
+    struct FakeRetireProgram
+    {
+        int *destroy_counter;
+        explicit FakeRetireProgram(int *c) : destroy_counter(c) {}
+        ~FakeRetireProgram() { if (destroy_counter) ++(*destroy_counter); }
+    };
+    using FakeProgramMap    = GenerationalSlotMap<ShaderProgramTag, FakeRetireProgram>;
+    using FakeProgramRing   = ResourceRetirementRing<ShaderProgramTag, FakeRetireProgram>;
+    using FakeProgramBorrow = ResourceBorrow<ShaderProgramTag, FakeRetireProgram>;
+
+    struct ProgramRetireStubOracle : public SubmissionCompletionOracle
+    {
+        SubmissionCompletion verdict = SubmissionCompletion::Unknown;
+        SubmissionCompletion Query(const GpuSubmissionToken &) const override { return verdict; }
+    };
+
+    GpuSubmissionToken MakeProgramRetireToken(const uint64 serial)
+    {
+        GpuSubmissionToken t;
+        t.queue_instance    = 0x5252u;
+        t.device_generation = 7u;
+        t.submit_serial     = serial;
+        t.fence_index       = 1u;
+        t.submitted         = 1u;
+        return t;
+    }
+
+    void TestProgramRetirementBehavior()
+    {
+        // 8a. 无凭据拒绝 → 有凭据受理入队 → Pending/Unknown 保留 → Complete 恰好一次。
+        {
+            FakeProgramMap map;
+            map.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::ShaderProgram)));
+            DeferredRetirementQueue queue;
+            FakeProgramRing ring(map, queue, false);
+
+            int destroyed = 0;
+            FakeRetireProgram *payload = new FakeRetireProgram(&destroyed);
+            const ShaderProgramHandle h = map.Acquire(payload);
+            Check(h.IsValid(), "SP-8 载荷登记成功");
+
+            GpuSubmissionToken invalid;   // 全零 ⇒ IsValid()==false
+            Check(ring.RetireDetailed(h, invalid, "no-token") == FakeProgramRing::RetireResult::RejectedNoToken,
+                  "SP-8 无有效凭据必须拒绝退役");
+            Check(map.IsAlive(h) && destroyed == 0, "SP-8 拒绝后一字未改");
+            Check(ring.PendingRetirementCount() == 0u, "SP-8 拒绝不得留下记录");
+
+            Check(ring.RetireDetailed(h, MakeProgramRetireToken(1), "gpu") == FakeProgramRing::RetireResult::Retired,
+                  "SP-8 有凭据且无借用必须受理");
+            Check(!map.IsAlive(h), "SP-8 受理后身份立即失效");
+            FakeRetireProgram *again = nullptr;
+            Check(map.TryBorrow(h, again) != BorrowStatus::Ok && again == nullptr,
+                  "SP-8 退役后旧句柄不可再借用（身份立即失效）");
+            Check(ring.PendingRetirementCount() == 1u && destroyed == 0, "SP-8 受理入队但不销毁");
+
+            ProgramRetireStubOracle oracle;
+            oracle.verdict = SubmissionCompletion::Unknown;
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 0, "SP-8 Unknown 保留（fail-closed）");
+            oracle.verdict = SubmissionCompletion::Pending;
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 0, "SP-8 Pending 保留");
+            Check(ring.PumpEnqueued(nullptr) == 0 && destroyed == 0, "SP-8 无预言机保留");
+            Check(ring.PendingRetirementCount() == 1u, "SP-8 保留期间记录不丢");
+
+            oracle.verdict = SubmissionCompletion::Complete;
+            Check(ring.PumpEnqueued(&oracle) == 1 && destroyed == 1, "SP-8 证明完成恰好销毁一次");
+            Check(ring.PendingRetirementCount() == 0u, "SP-8 释放后记录清空");
+            Check(ring.PumpEnqueued(&oracle) == 0 && destroyed == 1, "SP-8 再泵不得二次销毁");
+        }
+
+        // 8b. 收割隔离：泵只销毁已入队的 GPU 载荷，绝不吞借用推迟的载荷。
+        {
+            FakeProgramMap map;
+            map.BindDomain(GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::ShaderProgram)));
+            DeferredRetirementQueue queue;
+            FakeProgramRing ring(map, queue, false);
+
+            int destroyed = 0;
+
+            // A：GPU 在飞，经环入队。
+            FakeRetireProgram *a = new FakeRetireProgram(&destroyed);
+            const ShaderProgramHandle ha = map.Acquire(a);
+            Check(ring.RetireDetailed(ha, MakeProgramRetireToken(2), "gpu") == FakeProgramRing::RetireResult::Retired,
+                  "SP-8 A 入队成功");
+
+            // B：借用中释放 ⇒ DeferredUses ⇒ 进槽表 pending_released（归 DrainDeferredShaderPrograms）。
+            FakeRetireProgram *b = new FakeRetireProgram(&destroyed);
+            const ShaderProgramHandle hb = map.Acquire(b);
+            {
+                FakeProgramBorrow borrow(map, hb);
+                Check(bool(borrow), "SP-8 B 借用成立");
+                FakeRetireProgram *handed = nullptr;
+                Check(map.ReleaseSlot(hb, handed) == FakeProgramMap::ReleaseResult::DeferredUses,
+                      "SP-8 借用中释放必须推迟");
+            }
+            Check(map.PendingReleaseCount() == 1u, "SP-8 B 在槽表推迟存储里");
+
+            ProgramRetireStubOracle oracle;
+            oracle.verdict = SubmissionCompletion::Complete;
+            Check(ring.PumpEnqueued(&oracle) == 1 && destroyed == 1, "SP-8 只释放已入队的 A");
+            Check(map.PendingReleaseCount() == 1u, "SP-8 B 未被环吞掉（仍在槽表）");
+            Check(ring.WaitingBorrowCount() == 0u, "SP-8 环等待表恒空");
+            Check(ring.GetStats().orphan_kept == 0u, "SP-8 不得产生孤儿计数");
+
+            // 对照：独立收割（DrainDeferredShaderPrograms 式）仍能取到 B 并销毁。
+            ValueArray<FakeRetireProgram *> pending;
+            map.TakePendingReleased(pending);
+            Check(pending.GetCount() == 1 && pending[0] == b, "SP-8 B 仍可被独立收割");
+            delete b;
+            Check(destroyed == 2, "SP-8 B 由独立收割销毁");
+        }
+    }
 }//namespace
 
 int main(int, char **)
@@ -367,6 +533,7 @@ int main(int, char **)
     g_phase = 5; TestIdentityIsMonotonic();
     g_phase = 6; TestOwnerSourceContract();
     g_phase = 7; TestSharedReferenceLifetime();
+    g_phase = 8; TestProgramRetirementBehavior();
 
     if (g_failed == 0)
     {

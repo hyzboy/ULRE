@@ -9,7 +9,6 @@
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/type/UnorderedMap.h>
-#include<hgl/type/ObjectManager.h>
 
 namespace hgl::graph{
 
@@ -32,8 +31,6 @@ namespace mtl
     class ShaderCreateInfoMap;
     class ShaderBuildContext;
 }//namespace mtl
-
-using ShaderProgramID = int;
 
 // SceneGraph policy for the existing material provider shapes. Callers that
 // need a route selected from material data use this before acquiring a program.
@@ -59,7 +56,21 @@ private:
     /// 由 `shader_program_cache` 的删除自然失效（查不到即当 miss）。
     UnorderedMap<uint64, mtl::ShaderProgramKey> variant_program_cache;
 
-    AutoIdObjectManager<ShaderProgramID, ShaderProgram> rm_material;  ///<材质合集
+    /// 材质程序身份表（rh7-program-retire）：管理器是**唯一所有者**。
+    ///
+    /// 取代旧的「全局自增 id + 引用计数」材质表：旧表归零后条目仍在，按 id 取用会把
+    /// 引用计数从 0 加回来（已释放又被复活），而 CMCore 不提供「只注销身份、不销毁
+    /// 载荷」的原语（清空表会无条件 delete 全部值），因此无法在其上叠加 GPU 在飞保活。
+    /// 槽位表按 (index,generation) 发身份：`ReleaseSlot`/退役即让身份失效，
+    /// 同址重建的新程序不会命中旧句柄。消费者引用 = 借用数。
+    using ShaderProgramSlotMap = GenerationalSlotMap<ShaderProgramTag, ShaderProgram>;
+
+    ShaderProgramSlotMap shader_program_slots;
+
+    /// GPU 在飞保活退役队列与环（rh7-program-retire）。环只泵自己入队的载荷
+    /// （`PumpEnqueued` 隔离），借用推迟的载荷归 `DrainDeferredShaderPrograms`。
+    DeferredRetirementQueue shader_program_retirement_;
+    ResourceRetirementRing<ShaderProgramTag, ShaderProgram> shader_program_retire_ring_;
 
 private:
 
@@ -87,13 +98,20 @@ private: // Helper methods with integrated DebugUtils
         if (!program)
             return nullptr;
 
-        if (!rm_material.GetKeyByValue(program, nullptr, nullptr, true))
+        // 命中必须真的取到一次借用才算数：借用失败说明身份已失效或表里根本没有它，
+        // 属脏条目，就地摘除后按 miss 处理（不得把失效身份交给调用方）。
+        const ShaderProgramHandle handle = shader_program_slots.FindHandle(program);
+        ShaderProgram *borrowed = nullptr;
+
+        if (!handle.IsValid() ||
+            shader_program_slots.TryBorrow(handle, borrowed) != BorrowStatus::Ok ||
+            borrowed != program)
         {
-            shader_program_cache.Remove(key);   // 脏条目：缓存有、注册表无
+            shader_program_cache.Remove(key);   // 脏条目：缓存有、身份表无（或已失效）
             return nullptr;
         }
 
-        return program;
+        return borrowed;
     }
     /// L1 变体键命中：变体键 → program link 键 → 内存缓存里的 ShaderProgram。
     ShaderProgram *TryGetCachedByVariantKey(const uint64 variant_key);
@@ -110,7 +128,13 @@ private: // Helper methods with integrated DebugUtils
 
 public: //Add
 
-    ShaderProgramID Add(ShaderProgram *mtl) { return rm_material.Add(mtl); }
+    /**
+     * 登记材质程序身份并**发放首次引用**（唯一入表点，rh7-program-retire）。
+     *
+     * 身份发放是创建的一部分：返回无效句柄时表内不留半登记、也不销毁载荷，
+     * 所有权仍在调用方（由调用方的 `AutoDelete` 回收）。
+     */
+    ShaderProgramHandle RegisterShaderProgram(ShaderProgram *mtl);
 
     /** 设置全局 Bindless Texture Set 布局（必须在创建任何材质前调用）*/
     void SetBindlessLayout(VkDescriptorSetLayout layout) { bindless_layout_ = layout; }
@@ -119,34 +143,94 @@ public: //Add
 
 public: //Get
 
-    ShaderProgram *GetShaderProgram(const ShaderProgramID &id) { return rm_material.Get(id); }
+    /// 程序 → 身份；不在本管理器内返回无效句柄。
+    ShaderProgramHandle HandleOfShaderProgram(const ShaderProgram *mtl) const
+    {
+        return shader_program_slots.FindHandle(mtl);
+    }
+
+    /// 身份是否仍存活（退役即失效，即使载荷还在环里等完成证明）。
+    bool IsShaderProgramAlive(const ShaderProgramHandle handle) const
+    {
+        return shader_program_slots.IsAlive(handle);
+    }
+
+    /**
+     * 按身份解析并**再取一次引用**（与一次 `Release`/`Destroy` 成对）。
+     *
+     * 与旧 `GetShaderProgram(ShaderProgramID)` 的关键区别：旧接口对已归零的条目
+     * 照样加计数（复活已释放对象）；这里身份一旦失效就恒返回 nullptr。
+     */
+    ShaderProgram *GetShaderProgram(const ShaderProgramHandle handle)
+    {
+        if (!handle.IsValid())
+            return nullptr;
+
+        ShaderProgram *payload = nullptr;
+
+        if (shader_program_slots.TryBorrow(handle, payload) != BorrowStatus::Ok)
+            return nullptr;
+
+        return payload;
+    }
 
 public: //Release
 
     /// 归还一次引用；**最后一个归还者**才让该 program 不再作为缓存命中对象。
     ///
     /// 缓存命中路径会为每个消费者各取一次引用（`AcquireCachedShaderProgram`），
-    /// 因此归还必须「先减计数，减到 0 再摘缓存并销毁」：
-    /// - 先摘缓存再减计数会让仍持有引用的消费者在下一次取用时重建出第二个实例，
+    /// 因此归还必须「先减借用，归零后先摘缓存再关身份」：
+    /// - 先摘缓存再减借用会让仍持有引用的消费者在下一次取用时重建出第二个实例，
     ///   同键出现两份 program，管线与变体表会指向不同对象；
-    /// - 只在计数归零时摘除，才不会把「已交出所有权」的实例继续发给调用方——
-    ///   归零即销毁并注销，不存在「已释放又被复活」的窗口。
+    /// - 只在借用归零时才 `ReleaseSlot`，身份一旦关闭就不可能再被 `Get` 复活；
+    /// - `ReleaseSlot` 因残余借用推迟时（并发归还的兜底），载荷交给
+    ///   `DrainDeferredShaderPrograms` 收割，本函数绝不留下无人负责的实例。
     void Release(ShaderProgram *mtl)
     {
         if (!mtl)
             return;
 
-        ShaderProgramID id = -1;
+        const ShaderProgramHandle handle = shader_program_slots.FindHandle(mtl);
 
-        if (!rm_material.GetKeyByValue(mtl, &id, nullptr, false))
-            return;                         // 未登记：不误删他人实例
+        if (!handle.IsValid() || !shader_program_slots.ReturnBorrow(handle))
+            return;                         // 未登记或重复归还：不误删他人实例
 
-        // 键必须在销毁前取出：Release 归零时会 delete 掉 mtl。
+        // 键必须在载荷可能被销毁前取出：归零会 delete 掉 mtl。
         const mtl::ShaderProgramKey program_key = mtl->GetProgramKey();
 
-        if (rm_material.Release(id, true) == 0)
-            shader_program_cache.Remove(program_key);
+        if (0 != shader_program_slots.BorrowCountOf(handle))
+            return;                         // 仍有其他消费者
+
+        shader_program_cache.Remove(program_key);
+
+        ShaderProgram *payload = nullptr;
+
+        if (ShaderProgramSlotMap::ReleaseResult::Released ==
+            shader_program_slots.ReleaseSlot(handle, payload))
+            delete payload;
     }
+
+    /**
+     * 带 GPU 提交凭据的退役：语义上等于「归还我这一次引用」，但引用归零时**不**当场
+     * 销毁，而是把载荷交给退役环，由提交完成证明到位后恰好销毁一次。
+     *
+     * 身份在退役被受理的那一刻立即失效（缓存不再命中、句柄解析恒失败），即便载荷
+     * 还在环里等待完成证明。无凭据（`token.IsValid()==false`）一律拒绝：
+     * 「没有证明」不等于「没有使用」。仍有其他消费者时只归还引用、返回 true，
+     * 退役责任交给最后一次调用。
+     */
+    bool RetireShaderProgram(ShaderProgram *mtl,
+                             const GpuSubmissionToken &token,
+                             const char *reason = nullptr);
+
+    /// 泵本环入队的退役（只碰自己登记的载荷，不吞借用推迟的实例）。@return 本次销毁数。
+    int PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle);
+
+    /// 环内等待完成证明的材质程序数（诊断/验收用）。
+    int PendingShaderProgramRetirementCount() const;
+
+    /// 收割「身份已失效但因借用推迟销毁」的载荷（与 compute 管线同一口径）。
+    void DrainDeferredShaderPrograms();
 
     /// 与 `Release` 同终态，保留名字供「显式销毁」语义的调用方使用。
     void Destroy(ShaderProgram *mtl) { Release(mtl); }

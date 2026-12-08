@@ -238,19 +238,53 @@ bool SelectCurrentScenePassProfileRequest(
 }
 
 GRAPH_MODULE_CONSTRUCT(ShaderProgramManager)
+    , shader_program_retire_ring_(shader_program_slots, shader_program_retirement_, false)
     , compute_pipeline_retire_ring_(compute_pipeline_slots, compute_pipeline_retirement_, false)
 {
     // compute 管线身份表：独立注册域 ⇒ 管理器重建后旧句柄必然解析失败，
     // 不会在同址新表里静默命中另一条管线（rh4-compute-pipeline）。
     compute_pipeline_slots.BindDomain(
         GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+
+    // 材质程序身份表：独立注册域 ⇒ 管理器重建后旧句柄必然解析失败，
+    // 不会在同址新表里静默命中另一个程序（rh7-program-retire）。
+    shader_program_slots.BindDomain(
+        GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::ShaderProgram)));
 }
 
 void ShaderProgramManager::Release()
 {
-    // 清理所有材质
-    if (rm_material.GetCount() > 0)
-        rm_material.Clear();
+    // 材质程序（rh7-program-retire）：管理器是唯一所有者。
+    //
+    // 先丢弃环内仍在等完成证明的载荷（销毁授权归环的 PayloadLedger，恰好一次），
+    // 再走原子「准入关闭 + 载荷移交」收干仍存活的程序。旧实现只有一句
+    // 「清空引用计数表」：它无条件 delete 全部值，会把正在被借用、以及已交给
+    // 退役环保活的实例当场删掉（UAF / 与环双释放）。
+    {
+        const int discarded = shader_program_retire_ring_.DiscardAll();
+        if (discarded > 0)
+        {
+            GLogNotice(u8"[ShaderProgramManager] 关停时丢弃 %d 个待完成退役的材质程序", discarded);
+        }
+
+        ShaderProgramSlotMap::CloseBlockers blockers;
+        ValueArray<ShaderProgram *> alive;
+
+        const ShaderProgramSlotMap::CloseResult result =
+            shader_program_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
+
+        for (int i = 0; i < alive.GetCount(); ++i)
+            delete alive[i];
+
+        if (result == ShaderProgramSlotMap::CloseResult::BlockedByUses)
+        {
+            GLogWarning(u8"[ShaderProgramManager] 关闭时仍有 %u 个材质程序被借用；"
+                        u8"余下载荷按 fail-closed 保留（不 UAF，仅关停期泄漏）",
+                        blockers.borrow_slots);
+        }
+
+        DrainDeferredShaderPrograms();
+    }
 
     shader_program_cache.Clear();
     variant_program_cache.Clear();
@@ -613,6 +647,104 @@ int ShaderProgramManager::PumpComputePipelineRetirement(const SubmissionCompleti
     return compute_pipeline_retire_ring_.PumpEnqueued(oracle);
 }
 
+ShaderProgramHandle ShaderProgramManager::RegisterShaderProgram(ShaderProgram *mtl)
+{
+    if (!mtl)
+        return ShaderProgramHandle();
+
+    const ShaderProgramHandle handle = shader_program_slots.Acquire(mtl);
+
+    if (!handle.IsValid())
+        return ShaderProgramHandle();
+
+    // 首次引用与一次 Release/Destroy 成对。借用不成立（域已进入关闭等）就退回身份，
+    // 保持「无效句柄 ⇒ 表内什么都没留下」的契约。
+    ShaderProgram *borrowed = nullptr;
+
+    if (shader_program_slots.TryBorrow(handle, borrowed) != BorrowStatus::Ok)
+    {
+        ShaderProgram *ignored = nullptr;
+        shader_program_slots.ReleaseSlot(handle, ignored);
+        return ShaderProgramHandle();
+    }
+
+    return handle;
+}
+
+bool ShaderProgramManager::RetireShaderProgram(ShaderProgram *mtl,
+                                               const GpuSubmissionToken &token,
+                                               const char *reason)
+{
+    if (!mtl)
+        return false;
+
+    const ShaderProgramHandle handle = shader_program_slots.FindHandle(mtl);
+
+    if (!handle.IsValid())
+    {
+        GLogError(u8"[ShaderProgramManager] RetireShaderProgram：程序不属于本管理器（或身份已失效），拒绝退役");
+        return false;
+    }
+
+    // 先归还调用方自己那一次引用；归还不成立就不改变任何状态。
+    if (!shader_program_slots.ReturnBorrow(handle))
+    {
+        GLogWarning(u8"[ShaderProgramManager] RetireShaderProgram：引用归还不成立（borrow=%u），未改变状态",
+                    shader_program_slots.BorrowCountOf(handle));
+        return false;
+    }
+
+    const mtl::ShaderProgramKey program_key = mtl->GetProgramKey();
+
+    if (shader_program_slots.BorrowCountOf(handle) > 0)
+        return true;    // 还有其他消费者：本次只是归还引用，退役交给最后一次调用
+
+    shader_program_cache.Remove(program_key);
+
+    using ProgramRing = ResourceRetirementRing<ShaderProgramTag, ShaderProgram>;
+    const ProgramRing::RetireResult result =
+        shader_program_retire_ring_.RetireDetailed(handle, token, reason);
+
+    if (result == ProgramRing::RetireResult::Retired ||
+        result == ProgramRing::RetireResult::RetiredPendingUses)
+    {
+        // 身份已失效，物理销毁由退役环在凭据证明完成后执行，这里绝不 delete。
+        return true;
+    }
+
+    // 环拒绝（无凭据/表满等）：载荷仍是「已登记、零借用」，交回普通释放路径当场销毁，
+    // 避免「已摘缓存却没人负责销毁」的泄漏。
+    GLogWarning(u8"[ShaderProgramManager] 材质程序退役被拒（reason=%s），回退为立即释放",
+                reason ? reason : "null");
+
+    ShaderProgram *payload = nullptr;
+
+    if (ShaderProgramSlotMap::ReleaseResult::Released ==
+        shader_program_slots.ReleaseSlot(handle, payload))
+        delete payload;
+
+    return false;
+}
+
+int ShaderProgramManager::PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle)
+{
+    return shader_program_retire_ring_.PumpEnqueued(oracle);
+}
+
+int ShaderProgramManager::PendingShaderProgramRetirementCount() const
+{
+    return static_cast<int>(shader_program_retire_ring_.PendingRetirementCount());
+}
+
+void ShaderProgramManager::DrainDeferredShaderPrograms()
+{
+    ValueArray<ShaderProgram *> pending;
+    shader_program_slots.TakePendingReleased(pending);
+
+    for (int i = 0; i < pending.GetCount(); ++i)
+        delete pending[i];
+}
+
 ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiString &name,
                                                              const AnsiString &glsl_source,
                                                              const uint32_t push_constant_size)
@@ -839,7 +971,13 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
                                   sci_map))
         return nullptr;
 
-    Add(mtl);
+    // 身份发放是创建的一部分：发放失败即回滚（AutoDelete 仍持有所有权），
+    // 不留「有对象无身份」的半登记 —— 那样它永远不会被 Release() 回收。
+    if (!RegisterShaderProgram(mtl).IsValid())
+    {
+        GLogError(u8"[ShaderProgramManager] 材质程序身份发放失败，创建回滚: %s", mtl_name.c_str());
+        return nullptr;
+    }
 
     shader_program_cache.Add(program_key, mtl);
     // ShaderProgram is a C++ object managed by ShaderProgramManager, not a Vulkan object
