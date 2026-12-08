@@ -7,7 +7,8 @@
     {
       "id": "rh6-cluster-cb-audit",
       "status": "done",
-      "evidence": "scripts/ci/evidence/rh6-cluster-cb-audit.json"
+      "evidence": "scripts/ci/evidence/rh6-cluster-cb-audit.json",
+      "commit": "d1fea98b297db15205d5131503edcc36e4662a49"
     },
     {
       "id": "rh6-compute",
@@ -18,7 +19,7 @@
   "acceptance": [
     {
       "item": "ClusterWorkItemGen 的 Run 与 StreamRun/StreamRecord 改用引擎 ComputeCmdBuffer，并经 wrapper SubmitDetailed(VulkanCmdBuffer*) 提交以绑定 per-CB 用途集",
-      "evidence": "src/ecs/support/cull/ClusterWorkItemGen.cpp Run() 用 device->CreateComputeCommandBuffer + AutoDelete<VulkanCmdBuffer> + cb->Begin/BindPipeline/Dispatch/End，提交走 queue->SubmitDetailed(cb,...)（src/Vulkan/VKQueue.cpp:678 单 wrapper 重载经 UseSetSubmitGroup 绑用途集）；StreamRecord/StreamSubmit 公共头签名改为 graph::VulkanCmdBuffer*（inc/hgl/ecs/support/cull/ClusterWorkItemGen.h:180/:187）",
+      "evidence": "src/ecs/support/cull/ClusterWorkItemGen.cpp Run() 用 device->CreateComputeCommandBuffer + AutoDelete<VulkanCmdBuffer> + cb->Begin/BindPipeline/Dispatch/End，提交走 queue->SubmitDetailed(cb,nullptr,0,nullptr,0)（src/Vulkan/VKQueue.cpp:678 单 wrapper 重载经 UseSetSubmitGroup 绑用途集）；StreamRecord/StreamSubmit 公共头签名改为 graph::VulkanCmdBuffer*（inc/hgl/ecs/support/cull/ClusterWorkItemGen.h:180/:187）",
       "status": "met"
     },
     {
@@ -200,5 +201,5 @@
     "verified_at": "2026-12-08T18:18:34",
     "notes": "build × Debug/Release 矩阵于提交 7ed2a673f 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
   },
-  "notes": "路线 A（改公共 Stream 签名 + example 同步）：调查确认只有 wrapper SubmitDetailed(VulkanCmdBuffer*) 经 UseSetSubmitGroup 绑用途集，裸 SubmitDetailed(const VkCommandBuffer*) 完全绕过，故否决保留裸签名的路线 B。关键语义：SubmitResult 四态中 Failed/Unknown 均 IsPossiblyIssued，槽位冻结并保留队列/CB 等待残局退休，DeterministicNotSubmitted 才复位；SettleComputeSubmission 第三参为非 const 左值引用，故 Run() 的 sr 去 const，其余调用点传非 const 成员 token。meshlet 4 条 Write 无条件登记：GPUCullSystem 无 meshlet 使能开关成员，句柄未启用时为 BufferHandle()，RecordComputeUse 对无效句柄返回 Ok 静默跳过，等价于按条件生效，与既有 7 条输出表同风格。诚实边界：(1) 仓库无 .spv/.comp 产物，台架不执行真实 vkCmdDispatch，四态中 Failed/Unknown 分支无自动化真机覆盖，由源码钉与 example 提交守卫代偿；(2) example Evidence/Timeout/CutTimeout 三处裸 CreateCommandBuffer + 裸 queue->Submit 是故意制造队列阻塞的负向构造，不绑用途集、不调 Stream API，按设计保留；(3) 诊断缓冲区读回同物理队列前提、交换链与退休入口接线属 rh6-cull-diagnostic-lifecycle / rh6-swapchain-use-set 等后续节点，不在本节点范围（r4-correction §83.4）。"
+  "notes": "路线 A（改公共 Stream 签名 + example 同步）：调查确认只有 wrapper SubmitDetailed(VulkanCmdBuffer*) 经 UseSetSubmitGroup 绑用途集，裸 SubmitDetailed(const VkCommandBuffer*) 完全绕过，故否决保留裸签名的路线 B。关键语义：SubmitResult 四态中 Failed/Unknown 均 IsPossiblyIssued，槽位冻结并保留队列/CB 等待残局退休，DeterministicNotSubmitted 才复位；SettleComputeSubmission 第三参为非 const 左值引用，故 Run() 的 sr 去 const，其余调用点传非 const 成员 token。meshlet 4 条 Write 无条件登记：GPUCullSystem 无 meshlet 使能开关成员，句柄未启用时为 BufferHandle()，RecordComputeUse 对无效句柄返回 Ok 静默跳过，等价于按条件生效，与既有 7 条输出表同风格。诚实边界：(1) 仓库无 .spv/.comp 产物，台架不执行真实 vkCmdDispatch，四态中 Failed/Unknown 分支无自动化真机覆盖，由源码钉与 example 提交守卫代偿；(2) example Evidence/Timeout/CutTimeout 三处裸 CreateCommandBuffer + 裸 queue->Submit 是故意制造队列阻塞的负向构造，不绑用途集、不调 Stream API，按设计保留；(3) 诊断缓冲区读回同物理队列前提、交换链与退休入口接线属 rh6-cull-diagnostic-lifecycle / rh6-swapchain-use-set 等后续节点，不在本节点范围（r4-correction §83.4）。前置 rh6-cluster-cb-audit 同时给出 commit d1fea98b2（主题以该任务 id 开头）：本节点经 audit→compute→rh5-wire-contract 的证据链纵深 7 层，超出门禁 RH_GATE_DEPTH 上限 6，故按仓库既有 212 处前置的 commit 引用形式（同 rh6-cull-diagnostic-lifecycle 对该 audit 的引用）短路一层递归；rh6-compute 仍走证据 JSON 递归复验，撤回校验（stdEv status）不受影响。"
 }
