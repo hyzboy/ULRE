@@ -1,0 +1,80 @@
+{
+  "task": "rh8-reference-snapshot",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "c660034e9eba9295a6e61ff90eca87bc0324df41",
+  "prerequisites": [
+    {
+      "id": "rh4-reference-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-reference-gate.json"
+    },
+    {
+      "id": "rh5-wire-contract",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-wire-contract.json"
+    },
+    {
+      "id": "rh8-snapshots",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-snapshots.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "快照必须可逐字节比对（规范形式稳定），不随发布顺序漂移",
+      "evidence": "correction 92.1；CanonicalSnapshot 行按 kind 数值升序、字段固定顺序；RS-1「同一状态两次采集的规范快照必须完全相同」",
+      "status": "met"
+    },
+    {
+      "item": "规范形式必须覆盖 Row 的全部字段，任一字段变化都会改变文本",
+      "evidence": "CanonicalRow 输出 22 项（含 live/peak/capacity/acquired/released/stale/wrap/rejected/bytes 与借用/推迟/预留全部字段）；correction 92.1 第三点",
+      "status": "met"
+    },
+    {
+      "item": "快照内部自洽：total_live 等于逐行 live 之和，行数不虚增",
+      "evidence": "RS-1 两条断言：sum_live == total_live、两个 kind 产生两行",
+      "status": "met"
+    },
+    {
+      "item": "回归能真正捕获漂移，且差异可定位到行、不扩散",
+      "evidence": "RS-1 四条断言：状态变化后文本必须变化、几何 live==2、行数不变、几何行 live 必须变而纹理行逐字段不变",
+      "status": "met"
+    },
+    {
+      "item": "诚实边界：不新增生产落盘设施，记录 kind 枚举上界与帧边界对应关系的归属",
+      "evidence": "correction 92.3 三条：落盘/协议暴露归 rh9-metrics；kind 排序上界 256 为已知边界；快照与帧边界严格对应由 rh8-snapshots 的 RefreshAll 位置与 TestDeferredDrainWiring 承担",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestResourceTelemetryLedger.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：含新增 TestReferenceSnapshotRegression 七条断言"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集"
+    }
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceTelemetryLedger",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T16:36:40",
+    "notes": "Debug 与 Release 两配置同目标重建 EXIT=0（Release 命令：cmake --build build --config Release --target TestResourceTelemetryLedger）"
+  },
+  "notes": "rh8-snapshots 已交付 RefreshAll + 帧边界一致快照，缺的是可回归比对：行序随发布顺序漂移使直接比对不可用。本节新增 CanonicalRow/CanonicalSnapshot（行按 kind 升序、字段固定顺序、覆盖 Row 全部 22 项）并配 RS-1 七条断言，使引用计数回归可自动判定。不新增生产侧落盘比对设施（归 rh9-metrics）；kind 排序上界 256 与「快照与帧严格对应」的归属已如实写明。"
+}

@@ -1057,6 +1057,7 @@
     {
       "id": "rh8-reference-snapshot",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh4-reference-gate",
         "rh5-wire-contract",
