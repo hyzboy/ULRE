@@ -18,7 +18,7 @@
       测试可复现性（含直接 exe 路径/命名/存在性）、
       测试可复现性、GPU 有界性与设备记录、未提交漂移、远端 SHA、
       证据/任务图 status 与 corrections（N50–N57）。
-      G1 校验权威任务图自身完整性（132/522/无环/推送全量依赖），
+      G1 校验权威任务图自身完整性（138/554/无环/推送全量依赖），
       并用合成图反例证明「含环」「悬空依赖」确实会被点名；
       G2 交叉核验任务图 status 与 scripts/ci/evidence/*.json 是否互相矛盾
       （撤回的证据不得仍标 done、声明 done 的节点必须有证据、关键依赖边存在、
@@ -794,8 +794,8 @@ else {
     $tasks = @($graph.tasks)
 
     Expect-NoProblems "G1 任务图结构完整性" `
-        @(Test-GraphIntegrity -Tasks $tasks -WantNodes 132 -WantEdges 522 -WantPushDeps 131) `
-        "G1 132 节点 / 522 边 / 无环 / 推送依赖 131"
+        @(Test-GraphIntegrity -Tasks $tasks -WantNodes 138 -WantEdges 554 -WantPushDeps 137) `
+        "G1 138 节点 / 554 边 / 无环 / 推送依赖 137"
 
     # G1 反例：证明上述检查不是空转
     $cyclic = @'

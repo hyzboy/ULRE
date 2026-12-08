@@ -871,13 +871,22 @@
       ]
     },
     {
+      "id": "rh7-pass-reality-audit",
+      "kind": "investigation",
+      "status": "planned",
+      "prerequisites": [
+        "rh4-render-pass"
+      ]
+    },
+    {
       "id": "rh7-pass-retire",
       "kind": "implementation",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-render-pass",
         "rh4-target-owner",
-        "rh7-graphics-retire"
+        "rh7-graphics-retire",
+        "rh7-pass-reality-audit"
       ]
     },
     {
@@ -922,6 +931,52 @@
       ]
     },
     {
+      "id": "rh7-production-token-contract",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh7-buffer-retire",
+        "rh7-compute-retire",
+        "rh7-custom-retire",
+        "rh7-font-retire",
+        "rh7-geometry-retire",
+        "rh7-graphics-retire",
+        "rh7-material-data-retire",
+        "rh7-material-runtime-retire",
+        "rh7-pass-retire",
+        "rh7-program-retire",
+        "rh7-sampler-retire",
+        "rh7-target-retire",
+        "rh7-template-retire",
+        "rh7-texture-retire",
+        "rh7-texture-row-retire"
+      ]
+    },
+    {
+      "id": "rh7-texture-bindless-clock-migration",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh7-production-token-contract"
+      ]
+    },
+    {
+      "id": "rh7-production-retire-wiring",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh7-texture-bindless-clock-migration"
+      ]
+    },
+    {
+      "id": "rh7-open-geometry-gate",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh7-production-retire-wiring"
+      ]
+    },
+    {
       "id": "rh7-unpin-gate",
       "kind": "implementation",
       "prerequisites": [
@@ -933,6 +988,7 @@
         "rh7-graphics-retire",
         "rh7-material-data-retire",
         "rh7-material-runtime-retire",
+        "rh7-open-geometry-gate",
         "rh7-pass-retire",
         "rh7-program-retire",
         "rh7-sampler-retire",
@@ -1069,24 +1125,36 @@
       ]
     },
     {
+      "id": "rh11-gpu-evidence-harness",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh6-coverage-gate",
+        "rh8-profile"
+      ]
+    },
+    {
       "id": "rh11-gpu-geometry",
       "kind": "implementation",
       "prerequisites": [
-        "rh7-unpin-gate"
+        "rh7-unpin-gate",
+        "rh11-gpu-evidence-harness"
       ]
     },
     {
       "id": "rh11-gpu-texture",
       "kind": "implementation",
       "prerequisites": [
-        "rh7-unpin-gate"
+        "rh7-unpin-gate",
+        "rh11-gpu-evidence-harness"
       ]
     },
     {
       "id": "rh11-gpu-pipeline",
       "kind": "implementation",
       "prerequisites": [
-        "rh7-unpin-gate"
+        "rh7-unpin-gate",
+        "rh11-gpu-evidence-harness"
       ]
     },
     {
@@ -1143,6 +1211,7 @@
         "rh10-tool-e2e",
         "rh10-tool-metrics",
         "rh11-final-handoff",
+        "rh11-gpu-evidence-harness",
         "rh11-gpu-geometry",
         "rh11-gpu-pipeline",
         "rh11-gpu-texture",
@@ -1219,7 +1288,12 @@
         "rh7-target-retire",
         "rh7-template-retire",
         "rh7-texture-retire",
+        "rh7-texture-bindless-clock-migration",
         "rh7-texture-row-retire",
+        "rh7-open-geometry-gate",
+        "rh7-pass-reality-audit",
+        "rh7-production-retire-wiring",
+        "rh7-production-token-contract",
         "rh7-unpin-gate",
         "rh8-dangling-audit",
         "rh8-lifecycle-metrics",

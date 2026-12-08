@@ -4872,7 +4872,7 @@ fail-open 为真。因此 `TestBoundedPumpHonoursProvenWatermark` 用 `owner = (
   `example\Geometry\LoadModel\LoadModel.cpp` 的 C2882/C2530 陈旧 `ref.asset`），另行修复。
 - `rh7-*` 其余退休节点（material-runtime、material-data、custom、sampler、target、program、pass、font）
   与 `rh7-unpin-gate` 未开工；`RenderPass::DrainDeferredPipelines()`（`src\Vulkan\VKRenderPass.cpp:388`）
-  的 8 个调用点是否都是真帧边界，仍待 `rh7-pass-retire` 核实。
+  当时记为「8 个调用点」的口径有误：§80.2 复核为**生产 0 处、测试 1 处**，核实工作改由新节点 `rh7-pass-reality-audit` 承载。
 
 ## 75. G1/G2 自检失败复盘与 `rh11-push-remotes` 推送边补全
 
@@ -5040,7 +5040,8 @@ build-bridge 的 26 条。修复办法是按目录拆段重跑并**逐目录核�
   `TestCaptureGroup` 未解析符号），因此以「改动文件所在的可构建子集 + 矩阵逐条记录」为准。
 - `rh7-*` 其余退休节点（material-data、custom、sampler、target、program、pass、font、shader-resource-view）
   与依赖全部 15 个 retire 节点的 `rh7-unpin-gate` 未开工；
-  `RenderPass::DrainDeferredPipelines()`（`src\Vulkan\VKRenderPass.cpp:388`）的调用点是否都是真帧边界，仍待 `rh7-pass-retire` 核实。
+  调用点真实性已由 §80.2 复核：`RenderPass::DrainDeferredPipelines()` 生产 0 处、测试 1 处
+  （`src\ecs\tests\TestResourceTelemetryProductionLifetime.cpp:945`），帧边界语义核实归 `rh7-pass-reality-audit`。
 
 ## 77 rh7-material-data-retire：全局 SSBO 内容行池改走每帧有界退休泵
 
@@ -5524,4 +5525,91 @@ vcpkg `sndfile.lib` LNK1181 与 `z-applocal` exit 32。`src\ecs` 全部测试工
 - 本节点没有「摘 pin」动作：实测旧头与旧源文件里 `UINT64_MAX` 出现 0 处，也没有任何 `AddPermanentPin` 之类接口（`git show b6e88d9f2^` 两份文件均为 0），旧路径的问题是无凭据直接删。挂起量改由 `PendingShaderProgramRetirementCount()`（`.h:230`）暴露，生产接线与开闸仍归 `rh7-unpin-gate`。
 - 并发模型未改：`ShaderProgramManager` 头与 cpp 全文**无锁**（改动前后都没有 `MutexLock`/`hgl::Mutex`），
   仍依赖图模块的单线程调用约定。跨线程退役需要先定 owner，属后续节点。
-- 剩余 rh7 节点：`rh7-pass-retire`、`rh7-font-retire`、`rh7-sampler-retire`、`rh7-target-retire`、`rh7-unpin-gate`。
+- 剩余 rh7 节点（§80.3 重建后的权威顺序）：`rh7-pass-reality-audit` → `rh7-pass-retire` → `rh7-font-retire` →
+  `rh7-sampler-retire` → `rh7-target-retire` → `rh7-production-token-contract` →
+  `rh7-texture-bindless-clock-migration` → `rh7-production-retire-wiring` → `rh7-open-geometry-gate` → `rh7-unpin-gate`。
+
+## 80 任务图前置重建：SQL 自报状态的证据复核与 6 个新前置节点
+
+本节只做「任务图 / 会话待办 / 文档口径」三者对账，不改引擎代码。判定规则取自任务图 `note`：
+**`status` 缺省表示「本轮审计未声明」，即未验收**，绝不等于已实现；只有 `status=="done"` 且有
+`scripts/ci/evidence/<id>.json` 才算完成。
+
+### 80.1 16 条 SQL=done 的逐项复核
+
+会话待办里有 16 行标着 `done`，但图内既无显式 `status`（UNDECLARED），目录里也没有任何证据文件
+（按文件名与按 `task` 字段两种索引都为 0 命中）。逐条核对后**全部判为「未验收」**，SQL 状态回落 `pending`：
+
+| id | 已存在的部分能力 | 仍缺的验收 |
+| --- | --- | --- |
+| `rh8-reference-snapshot` | `rh8-snapshots` 已交付快照基础设施 | 引用快照采集/回归 + 证据 |
+| `rh8-dangling-audit` | `rh6-coverage-gate` 覆盖率门禁可复用 | 悬垂引用全仓审计结案 |
+| `rh9-audit` | 冻结字段契约见 `doc/resource-handle-lifecycle-metrics-fields.md` | 审计实现 + 证据 |
+| `rh9-dispatch-lifecycle` | `rh3-close-protocol` 提供关停协议 | 派发期生命周期实现与取证 |
+| `rh9-build-matrix` | `scripts/ci/run-evidence-matrix.ps1` 载体存在 | 该节点自身的全矩阵证据 |
+| `rh10-tool-metrics` | `rh0-tool-source` 已定位工具源码 | 工具读侧指标与回归 |
+| `rh10-tool-audit` / `rh10-tool-contract` | — | 审计闭环 / 契约测试 + 证据 |
+| `rh10-tool-e2e` | — | 端到端验证（另依赖 `rh7-unpin-gate`）+ 证据 |
+| `rh11-gpu-geometry` / `-texture` / `-pipeline` | — | 真机 GPU 校验 + 证据（前置见 §80.3 第 6 项） |
+| `rh11-multiworld-close` | `rh3-close-protocol` | 多 World 关闭实测 + 证据 |
+| `rh11-performance` | `rh8-profile` | 性能回归数据 + 证据 |
+| `rh11-final-handoff` | — | 交接文档与全链路结论 |
+| `rh11-push-remotes` | 两台远端已推送至 `78c8d1d77` | 该节点要求「全部节点 done」后才成立 |
+
+证据索引实测：目录 115 份 `rh*.json`、按 `task` 去重 109 个键，与图内 109 个显式 `done` 节点一一对应，
+**无孤儿证据**；反向也成立——23 个非 done 节点（1 个 `planned` + 22 个 UNDECLARED）**一份证据都没有**。
+
+### 80.2 被实测推翻的既有说法
+
+- **`RenderPass::DrainDeferredPipelines()` 的「8 处调用点」不成立**：全仓只有声明
+  `inc\hgl\vk\VKRenderPass.h:141`、实现 `src\Vulkan\VKRenderPass.cpp:388`、**唯一调用者是测试**
+  `src\ecs\tests\TestResourceTelemetryProductionLifetime.cpp:945`，其余为注释与源码契约自检
+  （`TestRenderPassOwnership.cpp:340/364/528`）。§74/§76/§78 的相应表述已就地改正。
+- **管理器级与通道级要分开看**：`RenderPassManager::DrainDeferredDestroy()`
+  （`src\SceneGraph\module\RenderPassManager.cpp:287`）**确有生产调用者** `src\SceneGraph\render\GraphicsContext.cpp:1012`，
+  另有内部两处（`:218`/`:284`）与测试三处。即「管理器收割已接线、`RenderPass` 管线收割未接线」——
+  `rh7-pass-retire` 的真实缺口在此，而非「8 处接线待核实」。
+- **零生产调用者的退役入口**（`git grep` 实测）：`RetireIBO` / `RetireVAB` / `RetireDeviceBuffer` /
+  `RetireComputePipeline` 一次调用点都没有；`RetireTextureAsset` / `PumpTextureRetirement` 只有管理器转发 + 测试；
+  `ReleaseByEvidence` / `ReleaseRunByEvidence` 只有 `inc\hgl\graph\module\GlobalSSBOBufferRegistry.h:627` 转发 + 测试；
+  `PumpShaderProgramRetirement`（`:729`）除契约自省外无驱动者（口径同 §79.6「每帧泵刻意未接线」）。
+- **矩阵并行子进程不引用参数值**：`scripts/ci/run-evidence-matrix.ps1:99-110` 用
+  `$argList += @("-Device", $Device)` 交给 `Start-Process -ArgumentList` 拼接，设备名含空格时子进程报
+  `A positional parameter cannot be found that accepts argument 'Radeon'`（本会话复现）。真机取证前必须修。
+
+### 80.3 新增的 6 个前置节点
+
+均按图内既有形状书写（`id` / `kind` / `status` / `prerequisites`，无标题字段），`status` 一律 `planned`：
+
+1. `rh7-pass-reality-audit`（investigation，← `rh4-render-pass`）——先把 §80.2 的所有权/drain/凭据/调用现状写成可核对结论，
+   并作为 `rh7-pass-retire` 的新前置；文档已三次记错此事，不允许「边猜边改」。
+2. `rh7-production-token-contract`（implementation，← 全部 15 个 `rh7-*-retire`）——统一
+   「录制期声明用途 → 提交 token 绑定 → 未提交撤销 / 未知隔离」的生产契约。它排在逐资源退休**之后**，
+   因为契约要引用各 retirement record 的提交凭据；这是原会话内 `rh7-ug1` 的权威化。
+3. `rh7-texture-bindless-clock-migration`（implementation，← 2）——TextureManager 与 Bindless 槽位时钟是同一所有权切片，
+   必须一起迁到 token 证明（原 `rh7-ug2`）。
+4. `rh7-production-retire-wiring`（implementation，← 3）——接通 §80.2 列出的零生产调用者入口与每帧泵（原 `rh7-ug3`）。
+5. `rh7-open-geometry-gate`（implementation，← 4）——四条消费路径收敛证明齐备后，才允许开 Geometry 卸载门禁（原 `rh7-ug4`）；
+   它同时成为 `rh7-unpin-gate` 的新前置，使「开闸」不再早于「接线」。
+6. `rh11-gpu-evidence-harness`（implementation，← `rh6-coverage-gate`、`rh8-profile`）——修 §80.2 的矩阵引号缺陷并建立
+   真机 GPU 取证载体，作为 `rh11-gpu-{geometry,texture,pipeline}` 三者的共同前置。
+
+配套边的调整：`rh7-pass-retire` +1、`rh7-unpin-gate` +1、`rh11-gpu-*` 各 +1、`rh11-push-remotes` +6。
+`pass → font → sampler → target` 只是**执行建议**，未写成图内边，以免与逐资源退休的真实依赖混淆。
+
+### 80.4 门禁与自检计数
+
+`scripts/ci/test-resource-task-evidence.ps1` 的 G1 期望从 `132 节点 / 522 边 / 推送依赖 131` 改为
+**`138 节点 / 554 边 / 推送依赖 137`**（新增 6 节点、32 条边：新节点自身前置 21 条 + 下游追加 11 条）。
+`Test-GraphIntegrity` 要求 `rh11-push-remotes` 依赖其余每一个节点，故 6 个新 id 必须同时进入其前置列表；
+Python 侧独立复核：无重复 id、无悬空前置、Kahn 全排序（无环）、推送覆盖 137/137、文件保持纯 LF。
+G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无证据文件，不触发交叉矛盾。
+
+### 80.5 会话待办的归档口径
+
+已验收的 6 个 `rh7-*-retire` 节点与会话级工程项 `rh7t-graph-push-repair`（工作已落在 `3a3931392`）
+从待办视图删除（连同引用它们的依赖边），图与证据作为历史保留；`rh7-ug1..ug4` 四行被 §80.3 第 2~5 项
+权威化后同样删除。删除后 `todo_deps` 按新 DAG 全量重建：仅保留图内两端都仍在待办视图中的
+68 条前置关系（另保留 `plan-graph-*` 自身的依赖边），清掉 52 条指向已归档节点的过期边，
+复核 0 悬空。`cluster-bare-cb-migration` 仍处 `blocked`：`doc/resource-handle-r6-compute.md:130-150`
+记录的 5 处裸句柄尚未定夺，不属于本节点范围。
