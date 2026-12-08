@@ -1,0 +1,117 @@
+{
+  "task": "rh7-pass-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "38bca5c152baa38313f744069e838cc8c96532ae",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json"
+    },
+    {
+      "id": "rh4-render-pass",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-render-pass.json"
+    },
+    {
+      "id": "rh4-target-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-target-owner.json"
+    },
+    {
+      "id": "rh7-graphics-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-graphics-retire.json"
+    },
+    {
+      "id": "rh7-pass-reality-audit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-pass-reality-audit.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "帧边界通道级收割：最外层帧收口在管理器收割之外另有一次逐活通道泵管线推迟表，借用未归还者不被销毁",
+      "evidence": "correction 84.1/84.2；RenderPassManager::DrainDeferredDestroy 末尾调用 DrainDeferredPipelines，后者遍历 RenderPassIndex 并转发 rp->DrainDeferredPipelines()，只取 TakePendingReleased",
+      "status": "met"
+    },
+    {
+      "item": "GPU 证明驱动入口：逐通道泵只销毁被 oracle 证明完成的记录，Pending/Unknown/无 oracle 一律保留",
+      "evidence": "RenderPassManager::PumpPipelineRetirements 逐通道转发 rp->PumpPipelineRetirement(oracle)；通道侧沿用 pipeline_retire_ring_.PumpEnqueued(oracle)（RP-10 既有断言不变）",
+      "status": "met"
+    },
+    {
+      "item": "关闭前收割与可见性：通道销毁前先收割，未能证明完成的退役如实告警而非静默",
+      "evidence": "RenderPassManager::Release 在 TryCloseAndTakeAlive 之前调用 DrainDeferredPipelines，并用 PendingPipelineRetirementCount() 统计后 GLogWarning；assertions RP-11 三条关闭序列断言",
+      "status": "met"
+    },
+    {
+      "item": "回归：借用中释放、归还后收割、重复释放幂等、关闭收敛；不把 fail-closed 泄漏当通过",
+      "evidence": "TestRenderPassOwnership Debug/Release 全通过（含 RP-11 九条）；TestDeferredDrainWiring、TestPipelineHandleLifecycle、TestResourceTelemetryProductionLifetime 的 PL8 真机路径（ReleaseRenderPass + DrainDeferredDestroy + ReleasePipeline）Debug 通过",
+      "status": "met"
+    },
+    {
+      "item": "禁止项：不为省事把收割改成无条件 delete，也不降低借用判据",
+      "evidence": "correction 84.2 三条逐项说明：收割仍只取 TakePendingReleased、泵仍只 PumpEnqueued(oracle)、关闭前只报告不强删；RP-11 断言 DrainDeferredPipelines 转发到通道自身而非新增删除路径",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/RenderPassManager.h",
+    "src/SceneGraph/module/RenderPassManager.cpp",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：含新增 RP-11 九条断言"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：帧边界/关闭序列的收割顺序契约未破"
+    },
+    {
+      "name": "TestPipelineHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：管线句柄/借用层回归"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Debug 真机：PL8 覆盖 ReleaseRenderPass + DrainDeferredDestroy + ReleasePipeline + DrainDeferredPipelines"
+    }
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRenderPassOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T14:40:38",
+    "notes": "Debug 与 Release 两配置同目标均重建 EXIT=0（Release 命令：cmake --build build --config Release --target TestRenderPassOwnership）"
+  },
+  "notes": "本节点补的是「管理器拥有通道、不拥有通道内管线」造成的收割缺口：帧边界的管理器级收割此前触及不到 RenderPass::pending_released，ReleasePipeline 的 DeferredUses 载荷只能活到通道整体析构。新增三个逐通道入口并接到 DrainDeferredDestroy 与 Release；判据不变（只取 TakePendingReleased、只 PumpEnqueued(oracle)、关闭前只报告不强删）。仍未闭环：RetirePipeline/PumpPipelineRetirements 无生产调用者（归 rh7-production-retire-wiring），通道域仍为 CpuOnly（归后续接线阶段）。"
+}

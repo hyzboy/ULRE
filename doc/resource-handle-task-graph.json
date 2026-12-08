@@ -907,6 +907,7 @@
     {
       "id": "rh7-pass-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-render-pass",
