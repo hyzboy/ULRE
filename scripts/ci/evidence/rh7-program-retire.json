@@ -1,0 +1,423 @@
+{
+  "task": "rh7-program-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "b6e88d9f2d6ca8dd6d5f173dc73ff23ff568fc27",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json",
+      "commit": "cd956f295fa71f85c78acfed0b2fc299bc89a795"
+    },
+    {
+      "id": "rh4-shader-program",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-shader-program.json",
+      "note": "该任务的提交 f591a0d6fe4ac07bcf8b3a438fcfef3a1c5d3510 主题为「feat(rh4-shader-program): program 缓存归还路径收口 + 所有权契约测试」，以 feat( 前缀开头而非以任务 id 开头。按门禁 scripts/ci/check-resource-task-evidence.ps1 的口径不声明 commit 字段，改由递归校验其证据 JSON。"
+    },
+    {
+      "id": "rh7-compute-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-compute-retire.json",
+      "commit": "11eb3df0df6a3ff2fa3617717d2a5a60144b2f81"
+    },
+    {
+      "id": "rh7-graphics-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-graphics-retire.json",
+      "commit": "0dd9ddd0e423f999089acac22102b1845747cdd3"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "program 身份不再来自 AutoIdObjectManager 的裸 int，改用带代际的槽表身份",
+      "evidence": "inc/hgl/graph/module/ShaderProgramManager.h:66-68 声明 using ShaderProgramSlotMap = GenerationalSlotMap<ShaderProgramTag, ShaderProgram> 与成员 shader_program_slots，替代旧 rm_material（git show b6e88d9f2^:inc/hgl/graph/module/ShaderProgramManager.h 内 rm_material 出现 6 处，且旧 :36 有 using ShaderProgramID = int）；改动后 src/SceneGraph/module/ShaderProgramManager.cpp 中 rm_material / ObjectManager / ShaderProgramID 各 0 处，契约断言 src/ecs/tests/TestShaderProgramOwnership.cpp:335-336（CountOccurrences(cpp, \"rm_material\") == 0）。",
+      "status": "met"
+    },
+    {
+      "item": "注册入口发放带代际句柄并附带首次借用，创建点失败即回滚、登记成功后才进缓存",
+      "evidence": "src/SceneGraph/module/ShaderProgramManager.cpp:650-672 RegisterShaderProgram；创建点 src/SceneGraph/module/ShaderProgramManager.cpp:967 new ShaderProgram（全仓唯一）→ :976 登记失败即回滚 → :982 登记成功后才 shader_program_cache.Add(program_key, mtl)；契约断言 src/ecs/tests/TestShaderProgramOwnership.cpp:360-362（登记即发放首次借用）。",
+      "status": "met"
+    },
+    {
+      "item": "缓存命中必须真正取到该指针的借用，否则按脏条目剔除，旧地址不再能命中已失效身份",
+      "evidence": "inc/hgl/graph/module/ShaderProgramManager.h:103-110 AcquireCachedShaderProgram 先 FindHandle，再要求 TryBorrow == BorrowStatus::Ok 且 borrowed == program，三项任一失败即 shader_program_cache.Remove(key)；:114 返回借用得到的指针。",
+      "status": "met"
+    },
+    {
+      "item": "归还顺序钉死：先归还借用，剩余借用为 0 才摘缓存，最后由槽表决定是否销毁",
+      "evidence": "inc/hgl/graph/module/ShaderProgramManager.h:188-211 void Release(ShaderProgram*)：:195 ReturnBorrow、:201-202 0 != BorrowCountOf(handle) 时直接返回、:204 shader_program_cache.Remove(program_key)、:208-210 ReleaseSlot 返回 Released 才 delete payload；顺序与门槛由 src/ecs/tests/TestShaderProgramOwnership.cpp:285-288（先归还后摘缓存）、:290-292（仅剩余借用为 0 才摘缓存）、:283 钉死。",
+      "status": "met"
+    },
+    {
+      "item": "提供带 GPU 提交凭据的退役入口：无凭据必拒、受理即身份失效、本层绝不 delete",
+      "evidence": "inc/hgl/graph/module/ShaderProgramManager.h:222-224 RetireShaderProgram(ShaderProgram *mtl, const GpuSubmissionToken &token, const char *reason = nullptr) 声明；src/SceneGraph/module/ShaderProgramManager.cpp:674-727 实现：:681-687 非本管理器身份 GLogError 后返回 false、:690-695 ReturnBorrow 失败仅告警且不改状态、:699-700 仍有借用时返回 true、:705-706 shader_program_retire_ring_.RetireDetailed(handle, token, reason)、:708-713 Retired/RetiredPendingUses 直接返回（注释「这里绝不 delete」）、:717-724 仅在被拒且借用已清零时回退立即释放；契约断言 src/ecs/tests/TestShaderProgramOwnership.cpp:353-354,363-371。",
+      "status": "met"
+    },
+    {
+      "item": "退役泵只回收自己入队的载荷（PumpEnqueued），不走会吞借用载荷的 Pump",
+      "evidence": "src/SceneGraph/module/ShaderProgramManager.cpp:729-732 PumpShaderProgramRetirement 返回 shader_program_retire_ring_.PumpEnqueued(oracle)，:734-737 PendingShaderProgramRetirementCount；断言 src/ecs/tests/TestShaderProgramOwnership.cpp:372-374 要求函数体含 PumpEnqueued，:375-377 要求函数体内不出现 .Pump(。",
+      "status": "met"
+    },
+    {
+      "item": "两种延迟分开收割：环的入队项按凭据收割，槽表的借用推迟项独立收割",
+      "evidence": "src/SceneGraph/module/ShaderProgramManager.cpp:739-746 DrainDeferredShaderPrograms 走 shader_program_slots.TakePendingReleased(pending) 后逐个 delete；行为回归 src/ecs/tests/TestShaderProgramOwnership.cpp:512-515（PumpEnqueued 只销毁已入队的 A，B 仍在槽表、环等待表恒空、无孤儿计数）与 :517-522（B 仍能被子表 TakePendingReleased 到并销毁，destroyed == 2）。",
+      "status": "met"
+    },
+    {
+      "item": "停机路径 fail-closed：先丢弃环内待决载荷，再关闭身份域，被占用则告警保留不静默删",
+      "evidence": "src/SceneGraph/module/ShaderProgramManager.cpp:255-290 void ShaderProgramManager::Release()：:264 shader_program_retire_ring_.DiscardAll()、:274 TryCloseAndTakeAlive、:276-277 仅删除取到的存活载荷、:279-284 CloseResult::BlockedByUses 时 GLogWarning 报数后保留、:286 DrainDeferredShaderPrograms()、:289-290 两张缓存清理；契约断言 src/ecs/tests/TestShaderProgramOwnership.cpp:331-344（缓存各清一次、先 DiscardAll、停机链含 TryCloseAndTakeAlive 与 DrainDeferredShaderPrograms）。",
+      "status": "met"
+    },
+    {
+      "item": "program 与 compute 各占独立身份域，退役环按 GPU 语义构造（cpu_only=false）",
+      "evidence": "src/SceneGraph/module/ShaderProgramManager.cpp:241-242 两个环均以第三参 false 构造（shader_program_retire_ring_ / compute_pipeline_retire_ring_）；:246-247 compute_pipeline_slots.BindDomain、:251-252 shader_program_slots.BindDomain(ResourceDomainDesc::CpuOnly(ResourceKind::ShaderProgram))。",
+      "status": "met"
+    },
+    {
+      "item": "源码契约与行为回归全部通过（SP-6 34 项、SP-8 25 项）",
+      "evidence": "src/ecs/tests/TestShaderProgramOwnership.cpp:264-378 TestOwnerSourceContract 实测 34 处 Check(；:439-524 TestProgramRetirementBehavior 实测 25 处 Check(（8a :442-480 为 15，8b :484-523 为 10），相位标记 g_phase = 8 在 :536；对应 ctest 记录见本文件 tests 数组中 TestShaderProgramOwnership 在 build 与 build-bridge × Debug/Release 的 4 条，均 exit 0。",
+      "status": "met"
+    },
+    {
+      "item": "双构建目录 × 双配置矩阵 42 条记录全绿，无 WARN、无 SKIP，GPU 项记录真实设备",
+      "evidence": "本文件 tests 数组共 42 条：build 目录 10 个目标 × Debug/Release = 20 条（片段 build.fragment.json，verified_at 2026-12-08T11:10:16），build-bridge 目录 11 个目标 × Debug/Release = 22 条（片段 build-bridge.fragment.json，11:10:59），全部 exit_code 0 且 passed=true、skipped=false；TestDeferredRetirementGPU / TestRowRangeAllocationGPU / TestWireContractGPU 各 4 条均带 device = AMD Radeon RX 6700 XT；两段片段的 warnings 数组均为空。",
+      "status": "met"
+    },
+    {
+      "item": "本步为 additive：对外 API 与全部调用点零改动，生产每帧泵未接线如实记录",
+      "evidence": "9 处 AcquireShaderProgram 调用点未改动：src/ecs/support/debug/DebugViewPass.cpp:314、src/ecs/support/line/LineRenderPipeline.cpp:423、src/ecs/support/line/SimpleLineRenderPipeline.cpp:388、src/ecs/support/text/TextRenderPipeline.cpp:468、src/ecs/systems/render/collect/RenderCollectInternal.cpp:284、src/ecs/systems/render/collect/RenderCollect_Program.cpp:668,840,1016、src/ecs/tests/TestResourceTelemetryProductionLifetime.cpp:886；git grep PumpShaderProgramRetirement 实测只命中声明 inc/hgl/graph/module/ShaderProgramManager.h:227、定义 src/SceneGraph/module/ShaderProgramManager.cpp:729 与契约测试 src/ecs/tests/TestShaderProgramOwnership.cpp:355,372,375，无任何生产调用者，接线归 rh7-unpin-gate。",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestRowRangeAllocationGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Debug -R ^TestTemplateBindingIdentity$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestWireContractGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestModelTemplateHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestRowRangeAllocationGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build -C Release -R ^TestTemplateBindingIdentity$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestWireContractGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDebugBridgeLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDebugBridgeLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestModelTemplateHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRowRangeAllocationGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTemplateBindingIdentity$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestWireContractGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDebugBridgeLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDebugBridgeLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDeferredRetirementGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestModelTemplateHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestModelTemplateHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestRowRangeAllocationGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRowRangeAllocationGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestTemplateBindingIdentity",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTemplateBindingIdentity$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false
+    },
+    {
+      "name": "TestWireContractGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestWireContractGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/ShaderProgramManager.h",
+    "src/SceneGraph/module/ShaderProgramManager.cpp",
+    "src/ecs/tests/TestShaderProgramOwnership.cpp"
+  ],
+  "deliverables": [
+    "inc/hgl/graph/module/ShaderProgramManager.h",
+    "src/SceneGraph/module/ShaderProgramManager.cpp",
+    "src/ecs/tests/TestShaderProgramOwnership.cpp",
+    "doc/resource-handle-inventory.md",
+    "doc/resource-handle-r4-correction.md §79",
+    "scripts/ci/evidence/rh7-program-retire.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestShaderProgramOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T11:10:16",
+    "notes": "实现提交 b6e88d9f2d6ca8dd6d5f173dc73ff23ff568fc27 之后重放矩阵：build 目录 10 项目标 × Debug/Release、build-bridge 目录 11 项目标 × Debug/Release，共 42 条记录全部通过（两段各自 verified_at 为 2026-12-08T11:10:16 与 11:10:59，均晚于源文件提交时间 10:57:17）。build.command 取 build 段矩阵中实际执行并成功的单目标构建命令；build-bridge 段的同型命令为 \"cmake --build build-bridge --config Debug --target TestShaderProgramOwnership\"。TestDebugBridgeLifecycle 只在 build-bridge 注册，因此两段的目标清单不同：把它塞进 build 段会得到 No tests were found 的 FAIL 记录。"
+  },
+  "notes": "根因与选型（详见 doc/resource-handle-r4-correction.md §79）：ShaderProgram 的身份此前由 CMCore 的 AutoIdObjectManager 裸 int 计数器提供，与 hgl::graph 的 GenerationalSlotMap/ResourceRetirementRing 是两套互不相认的身份体系。选型曾考虑「保留注册表 + 外挂台账」的路线 B，但只读实测否决：ObjectManager 没有「只摘身份、不删载荷」的原语（CMCore/inc/hgl/type/ObjectManager.h:253-277 的 Release 在内部计数归零时直接 delete obj.value，:72-85 的 Clear 无条件删除），而退役环会在凭据证明后销毁同一载荷 —— 双持有必然 double free；另实测整个 ShaderProgramID 注册表 API 在头文件之外零使用者，故取路线 A：把所有权整体迁出到槽表 + 退役环。<br><br>本轮修正的既有缺陷（§79.1/§79.4）：旧 Release(ShaderProgram*) 虽然形式上是「先减计数再摘缓存」，但它减的是 ObjectManager 的内部计数，归零即 delete，完全不问外部还有几个借用；缓存条目又在删除之后才 Remove，留下「缓存有、对象已死」的脏条目，下次取用会重建第二个实例。新顺序把 ReturnBorrow → BorrowCountOf == 0 → 摘缓存 → ReleaseSlot 钉成一条不可拆的链，并由源码契约测试锁死顺序。<br><br>取证口径的两处更正（本节点自查所得，已同步进 §79）：其一，断言计数必须按函数区间统计，TestShaderProgramOwnership.cpp 全文 Check( 有 110 处（覆盖全部相位），SP-6/SP-8 的 34 / 25 只在 :264-378 与 :439-524 两段成立；其二，契约测试里的反向断言把被禁文本作为字符串字面量写在测试文件内（如 :376 的 \".Pump(\"），因此校验脚本只能断言「该字面量出现在测试文件的指定区间」，语义上的「不存在」必须在真正的目标文件（头/cpp）里计数，否则脚本自身会误报。另更正：原稿在 §79.6 写了「UINT64_MAX 永久 pin 随 rm_material 一起消失」，实测改动前的头与源文件里 UINT64_MAX 出现 0 处、也没有任何 AddPermanentPin 接口，旧路径的问题是无凭据直接删，已改为如实描述。<br><br>工具缺陷（记录以免下轮重踩）：scripts/ci/run-evidence-matrix.ps1 的 -Parallel 不可用于本任务 —— :95-110 用 Start-Process -ArgumentList 转发参数时不给多词值加引号，-Device 'AMD Radeon RX 6700 XT' 被子进程拆成多余位置参数（A positional parameter cannot be found that accepts argument 'Radeon'），故改为按目录各起一个包装脚本串行执行。<br><br>WARN 口径：门禁 scripts/ci/check-resource-task-evidence.ps1:20,:721-727 只对 inc/hgl/(core|vk|ecs|math)/ 下的公共头改动自动记 WARN，本节点改的是 inc/hgl/graph/module/ShaderProgramManager.h，不在该前缀集合内，因此两段片段的 warnings 都是空数组；但改动仍是跨模块公共头（RenderItem 系与 ecs 支持层都 include 它），故完整跑了双目录双配置矩阵，并把 TestComputePipelineOwnership 一并纳入（该测试行为无关，但构造函数行号位移会影响其源码契约断言）。<br><br>刻意未做（后续节点）：每帧泵接线与开闸归 rh7-unpin-gate；对外返回裸指针（RenderItem::GetShaderProgram()，inc/hgl/ecs/core/render/RenderItem.h:52）改为句柄属 §45 的前置复核范围；inc/hgl/vk/VKShaderProgram.h:8 的 #include<unordered_set> 与 :76 的 std::unordered_set 别名是既有 STL 违规，本节点未触碰，单列待办；并发模型未改 —— ShaderProgramManager 的头与 cpp 全文无锁（改动前后都没有 MutexLock/hgl::Mutex），仍依赖图模块的单线程调用约定。"
+}

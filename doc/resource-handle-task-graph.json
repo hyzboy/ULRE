@@ -862,6 +862,7 @@
     {
       "id": "rh7-program-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-shader-program",

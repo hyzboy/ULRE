@@ -5343,3 +5343,185 @@ build-bridge」——这是按目录拆段的必然产物，`build-bridge` 段 W
   因其 `build` 目录 exe 陈旧且不在 ctest 集合内而长期未被发现，应单列后续节点处置。
 - 剩余 rh7 节点：`rh7-program-retire`、`rh7-pass-retire`、`rh7-font-retire`、`rh7-sampler-retire`、`rh7-target-retire`、
   `rh7-unpin-gate`。本节点只承诺「自定义数据行有主、退休带凭据、运行期可回收」。
+## 79 rh7-program-retire：材质程序身份迁出 AutoIdObjectManager，补带提交凭据的有界退役
+
+### 79.1 缺口
+
+`ShaderProgram`（材质程序）是 rh4 就登记在册、却始终由 CMCore 通用引用计数表托管的一类资源。旧实现把
+**身份**与**所有权**一起交给 `AutoIdObjectManager`：
+
+- `inc\hgl\graph\module\ShaderProgramManager.h`（`b6e88d9f2^`）`:36` `using ShaderProgramID = int;`
+- `:62` `AutoIdObjectManager<ShaderProgramID, ShaderProgram> rm_material;  ///<材质合集`
+- `:113` `ShaderProgramID Add(ShaderProgram *mtl) { return rm_material.Add(mtl); }`
+- `:122` `ShaderProgram *GetShaderProgram(const ShaderProgramID &id) { return rm_material.Get(id); }`
+
+四条缺陷，全部属于「平时跑得通、出事无法诊断」：
+
+1. **id 只增不复用，且没有世代位**。`CMCore\inc\hgl\type\ObjectManager.h:343` `K id_count = 0;` 配 `:377`
+   `return id_count++;`：程序反复创建/销毁时 id 单调上涨，`ShaderProgramID` 又是 `int`，溢出无诊断。句柄不可证伪——
+   拿旧 id 查询，槽早被别的程序占了也照样返回一个「看起来有效」的指针。
+2. **身份反查靠裸指针相等，而且反查会把对象「复活」**。`:184-212` `GetKeyByValue` 逐项比较 `obj.value == value`，
+   不校验该项是否已释放；`add_ref = true` 时还给命中项加引用计数。于是「新 program 恰好复用了已释放对象的地址」
+   会被判成「旧对象仍在册」，顺带把它的计数抬起来。旧 `Release(ShaderProgram *)`（`.h:134-149`）每次归还都要反查：
+   `:139` `ShaderProgramID id = -1;`、`:141` `rm_material.GetKeyByValue(mtl, &id, nullptr, false)`、
+   `:147` `rm_material.Release(id, true)`。
+3. **同键两份 program 是设计出来的**。`AutoIdObjectManager::Add`（`:356-378`）先 `:366`
+   `GetKeyByValue(value, &key, &count, true)` 去重——同一指针第二次 `Add` 不报错，直接复用旧 id 并加引用。
+   旧头 `:130-131` 的注释记下过相邻的另一条陷阱：「先摘缓存再减计数会让仍持有引用的消费者在下一次取用时重建出
+   第二个实例，同键出现两份 program」；`:144-145` 又必须「键在销毁前取出」，否则 delete 之后指针已不可反查。
+4. **停机路径无条件 delete：没有准入关闭、没有借用保护、没有凭据**。旧 cpp `:249-253`
+   `void ShaderProgramManager::Release()` 开头就是 `if (rm_material.GetCount() > 0) rm_material.Clear();`，
+   而 `ObjectManager.h:72-85` 的 `Clear()` 对每一项无条件 `delete obj.value`。正被在飞帧使用的程序也会在停机瞬间被 delete。
+
+§45 把 program 所有权列为「已登记、未闭环」；§76/§77/§78 分别补齐 compute 管线、材质行、自定义行。本节点补 program 自己。
+
+### 79.2 路线裁定：route A（迁出身份），不是 route B（在旧表上叠加退役环）
+
+route B 的表面吸引力是「不动 `Add`/`GetShaderProgram` 的调用方」。逐条读过 CMCore 后判定不可行——
+`AutoIdObjectManager` **没有「只摘身份、不删载荷」的原语**，而退役环的前提恰恰是载荷所有权归环：
+
+| 需要的能力 | CMCore 现状 | 后果 |
+|---|---|---|
+| 停机时把在册载荷**移交**给调用者 | `:72-85` `Clear()` 无条件 `delete obj.value` | 与环已接管的所有权二次 delete ⇒ double free |
+| 反查身份时**不改动**对象状态 | `:184-212` `GetKeyByValue(..., add_ref)` 命中即加引用 | 反查把已退役项「复活」，计数永不归零 |
+| 反查结果可证伪 | 同上：只比裸指针，无世代/存活校验 | 复用地址命中墓碑，退役后仍可被查到 |
+| 「表不拥有载荷」的语义 | `:405` `class SharedObjectManager` + `:420` `Clear() { items.clear(); }` | 唯一非拥有表，语义与「管理器是唯一所有者」直接冲突 |
+
+CMCore 是稳定基座，本节点不改它。另一条事实让 route A 的成本趋近于零：
+`git grep -n "ShaderProgramID" b6e88d9f2^` 全仓 5 处命中**全部落在该头文件内**，没有任何外部用户 ⇒
+不需要兼容层、不需要保留旧别名，直接换身份表。
+
+### 79.3 实现（3 文件 +428/−39，单轨，无双路径回退）
+
+提交 `b6e88d9f2d6ca8dd6d5f173dc73ff23ff568fc27`。照 §76 的 compute 管线前例：
+`GenerationalSlotMap` 发身份、`ResourceRetirementRing` 管有界退役、`DeferredRetirementQueue` 收 GPU 凭据。
+
+| 文件 | 改动 |
+|---|---|
+| `inc\hgl\graph\module\ShaderProgramManager.h` | 删 `#include<hgl/type/ObjectManager.h>` 与 `using ShaderProgramID = int;`；`rm_material` → `:66-68` `ShaderProgramSlotMap shader_program_slots` + `:72` `DeferredRetirementQueue shader_program_retirement_` + `:73` `ResourceRetirementRing<ShaderProgramTag, ShaderProgram> shader_program_retire_ring_`；`:94-115` `AcquireCachedShaderProgram` 命中路径必须 `:103` `FindHandle` + `:106-108` 三项同时成立（`handle.IsValid()`、`TryBorrow(...) == BorrowStatus::Ok`、`borrowed == program`，源码写成取反后的 `if` 早退），否则按脏条目 `:110` `shader_program_cache.Remove(key)`；旧 `:113` `Add()` → 新 `:137` `ShaderProgramHandle RegisterShaderProgram(ShaderProgram *)`；`:147` `HandleOfShaderProgram`、`:153` `IsShaderProgramAlive`、`:164-175` `GetShaderProgram(const ShaderProgramHandle)`（`:171` 每次重新取借用）；`:179-211` 归还型 `Release(ShaderProgram *)`；`:222/:227/:230/:233` 退役/泵/挂起计数/排空四个声明；`:236` `Destroy` 委托 `Release`；`:240` `void Release() override` |
+| `src\SceneGraph\module\ShaderProgramManager.cpp` | `:241-242` 两个环都以 `cpu_only = false` 构造；`:246-247` compute、`:251-252` program 各绑一个 `ResourceDomainDesc::CpuOnly(...)` 独立注册域；`:255-341` 停机顺序重写；`:650-672` `RegisterShaderProgram`、`:674-727` `RetireShaderProgram`、`:729-732` `PumpShaderProgramRetirement`、`:734-737` `PendingShaderProgramRetirementCount`、`:739-746` `DrainDeferredShaderPrograms`；`:976` 创建点 `if (!RegisterShaderProgram(mtl).IsValid())` 失败即回滚，`:982` 成功后才写缓存 |
+| `src\ecs\tests\TestShaderProgramOwnership.cpp` | `:40` `using namespace hgl::graph;`（退役类型都在该命名空间）；`:264-378` `TestOwnerSourceContract` 34 项源码契约（SP-6）；`:419-437` 夹具 `FakeProgramRing`/`ProgramRetireStubOracle`/`MakeProgramRetireToken`；`:439-524` `TestProgramRetirementBehavior` 25 项行为回归（SP-8：8a 15 项 + 8b 10 项）；`:536` `g_phase = 8;` 接入 `main()` |
+
+对外 API 与调用方**一处未动**。`git grep -n "AcquireShaderProgram"` 的调用点逐一复核后仍是
+`src\ecs\support\debug\DebugViewPass.cpp:314`、`src\ecs\support\line\LineRenderPipeline.cpp:423`、
+`src\ecs\support\line\SimpleLineRenderPipeline.cpp:388`、`src\ecs\support\text\TextRenderPipeline.cpp:468`、
+`src\ecs\systems\render\collect\RenderCollectInternal.cpp:284`、
+`src\ecs\systems\render\collect\RenderCollect_Program.cpp:668/840/1016`，
+以及测试侧 `src\ecs\tests\TestResourceTelemetryProductionLifetime.cpp:886` 与本节点测试。
+（早前记录的 `WorldRenderData.cpp` 与 `RenderCollect_Internal.cpp` 两个名字有误：前者不调用该 API，
+后者真名是 `RenderCollectInternal.cpp`；`SimpleLineRenderPipeline.cpp:388` 当时被漏记。）
+
+### 79.4 五个强制点
+
+1. **环以 `cpu_only = false` 构造 ⇒ 退役必须有提交凭据**，即便身份域声明成 `CpuOnly`。
+   cpp `:241` 与 compute 侧 `:242` 同样传 `false`；`ResourceRetirementRing.h:402-409` 的 `RetireCpuOnly` 只有在
+   `cpu_only && DomainProvesNoGpuUses()` 时才受理，否则回 `retire_rejected`/`rejected_token`
+   （⇒ `RetireResult::RejectedNoToken`）；`:132-135` `DomainProvesNoGpuUses()` 查绑定域策略、fail-closed。
+   program 会被写进 command buffer 的管线状态，「它是 CPU 侧对象」不构成免凭据理由。
+2. **唯一销毁者是环的 `PayloadLedger`**；`DestroyPayload`（`ResourceRetirementRing.h:117-120`）从不 `delete`。
+   `RetireShaderProgram` 里 `:708-713` 对 `Retired`/`RetiredPendingUses` 直接 `return true`（注释写明「这里绝不 delete」），
+   只有 `:717-724` 环拒绝**且**剩余借用为零那一支才 `ReleaseSlot` + `delete`，并返回 false 让调用方知道走了回退。
+3. **归还路径的顺序钉死：先 `ReturnBorrow`，剩余借用为 0 才摘缓存 + `ReleaseSlot`**（`.h:195` → `:201` → `:204` → `:208-210`）。
+   旧代码也是「减到 0 才摘缓存」（旧 `.h:147-148`），但它减的是 `ObjectManager.h:253-277` 的内部计数，归零即
+   `delete obj.value`，既不看载荷是否仍被外部借用、也不经退役环。新顺序多了一层前置：`ReturnBorrow` 之后必须先查
+   `BorrowCountOf` 才允许动缓存。SP-6 用两段 `strstr` 的先后（`:285-288`）把这个顺序变成会失败的断言，而不只是注释。
+4. **两种「延迟」必须分开收割**。环内入队的载荷由 `PumpShaderProgramRetirement` → `PumpEnqueued(oracle)`（`:731`）处理；
+   `ReleaseSlot` 返回 `DeferredUses` 而落进 slot map `pending_released` 的载荷，只由 `DrainDeferredShaderPrograms`
+   → `TakePendingReleased` + delete（`:739-746`）收割。SP-8 8b 用「A 走环入队 + B 走 DeferredUses」两载荷证明
+   泵不会吞掉对方（`:512-515`），两条路径各自收尾（`:517-522`）。
+5. **停机 fail-closed：关闭不了就宁可泄漏也不 delete**。`:264` `DiscardAll()` → `:274` `TryCloseAndTakeAlive` →
+   `:276-277` 逐个 delete 已移交的载荷 → `:279-284` `CloseResult::BlockedByUses` 时 `GLogWarning` 并**保留**（不 UAF）→
+   `:286` `DrainDeferredShaderPrograms()` → `:289-290` 清两张缓存；之后才是 compute `:292-316`、
+   `ShaderModule` `:318-324`、`shared_pipeline_layout_` `:329-341`——销毁方向与旧实现一致，没有引入新的拆除顺序风险。
+
+### 79.5 验证
+
+`ctest -R ^TestShaderProgramOwnership$` 在 `build`/`build-bridge` × Debug/Release 四种组合下各跑一次，全部 `Passed`
+（Release 下 `LogVerbose`/`LogDebug` 为空操作，不影响任何断言）。
+
+**SP-6 源码契约（34 项，`:264-378`）**——把口径钉在源码文本上，防止后人改回旧写法：
+
+| 契约 | 断言 | 行号 |
+|---|---|---|
+| 归还一次借用 | `Release(ShaderProgram *)` 体内含 `shader_program_slots.ReturnBorrow(handle)` | `:277-279` |
+| 归零后摘缓存 | 同体内含 `shader_program_cache.Remove(program_key)` | `:281-283` |
+| 顺序钉死 | 两段 `strstr` 先后：`release_at < remove_at` | `:285-288` |
+| 仍有借用不摘不删 | 体内含 `0 != shader_program_slots.BorrowCountOf(handle)` | `:290-292` |
+| 按指针取身份 | 体内含 `shader_program_slots.FindHandle(mtl)`（不在表内即返回） | `:295-297` |
+| 摘缓存只有两处 | 头文件 `shader_program_cache.Remove(` == 2（脏条目清理 + 归零销毁） | `:299-300` |
+| 单一终态实现 | `Destroy(ShaderProgram *)` 体内是 `Release(mtl)` | `:302-303` |
+| 命中必须真取到借用 | `AcquireCachedShaderProgram` 体内 `TryBorrow(handle, borrowed) != BorrowStatus::Ok` | `:306-308` |
+| 三条查表路径都经取引用 | cpp `AcquireCachedShaderProgram(` == 3；cpp `shader_program_cache.Find(` == 0 | `:309-312` |
+| 唯一入表点 | 头 `shader_program_slots.Acquire(` == 0；cpp == 1 | `:315-318` |
+| 唯一缓存写入点 | cpp `shader_program_cache.Add(` == 1 | `:319-320` |
+| 键类型不得是裸指针 | 无 `UnorderedMap<ShaderProgram *`、无 `UnorderedMap<void *`；变体缓存存 `UnorderedMap<uint64, mtl::ShaderProgramKey>` | `:323-328` |
+| 停机清空两张缓存 | cpp `shader_program_cache.Clear()` == 1、`variant_program_cache.Clear()` == 1 | `:331-334` |
+| 旧表彻底退场 | cpp `rm_material` == 0 | `:335-336` |
+| 停机先丢弃环内载荷 | cpp `shader_program_retire_ring_.DiscardAll()` == 1 | `:337-338` |
+| 停机关闭身份并取回实例 | `Release()` → `shader_program_cache.Clear()` 段含 `TryCloseAndTakeAlive` | `:339-341` |
+| 停机不遗漏推迟载荷 | 同段含 `DrainDeferredShaderPrograms()` | `:342-344` |
+| 身份表与环成员声明 | 头含 `using ShaderProgramSlotMap = GenerationalSlotMap<ShaderProgramTag, ShaderProgram>`、`ResourceRetirementRing<...> shader_program_retire_ring_;` | `:347-350` |
+| 退役三入口公开 | 头含 `bool RetireShaderProgram(ShaderProgram *mtl,`、`int PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle);`、`void DrainDeferredShaderPrograms();` | `:353-358` |
+| 注册即取借用 | `RegisterShaderProgram` 体内 `TryBorrow` | `:360-362` |
+| 退役先看剩余借用 | `RetireShaderProgram` 体内 `BorrowCountOf` | `:363-365` |
+| 退役走带明细入口 | 体内 `RetireDetailed` | `:366-368` |
+| 承认「已退役但仍有使用」 | 体内 `RetiredPendingUses` | `:369-371` |
+| 泵只用带凭据入口 | 体内 `PumpEnqueued` | `:372-374` |
+| 不得退化为无凭据泵 | 负面断言：全文不含 `.Pump(` | `:375-377` |
+
+**SP-8 行为回归（25 项，`:439-524`）**——8a 用 `FakeProgramRing`（`:419`）验环契约，8b 用真 slot map + 真环验两条延迟路径：
+
+| 断言 | 行号 |
+|---|---|
+| 环必须以 `cpu_only = false` 构造 | `:447` |
+| 载荷登记后无凭据退役被拒：`h.IsValid()`、无效 token ⇒ `RejectedNoToken` | `:452-456` |
+| 被拒后状态一字未改、无任何退役记录 | `:457-458` |
+| 带凭据受理，槽位随即不存活、借用不可再取 | `:460-465` |
+| 受理即入队，绝不在受理点销毁载荷 | `:466` |
+| oracle 回 Unknown / Pending / 空 oracle 都保留载荷 | `:468-474` |
+| oracle 回 Complete 时销毁恰好发生一次 | `:476-479` |
+| A 走环入队（`RetireDetailed`）、B 走 `ReleaseResult::DeferredUses` | `:493-506` |
+| `PendingReleaseCount() == 1`，泵只释放 A、B 未被吞、`WaitingBorrowCount() == 0`、`stats.orphan_kept == 0` | `:508-515` |
+| B 由 `TakePendingReleased` 独立收割 | `:517-522` |
+
+**矩阵取证**：`scripts\ci\run-evidence-matrix.ps1` 按目录分两段执行，`-Commit` 为实现提交 `b6e88d9f2`，
+3 个声明源全部通过预检（HEAD 祖先、逐源有改动、无未提交漂移）：
+
+| 目录 | 配置 | 目标构建 | 主目标重放 | 测试记录 | FAIL | WARN | SKIP |
+|---|---|---|---|---|---|---|---|
+| `build` | Debug / Release | exit 0（16s）/ exit 0（17s） | exit 0 | 10 + 10 = 20 | 0 | 0 | 0 |
+| `build-bridge` | Debug / Release | exit 0（18s）/ exit 0（18s） | exit 0 | 11 + 11 = 22 | 0 | 0 | 0 |
+
+合计 42 条测试记录，全部 `exit_code = 0`、`passed = true`、无 skip；GPU 项记录实际设备 `AMD Radeon RX 6700 XT`。
+测试集：`TestShaderProgramOwnership`（本节点新契约与新回归所在）、`TestComputePipelineOwnership`（同一管理器内的
+compute 退役面——本节点改了两个环的构造与停机顺序，必须一起绿）、`TestModelTemplateHandleLifecycle`、
+`TestTemplateBindingIdentity`（program 的两条主要消费方）、`TestRetirementCredentialClock`（凭据时钟）、
+`TestDeferredRetirementGPU`、`TestRowRangeAllocationGPU`、`TestGlobalSSBORowRange`、`TestGeometryRetirement`、
+`TestWireContractGPU`；`build-bridge` 另加 `TestDebugBridgeLifecycle`（该工程只在 `build-bridge` 注册，故两目录条目数不同）。
+改动落在 `inc\hgl\graph\`，不触发「改动 `inc\hgl\(core|vk|ecs|math)\` 公共头必须有 build-bridge 证据」那条自动 WARN，
+但管理器被 bridge 侧工程链接，故仍主动跑齐 `build-bridge`。矩阵按目录拆两段而非 `-Parallel` 一次跑完：
+`run-evidence-matrix.ps1:95-110` 用 `Start-Process -ArgumentList` 拼命令行，从不给多词参数加引号，
+`-Device 'AMD Radeon RX 6700 XT'` 会被拆成多个位置参数，子进程直接以
+`A positional parameter cannot be found that accepts argument 'Radeon'` 退出。
+
+**全量构建不作为放行依据**（口径同 §78.5）。仓库既有破损与本节点无关：约 168 MB 的 `ULRE.ECS.Render.lib` 触发
+`LNK1235`（COFF 符号表损坏）连带 `build\example\**` 链接失败、`TestMonoBitmapFontSource.cpp:49,87` C2665
+（祖先提交 `5b2510896` 引入）、`LoadModel.cpp` C2882/C2530、`WasmCScriptHost_codegen` MSB8066、
+vcpkg `sndfile.lib` LNK1181 与 `z-applocal` exit 32。`src\ecs` 全部测试工程链接正常。
+
+### 79.6 范围收敛与未闭环
+
+**本节点不是特性启用，也不是生产接线**。`git grep` 证明 `RegisterShaderProgram` / `RetireShaderProgram` /
+`PumpShaderProgramRetirement` / `PendingShaderProgramRetirementCount` / `DrainDeferredShaderPrograms` 在
+`ShaderProgramManager.{h,cpp}` 之外**没有生产调用者**（compute 侧同一批 API 亦然）：本节点交付的是
+「身份可证伪 + 退役带凭据 + 停机 fail-closed」的基础设施与其回归。**每帧泵刻意未接线**——§77 已在 `WorldRenderData`
+里有一条泵，再加第二条只会让两个收割点互相掩盖。生产退役点属于后续渲染生命周期节点。
+
+- 对外仍是裸指针：`RenderItem::GetShaderProgram()`（`inc\hgl\ecs\core\render\RenderItem.h:52`，重写自
+  `PrimitiveRenderItem.h:71`、`ModelTemplateRenderItem.h:57-61`）。改成句柄属于 §45 的前置复核范围，不在本节点。
+- `inc\hgl\vk\VKShaderProgram.h:8` `#include<unordered_set>`、`:76` `MaterialSet = std::unordered_set<ShaderProgram *>`
+  是既有 STL 违规（规范要求 `hgl::OrderedSet`），本节点未触碰，单列待办。
+- 本节点没有「摘 pin」动作：实测旧头与旧源文件里 `UINT64_MAX` 出现 0 处，也没有任何 `AddPermanentPin` 之类接口（`git show b6e88d9f2^` 两份文件均为 0），旧路径的问题是无凭据直接删。挂起量改由 `PendingShaderProgramRetirementCount()`（`.h:230`）暴露，生产接线与开闸仍归 `rh7-unpin-gate`。
+- 并发模型未改：`ShaderProgramManager` 头与 cpp 全文**无锁**（改动前后都没有 `MutexLock`/`hgl::Mutex`），
+  仍依赖图模块的单线程调用约定。跨线程退役需要先定 owner，属后续节点。
+- 剩余 rh7 节点：`rh7-pass-retire`、`rh7-font-retire`、`rh7-sampler-retire`、`rh7-target-retire`、`rh7-unpin-gate`。
