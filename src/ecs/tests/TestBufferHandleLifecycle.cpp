@@ -2735,7 +2735,7 @@ namespace
         Check(CountOccurrences(src, "token = graph::GpuSubmissionToken{};") == 1,
               "BO-33 收敛成功必须恰好一处作废凭据（拒绝路径不得作废）");
 
-        // 33d：生产侧统一登记函数——写表 7 条、读表 4 条 + HZB 读 1 条，全部经 helper。
+        // 33d：生产侧统一登记函数——写表 11 条（7 输出 + 4 meshlet）、读表 4 条 + HZB 读 1 条，全部经 helper。
         Check(CountOccurrences(cull, "void GPUCullSystem::RecordCullDispatchUses(graph::VulkanCmdBuffer *cmd)") == 1,
               "BO-33 cull 必须有唯一的统一登记函数定义");
         Check(CountOccurrences(cull, "RecordCullDispatchUses(cmd);") == 2,
@@ -2744,10 +2744,10 @@ namespace
                               "bool GPUCullSystem::RecordInlineMainCull(",
                               "if (!cmd || !buffer_manager_)"),
               "BO-33 统一登记函数必须先过 cmd / buffer_manager 门");
-        Check(CountOccurrences(cull, "RecordComputeUse(cmd,buffer_manager_,") == 13,
-              "BO-33 cull 全部用途必须经 RecordComputeUse 句柄入口（13 条）");
-        Check(CountOccurrences(cull, "graph::ResourceUsage::Write);") == 8,
-              "BO-33 写用途必须是 7 条输出表 + 1 条 HZB");
+        Check(CountOccurrences(cull, "RecordComputeUse(cmd,buffer_manager_,") == 17,
+              "BO-33 cull 全部用途必须经 RecordComputeUse 句柄入口（17 条）");
+        Check(CountOccurrences(cull, "graph::ResourceUsage::Write);") == 12,
+              "BO-33 写用途必须是 7 条输出表 + 4 条 meshlet + 1 条 HZB");
         Check(CountOccurrences(cull, "hzb_depth_handle_,graph::ResourceUsage::Write);") == 1,
               "BO-33 HZB 压缩站点必须登记写用途");
         Check(CountOccurrences(cull, "hzb_depth_handle_,graph::ResourceUsage::Read);") == 1,

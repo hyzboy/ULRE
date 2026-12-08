@@ -7,6 +7,7 @@
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VK.h>
+#include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/core/ResourceHandle.h>
 
 #include <cstdint>
@@ -18,6 +19,7 @@ namespace hgl::graph
     class DeviceBuffer;
     class DeviceQueue;
     class ComputePipeline;
+    class VulkanCmdBuffer;
 }//namespace hgl::graph
 
 /**
@@ -271,7 +273,8 @@ namespace hgl::ecs
             BufferHandle diag_handle;
             BufferHandle l2w_handle;
             BufferHandle params_handle;
-            VkCommandBuffer cmd = VK_NULL_HANDLE;
+            graph::VulkanCmdBuffer *cmd = nullptr;   ///< owning：探针自建引擎 compute CB（§83.4）
+            graph::GpuSubmissionToken token;         ///< 本次提交凭据（等待失败保留路径据此收敛）
             uint32_t slot = 0;
             bool chain = false;
         };

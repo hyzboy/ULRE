@@ -7,6 +7,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKSubmissionToken.h>
+#include <hgl/vk/VKSubmitResult.h>
 
 #include <cstdint>
 
@@ -174,12 +175,19 @@ namespace hgl::ecs
 
         /// 只**录制**派发（不 Begin/Submit/等待），用于与 NF/闭包/cut 同命令缓冲单次提交。
         /// Begin/End 与屏障由调用方负责，提交必须通过 StreamSubmit。
-        bool StreamRecord(uint32_t slot, VkCommandBuffer cmd);
+        /// §83.4：cmd 为引擎 compute 命令缓冲；本槽候选表 Read / 发射表 Write /
+        /// 计数表 Write 一并登记进其用途集，提交后保活到完成证据到达。
+        bool StreamRecord(uint32_t slot, graph::VulkanCmdBuffer *cmd);
 
         /// Submit exactly the command buffer recorded for this slot, binding real queue evidence.
-        bool StreamSubmit(uint32_t slot, graph::DeviceQueue &queue, VkCommandBuffer cmd,
-                          const graph::SemaphoreSubmit *waits, uint32_t wait_count,
-                          const graph::SemaphoreSubmit *signals, uint32_t signal_count);
+        /// §83.4：走 wrapper SubmitDetailed 绑定用途集并取 token，返回四态 SubmitResult。
+        /// Submitted 才推进到 Submitted 态；Failed/Unknown（可能已下发）冻结槽（Submitted
+        /// 态但 token 无效，Cancel/Prepare/Retire 全拒），绝不按未提交回滚；NotSubmitted
+        /// 保持 Recording 供调用方安全 Cancel。
+        graph::SubmitResult StreamSubmit(uint32_t slot, graph::DeviceQueue &queue,
+                                         graph::VulkanCmdBuffer *cmd,
+                                         const graph::SemaphoreSubmit *waits, uint32_t wait_count,
+                                         const graph::SemaphoreSubmit *signals, uint32_t signal_count);
 
         /// Cancel an unsubmitted recording by resetting its command buffer.
         bool StreamCancel(uint32_t slot);
@@ -230,7 +238,9 @@ namespace hgl::ecs
             BufferHandle candidate_handle;
             BufferHandle emitted_handle;
             BufferHandle count_handle;
-            VkCommandBuffer cmd = VK_NULL_HANDLE;
+            // §83.4：引擎 compute 命令缓冲（自带用途集）。等待失败时由本结构持有所有权，
+            // 直到 RunWaitPending 证明完成并 reset 后才释放，绝不在飞销毁。
+            graph::VulkanCmdBuffer *cmd = nullptr;
         };
 
         /// 一个帧槽的常驻缓冲（宿主指针，本类持有所有权；分配量只增不减）
@@ -251,7 +261,11 @@ namespace hgl::ecs
             uint32_t geom_base_capacity = 0;
             bool prepared = false;
             State state = State::Idle;
-            VkCommandBuffer recorded_cmd = VK_NULL_HANDLE;
+            // §83.4：本槽当前录制到的引擎 compute 命令缓冲（非 owning，外部 CB 也走这里）。
+            graph::VulkanCmdBuffer *recorded_cmd = nullptr;
+            // StreamRun 自建 CB 的所有权落点：等待失败保留路径与成功后都由槽持有，
+            // ReleaseSlot / StreamWaitOwned 负责释放；外部（example）CB 此字段恒空。
+            graph::VulkanCmdBuffer *owned_cmd = nullptr;
             /// C4-A：提交瞬间生成的不可变凭据；退役只认它，不再重新采样队列状态。
             graph::GpuSubmissionToken token;
             graph::DeviceQueue *owned_queue = nullptr;

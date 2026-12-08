@@ -1,6 +1,7 @@
 #include<hgl/ecs/support/cull/ClusterCutProbe.h>
 
 #include<hgl/ecs/support/cull/ClusterWorkItemGen.h>
+#include<hgl/ecs/support/cull/CullComputeUse.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/graph/module/ShaderProgramManager.h>
@@ -84,11 +85,20 @@ bool ClusterCutProbe::WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns)
             GLogError(u8"[ClusterCutProbe] 生成链的原始帧槽无法退役");
             return false;
         }
+        // StreamTryRetire 已 reset 并确认用途集（含探针登记的用途）；自建 CB 在此安全销毁。
+        delete pending_.cmd;
+        pending_.cmd = nullptr;
     }
-    else if (vkResetCommandBuffer(pending_.cmd, 0) != VK_SUCCESS)
+    else if (pending_.cmd)
     {
-        GLogError(u8"[ClusterCutProbe] 已完成的探针命令缓冲重置失败");
-        return false;
+        if (vkResetCommandBuffer(static_cast<VkCommandBuffer>(*pending_.cmd), 0) != VK_SUCCESS)
+        {
+            GLogError(u8"[ClusterCutProbe] 已完成的探针命令缓冲重置失败");
+            return false;
+        }
+        pending_.cmd->ConfirmUseReset("probe-wait-pending");
+        delete pending_.cmd;
+        pending_.cmd = nullptr;
     }
 
     hgl::AutoDelete<graph::DeviceQueue> queue(pending_.queue);
@@ -604,18 +614,17 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
 
     bool submitted = false;
     {
-        const VkCommandBuffer cb = device->CreateCommandBuffer("ClusterCutProbe.Cmd");
-        if (cb == VK_NULL_HANDLE)
+        // §83.4：探针自建引擎 compute 命令缓冲（AutoDelete 持有；保留路径 Finish 交 pending_）。
+        hgl::AutoDelete<graph::VulkanCmdBuffer> cb_holder(device->CreateComputeCommandBuffer("ClusterCutProbe.Cmd"));
+        graph::VulkanCmdBuffer *cb = cb_holder;
+        if (!cb)
         {
             delete queue;
             cleanup();
             return fail("命令缓冲分配失败");
         }
 
-        VkCommandBufferBeginInfo begin_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-
-        if (vkBeginCommandBuffer(cb, &begin_info) != VK_SUCCESS)
+        if (!cb->Begin())
         {
             delete queue;
             cleanup();
@@ -623,27 +632,12 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         }
 
         // 相机模式：NF → 闭包 → cut，三趟同一个命令缓冲，中间用全局 compute 屏障隔开（§4.2f）
-        // 引擎经 dev_attr 取 synchronization2 入口点（与 VulkanCmdBuffer::MemoryBarrier2 同源）
-        auto *dev_attr = device->GetDevAttr();
-        auto compute_barrier = [dev_attr](VkCommandBuffer cmd)
+        auto compute_barrier = [cb]()
         {
-            const VkMemoryBarrier2 mem_barrier
-            {
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                .pNext = nullptr,
-                .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
-                .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
-            };
-            const VkDependencyInfo dep_info
-            {
-                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                .pNext = nullptr,
-                .memoryBarrierCount = 1,
-                .pMemoryBarriers = &mem_barrier,
-            };
-            dev_attr->cmd_pipeline_barrier2(cmd, &dep_info);
+            cb->MemoryBarrier2(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                               VK_ACCESS_2_SHADER_WRITE_BIT,
+                               VK_ACCESS_2_SHADER_READ_BIT);
         };
 
         // 网格 x 维取批内最大 group / cluster 数；各项靠自己的 group_count/cluster_count 收敛
@@ -653,37 +647,50 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         {
             if (!chain->gen->StreamRecord(chain->slot, cb))
             {
-                vkEndCommandBuffer(cb);
+                cb->End();
                 delete queue;
                 cleanup();
                 return fail("生成核派发录制失败");
             }
-            compute_barrier(cb);
+            compute_barrier();
         }
+
+        // §83.4：登记探针私有缓冲用途集（写独占按整次提交计；nf 写后读统一记 Write；
+        // 链式 work item 表归生成核登记，此处 h_work_item 无效自动跳过；池模式 meta/group 同理）。
+        RecordComputeUse(cb, buffer_manager_, h_selected, graph::ResourceUsage::Write);
+        RecordComputeUse(cb, buffer_manager_, h_header, graph::ResourceUsage::Write);
+        RecordComputeUse(cb, buffer_manager_, h_nf, graph::ResourceUsage::Write);
+        RecordComputeUse(cb, buffer_manager_, h_diag, graph::ResourceUsage::Write);
+        RecordComputeUse(cb, buffer_manager_, h_params, graph::ResourceUsage::Read);
+        RecordComputeUse(cb, buffer_manager_, h_l2w, graph::ResourceUsage::Read);
+        RecordComputeUse(cb, buffer_manager_, h_meta, graph::ResourceUsage::Read);
+        RecordComputeUse(cb, buffer_manager_, h_group, graph::ResourceUsage::Read);
+        if (!chain_mode)
+            RecordComputeUse(cb, buffer_manager_, h_work_item, graph::ResourceUsage::Read);
 
         if (camera_mode)
         {
-            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_nf_));
-            vkCmdPushConstants(cb, pipeline_nf_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
-                               0, kProbePushBytes, &addr_params);
-            vkCmdDispatch(cb, (max_group + kProbeLocalSize - 1) / kProbeLocalSize, dispatch_rows, 1);
+            cb->BindPipeline(pipeline_nf_);
+            vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_nf_->GetPipelineLayout(),
+                               VK_SHADER_STAGE_COMPUTE_BIT, 0, kProbePushBytes, &addr_params);
+            cb->Dispatch((max_group + kProbeLocalSize - 1) / kProbeLocalSize, dispatch_rows, 1);
 
-            compute_barrier(cb);
+            compute_barrier();
 
-            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_closure_));
-            vkCmdPushConstants(cb, pipeline_closure_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
-                               0, kProbePushBytes, &addr_params);
-            vkCmdDispatch(cb, dispatch_rows, 1, 1);
+            cb->BindPipeline(pipeline_closure_);
+            vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_closure_->GetPipelineLayout(),
+                               VK_SHADER_STAGE_COMPUTE_BIT, 0, kProbePushBytes, &addr_params);
+            cb->Dispatch(dispatch_rows, 1, 1);
 
-            compute_barrier(cb);
+            compute_barrier();
         }
 
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkPipeline>(*pipeline_));
-        vkCmdPushConstants(cb, pipeline_->GetPipelineLayout(), VK_SHADER_STAGE_COMPUTE_BIT,
-                           0, kProbePushBytes, &addr_params);
-        vkCmdDispatch(cb, (max_cluster + kProbeLocalSize - 1) / kProbeLocalSize, dispatch_rows, 1);
+        cb->BindPipeline(pipeline_);
+        vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_->GetPipelineLayout(),
+                           VK_SHADER_STAGE_COMPUTE_BIT, 0, kProbePushBytes, &addr_params);
+        cb->Dispatch((max_cluster + kProbeLocalSize - 1) / kProbeLocalSize, dispatch_rows, 1);
 
-        if (vkEndCommandBuffer(cb) != VK_SUCCESS)
+        if (!cb->End())
         {
             if (chain_mode)
                 chain->gen->StreamCancel(chain->slot);
@@ -692,14 +699,22 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             return fail("vkEndCommandBuffer 失败");
         }
 
-        const VkCommandBuffer cbs[1] = {cb};
-        submitted = chain_mode
+        // §83.4：两条路径都走 wrapper 提交并取四态结果。链式由生成核帧槽持 token；
+        // 非链式探针自持 token（pending_.token）。
+        const graph::SubmitResult sr = chain_mode
             ? chain->gen->StreamSubmit(chain->slot, *queue, cb, nullptr, 0, nullptr, 0)
-            : queue->Submit(cbs, 1, nullptr, 0, nullptr, 0);
-        if (!submitted && chain_mode)
+            : queue->SubmitDetailed(cb, nullptr, 0, nullptr, 0);
+        submitted = sr.IsSubmitted();
+        if (submitted && !chain_mode)
+            pending_.token = sr.token;
+        if (!submitted && chain_mode && sr.IsDeterministicNotSubmitted())
             chain->gen->StreamCancel(chain->slot);
-        if (submitted && (!queue->WaitLastSubmitFence() ||
-                          (chain_mode && !chain->gen->StreamTryRetire(chain->slot, *queue))))
+
+        // PossiblyIssued（含 Failed/Unknown）且未证明完成 ⇒ 保留队列与 CB，绝不在飞销毁。
+        const bool retain = sr.IsPossiblyIssued() &&
+            (!submitted || !queue->WaitLastSubmitFence() ||
+             (chain_mode && !chain->gen->StreamTryRetire(chain->slot, *queue)));
+        if (retain)
         {
             pending_.queue = queue;
             pending_.work_item = buf_work_item;
@@ -720,10 +735,19 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             pending_.diag_handle = h_diag;
             pending_.l2w_handle = h_l2w;
             pending_.params_handle = h_params;
-            pending_.cmd = cb;
+            pending_.cmd = cb_holder.Finish();
             pending_.slot = chain_mode ? chain->slot : 0;
             pending_.chain = chain_mode;
-            return fail("compute 完成无法证明，保留队列和缓冲");
+            return fail(submitted ? "compute 完成无法证明，保留队列和缓冲"
+                                  : "compute 提交结果不确定，保留队列和缓冲");
+        }
+
+        // 成功路径：非链式探针自持 token，收敛用途集并确认重置后由 AutoDelete 安全销毁 CB
+        //（链式已由 StreamTryRetire 收敛整张用途集）。
+        if (submitted && !chain_mode)
+        {
+            SettleComputeSubmission(cb, queue, pending_.token, false);
+            cb->ConfirmUseReset("probe-dispatch");
         }
     }
 

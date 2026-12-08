@@ -2440,6 +2440,13 @@ namespace hgl::ecs
         RecordComputeUse(cmd,buffer_manager_,mtl_out_handle_,graph::ResourceUsage::Write);
         RecordComputeUse(cmd,buffer_manager_,batch_counter_handle_,graph::ResourceUsage::Write);
 
+        // Cluster meshlet 展开的输出表（§83.2/§83.4）：工作项与计数由 meshlet 展开核写入。
+        // 句柄无效（未启用 meshlet）时 RecordComputeUse 自动跳过。
+        RecordComputeUse(cmd,buffer_manager_,meshlet_work_item_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,meshlet_work_item_count_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,late_meshlet_work_item_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,late_meshlet_work_item_count_handle_,graph::ResourceUsage::Write);
+
         // cull 读取的输入表（CPU 侧 arena / staging 产出，dispatch 只消费）。
         RecordComputeUse(cmd,buffer_manager_,batch_tag_handle_,graph::ResourceUsage::Read);
         RecordComputeUse(cmd,buffer_manager_,batch_info_handle_,graph::ResourceUsage::Read);

@@ -32,6 +32,7 @@
 #include <hgl/type/String.h>
 #include <hgl/type/Smart.h>
 #include <hgl/vk/VKDevice.h>
+#include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKQueue.h>
 #include <hgl/vk/VKSemaphore.h>
 
@@ -829,28 +830,26 @@ private:
 
         constexpr uint32_t slots[2] = {5, 6};
         const hgl::ecs::ClusterWorkItemGenInput *inputs[2] = {&a, &b};
-        VkCommandBuffer cmds[2] = {
-            device->CreateCommandBuffer("ClusterCutProbe.StreamA"),
-            device->CreateCommandBuffer("ClusterCutProbe.StreamB")};
+        hgl::AutoDelete<VulkanCmdBuffer> cmd_a(device->CreateComputeCommandBuffer("ClusterCutProbe.StreamA"));
+        hgl::AutoDelete<VulkanCmdBuffer> cmd_b(device->CreateComputeCommandBuffer("ClusterCutProbe.StreamB"));
+        VulkanCmdBuffer *cmds[2] = {cmd_a, cmd_b};
         bool recording[2] = {false, false};
         bool submitted[2] = {false, false};
-        bool ok = cmds[0] != VK_NULL_HANDLE && cmds[1] != VK_NULL_HANDLE;
+        bool ok = cmds[0] && cmds[1];
         const SemaphoreSubmit wait = SemaphoreSubmit::Wait(gate, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
 
         for (int i = 0; i < 2 && ok; ++i)
         {
-            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             ok = gen_.StreamPrepare(slots[i], *inputs[i]) &&
-                 vkBeginCommandBuffer(cmds[i], &begin) == VK_SUCCESS &&
+                 cmds[i]->Begin() &&
                  (recording[i] = gen_.StreamRecord(slots[i], cmds[i]));
             if (!ok)
                 break;
             if (i == 0)
                 ok = gen_.StreamPrepare(slots[1], b) && !gen_.StreamRecord(slots[1], cmds[0]);
             ok = ok && !gen_.StreamPrepare(slots[i], *inputs[i]) && !gen_.StreamRelease() &&
-                 (i != 0 || !gen_.StreamSubmit(slots[i], *queue, cmds[1], &wait, 1, nullptr, 0)) &&
-                 vkEndCommandBuffer(cmds[i]) == VK_SUCCESS;
+                 (i != 0 || !gen_.StreamSubmit(slots[i], *queue, cmds[1], &wait, 1, nullptr, 0).IsSubmitted()) &&
+                 cmds[i]->End();
             if (ok && i == 0)
             {
                 ok = gen_.StreamCancel(slots[i]);
@@ -858,14 +857,14 @@ private:
                 {
                     recording[i] = false;
                     ok = gen_.StreamPrepare(slots[i], *inputs[i]) &&
-                         vkBeginCommandBuffer(cmds[i], &begin) == VK_SUCCESS &&
+                         cmds[i]->Begin() &&
                          (recording[i] = gen_.StreamRecord(slots[i], cmds[i])) &&
-                         vkEndCommandBuffer(cmds[i]) == VK_SUCCESS;
+                         cmds[i]->End();
                 }
             }
             if (ok)
             {
-                submitted[i] = gen_.StreamSubmit(slots[i], *queue, cmds[i], &wait, 1, nullptr, 0);
+                submitted[i] = gen_.StreamSubmit(slots[i], *queue, cmds[i], &wait, 1, nullptr, 0).IsSubmitted();
                 ok = submitted[i];
                 if (submitted[i])
                     recording[i] = false;
