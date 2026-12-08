@@ -1,0 +1,76 @@
+{
+  "task": "rh6-cull-diagnostic-lifecycle",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "dacd3adc3cb025a27b1404f2fa9db80eea001b92",
+  "prerequisites": [
+    {
+      "id": "rh6-cluster-cb-audit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-cluster-cb-audit.json",
+      "commit": "d1fea98b297db15205d5131503edcc36e4662a49"
+    },
+    {
+      "id": "rh6-compute",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-compute.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "写侧声明唯一：诊断缓冲只能有一处调度器声明，不得被第二条路径绕过",
+      "evidence": "correction 91.2；CG-9 断言 DeclareShadowBuffer(cull_diagnostic_buffer_, 恰好 1 处（对应 GPUCullSystem.cpp:1050）",
+      "status": "met"
+    },
+    {
+      "item": "读回必须走统一入口且有界证明完成，不得裸映射或无限等待",
+      "evidence": "CG-9 三条：ReadbackBuffer( 至少 1 处、GetReadbackQueue() 恰好 1 处、WaitQueue() 恰好 1 处、SubmitDetailed( 与 WaitSubmissionComplete( 各 1 处；对应 VKBufferReadback.cpp:18 的 WaitQueue→staging→SubmitDetailed→WaitSubmissionComplete(30s) 链路",
+      "status": "met"
+    },
+    {
+      "item": "与 4 个 meshlet 工作项句柄分开验收，不混为同一结论",
+      "evidence": "correction 91 引言与 83.2/83.4：4 个 meshlet 句柄归 cluster-bare-cb-migration，本节只处理 cull_diagnostic_handle_",
+      "status": "met"
+    },
+    {
+      "item": "修正因本仓其他改动而失效的既有断言，避免把修好的接线判成回归",
+      "evidence": "correction 91.3；BO-36 第 36g 条由 CountOccurrences(sc,\"TxConvergeUseSet\")==0 改为正向断言（定义+一处调用，且只在槽复用点、只针对本帧命令缓冲），TestBufferHandleLifecycle 复跑通过",
+      "status": "met"
+    },
+    {
+      "item": "诚实边界：写明同物理队列仍是假设、捕获在飞重置用例未补、退役侧未纳入凭据账",
+      "evidence": "correction 91.4 三条：DeviceQueue 无队列族访问器故只能钉调用点唯一性；capture+reset 交错用例归 rh11-gpu-*；退役侧凭据账归 rh7-production-retire-wiring",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：含新增 CG-9 五条与修正后的 BO-36 第 36g 条"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集"
+    }
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T16:33:32",
+    "notes": "Debug 与 Release 两配置同目标均重建 EXIT=0（Release 命令：cmake --build build --config Release --target TestBufferHandleLifecycle）"
+  },
+  "notes": "按 83.3 收窄范围完成：诊断缓冲写侧已有 DeclareShadowBuffer(discard=true) 声明、读回已走 WaitQueue+SubmitDetailed+WaitSubmissionComplete(30s) 的有界链路，本节把这两条变成可判定断言（CG-9 五条），并修正因 rh6-swapchain-use-set 落地而失效的 BO-36 第 36g 条。未闭环三点已写明：同物理队列假设无法在运行期断言（DeviceQueue 无队列族访问器）、capture+reset 交错用例归 rh11-gpu-*、退役侧凭据账归 rh7-production-retire-wiring。"
+}

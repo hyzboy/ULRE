@@ -730,7 +730,7 @@
     {
       "id": "rh6-cull-diagnostic-lifecycle",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh6-cluster-cb-audit",
         "rh6-compute"
