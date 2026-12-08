@@ -20,7 +20,7 @@
     {
       "item": "B：判据链只在 silent 之后、legacy 水位之前插入凭据分支，既有签名与顺序钉一字未改",
       "status": "met",
-      "evidence": "src/SceneGraph/asset/GeometryRetirement.cpp:73-74 在 const bool silent 分支之后、GeometryRetireEpochProven(record.ready_epoch, proven_completed_epoch)(:79) 之前插入 if (record.credential.IsValid()) return GeometryRetireCredentialGate(...)。GeometryRetireProbeGate 与 GeometryRetireAdvance 的签名完全不变，identity_deferred / HoldsPoolResources / HasPoolResources / PoolMissing / PoolStale / silent 六段前置判据逐字保留。TestGeometryRetirement 的 :1237 / :1239 / :1242 / :1244 顺序钉与段钉全部保绿。GG-6b 钉住凭据分支位于 silent 之后、legacy 水位之前，且判据函数签名未改。"
+      "evidence": "src/SceneGraph/asset/GeometryRetirement.cpp:73-74 在 const bool silent 分支之后、GeometryRetireEpochProven(record.ready_epoch, proven_completed_epoch)(:79) 之前插入 if (record.credential.IsValid()) return GeometryRetireCredentialGate(record.credential, record.credential_proven)。GeometryRetireProbeGate 与 GeometryRetireAdvance 的签名完全不变，identity_deferred / HoldsPoolResources / HasPoolResources / PoolMissing / PoolStale / silent 六段前置判据逐字保留。TestGeometryRetirement 的 :1237 / :1239 / :1242 / :1244 顺序钉与段钉全部保绿。GG-6b 钉住凭据分支位于 silent 之后、legacy 水位之前，且判据函数签名未改。"
     },
     {
       "item": "C：泵以重载扩展，2 参真身在前、1 参薄转发在后；证明刷新单调不回退",
@@ -30,7 +30,7 @@
     {
       "item": "D：凭据 scoped 单资产卸载准入，全局门禁保持默认关闭",
       "status": "met",
-      "evidence": "src/SceneGraph/asset/GeometryAssetRegistry.cpp:674 SingleAssetUnloadAllowed 首行改为 if(pending_retire_credential.IsValid()) return(true);，其后全局标志判定、++refuse_single_unload、一次性 warning 逐字不变。头文件 :535 geometry_unload_gate_open 仍默认 {false}，生产侧无自动解除路径（OpenGeometryUnloadGate 的调用者仍只有测试）。因此 IsBoundedRetireEvidenceActive()(:547) 恒 false，泵内 proven_completed_epoch 恒 0，legacy 水位通道天然失效。TestProductionTokenContract PT-6d3b 钉住默认关；TestGeometryRetirement 的 S1 三条负向钉（ctx/asset/runner 不得 OpenGeometryUnloadGate）原样保绿。"
+      "evidence": "src/SceneGraph/asset/GeometryAssetRegistry.cpp:674 SingleAssetUnloadAllowed 首行改为 if(pending_retire_credential.IsValid()) return(true);，其后全局标志判定、++refuse_single_unload、一次性 warning 逐字不变。头文件 :535 geometry_unload_gate_open 的初值仍是 false，生产侧无自动解除路径（OpenGeometryUnloadGate 的调用者仍只有测试）。因此 IsBoundedRetireEvidenceActive()(:547) 恒 false，泵内 proven_completed_epoch 恒 0，legacy 水位通道天然失效。TestProductionTokenContract PT-6d3b 钉住默认关；TestGeometryRetirement 的 S1 三条负向钉（ctx/asset/runner 不得 OpenGeometryUnloadGate）原样保绿。"
     },
     {
       "item": "E：凭据入口 fail-closed，凭据只在一次 BeginRetire 期间可见",
@@ -45,7 +45,7 @@
     {
       "item": "G：帧边界是唯一生产派发点，几何派发列与几何泵都接到真实提交凭据",
       "status": "met",
-      "evidence": "src/SceneGraph/render/GraphicsContext.cpp:459 在既有挂簿段内给 geometry_asset_registry_ 挂簿（落在 PW-3d 的两个锚点之间）；:262-280 DispatchCredentialRetires 新增几何列：倒序遍历、无效句柄先摘、RetireGeometryAssetByCredential 受理才摘并计数、被拒保留重试，整列不构造 token、不用 FromRaw（PW-3b10/b11 保绿）。src/ecs/support/render/WorldRenderRunner.cpp:2174-2178 在既有 kRecordBudgetPerFrame=64 之后栈上装配 graph::MultiQueueCompletionOracle geometry_oracle 并只登记 render target 的 queue，调 geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame, &geometry_oracle)。oracle 栈上短生命周期，不长期持有裸 DeviceQueue 指针；派发仍由 :2158 target->GetLastQueueSubmission() 在提交完成后驱动。GG-6d/6e/6f 钉住挂簿、派发列语义、帧边界 oracle 装配与预算打头。"
+      "evidence": "src/SceneGraph/render/GraphicsContext.cpp:459 在既有挂簿段内给 geometry_asset_registry_ 挂簿（落在 PW-3d 的两个锚点之间）；:262-280 DispatchCredentialRetires 新增几何列：倒序遍历、无效句柄先摘、RetireGeometryAssetByCredential 受理才摘并计数、被拒保留重试，整列不构造 token、不用 FromRaw（PW-3b10/b11 保绿）。src/ecs/support/render/WorldRenderRunner.cpp:2174-2178 在既有 kRecordBudgetPerFrame=64 之后栈上装配 graph::MultiQueueCompletionOracle geometry_oracle 并只登记 render target 的 queue，调 geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame, &geometry_oracle)。oracle 栈上短生命周期，不长期持有裸 DeviceQueue 指针；派发仍由 target->GetLastQueueSubmission()（WorldRenderRunner.cpp:2158）在提交完成后驱动。GG-6d/6e/6f 钉住挂簿、派发列语义、帧边界 oracle 装配与预算打头。"
     },
     {
       "item": "H：两处历史源码钉按语义演进，不删钉、不放宽安全语义",
