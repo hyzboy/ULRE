@@ -13,8 +13,7 @@
     {
       "id": "rh8-source-ledger",
       "status": "done",
-      "evidence": "scripts/ci/evidence/rh8-source-ledger.json",
-      "commit": "a60567678d5affd464ac7671e53ceb7f0e7faff2"
+      "evidence": "scripts/ci/evidence/rh8-source-ledger.json"
     },
     {
       "id": "rh9-schema",
@@ -280,6 +279,7 @@
     "刻意取舍：新增 namespace 级 CheckFieldRegistry 助手（TestResourceTelemetryJson.cpp:80），不改 J6 / J7 原有的局部 compare_keys lambda，避免动既有断言源码。",
     "已知边界：kind 枚举上界 256（kResourceBaselineKindLimit），越界会静默丢行，沿用 §92.3 的记录；Row.rejected 在来源账本中恒 0，协议以 ledger 级 GetRejectedCount 为权威拒绝计数。",
     "取证片段落在会话工作目录而非 build/evidence：rh9-metrics-build.fragment.json（8 条）与 rh9-metrics-bridge.fragment.json（12 条），配套日志 matrix-rh9-metrics-build.log 与 matrix-rh9-metrics-bridge.log。本文件的 tests 数组由两份片段按 build 在前、build-bridge 在后合并而成。",
-    "实测锚点：TestResourceTelemetryLedger 由 181 项增至 256 项（新增 BM-1 到 BM-6 共 75 项）；TestResourceTelemetryJson 由 102 项增至 189 项（新增 J11 / J12 / J13 共 87 项）。两个用例的 Debug 与 Release 四份运行均退出码 0。"
+    "实测锚点：TestResourceTelemetryLedger 由 181 项增至 256 项（新增 BM-1 到 BM-6 共 75 项）；TestResourceTelemetryJson 由 102 项增至 189 项（新增 J11 / J12 / J13 共 87 项）。两个用例的 Debug 与 Release 四份运行均退出码 0。",
+    "前置引用方式：rh8-profile 与 rh9-schema 给出主题以任务 id 开头的提交；rh8-source-ledger 的历史提交主题是旧式写法（feat(rh8-source-ledger) 与 test(resource) 两种前缀，都不以任务 id 开头），因此按 rh8-lifecycle-metrics.json 的既有做法只给证据路径、由门禁递归复核该证据，不填 commit。"
   ]
 }
