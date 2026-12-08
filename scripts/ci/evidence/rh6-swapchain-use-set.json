@@ -1,0 +1,95 @@
+{
+  "task": "rh6-swapchain-use-set",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "06bb2e84927d1eed93c86e4758947e83e13aab1f",
+  "prerequisites": [
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "7f1b137e5071c40c3f5f9ffc574670a591900cd2"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "交换链复用前必须把命令缓冲的用途集合同步清账",
+      "evidence": "correction 90.2；TxConvergeForReuse 的 Submitted 分支在 TxProveSubmitted 之后调用 TxConvergeUseSet(slot,tx,GetRenderCmdBuffer(),\"slot-reuse\")；断言「槽复用前必须收敛本槽命令缓冲的用途集合」",
+      "status": "met"
+    },
+    {
+      "item": "用途收敛必须按队列身份与提序号回报，而不是凭事务自报",
+      "evidence": "实现读 us.GetReport(rep) 后以 sync_slots[slot].queue 的 qid 与依赖 serial 逐条 us.ReportCompletion；两条断言（读 GetReport、ReportCompletion(qid）",
+      "status": "met"
+    },
+    {
+      "item": "两套账不一致必须被发现：事务已证明而用途仍有在飞 ⇒ 判不收敛",
+      "evidence": "收敛末尾 us.GetReport(rep) 复核 rep.submits_live>0u 并 LogError；断言「用途收敛必须复核仍有在飞提交」",
+      "status": "met"
+    },
+    {
+      "item": "收敛失败必须硬阻塞该槽，不得当作可用",
+      "evidence": "TxConvergeForReuse 在 TxConvergeUseSet 返回 false 时 AppendReportLine + LogError 并 return false；断言「用途收敛失败必须硬阻塞该槽」",
+      "status": "met"
+    },
+    {
+      "item": "不得引入 unknown-submission 误锁：无在飞提交时直接放行",
+      "evidence": "实现首段 rep.submits_live==0u 即 return true，注释列出三种情形（从未接入用途／已证明完成／reset 后历史被清空）；与 VKRenderTargetData.cpp:245 同口径",
+      "status": "met"
+    },
+    {
+      "item": "诚实边界：不宣称真机第 7 类 choke 已被观测",
+      "evidence": "correction 90.4：本仓库测试不走真实交换链 present 循环，本节证明的是接线存在且形状与离屏一致；真机证据归 rh11-gpu-*；TxRetireAll 不改的理由也已写明",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKRenderTargetSwapchain.h",
+    "src/Vulkan/VKSwapchainRenderTarget.cpp",
+    "src/ecs/tests/TestRetirementCredentialClock.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：含新增 TestSwapchainUseSetConvergence 六条断言"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 inc/hgl/vk/VKRenderTargetSwapchain.h 改动的双配置编译验证"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Debug 真机：交换链/离屏 RT 提交与关闭序列未受影响"
+    }
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRetirementCredentialClock",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T16:30:43",
+    "notes": "Debug 与 Release 两配置同目标重建 EXIT=0；另 build-bridge Debug 同目标重建 EXIT=0"
+  },
+  "notes": "补 r6-coverage-gate 诚实边界第 1 条：交换链 TxConvergeForReuse 只收敛事务引用，从未回报命令缓冲的 ResourceUseSet。新增 TxConvergeUseSet 与离屏同构（submits_live==0 直接放行以避免 unknown-submission 误锁；按 qid+serial 逐条回报；末尾复核 live>0 判不一致），在 TxConvergeForReuse 的 Submitted 分支调用，失败硬阻塞该槽。只收敛即将复用的那个命令缓冲；TxRetireAll 不改（销毁路径设备已静默、不再复用）。未宣称真机 present 循环下的第 7 类 choke 已被观测——那归 rh11-gpu-*。"
+}

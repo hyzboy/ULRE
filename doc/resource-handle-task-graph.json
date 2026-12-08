@@ -785,7 +785,7 @@
     {
       "id": "rh6-swapchain-use-set",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh6-coverage-gate"
       ]
