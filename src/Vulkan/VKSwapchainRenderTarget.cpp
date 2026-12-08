@@ -243,6 +243,62 @@ bool SwapchainRenderTarget::TxProveSubmitted(uint32_t slot,const char *why)
     return TxRetireActiveRefs(tx,why);
 }
 
+bool SwapchainRenderTarget::TxConvergeUseSet(uint32_t slot,FrameSubmission &tx,RenderCmdBuffer *cmd,
+                                             const char *why)
+{
+    // 没有命令单元就没有用途集合，无需收敛（与离屏 R3-C 同口径）。
+    if(!cmd)
+        return(true);
+
+    ResourceUseSet &us = cmd->GetUseSet();
+
+    ResourceUseSetReport rep;
+    us.GetReport(rep);
+
+    // 没有在飞提交 ⇒ 无需回报。三种情形都落在这里：从未接入用途的路径（零行为变化）、
+    // 提交已被证明完成、以及所有者已确认 reset/丢弃导致提交历史被清空。最后一种若仍按
+    // 事务凭据硬回报会得到 unknown-submission 并把 BeginRender 永久挡死——那不是
+    // fail-closed，是误锁。真正的 fail-closed 由下面的「回报被拒」与「仍有在飞」承担。
+    if(rep.submits_live==0u)
+        return(true);
+
+    const DeviceQueue *queue = sync_slots ? sync_slots[slot].queue : nullptr;
+    const uint64_t      qid   = queue ? queue->GetInstanceId() : 0u;
+
+    if(qid==0u)
+    {
+        LogError("[WSI] 用途收敛缺少队列身份 slot=%u (%s)",slot,why);
+        return(false);
+    }
+
+    hgl::ValueArray<DependencySnapshot> deps;
+    const int dep_count = tx.CollectDependencies(deps);
+
+    for(int i=0;i<dep_count;i++)
+    {
+        const FrameDiag rd = us.ReportCompletion(qid,deps[i].token.submit_serial,
+                                                 DependencyCompletion::Complete);
+        if(!rd.Ok())
+        {
+            LogError("[WSI] 用途完成回报被拒 slot=%u serial=%llu status=%s reason=%s (%s)",
+                     slot,(unsigned long long)deps[i].token.submit_serial,
+                     FrameSubmitStatusName(rd.status),rd.reason,why);
+            return(false);
+        }
+    }
+
+    // 事务已证明完成，用途集合却还挂着未证明的提交 ⇒ 两套账不一致，不能当作收敛。
+    us.GetReport(rep);
+    if(rep.submits_live>0u)
+    {
+        LogError("[WSI] 用途仍有未证明提交 slot=%u live=%u deps=%d (%s)",
+                 slot,rep.submits_live,dep_count,why);
+        return(false);
+    }
+
+    return(true);
+}
+
 bool SwapchainRenderTarget::TxConvergeForReuse(uint32_t slot)
 {
     if(!txs||slot>=tx_slot_cap)
@@ -284,6 +340,17 @@ bool SwapchainRenderTarget::TxConvergeForReuse(uint32_t slot)
             AnsiString line;
             tx.AppendReportLine(line);
             LogError("[WSI] BeginRender 引用未能退休⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
+            return(false);
+        }
+
+        // 第 7 类 choke（rh6-swapchain-use-set）：事务已证明完成，命令缓冲的用途集合也必须
+        // 同步清账。只收敛「即将被复用」的那个命令缓冲（= 本帧 acquire 到的 image 的缓冲），
+        // 不碰其它槽——它们在自己的 TxConvergeForReuse 里各自收敛。
+        if(!TxConvergeUseSet(slot,tx,GetRenderCmdBuffer(),"slot-reuse"))
+        {
+            AnsiString line;
+            tx.AppendReportLine(line);
+            LogError("[WSI] BeginRender 用途集合未能收敛⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
             return(false);
         }
 

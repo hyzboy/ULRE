@@ -305,6 +305,57 @@ namespace
     /// 所以这里钉住让它成立的**四段接线**：取值（scheduler 只读游标）→ 汇总
     /// （runner 取并集去重）→ 并账（swapchain 用注册表身份 AcquireResource）→
     /// 记账（两个提交点显式 AddConsumer）。任何一段被删空，覆盖率就会退回恒 0。
+    /// R7：交换链复用前的用途集合收敛（rh6-swapchain-use-set，第 7 类 choke）。
+    ///
+    /// 缺口：`TxConvergeForReuse` / `TxRetireAll` 只收敛事务引用，从未回报命令缓冲的
+    /// `ResourceUseSet`。事务已证明完成而用途集合仍挂未证明提交 ⇒ 资源退休被永久挡死。
+    bool TestSwapchainUseSetConvergence()
+    {
+        LoadedSource swap{ "src/Vulkan/VKSwapchainRenderTarget.cpp" };
+        LoadedSource swaph{ "inc/hgl/vk/VKRenderTargetSwapchain.h" };
+        if (!Load(swap) || !Load(swaph))
+            return false;
+
+        bool ok = true;
+
+        if (!Check(strstr(swaph.text.c_str(), "bool             TxConvergeUseSet(") != nullptr,
+                   "交换链必须暴露用途集合收敛入口"))
+            ok = false;
+        if (!Check(SegmentContains(swap.text,
+                     "bool SwapchainRenderTarget::TxConvergeUseSet(",
+                     "\n}",
+                     "us.GetReport(rep);"),
+                   "用途收敛必须读取用途集合报告（不凭事务自报）"))
+            ok = false;
+        if (!Check(SegmentContains(swap.text,
+                     "bool SwapchainRenderTarget::TxConvergeUseSet(",
+                     "\n}",
+                     "ReportCompletion(qid"),
+                   "用途收敛必须按队列身份与提序号回报完成"))
+            ok = false;
+        if (!Check(SegmentContains(swap.text,
+                     "bool SwapchainRenderTarget::TxConvergeUseSet(",
+                     "\n}",
+                     "rep.submits_live>0u"),
+                   "用途收敛必须复核仍有在飞提交（两套账一致性）"))
+            ok = false;
+        if (!Check(SegmentContains(swap.text,
+                     "bool SwapchainRenderTarget::TxConvergeForReuse(",
+                     "\n}",
+                     "TxConvergeUseSet(slot,tx,GetRenderCmdBuffer(),\"slot-reuse\")"),
+                   "槽复用前必须收敛本槽命令缓冲的用途集合"))
+            ok = false;
+        // 收敛失败必须硬阻塞，不得当作可用。
+        if (!Check(SegmentContains(swap.text,
+                     "bool SwapchainRenderTarget::TxConvergeForReuse(",
+                     "\n}",
+                     "用途集合未能收敛⇒硬阻塞该槽"),
+                   "用途收敛失败必须硬阻塞该槽"))
+            ok = false;
+
+        return ok;
+    }
+
     bool TestCoverageIncrementWiring()
     {
         LoadedSource sched{ "src/ecs/support/render/FramePassScheduler.cpp" };
@@ -444,6 +495,7 @@ int main()
     Check(TestCredentialClockSources(), "凭据时钟源与禁止项契约");
     Check(TestRetireCallSites(), "退休/回收调用点口径契约");
     Check(TestCoverageIncrementWiring(), "R4-pre-c buffer 覆盖增量接线契约");
+    Check(TestSwapchainUseSetConvergence(), "R7 交换链用途集合收敛契约");
 
     if (g_failed > 0)
     {

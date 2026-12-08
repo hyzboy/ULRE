@@ -125,6 +125,10 @@ class SwapchainRenderTarget : public IRenderTarget
     bool             TxConvergeForReuse(uint32_t slot);
     /// 用「本槽队列的 last-submit fence 已等待」证明依赖完成并退休引用（false ⇒ 须硬阻塞）
     bool             TxProveSubmitted(uint32_t slot,const char *why);
+    /// 复用前把该槽命令缓冲的**用途集合**同步清账（rh6-swapchain-use-set，第 7 类 choke）。
+    /// 事务已证明完成而用途集合仍挂未证明提交 ⇒ 资源退休被永久挡死；两套账必须同时收敛。
+    bool             TxConvergeUseSet(uint32_t slot,FrameSubmission &tx,RenderCmdBuffer *cmd,
+                                      const char *why);
     /// 全槽排空后顺手退休所有已提交槽（只动 Submitted，未提交的没有丢弃证据）
     void             TxRetireSubmittedSlots(const char *why);
     /// 让「本帧这张 image」上仍持有引用的其它槽先收敛（乱序 acquire 时必然需要）

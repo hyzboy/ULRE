@@ -6158,3 +6158,48 @@ SAFE_CLEAR(bindless_texture_manager_)   // 之后才拆引用这些句柄的描�
   不可重建资源、没有第二个所有者）。未经真实用例驱动的替换会引入更难验证的窗口，故本节不承诺。
 - 本节点不改借用拒绝语义（`Destroy` 在借用中一律返回 false），也不改关闭报告中 `RunRawQueueOp` 的记账。
 - 登记与槽表失配本身仍应视为缺陷：本节的兜底是「可见 + 不泄漏」，不是「已修复失配」。
+## 90 rh6-swapchain-use-set：交换链复用前收敛用途集合（第 7 类 choke）
+
+`doc/resource-handle-r6-coverage-gate.md` 诚实边界第 1 条记的是「`VKSwapchainRenderTarget.cpp` 的
+`TxConvergeForReuse` / `TxRetireAll` 仍未接 `TxConvergeUseSet`，只有源码钉、没有真机提交证据」。
+本节补上这条接线。
+
+### 90.1 缺口
+
+离屏 `RenderTargetData` 有**两套账**：帧提交事务（`FrameSubmission`，记 `active_refs` 与依赖 serial）
+与命令缓冲的用途集合（`VulkanCmdBuffer::ResourceUseSet`）。`TxConvergeForReuse` 里两者一起收敛：
+先 `TxProveSubmitted`（事务侧），再 `TxConvergeUseSet`（用途侧，`VKRenderTargetData.cpp:245`），
+最后复核「事务已证明而用途仍有在飞」即判不一致。
+
+交换链侧只有前一半：`SwapchainRenderTarget::TxProveSubmitted`（`:199`）在依赖全同队列后直接
+`TxRetireActiveRefs` 返回，**从未回报过命令缓冲的用途集合**。后果是交换链帧用到的资源
+在用途侧永远挂着未证明提交 ⇒ 一旦资源退休路径按用途集合判定，会被永久挡死；
+而两套账不一致本身也无法被发现（因为它只对一套账）。
+
+### 90.2 改动
+
+| 位置 | 改动 |
+| --- | --- |
+| `inc\hgl\vk\VKRenderTargetSwapchain.h` | 新增 `bool TxConvergeUseSet(uint32_t slot,FrameSubmission &tx,RenderCmdBuffer *cmd,const char *why);` |
+| `src\Vulkan\VKSwapchainRenderTarget.cpp` | 实现与离屏同构：读 `GetReport` → `submits_live==0` 直接返回（覆盖「从未接入用途」「已证明完成」「reset 后历史被清空」三种情形，避免把 unknown-submission 造成误锁）→ 按 `qid` + 依赖 serial 逐条 `ReportCompletion` → 复核 `submits_live>0` 判不一致 |
+| 同文件 `TxConvergeForReuse` | Submitted 分支在 `TxProveSubmitted` 之后调用 `TxConvergeUseSet(slot,tx,GetRenderCmdBuffer(),"slot-reuse")`，失败即硬阻塞该槽 |
+| `src\ecs\tests\TestRetirementCredentialClock.cpp` | 新增 `TestSwapchainUseSetConvergence()` 六条断言 |
+
+只收敛「即将被复用的那个命令缓冲」（`GetRenderCmdBuffer()` = 本帧 acquire 到的 image 的缓冲），
+不遍历其它槽——它们各自在自己的 `TxConvergeForReuse` 里收敛。**`TxRetireAll` 不改**：那是销毁路径，
+设备已静默且不会再有复用，用途集合残留不影响任何回收判定，此时强行回报反而要猜 slot→image 映射。
+
+### 90.3 回归（六条）
+
+入口存在；实现读 `GetReport`；按 `qid` 与提序号 `ReportCompletion`；复核 `submits_live>0`；
+`TxConvergeForReuse` 内调用点带 `"slot-reuse"`；收敛失败硬阻塞（日志文案「用途集合未能收敛⇒硬阻塞该槽」）。
+
+`TestRetirementCredentialClock` 在 `build` 的 Debug/Release 与 `build-bridge` 的 Debug 三配置通过
+（`inc/hgl/vk/` 公共头改动按门禁要求提供 bridge 证据）。
+
+### 90.4 诚实边界
+
+- **没有真机 WSI 提交证据**：本仓库测试不走真实交换链 present 循环，因此本节证明的是
+  「接线存在且形状与离屏一致」，不是「真机上第 7 类 choke 已被观测到收敛」。真机证据归
+  `rh11-gpu-*`。
+- 未改 `TxProveSubmitted` 的跨队列硬阻塞语义；未改 present 成败不改写「已提交」事实的红线（A3）。
