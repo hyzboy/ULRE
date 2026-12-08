@@ -1,0 +1,104 @@
+{
+  "task": "rh7-target-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "d750a4d8b44b16c5d09d3d18a33e2e45e6c95dca",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json"
+    },
+    {
+      "id": "rh4-target-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-target-consumers.json"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "7f1b137e5071c40c3f5f9ffc574670a591900cd2"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "推迟回收的载荷必须被销毁，不得静默丢弃",
+      "evidence": "correction 89.2/89.3；DrainDeferredTargets 增加 found 标记，未命中登记时 GLogError 并 delete rt；RP-12 四条断言（found 标记、if (!found) 分支、GLogError、delete rt）",
+      "status": "met"
+    },
+    {
+      "item": "借用中的目标不得被销毁（身份与设备资源都不动）",
+      "evidence": "correction 89.1 第 1 条：Destroy 在 target_slots.BorrowCountOf(handle) != 0 时直接返回 false；既有 RP-9 断言仍通过",
+      "status": "met"
+    },
+    {
+      "item": "销毁前的设备静默必须计入关闭报告，而不是裸 WaitIdle",
+      "evidence": "correction 89.1 第 2 条：RunRawQueueOp(GetSubmissionTracker(), GetGraphicsQueue(), WaitIdleResult) 并容忍 DEVICE_LOST；既有 RP-9 断言覆盖 Release 逐条走 Destroy",
+      "status": "met"
+    },
+    {
+      "item": "身份失效后必须归还数据槽带、解绑渲染目标纹理并销毁附件",
+      "evidence": "correction 89.1 第 4 条与 DrainDeferredTargets 实现（slot_bands.ReleaseBand / UnbindRenderTargetTextures / 附件 Destory）；既有 RP-9「统一回收不得绕过 Destroy 直接 delete」断言",
+      "status": "met"
+    },
+    {
+      "item": "推迟表在生产中有收割点",
+      "evidence": "GraphicsContext::DrainDeferredResources 调用 rt_manager->DrainDeferredTargets；TestDeferredDrainWiring 的 DW-2 断言覆盖该转发，本次 Debug 复跑通过",
+      "status": "met"
+    },
+    {
+      "item": "诚实边界：不以未经验证的每目标凭据退役替换现有全设备静默",
+      "evidence": "correction 89.5：目标不可重建且无第二所有者，改为按 token 证明完成需每目标一条提交记录，属跨模块改造；本节不承诺，并明确「兜底不等于已修复登记失配」",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "src/SceneGraph/module/RenderTargetManager.cpp",
+    "src/ecs/tests/TestRenderPassOwnership.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：含新增 RP-12 四条断言"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：帧边界/关闭序列的收割转发契约"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Debug 真机：目标创建/销毁/关闭序列"
+    }
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRenderPassOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T16:03:44",
+    "notes": "Debug 与 Release 两配置同目标均重建 EXIT=0（Release 命令：cmake --build build --config Release --target TestRenderPassOwnership）"
+  },
+  "notes": "目标侧退役契约本已完整（借用中整体拒绝、WaitIdle 经 RunRawQueueOp 计入关闭报告、身份失效后归还槽带并解绑/销毁附件、推迟表由帧边界收割）。本节补的仍未闭环一条：DrainDeferredTargets 在 registry 条目缺失时既不销毁也不告警，载荷已交出且无登记可指认，属不可观测内存泄漏。改为记录 found 并在未命中时告警+销毁。不做每目标凭据退役替换全设备静默（目标不可重建、无第二所有者，需逐目标提交记录，属跨模块改造）。"
+}

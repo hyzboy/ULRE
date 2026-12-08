@@ -953,6 +953,7 @@
     {
       "id": "rh7-target-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-target-consumers",
