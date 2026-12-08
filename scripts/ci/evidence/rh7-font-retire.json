@@ -1,0 +1,115 @@
+{
+  "task": "rh7-font-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "008c1ea5ea698fd12aa18a73d9e390468a89ad24",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json"
+    },
+    {
+      "id": "rh4-text-font",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-text-font.json"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "7f1b137e5071c40c3f5f9ffc574670a591900cd2"
+    },
+    {
+      "id": "rh7-buffer-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-buffer-retire.json"
+    },
+    {
+      "id": "rh7-texture-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-texture-retire.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "推迟载荷在借用归还后被实际物理回收，而不是留到进程结束",
+      "evidence": "correction 87.1/87.2；GraphicsContext::DrainDeferredResources 追加 DrainFontSourceDestroy()，该函数只取 TakePendingReleased；TestFontSourceOwnership F5「借用归还后收割清空推迟表」「收割后存活数为 0」",
+      "status": "met"
+    },
+    {
+      "item": "借用未归还时不得提前销毁载荷",
+      "evidence": "F5「借用中释放必须进推迟表且恰好一条」与「借用未归还时收割必须保留载荷」两条断言；DrainFontSourceDestroy 不做任何额外删除",
+      "status": "met"
+    },
+    {
+      "item": "挂起量可观测（关闭/诊断可判定），且采集不得偷走未归还的载荷",
+      "evidence": "FontSource.h 新增 PendingFontSourceDestroyCount()，FontDataSourceManage.cpp 实现为 slots.PendingReleaseCount() 并注明不得用 TakePendingReleased 采集；F5 三条挂起量断言（初始 0、借用中 1、收割后 0）",
+      "status": "met"
+    },
+    {
+      "item": "释放后身份立即失效，句柄不得指向已退役载荷",
+      "evidence": "F5「释放后身份必须立即失效」断言 IsFontSourceHandleAlive(handle)==false；沿用既有三态 ReleaseSlot（DeferredUses 分支身份已失效）",
+      "status": "met"
+    },
+    {
+      "item": "重复收割幂等，不二次销毁",
+      "evidence": "F5「重复收割必须幂等」「重复收割不得改变存活数」两条断言",
+      "status": "met"
+    },
+    {
+      "item": "诚实边界：不引入无依据的 GPU 凭据，生产退役调用点仍归接线节点",
+      "evidence": "correction 87.4 三条：FontDataSource 是 CPU 侧字形数据、图集纹理归 TileFont/纹理管理器，故不加 GpuSubmissionToken 形状凭据；RefCount 普查降为兼容层兜底；谁在何时 ReleaseFontSource 归 rh7-production-retire-wiring",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/font/FontSource.h",
+    "src/SceneGraph/font/FontDataSourceManage.cpp",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/ecs/tests/TestFontSourceOwnership.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestFontSourceOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestFontSourceOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：含新增 F5 九条断言；本机 Microsoft YaHei 可用，F4/F5 走真实路径而非跳过分支"
+    },
+    {
+      "name": "TestFontSourceOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestFontSourceOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：帧边界收割顺序契约未破（新增的字体收割不影响既有断言）"
+    },
+    {
+      "name": "TestTextRectLayout",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextRectLayout$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：字体排版回归（相邻消费者）"
+    }
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestFontSourceOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T15:58:13",
+    "notes": "Debug 与 Release 两配置同目标均重建 EXIT=0（Release 命令：cmake --build build --config Release --target TestFontSourceOwnership）"
+  },
+  "notes": "补上字体侧与 rh7-pass-retire 同构的缺口：ReleaseFontSource 的 DeferredUses 载荷此前无生产收割者，DrainFontSourceDestroy 全仓无生产调用点，而字体缓存是进程级静态对象，借用中释放的数据源会留到进程结束。做法是把 DrainFontSourceDestroy 接到既有帧边界收割点，并暴露只读挂起量；判据不变（只取 TakePendingReleased、借用中零副作用）。未引入 GPU 凭据：FontDataSource 是 CPU 侧字形数据，图集纹理由 TileFont/纹理管理器拥有；生产退役调用点归 rh7-production-retire-wiring。"
+}

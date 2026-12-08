@@ -930,6 +930,7 @@
     {
       "id": "rh7-font-retire",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh2-retirement-pump",
         "rh4-text-font",
