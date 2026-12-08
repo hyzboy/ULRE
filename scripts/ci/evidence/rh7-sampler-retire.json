@@ -1,0 +1,114 @@
+{
+  "task": "rh7-sampler-retire",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "bf9f29134b253aa502227485ac919af36b881d1b",
+  "prerequisites": [
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh2-retirement-pump.json"
+    },
+    {
+      "id": "rh4-sampler-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-sampler-refs.json"
+    },
+    {
+      "id": "rh5-bindless-slots",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-bindless-slots.json"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "7f1b137e5071c40c3f5f9ffc574670a591900cd2"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "关闭序列顺序：先摘掉描述符侧对采样器句柄的引用，再销毁持有它们的模块",
+      "evidence": "correction 88.2/88.3；GraphicsContext::Close() 的 DestroyDependents 阶段在 SAFE_CLEAR(module_manager) 之前调用 bindless_texture_manager_->ClearSamplerHandles()；SM-8 两条顺序断言",
+      "status": "met"
+    },
+    {
+      "item": "摘引用不得越权销毁句柄（销毁权仍归 SamplerManager）",
+      "evidence": "VKBindlessTextureManager.cpp 的 ClearSamplerHandles 只 samplers_.Clear() 与 samplers_owned_=false；SM-8「不得出现 vkDestroySampler」断言；仍有自建句柄时 LogWarning 要求调用方先自行销毁",
+      "status": "met"
+    },
+    {
+      "item": "SamplerManager 的计数释放必须真正删除并摘表（不是只减计数）",
+      "evidence": "SAMPLER 头文件 Release(Sampler*) 走 rm_samplers.Release(id, true)；既有 SM-1/SM-2 断言仍通过（Debug/Release）",
+      "status": "met"
+    },
+    {
+      "item": "生产路径维持 S5 决策：SamplerManager 拥有、bindless 只登记句柄",
+      "evidence": "correction 88.1：GraphicsContext.cpp:422 CreateSampler 与 :437 RegisterSamplerHandles；既有 SM-7 五条断言（含不得再走 RegisterSamplers）仍通过",
+      "status": "met"
+    },
+    {
+      "item": "诚实边界：不新增无调用方的按凭据退役入口",
+      "evidence": "correction 88.5：采样器全为预设、模块生命周期持有，无逐条淘汰调用方；凭空造 RetireSampler(token) 只会留下死代码；将来若出现真实淘汰需求应在 SamplerManager 上引入身份+借用+帧边界延迟销毁",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "inc/hgl/vk/VKBindlessTextureManager.h",
+    "src/Vulkan/VKBindlessTextureManager.cpp",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/ecs/tests/TestSamplerOwnership.cpp",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：含新增 SM-8 五条断言"
+    },
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Release：同一断言集"
+    },
+    {
+      "name": "TestBindlessSlotAllocator",
+      "command": "ctest --test-dir build -C Debug -R ^TestBindlessSlotAllocator$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：绑槽状态机回归（相邻所有权链）"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "Debug：bindless 句柄主人判定回归"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 600 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "device": "AMD Radeon RX 6700 XT",
+      "notes": "Debug 真机：上下文创建/关闭序列（含新增 ClearSamplerHandles 调用点）"
+    }
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestSamplerOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T16:00:57",
+    "notes": "Debug 与 Release 两配置同目标均重建 EXIT=0（Release 命令：cmake --build build --config Release --target TestSamplerOwnership）"
+  },
+  "notes": "S5 的采样器所有权收敛已落地（SamplerManager 拥有、bindless 非拥有登记、计数释放归零真删）。本节补的仍未闭环一条：GraphicsContext::Close() 先销毁 SamplerManager（连带 vkDestroySampler），之后才拆引用这些句柄的 bindless 描述符基础设施，顺序与「描述符可能引用期间不得销毁采样器」相反。改为先 ClearSamplerHandles() 摘引用（只清登记、不销毁），再让模块管理器销毁采样器。不新增按凭据退役入口：采样器全为预设、模块生命周期持有，无逐条淘汰调用方。"
+}
