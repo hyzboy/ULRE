@@ -257,6 +257,28 @@ namespace hgl::graph
             }
         }
 
+        // 几何域同样只返回 bool。注意受理≠已归还：受理后记录进 retiring 表，
+        // 由 PumpGeometryRetirement 凭 oracle 的完成证明分帧走完 ①~④。
+        {
+            const ValueArray<GeometryHandle> &geo = credential_retire_book_.GeometryRequests();
+
+            for (int i = geo.GetCount() - 1; i >= 0; --i)
+            {
+                if (!geo[i].IsValid())
+                {
+                    credential_retire_book_.RemoveGeometryAt(i);
+                    continue;
+                }
+
+                if (geometry_asset_registry_.RetireGeometryAssetByCredential(
+                        geo[i], token, "credential-book-geometry"))
+                {
+                    credential_retire_book_.RemoveGeometryAt(i);
+                    ++accepted;
+                }
+            }
+        }
+
         return accepted;
     }
 
@@ -433,6 +455,8 @@ namespace hgl::graph
         buffer_manager->SetCredentialRetireBook(&credential_retire_book_);
         material_manager->SetCredentialRetireBook(&credential_retire_book_);
         tex_manager->SetCredentialRetireBook(&credential_retire_book_);
+        // 几何域（rh7-open-geometry-gate）：注册表是值成员，挂簿同样只交非拥有指针。
+        geometry_asset_registry_.SetCredentialRetireBook(&credential_retire_book_);
 
         resource_domain_manager = module_manager->GetOrCreate<SSBOBufferRegistry>();
         if (!resource_domain_manager)

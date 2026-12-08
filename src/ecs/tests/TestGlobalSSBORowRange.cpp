@@ -932,8 +932,10 @@ namespace
                 "PumpRetirementAfterSubmit();");
             const bool runner_binds_clock = ContainsToken(runner_src,
                 "geometry_registry->SetRetireClockQueue(queue);");
+            // S3（rh7-open-geometry-gate）：帧末泵在预算之后追加完成证明 oracle 参数，
+            // 预算仍是第一个实参 ⇒ 这里只钉「预算打头」，不钉整条实参表。
             const bool runner_has_record_budget = ContainsToken(runner_src,
-                "geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame)");
+                "geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame,");
             // S1 fail-closed：提交水印证明不了 GPU 静默（已录制未提交的命令不进计数，
             // 每个 DeviceQueue wrapper 还各自一套序号域），而回收会清零行内容并放回行号。
             // ⇒ 帧末泵不得再按水印收行，也不得因为「拿到队列」就解除卸载门禁。

@@ -25,6 +25,9 @@ namespace hgl::graph
      * - 句柄是 128 位强类型载荷，故按资源大类分列存放，**不做类型擦除**：
      *   把 IBO 句柄当 compute 句柄派发会撞上另一套代际定义。
      * - 非拥有、非线程安全：与 `BufferRetireRing` 同规格，只在渲染线程的帧边界访问。
+     *
+     * Geometry 列由 rh7-open-geometry-gate 追加：`BeginRetire` 的单资产门禁拒绝时 park 句柄，
+     * 派发端改调 `RetireGeometryAssetByCredential`，凭据随记录走而不是开全局门禁。
      */
     class CredentialRetireBook
     {
@@ -40,6 +43,7 @@ namespace hgl::graph
         ValueArray<BufferHandle>    device_buffer_requests;
         ValueArray<PipelineHandle>  compute_pipeline_requests;
         ValueArray<TextureHandle>   texture_asset_requests;
+        ValueArray<GeometryHandle>  geometry_requests;
 
         /// 幂等 park：同一句柄重复拒绝只记一条；容量满或句柄无效 ⇒ false。
         template<typename T>
@@ -65,12 +69,14 @@ namespace hgl::graph
         bool ParkDeviceBuffer   (const BufferHandle   handle){return Park(device_buffer_requests,handle);}
         bool ParkComputePipeline(const PipelineHandle handle){return Park(compute_pipeline_requests,handle);}
         bool ParkTextureAsset   (const TextureHandle  handle){return Park(texture_asset_requests,handle);}
+        bool ParkGeometry       (const GeometryHandle handle){return Park(geometry_requests,handle);}
 
         const ValueArray<BufferHandle>   &IBORequests()             const{return ibo_requests;}
         const ValueArray<BufferHandle>   &VABRequests()             const{return vab_requests;}
         const ValueArray<BufferHandle>   &DeviceBufferRequests()    const{return device_buffer_requests;}
         const ValueArray<PipelineHandle> &ComputePipelineRequests() const{return compute_pipeline_requests;}
         const ValueArray<TextureHandle>  &TextureAssetRequests()    const{return texture_asset_requests;}
+        const ValueArray<GeometryHandle> &GeometryRequests()        const{return geometry_requests;}
 
         /// 派发端受理成功后按位摘除（保序：派发按倒序遍历，摘除不影响未处理项）。
         void RemoveIBOAt            (const int index){ibo_requests.Delete(index,1);}
@@ -78,6 +84,7 @@ namespace hgl::graph
         void RemoveDeviceBufferAt   (const int index){device_buffer_requests.Delete(index,1);}
         void RemoveComputePipelineAt(const int index){compute_pipeline_requests.Delete(index,1);}
         void RemoveTextureAssetAt   (const int index){texture_asset_requests.Delete(index,1);}
+        void RemoveGeometryAt       (const int index){geometry_requests.Delete(index,1);}
 
         int PendingCount()const
         {
@@ -85,7 +92,8 @@ namespace hgl::graph
                   +vab_requests.GetCount()
                   +device_buffer_requests.GetCount()
                   +compute_pipeline_requests.GetCount()
-                  +texture_asset_requests.GetCount();
+                  +texture_asset_requests.GetCount()
+                  +geometry_requests.GetCount();
         }
 
         /// 只在「已确认无凭据可用且资源已由其它路径收敛」时调用（关闭期末尾对账用）。
@@ -96,6 +104,7 @@ namespace hgl::graph
             device_buffer_requests.Clear();
             compute_pipeline_requests.Clear();
             texture_asset_requests.Clear();
+            geometry_requests.Clear();
         }
     };
 }//namespace hgl::graph

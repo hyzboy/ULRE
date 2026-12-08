@@ -23,6 +23,7 @@
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
+#include <hgl/vk/DeviceQueueCompletionOracle.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugCaptureQueue.h>
 #include <hgl/vk/DebugSnapshotGPU.h>
@@ -2136,10 +2137,12 @@ namespace hgl::ecs
         auto *geometry_registry = graphics->GetGeometryAssetRegistry();
         auto *row_registry      = graphics->GetGlobalSSBOBufferRegistry();
 
-        // ① 时钟绑定（幂等，**仅为 S3 预留接线**）：render_target 可能在 resize 后重建
-        //    ⇒ 每帧重设，代价是一次指针赋值。绑定动作本身不解引用该队列。
-        //    ⚠ S1：绑定队列**不**构成 GPU 静默证明，所以这里不再解除卸载门禁；
-        //    注册表在门禁未解除时也不会读它（见 GeometryAssetRegistry::IsBoundedRetireEvidenceActive）。
+        // ① 时钟绑定（幂等）：render_target 可能在 resize 后重建 ⇒ 每帧重设，代价是一次指针赋值。
+        //    绑定动作本身不解引用该队列。
+        //    ⚠ 绑定队列**不**构成 GPU 静默证明，所以这里不解除全局卸载门禁；
+        //    注册表在门禁未解除时也不会读水位（见 GeometryAssetRegistry::IsBoundedRetireEvidenceActive）。
+        //    S3（rh7-open-geometry-gate）走的是另一条通道：不可变提交 token + 完成证明，
+        //    由下面的 oracle 逐条查询，与这条 legacy 水位线互不相干。
         graph::IRenderTarget *target = context->Environment().GetRenderTarget();
         graph::DeviceQueue    *queue  = target ? target->GetQueue() : nullptr;
 
@@ -2165,10 +2168,15 @@ namespace hgl::ecs
 
         // ② 推进退休阶段。记录预算把突发摊到多帧；到上限计数进 budget 桶，
         //    所以「在分摊」与「卡住」在关闭报告里能分辨。
-        //    首版（S1）运行期只推进「本就无池资源」的记录；带池资源的记录保持 pin，
+        //    S3：带凭据的记录由 oracle 逐条查完成证明后放行；没有凭据的记录仍保持 pin，
         //    由 DeviceOwner 关闭序列在证明静默的点上排空（leak_and_report 口径）。
+        //    oracle 必须栈上短生命周期 —— 它只存来源裸指针，队列随 RT 重建即失效。
+        //    只登记 RT 的图形队列：几何记录的行资源全部由该队列上的绘制命令消费。
         constexpr int kRecordBudgetPerFrame = 64;
-        geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame);
+        graph::MultiQueueCompletionOracle geometry_oracle;
+        if (queue)
+            geometry_oracle.Add(queue);
+        geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame, &geometry_oracle);
 
         // ③（原 R5-d1 运行期有界回收）已移除：`CollectRetiredRowPools(提交水印, 行预算)`
         //    会在没有完成凭据的情况下清零并复用行号 —— 提交计数覆盖不了「已录制未提交」的命令，

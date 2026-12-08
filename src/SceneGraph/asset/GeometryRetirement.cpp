@@ -66,6 +66,13 @@ GeometryRetireGate GeometryRetireProbeGate(const GeometryRetireRecord &record,
 
     if (silent)                         return GeometryRetireGate::Ready;
 
+    // S3（rh7-open-geometry-gate）凭据通道：受理时拿到了**不可变提交凭据**的记录，
+    // 由判定器给出的完成证明裁决，与全局门禁标志无关。放在成对静默之后（关闭期静默是更强的
+    // 证据，先到先用），放在运行期水位之前（水位是纯序号量，不能与凭据混用 —— S1 三类反例）。
+    // 无凭据的记录跳过本支，行为与 S1/S2 逐字一致。
+    if (record.credential.IsValid())
+        return GeometryRetireCredentialGate(record.credential, record.credential_proven);
+
     // R5-c 运行期证据：记录带**有限**阈值，且队列已证明完成到该阈值之后。
     // 阈值是「引用归零那一刻的提交数 + 宽限」，因此它覆盖了最后一个可能引用本几何体的帧；
     // pin 行的阈值是 UINT64_MAX，任何有限水印都追不平 ⇒ 运行期永远收不到它们（安全侧不变）。

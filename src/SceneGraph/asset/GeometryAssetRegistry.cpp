@@ -5,8 +5,10 @@
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/core/ResourceRegistryTransaction.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
+#include<hgl/graph/core/CredentialRetireBook.h>
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
+#include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/vk/VKQueue.h>
 
 namespace hgl::graph
@@ -447,7 +449,16 @@ namespace hgl::graph
 
         // R4-e：首版 pin 模式。覆盖未满 ⇒ 单资产卸载/替换明确拒绝并计数。
         if(!SingleAssetUnloadAllowed(reason))
+        {
+            // S3：拒绝不等于丢弃。把句柄 park 进凭据簿，等帧提交完成后由渲染层带 token 重放
+            // （`RetireGeometryAssetByCredential`）。未绑定簿 / 句柄不可解析 ⇒ 旧行为：拒绝且不留痕。
+            const GeometryHandle park_handle = retire_handle.IsValid() ? retire_handle : HandleOf(asset);
+
+            if(credential_retire_book && park_handle.IsValid())
+                credential_retire_book->ParkGeometry(park_handle);
+
             return(false);
+        }
 
         // rh4-pc-3：第二段复检。条数**或**指纹任一变化即拒绝，原状保留（此刻尚未
         // 触碰身份与载荷，拒绝是零代价的）。
@@ -498,7 +509,18 @@ namespace hgl::graph
         // `IsBoundedRetireEvidenceActive()` 为 false 时水印恒为 0，有限阈值一律追不平（等价于 pin）。
         // 拿不到时钟（未绑定队列 / 队列尚未注册环 ⇒ 计数恒 0）⇒ 保持 UINT64_MAX：
         // 也就是退回「只在关闭静默点回收」，绝不能凭空造一个 0 或帧计数当凭据。
-        if(retire_clock_queue)
+        //
+        // S3：本次受理带凭据 ⇒ 阈值由**这份 token 的提交序号**派生，而不是读一个会被后续
+        // 提交推进的队列计数器。两者必须同源：阈值与完成证明都来自同一个不可变 token，
+        // 才不会出现「阈值来自 A 次提交、证明来自 B 次提交」的错配。
+        // 有限阈值同时是池侧的归还条件（`ReleaseRowRange` 的 ready_epoch），所以凭据记录
+        // 绝不能退回 UINT64_MAX —— 那等于受理之后永久 pin。
+        if(pending_retire_credential.IsValid())
+        {
+            record.credential  = pending_retire_credential;
+            record.ready_epoch = GeometryRetireEpochFromSubmit(pending_retire_credential.submit_serial);
+        }
+        else if(retire_clock_queue)
             record.ready_epoch = GeometryRetireEpochFromSubmit(retire_clock_queue->GetSubmitCount());
 
         if(!payload.HasPoolResources())
@@ -520,7 +542,8 @@ namespace hgl::graph
         return(true);
     }
 
-    int GeometryAssetRegistry::PumpGeometryRetirement(const int max_records)
+    int GeometryAssetRegistry::PumpGeometryRetirement(const int max_records,
+                                                      const SubmissionCompletionOracle *oracle)
     {
         // 每轮第一步：接回槽表真正交还的载荷（最后一次借用已归还），解除对应记录的
         // identity_deferred。必须排在「退休表为空就早退」之前 —— 否则封缄之后才归还的
@@ -564,6 +587,15 @@ namespace hgl::graph
             GeometryRetireRecord &record = retiring[i];
             GeometryRetireGate    gate;
 
+            // S3：带凭据的记录先问一次完成证明，再交给 Advance。
+            //
+            // 置位后单调不回退 —— 完成证明是不可撤销的事实，下一帧 oracle 换成别的队列实例
+            // （或 RT 重建导致 Unknown）都不该把已经证明过的完成撤回。
+            // oracle 为空 / token 无效 / 非 Complete ⇒ 保持 false，⓪ 继续拒绝（fail-closed）。
+            // 只查尚未证明的记录：已证明的不必每帧再问一次 tracker。
+            if(oracle && record.credential.IsValid() && !record.credential_proven)
+                record.credential_proven = (SubmissionCompletion::Complete == oracle->Query(record.credential));
+
             const bool progressed = GeometryRetireAdvance(record,&gate,proven_completed_epoch);
 
             if(GeometryRetireGate::Ready != gate)
@@ -586,6 +618,33 @@ namespace hgl::graph
         }
 
         return(removed);
+    }
+
+    // 无 oracle 的旧入口：只走关闭期成对静默 / legacy 水位两条通道，凭据记录必然停在 ⓪。
+    // 关闭序列与 Clear() 末尾用的就是它 —— 那时设备已静默，不需要再问完成证明。
+    int GeometryAssetRegistry::PumpGeometryRetirement(const int max_records)
+    {
+        return PumpGeometryRetirement(max_records,nullptr);
+    }
+
+    bool GeometryAssetRegistry::RetireGeometryAssetByCredential(const GeometryHandle handle,
+                                                                const GpuSubmissionToken &credential,
+                                                                const char *reason)
+    {
+        if(!handle.IsValid() || !credential.IsValid())
+            return(false);      //没有不可变凭据就不受理：退回 pin 比「凭水位放行」安全
+
+        GeometryBorrow borrow = BorrowGeometry(handle);
+        if(!borrow)
+            return(false);      //句柄已失效/换代：调用方（句柄簿）据此摘除请求
+
+        // 凭据只在本次 BeginRetire 期间可见，落进记录后立刻清空 —— 避免下一条走普通
+        // BeginRetire 的资产误继承别人的提交凭据。
+        pending_retire_credential = credential;
+        const bool accepted = BeginRetire(borrow.Get(),reason);
+        pending_retire_credential.Reset();
+
+        return(accepted);
     }
 
     int GeometryAssetRegistry::SealOutstandingRetirements(const char *why)
@@ -614,6 +673,12 @@ namespace hgl::graph
 
     bool GeometryAssetRegistry::SingleAssetUnloadAllowed(const char *reason)
     {
+        // S3：本次受理携带不可变提交凭据 ⇒ 只对这一次放行，全局门禁标志不动。
+        // 没有凭据的入口（引用归零回调、替换、测试）照旧被拒 —— 开闸是 per-request 的，
+        // 不是 per-registry 的，所以「拿到队列」永远不等于「解除门禁」。
+        if(pending_retire_credential.IsValid())
+            return(true);
+
         if(geometry_unload_gate_open.load())
             return(true);
 

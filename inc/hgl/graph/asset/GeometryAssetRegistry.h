@@ -9,6 +9,7 @@
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/vk/VKSubmissionToken.h>
 
 namespace hgl::graph
 {
@@ -16,6 +17,8 @@ namespace hgl::graph
     class BufferManager;
     class GeometryCreater;
     class DeviceQueue;
+    class CredentialRetireBook;
+    class SubmissionCompletionOracle;
 
     /**
      * 几何资产注册器 —— 句柄表的**唯一真值**（对标 `TextureManager` 的纹理句柄表）。
@@ -71,6 +74,24 @@ namespace hgl::graph
          * 绑定的是一个**非拥有**指针，目标可能随 RT 重建先于本注册表失效 ⇒ 未开闸时不得解引用。
          */
         DeviceQueue *   retire_clock_queue = nullptr;
+
+        /**
+         * @brief 凭据退休簿（S3）。非拥有，可为空。
+         *
+         * 全局卸载门禁恒关时，被单资产门禁拒绝的请求把句柄 park 到这里；渲染层在帧提交
+         * 完成后拿同一份提交凭据逐条重放（`RetireGeometryAssetByCredential`）。
+         * 簿里只存句柄，不存 token，也不持有任何 GPU 对象。
+         */
+        CredentialRetireBook *credential_retire_book = nullptr;
+
+        /**
+         * @brief 本次受理的 scoped 凭据。无效 token ⇒ 走旧路径（门禁照旧拒绝）。
+         *
+         * 只由 `RetireGeometryAssetByCredential` 在调用 `BeginRetire` 前后成对设置/清空，
+         * 不是可长期持有的状态：它让**这一次**受理越过单资产门禁，并把 token 派生的有限
+         * `ready_epoch` 与凭据一并写进退休记录。全局门禁标志不受它影响。
+         */
+        GpuSubmissionToken pending_retire_credential;
 
         ValueArray<GeometryAsset *> assets;             ///<句柄表(拥有)
 
@@ -205,6 +226,15 @@ namespace hgl::graph
 
         /// 当前「已证明完成」水位线；未绑定时返回 0（= 没有运行期凭据）。
         uint64_t GetProvenCompletedEpoch()const;
+
+        /**
+         * @brief 绑定凭据退休簿（S3）。非拥有，可为空；传 nullptr 解除绑定。
+         *
+         * 绑定后，单资产门禁拒绝的请求不再丢失：句柄入簿等帧提交后的凭据重放。
+         * 未绑定 ⇒ 拒绝就是拒绝（旧行为）。簿必须比本表活得久。
+         */
+        void SetCredentialRetireBook(CredentialRetireBook *book){credential_retire_book=book;}
+        CredentialRetireBook *GetCredentialRetireBook()const{return credential_retire_book;}
 
     public:     // 装配入口
 
@@ -407,6 +437,25 @@ namespace hgl::graph
         bool BeginRetire(GeometryAsset *asset,const char *reason);
 
         /**
+         * @brief 凭据 scoped 退休入口（S3）。渲染层在帧提交完成后按句柄重放。
+         *
+         * 与 `BeginRetire` 的差别只有一处：本次受理携带一份**不可变提交 token**，
+         * 于是单资产门禁对这一次放行，记录同时拿到凭据与由 `submit_serial` 派生的有限
+         * `ready_epoch`。全局卸载门禁标志不动 —— 没有凭据的入口一律照旧拒绝。
+         *
+         * 归还仍要等完成证明：泵只有在 oracle 判定该 token `Complete` 后才推进 ⓪，
+         * 所以「受理」与「归还」是两件事，受理不等于宣布 GPU 已静默。
+         *
+         * @param handle 目标几何句柄（必须可解析；借用只在本次调用内持有）
+         * @param credential 本次帧提交的 token；无效 ⇒ 直接拒绝，不改任何状态
+         * @param reason 仅用于拒绝时的日志
+         * @return 是否受理成功（幂等：已在退休流程中返回 true）
+         */
+        bool RetireGeometryAssetByCredential(const GeometryHandle handle,
+                                             const GpuSubmissionToken &credential,
+                                             const char *reason);
+
+        /**
          * @brief 证据闸门放行的分步泵（R4-c）。尽量推进所有退休记录，走完的出表。
          *
          * 每条记录先过 ⓪（注册表存在、实例代一致、凭据充足），不通过就整条原样挂住，
@@ -417,6 +466,17 @@ namespace hgl::graph
          * @return 本轮出表的记录数
          */
         int PumpGeometryRetirement(int max_records = INT_MAX);
+
+        /**
+         * @brief 带完成证明源的分步泵（S3）。
+         *
+         * 每条带凭据的记录在推进前先问一次 oracle：只有判定 `Complete` 才把
+         * `credential_proven` 置位，且**置位后单调不回退**（完成证明不可撤销）。
+         * oracle 为空 / token 无效 / 判定非 Complete ⇒ 记录原样挂住。
+         *
+         * @param oracle 完成证明源，非拥有；调用期间必须有效（渲染层用栈上短生命周期对象）
+         */
+        int PumpGeometryRetirement(int max_records, const SubmissionCompletionOracle *oracle);
 
         /// 退休记录数（诊断/关闭报告用；非 0 表示还有池资源没还完）
         int GetRetiringCount()const{return retiring.GetCount();}

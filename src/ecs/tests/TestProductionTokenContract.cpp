@@ -677,8 +677,15 @@ namespace
               "PT-6d1 几何资产走两阶段退休（BeginRetire + Pump）");
         Check(ContainsToken(geometry_hdr, "int PumpGeometryRetirement(int max_records = INT_MAX);"),
               "PT-6d2 几何退休由收割推进");
-        Check(!ContainsToken(geometry_hdr, "GpuSubmissionToken"),
-              "PT-6d3 几何注册表刻意不引入 GPU 提交凭据");
+        // S3（rh7-open-geometry-gate）起几何域毕业出「CPU 侧刻意不带 token」这一族。
+        // 原 PT-6d3 断言几何头不得出现 GpuSubmissionToken，那是 S1 的口径：当时唯一可用的
+        // 运行期证据是每队列提交水位，而水位覆盖不了「已录制未提交」，所以宁可全域 pin。
+        // S3 换成了不可变提交 token + 完成证明（oracle 逐条查询），这正是 S1 注释里指定的
+        // 解禁前提，故契约随实现一起演进为「必须提供凭据 scoped 入口」。
+        Check(ContainsToken(geometry_hdr, "bool RetireGeometryAssetByCredential("),
+              "PT-6d3 几何注册表提供凭据 scoped 退休入口（S3 取代 S1 的「刻意不带 token」）");
+        Check(ContainsToken(geometry_hdr, "hgl::atom_bool   geometry_unload_gate_open {false};"),
+              "PT-6d3b 全局卸载门禁仍默认关：凭据不得升级成全局开闸");
         Check(!ContainsToken(geometry_hdr, "RetireSampler"),
               "PT-6d4 几何注册表不越权退役采样器");
 

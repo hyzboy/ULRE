@@ -2,6 +2,7 @@
 
 #include<hgl/type/ValueArray.h>
 #include<hgl/graph/geo/VKGeometry.h>
+#include<hgl/vk/VKSubmissionToken.h>
 
 /**
  * GeometryRetirement —— Geometry 的**退休记录**与分步归还（批次 R4 ③④）。
@@ -194,6 +195,27 @@ struct GeometryRetireRecord
      */
     bool                       identity_deferred = false;
 
+    /**
+     * @brief 受理这条记录时依据的**不可变提交凭据**（S3 / rh7-open-geometry-gate）。
+     *
+     * 无效（默认）= 本记录不是凭据受理的，行为与 S1/S2 完全一致：⓪ 只认关闭期成对静默，
+     * 或显式解除门禁后的运行期水位。有效 = 受理方给出了「哪一次提交之后 GPU 不再引用这些行」
+     * 的具体证据，此时 ⓪ 改由 `credential_proven` 裁决，**不再看全局门禁标志**。
+     *
+     * 为什么把凭据存进记录而不是查全局：全局标志一开就对所有调用者放行，包括那些拿不出
+     * 任何凭据的调用者。凭据随记录走 ⇒ 准入是**逐条**的，没有凭据的记录永远保持 pin。
+     */
+    GpuSubmissionToken         credential;
+
+    /**
+     * @brief 上面那条凭据是否已取得完成证明（由退休泵用判定器刷新）。
+     *
+     * 完成证明是**单调**的：一旦证明完成就不会回退（见 `DeviceQueueCompletionOracle`
+     * 文件头「不取证据租约的理由」），所以这里缓存派生结论是安全的，泵每轮只做「或」不做赋值覆盖。
+     * 未取得证明 ⇒ ⓪ 给出 `PoolRetireClosed`（可恢复阻塞），记录留在表里等下一轮。
+     */
+    bool                       credential_proven = false;
+
     /// 默认构造 = 一条空记录（`ValueArray::Resize` 等按值填充路径需要）。
     GeometryRetireRecord() = default;
 
@@ -252,6 +274,27 @@ inline bool GeometryRetireEpochProven(const uint64_t ready_epoch,
                                       const uint64_t proven_completed_epoch)
 {
     return UINT64_MAX != ready_epoch && proven_completed_epoch >= ready_epoch;
+}
+
+/**
+ * @brief 凭据裁决（S3 / rh7-open-geometry-gate）：纯函数，无注册表/设备依赖。
+ *
+ * 只在记录**带有效凭据**时被调用（调用方先判 `credential.IsValid()`）。此时唯一的问题是
+ * 「这次提交被证明完成了吗」：
+ * - 凭据有效且已证明 ⇒ `Ready`，允许推进 ①~④；
+ * - 其余一律 ⇒ `PoolRetireClosed`，**可恢复**阻塞，下一轮再看。绝不猜完成。
+ *
+ * 函数内部再查一次 `IsValid()` 是刻意的 fail-closed：即使调用方漏判，无效凭据也拿不到放行。
+ *
+ * 刻意不看 `proven_completed_epoch`：那是纯序号量，跨队列/跨帧槽/跨实例都可能不同域，
+ * 而凭据自带 `queue_instance` + `device_generation`，判定器已按真实身份路由过。
+ * 两条通道混用正是 S1 列出的三类反例，这里保持互斥。
+ */
+inline GeometryRetireGate GeometryRetireCredentialGate(const GpuSubmissionToken &credential,
+                                                      const bool credential_proven)
+{
+    return (credential.IsValid() && credential_proven) ? GeometryRetireGate::Ready
+                                                       : GeometryRetireGate::PoolRetireClosed;
 }
 
 /// 闸门结论的短名（日志/断言用，不进入记录）

@@ -802,6 +802,10 @@ add_ecs_test(TestProductionTokenContract tests/TestProductionTokenContract.cpp)
 # 请求簿纯 CPU 行为 + 生产端 park / 帧边界派发 / 关闭收敛的源码契约。
 add_ecs_test(TestProductionRetireWiring tests/TestProductionRetireWiring.cpp)
 
+# rh7-open-geometry-gate：几何域凭据 scoped 退休开闸（S3）。
+# 凭据字段/裁决真值表/请求簿几何列/scoped 准入与四步收敛/证明单调性 + 接线源码契约。
+add_ecs_test(TestGeometryGateCredential tests/TestGeometryGateCredential.cpp)
+
 # S3-A 真机行为验收：同一凭据链在真实设备上的产生/判定/失败分支。
 # 无 GPU 环境时自行跳过（与 TestBufferSnapshotGPU 同口径）。
 add_ecs_test(TestSubmissionEvidenceGPU tests/TestSubmissionEvidenceGPU.cpp)
@@ -1442,6 +1446,14 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestProductionRetireWiring
+        PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
+
+    add_test(
+        NAME TestGeometryGateCredential
+        COMMAND TestGeometryGateCredential
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestGeometryGateCredential
         PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
 
     # 真机用例：同一时间只允许一个进程持有窗口/设备，避免与其它 GPU 用例交错。
