@@ -239,6 +239,30 @@ namespace
         Check(CountOccurrences(hdr, "rm_samplers.Clear()") == 1,
               "SM-6 单点全量清理");
     }
+    // ── SM-8 关闭顺序：先摘描述符引用，再销毁采样器（rh7-sampler-retire） ──
+    // 缺口：Close() 先 SAFE_CLEAR(module_manager)（⇒ SamplerManager 销毁 VkSampler），
+    // 再 SAFE_CLEAR(bindless_texture_manager_)。描述符基础设施在被拆之前仍可能引用
+    // 已销毁的采样器，违反「描述符引用期间不得销毁采样器」的约束。
+    void TestCloseOrderClearsSamplerRefsFirst(const AnsiString &ctx, const AnsiString &bindless_hdr,
+                                              const AnsiString &bindless_cpp)
+    {
+        Check(strstr(bindless_hdr.c_str(), "void ClearSamplerHandles();") != nullptr,
+              "SM-8 bindless 暴露「放弃采样器引用」入口");
+        Check(SegmentContains(bindless_cpp, "void BindlessTextureManager::ClearSamplerHandles()", "\n}",
+                              "samplers_.Clear();"),
+              "SM-8 放弃引用只清登记");
+        Check(!SegmentContains(bindless_cpp, "void BindlessTextureManager::ClearSamplerHandles()", "\n}",
+                               "vkDestroySampler("),
+              "SM-8 放弃引用不得销毁任何句柄（销毁权在 SamplerManager）");
+
+        // 顺序契约：ClearSamplerHandles 必须出现在 SAFE_CLEAR(module_manager) 之前。
+        Check(SegmentContains(ctx, "ClearSamplerHandles();", "SAFE_CLEAR(module_manager)",
+                              "ClearSamplerHandles();"),
+              "SM-8 关闭序列先摘描述符引用");
+        Check(SegmentContains(ctx, "ClearSamplerHandles();", "SAFE_CLEAR(bindless_texture_manager_)",
+                              "ClearSamplerHandles();"),
+              "SM-8 摘引用发生在模块销毁与 bindless 销毁之间");
+    }
 }//namespace
 
 int main(int, char **)
@@ -271,6 +295,7 @@ int main(int, char **)
         GLogError(u8"TestSamplerOwnership: 读取 VKBindlessTextureManager.cpp 失败");
 
     g_phase = 6; TestProductionOwnershipPath(ctx, bindless_hdr, bindless_cpp);
+    g_phase = 7; TestCloseOrderClearsSamplerRefsFirst(ctx, bindless_hdr, bindless_cpp);
 
     if (g_failed == 0)
     {

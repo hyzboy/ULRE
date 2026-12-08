@@ -609,8 +609,22 @@ bool BindlessTextureManager::RegisterSamplerHandles(const VkSampler *handles, ui
     return true;
 }
 
-bool BindlessTextureManager::RegisterSamplers(const VkSamplerCreateInfo *infos, uint32_t count)
+void BindlessTextureManager::ClearSamplerHandles()
 {
+    // 只放弃登记，绝不销毁：句柄归 SamplerManager。关闭序列必须先走这里，
+    // 再让模块管理器销毁采样器，否则「先销毁采样器、后拆描述符基础设施」会
+    // 违反「描述符仍可能引用该采样器期间不得销毁」的约束。
+    if (samplers_owned_)
+    {
+        LogWarning(u8"[BindlessTextureManager] ClearSamplerHandles 时仍有自建句柄（%u 个）："
+                     u8"调用方应先按 OwnsSamplers() 自行销毁", samplers_.GetCount());
+    }
+
+    samplers_.Clear();
+    samplers_owned_ = false;
+}
+
+bool BindlessTextureManager::RegisterSamplers(const VkSamplerCreateInfo *infos, uint32_t count){
     if (!infos || count == 0)
         return false;
     if (!IsValid())

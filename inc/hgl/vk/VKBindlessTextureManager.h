@@ -180,6 +180,18 @@ namespace hgl::graph
         /// 已注册的 sampler 数量。
         uint32_t GetSamplerCount() const { return static_cast<uint32_t>(samplers_.GetCount()); }
 
+        /**
+         * 放弃对已登记 sampler 句柄的引用（不销毁任何 `VkSampler`）。
+         *
+         * 用途：关闭序列中**先**摘掉描述符侧的引用，**再**让持有的
+         * `SamplerManager` 销毁句柄。反过来的顺序（先销毁采样器、后拆描述符基础设施）
+         * 会违反「描述符可能仍引用该采样器期间不得销毁」的约束。
+         *
+         * @note 只清登记值与拥有权标记；自行创建的句柄若仍由本管理器拥有，
+         *       调用方必须在此之前先按 `OwnsSamplers()` 决定是否自行销毁。
+         */
+        void ClearSamplerHandles();
+
         /// 本管理器是否拥有已登记的 sampler 句柄（true 才负责销毁）。
         bool OwnsSamplers() const { return samplers_owned_; }
 

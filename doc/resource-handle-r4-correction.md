@@ -6045,3 +6045,63 @@ PowerShell 的 `-ArgumentList` 收到**数组**时只做空格拼接、不做命
   该普查现为兼容层兜底，不是主判据。
 - **生产退役调用点**：谁在何时 `ReleaseFontSource`（例如按 LRU 淘汰字体）属
   `rh7-production-retire-wiring`，本节点只保证「有推迟就有收割」。
+## 88 rh7-sampler-retire：关闭序列先摘描述符引用再销毁采样器
+
+### 88.1 现状核实（不重复造 S5）
+
+`前置 B / S5` 的采样器所有权收敛已经落地，本节先确认后再找**仍未闭环**的一条：
+
+- `SamplerManager`（`inc\hgl\graph\module\SamplerManager.h`）用 `AutoIdObjectManager` 持有 `Sampler*`；
+  `Release(Sampler*)` 走计数，归零即 `rm_samplers.Release(id, true)` —— **真正删除并摘表**，
+  不是只减计数（该缺陷已修）。
+- `BindlessTextureManager`：`RegisterSamplerHandles`（非拥有，只写 binding=1 描述符，
+  绝不 `vkDestroySampler`）与 `RegisterSamplers`（自建自毁，仅清理 `samplers_owned_` 为真时
+  的旧句柄）。`samplers_owned_` 决定销毁权，避免越权。
+- 生产路径：`GraphicsContext.cpp:422` 经 `sampler_manager->CreateSampler(...)` 创建，
+  `:437` 经 `RegisterSamplerHandles(...)` 登记 —— 与 S5 决策一致。
+
+### 88.2 仍未闭环：关闭顺序与描述符引用相反
+
+`GraphicsContext::Close()` 的 `DestroyDependents` 阶段原本是：
+
+```
+SAFE_CLEAR(module_manager)              // ⇒ GraphModuleManager 析构 ⇒ SamplerManager::Release()
+                                        //   ⇒ 逐个 delete Sampler ⇒ vkDestroySampler
+...
+SAFE_CLEAR(bindless_texture_manager_)   // 之后才拆引用这些句柄的描述符基础设施
+```
+
+即**先销毁采样器、后拆引用它的描述符基础设施**。Vulkan 的销毁约束是「不得在描述符可能仍引用该
+采样器期间销毁」，这里的顺序与之相反：`bindless_texture_manager_` 里的 `samplers_` 数组在
+`Destroy()` 里仍然存在，`samplers_owned_` 为假只是「不越权销毁」，并不代表引用关系已经解除。
+
+### 88.3 改动
+
+| 位置 | 改动 |
+| --- | --- |
+| `inc\hgl\vk\VKBindlessTextureManager.h` | 新增 `void ClearSamplerHandles();` |
+| `src\Vulkan\VKBindlessTextureManager.cpp` | 实现：只 `samplers_.Clear()` + `samplers_owned_ = false`，**绝不** `vkDestroySampler`；若发现仍有自建句柄则 `LogWarning` 要求调用方先自行销毁 |
+| `src\SceneGraph\render\GraphicsContext.cpp` | `DestroyDependents` 阶段在 `SAFE_CLEAR(module_manager)` **之前**调用 `ClearSamplerHandles()` |
+| `src\ecs\tests\TestSamplerOwnership.cpp` | 新增 SM-8 五条断言（见 88.4） |
+
+为什么不是在 `Close()` 里提前 `SAFE_CLEAR(bindless_texture_manager_)`：那样会提前拆掉其他模块
+在 `Release()` 期间可能仍要用的描述符布局。摘引用是**最小充分**动作。
+
+### 88.4 回归（SM-8，五条）
+
+| 断言 | 含义 |
+| --- | --- |
+| bindless 暴露 `ClearSamplerHandles()` | 入口存在 |
+| 实现只 `samplers_.Clear()` | 只放弃登记 |
+| 实现内**不得**出现 `vkDestroySampler` | 销毁权仍在 SamplerManager |
+| `ClearSamplerHandles()` 出现在 `SAFE_CLEAR(module_manager)` 之前 | 先摘引用 |
+| 摘引用在模块销毁与 bindless 销毁之间 | 顺序落在正确窗口 |
+
+### 88.5 诚实边界
+
+- 本节点不新增「按提交凭据退役采样器」：采样器全部是**预设、模块生命周期**持有，
+  没有逐条退役的调用方；凭空造一条 `RetireSampler(token)` 只会留下无人驱动的死代码。
+- `RegisterSamplers`（自建自毁）保留为兼容入口，但生产路径已不用；其销毁仍受
+  `samplers_owned_` 约束。
+- 若将来出现采样器逐条淘汰的真实需求，应在 `SamplerManager` 上引入身份 + 借用 + 帧边界延迟销毁，
+  而不是在 bindless 侧做第二次所有权。

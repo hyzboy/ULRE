@@ -935,6 +935,13 @@ namespace hgl::graph
         // ── 阶段 DestroyDependents：GPU 依赖资源已退休，才可以销毁模块与池。
         report.stage = DeviceCloseStage::DestroyDependents;
 
+        // 先摘掉描述符侧对采样器句柄的引用，再销毁持有它们的模块。
+        // 反过来的顺序（module_manager 先走 ⇒ SamplerManager 销毁 VkSampler，
+        // 之后才拆 bindless 描述符基础设施）违反「描述符仍可能引用该采样器期间
+        // 不得销毁」的约束（rh7-sampler-retire）。
+        if (bindless_texture_manager_)
+            bindless_texture_manager_->ClearSamplerHandles();
+
         GLogDebug(u8"GraphicsContext::Shutdown() - 正在销毁 GraphModuleManager");
         // GraphModuleManager destructor will call Release() on all modules automatically
         // This ensures proper cleanup order
