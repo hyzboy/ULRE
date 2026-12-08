@@ -5683,3 +5683,93 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 新增的 4 个节点与已解阻的 `cluster-bare-cb-migration` 均进入会话活动清单；`plan-sync-new-tasks`
 是本节的执行元任务，图与门禁同步提交后即归档删除。全量活动节点 34 项（含该元任务）、依赖 81 条、
 无环。
+## 82 rh7-pass-reality-audit：RenderPass 所有权、收割与调用现状的实测口径
+
+本节是 `rh7-pass-retire` 的前置调查。文档此前三次记错 Pass 侧的 drain 数量（§74「8 处调用点」、
+§76 与 §78 的连带表述），故本节只写**可在源码中逐点核对**的事实，并明确区分「管理器级已接线」
+与「通道级未接线」两条不同的所有权链。审计以 `78c8d1d77` 之后的 `0f00275b1` 为基线。
+
+### 82.1 所有权：谁是载荷的唯一所有者
+
+| 层 | 容器 | 语义 | 唯一所有者 |
+| --- | --- | --- | --- |
+| 管理器 | `RenderPassIndex`（`UnorderedMap<AnsiString,RenderPassHandle>`） | 名称 → **身份**，不是裸指针 | 否（索引） |
+| 管理器 | `render_pass_slots`（`GenerationalSlotMap<RenderPassTag,RenderPass>`） | 代际身份表，域 `CpuOnly(ResourceKind::RenderPass)` | **是** |
+| 通道 | `pipeline_list`（`ValueArray<Pipeline *>`） | 非拥有索引（只断开关联） | 否 |
+| 通道 | `pipeline_slots`（`GenerationalSlotMap<PipelineTag,Pipeline>`） | 代际身份表，域 `CpuOnly(ResourceKind::Pipeline)` | **是** |
+| 通道 | `pipeline_memo` | 早退旁表（`program_digest` + `strip_fragment_shader` 键），条目带 `pipeline_handle` | 否 |
+| 通道 | `pipeline_retirement_` + `pipeline_retire_ring_` | GPU 在飞退役队列/环，环装配 `cpu_only=false` | 否（队列持有到证明） |
+
+结论：`RenderPass` 与 `Pipeline` 的物理销毁点都**只在槽表交出载荷之后**。`pipeline_list` /
+`pipeline_memo` 是旁表，任何「直接 delete」若绕过槽表才是缺陷——现状没有这种调用，析构与释放
+路径都先走 `TryCloseAndTakeAlive` / `ReleaseSlot`。
+
+### 82.2 调用点普查（全仓实测）
+
+`AcquireRenderPass` / `AcquireDepthOnlyRenderPass`（生产）：
+
+| 调用点 | 场景 |
+| --- | --- |
+| `src\SceneGraph\module\SwapchainModule.cpp:308` | 交换链通道 |
+| `src\SceneGraph\module\RenderTargetManager.cpp:380` | 离屏目标通道 |
+| `src\ecs\systems\render\collect\RenderCollectInternal.cpp:206` | 材质深度预通道（逐材质路径，热） |
+
+通道释放/收割（生产）：
+
+| 入口 | 生产调用者 |
+| --- | --- |
+| `RenderPassManager::DrainDeferredDestroy()`（`RenderPassManager.cpp:287`） | `GraphicsContext::DrainDeferredResources()`（`GraphicsContext.cpp:1012`） |
+| `GraphicsContext::DrainDeferredResources()`（`:1007`） | `WorldRenderRunner::FinishManagedFrame()` 最外层帧收口；`GraphicsContext::Shutdown()` 在 `Close()` 之前 |
+| `RenderPassManager::ReleaseRenderPass()`（`:301`） | **0 处**（仅测试） |
+| `RenderPassManager::BorrowRenderPass()` | **0 处**（仅测试） |
+
+通道级管线回收（生产）：
+
+| 入口 | 生产调用者 | 测试调用者 |
+| --- | --- | --- |
+| `RenderPass::ReleasePipeline()`（`VKRenderPass.cpp:336`） | **0 处** | `TestResourceTelemetryProductionLifetime.cpp:942` |
+| `RenderPass::DrainDeferredPipelines()`（`:388`） | **0 处** | 同文件 `:945` |
+| `RenderPass::RetirePipeline()`（`:417`） | **0 处** | 无直接调用（仅源码钉 `TestRenderPassOwnership.cpp:503/509/512`） |
+| `RenderPass::PumpPipelineRetirement()`（`:450`） | **0 处** | 无直接调用（仅源码钉 `:506/:515`） |
+
+即：**管理器级收割已接线，通道级管线收割未接线**。这与此前「8 处 `DrainDeferredPipelines` 调用点」
+的说法相反，§80.2 已给出同一结论，本节补上完整调用点表与生产/测试的分类。
+
+### 82.3 已接线部分为什么成立
+
+- 帧边界：`WorldRenderRunner::FinishManagedFrame` 限定 `outermost`，此时本帧全部 RAII 借用已随栈展开
+  归还，`DrainDeferredDestroy` 只取 `TakePendingReleased`（借用未归还者仍在槽表，不会被提前销毁）。
+  成功帧与失败帧都收割，回收不依赖提交结果。
+- 关闭：`GraphicsContext::Shutdown()` 先 `DrainDeferredResources()` 再 `Close()`（顺序契约由
+  `TestDeferredDrainWiring.cpp:151-160` 钉住）。
+- 管理器析构：`~RenderPassManager()` 先 `Release()`（`TryCloseAndTakeAlive` + 精确 delete + 再次收割），
+  再对仍有借用的情况 `CloseDomain()`，最后 `DrainDeferredDestroy()`。
+- 通道析构：`~RenderPass()` 用 `TryCloseAndTakeAlive` 一次原子完成「准入关闭 + 载荷移交」；借出未归还的
+  管线留在控制存储里 fail-closed 保留（`LogWarning` 明示「不 UAF」）。
+
+### 82.4 真正的缺口（`rh7-pass-retire` 的可验收范围）
+
+1. **推迟管线无人收割**。`ReleasePipeline` 的 `DeferredUses` 分支只摘 `pipeline_memo`，载荷留在
+   `pending_released`；而 `DrainDeferredPipelines` 在生产中 0 调用者。管理器不遍历通道，故帧边界收割
+   触及不到通道内的管线推迟表。缺失后果：管线推迟载荷一直活到通道整体析构；若此时仍有借用，则按
+   上面的 fail-closed 规则**泄漏**而非 UAF。
+2. **GPU 在飞退役未接线**。`RetirePipeline` / `PumpPipelineRetirement` 生产 0 调用者，且通道域为
+   `CpuOnly`。因此「管线何时能被物理销毁」目前**只由 CPU 借用是否归零决定**，没有「提交已被证明完成」
+   这一维；`RetirePipeline` 已内置 `BorrowCountOf>0` 拒绝，但无人驱动。
+3. **通道关闭前的泵空缺位**。`PendingPipelineRetirementCount()` 已暴露挂起量，但没有任何关闭序列在
+   销毁通道前把它泵到 0；现依赖 fail-closed 泄漏兜底。
+
+以上三条与「直接 delete 载荷」不是同一问题：现有 delete 均在槽表交出载荷之后执行，本身不构成
+提前销毁。`rh7-pass-retire` 的验收应针对 1–3，而不是「删掉所有 delete」。
+
+### 82.5 交接给 `rh7-pass-retire` 的验收边界
+
+| 项 | 要求 |
+| --- | --- |
+| 帧边界通道级收割 | 最外层帧收口在管理器收割之外，另有一次「逐活通道泵管线推迟表」的动作；借用未归还者不得被销毁 |
+| GPU 证明驱动 | `RetirePipeline` 有生产调用路径与每帧 `PumpPipelineRetirement`；`Pending`/`Unknown`/无预言机一律保留 |
+| 关闭前泵空 | 通道销毁前把 `PendingPipelineRetirementCount()` 泵到 0，泵不动则如实告警而非静默 |
+| 回归 | 借用中释放→归还后收割、GPU 在飞不回收、重复释放幂等、关闭收敛；不把 fail-closed 泄漏当作通过 |
+| 禁止 | 为省事把 `DrainDeferredPipelines` 改成「无条件 delete」或降低借用判据 |
+
+`rh7-pass-retire` 不得以「管理器级收割已接线」为由声称本节点已完成——两者是不同的所有权链。
