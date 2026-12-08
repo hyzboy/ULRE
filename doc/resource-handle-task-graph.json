@@ -986,7 +986,7 @@
     {
       "id": "rh7-texture-bindless-clock-migration",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh7-production-token-contract"
       ]

@@ -1,0 +1,340 @@
+{
+  "task": "rh7-texture-bindless-clock-migration",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "68699044f85c90d0fde1373e6545b092a02ba4b7",
+  "prerequisites": [
+    {
+      "id": "rh7-production-token-contract",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-production-token-contract.json",
+      "commit": "e086087e9583170296afaeee4314d83e206494e8"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "纹理退休阈值算法收敛为唯一一份纯函数，口径为已成功提交计数而非帧计数，且把「无凭据」与「水位 0」都做成 fail-closed 哨兵",
+      "evidence": "新增 inc/hgl/vk/TextureRetireClock.h：kTextureRetireEpochDelay=3(:42)、TextureRetireEpochFromSubmit(:53) 在 submit_serial==0 时返回 UINT64_MAX 永久 pin、TextureRetireEpochProven(:67) 以 UINT64_MAX!=ready_epoch && 0ull!=proven_completed_epoch && proven_completed_epoch>=ready_epoch 判定，比 geometry 版多一条水位 0 守卫。TestBindlessSlotAllocator SB-4 共 8 条钉住纯函数边界（提交计数 0 不造凭据、宽限相等、阈值单调、水位只到提交点不得判完成、水位 0 不得放行），SB-5 共 8 条钉住无凭据即永久 pin（默认阈值与 FromSubmit(0) 不得被任何有限水位放行，有限水位只放行有界阈值那一条）。TestBindlessSlotAllocator 全文件 38 条断言通过",
+      "status": "met"
+    },
+    {
+      "item": "帧计数退休时钟从纹理链路整体移除：TextureManager 的 texture_frame_serial_ 与 BindlessTextureManager 的 frame_serial_ 两个成员删除，槽位层不再自加帧宽限，且不得回流",
+      "evidence": "inc/hgl/graph/module/TextureManager.h 删除 texture_frame_serial_、inc/hgl/vk/VKBindlessTextureManager.h 删除 frame_serial_ 与两处自增；inc/hgl/vk/VKBindlessSlotAllocator.h 的 RetiringSlot 改持 ready_epoch(:18)，Retire(:105) 原样记录(:118)。TestRetirementCredentialClock::TestTextureRetireClock 以 14 条断言 / 6 个源做正负双向钉：负向禁 HGL_FRAME_SLOT_TOTAL 与 texture_frame_serial_ 与 retire_frame 于 src/SceneGraph/module/TextureManager.cpp、禁 HGL_FRAME_SLOT_TOTAL 与 frame_serial_ 于 src/Vulkan/VKBindlessTextureManager.cpp、禁三者于 inc/hgl/vk/VKBindlessSlotAllocator.h。TestRetirementCredentialClock 通过",
+      "status": "met"
+    },
+    {
+      "item": "纹理本体与 bindless 槽是同一所有权切片：销毁时只算一次阈值并同时交给两侧，回收时两侧共用同一个已证明完成水位",
+      "evidence": "src/SceneGraph/module/TextureManager.cpp Destory(:224) 在 :230 只算一次 ready_epoch=TextureRetireEpochFromSubmit(GetRetireSubmitSerial())，:235 交 bindless->UnregisterTexture(tex->GetUniqueID(),ready_epoch)、:240 写入 pending.ready_epoch；UpdateUploadQueue(:586) 在 :588 取一次 proven_epoch，:591 ReclaimRetiredSlots(proven_epoch) 与 :597 TextureRetireEpochProven(pending.ready_epoch,proven_epoch) 共用同一水位。inc/hgl/graph/module/TextureManager.h:56 待删记录默认 ready_epoch=UINT64_MAX。TestTextureRetireClock 以 SegmentContains 对 Destory 段与 UpdateUploadQueue 段分别钉住这两条共用关系",
+      "status": "met"
+    },
+    {
+      "item": "退休时钟由生产渲染泵绑定，且与 geometry 取同一个 DeviceQueue，保证阈值与水位同域（R3-G）；未绑定队列时两个读数 fail-closed 返回 0",
+      "evidence": "src/ecs/support/render/WorldRenderRunner.cpp PumpRetirementAfterSubmit(:2127) 把 target/queue 取值上移到注册表早退之前，:2150 texture_manager->SetRetireClockQueue(queue) 与 :2155 geometry_registry->SetRetireClockQueue(queue) 取同一个 queue（后者逐字保留，既有 TestGeometryRetirement:945 与 TestGlobalSSBORowRange:934 的钉子不变）。inc/hgl/graph/module/TextureManager.h:62 retire_clock_queue 成员与 :227/:228 SetRetireClockQueue/GetRetireClockQueue 与 GeometryAssetRegistry 同一约定；src/SceneGraph/module/TextureManager.cpp GetRetireSubmitSerial(:574) 走 GetSubmitCount、GetProvenCompletedEpoch(:579) 走 GetProvenCompletedSerial，未绑定均返回 0ull。TestTextureRetireClock 对两读数函数段内钉 GetSubmitCount/GetProvenCompletedSerial/0ull，对 runner 段钉纹理时钟绑定行",
+      "status": "met"
+    },
+    {
+      "item": "槽位层只透传调用方凭据、不自行造阈值，回收只认唯一判定纯函数；非主人纹理不得退休他人槽位",
+      "evidence": "src/Vulkan/VKBindlessTextureManager.cpp UnregisterTexture(:515) 保留 handle_ownership_.IsOwner 主人校验（非主人只摘映射），主人路径 :531 slot_allocator_.Retire(tex_handle,ready_epoch)；ReclaimRetiredSlots(:534) 纯转发 :536 slot_allocator_.Reclaim(proven_completed_epoch)。inc/hgl/vk/VKBindlessSlotAllocator.h Reclaim 两遍扫描都只认 TextureRetireEpochProven（:136 数 still_retiring 供 Reserve、:145 真回收），回收前再校验 state==State::Retiring；:128 文档明确无凭据记录永不放行。TestBindlessSlotAllocator SB-3 共 8 条钉住「只有水位追平阈值且仍处于 Retiring 的槽回空闲表、回收后不复用同一 handle」，TestTextureRetireClock 对 btm 与 alloc 段正向钉透传与判定",
+      "status": "met"
+    },
+    {
+      "item": "真机验证：GPU 上传退休四轮的时钟推进改为真实空提交，四配置八用例全绿，既有钉子零改动保绿",
+      "evidence": "src/ecs/tests/TestTextureUploadRetireGPU.cpp 绑定 clock_queue 并新增 tick_clock（Begin/End 到 SubmitDetailed 到 device->WaitIdle() 到 delete cmd，顺序修复 VUID-vkFreeCommandBuffers-pCommandBuffers-00047），pump_frames 全部替换为 pump_retire 共 5 个调用点（R1/R2/R4-rec4/R4-rec5 各 +2 轮、R3 +3 轮），58 条 Check 在真机自报 77 项全部通过，设备 AMD Radeon RX 6700 XT，无验证层报错。本文件 tests 32 条覆盖 8 个用例在 build 与 build-bridge 两目录、Debug 与 Release 两配置重放，全部 exit_code 0、passed=true、skipped=false。TestBindlessHandleOwnership / TestTextureHandleLifecycle / TestGeometryRetirement / TestGlobalSSBORowRange / TestReadbackTrackedGPU 五个既有用例未改动而通过",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestBindlessSlotAllocator",
+      "command": "ctest --test-dir build -C Debug -R ^TestBindlessSlotAllocator$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBindlessSlotAllocator-200548.log"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBindlessHandleOwnership-200548.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureHandleLifecycle-200548.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestRetirementCredentialClock-200548.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryRetirement-200548.log"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGlobalSSBORowRange-200548.log"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureUploadRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureUploadRetireGPU-200549.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestReadbackTrackedGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestReadbackTrackedGPU-200551.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBindlessSlotAllocator",
+      "command": "ctest --test-dir build -C Release -R ^TestBindlessSlotAllocator$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestBindlessSlotAllocator-200820.log"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestBindlessHandleOwnership-200820.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestTextureHandleLifecycle-200820.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestRetirementCredentialClock-200820.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestGeometryRetirement-200820.log"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestGlobalSSBORowRange-200820.log"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureUploadRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestTextureUploadRetireGPU-200820.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build -C Release -R ^TestReadbackTrackedGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestReadbackTrackedGPU-200821.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBindlessSlotAllocator",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBindlessSlotAllocator$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBindlessSlotAllocator-200811.log"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBindlessHandleOwnership-200811.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureHandleLifecycle-200811.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestRetirementCredentialClock-200811.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryRetirement-200811.log"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGlobalSSBORowRange-200811.log"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureUploadRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureUploadRetireGPU-200811.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestReadbackTrackedGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestReadbackTrackedGPU-200813.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBindlessSlotAllocator",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBindlessSlotAllocator$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestBindlessSlotAllocator-200958.log"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestBindlessHandleOwnership-200958.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestTextureHandleLifecycle-200958.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestRetirementCredentialClock-200958.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestGeometryRetirement-200958.log"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestGlobalSSBORowRange-200958.log"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureUploadRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestTextureUploadRetireGPU-200958.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestReadbackTrackedGPU",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestReadbackTrackedGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestReadbackTrackedGPU-200959.log",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/module/TextureManager.h",
+    "inc/hgl/vk/TextureRetireClock.h",
+    "inc/hgl/vk/VKBindlessSlotAllocator.h",
+    "inc/hgl/vk/VKBindlessTextureManager.h",
+    "src/SceneGraph/module/TextureManager.cpp",
+    "src/Vulkan/VKBindlessTextureManager.cpp",
+    "src/ecs/support/render/WorldRenderRunner.cpp",
+    "src/ecs/tests/TestBindlessSlotAllocator.cpp",
+    "src/ecs/tests/TestRetirementCredentialClock.cpp",
+    "src/ecs/tests/TestTextureUploadRetireGPU.cpp"
+  ],
+  "deliverables": [
+    "inc/hgl/vk/TextureRetireClock.h（新增 74 行）：纹理/bindless 退休阈值算法的唯一副本，三件套纯函数 kTextureRetireEpochDelay / TextureRetireEpochFromSubmit / TextureRetireEpochProven，含 R3-G 契约注释与 S1 边界声明（固定宽限不是完成证明）",
+    "生产迁移七文件：TextureManager.h/.cpp 删除 texture_frame_serial_ 并改持 ready_epoch 与 retire_clock_queue；VKBindlessTextureManager.h/.cpp 删除 frame_serial_ 并把 UnregisterTexture/ReclaimRetiredSlots 改收凭据；VKBindlessSlotAllocator.h 的 Retire/Reclaim 改收凭据与原样记录；WorldRenderRunner.cpp 追加纹理时钟绑定并与 geometry 同队列",
+    "src/ecs/tests/TestBindlessSlotAllocator.cpp：SB-3 改写为凭据水位语义，新增 SB-4 纯函数边界 8 条与 SB-5 永久 pin 8 条，全文件 38 条断言",
+    "src/ecs/tests/TestRetirementCredentialClock.cpp：新增 TestTextureRetireClock()（14 条断言 / 6 个源，含 3 组帧计数负向钉）并在 main 注册为第 5 条契约",
+    "src/ecs/tests/TestTextureUploadRetireGPU.cpp：clock_queue 绑定 + tick_clock 真实空提交 + pump_retire 替换 pump_frames（5 个调用点），并修复命令缓冲释放顺序（WaitIdle 先于 delete）",
+    "doc/resource-handle-r4-correction.md §94：现状核实、改动逐行引用、S1 语义边界、回归表与可复用取证方法约定"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTextureUploadRetireGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T20:05:48",
+    "notes": "build × Debug/Release 矩阵于提交 68699044f 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": "生产行为改动节点（非纯断言节点），落实 r4-correction §71.5 边界表末行与 §80.3 第 3 项：TextureManager 与 Bindless 槽位时钟是同一所有权切片，必须一起从帧计数迁到提交凭据。迁移前三个模块各自算一遍阈值（TextureManager 的 texture_frame_serial_ + HGL_FRAME_SLOT_TOTAL、BindlessTextureManager 的 frame_serial_、BindlessSlotAllocator::Retire 再加一次帧宽限），而 geometry 侧已在 rh7-geometry-retire 迁到 DeviceQueue 提交凭据，导致同一帧内两条退休时钟不同域。本次把阈值算法收敛为 inc/hgl/vk/TextureRetireClock.h 一份纯函数，阈值在最上游算一次并原样透传，下游不得再加宽限。诚实边界：(1) S1 未消除——kTextureRetireEpochDelay 是固定宽限，只保证阈值落在若干次成功提交之后，不是完成证明；真正的 token 租约与完成预言机接线归 rh7-production-retire-wiring；(2) 未绑定队列时两个读数都返回 0，阈值退化为 UINT64_MAX 且水位为 0，两道守卫各自都足以阻止回收，无凭据记录永不放行而不是立刻放行；(3) 永久 pin 不构成 GPU 对象泄漏——TextureManager::Release() 在 RetireAllowed 放行后不看凭据整体销毁待删记录，未放行则整体保留并计残留（O1=leak_and_report）；BindlessTextureManager::Destroy() 只释放描述符缓冲与显存，槽位分配器是纯 CPU 记账，随管理器析构消失，永久 pin 只意味着槽号不再复用；(4) 帧计数负向断言只覆盖本次三个纹理相关文件，全仓「帧计数不得作为退休凭据」的门禁归 rh7-unpin-gate；(5) §80.2 的零调用者入口仍无生产调用点，不在本节点范围。GPU 取证教训：delete RenderCmdBuffer 会调 vkFreeCommandBuffers，命令缓冲仍在 pending 状态时释放违反 VUID-vkFreeCommandBuffers-pCommandBuffers-00047（首跑 0xC0000005），tick_clock 必须先 device->WaitIdle() 再 delete；空命令缓冲可以成功提交，推进时钟不需要伪造渲染工作。改动触及 inc/hgl/vk 与 inc/hgl/graph 公共头，故按门禁要求提供 build 与 build-bridge 双目录、Debug 与 Release 双配置共 32 条测试。"
+}

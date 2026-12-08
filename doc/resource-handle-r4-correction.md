@@ -6405,3 +6405,101 @@ PT-6 的关键判定：
 - 本次不接线任何零调用者入口，也不宣称生产路径已使用该契约。
 - D 族的四条否定断言依据 §86 几何两阶段退休、§87.4 字形、§88.5 采样器、§89.5 渲染目标的
   权威边界，是**刻意不加**未验证的凭据，不是遗漏。
+## 94 rh7-texture-bindless-clock-migration：纹理与 bindless 槽的退休时钟迁到提交凭据
+
+§71.5 边界表末行把「替换 `TextureManager` 的帧计数退休时钟及其三个消费点，连带
+`BindlessTextureManager::UnregisterTexture` / `ReclaimRetiredSlots` 的帧号入参」判为
+**违反 R3-G 的大基建**；§80.3 第 3 项据此立节点，理由是「TextureManager 与 Bindless 槽位
+时钟是同一所有权切片，必须一起迁」。前置只有 `rh7-production-token-contract`（§93）。
+本节点是**生产行为改动**，不是纯断言节点，故取证含真机 GPU 用例。
+
+### 94.1 迁移前的现状核实
+
+- `TextureManager` 自增 `texture_frame_serial_`，`Destory` 以
+  `retire_frame = texture_frame_serial_ + HGL_FRAME_SLOT_TOTAL` 造阈值，
+  `UpdateUploadQueue` 用同一帧号判到期 —— 与 §71 认定的 F1 同型缺陷。
+- `BindlessTextureManager` 另有独立 `frame_serial_`，`UnregisterTexture(unique_id, frame)`
+  与 `ReclaimRetiredSlots(frame)` 都收帧号；`BindlessSlotAllocator::Retire` 在槽位层
+  **再加一次**帧宽限。同一次纹理销毁因此在三个模块里各自算了一遍阈值。
+- geometry 侧已在 `rh7-geometry-retire` 迁到 `DeviceQueue` 提交凭据
+  （`GetSubmitCount` / `GetProvenCompletedSerial`），生产接线只有
+  `geometry_registry->SetRetireClockQueue(queue)`。纹理侧仍是帧计数 ⇒ **同一帧内两条退休
+  时钟不同域**，违反 R3-G 的「阈值与水位同域」要求。
+- `Destory` / `UpdateUploadQueue` **已有生产调用者**，不属 §80.2 的零调用者清单，
+  所以本节点必须做真机验证，不能只钉源码形状。
+
+### 94.2 改动
+
+新增 `inc/hgl/vk/TextureRetireClock.h`（74 行），把阈值算法收敛成**唯一一份**纯函数三件套：
+
+- `kTextureRetireEpochDelay = 3`（`:42`）—— 与 geometry 侧同口径的宽限；
+- `TextureRetireEpochFromSubmit(submit_serial)`（`:53`）—— `submit_serial == 0` 时返回
+  `UINT64_MAX`（**永久 pin**），否则 `submit_serial + 宽限`；
+- `TextureRetireEpochProven(ready_epoch, proven_completed_epoch)`（`:67`）——
+  比 geometry 版多一条 `0ull != proven_completed_epoch` 守卫：**水位 0 是「没有凭据」**，
+  不是「第 0 次提交已完成」。
+
+生产侧七个文件的口径统一：
+
+| 位置 | 改动 |
+| --- | --- |
+| `src/SceneGraph/module/TextureManager.cpp:230` | `Destory` 只算**一次** `ready_epoch`，`:235` 交给 bindless、`:240` 写入待删记录 —— 同一所有权切片共用同一凭据 |
+| `src/SceneGraph/module/TextureManager.cpp:574` / `:579` | `GetRetireSubmitSerial` / `GetProvenCompletedEpoch` 分别走 `GetSubmitCount` / `GetProvenCompletedSerial`，未绑定队列返回 `0ull` |
+| `src/SceneGraph/module/TextureManager.cpp:588-597` | `UpdateUploadQueue` 顶部取一次 `proven_epoch`，`:591` 回收槽位、`:597` 判纹理本体到期，两边同一个水位 |
+| `inc/hgl/graph/module/TextureManager.h:56` / `:62` / `:227` | `PendingTextureDelete.ready_epoch` 默认 `UINT64_MAX`；`retire_clock_queue` 成员；`SetRetireClockQueue` / `GetRetireClockQueue` 与 `GeometryAssetRegistry` 同一约定 |
+| `inc/hgl/vk/VKBindlessSlotAllocator.h:105` / `:118` / `:136` / `:145` | `Retire(handle, ready_epoch=UINT64_MAX)` **原样记录**调用方凭据、不再自加宽限；`Reclaim(proven_completed_epoch)` 两遍扫描都只认 `TextureRetireEpochProven` |
+| `src/Vulkan/VKBindlessTextureManager.cpp:515` / `:531` / `:534` | 两函数改收凭据并透传；`IsOwner` 主人校验保留（非主人只摘映射，不退休槽位） |
+| `src/ecs/support/render/WorldRenderRunner.cpp:2150` | `PumpRetirementAfterSubmit` 追加纹理时钟绑定，与 `:2155` 的 geometry 取**同一个** `DeviceQueue`；target/queue 取值上移到注册表早退之前 —— 纹理回收不依赖 geometry / row 注册表是否存在 |
+
+`texture_frame_serial_` 与 `BindlessTextureManager::frame_serial_` 两个成员**整体删除**，
+不是保留后弃用。
+
+### 94.3 语义边界（S1 未消除，本节点不声称消除）
+
+- **固定宽限不是完成证明**。`kTextureRetireEpochDelay` 只是「阈值必须落在若干次成功提交
+  之后」的下界，真正的 token 租约与完成预言机接线归 `rh7-production-retire-wiring`。
+  这一边界写在 `TextureRetireClock.h` 的注释里，避免后来者把宽限当成安全性证明。
+- **双重 fail-closed**：未绑定队列时两个读数都返回 0 ⇒ 阈值退化为 `UINT64_MAX`、水位为 0，
+  两道守卫各自都足以阻止回收。无凭据的记录**永不放行**，而不是「立刻放行」。
+- **永久 pin 的兜底不是泄漏**：`TextureManager::Release()` 在 `RetireAllowed` 放行后
+  **不看凭据**整体 `delete` 全部待删记录；未放行则整体保留并计残留（O1 = leak_and_report）。
+  `BindlessTextureManager::Destroy()`（`:321`）只释放描述符缓冲与显存，槽位分配器是纯 CPU
+  记账（无 `Clear()` 入口），随管理器析构消失 ⇒ 永久 pin 只意味着**槽号不再复用**，
+  不构成 GPU 对象泄漏。
+
+### 94.4 回归
+
+| 用例 | 条数 | 钉住的语义 |
+| --- | --- | --- |
+| `TestBindlessSlotAllocator` SB-1..SB-5 | 38（3 / 10 / 8 / 8 / 8，另 1 条前置） | SB-3 改写为凭据水位语义；**SB-4** 纯函数边界 8 条（提交计数 0 不得造凭据、宽限相等、阈值单调、水位只到提交点不得判完成、水位 0 不得放行）；**SB-5** 永久 pin 8 条（默认阈值与 `FromSubmit(0)` 都不得被任何有限水位放行，有限水位只放行有界阈值那一条） |
+| `TestRetirementCredentialClock::TestTextureRetireClock` | 14 条 / 6 个源 | 三件套存在且点名提交计数口径；**负向钉** `HGL_FRAME_SLOT_TOTAL` / `texture_frame_serial_` / `retire_frame` / `frame_serial_` 在三个文件中都不得回流；两读数函数段内钉 `GetSubmitCount` / `GetProvenCompletedSerial` / `0ull`；`Destory` 段只算一次阈值且两边共用；`UpdateUploadQueue` 段共用 `proven_epoch`；槽位层原样记录 + 只认判定纯函数；runner 段钉 `texture_manager->SetRetireClockQueue(queue);` |
+| `TestTextureUploadRetireGPU`（真机） | 自报 77 项 | R1 完成/内容、R2 Queued 取消、R3 InFlight 撤销、R4 派发失败 + 重试，四轮全部改由**真实空提交**推进凭据时钟 |
+| 既有钉子保绿 | — | `TestBindlessHandleOwnership` / `TestTextureHandleLifecycle` / `TestGeometryRetirement` / `TestGlobalSSBORowRange` / `TestReadbackTrackedGPU` 全部未改动而通过 |
+
+四配置重放：`build` 与 `build-bridge` × `Debug` 与 `Release`，8 个用例共 32 条全部 exit 0。
+真机设备 `AMD Radeon RX 6700 XT`，无验证层报错。
+
+**GPU 时钟泵的硬教训**：首跑 `0xC0000005` + `VUID-vkFreeCommandBuffers-pCommandBuffers-00047`。
+`delete RenderCmdBuffer` 会调 `vkFreeCommandBuffers`，命令缓冲仍在 pending 状态时释放即违规。
+`tick_clock` 的顺序必须是 `Begin/End` → `SubmitDetailed` → `device->WaitIdle()` → `delete cmd`。
+空命令缓冲可以成功提交，因此「推进时钟」不需要伪造任何渲染工作。
+
+### 94.5 仍未闭环（本节点不做）
+
+- 真正的 token 租约 / 完成预言机接线归 `rh7-production-retire-wiring`；本节点只保证
+  **口径同域**与 fail-closed，不保证宽限期的安全性证明。
+- §80.2 的零调用者入口（`RetireIBO` / `RetireVAB` / `RetireDeviceBuffer` /
+  `RetireComputePipeline` 等）仍无生产调用点，不在本节点范围。
+- 帧计数负向断言只覆盖本次三个纹理相关文件；**全仓**「帧计数不得作为退休凭据」的门禁归
+  `rh7-unpin-gate`。
+
+### 94.6 取证方法约定（可复用）
+
+1. **时钟推进必须用真实提交**：把测试里的 `pump_frames(n)` 换成 `pump_retire(n)` 时，
+   每一轮都要走一次真实的 `SubmitDetailed`，否则 `GetSubmitCount` 不动、阈值永远追不平，
+   用例会以「保留」假通过。宽限轮数取 `kTextureRetireEpochDelay + 余量`。
+2. **同一所有权切片只算一次阈值**：跨模块（管理器 → bindless → 槽位）传递凭据时，
+   阈值在最上游算一次并原样透传，下游不得再加宽限 —— 否则两层宽限叠加，
+   表面上更「安全」，实际让阈值与水位脱域，且掩盖接线缺失。
+3. **先提交、再取证、再写证据**（§75.2）：证据 source 相对 HEAD 不得有漂移，
+   实现提交完成后才跑矩阵与自检。
