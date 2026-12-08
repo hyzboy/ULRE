@@ -1,0 +1,136 @@
+{
+  "task": "rh10-tool-contract",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "f2f8dc2ab89ef49e5517e8b76ae7661f3ee6d5ac",
+  "prerequisites": [
+    {
+      "id": "rh10-tool-audit",
+      "status": "done",
+      "commit": "8cdbf7b2d0652408017c0ffc1a86df402749a88b",
+      "evidence": "scripts/ci/evidence/rh10-tool-audit.json"
+    },
+    {
+      "id": "rh9-dispatch-lifecycle",
+      "status": "done",
+      "commit": "713146758d4b2c807f50f6e9f2d6f64463ba66f0",
+      "evidence": "scripts/ci/evidence/rh9-dispatch-lifecycle.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "新增工具与引擎的协议一致性文档",
+      "status": "met",
+      "evidence": "doc/resource-handle-tool-contract.md 共 9 节：事实来源表、机器可读映射表、schema 版本规则、清单槽位顺序、字段类型域、错误语义表、规范文本列序、覆盖面清单、边界说明。文档不复制字段清单，只登记清单常量名与映射关系，避免成为第四份会漂移的副本。"
+    },
+    {
+      "item": "文档映射表被契约测试解析并双向核对",
+      "status": "met",
+      "evidence": "test_doc_table_covers_every_read_tool 解析文档 §2 的六列映射表（列序冻结为工具名、引擎 method、引擎构造函数、schema 常量、顶层清单常量、行数组映射），要求六行与 resource_telemetry.CONTRACTS 的键集完全一致，且每行的 method、构造函数、schema 常量、清单常量与引擎源码相符；test_field_list_slot_arguments_match_doc 另核对 MakeFieldNameArray 的实参名与表内登记的常量名。"
+    },
+    {
+      "item": "工具契约的字段清单与引擎清单逐字相等",
+      "status": "met",
+      "evidence": "test_top_field_lists_match_engine_literals 与 test_row_field_lists_match_engine_literals 从 src/Vulkan/ResourceTelemetryJson.cpp:20-118 解析 13 份 k 前缀清单字面量，与 resource_telemetry.py 的对应元组按顺序逐字比较，覆盖六条读侧契约的全部槽位。"
+    },
+    {
+      "item": "schema 名与协议版本对齐引擎头文件",
+      "status": "met",
+      "evidence": "test_schema_names_match_engine_header 与 test_protocol_version_matches_engine_header 解析 inc/hgl/vk/ResourceTelemetryJson.h:33-46 的六个 schema 名常量与 kResourceProtocolSchemaVersion，确认 ulre.resource.dangling/3 的 major 后缀属于名字、协议版本仍为 1。"
+    },
+    {
+      "item": "桥的两条别名指向文档声明的构造函数",
+      "status": "met",
+      "evidence": "test_bridge_dispatches_both_aliases_to_declared_builder 解析 src/Vulkan/DebugBridgeServer.cpp:1454-1465 的六对别名，要求 resource 前缀 method 与工具名两条分支调用同一构造函数，且该构造函数与映射表登记一致；save_resource_baseline 的对端是 SaveResourceTelemetryBaselineJSON 而非 Build 前缀函数。"
+    },
+    {
+      "item": "实际发射的顶层键与声明清单双向比对",
+      "status": "met",
+      "evidence": "test_emitted_top_keys_match_declared_fields 取六份 document 初始化列表里实际发射的顶层键，与对应 k 前缀顶层清单比较，因此引擎新增字段却漏登记清单也会被检出，而不是只比对工具与清单这两份可能一起过时的副本。"
+    },
+    {
+      "item": "行数组键集与行键序均被比对",
+      "status": "met",
+      "evidence": "test_emitted_arrays_match_contract_arrays 核对每份文档实际发射的数组键集与契约 arrays 声明；test_emitted_row_keys_match_row_lists 取 push_back 初始化列表的行键序与行清单比较，含 MakeTelemetryRows 的 22 个行键（首键 kind，末键 registration_rejected）与审计文档的 suspects、dangling_sites 两份行数组。"
+    },
+    {
+      "item": "自描述块键序冻结",
+      "status": "met",
+      "evidence": "test_emitted_schema_block_matches_slot_order 要求 MakeSchemaBlock 发射的键序为 schema、schema_version、schema_hash 加五个清单槽位，槽位顺序与 resource_telemetry.FIELD_LIST_KEYS 一致。"
+    },
+    {
+      "item": "规范文本列序是格式串的逐字镜像",
+      "status": "met",
+      "evidence": "test_canonical_keys_match_engine_formats 与 test_canonical_section_names_match_engine 解析 inc/hgl/core/ResourceTelemetryBaseline.h 的四份 hgl::Sprintf 格式串与三段段名，按格式串里键名出现顺序精确有序比较工具侧四份键元组；sources 总数行末键为 leak，snapshot 数据行 22 键，profile 数据行 7 键。"
+    },
+    {
+      "item": "MCP 读侧工具声明为无参",
+      "status": "met",
+      "evidence": "test_mcp_read_tools_are_parameterless 直接 import mcp_server 读 TOOLS，要求六条读侧工具均在册、inputSchema 的 properties 为空对象，与 resource_telemetry.read_resource 对非空 arguments 直接返回 unexpected_arguments 的行为一致。"
+    },
+    {
+      "item": "解析失败一律失败而非跳过",
+      "status": "met",
+      "evidence": "test_missing_engine_source_fails_closed、test_unknown_field_list_fails_closed、test_unknown_builder_fails_closed 三条负路径证明源文件缺失、清单名找不到、函数体签名不唯一时抛 AssertionError，契约测试不会在重构后静默退化为空测试。"
+    },
+    {
+      "item": "五项变异证明比对不是恒真",
+      "status": "met",
+      "evidence": "模块内五个变异用例只改内存里的源码文本并即时还原：未登记的顶层键、改名的行键、指错的桥构造函数、调换的规范文本列序、漂移的 schema 名，每项都要求对应基础用例抛 AssertionError。注入前先独立校验锚点存在，避免注入代码自身失败被误读成漂移被检出；别名表与 schema 常量表改为用例内即时计算，不放进 setUpClass 缓存，否则头文件与桥的变异无效。"
+    },
+    {
+      "item": "新模块自动纳入载体全量并可聚焦运行",
+      "status": "met",
+      "evidence": "载体默认 Pattern 为 test_ 前缀通配，新文件 test_tool_engine_contract.py 自动纳入：全量 288 项（skipped 11）退出码 0，聚焦 -Pattern test_tool_engine_contract.py 得 22 项退出码 0，失败路径 -Pattern test_no_such_module.py 退出码 1 且 failure_count 为 1，日志见 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-contract-neg-run.txt。刻意不改 -ResourceOnly 的语义，以免 doc/resource-handle-tool-source.md 的 4.1 与 4.2 记录失真。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\ctest-contract.txt"
+    },
+    {
+      "name": "ToolTestsToolEngineContract",
+      "command": "pwsh -NoProfile -File scripts\\ci\\run-tool-tests.ps1 -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-contract-focus.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-contract-focus -Pattern test_tool_engine_contract.py",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.5,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-contract-focus-run.txt"
+    },
+    {
+      "name": "ToolTestsAll",
+      "command": "pwsh -NoProfile -File scripts\\ci\\run-tool-tests.ps1 -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-contract.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-contract",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 7.2,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-contract-run.txt"
+    }
+  ],
+  "sources": [
+    "doc/resource-handle-tool-contract.md",
+    "tools/ulre-mcp-server/test_tool_engine_contract.py"
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestResourceTelemetryJson -- /nologo /v:m /m:1 /p:BuildInParallel=false",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T06:39:42",
+    "seconds": 1.0,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\build-contract.txt"
+  },
+  "notes": [
+    "本节点只新增两个文件，不改引擎源、不改 resource_telemetry.py 的判定逻辑、不改载体脚本，故不触发公共头双配置强制要求；构建与 CTest 两行用于证明引擎对端仍可构建并通过。",
+    "契约测试读源码而不启动引擎、不连命名管道、不硬编码 schema_hash，因此在无设备台架上可跑；连真实进程与 GPU 的验证归 rh10-tool-e2e。",
+    "变异用例的第一版出现假阳性：锚点不唯一或不存在时，注入代码里的 assert 自身失败会让用例判失败，被误读成漂移被检出。正解是先独立校验锚点存在，注入只替换首处，且目标用例必须 assertRaises。",
+    "setUpClass 只缓存五份原始源码文本；别名表与 schema 常量表若缓存，头文件与桥的变异就无效。",
+    "解析器须先认出字符字面量再判字符串，否则 C++ 数字分隔符 1'000 会被当成字符串起点；桥别名正则须锚定 DebugJsonFromText 形状，否则会误收 inspect_render_pipeline 的三元表达式。",
+    "新增 py 文件位于 tools/ 目录，触发 Windows 大小写导致 git add 静默失效的问题（磁盘实名 Tools、索引路径 tools/、core.ignorecase=true），入库走 git hash-object -w 加 git update-index --add --cacheinfo 100644，再核对 git diff --cached --name-only。",
+    "载体 -ResourceOnly 在 scripts/ci/run-tool-tests.ps1:49 把 Pattern 固定为 test_resource_telemetry.py，语义是资源遥测模块而非资源相关全部模块；聚焦新模块改用 -Pattern，不改该开关。",
+    "取证时序与 §103.9 / §104.9 同构：先落实现提交，再以完全相同的命令重跑构建与三条载体命令，入库数据取自重跑那一轮；文档 §105 与 tool-source 4.3 的数字均取自该轮实测。"
+  ]
+}

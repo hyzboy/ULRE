@@ -1154,7 +1154,8 @@
       "prerequisites": [
         "rh10-tool-audit",
         "rh9-dispatch-lifecycle"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh10-tool-e2e",

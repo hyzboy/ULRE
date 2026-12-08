@@ -8245,3 +8245,152 @@ ResourceRef ref; uint64 world=0; uint64 holder=0; const char *site="";
 再以完全相同的命令重跑构建与三条载体命令，入库数据取自重跑那一轮。
 本节点无新增文件，三个改动文件均已跟踪，故不触发 §103 记录的
 Windows 大小写导致 `git add` 静默失效问题。
+
+## §105 rh10-tool-contract：工具与引擎的协议一致性
+
+`:5540-5560` 给本节点的验收口径是「契约测试 + 证据」，§103.10 与 §104.9 把
+「工具与引擎的协议一致性文档」划归本节点。仓库既有 21 份 `resource-handle-*.md`
+中没有这份文档，故本节点新增 `doc/resource-handle-tool-contract.md`，并新增
+`tools/ulre-mcp-server/test_tool_engine_contract.py` 把文档、引擎、工具三方钉在一起。
+
+### 105.1 三方一致性：谁说了算
+
+既有 `test_resource_telemetry.py` 测的是「给定一份文档，读侧判定对不对」，用夹具；
+它无法发现**夹具与引擎一起过时**。本节点补的是另一问：「读侧手里的那份契约，
+还是不是引擎正在发射的那一份」。
+
+| 层 | 文件 | 冻结的内容 |
+| --- | --- | --- |
+| 引擎发射 | `src/Vulkan/ResourceTelemetryJson.cpp` | 13 份 `k*Fields[]`、实际发射的键与行数组 |
+| 引擎命名 | `inc/hgl/vk/ResourceTelemetryJson.h` | 六个 schema 名常量与 `kResourceProtocolSchemaVersion` |
+| 引擎入口 | `src/Vulkan/DebugBridgeServer.cpp` | `resource.X` 与工具名两条别名指向同一构造函数 |
+| 规范文本 | `inc/hgl/core/ResourceTelemetryBaseline.h` | 三段段名与四份格式串的键名列序 |
+| 工具契约 | `tools/ulre-mcp-server/resource_telemetry.py` | `CONTRACTS` 与 `RESOURCE_READ_TOOLS` |
+| 工具声明 | `tools/ulre-mcp-server/mcp_server.py` | `TOOLS` 的工具名与空参 `inputSchema` |
+| 协议文档 | `doc/resource-handle-tool-contract.md` | §2 映射表（人读的那一份，同时被测试解析） |
+
+字段名的唯一事实来源是引擎源码。文档**不复制字段清单**，只登记清单常量名与映射
+关系，避免文档自身成为第四份会漂移的副本。
+
+### 105.2 映射表是机器可读输入
+
+文档 §2 的六列映射表列序冻结，测试逐行解析后与两侧源码比对：
+
+| 工具名 | 引擎 method | 引擎构造函数 | schema 常量 | 顶层清单常量 | 行数组映射 |
+| --- | --- | --- | --- | --- | --- |
+| `get_resource_metrics` | `resource.get_metrics` | `BuildResourceMetricsJSON` | `kResourceMetricsSchemaName` | `kMetricsTopFields` | `rows=kMetricsRowFields` |
+| `get_resource_profile` | `resource.get_profile` | `BuildResourceProfileJSON` | `kResourceProfileSchemaName` | `kProfileTopFields` | `kinds=kProfileRowFields` |
+| `get_resource_snapshot` | `resource.get_snapshot` | `BuildResourceSnapshotJSON` | `kResourceSnapshotSchemaName` | `kSnapshotTopFields` | `rows=kMetricsRowFields` |
+| `get_resource_sources` | `resource.get_sources` | `BuildResourceSourcesJSON` | `kResourceSourcesSchemaName` | `kSourcesTopFields` | `rows=kSourcesRowFields; kinds=kSourcesKindFields` |
+| `audit_resource_dangling` | `resource.audit_dangling` | `BuildResourceDanglingAuditJSON` | `kResourceDanglingSchemaName` | `kDanglingTopFields` | `suspects=kDanglingSuspectFields; dangling_sites=kDanglingSiteFields` |
+| `save_resource_baseline` | `resource.save_baseline` | `SaveResourceTelemetryBaselineJSON` | `kResourceBaselineSchemaName` | `kBaselineTopFields` | `-` |
+
+多数组用 `; ` 分隔，无行数组写 `-`。`get_resource_metrics` 与 `get_resource_snapshot`
+共用 `MakeTelemetryRows`，故两者 `row_fields` 同指 `kMetricsRowFields`；
+`save_resource_baseline` 的构造函数是 `SaveResourceTelemetryBaselineJSON` 而不是
+`Build...`，命名不规整这一点必须由表登记而不是靠猜前缀。
+
+### 105.3 解析器：从源码取事实
+
+测试不启动引擎、不连命名管道，因此在没有设备的台架上也能跑。解析 primitives：
+
+- `function_body`：按签名定位函数体，签名必须**唯一命中**，再按花括号配平取体；
+- `field_list` / `field_list_slots`：取 `k*Fields[]` 字面量与 `MakeFieldNameArray` 实参；
+- `emitted_keys` / `emitted_array_keys` / `emitted_row_keys`：取 `document{...}` 与
+  `push_back({...})` 里实际发射的键；
+- `schema_constants` / `bridge_aliases` / `format_keys`：取头文件常量、桥别名对、
+  `Sprintf` 格式串里的键名。
+
+两个实测陷阱：其一，`_skip_literal_and_comment` 必须先用
+`re.match(r"'(?:\\.|[^'\\])'", ...)` 认出**字符字面量**，否则 C++ 数字分隔符
+`1'000` 会被当成字符串起点，后续解析全乱；其二，桥附近 `inspect_render_pipeline`
+的 `result` 是三元表达式，别名正则须锚定 `DebugJsonFromText(Build...())` 形状，
+否则会把它误收进别名表。
+
+### 105.4 声明与发射双向比对
+
+只比「工具契约 ↔ 引擎清单」不够：引擎可能加了字段却忘了登记进 `k*Fields[]`。
+故另有一组用例直接比对**实际发射的键**与声明清单：顶层键集对 `k*TopFields`、
+行键序对行清单、数组键集对契约 `arrays`。`MakeTelemetryRows` 的 22 个行键
+（首键 `kind`，末键 `registration_rejected`）与六份 `document{...}` 的顶层键
+都在比对范围内。自描述块键序冻结为 `schema` / `schema_version` / `schema_hash`
+加五个清单槽位，槽位实参名还要与映射表登记的常量名相符。
+
+### 105.5 规范文本列序
+
+`ResourceTelemetryBaseline.h` 用 `hgl::Sprintf` 拼规范文本，键序即列序：
+
+| 函数 | 总数行 | 数据行 |
+| --- | --- | --- |
+| `BuildResourceSnapshotRowText` | 无 | 22 键，与 JSON 行清单同源 |
+| `BuildResourceSnapshotCanonicalText` | 9 键 | 按 kind 数值升序重排，上限 `kResourceBaselineKindLimit` |
+| `BuildResourceProfileCanonicalText` | `pressure_total kinds` | 7 键 |
+| `BuildResourceSourceCanonicalText` | 6 键，末键是 `leak` | 6 键 |
+
+工具侧四份键元组是这些格式串的逐字镜像，测试按格式串里键名出现顺序精确有序比较，
+因此**调换列序**会被检出——这是 hash 与键集比对都抓不到的一类漂移。
+
+### 105.6 解析失败必须失败
+
+「解析不到就跳过」会让契约测试在重构后静默变成空测试。故源文件缺失、清单名找不到、
+函数体解析不出来一律 `AssertionError`，并有三条负路径用例钉住：
+`test_missing_engine_source_fails_closed`、`test_unknown_field_list_fails_closed`、
+`test_unknown_builder_fails_closed`。
+
+### 105.7 变异用例：证明比对不是恒真
+
+五项变异只改**内存里的源码文本**，不碰仓库文件，用完立即还原：
+
+| 变异 | 目标文件 | 改坏的一处 |
+| --- | --- | --- |
+| 未登记的顶层键 | `ResourceTelemetryJson.cpp` | `total_live` 键名改为 `total_live_x` |
+| 改名的行键 | `ResourceTelemetryJson.cpp` | 行首键 `kind` 改为 `kind_name` |
+| 指错的桥构造函数 | `DebugBridgeServer.cpp` | sources 别名改指 `BuildResourceMetricsJSON` |
+| 调换的规范文本列序 | `ResourceTelemetryBaseline.h` | sources 数据行 `sources` 与 `acq` 列序互换 |
+| 漂移的 schema 名 | `ResourceTelemetryJson.h` | `ulre.resource.snapshot` 改名 |
+
+实现过程中踩到两类假阳性，值得记下来：
+
+1. **锚点不唯一或不存在**时，`assert count == 1` 自身失败会让用例
+   `wasSuccessful()` 为假，被误读成「漂移被检出」。正解是先独立校验锚点存在
+   （`assertGreaterEqual(count, 1)`），注入只替换首处，且目标用例必须
+   `assertRaises(AssertionError)`——失败必须来自被测断言，而不是来自注入代码。
+2. **`setUpClass` 缓存派生事实**会让 header 与 bridge 的变异无效：别名表与 schema
+   常量表若在类初始化时算好，变异改的是源码文本而缓存不动。故这两项改为用例内
+   即时计算，`setUpClass` 只缓存五份原始文本。
+
+### 105.8 实测
+
+环境 Windows，Python 3.14.7；载体为 `scripts/ci/run-tool-tests.ps1`。
+
+| 入口 | 结果 |
+| --- | --- |
+| 全量 unittest | `Ran 288 tests`，`OK (skipped=11)`，退出码 0，7.2 秒 |
+| `-Pattern test_tool_engine_contract.py` | `Ran 22 tests`，`skipped=0`，退出码 0，0.5 秒 |
+| `selftest.py` | 7 项 `[PASS]`，退出码 0 |
+| `-Pattern test_no_such_module.py` | 退出码 1，`failure_count=1` |
+| `cmake --build build-bridge --config Debug --target TestResourceTelemetryJson` | 退出码 0，1.0 秒 |
+| `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$` | 退出码 0，0.1 秒 |
+
+288 = §104 的 266 加新增 22；11 项 skip 与 §103 / §104 同源，
+未新增跳过。新增 22 项 = 17 项基础契约 + 5 项变异。
+后两行用于证明本节点未破坏引擎对端：契约测试只**读**引擎源码，不改发射逻辑。
+
+### 105.9 边界与取证时序
+
+本节点不改引擎、不改 `resource_telemetry.py` 的判定逻辑、不改载体脚本。
+载体的 `-ResourceOnly` 在 `scripts/ci/run-tool-tests.ps1:49` 把 Pattern 固定为
+`test_resource_telemetry.py`，语义是「资源遥测模块」而非「资源相关全部模块」；
+新契约模块文件名匹配默认的 `test_*.py`，自动纳入全量，聚焦运行改用
+`-Pattern test_tool_engine_contract.py`。**刻意不改该开关语义**，以免 §103 / §104
+已入库的 4.1 / 4.2 记录失真。
+
+端到端连真实引擎与 GPU 的验证仍归 `rh10-tool-e2e`。
+
+取证时序与 §103.9 / §104.9 同构：先落实现提交
+`f2f8dc2ab89ef49e5517e8b76ae7661f3ee6d5ac`（2 文件 / 532 行新增 / 0 行删除），
+再以完全相同的命令重跑构建与三条载体命令，入库数据取自重跑那一轮。
+新增的 `test_tool_engine_contract.py` 位于 `tools/`，触发 §103 记录的 Windows
+大小写问题（磁盘实名 `Tools`、索引路径 `tools/`、`core.ignorecase=true`），
+故入库走 `git hash-object -w` 加 `git update-index --add --cacheinfo 100644`，
+再以 `git diff --cached --name-only` 核对。
