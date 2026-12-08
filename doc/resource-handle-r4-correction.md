@@ -5773,3 +5773,80 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 | 禁止 | 为省事把 `DrainDeferredPipelines` 改成「无条件 delete」或降低借用判据 |
 
 `rh7-pass-retire` 不得以「管理器级收割已接线」为由声称本节点已完成——两者是不同的所有权链。
+## 83 cluster-cb-audit：Cluster 提交路径与诊断句柄的实际边界
+
+本节是 `cluster-bare-cb-migration` 与 `rh6-cull-diagnostic-lifecycle` 的共同前置调查。目标是停止用
+「5 处裸句柄未定夺」这种一揽子说法阻塞，改为按**实际所有权链**分成两条，各自给出可验收范围。
+基线 `1b17dd25e`。
+
+### 83.1 提交路径实测
+
+| 位置 | 命令缓冲 | 队列 | 提交入口 | 完成证明 |
+| --- | --- | --- | --- | --- |
+| `src\ecs\support\cull\ClusterWorkItemGen.cpp:305/:315/:346` | `device->CreateCommandBuffer(...)`（**裸 `VkCommandBuffer`**） | `CreateQueue("ClusterWorkItemGen.Queue",1)` | `queue->Submit(cbs,1,...)`（**不带 token**） | `queue->WaitLastSubmitFence()` 无界等待 |
+| 同文件 `:894/:900/:754/:915` | `device->CreateCommandBuffer(...)`（裸） | `CreateQueue("ClusterWorkItemGen.Stream.Queue",1)` | `StreamSubmit` → `queue.Submit(&cmd,1,...,&s.token)`（**带 `GpuSubmissionToken`**） | `WaitLastSubmitFence()` + `StreamTryRetire`（fence 证明后才 reset） |
+| `src\ecs\support\cull\ClusterCutProbe.cpp:598/:607/:698` | `device->CreateCommandBuffer(...)`（裸） | `CreateQueue("ClusterCutProbe.Queue",1)` | `queue->Submit(cbs,1,...)`（**不带 token**） | `WaitLastSubmitFence()` 无界等待 |
+| 同文件（chain 模式） | 由 `ClusterWorkItemGen` 的帧槽录制 | 同上 | `gen->StreamSubmit(...)`（带 token） | `StreamTryRetire` |
+| 对照：`GPUCullSystem.cpp:2383` | `device_->CreateComputeCommandBuffer(...)`（**引擎封装**） | 帧队列 | 引擎提交 | token + use set |
+
+结论一：**「Cluster 走裸 `vkQueueSubmit`」不成立**。两条 Cluster 路径都已经用引擎 `graph::DeviceQueue`
+（不是 `vkQueueSubmit`），且 Stream 路径已经产出 `GpuSubmissionToken` 并用 `IsSubmissionComplete` 判定完成。
+所以本节点不是「从零建凭据」，而是「把已有的部分凭据铺平到全部路径，并接上 use set」。
+
+结论二：**真正缺的是 use set**。`VulkanCmdBuffer` 基类持有 `ResourceUseSet use_set` 并提供
+`GetUseSet()`（`inc\hgl\vk\VKCommandBuffer.h:39/:59`）；`GPUCullSystem` 的 cull dispatch 走
+`CreateComputeCommandBuffer` 因而有 use set；而 Cluster 两条路径用的是
+`VulkanDevice::CreateCommandBuffer(name)`（`VKDevice.h:565`，返回裸 `VkCommandBuffer`），
+**两次 `git grep GetUseSet` 在 `ClusterWorkItemGen.cpp` / `ClusterCutProbe.cpp` 均 0 命中**。
+因此这两个文件里 `buffer_manager_->RegisterDeviceBuffer(...)`（`ClusterCutProbe.cpp:457-584` 共 9 处）
+登记的缓冲区**没有任何用途登记**，退役侧无法知道它们是否在飞。
+
+结论三：**同步方式是「私有队列 + 调用内阻塞等待」**。每次 `StreamRun` / 探针运行都新建一个队列，
+提交后当场 `WaitLastSubmitFence()`。这在取证/示例语境可接受，但不适合帧内生产路径：既不能与帧提交
+共享顺序，也会在渲染线程上阻塞。这属于迁移时要一并解决的结构问题，而非「补一个 token」即可。
+
+### 83.2 四个 meshlet 句柄归 Cluster 迁移
+
+`GPUCullSystem.cpp:1463/:1494/:1522/:1547` 用 `RegisterDeviceBuffer` 发放
+`meshlet_work_item_handle_` / `meshlet_work_item_count_handle_` / `late_meshlet_work_item_handle_` /
+`late_meshlet_work_item_count_handle_`；消费点位 `:2585/:2999/:3012`（Cluster meshlet 展开的计数与工作项）。
+它们是**有身份的已登记缓冲区**，缺的只是「被哪次提交用过」这一维。故这 4 个随
+`cluster-bare-cb-migration` 一起迁移到 `CreateComputeCommandBuffer` + `SubmitDetailed` + use set。
+
+### 83.3 `cull_diagnostic_handle_` 的现状比预期好，但有一个未钉死的前提
+
+实测链路：
+
+1. 登记：`GPUCullSystem.cpp:1566` `RegisterDeviceBuffer(cull_diagnostic_buffer_)`。
+2. **写侧已声明**：`:1050` `scheduler.DeclareShadowBuffer(cull_diagnostic_buffer_,0,0,cull_stage,cull_access,true)`
+   —— 已进入 `FramePassScheduler` 的 shadow buffer 规划（`inc\hgl\ecs\support\render\FramePassScheduler.h:440`），
+   `discard=true` 表示每轮捕获可整段作废，符合诊断语义。
+3. 录制：`:2624-2649` 用 `cmd->FillBuffer(...)` 写头部 + `BufferMemoryBarrier2` 后写记录段。
+4. 读回：`ProcessCullDiagnosticCapture`（`:1782+`）经 `ReadbackBuffer(device, buffer, ...)`
+   （`src\Vulkan\VKBufferReadback.cpp:18`）：`GetReadbackQueue()->WaitQueue()` → staging 拷贝
+   （`TextureCmdBuffer`）→ `SubmitDetailed` → `WaitSubmissionComplete(token, 30s)` → `InvalidateMapped` 取数；
+   超时/设备丢失移交 `RetireReadbackResources`。
+
+即读回**不是裸映射**，而是 token 证明 + 有界等待 + 残局退休。
+
+**唯一未钉死的前提**：生产者与读回的顺序成立，依赖「读回队列与帧提交同一物理队列」。
+`VKTextureReadback.cpp:489` 的注释明确写了这一点（`CreateQueue` 绑定 `graphics_queue`，
+「提交顺序即执行顺序，因此不需要排空」），`VulkanDevice::GetReadbackQueue()`（`VKDevice.cpp:1132`）
+以 `CreateQueue(name, 16, false, loc)` 创建。但该前提**没有任何断言或回归钉住**：
+一旦 `GetReadbackQueue` 被改成独立 transfer 队列，`WaitQueue()` 就不再与 cull 提交排序，
+诊断读回会静默读到未完成内容，而现有测试不会失败。
+
+因此 `rh6-cull-diagnostic-lifecycle` 的范围应窄化为：
+(a) 把「读回队列与帧队列同物理队列」变成可判定事实（查询/断言/源码钉三者取其一并留证），
+而不是仅靠注释；(b) 让诊断缓冲区在退役侧同样有「谁用过」的凭据关系，使后续
+`rh7-production-retire-wiring` 接线时不会把它当成无主缓冲区；(c) 覆盖「捕获请求在飞时设备重置/关闭」。
+
+### 83.4 交接边界
+
+| 节点 | 范围 | 不属于该节点 |
+| --- | --- | --- |
+| `cluster-bare-cb-migration` | 4 个 meshlet 句柄：`CreateCommandBuffer` → `CreateComputeCommandBuffer`；use set 登记；`StreamSubmit`/非 chain `Submit` 两条路径都取 token；去掉帧内无界 `WaitLastSubmitFence`（改为 token + 泵） | 诊断缓冲区；交换链；退休入口接线 |
+| `rh6-cull-diagnostic-lifecycle` | 上述 (a)(b)(c)；保留 `discard=true` 语义与既有有界读回 | 4 个 meshlet 句柄；Cluster 提交形态 |
+
+两者都不以「管线/缓冲退休入口已接线」为前提——那归 `rh7-production-retire-wiring`；本节点只保证
+「提交有凭据、用途有登记」。
