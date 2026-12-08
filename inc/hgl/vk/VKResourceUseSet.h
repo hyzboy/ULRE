@@ -202,6 +202,10 @@ private:
 
     FrameDiag last_diag;
 
+    /// 派发窗普查位：bit0=已计入 Recording，bit1=已计入 Recorded。
+    /// 进程级计数只按「翻转位」增减，因此幂等分支与未迁移的拒绝路径不会重复计数。
+    uint8_t census_flags = 0;
+
     ResourceUseSet(const ResourceUseSet &)=delete;
     ResourceUseSet & operator=(const ResourceUseSet &)=delete;
 
@@ -218,6 +222,8 @@ private:
     void      FreezeLocked(const char *reason);
     void      RecomputeClosureLocked();
     void      SettleCompletionLocked();
+    void      SyncDispatchCensusLocked();
+    void      DropDispatchCensusLocked();
     FrameDiag RejectLocked(FrameSubmitStatus status,const char *reason,uint64_t identity);
     FrameDiag MergeUseLocked(const ResourceKey &key,ResourceUsage usage,bool from_dep,bool from_sec,
                              const ResourceKey *deps,uint32_t dep_count,int &out_index);
@@ -431,4 +437,26 @@ public:
     uint32_t GetTransactionCount() const;
     bool IsPrepared() const;
 };//class UseSetSubmitGroup
+
+/* ── rh9-dispatch-lifecycle：进程级派发窗普查（命令单元粒度）──────────────────
+ *
+ * 关闭报告 `res_blockage` 的 `recording_units` / `recorded_units` 读的就是这两个数：
+ *   - `Recording`：**正在录制**、尚未 End 的命令单元；
+ *   - `Recorded` ：**已录制未提交**的命令单元（既没提交也没确认丢弃）。
+ *
+ * 两者都属于「外部持有者占用」——生产者已停之后只有持有者本人能解除，因此它们在
+ * 单一静默点之前阻塞关闭不构成循环（见 `ResourceCloseBlockage` 的设计说明）。
+ *
+ * 之所以放在本文件而不是各上下文的 static：静默点前门是**设备级**的，而命令单元的
+ * 持有者分布在多个上下文与命令缓冲；分成多套计数会出现「一处归零、另一处没算」的假绿。
+ *
+ * 计数由 `ResourceUseSet` 自身在状态迁移处按翻转位维护（幂等分支不重复计数，析构退还
+ * 残余），不创建任何 Vulkan 对象，因此可纯 CPU 单测。口径是**命令单元**而非帧事务：
+ * 一个 `FrameSubmission` 可被多个命令单元共享，用事务数冒充命令单元数会低估占用。
+ */
+void    UseSetAuditAddRecording(int64_t delta);   ///<正在录制的命令单元数
+void    UseSetAuditAddRecorded(int64_t delta);    ///<已录制未提交的命令单元数
+int64_t UseSetAuditRecording();
+int64_t UseSetAuditRecorded();
+
 }//namespace hgl::graph

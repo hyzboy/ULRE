@@ -1,4 +1,5 @@
 #include<hgl/vk/VKResourceUseSet.h>
+#include<hgl/sync/Atomic.h>
 
 namespace hgl::graph{
 
@@ -44,6 +45,24 @@ uint64_t LeaseIdentity(uint32_t slot,uint32_t epoch)
 }
 
 }//namespace
+
+/* ── rh9-dispatch-lifecycle：进程级派发窗普查 ───────────────────────────────
+ *
+ * 关闭报告 res_blockage 的第二段与第五段（recording_units / recorded_units）读的就是
+ * 这两个数。之所以放在本文件而不是各上下文的 static：契约 §4.4 的静默点前门是
+ * **设备级**的，而命令单元（ResourceUseSet）的持有者分布在多个上下文与命令缓冲，
+ * 分成多套计数就会出现「一个上下文归零、另一个没算」的假绿。
+ *
+ * 计数由 ResourceUseSet 自身在状态迁移处按「翻转位」增减：幂等分支（Already）与
+ * 未真正迁移的拒绝路径一律不计数。本设施不创建任何 Vulkan 对象，可纯 CPU 单测。
+ */
+static hgl::atom<int64_t> g_use_set_recording{0};
+static hgl::atom<int64_t> g_use_set_recorded{0};
+
+void    UseSetAuditAddRecording(int64_t delta){ g_use_set_recording.fetch_add(delta); }
+void    UseSetAuditAddRecorded(int64_t delta) { g_use_set_recorded.fetch_add(delta); }
+int64_t UseSetAuditRecording()                { return g_use_set_recording.load(); }
+int64_t UseSetAuditRecorded()                 { return g_use_set_recorded.load(); }
 
 /* ── 汇总行 ─────────────────────────────────────────────────────────────── */
 
@@ -98,6 +117,34 @@ ResourceUseSet::~ResourceUseSet()
         if(!rep.Clean())
             LogWarning(u8"销毁时仍未收敛:%s",rep.ToString().c_str());
     }
+
+    DropDispatchCensusLocked();
+}
+
+/* ── 派发窗普查（调用方已持锁）─────────────────────────────────────────── */
+
+void ResourceUseSet::SyncDispatchCensusLocked()
+{
+    const uint8_t now=uint8_t((state==ResourceUseSetState::Recording?1u:0u)
+                             |(state==ResourceUseSetState::Recorded ?2u:0u));
+    if(now==census_flags)
+        return;
+
+    if((now&1u)!=(census_flags&1u))
+        UseSetAuditAddRecording((now&1u)!=0u?1:-1);
+    if((now&2u)!=(census_flags&2u))
+        UseSetAuditAddRecorded((now&2u)!=0u?1:-1);
+
+    census_flags=now;
+}
+
+void ResourceUseSet::DropDispatchCensusLocked()
+{
+    if((census_flags&1u)!=0u)
+        UseSetAuditAddRecording(-1);
+    if((census_flags&2u)!=0u)
+        UseSetAuditAddRecorded(-1);
+    census_flags=0u;
 }
 
 /* ── 内部查找（调用方已持锁）───────────────────────────────────────────── */
@@ -256,6 +303,7 @@ void ResourceUseSet::FreezeLocked(const char *reason)
 {
     frozen=true;
     state=ResourceUseSetState::Quarantined;
+    SyncDispatchCensusLocked();
     pending_reservation.Clear();
     tx_reservation.Clear();
     last_diag=FrameDiag{FrameSubmitStatus::Unknown,reason,owner.id};
@@ -330,6 +378,7 @@ void ResourceUseSet::SettleCompletionLocked()
 
     ReleaseAllUsesLocked();
     state=ResourceUseSetState::Retired;
+    SyncDispatchCensusLocked();
 }
 
 /* ── 用途预检：容量/环/独占冲突全部在改动任何状态之前判定 ─────────────── */
@@ -523,6 +572,7 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
     stat_unproven=stat_deps=stat_closure_max=0u;
     stat_bound=stat_submit_blocked=stat_secondary_uses=0u;
     last_diag=FrameDiag{};
+    SyncDispatchCensusLocked();
     return true;
 }
 
@@ -553,6 +603,7 @@ FrameDiag ResourceUseSet::BeginRecording()
         tx->MarkRecording();
 
     state=ResourceUseSetState::Recording;
+    SyncDispatchCensusLocked();
     return FrameDiag{};
 }
 
@@ -575,6 +626,7 @@ FrameDiag ResourceUseSet::EndRecording()
     }
 
     state=ResourceUseSetState::Recorded;
+    SyncDispatchCensusLocked();
     RecomputeClosureLocked();
     return FrameDiag{};
 }
@@ -1014,6 +1066,7 @@ void ResourceUseSet::CommitSubmitShared(const UseSetReservation &reservation,con
     ++stat_bound;
     pending_reservation.Clear();
     state=ResourceUseSetState::Submitted;
+    SyncDispatchCensusLocked();
 
     if(tx)
     {
@@ -1079,6 +1132,7 @@ FrameDiag ResourceUseSet::ReportCompletion(uint64_t queue_instance,uint64_t subm
             tx->MarkDeviceLost("use-set-device-lost");
         frozen=true;
         state=ResourceUseSetState::Quarantined;
+        SyncDispatchCensusLocked();
         pending_reservation.Clear();
         tx_reservation.Clear();
         last_diag=FrameDiag{FrameSubmitStatus::DeviceLost,"device-lost",queue_instance};
@@ -1144,6 +1198,7 @@ FrameDiag ResourceUseSet::BeginClosing()
 
     closing=true;
     state=ResourceUseSetState::Closing;
+    SyncDispatchCensusLocked();
     return FrameDiag{};
 }
 
@@ -1176,6 +1231,7 @@ FrameDiag ResourceUseSet::RequestDiscard(const char *reason)
 
     discard_requested=true;
     state=ResourceUseSetState::DiscardPending;
+    SyncDispatchCensusLocked();
     return FrameDiag{};
 }
 
@@ -1204,6 +1260,7 @@ FrameDiag ResourceUseSet::ConfirmDiscard(const CommandOwner &command_owner,const
     discard_requested=false;
     closing=false;
     state=ResourceUseSetState::DiscardConfirmed;
+    SyncDispatchCensusLocked();
     return FrameDiag{};
 }
 
@@ -1244,6 +1301,7 @@ FrameDiag ResourceUseSet::ConfirmReset(const CommandOwner &command_owner,const c
     discard_requested=false;
     closing=false;
     state=ResourceUseSetState::Reset;
+    SyncDispatchCensusLocked();
     return FrameDiag{};
 }
 
@@ -1268,6 +1326,7 @@ void ResourceUseSet::MarkDeviceLost(const char *reason)
         tx->MarkDeviceLost(reason);
     frozen=true;
     state=ResourceUseSetState::Quarantined;
+    SyncDispatchCensusLocked();
     pending_reservation.Clear();
     tx_reservation.Clear();
     last_diag=FrameDiag{FrameSubmitStatus::DeviceLost,reason,owner.id};

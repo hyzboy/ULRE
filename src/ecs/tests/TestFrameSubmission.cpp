@@ -1959,6 +1959,148 @@ static int ScenarioUseSetUndecidable()
     expect(stale.IsFrozen(),"过期预留落地触发冻结");
     return 0;
 }
+
+/* ── rh9-dispatch-lifecycle：命令单元派发窗普查（DL-1..DL-8）─────────────────
+ *
+ * 口径：`UseSetAuditRecording()` = 正在录制的命令单元数，
+ *       `UseSetAuditRecorded()`  = 已录制未提交的命令单元数。
+ * 进程级计数会被别的场景影响，因此全部断言都写成「相对本场景基线的增量」。
+ * 每个 ResourceUseSet 都是栈对象，析构会退还残余 ⇒ 场景之间基线可复原。
+ */
+static int ScenarioUseSetDispatchCensus()
+{
+    const int64_t base_rec=UseSetAuditRecording();
+    const int64_t base_rdy=UseSetAuditRecorded();
+
+    // DL-1/DL-2：进窗、出窗、幂等分支不重复计数。
+    {
+        ResourceUseSet s;
+        expect(s.Open(MakeOwner(9601,1),8,true,"census-window"),"普查用例 Open");
+        expect(UseSetAuditRecording()==base_rec,"Open 不进派发窗");
+        expect(UseSetAuditRecorded()==base_rdy,"Open 不计已录制");
+
+        expect(s.BeginRecording().Ok(),"进入 Recording");
+        expect(UseSetAuditRecording()==base_rec+1,"Recording 计入一个命令单元");
+        expect(UseSetAuditRecorded()==base_rdy,"Recording 不算已录制");
+
+        expect(s.BeginRecording().status==FrameSubmitStatus::Already,"重复 Begin 返回 Already");
+        expect(UseSetAuditRecording()==base_rec+1,"幂等 Begin 不重复计数");
+
+        ResourceLease l;
+        expect(s.AddUse(MakeKey(1601,1),ResourceUsage::Write,l).Ok(),"登记用途");
+        expect(s.EndRecording().Ok(),"收口");
+        expect(UseSetAuditRecording()==base_rec,"收口后离开 Recording");
+        expect(UseSetAuditRecorded()==base_rdy+1,"收口后计入已录制未提交");
+
+        expect(s.EndRecording().status==FrameSubmitStatus::Already,"重复 End 返回 Already");
+        expect(UseSetAuditRecorded()==base_rdy+1,"幂等 End 不重复计数");
+
+        expect(UseSubmitOnce(s,kQueueWrite,16001,0),"提交落地");
+        expect(UseSetAuditRecorded()==base_rdy,"提交后离开已录制窗");
+        expect(UseSetAuditRecording()==base_rec,"提交不回填 Recording");
+    }
+    expect(UseSetAuditRecording()==base_rec,"DL-1 结束基线复原（Recording）");
+    expect(UseSetAuditRecorded()==base_rdy,"DL-1 结束基线复原（Recorded）");
+
+    // DL-3：Recording 直接请求丢弃（不经 Recorded）也必须出窗。
+    {
+        ResourceUseSet s;
+        s.Open(MakeOwner(9602,1),8,true,"census-discard-recording");
+        s.BeginRecording();
+        expect(UseSetAuditRecording()==base_rec+1,"丢弃前进窗");
+        expect(s.RequestDiscard("owner-drop").Ok(),"Recording 直接请求丢弃");
+        expect(s.GetState()==ResourceUseSetState::DiscardPending,"DiscardPending");
+        expect(UseSetAuditRecording()==base_rec,"DiscardPending 已出窗");
+        expect(s.ConfirmDiscard(MakeOwner(9602,1),"owner-drop").Ok(),"所有者确认丢弃");
+        expect(UseSetAuditRecording()==base_rec,"确认丢弃不回填计数");
+        expect(UseSetAuditRecorded()==base_rdy,"丢弃通道不计已录制");
+    }
+
+    // DL-4：Recorded 走丢弃通道同样出窗。
+    {
+        ResourceUseSet s;
+        s.Open(MakeOwner(9603,1),8,true,"census-discard-recorded");
+        s.BeginRecording();
+        s.EndRecording();
+        expect(UseSetAuditRecorded()==base_rdy+1,"已录制未提交进窗");
+        expect(s.RequestDiscard("owner-drop").Ok(),"已录制请求丢弃");
+        expect(UseSetAuditRecorded()==base_rdy,"请求丢弃即出窗");
+        s.ConfirmDiscard(MakeOwner(9603,1),"owner-drop");
+    }
+
+    // DL-5：设备丢失把 Recording 直接打进隔离态，计数必须跟着出窗。
+    {
+        ResourceUseSet s;
+        s.Open(MakeOwner(9604,1),8,true,"census-device-lost");
+        s.BeginRecording();
+        expect(UseSetAuditRecording()==base_rec+1,"丢失前进窗");
+        s.MarkDeviceLost("census-lost");
+        expect(s.GetState()==ResourceUseSetState::Quarantined,"Quarantined");
+        expect(UseSetAuditRecording()==base_rec,"隔离态出窗");
+        expect(UseSetAuditRecorded()==base_rdy,"隔离态不计已录制");
+    }
+
+    // DL-6：持有者直接销毁（未走任何收敛协议）时，析构必须退还残余，否则永久假阻塞。
+    {
+        {
+            ResourceUseSet s;
+            s.Open(MakeOwner(9605,1),8,true,"census-dtor-recording");
+            s.BeginRecording();
+            expect(UseSetAuditRecording()==base_rec+1,"析构前 Recording 在窗内");
+        }
+        expect(UseSetAuditRecording()==base_rec,"析构退还 Recording");
+
+        {
+            ResourceUseSet s;
+            s.Open(MakeOwner(9606,1),8,true,"census-dtor-recorded");
+            s.BeginRecording();
+            s.EndRecording();
+            expect(UseSetAuditRecorded()==base_rdy+1,"析构前 Recorded 在窗内");
+        }
+        expect(UseSetAuditRecorded()==base_rdy,"析构退还 Recorded");
+    }
+
+    // DL-7：确认丢弃后重开，新一轮录制重新进窗且不叠加旧计数。
+    {
+        ResourceUseSet s;
+        s.Open(MakeOwner(9607,1),8,true,"census-reopen");
+        s.BeginRecording();
+        s.RequestDiscard("round-1");
+        s.ConfirmDiscard(MakeOwner(9607,1),"round-1");
+        expect(UseSetAuditRecording()==base_rec,"第一轮已出窗");
+        expect(s.Open(MakeOwner(9607,2),8,true,"census-reopen"),"确认丢弃后允许重开");
+        expect(UseSetAuditRecording()==base_rec,"重开本身不进窗");
+        expect(s.BeginRecording().Ok(),"第二轮进入 Recording");
+        expect(UseSetAuditRecording()==base_rec+1,"重开后只计一个命令单元");
+        expect(s.RequestDiscard("round-2").Ok(),"第二轮请求丢弃");
+        s.ConfirmDiscard(MakeOwner(9607,2),"round-2");
+        expect(UseSetAuditRecording()==base_rec,"第二轮出窗");
+    }
+
+    // DL-8：两个命令单元同时在窗内 ⇒ 计数按单元数而非事务数累加。
+    {
+        ResourceUseSet a,b;
+        a.Open(MakeOwner(9608,1),8,true,"census-multi-a");
+        b.Open(MakeOwner(9609,1),8,true,"census-multi-b");
+        a.BeginRecording();
+        b.BeginRecording();
+        expect(UseSetAuditRecording()==base_rec+2,"两个命令单元计 2");
+        a.EndRecording();
+        expect(UseSetAuditRecording()==base_rec+1,"其一收口后 Recording 计 1");
+        expect(UseSetAuditRecorded()==base_rdy+1,"其一收口后 Recorded 计 1");
+        b.EndRecording();
+        expect(UseSetAuditRecording()==base_rec,"全部收口后 Recording 归零");
+        expect(UseSetAuditRecorded()==base_rdy+2,"全部收口后 Recorded 计 2");
+        a.RequestDiscard("multi-a");
+        a.ConfirmDiscard(MakeOwner(9608,1),"multi-a");
+        b.RequestDiscard("multi-b");
+        b.ConfirmDiscard(MakeOwner(9609,1),"multi-b");
+    }
+
+    expect(UseSetAuditRecording()==base_rec,"派发窗普查最终回到基线（Recording）");
+    expect(UseSetAuditRecorded()==base_rdy,"派发窗普查最终回到基线（Recorded）");
+    return 0;
+}
 };//namespace
 
 /* ── R3 rh3-evidence-reserve：一次提交共享证据 ─────────────────────────── */
@@ -2359,6 +2501,7 @@ int main()
         { "useset_capacity_driver",     ScenarioUseSetCapacityBeforeDriver },
         { "useset_tx_binding",          ScenarioUseSetTransactionBinding },
         { "useset_undecidable",         ScenarioUseSetUndecidable },
+        { "useset_dispatch_census",     ScenarioUseSetDispatchCensus },
         { "useset_group_shared_tx",     ScenarioUseSetGroupSharedTransaction },
         { "useset_group_rollback",      ScenarioUseSetGroupRollback },
         { "useset_group_limits",        ScenarioUseSetGroupLimits },

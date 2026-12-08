@@ -3390,7 +3390,7 @@ static int ScenarioCloseDomainPreQuiesceBlock()
                   "两侧同时阻塞仍是 Blocked"))
             return 584;
         if(!Check(report.reason==AnsiString("close blocked by tracker evidence: unproven=0 reserved=0 leases=1"
-                                            "; resource occupancy: borrow=4 recording=0 dep_leases=0"),
+                                            "; resource occupancy: borrow=4 recording=0 recorded=0 dep_leases=0"),
                   "合并归因必须保留 tracker 原文并追加资源占用"))
             return 584;
     }
@@ -3418,7 +3418,7 @@ static int ScenarioCloseDomainPreQuiesceBlock()
                   "有借用未归还时必须 Blocked"))
             return 586;
         const AnsiString s=report.ToString();
-        if(!Check(s.Contains("res_blockage=1/0/0/0"),"摘要必须带上资源占用四项"))
+        if(!Check(s.Contains("res_blockage=1/0/0/0"),"摘要必须带上资源占用前四段（第五段见 35i）"))
             return 586;
         if(!Check(s.Contains("res_domains=0/0"),"摘要必须带上域存活/关闭中计数"))
             return 586;
@@ -3680,7 +3680,7 @@ static int ScenarioCloseDomainDeviceLost()
     return 0;
 }
 
-/* 35：R3-E 清域协议之五 —— EvaluateDomainClose 优先级与 Accumulate 归因。rc 620-629 */
+/* 35：R3-E 清域协议之五 —— EvaluateDomainClose 优先级与 Accumulate 归因。rc 620-631 */
 static int ScenarioDomainCloseVerdictRules()
 {
     /* 35a：未过静默点 -> 一律 Blocked（清域必须晚于回收） */
@@ -3801,6 +3801,66 @@ static int ScenarioDomainCloseVerdictRules()
         if(!Check(AnsiString(DeviceCloseStageName(DeviceCloseStage::CloseDomains))==AnsiString("CloseDomains"),
                   "清域阶段名必须稳定"))
             return 629;
+    }
+
+    /* 35h：rh9-dispatch-lifecycle —— 已录制未提交的命令单元是第五类外部占用。
+       它和 recording_units 同属「静默点之前必须收敛」的一侧：录制完了但还没提交，
+       驱动里仍有未落地的命令，此时静默/清域都不成立。 */
+    {
+        ResourceCloseBlockage occ;
+        occ.recorded_units = 1u;
+        if(!Check(occ.BlocksBeforeQuiesce() && occ.BlocksClose(),
+                  "已录制未提交的命令单元两个闸门都必须挡"))
+            return 630;
+
+        const DomainCloseVerdict v = EvaluateDomainClose(occ,true,false);
+        if(!Check(!v.can_close && v.status==DeviceCloseStatus::Blocked,"已录制未提交不得清域"))
+            return 630;
+        if(!Check(v.reason.Contains("recorded=1"),"清域 reason 必须单列已录制未提交计数"))
+            return 630;
+
+        // 与在途释放任务相反：后者只挡清域，前者连静默点一起挡
+        ResourceCloseBlockage inflight;
+        inflight.pending_release_tasks = 1u;
+        if(!Check(!inflight.BlocksBeforeQuiesce(),"在途任务不得升级为静默点阻塞"))
+            return 630;
+
+        ResourceCloseBlockage a;
+        a.recorded_units = 2u;
+        ResourceCloseBlockage b;
+        b.recorded_units = 20u;
+        a.Accumulate(b);
+        if(!Check(a.recorded_units==22u,"已录制未提交计数必须求和"))
+            return 630;
+
+        const ResourceCloseBlockage before=a;
+        a.Accumulate(ResourceCloseBlockage());
+        if(!Check(a.recorded_units==before.recorded_units,"累加空快照对新字段同样是恒等"))
+            return 630;
+    }
+
+    /* 35i：摘要第五段只在末尾追加，前四段位置不变（历史样本与既有子串断言不受影响） */
+    {
+        DeviceCloseReport report;
+        report.resource_blockage.borrow_slots          = 1u;
+        report.resource_blockage.recording_units       = 2u;
+        report.resource_blockage.dependency_leases     = 3u;
+        report.resource_blockage.pending_release_tasks = 4u;
+        report.resource_blockage.recorded_units        = 5u;
+
+        const AnsiString s=report.ToString();
+        if(!Check(s.Contains("res_blockage=1/2/3/4/5"),"摘要必须按 borrow/recording/dep/Release/recorded 五段输出"))
+            return 631;
+        if(!Check(s.Contains("res_blockage=1/2/3/4/5 res_domains="),"第五段必须紧邻 res_domains，不得插进中间"))
+            return 631;
+
+        DeviceCloseReport legacy;
+        legacy.resource_blockage.borrow_slots = 1u;
+        const AnsiString t=legacy.ToString();
+        if(!Check(t.Contains("res_blockage=1/0/0/0"),"新字段为零时前四段必须与历史样本逐字节一致"))
+            return 631;
+        if(!Check(t.Contains("res_blockage=1/0/0/0/0"),"新字段为零时第五段必须是 0"))
+            return 631;
     }
 
     return 0;

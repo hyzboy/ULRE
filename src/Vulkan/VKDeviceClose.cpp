@@ -79,7 +79,9 @@ AnsiString DeviceCloseReport::ToString() const
     s = s + AnsiString::numberOf(blockage.outstanding_leases);
     s = s + "/";
     s = s + AnsiString::numberOf(blockage.device_lost_records);
-    s = s + " res_blockage=";      // R3-E：借用/录制/依赖租约/在途释放任务
+    // R3-E：借用/录制/依赖租约/在途释放任务；rh9-dispatch-lifecycle 在**末尾**追加
+    // 已录制未提交段。前四段位置保持不变，历史日志样本与既有子串断言无需改写。
+    s = s + " res_blockage=";
     s = s + AnsiString::numberOf(resource_blockage.borrow_slots);
     s = s + "/";
     s = s + AnsiString::numberOf(resource_blockage.recording_units);
@@ -87,6 +89,8 @@ AnsiString DeviceCloseReport::ToString() const
     s = s + AnsiString::numberOf(resource_blockage.dependency_leases);
     s = s + "/";
     s = s + AnsiString::numberOf(resource_blockage.pending_release_tasks);
+    s = s + "/";
+    s = s + AnsiString::numberOf(resource_blockage.recorded_units);
     s = s + " res_domains=";
     s = s + AnsiString::numberOf(resource_blockage.domains_alive);
     s = s + "/";
@@ -263,6 +267,8 @@ DomainCloseVerdict EvaluateDomainClose(const ResourceCloseBlockage &blockage,boo
                          AnsiString::numberOf(blockage.borrow_slots) +
                          AnsiString(" recording=") +
                          AnsiString::numberOf(blockage.recording_units) +
+                         AnsiString(" recorded=") +
+                         AnsiString::numberOf(blockage.recorded_units) +
                          AnsiString(" dep_leases=") +
                          AnsiString::numberOf(blockage.dependency_leases) +
                          AnsiString(" release_tasks=") +
@@ -350,7 +356,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     }
 
     // 闸门：证据不可判定 ⇒ 推迟关闭。此后任何 vkDestroy 都被禁止（§3.3-3）。
-    // 资源侧只计**外部持有者**占用（借用/录制/依赖租约）。在途释放任务要靠完成证明
+    // 资源侧只计**外部持有者**占用（借用/录制/已录制未提交/依赖租约）。在途释放任务要靠完成证明
     // 收敛，而完成证明要靠本协议推进，在此阻塞就是真正的租约循环；它由贡献者在
     // RetireResources 里驱动到终态，清域阶段再校验（见 ResourceCloseBlockage）。
     const bool tracker_blocks  = report.blockage.BlocksClose();
@@ -380,6 +386,8 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
                                        AnsiString::numberOf(report.resource_blockage.borrow_slots) +
                                        AnsiString(" recording=") +
                                        AnsiString::numberOf(report.resource_blockage.recording_units) +
+                                       AnsiString(" recorded=") +
+                                       AnsiString::numberOf(report.resource_blockage.recorded_units) +
                                        AnsiString(" dep_leases=") +
                                        AnsiString::numberOf(report.resource_blockage.dependency_leases);
 

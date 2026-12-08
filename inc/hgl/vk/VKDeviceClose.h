@@ -35,7 +35,9 @@ enum class DeviceCloseStage:uint8_t
     None = 0,           ///< 尚未开始。
     StopAdmissions,     ///< 新准入一律拒绝。
     StopProducers,      ///< 每个生产者有「已停止」证明。
-    ResolveRecorded,    ///< 已录制未提交：ConfirmDiscard 或 PrepareSubmit 到 Commit。
+    ResolveRecorded,    ///< 已录制未提交：普查命令单元派发窗 + 把已完成未观察的提交记录落到 Complete。
+                        ///< 设备层不持有首录制者身份，不代为 ConfirmDiscard；残余由
+                        ///< `recorded_units` 在静默点之前如实阻塞（见 ResourceCloseBlockage）。
     DrainSubmitted,     ///< 已提交：有限等待 / 推进退休。
     Quiesce,            ///< 唯一的设备级静默点（含 WSI）。此后进入不可逆区。
     RetireResources,    ///< 退休所有 GPU 依赖。
@@ -72,7 +74,7 @@ struct DeviceClosePolicy
  * `~GenerationalSlotMap` 的**违约兜底**收场。本结构把这一侧的占用变成可上报事实。
  *
  * **两类占用必须分开**（无租约循环阻塞的关键）：
- * - 外部持有者占用（`borrow_slots` / `recording_units` / `dependency_leases`）：
+ * - 外部持有者占用（`borrow_slots` / `recording_units` / `recorded_units` / `dependency_leases`）：
  *   只有协议之外的持有者能解除。生产者此时已停，协议内部不会再产生新的外部占用，
  *   因此在静默点之前阻塞它们**不构成循环**。
  * - 协议自身收敛的占用（`pending_release_tasks`）：在途退休任务要靠 GPU 完成证明
@@ -86,6 +88,7 @@ struct ResourceCloseBlockage
 {
     uint32_t borrow_slots          = 0;   ///< 仍有借用未归还的槽位数
     uint32_t recording_units       = 0;   ///< 仍处于 Recording 的命令单元数
+    uint32_t recorded_units        = 0;   ///< 已录制未提交（Recorded）的命令单元数
     uint32_t dependency_leases     = 0;   ///< 指向本域资源的在世依赖租约数
     uint32_t pending_release_tasks = 0;   ///< 绑定释放上下文的在途任务数（协议自身收敛）
 
@@ -96,7 +99,7 @@ struct ResourceCloseBlockage
     /// 静默点之前的闸门：只看外部持有者占用。
     bool BlocksBeforeQuiesce() const
     {
-        return borrow_slots!=0 || recording_units!=0 || dependency_leases!=0;
+        return borrow_slots!=0 || recording_units!=0 || recorded_units!=0 || dependency_leases!=0;
     }
 
     /// 清域阶段的闸门：在途释放任务此时也必须已收敛。
@@ -110,6 +113,7 @@ struct ResourceCloseBlockage
     {
         borrow_slots          += o.borrow_slots;
         recording_units       += o.recording_units;
+        recorded_units        += o.recorded_units;
         dependency_leases     += o.dependency_leases;
         pending_release_tasks += o.pending_release_tasks;
         domains_alive         += o.domains_alive;

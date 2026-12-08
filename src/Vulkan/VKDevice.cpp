@@ -4,6 +4,7 @@
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKRenderTargetData.h>
+#include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include "ReadbackRetirement.h"
 #include<hgl/vk/pipeline/VKComputePipeline.h>
@@ -348,6 +349,21 @@ bool VulkanDevice::CloseResolveRecorded(DeviceCloseReport &io)
     // 设备层无法判定其语义；R2-B 只保证「不越过 tracker 的 Reserved 记录」——
     // 那部分由 DestroyDevice 阶段的 TryBeginShutdown() 硬闸拦下。
 
+    // rh9-dispatch-lifecycle：本阶段**不代为 ConfirmDiscard**。设备层没有首录制者身份，
+    // 替持有者丢弃已录制内容会把「未提交」伪装成「已收敛」。这里只做两件如实的事：
+    //   1) 把派发窗残余普查进 io.resource_blockage（recording_units / recorded_units）；
+    //   2) 有残余就留一条可读日志，让静默点前的 Blocked 有归因。
+    // 残余不为 0 时本阶段仍返回 true：返回 false 会经 FailStage(blocked_allowed=false)
+    // 变成 Error，而「外部持有者尚未解除占用」的正确语义是 Blocked，由静默点前的
+    // BlocksBeforeQuiesce() 闸门给出。
+    {
+        const int64_t rec = graph::UseSetAuditRecording();
+        const int64_t rdy = graph::UseSetAuditRecorded();
+        if(rec>0 || rdy>0)
+            GLogInfo("[CLOSE] ResolveRecorded: 派发窗未收敛 recording=%lld recorded=%lld",
+                     static_cast<long long>(rec),static_cast<long long>(rdy));
+    }
+
     // R2-E（N7）：本阶段另需把「GPU 已完成但尚未被观察」的记录落到 Complete。
     // 完成证明不会自己出现：关闭期已无新提交，环复用证明随之失效，必须显式发起 fence/探针观察。
     if(attr && attr->submission_tracker)
@@ -615,6 +631,17 @@ void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
             data[i]->ContributorSampleResources(occ);
             io.resource_blockage.Accumulate(occ);
         }
+    }
+
+    // rh9-dispatch-lifecycle：命令单元派发窗的进程级普查。贡献者只看得见自己域内的
+    // 句柄占用，看不见「正在录制 / 已录制未提交」的命令单元；这两类都是外部持有者占用，
+    // 必须在静默点之前如实阻塞，否则设备会在命令单元仍持有资源时判 Closed。
+    // 放在贡献者累加之后、tracker 早退分支之前 ⇒ 两条分支都覆盖。
+    {
+        const int64_t rec = graph::UseSetAuditRecording();
+        const int64_t rdy = graph::UseSetAuditRecorded();
+        io.resource_blockage.recording_units += (rec>0)?static_cast<uint32_t>(rec):0u;
+        io.resource_blockage.recorded_units  += (rdy>0)?static_cast<uint32_t>(rdy):0u;
     }
 
     if(!attr || !attr->submission_tracker)
