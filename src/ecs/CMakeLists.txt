@@ -794,6 +794,10 @@ add_ecs_test(TestRetirementCredentialClock tests/TestRetirementCredentialClock.c
 # 纯源码契约：无设备环境下钉住「只在真实成功提交产生、只在能证明完成时消费」。
 add_ecs_test(TestSubmissionEvidenceChain tests/TestSubmissionEvidenceChain.cpp)
 
+# rh7-production-token-contract：生产侧用途/提交/退休凭据契约普查（源码契约）。
+# 录制期声明用途 → 提交 token 绑定 → 未提交撤销 / 未知隔离，外加 15 个退休入口的凭据形状。
+add_ecs_test(TestProductionTokenContract tests/TestProductionTokenContract.cpp)
+
 # S3-A 真机行为验收：同一凭据链在真实设备上的产生/判定/失败分支。
 # 无 GPU 环境时自行跳过（与 TestBufferSnapshotGPU 同口径）。
 add_ecs_test(TestSubmissionEvidenceGPU tests/TestSubmissionEvidenceGPU.cpp)
@@ -1419,6 +1423,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSubmissionEvidenceChain
         PROPERTIES LABELS "ecs;render;synchronization;contract" TIMEOUT 120)
+
+    add_test(
+        NAME TestProductionTokenContract
+        COMMAND TestProductionTokenContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestProductionTokenContract
+        PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
 
     # 真机用例：同一时间只允许一个进程持有窗口/设备，避免与其它 GPU 用例交错。
     add_test(
