@@ -10,6 +10,7 @@
 #include <hgl/graph/module/ShaderProgramManager.h>
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/module/SamplerManager.h>
+#include <hgl/graph/font/FontSource.h>
 #include <hgl/graph/module/GeometryManager.h>
 #include <hgl/graph/module/SSBOBufferRegistry.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
@@ -1013,6 +1014,11 @@ namespace hgl::graph
 
         if (rt_manager)
             rt_manager->DrainDeferredTargets();
+
+        // 字体数据源是**进程级**缓存（不属任何 GraphicsContext），但它的推迟表同样需要一个
+        // 统一的收割点。这里在同一个帧边界收割：函数只取走「借用已全部归还」的载荷，
+        // 借用中的停留原地，因此在任何位置调用都不会提前销毁在用数据源（rh7-font-retire）。
+        DrainFontSourceDestroy();
 
         // ── 帧边界一致快照（rh8-snapshots）────────────────────────────────
         //

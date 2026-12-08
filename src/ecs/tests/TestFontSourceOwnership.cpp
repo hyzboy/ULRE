@@ -265,6 +265,55 @@ namespace
               "F4 聚合体销毁后关闭必须成功");
         Check(0 == GetFontSourceCount(), "F4 关闭后缓存不得再有存活数据源");
     }
+    // ── F5 借用推迟与帧边界收割（rh7-font-retire） ─────────────────────────
+    // 缺口：ReleaseFontSource 的 DeferredUses 分支此前没有生产收割者，
+    // DrainFontSourceDestroy 只被 CloseFontSourceCache 调用一次。
+    // 现在要求：借用期内释放 ⇒ 身份立即失效但载荷保留；借用归还后由
+    // DrainFontSourceDestroy 收割；PendingFontSourceDestroyCount 如实反映挂起量。
+    void TestDeferredDestroyByBorrow()
+    {
+        using namespace hgl::graph;
+
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr uint32_t       kSize = 36;
+
+        // 先确保缓存是干净的（前面用例可能留下内容）
+        CloseFontSourceCache();
+
+        const Font fnt(kFont, 0, kSize);
+        const FontHandle handle = AcquireFontSourceHandle(fnt);
+
+        if (!handle.IsValid())
+        {
+            GLogWarning(u8"F5 跳过：本机无法创建测试字体（%ls %u）", kFont, kSize);
+            return;
+        }
+
+        Check(0 == PendingFontSourceDestroyCount(), "F5 初始推迟表必须为空");
+
+        {
+            FontSourceBorrow borrow = BorrowFontSource(handle);
+            Check(borrow.IsValid(), "F5 借用必须成功");
+
+            Check(ReleaseFontSource(handle), "F5 借用中释放必须被受理（推迟而非拒绝）");
+            Check(!IsFontSourceHandleAlive(handle), "F5 释放后身份必须立即失效");
+            Check(1 == PendingFontSourceDestroyCount(), "F5 借用中释放必须进推迟表且恰好一条");
+
+            // 借用未归还时收割不得销毁任何东西
+            DrainFontSourceDestroy();
+            Check(1 == PendingFontSourceDestroyCount(), "F5 借用未归还时收割必须保留载荷");
+        }
+
+        // 借用归还后收割：恰好销毁一次
+        DrainFontSourceDestroy();
+        Check(0 == PendingFontSourceDestroyCount(), "F5 借用归还后收割必须清空推迟表");
+        Check(0 == GetFontSourceCount(), "F5 收割后不得再有存活数据源");
+
+        // 幂等：再收割一次不得二次销毁，也不得报错
+        DrainFontSourceDestroy();
+        Check(0 == PendingFontSourceDestroyCount(), "F5 重复收割必须幂等");
+        Check(0 == GetFontSourceCount(), "F5 重复收割不得改变存活数");
+    }
 }//namespace
 
 int main(int, char **)
@@ -283,6 +332,7 @@ int main(int, char **)
     g_phase = 2; TestCacheSourceContract(cpp);
     g_phase = 3; TestHeaderContract(hdr);
     g_phase = 4; TestAggregateHoldsBorrow();
+    g_phase = 5; TestDeferredDestroyByBorrow();
 
     if (g_failed == 0)
     {

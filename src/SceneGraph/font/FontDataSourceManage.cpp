@@ -201,6 +201,12 @@ namespace hgl::graph
         GetFontSourceCache().DrainDeferred();
     }
 
+    uint32 PendingFontSourceDestroyCount()
+    {
+        // 只读统计：不得用 TakePendingReleased 采集，否则会把未归还的载荷提前取走。
+        return GetFontSourceCache().slots.PendingReleaseCount();
+    }
+
     FontSourceSlotMap::CloseResult CloseFontSourceCache(FontSourceSlotMap::CloseBlockers *out_blockers)
     {
         FontSourceCache &cache = GetFontSourceCache();

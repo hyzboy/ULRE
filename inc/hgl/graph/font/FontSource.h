@@ -311,6 +311,9 @@ namespace hgl::graph
     /// 取走借用已全部归还的推迟载荷并销毁。
     void DrainFontSourceDestroy();
 
+    /// 推迟表中尚未被收割的数据源数量（只读；关闭前应收割到 0）。
+    uint32 PendingFontSourceDestroyCount();
+
     /// 关闭整个缓存域（引擎/上下文收尾）：身份全部失效，载荷在借用退出后销毁。
     FontSourceSlotMap::CloseResult CloseFontSourceCache(FontSourceSlotMap::CloseBlockers *out_blockers = nullptr);
 

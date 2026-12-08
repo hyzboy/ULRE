@@ -5989,3 +5989,59 @@ PowerShell 的 `-ArgumentList` 收到**数组**时只做空格拼接、不做命
 `build/cache-hot/shader-cache/stage` 下 841 个），因此载体流程应「先跑一次示例生成缓存，
 再按缓存取 SPIR-V」，而不是要求仓库内提交二进制。该部分与 `rh11-gpu-{geometry,texture,pipeline}`
 的具体用例一起收口，本节只交付「参数引用正确、并行子进程不再拆词」这一必要前置。
+## 87 rh7-font-retire：字体数据源推迟销毁的生产收割点
+
+### 87.1 审计口径
+
+`doc/resource-handle-inventory.md:273` 记录的字体缺口是「未找到缓存中 `FontDataSource` 的销毁点、
+无句柄、无 owner 关闭」。`rh4-text-font` 之后前三项已补齐（身份表 `FontSourceSlotMap`、借用
+`FontSourceBorrow`、`ReleaseFontSource` / `CloseFontSourceCache`），但遗留一项：
+
+- `ReleaseFontSource`（`src\SceneGraph\font\FontDataSourceManage.cpp:164`）的 `DeferredUses`
+  分支只把载荷留在 `pending_released`；
+- `DrainFontSourceDestroy`（`:199`）**全仓没有生产调用者**，只被 `CloseFontSourceCache` 调一次。
+  而字体缓存是**进程级**静态对象，`CloseFontSourceCache` 在正常退出路径上也不一定被调用。
+
+即：借用中释放的字体数据源会一直留到进程结束——不是 UAF（那是 fail-closed 的语义），但是
+「推迟表无人收割」这一条与 `rh7-pass-retire`（§82.4 第 1 条）同构的缺口。
+
+### 87.2 改动
+
+| 位置 | 改动 |
+| --- | --- |
+| `inc\hgl\graph\font\FontSource.h` | 新增 `uint32 PendingFontSourceDestroyCount();`（只读挂起量） |
+| `src\SceneGraph\font\FontDataSourceManage.cpp` | 实现为 `slots.PendingReleaseCount()`；注释明确「不得用 `TakePendingReleased` 采集」 |
+| `src\SceneGraph\render\GraphicsContext.cpp` | `DrainDeferredResources()` 在本帧边界追加 `DrainFontSourceDestroy()`，并说明字体缓存是进程级、该调用对借用中的载荷无副作用 |
+| `src\ecs\tests\TestFontSourceOwnership.cpp` | 新增 F5 九条断言（见 87.3） |
+
+为什么放在 `GraphicsContext::DrainDeferredResources()` 而不是新增全局钩子：那是仓库既有的
+「借用已全部退出之后的第一安全点」（最外层帧收口与 `Shutdown` 前都会调用），字体推迟表同样需要
+这个时机；函数只取 `TakePendingReleased`，因此在任何位置调用都不会提前销毁在用数据源。
+
+### 87.3 回归（F5，九条）
+
+| 断言 | 含义 |
+| --- | --- |
+| 初始推迟表为空 | 起点可判定 |
+| 借用成功 | 前置条件成立（非跳过路径） |
+| 借用中 `ReleaseFontSource` 被受理 | 推迟而非拒绝，语义不变 |
+| 释放后身份立即失效 | 句柄不指向已退役载荷 |
+| 推迟表恰好 1 条 | 挂起量如实反映 |
+| 借用未归还时收割保留载荷 | 不提前销毁 |
+| 借用归还后收割清空推迟表 | 收割生效 |
+| 收割后存活数为 0 | 物理销毁确实发生 |
+| 重复收割幂等 | 不二次销毁、不报错 |
+
+环境前提：本机存在 `微软雅黑`（`InstalledFontCollection` 实测 `Microsoft YaHei` 可用），
+因此 F4/F5 走真实路径而非跳过分支。
+
+### 87.4 仍未闭环
+
+- **没有按提交凭据的退役**：`FontDataSource` 是 CPU 侧字形数据，其图集纹理由
+  `TileFont` / 纹理管理器拥有，故本节点不引入 `GpuSubmissionToken` 形状的凭据。若后续证明
+  某条路径会把数据源指针送进 GPU 侧长期引用，须另立节点，不得在此假称已覆盖。
+- **`RefCount` 普查仍是第二道闸**：`ReleaseFontSource` 与 `CloseFontSourceCache` 都先普查
+  `FontDataSource::RefCount()`。`FontSource` 聚合体已改为只持 `FontHandle`（`rh4-text-font`），
+  该普查现为兼容层兜底，不是主判据。
+- **生产退役调用点**：谁在何时 `ReleaseFontSource`（例如按 LRU 淘汰字体）属
+  `rh7-production-retire-wiring`，本节点只保证「有推迟就有收割」。
