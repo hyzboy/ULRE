@@ -1,0 +1,50 @@
+{
+  "task": "rh7-pass-reality-audit",
+  "kind": "investigation",
+  "status": "done",
+  "commit": "5827ead8ff1d0616132466291f59c8ac21212668",
+  "prerequisites": [
+    {
+      "id": "rh4-render-pass",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-render-pass.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "所有权对照：理清 RenderPassManager 的名称索引/代际槽表与 RenderPass 的 pipeline_list/pipeline_slots/pipeline_memo/退役队列各自的拥有关系",
+      "evidence": "correction 82.1 六行对照表：RenderPassIndex 与 pipeline_list、pipeline_memo 为非拥有（索引/旁表），render_pass_slots 与 pipeline_slots 为唯一所有者，pipeline_retirement_/pipeline_retire_ring_ 持有到证明完成；并说明所有物理销毁点均在槽表交出载荷之后",
+      "status": "met"
+    },
+    {
+      "item": "调用点普查：逐点列出 AcquireRenderPass/AcquireDepthOnlyRenderPass、管理器级收割、通道级管线回收的生产与测试调用者",
+      "evidence": "correction 82.2 三张表：Acquire 生产 3 处（SwapchainModule.cpp:308、RenderTargetManager.cpp:380、RenderCollectInternal.cpp:206）；DrainDeferredDestroy 生产 1 处（GraphicsContext.cpp:1012）；ReleaseRenderPass/BorrowRenderPass 生产 0 处；ReleasePipeline:336、DrainDeferredPipelines:388、RetirePipeline:417、PumpPipelineRetirement:450 生产均为 0 处，测试仅 TestResourceTelemetryProductionLifetime.cpp:942/:945",
+      "status": "met"
+    },
+    {
+      "item": "已接线部分的成立理由：说明帧边界、关闭、管理器析构、通道析构四处的回收为何安全",
+      "evidence": "correction 82.3：WorldRenderRunner::FinishManagedFrame 限定 outermost 且借用已退出；GraphicsContext::Shutdown 先收割再 Close（TestDeferredDrainWiring.cpp:151-160）；~RenderPassManager 走 Release+CloseDomain+DrainDeferredDestroy；~RenderPass 走 TryCloseAndTakeAlive 并对借出未归还者 fail-closed 保留",
+      "status": "met"
+    },
+    {
+      "item": "缺口识别：把真实缺口与直接 delete 载荷区分开，给出三条具体缺口",
+      "evidence": "correction 82.4：一是 ReleasePipeline 的 DeferredUses 载荷无生产收割者；二是 RetirePipeline/PumpPipelineRetirement 生产 0 调用者且通道域为 CpuOnly，销毁只由 CPU 借用归零决定；三是 PendingPipelineRetirementCount 无关闭前泵空动作。并说明现有 delete 均在 ReleaseSlot/TryCloseAndTakeAlive 之后，不构成提前销毁",
+      "status": "met"
+    },
+    {
+      "item": "交接边界：给出 rh7-pass-retire 的可验收项与禁止项",
+      "evidence": "correction 82.5 五行验收表：帧边界通道级泵、GPU 证明驱动、关闭前泵空、五项回归、以及禁止无条件 delete 或降低借用判据",
+      "status": "met"
+    },
+    {
+      "item": "更正既有错误口径：明确 8 处 DrainDeferredPipelines 调用点不成立",
+      "evidence": "correction 82.2 末段与 80.2 对照：全仓 DrainDeferredPipelines 仅声明 VKRenderPass.h:141、实现 :388、测试调用 TestResourceTelemetryProductionLifetime.cpp:945，生产 0 处",
+      "status": "met"
+    }
+  ],
+  "sources": [],
+  "tests": [],
+  "deliverables": [
+    "doc/resource-handle-r4-correction.md"
+  ]
+}

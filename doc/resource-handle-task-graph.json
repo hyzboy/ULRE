@@ -899,7 +899,7 @@
     {
       "id": "rh7-pass-reality-audit",
       "kind": "investigation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh4-render-pass"
       ]
