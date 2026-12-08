@@ -7366,3 +7366,201 @@ HashFieldNames(kDanglingTopFields)
 
 合计 20 条全绿，配置分布 4 / 4 / 6 / 6。`run-evidence-matrix.ps1` 的 `-Parallel` 不传播子进程失败，
 完整性判据取自行统计条数与 `--test-dir` / `-C` 分布，而不是只看退出码。
+
+## §100 rh9-metrics：生产基线设施与三条资源遥测协议入口
+
+本节结案 `rh9-metrics`。实现提交 `271aca2d383910b7bc8bfc8d08c7218170b6a1b7`（6 文件 / +1266 / -5），
+取证 `scripts/ci/evidence/rh9-metrics.json`（20 条测试，四配置）。
+
+### 100.1 权威范围与发布时机的口径归并
+
+本节点兑现三处明写的 deferral：
+
+| 出处 | 原文要点 | 本节点的兑现 |
+|---|---|---|
+| §35.3 表（:2365） | 指标聚合与协议字段归 `rh8-lifecycle-metrics` / `rh9-metrics` | `ResourceSourceLedger` 的协议暴露（`resource.get_sources`） |
+| §92.3（:6323-6335） | 不新增生产侧「把基线写盘再比对」的设施，落盘与协议暴露归 `rh9-metrics` | `ResourceTelemetryBaseline.h` 全套 + `resource.get_snapshot` / `resource.save_baseline` |
+| §98.10（:7233） | 生产落盘与画像聚合归 `rh9-metrics` | `BuildResourcePressureProfile` / `BuildResourceSourceAggregate` / `WriteResourceTelemetryBaseline` |
+
+**第四处需要归并而非兑现**：§99.1（:7247）写「不改发布时机（归 `rh9-metrics`）」，
+而冻结契约 `doc/resource-handle-lifecycle-metrics-fields.md` §6 把发布时机优化归 `rh8-snapshots`。
+以已交付事实为基准：`rh8-snapshots` 已交付帧边界
+`GraphicsContext::DrainDeferredResources()`（`src/Vulkan/GraphicsContext.cpp:1232`）内的
+`GetResourceTelemetryLedger().RefreshAll()`，调用点为 `GraphicsContext.cpp:1211`（Shutdown）与
+`src/Vulkan/WorldRenderRunner.cpp:694`（帧边界）；其证据 notes 只把「受影响 kind 的增量重读」
+列为**可选**后续优化项。因此本节点**不新增发布点、不改 `RefreshAll` 位置、不改 `Publish` 签名**，
+三条协议入口一律是读侧：一次请求内取一次快照，写侧仍只在属主线程。
+两处文档不再互相指向，以本节为准。
+
+同样不在本节点范围：工具侧调用方与端到端串联归 `rh10-tool-metrics`，GPU 真机取证归 `rh11-gpu-*`。
+
+### 100.2 生产侧基线头文件
+
+新建 `inc/hgl/core/ResourceTelemetryBaseline.h`（519 行，`namespace hgl`，header-only inline，纯 HGL，
+只依赖 CMCore 四个基础库）。此前快照规范文本只以 `static` 形式存在于
+`src/ecs/tests/TestResourceTelemetryLedger.cpp:123`（`CanonicalRow`）与 `:145`（`CanonicalSnapshot`），
+生产侧无法复用；本节点把它提升为公开设施，并**逐字保持格式**（BM-1 用同一份快照断言两侧逐字节相同）。
+
+| 行 | 符号 | 职责 |
+|---|---|---|
+| 41 | `kResourceBaselineKindLimit` | 256，与 `ResourceKind` 的 uint8 值域一致 |
+| 46 | `BuildResourceSnapshotRowText` | 单行 22 字段规范文本 |
+| 69 | `BuildResourceSnapshotCanonicalText` | 首行 8 总数 + 按 kind 升序的行 |
+| 110 | `ResourcePressureOf` | 压力口径（两个瞬时量之和） |
+| 141 | `BuildResourcePressureProfile` | 按 kind 聚合压力画像 |
+| 176 | `BuildResourceProfileCanonicalText` | 画像规范文本 |
+| 224 | `ResourceSourceAggregate` | 来源聚合结果结构 |
+| 235 | `BuildResourceSourceAggregate` | 按 kind 汇总来源快照 |
+| 280 | `BuildResourceSourceCanonicalText` | 来源规范文本（不含 name） |
+| 310 | `kResourceBaselineSnapshotSection` 等三个段名常量 | 三段基线的段标记 |
+| 314 | `BuildResourceTelemetryBaselineText`（三参） | 三段合成 |
+| 336 | `BuildResourceTelemetryBaselineText`（无参） | 读进程级两本账后合成 |
+| 351 | `WriteResourceTelemetryBaseline` | 建目录 + 临时文件 + 原子重命名 |
+| 402 | `ReadResourceTelemetryBaseline` | 整文件回读 |
+| 438 | `ResourceBaselineDiff` | 差异定位结果 |
+| 450 | `SplitResourceBaselineLines` | 保留空行的切分 |
+| 470 | `CompareResourceTelemetryBaseline` | 逐行比对 |
+
+### 100.3 压力口径下沉与两种定序
+
+`ResourcePressureOf(row)` = `pending_releases + borrowed_slots`，**只累加两个瞬时量**，
+刻意排除 `live` 与累计量 `blocked_release` / `deferred_released`——这沿用 `rh8-profile`
+被 J8「归还后压力应归零」断言抓出后修正的口径。`src/Vulkan/ResourceTelemetryJson.cpp:151`
+的 `ProfilePressureOf` 改为委托该函数，`resource.get_profile` 的输出逐字节不变。
+
+两种定序刻意不共用：
+
+- **基线 `[profile]` 段按 kind 数值升序**：基线要能被逐行 diff，定序必须与数据无关。
+- **协议 `resource.get_profile` 按压力降序排名**：协议要给人看谁压力最大。
+
+`BuildResourcePressureProfile` 外层按 kind 0 到 255 枚举、内层遍历行求和，压力等于 0 的行跳过；
+`BuildResourceProfileCanonicalText` 首行给 `pressure_total` 与 `kinds`，每行 8 字段。
+
+### 100.4 来源账本聚合与两个 rejected 口径
+
+`BuildResourceSourceAggregate(snapshot, ledger_rejected)` 按 kind 升序汇总，`sources` 等于 0 的
+kind 跳过；三个总数取自快照，`ledger_rejected` 由调用方透传；任一行 `live` 大于 0 则
+`has_live_leak` 置真。
+
+**基线文本刻意不含来源名**：`ResourceSourceLedger::Row.name` 是调用方给的任意 `AnsiString`
+（只拒空），可能含空格或换行，写进逐行文本会破坏行结构、让 diff 失去意义。来源身份在基线里
+由 kind 承担，逐来源明细（含名字）由协议文档 `resource.get_sources` 的 `rows` 段承担。
+
+**两个 rejected 口径必须分开呈现**：`inc/hgl/core/ResourceSourceLedger.h` 中 `Row.rejected`
+从未被递增（恒 0），被递增的只有账本级 `rejected_total`，权威读数是 `GetRejectedCount()`（:288）。
+因此聚合结构同时给出 `total_rejected`（行内求和）与 `ledger_rejected`（账本级），
+协议文档也同时输出这两个键，避免读者把恒 0 的行内值误当作「没有拒绝发生」。
+
+### 100.5 三段合成与 kind 上界
+
+`BuildResourceTelemetryBaselineText` 依次拼 `[snapshot]`、`[profile]`、`[sources]` 三段；
+无参重载读进程级两本账，把 `GetResourceSourceLedger().GetRejectedCount()` 作为
+`ledger_rejected` 传入。`kResourceBaselineKindLimit` 为 256，沿用 §92.3 已记录的**已知边界**：
+新增大类若越过上界会静默丢行。本节点不改 `ResourceKind` 值域，也不引入动态上界。
+
+### 100.6 落盘与回读，以及 FileRename 的形参方向
+
+`WriteResourceTelemetryBaseline` 的顺序是：空路径直接拒绝 → `filesystem::GetParentPath`
+（`CMCore/inc/hgl/filesystem/Filename.h:751`）取父目录 → 非空则 `MakePath`（对已存在目录幂等）→
+在独立作用域内用 `io::OpenFileOutputStream` 写 `path` 加 `.tmp` 后缀的临时文件（出作用域即关闭）→
+写失败则 `GLogError` 并 `FileDelete` 临时文件 → 成功后 `FileDelete` 旧目标再 `FileRename`。
+这套「建目录 + 临时文件 + 原子重命名」范式沿用 `src/Vulkan/DebugCaptureQueue.cpp:488-545` 的 `SaveRange`。
+
+**形参方向踩坑**：`CMCore/src/Platform/Win/File.cpp:52` 的实现是
+`FileRename(newname, oldname) { return ::MoveFileW(oldname, newname); }`，
+即**第一参数是目标名、第二参数是源名**；该函数上方的 doxygen 注释把 `oldname` 写在前面，
+与形参顺序矛盾。以实现与既有先例为准（`DebugCaptureQueue.cpp:548`、`DebugSnapshotQueue.cpp:402`
+均为目标名在前）。本节点 `:391` 写作 `FileRename(path, tmp)`，首版写反已在提交前修正。
+
+`ReadResourceTelemetryBaseline` 起手 `out.Clear()`，用 `io::OpenFileInputStream` 打开、
+`GetSize()` 取长度（负值拒绝、零长度视为成功空文本），读入 `ValueArray<char>` 后按实际长度构造
+`AnsiString`，读短即失败。
+
+### 100.7 逐行比对
+
+`SplitResourceBaselineLines` 自写切分：**保留空行**、末尾换行不产生额外空行、空文本产出 0 行。
+不采用 `CMCore/inc/hgl/type/SplitString.h`，因其虚回调实现会丢弃空段，会让行号错位。
+
+`CompareResourceTelemetryBaseline` 先切分两侧，逐行比较前先更新当前段名，命中差异即填
+`ResourceBaselineDiff` 的 `same` / `line` / `section` / `expected` / `actual` 并返回；
+行数不同则把 `line` 指向首个缺失行，`expected_lines` / `actual_lines` 同时给出。
+
+### 100.8 三条协议入口与 schema
+
+`src/Vulkan/DebugBridgeServer.cpp` 在 `resource.get_profile`（:1458）之后追加三条双名路由：
+
+| 行 | 方法名（及别名） | 实现 |
+|---|---|---|
+| 1460 | `resource.get_snapshot` / `get_resource_snapshot` | `ResourceTelemetryJson.cpp:476` |
+| 1462 | `resource.get_sources` / `get_resource_sources` | `ResourceTelemetryJson.cpp:515` |
+| 1464 | `resource.save_baseline` / `save_resource_baseline` | `ResourceTelemetryJson.cpp:583` |
+
+全库检索确认只有一个分派点，无方法白名单、能力清单或工具侧枚举需要同步。
+
+- **snapshot**：一次 `GetSnapshot()` 同时产出 `rows`（走 `:234` 抽出的 `MakeTelemetryRows`，22 字段）
+  与 `canonical`（走核心层规范文本），两者同源。`healthy` 沿用冻结三项
+  （`total_stale_resolve`、`breach_close`、`publisher_rejected` 全零）。顶层 13 键，`row_fields`
+  复用 `kMetricsRowFields`，schema 块 5 键。
+- **sources**：`rows` 按账本原序输出 8 字段（含 name），`kinds` 按 kind 升序输出 7 字段（不含 name）。
+  `healthy` 判据是 `has_live_leak` 为假且 `total_over_release` 等于 0。顶层 10 键，schema 块 6 键。
+- **save_baseline**：文件名模板在 `:590`，用 `hgl::Sprintf` 拼 `.ulre-captures` 目录加
+  `resource_baseline_` 微秒时间戳（`hgl::GetTimeUs()`）加 `.txt`，路径经 `ToOSString`
+  （`CMCore/inc/hgl/utf.h:85`，无 `AnsiString` 重载故传 `c_str()`）转换。
+  **不接受任意路径参数**：桥内此前无任意路径写盘先例，目录沿用既有落盘约定
+  （`DebugSnapshotQueue.cpp:386`、`DebugCaptureQueue.cpp:500`、`FrameDebugger.cpp:96`）。
+  文档 6 键 `valid` / `path` / `bytes` / `line_count` / `canonical` / `error`，成功时 `error`
+  输出空串以满足键表自洽判据，失败时为 `baseline_write_failed`；无 `row_fields`。
+
+三个 schema 名在 `inc/hgl/vk/ResourceTelemetryJson.h:43` / `:44` / `:45`：
+`ulre.resource.snapshot`、`ulre.resource.sources`、`ulre.resource.baseline`；
+`:46` 的 `kResourceProtocolSchemaVersion` 仍为 1——本次是新增文档而非改既有字段，
+按冻结的版本规则不升既有版本。三个摘要在 `ResourceTelemetryJson.cpp:194` / `:201` / `:209`：
+snapshot 为顶层清单异或行清单乘 `0x9E3779B97F4A7C15ull`；sources 再异或 kind 清单乘
+`0xC2B2AE3D27D4EB4Full`；baseline 只有顶层清单。哈希一律走 `hgl::hash::FNV1aHasher64`。
+
+### 100.9 三处 HGL API 事实（本节点踩坑记录）
+
+1. **`ValueArray` 要求元素平凡可拷贝**：`CMCore/inc/hgl/type/ValueArray.h:29` 的 `static_assert`
+   使 `ValueArray<AnsiString>` 编译失败（C2338）。字符串列表必须用 `AnsiStringList`
+   （`CMCore/inc/hgl/type/StringList.h`），且其拷贝构造被删除，只能按引用传参。
+2. **`kInvalidSource` 是类内常量**：`inc/hgl/core/ResourceSourceLedger.h:44` 的
+   `static constexpr uint32 kInvalidSource = 0;` 是 `class ResourceSourceLedger` 的 public 成员，
+   类外引用必须写 `ResourceSourceLedger::kInvalidSource`（首版按命名空间常量写，4 处 C2065）。
+3. **`DeleteTree` 有声明无实现**：`CMCore/inc/hgl/filesystem/FileSystem.h:45` 声明了
+   `void DeleteTree(const OSString&)`，但 `CMCore/src/FileSystem/FileSystem.cpp:262` 起整段实现被
+   `//` 注释掉，链接必失败（LNK2019）。测试清理改用 `FileDelete` 加逐层 `DeletePath`
+   （`DeletePath` 底层是 `RemoveDirectoryW`，只能删空目录）。**头文件有声明不等于能链接**。
+
+### 100.10 取证与实测锚点
+
+公共头 `ResourceTelemetryBaseline.h` 与 `ResourceTelemetryJson.h` 均被改动，且协议实现属
+`VK_DEBUG_BRIDGE_FILES`（`src/Vulkan/CMakeLists.txt:321-326`），基线 `build` 不编译，
+故矩阵分两次跑再合并（`run-evidence-matrix.ps1` 对 `-Dirs build` 中不存在的目标直接判失败）：
+
+| 目录 | 配置 | 用例数 | 条数 |
+|---|---|---|---|
+| build | Debug | 4 | 4 |
+| build | Release | 4 | 4 |
+| build-bridge | Debug | 6 | 6 |
+| build-bridge | Release | 6 | 6 |
+
+合计 20 条全绿，全部退出码 0、`passed` 为真、未跳过。`-Parallel` 不传播子进程失败，
+完整性判据取自行统计条数与 `--test-dir` / `-C` 分布，而不是只看退出码。
+
+新增测试与实测锚点：
+
+- `TestResourceTelemetryLedger`（Core-only，只链 CMCore）新增 `TestProductionBaselineFacility()`
+  （`:1184`，注册在 `:1452`），BM-1（`:1201`）规范文本一致性、BM-2（`:1222`）画像四阶段、
+  BM-3（`:1264`）来源聚合与两个 rejected 口径、BM-4（`:1320`）三段顺序、
+  BM-5（`:1350`）落盘回读与失败路径、BM-6（`:1384`）逐行比对与切分语义。
+  **181 项 → 256 项（+75）**。
+- `TestResourceTelemetryJson`（bridge-only）新增 J11（`:728`）、J12（`:786`）、J13（`:863`）
+  与 namespace 级 `CheckFieldRegistry` 助手（`:80`）。刻意不改 J6 / J7 原有的局部
+  `compare_keys` lambda，避免动既有断言源码。**102 项 → 189 项（+87）**。
+- J1 到 J10 全部保持通过（含 J7 键表不重复、J8 压力口径归还后归零、J10 suspects 层序），
+  `TestDanglingReferenceAudit` 的 70 项亦全绿，印证 `MakeTelemetryRows` 抽取与
+  `ProfilePressureOf` 委托是纯重构。
+
+遗留边界：kind 上界 256 越界静默丢行（§92.3 已记录）；`Row.rejected` 恒 0；
+基线与真机 GPU 时序的绑定仍由 `rh8-snapshots` 的 `RefreshAll` 位置与
+`TestDeferredDrainWiring` 的顺序契约承担，真机取证归 `rh11-gpu-*`。

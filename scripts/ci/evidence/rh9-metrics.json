@@ -1,0 +1,285 @@
+{
+  "task": "rh9-metrics",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "271aca2d383910b7bc8bfc8d08c7218170b6a1b7",
+  "prerequisites": [
+    {
+      "id": "rh8-profile",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-profile.json",
+      "commit": "152a9e04eeda29cb6901597c8f8774a1dc5332d8"
+    },
+    {
+      "id": "rh8-source-ledger",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-source-ledger.json",
+      "commit": "a60567678d5affd464ac7671e53ceb7f0e7faff2"
+    },
+    {
+      "id": "rh9-schema",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh9-schema.json",
+      "commit": "a82295bce2a64e1817d9860674f9aa59c74e9f44"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "生产侧快照规范文本设施：把原先只存在于测试私有的 CanonicalRow / CanonicalSnapshot 提升为可复用的生产头文件",
+      "status": "met",
+      "evidence": "新建 inc/hgl/core/ResourceTelemetryBaseline.h（519 行，header-only inline，纯 HGL）。BuildResourceSnapshotRowText（:46）与 BuildResourceSnapshotCanonicalText（:69）逐字复刻 src/ecs/tests/TestResourceTelemetryLedger.cpp:123 的 CanonicalRow 与 :145 的 CanonicalSnapshot：行覆盖冻结契约的 22 个 Row 字段，首行 8 个总数字段，行按 kind 数值升序枚举。BM-1（TestResourceTelemetryLedger.cpp:1201 起）用同一份快照断言生产文本与测试蓝本逐字节相同、两次调用幂等、逐行一致、账本变化后仍一致。"
+    },
+    {
+      "item": "压力画像聚合：把 rh8-profile 的压力口径下沉为核心层可复用函数，画像段按 kind 升序稳定定序",
+      "status": "met",
+      "evidence": "ResourcePressureOf（ResourceTelemetryBaseline.h:110）= pending_releases + borrowed_slots，只累加两个瞬时量，刻意排除 live 与累计量 blocked_release / deferred_released（沿用 rh8-profile 被 J8 抓出后修正的口径）。src/Vulkan/ResourceTelemetryJson.cpp:151 的 ProfilePressureOf 改为委托该函数，resource.get_profile 的排名输出逐字节不变。BuildResourcePressureProfile（:141）外层按 kind 0 到 255 枚举、内层遍历行求和、压力等于 0 的行跳过；BuildResourceProfileCanonicalText（:176）首行 pressure_total 与 kinds，行 8 字段。BM-2（TestResourceTelemetryLedger.cpp:1222 起）覆盖空画像、借用中、归还后、收割后四个阶段。"
+    },
+    {
+      "item": "来源账本聚合：按 kind 汇总 ResourceSourceLedger 快照，基线文本刻意不含来源名，两个 rejected 口径分开呈现",
+      "status": "met",
+      "evidence": "BuildResourceSourceAggregate（ResourceTelemetryBaseline.h:235）按 kind 升序汇总，sources 等于 0 的 kind 跳过；三个总数取自快照，ledger_rejected 由调用方透传；任一行 live 大于 0 则 has_live_leak 置真。BuildResourceSourceCanonicalText（:280）首行 6 个总数字段、行 7 字段，均不含 name。理由：ResourceSourceLedger::Row.name 是调用方给的任意 AnsiString（只拒空），可能含空格或换行，写进逐行文本会破坏行结构；来源身份在基线里由 kind 承担，逐来源明细由协议文档承担。口径澄清：Row.rejected 在 inc/hgl/core/ResourceSourceLedger.h 中从未被递增（恒 0），权威拒绝计数是 GetRejectedCount()（:288），因此 aggregate 同时给出 total_rejected 与 ledger_rejected。BM-3（TestResourceTelemetryLedger.cpp:1264 起）用局部 ResourceSourceLedger 造 Texture 两来源与 Geometry 一来源，断言 kind 升序、两个口径分别为 0、基线不含来源名。"
+    },
+    {
+      "item": "三段基线合成与 kind 上界的已知边界",
+      "status": "met",
+      "evidence": "BuildResourceTelemetryBaselineText（ResourceTelemetryBaseline.h:314）依次拼 [snapshot] 段、[profile] 段、[sources] 段，段名常量在 :310；无参重载（:336）读进程级两本账，把 GetResourceSourceLedger().GetRejectedCount() 作为 ledger_rejected 传入。kResourceBaselineKindLimit（:41）为 256，与 ResourceKind 的 uint8 值域一致；沿用 §92.3 已记录的已知边界：新增大类若越过上界会静默丢行。BM-4（TestResourceTelemetryLedger.cpp:1320 起）断言三段顺序与 snapshot 段可原样拼回。"
+    },
+    {
+      "item": "落盘与回读设施：父目录自动创建、临时文件加原子重命名、失败路径清理",
+      "status": "met",
+      "evidence": "WriteResourceTelemetryBaseline（ResourceTelemetryBaseline.h:351）：空路径直接拒绝；filesystem::GetParentPath（CMCore/inc/hgl/filesystem/Filename.h:751）取父目录后 MakePath；先写 path 加 .tmp 后缀的临时文件（独立作用域内的 io::OpenFileOutputStream，析构即关闭），写失败则 GLogError 并 FileDelete 临时文件；成功后 FileDelete 旧目标再 FileRename。关键方向：CMCore/src/Platform/Win/File.cpp:52 的实现是 MoveFileW(oldname, newname)，形参顺序为 FileRename(newname, oldname)，即第一参数是目标名；该函数上方的 doxygen 注释把 oldname 写在前面，与形参矛盾，以实现与既有先例为准（DebugCaptureQueue.cpp:548、DebugSnapshotQueue.cpp:402 均为目标名在前）。本节点 :391 写作 FileRename(path, tmp)，首版写反已在提交前修正。ReadResourceTelemetryBaseline（:402）用 io::OpenFileInputStream 与 GetSize，空文件返回真且内容为空。BM-5（TestResourceTelemetryLedger.cpp:1350 起）覆盖嵌套目录落盘、回读逐字节相同、覆盖写、空路径拒绝、不存在路径拒绝，并逐层清理。"
+    },
+    {
+      "item": "逐行比对设施：给出首个差异的行号、所属段名、期望行与实际行，行数差也可定位",
+      "status": "met",
+      "evidence": "SplitResourceBaselineLines（ResourceTelemetryBaseline.h:450）自写切分，保留空行、末尾换行不产生额外空行、空文本产出 0 行；不采用 CMCore/inc/hgl/type/SplitString.h，因其虚回调实现会丢弃空段。容器用 AnsiStringList 而非 ValueArray：CMCore/inc/hgl/type/ValueArray.h:29 的 static_assert 要求元素平凡可拷贝，AnsiString 不满足。CompareResourceTelemetryBaseline（:470）先按行切分两侧，逐行比较前先更新段名，命中差异即填 ResourceBaselineDiff（:438）的 same / line / section / expected / actual 并返回；行数不同则把 line 指向首个缺失行。BM-6（TestResourceTelemetryLedger.cpp:1384 起）覆盖行号、段名、期望行、实际行、行数差与切分语义。"
+    },
+    {
+      "item": "协议入口 resource.get_snapshot：与 resource.get_metrics 同源，附规范文本与自洽键表",
+      "status": "met",
+      "evidence": "src/Vulkan/ResourceTelemetryJson.cpp:476 的 BuildResourceSnapshotJSON 一次 GetSnapshot 后同时产出 rows 与 canonical：rows 走 :234 抽出的 MakeTelemetryRows（22 字段），canonical 走 BuildResourceSnapshotCanonicalText，两者取自同一次快照。healthy 沿用冻结三项（total_stale_resolve、breach_close、publisher_rejected 全零）。kSnapshotTopFields（:90）13 项，row_fields 复用 kMetricsRowFields，schema 块 5 键。src/Vulkan/DebugBridgeServer.cpp:1460 把 resource.get_snapshot 与 get_resource_snapshot 路由到同一函数。J11（src/ecs/tests/TestResourceTelemetryJson.cpp:728 起）断言 rows 与 metrics 文档的 rows 完全相等、canonical 与核心层函数逐字节相同、schema 名与版本、hash 非 0 且三份互不相同、键表双向自洽（:777 调用 :80 的 CheckFieldRegistry）。"
+    },
+    {
+      "item": "协议入口 resource.get_sources：逐来源明细与按 kind 汇总同时给出，ledger 级拒绝计数为权威",
+      "status": "met",
+      "evidence": "src/Vulkan/ResourceTelemetryJson.cpp:515 的 BuildResourceSourcesJSON 取 GetResourceSourceLedger().GetSnapshot() 与 GetRejectedCount()，rows 按账本原序输出 8 字段（含 name），kinds 按 aggregate 的 kind 升序输出 7 字段（不含 name）。healthy 判据是 has_live_leak 为假且 total_over_release 等于 0。kSourcesTopFields（:99）10 项、kSourcesRowFields（:106）8 项、kSourcesKindFields（:111）7 项，schema 块 6 键。src/Vulkan/DebugBridgeServer.cpp:1462 双名路由。J12（TestResourceTelemetryJson.cpp:786 起）造 Texture 两来源与 Geometry 一来源、制造一次超额释放，断言 kinds 升序为 Geometry 在前 Texture 在后、has_live_leak 为真、healthy 为假、rows 含 name 而 kinds 不含；再注册一个非法 kind 使 GetRejectedCount 抬升，断言 ledger_rejected 变为 1 而 total_rejected 仍为 0，钉住两个口径不可混用。"
+    },
+    {
+      "item": "协议入口 resource.save_baseline：固定目录加时间戳文件名，不接受任意路径参数",
+      "status": "met",
+      "evidence": "src/Vulkan/ResourceTelemetryJson.cpp:583 的 SaveResourceTelemetryBaselineJSON 先取三段文本，文件名模板在 :590，用 hgl::Sprintf 拼 .ulre-captures 目录分隔符 resource_baseline_ 微秒时间戳 .txt，时间取自 hgl::GetTimeUs()，路径经 ToOSString（CMCore/inc/hgl/utf.h:85，无 AnsiString 重载故传 c_str）转换。目录选择沿用既有落盘先例（DebugSnapshotQueue.cpp:386、DebugCaptureQueue.cpp:500、FrameDebugger.cpp:96 均写 .ulre-captures），桥内此前无任意路径写盘先例，故本入口不开路径参数。文档 6 键（kBaselineTopFields，:115）：valid / path / bytes / line_count / canonical / error，成功时 error 输出空串以满足键表自洽判据，失败时为 baseline_write_failed；无 row_fields。src/Vulkan/DebugBridgeServer.cpp:1464 双名路由。J13（TestResourceTelemetryJson.cpp:863 起）断言落盘文件存在、回读与 canonical 逐字节相同、比对结果为相同、bytes 与 line_count 与文本一致、首行为 [snapshot]、键表自洽（:903），末尾删除文件但不删目录。"
+    },
+    {
+      "item": "三份新 schema 名与摘要：可复算、互不相同、与既有三份不冲突",
+      "status": "met",
+      "evidence": "inc/hgl/vk/ResourceTelemetryJson.h:43 / :44 / :45 新增 ulre.resource.snapshot、ulre.resource.sources、ulre.resource.baseline 三个名字，:46 的 kResourceProtocolSchemaVersion 仍为 1（本次是新增文档而非改既有字段，按冻结的版本规则不升既有版本）。三个摘要在 ResourceTelemetryJson.cpp:194 / :201 / :209：snapshot 为顶层异或行清单乘 0x9E3779B97F4A7C15ull；sources 再异或 kind 清单乘 0xC2B2AE3D27D4EB4Full；baseline 只有顶层清单。哈希一律走 hgl::hash::FNV1aHasher64，无手写实现。J11 断言 snapshot 摘要与 metrics、sources、baseline 三者互不相同且可按同式复算。"
+    },
+    {
+      "item": "既有三份文档输出逐字节不变：MakeTelemetryRows 抽取与 ProfilePressureOf 委托是纯重构",
+      "status": "met",
+      "evidence": "全库检索确认没有任何测试对 src/Vulkan/ResourceTelemetryJson.cpp 做源码文本钉，因此把行构造抽为 MakeTelemetryRows（:234）供 BuildResourceMetricsJSON（:274）与 snapshot（:480）复用、把 ProfilePressureOf 改为委托核心层函数，只要输出不变即安全。实测 J1 到 J10 全部保持通过（含 J7 键表不重复、J8 压力口径归还后归零、J10 suspects 层序），TestDanglingReferenceAudit 的 70 项亦全绿。本节点未改 inc/hgl/core/ResourceTelemetryLedger.h 与 ResourceSourceLedger.h，未改任何发布点。"
+    },
+    {
+      "item": "发布时机不改：与 §99.1 措辞的口径归并以 rh8-snapshots 已交付事实为基准",
+      "status": "met",
+      "evidence": "§99.1（doc/resource-handle-r4-correction.md:7247）写「不改发布时机（归 rh9-metrics）」，而冻结契约 §6 把发布时机优化归 rh8-snapshots。以已交付事实为准：rh8-snapshots 已交付帧边界 GraphicsContext::DrainDeferredResources()（src/Vulkan/GraphicsContext.cpp:1232）内的 GetResourceTelemetryLedger().RefreshAll()，调用点为 GraphicsContext.cpp:1211 与 src/Vulkan/WorldRenderRunner.cpp:694；其证据 notes 只把「受影响 kind 的增量重读」列为可选后续优化。本节点据此不新增发布点、不改 RefreshAll 位置、不改 Publish 签名，三条协议入口都是读侧：一次请求内取一次快照，写侧仍只在属主线程。该归并写入 §100，避免两处文档互相指向。"
+    },
+    {
+      "item": "四配置取证矩阵：build 与 build-bridge 各 Debug / Release，20 条全绿",
+      "status": "met",
+      "evidence": "公共头 inc/hgl/core/ResourceTelemetryBaseline.h 与 inc/hgl/vk/ResourceTelemetryJson.h 均被改动，且协议实现属 VK_DEBUG_BRIDGE_FILES（src/Vulkan/CMakeLists.txt:321-326），基线 build 不编译，故分两次矩阵再合并：build 目录 4 个通用用例乘两配置得 8 条，build-bridge 目录 6 个用例（加两个 bridge-only 用例）乘两配置得 12 条，合计 20 条，配置分布 4 / 4 / 6 / 6，全部 exit_code 为 0、passed 为真、未跳过。build 目录矩阵对公共头只给 Warn（需 build-bridge 证据），由 build-bridge 矩阵覆盖。两次矩阵均在实现提交 271aca2d3 之后重放，源文件相对 HEAD 无漂移。"
+    },
+    {
+      "item": "结案文档归档：§100 记录设计取舍、HGL API 踩坑与实测锚点",
+      "status": "met",
+      "evidence": "doc/resource-handle-r4-correction.md 追加 §100，图节点 rh9-metrics 置 done。文档记录三处 HGL API 事实：ValueArray 要求元素平凡可拷贝故字符串列表改用 AnsiStringList；ResourceSourceLedger::kInvalidSource 是类内 public 常量（inc/hgl/core/ResourceSourceLedger.h:44），类外引用必须限定；filesystem::DeleteTree 在 FileSystem.h:45 有声明但实现整段被注释（CMCore/src/FileSystem/FileSystem.cpp:262 起），链接必失败，故测试清理改用 FileDelete 加逐层 DeletePath。另记录 FileRename 形参方向与注释矛盾一事。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-build-logs/build-Debug-TestResourceTelemetryLedger-021658.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-build-logs/build-Debug-TestResourceTelemetryProductionLifetime-021658.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-build-logs/build-Debug-TestTextureHandleLifecycle-021659.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-build-logs/build-Debug-TestPrimitiveHandleLifecycle-021659.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-build-logs/build-Release-TestResourceTelemetryLedger-021709.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-build-logs/build-Release-TestResourceTelemetryProductionLifetime-021709.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-build-logs/build-Release-TestTextureHandleLifecycle-021709.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-build-logs/build-Release-TestPrimitiveHandleLifecycle-021709.log"
+    },
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Debug-TestResourceTelemetryJson-021738.log"
+    },
+    {
+      "name": "TestDanglingReferenceAudit",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDanglingReferenceAudit$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Debug-TestDanglingReferenceAudit-021739.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Debug-TestResourceTelemetryLedger-021739.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Debug-TestResourceTelemetryProductionLifetime-021739.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Debug-TestTextureHandleLifecycle-021740.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Debug-TestPrimitiveHandleLifecycle-021740.log"
+    },
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Release-TestResourceTelemetryJson-021810.log"
+    },
+    {
+      "name": "TestDanglingReferenceAudit",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDanglingReferenceAudit$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Release-TestDanglingReferenceAudit-021810.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Release-TestResourceTelemetryLedger-021810.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Release-TestResourceTelemetryProductionLifetime-021810.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Release-TestTextureHandleLifecycle-021810.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\rh9-metrics-bridge-logs/build-bridge-Release-TestPrimitiveHandleLifecycle-021810.log"
+    }
+  ],
+  "sources": [
+    "inc/hgl/core/ResourceTelemetryBaseline.h",
+    "inc/hgl/vk/ResourceTelemetryJson.h",
+    "src/Vulkan/ResourceTelemetryJson.cpp",
+    "src/Vulkan/DebugBridgeServer.cpp",
+    "src/ecs/tests/TestResourceTelemetryLedger.cpp",
+    "src/ecs/tests/TestResourceTelemetryJson.cpp"
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestResourceTelemetryJson",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T02:17:38",
+    "notes": "build-bridge × Debug/Release 矩阵于提交 271aca2d3 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-bridge-Debug，耗时 1s）"
+  },
+  "notes": [
+    "范围：本节点交付生产侧基线设施（规范文本、画像与来源聚合、落盘回读、逐行比对）与三条资源遥测协议入口，对应 §35.3（:2365）、§92.3（:6323-6335）、§98.10（:7233）三处明写的 deferral。工具侧调用方与端到端串联归 rh10-tool-metrics，GPU 真机取证归 rh11-gpu 系列。",
+    "刻意取舍：基线 profile 段按 kind 升序稳定定序，而协议 resource.get_profile 按压力降序排名，两者服务不同目的——基线要可逐行 diff，协议要人看排名；因此不共用排序，只共用压力口径函数。",
+    "刻意取舍：基线 sources 段不含来源名（名字是任意文本，可能含空格或换行），逐来源明细只在协议文档里给出；这样基线文本的行结构不会被调用方数据破坏。",
+    "刻意取舍：新增 namespace 级 CheckFieldRegistry 助手（TestResourceTelemetryJson.cpp:80），不改 J6 / J7 原有的局部 compare_keys lambda，避免动既有断言源码。",
+    "已知边界：kind 枚举上界 256（kResourceBaselineKindLimit），越界会静默丢行，沿用 §92.3 的记录；Row.rejected 在来源账本中恒 0，协议以 ledger 级 GetRejectedCount 为权威拒绝计数。",
+    "取证片段落在会话工作目录而非 build/evidence：rh9-metrics-build.fragment.json（8 条）与 rh9-metrics-bridge.fragment.json（12 条），配套日志 matrix-rh9-metrics-build.log 与 matrix-rh9-metrics-bridge.log。本文件的 tests 数组由两份片段按 build 在前、build-bridge 在后合并而成。",
+    "实测锚点：TestResourceTelemetryLedger 由 181 项增至 256 项（新增 BM-1 到 BM-6 共 75 项）；TestResourceTelemetryJson 由 102 项增至 189 项（新增 J11 / J12 / J13 共 87 项）。两个用例的 Debug 与 Release 四份运行均退出码 0。"
+  ]
+}
