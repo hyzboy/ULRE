@@ -776,10 +776,14 @@ void RenderTargetManager::DrainDeferredTargets()
     {
         IRenderTarget *rt = pending[i];
 
+        bool found = false;
+
         for (auto it = registry.begin(); it != registry.end(); ++it)
         {
             if (it->rt != rt)
                 continue;
+
+            found = true;
 
             if (it->slot_base != OffscreenSlotBands::kInvalidBase && it->slot_count > 0)
                 slot_bands.ReleaseBand(it->slot_base, it->slot_count);
@@ -806,6 +810,16 @@ void RenderTargetManager::DrainDeferredTargets()
                     tex_manager->Destory(texture);
 
             break;
+        }
+
+        // R7 兜底（rh7-target-retire）：槽表已经把载荷交出，registry 里却找不到对应条目
+        // ⇒ 若在这里静默 continue，这份载荷就再也不会被销毁（无人可解析、无人登记），
+        // 属于不可观测的泄漏。登记已不存在说明带/绑定早已处理过，故此时直接销毁并告警。
+        if (!found)
+        {
+            GLogError("[RenderTargetManager] 推迟回收的目标 %p 不在 registry 中："
+                      "已直接销毁以避免不可见泄漏（若反复出现说明登记与槽表失配）", (void *)rt);
+            delete rt;
         }
     }
 }

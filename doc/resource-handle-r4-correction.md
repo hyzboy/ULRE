@@ -6105,3 +6105,56 @@ SAFE_CLEAR(bindless_texture_manager_)   // 之后才拆引用这些句柄的描�
   `samplers_owned_` 约束。
 - 若将来出现采样器逐条淘汰的真实需求，应在 `SamplerManager` 上引入身份 + 借用 + 帧边界延迟销毁，
   而不是在 bindless 侧做第二次所有权。
+## 89 rh7-target-retire：推迟回收的兜底与关闭语义复核
+
+### 89.1 现状核实（目标侧的退役契约已相当完整）
+
+`RenderTargetManager::Destroy`（`src\SceneGraph\module\RenderTargetManager.cpp:584`）按下列顺序处理：
+
+1. **借用中整体拒绝**：`target_slots.BorrowCountOf(handle) != 0` ⇒ 直接返回 false，身份与设备资源都不动。
+   注释写明为什么不「先失效身份再推迟」：目标没有第二份所有权记录，身份一失效而销毁又没完成，
+   调用方再也无法按句柄表达「我还要它」，这与管线不同（管线是可重建的派生资源）。
+2. **设备静默并计入关闭报告**：走 `RunRawQueueOp(..., WaitIdleResult)`，既完成等待又让这次未经 tracker 的
+   队列操作进入关闭报告；容忍 `DEVICE_LOST`（设备已终态，但对象仍须释放）。
+3. **身份失效**：`ReleaseSlot`；若在「借用检查」与「释放」之间被抢到借用（跨线程误用），
+   返回 false 并把载荷留在推迟表，由 `DrainDeferredTargets` 收割。
+4. **占用回收**：归还数据槽带（`slot_bands.ReleaseBand`）、解绑渲染目标纹理、销毁附件纹理。
+
+`DrainDeferredTargets` 已由 `GraphicsContext::DrainDeferredResources()` 在最外层帧收口与 `Shutdown`
+前调用（`TestDeferredDrainWiring` 钉住），因此目标侧的推迟回收**已有生产收割点**。
+
+### 89.2 仍未闭环：登记缺失时静默丢载荷
+
+`DrainDeferredTargets` 原实现只在 `registry` 里找到对应条目时才 `delete rt`。若条目已不存在
+（登记与槽表失配、或该条目被别处先摘掉），循环体自然结束、**既不销毁也不告警**：
+
+- 载荷已被槽表交出 ⇒ 任何句柄都解析不到它；
+- 登记也已不存在 ⇒ 没有任何清单能再指认它；
+- 结果是**不可观测的内存泄漏**：不报错、不计数、关闭报告也看不到。
+
+这与其兄弟路径（`~RenderTargetManager` 的兜底、`Release()` 逐条走 `Destroy`）的「宁可告警也不静默」
+口径不一致。
+
+### 89.3 改动
+
+| 位置 | 改动 |
+| --- | --- |
+| `src\SceneGraph\module\RenderTargetManager.cpp` | `DrainDeferredTargets` 增加 `found` 标记；未命中登记时 `GLogError` 报出指针并 `delete rt`，注释说明为何此时销毁是安全的（带与绑定早已处理过） |
+| `src\ecs\tests\TestRenderPassOwnership.cpp` | 新增 RP-12 四条断言 |
+
+### 89.4 回归（RP-12，四条）
+
+| 断言 | 含义 |
+| --- | --- |
+| 存在 `bool found = false;` | 命中与否可判定 |
+| 存在 `if (!found)` 分支 | 未命中必须显式处理 |
+| 分支内有 `GLogError(` | 泄漏必须可见 |
+| 分支内有 `delete rt;` | 不得把载荷留在内存里 |
+
+### 89.5 诚实边界
+
+- **不做「每目标凭据退役」替换现有 `WaitIdle`**：`Destroy` 现在是全设备静默，确实是停顿，但把它改成
+  按 token 证明完成需要每目标一条提交记录，属跨模块改造（与 §82.4 的管线形状不同：目标是
+  不可重建资源、没有第二个所有者）。未经真实用例驱动的替换会引入更难验证的窗口，故本节不承诺。
+- 本节点不改借用拒绝语义（`Destroy` 在借用中一律返回 false），也不改关闭报告中 `RunRawQueueOp` 的记账。
+- 登记与槽表失配本身仍应视为缺陷：本节的兜底是「可见 + 不泄漏」，不是「已修复失配」。

@@ -483,6 +483,21 @@ namespace
         Check(SegmentContains(rt_cpp, "void RenderTargetDeleter::operator()(IRenderTarget *rt)const",
                               "\n}", "GLogError("),
               "RP-9 租约销毁失败必须可见（不得静默泄漏）");
+
+        // ── RP-12 推迟回收的兜底（rh7-target-retire） ────────────────────
+        // registry 条目缺失时若不处理，载荷既无人能解析、也无人登记 ⇒ 不可见泄漏。
+        Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
+                              "bool found = false;"),
+              "RP-12 推迟回收必须记录是否命中登记");
+        Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
+                              "if (!found)"),
+              "RP-12 未命中登记的分支必须显式处理");
+        Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
+                              "GLogError("),
+              "RP-12 未命中登记必须告警（不得静默泄漏）");
+        Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
+                              "delete rt;"),
+              "RP-12 未命中登记的载荷必须被销毁");
     }
 
     // ── RP-10 GPU 在飞保活退役（rh7-graphics-retire，契约 + 行为） ────────
