@@ -1,0 +1,382 @@
+{
+  "task": "rh9-build-matrix",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "fbfe0ee31c5db2b17c31d41af4cdad579b957f64",
+  "prerequisites": [
+    {
+      "id": "rh11-validation-gaps-audit",
+      "status": "done",
+      "commit": "5559151a8626bcdd158b922e52fefbcc9ffbba50",
+      "evidence": "scripts/ci/evidence/rh11-validation-gaps-audit.json"
+    },
+    {
+      "id": "rh8-profile",
+      "status": "done",
+      "commit": "152a9e04eeda29cb6901597c8f8774a1dc5332d8",
+      "evidence": "scripts/ci/evidence/rh8-profile.json"
+    },
+    {
+      "id": "rh9-dispatch-lifecycle",
+      "status": "done",
+      "commit": "3963e101ab8fc53cf195b492e1183c7000e0f2fa",
+      "evidence": "scripts/ci/evidence/rh9-dispatch-lifecycle.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "逐目标构建载体入库",
+      "status": "met",
+      "evidence": "scripts/ci/run-build-matrix.ps1 共 251 行，随提交 fbfe0ee31 入库；correction 85.2 第 2 条要求的「按解决方案内已存在的目标逐个构建并留证」由它执行"
+    },
+    {
+      "item": "解决方案成员以 ULRE.slnx 为权威",
+      "status": "met",
+      "evidence": "载体读解决方案文件而不是扫磁盘 .vcxproj；SelectNodes(\"//Project\") 取全部后代后工程数为 build 647 / build-bridge 660 / build-profile 647（见 correction 102.3）"
+    },
+    {
+      "item": "SndFile 与 CMAudio 接入情况单独记录",
+      "status": "met",
+      "evidence": "三个目录的 solution_membership 中 sndfile_projects 皆为空数组，cmaudio_projects 皆为 [\"CMAudio\"]；按 correction 85.3 第 1 条不修 sndfile"
+    },
+    {
+      "item": "TestCaptureGroup 纳入覆盖",
+      "status": "met",
+      "evidence": "build-bridge 的 Debug 与 Release 均构建成功且 CTest 通过（本证据 tests 内两条），满足 correction 85.3 第 3 条"
+    },
+    {
+      "item": "Profile 非桥接组合得到覆盖",
+      "status": "met",
+      "evidence": "新建 build-profile（ULRE_ENABLE_PROFILING=ON 且 ULRE_ENABLE_DEBUG_BRIDGE=OFF），Debug 与 Release 构建 106 条通过 106 条、CTest 106 条通过 106 条，结果以 pwsh 条目 BuildMatrixProfileNonBridge 入库"
+    },
+    {
+      "item": "两目录四配置矩阵全绿",
+      "status": "met",
+      "evidence": "build 与 build-bridge 的 Debug/Release 构建 220 条通过 220 条、CTest 220 条通过 220 条，failures 为空数组"
+    },
+    {
+      "item": "LNK1235 规避固化进载体",
+      "status": "met",
+      "evidence": "MSBUILDDISABLENODEREUSE=1，一次 cmake --build 只给一个 --target，附 /nologo /v:m /m:1 /p:BuildInParallel=false（correction 102.5）"
+    },
+    {
+      "item": "条件缺席如实记录",
+      "status": "met",
+      "evidence": "两目录 Debug 配置下 absent 共 6 条（build 5 条、build-bridge 1 条），连同 build-profile 的 5 条逐条列在 correction 102.4 的表里，分别是桥接专属用例与 cmake -P 驱动的 CTest 条目，不是构建失败"
+    },
+    {
+      "item": "运行期 SPIR-V 不入仓库",
+      "status": "met",
+      "evidence": "git ls-files '*.spv' 为 0；841 个缓存产物留在 build/cache-hot/shader-cache/stage/，correction 102.7 只记录生成方式与路径"
+    },
+    {
+      "item": "第三配置构建树不入库",
+      "status": "met",
+      "evidence": ".gitignore 新增 /build-profile，与既有 /build、/build-bridge 同级；git status 不再列出该目录"
+    },
+    {
+      "item": "载体退出码语义明确",
+      "status": "met",
+      "evidence": "0 表示声明的构建与测试全部通过，1 表示存在失败或零构建条目，2 表示参数阻断；两次运行皆以 0 结束"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build -C Debug -R ^TestFrameSubmission$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Debug-TestFrameSubmission.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.5,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Debug-TestSubmissionTracker.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Debug-TestProductionTokenContract.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Debug-TestDeferredRetirementQueue.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Debug-TestResourceTelemetryLedger.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Debug-TestTextureHandleLifecycle.log"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build -C Release -R ^TestFrameSubmission$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Release-TestFrameSubmission.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Release -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.4,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Release-TestSubmissionTracker.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Release -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Release-TestProductionTokenContract.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Release-TestDeferredRetirementQueue.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Release-TestResourceTelemetryLedger.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-Release-TestTextureHandleLifecycle.log"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestFrameSubmission$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestFrameSubmission.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.5,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestSubmissionTracker.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestProductionTokenContract.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestDeferredRetirementQueue.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestResourceTelemetryLedger.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestTextureHandleLifecycle.log"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestFrameSubmission$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestFrameSubmission.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.4,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestSubmissionTracker.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestProductionTokenContract.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestDeferredRetirementQueue.log"
+    },
+    {
+      "name": "TestResourceTelemetryLedger",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryLedger$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestResourceTelemetryLedger.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestTextureHandleLifecycle.log"
+    },
+    {
+      "name": "TestCaptureGroup",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestCaptureGroup$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.0,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestCaptureGroup.log"
+    },
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestResourceTelemetryJson.log"
+    },
+    {
+      "name": "TestDanglingReferenceAudit",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDanglingReferenceAudit$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestDanglingReferenceAudit.log"
+    },
+    {
+      "name": "TestSyncTrace",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSyncTrace$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Debug-TestSyncTrace.log"
+    },
+    {
+      "name": "TestCaptureGroup",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestCaptureGroup$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.0,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestCaptureGroup.log"
+    },
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestResourceTelemetryJson.log"
+    },
+    {
+      "name": "TestDanglingReferenceAudit",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDanglingReferenceAudit$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestDanglingReferenceAudit.log"
+    },
+    {
+      "name": "TestSyncTrace",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestSyncTrace$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\test-build-bridge-Release-TestSyncTrace.log"
+    },
+    {
+      "name": "BuildMatrixTwoDirs",
+      "command": "pwsh -NoProfile -File scripts/ci/run-build-matrix.ps1 -Dirs build,build-bridge -Configs Debug,Release -FromLabel resource_handle -AlsoTargets TestCaptureGroup,TestFrameSubmission,TestSubmissionTracker,TestEcsCloseStateMachine,TestRetirementCredentialClock,TestDeferredRetirementQueue,TestProductionTokenContract,TestGeometryGateCredential,TestUnpinGateContract,TestProductionRetireWiring,TestResourceTelemetryLedger,TestResourceTelemetryJson,TestDanglingReferenceAudit,TestSyncTrace,TestGeometryRetirement -RunTests -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 336.7,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main.txt"
+    },
+    {
+      "name": "BuildMatrixProfileNonBridge",
+      "command": "pwsh -NoProfile -File scripts/ci/run-build-matrix.ps1 -Dirs build-profile -Configs Debug,Release -FromLabel resource_handle -AlsoTargets TestCaptureGroup,TestFrameSubmission,TestSubmissionTracker,TestEcsCloseStateMachine,TestRetirementCredentialClock,TestDeferredRetirementQueue,TestProductionTokenContract,TestGeometryGateCredential,TestUnpinGateContract,TestProductionRetireWiring,TestResourceTelemetryLedger,TestResourceTelemetryJson,TestDanglingReferenceAudit,TestSyncTrace,TestGeometryRetirement -RunTests -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-profile.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-profile",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 168.2,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-profile.txt"
+    }
+  ],
+  "sources": [
+    "scripts/ci/run-build-matrix.ps1",
+    ".gitignore"
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestFrameSubmission -- /nologo /v:m /m:1 /p:BuildInParallel=false",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T04:48:10",
+    "seconds": 1.2,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\bm-main\\build-build-Debug-TestFrameSubmission.log"
+  },
+  "notes": [
+    "ULRE_ENABLE_PROFILING 是 CMakeLists.txt:107-127 的 option 经 add_compile_definitions 形成的全局宏，不是名为 Profile 的 configuration；翻转它会近乎全量重编并条件删源，故新建目录而非改既有 cache。",
+    "证据门禁只把 build / build-bridge 认作 ctest/exe/build.config 目录（check-resource-task-evidence.ps1:175-176、:221-222、:631-632），build-profile 的结果只能走 pwsh 分支（:199-215）。",
+    "第一版载体扫磁盘 .vcxproj 误判 build 有 TestCaptureGroup；根因是 CMake 重配置不删旧工程，build 下 1076 个 .vcxproj 只有 669 个唯一 basename。",
+    "仓库无 .sln，Visual Studio 18 2026 生成 ULRE.slnx；$xml.Solution.Project 只取直接子节点会漏掉 Folder 节点内的工程，必须用 SelectNodes(\"//Project\")。",
+    "TestTemplateBlockedDestructor 是 src/ecs/CMakeLists.txt:1832-1839 用 cmake -P 驱动 TestTemplateBindingIdentity 的 CTest 条目，三个目录都没有同名工程。",
+    "TestSyncTrace 要求 BRIDGE 且 PROFILING（src/ecs/CMakeLists.txt:751-753），故 build 与 build-profile 皆无该工程。",
+    "ctest -L resource_handle -N 在 build 为 49 项、build-bridge 为 51 项，差值正是 TestResourceTelemetryJson 与 TestDanglingReferenceAudit。",
+    "本节点只覆盖 CPU 侧；真机 GPU 时序归 rh11-gpu-*，工具侧消费归 rh10-*。",
+    "载体不做跨目录并行调度；同一目录内始终串行单目标。",
+    "门禁要求 build.verified_at 不早于任一 source 的最后提交时间，故先落实现提交 fbfe0ee31，再以完全相同的命令重跑两个矩阵；入库数据取自重跑那一轮，首轮只用于把三个目录的产物建热（首轮 build 与 build-bridge 合计 879.0 秒、build-profile 773.2 秒，皆零失败）。"
+  ]
+}

@@ -7810,3 +7810,142 @@ main 表驱动在 `:2504` 注册为 `useset_dispatch_census`：
 - 普查是**进程级**计数，不区分设备实例。单设备进程下语义精确；多设备共进程时残余会被合并计入
   每台设备的采样，方向仍是 fail-closed（宁可多阻塞不可漏阻塞），若将来需要按设备分账，
   应在命令单元上引入设备归属标识，而不是把计数挂回帧事务。
+
+## §102 rh9-build-matrix：Profile 非桥接覆盖与逐目标构建矩阵
+
+`doc/resource-handle-baseline.md:174` 把「Profile 相关的非桥接配置组合」明确划给本节点，
+§85.2 第 2 条又把验收口径从「全量构建整体作门禁」收窄为「按解决方案内已存在的目标逐个构建并留证」。
+本节记录载体、第三配置目录的由来、解决方案成员判定的一次实测纠错，以及矩阵结果。
+
+### 102.1 为什么必须新建第三个构建目录
+
+`ULRE_ENABLE_PROFILING` 不是 CMake 的 configuration，而是 `CMakeLists.txt:107-127` 的 option，
+经 `add_compile_definitions` 变成**顶层全局宏**。现有两个目录的开关组合是：
+
+| 目录 | DEBUG_BRIDGE | PROFILING | 覆盖的组合 |
+| --- | --- | --- | --- |
+| `build` | OFF | OFF | 非桥接 + 非 Profile |
+| `build-bridge` | ON | ON | 桥接 + Profile |
+| `build-profile`（本节点新建） | OFF | ON | **非桥接 + Profile** |
+
+翻转全局宏会导致近乎全量重编，且 `src/Vulkan/CMakeLists.txt:281-283`（PROFILING=OFF 清空
+`VK_QUERY_PROFILER_FILES`）与 `src/ecs/CMakeLists.txt:483-488`（PROFILING=OFF 移除
+`FrameProfiler.cpp` / `ProfOverlaySystem.cpp`）会**条件删源**。因此不能靠临时改 `build` 的 cache
+来「顺便」覆盖 Profile：那会破坏 `build` 既有证据的可复现性。新建 `build-profile` 是唯一不污染
+既有两目录的做法，configure 命令与 `build` 完全镜像，只改两个开关：
+
+```
+cmake -S . -B build-profile -G "Visual Studio 18 2026" -A x64 \
+  -DCMAKE_TOOLCHAIN_FILE=E:/vcpkg/scripts/buildsystems/vcpkg.cmake \
+  -DVCPKG_TARGET_TRIPLET=x64-windows \
+  -DULRE_ENABLE_DEBUG_BRIDGE=OFF -DULRE_ENABLE_PROFILING=ON \
+  -DULRE_ENABLE_DEBUG_VIEW=ON -DULRE_BUILD_ECS_TEST_TARGETS=ON \
+  -DULRE_ENABLE_GPU_MODEL_STRESS_TEST=ON -DULRE_ENABLE_TEXCONV=ON \
+  -DULRE_GLTF_CONFIG_FILE=E:/ULRE/GLTFConvert.ini
+```
+
+`.gitignore` 同步加入 `/build-profile`，与既有 `/build`、`/build-bridge` 同级，构建产物不入库。
+
+### 102.2 门禁只认两个目录，第三目录的结果如何入库
+
+`scripts/ci/check-resource-task-evidence.ps1` 把构建目录硬编码为 `build` / `build-bridge`：
+`:175-176` 的 `ctest --test-dir`、`:221-222` 的直接运行 exe 路径、`:631-632` 的 `build.config`
+都只接受这两个值。因此 `build-profile` 的结果**不能**写成 ctest 条目或 `build` 块。
+
+唯一合法通道是 `Assert-TestCommand` 的 pwsh 分支（`:199-215`）：命令以 `pwsh` 开头、带 `-File`
+且脚本文件存在，再叠加 `exit_code` 为 0、`passed` 为 true、非 skipped。本节点据此把两次载体运行
+（两目录矩阵、`build-profile` 矩阵）作为两条 pwsh 测试条目入库，脚本本体
+`scripts/ci/run-build-matrix.ps1` 则是本节点的 `sources` 与交付物。
+
+### 102.3 解决方案成员判定：一次实测纠错
+
+第一版载体按目录扫磁盘上的 `.vcxproj` 来判定目标是否存在，结果 `build` 目录「有」
+`TestCaptureGroup`——而该目录 `ULRE_ENABLE_DEBUG_BRIDGE=OFF`，`src/ecs/CMakeLists.txt:733-741`
+根本不会生成这个目标。根因是 **CMake 重新配置不删除上一次配置留下的工程文件**：
+`build` 目录下有 1076 个 `.vcxproj`、669 个唯一 basename，其中
+`build\src\ecs\TestCaptureGroup.vcxproj` 就是陈旧残留。
+
+改为读解决方案文件后又踩第二个坑：仓库里**没有 `.sln`**，Visual Studio 18 2026 生成的是 XML 格式
+`ULRE.slnx`；而 `[xml]` 的 `$xml.Solution.Project` 只取 `<Solution>` 的**直接子节点**，
+绝大多数工程嵌在 `<Folder>` 里，于是三个目录都只数出 32 个工程。改用
+`$xml.SelectNodes("//Project")` 取全部后代后得到权威成员数：
+
+| 目录 | 解决方案工程数 | SndFile 命中 | CMAudio 命中 |
+| --- | --- | --- | --- |
+| `build` | 647 | 0 | 1 |
+| `build-bridge` | 660 | 0 | 1 |
+| `build-profile` | 647 | 0 | 1 |
+
+这同时复证了 §85.1 的判定：**SndFile 未接入 ULRE 解决方案**（三目录命中皆为 0），
+**CMAudio 已接入**（命中 1）。按 §85.3 第 1 条，本节点不修 sndfile，只把命中情况单独记在
+载体输出的 `solution_membership` 字段里，不与构建结果混淆。
+
+### 102.4 目标集与条件缺席
+
+目标集 = `-FromLabel resource_handle` 推导 ∪ `-AlsoTargets` 显式并入，共 58 个名字。
+`-AlsoTargets` 里无条件并入 `TestCaptureGroup`：§85.3 第 3 条禁止任何后续节点再以「它链接失败」
+为由把它排除在覆盖之外。
+
+某目录解决方案里没有的名字记入 `absent`，**不算失败，也不静默丢弃**。Debug 配置下的缺席清单：
+
+| 目录 | 缺席名字 |
+| --- | --- |
+| `build` | `TestCaptureGroup` / `TestDanglingReferenceAudit` / `TestResourceTelemetryJson` / `TestSyncTrace` / `TestTemplateBlockedDestructor` |
+| `build-bridge` | `TestTemplateBlockedDestructor` |
+| `build-profile` | `TestCaptureGroup` / `TestDanglingReferenceAudit` / `TestResourceTelemetryJson` / `TestSyncTrace` / `TestTemplateBlockedDestructor` |
+
+缺席有两类正当理由，都不是构建失败：
+
+1. **条件编译**。`src/ecs/CMakeLists.txt:733-741` 的 `if(ULRE_ENABLE_DEBUG_BRIDGE)` 内才有
+   `TestCaptureGroup` 等用例，`:1232-1244` 的 `add_test` 同样是桥接专属；
+   `:751-753` 的 `TestSyncTrace` 要求 BRIDGE **且** PROFILING，故 `build` 与 `build-profile` 都没有它。
+   `TestDanglingReferenceAudit` / `TestResourceTelemetryJson` 亦仅桥接目录注册，
+   这与 `ctest -L resource_handle -N` 的 49（`build`）对 51（`build-bridge`）一致。
+2. **CTest 名不等于工程名**。`src/ecs/CMakeLists.txt:1832-1839` 的
+   `TestTemplateBlockedDestructor` 是 `cmake -P ExpectBlockedDestructor.cmake` 驱动
+   `TestTemplateBindingIdentity` 可执行文件的 CTest 条目，三个目录都没有同名工程，属正常缺席。
+
+### 102.5 串行单目标构建
+
+载体固化了 §101.8 实证的 LNK1235 规避：`$env:MSBUILDDISABLENODEREUSE = "1"`，
+且一次 `cmake --build` 只给一个 `--target`，附 `/nologo /v:m /m:1 /p:BuildInParallel=false`。
+多目标单次调用会让多个项目并行链接读写同一 `.lib`，产生
+`ULRE.ECS.Render.lib : fatal error LNK1235`。
+
+### 102.6 矩阵结果
+
+两目录（`build` / `build-bridge`）× Debug / Release：
+构建 220 条，通过 220 条；CTest 220 条，通过 220 条；
+缺席 12 条；失败 0 条。
+
+`build-profile` × Debug / Release：
+构建 106 条，通过 106 条；CTest 106 条，通过 106 条；
+缺席 10 条；失败 0 条。
+
+`TestCaptureGroup` 在 `build-bridge` 的 Debug 与 Release 均构建成功并通过 CTest，
+§85.3 第 3 条的要求已满足。
+
+### 102.7 SPIR-V 与产物边界
+
+按 §85.3 第 2 条，运行期着色器缓存里的 841 个 `.spv` 不纳入仓库。它们由示例运行时的着色器编译
+流程生成，落在 `build\cache-hot\shader-cache\stage\`；`git ls-files '*.spv'` 仍为 0。
+本节点只记录生成方式与路径，不提交二进制，也不改动缓存内容。
+
+### 102.8 遗留边界
+
+- 本节点只覆盖 CPU 侧构建与测试。真机 GPU 时序仍归 `rh11-gpu-*`。
+- `build-profile` 的 GPU 相关用例未运行；`-RunTests` 只跑该目录 CTest 清单内的名字。
+- 载体不做跨目录并行调度，三个目录的矩阵由调用方分进程串行或并行发起；
+  同一目录内始终串行单目标，避免 LNK1235。
+
+### 102.9 取证时序：先入库再跑矩阵
+
+`check-resource-task-evidence.ps1:620-685` 要求 `build.verified_at` 不早于任一 `sources` 的最后
+提交时间。本节点的 `sources` 就是载体脚本与 `.gitignore`，因此**必须先提交实现，再跑矩阵**；
+否则每一条构建记录都会被判「取证早于源码入库」。
+
+实际执行顺序是：先跑一轮把三个目录的产物建热（首轮 `build` 与 `build-bridge` 合计
+879.0 秒、`build-profile` 773.2 秒，两轮皆零失败），随后落实现提交
+`fbfe0ee31c5db2b17c31d41af4cdad579b957f64`，再以**完全相同的命令**重跑两个矩阵覆盖同名 JSON。
+入库证据取自重跑那一轮，时间戳晚于实现提交；首轮只作为产物预热，不引用其时间戳。
+这与 §101.8「预构建后重跑」的处理同构。
