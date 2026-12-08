@@ -1164,7 +1164,8 @@
         "rh10-tool-contract",
         "rh7-unpin-gate",
         "rh9-build-matrix"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh11-validation-gaps-audit",

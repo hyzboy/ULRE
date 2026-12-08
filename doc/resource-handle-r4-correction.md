@@ -8394,3 +8394,131 @@ Windows 大小写导致 `git add` 静默失效问题。
 大小写问题（磁盘实名 `Tools`、索引路径 `tools/`、`core.ignorecase=true`），
 故入库走 `git hash-object -w` 加 `git update-index --add --cacheinfo 100644`，
 再以 `git diff --cached --name-only` 核对。
+
+## §106 rh10-tool-e2e：六条资源工具的实机端到端验收
+
+### 106.1 离线三层为何不够
+
+§103 的读侧指标与基线、§104 的悬垂审计、§105 的协议一致性，都只**读源码或喂合成文档**：
+不启动引擎、不连命名管道、不碰 GPU。因此「工具在真实进程上到底答不答、答的是不是同一份契约」
+这一层始终未被证明。本节点补这一层，且只补这一层。
+
+### 106.2 载体与门控
+
+新增两个文件，不改任何既有文件的语义：
+
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `scripts/ci/run-resource-e2e.ps1` | 163 | 构建 fixture、设门控 env、复用载体、取设备名、输出 `ulre.resource-e2e/1` |
+| `tools/ulre-mcp-server/test_resource_e2e.py` | 318 | 六条实机用例，`ULRE_RESOURCE_E2E_EXE` 门控 |
+
+fixture 目标要求 `ULRE_ENABLE_DEBUG_BRIDGE` 与 `ULRE_ENABLE_DEBUG_VIEW` 同时为 ON
+（`example/Debug/CMakeLists.txt:7-8`）。实测只有 `build-bridge` 满足，`build` 目录
+BRIDGE=OFF 且无该 exe，故 wrapper 把 `-BuildDir` 限制在 `build` 与 `build-bridge`
+两个已配置目录，缺 `CMakeCache.txt` 直接退出 2。
+
+wrapper 的七项检查：`build_fixture`、`fixture_exe`、`tool_tests_exit`、`no_skip`、
+`tests_ran`、`no_failure`、`gpu_device`。七项全过才退出 0。
+
+### 106.3 fail-closed 的两条实证
+
+| 场景 | 命令 | 结果 |
+| --- | --- | --- |
+| 无门控 env | `run-tool-tests.ps1 -Pattern test_resource_e2e.py` | 退出码 0，`Ran 6 tests`，`skipped=6` |
+| 缺 fixture | `run-resource-e2e.ps1 -BuildDir build` | 退出码 1，checks 0/3，`fixture_exe` 与 `gpu_device` 均 FAIL |
+
+第一行说明**载体本身不因 skip 失败**：`run-tool-tests.ps1` 的 `passed` 只看
+退出码、`OK` 行、无 `FAILED` 与 `testCount>0`，`skipped` 不参与判定。
+因此「整类被跳过也算绿」这个漏洞必须由 wrapper 的 `no_skip`（`skipped==0`）与
+`tests_ran` 承担，不能指望载体。第二行说明缺 fixture 时 wrapper 在 0.1 秒内失败，
+不会退化成空跑；该轮不触发编译，`build` 目录的 cache 未被改动。
+
+### 106.4 实机文档的三处真实形状
+
+草稿阶段按离线契约做的三个假设，被实机测量推翻，定稿据此改写：
+
+1. **snapshot 的 canonical 无段头**。`inc/hgl/core/ResourceTelemetryBaseline.h:69`
+   的真实形式是「一行总数 + 每 kind 一行」，`kind=` 是**枚举整数**且按**数值升序**
+   （实测 2、3、4、5），与 JSON 里的注册顺序（texture、material_recipe、model_template、
+   pipeline）不同。三段合成只发生在 `BuildResourceTelemetryBaselineText`。
+   故 `rt.parse_canonical` 对 snapshot canonical 必返回 `canonical_missing_section`，
+   **这不是缺陷**；定稿用 `rt.split_lines` 加 `rt._parse_line(rt.SNAPSHOT_SECTION, ...)`
+   逐行解析，并且禁按下标比、禁比 kind 名序列、禁硬编码枚举名表。
+2. **来源账本空集是真实状态**。生产侧只有 `src/Vulkan/ResourceTelemetryJson.cpp:517`
+   与 `:519` **读**账本，`RegisterSource` / `RecordAcquire` / `RecordRelease` 的调用方
+   全在测试文件里。故 `get_resource_sources` 返回 `rows=[]`、`total_sources=0` 是当前
+   真实状态，不是工具失效；测试只断言 valid、schema、healthy 与两条求和自洽，
+   来源登记的生产接线不在本节点范围。
+3. **跨调用计数会漂移**。`unleased_peek` 随帧变化：texture 由 2037 变 2001、
+   model_template 由 14763 变 14839。故数值一致性只在**同一份文档内**断言，
+   跨调用与跨别名只比**结构签名**（schema 三键、五个清单槽位、行键集、kind 序列）。
+
+### 106.5 六条用例
+
+| 用例 | 断言口径 |
+| --- | --- |
+| `test_six_tools_answer_with_contract_documents` | 六条工具 valid=true，schema 与 schema_version 相符，键集与契约完全一致 |
+| `test_tool_name_and_engine_method_agree_structurally` | 五条读侧别名（save 不参与）结构签名相等，不含计数 |
+| `test_extra_arguments_rejected_before_touching_engine` | 先证无引擎时 `call_engine` 返回 `ULRE bridge unavailable`，再证六条工具对非空 arguments 返回 `unexpected_arguments` |
+| `test_snapshot_canonical_matches_its_own_rows` | 9 个总数与 21 个非 kind 行字段按多重集等于同文档 JSON，行数相等、kind 互异且升序 |
+| `test_baseline_file_roundtrip_and_structural_stability` | 落盘往返三项相等；相隔 0.2 秒二次落盘路径不同、`compare_resource_baseline` 判 valid、各段 kind 序列稳定 |
+| `test_dangling_audit_reports_clean_fixture` | healthy、`reference_truncated=false`、`dangling_sites=[]`、`reference_dangling=0`，逐 suspect 要求 `stale_resolve==0` 且 `generation_wrap==0` |
+
+### 106.6 关闭崩溃只记录不门禁
+
+fixture 退出码实测 **3221225477（0xC0000005）**，两轮一致。日志尾显示崩溃发生在
+`GraphicsContext::Close：完成` **之后**的销毁尾段（`RenderPass destroyed` →
+`GraphModuleManager 已销毁` → contributor 注销 → Close 完成 → 崩溃），
+与 `TestAppFrameworkClose` 的 0xC0000005 同族，归 `rh11-multiworld-close`。
+
+因此测试与 wrapper **都不把 `exit==0` 当验收条件**，只把 `exit_code` 与 `device`
+写进 `resource-e2e-fixture.json` 留证。另注：`EnumWindows` 加 `PostMessageW(0x0010)`
+关闭时 `windows_closed` 实测可能是 7 也可能是 1，取决于可见窗口的枚举时机，
+故该数字不写成断言、也不写成文档里的固定值。
+
+### 106.7 实测
+
+环境 Windows，Python 3.14.7，设备 **AMD Radeon RX 6700 XT**，warmup 3.4 秒。
+
+| 入口 | 结果 |
+| --- | --- |
+| `run-resource-e2e.ps1`（官方取证轮） | 七项检查 7/7，`Ran 6 tests`，`skipped=0`，退出码 0，17.6 秒 |
+| `run-tool-tests.ps1` 全量 | `Ran 294 tests`，`OK (skipped=17)`，selftest 7 项 `[PASS]`，退出码 0，7.1 秒 |
+| `cmake --build build-bridge --config Debug --target RenderDiagnosticsFixture` | 退出码 0，1.7 秒 |
+| `run-resource-e2e.ps1 -BuildDir build` | 退出码 1，checks 0/3 |
+| 清 env 后 `-Pattern test_resource_e2e.py` | 退出码 0，`skipped=6` |
+
+294 = §105 的 288 加新增 6；17 = 既有 11 加 6（无门控 env 时整类 skip）。
+
+实机文档的关键数字（取自提交后重跑那一轮）：
+
+| 文档 | schema | schema_hash | 要点 |
+| --- | --- | --- | --- |
+| metrics | `ulre.resource.metrics` | 10852805756500187223 | rows 4，`total_live=10` 等于各行 live 之和，healthy |
+| profile | `ulre.resource.profile` | 18334424763240807105 | `kind_count=0`、`pressure_total=0`、refresh 120、publishers 6 |
+| snapshot | `ulre.resource.snapshot` | 10560860095637796093 | 总数行 `total_live=10 stale=0 wrap=0 pending=0 borrowed=0 pub_rej=0 refresh=120 publishers=6 breach=0` |
+| sources | `ulre.resource.sources` | 10220270368915317177 | rows 0、`total_sources=0`、`has_live_leak=false` |
+| dangling | `ulre.resource.dangling/3` | 4272263742750824936 | suspects 空、`reference_sites=3`、`reference_publishers=1`、`reference_dangling=0` |
+| baseline | `ulre.resource.baseline` | 17583834589596330719 | `bytes=962`、`line_count=10`、`error` 为空，三段 `[snapshot]`/`[profile]`/`[sources]` |
+
+审计的 `scope=ledger_counters_and_reference_snapshot`、
+`limitation=entity_component_holders_only_system_and_table_holders_not_scanned`
+如实声明只扫 entity component 持有者，system 与 table 持有者不在扫描范围。
+
+### 106.8 边界与取证时序
+
+本节点只新增上述两个文件，不改引擎源、不改 `resource_telemetry.py`、`mcp_server.py`、
+`render_regression.py`、`run-tool-tests.ps1` 的既有语义，故不触发公共头双配置强制要求。
+来源登记的生产接线与 fixture 关闭崩溃的修复都不在本节点。
+
+落地前唯一实测缺陷在 wrapper：第一版把 `-Out` 直接 `Join-Path` 到仓库根，绝对路径被拼成
+以 `E:\ULRE\C:` 开头的非法路径，`New-Item` 报文件名语法错误。
+**PowerShell 的 `Join-Path` 不会因 child 是绝对路径而丢弃 parent**，故改为先
+`IsPathRooted` 判断再 `GetFullPath`，与 `run-tool-tests.ps1` 同口径，修后 7/7。
+
+取证时序与 §103.9 / §104.9 / §105.9 同构：先落实现提交
+`f5e07065633e09dce78f8b3007b806419ca459b9`（2 文件 / 481 行新增 / 0 行删除），
+再以完全相同的命令重跑 wrapper 与全量载体，入库数据取自重跑那一轮。
+新增的 `test_resource_e2e.py` 位于 `tools/`，触发 §103 记录的 Windows 大小写问题，
+入库走 `git hash-object -w` 加 `git update-index --add --cacheinfo 100644`，
+再以 `git diff --cached --name-only` 核对。

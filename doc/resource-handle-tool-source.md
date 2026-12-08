@@ -98,20 +98,40 @@
 本节点不改该开关，故聚焦新模块用 `-Pattern`。
 详见 `doc/resource-handle-r4-correction.md` §105。
 
+### 4.4 rh10-tool-e2e：实机端到端（已交付）
+
+新增 `scripts/ci/run-resource-e2e.ps1` 与 `tools/ulre-mcp-server/test_resource_e2e.py` 后，
+以 `build-bridge`/Debug 的 `RenderDiagnosticsFixture` 实机进程重跑：
+
+| 入口 | 命令 | 结果 |
+|---|---|---|
+| 端到端 | `pwsh -NoProfile -File scripts/ci/run-resource-e2e.ps1 -Out <abs>/e2e-final.json -LogDir <abs>/e2e-final` | 七项检查 7/7，`Ran 6 tests`，`skipped=0`，退出码 0，17.6 秒，设备 AMD Radeon RX 6700 XT |
+| 全量 | `pwsh -NoProfile -File scripts/ci/run-tool-tests.ps1 -Out <abs>/e2e-full2.json -LogDir <abs>/e2e-full2` | `Ran 294 tests`，`OK (skipped=17)`，selftest 7 项 `[PASS]`，退出码 0 |
+| 缺 fixture | 端到端命令追加 `-BuildDir build` | 退出码 1，checks 0/3（fail-closed） |
+| 无门控 env | 全量命令追加 `-Pattern test_resource_e2e.py` | 退出码 0 但 `skipped=6`，故 wrapper 另设 `no_skip` 闸门 |
+
+294 = 4.3 的 288 加新增 6；17 = 11 加 6（无 `ULRE_RESOURCE_E2E_EXE` 时整类 skip）。
+六条工具在实机上全部 valid，schema 与离线契约一致；snapshot 的 canonical 是无段头单段、
+kind 为枚举整数且按数值升序；来源账本为空是当前真实状态（生产侧无登记方）。
+fixture 关闭时退出码 3221225477（0xC0000005），只记录不门禁，归 `rh11-multiworld-close`。
+详见 `doc/resource-handle-r4-correction.md` §106。
+
 ## 5. 未覆盖范围
 
 本任务只解除「源码归属未知」这一外部阻塞，**不**代表工具链功能验收完成：
 
 - `rh10-tool-metrics` 的**离线**读侧指标与基线回归已交付（见 4.1 与
   `doc/resource-handle-r4-correction.md` §103）；真实引擎进程与 GPU 上的端到端验收
-  仍归 `rh10-tool-e2e`。
+  已由 `rh10-tool-e2e` 交付（见 4.4 与 §106）。
 - `rh10-tool-audit` 的**离线**悬垂审计读侧已交付（见 4.2 与
   `doc/resource-handle-r4-correction.md` §104）。
 - `rh10-tool-contract` 的**离线**协议一致性契约已交付（见 4.3 与
   `doc/resource-handle-r4-correction.md` §105，协议说明见
-  `doc/resource-handle-tool-contract.md`）；`rh10-tool-e2e` 仍须完成端到端验收。
+  `doc/resource-handle-tool-contract.md`）；端到端验收已由 `rh10-tool-e2e` 补齐（见 4.4）。
 - 引擎侧管道对端 `src/Vulkan/DebugBridgeServer.cpp` 的协议一致性已由
-  `rh10-tool-contract` 以离线源码比对覆盖；连真实进程的验证仍属 `rh10-tool-e2e`。
+  `rh10-tool-contract` 以离线源码比对覆盖，连真实进程的验证已由 `rh10-tool-e2e` 覆盖。
+- 仍未覆盖的两项：来源账本的**生产登记接线**（当前生产侧只读不写，空账本为真实状态），
+  以及 fixture 关闭尾段的 0xC0000005（归 `rh11-multiworld-close`）。
 - `rh11-push-remotes` 仍依赖全部节点完成，不因本任务解除而可执行。
 
 ## 6. 对计划的影响

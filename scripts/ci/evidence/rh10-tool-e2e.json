@@ -1,0 +1,125 @@
+{
+  "task": "rh10-tool-e2e",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "f5e07065633e09dce78f8b3007b806419ca459b9",
+  "prerequisites": [
+    {
+      "id": "rh10-tool-contract",
+      "status": "done",
+      "commit": "f2f8dc2ab89ef49e5517e8b76ae7661f3ee6d5ac",
+      "evidence": "scripts/ci/evidence/rh10-tool-contract.json"
+    },
+    {
+      "id": "rh7-unpin-gate",
+      "status": "done",
+      "commit": "ca6d954940f7d528ef873c4fe42e8a6edaf9ef70",
+      "evidence": "scripts/ci/evidence/rh7-unpin-gate.json"
+    },
+    {
+      "id": "rh9-build-matrix",
+      "status": "done",
+      "commit": "fbfe0ee31c5db2b17c31d41af4cdad579b957f64",
+      "evidence": "scripts/ci/evidence/rh9-build-matrix.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "六条资源工具在真实引擎进程上给出契约文档",
+      "status": "met",
+      "evidence": "test_six_tools_answer_with_contract_documents 对 build-bridge/Debug 的 RenderDiagnosticsFixture 实机进程经命名管道读六条工具：get_resource_metrics、get_resource_profile、get_resource_snapshot、get_resource_sources、audit_resource_dangling、save_resource_baseline 全部 valid=true，schema 依次为 ulre.resource.metrics、ulre.resource.profile、ulre.resource.snapshot、ulre.resource.sources、ulre.resource.dangling/3、ulre.resource.baseline，schema_version 均为 1，键集与 resource_telemetry 契约完全一致。实机日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-final\\resource-e2e-fixture.log，文档落盘 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-docs-final。"
+    },
+    {
+      "item": "工具名与引擎 method 两条别名结构一致",
+      "status": "met",
+      "evidence": "test_tool_name_and_engine_method_agree_structurally 对五条读侧别名（save 不参与）比 schema 三键、五个清单槽位、行数组键集与 kind 序列，刻意不含计数：跨调用 unleased_peek 会随帧漂移，实测 texture 由 2037 变 2001、model_template 由 14763 变 14839，故数值一致性只在同一份文档内断言。"
+    },
+    {
+      "item": "多余实参在触引擎之前被拒",
+      "status": "met",
+      "evidence": "test_extra_arguments_rejected_before_touching_engine 先断言无引擎时 call_engine(get_debug_view) 返回 ULRE bridge unavailable，再对六条工具传非空 arguments，全部返回 unexpected_arguments，证明拒绝发生在工具层而不是引擎层。"
+    },
+    {
+      "item": "snapshot 规范文本与自身 JSON 行一致",
+      "status": "met",
+      "evidence": "test_snapshot_canonical_matches_its_own_rows 按 inc/hgl/core/ResourceTelemetryBaseline.h:69 的真实形式解析：canonical 是无段头单段（一行总数加每 kind 一行），kind 为枚举整数且按数值升序（实测 2、3、4、5，对应 texture、material_recipe、model_template、pipeline）。9 个总数与 21 个非 kind 行字段按多重集与同文档 JSON 相等，行数相等、kind 互异且升序；不按下标比、不比 kind 名序列、不硬编码枚举名表。实测总数行 total_live=10 stale=0 wrap=0 pending=0 borrowed=0 pub_rej=0 refresh=120 publishers=6 breach=0。"
+    },
+    {
+      "item": "基线落盘往返与结构稳定",
+      "status": "met",
+      "evidence": "test_baseline_file_roundtrip_and_structural_stability 实测 save_resource_baseline 返回 bytes=962、line_count=10、error 为空，文本含 [snapshot]、[profile]、[sources] 三段；load_baseline 往返后三项相等；相隔 0.2 秒二次落盘路径不同、compare_resource_baseline 判 valid、expected 与 actual 行数相等、各段 kind 序列稳定。"
+    },
+    {
+      "item": "悬垂审计在干净 fixture 上报告清洁",
+      "status": "met",
+      "evidence": "test_dangling_audit_reports_clean_fixture 实测 healthy=true、reference_truncated=false、dangling_sites 为空、reference_dangling=0、reference_sites=3、reference_publishers=1、suspects 为空，total_stale_resolve 与 total_generation_wrap 均为 0；scope=ledger_counters_and_reference_snapshot，limitation=entity_component_holders_only_system_and_table_holders_not_scanned 如实声明只扫 entity component 持有者。"
+    },
+    {
+      "item": "来源账本空集是真实状态而非工具失效",
+      "status": "met",
+      "evidence": "get_resource_sources 实测 valid=true、healthy=true、rows 为空、kinds 为空、total_sources=0、total_live=0、has_live_leak=false、ledger_rejected=0。生产侧只有 src/Vulkan/ResourceTelemetryJson.cpp:517 与 :519 读账本，RegisterSource、RecordAcquire、RecordRelease 的调用方全在测试文件里，故空账本是当前真实状态；来源登记的生产接线不在本节点范围，测试只断言 valid、schema、healthy 与两条求和自洽。"
+    },
+    {
+      "item": "GPU 证据来自真实设备",
+      "status": "met",
+      "evidence": "run-resource-e2e.ps1 的 gpu_device 检查从 fixture 日志的 PhysicalDevice 行取设备名，实测 AMD Radeon RX 6700 XT；warmup 3.4 秒、关闭 7 个窗口后取退出码。设备名与退出码写入 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-final\\resource-e2e-fixture.json，wrapper 汇总见 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-final.json 的 summary.device。"
+    },
+    {
+      "item": "端到端载体 fail-closed",
+      "status": "met",
+      "evidence": "run-resource-e2e.ps1 七项检查 build_fixture、fixture_exe、tool_tests_exit、no_skip、tests_ran、no_failure、gpu_device 全过才退出 0，实测 7/7。no_skip 闸门必要性有实证：清 env 后直接跑 run-tool-tests.ps1 -Pattern test_resource_e2e.py 得退出码 0 但 skipped=6（载体本身不因 skip 失败），日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-skip-run.txt；另以 -BuildDir build（BRIDGE=OFF）跑 wrapper 得退出码 1、checks 0/3、fixture_exe 与 gpu_device 均 FAIL，日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-neg-builddir-run.txt。"
+    },
+    {
+      "item": "新模块不破坏载体全量",
+      "status": "met",
+      "evidence": "载体默认 Pattern 全量实测 Ran 294 tests、OK (skipped=17)、selftest 7 项 PASS、退出码 0、7.1 秒，日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-full2-run.txt。294 = §105 的 288 加新增 6；17 = 既有 11 加 6，新增 6 项在无 ULRE_RESOURCE_E2E_EXE 时整类 skip，符合门控设计。"
+    },
+    {
+      "item": "fixture 关闭崩溃只记录不门禁",
+      "status": "met",
+      "evidence": "fixture 退出码实测 3221225477（0xC0000005），日志尾显示崩溃发生在 GraphicsContext::Close：完成 之后的销毁尾段，与 TestAppFrameworkClose 的 0xC0000005 同族，归 rh11-multiworld-close 处理。测试与 wrapper 都不把 exit==0 当验收条件，只把 exit_code 与 device 写进 fixture json 留证，避免用掩盖崩溃的方式换取绿色。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "ResourceTelemetryE2EGpu",
+      "command": "pwsh -NoProfile -File scripts\\ci\\run-resource-e2e.ps1 -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-final.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-final",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 17.6,
+      "device": "AMD Radeon RX 6700 XT",
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-final-run.txt"
+    },
+    {
+      "name": "ToolTestsAll",
+      "command": "pwsh -NoProfile -File scripts\\ci\\run-tool-tests.ps1 -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-full2.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-full2",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 7.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-full2-run.txt"
+    }
+  ],
+  "sources": [
+    "scripts/ci/run-resource-e2e.ps1",
+    "tools/ulre-mcp-server/test_resource_e2e.py"
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target RenderDiagnosticsFixture -- /nologo /v:m /m:1 /p:BuildInParallel=false",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T07:16:29",
+    "seconds": 1.7,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\e2e-final\\build-fixture.txt"
+  },
+  "notes": [
+    "本节点只新增 scripts/ci/run-resource-e2e.ps1 与 tools/ulre-mcp-server/test_resource_e2e.py 两个文件，不改引擎源、不改 resource_telemetry.py、mcp_server.py、render_regression.py、run-tool-tests.ps1 的既有语义，故不触发公共头双配置强制要求；构建一行用于证明 fixture 目标在 build-bridge 配置下可构建。",
+    "wrapper 第一版把 -Out 直接 Join-Path 到仓库根，绝对路径被拼成以 E:\\ULRE\\C: 开头的非法路径，New-Item 报文件名语法错误。PowerShell 的 Join-Path 不会因 child 是绝对路径而丢弃 parent，故改为先 IsPathRooted 判断再 GetFullPath，与 run-tool-tests.ps1 同口径。这是落地前唯一实测缺陷，修后 7/7。",
+    "snapshot 的 canonical 无段头，rt.parse_canonical 对它必返回 canonical_missing_section，这不是缺陷而是三段合成只发生在 BuildResourceTelemetryBaselineText；定稿改用 rt.split_lines 加 rt._parse_line(rt.SNAPSHOT_SECTION, ...) 逐行解析。",
+    "跨调用计数会漂移（unleased_peek 随帧变化），故数值一致性只在同一份文档内断言，跨调用与跨别名只比结构签名（schema 三键、清单槽位、行键集、kind 序列）。",
+    "unittest 在 setUpClass 抛异常时不会调用 tearDownClass，故启动链在 setUpClass 内自行 terminate 加 wait 清理；tearDownClass 用 EnumWindows 按 pid 匹配可见窗口并 PostMessageW 0x0010 关闭，再 wait 30 秒取退出码与设备名。",
+    "新增 py 文件位于 tools/ 目录，触发 Windows 大小写导致 git add 静默失效的问题（磁盘实名 Tools、索引路径 tools/、core.ignorecase=true），入库走 git hash-object -w 加 git update-index --add --cacheinfo 100644，再核对 git diff --cached --name-only。",
+    "fixture 目标要求 ULRE_ENABLE_DEBUG_BRIDGE 与 ULRE_ENABLE_DEBUG_VIEW 同时为 ON（example/Debug/CMakeLists.txt:7-8），实测只有 build-bridge 满足，build 目录 BRIDGE=OFF 且无该 exe；wrapper 因此把 BuildDir 限制在 build 与 build-bridge 两个已配置目录，缺 CMakeCache 直接退出 2。",
+    "取证时序与 §103.9 / §104.9 / §105.9 同构：先落实现提交 f5e07065633e09dce78f8b3007b806419ca459b9（2 文件 / 481 行新增 / 0 行删除），再以完全相同的命令重跑 wrapper 与全量载体，入库数据取自重跑那一轮（e2e-final 与 e2e-full2）；§106 与 tool-source 4.4 的数字均取自该轮实测。"
+  ]
+}
