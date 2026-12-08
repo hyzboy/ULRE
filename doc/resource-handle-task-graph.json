@@ -994,7 +994,7 @@
     {
       "id": "rh7-production-retire-wiring",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh7-texture-bindless-clock-migration"
       ]

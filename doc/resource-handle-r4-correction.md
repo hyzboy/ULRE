@@ -5563,9 +5563,14 @@ vcpkg `sndfile.lib` LNK1181 与 `z-applocal` exit 32。`src\ecs` 全部测试工
 ### 80.2 被实测推翻的既有说法
 
 - **`RenderPass::DrainDeferredPipelines()` 的「8 处调用点」不成立**：全仓只有声明
-  `inc\hgl\vk\VKRenderPass.h:141`、实现 `src\Vulkan\VKRenderPass.cpp:388`、**唯一调用者是测试**
-  `src\ecs\tests\TestResourceTelemetryProductionLifetime.cpp:945`，其余为注释与源码契约自检
+  `inc\hgl\vk\VKRenderPass.h:141`、实现 `src\Vulkan\VKRenderPass.cpp:388`，其余为注释与源码契约自检
   （`TestRenderPassOwnership.cpp:340/364/528`）。§74/§76/§78 的相应表述已就地改正。
+  - **就地改正（`rh7-production-retire-wiring` 复核，见 §95.1）**：本条曾进一步断言「唯一调用者是测试
+    `TestResourceTelemetryProductionLifetime.cpp:945`」，**该断言错误**。真实生产链是
+    `RenderPassManager.cpp:326 rp->DrainDeferredPipelines()` ← `RenderPassManager::DrainDeferredPipelines()`（`:317`）
+    ← `:249 Release()` / `:314 DrainDeferredDestroy()` ← `GraphicsContext.cpp:1012`。
+    即 **`RenderPass` 管线收割早已接线**，缺口不在这里；下面第二条「管理器收割已接线、`RenderPass` 管线收割未接线」
+    的后半句同样作废。
 - **管理器级与通道级要分开看**：`RenderPassManager::DrainDeferredDestroy()`
   （`src\SceneGraph\module\RenderPassManager.cpp:287`）**确有生产调用者** `src\SceneGraph\render\GraphicsContext.cpp:1012`，
   另有内部两处（`:218`/`:284`）与测试三处。即「管理器收割已接线、`RenderPass` 管线收割未接线」——
@@ -5574,6 +5579,14 @@ vcpkg `sndfile.lib` LNK1181 与 `z-applocal` exit 32。`src\ecs` 全部测试工
   `RetireComputePipeline` 一次调用点都没有；`RetireTextureAsset` / `PumpTextureRetirement` 只有管理器转发 + 测试；
   `ReleaseByEvidence` / `ReleaseRunByEvidence` 只有 `inc\hgl\graph\module\GlobalSSBOBufferRegistry.h:627` 转发 + 测试；
   `PumpShaderProgramRetirement`（`:729`）除契约自省外无驱动者（口径同 §79.6「每帧泵刻意未接线」）。
+  - **补记两个漏列的孤儿泵（`rh7-production-retire-wiring` 实测）**：
+    `ShaderProgramManager::PumpComputePipelineRetirement`（`inc\hgl\graph\module\ShaderProgramManager.h:349` /
+    `src\SceneGraph\module\ShaderProgramManager.cpp:660`）与
+    `RenderPassManager::PumpPipelineRetirements`（`inc\hgl\graph\module\RenderPassManager.h:92` /
+    `src\SceneGraph\module\RenderPassManager.cpp:330`）同样零生产驱动者，本清单原先未列。
+  - **补记 B 族行回收泵已有生产驱动者**：`RenderCollectSystem.cpp:363 world->RenderData().CollectRetiredSSBORowPools()`
+    → `WorldRenderData.cpp:237 registry->CollectRetiredRowPools(watermark, max_rows)`。
+    B 族缺的是**受理侧**（`ReleaseByEvidence` 无生产调用者），不是泵；把「泵未接线」当成 B 族缺口是误判。
 - **矩阵并行子进程不引用参数值**：`scripts/ci/run-evidence-matrix.ps1:99-110` 用
   `$argList += @("-Device", $Device)` 交给 `Start-Process -ArgumentList` 拼接，设备名含空格时子进程报
   `A positional parameter cannot be found that accepts argument 'Radeon'`（本会话复现）。真机取证前必须修。
@@ -6503,3 +6516,133 @@ PT-6 的关键判定：
    表面上更「安全」，实际让阈值与水位脱域，且掩盖接线缺失。
 3. **先提交、再取证、再写证据**（§75.2）：证据 source 相对 HEAD 不得有漂移，
    实现提交完成后才跑矩阵与自检。
+
+## §95 `rh7-production-retire-wiring`：把零调用者入口接到真实提交凭据上
+
+### 95.1 §80.2 的三处就地改正（先调查、后接线）
+
+本节点开工前把 §80.2 的每一条都重新 `git grep` 复核，结果推翻两条、补记两条：
+
+| 条目 | 原说法 | 实测 |
+| --- | --- | --- |
+| `RenderPass::DrainDeferredPipelines` | 唯一调用者是测试 | **错**。生产链 `RenderPassManager.cpp:326` ← `:317` ← `:249 Release()` / `:314 DrainDeferredDestroy()` ← `GraphicsContext.cpp:1012`，早已接线 |
+| B 族行回收泵 | 缺泵 | **错**。`RenderCollectSystem.cpp:363` → `WorldRenderData.cpp:237` 已在驱动；缺的是**受理侧** |
+| `PumpComputePipelineRetirement` | 未列 | 补记：`ShaderProgramManager.cpp:660`，零生产驱动者 |
+| `PumpPipelineRetirements` | 未列 | 补记：`RenderPassManager.cpp:330`，零生产驱动者 |
+
+结论：本节点的真实工作面是 **「拒绝分支丢句柄」+「资产泵无驱动者」+「行租约受理侧无证据入口」**，
+而不是文档一度以为的「RenderPass 管线收割未接线」。
+
+### 95.2 凭据来源：`IRenderTarget::GetLastQueueSubmission()`
+
+一度把本节点判为「无凭据来源」而阻塞，这个判断是错的。`inc/hgl/vk/VKRenderTarget.h`
+早已持久保存真实提交凭据：`protected: GpuSubmissionToken last_queue_submission{}` +
+`PublishQueueSubmission(...)`，发布点在 `VKSwapchainRenderTarget.cpp:1264` 与
+`VKOffscreenRenderTarget.h:212`；对外 `GetLastQueueSubmission()` /
+`HasValidQueueSubmission()`（后者 = `IsValid() && status == Submitted`）。
+
+**语义边界必须写死**：上一帧的 token 覆盖不了「本帧已录制、尚未提交」的命令。
+因此凭据派发**只能发生在提交完成之后的帧边界**，不能放在录制期或提交前。
+
+### 95.3 A：`CredentialRetireBook`（`inc/hgl/graph/core/CredentialRetireBook.h`，新建）
+
+五列 typed `ValueArray`（IBO / VAB / DeviceBuffer / ComputePipeline / TextureAsset），
+**只存句柄、不存 token**。理由：park 发生在「还没有凭据」的时刻，此时写下的任何 token
+都是伪造；token 只能在派发那一刻由调用方现取。
+
+- `Park*`：无效句柄 → `false`；已存在 → `true`（幂等，重复拒绝不堆积）；
+  达到 `kMaxPendingPerKind = 4096` → `false`（有界，拒绝无限增长）。
+- `Remove*At(int)` 走 `ValueArray::Delete(index, 1)`，**保序**；派发时倒序遍历，
+  摘除不影响尚未访问的下标。
+- 非拥有、非线程安全：与 `GraphicsContext` 同生命周期、同线程。
+
+### 95.4 B/C/D：三类「拒绝即丢句柄」的分支改为 park
+
+| 位置 | 原行为 | 改后 |
+| --- | --- | --- |
+| `BufferManager::ReleaseIBO/ReleaseVAB/ReleaseDeviceBuffer` | 未证明静默 ⇒ 报错 + `Failed`，句柄就此丢失 | 先 `Park*`，**日志与返回值一字未改** |
+| `ShaderProgramManager::DestroyComputePipeline` | 未证明静默 ⇒ 退回 `ReleaseComputePipeline`，后者直接 `delete` | 先 `ParkComputePipeline`，成功则 `return true` |
+| `TextureManager::Destory(Texture*)` | 只有裸指针，拿不到句柄 | `TextureAssetTable::FindHandleByTexture` 反查后 `ParkTextureAsset` |
+
+共同约束：**未挂簿 / 簿满 ⇒ park 失败 ⇒ 原样退回旧路径**，接线前的行为逐字保留。
+`fallback_tex_manager_`（无设备兜底）刻意不挂簿，因此自动走旧路径。
+
+`DestroyComputePipeline` 返回 `true` 的所有权论证：`true` 的语义是「本管理器已接管该指针，
+调用方不得再触碰」，而不是「VkPipeline 已销毁」。park 成功后所有权确实已转入簿 + 槽表，
+`ReleaseComputePipeline` 的 `DeferredUses` 分支同样返回 `true`，口径一致。
+唯一生产调用者 `GPUCullSystem.cpp:447/:452` 忽略返回值，不存在语义回归。
+
+### 95.5 E/F：每帧泵与帧边界派发
+
+- `GraphicsContext::PumpAssetRetirement()`：与 `PumpBufferRetirement` **同规格**——
+  预言机是栈上局部量，两条上传通道（`GetTransferQueue()` / `GetGraphicsQueue()`）都纳入判定。
+  依次驱动 `PumpTextureRetirement` / `PumpShaderProgramRetirement` /
+  `PumpComputePipelineRetirement` / `PumpPipelineRetirements`——后两个正是 §95.1 补记的孤儿泵。
+- `GraphicsContext::DispatchCredentialRetires(token)`：`!token.IsValid()` ⇒ 一条都不派发（fail-closed）。
+  五列各倒序遍历；`RejectedStale` ⇒ 摘除（身份已失效，留着就是永久残留）；
+  `Retired` / `RetiredPendingUses` ⇒ 摘除并计数；其余（`RejectedNoToken` / `RejectedQueue` /
+  `RejectedDependents`）**保留**，等下一次真实提交重试。
+- `WorldRenderRunner::PumpRetirementAfterSubmit()`（`:2127`，调用点 `:895` 在提交块之后）：
+  `target->HasValidQueueSubmission()` 守卫 → `DispatchCredentialRetires(target->GetLastQueueSubmission())`
+  → `PumpAssetRetirement()`。两者都放在 geometry / row 注册表早退**之前**——资产退休不依赖它们存在。
+  **不得**在此出现 `row_registry->CollectRetiredRowPools`（`TestGlobalSSBORowRange.cpp:941` /
+  `TestGeometryRetirement.cpp:943` 的负向钉仍然成立）。
+
+### 95.6 G：行租约证据兜底，范围刻意收窄
+
+原设计打算给所有「退休被拒」的分支加 `RetireByEvidence()` 兜底。核对
+`GlobalSSBOBufferRegistry.h` 后收窄到 **3 处**：
+
+- `RetireBounded(ready_epoch)`（`:1047`）失败时 **`return false` 且不清租约**——受理成功才清。
+- `RetireByEvidence()`（`:1068`）**无论 accepted 真假都清租约**；未记账时整段退回 pin，等价 `Release()`。
+
+⇒ 兜底只能加在**原本就无条件 `Release()` / 摘账**的分支上，否则会把「刻意保留租约」改成「悄悄放弃」。
+落地三处：`MaterialDataBlockAsset::MarkFailed(reason, serial)`、
+`InstanceCustomDataRowTable::Retire` / `ClearAll`。
+
+**`MaterialDataBlockAsset::RetireRows` 的失败分支刻意不加兜底**：它保留租约是为了让调用方重试，
+加了兜底就等于把可重试的失败变成不可逆的放弃。新测试 PW-6a4 已把这一点钉成负向断言。
+
+### 95.7 关闭路径：资产侧有界收敛
+
+`GraphicsContext::Close` 在 IBO 收敛块之后、`report.stage = DestroyDependents` 之前插入资产收敛块：
+`kAssetRetireClosePumpLimit = 1024` 次 `PumpAssetRetirement()`，返回 0 即停。
+随后 `PendingCount() != 0` 报错、`Clear()`。
+
+必须在此处的理由：上传队列一旦随模块销毁，它名下的凭据身份就再也查不到；
+而簿只是**请求**清单、不持载荷，此刻静默已证明，各模块自己的关闭释放路径会按 quiesced 语义
+销毁这些身份。残留请求必须清空，否则旧域句柄会跨设备代际派发到新域上。
+
+### 95.8 验收测试与两条断言的修正
+
+新增 `src/ecs/tests/TestProductionRetireWiring.cpp`（PW-1..PW-6）。
+PW-1 是**真实 CPU 行为**测试（簿的幂等 / 有界 / 保序摘除 / 清空）；
+PW-2..PW-6 是接线源码契约。**没有**并进 `TestProductionTokenContract.cpp`——
+该文件头注释明写「本文件不改变任何生产行为……接线归 `rh7-production-retire-wiring`」，
+混进去会破坏它自身的定位。
+
+首轮 10 用例 8 通过 2 失败，两条都查清了根因：
+
+1. **PW-2a4（新测试自身的探针缺陷）**：`OrderedAfter` 是「从 anchor 起 `strstr` 首次出现」语义，
+   而 `BufferManager.cpp:149` 的前置守卫 `return BufferSlotMap::ReleaseResult::Failed;`
+   与拒绝分支的返回**同文本**且位置更早，于是误判「park 晚于返回」。
+   改为以 park 语句自身为 anchor，比较「拒绝日志 → 拒绝返回」的顺序，语义更准且无歧义。
+2. **BO-13（既有测试的计数口径需要随接线扩展）**：原钉是全局
+   `CountOccurrences(ctx_src, "oracle.Add(upload->GetTransferQueue());") == 1`。
+   新增的资产泵是**第二个独立现场装配点**，全局计数变成 2。
+   **没有**把阈值放宽成 2 了事（那样「一个泵双源、另一个漏源」也能过），
+   而是新增 `CountInSegment`（定位失败返回 `-1`，fail-closed），
+   对 buffer 泵与资产泵**各自**要求两条通道各恰好 1 次。安全语义只增不减。
+
+修正后 `TestProductionRetireWiring` 报「90 项全部通过」。实现提交 `b290a6fdd` 之后重放
+四配置矩阵（`build` / `build-bridge` × Debug / Release，18 个用例），
+**72 条测试记录全部 `exit_code=0` / `passed=true` / `skipped=false`**，预检 FAIL=0 WARN=0；
+逐条记录见 `scripts/ci/evidence/rh7-production-retire-wiring.json`。
+矩阵刻意不含 GPU 用例，也不含下节的既有失败用例。
+
+### 95.9 已知无关失败
+
+`TestCSMIncrementalPass` Test 21「引擎回读 API 不完整」是**先存失败**：
+它读的 `inc/hgl/vk/VKTextureReadback.h` / `src/Vulkan/VKTextureReadback.cpp` 本节点一行未动
+（`git status` 为空），实测头文件三个入口声明 `ReadbackTexture(` / `ReadbackColorTarget(` /
+`ReadbackDepthTarget(` 全为 0 次、实现里 `vkQueueWaitIdle(` 为 0 次。归回读节点处理，不在本节点范围。
