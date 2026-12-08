@@ -25,12 +25,14 @@ READ_TOOLS = (
     "get_resource_profile",
     "get_resource_snapshot",
     "get_resource_sources",
+    "audit_resource_dangling",
     "save_resource_baseline",
 )
 
 
 def _schema_block(name, fields, row_fields=None, kind_fields=None,
-                  version=rt.SCHEMA_VERSION, schema_hash=0x0123456789ABCDEF):
+                  version=rt.SCHEMA_VERSION, schema_hash=0x0123456789ABCDEF,
+                  site_fields=None, suspect_fields=None):
     block = {
         "schema": name,
         "schema_version": version,
@@ -41,6 +43,10 @@ def _schema_block(name, fields, row_fields=None, kind_fields=None,
         block["row_fields"] = list(row_fields)
     if kind_fields is not None:
         block["kind_fields"] = list(kind_fields)
+    if site_fields is not None:
+        block["site_fields"] = list(site_fields)
+    if suspect_fields is not None:
+        block["suspect_fields"] = list(suspect_fields)
     return block
 
 
@@ -137,6 +143,45 @@ def _sources(**overrides):
     return doc
 
 
+def _suspect_row(kind="Buffer", **overrides):
+    row = {
+        "kind": kind, "stale_resolve": 2, "generation_wrap": 0, "live": 7,
+        "borrowed_slots": 2, "pending_releases": 1,
+        "blocked_release": 0, "deferred_released": 0,
+    }
+    row.update(overrides)
+    return row
+
+
+def _site_row(handle="0000000100000002", **overrides):
+    row = {
+        "handle": handle, "world": 1, "holder": 42,
+        "site": "ecs.render.mesh", "status": "stale_generation", "kind": "Buffer",
+    }
+    row.update(overrides)
+    return row
+
+
+def _dangling(**overrides):
+    # 有一条悬挂站点 ⇒ 引擎的 healthy 必为 false；读侧不做跨字段算术，
+    # 但夹具本身要与引擎判据一致，免得把矛盾文档当成正常样本。
+    doc = {
+        "valid": True, "healthy": False,
+        "scope": "ledger_counters_and_reference_snapshot",
+        "limitation": "entity_component_holders_only_system_and_table_holders_not_scanned",
+        "total_stale_resolve": 2, "total_generation_wrap": 0,
+        "suspects": [_suspect_row()],
+        "reference_publishers": 3, "reference_sites": 5,
+        "reference_dangling": 1, "reference_truncated": False,
+        "dangling_sites": [_site_row()],
+    }
+    doc.update(_schema_block("ulre.resource.dangling/3", rt.DANGLING_TOP_FIELDS,
+                             site_fields=rt.DANGLING_SITE_FIELDS,
+                             suspect_fields=rt.DANGLING_SUSPECT_FIELDS))
+    doc.update(overrides)
+    return doc
+
+
 def _baseline(**overrides):
     doc = {
         "valid": True,
@@ -222,6 +267,7 @@ class ResourceTelemetryRegistrationTest(unittest.TestCase):
             "get_resource_profile": _profile,
             "get_resource_snapshot": _snapshot,
             "get_resource_sources": _sources,
+            "audit_resource_dangling": _dangling,
             "save_resource_baseline": _baseline,
         }
         for name in READ_TOOLS:
@@ -379,6 +425,98 @@ class ResourceContractDriftTest(unittest.TestCase):
         value, is_error, _ = _call_tool("get_resource_metrics", [])
         self.assertTrue(is_error)
         self.assertEqual(value["error"], "resource_document_not_object")
+
+
+class ResourceDanglingAuditContractTest(unittest.TestCase):
+    """审计文档的两份行契约与 major 后缀 schema 名（rh9-audit 把 /2 升到 /3）。"""
+
+    def _drift(self, document):
+        value, is_error, _ = _call_tool("audit_resource_dangling", document)
+        self.assertTrue(is_error)
+        self.assertEqual(value["error"], "resource_schema_drift")
+        self.assertGreaterEqual(value["violation_count"], 1)
+        return value["violations"]
+
+    def test_clean_and_unhealthy_documents_are_both_accepted(self):
+        clean = _dangling(healthy=True, suspects=[], dangling_sites=[],
+                          reference_dangling=0, total_stale_resolve=0)
+        for document in (clean, _dangling()):
+            value, is_error, seen = _call_tool("audit_resource_dangling", document)
+            self.assertFalse(is_error)
+            self.assertEqual(value, document)
+            self.assertEqual(seen, [("audit_resource_dangling", None)])
+
+    def test_major_suffix_is_part_of_the_name_not_the_version(self):
+        self.assertEqual(rt.CONTRACTS["audit_resource_dangling"]["schema"],
+                         "ulre.resource.dangling/3")
+        self.assertIn("schema_name:'ulre.resource.dangling'",
+                      self._drift(_dangling(schema="ulre.resource.dangling")))
+        self.assertIn("schema_name:'ulre.resource.dangling/2'",
+                      self._drift(_dangling(schema="ulre.resource.dangling/2")))
+        self.assertIn("schema_version:3", self._drift(_dangling(schema_version=3)))
+
+    def test_three_field_lists_are_checked_and_row_lists_are_rejected(self):
+        for key, fields in (("fields", rt.DANGLING_TOP_FIELDS),
+                            ("site_fields", rt.DANGLING_SITE_FIELDS),
+                            ("suspect_fields", rt.DANGLING_SUSPECT_FIELDS)):
+            document = _dangling()
+            document[key] = list(reversed(fields))
+            self.assertIn("field_list_drift:%s" % key, self._drift(document))
+            document = _dangling()
+            del document[key]
+            self.assertIn("field_list_drift:%s" % key, self._drift(document))
+        self.assertIn("unexpected:row_fields", self._drift(_dangling(row_fields=[])))
+        self.assertIn("unexpected:kind_fields", self._drift(_dangling(kind_fields=[])))
+
+    def test_site_rows_are_checked(self):
+        self.assertIn("dangling_sites[0].handle:not_text",
+                      self._drift(_dangling(dangling_sites=[_site_row(handle=1)])))
+        self.assertIn("dangling_sites[0].world:not_count",
+                      self._drift(_dangling(dangling_sites=[_site_row(world="1")])))
+        self.assertIn("dangling_sites[0].holder:not_count",
+                      self._drift(_dangling(dangling_sites=[_site_row(holder=True)])))
+        self.assertIn("dangling_sites[0].status:not_text",
+                      self._drift(_dangling(dangling_sites=[_site_row(status=3)])))
+        self.assertIn("dangling_sites[0].kind:not_kind_name",
+                      self._drift(_dangling(dangling_sites=[_site_row(kind="3")])))
+        row = _site_row()
+        del row["site"]
+        row["extra"] = 0
+        violations = self._drift(_dangling(dangling_sites=[row]))
+        self.assertIn("dangling_sites[0].missing:site", violations)
+        self.assertIn("dangling_sites[0].unexpected:extra", violations)
+
+    def test_suspect_rows_are_checked(self):
+        self.assertIn("suspects[0].kind:not_kind_name",
+                      self._drift(_dangling(suspects=[_suspect_row(kind="")])) )
+        self.assertIn("suspects[0].live:not_count",
+                      self._drift(_dangling(suspects=[_suspect_row(live=-1)])))
+        self.assertIn("suspects[0].missing:deferred_released",
+                      self._drift(_dangling(suspects=[{"kind": "Buffer"}])))
+
+    def test_top_types_and_both_arrays_are_checked(self):
+        self.assertIn("top.reference_truncated:not_bool",
+                      self._drift(_dangling(reference_truncated=0)))
+        self.assertIn("top.scope:not_text", self._drift(_dangling(scope=1)))
+        self.assertIn("top.limitation:not_text", self._drift(_dangling(limitation=None)))
+        self.assertIn("top.reference_dangling:not_count",
+                      self._drift(_dangling(reference_dangling=-1)))
+        self.assertIn("suspects:not_array", self._drift(_dangling(suspects={})))
+        self.assertIn("dangling_sites:not_array", self._drift(_dangling(dangling_sites=1)))
+
+    def test_engine_failure_and_row_limit(self):
+        failure = {"valid": False, "error": "bridge_unavailable"}
+        value, is_error, _ = _call_tool("audit_resource_dangling", failure)
+        self.assertTrue(is_error)
+        self.assertEqual(value, failure)
+        original = rt.MAX_ROWS
+        rt.MAX_ROWS = 1
+        try:
+            violations = self._drift(_dangling(suspects=[_suspect_row(),
+                                                         _suspect_row(kind="Texture")]))
+        finally:
+            rt.MAX_ROWS = original
+        self.assertIn("suspects:too_many_rows:2", violations)
 
 
 class CanonicalTextTest(unittest.TestCase):

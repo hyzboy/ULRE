@@ -86,7 +86,29 @@ SOURCES_KIND_FIELDS = [
     "kind", "sources", "acquired", "released", "live", "over_release", "rejected",
 ]
 
+DANGLING_TOP_FIELDS = [
+    "valid", "healthy", "scope", "limitation",
+    "total_stale_resolve", "total_generation_wrap",
+    "suspects",
+    "reference_publishers", "reference_sites",
+    "reference_dangling", "reference_truncated",
+    "dangling_sites",
+]
+
+DANGLING_SITE_FIELDS = [
+    "handle", "world", "holder", "site", "status", "kind",
+]
+
+DANGLING_SUSPECT_FIELDS = [
+    "kind", "stale_resolve", "generation_wrap", "live",
+    "borrowed_slots", "pending_releases", "blocked_release", "deferred_released",
+]
+
 BASELINE_TOP_FIELDS = ["valid", "path", "bytes", "line_count", "canonical", "error"]
+
+# 自描述清单的槽位顺序即引擎发射顺序。契约未使用的槽位取 None：
+# 文档里出现该键就是漂移，而不是「可选字段」。
+FIELD_LIST_KEYS = ("fields", "row_fields", "kind_fields", "site_fields", "suspect_fields")
 
 # 契约表：arrays 把文档里的行数组键映射到校验它的那份字段清单。
 CONTRACTS = {
@@ -118,6 +140,17 @@ CONTRACTS = {
         "kind_fields": SOURCES_KIND_FIELDS,
         "arrays": {"rows": "row_fields", "kinds": "kind_fields"},
     },
+    # 审计文档有两份行契约（suspects / dangling_sites），且 schema 名带 major 后缀 /3；
+    # schema_version 仍是协议版本 1，与其余五条读侧工具同值。
+    "audit_resource_dangling": {
+        "schema": "ulre.resource.dangling/3",
+        "fields": DANGLING_TOP_FIELDS,
+        "row_fields": None,
+        "kind_fields": None,
+        "site_fields": DANGLING_SITE_FIELDS,
+        "suspect_fields": DANGLING_SUSPECT_FIELDS,
+        "arrays": {"suspects": "suspect_fields", "dangling_sites": "site_fields"},
+    },
     "save_resource_baseline": {
         "schema": "ulre.resource.baseline",
         "fields": BASELINE_TOP_FIELDS,
@@ -129,8 +162,9 @@ CONTRACTS = {
 
 RESOURCE_READ_TOOLS = tuple(CONTRACTS)
 
-_BOOL_FIELDS = frozenset(("valid", "healthy", "has_live_leak"))
-_TEXT_FIELDS = frozenset(("kind", "name", "canonical", "path", "error"))
+_BOOL_FIELDS = frozenset(("valid", "healthy", "has_live_leak", "reference_truncated"))
+_TEXT_FIELDS = frozenset(("kind", "name", "canonical", "path", "error",
+                          "scope", "limitation", "handle", "site", "status"))
 
 # ── 三段规范文本（逐字节冻结于 ResourceTelemetryBaseline.h）──────────────────
 
@@ -181,11 +215,10 @@ def _is_kind_name(value):
 
 
 def _schema_block_keys(contract):
-    keys = ["schema", "schema_version", "schema_hash", "fields"]
-    if contract["row_fields"] is not None:
-        keys.append("row_fields")
-    if contract["kind_fields"] is not None:
-        keys.append("kind_fields")
+    keys = ["schema", "schema_version", "schema_hash"]
+    for key in FIELD_LIST_KEYS:
+        if contract.get(key) is not None:
+            keys.append(key)
     return keys
 
 
@@ -247,8 +280,8 @@ def validate_document(tool_name, document):
             or not 0 <= schema_hash < UINT64_LIMIT:
         violations.append("schema_hash:%r" % (schema_hash,))
 
-    for key in ("fields", "row_fields", "kind_fields"):
-        expected = contract[key]
+    for key in FIELD_LIST_KEYS:
+        expected = contract.get(key)
         if expected is None:
             if key in document:
                 violations.append("unexpected:%s" % key)

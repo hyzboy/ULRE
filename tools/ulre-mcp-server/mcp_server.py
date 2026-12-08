@@ -127,6 +127,18 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "audit_resource_dangling",
+        "description": ("Audit dangling resource references (ulre.resource.dangling/3): tier-ordered "
+                        "ledger suspects (identity traces first, then lifecycle context) plus an "
+                        "entity-level scan of every recorded holder, reporting "
+                        "handle/world/holder/site/status/kind for each dangling site. healthy is "
+                        "false only for tier-1 identity traces, dangling sites, or a truncated "
+                        "reference snapshot; borrowed slots and deferred releases are normal "
+                        "intermediate states. Validates three frozen field lists "
+                        "(fields/site_fields/suspect_fields)."),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "save_resource_baseline",
         "description": ("Write the canonical resource telemetry baseline to the engine-fixed path "
                         ".ulre-captures/resource_baseline_<microseconds>.txt and return "
