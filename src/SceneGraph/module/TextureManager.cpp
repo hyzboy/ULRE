@@ -239,6 +239,18 @@ void TextureManager::Destory(Texture *tex)
     pending.texture=tex;
     pending.ready_epoch=ready_epoch;
     pending_texture_deletes_.Add(pending);
+
+    // rh7-production-retire-wiring：本体卸载的同时把**壳体**交进凭据退休请求簿。
+    // 此前壳体唯一出口是 ReleaseAll()（整体关闭语义），运行期表只增不减。
+    // 反查不到句柄（本体不由资产持有）/ 未挂簿 ⇒ 不做任何事，与接线前一致。
+    if(credential_retire_book)
+    {
+        const TextureHandle asset_handle=texture_asset_table.FindHandleByTexture(tex);
+
+        if(asset_handle.IsValid())
+            credential_retire_book->ParkTextureAsset(asset_handle);
+    }
+
     Release(tex);    ///<从文件名映射删除
 }
 

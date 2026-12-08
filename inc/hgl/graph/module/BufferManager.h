@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
+#include<hgl/graph/core/CredentialRetireBook.h>
 #include<hgl/vk/VertexBufferAllocator.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/VKDevice.h>
@@ -30,6 +31,10 @@ private:
     /// 为空 ⇒ 带凭据的退休与静默点释放一律失败（fail-closed，绝不裸 delete）。
     BufferRetireRing *buffer_retire_ring = nullptr;
 
+    /// 凭据退休请求簿。**非拥有**：归 `GraphicsContext` 的值成员。为空 ⇒ 无凭据的
+    /// `ReleaseXXX` 拒绝分支保持接线前行为（只拒绝，不留待办）。
+    CredentialRetireBook *credential_retire_book = nullptr;
+
     // TODO: Split into specialized sub-managers (UBO/SSBO/VBO/IBO) while keeping BufferManager as the single entry point.
 
 private:
@@ -50,6 +55,10 @@ public: //Release
     /// 由 `GraphicsContext` 挂接退休环（环归上下文所有，寿命短于句柄表）。
     void SetBufferRetireRing(BufferRetireRing *ring) { buffer_retire_ring = ring; }
     BufferRetireRing *GetBufferRetireRing() const { return buffer_retire_ring; }
+
+    /// 由 `GraphicsContext` 挂接凭据退休请求簿（簿归上下文所有）。
+    void SetCredentialRetireBook(CredentialRetireBook *book) { credential_retire_book = book; }
+    CredentialRetireBook *GetCredentialRetireBook() const { return credential_retire_book; }
 
     // ── VertexBufferAllocator（下层契约；见 inc/hgl/vk/VertexBufferAllocator.h）──
     // 方法名刻意与既有 CreateVAB/CreateIBO/Release 区分：本类同时继承 GraphModule

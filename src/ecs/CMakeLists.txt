@@ -798,6 +798,10 @@ add_ecs_test(TestSubmissionEvidenceChain tests/TestSubmissionEvidenceChain.cpp)
 # 录制期声明用途 → 提交 token 绑定 → 未提交撤销 / 未知隔离，外加 15 个退休入口的凭据形状。
 add_ecs_test(TestProductionTokenContract tests/TestProductionTokenContract.cpp)
 
+# rh7-production-retire-wiring：零生产调用者的带凭据退休入口接线验收。
+# 请求簿纯 CPU 行为 + 生产端 park / 帧边界派发 / 关闭收敛的源码契约。
+add_ecs_test(TestProductionRetireWiring tests/TestProductionRetireWiring.cpp)
+
 # S3-A 真机行为验收：同一凭据链在真实设备上的产生/判定/失败分支。
 # 无 GPU 环境时自行跳过（与 TestBufferSnapshotGPU 同口径）。
 add_ecs_test(TestSubmissionEvidenceGPU tests/TestSubmissionEvidenceGPU.cpp)
@@ -1430,6 +1434,14 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestProductionTokenContract
+        PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
+
+    add_test(
+        NAME TestProductionRetireWiring
+        COMMAND TestProductionRetireWiring
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestProductionRetireWiring
         PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
 
     # 真机用例：同一时间只允许一个进程持有窗口/设备，避免与其它 GPU 用例交错。

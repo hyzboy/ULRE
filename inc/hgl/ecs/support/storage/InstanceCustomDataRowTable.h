@@ -116,7 +116,13 @@ namespace hgl::ecs
             // RetireBounded 只在**受理**时清空租约；被拒则行仍活跃，此时必须显式归还，
             // 否则条目一删就再没人碰这一行（永久占用，比长期 pin 更难查）。
             if (!accepted)
-                lease->Release();
+            {
+                // 被拒后再按触碰记账试一次：未记账时整段退回 pin，与 Release() 等价，
+                // 有记账时交证据水位排期（rh7-production-retire-wiring）。两者都清租约，
+                // 所以归还能力不变；`accepted` 仍只反映有界退休，返回值语义不变。
+                if (!lease->RetireByEvidence())
+                    lease->Release();
+            }
 
             rows.DeleteByKey(id);
             return accepted && submit_serial > 0ull;
@@ -145,7 +151,10 @@ namespace hgl::ecs
                     accepted = entry.second.RetireBounded(epoch);
 
                 if (!accepted)
-                    entry.second.Release();
+                {
+                    if (!entry.second.RetireByEvidence())
+                        entry.second.Release();
+                }
             }
 
             rows.Clear();

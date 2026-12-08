@@ -608,6 +608,21 @@ bool ShaderProgramManager::DestroyComputePipeline(ComputePipeline *cp)
         return false;
     }
 
+    // rh7-production-retire-wiring：设备未证明静默时，ReleaseComputePipeline 会直接
+    // delete 一个 GPU 仍可能在用的 VkPipeline。改把句柄 park 进凭据退休请求簿，由
+    // GraphicsContext 在真实提交成功的帧边界带 token 调 RetireComputePipeline。
+    // 未挂簿 / 容量满 ⇒ park 失败，退回原路径（行为与接线前一致）。
+    if (credential_retire_book)
+    {
+        auto *device = GetDevice();
+
+        if (!device || !device->IsQuiesceProven())
+        {
+            if (credential_retire_book->ParkComputePipeline(handle))
+                return true;    // 身份与载荷都保留，等凭据退休受理
+        }
+    }
+
     return ReleaseComputePipeline(handle);
 }
 

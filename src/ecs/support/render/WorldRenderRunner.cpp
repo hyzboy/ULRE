@@ -2149,6 +2149,15 @@ namespace hgl::ecs
         if (auto *texture_manager = graphics->GetTextureManager())
             texture_manager->SetRetireClockQueue(queue);
 
+        // 凭据退休派发 + 资产侧泵（rh7-production-retire-wiring）。
+        // 凭据只取**真实提交成功瞬间保存**的 token：上一帧的 token 覆盖不了「本帧
+        // 已录制未提交」的命令，所以本函数只能在提交完成之后的帧边界调用。
+        // 放在注册表早退之前 —— 资产退休不依赖 geometry / row 注册表是否存在。
+        if (target && target->HasValidQueueSubmission())
+            graphics->DispatchCredentialRetires(target->GetLastQueueSubmission());
+
+        graphics->PumpAssetRetirement();
+
         if (!geometry_registry || !row_registry)
             return;
 

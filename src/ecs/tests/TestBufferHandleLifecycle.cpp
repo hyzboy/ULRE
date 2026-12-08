@@ -595,6 +595,21 @@ namespace
         return n;
     }
 
+    // 段落内计数；定位失败返回 -1（fail-closed，绝不把「找不到」当成 0 次）。
+    int CountInSegment(const AnsiString &src, const char *begin_needle,
+                       const char *end_needle, const char *needle)
+    {
+        const char *begin = strstr(src.c_str(), begin_needle);
+        if (!begin)
+            return -1;
+
+        const char *end = strstr(begin, end_needle);
+        if (!end)
+            return -1;
+
+        return CountOccurrences(AnsiString(begin, static_cast<int>(end - begin)), needle);
+    }
+
     // 编译期就钉住：掩码是常量表达式，且双向 transfer 齐全。
     static_assert((IndexBufferUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0,
                   "IBO 必须能作 copy 源");
@@ -1022,8 +1037,20 @@ namespace
                               "return released > 0 ? static_cast<uint32>(released) : 0;",
                               "MultiQueueCompletionOracle oracle;"),
               "BO-13 泵必须现场装配真实多队列预言机");
-        Check(CountOccurrences(ctx_src, "oracle.Add(upload->GetTransferQueue());") == 1
-                  && CountOccurrences(ctx_src, "oracle.Add(upload->GetGraphicsQueue());") == 1,
+        // rh7-production-retire-wiring：资产泵与 buffer 泵是两个独立现场装配点，
+        // 各自都必须纳入两条上传通道；按段落计数，避免「一个泵双源、另一个漏源」蒙混过关。
+        Check(CountInSegment(ctx_src, "uint32 GraphicsContext::PumpBufferRetirement()",
+                             "return released > 0 ? static_cast<uint32>(released) : 0;",
+                             "oracle.Add(upload->GetTransferQueue());") == 1
+                  && CountInSegment(ctx_src, "uint32 GraphicsContext::PumpBufferRetirement()",
+                                    "return released > 0 ? static_cast<uint32>(released) : 0;",
+                                    "oracle.Add(upload->GetGraphicsQueue());") == 1
+                  && CountInSegment(ctx_src, "uint32 GraphicsContext::PumpAssetRetirement()",
+                                    "return released > 0 ? static_cast<uint32>(released) : 0;",
+                                    "oracle.Add(upload->GetTransferQueue());") == 1
+                  && CountInSegment(ctx_src, "uint32 GraphicsContext::PumpAssetRetirement()",
+                                    "return released > 0 ? static_cast<uint32>(released) : 0;",
+                                    "oracle.Add(upload->GetGraphicsQueue());") == 1,
               "BO-13 两条上传通道都必须纳入判定（单源会把另一条判成 Unknown）");
         Check(OrderedBefore(ctx_src, "PumpBufferRetirement();", "SAFE_CLEAR(module_manager)"),
               "BO-13 关闭必须在清模块之前先泵退休环");

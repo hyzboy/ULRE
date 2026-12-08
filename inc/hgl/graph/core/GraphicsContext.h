@@ -32,6 +32,7 @@
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/vk/VertexBufferAllocator.h>
 #include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/graph/core/CredentialRetireBook.h>
 
 namespace hgl
 {
@@ -178,6 +179,11 @@ namespace hgl::graph
          */
         DeferredRetirementQueue buffer_retirement_;
         ResourceRetirementRing<BufferTag, BufferOwner> buffer_retire_ring_;
+
+        /// 凭据退休请求簿（rh7-production-retire-wiring）。只存句柄、不存 token，
+        /// 也不持任何载荷指针 ⇒ 与模块寿命无关，但必须在 `Close()` 里对账清空，
+        /// 否则残留请求会跨设备代际派发。
+        CredentialRetireBook credential_retire_book_;
 
         /// 场景资产只持有纯数据规格；实例实体及 GPU 资源仍由 LevelInstance/其它注册器管理。
         LevelAssetRegistry level_asset_registry_;
@@ -350,6 +356,29 @@ namespace hgl::graph
          * 未登记身份的凭据一律 Unknown（fail-closed 保留，不销毁）。
          */
         uint32 PumpBufferRetirement();
+
+        /// 凭据退休请求簿（本上下文拥有；各管理器只拿非拥有指针）。
+        CredentialRetireBook *GetCredentialRetireBook() { return &credential_retire_book_; }
+
+        /**
+         * 泵一次「资产侧」退休：纹理壳体 / ShaderProgram / compute 管线 / 图形管线。
+         *
+         * 与 `PumpBufferRetirement()` 同规格：完成预言机在调用栈上按上传队列包装器
+         * 身份现场装配，绝不长期持有裸 `DeviceQueue*`。这四条泵此前在生产代码里
+         * 没有任何驱动者（只有测试在调），入队的载荷因此永远等不到完成证明。
+         */
+        uint32 PumpAssetRetirement();
+
+        /**
+         * 派发凭据退休请求：把簿里 park 的句柄逐条交给带凭据的 `RetireXXX` 入口。
+         *
+         * `token` 必须是**真实提交成功瞬间保存**的凭据（`IRenderTarget::GetLastQueueSubmission()`），
+         * 调用点只能在提交完成之后的帧边界。无效凭据 ⇒ 一条都不派发（fail-closed）。
+         * 受理成功才移出簿；被拒（借用未归还 / 在途 / 身份已失效）保留到下一帧重试。
+         *
+         * @return 本次受理成功的条数
+         */
+        uint32 DispatchCredentialRetires(const GpuSubmissionToken &token);
 
         /// 全局地址表基址（push constant 的根入口 addr_global_addresses 取址来源；未初始化 = 0）
         /// 定义在 .cpp（此处只有 GlobalSSBOBufferRegistry 前置声明，不能取成员）

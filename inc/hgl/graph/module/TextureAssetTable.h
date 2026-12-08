@@ -116,6 +116,28 @@ namespace hgl::graph
         }
 
         /**
+         * 由 Texture **本体**反查拥有它的资产句柄（只读、有界遍历整表）。
+         * 本体为空 / 不在表中 ⇒ 无效句柄。
+         *
+         * 用途：生产侧唯一的纹理卸载入口是 `TextureManager::Destory(Texture*)`，它拿到
+         * 的是本体而不是句柄。没有这个反查，壳体表就只能靠 `ReleaseAll()` 整体关闭，
+         * 运行期「只增不减」。反查只读，不改任何状态。
+         */
+        TextureHandle FindHandleByTexture(const Texture *tex) const
+        {
+            if (!tex)
+                return TextureHandle();
+
+            const int count = assets.GetCount() < handles.GetCount() ? assets.GetCount() : handles.GetCount();
+
+            for (int i = 0; i < count; ++i)
+                if (assets[i] && assets[i]->GetTexture() == tex)
+                    return handles[i];
+
+            return TextureHandle();
+        }
+
+        /**
          * 释放全部句柄：先让全部身份失效，再逐个 `Release` + delete；**在途**
          * （`IsAsyncRequested()`）的壳体例外 —— 只保留不销毁，等它在途解除后的下一次
          * 调用回收，并记一条 warning。

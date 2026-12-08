@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/graph/module/GraphModule.h>
+#include<hgl/graph/core/CredentialRetireBook.h>
 #include<hgl/graph/module/ShaderProgramLinkCache.h>
 #include<hgl/graph/module/ShaderStageModuleCache.h>
 #include<hgl/vk/VKShaderProgram.h>
@@ -349,7 +350,16 @@ public: //Compute 身份与借用（rh4-compute-pipeline）
     uint32 PendingComputePipelineRetirementCount() const { return compute_pipeline_retire_ring_.PendingRetirementCount(); }
     DeferredRetirementQueue::Stats GetComputePipelineRetirementStats() const { return compute_pipeline_retirement_.GetStats(); }
 
+    /// 由 `GraphicsContext` 挂接凭据退休请求簿（非拥有，簿归上下文所有）。
+    /// 挂上之后 `DestroyComputePipeline` 在「设备未证明静默」时改走 park + 帧边界凭据退休，
+    /// 不再让 `ReleaseComputePipeline` 在 GPU 在飞时直接 delete 载荷。
+    void SetCredentialRetireBook(CredentialRetireBook *book) { credential_retire_book = book; }
+    CredentialRetireBook *GetCredentialRetireBook() const { return credential_retire_book; }
+
 private:
+
+    /// 凭据退休请求簿（非拥有）。为空 ⇒ 保持接线前行为。
+    CredentialRetireBook *credential_retire_book = nullptr;
 
     /// compute 管线身份表（拥有载荷）。构造时绑定独立注册域。
     ComputePipelineSlotMap compute_pipeline_slots;

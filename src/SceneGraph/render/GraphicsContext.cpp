@@ -108,6 +108,158 @@ namespace hgl::graph
         return released > 0 ? static_cast<uint32>(released) : 0;
     }
 
+    uint32 GraphicsContext::PumpAssetRetirement()
+    {
+        // 与 PumpBufferRetirement 同规格：预言机只在本次调用期间存在。两条派发队列归
+        // TextureManager 的上传队列所有，长期持有裸 DeviceQueue* 会在它先亡时变野指针。
+        MultiQueueCompletionOracle oracle;
+
+        if (tex_manager)
+        {
+            if (GpuUploadQueue *upload = tex_manager->GetUploadQueue())
+            {
+                oracle.Add(upload->GetTransferQueue());
+                oracle.Add(upload->GetGraphicsQueue());
+            }
+        }
+
+        int released = 0;
+
+        if (tex_manager)
+            released += tex_manager->PumpTextureRetirement(&oracle);
+
+        if (material_manager)
+        {
+            released += material_manager->PumpShaderProgramRetirement(&oracle);
+            released += material_manager->PumpComputePipelineRetirement(&oracle);
+        }
+
+        if (rp_manager)
+            released += rp_manager->PumpPipelineRetirements(&oracle);
+
+        return released > 0 ? static_cast<uint32>(released) : 0;
+    }
+
+    uint32 GraphicsContext::DispatchCredentialRetires(const GpuSubmissionToken &token)
+    {
+        // 无效凭据 ⇒ 一条都不派发，请求原样留到下一次真实提交之后（fail-closed）。
+        if (!token.IsValid())
+            return 0;
+
+        uint32 accepted = 0;
+
+        if (buffer_manager)
+        {
+            const ValueArray<BufferHandle> &ibo = credential_retire_book_.IBORequests();
+
+            for (int i = ibo.GetCount() - 1; i >= 0; --i)
+            {
+                const BufferRetireRing::RetireResult result =
+                    buffer_manager->RetireIBO(ibo[i], token, "credential-book-ibo");
+
+                // RejectedStale：身份已由别处失效，再留在簿里就是永久残留。
+                if (result == BufferRetireRing::RetireResult::RejectedStale)
+                {
+                    credential_retire_book_.RemoveIBOAt(i);
+                    continue;
+                }
+
+                if (result == BufferRetireRing::RetireResult::Retired ||
+                    result == BufferRetireRing::RetireResult::RetiredPendingUses)
+                {
+                    credential_retire_book_.RemoveIBOAt(i);
+                    ++accepted;
+                }
+            }
+
+            const ValueArray<BufferHandle> &vab = credential_retire_book_.VABRequests();
+
+            for (int i = vab.GetCount() - 1; i >= 0; --i)
+            {
+                const BufferRetireRing::RetireResult result =
+                    buffer_manager->RetireVAB(vab[i], token, "credential-book-vab");
+
+                if (result == BufferRetireRing::RetireResult::RejectedStale)
+                {
+                    credential_retire_book_.RemoveVABAt(i);
+                    continue;
+                }
+
+                if (result == BufferRetireRing::RetireResult::Retired ||
+                    result == BufferRetireRing::RetireResult::RetiredPendingUses)
+                {
+                    credential_retire_book_.RemoveVABAt(i);
+                    ++accepted;
+                }
+            }
+
+            const ValueArray<BufferHandle> &dev = credential_retire_book_.DeviceBufferRequests();
+
+            for (int i = dev.GetCount() - 1; i >= 0; --i)
+            {
+                const BufferRetireRing::RetireResult result =
+                    buffer_manager->RetireDeviceBuffer(dev[i], token, "credential-book-device-buffer");
+
+                if (result == BufferRetireRing::RetireResult::RejectedStale)
+                {
+                    credential_retire_book_.RemoveDeviceBufferAt(i);
+                    continue;
+                }
+
+                if (result == BufferRetireRing::RetireResult::Retired ||
+                    result == BufferRetireRing::RetireResult::RetiredPendingUses)
+                {
+                    credential_retire_book_.RemoveDeviceBufferAt(i);
+                    ++accepted;
+                }
+            }
+        }
+
+        // compute / texture 的受理入口只返回 bool（被拒与已失效不可区分），
+        // 因此先按句柄有效性摘掉必然无主的请求，其余被拒一律保留重试。
+        if (material_manager)
+        {
+            const ValueArray<PipelineHandle> &cp = credential_retire_book_.ComputePipelineRequests();
+
+            for (int i = cp.GetCount() - 1; i >= 0; --i)
+            {
+                if (!cp[i].IsValid())
+                {
+                    credential_retire_book_.RemoveComputePipelineAt(i);
+                    continue;
+                }
+
+                if (material_manager->RetireComputePipeline(cp[i], token, "credential-book-compute"))
+                {
+                    credential_retire_book_.RemoveComputePipelineAt(i);
+                    ++accepted;
+                }
+            }
+        }
+
+        if (tex_manager)
+        {
+            const ValueArray<TextureHandle> &tex = credential_retire_book_.TextureAssetRequests();
+
+            for (int i = tex.GetCount() - 1; i >= 0; --i)
+            {
+                if (!tex[i].IsValid())
+                {
+                    credential_retire_book_.RemoveTextureAssetAt(i);
+                    continue;
+                }
+
+                if (tex_manager->RetireTextureAsset(tex[i], token, "credential-book-texture"))
+                {
+                    credential_retire_book_.RemoveTextureAssetAt(i);
+                    ++accepted;
+                }
+            }
+        }
+
+        return accepted;
+    }
+
     TextureManager *GraphicsContext::GetTextureManager()
     {
         if (tex_manager)
@@ -275,6 +427,12 @@ namespace hgl::graph
             buffer_manager->SetBufferRetireRing(&buffer_retire_ring_);
             buffer_slots_ready_ = true;
         }
+
+        // 凭据退休请求簿挂接（rh7-production-retire-wiring）：生产者只登记句柄，
+        // 派发与泵都由本上下文在帧边界统一做。簿是值成员，模块只拿非拥有指针。
+        buffer_manager->SetCredentialRetireBook(&credential_retire_book_);
+        material_manager->SetCredentialRetireBook(&credential_retire_book_);
+        tex_manager->SetCredentialRetireBook(&credential_retire_book_);
 
         resource_domain_manager = module_manager->GetOrCreate<SSBOBufferRegistry>();
         if (!resource_domain_manager)
@@ -930,6 +1088,31 @@ namespace hgl::graph
                 GLogError(u8"GraphicsContext::Close：IBO 退休未收敛（待完成 %u，待借用 %u）",
                           retire_pending, retire_waiting);
             }
+        }
+
+        // ── 资产侧退休收敛（rh7-production-retire-wiring）──────────────────
+        // 同样必须在模块销毁之前：上传队列一亡，它名下的凭据身份就再也查不到。
+        {
+            constexpr int kAssetRetireClosePumpLimit = 1024;
+
+            for (int i = 0; i < kAssetRetireClosePumpLimit; ++i)
+            {
+                if (PumpAssetRetirement() == 0)
+                    break;
+            }
+
+            const int book_pending = credential_retire_book_.PendingCount();
+
+            if (book_pending != 0)
+            {
+                // 簿只是**请求**清单，不持载荷。此刻静默已证明，各模块自己的关闭
+                // 释放路径会按 quiesced 语义销毁这些身份；残留请求必须清空，否则
+                // 旧域的句柄会跨设备代际派发到新域上。
+                GLogError(u8"GraphicsContext::Close：凭据退休请求簿残留 %d 条（交由关闭释放路径处理）",
+                          book_pending);
+            }
+
+            credential_retire_book_.Clear();
         }
 
         // ── 阶段 DestroyDependents：GPU 依赖资源已退休，才可以销毁模块与池。

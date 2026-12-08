@@ -82,7 +82,14 @@ namespace hgl::graph::mtl
             return;
 
         if (!row_lease.RetireBounded(MaterialDataRowRetireEpoch(submit_serial)))
-            row_lease.Release();
+        {
+            // 有界退休被拒（无提交凭据 / 区间校验不过）⇒ 再按触碰记账试一次。
+            // 两个入口都会清空租约，所以这里不损失任何归还能力；未记账时
+            // RetireByEvidence 整段退回 pin，与原来的 Release() 完全等价，
+            // 有记账时则把整段交给证据水位而不是永久 pin（rh7-production-retire-wiring）。
+            if (!row_lease.RetireByEvidence())
+                row_lease.Release();
+        }
     }
 
     bool MaterialDataBlockAsset::RetireRows(const uint64_t submit_serial)

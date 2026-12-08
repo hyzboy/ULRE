@@ -155,6 +155,12 @@ BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(BufferHandle handle)
     {
         // 设备还在飞：此刻 delete 就是 GPU 使用中的资源被提前销毁。
         // 拒绝且一字未改 —— 调用方保留句柄，等静默点重试（或改走 RetireIBO）。
+        // rh7-production-retire-wiring：拒绝之后不再无人接管 —— park 进凭据退休请求簿，
+        // 由 GraphicsContext 在真实提交成功的帧边界带 token 调 RetireIBO。
+        // 未挂簿 / 容量满时 park 失败，行为与接线前完全一致（仍只拒绝）。
+        if (credential_retire_book)
+            credential_retire_book->ParkIBO(handle);
+
         GLogWarning("[BufferManager::ReleaseIBO] refused: device quiesce not proven; handle kept for retry.");
         return BufferSlotMap::ReleaseResult::Failed;
     }
@@ -233,6 +239,10 @@ BufferSlotMap::ReleaseResult BufferManager::ReleaseVAB(BufferHandle handle)
 
     if (!quiesce_proven)
     {
+        // 同 ReleaseIBO：拒绝分支内 park，返回值与日志不变。
+        if (credential_retire_book)
+            credential_retire_book->ParkVAB(handle);
+
         GLogWarning("[BufferManager::ReleaseVAB] refused: device quiesce not proven; handle kept for retry.");
         return BufferSlotMap::ReleaseResult::Failed;
     }
@@ -286,6 +296,10 @@ BufferSlotMap::ReleaseResult BufferManager::ReleaseDeviceBuffer(BufferHandle han
 
     if (!quiesce_proven)
     {
+        // 同 ReleaseIBO：拒绝分支内 park，返回值与日志不变。
+        if (credential_retire_book)
+            credential_retire_book->ParkDeviceBuffer(handle);
+
         GLogWarning("[BufferManager::ReleaseDeviceBuffer] refused: device quiesce not proven; handle kept for retry.");
         return BufferSlotMap::ReleaseResult::Failed;
     }

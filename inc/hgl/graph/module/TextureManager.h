@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
+#include<hgl/graph/core/CredentialRetireBook.h>
 #include<hgl/type/OrderedSet.h>
 #include<hgl/type/BidirectionalMap.h>
 #include<hgl/type/IDName.h>
@@ -47,6 +48,10 @@ private:
     /// 纹理句柄表（**资产查找与 RenderTarget 绑定**域；不含纹理创建/上传）。
     /// 按文件名 / 数组 URI / (target,attachment) 三种口径去重，明细见该类。
     TextureAssetTable texture_asset_table{this};
+
+    /// 凭据退休请求簿（**非拥有**，归 `GraphicsContext` 的值成员）。为空 ⇒ `Destory`
+    /// 只处理纹理本体，壳体仍等 `ReleaseAll()`（接线前行为）。
+    CredentialRetireBook *credential_retire_book=nullptr;
 
     struct PendingTextureDelete
     {
@@ -299,6 +304,16 @@ public: // TextureAsset
     int GetTextureAssetCount()const
     {
         return texture_asset_table.GetAssetCount();
+    }
+
+    /// 由 `GraphicsContext` 挂接凭据退休请求簿（非拥有，簿归上下文所有）。
+    void SetCredentialRetireBook(CredentialRetireBook *book){credential_retire_book=book;}
+    CredentialRetireBook *GetCredentialRetireBook()const{return credential_retire_book;}
+
+    /// 由 Texture 本体反查资产句柄（只读）；不在表中返回无效句柄。
+    TextureHandle FindTextureAssetHandleByTexture(const Texture *tex)const
+    {
+        return texture_asset_table.FindHandleByTexture(tex);
     }
 
     // ── 代际句柄（P2-1）────────────────────────────────────────────────────
