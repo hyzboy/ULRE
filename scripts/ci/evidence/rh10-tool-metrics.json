@@ -1,0 +1,133 @@
+{
+  "task": "rh10-tool-metrics",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "0e765a974822c4b418ea77e6fd1ca91059f70945",
+  "prerequisites": [
+    {
+      "id": "rh0-tool-source",
+      "status": "done",
+      "commit": "056717ab7bf0cbdfdd29e70c7d58affdc6e8eaf0",
+      "evidence": "scripts/ci/evidence/rh0-tool-source.json"
+    },
+    {
+      "id": "rh9-metrics",
+      "status": "done",
+      "commit": "b6a563b35551066cf045333350c05874f16cebee",
+      "evidence": "scripts/ci/evidence/rh9-metrics.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "五个引擎读侧指标工具接入 MCP",
+      "status": "met",
+      "evidence": "tools/ulre-mcp-server/mcp_server.py 的 TOOLS 新增 get_resource_metrics / get_resource_profile / get_resource_snapshot / get_resource_sources / save_resource_baseline 五项无参声明，分派链在 cull 透传组之前新增 resource_telemetry.RESOURCE_READ_TOOLS 分支；test_resource_telemetry.py 的 ResourceTelemetryRegistrationTest 三项断言工具名在 TOOLS 内、inputSchema 为空对象、调用只传方法名且 params 为 None"
+    },
+    {
+      "item": "读侧契约校验覆盖 schema 与字段清单",
+      "status": "met",
+      "evidence": "resource_telemetry.py 的 CONTRACTS 逐字镜像 src/Vulkan/ResourceTelemetryJson.cpp:21-118 的清单（metrics 12 顶层 22 行、profile 7 顶层 8 行、snapshot 13 顶层 22 行、sources 10 顶层 8 行 7 kind、baseline 6 顶层）；validate_document 校验 schema 名、版本、hash 为 int 非 bool 且落在 0 到 2 的 64 次方之间、三张清单顺序敏感相等、顶层与逐行键集；ResourceContractDriftTest 的 18 项逐条触发 field_list_drift、unexpected、missing、not_count、not_bool、not_text、kind:not_kind_name、not_array、too_many_rows"
+    },
+    {
+      "item": "valid=false 原样透传不补零",
+      "status": "met",
+      "evidence": "validate_document 在 valid is not True 时直接 return document；test_engine_failure_is_passed_through_unchanged 用 valid=false 且 error=bridge_unavailable 的文档断言原样返回、isError 为真、不出现 total_live，避免把引擎的失败响应当成契约缺陷"
+    },
+    {
+      "item": "工具拒绝多余参数且不调引擎",
+      "status": "met",
+      "evidence": "read_resource 在 arguments 为真值时返回 unexpected_arguments 且不调用 call_engine；test_read_tools_reject_arguments_without_calling_engine 断言 fake_call 记录为空数组"
+    },
+    {
+      "item": "规范文本解析与 C++ 语义逐字一致",
+      "status": "met",
+      "evidence": "split_lines / parse_canonical 镜像 inc/hgl/core/ResourceTelemetryBaseline.h:449 的 SplitResourceBaselineLines 与 :470 的 CompareResourceTelemetryBaseline：行号 1 起、段名取期望侧、尾部空行保留、行数不等时缺失侧为空串；CanonicalTextTest 六项覆盖九行布局、段序、重复段、缺段、空行、坏 totals、坏 row、键序错乱"
+    },
+    {
+      "item": "基线回归比对把回归当发现而非错误",
+      "status": "met",
+      "evidence": "compare_resource_baseline 在 same=false 时仍 valid=true（照 buffer_snapshot.py 惯例，isError=False）；test_compare_files_reports_regression_as_a_finding 断言 changed_fields 指出第 6 行的 live 差异且 isError 为 False"
+    },
+    {
+      "item": "基线文件路径与体积守卫",
+      "status": "met",
+      "evidence": "load_baseline 对非字符串或空路径返回 invalid_baseline_path、getsize 失败返回 baseline_read_failed、超过 MAX_BASELINE_BYTES（4 MiB）返回 baseline_too_large 并附 path/bytes/limit；BaselineCompareTest 三条分别覆盖"
+    },
+    {
+      "item": "离线验证入口固化为门禁可接受的载体",
+      "status": "met",
+      "evidence": "scripts/ci/run-tool-tests.ps1 共 146 行，把 doc/resource-handle-tool-source.md 第 3 节两条入口包成 pwsh -File 通道，产出 ulre.tool-tests/1；check-resource-task-evidence.ps1:199-215 的 pwsh 分支只要求 -File 与脚本存在，裸 python 命令无法入库"
+    },
+    {
+      "item": "载体失败路径可判定",
+      "status": "met",
+      "evidence": "以 -Pattern test_no_such_module.py 运行载体得退出码 1，unittest 项 exit=5 tests=0 passed=False，summary.failure_count=1 且 failures 列出 unittest；证明载体不是恒真橡皮章（会话文件 tt-neg.json）"
+    },
+    {
+      "item": "工具侧测试全量通过",
+      "status": "met",
+      "evidence": "python -B -m unittest discover 得 Ran 259 tests、OK (skipped=11)、退出码 0（既有基线 223 加新增 36）；-ResourceOnly 分支得 Ran 36 tests、skipped=0；selftest.py 7 项 PASS、退出码 0"
+    },
+    {
+      "item": "引擎侧契约未被工具改动破坏",
+      "status": "met",
+      "evidence": "本节点只改工具与 CI 脚本，未触引擎源；为证明对端仍可构建，cmake --build build-bridge --config Debug --target TestResourceTelemetryJson 退出码 0，ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ 退出码 0"
+    },
+    {
+      "item": "审计工具明确不在本节点范围",
+      "status": "met",
+      "evidence": "audit_resource_dangling 未注册；doc/resource-handle-r4-correction.md:7395 划定的工具侧分工把它留给 rh10-tool-audit，本证据 notes 与 correction 103.6 均记录该边界"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tm-ctest-json.log"
+    },
+    {
+      "name": "ToolTestsResourceTelemetry",
+      "command": "pwsh -NoProfile -File scripts\\ci\\run-tool-tests.ps1 -ResourceOnly -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-rh10-only.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-rh10-only",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.3,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-rh10-only.txt"
+    },
+    {
+      "name": "ToolTestsAll",
+      "command": "pwsh -NoProfile -File scripts\\ci\\run-tool-tests.ps1 -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-rh10.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-rh10",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 6.7,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-rh10.txt"
+    }
+  ],
+  "sources": [
+    "tools/ulre-mcp-server/resource_telemetry.py",
+    "tools/ulre-mcp-server/mcp_server.py",
+    "tools/ulre-mcp-server/test_resource_telemetry.py",
+    "scripts/ci/run-tool-tests.ps1"
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestResourceTelemetryJson -- /nologo /v:m /m:1 /p:BuildInParallel=false",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T05:34:53",
+    "seconds": 1.0,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tm-build.log"
+  },
+  "notes": [
+    "工具侧刻意不硬编码 schema_hash 的具体值、不做跨字段算术不变量、不硬编码 kind 名表：这三类都会把引擎的正常演进误判成工具缺陷，契约漂移只针对结构、顺序与类型。",
+    "kind 字段要求非空且非纯数字字符串，因为引擎以 %d 打印 kind 枚举值，工具侧若把数字当名字就会掩盖枚举漂移；int 型 kind 报 not_text 而不是 not_kind_name，判定顺序是先类型后取值。",
+    "compare_baseline 的段名只从期望侧更新，且在比较之前更新，故段名行本身出错时报告的是期望侧的新段名；这一点由 test_section_header_difference_reports_expected_side_section 固定。",
+    "parse_canonical 中段名后紧跟空行会因 totals 尚未读到而报 canonical_bad_totals，totals 已读到后的空行才报 canonical_blank_line；两种情形各有断言。",
+    "selftest.py 不枚举 TOOLS，故新增六个工具不需要改它；test_debug_coverage.py 默认 skip，也不在本节点改动范围。",
+    "Windows 下磁盘目录名为 Tools 而索引路径为小写 tools，git add 小写路径会静默不生效；改用 git hash-object -w 加 git update-index --add --cacheinfo 100644 逐文件写入小写路径，提交后 git status 不再列出重复的大写未跟踪项。",
+    "门禁要求 build.verified_at 不早于任一 source 的最后提交时间，故先落实现提交 0e765a974，再重跑载体与构建；入库数据取自重跑那一轮，提交前的 tt-pre.json 只作预热。",
+    "本节点只覆盖离线读侧与文本比对；真实引擎进程与 GPU 上的端到端验收归 rh10-tool-e2e，悬垂审计工具归 rh10-tool-audit。"
+  ]
+}

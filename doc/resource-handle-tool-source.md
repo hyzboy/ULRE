@@ -28,6 +28,12 @@
 - 单元测试：`python -B -m unittest discover -s tools/ulre-mcp-server -p "test_*.py"`
 - 服务器自检：`python -B tools/ulre-mcp-server/selftest.py`
 
+自 `rh10-tool-metrics` 起，这两条入口另有 pwsh 载体
+`scripts/ci/run-tool-tests.ps1`（产出 `ulre.tool-tests/1`），用于把结果作为门禁可接受的
+测试证据入库；`-ResourceOnly` 只跑资源遥测模块。裸 `python` 命令不被
+`check-resource-task-evidence.ps1` 的 `Assert-TestCommand` 接受，详见
+`doc/resource-handle-r4-correction.md` §103.6。
+
 ## 4. 本轮实测
 
 环境：Windows，Python 3.14.7；日志与会话文件 `tool-source-verify.log` 对应。
@@ -39,12 +45,31 @@
 
 11 项 skip 均为既有环境相关跳过（无 GPU / 无引擎进程时该用例不成立），不是本轮引入。
 
+### 4.1 rh10-tool-metrics 交付后的基线
+
+上表是 `rh0-tool-source` 当时的历史记录，保留不改写。`rh10-tool-metrics`
+（实现提交 `0e765a974822c4b418ea77e6fd1ca91059f70945`）新增
+`resource_telemetry.py`、`test_resource_telemetry.py` 与 `run-tool-tests.ps1` 后，
+以载体重跑的结果是：
+
+| 入口 | 命令 | 结果 |
+|---|---|---|
+| 全量 | `pwsh -NoProfile -File scripts/ci/run-tool-tests.ps1 -Out <abs>/tt.json -LogDir <abs>/tt` | `Ran 259 tests`，`OK (skipped=11)`，selftest 7 项 `[PASS]`，退出码 0 |
+| 聚焦 | 同上追加 `-ResourceOnly` | `Ran 36 tests`，`skipped=0`，selftest 7 项 `[PASS]`，退出码 0 |
+| 失败路径 | 同上追加 `-Pattern test_no_such_module.py` | 退出码 1，`unittest` 项 `exit=5 tests=0 passed=False`，`failure_count=1` |
+
+259 = 既有 223 加新增 36；11 项 skip 与上表同源，未新增跳过。
+新增 36 项分四类：注册与转发 3、契约漂移 18、规范文本 6、基线比对 9。
+失败路径一行用于证明载体能真实报错，不是恒真通过。
+
 ## 5. 未覆盖范围
 
 本任务只解除「源码归属未知」这一外部阻塞，**不**代表工具链功能验收完成：
 
-- `rh10-tool-metrics`、`rh10-tool-audit`、`rh10-tool-contract`、`rh10-tool-e2e`
-  仍须在真实引擎进程与 GPU 上完成指标、审计、契约与端到端验收。
+- `rh10-tool-metrics` 的**离线**读侧指标与基线回归已交付（见 4.1 与
+  `doc/resource-handle-r4-correction.md` §103）；真实引擎进程与 GPU 上的端到端验收
+  仍归 `rh10-tool-e2e`。
+- `rh10-tool-audit`、`rh10-tool-contract`、`rh10-tool-e2e` 仍须完成审计、契约与端到端验收。
 - 引擎侧管道对端 `src/Vulkan/DebugBridgeServer.cpp` 的协议一致性属 R10 范围。
 - `rh11-push-remotes` 仍依赖全部节点完成，不因本任务解除而可执行。
 

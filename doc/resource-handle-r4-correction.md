@@ -7949,3 +7949,167 @@ cmake -S . -B build-profile -G "Visual Studio 18 2026" -A x64 \
 `fbfe0ee31c5db2b17c31d41af4cdad579b957f64`，再以**完全相同的命令**重跑两个矩阵覆盖同名 JSON。
 入库证据取自重跑那一轮，时间戳晚于实现提交；首轮只作为产物预热，不引用其时间戳。
 这与 §101.8「预构建后重跑」的处理同构。
+
+## §103 rh10-tool-metrics：工具读侧指标与离线基线回归
+
+`:5551` 给本节点的验收口径是「工具读侧指标与回归」，`:7395` 把工具侧分工划为
+指标（本节点）、悬垂审计（`rh10-tool-audit`）、契约（`rh10-tool-contract`）、
+端到端（`rh10-tool-e2e`）。本节记录工具侧实现、契约镜像的取舍、与 C++ 文本语义的逐字对齐，
+以及把既有离线验证入口固化成门禁可接受载体的过程。
+
+### 103.1 接入面：五读一比对
+
+`tools/ulre-mcp-server/mcp_server.py` 新增六个工具：
+
+| 工具 | 参数 | 对端 |
+| --- | --- | --- |
+| `get_resource_metrics` | 无 | 引擎 `get_resource_metrics` |
+| `get_resource_profile` | 无 | 引擎 `get_resource_profile` |
+| `get_resource_snapshot` | 无 | 引擎 `get_resource_snapshot` |
+| `get_resource_sources` | 无 | 引擎 `get_resource_sources` |
+| `save_resource_baseline` | 无 | 引擎 `save_resource_baseline` |
+| `compare_resource_baseline` | `expected_path` / `actual_path` | 纯本地文本比对，不经引擎 |
+
+前五个在 `TOOLS` 里声明为空 `properties`，分派链插在 cull 透传组之前
+（`mcp_server.py:2255`），统一走 `resource_telemetry.read_resource`。
+`audit_resource_dangling` **不在本节点注册**，留给 `rh10-tool-audit`。
+
+### 103.2 契约镜像：只校验结构，不校验数值
+
+`resource_telemetry.py` 的 `CONTRACTS` 逐字镜像 `src/Vulkan/ResourceTelemetryJson.cpp:21-118`
+的字段清单：metrics 12 顶层 / 22 行，profile 7 顶层 / 8 行（数组键是 `kinds`），
+snapshot 13 顶层 / 22 行（顶层多一个 `canonical`），sources 10 顶层 / 8 行 / 7 kind，
+baseline 6 顶层且无行清单。校验内容是：
+
+1. `schema` 名与 `schema_version` 逐字相等，`schema_hash` 必须是 int 而非 bool，
+   且落在 0 到 2 的 64 次方之间；
+2. 三张字段清单**顺序敏感**地逐字相等，清单为 None 的键若出现即 `unexpected`；
+3. 顶层与逐行的键集缺项 / 多项（sorted 后报告）；
+4. 值类型：bool 域、文本域、计数域分别判定。
+
+刻意**不做**的三件事：不硬编码 `schema_hash` 的具体值、不做跨字段算术不变量
+（例如 `total_live` 是否等于逐行 `live` 之和）、不硬编码 kind 名表。
+这三类都会把引擎的正常演进误判成工具缺陷；契约漂移只针对结构、顺序与类型。
+
+类型判定顺序是先类型后取值：`kind` 先要求 `str`（否则 `not_text`），
+再要求非空且非纯数字（否则 `kind:not_kind_name`）。引擎以 `%d` 打印 kind 枚举值，
+工具侧若把数字当名字就会掩盖枚举漂移。
+
+### 103.3 失败透传与参数拒绝
+
+`validate_document` 在 `valid is not True` 时**原样返回**引擎文档，不补零、不追加字段。
+引擎的 `{"valid": false, "error": "bridge_unavailable"}` 是失败响应而不是契约缺陷，
+工具若把它判成 drift 就会掩盖真实故障。`test_engine_failure_is_passed_through_unchanged`
+断言原样返回、`isError` 为真、且不出现 `total_live`。
+
+`read_resource` 在 `arguments` 为真值时返回 `unexpected_arguments`，**且不调用引擎**。
+`test_read_tools_reject_arguments_without_calling_engine` 断言转发记录为空数组，
+证明拒绝发生在调用之前而不是之后。
+
+### 103.4 规范文本：与 C++ 逐字对齐
+
+`inc/hgl/core/ResourceTelemetryBaseline.h` 的三段文本共九行，行号布局是：
+
+| 行 | 内容 |
+| --- | --- |
+| 1 | `[snapshot]` |
+| 2 | snapshot totals |
+| 3 | snapshot row |
+| 4 | `[profile]` |
+| 5 | profile totals |
+| 6 | profile row |
+| 7 | `[sources]` |
+| 8 | sources totals |
+| 9 | sources row |
+
+`split_lines` / `parse_canonical` / `compare_baseline` 镜像
+`SplitResourceBaselineLines`（`:449`）与 `CompareResourceTelemetryBaseline`（`:470`）：
+
+- 行号 **1 起**；行数不等时指向 `common + 1`，缺失侧取空串；
+- 段名**只从期望侧更新，且在比较之前更新**，故段名行本身出错时报告的是期望侧的新段名
+  （`test_section_header_difference_reports_expected_side_section`）；
+- 尾部空行保留：`"a\n\n"` 切成 `["a", ""]`，`""` 切成 `[]`，`"\n"` 切成 `[""]`；
+- 段名后紧跟空行会因 totals 尚未读到而报 `canonical_bad_totals`，
+  totals 已读到后的空行才报 `canonical_blank_line`；
+- 字段解析用 `split(" ")` 加 `partition("=")`，要求分隔符存在、键非空不重复、值 `isdigit()`，
+  并以 `tuple(values) != keys` 校验键序。
+
+### 103.5 回归是发现，不是错误
+
+`compare_resource_baseline` 在 `same=false` 时仍返回 `valid=true`、`isError=False`，
+照 `buffer_snapshot.py` 的既有惯例：回归是要被看见的发现，不是工具调用失败。
+`test_compare_files_reports_regression_as_a_finding` 断言 `changed_fields` 指出第 6 行的
+`live` 差异。基线文件读取有三道守卫：非字符串或空路径 `invalid_baseline_path`、
+`getsize` 失败 `baseline_read_failed`、超过 4 MiB `baseline_too_large`（附 path / bytes / limit），
+超限是拒绝而不是截断。
+
+### 103.6 离线验证入口固化为 pwsh 载体
+
+`doc/resource-handle-tool-source.md` 第 3 节早已给出两条离线入口，但裸 `python` 命令
+无法作为门禁证据：`Assert-TestCommand`（`check-resource-task-evidence.ps1:157-235`）
+只接受 ctest、cmake、pwsh 或两目录下的 exe。本节点新增
+`scripts/ci/run-tool-tests.ps1`（146 行），把两条入口包成 pwsh `-File` 通道，
+产出 `ulre.tool-tests/1`：
+
+- `unittest`：`python -B -m unittest discover -s tools/ulre-mcp-server -p test_*.py`，
+  解析 `Ran N tests`、`OK (skipped=N)`、`FAILED`；`passed` 要求退出码 0、有 OK 行、
+  无 FAILED 且用例数大于 0；
+- `selftest`：`python -B tools/ulre-mcp-server/selftest.py`，数 `[PASS]` / `[FAIL` 与末行标记；
+- `-ResourceOnly` 把 pattern 收窄到 `test_resource_telemetry.py`；
+- 退出码 0 全通过 / 1 有失败 / 2 参数阻断；所有命令串不含管道。
+
+失败路径已实证：以 `-Pattern test_no_such_module.py` 运行得退出码 **1**，
+`unittest` 项 `exit=5 tests=0 passed=False`，`summary.failure_count=1` 且 `failures` 列出该项。
+载体不是恒真橡皮章。
+
+### 103.7 Windows 大小写导致 git add 静默失效
+
+磁盘上根目录实名是 `Tools`（大写），而索引与远端跟踪路径是小写 `tools/`，
+`core.ignorecase=true`。此时 `git add tools/ulre-mcp-server/<新文件>` **静默成功但不入索引**，
+`git status` 仍列出 `?? Tools/...`。`git check-ignore -v` 退出码 1，证明不是忽略规则。
+
+解法是 plumbing 逐文件写入小写路径，零文件系统改动：
+
+```
+git hash-object -w tools/ulre-mcp-server/resource_telemetry.py
+git update-index --add --cacheinfo 100644 <blob-sha> tools/ulre-mcp-server/resource_telemetry.py
+```
+
+`--cacheinfo` 必须用**三参数形式**；写成 `100644,$sha,$path` 会被 PowerShell 当数组拆开而报
+`option 'cacheinfo' expects <mode>,<sha1>,<path>`。写入后 `git diff --cached --name-only`
+显示小写路径，`git status` 的大写未跟踪项自动消失（git 对已跟踪文件做大小写不敏感匹配）。
+刻意**不做目录改名**：根 `Tools` 下还有被忽略的本地内容，改名会波及无关工作区。
+
+### 103.8 实测结果
+
+环境 Windows，Python 3.14.7。
+
+| 入口 | 结果 |
+| --- | --- |
+| 全量 unittest | `Ran 259 tests`，`OK (skipped=11)`，退出码 0，6.6 秒 |
+| `-ResourceOnly` | `Ran 36 tests`，`skipped=0`，退出码 0，0.2 秒 |
+| `selftest.py` | 7 项 `[PASS]`，退出码 0 |
+| `cmake --build build-bridge --config Debug --target TestResourceTelemetryJson` | 退出码 0，1.0 秒 |
+| `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$` | 退出码 0 |
+
+新增 36 项分四个测试类：`ResourceTelemetryRegistrationTest` 3、
+`ResourceContractDriftTest` 18、`CanonicalTextTest` 6、`BaselineCompareTest` 9。
+既有基线 223 加 36 得 259；11 项 skip 仍是既有环境相关跳过，不是本轮引入。
+`selftest.py` 不枚举 `TOOLS`，故新增工具不需要改它；`test_debug_coverage.py` 默认 skip，
+亦不在本节点改动范围。
+
+本节点只改工具与 CI 脚本，未触引擎源；上表后两行用于证明对端契约仍可构建并通过。
+
+### 103.9 取证时序
+
+与 §102.9 同构：先落实现提交
+`0e765a974822c4b418ea77e6fd1ca91059f70945`（4 文件 / 1273 行），
+再以完全相同的命令重跑载体与构建，入库数据取自重跑那一轮。
+提交前的预热产物不引用其时间戳。
+
+### 103.10 遗留边界
+
+- 本节点只覆盖**离线**读侧与文本比对。真实引擎进程与 GPU 上的端到端验收归 `rh10-tool-e2e`。
+- `audit_resource_dangling` 归 `rh10-tool-audit`；工具与引擎的协议一致性文档归 `rh10-tool-contract`。
+- 工具侧不复制引擎的 healthy 判据（metrics 看 stale / breach / publish_rejected，
+  sources 看 has_live_leak / over_release），只透传引擎给出的 `healthy`。

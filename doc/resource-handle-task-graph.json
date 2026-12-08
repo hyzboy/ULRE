@@ -1135,7 +1135,8 @@
       "prerequisites": [
         "rh0-tool-source",
         "rh9-metrics"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh10-tool-audit",
