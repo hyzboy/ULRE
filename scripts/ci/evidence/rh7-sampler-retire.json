@@ -101,6 +101,14 @@
       "skipped": false,
       "device": "AMD Radeon RX 6700 XT",
       "notes": "Debug 真机：上下文创建/关闭序列（含新增 ClearSamplerHandles 调用点）"
+    },
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）：公共头 inc/hgl/vk/VKBindlessTextureManager.h 改动后的双配置编译验证，SM-8 五条断言同样通过"
     }
   ],
   "build": {
