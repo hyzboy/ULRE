@@ -963,7 +963,7 @@
     {
       "id": "rh7-production-token-contract",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh6-swapchain-use-set",
         "rh7-buffer-retire",

@@ -1,0 +1,385 @@
+{
+  "task": "rh7-production-token-contract",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "635e2f051d560adb4a4dcd74df09d833c5e8995c",
+  "prerequisites": [
+    {
+      "id": "rh6-swapchain-use-set",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-swapchain-use-set.json",
+      "commit": "e0226908daa8a08ed4a730ff51b5746666ab8551"
+    },
+    {
+      "id": "rh7-buffer-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-buffer-retire.json",
+      "commit": "3ce31721e0ed2a61e94d37c29a2ce8de9031c771"
+    },
+    {
+      "id": "rh7-compute-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-compute-retire.json",
+      "commit": "303edab727007f9263003ff1b40a379164e32391"
+    },
+    {
+      "id": "rh7-custom-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-custom-retire.json",
+      "commit": "37c87c39b3afcf813857ad0f5c7daeff926f7b7e"
+    },
+    {
+      "id": "rh7-font-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-font-retire.json",
+      "commit": "6f7feb57f177faa4cc73c1e272462f800d486c9a"
+    },
+    {
+      "id": "rh7-geometry-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-geometry-retire.json",
+      "commit": "3f3c404383e938d213b5724916838b1ee20b4f4e"
+    },
+    {
+      "id": "rh7-graphics-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-graphics-retire.json",
+      "commit": "22b5bc8e394194cb08ea5d7ea0af5de8c2a4735a"
+    },
+    {
+      "id": "rh7-material-data-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-material-data-retire.json",
+      "commit": "a787d71f17ab8d60b72ee61dd532f500531b681f"
+    },
+    {
+      "id": "rh7-material-runtime-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-material-runtime-retire.json",
+      "commit": "999c2e1601aa3dc588125052a761260b0a8cf1c1"
+    },
+    {
+      "id": "rh7-pass-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-pass-retire.json",
+      "commit": "a926023a837a2a15cdcdbf23b26436f2adbb5f57"
+    },
+    {
+      "id": "rh7-program-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-program-retire.json",
+      "commit": "78c8d1d772f49b0c98088f87ece5bb73c6504c23"
+    },
+    {
+      "id": "rh7-sampler-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-sampler-retire.json",
+      "commit": "e535b68403077404fa25d56db6ba29edd80a5b6c"
+    },
+    {
+      "id": "rh7-target-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-target-retire.json",
+      "commit": "03a559128915d472be88b67a65bf8cf4ca846100"
+    },
+    {
+      "id": "rh7-template-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-template-retire.json",
+      "commit": "db7297cd68e0fd4373f2725b744bf2fa2edc7ffc"
+    },
+    {
+      "id": "rh7-texture-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-texture-retire.json",
+      "commit": "6febf810b5c984d6935f9d46f56c348fceddb4c4"
+    },
+    {
+      "id": "rh7-texture-row-retire",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-texture-row-retire.json",
+      "commit": "5ed313e98a54cbe30c93b84f5bb1765788324b29"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "录制期用途声明只在 Recording 态受理，且预检与帧事务租约先于任何本地登记：BeginRecording/EndRecording/AddUseWithDeps/ExecuteSecondary 四道状态门、依赖环与容量硬阻塞、租约失败归还、登记后重算闭包，命令缓冲侧 RecordDispatchUse 的状态门在转发之前",
+      "evidence": "src/Vulkan/VKResourceUseSet.cpp BeginRecording(:541) 只接受 Open、EndRecording(:559) 只接受 Recording 且先取事务 Recorded 表态、AddUseWithDeps(:589) 的 not-recording/closing-no-new-use/zero-resource-owner/use-capacity-exhausted/dependency-cycle-or-conflict 拒绝链与 PrecheckUseLocked 先于登记、tx->AcquireResource 先于 uses[idx].tx_lease 赋值、末尾 RecomputeClosureLocked()；ExecuteSecondary(:675) 同样只接受 Recording 并按地址定序加锁。inc/hgl/vk/VKCommandBuffer.h RecordDispatchUse 内联状态门先于 use_set 转发。断言 PT-1a 至 PT-1z 共 26 条，TestProductionTokenContract::TestRecordingGate 通过",
+      "status": "met"
+    },
+    {
+      "item": "提交是全有全无的：驱动调用前预留共享证据组，只有 SubmitResult 为 Submitted 才把本次 token 绑给事务与集合；预留 epoch 与契约校验先于写入凭据，任一参与方预留失败即整组回滚",
+      "evidence": "src/Vulkan/VKQueue.cpp wrapper SubmitDetailed(:668) 在驱动前 group.Prepare(active_sets,active_count)，失败即 return SubmitResult::NotSubmitted；三态分派 IsSubmitted 走 group.Commit(result.token)。src/Vulkan/VKResourceUseSet.cpp PrepareSubmitShared(:916) 的 closing-no-resubmit/one-time-submit/reservation-pending/submit-capacity-exhausted 与 ++reservation_epoch(:966)；CommitSubmitShared(:979) 的 contract_ok 校验(:983) 先于 submits[idx].token 写入(:1002)，违反即 FreezeLocked 加 tx->MarkSubmitUnknown；UseSetSubmitGroup::Prepare(:1511) 任一失败走 RollbackLocked(:1496) 撤销集合与事务预留，Commit(:1589) 事务 CommitSubmitted 先于集合 CommitSubmitShared。断言 PT-2a 至 PT-2z 与 PT-2AA 至 PT-2AG 共 33 条，TestSubmitAllOrNothing 通过",
+      "status": "met"
+    },
+    {
+      "item": "确定性未提交只撤销预留而不释放用途；丢弃与重置走同一套所有者校验协议，且仍有在飞提交时禁止重置",
+      "evidence": "src/Vulkan/VKQueue.cpp wrapper 的 IsDeterministicNotSubmitted 分支走 group.Cancel；src/Vulkan/VKResourceUseSet.cpp CancelSubmitShared(:1036) 校验 stale-reservation 并清 pending_reservation 而不调 ReleaseAllUsesLocked；RequestDiscard(:1150) 以 HasAnySubmitRecordLocked 拒绝 already-submitted；ConfirmDiscard(:1182) 校验 not-command-owner 后才 ReleaseAllUsesLocked 并置 DiscardConfirmed；ConfirmReset(:1210) 以 LiveSubmitCountLocked()>0u(:1227) 拒绝 in-flight-submission，未提交事务复用 tx->RequestDiscard(:1233)；UseSetSubmitGroup::Cancel(:1619) 撤销集合与事务预留且不判不可判定。inc/hgl/vk/VKCommandBuffer.h 的 ConfirmUseDiscard/ConfirmUseReset 转发自动带命令所有者身份。断言 PT-3a 至 PT-3z 与 PT-3AA/PT-3AB 共 28 条，TestUnsubmittedCancel 通过",
+      "status": "met"
+    },
+    {
+      "item": "可能已发出的失败与设备丢失进入隔离终态而不释放用途；完成回报按队列身份与提交序号精确匹配，未证明的完成不得回收，驱动成功却无有效凭据时整组判不可判定",
+      "evidence": "src/Vulkan/VKQueue.cpp wrapper 第三分支 group.MarkUnknown(result.reason) 且三态分派完成后才 return result；src/Vulkan/VKResourceUseSet.cpp MarkSubmitUnknown(:1250) 先传播事务再 FreezeLocked(:255)，冻结置 frozen/Quarantined/FrameSubmitStatus::Unknown 并清预留但不调 ReleaseAllUsesLocked；MarkDeviceLost(:1261) 同构且诊断状态独立；ReportCompletion(:1059) 拒绝 zero-queue 与 unknown-submission，Invalid 完成置 s.invalid 与 uses[i].unproven，成功路径先置 s.proven 再 SettleCompletionLocked()；UseSetSubmitGroup::Commit(:1589) 的 group-invalid-token 分支把事务与集合一并判不可判定，MarkUnknown(:1635) 事务先于集合。断言 PT-4a 至 PT-4z 与 PT-4AA 共 27 条，TestUnknownQuarantine 通过",
+      "status": "met"
+    },
+    {
+      "item": "退休凭据是必需参数：无有效凭据的退休与入队在任何身份或状态改动之前被拒绝且可计量，延迟记录本身携带凭据，收割只经完成预言机判定，不可判定的记录保留而不是释放",
+      "evidence": "inc/hgl/vk/ResourceRetirementRing.h RetireDetailed(:248 起) 以 const GpuSubmissionToken &token 为必需参数，无凭据拒绝结论与过期身份拒绝可区分且先于槽位改动，仍有用途时返回 RetireResult::RetiredPendingUses；inc/hgl/vk/DeferredRetirementQueue.h Record(:65-72) 含 GpuSubmissionToken token 字段、Stats(:74) 含 rejected_no_token 与 unknown_kept，Enqueue 的无凭据与缺释放函数拒绝先于入队，Pump 只经 SubmissionCompletionOracle 判定。断言 PT-5a 至 PT-5q 共 17 条，TestRetirementCredential 通过",
+      "status": "met"
+    },
+    {
+      "item": "15 个前置退休节点对应的入口按四族普查凭据形状：A 族要求裸提交凭据、B 族以成功提交序号导出的行水位为唯一凭据且 UINT64_MAX 不可用、C 族按行触摸记账退休且未知记账退化为永久 pin、D 族按权威边界刻意不引入未验证的凭据",
+      "evidence": "A 族 inc/hgl/graph/module/BufferManager.h:188/:213/:226、module/ShaderProgramManager.h:222/:345、inc/hgl/vk/VKRenderPass.h:150、module/TextureManager.h:334、module/TextureAssetTable.h:147 均以 const GpuSubmissionToken & 为参数并配套 Pump 或 Stats。B 族 module/GlobalSSBOBufferRegistry.h RetireRowRangeBounded(:594)/RetireCustomDataRow(:682)/RetireModelTemplateDeferred(:459)、asset/MaterialDataBlockAsset.h RetireRows(:195)、asset/ModelTemplateManager.h RetireModelTemplate(:86) 以 uint64_t 水位为唯一凭据且无默认值。C 族 module/MaterialTextureReferencePool.h RetireByEvidence(:136)、inc/hgl/vk/buffer/ActiveRowPool.h ReleaseByEvidence(:231)/ReleaseRunByEvidence(:239) 与 src/Vulkan/buffer/ActiveRowPool.cpp:551-586 的未知触摸序号退化为 UINT64_MAX 永久 pin、区间水位逐行取最大值(:571-583)、拒绝门先于释放。D 族 asset/GeometryAssetRegistry.h BeginRetire(:407)/PumpGeometryRetirement(:419)、module/RenderTargetManager.h BorrowRenderTarget(:194)/DrainDeferredTargets(:200)、font/FontSource.h DrainFontSourceDestroy(:312) 三处头文件不含 GpuSubmissionToken；src/Vulkan/VKBindlessTextureManager.cpp ClearSamplerHandles(:612) 段内只清登记表与所有权标记、不销毁采样器，且全文件不存在 RetireSampler 入口；src/SceneGraph/render/GraphicsContext.cpp 关闭序列 :803 几何收割 / :943 摘描述符引用 / :948 销毁模块管理器 / :1023 渲染目标静默收割 / :1028 字形收割 顺序成立。断言 PT-6a1 至 PT-6a14、PT-6b1 至 PT-6b15、PT-6c1 至 PT-6c18（含 c13b/c14b/c14c）、PT-6d1 至 PT-6d17 共 67 条，TestTokenRetireEntries/TestEpochRetireEntries/TestEvidenceRetireEntries/TestCpuOnlyRetireEntries 通过",
+      "status": "met"
+    },
+    {
+      "item": "改动只含一个新测试源文件与其 CMake 注册，不新增或修改任何生产入口签名；build 与 build-bridge 双目录、Debug 与 Release 双配置全绿",
+      "evidence": "提交 635e2f051 的 diff 仅两文件：新增 src/ecs/tests/TestProductionTokenContract.cpp（779 行）与 src/ecs/CMakeLists.txt 增 12 行注册（add_ecs_test 与 add_test，LABELS ecs;resource_handle;contract，TIMEOUT 120）。本文件 tests 28 条覆盖 7 个用例在两目录两配置重放，全部 exit_code 0、passed=true、skipped=false；新用例自报 198 项全部通过。零调用者入口的接线归 rh7-production-retire-wiring，本节点不做真机验证",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionTokenContract-191545.log"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionEvidenceChain$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestSubmissionEvidenceChain-191546.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestRetirementCredentialClock-191546.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build -C Debug -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestClusterSelectionAbi-191546.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestSubmissionTracker-191546.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBufferHandleLifecycle-191546.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestComputePipelineOwnership-191546.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Release -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestProductionTokenContract-191550.log"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "ctest --test-dir build -C Release -R ^TestSubmissionEvidenceChain$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestSubmissionEvidenceChain-191550.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestRetirementCredentialClock-191550.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build -C Release -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestClusterSelectionAbi-191550.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Release -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestSubmissionTracker-191550.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestBufferHandleLifecycle-191551.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestComputePipelineOwnership-191551.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionTokenContract-191545.log"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionEvidenceChain$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestSubmissionEvidenceChain-191546.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestRetirementCredentialClock-191546.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestClusterSelectionAbi-191546.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestSubmissionTracker-191546.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBufferHandleLifecycle-191546.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestComputePipelineOwnership-191546.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestProductionTokenContract-191550.log"
+    },
+    {
+      "name": "TestSubmissionEvidenceChain",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestSubmissionEvidenceChain$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestSubmissionEvidenceChain-191550.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestRetirementCredentialClock-191550.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestClusterSelectionAbi-191550.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestSubmissionTracker-191550.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestBufferHandleLifecycle-191551.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestComputePipelineOwnership-191551.log"
+    }
+  ],
+  "sources": [
+    "src/ecs/tests/TestProductionTokenContract.cpp",
+    "src/ecs/CMakeLists.txt"
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestProductionTokenContract.cpp：9 个测试函数 / 198 条断言 / 24 个 ReadSource。助手 Check/ReadSource/ContainsToken/SegmentContains/SegmentLacks/OrderedAfter 与 TestSubmissionEvidenceChain 同构；SegmentLacks 为本次新增的段内否定助手，anchor 缺失即 fail-closed 判失败，避免整文件否定断言被别处同名调用误伤",
+    "PT-1 录制门 26 条 / PT-2 全有全无提交 33 条 / PT-3 未提交撤销 28 条 / PT-4 未知隔离 27 条 / PT-5 退休凭据 17 条 / PT-6 入口凭据形状普查 67 条",
+    "PT-6 四族分组：A 裸提交凭据族 14 条、B 行水位族 15 条、C 按记账族 21 条、D 刻意不加凭据族 17 条；D 族含几何/字形/渲染目标/采样器四条权威边界的否定断言与 GraphicsContext 关闭序列顺序断言",
+    "src/ecs/CMakeLists.txt：add_ecs_test(TestProductionTokenContract tests/TestProductionTokenContract.cpp) 与 add_test/set_tests_properties（WORKING_DIRECTORY CMAKE_SOURCE_DIR，LABELS ecs;resource_handle;contract，TIMEOUT 120）"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestProductionTokenContract",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T19:15:45",
+    "notes": "build × Debug/Release 矩阵于提交 635e2f051 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": "纯源码契约节点，沿用 r4-correction §91.2 先例：无设备环境下钉住形状与顺序，不改生产行为。与 TestSubmissionEvidenceChain 的分工：后者覆盖 VKQueue 到 Tracker 到 RenderTargetData 到 ClusterSelectionSlot 的单链证据传递，本文件补两块空白——一是 CB 用途集四态收敛与全有全无提交的完整状态机，二是 15 个前置退休节点的入口凭据形状普查。取证方法：所有 needle 先用会话内静态验证器解析测试文件的 var 到路径映射、函数到 anchor 映射与 main 实参绑定，逐条模拟 strstr 语义判定真假，198 条谓词 problems 为 0 之后才构建，避免 anchor 拼写错误造成的假通过或假失败。诚实边界：(1) 本次不新增或修改任何生产入口签名，不接线零调用者入口（RetireIBO/RetireVAB/RetireDeviceBuffer/RetireComputePipeline 等仍无生产调用点，归 rh7-production-retire-wiring）；(2) 不写生产侧零调用者一类否定断言，那类断言在后续接线后会假失败，归 rh7-unpin-gate；(3) 源码契约只证明形状与顺序，不证明真机行为，Failed/Unknown 分支的真机覆盖仍缺；(4) D 族否定断言依据 §87.4 字形 / §88.5 采样器 / §89.5 渲染目标三条刻意不加 token 的权威边界，以及 §86 几何两阶段退休，不是遗漏。16 个前置一律给出 commit 与 evidence 双字段：本节点前置扇入 16，若全部走证据 JSON 递归会超出门禁 RH_GATE_DEPTH 上限 6，故按仓库既有 212 处前置的 commit 引用形式短路一层递归，commit 主题均以对应任务 id 开头，可被门禁独立复核。"
+}

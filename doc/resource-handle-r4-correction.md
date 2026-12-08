@@ -6315,3 +6315,93 @@ SAFE_CLEAR(bindless_texture_manager_)   // 之后才拆引用这些句柄的描�
 - 未把快照与真机 GPU 时序绑定：本节只证明「同一时刻读出的快照可回归」，不证明「快照与
   帧边界严格对应」——后者由 `rh8-snapshots` 的 `RefreshAll` 位置与 `TestDeferredDrainWiring`
   的顺序契约承担。
+
+## 93 rh7-production-token-contract：生产 token 契约的源码级钉桩
+
+§80.3 第 2 项把本节点定义为「统一『录制期声明用途 → 提交 token 绑定 → 未提交撤销 / 未知
+隔离』的生产契约」，是原会话内 `rh7-ug1` 的权威化，前置为全部 15 个 `rh7-*-retire` 加
+§81.3 的 `rh6-swapchain-use-set`。本节按 §91.2 的纯断言型 implementation 先例交付。
+
+### 93.1 现状核实
+
+- `ResourceUseSet` 的四态收敛（`PrepareSubmitShared` / `CommitSubmitShared` /
+  `CancelSubmitShared` / `MarkSubmitUnknown`）与 `UseSetSubmitGroup` 的全有全无协议
+  （`Prepare` / `Commit` / `Cancel` / `MarkUnknown` / `RollbackLocked`）**实现已在位**，
+  由前序 rh5/rh6 节点落地；缺的是把这套语义**逐条钉成可回归断言**。
+- `DeviceQueue::SubmitDetailed(VulkanCmdBuffer*,...)`（`src/Vulkan/VKQueue.cpp:668`）是唯一
+  经 `UseSetSubmitGroup` 绑用途集的入口，三态分派 `IsSubmitted` / `IsDeterministicNotSubmitted`
+  / 其余判不可判定，且分派完成后才 `return result`。
+- 15 个前置退休节点的入口凭据形状**已经分化成四族**，但没有任何测试普查过这个分化：
+  A 族收裸 `GpuSubmissionToken`，B 族收由成功提交序号导出的行水位，C 族按行触摸记账退休，
+  D 族按 §86 / §87.4 / §88.5 / §89.5 的权威边界**刻意不收**提交凭据。
+- 既有 `TestSubmissionEvidenceChain` 只覆盖 `VKQueue` → Tracker → `RenderTargetData` →
+  `ClusterSelectionSlot` 的单链证据传递，不覆盖用途集状态机，也不覆盖入口形状普查。
+
+### 93.2 仍未闭环（本节点不做）
+
+- `RetireIBO` / `RetireVAB` / `RetireDeviceBuffer` / `RetireComputePipeline` 等入口**仍无生产
+  调用点**（§79.6 / §80.2），接线归 `rh7-production-retire-wiring`。
+- 「生产侧零调用者」一类否定断言**刻意不写**：后续接线后会假失败，那类门禁归 `rh7-unpin-gate`。
+- 对外仍是裸指针 `RenderItem::GetShaderProgram()`；`inc/hgl/vk/VKShaderProgram.h` 的 STL 违规
+  待办不在本节点范围。
+
+### 93.3 改动
+
+新增 `src/ecs/tests/TestProductionTokenContract.cpp`（779 行，9 个测试函数 / 198 条断言 /
+24 个 `ReadSource`），并在 `src/ecs/CMakeLists.txt` 注册（`add_ecs_test` + `add_test`，
+LABELS `ecs;resource_handle;contract`，TIMEOUT 120）。**不新增或修改任何生产入口签名。**
+
+助手与 `TestSubmissionEvidenceChain` 同构（`Check` / `ReadSource` / `ContainsToken` /
+`SegmentContains` / `OrderedAfter`），新增 `SegmentLacks`：段内否定断言，anchor 缺失即
+fail-closed 判失败，避免整文件否定被别处同名调用误伤（例如 `vkDestroySampler` 在
+`VKBindlessTextureManager.cpp` 出现两次，只能对 `ClearSamplerHandles` 段内做否定）。
+
+needle 全部为纯 ASCII，源码中的中文注释不参与匹配。
+
+### 93.4 回归（PT 六族 198 条）
+
+| 族 | 条数 | 钉住的语义 |
+| --- | --- | --- |
+| PT-1 录制门 | 26 | 四道状态门只接受 `Recording`；预检与帧事务租约先于本地登记；租约失败归还；登记后重算闭包；`RecordDispatchUse` 状态门在转发之前 |
+| PT-2 全有全无提交 | 33 | 驱动前预留组；只有 `Submitted` 才交 token；`contract_ok` 校验先于写入凭据；`++reservation_epoch`；任一预留失败整组 `RollbackLocked`；事务绑定先于集合 |
+| PT-3 未提交撤销 | 28 | 撤销预留 ≠ 释放用途；`already-submitted` 拒绝丢弃；`not-command-owner` 校验；`LiveSubmitCountLocked()>0u` 禁止重置；未提交事务复用丢弃协议 |
+| PT-4 未知隔离 | 27 | 不可判定先传播事务再冻结；冻结不释放用途；回报按 `(queue,serial)` 精确匹配；`Invalid` 完成置 `unproven`；驱动成功却无有效凭据整组判不可判定 |
+| PT-5 退休凭据 | 17 | 凭据为必需参数；无凭据拒绝先于身份改动且可计量；`Record` 携带凭据；收割只经完成预言机；不可判定记录保留 |
+| PT-6 入口形状普查 | 67 | A 族 14 条 / B 族 15 条 / C 族 21 条 / D 族 17 条 |
+
+PT-6 的关键判定：
+
+- B 族：`UINT64_MAX` 不是可用水位；行水位由成功提交序号导出而不接受帧计数；
+  `RetireModelTemplate` 必须显式给水位与回收域，**无默认值**（漏传即编译失败）。
+- C 族：`ActiveRowPool::ReleaseByEvidence` / `ReleaseRunByEvidence`
+  （`src/Vulkan/buffer/ActiveRowPool.cpp:551-586`）在未知触摸序号时退化为 `UINT64_MAX`
+  **永久 pin**；区间水位逐行取最大值后才释放；任一行无记账则整段永久 pin；
+  `MaterialTextureReferencePool` 不得转调会退化为 `UINT64_MAX` 的通用入口。
+- D 族：`GeometryAssetRegistry.h` / `FontSource.h` / `RenderTargetManager.h` 三处头文件
+  **不含** `GpuSubmissionToken`；`VKBindlessTextureManager.cpp` **不存在** `RetireSampler(`
+  入口，`ClearSamplerHandles` 只清登记表与所有权标记；`GraphicsContext.cpp` 关闭序列
+  `:803` 几何收割 → `:943` 摘描述符引用 → `:948` 销毁模块管理器 → `:1023` 渲染目标静默收割
+  → `:1028` 字形收割 顺序成立。
+
+四配置重放：`build` 与 `build-bridge` × `Debug` 与 `Release`，7 个用例
+（`TestProductionTokenContract` / `TestSubmissionEvidenceChain` / `TestRetirementCredentialClock` /
+`TestClusterSelectionAbi` / `TestSubmissionTracker` / `TestBufferHandleLifecycle` /
+`TestComputePipelineOwnership`）共 28 条全部 exit 0，新用例自报「198 项全部通过」。
+
+### 93.5 取证方法约定（可复用）
+
+1. **静态 needle 验证先于构建**：用会话内验证器解析测试文件的 `ReadSource` var→路径映射、
+   每函数局部 anchor 表、`main` 实参→形参绑定，逐条模拟 `strstr` 语义判定四类谓词真假，
+   要求 `problems: 0` 之后才构建。这可捕获 anchor 拼写错误导致的**假通过**（段内否定断言
+   在 anchor 缺失时会退化为恒真）与假失败。核实脚本必须**从被测文件解析路径**，不得手工
+   重列，否则会产生「文件不存在」的假警报。
+2. **前置扇入大时一律 `commit` + `evidence` 双字段**：本节点前置 16 个，若全部走证据 JSON
+   递归会超出门禁 `RH_GATE_DEPTH` 上限 6。按仓库既有 212 处前置的 `commit` 引用形式短路
+   一层递归；`commit` 主题均以对应任务 id 开头，可被门禁独立复核。
+
+### 93.6 诚实边界
+
+- 源码契约只证明**形状与顺序**，不证明真机行为；`Failed` / `Unknown` 分支的真机覆盖仍缺。
+- 本次不接线任何零调用者入口，也不宣称生产路径已使用该契约。
+- D 族的四条否定断言依据 §86 几何两阶段退休、§87.4 字形、§88.5 采样器、§89.5 渲染目标的
+  权威边界，是**刻意不加**未验证的凭据，不是遗漏。
