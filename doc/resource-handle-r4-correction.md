@@ -5201,3 +5201,145 @@ build-bridge」——这是按目录拆段的必然产物，`build-bridge` 段 W
 - `rh7-*` 其余退休节点（custom、program、pass、font、sampler、target）与依赖全部 15 个 retire 节点的
   `rh7-unpin-gate` 未开工；`RenderPass::DrainDeferredPipelines()`（`src\Vulkan\VKRenderPass.cpp:388`）
   的调用点是否都是真帧边界，仍待 `rh7-pass-retire` 核实。
+
+
+## 78 rh7-custom-retire：逐实例自定义数据行补所有权台账与带提交凭据的有界退休
+
+### 78.1 缺口
+
+`InstanceCustomDataPool`（每实例 `custom_color`，`inc\hgl\graph\ssbo\InstanceCustomData.h:40-46`）是全局 SSBO 里
+**发出去就不管**的那一类行。rh5 只补了 RAII 租约与发布前可用性校验，把「谁持有、何时退休、怎么回收」整块留给本节点。
+三层缺陷：
+
+1. **行号没有所有者**。组件里的 `custom_data_index` 是裸可写字段，属于 `PrimitiveTopologyLedger.h` 登记的
+   「不可拦截写者」：发放后没有任何表记录这一行属于哪个实体。实体死亡只有两种结局——没人归还 ⇒ 16384 行长跑必满；
+   随手 `Release()` ⇒ 无凭据回收 ⇒ 在飞帧读到别人的行。
+2. **退休没有带凭据的入口**。注册表两条发放口 `AcquireCustomDataRow()`（`:638` 声明、`:1097` 内联体）与
+`Acquire(type)`（`:389`）的归还都落回**不带 epoch** 的 `ReleaseRowRange()`（`:574`）⇒ 整段按 `UINT64_MAX` 永久 pin。
+   §77 的每帧泵只收割「已排到有限世代」的挂起项，永久 pin 天然落选，所以该池在运行期**一行都不回收**。
+3. **世界侧没有登记点，测试夹具也缺第 3 类池**。材质/几何/模板各有表持有租约，`WorldRenderData` 里没有自定义行的归属容器；
+   免设备夹具 `InitializeHostBackedForTest` 只建 2 类池（`src\SceneGraph\module\GlobalSSBOBufferRegistry.cpp:277-279`）
+   且第 2 段循环未挂退休闸门，测试侧无法验证 pin 语义（`src\ecs\tests\TestWireContractGPU.cpp:910` 的注释此前正写着「只建 2 类池」）。
+
+### 78.2 实现（7 文件 +503/−3，单轨，无双路径回退）
+
+提交 `eadd040fc`。退休原语加在注册表、所有权加在世界私有的新台账，**不新增第二条泵**、**不开退休闸门**、
+**不接生产启用点**。
+
+| 文件 | 改动 |
+|---|---|
+| `inc\hgl\graph\module\GlobalSSBOBufferRegistry.h` | `:66` `CustomDataRowRetireEpochDelay = MaterialDataRowRetireEpochDelay`（与 §77 材质行共用同一调参点，不新造第二个常量）；`:74-76` `CustomDataRowRetireEpoch()` 三元式 `(serial > 0ull) ? serial + delay : UINT64_MAX`；`:682-689` `RetireCustomDataRow(row, submit_serial)`——先过 `IsCustomDataRowUsable(row)`（`:648`）再走带凭据的有界归还，供**只有裸行号**的发布路径使用；`:638`/`:1097` 发放口与 `:648` 只读查询未改 |
+| `inc\hgl\ecs\support\storage\InstanceCustomDataRowTable.h` | **新增** 158 行、纯头文件、`hgl::ecs` 内的 `class InstanceCustomDataRowTable:40`；表项 `hgl::UnorderedMap<EntityID, graph::GlobalSSBORowRangeLease> rows`（租约 move-only，`CMCore\inc\hgl\type\ValueArray.h:29` 的 `is_trivially_copyable` 约束装不下，故必须是映射）；`Acquire():50-77` 幂等取得（命中即回既有行；实体非法/无注册表/租约无效 ⇒ `ssbo::kInstanceCustomDataNone`；`rows.Add` 失败 ⇒ `ReleaseRowRange(InstanceCustomDataPool, row, 1u)` + `GLogError`，**绝不留无主行**）；`RowOf():82-85`、`IsOwned():88`、`GetOwnedCount():90`；`Retire():103-123`；`ClearAll():134-153`；`:34-38` 如实记录现状：两条 `custom_data_addr` 链路已通，缺的是**生产取得调用者**，故启用期前 `custom_data_index` 仍恒 0 |
+| `inc\hgl\ecs\support\render\WorldRenderData.h` | `:28` 前向声明、`:41` 组成说明、`:73-74` `AutoDelete<InstanceCustomDataRowTable> instance_custom_data_row_table`；`:151-171` 公共入口 `AcquireEntityCustomDataRow():163`、`EntityCustomDataRow():168`、`GetCustomDataRowOwnedCount():171`；`:194-198` owner 域限制补一句「自定义行走注册表域排期 ⇒ 由 §77 那条泵回收」；`:220` 私有助手 `EditGlobalSSBORegistry()` |
+| `src\ecs\support\render\WorldRenderData.cpp` | `:5` include、`:24` 构造即建表；`:62-63` 世界清理 `ClearAll(EditGlobalSSBORegistry(), GetGraphicsSubmitSerial())`；`:85-86` `DestroyEntityData()` 内的**唯一归还点**；`:89-93` 注册表解析（无上下文/无注册表 ⇒ nullptr）；`:95-98`/`:104-107`/`:111-113` 三个入口，无表时一律回哨兵或 0 |
+| `src\SceneGraph\module\GlobalSSBOBufferRegistry.cpp` | `:277-279` 夹具 `types[]` 由 2 类池扩到 3 类（补 `InstanceCustomDataPool`）；`:291`/`:323` 两段循环统一 `pool->SetRetireGate(&retire_gate)`，使免设备夹具也处于真实 pin 模式。真机 `init_pools` 早已含该池（`:46` 16384 行、`reserve_rows = 1` 即行 0 只作哨兵），`:407` 地址链未动 |
+| `src\ecs\tests\TestGlobalSSBORowRange.cpp` | `:550-667` 免设备行为回归 `TestCustomDataRowRetire()`（42 项断言）；`:676-751` `TestCustomDataRowRetireContracts()`（21 项源码契约）；`:1176-1177` 直接注册进 `main()`，不涉任何检查项计数常量 |
+| `src\ecs\tests\TestWireContractGPU.cpp` | `:910` 注释「只建 2 类池」改为「3 类池」，与夹具实现一致（防止后人照错注释把第 3 类池删回去） |
+
+`inc\hgl\vk\buffer\ActiveRowPool.h` 与 §77 的泵 `WorldRenderData::CollectRetiredSSBORowPools`
+（`src\ecs\support\render\WorldRenderData.cpp:220`）**只读未改**：收割能力早已按 `GlobalSSBOTypeCount` 全池遍历，
+缺的只是「带凭据排阈值」与「谁拥有这一行」。
+
+### 78.3 四个强制点
+
+1. **「无凭据」分两种结局，测试必须先把夹具钉在 pin 模式**。`ActiveRowPool::Release(RowID, ready_epoch = UINT64_MAX)`
+   （`inc\hgl\vk\buffer\ActiveRowPool.h:189-200` 声明与注释，实现 `src\Vulkan\buffer\ActiveRowPool.cpp:286`）在 `UINT64_MAX` 下**并非总是挂起**：处于 pin 模式
+   （`IsRetirePinning():250` ⇔ `retire_gate && !retire_gate->IsGPURetireOpen()`）才转 pending，**否则立即归还**。
+   所以「serial = 0 ⇒ 永久 pin」只在闸门关闭时成立。夹具据此显式 `SetGPURetireOpen(false)`（`:592`）并断言
+   `IsRetirePinning()`（`:593`），测毕 `:664` 复原。有限 epoch 的排期与闸门开闭无关（§77.3 第 4 点），带凭据路径在生产语义上稳定。
+2. **退休基准只取提交序号，凭据链路唯一**：`GetGraphicsSubmitSerial()`
+   （`src\ecs\support\render\WorldRenderData.cpp:210-213` → `WorldRenderEnvironment.cpp:87-91` → `VKQueue.cpp:321-324` →
+   `VKSubmissionTracker.cpp:1223`）；**收割水位线**仍只取 `GetProvenCompletedSerial()`（`VKQueue.cpp:326` → `VKSubmissionTracker.cpp:1232`，§77）。两个号码只差几行，混用即静默失真。
+   帧计数 `GetRenderSubmissionSerial` 由源码钉排除：台账全文（`:723`）、`DestroyEntityData` 段（`:737`）、
+   `Clear()` 段（`:740`）。这里刻意用「分段排除」而不是全文排除——`WorldRenderData.cpp` 本来就有
+   `GetRenderSubmissionSerial()` 的实现（`:200-202`），全文断言是错的。
+3. **被拒也要摘账，且不留无主行**：`Retire()`（`:103-123`）先 `RetireBounded(CustomDataRowRetireEpoch(serial))`，
+   未被受理则 `lease->Release()`（宁可 pin 不可 UAF），随后**无条件** `rows.DeleteByKey(id)`（悬账 = 同一行被两个实体同时宣称拥有）；
+   返回值是 `accepted && submit_serial > 0ull`——即 serial = 0 时即便排期成功也报 false（那是 pin，不是退休）。
+   注册表在 `RetireBounded` 拒绝时**不清空**租约（§77.2 记过的契约），这正是必须显式 `Release()` 的原因。
+4. **两条发放口分工，不得混用**：租约路径（`AcquireCustomDataRow()` → 台账）用于「实体持有行」；
+   `RetireCustomDataRow(row, serial)`（`:682-689`）用于「只有裸行号的发布路径」。同一行既经租约 `RetireBounded`
+   又经裸行号退休就是二次归还，`ReleaseRun` 的逐行 `IsActive`/`IsPendingRelease` 前置校验会整段拒绝并记
+   `NoteRetireRefusal`（§77.3 第 4 点）。台账**刻意不调用** `RetireCustomDataRow`；该入口在测试里由
+   `registry->Acquire(InstanceCustomDataPool)` 取裸行单独验证（`:636`-`:649`），避免与租约所有权重叠。
+
+### 78.4 验证
+
+**新增测试是前提级验证，不是端到端**。台账存**租约**而非行号，且 `InstanceCustomDataRowTable.h` 是纯头文件——
+既没有可跨 DLL 桥接导出的符号，也无法在 `build-bridge` 里被另一侧链接断言，因此台账语义由 21 项源码契约钉住；
+能真跑的行为回归走免设备 host-backed 夹具，不依赖 `VkDevice`。
+
+行为回归 `TestCustomDataRowRetire()`（`:550-667`，42 项断言）覆盖：
+
+| 锚点 | 场景 |
+|---|---|
+| `:555-559` | 换算 fail-closed（serial 0 ⇒ `UINT64_MAX`）、单调递增、与材质行共用同一常量 |
+| `:566-570` | 无注册表时五个入口全部返回哨兵/false/0（不发放假成功） |
+| `:592-603` | 夹具处于 pin 模式；发号可用（行 0 只作哨兵）；`Acquire` 对同一实体幂等 |
+| `:609-612` | **无凭据退休**：报 false、条目摘除、挂起数 +1、有限水位收不到（永久 pin 不被误收） |
+| `:621-627` | **带凭据退休**：受理、立即摘账、进入挂起、`epoch − 1` 不收、`epoch` 收 1 行、挂起数回落 |
+| `:631` | 回收后的行号能被另一实体复用（证明真归还，不是记账游戏） |
+| `:636-649` | 裸行号直连退休全链：拒绝哨兵与越界行、受理有效行、水位前后对照、回收后不再是活跃行 |
+| `:655-659` | `ClearAll` 返回**清理前**条数、空表返回 0，其排期同样由泵按水位放行 |
+| `:663` | 哨兵行永不可用 |
+
+源码契约 `TestCustomDataRowRetireContracts()`（`:676-751`，21 项）钉住的口径：
+
+| 检查 | 钉住内容 | 测试行 |
+|---|---|---|
+| 注册表入口 | `RetireCustomDataRow(row, submit_serial)` 与 `CustomDataRowRetireEpoch(serial)` 必须公开存在 | `:695`、`:697` |
+| 走有界原语 | 退休入口体内必须用换算后的阈值（不得回落到无 epoch 的 `ReleaseRowRange`） | `:699-700` |
+| 钳位口径 | `RetireRowRangeBounded` 段必须把 `UINT64_MAX` 当永久 pin（复用 §77 的 fail-closed，不重复实现） | `:702` |
+| 台账阈值 | `Retire()` 段只由提交序号换算阈值 | `:708-709` |
+| 被拒即归还 | `Retire()` 段必须含 `lease->Release()` | `:711` |
+| 必然摘账 | `Retire()` 段必须含 `rows.DeleteByKey(id)` | `:714` |
+| 清空语义 | `ClearAll` 段必须 `rows.Clear()` | `:717` |
+| 不缓存注册表 | 全文不得出现 `GlobalSSBOBufferRegistry *registry;` 成员（生命周期归图模块） | `:720` |
+| 禁帧计数 | 台账全文不得出现 `GetRenderSubmissionSerial` | `:723` |
+| 单行只用租约口 | 台账全文不得出现 `AcquireRowRange(` | `:725` |
+| 世界侧接线 | 三处调用都以 `EditGlobalSSBORegistry()` 为参（获取/死亡退休/清理排空） | `:729`、`:731`、`:733` |
+| 凭据来源 | 世界侧含 `GetGraphicsSubmitSerial()` | `:735` |
+| 两处不用帧计数 | `DestroyEntityData` 段与 `Clear()` 段分段排除 `GetRenderSubmissionSerial` | `:737`、`:740` |
+| 泵入口唯一 | 世界侧不得出现 `CollectCustom`（复用 §77 那条泵） | `:743` |
+| 不开闸门 | 世界侧不得出现 `SetRetireGate`（闸门归注册表/真机路径） | `:745` |
+| 单一定点台账 | `WorldRenderData.h` 必须持有 `InstanceCustomDataRowTable` | `:747` |
+
+**矩阵取证**：`scripts\ci\run-evidence-matrix.ps1` 按目录分两段执行，实现提交 `eadd040fc` 为 `-Commit`，
+7 个声明源全部通过预检（HEAD 祖先、逐源有改动、无未提交漂移）。先按 5 项核心测试跑通一轮（两目录各 10 条，全绿），
+再以完整集合重放取证并采用重放结果：
+
+| 目录 | 配置 | 目标构建 | 主目标重放 | 测试记录 | FAIL | SKIP |
+|---|---|---|---|---|---|---|
+| `build` | Debug / Release | exit 0 / exit 0 | exit 0 | 8 + 8 = 16 | 0 | 0 |
+| `build-bridge` | Debug / Release | exit 0 / exit 0 | exit 0 | 9 + 9 = 18 | 0 | 0 |
+
+合计 34 条测试记录，全部 `exit_code = 0`、`passed = true`、无 skip；GPU 相关项记录实际设备
+`AMD Radeon RX 6700 XT`。测试集：`TestGlobalSSBORowRange`（本节点新回归所在）、`TestWireContractGPU`（夹具口径注释）、
+`TestTemplateBindingIdentity`、`TestModelTemplateHandleLifecycle`、`TestRetirementCredentialClock`（凭据时钟）、
+`TestDeferredRetirementGPU`、`TestRowRangeAllocationGPU`、`TestGeometryRetirement`（§77 退休面回归），
+`build-bridge` 另加 `TestDebugBridgeLifecycle`（该工程只在 `build-bridge` 注册，故两目录条目数不同）。
+改动公共头 `inc\hgl\ecs\support\storage\InstanceCustomDataRowTable.h` 与 `inc\hgl\ecs\support\render\WorldRenderData.h`，
+故 `build-bridge` 证据必需，已齐全。`build` 段自带一条 WARN「改动公共头必须有 build-bridge 证据，但本次 -Dirs 未含 build-bridge」——
+这是按目录拆段的必然产物（同 §77.4 的口径），`build-bridge` 段 WARN = 0；门禁脚本无针对 warnings 的判据，故如实记录但不改判。
+
+### 78.5 范围收敛与未闭环
+
+**本节点不是特性启用**。§45.3 的边界（`doc\resource-handle-r4-correction.md:2954`）说的是「补齐退休语义」，
+不是「让自定义颜色真正可编辑」：仓库里没有 `AcquireCustomDataRow()`/`Acquire(InstanceCustomDataPool)` 的生产调用者，
+因此 `custom_data_index` 在启用前仍恒 0。刻意**不伪造**一个启用点——那会把「无主裸行」换成「有主但无人退休」之外的第三种错误。
+启用属于后续渲染特性节点，其前置条件正是本节点：有了定点台账，启用点的归还语义才有唯一落点。
+
+- 台账提供的是**唯一归还点**（`Acquire` 幂等 + `DestroyEntityData` 退休 + `Clear()` 排空），
+  不是自动生命周期：`custom_data_index` 仍是可被任意写的裸字段（`PrimitiveTopologyLedger.h` 的不可拦截写者清单不变）。
+  写者要真正受治，需要「发布时以 `EntityCustomDataRow()` 为准」的接线，同样留启用节点。
+- `EntityCustomDataRow()` / `GetCustomDataRowOwnedCount()` 刻意非 const：`hgl::AutoDelete` 只提供非 const 的
+  `operator->`，核心智能指针没有 const 访问器。不改 `Smart.h`，也不为此 `const_cast`。
+- 行身份仍是裸 `uint32` 无世代位，**ABA 不免疫**：回收后的行号可被另一实体复用（`:631` 正是把这一点当成功断言）。
+  ABA 与「运行期是否该开退休闸门」一并归 `rh7-unpin-gate`。
+- **全量构建不作为放行依据**。本节点只承诺目标工程与目标测试；仓库既有破损与本次改动无关，逐条如下：
+  `WasmCScriptHost_codegen` 站点、`sndfile.lib` LNK1181、`TestCaptureGroup`、`TestMonoBitmapFontSource` C2665、
+  `LoadModel.cpp` C2882，以及 vcpkg `z-applocal` 步骤对 `TestRetirementTransaction` / `hrir_test` / `loudness_limiter_test`
+  的 exit 32。其中 `TestMonoBitmapFontSource` 在 HEAD 已**不能编译**，由祖先提交 `5b2510896`（rh4-text-font）引入，
+  因其 `build` 目录 exe 陈旧且不在 ctest 集合内而长期未被发现，应单列后续节点处置。
+- 剩余 rh7 节点：`rh7-program-retire`、`rh7-pass-retire`、`rh7-font-retire`、`rh7-sampler-retire`、`rh7-target-retire`、
+  `rh7-unpin-gate`。本节点只承诺「自定义数据行有主、退休带凭据、运行期可回收」。

@@ -825,7 +825,8 @@
         "rh5-custom-data",
         "rh5-range-allocations",
         "rh6-coverage-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh7-texture-row-retire",
