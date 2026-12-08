@@ -120,4 +120,4 @@ static graph::FrameDiag RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,
 ## 6. 后续
 
 按任务图顺序：`rh6-shadow` → `rh6-offscreen` → `rh6-coverage-gate`。
-出界项 `cluster-bare-cb-migration`（GPUCullSystem 5 个未登记句柄与裸命令缓冲路径）保持不变。
+出界项 `rh6-cluster-bare-cb-migration`（GPUCullSystem 5 个未登记句柄与裸命令缓冲路径）保持不变。

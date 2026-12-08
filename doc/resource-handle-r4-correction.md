@@ -4898,12 +4898,13 @@ fail-open 为真。因此 `TestBoundedPumpHonoursProvenWatermark` 用 `owner = (
 - `Test-GraphIntegrity` 要求节点数、边数**精确相等**，且 `rh11-push-remotes` 依赖其余全部节点。
 - `cluster-bare-cb-migration` 是在 `[rh6-compute] M4 文档、证据与任务图收口`（`eec683e39`）中加入的，
   只声明了 `rh6-compute` 前置，既没进 `rh11-push-remotes` 的前置清单，也没同步自检里的 131/520/130。
+  （旁注：该 id 后续已更名为 `rh6-cluster-bare-cb-migration`，见 §83.5；本节保留当时快照。）
 - 所以 HEAD 的图（132 节点 / 521 边）早就与自检期望不一致，本节点只是第一个把它跑出来的。
 
 ### 75.4 取舍：补边而不是放宽判据
 
 - 该不变量的原意是「最终推送节点覆盖全部已声明工作」，逐任务提交后的推送另有约定，不受该节点约束。
-- 采用方案：补 `cluster-bare-cb-migration → rh11-push-remotes`（判据更严，语义不变）。
+- 采用方案：补 `cluster-bare-cb-migration → rh11-push-remotes`（判据更严，语义不变；该 id 后续已更名，见 §83.5）。
 - 未采用：为「刻意阻塞的大基建节点」开豁免清单——那会削弱闭合门禁。
 - 改动范围：任务图 +1 边（132 节点 / 522 边，推送依赖 131）；自检期望同步为 132/522/131（含脚本头部说明）；
   `doc/resource-handle-evidence-gate.md` 描述当前状态的计数改为 132/522、推送依赖 131、证据 111 份。
@@ -5611,7 +5612,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 从待办视图删除（连同引用它们的依赖边），图与证据作为历史保留；`rh7-ug1..ug4` 四行被 §80.3 第 2~5 项
 权威化后同样删除。删除后 `todo_deps` 按新 DAG 全量重建：仅保留图内两端都仍在待办视图中的
 68 条前置关系（另保留 `plan-graph-*` 自身的依赖边），清掉 52 条指向已归档节点的过期边，
-复核 0 悬空。`cluster-bare-cb-migration` 仍处 `blocked`：`doc/resource-handle-r6-compute.md:130-150`
+复核 0 悬空。`rh6-cluster-bare-cb-migration` 仍处 `blocked`：`doc/resource-handle-r6-compute.md:130-150`
 记录的 5 处裸句柄尚未定夺，不属于本节点范围。
 
 ## 81 解决方案拆分：Cluster 迁移解阻、诊断句柄分离、交换链与验证缺口入图
@@ -5620,7 +5621,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 、**交换链 `TxConvergeUseSet` 与历史验证缺口一并排入修复/核实任务**。本节记录据此新增的 4 个节点与
 14 条边，图中计数由 `138 节点 / 554 边 / 推送依赖 137` 变为 `142 节点 / 568 边 / 推送依赖 141`。
 
-### 81.1 解除 `cluster-bare-cb-migration` 的阻塞
+### 81.1 解除 `rh6-cluster-bare-cb-migration` 的阻塞
 
 原状态 `blocked` 的依据是「5 处裸句柄尚未定夺」。复核后拆成两件事，不再是同一个验收结论：
 
@@ -5630,7 +5631,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 - `cull_diagnostic_handle_`（`:1566` 登记、`:2624-2649` 生产写、capture 侧读回）是**另一条所有权链**，
   不能仅凭「capture 队列自己同步」推定整体安全，单列为 `rh6-cull-diagnostic-lifecycle`。
 
-`cluster-bare-cb-migration` 因此由 `blocked` 改为 `planned`，并新增前置 `rh6-cluster-cb-audit`。
+`rh6-cluster-bare-cb-migration` 因此由 `blocked` 改为 `planned`，并新增前置 `rh6-cluster-cb-audit`。
 
 ### 81.2 新增的 4 个节点
 
@@ -5655,7 +5656,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 | 下游 | 新增前置 |
 | --- | --- |
 | `rh6-cluster-cb-audit` | `rh6-compute` |
-| `cluster-bare-cb-migration` | `rh6-cluster-cb-audit` |
+| `rh6-cluster-bare-cb-migration` | `rh6-cluster-cb-audit` |
 | `rh6-cull-diagnostic-lifecycle` | `rh6-cluster-cb-audit`、`rh6-compute` |
 | `rh6-swapchain-use-set` | `rh6-coverage-gate` |
 | `rh7-production-token-contract` | `rh6-swapchain-use-set` |
@@ -5680,7 +5681,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 
 ### 81.5 会话待办口径
 
-新增的 4 个节点与已解阻的 `cluster-bare-cb-migration` 均进入会话活动清单；`plan-sync-new-tasks`
+新增的 4 个节点与已解阻的 `rh6-cluster-bare-cb-migration` 均进入会话活动清单；`plan-sync-new-tasks`
 是本节的执行元任务，图与门禁同步提交后即归档删除。全量活动节点 34 项（含该元任务）、依赖 81 条、
 无环。
 ## 82 rh7-pass-reality-audit：RenderPass 所有权、收割与调用现状的实测口径
@@ -5775,7 +5776,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 `rh7-pass-retire` 不得以「管理器级收割已接线」为由声称本节点已完成——两者是不同的所有权链。
 ## 83 rh6-cluster-cb-audit：Cluster 提交路径与诊断句柄的实际边界
 
-本节是 `cluster-bare-cb-migration` 与 `rh6-cull-diagnostic-lifecycle` 的共同前置调查。目标是停止用
+本节是 `rh6-cluster-bare-cb-migration` 与 `rh6-cull-diagnostic-lifecycle` 的共同前置调查。目标是停止用
 「5 处裸句柄未定夺」这种一揽子说法阻塞，改为按**实际所有权链**分成两条，各自给出可验收范围。
 基线 `1b17dd25e`。
 
@@ -5811,7 +5812,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 `meshlet_work_item_handle_` / `meshlet_work_item_count_handle_` / `late_meshlet_work_item_handle_` /
 `late_meshlet_work_item_count_handle_`；消费点位 `:2585/:2999/:3012`（Cluster meshlet 展开的计数与工作项）。
 它们是**有身份的已登记缓冲区**，缺的只是「被哪次提交用过」这一维。故这 4 个随
-`cluster-bare-cb-migration` 一起迁移到 `CreateComputeCommandBuffer` + `SubmitDetailed` + use set。
+`rh6-cluster-bare-cb-migration` 一起迁移到 `CreateComputeCommandBuffer` + `SubmitDetailed` + use set。
 
 ### 83.3 `cull_diagnostic_handle_` 的现状比预期好，但有一个未钉死的前提
 
@@ -5845,7 +5846,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 
 | 节点 | 范围 | 不属于该节点 |
 | --- | --- | --- |
-| `cluster-bare-cb-migration` | 4 个 meshlet 句柄：`CreateCommandBuffer` → `CreateComputeCommandBuffer`；use set 登记；`StreamSubmit`/非 chain `Submit` 两条路径都取 token；去掉帧内无界 `WaitLastSubmitFence`（改为 token + 泵） | 诊断缓冲区；交换链；退休入口接线 |
+| `rh6-cluster-bare-cb-migration` | 4 个 meshlet 句柄：`CreateCommandBuffer` → `CreateComputeCommandBuffer`；use set 登记；`StreamSubmit`/非 chain `Submit` 两条路径都取 token；去掉帧内无界 `WaitLastSubmitFence`（改为 token + 泵） | 诊断缓冲区；交换链；退休入口接线 |
 | `rh6-cull-diagnostic-lifecycle` | 上述 (a)(b)(c)；保留 `discard=true` 语义与既有有界读回 | 4 个 meshlet 句柄；Cluster 提交形态 |
 
 两者都不以「管线/缓冲退休入口已接线」为前提——那归 `rh7-production-retire-wiring`；本节点只保证
@@ -5872,6 +5873,11 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 4. 改完后重跑全量自检确认 G1/G2 与逐节点门禁无回归。
 
 本条不改变 `cluster-bare-cb-migration` 的功能范围，只声明一个必须先做的机械前置。
+
+**执行记录**：上述机械前置已由会话任务 `rh6-cluster-id-normalization` 完成——图内 id 与
+`rh11-push-remotes` 前置条目已更名为 `rh6-cluster-bare-cb-migration`（142 节点 / 568 边 /
+推送依赖 141，计数不变）；本文档与三份 r6 文档的活引用已同步（§75 保留快照并加旁注），
+历史证据 JSON 不回改；全量自检重跑无回归。本节保留发现时的旧 id 快照，后续引用一律用新 id。
 ## 84 rh7-pass-retire：通道级管线收割与关闭前可见性
 
 §82 把缺口定在三条：推迟管线无人收割、GPU 在飞退役未接线、关闭前无泵空。本节关闭第一条与第三条的
@@ -6205,7 +6211,7 @@ SAFE_CLEAR(bindless_texture_manager_)   // 之后才拆引用这些句柄的描�
 - 未改 `TxProveSubmitted` 的跨队列硬阻塞语义；未改 present 成败不改写「已提交」事实的红线（A3）。
 ## 91 rh6-cull-diagnostic-lifecycle：诊断缓冲区的生命周期边界与既有依据
 
-§83.3 已把 5 个句柄拆成两件事：4 个 meshlet 工作项句柄归 `cluster-bare-cb-migration`，
+§83.3 已把 5 个句柄拆成两件事：4 个 meshlet 工作项句柄归 `rh6-cluster-bare-cb-migration`，
 `cull_diagnostic_handle_` 单列。本节按 §83.3 收窄后的三项完成。
 
 ### 91.1 已有的两条依据（先确认再补）

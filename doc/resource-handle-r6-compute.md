@@ -135,11 +135,11 @@ dispatch 登记一次」。
    `late_meshlet_work_item_handle_`、`late_meshlet_work_item_count_handle_`（Cluster
    meshlet 展开路径消费，不属本节点的 cull dispatch）与 `cull_diagnostic_handle_`
    （debug-bridge 诊断读回，由 capture 队列自己同步）。前三族随
-   `cluster-bare-cb-migration` 节点迁移，诊断表随 debug-bridge 收口节点处理。
+   `rh6-cluster-bare-cb-migration` 节点迁移，诊断表随 debug-bridge 收口节点处理。
 4. **Cluster 裸命令缓冲不在本节点范围**。`GPUCullSystem` 之外的 cluster 展开路径
-   仍走裸 CB，已登记为后续节点 `cluster-bare-cb-migration`。
+   仍走裸 CB，已登记为后续节点 `rh6-cluster-bare-cb-migration`。
 
 ## 6. 后续
 
 按任务图顺序：`rh6-model-indirect` → `rh6-shadow` → `rh6-offscreen` → `rh6-coverage-gate`；
-`cluster-bare-cb-migration` 承接 §5.3/§5.4 的出界项。
+`rh6-cluster-bare-cb-migration` 承接 §5.3/§5.4 的出界项。
