@@ -5613,3 +5613,73 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 68 条前置关系（另保留 `plan-graph-*` 自身的依赖边），清掉 52 条指向已归档节点的过期边，
 复核 0 悬空。`cluster-bare-cb-migration` 仍处 `blocked`：`doc/resource-handle-r6-compute.md:130-150`
 记录的 5 处裸句柄尚未定夺，不属于本节点范围。
+
+## 81 解决方案拆分：Cluster 迁移解阻、诊断句柄分离、交换链与验证缺口入图
+
+§80 之后用户就「现状 / BLOCK / 待决策」逐项拍板：**Cluster 迁移纳入本轮闭环**、**新任务同步写入权威图**
+、**交换链 `TxConvergeUseSet` 与历史验证缺口一并排入修复/核实任务**。本节记录据此新增的 4 个节点与
+14 条边，图中计数由 `138 节点 / 554 边 / 推送依赖 137` 变为 `142 节点 / 568 边 / 推送依赖 141`。
+
+### 81.1 解除 `cluster-bare-cb-migration` 的阻塞
+
+原状态 `blocked` 的依据是「5 处裸句柄尚未定夺」。复核后拆成两件事，不再是同一个验收结论：
+
+- 四个 meshlet 句柄（`meshlet_work_item_handle_`、`meshlet_work_item_count_handle_`、
+  `late_meshlet_work_item_handle_`、`late_meshlet_work_item_count_handle_`）随
+  `src\ecs\support\cull\GPUCullSystem.cpp:1463/:1494/:1522/:1547` 的登记路径归 Cluster 迁移。
+- `cull_diagnostic_handle_`（`:1566` 登记、`:2624-2649` 生产写、capture 侧读回）是**另一条所有权链**，
+  不能仅凭「capture 队列自己同步」推定整体安全，单列为 `rh6-cull-diagnostic-lifecycle`。
+
+`cluster-bare-cb-migration` 因此由 `blocked` 改为 `planned`，并新增前置 `cluster-cb-audit`。
+
+### 81.2 新增的 4 个节点
+
+均 `status: planned`，无证据文件，不触发 G2 交叉矛盾。
+
+1. `cluster-cb-audit`（investigation，← `rh6-compute`）——先盘点 `ClusterWorkItemGen` / `ClusterCutProbe`
+   的实际提交、帧槽、fence、取消与关闭路径。既有的 `StreamSubmit` / `StreamTryRetire` 状态机必须原样保留其
+   单次提交与屏障语义，不能把「已有同步」误判为「没有同步」而重写。
+2. `rh6-cull-diagnostic-lifecycle`（implementation，← `cluster-cb-audit`、`rh6-compute`）——为诊断句柄
+   建立独立的用途登记、提交/capture 同步证明与生命周期回归。
+3. `rh6-swapchain-use-set`（implementation，← `rh6-coverage-gate`）——修复 `VKSwapchainRenderTarget.cpp`
+   中 `TxConvergeForReuse` / `TxRetireAll` 未接 `TxConvergeUseSet` 的第 7 类 choke 缺口
+   （见 `doc/resource-handle-r6-coverage-gate.md` 诚实边界第 1 条），补齐真机提交与失败/取消收敛证据，
+   结束「只有源码钉、没有运行时证据」的状态。
+4. `rh11-validation-gaps-audit`（investigation，← `rh6-coverage-gate`）——复现并界定历史验证缺口：
+   `TestCaptureGroup` 的 `DebugCaptureQueue` 未解析符号、`sndfile.lib` 与 `WasmCScriptHost_codegen`
+   对全量构建的影响、CTest `-L resource_handle` 过滤失效、以及真机绘制/像素校验所需 `.spv` 产物的
+   获取或生成路径；同时复核 CG 源码钉清单的人工维护边界。
+
+### 81.3 边的调整（共 14 条）
+
+| 下游 | 新增前置 |
+| --- | --- |
+| `cluster-cb-audit` | `rh6-compute` |
+| `cluster-bare-cb-migration` | `cluster-cb-audit` |
+| `rh6-cull-diagnostic-lifecycle` | `cluster-cb-audit`、`rh6-compute` |
+| `rh6-swapchain-use-set` | `rh6-coverage-gate` |
+| `rh7-production-token-contract` | `rh6-swapchain-use-set` |
+| `rh11-validation-gaps-audit` | `rh6-coverage-gate` |
+| `rh11-gpu-evidence-harness` | `rh11-validation-gaps-audit` |
+| `rh9-build-matrix` | `rh11-validation-gaps-audit` |
+| `rh11-final-handoff` | `rh6-cull-diagnostic-lifecycle` |
+| `rh11-push-remotes` | 上述 4 个新节点 |
+
+即新节点自身前置 6 条、下游追加 8 条。取舍说明：`rh6-swapchain-use-set` 挂在
+`rh7-production-token-contract` 之前，因为统一契约要引用交换链侧的真实收敛凭据，否则契约会建在
+未验证的第七类 choke 上；`rh6-cull-diagnostic-lifecycle` 只汇入 `rh11-final-handoff`，不进入
+`rh7-unpin-gate`，因为它约束的是诊断读回而非 Geometry 卸载。
+
+### 81.4 门禁与自检计数
+
+`scripts/ci/test-resource-task-evidence.ps1` 的 G1 期望改为
+**`142 节点 / 568 边 / 推送依赖 141`**（脚本头部说明同步）；`doc/resource-handle-evidence-gate.md`
+的现状计数一并更新。`Test-GraphIntegrity` 要求 `rh11-push-remotes` 依赖其余每一个节点，故 4 个新 id
+必须同时进入其前置列表。Python 侧独立复核：142 节点、568 边、推送覆盖 141/141、无重复 id、
+无悬空前置、Kahn 全排序（无环）、文件保持纯 LF。证据目录未新增文件，仍为 115 份 / 109 个 task 键。
+
+### 81.5 会话待办口径
+
+新增的 4 个节点与已解阻的 `cluster-bare-cb-migration` 均进入会话活动清单；`plan-sync-new-tasks`
+是本节的执行元任务，图与门禁同步提交后即归档删除。全量活动节点 34 项（含该元任务）、依赖 81 条、
+无环。

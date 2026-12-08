@@ -711,12 +711,30 @@
       "status": "done"
     },
     {
-      "id": "cluster-bare-cb-migration",
-      "kind": "implementation",
+      "id": "cluster-cb-audit",
+      "kind": "investigation",
+      "status": "planned",
       "prerequisites": [
         "rh6-compute"
-      ],
-      "status": "planned"
+      ]
+    },
+    {
+      "id": "cluster-bare-cb-migration",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "cluster-cb-audit",
+        "rh6-compute"
+      ]
+    },
+    {
+      "id": "rh6-cull-diagnostic-lifecycle",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "cluster-cb-audit",
+        "rh6-compute"
+      ]
     },
     {
       "id": "rh6-upload",
@@ -762,6 +780,14 @@
         "rh6-readback",
         "rh6-shadow",
         "rh6-upload"
+      ]
+    },
+    {
+      "id": "rh6-swapchain-use-set",
+      "kind": "implementation",
+      "status": "planned",
+      "prerequisites": [
+        "rh6-coverage-gate"
       ]
     },
     {
@@ -935,6 +961,7 @@
       "kind": "implementation",
       "status": "planned",
       "prerequisites": [
+        "rh6-swapchain-use-set",
         "rh7-buffer-retire",
         "rh7-compute-retire",
         "rh7-custom-retire",
@@ -1086,6 +1113,7 @@
       "id": "rh9-build-matrix",
       "kind": "implementation",
       "prerequisites": [
+        "rh11-validation-gaps-audit",
         "rh8-profile",
         "rh9-dispatch-lifecycle"
       ]
@@ -1125,10 +1153,19 @@
       ]
     },
     {
+      "id": "rh11-validation-gaps-audit",
+      "kind": "investigation",
+      "status": "planned",
+      "prerequisites": [
+        "rh6-coverage-gate"
+      ]
+    },
+    {
       "id": "rh11-gpu-evidence-harness",
       "kind": "implementation",
       "status": "planned",
       "prerequisites": [
+        "rh11-validation-gaps-audit",
         "rh6-coverage-gate",
         "rh8-profile"
       ]
@@ -1184,6 +1221,7 @@
         "rh11-performance",
         "rh4-reference-gate",
         "rh5-wire-contract",
+        "rh6-cull-diagnostic-lifecycle",
         "rh9-build-matrix"
       ]
     },
@@ -1327,7 +1365,11 @@
         "rh4-buffer-consumer-migration",
         "rh4-buffer-consumer-asset",
         "rh4-buffer-consumer-audit",
-        "cluster-bare-cb-migration"
+        "cluster-bare-cb-migration",
+        "cluster-cb-audit",
+        "rh11-validation-gaps-audit",
+        "rh6-cull-diagnostic-lifecycle",
+        "rh6-swapchain-use-set"
       ]
     },
     {
