@@ -39,6 +39,10 @@ namespace hgl::graph
     // ⇒ 同样按 major 换名字：旧消费方若把「在 suspects 里」当成「不安全」会读错。
     constexpr const char *kResourceDanglingSchemaName = "ulre.resource.dangling/3";
     constexpr const char *kResourceProfileSchemaName  = "ulre.resource.profile";
+    // rh9-metrics 新增的两份文档：快照的规范文本出口与来源账本出口。
+    constexpr const char *kResourceSnapshotSchemaName = "ulre.resource.snapshot";
+    constexpr const char *kResourceSourcesSchemaName  = "ulre.resource.sources";
+    constexpr const char *kResourceBaselineSchemaName = "ulre.resource.baseline";
     constexpr uint32      kResourceProtocolSchemaVersion = 1;
 
     /// `resource.get_metrics` 的字段名清单摘要（口径见上）
@@ -47,6 +51,12 @@ namespace hgl::graph
     uint64 GetResourceDanglingSchemaHash();
     /// `resource.get_profile` 的字段名清单摘要
     uint64 GetResourceProfileSchemaHash();
+    /// `resource.get_snapshot` 的字段名清单摘要
+    uint64 GetResourceSnapshotSchemaHash();
+    /// `resource.get_sources` 的字段名清单摘要
+    uint64 GetResourceSourcesSchemaHash();
+    /// `resource.save_baseline` 的字段名清单摘要
+    uint64 GetResourceBaselineSchemaHash();
 
     /**
      * 句柄的对外文本形式（32 字符小写 hex，见 `rh1-codec-hash`）。
@@ -102,4 +112,40 @@ namespace hgl::graph
      * 因此各行的时刻相同，可以直接横向比较。
      */
     AnsiString BuildResourceProfileJSON();
+
+    /**
+     * `resource.get_snapshot`：账本快照 + **规范文本**（rh9-metrics）。
+     *
+     * 与 `resource.get_metrics` 的数值同源同口径，区别只在一个字段：`canonical`
+     * 是按 §92.1 冻结形式拼出的逐字节可比对文本（首行总数、行按 kind 升序、
+     * 字段固定顺序、十进制无填充）。回归比对要的是「同一状态两次采集必须完全相同」，
+     * JSON 的键序与浮点格式都不适合承担这件事，因此把文本一并给出。
+     *
+     * 只读快照，不触发任何发布；发布时机仍由帧边界的 RefreshAll 决定。
+     */
+    AnsiString BuildResourceSnapshotJSON();
+
+    /**
+     * `resource.get_sources`：来源账本（rh8-source-ledger）的协议出口。
+     *
+     * 两半事实：`rows` 是逐来源明细（含调用方登记的名字），`kinds` 是按大类聚合
+     * （§35.3 deferred 到本任务的口径）。`ledger_rejected` 是账本级拒绝
+     * （非法 kind / 空名 / 未登记 id / count 0），与行内 `rejected` 不是同一口径。
+     *
+     * `healthy` 只看「有没有未归还的持有」与「有没有超额释放」：登记被拒是调用方
+     * 参数问题，单独由 `ledger_rejected` 暴露，不混进资源健康结论。
+     */
+    AnsiString BuildResourceSourcesJSON();
+
+    /**
+     * `resource.save_baseline`：把当前基线文本写盘（rh9-metrics，§98.10）。
+     *
+     * 文本是三段合成：`[snapshot]` / `[profile]` / `[sources]`，口径与
+     * `hgl/core/ResourceTelemetryBaseline.h` 一致。落盘目录固定为 `.ulre-captures`，
+     * 文件名带微秒时间戳 —— **不接受调用方传入路径**，调试桥不新增任意写盘面。
+     *
+     * 响应里同时给出 `canonical`（全文）与 `path` / `bytes`，工具侧可以既不读盘
+     * 也拿到可比对文本。失败时 `valid` 为假、`error` 给出原因，不抛异常。
+     */
+    AnsiString SaveResourceTelemetryBaselineJSON();
 }//namespace hgl::graph

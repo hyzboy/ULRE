@@ -1,8 +1,11 @@
 #include <hgl/vk/ResourceTelemetryJson.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/core/ResourceReferenceSnapshot.h>
+#include <hgl/core/ResourceTelemetryBaseline.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/util/json/JsonTool.h>
+#include <hgl/time/Time.h>
+#include <hgl/utf.h>
 #include <cstring>
 
 namespace hgl::graph
@@ -80,6 +83,39 @@ namespace hgl::graph
         "blocked_release", "deferred_released", "unleased_peek",
     };
 
+    // ── rh9-metrics：快照规范文本 / 来源账本 / 基线落盘 ──────────────────────
+    //
+    // snapshot 与 metrics 数值同源，只多一个 `canonical`（§92.1 冻结文本）。
+    // 行字段直接复用 kMetricsRowFields：同一份行契约不得出现第二份清单。
+    static const char *const kSnapshotTopFields[] = {
+        "valid", "healthy",
+        "total_live", "total_stale_resolve", "total_generation_wrap",
+        "total_pending_releases", "total_borrowed_slots",
+        "breach_close", "publisher_rejected",
+        "snapshot_refresh_count", "snapshot_refreshable_publishers",
+        "canonical", "rows",
+    };
+
+    static const char *const kSourcesTopFields[] = {
+        "valid", "healthy",
+        "total_sources", "total_live", "total_over_release",
+        "total_rejected", "ledger_rejected", "has_live_leak",
+        "kinds", "rows",
+    };
+
+    static const char *const kSourcesRowFields[] = {
+        "source_id", "kind", "name",
+        "acquired", "released", "live", "over_release", "rejected",
+    };
+
+    static const char *const kSourcesKindFields[] = {
+        "kind", "sources", "acquired", "released", "live", "over_release", "rejected",
+    };
+
+    static const char *const kBaselineTopFields[] = {
+        "valid", "path", "bytes", "line_count", "canonical", "error",
+    };
+
     /**
      * suspects 的收录判据分层（rh9-audit）。顺序冻结于
      * `doc/resource-handle-lifecycle-metrics-fields.md` §5，不得重排：
@@ -110,10 +146,11 @@ namespace hgl::graph
     }
 
     /// 单行的「回收链压力」分数：只累加**瞬时**量（累计计数会让分数永不归零）。
+    /// 口径本体在核心层 `ResourcePressureOf`（rh9-metrics），协议与基线共用一份，
+    /// 避免「画像说卡着、基线说没卡」这种两份公式分叉。
     static uint64 ProfilePressureOf(const ResourceTelemetryLedger::Row &row)
     {
-        return static_cast<uint64>(row.pending_releases)
-             + static_cast<uint64>(row.borrowed_slots);
+        return ResourcePressureOf(row);
     }
 
     template<int N>
@@ -154,6 +191,27 @@ namespace hgl::graph
         return hash;
     }
 
+    uint64 GetResourceSnapshotSchemaHash()
+    {
+        static const uint64 hash = HashFieldNames(kSnapshotTopFields)
+                                 ^ (HashFieldNames(kMetricsRowFields) * 0x9E3779B97F4A7C15ull);
+        return hash;
+    }
+
+    uint64 GetResourceSourcesSchemaHash()
+    {
+        static const uint64 hash = HashFieldNames(kSourcesTopFields)
+                                 ^ (HashFieldNames(kSourcesRowFields) * 0x9E3779B97F4A7C15ull)
+                                 ^ (HashFieldNames(kSourcesKindFields) * 0xC2B2AE3D27D4EB4Full);
+        return hash;
+    }
+
+    uint64 GetResourceBaselineSchemaHash()
+    {
+        static const uint64 hash = HashFieldNames(kBaselineTopFields);
+        return hash;
+    }
+
     static nlohmann::json MakeSchemaBlock(const char *name, const uint64 hash)
     {
         return nlohmann::json{
@@ -172,10 +230,9 @@ namespace hgl::graph
         return array;
     }
 
-    AnsiString BuildResourceMetricsJSON()
+    /// 行序列化的唯一实现：metrics 与 snapshot 共用，保证两份文档的行逐字段一致。
+    static nlohmann::json MakeTelemetryRows(const ResourceTelemetryLedger::Snapshot &snapshot)
     {
-        const auto snapshot = GetResourceTelemetryLedger().GetSnapshot();
-
         nlohmann::json rows = nlohmann::json::array();
 
         for (int i = 0; i < snapshot.rows.GetCount(); ++i)
@@ -206,6 +263,15 @@ namespace hgl::graph
                 {"reserved_slots", row.reserved_slots},
                 {"registration_rejected", row.registration_rejected}});
         }
+
+        return rows;
+    }
+
+    AnsiString BuildResourceMetricsJSON()
+    {
+        const auto snapshot = GetResourceTelemetryLedger().GetSnapshot();
+
+        const nlohmann::json rows = MakeTelemetryRows(snapshot);
 
         // 健康判据（B0.4 冻结）：代际失配 / 违约关闭 / 账本丢数 任一命中即不健康。
         // borrowed_slots 与 pending_releases 是正常中间态，不参与判据。
@@ -403,6 +469,146 @@ namespace hgl::graph
                                                static_cast<int>(sizeof(kDanglingSiteFields) / sizeof(kDanglingSiteFields[0])))},
             {"suspect_fields", MakeFieldNameArray(kDanglingSuspectFields,
                                                   static_cast<int>(sizeof(kDanglingSuspectFields) / sizeof(kDanglingSuspectFields[0])))}};
+
+        return AnsiString(document.dump().c_str());
+    }
+
+    AnsiString BuildResourceSnapshotJSON()
+    {
+        const auto snapshot = GetResourceTelemetryLedger().GetSnapshot();
+
+        const nlohmann::json rows = MakeTelemetryRows(snapshot);
+
+        // 规范文本与上面的数值取自**同一次**快照：两次 GetSnapshot 之间若有发布者
+        // 重读，文本与 rows 就会描述不同时刻，回归比对会把这种漂移误报成字段变更。
+        const AnsiString canonical = BuildResourceSnapshotCanonicalText(snapshot);
+
+        const bool healthy = snapshot.total_stale_resolve == 0
+                          && snapshot.breach_close == 0
+                          && snapshot.publish_rejected == 0;
+
+        const nlohmann::json document{
+            {"valid",true},
+            {"healthy", healthy},
+            {"total_live", snapshot.total_live},
+            {"total_stale_resolve", snapshot.total_stale_resolve},
+            {"total_generation_wrap", snapshot.total_generation_wrap},
+            {"total_pending_releases", snapshot.total_pending_releases},
+            {"total_borrowed_slots", snapshot.total_borrowed_slots},
+            {"breach_close", snapshot.breach_close},
+            {"publisher_rejected", snapshot.publish_rejected},
+            {"snapshot_refresh_count", snapshot.refresh_all_count},
+            {"snapshot_refreshable_publishers", snapshot.refreshable_publishers},
+            {"canonical", canonical.c_str()},
+            {"rows", rows},
+            {"schema", kResourceSnapshotSchemaName},
+            {"schema_version", kResourceProtocolSchemaVersion},
+            {"schema_hash", GetResourceSnapshotSchemaHash()},
+            {"fields", MakeFieldNameArray(kSnapshotTopFields,
+                                          static_cast<int>(sizeof(kSnapshotTopFields) / sizeof(kSnapshotTopFields[0])))},
+            {"row_fields", MakeFieldNameArray(kMetricsRowFields,
+                                              static_cast<int>(sizeof(kMetricsRowFields) / sizeof(kMetricsRowFields[0])))}};
+
+        return AnsiString(document.dump().c_str());
+    }
+
+    AnsiString BuildResourceSourcesJSON()
+    {
+        const auto snapshot = GetResourceSourceLedger().GetSnapshot();
+        const auto aggregate = BuildResourceSourceAggregate(snapshot,
+                                                            GetResourceSourceLedger().GetRejectedCount());
+
+        nlohmann::json rows = nlohmann::json::array();
+
+        for (int i = 0; i < snapshot.rows.GetCount(); ++i)
+        {
+            const auto &row = snapshot.rows[i];
+
+            rows.push_back({
+                {"source_id", row.source_id},
+                {"kind", GetResourceKindName(row.kind)},
+                {"name", row.name},
+                {"acquired", row.acquired},
+                {"released", row.released},
+                {"live", row.live},
+                {"over_release", row.over_release},
+                {"rejected", row.rejected}});
+        }
+
+        nlohmann::json kinds = nlohmann::json::array();
+
+        for (int i = 0; i < aggregate.kinds.GetCount(); ++i)
+        {
+            const auto &row = aggregate.kinds[i];
+
+            kinds.push_back({
+                {"kind", GetResourceKindName(row.kind)},
+                {"sources", row.sources},
+                {"acquired", row.acquired},
+                {"released", row.released},
+                {"live", row.live},
+                {"over_release", row.over_release},
+                {"rejected", row.rejected}});
+        }
+
+        // 来源侧的健康只看「持有是否归还」与「是否超额释放」。登记被拒（非法 kind /
+        // 空名 / 未登记 id）是调用方参数问题，单独由 ledger_rejected 暴露。
+        const bool healthy = !aggregate.has_live_leak
+                          && snapshot.total_over_release == 0;
+
+        const nlohmann::json document{
+            {"valid",true},
+            {"healthy", healthy},
+            {"total_sources", snapshot.total_sources},
+            {"total_live", snapshot.total_live},
+            {"total_over_release", snapshot.total_over_release},
+            {"total_rejected", aggregate.total_rejected},
+            {"ledger_rejected", aggregate.ledger_rejected},
+            {"has_live_leak", aggregate.has_live_leak},
+            {"kinds", kinds},
+            {"rows", rows},
+            {"schema", kResourceSourcesSchemaName},
+            {"schema_version", kResourceProtocolSchemaVersion},
+            {"schema_hash", GetResourceSourcesSchemaHash()},
+            {"fields", MakeFieldNameArray(kSourcesTopFields,
+                                          static_cast<int>(sizeof(kSourcesTopFields) / sizeof(kSourcesTopFields[0])))},
+            {"row_fields", MakeFieldNameArray(kSourcesRowFields,
+                                              static_cast<int>(sizeof(kSourcesRowFields) / sizeof(kSourcesRowFields[0])))},
+            {"kind_fields", MakeFieldNameArray(kSourcesKindFields,
+                                               static_cast<int>(sizeof(kSourcesKindFields) / sizeof(kSourcesKindFields[0])))}};
+
+        return AnsiString(document.dump().c_str());
+    }
+
+    AnsiString SaveResourceTelemetryBaselineJSON()
+    {
+        const AnsiString text = BuildResourceTelemetryBaselineText();
+
+        // 目录固定、文件名带微秒时间戳：调试桥不接受调用方传入路径，
+        // 因此这里不新增「任意路径写盘」面（与 .ulre-captures 的既有落盘一致）。
+        AnsiString relative;
+        Sprintf(relative, ".ulre-captures%cresource_baseline_%llu.txt",
+                static_cast<char>(HGL_DIRECTORY_SEPARATOR),
+                static_cast<unsigned long long>(GetTimeUs()));
+
+        const OSString path = ToOSString(relative.c_str());
+        const bool     ok   = WriteResourceTelemetryBaseline(path, text);
+
+        AnsiStringList lines;
+        SplitResourceBaselineLines(text, lines);
+
+        const nlohmann::json document{
+            {"valid", ok},
+            {"path", relative.c_str()},
+            {"bytes", static_cast<uint64>(text.Length())},
+            {"line_count", static_cast<uint32>(lines.GetCount())},
+            {"canonical", text.c_str()},
+            {"error", ok ? "" : "baseline_write_failed"},
+            {"schema", kResourceBaselineSchemaName},
+            {"schema_version", kResourceProtocolSchemaVersion},
+            {"schema_hash", GetResourceBaselineSchemaHash()},
+            {"fields", MakeFieldNameArray(kBaselineTopFields,
+                                          static_cast<int>(sizeof(kBaselineTopFields) / sizeof(kBaselineTopFields[0])))}};
 
         return AnsiString(document.dump().c_str());
     }

@@ -14,6 +14,12 @@
 //   J9 并发下每份指标响应内部自洽（行求和==总量、healthy⇔判据字段全零），
 //      且读写窗口经握手保证真正重叠。
 //   J10 suspects 按冻结判据分层收录、每条带 8 个字段，且正常中间态不翻 healthy。
+//   J11 `resource.get_snapshot` 的行数组与 `resource.get_metrics` 逐字段同源，
+//       并附带核心层规范文本（取自同一次快照，不是各自算一遍）。
+//   J12 `resource.get_sources` 暴露来源账本：逐来源明细带名字、大类聚合按 kind 升序且不带名字；
+//       行内 rejected 与 ledger_rejected 是两个口径，登记被拒只进后者。
+//   J13 `resource.save_baseline` 真的把三段基线写进固定目录，回读逐字节相同，
+//       文档里的 bytes / line_count 与规范文本自洽。
 //
 // 依赖 ULRE_ENABLE_DEBUG_BRIDGE（协议实现编在该门控内），关闭时不注册本目标。
 
@@ -22,6 +28,10 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceTelemetryBaseline.h>
+#include <hgl/core/ResourceSourceLedger.h>
+#include <hgl/filesystem/FileSystem.h>
+#include <hgl/utf.h>
 #include <hgl/util/json/JsonTool.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -63,6 +73,49 @@ namespace
     {
         const auto it = node.find(key);
         return it != node.end() && it->is_number();
+    }
+
+    // 字段清单必须与文档实际键**双向**一致：清单里的键必须存在，文档里的键必须登记。
+    // 只校验「清单里的键都在」会漏掉新增输出键忘记登记的情况，而那正是对外契约破裂的形态。
+    bool CheckFieldRegistry(const nlohmann::json &doc, const char *const *extra_schema_keys,
+                            const int extra_count, const char *what)
+    {
+        const auto fields = doc.find("fields");
+        if (fields == doc.end() || !fields->is_array())
+            return false;
+
+        int listed = 0;
+        for (const auto &name : *fields)
+        {
+            if (!name.is_string())
+                return false;
+            if (doc.find(name.get<std::string>()) == doc.end())
+                return false;
+            ++listed;
+        }
+
+        int actual = 0;
+        for (auto it = doc.begin(); it != doc.end(); ++it)
+        {
+            ++actual;
+            const std::string &key = it.key();
+            bool known = false;
+            for (const auto &name : *fields)
+                if (name.is_string() && name.get<std::string>() == key)
+                {
+                    known = true;
+                    break;
+                }
+            for (int i = 0; !known && i < extra_count; ++i)
+                if (key == extra_schema_keys[i])
+                    known = true;
+            if (!known)
+            {
+                GLogError(u8"%s: 输出键未登记进字段清单：%s", what, key.c_str());
+                return false;
+            }
+        }
+        return listed > 0 && actual == listed + extra_count;
     }
 
     // ── J9 读取线程：持续取完整指标响应并核对内部自洽 ──────────────────────
@@ -670,6 +723,190 @@ int main()
         }
 
         ledger.Reset();
+    }
+
+    // ── J11：resource.get_snapshot 与指标文档同源，并带核心层规范文本 ──────────────
+    {
+        ledger.Reset();
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> snap_geo;
+        snap_geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        Payload sa, sb;
+        snap_geo.Acquire(&sa);
+        snap_geo.Acquire(&sb);
+        ledger.Publish(snap_geo);
+
+        const nlohmann::json doc     = Parse(BuildResourceSnapshotJSON());
+        const nlohmann::json metrics = Parse(BuildResourceMetricsJSON());
+
+        Check(!doc.is_discarded(), "J11 快照文档必须是合法 JSON");
+        Check(!metrics.is_discarded(), "J11 前置：指标文档必须是合法 JSON");
+        Check(doc.value("valid", false), "J11 valid 为真");
+        Check(doc["rows"].is_array() && doc["rows"].size() == 1, "J11 只登记 Geometry 一行");
+        Check(doc.value("total_live", 0ull) == 2ull, "J11 total_live 为 2");
+        Check(doc.value("healthy", false), "J11 干净场景 healthy 为真");
+
+        // 同源：行数组必须与指标文档逐字段相同，而不是各算一遍再碰巧相等。
+        Check(doc["rows"] == metrics["rows"], "J11 rows 与指标文档逐字段同源");
+        Check(doc.value("total_live", 0ull) == metrics.value("total_live", 99ull),
+              "J11 total_live 与指标文档一致");
+        Check(doc.value("healthy", false) == metrics.value("healthy", true),
+              "J11 healthy 与指标文档一致");
+
+        const std::string canonical = doc.value("canonical", std::string());
+        Check(!canonical.empty(), "J11 canonical 非空");
+        const auto snap = ledger.GetSnapshot();
+        Check(canonical == std::string(BuildResourceSnapshotCanonicalText(snap).c_str()),
+              "J11 canonical 与核心层规范文本逐字节相同");
+
+        Check(doc.value("schema", std::string()) == std::string(kResourceSnapshotSchemaName),
+              "J11 schema 名与导出常量一致");
+        Check(doc.value("schema_version", 0u) == kResourceProtocolSchemaVersion,
+              "J11 schema_version 与协议版本一致");
+        const uint64 snap_hash = doc.value("schema_hash", 0ull);
+        Check(snap_hash == GetResourceSnapshotSchemaHash(), "J11 schema_hash 与实现一致");
+        Check(snap_hash != 0, "J11 schema_hash 非零");
+        Check(snap_hash != GetResourceMetricsSchemaHash(), "J11 与指标 schema 摘要互不相同");
+        Check(snap_hash != GetResourceSourcesSchemaHash(), "J11 与来源 schema 摘要互不相同");
+        Check(snap_hash != GetResourceBaselineSchemaHash(), "J11 与基线 schema 摘要互不相同");
+        Check(GetResourceSnapshotSchemaHash() == snap_hash, "J11 摘要稳定可复算");
+
+        const char *const snapshot_schema_keys[] = {
+            "schema", "schema_version", "schema_hash", "fields", "row_fields"
+        };
+        Check(CheckFieldRegistry(doc, snapshot_schema_keys, 5, "J11 快照文档"),
+              "J11 实际键与登记清单完全一致");
+        Check(doc["fields"].size() == 13, "J11 顶层字段清单 13 项");
+        Check(doc["row_fields"].size() == 22, "J11 行字段清单 22 项");
+        Check(doc["rows"][0].size() == doc["row_fields"].size(), "J11 行键数与 row_fields 一致");
+
+        ledger.Reset();
+    }
+
+    // ── J12：resource.get_sources 暴露来源账本，两个 rejected 口径分开 ─────────────
+    {
+        auto &sources = GetResourceSourceLedger();
+        sources.Reset();
+
+        const uint32 ta = sources.RegisterSource(ResourceKind::Texture, "asset:/tex/a");
+        const uint32 tb = sources.RegisterSource(ResourceKind::Texture, "asset:/tex/b");
+        const uint32 gg = sources.RegisterSource(ResourceKind::Geometry, "asset:/geo/g");
+        Check(ta != ResourceSourceLedger::kInvalidSource, "J12 来源 a 登记成功");
+        Check(tb != ResourceSourceLedger::kInvalidSource, "J12 来源 b 登记成功");
+        Check(gg != ResourceSourceLedger::kInvalidSource, "J12 来源 g 登记成功");
+        Check(sources.RecordAcquire(ta, 2), "J12 a 获取 2");
+        Check(sources.RecordAcquire(tb, 1), "J12 b 获取 1");
+        Check(sources.RecordAcquire(gg, 1), "J12 g 获取 1");
+        Check(sources.RecordRelease(gg, 1), "J12 g 归还 1");
+        Check(sources.RecordRelease(tb, 3), "J12 b 超额归还 3");
+
+        const nlohmann::json doc = Parse(BuildResourceSourcesJSON());
+        Check(!doc.is_discarded(), "J12 来源文档必须是合法 JSON");
+        Check(doc.value("valid", false), "J12 valid 为真");
+        Check(doc["rows"].is_array() && doc["rows"].size() == 3, "J12 逐来源明细 3 行");
+        Check(doc["kinds"].is_array() && doc["kinds"].size() == 2, "J12 大类聚合 2 行");
+        Check(doc.value("total_sources", 0ull) == 3ull, "J12 total_sources 为 3");
+        Check(doc.value("total_live", 0ull) == 2ull, "J12 total_live 为 2");
+        Check(doc.value("total_over_release", 0ull) == 2ull, "J12 total_over_release 为 2");
+        Check(doc.value("has_live_leak", false), "J12 仍有未归还来源，has_live_leak 为真");
+        Check(!doc.value("healthy", true), "J12 有泄漏与超额归还，healthy 必须为假");
+
+        // 大类聚合按 kind 数值升序：Geometry 在 Texture 之前。
+        Check(doc["kinds"][0].value("kind", std::string()) ==
+                  std::string(GetResourceKindName(ResourceKind::Geometry)),
+              "J12 聚合首行是 Geometry");
+        Check(doc["kinds"][1].value("kind", std::string()) ==
+                  std::string(GetResourceKindName(ResourceKind::Texture)),
+              "J12 聚合次行是 Texture");
+        Check(doc["kinds"][0].value("sources", 0u) == 1u, "J12 Geometry 一个来源");
+        Check(doc["kinds"][0].value("live", 1ull) == 0ull, "J12 Geometry 已全部归还");
+        Check(doc["kinds"][1].value("sources", 0u) == 2u, "J12 Texture 两个来源");
+        Check(doc["kinds"][1].value("acquired", 0ull) == 3ull, "J12 Texture 累计获取 3");
+        Check(doc["kinds"][1].value("released", 0ull) == 3ull, "J12 Texture 累计归还 3");
+        Check(doc["kinds"][1].value("live", 0ull) == 2ull, "J12 Texture 仍在用 2");
+        Check(doc["kinds"][1].value("over_release", 0ull) == 2ull, "J12 Texture 超额归还 2");
+
+        // 名字只出现在逐来源明细里；基线与大类聚合刻意不带名字（调用方可给任意文本）。
+        Check(doc["rows"][0].size() == 8, "J12 来源行 8 字段");
+        Check(doc["kinds"][0].size() == 7, "J12 大类行 7 字段");
+        Check(doc["rows"][0].contains("name"), "J12 逐来源明细含来源名");
+        Check(!doc["kinds"][0].contains("name"), "J12 大类聚合不含来源名");
+
+        Check(doc.value("schema", std::string()) == std::string(kResourceSourcesSchemaName),
+              "J12 schema 名与导出常量一致");
+        Check(doc.value("schema_version", 0u) == kResourceProtocolSchemaVersion,
+              "J12 schema_version 与协议版本一致");
+        Check(doc.value("schema_hash", 0ull) == GetResourceSourcesSchemaHash(),
+              "J12 schema_hash 与实现一致");
+
+        const char *const sources_schema_keys[] = {
+            "schema", "schema_version", "schema_hash", "fields", "row_fields", "kind_fields"
+        };
+        Check(CheckFieldRegistry(doc, sources_schema_keys, 6, "J12 来源文档"),
+              "J12 实际键与登记清单完全一致");
+        Check(doc["fields"].size() == 10, "J12 顶层字段清单 10 项");
+        Check(doc["row_fields"].size() == 8, "J12 来源行字段清单 8 项");
+        Check(doc["kind_fields"].size() == 7, "J12 大类行字段清单 7 项");
+
+        // 行内 rejected 与账本级 rejected 是两个口径：登记被拒只进后者。
+        Check(doc.value("total_rejected", 1ull) == 0ull, "J12 行内 rejected 汇总为 0");
+        Check(doc.value("ledger_rejected", 1ull) == 0ull, "J12 尚无登记被拒");
+        Check(sources.RegisterSource(ResourceKind::Invalid, "bad") == ResourceSourceLedger::kInvalidSource,
+              "J12 非法大类登记被拒");
+        const nlohmann::json again = Parse(BuildResourceSourcesJSON());
+        Check(again.value("ledger_rejected", 0ull) == 1ull, "J12 登记被拒计入 ledger_rejected");
+        Check(again.value("total_rejected", 1ull) == 0ull, "J12 登记被拒不进行内 rejected");
+
+        sources.Reset();
+    }
+
+    // ── J13：resource.save_baseline 真的落盘，回读逐字节相同 ───────────────────────
+    {
+        const nlohmann::json doc = Parse(SaveResourceTelemetryBaselineJSON());
+        Check(!doc.is_discarded(), "J13 基线文档必须是合法 JSON");
+        Check(doc.value("valid", false), "J13 落盘成功");
+        Check(doc.value("error", std::string("x")).empty(), "J13 成功时 error 为空串");
+
+        const std::string path = doc.value("path", std::string());
+        Check(!path.empty(), "J13 path 非空");
+        Check(path.find(".ulre-captures") == 0, "J13 落盘目录固定为 .ulre-captures");
+        Check(path.find("resource_baseline_") != std::string::npos, "J13 文件名带基线前缀");
+
+        const std::string canonical = doc.value("canonical", std::string());
+        Check(doc.value("bytes", 0ull) == static_cast<uint64>(canonical.size()),
+              "J13 bytes 等于规范文本长度");
+        AnsiStringList lines;
+        SplitResourceBaselineLines(AnsiString(canonical.c_str()), lines);
+        Check(doc.value("line_count", 0u) == static_cast<uint32>(lines.GetCount()),
+              "J13 line_count 等于切分行数");
+        Check(lines.GetCount() > 3, "J13 三段基线多于三行");
+        Check(lines[0] == AnsiString("[snapshot]"), "J13 首段是 snapshot");
+
+        const OSString disk_path = ToOSString(path.c_str());
+        Check(filesystem::FileExist(disk_path), "J13 文件真的在磁盘上");
+        AnsiString back;
+        Check(ReadResourceTelemetryBaseline(disk_path, back), "J13 回读成功");
+        Check(back == AnsiString(canonical.c_str()), "J13 回读与规范文本逐字节相同");
+        Check(CompareResourceTelemetryBaseline(AnsiString(canonical.c_str()), back).same,
+              "J13 自比对无差异");
+
+        Check(doc.value("schema", std::string()) == std::string(kResourceBaselineSchemaName),
+              "J13 schema 名与导出常量一致");
+        Check(doc.value("schema_version", 0u) == kResourceProtocolSchemaVersion,
+              "J13 schema_version 与协议版本一致");
+        Check(doc.value("schema_hash", 0ull) == GetResourceBaselineSchemaHash(),
+              "J13 schema_hash 与实现一致");
+
+        const char *const baseline_schema_keys[] = {
+            "schema", "schema_version", "schema_hash", "fields"
+        };
+        Check(CheckFieldRegistry(doc, baseline_schema_keys, 4, "J13 基线文档"),
+              "J13 实际键与登记清单完全一致");
+        Check(doc["fields"].size() == 6, "J13 顶层字段清单 6 项");
+        Check(!doc.contains("row_fields"), "J13 基线文档没有行字段清单");
+
+        Check(filesystem::FileDelete(disk_path), "J13 清理基线文件");
+        Check(!filesystem::FileExist(disk_path), "J13 清理后文件不存在");
     }
 
     if (g_failed != 0)

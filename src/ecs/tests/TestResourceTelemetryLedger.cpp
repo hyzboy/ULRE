@@ -14,8 +14,10 @@
 // 运行：`TestResourceTelemetryLedger`，退出码 0 = 全部通过。
 
 #include <hgl/core/ResourceTelemetryLedger.h>
+#include <hgl/core/ResourceTelemetryBaseline.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/utf.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/sync/Atomic.h>
@@ -1174,6 +1176,250 @@ namespace
         Check(0 == ledger.GetPublisherCount(), "C4 守卫不得误伤正常 Unpublish");
 #endif
     }
+
+    // ── BM 生产基线设施（rh9-metrics）──────────────────────────────────────
+    // §92.3 把规范文本留在测试里当蓝本，把「生产侧落盘与比对」推迟到本任务。
+    // 这里要证明三件事：生产设施与蓝本**逐字节同源**；画像/来源聚合的口径与
+    // 协议文档一致；落盘、读回、逐行比对都可判定且差异能定位到行与段。
+    void TestProductionBaselineFacility()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        GenerationalSlotMap<TextureAssetTag, Payload> tex;
+        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
+
+        Payload a, b, c;
+        geo.Acquire(&a);
+        geo.Acquire(&b);
+        const auto hc = tex.Acquire(&c);
+
+        ledger.Publish(geo);
+        ledger.Publish(tex);
+
+        // BM-1 生产规范文本必须与测试蓝本逐字节相同（否则基线一上线就漂移）。
+        const ResourceTelemetryLedger::Snapshot s1 = ledger.GetSnapshot();
+        Check(BuildResourceSnapshotCanonicalText(s1) == CanonicalSnapshot(s1),
+              "BM-1 生产快照规范文本必须与测试蓝本逐字节相同");
+        Check(BuildResourceSnapshotCanonicalText(ledger.GetSnapshot()) == BuildResourceSnapshotCanonicalText(s1),
+              "BM-1 同一状态两次采集必须逐字节相同");
+
+        for (int i = 0; i < s1.rows.GetCount(); ++i)
+            Check(BuildResourceSnapshotRowText(s1.rows[i]) == CanonicalRow(s1.rows[i]),
+                  "BM-1 生产行文本必须与测试蓝本逐字节相同");
+
+        Payload d;
+        tex.Acquire(&d);
+        ledger.Publish(tex);
+
+        const ResourceTelemetryLedger::Snapshot s2 = ledger.GetSnapshot();
+        Check(BuildResourceSnapshotCanonicalText(s2) == CanonicalSnapshot(s2),
+              "BM-1 状态变化后生产规范文本仍须与蓝本相同");
+        Check(BuildResourceSnapshotCanonicalText(s2) != BuildResourceSnapshotCanonicalText(s1),
+              "BM-1 状态变化必须使规范文本变化");
+
+        // BM-2 画像：只收压力非 0 的大类，分数只累加瞬时量。
+        const ResourcePressureProfile p0 = BuildResourcePressureProfile(s2);
+        Check(0 == p0.kinds.GetCount(), "BM-2 无借用无推迟时画像必须为空");
+        Check(0ull == p0.pressure_total, "BM-2 无压力时总分必须为 0");
+
+        {
+            ResourceBorrow<TextureAssetTag, Payload> hold =
+                ResourceBorrow<TextureAssetTag, Payload>::Borrow(tex, hc);
+            Payload *handed = nullptr;
+            tex.ReleaseSlot(hc, handed);
+            ledger.Publish(tex);
+            ledger.RefreshAll();
+
+            const ResourcePressureProfile p1 = BuildResourcePressureProfile(ledger.GetSnapshot());
+            Check(1 == p1.kinds.GetCount(), "BM-2 只有被借用卡住的大类进画像");
+            Check(ResourceKind::Texture == p1.kinds[0].kind, "BM-2 画像行必须记录自己的 kind");
+            Check(1ull == p1.kinds[0].pressure, "BM-2 借用未归还时压力必须为 1");
+            Check(1ull == p1.pressure_total, "BM-2 总分必须等于逐行压力之和");
+            Check(1ull == p1.kinds[0].blocked_release,
+                  "BM-2 blocked_release 随行输出但不计入分数");
+
+            AnsiStringList plines;
+            SplitResourceBaselineLines(BuildResourceProfileCanonicalText(p1), plines);
+            Check(2 == plines.GetCount(), "BM-2 画像文本必须是首行总数加一行大类");
+            Check(plines[0] == AnsiString("pressure_total=1 kinds=1"), "BM-2 画像首行格式冻结");
+        }
+
+        ledger.RefreshAll();
+        const ResourcePressureProfile p2 = BuildResourcePressureProfile(ledger.GetSnapshot());
+        Check(1 == p2.kinds.GetCount(), "BM-2 归还后未收割仍算压力");
+        Check(1ull == p2.kinds[0].pending_releases, "BM-2 归还后推迟表必须有 1 项");
+        Check(0u == p2.kinds[0].borrowed_slots, "BM-2 归还后借用数必须归 0");
+
+        ValueArray<Payload *> pending;
+        tex.TakePendingReleased(pending);
+        ledger.Publish(tex);
+        ledger.RefreshAll();
+
+        const ResourcePressureProfile p3 = BuildResourcePressureProfile(ledger.GetSnapshot());
+        Check(0 == p3.kinds.GetCount(), "BM-2 收割后压力必须归零（不得被累计量钉住）");
+        Check(0ull == p3.pressure_total, "BM-2 收割后总分必须归零");
+
+        // BM-3 来源聚合：按 kind 升序、只收有来源的大类、两个拒绝口径不串扰。
+        ResourceSourceLedger sources;
+        const uint32 sa = sources.RegisterSource(ResourceKind::Texture, AnsiString("asset:/tex/a.png"));
+        const uint32 sb = sources.RegisterSource(ResourceKind::Texture, AnsiString("asset:/tex/b.png"));
+        const uint32 sg = sources.RegisterSource(ResourceKind::Geometry, AnsiString("asset:/geo/a.mesh"));
+        Check(sa != ResourceSourceLedger::kInvalidSource && sb != ResourceSourceLedger::kInvalidSource &&
+                  sg != ResourceSourceLedger::kInvalidSource,
+              "BM-3 三个来源必须登记成功");
+
+        sources.RecordAcquire(sa, 2);
+        sources.RecordAcquire(sb, 1);
+        sources.RecordAcquire(sg, 1);
+        sources.RecordRelease(sg, 1);
+        sources.RecordRelease(sb, 3);
+
+        const ResourceSourceLedger::Snapshot ss = sources.GetSnapshot();
+        const ResourceSourceAggregate agg = BuildResourceSourceAggregate(ss, sources.GetRejectedCount());
+        Check(2 == agg.kinds.GetCount(), "BM-3 只收录有来源的大类");
+
+        int ti = -1;
+        int gi = -1;
+        for (int i = 0; i < agg.kinds.GetCount(); ++i)
+        {
+            if (agg.kinds[i].kind == ResourceKind::Texture)
+                ti = i;
+            if (agg.kinds[i].kind == ResourceKind::Geometry)
+                gi = i;
+            if (i > 0)
+                Check((int)agg.kinds[i - 1].kind < (int)agg.kinds[i].kind,
+                      "BM-3 来源聚合必须按 kind 数值升序");
+        }
+        Check(ti >= 0 && gi >= 0, "BM-3 两个大类都必须成行");
+        Check(2u == agg.kinds[ti].sources, "BM-3 同大类多来源必须合并计数");
+        Check(3ull == agg.kinds[ti].acquired, "BM-3 取用数必须求和");
+        Check(2ull == agg.kinds[ti].over_release, "BM-3 超额归还必须上抛");
+        Check(0ull == agg.kinds[gi].live, "BM-3 已归还干净的来源 live 必须为 0");
+        Check(3ull == agg.total_sources, "BM-3 总来源数必须与账本一致");
+        Check(agg.total_live == ss.total_live, "BM-3 总活跃必须与账本一致");
+        Check(agg.total_over_release == ss.total_over_release, "BM-3 总超额归还必须与账本一致");
+        Check(agg.has_live_leak, "BM-3 任一来源 live 非 0 即泄漏候选");
+        Check(0ull == agg.total_rejected, "BM-3 逐来源拒绝口径当前恒 0");
+        Check(0ull == agg.ledger_rejected, "BM-3 未发生拒绝时账本拒绝必须为 0");
+
+        Check(sources.RegisterSource(ResourceKind::Invalid, AnsiString("bad")) ==
+                  ResourceSourceLedger::kInvalidSource,
+              "BM-3 非法大类必须被拒");
+        const ResourceSourceAggregate agg2 =
+            BuildResourceSourceAggregate(sources.GetSnapshot(), sources.GetRejectedCount());
+        Check(1ull == agg2.ledger_rejected, "BM-3 账本级拒绝必须如实上抛");
+        Check(0ull == agg2.total_rejected, "BM-3 两个拒绝口径不得互相串扰");
+
+        const AnsiString stext = BuildResourceSourceCanonicalText(agg2);
+        Check(!stext.IsEmpty(), "BM-3 来源规范文本不得为空");
+        Check(stext.FindString(AnsiString("asset:/tex/")) < 0,
+              "BM-3 基线文本刻意不含来源名（名字可含空格或换行）");
+
+        // BM-4 三段基线：顺序冻结，快照段逐字节等于规范快照文本。
+        const AnsiString baseline = BuildResourceTelemetryBaselineText(s2, ss, sources.GetRejectedCount());
+        AnsiStringList blines;
+        SplitResourceBaselineLines(baseline, blines);
+        Check(blines.GetCount() > 3, "BM-4 基线文本必须含三段内容");
+        Check(blines[0] == AnsiString(kResourceBaselineSnapshotSection), "BM-4 首段必须是快照");
+
+        int si = -1;
+        int pi = -1;
+        int oi = -1;
+        for (int i = 0; i < blines.GetCount(); ++i)
+        {
+            if (blines[i] == kResourceBaselineSnapshotSection)
+                si = i;
+            else if (blines[i] == kResourceBaselineProfileSection)
+                pi = i;
+            else if (blines[i] == kResourceBaselineSourceSection)
+                oi = i;
+        }
+        Check(0 == si && pi > si && oi > pi, "BM-4 三段顺序冻结：快照、画像、来源");
+
+        AnsiString snap_part;
+        for (int i = si + 1; i < pi; ++i)
+        {
+            snap_part += blines[i];
+            snap_part += "\n";
+        }
+        Check(snap_part == BuildResourceSnapshotCanonicalText(s2),
+              "BM-4 快照段必须逐字节等于规范快照文本");
+
+        // BM-5 落盘与读回：目录自动创建、临时文件不留痕、覆盖写可用。
+        AnsiString rel;
+        Sprintf(rel, ".ulre-test-baseline%cnested%cbaseline.txt",
+                (char)HGL_DIRECTORY_SEPARATOR, (char)HGL_DIRECTORY_SEPARATOR);
+        const OSString path = ToOSString(rel.c_str());
+        const OSString dir  = ToOSString(".ulre-test-baseline");
+
+        Check(WriteResourceTelemetryBaseline(path, baseline), "BM-5 落盘必须成功（目录自动创建）");
+        Check(filesystem::FileExist(path), "BM-5 落盘后文件必须存在");
+        Check(!filesystem::FileExist(path + OS_TEXT(".tmp")), "BM-5 临时文件必须已被重命名掉");
+
+        AnsiString back;
+        Check(ReadResourceTelemetryBaseline(path, back), "BM-5 读回必须成功");
+        Check(back == baseline, "BM-5 读回文本必须与写入逐字节相同");
+        Check(WriteResourceTelemetryBaseline(path, baseline), "BM-5 覆盖写必须成功");
+        Check(ReadResourceTelemetryBaseline(path, back) && back == baseline,
+              "BM-5 覆盖写后读回仍须一致");
+
+        AnsiString none;
+        AnsiString absent_rel;
+        Sprintf(absent_rel, ".ulre-test-baseline%cabsent.txt", (char)HGL_DIRECTORY_SEPARATOR);
+        Check(!WriteResourceTelemetryBaseline(OSString(), baseline), "BM-5 空路径必须拒绝");
+        Check(!ReadResourceTelemetryBaseline(ToOSString(absent_rel.c_str()), none),
+              "BM-5 不存在的文件必须读失败");
+        Check(none.IsEmpty(), "BM-5 读失败时输出必须清空");
+
+        // DeleteTree 在 CMCore 里只有声明没有实现，清理只能逐层删。
+        AnsiString nested_rel;
+        Sprintf(nested_rel, ".ulre-test-baseline%cnested", (char)HGL_DIRECTORY_SEPARATOR);
+        Check(filesystem::FileDelete(path), "BM-5 清理必须删掉基线文件");
+        Check(filesystem::DeletePath(ToOSString(nested_rel.c_str())), "BM-5 清理必须删掉子目录");
+        Check(filesystem::DeletePath(dir), "BM-5 清理必须删掉根目录");
+        Check(!filesystem::FileExist(path), "BM-5 清理后文件必须不存在");
+
+        // BM-6 逐行比对：差异必须定位到行号与段名，行数不同要指向首个缺失行。
+        const ResourceBaselineDiff same = CompareResourceTelemetryBaseline(baseline, baseline);
+        Check(same.same, "BM-6 同一文本比对必须判定相同");
+        Check(same.expected_lines == blines.GetCount(), "BM-6 行数必须与切分一致");
+
+        const AnsiString left_text = AnsiString("[snapshot]\n") + "total_live=1\n"
+                                   + "[profile]\n" + "pressure_total=0 kinds=0\n";
+        const AnsiString right_text = AnsiString("[snapshot]\n") + "total_live=2\n"
+                                    + "[profile]\n" + "pressure_total=0 kinds=0\n";
+        const ResourceBaselineDiff d1 = CompareResourceTelemetryBaseline(left_text, right_text);
+        Check(!d1.same, "BM-6 改一个字段必须判定不同");
+        Check(2 == d1.line, "BM-6 差异行号必须是 1 起的 2");
+        Check(d1.section == AnsiString(kResourceBaselineSnapshotSection), "BM-6 差异必须定位到快照段");
+        Check(d1.expected == AnsiString("total_live=1"), "BM-6 必须给出期望行原文");
+        Check(d1.actual == AnsiString("total_live=2"), "BM-6 必须给出实际行原文");
+
+        const AnsiString right2 = AnsiString("[snapshot]\n") + "total_live=1\n"
+                                + "[profile]\n" + "pressure_total=9 kinds=1\n";
+        const ResourceBaselineDiff d2 = CompareResourceTelemetryBaseline(left_text, right2);
+        Check(4 == d2.line, "BM-6 画像段差异行号必须为 4");
+        Check(d2.section == AnsiString(kResourceBaselineProfileSection), "BM-6 差异必须定位到画像段");
+
+        const AnsiString shorter = AnsiString("[snapshot]\n") + "total_live=1\n";
+        const ResourceBaselineDiff d3 = CompareResourceTelemetryBaseline(left_text, shorter);
+        Check(!d3.same, "BM-6 行数不同必须判定不同");
+        Check(3 == d3.line, "BM-6 行数不同必须定位到首个缺失行");
+        Check(4 == d3.expected_lines && 2 == d3.actual_lines, "BM-6 必须报告两侧行数");
+        Check(d3.expected == AnsiString(kResourceBaselineProfileSection), "BM-6 缺失行必须给出期望原文");
+        Check(d3.actual.IsEmpty(), "BM-6 实际侧缺行时不得编造原文");
+
+        AnsiStringList blanks;
+        SplitResourceBaselineLines(AnsiString("a\n\nb"), blanks);
+        Check(3 == blanks.GetCount(), "BM-6 切分必须保留空行（行号才与文本一致）");
+        Check(blanks[1].IsEmpty(), "BM-6 空行必须是空串");
+        SplitResourceBaselineLines(AnsiString("a\n"), blanks);
+        Check(1 == blanks.GetCount(), "BM-6 末尾换行不得产生额外空行");
+        SplitResourceBaselineLines(AnsiString(), blanks);
+        Check(0 == blanks.GetCount(), "BM-6 空文本必须切成 0 行");
+    }
 }//namespace
 
 int main()
@@ -1203,6 +1449,7 @@ int main()
     TestConcurrentSnapshotRead();
     TestSnapshotRefreshesEveryPublisher();
     TestWriteReentryGuard();
+    TestProductionBaselineFacility();
 
     if (g_failed != 0)
     {
