@@ -5630,16 +5630,16 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 - `cull_diagnostic_handle_`（`:1566` 登记、`:2624-2649` 生产写、capture 侧读回）是**另一条所有权链**，
   不能仅凭「capture 队列自己同步」推定整体安全，单列为 `rh6-cull-diagnostic-lifecycle`。
 
-`cluster-bare-cb-migration` 因此由 `blocked` 改为 `planned`，并新增前置 `cluster-cb-audit`。
+`cluster-bare-cb-migration` 因此由 `blocked` 改为 `planned`，并新增前置 `rh6-cluster-cb-audit`。
 
 ### 81.2 新增的 4 个节点
 
 均 `status: planned`，无证据文件，不触发 G2 交叉矛盾。
 
-1. `cluster-cb-audit`（investigation，← `rh6-compute`）——先盘点 `ClusterWorkItemGen` / `ClusterCutProbe`
+1. `rh6-cluster-cb-audit`（investigation，← `rh6-compute`）——先盘点 `ClusterWorkItemGen` / `ClusterCutProbe`
    的实际提交、帧槽、fence、取消与关闭路径。既有的 `StreamSubmit` / `StreamTryRetire` 状态机必须原样保留其
    单次提交与屏障语义，不能把「已有同步」误判为「没有同步」而重写。
-2. `rh6-cull-diagnostic-lifecycle`（implementation，← `cluster-cb-audit`、`rh6-compute`）——为诊断句柄
+2. `rh6-cull-diagnostic-lifecycle`（implementation，← `rh6-cluster-cb-audit`、`rh6-compute`）——为诊断句柄
    建立独立的用途登记、提交/capture 同步证明与生命周期回归。
 3. `rh6-swapchain-use-set`（implementation，← `rh6-coverage-gate`）——修复 `VKSwapchainRenderTarget.cpp`
    中 `TxConvergeForReuse` / `TxRetireAll` 未接 `TxConvergeUseSet` 的第 7 类 choke 缺口
@@ -5654,9 +5654,9 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 
 | 下游 | 新增前置 |
 | --- | --- |
-| `cluster-cb-audit` | `rh6-compute` |
-| `cluster-bare-cb-migration` | `cluster-cb-audit` |
-| `rh6-cull-diagnostic-lifecycle` | `cluster-cb-audit`、`rh6-compute` |
+| `rh6-cluster-cb-audit` | `rh6-compute` |
+| `cluster-bare-cb-migration` | `rh6-cluster-cb-audit` |
+| `rh6-cull-diagnostic-lifecycle` | `rh6-cluster-cb-audit`、`rh6-compute` |
 | `rh6-swapchain-use-set` | `rh6-coverage-gate` |
 | `rh7-production-token-contract` | `rh6-swapchain-use-set` |
 | `rh11-validation-gaps-audit` | `rh6-coverage-gate` |
@@ -5773,7 +5773,7 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 | 禁止 | 为省事把 `DrainDeferredPipelines` 改成「无条件 delete」或降低借用判据 |
 
 `rh7-pass-retire` 不得以「管理器级收割已接线」为由声称本节点已完成——两者是不同的所有权链。
-## 83 cluster-cb-audit：Cluster 提交路径与诊断句柄的实际边界
+## 83 rh6-cluster-cb-audit：Cluster 提交路径与诊断句柄的实际边界
 
 本节是 `cluster-bare-cb-migration` 与 `rh6-cull-diagnostic-lifecycle` 的共同前置调查。目标是停止用
 「5 处裸句柄未定夺」这种一揽子说法阻塞，改为按**实际所有权链**分成两条，各自给出可验收范围。
@@ -5850,3 +5850,25 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 
 两者都不以「管线/缓冲退休入口已接线」为前提——那归 `rh7-production-retire-wiring`；本节点只保证
 「提交有凭据、用途有登记」。
+### 83.5 顺带发现的节点 id 不合规问题（阻塞 `cluster-bare-cb-migration` 置 done）
+
+门禁的身份校验要求 `task` 匹配 `^rh[0-9a-z]+-[a-z0-9-]+$`（`check-resource-task-evidence.ps1`
+第 1 节）。据此：
+
+- 本节所记录的调查节点原名 `cluster-cb-audit` **不符合**该正则，已在落库前改名为
+  `rh6-cluster-cb-audit`（图内 id、前置引用与本文件同步）。
+- 既有节点 `cluster-bare-cb-migration` 同样**不符合**该正则。它至今未暴露，是因为该节点一直是
+  `planned` 且没有任何证据文件——门禁只在任务声明完成时才校验 id。
+
+因此 `cluster-bare-cb-migration` 在实现并置 done 之前，必须先把 id 改为合规形式
+（建议 `rh6-cluster-bare-cb-migration`），并按下面顺序处理，避免连带破坏已完成的证据：
+
+1. 改图内节点 id 与 `rh11-push-remotes` 的前置条目；计数不变（节点/边/推送依赖数量均不变）。
+2. 同步本文档与 `resource-handle-r6-compute.md` / `-coverage-gate.md` / `-model-indirect.md` 的引用。
+   其中 `§75` 属**历史条目**，按既有约定保留当时快照不改写，改为在条目旁注明「该 id 后续已更名」。
+3. 已完成的 `rh6-compute` / `rh6-coverage-gate` 证据不需重做：门禁的「旧构建」判据以证据自身
+   `commit` 为界（`git log -1 --format=%ct <commit> -- <source>`），后续提交改动源文件不会使其失效；
+   只需保证改完后工作区无未提交漂移。
+4. 改完后重跑全量自检确认 G1/G2 与逐节点门禁无回归。
+
+本条不改变 `cluster-bare-cb-migration` 的功能范围，只声明一个必须先做的机械前置。
