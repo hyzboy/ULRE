@@ -21,6 +21,9 @@ CMakeFiles
 /build_new
 /build_test
 /build-bridge
+# ULRE_ENABLE_PROFILING=ON + ULRE_ENABLE_DEBUG_BRIDGE=OFF 的第三配置构建树，
+# 由 scripts/ci/run-build-matrix.ps1 覆盖 Profile 非桥接组合时使用。
+/build-profile
 /other_engines
 /shadergen_materialpreset_dump
 /backup
