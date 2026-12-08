@@ -378,8 +378,9 @@ namespace hgl::ecs
                 if (registry->ResolveModelTemplateID(binding->template_handle) == id)
                 {
                     if (!graph::ModelTemplateManager::RetireModelTemplate(
-                            registry, id, render_data->GetGraphicsSubmitSerial()
-                                          + graph::MaterialTextureConfigurationRetireEpochDelay,
+                            registry, id,
+                            graph::MaterialTextureConfigurationRetireEpoch(
+                                render_data->GetGraphicsSubmitSerial()),
                             render_data->GetWorldIdentity()))
                     {
                         GLogError(u8"[ModelTemplateMaterialTable] Clear: RetireModelTemplate failed for row=%u", id);

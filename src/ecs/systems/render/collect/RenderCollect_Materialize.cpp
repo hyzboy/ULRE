@@ -502,8 +502,7 @@ namespace hgl::ecs
             world->Environment().GetGraphicsSubmitSerial();
 
         const uint64_t retire_epoch =
-            graphics_submit_serial
-            + graph::MaterialTextureConfigurationRetireEpochDelay;
+            graph::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
 
         if (texture_layout.HasReferences())
         {

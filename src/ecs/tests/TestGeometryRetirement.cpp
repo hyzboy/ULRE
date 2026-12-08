@@ -1149,8 +1149,8 @@ namespace
         // ③ 两边阈值同源：模板侧用 GetGraphicsSubmitSerial + 固定延迟，几何侧用提交计数 + 同量级延迟。
         Check(ContainsToken(material_src,"GetGraphicsSubmitSerial()"),
               "模板注销的阈值必须取图形提交序号（禁止帧计数）");
-        Check(ContainsToken(material_src,"MaterialTextureConfigurationRetireEpochDelay"),
-              "模板注销必须带固定宽限，不能立刻回收");
+        Check(ContainsToken(material_src,"MaterialTextureConfigurationRetireEpoch("),
+              "模板注销必须走统一阈值换算（带固定宽限且无凭据时 fail-closed）");
         Check(ContainsToken(manager_src,"ReleaseDeferred(first + p, ready_epoch, owner)"),
               "模板部件行必须走延迟回收（由调用方给阈值与 owner 域）");
 

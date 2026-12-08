@@ -16,6 +16,19 @@ class DeviceBuffer;
 /// 基准若误用帧计数（未提交帧也推进），到期会先于 GPU 真实完成。
 constexpr uint64_t MaterialTextureConfigurationRetireEpochDelay = 3u;
 
+/// 退休阈值换算（fail-closed）。`submit_serial` 必须是「已成功提交数」（R3-G）。
+///
+/// 为 0 表示至今没有任何一次成功提交（CPU 台架 / 设备尚未起来），此时没有凭据能证明
+/// GPU 已放手，一律给 `UINT64_MAX`（永久 pin），**不得**退化成 `0 + Delay` 的有限阈值：
+/// 那会让回收水位线一旦从别处推进到 Delay 就把仍在引用的行收走（fail-open）。
+/// 语义与 `MaterialDataRowRetireEpoch` / `CustomDataRowRetireEpoch` 逐字相同。
+inline uint64_t MaterialTextureConfigurationRetireEpoch(const uint64_t submit_serial)
+{
+    return (submit_serial > 0ull)
+        ? (submit_serial + MaterialTextureConfigurationRetireEpochDelay)
+        : UINT64_MAX;
+}
+
 struct MaterialTextureConfigurationAllocation
 {
     uint64_t pool_key = 0;

@@ -148,6 +148,11 @@ namespace hgl::graph
 
         uint32 accepted = 0;
 
+        // 材质数据块行没有逐资产的凭据入口：它按整表退休（Clear），因此需要一个
+        // 「最近一次成功提交」基准。把本帧凭据序号交给表，Clear 时据此换算有界阈值；
+        // 没有凭据时表保持 0，换算给 UINT64_MAX（与未接线时同行为，fail-closed）。
+        material_data_block_registry_.NoteSubmitSerial(token.submit_serial);
+
         if (buffer_manager)
         {
             const ValueArray<BufferHandle> &ibo = credential_retire_book_.IBORequests();
@@ -1087,6 +1092,11 @@ namespace hgl::graph
             // 也不在证据不足时把可能在途的池行交给别人复用。
             GLogError(u8"GraphicsContext::Close：%d 个材质数据块被保活（行区间未归还）", retained);
         }
+
+        // 数据块行在上面按凭据阈值有界退休（不再是永久 pin），必须在模块销毁前再收一次
+        // 行池：此处仍处在「已证明静默 + 退休位已开」的同一窗口，UINT64_MAX 水位放行全部到期行。
+        if (global_ssbo_registry)
+            global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX);
 
         // ── IBO 退休收敛（rhp-buffer-retire）──────────────────────────────
         // 静默已证明 ⇒ 「无需 GPU 凭据」的等待项此刻可以兑现；带凭据的记录用

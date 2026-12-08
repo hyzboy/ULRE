@@ -98,8 +98,8 @@ namespace hgl::ecs
                 ? graphics_context->GetSSBOBufferRegistry()
                 : nullptr;
         const uint64_t texture_retire_epoch =
-            (world ? world->Environment().GetGraphicsSubmitSerial() : 0u)
-            + graph::MaterialTextureConfigurationRetireEpochDelay;
+            graph::MaterialTextureConfigurationRetireEpoch(
+                world ? world->Environment().GetGraphicsSubmitSerial() : 0u);
 
         for (auto& pair : resources_by_font)
         {
@@ -545,8 +545,7 @@ namespace hgl::ecs
 
         guard.texture_registry = texture_registry;
         guard.texture_retire_epoch =
-            graphics_submit_serial
-            + graph::MaterialTextureConfigurationRetireEpochDelay;
+            graph::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
         if (!texture_registry->AcquireMaterialTextureConfiguration(
                 text_definition,
                 texture_layout,

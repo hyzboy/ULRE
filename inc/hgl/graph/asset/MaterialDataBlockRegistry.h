@@ -41,6 +41,10 @@ namespace hgl::graph::mtl
         /// 退休被拒时从表里摘下的句柄数（对象按 O1=leak_and_report 泄漏并计入关闭报告）
         int retained_block_count = 0;
 
+        /// 最近一次「已成功提交」序号（R3-G 口径，由帧边界凭据派发写入）。
+        /// 0 表示至今没有成功提交 ⇒ 阈值换算给 UINT64_MAX（永久 pin，与未接线时同行为）。
+        uint64_t retire_submit_serial = 0;
+
         /// 把刚解析好的数据挂进表（唯一建句柄的地方，避免 `new` 散落各处）
         MaterialDataBlockAsset *Attach(MaterialDataBlockFileData &&data,
                                        MaterialDataBlockSpec      &&spec,
@@ -137,7 +141,8 @@ namespace hgl::graph::mtl
 
         int GetCount() const { return blocks.GetCount(); }
 
-        /// 清空表（句柄析构会把各自的区间租约归还，见 `GlobalSSBORowRangeLease`）
+        /// 清空表（先按凭据阈值有界退休各自的区间租约，再销毁句柄，
+        /// 见 `GlobalSSBORowRangeLease` 与 `MaterialDataBlockAsset::RetireRows`）
         ///
         /// R2-C：退休位关闭时**不销毁**任何句柄 —— 先 `DetachAll()` 把关联断开（否则
         /// 本类作为值成员随宿主析构时，`ManagedArray` 仍会逐个 delete，正是 D2 的形态），
@@ -151,11 +156,38 @@ namespace hgl::graph::mtl
                 return;
             }
 
-            blocks.Clear();
+            // 闸门放行后不再直接 blocks.Clear()：那会让句柄析构走租约 Release()，
+            // ready_epoch 恒为 UINT64_MAX ⇒ 行永久 pin（行池只增不减）。改为逐块按凭据
+            // 阈值有界退休；收不掉的句柄仍按 O1=leak_and_report 摘出并计入残留。
+            //
+            // 倒序遍历：每轮 i 恒为末元素，DeleteAt/DetachAt 不会把未处理的元素换进来。
+            for(int i = blocks.GetCount() - 1; i >= 0; --i)
+            {
+                MaterialDataBlockAsset *asset = blocks.At(i);
+
+                if(asset && asset->RetireRows(retire_submit_serial))
+                {
+                    blocks.DeleteAt(i);
+                    continue;
+                }
+
+                blocks.DetachAt(i);
+                ++retained_block_count;
+            }
         }
 
         /// 退休被拒而保留下来的句柄数（关闭报告用）
         int GetRetainedCount() const { return retained_block_count; }
+
+        /// 帧边界写入本帧成功提交的凭据序号（`GpuSubmissionToken::submit_serial`）。
+        /// 只接受前进的值：0（无凭据）与回退值都忽略，不得把已有凭据抹掉。
+        void NoteSubmitSerial(const uint64_t submit_serial)
+        {
+            if(submit_serial > retire_submit_serial)
+                retire_submit_serial = submit_serial;
+        }
+
+        uint64_t GetRetireSubmitSerial() const { return retire_submit_serial; }
 
     private:
 

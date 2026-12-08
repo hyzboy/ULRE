@@ -806,6 +806,10 @@ add_ecs_test(TestProductionRetireWiring tests/TestProductionRetireWiring.cpp)
 # 凭据字段/裁决真值表/请求簿几何列/scoped 准入与四步收敛/证明单调性 + 接线源码契约。
 add_ecs_test(TestGeometryGateCredential tests/TestGeometryGateCredential.cpp)
 
+# rh7-unpin-gate：退休阈值统一 fail-closed + 材质数据块行解除永久 pin。
+# 阈值换算/凭据序号簿真值 + 六个生产站点与 Clear 有界退休的接线源码契约。
+add_ecs_test(TestUnpinGateContract tests/TestUnpinGateContract.cpp)
+
 # S3-A 真机行为验收：同一凭据链在真实设备上的产生/判定/失败分支。
 # 无 GPU 环境时自行跳过（与 TestBufferSnapshotGPU 同口径）。
 add_ecs_test(TestSubmissionEvidenceGPU tests/TestSubmissionEvidenceGPU.cpp)
@@ -1454,6 +1458,14 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestGeometryGateCredential
+        PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
+
+    add_test(
+        NAME TestUnpinGateContract
+        COMMAND TestUnpinGateContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestUnpinGateContract
         PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
 
     # 真机用例：同一时间只允许一个进程持有窗口/设备，避免与其它 GPU 用例交错。

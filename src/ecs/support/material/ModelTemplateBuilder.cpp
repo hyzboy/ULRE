@@ -680,8 +680,9 @@ namespace hgl::ecs
         // （src/ecs/core/Context.cpp）。写成同源表达式后，身份口径若被改动，
         // 退休与回收会一起漂移，不会静默留下无人清扫的域（= 永久 pin）。
         if (!graph::ModelTemplateManager::RetireModelTemplate(
-                registry, template_id, context->RenderData().GetGraphicsSubmitSerial()
-                                       + graph::MaterialTextureConfigurationRetireEpochDelay,
+                registry, template_id,
+                graph::MaterialTextureConfigurationRetireEpoch(
+                    context->RenderData().GetGraphicsSubmitSerial()),
                 context->RenderData().GetWorldIdentity()))
             return false;
         if (has_binding)
