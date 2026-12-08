@@ -6646,3 +6646,205 @@ PW-2..PW-6 是接线源码契约。**没有**并进 `TestProductionTokenContract
 它读的 `inc/hgl/vk/VKTextureReadback.h` / `src/Vulkan/VKTextureReadback.cpp` 本节点一行未动
 （`git status` 为空），实测头文件三个入口声明 `ReadbackTexture(` / `ReadbackColorTarget(` /
 `ReadbackDepthTarget(` 全为 0 次、实现里 `vkQueueWaitIdle(` 为 0 次。归回读节点处理，不在本节点范围。
+
+## §96 rh7-open-geometry-gate：Geometry 侧凭据化开闸（S3）
+
+### 96.1 本节点的边界与口径裁定
+
+§80.3 第 5 项把「Geometry 开闸」列为本节点，而 §70.6 边界表、§72.8、§73.5 把
+「生产开闸 / 时钟替换 / 帧末水位收行」归 `rh7-unpin-gate`。两处口径冲突，本节裁定：
+
+- **本节点做**：Geometry 退休记录的凭据化（不可变提交 token + 完成证明）、
+  凭据 scoped 的单资产卸载准入、凭据簿第 6 列与帧边界派发接线、
+  四步池归还路径在凭据证明下的收敛证明。
+- **仍留 `rh7-unpin-gate`**：行池 stamp 语义、帧末水位收行（`CollectRecyclable` 的
+  驱动策略与成本护栏）、其它资产域的水位时钟替换。
+- **禁改区**：`ActiveRowPool::CollectRecyclable` 的 R3-G 时钟语义、R5-d 每帧记录预算。
+
+### 96.2 「四条消费路径」的裁定
+
+§80.3 第 5 项的「四条消费路径」在全文档只出现一次且无展开。本节裁定为
+`GeometryRetireAdvance` 内 ⓪ 之后的四步池归还路径：
+
+1. ① 基行清零 —— `GeometryRetireClearBaseRow`（`MeshDrawParams` 基行）；
+2. ② Cluster 六段 —— `GeometryRetireReleaseRanges` 的 ClusterMeta/Descriptor/Bounds/Group/Member/LeafId；
+3. ③ Meshlet 四段 —— 同函数的 MeshletDescriptor/Bounds/Vertex/Triangle；
+4. ④ `MeshDrawParams` ID —— `GeometryRetireReleaseID`。
+
+另把两条依赖边（`primitive.geometry` @ `PrimitiveAssetRegistry.cpp:282-283`、
+`template.geometry` @ `GlobalSSBOBufferRegistry.cpp:93/:228`）作为**准入侧**证明一并记录：
+它们决定 `BeginRetire` 是否受理，与四步归还路径分属两个层次。
+
+### 96.3 为什么不在生产调用 `OpenGeometryUnloadGate()`
+
+`OpenGeometryUnloadGate()` 是**全局**标志，一旦置真：
+
+- `SingleAssetUnloadAllowed` 对所有调用者放行，包括**没有凭据**的调用者；
+- `IsBoundedRetireEvidenceActive()` 变真，泵开始采信 `GetProvenCompletedEpoch()`
+  这条 legacy 水位通道 —— 而 §S1 已经证明该水位在运行期不可信。
+
+因此本节点采用**凭据 scoped 准入**：全局标志恒 closed，
+`IsBoundedRetireEvidenceActive()` 恒 false ⇒ 泵内 `proven_completed_epoch` 恒 0 ⇒
+legacy 水位通道天然死掉，S1 的三条负向源码钉原样保绿。
+开闸只发生在「这一次退休带了不可变提交凭据」的记录上。
+
+落地形状（`GeometryAssetRegistry.cpp:674 SingleAssetUnloadAllowed`）：
+凭据有效即放行，其余逻辑（全局标志、`++refuse_single_unload`、一次性 warning）逐字不变。
+生产侧 `OpenGeometryUnloadGate` 的调用者仍然只有测试；
+`GraphicsContext` 关闭序列里的 `SetGPURetireOpen(true)` 与 0 参泵调用一字未改。
+
+### 96.4 实现形状与「零既有断言改写」的约束
+
+几何域已有大量逐字源码钉（`GeometryRetireProbeGate(record, proven_completed_epoch)`、
+`GeometryRetireAdvance(record,&gate,proven_completed_epoch)`、
+`int PumpGeometryRetirement(int max_records = INT_MAX);`）。为满足它们：
+
+- 判据函数与推进函数**签名完全不变**，只在 `silent` 分支之后、
+  `GeometryRetireEpochProven` 之前插入凭据分支；
+- 泵用**重载**而非改签名：保留 1 参版（薄转发 nullptr），新增 2 参 oracle 版；
+- 完成证明缓存进记录（`credential_proven`），因为完成证明单调、不会退回。
+
+具体落点：
+
+| 文件 | 改动 |
+|---|---|
+| `inc/hgl/graph/asset/GeometryRetirement.h` | `:5` include token；record `:208 credential` / `:217 credential_proven`；`:293-298` 纯函数 `GeometryRetireCredentialGate` |
+| `src/SceneGraph/asset/GeometryRetirement.cpp` | `:73-74` ProbeGate 凭据分支 |
+| `inc/hgl/graph/core/CredentialRetireBook.h` | 第 6 列 `geometry_requests` + Park/访问器/保序摘除，仍不出现 `GpuSubmissionToken` |
+| `inc/hgl/graph/asset/GeometryAssetRegistry.h` | `:85` 簿指针、`:94` pending 凭据、`:236/:237` setter/getter、`:454-456` 凭据入口、`:479` 2 参泵 |
+| `src/SceneGraph/asset/GeometryAssetRegistry.cpp` | park 分支、⑩ 凭据阈值、2 参泵真身、1 参薄转发、凭据入口、scoped 准入 |
+| `src/SceneGraph/render/GraphicsContext.cpp` | `:459` 挂簿第 4 行、`:262-280` 几何派发列 |
+| `src/ecs/support/render/WorldRenderRunner.cpp` | 帧边界栈上 oracle + 2 参泵调用 |
+
+**泵的定义顺序必须是「2 参真身在前、1 参薄转发在后」**：
+`TestGeometryRetirement.cpp:1097/:1102` 与 `TestGeometryAssetOwnership.cpp:641`
+都用 `"int GeometryAssetRegistry::PumpGeometryRetirement"` 这个前缀定位泵体，
+取的是**第一次出现**。若薄转发在前，这些段钉会锚到 3 行的转发体上而全部落空。
+
+**凭据只在一次 `BeginRetire` 期间可见**：`RetireGeometryAssetByCredential` 先
+`BorrowGeometry` 解析句柄，再置 `pending_retire_credential`，调用 `BeginRetire`，
+返回前立刻 `Reset()`。否则下一条走普通 `BeginRetire` 的资产会误继承别人的提交凭据。
+无效句柄 / 无效凭据一律 `return false` —— 没有不可变凭据就不受理，退回 pin 比
+「凭水位放行」安全；句柄已失效时同样 false，派发端据此摘除请求。
+
+### 96.5 ready_epoch 必须有限：阈值下传池的推理链
+
+`GeometryRetirement.h` 的权威注释与 `GeometryRetirement.cpp:118` 的
+`record.pool->ReleaseRowRange(type, first, count, record.ready_epoch)` 表明：
+**记录里的 `ready_epoch` 会随四步归还一起下传给行池**。而
+`GlobalSSBOBufferRegistry` / `ActiveRowPool` 把 `UINT64_MAX` 定义为
+「永久 pin，只在关闭期已证明静默时回收」，`RetireRowRangeBounded` 更是把
+`0` 与 `UINT64_MAX` 都 fail-closed 成 pin。
+
+⇒ 若凭据记录沿用默认 `UINT64_MAX`，即使 ⓪ 放行、①~④ 全部执行，
+行在池里仍是永久 pin，开闸没有实效。故凭据记录必须带**有限**阈值
+（`GeometryAssetRegistry.cpp:518-524`，凭据优先于 legacy 水位）：
+
+```
+record.ready_epoch = GeometryRetireEpochFromSubmit(credential.submit_serial);
+```
+
+`submit_serial` 与行池 R3-G 时钟同域（主图形队列已成功提交计数），
+且来自**不可变凭据**而非竞态计数器读数 —— 这正是 S1 要求的替换。
+oracle 证明该提交 Complete ⇒ 同队列更早提交必已完成 ⇒ `serial + 3` 阈值可证。
+行池真正的复用由既有水位泵（`RenderCollectSystem` → `WorldRenderData`）完成。
+
+### 96.6 借用导致的一帧延迟
+
+`RetireGeometryAssetByCredential` 必须经 `BorrowGeometry` 解析句柄（本表不提供
+无租约的裸指针解析入口）。借用期内 `InvalidateAssetIdentity` 返回 `DeferredUses`
+⇒ 记录置 `identity_deferred`，泵停步；借用归还后下一轮
+`ReclaimDeferredIdentities()`（`:149` 清位）接回载荷，记录继续推进。
+这是既有借用契约的正常路径，不是缺陷；新测试显式覆盖。
+
+另实测确认：`ReleaseSlot` 返回 `DeferredUses` 时 `IsAlive(handle)` 已为 false
+（身份先失效、载荷后移交），GG-4e11 钉住这一点。
+
+### 96.7 PT-6d3 契约演进的论证
+
+`TestProductionTokenContract.cpp` 原 PT-6d3 是 S1 期写的负向钉：
+「几何注册表头不得出现 `GpuSubmissionToken`」，理由是当时几何域刻意不带 token。
+S3 的核心恰恰是**让凭据随几何退休记录走**，两者直接冲突。
+
+处置：**把该钉演进为 S3 正向契约**，而不是绕过它。
+
+```
+PT-6d3  几何注册表提供凭据 scoped 退休入口（bool RetireGeometryAssetByCredential(）
+PT-6d3b 全局卸载门禁仍默认关（hgl::atom_bool   geometry_unload_gate_open {false};）
+```
+
+`TestProductionTokenContract` 断言数 198 → 199。理由：
+
+1. 原钉保护的是**语义**（「不得把全局开闸偷换成 token 开闸」），不是字面量。
+   PT-6d3b 用更强的方式继续保护该语义：全局标志仍默认 false，且生产无自动解除路径。
+2. 明确**否决**「给 token 起别名结构体以规避字面量匹配」的文字规避路线 ——
+   那会让断言与实现脱钩，属于对门禁的欺骗。
+3. 同族负向钉（PT-6d7 `target_hdr` / PT-6d10 `font_hdr` / PW 的 `book_hdr`）
+   原样保留：这些域本节点确实不该出现 token。
+4. §75.2 的漂移判据是 `git diff --quiet HEAD -- <src>`，只禁**未提交**的工作区改动。
+   本文件的历史证据引用只要随实现一起提交即不破历史节点。
+
+同理，`TestGlobalSSBORowRange.cpp:935` 的帧末预算钉原为
+`"geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame)"`（含右括号），
+新增 oracle 实参后不再命中。改为 `"...(kRecordBudgetPerFrame,"`：
+仍然钉住「预算是第一个实参」这一原意（避免突发退休卡住一帧），
+只是不再钉整条实参表。**没有删除任何钉，也没有放宽任何安全语义。**
+
+### 96.8 新用例 `TestGeometryGateCredential`（146 项）
+
+无设备 CPU 台架 + 源码契约，六组：
+
+| 组 | 内容 |
+|---|---|
+| GG-1 | record 凭据字段：默认 token 无效、`credential_proven=false`、5 参构造不携带凭据 |
+| GG-2 | `GeometryRetireCredentialGate` 真值表（无效/有效 × 未证明/已证明） |
+| GG-3 | 凭据簿第 6 列：无效拒绝、重复幂等、保序摘除、上限、与其它五列互不覆盖 |
+| GG-4 | scoped 准入与四步收敛：无效凭据/无效句柄拒绝、真实 token 受理、⓪→④ 收敛、身份失效 |
+| GG-5 | 证明单调性：无 oracle 不刷新、Pending 不置位、Complete 置位、之后不回退 |
+| GG-6 | 接线源码契约：判据分支位置、泵真身/薄转发、凭据入口、scoped 准入、派发列、帧边界 |
+
+两处必须记下的取证事实：
+
+- **⓪ 的短路语义**：`GeometryRetireProbeGate` 第 2 步就是
+  `if (!record.HoldsPoolResources()) return Ready;`。空载荷记录根本走不到凭据分支。
+  因此 GG-4 证明的是「**准入 + 四步收敛**」，不是「凭据分支在空载荷上生效」；
+  凭据分支本身由 GG-2 真值表 + GG-6b 源码钉覆盖。
+  权威限制见 `TestGeometryRetirement.cpp:674-678`：无设备拿不到真
+  `GlobalSSBOBufferRegistry`，凭据 ⓪ 分支无法用活池做行为测试。
+- **必须用真实 token**：`DeviceQueueCompletionOracle` 对「结构成立但
+  `submit_serial > proven`」判 **Unknown**。伪造 `serial=41` 而只提交过 1 次
+  会被判 Unknown，测不出 Complete。故 GG-4/GG-5 走真实
+  `SubmissionTracker` + `BenchSource`/`BenchProbe`（蓝本：`TestDeferredRetirementQueue.cpp:617-687`），
+  用 `BenchSubmit` 产出的 token。
+- **GG-5 制造 Unknown 的方式**：记录一旦被判 Complete 就**永久** Complete，
+  把探针改回 `all_complete=false` 不会回到 Pending。故改用
+  `source.registered=false` 让 oracle 因身份查不到而判 Unknown，
+  以此证明 `credential_proven` 不回退。
+
+### 96.9 四配置矩阵
+
+`scripts/ci/run-evidence-matrix.ps1 -Task rh7-open-geometry-gate -Commit ba5e20ea6
+-PrimaryTarget TestGeometryGateCredential -Parallel -Timeout 300`：
+预检通过；**84 条测试记录全部 `exit_code=0` / `passed=true` / `skipped=false`**，
+覆盖 21 个用例 × 4 个配置（`build` / `build-bridge` × Debug / Release）。
+逐条记录见 `scripts/ci/evidence/rh7-open-geometry-gate.json`。
+
+用例集 = `rh7-production-retire-wiring` 的 18 个 + `TestGeometryGateCredential`
++ `TestGeometryAssetOwnership` + `TestDeferredRetirementQueue`。
+刻意不含 GPU 用例（本节点不引入新的 GPU 提交路径），
+并排除两个既有失败：`TestCSMIncrementalPass`（§95.9）与 `TestModelStreamingSystem`。
+
+### 96.10 已知无关失败：`TestModelStreamingSystem` 链接失败
+
+`TestModelStreamingSystem` 在本环境无法链接：168MB 的 `ULRE.ECS.Render.lib`
+触发 `LNK1235: corrupt or invalid COFF symbol table`，同一根因也连带
+`build\example\**`。该失败与本节点改动无关（本节点未触及该用例及其被断言文件），
+按 §78.5「全量构建不作为放行依据」排除出矩阵，不为其修改任何源码。
+
+### 96.11 残余风险
+
+oracle 只证明**图形队列**提交完成（帧边界只登记 render target 的 `queue`）。
+compute / transfer 队列对 cluster 池的引用沿用既有 R5-c 设计假设，
+本节点不扩大整改范围；跨队列凭据化的完整证明留给后续节点。
+凭据缺失或证明不成立时一律继续拒绝（资产保活可复用），
+优于「受理后永久 pin 泄漏」。拒绝也不再丢弃请求：park 进凭据簿等下一次真实提交后重放。

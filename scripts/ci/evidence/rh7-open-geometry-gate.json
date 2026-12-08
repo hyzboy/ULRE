@@ -1,0 +1,775 @@
+{
+  "task": "rh7-open-geometry-gate",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "ba5e20ea658db6e4390350ccb28b400610dc87b4",
+  "prerequisites": [
+    {
+      "id": "rh7-production-retire-wiring",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh7-production-retire-wiring.json",
+      "commit": "eb5698cfc0ac48a715b281dc3be7ec9cc311f826"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "A：Geometry 退休记录携带不可变提交凭据与单调完成证明",
+      "status": "met",
+      "evidence": "inc/hgl/graph/asset/GeometryRetirement.h:5 include VKSubmissionToken.h；GeometryRetireRecord 新增 :208 GpuSubmissionToken credential 与 :217 bool credential_proven=false，仍是可平凡拷贝的记录，既有 5 参构造(:222-226)与全部字段顺序不变。:293-298 新增纯函数 GeometryRetireCredentialGate：仅当 credential.IsValid() 且 credential_proven 同时成立才返回 Ready，否则 PoolRetireClosed。新用例 TestGeometryGateCredential GG-1 用真实记录实例验证默认 token 无效、证明位默认 false、5 参构造不携带凭据；GG-2 穷举真值表四格（无效/有效 × 未证明/已证明）。"
+    },
+    {
+      "item": "B：判据链只在 silent 之后、legacy 水位之前插入凭据分支，既有签名与顺序钉一字未改",
+      "status": "met",
+      "evidence": "src/SceneGraph/asset/GeometryRetirement.cpp:73-74 在 const bool silent 分支之后、GeometryRetireEpochProven(record.ready_epoch, proven_completed_epoch)(:79) 之前插入 if (record.credential.IsValid()) return GeometryRetireCredentialGate(...)。GeometryRetireProbeGate 与 GeometryRetireAdvance 的签名完全不变，identity_deferred / HoldsPoolResources / HasPoolResources / PoolMissing / PoolStale / silent 六段前置判据逐字保留。TestGeometryRetirement 的 :1237 / :1239 / :1242 / :1244 顺序钉与段钉全部保绿。GG-6b 钉住凭据分支位于 silent 之后、legacy 水位之前，且判据函数签名未改。"
+    },
+    {
+      "item": "C：泵以重载扩展，2 参真身在前、1 参薄转发在后；证明刷新单调不回退",
+      "status": "met",
+      "evidence": "inc/hgl/graph/asset/GeometryAssetRegistry.h:468 保留 int PumpGeometryRetirement(int max_records = INT_MAX);，:479 新增 int PumpGeometryRetirement(int max_records, const SubmissionCompletionOracle *oracle);。src/SceneGraph/asset/GeometryAssetRegistry.cpp:545 是 2 参真身（ReclaimDeferredIdentities → 预算内倒序遍历 → :596-597 仅当 record.credential_proven 为假时才向 oracle 询问并置位 → :599 GeometryRetireAdvance → 完成即摘除），:625-628 是 1 参薄转发 return PumpGeometryRetirement(max_records,nullptr)。定义顺序刻意如此：TestGeometryRetirement.cpp:1097/:1102 与 TestGeometryAssetOwnership.cpp:641 都以 int GeometryAssetRegistry::PumpGeometryRetirement 前缀取第一次出现来定位泵体。oracle 参数取基类 SubmissionCompletionOracle 指针，与既有六个生产泵一致。GG-5 用真实 SubmissionTracker 台架验证：无 oracle 不刷新、Pending 不置位、Complete 置位、随后把来源置为未登记（oracle 判 Unknown）也不回退。"
+    },
+    {
+      "item": "D：凭据 scoped 单资产卸载准入，全局门禁保持默认关闭",
+      "status": "met",
+      "evidence": "src/SceneGraph/asset/GeometryAssetRegistry.cpp:674 SingleAssetUnloadAllowed 首行改为 if(pending_retire_credential.IsValid()) return(true);，其后全局标志判定、++refuse_single_unload、一次性 warning 逐字不变。头文件 :535 geometry_unload_gate_open 仍默认 {false}，生产侧无自动解除路径（OpenGeometryUnloadGate 的调用者仍只有测试）。因此 IsBoundedRetireEvidenceActive()(:547) 恒 false，泵内 proven_completed_epoch 恒 0，legacy 水位通道天然失效。TestProductionTokenContract PT-6d3b 钉住默认关；TestGeometryRetirement 的 S1 三条负向钉（ctx/asset/runner 不得 OpenGeometryUnloadGate）原样保绿。"
+    },
+    {
+      "item": "E：凭据入口 fail-closed，凭据只在一次 BeginRetire 期间可见",
+      "status": "met",
+      "evidence": "src/SceneGraph/asset/GeometryAssetRegistry.cpp:630-648 RetireGeometryAssetByCredential：句柄或凭据无效直接 return(false)（没有不可变凭据就不受理，退回 pin 比凭水位放行安全）；BorrowGeometry 解析失败同样 false，派发端据此摘除已失效请求；随后置 pending_retire_credential、调 BeginRetire、返回前立刻 Reset()，避免下一条普通 BeginRetire 误继承他人凭据。BeginRetire(:401) 内 :518-524 凭据优先派生有限 ready_epoch = GeometryRetireEpochFromSubmit(submit_serial)，否则退回既有 else if(retire_clock_queue) 水位分支。有限阈值是必需的：GeometryRetirement.cpp:118 把 ready_epoch 下传 ReleaseRowRange，而 UINT64_MAX 在行池语义里是永久 pin。GG-4 用真实 BenchSubmit token 验证受理、⓪→④ 收敛与身份失效；GG-6c 钉住入口的 fail-closed 与凭据清零。"
+    },
+    {
+      "item": "F：拒绝不再丢弃请求——凭据簿第 6 列 + park 分支",
+      "status": "met",
+      "evidence": "inc/hgl/graph/core/CredentialRetireBook.h 新增第 6 列 ValueArray<GeometryHandle> geometry_requests 与 ParkGeometry / GeometryRequests / RemoveGeometryAt，沿用既有 Park 模板（无效拒绝、重复幂等、每类上限 4096），摘除走 Delete(index,1) 保序；全文件仍不出现 GpuSubmissionToken。src/SceneGraph/asset/GeometryAssetRegistry.cpp:450-461 在既有 SingleAssetUnloadAllowed 拒绝分支内 park 句柄，返回值仍是 false（pin 语义不变），未挂簿或句柄不可解析时退回旧行为。inc/hgl/graph/asset/GeometryAssetRegistry.h:85/:236/:237 提供非拥有簿指针与 setter/getter。GG-3 用真实簿实例验证第 6 列的无效拒绝/幂等/保序/上限/与其它五列互不覆盖；TestProductionRetireWiring PW-276/278/280 的簿头三钉保绿。"
+    },
+    {
+      "item": "G：帧边界是唯一生产派发点，几何派发列与几何泵都接到真实提交凭据",
+      "status": "met",
+      "evidence": "src/SceneGraph/render/GraphicsContext.cpp:459 在既有挂簿段内给 geometry_asset_registry_ 挂簿（落在 PW-3d 的两个锚点之间）；:262-280 DispatchCredentialRetires 新增几何列：倒序遍历、无效句柄先摘、RetireGeometryAssetByCredential 受理才摘并计数、被拒保留重试，整列不构造 token、不用 FromRaw（PW-3b10/b11 保绿）。src/ecs/support/render/WorldRenderRunner.cpp:2174-2178 在既有 kRecordBudgetPerFrame=64 之后栈上装配 graph::MultiQueueCompletionOracle geometry_oracle 并只登记 render target 的 queue，调 geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame, &geometry_oracle)。oracle 栈上短生命周期，不长期持有裸 DeviceQueue 指针；派发仍由 :2158 target->GetLastQueueSubmission() 在提交完成后驱动。GG-6d/6e/6f 钉住挂簿、派发列语义、帧边界 oracle 装配与预算打头。"
+    },
+    {
+      "item": "H：两处历史源码钉按语义演进，不删钉、不放宽安全语义",
+      "status": "met",
+      "evidence": "src/ecs/tests/TestProductionTokenContract.cpp PT-6d3 由 S1 期的负向钉（几何头不得出现 GpuSubmissionToken）演进为 S3 正向契约 bool RetireGeometryAssetByCredential(，并新增 PT-6d3b 钉住全局门禁仍默认关；断言数 198→199。明确否决给 token 起别名以规避字面量匹配的做法。src/ecs/tests/TestGlobalSSBORowRange.cpp:935 runner_has_record_budget 的 needle 由整条实参表（含右括号）改为 geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame, ，仍钉住预算是第一个实参这一原意。两处演进理由见 doc §96.7。"
+    },
+    {
+      "item": "I：新用例注册进构建与 CTest，四配置矩阵全绿",
+      "status": "met",
+      "evidence": "src/ecs/tests/TestGeometryGateCredential.cpp（651 行，GG-1..GG-6，146 项断言）；src/ecs/CMakeLists.txt 两处注册：add_ecs_test 与显式 add_test + set_tests_properties（LABELS ecs;resource_handle;contract，TIMEOUT 120），CTest 编号 226。scripts/ci/run-evidence-matrix.ps1 -Task rh7-open-geometry-gate -Commit ba5e20ea658db6e4390350ccb28b400610dc87b4 -PrimaryTarget TestGeometryGateCredential -Parallel -Timeout 300：预检通过；84 条测试记录全部 exit_code=0 / passed=true / skipped=false，覆盖 21 个用例 × 4 个配置（build / build-bridge × Debug / Release）。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestGeometryGateCredential",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryGateCredential$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryGateCredential-220508.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionRetireWiring-220508.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionTokenContract-220508.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBufferHandleLifecycle-220508.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureHandleLifecycle-220508.log"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestShaderProgramOwnership-220508.log"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGlobalSSBORowRange-220508.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryRetirement-220508.log"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryAssetOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryAssetOwnership-220508.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestRetirementCredentialClock-220508.log"
+    },
+    {
+      "name": "TestTextureRowEvidenceRetire",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureRowEvidenceRetire$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureRowEvidenceRetire-220509.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestComputePipelineOwnership-220509.log"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestRenderPassOwnership-220509.log"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBindlessHandleOwnership-220509.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build -C Debug -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestClusterSelectionAbi-220509.log"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestDeferredDrainWiring-220509.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestDeferredRetirementQueue-220509.log"
+    },
+    {
+      "name": "TestMaterialDataBlockAsset",
+      "command": "ctest --test-dir build -C Debug -R ^TestMaterialDataBlockAsset$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestMaterialDataBlockAsset-220509.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestPrimitiveHandleLifecycle-220509.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestResourceTelemetryProductionLifetime-220509.log"
+    },
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestSamplerOwnership-220511.log"
+    },
+    {
+      "name": "TestGeometryGateCredential",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryGateCredential$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestGeometryGateCredential-220837.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build -C Release -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestProductionRetireWiring-220837.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Release -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestProductionTokenContract-220837.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestBufferHandleLifecycle-220837.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestTextureHandleLifecycle-220837.log"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestShaderProgramOwnership-220837.log"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestGlobalSSBORowRange-220837.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestGeometryRetirement-220837.log"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestGeometryAssetOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestGeometryAssetOwnership-220837.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestRetirementCredentialClock-220837.log"
+    },
+    {
+      "name": "TestTextureRowEvidenceRetire",
+      "command": "ctest --test-dir build -C Release -R ^TestTextureRowEvidenceRetire$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestTextureRowEvidenceRetire-220837.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestComputePipelineOwnership-220837.log"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestRenderPassOwnership-220838.log"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestBindlessHandleOwnership-220838.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build -C Release -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestClusterSelectionAbi-220838.log"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestDeferredDrainWiring-220838.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Release -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestDeferredRetirementQueue-220838.log"
+    },
+    {
+      "name": "TestMaterialDataBlockAsset",
+      "command": "ctest --test-dir build -C Release -R ^TestMaterialDataBlockAsset$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestMaterialDataBlockAsset-220838.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestPrimitiveHandleLifecycle-220838.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestResourceTelemetryProductionLifetime-220838.log"
+    },
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestSamplerOwnership-220838.log"
+    },
+    {
+      "name": "TestGeometryGateCredential",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryGateCredential$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryGateCredential-220708.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionRetireWiring-220708.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionTokenContract-220708.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBufferHandleLifecycle-220708.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureHandleLifecycle-220709.log"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestShaderProgramOwnership-220709.log"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGlobalSSBORowRange-220709.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryRetirement-220709.log"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryAssetOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryAssetOwnership-220709.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestRetirementCredentialClock-220709.log"
+    },
+    {
+      "name": "TestTextureRowEvidenceRetire",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureRowEvidenceRetire$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureRowEvidenceRetire-220709.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestComputePipelineOwnership-220709.log"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestRenderPassOwnership-220709.log"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBindlessHandleOwnership-220709.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestClusterSelectionAbi-220709.log"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestDeferredDrainWiring-220710.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestDeferredRetirementQueue-220710.log"
+    },
+    {
+      "name": "TestMaterialDataBlockAsset",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMaterialDataBlockAsset$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestMaterialDataBlockAsset-220710.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestPrimitiveHandleLifecycle-220710.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestResourceTelemetryProductionLifetime-220710.log"
+    },
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestSamplerOwnership-220711.log"
+    },
+    {
+      "name": "TestGeometryGateCredential",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGeometryGateCredential$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestGeometryGateCredential-220940.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestProductionRetireWiring-220940.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestProductionTokenContract-220940.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestBufferHandleLifecycle-220940.log"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestTextureHandleLifecycle-220940.log"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestShaderProgramOwnership-220940.log"
+    },
+    {
+      "name": "TestGlobalSSBORowRange",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGlobalSSBORowRange$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestGlobalSSBORowRange-220940.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestGeometryRetirement-220941.log"
+    },
+    {
+      "name": "TestGeometryAssetOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestGeometryAssetOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestGeometryAssetOwnership-220941.log"
+    },
+    {
+      "name": "TestRetirementCredentialClock",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRetirementCredentialClock$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestRetirementCredentialClock-220941.log"
+    },
+    {
+      "name": "TestTextureRowEvidenceRetire",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestTextureRowEvidenceRetire$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestTextureRowEvidenceRetire-220941.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestComputePipelineOwnership-220941.log"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestRenderPassOwnership-220941.log"
+    },
+    {
+      "name": "TestBindlessHandleOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBindlessHandleOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestBindlessHandleOwnership-220941.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestClusterSelectionAbi-220941.log"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestDeferredDrainWiring-220941.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestDeferredRetirementQueue-220941.log"
+    },
+    {
+      "name": "TestMaterialDataBlockAsset",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestMaterialDataBlockAsset$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestMaterialDataBlockAsset-220941.log"
+    },
+    {
+      "name": "TestPrimitiveHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestPrimitiveHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestPrimitiveHandleLifecycle-220941.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestResourceTelemetryProductionLifetime-220941.log"
+    },
+    {
+      "name": "TestSamplerOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestSamplerOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestSamplerOwnership-220942.log"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/asset/GeometryAssetRegistry.h",
+    "inc/hgl/graph/asset/GeometryRetirement.h",
+    "inc/hgl/graph/core/CredentialRetireBook.h",
+    "src/SceneGraph/asset/GeometryAssetRegistry.cpp",
+    "src/SceneGraph/asset/GeometryRetirement.cpp",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/ecs/CMakeLists.txt",
+    "src/ecs/support/render/WorldRenderRunner.cpp",
+    "src/ecs/tests/TestGeometryGateCredential.cpp",
+    "src/ecs/tests/TestGlobalSSBORowRange.cpp",
+    "src/ecs/tests/TestProductionTokenContract.cpp"
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestGeometryGateCredential.cpp",
+    "scripts/ci/evidence/rh7-open-geometry-gate.json",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestGeometryGateCredential",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T22:05:08",
+    "notes": "build × Debug/Release 矩阵于提交 ba5e20ea6 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": [
+    "本节点只做 Geometry 侧凭据化与 scoped 准入接线：全局卸载门禁保持默认关闭，生产不调用 OpenGeometryUnloadGate，legacy 水位通道因 IsBoundedRetireEvidenceActive() 恒 false 而天然失效。",
+    "口径裁定（§96.1）：行池 stamp 语义与帧末水位收行仍归 rh7-unpin-gate；ActiveRowPool::CollectRecyclable 的 R3-G 时钟语义与 R5-d 每帧记录预算是禁改区。",
+    "四条消费路径裁定为 GeometryRetireAdvance 内 ⓪ 之后的四步池归还（基行清零 / Cluster 六段 / Meshlet 四段 / MeshDrawParams ID）；primitive.geometry 与 template.geometry 两条依赖边属准入侧，分属两个层次。",
+    "凭据记录必须派生有限 ready_epoch：GeometryRetirement.cpp:118 把阈值下传 ReleaseRowRange，而 UINT64_MAX 在行池语义里是永久 pin，沿用默认值会让开闸没有实效。",
+    "无设备 CPU 台架拿不到真 GlobalSSBOBufferRegistry（TestGeometryRetirement.cpp:674-678 权威注释），且 ProbeGate 第 2 步对空载荷短路返回 Ready，故 GG-4 证明的是准入与四步收敛，凭据分支本身由 GG-2 真值表与 GG-6b 源码钉覆盖。",
+    "完成证明单调：记录一旦判 Complete 就永久 Complete，把探针改回未完成不会回退；GG-5 改用 source.registered=false 让 oracle 判 Unknown 来验证 credential_proven 不回退。",
+    "伪造 submit_serial 会被 DeviceQueueCompletionOracle 判 Unknown（水位 proven 小于该 serial），故 GG-4/GG-5 一律使用真实 SubmissionTracker 台架 BenchSubmit 产出的 token。",
+    "泵的两个定义必须 2 参真身在前、1 参薄转发在后：既有三处段钉用同一函数名前缀取第一次出现定位泵体。",
+    "两处历史源码钉按语义演进而非删除（§96.7）：PT-6d3 改为 S3 正向契约并补 PT-6d3b 守住全局门禁默认关；runner_has_record_budget 只钉预算打头，不再钉整条实参表。",
+    "TestCSMIncrementalPass Test 21 是既有失败（§95.9），四个被断言文件本节点一行未动。",
+    "TestModelStreamingSystem 在本环境因 168MB ULRE.ECS.Render.lib 触发 LNK1235 无法链接（同根因连带 build/example），与本节点改动无关，按 §78.5 排除出矩阵，不为其修改源码。",
+    "矩阵刻意不含 GPU 用例：本节点不引入新的 GPU 提交路径，oracle 只登记 render target 的图形队列；compute/transfer 队列的跨队列凭据化留待后续节点（§96.11）。"
+  ]
+}
