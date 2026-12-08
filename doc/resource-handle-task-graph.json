@@ -721,7 +721,7 @@
     {
       "id": "rh6-cluster-bare-cb-migration",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh6-cluster-cb-audit",
         "rh6-compute"

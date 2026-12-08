@@ -1,0 +1,204 @@
+{
+  "task": "rh6-cluster-bare-cb-migration",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "7ed2a673f5b3488de4cb5b2274ed0b826593c881",
+  "prerequisites": [
+    {
+      "id": "rh6-cluster-cb-audit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-cluster-cb-audit.json"
+    },
+    {
+      "id": "rh6-compute",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-compute.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "ClusterWorkItemGen 的 Run 与 StreamRun/StreamRecord 改用引擎 ComputeCmdBuffer，并经 wrapper SubmitDetailed(VulkanCmdBuffer*) 提交以绑定 per-CB 用途集",
+      "evidence": "src/ecs/support/cull/ClusterWorkItemGen.cpp Run() 用 device->CreateComputeCommandBuffer + AutoDelete<VulkanCmdBuffer> + cb->Begin/BindPipeline/Dispatch/End，提交走 queue->SubmitDetailed(cb,...)（src/Vulkan/VKQueue.cpp:678 单 wrapper 重载经 UseSetSubmitGroup 绑用途集）；StreamRecord/StreamSubmit 公共头签名改为 graph::VulkanCmdBuffer*（inc/hgl/ecs/support/cull/ClusterWorkItemGen.h:180/:187）",
+      "status": "met"
+    },
+    {
+      "item": "已登记缓冲区在录制阶段登记读写用途：gen 3 条、probe 9 条、GPUCullSystem 补 4 条 meshlet 写表",
+      "evidence": "ClusterWorkItemGen Run/StreamRecord 各 RecordComputeUse(candidate Read/emitted Write/count Write)；ClusterCutProbe.cpp Dispatch 9 条 RecordComputeUse；GPUCullSystem.cpp RecordCullDispatchUses 增 meshlet_work_item/_count 与 late_* 4 条 Write（无效句柄静默跳过）。TestBufferHandleLifecycle BO-33d 源码钉计数由 13/8 改为 17/12 并通过",
+      "status": "met"
+    },
+    {
+      "item": "提交返回四态 SubmitResult 并据此推进/冻结槽位，去掉 bool 压缩造成的语义丢失",
+      "evidence": "ClusterWorkItemGen StreamSubmit 返回 graph::SubmitResult：Submitted 存 token 转 Submitted、DeterministicNotSubmitted 复位、Failed/Unknown 冻结槽位；ClusterCutProbe Dispatch 用单一 retain 条件式覆盖四态。example RunStreamLifecycleCase 以 .IsSubmitted() 断言提交守卫，TestBufferHandleLifecycle 全通过",
+      "status": "met"
+    },
+    {
+      "item": "用途收敛先于命令缓冲 reset/销毁，杜绝在飞 delete；残局保留队列与缓冲",
+      "evidence": "ClusterWorkItemGen StreamTryRetire/StreamCancel 与 ClusterCutProbe WaitPending/Dispatch 均先 SettleComputeSubmission + ConfirmUseReset/ConfirmUseDiscard 再做 gated vkResetCommandBuffer；成功路径块尾 AutoDelete 析构 CB，残局路径 cb_holder.Finish() 交所有权给 PendingRun/PendingDispatch 并保留 queue；StreamWaitOwned 收敛后才 delete owned_cmd",
+      "status": "met"
+    },
+    {
+      "item": "example 生命周期用例同步迁移到 wrapper，三处故意制造阻塞的裸 CB 按设计保留",
+      "evidence": "example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp RunStreamLifecycleCase 改 AutoDelete<VulkanCmdBuffer> + cmds[i]->Begin()/End() + .IsSubmitted()，补 include VKCommandBuffer.h；Evidence/Timeout/CutTimeout 三处裸 CreateCommandBuffer + 裸 queue->Submit 为负向阻塞构造，未迁移",
+      "status": "met"
+    },
+    {
+      "item": "build 与 build-bridge 双目录、Debug 与 Release 双配置全绿（改动公共头故 bridge 必须覆盖）",
+      "evidence": "本文件 tests 16 条覆盖 TestBufferHandleLifecycle/TestClusterSelectionAbi/TestComputePipelineOwnership/TestSubmissionTracker 在两目录两配置重放，全部 exit_code 0、passed=true、skipped=false；build.command 为提交 7ed2a673f 之后实际成功的单目标构建；改动 inc/hgl/ecs/support/cull 两个公共头，bridge 证据已含 8 条",
+      "status": "met"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBufferHandleLifecycle-181834.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build -C Debug -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestClusterSelectionAbi-181834.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestComputePipelineOwnership-181834.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Debug -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestSubmissionTracker-181834.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestBufferHandleLifecycle-181846.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build -C Release -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestClusterSelectionAbi-181846.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestComputePipelineOwnership-181846.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build -C Release -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Release-TestSubmissionTracker-181846.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBufferHandleLifecycle-181834.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestClusterSelectionAbi-181834.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestComputePipelineOwnership-181834.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestSubmissionTracker-181834.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestBufferHandleLifecycle-181846.log"
+    },
+    {
+      "name": "TestClusterSelectionAbi",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestClusterSelectionAbi$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestClusterSelectionAbi-181846.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestComputePipelineOwnership-181846.log"
+    },
+    {
+      "name": "TestSubmissionTracker",
+      "command": "ctest --test-dir build-bridge -C Release -R ^TestSubmissionTracker$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Release-TestSubmissionTracker-181846.log"
+    }
+  ],
+  "sources": [
+    "inc/hgl/ecs/support/cull/ClusterWorkItemGen.h",
+    "inc/hgl/ecs/support/cull/ClusterCutProbe.h",
+    "src/ecs/support/cull/ClusterWorkItemGen.cpp",
+    "src/ecs/support/cull/ClusterCutProbe.cpp",
+    "src/ecs/support/cull/GPUCullSystem.cpp",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "example/Geometry/ClusterCutProbe/ClusterCutProbe.cpp"
+  ],
+  "deliverables": [
+    "ClusterWorkItemGen：Run/StreamRun 改 CreateComputeCommandBuffer + AutoDelete 所有权；StreamRecord/StreamSubmit 公共头签名改 graph::VulkanCmdBuffer* 并返回四态 SubmitResult；PendingRun.cmd 拥有 CB、StreamSlot.recorded_cmd 非拥有 + owned_cmd 拥有；settle/discard/retire 收敛用途后才 gated reset，残局保留队列与缓冲",
+    "ClusterCutProbe：Dispatch 重写为 wrapper CB + MemoryBarrier2（移除 dev_attr 查询）+ 9 条 RecordComputeUse；chain/non-chain 提交取 SubmitResult，单一 retain 条件式覆盖四态；非链式成功路径 SettleComputeSubmission + ConfirmUseReset 后由 AutoDelete 销毁 CB；WaitPending 退休/销毁",
+    "GPUCullSystem.RecordCullDispatchUses：登记 4 个 meshlet 输出句柄为 Write（无效句柄静默跳过），全文件登记 13->17、Write 8->12",
+    "TestBufferHandleLifecycle BO-33d：源码钉计数固定为 17 条登记 / 12 条 Write",
+    "example ClusterCutProbe RunStreamLifecycleCase：AutoDelete<VulkanCmdBuffer> + wrapper Begin/End + .IsSubmitted()；三处故意裸阻塞 CB 保留"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestBufferHandleLifecycle",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T18:18:34",
+    "notes": "build × Debug/Release 矩阵于提交 7ed2a673f 之后重放通过；build.command 为该矩阵中实际执行并成功的单目标构建命令（build-Debug，耗时 2s）"
+  },
+  "notes": "路线 A（改公共 Stream 签名 + example 同步）：调查确认只有 wrapper SubmitDetailed(VulkanCmdBuffer*) 经 UseSetSubmitGroup 绑用途集，裸 SubmitDetailed(const VkCommandBuffer*) 完全绕过，故否决保留裸签名的路线 B。关键语义：SubmitResult 四态中 Failed/Unknown 均 IsPossiblyIssued，槽位冻结并保留队列/CB 等待残局退休，DeterministicNotSubmitted 才复位；SettleComputeSubmission 第三参为非 const 左值引用，故 Run() 的 sr 去 const，其余调用点传非 const 成员 token。meshlet 4 条 Write 无条件登记：GPUCullSystem 无 meshlet 使能开关成员，句柄未启用时为 BufferHandle()，RecordComputeUse 对无效句柄返回 Ok 静默跳过，等价于按条件生效，与既有 7 条输出表同风格。诚实边界：(1) 仓库无 .spv/.comp 产物，台架不执行真实 vkCmdDispatch，四态中 Failed/Unknown 分支无自动化真机覆盖，由源码钉与 example 提交守卫代偿；(2) example Evidence/Timeout/CutTimeout 三处裸 CreateCommandBuffer + 裸 queue->Submit 是故意制造队列阻塞的负向构造，不绑用途集、不调 Stream API，按设计保留；(3) 诊断缓冲区读回同物理队列前提、交换链与退休入口接线属 rh6-cull-diagnostic-lifecycle / rh6-swapchain-use-set 等后续节点，不在本节点范围（r4-correction §83.4）。"
+}

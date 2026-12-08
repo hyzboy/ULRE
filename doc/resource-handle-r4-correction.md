@@ -5878,6 +5878,31 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 `rh11-push-remotes` 前置条目已更名为 `rh6-cluster-bare-cb-migration`（142 节点 / 568 边 /
 推送依赖 141，计数不变）；本文档与三份 r6 文档的活引用已同步（§75 保留快照并加旁注），
 历史证据 JSON 不回改；全量自检重跑无回归。本节保留发现时的旧 id 快照，后续引用一律用新 id。
+
+### 83.6 执行记录：rh6-cluster-bare-cb-migration（实现提交 `7ed2a673f`）
+
+按 §83.4 边界完成 Cluster 裸命令缓冲迁移，采用**路线 A**（改公共 Stream 签名 + example 同步）。
+调查确认只有 wrapper `SubmitDetailed(VulkanCmdBuffer*)`（`VKQueue.cpp:678`）经 `UseSetSubmitGroup`
+绑定 per-CB 用途集，裸 `SubmitDetailed(const VkCommandBuffer*)` 完全绕过，故否决保留裸签名的路线 B。
+
+| 文件 | 改动 |
+| --- | --- |
+| `ClusterWorkItemGen.h/.cpp` | `Run`/`StreamRun` 改 `CreateComputeCommandBuffer` + `AutoDelete` 所有权；`StreamRecord`/`StreamSubmit` 签名改 `graph::VulkanCmdBuffer*`，`StreamSubmit` 返回四态 `SubmitResult`（Submitted 存 token、DeterministicNotSubmitted 复位、Failed/Unknown 冻结槽位）；`PendingRun.cmd` 拥有 CB、`StreamSlot.recorded_cmd` 非拥有 + `owned_cmd` 拥有；settle/discard/retire 收敛用途后才 gated `vkResetCommandBuffer`，残局保留队列与缓冲 |
+| `ClusterCutProbe.h/.cpp` | `Dispatch` 重写为 wrapper CB + `MemoryBarrier2`（移除 `dev_attr` 查询）+ 9 条 `RecordComputeUse`；chain/non-chain 提交取 `SubmitResult`，单一 `retain` 条件式覆盖四态；非链式成功路径 `SettleComputeSubmission` + `ConfirmUseReset` 后由 `AutoDelete` 销毁 CB；`WaitPending` 退休/销毁 |
+| `GPUCullSystem.cpp` | `RecordCullDispatchUses` 补 4 个 meshlet 输出句柄 Write（无效句柄静默跳过），全文件登记 13→17、Write 8→12 |
+| `TestBufferHandleLifecycle.cpp` | BO-33d 源码钉计数固定 17/12 |
+| `example/.../ClusterCutProbe.cpp` | `RunStreamLifecycleCase` 改 `AutoDelete<VulkanCmdBuffer>` + wrapper `Begin`/`End` + `.IsSubmitted()`；Evidence/Timeout/CutTimeout 三处故意裸阻塞 CB 按设计保留 |
+
+meshlet 4 条 Write 无条件登记：`GPUCullSystem` 无 meshlet 使能开关成员，句柄未启用时为
+`BufferHandle()`，`RecordComputeUse` 对无效句柄返回 Ok 静默跳过，等价于按条件生效。
+`SettleComputeSubmission` 第三参为非 const 左值引用，故 `Run()` 的 `sr` 去 const，其余调用点传非 const 成员 token。
+
+取证：`build` 与 `build-bridge` × Debug/Release，5 目标构建 exit 0；
+`TestBufferHandleLifecycle`/`TestClusterSelectionAbi`/`TestComputePipelineOwnership`/`TestSubmissionTracker`
+16 条重放全 passed（证据 `scripts/ci/evidence/rh6-cluster-bare-cb-migration.json`）。
+诚实边界：仓库无 `.spv`/`.comp`，台架不执行真实 `vkCmdDispatch`，Failed/Unknown 分支无真机覆盖，
+由源码钉与 example 提交守卫代偿；诊断缓冲区读回同物理队列前提、交换链与退休入口接线归后续节点。
+
 ## 84 rh7-pass-retire：通道级管线收割与关闭前可见性
 
 §82 把缺口定在三条：推迟管线无人收割、GPU 在飞退役未接线、关闭前无泵空。本节关闭第一条与第三条的
