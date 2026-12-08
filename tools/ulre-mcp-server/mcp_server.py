@@ -9,6 +9,7 @@ import struct
 import analyzer
 import capture_manifest
 import buffer_snapshot
+import resource_telemetry
 
 
 PIPE_NAME = r"\\.\pipe\ulre_render_debug"
@@ -86,6 +87,67 @@ TOOLS = [
         "name": "get_cpu_metrics",
         "description": "Read the latest CPU profiling metrics including collect/batch phases and VRAM readback counts.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_resource_metrics",
+        "description": ("Read the resource lifecycle ledger (ulre.resource.metrics): per-kind live/peak/"
+                        "capacity, acquire/release totals, stale-resolve and generation-wrap counts, "
+                        "borrow rejections split by stale/closing, blocked and deferred releases, "
+                        "pending releases, unleased peeks, reserved slots and registration rejections. "
+                        "The read side validates the frozen schema name, version, hash range and the "
+                        "self-described field lists against the engine contract; a drifted document "
+                        "returns valid=false with the violations instead of silently missing counters. "
+                        "Engine-side failures are passed through unchanged, never zero-filled."),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_resource_profile",
+        "description": ("Read the resource pressure profile (ulre.resource.profile): kinds ranked by "
+                        "instantaneous pressure (pending_releases + borrowed_slots) descending, only "
+                        "non-zero pressure kinds are listed. Cumulative counters (blocked/deferred "
+                        "releases) are reported but deliberately excluded from the ranking score. "
+                        "Same read-side contract validation as get_resource_metrics."),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_resource_snapshot",
+        "description": ("Read the resource ledger snapshot (ulre.resource.snapshot): the same rows as "
+                        "get_resource_metrics plus the canonical three-section baseline text taken "
+                        "from the very same snapshot read, so text and rows cannot disagree. "
+                        "Same read-side contract validation as get_resource_metrics."),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_resource_sources",
+        "description": ("Read the resource source ledger (ulre.resource.sources): one row per registered "
+                        "source (source_id/kind/name/acquired/released/live/over_release/rejected) plus "
+                        "per-kind aggregates. has_live_leak marks kinds still holding live resources; "
+                        "ledger_rejected counts rejected registrations separately from healthy. "
+                        "Validates three frozen field lists (fields/row_fields/kind_fields)."),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "save_resource_baseline",
+        "description": ("Write the canonical resource telemetry baseline to the engine-fixed path "
+                        ".ulre-captures/resource_baseline_<microseconds>.txt and return "
+                        "valid/path/bytes/line_count/canonical/error (ulre.resource.baseline). "
+                        "The caller cannot choose the path; a write failure returns "
+                        "error=baseline_write_failed with valid=false rather than a partial file."),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "compare_resource_baseline",
+        "description": ("Offline line-by-line regression of two saved resource telemetry baselines. "
+                        "Mirrors the engine comparison exactly: empty lines are kept, line numbers "
+                        "are 1-based, the section name comes from the expected side, and unequal "
+                        "line counts report the first missing line. Returns same, line, section, "
+                        "expected/actual lines and per-field changes; a detected regression is a "
+                        "finding (valid=true, same=false), not a tool error. Oversized or "
+                        "unreadable files return an explicit error, never a false equality."),
+        "inputSchema": {"type": "object", "properties": {
+            "expected_path": {"type": "string", "minLength": 1},
+            "actual_path": {"type": "string", "minLength": 1},
+        }, "required": ["expected_path", "actual_path"]},
     },
     {
         "name": "dump_render_target",
@@ -2190,6 +2252,16 @@ def handle(request):
                 else:
                     value = {"valid": False,
                              "error": "missing_decisions_or_capture_path"}
+            elif tool_name in resource_telemetry.RESOURCE_READ_TOOLS:
+                value = resource_telemetry.read_resource(tool_name, arguments, call_engine)
+            elif tool_name == "compare_resource_baseline":
+                if not isinstance(arguments, dict) \
+                        or "expected_path" not in arguments or "actual_path" not in arguments:
+                    value = {"valid": False,
+                             "error": "compare_resource_baseline requires expected_path and actual_path"}
+                else:
+                    value = resource_telemetry.compare_resource_baseline(
+                        arguments["expected_path"], arguments["actual_path"])
             elif tool_name in (
                 "start_cull_diagnostic",
                 "get_cull_diagnostic",
