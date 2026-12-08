@@ -3083,9 +3083,13 @@ namespace
                               "cmd->ConfirmUseReset(\"rt-clear\")"),
               "BO-36 确认重置必须排在引用退休成功之后");
 
-        // 36g：诚实边界——交换链侧仍是同构缺口，本节点未接线（后续节点处理）。
-        Check(CountOccurrences(sc, "TxConvergeUseSet") == 0,
-              "BO-36 交换链侧尚未接入用途收敛（本节点范围外，改动须另立节点）");
+        // 36g：交换链侧的用途集合收敛由 rh6-swapchain-use-set 补齐（2026-12-08）。
+        // 原断言「交换链侧尚未接入」已失效：现在要求它**已接入**，且只在 TxConvergeForReuse
+        // 的 Submitted 分支接一次（只收敛即将复用的那个命令缓冲，不遍历其它槽）。
+        Check(CountOccurrences(sc, "TxConvergeUseSet(") == 2,
+              "BO-36 交换链侧必须已接入用途收敛（定义 + 一处调用）");
+        Check(CountOccurrences(sc, "TxConvergeUseSet(slot,tx,GetRenderCmdBuffer(),\"slot-reuse\")") == 1,
+              "BO-36 交换链收敛必须只发生在槽复用点、且只针对本帧命令缓冲");
     }
 
     // ── CG：生产 choke point 覆盖闭合契约（rh6-coverage-gate）─────────────────────
@@ -3125,6 +3129,21 @@ namespace
               "CG-1 上传源纹理 Read 登记必须只有一处");
         Check(CountOccurrences(upload, "RecordResourceUseWithDeps(") == 1,
               "CG-1 上传目标 Write 登记必须只有一处且走带依赖版本");
+
+        // CG-9：cull 诊断缓冲的生命周期边界（rh6-cull-diagnostic-lifecycle）。
+        // 诊断缓冲是独立所有权链（生产写 + capture 读回），不能与 4 个 meshlet 工作项句柄
+        // 混为同一验收结论；这里钉住它已有的两条安全依据，避免后续接线把它当「无主缓冲」。
+        Check(CountOccurrences(cull_sys, "DeclareShadowBuffer(cull_diagnostic_buffer_,") == 1,
+              "CG-9 诊断缓冲写侧必须且只能有一处调度器声明");
+        Check(CountOccurrences(cull_sys, "ReadbackBuffer(") >= 1,
+              "CG-9 诊断缓冲读回必须走统一读回入口（不得裸 Map 生产内存）");
+        Check(CountOccurrences(rb_buf, "GetReadbackQueue()") == 1,
+              "CG-9 读回队列只能有一处取得点");
+        Check(CountOccurrences(rb_buf, "WaitQueue()") == 1,
+              "CG-9 读回前必须先让该队列静默（跨队列生产者是否被覆盖取决于同物理队列假设）");
+        Check(CountOccurrences(rb_buf, "SubmitDetailed(") == 1 &&
+              CountOccurrences(rb_buf, "WaitSubmissionComplete(") == 1,
+              "CG-9 读回提交必须有界证明完成（token + 有界等待），不得无界等待");
 
         // CG-2：登记入口必须有活的生产调用点（防「钉了入口却没人调」的假覆盖）。
         Check(CountOccurrences(pmr, "RecordIndirectDrawUse(cmd_buf,") == 1,

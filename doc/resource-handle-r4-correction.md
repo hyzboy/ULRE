@@ -6203,3 +6203,47 @@ SAFE_CLEAR(bindless_texture_manager_)   // 之后才拆引用这些句柄的描�
   「接线存在且形状与离屏一致」，不是「真机上第 7 类 choke 已被观测到收敛」。真机证据归
   `rh11-gpu-*`。
 - 未改 `TxProveSubmitted` 的跨队列硬阻塞语义；未改 present 成败不改写「已提交」事实的红线（A3）。
+## 91 rh6-cull-diagnostic-lifecycle：诊断缓冲区的生命周期边界与既有依据
+
+§83.3 已把 5 个句柄拆成两件事：4 个 meshlet 工作项句柄归 `cluster-bare-cb-migration`，
+`cull_diagnostic_handle_` 单列。本节按 §83.3 收窄后的三项完成。
+
+### 91.1 已有的两条依据（先确认再补）
+
+1. **写侧已进调度器规划**：`GPUCullSystem.cpp:1050`
+   `scheduler.DeclareShadowBuffer(cull_diagnostic_buffer_,0,0,cull_stage,cull_access,true)`。
+   `discard=true` 表示每轮捕获可整段作废，符合诊断语义。
+2. **读回不是裸映射**：`ProcessCullDiagnosticCapture` 经 `ReadbackBuffer(device,buffer,...)`
+   （`src\Vulkan\VKBufferReadback.cpp:18`）：`GetReadbackQueue()->WaitQueue()` → staging 拷贝
+   （`TextureCmdBuffer`）→ `SubmitDetailed` → `WaitSubmissionComplete(token, 30s)` → `InvalidateMapped`；
+   超时/设备丢失移交 `RetireReadbackResources`。
+
+### 91.2 本次补的：把上述依据变成可判定断言
+
+`src\ecs\tests\TestBufferHandleLifecycle.cpp` 的 `TestChokeCoverageContract` 新增 CG-9 五条：
+
+| 断言 | 含义 |
+| --- | --- |
+| `DeclareShadowBuffer(cull_diagnostic_buffer_,` 恰好 1 处 | 写侧声明唯一，不得被第二条路径绕过 |
+| `ReadbackBuffer(` 至少 1 处 | 读回必须走统一入口，不得裸 `Map` 生产内存 |
+| `GetReadbackQueue()` 恰好 1 处 | 读回队列的取得点唯一（同物理队列假设只有一处依赖点） |
+| `WaitQueue()` 恰好 1 处 | 读回前必须先让该队列静默 |
+| `SubmitDetailed(` 与 `WaitSubmissionComplete(` 各 1 处 | 提交必须有界证明完成，不得无界等待 |
+
+### 91.3 顺带修正一条已失效的断言
+
+同一文件的 BO-36 第 36g 条原断言「交换链侧尚未接入用途收敛」（要求
+`CountOccurrences(sc,"TxConvergeUseSet")==0`）。该断言在 `rh6-swapchain-use-set` 落地后**已不成立**，
+继续保留会把刚修好的接线判成回归。已改为正向断言：交换链侧必须已接入（定义 + 一处调用），
+且只在槽复用点、只针对本帧命令缓冲。
+
+### 91.4 诚实边界（未闭环）
+
+1. **「读回队列与帧提交同物理队列」仍是假设，未变成可判定事实**。`VulkanDevice::GetReadbackQueue()`
+   以 `CreateQueue(name,16,false,loc)` 创建，`VKTextureReadback.cpp:489` 注释写明「与帧提交同物理队列…
+   因此不需要排空」，但 `DeviceQueue` 目前**没有队列族/物理队列身份访问器**，所以只能在
+   调用点数量上钉住「只有一个依赖点」，无法在运行期断言两者同队列。
+2. **捕获在飞时设备重置/关闭的用例未补**：需要真实设备上的 capture + reset 交错驱动，
+   归 `rh11-gpu-*` 的真机用例。
+3. 诊断句柄在**退役侧**仍只有调度器声明这一层关系，尚未纳入统一用途/凭据账；
+   接它归 `rh7-production-retire-wiring`（本节点只保证接线时不会把它当无主缓冲）。
