@@ -57,6 +57,26 @@ inline uint64_t MaterialDataRowRetireEpoch(const uint64_t submit_serial)
 }
 
 /**
+ * 逐实例自定义数据行的有界退休余量（rh7-custom-retire）。
+ *
+ * 刻意**复用**上面的材质行余量，不另立常量：两池同属 `GlobalSSBOBufferRegistry` 的内容行域，
+ * 走同一个回收泵、同一份提交凭据口径。分开取值只会让「为什么这里 3、那里 4」变成无从追溯的
+ * 魔法数；要调就一起调。
+ */
+constexpr uint64_t CustomDataRowRetireEpochDelay = MaterialDataRowRetireEpochDelay;
+
+/**
+ * 把成功提交序号换算成自定义数据行的有界退休阈值（rh7-custom-retire）。
+ *
+ * 语义与 `MaterialDataRowRetireEpoch` 逐字相同：`submit_serial == 0` ⇒ `UINT64_MAX`
+ * （没有凭据就不排有限阈值，退化成永久 pin，fail-closed）。
+ */
+inline uint64_t CustomDataRowRetireEpoch(const uint64_t submit_serial)
+{
+    return (submit_serial > 0ull) ? (submit_serial + CustomDataRowRetireEpochDelay) : UINT64_MAX;
+}
+
+/**
  * `GlobalSSBOBufferRegistry::BindModelTemplateGeometry` 的结果（rh7-geometry-retire）。
  *
  * 四态而非 bool：调用方（模板构建）必须能区分「图没绑，顺序不变式仍只是默契」与
@@ -639,6 +659,33 @@ public:
             return false;
 
         return pool->IsActive(row);
+    }
+
+    /**
+     * 有界退休一行 `InstanceCustomDataPool` 行（rh7-custom-retire）。
+     *
+     * `custom_data_index` 是**裸行号**（谁都能写，见 `PrimitiveTopologyLedger.h` 的不可拦截
+     * 写者说明），所以退休必须带凭据：`submit_serial` 取世界侧
+     * `WorldRenderData::GetGraphicsSubmitSerial()`（主图形队列成功提交数，禁止帧计数）。
+     * 序号 0 ⇒ 阈值换算成 `UINT64_MAX`，等价于「转永久 pin，等关闭期已证明静默」，
+     * 运行期绝不回收仍可能在飞的行。
+     *
+     * 与 `ReleaseRowRange(type, first, count)` 的分工：那条是普通归还（无凭据 = 永久 pin，
+     * 只在关闭期收敛）；本入口在**退休闸门未开**时也能排出有限阈值，回收由
+     * `CollectRetiredRowPools(已证明完成水位)` 逐帧放行（`rh7-material-data-retire` 的泵）。
+     *
+     * fail-closed：行 0 哨兵、无池、池未就绪、越界、非活跃 ⇒ 返回 false 且不改动任何状态。
+     * 调用方据此退回 `Release()` 语义 —— 绝不把「退休没受理」当成「已归还」。
+     *
+     * @return 本次有界退休排期是否被受理。
+     */
+    bool RetireCustomDataRow(const uint32_t row, const uint64_t submit_serial)
+    {
+        if (!IsCustomDataRowUsable(row))
+            return false;
+
+        return RetireRowRangeBounded(GlobalSSBOType::InstanceCustomDataPool, row, 1u,
+                                    CustomDataRowRetireEpoch(submit_serial));
     }
 
     /**

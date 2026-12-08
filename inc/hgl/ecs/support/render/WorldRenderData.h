@@ -18,12 +18,14 @@ namespace hgl::graph
     class GraphicsContext;
     class IRenderTarget;
     class TextureManager;
+    class GlobalSSBOBufferRegistry;
 }
 
 namespace hgl::ecs
 {
     class WorldRenderEnvironment;
     class WorldRenderRunner;
+    class InstanceCustomDataRowTable;
 
     /**
      * WorldRenderData
@@ -36,6 +38,7 @@ namespace hgl::ecs
      * - 材质重类型授权数据旁表 (MaterialAuthoringSideTable)
      * - 运行期管线缓存表 (MaterialRuntimePipelineTable)
      * - 模板材质表 (ModelTemplateMaterialTable)
+     * - 实体自定义数据行所有权表 (InstanceCustomDataRowTable)
      * - 世界相机行存储 (CameraInfoStorage) 与常驻 Fallback 相机
      */
     class WorldRenderData
@@ -66,6 +69,9 @@ namespace hgl::ecs
 
         /// 模板材质表
         AutoDelete<ModelTemplateMaterialTable> model_template_material_table;
+
+        /// 实体 → 全局 SSBO 自定义数据行的所有权表（rh7-custom-retire，世界私有）
+        AutoDelete<InstanceCustomDataRowTable> instance_custom_data_row_table;
 
         /// 相机表（世界级资源）
         std::shared_ptr<CameraInfoStorage> camera_info_storage;
@@ -142,6 +148,28 @@ namespace hgl::ecs
         uint64_t GetProvenCompletedSerial() const;
         const void *GetWorldIdentity() const { return world_identity; }
 
+        // ── 实体自定义数据行（InstanceCustomDataPool，rh7-custom-retire）──
+
+        /**
+         * 取得（或复用）实体的全局 SSBO 自定义数据行，行所有权记在本世界的
+         * `InstanceCustomDataRowTable`，实体死亡时由 `DestroyEntityData` 退休。
+         *
+         * 与直接 `AcquireCustomDataRow()` 的区别：后者返回的租约若被丢弃，行就永久 pin 在池里
+         * （`Release()` 语义），无人退休；本入口把租约存进表，归还点唯一且带提交凭据。
+         *
+         * @return 行号（>= 1）；无图形上下文 / 无注册表 / 池满 ⇒ `ssbo::kInstanceCustomDataNone`
+         *         （= 0，即引擎缺省值，发布点照旧写 0，GPU 不读表）。
+         */
+        uint32_t AcquireEntityCustomDataRow(EntityID id);
+
+        /// 实体当前持有的自定义数据行号（未持有 ⇒ 0）。发布 `custom_data_index` 前应以它为准，
+        /// 而不是回读组件里的裸字段（裸字段写什么都有可能，见 `PrimitiveTopologyLedger.h`）。
+        /// 注意：非 const —— `AutoDelete` 成员只有非 const 的 `operator->`（核心智能指针无 const 访问器）。
+        uint32_t EntityCustomDataRow(EntityID id);
+
+        /// 已持有的自定义数据行条目数（诊断用；特性未启用时恒 0）。
+        int GetCustomDataRowOwnedCount();
+
         /**
          * 每帧有界收割全局 SSBO 内容行池的延迟退休（rh7-material-data-retire）。
          *
@@ -166,6 +194,8 @@ namespace hgl::ecs
         // owner 域限制：注册表域排期的行以 `retire_gate` 为 owner（见 `ActiveRowPool` 的
         // PendingRelease.owner），只有同 owner 的收割能放行。以世界身份为 owner 排期的行
         // （模板域 `RetireModelTemplate`）由 `ModelTemplateMaterialTable` 自己收，本泵不收。
+        // 自定义数据行走注册表域排期（`RetireCustomDataRow` ⇒ owner = `retire_gate`），因此
+        // **由本泵回收**：实体死亡只负责排阈值，真正转可复用仍等已证明完成水位（rh7-custom-retire）。
 
         // ── 相机管理 ──
         CameraInfoStorage *CameraRows() { return camera_info_storage.get(); }
@@ -183,5 +213,10 @@ namespace hgl::ecs
         CameraComponent *EnsureFallbackCamera();
         bool IsFallbackCamera(const CameraComponent *camera) const;
         CameraComponent *GetFallbackCamera() const { return fallback_camera.get(); }
+
+    private:
+        /// 全局 SSBO 内容行池注册表（`GlobalSSBOBufferRegistry`，非纹理配置行池的那个）。
+        /// 无上下文 / 未建注册表 ⇒ nullptr，自定义数据行的取得与退休一律 fail-closed。
+        graph::GlobalSSBOBufferRegistry *EditGlobalSSBORegistry();
     };
 }

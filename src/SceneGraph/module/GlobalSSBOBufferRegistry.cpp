@@ -270,9 +270,13 @@ bool GlobalSSBOBufferRegistry::InitializeHostBackedForTest(uint32_t part_reserve
     if (initialized)
         return false;
 
-    // 离屏测试支点：仅建模型模板/部件两池的 CPU 宿主行空间（无 VkDevice）。
+    // 离屏测试支点：仅建模型模板/部件/实例自定义数据三池的 CPU 宿主行空间（无 VkDevice）。
     // 行生命周期 / 身份 / 延迟退休 / 收割与真机同源；不建全局地址表、不接诊断快照。
-    const GlobalSSBOType types[] = { GlobalSSBOType::ModelTemplatePool, GlobalSSBOType::ModelPartPool };
+    // 自定义数据池在此建池，是为了让 rh7-custom-retire 的「排阈值 → 水位放行 → 行复用」
+    // 全链路可在无 GPU 下执行；生产路径仍走 CreatePool（真机带 buffer 与全局地址导出）。
+    const GlobalSSBOType types[] = { GlobalSSBOType::ModelTemplatePool,
+                                     GlobalSSBOType::ModelPartPool,
+                                     GlobalSSBOType::InstanceCustomDataPool };
     for (const GlobalSSBOType type : types)
     {
         const GlobalSSBOConfig &config = kGlobalSSBOConfigs[static_cast<uint32_t>(type)];

@@ -907,7 +907,7 @@ namespace
 
         // 采用 registry 的**真实初始化路径**：GraphicsContext::Initialize() 经
         // GraphModuleManager 建全部池（含 reserve_rows / ActivateAllRows 等生产配置），
-        // 而不是测试专用的 InitializeHostBackedForTest —— 后者只建 2 类池且无 VkDevice，
+        // 而不是测试专用的 InitializeHostBackedForTest —— 后者只建 3 类池且无 VkDevice，
         // 无法证明真机归类折算。代价是整套模块初始化，但 PL8 已证明该路径可跑通。
         hgl::AutoDelete<GraphicsContext> graphics { new GraphicsContext(f.device) };
 

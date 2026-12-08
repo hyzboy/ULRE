@@ -20,6 +20,8 @@
 
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/graph/module/GraphModuleManager.h>
+#include <hgl/ecs/support/storage/InstanceCustomDataRowTable.h>
 #include <hgl/graph/ssbo/MaterialDataRows.h>
 #include <hgl/mtl/MaterialDataBlock.h>
 #include <hgl/mtl/MaterialDataBlockFile.h>
@@ -537,6 +539,217 @@ namespace
             && publish_guards && publish_falls_back && publish_uses_sanitized && publish_no_raw_index;
     }
 
+    /**
+     * D 层：逐实例自定义数据行的**有界退休**全链路（rh7-custom-retire）。
+     *
+     * host-backed 注册表现在也建 `InstanceCustomDataPool`（仍无 VkDevice），于是最容易
+     * 做错的两端都能离屏真实执行：漏回收 = 容量单调泄漏（池上限 16384 行，写满即画不出
+     * 新实体）；提前回收 = 仍在飞的绘制读到别人的行。真机侧的逐帧驱动由
+     * `rh7-material-data-retire` 已建好的泵承担，本用例只证明「阈值/挂起/放行/复用」语义。
+     */
+    bool TestCustomDataRowRetire()
+    {
+        const int before = g_failed;
+
+        // 阈值换算：与材质行刻意共用同一调参点，避免两处魔法数各自漂移。
+        Check(CustomDataRowRetireEpochDelay >= 2ull, "自定义行退休余量不得小于 2 次提交");
+        Check(CustomDataRowRetireEpoch(0ull) == UINT64_MAX, "无提交凭据必须换算成永久 pin");
+        Check(CustomDataRowRetireEpoch(1ull) == 1ull + CustomDataRowRetireEpochDelay, "阈值 = 序号 + 余量");
+        Check(CustomDataRowRetireEpoch(9ull) > CustomDataRowRetireEpoch(8ull), "阈值必须随提交序号单调递增");
+        Check(CustomDataRowRetireEpoch(9ull) == MaterialDataRowRetireEpoch(9ull), "自定义行与材质行必须共用同一调参点");
+
+        // 无注册表：一律 fail-closed，既不发号也不谎报退休成功。
+        {
+            ecs::InstanceCustomDataRowTable orphan;
+            const ecs::EntityID unknown{ 7u, 1u };
+
+            Check(ssbo::kInstanceCustomDataNone == orphan.Acquire(nullptr, unknown), "无注册表不得发号");
+            Check(ssbo::kInstanceCustomDataNone == orphan.RowOf(unknown), "无主实体的行号必须答哨兵值");
+            Check(!orphan.IsOwned(unknown) && 0 == orphan.GetOwnedCount(), "无注册表时台账必须为空");
+            Check(!orphan.Retire(nullptr, unknown, 9ull), "无注册表时退休不得报成功");
+            Check(0 == orphan.ClearAll(nullptr, 9ull), "无注册表时清空不得报条数");
+        }
+
+        graph::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+
+        if (!registry || !registry->InitializeHostBackedForTest())
+        {
+            Check(false, "host-backed 注册表必须能无设备建出自定义数据池");
+            return before == g_failed;
+        }
+
+        auto *pool = registry->GetPool(graph::GlobalSSBOType::InstanceCustomDataPool);
+
+        if (!pool || !pool->IsReady())
+        {
+            Check(false, "host-backed 模式下自定义数据池必须就绪");
+            return before == g_failed;
+        }
+
+        // host-backed 夹具默认「GPU 退休已开闸」，那时无凭据归还会立即生效、看不出泄漏风险。
+        // 生产期在退休未开闸阶段才是危险状态，这里显式关闭，让 pin 路径与有界路径都受控执行。
+        registry->SetGPURetireOpen(false);
+        Check(pool->IsRetirePinning(), "夹具必须处于退休 pin 模式");
+
+        ecs::InstanceCustomDataRowTable table;
+        const ecs::EntityID pinned{ 11u, 1u };
+        const uint32_t pinned_row = table.Acquire(registry, pinned);
+
+        Check(ssbo::kInstanceCustomDataNone != pinned_row, "申请必须拿到行");
+        Check(registry->IsCustomDataRowUsable(pinned_row), "发出的行必须可用（0 号只作哨兵）");
+        Check(table.RowOf(pinned) == pinned_row && table.IsOwned(pinned) && 1 == table.GetOwnedCount(),
+            "台账必须按实体记账");
+        Check(pinned_row == table.Acquire(registry, pinned) && 1 == table.GetOwnedCount(),
+            "同一实体重复申请必须幂等（否则一次泄漏一行）");
+
+        // 无提交凭据：所有权照样摘除，但行只能转永久 pin，有限水位绝不放行。
+        const uint32_t pending0 = pool->GetPendingReleaseCount();
+
+        Check(!table.Retire(registry, pinned, 0ull), "无提交凭据时退休不得报成功");
+        Check(!table.IsOwned(pinned) && 0 == table.GetOwnedCount(), "被拒也必须摘除所有权（不留悬账）");
+        Check(pending0 + 1u == pool->GetPendingReleaseCount(), "无凭据退休必须转为 pin 挂起");
+        Check(0u == registry->CollectRetiredRowPools(1000ull), "永久 pin 不得被有限水位回收");
+
+        // 带凭据：受理即摘除所有权，阈值前一帧不放行，到阈值即回收，行号随后可复用。
+        const ecs::EntityID live{ 12u, 1u };
+        const uint32_t live_row = table.Acquire(registry, live);
+        const uint32_t pending1 = pool->GetPendingReleaseCount();
+        const uint64_t serial = 20ull;
+        const uint64_t epoch = CustomDataRowRetireEpoch(serial);
+
+        Check(ssbo::kInstanceCustomDataNone != live_row && live_row != pinned_row, "不同实体必须各自占行");
+        Check(table.Retire(registry, live, serial), "带凭据的退休必须受理");
+        Check(!table.IsOwned(live) && 0 == table.GetOwnedCount(), "受理后所有权必须立即摘除");
+        Check(pending1 + 1u == pool->GetPendingReleaseCount(), "受理的行必须进入挂起队列");
+        Check(0u == registry->CollectRetiredRowPools(epoch - 1ull), "阈值未到不得回收（提前 = 读到别人的行）");
+        Check(1u == registry->CollectRetiredRowPools(epoch), "阈值到达必须由泵回收");
+        Check(pending1 == pool->GetPendingReleaseCount(), "回收后挂起队列必须缩短");
+
+        const ecs::EntityID reused_by{ 13u, 1u };
+
+        Check(live_row == table.Acquire(registry, reused_by), "回收的行必须能被后续实体复用（证明真归还）");
+
+        // 注册表直连入口：组件侧只拿得到裸行号（custom_data_index 是可被任意写的裸字段），
+        // 所以那条路径必须能凭行号 + 凭据退休；哨兵行与陈旧/越界行号一律拒绝且不改动状态。
+        {
+            const uint32_t direct_row = registry->Acquire(graph::GlobalSSBOType::InstanceCustomDataPool);
+            const uint32_t pending2 = pool->GetPendingReleaseCount();
+
+            Check(ssbo::kInstanceCustomDataNone != direct_row && registry->IsCustomDataRowUsable(direct_row),
+                "直连申请必须拿到可用行");
+            Check(!registry->RetireCustomDataRow(ssbo::kInstanceCustomDataNone, serial),
+                "哨兵行不得被退休受理");
+            Check(!registry->RetireCustomDataRow(direct_row + 4096u, serial),
+                "非活跃/越界行号不得被退休受理");
+            Check(registry->RetireCustomDataRow(direct_row, serial), "直连退休必须按凭据受理");
+            Check(pending2 + 1u == pool->GetPendingReleaseCount(), "直连退休同样进入挂起队列");
+            Check(0u == registry->CollectRetiredRowPools(epoch - 1ull), "直连退休阈值未到不得回收");
+            Check(1u == registry->CollectRetiredRowPools(epoch), "直连退休到阈值必须回收");
+            Check(!registry->IsCustomDataRowUsable(direct_row), "回收后该行不再是活跃行");
+        }
+
+        // 关闭兜底：ClearAll 逐条走同一条有界退休路径，不留残余所有权。
+        const int cleared = table.ClearAll(registry, serial + 10ull);
+
+        Check(1 == cleared, "ClearAll 必须退休台账内全部持有者");
+        Check(0 == table.GetOwnedCount() && ssbo::kInstanceCustomDataNone == table.RowOf(reused_by),
+            "清空后台账必须无残留");
+        Check(0 == table.ClearAll(registry, serial + 11ull), "空台账的 ClearAll 必须返回 0");
+        Check(1u == registry->CollectRetiredRowPools(CustomDataRowRetireEpoch(serial + 10ull)),
+            "ClearAll 排出的阈值同样由泵回收");
+
+        // 已退休行不得再被当成可用行；未退休行仍可判定为活。
+        Check(!registry->IsCustomDataRowUsable(ssbo::kInstanceCustomDataNone), "哨兵行永远不可用");
+        registry->SetGPURetireOpen(true);
+
+        return before == g_failed;
+    }
+
+    /**
+     * 自定义行退休的源码契约（rh7-custom-retire）。
+     *
+     * 台账是 header-only 且只在 `WorldRenderData` 内使用，无法从 build-bridge 侧链接，
+     * 因此这里钉住「必须走有界退休、被拒时必须退回 Release、任何路径都必须摘账、
+     * 不得自建第二个泵」这些一旦被改写就会静默重新引入泄漏/UAF 的结构。
+     */
+    bool TestCustomDataRowRetireContracts()
+    {
+        AnsiString table_src;
+        AnsiString world_src;
+        AnsiString world_hdr;
+        AnsiString reg_hdr;
+
+        if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/storage/InstanceCustomDataRowTable.h"), table_src)
+            || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"), world_src)
+            || !ReadSource(OS_TEXT("inc/hgl/ecs/support/render/WorldRenderData.h"), world_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), reg_hdr))
+        {
+            Check(false, "自定义行退休契约源码可读");
+            return false;
+        }
+
+        const int before = g_failed;
+
+        // 注册表：必须提供带凭据的单行退休口，且与无凭据归还口分开。
+        Check(ContainsToken(reg_hdr, "bool RetireCustomDataRow(const uint32_t row, const uint64_t submit_serial)"),
+            "注册表必须有带提交凭据的单行退休入口");
+        Check(ContainsToken(reg_hdr, "inline uint64_t CustomDataRowRetireEpoch(const uint64_t submit_serial)"),
+            "注册表必须有公开的凭据→阈值换算");
+        Check(SegmentContains(reg_hdr, "bool RetireCustomDataRow", "行号此刻是否仍属于该类型的活跃分配",
+            "CustomDataRowRetireEpoch(submit_serial)"),
+            "退休入口必须用换算后的阈值走有界归还");
+        Check(SegmentContains(reg_hdr, "bool RetireRowRangeBounded", "StampRowRangeTouch",
+            "ready_epoch != UINT64_MAX"),
+            "有界归还口必须把 UINT64_MAX 当成永久 pin（fail-closed）");
+
+        // 台账：只经由带凭据的有界退休交回；被拒时必须退回 Release（宁可 pin 不可 UAF）；
+        // 无论受理与否都必须摘账（悬账 = 同一行被两个实体同时宣称拥有）。
+        Check(SegmentContains(table_src, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
+            "int ClearAll", "RetireBounded(graph::CustomDataRowRetireEpoch(submit_serial))"),
+            "台账：退休阈值只由提交序号换算");
+        Check(SegmentContains(table_src, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
+            "int ClearAll", "lease->Release()"),
+            "台账：退休被拒必须退回 Release，不留无主行");
+        Check(SegmentContains(table_src, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
+            "int ClearAll", "rows.DeleteByKey(id)"),
+            "台账：无论受理与否都必须摘账");
+        Check(SegmentContains(table_src, "int ClearAll", "hgl::UnorderedMap<EntityID",
+            "rows.Clear()"),
+            "台账：ClearAll 必须清空整表");
+        Check(!ContainsToken(table_src, "GlobalSSBOBufferRegistry *registry;"),
+            "台账：不缓存注册表裸指针（生命周期归图模块）");
+        // 凭据口径：禁止用渲染期序号（可能在提交前取值）当回收凭据。
+        Check(!ContainsToken(table_src, "GetRenderSubmissionSerial"),
+            "台账：不得用渲染期序号当回收凭据");
+        Check(!ContainsToken(table_src, "AcquireRowRange("),
+            "台账：单行只走 AcquireCustomDataRow，不用批量区间口");
+
+        // 世界侧：实体死亡即退休、Clear() 兜底排空，凭据只取提交序号；泵沿用材质行的那条。
+        Check(ContainsToken(world_src, "instance_custom_data_row_table->Acquire(EditGlobalSSBORegistry()"),
+            "WorldRenderData：获取口必须经注册表");
+        Check(ContainsToken(world_src, "instance_custom_data_row_table->Retire(EditGlobalSSBORegistry()"),
+            "WorldRenderData：实体死亡必须退休自定义行");
+        Check(ContainsToken(world_src, "instance_custom_data_row_table->ClearAll(EditGlobalSSBORegistry()"),
+            "WorldRenderData：世界清理必须排空自定义行");
+        Check(ContainsToken(world_src, "GetGraphicsSubmitSerial()"),
+            "WorldRenderData：凭据取自主图形提交序号");
+        Check(SegmentExcludes(world_src, "void WorldRenderData::DestroyEntityData",
+            "WorldRenderData::EditGlobalSSBORegistry", "GetRenderSubmissionSerial"),
+            "WorldRenderData：实体死亡退休不用渲染期序号当凭据");
+        Check(SegmentExcludes(world_src, "void WorldRenderData::Clear()", "DestroyEntityData",
+            "GetRenderSubmissionSerial"),
+            "WorldRenderData：关闭排空不用渲染期序号当凭据");
+        Check(!ContainsToken(world_src, "CollectCustom"),
+            "自定义行不建第二条泵（复用 CollectRetiredSSBORowPools）");
+        Check(!ContainsToken(world_src, "SetRetireGate"),
+            "世界侧不得自行开退休闸门（闸门归注册表/真机路径）");
+        Check(ContainsToken(world_hdr, "InstanceCustomDataRowTable"),
+            "WorldRenderData.h：必须持有单一定点台账");
+
+        return before == g_failed;
+    }
+
     bool TestSourceContracts()
     {
         AnsiString pool_src;
@@ -960,6 +1173,8 @@ int main()
     Check(TestRowTouchFailClosed(), "行触碰记账：无池/未知序号一律拒绝，只答「未知」");
     Check(TestSourceContracts(), "分配策略源码契约");
     Check(TestCustomDataRowContract(), "自定义数据行：哨兵/可用性/发布校验契约");
+    Check(TestCustomDataRowRetire(), "自定义行退休：无凭据转 pin，带凭据阈值→回收→行号复用");
+    Check(TestCustomDataRowRetireContracts(), "自定义行退休源码契约：台账语义 + 单一泵");
 
     if (g_failed > 0)
     {

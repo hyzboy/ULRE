@@ -2,6 +2,7 @@
 #include <hgl/ecs/support/render/WorldRenderEnvironment.h>
 #include <hgl/ecs/support/render/WorldRenderRunner.h>
 #include <hgl/ecs/core/entity/Entity.h>
+#include <hgl/ecs/support/storage/InstanceCustomDataRowTable.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/log/Log.h>
@@ -20,6 +21,7 @@ namespace hgl::ecs
         , material_authoring_side_table(new MaterialAuthoringSideTable())
         , material_runtime_pipeline_table(new MaterialRuntimePipelineTable())
         , model_template_material_table(new ModelTemplateMaterialTable())
+        , instance_custom_data_row_table(new InstanceCustomDataRowTable())
         , camera_info_storage(std::make_shared<CameraInfoStorage>())
     {
         material_runtime_table->SetWorldRenderData(this);
@@ -54,6 +56,12 @@ namespace hgl::ecs
         if (model_template_material_table && !model_template_material_table->Clear())
             return false;
 
+        // 自定义数据行：逐条交回注册表域（带提交凭据 ⇒ 排有限阈值，等已证明完成水位放行；
+        // 凭据为 0 ⇒ 退化成 `Release()` 的永久 pin，由关闭期静默收敛）。表本身不会失败，
+        // 也不该让「行没还掉」把世界清理判成 Blocked——归还语义由租约自身兜底。
+        if (instance_custom_data_row_table)
+            instance_custom_data_row_table->ClearAll(EditGlobalSSBORegistry(), GetGraphicsSubmitSerial());
+
         if (camera_info_storage)
             camera_info_storage->Reset();
 
@@ -70,6 +78,39 @@ namespace hgl::ecs
             material_runtime_pipeline_table->Clear(id);
         if (material_authoring_side_table)
             material_authoring_side_table->Remove(id);
+
+        // 自定义数据行的唯一归还点（rh7-custom-retire）：退休阈值取主图形队列成功提交序号，
+        // 不用帧计数。此刻在飞的帧仍可能读这一行，因此只排期不回收；无凭据（序号 0）时
+        // 按 pin 交回，等关闭期已证明静默。实体没有行时是空操作。
+        if (instance_custom_data_row_table)
+            instance_custom_data_row_table->Retire(EditGlobalSSBORegistry(), id, GetGraphicsSubmitSerial());
+    }
+
+    graph::GlobalSSBOBufferRegistry *WorldRenderData::EditGlobalSSBORegistry()
+    {
+        auto *graphics = GetGraphicsContext();
+        return graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+    }
+
+    uint32_t WorldRenderData::AcquireEntityCustomDataRow(EntityID id)
+    {
+        return instance_custom_data_row_table
+            ? instance_custom_data_row_table->Acquire(EditGlobalSSBORegistry(), id)
+            : graph::ssbo::kInstanceCustomDataNone;
+    }
+
+    // 非 const：核心 HGLAutoDelete 只提供非 const 的 operator->/operator*，
+    // 没有 const 访问器；不改公共智能指针，也不为此 const_cast。
+    uint32_t WorldRenderData::EntityCustomDataRow(EntityID id)
+    {
+        return instance_custom_data_row_table
+            ? instance_custom_data_row_table->RowOf(id)
+            : graph::ssbo::kInstanceCustomDataNone;
+    }
+
+    int WorldRenderData::GetCustomDataRowOwnedCount()
+    {
+        return instance_custom_data_row_table ? instance_custom_data_row_table->GetOwnedCount() : 0;
     }
 
     MaterialRuntimeSlot &WorldRenderData::GetOrCreateMaterialRuntimeSlot(EntityID owner)
