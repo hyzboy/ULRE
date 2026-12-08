@@ -6247,3 +6247,40 @@ SAFE_CLEAR(bindless_texture_manager_)   // 之后才拆引用这些句柄的描�
    归 `rh11-gpu-*` 的真机用例。
 3. 诊断句柄在**退役侧**仍只有调度器声明这一层关系，尚未纳入统一用途/凭据账；
    接它归 `rh7-production-retire-wiring`（本节点只保证接线时不会把它当无主缓冲）。
+## 92 rh8-reference-snapshot：引用快照的规范形式与回归判定
+
+`rh8-snapshots` 已交付「账本 RefreshAll + 帧边界一致快照」。缺的是**可回归比对**：现值是
+`ResourceTelemetryLedger::Snapshot`（行数组 + 总数字段），行序取决于发布顺序，直接比对会随
+注册顺序漂移，无法作为基线。本节把它变成可判定文本。
+
+### 92.1 规范形式
+
+`TestResourceTelemetryLedger` 新增 `CanonicalRow` / `CanonicalSnapshot`：
+
+- 首行输出总数字段（`total_live` / `stale` / `wrap` / `pending` / `borrowed` / `pub_rej` /
+  `refresh` / `publishers` / `breach`）；
+- 行**按 `kind` 数值升序**输出（不按发布顺序），字段固定顺序、全部为十进制无填充；
+- 行字段覆盖 `Row` 的全部 22 项（含 `rh8-lifecycle-metrics` 的借用/推迟/预留字段），
+  任一字段变化都会改变文本。
+
+### 92.2 回归（RS-1 七条）
+
+| 断言 | 含义 |
+| --- | --- |
+| 同一状态两次采集逐字节相同 | 规范形式稳定，可作基线 |
+| `total_live` == 逐行 `live` 之和 | 快照内部自洽 |
+| 两个 kind ⇒ 两行 | 行数不虚增 |
+| 状态变化后文本必须变化 | 回归能真正捕获漂移 |
+| 变化后几何 live == 2 | 变化落在预期字段 |
+| 变化不改变行数 | 只是计数变化，不是结构变化 |
+| 几何行 live 必须变 / 纹理行逐字段不变 | 差异可**定位到行**，且不扩散 |
+
+### 92.3 诚实边界
+
+- 本节交付的是**采集与比对口径 + 测试**，不新增生产侧「把基线写盘再比对」的设施；
+  落盘与协议暴露（`resource.get_snapshot` 之类）归 `rh9-metrics`。
+- 规范文本按 `kind` 在前 256 个数值内枚举排序；`ResourceKind` 当前取值远小于该上界，
+  新增大类若越过上界会静默丢行——这是**已知边界**，加新 kind 时需同步该上界。
+- 未把快照与真机 GPU 时序绑定：本节只证明「同一时刻读出的快照可回归」，不证明「快照与
+  帧边界严格对应」——后者由 `rh8-snapshots` 的 `RefreshAll` 位置与 `TestDeferredDrainWiring`
+  的顺序契约承担。

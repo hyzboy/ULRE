@@ -116,6 +116,123 @@ namespace
               "P4-1 未发布过的大类必须报 0（不得借用别的行）");
     }
 
+    // ── RS-1 引用快照采集与回归（rh8-reference-snapshot）────────────────────
+    // 目的：把一次账本快照变成**可比对**的规范文本，使「引用计数回归」可自动判定，
+    // 而不是靠人肉对照数值。规范形式固定为「行按 kind 升序、字段固定顺序」，
+    // 因此同一状态两次采集必须逐字节相同，状态变化必须只反映在对应行/字段上。
+    static AnsiString CanonicalRow(const ResourceTelemetryLedger::Row &row)
+    {
+        AnsiString s;
+        hgl::Sprintf(s, "kind=%d live=%u peak=%u cap=%u acq=%llu rel=%llu stale=%llu wrap=%llu rej=%llu bytes=%llu "
+                        "borrowed=%u ba=%llu br=%llu brj=%llu brj_stale=%llu brj_closing=%llu "
+                        "blocked=%llu deferred=%llu pending=%u peek=%llu reserved=%u reg_rej=%llu",
+                    (int)row.kind, row.live, row.peak, row.capacity,
+                    (unsigned long long)row.total_acquired, (unsigned long long)row.total_released,
+                    (unsigned long long)row.stale_resolve, (unsigned long long)row.generation_wrap,
+                    (unsigned long long)row.rejected, (unsigned long long)row.estimated_bytes,
+                    row.borrowed_slots,
+                    (unsigned long long)row.borrow_acquired, (unsigned long long)row.borrow_released,
+                    (unsigned long long)row.borrow_rejected,
+                    (unsigned long long)row.borrow_rejected_stale,
+                    (unsigned long long)row.borrow_rejected_closing,
+                    (unsigned long long)row.blocked_release,
+                    (unsigned long long)row.deferred_released,
+                    row.pending_releases, (unsigned long long)row.unleased_peek,
+                    row.reserved_slots, (unsigned long long)row.registration_rejected);
+        return s;
+    }
+
+    static AnsiString CanonicalSnapshot(const ResourceTelemetryLedger::Snapshot &snap)
+    {
+        AnsiString out;
+        hgl::Sprintf(out, "total_live=%llu stale=%llu wrap=%llu pending=%llu borrowed=%llu "
+                          "pub_rej=%llu refresh=%llu publishers=%d breach=%u\n",
+                     (unsigned long long)snap.total_live,
+                     (unsigned long long)snap.total_stale_resolve,
+                     (unsigned long long)snap.total_generation_wrap,
+                     (unsigned long long)snap.total_pending_releases,
+                     (unsigned long long)snap.total_borrowed_slots,
+                     (unsigned long long)snap.publish_rejected,
+                     (unsigned long long)snap.refresh_all_count,
+                     snap.refreshable_publishers,
+                     snap.breach_close);
+
+        // 行按 kind 数值升序输出：GetSnapshot 的行序取决于注册顺序，直接拼会随
+        // 发布顺序变化而漂移，无法作为回归基线。
+        const int n = snap.rows.GetCount();
+        for (int k = 0; k < 256; ++k)
+            for (int i = 0; i < n; ++i)
+                if ((int)snap.rows[i].kind == k)
+                {
+                    out += CanonicalRow(snap.rows[i]);
+                    out += "\n";
+                }
+
+        return out;
+    }
+
+    void TestReferenceSnapshotRegression()
+    {
+        ResourceTelemetryLedger ledger;
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> geo;
+        geo.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        GenerationalSlotMap<TextureAssetTag, Payload> tex;
+        tex.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
+
+        Payload a, b, c;
+        geo.Acquire(&a);
+        tex.Acquire(&c);
+
+        ledger.Publish(geo);
+        ledger.Publish(tex);
+
+        const AnsiString base = CanonicalSnapshot(ledger.GetSnapshot());
+
+        // RS-1 幂等：同一状态两次采集必须逐字节相同（规范形式稳定）。
+        Check(CanonicalSnapshot(ledger.GetSnapshot()) == base,
+              "RS-1 同一状态两次采集的规范快照必须完全相同");
+
+        // RS-1 采集内容自证：两行、且总数等于逐行之和。
+        const ResourceTelemetryLedger::Snapshot s1 = ledger.GetSnapshot();
+        uint64 sum_live = 0;
+        for (int i = 0; i < s1.rows.GetCount(); ++i)
+            sum_live += s1.rows[i].live;
+        Check(sum_live == s1.total_live, "RS-1 快照 total_live 必须等于逐行 live 之和");
+        Check(2 == s1.rows.GetCount(), "RS-1 两个 kind 必须产生两行");
+
+        // RS-1 回归可判定：只改几何的活跃数，规范文本必须变化且差异行是几何。
+        geo.Acquire(&b);
+        ledger.Publish(geo);
+
+        const ResourceTelemetryLedger::Snapshot s2 = ledger.GetSnapshot();
+        const AnsiString next = CanonicalSnapshot(s2);
+        Check(next != base, "RS-1 状态变化必须使规范快照变化");
+        Check(2u == ledger.Get(ResourceKind::Geometry).live, "RS-1 变化后几何活跃数必须为 2");
+        Check(s2.rows.GetCount() == s1.rows.GetCount(),
+              "RS-1 变化只影响计数，不得改变行数");
+
+        // 逐行比对：几何行的 live 字段必须变，纹理行必须不变（差异可定位到行）。
+        for (int i = 0; i < s2.rows.GetCount(); ++i)
+        {
+            const ResourceTelemetryLedger::Row &r2 = s2.rows[i];
+
+            const ResourceTelemetryLedger::Row *r1 = nullptr;
+            for (int j = 0; j < s1.rows.GetCount(); ++j)
+                if (s1.rows[j].kind == r2.kind)
+                    r1 = &s1.rows[j];
+
+            if (!r1)
+                continue;
+
+            if (r2.kind == ResourceKind::Geometry)
+                Check(r1->live != r2.live, "RS-1 差异必须定位到几何行的 live 字段");
+            else if (r2.kind == ResourceKind::Texture)
+                Check(CanonicalRow(*r1) == CanonicalRow(r2),
+                      "RS-1 未变化的纹理行必须逐字段相同（差异不得扩散）");
+        }
+    }
+
     void TestPeakTracking()
     {
         ResourceTelemetryLedger ledger;
@@ -1064,6 +1181,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestResourceTelemetryLedger"));
 
     TestPerKindRows();
+    TestReferenceSnapshotRegression();
     TestPeakTracking();
     TestSafetyCountersPropagate();
     TestRetiredSafetyCounters();
