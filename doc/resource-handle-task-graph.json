@@ -1070,7 +1070,8 @@
       "kind": "implementation",
       "prerequisites": [
         "rh8-reference-snapshot"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh8-profile",

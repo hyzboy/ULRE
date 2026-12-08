@@ -7040,3 +7040,194 @@ bool RetireRowRangeBounded(GlobalSSBOType type, uint32_t first, uint32_t count, 
 - 三个 RetireEpoch 换算函数都无溢出饱和守卫；判为超范围，不在本节点加。
 - `CollectRecyclable` 的 R3-G 时钟语义与 R5-d 成本护栏、
   `ReleaseByEvidence`/`ReleaseRunByEvidence` 语义，本节点一字未动。
+
+## §98 rh8-dangling-audit：实体级悬垂引用审计结案
+
+本节记录 `rh8-dangling-audit` 的实现、取证与能力边界。实现提交
+`bc0ebd220570457ccce0b3ae6ad3a7d25132ac67`（10 文件 / +945 / -10）。
+
+### 98.1 权威范围
+
+| 权威出处 | 原文要点 |
+|---|---|
+| `doc/resource-handle-migration-plan.md:305` | `resource.audit_dangling` 的实体级扫描；只报账本计数不够，需要世界提供不可变引用快照 |
+| `doc/resource-handle-migration-plan.md:192` | P4-2 DebugBridge 协议 `resource.get_metrics` / `audit_dangling`，验收「可测的协议序列化」 |
+| `doc/resource-handle-r4-correction.md:5547` | §80.1 验收表：`rh8-dangling-audit` 结案条件是「悬垂引用全仓审计结案」 |
+| `doc/resource-handle-r4-correction.md:3790` | §61.3：实体级（per-resource）快照需要 world 访问，账本只有按 kind 聚合 |
+| `doc/resource-handle-r4-correction.md:3853` | §62.3：`audit_dangling` 的实体级扫描，能力边界仍写在 `limitation` 里 |
+| `doc/resource-handle-lifecycle-metrics-fields.md:129` | 实体级审计需要 world 访问，属本节点 |
+
+`doc/resource-handle-handoff.md` 在仓库与会话归档中均不存在，故以上表为权威。
+
+### 98.2 前置已交付与本节点的增量
+
+| 前置节点 | 已交付 | 本节点新增 |
+|---|---|---|
+| `rh8-snapshots` | 帧边界统一重读、多发布者同一时刻、Unpublish 不复活 | 世界侧真正的发布者（ECS 实体树） |
+| `rh8-reference-snapshot` | `CanonicalRow` / `CanonicalSnapshot`，按 kind 升序、字段固定顺序 | 引用簿与站点级判定，粒度从 kind 降到「持有者 + 站点」 |
+| `rh8-lifecycle-metrics` | 生命周期字段、只读采集、健康判据 | 审计文档实体级扫描段与 `dangling_sites` |
+
+三份前置证据全部按 kind 聚合，没有实体级归因，本节点不重复声称其验收项。
+
+### 98.3 A：引用簿 `ResourceReferenceBook`
+
+新增 `inc/hgl/core/ResourceReferenceSnapshot.h`（292 行，header-only，纯 HGL）。
+
+| 元素 | 行号 | 语义 |
+|---|---|---|
+| `ResourceReferenceSite` | 头部结构 | `ref` / `world` / `holder` / `site` 四元组，`site` 是编译期字符串常量 |
+| `MakeResourceHolderId(index, generation)` | `:43` | `(uint64(index) << 32) | uint64(generation)`，实体身份不丢代际 |
+| `kMaxWorlds` / `kMaxSitesPerWorld` | `:61` / `:62` | 16 个世界、每世界 4096 个站点，固定上限不动态扩张 |
+| `AllocateWorld()` | `:98` | 占名额并分配单调世界号；满表累加 `publish_rejected` 并返回 0 |
+| `Publish(world, sites, complete)` | `:125` | 整帧覆盖式写入；超量截断并把 `complete` 置否；`sequence` 自增 |
+| `Retire(world)` | `:152` | 清站点、释放名额；找不到世界返回 false，重复调用不复活 |
+| `GetSnapshot()` | `:170` | 一次加锁遍历全部在世世界，任一世界不完整即 `truncated` |
+| `ClassifyResourceReference(ref)` | `:274` | 五态判定，见 98.4 |
+
+全部临界区用 `hgl::MutexLock guard(&lock);`，无 STL 同步原语。
+
+### 98.4 B：类型无关的存活判定
+
+`inc/hgl/core/ResourceAuthority.h:55` 新增纯虚 `IsLiveRaw(low_word, high_word)`，
+`:263` 由 `SlotMapAuthority` 实现，转发到 `store->IsAlive(handle)`。
+
+为什么不复用既有 `PeekRaw`：
+
+- `ResourceControlStore.h:458-472` 的 `PeekUnleased` 每次调用都会 `++stats.unleased_peek_count`；
+- `Resolve` 失败会 `++stats.stale_resolve_count`（`ResourceControlStore.h:1140-1150`）；
+- 审计是观测行为，若走这两条路会自己制造「可疑计数」，让 `healthy` 永远为否。
+
+`ResourceControlStore.h:474-477` 的 `IsAlive` 是不计数原语，内部 `ResolveSlot`
+（`:1176` 起）保持 fail-closed 全链：句柄有效性与 kind、domain 非零且匹配、
+域权威存活、设备代际匹配、index 越界、`slot->alive && slot->payload`、代际比对。
+`IsLiveRaw` 只返回 bool、不外泄裸指针，因此不违反 `:1129-1133` 禁止「第二条静默解析路」的契约。
+
+全仓 `ResourceAuthority` 的唯一实现者就是 `SlotMapAuthority`，故加纯虚在编译期安全。
+
+五态判定（`ResourceReferenceSnapshot.h:240` 枚举，`:274` 判定）：
+
+| 状态 | 触发条件 | 计入悬垂 |
+|---|---|---|
+| `invalid_reference` | `IsStructureValid()` 为否 | 否（空句柄是「没握东西」） |
+| `authority_absent` | 名录 `Find(ref.high)` 为空 | 是 |
+| `kind_mismatch` | `authority->Kind() != ref.Kind()` | 是 |
+| `dangling_slot` | `IsLiveRaw` 为否 | 是 |
+| `live` | 以上皆不成立 | 否 |
+
+`ResourceRef::Kind()` 从 LOW word 解码，`high` 只是 domain，因此
+`ResourceRef(texture_handle.LowWord(), geometry_map.GetDomain())` 是构造 `kind_mismatch` 的正确方式。
+域权威在 `GenerationalSlotMap` 析构时经 `UnregisterAuthority()`（`GenerationalSlotMap.h:295-302`）
+从名录摘除，所以「表已销毁但句柄还在」会落到 `authority_absent` 而不是崩溃。
+
+### 98.5 C：审计文档的实体级扫描段
+
+`src/Vulkan/ResourceTelemetryJson.cpp:272` 的 `BuildResourceDanglingAuditJSON()`
+在原有账本 suspects 之后追加实体级扫描（`:297` 取引用簿快照）：
+逐站点 `ClassifyResourceReference`，非悬垂跳过；句柄文本走类型擦除的
+`EncodeResourceHandleWords`（`ResourceHandleCodec.h:49-70`，缓冲 33 字节、32 位小写 hex），
+因为 `FormatResourceHandleText` 是 `template<typename Tag>`，无法用于 `ResourceRef`。
+
+新增 5 个顶层键与 1 个站点字段清单：
+
+| 键 | 含义 |
+|---|---|
+| `reference_publishers` | 已占名额的世界数（含本帧尚未发布的世界） |
+| `reference_sites` | 快照内站点总数 |
+| `reference_dangling` | 判定为悬垂的站点数 |
+| `reference_truncated` | 任一世界快照不完整 |
+| `dangling_sites` | 悬垂站点数组，每项 6 字段 |
+
+- `kDanglingTopFields`（`:39`）12 项，`kDanglingSiteFields`（`:48`）6 项：
+  `handle` / `world` / `holder` / `site` / `status` / `kind`。
+- 文档键共 17 个：12 个业务键 + `schema` / `schema_version` / `schema_hash` / `fields` / `site_fields`。
+- `healthy = suspects.empty() && dangling_sites.empty() && !references.truncated`。
+- schema 名升为 `ulre.resource.dangling/2`（`inc/hgl/vk/ResourceTelemetryJson.h:37`）；
+  三份文档共享的 `kResourceProtocolSchemaVersion` 仍为 1，未动。
+- `GetResourceDanglingSchemaHash()`（`:103`）改为 top 与 site 两份清单异或：
+  `HashFieldNames(kDanglingTopFields) ^ (HashFieldNames(kDanglingSiteFields) * 0x9E3779B97F4A7C15ull)`，
+  哈希一律走 `hgl::hash::FNV1aHasher64`，无手写实现。
+- `limitation` 明确写 `entity_component_holders_only_system_and_table_holders_not_scanned`。
+
+协议入口未改：`src/Vulkan/DebugBridgeServer.cpp:1456` 仍把
+`resource.audit_dangling` / `audit_resource_dangling` 路由到同一函数。
+
+### 98.6 D：世界侧接线与 ECS 分层边界
+
+`inc/hgl/ecs/core/Context.h:178` 新增 `reference_world_id`，`:181` / `:184` 声明两个方法。
+实现落在 **Render 层** 的 `src/ecs/core/ContextRender.cpp:63` / `:123`：
+
+- `ForEachAliveEntity`（`:79`）遍历存活实体，`holder` 由 `EntityID` 的 index 与 generation 拼出；
+- 精确覆盖 4 个实体级句柄持有者：`GPUModelRefComponent.template_handle`、
+  `GeometryData.primitive_handle`、`ModelRefComponent.asset_handle`、`Sprite2DComponent.texture_handle`；
+- 空句柄不入快照；站点数达 `kMaxSitesPerWorld` 时置 `complete` 为否而不是静默丢弃；
+- 簿满（`AllocateWorld()` 返回 0）时本帧不发布，也不冒名顶替别的世界号；
+- 帧末一次 `book.Publish`（`:120`）整帧覆盖。
+
+`src/ecs/core/Context.cpp` 三处接线：`Tick` 末尾 `:541` 发布；
+`Shutdown` 终态成功分支 `:483` 退休；析构 `:87` 兜底退休。
+
+为什么不改 `ECSCoreContext.cpp`：`GeometryData.h` 与 `ModelRefComponent.h` 的 include
+闭包触达渲染侧，而 `src/ecs/CMakeLists.txt:518` 的 `ULRE.ECS.Core` 只链
+Jolt / CMCore / CMMath / ULRE.Debug。按 `:103-113` 的分层判定口径，把这两个组件头
+拉进 Core 会破坏 Core-only 链接闸门（`TestECSCoreBoundary` / `TestHeadlessGameplayWorld`）。
+因此发布逻辑整体落在 Render 层，Core 层零改动。
+
+### 98.7 E：`TestDanglingReferenceAudit`
+
+新增 `src/ecs/tests/TestDanglingReferenceAudit.cpp`（430 行），**70 项全部通过**。
+
+| 用例 | 判据 |
+|---|---|
+| DA-1（`:104`） | 世界号单调互异；发布覆盖旧快照；`publishers` 计已占名额世界；Retire 幂等；摘除后发布被拒并记账 |
+| DA-2（`:137`） | 超量发布截断到 4096 且 `truncated`；显式 `complete` 为否的小快照同样 `truncated` |
+| DA-3（`:159`） | 世界表满时恰好分配 16 个，第 17 次返回 0 且拒绝数为 1 |
+| DA-4（`:171`） | 五态判定全覆盖，含裸字往返；表析构后判 `authority_absent` 且名录查不到该域 |
+| DA-5（`:225`） | 审计报出 1 个悬垂站点，`status` / `site` / `kind` / hex 与编码器一致，`holder` 按 uint64 读回不截断 |
+| DA-6（`:266`） | 审计前后 `total_stale_resolve` 与 `rows[0].unleased_peek` 完全相等且为 0，证明审计不污染计数 |
+| DA-7（`:273`） | 无设备 `ECSContext` 帧边界发布：置空句柄后站点归零；三类句柄释放后判 3 个悬垂；销毁实体后归零；世界析构后 publishers 归零 |
+| DA-8（`:354`） | 两个世界并存，世界号互异，审计 `reference_publishers` 与 `reference_dangling` 均为 2 |
+| DA-9（`:380`） | schema 名、scope、limitation；剔除 5 个 schema 键后顶层键与 `fields` 逐项一致；站点键与 `site_fields` 一致；干净态 `healthy` |
+
+注册走 `add_ecs_test(... LIBS ULRE.Vulkan)`（`src/ecs/CMakeLists.txt:880`）而非
+`add_ulre_unit_test`：后者只链 CMCore，建真实 `ECSContext` 会 LNK1120。
+ctest 注册在 `:1639-1642`，标签 `ecs;resource_handle;telemetry;debug_bridge`。
+
+两处编译期陷阱已处置：`hgl::ecs::GeometryData` 与 `hgl::graph::GeometryData` 同名，
+测试里必须写全限定名（否则 C2872）；`nlohmann::json::value(key, default)` 的返回类型由
+默认值推导，读 `holder` 必须写 `value("holder", uint64(0))`，写 `0` 会按 int 截断。
+
+### 98.8 既有协议测试的键清单同步
+
+`src/ecs/tests/TestResourceTelemetryJson.cpp` 的 `compare_keys`（`:279-330`）要求
+文档每个键要么在 `fields` 里，要么命中传入的 schema 键名表前 `extra_count` 项。
+审计文档的 schema 块末位从 `row_fields` 变成 `site_fields`，
+因此只改 `extra_count` 不够，必须另立一份键名表：
+
+```cpp
+const char *const audit_schema_keys[] = { "schema", "schema_version", "schema_hash", "fields", "site_fields" };
+Check(compare_keys(audit, audit_schema_keys, 5, "J7 审计文档"), "J7 审计文档键清单");
+```
+
+今后给审计文档加顶层键，必须同时改 `kDanglingTopFields`、`extra_count` 与这份键名表。
+
+### 98.9 构建与取证处置
+
+- **LNK1235**：`ULRE.ECS.Render.lib` 在并行构建下瞬时损坏，两个目录的 Debug 全目标批构建
+  都在 `TestPrimitiveHandleLifecycle` 处报 `corrupt or invalid COFF symbol table`。
+  按 §25.4 处置：逐目标串行重链（`/m:1 /p:BuildInParallel=false`）后重放矩阵。
+- **bridge-only 用例**：`ResourceTelemetryJson.h/.cpp` 属 `VK_DEBUG_BRIDGE_FILES`
+  （`src/Vulkan/CMakeLists.txt:321-326`），基线 `build` 不编译，
+  `TestDanglingReferenceAudit` 与 `TestResourceTelemetryJson` 只存在于 `build-bridge`。
+  沿用 `rh8-lifecycle-metrics` 的先例：主矩阵只跑四配置都存在的通用用例，
+  这两个用例另跑一次 `-Dirs build-bridge -Configs Debug` 矩阵，再合并 tests 数组。
+- **Core 闸门两目标**：`TestECSCoreBoundary` 与 `TestHeadlessGameplayWorld` 只有
+  `add_executable`（`src/ecs/CMakeLists.txt:723` / `:727`），没有 `add_test` 注册，
+  ctest 清单里查不到。故二者只作为构建目标参与矩阵（证明 Core-only 链接不破），不进 tests 数组。
+
+### 98.10 能力边界
+
+本节点只扫描实体组件持有者。系统与表级持有者仍在 `limitation` 之外，包括
+`MaterialBatch.h:69`、`ShaderProgramPipelineKey.h:59`、`StaticMeshModelInstance.h:85`、
+`ClusterCutProbe.h:267`、`ClusterWorkItemGen.h:238`、`GPUCullSystem.h:763`、
+`MaterialAuthoringSideTable.h:72`、`MaterialRuntimePipelineTable.h:83`。
+生产落盘与画像聚合归 `rh9-metrics`，GPU 真机取证归 `rh11-gpu-*`。
