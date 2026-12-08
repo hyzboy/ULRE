@@ -1,0 +1,87 @@
+{
+  "task": "rh11-gpu-evidence-harness",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "c89c83d3374c09850a7fba7d2acaf18ac15fc47d",
+  "prerequisites": [
+    {
+      "id": "rh11-validation-gaps-audit",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh11-validation-gaps-audit.json"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json",
+      "commit": "7f1b137e5071c40c3f5f9ffc574670a591900cd2"
+    },
+    {
+      "id": "rh8-profile",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-profile.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "并行子进程不再把含空格的值拆成多个参数",
+      "evidence": "correction 86.1/86.2；run-evidence-matrix.ps1 新增 Quote-ProcessArg/Join-ProcessArgs 并按 Windows 规则加引号，全部子进程参数经 Join-ProcessArgs 生成单一行",
+      "status": "met"
+    },
+    {
+      "item": "含空格的值整体加引号且只出现一次、不得以裸词开头",
+      "evidence": "scripts/ci/test-evidence-matrix-args.ps1 A1 四条断言：能产出命令行、匹配 -Device \"AMD Radeon RX 6700 XT\"、不匹配 -Device AMD 裸词开头、设备名只出现一次",
+      "status": "met"
+    },
+    {
+      "item": "无空格的值不得被过度加引号，其余参数不得遗漏",
+      "evidence": "test-evidence-matrix-args.ps1 A2 两条（-Task rh-argline-probe 不加引号）与 A3 十条（-NoProfile/-ExecutionPolicy/Bypass/-File/-Commit/-Dirs/-Out/-Targets/-Tests/-Timeout 仍在命令行），A4 两条对照无空格设备名保持裸值",
+      "status": "met"
+    },
+    {
+      "item": "真实并行路径可用：两个构建目录各起一个子进程并各自取证成功",
+      "evidence": "correction 86.3：pwsh -NoProfile -File scripts/ci/run-evidence-matrix.ps1 -Task rh-probe-argline -Dirs build,build-bridge -Configs Debug -Parallel -SkipBuild -Tests TestRenderPassOwnership -Device \"AMD Radeon RX 6700 XT\" 退出码 0，两子进程各输出「矩阵完成：tests=1 FAIL=0」，无 positional parameter 报错",
+      "status": "met"
+    },
+    {
+      "item": "判据不放宽：只修正参数传递，不改变任何构建/测试要求",
+      "evidence": "correction 86.2 末段；本步未改 -Tests 锚定规则、未改 build.verified_at 判据、未改 GPU 必须有界 timeout 的要求",
+      "status": "met"
+    },
+    {
+      "item": "真机回读取证载体的后续口径（SPIR-V 来源）已明确，不以提交二进制凑证据",
+      "evidence": "correction 86.4 与 85.1：git ls-files '*.spv' 为 0，build/cache-hot/shader-cache/stage 下 841 个；载体流程改为先跑示例生成缓存再取用，具体用例与 rh11-gpu-{geometry,texture,pipeline} 一起收口",
+      "status": "met"
+    }
+  ],
+  "sources": [
+    "scripts/ci/run-evidence-matrix.ps1",
+    "scripts/ci/test-evidence-matrix-args.ps1",
+    "doc/resource-handle-r4-correction.md"
+  ],
+  "tests": [
+    {
+      "name": "test-evidence-matrix-args",
+      "command": "pwsh -NoProfile -File scripts/ci/test-evidence-matrix-args.ps1",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "18 项断言全过；A1 断言原缺陷形态（-Device AMD 裸词开头）不再出现，A4 用对照值证明未过度加引号"
+    },
+    {
+      "name": "run-evidence-matrix-args",
+      "command": "pwsh -NoProfile -File scripts/ci/run-evidence-matrix.ps1 -Task rh-probe-argline -Dirs build,build-bridge -Configs Debug -Parallel -SkipBuild -Tests TestRenderPassOwnership -Device \"AMD Radeon RX 6700 XT\" -Timeout 300 -Out E:\\\\ULRE\\\\build\\\\evidence\\\\rh-probe-argline.json",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "notes": "真实并行路径行为证明：两子进程各输出「矩阵完成：tests=1 FAIL=0」，无 positional parameter 报错"
+    }
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestRenderPassOwnership",
+    "exit_code": 0,
+    "verified_at": "2026-12-08T15:31:37",
+    "notes": "本节点只改取证脚本（PowerShell），未改任何 C++ 源码；为满足构建证据要求，重建最近一次改动涉及的构建目标 TestRenderPassOwnership（Debug）EXIT=0，确认仓库构建未受影响"
+  },
+  "notes": "修复 §80.2 记录的并行取证缺陷：Start-Process -ArgumentList 收数组只做空格拼接，含空格的设备名到子进程被拆成多参数。新增命令行级引用与 -DumpArgLine 回归出口，并由新测试驱动真实 Code Path 断言。真机 GPU 回读取证载体（设备枚举/回读校验/日志目录约定）需真实设备与具体用例，按 §85.1 的 SPIR-V 来源口径与 rh11-gpu-{geometry,texture,pipeline} 一起收口；本节点交付其必要前置（参数引用正确）。"
+}

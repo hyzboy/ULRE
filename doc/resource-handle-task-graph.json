@@ -1164,7 +1164,7 @@
     {
       "id": "rh11-gpu-evidence-harness",
       "kind": "implementation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh11-validation-gaps-audit",
         "rh6-coverage-gate",
