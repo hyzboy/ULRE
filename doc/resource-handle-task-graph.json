@@ -1156,7 +1156,7 @@
     {
       "id": "rh11-validation-gaps-audit",
       "kind": "investigation",
-      "status": "planned",
+      "status": "done",
       "prerequisites": [
         "rh6-coverage-gate"
       ]

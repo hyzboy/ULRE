@@ -1,0 +1,50 @@
+{
+  "task": "rh11-validation-gaps-audit",
+  "kind": "investigation",
+  "status": "done",
+  "commit": "71f9a422d312fcf2c33cde2c8a95572cbb247502",
+  "prerequisites": [
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-coverage-gate.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "复现 TestCaptureGroup 链接失败是否仍存在",
+      "evidence": "correction 85.1 第一行：build-bridge（ULRE_ENABLE_DEBUG_BRIDGE=ON）cmake --build build-bridge --config Debug --target TestCaptureGroup EXIT=0，ctest --test-dir build-bridge -C Debug -R ^TestCaptureGroup$ 1/1 通过；判定为已修复不再复现",
+      "status": "met"
+    },
+    {
+      "item": "核实 sndfile.lib 全量构建缺口是否仍成立，并给出准确原因",
+      "evidence": "correction 85.1 第二行：build 的 .sln 与 CMakeCache 无 sndfile 目标、build/out 无 sndfile* 产物；仅 CMAudio/src/libsamplerate/cmake/FindSndFile.cmake 与 build/.cmake/api target 描述出现；判定仍成立但原因收窄为解决方案未接入该目标",
+      "status": "met"
+    },
+    {
+      "item": "核实 CTest 标签过滤是否仍不可用",
+      "evidence": "correction 85.1 第三行：ctest --test-dir build -C Debug -L resource_handle -N 实测 Total Tests: 45，原「返回 0 项」失效；-R ^名$ 保留为更严惯例",
+      "status": "met"
+    },
+    {
+      "item": "核实真机绘制所需的 SPIR-V 产物是否可得",
+      "evidence": "correction 85.1 第四行：git ls-files '*.spv' 为 0，但 build/cache-hot/shader-cache/stage 下 841 个 .spv；判定源树无产物成立、真机绘制不属硬阻塞，改为「先跑示例生成缓存再取用」",
+      "status": "met"
+    },
+    {
+      "item": "对后续节点的交接：GPU 取证载体、构建矩阵与覆盖率门禁各自应如何据此调整",
+      "evidence": "correction 85.2 三条：rh11-gpu-evidence-harness 写入 shader cache 流程并把 TestCaptureGroup 纳入可用覆盖；rh9-build-matrix 改为按解决方案内已存在目标逐目标构建；rh6-coverage-gate 第 5 节第 3/4/6 条待其自身收口时更新",
+      "status": "met"
+    },
+    {
+      "item": "修复边界：明确哪些缺口本轮不修及理由，避免引入无关构建面",
+      "evidence": "correction 85.3 三条：不修 sndfile（非资源生命周期链依赖）、不把缓存 SPIR-V 入库（构建产物）、TestCaptureGroup 通过后不得再被排除在覆盖之外",
+      "status": "met"
+    }
+  ],
+  "sources": [],
+  "tests": [],
+  "deliverables": [
+    "doc/resource-handle-r4-correction.md"
+  ]
+}
