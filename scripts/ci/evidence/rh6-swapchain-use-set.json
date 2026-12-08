@@ -88,7 +88,7 @@
     "config": "build",
     "command": "cmake --build build --config Debug --target TestRetirementCredentialClock",
     "exit_code": 0,
-    "verified_at": "2026-12-08T16:30:43",
+    "verified_at": "2026-12-08T16:31:30",
     "notes": "Debug 与 Release 两配置同目标重建 EXIT=0；另 build-bridge Debug 同目标重建 EXIT=0"
   },
   "notes": "补 r6-coverage-gate 诚实边界第 1 条：交换链 TxConvergeForReuse 只收敛事务引用，从未回报命令缓冲的 ResourceUseSet。新增 TxConvergeUseSet 与离屏同构（submits_live==0 直接放行以避免 unknown-submission 误锁；按 qid+serial 逐条回报；末尾复核 live>0 判不一致），在 TxConvergeForReuse 的 Submitted 分支调用，失败硬阻塞该槽。只收敛即将复用的那个命令缓冲；TxRetireAll 不改（销毁路径设备已静默、不再复用）。未宣称真机 present 循环下的第 7 类 choke 已被观测——那归 rh11-gpu-*。"
