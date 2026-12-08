@@ -13,6 +13,7 @@
 //   J7 实际输出的键与登记的字段清单完全一致（加字段忘登记即失败）。
 //   J9 并发下每份指标响应内部自洽（行求和==总量、healthy⇔判据字段全零），
 //      且读写窗口经握手保证真正重叠。
+//   J10 suspects 按冻结判据分层收录、每条带 8 个字段，且正常中间态不翻 healthy。
 //
 // 依赖 ULRE_ENABLE_DEBUG_BRIDGE（协议实现编在该门控内），关闭时不注册本目标。
 
@@ -222,6 +223,32 @@ int main()
             Check(s.value("kind", "") == std::string("geometry"),
                   "P4-3 失配必须归属到几何大类");
             Check(s.value("stale_resolve", 0ull) == 1ull, "P4-3 失配次数必须如实上抛");
+
+            // rh9-audit：每条 suspect 必须自带生命周期上下文，读侧不必再发一次
+            // get_metrics 才能判断这条为什么被列出来。
+            Check(HasNumber(s, "borrowed_slots"), "J4 suspect 必须带数字 borrowed_slots");
+            Check(HasNumber(s, "pending_releases"), "J4 suspect 必须带数字 pending_releases");
+            Check(HasNumber(s, "blocked_release"), "J4 suspect 必须带数字 blocked_release");
+            Check(HasNumber(s, "deferred_released"), "J4 suspect 必须带数字 deferred_released");
+        }
+
+        const auto suspect_fields = doc.find("suspect_fields");
+        Check(suspect_fields != doc.end() && suspect_fields->is_array() && suspect_fields->size() == 8,
+              "J4 审计必须输出 8 项 suspect 字段清单");
+
+        if (suspects != doc.end() && suspects->is_array() && suspects->size() == 1
+            && suspect_fields != doc.end() && suspect_fields->is_array())
+        {
+            const auto &s = (*suspects)[0];
+            Check(static_cast<size_t>(s.size()) == suspect_fields->size(),
+                  "J4 suspect 实际字段数必须与 suspect_fields 长度一致");
+
+            bool listed_all = true;
+            for (const auto &name : *suspect_fields)
+                if (!name.is_string() || !s.contains(name.get<std::string>()))
+                    listed_all = false;
+
+            Check(listed_all, "J4 suspect_fields 登记的每个字段都必须真的出现");
         }
     }
 
@@ -334,9 +361,11 @@ int main()
               "J7 指标文档输出的键必须与登记的字段清单完全一致");
         // rh8-dangling-audit 起审计文档的 schema 块末位是 `site_fields`（逐条持有者的字段清单），
         // 不再是行清单 `row_fields`，故单独登记一份键名表。
-        const char *const audit_schema_keys[] = { "schema", "schema_version", "schema_hash", "fields", "site_fields" };
+        // rh9-audit 起再加一份 `suspect_fields`（suspects 每条明细的字段清单）。
+        const char *const audit_schema_keys[] = { "schema", "schema_version", "schema_hash", "fields",
+                                                  "site_fields", "suspect_fields" };
 
-        Check(compare_keys(audit, audit_schema_keys, 5, "J7 审计文档"),
+        Check(compare_keys(audit, audit_schema_keys, 6, "J7 审计文档"),
               "J7 审计文档输出的键必须与登记的字段清单完全一致");
 
         // 行字段清单也必须与实际行一致
@@ -509,6 +538,137 @@ int main()
         Check(!reader.inconsistent.load(), "J9 healthy 必须与同一响应内的 stale/breach/rejected 自洽");
 
         ledger.Unpublish(&geo);
+        ledger.Reset();
+    }
+
+    // ── J10：suspects 分层收录与生命周期上下文（rh9-audit）───────────────────
+    //
+    // 冻结判据（metrics-fields §5）：代际失配/回绕 → 释放被借用挡回 →
+    // 全被借走 → 推迟表未收割。两条硬约束：
+    //   · 排序按层，不按发布顺序 —— 否则身份痕迹会被回收噪声挤到后面；
+    //   · 后三层是**正常中间态**，不得把 healthy 翻成假（§4），否则任何正在
+    //     渲染的进程都会永远报红，真正的安全指标反而没人看。
+    {
+        ledger.Reset();
+
+        GenerationalSlotMap<TextureAssetTag, Payload> held;
+        held.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
+
+        GenerationalSlotMap<GeometryAssetTag, Payload> breached;
+        breached.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        Payload t0, g0;
+        const auto ht0 = held.Acquire(&t0);
+        const auto hg0 = breached.Acquire(&g0);
+        breached.Release(hg0);
+        (void)breached.PeekForDiagnostics(hg0);   // 一次失配 ⇒ 第 1 层
+
+        {
+            ResourceBorrow<TextureAssetTag, Payload> hold =
+                ResourceBorrow<TextureAssetTag, Payload>::Borrow(held, ht0);
+
+            Payload *handed = nullptr;
+            held.ReleaseSlot(ht0, handed);        // 释放被借用挡回 ⇒ 第 2 层
+
+            // 刻意先发布「只有回收压力」的纹理：若实现按快照顺序输出，
+            // 纹理会排在几何前面，下面的顺序断言就会失败。
+            ledger.Publish(held);
+            ledger.Publish(breached);
+            ledger.RefreshAll();
+
+            const nlohmann::json doc = Parse(BuildResourceDanglingAuditJSON());
+
+            Check(!doc.is_discarded(), "J10 审计 JSON 必须可解析");
+            Check(doc.value("schema", "") == std::string(kResourceDanglingSchemaName),
+                  "J10 审计必须声明 rh9-audit 后的 schema 名");
+
+            const auto suspects = doc.find("suspects");
+            Check(suspects != doc.end() && suspects->is_array() && suspects->size() == 2,
+                  "J10 身份痕迹与回收阻塞两个大类都必须被收录");
+
+            if (suspects != doc.end() && suspects->is_array() && suspects->size() == 2)
+            {
+                const auto &first  = (*suspects)[0];
+                const auto &second = (*suspects)[1];
+
+                Check(first.value("kind", "") == std::string("geometry"),
+                      "J10 第 1 层（代际失配）必须排在最前，不按发布顺序");
+                Check(second.value("kind", "") == std::string("texture"),
+                      "J10 第 2 层（释放被借用挡回）必须排在身份痕迹之后");
+
+                Check(second.value("blocked_release", 0ull) == 1ull,
+                      "J10 被挡回的释放次数必须如实上抛");
+                Check(second.value("borrowed_slots", 0u) == 1u,
+                      "J10 当前借用槽位数必须如实上抛");
+                // 借用未归还时载荷还挂在槽位上，推迟表仍是空的（口径见
+                // ResourceControlStore::CompletePendingRelease）。
+                Check(second.value("pending_releases", 99u) == 0u,
+                      "J10 借用未归还时推迟表必须仍为空，不得估算");
+                Check(second.value("live", 99u) == 0u,
+                      "J10 槽位已释放 ⇒ live 必须为 0（借用不等于存活）");
+                Check(second.value("stale_resolve", 99ull) == 0ull,
+                      "J10 回收阻塞不得被伪造成代际失配");
+                Check(HasNumber(second, "deferred_released"),
+                      "J10 尚未收割时 deferred_released 仍须以数字输出");
+            }
+
+            Check(!doc.value("healthy", true),
+                  "J10 存在代际失配时必须报 unhealthy");
+        }
+
+        // 借用已归还：载荷进推迟表等待收割 ⇒ borrowed 归零、pending 抬到 1，
+        // 而 blocked_release 是累计量，必须保留（这一行仍属第 2 层）。
+        ledger.RefreshAll();
+        {
+            const nlohmann::json doc = Parse(BuildResourceDanglingAuditJSON());
+            const auto suspects = doc.find("suspects");
+
+            Check(suspects != doc.end() && suspects->is_array() && suspects->size() == 2,
+                  "J10 借用归还但载荷未收割时两个大类仍须被收录");
+
+            if (suspects != doc.end() && suspects->is_array() && suspects->size() == 2)
+            {
+                const auto &second = (*suspects)[1];
+
+                Check(second.value("kind", "") == std::string("texture"),
+                      "J10 归还后分层顺序不得改变");
+                Check(second.value("borrowed_slots", 99u) == 0u,
+                      "J10 归还后借用槽位数必须归零");
+                Check(second.value("pending_releases", 0u) == 1u,
+                      "J10 归还后推迟表未收割载荷数必须如实上抛");
+                Check(second.value("blocked_release", 0ull) == 1ull,
+                      "J10 blocked_release 是累计量，归还后不得清零");
+            }
+        }
+
+        // 只剩回收压力（无任何身份痕迹、无悬挂持有者）⇒ 必须仍然 healthy。
+        GetResourceTelemetryLedger().Reset();
+        {
+            GenerationalSlotMap<TextureAssetTag, Payload> only_pressure;
+            only_pressure.BindDomain(GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture)));
+
+            Payload p;
+            const auto h = only_pressure.Acquire(&p);
+
+            ResourceBorrow<TextureAssetTag, Payload> hold =
+                ResourceBorrow<TextureAssetTag, Payload>::Borrow(only_pressure, h);
+
+            Payload *handed = nullptr;
+            only_pressure.ReleaseSlot(h, handed);
+
+            ledger.Publish(only_pressure);
+            ledger.RefreshAll();
+
+            const nlohmann::json doc = Parse(BuildResourceDanglingAuditJSON());
+
+            Check(doc["suspects"].is_array() && doc["suspects"].size() == 1,
+                  "J10 只有回收压力的大类也必须进 suspects（明细可见）");
+            Check(doc.value("total_stale_resolve", 99ull) == 0ull,
+                  "J10 前置：本场景没有任何代际失配");
+            Check(doc.value("healthy", false),
+                  "J10 借用/推迟释放是正常中间态，不得把 healthy 翻成假");
+        }
+
         ledger.Reset();
     }
 

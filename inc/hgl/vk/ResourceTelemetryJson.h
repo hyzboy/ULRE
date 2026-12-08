@@ -34,7 +34,10 @@ namespace hgl::graph
     // rh8-dangling-audit 改了 `scope` / `limitation` / `healthy` 的语义（从「只报
     // 账本计数」变成「账本计数 + 实体引用快照」）⇒ 按上面的规则升 major 换名字，
     // 而不是让旧消费方拿着同名文档读到不同含义的 healthy。
-    constexpr const char *kResourceDanglingSchemaName = "ulre.resource.dangling/2";
+    // rh9-audit 改了 `suspects` 的收录语义（从「只列身份痕迹」变成「按冻结判据
+    // 分四层收录，含正常中间态」），并追加 `suspect_fields` 与每条 4 个上下文字段
+    // ⇒ 同样按 major 换名字：旧消费方若把「在 suspects 里」当成「不安全」会读错。
+    constexpr const char *kResourceDanglingSchemaName = "ulre.resource.dangling/3";
     constexpr const char *kResourceProfileSchemaName  = "ulre.resource.profile";
     constexpr uint32      kResourceProtocolSchemaVersion = 1;
 
@@ -70,7 +73,10 @@ namespace hgl::graph
      * `resource.audit_dangling`：账本计数 + 实体级引用快照（rh8-dangling-audit）。
      *
      * 两半事实合在一份文档里：
-     *   · `suspects` —— 按大类聚合的历史痕迹（解析失败 / 代际回绕）；
+     *   · `suspects` —— 按大类聚合的嫌疑明细（rh9-audit）。收录与排序按冻结判据
+     *     分四层：代际失配/回绕 → 释放被借用挡回 → 全被借走 → 推迟表未收割。
+     *     每条带 `suspect_fields` 列出的 8 个字段；**只有第一层参与 `healthy`**，
+     *     后三层是正常中间态，列出来只为诊断（口径见 metrics-fields 文档 §4/§5）；
      *   · `dangling_sites` —— 逐条持有者，**从未被解析过**的悬挂句柄也在这里。
      *
      * 数据来自 `ResourceReferenceBook`：世界在帧边界发布自己此刻握着的引用，

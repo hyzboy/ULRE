@@ -49,6 +49,14 @@ namespace hgl::graph
         "handle", "world", "holder", "site", "status", "kind",
     };
 
+    // rh9-audit：每条 suspect 追加生命周期上下文（字段名与语义冻结于
+    // doc/resource-handle-lifecycle-metrics-fields.md §5）。前四项是历史身份痕迹，
+    // 后四项让读侧不必再发一次 get_metrics 就能判断「这条为什么被列出来」。
+    static const char *const kDanglingSuspectFields[] = {
+        "kind", "stale_resolve", "generation_wrap", "live",
+        "borrowed_slots", "pending_releases", "blocked_release", "deferred_released",
+    };
+
     // ── 资源画像（rh8-profile）────────────────────────────────────────────
     //
     // 报告什么：「本帧快照下，哪些资源大类的**回收链**最值得看」。
@@ -71,6 +79,35 @@ namespace hgl::graph
         "kind", "pressure", "live", "borrowed_slots", "pending_releases",
         "blocked_release", "deferred_released", "unleased_peek",
     };
+
+    /**
+     * suspects 的收录判据分层（rh9-audit）。顺序冻结于
+     * `doc/resource-handle-lifecycle-metrics-fields.md` §5，不得重排：
+     *
+     *   1. 代际失配 / 代际回绕 —— 身份被伪冒过，安全指标；
+     *   2. blocked_release —— 释放曾被借用挡回，行级的 breach 痕迹；
+     *   3. borrowed_slots 且 live 为 0 —— 全被借走，消费者可能长期持有；
+     *   4. pending_releases —— 推迟表里还有没收割的载荷，回收链未推进。
+     *
+     * 返回 0 表示这条行没有任何值得列出的事实。第 2~4 层是**正常中间态**，
+     * 按 §4 的冻结判据不参与 `healthy`，只作为诊断明细出现。
+     */
+    static int DanglingSuspectTierOf(const ResourceTelemetryLedger::Row &row)
+    {
+        if (row.stale_resolve > 0 || row.generation_wrap > 0)
+            return 1;
+
+        if (row.blocked_release > 0)
+            return 2;
+
+        if (row.borrowed_slots > 0 && row.live == 0)
+            return 3;
+
+        if (row.pending_releases > 0)
+            return 4;
+
+        return 0;
+    }
 
     /// 单行的「回收链压力」分数：只累加**瞬时**量（累计计数会让分数永不归零）。
     static uint64 ProfilePressureOf(const ResourceTelemetryLedger::Row &row)
@@ -102,8 +139,11 @@ namespace hgl::graph
 
     uint64 GetResourceDanglingSchemaHash()
     {
+        // 三份清单（顶层 / 站点 / suspect）各占一项，乘子互不相同：
+        // 只改 suspect 字段清单也必须让 hash 变化，否则前端察觉不到明细列变了。
         static const uint64 hash = HashFieldNames(kDanglingTopFields)
-                                 ^ (HashFieldNames(kDanglingSiteFields) * 0x9E3779B97F4A7C15ull);
+                                 ^ (HashFieldNames(kDanglingSiteFields) * 0x9E3779B97F4A7C15ull)
+                                 ^ (HashFieldNames(kDanglingSuspectFields) * 0xC2B2AE3D27D4EB4Full);
         return hash;
     }
 
@@ -274,19 +314,32 @@ namespace hgl::graph
         const auto snapshot = GetResourceTelemetryLedger().GetSnapshot();
 
         nlohmann::json suspects = nlohmann::json::array();
+        bool safety_suspect = false;
 
-        for (int i = 0; i < snapshot.rows.GetCount(); ++i)
+        // 逐层扫描而不是排序：层内保持快照顺序（同一大类的行不会因排序而换位），
+        // 也不需要为一份最多几十行的快照引入排序设施。
+        for (int tier = 1; tier <= 4; ++tier)
         {
-            const auto &row = snapshot.rows[i];
+            for (int i = 0; i < snapshot.rows.GetCount(); ++i)
+            {
+                const auto &row = snapshot.rows[i];
 
-            if (row.stale_resolve == 0 && row.generation_wrap == 0)
-                continue;
+                if (DanglingSuspectTierOf(row) != tier)
+                    continue;
 
-            suspects.push_back({
-                {"kind", GetResourceKindName(row.kind)},
-                {"stale_resolve", row.stale_resolve},
-                {"generation_wrap", row.generation_wrap},
-                {"live", row.live}});
+                if (tier == 1)
+                    safety_suspect = true;
+
+                suspects.push_back({
+                    {"kind", GetResourceKindName(row.kind)},
+                    {"stale_resolve", row.stale_resolve},
+                    {"generation_wrap", row.generation_wrap},
+                    {"live", row.live},
+                    {"borrowed_slots", row.borrowed_slots},
+                    {"pending_releases", row.pending_releases},
+                    {"blocked_release", row.blocked_release},
+                    {"deferred_released", row.deferred_released}});
+            }
         }
 
         // ── 实体级扫描（rh8-dangling-audit）────────────────────────────────
@@ -322,7 +375,9 @@ namespace hgl::graph
         }
 
         // 扫不全就不能声称干净：截断的快照里「没发现」不等于「没有」。
-        const bool healthy = suspects.empty()
+        // healthy 只看第 1 层（身份痕迹）：借用 / 推迟释放是正常中间态，
+        // 把它们算成不健康会让任何正在渲染的进程永远报红（§4 冻结判据）。
+        const bool healthy = !safety_suspect
                           && dangling_sites.empty()
                           && !references.truncated;
 
@@ -345,7 +400,9 @@ namespace hgl::graph
             {"fields", MakeFieldNameArray(kDanglingTopFields,
                                           static_cast<int>(sizeof(kDanglingTopFields) / sizeof(kDanglingTopFields[0])))},
             {"site_fields", MakeFieldNameArray(kDanglingSiteFields,
-                                               static_cast<int>(sizeof(kDanglingSiteFields) / sizeof(kDanglingSiteFields[0])))}};
+                                               static_cast<int>(sizeof(kDanglingSiteFields) / sizeof(kDanglingSiteFields[0])))},
+            {"suspect_fields", MakeFieldNameArray(kDanglingSuspectFields,
+                                                  static_cast<int>(sizeof(kDanglingSuspectFields) / sizeof(kDanglingSuspectFields[0])))}};
 
         return AnsiString(document.dump().c_str());
     }

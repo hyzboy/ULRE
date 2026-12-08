@@ -388,8 +388,9 @@ int main()
 
         const auto audit = Parse(BuildResourceDanglingAuditJSON());
 
-        Check(audit.value("schema", std::string()) == "ulre.resource.dangling/2",
-              "DA-9 实体级扫描是破坏性扩展，schema 名必须升版");
+        // rh9-audit 又改了 suspects 的收录语义 ⇒ 再升一次 major（/2 → /3）。
+        Check(audit.value("schema", std::string()) == "ulre.resource.dangling/3",
+              "DA-9 suspects 语义变更是破坏性扩展，schema 名必须升版");
         Check(audit.value("scope", std::string()) == "ledger_counters_and_reference_snapshot",
               "DA-9 scope 必须声明扫描范围已含引用快照");
         Check(audit["limitation"].is_string() && !audit["limitation"].get<std::string>().empty(),
@@ -399,7 +400,7 @@ int main()
         for (auto it = audit.begin(); it != audit.end(); ++it)
         {
             if (it.key() == "schema" || it.key() == "schema_version" || it.key() == "schema_hash"
-             || it.key() == "fields" || it.key() == "site_fields")
+             || it.key() == "fields" || it.key() == "site_fields" || it.key() == "suspect_fields")
                 continue;
 
             data_keys[it.key()] = true;
