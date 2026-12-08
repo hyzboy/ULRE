@@ -5041,3 +5041,163 @@ build-bridge 的 26 条。修复办法是按目录拆段重跑并**逐目录核�
 - `rh7-*` 其余退休节点（material-data、custom、sampler、target、program、pass、font、shader-resource-view）
   与依赖全部 15 个 retire 节点的 `rh7-unpin-gate` 未开工；
   `RenderPass::DrainDeferredPipelines()`（`src\Vulkan\VKRenderPass.cpp:388`）的调用点是否都是真帧边界，仍待 `rh7-pass-retire` 核实。
+
+## 77 rh7-material-data-retire：全局 SSBO 内容行池改走每帧有界退休泵
+
+### 77.1 缺口
+
+「材质数据」在今天的引擎里**已不是专用行池**：材质数据块（`PBRSurface` / `EmissiveSurface` /
+`PBRAdvancedSurface`）通过 `GlobalSSBORowRangeLease` 向全局 SSBO 注册表**租**连续内容行；原
+`MaterialData` 组件行池因 GPU 从不读取而早已退役（`inc\hgl\graph\ssbo\SSBOTypes.h:22-27`）。
+因此本节点的整改对象是**内容行池的到期收割驱动**，不是一个独立池。三层缺陷：
+
+1. **归还即永久 pin**。租约 `Release()` 走 `ReleaseRowRange(type, first, count)`，**不带 epoch**，
+   注册表把整段按 `UINT64_MAX` 挂起（`inc\hgl\graph\module\GlobalSSBOBufferRegistry.h:985-998` 写明的
+   既有契约），只有关闭闸门开启后 `CollectRetiredRowPools(UINT64_MAX)` 才一次性回收。
+2. **运行期没有泵**。`src\ecs\systems\render\collect\RenderCollectSystem.cpp` 每帧只驱动模板泵
+   （`:354-355`）与 §76 的纹理配置泵（`:358-359`），内容行池没有对等入口——连续渲染循环里挂起项
+   只增不减，与 §74（模板池）、§76（配置池）同一缺陷类。
+3. **失败路径同样无凭据**。资产层只有 1 参 `MarkFailed(const char*)`（`inc\hgl\graph\asset\MaterialDataBlockAsset.h:162`），
+   解析失败时归还已占区间只能走上述永久 pin 通道。
+
+### 77.2 实现（7 文件 +362/−1，单轨，无双路径回退）
+
+提交 `3774db0ec`。原语加在注册表与资产层，收割收敛为「每帧一个有界泵」，**不打开退休闸门**。
+
+| 文件 | 改动 |
+|---|---|
+| `inc\hgl\graph\module\GlobalSSBOBufferRegistry.h` | `:46` 宽限常量 `MaterialDataRowRetireEpochDelay = 3ull`；`:54-57` `MaterialDataRowRetireEpoch()` 三元式 `(submit_serial > 0ull) ? serial + delay : UINT64_MAX`；`:574-580` `RetireRowRangeBounded()`（`0` 与 `UINT64_MAX` 一律钳为 `UINT64_MAX`）；`:332` `CollectRetiredRowPools` 声明；`:645-672` `IsRowLive()`（就绪 / 容量 / 活跃三关，并注明**无世代位**）；`:985-998` 租约契约与差异说明；`:1000-1012` `RetireBounded()`（`:1002-1003` 对 `!registry`/`InvalidRowID`/`count==0` 返回 false，`:1005-1006` 注册表拒绝时直接返回**不清字段**，`:1008-1010` 仅在受理后清空） |
+| `inc\hgl\graph\asset\MaterialDataBlockAsset.h` | `:171` 带提交序号的 2 参 `MarkFailed` 重载、`:195` `RetireRows(submit_serial)`；`:162` 原 1 参签名保留不动（六个解析期调用点无需改写） |
+| `src\SceneGraph\asset\MaterialDataBlockAsset.cpp` | `:64-67` 1 参重载以 `serial = 0` 委托 ⇒ 与旧 `Release()` **逐字节等价**；`:69-86` 2 参实现：`:81-82` 无有效租约直接返回，`:84` 有界退休，`:85` 被拒才退回 `Release()`；`:88-101` `RetireRows`：`:91-92` 未上传（无 GPU 层）视为成功，`:94-95` 受理即成功，`:98-99` 被拒记错误并保留租约 |
+| `inc\hgl\ecs\support\render\WorldRenderData.h` | `:145-163` 泵文档块（水位线契约、0 = 无凭据、永久 pin 不在本泵范围内），`:164` 声明 `CollectRetiredSSBORowPools(uint32_t max_rows)`，`:166-168` owner 域限制说明 |
+| `src\ecs\support\render\WorldRenderData.cpp` | `:179-197` 泵体：`:181-183` 无 `GraphicsContext` ⇒ 0，`:185-188` 取 **`GetGlobalSSBOBufferRegistry()`**（注释明确不是纹理配置池那张表）且为空 ⇒ 0，`:190-191` 说明 `UINT64_MAX` 永久 pin 天然落选、仍由关闭期收敛，`:192-194` `GetProvenCompletedSerial() == 0ull` ⇒ 一列不收，`:196` `registry->CollectRetiredRowPools(watermark, max_rows)` |
+| `src\ecs\systems\render\collect\RenderCollectSystem.cpp` | `:363` 每帧 collect 阶段驱动本泵，与 `:354-355` 模板泵、`:358-359` 配置泵并列；**不**在 `WorldRenderRunner` 驱动 |
+| `src\ecs\tests\TestGlobalSSBORowRange.cpp` | `:441-489` 新增免设备回归 `TestBoundedRetireFailClosed()`（`kChecks[]` 注册 `:959`，条目 `:921-931`、`kCount` `:934`）；`:772-861` §77 源码契约块共 11 项新检查 |
+
+`src\SceneGraph\module\GlobalSSBOBufferRegistry.cpp` 与 `src\Vulkan\buffer\ActiveRowPool.cpp` **只读未改**：
+泵能力早已存在（`GlobalSSBOBufferRegistry.cpp:727-753` 遍历 `GlobalSSBOTypeCount`，`:287`/`:319` 以
+`&retire_gate` 为 owner 登记挂起项；`ActiveRowPool.cpp:800-848` 的 `CollectRecyclable` 以
+`pending.owner != owner || pending.ready_epoch > completed_epoch` 过滤），缺的只是运行期驱动与带凭据的归还口。
+
+### 77.3 四个强制点
+
+1. **收割只认一个凭据**：`WorldRenderData::GetProvenCompletedSerial()`（`src\ecs\support\render\WorldRenderData.cpp:174-177`
+   转环境层）。链路 `DeviceQueue::GetProvenCompletedSerial`（`src\Vulkan\VKQueue.cpp:326`）←
+   `VKSubmissionTracker`（`src\Vulkan\VKSubmissionTracker.cpp:1232`）。`0` = 无凭据 ⇒ 整轮跳过，
+   不退回「全量清扫」。
+2. **三个时钟不可互换**：退休**基准**用 `GetGraphicsSubmitSerial()`，收割**水位线**用
+   `GetProvenCompletedSerial()`，二者共享 `DeviceQueue` 的同一 `tracker` + `instance_id`
+   （`src\Vulkan\VKQueue.cpp:318-333`）故可直接比较；帧计数 `GetRenderSubmissionSerial`
+   （`inc\hgl\ecs\support\render\WorldRenderData.h:135`，访问器体 `src\ecs\support\render\WorldRenderData.cpp:159-161`）
+   自 R3-G 起**禁止**作回收凭据，禁令同时写在 `WorldRenderData.h:138` 与
+   `inc\hgl\vk\buffer\ActiveRowPool.h:286-287`（该节只允许提交序号或 `IsGPUQuiescent()` 证明的 `UINT64_MAX`）。
+3. **两张 SSBO 注册表分域，不得混扫**：`GraphicsContext::GetSSBOBufferRegistry()`（`inc\hgl\graph\core\GraphicsContext.h:333`，
+   纹理配置池，§76）与 `GetGlobalSSBOBufferRegistry()`（`:334`，内容行池，本节点）是两张表，
+   `GetManager<>` 模板特化并列于 `:510-520`；本泵只取后者。
+4. **有界调度不碰闸门**：`ActiveRowPool::ReleaseRun`（`src\Vulkan\buffer\ActiveRowPool.cpp:436-547`）的
+   全部前置校验（容量 `:438-445`、预留行 `:449-454`、逐行 `IsActive`/`IsPendingRelease` 原子循环 `:459-471`）
+   **在任何 epoch 分支之前**；有限分支 `:474-501` 逐行 `ReleaseDeferred(id, ready_epoch, retire_gate)`
+   且**不记** `NoteRetireRefusal`（设计意图写在 `:500` 的注释）；`:505-528` 的 `UINT64_MAX` 分支才记
+   `NoteRetireRefusal("ActiveRowPool::ReleaseRun")`（`:525`）。有界排期与闸门开闭无关，本节点因此
+   **不需要**打开 `RetireAllowed`。
+
+### 77.4 验证
+
+**新回归是前提级而非端到端**，原因如实记录：`GlobalSSBOBufferRegistry` 只有
+`GlobalSSBOBufferRegistry(GraphicsContext*)` 一个构造函数，无设备环境无法构造，因此
+`RetireRowRangeBounded()` / `IsRowLive()` 的**行为**由 11 项源码契约钉住，能真跑的只有免设备的
+`TestBoundedRetireFailClosed()`（`src\ecs\tests\TestGlobalSSBORowRange.cpp:441-489`）：`:444-452` 断言
+`serial=0 ⇒ UINT64_MAX` 与有限序号单调、`:454-461` 断言空租约与已归还租约返回 false 且幂等、
+`:463-486` 用未构建的行池断言 `ReleaseRun` 整段被拒且**不伪造**在途记录
+（`GetPendingReleaseCount() == 0` 且 `GetRefusedRetirementCount() == 0`），随后 `CollectRecyclable`
+返回 0 且行状态不变。设备侧回收由 `TestDeferredRetirementGPU` 与 `TestRowRangeAllocationGPU` 覆盖
+（4 个目录×配置组合均记录实际设备 `AMD Radeon RX 6700 XT`）。
+
+§77 源码契约块（`:772-861`）11 项检查与锚点：
+
+| 检查 | 钉住内容 | 锚点 |
+|---|---|---|
+| `epoch_fails_closed` | 无凭据换算成 `UINT64_MAX` | `GlobalSSBOBufferRegistry.h:46`、`:54-57` |
+| `bounded_entry_clamps_epoch` | 有界入口把 `0` / `UINT64_MAX` 钳位 | `:574-580` |
+| `bounded_lease_clears_only_on_accept` | 租约只在受理后清空 | `:1000-1012` |
+| `row_live_validates_pool` | 三关校验 + 无世代位声明 | `:645-672` |
+| `failed_without_credential_still_pins` | 1 参 `MarkFailed` 仍以 `serial = 0` 委托 | `src\SceneGraph\asset\MaterialDataBlockAsset.cpp:64-67` |
+| `failed_with_credential_retires_bounded` | 2 参 `MarkFailed` 优先有界退休、被拒退回 `Release()` | 同文件 `:69-86` |
+| `retire_rows_without_lease_is_success` | 未上传不算失败 | 同文件 `:88-101` |
+| `pump_uses_proven_watermark` | 泵体含 `GetProvenCompletedSerial()`、**不含** `GetGraphicsSubmitSerial()`、按 `(watermark, max_rows)` 收割 | `src\ecs\support\render\WorldRenderData.cpp:179-197` |
+| `pump_zero_watermark_collects_nothing` | 无凭据早退且早退在收割之前 | `:192-194` 与 `:196` |
+| `pump_driven_by_collect_system` | 每帧接线 | `src\ecs\systems\render\collect\RenderCollectSystem.cpp:352-366` |
+| `runner_never_pumps_row_pools` | 接线点唯一，runner 不重复驱动 | `src\ecs\support\render\WorldRenderRunner.cpp` |
+
+**矩阵取证**：两段执行，**合计 54 条记录**（14 个测试名），全部 exit 0 且 Passed，FAIL=0、SKIP=0：
+
+| 段 | 目录 × 配置 | 记录 |
+|---|---|---|
+| 1 | `build` × Debug / Release（13 项目标） | 26 |
+| 2 | `build-bridge` × Debug / Release（14 项目标） | 28 |
+
+矩阵前单跑：Debug 回归集 6/6 通过（含 `TestGlobalSSBORowRange`、`TestRetirementCredentialClock`、
+`TestDeferredRetirementGPU`）。
+
+**拆两段的原因与首轮失败**：先试单段 `-Parallel` 失败——`scripts\ci\run-evidence-matrix.ps1:95-110`
+用 `Start-Process -ArgumentList` 转发参数时**不加引号**，`-Device "AMD Radeon RX 6700 XT"` 被子进程
+拆成多余位置参数，子进程无输出；而合并步骤（`:114-124`）只在**片段文件缺失**时 `Add-Fail`，
+不校验子进程退出码（§74.4、§76.4 已记录同类风险），故首轮只报「片段缺失」。改为按目录各起一段
+后台执行，并**逐目录核对条数**（26/28）而非只看合并总数。
+
+**两条如实记录但不改判的口径**：（a）`build` 段自带一条 WARN「改动公共头
+（`inc\hgl\ecs\support\render\WorldRenderData.h`）必须有 build-bridge 测试证据，但本次 `-Dirs` 未含
+build-bridge」——这是按目录拆段的必然产物，`build-bridge` 段 WARN=0 且证据齐全（28 条），
+门禁脚本无针对 `warnings` 字段的判据；（b）`TestDebugBridgeLifecycle` 只在 `build-bridge` 注册
+（`build\ULRE.slnx` 不引用该工程），故两目录条目数不同，属合法拆分而非漏测。
+脚本片段里的 `config` / `log` 字段非本仓证据契约字段，写入前已剔除。
+
+**前置链通道选择**：门禁对声明了 `commit` 字段的前置只校验提交存在、为 HEAD 祖先、主题以任务 id
+开头（`scripts\ci\check-resource-task-evidence.ps1:459-482`），走该分支时不再递归校验证据 JSON
+（`:483-510`）。四条前置中 `rh2-retirement-pump`、`rh6-coverage-gate` 的提交主题以任务 id 开头，带
+`commit`；`rh5-material-runtime`（`453febd00`）与 `rh5-range-allocations` 用早期 tag 式主题约定，
+**不声明** `commit`，改走 `note` 通道说明口径，不改门禁规则、不用空提交伪造前缀。
+
+### 77.5 范围收敛与未闭环
+
+- **零生产调用者是本步的刻意结论**：材质数据块是**注册表寿命**资产，
+  `MaterialDataBlockRegistry` 运行期不驱逐条目（`inc\hgl\graph\asset\MaterialDataBlockRegistry.h:145-155`
+  的 `Clear()` 走 `RetireAllowed("MaterialDataBlockRegistry::Clear")`，闸门未开时 `DetachAll()` 并计入
+  `GetRetainedCount()`，`:158`），因此新增的资产级 2 参 `MarkFailed` / `RetireRows` 本节点没有生产调用点。
+  实质修复是**每帧泵本身**：既有租约的 `Release()` 永久 pin 仍由关闭路径收敛，新入口留给按资产驱逐的后续节点。
+  不伪造一个会改变关闭语义的调用点，也不为凑接线打开退休闸门。
+- **钳位的代价如实记录**：`RetireRowRangeBounded()` 把无效阈值（`0` / `UINT64_MAX`）钳成永久 pin 并
+  在受理时返回 `true`，调用方**无法**从返回值区分「按有界退休受理」与「按永久 pin 受理」。
+  理由：阈值 0 会被任何水位线立刻越过，等于未证明静默就回收；宁可退化得更保守。
+- **泵的 owner 域有边界**：`CollectRetiredRowPools` 只排空以 `&retire_gate` 为 owner 的挂起项
+  （`src\SceneGraph\module\GlobalSSBOBufferRegistry.cpp:287`/`:319` 登记，
+  `src\Vulkan\buffer\ActiveRowPool.cpp:812` 过滤），因此覆盖注册表域内**全部**内容行池
+  （含 `src\ecs\support\material\GeometryRetirement.cpp:118`、`:228-229` 的几何有界 pin），
+  但**不能**排空以 `GetWorldIdentity()` 为 owner 的模板域 pin（§74 泵）与另一张注册表的 §76 纹理配置行。
+  三条泵并列且互不覆盖，没有一条万能泵。
+- **与 §76 的一处刻意差异**：本泵**不加** `IsGPUQuiescent() ? UINT64_MAX` 分支。因为
+  `GlobalSSBOBufferRegistry::CollectRetiredRowPools` 在 `completed_epoch == UINT64_MAX` 时会调用
+  `retire_gate.RetireAllowed(...)`（`src\SceneGraph\module\GlobalSSBOBufferRegistry.cpp:734`），
+  每帧走该分支会**虚增拒绝台账**（把「运行期不收」伪装成「退休被拒」），污染关闭报告；
+  全量排空仍归关闭路径。
+- **一处测试口径修正**：`TestBoundedRetireFailClosed` 中「无闸门」那一例被拒，根因是池未构建/未就绪
+  （`ReleaseRun` 的原子前置校验先失败），**不是**「缺闸门」；池已挂退休闸门但非就绪时同样整段拒绝。
+  早期描述已按此更正。
+- **`+3` 提交宽限的可信性前提**：有界推导成立要求「已证明完成数 ≤ 已发放数」，而 `ready_epoch`
+  取基准之后再完成 3 次提交；两口径同源已由 `src\Vulkan\VKQueue.cpp:318-333` 与
+  `src\Vulkan\VKSubmissionTracker.cpp:1232` 核对，故有限 epoch 可与水位线直接比较。
+- **行身份仍是裸 `uint32`，无世代位**：`IsRowLive()` 只能给「此刻该槽位是否在用」的瞬时答案，
+  同址复用不可区分（声明见 `inc\hgl\graph\module\GlobalSSBOBufferRegistry.h:645-672`），
+  透传 ABA 免疫需 `rh7-unpin-gate`；另
+  `src\ecs\support\material\ModelTemplateBuilder.cpp:682-685` 以 `GetGraphicsSubmitSerial() + delay` 退休
+  但**未加** `submit_serial > 0` 守卫（序号为 0 时阈值仍是有限的 3，属 fail-open 残留；该站点的退休基准
+  由 `src\ecs\tests\TestRetirementCredentialClock.cpp:258` 钉住），同样移交 `rh7-unpin-gate`。
+- **按提交记账的证据通道仍缺**：本节点提供的是「带凭据的有界退休」入口，不是「按提交读取记账」，
+  §76 遗留的 `Note…Referenced` 零调用者问题不在本步范围内。
+- **不承诺热卸载**，只承诺有界回收与关闭期收敛。
+- **全量构建不作为放行依据**：仓库存在与本节点无关的既有破损（`sndfile.lib`、
+  `WasmCScriptHost_codegen` MSB8066、`TestCaptureGroup` 未解析符号），以「改动文件所在的可构建子集 +
+  矩阵逐条记录」为准。
+- `rh7-*` 其余退休节点（custom、program、pass、font、sampler、target）与依赖全部 15 个 retire 节点的
+  `rh7-unpin-gate` 未开工；`RenderPass::DrainDeferredPipelines()`（`src\Vulkan\VKRenderPass.cpp:388`）
+  的调用点是否都是真帧边界，仍待 `rh7-pass-retire` 核实。

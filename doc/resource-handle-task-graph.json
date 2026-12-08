@@ -814,7 +814,8 @@
         "rh5-material-runtime",
         "rh5-range-allocations",
         "rh6-coverage-gate"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh7-custom-retire",
