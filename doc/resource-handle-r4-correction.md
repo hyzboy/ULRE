@@ -5950,3 +5950,42 @@ G2 规则只看显式 `status=="done"` 的节点，新节点标 `planned` 且无
 
 这与 `7f1b137e5` 的提交主题「…规范化前置链深」一致——上一轮已经踩过同一个坑。后续新增节点若挂在
 `rh6-coverage-gate` 或更深的位置，应直接采用提交捷径，不要试图增加深度阈值。
+## 86 rh11-gpu-evidence-harness：并行取证子进程参数引用的修复
+
+### 86.1 缺陷与根因
+
+`scripts/ci/run-evidence-matrix.ps1` 的并行分支用
+`$argList += @("-Device", $Device)` 组装后用 `Start-Process -ArgumentList $argList` 拉起子进程。
+PowerShell 的 `-ArgumentList` 收到**数组**时只做空格拼接、不做命令行级引用，于是含空格的值
+到子进程会变成多个独立参数：设备名 `AMD Radeon RX 6700 XT` 被子进程看到为
+`-Device AMD` + `Radeon` + `RX` + `6700` + `XT`，报
+`A positional parameter cannot be found that accepts argument 'Radeon'`（§80.2 已复现该现象）。
+
+同类风险不止设备名：`$env:TEMP`、日志目录、仓库路径都可能含空格，且 `-Sources/-Tests/-Configs`
+是逗号拼接后整体传入，任一元素含空格都会触发同一问题。
+
+### 86.2 修复
+
+| 位置 | 改动 |
+| --- | --- |
+| `scripts/ci/run-evidence-matrix.ps1` | 新增 `Quote-ProcessArg` / `Join-ProcessArgs`，按 Windows 命令行规则对含 `\s` 或 `"` 的值加双引号并转义尾部反斜杠；所有子进程参数改经 `Join-ProcessArgs` 生成单一命令行字符串 |
+| 同文件 | 新增 `-DumpArgLine` 开关：只打印真正会交给子进程的那一行并退出（供回归测试驱动，不复制引用规则） |
+| `scripts/ci/test-evidence-matrix-args.ps1` | 新增 18 项断言：含空格值整体加引号且只出现一次、不得以裸词开头；无空格值不得被加引号；10 个关键参数仍在命令行中 |
+
+判据未放宽：不改变任何取证的构建/测试要求，只修正「参数如何交给子进程」。
+
+### 86.3 验证
+
+- `pwsh -NoProfile -File scripts/ci/test-evidence-matrix-args.ps1` → 18 项全过。
+  其中 A1 直接断言原缺陷形态（`-Device AMD `）不再出现；A4 用对照值证明没有过度加引号。
+- 真实并行路径：`-Dirs build,build-bridge -Parallel -SkipBuild -Tests TestRenderPassOwnership
+  -Device "AMD Radeon RX 6700 XT"` → 两个子进程各自输出 `矩阵完成：tests=1 FAIL=0`，
+  退出码 0，不再出现 `positional parameter` 报错。修复前的同一调用在两个子进程里都失败。
+
+### 86.4 后续（仍归本节点但未在本步完成）
+
+真机 GPU 回读取证载体（设备枚举、回读校验、日志目录约定）需要真实设备与具体用例；
+按 §85.1，`.spv` 由运行期 shader cache 生成（`git ls-files '*.spv'` 为 0，
+`build/cache-hot/shader-cache/stage` 下 841 个），因此载体流程应「先跑一次示例生成缓存，
+再按缓存取 SPIR-V」，而不是要求仓库内提交二进制。该部分与 `rh11-gpu-{geometry,texture,pipeline}`
+的具体用例一起收口，本节只交付「参数引用正确、并行子进程不再拆词」这一必要前置。

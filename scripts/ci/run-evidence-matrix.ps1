@@ -23,7 +23,9 @@ param(
     # 只做证据结构预检（秒级，不构建不跑测试）：提交前先把门禁会 FAIL 的点找出来
     [switch]$PreflightOnly,
     # 两个构建目录并行取证（各自独立对象目录；已加 /nodeReuse:false 规避常驻节点抢文件）
-    [switch]$Parallel
+    [switch]$Parallel,
+    # 只打印并行子进程的命令行并退出（回归用：证明含空格的值被正确引用）
+    [switch]$DumpArgLine
 )
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -68,6 +70,22 @@ if ($Configs.Count -eq 0) { $Configs = @("Debug", "Release") }
 $repoRoot = (Resolve-Path (Join-Path (Split-Path -Parent $PSCommandPath) "..\..")).Path
 Set-Location $repoRoot
 
+# Start-Process -ArgumentList 收到数组时只做「空格拼接」，不会为含空格的值加引号。
+# 于是 `-Device "AMD Radeon RX 6700 XT"` 到子进程会变成三个独立参数，报
+# 「A positional parameter cannot be found that accepts argument 'Radeon'」。
+# 所有子进程参数统一在这里做命令行级引用，含空格的设备名、日志目录与路径都走同一条路。
+function Quote-ProcessArg([string]$value) {
+    if ($null -eq $value -or $value -eq "") { return '""' }
+    if ($value -notmatch '[\s"]') { return $value }
+    $escaped = [regex]::Replace($value, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+    return '"' + $escaped + '"'
+}
+
+function Join-ProcessArgs([string[]]$values) {
+    return (@($values | ForEach-Object { Quote-ProcessArg $_ }) -join ' ')
+}
+
 $warnings = [Collections.ArrayList]::new()
 $failures = [Collections.ArrayList]::new()
 
@@ -86,6 +104,7 @@ function NowIso { return (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss") }
 if ($Parallel -and $Dirs.Count -gt 1 -and -not $PreflightOnly) {
     $env:RH_MATRIX_CHILD = "1"
     if (-not $Out) { $Out = Join-Path $repoRoot "build\evidence\$Task.fragment.json" }
+    if ($DumpArgLine) { $Out = Join-Path $env:TEMP "rh-argline-probe.json" }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Out) | Out-Null
     $tmpFrag = @()
     $jobs = @()
@@ -107,7 +126,8 @@ if ($Parallel -and $Dirs.Count -gt 1 -and -not $PreflightOnly) {
         if ($SkipBuild)      { $argList += @("-SkipBuild") }
         if ($SkipTest)       { $argList += @("-SkipTest") }
         if ($Configure)      { $argList += @("-Configure") }
-        $jobs += Start-Process -FilePath "pwsh" -ArgumentList $argList -PassThru -NoNewWindow
+        if ($DumpArgLine) { Write-Host "ARGV-LINE: $(Join-ProcessArgs $argList)"; exit 0 }
+        $jobs += Start-Process -FilePath "pwsh" -ArgumentList (Join-ProcessArgs $argList) -PassThru -NoNewWindow
     }
     Write-Host "== 并行取证：$($Dirs -join ', ')" -ForegroundColor Cyan
     foreach ($j in $jobs) { $j.WaitForExit() }
