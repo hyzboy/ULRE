@@ -1010,6 +1010,7 @@
     {
       "id": "rh7-unpin-gate",
       "kind": "implementation",
+      "status": "done",
       "prerequisites": [
         "rh7-buffer-retire",
         "rh7-compute-retire",

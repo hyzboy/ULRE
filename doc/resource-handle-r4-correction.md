@@ -6848,3 +6848,195 @@ compute / transfer 队列对 cluster 池的引用沿用既有 R5-c 设计假设�
 本节点不扩大整改范围；跨队列凭据化的完整证明留给后续节点。
 凭据缺失或证明不成立时一律继续拒绝（资产保活可复用），
 优于「受理后永久 pin 泄漏」。拒绝也不再丢弃请求：park 进凭据簿等下一次真实提交后重放。
+## §97 rh7-unpin-gate：退休阈值统一 fail-closed，材质数据块行解除永久 pin
+
+本节点是 `rh7-*` 退休链的收口节点（关键路径 §76：
+`rh7-texture-bindless-clock-migration` → `rh7-production-retire-wiring` →
+`rh7-open-geometry-gate` → `rh7-unpin-gate`）。目标不是新增退休通道，而是把前面
+各节点留下的两类「安全但泄漏」形态收敛掉：**没有凭据时算出有限阈值（fail-open）**，
+以及**有凭据也不按阈值退休、直接永久 pin**。
+
+### 97.1 §70.6 边界表的过期项更正（先普查、后动手）
+
+§70.6 把四项列为「归 rh7-unpin-gate」，本节点开工前逐项实读源码复核，其中三项
+**在更早的节点里已经接线**，边界表已过期，据实更正：
+
+| §70.6 原述 | 实测结论 | 证据 |
+|---|---|---|
+| `RetireByEvidence` 全仓零生产调用 | 已接线 | `InstanceCustomDataRowTable.h:123` 与 `:155`、`MaterialDataBlockAsset.cpp:90` |
+| `RetireRowRangeByEvidence` 全仓零生产调用 | 已接线 | 声明 `GlobalSSBOBufferRegistry.h:624`，生产调用点同文件 `:1073` |
+| 帧末泵不按水位收行 | 已接线 | `WorldRenderData::CollectRetiredSSBORowPools`（`WorldRenderData.cpp:220`，声明 `.h:192`），生产驱动点 `RenderCollectSystem.cpp:363` 每帧调用；`TestGlobalSSBORowRange.cpp:744` 与 `:1051-1076` 已钉住 |
+| 自定义行无有界退休 | 已接线 | `WorldRenderData.cpp:86`，由 `Context.cpp:705` 驱动 |
+
+`WorldRenderRunner` 里 S1 期「③ 已移除」的注释是**刻意去重**（帧末收行已在
+`RenderCollectSystem` 侧），不是缺口，三重负向钉
+（`TestGlobalSSBORowRange.cpp` 的 `runner_defers_row_collect`）继续保绿。
+
+于是本节点的真实缺口收敛为两项：六个裸加法阈值站点，与材质数据块行的永久 pin。
+
+### 97.2 A：六个 fail-open 阈值站点收敛为单一换算函数
+
+`MaterialTextureReferencePool.h:17` 的 `MaterialTextureConfigurationRetireEpochDelay = 3u`
+原先在六处被写成裸加法 `serial + Delay`。`serial` 取的是「已成功提交数」（R3-G），
+CPU 台架或设备尚未起来时它是 0，裸加法于是算出 `3` —— 一个**有限**阈值。
+回收水位线一旦从别处推进到 3，仍在被引用的配置就会被收走，这是 fail-open。
+
+同文件 `:25-30` 新增唯一换算入口：
+
+```cpp
+inline uint64_t MaterialTextureConfigurationRetireEpoch(const uint64_t submit_serial)
+{
+    return (submit_serial > 0ull)
+        ? (submit_serial + MaterialTextureConfigurationRetireEpochDelay)
+        : UINT64_MAX;
+}
+```
+
+语义与 `GlobalSSBOBufferRegistry.h` 里既有的 `MaterialDataRowRetireEpoch`（`:54-56`）、
+`CustomDataRowRetireEpoch`（`:74-76`）逐字一致：无凭据 ⇒ `UINT64_MAX`（永久 pin），
+宁可泄漏也不提前回收。
+
+六个站点全部改走该函数，**实参表达式一字未动**（这是既有源码钉的硬要求）：
+
+| 站点 | 行 | 保留的实参表达式 |
+|---|---|---|
+| `MaterialRuntimeTable.cpp` | 59 | `render_data->GetGraphicsSubmitSerial()` |
+| `ModelTemplateBuilder.cpp` | 684 | `context->RenderData().GetGraphicsSubmitSerial()` |
+| `ModelTemplateMaterialTable.cpp` | 382 | `render_data->GetGraphicsSubmitSerial()` |
+| `TextRenderPipeline.cpp` | 101 | 同上取法 |
+| `TextRenderPipeline.cpp` | 548 | 同上取法 |
+| `RenderCollect_Materialize.cpp` | 505 | `world->Environment().GetGraphicsSubmitSerial()` |
+
+`TestRetirementCredentialClock.cpp:247/:251/:255/:259` 四条钉分别要求这四种取法
+逐字存在，因此换算只能包在外层，不能顺手「统一」实参。改完全库 grep 确认
+生产侧已无裸加法。
+
+### 97.3 B：材质数据块行不再永久 pin
+
+`MaterialDataBlockRegistry::Clear()` 原先在闸门放行后直接 `blocks.Clear()`。
+句柄析构走 `GlobalSSBORowRangeLease::Release()`，`ready_epoch` 恒为 `UINT64_MAX`
+⇒ 行永久 pin，行池只增不减。这正是「pin 换安全」的最后一处集中形态。
+
+材质数据块与几何资产不同：**它没有逐资产的凭据退休入口**，退休粒度是整表
+（`Clear`）。因此需要一个「最近一次成功提交」基准：
+
+- `MaterialDataBlockRegistry.h:46` 新增 `uint64_t retire_submit_serial = 0;`；
+  `:184` `NoteSubmitSerial()` **只接受前进的值**（0 与回退值都忽略，不得抹掉已有凭据），
+  `:190` 提供只读 getter。
+- `src/SceneGraph/render/GraphicsContext.cpp:154` 在 `DispatchCredentialRetires`
+  的 `token.IsValid()` 守卫之后注入 `token.submit_serial`。帧边界是唯一生产派发点
+  （§95.5），因此基准与几何/纹理侧同源。
+- `Clear()`（`:150`）改为倒序逐块退休：`:164` `for(int i = blocks.GetCount() - 1; i >= 0; --i)`，
+  `:168` `asset->RetireRows(retire_submit_serial)` 成功即 `:170` `DeleteAt(i)`，
+  被拒则 `:174` `DetachAt(i)` 并 `++retained_block_count`（O1=leak_and_report 语义不变）。
+  倒序是必需的：`ManagedArray` 注释明写 `Pointer order may change on erase.`，
+  倒序时每轮 `i` 恒为末元素，不会把未处理元素换进来。
+
+`MaterialDataBlockAsset::RetireRows`（`MaterialDataBlockAsset.cpp:95`）**一行未改**
+（`TestProductionRetireWiring` PW-6 段钉保护）：无租约返回 true，
+`RetireBounded(MaterialDataRowRetireEpoch(submit_serial))` 失败则保留租约返回 false。
+
+### 97.4 无凭据时与旧行为等价（回归排除）
+
+关键在 `GlobalSSBOBufferRegistry.h:594-600`：
+
+```cpp
+bool RetireRowRangeBounded(GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t ready_epoch)
+{
+    const uint64_t epoch = (ready_epoch > 0ull && ready_epoch != UINT64_MAX) ? ready_epoch : UINT64_MAX;
+    return ReleaseRowRange(type, first, count, epoch);
+}
+```
+
+`UINT64_MAX` 不是拒绝条件，而是「按永久 pin 归还租约」，**仍返回 true**。
+所以没有凭据时 `MaterialDataRowRetireEpoch(0) == UINT64_MAX`，
+`RetireRows(0)` 走的是与旧 `blocks.Clear()` 完全等价的路径：句柄照样销毁，
+不会把原本能销毁的句柄变成残留。有凭据时才升级为真正的有界退休。
+
+### 97.5 关闭期补一次行池收割
+
+`GraphicsContext.cpp:1088` 材质块 `Clear()` 与 `:1089` retained 上报之后，
+`:1099` 新增第二次 `global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX)`。
+理由：行在上面刚被有界退休，若不再收一次，池要等下一次收行才归还，而模块随后就销毁。
+此处仍处在「已证明静默 + 退休位已开」的同一窗口（`:1005` 是本窗口的第一次收行）。
+
+顺序钉安全性已复核：`TestGeometryRetirement.cpp:1260-1265` 与
+`TestGlobalSSBORowRange.cpp:810-812` 用的都是 `OrderedBefore` 的**首次出现**语义
+（开闸 → 几何泵 → 收行），追加第二次调用不改变首次出现的相对次序。
+
+### 97.6 裁定不在本节点接线的入口（附理由）
+
+| 入口 | 裁定 | 理由 |
+|---|---|---|
+| `StampRowRangeTouch`（`GlobalSSBOBufferRegistry.h:611`） | 不接线，并加负向安全钉 | 唯一可能的生产者是 `GetRowBinding`，而它只在**加载期**被调用（`src/SceneGraph/mesh/LoadStaticMesh.cpp:1131`、`WorkObject.cpp:94`）。用加载期时刻当「最后一次使用」会**低估** ready_epoch，到期先于 GPU 真实放手 ⇒ UAF。正确做法需要「每帧行使用集」，属独立渲染特性，不是本节点的收口范围 |
+| `NoteMaterialTextureConfigurationReferenced`（`SSBOBufferRegistry.h:112`/`.cpp:251`） | 不接线 | 同上：没有每帧引用集就半接，等于把 fail-closed 改成 fail-open。既有负向钉已禁止半接，本节点再加三处 |
+| `RetireCustomDataRow`（`.h:682`） | 判为冗余入口 | 表路径 `InstanceCustomDataRowTable` 已替代它，零调用者是设计结果而非缺口 |
+| 六处 `MarkFailed(reason)` 改 2 参 | 不做 | `MaterialDataBlockRegistry.cpp:147/:176/:220/:239/:271/:287` 全是**解析期**失败，此时 `row_lease` 尚未建立，2 参版走的分支与 1 参版完全相同，改动纯装饰性 |
+
+### 97.7 全局卸载门禁保持默认关闭
+
+`OpenGeometryUnloadGate`（`GeometryAssetRegistry.h:559`/`.cpp:700`）生产仍零调用者，
+`IsBoundedRetireEvidenceActive()`（`.h:547`）生产恒 false。本节点**不解除**它：
+§96 的凭据路径已经让 scoped 单资产卸载在有效凭据下直接放行，全局闸不再是开闸的必要条件，
+它降级为诊断与关闭期用途。全仓无任何测试断言它为 true，
+`TestGeometryRetirement` 的 S1 三条负向钉与 `TestProductionTokenContract` PT-6d3b 继续保绿。
+
+### 97.8 一处负向钉按授权演进
+
+`TestGeometryRetirement.cpp:1152` 原钉「`ModelTemplateMaterialTable.cpp` 不得出现
+`MaterialTextureConfigurationRetireEpoch(`」属 S1 期的零调用者门禁。
+§93.2（本文档 `:6357`）已明写这类门禁在后续接线后会假失败、归 `rh7-unpin-gate` 处理。
+据此把该 token 演进为**正向** fail-closed 契约钉（必须出现），不删钉、不放宽语义。
+
+### 97.9 新用例 `TestUnpinGateContract`（53 项）
+
+`src/ecs/tests/TestUnpinGateContract.cpp`（356 行），工具函数逐字沿用
+`TestProductionRetireWiring.cpp:1-130` 的 `Check`/`ReadSource`/`ContainsToken`/
+`SegmentContains`/`SegmentLacks`/`OrderedAfter`：
+
+| 段 | 内容 |
+|---|---|
+| UG-1（`:123`） | 换算函数的真值行为：0 给 `UINT64_MAX`、1 给与 Delay 之和、与两个既有同族函数逐值一致 |
+| UG-2（`:148`） | 注册表序号簿真值：初值 0、单调前进、忽略回退、忽略 0；空表在退休位关/开两种状态下 `Clear` 都不产生残留，且 `Clear` 不抹掉凭据序号 |
+| UG-3（`:186`） | 六个站点源码契约：必须走统一换算，且不得留裸加法 |
+| UG-4（`:233`） | 材质块 unpin 接线：序号簿成员、`Clear` 的有界退休与倒序、`GraphicsContext` 注入与关闭期第二次收行 |
+| UG-5（`:294`） | 未接线入口的负向安全钉：`StampRowRangeTouch` 与 `NoteMaterialTextureConfigurationReferenced` 保持零生产调用者 |
+
+读 10 个真实源文件（五个站点 + 注册表头 + `MaterialDataBlockAsset.cpp` +
+`GraphicsContext.cpp` + `LoadStaticMesh.cpp` + `MaterialDataBlockRegistry.cpp`）。
+`src/ecs/CMakeLists.txt:811` `add_ecs_test` 与 `:1464-1468` 显式
+`add_test` + `set_tests_properties`（`LABELS "ecs;resource_handle;contract"`，`TIMEOUT 120`）
+双处注册，CTest 编号 **227**。
+
+刻意**不**断言「极大序号不回绕」：三个 RetireEpoch 函数都没有饱和守卫，
+`UINT64_MAX - 1` 会回绕。真实提交计数不可能接近 2^64，判为超范围（见 §97.12）。
+
+### 97.10 四配置矩阵
+
+实现提交 `ca6d954940f7d528ef873c4fe42e8a6edaf9ef70`（11 文件，+439 / -16）。
+`scripts/ci/run-evidence-matrix.ps1 -Task rh7-unpin-gate -PrimaryTarget TestUnpinGateContract
+-Parallel -Timeout 300`：预检通过，**96 条测试记录全部 `exit_code=0` / `passed=true` /
+`skipped=false`**，覆盖 24 个用例 × 4 个配置（`build` / `build-bridge` × Debug / Release）。
+矩阵不含 GPU 用例：本节点不引入新的 GPU 提交路径，只改阈值换算与整表退休粒度。
+
+### 97.11 构建坑：`TestMaterialRuntimeTable` 的 LNK1235
+
+首轮批量重链时 `TestMaterialRuntimeTable` 报
+`LNK1235: corrupt or invalid COFF symbol table`，根因是 168,957,880 字节的
+`build\out\Windows_64_Debug\ULRE.ECS.Render.lib` 增量产物受损
+（既有记录：`resource-handle-baseline.md` §6.1/§8.1/§9.1，本文档 §25.4）。
+按 §25.4 的规避方式串行重链即恢复：
+`MSBUILDDISABLENODEREUSE=1` + `cmake --build build --config Debug --target TestMaterialRuntimeTable -- /m:1 /p:BuildInParallel=false`
+⇒ EXIT=0。因此该用例**未被排除**，仍计入 24 用例矩阵。
+另需注意：单目标失败会中断同批次后续目标，失败点之后的目标必须单独补建。
+
+### 97.12 残余风险
+
+- 行身份仍是裸 `uint32`，无世代位 ⇒ 透传 ABA 不免疫（§77、§78）。
+- 域 policy 仍是 `CpuOnly`，未改真实语义；通道关闭前排空退役队列未做。
+- 跨队列凭据化未做（§96.11：oracle 只证明图形队列）。
+- `AcquireCustomDataRow` 仍无生产启用点，属后续渲染特性节点（§78）。
+- 「每帧行使用集 / 按提交记账」通道未建，`StampRowRangeTouch` 因此保持不接线（§97.6）。
+- 三个 RetireEpoch 换算函数都无溢出饱和守卫；判为超范围，不在本节点加。
+- `CollectRecyclable` 的 R3-G 时钟语义与 R5-d 成本护栏、
+  `ReleaseByEvidence`/`ReleaseRunByEvidence` 语义，本节点一字未动。
