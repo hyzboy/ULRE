@@ -81,6 +81,10 @@ namespace hgl
                           report.ToString().c_str());
                 ::abort();
             }
+
+            // 兜底摘除（幂等）：走 Shutdown 之外的关闭路径时，对象消失后仍不能让
+            // 旧世界的持有者留在簿里被当成悬垂误报。
+            RetireEntityReferenceSnapshot();
         }
 
         bool ECSContext::RegisterCloseDependency(graph::GraphicsContext *graphics)
@@ -472,6 +476,12 @@ namespace hgl
                 GLogError(u8"ECSContext::Shutdown：关闭未达终态，资源已保留：%s",
                           report.ToString().c_str());
             }
+            else
+            {
+                // 终态关闭：实体树已拆，本世界的持有者不复存在 ⇒ 摘除引用快照登记。
+                // 未达终态时刻意保留登记：实体还在，快照仍是事实。
+                RetireEntityReferenceSnapshot();
+            }
         }
 
         bool ECSContext::ContributorStopProducers(AnsiString &io_reason)
@@ -525,6 +535,10 @@ namespace hgl
             {
                 input_system->EndFrame();
             }
+
+            // 帧边界重读实体级句柄持有者（rh8-dangling-audit）：与账本的帧边界重读同口径，
+            // 保证审计读到的是「本帧结束时谁还握着什么」，不是上一帧的残影。
+            PublishEntityReferenceSnapshot();
         }
 
         void ECSContext::SetFrameIndex(const uint32_t index)

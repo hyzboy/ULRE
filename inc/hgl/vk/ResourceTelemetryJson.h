@@ -31,7 +31,10 @@ namespace hgl::graph
      * 不解析取值的情况下判断自己手上的读取代码是否还匹配。
      */
     constexpr const char *kResourceMetricsSchemaName  = "ulre.resource.metrics";
-    constexpr const char *kResourceDanglingSchemaName = "ulre.resource.dangling";
+    // rh8-dangling-audit 改了 `scope` / `limitation` / `healthy` 的语义（从「只报
+    // 账本计数」变成「账本计数 + 实体引用快照」）⇒ 按上面的规则升 major 换名字，
+    // 而不是让旧消费方拿着同名文档读到不同含义的 healthy。
+    constexpr const char *kResourceDanglingSchemaName = "ulre.resource.dangling/2";
     constexpr const char *kResourceProfileSchemaName  = "ulre.resource.profile";
     constexpr uint32      kResourceProtocolSchemaVersion = 1;
 
@@ -64,10 +67,18 @@ namespace hgl::graph
     AnsiString BuildResourceMetricsJSON();
 
     /**
-     * `resource.audit_dangling`：只报账本**看得见**的事实。
+     * `resource.audit_dangling`：账本计数 + 实体级引用快照（rh8-dangling-audit）。
      *
-     * 能力边界写进响应体（`limitation`）：本层不持有世界/ECS 上下文，
-     * 无法逐实体扫描句柄；这里给出的是代际失配与回绕的归属统计。
+     * 两半事实合在一份文档里：
+     *   · `suspects` —— 按大类聚合的历史痕迹（解析失败 / 代际回绕）；
+     *   · `dangling_sites` —— 逐条持有者，**从未被解析过**的悬挂句柄也在这里。
+     *
+     * 数据来自 `ResourceReferenceBook`：世界在帧边界发布自己此刻握着的引用，
+     * 本层只读判定，不解析载荷、不改变任何遥测计数。
+     *
+     * 能力边界仍写进响应体（`limitation`）：只覆盖已登记世界的**实体组件**持有者；
+     * 系统级与表级持有者（批处理缓冲、管线键、材质副表等）不在扫描面内。
+     * 快照被截断时 `reference_truncated` 为真，`healthy` 随之为假 —— 扫不全不得声称干净。
      */
     AnsiString BuildResourceDanglingAuditJSON();
 

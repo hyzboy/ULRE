@@ -166,6 +166,23 @@ namespace hgl
             uint64_t ResolveMeshletWorkItemCountAddress() const;
             bool SyncGPUResourceAddresses();
 
+            // ── 实体级引用快照（rh8-dangling-audit）─────────────────────────
+            //
+            // 为什么落在 Render 层而不是 ECSCoreContext：四个实体级句柄持有者里，
+            // `GeometryData` / `ModelRefComponent` 的 include 闭包带 hgl/graph 与
+            // 渲染系统头，下沉到 ULRE.ECS.Core 会破坏 Core-only 链接闸门
+            // （TestECSCoreBoundary / TestHeadlessGameplayWorld）。
+            //
+            // 快照只观测不解析：登记的是「谁持有哪个句柄」，存活判定由审计侧
+            // 用不计数的 IsLiveRaw 完成，因此审计本身不会污染 stale_resolve/unleased_peek。
+            uint64 reference_world_id = 0;
+
+            /// 帧边界重读并发布本世界实体组件的句柄持有者（有界；超限如实标 truncated）
+            void PublishEntityReferenceSnapshot();
+
+            /// 世界终止后摘除本世界的快照登记（幂等；未终态的关闭不摘，持有者仍在）
+            void RetireEntityReferenceSnapshot();
+
             /// 组件行增/删 ⇒ 系统组计数（A2/P-4 的挂卸驱动路径；组归属取自类型表）
             void OnComponentRowAdded(ComponentType type) override;
             void OnComponentRowRemoved(ComponentType type) override;

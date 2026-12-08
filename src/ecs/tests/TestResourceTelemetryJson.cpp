@@ -332,7 +332,11 @@ int main()
 
         Check(compare_keys(metrics, schema_keys, 5, "J7 指标文档"),
               "J7 指标文档输出的键必须与登记的字段清单完全一致");
-        Check(compare_keys(audit, schema_keys, 4, "J7 审计文档"),
+        // rh8-dangling-audit 起审计文档的 schema 块末位是 `site_fields`（逐条持有者的字段清单），
+        // 不再是行清单 `row_fields`，故单独登记一份键名表。
+        const char *const audit_schema_keys[] = { "schema", "schema_version", "schema_hash", "fields", "site_fields" };
+
+        Check(compare_keys(audit, audit_schema_keys, 5, "J7 审计文档"),
               "J7 审计文档输出的键必须与登记的字段清单完全一致");
 
         // 行字段清单也必须与实际行一致

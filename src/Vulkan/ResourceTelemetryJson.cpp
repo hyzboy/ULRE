@@ -1,5 +1,6 @@
 #include <hgl/vk/ResourceTelemetryJson.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
+#include <hgl/core/ResourceReferenceSnapshot.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/util/json/JsonTool.h>
 #include <cstring>
@@ -33,10 +34,19 @@ namespace hgl::graph
         "unleased_peek", "reserved_slots", "registration_rejected",
     };
 
+    // rh8-dangling-audit：账本计数之外，再报「此刻谁握着已失效的句柄」。
+    // `suspects` 仍是按大类聚合的历史痕迹；`dangling_sites` 是逐条持有者。
     static const char *const kDanglingTopFields[] = {
         "valid", "healthy", "scope", "limitation",
         "total_stale_resolve", "total_generation_wrap",
         "suspects",
+        "reference_publishers", "reference_sites",
+        "reference_dangling", "reference_truncated",
+        "dangling_sites",
+    };
+
+    static const char *const kDanglingSiteFields[] = {
+        "handle", "world", "holder", "site", "status", "kind",
     };
 
     // ── 资源画像（rh8-profile）────────────────────────────────────────────
@@ -92,7 +102,8 @@ namespace hgl::graph
 
     uint64 GetResourceDanglingSchemaHash()
     {
-        static const uint64 hash = HashFieldNames(kDanglingTopFields);
+        static const uint64 hash = HashFieldNames(kDanglingTopFields)
+                                 ^ (HashFieldNames(kDanglingSiteFields) * 0x9E3779B97F4A7C15ull);
         return hash;
     }
 
@@ -278,19 +289,63 @@ namespace hgl::graph
                 {"live", row.live}});
         }
 
+        // ── 实体级扫描（rh8-dangling-audit）────────────────────────────────
+        //
+        // 账本只看得见「解析失败过」的句柄。一个从未被解析的悬挂持有者在账本上
+        // 永远是 0，只有逐条问「你握的这个还活着吗」才能发现。判定走 IsLiveRaw：
+        // 不取载荷、不累加 unleased_peek / stale_resolve，审计不改变被审计的量。
+        const auto references = GetResourceReferenceBook().GetSnapshot();
+
+        nlohmann::json dangling_sites = nlohmann::json::array();
+
+        for (int i = 0; i < references.sites.GetCount(); ++i)
+        {
+            const auto &site = references.sites[i];
+
+            const ResourceReferenceStatus status = ClassifyResourceReference(site.ref);
+
+            if (!IsDanglingResourceReferenceStatus(status))
+                continue;
+
+            char handle_text[kResourceHandleHexBufferSize];
+
+            if (!EncodeResourceHandleWords(site.ref.low, site.ref.high, handle_text, sizeof(handle_text)))
+                continue;
+
+            dangling_sites.push_back({
+                {"handle", handle_text},
+                {"world", site.world},
+                {"holder", site.holder},
+                {"site", site.site},
+                {"status", GetResourceReferenceStatusName(status)},
+                {"kind", GetResourceKindName(site.ref.Kind())}});
+        }
+
+        // 扫不全就不能声称干净：截断的快照里「没发现」不等于「没有」。
+        const bool healthy = suspects.empty()
+                          && dangling_sites.empty()
+                          && !references.truncated;
+
         const nlohmann::json document{
             {"valid",true},
-            {"healthy", suspects.empty()},
-            {"scope","ledger_counters_only"},
-            {"limitation","entity_level_handle_audit_requires_world_access"},
+            {"healthy", healthy},
+            {"scope","ledger_counters_and_reference_snapshot"},
+            {"limitation","entity_component_holders_only_system_and_table_holders_not_scanned"},
             {"total_stale_resolve", snapshot.total_stale_resolve},
             {"total_generation_wrap", snapshot.total_generation_wrap},
             {"suspects", suspects},
+            {"reference_publishers", references.publishers},
+            {"reference_sites", references.sites.GetCount()},
+            {"reference_dangling", dangling_sites.size()},
+            {"reference_truncated", references.truncated},
+            {"dangling_sites", dangling_sites},
             {"schema", kResourceDanglingSchemaName},
             {"schema_version", kResourceProtocolSchemaVersion},
             {"schema_hash", GetResourceDanglingSchemaHash()},
             {"fields", MakeFieldNameArray(kDanglingTopFields,
-                                          static_cast<int>(sizeof(kDanglingTopFields) / sizeof(kDanglingTopFields[0])))}};
+                                          static_cast<int>(sizeof(kDanglingTopFields) / sizeof(kDanglingTopFields[0])))},
+            {"site_fields", MakeFieldNameArray(kDanglingSiteFields,
+                                               static_cast<int>(sizeof(kDanglingSiteFields) / sizeof(kDanglingSiteFields[0])))}};
 
         return AnsiString(document.dump().c_str());
     }

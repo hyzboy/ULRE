@@ -873,6 +873,11 @@ add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger
 # 关闭时不注册目标（与 TestSyncShadowContrast 同一口径，避免基线构建 LNK2019）。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
     add_ulre_unit_test(TestResourceTelemetryJson tests/TestResourceTelemetryJson.cpp LIBS ULRE.Vulkan)
+
+    # 实体级悬垂引用审计（rh8-dangling-audit）：引用簿语义 + 世界帧边界重读 + 协议字段契约。
+    # 要建真实 ECSContext 并挂真实组件，故走 add_ecs_test（链 ULRE::Engine）；
+    # 审计实现编在 DebugBridge 门控内，因此与上一条同口径只在开启时注册。
+    add_ecs_test(TestDanglingReferenceAudit tests/TestDanglingReferenceAudit.cpp LIBS ULRE.Vulkan)
 endif()
 
 # 资源遥测生产注销点（交接评审④）：真实销毁/跨上下文/地址复用，纯 CPU。
@@ -1628,6 +1633,13 @@ if(BUILD_TESTING)
             COMMAND TestResourceTelemetryJson)
         set_tests_properties(
             TestResourceTelemetryJson
+            PROPERTIES LABELS "ecs;resource_handle;telemetry;debug_bridge" TIMEOUT 60)
+
+        add_test(
+            NAME TestDanglingReferenceAudit
+            COMMAND TestDanglingReferenceAudit)
+        set_tests_properties(
+            TestDanglingReferenceAudit
             PROPERTIES LABELS "ecs;resource_handle;telemetry;debug_bridge" TIMEOUT 60)
     endif()
 

@@ -40,6 +40,19 @@ namespace hgl
 
         /// 解析一个句柄；域非 Alive、槽位失效、代际不符都返回 nullptr。
         virtual const void *PeekRaw(const uint64 low_word, const uint64 high_word) const = 0;
+
+        /**
+         * 只判存活、**不取载荷、不计数**（rh8-dangling-audit）。
+         *
+         * 为什么不能用 `PeekRaw` 代替：`PeekRaw` 走 `PeekUnleased`，每次调用都会
+         * 累加 `unleased_peek`。审计要逐条扫描全部持有者，若走那条路，一次审计就会
+         * 把该大类的 `unleased_peek` 抬高几百，帧边界一致快照（rh8-snapshots）与
+         * 生命周期画像（rh8-profile）随之失去可比性 —— 观测手段污染了被观测量。
+         *
+         * 判据与 `PeekRaw` 完全一致（域 Alive / 设备代际 / 槽位存活 / 代际相符），
+         * 只是不返回指针、不留痕。
+         */
+        virtual bool IsLiveRaw(const uint64 low_word, const uint64 high_word) const = 0;
     };
 
     /**
@@ -245,6 +258,19 @@ namespace hgl
                 return nullptr;
 
             return store->PeekUnleased(handle);
+        }
+
+        bool IsLiveRaw(const uint64 low_word, const uint64 high_word) const override
+        {
+            if (!store)
+                return false;
+
+            const Handle handle = Handle::FromRaw(low_word, high_word);
+
+            if (!handle.IsKindOfTag())
+                return false;
+
+            return store->IsAlive(handle);
         }
     };
 
