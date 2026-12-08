@@ -62,6 +62,23 @@
 新增 36 项分四类：注册与转发 3、契约漂移 18、规范文本 6、基线比对 9。
 失败路径一行用于证明载体能真实报错，不是恒真通过。
 
+### 4.2 rh10-tool-audit 交付后的基线
+
+4.1 是 `rh10-tool-metrics` 当时的记录，保留不改写。`rh10-tool-audit`
+（实现提交 `8cdbf7b2d0652408017c0ffc1a86df402749a88b`）把 `audit_resource_dangling`
+接入契约表并新增 `ResourceDanglingAuditContractTest` 后，以同一载体重跑的结果是：
+
+| 入口 | 命令 | 结果 |
+|---|---|---|
+| 全量 | `pwsh -NoProfile -File scripts/ci/run-tool-tests.ps1 -Out <abs>/tt.json -LogDir <abs>/tt` | `Ran 266 tests`，`OK (skipped=11)`，selftest 7 项 `[PASS]`，退出码 0 |
+| 聚焦 | 同上追加 `-ResourceOnly` | `Ran 43 tests`，`skipped=0`，selftest 7 项 `[PASS]`，退出码 0 |
+| 失败路径 | 同上追加 `-Pattern test_no_such_module.py` | 退出码 1，`check_failed=1`，`failure_count=1` |
+
+266 = 4.1 的 259 加新增 7；11 项 skip 与 4 节同源，未新增跳过。
+资源遥测模块 43 项分五类：注册与转发 3、契约漂移 18、悬垂审计 7、规范文本 6、基线比对 9。
+读侧注册的资源工具由 5 条增至 6 条，加 `compare_resource_baseline` 共 7 条。
+详见 `doc/resource-handle-r4-correction.md` §104。
+
 ## 5. 未覆盖范围
 
 本任务只解除「源码归属未知」这一外部阻塞，**不**代表工具链功能验收完成：
@@ -69,13 +86,15 @@
 - `rh10-tool-metrics` 的**离线**读侧指标与基线回归已交付（见 4.1 与
   `doc/resource-handle-r4-correction.md` §103）；真实引擎进程与 GPU 上的端到端验收
   仍归 `rh10-tool-e2e`。
-- `rh10-tool-audit`、`rh10-tool-contract`、`rh10-tool-e2e` 仍须完成审计、契约与端到端验收。
+- `rh10-tool-audit` 的**离线**悬垂审计读侧已交付（见 4.2 与
+  `doc/resource-handle-r4-correction.md` §104）；`rh10-tool-contract`、`rh10-tool-e2e`
+  仍须完成契约与端到端验收。
 - 引擎侧管道对端 `src/Vulkan/DebugBridgeServer.cpp` 的协议一致性属 R10 范围。
 - `rh11-push-remotes` 仍依赖全部节点完成，不因本任务解除而可执行。
 
 ## 6. 对计划的影响
 
 - `rh0-tool-source` 的硬前置已满足，`rh10-tool-metrics` 与 `rh10-tool-audit`
-  在其余依赖（`rh9-metrics`、`rh9-audit`）完成后即可开工。
+  均已在其余依赖（`rh9-metrics`、`rh9-audit`）完成后交付。
 - 后续新增工具文件不再需要「先确认归属再入库」的前置讨论，直接按仓库既有规范提交，
   但必须保持 `.gitignore` 中反排除条目与 `.github/mcp.json` 的路径一致。

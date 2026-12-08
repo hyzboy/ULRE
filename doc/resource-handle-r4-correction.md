@@ -8113,3 +8113,135 @@ git update-index --add --cacheinfo 100644 <blob-sha> tools/ulre-mcp-server/resou
 - `audit_resource_dangling` 归 `rh10-tool-audit`；工具与引擎的协议一致性文档归 `rh10-tool-contract`。
 - 工具侧不复制引擎的 healthy 判据（metrics 看 stale / breach / publish_rejected，
   sources 看 has_live_leak / over_release），只透传引擎给出的 `healthy`。
+
+## §104 rh10-tool-audit：悬垂审计读侧闭环
+
+`:5552` 给本节点的验收口径是「审计闭环」，§103.10 把 `audit_resource_dangling`
+明确留给本节点。本节记录该工具的注册、契约镜像、清单槽位通用化，以及
+「不健康文档不是工具错误」这一口径在读侧的落地。
+
+### 104.1 接入面：第六条读侧工具
+
+`mcp_server.py` 的 `TOOLS` 新增一项无参声明：
+
+| 工具 | 参数 | 对端 |
+| --- | --- | --- |
+| `audit_resource_dangling` | 无 | 引擎 `resource.audit_dangling` / `audit_resource_dangling` |
+
+分派**不需要新增代码**：§103 已把读侧分派写成
+`name in resource_telemetry.RESOURCE_READ_TOOLS`，而该元组由 `tuple(CONTRACTS)` 派生，
+故只要契约表里多一条，注册与转发同时生效。`ResourceTelemetryRegistrationTest`
+的三项测试把该工具加入 `READ_TOOLS` 后自动覆盖它，无需复制断言。
+
+### 104.2 审计文档比其余读侧文档多一张行清单
+
+`BuildResourceDanglingAuditJSON`（`src/Vulkan/ResourceTelemetryJson.cpp:378-476`）
+输出两份行数组，字段集完全不同：
+
+| 数组 | 行清单 | 来源 |
+| --- | --- | --- |
+| `suspects` | `kDanglingSuspectFields` 8 项 | 账本快照按 tier 1..4 逐层扫描，层内保持快照顺序 |
+| `dangling_sites` | `kDanglingSiteFields` 6 项 | 实体级引用簿快照，按 `IsDanglingResourceReferenceStatus` 过滤 |
+
+因此不能复用 `row_fields` 一个槽位。工具侧新增三份冻结清单，顺序逐字对齐
+`ResourceTelemetryJson.cpp:42-61`：
+
+- `DANGLING_TOP_FIELDS` 12 项：`valid healthy scope limitation total_stale_resolve
+  total_generation_wrap suspects reference_publishers reference_sites
+  reference_dangling reference_truncated dangling_sites`
+- `DANGLING_SITE_FIELDS` 6 项：`handle world holder site status kind`
+- `DANGLING_SUSPECT_FIELDS` 8 项：`kind stale_resolve generation_wrap live
+  borrowed_slots pending_releases blocked_release deferred_released`
+
+顶层自描述清单是 `fields` / `site_fields` / `suspect_fields` 三张，
+**没有** `row_fields` 与 `kind_fields`。
+
+### 104.3 清单槽位从三键扩到五键
+
+`FIELD_LIST_KEYS = ("fields", "row_fields", "kind_fields", "site_fields", "suspect_fields")`
+成为唯一的槽位顺序来源，`_schema_block_keys` 与 `validate_document` 的清单相等循环
+共用它，取值改用 `contract.get(key)`：
+
+- 契约声明了该槽位 ⇒ 文档必须带同名清单且顺序逐字相等，否则 `field_list_drift` 加键名；
+- 契约未声明（取 None）⇒ 文档出现该键即报 `unexpected` 加键名。
+
+选择 `contract.get` 而不是给既有五条契约各补两个 None 键：前者改动集中在两个循环，
+后者要改五处契约字面量且容易漏。两种写法对既有文档的判定完全等价，
+由既有 18 项漂移测试与 6 项文本测试、9 项基线测试保持通过来证明；
+新测试另行断言审计文档里出现 `row_fields` 或 `kind_fields` 均被拒。
+
+### 104.4 major 后缀属于名字，不是协议版本
+
+`inc/hgl/vk/ResourceTelemetryJson.h:40` 的 schema 名是 `ulre.resource.dangling/3`，
+但 `schema_version` 发射的仍是 `kResourceProtocolSchemaVersion` 即 1。
+`/3` 是 rh9-audit 引入的 major 后缀（判据从两层扩到四层时递增），与协议版本是两件事。
+`test_major_suffix_is_part_of_the_name_not_the_version` 断言：去掉后缀或退回 `/2`
+都报 `schema_name` 漂移；把 `schema_version` 写成 3 则报 `schema_version` 漂移。
+
+### 104.5 字段分类：world 与 holder 是计数
+
+`inc/hgl/core/ResourceReferenceSnapshot.h:34-40`（在 `core` 而不是 `vk`）：
+
+```
+ResourceRef ref; uint64 world=0; uint64 holder=0; const char *site="";
+```
+
+据此 `_TEXT_FIELDS` 只加 `scope` / `limitation` / `handle` / `site` / `status`，
+`world` 与 `holder` 保持计数校验。`reference_truncated` 必须进 `_BOOL_FIELDS`：
+它在引擎侧是 `references.truncated` 的 bool，若留在计数集，`false` 会被判
+`not_count` 而误报漂移。`site` 允许空串——引擎默认值就是空串，
+`_check_value` 只对 `kind` 做非空与非纯数字检查，其余文本字段只查类型。
+
+### 104.6 不健康是发现，不是错误
+
+引擎判据是
+`healthy = !safety_suspect && dangling_sites.empty() && !references.truncated`。
+读侧**不复制**这条判据，只透传 `healthy`：`healthy=false` 且带悬挂站点的文档
+仍返回 `isError=False`，与 §103 基线比对「回归是发现」的口径一致。
+`valid=false`（例如 `bridge_unavailable`）才原样透传并置 `isError=True`。
+测试夹具默认带一条站点因而 `healthy=false`，另有干净文档（两数组空、`healthy=true`）
+一并断言被接受。
+
+### 104.7 新增测试
+
+`ResourceDanglingAuditContractTest` 7 项：
+
+| 测试 | 判定 |
+| --- | --- |
+| `test_clean_and_unhealthy_documents_are_both_accepted` | 两种健康状态都不置 isError |
+| `test_major_suffix_is_part_of_the_name_not_the_version` | 名字后缀与协议版本分别校验 |
+| `test_three_field_lists_are_checked_and_row_lists_are_rejected` | 三清单重排/缺失、两张多余清单被拒 |
+| `test_site_rows_are_checked` | 站点行字段类型与键集 |
+| `test_suspect_rows_are_checked` | 嫌疑行字段类型与键集 |
+| `test_top_types_and_both_arrays_are_checked` | 顶层类型、两份数组形状 |
+| `test_engine_failure_and_row_limit` | 失败透传、`MAX_ROWS` 上限 |
+
+### 104.8 实测
+
+环境 Windows，Python 3.14.7；载体为 `scripts/ci/run-tool-tests.ps1`。
+
+| 入口 | 结果 |
+| --- | --- |
+| 全量 unittest | `Ran 266 tests`，`OK (skipped=11)`，退出码 0，7.1 秒 |
+| `-ResourceOnly` | `Ran 43 tests`，`skipped=0`，退出码 0，0.6 秒 |
+| `selftest.py` | 7 项 `[PASS]`，退出码 0 |
+| `-Pattern test_no_such_module.py` | 退出码 1，`failure_count=1`，`failures` 列出 `unittest` |
+| `cmake --build build-bridge --config Debug --target TestResourceTelemetryJson` | 退出码 0，1.0 秒 |
+| `ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$` | 退出码 0 |
+
+按类计数：注册 3、契约漂移 18、悬垂审计 7、规范文本 6、基线比对 9，合计 43；
+既有 259 加 7 得 266，11 项 skip 仍是既有环境相关跳过。
+本节点只改工具三个文件，未触引擎源；后两行用于证明对端契约仍可构建并通过。
+
+### 104.9 边界与取证时序
+
+「审计闭环」按最小合理范围落地：**注册 + 契约镜像 + 离线测试**。
+工具与引擎的协议一致性文档归 `rh10-tool-contract`，真实进程与 GPU 端到端归 `rh10-tool-e2e`。
+读侧仍不做跨字段算术不变量（例如不校验 `reference_dangling` 是否等于
+`dangling_sites` 长度），不硬编码 `schema_hash` 值与 kind / status 名表。
+
+取证时序与 §103.9 同构：先落实现提交
+`8cdbf7b2d0652408017c0ffc1a86df402749a88b`（3 文件 / 193 行新增 / 10 行删除），
+再以完全相同的命令重跑构建与三条载体命令，入库数据取自重跑那一轮。
+本节点无新增文件，三个改动文件均已跟踪，故不触发 §103 记录的
+Windows 大小写导致 `git add` 静默失效问题。

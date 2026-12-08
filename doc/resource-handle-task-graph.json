@@ -1145,7 +1145,8 @@
         "rh0-tool-source",
         "rh10-tool-metrics",
         "rh9-audit"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh10-tool-contract",

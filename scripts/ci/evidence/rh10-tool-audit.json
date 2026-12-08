@@ -1,0 +1,138 @@
+{
+  "task": "rh10-tool-audit",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "8cdbf7b2d0652408017c0ffc1a86df402749a88b",
+  "prerequisites": [
+    {
+      "id": "rh0-tool-source",
+      "status": "done",
+      "commit": "93c7e9a1b4359009354a27e9a7fa8d6c1ed62b8a",
+      "evidence": "scripts/ci/evidence/rh0-tool-source.json"
+    },
+    {
+      "id": "rh10-tool-metrics",
+      "status": "done",
+      "commit": "0e765a974822c4b418ea77e6fd1ca91059f70945",
+      "evidence": "scripts/ci/evidence/rh10-tool-metrics.json"
+    },
+    {
+      "id": "rh9-audit",
+      "status": "done",
+      "commit": "083483826e8dce611f6c4fa71fefa4a3c242d067",
+      "evidence": "scripts/ci/evidence/rh9-audit.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "审计读侧工具接入 MCP 并与其余读侧工具同通道",
+      "status": "met",
+      "evidence": "tools/ulre-mcp-server/mcp_server.py 的 TOOLS 新增 audit_resource_dangling 无参声明；分派沿用既有 resource_telemetry.RESOURCE_READ_TOOLS 分支（该元组由 CONTRACTS 派生），未新增分派代码；test_resource_telemetry.py 把该工具加入 READ_TOOLS，ResourceTelemetryRegistrationTest 三项据此断言工具名在 tools/list 内、inputSchema.properties 为空对象、调用只传方法名且 params 为 None、带参数时返回 unexpected_arguments 且 fake_call 记录为空数组"
+    },
+    {
+      "item": "审计契约逐字镜像引擎三份冻结清单",
+      "status": "met",
+      "evidence": "resource_telemetry.py 新增 DANGLING_TOP_FIELDS 12 项、DANGLING_SITE_FIELDS 6 项、DANGLING_SUSPECT_FIELDS 8 项，顺序逐字对齐 src/Vulkan/ResourceTelemetryJson.cpp:42-61 的 kDanglingTopFields / kDanglingSiteFields / kDanglingSuspectFields；CONTRACTS 的 arrays 把 suspects 映射到 suspect_fields、dangling_sites 映射到 site_fields，与 BuildResourceDanglingAuditJSON 的两处 push_back 字段序一致"
+    },
+    {
+      "item": "major 后缀属于 schema 名而非协议版本",
+      "status": "met",
+      "evidence": "inc/hgl/vk/ResourceTelemetryJson.h:40 定义 kResourceDanglingSchemaName 为 ulre.resource.dangling/3，而 schema_version 发射 kResourceProtocolSchemaVersion 即 1；契约的 schema 写完整名、版本仍复用 SCHEMA_VERSION；test_major_suffix_is_part_of_the_name_not_the_version 断言去掉后缀与退回 /2 都报 schema_name 漂移，schema_version 写 3 报 schema_version 漂移"
+    },
+    {
+      "item": "自描述清单槽位通用化且既有五条契约行为不变",
+      "status": "met",
+      "evidence": "新增 FIELD_LIST_KEYS 五键元组，_schema_block_keys 与 validate_document 的清单相等循环共用同一顺序并改用 contract.get 取值：契约未声明的槽位取 None，文档出现该键即报 unexpected 前缀加键名；既有五条契约未增删任何键，ResourceContractDriftTest 18 项与 CanonicalTextTest 6 项、BaselineCompareTest 9 项全部保持通过，test_three_field_lists_are_checked_and_row_lists_are_rejected 另行断言审计文档里出现 row_fields 或 kind_fields 均被拒"
+    },
+    {
+      "item": "reference_truncated 按布尔校验而非计数",
+      "status": "met",
+      "evidence": "_BOOL_FIELDS 加入 reference_truncated；该字段在引擎侧是 references.truncated 的 bool，若留在计数集则 false 会被判 not_count 而误报漂移；test_top_types_and_both_arrays_are_checked 用 0 触发 top.reference_truncated:not_bool，_dangling 夹具的 False 与 True 两种取值均被接受"
+    },
+    {
+      "item": "站点文本字段与计数字段分类正确",
+      "status": "met",
+      "evidence": "inc/hgl/core/ResourceReferenceSnapshot.h:34-40 的 ResourceReferenceSite 中 world 与 holder 是 uint64、site 是 const char 指针；据此 _TEXT_FIELDS 只加 scope / limitation / handle / site / status，world 与 holder 保持计数校验；test_site_rows_are_checked 分别用 handle=1、world 为字符串、holder=True、status=3、kind 为纯数字串触发对应违规，并覆盖删字段与多字段的键集判定"
+    },
+    {
+      "item": "引擎失败原样透传且不健康文档不被当成错误",
+      "status": "met",
+      "evidence": "validate_document 在 valid is not True 时直接返回原文档；test_engine_failure_and_row_limit 用 valid=false 且 error=bridge_unavailable 断言原样返回且 isError 为真；test_clean_and_unhealthy_documents_are_both_accepted 断言 healthy=false 且带一条悬挂站点的文档 isError 为 False，读侧不把审计发现当工具故障"
+    },
+    {
+      "item": "两份行数组各自受行数上限与行形状约束",
+      "status": "met",
+      "evidence": "arrays 两项都走同一条 not_array / too_many_rows / not_object / 逐行键集校验路径；test_top_types_and_both_arrays_are_checked 覆盖 suspects 为字典与 dangling_sites 为整数两种非数组形状，test_engine_failure_and_row_limit 把 MAX_ROWS 临时置 1 后断言 suspects:too_many_rows:2"
+    },
+    {
+      "item": "工具侧测试全量通过",
+      "status": "met",
+      "evidence": "scripts/ci/run-tool-tests.ps1 全量运行退出码 0，summary 为 check_total 2 / check_passed 2 / test_count 266 / skipped 11 / selftest_pass 7 / failure_count 0（既有 259 加新增 7）；-ResourceOnly 运行退出码 0，test_count 43 / skipped 0；按类计数为 Registration 3、ContractDrift 18、DanglingAudit 7、CanonicalText 6、BaselineCompare 9"
+    },
+    {
+      "item": "载体失败路径仍可判定",
+      "status": "met",
+      "evidence": "以 -Pattern test_no_such_module.py 运行载体得退出码 1，summary 为 check_passed 1 / check_failed 1 / test_count 0 / failure_count 1，failures 列出 unittest；证明新增工具没有把载体变成恒真橡皮章（会话文件 tt-audit-neg.json）"
+    },
+    {
+      "item": "引擎侧对端未被工具改动破坏",
+      "status": "met",
+      "evidence": "本节点只改工具三个文件，未触引擎源；cmake --build build-bridge --config Debug --target TestResourceTelemetryJson 退出码 0，ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 300 退出码 0，说明 rh9-audit 冻结的引擎侧审计契约仍可构建并通过"
+    },
+    {
+      "item": "审计闭环保守最小边界且后续分工明确",
+      "status": "met",
+      "evidence": "doc/resource-handle-r4-correction.md:5552 给本节点的口径是审计闭环；本节点按注册加契约镜像加离线测试落地，工具与引擎的协议一致性文档归 rh10-tool-contract，真实进程与 GPU 端到端归 rh10-tool-e2e；该边界写入 correction 104.9 与本证据 notes"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestResourceTelemetryJson",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryJson$ --timeout 300 --output-on-failure",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\ctest-audit.txt"
+    },
+    {
+      "name": "ToolTestsResourceTelemetry",
+      "command": "pwsh -NoProfile -File scripts\\ci\\run-tool-tests.ps1 -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-audit-res.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-audit-res -ResourceOnly",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 0.6,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-audit-res-run.txt"
+    },
+    {
+      "name": "ToolTestsAll",
+      "command": "pwsh -NoProfile -File scripts\\ci\\run-tool-tests.ps1 -Out C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-audit.json -LogDir C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-audit",
+      "exit_code": 0,
+      "passed": true,
+      "seconds": 7.1,
+      "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tt-audit-run.txt"
+    }
+  ],
+  "sources": [
+    "tools/ulre-mcp-server/resource_telemetry.py",
+    "tools/ulre-mcp-server/mcp_server.py",
+    "tools/ulre-mcp-server/test_resource_telemetry.py"
+  ],
+  "deliverables": [],
+  "build": {
+    "config": "build-bridge",
+    "command": "cmake --build build-bridge --config Debug --target TestResourceTelemetryJson -- /nologo /v:m /m:1 /p:BuildInParallel=false",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T06:09:10",
+    "seconds": 1.0,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\build-audit.txt"
+  },
+  "notes": [
+    "审计文档比其余读侧文档多一张行清单：suspects 是账本逐层扫描结果，dangling_sites 是实体级持有者扫描结果，两者的字段集完全不同，故不能复用 row_fields 一个槽位，必须把清单槽位从三键扩到五键。",
+    "槽位通用化选择 contract.get 而不是给既有五条契约各补两个 None 键：前者改动集中在两个循环，后者要改五处契约字面量且容易漏；两种写法对既有文档的判定完全等价，由既有 33 项漂移与文本测试保持通过来证明。",
+    "world 与 holder 是计数不是文本，这一点必须回头查 ResourceReferenceSite 的定义而不是照名字猜；该结构在 inc/hgl/core 而不是 inc/hgl/vk，按 vk 目录搜会零命中。",
+    "site 允许空串：引擎侧默认值是空字符串，_check_value 只对 kind 做非空与非纯数字检查，其余文本字段只查类型，故空 site 不会被误判。",
+    "healthy=false 是审计的正常输出而不是工具错误：夹具默认带一条悬挂站点因而 healthy 为 false，读侧仍返回 isError 为 False，与基线比对把回归当发现的口径一致。",
+    "读侧依旧不硬编码 schema_hash 值、不做跨字段算术不变量（例如不校验 reference_dangling 是否等于 dangling_sites 长度）、不硬编码 kind 与 status 名表：这些都会把引擎正常演进误判成工具缺陷。",
+    "本节点未新增文件，三个改动文件都是已跟踪文件，故不触发 Windows 下 Tools 与 tools 大小写导致 git add 静默失效的问题。",
+    "门禁要求 build.verified_at 不早于任一 source 的最后提交时间，故先落实现提交 8cdbf7b2d（提交时间 2026-12-09T06:09:04），再重跑构建与三条载体命令，入库数据取自重跑那一轮。"
+  ]
+}
