@@ -2135,8 +2135,6 @@ namespace hgl::ecs
 
         auto *geometry_registry = graphics->GetGeometryAssetRegistry();
         auto *row_registry      = graphics->GetGlobalSSBOBufferRegistry();
-        if (!geometry_registry || !row_registry)
-            return;
 
         // ① 时钟绑定（幂等，**仅为 S3 预留接线**）：render_target 可能在 resize 后重建
         //    ⇒ 每帧重设，代价是一次指针赋值。绑定动作本身不解引用该队列。
@@ -2144,6 +2142,15 @@ namespace hgl::ecs
         //    注册表在门禁未解除时也不会读它（见 GeometryAssetRegistry::IsBoundedRetireEvidenceActive）。
         graph::IRenderTarget *target = context->Environment().GetRenderTarget();
         graph::DeviceQueue    *queue  = target ? target->GetQueue() : nullptr;
+
+        // 纹理本体与 bindless 槽的退休时钟（rh7-texture-bindless-clock-migration）：
+        // 与 geometry 取**同一个** DeviceQueue，保证阈值与水位同域（R3-G）。
+        // 放在注册表早退之前 —— 纹理回收不依赖 geometry / row 注册表是否存在。
+        if (auto *texture_manager = graphics->GetTextureManager())
+            texture_manager->SetRetireClockQueue(queue);
+
+        if (!geometry_registry || !row_registry)
+            return;
 
         geometry_registry->SetRetireClockQueue(queue);
 

@@ -79,7 +79,6 @@ namespace hgl::graph
         // 句柄归属唯一化（rh5-material-runtime）：重注册顶替旧主人后，旧主人销毁
         // 不得再退休这个在飞句柄（防占位纹理销毁引发 ABA 采错图）。
         BindlessHandleOwnership handle_ownership_{kMax};
-        uint64_t frame_serial_=0;
 
         // 统一注册机制：samplers_[i] = 预设 i 的 VkSampler 句柄。
         // `samplers_owned_` 决定本管理器是否负责销毁它们（见 RegisterSamplers /
@@ -139,8 +138,24 @@ namespace hgl::graph
          * 注册一张纹理，返回纯 tex_handle（1-based，0=无效）。
          */
         uint32_t RegisterTexture(Texture *tex);
-        void UnregisterTexture(uint64_t unique_id,uint64_t current_frame);
-        void ReclaimRetiredSlots(uint64_t current_frame);
+
+        /**
+         * 摘掉 unique_id → tex_handle 映射，并把句柄送入退休表。
+         *
+         * @param ready_epoch 最早可回收的「已成功提交」计数（R3-G，见 TextureRetireClock.h）。
+         *        由调用方经 `TextureRetireEpochFromSubmit(DeviceQueue::GetSubmitCount())`
+         *        推出；默认 `UINT64_MAX` = 无凭据 ⇒ 永久 pin。**不是帧号。**
+         */
+        void UnregisterTexture(uint64_t unique_id,uint64_t ready_epoch=UINT64_MAX);
+
+        /**
+         * 按「已证明完成」水位有界回收退休槽。
+         *
+         * @param proven_completed_epoch 同一 `DeviceQueue` 的 `GetProvenCompletedSerial()`；
+         *        0 = 没有水位 ⇒ 一个都不收。无凭据的记录本函数永不放行，
+         *        由 `Destroy()` 在关闭序列整体清理。
+         */
+        void ReclaimRetiredSlots(uint64_t proven_completed_epoch);
 
         /**
          * 预分配一个 1-based 纹理 handle（可选关联一个占位纹理写入描述符）。

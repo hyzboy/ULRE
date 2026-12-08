@@ -1,7 +1,7 @@
 #pragma once
 
 #include<hgl/type/ValueArray.h>
-#include<hgl/common/RenderOptions.h>
+#include<hgl/vk/TextureRetireClock.h>
 #include<cstdint>
 
 namespace hgl::graph
@@ -12,7 +12,10 @@ namespace hgl::graph
         struct RetiringSlot
         {
             uint32_t handle=0;
-            uint64_t retire_frame=0;
+
+            /// 最早可回收的「已成功提交」计数（R3-G，见 TextureRetireClock.h）。
+            /// UINT64_MAX = 无凭据，永久 pin。
+            uint64_t ready_epoch=UINT64_MAX;
         };
 
         enum class State:uint8_t
@@ -92,8 +95,14 @@ namespace hgl::graph
          * 只接受 Live：对 Reserved（还没上传完）/Retiring（已退休）/Empty 退休，
          * 都会让同一个槽进两次空闲表 —— 之后 `Allocate` 会把同一 handle 发给两个
          * 纹理，shader 静默采到别人的图（bindless 的 ABA，比崩溃更难查）。
+         *
+         * @param ready_epoch 最早可回收的「已成功提交」计数，由调用方经
+         *        `TextureRetireEpochFromSubmit(DeviceQueue::GetSubmitCount())` 推出。
+         *        本函数**原样记录**，不再自行加宽限：阈值算法只有一份（R3-G）。
+         *        默认 `UINT64_MAX` = 无凭据 ⇒ 永久 pin，运行期水位永不放行，
+         *        由关闭序列（`BindlessTextureManager::Destroy`）整体清理。
          */
-        bool Retire(uint32_t handle,uint64_t current_frame)
+        bool Retire(uint32_t handle,uint64_t ready_epoch=UINT64_MAX)
         {
             if(handle==0||handle>high_water_mark_)
                 return false;
@@ -106,18 +115,25 @@ namespace hgl::graph
             state=State::Retiring;
             RetiringSlot item;
             item.handle=handle;
-            item.retire_frame=current_frame+HGL_FRAME_SLOT_TOTAL;
+            item.ready_epoch=ready_epoch;
             retiring_slots_.Add(item);
             return true;
         }
 
-        uint32_t Reclaim(uint64_t current_frame)
+        /**
+         * 按「已证明完成」水位有界回收。
+         *
+         * @param proven_completed_epoch 同一 `DeviceQueue` 的
+         *        `GetProvenCompletedSerial()`；0 = 没有水位 ⇒ 一个都不收（fail-closed）。
+         *        无凭据（`ready_epoch == UINT64_MAX`）的记录本函数永不放行。
+         */
+        uint32_t Reclaim(uint64_t proven_completed_epoch)
         {
             uint32_t reclaimed=0;
             uint32_t still_retiring=0;
 
             for(int i=0;i<retiring_slots_.GetCount();++i)
-                if(retiring_slots_[i].retire_frame>current_frame)
+                if(!TextureRetireEpochProven(retiring_slots_[i].ready_epoch,proven_completed_epoch))
                     ++still_retiring;
 
             hgl::ValueArray<RetiringSlot> remain;
@@ -126,7 +142,7 @@ namespace hgl::graph
             for(int i=0;i<retiring_slots_.GetCount();++i)
             {
                 RetiringSlot item=retiring_slots_[i];
-                if(current_frame>=item.retire_frame)
+                if(TextureRetireEpochProven(item.ready_epoch,proven_completed_epoch))
                 {
                     if(item.handle!=0&&item.handle<=high_water_mark_)
                     {

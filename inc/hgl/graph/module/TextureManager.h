@@ -11,6 +11,7 @@
 #include<hgl/graph/module/GpuUploadTask.h>
 #include<hgl/graph/module/GpuUploadQueue.h>
 #include<hgl/vk/UploadLaneProvider.h>
+#include<hgl/vk/TextureRetireClock.h>
 #include<hgl/graph/module/TextureAssetTable.h>
 #include<hgl/type/ValueArray.h>
 
@@ -50,10 +51,15 @@ private:
     struct PendingTextureDelete
     {
         Texture *texture=nullptr;
-        uint64_t retire_frame=0;
+
+        /// 最早可真正 delete 的「已成功提交」计数（R3-G）。UINT64_MAX = 无凭据，永久 pin。
+        uint64_t ready_epoch=UINT64_MAX;
     };
     ValueArray<PendingTextureDelete> pending_texture_deletes_;
-    uint64_t texture_frame_serial_=0;
+
+    /// 退休时钟来源：主图形队列（由 ecs 侧每帧幂等绑定，见 SetRetireClockQueue）。
+    /// 未绑定 ⇒ 提交计数与水位都按 0 处理 ⇒ 运行期一个都不回收，只在关闭静默点清。
+    DeviceQueue *retire_clock_queue=nullptr;
 
     const TextureID Add(Texture *);
     const TextureID Add(Texture *,const OSString &,bool auto_mipmaps);
@@ -67,6 +73,10 @@ private:
      */
     bool AdmissionsAllowed(const char *what);
     bool RetireAllowed(const char *what);
+
+    /// 退休时钟读数（R3-G）：未绑定时钟一律返回 0，调用方据此退回「不造凭据 / 不回收」。
+    uint64_t GetRetireSubmitSerial()const;
+    uint64_t GetProvenCompletedEpoch()const;
 
 public:
 
@@ -198,7 +208,24 @@ public: // Async Upload Queue
     UploadTaskState GetUploadState(uint64_t task_id);
     void WaitUpload(uint64_t task_id);
 
+    /**
+     * 每帧泵：推进 bindless 退休槽回收与待删纹理真删，再驱动上传队列。
+     *
+     * 回收一律按**凭据时钟**（R3-G）：`retire_clock_queue` 的
+     * `GetProvenCompletedSerial()` 水位；没有水位（0）时一个都不收。
+     */
     void UpdateUploadQueue(BindlessTextureManager *bindless_mgr = nullptr);
+
+    /**
+     * 绑定退休时钟来源（主图形队列）。
+     *
+     * 图层拿不到「当前 RenderTarget」，只能由持有它的 ecs 侧注入；且 RenderTarget
+     * 可能在 resize 后重建 ⇒ 调用方**每帧重设**（幂等，代价一次指针赋值）。
+     * 传 nullptr = 解绑：运行期退回永久 pin，纹理只在关闭静默点回收。
+     * 与 `GeometryAssetRegistry::SetRetireClockQueue` 同一约定。
+     */
+    void SetRetireClockQueue(DeviceQueue *queue){retire_clock_queue=queue;}
+    DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
 
 public: // TileData
 
@@ -329,8 +356,10 @@ public: // TextureAsset
     // ── rh7-texture-retire：逐资产凭据化退役（转发到 TextureAssetTable） ──
     //
     // 本组是薄封装，语义与拒绝条件见 `TextureAssetTable::RetireTextureAsset`。
-    // 生产调用者尚未接线（归 rh7-unpin-gate）：这里的入口只保证「有路可走」，
-    // 不改变 `Destory` / `UpdateUploadQueue` 现有的帧计数回收路径。
+    // 生产调用者尚未接线（归 rh7-unpin-gate）：这里的入口只保证「有路可走」。
+    // `Destory` / `UpdateUploadQueue` 已在 rh7-texture-bindless-clock-migration
+    // 迁到提交凭据时钟（R3-G，见 TextureRetireClock.h），不再是帧计数；
+    // 但它们走的仍是「提交计数 + 宽限」的有界阈值，不是不可变提交 token 租约。
     bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token, const char *reason = nullptr);
     int PumpTextureRetirement(const SubmissionCompletionOracle *oracle);
     uint32 PendingTextureRetirementCount() const;

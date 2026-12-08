@@ -226,15 +226,18 @@ void TextureManager::Destory(Texture *tex)
     if(!tex)
         return;
 
+    // 阈值只算一次：bindless 槽与纹理本体是同一所有权切片，必须共用同一个凭据。
+    const uint64_t ready_epoch=TextureRetireEpochFromSubmit(GetRetireSubmitSerial());
+
     if(auto *gc=GetGraphicsContext())
     {
         if(auto *bindless=gc->GetBindlessTextureManager())
-            bindless->UnregisterTexture(tex->GetUniqueID(),texture_frame_serial_);
+            bindless->UnregisterTexture(tex->GetUniqueID(),ready_epoch);
     }
 
     PendingTextureDelete pending;
     pending.texture=tex;
-    pending.retire_frame=texture_frame_serial_+HGL_FRAME_SLOT_TOTAL;
+    pending.ready_epoch=ready_epoch;
     pending_texture_deletes_.Add(pending);
     Release(tex);    ///<从文件名映射删除
 }
@@ -568,17 +571,30 @@ void TextureManager::WaitUpload(uint64_t task_id)
         upload_queue->WaitTask(task_id);
 }
 
+uint64_t TextureManager::GetRetireSubmitSerial()const
+{
+    return retire_clock_queue?retire_clock_queue->GetSubmitCount():0ull;
+}
+
+uint64_t TextureManager::GetProvenCompletedEpoch()const
+{
+    // 未绑定时返回 0：调用方据此退回「一个都不收」，而不是把 0 当成一个真实水位
+    //（0 会让所有有限阈值都显得「已完成」）。纹理仍由 Release() 在关闭静默点统一清。
+    return retire_clock_queue?retire_clock_queue->GetProvenCompletedSerial():0ull;
+}
+
 void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)
 {
-    ++texture_frame_serial_;
+    const uint64_t proven_epoch=GetProvenCompletedEpoch();
+
     if(bindless_mgr)
-        bindless_mgr->ReclaimRetiredSlots(texture_frame_serial_);
+        bindless_mgr->ReclaimRetiredSlots(proven_epoch);
 
     ValueArray<PendingTextureDelete> remain;
     for(int i=0;i<pending_texture_deletes_.GetCount();++i)
     {
         PendingTextureDelete pending=pending_texture_deletes_[i];
-        if(pending.retire_frame<=texture_frame_serial_)
+        if(TextureRetireEpochProven(pending.ready_epoch,proven_epoch))
         {
             if(pending.texture)
                 delete pending.texture;

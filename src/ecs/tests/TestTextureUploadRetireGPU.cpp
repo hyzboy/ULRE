@@ -33,11 +33,16 @@
 #include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/vk/TextureRetireClock.h>
+#include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKFormat.h>
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/VKObjectNameBuilder.h>
+#include <hgl/vk/VKQueue.h>
 #include <hgl/vk/VKSubmissionFaults.h>
+#include <hgl/vk/VKSubmitResult.h>
 #include <hgl/vk/VKTexture.h>
 #include <hgl/vk/VKTextureCreateInfo.h>
 #include <hgl/vk/VKTextureReadback.h>
@@ -260,11 +265,55 @@ namespace
             return rec.calls > 0;
         };
 
-        // 宽限泵：Destory 之后按帧号推进 HGL_FRAME_SLOT_TOTAL+extra 轮，保证 pending 到期真删。
-        auto pump_frames = [&](int extra_rounds)
+        // ── 退休时钟（rh7-texture-bindless-clock-migration）──────────────────
+        // 阈值与水位都取自「已成功提交」计数（R3-G）：空转 UpdateUploadQueue 不再
+        // 推进任何回收。这里绑定真实队列，并用空提交把时钟往前推。
+        DeviceQueue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+                                                             : queue->GetTransferQueue();
+        if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 DeviceQueue（失败即缺陷）"))
         {
-            for (int i = 0; i < HGL_FRAME_SLOT_TOTAL + extra_rounds; ++i)
+            Check(close_terminal(), "上下文必须关闭到终态（时钟缺失退出路径）");
+            probe.Teardown();
+            return;
+        }
+        tm->SetRetireClockQueue(clock_queue);
+
+        // 一次空提交：推进提交序号，并在 WaitIdle 后让完成水位追平。
+        auto tick_clock = [&]() -> bool
+        {
+            RenderCmdBuffer *cmd =
+                device->CreateRenderCommandBuffer(ObjectNameBuilder("TexRetireClockCmd"));
+            if (!cmd)
+                return false;
+
+            bool ok = cmd->Begin() && cmd->End();
+            if (ok)
+            {
+                const SubmitResult res = clock_queue->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
+                ok = res.IsSubmitted();
+            }
+
+            // 必须等 GPU 执行完再归还命令缓冲：pending 状态下 vkFreeCommandBuffers 违反
+            // VUID-vkFreeCommandBuffers-pCommandBuffers-00047。
+            if (ok)
+                device->WaitIdle();
+            delete cmd;
+            return ok;
+        };
+
+        // 与读回队列同理：命令池与 fence 环是懒创建的常驻设施，必须先预热，
+        // 否则它们会永久落在各轮 tracked0 之外，使「回到基线」永远不成立。
+        Check(tick_clock(), "退休时钟预热提交必须成功（失败即缺陷）");
+
+        // 凭据泵：Destory 之后推进 kTextureRetireEpochDelay+extra 次**真实提交**，
+        // 每次都等完成再 Update，保证 pending 到期真删。
+        auto pump_retire = [&](int extra_rounds)
+        {
+            for (int i = 0; i < int(kTextureRetireEpochDelay) + extra_rounds; ++i)
+            {
+                Check(tick_clock(), "凭据泵：推进退休时钟的空提交必须成功");
                 tm->UpdateUploadQueue();
+            }
         };
 
         // ── R1 正常完成：回调恰好一次 + lane 递增 + 记账退还 + 内容逐字节 + 宽限回收 ──
@@ -311,11 +360,11 @@ namespace
                       std::memcmp(rb.GetData(), px1, rb.GetCount()) == 0,
                   "R1 读回像素必须与源图样逐字节一致");
 
-            // 退休：消费方显式 Destory ⇒ 宽限帧后 UpdateUploadQueue 真删；追踪对象回基线。
+            // 退休：消费方显式 Destory ⇒ 提交凭据到期后 UpdateUploadQueue 真删；追踪对象回基线。
             if (rec1.texture) tm->Destory(rec1.texture);
-            pump_frames(2);
+            pump_retire(2);
             Check(device->GetTrackedObjectCount() == tracked0,
-                  "R1 宽限泵后设备追踪对象数必须回到轮次基线（纹理及其 Vk 对象已回收）");
+                  "R1 凭据泵后设备追踪对象数必须回到轮次基线（纹理及其 Vk 对象已回收）");
         }
 
         // ── R2 Queued 取消：一次 Cancelled 回调、lane 不推进、消费方负责 Destory ──
@@ -349,9 +398,9 @@ namespace
 
             // 消费契约：Queued 取消的目标纹理由调用方 Destory（管理器不管 Cancelled）。
             if (rec2.texture) tm->Destory(rec2.texture);
-            pump_frames(2);
+            pump_retire(2);
             Check(device->GetTrackedObjectCount() == tracked0,
-                  "R2 宽限泵后设备追踪对象数必须回到轮次基线");
+                  "R2 凭据泵后设备追踪对象数必须回到轮次基线");
         }
 
         // ── R3 InFlight 取消：一次 Discarded 回调，目标纹理由 UpdateUploadQueue 自动回收 ──
@@ -383,7 +432,7 @@ namespace
 
             // Discarded 的 Destory 由 UpdateUploadQueue 完成（提取轮已入宽限表）：
             // 消费方不得再手动 Destory（双重入队即缺陷）。宽限到期后真删 ⇒ 追踪数回基线。
-            pump_frames(3);
+            pump_retire(3);
             Check(device->GetTrackedObjectCount() == tracked0,
                   "R3 Discarded 纹理必须由管理器自动回收，宽限泵后追踪对象数回基线");
         }
@@ -418,7 +467,7 @@ namespace
             Check(queue->GetCurrentStagingMemory() == stg0, "R4 失败后 staging 记账必须退还");
 
             if (rec4.texture) tm->Destory(rec4.texture);
-            pump_frames(2);
+            pump_retire(2);
 
             // 清障重试：同数据新任务必须能正常完成 ⇒ 一次性失败没有打坏队列。
             UploadRecord rec5;
@@ -442,9 +491,9 @@ namespace
                       "R4 重试纹理读回必须与源图样逐字节一致");
                 tm->Destory(rec5.texture);
             }
-            pump_frames(2);
+            pump_retire(2);
             Check(device->GetTrackedObjectCount() == tracked0,
-                  "R4 全轮结束宽限泵后设备追踪对象数必须回到轮次基线");
+                  "R4 全轮结束凭据泵后设备追踪对象数必须回到轮次基线");
         }
 
         GLogInfo(u8"[rh6-upload] 真机轮次跑完：R1 完成/内容、R2 Queued 取消、R3 InFlight 撤销、R4 派发失败+重试");

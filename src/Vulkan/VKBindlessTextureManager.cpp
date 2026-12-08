@@ -512,7 +512,7 @@ void BindlessTextureManager::NotifyTextureDestroyed(uint64_t unique_id)
     tex_cache_.DeleteByKey(unique_id);
 }
 
-void BindlessTextureManager::UnregisterTexture(uint64_t unique_id,uint64_t current_frame)
+void BindlessTextureManager::UnregisterTexture(uint64_t unique_id,uint64_t ready_epoch)
 {
     const uint32_t *handle=tex_cache_.GetValuePointer(unique_id);
     if(!handle)
@@ -528,14 +528,12 @@ void BindlessTextureManager::UnregisterTexture(uint64_t unique_id,uint64_t curre
         return;
 
     handle_ownership_.SetOwner(tex_handle,0);
-    slot_allocator_.Retire(tex_handle,current_frame);
-    frame_serial_=current_frame;
+    slot_allocator_.Retire(tex_handle,ready_epoch);
 }
 
-void BindlessTextureManager::ReclaimRetiredSlots(uint64_t current_frame)
+void BindlessTextureManager::ReclaimRetiredSlots(uint64_t proven_completed_epoch)
 {
-    frame_serial_=current_frame;
-    slot_allocator_.Reclaim(current_frame);
+    slot_allocator_.Reclaim(proven_completed_epoch);
 }
 
 bool BindlessTextureManager::WriteSamplerDescriptor(uint32_t index, VkSampler samp)

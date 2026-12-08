@@ -22,6 +22,9 @@
  * 7. R4-pre-c 的 buffer 覆盖增量接线（调度器只读身份游标 → runner 并集去重 →
  *    交换链按注册表身份 AcquireResource → 两个提交点显式 AddConsumer），
  *    防止「活账本 consumers 恒 0」这个可观测性缺口被悄悄改回去。
+ * 8. 纹理本体与 bindless 槽的退休时钟（rh7-texture-bindless-clock-migration）：
+ *    阈值算法只有一份（TextureRetireClock.h），三个消费点禁止帧计数回流，
+ *    Destory 只算一次凭据并同域交给两边，生产泵绑定 render target 的队列。
  */
 
 #include <hgl/io/FileInputStream.h>
@@ -486,6 +489,125 @@ namespace
 
         return ok;
     }
+
+    /**
+     * rh7-texture-bindless-clock-migration：纹理本体与 bindless 槽的退休时钟。
+     *
+     * 负向钉是重点 —— 这三个文件历史上用 `texture_frame_serial_` / `HGL_FRAME_SLOT_TOTAL`
+     * 造阈值（F1 同型缺陷）。纯函数边界已由 TestBindlessSlotAllocator SB-4/SB-5 覆盖，
+     * 这里只钉「生产路径确实接的是提交凭据、且帧计数没有偷偷回来」。
+     */
+    bool TestTextureRetireClock()
+    {
+        LoadedSource clock{ "inc/hgl/vk/TextureRetireClock.h" };
+        LoadedSource tm{ "src/SceneGraph/module/TextureManager.cpp" };
+        LoadedSource tmh{ "inc/hgl/graph/module/TextureManager.h" };
+        LoadedSource btm{ "src/Vulkan/VKBindlessTextureManager.cpp" };
+        LoadedSource alloc{ "inc/hgl/vk/VKBindlessSlotAllocator.h" };
+        LoadedSource runner{ "src/ecs/support/render/WorldRenderRunner.cpp" };
+        if (!Load(clock) || !Load(tm) || !Load(tmh) || !Load(btm) || !Load(alloc) || !Load(runner))
+            return false;
+
+        bool ok = true;
+
+        // 1) 阈值算法只有一份，且携带 R3-G 契约与 fail-closed 哨兵。
+        if (!Check(ContainsToken(clock.text, "kTextureRetireEpochDelay")
+                && ContainsToken(clock.text, "TextureRetireEpochFromSubmit")
+                && ContainsToken(clock.text, "TextureRetireEpochProven"),
+                   "TextureRetireClock.h 必须提供唯一的阈值/判定纯函数三件套"))
+            ok = false;
+        if (!Check(ContainsToken(clock.text, "禁止使用帧计数")
+                && ContainsToken(clock.text, "GetSubmitCount")
+                && ContainsToken(clock.text, "GetProvenCompletedSerial"),
+                   "TextureRetireClock.h 必须点名提交计数口径并禁止帧计数"))
+            ok = false;
+        if (!Check(ContainsToken(clock.text, "0ull!=proven_completed_epoch"),
+                   "判定必须把「水位 0」当 fail-closed 哨兵，而不是第 0 次提交已完成"))
+            ok = false;
+
+        // 2) 帧计数不得回流到任何一处消费点。
+        if (!Check(!ContainsToken(tm.text, "HGL_FRAME_SLOT_TOTAL")
+                && !ContainsToken(tm.text, "texture_frame_serial_")
+                && !ContainsToken(tm.text, "retire_frame"),
+                   "TextureManager.cpp 不得再用帧计数造退休阈值"))
+            ok = false;
+        if (!Check(!ContainsToken(btm.text, "HGL_FRAME_SLOT_TOTAL")
+                && !ContainsToken(btm.text, "frame_serial_"),
+                   "VKBindlessTextureManager.cpp 不得再自增/消费帧计数"))
+            ok = false;
+        if (!Check(!ContainsToken(alloc.text, "HGL_FRAME_SLOT_TOTAL")
+                && !ContainsToken(alloc.text, "frame_serial_")
+                && !ContainsToken(alloc.text, "retire_frame"),
+                   "BindlessSlotAllocator 不得再自行加帧宽限"))
+            ok = false;
+
+        // 3) 时钟读数：两个函数都走 DeviceQueue，且未绑定时 fail-closed 0。
+        if (!Check(SegmentContains(tm.text,
+                     "uint64_t TextureManager::GetRetireSubmitSerial()const", "}",
+                     "GetSubmitCount")
+                && SegmentContains(tm.text,
+                     "uint64_t TextureManager::GetRetireSubmitSerial()const", "}",
+                     "0ull"),
+                   "GetRetireSubmitSerial 必须走 GetSubmitCount，未绑定返回 0"))
+            ok = false;
+        if (!Check(SegmentContains(tm.text,
+                     "uint64_t TextureManager::GetProvenCompletedEpoch()const", "}",
+                     "GetProvenCompletedSerial")
+                && SegmentContains(tm.text,
+                     "uint64_t TextureManager::GetProvenCompletedEpoch()const", "}",
+                     "0ull"),
+                   "GetProvenCompletedEpoch 必须走 GetProvenCompletedSerial，未绑定返回 0"))
+            ok = false;
+        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(DeviceQueue *queue)")
+                && ContainsToken(tmh.text, "uint64_t ready_epoch=UINT64_MAX;"),
+                   "TextureManager 必须公开时钟绑定口，待删记录默认永久 pin"))
+            ok = false;
+
+        // 4) 同一所有权切片共用同一个凭据：Destory 只算一次阈值，两边都拿它。
+        if (!Check(SegmentContains(tm.text,
+                     "void TextureManager::Destory(Texture *tex)",
+                     "PendingTextureDelete pending;",
+                     "TextureRetireEpochFromSubmit(GetRetireSubmitSerial())")
+                && SegmentContains(tm.text,
+                     "void TextureManager::Destory(Texture *tex)",
+                     "PendingTextureDelete pending;",
+                     "bindless->UnregisterTexture(tex->GetUniqueID(),ready_epoch)"),
+                   "Destory 必须只算一次阈值，并把它同时交给 bindless 与待删表"))
+            ok = false;
+        if (!Check(SegmentContains(tm.text,
+                     "void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)",
+                     "if (!upload_queue)",
+                     "ReclaimRetiredSlots(proven_epoch)")
+                && SegmentContains(tm.text,
+                     "void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)",
+                     "if (!upload_queue)",
+                     "TextureRetireEpochProven(pending.ready_epoch,proven_epoch)"),
+                   "退休泵必须用同一个已证明完成水位回收槽位与纹理本体"))
+            ok = false;
+
+        // 5) 槽位层原样记录调用方凭据，回收只认判定纯函数。
+        if (!Check(SegmentContains(btm.text,
+                     "void BindlessTextureManager::UnregisterTexture(uint64_t unique_id,uint64_t ready_epoch)",
+                     "void BindlessTextureManager::ReclaimRetiredSlots",
+                     "slot_allocator_.Retire(tex_handle,ready_epoch)"),
+                   "UnregisterTexture 必须把凭据透传给槽位退休，不得自造阈值"))
+            ok = false;
+        if (!Check(ContainsToken(alloc.text, "item.ready_epoch=ready_epoch;")
+                && ContainsToken(alloc.text,
+                     "TextureRetireEpochProven(item.ready_epoch,proven_completed_epoch)"),
+                   "Retire 原样记录凭据、Reclaim 只认唯一判定纯函数"))
+            ok = false;
+
+        // 6) 生产接线：与 geometry 取同一个 DeviceQueue，且不依赖注册表存在。
+        if (!Check(SegmentContains(runner.text,
+                     "void WorldRenderRunner::PumpRetirementAfterSubmit()",
+                     "bool WorldRenderRunner::SubmitFrameToRenderTarget",
+                     "texture_manager->SetRetireClockQueue(queue);"),
+                   "退休泵必须把 render target 的队列绑定为纹理退休时钟"))
+            ok = false;
+
+        return ok;
+    }
 }//namespace
 
 int main()
@@ -496,6 +618,7 @@ int main()
     Check(TestRetireCallSites(), "退休/回收调用点口径契约");
     Check(TestCoverageIncrementWiring(), "R4-pre-c buffer 覆盖增量接线契约");
     Check(TestSwapchainUseSetConvergence(), "R7 交换链用途集合收敛契约");
+    Check(TestTextureRetireClock(), "纹理/bindless 退休凭据时钟契约");
 
     if (g_failed > 0)
     {
