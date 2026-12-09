@@ -96,8 +96,8 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 | 共享持有权（多使用者份额归还） | **B02 已提供** `ResourceHolderRegistry` / `ResourceHolderShare`：独立份额、最后一份判定、容量显式拒绝、身份作废与 fail-closed；尚未接入具体资源管理器 | B02 完成，接线见 B08 |
 | 可靠待退休请求（受理后持久重试） | **B03 已提供** `ResourceRetireBook`：受理即 Closing、依赖阻塞保留、自动重试、幂等与显式容量失败；`CredentialRetireBook` 仍是部分资源的凭据派发簿 | B03 完成，接线见 B08 |
 | 既有依赖者在退休后取得授权借用 | B03 保留身份与载荷，既有借用/租约可完成工作；新准入由管理器查询 `IsClosing` 拒绝 | B03 完成，接线见 B08 |
-| 命令单元用途与逐 token 证明 | `FrameSubmission`/`ResourceUseSet` 已完整实现并有大量 CPU 门禁 | B04 复用并验证生产接线 |
-| 无后续帧关闭泵 | 设备/上下文关闭贡献者存在，但无帧驱动依赖外部调用；部分泵只在帧边界 | B04 |
+| 命令单元用途与逐 token 证明 | `FrameSubmission`/`ResourceUseSet` 已完整实现并有大量 CPU 门禁；**B04 新增** `ResourceUseEvidence` 汇合跨队列证据（全部完成才放行，Unknown/Pending 保留） | B04 完成，接线见 B08 |
+| 无后续帧关闭泵 | 设备/上下文关闭贡献者与资产/缓冲泵已存在，关闭期有有界循环；B04 以 `ResourceUseEvidence` 证明“只重复泵动即可随证据推进收敛”，不新增帧驱动 | B04 完成，关闭对账见 B09 |
 | staging 终态归因 | 有 IO 与上传路径，缺分别归因的门禁 | B05 |
 | CPU/GPU 驻留与内容版本 | 仅有 `MetaObject` 同步卸载与文档目标，无正交契约 | B06 |
 | 统一诊断快照 | 账本与来源账本存在，字段不含生命周期/驻留/阻塞覆盖度 | B07 |
@@ -122,6 +122,17 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - 执行器返回 `Retired / Waiting / RejectedStale`，不允许用 bool 压平；执行器在执行当帧取得真实凭据，本类不保存 token。
 - 身份代际保证旧请求不命中同槽新资源；`Clear` 只清账并如实报告未执行数量，不计成功。
 - 门禁为 `TestResourceRetireBook`；生产接线与关闭报告归入 B08/B09。
+
+### 6.3 B04 跨队列证据组件
+
+`inc\hgl\vk\ResourceUseEvidence.h` 新增 `ResourceUseEvidence`：
+
+- `Add` 只接受有效 token，按 (queue_instance, device_generation, submit_serial) 去重；容量/无效 token 拒绝且不改变已有证据。
+- `Query(oracle)` 的优先级为 Empty → Unknown（跨代际或 oracle 判 Unknown）→ Pending → Complete；仅 `Complete` 允许回收。
+- 不使用某队列水位代表另一条队列；不组装 token、不等待 GPU、不读回。
+- `PruneProven` 只在全部完成时生效；`Visit` 供诊断。
+- 与 `ResourceRetireBook` 组合即为无帧收敛路径：每轮泵动查询证据，Pending/Unknown 保留记录，Complete 后恰好退休一次。
+- 门禁为 `TestResourceUseEvidence`；现有 `FrameSubmission`/`ResourceUseSet` 仍是命令单元级的权威，本组件只做资源级汇合，不复制其状态。
 
 ## 7. 禁止的兼容写法
 
