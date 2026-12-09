@@ -13,6 +13,7 @@ namespace hgl
         class BufferManager;
         class VulkanDevice;
         class RenderPass;
+        class RenderPassManager;
         struct CameraInfo;
     }
 }
@@ -32,11 +33,11 @@ namespace hgl::ecs
      * （按实体和 Shading Group，校验当前 pass）。这些解析结果在**拓扑不变**的帧里逐位相同。
      *
      * 重放契约（命中时）：
-     *   · 只按缓存里的**键**重建 `MaterialBatch` 对象（`BeginFrame` 每帧清空批表，
-     *     批对象必须重建；但键与「项→批」归属不必重算）；
+     *   · 校验每个可见项的当前管线租约与计划身份，再按缓存键重建批次；
      *   · 项指针按缓存里记录的「项 → 批下标」逐个 `AddItem`；
      *   · 命中条件 = 总拓扑代数不变 + 材质内容事实代数不变 + **同一 render pass** +
      *     **项序列指纹**（实体 index/generation/可见性，按序 FNV1a）一致 + 可见项数一致。
+     *   · 包含未入批项的计划不重放，以便重新尝试解析此前不可用的资源。
      *   · 任一不满足 ⇒ 走原逐项路径并在末尾**整体重存**计划（拒绝半成品计划）。
      */
     class MaterialBatchPlanCache
@@ -109,7 +110,8 @@ namespace hgl::ecs
          */
         bool TryReplay(RenderFrameCache &cache,
                        Slot &slot,
-                       const graph::RenderPass &render_pass,
+                       graph::RenderPass &render_pass,
+                       graph::RenderPassManager *render_pass_manager,
                        const PrimitiveTopologyLedger &ledger,
                        TransformAssignmentBuffer *shared_transform_buffer,
                        graph::BufferManager *buffer_manager,

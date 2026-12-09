@@ -86,6 +86,8 @@ namespace hgl::ecs
             {
                 MaterialDepthPrepassRole role = MaterialDepthPrepassRole::None;
                 graph::Pipeline *pipeline = nullptr;
+                graph::RenderPass *pass = nullptr;
+                RenderPassHandle pass_handle;
                 graph::ShaderProgram *program = nullptr;
                 graph::mtl::MaterialPipelineConfig config;
             };

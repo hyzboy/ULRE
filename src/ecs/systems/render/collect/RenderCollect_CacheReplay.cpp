@@ -161,9 +161,11 @@ namespace hgl::ecs
 
                 auto *render_target = world->Environment().GetRenderTarget();
                 auto *current_render_pass = render_target ? render_target->GetRenderPass() : nullptr;
-                auto *cached_pipeline = current_render_pass
-                    ? world->RenderData().GetMaterialRuntimePipelineTable().Get(entity_id, current_render_pass, group_idx)
-                    : nullptr;
+                auto *graphics = world->Environment().GetGraphicsContext();
+                auto cached_pipeline = current_render_pass && graphics
+                    ? world->RenderData().GetMaterialRuntimePipelineTable().Borrow(
+                          entity_id, current_render_pass, graphics->GetRenderPassManager(), group_idx)
+                    : MaterialRuntimePipelineTable::PipelineBorrow();
 
                 // 若该实体在当前 pass 下未解析过管线，则快路径不成立，主动回退完整路径重新解析
                 if (!cached_pipeline)

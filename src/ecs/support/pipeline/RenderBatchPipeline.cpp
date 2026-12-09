@@ -674,12 +674,14 @@ namespace hgl::ecs
         // 当前渲染目标唯一权威：world->Environment().GetRenderTarget()（RenderContext 副本已删除）
         auto* rt = world ? world->Environment().GetRenderTarget() : nullptr;
         auto* current_render_pass = rt ? rt->GetRenderPass() : nullptr;
+        auto* graphics = world->Environment().GetGraphicsContext();
 
-        // ── P4：稳态重放（拓扑/材质/项序列都未变 ⇒ 一个字都不解析管线）─────────
+        // ── P4：稳态重放（先校验每项租约及身份，再复用批次归属）─────────
         MaterialBatchPlanCache::Slot *plan_slot = batch_plan_cache.Acquire(current_render_pass);
 
         if (plan_slot && current_render_pass
          && batch_plan_cache.TryReplay(cache, *plan_slot, *current_render_pass,
+                                       graphics ? graphics->GetRenderPassManager() : nullptr,
                                        world->Runner().GetMainFrameTopology().Ledger(),
                                        shared_transform_buffer, buffer_manager, device))
         {
@@ -764,7 +766,9 @@ namespace hgl::ecs
                                             : graph::mtl::MaterialPipelineConfig{},
                                          depth_prepass_pipeline,
                                          depth_prepass_program,
-                                         depth_prepass_role);
+                                         depth_prepass_role,
+                                         depth_prepass_pipeline && prim_item ? prim_item->GetBorrowedDepthPipelineHandle() : PipelineHandle(),
+                                         depth_prepass_pipeline && prim_item ? prim_item->GetDepthPrepassPassHandle(current_render_pass) : RenderPassHandle());
             auto* batch_ptr = cache.materialBatches.GetValuePointer(key);
 
             // 计划批下标（线性查找：批数极少，实测 1~2；仅慢路径执行）

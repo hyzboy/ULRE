@@ -2,6 +2,7 @@
 #include <hgl/ecs/core/render/RenderFrameCache.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>
 #include <hgl/ecs/core/render/RenderItem.h>
+#include <hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/util/hash/FNV1a.h>
@@ -85,7 +86,8 @@ namespace hgl::ecs
 
     bool MaterialBatchPlanCache::TryReplay(RenderFrameCache &cache,
                                            Slot &slot,
-                                           const graph::RenderPass &render_pass,
+                                           graph::RenderPass &render_pass,
+                                           graph::RenderPassManager *render_pass_manager,
                                            const PrimitiveTopologyLedger &ledger,
                                            TransformAssignmentBuffer *shared_transform_buffer,
                                            graph::BufferManager *buffer_manager,
@@ -110,7 +112,7 @@ namespace hgl::ecs
         // 不核对就重放 ⇒ 拿新管线的指针配旧计划的渲染状态。
         for (const CachedBatchPlan &plan : slot.batches)
         {
-            if (!plan.key.IsCurrent(render_pass))
+            if (!plan.key.IsCurrent(render_pass, render_pass_manager))
             {
                 Reset();
                 ++misses;
@@ -139,6 +141,68 @@ namespace hgl::ecs
             }
         }
 
+        uint32_t checked = 0;
+        for (const auto &itemPtr : cache.renderItems)
+        {
+            RenderItem *item = itemPtr.get();
+            if (!item || !item->isVisible)
+                continue;
+            if (checked >= static_cast<uint32_t>(slot.item_batch.GetCount()))
+            {
+                Reset();
+                ++misses;
+                return false;
+            }
+            const uint32_t bi = slot.item_batch[checked++];
+            if (bi == kNoPlanBatch)
+            {
+                ++misses;
+                return false;
+            }
+            auto *primitive = dynamic_cast<PrimitiveRenderItem *>(item);
+            const auto &key = slot.batches[bi].key;
+            if (!primitive)
+            {
+                Reset();
+                ++misses;
+                return false;
+            }
+            auto *pipeline = item->GetPipeline(&render_pass);
+            auto *depth_pipeline = primitive->GetDepthPrepassPipeline(&render_pass);
+            auto *depth_program = primitive->GetDepthPrepassProgram(&render_pass);
+            auto depth_role = primitive->GetDepthPrepassRole(&render_pass);
+            if (depth_role != MaterialDepthPrepassRole::None && (!depth_pipeline || !depth_program))
+            {
+                depth_role = MaterialDepthPrepassRole::None;
+                depth_pipeline = nullptr;
+                depth_program = nullptr;
+            }
+            const PipelineHandle depth_handle = depth_pipeline
+                ? primitive->GetBorrowedDepthPipelineHandle() : PipelineHandle();
+            const RenderPassHandle depth_pass_handle = depth_pipeline
+                ? primitive->GetDepthPrepassPassHandle(&render_pass) : RenderPassHandle();
+            if (item->GetShaderProgram() != key.shader_program
+                || pipeline != key.pipeline
+                || primitive->GetBorrowedPipelineHandle() != key.pipeline_handle
+                || !(item->GetPipelineConfig(&render_pass) == key.pipeline_config)
+                || depth_pipeline != key.depth_prepass_pipeline
+                || depth_handle != key.depth_prepass_pipeline_handle
+                || depth_pass_handle != key.depth_prepass_pass_handle
+                || depth_program != key.depth_prepass_program
+                || depth_role != key.depth_prepass_role)
+            {
+                Reset();
+                ++misses;
+                return false;
+            }
+            if (checked != static_cast<uint32_t>(slot.item_batch.GetCount()))
+            {
+                Reset();
+                ++misses;
+                return false;
+            }
+        }
+
         // ── 重放 ────────────────────────────────────────────────────────────────
         ValueArray<MaterialBatch *> created;
         created.Resize(slot.batches.GetCount());
@@ -153,14 +217,6 @@ namespace hgl::ecs
                 continue;
 
             const uint32_t bi = slot.item_batch[vi];
-
-            if (bi == kNoPlanBatch)
-            {
-                // 建计划那一帧就没进任何批（管线/配方行未解析）⇒ 本帧同样跳过，
-                // 与慢路径逐位一致。
-                ++vi;
-                continue;
-            }
 
             MaterialBatch *batch = created[bi];
 

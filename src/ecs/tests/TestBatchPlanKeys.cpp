@@ -2,8 +2,7 @@
 //
 // 背景（inventory「批次键」行 + 「Graphics/Compute Pipeline」行）：
 // `MaterialBatchPlanCache` 按 pass 缓存「程序 → 管线 → 动态状态」的解析结果，
-// 稳态帧按计划重放，**一个字都不重新解析**。它的键 `ShaderProgramPipelineKey`
-// 当时只有裸指针：
+// 稳态帧复用批归属并检查当前管线租约。改造前 `ShaderProgramPipelineKey` 只有裸指针：
 //
 //   · 管线可经 `RenderPass::ReleasePipeline` 单独释放（rh4-graphics-pipeline 新增），
 //     释放后同地址完全可能落一根**新**管线；
@@ -268,10 +267,10 @@ namespace
               "BK-4 计划槽的 pass 必须是强类型，不得退化为 void*");
         Check(!Contains(plan_header, "const void *render_pass"),
               "BK-4 计划槽不得保留 void* 形式的 pass");
-        Check(Contains(plan_header, "const graph::RenderPass &render_pass"),
+        Check(Contains(plan_header, "graph::RenderPass &render_pass"),
               "BK-4 重放签名必须接收本帧通道");
 
-        const int identity_check = IndexOf(plan_impl, "plan.key.IsCurrent(render_pass)");
+        const int identity_check = IndexOf(plan_impl, "plan.key.IsCurrent(render_pass, render_pass_manager)");
         const int batch_create   = IndexOf(plan_impl, "new MaterialBatch(key, device, buffer_manager)");
 
         Check(identity_check >= 0, "BK-4 重放路径必须逐键核对管线身份");
@@ -295,13 +294,13 @@ namespace
 
         Check(Contains(pass_header, "bool IsPipelineCurrent(const PipelineHandle handle, const Pipeline *expected)"),
               "BK-4 通道必须提供单点身份判据");
-        Check(Contains(pass_header, "return ResolvePipeline(handle)==expected;"),
-              "BK-4 身份判据必须是「解析结果与缓存值相同」");
+        Check(Contains(pass_header, "return borrow && borrow.Get()==expected;"),
+              "BK-4 身份判据必须通过租约核对缓存值");
 
         Check(Contains(key_header, "pass.IsPipelineCurrent(pipeline_handle, pipeline)"),
               "BK-4 键的主管线必须走同一判据");
-        Check(Contains(key_header, "pass.IsPipelineCurrent(depth_prepass_pipeline_handle, depth_prepass_pipeline)"),
-              "BK-4 键的深度预通道管线必须走同一判据");
+        Check(Contains(key_header, "depth_pass->IsPipelineCurrent(depth_prepass_pipeline_handle,"),
+              "BK-4 键的深度预通道管线必须向所属通道核对");
         Check(Contains(key_header, "key.pipeline_handle.LowWord()"),
               "BK-4 键哈希必须折叠管线身份");
         Check(Contains(key_header, "pipeline_handle == other.pipeline_handle"),

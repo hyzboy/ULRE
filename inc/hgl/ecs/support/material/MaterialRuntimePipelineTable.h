@@ -5,6 +5,7 @@
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/vk/VKRenderPass.h>
+#include<hgl/graph/module/RenderPassManager.h>
 #include<hgl/shader/contract/GpuCullContract.h>
 #include<hgl/type/UnorderedMap.h>
 
@@ -71,16 +72,41 @@ namespace hgl::ecs
     {
     public:
 
+        using PipelineStore = ResourceControlStore<PipelineTag, graph::Pipeline>;
+
+        struct PipelineBorrow
+        {
+            graph::RenderPassBorrow pass;
+            graph::RenderPass::PipelineBorrow pipeline;
+
+            PipelineBorrow() = default;
+            PipelineBorrow(const PipelineBorrow &) = delete;
+            PipelineBorrow &operator=(const PipelineBorrow &) = delete;
+            PipelineBorrow(PipelineBorrow &&other) noexcept
+                : pass(static_cast<graph::RenderPassBorrow &&>(other.pass)),
+                  pipeline(static_cast<graph::RenderPass::PipelineBorrow &&>(other.pipeline)) {}
+            PipelineBorrow &operator=(PipelineBorrow &&other) noexcept
+            {
+                if (this != &other)
+                {
+                    pipeline.Reset();
+                    pass.Reset();
+                    pass = static_cast<graph::RenderPassBorrow &&>(other.pass);
+                    pipeline = static_cast<graph::RenderPass::PipelineBorrow &&>(other.pipeline);
+                }
+                return *this;
+            }
+            explicit operator bool() const { return bool(pass) && bool(pipeline); }
+            graph::Pipeline *Get() const { return pipeline.Get(); }
+            PipelineHandle GetHandle() const { return pipeline.GetHandle(); }
+        };
+
         struct Entry
         {
-            graph::RenderPass *pass     = nullptr;
-            graph::Pipeline   *pipeline = nullptr;
             graph::ShaderProgram *program = nullptr;
-
-            /// 管线代际身份（P2-5）。本表是**跨帧缓存**，`pipeline` 是缓存值；
-            /// 句柄让「缓存是否仍指向同一根管线」可判定 —— 管线被释放/重建后
-            /// `Get()` 返回 nullptr，调用方重新解析，不会静默用错管线。
+            RenderPassHandle pass_handle;
             PipelineHandle pipeline_handle;
+            SharedPtr<PipelineStore> pipeline_store;
 
             /// EDS 1/2/3：管线对象**不保存**渲染状态（见 `inc/hgl/vk/pipeline/VKPipeline.h`），
             /// 解析时得到的 `MaterialPipelineConfig` 必须与管线一起存下来 —— 它就是
@@ -88,8 +114,9 @@ namespace hgl::ecs
             /// `RenderCmdBuffer::ApplyPipelineState`。
             graph::mtl::MaterialPipelineConfig config;
 
-            graph::Pipeline *depth_prepass_pipeline = nullptr;
             PipelineHandle depth_prepass_pipeline_handle;
+            RenderPassHandle depth_prepass_pass_handle;
+            SharedPtr<PipelineStore> depth_prepass_pipeline_store;
             graph::ShaderProgram *depth_prepass_program = nullptr;
             graph::mtl::MaterialPipelineConfig depth_prepass_config;
             MaterialDepthPrepassRole depth_prepass_role =
@@ -97,31 +124,48 @@ namespace hgl::ecs
         };
 
         /// 登记本实例的指定组在 `pass` 下解析出的管线与配套渲染状态
-        void Set(EntityID id, graph::RenderPass *pass, graph::Pipeline *pipeline,
+        void Set(EntityID id, graph::RenderPass *pass, graph::RenderPassManager *manager,
+                 graph::Pipeline *pipeline,
                  const graph::mtl::MaterialPipelineConfig &config, uint32_t shading_group = 0,
                  graph::ShaderProgram *program = nullptr)
         {
             Entry &entry = entries[id][pass][shading_group];
-            entry.pass = pass;
-            entry.pipeline = pipeline;
-            entry.pipeline_handle = pass ? pass->HandleOfPipeline(pipeline) : PipelineHandle();
+            entry.pass_handle = manager ? manager->HandleOf(pass) : RenderPassHandle();
+            auto pass_borrow = manager ? manager->BorrowRenderPass(entry.pass_handle)
+                                       : graph::RenderPassBorrow();
+            entry.pipeline_handle = pass_borrow && pass_borrow.Get() == pass
+                ? pass_borrow->HandleOfPipeline(pipeline) : PipelineHandle();
+            entry.pipeline_store = entry.pipeline_handle.IsValid()
+                ? pass_borrow->pipeline_slots.ShareControlStore() : SharedPtr<PipelineStore>();
+            if (pipeline && (!entry.pipeline_handle.IsValid() || !entry.pass_handle.IsValid()))
+                GLogWarning(u8"[MaterialRuntimePipelineTable] Unregistered forward pipeline or pass");
             entry.program = program;
             entry.config = config;
         }
 
         void SetDepthPrepass(EntityID id, graph::RenderPass *pass,
-                             MaterialDepthPrepassRole role,
+                             graph::RenderPassManager *manager,
+                             MaterialDepthPrepassRole role, graph::RenderPass *depth_pass,
+                             RenderPassHandle depth_pass_handle,
                              graph::Pipeline *depth_prepass_pipeline,
                              graph::ShaderProgram *depth_prepass_program,
                              const graph::mtl::MaterialPipelineConfig &config,
                              uint32_t shading_group = 0)
         {
             Entry &entry = entries[id][pass][shading_group];
-            entry.pass = pass;
             entry.depth_prepass_role = role;
-            entry.depth_prepass_pipeline = depth_prepass_pipeline;
+            auto depth_pass_borrow = manager ? manager->BorrowRenderPass(depth_pass_handle)
+                                             : graph::RenderPassBorrow();
             entry.depth_prepass_pipeline_handle =
-                pass ? pass->HandleOfPipeline(depth_prepass_pipeline) : PipelineHandle();
+                depth_pass_borrow && depth_pass_borrow.Get() == depth_pass
+                    ? depth_pass_borrow->HandleOfPipeline(depth_prepass_pipeline) : PipelineHandle();
+            entry.depth_prepass_pass_handle = entry.depth_prepass_pipeline_handle.IsValid()
+                ? depth_pass_handle : RenderPassHandle();
+            entry.depth_prepass_pipeline_store = entry.depth_prepass_pipeline_handle.IsValid()
+                ? depth_pass_borrow->pipeline_slots.ShareControlStore() : SharedPtr<PipelineStore>();
+            if (depth_prepass_pipeline && (!entry.depth_prepass_pipeline_handle.IsValid()
+                                           || !depth_pass_handle.IsValid()))
+                GLogWarning(u8"[MaterialRuntimePipelineTable] Unregistered depth pipeline or pass");
             entry.depth_prepass_program = depth_prepass_program;
             entry.depth_prepass_config = config;
         }
@@ -134,10 +178,21 @@ namespace hgl::ecs
         }
 
         /// 取本实例在 `pass` 下的管线；未登记 / pass 不匹配 / 句柄已失效 ⇒ nullptr
-        graph::Pipeline *Get(EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
+        PipelineBorrow Borrow(EntityID id, graph::RenderPass *pass,
+                              graph::RenderPassManager *manager, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
-            return entry ? ValidatePipeline(*entry, entry->pipeline_handle, entry->pipeline) : nullptr;
+            PipelineBorrow result;
+            if (!entry || !manager)
+                return result;
+            result.pass = manager->BorrowRenderPass(entry->pass_handle);
+            if (!result.pass || result.pass.Get() != pass)
+                return PipelineBorrow();
+            result.pipeline = graph::RenderPass::PipelineBorrow::Borrow(entry->pipeline_store,
+                                                                        entry->pipeline_handle);
+            if (!result.pipeline)
+                return PipelineBorrow();
+            return result;
         }
 
         /// 取本实例在 `pass` 下的动态渲染状态；未登记 / pass 不匹配 ⇒ 默认配置
@@ -158,13 +213,32 @@ namespace hgl::ecs
                          : MaterialDepthPrepassRole::None;
         }
 
-        graph::Pipeline *GetDepthPrepassPipeline(
+        PipelineBorrow BorrowDepthPrepassPipeline(
+            EntityID id, graph::RenderPass *pass, graph::RenderPassManager *manager,
+            uint32_t shading_group = 0) const
+        {
+            const Entry *entry = FindEntry(id, pass, shading_group);
+            PipelineBorrow result;
+            if (!entry || !manager)
+                return result;
+            auto source_pass = manager->BorrowRenderPass(entry->pass_handle);
+            if (!source_pass || source_pass.Get() != pass)
+                return result;
+            result.pass = manager->BorrowRenderPass(entry->depth_prepass_pass_handle);
+            if (!result.pass)
+                return PipelineBorrow();
+            result.pipeline = graph::RenderPass::PipelineBorrow::Borrow(
+                entry->depth_prepass_pipeline_store, entry->depth_prepass_pipeline_handle);
+            if (!result.pipeline)
+                return PipelineBorrow();
+            return result;
+        }
+
+        RenderPassHandle GetDepthPrepassPassHandle(
             EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
-            return entry ? ValidatePipeline(*entry, entry->depth_prepass_pipeline_handle,
-                                            entry->depth_prepass_pipeline)
-                         : nullptr;
+            return entry ? entry->depth_prepass_pass_handle : RenderPassHandle();
         }
 
         graph::ShaderProgram *GetDepthPrepassProgram(
@@ -195,29 +269,12 @@ namespace hgl::ecs
 
         UnorderedMap<EntityID, UnorderedMap<graph::RenderPass *, UnorderedMap<uint32_t, Entry>>> entries;
 
-        /// 缓存值 → 对外结果。句柄有效时必须以通道的解析为准：
-        /// 解析为空（管线已释放/通道已析构）或解析到别的管线（行号被复用）⇒ 一律 nullptr，
-        /// 让调用方重新解析，而不是把旧指针交给绘制。
-        graph::Pipeline *ValidatePipeline(const Entry &entry,
-                                          const PipelineHandle handle,
-                                          graph::Pipeline *cached) const
-        {
-            if (!handle.IsValid())
-                return cached;   // 无句柄（未走通道登记的路径）：沿用改造前的直接读缓存
-
-            if (!entry.pass)
-                return nullptr;
-
-            graph::Pipeline *resolved = entry.pass->ResolvePipeline(handle);
-            return (resolved == cached) ? resolved : nullptr;
-        }
-
         const Entry *FindEntry(EntityID id, graph::RenderPass *pass, uint32_t shading_group) const
         {
             const auto *passes = entries.GetValuePointer(id);
             const auto *groups = passes ? passes->GetValuePointer(pass) : nullptr;
             const Entry *entry = groups ? groups->GetValuePointer(shading_group) : nullptr;
-            return entry && entry->pass == pass ? entry : nullptr;
+            return entry;
         }
     };
 }//namespace hgl::ecs

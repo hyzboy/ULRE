@@ -85,11 +85,11 @@ int main()
     const hgl::graph::mtl::MaterialPipelineConfig forward_config{};
     hgl::graph::mtl::MaterialPipelineConfig depth_config{};
     depth_config.depth_write = true;
-    pipeline_table.Set(table_test_id,nullptr,nullptr,forward_config);
+    pipeline_table.Set(table_test_id,nullptr,nullptr,nullptr,forward_config);
     pipeline_table.SetDepthPrepass(
-        table_test_id,nullptr,MaterialDepthPrepassRole::AlphaTestDepth,
+        table_test_id,nullptr,nullptr,MaterialDepthPrepassRole::AlphaTestDepth,nullptr,hgl::RenderPassHandle(),
         nullptr,nullptr,depth_config);
-    pipeline_table.Set(table_test_id,nullptr,nullptr,forward_config);
+    pipeline_table.Set(table_test_id,nullptr,nullptr,nullptr,forward_config);
     if(!Check(pipeline_table.GetDepthPrepassRole(table_test_id,nullptr)
                   ==MaterialDepthPrepassRole::AlphaTestDepth
                && pipeline_table.GetDepthPrepassConfig(table_test_id,nullptr)

@@ -699,7 +699,6 @@ namespace hgl::ecs
     {
         if (!world || !primitive_comp)
             return false;
-
         MaterialRuntimeTable *runtime_table = GetRuntimeTable(world);
 
         graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
@@ -1169,6 +1168,13 @@ namespace hgl::ecs
     {
         if (!world || !primitive_comp)
             return false;
+        auto *graphics_context = world->Environment().GetGraphicsContext();
+        auto *pass_manager = graphics_context ? graphics_context->GetRenderPassManager() : nullptr;
+        if (!pass_manager)
+        {
+            GLogWarning(u8"[RenderCollectSystem] Render pass manager unavailable");
+            return false;
+        }
 
         const MaterialRuntimeTable *runtime_table = GetRuntimeTable(world);
         const MaterialRuntimeRow *row = runtime_table ? runtime_table->Get(slot.row) : nullptr;
@@ -1266,10 +1272,11 @@ namespace hgl::ecs
             world->RenderData().GetMaterialRuntimePipelineTable();
         pipeline_table.Set(primitive_comp->GetEntityID(),
                            render_pass,
+                           pass_manager,
                            resolved_pipeline,
                            resolved_pipeline_config);
         pipeline_table.SetDepthPrepass(
-            primitive_comp->GetEntityID(),render_pass,depth_role,
+            primitive_comp->GetEntityID(),render_pass,pass_manager,depth_role,depth_prepass.pass,depth_prepass.pass_handle,
             depth_prepass.pipeline,depth_prepass.program,depth_prepass.config);
         return true;
     }

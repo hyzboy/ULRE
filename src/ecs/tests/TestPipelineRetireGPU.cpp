@@ -37,6 +37,12 @@
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/RenderPassManager.h>
 #include <hgl/graph/module/ShaderProgramManager.h>
+#include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
+#include <hgl/ecs/core/render/ShaderProgramPipelineKey.h>
+#include <hgl/ecs/core/render/PrimitiveRenderItem.h>
+#include <hgl/ecs/core/render/RenderFrameCache.h>
+#include <hgl/ecs/core/render/MaterialBatch.h>
+#include <hgl/ecs/support/pipeline/MaterialBatchPlanCache.h>
 #include <hgl/graph/geo/GeometryVertexFormat.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/mtl/MaterialResolver.h>
@@ -48,6 +54,7 @@
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
 #include <hgl/type/Smart.h>
+#include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
@@ -95,6 +102,122 @@ namespace
             GLogError(u8"[FAIL] %s", what);
         }
         return ok;
+    }
+
+    class ReplayItem : public hgl::ecs::PrimitiveRenderItem
+    {
+        hgl::ecs::MaterialRuntimePipelineTable &table;
+        RenderPassManager *manager;
+        ShaderProgram *program;
+    public:
+        ReplayItem(hgl::ecs::EntityID id, hgl::ecs::MaterialRuntimePipelineTable &t,
+                   RenderPassManager *m, ShaderProgram *p)
+            : PrimitiveRenderItem(id, hgl::ecs::TransformAccessor{}), table(t), manager(m), program(p) {}
+
+        ShaderProgram *GetShaderProgram() const override { return program; }
+        Pipeline *GetPipeline(RenderPass *pass) const override
+        {
+            pipeline_borrow = table.Borrow(entity_id, pass, manager);
+            return pipeline_borrow.Get();
+        }
+        mtl::MaterialPipelineConfig GetPipelineConfig(RenderPass *pass) const override
+        {
+            return table.GetConfig(entity_id, pass);
+        }
+        Pipeline *GetDepthPrepassPipeline(RenderPass *pass) const override
+        {
+            depth_pipeline_borrow = table.BorrowDepthPrepassPipeline(entity_id, pass, manager);
+            return depth_pipeline_borrow.Get();
+        }
+        RenderPassHandle GetDepthPrepassPassHandle(RenderPass *pass) const override
+        {
+            return table.GetDepthPrepassPassHandle(entity_id, pass);
+        }
+        ShaderProgram *GetDepthPrepassProgram(RenderPass *pass) const override
+        {
+            return table.GetDepthPrepassProgram(entity_id, pass);
+        }
+        hgl::ecs::MaterialDepthPrepassRole GetDepthPrepassRole(RenderPass *pass) const override
+        {
+            return table.GetDepthPrepassRole(entity_id, pass);
+        }
+    };
+
+    void CheckBatchReplay(hgl::ecs::MaterialRuntimePipelineTable &table,
+                          hgl::ecs::EntityID entity, RenderPassManager *manager,
+                          RenderPass *pass, ShaderProgram *program,
+                          const hgl::ecs::ShaderProgramPipelineKey &key)
+    {
+        using namespace hgl::ecs;
+        RenderFrameCache frame;
+        ManagedArray<ReplayItem> items;
+        ReplayItem *item = items.Create(entity, table, manager, program);
+        frame.renderItems.reserve(1);
+        frame.renderItems.emplace_back(items.DetachAt(0));
+        MaterialBatchPlanCache plans;
+        MaterialBatchPlanCache::Slot *slot = plans.Acquire(pass);
+        PrimitiveTopologyLedger ledger;
+        uint32_t visible = 0;
+        const uint64_t signature = plans.ComputeSignature(frame, visible);
+
+        ValueArray<MaterialBatchPlanCache::CachedBatchPlan> batches;
+        MaterialBatchPlanCache::CachedBatchPlan batch;
+        batch.key = key;
+        batch.item_count = 1;
+        batches.Add(batch);
+        ValueArray<uint32_t> assignments;
+        assignments.Add(0);
+        plans.Store(*slot, ledger.GetTopologyRevision(),
+                    ledger.GetDynamicFactRevision(DynamicFactChange::MaterialContent),
+                    signature, visible, static_cast<decltype(batches) &&>(batches),
+                    static_cast<decltype(assignments) &&>(assignments));
+        Check(plans.TryReplay(frame, *slot, *pass, manager, ledger, nullptr, nullptr, nullptr),
+              "有效主管线及独立深度管线必须可重放");
+        auto *replayed = frame.materialBatches.GetValuePointer(key);
+        Check(replayed && *replayed && (*replayed)->items.GetCount() == 1
+                  && (*replayed)->items[0] == item,
+              "重放必须将图元加入匹配的批次");
+        frame.materialBatches.Clear();
+
+        auto changed_config = key.pipeline_config;
+        changed_config.depth_write = !changed_config.depth_write;
+        table.Set(entity, pass, manager, key.pipeline, changed_config, 0, program);
+        Check(!plans.TryReplay(frame, *slot, *pass, manager, ledger, nullptr, nullptr, nullptr)
+                  && frame.materialBatches.GetCount() == 0,
+              "当前动态渲染状态变化时不得重放旧批键");
+        table.Set(entity, pass, manager, key.pipeline, key.pipeline_config, 0, program);
+        ValueArray<MaterialBatchPlanCache::CachedBatchPlan> restored_batches;
+        restored_batches.Add(batch);
+        ValueArray<uint32_t> restored_assignments;
+        restored_assignments.Add(0);
+        plans.Store(*slot, ledger.GetTopologyRevision(),
+                    ledger.GetDynamicFactRevision(DynamicFactChange::MaterialContent),
+                    signature, visible, static_cast<decltype(restored_batches) &&>(restored_batches),
+                    static_cast<decltype(restored_assignments) &&>(restored_assignments));
+
+        auto depth_pass = manager->BorrowRenderPass(key.depth_prepass_pass_handle);
+        table.SetDepthPrepass(entity, pass, manager, key.depth_prepass_role,
+                              pass, key.depth_prepass_pass_handle, key.depth_prepass_pipeline,
+                              key.depth_prepass_program, key.pipeline_config);
+        Check(!plans.TryReplay(frame, *slot, *pass, manager, ledger, nullptr, nullptr, nullptr)
+                  && frame.materialBatches.GetCount() == 0,
+              "当前图元的深度管线身份不匹配时不得重放或生成批次");
+        table.SetDepthPrepass(entity, pass, manager, key.depth_prepass_role,
+                              depth_pass.Get(), key.depth_prepass_pass_handle,
+                              key.depth_prepass_pipeline, key.depth_prepass_program,
+                              key.pipeline_config);
+
+        ValueArray<MaterialBatchPlanCache::CachedBatchPlan> skipped_batches;
+        skipped_batches.Add(batch);
+        ValueArray<uint32_t> skipped;
+        skipped.Add(MaterialBatchPlanCache::kNoPlanBatch);
+        plans.Store(*slot, ledger.GetTopologyRevision(),
+                    ledger.GetDynamicFactRevision(DynamicFactChange::MaterialContent),
+                    signature, visible, static_cast<decltype(skipped_batches) &&>(skipped_batches),
+                    static_cast<decltype(skipped) &&>(skipped));
+        Check(!plans.TryReplay(frame, *slot, *pass, manager, ledger, nullptr, nullptr, nullptr)
+                  && frame.materialBatches.GetCount() == 0,
+              "先前未入批的图元必须重新解析且不得生成半成品批次");
     }
 
     constexpr VkDeviceSize kFillBytes  = VkDeviceSize(128) * 1024 * 1024;
@@ -421,8 +544,72 @@ namespace
                   "跨通道 HandleOfPipeline 必须隔离（它通道管线无身份）");
             Check(!other->RetirePipeline(fx.ph, GpuSubmissionToken{}, "gpu-pipeline-foreign"),
                   "它通道不得受理本通道管线的退役");
-            rpm->ReleaseRenderPass(rpm->HandleOf(other));
+
+            hgl::ecs::MaterialRuntimePipelineTable table;
+            const hgl::ecs::EntityID entity(7u, 1u);
+            const mtl::MaterialPipelineConfig config{};
+            table.Set(entity, fx.pass, rpm, fx.pipeline, config);
+            table.SetDepthPrepass(entity, fx.pass, rpm, hgl::ecs::MaterialDepthPrepassRole::None,
+                                  nullptr, {}, nullptr, nullptr, config);
+            Check(!table.BorrowDepthPrepassPipeline(entity, fx.pass, rpm),
+                  "空深度管线不得借用主管线");
+            auto forward = table.Borrow(entity, fx.pass, rpm);
+            Check(forward && forward.Get() == fx.pipeline, "主管线必须可按身份借用");
+            Check(!fx.pass->IsPipelineCurrent(PipelineHandle{}, fx.pipeline),
+                  "非空管线无身份必须判为失效");
+
+            Pipeline *depth = other->CreatePipeline(fx.program, config);
+            const RenderPassHandle other_handle = rpm->HandleOf(other);
+            const PipelineHandle depth_handle = other->HandleOfPipeline(depth);
+            if (Check(depth && other_handle.IsValid() && depth_handle.IsValid(),
+                      "深度通道必须建立带身份的独立管线"))
+            {
+                table.SetDepthPrepass(entity, fx.pass, rpm, hgl::ecs::MaterialDepthPrepassRole::OpaqueDepthOnly,
+                                      other, other_handle, depth, fx.program, config);
+                auto depth_borrow = table.BorrowDepthPrepassPipeline(entity, fx.pass, rpm);
+                Check(depth_borrow && depth_borrow.Get() == depth,
+                      "深度管线必须从深度通道借用，而不是主通道");
+                table.SetDepthPrepass(entity, fx.pass, rpm, hgl::ecs::MaterialDepthPrepassRole::OpaqueDepthOnly,
+                                      fx.pass, other_handle, depth, fx.program, config);
+                Check(!table.BorrowDepthPrepassPipeline(entity, fx.pass, rpm),
+                      "深度通道指针与身份不匹配时不得登记管线");
+                table.SetDepthPrepass(entity, fx.pass, rpm, hgl::ecs::MaterialDepthPrepassRole::OpaqueDepthOnly,
+                                      other, other_handle, depth, fx.program, config);
+                hgl::ecs::ShaderProgramPipelineKey key(
+                    fx.pass, fx.program, fx.pipeline, config, depth, fx.program,
+                    hgl::ecs::MaterialDepthPrepassRole::OpaqueDepthOnly, depth_handle, other_handle);
+                Check(key.IsCurrent(*fx.pass, rpm), "批键必须按深度管线所属通道验证");
+                CheckBatchReplay(table, entity, rpm, fx.pass, fx.program, key);
+                Check(other->ReleasePipeline(depth_handle), "有借用的深度管线释放必须被受理");
+                Check(!table.BorrowDepthPrepassPipeline(entity, fx.pass, rpm),
+                      "退休后的深度身份不得再次借用");
+                Check(depth_borrow.Get() == depth, "活动租约期间深度管线必须保活");
+                Check(!key.IsCurrent(*fx.pass, rpm), "深度管线失效后批键必须失效");
+                depth_borrow = {};
+                other->DrainDeferredPipelines();
+            }
+            forward = {};
+            Pipeline *second_depth = other->CreatePipeline(fx.program, config);
+            const PipelineHandle second_handle = other->HandleOfPipeline(second_depth);
+            if (Check(second_depth && second_handle.IsValid(),
+                      "已释放管线后深度通道必须能够重新建立管线"))
+            {
+                table.SetDepthPrepass(entity, fx.pass, rpm, hgl::ecs::MaterialDepthPrepassRole::OpaqueDepthOnly,
+                                      other, other_handle, second_depth, fx.program, config);
+                auto depth_borrow = table.BorrowDepthPrepassPipeline(entity, fx.pass, rpm);
+                Check(bool(depth_borrow), "新深度管线必须可借用");
+                Check(rpm->ReleaseRenderPass(other_handle), "有活动租约的深度通道关闭必须受理");
+                Check(!table.BorrowDepthPrepassPipeline(entity, fx.pass, rpm),
+                      "深度通道身份关闭后不得再次借用");
+                Check(depth_borrow.Get() == second_depth,
+                      "已有租约必须同时保活深度通道和管线");
+                depth_borrow = {};
+            }
+            else
+                rpm->ReleaseRenderPass(other_handle);
             rpm->DrainDeferredDestroy();
+            Check(!table.BorrowDepthPrepassPipeline(entity, fx.pass, rpm),
+                  "深度通道销毁后缓存不得访问其载荷");
         }
 
         InflightWindow window;

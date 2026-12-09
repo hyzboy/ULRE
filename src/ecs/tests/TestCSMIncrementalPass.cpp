@@ -5990,7 +5990,7 @@ int main(int argc, char** argv)
               "运行期管线旁表缺失（每 pass 解析产物无处安放）" },
             { "MaterialRuntimePipelineTable.h",
               OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimePipelineTable.h"),
-              "entry && entry->pass == pass",
+              "passes ? passes->GetValuePointer(pass) : nullptr",
               "旁表丢了「pass 不匹配即未命中」语义（管线会跨 pass 串味）" },
             // ② 世界级持有 + 取用口
             { "WorldRenderData.h", OS_TEXT("inc/hgl/ecs/support/render/WorldRenderData.h"),
@@ -6016,7 +6016,7 @@ int main(int argc, char** argv)
               "管线解析结果未落旁表（读侧会永远未命中）" },
             // ⑤ 读：查旁表（按 pass）
             { "PrimitiveRenderItem.cpp", OS_TEXT("src/ecs/core/render/PrimitiveRenderItem.cpp"),
-              "context->RenderData().GetMaterialRuntimePipelineTable().Get(entity_id, render_pass)",
+              "context->RenderData().GetMaterialRuntimePipelineTable().Borrow(entity_id, render_pass, GetRenderPassManager())",
               "管线读取未走旁表" },
             // ⑥ 清理：失效路径 + 销毁路径都摘除
             { "WorldRenderData.cpp", OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"),

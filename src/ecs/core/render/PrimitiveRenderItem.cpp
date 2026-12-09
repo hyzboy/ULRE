@@ -6,9 +6,16 @@
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
+#include<hgl/graph/core/GraphicsContext.h>
 
 namespace hgl::ecs
 {
+    graph::RenderPassManager *PrimitiveRenderItem::GetRenderPassManager() const
+    {
+        auto *graphics = context ? context->Environment().GetGraphicsContext() : nullptr;
+        return graphics ? graphics->GetRenderPassManager() : nullptr;
+    }
+
     // PrimitiveRenderItem implementation
     PrimitiveRenderItem::PrimitiveRenderItem(
         EntityID ent_id,
@@ -69,9 +76,10 @@ namespace hgl::ecs
     {
         // A5b：运行期管线归每实例（collect 阶段按当前 pass 解析）；
         // B5-b 起落世界级旁表（键 = 本实体），读时比对 pass —— 语义与旧 slot 字段逐字一致。
-        return context
-            ? context->RenderData().GetMaterialRuntimePipelineTable().Get(entity_id, render_pass)
-            : nullptr;
+        pipeline_borrow = context
+            ? context->RenderData().GetMaterialRuntimePipelineTable().Borrow(entity_id, render_pass, GetRenderPassManager())
+            : MaterialRuntimePipelineTable::PipelineBorrow();
+        return pipeline_borrow.Get();
     }
 
     hgl::graph::mtl::MaterialPipelineConfig
@@ -97,10 +105,20 @@ namespace hgl::ecs
     hgl::graph::Pipeline *PrimitiveRenderItem::GetDepthPrepassPipeline(
         hgl::graph::RenderPass *render_pass) const
     {
+        depth_pipeline_borrow = context
+            ? context->RenderData().GetMaterialRuntimePipelineTable().BorrowDepthPrepassPipeline(
+                  entity_id,render_pass,GetRenderPassManager())
+            : MaterialRuntimePipelineTable::PipelineBorrow();
+        return depth_pipeline_borrow.Get();
+    }
+
+    RenderPassHandle PrimitiveRenderItem::GetDepthPrepassPassHandle(
+        graph::RenderPass *render_pass) const
+    {
         return context
-            ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassPipeline(
-                  entity_id,render_pass)
-            : nullptr;
+            ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassPassHandle(
+                  entity_id, render_pass)
+            : RenderPassHandle();
     }
 
     hgl::graph::ShaderProgram *PrimitiveRenderItem::GetDepthPrepassProgram(

@@ -81,10 +81,8 @@ public:
     /**
      * 管线代际槽表（P2-5）。
      *
-     * 管线对象归本通道所有、随通道销毁。ECS 侧却把 `Pipeline*` 缓存在跨帧表里
-     * （`MaterialRuntimePipelineTable`，键 = 实体 + 通道）。一旦管线被释放/重建，
-     * 缓存里的裸指针既无法自证有效，又会与同地址的新管线**静默混淆**。
-     * 句柄让「缓存是否仍然指向同一根管线」变成可判定的事实。
+     * 管线对象归本通道所有、随通道销毁。跨帧缓存使用句柄区分释放及同址重建，
+     * 生产消费者须在使用期间持有管线与所属通道的租约。
      */
     GenerationalSlotMap<PipelineTag, Pipeline> pipeline_slots;
 
@@ -94,7 +92,7 @@ public:
         return pipeline_slots.FindHandle(pipeline);
     }
 
-    /// 句柄 → 管线；失效（通道已析构 / 管线已释放）返回 nullptr。
+    /// 诊断用无租约解析；调用时通道必须存活，返回值不可跨越资源生命周期变化。
     Pipeline *ResolvePipeline(const PipelineHandle handle) const
     {
         return const_cast<GenerationalSlotMap<PipelineTag, Pipeline> &>(pipeline_slots).PeekForDiagnostics(handle);
@@ -107,15 +105,15 @@ public:
      * （ABA）。`ResolvePipeline` 只回答「句柄还在不在」，调用方还要再比一次指针，
      * 两处漏一处就等于没校验 ⇒ 收成一个入口，所有缓存侧只调它。
      *
-     * 无句柄表示该管线未走本通道的身份分配（旧路径/外部管线），沿用改造前的
-     * 直接读缓存语义 —— 有身份才校验，是既有 `MaterialRuntimePipelineTable` 的口径。
+     * 非空管线必须有有效身份；空管线只与无效身份匹配。
      */
     bool IsPipelineCurrent(const PipelineHandle handle, const Pipeline *expected) const
     {
         if(!handle.IsValid())
-            return true;
-
-        return ResolvePipeline(handle)==expected;
+            return expected==nullptr;
+        auto borrow = ResourceBorrow<PipelineTag, Pipeline>::Borrow(
+            const_cast<GenerationalSlotMap<PipelineTag, Pipeline> &>(pipeline_slots), handle);
+        return borrow && borrow.Get()==expected;
     }
 
     /// 管线借用：借用期内即使显式释放，包装对象也推迟到归还后才销毁。

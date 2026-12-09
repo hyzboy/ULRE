@@ -1,5 +1,6 @@
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include "RenderCollectInternal.h"
+#include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
@@ -42,6 +43,8 @@ namespace hgl::ecs
         const bool shadow_pass = world->Runner().PassScope().IsShadowPass();
         auto *render_target = world->Environment().GetRenderTarget();
         auto *render_pass = render_target ? render_target->GetRenderPass() : nullptr;
+        auto *graphics_context = world->Environment().GetGraphicsContext();
+        auto *pass_manager = graphics_context ? graphics_context->GetRenderPassManager() : nullptr;
         MaterialRuntimeTable *runtime_table = GetRuntimeTable(world);
         MaterialVariantTable *variant_table = world->RenderData().Variants();
         const uint32_t pass_index = shadow_pass ? 1u : 0u;
@@ -105,7 +108,7 @@ namespace hgl::ecs
                 world, variant_table, runtime_table, row_id, shadow_pass,
                 grp_desc.primitive_type, vertex_format,
                 use_meshlet_task_pipeline);
-            if (!program || !render_pass)
+            if (!program || !render_pass || !pass_manager)
             {
                 drop_group(g, "TemplateProgramUnavailable", "Template group program or render pass is unavailable");
                 continue;
@@ -158,9 +161,10 @@ namespace hgl::ecs
 
             auto &pipeline_table =
                 world->RenderData().GetMaterialRuntimePipelineTable();
-            pipeline_table.Set(entity_id,render_pass,pipeline,pipeline_config,g,program);
+            pipeline_table.Set(entity_id,render_pass,pass_manager,
+                               pipeline,pipeline_config,g,program);
             pipeline_table.SetDepthPrepass(
-                entity_id,render_pass,depth_role,
+                entity_id,render_pass,pass_manager,depth_role,depth_prepass.pass,depth_prepass.pass_handle,
                 depth_prepass.pipeline,depth_prepass.program,
                 depth_prepass.config,g);
             auto item = std::make_unique<ModelTemplateRenderItem>(

@@ -210,6 +210,13 @@ namespace hgl::ecs
                                 static_cast<uint32_t>(depth->GetFormat()));
                     return false;
                 }
+                result.pass = depth_pass;
+                result.pass_handle = render_pass_manager->HandleOf(depth_pass);
+                if(!result.pass_handle.IsValid())
+                {
+                    GLogWarning(u8"[RenderCollect] Depth-only RenderPass has no registered identity");
+                    return false;
+                }
 
                 result.config = MakeDepthPrepassPipelineConfig(source_config);
                 if(role==MaterialDepthPrepassRole::OpaqueDepthOnly)

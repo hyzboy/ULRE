@@ -35,6 +35,9 @@ namespace hgl::ecs
         EntityID entity_id;
         ECSContext* context = nullptr;
         TransformAccessor transform;          ///< 变换薄句柄（存储行 + 世界；零副本）
+        mutable MaterialRuntimePipelineTable::PipelineBorrow pipeline_borrow;
+        mutable MaterialRuntimePipelineTable::PipelineBorrow depth_pipeline_borrow;
+        graph::RenderPassManager *GetRenderPassManager() const;
 
         /// A4：材质运行期**共享行**号（材质绑定状态的唯一载体；原材质运行期组件已删除）。
         /// 行归所属世界的 `MaterialRuntimeTable` 所有，由该图元所属实体的 slot 持引用
@@ -76,6 +79,9 @@ namespace hgl::ecs
             hgl::graph::RenderPass *render_pass) const;
         virtual hgl::graph::Pipeline *GetDepthPrepassPipeline(
             hgl::graph::RenderPass *render_pass) const;
+        PipelineHandle GetBorrowedPipelineHandle() const { return pipeline_borrow.GetHandle(); }
+        PipelineHandle GetBorrowedDepthPipelineHandle() const { return depth_pipeline_borrow.GetHandle(); }
+        virtual RenderPassHandle GetDepthPrepassPassHandle(graph::RenderPass *render_pass) const;
         virtual hgl::graph::ShaderProgram *GetDepthPrepassProgram(
             hgl::graph::RenderPass *render_pass) const;
         virtual hgl::graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
