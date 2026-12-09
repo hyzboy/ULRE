@@ -1049,6 +1049,91 @@ namespace
         return true;
     }
 
+    /**
+     * 同步等待必须能推进它等待的前置条件。
+     *
+     * 场景：A 已提交但尚未回报证据；B 与 A 共用同一命令单元，于是派发 B 会先被
+     * 「上一条提交未回报」挡住。旧实现只在原地空转 5000 次然后退回队列 —— B
+     * 永远等不到，调用方拿到的是"同步失败"。正确行为是同步推进 A 的回报，再让
+     * B 真正提交并结算；同时 A/B 的预算与终态都只能结算一次。
+     */
+    bool RunSyncWaitAdvancesEvidence(Fixture &f, GpuUploadQueue &upload,
+                                     DeferredBuffers &deferred,
+                                     Completion &a, Completion &b)
+    {
+        const VkDeviceSize baseline = upload.GetCurrentStagingMemory();
+
+        uint32_t pattern[kIndexCount];
+        FillPattern(pattern, 71u);
+
+        RoundBuffers res(deferred);
+
+        DeviceBuffer *staging_a = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadSyncSrcA"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target_a = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadSyncDstA"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
+        DeviceBuffer *staging_b = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadSyncSrcB"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target_b = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadSyncDstB"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
+
+        if (!Check(staging_a && target_a && staging_b && target_b,
+                   "同步等待轮四块缓冲必须创建成功"))
+            return false;
+
+        const uint64_t id_a = upload.EnqueueBufferCopy(staging_a, 0, target_a, 0, kBytes,
+                                                       UploadPriority::Normal, OnComplete, &a, true);
+        if (!Check(id_a != 0, "同步等待轮 A 必须入队成功"))
+            return false;
+
+        res.Disown(staging_a);
+
+        // 一次 Update：A 已提交进入在飞表，但证据还没回报。
+        upload.Update();
+        Check(a.calls == 0, "A 在第一次 Update 后必须仍未被结算");
+        Check(upload.FindTask(id_a) != nullptr, "A 必须仍在在飞表");
+
+        const uint64_t id_b = upload.EnqueueBufferCopy(staging_b, 0, target_b, 0, kBytes,
+                                                       UploadPriority::Normal, OnComplete, &b, true);
+        if (!Check(id_b != 0, "同步等待轮 B 必须入队成功"))
+            return false;
+
+        res.Disown(staging_b);
+
+        upload.WaitTask(id_b);
+
+        Check(b.calls == 1, "WaitTask 必须让 B 真的完成，而不是超时退回队列");
+        Check(b.state == UploadTaskState::Completed, "B 的终态必须是 Completed");
+        Check(b.completion_reported, "B 的完成证据必须已回报");
+
+        // A 的证据被同步推进过，但终态由下一次 Update 结算。
+        upload.Update();
+
+        Check(a.calls == 1, "被推进的 A 必须恰好结算一次");
+        Check(a.state == UploadTaskState::Completed, "A 的终态必须是 Completed");
+
+        GpuUploadTask *task_a = upload.FindTask(id_a);
+        GpuUploadTask *task_b = upload.FindTask(id_b);
+        Check(task_a && task_a->state == UploadTaskState::Completed && task_a->settled,
+              "A 必须进入完成态且标记已结算");
+        Check(task_b && task_b->state == UploadTaskState::Completed && task_b->settled,
+              "B 必须进入完成态且标记已结算");
+
+        // 再次 Update 不得重复结算：预算与终态各只结算一次。
+        upload.Update();
+        Check(a.calls == 1 && b.calls == 1, "再次 Update 不得重复结算 A/B");
+
+        Check(upload.GetCurrentStagingMemory() == baseline,
+              "A/B 的 staging 预算必须各退一次并回到基线");
+
+        res.Release();
+        return true;
+    }
+
     /// 所有回调上下文都放在主作用域：队列析构时仍可能回调，
     /// 若落在已返回的栈帧上就是 UAF。
     struct UploadProbes
@@ -1061,6 +1146,8 @@ namespace
         Completion       unknown;
         Completion       unknown_after_quarantine;
         Completion       abandoned;
+        Completion       sync_a;
+        Completion       sync_b;
         SharedStagingCtx shared;
     };
 }//namespace
@@ -1105,6 +1192,8 @@ int main()
               "Immediate 同步路径必须闭环并交接证据");
         Check(RunIboRound(f, upload, deferred, probes.ibo),
               "真实几何 IBO 目标必须被生产上传真的写入");
+        Check(RunSyncWaitAdvancesEvidence(f, upload, deferred, probes.sync_a, probes.sync_b),
+              "同步等待必须推进前置证据并各结算一次");
         Check(RunSharedStagingRound(f, upload, deferred, probes.shared),
               "共享 staging 的多个子任务必须各自闭环且预算最后归零");
         Check(RunNotSubmittedRound(f, upload, deferred, probes.not_submitted,

@@ -767,8 +767,20 @@ namespace
         // ── 完成判据只认真实凭据，且三条同步路径都要回报 ──
         Check(strstr(upload_hdr.c_str(), "bool ReportBufferTaskCompletion(GpuUploadTask *task);") != nullptr,
               "BO-12 完成回报必须是队列的正式成员，并能报告是否真的回报成功");
-        Check(CountOccurrences(upload_src, "ReportBufferTaskCompletion(task);") == 3,
-              "BO-12 Update / WaitTask / Immediate 三条同步路径都必须回报完成");
+        Check(strstr(upload_hdr.c_str(), "bool SettleTask(GpuUploadTask *task);") != nullptr,
+              "BO-12 三条同步路径必须共用唯一终态结算入口");
+        Check(CountOccurrences(upload_src, "SettleTask(task)") == 3,
+              "BO-12 Update / WaitTask / Immediate 三条同步路径都必须走统一结算");
+        Check(CountOccurrences(upload_src, "ReportBufferTaskCompletion(task);") == 1,
+              "BO-12 完成回报必须只收口在统一结算入口（不得各路径各写一份）");
+        Check(SegmentContains(upload_src, "bool GpuUploadQueue::SettleTask(",
+                              "bool GpuUploadQueue::ReportBufferTaskCompletion(",
+                              "if (!ReportBufferTaskCompletion(task))"),
+              "BO-12 结算入口必须先拿到完成证据，未闭合不得退预算或发终态");
+        Check(SegmentContains(upload_src, "bool GpuUploadQueue::SettleTask(",
+                              "bool GpuUploadQueue::ReportBufferTaskCompletion(",
+                              "if (task->settled)"),
+              "BO-12 结算入口必须幂等：同一任务不得重复退预算或重复回调");
         Check(SegmentContains(upload_src, dispatch_end, "void GpuUploadQueue::Update()",
                               "IsSubmissionComplete(task->submission_token)"),
               "BO-12 完成判定必须按本次提交的凭据，而不是队列水位");

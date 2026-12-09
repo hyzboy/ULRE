@@ -97,6 +97,16 @@ namespace hgl::graph
          */
         bool ReportBufferTaskCompletion(GpuUploadTask *task);
 
+        /**
+         * 唯一终态结算入口：把「完成证据 + 预算退还 + 终态回调 + 完成表登记」
+         * 收成一次事务。三个驱动路径（Update / WaitTask / Immediate）都必须走它，
+         * 否则同一任务可能被退两次预算、发两次回调。
+         *
+         * 证据未闭合时**什么都不做**（任务、源/目标与预算全部保留），返回 false。
+         * 调用方负责把已结算的任务从在飞表摘除。
+         */
+        bool SettleTask(GpuUploadTask *task);
+
     public:
         GpuUploadQueue(VulkanDevice *device);
         ~GpuUploadQueue();

@@ -260,6 +260,7 @@ namespace hgl::graph
 
                 task->state = UploadTaskState::Cancelled;
                 task->unknown_notified = true;
+                task->settled = true;   // 预算与终态已在此结算，Update/WaitTask 不得重复
 
                 try
                 {
@@ -526,6 +527,16 @@ namespace hgl::graph
                     return;
                 }
 
+                // Deferred 的典型原因是「同一命令单元的上一条提交还没回报完成」。
+                // 空等只会把自己等成超时：这里同步推进在飞任务的证据回报，
+                // 让被等待的前置条件真的能成立。
+                for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
+                {
+                    GpuUploadTask *const other = task_scheduler.InFlightTasks()[i];
+                    if (other && other != task && other->uses_recorded)
+                        ReportBufferTaskCompletion(other);
+                }
+
                 hgl::SleepSecond(0.001);
             }
 
@@ -581,30 +592,14 @@ namespace hgl::graph
                 return;
             }
 
-            // 同步等待只证明「队列空了」，不证明「本批次完成了」。先把本次提交的
-            // 真实凭据回报给用途集合，再释放 staging —— 否则下一轮 Begin 的所有者
-            // 确认重置会因在飞用途未证明而被拒，上传通道就此卡死。
-            ReportBufferTaskCompletion(task);
-
-            if (task->staging_buffer)
-            {
-                task_scheduler.ReleaseStagingBytes(task->staging_bytes);
-                if (!task->is_ring_staging && task->owns_staging)
-                    delete task->staging_buffer;
-                task->staging_buffer = nullptr;
-            }
-
-            if (task->is_ring_staging)
-            {
-                if (task->backend == UploadBackendType::GpuTransferDma && transfer_ring_)
-                    transfer_ring_->Free(task->task_id);
-                else if (graphics_ring_)
-                    graphics_ring_->Free(task->task_id);
-            }
-
-            task->state = UploadTaskState::Completed;
-            if (task->on_complete)
-                task->on_complete(task, task->user_data);
+            // 同步等待只证明「队列空了」，不证明「本批次完成了」。证据未闭合时
+            // 一律留在在飞表，由后续 Update 或关闭期的 Quiesce 收敛 —— 过去忽略
+            // 回报结果会退预算、销毁 staging 并回调 Completed，属于提前回收。
+            if (SettleTask(task))
+                task_scheduler.RemoveFromInFlight(task);
+            else
+                LogWarning(u8"[GpuUploadQueue] WaitTask evidence not proven task=%llu; leaving it in flight",
+                           static_cast<unsigned long long>(task->task_id));
         }
     }
 
@@ -1219,7 +1214,8 @@ namespace hgl::graph
             if (!other || other == task || other->submit_cmd_buf != cmd_buf)
                 continue;
 
-            if (other->uses_recorded && !other->completion_reported && !other->submit_unknown)
+            if (other->uses_recorded && !other->completion_reported && !other->submit_unknown
+                && !other->settled)
             {
                 LogDebug(u8"[GpuUploadQueue] BufferToBuffer still holds unreported evidence; retry next update");
                 return DispatchOutcome::Deferred;
@@ -1433,25 +1429,60 @@ namespace hgl::graph
                 return DispatchOutcome::Submitted;
             }
 
-            // 同步等待只证明「队列空了」，不证明「本批次完成了」。先把本次提交的
-            // 真实凭据交给用途集合，再释放 staging —— 否则下一轮 Begin 的所有者
-            // 确认重置会因在飞用途未证明而被拒，上传通道就此卡死。
-            ReportBufferTaskCompletion(task);
-
-            task_scheduler.ReleaseStagingBytes(task->staging_bytes);
-            if (!task->is_ring_staging && task->owns_staging && task->staging_buffer)
-                delete task->staging_buffer;
-            task->staging_buffer = nullptr;
-
-            task->state = UploadTaskState::Completed;
-            if (task->on_complete)
-                task->on_complete(task, task->user_data);
-
-            task_scheduler.RemoveFromInFlight(task);
-            task_scheduler.PushCompleted(task);
+            // 同步等待只证明「队列空了」，不证明「本批次完成了」。必须等证据闭合
+            // 才结算；否则退预算、销毁 staging、回调 Completed 全部是提前回收。
+            if (SettleTask(task))
+                task_scheduler.RemoveFromInFlight(task);
+            else
+                LogWarning(u8"[GpuUploadQueue] BufferToBuffer immediate evidence not proven task=%llu; leaving it in flight",
+                           static_cast<unsigned long long>(task->task_id));
         }
 
         return DispatchOutcome::Submitted;
+    }
+
+    bool GpuUploadQueue::SettleTask(GpuUploadTask *task)
+    {
+        if (!task)
+            return false;
+
+        // 幂等：同一任务只允许一次预算退还与一次终态回调。
+        if (task->settled)
+            return true;
+
+        // 证据未闭合 ⇒ 什么都不改：staging、目标与预算继续保活，下轮重试。
+        // 这就是 WaitTask/Immediate 过去忽略返回值所造成的提前回收。
+        if (!ReportBufferTaskCompletion(task))
+            return false;
+
+        if (task->staging_buffer)
+        {
+            task_scheduler.ReleaseStagingBytes(task->staging_bytes);
+
+            if (!task->is_ring_staging && task->owns_staging)
+                delete task->staging_buffer;
+
+            task->staging_buffer = nullptr;
+        }
+
+        if (task->is_ring_staging)
+        {
+            if (task->backend == UploadBackendType::GpuTransferDma && transfer_ring_)
+                transfer_ring_->Free(task->task_id);
+            else if (graphics_ring_)
+                graphics_ring_->Free(task->task_id);
+        }
+
+        if (task->state == UploadTaskState::InFlight)
+            task->state = UploadTaskState::Completed;
+
+        task->settled = true;
+
+        if (task->on_complete)
+            task->on_complete(task, task->user_data);
+
+        task_scheduler.PushCompleted(task);
+        return true;
     }
 
     bool GpuUploadQueue::ReportBufferTaskCompletion(GpuUploadTask *task)
@@ -1533,40 +1564,8 @@ namespace hgl::graph
                     done = (task->backend == UploadBackendType::GpuTransferDma) ? transfer_done : graphics_done;
                 }
 
-                if (done)
+                if (done && SettleTask(task))
                 {
-                    if (task->staging_buffer)
-                    {
-                        task_scheduler.ReleaseStagingBytes(task->staging_bytes);
-                        if (!task->is_ring_staging && task->owns_staging)
-                            delete task->staging_buffer;
-                        task->staging_buffer = nullptr;
-                    }
-
-                    if (task->is_ring_staging)
-                    {
-                        if (task->backend == UploadBackendType::GpuTransferDma && transfer_ring_)
-                            transfer_ring_->Free(task->task_id);
-                        else if (graphics_ring_)
-                            graphics_ring_->Free(task->task_id);
-                    }
-
-                    if (task->state == UploadTaskState::InFlight)
-                    {
-                        task->state = UploadTaskState::Completed;
-                        if (task->on_complete)
-                            task->on_complete(task, task->user_data);
-                        task_scheduler.PushCompleted(task);
-                    }
-                    else if (task->state == UploadTaskState::Discarded)
-                    {
-                        // 撤销也是终态：恰好通知一次（与 FailTask/析构同口径），
-                        // 否则上层资产永停 Loading、目标纹理无人回收。
-                        if (task->on_complete)
-                            task->on_complete(task, task->user_data);
-                        task_scheduler.PushCompleted(task);
-                    }
-
                     task_scheduler.RemoveInFlight(i);
                 }
             }

@@ -121,6 +121,7 @@ namespace hgl::graph
         bool                completion_report_logged = false; // 回报失败只记一次，避免每帧刷屏
         bool                submit_unknown   = false;        // 驱动可能已发出但结果不可判定 ⇒ 保守保活
         bool                unknown_notified = false;        // 不可判定任务的终态回调只发一次
+        bool                settled          = false;        // 已完成终态结算（预算/回调/完成表各一次）
 
         // 拒绝期 staging 归属：true = staging 由调用方持有（入队返回 0 时调用方自行回收）。
         // 典型场景是 Direct-to-Staging 纹理装载 —— 它把调用方预分配的映射缓冲塞进
