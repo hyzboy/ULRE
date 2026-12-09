@@ -113,6 +113,20 @@ namespace
     // 统一天空资产：复用 IBLEnvironment / showcase 的同一份 sky_34，本示例选 CubeMap 档
     constexpr os_char kEnvAssetDirectory[] = OS_TEXT("ShaderLibrary/asset/environment");
     constexpr os_char kSky34URI[] = OS_TEXT("env:@Sky34");
+
+    // ModelRefComponent 只存身份（rh4-model-owner），解析走默认注册表的租约：
+    // 借用在调用方作用域内有效，持有期间载荷不会被 registry 回收。
+    static graph::ModelAssetRegistry::ModelAssetBorrow BorrowRefAsset(const hgl::ecs::ModelRefComponent *ref)
+    {
+        using Borrow = graph::ModelAssetRegistry::ModelAssetBorrow;
+
+        if (!ref || !ref->asset_handle.IsValid())
+            return Borrow();
+
+        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+
+        return registry ? registry->BorrowModelAsset(ref->asset_handle) : Borrow();
+    }
 }
 
 class LoadModelApp:public ulre_example::ExampleAppBase
@@ -526,9 +540,11 @@ private:
         void OnSkeletonReady(hgl::ecs::ModelRefComponent &ref) override
         {
             int node_count = 0, root_count = 0;
-            if (ref.asset)
+
+            const auto asset_borrow = BorrowRefAsset(&ref);
+            if (const graph::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr)
             {
-                const graph::ModelAssetContent &content = ref.asset->GetContent();
+                const graph::ModelAssetContent &content = asset->GetContent();
                 node_count = content.GetNodeCount();
                 root_count = content.GetRootCount();
             }
@@ -554,8 +570,11 @@ private:
 
         void OnMaterialAttached(hgl::ecs::ModelRefComponent &ref) override
         {
+            const auto asset_borrow = BorrowRefAsset(&ref);
+            const graph::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
+
             printf("[LSASYNC] materials attached (frame %u), scene state=%s\n",
-                   app_->GetCurrentFrame(), ref.asset ? ref.asset->GetStateName() : "?");
+                   app_->GetCurrentFrame(), asset ? asset->GetStateName() : "?");
         }
 
         // 场景状态机的 Ready 由「全部图元几何就绪」推进（见 ModelStreamingSystem 阶段 C）：
@@ -703,7 +722,8 @@ public:
         if (async_mode_ && !meshlet_trace_done_ && getenv("LS_MESHLET_TRACE")
             && (GetCurrentFrame() % 20) == 0)
         {
-            const graph::ModelAsset *scene = async_ref_ ? async_ref_->asset : nullptr;
+            const auto asset_borrow = BorrowRefAsset(async_ref_);
+            const graph::ModelAsset *scene = asset_borrow ? asset_borrow.Get() : nullptr;
             auto *registry = GetManager<graph::GlobalSSBOBufferRegistry>();
             if (scene && scene->IsReady() && registry)
             {
@@ -782,7 +802,8 @@ public:
         // LS_TRACE：借组件观察句柄打印装配计数（异步通路专属；装配本身在系统⑦段）
         if (async_mode_ && getenv("LS_TRACE") && (GetCurrentFrame() % 20) == 0)
         {
-            if (graph::ModelAsset *scene = async_ref_ ? async_ref_->asset : nullptr)
+            const auto asset_borrow = BorrowRefAsset(async_ref_);
+            if (const graph::ModelAsset *scene = asset_borrow ? asset_borrow.Get() : nullptr)
                 printf("[LSASYNC-DBG] frame %u state=%s ready=%d failed=%d pending=%d\n",
                        GetCurrentFrame(), scene->GetStateName(),
                        scene->GetReadyChildCount(),
