@@ -37,6 +37,7 @@
 
 #include<memory>
 #include "../../Shared/ExampleAppBase.h"
+#include "../../Shared/ManagedGeometry.h"
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -152,6 +153,7 @@ private:
 
     struct MeshEntry
     {
+        /// 观察指针：几何所有权归 GeometryAssetRegistry（见 AdoptLoadedGeometry）。
         Geometry *geometry;
         PrimitiveAsset asset;
         uint32_t color_index = 0;
@@ -159,13 +161,6 @@ private:
         hgl::ecs::Entity *entity = nullptr;
         hgl::ecs::TransformAccessor transform;
         hgl::ecs::GeometryData *primitive_comp = nullptr;
-
-    public:
-
-        ~MeshEntry()
-        {
-            delete geometry;
-        }
     };
 
     struct BoundingBoxMesh
@@ -356,14 +351,28 @@ private:
     bool CreateGeometryMesh()
     {
         const GeometryVertexFormat &geometry_vertex_format = solid.geometry_vertex_format;
+        auto *registry = GetGeometryAssetRegistry();
+        auto *buffer_manager = GetManager<BufferManager>();
+        if (!registry || !buffer_manager)
+        {
+            GLogError(u8"[LoadGeometry] 缺少几何注册表或 BufferManager");
+            return false;
+        }
 
         if (pack_mode_)
         {
             // 单个几何体（默认棋盘 ABeautifulGame.2.geometry），配 Chessboard PBR 配方
-            Geometry *geo = LoadGeometry(GetDevice(), geometry_vertex_format, BoardGeometryPath());
+            const OSString path = BoardGeometryPath();
+            Geometry *geo = LoadGeometry(GetDevice(), geometry_vertex_format, path);
             if (!geo)
                 return false;
-            return CreateMeshEntry(geo, 0, board_recipe_) != nullptr;
+
+            Geometry *owned = ulre_example::AdoptLoadedGeometry(
+                registry, GetDevice(), buffer_manager, geo, path, geometry_vertex_format, "[LoadGeometry]");
+            if (!owned)
+                return false;
+
+            return CreateMeshEntry(owned, 0, board_recipe_) != nullptr;
         }
 
         int count=0;
@@ -376,13 +385,16 @@ private:
             if(!geo)
                 return(false);
 
-            MeshEntry *rm=CreateMeshEntry(geo,0);
+            // 所有权移交注册表：失败时不得在业务层补 delete（会绕过退休闸门）。
+            Geometry *owned = ulre_example::AdoptLoadedGeometry(
+                registry, GetDevice(), buffer_manager, geo, fn, geometry_vertex_format, "[LoadGeometry]");
+            if (!owned)
+                return(false);
+
+            MeshEntry *rm=CreateMeshEntry(owned,0);
 
             if(!rm)
-            {
-                delete geo;
                 return(false);
-            }
 
             ++count;
         }

@@ -295,6 +295,27 @@
 基线原本靠 `EF_FRAMES` + `std::exit(0)` 硬退出，从不进入统一关闭，因此这两个既有缺陷
 （Jolt `PhysicsSystem` UAF、`RenderPass` UAF）此前不会被观察到。
 
+### 8.3 C3 批次结果（示例自建几何移交）
+
+`LoadGeometry` 的同步读盘结果改由 `example/Shared/ManagedGeometry.h::AdoptLoadedGeometry()`
+接管：新建资产壳 → `SetupFromMiniPackFile()` → `RegisterOwnedAsset()` → `CommitAsyncGeometry()`，
+返回注册表持有的观察指针。`~MeshEntry` 的 `delete geometry` 与失败回滚的 `delete geo`
+一并删除。
+
+| 项 | 结果 |
+| --- | --- |
+| 构建 | OK |
+| 报警 | 迁移前 1 条几何析构拒绝 + 1 条退休已关；迁移后均为 0 |
+| 退出 | **阻塞**：`hgl::MutexLock` 读取已释放内存（`0xFEEEFEEE`）。基线源码直接跑
+`LG_CLEAN_EXIT=1` 复现同一崩溃点，属既有缺陷 |
+
+#### 已知阻塞 3：`hgl::MutexLock` 关闭期 UAF（既有缺陷）
+
+与阻塞 1、2 同性质：统一关闭路径在部分示例上存在既有 UAF，导致进程在到达
+`No live objects` 之前崩溃。三者栈点不同（Jolt `PhysicsSystem` / `RenderPass` / `MutexLock`），
+需要单独排查；在修复前，这三个示例的运行证据保持“未验证”。
+
+
 
 
 说明：Physics 示例原先没有定帧退出能力，无法自动走到统一关闭；本次新增
