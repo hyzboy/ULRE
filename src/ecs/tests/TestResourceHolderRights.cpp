@@ -273,6 +273,84 @@ namespace
               "旧身份清除后容量可供新代际使用");
     }
 
+    /**
+     * 最后一份归还的钩子必须在**份额归零之前**执行：此时新份额已被拒绝，
+     * 退休簿已受理并关闭图准入。旧实现先清份额、后调钩子，中间存在
+     * 「身份已无份额但仍可被新持有者登记依赖」的窗口。
+     */
+    struct LastReturnProbe
+    {
+        Registry *registry = nullptr;
+        ResourceRetireBook<GeometryAssetTag> *book = nullptr;
+        uint64 domain = 0;
+
+        bool               invoked          = false;
+        uint32             count_seen       = 0;
+        HolderAcquireStatus acquire_seen    = HolderAcquireStatus::Ok;
+        uint32             book_pending_seen= 0;
+
+        static bool OnLastReturn(void *user, const Handle h) noexcept
+        {
+            LastReturnProbe *const self = static_cast<LastReturnProbe *>(user);
+
+            if (!self || !self->registry || !self->book)
+                return false;
+
+            self->invoked       = true;
+            self->count_seen    = self->registry->Count(h);
+
+            Share probe;
+            self->acquire_seen  = self->registry->Acquire(h, probe);
+
+            const bool accepted = self->registry->HandoffPendingReturn(h, self->domain, *self->book)
+                == HolderHandoffStatus::Accepted;
+
+            self->book_pending_seen = self->book->PendingCount();
+            return accepted;
+        }
+    };
+
+    void TestHandoffClosesAdmissionBeforeCountZero()
+    {
+        Registry registry;
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        int payload = 1;
+        const Handle handle = map.Acquire(&payload);
+
+        ResourceDependencyGraph graph;
+        ResourceRetireBook<GeometryAssetTag> book(graph);
+        Check(book.BindDomain(handle.Domain()), "前置：退休簿绑定管理域");
+
+        LastReturnProbe probe;
+        probe.registry = &registry;
+        probe.book     = &book;
+        probe.domain   = handle.Domain();
+
+        Share share;
+        Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok, "前置：取得唯一份额");
+
+        registry.SetLastReturnHook(&LastReturnProbe::OnLastReturn, &probe);
+
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast, "最后一份归还必须可判定");
+
+        Check(probe.invoked, "最后归还必须同步调用交接钩子");
+        Check(probe.count_seen == 1,
+              "钩子执行时份额计数必须尚未归零（否则已出现无份额窗口）");
+        Check(probe.acquire_seen == HolderAcquireStatus::Closing,
+              "钩子执行期间新份额必须已被拒绝");
+        Check(probe.book_pending_seen == 1, "钩子内必须已把请求交给退休簿");
+
+        Check(registry.Count(handle) == 0, "归还完成后份额必须归零");
+        Check(registry.HasPendingReturn(handle), "归还完成后责任仍留在注册表");
+        Check(book.PendingCount() == 1, "归还完成后退休簿必须持有请求");
+        Check(book.IsClosing(handle), "最后份额归还后图准入必须已关闭");
+
+        registry.SetLastReturnHook(nullptr, nullptr);
+    }
+
     void TestUnavailableAuthorityKeepsReturn()
     {
         Registry registry;
@@ -364,6 +442,7 @@ int main()
     TestForgetInvalidatesOldShares();
     TestReleaseAfterRegistryDestroyed();
     TestLastReturnRetainsResponsibility();
+    TestHandoffClosesAdmissionBeforeCountZero();
     TestUnavailableAuthorityKeepsReturn();
     TestClearRetainsEachIdentity();
     TestReapStalePendingReturns();

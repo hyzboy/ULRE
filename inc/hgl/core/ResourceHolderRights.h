@@ -370,29 +370,23 @@ namespace hgl
             }
 
             const uint32 remaining = CountUnlocked(share.handle);
+            const bool   is_last   = remaining <= 1;
 
-            slot.alive = false;
-            if (live_shares > 0)
-                --live_shares;
-
-            if (live_identities > 0 && remaining <= 1)
-                --live_identities;
-
-            ++stats.total_released;
-
-            share.ClearFields();
-
-            if (remaining <= 1)
+            // 先关闭「新份额」准入，再清除份额本身：`Acquire` 一旦看到 pending
+            // 就拒绝，所以不会有人在交接期间拿到新份额、随后拿它登记依赖。
+            // 已经持有份额的消费者仍可继续工作并在之后归还 —— 这是契约允许的。
+            //
+            // 钩子必须在份额计数归零**之前**调用：它进入图边界把准入关闭，
+            // 于是「份额归零」与「不再接受新依赖」之间不存在先后窗口。
+            if (is_last)
             {
                 slot.pending_return = true;
                 ++pending_returns;
-                ++stats.released_last;
 
-                // 最后一份归还与「关闭新持有/新依赖准入」必须是**同一步**：
-                // 只置 pending_return 只能挡住新份额，依赖登记仍能在交接前挤进来，
-                // 那会让已经决定退休的身份被新依赖者使用。钩子在本次调用内同步
-                // 把请求交给退休簿（受理即关闭图准入）；失败则责任仍在注册表，
-                // 由泵动重试，绝不视作完成。
+                // 在计数归零之前把请求交给退休簿：受理即关闭图准入，因此
+                // 「最后份额已归还」与「不再接受新依赖」是同一步的结果。
+                // 失败时责任仍完整留在注册表（pending_return），由泵动重试，
+                // 绝不视作完成。
                 if (last_return_hook)
                 {
                     if (last_return_hook(last_return_user, slot.handle))
@@ -404,7 +398,22 @@ namespace hgl
                 {
                     ++stats.last_return_handoff_deferred;
                 }
+            }
 
+            slot.alive = false;
+            if (live_shares > 0)
+                --live_shares;
+
+            if (live_identities > 0 && is_last)
+                --live_identities;
+
+            ++stats.total_released;
+
+            share.ClearFields();
+
+            if (is_last)
+            {
+                ++stats.released_last;
                 return HolderReleaseStatus::ReleasedLast;
             }
 
