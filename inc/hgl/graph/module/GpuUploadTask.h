@@ -117,7 +117,8 @@ namespace hgl::graph
         ResourceLease       src_lease;                       // 源 Read 租约（值凭据，非资源租约）
         ResourceLease       dst_lease;                       // 目标 Write 租约
         bool                uses_recorded    = false;        // 已在命令单元登记源/目标用途
-        bool                completion_reported = false;     // 已把完成证明回报给用途集合
+        bool                completion_reported = false;     // 已把完成证明回报给用途集合（仅在回报成功后置位）
+        bool                completion_report_logged = false; // 回报失败只记一次，避免每帧刷屏
         bool                submit_unknown   = false;        // 驱动可能已发出但结果不可判定 ⇒ 保守保活
         bool                unknown_notified = false;        // 不可判定任务的终态回调只发一次
 

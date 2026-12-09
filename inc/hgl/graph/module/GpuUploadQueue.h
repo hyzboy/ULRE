@@ -91,8 +91,11 @@ namespace hgl::graph
          * 只认任务自带的真实 token：水位（`IsLastSubmitComplete`）说的是「最后一次
          * 提交」，不是「这一次提交」，用它回报会把别的批次的完成算到本资源头上。
          * 幂等：已回报过的任务直接返回。
+         *
+         * @return true = 证据已回报（或无需回报）；false = 尚未完成或回报被拒，
+         *         调用方**不得**当成可回收：失败保留在飞状态，下轮重试。
          */
-        void ReportBufferTaskCompletion(GpuUploadTask *task);
+        bool ReportBufferTaskCompletion(GpuUploadTask *task);
 
     public:
         GpuUploadQueue(VulkanDevice *device);
@@ -157,6 +160,18 @@ namespace hgl::graph
 
         /** 帧轮询调度：回收已完成任务、依据优先级和背压调度新任务 */
         void Update();
+
+        /**
+         * 证明设备已空闲，并给出仍在飞任务的**唯一**业务终态。
+         *
+         * 不可判定（Unknown）提交无法靠队列水位或提交凭据证明完成，因此不得在
+         * `Update` 里提前发终态：那会让共享 staging / 目标载荷的持有者误以为可以
+         * 回收，而 GPU 可能仍在使用它。本入口先 `WaitIdle`（设备级完成证明），
+         * 再把剩余在飞任务各通知一次（Cancelled），此后调用方回收才是安全的。
+         *
+         * 用于关闭路径与显式静默点；不销毁任务对象（其 staging 归属仍可能是调用方）。
+         */
+        void Quiesce();
 
         /** 上传车道（nullptr = 未初始化）；主帧渲染提交前对 GetUploadLaneValue() 发起等待 */
         Semaphore *GetUploadLane() const { return upload_lane_; }

@@ -353,9 +353,16 @@ namespace hgl::ecs
             }
 
             if (handler->GetInFlightUploadJobs() > 0)
+            {
                 GLogWarning(u8"[GeometryStreaming] %d upload job(s) still in flight at shutdown; "
-                            u8"upload queue teardown will report them as cancelled",
+                            u8"proving device idle before reporting them as cancelled",
                             handler->GetInFlightUploadJobs());
+
+                // 不可判定（Unknown）提交不会在 Update 里提前发终态：GPU 可能仍在读
+                // 共享 staging，提前通知会让作业在证据缺失时回收源与目标。这里用
+                // 设备级 WaitIdle 给出完成证明，再让队列恰好通知一次。
+                upload_queue->Quiesce();
+            }
         }
 
         if (handler)

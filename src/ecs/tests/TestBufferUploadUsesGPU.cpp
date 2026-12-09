@@ -538,20 +538,20 @@ namespace
         const uint64_t id = upload.EnqueueBufferCopy(staging, 0, target, 0, kBytes,
                                                      UploadPriority::Normal, OnComplete, &c, true);
         Check(id != 0, "不可判定轮入队必须返回有效任务号");
-        Check(Drive(upload, [&c] { return c.calls > 0; }) >= 0, "不可判定任务必须收敛出终态回调");
+
+        // R1：不可判定提交不得在 Update 里提前发业务终态。调用方收到终态就会回收
+        // 共享 staging / 目标载荷，而此时 GPU 可能仍在读写它们。
+        for (int i = 0; i < 5; ++i)
+            upload.Update();
+
+        Check(c.calls == 0, "不可判定提交不得在 Update 里提前发终态（GPU 可能仍在使用）");
 
         Check(SubmissionFaults::Hits(kSubmissionFaultSubmitDriverFail) == 1u,
               "注入必须真的命中生产驱动失败分支");
-        Check(c.calls == 1, "不可判定任务的终态回调必须恰好一次");
-        Check(c.submit_unknown, "驱动可能已发出必须标成不可判定");
-        Check(c.state == UploadTaskState::Cancelled, "不可判定必须给上层一个终态");
-        Check(!c.token.IsValid(), "不可判定不得交出有效 token");
         Check(upload.GetUploadLaneValue() == lane_before,
               "不可判定绝不推进 lane 信号值");
-        Check(c.report_valid && c.report.state == ResourceUseSetState::Quarantined,
-              "不可判定必须把用途集合冻结为 Quarantined，绝不回滚成未提交");
 
-        // 保守保活：任务仍在在飞表，staging 未被销毁。
+        // 保守保活：任务仍在在飞表，staging 未被销毁，预算仍被占用。
         GpuUploadTask *kept = upload.FindTask(id);
         Check(kept != nullptr, "不可判定任务必须仍被跟踪（不得当成完成提取走）");
         if (kept)
@@ -561,8 +561,22 @@ namespace
             Check(kept->submit_unknown, "保活任务必须带着不可判定标记");
         }
 
-        // 再驱动多轮：绝不允许被水位猜成完成。
         for (int i = 0; i < 20; ++i)
+            upload.Update();
+        Check(c.calls == 0, "不可判定任务不得被后续 Update 悄悄完成或通知");
+        Check(upload.FindTask(id) != nullptr, "不可判定任务不得被后续 Update 悄悄完成");
+
+        // 设备级完成证明（WaitIdle）之后，队列才给出唯一业务终态。
+        upload.Quiesce();
+
+        Check(c.calls == 1, "Quiesce 后不可判定任务的终态回调必须恰好一次");
+        Check(c.submit_unknown, "驱动可能已发出必须标成不可判定");
+        Check(c.state == UploadTaskState::Cancelled, "不可判定必须给上层一个终态");
+        Check(!c.token.IsValid(), "不可判定不得交出有效 token");
+        Check(c.report_valid && c.report.state == ResourceUseSetState::Quarantined,
+              "不可判定必须把用途集合冻结为 Quarantined，绝不回滚成未提交");
+
+        for (int i = 0; i < 5; ++i)
             upload.Update();
         Check(c.calls == 1, "不可判定任务的终态回调不得重复");
         Check(upload.FindTask(id) != nullptr, "不可判定任务不得被后续 Update 悄悄完成");

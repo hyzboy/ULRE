@@ -235,12 +235,56 @@ namespace hgl::graph
         EnsureResources();
     }
 
+    void GpuUploadQueue::Quiesce()
+    {
+        ValueArray<GpuUploadTask *> notify;
+
+        {
+            MutexLock lock(&mutex_);
+
+            if (device_)
+                device_->WaitIdle();
+
+            for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
+            {
+                GpuUploadTask *task = task_scheduler.InFlightTasks()[i];
+
+                if (!task || task->unknown_notified)
+                    continue;
+
+                // 设备已空闲 ⇒ 所有已发出批次的 GPU 使用均已结束。此处给出唯一
+                // 业务终态；证据缺口（不可判定提交或回报失败的)如实以 Cancelled 表达，
+                // 绝不由水位推导成 Completed。
+                if (task->staging_buffer)
+                    task_scheduler.ReleaseStagingBytes(task->staging_bytes);
+
+                task->state = UploadTaskState::Cancelled;
+                task->unknown_notified = true;
+
+                try
+                {
+                    notify.Add(task);
+                }
+                catch (...)
+                {
+                    // 快照失败不丢责任：任务仍在在飞表，析构路径会再次通知。
+                    break;
+                }
+            }
+        }
+
+        // 回调在锁外执行：它可能重建/入队任务或访问队列统计。
+        for (int i = 0; i < notify.GetCount(); ++i)
+            if (notify[i]->on_complete)
+                notify[i]->on_complete(notify[i], notify[i]->user_data);
+    }
+
     GpuUploadQueue::~GpuUploadQueue()
     {
         task_scheduler.BeginShutdown();
 
-        if (device_)
-            device_->WaitIdle();
+        // 在飞任务的终态统一由 Quiesce 在 WaitIdle 之后给出（恰好一次）。
+        Quiesce();
 
         // ① 先上报取消。析构路径原本直接 delete 任务而不走完成分支 ⇒ 上层的在途作业
         //    （几何 staging 缓冲、handler 引用、流送计数）永远收不到终态：既泄漏又让
@@ -260,17 +304,7 @@ namespace hgl::graph
             }
         }
 
-        for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
-        {
-            GpuUploadTask *task = task_scheduler.InFlightTasks()[i];
-            if (!task)
-                continue;
-
-            task->state = UploadTaskState::Cancelled;
-            // 不可判定任务在 Update 里已发过一次终态回调，不重复通知。
-            if (task->on_complete && !task->unknown_notified)
-                task->on_complete(task, task->user_data);
-        }
+        // 在飞任务已由 Quiesce 通知（含不可判定提交），此处不再重复派发。
 
         // ② 释放设备侧辅助对象（WaitIdle 已保证无批次还引用它们）
         SAFE_CLEAR(transfer_ring_);
@@ -1394,31 +1428,41 @@ namespace hgl::graph
         return DispatchOutcome::Submitted;
     }
 
-    void GpuUploadQueue::ReportBufferTaskCompletion(GpuUploadTask *task)
+    bool GpuUploadQueue::ReportBufferTaskCompletion(GpuUploadTask *task)
     {
-        if (!task || task->completion_reported || !task->uses_recorded)
-            return;
+        if (!task || !task->uses_recorded)
+            return true;
+
+        if (task->completion_reported)
+            return true;
 
         if (!task->submission_token.IsValid() || !task->submit_cmd_buf || !task->submit_queue)
-            return;
+            return false;
 
         // 只认本次提交的真实凭据：水位说的是「最后一次提交」，不是「这一次提交」。
         if (!task->submit_queue->IsSubmissionComplete(task->submission_token))
-            return;
+            return false;
 
         const FrameDiag diag = task->submit_cmd_buf->GetUseSet().ReportCompletion(
             task->submission_token.queue_instance,
             task->submission_token.submit_serial,
             DependencyCompletion::Complete);
 
-        task->completion_reported = true;
-
         if (!diag.Ok())
         {
-            LogError(u8"[GpuUploadQueue] BufferToBuffer completion report rejected task=%llu status=%s reason=%s",
-                     static_cast<unsigned long long>(task->task_id),
-                     FrameSubmitStatusName(diag.status), diag.reason);
+            // 回报被拒 ≠ 完成：保留在飞状态下轮重试，绝不把证据缺口当成可回收。
+            if (!task->completion_report_logged)
+            {
+                task->completion_report_logged = true;
+                LogError(u8"[GpuUploadQueue] BufferToBuffer completion report rejected task=%llu status=%s reason=%s",
+                         static_cast<unsigned long long>(task->task_id),
+                         FrameSubmitStatusName(diag.status), diag.reason);
+            }
+            return false;
         }
+
+        task->completion_reported = true;
+        return true;
     }
 
     void GpuUploadQueue::Update()
@@ -1437,18 +1481,13 @@ namespace hgl::graph
 
                 if (task->submit_unknown)
                 {
-                    // 驱动可能已发出但结果不可判定：绝不按水位猜完成，也绝不提前
-                    // 销毁 staging。终态回调只发一次（上层不能永久停在 Loading），
-                    // 任务留在在飞表，缓冲随任务在析构 WaitIdle 之后一起释放。
-                    // 预算记账在此退还，避免一次不可判定提交把上传背压永久卡死。
-                    if (!task->unknown_notified)
-                    {
-                        task->unknown_notified = true;
-                        task_scheduler.ReleaseStagingBytes(task->staging_bytes);
-                        task->state = UploadTaskState::Cancelled;
-                        if (task->on_complete)
-                            task->on_complete(task, task->user_data);
-                    }
+                    // 驱动可能已发出但结果不可判定：既不能按水位猜完成，也不能在
+                    // 这里发业务终态。调用方收到终态就会回收共享 staging / 目标载荷，
+                    // 而此时 GPU 可能仍在读写它们 —— 队列自己不删 staging 也保护不了
+                    // 外部 owner。终态推迟到 `Quiesce()`（设备级 WaitIdle 之后）恰好发一次。
+                    //
+                    // staging 预算也保持占用：提前退还等于宣称「这份显存可以再分配」，
+                    // 与保活语义矛盾。背压由关闭/静默点解除。
                     continue;
                 }
 
