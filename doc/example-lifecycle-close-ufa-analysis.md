@@ -222,15 +222,36 @@ MaterialErrorFallback!hgl::graph::GraphicsContext::Close+0x13d1
 说明这一批 `Program` 管线同时被程序缓存与通道快照持有。`ShaderProgramManager` 自身的关闭日志
 `关闭时仍有 2 个材质程序被借用；余下载荷按 fail-closed 保留` 也印证了“同一批管线存在两个权威”。
 
-### 判定与修复
+### 判定与修复（2026-12-09 已确证并落地）
 
-- 判定：`Pipeline` 的销毁权威不唯一（通道槽表 vs 程序缓存），且错误回退示例会放大交集。
-- 修复方向（择一，优先第 1 条）：
-  1. `alive` 在删除前用槽身份（句柄+代际）复核，失效条目跳过并计数；
-  2. 通道关闭期间禁止程序缓存回收同批管线（延迟到通道之后），
-     即把“通道快照”设为该窗口内的唯一权威；
-  3. 记录 `alive` 的地址集合并与 `ShaderProgramManager` 的 live 集对比，
-     作为回归判据（成本最低，可先做诊断）。
+原判定「同一批管线存在两个销毁权威」**方向对但机制不对**。实测证据（临时插桩 +
+`dx` 读 `alive` 数组）表明真正原因是**同一包装对象被登记了两个槽位**：
+
+```text
+[DIAG-REG] pass=...9570 p=...32A90 idx=1 name=program-8489149949169385748
+[DIAG-REG] pass=...9570 p=...32A90 idx=3 name=program-8489149949169385748   <- 同一指针第二个槽位
+#3825 ~RenderPass: alive = [A, B, C, B]（第 4 项是已被 delete 的 B，堆毒 0xfeeefeee）
+```
+
+成因链：
+
+1. `RenderPass::CreatePipeline` 内部有「同 `VkPipeline` 复用包装对象」分支
+   （EDS 下 `VkPipeline` 只由 shader stages + FBO 附件格式决定）；
+2. 错误回退示例为失败材质新建**另一个** `ShaderProgram`（`AcquireRequest.New
+   recipe=missing_texture_uv`），但它解析出的 `VkPipeline` 与既有材质相同 ⇒ 复用分支
+   把**已登记过的包装对象**交回；
+3. `CreatePipelineForProgram` 的 memo 键是 `(program_digest, strip_fragment_shader)`，
+   新程序 digest 不同 ⇒ memo 未命中 ⇒ 对同一对象再走一次 `PrepareUnnamed + Commit`；
+4. 通道析构把同一指针删两次：第二次 `delete` 读到堆毒 → AV。
+
+修复（`53e422046`）：
+
+- 登记前用 `HandleOfPipeline(p).IsValid()` 判据，保证「一个包装对象 ⇒ 至多一个槽位」；
+- `~RenderPass` 增加重复载荷判据兜底，绝不把重复指针送进 `delete`；
+- 门禁：L1 `TestLifecycleOrderInvariants` 增加两条源码不变量（已做变异验证：去掉判据即变红）。
+
+验证：`MaterialErrorFallback`（8 帧 + `MEF_CLEAN_EXIT=1`）由 AV 变为
+`exit 0` + `status=Closed` + `No live objects at device destruction`。
 
 ## 6. TextDrawMonoBitmap：不是关闭期问题（此前分类更正）
 
@@ -330,13 +351,16 @@ BLM RTT TDMB CIC CSM PHYS01 PHYS02 PHYS03 PHYS04  ……全部 exit=0 closed=5~6
 
 | 示例 | 现状 | 对应本文 |
 | --- | --- | --- |
-| `MaterialErrorFallback` | 仍 `0xC0000005`（`~RenderPass`） | 第 5 节（Pipeline 双重所有权） |
-| `RenderToTextureColorDepth` | 仍 `0xC0000005`（`rm_geometry` 悬垂条目） | 第 4 节（Geometry 多重权威） |
+| `MaterialErrorFallback` | **已修复**（`53e422046`）：`exit 0` + `status=Closed` + `No live objects` | 第 5 节（管线重复登记） |
+| `RenderToTextureColorDepth` | **已修复**（`example/Offscreen/RenderToTextureColorDepth.cpp` 不再 `gm->Add` 注册表几何） | 第 4 节（Geometry 多重权威） |
 
 `LoadGeometry` / `LoadModel` 不再崩溃且到达 `status=Closed`，但残留 4 个 staging 对象：
 两次被取消的在途上传各留下 1 个 `TransferSrcBuffer`（`VkBuffer` + `VkDeviceMemory`）。
-纹理本体已被回收；这部分属于取消路径的 staging 记账缺口，需要单独处理
-（`GpuUploadQueue` 的取消循环只通知 `on_complete`，不回收任务自带的 staging 缓冲）。
+纹理本体已被回收。
+
+已在 `dbd217d3b` 修掉同一路线上的两个缺陷（关机拒绝分支交还任务所有权、
+几何装载对未入队任务不误减 `pending`），但该 4 对象残留**仍未消失**，
+说明另有发射点（疑似同步纹理装载路径的 `TransferSrcBuffer`），列为未结项。
 
 ### 9.2 回归台架
 
@@ -349,11 +373,30 @@ BLM RTT TDMB CIC CSM PHYS01 PHYS02 PHYS03 PHYS04  ……全部 exit=0 closed=5~6
 | `check-example-lifecycle.ps1 -RequireZero` | 通过（示例树 0 命中） |
 | `test-example-lifecycle-gate.ps1` | 通过（负例全部被拒） |
 
-### 9.3 剩余工作
+### 9.3 门禁矩阵（按缺陷产生路线定制，秒级）
+
+| 门禁 | 层级 | 覆盖的缺陷路线 | 结果 |
+| --- | --- | --- | --- |
+| `TestLifecycleOrderInvariants` | L1 源码不变量 | ECS「实体先于系统」、纹理退休时钟先解绑、几何注册表所有权契约、**管线槽位唯一性**（登记前身份判据 + 析构去重）、RTCD 注册表几何 `Add` | 25 项通过 |
+| `TestLifecycleCompileFence` | L1 编译期 | 所有权契约的编译期围栏 | 通过 |
+| `TestTelemetryPublisherLifetime` | L2 纯 CPU | 遥测发布者行在对象析构后不再被 `PruneSafetySources` 二次销毁 | 16 项通过 |
+| `TestPipelinePassTeardownGPU` | L3 单点 GPU | 通道获取/释放/析构的完整闭环（空通道形态） | 8 项通过 |
+| `TestAppFrameworkClose` | L3 | 宿主关闭幂等/重入/初始化边界 | 通过 |
+| `TestMultiWorldCloseGPU` | L3 | 多世界关闭 | 55 项通过 |
+| `check-example-lifecycle.ps1 -RequireZero` | CI | 示例树生命周期违规候选 | 0 命中 |
+| `test-example-lifecycle-gate.ps1` | CI | 门禁自身的负例自测 | 通过 |
+
+策略结论：这类缺陷的暴露不必依赖复杂示例。L1（源码不变量）能在毫秒级抓住
+「顺序/唯一性/所有权」这一类错误，且已用变异验证（改坏一行即变红）；
+L2/L3 只用于必须驱动真机的少数据路径。
+
+### 9.4 剩余工作
 
 1. **`Geometry` 单一销毁权威**（第 4、8 节）：存活令牌 + 唯一 `Destroy` 入口；
-   之后才可能私有化析构。这是 `RenderToTextureColorDepth` 的根治路径。
-2. **`Pipeline` 双重所有权**（第 5 节）：`~RenderPass` 的 `alive` 快照按槽身份复核，
-   或让通道关闭期间禁止程序缓存回收同批管线。
-3. **取消上传的 staging 回收**：`GpuUploadQueue` 取消分支补回收任务自带 staging，
-   让 `LoadGeometry` / `LoadModel` 达到 `No live objects`。
+   之后才可能私有化析构。
+2. **`LoadGeometry` / `LoadModel` 的 4 对象 staging 残留**：`Enqueue` 拒绝分支与
+   几何 `pending` 计数已修，残留下一步需要按指针级证据定位发射点
+   （建议给 `CreateTransferSourceBuffer` 补调用点归因命名）。
+3. **L3 门禁补强**：`TestPipelinePassTeardownGPU` 目前只覆盖空通道形态；
+   覆盖「同一 `VkPipeline` 被两个 `ShaderProgram` 请求」需要在门禁里现编两套
+   等价 stage 的程序，作为下一轮门禁升级项。
