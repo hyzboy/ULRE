@@ -331,7 +331,7 @@
 | 文件 | 改法 | 结果 |
 | --- | --- | --- |
 | `Texture/TextureFormat.cpp` | `VulkanInstance*` 改 `AutoDelete<VulkanInstance>` | 构建 OK；控制台工具退出码 0 |
-| `Text/TextDrawMonoBitmap.cpp` | 失败路径改 `AutoDelete<MonoBitmapFontSource>`，成功时 `Finish()` 移交 | 构建 OK；运行阻塞（阻塞 5） |
+| `Text/TextDrawMonoBitmap.cpp` | 失败路径改 `AutoDelete<MonoBitmapFontSource>`，成功时 `Finish()` 移交 | 构建 OK；**渲染期**崩溃（既有的字体租约提前释放，见 8.6 与分析文档） |
 | `Geometry/LoadModel/LoadModel.cpp` | `AsyncModelPolicy*` 改 `AutoDelete`，析构只解引用 | 构建 OK；运行阻塞（阻塞 4） |
 
 ### 8.6 已知关闭期阻塞汇总（全部为既有缺陷）
@@ -346,11 +346,20 @@
 | 2 | `MaterialErrorFallback` | `hgl::graph::RenderPass::~RenderPass+0x334` |
 | 3 | `LoadGeometry` | `hgl::MutexLock::MutexLock+0x37` |
 | 4 | `LoadModel` | 关闭后段崩溃（`status=Closed` 后、`No live objects` 前） |
-| 5 | `TextDrawMonoBitmap` | `hgl::graph::FontSource::IsSDFEnabled+0x4e` |
+| 5 | `TextDrawMonoBitmap` | `hgl::graph::FontSource::IsSDFEnabled+0x4e` —— **渲染期，非关闭期** |
 | 6 | `RenderToTextureColorDepth` | 关闭中段崩溃（`status=Closed` 后，`No live objects` 前） |
 
 这些缺陷需要单独立项修复（关闭顺序/生命周期，而非示例所有权）。在修复前，上述示例的
 **运行证据保持“未验证”**，不能标为通过；它们的**编译期与词法证据仍然有效**。
+
+逐条的实测调用栈、代码定位与修复优先级见
+`doc/example-lifecycle-close-ufa-analysis.md`。其中两处判定已据实测更正：
+
+- `TextDrawMonoBitmap` **不是关闭期问题**：栈在 `WorkManager::Run` → `ECSContext::Render`，
+  不设 `CLEAN_EXIT` 时崩溃点完全相同；根因是示例的 `FontSourceLease` 在
+  `InitTextRenderable` 返回时析构，而 `TextComponent::font_source` 只是观察指针。
+- `LoadModel` 与 `LoadGeometry` 同源（退休时钟指向已销毁的 RT 队列），
+  是否触发取决于关闭时有无在途纹理上传：`LS_FRAMES=3` 实测通过，12 帧崩溃。
 
 ### 8.7 C5 批次结果（离屏 / 子世界）
 

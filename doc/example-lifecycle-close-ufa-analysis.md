@@ -1,0 +1,308 @@
+# 示例统一关闭期 UAF 根因分析（2026-12-09）
+
+本文对 `doc/example-managed-lifecycle-inventory.md` 第 8.6 节列出的 6 组“运行阻塞”，
+逐条给出**实测调用栈 + 代码定位 + 判定 + 修复方向**。
+
+结论先行：
+
+| # | 示例 | 判定 | 性质 |
+| --- | --- | --- | --- |
+| 1 | `Physics01–04` | `ECSContext::Close` 先销毁系统、后拆实体，组件 `OnDetach` 回调已销毁的物理系统 | **确定性顺序缺陷**（引擎） |
+| 2 | `MaterialErrorFallback` | `~RenderPass` 从 `alive` 快照删除已被另一权威销毁的 `Pipeline` | 双重所有权（引擎） |
+| 3 | `LoadGeometry`、`LoadModel` | 退休时钟指针指向已销毁的 RT 队列，上传取消回调仍解引用 | **确定性失效**（引擎，仅在“关闭时有在途上传”触发） |
+| 4 | `RenderToTextureColorDepth` | `GeometryManager` 表内残留已被别处销毁的 `Geometry*` | 多重销毁权威（引擎） |
+| 5 | `TextDrawMonoBitmap` | **不是关闭期问题**：`FontSourceLease` 生命周期早于 ECS 观察方 | 示例所有权缺陷 |
+| — | `LoadModel`（12 帧） | 与 #3 同源；3 帧时通过，属“有无在途上传”的时序差异 | 同 #3 |
+
+这 5 个缺陷此前从未被观察到，是因为相关示例要么没有定帧退出、要么用 `std::exit(0)` 硬退出，
+统一关闭从未真正跑过。**它们与本轮所有权迁移无关**（每个都用“基线源码 + 仅加有界退出”复现过），
+但正是本轮给示例补上有界退出后才暴露出来。
+
+## 1. 证据获取方式
+
+```powershell
+# 有界运行 + 完整栈（-c "g; kb 40; q" 内层引号必须保留，否则 cdb 把分号后的部分当文件名）
+$cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+$args = @('-c','"g; kb 40; q"','-y','E:\ULRE\build\out\Windows_64_Debug','<exe>')
+Start-Process $cdb -ArgumentList $args -WorkingDirectory E:\ULRE -NoNewWindow `
+    -RedirectStandardOutput <log> -RedirectStandardError <err>
+```
+
+关键点：`Start-Process -ArgumentList` 不会为含空格/分号的参数补引号；直接写
+`'-c','g; kb 40; q'` 会让 cdb 把 `kb 40; q -y ...` 当成可执行文件名（实测报
+`Win32 error 0n2`）。必须显式带上内层双引号。
+
+## 2. Physics01–04：系统先死、实体后拆
+
+### 调用栈
+
+```text
+Physics01BoxStacking!std::unique_ptr<JPH::PhysicsSystem>::operator->+0xb      <- 读 0xFEEEFEEE
+Physics01BoxStacking!hgl::ecs::JoltPhysicsSystem::DestroyBody+0x8e
+Physics01BoxStacking!hgl::ecs::RigidBodyComponent::OnDetach+0x3e
+Physics01BoxStacking!hgl::ecs::ComponentPool<RigidBodyComponent>::DestroyRowAt+0x2b
+Physics01BoxStacking!hgl::ecs::ComponentPool<RigidBodyComponent>::DestroyRow+0x6b
+Physics01BoxStacking!hgl::ecs::ECSCoreContext::DestroyComponent+0xc0
+Physics01BoxStacking!hgl::ecs::Entity::DetachAllComponents+0xc7
+Physics01BoxStacking!hgl::ecs::ECSCoreContext::DestroyEntity+0x85
+Physics01BoxStacking!hgl::ecs::ECSCoreContext::ClearEntities+0xad
+Physics01BoxStacking!hgl::ecs::ECSContext::Close+0x83a
+Physics01BoxStacking!hgl::AppFramework::Close+0x53d
+```
+
+### 代码定位
+
+`src/ecs/core/Context.cpp`（`ECSContext::Close` 活跃分支）：
+
+```cpp
+423  active = false;
+425  // Destroy all systems FIRST(before clearing materialBatches)
+426  system_registry.ShutdownSystems();
+428  // Destroy all entities
+429  ClearEntities();
+431  ClearComponentPools();
+```
+
+而**非活跃分支**（同一函数，第 391 行起）顺序相反：
+
+```cpp
+391  if (!was_active)
+393      // Even when inactive, clear entities/components now so component OnDetach
+394      // does not run later during member destruction after maps are already destroyed.
+395      ClearEntities();
+397      system_registry.ClearRegistrations();
+```
+
+同一份关闭逻辑里两条路径的依赖方向相反，且第 393–394 行的注释明确写着
+“先拆实体，避免 OnDetach 在映射表已销毁后运行”——活跃分支违反了它自己声明的约束。
+第 425 行注释的 “FIRST (before clearing materialBatches)” 说明当时只是想把系统提前到
+材质批之前，并没有论证“系统可以早于实体”。
+
+`RigidBodyComponent::OnDetach` 经 `JoltPhysicsSystem::DestroyBody` 访问
+`unique_ptr<JPH::PhysicsSystem>`，而该系统对象已随 `ShutdownSystems()` 析构。
+
+### 判定与修复
+
+- **确定性**：所有使用刚体组件的示例（Physics01–04 全部）必然触发，与帧数无关。
+- 修复：把 `ClearEntities()` 提到 `system_registry.ShutdownSystems()` **之前**，
+  与非活跃分支统一；随后保留 `ClearComponentPools()` / `ResetComponentDrivenGroups()`。
+- 风险与验证：`ShutdownSystems` 之后不能再有实体依赖系统；交换后必须重跑
+  `TestAppFrameworkClose`、`TestMultiWorldCloseGPU` 与四个 Physics 示例的有界关闭。
+
+## 3. LoadGeometry / LoadModel：退休时钟指向已销毁的 RT 队列
+
+### 调用栈（LoadGeometry，确定性复现）
+
+```text
+LoadGeometry!hgl::MutexLock::MutexLock+0x37                        <- 读 0xFEEEFEEE
+LoadGeometry!hgl::graph::SubmissionTracker::GetSubmitCount+0x3d
+LoadGeometry!hgl::graph::DeviceQueue::GetSubmitCount+0x50
+LoadGeometry!hgl::graph::TextureManager::GetRetireSubmitSerial+0x2a
+LoadGeometry!hgl::graph::TextureManager::Destory+0x49
+LoadGeometry!hgl::ecs::`anonymous namespace'::OnTextureUploadFinished+0x1c6
+LoadGeometry!hgl::graph::GpuUploadQueue::~GpuUploadQueue+0x234
+LoadGeometry!hgl::graph::TextureManager::Release+0x181
+LoadGeometry!hgl::graph::GraphModuleManager::~GraphModuleManager+0x72
+LoadGeometry!hgl::graph::GraphicsContext::Close+0x13d1
+LoadGeometry!hgl::AppFramework::Close+0x60f
+```
+
+### 代码链路
+
+1. `WorldRenderRunner::PumpRetirementAfterSubmit`（`src/ecs/support/render/WorldRenderRunner.cpp:2146-2153`）
+   每帧把 `target->GetQueue()` 写进纹理管理器：
+   ```cpp
+   graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+   graph::DeviceQueue    *queue  = target ? target->GetQueue() : nullptr;
+   if (auto *texture_manager = graphics->GetTextureManager())
+       texture_manager->SetRetireClockQueue(queue);   // 裸指针，无生命周期校验
+   ```
+2. `ECSContext::Close` 先关闭世界 ⇒ 交换链 `RenderTarget` 与它的 `DeviceQueue` 被销毁。
+3. 之后 `GraphicsContext::Close` 释放模块，`TextureManager::Release()`
+   （`src/SceneGraph/module/TextureManager.cpp:60`）第 80 行 `SAFE_CLEAR(upload_queue)`。
+4. `~GpuUploadQueue`（`src/SceneGraph/module/GpuUploadQueue.cpp:238`）对在途任务补发
+   `on_complete`（第 259/272 行），回调 `OnTextureUploadFinished` →
+   `TextureManager::Destory` → `GetRetireSubmitSerial()` → 解引用**已销毁的队列**
+   （`TextureManager.cpp:588`：`retire_clock_queue ? retire_clock_queue->GetSubmitCount() : 0`）。
+
+指针非空但目标已释放 ⇒ 判空无效，直接 AV。
+
+### 判定与修复
+
+- “关闭时有在途纹理上传”即触发；否则不触发。这解释了 `LoadModel` 12 帧崩溃、
+  3 帧通过（`LS_FRAMES=3` 实测 `status=Closed` + `No live objects`）。
+- 最小修复（局部、可立即验证）：
+  1. `TextureManager::Release()` 在 `SAFE_CLEAR(upload_queue)` **之前**
+     `retire_clock_queue = nullptr`（同理 `GeometryAssetRegistry` 的时钟）；
+  2. `ECSContext::Close` 在销毁 RT 之前主动解绑两处时钟
+     （`SetRetireClockQueue(nullptr)`），让“绑定失效”成为显式步骤而不是靠悬垂指针暴露。
+- 结构性修复：把退休时钟从裸指针换成带**身份+代际**的借用（与
+  `DeviceQueueCompletionOracle` 同口径），失效时返回 0 而不是解引用。
+- 不论哪种，`GpuUploadQueue` 的取消回调都应在“时钟已失效”下安全降级为 0 阈值。
+
+## 4. RenderToTextureColorDepth：`rm_geometry` 里的悬垂 `Geometry*`
+
+### 调用栈
+
+```text
+RenderToTextureColorDepth!hgl::ObjectManagerImpl<int,Geometry>::Clear+0xda   <- 读 0xFEEEFEEE
+RenderToTextureColorDepth!hgl::graph::GeometryManager::Release+0xc6
+RenderToTextureColorDepth!hgl::graph::GraphModuleManager::~GraphModuleManager+0x72
+RenderToTextureColorDepth!hgl::graph::GraphicsContext::Close+0x13d1
+```
+
+`Clear()` 即 `delete obj.value`（`CMCore/inc/hgl/type/ObjectManager.h:74-85`），
+读取已释放对象的 vtable ⇒ 表里存的是**已被别处销毁**的 `Geometry*`。
+
+### 为什么会有悬垂条目
+
+`Geometry` 目前有 8 条销毁权威：
+
+| 权威 | 位置 |
+| --- | --- |
+| 资产壳析构 / 卸载载荷 | `src/SceneGraph/asset/GeometryAsset.cpp:34,131` |
+| 提交三态里的调用方删除 | 同文件 `:304,329` |
+| 流送系统失败/丢弃 | `src/ecs/systems/render/streaming/GeometryStreamingSystem.cpp:205` |
+| 创建器失败回滚 | `src/SceneGraph/geo/GeometryCreater.cpp:354` |
+| 加载器失败回滚 | `src/SceneGraph/geo/GeometryLoader.cpp:1452,1598` |
+| 注册表 `Clear()` / 退休记录 | `src/SceneGraph/asset/GeometryAssetRegistry.cpp` |
+| `GeometryManager::rm_geometry.Clear()` | `src/SceneGraph/module/GeometryManager.cpp` |
+| 退休执行器 | 见 `GeometryAsset::DetachGeometryForRetire` 链 |
+
+同时进入两条所有权线是**已知危险但未被拦住的写法**，三处注释都警告过：
+
+- `inc/hgl/graph/asset/GeometryAsset.h:56`：不要再把资产里的 `Geometry*` 塞进 `GeometryManager::Add`
+- `inc/hgl/framework/WorkObject.h:75`：`Add()` 是另一条所有权线，会双销毁
+- `inc/hgl/graph/asset/GeometryAssetRegistry.h:34`：注册表持有的几何不要再交给 `Add()`
+
+而 `GeometryManager::Release(Geometry*)` 只把引用计数减一，**既不删除也不出表**
+（`ObjectManager.h:253-277` 在 `zero_clear=false` 时直接返回），
+于是“语义上已释放”的对象仍留在表里，等 `Clear()` 再次删除。
+`LoadStaticMesh.cpp:225,304` 与 `LevelLoader.cpp:437` 仍在调用 `Add()`，
+是新增悬垂条目的高风险入口。
+
+### 判定与修复
+
+- 需要一步定位：给 `GeometryManager::Add/Release/Clear` 加身份日志（或临时断言
+  `Geometry` 的存活令牌），确认 RTCD 里是哪一条 `Add` 写入了同时被注册表持有的几何。
+- 结构性修复（与 D3 下一批同路）：为 `Geometry` 增加**存活令牌/槽身份**，
+  让 `Clear()` 在删除前校验身份；只删除有效条目，其余记入诊断。
+  这比“私有化 `~Geometry`”更必要——先有单一权威，才谈得上关掉其它入口。
+
+## 5. MaterialErrorFallback：`~RenderPass` 删除已被别处销毁的 `Pipeline`
+
+### 调用栈
+
+```text
+MaterialErrorFallback!hgl::graph::RenderPass::~RenderPass+0x334          <- 读 0xFEEEFEEE
+MaterialErrorFallback!hgl::graph::RenderPass::`scalar deleting destructor'+0x18
+MaterialErrorFallback!hgl::graph::RenderPassManager::Release+0x182
+MaterialErrorFallback!hgl::graph::GraphModuleManager::~GraphModuleManager+0x72
+MaterialErrorFallback!hgl::graph::GraphicsContext::Close+0x13d1
+```
+
+### 代码定位
+
+`src/Vulkan/VKRenderPass.cpp:35-97`：
+
+```cpp
+58  ValueArray<Pipeline *> alive;
+61  const auto close_result = pipeline_slots.TryCloseAndTakeAlive(alive, nullptr, &close_blockers);
+63  pipeline_memo.Clear();
+64  pipeline_list.Clear();      // 非拥有索引：只断开关联
+66  for (int i = 0; i < alive.GetCount(); ++i)
+67      delete alive[i];
+```
+
+`alive` 是“关闭槽域后移交出来的存活载荷”快照。若同一 `Pipeline*` 已被另一权威销毁
+（`ShaderProgramManager` 的程序缓存 / 引用计数路径，或错误回退路径里手工销毁的管线），
+快照里就会出现悬垂指针，`delete alive[i]` 即 AV。
+
+崩溃前日志正好显示相邻的管线被逐一销毁（`[Pipeline::~Pipeline] ... reached ref 0`），
+说明这一批 `Program` 管线同时被程序缓存与通道快照持有。`ShaderProgramManager` 自身的关闭日志
+`关闭时仍有 2 个材质程序被借用；余下载荷按 fail-closed 保留` 也印证了“同一批管线存在两个权威”。
+
+### 判定与修复
+
+- 判定：`Pipeline` 的销毁权威不唯一（通道槽表 vs 程序缓存），且错误回退示例会放大交集。
+- 修复方向（择一，优先第 1 条）：
+  1. `alive` 在删除前用槽身份（句柄+代际）复核，失效条目跳过并计数；
+  2. 通道关闭期间禁止程序缓存回收同批管线（延迟到通道之后），
+     即把“通道快照”设为该窗口内的唯一权威；
+  3. 记录 `alive` 的地址集合并与 `ShaderProgramManager` 的 live 集对比，
+     作为回归判据（成本最低，可先做诊断）。
+
+## 6. TextDrawMonoBitmap：不是关闭期问题（此前分类更正）
+
+### 调用栈（有无 `CLEAN_EXIT` 完全一致）
+
+```text
+TextDrawMonoBitmap!hgl::graph::FontSource::IsSDFEnabled+0x4e
+TextDrawMonoBitmap!hgl::ecs::`anonymous namespace'::CreateTileFont+0x80
+TextDrawMonoBitmap!hgl::ecs::TextRenderPipeline::GetOrCreateResources+0x32e
+TextDrawMonoBitmap!hgl::ecs::TextRenderPipeline::ProcessInputs+0x146
+...
+TextDrawMonoBitmap!hgl::ecs::ECSContext::Render+0xc4
+TextDrawMonoBitmap!hgl::WorkManager::RunFrame+0x167
+```
+
+栈里没有任何关闭阶段，第二次运行（**不设** `TDMB_CLEAN_EXIT`）栈完全一致 ⇒
+这是**渲染期**缺陷，GUI 正常运行时同样会崩。
+
+### 代码定位
+
+`example/Text/TextDrawMonoBitmap.cpp:130-151`：
+
+```cpp
+FontSourceLease fs_vga16 = CreateMonoBitmapFontSource(...);   // 局部租约
+FontSourceLease fs_fmt08 = CreateMonoBitmapFontSource(...);
+...
+CreateTextLine(fs, ...) → text_comp->SetFontSource(fs);       // 只存裸指针
+...
+}   // InitTextRenderable 返回 ⇒ 两个租约析构 ⇒ FontSource 释放
+```
+
+而 `inc/hgl/ecs/components/TextComponent.h:51,55` 明确写着
+`font_source` 是 **Not owned**，所有权在 `FontSourceLease` 上。
+租约先死、ECS 后读 ⇒ 渲染期 AV。
+
+这正是交接文档 §5 第 2 条警告的“CPU 数据被 ECS 观察、托管 GPU 池不代表借用关系已安全”。
+
+### 修复
+
+- 示例侧：把两个 `FontSourceLease` 提升为应用成员，活到关闭；`SetFontSource` 只传观察指针。
+  两行改动，改完即可用 `TDMB_FRAMES=12` + `CLEAN_EXIT=1` 验证并转为“已通过”。
+- 引擎侧（可选加固）：文本管线若改为消费租约/带身份校验的字体句柄，
+  可把该类错误从运行时崩溃变成初始化期拒绝。
+
+## 7. 修复优先级与影响面
+
+| 顺序 | 修复 | 改动面 | 立即收益 | 风险 |
+| --- | --- | --- | --- | --- |
+| 1 | `ECSContext::Close` 交换 `ClearEntities` / `ShutdownSystems` | 1 处顺序 | Physics01–04 全部恢复 | 中：需重跑宿主关闭与多世界台架 |
+| 2 | 关闭前解绑退休时钟 + `TextureManager::Release` 先清时钟 | 2–3 处 | `LoadGeometry`、`LoadModel` 恢复 | 低 |
+| 3 | `GeometryManager` 表加身份校验（存活令牌） | 类型 + 管理器 | `RenderToTextureColorDepth` 恢复，并为 D3 铺路 | 中 |
+| 4 | `~RenderPass` 的 `alive` 身份复核 | 1 处 | `MaterialErrorFallback` 恢复 | 中 |
+| 5 | `TextDrawMonoBitmap` 保存字体租约 | 示例 2 行 | 该示例转为可自动验证 | 极低 |
+
+建议顺序即上表：1、2、5 可一次做完并回归；3、4 属于“销毁权威收敛”，
+与本轮 D3 下一批是同一条工作线，应合并设计。
+
+## 8. 对 D3 下一批的结论补充
+
+原计划把“`Geometry` 析构私有化”列为下一步；本次分析表明**顺序要反过来**：
+
+1. **先**建立 `Geometry` 的单一销毁权威（存活令牌 + 唯一 `Destroy` 入口，
+   令牌由 `GeometryAssetTag` / `GeometryManagerTag` / 退休执行器持有）；
+2. **再**让 `rm_geometry` / 注册表 `Clear()` 走该入口并校验身份；
+3. **最后**才可能把 `~Geometry` 私有化——否则只会把现有的双重销毁
+   从“运行时崩溃”变成“编译不过的多处调用点”。
+
+`GeometryAssetRegistry::Clear()` 私有化的前置条件也已量化：`src/ecs/tests` 中
+有 52 处 `Clear()` 调用（含几何/纹理/图元等注册表），需要先提供测试专用门面
+（例如 `TestRegistryAccess` friend 或注入式清理回调），否则会连带改造大批台架。
+
+`GeometryManager::Release()` 无法用“派生类降低可见性”收紧：它是 `GraphModule` 的
+虚函数，通过基类指针调用依然生效。若要收紧，只能改成
+**能力令牌 + 运行期准入**（`GraphModuleManager` 在调用前授予一次性令牌），
+这属于需要单独评审的接口变更，不应与本次示例迁移混在一起。
