@@ -423,83 +423,86 @@ namespace hgl::graph
         if (!task)
             return 0;
 
-        MutexLock lock(&mutex_);
-
-        // 关机中：拒绝新任务，但仍以 Cancelled 回调通知调用方（否则上层拿不到终态）。
-        // 拒绝 = 所有权**从未转移**：任务还攥着调用方交给它的 staging（纹理缓冲、
-        // 几何 staging、tci 内的源缓冲）。只回调不销毁 ⇒ 这些设备对象既不在队列
-        // 也不在调用方手里，随进程退出无人释放（实测 LoadGeometry/LoadModel 残留
-        // 2×VkBuffer + 2×VkDeviceMemory）。~GpuUploadTask 是它们唯一的释放点。
-        if (task_scheduler.IsShuttingDown())
         {
-            if (task->on_complete)
+            MutexLock lock(&mutex_);
+
+            // 关机中：拒绝新任务，但仍以 Cancelled 回调通知调用方（否则上层拿不到终态）。
+            // 拒绝 = 所有权**从未转移**：任务还攥着调用方交给它的 staging（纹理缓冲、
+            // 几何 staging、tci 内的源缓冲）。只回调不销毁 ⇒ 这些设备对象既不在队列
+            // 也不在调用方手里，随进程退出无人释放（实测 LoadGeometry/LoadModel 残留
+            // 2×VkBuffer + 2×VkDeviceMemory）。~GpuUploadTask 是它们唯一的释放点。
+            if (!task_scheduler.IsShuttingDown())
             {
-                task->state = UploadTaskState::Cancelled;
-                task->on_complete(task, task->user_data);
+                const uint64_t task_id = task_scheduler.NextTaskID();
+                task->task_id = task_id;
+                task->state = UploadTaskState::Queued;
+
+                // 自动判定后端（仅在 GPU 专用 Transfer DMA 与 Graphics DMA 之间选择）
+                if (task->backend == UploadBackendType::Auto)
+                {
+                    if (task->kind == GpuUploadKind::BufferToBuffer)
+                    {
+                        // 纯字节拷贝无需 Blit：有专用 Transfer 队列就走 DMA，否则回落 Graphics 队列
+                        task->backend = (device_ && device_->GetTransferFamilyIndex() != VK_QUEUE_FAMILY_IGNORED)
+                            ? UploadBackendType::GpuTransferDma : UploadBackendType::GpuGraphicsDma;
+                    }
+                    else if (device_ && device_->GetTransferFamilyIndex() != VK_QUEUE_FAMILY_IGNORED &&
+                        !task->auto_mipmaps && task->priority != UploadPriority::Immediate)
+                    {
+                        task->backend = UploadBackendType::GpuTransferDma;
+                    }
+                    else
+                    {
+                        task->backend = UploadBackendType::GpuGraphicsDma;
+                    }
+                }
+
+                task_scheduler.Register(task);
+
+                // Immediate 任务直接同步派发并等待完成
+                if (task->priority == UploadPriority::Immediate)
+                {
+                    // 派发结论必须处理：旧实现忽略返回值，失败时任务既不在队列也不在在飞表，
+                    // 调用方的 on_complete 永不到达 ⇒ 永久停在 Loading。
+                    switch (DispatchTask(task))
+                    {
+                        case DispatchOutcome::Submitted:
+                            break;
+                        case DispatchOutcome::Deferred:
+                            DeferTask(task);
+                            break;
+                        case DispatchOutcome::Failed:
+                            FailTask(task, u8"immediate dispatch failed");
+                            break;
+                    }
+                    return task_id;
+                }
+
+                task_scheduler.PushQueued(task);
+                return task_id;
             }
-            LogWarning(u8"[GpuUploadQueue] Enqueue rejected during shutdown（任务与其 staging 一并销毁）");
-
-            // 调用方仍持有 staging（Direct-to-Staging）时先摘链，避免双重释放：
-            // 它会在收到 0 之后自己 delete 那副缓冲。
-            if (task->staging_reclaimed_by_caller_on_reject)
-            {
-                task->staging_buffer = nullptr;
-
-                if (task->tci)
-                    task->tci->buffer = nullptr;
-            }
-
-            delete task;
-            return 0;
         }
 
-        const uint64_t task_id = task_scheduler.NextTaskID();
-        task->task_id = task_id;
-        task->state = UploadTaskState::Queued;
-
-        // 自动判定后端（仅在 GPU 专用 Transfer DMA 与 Graphics DMA 之间选择）
-        if (task->backend == UploadBackendType::Auto)
+        // 关机拒绝分支：在锁外派发回调并销毁
+        if (task->on_complete)
         {
-            if (task->kind == GpuUploadKind::BufferToBuffer)
-            {
-                // 纯字节拷贝无需 Blit：有专用 Transfer 队列就走 DMA，否则回落 Graphics 队列
-                task->backend = (device_ && device_->GetTransferFamilyIndex() != VK_QUEUE_FAMILY_IGNORED)
-                    ? UploadBackendType::GpuTransferDma : UploadBackendType::GpuGraphicsDma;
-            }
-            else if (device_ && device_->GetTransferFamilyIndex() != VK_QUEUE_FAMILY_IGNORED &&
-                !task->auto_mipmaps && task->priority != UploadPriority::Immediate)
-            {
-                task->backend = UploadBackendType::GpuTransferDma;
-            }
-            else
-            {
-                task->backend = UploadBackendType::GpuGraphicsDma;
-            }
+            task->state = UploadTaskState::Cancelled;
+            task->on_complete(task, task->user_data);
+        }
+        LogWarning(u8"[GpuUploadQueue] Enqueue rejected during shutdown（任务与其 staging 一并销毁）");
+
+        // 调用方仍持有 staging（Direct-to-Staging）时先摘链，避免双重释放：
+        // 它会在收到 0 之后自己 delete 那副缓冲。
+        if (task->staging_reclaimed_by_caller_on_reject)
+        {
+            task->staging_buffer = nullptr;
+
+            if (task->tci)
+                task->tci->buffer = nullptr;
         }
 
-        task_scheduler.Register(task);
-
-        // Immediate 任务直接同步派发并等待完成
-        if (task->priority == UploadPriority::Immediate)
-        {
-            // 派发结论必须处理：旧实现忽略返回值，失败时任务既不在队列也不在在飞表，
-            // 调用方的 on_complete 永不到达 ⇒ 永久停在 Loading。
-            switch (DispatchTask(task))
-            {
-                case DispatchOutcome::Submitted:
-                    break;
-                case DispatchOutcome::Deferred:
-                    DeferTask(task);
-                    break;
-                case DispatchOutcome::Failed:
-                    FailTask(task, u8"immediate dispatch failed");
-                    break;
-            }
-            return task_id;
-        }
-
-        task_scheduler.PushQueued(task);
-        return task_id;
+        delete task;
+        return 0;
     }
 
     bool GpuUploadQueue::CancelUpload(uint64_t task_id)
@@ -690,10 +693,11 @@ namespace hgl::graph
         }
 
         task->state = UploadTaskState::Cancelled;
+        task_scheduler.Unregister(task);
+
         if (task->on_complete)
             task->on_complete(task, task->user_data);
 
-        task_scheduler.Unregister(task);
         delete task;
     }
 
@@ -1517,7 +1521,13 @@ namespace hgl::graph
         }
 
         if (task->state == UploadTaskState::InFlight)
+        {
             task->state = UploadTaskState::Completed;
+        }
+        else if (task->state == UploadTaskState::Discarded)
+        {
+            // 撤销也是终态：恰好通知一次（与 FailTask/析构同口径）
+        }
 
         task->settled = true;
 
@@ -1569,101 +1579,112 @@ namespace hgl::graph
 
     void GpuUploadQueue::Update()
     {
-        MutexLock lock(&mutex_);
+        ValueArray<GpuUploadTask *> cancelled_notify;
 
-        // 1. 检查已在飞任务的完成状态
-        if (task_scheduler.InFlightTasks().GetCount() > 0)
         {
-            bool transfer_done = (!transfer_queue_ || transfer_queue_->IsLastSubmitComplete());
-            bool graphics_done = (!graphics_queue_ || graphics_queue_->IsLastSubmitComplete());
+            MutexLock lock(&mutex_);
 
-            for (int i = task_scheduler.InFlightTasks().GetCount() - 1; i >= 0; --i)
+            // 1. 检查已在飞任务的完成状态
+            if (task_scheduler.InFlightTasks().GetCount() > 0)
             {
-                GpuUploadTask *task = task_scheduler.InFlightTasks()[i];
+                bool transfer_done = (!transfer_queue_ || transfer_queue_->IsLastSubmitComplete());
+                bool graphics_done = (!graphics_queue_ || graphics_queue_->IsLastSubmitComplete());
 
-                if (task->submit_unknown)
+                for (int i = task_scheduler.InFlightTasks().GetCount() - 1; i >= 0; --i)
                 {
-                    // 驱动可能已发出但结果不可判定：既不能按水位猜完成，也不能在
-                    // 这里发业务终态。调用方收到终态就会回收共享 staging / 目标载荷，
-                    // 而此时 GPU 可能仍在读写它们 —— 队列自己不删 staging 也保护不了
-                    // 外部 owner。终态推迟到 `Quiesce()`（设备级 WaitIdle 之后）恰好发一次。
-                    //
-                    // staging 预算也保持占用：提前退还等于宣称「这份显存可以再分配」，
-                    // 与保活语义矛盾。背压由关闭/静默点解除。
-                    continue;
-                }
+                    GpuUploadTask *task = task_scheduler.InFlightTasks()[i];
 
-                bool done;
-                if (task->kind == GpuUploadKind::BufferToBuffer && task->uses_recorded)
-                {
-                    // 缓冲支路已接入用途登记：完成判据只认本次提交的真实凭据。
-                    // 水位（IsLastSubmitComplete）说的是「最后一次提交」，多任务
-                    // 共用一条队列时它会把别的批次的完成算到本资源头上。
-                    ReportBufferTaskCompletion(task);
-                    done = task->completion_reported;
-                }
-                else
-                {
-                    done = (task->backend == UploadBackendType::GpuTransferDma) ? transfer_done : graphics_done;
-                }
+                    if (task->submit_unknown)
+                    {
+                        // 驱动可能已发出但结果不可判定：既不能按水位猜完成，也不能在
+                        // 这里发业务终态。调用方收到终态就会回收共享 staging / 目标载荷，
+                        // 而此时 GPU 可能仍在读写它们 —— 队列自己不删 staging 也保护不了
+                        // 外部 owner。终态推迟到 `Quiesce()`（设备级 WaitIdle 之后）恰好发一次。
+                        //
+                        // staging 预算也保持占用：提前退还等于宣称「这份显存可以再分配」，
+                        // 与保活语义矛盾。背压由关闭/静默点解除。
+                        continue;
+                    }
 
-                if (done && SettleTask(task))
+                    bool done;
+                    if (task->kind == GpuUploadKind::BufferToBuffer && task->uses_recorded)
+                    {
+                        // 缓冲支路已接入用途登记：完成判据只认本次提交的真实凭据。
+                        // 水位（IsLastSubmitComplete）说的是「最后一次提交」，多任务
+                        // 共用一条队列时它会把别的批次的完成算到本资源头上。
+                        ReportBufferTaskCompletion(task);
+                        done = task->completion_reported;
+                    }
+                    else
+                    {
+                        done = (task->backend == UploadBackendType::GpuTransferDma) ? transfer_done : graphics_done;
+                    }
+
+                    if (done && SettleTask(task))
+                    {
+                        task_scheduler.RemoveInFlight(i);
+                    }
+                }
+            }
+
+            // 2. 按优先级由高到低调度就绪任务
+            for (int p = 0; p < static_cast<int>(UploadPriority::Count); ++p)
+            {
+                bool stop_priority = false;
+
+                while (task_scheduler.QueuedCount(size_t(p)) > 0)
                 {
-                    task_scheduler.RemoveInFlight(i);
+                    GpuUploadTask *task = task_scheduler.QueuedHead(size_t(p));
+                    if (task->state == UploadTaskState::Cancelled)
+                    {
+                        // 就绪任务被取消：必须先在锁内弹出并注销，再于锁外派发回调，
+                        // 杜绝回调重入导致重复调度与 Double-Free
+                        task_scheduler.PopQueued(size_t(p));
+                        task_scheduler.Unregister(task);
+                        cancelled_notify.Add(task);
+                        continue;
+                    }
+
+                    // Staging 显存背压控制
+                    if (task_scheduler.WouldExceedBudget(task))
+                    {
+                        // 显存预算达上限，暂缓派发本批 DMA 任务
+                        break;
+                    }
+
+                    task_scheduler.PopQueued(size_t(p));
+
+                    switch (DispatchTask(task))
+                    {
+                        case DispatchOutcome::Submitted:
+                            break;
+
+                        case DispatchOutcome::Failed:
+                            // 终态失败：退还 staging 记账、回调 on_complete、注销并销毁任务。
+                            // 旧实现直接丢弃 ⇒ 上层永不知情且任务句柄悬空。
+                            FailTask(task, u8"dispatch failed");
+                            break;
+
+                        case DispatchOutcome::Deferred:
+                            // 队列暂时忙：放回队首，结束本优先级本轮调度（下轮 Update 再试）。
+                            DeferTask(task);
+                            stop_priority = true;
+                            break;
+                    }
+
+                    if (stop_priority)
+                        break;
                 }
             }
         }
 
-        // 2. 按优先级由高到低调度就绪任务
-        for (int p = 0; p < static_cast<int>(UploadPriority::Count); ++p)
+        // 3. 锁外安全派发就绪 Cancelled 回调并销毁任务
+        for (int i = 0; i < cancelled_notify.GetCount(); ++i)
         {
-            bool stop_priority = false;
-
-            while (task_scheduler.QueuedCount(size_t(p)) > 0)
-            {
-                GpuUploadTask *task = task_scheduler.QueuedHead(size_t(p));
-                if (task->state == UploadTaskState::Cancelled)
-                {
-                    // 就绪任务尚未派发：无 staging 记账、无环形占用，析构会释放
-                    // 自持的独立 staging。终态回调必须恰好补发一次。
-                    if (task->on_complete)
-                        task->on_complete(task, task->user_data);
-                    task_scheduler.Unregister(task);
-                    delete task;
-                    task_scheduler.PopQueued(size_t(p));
-                    continue;
-                }
-
-                // Staging 显存背压控制
-                if (task_scheduler.WouldExceedBudget(task))
-                {
-                    // 显存预算达上限，暂缓派发本批 DMA 任务
-                    break;
-                }
-
-                task_scheduler.PopQueued(size_t(p));
-
-                switch (DispatchTask(task))
-                {
-                    case DispatchOutcome::Submitted:
-                        break;
-
-                    case DispatchOutcome::Failed:
-                        // 终态失败：退还 staging 记账、回调 on_complete、注销并销毁任务。
-                        // 旧实现直接丢弃 ⇒ 上层永不知情且任务句柄悬空。
-                        FailTask(task, u8"dispatch failed");
-                        break;
-
-                    case DispatchOutcome::Deferred:
-                        // 队列暂时忙：放回队首，结束本优先级本轮调度（下轮 Update 再试）。
-                        DeferTask(task);
-                        stop_priority = true;
-                        break;
-                }
-
-                if (stop_priority)
-                    break;
-            }
+            GpuUploadTask *task = cancelled_notify[i];
+            if (task->on_complete)
+                task->on_complete(task, task->user_data);
+            delete task;
         }
     }
 

@@ -706,7 +706,7 @@ namespace
                 probe->task_still_found_in_callback = true;
 
             const UploadTaskState state = probe->queue->GetTaskState(probe->task_id);
-            if (state == UploadTaskState::Queued || state == UploadTaskState::Cancelled)
+            if (state == UploadTaskState::Queued)
                 probe->task_still_in_flight_or_queued = true;
         }
     }
