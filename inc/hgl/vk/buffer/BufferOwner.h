@@ -2,6 +2,7 @@
 
 #include<hgl/vk/buffer/BufferMemory.h>
 #include<hgl/vk/buffer/BufferPolicy.h>
+#include<hgl/vk/buffer/BufferContentSource.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKFrameSubmission.h>
@@ -137,6 +138,9 @@ protected:
     /// NSDMI 保证**所有**子类（含默认构造路径）都铸造独立令牌。
     hgl::SharedPtr<BufferLiveness> liveness_{new BufferLiveness};
 
+    /// 内容来源（阶段 C11）：创建/重传提交的字节与版本，决定能否无损卸载。
+    BufferContentSource content_source;
+
     BufferOwner() = default;
 
     BufferOwner(VkDevice d, const DeviceBufferData &b) : device(d), buf(b) {}
@@ -241,6 +245,20 @@ public:
 
     /// 进程唯一身份（0 不会出现）；用途集合/依赖闭包的资源键来源。
     uint64_t          GetUniqueID()                  const noexcept { return owner_id_; }
+
+    // ---- 内容来源（阶段 C11 试点前提）------------------------------------
+
+    BufferContentSource       &GetContentSource()       noexcept { return content_source; }
+    const BufferContentSource &GetContentSource() const noexcept { return content_source; }
+
+    /// 记录创建/重传时提交的最新字节与版本。失败不改变现有内容来源。
+    bool CaptureContent(const void *data, const uint64 byte_size, const uint64 content_version) noexcept
+    {
+        return content_source.Capture(data, byte_size, content_version);
+    }
+
+    /// 内容已变但镜像不可用（如 GPU 侧写入）：无损卸载必须被拒绝。
+    void InvalidateContent() noexcept { content_source.Invalidate(); }
 
     /// 用途集合资源键。generation = 槽位代际：同槽位复用必然换代际，旧键不再命中。
     ResourceKey       GetResourceKey()               const

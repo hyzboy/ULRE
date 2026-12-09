@@ -2749,8 +2749,12 @@ namespace
               "BO-33 身份不符必须点名 settle-unknown-submission");
         Check(SegmentContains(src, "\"settle-unknown-submission\"",
                               "const graph::FrameDiag diag = use_set.ReportCompletion(",
-                              "queue->IsSubmissionComplete(token)"),
+                              "const graph::DeviceQueueCompletionOracle oracle(queue);"),
               "BO-33 身份门必须先于完成查询");
+        Check(CountOccurrences(src, "completion = oracle.Query(token);") == 2,
+              "BO-33 等待前后都须经统一判定器，支持历史完成记录回收");
+        Check(CountOccurrences(src, "\"settle-proof-unavailable\"") == 1,
+              "BO-33 证据不可用必须区别于在飞或等待超时");
         Check(SegmentContains(src, "if(token.queue_instance!=queue->GetInstanceId()",
                               "\"settle-unknown-submission\"",
                               "token.device_generation!=queue->GetDeviceGeneration()"),
@@ -2778,7 +2782,7 @@ namespace
         Check(CountOccurrences(cull, "hzb_depth_handle_,graph::ResourceUsage::Read);") == 1,
               "BO-33 HZB 读用途只在 cull dispatch 登记一次（写独占已覆盖压缩站点的读）");
 
-        // 33e：提交凭据必须被保存，且两条槽位复用路径都收敛（关闭路径阻塞等待）。
+        // 33e：提交凭据必须被保存，且两条槽位复用路径都按精确 token 收敛。
         Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot]=cull_token;") == 1,
               "BO-33 提交成功必须保存凭据（不得丢在局部变量里）");
         Check(CountOccurrences(cull, "SettleComputeSubmission(cull_cmds_[") == 2,
@@ -2789,8 +2793,12 @@ namespace
               "BO-33 关闭路径必须阻塞等待完成证明");
         Check(SegmentContains(cull, "bool GPUCullSystem::WaitForCullSlot(uint32_t slot)",
                               "cull_cmd_submitted_[slot] = false;",
-                              "false);"),
-              "BO-33 槽位复用路径必须非阻塞查询（fence 已证明完成）");
+                              "true);"),
+              "BO-33 槽位复用必须阻塞等待该命令的精确提交凭据");
+        Check(!SegmentContains(cull, "bool GPUCullSystem::WaitForCullSlot(uint32_t slot)",
+                               "cull_cmd_submitted_[slot] = false;",
+                               "WaitFenceAt("),
+              "BO-33 槽位复用不得以 fence 槽替代命令的提交凭据");
         Check(CountOccurrences(cull, "cull_submit_tokens_[i] = graph::GpuSubmissionToken{};") == 1,
               "BO-33 关闭收尾必须清零全部槽位凭据");
         Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot] = graph::GpuSubmissionToken{};") == 1,
@@ -3226,6 +3234,72 @@ namespace
                               "const size_t     tracked0  = device->GetTrackedObjectCount();"),
               "CG-6 读回预热必须排在首轮基线采样之前");
     }
+    // ── C11：内容来源契约（试点无损卸载的前提）────────────────────────────
+    void TestBufferContentSourceContract()
+    {
+        BufferContentSource source;
+        Check(source.GetAbility() == BufferContentAbility::NoSource,
+              "CS-1 未捕获时能力必须是 NoSource");
+        Check(!source.HasLatestContent(), "CS-1 未捕获时不得声称有最新内容");
+
+        uint8 out[16] = {};
+        uint64 version = 0;
+        Check(!source.CopyLatest(out, sizeof(out), 0, version),
+              "CS-1 无镜像时不得拷出内容");
+
+        const uint32 indices[3] = {7, 8, 9};
+        Check(source.Capture(indices, sizeof(indices), 1), "CS-2 合法捕获必须成功");
+        Check(source.GetAbility() == BufferContentAbility::CpuMirror,
+              "CS-2 捕获后能力必须是 CPU 镜像");
+        Check(source.GetVersion() == 1 && source.GetByteSize() == sizeof(indices),
+              "CS-2 版本与字节数必须如实记录");
+        Check(source.HasLatestContent(), "CS-2 捕获后必须可判定为可恢复");
+
+        // 失败捕获不得破坏现有镜像。
+        Check(!source.Capture(nullptr, sizeof(indices), 2), "CS-3 空指针必须被拒");
+        Check(!source.Capture(indices, 0, 2), "CS-3 零字节必须被拒");
+        Check(!source.Capture(indices, sizeof(indices), 0), "CS-3 零版本必须被拒");
+        Check(source.GetVersion() == 1 && source.HasLatestContent(),
+              "CS-3 失败捕获不得改变现有内容来源");
+
+        memset(out, 0, sizeof(out));
+        Check(source.CopyLatest(out, sizeof(out), 1, version) &&
+              version == 1 && memcmp(out, indices, sizeof(indices)) == 0,
+              "CS-4 同版本必须拷出完全一致的字节");
+
+        Check(!source.CopyLatest(out, sizeof(out), 99, version) && version == 0,
+              "CS-4 版本不符必须拒绝且不回报版本");
+        Check(!source.CopyLatest(out, sizeof(indices) - 1, 1, version),
+              "CS-4 容量不足必须拒绝");
+
+        const uint32 newer[2] = {42, 43};
+        Check(source.Capture(newer, sizeof(newer), 2), "CS-5 重传必须可推进版本");
+        Check(!source.CopyLatest(out, sizeof(out), 1, version),
+              "CS-5 旧版本在重传后必须不再可取");
+        Check(source.CopyLatest(out, sizeof(out), 2, version) && version == 2,
+              "CS-5 新版本必须可取");
+
+        source.Invalidate();
+        Check(source.GetAbility() == BufferContentAbility::NoSource &&
+              !source.HasLatestContent() && source.GetVersion() == 0,
+              "CS-6 作废后不得再声称可无损恢复");
+        Check(!source.CopyLatest(out, sizeof(out), 0, version),
+              "CS-6 作废后不得拷出旧镜像");
+
+        // 载荷侧委托：BufferOwner 只转发，不另存一份状态。
+        struct ContentProbe : BufferOwner
+        {
+            ContentProbe() { buffer_kind = BufferKind::Unknown; }
+        };
+
+        ContentProbe probe;
+        Check(!probe.GetContentSource().HasLatestContent(), "CS-7 新载荷默认无内容来源");
+        Check(probe.CaptureContent(indices, sizeof(indices), 3), "CS-7 载荷必须能捕获内容");
+        Check(probe.GetContentSource().GetVersion() == 3, "CS-7 载荷必须保留版本");
+        probe.InvalidateContent();
+        Check(!probe.GetContentSource().HasLatestContent(), "CS-7 载荷必须能作废内容");
+    }
+
 }//namespace
 
 int main()
@@ -3233,6 +3307,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestBufferHandleLifecycle"));
 
     TestBufferKindDiscriminator();
+    TestBufferContentSourceContract();
     TestUniqueOwnershipAndRoundTrip();
     TestFailureLeavesNoHalfRegistration();
     TestBorrowBlocksAdmittedClose();

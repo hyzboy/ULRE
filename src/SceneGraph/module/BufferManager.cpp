@@ -1,5 +1,6 @@
 ﻿#include<hgl/graph/module/BufferManager.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/log/Log.h>
 #include <cstdint>
 
 namespace hgl::graph{
@@ -107,6 +108,17 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
         // 登记失败 ⇒ 就地销毁刚建的 GPU 缓冲，绝不留下「已创建但未登记」的半登记。
         delete buf;
         return BufferHandle();
+    }
+
+    // 内容来源：IndexBuffer 不保留索引字节，试点（C11/C12）需要可恢复的最新内容。
+    // 只在创建时确实提交了数据才捕获；未提交数据必须保持 NoSource，绝不假装可重建。
+    const uint32 stride = buf->GetStride();
+
+    if (data && stride != 0)
+    {
+        if (!buf->CaptureContent(data, uint64_t(stride) * uint64_t(count), 1))
+            GLogWarning(u8"[BufferManager] IBO 内容镜像捕获失败，该缓冲不得无损卸载: count=%u stride=%u",
+                        count, stride);
     }
 
     return handle;
