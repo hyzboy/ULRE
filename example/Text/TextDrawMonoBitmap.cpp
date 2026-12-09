@@ -32,6 +32,11 @@ private:
 
     ECSContext *        ecs_world           = nullptr;
 
+    /// 字体源租约：`TextComponent::font_source` 只是**观察指针**（见组件注释），
+    /// 必须在应用存活期间持有租约，否则文本管线在建字形时会读到已释放的源。
+    FontSourceLease     font_vga16;
+    FontSourceLease     font_fmt08;
+
 private:
 
     /**
@@ -127,25 +132,25 @@ protected:
             return(false);
 
         // 1. 8x16 点阵字体：VGA8.F16
-        FontSourceLease fs_vga16=CreateMonoBitmapFontSource(OS_TEXT("res/font/VGA8.F16"), 8, 16);
-        if(!fs_vga16)
+        font_vga16=CreateMonoBitmapFontSource(OS_TEXT("res/font/VGA8.F16"), 8, 16);
+        if(!font_vga16)
             return(false);
 
         // 2. 8x8 点阵字体：FM-T-437.F08
-        FontSourceLease fs_fmt08=CreateMonoBitmapFontSource(OS_TEXT("res/font/FM-T-437.F08"), 8, 8);
-        if(!fs_fmt08)
+        font_fmt08=CreateMonoBitmapFontSource(OS_TEXT("res/font/FM-T-437.F08"), 8, 8);
+        if(!font_fmt08)
             return(false);
 
         // 点阵字形本身就是最终灰度，没有距离场，无需也不必开启 SDF
-        if(fs_vga16->IsSDFEnabled() || fs_fmt08->IsSDFEnabled())
+        if(font_vga16->IsSDFEnabled() || font_fmt08->IsSDFEnabled())
             return(false);
 
         math::Vector2i pos={40, 40};
 
-        if(!AddFontShowcase(fs_vga16.Get(), OS_TEXT("=== MonoBitmapFontSource: VGA8.F16 (8x16) ==="), pos))
+        if(!AddFontShowcase(font_vga16.Get(), OS_TEXT("=== MonoBitmapFontSource: VGA8.F16 (8x16) ==="), pos))
             return(false);
 
-        if(!AddFontShowcase(fs_fmt08.Get(), OS_TEXT("=== MonoBitmapFontSource: FM-T-437.F08 (8x8) ==="), pos))
+        if(!AddFontShowcase(font_fmt08.Get(), OS_TEXT("=== MonoBitmapFontSource: FM-T-437.F08 (8x8) ==="), pos))
             return(false);
 
         return(true);
