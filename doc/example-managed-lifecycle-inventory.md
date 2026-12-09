@@ -315,6 +315,18 @@
 `No live objects` 之前崩溃。三者栈点不同（Jolt `PhysicsSystem` / `RenderPass` / `MutexLock`），
 需要单独排查；在修复前，这三个示例的运行证据保持“未验证”。
 
+### 8.4 C4 批次结果（业务层调用管理器销毁）
+
+`BasicLitMeshes` 删除析构里的 `GeometryManager::Release()`，`AutoDelete<VertexDataManager>`
+改为借用池，仅保留示例自己的 `level_instance.Release()`。
+
+| 项 | 结果 |
+| --- | --- |
+| 构建 | OK |
+| 12 帧 clean-exit | exit 0，目标报警 0，`No live objects`，`status=Closed` |
+| 证据 | `c4-BasicLitMeshes.log` |
+
+
 
 
 

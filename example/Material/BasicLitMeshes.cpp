@@ -1,4 +1,5 @@
 #include <hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/asset/LevelAssetRegistry.h>
 #include <hgl/world/assembly/LevelLoader.h>
@@ -29,18 +30,17 @@ class BasicLitMeshesApp : public WorkObject
 {
 private:
     ECSContext *ecs_context = nullptr;
-    AutoDelete<VertexDataManager> mesh_vdm;
+    VertexDataManager *mesh_vdm = nullptr;
     LevelInstance level_instance;
 
     bool InitVDM()
     {
-        auto *buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager)
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager)
             return false;
 
-        mesh_vdm = new VertexDataManager(
-            buffer_manager,
-            CreateStandardGeometryVertexFormat());
+        // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
+        mesh_vdm = geometry_manager->CreateVertexDataManager(CreateStandardGeometryVertexFormat());
         return mesh_vdm && mesh_vdm->Init(
             HGL_SIZE_1MB,
             HGL_SIZE_1MB,
@@ -71,11 +71,23 @@ private:
 public:
     ~BasicLitMeshesApp()
     {
+        // 只结束示例自己的关卡作用域；几何与顶点池分别由 GeometryAssetRegistry /
+        // GeometryManager 在关闭序列中统一回收，业务层不拆除管理器。
         level_instance.Release();
-        if (auto *geometry_manager = GetManager<GeometryManager>())
-            geometry_manager->Release();
-        mesh_vdm = nullptr;
     }
+
+    void Tick(double delta) override
+    {
+        bounded_run_.TickFrame();
+        WorkObject::Tick(delta);
+    }
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
+
+    ulre_example::BoundedRun bounded_run_{"BLM"};
 
     bool Init() override
     {
