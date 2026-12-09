@@ -232,8 +232,6 @@ namespace
         Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
               HolderHandoffStatus::RejectedCapacity, "退休登记应被拒绝");
         Check(registry.HasPendingReturn(handle), "退休登记失败不得丢失责任");
-        Check(registry.Clear() == 0, "关闭清账无在世份额");
-        Check(registry.HasPendingReturn(handle), "关闭清账不得丢失待交接身份");
         Check(book.SetCapacityLimitForTesting(1), "前置：恢复退休簿容量");
         Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
               HolderHandoffStatus::Accepted, "恢复容量后可登记");
@@ -285,15 +283,21 @@ namespace
         Check(registry.Acquire(a, first) == HolderAcquireStatus::Ok &&
               registry.Acquire(a, second) == HolderAcquireStatus::Ok &&
               registry.Acquire(b, third) == HolderAcquireStatus::Ok, "前置：取得三份权益");
-        Check(registry.Clear() == 3, "关闭时必须作废全部在世份额");
+        Check(registry.BeginClose() == 3, "关闭时必须报告三个在世份额");
+        Check(registry.LiveShareCount() == 3 && registry.PendingReturnCount() == 0,
+              "关闭不得作废仍在使用的份额或提前创建退休责任");
+        Share denied;
+        Check(registry.Acquire(MakeHandle(13, 1), denied) == HolderAcquireStatus::Closing &&
+              registry.GetStats().closing, "关闭后不得为其他身份发行新份额");
+        Check(first.Release() == HolderReleaseStatus::Released &&
+              second.Release() == HolderReleaseStatus::ReleasedLast &&
+              third.Release() == HolderReleaseStatus::ReleasedLast,
+              "关闭后既有份额仍须正常归还");
         Check(registry.PendingReturnCount() == 2 &&
               registry.HasPendingReturn(a) && registry.HasPendingReturn(b),
-              "关闭时每个身份必须保留一条待交接记录");
-        Check(first.Release() == HolderReleaseStatus::StaleShare &&
-              second.Release() == HolderReleaseStatus::StaleShare &&
-              third.Release() == HolderReleaseStatus::StaleShare,
-              "被作废份额不得重复归还");
-        Check(registry.PendingReturnCount() == 2, "旧份额归还不得移除待交接记录");
+              "最后归还后每个身份必须保留一条待交接记录");
+        Check(registry.Clear() == 0 && registry.PendingReturnCount() == 2,
+              "重复关闭不得丢失待交接记录");
     }
 }//namespace
 

@@ -46,7 +46,7 @@ namespace hgl
         Capacity,        ///< 份额已达上限或扩容失败：计数与序号均未改变
         ShareBusy,       ///< 出参份额仍有效：调用方必须先归还或移动走
         RegistryClosed,  ///< 注册表已销毁（只能经残留份额观察到）
-        Closing,         ///< 最后一份已归还，待管理器接管退休
+        Closing,         ///< 注册表关闭，或最后一份已归还并待管理器接管退休
     };
 
     /// 份额归还的结论。
@@ -212,6 +212,7 @@ namespace hgl
             uint32 pending_returns    = 0;   ///< 最后一份归还后待管理器处理的身份数
             uint32 peak_shares        = 0;   ///< 历史在世份额峰值
             uint32 slot_count         = 0;   ///< 份额槽位数（含已归还）
+            bool   closing            = false;
             uint64 total_acquired     = 0;
             uint64 total_released     = 0;
             uint64 released_last      = 0;   ///< 归还后该身份无份额的次数
@@ -243,6 +244,7 @@ namespace hgl
         uint32 live_identities = 0;
         uint32 pending_returns = 0;
         uint32 peak_shares     = 0;
+        bool closing           = false;
 
         mutable Stats stats;
 
@@ -358,7 +360,7 @@ namespace hgl
             if (!cookie->alive.load())
                 return HolderAcquireStatus::RegistryClosed;
 
-            if (HasPendingReturn(handle))
+            if (closing || HasPendingReturn(handle))
             {
                 ++stats.rejected_closing;
                 return HolderAcquireStatus::Closing;
@@ -554,33 +556,15 @@ namespace hgl
             return cleared;
         }
 
-        /// 作废在世份额（关闭期），并为每个身份保留待交接记录；不析构载荷。
-        uint32 Clear() noexcept
+        /// 关闭新份额准入，返回仍在世的份额数；既有份额和待交接责任均保留。
+        uint32 BeginClose() noexcept
         {
-            uint32 cleared = 0;
-
-            for (int i = 0; i < slots.GetCount(); ++i)
-            {
-                Slot &slot = slots[i];
-
-                if (!slot.alive)
-                    continue;
-
-                slot.alive = false;
-                if (!HasPendingReturn(slot.handle))
-                {
-                    slot.pending_return = true;
-                    ++pending_returns;
-                }
-                ++cleared;
-            }
-
-            live_shares     = 0;
-            live_identities = 0;
-            stats.forgotten += cleared;
-
-            return cleared;
+            closing = true;
+            return live_shares;
         }
+
+        /// 兼容入口；与 BeginClose 一样，不作废在世份额。
+        uint32 Clear() noexcept { return BeginClose(); }
 
         /// 诊断用无租约身份列举（只读，仅拥有者线程）。
         template<typename Visitor>
@@ -603,6 +587,7 @@ namespace hgl
             snapshot.pending_returns = pending_returns;
             snapshot.peak_shares     = peak_shares;
             snapshot.slot_count      = static_cast<uint32>(slots.GetCount());
+            snapshot.closing         = closing;
             return snapshot;
         }
 
