@@ -8522,3 +8522,186 @@ fixture 退出码实测 **3221225477（0xC0000005）**，两轮一致。日志�
 新增的 `test_resource_e2e.py` 位于 `tools/`，触发 §103 记录的 Windows 大小写问题，
 入库走 `git hash-object -w` 加 `git update-index --add --cacheinfo 100644`，
 再以 `git diff --cached --name-only` 核对。
+## §107 rh11-gpu-geometry：几何在飞退休的真机验收与三处静默泄漏
+
+### 107.1 既有测试为何不足以验收
+
+§80.1 对本节点只写了一句「真机 GPU 校验 + 证据」。落地前先把既有资产盘了一遍：
+`TestGeometryRetirement` 是纯离线的判定次序台架，`TestGeometryGateCredential` 是源码契约，
+`TestBufferRetireGPU` 只覆盖裸缓冲、不经过几何资产析构，`TestHotUnloadStressGPU` 走的是
+纹理与模型模板热卸载。**没有任何一条用例让「几何资产带着在飞绘制被退役」这件事在真机上跑完。**
+因此本节点新增 `src/ecs/tests/TestGeometryRetireGPU.cpp`（598 行），并注册进
+`src/ecs/CMakeLists.txt` 的两个注册区（LABELS `ecs;render;gpu;geometry;retire`，
+TIMEOUT 180，RUN_SERIAL TRUE）。
+
+### 107.2 两轮结构
+
+| 轮次 | 资产 | 链路 |
+| --- | --- | --- |
+| `RunInflightRound` | A | 内建 `GeometryAssetSpec` 建几何 → 上传 → 在飞提交 → 请求退役 → 证明完成 → 泵释放 |
+| `RunDispatchRound` | B | 负路径：设备未静默时拒绝释放 → 句柄进派发簿 → `DispatchCredentialRetires` 带 token 入队 → 关闭期兑现 |
+
+`Probe` 的 `obs_queue` 由 `device->CreateQueue` 产出、调用方拥有；`GraphicsContext::Close()`
+排在 `Teardown` 之前，故关闭期 `obs_queue` 仍活、环仍在册。`delete cmd` 一律排在
+`WaitProven` 之后，避免 VUID-vkFreeCommandBuffers-pCommandBuffers-00047。
+
+两处按实读推翻的草稿假设：`AssetAdmissionGate` 的 `gpu_retire_open_` **默认为 true**，
+测试无需显式开闸；`GeometryAssetSpec` 的 `cluster_count == 0` 是合法输入
+（`VKGeometry.cpp:495-560` 据此决定是否置 `HasDag`），故不对 DAG 标志做硬断言，
+改用三条非空洞断言链证明资产确实建成了可绘制几何。
+
+### 107.3 首跑泄漏与三层因果
+
+首跑 134 项里 2 项失败，`vkDestroyDevice` 报 **32 个泄漏对象**（VkBuffer 16 加
+VkDeviceMemory 16），并触发 VUID-vkDestroyDevice-device-05137。逐层读源码后定性为
+**同一根因的三层**，全部是生产缺陷而非台架问题：
+
+| 层 | 位置 | 缺陷 | 后果 |
+| --- | --- | --- | --- |
+| 1 | `BufferManager::Release(BufferOwner*)` | 拒绝分支只 `GLogWarning` 不 park | 三个 VAB 句柄无人接管 |
+| 2 | `GraphicsContext::Close` | 对派发簿只 `Clear()` 不兑现 | 连走句柄入口的 IBO 也泄漏 |
+| 3 | 两条退休泵 | oracle 只覆盖纹理上传队列 | 已 park 的记录永远判 Unknown |
+
+第 1 层的关键事实：`GeometryDataPrivateBufferBM` 析构对三个 VAB 调的是**通用对象入口**，
+只有 IBO 调 `ReleaseIBO(handle)`。rh7 的 park 接线只接了三个**句柄**入口，漏了通用入口。
+日志文案 `buffer kept in handle map for later pump` 听着像有推迟泵，实读拒绝分支什么都没做。
+
+第 3 层的关键事实：`DispatchCredentialRetires` 受理**任意队列**的凭据，而
+`PumpBufferRetirement` / `PumpAssetRetirement` 现场装配的 `MultiQueueCompletionOracle`
+只 `Add` 了 TextureManager 的两条上传队列 wrapper。生产唯一派发点
+`src/ecs/support/render/WorldRenderRunner.cpp:2160` 用的是**渲染目标队列**，不在名单内。
+**接受面大于证明面**，记录永远 Unknown，静默泄漏。
+
+修完前两层后重跑仍 2 项失败，但 `Found N undestroyed buffers` 消失、存活对象由
+**32 降到 16**。这个中间形态是定位第三层的直接依据：判修复见效要看形态，不能只看 PASS/FAIL。
+
+### 107.4 修法：设备级完成预言机
+
+不继续往 `MultiQueueCompletionOracle` 里 `Add` 队列，原因是
+`VKDevice.cpp:1076-1112` 明确写明**不追踪 wrapper、调用方拥有其生命周期**，
+引擎侧没有任何可枚举的队列集合。故在 `inc/hgl/vk/DeviceQueueCompletionOracle.h` 新增：
+
+```cpp
+class TrackerCompletionOracle final : public SubmissionCompletionOracle
+{
+    SubmissionTracker *tracker = nullptr;
+
+    struct RingQuerySource final : public ISubmissionQuerySource
+    {
+        SubmissionTracker *tracker;
+        uint64_t ring_id;
+        // 四个方法都返回实时状态，不做快照
+    };
+
+public:
+    SubmissionCompletion Query(const GpuSubmissionToken &token) const override
+    {
+        if (tracker == nullptr || !token.IsValid())
+            return SubmissionCompletion::Unknown;
+        const RingQuerySource source(tracker, token.queue_instance);
+        const DeviceQueueCompletionOracle single(&source);
+        return single.Query(token);
+    }
+};
+```
+
+按凭据自带的 `queue_instance` **现场绑定**查询来源，复用既有九条判定次序，
+覆盖设备全部在册环。两条泵改为：
+
+```cpp
+TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
+const int released = buffer_retire_ring_.Pump(&oracle);
+```
+
+`MultiQueueCompletionOracle` 类本身保留未删。`RingQuerySource` 有基类，
+C++17 聚合 brace-init 会把首元素当基类初始化器，故显式写构造函数。
+
+第 1 层按 `buf->GetBufferKind()` 分派 `ParkIBO` / `ParkVAB` / `ParkDeviceBuffer`，
+`Unknown` 保持原行为（未纳入句柄表所有权语义）。第 2 层在 `device->IsQuiesceProven()`
+成立时用 `drain_parked` 对三列逐条走 `RetireQuiesced`，`RejectedStale` 与
+`Retired` / `RetiredPendingUses` 都从簿里移除对应行，随后才进入既有 IBO 收敛块。
+
+### 107.5 环身份永不可复用
+
+离线台架 `TestDeferredRetirementQueue.cpp` 新增 TQ-1 / TQ-2 / TQ-3：
+
+| 用例 | 钉住的事 |
+| --- | --- |
+| TQ-1 | 三条环零登记即可逐环释放；带缺陷对照块：旧式 oracle 对渲染队列凭据释放 0 条、`unknown_kept` 加 1，换设备级后立刻清空 |
+| TQ-2 | 空跟踪器、无效 token、未登记身份、旧代际、伪造 `fence_index`、`MarkDeviceLost` 全部 Unknown 且全程零释放 |
+| TQ-3 | 环注销后旧凭据 Unknown；同身份重登记必被拒；恢复只能走新 `queue_instance`，新环水位不外溢 |
+
+TQ-3 第一版按直觉断言「同身份可重登记」，实跑 4 项失败。失败日志里的生产
+`LogError` **提交环 9103 重复注册**直接指向 `VKSubmissionTracker.cpp:385`：
+
+```cpp
+if(FindRing(ring_id)!=nullptr)
+{
+    LogError(u8"提交环 %llu 重复注册", (unsigned long long)ring_id);
+    return false;
+}
+```
+
+`UnregisterRing` 只翻 `wrapper_registered=false`，`FindRing` 仍能找到，
+故同身份重登记必然失败。**这是「旧凭据不会被后来者背书」的结构性保证。**
+实读实现后把后半段改写为 9 条断言。另注：离线台架只把 `Check` 失败计数，
+生产 `LogError` 不计入失败，故可以故意触发被拒路径。
+
+### 107.6 源码契约测试同步
+
+本项目大量测试逐字断言生产源码文本，改生产源必须同步：
+
+| 断言 | 改写后要求 |
+| --- | --- |
+| `TestBufferHandleLifecycle` BO-13（三条） | 两条泵现场装配设备级预言机；覆盖全部在册环；不得再出现 `oracle.Add(upload->` |
+| `TestProductionRetireWiring` PW-3c1 | 预言机栈上装配设备级跟踪器，绝不长期持有 wrapper |
+
+### 107.7 实测
+
+环境 Windows，设备 **AMD Radeon RX 6700 XT**。10 个目标在两个目录各自**串行**构建
+（规避 LNK1235），全部 exit 0；取证矩阵在实现提交之后运行。
+
+| 测试 | build | build-bridge |
+| --- | --- | --- |
+| `TestGeometryRetireGPU` | Passed 1.17 sec | Passed 1.16 sec |
+| `TestDeferredRetirementQueue` | Passed 0.02 sec | Passed |
+| `TestBufferHandleLifecycle` | Passed 0.04 sec | Passed |
+| `TestProductionRetireWiring` | Passed 0.06 sec | Passed |
+| `TestBufferRetireGPU` | Passed 0.39 sec | Passed |
+| `TestGeometryGateCredential` | Passed 0.06 sec | Passed |
+| `TestHotUnloadStressGPU` | Passed 0.57 sec | Passed |
+| `TestRenderPassOwnership` | Passed 0.01 sec | Passed |
+| `TestGeometryRetirement` | Passed 0.04 sec | Passed |
+| `TestDeferredRetirementGPU` | Passed 0.19 sec | Passed |
+
+断言总数：`TestGeometryRetireGPU` **134 项全部通过（真实设备）**、
+`TestDeferredRetirementQueue` **444 项**、`TestBufferHandleLifecycle` **741 项**、
+`TestProductionRetireWiring` **89 项**。
+
+真机日志末尾三条关键行：`No live objects at device destruction`、
+`=== TestGeometryRetireGPU: 134 项全部通过（真实设备） ===`、`Passed`。
+validation 消息 0 条，`vkDestroyDevice` 前 undestroyed 对象 0 个。
+关闭期 `[CLOSE] residual after quiesce 已逐条归因: records=6 (complete=6 provable=0 abandoned=0)`，
+`res_blockage` 五个计数全为 0。
+
+**中途告警不是泄漏**：日志中途出现的 `27 objects still alive at device destruction`
+发生在 `GraphicsContext::Shutdown()` 销毁 GraphModuleManager 期间（命令池、fence、
+TransferSrcBuffer、8 个 Sampler、3 个 CmdBuf），随后逐条销毁。
+判泄漏只看 `vkDestroyDevice` 前的最终那条；中途快照是既有告警时机偏早，不属本节点范围。
+
+### 107.8 边界与取证时序
+
+本节点改了 `inc/hgl/vk/DeviceQueueCompletionOracle.h`，命中门禁的公共头双配置正则，
+故证据必须含 `build-bridge` 配置的测试命令，实测 10 条。
+`inc/hgl/graph/...` 不在该正则内，但同样在两个配置下验证过。
+
+两个构建目录的 ctest 编号不同（`TestGeometryRetireGPU` 在 `build` 是 234、
+在 `build-bridge` 是 243），门禁按名字校验而非编号。
+
+取证时序与 §103.9 / §105.9 / §106.8 同构：先落实现提交
+`320ab855839dfd0501579ccac36813e67368794d`（10 文件 / 971 行新增 / 49 行删除），
+再跑双配置矩阵，入库数据取自该轮。`build.verified_at` 晚于全部 source 的最后提交时间。
+
+不在本节点范围：`rh11-gpu-pipeline` 与 `rh11-gpu-texture` 各自的真机验收、
+fixture 关闭崩溃（归 `rh11-multiworld-close`）。本次 oracle 修复很可能一并补上了
+它们的收敛缺口，但仍须各自取证，不得以本节点的绿代偿。

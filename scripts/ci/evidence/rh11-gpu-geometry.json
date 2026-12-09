@@ -1,0 +1,257 @@
+{
+  "task": "rh11-gpu-geometry",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "320ab855839dfd0501579ccac36813e67368794d",
+  "prerequisites": [
+    {
+      "id": "rh7-unpin-gate",
+      "status": "done",
+      "commit": "ca6d954940f7d528ef873c4fe42e8a6edaf9ef70",
+      "evidence": "scripts/ci/evidence/rh7-unpin-gate.json"
+    },
+    {
+      "id": "rh11-gpu-evidence-harness",
+      "status": "done",
+      "commit": "c89c83d3374c09850a7fba7d2acaf18ac15fc47d",
+      "evidence": "scripts/ci/evidence/rh11-gpu-evidence-harness.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "几何资产带在飞绘制退役在真机上完整收敛，设备销毁时零残留",
+      "status": "met",
+      "evidence": "新增 src/ecs/tests/TestGeometryRetireGPU.cpp 在真实 AMD Radeon RX 6700 XT 上跑两轮：RunInflightRound 用资产 A 走完整链（内建 GeometryAssetSpec 建几何、上传、在飞提交、请求退役、证明完成、泵释放），RunDispatchRound 用资产 B 走负路径加派发簿补救。实测 134 项全部通过，validation 消息 0 条，vkDestroyDevice 前 undestroyed 对象 0 个，日志末尾为 No live objects at device destruction。首轮同一测试曾在 vkDestroyDevice 报 32 个泄漏对象（VkBuffer 16 加 VkDeviceMemory 16）并触发 VUID-vkDestroyDevice-device-05137，修完三处生产缺陷后归零。真机日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\geo-run3v.txt"
+    },
+    {
+      "item": "通用 BufferManager 释放入口在设备未静默时必须有人接管句柄",
+      "status": "met",
+      "evidence": "src/SceneGraph/module/BufferManager.cpp 的通用 Release(BufferOwner*) 拒绝分支原先只打 GLogWarning 就返回，而 GeometryDataPrivateBufferBM 析构对三个 VAB 走的正是这条通用入口（只有 IBO 走 ReleaseIBO 句柄入口），rh7 的 park 接线因此漏掉了它。现按 buf->GetBufferKind() 分派 ParkIBO / ParkVAB / ParkDeviceBuffer，Unknown 保持原行为。真机日志中 buffer kept in handle map for later pump 之后不再出现 Found N undestroyed buffers，存活对象由 32 降到 16，证明这一层已被接管。"
+    },
+    {
+      "item": "GraphicsContext 关闭期必须兑现派发簿里的 parked 句柄而不是清空",
+      "status": "met",
+      "evidence": "src/SceneGraph/render/GraphicsContext.cpp 的 Close 原先对 credential_retire_book_ 只调 Clear()，派发簿里登记过的 IBO 句柄连同其 VkBuffer 一起被丢弃。现在在 device->IsQuiesceProven() 成立时，用 drain_parked 对 IBO / VAB / DeviceBuffer 三列逐条走 RetireQuiesced，RejectedStale 与 Retired / RetiredPendingUses 都从簿里移除对应行，随后才进入既有 IBO 收敛块。真机日志 [CLOSE] residual after quiesce 已逐条归因 records=6 complete=6 provable=0 abandoned=0，res_blockage 五个计数全为 0。"
+    },
+    {
+      "item": "退休泵的完成证明必须覆盖派发受理的全部队列，接受面不得大于证明面",
+      "status": "met",
+      "evidence": "PumpBufferRetirement 与 PumpAssetRetirement 原先现场装配的 MultiQueueCompletionOracle 只 Add 了 TextureManager 的两条上传队列 wrapper，而 DispatchCredentialRetires 受理任意队列的凭据；生产唯一派发点 src/ecs/support/render/WorldRenderRunner.cpp:2160 用的是渲染目标队列，不在名单内，记录永远判 Unknown 而静默泄漏。现新增 inc/hgl/vk/DeviceQueueCompletionOracle.h 的 TrackerCompletionOracle，按凭据自带的 queue_instance 现场绑定 RingQuerySource 后复用 DeviceQueueCompletionOracle 的九条判定次序，两条泵改用 device->GetSubmissionTracker() 装配，覆盖设备全部在册环。VKDevice 明确不追踪 wrapper（调用方拥有），无法枚举，故只能走设备级跟踪器。"
+    },
+    {
+      "item": "设备级预言机的覆盖面与 fail-closed 语义有离线用例逐条钉住",
+      "status": "met",
+      "evidence": "src/ecs/tests/TestDeferredRetirementQueue.cpp 新增 TQ-1 / TQ-2 / TQ-3。TQ-1 用三条环（31/32/33）证明零登记的 TrackerCompletionOracle 能逐环释放，并带缺陷对照块：只 Add 上传队列的旧式 MultiQueueCompletionOracle 对渲染队列凭据释放 0 条、PendingCount 保持 1、unknown_kept 加 1，换成设备级预言机后立刻释放并清空。TQ-2 逐条钉住空跟踪器、无效 token、未登记身份、旧代际、伪造 fence_index、MarkDeviceLost 全部返回 Unknown 且全程零释放，水位覆盖后才判 Complete。TQ-3 按 VKSubmissionTracker::RegisterRing 的真实语义断言环身份永不可复用：UnregisterRing 只翻 wrapper_registered，FindRing 仍能找到，故同身份重登记必被拒、环不回在册、旧凭据仍 Unknown，恢复只能走新 queue_instance，新环水位不外溢到旧凭据。该文件实测 444 项全部通过。"
+    },
+    {
+      "item": "改动公共头后两套编译期配置与既有退休回归全部保持绿",
+      "status": "met",
+      "evidence": "build（BRIDGE=OFF / DEBUG_VIEW=ON / PROFILING=OFF）与 build-bridge（BRIDGE=ON / PROFILING=ON）各 10 条 ctest 全绿，共 20 条。源码契约测试同步改写并实跑通过：TestBufferHandleLifecycle 的 BO-13 三条断言改为要求两条泵现场装配设备级预言机、覆盖全部在册环、且不得再依赖上传队列 wrapper 身份，实测 741 项全部通过；TestProductionRetireWiring 的 PW-3c1 改为要求栈上装配设备级跟踪器，实测 89 项全部通过。TestBufferRetireGPU / TestGeometryGateCredential / TestHotUnloadStressGPU / TestRenderPassOwnership / TestGeometryRetirement / TestDeferredRetirementGPU 六条既有回归在两个配置下均未受影响。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryRetireGPU-091410.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestDeferredRetirementQueue-091411.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBufferHandleLifecycle-091411.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionRetireWiring-091411.log"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBufferRetireGPU-091411.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryGateCredential",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryGateCredential$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryGateCredential-091412.log"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestHotUnloadStressGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestHotUnloadStressGPU-091412.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestRenderPassOwnership-091412.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryRetirement-091412.log"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestDeferredRetirementGPU-091413.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryRetireGPU-091410.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestDeferredRetirementQueue-091411.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBufferHandleLifecycle-091411.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionRetireWiring-091411.log"
+    },
+    {
+      "name": "TestBufferRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBufferRetireGPU-091411.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryGateCredential",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryGateCredential$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryGateCredential-091412.log"
+    },
+    {
+      "name": "TestHotUnloadStressGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestHotUnloadStressGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestHotUnloadStressGPU-091412.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestRenderPassOwnership-091413.log"
+    },
+    {
+      "name": "TestGeometryRetirement",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetirement$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryRetirement-091413.log"
+    },
+    {
+      "name": "TestDeferredRetirementGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestDeferredRetirementGPU-091413.log",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "inc/hgl/graph/core/GraphicsContext.h",
+    "inc/hgl/graph/module/GpuUploadQueue.h",
+    "inc/hgl/vk/DeviceQueueCompletionOracle.h",
+    "src/SceneGraph/module/BufferManager.cpp",
+    "src/SceneGraph/render/GraphicsContext.cpp",
+    "src/ecs/CMakeLists.txt",
+    "src/ecs/tests/TestBufferHandleLifecycle.cpp",
+    "src/ecs/tests/TestDeferredRetirementQueue.cpp",
+    "src/ecs/tests/TestGeometryRetireGPU.cpp",
+    "src/ecs/tests/TestProductionRetireWiring.cpp"
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestGeometryRetireGPU.cpp"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestGeometryRetireGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T09:14:32",
+    "seconds": 2.34,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\geo-build-final.txt"
+  },
+  "notes": [
+    "本节点的实现提交 320ab855839dfd0501579ccac36813e67368794d 共 10 个文件、971 行新增、49 行删除；取证矩阵在该提交之后运行，build.verified_at 晚于全部 source 的最后提交时间 2026-12-09T09:11:40。",
+    "三处缺陷是同一根因的三层：通用释放入口不 park、关闭期只 Clear 不兑现、退休泵证明面小于派发接受面。前两层让句柄无人接管，第三层让已接管的句柄永远判不出完成。只修前两层时真机存活对象由 32 降到 16 而非归零，这个中间形态是定位第三层的直接依据。",
+    "选择设备级 TrackerCompletionOracle 而不是继续往 MultiQueueCompletionOracle 里 Add 队列，是因为 VKDevice.cpp:1076-1112 明确写明不追踪 wrapper、调用方拥有其生命周期，引擎侧没有任何可枚举的队列集合；按凭据自带的环身份现场绑定是唯一能覆盖全部受理面的做法。MultiQueueCompletionOracle 类本身保留未删。",
+    "RingQuerySource 有基类 ISubmissionQuerySource，C++17 聚合 brace-init 会把首元素当基类初始化器，故显式写构造函数；四个查询方法都返回实时状态不做快照，符合 ISubmissionQuerySource 的契约。",
+    "TQ-3 第一版按直觉断言同身份可重登记，实跑 4 项失败；失败日志里的生产 LogError 提交环 9103 重复注册直接指向 VKSubmissionTracker.cpp:385 的 FindRing 去重。实读实现后把后半段改写为 9 条断言，钉住环身份永不可复用这一结构性保证。离线台架只把 Check 失败计数，生产 LogError 不计入失败，故可以故意触发被拒路径。",
+    "真机日志中途出现的 27 objects still alive at device destruction 发生在 GraphicsContext::Shutdown 销毁 GraphModuleManager 期间（命令池、fence、TransferSrcBuffer、8 个 Sampler、3 个 CmdBuf），随后逐条销毁；判泄漏只看 vkDestroyDevice 前的最终那条，中途快照是既有告警时机偏早，不属本节点范围。",
+    "TestGeometryRetireGPU 的 Probe 在 GraphicsContext::Close 之后才做 Teardown，obs_queue 此时仍活、环仍在册，故设备级预言机能在关闭期证明那 4 条带 token 的记录；delete cmd 一律排在 WaitProven 之后，避免 VUID-vkFreeCommandBuffers-pCommandBuffers-00047。",
+    "AssetAdmissionGate 的 gpu_retire_open_ 默认为 true，测试无需显式开闸；这一点是实读头文件确认的，不是按闸门存在推断默认值。",
+    "GeometryAssetSpec 的 cluster_count 为 0 是合法输入（VKGeometry.cpp:495-560 据此决定是否置 HasDag），故测试不对 DAG 标志做硬断言，改用三条非空洞断言链证明资产确实建成了可绘制几何。",
+    "两个构建目录的 ctest 编号不同（TestGeometryRetireGPU 在 build 是 234、在 build-bridge 是 243），门禁按名字校验而非编号；10 个目标在两个目录各自串行构建以规避 LNK1235，全部 exit 0。"
+  ]
+}
