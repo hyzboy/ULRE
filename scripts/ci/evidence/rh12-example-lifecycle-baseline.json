@@ -1,0 +1,1474 @@
+﻿{
+    "summary":  {
+                    "generated_at":  "2026-12-09T19:55:31",
+                    "root":  "E:\\ULRE",
+                    "build_targets":  75,
+                    "files_scanned":  83,
+                    "hit_matches":  76,
+                    "hit_files":  27,
+                    "by_category":  {
+                                        "new_vertex_pool":  14,
+                                        "owned_vertex_pool_wrapper":  3,
+                                        "scoped_clear_vertex_pool":  11,
+                                        "registry_clear":  17,
+                                        "manager_teardown":  1,
+                                        "geometry_delete":  3,
+                                        "manual_delete":  25,
+                                        "vk_destroy":  0,
+                                        "scoped_clear_offscreen":  2
+                                    },
+                    "migrated_files":  [
+                                           "Material/PBRMeshTextureArrayGrid.cpp",
+                                           "Shadow/CascadeShadowMap.cpp"
+                                       ],
+                    "unlisted_hit_files":  [
+                                               "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                                               "Geometry/_Obsolete/WallsFromPolyline.cpp"
+                                           ]
+                },
+    "targets":  [
+                    {
+                        "target":  "Hierarchy2DShowcase",
+                        "source":  "2D/Hierarchy2DShowcase.cpp",
+                        "sources":  [
+                                        "2D/Hierarchy2DShowcase.cpp"
+                                    ],
+                        "cmake":  "2D/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "Sprite2DShowcase",
+                        "source":  "2D/Sprite2DShowcase.cpp",
+                        "sources":  [
+                                        "2D/Sprite2DShowcase.cpp"
+                                    ],
+                        "cmake":  "2D/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "ComputeDispatch",
+                        "source":  "ApiValidation/ComputeDispatch.cpp",
+                        "sources":  [
+                                        "ApiValidation/ComputeDispatch.cpp"
+                                    ],
+                        "cmake":  "ApiValidation/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "ComputeIndirectCount",
+                        "source":  "ApiValidation/ComputeIndirectCount.cpp",
+                        "sources":  [
+                                        "ApiValidation/ComputeIndirectCount.cpp"
+                                    ],
+                        "cmake":  "ApiValidation/CMakeLists.txt",
+                        "hits":  2,
+                        "batch":  "C8",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "ComputeTransformHierarchy",
+                        "source":  "ApiValidation/ComputeTransformHierarchy.cpp",
+                        "sources":  [
+                                        "ApiValidation/ComputeTransformHierarchy.cpp"
+                                    ],
+                        "cmake":  "ApiValidation/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "ChessboardStress",
+                        "source":  "Benchmark/01_ChessboardStress.cpp",
+                        "sources":  [
+                                        "Benchmark/01_ChessboardStress.cpp"
+                                    ],
+                        "cmake":  "Benchmark/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "CullAcceptanceFixture",
+                        "source":  "Cull/CullAcceptanceFixture.cpp",
+                        "sources":  [
+                                        "Cull/CullAcceptanceFixture.cpp"
+                                    ],
+                        "cmake":  "Cull/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "GPUDrivenCull",
+                        "source":  "Cull/GPUDrivenCull.cpp",
+                        "sources":  [
+                                        "Cull/GPUDrivenCull.cpp"
+                                    ],
+                        "cmake":  "Cull/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "PlaneGrid3D",
+                        "source":  "Debug/PlaneGrid3D.cpp",
+                        "sources":  [
+                                        "Debug/PlaneGrid3D.cpp"
+                                    ],
+                        "cmake":  "Debug/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "RenderBoundBox",
+                        "source":  "Debug/RenderBoundBox.cpp",
+                        "sources":  [
+                                        "Debug/RenderBoundBox.cpp"
+                                    ],
+                        "cmake":  "Debug/CMakeLists.txt",
+                        "hits":  5,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "RenderDiagnosticsFixture",
+                        "source":  "Debug/RenderDiagnosticsFixture.cpp",
+                        "sources":  [
+                                        "Debug/RenderDiagnosticsFixture.cpp"
+                                    ],
+                        "cmake":  "Debug/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "SimplestAxis",
+                        "source":  "Debug/SimplestAxis.cpp",
+                        "sources":  [
+                                        "Debug/SimplestAxis.cpp"
+                                    ],
+                        "cmake":  "Debug/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "AtmosphereSkyAmbient",
+                        "source":  "Environment/AtmosphereSkyAmbient.cpp",
+                        "sources":  [
+                                        "Environment/AtmosphereSkyAmbient.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C2",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "AtmosphereSkyMinimal",
+                        "source":  "Environment/AtmosphereSkyMinimal.cpp",
+                        "sources":  [
+                                        "Environment/AtmosphereSkyMinimal.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "AtmosphereSkySunGizmo",
+                        "source":  "Environment/AtmosphereSkySunGizmo.cpp",
+                        "sources":  [
+                                        "Environment/AtmosphereSkySunGizmo.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "BasicLitSunDirection",
+                        "source":  "Environment/BasicLitSunDirection.cpp",
+                        "sources":  [
+                                        "Environment/BasicLitSunDirection.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "IBLEnvironment",
+                        "source":  "Environment/IBLEnvironment.cpp",
+                        "sources":  [
+                                        "Environment/IBLEnvironment.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "SkyCubeSphere",
+                        "source":  "Environment/SkyCubeSphere.cpp",
+                        "sources":  [
+                                        "Environment/SkyCubeSphere.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "SkyCubeSphereOct",
+                        "source":  "Environment/SkyCubeSphereOct.cpp",
+                        "sources":  [
+                                        "Environment/SkyCubeSphereOct.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "SkyEnvironmentShowcase",
+                        "source":  "Environment/SkyEnvironmentShowcase.cpp",
+                        "sources":  [
+                                        "Environment/SkyEnvironmentShowcase.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C2",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "SkyLambertDome",
+                        "source":  "Environment/SkyLambertDome.cpp",
+                        "sources":  [
+                                        "Environment/SkyLambertDome.cpp"
+                                    ],
+                        "cmake":  "Environment/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "ClusterCutProbe",
+                        "source":  "Geometry/ClusterCutProbe/ClusterCutProbe.cpp",
+                        "sources":  [
+                                        "Geometry/ClusterCutProbe/ClusterCutProbe.cpp"
+                                    ],
+                        "cmake":  "Geometry/ClusterCutProbe/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "LineRender",
+                        "source":  "Geometry/LineRender.cpp",
+                        "sources":  [
+                                        "Geometry/LineRender.cpp"
+                                    ],
+                        "cmake":  "Geometry/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "LoadGeometry",
+                        "source":  "Geometry/LoadGeometry/LoadGeometry.cpp",
+                        "sources":  [
+                                        "Geometry/LoadGeometry/LoadGeometry.cpp"
+                                    ],
+                        "cmake":  "Geometry/LoadGeometry/CMakeLists.txt",
+                        "hits":  4,
+                        "batch":  "C3",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "LoadModel",
+                        "source":  "Geometry/LoadModel/LoadModel.cpp",
+                        "sources":  [
+                                        "Geometry/LoadModel/LoadModel.cpp"
+                                    ],
+                        "cmake":  "Geometry/LoadModel/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C6",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "MixedBufferMeshes",
+                        "source":  "Geometry/MixedBufferMeshes.cpp",
+                        "sources":  [
+                                        "Geometry/MixedBufferMeshes.cpp"
+                                    ],
+                        "cmake":  "Geometry/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "SimpleLineRender",
+                        "source":  "Geometry/SimpleLineRender.cpp",
+                        "sources":  [
+                                        "Geometry/SimpleLineRender.cpp"
+                                    ],
+                        "cmake":  "Geometry/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "DrawTriangle",
+                        "source":  "GettingStarted/DrawTriangle.cpp",
+                        "sources":  [
+                                        "GettingStarted/DrawTriangle.cpp"
+                                    ],
+                        "cmake":  "GettingStarted/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "SimpleCube",
+                        "source":  "GettingStarted/SimpleCube.cpp",
+                        "sources":  [
+                                        "GettingStarted/SimpleCube.cpp"
+                                    ],
+                        "cmake":  "GettingStarted/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "SimpleSphere",
+                        "source":  "GettingStarted/SimpleSphere.cpp",
+                        "sources":  [
+                                        "GettingStarted/SimpleSphere.cpp"
+                                    ],
+                        "cmake":  "GettingStarted/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "AutoInstance",
+                        "source":  "Instancing/AutoInstance.cpp",
+                        "sources":  [
+                                        "Instancing/AutoInstance.cpp"
+                                    ],
+                        "cmake":  "Instancing/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "AutoMergeMaterialInstance",
+                        "source":  "Instancing/AutoMergeMaterialInstance.cpp",
+                        "sources":  [
+                                        "Instancing/AutoMergeMaterialInstance.cpp"
+                                    ],
+                        "cmake":  "Instancing/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "GPUInstancedDataRows",
+                        "source":  "Instancing/GPUInstancedDataRows.cpp",
+                        "sources":  [
+                                        "Instancing/GPUInstancedDataRows.cpp"
+                                    ],
+                        "cmake":  "Instancing/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C2",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "GPUInstancedMultiMesh",
+                        "source":  "Instancing/GPUInstancedMultiMesh.cpp",
+                        "sources":  [
+                                        "Instancing/GPUInstancedMultiMesh.cpp"
+                                    ],
+                        "cmake":  "Instancing/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C2",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "GPUModelChessboard",
+                        "source":  "Instancing/GPUModelChessboard.cpp",
+                        "sources":  [
+                                        "Instancing/GPUModelChessboard.cpp"
+                                    ],
+                        "cmake":  "Instancing/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "GPUModelMultiMaterial",
+                        "source":  "Instancing/GPUModelMultiMaterial.cpp",
+                        "sources":  [
+                                        "Instancing/GPUModelMultiMaterial.cpp"
+                                    ],
+                        "cmake":  "Instancing/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "GizmoUsage",
+                        "source":  "Interaction/GizmoUsage.cpp",
+                        "sources":  [
+                                        "Interaction/GizmoUsage.cpp"
+                                    ],
+                        "cmake":  "Interaction/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "RayPicking",
+                        "source":  "Interaction/RayPicking.cpp",
+                        "sources":  [
+                                        "Interaction/RayPicking.cpp"
+                                    ],
+                        "cmake":  "Interaction/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C2",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "AlphaModes",
+                        "source":  "Material/AlphaModes.cpp",
+                        "sources":  [
+                                        "Material/AlphaModes.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "BasicLitMeshes",
+                        "source":  "Material/BasicLitMeshes.cpp",
+                        "sources":  [
+                                        "Material/BasicLitMeshes.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C4",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "CoverageVariants",
+                        "source":  "Material/CoverageVariants.cpp",
+                        "sources":  [
+                                        "Material/CoverageVariants.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "FullPrecisionLitMeshes",
+                        "source":  "Material/FullPrecisionLitMeshes.cpp",
+                        "sources":  [
+                                        "Material/FullPrecisionLitMeshes.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "GLTF_DamagedHelmet",
+                        "source":  "Material/GLTF_DamagedHelmet.cpp",
+                        "sources":  [
+                                        "Material/GLTF_DamagedHelmet.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "GLTF_FlightHelmet",
+                        "source":  "Material/GLTF_FlightHelmet.cpp",
+                        "sources":  [
+                                        "Material/GLTF_FlightHelmet.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "MaterialErrorFallback",
+                        "source":  "Material/MaterialErrorFallback.cpp",
+                        "sources":  [
+                                        "Material/MaterialErrorFallback.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C2",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "MaterialRecipeEntry",
+                        "source":  "Material/MaterialRecipeEntry.cpp",
+                        "sources":  [
+                                        "Material/MaterialRecipeEntry.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "PBRAdvanced",
+                        "source":  "Material/PBRAdvanced.cpp",
+                        "sources":  [
+                                        "Material/PBRAdvanced.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "PBRMatrix",
+                        "source":  "Material/PBRMatrix.cpp",
+                        "sources":  [
+                                        "Material/PBRMatrix.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "PBRMeshTextureArrayGrid",
+                        "source":  "Material/PBRMeshTextureArrayGrid.cpp",
+                        "sources":  [
+                                        "Material/PBRMeshTextureArrayGrid.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "已迁移（借用共享池，无析构）"
+                    },
+                    {
+                        "target":  "SingleSphereMaterialSwitch",
+                        "source":  "Material/SingleSphereMaterialSwitch.cpp",
+                        "sources":  [
+                                        "Material/SingleSphereMaterialSwitch.cpp"
+                                    ],
+                        "cmake":  "Material/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "RenderToTexture",
+                        "source":  "Offscreen/RenderToTexture.cpp",
+                        "sources":  [
+                                        "Offscreen/RenderToTexture.cpp"
+                                    ],
+                        "cmake":  "Offscreen/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C5",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "RenderToTextureColorDepth",
+                        "source":  "Offscreen/RenderToTextureColorDepth.cpp",
+                        "sources":  [
+                                        "Offscreen/RenderToTextureColorDepth.cpp"
+                                    ],
+                        "cmake":  "Offscreen/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C5",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "Physics01BoxStacking",
+                        "source":  "Physics/01_BoxStacking.cpp",
+                        "sources":  [
+                                        "Physics/01_BoxStacking.cpp",
+                                        "Physics/PhysicsAppCommon.h",
+                                        "Physics/../../src/ecs/tests/PhysicsScenarios.cpp"
+                                    ],
+                        "cmake":  "Physics/CMakeLists.txt",
+                        "hits":  2,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "Physics02CapsuleCompound",
+                        "source":  "Physics/02_CapsuleCompound.cpp",
+                        "sources":  [
+                                        "Physics/02_CapsuleCompound.cpp",
+                                        "Physics/PhysicsAppCommon.h",
+                                        "Physics/../../src/ecs/tests/PhysicsScenarios.cpp"
+                                    ],
+                        "cmake":  "Physics/CMakeLists.txt",
+                        "hits":  2,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "Physics03KinematicPlatform",
+                        "source":  "Physics/03_KinematicPlatform.cpp",
+                        "sources":  [
+                                        "Physics/03_KinematicPlatform.cpp",
+                                        "Physics/PhysicsAppCommon.h",
+                                        "Physics/../../src/ecs/tests/PhysicsScenarios.cpp"
+                                    ],
+                        "cmake":  "Physics/CMakeLists.txt",
+                        "hits":  2,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "Physics04RaycastSensor",
+                        "source":  "Physics/04_RaycastSensor.cpp",
+                        "sources":  [
+                                        "Physics/04_RaycastSensor.cpp",
+                                        "Physics/PhysicsAppCommon.h",
+                                        "Physics/../../src/ecs/tests/PhysicsScenarios.cpp"
+                                    ],
+                        "cmake":  "Physics/CMakeLists.txt",
+                        "hits":  2,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "AlphaTestShadow",
+                        "source":  "Shadow/AlphaTestShadow.cpp",
+                        "sources":  [
+                                        "Shadow/AlphaTestShadow.cpp"
+                                    ],
+                        "cmake":  "Shadow/CMakeLists.txt",
+                        "hits":  3,
+                        "batch":  "C1",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "CascadeShadowMap",
+                        "source":  "Shadow/CascadeShadowMap.cpp",
+                        "sources":  [
+                                        "Shadow/CascadeShadowMap.cpp"
+                                    ],
+                        "cmake":  "Shadow/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "已迁移（借用共享池，已验证）"
+                    },
+                    {
+                        "target":  "DualWorldShadows",
+                        "source":  "Shadow/DualWorldShadows.cpp",
+                        "sources":  [
+                                        "Shadow/DualWorldShadows.cpp"
+                                    ],
+                        "cmake":  "Shadow/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C2",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "DrawMultiLineText",
+                        "source":  "Text/DrawMultiLineText.cpp",
+                        "sources":  [
+                                        "Text/DrawMultiLineText.cpp"
+                                    ],
+                        "cmake":  "Text/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "MultiFontSource",
+                        "source":  "Text/MultiFontSource.cpp",
+                        "sources":  [
+                                        "Text/MultiFontSource.cpp"
+                                    ],
+                        "cmake":  "Text/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "SDFTextEffects",
+                        "source":  "Text/SDFTextEffects.cpp",
+                        "sources":  [
+                                        "Text/SDFTextEffects.cpp"
+                                    ],
+                        "cmake":  "Text/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "TextDraw",
+                        "source":  "Text/TextDraw.cpp",
+                        "sources":  [
+                                        "Text/TextDraw.cpp"
+                                    ],
+                        "cmake":  "Text/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "TextDrawMonoBitmap",
+                        "source":  "Text/TextDrawMonoBitmap.cpp",
+                        "sources":  [
+                                        "Text/TextDrawMonoBitmap.cpp"
+                                    ],
+                        "cmake":  "Text/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C6",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "TextRectLayout",
+                        "source":  "Text/TextRectLayout.cpp",
+                        "sources":  [
+                                        "Text/TextRectLayout.cpp"
+                                    ],
+                        "cmake":  "Text/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "TextVertical",
+                        "source":  "Text/TextVertical.cpp",
+                        "sources":  [
+                                        "Text/TextVertical.cpp"
+                                    ],
+                        "cmake":  "Text/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "AsyncTextureUpload",
+                        "source":  "Texture/AsyncTextureUpload.cpp",
+                        "sources":  [
+                                        "Texture/AsyncTextureUpload.cpp"
+                                    ],
+                        "cmake":  "Texture/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "TextureArrayStreaming",
+                        "source":  "Texture/TextureArrayStreaming.cpp",
+                        "sources":  [
+                                        "Texture/TextureArrayStreaming.cpp"
+                                    ],
+                        "cmake":  "Texture/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "TextureFormat",
+                        "source":  "Texture/TextureFormat.cpp",
+                        "sources":  [
+                                        "Texture/TextureFormat.cpp"
+                                    ],
+                        "cmake":  "Texture/CMakeLists.txt",
+                        "hits":  1,
+                        "batch":  "C6",
+                        "status":  "待迁移"
+                    },
+                    {
+                        "target":  "TextureMipLevels",
+                        "source":  "Texture/TextureMipLevels.cpp",
+                        "sources":  [
+                                        "Texture/TextureMipLevels.cpp"
+                                    ],
+                        "cmake":  "Texture/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "TextureQuad",
+                        "source":  "Texture/TextureQuad.cpp",
+                        "sources":  [
+                                        "Texture/TextureQuad.cpp"
+                                    ],
+                        "cmake":  "Texture/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "TextureRect",
+                        "source":  "Texture/TextureRect.cpp",
+                        "sources":  [
+                                        "Texture/TextureRect.cpp"
+                                    ],
+                        "cmake":  "Texture/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "TextureRectArray",
+                        "source":  "Texture/TextureRectArray.cpp",
+                        "sources":  [
+                                        "Texture/TextureRectArray.cpp"
+                                    ],
+                        "cmake":  "Texture/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "ClockUse",
+                        "source":  "Transform/ClockUse.cpp",
+                        "sources":  [
+                                        "Transform/ClockUse.cpp"
+                                    ],
+                        "cmake":  "Transform/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    },
+                    {
+                        "target":  "RecursiveCube",
+                        "source":  "Transform/RecursiveCube.cpp",
+                        "sources":  [
+                                        "Transform/RecursiveCube.cpp"
+                                    ],
+                        "cmake":  "Transform/CMakeLists.txt",
+                        "hits":  0,
+                        "batch":  "—",
+                        "status":  "未命中"
+                    }
+                ],
+    "findings":  [
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  380,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(buffer_manager, CreateGizmo3DGeometryVertexFormat());",
+                         "batch":  "C7",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  724,
+                         "category":  "manual_delete",
+                         "snippet":  "delete[] orbit_params;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  909,
+                         "category":  "manual_delete",
+                         "snippet":  "if (sim_pipeline)             delete sim_pipeline;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  910,
+                         "category":  "manual_delete",
+                         "snippet":  "if (finalize_pipeline)        delete finalize_pipeline;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  915,
+                         "category":  "manual_delete",
+                         "snippet":  "if (compute_cmd)              delete compute_cmd;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  916,
+                         "category":  "manual_delete",
+                         "snippet":  "if (orbit_params_buffer)      delete orbit_params_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  917,
+                         "category":  "manual_delete",
+                         "snippet":  "if (world_matrices_buffer)    delete world_matrices_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  918,
+                         "category":  "manual_delete",
+                         "snippet":  "if (l2w_index_buffer)         delete l2w_index_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  919,
+                         "category":  "manual_delete",
+                         "snippet":  "if (draw_count_buffer)        delete draw_count_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  920,
+                         "category":  "manual_delete",
+                         "snippet":  "if (mesh_draw_params_buffer)  delete mesh_draw_params_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  921,
+                         "category":  "manual_delete",
+                         "snippet":  "if (material_data_rows_buffer)delete material_data_rows_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  922,
+                         "category":  "manual_delete",
+                         "snippet":  "if (indirect_cmds_buffer)     delete indirect_cmds_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  923,
+                         "category":  "manual_delete",
+                         "snippet":  "if (readback_count_buffer)    delete readback_count_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  924,
+                         "category":  "manual_delete",
+                         "snippet":  "if (sim_address_table_buffer) delete sim_address_table_buffer;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  930,
+                         "category":  "manual_delete",
+                         "snippet":  "delete builtin_geometries[i];",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  933,
+                         "category":  "manual_delete",
+                         "snippet":  "delete planet_geometry;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp",
+                         "line":  935,
+                         "category":  "manual_delete",
+                         "snippet":  "delete mesh_vdm;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/ComputeIndirectCount.cpp",
+                         "line":  261,
+                         "category":  "manual_delete",
+                         "snippet":  "if (compute_cmd)   delete compute_cmd;",
+                         "batch":  "C8",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "ApiValidation/ComputeIndirectCount.cpp",
+                         "line":  262,
+                         "category":  "manual_delete",
+                         "snippet":  "if (count_buffer)  delete count_buffer;",
+                         "batch":  "C8",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "Debug/RenderBoundBox.cpp",
+                         "line":  109,
+                         "category":  "geometry_delete",
+                         "snippet":  "delete geometry;",
+                         "batch":  "C1",
+                         "note":  "直接销毁几何对象；所有权应归 GeometryAssetRegistry"
+                     },
+                     {
+                         "file":  "Debug/RenderBoundBox.cpp",
+                         "line":  109,
+                         "category":  "manual_delete",
+                         "snippet":  "delete geometry;",
+                         "batch":  "C1",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "Debug/RenderBoundBox.cpp",
+                         "line":  224,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Debug/RenderBoundBox.cpp",
+                         "line":  509,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Debug/RenderBoundBox.cpp",
+                         "line":  513,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Environment/AtmosphereSkyAmbient.cpp",
+                         "line":  288,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C2",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Environment/BasicLitSunDirection.cpp",
+                         "line":  182,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Environment/BasicLitSunDirection.cpp",
+                         "line":  394,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Environment/BasicLitSunDirection.cpp",
+                         "line":  396,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Environment/IBLEnvironment.cpp",
+                         "line":  267,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Environment/IBLEnvironment.cpp",
+                         "line":  481,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Environment/IBLEnvironment.cpp",
+                         "line":  483,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Environment/SkyEnvironmentShowcase.cpp",
+                         "line":  499,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C2",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Geometry/_Obsolete/WallsFromPolyline.cpp",
+                         "line":  69,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C7",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Geometry/_Obsolete/WallsFromPolyline.cpp",
+                         "line":  172,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(",
+                         "batch":  "C7",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Geometry/_Obsolete/WallsFromPolyline.cpp",
+                         "line":  308,
+                         "category":  "manual_delete",
+                         "snippet":  "delete pc;",
+                         "batch":  "C7",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "Geometry/LoadGeometry/LoadGeometry.cpp",
+                         "line":  167,
+                         "category":  "geometry_delete",
+                         "snippet":  "delete geometry;",
+                         "batch":  "C3",
+                         "note":  "直接销毁几何对象；所有权应归 GeometryAssetRegistry"
+                     },
+                     {
+                         "file":  "Geometry/LoadGeometry/LoadGeometry.cpp",
+                         "line":  167,
+                         "category":  "manual_delete",
+                         "snippet":  "delete geometry;",
+                         "batch":  "C3",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "Geometry/LoadGeometry/LoadGeometry.cpp",
+                         "line":  383,
+                         "category":  "geometry_delete",
+                         "snippet":  "delete geo;",
+                         "batch":  "C3",
+                         "note":  "直接销毁几何对象；所有权应归 GeometryAssetRegistry"
+                     },
+                     {
+                         "file":  "Geometry/LoadGeometry/LoadGeometry.cpp",
+                         "line":  383,
+                         "category":  "manual_delete",
+                         "snippet":  "delete geo;",
+                         "batch":  "C3",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "Geometry/LoadModel/LoadModel.cpp",
+                         "line":  616,
+                         "category":  "manual_delete",
+                         "snippet":  "delete async_policy_;",
+                         "batch":  "C6",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "Geometry/MixedBufferMeshes.cpp",
+                         "line":  124,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Geometry/MixedBufferMeshes.cpp",
+                         "line":  398,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Geometry/MixedBufferMeshes.cpp",
+                         "line":  400,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Instancing/GPUInstancedDataRows.cpp",
+                         "line":  49,
+                         "category":  "owned_vertex_pool_wrapper",
+                         "snippet":  "hgl::AutoDelete\u003cVertexDataManager\u003e mesh_vdm;",
+                         "batch":  "C2",
+                         "note":  "示例用 RAII 独占顶点池；自动析构不等于经过统一退休"
+                     },
+                     {
+                         "file":  "Instancing/GPUInstancedDataRows.cpp",
+                         "line":  77,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C2",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Instancing/GPUInstancedDataRows.cpp",
+                         "line":  108,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(buffer_manager, gvf);",
+                         "batch":  "C2",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Instancing/GPUInstancedMultiMesh.cpp",
+                         "line":  63,
+                         "category":  "owned_vertex_pool_wrapper",
+                         "snippet":  "hgl::AutoDelete\u003cVertexDataManager\u003e mesh_vdm;",
+                         "batch":  "C2",
+                         "note":  "示例用 RAII 独占顶点池；自动析构不等于经过统一退休"
+                     },
+                     {
+                         "file":  "Instancing/GPUInstancedMultiMesh.cpp",
+                         "line":  88,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C2",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Instancing/GPUInstancedMultiMesh.cpp",
+                         "line":  119,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(buffer_manager, gvf);",
+                         "batch":  "C2",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Interaction/RayPicking.cpp",
+                         "line":  260,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C2",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Material/BasicLitMeshes.cpp",
+                         "line":  32,
+                         "category":  "owned_vertex_pool_wrapper",
+                         "snippet":  "AutoDelete\u003cVertexDataManager\u003e mesh_vdm;",
+                         "batch":  "C4",
+                         "note":  "示例用 RAII 独占顶点池；自动析构不等于经过统一退休"
+                     },
+                     {
+                         "file":  "Material/BasicLitMeshes.cpp",
+                         "line":  41,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(",
+                         "batch":  "C4",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Material/BasicLitMeshes.cpp",
+                         "line":  76,
+                         "category":  "manager_teardown",
+                         "snippet":  "geometry_manager-\u003eRelease();",
+                         "batch":  "C4",
+                         "note":  "业务层调用管理器销毁入口；模块由 GraphModuleManager 统一释放"
+                     },
+                     {
+                         "file":  "Material/FullPrecisionLitMeshes.cpp",
+                         "line":  106,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Material/FullPrecisionLitMeshes.cpp",
+                         "line":  356,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Material/FullPrecisionLitMeshes.cpp",
+                         "line":  358,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Material/MaterialErrorFallback.cpp",
+                         "line":  434,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C2",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Material/PBRAdvanced.cpp",
+                         "line":  101,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Material/PBRAdvanced.cpp",
+                         "line":  103,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Material/PBRAdvanced.cpp",
+                         "line":  135,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(buffer_manager, gvf);",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Material/PBRMatrix.cpp",
+                         "line":  99,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Material/PBRMatrix.cpp",
+                         "line":  101,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Material/PBRMatrix.cpp",
+                         "line":  133,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(buffer_manager, gvf);",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Material/SingleSphereMaterialSwitch.cpp",
+                         "line":  172,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "mesh_vdm = new VertexDataManager(buffer_manager, CreateStandardGeometryVertexFormat());",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Material/SingleSphereMaterialSwitch.cpp",
+                         "line":  310,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Material/SingleSphereMaterialSwitch.cpp",
+                         "line":  312,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(mesh_vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Offscreen/RenderToTexture.cpp",
+                         "line":  498,
+                         "category":  "scoped_clear_offscreen",
+                         "snippet":  "SAFE_CLEAR(offscreen)",
+                         "batch":  "C5",
+                         "note":  "示例手动拆除离屏子世界；应走显式作用域关闭"
+                     },
+                     {
+                         "file":  "Offscreen/RenderToTextureColorDepth.cpp",
+                         "line":  723,
+                         "category":  "scoped_clear_offscreen",
+                         "snippet":  "SAFE_CLEAR(offscreen)",
+                         "batch":  "C5",
+                         "note":  "示例手动拆除离屏子世界；应走显式作用域关闭"
+                     },
+                     {
+                         "file":  "Physics/PhysicsAppCommon.h",
+                         "line":  436,
+                         "category":  "registry_clear",
+                         "snippet":  "app_-\u003eGetGeometryAssetRegistry()-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Physics/PhysicsAppCommon.h",
+                         "line":  439,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(vdm_);",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Shadow/AlphaTestShadow.cpp",
+                         "line":  494,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C1",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Shadow/AlphaTestShadow.cpp",
+                         "line":  499,
+                         "category":  "scoped_clear_vertex_pool",
+                         "snippet":  "SAFE_CLEAR(vdm)",
+                         "batch":  "C1",
+                         "note":  "示例在析构中拆除顶点池"
+                     },
+                     {
+                         "file":  "Shadow/AlphaTestShadow.cpp",
+                         "line":  533,
+                         "category":  "new_vertex_pool",
+                         "snippet":  "vdm = new VertexDataManager(buffer_manager, CreateStandardTextureArrayGeometryVertexFormat());",
+                         "batch":  "C1",
+                         "note":  "示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建"
+                     },
+                     {
+                         "file":  "Shadow/DualWorldShadows.cpp",
+                         "line":  705,
+                         "category":  "registry_clear",
+                         "snippet":  "registry-\u003eClear();",
+                         "batch":  "C2",
+                         "note":  "需人工确认是否为共享注册表整表清空（仅当同行含 Registry 时计为命中）"
+                     },
+                     {
+                         "file":  "Text/TextDrawMonoBitmap.cpp",
+                         "line":  48,
+                         "category":  "manual_delete",
+                         "snippet":  "delete ds;",
+                         "batch":  "C6",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     },
+                     {
+                         "file":  "Texture/TextureFormat.cpp",
+                         "line":  97,
+                         "category":  "manual_delete",
+                         "snippet":  "delete inst;",
+                         "batch":  "C6",
+                         "note":  "手写 delete（含失败回滚路径）"
+                     }
+                 ]
+}

@@ -1,0 +1,234 @@
+﻿# 示例托管生命周期清单（自动生成，需人工复核）
+
+生成时间：2026-12-09T19:55:31　构建目标：75　扫描源文件：83　命中文件：27　命中条目：76
+
+> 本表由 `scripts/ci/scan-example-lifecycle.ps1 -Markdown` 生成。“待迁移”表示存在候选命中，
+> 不等于已确认缺陷；判定口径见文末“人工判定规则”。`_Obsolete` 项按已批准方案删除。
+
+## 1. 构建目标
+
+| 构建目标 | 源文件 | 批次 | 命中 | 状态 |
+| --- | --- | --- | --- | --- |
+| Hierarchy2DShowcase | 2D/Hierarchy2DShowcase.cpp | — | 0 | 未命中 |
+| Sprite2DShowcase | 2D/Sprite2DShowcase.cpp | — | 0 | 未命中 |
+| ComputeDispatch | ApiValidation/ComputeDispatch.cpp | — | 0 | 未命中 |
+| ComputeIndirectCount | ApiValidation/ComputeIndirectCount.cpp | C8 | 2 | 待迁移 |
+| ComputeTransformHierarchy | ApiValidation/ComputeTransformHierarchy.cpp | — | 0 | 未命中 |
+| ChessboardStress | Benchmark/01_ChessboardStress.cpp | — | 0 | 未命中 |
+| CullAcceptanceFixture | Cull/CullAcceptanceFixture.cpp | — | 0 | 未命中 |
+| GPUDrivenCull | Cull/GPUDrivenCull.cpp | — | 0 | 未命中 |
+| PlaneGrid3D | Debug/PlaneGrid3D.cpp | — | 0 | 未命中 |
+| RenderBoundBox | Debug/RenderBoundBox.cpp | C1 | 5 | 待迁移 |
+| RenderDiagnosticsFixture | Debug/RenderDiagnosticsFixture.cpp | — | 0 | 未命中 |
+| SimplestAxis | Debug/SimplestAxis.cpp | — | 0 | 未命中 |
+| AtmosphereSkyAmbient | Environment/AtmosphereSkyAmbient.cpp | C2 | 1 | 待迁移 |
+| AtmosphereSkyMinimal | Environment/AtmosphereSkyMinimal.cpp | — | 0 | 未命中 |
+| AtmosphereSkySunGizmo | Environment/AtmosphereSkySunGizmo.cpp | — | 0 | 未命中 |
+| BasicLitSunDirection | Environment/BasicLitSunDirection.cpp | C1 | 3 | 待迁移 |
+| IBLEnvironment | Environment/IBLEnvironment.cpp | C1 | 3 | 待迁移 |
+| SkyCubeSphere | Environment/SkyCubeSphere.cpp | — | 0 | 未命中 |
+| SkyCubeSphereOct | Environment/SkyCubeSphereOct.cpp | — | 0 | 未命中 |
+| SkyEnvironmentShowcase | Environment/SkyEnvironmentShowcase.cpp | C2 | 1 | 待迁移 |
+| SkyLambertDome | Environment/SkyLambertDome.cpp | — | 0 | 未命中 |
+| ClusterCutProbe | Geometry/ClusterCutProbe/ClusterCutProbe.cpp | — | 0 | 未命中 |
+| LineRender | Geometry/LineRender.cpp | — | 0 | 未命中 |
+| LoadGeometry | Geometry/LoadGeometry/LoadGeometry.cpp | C3 | 4 | 待迁移 |
+| LoadModel | Geometry/LoadModel/LoadModel.cpp | C6 | 1 | 待迁移 |
+| MixedBufferMeshes | Geometry/MixedBufferMeshes.cpp | C1 | 3 | 待迁移 |
+| SimpleLineRender | Geometry/SimpleLineRender.cpp | — | 0 | 未命中 |
+| DrawTriangle | GettingStarted/DrawTriangle.cpp | — | 0 | 未命中 |
+| SimpleCube | GettingStarted/SimpleCube.cpp | — | 0 | 未命中 |
+| SimpleSphere | GettingStarted/SimpleSphere.cpp | — | 0 | 未命中 |
+| AutoInstance | Instancing/AutoInstance.cpp | — | 0 | 未命中 |
+| AutoMergeMaterialInstance | Instancing/AutoMergeMaterialInstance.cpp | — | 0 | 未命中 |
+| GPUInstancedDataRows | Instancing/GPUInstancedDataRows.cpp | C2 | 3 | 待迁移 |
+| GPUInstancedMultiMesh | Instancing/GPUInstancedMultiMesh.cpp | C2 | 3 | 待迁移 |
+| GPUModelChessboard | Instancing/GPUModelChessboard.cpp | — | 0 | 未命中 |
+| GPUModelMultiMaterial | Instancing/GPUModelMultiMaterial.cpp | — | 0 | 未命中 |
+| GizmoUsage | Interaction/GizmoUsage.cpp | — | 0 | 未命中 |
+| RayPicking | Interaction/RayPicking.cpp | C2 | 1 | 待迁移 |
+| AlphaModes | Material/AlphaModes.cpp | — | 0 | 未命中 |
+| BasicLitMeshes | Material/BasicLitMeshes.cpp | C4 | 3 | 待迁移 |
+| CoverageVariants | Material/CoverageVariants.cpp | — | 0 | 未命中 |
+| FullPrecisionLitMeshes | Material/FullPrecisionLitMeshes.cpp | C1 | 3 | 待迁移 |
+| GLTF_DamagedHelmet | Material/GLTF_DamagedHelmet.cpp | — | 0 | 未命中 |
+| GLTF_FlightHelmet | Material/GLTF_FlightHelmet.cpp | — | 0 | 未命中 |
+| MaterialErrorFallback | Material/MaterialErrorFallback.cpp | C2 | 1 | 待迁移 |
+| MaterialRecipeEntry | Material/MaterialRecipeEntry.cpp | — | 0 | 未命中 |
+| PBRAdvanced | Material/PBRAdvanced.cpp | C1 | 3 | 待迁移 |
+| PBRMatrix | Material/PBRMatrix.cpp | C1 | 3 | 待迁移 |
+| PBRMeshTextureArrayGrid | Material/PBRMeshTextureArrayGrid.cpp | — | 0 | 已迁移（借用共享池，无析构） |
+| SingleSphereMaterialSwitch | Material/SingleSphereMaterialSwitch.cpp | C1 | 3 | 待迁移 |
+| RenderToTexture | Offscreen/RenderToTexture.cpp | C5 | 1 | 待迁移 |
+| RenderToTextureColorDepth | Offscreen/RenderToTextureColorDepth.cpp | C5 | 1 | 待迁移 |
+| Physics01BoxStacking | Physics/01_BoxStacking.cpp | C1 | 2 | 待迁移 |
+| Physics02CapsuleCompound | Physics/02_CapsuleCompound.cpp | C1 | 2 | 待迁移 |
+| Physics03KinematicPlatform | Physics/03_KinematicPlatform.cpp | C1 | 2 | 待迁移 |
+| Physics04RaycastSensor | Physics/04_RaycastSensor.cpp | C1 | 2 | 待迁移 |
+| AlphaTestShadow | Shadow/AlphaTestShadow.cpp | C1 | 3 | 待迁移 |
+| CascadeShadowMap | Shadow/CascadeShadowMap.cpp | — | 0 | 已迁移（借用共享池，已验证） |
+| DualWorldShadows | Shadow/DualWorldShadows.cpp | C2 | 1 | 待迁移 |
+| DrawMultiLineText | Text/DrawMultiLineText.cpp | — | 0 | 未命中 |
+| MultiFontSource | Text/MultiFontSource.cpp | — | 0 | 未命中 |
+| SDFTextEffects | Text/SDFTextEffects.cpp | — | 0 | 未命中 |
+| TextDraw | Text/TextDraw.cpp | — | 0 | 未命中 |
+| TextDrawMonoBitmap | Text/TextDrawMonoBitmap.cpp | C6 | 1 | 待迁移 |
+| TextRectLayout | Text/TextRectLayout.cpp | — | 0 | 未命中 |
+| TextVertical | Text/TextVertical.cpp | — | 0 | 未命中 |
+| AsyncTextureUpload | Texture/AsyncTextureUpload.cpp | — | 0 | 未命中 |
+| TextureArrayStreaming | Texture/TextureArrayStreaming.cpp | — | 0 | 未命中 |
+| TextureFormat | Texture/TextureFormat.cpp | C6 | 1 | 待迁移 |
+| TextureMipLevels | Texture/TextureMipLevels.cpp | — | 0 | 未命中 |
+| TextureQuad | Texture/TextureQuad.cpp | — | 0 | 未命中 |
+| TextureRect | Texture/TextureRect.cpp | — | 0 | 未命中 |
+| TextureRectArray | Texture/TextureRectArray.cpp | — | 0 | 未命中 |
+| ClockUse | Transform/ClockUse.cpp | — | 0 | 未命中 |
+| RecursiveCube | Transform/RecursiveCube.cpp | — | 0 | 未命中 |
+
+## 1.1 未进入构建目标的命中文件
+
+| 文件 | 命中 | 批次 | 说明 |
+| --- | --- | --- | --- |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp | 17 | C7 | 不参与构建；按已批准方案登记后删除 |
+| Geometry/_Obsolete/WallsFromPolyline.cpp | 3 | C7 | 不参与构建；按已批准方案登记后删除 |
+
+## 2. 命中明细
+
+| 文件:行 | 类别 | 批次 | 片段 |
+| --- | --- | --- | --- |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:380 | new_vertex_pool | C7 | mesh_vdm = new VertexDataManager(buffer_manager, CreateGizmo3DGeometryVertexFormat()); |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:724 | manual_delete | C7 | delete[] orbit_params; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:909 | manual_delete | C7 | if (sim_pipeline)             delete sim_pipeline; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:910 | manual_delete | C7 | if (finalize_pipeline)        delete finalize_pipeline; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:915 | manual_delete | C7 | if (compute_cmd)              delete compute_cmd; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:916 | manual_delete | C7 | if (orbit_params_buffer)      delete orbit_params_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:917 | manual_delete | C7 | if (world_matrices_buffer)    delete world_matrices_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:918 | manual_delete | C7 | if (l2w_index_buffer)         delete l2w_index_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:919 | manual_delete | C7 | if (draw_count_buffer)        delete draw_count_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:920 | manual_delete | C7 | if (mesh_draw_params_buffer)  delete mesh_draw_params_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:921 | manual_delete | C7 | if (material_data_rows_buffer)delete material_data_rows_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:922 | manual_delete | C7 | if (indirect_cmds_buffer)     delete indirect_cmds_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:923 | manual_delete | C7 | if (readback_count_buffer)    delete readback_count_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:924 | manual_delete | C7 | if (sim_address_table_buffer) delete sim_address_table_buffer; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:930 | manual_delete | C7 | delete builtin_geometries[i]; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:933 | manual_delete | C7 | delete planet_geometry; |
+| ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp:935 | manual_delete | C7 | delete mesh_vdm; |
+| ApiValidation/ComputeIndirectCount.cpp:261 | manual_delete | C8 | if (compute_cmd)   delete compute_cmd; |
+| ApiValidation/ComputeIndirectCount.cpp:262 | manual_delete | C8 | if (count_buffer)  delete count_buffer; |
+| Debug/RenderBoundBox.cpp:109 | manual_delete | C1 | delete geometry; |
+| Debug/RenderBoundBox.cpp:109 | geometry_delete | C1 | delete geometry; |
+| Debug/RenderBoundBox.cpp:224 | new_vertex_pool | C1 | mesh_vdm = new VertexDataManager( |
+| Debug/RenderBoundBox.cpp:509 | registry_clear | C1 | registry->Clear(); |
+| Debug/RenderBoundBox.cpp:513 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(mesh_vdm) |
+| Environment/AtmosphereSkyAmbient.cpp:288 | registry_clear | C2 | registry->Clear(); |
+| Environment/BasicLitSunDirection.cpp:182 | new_vertex_pool | C1 | mesh_vdm = new VertexDataManager( |
+| Environment/BasicLitSunDirection.cpp:394 | registry_clear | C1 | registry->Clear(); |
+| Environment/BasicLitSunDirection.cpp:396 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(mesh_vdm) |
+| Environment/IBLEnvironment.cpp:267 | new_vertex_pool | C1 | mesh_vdm = new VertexDataManager( |
+| Environment/IBLEnvironment.cpp:481 | registry_clear | C1 | registry->Clear(); |
+| Environment/IBLEnvironment.cpp:483 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(mesh_vdm) |
+| Environment/SkyEnvironmentShowcase.cpp:499 | registry_clear | C2 | registry->Clear(); |
+| Geometry/_Obsolete/WallsFromPolyline.cpp:69 | scoped_clear_vertex_pool | C7 | SAFE_CLEAR(mesh_vdm) |
+| Geometry/_Obsolete/WallsFromPolyline.cpp:172 | new_vertex_pool | C7 | mesh_vdm = new VertexDataManager( |
+| Geometry/_Obsolete/WallsFromPolyline.cpp:308 | manual_delete | C7 | delete pc; |
+| Geometry/LoadGeometry/LoadGeometry.cpp:167 | manual_delete | C3 | delete geometry; |
+| Geometry/LoadGeometry/LoadGeometry.cpp:167 | geometry_delete | C3 | delete geometry; |
+| Geometry/LoadGeometry/LoadGeometry.cpp:383 | manual_delete | C3 | delete geo; |
+| Geometry/LoadGeometry/LoadGeometry.cpp:383 | geometry_delete | C3 | delete geo; |
+| Geometry/LoadModel/LoadModel.cpp:616 | manual_delete | C6 | delete async_policy_; |
+| Geometry/MixedBufferMeshes.cpp:124 | new_vertex_pool | C1 | mesh_vdm = new VertexDataManager( |
+| Geometry/MixedBufferMeshes.cpp:398 | registry_clear | C1 | registry->Clear(); |
+| Geometry/MixedBufferMeshes.cpp:400 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(mesh_vdm) |
+| Instancing/GPUInstancedDataRows.cpp:49 | owned_vertex_pool_wrapper | C2 | hgl::AutoDelete<VertexDataManager> mesh_vdm; |
+| Instancing/GPUInstancedDataRows.cpp:77 | registry_clear | C2 | registry->Clear(); |
+| Instancing/GPUInstancedDataRows.cpp:108 | new_vertex_pool | C2 | mesh_vdm = new VertexDataManager(buffer_manager, gvf); |
+| Instancing/GPUInstancedMultiMesh.cpp:63 | owned_vertex_pool_wrapper | C2 | hgl::AutoDelete<VertexDataManager> mesh_vdm; |
+| Instancing/GPUInstancedMultiMesh.cpp:88 | registry_clear | C2 | registry->Clear(); |
+| Instancing/GPUInstancedMultiMesh.cpp:119 | new_vertex_pool | C2 | mesh_vdm = new VertexDataManager(buffer_manager, gvf); |
+| Interaction/RayPicking.cpp:260 | registry_clear | C2 | registry->Clear(); |
+| Material/BasicLitMeshes.cpp:32 | owned_vertex_pool_wrapper | C4 | AutoDelete<VertexDataManager> mesh_vdm; |
+| Material/BasicLitMeshes.cpp:41 | new_vertex_pool | C4 | mesh_vdm = new VertexDataManager( |
+| Material/BasicLitMeshes.cpp:76 | manager_teardown | C4 | geometry_manager->Release(); |
+| Material/FullPrecisionLitMeshes.cpp:106 | new_vertex_pool | C1 | mesh_vdm = new VertexDataManager( |
+| Material/FullPrecisionLitMeshes.cpp:356 | registry_clear | C1 | registry->Clear(); |
+| Material/FullPrecisionLitMeshes.cpp:358 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(mesh_vdm) |
+| Material/MaterialErrorFallback.cpp:434 | registry_clear | C2 | registry->Clear(); |
+| Material/PBRAdvanced.cpp:101 | registry_clear | C1 | registry->Clear(); |
+| Material/PBRAdvanced.cpp:103 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(mesh_vdm) |
+| Material/PBRAdvanced.cpp:135 | new_vertex_pool | C1 | mesh_vdm = new VertexDataManager(buffer_manager, gvf); |
+| Material/PBRMatrix.cpp:99 | registry_clear | C1 | registry->Clear(); |
+| Material/PBRMatrix.cpp:101 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(mesh_vdm) |
+| Material/PBRMatrix.cpp:133 | new_vertex_pool | C1 | mesh_vdm = new VertexDataManager(buffer_manager, gvf); |
+| Material/SingleSphereMaterialSwitch.cpp:172 | new_vertex_pool | C1 | mesh_vdm = new VertexDataManager(buffer_manager, CreateStandardGeometryVertexFormat()); |
+| Material/SingleSphereMaterialSwitch.cpp:310 | registry_clear | C1 | registry->Clear(); |
+| Material/SingleSphereMaterialSwitch.cpp:312 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(mesh_vdm) |
+| Offscreen/RenderToTexture.cpp:498 | scoped_clear_offscreen | C5 | SAFE_CLEAR(offscreen) |
+| Offscreen/RenderToTextureColorDepth.cpp:723 | scoped_clear_offscreen | C5 | SAFE_CLEAR(offscreen) |
+| Physics/PhysicsAppCommon.h:436 | registry_clear | C1 | app_->GetGeometryAssetRegistry()->Clear(); |
+| Physics/PhysicsAppCommon.h:439 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(vdm_); |
+| Shadow/AlphaTestShadow.cpp:494 | registry_clear | C1 | registry->Clear(); |
+| Shadow/AlphaTestShadow.cpp:499 | scoped_clear_vertex_pool | C1 | SAFE_CLEAR(vdm) |
+| Shadow/AlphaTestShadow.cpp:533 | new_vertex_pool | C1 | vdm = new VertexDataManager(buffer_manager, CreateStandardTextureArrayGeometryVertexFormat()); |
+| Shadow/DualWorldShadows.cpp:705 | registry_clear | C2 | registry->Clear(); |
+| Text/TextDrawMonoBitmap.cpp:48 | manual_delete | C6 | delete ds; |
+| Texture/TextureFormat.cpp:97 | manual_delete | C6 | delete inst; |
+
+## 3. 人工判定规则
+
+命中只是候选。判定为**违规**需要同时满足「该资源由管理层持有」且「调用方不是授权销毁者」。
+
+| 类别 | 违规 | 合法（不得计为违规） |
+| --- | --- | --- |
+| `new_vertex_pool` | 示例自建顶点池，析构时自行拆除 | 无（共享池统一由 `GeometryManager::CreateVertexDataManager` 借用） |
+| `owned_vertex_pool_wrapper` | `AutoDelete<VertexDataManager>` 由示例保活 | 无（管理器内部 `ManagedArray` 才可持有） |
+| `scoped_clear_vertex_pool` | 示例析构里 `SAFE_CLEAR(vdm)` | 无 |
+| `registry_clear` | 示例对共享注册表整表 `Clear()` | 引擎关闭路径（`GraphicsContext::Close`）内的清表 |
+| `manager_teardown` | 示例调用 `GeometryManager::Release()` | `GraphModuleManager` 析构内的统一 `Release()` |
+| `geometry_delete` | 示例 `delete` 由注册表持有的 `Geometry` | 注册表内部在退休闸开启后销毁 |
+| `manual_delete` | 对托管 GPU 资源的删除，含失败回滚里的删除 | 纯 CPU 对象改用 HGL RAII 后不再命中 |
+| `vk_destroy` | 示例直接调用 `vkDestroy*` / `vkFree*` | 设备后端与退休执行器内部调用 |
+| `scoped_clear_offscreen` | 示例 `SAFE_CLEAR(offscreen)` | 显式作用域关闭协议内的回收 |
+
+额外口径：
+
+- `FontSourceLease` 的归还是**借用归还**，不是销毁，不计违规。
+- `PhysicsVisualKit::Shutdown()` 里的清表与拆池命中属违规，随 C1 迁移。
+- 注释里的说明文字已被扫描器剥离，不会误报。
+- `_Obsolete` 目录不参与构建；按已批准方案登记后删除（C7），删除后不得再作为“已迁移”证据。
+
+## 4. 批次定义
+
+| 批次 | 内容 | 主要改法 |
+| --- | --- | --- |
+| C1 | 共享池 + 注册表 `Clear` | 借用 `GeometryManager::CreateVertexDataManager`，删除析构里的 `Clear()` 与 `SAFE_CLEAR(vdm)` |
+| C2 | 仅注册表 `Clear` / `AutoDelete` 池 | 同上；`AutoDelete<VertexDataManager>` 改借用 |
+| C3 | 示例自建几何直删 | 移交 `GeometryAssetRegistry`（`RegisterOwnedAsset` 等既有入口），失败回滚同样走移交 |
+| C4 | 业务层调用管理器销毁 | 删除 `geometry_manager->Release()`，交由 `GraphModuleManager` |
+| C5 | 离屏 / 子世界 | 走显式作用域关闭，保留多世界与关闭顺序 |
+| C6 | CPU 辅助对象 | 改用 HGL RAII，保留原有策略生命周期契约 |
+| C7 | `_Obsolete` | 登记证据后删除文件，并更新对应 `CMakeLists.txt` 注释 |
+| C8 | compute 命令 / 读回缓冲 | 移交对应管理器或改为受管容器，禁止示例析构里删除 |
+
+## 5. 权威所有权映射
+
+| 资源 | 权威所有者 | 销毁入口 |
+| --- | --- | --- |
+| `GeometryAsset` / `Geometry` | `GeometryAssetRegistry`（设备级） | `Clear()` / `BeginRetire()` 内，且须退休闸开启 |
+| 共享 `VertexDataManager` 池 | `GeometryManager::vertex_data_managers` | `GeometryManager::Release()`（图形关闭阶段） |
+| Buffer / IBO / 间接缓冲 | `BufferSlotMap` + `BufferManager` | 退休泵在完成证明后 |
+| 纹理 / 渲染目标 / 管线 | 各域管理器 | 对应 `Release*` 与退休泵 |
+| CPU 辅助对象（策略、临时实例） | 创建方 | 自身 RAII 生命周期 |
+
+`WorkObject` 先于 `AppFramework::Close()` 析构为既有约定，**不得反转**；子世界依赖该顺序早于设备结束。
+
+## 6. 验证与证据口径
+
+- 构建：`build\example\<Dir>\<Target>.vcxproj`，逐条检查 `$LASTEXITCODE`；失败不得沿用旧 exe。
+- 运行：`<PREFIX>_FRAMES=N` + `<PREFIX>_CLEAN_EXIT=1`（或全局 `ULRE_EXAMPLE_CLEAN_EXIT=1`），
+  有限 `WaitForExit`，超时仅按该进程 PID `Stop-Process`。
+- 断言：`析构绕过退休泵`、`退休已关`、`device quiesce not proven`、`leaked objects` 均为 0，
+  且 `DeviceCloseReport` 达终态；中间 `[LEAK]` 快照不作为终态结论。
+- 日志存会话 artifacts，不入库；本文档只登记可复核的路径与结论。
+
+
+
