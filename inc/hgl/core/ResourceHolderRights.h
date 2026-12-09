@@ -250,6 +250,7 @@ namespace hgl
             uint64 forgotten          = 0;   ///< 因身份失效被 Forget/Clear 的份额
             uint64 stale_releases     = 0;   ///< 已失效份额的归还尝试
             uint64 already_released   = 0;
+            uint64 pending_reaped     = 0;   ///< 因身份已失效被清掉的待交接记录
         };
 
     private:
@@ -276,6 +277,29 @@ namespace hgl
         mutable Stats stats;
 
         friend class ResourceHolderShare<Tag>;
+
+        /// 权威证明该身份已不可能再复活（域已关闭，或活着但句柄已失效）。
+        static bool IsIdentityProvablyDead(const Handle handle) noexcept
+        {
+            if (!handle.IsValid() || !handle.IsKindOfTag())
+                return false;
+
+            ResourceDomainInfo domain;
+            if (!GetResourceDomainRegistry().Query(handle.Domain(), domain))
+                return false;
+
+            if (domain.state == ResourceDomainState::Closed)
+                return true;
+
+            if (domain.state != ResourceDomainState::Alive)
+                return false;
+
+            const SharedPtr<ResourceAuthority> authority =
+                GetResourceAuthorityDirectory().Find(handle.Domain());
+
+            return authority && authority->Kind() == handle.GetKind() &&
+                   !authority->IsLiveRaw(handle.LowWord(), handle.HighWord());
+        }
 
         /// 该身份当前在世份额数（只在拥有者线程调用）。
         uint32 CountUnlocked(const Handle handle) const noexcept
@@ -625,6 +649,35 @@ namespace hgl
 
         /// 兼容入口；与 BeginClose 一样，不作废在世份额。
         uint32 Clear() noexcept { return BeginClose(); }
+
+        /**
+         * 清掉「身份已被权威证明失效」的待交接记录。
+         *
+         * 待交接记录占用容量；身份已死（退休已完成、域已关闭、槽位换代）时没有
+         * 任何后续责任可履行。管理器泵动时应调用本方法，避免长时间运行后容量被
+         * 历史记录耗尽。仍存活或无法判定的记录一律保留（fail-closed）。
+         *
+         * @return 被清掉的记录数
+         */
+        uint32 ReapStalePendingReturns() noexcept
+        {
+            uint32 removed = 0;
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                Slot &slot = slots[i];
+
+                if (!slot.pending_return || !IsIdentityProvablyDead(slot.handle))
+                    continue;
+
+                slot.pending_return = false;
+                --pending_returns;
+                ++removed;
+            }
+
+            stats.pending_reaped += removed;
+            return removed;
+        }
 
         /// 诊断用无租约身份列举（只读，仅拥有者线程）。
         template<typename Visitor>

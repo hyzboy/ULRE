@@ -318,6 +318,39 @@ namespace
         Check(registry.Clear() == 0 && registry.PendingReturnCount() == 2,
               "重复关闭不得丢失待交接记录");
     }
+    void TestReapStalePendingReturns()
+    {
+        Registry registry;
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        int payload_a = 0;
+        int payload_b = 0;
+        const Handle a = map.Acquire(&payload_a);
+        const Handle b = map.Acquire(&payload_b);
+
+        {
+            Share share;
+            Check(registry.Acquire(a, share) == HolderAcquireStatus::Ok, "前置：取得 a 的份额");
+        }
+        {
+            Share share;
+            Check(registry.Acquire(b, share) == HolderAcquireStatus::Ok, "前置：取得 b 的份额");
+        }
+
+        Check(registry.PendingReturnCount() == 2, "前置：两条待交接记录");
+        Check(registry.ReapStalePendingReturns() == 0 &&
+              registry.PendingReturnCount() == 2,
+              "在世身份的待交接记录不得被清掉");
+
+        Check(map.Release(a) == &payload_a, "前置：a 身份失效");
+        Check(registry.ReapStalePendingReturns() == 1 &&
+              registry.PendingReturnCount() == 1 &&
+              !registry.HasPendingReturn(a) && registry.HasPendingReturn(b),
+              "只清理已证明失效身份的待交接记录");
+        Check(registry.GetStats().pending_reaped == 1, "清理必须可归因");
+        Check(registry.ReapStalePendingReturns() == 0, "重复清理必须幂等");
+    }
 }//namespace
 
 int main()
@@ -333,6 +366,7 @@ int main()
     TestLastReturnRetainsResponsibility();
     TestUnavailableAuthorityKeepsReturn();
     TestClearRetainsEachIdentity();
+    TestReapStalePendingReturns();
 
     if (g_failed != 0)
     {
