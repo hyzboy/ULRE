@@ -31,6 +31,13 @@ TextureManager::~TextureManager()
     // R2-C：析构是 `Release()` 之外的第二条销毁路径（D2 形态）。退休位未放行时
     // 只摘引用不删除：对象按 leak_and_report 计入残留，比在状态未证明的设备上
     // 销毁 fence / 队列安全。
+    //
+    // 先解绑退休时钟：它指向渲染目标持有的 DeviceQueue，目标随世界关闭先行销毁。
+    // `~GpuUploadQueue` 会给在途任务补发 on_complete，回调经
+    // `TextureManager::Destory → GetRetireSubmitSerial` 读该队列；指针非空但目标
+    // 已释放 ⇒ 判空无效，直接 AV（实测 MutexLock @ 0xFEEEFEEE）。
+    retire_clock_queue = nullptr;
+
     if(RetireAllowed("TextureManager::~TextureManager"))
     {
         SAFE_CLEAR(upload_queue);
@@ -59,6 +66,13 @@ bool TextureManager::RetireAllowed(const char *what)
 
 void TextureManager::Release()
 {
+    // 退休时钟是渲染目标队列的**裸借用**（WorldRenderRunner 每帧幂等绑定）。
+    // 世界的渲染目标先于图形模块关闭，此指针在模块释放阶段通常已经悬垂；
+    // 下面的 `~GpuUploadQueue` 会给在途上传补发 on_complete，回调会经
+    // `Destory → GetRetireSubmitSerial` 解引用它。必须先解绑，让阈值计算退化为 0
+    // （fail-closed：不声称任何提交已完成），而不是读已释放的队列。
+    retire_clock_queue = nullptr;
+
     // R2-C：纹理本体、fence、上传队列都是 GPU 依赖对象。设备的退休条件由上下文
     // 从 SubmissionTracker 取证后写入闸门；未放行时整体保留并计入残留（O1=leak_and_report），
     // 各映射表只存观测指针，随本管理器析构消失，不会二次访问。
@@ -78,6 +92,15 @@ void TextureManager::Release()
     // 注意：上传队列不拥有纹理本体（纹理由下方 texture_set 循环销毁），本行仍在
     // texture_set 清理之前，故「OnUnloadPayload 必须跑在纹理仍有效时」的既有不变式不变。
     SAFE_CLEAR(upload_queue);
+
+    // 取消回调会在上面这一步把被取消的上传结果追加进 pending_texture_deletes_，
+    // 且此时退休时钟已解绑（ready_epoch=0 ⇒ 永远“未证明”）。若不在本函数内补一次
+    // 排空，这些纹理会跨过设备销毁成为终态泄漏（实测 leaked objects=2）。
+    // 走到这里说明退休闸门已放行，直接物理销毁是安全的。
+    for(int i=0;i<pending_texture_deletes_.GetCount();++i)
+        if(pending_texture_deletes_[i].texture)
+            delete pending_texture_deletes_[i].texture;
+    pending_texture_deletes_.Clear();
 
     // 纹理句柄表归本管理器所有：先按稳定快照逐个 Release + delete，再动纹理本体，
     // 这样句柄的 OnUnloadPayload 一定跑在纹理对象仍然有效的时候。
