@@ -1,4 +1,5 @@
 ﻿#include<hgl/ecs/support/material/MaterialVariantTable.h>
+#include<hgl/graph/module/ShaderProgramManager.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::ecs
@@ -48,6 +49,21 @@ namespace hgl::ecs
     MaterialVariantRecord *MaterialVariantTable::GetMutable(const MaterialVariantID id)
     {
         return id < records.size() ? &records[id] : nullptr;
+    }
+
+    void MaterialVariantTable::ReleaseAllPrograms(hgl::graph::ShaderProgramManager *material_manager)
+    {
+        if (!material_manager)
+            return;
+
+        for (auto &rec : records)
+        {
+            if (rec.program)
+            {
+                material_manager->Release(rec.program);
+                rec.program = nullptr;
+            }
+        }
     }
 
     void MaterialVariantTable::Clear()

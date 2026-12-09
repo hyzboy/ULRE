@@ -56,6 +56,14 @@ namespace hgl::ecs
         if (model_template_material_table && !model_template_material_table->Clear())
             return false;
 
+        if (material_variant_table)
+        {
+            auto *graphics = GetGraphicsContext();
+            auto *material_manager = graphics ? graphics->GetMaterialManager() : nullptr;
+            material_variant_table->ReleaseAllPrograms(material_manager);
+            material_variant_table->Clear();
+        }
+
         // 自定义数据行：逐条交回注册表域（带提交凭据 ⇒ 排有限阈值，等已证明完成水位放行；
         // 凭据为 0 ⇒ 退化成 `Release()` 的永久 pin，由关闭期静默收敛）。表本身不会失败，
         // 也不该让「行没还掉」把世界清理判成 Blocked——归还语义由租约自身兜底。

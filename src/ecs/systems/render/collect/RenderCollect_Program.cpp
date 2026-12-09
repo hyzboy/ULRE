@@ -109,10 +109,17 @@ namespace hgl::ecs
         /// 退掉某条变体记录的 program 引用（记录仍是同键实体共享；program 本体归
         /// ShaderProgramManager 缓存持有）。同键实体会走完整解析从缓存里重新拿到同一
         /// program——渲染结果不变，只是多一次解析。
-        void ClearVariantProgram(MaterialVariantTable *table, const MaterialVariantID id)
+        void ClearVariantProgram(MaterialVariantTable *table, const MaterialVariantID id, graph::ShaderProgramManager *material_manager = nullptr)
         {
             if (MaterialVariantRecord *record = GetVariantRecordMutable(table, id))
-                record->program = nullptr;
+            {
+                if (record->program)
+                {
+                    if (material_manager)
+                        material_manager->Release(record->program);
+                    record->program = nullptr;
+                }
+            }
         }
 
         /// 前向槽的 program purpose。A4 起阴影 pass 也要用它还原**同一行键**
@@ -585,7 +592,10 @@ namespace hgl::ecs
             {
                 // A3：退掉该键变体记录的 program 引用（同键实体共享该记录，它们下帧
                 // 会从 ShaderProgramManager 缓存重新拿到同一 program）。
-                ClearVariantProgram(variant_table, forward_variant);
+                graph::GraphicsContext *graphics = nullptr;
+                graph::ShaderProgramManager *material_manager = nullptr;
+                ResolveGraphicsAndMaterialManager(world, graphics, material_manager);
+                ClearVariantProgram(variant_table, forward_variant, material_manager);
                 slot.program_dirty = true;
             }
         }
@@ -802,11 +812,14 @@ namespace hgl::ecs
         // 同键记录可能已被同材质/同上下文的其它实体解析过 ⇒ program 已就绪即复用。
         // 此处**不写** program（program 只在解析成功那一刻写一次，不能每帧写共享记录）。
         MaterialVariantRecord *shadow_record = variant_table->GetMutable(shadow_variant);
-        if (shadow_record
-         && shadow_record->program
-         && slot.shadow_tracked_material_data_generation
-                == MaterialAuthoredGenerationOf(primitive_comp))
+        if (shadow_record && shadow_record->program)
+        {
+            if (MaterialRuntimeRow *row = runtime_table ? runtime_table->GetMutable(slot.row) : nullptr)
+                row->shadow_cached_normalized_recipe = effective_recipe;
+            slot.shadow_tracked_material_data_generation =
+                MaterialAuthoredGenerationOf(primitive_comp);
             return true;
+        }
 
         // purpose 固定为 ShadowDepth：SelectCurrentScenePassProfileRequest
         // 依此分派 ShadowCasterOpaque/Masked（按 recipe 的 alpha_test）。
@@ -1003,24 +1016,39 @@ namespace hgl::ecs
                 effective_recipe.recipe_name.c_str());
             return false;
         }
-        if (!graph::SelectCurrentScenePassProfileRequest(
-                template_definition, mtl_request,
-                mtl_request.render_template_request))
-        {
-            GLogWarning(
-                "[RenderCollectSystem] Template selection failed for material=%s",
-                effective_recipe.recipe_name.c_str());
-            return false;
-        }
-        graph::ShaderProgram *resolved_program =
-            material_manager->AcquireShaderProgram(mtl_request);
 
-        if (!resolved_program)
+        const MaterialVariantKey pre_variant_key{build_context_hash, recipe_hash};
+        const MaterialVariantID pre_variant_id = variant_table->Intern(pre_variant_key);
+        MaterialVariantRecord *pre_variant_record = variant_table->GetMutable(pre_variant_id);
+
+        graph::ShaderProgram *resolved_program = nullptr;
+        if (pre_variant_record && pre_variant_record->program)
         {
-            GLogWarning("[RenderCollectSystem] AcquireShaderProgram failed for %s recipe=%s",
-                        GetOwnerName(primitive_comp),
-                        effective_recipe.recipe_name.c_str());
-            return false;
+            resolved_program = pre_variant_record->program;
+        }
+        else
+        {
+            if (!graph::SelectCurrentScenePassProfileRequest(
+                    template_definition, mtl_request,
+                    mtl_request.render_template_request))
+            {
+                GLogWarning(
+                    "[RenderCollectSystem] Template selection failed for material=%s",
+                    effective_recipe.recipe_name.c_str());
+                return false;
+            }
+            resolved_program =
+                material_manager->AcquireShaderProgram(mtl_request);
+
+            if (!resolved_program)
+            {
+                GLogWarning("[RenderCollectSystem] AcquireShaderProgram failed for %s recipe=%s",
+                            GetOwnerName(primitive_comp),
+                            effective_recipe.recipe_name.c_str());
+                return false;
+            }
+            if (pre_variant_record)
+                pre_variant_record->program = resolved_program;
         }
 
         graph::mtl::MaterialRecipe material_binding_recipe{};

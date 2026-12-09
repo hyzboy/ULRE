@@ -75,6 +75,7 @@
 namespace hgl::graph
 {
     class ShaderProgram;
+    class ShaderProgramManager;
 }
 
 namespace hgl::ecs
@@ -192,6 +193,9 @@ namespace hgl::ecs
 
         /// 超限告警次数（诊断 + 测试用：验证"只告警一次"）。
         uint32_t GetOverflowWarnCount() const { return overflow_warn_count; }
+
+        /// 释放所有记录持有的 ShaderProgram 借用并置空
+        void ReleaseAllPrograms(hgl::graph::ShaderProgramManager *material_manager);
 
         void Clear();
     };
