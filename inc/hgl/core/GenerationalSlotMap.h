@@ -334,14 +334,31 @@ namespace hgl
         /**
          * 重建底层控制存储（关闭后重新开始生产用）。
          *
-         * 前置：调用方已让旧域进入 Closed 并把载荷处置完毕；在途借用仍持旧存储的
-         * 强引用，归还时只会操作旧存储，不会串到新域。旧表寿命凭据在此关闭，
-         * 新存储以「表在世」状态打开，随后由 `BindDomain` 绑定新域。
+         * 前置由本方法**自行校验**，不再只靠调用方自觉：旧存储必须已经没有任何
+         * 在世身份、借用、预留槽、待取走的推迟载荷或在途释放任务。否则换掉存储
+         * 会把这些责任（尤其是 `pending_released` 里的载荷）直接丢掉。
+         * 在途借用仍持旧存储的强引用，归还时只会操作旧存储，不会串到新域；但
+         * 「借用未归还」本身就不允许重建。
          *
-         * @return false = 新存储分配失败（旧存储保持可用）
+         * 旧表寿命凭据在此关闭，新存储以「表在世」状态打开，随后由 `BindDomain`
+         * 绑定新域。
+         *
+         * @return false = 前置不满足或新存储分配失败（旧存储保持可用）
          */
         bool ResetStore() noexcept
         {
+            if (store)
+            {
+                const typename Store::Stats old_stats = store->GetStats();
+
+                if (old_stats.live_count != 0 ||
+                    old_stats.borrowed_count != 0 ||
+                    old_stats.reserved_count != 0 ||
+                    store->PendingReleaseCount() != 0 ||
+                    PendingReleaseTaskCount() != 0)
+                    return false;
+            }
+
             SharedPtr<Store> fresh;
 
             try

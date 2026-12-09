@@ -1007,6 +1007,57 @@ namespace
         map.SetBorrowReturnHook(nullptr, nullptr);
     }
 
+    // ── B23：身份域重建必须可证明静默 ────────────────────────────────────
+    // ResetStore 早先把「旧域已关闭、载荷已处置」当前置交给调用方自觉；一旦漏了，
+    // 换掉存储就会把仍在世的身份、未归还的借用或待取走的推迟载荷直接丢掉。
+    void TestResetStoreRequiresQuiescence()
+    {
+        // (1) 借用未归还 / 仍有在世身份
+        {
+            GeoMap map; InitMap(map);
+            Payload payload;
+            const GeometryHandle handle = map.Acquire(&payload);
+
+            GeoBorrow borrow(map, handle);
+            Check(!map.ResetStore(), "B23 有未归还借用时必须拒绝重建");
+
+            borrow.Reset();
+            Check(!map.ResetStore(), "B23 仍有在世身份时必须拒绝重建");
+
+            Payload *out = nullptr;
+            Check(map.ReleaseSlot(handle, out) == GeoMap::ReleaseResult::Released && out == &payload,
+                  "B23 前置：无借用时必须交出载荷");
+
+            Check(map.ResetStore(), "B23 静默后必须允许重建");
+            Check(map.BindDomain(GetResourceDomainRegistry().Allocate(
+                      ResourceDomainDesc::CpuOnly(ResourceKind::Geometry))),
+                  "B23 重建后必须能绑定新域");
+        }
+
+        // (2) 推迟表中的载荷尚未被取走
+        {
+            GeoMap map; InitMap(map);
+            Payload payload;
+            const GeometryHandle handle = map.Acquire(&payload);
+
+            GeoBorrow borrow(map, handle);
+            Payload *out = nullptr;
+            Check(map.ReleaseSlot(handle, out) == GeoMap::ReleaseResult::DeferredUses,
+                  "B23 前置：有借用时必须推迟释放");
+            borrow.Reset();
+
+            Check(map.PendingReleaseCount() == 1, "B23 前置：载荷必须仍在推迟表中");
+            Check(!map.ResetStore(), "B23 推迟载荷未取走时必须拒绝重建");
+
+            ValueArray<Payload *> taken;
+            map.TakePendingReleased(taken);
+            Check(taken.GetCount() == 1 && taken[0] == &payload,
+                  "B23 前置：取走的必须正是原载荷");
+
+            Check(map.ResetStore(), "B23 取走推迟载荷后必须允许重建");
+        }
+    }
+
     // ── B21：准入关闭必须同时移交载荷（否则「关闭成功」与「全部泄漏」并存）────────
     // 回归：`TryClose` 内部 InvalidateAll 会清掉无借用槽位的载荷指针，之后的
     // `TakeAllAlive` 恒为空 —— 任何「先 TryClose 再 TakeAllAlive」的所有者回收
@@ -1107,6 +1158,7 @@ int main()
     TestTableLifetimeIsDistinctFromStoreLifetime();
     TestCloseHandsOutPayloads();
     TestBorrowReturnHookReentrancy();
+    TestResetStoreRequiresQuiescence();
 
     if (g_failed != 0)
     {
