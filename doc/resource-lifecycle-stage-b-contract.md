@@ -140,7 +140,9 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 
 - 阶段：`IoWriting → CallbackDispatched → UploadOwned → GpuInFlight → Released`；取消路径 `IoWriting → CancelPending → Cancelled`。
 - `CanReclaim` 只在 `CallbackDispatched / Cancelled / Released` 为真：IO 可能仍在写或取消未确认时禁止回收。
+- `CancelPending` 期间的重复取消保持幂等，不能将仍在写入的请求转成 `Cancelled`；只有 IO 终态确认后才能回收。
 - `GpuInFlight` 期间 `Cancel` 一律 `Illegal`；重复终态/迟到回调不得覆盖；容量与重复编号显式拒绝。
+- 该账本的 `Complete` 尚未自行验证 GPU 完成凭据，测试中的 GPU 阶段为模拟，不能作为实际 GPU 回收证明。
 - `LeakCount/LeakBytes/BytesInPhase` 供关闭报告按未终态条目如实归因；`CompactTerminal` 只压缩已终态条目。
 
 门禁 `TestStagingHandoffContract` 用**真实** `LoadedFileManager::SubmitDirect` + 内存字节源覆盖：

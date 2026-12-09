@@ -236,6 +236,11 @@ namespace
         Check(ledger.PhaseOf(1) == StagingPhase::CancelPending, "S3 取消未确认必须为 CancelPending");
         Check(!ledger.CanReclaim(1), "S3 CancelPending 期间 IO 仍可能写，不得回收");
 
+        Check(ledger.Cancel(1) == StagingHandoffResult::Ok, "S3 重复取消应幂等受理");
+        Check(ledger.PhaseOf(1) == StagingPhase::CancelPending,
+              "S3 重复取消不得冒充 IO 已结束");
+        Check(!ledger.CanReclaim(1), "S3 重复取消后仍不得回收");
+
         Check(ledger.IoDone(1) == StagingHandoffResult::Ok, "S3 IO 确认必须成功");
         Check(ledger.PhaseOf(1) == StagingPhase::Cancelled, "S3 取消确认后必须为终态");
         Check(ledger.CanReclaim(1), "S3 取消确认后必须可回收");
