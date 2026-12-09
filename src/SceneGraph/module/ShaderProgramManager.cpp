@@ -254,6 +254,35 @@ GRAPH_MODULE_CONSTRUCT(ShaderProgramManager)
         GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::ShaderProgram)));
 }
 
+void ShaderProgramManager::TraceProgramEvent(const char *stage,
+                                              const ShaderProgramHandle handle,
+                                              const ShaderProgram *mtl,
+                                              const char *detail) const
+{
+    const uint32 borrows = handle.IsValid() ? shader_program_slots.BorrowCountOf(handle) : 0u;
+    const bool alive = handle.IsValid() && shader_program_slots.IsAlive(handle);
+    const char *name = mtl ? mtl->GetName().c_str() : "<null>";
+
+    GLogVerbose(u8"[ShaderProgramLifecycle] %s handle=%u:%u ptr=0x%llx borrow=%u alive=%u name=%s%s%s",
+                stage ? stage : "?",
+                handle.Index(),
+                handle.Generation(),
+                static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(mtl)),
+                borrows,
+                alive ? 1u : 0u,
+                name,
+                detail ? " " : "",
+                detail ? detail : "");
+}
+
+ShaderProgram *ShaderProgramManager::TraceProgramDelete(const char *stage,
+                                                        const ShaderProgramHandle handle,
+                                                        ShaderProgram *mtl) const
+{
+    TraceProgramEvent(stage, handle, mtl);
+    return mtl;
+}
+
 void ShaderProgramManager::Release()
 {
     // 材质程序（rh7-program-retire）：管理器是唯一所有者。
@@ -263,6 +292,13 @@ void ShaderProgramManager::Release()
     // 「清空引用计数表」：它无条件 delete 全部值，会把正在被借用、以及已交给
     // 退役环保活的实例当场删掉（UAF / 与环双释放）。
     {
+        GLogVerbose(u8"[ShaderProgramLifecycle] manager_release begin live=%u borrowed_slots=%u pending_retire=%d cache=%d variant_cache=%d",
+                    static_cast<uint32>(shader_program_slots.GetStats().live_count),
+                    shader_program_slots.BorrowedSlotCount(),
+                    PendingShaderProgramRetirementCount(),
+                    shader_program_cache.GetCount(),
+                    variant_program_cache.GetCount());
+
         const int discarded = shader_program_retire_ring_.DiscardAll();
         if (discarded > 0)
         {
@@ -275,11 +311,38 @@ void ShaderProgramManager::Release()
         const ShaderProgramSlotMap::CloseResult result =
             shader_program_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
 
+        GLogVerbose(u8"[ShaderProgramLifecycle] manager_release close_result=%d handed_alive=%d blocked_borrows=%u",
+                    static_cast<int>(result),
+                    alive.GetCount(),
+                    blockers.borrow_slots);
+
         for (int i = 0; i < alive.GetCount(); ++i)
+        {
+            GLogVerbose(u8"[ShaderProgramLifecycle] manager_release delete_alive ptr=0x%llx name=%s",
+                        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(alive[i])),
+                        alive[i] ? alive[i]->GetName().c_str() : "<null>");
             delete alive[i];
+        }
 
         if (result == ShaderProgramSlotMap::CloseResult::BlockedByUses)
         {
+            shader_program_slots.VisitBorrowedSlots(
+                [](const ShaderProgramHandle h,
+                   const ShaderProgram *payload,
+                   const uint32 borrow_count,
+                   const bool slot_alive,
+                   const bool release_pending)
+                {
+                    GLogWarning(u8"[ShaderProgramLifecycle] leaked_borrow handle=%u:%u ptr=0x%llx borrow=%u alive=%u release_pending=%u name=%s",
+                                h.Index(),
+                                h.Generation(),
+                                static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(payload)),
+                                borrow_count,
+                                slot_alive ? 1u : 0u,
+                                release_pending ? 1u : 0u,
+                                payload ? payload->GetName().c_str() : "<null>");
+                });
+
             GLogWarning(u8"[ShaderProgramManager] 关闭时仍有 %u 个材质程序被借用；"
                         u8"余下载荷按 fail-closed 保留（不 UAF，仅关停期泄漏）",
                         blockers.borrow_slots);
@@ -748,6 +811,7 @@ ShaderProgramHandle ShaderProgramManager::RegisterShaderProgram(ShaderProgram *m
         return ShaderProgramHandle();
     }
 
+    TraceProgramEvent("Register", handle, mtl);
     return handle;
 }
 
@@ -777,7 +841,10 @@ bool ShaderProgramManager::RetireShaderProgram(ShaderProgram *mtl,
     const mtl::ShaderProgramKey program_key = mtl->GetProgramKey();
 
     if (shader_program_slots.BorrowCountOf(handle) > 0)
+    {
+        TraceProgramEvent("Retire.Decrement", handle, mtl, reason);
         return true;    // 还有其他消费者：本次只是归还引用，退役交给最后一次调用
+    }
 
     shader_program_cache.Remove(program_key);
 
@@ -788,6 +855,7 @@ bool ShaderProgramManager::RetireShaderProgram(ShaderProgram *mtl,
     if (result == ProgramRing::RetireResult::Retired ||
         result == ProgramRing::RetireResult::RetiredPendingUses)
     {
+        TraceProgramEvent("Retire.Enqueued", handle, mtl, reason);
         // 身份已失效，物理销毁由退役环在凭据证明完成后执行，这里绝不 delete。
         return true;
     }
@@ -808,7 +876,11 @@ bool ShaderProgramManager::RetireShaderProgram(ShaderProgram *mtl,
 
 int ShaderProgramManager::PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle)
 {
-    return shader_program_retire_ring_.PumpEnqueued(oracle);
+    const int released = shader_program_retire_ring_.PumpEnqueued(oracle);
+    if (released > 0)
+        GLogVerbose(u8"[ShaderProgramLifecycle] PumpShaderProgramRetirement released=%d pending=%d",
+                    released, PendingShaderProgramRetirementCount());
+    return released;
 }
 
 int ShaderProgramManager::PendingShaderProgramRetirementCount() const
@@ -822,7 +894,12 @@ void ShaderProgramManager::DrainDeferredShaderPrograms()
     shader_program_slots.TakePendingReleased(pending);
 
     for (int i = 0; i < pending.GetCount(); ++i)
+    {
+        GLogVerbose(u8"[ShaderProgramLifecycle] DrainDeferred ptr=0x%llx name=%s",
+                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(pending[i])),
+                    pending[i] ? pending[i]->GetName().c_str() : "<null>");
         delete pending[i];
+    }
 }
 
 ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiString &name,
@@ -1163,7 +1240,15 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
         definition, resolved_request, profile);
 
     if (ShaderProgram *cached = TryGetCachedByVariantKey(variant_key))
+    {
+        GLogVerbose(u8"[ShaderProgramLifecycle] AcquireRequest.L1Hit ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
+                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cached)),
+                    normalized_request.recipe.recipe_name.c_str(),
+                    mtl::GetMaterialDomainName(normalized_request.recipe.domain),
+                    static_cast<uint32>(resolved_request.shader_program_purpose),
+                    static_cast<unsigned long long>(variant_key));
         return cached;
+    }
 
     mtl::ShaderProgramBuildBackend *build_backend = mtl::GetShaderProgramBuildBackend();
     if (!build_backend
@@ -1214,6 +1299,12 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
             normalized_request.shader_artifact_store, profile,
             definition, resolved_request, ctx);
         RecordVariantProgramKey(variant_key, program_key);
+        GLogVerbose(u8"[ShaderProgramLifecycle] AcquireRequest.L2Hit ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
+                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cached)),
+                    normalized_request.recipe.recipe_name.c_str(),
+                    mtl::GetMaterialDomainName(normalized_request.recipe.domain),
+                    static_cast<uint32>(resolved_request.shader_program_purpose),
+                    static_cast<unsigned long long>(variant_key));
         return cached;
     }
 
@@ -1237,7 +1328,15 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
 
     ShaderProgram *program = this->AcquireShaderProgram(program_key, ctx);
     if (program)
+    {
         RecordVariantProgramKey(variant_key, program_key);
+        GLogVerbose(u8"[ShaderProgramLifecycle] AcquireRequest.New ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
+                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(program)),
+                    normalized_request.recipe.recipe_name.c_str(),
+                    mtl::GetMaterialDomainName(normalized_request.recipe.domain),
+                    static_cast<uint32>(resolved_request.shader_program_purpose),
+                    static_cast<unsigned long long>(variant_key));
+    }
     else
         GLogError(u8"[ShaderProgramManager] shader program creation failed: recipe=%s definition=%s",
                   normalized_request.recipe.recipe_name.c_str(),

@@ -820,6 +820,21 @@ namespace hgl
             return count;
         }
 
+        /// 诊断遍历当前仍有未归还借用的槽位（只读，不计入 unleased_peek）。
+        template<typename Visitor>
+        void VisitBorrowedSlots(Visitor &&fn) const noexcept
+        {
+            for (int i = 0; i < SlotCount(); ++i)
+            {
+                const Slot &slot = At(i);
+                if (slot.borrow_count == 0)
+                    continue;
+
+                Handle h = Handle::Make(domain, typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
+                fn(h, slot.payload, slot.borrow_count, slot.alive, slot.release_pending);
+            }
+        }
+
         /// 是否仍有借用未归还（`TryClose` 的准入判据）。
         bool HasOutstandingBorrows() const noexcept { return BorrowedSlotCount() != 0; }
 

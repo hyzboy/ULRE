@@ -665,6 +665,13 @@ namespace hgl
 
         uint32 BorrowedSlotCount() const noexcept { return store->BorrowedSlotCount(); }
 
+        /// 诊断遍历当前仍有未归还借用的槽位（只读）。
+        template<typename Visitor>
+        void VisitBorrowedSlots(Visitor &&fn) const noexcept
+        {
+            store->VisitBorrowedSlots(fn);
+        }
+
         /// 指定身份的未归还借用数（0 = 未被借用/身份无效）。不改变任何状态。
         uint32 BorrowCountOf(const Handle handle) const noexcept { return store->BorrowCountOf(handle); }
 

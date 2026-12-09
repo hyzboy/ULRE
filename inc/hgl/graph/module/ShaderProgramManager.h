@@ -73,6 +73,14 @@ private:
     DeferredRetirementQueue shader_program_retirement_;
     ResourceRetirementRing<ShaderProgramTag, ShaderProgram> shader_program_retire_ring_;
 
+    void TraceProgramEvent(const char *stage,
+                           const ShaderProgramHandle handle,
+                           const ShaderProgram *mtl,
+                           const char *detail = nullptr) const;
+    ShaderProgram *TraceProgramDelete(const char *stage,
+                                      const ShaderProgramHandle handle,
+                                      ShaderProgram *mtl) const;
+
 private:
 
     VkDescriptorSetLayout bindless_layout_ = VK_NULL_HANDLE;   ///< 全局 Bindless Texture Set 布局（Set 1）
@@ -112,6 +120,7 @@ private: // Helper methods with integrated DebugUtils
             return nullptr;
         }
 
+        TraceProgramEvent("AcquireCached", handle, borrowed);
         return borrowed;
     }
     /// L1 变体键命中：变体键 → program link 键 → 内存缓存里的 ShaderProgram。
@@ -172,6 +181,7 @@ public: //Get
         if (shader_program_slots.TryBorrow(handle, payload) != BorrowStatus::Ok)
             return nullptr;
 
+        TraceProgramEvent("GetShaderProgram", handle, payload);
         return payload;
     }
 
@@ -200,7 +210,7 @@ public: //Release
         const mtl::ShaderProgramKey program_key = mtl->GetProgramKey();
 
         if (0 != shader_program_slots.BorrowCountOf(handle))
-            return;                         // 仍有其他消费者
+            return TraceProgramEvent("Release.Decrement", handle, mtl);
 
         shader_program_cache.Remove(program_key);
 
@@ -208,7 +218,7 @@ public: //Release
 
         if (ShaderProgramSlotMap::ReleaseResult::Released ==
             shader_program_slots.ReleaseSlot(handle, payload))
-            delete payload;
+            delete TraceProgramDelete("Release.Delete", handle, payload);
     }
 
     /**
