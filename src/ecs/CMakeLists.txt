@@ -648,6 +648,9 @@ add_ecs_test(TestLifecycleOrderInvariants tests/TestLifecycleOrderInvariants.cpp
 # 遥测发布者/来源生命周期（纯 CPU）：表销毁顺序、重复注销、Reset 后重登记都必须安全。
 add_ecs_test(TestTelemetryPublisherLifetime tests/TestTelemetryPublisherLifetime.cpp)
 
+# 通道析构与管线移交（真机）：MaterialErrorFallback 关闭期二次删除的最小路线。
+add_ecs_test(TestPipelinePassTeardownGPU tests/TestPipelinePassTeardownGPU.cpp)
+
 # 模型模板行号句柄化（P2-3）：ABA 防护 + 旧语义行号路径不变。
 add_ecs_test(TestModelTemplateHandleLifecycle tests/TestModelTemplateHandleLifecycle.cpp)
 
@@ -2138,6 +2141,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTelemetryPublisherLifetime
         PROPERTIES LABELS "ecs;lifecycle;telemetry" TIMEOUT 60)
+
+    # 通道析构与管线移交（真机、串行）
+    add_test(
+        NAME TestPipelinePassTeardownGPU
+        COMMAND TestPipelinePassTeardownGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestPipelinePassTeardownGPU
+        PROPERTIES LABELS "ecs;render;gpu;pipeline;close" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # 模型模板行号句柄化（P2-3）
     add_test(

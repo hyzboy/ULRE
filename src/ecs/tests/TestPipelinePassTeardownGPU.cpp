@@ -1,0 +1,183 @@
+// TestPipelinePassTeardownGPU.cpp —— 通道析构与管线移交路线（真机门禁）
+//
+// 为什么单独成测：
+//   `MaterialErrorFallback` 在统一关闭时崩于 `RenderPass::~RenderPass+0x334`：
+//   反汇编显示是一次「虚删除已释放对象」（edx=1 的 scalar deleting destructor），
+//   发生在三条管线载荷全部移交并销毁成功**之后**。该段只剩
+//   `Publish → PruneSafetySources → ManagedArray<SafetySource>::DeleteAt` 会删多态对象。
+//   本门禁不复现材质错误回退场景，只搭「创建通道 → 关闭上下文」的最小生产接线，
+//   让这类二次删除在秒级暴露，而不是靠跑材质示例。
+//
+// 诚实边界：
+//   · 无可用 Vulkan 设备/窗口时按既有 GPU 用例约定跳过（退出码 0 + 明确日志）；
+//   · 真实窗口仅 64×64，用于创建设备与交换链，不进入帧循环。
+
+#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/VKDeviceCreater.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/VKRenderPass.h>
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/RenderPassManager.h>
+#include <hgl/platform/Window.h>
+#include <hgl/type/Smart.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+#include "TestVKValidationCount.h"
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace
+{
+    int g_failed = 0;
+    int g_checks = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        ++g_checks;
+
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestPipelinePassTeardownGPU 失败: %s", what);
+        }
+
+        return ok;
+    }
+
+    struct Probe
+    {
+        Window                                 *win        = nullptr;
+        VulkanInstance                         *inst       = nullptr;
+        VulkanDevice                           *device     = nullptr;
+        vk_validation_test::ValidationCountOut *validation = nullptr;
+        uint32_t                                validation_errors = 0;
+
+        bool Setup()
+        {
+            InitNativeWindowSystem();
+            win = CreateRenderWindow(OS_TEXT("TestPipelinePassTeardownGPU"));
+            if (!win || !win->Create(64, 64))
+                return false;
+
+            CreateInstanceLayerInfo cili{};
+            cili.lunarg.standard_validation = true;
+            cili.khronos.validation         = true;
+
+            InitVulkanInstanceProperties();
+            validation = new vk_validation_test::ValidationCountOut;
+            inst = CreateInstance(U8_TEXT("TestPipelinePassTeardownGPU"), validation, &cili);
+            if (!inst)
+            {
+                delete validation;
+                validation = nullptr;
+                return false;
+            }
+
+            device = CreateRenderDevice(inst, win, nullptr);
+            return device != nullptr;
+        }
+
+        void Teardown()
+        {
+            if (device)
+                device->WaitIdle();
+
+            if (device)
+            {
+                const graph::DeviceCloseReport report = device->Close(graph::DeviceClosePolicy::Default());
+                Check(report.IsTerminalSuccess(), "设备关闭必须终态成功");
+                Check(device->GetTrackedObjectCount() == 0, "设备关闭后不得残留被跟踪对象");
+
+                delete device;
+                device = nullptr;
+            }
+
+            if (validation)
+                validation_errors = validation->TotalErrors();
+
+            if (inst)
+            {
+                delete inst;
+                inst = nullptr;
+            }
+
+            if (win)
+            {
+                delete win;
+                win = nullptr;
+            }
+        }
+    };
+
+    void RunPassTeardown(Probe &p)
+    {
+        hgl::AutoDelete<graph::GraphicsContext> graphics{ new graph::GraphicsContext(p.device) };
+
+        auto close_terminal = [&graphics]() -> bool {
+            for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
+                graphics->Close();
+
+            if (graphics->IsClosed())
+                return true;
+
+            const graph::DeviceCloseReport &report = graphics->GetCloseReport();
+            GLogError(u8"上下文关闭未到终态：status=%d stage=%d，丢弃所有权以免中止套件",
+                      static_cast<int>(report.status), static_cast<int>(report.stage));
+            graphics.Discard();
+            return false;
+        };
+
+        if (!Check(graphics->Initialize(), "GraphicsContext 初始化必须完成"))
+        {
+            close_terminal();
+            return;
+        }
+
+        auto *rpm = graphics->GetRenderPassManager();
+        if (!Check(rpm != nullptr, "初始化后必须能取得 RenderPassManager"))
+        {
+            close_terminal();
+            return;
+        }
+
+        // 两条 depth-only 通道：走真实的 CreateRenderPass / 槽表登记 / 遥测 Publish
+        graph::RenderPass *pass_a = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+        graph::RenderPass *pass_b = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+
+        Check(pass_a != nullptr, "第一条 depth-only 通道必须创建成功");
+        Check(pass_b != nullptr, "第二条 depth-only 通道必须创建成功");
+
+        // 关闭上下文：模块逆序释放会先走 RenderPassManager::Release → ~RenderPass
+        Check(close_terminal(), "上下文关闭必须到达终态（含通道析构）");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestPipelinePassTeardownGPU"));
+
+    Probe p;
+    if (!p.Setup())
+    {
+        GLogWarning(u8"无可用 Vulkan 设备/窗口，跳过真机门禁");
+        p.Teardown();
+        return 0;
+    }
+
+    RunPassTeardown(p);
+
+    p.Teardown();
+
+    Check(p.validation_errors == 0u, "0 Validation Error：验证层全程（含关闭路径）不得报错");
+
+    if (g_failed == 0)
+    {
+        GLogInfo(u8"=== TestPipelinePassTeardownGPU: %d 项全部通过（真实设备） ===", g_checks);
+        return 0;
+    }
+
+    GLogError(u8"=== TestPipelinePassTeardownGPU: %d/%d 项失败 ===", g_failed, g_checks);
+    return 1;
+}
