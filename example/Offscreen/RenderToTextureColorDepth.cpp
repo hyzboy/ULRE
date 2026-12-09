@@ -630,7 +630,9 @@ private:
         if (!cube.geometry)
             return LogStageFail("App::CreateDisplayCube", "CreateCube geometry failed");
 
-        gm->Add(cube.geometry);
+        // 所有权已在 GeometryAssetRegistry：**不得**再交给 GeometryManager::Add。
+        // 旧代码在这里 Add 一次，导致注册表 Clear 与管理器 Clear 各删一次（实测 AV）。
+        // 参考 inc/hgl/graph/asset/GeometryAssetRegistry.h 的所有权契约。
 
         const mtl::MaterialRecipe *loaded_recipe = GetRecipe(cube.recipe_name);
         if (!loaded_recipe)
