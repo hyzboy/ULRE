@@ -1,0 +1,168 @@
+{
+  "task": "rh11-final-handoff",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "3b182fa57",
+  "prerequisites": [
+    {
+      "id": "rh10-tool-e2e",
+      "status": "done",
+      "commit": "f5e07065633e09dce78f8b3007b806419ca459b9",
+      "evidence": "scripts/ci/evidence/rh10-tool-e2e.json"
+    },
+    {
+      "id": "rh11-performance",
+      "status": "done",
+      "commit": "56b959bf69a9a8d80fce55abb0253277b39c75fd",
+      "evidence": "scripts/ci/evidence/rh11-performance.json"
+    },
+    {
+      "id": "rh4-reference-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-reference-gate.json"
+    },
+    {
+      "id": "rh5-wire-contract",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-wire-contract.json"
+    },
+    {
+      "id": "rh6-cull-diagnostic-lifecycle",
+      "status": "done",
+      "commit": "dacd3adc3cb025a27b1404f2fa9db80eea001b92",
+      "evidence": "scripts/ci/evidence/rh6-cull-diagnostic-lifecycle.json"
+    },
+    {
+      "id": "rh9-build-matrix",
+      "status": "done",
+      "commit": "fbfe0ee31c5db2b17c31d41af4cdad579b957f64",
+      "evidence": "scripts/ci/evidence/rh9-build-matrix.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "交接文档必须成文并可被接手者直接执行",
+      "status": "met",
+      "evidence": "新增 doc/resource-handle-final-handoff.md（322 行），九个部分：结论摘要、七层权威契约、全链路数据流（mermaid + 五条易错分界）、证据导航（含真机用例断言数）、九条已修复缺陷汇总、八条不声称边界、验证手册（四个命令 + 五条硬规则 + 八条环境事实）、剩余动作、一页速查。文档内所有命令都以仓库根为工作目录，可直接复制执行。"
+    },
+    {
+      "item": "全链路结论必须与各节点已验收证据一致，不得新增未验证的断言",
+      "status": "met",
+      "evidence": "文档第 1 节的计数全部来自实测：任务图 142 节点 / 568 边 / 141 推送前置；146 份结构证据（含 6 份子轮次证据）；证据内 tests 累计 2827 条、acceptance 累计 958 条；全量自检 93 项。第 5 节的九条缺陷全部指向已有证据节点（rh3-close-protocol、rh7-unpin-gate、rh11-gpu-geometry、rh11-multiworld-close），第 2 节的七层契约逐条对应已提交的源码或源码契约测试。"
+    },
+    {
+      "item": "已知边界与「不声称」必须显式列出，避免被当成缺陷或遗漏",
+      "status": "met",
+      "evidence": "文档第 6 节列出八条有意保留的边界：图形管线生产退役入口仍是零调用点、借用中负例不可经公共 API 构造、bindless 槽回收不在真机用例内、不声称逐字节回读、关闭后对象数不需回到 init 后基线、不含绝对时间预算、不含跨设备矩阵、rh11-push-remotes 未执行。每条都与对应节点的 doxygen 「不声称」段一致。"
+    },
+    {
+      "item": "验证手册必须覆盖门禁、自检、矩阵与计时构建，并写明会让自检伪红的硬规则",
+      "status": "met",
+      "evidence": "第 7 节给出四个命令：单节点 check-resource-task-evidence.ps1、全量 test-resource-task-evidence.ps1（含期望的三行总结）、run-evidence-matrix.ps1 双目录矩阵、真实计时构建。5 条硬规则覆盖了本轮实际踩到的坑：先提交再自检、矩阵声明的目标都要逐个在该目录构建过、不 amend/rebase/reset、证据 JSON 禁占位符、提交主题以任务 id 开头。"
+    },
+    {
+      "item": "收尾时任务图必须只剩推送节点，且既有资源链回归保持绿",
+      "status": "met",
+      "evidence": "任务图置 done 后为 141/142，唯一剩余 rh11-push-remotes（568 边不变）。8 条双目录 ctest（build 与 build-bridge 各 4 条）全绿：TestResourceRetirePerfGPU、TestMultiWorldCloseGPU、TestTextureRetireGPU、TestAppFrameworkClose。本节点只改文档与任务图，未改任何生产源码、测试或公共头。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestResourceRetirePerfGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceRetirePerfGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestResourceRetirePerfGPU-123228.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestMultiWorldCloseGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestMultiWorldCloseGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestMultiWorldCloseGPU-123229.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureRetireGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureRetireGPU-123233.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestAppFrameworkClose",
+      "command": "ctest --test-dir build -C Debug -R ^TestAppFrameworkClose$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestAppFrameworkClose-123235.log"
+    },
+    {
+      "name": "TestResourceRetirePerfGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceRetirePerfGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestResourceRetirePerfGPU-123228.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestMultiWorldCloseGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMultiWorldCloseGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestMultiWorldCloseGPU-123229.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureRetireGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureRetireGPU-123234.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestAppFrameworkClose",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestAppFrameworkClose$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestAppFrameworkClose-123235.log"
+    }
+  ],
+  "sources": [
+    "doc/resource-handle-final-handoff.md",
+    "doc/resource-handle-r4-correction.md",
+    "doc/resource-handle-task-graph.json"
+  ],
+  "deliverables": [
+    "doc/resource-handle-final-handoff.md"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceRetirePerfGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T12:32:48",
+    "seconds": 1.99,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\ho-build.txt"
+  },
+  "notes": [
+    "本节点是纯文档节点：实现提交 3b182fa57 只改 doc/resource-handle-final-handoff.md（新增）、doc/resource-handle-r4-correction.md（追加 §112）与 doc/resource-handle-task-graph.json（rh11-final-handoff 置 done），未改任何生产源码、测试或公共头。",
+    "build 段的性质说明：本节点没有新增可构建目标，build 记录的是「重链上一节点的 GPU 目标以确认树仍可用」，不是本节点的产物构建。这一点写在这里而不是藏起来，避免后继者把它误读成「交接文档有构建产物」。",
+    "为什么交接文档单独成文件而不写进 resource-handle-r4-correction.md：后者已超 9100 行、按实现顺序追加，是质证式记录（审计时看）；接手者需要的是结论式入口（开工时看）。两者分工不重复，§112 只做索引与差异说明。",
+    "文档第 1 节的两个易被误读的计数：146 份证据 vs 141 个 done 节点——差 5 是因为 rh5-cull-history 有 r1..r4 四份子轮次证据、rh5-wire-contract 有 w1/w2 两份，基名各算一个节点；2827 条 tests 是各证据 tests[] 的累计条目数，不是「2827 个独立用例」，同一用例会在两套编译期配置下各记一条。",
+    "文档第 3 节的 mermaid 图刻意只画一条纹理链而不是抽象框图：抽象框图容易与实现漂移，具体链路的每一步都能在源码里 grep 到对应符号。五条易错分界表则是本轮实际踩到并纠正过的判断错误（含一条首轮真机失败的根因）。",
+    "文档第 7.1 节第 1 条是本轮最关键的经验：漂移判据是 git diff --quiet HEAD 对 source 路径，未提交的共享 source 编辑会让所有声明它的历史节点 REJECT。src/ecs/CMakeLists.txt 被 40 多个证据节点共享，改动未提交时跑自检会产生大量伪红。",
+    "文档第 7.1 节第 2 条来自 rh11-multiworld-close 的首轮矩阵：`-SkipBuild` 只重链新增目标时，旧可执行文件仍链接修复前的静态库，给出两条假失败（TestAppFrameworkClose / TestOffscreenUsesGPU exit=8）。结论：矩阵声明的目标都要逐个在该目录构建过。",
+    "文档第 2.3 节把「无凭据 ⇒ 永久 pin ⇒ 关闭期静默收敛」明确写成设计口径而非缺陷，这是因为它看起来像泄漏（对象数不下降）却是有意行为；§109.5 与 §110.4 都为此留下过实测数据。",
+    "同步动作：任务图 141/142（仅剩 rh11-push-remotes），SQL 会话任务已删本节点；全量自检在本节点取证提交后仍需再跑一次以确认 G2 变为 141-141。"
+  ]
+}
