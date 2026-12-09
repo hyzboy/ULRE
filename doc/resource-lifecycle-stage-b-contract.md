@@ -99,7 +99,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 | 命令单元用途与逐 token 证明 | `FrameSubmission`/`ResourceUseSet` 已完整实现并有大量 CPU 门禁；**B04 新增** `ResourceUseEvidence` 汇合跨队列证据（全部完成才放行，Unknown/Pending 保留） | B04 完成，接线见 B08 |
 | 无后续帧关闭泵 | 设备/上下文关闭贡献者与资产/缓冲泵已存在，关闭期有有界循环；B04 以 `ResourceUseEvidence` 证明“只重复泵动即可随证据推进收敛”，不新增帧驱动 | B04 完成，关闭对账见 B09 |
 | staging 终态归因 | **B05 已提供** `StagingHandoffLedger` 与真实直读门禁，分别观测 IO 写入、回调派发、上传接管、GPU 在飞与终态；历史残留根因尚未复现 | B05 完成（门禁），根因定位待真机接线 |
-| CPU/GPU 驻留与内容版本 | 仅有 `MetaObject` 同步卸载与文档目标，无正交契约 | B06 |
+| CPU/GPU 驻留与内容版本 | **B06 已提供** `ResourceResidency`：CPU/GPU 正交状态、重建能力、源/镜像/载荷版本与有损判定；具体资源尚未接入 | B06 完成，接线见 B08 |
 | 统一诊断快照 | 账本与来源账本存在，字段不含生命周期/驻留/阻塞覆盖度 | B07 |
 
 ### 6.1 B02 共享份额组件
@@ -151,6 +151,17 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - 容量/重复编号/泄漏字节的显式归因。
 
 **定位状态（诚实边界）**：本门禁证明阶段契约与真实直读路径的终态唯一性，但**没有复现**历史 staging 残留，也没有确认其根因。复现需要真机下对 Geometry/Model streaming 的 `direct_all`、上传回调与 GPU 完成做同一账本接线；在此之前不得声称已定位或已修复。
+
+### 6.5 B06 驻留与内容版本组件
+
+`inc\hgl\core\ResourceResidency.h` 新增纯契约 `ResourceResidencyDesc` 与迁移函数：
+
+- 维度：`CpuResidency`（MetaOnly/Loading/Resident/Unloading/Failed）、`GpuResidency`（Absent/Uploading/Resident/Evicting/Failed）、`RebuildCapability`（Unknown/NotRebuildable/FromSource/Discardable）。
+- 版本：`source_version`、`cpu_mirror_version`、`gpu_payload_version` 均为 0 表示未知/不存在；`mirror_valid` 与版本分开；`gpu_contents_dirty` 表示 GPU 写入后镜像不再代表最新内容。
+- CPU 丢弃：必须 `FromSource` 且有源/版本，或显式 `Discardable`；否则 `Irrecoverable` 且状态不变。
+- GPU 卸载：镜像可信（且未脏）或源可重建才无损；否则 `WouldLoseData`，只有显式 `allow_lossy` 才放行；卸载后载荷版本归零。
+- 非法迁移一律先判断后修改，测试以描述全字段比对拒绝无副作用。
+- 门禁为 `TestResourceResidency`；真实资源的驻留接线与 Buffer 卸载/恢复试点属于阶段 C。
 
 ## 7. 禁止的兼容写法
 

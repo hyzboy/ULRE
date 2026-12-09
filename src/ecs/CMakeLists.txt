@@ -617,6 +617,9 @@ add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp)
 # staging 阶段门禁（阶段 B05）：真实直读 IO + 阶段迁移纪律 + 泄漏归因。
 add_ecs_test(TestStagingHandoffContract tests/TestStagingHandoffContract.cpp)
 
+# 驻留与内容版本（阶段 B06）：CPU/GPU 正交状态、可重建与有损卸载判定。
+add_ulre_unit_test(TestResourceResidency tests/TestResourceResidency.cpp)
+
 # 唯一销毁授权（R2-2）：受管载荷在创建失败/替换/Clear/析构每条路径恰好销毁一次。
 add_ecs_test(TestManagedResource tests/TestManagedResource.cpp)
 
@@ -2107,6 +2110,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestStagingHandoffContract
         PROPERTIES LABELS "ecs;resource_handle;staging" TIMEOUT 180)
+
+    # 驻留与内容版本（阶段 B06）
+    add_test(
+        NAME TestResourceResidency
+        COMMAND TestResourceResidency)
+    set_tests_properties(
+        TestResourceResidency
+        PROPERTIES LABELS "ecs;resource_handle;residency" TIMEOUT 120)
 
     # 持久依赖图（R2-2）
     add_test(
