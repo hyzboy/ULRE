@@ -60,6 +60,13 @@ namespace hgl
         Discardable,      ///< 内容允许丢弃（派生/缓存类）
     };
 
+    enum class GpuUploadInput : uint8
+    {
+        None = 0,
+        CpuMirror,
+        Source,
+    };
+
     /// 迁移结论。
     enum class ResidencyOutcome : uint8
     {
@@ -130,6 +137,8 @@ namespace hgl
 
         uint64 gpu_payload_version = 0;      ///< 0 = 无 GPU 载荷
         bool   gpu_contents_dirty  = false;  ///< GPU 写入后镜像不再代表最新内容
+        GpuUploadInput upload_input = GpuUploadInput::None;
+        uint64 upload_input_version = 0;
     };
 
     /// 是否声明了可重建来源（能力与来源必须同时成立）。
@@ -208,6 +217,9 @@ namespace hgl
         if (desc.cpu != CpuResidency::Resident)
             return ResidencyOutcome::Illegal;
 
+        if (desc.gpu == GpuResidency::Uploading && desc.upload_input == GpuUploadInput::CpuMirror)
+            return ResidencyOutcome::Illegal;
+
         if (!CanDropCpuContents(desc))
             return ResidencyOutcome::Irrecoverable;
 
@@ -238,6 +250,8 @@ namespace hgl
         if (!valid_mirror && !ResidencyHasRebuildSource(desc))
             return ResidencyOutcome::Irrecoverable;
 
+        desc.upload_input = valid_mirror ? GpuUploadInput::CpuMirror : GpuUploadInput::Source;
+        desc.upload_input_version = valid_mirror ? desc.cpu_mirror_version : desc.source_version;
         desc.gpu = GpuResidency::Uploading;
         return ResidencyOutcome::Ok;
     }
@@ -248,13 +262,15 @@ namespace hgl
         if (desc.gpu != GpuResidency::Uploading)
             return ResidencyOutcome::Illegal;
 
-        if (payload_version == 0)
+        if (payload_version == 0 || payload_version != desc.upload_input_version)
             return ResidencyOutcome::Illegal;
 
-        const bool matching_mirror = desc.cpu == CpuResidency::Resident &&
+        const bool matching_mirror = desc.upload_input == GpuUploadInput::CpuMirror &&
+                                     desc.cpu == CpuResidency::Resident &&
                                      desc.mirror_valid &&
                                      desc.cpu_mirror_version == payload_version;
-        const bool matching_source = ResidencyHasRebuildSource(desc) &&
+        const bool matching_source = desc.upload_input == GpuUploadInput::Source &&
+                                     ResidencyHasRebuildSource(desc) &&
                                      desc.source_version == payload_version;
         if (!matching_mirror && !matching_source)
             return ResidencyOutcome::Illegal;
@@ -262,6 +278,8 @@ namespace hgl
         desc.gpu                 = GpuResidency::Resident;
         desc.gpu_payload_version = payload_version;
         desc.gpu_contents_dirty  = false;
+        desc.upload_input = GpuUploadInput::None;
+        desc.upload_input_version = 0;
         return ResidencyOutcome::Ok;
     }
 
@@ -272,6 +290,8 @@ namespace hgl
 
         desc.gpu                 = GpuResidency::Failed;
         desc.gpu_payload_version = 0;
+        desc.upload_input = GpuUploadInput::None;
+        desc.upload_input_version = 0;
         return ResidencyOutcome::Ok;
     }
 

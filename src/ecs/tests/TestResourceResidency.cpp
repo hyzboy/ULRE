@@ -67,7 +67,9 @@ namespace
                a.mirror_valid == b.mirror_valid &&
                a.cpu_mirror_version == b.cpu_mirror_version &&
                a.gpu_payload_version == b.gpu_payload_version &&
-               a.gpu_contents_dirty == b.gpu_contents_dirty;
+               a.gpu_contents_dirty == b.gpu_contents_dirty &&
+               a.upload_input == b.upload_input &&
+               a.upload_input_version == b.upload_input_version;
     }
 
     // ── P1：CPU 丢弃的可重建判定 ────────────────────────────────────────
@@ -187,6 +189,48 @@ namespace
               "匹配重建源的上传必须可完成");
     }
 
+    void TestUploadInputIsPinned()
+    {
+        ResourceResidencyDesc pinned = ResidentCpu(8);
+        Check(BeginGpuUpload(pinned) == ResidencyOutcome::Ok, "前置：镜像上传在途");
+        const ResourceResidencyDesc pinned_before = pinned;
+        Check(BeginCpuUnload(pinned) == ResidencyOutcome::Illegal &&
+              SameDesc(pinned_before, pinned),
+              "镜像上传在途不得卸载其 CPU 输入");
+        Check(FailGpuUpload(pinned) == ResidencyOutcome::Ok &&
+              BeginCpuUnload(pinned) == ResidencyOutcome::Ok,
+              "上传失败后可重新判断 CPU 卸载");
+
+        ResourceResidencyDesc mirror = ResidentCpu(8);
+        mirror.source_version = 7;
+        Check(BeginGpuUpload(mirror) == ResidencyOutcome::Ok, "前置：从 CPU 镜像开始上传");
+        mirror.cpu_mirror_version = 9;
+        const ResourceResidencyDesc changed = mirror;
+        Check(CompleteGpuUpload(mirror, 9) == ResidencyOutcome::Illegal &&
+              SameDesc(changed, mirror),
+              "上传过程中出现的新镜像不能冒充已上传输入");
+        Check(CompleteGpuUpload(mirror, 7) == ResidencyOutcome::Illegal &&
+              SameDesc(changed, mirror),
+              "未选择的旧源不能冒充已上传输入");
+        Check(FailGpuUpload(mirror) == ResidencyOutcome::Ok, "变化后的上传应可显式失败");
+        Check(BeginGpuUpload(mirror) == ResidencyOutcome::Ok &&
+              CompleteGpuUpload(mirror, 9) == ResidencyOutcome::Ok,
+              "重新开始的上传可使用新镜像");
+
+        ResourceResidencyDesc source = Rebuildable();
+        Check(BeginGpuUpload(source) == ResidencyOutcome::Ok, "前置：从源开始上传");
+        source.source_version = 8;
+        Check(BeginCpuLoad(source) == ResidencyOutcome::Ok &&
+              CompleteCpuLoad(source, 7) == ResidencyOutcome::Ok,
+              "前置：上传后出现相同版本的 CPU 镜像");
+        const ResourceResidencyDesc changed_source = source;
+        Check(CompleteGpuUpload(source, 8) == ResidencyOutcome::Illegal &&
+              CompleteGpuUpload(source, 7) == ResidencyOutcome::Illegal &&
+              SameDesc(changed_source, source),
+              "源变化或新出现的镜像不能证明原始源上传完成");
+        Check(FailGpuUpload(source) == ResidencyOutcome::Ok, "失效输入应可显式失败");
+    }
+
     // ── P4：非法迁移不改状态 ────────────────────────────────────────────
     void TestIllegalTransitionsAreInert()
     {
@@ -269,6 +313,7 @@ int main()
     TestCpuUnloadRequiresRebuild();
     TestGpuEvictRules();
     TestMismatchedVersions();
+    TestUploadInputIsPinned();
     TestIllegalTransitionsAreInert();
     TestOrthogonalDimensions();
 
