@@ -85,6 +85,36 @@ namespace
     }
 
     // ── R1：无依赖，受理后执行一次 ──────────────────────────────────────
+    void TestBookDestructionReleasesProvenGates()
+    {
+        GeoMap map; InitMap(map);
+        Payload target_payload, dependent_payload;
+        const Handle target = map.Acquire(&target_payload);
+        const Handle dependent = map.Acquire(&dependent_payload);
+        ResourceDependencyGraph graph;
+
+        {
+            Book book(graph);
+            Check(book.Request(target) == RetireAcceptStatus::Accepted, "前置：受理退休");
+            Check(graph.GetStats().closing_count == 1, "前置：图中必须有一条准入关闭");
+        }
+
+        // 身份仍在世：簿先死属于责任丢失，必须保持 fail-closed。
+        Check(graph.GetStats().closing_count == 1 &&
+              !graph.Add(ResourceRef::Of(dependent), ResourceRef::Of(target), "late"),
+              "簿先于请求销毁时不得放开在世身份的准入");
+        Book other(graph);
+        Check(other.Request(target) == RetireAcceptStatus::RejectedClosing,
+              "孤儿准入必须阻止第二个簿重复接管");
+
+        Check(map.Release(target) == &target_payload, "前置：身份失效");
+        Check(graph.ReclaimProvenDeadRecords() == 1 && graph.GetStats().closing_count == 0,
+              "身份失效后必须能回收孤儿准入");
+        const Handle reuse_target = map.Acquire(&target_payload);
+        Check(graph.Add(ResourceRef::Of(dependent), ResourceRef::Of(reuse_target), "reuse"),
+              "回收孤儿准入后同槽新代际必须可正常登记依赖");
+    }
+
     void TestExecuteOnce()
     {
         GeoMap map; InitMap(map);
@@ -487,6 +517,7 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestResourceRetireBook"));
 
+    TestBookDestructionReleasesProvenGates();
     TestExecuteOnce();
     TestDependentBlocksThenRetries();
     TestClosingRejectsNewDependents();

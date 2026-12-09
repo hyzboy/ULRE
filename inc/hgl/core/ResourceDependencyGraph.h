@@ -483,6 +483,42 @@ namespace hgl
         }
 
         /**
+         * 回收「已可证明无需再等」的准入关闭与丢失依赖记录（**不限所有者**）。
+         *
+         * 用于接管孤儿：退休簿先于请求消亡时，其准入关闭没人能完成；一旦权威证明
+         * 身份失效或域已关闭，这条关闭就不再保护任何东西，留着只会让该身份（及其
+         * 槽位）永久无法再作为依赖。仍在世或无法判定的记录一律保留（fail-closed）。
+         *
+         * @return 被回收的记录总数（关闭条目 + 丢失依赖）
+         */
+        uint32 ReclaimProvenDeadRecords() noexcept
+        {
+            hgl::MutexLock lock(&serial);
+
+            uint32 removed = 0;
+
+            for (int i = closing_entries.GetCount() - 1; i >= 0; --i)
+            {
+                if (!IsProvablyDead(closing_entries[i].ref))
+                    continue;
+
+                closing_entries.Delete(i);
+                ++removed;
+            }
+
+            for (int i = lost_dependencies.GetCount() - 1; i >= 0; --i)
+            {
+                if (!IsProvablyDead(lost_dependencies[i]))
+                    continue;
+
+                lost_dependencies.Delete(i);
+                ++removed;
+            }
+
+            return removed;
+        }
+
+        /**
          * 取某个被依赖方的身份级依赖快照（一次持锁内完成，零分配）。
          *
          * 目标结构无效时返回 `valid == false` 的空快照，调用方据此判 `InvalidTarget`。
@@ -1169,6 +1205,26 @@ namespace hgl
             return total;
         }
 
+        /// 权威证明某身份已不可能再复活（域已关闭，或活着但句柄已失效）。
+        bool IsProvablyDead(const ResourceRef ref) const noexcept
+        {
+            ResourceDomainInfo domain;
+            if (!GetResourceDomainRegistry().Query(ref.high, domain))
+                return false;
+
+            if (domain.state == ResourceDomainState::Closed)
+                return true;
+
+            if (domain.state != ResourceDomainState::Alive)
+                return false;
+
+            const SharedPtr<ResourceAuthority> authority =
+                GetResourceAuthorityDirectory().Find(ref.high);
+
+            return authority && authority->Kind() == ref.Kind() &&
+                   !authority->IsLiveRaw(ref.low, ref.high);
+        }
+
         void MarkClosingEvidenceLost(const ResourceRef dependency) noexcept
         {
             for (int i = 0; i < closing_entries.GetCount(); ++i)
@@ -1187,22 +1243,8 @@ namespace hgl
             if (static_cast<uint32>(lost_dependencies.GetCount()) >= lost_dependency_capacity)
             {
                 for (int i = lost_dependencies.GetCount() - 1; i >= 0; --i)
-                {
-                    const ResourceRef ref = lost_dependencies[i];
-                    ResourceDomainInfo domain;
-                    if (!GetResourceDomainRegistry().Query(ref.high, domain))
-                        continue;
-                    bool stale = domain.state == ResourceDomainState::Closed;
-                    if (domain.state == ResourceDomainState::Alive)
-                    {
-                        const SharedPtr<ResourceAuthority> authority =
-                            GetResourceAuthorityDirectory().Find(ref.high);
-                        stale = authority && authority->Kind() == ref.Kind() &&
-                            !authority->IsLiveRaw(ref.low, ref.high);
-                    }
-                    if (stale)
+                    if (IsProvablyDead(lost_dependencies[i]))
                         lost_dependencies.Delete(i);
-                }
             }
             if (static_cast<uint32>(lost_dependencies.GetCount()) >= lost_dependency_capacity)
             {

@@ -172,6 +172,15 @@ namespace hgl
         ResourceRetireBook(const ResourceRetireBook &) = delete;
         ResourceRetireBook &operator=(const ResourceRetireBook &) = delete;
 
+        /**
+         * 析构时释放「已可证明无需再等」的准入关闭：身份已失效或域已关闭的记录
+         * 不再是任何人的责任，留着只会让图永久拒绝这些身份的新依赖。
+         *
+         * 仍在世的身份属于**责任丢失**（簿先于请求消亡），保持准入关闭是 fail-closed
+         * 的正确结果；管理器须在销毁簿之前把请求推进完，并用图统计对账。
+         */
+        ~ResourceRetireBook() { Clear(); }
+
         /// 绑定依赖图；未绑定时不能受理退休请求。
         explicit ResourceRetireBook(ResourceDependencyGraph &graph)
             : admission(graph), graph(&graph) {}
