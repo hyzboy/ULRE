@@ -287,7 +287,7 @@ namespace hgl::graph
                 return QuiesceOutcome::NotProven;
             }
 
-            for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
+            for (int i = task_scheduler.InFlightTasks().GetCount() - 1; i >= 0; --i)
             {
                 GpuUploadTask *task = task_scheduler.InFlightTasks()[i];
 
@@ -305,6 +305,9 @@ namespace hgl::graph
                 task->state            = UploadTaskState::Cancelled;
                 task->unknown_notified = true;
                 task->settled          = true;
+
+                task_scheduler.RemoveInFlight(i);
+                task_scheduler.PushCompleted(task);
 
                 notify.Add(task);
             }

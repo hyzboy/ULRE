@@ -230,7 +230,8 @@ namespace hgl::graph
                     continue;
 
                 out_completed.Add(task);
-                completed_task_ids.Add(task->task_id);
+                if (task->state == UploadTaskState::Completed)
+                    completed_task_ids.Add(task->task_id);
                 all_tasks.DeleteByKey(task->task_id);
             }
 

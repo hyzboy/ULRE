@@ -846,7 +846,7 @@ namespace
             Check(quiesce_pos >= 0, "C01 Quiesce 源码契约：必须存在 QuiesceOwner");
             if (quiesce_pos >= 0)
             {
-                const AnsiString quiesce_body = queue_cpp.SubString(quiesce_pos, 2500);
+                const AnsiString quiesce_body = queue_cpp.SubString(quiesce_pos, 4000);
                 Check(quiesce_body.FindString(AnsiString("task_scheduler.PushCompleted")) >= 0,
                       "C01 Quiesce 源码契约：QuiesceOwner 结算在飞任务必须将其送入完成表 PushCompleted");
                 Check(quiesce_body.FindString(AnsiString("task_scheduler.RemoveInFlight")) >= 0 ||
