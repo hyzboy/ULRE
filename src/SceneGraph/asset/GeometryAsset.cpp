@@ -34,6 +34,8 @@ namespace hgl::graph
             delete geometry;
             geometry=nullptr;
         }
+
+        Release();
     }
 
     bool GeometryAsset::OnInitMeta()
@@ -100,6 +102,14 @@ namespace hgl::graph
 
     void GeometryAsset::OnUnloadPayload()
     {
+        // A retired shell must not enqueue itself again while completing Release().
+        if(!geometry)
+        {
+            async_requested=false;
+            async_request_id=0;
+            return;
+        }
+
         // R4-b：负载卸载不再是「就地 delete Geometry」，而是把几何体连同它持有的全局池资源
         // 一起移交注册器的退休记录。理由：归还的前提是「GPU 不再引用」，而 delete 把十一段
         // 归还一次性做完，失败时既无法表达「基行已清但段未还」，也无从重试 ——
