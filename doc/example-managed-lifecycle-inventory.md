@@ -387,6 +387,18 @@
 
 删除后目录不再存在，后续扫描不会再命中；清单仍保留本节作为历史记录。
 
+## 9. 门禁
+
+| 脚本 | 作用 | 模式 |
+| --- | --- | --- |
+| `scripts/ci/scan-example-lifecycle.ps1` | 审计：分类统计 + JSON/Markdown 输出 | 默认不影响退出码；`-FailOnViolation` 零容忍 |
+| `scripts/ci/check-example-lifecycle.ps1` | 门禁：与基线比对“禁止新增”，清零后改 `-RequireZero` | 超出基线或零容忍命中即失败 |
+| `scripts/ci/test-example-lifecycle-gate.ps1` | 门禁负例自测：违规样例必须被拒、合法样例必须通过 | 任一断言失败即失败 |
+
+当前状态：示例树命中 **0 条 / 0 个文件**，`check-example-lifecycle.ps1 -RequireZero` 通过，
+负例自测通过。
+
+
 
 
 
