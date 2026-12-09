@@ -363,6 +363,19 @@
 `OffscreenPass` 自身析构仍按既有协议先 `DestroyDependents` 再归还几何，`unique_ptr`
 只负责示例侧包装对象的作用域回收，不再使用 `SAFE_CLEAR`。
 
+### 8.8 C8 批次结果（compute 命令 / 读回缓冲）
+
+`ComputeIndirectCount` 的 `DeviceBuffer*` / `ComputeCmdBuffer*` 改由 `hgl::AutoDelete` 持有，
+删除析构里的两条 `delete`；两者的创建者就是本示例（`VulkanDevice::Create*`），
+引擎内没有对应的注册域，故按既有 `AutoDelete<VulkanCmdBuffer>` 惯例用 RAII 收尾。
+
+| 项 | 结果 |
+| --- | --- |
+| 构建 | OK |
+| 12 帧 clean-exit | exit 0，目标报警 0，`No live objects`，`status=Closed` |
+| 证据 | `c5-ComputeIndirectCount.log` |
+
+
 
 
 

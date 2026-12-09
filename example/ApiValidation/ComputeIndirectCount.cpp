@@ -8,6 +8,8 @@
 // 5. ECS 集成：MaterialBatch::icb_count_buffer 自动触发 Indirect Count Multi-Draw
 
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
+#include<hgl/type/Smart.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/geo/InlineGeometry.h>
@@ -120,10 +122,17 @@ private:
     PrimitiveAsset             cube_asset{};
     graph::GlobalSSBOBinding mtl_data_ssbo_accessor{};
 
-    DeviceBuffer     *count_buffer     = nullptr;
+    hgl::AutoDelete<DeviceBuffer>     count_buffer;
     ComputePipeline  *compute_pipeline = nullptr;
-    ComputeCmdBuffer *compute_cmd      = nullptr;
+    hgl::AutoDelete<ComputeCmdBuffer> compute_cmd;
     DeviceQueue      *compute_queue    = nullptr;
+
+    ulre_example::BoundedRun bounded_run_{"CIC"};
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
 
     float    anim_time        = 0.0f;
     uint32_t tick_frame_count = 0;
@@ -254,15 +263,6 @@ private:
 
 public:
 
-    ~ComputeIndirectCountApp() override
-    {
-        if (GetDevice())
-        {
-            if (compute_cmd)   delete compute_cmd;
-            if (count_buffer)  delete count_buffer;
-        }
-    }
-
     bool Init() override
     {
         auto *dev = GetDevice();
@@ -293,6 +293,7 @@ public:
 
     void Tick(double delta_time) override
     {
+        bounded_run_.TickFrame();
         VulkanDevice *dev = GetDevice();
         if (!dev)
             return;
