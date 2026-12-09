@@ -517,8 +517,14 @@ namespace hgl
 
         uint32 PendingReturnCount() const noexcept { return pending_returns; }
 
+        /**
+         * 遍历当前待交接身份。
+         *
+         * 访问器允许抛出（例如调用方在收集副本时分配失败）。早先标成 `noexcept`
+         * 会让这种分配失败直接 terminate 进程；责任本可保留到下一轮，不该如此。
+         */
         template<typename Visitor>
-        void VisitPendingReturns(Visitor &&fn) const noexcept
+        void VisitPendingReturns(Visitor &&fn)
         {
             for (int i = 0; i < slots.GetCount(); ++i)
                 if (slots[i].pending_return)

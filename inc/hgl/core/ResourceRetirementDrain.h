@@ -17,7 +17,11 @@
  *   ③ 泵动退休簿（依赖判定与执行器证据都在簿内完成）。
  *
  * 线程契约：与 `ResourceHolderRegistry` / `ResourceRetireBook` 一致，只在拥有者
- * 线程调用。本类不分配（Handle 是 POD，临时表用 `ValueArray`）。
+ * 线程调用。本类会为待交接列表分配临时容量；分配失败**不改变任何责任**（记录
+ * 仍在注册表/簿内），只在报告中置 `copy_failed` 说明本轮收集不完整，下一轮重试。
+ *
+ * `Clean()` 只有在「本轮完整收集、无拒绝、簿与注册表都无残留、且没有仍在世的
+ * 使用份额」时才为真：关闭对账不能用「待交接为空」冒充「没有人在用」。
  *
  * 严禁 STL。
  */
@@ -40,10 +44,13 @@ namespace hgl
         uint32 retired             = 0;   ///< 本轮真正执行完成的退休条数
         uint32 book_pending        = 0;   ///< 泵动后退休簿仍持有的记录数
         uint32 pending_after       = 0;   ///< 泵动后注册表仍持有的待交接记录数
+        uint32 live_shares         = 0;   ///< 泵动后仍未归还的使用份额（关闭报告须单列）
+        uint32 copy_failed         = 0;   ///< 待交接列表复制分配失败（1 = 本轮未完整收集）
 
         bool Clean() const noexcept
         {
-            return handoff_rejected == 0 && book_pending == 0 && pending_after == 0;
+            return copy_failed == 0 && handoff_rejected == 0 &&
+                   book_pending == 0 && pending_after == 0 && live_shares == 0;
         }
     };
 
@@ -73,12 +80,25 @@ namespace hgl
         {
             ResourceDrainReport report;
 
+            const uint32 expected = holders.PendingReturnCount();
+
             // ① 先收集：交接会改写注册表槽位，遍历期间不得直接修改。
             ValueArray<Handle> pending;
-            holders.VisitPendingReturns([&pending](const Handle handle)
+
+            try
             {
-                pending.Add(handle);
-            });
+                pending.Reserve(static_cast<int>(expected));
+                holders.VisitPendingReturns([&pending](const Handle handle)
+                {
+                    pending.Add(handle);
+                });
+            }
+            catch (...)
+            {
+                // 分配失败不是责任丢失：未复制的条目仍留在注册表，下一轮重试。
+                // 已复制的条目照常交接，避免整轮空转。
+                ++report.copy_failed;
+            }
 
             report.pending_seen = static_cast<uint32>(pending.GetCount());
 
@@ -114,6 +134,7 @@ namespace hgl
 
             report.book_pending = book.PendingCount();
             report.pending_after = holders.PendingReturnCount();
+            report.live_shares   = holders.LiveShareCount();
             return report;
         }
     };

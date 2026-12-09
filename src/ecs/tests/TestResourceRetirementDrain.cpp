@@ -209,6 +209,38 @@ namespace
         Check(retry.pending_after == 0 && retry.book_pending == 0 && retry.Clean(),
               "D4 重试后必须完全收敛");
     }
+    // ── D6：在世份额不得被报告成「关闭干净」 ─────────────────────────────
+    void TestLiveShareIsReported()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload payload;
+        const Handle handle = map.Acquire(&payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D6 前置：退休簿必须绑定管理域");
+
+        ResourceHolderShare<GeometryAssetTag> share;
+        Check(holders.Acquire(handle, share) == HolderAcquireStatus::Ok,
+              "D6 前置：取得长期份额");
+
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        const ResourceDrainReport report = Drains::Pump(holders, domain, book, &ctx, Execute);
+
+        Check(report.live_shares == 1, "D6 在世份额必须在报告中可见");
+        Check(report.pending_seen == 0 && report.retired == 0 && ctx.calls == 0,
+              "D6 未归还的份额不得被退休");
+        Check(!report.Clean(), "D6 有人仍在用时不得报告关闭干净");
+        Check(map.IsAlive(handle), "D6 在世身份必须保持有效");
+    }
+
 }//namespace
 
 int main()
@@ -218,6 +250,7 @@ int main()
     TestHandoffAndRetire();
     TestDependencyBlocksThenDrains();
     TestStalePendingIsReaped();
+    TestLiveShareIsReported();
 
     if (g_failed != 0)
     {
