@@ -833,6 +833,10 @@ add_ecs_test(TestGeometryRetireGPU tests/TestGeometryRetireGPU.cpp)
 # rh11-gpu-pipeline：图形管线凭据 scoped 退休的真机验收（生产材质链建真 VkPipeline +
 # 真实在飞提交；fail-closed 负例、通道/管理器/帧三级泵、关闭期收敛、零泄漏）。
 add_ecs_test(TestPipelineRetireGPU tests/TestPipelineRetireGPU.cpp)
+
+# rh11-gpu-texture：纹理资产凭据 scoped 退休的真机验收（句柄/凭据/在途三类 fail-closed
+# 负例、在飞受理不销毁、管理器泵与帧级合泵、Destory→凭据簿→派发的生产链、关闭期收敛）。
+add_ecs_test(TestTextureRetireGPU tests/TestTextureRetireGPU.cpp)
 # rh7-texture-row-retire：纹理配置行的凭据退休（记账取 max / 无凭据 fail-closed /
 # 阈值取触碰序号 / 到期才归还行号并推进分配代 / 陈旧与跨池分配拒绝）。
 add_ecs_test(TestTextureRowEvidenceRetire tests/TestTextureRowEvidenceRetire.cpp)
@@ -1551,6 +1555,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestPipelineRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;pipeline;retire" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rh11-gpu-texture：纹理资产凭据退休真机用例（同样串行）
+    add_test(
+        NAME TestTextureRetireGPU
+        COMMAND TestTextureRetireGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureRetireGPU
+        PROPERTIES LABELS "ecs;render;gpu;texture;retire" TIMEOUT 180 RUN_SERIAL TRUE)
 
     # rh7-texture-row-retire：纹理配置行凭据退休真机用例（同样串行）
     add_test(
