@@ -611,6 +611,9 @@ add_ulre_unit_test(TestResourceHolderRights tests/TestResourceHolderRights.cpp)
 # 可靠待退休（阶段 B03）：受理即关闭新准入、依赖阻塞保留、自动重试。
 add_ulre_unit_test(TestResourceRetireBook tests/TestResourceRetireBook.cpp)
 
+# 管理器侧泵动（阶段 C02）：待交接身份 → 图准入 → 依赖/证据驱动的退休。
+add_ulre_unit_test(TestResourceRetirementDrain tests/TestResourceRetirementDrain.cpp)
+
 # 跨队列使用证据（阶段 B04）：全部队列完成才放行，Unknown/Pending 保留。
 add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp)
 
@@ -2099,6 +2102,14 @@ if(BUILD_TESTING)
         COMMAND TestResourceRetireBook)
     set_tests_properties(
         TestResourceRetireBook
+        PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
+
+    # 管理器侧泵动（阶段 C02）
+    add_test(
+        NAME TestResourceRetirementDrain
+        COMMAND TestResourceRetirementDrain)
+    set_tests_properties(
+        TestResourceRetirementDrain
         PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
 
     # 跨队列使用证据（阶段 B04）

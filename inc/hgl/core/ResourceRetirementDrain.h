@@ -1,0 +1,120 @@
+#pragma once
+
+/**
+ * ResourceRetirementDrain —— 持有份额 → 依赖图准入 → 退休执行 的统一泵动入口
+ * （阶段 C02 的管理器侧接线）。
+ *
+ * 为什么需要它：最后一份份额归还只让注册表留下「待交接身份」，真正把责任交给
+ * 退休簿、清理已死身份的记录、再按依赖与完成证据推进退休，这一步此前散落在各
+ * 管理器的私有泵里（或干脆没有）。任何一处漏掉都会表现为「份额已归还但资源永远
+ * 不回收」或「容量被历史记录耗尽」。
+ *
+ * 本类只编排顺序，不新增状态：
+ *
+ *   ① 枚举待交接身份并逐条调用 `HandoffPendingReturn`（失败保留责任，由调用方
+ *      按返回的统计决定是否重试）；
+ *   ② 调用 `ReapStalePendingReturns` 清掉权威证明已失效的待交接记录；
+ *   ③ 泵动退休簿（依赖判定与执行器证据都在簿内完成）。
+ *
+ * 线程契约：与 `ResourceHolderRegistry` / `ResourceRetireBook` 一致，只在拥有者
+ * 线程调用。本类不分配（Handle 是 POD，临时表用 `ValueArray`）。
+ *
+ * 严禁 STL。
+ */
+
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceRetireBook.h>
+#include <hgl/type/ValueArray.h>
+
+namespace hgl
+{
+    /// 一轮泵动的结果归因。字段都是「本轮实际发生」的计数，不是累计值。
+    struct ResourceDrainReport
+    {
+        uint32 pending_seen        = 0;   ///< 本轮枚举到的待交接身份数
+        uint32 handed_off          = 0;   ///< 本轮成功交给退休簿的条数
+        uint32 handoff_idempotent  = 0;   ///< 已由本簿持有同一请求（幂等）
+        uint32 handoff_stale       = 0;   ///< 身份已失效：等待下一步按证明回收
+        uint32 handoff_rejected    = 0;   ///< 其余拒绝（容量/权威/域/上下文冲突）
+        uint32 reaped              = 0;   ///< 因身份已证明失效而被清掉的待交接记录
+        uint32 retired             = 0;   ///< 本轮真正执行完成的退休条数
+        uint32 book_pending        = 0;   ///< 泵动后退休簿仍持有的记录数
+        uint32 pending_after       = 0;   ///< 泵动后注册表仍持有的待交接记录数
+
+        bool Clean() const noexcept
+        {
+            return handoff_rejected == 0 && book_pending == 0 && pending_after == 0;
+        }
+    };
+
+    template<typename Tag>
+    class ResourceRetirementDrain
+    {
+    public:
+
+        using Registry = ResourceHolderRegistry<Tag>;
+        using Book     = ResourceRetireBook<Tag>;
+        using Handle   = ResourceHandle<Tag>;
+
+        /**
+         * 推进一轮：交接待归还身份 → 清理死身份记录 → 泵动退休簿。
+         *
+         * @param holders          本资源类别的份额注册表（必须比退休簿活得久）
+         * @param domain           本类别的管理域；与簿的绑定域不一致时交接会被拒
+         * @param book             已绑定依赖图与管理域的退休簿
+         * @param owner            `execute` 的上下文
+         * @param execute          退休执行器；返回 Waiting 表示证据未到，记录保留
+         */
+        static ResourceDrainReport Pump(Registry &holders,
+                                        const uint64 domain,
+                                        Book &book,
+                                        void *owner,
+                                        typename Book::ExecuteFn execute)
+        {
+            ResourceDrainReport report;
+
+            // ① 先收集：交接会改写注册表槽位，遍历期间不得直接修改。
+            ValueArray<Handle> pending;
+            holders.VisitPendingReturns([&pending](const Handle handle)
+            {
+                pending.Add(handle);
+            });
+
+            report.pending_seen = static_cast<uint32>(pending.GetCount());
+
+            for (int i = 0; i < pending.GetCount(); ++i)
+            {
+                switch (holders.HandoffPendingReturn(pending[i], domain, book))
+                {
+                    case HolderHandoffStatus::Accepted:
+                        ++report.handed_off;
+                        break;
+
+                    case HolderHandoffStatus::AlreadyPending:
+                        ++report.handoff_idempotent;
+                        break;
+
+                    case HolderHandoffStatus::StaleIdentity:
+                        ++report.handoff_stale;
+                        break;
+
+                    default:
+                        // 失败必须保留责任，下一轮自动重试。
+                        ++report.handoff_rejected;
+                        break;
+                }
+            }
+
+            // ② 退休簿按依赖与完成证据推进（完成后身份才失效）。
+            if (execute)
+                report.retired = book.Pump(owner, execute);
+
+            // ③ 身份已死 = 没有后续责任可履行，清掉以免长期占用容量。
+            report.reaped = holders.ReapStalePendingReturns();
+
+            report.book_pending = book.PendingCount();
+            report.pending_after = holders.PendingReturnCount();
+            return report;
+        }
+    };
+}//namespace hgl

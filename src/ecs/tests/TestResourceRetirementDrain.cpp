@@ -1,0 +1,231 @@
+// TestResourceRetirementDrain.cpp —— C02：管理器侧「份额 → 准入 → 退休」泵动入口
+//
+// 冻结以下结论：
+//   D1 待交接身份被交给退休簿，注册表不再保留该身份；
+//   D2 仍有依赖者时退休簿保留记录，报告如实归因；
+//   D3 依赖解除后，同一入口再次泵动即自动完成退休，不需要业务方干预；
+//   D4 身份已失效的待交接记录被回收，失败交接不丢责任；
+//   D5 报告字段反映本轮真实发生的行为（不是累计值）。
+//
+// 纯 CPU：不依赖设备。运行 `TestResourceRetirementDrain`，退出码 0 = 通过。
+
+#include <hgl/core/ResourceRetirementDrain.h>
+#include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+
+namespace
+{
+    struct Payload
+    {
+        uint32 tag = 0;
+    };
+
+    using Map     = GenerationalSlotMap<GeometryAssetTag, Payload>;
+    using Drains  = ResourceRetirementDrain<GeometryAssetTag>;
+    using Holders = ResourceHolderRegistry<GeometryAssetTag>;
+    using Book    = ResourceRetireBook<GeometryAssetTag>;
+    using Handle  = GeometryHandle;
+
+    int g_passed = 0;
+    int g_failed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestResourceRetirementDrain 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    struct ExecCtx
+    {
+        Map *map = nullptr;
+        int calls = 0;
+        int retired = 0;
+    };
+
+    RetireExecuteStatus Execute(void *owner, Handle handle, void *)
+    {
+        ExecCtx *ctx = static_cast<ExecCtx *>(owner);
+        ++ctx->calls;
+
+        if (!ctx->map->Release(handle))
+            return RetireExecuteStatus::Waiting;
+
+        ++ctx->retired;
+        return RetireExecuteStatus::Retired;
+    }
+
+    // ── D1/D5：正常交接后一轮完成 ───────────────────────────────────────
+    void TestHandoffAndRetire()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload payload;
+        const Handle handle = map.Acquire(&payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D1 前置：退休簿必须绑定管理域");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(handle, share) == HolderAcquireStatus::Ok,
+                  "D1 前置：取得份额");
+        }
+
+        Check(holders.HasPendingReturn(handle), "D1 前置：最后归还必须留下待交接身份");
+
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        const ResourceDrainReport first = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(first.pending_seen == 1 && first.handed_off == 1,
+              "D1 待交接身份必须交给退休簿");
+        Check(first.pending_after == 0, "D1 收敛后注册表不得保留该身份");
+        Check(!holders.HasPendingReturn(handle), "D1 收敛后不得仍报待交接");
+        Check(first.reaped == 1, "D1 身份失效后必须回收待交接记录");
+        Check(first.retired == 1 && first.book_pending == 0,
+              "D1 无依赖者时必须当轮完成退休");
+        Check(ctx.calls == 1 && ctx.retired == 1, "D1 执行器必须恰好成功一次");
+        Check(!map.IsAlive(handle), "D1 退休后身份必须失效");
+        Check(first.Clean(), "D1 一轮干净收敛必须可判定");
+
+        const ResourceDrainReport again = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(again.pending_seen == 0 && again.retired == 0 && ctx.calls == 1,
+              "D1 重复泵动不得再次执行");
+    }
+
+    // ── D2/D3：依赖阻塞后自动推进 ───────────────────────────────────────
+    void TestDependencyBlocksThenDrains()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload dependent_payload;
+        Payload target_payload;
+        const Handle dependent = map.Acquire(&dependent_payload);
+        const Handle target = map.Acquire(&target_payload);
+
+        ResourceDependencyGraph graph;
+        Check(graph.Add(ResourceRef::Of(dependent), ResourceRef::Of(target), "drain.test"),
+              "D2 前置：依赖边必须登记");
+
+        Holders holders;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D2 前置：退休簿必须绑定管理域");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(target, share) == HolderAcquireStatus::Ok,
+                  "D2 前置：取得目标份额");
+        }
+
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        const ResourceDrainReport blocked = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(blocked.handed_off == 1 && blocked.retired == 0 && ctx.calls == 0,
+              "D2 有依赖者时不得执行退休");
+        Check(blocked.book_pending == 1, "D2 记录必须留在退休簿");
+        Check(book.GetStats().waiting_dependents == 1, "D2 阻塞必须可归因依赖者");
+        Check(!blocked.Clean(), "D2 未收敛时不得报告干净");
+
+        Check(graph.Remove(ResourceRef::Of(dependent), ResourceRef::Of(target), "drain.test"),
+              "D3 前置：依赖必须可解除");
+
+        const ResourceDrainReport done = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(done.retired == 1 && done.book_pending == 0 && ctx.calls == 1,
+              "D3 依赖解除后同一入口必须自动完成");
+        Check(!map.IsAlive(target), "D3 退休后目标身份必须失效");
+        Check(map.IsAlive(dependent), "D3 不得误伤依赖方");
+    }
+
+    // ── D4：死身份的待交接记录被回收，失败交接不丢责任 ──────────────────
+    void TestStalePendingIsReaped()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload dead_payload;
+        Payload live_payload;
+        const Handle dead = map.Acquire(&dead_payload);
+        const Handle live = map.Acquire(&live_payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D4 前置：退休簿必须绑定管理域");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(dead, share) == HolderAcquireStatus::Ok, "D4 前置：死身份份额");
+        }
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(live, share) == HolderAcquireStatus::Ok, "D4 前置：活身份份额");
+        }
+
+        Check(map.Release(dead) == &dead_payload, "D4 前置：死身份已失效");
+
+        Check(book.SetCapacityLimitForTesting(0), "D4 前置：退休簿容量耗尽");
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        const ResourceDrainReport full = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(full.handoff_rejected == 1 && full.handed_off == 0,
+              "D4 容量不足必须拒绝在世身份的交接");
+        Check(full.handoff_stale == 1, "D4 失效身份的交接必须被单独归因");
+        Check(full.reaped == 1, "D4 身份已失效的待交接记录必须被回收");
+        Check(full.pending_after == 1 && holders.HasPendingReturn(live),
+              "D4 在世身份的责任不得被清掉");
+        Check(ctx.calls == 0, "D4 未接管的身份不得被退休");
+
+        Check(book.SetCapacityLimitForTesting(Book::kDefaultCapacity), "D4 前置：恢复容量");
+
+        const ResourceDrainReport retry = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(retry.handed_off == 1 && retry.handoff_rejected == 0 && retry.retired == 1,
+              "D4 失败交接必须在下一轮自动重试并完成");
+        Check(retry.pending_after == 0 && retry.book_pending == 0 && retry.Clean(),
+              "D4 重试后必须完全收敛");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestResourceRetirementDrain"));
+
+    TestHandoffAndRetire();
+    TestDependencyBlocksThenDrains();
+    TestStalePendingIsReaped();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestResourceRetirementDrain: %d 项失败 / %d 项检查 ===",
+                  g_failed, g_failed + g_passed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestResourceRetirementDrain: %d 项全部通过 ===", g_passed);
+    return 0;
+}
