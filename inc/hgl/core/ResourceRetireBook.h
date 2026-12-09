@@ -38,6 +38,7 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/type/Smart.h>
 
 namespace hgl
 {
@@ -149,11 +150,39 @@ namespace hgl
         ResourceUnloadAdmission admission;
         ResourceDependencyGraph *graph = nullptr;
 
+        /**
+         * 图寿命信标（与租约同一口径）。图析构时把信标内的指针置空，于是本簿在
+         * 「图先亡」时能判定并跳过解引用，而不是直接访问已释放对象。
+         *
+         * 为空 = 绑定图时信标分配失败，**无法证明**图是否仍在世：此时解构不清理，
+         * 准入关闭保留（fail-closed），由管理器在销毁簿前显式推进并对账。
+         */
+        SharedPtr<ResourceDependencyGraphCookie> lifetime;
+
         uint32 capacity_limit = kDefaultCapacity;
         uint32 peak_pending   = 0;
         uint64 bound_domain   = 0;
 
         mutable Stats stats;
+
+        /**
+         * 解析仍可安全解引用的图。
+         *
+         * · 有信标：返回信标内指针；图已析构则为 nullptr。
+         * · 无信标（绑定期分配失败）：无法判定，沿用绑定时记下的裸指针。
+         */
+        ResourceDependencyGraph *ResolveGraph() const noexcept
+        {
+            if (lifetime)
+                return lifetime->graph;
+            return graph;
+        }
+
+        /// 只有信标能证明图仍在世（解构路径用：无信标一律不清理）。
+        bool GraphProvenAlive() const noexcept
+        {
+            return lifetime && lifetime->graph != nullptr;
+        }
 
         int FindRecord(const Handle handle) const noexcept
         {
@@ -178,19 +207,27 @@ namespace hgl
          *
          * 仍在世的身份属于**责任丢失**（簿先于请求消亡），保持准入关闭是 fail-closed
          * 的正确结果；管理器须在销毁簿之前把请求推进完，并用图统计对账。
+         *
+         * **图先于簿析构**时不能解引用图（那是 UAF）；此时只能保留准入关闭。
+         * 因此只有在信标证明图仍在世时才清理；无信标也按「无法证明」处理。
          */
-        ~ResourceRetireBook() { Clear(); }
+        ~ResourceRetireBook()
+        {
+            if (GraphProvenAlive())
+                Clear();
+        }
 
         /// 绑定依赖图；未绑定时不能受理退休请求。
         explicit ResourceRetireBook(ResourceDependencyGraph &graph)
-            : admission(graph), graph(&graph) {}
+            : admission(graph), graph(&graph), lifetime(graph.ShareLifetime()) {}
 
         bool Bind(ResourceDependencyGraph &dependency_graph) noexcept
         {
             if (graph && graph != &dependency_graph)
                 return false;
             admission.Bind(dependency_graph);
-            graph = &dependency_graph;
+            graph    = &dependency_graph;
+            lifetime = dependency_graph.ShareLifetime();
             return true;
         }
 
@@ -227,7 +264,8 @@ namespace hgl
                 return RetireAcceptStatus::AlreadyPending;
             }
 
-            if (!graph)
+            ResourceDependencyGraph *const live_graph = ResolveGraph();
+            if (!live_graph)
                 return RetireAcceptStatus::RejectedUnavailable;
 
             if (static_cast<uint32>(records.GetCount()) >= capacity_limit)
@@ -267,7 +305,7 @@ namespace hgl
 
             uint64 closing_serial = 0;
             const ResourceDependencyGraph::ClosingClaim claim =
-                graph->ClaimClosing(ResourceRef::Of(handle), closing_serial);
+                live_graph->ClaimClosing(ResourceRef::Of(handle), closing_serial);
             if (claim != ResourceDependencyGraph::ClosingClaim::Accepted)
             {
                 records.Delete(records.GetCount() - 1, 1);
@@ -336,6 +374,15 @@ namespace hgl
             if (!execute)
                 return 0;
 
+            // 图已析构 ⇒ 无法判定依赖与撤销准入，必须保留记录（执行会造成
+            // 无证据释放）。信标为空时无法证明图已亡，沿用绑定时指针。
+            ResourceDependencyGraph *const live_graph = ResolveGraph();
+            if (!live_graph)
+            {
+                stats.waiting_unknown += static_cast<uint32>(records.GetCount());
+                return 0;
+            }
+
             uint32 retired = 0;
 
             for (int i = records.GetCount() - 1; i >= 0; --i)
@@ -371,7 +418,7 @@ namespace hgl
                 switch (result)
                 {
                     case RetireExecuteStatus::Retired:
-                        if (!graph->FinishClosing(ResourceRef::Of(handle), closing_serial))
+                        if (!live_graph->FinishClosing(ResourceRef::Of(handle), closing_serial))
                         {
                             ++stats.waiting_unknown;
                             break;
@@ -382,7 +429,7 @@ namespace hgl
                         break;
 
                     case RetireExecuteStatus::RejectedStale:
-                        if (!graph->FinishClosing(ResourceRef::Of(handle), closing_serial))
+                        if (!live_graph->FinishClosing(ResourceRef::Of(handle), closing_serial))
                         {
                             ++stats.waiting_unknown;
                             break;
@@ -407,6 +454,8 @@ namespace hgl
         uint32 Clear() noexcept
         {
             uint32 removed = 0;
+            ResourceDependencyGraph *const live_graph = ResolveGraph();
+
             for (int i = records.GetCount() - 1; i >= 0; --i)
             {
                 const Handle handle = records[i].handle;
@@ -421,8 +470,8 @@ namespace hgl
                         GetResourceAuthorityDirectory().Find(handle.Domain());
                     stale = authority && !authority->IsLiveRaw(handle.LowWord(), handle.HighWord());
                 }
-                if (!stale || !graph ||
-                    !graph->FinishClosing(ResourceRef::Of(handle), records[i].closing_serial))
+                if (!stale || !live_graph ||
+                    !live_graph->FinishClosing(ResourceRef::Of(handle), records[i].closing_serial))
                     continue;
 
                 records.Delete(i, 1);

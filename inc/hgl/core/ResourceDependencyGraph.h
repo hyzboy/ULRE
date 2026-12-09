@@ -446,6 +446,21 @@ namespace hgl
             return mutation_seq;
         }
 
+        /**
+         * 取得（必要时创建）本图的寿命信标。
+         *
+         * 返回的强引用与租约持有的是同一个信标：图析构时把其中的指针置空，于是
+         * 持有者能安全判定「图是否仍在世」，而不必依赖析构顺序。分配失败返回空
+         * 指针（调用方须按「无法证明」处理，不得解引用图）。
+         */
+        SharedPtr<ResourceDependencyGraphCookie> ShareLifetime() noexcept
+        {
+            if (!EnsureBeacon())
+                return SharedPtr<ResourceDependencyGraphCookie>();
+
+            return beacon;
+        }
+
         /// 仅在真实退休或身份失效后撤销此份准入关闭。
         bool FinishClosing(const ResourceRef target, const uint64 claim_serial) noexcept
         {

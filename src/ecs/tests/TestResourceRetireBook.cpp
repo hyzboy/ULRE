@@ -115,6 +115,35 @@ namespace
               "回收孤儿准入后同槽新代际必须可正常登记依赖");
     }
 
+    void TestGraphBeforeBookDestruction()
+    {
+        GeoMap map; InitMap(map);
+        Payload payload, other_payload;
+        const Handle handle = map.Acquire(&payload);
+        const Handle other  = map.Acquire(&other_payload);
+
+        ExecCtx ctx(map);
+
+        // 图比簿先亡：这是最容易写反的声明顺序。簿必须凭信标判定图已不在，
+        // 而不是继续解引用（旧实现会在析构 Clear 里访问已释放对象）。
+        Book book;
+
+        {
+            ResourceDependencyGraph graph;
+            Check(book.Bind(graph), "前置：绑定依赖图");
+            Check(book.Request(handle) == RetireAcceptStatus::Accepted, "前置：受理退休");
+            Check(graph.GetStats().closing_count == 1, "前置：图中必须有一条准入关闭");
+        }
+
+        Check(book.Pump(&ctx, Execute) == 0 && ctx.calls == 0,
+              "图先于簿析构时泵动必须 fail-closed，不得调用执行器");
+        Check(book.PendingCount() == 1, "无法判定依赖的记录必须保留");
+        Check(book.Request(other) == RetireAcceptStatus::RejectedUnavailable,
+              "图先于簿析构时不得再受理新的退休");
+        Check(book.Clear() == 0, "图先于簿析构时显式清账也不得解引用图");
+        Check(book.PendingCount() == 1, "清账失败不得丢掉记录");
+    }
+
     void TestExecuteOnce()
     {
         GeoMap map; InitMap(map);
@@ -518,6 +547,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestResourceRetireBook"));
 
     TestBookDestructionReleasesProvenGates();
+    TestGraphBeforeBookDestruction();
     TestExecuteOnce();
     TestDependentBlocksThenRetries();
     TestClosingRejectsNewDependents();
