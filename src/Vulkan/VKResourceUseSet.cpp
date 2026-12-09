@@ -180,9 +180,33 @@ int ResourceUseSet::FindSubmitLocked(uint64_t queue_instance,uint64_t submit_ser
     return -1;
 }
 
-int ResourceUseSet::FindFreeSubmitLocked() const
+void ResourceUseSet::RecordSettledLocked(const GpuSubmissionToken &token)
 {
-    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+    if(token.submitted==0u)
+        return;
+
+    // 环形覆盖：容量只与并发提交上限成比例，绝不随运行时长增长。
+    SettledReceipt &slot=settled_receipts[settled_head%kResourceUseSetSettledReceipts];
+    slot.token=token;
+    slot.valid=true;
+    ++settled_head;
+}
+
+bool ResourceUseSet::FindSettledLocked(uint64_t queue_instance,uint64_t submit_serial) const
+{
+    for(uint32_t i=0u;i<kResourceUseSetSettledReceipts;++i)
+    {
+        const SettledReceipt &r=settled_receipts[i];
+        if(!r.valid || r.token.submitted==0u)
+            continue;
+        if(r.token.queue_instance==queue_instance && r.token.submit_serial==submit_serial)
+            return true;
+    }
+    return false;
+}
+
+int ResourceUseSet::FindFreeSubmitLocked() const
+{    for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
     {
         if(submits[i].token.submitted!=0u)
             continue;
@@ -1154,6 +1178,13 @@ FrameDiag ResourceUseSet::ReportCompletion(uint64_t queue_instance,uint64_t subm
     const int idx=FindSubmitLocked(queue_instance,submit_serial);
     if(idx<0)
     {
+        // 迟到回报：该提交可能已在本集合结算过（Poll 证明后由 reset 换代清掉记账）。
+        // 只有「确实结算过」才回幂等 Already；其余仍是未认识的回报，绝不释放用途。
+        // 设备丢失不在此吞掉：那是设备级事实，由设备/队列的丢失路径上报。
+        if(!frozen && result!=DependencyCompletion::DeviceLost
+           && FindSettledLocked(queue_instance,submit_serial))
+            return FrameDiag{FrameSubmitStatus::Already,"already-settled",queue_instance};
+
         // 本集合不认识的回报：一律拒绝，不释放任何用途（无裸水位绕过校验）。
         return RejectLocked(FrameSubmitStatus::Invalid,"unknown-submission",queue_instance);
     }
@@ -1343,7 +1374,16 @@ FrameDiag ResourceUseSet::ConfirmReset(const CommandOwner &command_owner,const c
 
     ReleaseAllUsesLocked();
     for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
+    {
+        // 清账前把已结算凭据记入有界环。上传支路是在**下一次派发**之后才回报的，
+        // 直接丢弃会让迟到回报被判成「未知提交」，任务永远无法终结。
+        // CheckReset 已保证没有在飞提交，因此这里每条非 invalid 记录都已被真实
+        // oracle 证明；invalid 记录不许入环（它本来就不允许放行回收）。
+        if(submits[i].token.submitted!=0u && !submits[i].invalid)
+            RecordSettledLocked(submits[i].token);
+
         submits[i]=SubmitRecord{};
+    }
     pending_reservation.Clear();
     tx_reservation.Clear();
     discard_requested=false;

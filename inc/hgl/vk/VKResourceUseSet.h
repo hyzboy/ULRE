@@ -38,6 +38,7 @@ constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 
 constexpr uint32_t kResourceUseSetDefaultUses  = kFrameSubmissionDefaultMaxRefs;
 constexpr uint32_t kResourceUseSetMaxDeps      = 4u;   ///< 单用途直接依赖键上限
 constexpr uint32_t kResourceUseSetMaxSubmits   = 4u;   ///< 单命令单元同时在飞提交上限
+constexpr uint32_t kResourceUseSetSettledReceipts = 8u; ///< 已结算凭据环形表容量（迟到回报幂等用）
 constexpr uint32_t kResourceUseSetMaxSecondary = 4u;   ///< 单 primary 关联的 secondary 上限
 constexpr uint32_t kResourceUseSetMaxGroup     = 8u;   ///< 一次驱动提交并入的命令单元上限（共享证据组定长）
 
@@ -172,11 +173,33 @@ public:
         bool         active      = false;
     };
 
+    /**
+     * 已结算提交的收据。
+     *
+     * `Begin` 会先 Poll 证明完成、再由 `ConfirmReset` 清空提交记账并换代。上传
+     * 支路是在**下一次派发**之后才回报的，于是对一条已经被 reset 清掉的提交
+     * 回报会落在「本集合不认识」上，任务永远无法终结（共享 staging 的典型）。
+     *
+     * 这里保留**有界**的已结算凭据（数量 = 并发提交上限的整倍数，按环形覆盖），
+     * 让这种迟到回报得到幂等的 `Already`，而不是把证据缺口误判成未完成。
+     * 它不新增第二份 GPU 完成权威：入环的前提仍是该提交已由真实 oracle 证明，
+     * 或者已由所有者确认的驱动代际切换重置；环满即覆盖最旧条目。
+     */
+    struct SettledReceipt
+    {
+        GpuSubmissionToken token;
+        bool               valid = false;
+    };
+
 private:
     Use           uses[kResourceUseSetMaxUses];
     SubmitRecord  submits[kResourceUseSetMaxSubmits];
     SecondaryLink secondary[kResourceUseSetMaxSecondary];
     uint32_t      slot_epoch[kResourceUseSetMaxUses];   ///< 跨 Open 保留，旧租约永远判 stale
+
+    /// 已结算凭据环形表（见 `SettledReceipt`）。
+    SettledReceipt settled_receipts[kResourceUseSetSettledReceipts];
+    uint32_t       settled_head = 0;
 
     mutable hgl::Mutex state_lock;
 
@@ -237,6 +260,11 @@ private:
                                         const ResourceKey *deps,uint32_t dep_count,
                                         uint32_t &out_new_count) const;
     void      BuildReportLocked(ResourceUseSetReport &out) const;
+
+    /// 把一条即将被 reset 清掉的提交记入已结算环（供迟到回报做幂等判断）。
+    void      RecordSettledLocked(const GpuSubmissionToken &token);
+    /// 该凭据是否已在本集合结算过（有界回溯）。
+    bool      FindSettledLocked(uint64_t queue_instance,uint64_t submit_serial) const;
 
 public:
     ResourceUseSet();

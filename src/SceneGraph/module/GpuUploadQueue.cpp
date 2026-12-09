@@ -1474,7 +1474,7 @@ namespace hgl::graph
             task->submission_token.submit_serial,
             DependencyCompletion::Complete);
 
-        if (!diag.Ok())
+        if (!diag.Ok() && diag.status != FrameSubmitStatus::Already)
         {
             // 回报被拒 ≠ 完成：保留在飞状态下轮重试，绝不把证据缺口当成可回收。
             if (!task->completion_report_logged)
@@ -1487,6 +1487,8 @@ namespace hgl::graph
             return false;
         }
 
+        // `Already` 同样是合法结算：该提交已由真实 oracle 证明过（可能是本轮 Poll
+        // 证明后由 reset 换代收进有界收据环）。把它当失败会让任务永远无法终结。
         task->completion_reported = true;
         return true;
     }

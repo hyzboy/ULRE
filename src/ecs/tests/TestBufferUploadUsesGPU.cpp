@@ -961,6 +961,94 @@ namespace
         return c.calls == 1 && c.state == UploadTaskState::Cancelled;
     }
 
+    /**
+     * 迟到回报门禁。
+     *
+     * `Begin` 先 Poll 证明完成、再 reset 换代并清空提交记账；上传支路偏偏是在
+     * **下一次派发之后**才回报的。若清账即遗忘，迟到回报会被判成「未知提交」，
+     * 任务永远无法终结（共享 staging 的典型死锁）。
+     *
+     * 这里真实提交、等其证明完成、再 Begin 换代，最后才回报旧 token：必须得到
+     * 幂等 `already-settled`，且重复回报仍然幂等 —— 同时不能把未结算的 token
+     * 也当成已完成。
+     */
+    bool RunLateCompletionReport(Fixture &f)
+    {
+        uint32_t pattern[kIndexCount];
+        FillPattern(pattern, 51u);
+
+        DeferredBuffers deferred;
+        RoundBuffers    res(deferred);
+
+        DeviceBuffer *src = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadLateSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *dst = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadLateDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
+        if (!Check(src != nullptr && dst != nullptr, "迟到回报轮两块缓冲必须创建成功"))
+            return false;
+
+        if (!Check(f.obs_cmd->Begin(), "迟到回报轮命令缓冲必须可开始录制"))
+            return false;
+
+        ResourceUseSet &us = f.obs_cmd->GetUseSet();
+
+        ResourceLease src_lease;
+        ResourceLease dst_lease;
+        const ResourceKey dep[1] = { src->GetResourceKey() };
+
+        if (!Check(f.obs_cmd->RecordResourceUse(src->GetResourceKey(), ResourceUsage::Read, src_lease).Ok(),
+                   "迟到回报轮源用途必须可登记"))
+            return false;
+
+        if (!Check(f.obs_cmd->RecordResourceUseWithDeps(dst->GetResourceKey(), ResourceUsage::Write,
+                                                        dep, 1u, dst_lease).Ok(),
+                   "迟到回报轮目标用途必须可登记"))
+            return false;
+
+        VkBufferCopy region{};
+        region.size = kBytes;
+        vkCmdCopyBuffer(VkCommandBuffer(*f.obs_cmd), src->GetBuffer(), dst->GetBuffer(), 1, &region);
+
+        if (!Check(f.obs_cmd->End(), "迟到回报轮命令缓冲必须可结束录制"))
+            return false;
+
+        const SubmitResult submit = f.obs_queue->SubmitDetailed(f.obs_cmd, nullptr, 0, nullptr, 0);
+        if (!Check(submit.IsSubmitted(), "迟到回报轮提交必须成功"))
+            return false;
+
+        if (!Check(WaitProven(*f.obs_queue, submit.token), "迟到回报轮提交必须可证明完成"))
+            return false;
+
+        // 下一代开始：Poll 证明完成后 reset 换代，提交记账在这一步被清空。
+        if (!Check(f.obs_cmd->Begin(), "证明完成后下一代录制必须可开始"))
+            return false;
+
+        const FrameDiag late = us.ReportCompletion(submit.token.queue_instance,
+                                                   submit.token.submit_serial,
+                                                   DependencyCompletion::Complete);
+
+        Check(late.status == FrameSubmitStatus::Already &&
+              AnsiString(late.reason) == "already-settled",
+              "换代后的迟到回报必须是幂等 already-settled，而不是 unknown-submission");
+
+        const FrameDiag again = us.ReportCompletion(submit.token.queue_instance,
+                                                    submit.token.submit_serial,
+                                                    DependencyCompletion::Complete);
+        Check(again.status == FrameSubmitStatus::Already, "重复的迟到回报必须继续幂等");
+
+        const FrameDiag foreign = us.ReportCompletion(submit.token.queue_instance,
+                                                      submit.token.submit_serial + 1000u,
+                                                      DependencyCompletion::Complete);
+        Check(foreign.status == FrameSubmitStatus::Invalid,
+              "从未结算过的凭据不得被当成已完成（收据环不是万能放行）");
+
+        f.obs_cmd->End();
+        res.Release();
+        return true;
+    }
+
     /// 所有回调上下文都放在主作用域：队列析构时仍可能回调，
     /// 若落在已返回的栈帧上就是 UAF。
     struct UploadProbes
@@ -1025,6 +1113,8 @@ int main()
         Check(RunUnknownRound(f, upload, deferred, probes.unknown,
                               probes.unknown_after_quarantine),
               "结果不可判定必须保守保活并诚实失败");
+        Check(RunLateCompletionReport(f),
+              "换代后的迟到回报必须幂等，不得丢证据或误判完成");
     }
 
     // 队列已析构：到这里才允许回收为失败路径保留下来的源/目标。
