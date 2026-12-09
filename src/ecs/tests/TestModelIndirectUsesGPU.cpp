@@ -330,6 +330,42 @@ namespace
         Check(ResourceUsage::Read == fourth, "单缓冲入口登记的也是读依赖");
     }
 
+    void PhaseWriteCoverage(Fixture &f,MaterialBatch &batch,DeviceBuffer *other)
+    {
+        if(!Check(f.cmd->Begin(),"write coverage begins a fresh command"))
+            return;
+        const BufferOwner *owners[3]={batch.mesh_draw_params_buffer,batch.l2w_index_buffer,
+                                      batch.material_data_index_rows_buffer};
+        for(const BufferOwner *owner:owners)
+            Check(f.cmd->RecordDispatchUse(owner->GetResourceKey(),ResourceUsage::Write).Ok(),
+                  "compute output write is registered first");
+        uint32_t refused=9u;
+        Check(PipelineMaterialRenderer::RecordModelIndirectUses(f.cmd,&batch,nullptr,&refused).Ok()
+                  && refused==0u,
+              "draw reads reuse all existing compute writes without a conflict");
+        Check(Uses(f).GetActiveUseCount()==3u,"read coverage does not allocate new uses");
+        for(const BufferOwner *owner:owners)
+        {
+            ResourceUsage usage=ResourceUsage::Read;
+            Check(QueryHit(f,owner->GetResourceKey(),usage) && usage==ResourceUsage::Write,
+                  "draw consumption preserves the original write coverage");
+        }
+
+        ResourceKey stale=other->GetResourceKey();
+        ++stale.generation;
+        Check(f.cmd->RecordDispatchUse(stale,ResourceUsage::Write).Ok(),"register another generation");
+        Check(PipelineMaterialRenderer::RecordModelIndirectUse(f.cmd,other).status==FrameSubmitStatus::Ok,
+              "a different generation cannot cover this buffer read");
+        ResourceUsage usage=ResourceUsage::Write;
+        Check(QueryHit(f,other->GetResourceKey(),usage) && usage==ResourceUsage::Read,
+              "the actual generation gets a separate read use");
+        Check(f.cmd->End(),"write coverage ends");
+        Check(PipelineMaterialRenderer::RecordModelIndirectUse(f.cmd,owners[0]).status
+                  ==FrameSubmitStatus::Rejected,
+              "existing write never bypasses the recording state gate");
+        Check(f.cmd->ConfirmUseReset("write-coverage-test").Ok(),"unsubmitted write coverage resets");
+    }
+
     // ── MI-3 缺省容忍：空数据指针跳过且不计失败────────────────────────────────
     void PhasePartialBatch(Fixture &f, DeviceBuffer *params)
     {
@@ -682,6 +718,7 @@ int main()
     }
 
     PhaseInFlightKeepsUses(f, batch, tab, dst);
+    PhaseWriteCoverage(f,batch,extra);
 
     if (!Check(PhaseOneShotConverge(f, batch, tab),
                "一次性命令单元：证明后必须自动释放用途并转 Retired"))

@@ -122,6 +122,7 @@ namespace hgl::ecs
          *
          * 口径（与 `GpuUploadQueue` 的登记路径同语义）：
          *  - 同键 `Read` 去重并累加复用计数 ⇒ 返回 `Already`（多流/多批共用一个 ICB 时天然幂等）；
+         *  - 同命令同代际已有 `Write` ⇒ 返回 `Already`，复用 compute 写的保活，不重新申请独占用途；
          *  - 用途集合不在 `Recording` ⇒ `Rejected`；槽位用满 ⇒ `Blocked` 且不改动任何状态；
          *  - 句柄借不到（已失效/被回收）⇒ `Invalid`。
          *

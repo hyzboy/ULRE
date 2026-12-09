@@ -524,6 +524,23 @@ namespace
             && Check(f.cmd->ConfirmUseReset("empty-test-recording").Ok(),"empty test recording closes");
     }
 
+    void PhaseWriteCoverage(Fixture &f,IndirectMeshTaskBuffer *icb,IndirectMeshTaskBuffer *other)
+    {
+        if(!Check(f.cmd->Begin(),"ICB write coverage begins"))
+            return;
+        Check(f.cmd->RecordDispatchUse(icb->GetResourceKey(),ResourceUsage::Write).Ok(),
+              "compute writes ICB before draw consumption");
+        Check(PipelineMaterialRenderer::RecordIndirectDrawUse(f.cmd,icb).status==FrameSubmitStatus::Already,
+              "ICB draw reuses the same command write use");
+        Check(Uses(f).GetActiveUseCount()==1u,"ICB draw does not allocate another write use");
+        Check(PipelineMaterialRenderer::RecordIndirectDrawUse(f.cmd,other).status==FrameSubmitStatus::Ok,
+              "another ICB owner still needs its own read");
+        Check(f.cmd->End(),"ICB write coverage ends");
+        Check(PipelineMaterialRenderer::RecordIndirectDrawUse(f.cmd,icb).status==FrameSubmitStatus::Rejected,
+              "existing ICB write does not bypass the state gate");
+        Check(f.cmd->ConfirmUseReset("icb-write-coverage-test").Ok(),"ICB coverage test resets");
+    }
+
     void PhaseSwapchainAcquireFailure(Fixture &f)
     {
         struct Observer final:RenderTargetObserver
@@ -704,6 +721,7 @@ int main()
 
     PhaseInFlightKeepsUses(f, icb, dst, bytes);
     Check(PhaseAutomaticBeginConvergence(f,icb),"real command reuse must not exhaust use-set capacity");
+    PhaseWriteCoverage(f,icb,other);
 
     if (!Check(PhaseOneShotConverge(f, icb),
                "一次性命令单元：证明后必须自动释放用途并转 Retired"))

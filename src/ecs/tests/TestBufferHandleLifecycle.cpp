@@ -2666,22 +2666,21 @@ namespace
                               "void PipelineMaterialRenderer::ProcIndirectRender(",
                               "\"indirect-draw-icb-owner-null\""),
               "BO-32 身份入口必须点名 indirect-draw-icb-owner-null");
-        Check(SegmentContains(src, "const graph::BufferOwner *icb_owner)",
-                              "void PipelineMaterialRenderer::ProcIndirectRender(",
-                              "graph::ResourceUseSetState::Recording != use_set.GetState()"),
-              "BO-32 身份入口必须先过 Recording 状态门");
-        Check(SegmentContains(src, "const graph::BufferOwner *icb_owner)",
-                              "void PipelineMaterialRenderer::ProcIndirectRender(",
-                              "graph::ResourceUseSetStateName(use_set.GetState())"),
+        Check(CountOccurrences(src,"return RecordDrawReadUse(cmd,icb_owner);")==1
+              && SegmentContains(src, "graph::FrameDiag RecordDrawReadUse(",
+                                 "PipelineMaterialRenderer::PipelineMaterialRenderer(",
+                                 "uses.GetState()!=graph::ResourceUseSetState::Recording"),
+              "BO-32 身份入口必须委托共用 Recording 状态门");
+        Check(SegmentContains(src, "graph::FrameDiag RecordDrawReadUse(",
+                              "PipelineMaterialRenderer::PipelineMaterialRenderer(",
+                              "graph::ResourceUseSetStateName(uses.GetState())"),
               "BO-32 状态门拒绝的 reason 必须是当前状态名");
 
-        // 32f：use_set 只在身份入口取（绕开 RecordResourceUse 的裸写归零）。
-        // rh6-model-indirect 起有**两个**身份入口（ICB / 模型数据缓冲），各取一次；
-        // 批路径仍不得各自开集合，故总数钉为 2（新增身份入口必须同步此数）。
-        Check(CountOccurrences(src, "graph::ResourceUseSet &use_set = cmd->GetUseSet();") == 2,
-              "BO-32 取用途集合必须只在身份入口（ICB / 模型数据各一处，批路径不得各自开集合）");
-        Check(CountOccurrences(src, "cmd->RecordResourceUse(icb_owner->GetResourceKey(), graph::ResourceUsage::Read, lease)") == 1,
-              "BO-32 身份→用途登记必须只有一处，且口径为 Read");
+        // 两个身份入口共用同一读用途覆盖判定，不在批次/流路径各自申请用途。
+        Check(CountOccurrences(src, "graph::ResourceUseSet &uses=cmd->GetUseSet();") == 1,
+              "BO-32 两个身份入口共用一个用途集合判定");
+        Check(CountOccurrences(src, "cmd->RecordResourceUse(key,graph::ResourceUsage::Read,lease)") == 1,
+              "BO-32 共用身份→用途登记必须只有一处，且口径为 Read");
         Check(CountOccurrences(src, "cmd->GetUseSet().RecordUse") == 0,
               "BO-32 不得绕过 RecordResourceUse 裸写用途集合");
 
@@ -2850,18 +2849,18 @@ namespace
                               "\"model-indirect-batch-null\""),
               "BO-34 聚合入口必须先验 cmd 再验 batch");
 
-        // 34c：状态门 reason 取当前状态名（不猜、不静默接受）。
+        // 34c：共享状态门；同键 Write 覆盖只限相同资源身份与代际。
         Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,",
                               "PipelineMaterialRenderer::RecordModelIndirectUses(",
-                              "graph::ResourceUseSetState::Recording != use_set.GetState()"),
-              "BO-34 单缓冲入口必须先过 Recording 状态门");
-        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,",
-                              "PipelineMaterialRenderer::RecordModelIndirectUses(",
-                              "graph::ResourceUseSetStateName(use_set.GetState())"),
-              "BO-34 状态门拒绝的 reason 必须是当前状态名");
+                              "return RecordDrawReadUse(cmd,data_owner);"),
+              "BO-34 单缓冲入口必须委托共享状态门");
+        Check(SegmentContains(src, "graph::FrameDiag RecordDrawReadUse(",
+                              "PipelineMaterialRenderer::PipelineMaterialRenderer(",
+                              "uses.QueryUse(key,usage,closure) && usage==graph::ResourceUsage::Write"),
+              "BO-34 只能复用同代际已登记的 Write 保活");
 
         // 34d：身份→用途登记只有一处，口径为 Read（间接绘制只读模型数据）。
-        Check(CountOccurrences(src, "cmd->RecordResourceUse(data_owner->GetResourceKey(), graph::ResourceUsage::Read, lease)") == 1,
+        Check(CountOccurrences(src, "cmd->RecordResourceUse(key,graph::ResourceUsage::Read,lease)") == 1,
               "BO-34 身份→用途登记必须只有一处，且口径为 Read");
         Check(CountOccurrences(src, "RecordModelIndirectUse(cmd, owner)") == 1,
               "BO-34 聚合入口必须逐条委托单缓冲入口（不得存在两套登记语义）");
@@ -3109,13 +3108,12 @@ namespace
                               "cmd->ConfirmUseReset(\"rt-clear\")"),
               "BO-36 确认重置必须排在引用退休成功之后");
 
-        // 36g：交换链侧的用途集合收敛由 rh6-swapchain-use-set 补齐（2026-12-08）。
-        // 原断言「交换链侧尚未接入」已失效：现在要求它**已接入**，且只在 TxConvergeForReuse
-        // 的 Submitted 分支接一次（只收敛即将复用的那个命令缓冲，不遍历其它槽）。
-        Check(CountOccurrences(sc, "TxConvergeUseSet(") == 2,
-              "BO-36 交换链侧必须已接入用途收敛（定义 + 一处调用）");
-        Check(CountOccurrences(sc, "TxConvergeUseSet(slot,tx,GetRenderCmdBuffer(),\"slot-reuse\")") == 1,
-              "BO-36 交换链收敛必须只发生在槽复用点、且只针对本帧命令缓冲");
+        // image 命令独立于槽事务：复用前收敛本 image，关闭前收敛全部 image。
+        Check(CountOccurrences(sc, "TxConvergeUseSet(") == 3,
+              "BO-36 交换链用途收敛必须覆盖复用与关闭");
+        Check(CountOccurrences(sc, "TxConvergeUseSet(cb,\"image-reuse\")") == 1
+              && CountOccurrences(sc, "TxConvergeUseSet(swapchain->sc_image[image].cmd_buf,\"rt-destroy\")")==1,
+              "BO-36 必须按 image 收敛，不借用 slot 事务的依赖表");
     }
 
     // ── CG：生产 choke point 覆盖闭合契约（rh6-coverage-gate）─────────────────────
@@ -3145,8 +3143,8 @@ namespace
         }
 
         // CG-1：命令缓冲用途登记家族的入口计数（main-draw / model-indirect / shadow / compute / upload）。
-        Check(CountOccurrences(pmr, "RecordResourceUse(") == 2,
-              "CG-1 主绘制与模型间接各只有一处 Read 登记（共 2 处，新增须更新覆盖矩阵）");
+        Check(CountOccurrences(pmr, "RecordResourceUse(") == 1,
+              "CG-1 主绘制与模型间接共用唯一 Read 登记");
         Check(CountOccurrences(shadow, "RecordResourceUse(") == 1,
               "CG-1 阴影附件用途登记必须只有一处实现");
         Check(CountOccurrences(cull_use, "RecordDispatchUse(") == 1,

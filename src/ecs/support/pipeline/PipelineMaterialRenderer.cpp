@@ -31,6 +31,29 @@
 
 namespace hgl::ecs
 {
+    namespace
+    {
+        graph::FrameDiag RecordDrawReadUse(graph::RenderCmdBuffer *cmd,
+                                           const graph::BufferOwner *owner)
+        {
+            graph::ResourceUseSet &uses=cmd->GetUseSet();
+            if(uses.GetState()!=graph::ResourceUseSetState::Recording)
+                return graph::FrameDiag{graph::FrameSubmitStatus::Rejected,
+                                       graph::ResourceUseSetStateName(uses.GetState()),0};
+
+            const graph::ResourceKey key=owner->GetResourceKey();
+            graph::ResourceUsage usage;
+            uint32_t closure=0u;
+            // 同命令的 compute 写已保活该代际，后续 draw 读不再申请第二份独占用途。
+            if(uses.QueryUse(key,usage,closure) && usage==graph::ResourceUsage::Write)
+                return graph::FrameDiag{graph::FrameSubmitStatus::Already,
+                                       "read-covered-by-write",key.owner_id};
+
+            graph::ResourceLease lease;
+            return cmd->RecordResourceUse(key,graph::ResourceUsage::Read,lease);
+        }
+    }
+
     PipelineMaterialRenderer::PipelineMaterialRenderer(graph::ShaderProgram* m, graph::Pipeline* p)
         : material(m)
         , pipeline(p)
@@ -64,17 +87,7 @@ namespace hgl::ecs
         if (nullptr == icb_owner)
             return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-owner-null", 0 };
 
-        // 集合不在 Recording ⇒ 上一轮用途仍在飞（Submitted）或被不可判定提交隔离（Quarantined）。
-        // 这里不猜完成、也不替调用方丢弃旧用途：如实报 Rejected，由证据链自己解释缺口。
-        graph::ResourceUseSet &use_set = cmd->GetUseSet();
-        if (graph::ResourceUseSetState::Recording != use_set.GetState())
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Rejected,
-                                     graph::ResourceUseSetStateName(use_set.GetState()), 0 };
-
-        // 出参租约只是槽位值凭据（≠ 完成证明）；用途本身由集合保活到提交完成证据到达，
-        // 因此不需要在这里跨帧持有它。
-        graph::ResourceLease lease;
-        return cmd->RecordResourceUse(icb_owner->GetResourceKey(), graph::ResourceUsage::Read, lease);
+        return RecordDrawReadUse(cmd,icb_owner);
     }
 
     graph::FrameDiag PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,
@@ -86,13 +99,7 @@ namespace hgl::ecs
         if (nullptr == data_owner)
             return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-owner-null", 0 };
 
-        graph::ResourceUseSet &use_set = cmd->GetUseSet();
-        if (graph::ResourceUseSetState::Recording != use_set.GetState())
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Rejected,
-                                     graph::ResourceUseSetStateName(use_set.GetState()), 0 };
-
-        graph::ResourceLease lease;
-        return cmd->RecordResourceUse(data_owner->GetResourceKey(), graph::ResourceUsage::Read, lease);
+        return RecordDrawReadUse(cmd,data_owner);
     }
 
     graph::FrameDiag PipelineMaterialRenderer::RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,
