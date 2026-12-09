@@ -25,6 +25,7 @@
  *   · `GpuInFlight` 期间不得 `Cancel`，只能用提交凭据和完成预言机确认完成；
  *   · 终态 `Released / Cancelled` 幂等拒绝重复迁移，不静默覆盖；
  *   · 容量不足时 `Begin` 失败且不改变任何条目；
+ *   · 同一账本的受理编号必须严格递增，压缩终态后也不得复用旧编号；
  *   · `LeakCount/LeakBytes` 只统计未到终态的条目，供关闭报告如实使用。
  *
  * 本类只是账本：不分配 buffer、不映射、不等待 IO 或 GPU。GPU 路径仅适用于
@@ -77,6 +78,7 @@ namespace hgl::asset
         Ok = 0,
         UnknownId,        ///< 未登记的请求号
         DuplicateId,      ///< Begin 时请求号已存在
+        StaleId,          ///< 编号不大于最后受理的编号
         Capacity,         ///< 容量不足（未改变状态）
         Illegal,          ///< 当前阶段不允许该迁移（未改变状态）
         AlreadyTerminal,  ///< 已 Released/Cancelled：重复完成/取消
@@ -92,6 +94,7 @@ namespace hgl::asset
             case StagingHandoffResult::Ok:              return "Ok";
             case StagingHandoffResult::UnknownId:       return "UnknownId";
             case StagingHandoffResult::DuplicateId:     return "DuplicateId";
+            case StagingHandoffResult::StaleId:         return "StaleId";
             case StagingHandoffResult::Capacity:        return "Capacity";
             case StagingHandoffResult::Illegal:         return "Illegal";
             case StagingHandoffResult::AlreadyTerminal: return "AlreadyTerminal";
@@ -121,6 +124,7 @@ namespace hgl::asset
             uint64 cancelled     = 0;
             uint64 rejected_capacity = 0;
             uint64 rejected_duplicate = 0;
+            uint64 rejected_stale_id = 0;
             uint64 rejected_illegal    = 0;
             uint64 rejected_terminal   = 0;
             uint64 compacted     = 0;
@@ -138,6 +142,7 @@ namespace hgl::asset
 
         ValueArray<Entry> entries;
         uint32 capacity_limit = kDefaultCapacity;
+        uint64 last_accepted_id = 0;
         mutable Stats stats;
 
         int Find(const uint64 id) const noexcept
@@ -201,6 +206,12 @@ namespace hgl::asset
                 return StagingHandoffResult::DuplicateId;
             }
 
+            if (id <= last_accepted_id)
+            {
+                ++stats.rejected_stale_id;
+                return StagingHandoffResult::StaleId;
+            }
+
             if (static_cast<uint32>(entries.GetCount()) >= capacity_limit)
             {
                 ++stats.rejected_capacity;
@@ -224,7 +235,11 @@ namespace hgl::asset
 
             try
             {
-                entries.Add(entry);
+                if (entries.Add(entry) < 0)
+                {
+                    ++stats.rejected_capacity;
+                    return StagingHandoffResult::Capacity;
+                }
             }
             catch (...)
             {
@@ -232,6 +247,7 @@ namespace hgl::asset
                 return StagingHandoffResult::Capacity;
             }
 
+            last_accepted_id = id;
             ++stats.begun;
 
             if (bytes > stats.peak_bytes)

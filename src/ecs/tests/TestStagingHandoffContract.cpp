@@ -329,6 +329,16 @@ namespace
         Check(ledger.CompactTerminal() == 1, "S7 只能压缩已终态条目");
         Check(ledger.GetStats().slot_count == 1, "S7 压缩后必须只留未终态条目");
         Check(ledger.LeakCount() == 1, "S7 压缩不得把未终态条目当作已回收");
+        Check(ledger.Begin(11, 999) == StagingHandoffResult::StaleId,
+              "压缩后不得复用旧编号，否则迟到回调会命中新请求");
+        Check(ledger.IoDone(11) == StagingHandoffResult::UnknownId,
+              "旧请求迟到回调不得推进其他请求");
+        Check(ledger.Begin(12, 300) == StagingHandoffResult::Ok,
+              "容量拒绝未受理的较新编号必须仍可重试");
+        Check(ledger.IoDone(11) == StagingHandoffResult::UnknownId &&
+              ledger.GetStats().rejected_stale_id == 1,
+              "新请求在途时旧回调必须被拒绝并可归因");
+        Check(!ledger.CanReclaim(12), "旧回调不能使新请求可回收");
     }
 }//namespace
 
