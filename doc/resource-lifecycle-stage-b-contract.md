@@ -190,7 +190,17 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 
 诚实边界：字体的 `RefAcquire/RefRelease` 目前不是阻塞来源；借用归还后的物理收割仍由既有 `DrainFontSourceDestroy`（泵动/关闭时）完成。GPU 证据与持有份额对字体不适用，未伪造。
 
-## 7. 禁止的兼容写法
+## 7. 阶段验收记录（B09）
+
+以下为**本次实际执行**的结果，未执行项如实列出。
+
+1. 重建并运行阶段 B 新增门禁与相邻既有门禁共 21 项：`TestResourceHolderRights`、`TestResourceRetireBook`、`TestResourceUseEvidence`、`TestStagingHandoffContract`、`TestResourceResidency`、`TestResourceLifecycleSnapshot`、`TestFontSourceRetirement`，以及 `TestResourceBorrow`、`TestUnloadAdmission`、`TestResourceDependencyGraph`、`TestDeferredRetirementQueue`、`TestGeometryRetirement`、`TestSubmissionEvidenceChain`、`TestFontSourceOwnership`、`TestSlotMapCapacity`、`TestRegistryCommit`、`TestRetirementTransaction`、`TestRetirementReservation`、`TestResourceLifecycle`、`TestManagedResource`、`TestResourceReleaseContext`——**21/21 通过**。
+2. 额外运行与字体/文本/上下文相邻的 3 项：`TestTextRectLayout`、`TestBufferHandleLifecycle`、`TestGraphicsContextShutdownCallbacks`——**3/3 通过**。
+3. 未运行完整 CTest 套件，也未运行真机 GPU 用例；因此以下结论**不在本次证明范围内**：Vulkan 在飞卸载、多队列真实完成、RT/纹理/几何的生产退休接线、设备关闭全路径。
+4. 字体路径验证了“受理 → 关闭新命中 → 既有使用者继续 → 借用归还后收割”的真实行为；但字体 `RefAcquire/RefRelease` 当前并非阻塞来源，借用后的物理收割仍依赖既有 `DrainFontSourceDestroy` 在泵动/关闭时执行。
+5. 历史 staging 残留未复现、根因未确认；B05 只证明阶段契约与真实直读路径的终态唯一性。
+
+## 8. 禁止的兼容写法
 
 - 以 `bool`/裸指针为空同时表达“已受理但等待”和“失败”。
 - 在 owner 之外 `delete` 托管载荷，或用拥有型智能指针充当第二销毁权威。
@@ -201,7 +211,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - 把同步身份表（`SyncResourceRegistry`）当同步对象或底层资源 owner。
 - 将协议/诊断快照变成隐式 GPU 等待或强制读回。
 
-## 8. B01 验收
+## 9. B01 验收
 
 - 以源码核对冻结了权威、状态、结果、顺序和线程契约；未修改引擎行为。
 - 明确区分“契约已存在”和“生产已接入”，后续任务据此复用或补齐。
