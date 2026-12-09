@@ -1,0 +1,299 @@
+{
+  "task": "rh11-multiworld-close",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "e532222c3076a15d15dc30eeaf04f56fb485bbe0",
+  "prerequisites": [
+    {
+      "id": "rh11-gpu-geometry",
+      "status": "done",
+      "commit": "320ab855839dfd0501579ccac36813e67368794d",
+      "evidence": "scripts/ci/evidence/rh11-gpu-geometry.json"
+    },
+    {
+      "id": "rh11-gpu-pipeline",
+      "status": "done",
+      "commit": "8d8f7b39d7da5de12fe7323f7148e94f2e61c913",
+      "evidence": "scripts/ci/evidence/rh11-gpu-pipeline.json"
+    },
+    {
+      "id": "rh11-gpu-texture",
+      "status": "done",
+      "commit": "0f0df1356f47799dd19c735143adeaf540d0dc24",
+      "evidence": "scripts/ci/evidence/rh11-gpu-texture.json"
+    },
+    {
+      "id": "rh3-close-protocol",
+      "status": "done",
+      "commit": "bb7cb0e3808ae3726d12420cf4c2adda903b779f",
+      "evidence": "scripts/ci/evidence/rh3-close-protocol.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "多 World 关闭实测：世界关闭后不再借用宿主对象，且关闭次序无关",
+      "status": "met",
+      "evidence": "新增 src/ecs/tests/TestMultiWorldCloseGPU.cpp，在真实窗口与真实 VkDevice 上建三个世界（默认世界 + BenchWorld2 + BenchWorld3，共享同一 GraphicsContext / RenderContext / 交换链目标），分别按逆序与正序关闭。每个关闭后的世界断言 Environment().GetGraphicsContext()、GetRenderContext()、GetRenderTarget() 全为空，GetGraphicsSubmitSerial() 为 0（无目标即 fail-closed），从设备关闭贡献者表注销，二次 Close 幂等回放同一报告。共 55 项断言全部通过，真机日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\mw-run6.txt"
+    },
+    {
+      "item": "关闭期悬垂宿主指针（0xC0000005）已修复且不得回归",
+      "status": "met",
+      "evidence": "崩溃根因由 cdb 栈确证：ECSContext::~ECSContext → WorldRenderData::~WorldRenderData → WorldRenderData::Clear → WorldRenderEnvironment::GetGraphicsSubmitSerial，经已释放的 render_target 取队列（0xFEEEFEEE）。修复两处：AppFramework::Close 的 DestroyDependents 阶段改为先拆 ECSContext、再放 RenderContext、最后删 GraphicsContext；ECSContext::Close 的终态出口把 render_target / render_context / graphics_context / gpu_device 四个借用指针置空（fail-closed：凭据序号返回 0，行表走既有的永久 pin 口径）。历史上以 0xC0000005 失败的 TestAppFrameworkClose 现退出码 0（P1/P3/P4 全通过），真机日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\afc-run2.txt"
+    },
+    {
+      "item": "仍有未关闭世界时，宿主关闭必须 Blocked 并保留依赖树，重试可达终态",
+      "status": "met",
+      "evidence": "MW-4 在世界未关时调用 AppFramework::Close，断言 status 为 Blocked、宿主状态位未置终态、设备未被销毁；随后关闭两个追加世界，再次 Close 得 status=Closed / stage=DestroyDevice。这证明宿主不会越过仍活动的世界拆掉 GraphicsContext，也证明保留依赖树（O1=leak_and_report）之后的第二次尝试能收敛，而不是留在半拆状态。"
+    },
+    {
+      "item": "每关闭一个世界都必须释放设备对象；宿主关闭后设备销毁清单为空",
+      "status": "met",
+      "evidence": "MW-3 记录设备跟踪对象数：init 后 113，三世界并存 137，关 w3 后 135，关 w2 后 133，复用轮建 w4 后 145、关 w4 后 143——每次关闭都严格下降，从不上涨。最终零残留以设备销毁清单为准：三个 AppFramework 实例的关闭尾段都打印 No live objects at device destruction。"
+    },
+    {
+      "item": "交换链 color 附件的对象登记必须对称，关闭清单不得有假阳性",
+      "status": "met",
+      "evidence": "修正前每次关闭恒报 3 个 VkImage 存活（Texture_0 / Texture_2 / Texture_4，与三图像交换链一一对应）。根因：TextureManager::Add 对每个 Texture 都 TrackTexture，而 Texture::~Texture 只在 owns_image 为真时 UntrackObject；SwapchainColorTextureCreateInfo 显式设 owns_image=false（图像归 VkSwapchain，由 vkDestroySwapchainKHR 销毁），于是登记永不注销。改为对称注销后关闭清单变为 No live objects，且全程 0 条 VUID / 验证层错误。"
+    },
+    {
+      "item": "既有 ECS / 离屏 / 遥测 / 帧提交回归在两套编译期配置下全部保持绿",
+      "status": "met",
+      "evidence": "build（BRIDGE=OFF / DEBUG_VIEW=ON / PROFILING=OFF）与 build-bridge（BRIDGE=ON / PROFILING=ON）各 12 条 ctest 全绿，共 24 条，矩阵预检无失败。实测断言数：TestMultiWorldCloseGPU 55、TestOffscreenUsesGPU 157、TestResourceTelemetryProductionLifetime 111、TestProductionRetireWiring 89、TestTextureRetireGPU 125、TestPipelineRetireGPU 152、TestGeometryRetireGPU 134；TestAppFrameworkClose、TestEcsCloseStateMachine、TestDeferredDrainWiring、TestFrameSubmission、TestFixedPathConfig 均 exit 0。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestMultiWorldCloseGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestMultiWorldCloseGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestMultiWorldCloseGPU-111138.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestAppFrameworkClose",
+      "command": "ctest --test-dir build -C Debug -R ^TestAppFrameworkClose$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestAppFrameworkClose-111143.log"
+    },
+    {
+      "name": "TestEcsCloseStateMachine",
+      "command": "ctest --test-dir build -C Debug -R ^TestEcsCloseStateMachine$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestEcsCloseStateMachine-111147.log"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestOffscreenUsesGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestOffscreenUsesGPU-111147.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestResourceTelemetryProductionLifetime-111149.log"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestDeferredDrainWiring-111150.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionRetireWiring-111150.log"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build -C Debug -R ^TestFrameSubmission$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestFrameSubmission-111150.log"
+    },
+    {
+      "name": "TestFixedPathConfig",
+      "command": "ctest --test-dir build -C Debug -R ^TestFixedPathConfig$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestFixedPathConfig-111151.log"
+    },
+    {
+      "name": "TestTextureRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureRetireGPU-111151.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestPipelineRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestPipelineRetireGPU-111153.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryRetireGPU-111155.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestMultiWorldCloseGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMultiWorldCloseGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestMultiWorldCloseGPU-111138.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestAppFrameworkClose",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestAppFrameworkClose$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestAppFrameworkClose-111143.log"
+    },
+    {
+      "name": "TestEcsCloseStateMachine",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestEcsCloseStateMachine$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestEcsCloseStateMachine-111147.log"
+    },
+    {
+      "name": "TestOffscreenUsesGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestOffscreenUsesGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestOffscreenUsesGPU-111147.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestResourceTelemetryProductionLifetime-111149.log"
+    },
+    {
+      "name": "TestDeferredDrainWiring",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredDrainWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestDeferredDrainWiring-111150.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionRetireWiring-111151.log"
+    },
+    {
+      "name": "TestFrameSubmission",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestFrameSubmission$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestFrameSubmission-111151.log"
+    },
+    {
+      "name": "TestFixedPathConfig",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestFixedPathConfig$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestFixedPathConfig-111151.log"
+    },
+    {
+      "name": "TestTextureRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureRetireGPU-111151.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestPipelineRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPipelineRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestPipelineRetireGPU-111153.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryRetireGPU-111155.log",
+      "device": "AMD Radeon RX 6700 XT"
+    }
+  ],
+  "sources": [
+    "src/ecs/CMakeLists.txt",
+    "src/ecs/core/Context.cpp",
+    "src/ecs/tests/TestMultiWorldCloseGPU.cpp",
+    "src/Vulkan/VKTexture.cpp",
+    "src/Work/AppFramework.cpp"
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestMultiWorldCloseGPU.cpp"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestMultiWorldCloseGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T11:12:01",
+    "seconds": 1.69,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\mw-build-formal.txt"
+  },
+  "notes": [
+    "本节点的实现提交 e532222c3076a15d15dc30eeaf04f56fb485bbe0 共 5 个文件、423 行新增、9 行删除；取证矩阵在该提交之后运行，build.verified_at 晚于五个 source 的最后提交时间。",
+    "定位手段：`cdb -o -g -G -cf cmds.txt` 抓二次机会异常栈。第一次尝试把 sxe av; g; kb 直接塞进 -c 参数时，分号被 .sympath+ 吃掉了整串命令（日志里出现多条 Whitespace at start of path element），改为命令文件后一次拿到完整 12 帧栈。",
+    "崩溃链的精确形状：宿主 DestroyDependents 先 SAFE_CLEAR(graphics_context)，随后 delete default_ecs_context；ECSContext 析构进入 WorldRenderData::Clear，它用 GetGraphicsSubmitSerial() 作为行表退休阈值，而该函数经 render_target->GetQueue() 解引用已被释放的交换链目标。即使只调整宿主顺序也不彻底：交换链目标随 SwapchainModule 在 GraphicsContext::Close 阶段就销毁了，所以必须让世界在终态关闭时主动解除借用（fail-closed），两层修复缺一不可。",
+    "fail-closed 的正确性依据：WorldRenderData::Clear 的注释本身就写明「凭据为 0 ⇒ 退化成 Release() 的永久 pin，由关闭期静默收敛」；InstanceCustomDataRowTable::ClearAll 在 registry 为空时也走 RetireByEvidence/Release 分支。因此置空借用指针不会伪造凭据，也不会在关闭期制造泄漏。",
+    "为什么「回到 init 后基线」不是有效口径：世界初始化会懒创建设备级共享设施，且世界持有的缓冲按完成凭据延迟退休；本台架不提交帧 ⇒ 没有凭据 ⇒ 条目保持 pin 到宿主关闭期的静默收敛。实测 113 → 137（三世界）→ 135 → 133，每关一个世界只同步释放 2 个对象，其余等关闭期。故断言改为「每次关闭必使对象数下降」，最终零残留由设备销毁清单（No live objects）作证。",
+    "交换链假阳性的量化证据：修正前关闭清单恒为 3 个 VkImage（Texture_0/2/4），与三图像交换链的图像数一致；修正后同一路径变为 No live objects。`TextureManager::Add` 对所有 Texture 都调用 TrackTexture 并用 Texture_ 加数字 ID 命名，所以这些名字正是交换链附件，不是环境默认贴图。",
+    "两套 Stats 口径之外的第二类「同名不同源」陷阱：设备跟踪表里的条目由 wrapper 生命周期掌管，而 VkImage 的真实生命周期可能归别人（交换链）。判泄漏必须同时看「谁登记」与「谁销毁」，只看其中一个会得出相反的结论。",
+    "build-bridge 首轮矩阵出现 2 条失败（TestAppFrameworkClose / TestOffscreenUsesGPU exit=8），排查后确认是取证的时序问题而非代码问题：`-SkipBuild` 只重链了新用例的目标，这两个旧可执行文件仍链接修复前的 ULRE.Work 静态库（日志里仍是旧的 Step 3/4/5 次序）。把矩阵里声明的其余目标在 build-bridge 逐个重建后重跑，24 条全绿。教训：`-SkipBuild` 的证据矩阵要求**每个声明目标**都在该目录里重建过，而不只是新增的那个。",
+    "本节点改动同时恢复了两处历史失败：TestAppFrameworkClose 由 0xC0000005 变为 exit 0；rh10-tool-e2e 的 fixture 关闭尾段崩溃（同一族）按 §106.6 的记载应随之消失，但该 fixture 的 exit_code 是「只记录不门禁」，故不在本节点重新取证。",
+    "关闭期收敛的手工证据：三个 AppFramework 实例的关闭日志都以 `=== VulkanDevice Destructor Called ===` + `No live objects at device destruction` 收尾；关闭报告为 status=Closed stage=DestroyDevice lost=0 rings=0 domains=0 records=0 leases=0 untracked=0 vk=0。全程 0 条 VUID 与 0 条 Validation Error（grep 校验）。",
+    "TestMultiWorldCloseGPU 注册在 GPU 串行区（RUN_SERIAL TRUE / TIMEOUT 240 / LABELS ecs;render;gpu;world;close），WORKING_DIRECTORY 为仓库根；ctest 编号在 build 是 237、在 build-bridge 是 246（build-bridge 总测试数 373），门禁按名字与命令正则校验而非编号。"
+  ]
+}

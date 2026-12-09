@@ -8946,3 +8946,134 @@ HGL 管理器普遍是 `Release()` 加析构两段式，判断泄漏必须同时
 
 不在本节点范围：多世界关闭期的 fixture 崩溃（归 `rh11-multiworld-close`）、
 性能与多世界并行（归 `rh11-performance`）、最终交接（归 `rh11-final-handoff`）。
+
+## §110 rh11-multiworld-close：多世界关闭期悬垂宿主借用的根因、修复与真机验收
+
+实现提交 `e532222c3076a15d15dc30eeaf04f56fb485bbe0`（5 文件 / 423 行新增 / 9 行删除）。
+三处生产修复 + 一个新测试：
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/Work/AppFramework.cpp` | `DestroyDependents` 阶段销毁次序改为「先世界、再 RenderContext、最后 GC」 |
+| `src/ecs/core/Context.cpp` | `ECSContext::Close` 终态出口解除对宿主对象的四个借用指针 |
+| `src/Vulkan/VKTexture.cpp` | `Texture::~Texture` 的 VkImage 注销与 `TrackTexture` 对称（不再限定 `owns_image`） |
+| `src/ecs/tests/TestMultiWorldCloseGPU.cpp` | 新增真机用例（55 项断言，MW-1..MW-5） |
+| `src/ecs/CMakeLists.txt` | 双区注册 `TestMultiWorldCloseGPU` |
+
+### 110.1 崩溃根因（cdb 二次机会异常栈）
+
+`TestAppFrameworkClose` 长期以 `0xC0000005` 收场（§78.5 记为已知失败，§106.6 记为
+fixture 关闭尾段崩溃的同族）。用 `cdb -o -g -G -cf <cmds>` 抓到的 12 帧栈是决定性的：
+
+```
+00 WorldRenderEnvironment::GetGraphicsSubmitSerial+0x2b   call qword ptr [rax+48h]
+01 WorldRenderData::GetGraphicsSubmitSerial+0x22
+02 WorldRenderData::Clear+0x9a
+03 WorldRenderData::~WorldRenderData+0x14
+04 ECSContext::~ECSContext+0x19f
+05 ECSContext::`scalar deleting destructor'
+06 AppFramework::Close+0x8a5
+```
+
+`rax` 的值是 `0xfeeefeee`——Windows 堆释放后的填充图案。也就是说
+`render_environment` 里的 `render_target` 裸指针指向已释放对象，而
+`WorldRenderData::Clear()` 用 `GetGraphicsSubmitSerial()` 当行表退休阈值，
+在析构路径上仍然去 `render_target->GetQueue()`。
+
+日志侧的对应事实：最后一次成对输出的尾部是 `Step 5: Deleting ECSContext`，
+此后既没有 `Step 7: Deleting VulkanDevice` 也没有 `P1 通过`。
+
+### 110.2 两层修复，缺一不可
+
+只改宿主顺序**不彻底**：交换链目标随 `SwapchainModule` 在
+`GraphicsContext::Close()`（RetireResources 阶段）就随 `SAFE_CLEAR(module_manager)`
+销毁了，那时世界还没被 delete。所以：
+
+1. **世界侧（根本修复）**：`ECSContext::Close` 的终态出口在注销贡献者与关闭依赖之后，
+   把 `render_target` / `render_context` / `graphics_context` / `gpu_device` 四个借用指针置空。
+   这是 fail-closed，不是掩盖：`GetGraphicsSubmitSerial()` 返回 0 走的是
+   `WorldRenderData::Clear` 注释里写明的「无凭据 ⇒ 退化成 Release() 的永久 pin，
+   由关闭期静默收敛」；`InstanceCustomDataRowTable::ClearAll` 在 registry 为空时同样走
+   `RetireByEvidence()`/`Release()` 分支。既不伪造凭据，也不制造泄漏。
+2. **宿主侧（次序正确性）**：`AppFramework::Close` 的 `DestroyDependents` 改为
+   `delete default_ecs_context` → `render_context.reset()` → `SAFE_CLEAR(graphics_context)`，
+   与「ECSContext 借 RenderContext 与 GraphicsContext」的依赖方向一致。旧次序是
+   GC → ECS，与 RetireResources 阶段的 ECS → GC 正好相反。
+
+### 110.3 用例设计（MW-1..MW-5，55 项断言）
+
+三个世界共享同一 GraphicsContext / RenderContext / 交换链目标——追加世界的取法与
+生产里 `OffscreenWorld::Init` 一致（`main_world->Environment().GetRenderContext()`）。
+
+- **MW-1** 默认世界 + BenchWorld2 + BenchWorld3 同时存活：贡献者表计数 = 基线 + 2，
+  设备跟踪对象数严格大于基线（每个世界的相机行存储 + 世界地址表是真实 GPU 对象）。
+- **MW-2** 逆序关闭 w3：终态、状态位、贡献者表注销、四个借用指针全为空、
+  完成凭据 fail-closed 为 0、二次 `Close()` 幂等回放同一报告、对象数下降。
+- **MW-3** 关 w2 后对象数继续下降；随后做**复用轮**（建 w4 → 关 w4）证明关闭必使对象数下降。
+- **MW-4** 宿主先关：仍有活动世界时 `AppFramework::Close()` 必须 `Blocked`、
+  状态位不置终态、设备不被销毁；世界关完后重试达 `Closed` / `DestroyDevice`。
+- **MW-5** 正序关闭给出同样的收敛结果（关闭次序无关）。
+- **MW-6**（体现在关闭清单）宿主关闭后设备销毁打印 `No live objects at device destruction`。
+
+关闭后的世界对象析构是历史 AV 的回归点：MW-3 在 `delete w2/w3/w4` 之后仍能继续断言宿主关闭。
+
+### 110.4 「回到 init 后基线」不是有效口径
+
+实测对象数：init 后 **113**，三世界并存 **137**，关 w3 后 **135**，关 w2 后 **133**，
+复用轮建 w4 后 **145**，关 w4 后 **143**。即每个世界 +12、关闭时只**同步**释放 2 个。
+
+原因有两层，都不构成本节点的缺陷：
+
+1. 世界初始化会懒创建设备级共享设施（布局 / 描述符池 / 命令池），它们随图形上下文而不是
+   随世界释放；
+2. 世界持有的缓冲按**完成凭据**延迟退休；本台架不提交帧 ⇒ 没有凭据 ⇒ 条目保持 pin，
+   直到宿主关闭期的静默收敛（与 §109.5 的行表口径同源）。
+
+因此断言收窄为「每次关闭必使对象数下降」，最终零残留由设备销毁清单作证——
+三个 AppFramework 实例都以 `No live objects at device destruction` 收尾，
+关闭报告 `status=Closed stage=DestroyDevice lost=0 rings=0 domains=0 records=0 leases=0 vk=0`，
+全程 0 条 VUID / 0 条 Validation Error。
+
+### 110.5 顺带修正：交换链 color 附件的对象登记不对称
+
+修复前每次关闭恒报 **3 个 VkImage 存活**（`Texture_0` / `Texture_2` / `Texture_4`），
+与三图像交换链的图像数一一对应。根因：
+
+- `TextureManager::Add()` 对**每个** Texture 都调用 `dev->TrackTexture(tex, "Texture_" + ID)`；
+- `Texture::~Texture()` 只在 `data->owns_image` 为真时才 `UntrackObject`；
+- `SwapchainColorTextureCreateInfo` 显式设 `owns_image = false`（图像归 `VkSwapchain`，
+  由 `vkDestroySwapchainKHR` 统一销毁）。
+
+于是一半的登记永远注销不掉——这是**登记不对称**导致的假阳性，不是 GPU 泄漏
+（若真泄漏，`vkDestroyDevice` 会触发验证层报错，而实测 0 条）。
+
+修法是把注销与登记对齐：只要有 `image` 且有合法 `vk_dev` 就注销，`vkDestroyImage`
+仍只在 `owns_image` 为真时执行。修正后同一路径变为 `No live objects at device destruction`。
+
+这条与 §109.3 的两套 Stats 是同一类陷阱：**同名/同形的东西可能属于不同生命周期所有者**，
+判泄漏必须同时看「谁登记」与「谁销毁」，只看一个会得出相反结论。
+
+### 110.6 排错记录
+
+1. **`cdb -c` 的分号会被 `.sympath+` 吃掉**：首次尝试
+   `-c ".symfix; .sympath+ E:\ULRE\build\out\Windows_64_Debug; sxe av; g; .ecxr; kb 60; q"`
+   得到 5 条 `Whitespace at start of path element`，符号路径把后续命令全吞了。
+   改用 `-cf <命令文件>` 一次拿到完整栈。
+2. **`-SkipBuild` 的矩阵要求每个声明目标都在该目录重建过**：首轮 build-bridge 有 2 条失败
+   （`TestAppFrameworkClose` / `TestOffscreenUsesGPU` exit=8），日志里仍是旧的
+   `Step 3: Resetting RenderContext` 次序 ⇒ 说明这两个 exe 还是修复前的链接产物。
+   逐个重建后重跑 24 条全绿。这与陷阱 #76（新用例需先真实构建触发重配）是同一条规则的
+   两个侧面：**矩阵声明的每个目标都要在该目录构建过，不只是新增的那个**。
+3. **`u8"..."` 不能传给 `const char *` 形参**：`Skip(const char*)` 收 `u8` 字面量报 C2664
+   （`const char8_t[]` → `const char*`）。兄弟用例 `TestTextureRetireGPU` 的 `Skip` 调用
+   用的是不带 `u8` 的窄字面量，已对齐；`GLogXxx` 的格式化参数仍用 `u8`。
+
+### 110.7 取证时序与不在范围
+
+先落实现提交 `e532222c3`，再跑正式计时构建（`verified_at = 2026-12-09T11:12:01`，
+晚于五个 source 的最后提交时间）与双目录矩阵；`build` 与 `build-bridge` 各 12 条
+ctest 共 24 条全绿。`TestMultiWorldCloseGPU` 的 ctest 编号分别是 237 与 246
+（build-bridge 总测试数 373）。
+
+不在本节点范围：性能与多世界并行（归 `rh11-performance`）、最终交接（归 `rh11-final-handoff`）、
+逐世界 GPU 缓冲的提前回收策略（当前按完成凭据延迟退休，属设计口径而非缺陷）。

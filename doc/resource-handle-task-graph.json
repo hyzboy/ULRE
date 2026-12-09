@@ -1220,7 +1220,8 @@
         "rh11-gpu-pipeline",
         "rh11-gpu-texture",
         "rh3-close-protocol"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh11-performance",
