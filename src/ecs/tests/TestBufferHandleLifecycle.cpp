@@ -1035,23 +1035,22 @@ namespace
               "BO-13 环必须声明在槽表之后（析构先弃登记、后毁表）");
         Check(SegmentContains(ctx_src, "uint32 GraphicsContext::PumpBufferRetirement()",
                               "return released > 0 ? static_cast<uint32>(released) : 0;",
-                              "MultiQueueCompletionOracle oracle;"),
-              "BO-13 泵必须现场装配真实多队列预言机");
-        // rh7-production-retire-wiring：资产泵与 buffer 泵是两个独立现场装配点，
-        // 各自都必须纳入两条上传通道；按段落计数，避免「一个泵双源、另一个漏源」蒙混过关。
+                              "TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);"),
+              "BO-13 泵必须现场装配设备级完成预言机");
+        // rh11-gpu-geometry：资产泵与 buffer 泵是两个独立现场装配点，各自都必须绑定
+        // 设备提交跟踪器。只登记上传队列时，派发端受理的渲染目标凭据永远判成 Unknown
+        // （静默泄漏）；按段落计数，避免「一个泵绑了、另一个漏绑」蒙混过关。
         Check(CountInSegment(ctx_src, "uint32 GraphicsContext::PumpBufferRetirement()",
                              "return released > 0 ? static_cast<uint32>(released) : 0;",
-                             "oracle.Add(upload->GetTransferQueue());") == 1
-                  && CountInSegment(ctx_src, "uint32 GraphicsContext::PumpBufferRetirement()",
-                                    "return released > 0 ? static_cast<uint32>(released) : 0;",
-                                    "oracle.Add(upload->GetGraphicsQueue());") == 1
+                             "TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);") == 1
                   && CountInSegment(ctx_src, "uint32 GraphicsContext::PumpAssetRetirement()",
                                     "return released > 0 ? static_cast<uint32>(released) : 0;",
-                                    "oracle.Add(upload->GetTransferQueue());") == 1
-                  && CountInSegment(ctx_src, "uint32 GraphicsContext::PumpAssetRetirement()",
-                                    "return released > 0 ? static_cast<uint32>(released) : 0;",
-                                    "oracle.Add(upload->GetGraphicsQueue());") == 1,
-              "BO-13 两条上传通道都必须纳入判定（单源会把另一条判成 Unknown）");
+                                    "TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);") == 1,
+              "BO-13 两条泵都必须覆盖设备全部在册环（只登记上传队列会漏掉渲染目标凭据）");
+        Check(!SegmentContains(ctx_src, "uint32 GraphicsContext::PumpBufferRetirement()",
+                               "uint32 GraphicsContext::DispatchCredentialRetires(",
+                               "oracle.Add(upload->"),
+              "BO-13 泵不得再长期依赖上传队列 wrapper 身份（枚举不全即静默泄漏）");
         Check(OrderedBefore(ctx_src, "PumpBufferRetirement();", "SAFE_CLEAR(module_manager)"),
               "BO-13 关闭必须在清模块之前先泵退休环");
 

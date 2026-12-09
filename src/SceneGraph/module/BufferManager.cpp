@@ -502,6 +502,23 @@ void BufferManager::Release(BufferOwner *buf)
         }
         else
         {
+            // 与 ReleaseIBO/ReleaseVAB/ReleaseDeviceBuffer 同规格：拒绝之后必须有人接管。
+            // 通用入口此前只告警不 park —— 几何在飞退休时 `~GeometryData` 走的就是这里，
+            // 那些 VAB 句柄于是再没有第二个退休入口，一路活到 vkDestroyDevice（VUID-05137）。
+            // 句柄位布局里没有子类字段，故按载荷判别位分列 park，不做类型擦除。
+            // 未挂簿时行为与接线前完全一致（仍只拒绝，绝不裸销毁）。
+            if (credential_retire_book)
+            {
+                switch (buf->GetBufferKind())
+                {
+                    case BufferKind::Index:        credential_retire_book->ParkIBO(h);          break;
+                    case BufferKind::VertexAttrib: credential_retire_book->ParkVAB(h);          break;
+                    case BufferKind::Device:
+                    case BufferKind::Indirect:     credential_retire_book->ParkDeviceBuffer(h); break;
+                    default: break;   // Unknown：未纳入句柄表所有权语义，保持原行为
+                }
+            }
+
             GLogWarning("[BufferManager::Release] device quiesce not proven; buffer kept in handle map for later pump.");
         }
     }

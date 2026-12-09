@@ -323,8 +323,9 @@ namespace
         Check(SegmentLacks(ctx_src, B_DISP, E_DISP, "FromRaw("),
               "PW-3b11 派发端不得用线格式往返伪造凭据");
 
-        Check(SegmentContains(ctx_src, B_PUMP, E_PUMP, "MultiQueueCompletionOracle oracle;"),
-              "PW-3c1 预言机栈上装配，绝不长期持有");
+        Check(SegmentContains(ctx_src, B_PUMP, E_PUMP,
+                              "TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);"),
+              "PW-3c1 预言机栈上装配设备级跟踪器，绝不长期持有 wrapper");
         Check(SegmentContains(ctx_src, B_PUMP, E_PUMP, "tex_manager->PumpTextureRetirement(&oracle)"),
               "PW-3c2 纹理资产泵有驱动者");
         Check(SegmentContains(ctx_src, B_PUMP, E_PUMP,

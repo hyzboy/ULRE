@@ -348,12 +348,17 @@ namespace hgl::graph
         DeferredRetirementQueue *GetBufferRetirementQueue() { return &buffer_retirement_; }
 
         /**
-         * 泵一次 IBO 退休：完成预言机按**上传队列包装器身份**现场装配。
+         * 泵一次缓冲退休：完成预言机按**设备提交跟踪器**现场装配
+         * （`TrackerCompletionOracle`），覆盖本设备全部在册环。
          *
-         * 为什么在调用栈上装配而不是长期持有：预言机存的是 `DeviceQueue*` 裸观察
-         * 指针，而两条派发队列归 `TextureManager` 的 `GpuUploadQueue` 所有，随时
-         * 可能先亡。栈上装配保证「登记期间来源一定存活」，无需任何注销协议。
-         * 未登记身份的凭据一律 Unknown（fail-closed 保留，不销毁）。
+         * 为什么不再按上传队列身份逐个登记：`VulkanDevice::CreateQueue` 不追踪
+         * wrapper，上下文无法枚举全部队列；而 `DispatchCredentialRetires()` 受理的
+         * 是渲染目标队列的凭据。只登记上传队列会让那些凭据永远 Unknown（静默泄漏）。
+         * 跟踪器是设备级权威、以凭据自带的 `queue_instance` 为键，故无需 wrapper 指针。
+         *
+         * 为什么仍在调用栈上装配：只持设备级 tracker，不持任何 `DeviceQueue*`，
+         * 因此没有登记期寿命约束。环不在册 / 代际不符 / 伪造凭据一律 Unknown
+         * （fail-closed 保留，不销毁）。
          */
         uint32 PumpBufferRetirement();
 
@@ -363,9 +368,9 @@ namespace hgl::graph
         /**
          * 泵一次「资产侧」退休：纹理壳体 / ShaderProgram / compute 管线 / 图形管线。
          *
-         * 与 `PumpBufferRetirement()` 同规格：完成预言机在调用栈上按上传队列包装器
-         * 身份现场装配，绝不长期持有裸 `DeviceQueue*`。这四条泵此前在生产代码里
-         * 没有任何驱动者（只有测试在调），入队的载荷因此永远等不到完成证明。
+         * 与 `PumpBufferRetirement()` 同规格：完成预言机在调用栈上按设备提交跟踪器
+         * 现场装配，覆盖全部在册环，绝不长期持有裸 `DeviceQueue*`。这四条泵此前在
+         * 生产代码里没有任何驱动者（只有测试在调），入队的载荷因此永远等不到完成证明。
          */
         uint32 PumpAssetRetirement();
 

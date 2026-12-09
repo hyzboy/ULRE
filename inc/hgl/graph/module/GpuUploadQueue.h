@@ -171,9 +171,13 @@ namespace hgl::graph
          * 两条派发队列的**包装器**（未 EnsureResources 时为 nullptr）。
          *
          * 退休环的完成预言机按包装器身份（`DeviceQueue::instance_id`）路由凭据，
-         * 拿裸 `VkQueue` 无法查证。拥有者据此把本队列登记进
+         * 拿裸 `VkQueue` 无法查证。需要**只**证明这两条队列的调用方可据此登记进
          * `MultiQueueCompletionOracle`；指针寿命归本对象，登记方必须在析构前
          * 交出（或只在调用栈上临时装配预言机）。
+         *
+         * ⚠ 引擎的退休泵自 R11 起改用 `TrackerCompletionOracle`（设备级跟踪器），
+         * 不再登记这里的包装器：派发端受理任意队列的凭据，只登记上传队列会让
+         * 渲染目标队列的记录永远 Unknown。
          */
         DeviceQueue *GetTransferQueue() const { return transfer_queue_; }
         DeviceQueue *GetGraphicsQueue() const { return graphics_queue_; }

@@ -1436,6 +1436,189 @@ void TestMultiQueueClearDropsAllSources()
     Check(2u == queue.PendingCount(), "MQ-6 另外两条仍保留");
 }
 
+// ── R11 rh11-gpu-geometry：设备级判定器覆盖全部在册环 ─────────────────────
+//
+// 钉住的缺陷：退休泵此前按「上传队列 wrapper 身份」逐个登记来源，而派发端
+// （`DispatchCredentialRetires`）受理的是渲染目标队列的凭据。**接受面大于证明面**
+// ⇒ 那些记录永远 Unknown，既不释放也不报错，一路活到 vkDestroyDevice。
+// `VulkanDevice::CreateQueue` 不追踪 wrapper，调用方无法枚举全部队列，
+// 所以只能按设备级 tracker 装配；下面三例钉住覆盖面与全部 fail-closed 闸门。
+
+/// TQ-1：零登记即覆盖全部在册环；并钉住「只登记上传队列」的静默泄漏前提。
+void TestTrackerOracleCoversEveryRegisteredRing()
+{
+    ResetReleaseProbe();
+
+    SubmissionTracker tracker(kOracleGen);
+    BenchMultiProbe   probe;
+    tracker.SetProbe(&probe);
+
+    Check(tracker.RegisterRing(kMqGraphics, BenchQueue(31), 8), "TQ-1 注册 graphics 环");
+    Check(tracker.RegisterRing(kMqCompute,  BenchQueue(32), 8), "TQ-1 注册 compute 环");
+    Check(tracker.RegisterRing(kMqUpload,   BenchQueue(33), 8), "TQ-1 注册 upload 环");
+
+    TrackerCompletionOracle oracle(&tracker);   // 没有任何登记：设备级判定器不需要名单
+
+    GpuSubmissionToken tg, tc, tu;
+    Check(BenchSubmit(tracker, kMqGraphics, &tg), "TQ-1 graphics 提交");
+    Check(BenchSubmit(tracker, kMqCompute,  &tc), "TQ-1 compute 提交");
+    Check(BenchSubmit(tracker, kMqUpload,   &tu), "TQ-1 upload 提交");
+    Check(tg.submit_serial == 1ull && tc.submit_serial == 1ull && tu.submit_serial == 1ull,
+          "TQ-1 三条环首次提交序号相同（跨队列序号不可比的构造前提）");
+
+    Check(oracle.Query(tg) == SubmissionCompletion::Pending, "TQ-1 在飞的 graphics 判 Pending");
+    Check(oracle.Query(tc) == SubmissionCompletion::Pending, "TQ-1 在飞的 compute 判 Pending");
+    Check(oracle.Query(tu) == SubmissionCompletion::Pending, "TQ-1 在飞的 upload 判 Pending");
+
+    DeferredRetirementQueue queue;
+    int payload[3] = {};
+    int owner      = 0;
+    Check(queue.Enqueue(payload + 0, &owner, CountingRelease, tg, "tq-g"), "TQ-1 graphics 入队");
+    Check(queue.Enqueue(payload + 1, &owner, CountingRelease, tc, "tq-c"), "TQ-1 compute 入队");
+    Check(queue.Enqueue(payload + 2, &owner, CountingRelease, tu, "tq-u"), "TQ-1 upload 入队");
+
+    Check(0 == queue.Pump(&oracle), "TQ-1 三条都在飞时一条都不许释放");
+    Check(3u == queue.PendingCount(), "TQ-1 三条都保留");
+
+    probe.complete_queue   = kMqGraphics;
+    probe.complete_through = 1;
+    Check(1 == queue.Pump(&oracle), "TQ-1 graphics 完成后只释放它自己那一条");
+    Check(g_last_payload == payload + 0, "TQ-1 释放的必须是 graphics 的载荷");
+    Check(tracker.GetProvenCompletedSerial(kMqCompute) == 0ull, "TQ-1 compute 水位不得被带推进");
+    Check(tracker.GetProvenCompletedSerial(kMqUpload) == 0ull, "TQ-1 upload 水位不得被带推进");
+
+    probe.complete_queue = kMqCompute;
+    Check(1 == queue.Pump(&oracle), "TQ-1 compute 完成后只释放它自己那一条");
+    Check(g_last_payload == payload + 1, "TQ-1 第二次释放的必须是 compute 的载荷");
+
+    probe.complete_queue = kMqUpload;
+    Check(1 == queue.Pump(&oracle), "TQ-1 upload 完成后释放最后一条");
+    Check(3 == g_released_count, "TQ-1 三条各释放恰好一次");
+    Check(0u == queue.PendingCount(), "TQ-1 队列清空");
+
+    // 缺陷前提与修复对照：同一个队列、同一条已完成的渲染目标凭据，
+    // 只登记上传队列的判定器永远放不出来，设备级判定器一轮即收敛。
+    GpuSubmissionToken g2;
+    Check(BenchSubmit(tracker, kMqGraphics, &g2), "TQ-1 渲染目标队列再次提交");
+    probe.complete_queue   = kMqGraphics;
+    probe.complete_through = g2.submit_serial;
+
+    BenchSource upload_only;
+    upload_only.tracker  = &tracker;
+    upload_only.instance = kMqUpload;
+
+    MultiQueueCompletionOracle legacy;
+    Check(legacy.Add(&upload_only), "TQ-1 旧形状：只登记上传队列");
+
+    DeferredRetirementQueue leak_queue;
+    int leak_payload = 0;
+    Check(leak_queue.Enqueue(&leak_payload, &owner, CountingRelease, g2, "tq-leak"),
+          "TQ-1 渲染目标凭据入队");
+
+    const uint64 unknown_before = leak_queue.GetStats().unknown_kept;
+    Check(0 == leak_queue.Pump(&legacy), "TQ-1 只登记上传队列 ⇒ 渲染目标凭据一条都放不出来");
+    Check(1u == leak_queue.PendingCount(), "TQ-1 旧形状下该记录永久保留（静默泄漏）");
+    Check(leak_queue.GetStats().unknown_kept == unknown_before + 1,
+          "TQ-1 旧形状每轮都计入 unknown_kept");
+
+    Check(1 == leak_queue.Pump(&oracle), "TQ-1 设备级判定器一轮即收敛同一条记录");
+    Check(0u == leak_queue.PendingCount(), "TQ-1 修复后队列清空");
+    Check(4 == g_released_count, "TQ-1 释放必须恰好一次");
+}
+
+/// TQ-2：设备级装配不放宽任何单队列闸门 —— 空 tracker / 无效凭据 / 未登记身份 /
+///        旧代际 / 伪造槽位 / 设备丢失。
+void TestTrackerOracleKeepsEveryFailClosedGate()
+{
+    ResetReleaseProbe();
+
+    GpuSubmissionToken invalid;
+
+    const TrackerCompletionOracle null_oracle(nullptr);
+    Check(null_oracle.Query(invalid) == SubmissionCompletion::Unknown,
+          "TQ-2 无 tracker 一律 Unknown");
+
+    SubmissionTracker tracker(kOracleGen);
+    BenchMultiProbe   probe;
+    tracker.SetProbe(&probe);
+    Check(tracker.RegisterRing(kMqGraphics, BenchQueue(41), 8), "TQ-2 注册环");
+
+    const TrackerCompletionOracle oracle(&tracker);
+    Check(oracle.Query(invalid) == SubmissionCompletion::Unknown, "TQ-2 无效凭据一律 Unknown");
+
+    GpuSubmissionToken tg;
+    Check(BenchSubmit(tracker, kMqGraphics, &tg), "TQ-2 提交");
+
+    GpuSubmissionToken foreign = tg;
+    foreign.queue_instance = 9199ull;
+    Check(oracle.Query(foreign) == SubmissionCompletion::Unknown,
+          "TQ-2 未登记身份一律 Unknown（覆盖面扩大不等于来者不拒）");
+
+    GpuSubmissionToken old_gen = tg;
+    old_gen.device_generation = kOracleGen + 1;
+    Check(oracle.Query(old_gen) == SubmissionCompletion::Unknown, "TQ-2 旧设备代际一律 Unknown");
+
+    probe.complete_queue   = kMqGraphics;
+    probe.complete_through = 1;
+    tracker.ResolveSubmittedRecords();
+    Check(tracker.GetProvenCompletedSerial(kMqGraphics) == 1ull, "TQ-2 水位覆盖 serial 1");
+    Check(oracle.Query(tg) == SubmissionCompletion::Complete, "TQ-2 合法凭据判完成");
+
+    GpuSubmissionToken forged = tg;
+    forged.fence_index = 5;                      // (1-1)%8 == 0，槽位同余不成立
+    Check(oracle.Query(forged) == SubmissionCompletion::Unknown,
+          "TQ-2 伪造槽位不得借水位放行");
+
+    tracker.MarkDeviceLost(kMqGraphics);
+    Check(oracle.Query(tg) == SubmissionCompletion::Unknown, "TQ-2 设备丢失一律 Unknown");
+    Check(0 == g_released_count, "TQ-2 全程不得触发任何释放回调");
+}
+
+/// TQ-3：判定跟着**环的在册状态**走，而不是跟着 wrapper 对象走。
+void TestTrackerOracleFollowsRingRegistration()
+{
+    ResetReleaseProbe();
+
+    SubmissionTracker tracker(kOracleGen);
+    BenchMultiProbe   probe;
+    tracker.SetProbe(&probe);
+    Check(tracker.RegisterRing(kMqUpload, BenchQueue(51), 8), "TQ-3 注册环");
+
+    const TrackerCompletionOracle oracle(&tracker);
+
+    GpuSubmissionToken tu;
+    Check(BenchSubmit(tracker, kMqUpload, &tu), "TQ-3 提交");
+    probe.complete_queue   = kMqUpload;
+    probe.complete_through = 1;
+    Check(oracle.Query(tu) == SubmissionCompletion::Complete,
+          "TQ-3 在册环可判完成（判定器全程没有持任何 wrapper 指针）");
+
+    Check(tracker.UnregisterRing(kMqUpload), "TQ-3 注销环身份（wrapper 析构语义）");
+    Check(!tracker.IsRingRegistered(kMqUpload), "TQ-3 环已不在册");
+    Check(oracle.Query(tu) == SubmissionCompletion::Unknown,
+          "TQ-3 环注销后一律 Unknown（不得绕过在册闸门）");
+
+    // 环身份不可复用：UnregisterRing 只翻 wrapper_registered，环与其记录/fence
+    // 仍留在表里，所以同身份重登记必然被拒。这条正是「旧凭据不会被后来者背书」的
+    // 结构性保证——没有第二个环能顶替已注销身份把旧记录判成完成。
+    Check(!tracker.RegisterRing(kMqUpload, BenchQueue(51), 8), "TQ-3 同身份重登记必须被拒");
+    Check(!tracker.IsRingRegistered(kMqUpload), "TQ-3 被拒的重登记不得让环回到在册");
+    Check(oracle.Query(tu) == SubmissionCompletion::Unknown,
+          "TQ-3 旧凭据不会因重登记尝试而恢复可判定");
+
+    // 恢复只能走新身份：新队列 wrapper 拿到新的 queue_instance，与旧凭据天然隔离。
+    Check(tracker.RegisterRing(kMqCompute, BenchQueue(52), 8), "TQ-3 新身份可注册");
+    GpuSubmissionToken tu2;
+    Check(BenchSubmit(tracker, kMqCompute, &tu2), "TQ-3 新身份可继续提交");
+    Check(tu2.queue_instance != tu.queue_instance, "TQ-3 新旧凭据身份互不相同");
+    probe.complete_queue   = kMqCompute;
+    probe.complete_through = tu2.submit_serial;
+    Check(oracle.Query(tu2) == SubmissionCompletion::Complete,
+          "TQ-3 新身份的新凭据可判完成");
+    Check(oracle.Query(tu) == SubmissionCompletion::Unknown,
+          "TQ-3 新环的完成水位不得外溢到已注销身份的旧凭据");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestDeferredRetirementQueue"));
@@ -1463,6 +1646,9 @@ int main()
     TestMultiQueueDoesNotWeakenSingleQueueGates();
     TestMultiQueueOnlyLegitimateCompleteReleases();
     TestMultiQueueClearDropsAllSources();
+    TestTrackerOracleCoversEveryRegisteredRing();
+    TestTrackerOracleKeepsEveryFailClosedGate();
+    TestTrackerOracleFollowsRingRegistration();
 
     if (g_failed != 0)
     {

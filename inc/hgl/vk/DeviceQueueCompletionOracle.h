@@ -33,6 +33,12 @@
  * 退役队列（或一个 `ResourceRetirementRing` 名下有多条队列的提交）时收敛。
  * 单队列判定器本身不变，多队列判定器不复制任何判定逻辑。
  *
+ * R11 `rh11-gpu-geometry`：`TrackerCompletionOracle` 再把同一套单队列判定按
+ * **凭据自带的环身份**路由到设备级 `SubmissionTracker`。多队列判定器要求逐个
+ * 登记 wrapper，而 `VulkanDevice::CreateQueue` 不追踪 wrapper，调用方无法枚举
+ * 全部队列；设备级判定器因此是「覆盖本设备全部在册环」的唯一可行装配方式。
+ * 三者共用同一份判定逻辑，fail-closed 口径完全一致。
+ *
  * 本头文件不属于 `hgl/core`：它显式依赖 Vulkan 队列身份，只给渲染侧使用。
  */
 
@@ -259,6 +265,74 @@ namespace hgl::graph
 
             // 身份不在本判定器的证据集合里 ⇒ 无法证明，保留。
             return SubmissionCompletion::Unknown;
+        }
+    };
+
+    /**
+     * 设备级完成判定器（R11 `rh11-gpu-geometry`）。
+     *
+     * 为什么需要它：`MultiQueueCompletionOracle` 要求调用方**逐个登记 wrapper**，
+     * 而 `VulkanDevice::CreateQueue` 刻意不追踪 wrapper（同一 `VkQueue` 上可以有
+     * 任意多个 wrapper，所有权归调用方），上下文因此无法枚举「本设备的全部队列」。
+     * 只登记上传队列时，渲染目标队列 / 读回队列 / 调用方自建队列发出的凭据一律
+     * `Unknown`：既不释放也不报错，表现为静默泄漏。而
+     * `GraphicsContext::DispatchCredentialRetires` 受理的恰恰是渲染目标队列的凭据，
+     * 两条退休泵却只认识上传队列——派发与兑现的队列集合不一致。
+     *
+     * 为什么可以按设备判定：`SubmissionTracker` 是**设备级**权威，环以
+     * `token.queue_instance` 为键登记（`DeviceQueue` 构造时 `RegisterRing(instance_id,...)`），
+     * 所以凭据自带的环身份就足以定位权威记录，不必持有 wrapper 指针。
+     *
+     * 判定口径与单队列完全一致（复用 `DeviceQueueCompletionOracle`，不复制逻辑）：
+     *
+     *   - 环不在册（wrapper 已析构 / 从未注册成功）⇒ `Unknown`，绝不猜完成；
+     *   - 代际不符 / 槽位错配 / 伪造序号 ⇒ 仍由 tracker 的结构校验拒绝；
+     *   - 绝不跨环比较 `submit_serial`：`QueryToken` 按凭据自己的环路由。
+     *
+     * 生命周期：只持设备级 tracker（寿命覆盖全部 wrapper），**不持任何 wrapper
+     * 指针**，因此没有 `MultiQueueCompletionOracle` 那条「登记期间来源必须一直
+     * 有效」的约束，也不需要在 wrapper 析构前 `Remove`。
+     *
+     * 零堆：`Query` 只在栈上临时构造一个环来源与一个单队列判定器。
+     */
+    class TrackerCompletionOracle final : public SubmissionCompletionOracle
+    {
+    private:
+
+        SubmissionTracker *tracker = nullptr;
+
+        /// 按凭据自带的环身份现场绑定的查询来源；四个方法都返回实时状态，不做快照。
+        struct RingQuerySource final : public ISubmissionQuerySource
+        {
+        private:
+
+            SubmissionTracker *tracker;
+            uint64_t ring_id;
+
+        public:
+
+            RingQuerySource(SubmissionTracker *submission_tracker, const uint64_t id)
+                : tracker(submission_tracker), ring_id(id) {}
+
+            uint64_t GetInstanceId() const override { return ring_id; }
+            uint64_t GetDeviceGeneration() const override { return tracker->GetDeviceGeneration(); }
+            bool IsRingRegistered() const override { return tracker->IsRingRegistered(ring_id); }
+            SubmissionTracker *GetSubmissionTracker() const override { return tracker; }
+        };
+
+    public:
+
+        explicit TrackerCompletionOracle(SubmissionTracker *submission_tracker)
+            : tracker(submission_tracker) {}
+
+        SubmissionCompletion Query(const GpuSubmissionToken &token) const override
+        {
+            if (tracker == nullptr || !token.IsValid())
+                return SubmissionCompletion::Unknown;
+
+            const RingQuerySource source(tracker, token.queue_instance);
+            const DeviceQueueCompletionOracle single(&source);
+            return single.Query(token);
         }
     };
 }//namespace hgl::graph

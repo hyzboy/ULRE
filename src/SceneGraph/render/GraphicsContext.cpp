@@ -89,19 +89,13 @@ namespace hgl::graph
 
     uint32 GraphicsContext::PumpBufferRetirement()
     {
-        // 预言机只在本次调用期间存在：两条派发队列归 TextureManager 的上传队列
-        // 所有，长期持有裸指针会在它先亡时变成野指针。栈上装配 ⇒ 登记期间来源必活。
-        MultiQueueCompletionOracle oracle;
-
-        if (tex_manager)
-        {
-            if (GpuUploadQueue *upload = tex_manager->GetUploadQueue())
-            {
-                // Add 拒绝 nullptr / 重复身份 / 容量满；失败即该身份查不到 ⇒ Unknown。
-                oracle.Add(upload->GetTransferQueue());
-                oracle.Add(upload->GetGraphicsQueue());
-            }
-        }
+        // 预言机只在本次调用期间存在，按**设备提交跟踪器**判定：环以凭据自带的
+        // queue_instance 为键登记，所以渲染目标 / 读回 / 上传 / 调用方自建队列发出的
+        // 凭据都能被证明。此前只登记 TextureManager 的两条上传队列，而
+        // DispatchCredentialRetires 受理的是渲染目标队列的凭据 ⇒ 那些记录永远
+        // Unknown，既不释放也不报错（静默泄漏）。只持设备级 tracker，不持 wrapper
+        // 裸指针 ⇒ 没有「登记期间来源必须活」的约束。环不在册仍一律 Unknown。
+        TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
 
         const int released = buffer_retire_ring_.Pump(&oracle);
 
@@ -110,18 +104,9 @@ namespace hgl::graph
 
     uint32 GraphicsContext::PumpAssetRetirement()
     {
-        // 与 PumpBufferRetirement 同规格：预言机只在本次调用期间存在。两条派发队列归
-        // TextureManager 的上传队列所有，长期持有裸 DeviceQueue* 会在它先亡时变野指针。
-        MultiQueueCompletionOracle oracle;
-
-        if (tex_manager)
-        {
-            if (GpuUploadQueue *upload = tex_manager->GetUploadQueue())
-            {
-                oracle.Add(upload->GetTransferQueue());
-                oracle.Add(upload->GetGraphicsQueue());
-            }
-        }
+        // 与 PumpBufferRetirement 同规格：栈上装配、按设备提交跟踪器判定全部在册环，
+        // 不持任何 DeviceQueue* ⇒ 上传队列先亡也不会解引用野指针。
+        TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
 
         int released = 0;
 
@@ -1097,6 +1082,47 @@ namespace hgl::graph
         // 行池：此处仍处在「已证明静默 + 退休位已开」的同一窗口，UINT64_MAX 水位放行全部到期行。
         if (global_ssbo_registry)
             global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX);
+
+        // ── 关闭期兑现被拒的缓冲释放请求（rh11-gpu-geometry）──────────────
+        // `ReleaseXXX` 在「设备未证明静默」时 fail-closed 拒绝，并把句柄 park 进凭据
+        // 退休请求簿，等下一个帧边界带真实 token 派发。关闭时没有下一帧：此前这里只
+        // `Clear()` 簿，那些句柄就再没有第二个退休入口，载荷一路活到 vkDestroyDevice
+        // （VUID-05137）。此刻设备级静默已证明，按 quiesced 语义把它们送进退休环，
+        // 由紧接着的收敛泵统一销毁。未证明静默 ⇒ 一条不动（fail-closed），残留由
+        // 下面的对账如实上报。受理判据与 `DispatchCredentialRetires` 逐字一致。
+        if (device && device->IsQuiesceProven())
+        {
+            auto drain_parked = [this](const ValueArray<BufferHandle> &requests,
+                                       void (CredentialRetireBook::*remove_at)(int),
+                                       const char *reason)
+            {
+                for (int i = requests.GetCount() - 1; i >= 0; --i)
+                {
+                    const BufferRetireRing::RetireResult result =
+                        buffer_retire_ring_.RetireQuiesced(requests[i], true, reason);
+
+                    // RejectedStale：身份已由别处失效，再留在簿里就是永久残留。
+                    if (result == BufferRetireRing::RetireResult::RejectedStale)
+                    {
+                        (credential_retire_book_.*remove_at)(i);
+                        continue;
+                    }
+
+                    if (result == BufferRetireRing::RetireResult::Retired ||
+                        result == BufferRetireRing::RetireResult::RetiredPendingUses)
+                    {
+                        (credential_retire_book_.*remove_at)(i);
+                    }
+                }
+            };
+
+            drain_parked(credential_retire_book_.IBORequests(),
+                         &CredentialRetireBook::RemoveIBOAt, "close-parked-ibo");
+            drain_parked(credential_retire_book_.VABRequests(),
+                         &CredentialRetireBook::RemoveVABAt, "close-parked-vab");
+            drain_parked(credential_retire_book_.DeviceBufferRequests(),
+                         &CredentialRetireBook::RemoveDeviceBufferAt, "close-parked-device-buffer");
+        }
 
         // ── IBO 退休收敛（rhp-buffer-retire）──────────────────────────────
         // 静默已证明 ⇒ 「无需 GPU 凭据」的等待项此刻可以兑现；带凭据的记录用
